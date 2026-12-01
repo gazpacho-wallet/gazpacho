@@ -99,7 +99,7 @@ uint16_t gz_sign_reason(uint8_t why, uint16_t built)
     case GZ_SIGN_WHY_BAD_HOST_SIG: case GZ_SIGN_WHY_BAD_NONCE: case GZ_SIGN_WHY_OWN_NONCE_CHANGED:
     case GZ_SIGN_WHY_BAD_PARTIAL: case GZ_SIGN_WHY_EQUIVOCATION: case GZ_SIGN_WHY_BAD_RESULT:
     case GZ_SIGN_WHY_BAD_MESSAGE: return 5;
-    case GZ_SIGN_WHY_BUSY: case GZ_SIGN_WHY_SUPERSEDED: return 6;
+    case GZ_SIGN_WHY_BUSY: case GZ_SIGN_WHY_SUPERSEDED: case GZ_SIGN_WHY_H11: return 6;
     case GZ_SIGN_WHY_CAPACITY: return 9;
     case GZ_SIGN_WHY_NOT_MY_KEY: return 12;
     case GZ_SIGN_WHY_OTHER_TREE: return 11;
@@ -765,6 +765,30 @@ static int is_link_of(const gz_sign_round_t *r, uint8_t j, const gz_link_t *l)
            same(l->remote.key, r->def.participants[j].contribution_key, 33);
 }
 
+/* The first `max` input outpoints (txid 32, vout 4, as serialised) of a transaction without
+ * witnesses. Returns how many, or -1 if it does not parse. */
+static int tx_inputs(const uint8_t *tx, size_t len, uint8_t (*out)[36], int max)
+{
+    size_t at = 4;
+    uint64_t n, sl;
+    int k = 0;
+    if (len < 5) return -1;
+    if (tx[at] < 0xfd) n = tx[at++];
+    else if (tx[at] == 0xfd && len >= at + 3) { n = (uint64_t)tx[at + 1] | (uint64_t)tx[at + 2] << 8; at += 3; }
+    else return -1;
+    for (uint64_t i = 0; i < n; i++) {
+        if (len < at + 37) return -1;
+        if (k < max) memcpy(out[k++], tx + at, 36);
+        at += 36;
+        if (tx[at] < 0xfd) sl = tx[at++];
+        else if (tx[at] == 0xfd && len >= at + 3) { sl = (uint64_t)tx[at + 1] | (uint64_t)tx[at + 2] << 8; at += 3; }
+        else return -1;
+        if (len < at + sl + 4) return -1;
+        at += sl + 4;
+    }
+    return k;
+}
+
 /* Read a round_propose (the envelope `bytes`, whose view is `m`) into `r`:
  * the host's signature, the proposal's own consistency, the builder, the
  * engine's checks of what it built, and the identifier. `link` is where it
@@ -802,6 +826,11 @@ static uint8_t load_round(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_msg_t 
     if (!same(d32, pr->p.funding_txid, 32) ||                                                      /* RULE:FUNDING_TX */
         !gz_sign_tx_find_output(pr->p.funding_tx, pr->p.funding_tx_len, pr->p.funding_vout, &amount, &script, &slen) ||
         amount != pr->p.funding_amount || slen != 34 || !same(script, pr->p.funding_script, 34)) return GZ_SIGN_WHY_INVALID_ROUND;
+    {
+        int k = tx_inputs(pr->p.funding_tx, pr->p.funding_tx_len, r->fin, GZ_SIGN_FUND_INPUTS_KEPT);
+        if (k < 0) return GZ_SIGN_WHY_INVALID_ROUND;
+        r->n_fin = (uint8_t)k;
+    }
     memset(d, 0, sizeof *d);
     in.msg = pr; in.scope = m->scope; in.link = link; in.replay = replay;
     in.own_contribution_key = e->work_ckey;
@@ -848,6 +877,21 @@ static uint8_t load_round(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_msg_t 
             if (same(o->check_id, pr->check_id, 32) && same(o->def.outer_digest, r->def.outer_digest, 32) &&
                 o->attempt < pr->attempt && !o->ever_partial) continue;               /* superseded below */
             return GZ_SIGN_WHY_OTHER_TREE;                                                           /* RULE:C7_NONCE_STEP */
+        }
+        /* H11 (safety-rule.md), checked by the member for an attempt it acked: a next attempt of
+         * this lobby, beside an acked one on another outpoint (Complete, its funding not yet
+         * buried), spends an input of that one's funding, so that at most one of the two can ever
+         * be funded (C10). Otherwise reason 6. For an attempt left with partial signatures out
+         * (Unfinished) H11 is still the host's duty only; and evicted rounds keep no inputs here
+         * (their C7 and C10 records still stand): safety-rule.md C10 notes both (review B of #122, M1). */
+        for (int i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) {
+            const gz_sign_round_t *o = &e->rounds[i];
+            int shared = 0;
+            if (o == r || !same(o->def.outer_digest, r->def.outer_digest, 32) || o->state != GZ_SIGN_ROUND_COMPLETE ||
+                (same(o->def.funding_txid, r->def.funding_txid, 32) && o->def.funding_vout == r->def.funding_vout)) continue;
+            for (int a = 0; a < o->n_fin && !shared; a++)
+                for (int b2 = 0; b2 < r->n_fin && !shared; b2++) shared = same(o->fin[a], r->fin[b2], 36);
+            if (!shared) return GZ_SIGN_WHY_H11;                                                     /* RULE:H11_MEMBER */
         }
         if (!exposure_room(e, r)) return GZ_SIGN_WHY_CAPACITY;                                      /* RULE:EXPOSURE_ROOM */
     }
@@ -1056,6 +1100,8 @@ static void put_keys(gz_sign_t *e, int took) { if (took) drop_keys(e); }
 /* ---- outcomes (both roles: the lobby's) ---- */
 
 static void report(gz_sign_t *e, gz_sign_outcome_kind_t kind, gz_sign_round_t *r, int released, emit_t *em);
+static void report_of(gz_sign_t *e, gz_sign_outcome_kind_t kind, const uint8_t scope[32], const uint8_t check[32],
+                      uint16_t attempt, const gz_sign_round_t *r, int released, emit_t *em);
 static void member_fail(gz_sign_t *e, gz_sign_round_t *r, uint8_t why, emit_t *em);
 
 /* ---- the member ---- */
@@ -1569,6 +1615,32 @@ static void member_resend(gz_sign_t *e, gz_sign_round_t *r, emit_t *em)
     send_host(em, r, e->scratch, n);
 }
 
+/* Acked, and the host gave the attempt up (another member withheld its ack: spec section 10):
+ * its signed round_abort. The round stays Complete: its exits are section 7's (buried: Live; the
+ * funding deadline from ack_tip: Abandoned; an input spent elsewhere: Dead). The abort is saved
+ * with the round (round_completed again, field 10), so it is acted on once, also after a restart,
+ * and the lobby, told Funding at the ack, hears Retry once: this unresolved attempt does not block
+ * the lobby's next (safety-rule.md C10; messages.md 7.9). The outcome names the check, not the
+ * attempt: the host's engine never retries by itself (signslot.c, sc.retry = NULL), so every next
+ * attempt is a new check (review of #122, L2). Each attempt given up keeps its C7 record, so many
+ * of them in a row fill GZ_SIGN_MAX_EXPOSURES, past which a proposal is refused (reason 9). */
+static void member_gave_up(gz_sign_t *e, gz_sign_round_t *r, const uint8_t *bytes, size_t len, emit_t *em)
+{
+    gz_rmsg_wr_t w;
+    gz_record_t rec;
+    gz_rmsg_wr_init(&w, e->work_records, sizeof e->work_records);
+    gz_rmsg_put(&w, 2, r->id, 32);
+    gz_rmsg_put(&w, 4, r->complete_msg, r->complete_len);
+    gz_rmsg_put(&w, 6, r->tail_msg, r->tail_len);
+    f32(&w, 8, r->ack_tip);
+    gz_rmsg_put(&w, 10, bytes, len);
+    if (!rec_of(em, &rec, GZ_SIGN_REC_ROUND_COMPLETED, &w)) return;
+    emit_batch(em, &rec, 1);
+    if (em->st != GZ_OK) return;
+    r->host_gave_up = 1;
+    report_of(e, GZ_SIGN_OUTCOME_RETRY, r->def.outer_digest, r->check_id, r->attempt, r, 1, em);   /* RULE:ACKED_ABORT_RETRY */
+}
+
 static void member_message(gz_sign_t *e, const gz_link_t *link, const gz_sign_msg_t *m, const uint8_t *bytes, size_t len, emit_t *em)
 {
     gz_sign_round_t *r;
@@ -1584,15 +1656,8 @@ static void member_message(gz_sign_t *e, const gz_link_t *link, const gz_sign_ms
         if (!signed_by(e, m, r->def.participants[0].contribution_key)) break;
         if (r->state == GZ_SIGN_ROUND_ACTIVE && r->tier_state[r->tier] == GZ_SIGN_TIER_NONCES)
             member_fail(e, r, GZ_SIGN_WHY_HOST_ABORT, em);    /* after a partial signature: Unfinished, never Aborted */
-        else if (r->state == GZ_SIGN_ROUND_COMPLETE) {
-            /* Acked, and the host gave the attempt up (another member withheld its ack: spec
-             * section 10). messages.md 7.9: recorded, nothing else changes; the round is
-             * Unfinished, its funding still watched until Abandoned or Dead (12.1, C10). The
-             * lobby, told Funding at the ack, hears Retry: the next attempt is not blocked by
-             * this unresolved one (safety-rule.md C10). */
-            r->state = GZ_SIGN_ROUND_UNFINISHED; r->why = GZ_SIGN_WHY_HOST_ABORT; r->ticks = 0;
-            report_of(e, GZ_SIGN_OUTCOME_RETRY, r->def.outer_digest, r->check_id, r->attempt, r, 1, em);   /* RULE:ACKED_ABORT_RETRY */
-        }
+        else if (r->state == GZ_SIGN_ROUND_COMPLETE && !r->host_gave_up && len <= GZ_SIGN_MAX_SMALL_MSG)
+            member_gave_up(e, r, bytes, len, em);
         break;
     default: break;
     }
@@ -2288,7 +2353,8 @@ static const gz_rmsg_field_t T_EXPOSURE[] = {FX(2, 32), FX(4, 1), FX(6, 36), FV(
                                              FL(12, 72, 1, GZ_SIGN_MAX_ITEMS), FX(14, 8), FV(16, GZ_RMSG_HEADER, GZ_SIGN_MAX_LIST68_MSG)};
 static const gz_rmsg_field_t T_SIGNED[] = {FX(2, 32), FX(4, 1), FL(6, 68, 1, GZ_SIGN_MAX_ITEMS), OV(8, GZ_RMSG_HEADER, GZ_SIGN_MAX_LIST68_MSG)};
 static const gz_rmsg_field_t T_COMPLETED[] = {FX(2, 32), FV(4, GZ_RMSG_HEADER, GZ_SIGN_MAX_SMALL_MSG),
-                                              OV(6, GZ_RMSG_HEADER, GZ_SIGN_MAX_SMALL_MSG), OX(8, 4)};
+                                              OV(6, GZ_RMSG_HEADER, GZ_SIGN_MAX_SMALL_MSG), OX(8, 4),
+                                              OV(10, GZ_RMSG_HEADER, GZ_SIGN_MAX_SMALL_MSG)};
 static const gz_rmsg_field_t T_ACK[] = {FX(2, 32), FX(4, 33), FV(6, GZ_RMSG_HEADER, GZ_SIGN_MAX_SMALL_MSG)};
 static const gz_rmsg_field_t T_ENDED[] = {FX(2, 32), FX(4, 1), FX(6, 2), OX(8, 4), FX(10, 1), OV(12, GZ_RMSG_HEADER, GZ_SIGN_MAX_SMALL_MSG)};
 #define NFIELDS(a) (sizeof (a) / sizeof (a)[0])
@@ -2492,7 +2558,12 @@ static int replay(gz_sign_t *e, const gz_record_t *rec, const uint8_t **pending_
             if (!saved_msg(e, r, g[2].v, g[2].len, GZ_SIGN_MSG_ACK, r->me, &m)) return 0;
             memcpy(r->tail_msg, g[2].v, g[2].len); r->tail_len = (uint32_t)g[2].len;
             r->ack_tip = be32(g[3].v);
-        }
+            /* the host gave this acked attempt up: its signed abort, saved (member_gave_up) */
+            if (g[4].present) {
+                if (!saved_msg(e, r, g[4].v, g[4].len, GZ_SIGN_MSG_ABORT, 0, &m)) return 0;
+                r->host_gave_up = 1;
+            }
+        } else if (g[4].present) return 0;
         for (int k = 0; k < r->def.n_tiers; k++) r->tier_state[k] = GZ_SIGN_TIER_DONE;   /* an ack is made only with every tier done */
         r->state = GZ_SIGN_ROUND_COMPLETE;
         return 1;

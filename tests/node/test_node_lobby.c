@@ -4971,6 +4971,41 @@ static void test_keys_own_role_only(void)
     w_free(1);
 }
 
+/* Review of #122, H1: a member's lobby can hold two acked attempts (the host gave the first up),
+ * so a funding report finds its round by the funding outpoint, never by the scope alone: the
+ * report for attempt 2's funding resolves attempt 2, attempt 1's resolves attempt 1, whatever
+ * order the rounds are held in; an outpoint of no round of the scope finds none. */
+static void test_report_round_by_outpoint(void)
+{
+    terms_t t;
+    gz_outpoint_t o1, o2, o3;
+    uint8_t other[32];
+    w_reset();
+    w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    w_node_engine(1, 1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    for (int n = 0; n <= 1; n++) CHECK(w_start(n) == GZ_OK);
+    make_terms(&t, 3, 3, 5201);
+    memcpy(other, t.scope, 32);
+    other[0] ^= 1;
+    memset(&o1, 0x11, sizeof o1); o1.vout = 0;
+    memset(&o2, 0x22, sizeof o2); o2.vout = 0;
+    o3 = o2; o3.vout = 1;
+    for (int order = 0; order < 2; order++) {
+        gz_sign_round_t *a = &N[1].n->sign->rounds[order ? 1 : 0], *b2 = &N[1].n->sign->rounds[order ? 0 : 1];
+        memset(a, 0, sizeof *a); memset(b2, 0, sizeof *b2);
+        a->state = GZ_SIGN_ROUND_COMPLETE; a->host_gave_up = 1;              /* attempt 1, given up */
+        memcpy(a->def.outer_digest, t.scope, 32); memcpy(a->def.funding_txid, o1.txid, 32); a->def.funding_vout = o1.vout;
+        b2->state = GZ_SIGN_ROUND_COMPLETE;                                   /* attempt 2 */
+        memcpy(b2->def.outer_digest, t.scope, 32); memcpy(b2->def.funding_txid, o2.txid, 32); b2->def.funding_vout = o2.vout;
+        CHECK(gz_fd_round_of_funding(N[1].n, t.scope, &o2) == b2);
+        CHECK(gz_fd_round_of_funding(N[1].n, t.scope, &o1) == a);
+        CHECK(gz_fd_round_of_funding(N[1].n, t.scope, &o3) == NULL);          /* same txid, other vout */
+        CHECK(gz_fd_round_of_funding(N[1].n, other, &o2) == NULL);            /* another scope */
+        memset(a, 0, sizeof *a); memset(b2, 0, sizeof *b2);
+    }
+    w_free(1);
+}
+
 int main(int argc, char **argv)
 {
     unsigned long events = argc > 1 ? strtoul(argv[1], NULL, 10) : 20000;
@@ -5035,6 +5070,7 @@ int main(int argc, char **argv)
     test_gate_bound_to_terms();
     test_begin_needs_tip();
     test_keys_own_role_only();
+    test_report_round_by_outpoint();
     test_hostile(events, seed);
     test_ready_over_limit();
     test_k1_factory_at_first_ready();

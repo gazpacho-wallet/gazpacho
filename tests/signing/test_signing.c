@@ -1825,42 +1825,89 @@ static void test_ack_signature(void)
 }
 
 /* Spec section 10 and messages.md 7.9 (S10 part 2): a member that withholds its ack costs the
- * attempt; the host aborts it and starts again without that member. A member that had acked
- * the abandoned attempt (Complete, awaiting a funding that will not come) records the host's
- * abort as Unfinished, keeps the round (its funding is still watched until Abandoned or Dead,
- * C10), and tells its lobby Retry, so the lobby takes the next check: an unresolved attempt
- * of the same lobby does not block the next one. Before, it ignored the abort and its lobby
- * stayed in Funding for good, never answering the host's next attempt. */
+ * attempt; the host gives it up and starts again without that member. A member that had acked
+ * it keeps the round Complete (its exits stay section 7's: Live, Abandoned at the funding
+ * deadline from its ack tip, Dead), saves the host's signed abort with it, and tells its lobby
+ * Retry once, so the lobby takes the next check (C10). A forged abort, a duplicate and the abort
+ * replayed after a restart change nothing. The next attempt, on a new outpoint that spends an
+ * input of the acked one's funding (H11; WF_SAME_TREE keeps the input), is signed. */
 static void test_acked_attempt_abandoned(void)
 {
     harness_t h;
-    uint8_t id[32];
+    uint8_t id[32], buf[512];
+    size_t n;
     h_init(&h, 3);
-    CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
+    CHECK(h_begin(&h, 1, 3, WF_SAME_TREE) == GZ_OK);
     memcpy(id, h_newest(&h, 0)->id, 32);
     while (h.nq) {
         if (h.q[0].from == 1 && h_kind_of(h.q[0].b, h.q[0].len) == GZ_SIGN_MSG_ACK) h_drop_msg(&h, 0);   /* member 1 withholds */
         else h_deliver(&h, 0, 0);
     }
     const gz_sign_round_t *m2 = h_find(&h, 2, id);
-    CHECK(m2 && m2->state == GZ_SIGN_ROUND_COMPLETE);
+    CHECK(m2 && m2->state == GZ_SIGN_ROUND_COMPLETE && !m2->host_gave_up);
     size_t before = h.builder.m_n_outcomes[2];
     CHECK(before >= 1 && h.builder.m_outcomes[2][before - 1] == GZ_SIGN_OUTCOME_FUNDING);   /* its lobby went to Funding */
+    /* a forged abort (another member's signature) aimed at the Complete round: ignored */
+    size_t recs = h.p[2].n_recs;
+    n = make_abort(buf, id, 4, 1);
+    h_inject(&h, 0, 2, buf, n);
+    CHECK(m2->state == GZ_SIGN_ROUND_COMPLETE && !m2->host_gave_up && h.builder.m_n_outcomes[2] == before && h.p[2].n_recs == recs);
+    /* the host gives the attempt up: its abort reaches member 2 */
     for (uint32_t k = 0; k <= h.deadline_ticks + 1 && h_find(&h, 0, id)->state == GZ_SIGN_ROUND_COMPLETE; k++) {
         h_tick(&h, 0);
         h_flush(&h, 100000);
     }
-    CHECK(h_find(&h, 0, id)->state == GZ_SIGN_ROUND_FAILED);          /* the host gave the attempt up */
+    CHECK(h_find(&h, 0, id)->state == GZ_SIGN_ROUND_FAILED);
     m2 = h_find(&h, 2, id);
-    CHECK(m2 && m2->state == GZ_SIGN_ROUND_UNFINISHED);               /* recorded, the round kept: Unfinished */
-    CHECK(h.builder.m_n_outcomes[2] == before + 1 && h.builder.m_outcomes[2][before] == GZ_SIGN_OUTCOME_RETRY);
-    /* a second abort for it changes nothing more */
-    h_ticks(&h, 3);
+    CHECK(m2 && m2->state == GZ_SIGN_ROUND_COMPLETE && m2->host_gave_up);   /* Complete still: section 7's exits */
+    {   /* the next attempt (H11: it spends the acked funding's input) is signed by member 2 */
+        const gz_sign_round_t *nx = h_newest(&h, 0);
+        CHECK(nx && memcmp(nx->id, id, 32) != 0 && h_find(&h, 2, nx->id) != NULL);
+    }
     CHECK(h.builder.m_n_outcomes[2] >= before + 1 && h.builder.m_outcomes[2][before] == GZ_SIGN_OUTCOME_RETRY);
+    size_t after = h.builder.m_n_outcomes[2];
+    /* the same abort, really delivered again: nothing more */
+    recs = h.p[2].n_recs;
+    n = make_abort(buf, id, 4, 0);
+    h_inject(&h, 0, 2, buf, n);
+    CHECK(h.builder.m_n_outcomes[2] == after && h.p[2].n_recs == recs);
+    /* restarted, the saved abort is known: replayed, it is not acted on again */
+    CHECK(h_restart(&h, 2) == GZ_OK);
+    m2 = h_find(&h, 2, id);
+    CHECK(m2 && m2->state == GZ_SIGN_ROUND_COMPLETE && m2->host_gave_up);
+    h_inject(&h, 0, 2, buf, n);
+    CHECK(h.builder.m_n_outcomes[2] == after);
     size_t retries = 0;
     for (size_t k = before; k < h.builder.m_n_outcomes[2] && k < 8; k++)
         retries += h.builder.m_outcomes[2][k] == GZ_SIGN_OUTCOME_RETRY;
     CHECK(retries == 1);
+    h_free(&h);
+}
+
+/* Review B of #122, M1: H11 checked by the member. Beside an attempt it acked (Complete), a next
+ * attempt of the same lobby whose funding spends none of that funding's inputs is refused,
+ * reason 6, and nothing is signed for it. */
+static void test_h11_member(void)
+{
+    harness_t h;
+    uint8_t id[32];
+    h_init(&h, 3);
+    CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);          /* every attempt on a fresh input: H11 broken */
+    memcpy(id, h_newest(&h, 0)->id, 32);
+    while (h.nq) {
+        if (h.q[0].from == 1 && h_kind_of(h.q[0].b, h.q[0].len) == GZ_SIGN_MSG_ACK) h_drop_msg(&h, 0);
+        else h_deliver(&h, 0, 0);
+    }
+    CHECK(h_find(&h, 2, id) && h_find(&h, 2, id)->state == GZ_SIGN_ROUND_COMPLETE);
+    size_t nonces = h_count_kind(&h, 2, GZ_SIGN_MSG_NONCES);
+    for (uint32_t k = 0; k <= h.deadline_ticks + 1 && h_find(&h, 0, id)->state == GZ_SIGN_ROUND_COMPLETE; k++) {
+        h_tick(&h, 0);
+        h_flush(&h, 100000);
+    }
+    const gz_sign_round_t *nx = h_newest(&h, 0);
+    CHECK(nx && memcmp(nx->id, id, 32) != 0 && h.builder.retries >= 1);   /* the host's next attempt */
+    CHECK(h_count_kind(&h, 2, GZ_SIGN_MSG_NONCES) == nonces);       /* member 2 signed nothing for it */
+    CHECK(h_find(&h, 2, nx->id) == NULL);
     h_free(&h);
 }
 
@@ -2010,7 +2057,7 @@ int main(int argc, char **argv)
     SECTION("crashes", test_crashes());
     SECTION("restores", test_restores());
     SECTION("errors", (test_errors(), test_eviction_order(), test_restart_keeps_unfinished(), test_handoff_calls(), test_key_gone_mid_round(), test_abort_blame(), test_result_foreign_item(), test_proposal_scope(),
-                       test_blame_across_attempts(), test_deadline_abort(), test_proposal_too_long(), test_ack_signature(), test_acked_attempt_abandoned(), test_released(),
+                       test_blame_across_attempts(), test_deadline_abort(), test_proposal_too_long(), test_ack_signature(), test_acked_attempt_abandoned(), test_h11_member(), test_released(),
                        test_message_scope(), test_early_partials(), test_bad_ack_rate(), test_many_rounds(g_quick ? 60 : 1000)));
     printf("  illegal-argument callbacks: %d\n", g_illegal);
     CHECK(g_illegal == 0);

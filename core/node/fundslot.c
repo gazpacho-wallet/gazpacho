@@ -107,6 +107,20 @@ const gz_sign_round_t *gz_fd_round(const gz_node_t *c, const uint8_t *round_id, 
     return NULL;
 }
 
+/* The member's round whose funding is this outpoint, in this scope: a lobby can hold two acked
+ * attempts (the host gave the first up, #122), so a funding report names its round by its
+ * outpoint, never by the scope alone (review of #122, H1). */
+const gz_sign_round_t *gz_fd_round_of_funding(const gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *op)
+{
+    if (!c->sign_on) return NULL;
+    for (size_t i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) {
+        const gz_sign_round_t *r = &c->sign->rounds[i];
+        if (r->state == GZ_SIGN_ROUND_FREE || memcmp(r->def.outer_digest, scope, 32) != 0) continue;
+        if (memcmp(r->def.funding_txid, op->txid, 32) == 0 && r->def.funding_vout == op->vout) return r;   /* RULE-NODE:REPORT_BY_OUTPOINT */
+    }
+    return NULL;
+}
+
 /* Record 18 (the funding transaction, without witnesses) of the round's saved proposal. */
 static int fd_proposed_tx(gz_node_t *c, const gz_sign_round_t *r, gz_bytes_t *tx)
 {
@@ -223,7 +237,7 @@ static gz_status_t fd_report(void *ctx, const gz_fund_report_t *rep, gz_action_l
     gz_node_t *c = ctx;
     fd_report_arg_t a;
     gz_status_t st;
-    const gz_sign_round_t *r = c->cfg.host ? NULL : gz_fd_round(c, NULL, rep->scope);
+    const gz_sign_round_t *r = c->cfg.host ? NULL : gz_fd_round_of_funding(c, rep->scope, &rep->funding);
     memset(&a, 0, sizeof a);
     a.slot = -1;
     for (int i = 0; i < GZ_NODE_MAX_SLOTS; i++)

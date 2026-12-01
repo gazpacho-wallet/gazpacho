@@ -167,6 +167,11 @@
  * each a TLV stream under the rules of messages.md 4.2 (gz_rmsg_fields), the
  * field numbers below being this engine's code table. Every saved message is
  * the whole envelope, as sent or received. Start reads the Round area only. */
+/* A member keeps the first inputs of each round's funding transaction, to check that a next
+ * attempt of the same lobby spends one of an unresolved attempt's (safety-rule.md H11; H11's
+ * reused input is input 0). An unresolved funding with more inputs than this, whose next attempt
+ * reuses only a later one, is refused: fail-safe. */
+#define GZ_SIGN_FUND_INPUTS_KEPT    8
 #define GZ_SIGN_REC_AREA            0x0002u
 #define GZ_SIGN_REC_ROUND_STARTED   0x00020002u  /* before a party's nonces of a tier leave (S1), with the guard */
 #define GZ_SIGN_REC_ROUND_PROPOSAL  0x00020004u  /* in the batch of the first round_started */
@@ -217,7 +222,8 @@ enum {
     GZ_SIGN_WHY_IGNORE,             /* a proposal the builder said to ignore: never answered */
     GZ_SIGN_WHY_BUDGET,             /* host: the signing budget ended with the round in flight */
     GZ_SIGN_WHY_CANCELLED,          /* host: the lobby was cancelled with the round in flight */
-    GZ_SIGN_WHY_MEMBER_LEFT         /* host: a chosen member left while it still owed its part */
+    GZ_SIGN_WHY_MEMBER_LEFT,        /* host: a chosen member left while it still owed its part */
+    GZ_SIGN_WHY_H11                 /* member: a next attempt's funding spends no input of an unresolved one's (H11) */
 };
 /* The messages.md 7.9 reason a party sends for `why` (`built` is the
  * builder's own reason, used for GZ_SIGN_WHY_BUILD). */
@@ -447,6 +453,10 @@ struct gz_sign_round {
     uint8_t tail_msg[GZ_SIGN_MAX_SMALL_MSG];
     uint8_t evidence;               /* a second, different, validly signed proposal under this identifier was seen */
     uint8_t ack_refused;            /* member: may_ack said no */
+    uint8_t host_gave_up;           /* member: acked, and the host gave the attempt up (its signed round_abort,
+                                       saved in round_completed field 10); the round stays Complete (#122) */
+    uint8_t n_fin;                  /* member: the funding transaction's first inputs, for H11 (0: none read) */
+    uint8_t fin[GZ_SIGN_FUND_INPUTS_KEPT][36];
     uint8_t proposal_saved;         /* round_proposal is in the journal */
     uint16_t attempt;               /* record 7, for round_started */
     uint8_t old_epoch;              /* member: started with a key of an earlier epoch (S5): kept refused, never resumed */

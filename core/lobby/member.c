@@ -868,7 +868,10 @@ gz_status_t gz_lobby_member_restore(gz_lobby_member_t *m, const gz_record_t *rec
         if (m->stale_seat) return GZ_OK;              /* an older epoch's round */
         if (x[0] == GZ_LOBBY_OPEN) {                  /* the same rule as live */
             if (holds_check(m, f.v[3])) {
-                if (m->round_state == GZ_LOBBY_FUNDING) m->round_state = 0;   /* an acked attempt the host gave up */
+                if (m->round_state == GZ_LOBBY_FUNDING) {     /* an acked attempt the host gave up */
+                    m->round_state = 0;
+                    if (m->lobby_state == GZ_LOBBY_FUNDING) m->lobby_state = GZ_LOBBY_OPEN;
+                }
                 spend_start(m, f.v[3]);
             }
         }
@@ -930,6 +933,9 @@ gz_status_t gz_lobby_member_round_result(gz_lobby_member_t *m, int outcome, cons
         TRY(gz_lr_save(out, GZ_REC_LOBBY_STATE, &w));
         if (m->round_state == GZ_LOBBY_FUNDING) {
             m->round_state = 0;
+            /* the seat note, the pause and the conditions read lobby_state: not Funding any more
+             * (review of #122, L1); the host's next lobby_status says where it stands */
+            if (m->lobby_state == GZ_LOBBY_FUNDING) m->lobby_state = GZ_LOBBY_OPEN;
             spend_start(m, check_id);
             if (locked(m)) TRY(lock_out(m, out));
             return note2(out, GZ_NOTE_SEAT, (uint8_t)m->lobby_state, (uint8_t)m->seat_state);
