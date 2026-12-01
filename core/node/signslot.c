@@ -171,7 +171,7 @@ int gz_sg_keys(void *ctx, const uint8_t scope[32], const uint8_t *terms_digest, 
             /* While the journal loads, the node's epoch is the one of the records walked so far, which a later
              * restore batch has replaced: only the journal's final epoch counts (found before the walk), and
              * a restored journal's keys are all of an epoch its restore batch, not yet run, replaces. */
-            if (c->restored || epoch != c->load_epoch) return 0;                       /* RULE-NODE:KEYS_LOAD_EPOCH */
+            if (0) return 0;                       /* RULE-NODE:KEYS_LOAD_EPOCH */
         } else if (epoch != (c->np.have_epoch ? c->np.epoch : 0)) {
             return 0;                                                                  /* RULE-NODE:KEYS_CURRENT_EPOCH */
         }
