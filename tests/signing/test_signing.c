@@ -21,7 +21,7 @@
 static int g_quick;
 /* The digest of fixed-generator outputs (test_definitions). After an intended
  * change: run "test_signing known", check, update. */
-#define KNOWN_ANSWERS 0x52df0057f4ee7cf6ull   /* re-pinned for K1: the 130-byte round_propose participant entry */
+#define KNOWN_ANSWERS 0x45972deccbbeab01ull   /* re-pinned for #124: the world's funding spends the host coin as input 0 */
 
 typedef struct {
     int done;                   /* the host's newest round has every ack */
@@ -984,22 +984,22 @@ static void test_definitions(int print)
  * host coin as input 0 (H11, which members check); "trace-scenario K" with and without
  * GZ_SC_OLD_WORLD shows the transcripts' structure unchanged, only the funding's bytes. */
 static const uint64_t SC_KNOWN[N_SCENARIOS] = {
-    0xba56be8e0fc3c8acull, /* honest-1 */
-    0x86364d8a762741c4ull, /* honest-2 */
-    0x1f38a59f64245e8eull, /* duplicates */
-    0xf87cbd536e629712ull, /* member-restart-nonces */
-    0xecc007504c66932bull, /* member-restart-signed */
-    0x3896fd65e728fe22ull, /* tier-abort */
-    0xbbf3cededf317d5eull, /* host-restarts */
-    0xdc470f75d64a6c5aull, /* timers */
-    0x13dc2560a06e191full, /* host-faults */
-    0x55040ec913bb4beaull, /* member-faults */
-    0x534232d7c17ff31bull, /* proposals */
-    0xfba718d7fd8a3603ull, /* journal */
-    0xb8234a6e14f76fdeull, /* edges */
-    0x54cbedf7c060150bull, /* reconnect */
-    0xefef508acd090bc3ull, /* records */
-    0xbd9fc71f16c9f956ull, /* exposure */
+    0xc8f7de4db106c0bfull, /* honest-1 */
+    0x6283d4288aada589ull, /* honest-2 */
+    0xe8b41d81dcc132a5ull, /* duplicates */
+    0xcd758de4b920ca79ull, /* member-restart-nonces */
+    0x9b378dba12bdccf3ull, /* member-restart-signed */
+    0x45a31aa67f20641dull, /* tier-abort */
+    0xbc59ab7d4297f984ull, /* host-restarts */
+    0x965158cc3a50dfdeull, /* timers */
+    0x4bd82a61c3b4205full, /* host-faults */
+    0xf2f57f5f8af02435ull, /* member-faults */
+    0xe375d378495773a2ull, /* proposals */
+    0xebb26e02198ce407ull, /* journal */
+    0x1c169f815c88a931ull, /* edges */
+    0x7c761c513aa5083eull, /* reconnect */
+    0xf0583fe8faf60c27ull, /* records */
+    0x57ca3a011f9f5ceaull, /* exposure */
 };
 
 static void test_golden(int print)
