@@ -226,7 +226,7 @@ Regtest: on 29.1 and 29.0 nodes, a minute each. Signet: not in the milestone set
 | b | No change possible, Auto near the floor | The host-keyed speed-up anchor is added, and the host's child on it confirms the same txid |
 | b2 | As b, and a third wallet tries to attach a large, low-fee child to the funding | It cannot: the anchor needs the host's key, so only the host's child spends it. (With a keyless P2A this pin would work, which is the reason for the design) |
 | c | "Never" (no change, no anchor) at a rate within the warning margin | The preview warns and does not block; the host goes ahead. If the funding does not confirm, members are released at the funding deadline, and the coins stay the host's |
-| d | Run c, read against two servers whose mempool minimums differ (shim option, P7) | The warning uses the higher of the two answers |
+| d | Run c, read against two servers whose mempool minimums differ (shim option, P7) | The warning uses the higher of the two answers. Needs the chain port to read the mempool minimum from `/v1/fees/recommended` (`minimumFee`, mempool.space's endpoint; the look-alike serves it); the chain port does not read it today, so it is built with S7 (P9) |
 | e | A version-2 funding below every server's floor (the negative half, as before) | Refused alone and in a package; nothing confirms; members are Abandoned at the deadline |
 | f | The waiting status, host and members | N and M count correctly; amber after the normal wait; red at M ≤ 6 |
 
@@ -258,7 +258,7 @@ Regtest: exact, since the test mines only after the replacement. Signet: not in 
 Host + 4.
 
 Steps:
-1. The host collects every partial signature and then aborts before `round_complete` (**P6e** `--test-abort-after-partials`). Each member, which saved its exposure record before sending (C7), shows the round Unfinished, then Abandoned after one signing budget (10 minutes on its own clock).
+1. Every member has sent its partial signature; the host aborts before combining them, so before `round_complete` (**P6e** `--test-abort-after-partials`, a node-level hook that calls `gz_sign_cancel`). Each member, which saved its exposure record before sending (C7), shows the round Unfinished, then Abandoned after one signing budget (10 minutes on its own clock).
 2. The host starts attempt 2: its funding engine plans a **new funding that spends an input of the old one** (H11, exists in `core/funding/funding.c:524-606` [C]). Each member refuses any tree on the old outpoint (reason 11) and signs the new one.
 3. The new funding is buried: the factory is Live; each member's old record becomes Dead (an old input spent and buried).
 
@@ -272,7 +272,7 @@ Host + 4, two parts.
 
 Steps:
 1. m1 drops `round_all_nonces` (kind 68) with `--test-drop-kind 68` (**exists** [C: `program/options.c`]). Its nonce step times out (60 s); the round aborts; m1 starts again without the switch; the host's next attempt uses **the same funding outpoint** (no partial signature existed) and succeeds.
-2. In a second lobby, m1 signs but never sends `round_ack` (**P6f** `--test-withhold-ack`). The host does not fund (H1); it starts again without m1, on a new outpoint.
+2. In a second lobby, m1 signs but never sends `round_ack` (**P6f** `--test-withhold-ack`). The host does not fund (H1); it starts again without m1, on a new outpoint. **Depends on the retry fix now in progress:** today the members that acked attempt 1 count it as Funding and do not sign attempt 2, so the host blames them (#120's test finds this and stays red until the fix lands).
 
 Ledger: part 1, the funding spends the outpoint planned in attempt 1; part 2, no funding for the round m1 did not ack.
 
@@ -286,7 +286,7 @@ Steps:
 1. m1's folder is copied (the backup) before the lobby's ready check.
 2. The factory forms normally.
 3. m1 is restored from the copy (`--test-restore-from FILE` exists on `integration-slice1`; `--test-start-as-restore` in #54 [C: diffs]). It draws a new restore epoch.
-4. The host sends m1 the old round's proposal again (**P6g** `--test-replay-propose`, unless `--test-commands`' `raw-kind` can carry a whole message; check). m1 refuses with reason 12; the guard reports a stale backup; no old key is derived.
+4. The host sends m1 the old round's proposal again (**P6g** `--test-replay-propose`; `raw-kind` cannot carry a whole message, #121). Under K1, reason 12 cannot occur here: the restored member left its stale seat out at the start (`lobby-left-out ... why=keys_unavailable`), so it holds no slot for the old scope and drops the proposal before any engine sees it (`drop why=no-slot kind=64`). What protects m1, as #121's test checks: the proposal is dropped, no round begins for the old lobby, nothing is derived or signed for it, and no seat in it opens. The guard's reason 12 stays the protection for a proposal that does reach the engine; it is not reached by this replay.
 
 Ledger: as S1 for the factory (recovered later); nothing from m1's restored wallet on chain.
 
@@ -330,7 +330,7 @@ Each needs control a public network does not give. INTERIM rules apply; the desi
 | R3 | A step of a member's exit reorganised out mid-path | X-1 | The step counts as missing again, is rebroadcast; dates recomputed | P3, P4, P7 |
 | R4 | Fee pressure while a path is half published: the test fills both mempools above the anchor-only package rate | X-2 | The step waits; `exit_step_late` when its INTERIM `step_due` passes; with a wallet coin (later) it would climb. Records how long a coinless step waits | P3, P7 mempool filler |
 | R5 | The last-block edges: the member's path finishes in block H_leaf − (B − 1), and in another run one block late; the host's spend at tip H_leaf − 1 (refused) and H_leaf (accepted) | H-2 INTERIM (audit's S31) | The host can first win at exactly vector X1's height | P3, P5 |
-| R6 | Every member exits at once at 128 and 512 members, mempools full | U-3 | Every path confirms, no conflict between siblings' identical shared steps and children; ledger balances | `tree_regtest`-style driver: the core in one process, not 512 programs (section 3, P8). Needs terms with deeper shapes than T1's 16 members |
+| R6 | Every member exits at once at 128 and 256 members (owner, 2026-11-26), mempools full | U-3 | Every path confirms, no conflict between siblings' identical shared steps and children; ledger balances | `tree_regtest`-style driver: the core in one process, not 256 programs (section 3, P8; runs and timings in `docs/notes/r6-mass-exit.md`). Needs terms with deeper shapes than T1's 16 members |
 | R7 | A stranger's child on a published step's anchor; the free pin by the next pre-signed level | X-2, `exit.md` 5.5 | The foreign child is classed S9b, never `at_risk`; at 0.1 sat/vB the anchor-only child evicts the next level on 29.0 and 29.1 | P3, P7 |
 | R8 | Package floors: S12 steps 2 and 3 on nodes at 1 and 0.1 sat/vB, on 29.0 and 29.1 | — | The table of what each version accepts, against `exit.md` 5.9's claims | P2, P7 |
 
@@ -351,7 +351,7 @@ Each needs control a public network does not give. INTERIM rules apply; the desi
 | S11 | `--test-restore-from` (exists), `--test-start-as-restore` (#54); P6g `--test-replay-propose` | — | 2 min | No | — | — |
 | S12 | none | P2 probe, P4 | 2 min per node pair | **Yes** | ≈ 240 sat | < 1 h |
 | S13 | none (shim hide, P7) | — | 15 min | No | — | — |
-| R1 to R8 | P7 helpers | P3 to P5 | minutes each; R6 longer [M owed] | No | — | — |
+| R1 to R8 | P7 helpers | P3 to P5 | minutes each; R6 longer [M: `docs/notes/r6-mass-exit.md`] | No | — | — |
 
 One signet milestone pass (two runs of S1, S2 at both depths, S5, S12, and the full life of 6.3) costs about **7,500 sat** in fees [R], and needs about 0.9 million sat of capital in flight at once if run in parallel (section 6.2).
 
@@ -430,7 +430,7 @@ Every one: test build only; in `TEST_STRINGS`; a program test that shows the swi
 | P6b | `--test-fund-after-blocks N` | host | S6 | Broadcasts the funding N blocks after the last ack | wallet port |
 | P6c | `--test-funding-rate SATKVB`, `--test-funding-child SATKVB` | host | S7 | Funds at the given rate (test build may go below the term's floor); adds a child on the change, sent as a package | wallet port, P2 |
 | P6d | `--test-replace-funding SATKVB` | host | S8, R2 | Right after the funding, a replacement spending one funding input back to the host (the spend-back builder) | wallet port |
-| P6e | `--test-abort-after-partials` | host | S9 | Sends `round_abort` after collecting every partial signature, before `round_complete` | **K1, #95 and #98** (the round's first steps change) |
+| P6e | `--test-abort-after-partials` | host | S9 | A node-level hook: once every member has sent its partial signature, the host calls `gz_sign_cancel` before combining them (the round aborts, no `round_complete`) | **K1, #95 and #98** (the round's first steps change) |
 | P6f | `--test-withhold-ack` | member | S10 | Signs, never sends `round_ack` | K1 (#95, #98) |
 | P6g | `--test-replay-propose` | host | S11 | Resends a journaled `round_propose` to a member that reconnects | K1 (#95, #98), #54 |
 
@@ -444,8 +444,8 @@ S13 needs no program switch: the hiding is in the test's shim (P7), so the progr
 - Depends on: #57 for the workflow.
 
 ### P8. The mass-exit driver for R6 (main)
-- `tests/regtest/` gains a driver that builds a 128- and a 512-member tree with the core in one process (as `tree_regtest.c` does for T1), signs it with test keys, and publishes every member's path at once against one node with a full mempool; P1 checks the totals.
-- Needs terms whose shapes reach 512 members (`terms.md` shape table; `tree_shapes` already builds to 1,000 [`TESTING.md` Part 1]).
+- `tests/regtest/` gains a driver that builds a 128- and a 256-member tree (owner, 2026-11-26; `docs/notes/r6-mass-exit.md`) with the core in one process (as `tree_regtest.c` does for T1), signs it with test keys, and publishes every member's path at once against one node with a full mempool; P1 checks the totals.
+- Needs terms whose shapes reach 256 members (`terms.md` shape table; `tree_shapes` already builds to 1,000 [`TESTING.md` Part 1]).
 - Depends on: P1, P3.
 
 ### P9. Stuck fundings, host-only (integration; owner decision 17c)
@@ -456,7 +456,7 @@ S13 needs no program switch: the hiding is in the test's shim (P7), so the progr
   - the warning when there is no speed-up handle and the rate is within 2× of the higher of the floor and the servers' current mempool minimum;
   - "Speed up" by CPFP only;
   - the countdown to the funding deadline, amber and red;
-  - the chain port's "current minimum fee" read.
+  - the chain port's "current minimum fee" read, from `/v1/fees/recommended` (`minimumFee`), which S7 run d needs.
 - **Tests first:** S7 runs a to f, with b2 (2.7). The funding engine's plan check and the signer's adopt check accept a host-keyed speed-up anchor and a funding with no change, with tests for each. No member check changes, and a test shows that a member's verdict is the same for each funding shape.
 - **Depends on:** the wallet port (integration), P2 for packages, #55 for the views.
 
@@ -508,7 +508,7 @@ Signet run 1's factory (funding `26a86fc0…`, 82,811 sat, three members, root o
 
 ### 6.2 Parallelism
 
-- **Regtest:** each test starts its own nodes in its own folder, so tests run side by side in CI shards without sharing a chain. The full S1 to S13 set is about 45 minutes of runner time [R]; R6 at 512 members is not measured yet.
+- **Regtest:** each test starts its own nodes in its own folder, so tests run side by side in CI shards without sharing a chain. The full S1 to S13 set is about 45 minutes of runner time [R]; R6 at 128 and 256 members is measured in `docs/notes/r6-mass-exit.md`.
 - **Signet:** one host folder per fault switch, because a switch applies to the whole process; several factories per host folder where no switch is used (a host already runs two lobbies at once [M: `program_slice1` case 3]). Members are separate processes on the build server.
 
 Signet milestone set, run in parallel from one start:
@@ -556,6 +556,5 @@ No question is open.
 - Nothing was built or run for it. Every regtest time is an estimate [R]; the signet times come from run 1's 16-minute confirmation and 30-minute burial.
 - Whether either public signet operator accepts `POST /txs/package`: that is S12's job. The research note's mention of a mempool.space package path was not checked against its own documentation.
 - The funding needed at host + 9 (whether the 16-member shape pads leaves): check with `tools/spec-vectors.py` or the program's own message before funding.
-- Whether `--test-commands`' `raw-kind` can carry a whole message (for S11 without P6g).
 - Whether the funding engine's H11 path reuses exactly one old input (S9 asserts it; read only in outline here).
 - The 29.0 behaviour that S7, S12 and R8 depend on, beyond what `tools/regtest-tree.py`'s header records for a 1 sat/vB floor on 29.1.
