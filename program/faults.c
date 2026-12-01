@@ -279,6 +279,19 @@ void gzp_fault_chain(gzp_chain_t *c, const gzp_options_t *o, const gz_event_t *e
     }
 }
 
+int gzp_fault_send(const gzp_options_t *o, const gz_link_t *link, uint16_t kind, const uint8_t scope[32],
+                   const uint8_t *records, size_t len)
+{
+    (void)link;
+    (void)records;
+    (void)len;
+    if (o->test_withhold_ack && kind == 76) {   /* GZ_KIND_ROUND_ACK */
+        gzp_log("test-withhold-ack dropped scope=%02x%02x%02x%02x", scope[0], scope[1], scope[2], scope[3]);
+        return 1;
+    }
+    return 0;
+}
+
 int gzp_fault_send_now(gzp_chain_t *c, const char *label, const uint8_t *tx, size_t len)
 {
     gz_broadcast_result r;

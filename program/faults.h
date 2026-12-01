@@ -29,6 +29,9 @@
  *                       child spends the funding's change (output 1) whole
  *                       back to its own script, at SATKVB sat/kvB on its own
  *                       size (S7). The funding's own broadcast follows as usual.
+ *   --test-withhold-ack member: signs as usual, but every round_ack (kind
+ *                       76) it would send is dropped (S10 part 2): the host
+ *                       never has its ack.
  *
  * The funding is known by its txid: a plan the wallet port signed (the
  * engine broadcasts what sign_plan gave it, at once). A spend-back is a
@@ -56,6 +59,9 @@ int gzp_fault_broadcast(gzp_chain_t *c, const gzp_options_t *o, const uint8_t *t
 /* After a BROADCAST action was sent (queued through `c`): what a switch sends
  * right after it. */
 void gzp_fault_after_broadcast(gzp_chain_t *c, const gzp_options_t *o, const uint8_t *tx, size_t len);
+/* A SEND action: 1 if a switch took it (it is not sent), 0 to send it as usual. */
+int gzp_fault_send(const gzp_options_t *o, const gz_link_t *link, uint16_t kind, const uint8_t scope[32],
+                   const uint8_t *records, size_t len);
 /* A chain event the node has been given: a new tip may send what is held
  * (through `c`, as a BROADCAST would). */
 void gzp_fault_chain(gzp_chain_t *c, const gzp_options_t *o, const gz_event_t *ev);

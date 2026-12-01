@@ -477,6 +477,11 @@ static void execute(void *ctx, const gz_action_t *a)
         size_t len = a->u.send.records.len;
         uint8_t *padded = NULL;
         int r;
+#ifdef GZP_TEST_BUILD
+        /* The fault switches (faults.h): a message they take is not sent. */
+        if (gzp_fault_send(ex->opt, &a->u.send.link, a->u.send.kind, a->u.send.scope,
+                           a->u.send.records.data, a->u.send.records.len)) break;
+#endif
         if (ex->starting) {
             /* The start resends nothing since contract v2 (rule 6): counted. */
             ex->resent++;
