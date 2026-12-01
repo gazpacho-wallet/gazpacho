@@ -341,8 +341,9 @@ gzt_err gzt_funding_prevout(const gzt_funding *f, uint32_t i, uint64_t *amount, 
 
 gzt_err gzt_funding_spend_back(const secp256k1_context *ctx, const gzw_xprv *master,
                                const gzt_funding *f, uint32_t i, const uint8_t *dest,
-                               size_t dest_len, uint64_t fee, const uint8_t aux32[32],
+                               size_t dest_len, uint64_t fee, uint64_t max_fee, const uint8_t aux32[32],
                                uint8_t *out, size_t cap, size_t *len_out) {
+    (void)max_fee;   /* step 1: not checked */
     uint8_t buf[GZT_MAX_TX_BYTES];
     size_t len = 0;
     gzt_tx *work = NULL;

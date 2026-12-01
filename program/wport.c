@@ -476,7 +476,7 @@ static int w_spend_back(void *ctx, const uint8_t txid[32], uint32_t index, uint6
         gzw_xprv m;
         ok = out_of(w, 1, ci, &dest) && master_now(w, &m) &&
              gzt_funding_spend_back(w->secp, &m, f, index, dest.script_pubkey, sizeof dest.script_pubkey, fee,
-                                    aux, out, cap, out_len) == GZT_OK;
+                                    fee, aux, out, cap, out_len) == GZT_OK;
         gzw_wipe(&m, sizeof m);
         OPENSSL_cleanse(aux, sizeof aux);
     }

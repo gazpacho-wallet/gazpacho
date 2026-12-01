@@ -90,6 +90,7 @@ typedef struct {
     size_t n_coins;
     gzt_funding plans[GZP_WPORT_PLANS];
     uint8_t used[GZP_WPORT_PLANS];
+    uint64_t plan_feerate[GZP_WPORT_PLANS];   /* the engine's rate it was planned or adopted at */
     uint32_t next_change;
     int published;                /* a coin list has been published (scan or invent) */
     uint32_t burial;              /* the funding engine's B: change counts once this deep */

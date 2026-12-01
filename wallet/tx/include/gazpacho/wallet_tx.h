@@ -362,10 +362,13 @@ gzt_err gzt_funding_prevout(const gzt_funding *f, uint32_t i, uint64_t *amount, 
    input i of the funding alone to dest (a witness program of this wallet,
    never the factory's script), paying exactly fee, signed and verified, in
    the segwit form.  Its nSequence signals replacement.  GZT_ERR_DUST if what
-   is left is below dest's dust limit; GZT_ERR_SCRIPT for a bad dest. */
+   is left is below dest's dust limit; GZT_ERR_SCRIPT for a bad dest.
+   max_fee: the most the caller lets it pay, from no field of the journal;
+   GZT_ERR_FEE_CEILING above it, or for a max_fee of 0, before signing
+   (F2, the boundary review of PR 101). */
 gzt_err gzt_funding_spend_back(const secp256k1_context *ctx, const gzw_xprv *master,
                                const gzt_funding *f, uint32_t i, const uint8_t *dest,
-                               size_t dest_len, uint64_t fee, const uint8_t aux32[32],
+                               size_t dest_len, uint64_t fee, uint64_t max_fee, const uint8_t aux32[32],
                                uint8_t *out, size_t cap, size_t *len_out);
 
 /* One input of a funding being adopted: the output it spends, and the path

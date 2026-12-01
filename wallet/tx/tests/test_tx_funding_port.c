@@ -6,6 +6,7 @@
 #include "gazpacho/wallet_tx.h"
 
 static int fails;
+#define MAXF UINT64_C(1000000)   /* a spend-back's fee ceiling the tests' fees stay under */
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "%s:%d: CHECK(%s)\n", __FILE__, __LINE__, #c); fails++; } } while (0)
 
 static secp256k1_context *ctx;
@@ -120,28 +121,28 @@ static void test_spend_back(void)
     uint64_t w, vs;
     memset(aux, 1, 32);
     CHECK(gzw_bip86_output_from_master(ctx, &master, GZW_NET_SIGNET, 0, 1, 2000, &dest, NULL));
-    CHECK(gzt_funding_spend_back(ctx, &master, &f, 0, dest.script_pubkey, 34, 12, aux, out, sizeof out, &n) == GZT_ERR_STATE);
+    CHECK(gzt_funding_spend_back(ctx, &master, &f, 0, dest.script_pubkey, 34, 12, MAXF, aux, out, sizeof out, &n) == GZT_ERR_STATE);
     CHECK(gzt_funding_build(ctx, &master, &r, coins, 3, aux, &f) == GZT_OK);
-    CHECK(gzt_funding_spend_back(ctx, &master, &f, 0, dest.script_pubkey, 34, 12, aux, out, sizeof out, &n) == GZT_OK);
+    CHECK(gzt_funding_spend_back(ctx, &master, &f, 0, dest.script_pubkey, 34, 12, MAXF, aux, out, sizeof out, &n) == GZT_OK);
     CHECK(gzt_tx_parse(out, n, &parsed) == GZT_OK && parsed.n_in == 1 && parsed.n_out == 1);
     CHECK(memcmp(parsed.in[0].prev_txid, coins[0].txid, 32) == 0 && parsed.in[0].prev_vout == 0);
     CHECK(parsed.out[0].value == 300000 - 12 && parsed.in[0].witness_count == 1 && parsed.in[0].witness[0].len == 64);
     CHECK(parsed.in[0].sequence == 0xfffffffdu && parsed.version == 2);
     CHECK(gzt_tx_weight(&parsed, &w, &vs) == GZT_OK && vs == 111);
     /* Never to the factory, never below dust, never past the inputs. */
-    CHECK(gzt_funding_spend_back(ctx, &master, &f, 0, factory, 34, 12, aux, out, sizeof out, &n) == GZT_ERR_SCRIPT);
-    CHECK(gzt_funding_spend_back(ctx, &master, &f, 0, dest.script_pubkey, 34, 300000 - 100, aux, out, sizeof out, &n) ==
+    CHECK(gzt_funding_spend_back(ctx, &master, &f, 0, factory, 34, 12, MAXF, aux, out, sizeof out, &n) == GZT_ERR_SCRIPT);
+    CHECK(gzt_funding_spend_back(ctx, &master, &f, 0, dest.script_pubkey, 34, 300000 - 100, MAXF, aux, out, sizeof out, &n) ==
           GZT_ERR_DUST);
-    CHECK(gzt_funding_spend_back(ctx, &master, &f, 1, dest.script_pubkey, 34, 12, aux, out, sizeof out, &n) == GZT_ERR_ARG);
-    CHECK(gzt_funding_spend_back(ctx, &master, &f, 0, dest.script_pubkey, 34, 12, aux, out, 20, &n) == GZT_ERR_BUFFER);
+    CHECK(gzt_funding_spend_back(ctx, &master, &f, 1, dest.script_pubkey, 34, 12, MAXF, aux, out, sizeof out, &n) == GZT_ERR_ARG);
+    CHECK(gzt_funding_spend_back(ctx, &master, &f, 0, dest.script_pubkey, 34, 12, MAXF, aux, out, 20, &n) == GZT_ERR_BUFFER);
     /* A fee above the input, and a destination that is not a witness program. */
-    CHECK(gzt_funding_spend_back(ctx, &master, &f, 0, dest.script_pubkey, 34, 300001, aux, out, sizeof out, &n) ==
+    CHECK(gzt_funding_spend_back(ctx, &master, &f, 0, dest.script_pubkey, 34, 300001, MAXF, aux, out, sizeof out, &n) ==
           GZT_ERR_DUST);
     {
         uint8_t p2pkh[25] = {0x76, 0xa9, 0x14};
         p2pkh[23] = 0x88;
         p2pkh[24] = 0xac;
-        CHECK(gzt_funding_spend_back(ctx, &master, &f, 0, p2pkh, 25, 12, aux, out, sizeof out, &n) == GZT_ERR_SCRIPT);
+        CHECK(gzt_funding_spend_back(ctx, &master, &f, 0, p2pkh, 25, 12, MAXF, aux, out, sizeof out, &n) == GZT_ERR_SCRIPT);
     }
     gzt_funding_wipe(&f);
 }
@@ -318,7 +319,7 @@ static void test_adopt(void)
     CHECK(gzt_funding_release(ctx, &master, &f, f.info.txid, aux, out2, sizeof out2, &n2) == GZT_OK);
     CHECK(n == n2 && memcmp(out, out2, n) == 0);   /* the same signed funding */
     CHECK(gzw_bip86_output_from_master(ctx, &master, GZW_NET_SIGNET, 0, 1, 2000, &dest, NULL));
-    CHECK(gzt_funding_spend_back(ctx, &master, &g, 0, dest.script_pubkey, 34, 12, aux, out, sizeof out, &n) == GZT_OK);
+    CHECK(gzt_funding_spend_back(ctx, &master, &g, 0, dest.script_pubkey, 34, 12, MAXF, aux, out, sizeof out, &n) == GZT_OK);
     /* refused: the change is not at that index; a key path that is not the
      * input's; an input worth less than the outputs; inputs miscounted */
     CHECK(gzt_funding_adopt(ctx, &master, GZT_NET_SIGNET, 0, tx, len, in, ni, 51, ceil, aux, &g) == GZT_ERR_KEY);
