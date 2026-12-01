@@ -1814,6 +1814,86 @@ static void test_gate_refused_ready(void)
     w_free(1);
 }
 
+/* The host sets the lobby's values again (the same values, a new version):
+ * every member's current digest changes. */
+static int host_set_same_values(const terms_t *t)
+{
+    slot_t *s = slot(0, t);
+    uint8_t vals[8 * GZ_TERMS_MAX_ADJ];
+    size_t n;
+    if (!s) return -1;
+    n = s->lobby.h.values.n_values;
+    for (size_t k = 0; k < n; k++) gz_put_u64(vals + 8 * k, s->lobby.h.values.val[k].value);
+    h_arg_t a[2] = {{12, t->scope, 32}, {14, vals, 8 * n}};
+    return w_cmd(0, GZ_CMD_LOBBY_SET_VALUES, a, 2);
+}
+
+/* The AT_JOIN gate is bound to the terms the person saw (RULE-NODE:GATE_DIGEST;
+ * kills sg-gate-digest-off and sg-refused-ready-rebinds, which no test reached
+ * before #89's CI ran these mutants).
+ *
+ * Why the existing tests missed them. test_at_join_key_hook readies for the
+ * shown values and then for other values, but the second ready is refused at
+ * its own digest check (RULE-NODE:READY_SEEN_DIGEST), before the gate is
+ * touched; and the lobby's current terms never change behind an open gate,
+ * so the gate's own compare in ls_may_answer is never asked a question it
+ * could answer wrongly. A refused ready that had rebound the gate (the only
+ * way to reach the restore) needs a ready for the current values that the
+ * lobby itself refuses; no test made one.
+ *
+ * 1. The member readies for the values shown: the gate opens for that digest.
+ * 2. The host sets new values (a new version): the gate does not answer for
+ *    them. The member is not ready, and no factory key exists for them.
+ * 3. A ready for the new values that the lobby refuses (it is made to refuse
+ *    by marking the member not joined, a state the lobby refuses a ready in):
+ *    the gate keeps the digest it had, not the refused ready's.
+ * 4. The person readies for the new values: the gate opens for them. */
+static void test_gate_bound_to_terms(void)
+{
+    terms_t t;
+    uint8_t d[32], d2[32];
+    secp256k1_keypair f, kc;
+    w_reset();
+    w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    w_node_engine(1, 1, GZ_MEMBER_SIGNING_AT_JOIN, GZ_TEST_SIGN_UNFINISHED);
+    w_node(2, 2, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    w_node(3, 3, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    for (int n = 0; n <= 3; n++) CHECK(w_start(n) == GZ_OK);
+    make_terms(&t, 4, 4, 5000);
+    CHECK(host_open(&t, 0) == 200);
+    for (int n = 1; n <= 3; n++) CHECK(member_join(n, &t) == 200);
+    w_run(4000, 100);
+    slot_t *s = slot(1, &t);
+    CHECK(s && N[1].n->sign_on && s->lobby.m.have_terms);
+    if (!s) { w_free(3); return; }
+    memcpy(d, s->lobby.m.current_digest, 32);
+    /* 1 */
+    CHECK(ready_seen(1, &t, d) == 200 && s->gate_open && s->gate_have && memcmp(s->gate_digest, d, 32) == 0);
+    w_run(1000, 100);
+    CHECK(member_ready(1, &t) == 1 && host_ready(&t) == 3);
+    /* 2 */
+    CHECK(host_set_same_values(&t) == 200);
+    w_run(2000, 100);
+    memcpy(d2, s->lobby.m.current_digest, 32);
+    CHECK(memcmp(d2, d, 32) != 0);                          /* the member has the new values */
+    CHECK(host_ready(&t) == 2);                             /* the gate does not answer for them: the other two re-ready, not this one */
+    CHECK(memcmp(s->gate_digest, d, 32) == 0);              /* still bound to what the person saw */
+    CHECK(gz_sg_keys(N[1].n, t.scope, d2, &f, &kc) == 0);   /* no factory key for the new values */
+    /* 3 */
+    s->lobby.m.joined = 0;
+    CHECK(ready_seen(1, &t, d2) == 409);
+    s->lobby.m.joined = 1;
+    CHECK(s->gate_have && memcmp(s->gate_digest, d, 32) == 0);   /* the refused ready did not rebind */
+    CHECK(gz_sg_keys(N[1].n, t.scope, d2, &f, &kc) == 0);
+    /* 4 */
+    CHECK(ready_seen(1, &t, d2) == 200 && memcmp(s->gate_digest, d2, 32) == 0);
+    w_run(1000, 100);
+    CHECK(member_ready(1, &t) == 1 && gz_sg_keys(N[1].n, t.scope, d2, &f, &kc) == 1);
+    CHECK(gz_sg_keys(N[1].n, t.scope, d, &f, &kc) == 0);    /* and none for the old values */
+    no_errors(3);
+    w_free(3);
+}
+
 /* ---- 7. a slot left out at a start keeps its place (review B of PR 44, H1) ---------- */
 
 /* The key port cannot give a slot's keys at a start, and gives them again
@@ -4725,6 +4805,145 @@ static void test_funds_auto_start(void)
     w_free(3);
 }
 
+/* A tip event to node n at this height: the funds recheck's trigger. */
+static void w_tip(int n, uint32_t height)
+{
+    gz_event_t ev;
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_CHAIN;
+    ev.u.chain.kind = GZ_CHAIN_NEW_TIP;
+    ev.u.chain.height = height;
+    CHECK(w_event(n, &ev) == GZ_OK);
+}
+
+/* Review B of #55, second pass, M-2: a lobby that waits for the host's funds when its
+ * deadline comes ends there, cancel reason 5, the host could not fund it by the deadline
+ * (messages.md 6.10; review B of #106, L-1). It ends in the deadline second itself, not a
+ * second later (L-2, mutant funds-deadline-strict). No ready check starts later when the
+ * coins come back: a factory never starts after the date its members agreed it would start by. */
+static void test_funds_blocked_past_deadline(void)
+{
+    terms_t t;
+    char id[GZ_LOCAL_ID_MAX + 1], aid[GZ_LOCAL_ID_MAX + 8];
+    wview_t *w;
+    gz_bytes_t v;
+    w_world(3, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    make_terms(&t, 3, 3, 0);                                       /* its deadline is ten minutes away */
+    CHECK(host_open(&t, 0) == 200 && slot(0, &t));
+    if (!slot(0, &t)) { w_free(3); return; }
+    snprintf(id, sizeof id, "%s", lid(0, &t));
+    snprintf(aid, sizeof aid, "att_%s", id + 4);
+    FUNDS[0] = 1;                                                  /* the coins dropped since the open */
+    for (int n = 1; n <= 3; n++) CHECK(member_join(n, &t) == 200);
+    w_run(4000, 100);
+    CHECK(host_ready(&t) == 3 && host_state(&t) == GZ_LOBBY_OPEN && slot(0, &t)->funds_blocked);   /* before its deadline */
+    {
+        uint64_t dl_ms = (uint64_t)slot(0, &t)->lobby.h.terms.deadline * 1000;
+        uint64_t to = dl_ms - 1000;                                /* a second before the deadline */
+        CHECK(dl_ms > NOW + 2000 && (to - NOW) % 100 == 0);
+        w_run((to - NOW) / 1000 * 1000, 1000);
+        w_run(to - NOW, 100);                                      /* exactly there, no step past it */
+        CHECK(NOW == to);
+        CHECK(host_state(&t) == GZ_LOBBY_OPEN && slot(0, &t)->funds_blocked);
+        w_run(1500, 100);                                          /* the deadline second itself, still short: it ends */
+    }
+    CHECK(host_state(&t) == -1 && h_records_of(&N[0], GZ_REC_FREEZE) == 0);
+    w = view_of(0, GZ_VIEW_HOST_LOBBY, id);
+    CHECK(w && vf8(w, GZ_VHL_STAGE) == GZ_LOBBY_CANCELLED && vf(w, GZ_VHL_END_REASON, &v) && gz_get_u16(v.data) == 5);
+    w = view_of(0, GZ_VIEW_ATTENTION, aid);
+    CHECK(!w || w->gone);
+    FUNDS[0] = 0;                                                  /* the coins come back: nothing starts */
+    w_tip(0, 1001);
+    w_run(2000, 100);
+    CHECK(host_state(&t) == -1 && h_records_of(&N[0], GZ_REC_FREEZE) == 0);
+    no_errors(3);
+    w_free(3);
+}
+
+/* ... and its Low: the wait for funds ends when the rule stops asking for a start. A pause,
+ * then a member leaving below the target: each time funds_blocked and host_funds_short
+ * clear, and a tip asks the wallet nothing. */
+static void test_funds_blocked_clears(void)
+{
+    terms_t t;
+    char aid[GZ_LOCAL_ID_MAX + 8];
+    wview_t *w;
+    w_world(3, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    make_terms(&t, 3, 3, 3805);
+    CHECK(host_open(&t, 0) == 200 && slot(0, &t));
+    if (!slot(0, &t)) { w_free(3); return; }
+    snprintf(aid, sizeof aid, "att_%s", lid(0, &t) + 4);
+    FUNDS[0] = 1;
+    for (int n = 1; n <= 3; n++) CHECK(member_join(n, &t) == 200);
+    w_run(4000, 100);
+    CHECK(host_ready(&t) == 3 && host_state(&t) == GZ_LOBBY_OPEN && slot(0, &t)->funds_blocked);
+    w = view_of(0, GZ_VIEW_ATTENTION, aid);
+    CHECK(w && !w->gone && vf8(w, GZ_VAT_CODE) == GZ_ATT_HOST_FUNDS_SHORT);
+    /* the host pauses: no start is asked for, so nothing waits for funds */
+    CHECK(w_pause(0, 1, "FundsBlockPauseOn1") == 200);
+    w_run(1000, 100);
+    CHECK(host_state(&t) == GZ_LOBBY_OPEN && !slot(0, &t)->funds_blocked);
+    w = view_of(0, GZ_VIEW_ATTENTION, aid);
+    CHECK(w && w->gone);
+    FUNDS_ASKED[0] = 0;
+    w_tip(0, 1001);
+    w_run(500, 100);
+    CHECK(FUNDS_ASKED[0] == 0);
+    /* resumed, the target asks again and waits again */
+    CHECK(w_pause(0, 0, "FundsBlockPauseOff") == 200);
+    w_run(1000, 100);
+    CHECK(host_state(&t) == GZ_LOBBY_OPEN && slot(0, &t)->funds_blocked && FUNDS_ASKED[0] != 0);
+    w = view_of(0, GZ_VIEW_ATTENTION, aid);
+    CHECK(w && !w->gone && vf8(w, GZ_VAT_CODE) == GZ_ATT_HOST_FUNDS_SHORT);
+    /* a member leaves: below the target before the deadline, the rule waits */
+    {
+        h_arg_t s3[1] = {{12, t.scope, 32}};
+        CHECK(w_req(3, GZ_CMD_LOBBY_LEAVE, "FundsBlockLeave001", "/api/v1/lobbies/x/leave", 1, s3, 1) == 200);
+    }
+    w_run(2000, 100);
+    CHECK(host_state(&t) == GZ_LOBBY_OPEN && host_ready(&t) == 2 && !slot(0, &t)->funds_blocked);
+    w = view_of(0, GZ_VIEW_ATTENTION, aid);
+    CHECK(w && w->gone);
+    FUNDS_ASKED[0] = 0;
+    w_tip(0, 1002);
+    w_run(500, 100);
+    CHECK(FUNDS_ASKED[0] == 0 && host_state(&t) == GZ_LOBBY_OPEN);
+    no_errors(3);
+    w_free(3);
+}
+
+/* The wait for funds also ends when the funds come back but no ready check can start: the host's
+ * key will not sign the check, so the lobby stays Open with a start still due. Only the funds
+ * answer itself clears the wait then (ls_funds_ok; mutant funds-blocked-never-cleared): the
+ * attention item host_funds_short goes, and the lobby waits for its key, not for coins. */
+static void test_funds_ok_without_start(void)
+{
+    terms_t t;
+    char aid[GZ_LOCAL_ID_MAX + 8];
+    wview_t *w;
+    w_world(3, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    make_terms(&t, 3, 3, 3807);
+    CHECK(host_open(&t, 0) == 200 && slot(0, &t));
+    if (!slot(0, &t)) { w_free(3); return; }
+    snprintf(aid, sizeof aid, "att_%s", lid(0, &t) + 4);
+    FUNDS[0] = 1;
+    for (int n = 1; n <= 3; n++) CHECK(member_join(n, &t) == 200);
+    w_run(4000, 100);
+    CHECK(host_ready(&t) == 3 && host_state(&t) == GZ_LOBBY_OPEN && slot(0, &t)->funds_blocked);
+    w = view_of(0, GZ_VIEW_ATTENTION, aid);
+    CHECK(w && !w->gone && vf8(w, GZ_VAT_CODE) == GZ_ATT_HOST_FUNDS_SHORT);
+    FUNDS[0] = 0;                                                  /* the coins are back ... */
+    SIGN_FAIL[0] = 1;                                              /* ... but the host's key will not sign */
+    w_tip(0, 1001);
+    w_run(1000, 100);
+    SIGN_FAIL[0] = 0;
+    CHECK(host_state(&t) == GZ_LOBBY_OPEN && h_records_of(&N[0], GZ_REC_FREEZE) == 0);   /* no check started */
+    CHECK(slot(0, &t) && !slot(0, &t)->funds_blocked);
+    w = view_of(0, GZ_VIEW_ATTENTION, aid);
+    CHECK(w && w->gone);
+    w_free(3);
+}
+
 /* Review B of #98: the host's factory key is the pair's second key (key_index + 1), never the first, which
  * is its contribution role's index (mutant ls-factory-key-is-contribution). */
 static void test_k1_host_factory_index(void)
@@ -4952,6 +5171,77 @@ static void test_k1_host_keys_after_restore(void)
     w_free(0);
 }
 
+
+/* The real engine's begin at the host refuses with no chain tip (review of
+ * #89, L1; kills sg-begin-no-tip). The host runs the signing engine itself
+ * (outcome 0: no stand-in); the members need none, since the host stops
+ * before any proposal. Nothing in this world gives the host a tip. */
+static void test_begin_needs_tip(void)
+{
+    terms_t t;
+    w_reset();
+    w_node_engine(0, 0, GZ_MEMBER_SIGNING_AUTO, 0);
+    for (int n = 1; n <= 3; n++) w_node(n, n, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    for (int n = 0; n <= 3; n++) CHECK(w_start(n) == GZ_OK);
+    CHECK(N[0].n->sign_on && N[0].n->tip == 0);
+    make_terms(&t, 3, 3, 11);   /* three members fill it (target and minimum count members); the deadline within the run */
+    CHECK(host_open(&t, 0) == 200);
+    for (int n = 1; n <= 3; n++) CHECK(member_join(n, &t) == 200);
+    w_run(4000, 100);
+    CHECK(host_ready(&t) == 3);
+    w_run(60000, 500);   /* to the deadline: the ready window, the start, the hand-off to the engine */
+    CHECK(said(0, 0, "sign-begin-refused-no-tip") >= 1);
+    if (!said(0, 0, "sign-begin-refused-no-tip")) {   /* what the host said instead, to see why */
+        printf("  host state %d; its sign- lines:\n", host_state(&t));
+        for (size_t i = 0; i < N[0].n_log; i++)
+            if (N[0].log[i].a.kind == GZ_ACTION_NOTIFY && strstr(N[0].log[i].text, "sign")) printf("    %s\n", N[0].log[i].text);
+    }
+    w_free(3);
+}
+
+/* A key port that hands out a host key to anyone who asks: a member's node
+ * must still never take one (test_keys_own_role_only). */
+static int w_any_host_secret(void *ctx, uint8_t sec[32])
+{
+    (void)ctx;
+    memset(sec, 0x42, 32);
+    return 1;
+}
+
+/* gz_sg_keys answers only for a scope of this node's own role (review of #89,
+ * L1; kills sg-keys-any-role). Load never keys a lobby of the other role (a
+ * slot_opened of the other role is left out and wiped before its slot_closed
+ * could key it), so the check is a second guard: the test forges the keyed
+ * entry of an ended lobby with the other role directly. */
+static void test_keys_own_role_only(void)
+{
+    terms_t t;
+    secp256k1_keypair f, kc;
+    np_keyed_t *e;
+    w_reset();
+    w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    w_node_engine(1, 1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    for (int n = 0; n <= 1; n++) CHECK(w_start(n) == GZ_OK);
+    make_terms(&t, 3, 3, 5200);
+    e = &N[1].n->np.keyed[0];
+    memset(e, 0, sizeof *e);
+    e->used = 1;
+    e->seq = ++N[1].n->np.keyed_seq;
+    memcpy(e->scope, t.scope, 32);
+    e->epoch = 0;
+    e->index = 1;
+    e->host = 0;   /* the member's own role: the keys are given (the control) */
+    CHECK(gz_sg_keys(N[1].n, t.scope, NULL, NULL, &kc) == 1);
+    /* a host's ended lobby on a member: none, even though this port would hand
+     * out a host key (without the role check, gz_sg_keys would take it) */
+    N[1].n->cfg.keys.host_secret = w_any_host_secret;
+    e->host = 1;
+    CHECK(gz_sg_keys(N[1].n, t.scope, NULL, NULL, &kc) == 0);
+    CHECK(gz_sg_keys(N[1].n, t.scope, NULL, &f, &kc) == 0);
+    N[1].n->cfg.keys.host_secret = NULL;
+    memset(e, 0, sizeof *e);
+    w_free(1);
+}
 int main(int argc, char **argv)
 {
     unsigned long events = argc > 1 ? strtoul(argv[1], NULL, 10) : 20000;
@@ -4969,6 +5259,9 @@ int main(int argc, char **argv)
     test_set_aside_zero();
     test_funds_no_wallet_start();
     test_funds_auto_start();
+    test_funds_blocked_past_deadline();
+    test_funds_blocked_clears();
+    test_funds_ok_without_start();
     test_two_lobbies();
     test_cancel_and_tombstone();
     test_refusals();
@@ -5013,6 +5306,9 @@ int main(int argc, char **argv)
     test_sign_needs_secp();
     test_timer_of_ended_lobby();
     test_gate_refused_ready();
+    test_gate_bound_to_terms();
+    test_begin_needs_tip();
+    test_keys_own_role_only();
     test_hostile(events, seed);
     test_ready_over_limit();
     test_k1_factory_at_first_ready();

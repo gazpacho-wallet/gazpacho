@@ -282,8 +282,8 @@ api-signing-version-unchecked	core/node/api.c	    if (gz_get_u32(b.data) != c->a
 api-local-id-not-loaded	core/node/api.c	                memcpy(s->view.local_id, w.data, w.len);\n	
 api-local-id-repeats	core/node/api.c	        if (!lid_by_id(c, id, 20) && !seen_by_id(c, id, 20)) break;	        break;	1
 api-unknown-even-taken	core/node/api.c	        return rec->type & 1 ? GZ_OK : GZ_ERR_CORRUPT;	        return GZ_OK;
-host-pause-ignored	core/lobby/host.c	    if (h->cfg.paused && h->cfg.paused(h->cfg.seat_ctx))\n	    if (0)\n
-host-pause-no-cancel	core/lobby/host.c	        return now_ms(h) / 1000 >= h->terms.deadline ? end_lobby(h, 2, out) : GZ_OK;	        return GZ_OK;
+host-pause-ignored	core/lobby/host.c	    if (paused) return	    if (0) return
+host-pause-no-cancel	core/lobby/host.c	? end_lobby(h, 2, out) : GZ_OK;	? GZ_OK : GZ_OK;
 host-refusal-not-kept	core/lobby/host.c	        s->refused = m->reason;\n	
 key-skip-none	core/node/lobbyslot.c	    for (uint32_t k = 0; k < LS_KEY_TRIES; k++) {	    for (uint32_t k = 0; k < 1; k++) {
 key-skip-overlaps	core/node/lobbyslot.c	c->np.highest_index + 1 + 2 * k)	c->np.highest_index + 1 + k)
@@ -394,13 +394,9 @@ ls-alloc-ceiling-host	core/node/lobbyslot.c	    if (c->np.highest_index >= GZ_LS
 # equivalent ls-alloc-ceiling-host: with highest_index == GZ_LS_KEY_INDEX_MAX, the one value where > and >= differ, the open goes on to ls_init_next, whose first candidate np_next_first(highest_index + 1) is at least 0xfffffff1 (np_next_first never moves down), so ls_init_next refuses it (first > 0xfffffff0) before gz_ls_init; the slot is wiped and the answer is 503 no_key with nothing saved, as at the ceiling check. In between only fields of the free slot are written. Second guard at ls_init_next (8d96e60); equivalent while it stays: remove that guard and this mutant comes back. The check stays as #87's L1
 ls-alloc-ceiling-member	core/node/lobbyslot.c	    if (c->np.highest_index >= GZ_LS_KEY_INDEX_MAX) return np_command_result(out, cmd, 503, "no_key");	    if (c->np.highest_index > GZ_LS_KEY_INDEX_MAX) return np_command_result(out, cmd, 503, "no_key");	2
 # equivalent ls-alloc-ceiling-member: with highest_index == GZ_LS_KEY_INDEX_MAX, the one value where > and >= differ, the join goes on to ls_init_next, whose first candidate np_next_first(highest_index + 1) is at least 0xfffffff1 (np_next_first never moves down), so ls_init_next refuses it (first > 0xfffffff0) before gz_ls_init; the slot is wiped and the answer is 503 no_key with nothing saved, as at the ceiling check. In between only fields of the free slot are written. Second guard at ls_init_next (8d96e60); equivalent while it stays: remove that guard and this mutant comes back. The check stays as #87's L1
-# untested sg-gate-digest-off: the AT_JOIN gate's digest compare (RULE-NODE:GATE_DIGEST) with the current terms changed behind an open gate; no test of tools/mutate-node.py's list reaches that case (CI run of #89). Follow-up test: #89's list
 # untested sg-accepted-only-off: the real engine's member builder (sg_build); the node's unit tests here run rounds through the signing stand-in (test_sign_outcome set), which never calls it. Follow-up test: #89's list
 # untested sg-outcome-to-member-failed: the real engine's outcome to a member slot (sg_deliver); the stand-in reports its own outcomes, so no unit test here reaches it. Follow-up test: #89's list
-# untested sg-refused-ready-rebinds: restoring the gate's old digest when a later bind under AT_JOIN is refused after the key was taken; no test of tools/mutate-node.py's list reaches that case (CI run of #89). Follow-up test: #89's list
-# untested sg-keys-any-role: gz_sg_keys' role check; slots of the other role are left out at load and cannot be opened, so it is reached only through an ended lobby's keyed record of the other role, which no unit test here forges. Follow-up test: #89's list
 # untested sg-outcome-not-queued: the real engine's outcome while the slot is busy or deferred (sg_queue); the stand-in never reports into a busy slot. Follow-up test: #89's list
-# untested sg-begin-no-tip: the real engine's host-side begin with no chain tip (sg_begin); the node's unit tests here run rounds through the signing stand-in, which does not call it. Follow-up test: #89's list
 # --- #55's merge of main: the host's funds check (#80) and the join-ready factory key
 funds-open-unchecked	core/node/lobbyslot.c	    if (funds_refused(c, i, gz_fund_set_aside_sat(&s->lobby.h.terms), cmd, out, &st)) {	    if (0 && funds_refused(c, i, gz_fund_set_aside_sat(&s->lobby.h.terms), cmd, out, &st)) {
 funds-start-unchecked	core/node/lobbyslot.c	    if (funds_refused(c, i, aside, cmd, out, &st)) return st;	    if (0 && funds_refused(c, i, aside, cmd, out, &st)) return st;
@@ -412,7 +408,12 @@ derive-fail-gate-open	core/node/lobbyslot.c	        if (!derived) {\n           
 gate-secret-not-wiped	core/node/lobbyslot.c	    for (size_t i = 0; i < sizeof s->gate_secret; i++) v[i] = 0;	    (void)v;
 seat-end-gate-kept	core/node/lobbyslot.c	        !gz_lobby_member_check_in_flight(&s->lobby.m))\n        gate_close(c, s);	        !gz_lobby_member_check_in_flight(&s->lobby.m))\n        (void)0;
 # --- review B of #55: the automatic start's funds check (M-1), and review A's L2
-funds-auto-unchecked	core/lobby/host.c	    if (rule == GZ_RULE_CHECK && h->cfg.funds_ok && !h->cfg.funds_ok(h->cfg.seat_ctx)) return GZ_OK;	    if (0) return GZ_OK;
+funds-auto-unchecked	core/lobby/host.c	    if (rule == GZ_RULE_CHECK && h->cfg.funds_ok && !h->cfg.funds_ok(h->cfg.seat_ctx))\n        return now_ms(h)	    if (0)\n        return now_ms(h)
+funds-deadline-kept	core/lobby/host.c	? end_lobby(h, 5, out) : GZ_OK;   /* M-2 */	? GZ_OK : GZ_OK;   /* M-2 */
+funds-deadline-strict	core/lobby/host.c	return now_ms(h) / 1000 >= h->terms.deadline ? end_lobby(h, 5, out)	return now_ms(h) / 1000 > h->terms.deadline ? end_lobby(h, 5, out)
+funds-deadline-reason-2	core/lobby/host.c	? end_lobby(h, 5, out) : GZ_OK;   /* M-2 */	? end_lobby(h, 2, out) : GZ_OK;   /* M-2 */
+funds-wait-kept-after-leave	core/node/lobbyslot.c	if (st == GZ_OK && s->host && s->funds_blocked && !gz_lobby_host_start_due(&s->lobby.h))	if (0)
+start-due-ignores-pause	core/lobby/host.c	    if (h->cfg.paused && h->cfg.paused(h->cfg.seat_ctx)) return 0;	    if (0) return 0;
 funds-recheck-off	core/node/composite.c	        if (st == GZ_OK && c->cfg.host) st = gz_ls_funds_recheck(c, out);\n	
 funds-attention-off	core/node/view.c	        if (s->funds_blocked && s->lobby.h.state == GZ_LOBBY_OPEN) code = GZ_ATT_HOST_FUNDS_SHORT;   /* the more pressing */\n	
 funds-blocked-never-cleared	core/node/lobbyslot.c	    s->funds_blocked = r != 0;	    s->funds_blocked |= r != 0;
