@@ -2171,8 +2171,11 @@ static void test_journal_feerate(void)
  * restart: it is the engine's own rate. */
 static void test_spend_back_rate_not_journal(void)
 {
-    ft_t *t = ft_new(1, GZ_HOST_FUNDING_AUTO), *u;
-    gz_event_t e = ev_tip(700);
+    /* as test_confirm_deadline, across a restart: never signed, so the
+     * spend-back is at the ordinary rate, 12 sat on 111 vB at the engine's
+     * 100 sat/kvB, not 555,000 at the journal's 5,000,000 */
+    ft_t *t = ft_new(1, GZ_HOST_FUNDING_CONFIRM), *u;
+    gz_event_t e = ev_tip(300);
     gz_bytes_t v;
     CHECK(ft_ev(t, &e) == GZ_OK);
     (void)host_fund(t, SCOPE_A, 0);
@@ -2180,10 +2183,12 @@ static void test_spend_back_rate_not_journal(void)
     CHECK(v.len == 8);
     if (v.len == 8) gz_put_u64((uint8_t *)(uintptr_t)v.data, 5000000);   /* 50,000 sat/vB */
     u = ft_restart(t);
-    e = ev_tip(737);   /* past the deadline, unseen: abandoned, a spend-back at the ordinary rate */
+    e = ev_tip(300 + 37);
     CHECK(ft_ev(u, &e) == GZ_OK);
-    drain(u);
-    CHECK(u->w.sb_n == 1 && u->w.last_sb_fee <= gz_fund_fee(u->cfg.feerate, 200));
+    e = ev_tick();
+    CHECK(ft_ev(u, &e) == GZ_OK);
+    CHECK(ft_saved_state(u) == GZ_FUND_ST_ABANDONED);
+    CHECK(u->w.sb_n == 1 && u->w.last_sb_fee == 12);
     free(u);
     free(t);
 }
