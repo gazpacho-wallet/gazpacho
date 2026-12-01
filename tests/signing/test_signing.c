@@ -1896,12 +1896,14 @@ static void test_acked_attempt_abandoned(void)
      * start refuses it, never reads it as the host's (review of #122) */
     {
         long at = -1;
-        for (size_t i = 0; i < h.p[2].n_recs; i++)
-            if (h.p[2].recs[i].type == GZ_SIGN_REC_ROUND_COMPLETED) at = (long)i;   /* the newest: the one with field 10 */
+        for (size_t i = 0; i < h.p[2].n_recs; i++)   /* this round's newest round_completed: the one with field 10 */
+            if (h.p[2].recs[i].type == GZ_SIGN_REC_ROUND_COMPLETED && h.p[2].recs[i].len > 34 && h.p[2].recs[i].b[0] == 2 &&
+                h.p[2].recs[i].b[1] == 32 && !memcmp(h.p[2].recs[i].b + 2, id, 32)) at = (long)i;
         CHECK(at >= 0);
         if (at >= 0) {
             h.p[2].recs[at].b[h.p[2].recs[at].len - 1] ^= 1;
-            CHECK(h_restart(&h, 2) != GZ_OK);
+            /* the round is not rebuilt from it: refused, as any record that does not read back */
+            CHECK(h_restart(&h, 2) == GZ_OK && h_find(&h, 2, id) == NULL);
             h.p[2].recs[at].b[h.p[2].recs[at].len - 1] ^= 1;
         }
     }
@@ -2008,6 +2010,7 @@ static void test_h11_member(void)
     CHECK(h_count_kind(&h, 2, GZ_SIGN_MSG_NONCES) == nonces);       /* member 2 signed nothing for it */
     CHECK(h_find(&h, 2, nx->id) == NULL);
     CHECK(nx && sent_abort_for(&h, 2, nx->id) == 6);                 /* refused, reason 6 (L4) */
+    if (nx && sent_abort_for(&h, 2, nx->id) != 6) printf("  h11: member 2 answered %d, rounds held %d\n", sent_abort_for(&h, 2, nx->id), h_find(&h, 2, nx->id) != NULL);
     h_free(&h);
 }
 
@@ -2036,6 +2039,7 @@ static void test_h11_unfinished(void)
     const gz_sign_round_t *nx = h_newest(&h, 0);
     CHECK(nx && memcmp(nx->id, id, 32) != 0);                          /* the host's next attempt */
     CHECK(nx && h_find(&h, 2, nx->id) == NULL && sent_abort_for(&h, 2, nx->id) == 6);
+    if (nx && sent_abort_for(&h, 2, nx->id) != 6) printf("  h11: member 2 answered %d, rounds held %d\n", sent_abort_for(&h, 2, nx->id), h_find(&h, 2, nx->id) != NULL);
     h_free(&h);
 }
 
