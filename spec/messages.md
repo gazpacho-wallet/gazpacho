@@ -737,6 +737,7 @@ An unknown code is read as "other". Codes are listed, not open-ended, so that a 
 |---|---|
 | No partial signature sent in this round | Erase secret nonces; Aborted; the identifier stays refused |
 | A partial signature sent | Record it, change nothing: Unfinished (`signing-round.md` section 7). For creation the member keeps watching the funding txid and every input outpoint of `funding_tx` (`signing-round.md` section 12.1). If one of those inputs is spent by another buried transaction, the funding can never exist and the round is **Dead**; if the unfinished deadline passes first, it is **Abandoned** |
+| Acked (Complete), its funding not yet seen | Unfinished, as the row above: the round is kept and its funding watched until it is Abandoned or Dead (`signing-round.md` 12.1). The host gave this attempt up (another member withheld its ack, `signing-round.md` section 10), so the member's lobby leaves Funding for this check and takes the host's next one: an unresolved attempt of the same lobby does not block the next (`safety-rule.md` C10). If the abandoned funding is buried after all, the creation is live as any late funding is (C11) |
 
 The host, on a member's `round_abort`: removes the member from the attempt and runs a new attempt within the signing budget, on a new funding outpoint if any partial signature was released. Duplicates: ignore.
 

@@ -1824,6 +1824,46 @@ static void test_ack_signature(void)
     h_free(&h);
 }
 
+/* Spec section 10 and messages.md 7.9 (S10 part 2): a member that withholds its ack costs the
+ * attempt; the host aborts it and starts again without that member. A member that had acked
+ * the abandoned attempt (Complete, awaiting a funding that will not come) records the host's
+ * abort as Unfinished, keeps the round (its funding is still watched until Abandoned or Dead,
+ * C10), and tells its lobby Retry, so the lobby takes the next check: an unresolved attempt
+ * of the same lobby does not block the next one. Before, it ignored the abort and its lobby
+ * stayed in Funding for good, never answering the host's next attempt. */
+static void test_acked_attempt_abandoned(void)
+{
+    harness_t h;
+    uint8_t id[32];
+    h_init(&h, 3);
+    CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
+    memcpy(id, h_newest(&h, 0)->id, 32);
+    while (h.nq) {
+        if (h.q[0].from == 1 && h_kind_of(h.q[0].b, h.q[0].len) == GZ_SIGN_MSG_ACK) h_drop_msg(&h, 0);   /* member 1 withholds */
+        else h_deliver(&h, 0, 0);
+    }
+    const gz_sign_round_t *m2 = h_find(&h, 2, id);
+    CHECK(m2 && m2->state == GZ_SIGN_ROUND_COMPLETE);
+    size_t before = h.builder.m_n_outcomes[2];
+    CHECK(before >= 1 && h.builder.m_outcomes[2][before - 1] == GZ_SIGN_OUTCOME_FUNDING);   /* its lobby went to Funding */
+    for (uint32_t k = 0; k <= h.deadline_ticks + 1 && h_find(&h, 0, id)->state == GZ_SIGN_ROUND_COMPLETE; k++) {
+        h_tick(&h, 0);
+        h_flush(&h, 100000);
+    }
+    CHECK(h_find(&h, 0, id)->state == GZ_SIGN_ROUND_FAILED);          /* the host gave the attempt up */
+    m2 = h_find(&h, 2, id);
+    CHECK(m2 && m2->state == GZ_SIGN_ROUND_UNFINISHED);               /* recorded, the round kept: Unfinished */
+    CHECK(h.builder.m_n_outcomes[2] == before + 1 && h.builder.m_outcomes[2][before] == GZ_SIGN_OUTCOME_RETRY);
+    /* a second abort for it changes nothing more */
+    h_ticks(&h, 3);
+    CHECK(h.builder.m_n_outcomes[2] >= before + 1 && h.builder.m_outcomes[2][before] == GZ_SIGN_OUTCOME_RETRY);
+    size_t retries = 0;
+    for (size_t k = before; k < h.builder.m_n_outcomes[2] && k < 8; k++)
+        retries += h.builder.m_outcomes[2][k] == GZ_SIGN_OUTCOME_RETRY;
+    CHECK(retries == 1);
+    h_free(&h);
+}
+
 /* Mutants H78 and H79: what the host tells the next attempt about released
  * partial signatures (H11: a new funding outpoint after any release). None in
  * the nonce step; possible once a nonce set went out, though no tier is done;
@@ -1970,7 +2010,7 @@ int main(int argc, char **argv)
     SECTION("crashes", test_crashes());
     SECTION("restores", test_restores());
     SECTION("errors", (test_errors(), test_eviction_order(), test_restart_keeps_unfinished(), test_handoff_calls(), test_key_gone_mid_round(), test_abort_blame(), test_result_foreign_item(), test_proposal_scope(),
-                       test_blame_across_attempts(), test_deadline_abort(), test_proposal_too_long(), test_ack_signature(), test_released(),
+                       test_blame_across_attempts(), test_deadline_abort(), test_proposal_too_long(), test_ack_signature(), test_acked_attempt_abandoned(), test_released(),
                        test_message_scope(), test_early_partials(), test_bad_ack_rate(), test_many_rounds(g_quick ? 60 : 1000)));
     printf("  illegal-argument callbacks: %d\n", g_illegal);
     CHECK(g_illegal == 0);

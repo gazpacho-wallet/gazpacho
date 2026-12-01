@@ -867,7 +867,10 @@ gz_status_t gz_lobby_member_restore(gz_lobby_member_t *m, const gz_record_t *rec
             return GZ_ERR_CORRUPT;
         if (m->stale_seat) return GZ_OK;              /* an older epoch's round */
         if (x[0] == GZ_LOBBY_OPEN) {                  /* the same rule as live */
-            if (holds_check(m, f.v[3])) spend_start(m, f.v[3]);
+            if (holds_check(m, f.v[3])) {
+                if (m->round_state == GZ_LOBBY_FUNDING) m->round_state = 0;   /* an acked attempt the host gave up */
+                spend_start(m, f.v[3]);
+            }
         }
         else m->round_state = m->lobby_state = x[0];
         return GZ_OK;
@@ -910,7 +913,13 @@ gz_status_t gz_lobby_member_round_result(gz_lobby_member_t *m, int outcome, cons
         m->round_state = m->lobby_state = st8;
         return note2(out, GZ_NOTE_SEAT, (uint8_t)m->lobby_state, (uint8_t)m->seat_state);
     }
-    if (m->ended || m->round_state >= GZ_LOBBY_FUNDING) return gz_la_cmd_refused(out, GZ_CMD_ROUND_RESULT, m->lobby_state);
+    /* Funding is final but for one case: a Retry for the very check this member acked, when
+     * the host gave that attempt up before funding it (another member withheld its ack; spec
+     * section 10, messages.md 7.9). Its round stays unresolved and watched in the signing
+     * engine; the lobby takes the next check (safety-rule.md C10). Active never goes back. */
+    if (m->ended || m->round_state == GZ_LOBBY_ACTIVE ||
+        (m->round_state == GZ_LOBBY_FUNDING && (outcome != GZ_LOBBY_ROUND_RETRY || !holds_check(m, check_id))))
+        return gz_la_cmd_refused(out, GZ_CMD_ROUND_RESULT, m->lobby_state);
     /* A Retry for the check the member holds (its start, or its answer when
      * the proposal came without a start): that check is spent, the next
      * check's start is new. A Retry for another check, an older one whose
@@ -919,6 +928,12 @@ gz_status_t gz_lobby_member_round_result(gz_lobby_member_t *m, int outcome, cons
         gz_lr_int(&w, 4, GZ_LOBBY_OPEN, 1);
         gz_lr_put(&w, 6, check_id, 32);
         TRY(gz_lr_save(out, GZ_REC_LOBBY_STATE, &w));
+        if (m->round_state == GZ_LOBBY_FUNDING) {
+            m->round_state = 0;
+            spend_start(m, check_id);
+            if (locked(m)) TRY(lock_out(m, out));
+            return note2(out, GZ_NOTE_SEAT, (uint8_t)m->lobby_state, (uint8_t)m->seat_state);
+        }
         spend_start(m, check_id);
         /* The check is over: with a closed gate the seat leaves the count
          * now, and the person readies again (composite-node.md 12.2). */

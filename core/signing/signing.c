@@ -1581,9 +1581,18 @@ static void member_message(gz_sign_t *e, const gz_link_t *link, const gz_sign_ms
     case GZ_SIGN_MSG_RESULT: member_result(e, r, m, bytes, len, em); break;
     case GZ_SIGN_MSG_COMPLETE: member_complete(e, r, m, bytes, len, em); break;
     case GZ_SIGN_MSG_ABORT:
-        if (signed_by(e, m, r->def.participants[0].contribution_key) && r->state == GZ_SIGN_ROUND_ACTIVE &&
-            r->tier_state[r->tier] == GZ_SIGN_TIER_NONCES)
+        if (!signed_by(e, m, r->def.participants[0].contribution_key)) break;
+        if (r->state == GZ_SIGN_ROUND_ACTIVE && r->tier_state[r->tier] == GZ_SIGN_TIER_NONCES)
             member_fail(e, r, GZ_SIGN_WHY_HOST_ABORT, em);    /* after a partial signature: Unfinished, never Aborted */
+        else if (r->state == GZ_SIGN_ROUND_COMPLETE) {
+            /* Acked, and the host gave the attempt up (another member withheld its ack: spec
+             * section 10). messages.md 7.9: recorded, nothing else changes; the round is
+             * Unfinished, its funding still watched until Abandoned or Dead (12.1, C10). The
+             * lobby, told Funding at the ack, hears Retry: the next attempt is not blocked by
+             * this unresolved one (safety-rule.md C10). */
+            r->state = GZ_SIGN_ROUND_UNFINISHED; r->why = GZ_SIGN_WHY_HOST_ABORT; r->ticks = 0;
+            report_of(e, GZ_SIGN_OUTCOME_RETRY, r->def.outer_digest, r->check_id, r->attempt, r, 1, em);   /* RULE:ACKED_ABORT_RETRY */
+        }
         break;
     default: break;
     }
