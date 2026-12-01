@@ -522,6 +522,9 @@ static void execute(void *ctx, const gz_action_t *a)
 #endif
         chain_answer(ex, gzp_chain_broadcast(ex->chain, a->u.broadcast.tx.data, a->u.broadcast.tx.len),
                      "chain-backlog-full");
+#ifdef GZP_TEST_BUILD
+        if (!ex->fatal) gzp_fault_after_broadcast(ex->chain, ex->opt, a->u.broadcast.tx.data, a->u.broadcast.tx.len);
+#endif
         break;
     case GZ_ACTION_WATCH_TX: {
         char hex[65];
