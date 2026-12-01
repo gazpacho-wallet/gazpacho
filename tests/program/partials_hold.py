@@ -121,8 +121,12 @@ def restore_mid_round(exe, work):
         m1 = ms["m1"]
         check(m1.wait_for(r"test-drop kind=%d" % ROUND_COMPLETE_KIND, timeout=120) is not None,
               "%s: m1's round is in flight (partials out, the host's round_complete dropped)" % name)
-        e = m1.wait_for(r"key-epoch seq=\d+ epoch=([0-9a-f]{8})", timeout=5)
-        e0 = e.group(1) if e else None
+        # e0: the epoch m1's round runs under, the last key_epoch line before the stop
+        e0 = None
+        for line in list(m1.lines):
+            mm = re.search(r"key-epoch seq=\d+ epoch=([0-9a-f]{8})", line)
+            if mm:
+                e0 = mm.group(1)
         check(e0 is not None, "%s: m1's epoch before the restore is known" % name)
         check(m1.count(r"key-secret epoch=%s" % e0) >= 1, "%s: m1 derived its keys for the round (the control)" % name)
         m1.stop()
@@ -132,37 +136,65 @@ def restore_mid_round(exe, work):
             return
         words = os.path.join(w.work, "m1-words.jrn")
         shutil.copyfile(src, words)                       # the backup: the journal as it stands (the device keeps its guard file)
-        m1 = w.member("m1", "--member-signing", "auto", "--tip", str(TIP), "--test-log-sends", "1",
-                      "--test-restore-from", words, *tick)
+        flags = ("--member-signing", "auto", "--tip", str(TIP), "--test-log-sends", "1") + tick
+
+        def quiet(m, when, barrier_scope):
+            """After a window of several signing ticks and lobby timers, a positive barrier (a leave the node
+            answers), then nothing of the old epoch in this process's whole run."""
+            time.sleep(5)
+            mk = m.mark()
+            m.send(cmd(LEAVE, (12, barrier_scope)))
+            check(m.wait_for(r"command-result id=\S+ status=\d+", timeout=10, start=mk) is not None,
+                  "%s, %s: the node answers after the window (the barrier)" % (name, when))
+            check(m.count(r"key-secret epoch=%s" % e0) == 0, "%s, %s: no secret derived under the old epoch" % (name, when))
+            check(m.count(r"test-send kind=\d+ scope=%s" % t.tag) == 0,
+                  "%s, %s: nothing sent for the lobby: no nonce, partial, ack or resend" % (name, when))
+            check(m.count(r"start-resend") == 0, "%s, %s: nothing resent at the start" % (name, when))
+            check(m.count(r"sign-(begin|outcome|refused) scope=%s" % t.tag) == 0,
+                  "%s, %s: the old round is not resumed" % (name, when))
+
+        def rejoin_and_leave(m, when):
+            """The person joins the lobby again (a new slot, a new key pair) and leaves it. Were the old
+            round's exposure unresolved (its partials were out), the leave would be refused (409 too_late)."""
+            mk_j = m.mark()
+            w.join(m, t)
+            rj = m.wait_for(r"command-result id=\S+ status=(\d+)", timeout=10, start=mk_j)
+            check(rj is not None and rj.group(1) == "200" and
+                  m.wait_for(r"slot-opened scope=%s .*role=member" % t.tag, timeout=10, start=mk_j) is not None,
+                  "%s, %s: the person joins the lobby again: a new slot (join answered %s)"
+                  % (name, when, rj.group(1) if rj else None))
+            time.sleep(1)
+            mk_l = m.mark()
+            m.send(cmd(LEAVE, (12, t.scope)))
+            rl = m.wait_for(r"command-result id=\S+ status=(\d+)", timeout=10, start=mk_l)
+            check(rl is not None and rl.group(1) == "200", "%s, %s: its leave is answered 200, not too_late (got %s)"
+                  % (name, when, rl.group(1) if rl else None))
+            check(m.count(r"too_late", start=mk_l) == 0,
+                  "%s, %s: no too_late: the old round's exposure is Abandoned" % (name, when))
+
+        # A: the restored start
+        m1 = w.member("m1", *flags, "--test-restore-from", words)
         check(started(m1), "%s: m1 starts again, restored from its words" % name)
-        mk_r = m1.mark()
         r = m1.wait_for(r"restore-batch seq=\d+ epoch=([0-9a-f]{8})", timeout=10)
         check(r is not None and r.group(1) != e0, "%s: the restore draws a new epoch" % name)
         check(m1.wait_for(r"lobby-left-out scope=%s\S* .*why=stale_epoch" % t.tag, timeout=20) is not None,
               "%s: the old seat is left out, the person told (why=stale_epoch)" % name)
-        time.sleep(5)                                     # several signing ticks (100 ms) and lobby timers
-        check(m1.count(r"key-secret epoch=%s" % e0) == 0, "%s: no secret derived under the old epoch" % name)
-        check(m1.count(r"test-send kind=\d+ scope=%s" % t.tag) == 0,
-              "%s: nothing sent for the lobby: no nonce, no partial, no ack, no resend" % name)
-        check(m1.count(r"start-resend") == 0, "%s: nothing resent at the start" % name)
-        check(m1.count(r"sign-(begin|outcome|refused) scope=%s" % t.tag) == 0, "%s: the round is not resumed" % name)
-        # The round's exposure is not left waiting (review B of #98): the person joins the lobby again (a new
-        # slot, a new key pair) and then leaves it. Were the old round's exposure still unresolved, the leave
-        # would be refused while its partials are "out" (409 too_late); it is Abandoned at the restart, so the
-        # leave is answered 200 and the new slot closes.
-        mk_j = m1.mark()
-        w.join(m1, t)
-        rj = m1.wait_for(r"command-result id=\S+ status=(\d+)", timeout=10, start=mk_j)
-        check(rj is not None and rj.group(1) == "200" and
-              m1.wait_for(r"slot-opened scope=%s .*role=member" % t.tag, timeout=10, start=mk_r) is not None,
-              "%s: the person joins the lobby again: a new slot (join answered %s)" % (name, rj.group(1) if rj else None))
-        time.sleep(1)
-        mk_l = m1.mark()
-        m1.send(cmd(LEAVE, (12, t.scope)))
-        rl = m1.wait_for(r"command-result id=\S+ status=(\d+)", timeout=10, start=mk_l)
-        check(rl is not None and rl.group(1) == "200", "%s: its leave is answered 200, not too_late (got %s)"
-              % (name, rl.group(1) if rl else None))
-        check(m1.count(r"too_late", start=mk_l) == 0, "%s: no too_late: the old round's exposure is Abandoned" % name)
+        quiet(m1, "restored start", t.scope)
+        # B: an ordinary start while the seat is still left out (review A of #115, H1)
+        m1.stop()
+        m1 = w.member("m1", *flags)
+        check(started(m1), "%s: m1 starts again (no restore), the seat still left out" % name)
+        check(m1.wait_for(r"lobby-left-out scope=%s\S* .*why=stale_epoch" % t.tag, timeout=20) is not None,
+              "%s: the old seat is left out again" % name)
+        quiet(m1, "start after the restore", t.scope)
+        rejoin_and_leave(m1, "start after the restore")
+        # C: an ordinary start after the rejoin closed the old slot (review A of #115, H1): the old round is not
+        # loaded under the new slot's keys, and a fresh slot's leave is still answered 200
+        m1.stop()
+        m1 = w.member("m1", *flags)
+        check(started(m1), "%s: m1 starts again after the rejoin" % name)
+        quiet(m1, "start after the rejoin", bytes([0x5a]) * 32)
+        rejoin_and_leave(m1, "start after the rejoin")
         w.clean(name)
     finally:
         kill_all(w.procs)
