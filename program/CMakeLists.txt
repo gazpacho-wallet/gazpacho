@@ -284,6 +284,11 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_regtest_helpers
     COMMAND ${GZP_PY} ${GZP_T}/regtest_helpers.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/regtest_helpers)
   set_tests_properties(program_regtest_helpers PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+  # Slice 1.5 plan, the cases on regtest that need no program switch (S13: one of a member's
+  # two chain servers hides the funding); the others join as their pieces land.
+  add_test(NAME program_slice15
+    COMMAND ${GZP_PY} ${GZP_T}/slice15.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/slice15)
+  set_tests_properties(program_slice15 PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
   # F13 (H3): the key routing follows the signing setting in force, not --member-signing; real signing.
   add_test(NAME program_keys_setting
     COMMAND ${GZP_PY} ${GZP_T}/keys_setting.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/keys_setting)

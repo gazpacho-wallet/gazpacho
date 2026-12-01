@@ -20,6 +20,7 @@ on:
       - tests/program/regtest_kit.py
       - tests/program/regtest_helpers.py
       - tests/program/slice1.py
+      - tests/program/slice15.py
       - .github/workflows/regtest-helpers.yml
 
 permissions:
@@ -99,7 +100,7 @@ jobs:
         run: |
           set -eu
           export GZ_BITCOIN_BIN="$RUNNER_TEMP/core/29.1/bitcoin-29.1/bin"
-          ctest --test-dir build -R '^program_(slice1|sweep|host_funds|chain_throttle)$' --output-on-failure \
+          ctest --test-dir build -R '^program_(slice1|slice15|sweep|host_funds|chain_throttle)$' --output-on-failure \
             --no-tests=error -j 2
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
@@ -108,6 +109,7 @@ jobs:
           path: |
             build/program/regtest_helpers
             build/program/slice1
+            build/program/slice15
             build/program/sweep
             build/program/host_funds
             build/program/chain_throttle
