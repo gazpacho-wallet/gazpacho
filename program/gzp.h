@@ -120,6 +120,7 @@ typedef struct {
     int test_funding_child;        /* host: the funding sent first with a child on its change, at this sat/kvB */
     int test_withhold_ack;         /* member: every round_ack it would send is dropped (faults.h) */
     int test_replay_propose;       /* host: each round_propose sent again to peers that connect later (faults.h) */
+    int test_abort_after_partials; /* host: the node cancels the round instead of taking its last partials */
     int test_sign_delay_ms;        /* ... reported this long after the hand-off */
     int test_ready_cap;            /* a member's ready built in this many bytes (an over-limit ready: K1) */
     int test_sign_tick_ms;         /* the signing engine's tick (0: its own, 1 s) */

@@ -1945,6 +1945,81 @@ static void test_bad_ack_rate(void)
     h_free(&h);
 }
 
+/* Slice 1.5 P6e: gz_sign_partials_missing, the read-only query a host's node
+ * in a test build uses to cancel a round right before it would combine. A
+ * host round of two tiers, three members; member 2's partial signatures are
+ * held back at each tier in turn. While held, the host's engine names exactly
+ * one participant missing and says whether the tier is the last; a member's
+ * engine, another scope, the nonce step and a finished round answer 0. */
+static int bits_set(uint32_t v)
+{
+    int n = 0;
+    for (; v; v &= v - 1) n++;
+    return n;
+}
+
+static void test_partials_missing(void)
+{
+    harness_t h;
+    uint32_t miss = 0;
+    int last = -1, stalls = 0, stalls_last = 0, stalls_early = 0;
+    uint8_t other[32];
+    h_init(&h, 3);
+    CHECK(h_begin(&h, 2, 3, 0) == GZ_OK);
+    const gz_sign_round_t *r = h_newest(&h, 0);
+    const uint8_t *scope = r->def.outer_digest;
+    memcpy(other, scope, 32);
+    other[0] ^= 1;
+    /* the nonce step: no partial signature is awaited yet */
+    CHECK(r->tier_state[r->tier] != GZ_SIGN_TIER_SIGNED && gz_sign_partials_missing(h.p[0].e, scope, &miss, &last) == 0);
+    CHECK(gz_sign_partials_missing(NULL, scope, &miss, &last) == 0 && gz_sign_partials_missing(h.p[0].e, NULL, &miss, &last) == 0);
+    for (size_t guard = 0; guard < 400000 && r->state == GZ_SIGN_ROUND_ACTIVE; guard++) {
+        size_t i;
+        for (i = 0; i < h.nq; i++)
+            if (!(h.q[i].from == 2 && h_kind_of(h.q[i].b, h.q[i].len) == GZ_SIGN_MSG_PARTIALS)) break;
+        if (i < h.nq) { h_deliver(&h, i, 0); continue; }
+        if (!h.nq) break;
+        /* only member 2's partial signatures are left: the host waits for them */
+        stalls++;
+        CHECK(gz_sign_partials_missing(h.p[0].e, scope, &miss, &last) == 1);
+        CHECK(bits_set(miss) == 1 && miss == (uint32_t)1u << 2);
+        CHECK(last == (r->tier + 1 == r->def.n_tiers));
+        if (last) stalls_last++; else stalls_early++;
+        CHECK(gz_sign_partials_missing(h.p[0].e, other, &miss, &last) == 0);
+        CHECK(gz_sign_partials_missing(h.p[1].e, scope, &miss, &last) == 0);   /* a member's engine */
+        CHECK(gz_sign_partials_missing(h.p[2].e, scope, &miss, &last) == 0);
+        h_deliver(&h, 0, 0);
+    }
+    CHECK(stalls_last == 1 && stalls_early >= 1 && stalls == stalls_last + stalls_early);
+    h_flush(&h, 100000);
+    CHECK(r->state == GZ_SIGN_ROUND_DONE || r->state == GZ_SIGN_ROUND_COMPLETE);
+    CHECK(gz_sign_partials_missing(h.p[0].e, scope, &miss, &last) == 0);   /* finished: nothing is awaited */
+    h_free(&h);
+
+    /* A round cancelled while it waits for the last partial signatures (what the node's test hook
+     * does): it is no longer collecting, though its tier stays signed out. */
+    h_init(&h, 3);
+    CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
+    r = h_newest(&h, 0);
+    scope = r->def.outer_digest;
+    for (size_t guard = 0; guard < 400000; guard++) {
+        size_t i;
+        for (i = 0; i < h.nq; i++)
+            if (!(h.q[i].from == 2 && h_kind_of(h.q[i].b, h.q[i].len) == GZ_SIGN_MSG_PARTIALS)) break;
+        if (i >= h.nq) break;
+        h_deliver(&h, i, 0);
+    }
+    CHECK(h.nq > 0 && gz_sign_partials_missing(h.p[0].e, scope, &miss, &last) == 1 && last == 1);
+    {
+        gz_action_list_t l;
+        gz_action_list_init(&l, h_slots, 512, h_bytes, sizeof h_bytes);
+        CHECK(gz_sign_cancel(h.p[0].e, scope, &l) == GZ_OK);
+    }
+    CHECK(r->state != GZ_SIGN_ROUND_ACTIVE && r->tier_state[r->tier] == GZ_SIGN_TIER_SIGNED);
+    CHECK(gz_sign_partials_missing(h.p[0].e, scope, &miss, &last) == 0);
+    h_free(&h);
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 3 && !strcmp(argv[1], "replay-seeds")) return replay_seeds(argv[2]);
@@ -1971,7 +2046,7 @@ int main(int argc, char **argv)
     SECTION("restores", test_restores());
     SECTION("errors", (test_errors(), test_eviction_order(), test_restart_keeps_unfinished(), test_handoff_calls(), test_key_gone_mid_round(), test_abort_blame(), test_result_foreign_item(), test_proposal_scope(),
                        test_blame_across_attempts(), test_deadline_abort(), test_proposal_too_long(), test_ack_signature(), test_released(),
-                       test_message_scope(), test_early_partials(), test_bad_ack_rate(), test_many_rounds(g_quick ? 60 : 1000)));
+                       test_message_scope(), test_early_partials(), test_bad_ack_rate(), test_partials_missing(), test_many_rounds(g_quick ? 60 : 1000)));
     printf("  illegal-argument callbacks: %d\n", g_illegal);
     CHECK(g_illegal == 0);
     if (g_ctx) secp256k1_context_destroy(g_ctx);

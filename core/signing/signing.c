@@ -2929,6 +2929,12 @@ int gz_sign_partials_out(const gz_sign_t *e, const uint8_t scope[32])
     return unknown ? GZ_SIGN_OUT_UNKNOWN : GZ_SIGN_OUT_NONE;
 }
 
+int gz_sign_partials_missing(const gz_sign_t *e, const uint8_t scope[32], uint32_t *missing, int *last_tier)
+{
+    (void)e; (void)scope; (void)missing; (void)last_tier;
+    return 0;
+}
+
 int gz_sign_holds_scope(const gz_sign_t *e, const uint8_t scope[32])
 {
     if (!e || !scope) return 0;

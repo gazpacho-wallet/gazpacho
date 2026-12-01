@@ -314,6 +314,9 @@ typedef struct {
     uint32_t test_ready_cap;           /* test builds only: a member's ready is built in this many bytes (0: the
                                         * whole GZ_LOBBY_MAX_SAVED_MSG), so that an over-limit ready, a bug, is
                                         * seen as the node error it is (K1) */
+    uint32_t test_abort_after_partials;/* test builds only (GZ_TEST_KINDS): a host's node, once, does not
+                                        * deliver the partial signatures that would complete a round and
+                                        * cancels the round instead (Slice 1.5 P6e, S9) */
 } gz_node_config_t;
 
 /* Opaque, caller-allocated: gz_node_size() bytes, aligned for any object
