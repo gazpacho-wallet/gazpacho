@@ -132,7 +132,8 @@ int main(void)
         CHECK(!gzp_net_key(&n, 0, 1, sec, k0)); /* no key port: no per-lobby key */
         n.key_fn = gzp_keys_net_fn;
         n.key_ctx = &keys;
-        CHECK(gzp_net_key(&n, 0, 0, sec, k0) && gzp_keys_lobby_raw(&keys, 0, 0, s2, p2, NULL) && !memcmp(k0, p2, 33) &&
+        CHECK(!gzp_net_key(&n, 0, 0, sec, k0)); /* index 0 is no lobby's key (crypto review of #53, M1) */
+        CHECK(gzp_net_key(&n, 0, 5, sec, k0) && gzp_keys_lobby_raw(&keys, 0, 5, s2, p2, NULL) && !memcmp(k0, p2, 33) &&
               !memcmp(sec, s2, 32) && memcmp(k0, n.pub, 33) && memcmp(sec, priv, 32));
         CHECK(gzp_net_key(&n, 0, 1, NULL, k1) && gzp_net_key(&n, 0, 3, NULL, k3) && !gzp_net_key(&n, 9, 1, NULL, k1e));
         gzp_keys_set_epoch(&keys, 9);

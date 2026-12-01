@@ -765,7 +765,13 @@ int main(int argc, char **argv)
         gzp_net_set_listen(&net, opt.listen_host, opt.listen_port);
         gzp_log("host key=%s", hex);
     } else {
-        gzp_log("member key=%s host-peer=%016llx", hex, (unsigned long long)gzp_peer_id(opt.connect_key));
+#ifdef GZP_TEST_BUILD
+        if (opt.test_engines > 0) /* the test engines' single key is the one on the wire */
+            gzp_log("member key=%s host-peer=%016llx", hex, (unsigned long long)gzp_peer_id(opt.connect_key));
+        else
+#endif
+            /* A member's process key is never on the wire: not shown (crypto review of #53, L1). */
+            gzp_log("member transport-key=process host-peer=%016llx", (unsigned long long)gzp_peer_id(opt.connect_key));
     }
 
 
@@ -856,7 +862,14 @@ int main(int argc, char **argv)
             }
             OPENSSL_cleanse(priv, sizeof priv);
             gzp_hex(net.pub, 33, hex);
-            gzp_log("transport-key restored key=%s", hex);
+#ifdef GZP_TEST_BUILD
+            if (opt.role != GZP_ROLE_HOST && opt.test_engines == 0)
+#else
+            if (opt.role != GZP_ROLE_HOST)
+#endif
+                gzp_log("transport-key restored member-process same=1"); /* gzp_net_rekey checked it (L1) */
+            else
+                gzp_log("transport-key restored key=%s", hex);
             continue;
         }
         if (r == GZP_RUN_POISONED) {

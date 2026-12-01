@@ -91,11 +91,18 @@ static void vectors(const secp256k1_context *secp)
         CHECK(gzp_keys_lobby_raw(&k, KV_LOBBY[i].epoch, KV_LOBBY[i].index, sec, pub, &e) && e.why == GZP_KEYS_OK);
         CHECK(hexeq(sec, KV_LOBBY[i].sec, 32) && hexeq(pub, KV_LOBBY[i].pub, 33));
         /* Under the policy: only with the vector's epoch current. */
-        CHECK(gzp_keys_lobby(&k, KV_LOBBY[i].epoch, KV_LOBBY[i].index, NULL, pub, &e) == (KV_LOBBY[i].epoch == 0));
+        /* Index 0 is no lobby's key: pairs start at (1, 2) (crypto review of #53, M1). */
+        int usable = KV_LOBBY[i].index != 0;
+        CHECK(gzp_keys_lobby(&k, KV_LOBBY[i].epoch, KV_LOBBY[i].index, NULL, pub, &e) == (KV_LOBBY[i].epoch == 0 && usable));
         gzp_keys_set_epoch(&k, KV_LOBBY[i].epoch);
-        CHECK(gzp_keys_lobby(&k, KV_LOBBY[i].epoch, KV_LOBBY[i].index, sec, pub, &e) && hexeq(sec, KV_LOBBY[i].sec, 32) &&
-              hexeq(pub, KV_LOBBY[i].pub, 33));
-        CHECK(gzp_keys_net_fn(&k, KV_LOBBY[i].epoch, KV_LOBBY[i].index, sec, NULL) == 1 && hexeq(sec, KV_LOBBY[i].sec, 32));
+        if (usable)
+            CHECK(gzp_keys_lobby(&k, KV_LOBBY[i].epoch, KV_LOBBY[i].index, sec, pub, &e) && hexeq(sec, KV_LOBBY[i].sec, 32) &&
+                  hexeq(pub, KV_LOBBY[i].pub, 33));
+        else
+            CHECK(!gzp_keys_lobby(&k, KV_LOBBY[i].epoch, KV_LOBBY[i].index, sec, pub, &e) && e.why == GZP_KEYS_BAD_ARGUMENT &&
+                  all(sec, 0, 32) && all(pub, 0, 33));
+        CHECK(gzp_keys_net_fn(&k, KV_LOBBY[i].epoch, KV_LOBBY[i].index, sec, NULL) == usable &&
+              (!usable || hexeq(sec, KV_LOBBY[i].sec, 32)));
         memset(sec, 0xaa, 32);
         memset(pub, 0xaa, 33);
         CHECK(!gzp_keys_lobby(&k, KV_LOBBY[i].epoch ^ 1u, KV_LOBBY[i].index, sec, pub, &e) && e.why == GZP_KEYS_POLICY &&
@@ -194,20 +201,27 @@ static void networks_and_arguments(const secp256k1_context *secp)
 
 /* K2: one seed as host and as member shares no per-lobby key: a host's own
  * pairs are on 2', a member's on 0'; the host key is the same either way. */
-/* The member's process key (keys.md 4): the lobby key at (0, 0) on the member
- * branch, the same whatever the epoch, and none on a host. */
+/* The member's process key (keys.md 4; crypto review of #53, M1): its own branch
+ * 3', the first valid k, its vectors; no lobby key; the same whatever the epoch
+ * and the freeze; none on a host; none while locked. */
 static void process_key(const secp256k1_context *secp)
 {
     gzp_keys_t k;
     raw_t r;
     gzp_keys_err_t e;
     uint8_t s1[32], p1[33], s2[32], p2[33];
+    size_t i;
+    for (i = 0; i < sizeof KV_PROCESS / sizeof KV_PROCESS[0]; i++) {
+        CHECK(keys_over(&k, &r, secp, KV_PROCESS[i].seed, KV_PROCESS[i].net));
+        CHECK(gzp_keys_member_process(&k, s1, p1, &e) && hexeq(s1, KV_PROCESS[i].sec, 32) && hexeq(p1, KV_PROCESS[i].pub, 33));
+        gzp_keys_free(&k);
+    }
     CHECK(keys_over(&k, &r, secp, 1, GZW_NET_SIGNET));
-    CHECK(gzp_keys_member_process(&k, s1, p1, &e) && gzp_keys_lobby_raw(&k, 0, 0, s2, p2, &e) &&
-          !memcmp(s1, s2, 32) && !memcmp(p1, p2, 33));
+    CHECK(gzp_keys_member_process(&k, s1, p1, &e) && gzp_keys_lobby_raw(&k, 0, 0, s2, p2, &e) && memcmp(p1, p2, 33) != 0);
+    CHECK(gzp_keys_host(&k, s2, p2, NULL, &e) && memcmp(p1, p2, 33) != 0);
     gzp_keys_set_epoch(&k, 0x2a5f3c11u);
     gzp_keys_freeze(&k, 1);
-    CHECK(gzp_keys_member_process(&k, s2, p2, &e) && !memcmp(p1, p2, 33)); /* epoch and freeze do not matter */
+    CHECK(gzp_keys_member_process(&k, s2, p2, &e) && !memcmp(p1, p2, 33) && !memcmp(s1, s2, 32));
     gzp_keys_freeze(&k, 0);
     gzp_keys_set_role(&k, 1, 0);
     memset(s2, 0xaa, 32);

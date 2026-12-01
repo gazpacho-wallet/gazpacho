@@ -40,6 +40,11 @@ with tools/keys_ref.py, which shares no code with the program.
       the member does not start. 0x80000000 loads, gets no keys and is left out:
       it never comes back as a lobby and never connects. No node path reaches a
       generic key hook with such an index; their refusals (L2) are a second line.
+  11. A member (--test-engines 0) locks after its join and unlocks again
+      (crypto review of #53, M2): the lock wipes its transport key (zero=1),
+      the unlock gives back the same process key (gzp_net_rekey), and it
+      reconnects to the host with its lobby key. It never prints its process
+      key (L1): the key is derived (m/254315617'/2'/3'/k') and looked for in its output.
   6. One set of words as host and as member (keys.md 3, K2): a member made
      from the host's own words joins the host's lobby with two others; every
      seat is accepted and the lobby reaches Funding on the host and on that
@@ -411,6 +416,35 @@ def main():
         check(cs.count(r"ready incarnation=") == 0 and cs.count(r" connected peer=") == 0,
               "10: that member never starts, and never connects")
         cs.stop()
+        # 11. A member's lock and unlock ---------------------------------------------
+        seed_folder(os.path.join(w6.work, "lk"), "ff")  # step 2's words, in a fresh folder: pair (1, 2) again
+        t12 = L.Terms(w6.hkey, 609)
+        w6.open(h6, t12)
+        check(h6.wait_for(r"slot-opened scope=%s .*role=host" % t12.tag, timeout=10) is not None, "11: a lobby")
+        mk = h6.mark()
+        lk = w6.member("lk", "--member-signing", "auto", "--test-lock-after-command", "1")
+        procs.append(lk)
+        check(L.started(lk), "11: a member with --test-engines 0 starts")
+        check(lk.find(r"member transport-key=process host-peer=%s" % peer(w6.hkey))[0] is not None and
+              lk.count(r"member key=") == 0, "11: it names no transport key of its own (L1)")
+        w6.join(lk, t12)
+        so = lk.wait_for(r"slot-opened scope=%s .*role=member index=(\d+)" % t12.tag, timeout=20)
+        kc = lobby_key(0, int(so.group(1))) if so else "none"
+        lock = lk.index_of(r"test-lock after-drop", timeout=30)
+        wiped = lk.index_of(r"transport-key wiped zero=1 ", timeout=20, start=lock or 0)
+        check(so is not None and lock is not None and wiped is not None,
+              "11: its join answered (its pair from index %s), it locks, and the lock wipes its transport key"
+              % (so.group(1) if so else None))
+        back = lk.index_of(r"transport-key restored member-process same=1", timeout=60, start=wiped or 0)
+        check(back is not None, "11: the unlock gives back the same process key (gzp_net_rekey refuses any other)")
+        check(lk.wait_for(r"connected peer=%s key=%s outbound=1" % (peer(w6.hkey), w6.hkey), timeout=60,
+                          start=back or 0) is not None and
+              h6.wait_for(r"connected peer=%s key=%s" % (peer(kc), kc), timeout=30, start=mk) is not None,
+              "11: after the unlock it connects to the host again, with its lobby key %s..." % kc[:16])
+        check(lk.wait_for(r"lobby scope=%s role=member .*joined=1" % t12.tag, timeout=30, start=back or 0) is not None,
+              "11: and it is still in the lobby")
+        pk = pub(R.process(SEED_M, "signet")[1])
+        check(not any(pk in ln for ln in lk.lines), "11: its process key %s... appears in no output line (L1)" % pk[:16])
         # Step 9's member fails once on purpose (--test-node-error-on-command); every other process never.
         # Step 9's and step 10's forged member fail on purpose; every other process never.
         bad = [(p.name, ln) for p in procs if p is not rj and not p.name.startswith("cs-")

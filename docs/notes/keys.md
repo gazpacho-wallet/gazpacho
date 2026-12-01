@@ -19,8 +19,10 @@ m                                     BIP 32 master: HMAC-SHA512("Bitcoin seed",
 │       │       └── (i + 1)'          factory key (the MuSig2 key that signs the tree)
 │       ├── 1'                        the host's long-term key
 │       │   └── k'                    k the first valid of 0, 1, 2, ...
-│       └── 2'                        a host's own per-lobby pairs: the same shape as 0' (K2)
-│           └── epoch' / i', (i + 1)'
+│       ├── 2'                        a host's own per-lobby pairs: the same shape as 0' (K2)
+│       │   └── epoch' / i', (i + 1)'
+│       └── 3'                        a member's process key (the transport's own key; never on the wire)
+│           └── k'                    k the first valid of 0, 1, 2, ...
 └── 86'                               BIP 86: the on-chain wallet
     └── coin'                         0 mainnet, 1 every test network (BIP 44 coin type)
         └── 0'                        account 0
@@ -67,7 +69,7 @@ m                                     BIP 32 master: HMAC-SHA512("Bitcoin seed",
 ## 4. Per-lobby contribution and transport keys
 
 - **The member's transport key is the contribution key.** A member never listens. Each `CONNECT` names (epoch, index); the program derives that contribution secret, hands it to the transport for the connection's handshakes (`gz_peers_connect`), keeps it in the target table for reconnects under the same `CONNECT` (`messages.md` 2: reconnects reuse the key), and wipes it at `DISCONNECT`, at a restart from storage and at shutdown. A fresh pair per `CONNECT` is the node part's (contract v2 section 3).
-- **The member's process key.** The transport's configuration needs a static key even on a member, used only by a listener, and a member never listens. Since #54 the lock wipes the transport's key and the unlock gives it back only if it is the same key (`gzp_net_rekey`), so it is derived, not random: the lobby key at `m/254315617'/net'/0'/0'/0'` (epoch 0, index 0), which the core never allocates (pairs start at (1, 2)), so it is no lobby's key and is never shown on the wire (`gzp_keys_member_process`). The same function gives it at the start and at every re-key (`transport_key` in `main.c`). It replaces `transport.key` and #54's vault stand-in.
+- **The member's process key.** The transport's configuration needs a static key even on a member, used only by a listener, and a member never listens, so it is never on the wire and never shown. Since #54 the lock wipes the transport's key and the unlock gives it back only if it is the same key (`gzp_net_rekey`), so it is derived, not random (a random key would add no privacy, since nobody sees it, and would break the wipe at the lock): `m/254315617'/net'/3'/k'`, k the first valid, on a branch of its own, with no epoch and no lobby index by construction (`gzp_keys_member_process`; crypto review of #53, M1). `main.c`'s `transport_key` gives it at the start and at every re-key. A member's output names no transport key (L1). `gzp_keys_lobby` refuses index 0, which the core never allocates, as a second line.
 - **The host's transport key is the host key** (section 1), derived at start and held in the transport's configuration for the node's life, because every inbound handshake needs it. It does not change with the restore epoch: members pin it, and a restored host is the same host.
 - **Where the contribution secret comes from while the wallet is locked** (composite 12.2's P8 matter). Nowhere: a locked program runs no node (`storage-encryption.md` 8.1), so nothing needs a handshake. While storage is unlocked the contribution key is derived from the seed on demand, under every signing setting, including AT_JOIN with its gate closed (12.2: "available whenever the node runs"). No separate key or key file is needed.
 
@@ -118,10 +120,10 @@ The seed source is the storage layer while storage is unlocked (`storage-encrypt
 
 ## 9. Where the seed comes from, and the unlock interface
 
-`program/keys.h` defines a seed source: `int seed(void *ctx, uint8_t out[64])`, 1 with the BIP 39 seed (the caller wipes it) or 0 while there is none. Two implementations:
+`program/keys.h` defines a seed source: `int seed(void *ctx, uint8_t out[64])`, 1 with the BIP 39 seed (the caller wipes it) or 0 while there is none.
 
-- **Today (main):** the stand-in `wallet-seed.standin` (32 bytes of entropy, mode 0600, `datadir.h`), read once at start into the seed source's memory and wiped at exit, as `main.c`'s wallet check already reads it. `transport.key` is no longer read or written (an existing one is left alone and unused).
-- **With storage (S6, branch `s5-s6-program`):** the storage layer's unlocked seed. **`program/unlock.h` (commits `ee09595`, `4c72df2`, branch `p5-p6-api`) has no call that hands out the seed**: its jobs keep derived keys private (`job->keys`) and it exposes state, attempts, begin, finish, discard and lock. P8 needs one loop-thread call, valid only while the state is UNLOCKED, for example `int (*seed)(void *ctx, uint8_t out64[64])` (1, or 0 when locked; the caller wipes), or the equivalent for the key port to take the seed at `finish` of UNLOCK, CREATE and RESTORE and drop it at `lock`. **Reported; `unlock.h` is not changed here.**
+- **The program (since #54):** the wallet's unlocked seed through `program/unlock.h`'s `seed()`: `gzp_keys_seed_from_unlock(gzp_wallet_unlock_api(wallet))`. The program comes up locked and derives no key until the unlock (`program.md` 2); a lock wipes the transport's key and the unlock derives it again from the same source.
+- **The unit tests:** `program/keys_standin.c`, in the test build only, makes a seed from fixed entropy.
 
 ## 10. Tests
 
