@@ -980,7 +980,9 @@ static void test_definitions(int print)
  * run "test_signing golden-print", check what changed, update. Re-pinned in
  * P4.3: messages are envelopes on links from keys, proposals carry the check
  * and attempt, keys come per round from the hook, and the saved round state
- * changed (composite-node.md, P4.3 as built). */
+ * changed (composite-node.md, P4.3 as built). Re-pinned for #124: the world's funding spends the
+ * host coin as input 0 (H11, which members check); "trace-scenario K" with and without
+ * GZ_SC_OLD_WORLD shows the transcripts' structure unchanged, only the funding's bytes. */
 static const uint64_t SC_KNOWN[N_SCENARIOS] = {
     0xba56be8e0fc3c8acull, /* honest-1 */
     0x86364d8a762741c4ull, /* honest-2 */
