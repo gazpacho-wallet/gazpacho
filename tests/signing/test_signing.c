@@ -2152,6 +2152,7 @@ static void test_bad_ack_rate(void)
 int main(int argc, char **argv)
 {
     if (argc == 3 && !strcmp(argv[1], "replay-seeds")) return replay_seeds(argv[2]);
+    if (argc == 3 && !strcmp(argv[1], "trace-scenario")) { h_trace = stdout; (void)run_scenario(atoi(argv[2])); h_trace = NULL; return 0; }
     const char *only = "";
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "quick")) g_quick = g_quick > 1 ? g_quick : 1;

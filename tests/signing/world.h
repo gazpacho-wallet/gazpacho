@@ -440,7 +440,8 @@ static int w_make_begin(w_builder_t *b, const uint8_t *p, size_t len, w_begin_t 
     q->funding_script_len = 34;
     memcpy(seed, p + 2, 4); seed[4] = p[8]; seed[5] = p[9]; seed[4] ^= p[7]; seed[6] = 0x46; seed[7] = 0x44;
     if (flags & WF_SAME_TREE) memset(seed, 0, 4);       /* every attempt on one funding outpoint */
-    q->funding_tx_len = w_funding_tx(seed, (flags & WF_FRESH_INPUTS) != 0, q->funding_amount, q->funding_script, out->funding_tx);
+    q->funding_tx_len = w_funding_tx(seed, (flags & WF_FRESH_INPUTS) != 0 || getenv("GZ_SC_OLD_WORLD") != NULL,   /* the world before #124 */
+                                     q->funding_amount, q->funding_script, out->funding_tx);
     q->funding_tx = out->funding_tx;
     gz_sign_txid(out->funding_tx, q->funding_tx_len, q->funding_txid);
     q->funding_vout = 0;

@@ -73,6 +73,9 @@ static int h_next(void *ctx, gz_stored_batch_t *b)
 static void h_rewind(void *ctx) { ((h_party_t *)ctx)->reader_at = 0; }
 
 static void h_fold(harness_t *h, const void *d, size_t n) { gz_sign_sha256_write(&h->tr, d, n); }
+/* "test_signing trace-scenario K": the transcript's structure, line by line, without bytes,
+ * identifiers or lengths (states, events, saves, messages, timers), to compare two worlds. */
+static FILE *h_trace;
 static void h_fold64(harness_t *h, uint64_t v)
 {
     uint8_t b[8];
@@ -93,6 +96,10 @@ static void h_snapshot(harness_t *h)
             const gz_sign_round_t *r = &e->rounds[k];
             if (r->state == GZ_SIGN_ROUND_FREE) { h_fold64(h, 0); continue; }
             uint8_t s[8] = {r->state, r->tier, r->ever_partial, r->me, r->why, r->tier_state[0], r->tier_state[1], (uint8_t)r->acked};
+            if (h_trace) fprintf(h_trace, "R %u %d st=%u tier=%u ep=%u me=%u why=%u ts=%u,%u acked=%llx blamed=%llx seq=%llu
+", (unsigned)g, k,
+                                 s[0], s[1], s[2], s[3], s[4], s[5], s[6], (unsigned long long)r->acked, (unsigned long long)r->blamed,
+                                 (unsigned long long)r->seq);
             h_fold(h, s, 8); h_fold(h, r->id, 4); h_fold64(h, r->blamed); h_fold64(h, r->seq); h_fold64(h, r->acked);
             h_fold64(h, r->nonces_len); h_fold64(h, r->tail_len);
             for (int i = 0; i < r->def.n_items; i++) {
@@ -108,6 +115,8 @@ static void h_apply(harness_t *h, uint32_t g, const gz_action_list_t *list)
     for (size_t k = 0; k < list->count; k++) {
         const gz_action_t *a = &list->slots[k];
         if (h->watch) h->watch(h, g, a);
+        if (h_trace) fprintf(h_trace, "A %u kind=%u
+", (unsigned)g, (unsigned)a->kind);
         h_fold64(h, (uint64_t)g << 8 | a->kind);
         if (a->kind == GZ_ACTION_SAVE) {
             h->p[g].batches++;
@@ -124,6 +133,8 @@ static void h_apply(harness_t *h, uint32_t g, const gz_action_list_t *list)
                 if (!rec->b) abort();
                 memcpy(rec->b, a->u.save.records[r].bytes.data, rec->len);
                 h_fold64(h, rec->type); h_fold(h, rec->b, rec->len);
+                if (h_trace) fprintf(h_trace, "S %u type=%08x
+", (unsigned)g, (unsigned)rec->type);
             }
         } else if (a->kind == GZ_ACTION_SEND) {
             /* Kept as the whole envelope, and its addressee as the party whose key the link names. */
@@ -133,6 +144,8 @@ static void h_apply(harness_t *h, uint32_t g, const gz_action_list_t *list)
             uint32_t peer = to < 0 ? 0xffffffffu : (uint32_t)to;
             if (!elen) abort();
             h_fold64(h, peer); h_fold(h, env, elen);
+            if (h_trace) fprintf(h_trace, "M %u->%u kind=%u
+", (unsigned)g, (unsigned)peer, (unsigned)h_kind_of(env, elen));
             if (h->n_sent == h->cap_sent) {
                 h->cap_sent = h->cap_sent ? 2 * h->cap_sent : 256;
                 h->sent = realloc(h->sent, h->cap_sent * sizeof *h->sent);
@@ -158,6 +171,9 @@ static void h_apply(harness_t *h, uint32_t g, const gz_action_list_t *list)
             }
         } else if (a->kind == GZ_ACTION_SET_TIMER) {
             h_fold64(h, a->u.set_timer.timer_id); h_fold64(h, a->u.set_timer.delay_ms);
+            if (h_trace) fprintf(h_trace, "T %u id=%llx delay=%llu
+", (unsigned)g, (unsigned long long)a->u.set_timer.timer_id,
+                                 (unsigned long long)a->u.set_timer.delay_ms);
         }
     }
 }
@@ -173,6 +189,8 @@ static gz_status_t h_event(harness_t *h, uint32_t g, const gz_event_t *ev)
     w_keys_wiped(h->p[g].e);
     h->events++;
     h_fold64(h, 0xe7e7u); h_fold64(h, (uint64_t)g << 8 | ev->kind); h_fold64(h, (uint64_t)st);
+    if (h_trace) fprintf(h_trace, "E %u kind=%u st=%d
+", (unsigned)g, (unsigned)ev->kind, (int)st);
     if (st == GZ_OK) h_apply(h, g, &list); else h->errors++;
     h_snapshot(h);
     return st;
