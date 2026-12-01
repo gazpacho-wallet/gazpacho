@@ -62,5 +62,8 @@ typedef struct {
 } gzp_spend_in_t;
 
 int gzp_spend_coin(const gzp_spend_in_t *in);
+/* The same spend, built and printed (never sent), its bytes in out[0..*out_len):
+ * 0, or gzp_spend_coin's exit status. --test-funding-child's child (faults.h). */
+int gzp_spend_make(const gzp_spend_in_t *in, uint8_t *out, size_t cap, size_t *out_len);
 
 #endif

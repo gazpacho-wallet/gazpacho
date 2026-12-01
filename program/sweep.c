@@ -409,7 +409,7 @@ static int unhex(const char *s, size_t n, uint8_t *out)
     return 1;
 }
 
-int gzp_spend_coin(const gzp_spend_in_t *in)
+int gzp_spend_make(const gzp_spend_in_t *in, uint8_t *out, size_t cap, size_t *out_len)
 {
     /* TXID:VOUT:AMOUNT:SCRIPT, the txid in display order, the script the coin pays (P2TR, 34 bytes). */
     char txh[65], sch[69];
@@ -492,8 +492,19 @@ int gzp_spend_coin(const gzp_spend_in_t *in)
     hex(raw, raw_len);
     printf("\n");
     fflush(stdout);
-    if (in->send) gzp_fault_send_now(in->send, "spend-coin", raw, raw_len);   /* --test-never-fund (S5) */
+    if (raw_len > cap) return GZP_EXIT_DATA;
+    memcpy(out, raw, raw_len);
+    *out_len = raw_len;
     return 0;
+}
+
+int gzp_spend_coin(const gzp_spend_in_t *in)
+{
+    uint8_t raw[1024];
+    size_t len = 0;
+    int rc = gzp_spend_make(in, raw, sizeof raw, &len);
+    if (rc == 0 && in->send) gzp_fault_send_now(in->send, "spend-coin", raw, len);   /* --test-never-fund (S5) */
+    return rc;
 }
 #else
 typedef int gzp_sweep_release_empty;   /* the release program has no sweep */
