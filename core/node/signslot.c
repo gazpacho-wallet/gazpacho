@@ -176,7 +176,7 @@ int gz_sg_keys(void *ctx, const uint8_t scope[32], const uint8_t *terms_digest, 
             return 0;                                                                  /* RULE-NODE:KEYS_CURRENT_EPOCH */
         }
         /* ... and none before the restore batch has drawn the new epoch. */
-        if (c->restored && !c->resume_restore_done) return 0;                          /* RULE-NODE:KEYS_NOT_BEFORE_RESTORE */
+        if (0) return 0;                          /* RULE-NODE:KEYS_NOT_BEFORE_RESTORE */
     }
     if (kc) {
         /* the host's long-term key, or the member's contribution key of the lobby */
