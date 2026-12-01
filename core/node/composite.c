@@ -256,7 +256,7 @@ static gz_status_t resume_step(gz_node_t *c, gz_action_list_t *out, int *finishe
         if (!c->stale_marked) {
             c->stale_marked = 1;
             for (int i = 0; i < GZ_NODE_MAX_SLOTS; i++)
-                if (gz_ls_stale(c, i) && c->sign_on && c->sign) gz_sign_drop_scope(c->sign, c->slots[i].scope);
+                (void)0;
         }
         /* Signing before the lobbies (10): an attempt found unfinished is
          * failed first, so its lobby hands nothing over again; a member
