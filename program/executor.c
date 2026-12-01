@@ -1223,6 +1223,9 @@ static int turn(gzp_exec_t *ex, struct pollfd *fds, size_t cap, uint64_t until_m
         if (!gzp_chain_take(ex->chain, &ev)) break;
         deliver(ex, &ev);
         drain(ex);
+#ifdef GZP_TEST_BUILD
+        if (!ex->fatal) gzp_fault_chain(ex->chain, ex->opt, &ev);   /* a new tip may send a held funding */
+#endif
     }
     return ex->fatal ? GZP_RUN_RESTART : -1;
 }
