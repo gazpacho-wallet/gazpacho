@@ -204,8 +204,8 @@ wallet/tx/tests/test_tx_faults.c	gzt_funding_build	2
 wallet/tx/tests/test_tx_faults.c	gzt_funding_release	1
 wallet/tx/tests/test_tx_faults.c	gzt_sign_keypath	1
 wallet/tx/tests/test_tx_faults.c	gzw_taproot_tweak_seckey	1
-wallet/tx/tests/test_tx_funding_port.c	gzt_funding_adopt	7
-wallet/tx/tests/test_tx_funding_port.c	gzt_funding_build	16
+wallet/tx/tests/test_tx_funding_port.c	gzt_funding_adopt	10
+wallet/tx/tests/test_tx_funding_port.c	gzt_funding_build	17
 wallet/tx/tests/test_tx_funding_port.c	gzt_funding_release	4
 wallet/tx/tests/test_tx_funding_port.c	gzt_funding_spend_back	9
 wallet/tx/tests/test_tx_funding_port.c	gzw_bip32_master	1

@@ -2168,6 +2168,43 @@ static void test_adopt_refuses_dear_fee(void)
     gzp_wport_close(&b);
 }
 
+/* The boundary re-review of PR 101: a fee rate so large that ten times it
+ * wraps does not open the ceiling: a dear funding is still refused, and
+ * nothing is held. */
+static void test_adopt_huge_feerate_refused(void)
+{
+    static gzp_wport_t a, b;
+    mark_store ma, mb;
+    static uint8_t tx[GZ_FUND_MAX_TX];
+    gz_fund_prevout_t prev[GZ_FUND_MAX_INPUTS];
+    size_t len = 0, np = 0;
+    gz_tx_info_t info;
+    uint64_t amt, v = 0;
+    const uint8_t *scr = NULL;
+    size_t sl = 0;
+    gzt_coin k;
+    uint32_t h = 100;
+    memset(&ma, 0, sizeof ma);
+    memset(&mb, 0, sizeof mb);
+    open_marked(&a, &ma);
+    k = coin(&a, 0, 0, 50000000, 0xd9);   /* 0.5 coin: change large enough to lower a lot */
+    CHECK(gzp_wport_publish(&a, &k, &h, 1, 110) == 0);
+    CHECK(plan_prev(&a, 100000, tx, &len, prev, &np) == 1);
+    gzp_wport_close(&a);
+    CHECK(gz_tx_parse(tx, len, &info) && gz_tx_output(tx, len, &info, 1, &amt, &scr, &sl) && sl == 34 && scr);
+    if (scr) {   /* the change 20,000,000 sat lower: above any ceiling a fee rate can give */
+        uint8_t *p = (uint8_t *)(uintptr_t)(scr - 9);
+        for (int i = 7; i >= 0; i--) v = (v << 8) | p[i];
+        v -= 20000000;
+        for (int i = 0; i < 8; i++) p[i] = (uint8_t)(v >> (8 * i));
+    }
+    open_marked(&b, &mb);
+    /* 2^61: ten times it wraps to 2^62, past the library's limit */
+    CHECK(b.port.adopt_plan && b.port.adopt_plan(b.port.ctx, tx, len, prev, np, factory, 100000, UINT64_C(1) << 61) == 0);
+    for (int i = 0; i < (int)GZP_WPORT_PLANS; i++) CHECK(!b.used[i]);
+    gzp_wport_close(&b);
+}
+
 int main(void)
 {
     secp = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
@@ -2245,6 +2282,7 @@ int main(void)
     test_forget_live_drops_coins();
     test_forget_dead_mix();
     test_adopt_refuses_dear_fee();
+    test_adopt_huge_feerate_refused();
     secp256k1_context_destroy(secp);
     printf("program_wport: %d checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;

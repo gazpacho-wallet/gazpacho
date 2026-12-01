@@ -371,6 +371,39 @@ static void test_adopt_fee_ceiling(void)
     gzt_funding_wipe(&f);
 }
 
+/* The boundary re-review of PR 101: adopt fails closed on its ceiling: one of
+ * 0 or above GZT_FEERATE_MAX_SAT_PER_KVB is refused, never read as "no limit",
+ * and nothing is held. */
+static void test_adopt_ceiling_bounds(void)
+{
+    static gzt_funding f, g;
+    gzt_funding_request r = request(100000);
+    uint8_t aux[32], tx[GZT_MAX_TX_BYTES];
+    size_t len, ni;
+    gzt_adopt_input in[GZT_MAX_INPUTS];
+    gzt_feerate zero = {0}, huge = {GZT_FEERATE_MAX_SAT_PER_KVB + 1}, top = {GZT_FEERATE_MAX_SAT_PER_KVB};
+    memset(aux, 1, 32);
+    r.require_change = 1;
+    CHECK(gzt_funding_build(ctx, &master, &r, coins, 3, aux, &f) == GZT_OK);
+    CHECK(gzt_funding_unsigned(&f, tx, sizeof tx, &len) == GZT_OK);
+    ni = f.info.selection.n_selected;
+    for (size_t i = 0; i < ni; i++) {
+        const gzt_coin *c = &coins[f.info.selection.selected[i]];
+        in[i].amount = c->amount;
+        in[i].script = c->script;
+        in[i].script_len = 34;
+        in[i].change = c->change;
+        in[i].index = c->index;
+    }
+    CHECK(gzt_funding_adopt(ctx, &master, GZT_NET_SIGNET, 0, tx, len, in, ni, 50, zero, aux, &g) == GZT_ERR_ARG);
+    CHECK(g.priv_state == 0);
+    CHECK(gzt_funding_adopt(ctx, &master, GZT_NET_SIGNET, 0, tx, len, in, ni, 50, huge, aux, &g) == GZT_ERR_ARG);
+    CHECK(g.priv_state == 0);
+    CHECK(gzt_funding_adopt(ctx, &master, GZT_NET_SIGNET, 0, tx, len, in, ni, 50, top, aux, &g) == GZT_OK);
+    gzt_funding_wipe(&g);
+    gzt_funding_wipe(&f);
+}
+
 int main(void)
 {
     setup();
@@ -382,6 +415,7 @@ int main(void)
     test_can_plan();
     test_adopt();
     test_adopt_fee_ceiling();
+    test_adopt_ceiling_bounds();
     secp256k1_context_destroy(ctx);
     if (fails) return 1;
     printf("wallet funding port: all passed\n");

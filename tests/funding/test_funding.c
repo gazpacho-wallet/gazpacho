@@ -2119,6 +2119,53 @@ static void test_plan_key_path(void)
     free(t);
 }
 
+/* The boundary re-review of PR 101: a plan record whose fee rate is 0 or above
+ * the engine's bound does not load; a raised one within it is not what the
+ * wallet is given at a resume (the engine's own rate is). */
+static gz_bytes_t ft_plan_feerate(ft_t *t)
+{
+    gz_bytes_t v;
+    memset(&v, 0, sizeof v);
+    for (size_t i = 0; i < t->jn; i++)
+        if (t->jrec[i].type == GZ_FUND_REC_PLAN && gz_rec_find(t->jrec[i].bytes, 10, &v) == 1 && v.len == 8) return v;
+    v.len = 0;
+    return v;
+}
+
+static void test_journal_feerate(void)
+{
+    gz_batch_id_t b = { 1, 1 };
+    static const uint64_t bad[2] = { 0, 100000001u };
+    for (int k = 0; k < 2; k++) {
+        ft_t *t = ft_new(1, GZ_HOST_FUNDING_AUTO), *u = ft_new(1, GZ_HOST_FUNDING_AUTO);
+        gz_event_t e = ev_tip(700);
+        gz_bytes_t v;
+        size_t i;
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        (void)host_fund(t, SCOPE_A, 0);
+        v = ft_plan_feerate(t);
+        CHECK(v.len == 8);
+        if (v.len == 8) gz_put_u64((uint8_t *)(uintptr_t)v.data, bad[k]);
+        for (i = 0; i < t->jn && t->jrec[i].type != GZ_FUND_REC_PLAN; i++) {}
+        CHECK(i < t->jn && gz_fund_load(&u->f, &t->jrec[i], b) == GZ_ERR_CORRUPT);
+        free(u);
+        free(t);
+    }
+    {
+        ft_t *t = ft_new(1, GZ_HOST_FUNDING_AUTO), *u;
+        gz_event_t e = ev_tip(700);
+        gz_bytes_t v;
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        (void)host_fund(t, SCOPE_A, 0);
+        v = ft_plan_feerate(t);
+        if (v.len == 8) gz_put_u64((uint8_t *)(uintptr_t)v.data, 50000);   /* raised, within the bound */
+        u = ft_restart(t);
+        CHECK(u->w.adopted_prev == 1 && u->w.adopt_feerate == u->cfg.feerate && u->w.adopt_feerate != 50000);
+        free(u);
+        free(t);
+    }
+}
+
 static void test_corrupt(void)
 {
     ft_t *t = ft_new(1, GZ_HOST_FUNDING_AUTO);
@@ -2322,6 +2369,7 @@ int main(void)
     test_funds_short();
     test_plan_key_path();
     test_corrupt();
+    test_journal_feerate();
     test_journal_replay_steps();
     test_ignored_events();
     if (g_fail) {
