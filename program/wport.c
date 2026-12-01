@@ -136,7 +136,8 @@ static gzt_fee_policy policy(uint64_t feerate)
 {
     gzt_fee_policy p;
     p.rate.sat_per_kvb = feerate;
-    p.ceiling.sat_per_kvb = feerate * 10;
+    /* clamped, so ten times a huge rate cannot wrap (the boundary re-review of PR 101) */
+    p.ceiling.sat_per_kvb = feerate > GZT_FEERATE_MAX_SAT_PER_KVB / 10 ? GZT_FEERATE_MAX_SAT_PER_KVB : feerate * 10;
     return p;
 }
 

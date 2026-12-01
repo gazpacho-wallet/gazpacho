@@ -83,7 +83,8 @@ static gzt_err select_coins(const gzt_coin *coins, size_t n_coins, const uint8_t
         } else {
             if (need_change) continue;   /* H16: the funding keeps change for a child */
             uint64_t paid = total - amount;
-            if (paid > gzt_fee_for_vsize(fee.ceiling, vs_nc)) {
+            uint64_t cap = gzt_fee_for_vsize(fee.ceiling, vs_nc);   /* UINT64_MAX: no limit known, refused */
+            if (cap == UINT64_MAX || paid > cap) {
                 overpaid = 1;
                 continue;
             }
@@ -216,7 +217,10 @@ static gzt_err build(const secp256k1_context *ctx, const gzw_xprv *master,
     gzw_wipe(&work, sizeof work);
     if (e) return e;
     if (vsize != sel->vsize) return GZT_ERR_INTERNAL;
-    if (sel->fee > gzt_fee_for_vsize(req->fee.ceiling, vsize)) return GZT_ERR_INTERNAL;
+    {
+        uint64_t cap = gzt_fee_for_vsize(req->fee.ceiling, vsize);
+        if (cap == UINT64_MAX || sel->fee > cap) return GZT_ERR_INTERNAL;
+    }
 
     f->info.vout = 0;
     f->info.amount = req->amount;
@@ -450,6 +454,9 @@ static gzt_err adopt(const secp256k1_context *ctx, const gzw_xprv *master, gzt_n
      * is signed: a journal that was changed cannot get a dear funding signed
      * (the boundary review of PR 101). A key-path witness is one 64-byte item. */
     uint64_t est_vsize;
+    /* a ceiling of 0 or past the library's limit is refused, never read as
+     * "no limit" (the boundary re-review of PR 101) */
+    if (ceiling.sat_per_kvb == 0 || ceiling.sat_per_kvb > GZT_FEERATE_MAX_SAT_PER_KVB) return GZT_ERR_ARG;
     {
         gzt_tx est = *tx;
         uint64_t ew;
@@ -459,7 +466,8 @@ static gzt_err adopt(const secp256k1_context *ctx, const gzw_xprv *master, gzt_n
             memset(est.in[i].witness[0].data, 0, 64);
         }
         if (gzt_tx_weight(&est, &ew, &est_vsize)) return GZT_ERR_INTERNAL;
-        if (in - outs > gzt_fee_for_vsize(ceiling, est_vsize)) return GZT_ERR_FEE_CEILING;
+        uint64_t cap = gzt_fee_for_vsize(ceiling, est_vsize);
+        if (cap == UINT64_MAX || in - outs > cap) return GZT_ERR_FEE_CEILING;
     }
     f->priv_net = net;
     f->priv_account = account;

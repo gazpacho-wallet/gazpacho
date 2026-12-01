@@ -948,6 +948,12 @@ static gz_status_t load_plan(gz_fund_t *f, gz_bytes_t s)
     x->attempt = gz_get_u16(v[2].data);
     x->mode = v[3].data[0];
     x->feerate = gz_get_u64(v[4].data);
+    /* within the engine's own bounds (gz_fund_init), or the record is not ours
+     * (the boundary re-review of PR 101) */
+    if (x->feerate == 0 || x->feerate > 100000000u) {
+        memset(x, 0, sizeof *x);
+        return GZ_ERR_CORRUPT;
+    }
     if (has_tip) {
         x->plan_tip = gz_get_u32(tipv.data);
         x->plan_tip_known = 1;
@@ -1159,7 +1165,8 @@ gz_status_t gz_fund_resume(void *e, gz_action_list_t *out, int *more)
             /* with the outputs its inputs spend, when the wallet takes them, so it can
              * hold the plan again and sign it or spend back from it (P97-3) */
             if (!(f->cfg.wallet.adopt_plan ? f->cfg.wallet.adopt_plan(f->cfg.wallet.ctx, x->tx, x->tx_len, x->prev,
-                                                                     x->n_in, x->script, x->amount, x->feerate)
+                                                                     x->n_in, x->script, x->amount,
+                                                                     f->cfg.feerate)   /* never the journal's */
                                            : f->cfg.wallet.adopt(f->cfg.wallet.ctx, x->tx, x->tx_len, x->script,
                                                                  x->amount)) &&
                 (st = log_note(f, out, "funding-adopt-refused", x->scope)) != GZ_OK)
