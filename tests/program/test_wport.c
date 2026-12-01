@@ -1511,10 +1511,10 @@ static void test_spend_back_during_pending_read(void)
     w.wide = 1;
     /* no pass of the read yet: where the chain is used is not known (P97-2);
      * status says so (L-2, review B of PR 101) */
-    CHECK(w.port.spend_back(w.port.ctx, w.plans[0].info.txid, 0, 1000, sb, sizeof sb, &sbl) == 0);
+    CHECK(w.port.spend_back(w.port.ctx, w.plans[0].info.txid, 0, 200, sb, sizeof sb, &sbl) == 0);
     CHECK(coins_json_has(&w, "\"refused\":\"spend_back_before_first_pass\""));
     w.wide_reach = 1350;   /* a pass read the change chain to index 1,349 */
-    CHECK(w.port.spend_back(w.port.ctx, w.plans[0].info.txid, 0, 1000, sb, sizeof sb, &sbl) == 1);
+    CHECK(w.port.spend_back(w.port.ctx, w.plans[0].info.txid, 0, 200, sb, sizeof sb, &sbl) == 1);
     CHECK(ms.v == 1351 && ms.wv == 1 && w.next_change == 1351);
     gzp_wport_close(&w);
 }
@@ -1563,7 +1563,7 @@ static void test_journaled_spend_back_raises_mark(void)
     k = coin(&a, 0, 0, 500000, 0xed);
     CHECK(gzp_wport_publish(&a, &k, &h, 1, 110) == 0);
     CHECK(plan(&a, 300000, tx, &len) == 1);   /* change 0 */
-    CHECK(a.port.spend_back(a.port.ctx, a.plans[0].info.txid, 0, 1000, sb, sizeof sb, &sbl) == 1);   /* change 1 */
+    CHECK(a.port.spend_back(a.port.ctx, a.plans[0].info.txid, 0, 200, sb, sizeof sb, &sbl) == 1);   /* change 1 */
     CHECK(gz_fund_tx_strip(sb, sbl, st, sizeof st, &stl));
     gzp_wport_close(&a);
     mb.wide = 1;   /* the mark lost: a restore */
@@ -1893,11 +1893,11 @@ static void test_spend_back_after_restart_adopted(void)
     open_marked(&b, &mb);   /* the restart */
     k = coin(&b, 0, 0, 500000, 0xf6);
     CHECK(gzp_wport_publish(&b, &k, &h, 1, 110) == 0);
-    CHECK(b.port.spend_back(b.port.ctx, txid, 0, 1000, sb, sizeof sb, &sbl) == 0);   /* not held yet */
+    CHECK(b.port.spend_back(b.port.ctx, txid, 0, 200, sb, sizeof sb, &sbl) == 0);   /* not held yet */
     CHECK(b.port.adopt_plan != NULL);
     if (b.port.adopt_plan) CHECK(b.port.adopt_plan(b.port.ctx, tx, len, prev, n_prev, factory, 300000, 100) == 1);
     CHECK(memcmp(b.plans[0].info.txid, txid, 32) == 0);
-    CHECK(b.port.spend_back(b.port.ctx, txid, 0, 1000, sb, sizeof sb, &sbl) == 1);
+    CHECK(b.port.spend_back(b.port.ctx, txid, 0, 200, sb, sizeof sb, &sbl) == 1);
     CHECK(b.port.sign_plan(b.port.ctx, txid, sig, sizeof sig, &sl) == 1);
     CHECK(held_by_txid_tag(&b, 0xf6) == 1);   /* its coin is held again */
     gzp_wport_close(&b);
@@ -2017,8 +2017,12 @@ static void test_adopt_without_change(void)
     prev[0].amount = k.amount;
     prev[0].script_len = 34;
     memcpy(prev[0].script, k.script, 34);
+    {
+        uint32_t hh = 100;
+        CHECK(gzp_wport_publish(&b, &k, &hh, 1, 110) == 0);   /* the coin list: adoption checks against it */
+    }
     CHECK(b.port.adopt_plan && b.port.adopt_plan(b.port.ctx, tx, len, prev, 1, factory, 500000 - 100, 100) == 1);
-    CHECK(b.port.spend_back(b.port.ctx, f.info.txid, 0, 1000, sb, sizeof sb, &sbl) == 1);
+    CHECK(b.port.spend_back(b.port.ctx, f.info.txid, 0, 200, sb, sizeof sb, &sbl) == 1);
     (void)sl;
     gzt_funding_wipe(&f);
     gzp_wport_close(&b);
@@ -2045,6 +2049,7 @@ static void test_adopt_refusals(void)
     CHECK(plan_prev(&a, 100000, tx, &len, prev, &np) == 1);
     gzp_wport_close(&a);
     open_marked(&b, &mb);
+    many_coins(&b, 1, 0xd0);   /* the coin list: adoption checks the journal against it */
     CHECK(b.port.adopt_plan != NULL);
     if (!b.port.adopt_plan) {
         gzp_wport_close(&b);
@@ -2163,6 +2168,7 @@ static void test_adopt_refuses_dear_fee(void)
         for (int i = 0; i < 8; i++) p[i] = (uint8_t)(v >> (8 * i));
     }
     open_marked(&b, &mb);
+    many_coins(&b, 1, 0xd8);   /* the coin list: the refusal is the fee's, not the list's */
     CHECK(b.port.adopt_plan && b.port.adopt_plan(b.port.ctx, tx, len, prev, np, factory, 100000, 100) == 0);
     for (int k = 0; k < (int)GZP_WPORT_PLANS; k++) CHECK(!b.used[k]);
     gzp_wport_close(&b);
@@ -2199,10 +2205,73 @@ static void test_adopt_huge_feerate_refused(void)
         for (int i = 0; i < 8; i++) p[i] = (uint8_t)(v >> (8 * i));
     }
     open_marked(&b, &mb);
+    k = coin(&b, 0, 0, 50000000, 0xd9);
+    CHECK(gzp_wport_publish(&b, &k, &h, 1, 110) == 0);   /* the coin list: the refusal is the fee's */
     /* 2^61: ten times it wraps to 2^62, past the library's limit */
     CHECK(b.port.adopt_plan && b.port.adopt_plan(b.port.ctx, tx, len, prev, np, factory, 100000, UINT64_C(1) << 61) == 0);
     for (int i = 0; i < (int)GZP_WPORT_PLANS; i++) CHECK(!b.used[i]);
     gzp_wport_close(&b);
+}
+
+/* F2 (the boundary review of PR 101): a journaled plan whose input amount
+ * was raised (one that is not spent back) is not held: its inputs are
+ * checked against the coin list from the chain; nothing is signed. And
+ * before the list is known the plan waits, then is checked. */
+static void test_adopt_checks_coin_amounts(void)
+{
+    static gzp_wport_t a, b, c;
+    mark_store ma, mb, mc;
+    static uint8_t tx[GZ_FUND_MAX_TX], sb[GZ_FUND_MAX_TX];
+    gz_fund_prevout_t prev[GZ_FUND_MAX_INPUTS], bad[GZ_FUND_MAX_INPUTS];
+    size_t len = 0, np = 0, sbl = 0;
+    uint8_t txid[32];
+    memset(&ma, 0, sizeof ma);
+    memset(&mb, 0, sizeof mb);
+    memset(&mc, 0, sizeof mc);
+    open_marked(&a, &ma);
+    many_coins(&a, 2, 0x70);
+    CHECK(plan_prev(&a, 700000, tx, &len, prev, &np) == 1 && np == 2);
+    memcpy(txid, a.plans[0].info.txid, 32);
+    gzp_wport_close(&a);
+    memcpy(bad, prev, sizeof prev);
+    bad[1].amount += 100000;   /* input 1 worth more than it is: the funding's fee would look larger */
+    open_marked(&b, &mb);
+    many_coins(&b, 2, 0x70);
+    CHECK(b.port.adopt_plan && b.port.adopt_plan(b.port.ctx, tx, len, bad, np, factory, 700000, 100) == 0);
+    for (int k = 0; k < (int)GZP_WPORT_PLANS; k++) CHECK(!b.used[k]);
+    CHECK(b.port.spend_back(b.port.ctx, txid, 0, 200, sb, sizeof sb, &sbl) == 0);
+    CHECK(b.port.adopt_plan && b.port.adopt_plan(b.port.ctx, tx, len, prev, np, factory, 700000, 100) == 1);
+    gzp_wport_close(&b);
+    /* before the coin list: waits, then is checked when it comes */
+    open_marked(&c, &mc);
+    CHECK(c.port.adopt_plan && c.port.adopt_plan(c.port.ctx, tx, len, bad, np, factory, 700000, 100) == 1);
+    many_coins(&c, 2, 0x70);
+    for (int k = 0; k < (int)GZP_WPORT_PLANS; k++) CHECK(!c.used[k]);
+    CHECK(c.port.spend_back(c.port.ctx, txid, 0, 200, sb, sizeof sb, &sbl) == 0);
+    gzp_wport_close(&c);
+    open_marked(&c, &mc);
+    CHECK(c.port.adopt_plan && c.port.adopt_plan(c.port.ctx, tx, len, prev, np, factory, 700000, 100) == 1);
+    many_coins(&c, 2, 0x70);
+    CHECK(c.port.spend_back(c.port.ctx, txid, 0, 200, sb, sizeof sb, &sbl) == 1);
+    gzp_wport_close(&c);
+}
+
+/* F2: the port's spend-back fee ceiling comes from the rate the plan was
+ * made at, not the fee asked: a fee far above it is refused, nothing signed. */
+static void test_spend_back_fee_capped(void)
+{
+    static gzp_wport_t w;
+    mark_store ms;
+    static uint8_t tx[GZ_FUND_MAX_TX], sb[GZ_FUND_MAX_TX];
+    size_t len, sbl = 7;
+    memset(&ms, 0, sizeof ms);
+    open_marked(&w, &ms);
+    many_coins(&w, 1, 0x78);
+    CHECK(plan(&w, 100000, tx, &len) == 1);
+    CHECK(w.port.spend_back(w.port.ctx, w.plans[0].info.txid, 0, 300000, sb, sizeof sb, &sbl) == 0);
+    CHECK(sbl == 0);
+    CHECK(w.port.spend_back(w.port.ctx, w.plans[0].info.txid, 0, 200, sb, sizeof sb, &sbl) == 1);
+    gzp_wport_close(&w);
 }
 
 int main(void)
@@ -2283,6 +2352,8 @@ int main(void)
     test_forget_dead_mix();
     test_adopt_refuses_dear_fee();
     test_adopt_huge_feerate_refused();
+    test_adopt_checks_coin_amounts();
+    test_spend_back_fee_capped();
     secp256k1_context_destroy(secp);
     printf("program_wport: %d checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;

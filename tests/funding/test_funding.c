@@ -2166,6 +2166,28 @@ static void test_journal_feerate(void)
     }
 }
 
+/* F1 (the boundary review of PR 101): a journal whose fee rate was raised
+ * (within the engine's bound) does not set a spend-back's fee after a
+ * restart: it is the engine's own rate. */
+static void test_spend_back_rate_not_journal(void)
+{
+    ft_t *t = ft_new(1, GZ_HOST_FUNDING_AUTO), *u;
+    gz_event_t e = ev_tip(700);
+    gz_bytes_t v;
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    (void)host_fund(t, SCOPE_A, 0);
+    v = ft_plan_feerate(t);
+    CHECK(v.len == 8);
+    if (v.len == 8) gz_put_u64((uint8_t *)(uintptr_t)v.data, 5000000);   /* 50,000 sat/vB */
+    u = ft_restart(t);
+    e = ev_tip(737);   /* past the deadline, unseen: abandoned, a spend-back at the ordinary rate */
+    CHECK(ft_ev(u, &e) == GZ_OK);
+    drain(u);
+    CHECK(u->w.sb_n == 1 && u->w.last_sb_fee <= gz_fund_fee(u->cfg.feerate, 200));
+    free(u);
+    free(t);
+}
+
 static void test_corrupt(void)
 {
     ft_t *t = ft_new(1, GZ_HOST_FUNDING_AUTO);
@@ -2370,6 +2392,7 @@ int main(void)
     test_plan_key_path();
     test_corrupt();
     test_journal_feerate();
+    test_spend_back_rate_not_journal();
     test_journal_replay_steps();
     test_ignored_events();
     if (g_fail) {

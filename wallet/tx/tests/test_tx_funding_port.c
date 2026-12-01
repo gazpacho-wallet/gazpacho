@@ -405,6 +405,30 @@ static void test_adopt_ceiling_bounds(void)
     gzt_funding_wipe(&f);
 }
 
+/* F2 (the boundary review of PR 101): a spend-back's fee above the caller's
+ * ceiling is refused before signing, and nothing is written. */
+static void test_spend_back_fee_ceiling(void)
+{
+    static gzt_funding f;
+    gzt_funding_request r = request(100000);
+    uint8_t aux[32];
+    static uint8_t out[GZT_MAX_TX_BYTES];
+    size_t n = 7;
+    gzw_bip86_output dest;
+    memset(aux, 1, 32);
+    CHECK(gzw_bip86_output_from_master(ctx, &master, GZW_NET_SIGNET, 0, 1, 2000, &dest, NULL));
+    CHECK(gzt_funding_build(ctx, &master, &r, coins, 3, aux, &f) == GZT_OK);
+    memset(out, 0xee, sizeof out);
+    CHECK(gzt_funding_spend_back(ctx, &master, &f, 0, dest.script_pubkey, 34, 5000, 4999, aux, out, sizeof out, &n) ==
+          GZT_ERR_FEE_CEILING);
+    CHECK(n == 0 && out[0] != 0x02);   /* nothing signed is handed out */
+    CHECK(gzt_funding_spend_back(ctx, &master, &f, 0, dest.script_pubkey, 34, 5000, 0, aux, out, sizeof out, &n) ==
+          GZT_ERR_FEE_CEILING);
+    CHECK(gzt_funding_spend_back(ctx, &master, &f, 0, dest.script_pubkey, 34, 5000, 5000, aux, out, sizeof out, &n) ==
+          GZT_OK);
+    gzt_funding_wipe(&f);
+}
+
 int main(void)
 {
     setup();
@@ -417,6 +441,7 @@ int main(void)
     test_adopt();
     test_adopt_fee_ceiling();
     test_adopt_ceiling_bounds();
+    test_spend_back_fee_ceiling();
     secp256k1_context_destroy(ctx);
     if (fails) return 1;
     printf("wallet funding port: all passed\n");
