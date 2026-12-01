@@ -1826,6 +1826,15 @@ static void test_ack_signature(void)
     h_free(&h);
 }
 
+/* Deliver everything queued but messages of `kind` from party `from`, which are dropped. */
+static void flush_without(harness_t *h, uint32_t from, uint8_t kind)
+{
+    for (size_t guard = 0; h->nq && guard < 100000; guard++) {
+        if (h->q[0].from == from && h_kind_of(h->q[0].b, h->q[0].len) == kind) h_drop_msg(h, 0);
+        else h_deliver(h, 0, 0);
+    }
+}
+
 /* Spec section 10 and messages.md 7.9 (S10 part 2): a member that withholds its ack costs the
  * attempt; the host gives it up and starts again without that member. A member that had acked
  * it keeps the round Complete (its exits stay section 7's: Live, Abandoned at the funding
@@ -1855,9 +1864,9 @@ static void test_acked_attempt_abandoned(void)
     h_inject(&h, 0, 2, buf, n);
     CHECK(m2->state == GZ_SIGN_ROUND_COMPLETE && !m2->host_gave_up && h.builder.m_n_outcomes[2] == before && h.p[2].n_recs == recs);
     /* the host gives the attempt up: its abort reaches member 2 */
-    for (uint32_t k = 0; k <= h.deadline_ticks + 1 && h_find(&h, 0, id)->state == GZ_SIGN_ROUND_COMPLETE; k++) {
+    for (uint32_t k = 0; k <= 4 * h.deadline_ticks && h_find(&h, 0, id)->state == GZ_SIGN_ROUND_COMPLETE; k++) {
         h_tick(&h, 0);
-        h_flush(&h, 100000);
+        flush_without(&h, 1, GZ_SIGN_MSG_ACK);     /* member 1 keeps withholding its (resent) ack */
     }
     CHECK(h_find(&h, 0, id)->state == GZ_SIGN_ROUND_FAILED);
     m2 = h_find(&h, 2, id);
@@ -1921,9 +1930,9 @@ static void other_tree_on_f1(int unfinished)
         else h_deliver(&h, 0, 0);
     }
     if (!unfinished) {
-        for (uint32_t k = 0; k <= h.deadline_ticks + 1 && h_find(&h, 0, id)->state == GZ_SIGN_ROUND_COMPLETE; k++) {
+        for (uint32_t k = 0; k <= 4 * h.deadline_ticks && h_find(&h, 0, id)->state == GZ_SIGN_ROUND_COMPLETE; k++) {
             h_tick(&h, 0);
-            h_flush(&h, 100000);
+            flush_without(&h, 1, GZ_SIGN_MSG_ACK);
         }
         CHECK(h_find(&h, 2, id) && h_find(&h, 2, id)->state == GZ_SIGN_ROUND_COMPLETE && h_find(&h, 2, id)->host_gave_up);
     } else {
@@ -1990,9 +1999,9 @@ static void test_h11_member(void)
     }
     CHECK(h_find(&h, 2, id) && h_find(&h, 2, id)->state == GZ_SIGN_ROUND_COMPLETE);
     size_t nonces = h_count_kind(&h, 2, GZ_SIGN_MSG_NONCES);
-    for (uint32_t k = 0; k <= h.deadline_ticks + 1 && h_find(&h, 0, id)->state == GZ_SIGN_ROUND_COMPLETE; k++) {
+    for (uint32_t k = 0; k <= 4 * h.deadline_ticks && h_find(&h, 0, id)->state == GZ_SIGN_ROUND_COMPLETE; k++) {
         h_tick(&h, 0);
-        h_flush(&h, 100000);
+        flush_without(&h, 1, GZ_SIGN_MSG_ACK);     /* member 1 keeps withholding its (resent) ack */
     }
     const gz_sign_round_t *nx = h_newest(&h, 0);
     CHECK(nx && memcmp(nx->id, id, 32) != 0 && h.builder.retries >= 1);   /* the host's next attempt */
@@ -2020,9 +2029,9 @@ static void test_h11_unfinished(void)
         h_flush(&h, 100000);
     }
     CHECK(h_find(&h, 2, id) && h_find(&h, 2, id)->state == GZ_SIGN_ROUND_UNFINISHED);
-    for (uint32_t k = 0; k <= h.deadline_ticks + 1 && h_find(&h, 0, id)->state == GZ_SIGN_ROUND_ACTIVE; k++) {
+    for (uint32_t k = 0; k <= 4 * h.deadline_ticks && h_find(&h, 0, id)->state == GZ_SIGN_ROUND_ACTIVE; k++) {
         h_tick(&h, 0);
-        h_flush(&h, 100000);
+        flush_without(&h, 1, GZ_SIGN_MSG_PARTIALS);   /* member 1 keeps its partial signatures back */
     }
     const gz_sign_round_t *nx = h_newest(&h, 0);
     CHECK(nx && memcmp(nx->id, id, 32) != 0);                          /* the host's next attempt */
