@@ -423,6 +423,7 @@ keys-old-epoch	core/node/signslot.c	    if (!host && epoch != (c->np.have_epoch 
 stale-marked-late	core/node/composite.c	        if (!c->stale_marked) {	        if (0) {
 drop-scope-empty	core/signing/signing.c	        wipe_secrets(r);                                                   /* RULE:STALE_SCOPE_DROPPED */\n        memset(r, 0, sizeof *r);	
 drop-exposure-kept	core/signing/signing.c	                e->exposed[k].state = GZ_SIGN_ROUND_ABANDONED;                   /* RULE:STALE_EXPOSURE_ABANDONED */	                (void)0;
+# untested drop-scope-not-called: the node runner runs unit tests only, and none holds a real-engine round across a restore; program_partials_hold case 2 kills it (the person's leave after the rejoin is refused too_late while the old round's exposure is unresolved): agent run 45925363035
 drop-scope-not-called	core/node/composite.c	                    if (c->sign_on && c->sign) gz_sign_drop_scope(c->sign, c->slots[i].scope);	
 # untested keys-before-restore: no node unit test loads a real-engine round from a restored journal; program_partials_hold case 2 (a member restored from its words mid-round) kills it
 keys-before-restore	core/node/signslot.c	    if (!host && c->restored && !c->resume_restore_done) return 0;	    if (0) return 0;
