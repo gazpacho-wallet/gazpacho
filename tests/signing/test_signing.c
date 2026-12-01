@@ -1884,6 +1884,69 @@ static void test_acked_attempt_abandoned(void)
     h_free(&h);
 }
 
+/* Review of #122: while attempt 1 of a lobby is unresolved at a member (acked and given up by the
+ * host, or Unfinished: partial signatures out, no result), a proposal of another tree on that
+ * attempt's own funding outpoint is refused (C10 first, reason 6; C7 would give 11), and nothing
+ * is signed for it. The second tree comes from a second world whose host has the same fixed keys
+ * (as test_c7_audit). */
+static void other_tree_on_f1(int unfinished)
+{
+    static harness_t h, h2;
+    uint8_t id[32];
+    h_init(&h, 3);
+    h_init(&h2, 3);
+    h.p[0].e->cfg.retry = NULL;                    /* no next attempt in this world */
+    h2.p[0].e->cfg.retry = NULL;
+    CHECK(h_begin(&h, 1, 3, WF_SAME_TREE) == GZ_OK);
+    memcpy(id, h_newest(&h, 0)->id, 32);
+    while (h.nq) {
+        uint8_t k = h_kind_of(h.q[0].b, h.q[0].len);
+        if (!unfinished && h.q[0].from == 1 && k == GZ_SIGN_MSG_ACK) h_drop_msg(&h, 0);          /* member 1 withholds */
+        else if (unfinished && h.q[0].to == 2 && (k == GZ_SIGN_MSG_RESULT || k == GZ_SIGN_MSG_COMPLETE)) h_drop_msg(&h, 0);
+        else h_deliver(&h, 0, 0);
+    }
+    if (!unfinished) {
+        for (uint32_t k = 0; k <= h.deadline_ticks + 1 && h_find(&h, 0, id)->state == GZ_SIGN_ROUND_COMPLETE; k++) {
+            h_tick(&h, 0);
+            h_flush(&h, 100000);
+        }
+        CHECK(h_find(&h, 2, id) && h_find(&h, 2, id)->state == GZ_SIGN_ROUND_COMPLETE && h_find(&h, 2, id)->host_gave_up);
+    } else {
+        for (uint32_t k = 0; k <= h.deadline_ticks + 1 && h_find(&h, 2, id)->state != GZ_SIGN_ROUND_UNFINISHED; k++) {
+            h_tick(&h, 2);
+            while (h.nq) h_drop_msg(&h, 0);            /* its status requests go unanswered */
+        }
+        CHECK(h_find(&h, 2, id) && h_find(&h, 2, id)->state == GZ_SIGN_ROUND_UNFINISHED);
+    }
+    /* the other tree on the same outpoint, proposed by the same host key */
+    h2.builder.mutate = other_tree;
+    CHECK(h_begin(&h2, 1, 3, WF_SAME_TREE) == GZ_OK);
+    const gz_sign_round_t *rb = h_newest(&h2, 0);
+    CHECK(rb && !memcmp(rb->def.funding_txid, h_find(&h, 2, id)->def.funding_txid, 32) &&
+          memcmp(rb->def.tree_digest, h_find(&h, 2, id)->def.tree_digest, 32) != 0);
+    long at = -1;
+    for (size_t i = 0; i < h2.nq; i++)
+        if (h2.q[i].from == 0 && h2.q[i].to == 2 && h_kind_of(h2.q[i].b, h2.q[i].len) == GZ_SIGN_MSG_PROPOSE) at = (long)i;
+    CHECK(at >= 0);
+    if (at >= 0 && rb) {
+        size_t nonces = h_count_kind(&h, 2, GZ_SIGN_MSG_NONCES), sent = h.n_sent;
+        h.builder.mutate = other_tree;               /* member 2 builds the other tree from it, as its host did */
+        h_inject(&h, 0, 2, h2.q[at].b, h2.q[at].len);
+        h.builder.mutate = NULL;
+        CHECK(h_count_kind(&h, 2, GZ_SIGN_MSG_NONCES) == nonces && h_find(&h, 2, rb->id) == NULL);   /* nothing signed */
+        CHECK(h.n_sent == sent + 1 && h.sent[h.n_sent - 1].party == 2 &&
+              (check_abort(&h.sent[h.n_sent - 1], 6, WHOLE, 0, NULL) || check_abort(&h.sent[h.n_sent - 1], 11, WHOLE, 0, NULL)));
+    }
+    h_free(&h);
+    h_free(&h2);
+}
+
+static void test_other_tree_on_unresolved(void)
+{
+    other_tree_on_f1(0);   /* acked, given up by the host */
+    other_tree_on_f1(1);   /* Unfinished */
+}
+
 /* Review B of #122, M1: H11 checked by the member. Beside an attempt it acked (Complete), a next
  * attempt of the same lobby whose funding spends none of that funding's inputs is refused,
  * reason 6, and nothing is signed for it. */
@@ -2057,7 +2120,7 @@ int main(int argc, char **argv)
     SECTION("crashes", test_crashes());
     SECTION("restores", test_restores());
     SECTION("errors", (test_errors(), test_eviction_order(), test_restart_keeps_unfinished(), test_handoff_calls(), test_key_gone_mid_round(), test_abort_blame(), test_result_foreign_item(), test_proposal_scope(),
-                       test_blame_across_attempts(), test_deadline_abort(), test_proposal_too_long(), test_ack_signature(), test_acked_attempt_abandoned(), test_h11_member(), test_released(),
+                       test_blame_across_attempts(), test_deadline_abort(), test_proposal_too_long(), test_ack_signature(), test_acked_attempt_abandoned(), test_h11_member(), test_other_tree_on_unresolved(), test_released(),
                        test_message_scope(), test_early_partials(), test_bad_ack_rate(), test_many_rounds(g_quick ? 60 : 1000)));
     printf("  illegal-argument callbacks: %d\n", g_illegal);
     CHECK(g_illegal == 0);
