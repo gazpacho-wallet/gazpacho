@@ -343,7 +343,6 @@ gzt_err gzt_funding_spend_back(const secp256k1_context *ctx, const gzw_xprv *mas
                                const gzt_funding *f, uint32_t i, const uint8_t *dest,
                                size_t dest_len, uint64_t fee, uint64_t max_fee, const uint8_t aux32[32],
                                uint8_t *out, size_t cap, size_t *len_out) {
-    (void)max_fee;   /* step 1: not checked */
     uint8_t buf[GZT_MAX_TX_BYTES];
     size_t len = 0;
     gzt_tx *work = NULL;
@@ -361,6 +360,8 @@ gzt_err gzt_funding_spend_back(const secp256k1_context *ctx, const gzw_xprv *mas
         if (!e && dest_len == f->priv_tx.out[0].script_len &&
             memcmp(dest, f->priv_tx.out[0].script, dest_len) == 0)
             e = GZT_ERR_SCRIPT;
+        /* the caller's ceiling, from no field of the journal (F2) */
+        if (!e && (max_fee == 0 || fee > max_fee)) e = GZT_ERR_FEE_CEILING;
         if (!e && (fee > f->priv_spent[i].amount ||
                    f->priv_spent[i].amount - fee < gzt_dust_limit(dest, dest_len)))
             e = GZT_ERR_DUST;

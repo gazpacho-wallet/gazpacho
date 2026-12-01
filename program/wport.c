@@ -203,6 +203,7 @@ planned:
     }
     *n_prev = w->plans[k].info.selection.n_selected;
     w->used[k] = 1;
+    w->plan_feerate[k] = feerate;
     gzp_log("wallet-plan inputs=%zu fee=%llu", *n_prev, (unsigned long long)w->plans[k].info.fee);
     return 1;
 }
@@ -312,20 +313,33 @@ static int w_adopt(void *ctx, const uint8_t *tx, size_t len, const uint8_t scrip
  * inputs spend (funding.h, adopt_plan): held again, rebuilt from its bytes,
  * when every input is this wallet's and its change is, so it can be signed
  * and spent back from after a restart (P97-3, review B of PR 97). */
-static int w_adopt_plan(void *ctx, const uint8_t *tx, size_t len, const gz_fund_prevout_t *prev, size_t n_prev,
+static int adopt_locked(gzp_wport_t *w, const uint8_t *tx, size_t len, const gz_fund_prevout_t *prev, size_t n_prev,
                         const uint8_t script[34], uint64_t amount, uint64_t feerate)
 {
-    gzp_wport_t *w = ctx;
+    static gzt_tx parsed;
     gzt_adopt_input ins[GZT_MAX_INPUTS];
     gz_tx_info_t info;
     uint8_t aux[32];
     uint32_t ci = 0;
     int k;
-    if (w_adopt(ctx, tx, len, script, amount)) return 1;   /* this run's own (raises the mark too) */
     if (n_prev == 0 || n_prev > GZT_MAX_INPUTS || len > GZ_FUND_MAX_TX || !gz_tx_parse(tx, len, &info) ||
         (info.n_out != 1 && info.n_out != 2))   /* without change too: its change was dust (M1, review A of PR 101) */
         return 0;
-    pthread_mutex_lock(&w->mu);
+    /* every input as the chain shows it: in the coin list, at the journal's
+     * amount and script; a journal's amounts set the funding's fee, and so
+     * the spend-back's (F2, the boundary review of PR 101) */
+    if (gzt_tx_parse(tx, len, &parsed) != GZT_OK || parsed.n_in != n_prev) goto refused;
+    for (size_t i = 0; i < n_prev; i++) {
+        size_t j;
+        for (j = 0; j < w->n_coins; j++)
+            if (w->coins[j].vout == parsed.in[i].prev_vout && memcmp(w->coins[j].txid, parsed.in[i].prev_txid, 32) == 0)
+                break;
+        if (j == w->n_coins || w->coins[j].amount != prev[i].amount || prev[i].script_len != 34 ||
+            memcmp(w->coins[j].script, prev[i].script, 34) != 0) {
+            gzp_log("wallet-plan-not-adopted input=%zu (not in the coin list at the journal's amount)", i);
+            goto refused;
+        }
+    }
     for (k = 0; k < GZP_WPORT_PLANS && w->used[k]; k++) {}
     if (k == GZP_WPORT_PLANS) goto refused;
     for (size_t i = 0; i < n_prev; i++) {
@@ -361,14 +375,47 @@ static int w_adopt_plan(void *ctx, const uint8_t *tx, size_t len, const gz_fund_
         }
     }
     w->used[k] = 1;
+    w->plan_feerate[k] = feerate;
     rehold_locked(w);
-    pthread_mutex_unlock(&w->mu);
     gzp_log("wallet-plan-adopted inputs=%zu change_index=%u (held again from the journal)", n_prev, (unsigned)ci);
     return 1;
 refused:
-    pthread_mutex_unlock(&w->mu);
     gzp_log("wallet-plan-not-adopted (an input or the change is not this wallet's, or no room)");
     return 0;
+}
+
+/* A plan from the funding engine's journal, at a resume (funding.h,
+ * adopt_plan): held again once its inputs are checked against the coin list
+ * from the chain; before that list is known it waits, and is checked when the
+ * list comes (gzp_wport_publish). 1: held, or waiting; 0: refused. */
+static int w_adopt_plan(void *ctx, const uint8_t *tx, size_t len, const gz_fund_prevout_t *prev, size_t n_prev,
+                        const uint8_t script[34], uint64_t amount, uint64_t feerate)
+{
+    gzp_wport_t *w = ctx;
+    int r = 0;
+    if (w_adopt(ctx, tx, len, script, amount)) return 1;   /* this run's own (raises the mark too) */
+    if (n_prev == 0 || n_prev > GZ_FUND_MAX_INPUTS || len > GZ_FUND_MAX_TX) return 0;
+    pthread_mutex_lock(&w->mu);
+    if (w->published) {
+        r = adopt_locked(w, tx, len, prev, n_prev, script, amount, feerate);
+    } else {
+        for (int k = 0; k < GZP_WPORT_PLANS; k++)
+            if (!w->pend[k].used) {
+                w->pend[k].used = 1;
+                w->pend[k].len = len;
+                w->pend[k].n_prev = n_prev;
+                memcpy(w->pend[k].tx, tx, len);
+                memcpy(w->pend[k].prev, prev, n_prev * sizeof prev[0]);
+                memcpy(w->pend[k].script, script, 34);
+                w->pend[k].amount = amount;
+                w->pend[k].feerate = feerate;
+                r = 1;
+                gzp_log("wallet-plan-adopt-waits (checked against the coin list once it is read)");
+                break;
+            }
+    }
+    pthread_mutex_unlock(&w->mu);
+    return r;
 }
 
 static gzt_funding *by_txid(gzp_wport_t *w, const uint8_t txid[32])
@@ -443,7 +490,9 @@ static int w_spend_back(void *ctx, const uint8_t txid[32], uint32_t index, uint6
     gzw_bip86_output dest;
     uint8_t aux[32];
     uint32_t ci;
+    uint64_t max_fee;
     int ok;
+    if (out_len) *out_len = 0;
     if (!f) return 0;
     pthread_mutex_lock(&w->mu);
     if (w->need_marks && !w->marks.save) {
@@ -470,13 +519,24 @@ static int w_spend_back(void *ctx, const uint8_t txid[32], uint32_t index, uint6
         pthread_mutex_unlock(&w->mu);
         return 0;
     }
+    {
+        /* the most this spend-back may pay: the funding's fee at its ceiling
+         * (its amounts checked against the chain) and the top replacement
+         * step on the spend-back, from the rate the plan was made at; no
+         * journal field sets it (F2, the boundary review of PR 101) */
+        gzt_fee_policy p = policy(w->plan_feerate[f - w->plans]);
+        gzt_feerate step = {p.ceiling.sat_per_kvb > GZP_WPORT_INCREMENTAL_MAX ? p.ceiling.sat_per_kvb
+                                                                              : GZP_WPORT_INCREMENTAL_MAX};
+        uint64_t a1 = gzt_fee_for_vsize(p.ceiling, f->info.vsize), a2 = gzt_fee_for_vsize(step, GZP_WPORT_SB_VSIZE);
+        max_fee = a1 == UINT64_MAX || a2 == UINT64_MAX ? 0 : a1 + a2;
+    }
     pthread_mutex_unlock(&w->mu);
     gzp_os_random(aux, sizeof aux);
     {
         gzw_xprv m;
         ok = out_of(w, 1, ci, &dest) && master_now(w, &m) &&
              gzt_funding_spend_back(w->secp, &m, f, index, dest.script_pubkey, sizeof dest.script_pubkey, fee,
-                                    fee, aux, out, cap, out_len) == GZT_OK;
+                                    max_fee, aux, out, cap, out_len) == GZT_OK;
         gzw_wipe(&m, sizeof m);
         OPENSSL_cleanse(aux, sizeof aux);
     }
@@ -554,6 +614,12 @@ int gzp_wport_publish(gzp_wport_t *w, const gzt_coin *coins, const uint32_t *hei
     w->n_coins = nk;
     rehold_locked(w);   /* every live plan's coins, in the new list (N-1; L-1) */
     w->published = 1;
+    for (int k = 0; k < GZP_WPORT_PLANS; k++)   /* plans from the journal waiting for this list (F2) */
+        if (w->pend[k].used) {
+            (void)adopt_locked(w, w->pend[k].tx, w->pend[k].len, w->pend[k].prev, w->pend[k].n_prev, w->pend[k].script,
+                               w->pend[k].amount, w->pend[k].feerate);
+            memset(&w->pend[k], 0, sizeof w->pend[k]);
+        }
     pthread_mutex_unlock(&w->mu);
     OPENSSL_cleanse(keep, sizeof keep);
     return 0;

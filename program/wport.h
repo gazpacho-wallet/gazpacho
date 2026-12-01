@@ -49,6 +49,8 @@
 #define GZP_WPORT_CHANGE_WIDE 1000     /* a wide scan reads the change chain at least this far */
 #define GZP_WPORT_CHANGE_MAX 4096      /* the most change addresses a scan reads */
 #define GZP_WPORT_WIDE_GAP 200         /* past GZP_WPORT_CHANGE_WIDE a wide read goes this far past the highest used */
+#define GZP_WPORT_INCREMENTAL_MAX 1000 /* sat/kvb: the engine's default incremental_high, the spend-back's top step */
+#define GZP_WPORT_SB_VSIZE 120        /* a one-in, one-out key-path spend-back (111 vB), with room */
 #define GZP_WPORT_SB_FLOOR (GZP_WPORT_CHANGE_WIDE + GZP_WPORT_WIDE_GAP / 2)   /* spend-backs while a wide read is pending */
 
 /* The change mark (M-3, review of PR 91): the lowest change index never handed
@@ -91,6 +93,14 @@ typedef struct {
     gzt_funding plans[GZP_WPORT_PLANS];
     uint8_t used[GZP_WPORT_PLANS];
     uint64_t plan_feerate[GZP_WPORT_PLANS];   /* the engine's rate it was planned or adopted at */
+    struct {                      /* plans from the journal waiting for the coin list (F2) */
+        int used;
+        size_t len, n_prev;
+        uint8_t tx[GZ_FUND_MAX_TX];
+        gz_fund_prevout_t prev[GZ_FUND_MAX_INPUTS];
+        uint8_t script[34];
+        uint64_t amount, feerate;
+    } pend[GZP_WPORT_PLANS];
     uint32_t next_change;
     int published;                /* a coin list has been published (scan or invent) */
     uint32_t burial;              /* the funding engine's B: change counts once this deep */

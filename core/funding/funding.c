@@ -1226,6 +1226,8 @@ static uint32_t sb_input(const gz_fund_factory_t *x)
  * 1 on success, 0 if the wallet failed or returned something else. */
 static int make_spend_back(gz_fund_t *f, gz_fund_factory_t *x, int level)
 {
+    /* the ordinary rate is the engine's own, never the journal's (F1, the
+     * boundary review of PR 101) */
     int replace = level > 0 && x->signed_len;
     uint64_t inc = level == 2 ? f->cfg.incremental_high : f->cfg.incremental;
     uint8_t tx[GZ_FUND_MAX_SPEND_BACK];   /* x->sb is kept until the new one is whole */
@@ -1237,20 +1239,20 @@ static int make_spend_back(gz_fund_t *f, gz_fund_factory_t *x, int level)
         if (!gz_fund_tx_vsize(x->signed_tx, x->signed_len, &pv, NULL)) return 0;
     }
     /* A first guess at the size of a one-in, one-out key-path spend. */
-    fee = replace ? gz_fund_replace_fee(pf, pv, 111, inc) : gz_fund_fee(x->feerate, 111);
+    fee = replace ? gz_fund_replace_fee(pf, pv, 111, inc) : gz_fund_fee(f->cfg.feerate, 111);
     for (int round = 0; round < 3; round++) {
         if (fee == UINT64_MAX || fee >= x->prev[idx].amount) return 0;
         if (!f->cfg.wallet.spend_back(f->cfg.wallet.ctx, x->funding.txid, idx, fee, tx, GZ_FUND_MAX_SPEND_BACK, &len) ||
             len > GZ_FUND_MAX_SPEND_BACK || !gz_fund_tx_vsize(tx, len, &vsize, &base))
             return 0;
-        need = replace ? gz_fund_replace_fee(pf, pv, vsize, inc) : gz_fund_fee(x->feerate, vsize);
+        need = replace ? gz_fund_replace_fee(pf, pv, vsize, inc) : gz_fund_fee(f->cfg.feerate, vsize);
         if (need == fee) break;
         fee = need;
         if (round == 2) return 0;
     }
     /* The ceiling: never above the top of the ladder, level 2 on this size
      * (signer.md's "ceiling x vsize" would refuse level 2; review B, M-3). */
-    if (fee > (replace ? gz_fund_replace_fee(pf, pv, vsize, f->cfg.incremental_high) : gz_fund_fee(x->feerate, vsize)))
+    if (fee > (replace ? gz_fund_replace_fee(pf, pv, vsize, f->cfg.incremental_high) : gz_fund_fee(f->cfg.feerate, vsize)))
         return 0;
     /* What the wallet made: one input, the chosen outpoint, one output that
      * does not pay the factory, and exactly the fee asked. */
