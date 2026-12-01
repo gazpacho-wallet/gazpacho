@@ -48,6 +48,12 @@ Options (docs/SLICE-1.5-PLAN.md, P7):
                                    is unconfirmed (S13 step 2)
       "mempool_min": R             the mempool minimum this server reports,
                                    in sat/vB, whatever the node's (S7 run d)
+                                   at /v1/fees/recommended (minimumFee, the
+                                   real mempool.space endpoint). The chain
+                                   port does not read it today: S7 run d
+                                   needs the chain port to read the mempool
+                                   minimum from /v1/fees/recommended; to be
+                                   built with S7
   A missing or unreadable control file is no change.
 """
 import base64
@@ -85,22 +91,43 @@ class Control:
         self.package, self.hide, self.freeze_at, self.mempool_min = PACKAGE_DEFAULT, set(), None, None
 
     def refresh(self):
+        """Reads the control file again when its contents changed (compared by
+        hash, so two writes within one clock tick are never missed). A file
+        that is not a JSON object of the fields above, of the right types, is
+        refused: a line on stderr, and the last good control stays."""
         if not CONTROL_FILE:
             return
         try:
-            st = os.stat(CONTROL_FILE)
-            stamp = (st.st_mtime_ns, st.st_size, st.st_ino)
-            if stamp == self.stamp:
-                return
-            with open(CONTROL_FILE) as f:
-                c = json.load(f)
-        except (OSError, ValueError):
+            with open(CONTROL_FILE, "rb") as f:
+                raw = f.read()
+        except OSError:
+            return
+        stamp = hashlib.sha256(raw).digest()
+        if stamp == self.stamp:
             return
         self.stamp = stamp
-        self.package = bool(c.get("package", PACKAGE_DEFAULT))
-        self.hide = {str(t).lower() for t in c.get("hide", [])}
-        self.freeze_at = None if c.get("freeze_at") is None else int(c["freeze_at"])
-        self.mempool_min = None if c.get("mempool_min") is None else float(c["mempool_min"])
+        try:
+            c = json.loads(raw.decode())
+            if not isinstance(c, dict):
+                raise ValueError("not a JSON object")
+            hide = c.get("hide", [])
+            if not isinstance(hide, list) or not all(isinstance(t, str) for t in hide):
+                raise ValueError("hide is not a list of txids")
+            package = c.get("package", PACKAGE_DEFAULT)
+            if not isinstance(package, bool):
+                raise ValueError("package is not true or false")
+            freeze_at, mempool_min = c.get("freeze_at"), c.get("mempool_min")
+            if freeze_at is not None and (isinstance(freeze_at, bool) or not isinstance(freeze_at, int)):
+                raise ValueError("freeze_at is not a height")
+            if mempool_min is not None and (isinstance(mempool_min, bool) or not isinstance(mempool_min, (int, float))):
+                raise ValueError("mempool_min is not a number")
+        except (UnicodeDecodeError, ValueError) as e:
+            sys.stderr.write("esplora-regtest: control file refused (%s); the last good one stays%s" % (e, chr(10)))
+            return
+        self.package = package
+        self.hide = {t.lower() for t in hide}
+        self.freeze_at = freeze_at
+        self.mempool_min = None if mempool_min is None else float(mempool_min)
 
 
 CTL = Control()
@@ -215,7 +242,7 @@ def status(h):
 
 
 def hidden(txid):
-    return txid in CTL.hide
+    return txid.lower() in CTL.hide
 
 
 def spends():
@@ -350,11 +377,17 @@ def answer(path, body=None):
                     "tx_count": len(txs)}
         cf, mf, cs, ms = [], [], [], []
         if spk is not None:
-            cf = [((t, v), val) for (t, v), (s, val, h) in IDX.outputs.items() if s == spk and not hidden(t)]
-            mf = [((t, v), val) for (t, v), (s, val, h) in moutputs.items() if s == spk and not hidden(t)]
+            # what confirmed above a frozen tip counts as in the mempool, as for /tx/T/status
+            for (t, v), (s, val, h) in IDX.outputs.items():
+                if s == spk and not hidden(t):
+                    (mf if seen_height(h) is None else cf).append(((t, v), val))
+            mf += [((t, v), val) for (t, v), (s, val, h) in moutputs.items() if s == spk and not hidden(t)]
             vals = dict(cf + mf)
-            cs = [(k, vals[k], cspent[k][0]) for k in vals if k in cspent]
-            ms = [(k, vals[k], mspent[k][0]) for k in vals if k in mspent and k not in cspent]
+            for k in vals:
+                if k in cspent:
+                    (ms if seen_height(cspent[k][2]) is None else cs).append((k, vals[k], cspent[k][0]))
+                elif k in mspent:
+                    ms.append((k, vals[k], mspent[k][0]))
         body = {"scripthash": p[1].lower(), "chain_stats": stats(cf, cs), "mempool_stats": stats(mf, ms)}
         return 200, "application/json", json.dumps(body).encode()
     if p == ["fee-estimates"]:

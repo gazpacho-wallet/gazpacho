@@ -64,9 +64,9 @@ jobs:
             tarball="bitcoin-$v-x86_64-linux-gnu.tar.gz"
             case "$v" in 29.0) pinned="$CORE_29_0_SHA256" ;; 29.1) pinned="$CORE_29_1_SHA256" ;; esac
             base="https://bitcoincore.org/bin/bitcoin-core-$v"
-            curl -fsSL --proto '=https' -o SHA256SUMS "$base/SHA256SUMS"
-            curl -fsSL --proto '=https' -o SHA256SUMS.asc "$base/SHA256SUMS.asc"
-            curl -fsSL --proto '=https' -o "$tarball" "$base/$tarball"
+            curl -fsSL --proto '=https' --proto-redir '=https' -o SHA256SUMS "$base/SHA256SUMS"
+            curl -fsSL --proto '=https' --proto-redir '=https' -o SHA256SUMS.asc "$base/SHA256SUMS.asc"
+            curl -fsSL --proto '=https' --proto-redir '=https' -o "$tarball" "$base/$tarball"
             # 1. The signatures: the keyring holds only the builders' keys.
             gpg --batch --status-fd 1 --verify SHA256SUMS.asc SHA256SUMS > gpg-status.txt 2> gpg-log.txt || true
             if grep -q '^\[GNUPG:\] BADSIG' gpg-status.txt; then echo "::error::$v: a bad signature on SHA256SUMS"; exit 1; fi
@@ -95,13 +95,22 @@ jobs:
           export GZ_BITCOIN_BIN_29_0="$RUNNER_TEMP/core/29.0/bitcoin-29.0/bin"
           export GZ_BITCOIN_BIN_29_1="$RUNNER_TEMP/core/29.1/bitcoin-29.1/bin"
           export GZ_REQUIRE_CORE="29.0 29.1"
-          ctest --test-dir build -R '^program_regtest_helpers$' --verbose --no-tests=error
+          for d in "$GZ_BITCOIN_BIN_29_0" "$GZ_BITCOIN_BIN_29_1"; do
+            [ -x "$d/bitcoind" ] && [ -x "$d/bitcoin-cli" ] || { echo "::error::no bitcoind in $d"; exit 1; }
+          done
+          ctest --test-dir build -R '^program_regtest_helpers$' --verbose --no-tests=error 2>&1 | tee helpers.log
+          [ "${PIPESTATUS[0]}" -eq 0 ] || exit 1
+          # a test that skips (exit 77) has not run: here that is a failure
+          if grep -q 'Skipped' helpers.log; then echo "::error::a regtest test skipped"; exit 1; fi
       - name: The program tests on the look-alike (Core 29.1)
         run: |
           set -eu
           export GZ_BITCOIN_BIN="$RUNNER_TEMP/core/29.1/bitcoin-29.1/bin"
-          ctest --test-dir build -R '^program_(slice1|slice15|sweep|host_funds|chain_throttle)$' --output-on-failure \
-            --no-tests=error -j 2
+          [ -x "$GZ_BITCOIN_BIN/bitcoind" ] && [ -x "$GZ_BITCOIN_BIN/bitcoin-cli" ] || { echo "::error::no bitcoind in $GZ_BITCOIN_BIN"; exit 1; }
+          ctest --test-dir build -R '^program_(slice1|slice1_nopackage|slice15|sweep|host_funds|chain_throttle)$' \
+            --output-on-failure --no-tests=error -j 2 2>&1 | tee look-alike.log
+          [ "${PIPESTATUS[0]}" -eq 0 ] || exit 1
+          if grep -q 'Skipped' look-alike.log; then echo "::error::a regtest test skipped"; exit 1; fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
@@ -109,6 +118,7 @@ jobs:
           path: |
             build/program/regtest_helpers
             build/program/slice1
+            build/program/slice1_nopackage
             build/program/slice15
             build/program/sweep
             build/program/host_funds

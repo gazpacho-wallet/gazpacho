@@ -10,7 +10,7 @@ found (R7, R8: 29.0 and 29.1). GZ_REQUIRE_CORE="29.0 29.1" makes a missing
 version a failure, not a narrower run. Exits 77 (skipped) with no bitcoind.
 
   A. Nodes (Node, Net): every version at relay floors 1 and 0.1 sat/vB, all
-     peered. Each node runs the version and floor asked for; a block mined on
+     peered; the first with an incremental relay fee of 0.5 sat/vB. Each node runs the version and floor asked for; a block mined on
      one reaches all; a 0.5 sat/vB transaction is accepted by the 0.1 nodes
      and refused by the 1 sat/vB nodes for the floor.
   B. Look-alikes (Shim): each answers under its operator name; each reports
@@ -86,6 +86,8 @@ def case_nodes(net, specs, bins):
         check(n.version == want, "A: %s runs Core %s (version %d)" % (n.name, v, n.version))
         check(abs(n.floor() - floor) < 1e-9, "A: %s relays from %s sat/vB (getnetworkinfo %s)" % (n.name, floor, n.floor()))
         check(n.rpc("getconnectioncount") >= len(net.nodes) - 1, "A: %s is peered with every other node" % n.name)
+    inc = net.nodes[0].rpc("getnetworkinfo")["incrementalfee"] * 1e5
+    check(abs(inc - 0.5) < 1e-9, "A: %s's incremental relay fee is the 0.5 sat/vB asked for (%s)" % (net.nodes[0].name, inc))
     best = net.mine(1)[0]
     check(all(n.rpc("getbestblockhash") == best for n in net.nodes), "A: a block mined on one node is every node's tip")
     coins = rk.Coins(net)
@@ -112,6 +114,12 @@ def case_shims(shims, specs):
     check(len(mins) > 1, "B: the look-alikes' mempool minimums differ (%s)" % sorted(mins))
     shims[0].set_mempool_min(3.5)
     check(shims[0].mempool_min() == 3.5, "B: the mempool_min control makes %s report 3.5" % shims[0].operator)
+    for bad in ("[1, 2]", '"text"', '{"freeze_at": "x"}', '{"hide": "abc"}', "{not json"):
+        with open(shims[0].control_file, "w") as f:
+            f.write(bad)
+        code, text, _ = shims[0].get("/blocks/tip/height")
+        check(code == 200 and shims[0].mempool_min() == 3.5,
+              "B: a control file of %s is refused: answers go on (%d), the last good control stays" % (bad, code))
     check(all(abs(s.mempool_min() - f) < 1e-9 for s, (_v, f) in zip(shims[1:], specs[1:])),
           "B: the other look-alikes are unchanged")
     shims[0].set_mempool_min(None)
@@ -186,6 +194,10 @@ def case_hide_freeze(net, hider, honest, coins):
     check(t not in utxo, "D: hidden: T's output is absent from its script's coins")
     check(t in [u["txid"] for u in honest.get_json("/scripthash/%s/utxo" % scripthash(spk))],
           "D: the honest server lists T's output")
+    coins_h = [(u["txid"], u["vout"]) for u in hider.get_json("/scripthash/%s/utxo" % scripthash(spk))]
+    coins_o = [(u["txid"], u["vout"]) for u in honest.get_json("/scripthash/%s/utxo" % scripthash(spk))]
+    check(prev in coins_h and prev not in coins_o,
+          "D: hidden: the coin T spends is back among its script's coins (the honest server: spent)")
     sraw, s_txid = spend_output(coins, t, 0, value, spk, 2)
     net.send_everywhere(sraw)
     check(hider.get_json("/tx/%s/outspend/0" % t) == {"spent": False}, "D: hidden: T's outspends are empty")
@@ -194,10 +206,32 @@ def case_hide_freeze(net, hider, honest, coins):
     st = hider.get_json("/tx/%s/status" % t)
     check(st.get("confirmed") and st.get("block_height") == h and hider.get("/tx/%s/hex" % t)[0] == 200,
           "D: unhidden, T is confirmed again on that server")
+    hider.hide(t.upper())
+    check(hider.get("/tx/%s/hex" % t)[0] == 404 and hider.get_json("/tx/%s/status" % t) == {"confirmed": False},
+          "D: a txid hidden in capitals is hidden as asked in lower case")
+    hider.unhide(t.upper())
+    check(hider.get("/tx/%s/hex" % t)[0] == 200, "D: and unhidden again")
     hider.freeze()
     net.mine(2)
     check(int(hider.get("/blocks/tip/height")[1]) == h, "D: frozen: the tip stays at %d while the chain is at %d" % (h, net.tip()))
     check(hider.get("/block-height/%d" % (h + 1))[0] == 404, "D: frozen: no block above the frozen tip")
+    above = net.nodes[0].rpc("getblockhash", h + 1)
+    check(hider.get("/block/%s" % above)[0] == 404 and hider.get("/block/%s/header" % above)[0] == 404
+          and honest.get("/block/%s" % above)[0] == 200, "D: frozen: /block/<hash above the frozen tip> is 404")
+    os_ = hider.get_json("/tx/%s/outspend/0" % t)
+    check(os_.get("spent") and os_.get("txid") == s_txid and os_.get("status") == {"confirmed": False},
+          "D: frozen: T's output shows spent by a transaction not yet confirmed (%s)" % os_)
+    check(hider.get("/tx/%s/merkle-proof" % s_txid)[0] == 404 and honest.get("/tx/%s/merkle-proof" % s_txid)[0] == 200,
+          "D: frozen: no merkle proof for a transaction confirmed above the frozen tip")
+    sh = hider.get_json("/scripthash/%s" % scripthash(spk))
+    ch, mp = sh["chain_stats"], sh["mempool_stats"]
+    check((ch["funded_txo_count"], ch["spent_txo_count"], mp["funded_txo_count"], mp["spent_txo_count"]) == (2, 1, 1, 1),
+          "D: frozen: /scripthash/S agrees with /tx/T/status: the spend above the tip and its output are in "
+          "mempool_stats, not chain_stats (chain %s, mempool %s)" % (ch, mp))
+    so = honest.get_json("/scripthash/%s" % scripthash(spk))
+    check((so["chain_stats"]["funded_txo_count"], so["chain_stats"]["spent_txo_count"],
+           so["mempool_stats"]["funded_txo_count"], so["mempool_stats"]["spent_txo_count"]) == (3, 2, 0, 0),
+          "D: the honest server counts all of it on chain")
     check(hider.get_json("/tx/%s/status" % s_txid) == {"confirmed": False},
           "D: frozen: a transaction confirmed above the frozen tip is unconfirmed there")
     check(honest.get_json("/tx/%s/status" % s_txid).get("block_height") == h + 1
@@ -238,6 +272,25 @@ def case_reorg(net, shim, coins):
     net.reconsider(old)
     check(all(n.block_of(t) == b and n.rpc("getbestblockhash") == b for n in net.nodes),
           "E: reconsiderblock brings the old block back on every node, T in it")
+    raw, u, _spk, _p = pay(coins, 2)
+    net.send_everywhere(raw)
+    ub = net.mine(1)[0]
+    old, txids, new = net.reorg(1)
+    check(old == ub and u in txids and len(new) == 2 and all(n.block_of(u) == new[0] for n in net.nodes),
+          "E: Net.reorg(1) by default: a new, longer branch mines the same txid again in its first block")
+    raw1, u1, _s, _p = pay(coins, 2)
+    raw2, u2, _s, _p = pay(coins, 2)
+    net.send_everywhere(raw1)
+    net.send_everywhere(raw2)
+    net.mine(1)
+    old, txids, new = net.reorg(1, only=[u1])
+    check(u1 in txids and u2 in txids and all(n.block_of(u1) == new[0] for n in net.nodes)
+          and all(n.block_of(u2) is None and n.in_mempool(u2) for n in net.nodes),
+          "E: Net.reorg(1, only=[u1]): the new branch holds u1 only; u2 waits in every mempool")
+    net.mine(1)
+    raw, t, _spk, _p = pay(coins, 2)
+    net.send_everywhere(raw)
+    net.mine(1)
     old, txids, new = net.reorg(1, only=[])
     check(t in txids and all(n.block_of(t) is None and n.in_mempool(t) for n in net.nodes) and len(new) == 2,
           "E: a new branch mined empty (only=[]) leaves T unconfirmed, in every mempool")
@@ -252,6 +305,8 @@ def case_filler(fnet, fshims, coins_net):
     pkg_rate = rk.ANCHOR_SAT / (rk.vsize(fnet.nodes[0], parent) + rk.vsize(fnet.nodes[0], child))
     print("   the anchor-only package pays %.3f sat/vB" % pkg_rate)
     for n in fnet.nodes:
+        mx = n.rpc("getmempoolinfo")["maxmempool"]
+        check(mx == 5000000, "F: %s runs with -maxmempool=5 (getmempoolinfo maxmempool %d)" % (n.name, mx))
         check(n.mempool_min() < pkg_rate, "F: before: %s's mempool minimum %s is below it" % (n.name, n.mempool_min()))
     filler = rk.Filler(fnet)
     filler.prepare(90, 2.5)
@@ -275,8 +330,11 @@ def case_filler(fnet, fshims, coins_net):
     for s in fshims:
         code, text, _ = s.package([parent, child])
         j = json.loads(text) if code == 200 else {}
-        check(j.get("package_msg") != "success" and not s.node.in_mempool(ptx),
-              "F: %s: the anchor-only package is refused (%d %s)" % (s.operator, code, j.get("package_msg", text.strip())))
+        errors = [r.get("error", "") for r in j.get("tx-results", {}).values()]
+        check(j.get("package_msg") != "success" and not s.node.in_mempool(ptx)
+              and any("mempool min fee not met" in e for e in errors),
+              "F: %s: the anchor-only package is refused for the mempool minimum (%d %s: %s)"
+              % (s.operator, code, j.get("package_msg", text.strip()), errors))
         check(s.mempool_min() > pkg_rate, "F: %s reports the raised minimum, %s sat/vB" % (s.operator, s.mempool_min()))
 
 
@@ -321,7 +379,8 @@ def main():
     try:
         nodes = []
         for v, f in specs:
-            nodes.append(rk.Node(bins[v], work, "core%s-floor%s" % (v, f), floor=f))
+            nodes.append(rk.Node(bins[v], work, "core%s-floor%s" % (v, f), floor=f,
+                                 incremental=0.5 if not nodes else None))
             started.append(nodes[-1])
         net = rk.Net(nodes)
         net.mine(101)

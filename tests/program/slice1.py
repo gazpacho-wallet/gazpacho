@@ -9,7 +9,9 @@ Starts its own regtest bitcoind (its own data folder under WORK_DIR, RPC on
 127.0.0.1 at a free port, -listen=0; stopped at the end) and the Esplora
 look-alike over it (tools/esplora-regtest.py), through which every
 process's chain worker sees the chain. Every fee here is 0.1 sat/vB.
-Exits 77 (skipped) when BITCOIN_BIN_DIR holds no bitcoind.
+Exits 77 (skipped) when BITCOIN_BIN_DIR holds no bitcoind. With
+GZ_ESPLORA_NO_PACKAGE=1 the look-alike answers 404 at its package paths, as
+servers without package relay do (program_slice1_nopackage).
 
   1. One host and three members (AUTO), from clean folders: the host's coins
      are real regtest coins, found by its wallet port at its start. The
@@ -72,7 +74,14 @@ class Regtest:
     def __init__(self, bindir, work):
         self.node = regtest_kit.Node(bindir, work, "bitcoind", listen=False)
         self.bin, self.dir, self.rpc_port, self.proc = bindir, self.node.dir, self.node.rpc_port, self.node.proc
-        self.shim = regtest_kit.Shim(self.node, log=os.path.join(work, "esplora.log"))
+        # GZ_ESPLORA_NO_PACKAGE=1: the look-alike answers 404 at the package paths
+        # (program_slice1_nopackage: the program with no package endpoint at all)
+        self.no_package = os.environ.get("GZ_ESPLORA_NO_PACKAGE") == "1"
+        try:
+            self.shim = regtest_kit.Shim(self.node, log=os.path.join(work, "esplora.log"), package=not self.no_package)
+        except BaseException:
+            self.node.stop()   # no node left behind when the look-alike cannot start
+            raise
         self.es, self.url = self.shim.proc, self.shim.url
         self.cli("createwallet", "miner")
         self.miner = self.cli("-rpcwallet=miner", "getnewaddress")
@@ -337,6 +346,9 @@ def main():
     os.makedirs(work, exist_ok=True)
     rt = Regtest(bindir, work)
     try:
+        if rt.no_package:
+            codes = [rt.shim.package(["00", "00"], path)[0] for path in ("/txs/package", "/v1/txs/package")]
+            check(codes == [404, 404], "0: the look-alike has no package endpoint: 404 at both paths (%s)" % codes)
         run_case(exe, work, rt, "1 three members", refusing=False)
         run_case(exe, work, rt, "2 one member refusing", refusing=True)
         two_lobbies(exe, work, rt)
