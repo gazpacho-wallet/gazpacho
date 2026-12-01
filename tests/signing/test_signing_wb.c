@@ -1095,10 +1095,13 @@ static void test_exposures_recover(void)
     }
     gz_sign_t *e = h.p[1].e;
     CHECK(e->n_exposures == 3);
-    /* the set filled to its limit with records of rounds that left memory Unfinished */
+    /* the set filled to its limit with records of rounds that left memory Unfinished, of this lobby:
+     * their fundings spend the world's fixed host-coin input, as the rounds above do (H11 holds) */
+    const gz_sign_round_t *r0 = h_newest(&h, 1);
+    CHECK(r0->n_fin >= 1);
     for (size_t i = e->n_exposures; i < GZ_SIGN_MAX_EXPOSURES; i++) {
         fill[0] = (uint8_t)i; fill[1] = (uint8_t)(i >> 8); fill[2] = 0xee;
-        CHECK(add_exposure(e, fill, 7, fill, fill, NULL, 0));
+        CHECK(add_exposure(e, fill, 7, fill, fill, (const uint8_t (*)[36])r0->fin, 1));
         e->exposed[i].state = GZ_SIGN_ROUND_UNFINISHED;
     }
     CHECK(e->n_exposures == GZ_SIGN_MAX_EXPOSURES && !e->exposures_lost);

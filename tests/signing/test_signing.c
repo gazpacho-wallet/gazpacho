@@ -1902,8 +1902,8 @@ static void test_acked_attempt_abandoned(void)
         CHECK(at >= 0);
         if (at >= 0) {
             h.p[2].recs[at].b[h.p[2].recs[at].len - 1] ^= 1;
-            /* the round is not rebuilt from it: refused, as any record that does not read back */
-            CHECK(h_restart(&h, 2) == GZ_OK && h_find(&h, 2, id) == NULL);
+            /* refused, as any record that does not read back: the start fails (GZ_ERR_CORRUPT) */
+            CHECK(h_restart(&h, 2) != GZ_OK);
             h.p[2].recs[at].b[h.p[2].recs[at].len - 1] ^= 1;
         }
     }
@@ -1985,6 +1985,18 @@ static int sent_abort_for(const harness_t *h, uint32_t g, const uint8_t id[32])
     return r;
 }
 
+/* What member 2 did with the next attempt, when a test above fails (diagnostics only). */
+static void h11_say(const harness_t *h, const gz_sign_round_t *nx)
+{
+    size_t props = 0, last = 0;
+    for (size_t i = 0; i < h->n_sent; i++)
+        if (h->sent[i].party == 0 && h->sent[i].peer == 2 && h->sent[i].kind == GZ_SIGN_MSG_PROPOSE) { props++; last = i; }
+    printf("  h11: member 2 answered %d, held %d, rejected %u, ignored %u; host round state %d parts %d attempt %u; proposals to 2 %u (last at %u of %u); queued %u\n",
+           sent_abort_for(h, 2, nx->id), h_find(h, 2, nx->id) != NULL, (unsigned)h->p[2].e->counters[GZ_SIGN_COUNT_REJECTED],
+           (unsigned)h->p[2].e->counters[GZ_SIGN_COUNT_IGNORED], nx->state, nx->def.n_participants, (unsigned)nx->attempt,
+           (unsigned)props, (unsigned)last, (unsigned)h->n_sent, (unsigned)h->nq);
+}
+
 /* Review B of #122, M1: H11 checked by the member. Beside an attempt it acked (Complete), a next
  * attempt of the same lobby whose funding spends none of that funding's inputs is refused,
  * reason 6, and nothing is signed for it. */
@@ -2010,7 +2022,7 @@ static void test_h11_member(void)
     CHECK(h_count_kind(&h, 2, GZ_SIGN_MSG_NONCES) == nonces);       /* member 2 signed nothing for it */
     CHECK(h_find(&h, 2, nx->id) == NULL);
     CHECK(nx && sent_abort_for(&h, 2, nx->id) == 6);                 /* refused, reason 6 (L4) */
-    if (nx && sent_abort_for(&h, 2, nx->id) != 6) printf("  h11: member 2 answered %d, rounds held %d\n", sent_abort_for(&h, 2, nx->id), h_find(&h, 2, nx->id) != NULL);
+    if (nx && sent_abort_for(&h, 2, nx->id) != 6) h11_say(&h, nx);
     h_free(&h);
 }
 
@@ -2039,7 +2051,7 @@ static void test_h11_unfinished(void)
     const gz_sign_round_t *nx = h_newest(&h, 0);
     CHECK(nx && memcmp(nx->id, id, 32) != 0);                          /* the host's next attempt */
     CHECK(nx && h_find(&h, 2, nx->id) == NULL && sent_abort_for(&h, 2, nx->id) == 6);
-    if (nx && sent_abort_for(&h, 2, nx->id) != 6) printf("  h11: member 2 answered %d, rounds held %d\n", sent_abort_for(&h, 2, nx->id), h_find(&h, 2, nx->id) != NULL);
+    if (nx && sent_abort_for(&h, 2, nx->id) != 6) h11_say(&h, nx);
     h_free(&h);
 }
 
