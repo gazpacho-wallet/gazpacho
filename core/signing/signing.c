@@ -2917,7 +2917,6 @@ static void abandon_stale(gz_sign_exposed_t *x)
     x->state = GZ_SIGN_ROUND_ABANDONED;
     x->why = GZ_SIGN_WHY_STALE_EPOCH;
     x->ticks = 0;
-    x->save_abandoned = 1;
 }
 
 void gz_sign_drop_scope(gz_sign_t *e, const uint8_t scope[32])
