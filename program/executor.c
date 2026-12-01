@@ -124,10 +124,7 @@ static int port_secret(void *ctx, uint32_t epoch, uint32_t index, uint8_t sec32[
 {
     gzp_exec_t *ex = ctx;
     uint8_t pub[33];
-#ifdef GZP_TEST_BUILD
-    if (ex->opt->test_log_sends) gzp_log("key-secret epoch=%08x index=%u", (unsigned)epoch, (unsigned)index);
-#endif
-    return gzp_net_key(ex->net, epoch, index, sec32, pub);
+    return gzp_net_key(ex->net, epoch, index, sec32, pub);   /* logged there in tests (--test-log-sends) */
 }
 
 static int port_host_pub(void *ctx, uint8_t pub33[33])

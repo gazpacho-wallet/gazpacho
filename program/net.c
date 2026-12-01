@@ -152,6 +152,12 @@ int gzp_net_key(const gzp_net_t *n, uint32_t epoch, uint32_t index, uint8_t sec[
     if (index == 0 || n->single_key) {
         memcpy(s, n->cfg.static_key, 32);
     } else {
+#ifdef GZP_TEST_BUILD
+        /* Every key derived under an epoch, secret or public alone, for the signing hook, a signature or a
+         * CONNECT (review A of #115, M3): a test sees whether anything was derived under an old epoch. */
+        if (n->log_keys)
+            gzp_log("key-secret epoch=%08x index=%u use=%s", (unsigned)epoch, (unsigned)index, sec ? "secret" : "pub");
+#endif
         memcpy(buf, tag, sizeof tag);
         memcpy(buf + sizeof tag, n->cfg.static_key, 32);
         buf[sizeof tag + 32] = (uint8_t)(epoch >> 24);

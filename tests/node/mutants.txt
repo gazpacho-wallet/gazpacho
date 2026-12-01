@@ -242,7 +242,7 @@ seat-room-not-asked	core/lobby/host.c	 ||\n        (h->cfg.seat_room && !h->cfg.
 closing-keys-unseated	core/node/route.c	    return gz_route_slot_seated(c, key) >= 0 || gz_route_closing_seated(c, key);	    return gz_route_slot_seated(c, key) >= 0;
 closing-newcomer-unseated	core/node/nodepart.c	    int seat = s >= 0 || gz_route_closing_seated(c, &ev->u.peer.link.remote);	    int seat = s >= 0;
 refused-ready-keeps-gate	core/node/lobbyslot.c	    if (refused && opened && s->state == SLOT_OPEN) gate_close(c, s);\n	
-ls-left-out-is-corrupt	core/node/lobbyslot.c	        c->np.skipped_slots++;\n        return GZ_OK;	        c->np.skipped_slots++;\n        return GZ_ERR_CORRUPT;	2
+ls-left-out-is-corrupt	core/node/lobbyslot.c	        c->np.skipped_slots++;\n        return GZ_OK;	        c->np.skipped_slots++;\n        return GZ_ERR_CORRUPT;	3
 ls-left-out-place-free	core/node/lobbyslot.c	        memset(&s->lobby, 0, sizeof s->lobby);\n        s->state = SLOT_LEFT_OUT;	        memset(s, 0, sizeof *s);
 ls-left-out-rejoin	core/node/lobbyslot.c	    if (stale_i >= 0 && !c->slots[stale_i].stale) return np_command_result(out, cmd, 503, "no_key"); /* H1 */\n	
 ls-factory-at-init	core/node/lobbyslot.c	    cr.factory_pub = ls_factory_pub;	    cr.factory_pub = NULL; memcpy(mc.factory_key, ck, 33);
@@ -419,11 +419,31 @@ funds-blocked-never-cleared	core/node/lobbyslot.c	    s->funds_blocked = r != 0;
 set-aside-zero-taken	core/node/lobbyslot.c	    if (gz_fund_set_aside_sat(&s->lobby.h.terms) == 0) {	    if (0) {
 # equivalent set-aside-zero-taken: unreachable. gz_lobby_host_open's adopt refuses target + standbys above GZ_LOBBY_MAX_SEATS (32), so for any terms it accepts the fundability check (core/tree check_fundable, up to min(target, GZ_TREE_MAX_MEMBERS = 256)) has checked every count from the minimum to the target: each has a tree whose funding amount is above a positive bound, and gz_fund_set_aside_sat, their largest, is never 0. test_set_aside_zero shows target-300 terms refused before it. Equivalent while the seat cap stays under 257 (review A of #55 asked for the test; the guard stays as defence in depth)
 join-key-early	core/node/lobbyslot.c	        if (memcmp(m->frozen ? m->frozen_digest : m->current_digest, s->gate_digest, 32) == 0 &&\n            c->cfg.keys.secret	        if (1 &&\n            c->cfg.keys.secret
-keys-old-epoch	core/node/signslot.c	    if (!host && epoch != (c->np.have_epoch ? c->np.epoch : 0)) return 0;	    if (0) return 0;
+keys-old-epoch	core/node/signslot.c	        } else if (epoch != (c->np.have_epoch ? c->np.epoch : 0)) {\n            return 0;	        } else if (0) {\n            return 0;
 stale-marked-late	core/node/composite.c	        if (!c->stale_marked) {	        if (0) {
 drop-scope-empty	core/signing/signing.c	        wipe_secrets(r);                                                   /* RULE:STALE_SCOPE_DROPPED */\n        memset(r, 0, sizeof *r);	
-drop-exposure-kept	core/signing/signing.c	                e->exposed[k].state = GZ_SIGN_ROUND_ABANDONED;                   /* RULE:STALE_EXPOSURE_ABANDONED */	                (void)0;
-# untested drop-scope-not-called: the node runner runs unit tests only, and none holds a real-engine round across a restore; program_partials_hold case 2 kills it (the person's leave after the rejoin is refused too_late while the old round's exposure is unresolved): agent run 45925363035
-drop-scope-not-called	core/node/composite.c	                    if (c->sign_on && c->sign) gz_sign_drop_scope(c->sign, c->slots[i].scope);	
-# untested keys-before-restore: no node unit test loads a real-engine round from a restored journal; program_partials_hold case 2 (a member restored from its words mid-round) kills it
-keys-before-restore	core/node/signslot.c	    if (!host && c->restored && !c->resume_restore_done) return 0;	    if (0) return 0;
+# --- reviews A and B of #115: the final epoch at load, the stale seat left out at load, the drop by state, its save
+keys-host-only	core/node/signslot.c	    if (!host) {\n        if (!c->loaded) {	    if (1) {\n        if (!c->loaded) {
+keys-restore-run	core/node/signslot.c	        if (c->restored && !c->resume_restore_done) return 0;	        if (c->restored) return 0;
+stale-at-load-off	core/node/lobbyslot.c	    if (!s->host && (c->restored || s->key_epoch != c->load_epoch)) {	    if (0) {
+stale-at-load-host	core/node/lobbyslot.c	    if (!s->host && (c->restored || s->key_epoch != c->load_epoch)) {	    if ((c->restored || s->key_epoch != c->load_epoch)) {
+stale-at-load-is-corrupt	core/node/lobbyslot.c	        c->np.skipped_slots++;\n        return GZ_OK;	        c->np.skipped_slots++;\n        return GZ_ERR_CORRUPT;	2
+drop-held-any-state	core/signing/signing.c	        if (r->state == GZ_SIGN_ROUND_ACTIVE || r->state == GZ_SIGN_ROUND_UNFINISHED) {	        if (1) {
+drop-held-not-active	core/signing/signing.c	        if (r->state == GZ_SIGN_ROUND_ACTIVE || r->state == GZ_SIGN_ROUND_UNFINISHED) {	        if (r->state == GZ_SIGN_ROUND_UNFINISHED) {
+drop-held-not-unfinished	core/signing/signing.c	        if (r->state == GZ_SIGN_ROUND_ACTIVE || r->state == GZ_SIGN_ROUND_UNFINISHED) {	        if (r->state == GZ_SIGN_ROUND_ACTIVE) {
+drop-exposure-kept	core/signing/signing.c	if (same(e->exposed[k].round_id, r->id, 32)) abandon_stale(&e->exposed[k]);	if (same(e->exposed[k].round_id, r->id, 32)) (void)0;
+drop-final-not-kept	core/signing/signing.c	            keep_exposed_state(e, r);                                                        /* RULE:STALE_KEEP_FINAL */	            (void)0;
+drop-gone-any-scope	core/signing/signing.c	        if (e->exposed[k].has_scope && same(e->exposed[k].scope, scope, 32) &&	        if (same(e->exposed[k].scope, scope, 32) &&
+drop-gone-not-unfinished	core/signing/signing.c	            (e->exposed[k].state == GZ_SIGN_ROUND_UNFINISHED || e->exposed[k].state == GZ_SIGN_ROUND_ACTIVE))	            (e->exposed[k].state == GZ_SIGN_ROUND_ACTIVE))
+drop-gone-not-active	core/signing/signing.c	            (e->exposed[k].state == GZ_SIGN_ROUND_UNFINISHED || e->exposed[k].state == GZ_SIGN_ROUND_ACTIVE))	            (e->exposed[k].state == GZ_SIGN_ROUND_UNFINISHED))
+drop-gone-complete	core/signing/signing.c	            (e->exposed[k].state == GZ_SIGN_ROUND_UNFINISHED || e->exposed[k].state == GZ_SIGN_ROUND_ACTIVE))	            (e->exposed[k].state == GZ_SIGN_ROUND_UNFINISHED || e->exposed[k].state == GZ_SIGN_ROUND_ACTIVE || e->exposed[k].state == GZ_SIGN_ROUND_COMPLETE))
+drop-gone-kept	core/signing/signing.c	            abandon_stale(&e->exposed[k]);                                                   /* RULE:STALE_GONE_ABANDONED */	            (void)0;
+drop-ticks-kept	core/signing/signing.c	    x->ticks = 0;\n    x->save_abandoned = 1;	    x->save_abandoned = 1;
+# untested keys-load-epoch: the node runner runs unit tests only, and no node unit test restarts a member whose journal holds a round of a seat before a later restore batch; program_partials_hold case 2 kills it (the plain starts after the restore: the old round is loaded under the old epoch, its key derived): agent run RUN_KLE
+keys-load-epoch	core/node/signslot.c	            if (c->restored || epoch != c->load_epoch) return 0;	            if (0) return 0;
+# untested drop-not-saved: the save is seen only at a later start whose old slot was closed by a rejoin (so nothing drops the round again); program_partials_hold case 2 kills it (after the rejoin and a restart, the fresh slot's leave is refused too_late): agent run RUN_DNS
+drop-not-saved	core/signing/signing.c	    x->ticks = 0;\n    x->save_abandoned = 1;	    x->ticks = 0;
+# untested drop-scope-not-called: the node runner runs unit tests only, and none holds a real-engine round across a restore; program_partials_hold case 2 kills it (the person's leave after the rejoin is refused too_late while the old round's exposure is unresolved): agent run RUN_DSC
+drop-scope-not-called	core/node/composite.c	                if (gz_ls_stale(c, i) && c->sign_on && c->sign) gz_sign_drop_scope(c->sign, c->slots[i].scope);	
+# untested keys-before-restore: between the load and the restore batch nothing asks for a key in a unit test (the restore batch is the first resume step); program_partials_hold case 2 runs a restored start and the plain starts after it, and the rule is kept as defence in depth: agent run RUN_KBR
+keys-before-restore	core/node/signslot.c	        if (c->restored && !c->resume_restore_done) return 0;	        if (0) return 0;
