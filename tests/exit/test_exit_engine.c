@@ -732,7 +732,8 @@ static size_t NCALL;
  * + 1; 4 every non-CSV sequence final; 5 an extra input; 6 the last input
  * missing; 7 the first two swapped; 8 the last input's witness empty; 9
  * version 1; 10 a scriptSig on input 0; 11 no witness at all; 12 the last
- * input's txid altered; 13 every CSV sequence one short. */
+ * input's txid altered; 13 every CSV sequence one short; 14 every non-CSV
+ * sequence with bit 31 clear (a relative lock of one block). */
 static int MODE;
 
 static void le32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24); }
@@ -762,7 +763,7 @@ static int fake_sweep(void *ctx, const uint8_t scope[32], const gz_xe_sweep_in_t
     if (MODE != 11) { tx[at++] = 0; tx[at++] = 1; }
     tx[at++] = (uint8_t)ni;
     for (size_t i = 0; i < ni; i++) {
-        uint32_t seq = ins[i].csv ? (MODE == 13 ? ins[i].csv - 1 : ins[i].csv) : (MODE == 4 ? 0xffffffffu : 0xfffffffeu);
+        uint32_t seq = ins[i].csv ? (MODE == 13 ? ins[i].csv - 1 : ins[i].csv) : (MODE == 4 ? 0xffffffffu : MODE == 14 ? 0x00000001u : 0xfffffffeu);
         op36(&ins[i].outpoint, tx + at); at += 36;
         if (MODE == 10 && i == 0) { tx[at++] = 1; tx[at++] = 0x51; }
         else tx[at++] = 0;
@@ -1740,7 +1741,8 @@ static void test_failed(void)
 static void test_port(void)
 {
     uint8_t how = 0;
-    for (int mode = 1; mode <= 12; mode++) {
+    for (int mode = 1; mode <= 14; mode++) {
+        if (mode == 13) continue;                                   /* a spare's delay: below */
         host_plan(4, NULL);
         begin(GZ_XE_WHY_HOST_RECOVER);
         MODE = mode;
@@ -1905,6 +1907,98 @@ static void test_host_chain(void)
 
 /* ---- 14. host restarts (T5) ------------------------------------------------ */
 
+/* The signed bytes of the n-th exit_sweep record (0-based). */
+static size_t journal_sweep(size_t nth, uint8_t *tx, size_t cap)
+{
+    for (size_t k = 0; k < NJ; k++) {
+        gz_bytes_t s = { JPOOL + J[k].off, J[k].len }, v;
+        if (J[k].type != GZ_XE_REC_SWEEP || nth--) continue;
+        if (gz_rec_find(s, 4, &v) != 1 || v.len > cap) return 0;
+        memcpy(tx, v.data, v.len);
+        return v.len;
+    }
+    return 0;
+}
+
+/* ---- the follow-up of the reviews of #104 ---------------------------------- */
+
+/* M-1: a sweep seen in a mempool, then evicted unreported, retires
+ * GZ_XE_SWEEP_LIFE tips after it was last seen, and its inputs are offered
+ * again. */
+static void test_sweep_evicted(void)
+{
+    uint8_t how = 0, sw[32];
+    host_plan(4, NULL);
+    begin(GZ_XE_WHY_HOST_RECOVER);
+    while (TIP < END - 5) block();
+    CHECK(NCALL == 1);
+    memcpy(sw, BC[NBC - 1], 32);
+    memcpy(HOLD, sw, 32);
+    HOLD_ON = 1;
+    block();                                                        /* seen in the mempool at E - 4 */
+    block();
+    chain_vanish(sw);                                               /* evicted, unreported */
+    REJECT_V2 = 1;
+    while (TIP < END + 1) block();
+    CHECK(journal_done(GZ_XE_SWEEP_RETIRED) == 0 && NCALL == 1);    /* not before E - 4 + 6 */
+    block();                                                        /* E + 2 */
+    CHECK(journal_done(GZ_XE_SWEEP_RETIRED) == 1);
+    CHECK(NCALL == 2);                                              /* its inputs offered again */
+    REJECT_V2 = 0;
+    HOLD_ON = 0;
+    run_until_end(30);
+    CHECK(ended(&how) && how == GZ_XE_END_HOST_RECOVERED);
+}
+
+/* L-1, N2: a sweep the host made and retired is still the host's. Seen in
+ * a mempool it is not a stranger to race; confirmed, its spends are S2. */
+static void test_old_sweep(void)
+{
+    uint8_t how = 0, old[GZ_XE_MAX_SWEEP], oid[32];
+    size_t olen;
+    uint64_t fee, vs;
+    host_plan(4, NULL);
+    begin(GZ_XE_WHY_HOST_RECOVER);
+    while (TIP < END - 6) block();
+    DROP_BCAST = 1;                                                 /* every broadcast lost */
+    block();                                                        /* the first sweep, at E - 5 */
+    CHECK(NCALL == 1);
+    while (TIP < END + 1) block();                                  /* never seen: retired at E + 1 */
+    CHECK(journal_done(GZ_XE_SWEEP_RETIRED) == 1 && NCALL == 2);
+    olen = journal_sweep(0, old, sizeof old);
+    CHECK(olen > 0);
+    if (!olen) return;
+    CHECK(chain_try(old, olen, 1, &fee, &vs) == 1);                 /* the first one turns up after all */
+    txid_of(old, olen, oid);
+    memcpy(HOLD, oid, 32);
+    HOLD_ON = 1;
+    DROP_BCAST = 0;
+    while (TIP < END + 12) block();                                 /* the second retires; nothing new made */
+    CHECK(journal_done(GZ_XE_SWEEP_RETIRED) == 2);
+    CHECK(NCALL == 2);
+    HOLD_ON = 0;
+    run_until_end(20);
+    CHECK(ended(&how) && how == GZ_XE_END_HOST_RECOVERED);
+    CHECK(journal_class(&CALLS[0].in[0].outpoint, GZ_XE_S2));
+    CHECK(!journal_class(&CALLS[0].in[0].outpoint, GZ_XE_S8));
+}
+
+/* L-2: an anchor's watch told pending does not hold the path. */
+static void test_pending_anchor(void)
+{
+    int m;
+    uint8_t how = 0;
+    fresh_member(4, 2, &m);
+    memcpy(PEND_OP.txid, step_txid(0), 32);
+    PEND_OP.vout = PLAN.node[PLAN.step[0].node].n_out - 1u;
+    PEND_ON = 1;
+    begin(GZ_XE_WHY_USER);
+    CHECK(first_bcast(step_txid(0)) == 0);
+    run_until_end(40);
+    CHECK(ended(&how) && how == GZ_XE_END_TREE_PATH_DONE);
+    PEND_ON = 0;
+}
+
 static void test_host_restart(void)
 {
     uint8_t how = 0;
@@ -2052,6 +2146,9 @@ int main(void)
     test_host_chain();
     test_host_restart();
     test_floor();
+    test_sweep_evicted();
+    test_old_sweep();
+    test_pending_anchor();
     test_late();
     test_256();
     {
