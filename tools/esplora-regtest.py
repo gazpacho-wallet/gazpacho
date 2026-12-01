@@ -23,7 +23,9 @@ Endpoints: /blocks/tip/height, /block-height/N, /block/H/header, /block/H,
 /block/H/txid/0, /tx/T/hex, /tx/T/status, /tx/T/outspend/N,
 /tx/T/merkle-proof, /scripthash/S/utxo (S is sha256 of the script, in either
 byte order), /fee-estimates, POST /tx. A package endpoint is answered 404 (no
-package relay), as some public servers do.
+package relay), as some public servers do; with GZ_ESPLORA_PACKAGE set, POST
+/txs/package (a JSON list of hex transactions, parents first) is Core's
+submitpackage, its answer passed on as Esplora does (Slice 1.5 P6c).
 """
 import base64
 import hashlib
@@ -141,6 +143,12 @@ def answer(path, body=None):
                 return 200, "text/plain", rpc("sendrawtransaction", body.decode().strip(), 0).encode()
             except RuntimeError as e:
                 return 400, "text/plain", ("sendrawtransaction RPC error: " + str(e)).encode()
+        if p == ["txs", "package"] and os.environ.get("GZ_ESPLORA_PACKAGE"):
+            try:
+                txs = json.loads(body.decode())
+                return 200, "application/json", json.dumps(rpc("submitpackage", txs)).encode()
+            except (RuntimeError, ValueError) as e:
+                return 400, "text/plain", ("submitpackage RPC error: " + str(e)).encode()
         return 404, "text/plain", b"Not found"
     if p == ["blocks", "tip", "height"]:
         return 200, "text/plain", str(len(IDX.hashes) - 1).encode()
