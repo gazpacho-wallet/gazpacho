@@ -440,7 +440,9 @@ static gz_status_t set_watch(gz_xe_t *x, int kind, size_t i, int again, gz_actio
     }
     if ((st = add(out, &a)) != GZ_OK) return st;
     if (!f->watched) x->n_watches++;
-    if (!f->watched || f->synced) x->n_unsynced++;
+    if (f->watched && !f->synced && f->gate) x->n_unsynced--;
+    f->gate = kind != K_ANCHOR;                    /* an anchor's spend decides nothing (L-2) */
+    if (f->gate) x->n_unsynced++;
     f->watched = 1;
     f->synced = 0;
     f->known = 0;
@@ -467,7 +469,7 @@ static gz_status_t unwatch(gz_xe_t *x, int kind, size_t i, gz_action_list_t *out
     a.u.unwatch.is_tx = kind == K_TX;
     outpoint_of(x, kind, i, &a.u.unwatch.what);
     if ((st = add(out, &a)) != GZ_OK) return st;
-    if (!f->synced) x->n_unsynced--;
+    if (!f->synced && f->gate) x->n_unsynced--;
     f->watched = 0;
     x->n_watches--;
     return GZ_OK;
@@ -727,6 +729,22 @@ static gz_xe_sweep_t *live_sweep(gz_xe_t *x, const uint8_t txid[32])
     return NULL;
 }
 
+/* A sweep the host made: live, or among the last done (review A N2, B L-1). */
+static int our_sweep(gz_xe_t *x, const uint8_t txid[32])
+{
+    if (live_sweep(x, txid)) return 1;
+    for (size_t k = 0; k < x->n_old; k++)
+        if (memcmp(x->old_sweep[k], txid, 32) == 0) return 1;
+    return 0;
+}
+
+static void remember_old(gz_xe_t *x, const uint8_t txid[32])
+{
+    memcpy(x->old_sweep[x->old_next], txid, 32);
+    x->old_next = (x->old_next + 1) % GZ_XE_OLD_SWEEPS;
+    if (x->n_old < GZ_XE_OLD_SWEEPS) x->n_old++;
+}
+
 /* exit.md 8, without the spender's bytes (6.8, "Classes"). A spend is
  * classified at its first confirmation, while the sweep it may be is live. */
 static uint8_t classify(gz_xe_t *x, int kind, size_t i, const gz_xe_fact_t *f)
@@ -736,13 +754,13 @@ static uint8_t classify(gz_xe_t *x, int kind, size_t i, const gz_xe_fact_t *f)
     case K_IN: {
         const gz_xe_node_t *n = &p->node[i];
         if (memcmp(f->spender, n->txid, 32) == 0) return GZ_XE_S1;
-        if (p->host) return live_sweep(x, f->spender) ? GZ_XE_S2 : GZ_XE_S8;
+        if (p->host) return our_sweep(x, f->spender) ? GZ_XE_S2 : GZ_XE_S8;
         return n->cltv != 0 && f->height > n->cltv ? GZ_XE_S2 : GZ_XE_S8;
     }
     case K_CHAN:
-        return p->host && live_sweep(x, f->spender) ? GZ_XE_S2 : GZ_XE_S8;
+        return p->host && our_sweep(x, f->spender) ? GZ_XE_S2 : GZ_XE_S8;
     case K_SPARE:
-        return p->host && live_sweep(x, f->spender) ? GZ_XE_S3 : GZ_XE_S8;
+        return p->host && our_sweep(x, f->spender) ? GZ_XE_S3 : GZ_XE_S8;
     default:
         return memcmp(f->spender, p->step[i].child_txid, 32) == 0 ? GZ_XE_S9A : GZ_XE_S9B;
     }
@@ -941,7 +959,7 @@ static int sweepable(gz_xe_t *x, const gz_xe_fact_t *f, const uint8_t *own_txid)
     if (!f->known) return 1;
     if (f->conf != 0) return 0;
     if (own_txid && memcmp(f->spender, own_txid, 32) == 0) return 0;
-    return live_sweep(x, f->spender) == NULL;
+    return !our_sweep(x, f->spender);
 }
 
 /* Every input of a segwit transaction carries a witness of at least one item. */
@@ -985,7 +1003,10 @@ static int sweep_parse(const uint8_t *tx, size_t len, uint8_t *work, size_t cap,
         if (want) {
             op_bytes(&want[k].outpoint, b);
             if (memcmp(op, b, 36) != 0 || sl != 0) return 0;
-            if (want[k].csv ? seq != want[k].csv : seq == 0xffffffffu) return 0;
+            /* A spare input carries its delay; every other input a sequence with
+             * bit 31 set (no relative lock) and below 0xffffffff (the lock time
+             * binds): review A of #104, N4. */
+            if (want[k].csv ? seq != want[k].csv : (seq == 0xffffffffu || !(seq & 0x80000000u))) return 0;
         }
     }
     s->n_in = (uint16_t)info.n_in;
@@ -1018,6 +1039,7 @@ static gz_status_t sweep_done(gz_xe_t *x, gz_xe_sweep_t *s, uint8_t how, gz_acti
     r.bytes.data = buf;
     r.bytes.len = e.at;
     if ((st = save(out, &r, 1)) != GZ_OK) return st;
+    remember_old(x, s->txid);
     memset(s, 0, sizeof *s);
     if (how == GZ_XE_SWEEP_DEAD) return log_note(x, out, "host_sweep_dead");
     if (how == GZ_XE_SWEEP_RETIRED) return log_note(x, out, "host_sweep_retired");
@@ -1057,6 +1079,7 @@ static gz_status_t new_sweep(gz_xe_t *x, gz_xe_sweep_t *s, const gz_xe_sweep_in_
     if ((st = save(out, &r, 1)) != GZ_OK) return st;
     s->used = 1;
     s->born_tip = x->tip;
+    s->last_seen = x->tip;
     if ((st = broadcast(out, s->tx, s->len)) != GZ_OK) return st;
     s->last_bcast = x->tip;
     s->bcast_known = 1;
@@ -1077,13 +1100,16 @@ static gz_status_t tend_sweeps(gz_xe_t *x, gz_action_list_t *out)
         for (size_t j = 0; j < s->n_in; j++) {
             const gz_xe_fact_t *f = find_fact(x, &s->in[j], &kind, &idx);
             int ours = f && f->known && memcmp(f->spender, s->txid, 32) == 0;
-            if (ours) s->sighted = 1;
+            if (ours) {                            /* seen: in a block now, or in a mempool when reported */
+                uint32_t seen = f->conf ? x->tip : f->zero_known ? f->zero_tip : s->last_seen;
+                if (seen > s->last_seen) s->last_seen = seen;
+            }
             if (!f || f->failed || (f->known && !ours && confs(x, f) >= B)) dead = 1;
             if (!(ours && confs(x, f) >= B)) settled = 0;
         }
         if (dead) { if ((st = sweep_done(x, s, GZ_XE_SWEEP_DEAD, out)) != GZ_OK) return st; continue; }
         if (settled) { if ((st = sweep_done(x, s, GZ_XE_SWEEP_SETTLED, out)) != GZ_OK) return st; continue; }
-        if (!s->sighted && x->tip >= s->born_tip + GZ_XE_SWEEP_LIFE) {
+        if (x->tip >= s->last_seen + GZ_XE_SWEEP_LIFE) {
             if ((st = sweep_done(x, s, GZ_XE_SWEEP_RETIRED, out)) != GZ_OK) return st;
             continue;
         }
@@ -1390,10 +1416,12 @@ gz_status_t gz_xe_load(void *e, const gz_record_t *rec, gz_batch_id_t at)
         }
         slot->used = 1;
         slot->born_tip = gz_get_u32(tp.data);
+        slot->last_seen = slot->born_tip;
         return GZ_OK;
     case GZ_XE_REC_SWEEP_DONE:
         if (!fields_ok(s, f_done, sizeof f_done) || !field(s, SD_TXID, 32, &id) || !(slot = live_sweep(x, id.data)))
             return GZ_ERR_CORRUPT;
+        remember_old(x, slot->txid);
         memset(slot, 0, sizeof *slot);
         return GZ_OK;
     case GZ_XE_REC_ENDED:
@@ -1498,7 +1526,7 @@ gz_status_t gz_xe_handle(void *e, const gz_event_t *ev, gz_action_list_t *out)
         else if (c->is_tx) f = find_txw(x, c->txid);
         else f = find_fact(x, &c->outpoint, &kind, &idx);
         if (!f || !f->watched) { x->dropped++; return GZ_OK; }
-        if (!f->synced) { f->synced = 1; x->n_unsynced--; }
+        if (!f->synced) { f->synced = 1; if (f->gate) x->n_unsynced--; }
         if (c->kind == GZ_CHAIN_WATCH_FAILED) f->failed = 1;
         break;
     case GZ_CHAIN_BROADCAST_RESULT:
