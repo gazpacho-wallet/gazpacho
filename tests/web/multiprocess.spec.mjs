@@ -99,7 +99,8 @@ async function apiSession(request, p, pass) {
   for (let k = 0; k < 5 && s.status() === 429; k++) {
     const e = await s.json();
     expect(e.code).toBe('rate_limited');
-    await new Promise((r) => setTimeout(r, ((e.params && e.params.retry_after_s) || 1) * 1000 + 50));
+    expect(e.params.retry_after_s).toBeGreaterThanOrEqual(1);
+    await new Promise((r) => setTimeout(r, e.params.retry_after_s * 1000 + 50));
     s = await request.post(p.url + 'api/v1/session', { headers: h, data: { passphrase: pass } });
   }
   expect(s.status()).toBe(200);

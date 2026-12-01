@@ -213,13 +213,17 @@ class Prog:
         """A call that carries the password: the wallet checks one password a second
         (storage, gz_sc_attempts_right), and answers sooner 429 rate_limited with
         retry_after_s. A client waits that long and asks again; `limited` counts them."""
+        n = 0
         for _ in range(5):
             st, j = self.call(method, path, body)
             ra = ((j or {}).get("params") or {}).get("retry_after_s")
             if st != 429 or (j or {}).get("code") != "rate_limited" or ra is None:
-                return st, j
+                break
+            n += 1
             self.limited += 1
             time.sleep(ra + 0.05)
+        if n:   # one wait is enough: after retry_after_s the next try is checked
+            check(n <= 1, "a password call waits for the limit once at most: %s %s" % (method, path), n)
         return st, j
 
     def stop(self):
@@ -526,15 +530,18 @@ def main():
 
             def first():
                 got["a"] = v.call("POST", "/host/lobbies", body)
+                got["t"] = time.time()
             th = threading.Thread(target=first)
             th.start()
             time.sleep(1.1)
-            t1 = time.time()
             st2, e2 = v.call("POST", "/host/lobbies", body)
-            check(st2 == 409 and e2 and e2.get("code") == "request_in_progress" and
-                  (e2.get("params") or {}).get("request_id") == "OpenViewNeverComes01" and time.time() - t1 < 0.9,
-                  "a retry while it waits: 409 request_in_progress at once", (st2, e2))
+            t2 = time.time()
             th.join(10)
+            # "at once": answered well before the first call's own answer (at least 0.4 s), so a
+            # retry handed the first's answer, which arrives with it, fails here
+            check(st2 == 409 and e2 and e2.get("code") == "request_in_progress" and
+                  (e2.get("params") or {}).get("request_id") == "OpenViewNeverComes01" and got.get("t", 0) - t2 >= 0.4,
+                  "a retry while it waits: 409 request_in_progress at once", (st2, e2, got.get("t", 0) - t2))
             st, e = got.get("a", (0, None))
             check(st == 503 and e and e.get("code") == "view_pending" and
                   (e.get("params") or {}).get("request_id") == "OpenViewNeverComes01" and time.time() - t0 >= 1.5,
