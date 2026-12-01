@@ -94,7 +94,14 @@ async function setUp(request, p, pass) {
 // A session of the program's own API (POST /session with the passphrase).
 async function apiSession(request, p, pass) {
   const h = { Origin: p.origin, 'Content-Type': 'application/json', 'Sec-Fetch-Site': 'same-origin', 'Sec-Fetch-Mode': 'cors', 'Sec-Fetch-Dest': 'empty' };
-  const s = await request.post(p.url + 'api/v1/session', { headers: h, data: { passphrase: pass } });
+  // one password check a second (the encrypted storage): a client waits retry_after_s and asks again
+  let s = await request.post(p.url + 'api/v1/session', { headers: h, data: { passphrase: pass } });
+  for (let k = 0; k < 5 && s.status() === 429; k++) {
+    const e = await s.json();
+    expect(e.code).toBe('rate_limited');
+    await new Promise((r) => setTimeout(r, ((e.params && e.params.retry_after_s) || 1) * 1000 + 50));
+    s = await request.post(p.url + 'api/v1/session', { headers: h, data: { passphrase: pass } });
+  }
   expect(s.status()).toBe(200);
   return { ...h, 'X-Gazpacho-Session': (await s.json()).session };
 }

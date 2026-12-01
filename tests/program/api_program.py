@@ -529,9 +529,10 @@ def main():
             th = threading.Thread(target=first)
             th.start()
             time.sleep(1.1)
+            t1 = time.time()
             st2, e2 = v.call("POST", "/host/lobbies", body)
             check(st2 == 409 and e2 and e2.get("code") == "request_in_progress" and
-                  (e2.get("params") or {}).get("request_id") == "OpenViewNeverComes01" and time.time() - t0 < 1.5,
+                  (e2.get("params") or {}).get("request_id") == "OpenViewNeverComes01" and time.time() - t1 < 0.9,
                   "a retry while it waits: 409 request_in_progress at once", (st2, e2))
             th.join(10)
             st, e = got.get("a", (0, None))
@@ -540,7 +541,10 @@ def main():
                   "the object never reaches the view: 503 view_pending, with the request id", (st, e))
             check(v.wait_line(r"command-result id=OpenViewNeverComes01 status=20[01]") is not None,
                   "the core took the open (its result was 2xx)", v.lines[-8:])
-            # many such waits leave no held call behind: the table is never full (no 429)
+            # many such waits leave no held call behind: the table is never full (no 429). The
+            # replays carry the password, so they come a second after the last check (storage's
+            # limit, checked above): a 429 here is the held table's, never the limit's
+            time.sleep(1.1)
             codes = []
             for k in range(3):
                 st3, e3 = v.call("POST", "/host/lobbies", body)
