@@ -1881,6 +1881,19 @@ static void test_acked_attempt_abandoned(void)
     for (size_t k = before; k < h.builder.m_n_outcomes[2] && k < 8; k++)
         retries += h.builder.m_outcomes[2][k] == GZ_SIGN_OUTCOME_RETRY;
     CHECK(retries == 1);
+    /* the saved abort (round_completed field 10, the record's last bytes its signature) damaged: the
+     * start refuses it, never reads it as the host's (review of #122) */
+    {
+        long at = -1;
+        for (size_t i = 0; i < h.p[2].n_recs; i++)
+            if (h.p[2].recs[i].type == GZ_SIGN_REC_ROUND_COMPLETED) at = (long)i;   /* the newest: the one with field 10 */
+        CHECK(at >= 0);
+        if (at >= 0) {
+            h.p[2].recs[at].b[h.p[2].recs[at].len - 1] ^= 1;
+            CHECK(h_restart(&h, 2) != GZ_OK);
+            h.p[2].recs[at].b[h.p[2].recs[at].len - 1] ^= 1;
+        }
+    }
     h_free(&h);
 }
 
@@ -1947,6 +1960,18 @@ static void test_other_tree_on_unresolved(void)
     other_tree_on_f1(1);   /* Unfinished */
 }
 
+/* The reason of the last abort party `g` sent for round `id`, or -1. */
+static int sent_abort_for(const harness_t *h, uint32_t g, const uint8_t id[32])
+{
+    int r = -1;
+    for (size_t i = 0; i < h->n_sent; i++) {
+        gz_sign_msg_t m;
+        if (h->sent[i].party != g || !gz_sign_decode(h->sent[i].b, h->sent[i].len, &m) || m.kind != GZ_SIGN_MSG_ABORT) continue;
+        if (m.round_id && !memcmp(m.round_id, id, 32)) r = m.reason;
+    }
+    return r;
+}
+
 /* Review B of #122, M1: H11 checked by the member. Beside an attempt it acked (Complete), a next
  * attempt of the same lobby whose funding spends none of that funding's inputs is refused,
  * reason 6, and nothing is signed for it. */
@@ -1955,7 +1980,7 @@ static void test_h11_member(void)
     harness_t h;
     uint8_t id[32];
     h_init(&h, 3);
-    CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);          /* every attempt on a fresh input: H11 broken */
+    CHECK(h_begin(&h, 1, 3, WF_FRESH_INPUTS) == GZ_OK);   /* every attempt on inputs of its own: H11 broken */
     memcpy(id, h_newest(&h, 0)->id, 32);
     while (h.nq) {
         if (h.q[0].from == 1 && h_kind_of(h.q[0].b, h.q[0].len) == GZ_SIGN_MSG_ACK) h_drop_msg(&h, 0);
@@ -1971,6 +1996,35 @@ static void test_h11_member(void)
     CHECK(nx && memcmp(nx->id, id, 32) != 0 && h.builder.retries >= 1);   /* the host's next attempt */
     CHECK(h_count_kind(&h, 2, GZ_SIGN_MSG_NONCES) == nonces);       /* member 2 signed nothing for it */
     CHECK(h_find(&h, 2, nx->id) == NULL);
+    CHECK(nx && sent_abort_for(&h, 2, nx->id) == 6);                 /* refused, reason 6 (L4) */
+    h_free(&h);
+}
+
+/* Review B of #122, M2: H11 also beside an attempt left Unfinished (partial signatures out, no
+ * result): the next attempt of the lobby on inputs of its own is refused, reason 6. */
+static void test_h11_unfinished(void)
+{
+    harness_t h;
+    uint8_t id[32];
+    h_init(&h, 3);
+    CHECK(h_begin(&h, 1, 3, WF_FRESH_INPUTS) == GZ_OK);
+    memcpy(id, h_newest(&h, 0)->id, 32);
+    while (h.nq) {   /* member 1 never sends its partial signatures; member 2 sends its own */
+        if (h.q[0].from == 1 && h_kind_of(h.q[0].b, h.q[0].len) == GZ_SIGN_MSG_PARTIALS) h_drop_msg(&h, 0);
+        else h_deliver(&h, 0, 0);
+    }
+    for (uint32_t k = 0; k <= h.deadline_ticks + 1 && h_find(&h, 2, id)->state != GZ_SIGN_ROUND_UNFINISHED; k++) {
+        h_tick(&h, 2);
+        h_flush(&h, 100000);
+    }
+    CHECK(h_find(&h, 2, id) && h_find(&h, 2, id)->state == GZ_SIGN_ROUND_UNFINISHED);
+    for (uint32_t k = 0; k <= h.deadline_ticks + 1 && h_find(&h, 0, id)->state == GZ_SIGN_ROUND_ACTIVE; k++) {
+        h_tick(&h, 0);
+        h_flush(&h, 100000);
+    }
+    const gz_sign_round_t *nx = h_newest(&h, 0);
+    CHECK(nx && memcmp(nx->id, id, 32) != 0);                          /* the host's next attempt */
+    CHECK(nx && h_find(&h, 2, nx->id) == NULL && sent_abort_for(&h, 2, nx->id) == 6);
     h_free(&h);
 }
 
@@ -2120,7 +2174,7 @@ int main(int argc, char **argv)
     SECTION("crashes", test_crashes());
     SECTION("restores", test_restores());
     SECTION("errors", (test_errors(), test_eviction_order(), test_restart_keeps_unfinished(), test_handoff_calls(), test_key_gone_mid_round(), test_abort_blame(), test_result_foreign_item(), test_proposal_scope(),
-                       test_blame_across_attempts(), test_deadline_abort(), test_proposal_too_long(), test_ack_signature(), test_acked_attempt_abandoned(), test_h11_member(), test_other_tree_on_unresolved(), test_released(),
+                       test_blame_across_attempts(), test_deadline_abort(), test_proposal_too_long(), test_ack_signature(), test_acked_attempt_abandoned(), test_h11_member(), test_h11_unfinished(), test_other_tree_on_unresolved(), test_released(),
                        test_message_scope(), test_early_partials(), test_bad_ack_rate(), test_many_rounds(g_quick ? 60 : 1000)));
     printf("  illegal-argument callbacks: %d\n", g_illegal);
     CHECK(g_illegal == 0);

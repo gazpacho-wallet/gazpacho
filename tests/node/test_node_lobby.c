@@ -5001,6 +5001,20 @@ static void test_report_round_by_outpoint(void)
         CHECK(gz_fd_round_of_funding(N[1].n, t.scope, &o1) == a);
         CHECK(gz_fd_round_of_funding(N[1].n, t.scope, &o3) == NULL);          /* same txid, other vout */
         CHECK(gz_fd_round_of_funding(N[1].n, other, &o2) == NULL);            /* another scope */
+        {   /* fd_report's own choice, from real reports of each outpoint (M1) */
+            gz_fund_report_t rep;
+            uint8_t got[32];
+            memset(&rep, 0, sizeof rep);
+            rep.kind = GZ_FUND_R_LIVE;
+            memcpy(rep.scope, t.scope, 32);
+            memset(a->id, 0xa1, 32); memset(b2->id, 0xb2, 32);
+            rep.funding = o2;
+            CHECK(gz_fd_report_round(N[1].n, &rep, got) == 1 && !memcmp(got, b2->id, 32));   /* attempt 2's burial: attempt 2 */
+            rep.kind = GZ_FUND_R_DEAD; rep.funding = o1;
+            CHECK(gz_fd_report_round(N[1].n, &rep, got) == 1 && !memcmp(got, a->id, 32));    /* attempt 1 Dead: attempt 1 only */
+            rep.funding = o3;
+            CHECK(gz_fd_report_round(N[1].n, &rep, got) == 0);
+        }
         memset(a, 0, sizeof *a); memset(b2, 0, sizeof *b2);
     }
     w_free(1);

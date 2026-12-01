@@ -677,7 +677,8 @@ static void def_from_proposal(gz_sign_def_t *d, const gz_tree_proposal_t *p)
  * outpoint each keep their state); removed only when its round is resolved
  * Dead. 0 if there is no room: never dropped silently, the engine then
  * refuses every new round (review A, F2). */
-static int add_exposure(gz_sign_t *e, const uint8_t txid[32], uint32_t vout, const uint8_t digest[32], const uint8_t round_id[32])
+static int add_exposure(gz_sign_t *e, const uint8_t txid[32], uint32_t vout, const uint8_t digest[32], const uint8_t round_id[32],
+                        const uint8_t (*fin)[36], uint8_t n_fin)
 {
     size_t i;
     for (i = 0; i < e->n_exposures; i++)
@@ -692,6 +693,8 @@ static int add_exposure(gz_sign_t *e, const uint8_t txid[32], uint32_t vout, con
         e->exposed[i].has_scope = 0; e->exposed[i].since_ms = 0; e->exposed[i].ack_tip = 0;
     }
     memcpy(e->exposed[i].round_id, round_id, 32);
+    e->exposed[i].n_fin = n_fin > GZ_SIGN_FUND_INPUTS_KEPT ? GZ_SIGN_FUND_INPUTS_KEPT : n_fin;
+    if (fin) memcpy(e->exposed[i].fin, fin, (size_t)e->exposed[i].n_fin * 36);
     e->exposed[i].state = GZ_SIGN_ROUND_FREE;                   /* held in a slot */
     e->exposed[i].why = 0; e->exposed[i].ticks = 0;
     return 1;
@@ -765,28 +768,13 @@ static int is_link_of(const gz_sign_round_t *r, uint8_t j, const gz_link_t *l)
            same(l->remote.key, r->def.participants[j].contribution_key, 33);
 }
 
-/* The first `max` input outpoints (txid 32, vout 4, as serialised) of a transaction without
- * witnesses. Returns how many, or -1 if it does not parse. */
-static int tx_inputs(const uint8_t *tx, size_t len, uint8_t (*out)[36], int max)
+/* 1 if round r's funding spends one of the `n` inputs `fin` (H11). */
+static int shares_input(const uint8_t (*fin)[36], uint8_t n, const gz_sign_round_t *r)
 {
-    size_t at = 4;
-    uint64_t n, sl;
-    int k = 0;
-    if (len < 5) return -1;
-    if (tx[at] < 0xfd) n = tx[at++];
-    else if (tx[at] == 0xfd && len >= at + 3) { n = (uint64_t)tx[at + 1] | (uint64_t)tx[at + 2] << 8; at += 3; }
-    else return -1;
-    for (uint64_t i = 0; i < n; i++) {
-        if (len < at + 37) return -1;
-        if (k < max) memcpy(out[k++], tx + at, 36);
-        at += 36;
-        if (tx[at] < 0xfd) sl = tx[at++];
-        else if (tx[at] == 0xfd && len >= at + 3) { sl = (uint64_t)tx[at + 1] | (uint64_t)tx[at + 2] << 8; at += 3; }
-        else return -1;
-        if (len < at + sl + 4) return -1;
-        at += sl + 4;
-    }
-    return k;
+    for (int a = 0; a < n; a++)
+        for (int k = 0; k < r->n_fin; k++)
+            if (same(fin[a], r->fin[k], 36)) return 1;
+    return 0;
 }
 
 /* Read a round_propose (the envelope `bytes`, whose view is `m`) into `r`:
@@ -827,7 +815,7 @@ static uint8_t load_round(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_msg_t 
         !gz_sign_tx_find_output(pr->p.funding_tx, pr->p.funding_tx_len, pr->p.funding_vout, &amount, &script, &slen) ||
         amount != pr->p.funding_amount || slen != 34 || !same(script, pr->p.funding_script, 34)) return GZ_SIGN_WHY_INVALID_ROUND;
     {
-        int k = tx_inputs(pr->p.funding_tx, pr->p.funding_tx_len, r->fin, GZ_SIGN_FUND_INPUTS_KEPT);
+        int k = gz_sign_tx_inputs(pr->p.funding_tx, pr->p.funding_tx_len, r->fin, GZ_SIGN_FUND_INPUTS_KEPT);
         if (k < 0) return GZ_SIGN_WHY_INVALID_ROUND;
         r->n_fin = (uint8_t)k;
     }
@@ -878,20 +866,28 @@ static uint8_t load_round(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_msg_t 
                 o->attempt < pr->attempt && !o->ever_partial) continue;               /* superseded below */
             return GZ_SIGN_WHY_OTHER_TREE;                                                           /* RULE:C7_NONCE_STEP */
         }
-        /* H11 (safety-rule.md), checked by the member for an attempt it acked: a next attempt of
-         * this lobby, beside an acked one on another outpoint (Complete, its funding not yet
-         * buried), spends an input of that one's funding, so that at most one of the two can ever
-         * be funded (C10). Otherwise reason 6. For an attempt left with partial signatures out
-         * (Unfinished) H11 is still the host's duty only; and evicted rounds keep no inputs here
-         * (their C7 and C10 records still stand): safety-rule.md C10 notes both (review B of #122, M1). */
-        for (int i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) {
-            const gz_sign_round_t *o = &e->rounds[i];
-            int shared = 0;
-            if (o == r || !same(o->def.outer_digest, r->def.outer_digest, 32) || o->state != GZ_SIGN_ROUND_COMPLETE ||
-                (same(o->def.funding_txid, r->def.funding_txid, 32) && o->def.funding_vout == r->def.funding_vout)) continue;
-            for (int a = 0; a < o->n_fin && !shared; a++)
-                for (int b2 = 0; b2 < r->n_fin && !shared; b2++) shared = same(o->fin[a], r->fin[b2], 36);
-            if (!shared) return GZ_SIGN_WHY_H11;                                                     /* RULE:H11_MEMBER */
+        /* H11 (safety-rule.md), checked by the member, not taken on trust: a next creation attempt of
+         * this lobby, beside an unresolved one on another outpoint, spends an input of that one's
+         * funding, so that at most one of the two can ever be funded (C10). Otherwise reason 6.
+         * Unresolved: acked and not yet live (Complete, also given up by the host), or with partial
+         * signatures out (an exposure entry), held in memory or not (review B of #122, M2). A round
+         * of no known lobby counts as this lobby's (fail closed). */
+        if (pr->p.purpose == 1) {                                                                   /* creation only (A, L-new) */
+            for (int i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) {
+                const gz_sign_round_t *o = &e->rounds[i];
+                if (o == r || o->state != GZ_SIGN_ROUND_COMPLETE || !same(o->def.outer_digest, r->def.outer_digest, 32) ||
+                    (same(o->def.funding_txid, r->def.funding_txid, 32) && o->def.funding_vout == r->def.funding_vout)) continue;
+                if (!shares_input((const uint8_t (*)[36])o->fin, o->n_fin, r)) return GZ_SIGN_WHY_H11;     /* RULE:H11_MEMBER */
+            }
+            for (size_t i = 0; i < e->n_exposures; i++) {
+                const gz_sign_exposed_t *x = &e->exposed[i];
+                const gz_sign_round_t *o = x->state == GZ_SIGN_ROUND_FREE ? find(e, x->round_id) : NULL;
+                uint8_t st = o ? o->state : x->state;
+                if (!(st == GZ_SIGN_ROUND_UNFINISHED || st == GZ_SIGN_ROUND_COMPLETE || st == GZ_SIGN_ROUND_ACTIVE)) continue;
+                if (x->has_scope && !same(x->scope, r->def.outer_digest, 32)) continue;
+                if (same(e->exposures[i].funding.txid, r->def.funding_txid, 32) && e->exposures[i].funding.vout == r->def.funding_vout) continue;
+                if (!shares_input((const uint8_t (*)[36])x->fin, x->n_fin, r)) return GZ_SIGN_WHY_H11;     /* RULE:H11_EXPOSED */
+            }
         }
         if (!exposure_room(e, r)) return GZ_SIGN_WHY_CAPACITY;                                      /* RULE:EXPOSURE_ROOM */
     }
@@ -1376,7 +1372,8 @@ static void save_exposure(gz_sign_t *e, gz_sign_round_t *r, uint8_t t, emit_t *e
     if (!rec_of(em, &rec, GZ_SIGN_REC_EXPOSURE, &w)) return;
     emit_batch(em, &rec, 1);
     /* The in-memory C7 set follows the saved record, never runs ahead of it (review A, F1). */
-    if (em->st == GZ_OK && !add_exposure(e, r->def.funding_txid, r->def.funding_vout, r->def.tree_digest, r->id))   /* RULE:C7_AFTER_SAVE */
+    if (em->st == GZ_OK && !add_exposure(e, r->def.funding_txid, r->def.funding_vout, r->def.tree_digest, r->id,
+                                          (const uint8_t (*)[36])r->fin, r->n_fin))   /* RULE:C7_AFTER_SAVE */
         em->st = GZ_ERR_FAILED;
     if (em->st == GZ_OK) exposure_meta(e, r->id, r->def.outer_digest, e->keep_now);   /* the time the record holds */
 }
@@ -1635,6 +1632,9 @@ static void member_gave_up(gz_sign_t *e, gz_sign_round_t *r, const uint8_t *byte
     f32(&w, 8, r->ack_tip);
     gz_rmsg_put(&w, 10, bytes, len);
     if (!rec_of(em, &rec, GZ_SIGN_REC_ROUND_COMPLETED, &w)) return;
+    /* Saved first; the Retry's lobby save (its Open with this check) follows in the same step with
+     * nothing outward between them, so the node joins both in one batch (composite-node.md 8.1,
+     * 7.4), as host_fail_as's round_ended and its lobby outcome (review of #122, L5). */
     emit_batch(em, &rec, 1);
     if (em->st != GZ_OK) return;
     r->host_gave_up = 1;
@@ -2484,7 +2484,11 @@ static int replay(gz_sign_t *e, const gz_record_t *rec, const uint8_t **pending_
     }
     case GZ_SIGN_REC_EXPOSURE: {
         if (e->cfg.host || gz_rmsg_fields(b, len, T_EXPOSURE, NFIELDS(T_EXPOSURE), g, NULL) != GZ_RMSG_OK) return 0;
-        (void)add_exposure(e, g[2].v, be32(g[2].v + 32), g[4].v, g[0].v);   /* C7: whatever epoch it was made in; none lost silently */
+        {   /* C7: whatever epoch it was made in; none lost silently. With its funding's first inputs (H11). */
+            uint8_t fin[GZ_SIGN_FUND_INPUTS_KEPT][36];
+            int k = gz_sign_tx_inputs(g[3].v, g[3].len, fin, GZ_SIGN_FUND_INPUTS_KEPT);
+            (void)add_exposure(e, g[2].v, be32(g[2].v + 32), g[4].v, g[0].v, (const uint8_t (*)[36])fin, k > 0 ? (uint8_t)k : 0);
+        }
         {
             uint64_t at = 0;
             for (int k = 0; k < 8; k++) at = at << 8 | g[6].v[k];
