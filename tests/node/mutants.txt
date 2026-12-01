@@ -439,11 +439,12 @@ drop-gone-not-active	core/signing/signing.c	            (e->exposed[k].state == 
 drop-gone-complete	core/signing/signing.c	            (e->exposed[k].state == GZ_SIGN_ROUND_UNFINISHED || e->exposed[k].state == GZ_SIGN_ROUND_ACTIVE))	            (e->exposed[k].state == GZ_SIGN_ROUND_UNFINISHED || e->exposed[k].state == GZ_SIGN_ROUND_ACTIVE || e->exposed[k].state == GZ_SIGN_ROUND_COMPLETE))
 drop-gone-kept	core/signing/signing.c	            abandon_stale(&e->exposed[k]);                                                   /* RULE:STALE_GONE_ABANDONED */	            (void)0;
 drop-ticks-kept	core/signing/signing.c	    x->ticks = 0;\n    x->save_abandoned = 1;	    x->save_abandoned = 1;
-# untested keys-load-epoch: the node runner runs unit tests only, and no node unit test restarts a member whose journal holds a round of a seat before a later restore batch; program_partials_hold case 2 kills it (the plain starts after the restore: the old round is loaded under the old epoch, its key derived): agent run RUN_KLE
 keys-load-epoch	core/node/signslot.c	            if (c->restored || epoch != c->load_epoch) return 0;	            if (0) return 0;
+keys-load-not-restored	core/node/signslot.c	            if (c->restored || epoch != c->load_epoch) return 0;	            if (epoch != c->load_epoch) return 0;
+keys-load-any-epoch	core/node/signslot.c	            if (c->restored || epoch != c->load_epoch) return 0;	            if (c->restored) return 0;
 # untested drop-not-saved: the save is seen only at a later start whose old slot was closed by a rejoin (so nothing drops the round again); program_partials_hold case 2 kills it (after the rejoin and a restart, the fresh slot's leave is refused too_late): agent run RUN_DNS
 drop-not-saved	core/signing/signing.c	    x->ticks = 0;\n    x->save_abandoned = 1;	    x->ticks = 0;
 # untested drop-scope-not-called: the node runner runs unit tests only, and none holds a real-engine round across a restore; program_partials_hold case 2 kills it (the person's leave after the rejoin is refused too_late while the old round's exposure is unresolved): agent run RUN_DSC
-drop-scope-not-called	core/node/composite.c	                if (gz_ls_stale(c, i) && c->sign_on && c->sign) gz_sign_drop_scope(c->sign, c->slots[i].scope);	
+drop-scope-not-called	core/node/composite.c	                if (gz_ls_stale(c, i) && c->sign_on && c->sign) gz_sign_drop_scope(c->sign, c->slots[i].scope);	                (void)0;
 # untested keys-before-restore: between the load and the restore batch nothing asks for a key in a unit test (the restore batch is the first resume step); program_partials_hold case 2 runs a restored start and the plain starts after it, and the rule is kept as defence in depth: agent run RUN_KBR
 keys-before-restore	core/node/signslot.c	        if (c->restored && !c->resume_restore_done) return 0;	        if (0) return 0;

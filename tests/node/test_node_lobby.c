@@ -4817,12 +4817,29 @@ static void test_k1_stale_keys(void)
     CHECK(gz_sg_keys(N[1].n, u.scope, NULL, NULL, &kc) == 0);         /* the ended lobby's entry: old epoch, none */
     CHECK(secrets_at(1, sec0, e0) == 0);                              /* nothing derived under the old epoch */
     CHECK(!gz_sign_holds_scope(N[1].n->sign, t.scope));
+    /* The rule while a journal loads (review B of #115, 1: an ended lobby's entry is not a slot, so it is not
+     * left out at load; only the key rule refuses it). The hook is asked as during the load: for a restored
+     * journal, no member key at all, not even of the journal's final epoch (e0 here). */
+    N[1].n->loaded = 0;
+    CHECK(gz_sg_keys(N[1].n, u.scope, NULL, NULL, &kc) == 0);
+    N[1].n->loaded = 1;
     /* in the same restored run, once the restore batch has run, the person's new slot (a rejoin, the new
      * epoch) is given its keys: the rule refuses the old epoch, not the run (review B of #115) */
     CHECK(member_join(1, &t) == 200);
     w_run(3000, 100);
     CHECK(slot(1, &t) && slot(1, &t)->key_epoch == N[1].n->np.epoch && member_ready(1, &t) == 1);
     CHECK(gz_sg_keys(N[1].n, t.scope, d, &f, &kc) == 1);
+    /* An ordinary start after the restore (review A of #115, H1): while the journal loads, its walk replays
+     * the old records before the restore batch's key_epoch, so the node's epoch is still e0 for them; only
+     * the journal's final epoch counts. The ended lobby's entry (e0) gets none; the new slot (the final
+     * epoch) gets its keys. */
+    uint32_t e1 = N[1].n->np.epoch;
+    CHECK(w_restart(1) == GZ_OK && N[1].n->np.epoch == e1 && N[1].n->load_epoch == e1);
+    N[1].n->loaded = 0;
+    CHECK(gz_sg_keys(N[1].n, u.scope, NULL, NULL, &kc) == 0);
+    CHECK(gz_sg_keys(N[1].n, t.scope, NULL, NULL, &kc) == 1);
+    N[1].n->loaded = 1;
+    CHECK(secrets_at(1, sec0, e0) == 0);
     no_errors(1);
     w_free(1);
 }
