@@ -747,9 +747,37 @@ static gz_status_t sg_ops_resume(void *e, gz_action_list_t *out, int *more)
     return st == GZ_OK ? c->sg_line_st : st;
 }
 
+#ifdef GZ_TEST_KINDS
+/* Slice 1.5 P6e (test builds only, test_abort_after_partials): a host's partial signatures that
+ * would complete a round (the last tier's, from the one participant still missing) are not
+ * delivered; the round is cancelled instead (gz_sign_cancel: round_ended saved, a round_abort
+ * to every member). Once per run. 1 if it did so. */
+static int sg_test_abort(gz_node_t *c, const gz_event_t *ev, gz_action_list_t *out, gz_status_t *st)
+{
+    uint32_t miss = 0;
+    int last = 0;
+    if (!c->cfg.test_abort_after_partials || c->sg_test_aborted || ev->kind != GZ_EVENT_MESSAGE_RECEIVED ||
+        ev->u.message.kind != GZ_KIND_ROUND_PARTIAL_SIGS ||
+        !gz_sign_partials_missing(c->sign, ev->u.message.scope, &miss, &last) || !last || !miss ||
+        (miss & (miss - 1)) != 0)
+        return 0;
+    c->sg_test_aborted = 1;
+    *st = gz_sign_cancel(c->sign, ev->u.message.scope, out);
+    if (*st == GZ_OK)
+        *st = sg_line(c, out, "test-abort-after-partials cancel", ev->u.message.scope, NULL, " missing=", miss, NULL, 0);
+    return 1;
+}
+#endif
+
 static gz_status_t sg_ops_handle(void *e, const gz_event_t *ev, gz_action_list_t *out)
 {
     gz_node_t *c = e;
+#ifdef GZ_TEST_KINDS
+    {
+        gz_status_t tst = GZ_OK;
+        if (sg_test_abort(c, ev, out, &tst)) return tst;
+    }
+#endif
     c->sg_out = out; c->sg_line_st = GZ_OK;
     gz_status_t st = gz_sign_handle(c->sign, ev, out);
     c->sg_out = NULL;

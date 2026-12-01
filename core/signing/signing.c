@@ -2929,9 +2929,18 @@ int gz_sign_partials_out(const gz_sign_t *e, const uint8_t scope[32])
     return unknown ? GZ_SIGN_OUT_UNKNOWN : GZ_SIGN_OUT_NONE;
 }
 
+/* Reads only: no state changes, nothing is sent (a test build's node uses it, signslot.c). */
 int gz_sign_partials_missing(const gz_sign_t *e, const uint8_t scope[32], uint32_t *missing, int *last_tier)
 {
-    (void)e; (void)scope; (void)missing; (void)last_tier;
+    if (!e || !scope || !missing || !last_tier || !e->cfg.host) return 0;   /* RULE:PARTIALS_MISSING_HOST */
+    for (int i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) {
+        const gz_sign_round_t *r = &e->rounds[i];
+        if (r->state != GZ_SIGN_ROUND_ACTIVE || !same(r->def.outer_digest, scope, 32)) continue;   /* RULE:PARTIALS_MISSING_ACTIVE */
+        if (r->tier_state[r->tier] != GZ_SIGN_TIER_SIGNED) return 0;   /* RULE:PARTIALS_MISSING_SIGNED */
+        *missing = members_missing(r, 1);
+        *last_tier = r->tier + 1 == r->def.n_tiers;   /* RULE:PARTIALS_MISSING_LAST */
+        return 1;
+    }
     return 0;
 }
 

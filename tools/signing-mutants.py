@@ -61,6 +61,11 @@ RULES = {
     # B-6: past the deadline, as C11, not at it
     "FUNDING_DEADLINE_PAST": ("(uint64_t)tip <= (uint64_t)r->ack_tip", "(uint64_t)tip < (uint64_t)r->ack_tip"),
     "FUNDING_DEADLINE_PAST_EVICTED": ("(uint64_t)tip <= (uint64_t)x->ack_tip", "(uint64_t)tip < (uint64_t)x->ack_tip"),
+    # Slice 1.5 P6e: the read-only query of the host's missing partial signatures
+    "PARTIALS_MISSING_HOST": ("if (!e || !scope || !missing || !last_tier || !e->cfg.host) return 0;", "if (!e || !scope || !missing || !last_tier) return 0;"),
+    "PARTIALS_MISSING_ACTIVE": ("if (r->state != GZ_SIGN_ROUND_ACTIVE || !same(r->def.outer_digest, scope, 32)) continue;", "if (!same(r->def.outer_digest, scope, 32)) continue;"),
+    "PARTIALS_MISSING_SIGNED": ("if (r->tier_state[r->tier] != GZ_SIGN_TIER_SIGNED) return 0;", "{}"),
+    "PARTIALS_MISSING_LAST": ("*last_tier = r->tier + 1 == r->def.n_tiers;", "*last_tier = 1;"),
     "OLD_EPOCH_REFUSED": ("return refuse_id(e, id);", "return 1;"),
     "UNFINISHED_ABANDONED": ("r->state = GZ_SIGN_ROUND_ABANDONED;", "r->state = GZ_SIGN_ROUND_UNFINISHED;"),
     "PER_ITEM_ANSWER": ("wr32(q, (uint32_t)i); q += 4;", "wr32(q, 0u); q += 4;"),
