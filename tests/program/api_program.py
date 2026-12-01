@@ -167,6 +167,7 @@ class Prog:
         self.t = threading.Thread(target=self._read, daemon=True)
         self.t.start()
         self.session = None
+        self.limited = 0
 
     def _read(self):
         for line in self.p.stdout:
@@ -208,6 +209,19 @@ class Prog:
             j = None
         return r.status, j
 
+    def pcall(self, method, path, body):
+        """A call that carries the password: the wallet checks one password a second
+        (storage, gz_sc_attempts_right), and answers sooner 429 rate_limited with
+        retry_after_s. A client waits that long and asks again; `limited` counts them."""
+        for _ in range(5):
+            st, j = self.call(method, path, body)
+            ra = ((j or {}).get("params") or {}).get("retry_after_s")
+            if st != 429 or (j or {}).get("code") != "rate_limited" or ra is None:
+                return st, j
+            self.limited += 1
+            time.sleep(ra + 0.05)
+        return st, j
+
     def stop(self):
         if self.p.poll() is None:
             self.p.send_signal(signal.SIGTERM)
@@ -245,7 +259,7 @@ def gate_after_seat_ends(exe):
     with --test-engines 0 (net.h, single_key)."""
     te0 = ["--test-engines", "0"]
     dl = int(time.time()) + 3600
-    h = Prog(exe, extra=te0, dump=False)
+    h = Prog(exe, extra=te0 + ["--test-kdf-floor"], dump=False)
     ms = []
     try:
         check(set_up(h), "gate: the host, set up", h.lines[-5:])
@@ -253,13 +267,13 @@ def gate_after_seat_ends(exe):
         addr = "%s@127.0.0.1:%d" % (k.group(1) if k else NOBODY_KEY, h.listen)
         draft = {"name": "g", "target": 4, "minimum": 3, "listed": True, "deadline_at": dl}
         st, pv = h.call("POST", "/host/preview", draft)
-        st, op = h.call("POST", "/host/lobbies", {"request_id": "GateSeatEndsOpen001", "draft": draft,
+        st, op = h.pcall("POST", "/host/lobbies", {"request_id": "GateSeatEndsOpen001", "draft": draft,
                                                  "draft_digest": (pv or {}).get("draft_digest"),
                                                  "confirm_funding_sat": (pv or {}).get("funding_at_target_sat"), "passphrase": PASS})
         check(200 <= st < 300, "gate: the host opens a lobby", (st, op))
         lids = []
         for n in range(2):
-            m = Prog(exe, role="member", extra=te0, dump=False, connect=addr)
+            m = Prog(exe, role="member", extra=te0 + ["--test-kdf-floor"], dump=False, connect=addr)
             ms.append(m)
             check(set_up(m), "gate: member %d, set up" % (n + 1), m.lines[-5:])
             st, q = m.call("POST", "/discovery/query", {"host": addr})
@@ -273,7 +287,7 @@ def gate_after_seat_ends(exe):
             lids.append(lid)
             st, lo = m.call("GET", "/lobbies/" + lid)
             digest = ((lo or {}).get("terms") or {}).get("current", {}).get("digest")
-            st, j = m.call("POST", "/lobbies/%s/join" % lid, {"request_id": "GateSeatEndsJoin%03d" % n, "seen_current_digest": digest,
+            st, j = m.pcall("POST", "/lobbies/%s/join" % lid, {"request_id": "GateSeatEndsJoin%03d" % n, "seen_current_digest": digest,
                                                                "ready": True, "passphrase": PASS})
             you = {}
             for _ in range(40):
@@ -427,7 +441,7 @@ def main():
         check(st == 200 and pv and pv.get("can_open") is False and
               pv.get("problems") == [{"field": "/deadline_at", "code": "deadline_past"}],
               "a draft whose deadline has passed: deadline_past", (st, pv))
-        st, e = p.call("POST", "/host/lobbies", {"request_id": "OpenDeadlinePast0001",
+        st, e = p.pcall("POST", "/host/lobbies", {"request_id": "OpenDeadlinePast0001",
                                                 "draft": {"name": "x", "target": 3, "minimum": 3, "deadline_at": int(time.time()) - 60},
                                                 "draft_digest": "0" * 64, "confirm_funding_sat": 0, "passphrase": PASS})
         check(st == 409 and e and e.get("code") == "deadline_past", "opening it is refused: 409 deadline_past", (st, e))
@@ -450,12 +464,17 @@ def main():
         # opening it answers the hosted lobby as the view holds it (15.2), though the core
         # gives its result before the view object: the answer waits for that object
         draft = {"name": "x", "target": 3, "minimum": 3, "deadline_at": DL}
-        st, op = p.call("POST", "/host/lobbies", {"request_id": "OpenFromProgramApi01", "draft": draft,
+        st, op = p.pcall("POST", "/host/lobbies", {"request_id": "OpenFromProgramApi01", "draft": draft,
                                                  "draft_digest": (pv or {}).get("draft_digest"),
                                                  "confirm_funding_sat": (pv or {}).get("funding_at_target_sat"),
                                                  "passphrase": PASS})
         check(200 <= st < 300 and op and str(op.get("id", "")).startswith("lob_") and op.get("stage") == "open",
               "open: the hosted lobby itself, with its id and stage", (st, op))
+        # the limit holds (storage: one password check a second): a sign-in at once after
+        # the open's check is refused 429 rate_limited with retry_after_s, never checked
+        st, e = p.call("POST", "/session", {"passphrase": PASS})
+        check(st == 429 and e and e.get("code") == "rate_limited" and ((e.get("params") or {}).get("retry_after_s") or 0) >= 1,
+              "a second password check within the second: 429 rate_limited with retry_after_s", (st, e))
         st, hl = p.call("GET", "/host/lobbies/" + str((op or {}).get("id")))
         check(st == 200 and hl and hl.get("id") == (op or {}).get("id"), "the opened lobby reads back", (st, hl))
         host = NOBODY_KEY + "@127.0.0.1:%d" % free_port()
@@ -465,7 +484,7 @@ def main():
         # the member has the same fixed phrase (its own data folder), so the
         # same whole-word scan holds for it: its output and every answer but
         # its create's carry no word of the 24 and never the passphrase
-        m = Prog(exe_t, role="member", dump=False, seed=None if fixed is None else seed_of(SEED_N))
+        m = Prog(exe_t, ("--test-kdf-floor",), role="member", dump=False, seed=None if fixed is None else seed_of(SEED_N))
         try:
             check(set_up(m), "a member program, set up", m.lines[-5:])
             member_queries(m, host)
@@ -489,23 +508,27 @@ def main():
         # view_pending (7.4): a third program whose hosted-lobby views never reach the API
         # (--test-drop-view 3). Its open is taken by the core, but the object never comes:
         # 503 view_pending with the request id, never a 2xx without the object.
-        v = Prog(exe_t, extra=["--test-drop-view", "3"], dump=False)
+        v = Prog(exe_t, extra=["--test-drop-view", "3", "--test-kdf-floor"], dump=False)
         try:
             check(set_up(v), "a host whose hosted-lobby views are dropped, set up", v.lines[-5:])
             st, pv3 = v.call("POST", "/host/preview", {"name": "x", "target": 3, "minimum": 3, "deadline_at": DL})
             body = {"request_id": "OpenViewNeverComes01", "draft": {"name": "x", "target": 3, "minimum": 3, "deadline_at": DL},
                     "draft_digest": (pv3 or {}).get("draft_digest"),
                     "confirm_funding_sat": (pv3 or {}).get("funding_at_target_sat"), "passphrase": PASS}
-            t0 = time.time()
             # a retry while the first call waits for its view (review B of #55, L-1): told to
             # try again at once, never given the first's answer nor held for good
             got = {}
+
+            # one password check a second: the gate is clear before the first, and the retry
+            # comes a second after it, while the first still waits for its view (2 s)
+            time.sleep(1.1)
+            t0 = time.time()
 
             def first():
                 got["a"] = v.call("POST", "/host/lobbies", body)
             th = threading.Thread(target=first)
             th.start()
-            time.sleep(0.6)
+            time.sleep(1.1)
             st2, e2 = v.call("POST", "/host/lobbies", body)
             check(st2 == 409 and e2 and e2.get("code") == "request_in_progress" and
                   (e2.get("params") or {}).get("request_id") == "OpenViewNeverComes01" and time.time() - t0 < 1.5,

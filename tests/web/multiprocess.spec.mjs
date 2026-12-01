@@ -14,7 +14,7 @@
 // and API engine (P6a, W12): the program answers the lobby calls from them.
 import { test, expect } from '@playwright/test';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -39,20 +39,20 @@ function freePort() {
   });
 }
 
-// One gazpacho process: its data folder (with a fixed test seed, as
-// tests/program/api_program.py writes it), its interface port, its output.
+// One gazpacho process: its data folder, a fixed test seed for the wallet it creates
+// (--test-entropy-hex, as tests/program/api_program.py gives it), the storage library's
+// test floor for the password's derivation (--test-kdf-floor), its interface port, its output.
 async function program(name, role, extra) {
   const dir = mkdtempSync(join(tmpdir(), 'gzmp-' + name + '-'));
   const data = join(dir, 'd');
   mkdirSync(data, { mode: 0o700 });
   const seed = createHash('sha256').update('gazpacho multiprocess test seed ' + name).digest('hex');
-  writeFileSync(join(data, 'wallet-seed.standin'), seed + '\n', { mode: 0o600, flag: 'wx' });
   const port = await freePort();
   // --test-engines 0, as tests/program/lobby.py runs its lobbies: with a test engine the test
   // build gives every link the transport key (net.h, single_key), so a member's query link
   // and its lobby links to one host would share a key and replace each other at the host.
   const args = ['--data-dir', data, '--role', role, '--name', name, '--no-chain', '--interface-port', String(port),
-    '--test-engines', '0', ...extra];
+    '--test-engines', '0', '--test-entropy-hex', seed, '--test-kdf-floor', ...extra];
   const proc = spawn(EXE, args, { env: { ...process.env, XDG_RUNTIME_DIR: dir }, stdio: ['ignore', 'pipe', 'pipe'] });
   let out = '';
   proc.stdout.on('data', (b) => { out += b; });
@@ -112,13 +112,14 @@ test('a host and three members: one lobby opened, joined and readied up to the r
     const listen = await freePort();
     const host = await program('host', 'host', ['--listen', '127.0.0.1:' + listen]);
     procs.push(host);
+    // the transport key comes from the wallet: the host says it once set up (encrypted storage)
+    await setUp(request, host, PASS.host);
     const key = (await host.until(/host key=([0-9a-f]{66})/))[1];
     const connect = ['--connect', `${key}@127.0.0.1:${listen}`];
     const m1 = await program('m1', 'member', connect);
     const m2 = await program('m2', 'member', connect);
     const m3 = await program('m3', 'member', connect);
     procs.push(m1, m2, m3);
-    await setUp(request, host, PASS.host);
     await setUp(request, m1, PASS.m1);
     await setUp(request, m2, PASS.m2);
     await setUp(request, m3, PASS.m3);
