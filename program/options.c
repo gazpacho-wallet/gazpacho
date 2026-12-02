@@ -179,6 +179,7 @@ void gzp_usage(void)
         "  --test-funding-rate SATKVB    host: plan the funding at SATKVB sat/kvB, below the term's floor too\n"
         "  --test-funding-child SATKVB   host: send the funding first as a package with a child on its change\n"
         "                                at SATKVB sat/kvB, then alone as usual\n"
+        "  --test-withhold-ack           member: sign as usual, never send round_ack\n"
         "  --test-sign-outcome funding|retry|failed|unfinished   what the signing stand-in reports\n"
         "  --test-sign-delay-ms MS       ... this long after the hand-off\n"
         "  --test-ready-cap N            build a member's ready in N bytes (an over-limit ready is a node error)\n"
@@ -283,6 +284,7 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         else if (!strcmp(a, "--test-commands")) { o->test_commands = 1; takes = 0; }
         else if (!strcmp(a, "--test-exit-after-send")) { o->test_exit_after_send = 1; takes = 0; }
         else if (!strcmp(a, "--test-never-fund")) { o->test_never_fund = 1; takes = 0; }
+        else if (!strcmp(a, "--test-withhold-ack")) { o->test_withhold_ack = 1; takes = 0; }
 #endif
         else if (!val) ok = 0;
         else if (!strcmp(a, "--data-dir")) o->data_dir = val;
