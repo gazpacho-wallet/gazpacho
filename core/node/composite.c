@@ -396,10 +396,13 @@ static gz_status_t on_chain(gz_node_t *c, const gz_event_t *ev, gz_action_list_t
             if (mask & (1u << e)) st = gz_c_bracket(c, e, ev, out);
         }
         return st;
-    case GZ_CHAIN_BROADCAST_RESULT: /* the funding engine's (P4.5) and the exit engines' (P4): each takes its own txids */
-        if (c->fund_on && (st = gz_c_bracket(c, ENG_FUNDING, ev, out)) != GZ_OK) return st;
-        if (gz_xs_on(c)) return gz_c_bracket(c, ENG_EXIT, ev, out);
-        break;
+    case GZ_CHAIN_BROADCAST_RESULT:
+        /* To every engine that broadcasts, each taking only its own txids: the
+         * funding engine's (P4.5) and the exit engines' (P4); no early return,
+         * so no engine starves another (review of #135, L2). */
+        if (c->fund_on) st = gz_c_bracket(c, ENG_FUNDING, ev, out);
+        if (st == GZ_OK && gz_xs_on(c)) st = gz_c_bracket(c, ENG_EXIT, ev, out);
+        return st;
     case GZ_CHAIN_SCRIPT_SPENT:     /* retired */
         break;
     }

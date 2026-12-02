@@ -75,6 +75,8 @@ typedef struct {
     /* Called for each view NOTIFY, if set, with its kind and bytes (valid
      * only during the call) and the log index it was given. */
     void (*on_view)(void *h, uint32_t kind, gz_bytes_t bytes, size_t at);
+    /* Called for every action carried out, if set (its bytes valid only during the call). */
+    void (*on_action)(void *h, const gz_action_t *a);
 } h_t;
 
 static inline void h_key(uint8_t tag, uint32_t i, uint8_t out[33])
@@ -239,6 +241,7 @@ static inline void h_execute(h_t *h, const gz_action_list_t *l)
 {
     for (size_t i = 0; i < l->count; i++) {
         const gz_action_t *a = &l->slots[i];
+        if (h->on_action) h->on_action(h, a);
         h_log_t *g = !h->mute && h->n_log < H_MAX_LOG ? &h->log[h->n_log++] : NULL;
         if (g) {
             memset(g, 0, sizeof *g);

@@ -116,6 +116,11 @@
 /* Factory exits at once (the exit engine's tree half, P4; owner decision
  * 2026-12-02): each a gz_xe_t (core/exit) in the caller's exit memory. */
 #define GZ_NODE_MAX_EXITS 4
+/* The plans the node holds: one per member factory gone Live, started or
+ * not (review of #135, H2), in exit memory of up to this many gz_xe_t; an
+ * exit that ends gives its place back. GZ_NODE_MAX_EXITS bounds the exits
+ * STARTED at once (their watches are the budget below). */
+#define GZ_NODE_EXIT_PLANS 16
 /* The deepest member path the watch budget is sized for: D = 8, past any
  * tree of 256 members the terms allow. */
 #define GZ_NODE_EXIT_MAX_DEPTH 8u
