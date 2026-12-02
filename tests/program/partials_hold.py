@@ -291,6 +291,7 @@ def restore_mid_round(exe, work):
         check(m1.wait_for(r"lobby-left-out scope=%s\S* .*why=stale_epoch" % t.tag, timeout=20) is not None,
               "%s: the old seat is left out again" % name)
         quiet(m1, "start after the restore", t.scope)
+        check(m1.count(r"restore-batch") == 0, "%s: an ordinary start: no restore batch, the epoch kept" % name)
         rejoin_and_leave(m1, "start after the restore")
         # C: an ordinary start after the rejoin closed the old slot (review A of #115, H1): the old round is not
         # loaded under the new slot's keys, and a fresh slot's leave is still answered 200
@@ -298,6 +299,7 @@ def restore_mid_round(exe, work):
         m1 = w.member("m1", *flags)
         check(started(m1), "%s: m1 starts again after the rejoin" % name)
         quiet(m1, "start after the rejoin", bytes([0x5a]) * 32)
+        check(m1.count(r"restore-batch") == 0, "%s, start after the rejoin: no restore batch, the epoch kept" % name)
         rejoin_and_leave(m1, "start after the rejoin")
         w.clean(name)
     finally:

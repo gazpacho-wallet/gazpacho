@@ -2923,6 +2923,9 @@ static void abandon_stale(gz_sign_exposed_t *x)
 void gz_sign_drop_scope(gz_sign_t *e, const uint8_t scope[32])
 {
     if (!e || !scope || e->cfg.host) return;
+    /* A held round of a stale scope is defence in depth: at a start, no key of a stale seat's epoch is given
+     * while the journal loads (signslot.c, KEYS_LOAD_EPOCH), so S5 refuses its rounds and none is held here.
+     * Its exposures are then the ones out of memory, which the second loop below takes. */
     for (int i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) {
         gz_sign_round_t *r = &e->rounds[i];
         if (r->state == GZ_SIGN_ROUND_FREE || !same(r->def.outer_digest, scope, 32)) continue;

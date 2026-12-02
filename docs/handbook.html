@@ -361,7 +361,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <a class="sec" href="#c27-rough-totals" title="Rough totals">Rough totals</a>
 <a class="sec" href="#c27-biggest-unknowns" title="Biggest unknowns">Biggest unknowns</a></nav>
 <main>
-<p class="lead">Every project document in one file. Closed, it is a list of contents; open a line to read that part, or use "Open all" for the complete text. Built on 2026-11-26 from the repository's documents. The illustrated summary with diagrams is <a href="design.html">design.html</a>.</p>
+<p class="lead">Every project document in one file. Closed, it is a list of contents; open a line to read that part, or use "Open all" for the complete text. Built on 2026-12-01 from the repository's documents. The illustrated summary with diagrams is <a href="design.html">design.html</a>.</p>
 <section class="chapter" id="c1"><h2>Start here</h2><p class="desc">Terms, facts, decisions in force, and how sure we are of each claim.</p><p class="file">Gazpacho knowledge base · <code>docs/KNOWLEDGE-BASE.md</code></p>
 <div class="intro"><p>The single place to start. It gathers what has been learned and decided, says how sure we are of each thing, and points to the document that holds the detail. Updated 2026-11-12. Update it whenever a decision is made or a fact is checked.</p></div>
 <details id="c1-1-where-everything-is"><summary>1. Where everything is</summary><div class="body"><div class="tw"><table>
@@ -2985,7 +2985,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </tr>
 <tr>
 <td>Abandoned (creation)</td>
-<td>Funded too late or not at all, or the result never came</td>
+<td>Funded too late or not at all, or the result never came, or (this wallet) the seat's epoch was replaced by a restore while the round was unresolved and running (<code>messages.md</code> 6.4 BD2; <code>round_ended</code> reason 12)</td>
 <td>Records kept; no longer blocks the member (C10). Funding buried later → Live, only if the member holds the whole signed tree and the C5 and C8 time checks pass again at that moment. A funding input spent elsewhere and buried → Dead</td>
 </tr>
 <tr>
@@ -2995,7 +2995,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </tr>
 </tbody>
 </table></div>
-<p><strong>Names.</strong> "Abandoned" always means a deadline passed (funding or unfinished); "Dead" always means a funding input was spent by another buried transaction. No other document uses either word for the other case (review 3, F6).</p>
+<p><strong>Names.</strong> "Abandoned" means one of three things: a funding deadline passed, an unfinished deadline passed, or the member's seat for the round's lobby belonged to a restore epoch that a restore from the words has replaced (BD2), so that nothing of the round can be signed or sent again; only an Active or Unfinished round is abandoned for that third cause, never a Complete one (its ack is out and the funding deadline still watches it). "Dead" always means a funding input was spent by another buried transaction. No other document uses either word for the other case (review 3, F6).</p>
 <p><strong>Aborted is reachable only while the member has sent no partial signature in the round.</strong> After that, every failure leads to Unfinished, with the exposure recorded, because the host may hold signatures it can complete. A <code>round_abort</code> from the host to a member in Signed or Unfinished is recorded and changes nothing.</p>
 <p><strong>A restart.</strong> Secret nonces are gone. For every item whose nonce was sent and whose partial signature was not, the member sends <code>round_abort</code> for those items when asked again (S2). The round becomes Aborted if no partial signature was ever sent, else Unfinished. Saved partial-signature bytes are resent when asked.</p>
 <p><strong>Host:</strong> collecting nonces → collecting partial signatures → tier result → next tier → complete → collecting acks → funded; or failed, with a list of who did not answer or sent something invalid. A host that restarts mid-attempt starts a new attempt (<code>safety-rule.md</code> H13), on a new funding outpoint if any partial signature had been released (H11).</p>
@@ -9206,7 +9206,7 @@ docs/      plan, assessment, user guides
 {
  "about": "Not displayed. Sources and conventions for readers working from this file alone. The full text of every document is in the page itself, inside the collapsed sections.",
  "repository": "https://github.com/gazpacho-wallet/gazpacho",
- "built": "2026-11-26",
+ "built": "2026-12-01",
  "wording": "Say host (the papers say LSP) and member (client). Never say staking; say hosting, providing liquidity, fees.",
  "authoritative": "The Markdown files in the repository. This page is generated from them by tools/build-handbook.py.",
  "chapters": [
