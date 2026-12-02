@@ -5109,7 +5109,10 @@ static void test_k1_drop_scope(void)
         r->state = held_state[k]; r->ever_partial = 1; r->id[0] = (uint8_t)(0xd0 + k);
         memcpy(r->def.outer_digest, t.scope, 32);
         x[k].round_id[0] = (uint8_t)(0xd0 + k); x[k].state = GZ_SIGN_ROUND_FREE; x[k].ticks = 7;
-        x[k].has_scope = 1; memcpy(x[k].scope, t.scope, 32);
+        /* The held Active and Unfinished rounds' exposures have no scope known: the round itself names its
+         * scope, so the first loop abandons them; the second loop (by the exposure's scope) never would
+         * (kills drop-held-not-active and drop-held-not-unfinished, which keep them Unfinished). */
+        x[k].has_scope = k >= 2; memcpy(x[k].scope, t.scope, 32);
     }
     gz_sign_round_t *o = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 6];
     memset(o, 0, sizeof *o);
