@@ -39,6 +39,7 @@
  * key the port does not give is no key, an outcome for a lobby that has ended
  * is counted and dropped. */
 #include "internal.h"
+#include <stdint.h>
 #include <string.h>
 
 /* ---- small helpers -------------------------------------------------------- */
