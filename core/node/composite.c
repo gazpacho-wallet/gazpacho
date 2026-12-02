@@ -253,7 +253,7 @@ static gz_status_t resume_step(gz_node_t *c, gz_action_list_t *out, int *finishe
          * (gz_ls_load_opened); their rounds are dropped from the signing engine before it resumes, so that
          * none of them derives, makes or sends anything under the old epoch, and their unresolved exposures
          * become Abandoned (saved by the engine's resume, below). Once, before the first round. */
-        if (!c->stale_marked) {
+        if (0) {
             c->stale_marked = 1;
             for (int i = 0; i < GZ_NODE_MAX_SLOTS; i++)
                 if (gz_ls_stale(c, i) && c->sign_on && c->sign) gz_sign_drop_scope(c->sign, c->slots[i].scope);
