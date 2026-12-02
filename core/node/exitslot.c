@@ -536,6 +536,14 @@ static const char *run_id(gz_node_t *c, size_t i)
     return id;
 }
 
+/* Two ids the same (no libc string calls: the isolation check allows none). */
+static int xs_same_id(const char *a, const char *b)
+{
+    size_t k = 0;
+    while (a[k] && a[k] == b[k]) k++;
+    return a[k] == b[k];
+}
+
 /* Every held exit's factory object that changed (or all, `force`): after
  * the exit engine's saves in its bracket (rule 8), and at a start (rule 7). */
 gz_status_t gz_xs_views(gz_node_t *c, int force, gz_action_list_t *out)
@@ -548,14 +556,15 @@ gz_status_t gz_xs_views(gz_node_t *c, int force, gz_action_list_t *out)
         size_t n;
         if (!c->xs_used[i] || !x->have_plan) continue;
         if (!(id = gz_api_local_id(c, x->scope))) id = run_id(c, i);
-        if (c->xs_last_id[i][0] && strcmp(c->xs_last_id[i], id) != 0) {
+        if (c->xs_last_id[i][0] && !xs_same_id(c->xs_last_id[i], id)) {
             /* The object's id changed (its lobby's id no longer kept): the old one gone. */
             uint64_t last = 0;
             if ((st = gz_view_gone(c, GZ_VIEW_FACTORY, c->xs_last_id[i], &last, out)) != GZ_OK) return st;
             c->xs_view_hash[i] = 0;
         }
         {
-            size_t n = strlen(id);
+            size_t n = 0;
+            while (id[n] && n < sizeof c->xs_last_id[i] - 1) n++;   /* no libc string calls (isolation) */
             if (n >= sizeof c->xs_last_id[i]) n = sizeof c->xs_last_id[i] - 1;
             memcpy(c->xs_last_id[i], id, n);
             c->xs_last_id[i][n] = 0;
