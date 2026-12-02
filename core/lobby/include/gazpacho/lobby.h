@@ -597,6 +597,7 @@ typedef struct {
     uint16_t unready_reason, leave_reason;   /* of the saved unready and leave, for resends */
     int stale_seat;                  /* restoring: the saved seat is of other keys (an older epoch) */
     int round_state;                 /* the saved signing outcome: 0, or GZ_LOBBY_FUNDING or _ACTIVE */
+    uint8_t funded_check[32]; int has_funded_check;   /* Funding: the check it came from (saved with it) */
     int resends;                     /* state messages resent on lobby_status, this connection */
     int retries;                     /* joins again after a refusal for a limit, this connection */
     int sent_here;                   /* the join was already sent on this connection */

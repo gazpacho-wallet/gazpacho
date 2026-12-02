@@ -387,6 +387,10 @@ typedef struct {
     uint64_t dropped;                   /* counted: events and records nobody needs */
     uint64_t refused;                   /* counted: plans refused (wallet, size, table) */
     uint64_t untracked;                 /* counted: member creations only followed to their deadline */
+    uint64_t same_tx;                   /* counted: a member's acked creation on another output of a funding
+                                           transaction a factory of its lobby already has (not followed:
+                                           a factory's records name its funding by txid; the member's
+                                           signing engine refuses such an attempt, H11) */
     gz_action_list_t *cur_out;          /* the list of the call under way (UNWATCH) */
     gz_status_t cur_st;
     uint8_t scratch[2u * GZ_FUND_MAX_SIGNED + 32u * 1024u]; /* the records of one save */

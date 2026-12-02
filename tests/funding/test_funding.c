@@ -1306,7 +1306,18 @@ static void test_member(void)
     CHECK(gz_fund_scope_state(&t->f, SCOPE_A, &until) == GZ_FUND_SCOPE_OPEN && until == 1000 + 36 + 3);
     /* Given twice (rule 3): nothing. */
     ft_reset(t);
-    CHECK(gz_fund_member_acked(&t->f, &a, &t->out) == GZ_OK && t->out.count == 0);
+    CHECK(gz_fund_member_acked(&t->f, &a, &t->out) == GZ_OK && t->out.count == 0 && t->f.same_tx == 0);
+    {   /* review B of #137, H1: another output of the same funding transaction is no silent match of
+         * the factory: counted, and not followed (its records would name it by txid alone) */
+        gz_fund_acked_in_t a1 = a;
+        a1.funding.vout = 1;
+        a1.amount = 5000;
+        ft_script(a1.script, 0xcc);
+        ft_reset(t);
+        CHECK(gz_fund_member_acked(&t->f, &a1, &t->out) == GZ_OK && t->out.count == 0 && t->f.same_tx == 1);
+        ft_reset(t);
+        CHECK(gz_fund_member_acked(&t->f, &a, &t->out) == GZ_OK && t->out.count == 0 && t->f.same_tx == 1);
+    }
     ft_reset(t);
     CHECK(gz_fund_member_acked(&t->f, &b, &t->out) == GZ_OK);
     ft_after(t);

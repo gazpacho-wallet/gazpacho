@@ -297,6 +297,14 @@ static gz_status_t fd_acked_after_start(gz_node_t *c, gz_action_list_t *out, int
     return GZ_OK;
 }
 
+/* Arms the pass of fd_acked_after_start (the scaffolding of the tests first). */
+void gz_fd_acked_arm(gz_node_t *c)
+{
+    if (c->cfg.host) return;
+    c->fd_acked_scan = 1;
+    c->fd_acked_done = 0;
+}
+
 /* ---- the report hook ------------------------------------------------------------- */
 
 typedef struct {

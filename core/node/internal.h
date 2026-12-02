@@ -658,6 +658,7 @@ struct gz_node {
     size_t fd_exposure_next;        /* where the next scan for one to give starts: after the last given */
     int fd_acked_scan;              /* member: after a start, the held acked rounds are still to be checked for
                                        an acked factory the funding engine lost (fundslot.c, fd_acked_after_start) */
+    uint32_t fd_acked_done;         /* the round slots that pass has taken (each at most once a pass) */
     int fd_released[GZ_NODE_MAX_SLOTS]; /* host: the slot's last attempt released a partial signature (H11) */
     gz_rmsg_propose_t fd_prop;      /* a saved proposal read again (record 18) */
     uint32_t sg_touched;            /* slots an outcome reached in the signing call under way */
@@ -879,6 +880,7 @@ gz_status_t gz_fd_plan(gz_node_t *c, const gz_fund_plan_in_t *in, gz_action_list
 int gz_fd_h1(gz_node_t *c, const gz_sign_outcome_t *o);
 gz_status_t gz_fd_apply(gz_node_t *c, const uint8_t scope[32], gz_action_list_t *out);
 gz_status_t gz_fd_member_acked(gz_node_t *c, const gz_sign_outcome_t *o, gz_action_list_t *out);
+void gz_fd_acked_arm(gz_node_t *c);
 int gz_sg_own_depth(const gz_node_t *c, const gz_sign_round_t *r, uint8_t *depth);
 const gz_sign_round_t *gz_fd_round(const gz_node_t *c, const uint8_t *round_id, const uint8_t scope[32]);
 /* The member's round whose funding is this outpoint, in this scope (a funding report's round). */

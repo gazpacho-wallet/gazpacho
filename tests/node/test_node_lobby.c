@@ -5453,14 +5453,18 @@ static const gz_fund_factory_t *rv_factory(const gz_node_t *c, const uint8_t txi
  * Active, and the journal says Live. Before the fix the lobby stayed Open, no factory was followed, and
  * the burial changed nothing. Between the ack and the burial: (1) a restart: the lobby comes back
  * Funding and the factory is followed from the journal, so the burial still gives Live (the forged
- * round has no records before its ack, so its round_completed record is taken out of the journal for
- * the restart; the signing engine's own restart is test_revived_round_funding's); (2) the node stopped
+ * round has no records before its ack, so its round_completed record is replaced in the journal by the
+ * end of this world's signing stand-in round for the check, to which the lobby's hand-off went; the
+ * signing engine's own restart is test_revived_round_funding's, and a round loaded from the journal
+ * cannot be had in this world: see the PR); (2) the node stopped
  * between the ack's batch and the funding engine's (the factory lost; set here): after the start the
  * held Complete round gives the factory again at a tip, with its deadline from the ack, and the burial
- * still gives Live. A round not acked is never given so. */
+ * still gives Live. A round not acked is never given so. (3) The host gives the acked attempt up after
+ * all: the lobby leaves Funding on the Retry for the check its Funding came from (review A of #137, H1).
+ * (4) The pass's limits (reviews of #137). And a Funding that does not reach its slot arms the pass. */
 static void test_revived_round_live(void)
 {
-    for (int restart = 0; restart < 3; restart++) {
+    for (int restart = 0; restart < 5; restart++) {
         terms_t t;
         gz_tree_params_t prm;
         gz_tree_conditions_t cond;
@@ -5573,7 +5577,7 @@ static void test_revived_round_live(void)
         rv_host_msg(&hk, &l, GZ_SIGN_MSG_ABORT, t.scope, id, why);
         CHECK(r->state == GZ_SIGN_ROUND_UNFINISHED && r->why == GZ_SIGN_WHY_HOST_ABORT);
         CHECK(member_round(1, &t) != GZ_LOBBY_FUNDING && s->lobby.m.start_len == 0);   /* the check is spent */
-        c->fd_acked_scan = 1;                                         /* as at a start: never a round not acked */
+        gz_fd_acked_arm(c);                                           /* as at a start: never a round not acked */
         ex_tip(ack_tip);
         CHECK(!rv_factory(c, ftxid) && c->fd_acked_scan == 0);
         /* the attempt completed after all: every tier done (a valid result), then round_complete */
@@ -5593,20 +5597,142 @@ static void test_revived_round_live(void)
              * acked factory in the funding engine (its funding_status lost) */
             memset((void *)f, 0, sizeof *f);
             CHECK(!rv_factory(c, ftxid));
-            c->fd_acked_scan = 1;                                     /* as at a start */
+            gz_fd_acked_arm(c);                                       /* as at a start */
             ex_tip(ack_tip + 1);                                      /* given again, from the round */
             f = rv_factory(c, ftxid);
             CHECK(f && f->state == GZ_FUND_ST_ACKED && f->ack_tip == ack_tip && f->whole_tree);   /* its deadline from the ack */
             ex_tip(ack_tip + 2);
             CHECK(c->fd_acked_scan == 0);                             /* none left */
         }
+        if (restart == 3) {
+            /* review A of #137, H1: the host then gives the acked attempt up (another member withheld its
+             * ack): its signed round_abort, the round stays Complete, and the lobby hears Retry for the
+             * check its Funding came from, which takes it out of Funding (the check was spent by the
+             * first Retry); the factory is still followed (its exits are section 7's) */
+            rv_host_msg(&hk, &l, GZ_SIGN_MSG_ABORT, t.scope, id, why);
+            CHECK(r->state == GZ_SIGN_ROUND_COMPLETE && r->host_gave_up);
+            CHECK(member_round(1, &t) != GZ_LOBBY_FUNDING && s->lobby.m.lobby_state != GZ_LOBBY_FUNDING);
+            CHECK(rv_factory(c, ftxid) != NULL);
+        }
+        if (restart == 4 && f) {
+            /* the pass's limits (reviews of #137): each round once a pass; one of the seat's earlier keys,
+             * one the funding engine cannot take, passed over with a line, and the next one given; one
+             * followed past the table (pending) not given again; one not followed after all (no room)
+             * not given again; and no exposure followed at a tip a factory was given at */
+            gz_fund_t *fu = c->fund;
+            gz_sign_round_t *o = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 3], *u = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 2];
+            static gz_fund_factory_t keep_fac[GZ_FUND_MAX_FACTORIES];
+            size_t m4 = N[1].n_log, pend = 0;
+            uint32_t h4 = ack_tip + 1;
+            memcpy(keep_fac, fu->fac, sizeof keep_fac);
+            memset(o, 0, sizeof *o); memset(u, 0, sizeof *u);
+            o->state = u->state = GZ_SIGN_ROUND_COMPLETE;
+            memset(o->id, 0xe8, 32); memset(u->id, 0xe6, 32);
+            memcpy(o->def.outer_digest, t.scope, 32); memcpy(u->def.outer_digest, t.scope, 32);
+            o->def.n_participants = u->def.n_participants = 4; o->me = u->me = me;
+            memset(o->def.participants[me].contribution_key, 0x55, 33);                  /* a pair of earlier keys */
+            memcpy(o->def.participants[me].contribution_key, l.local.key, 1);
+            memcpy(u->def.participants[me].contribution_key, l.local.key, 33);
+            memcpy(o->proposal, prop, plen); o->proposal_len = (uint32_t)plen;            /* usable but for its seat */
+            memset(o->def.funding_txid, 0xf5, 32); memset(u->def.funding_txid, 0xf6, 32);
+            for (size_t k = 0; k < GZ_FUND_MAX_FACTORIES; k++) {                          /* the table full */
+                memset(&fu->fac[k], 0, sizeof fu->fac[k]);
+                fu->fac[k].used = 1; fu->fac[k].state = GZ_FUND_ST_ACKED;
+                memset(fu->fac[k].scope, 0x99, 32); memset(fu->fac[k].funding.txid, (int)(0xa0 + k), 32);
+                fu->fac[k].deadline = 900000;
+            }
+            gz_fd_acked_arm(c);
+            ex_tip(h4++);
+            CHECK(said(1, m4, "fund-acked-other-seat") == 1);
+            ex_tip(h4++);
+            CHECK(said(1, m4, "fund-acked-no-round") == 1);
+            ex_tip(h4++);
+            for (size_t k = 0; k < GZ_FUND_MAX_ENDED; k++) pend += fu->pending[k].used && !memcmp(fu->pending[k].funding.txid, ftxid, 32);
+            CHECK(pend == 1);                                                              /* ours, past the table */
+            ex_tip(h4++);
+            CHECK(c->fd_acked_scan == 0);
+            gz_fd_acked_arm(c);                                                            /* a new pass: pending is followed */
+            for (int k = 0; k < 4; k++) ex_tip(h4++);
+            pend = 0;
+            for (size_t k = 0; k < GZ_FUND_MAX_ENDED; k++) pend += fu->pending[k].used && !memcmp(fu->pending[k].funding.txid, ftxid, 32);
+            CHECK(pend == 1 && c->fd_acked_scan == 0 && said(1, m4, "fund-acked-other-seat") == 2);
+            for (size_t k = 0; k < GZ_FUND_MAX_ENDED; k++) {                               /* past the table full too */
+                memset(&fu->pending[k], 0, sizeof fu->pending[k]);
+                fu->pending[k].used = 1; memset(fu->pending[k].scope, 0x98, 32);
+                memset(fu->pending[k].funding.txid, (int)(0x30 + k), 32); fu->pending[k].deadline = 900000;
+            }
+            uint64_t d0 = fu->dropped;
+            gz_fd_acked_arm(c);
+            for (int k = 0; k < 5; k++) ex_tip(h4++);
+            CHECK(said(1, m4, "fund-acked-not-followed") == 1 && fu->dropped == d0 + 1 && c->fd_acked_scan == 0);
+            /* back to ours alone, the factory lost, and an exposure open: the tip the factory is given at
+             * follows no exposure; the next does */
+            memset(o, 0, sizeof *o); memset(u, 0, sizeof *u);
+            memset(fu->pending, 0, sizeof fu->pending);
+            memcpy(fu->fac, keep_fac, sizeof keep_fac);
+            memset((void *)rv_factory(c, ftxid), 0, sizeof *f);
+            {
+                gz_sign_round_t *gx = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 4];
+                uint8_t ein[1][36];
+                size_t n0 = c->sign->n_exposures;
+                memset(ein[0], 0x6c, 36); ein[0][32] = ein[0][33] = ein[0][34] = ein[0][35] = 0;
+                memset(gx, 0, sizeof *gx);
+                gx->state = GZ_SIGN_ROUND_UNFINISHED; gx->ever_partial = 1;
+                memset(gx->id, 0xe7, 32); memset(gx->def.outer_digest, 0x46, 32);
+                memset(gx->def.funding_txid, 0xf7, 32);
+                gx->n_fin = 1; memcpy(gx->fin[0], ein[0], 36);
+                ex_forge(c, n0, GZ_SIGN_ROUND_FREE, 0xe7, 0xf7, (const uint8_t (*)[36])ein, 1);
+                c->sign->n_exposures = n0 + 1;
+                gz_fd_acked_arm(c);
+                ex_tip(h4++);
+                CHECK(rv_factory(c, ftxid) && !ex_followed(c, 0xf7));
+                ex_tip(h4++);
+                CHECK(ex_followed(c, 0xf7));
+                memset(gx, 0, sizeof *gx);
+                memset(&c->sign->exposed[n0], 0, sizeof c->sign->exposed[0]);
+                memset(&c->sign->exposures[n0], 0, sizeof c->sign->exposures[0]);
+                c->sign->n_exposures = n0;
+                ex_tip(h4++);                                                              /* let go */
+            }
+            f = rv_factory(c, ftxid);
+            CHECK(f && f->state == GZ_FUND_ST_ACKED && f->ack_tip == ack_tip);
+        }
+        if (restart == 0) {
+            /* review A of #137, M1: a member's Funding that does not reach its slot now (its lobby gone, or
+             * queued for a busy slot) arms the pass */
+            gz_sign_outcome_t oc;
+            gz_action_list_t al;
+            uint8_t other[32];
+            size_t nq = c->n_sq;
+            memset(&oc, 0, sizeof oc); memset(other, 0x5d, 32);
+            oc.kind = GZ_SIGN_OUTCOME_FUNDING; oc.scope = other; oc.check_id = r->check_id; oc.round_id = id; oc.released = 1;
+            gz_action_list_init(&al, N[1].slots, GZ_NODE_LIST_ACTIONS, N[1].bytes, GZ_NODE_LIST_BYTES);
+            c->fd_acked_scan = 0;
+            CHECK(c->sign->cfg.outcome(c->sign->cfg.hook_ctx, &oc, &al) == GZ_OK && c->fd_acked_scan == 1);
+            c->fd_acked_scan = 0;
+            c->sg_defer = 1;
+            oc.scope = t.scope;
+            CHECK(c->sign->cfg.outcome(c->sign->cfg.hook_ctx, &oc, &al) == GZ_OK && c->fd_acked_scan == 1 && c->n_sq == nq + 1);
+            c->sg_defer = 0;
+            c->n_sq = nq;
+            ex_tip(ack_tip + 1);                                                           /* ours is followed: none to give */
+            CHECK(c->fd_acked_scan == 0);
+        }
         if (restart == 1 && b >= 0) {
             h_batch_t *hb = &N[1].batches[b];
             for (size_t k = 0; k < hb->n; k++)
                 if (hb->recs[k].type == GZ_SIGN_REC_ROUND_COMPLETED) {
+                    /* in its place, the end of this world's signing stand-in's round for the check (the
+                     * lobby's hand-off went to it), as the real engine's round is over: else its start
+                     * would end it with a Retry */
+                    uint8_t *e2 = malloc(64);
                     free((void *)hb->recs[k].bytes.data);
-                    memmove(&hb->recs[k], &hb->recs[k + 1], (hb->n - k - 1) * sizeof hb->recs[0]);
-                    hb->n--;
+                    CHECK(e2 != NULL);
+                    if (!e2) break;
+                    memcpy(e2, t.scope, 32); memcpy(e2 + 32, r->check_id, 32);
+                    hb->recs[k].type = 0x7e5a0004u;   /* the stand-in's SS_REC_ENDED (lobbyslot.c) */
+                    hb->recs[k].bytes.data = e2;
+                    hb->recs[k].bytes.len = 64;
                     break;
                 }
             memset(r, 0, sizeof *r);
@@ -5614,6 +5740,24 @@ static void test_revived_round_live(void)
             c = N[1].n;
             CHECK(c->fd_acked_scan == 1);                             /* each start: the acked rounds are checked */
             CHECK(member_round(1, &t) == GZ_LOBBY_FUNDING);          /* Funding, from the journal */
+            if (member_round(1, &t) != GZ_LOBBY_FUNDING) {
+                slot_t *s2 = slot(1, &t);
+                printf("  restarted: slot %p round %d", (void *)s2, member_round(1, &t));
+                if (s2) printf(" lobby_state %d funded %d ended %d", s2->lobby.m.lobby_state, s2->lobby.m.has_funded_check, s2->lobby.m.ended);
+                printf("\n");
+                for (size_t bb = 0; bb < N[1].n_batches; bb++)
+                    for (size_t k = 0; k < N[1].batches[bb].n; k++)
+                        if (N[1].batches[bb].recs[k].type == GZ_REC_LOBBY_STATE) {
+                            printf("    batch %zu lobby_state:", bb);
+                            for (size_t q = 0; q < N[1].batches[bb].recs[k].bytes.len; q++) printf("%02x", N[1].batches[bb].recs[k].bytes.data[q]);
+                            printf("\n");
+                        }
+                for (size_t i = 0; i < N[1].n_log; i++)
+                    if (N[1].log[i].a.kind == GZ_ACTION_NOTIFY && (strstr(N[1].log[i].text, "corrupt") || strstr(N[1].log[i].text, "repair") ||
+                                                                   strstr(N[1].log[i].text, "slot") || strstr(N[1].log[i].text, "sign-") ||
+                                                                   strstr(N[1].log[i].text, "start") || strstr(N[1].log[i].text, "fund-")))
+                        printf("    %s\n", N[1].log[i].text);
+            }
             f = rv_factory(c, ftxid);
             CHECK(f && f->state == GZ_FUND_ST_ACKED);                /* followed, from the journal */
             r = NULL;
@@ -5629,10 +5773,10 @@ static void test_revived_round_live(void)
             ev.u.chain.kind = GZ_CHAIN_TX_CONFIRMED;
             memcpy(ev.u.chain.txid, ftxid, 32);
             ev.u.chain.confirmations = gz_exit_signet().B;
-            ev.u.chain.height = ack_tip + 1;
+            ev.u.chain.height = ack_tip + 25;   /* past every tip the variants gave */
             CHECK(w_event(1, &ev) == GZ_OK);
         }
-        ex_tip(ack_tip + gz_exit_signet().B);
+        ex_tip(ack_tip + 24 + gz_exit_signet().B);
         w_run(2000, 100);
         CHECK(said(1, mark, "fund-report") >= 1);
         CHECK(member_round(1, &t) == GZ_LOBBY_ACTIVE);               /* the lobby agrees: Live */

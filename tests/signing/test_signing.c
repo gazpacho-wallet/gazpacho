@@ -2227,13 +2227,15 @@ static void rv_hold_back(harness_t *h, uint8_t *res, size_t *rlen, uint8_t *cpl,
  * (REPORT_ONCE) the lobby stayed Open and the node never followed the acked factory, so its burial was
  * dropped as the exposure's own funding and the journal kept the factory Abandoned. With a restart after
  * the ack: the round comes back Complete with the same ack, and nothing is told again (the lobby's Funding
- * was saved with the ack). */
+ * was saved with the ack). With a restart between the Retry and the valid result instead (review A of
+ * #137, L5): the round comes back from the journal, is taken up again by the result, and the lobby is
+ * told Funding once, last. */
 static void test_revived_round_funding(void)
 {
     static uint8_t res[GZ_SIGN_MAX_MSG], cpl[GZ_SIGN_MAX_MSG], bad[GZ_SIGN_MAX_MSG];
     static const uint8_t why[3] = {GZ_SIGN_WHY_BAD_RESULT, GZ_SIGN_WHY_DEADLINE, GZ_SIGN_WHY_HOST_ABORT};
     for (int how = 0; how < 3; how++)
-        for (int restart = 0; restart < 2; restart++) {
+        for (int restart = 0; restart < 3; restart++) {
             harness_t h;
             size_t rlen, clen;
             uint8_t id[32];
@@ -2265,6 +2267,14 @@ static void test_revived_round_funding(void)
             CHECK(h.builder.m_n_outcomes[1] == 1 && h.builder.m_outcomes[1][0] == GZ_SIGN_OUTCOME_RETRY &&
                   h.builder.m_released[1][0] == 1);
             while (h.nq) h_drop_msg(&h, 0);
+            if (restart == 2) {                                      /* stopped before the result comes */
+                CHECK(h_restart(&h, 1) == GZ_OK);
+                while (h.nq) h_drop_msg(&h, 0);
+                m = h_find(&h, 1, id);
+                CHECK(m && m->tier_state[0] == GZ_SIGN_TIER_SIGNED &&
+                      (m->state == GZ_SIGN_ROUND_UNFINISHED || m->state == GZ_SIGN_ROUND_ACTIVE));   /* not given up for good */
+                if (m) printf("  revived, restarted before the result (trigger %d): state %u\n", how, m->state);
+            }
             /* the host's valid result and round_complete, after all */
             h_inject(&h, 0, 1, res, rlen);
             m = h_find(&h, 1, id);
@@ -2273,11 +2283,14 @@ static void test_revived_round_funding(void)
             h_inject(&h, 0, 1, cpl, clen);
             m = h_find(&h, 1, id);
             CHECK(m && m->state == GZ_SIGN_ROUND_COMPLETE && h_count_kind(&h, 1, GZ_SIGN_MSG_ACK) == acks + 1);
-            CHECK(h.builder.m_n_outcomes[1] == 2 && h.builder.m_outcomes[1][1] == GZ_SIGN_OUTCOME_FUNDING &&
-                  h.builder.m_released[1][1] == 1);                  /* Funding after the Retry */
+            size_t no = h.builder.m_n_outcomes[1], fundings = 0;
+            for (size_t k = 0; k < no && k < 8; k++) fundings += h.builder.m_outcomes[1][k] == GZ_SIGN_OUTCOME_FUNDING;
+            CHECK(no >= 2 && no <= 8 && fundings == 1 && h.builder.m_outcomes[1][no - 1] == GZ_SIGN_OUTCOME_FUNDING &&
+                  h.builder.m_released[1][no - 1] == 1);             /* Funding after the Retry, once */
+            CHECK(restart == 2 || no == 2);
             h_flush(&h, 100000);
             CHECK(h_find(&h, 0, id) && h_find(&h, 0, id)->state == GZ_SIGN_ROUND_DONE);
-            if (restart) {
+            if (restart == 1) {
                 uint8_t tail[GZ_SIGN_MAX_SMALL_MSG];
                 size_t tlen = m->tail_len;
                 memcpy(tail, m->tail_msg, tlen);
@@ -2286,9 +2299,67 @@ static void test_revived_round_funding(void)
                 CHECK(m && m->state == GZ_SIGN_ROUND_COMPLETE && m->tail_len == tlen && !memcmp(m->tail_msg, tail, tlen));
             }
             h_ticks(&h, 3);
-            CHECK(h.builder.m_n_outcomes[1] == 2 && h.errors == 0);  /* told once */
+            CHECK(h.builder.m_n_outcomes[1] == no && h.errors == 0);  /* told once */
             h_free(&h);
         }
+}
+
+/* Review B of #137, H1: H11 asks for a new funding transaction. A next attempt of the lobby on another
+ * output of the same funding transaction as an unresolved one (attempt 1, acked by member 2, member 1's
+ * ack withheld) is refused by member 2, reason 6, before any nonce: once that transaction is buried both
+ * outpoints exist, and two factories of the lobby could be live. */
+static void test_h11_same_tx(void)
+{
+    harness_t h;
+    uint8_t id[32], id2[32];
+    h_init(&h, 3);
+    CHECK(h_begin(&h, 1, 3, WF_OTHER_VOUT) == GZ_OK);
+    memcpy(id, h_newest(&h, 0)->id, 32);
+    while (h.nq) {
+        if (h.q[0].from == 1 && h_kind_of(h.q[0].b, h.q[0].len) == GZ_SIGN_MSG_ACK) h_drop_msg(&h, 0);
+        else h_deliver(&h, 0, 0);
+    }
+    const gz_sign_round_t *o = h_find(&h, 2, id);
+    CHECK(o && o->state == GZ_SIGN_ROUND_COMPLETE);
+    size_t nonces = h_count_kind(&h, 2, GZ_SIGN_MSG_NONCES);
+    CHECK(h_begin(&h, 1, 3, WF_OTHER_VOUT) == GZ_OK);                  /* attempt 2: the same transaction, the other output */
+    const gz_sign_round_t *nx = h_newest(&h, 0);
+    CHECK(nx && o && memcmp(nx->id, id, 32) != 0 && !memcmp(nx->def.funding_txid, o->def.funding_txid, 32) &&
+          nx->def.funding_vout != o->def.funding_vout);
+    if (!nx) { h_free(&h); return; }
+    memcpy(id2, nx->id, 32);
+    h_flush(&h, 100000);
+    CHECK(sent_abort_for(&h, 2, id2) == 6 && h_find(&h, 2, id2) == NULL);   /* refused, reason 6 */
+    {   /* member 2 sent no nonce for attempt 2 */
+        size_t for2 = 0;
+        for (size_t i = 0; i < h.n_sent; i++) {
+            gz_sign_msg_t mm;
+            if (h.sent[i].party == 2 && h.sent[i].kind == GZ_SIGN_MSG_NONCES && gz_sign_decode(h.sent[i].b, h.sent[i].len, &mm) &&
+                mm.round_id && !memcmp(mm.round_id, id2, 32))
+                for2++;
+        }
+        CHECK(for2 == 0 && h_count_kind(&h, 2, GZ_SIGN_MSG_NONCES) >= nonces);
+    }
+    h_free(&h);
+}
+
+/* Review B of #137, L2: a funding transaction with more inputs than the funding engine follows
+ * (GZ_SIGN_MAX_FUNDING_INPUTS, its GZ_FUND_MAX_INPUTS) is refused before any nonce, so no ack is made
+ * for a factory the node could not follow; at the limit the round completes. */
+static void test_funding_inputs_cap(void)
+{
+    for (int over = 0; over < 2; over++) {
+        harness_t h;
+        h_init(&h, 3);
+        W_FUNDING_INPUTS = over ? 198 : 197;
+        gz_status_t st = h_begin(&h, 1, 3, 0);
+        W_FUNDING_INPUTS = 0;
+        if (st == GZ_OK) h_flush(&h, 100000);
+        const gz_sign_round_t *m = h_newest(&h, 1);
+        if (over) CHECK(st != GZ_OK || h_count_kind(&h, 1, GZ_SIGN_MSG_NONCES) == 0);
+        else CHECK(st == GZ_OK && m && m->state == GZ_SIGN_ROUND_COMPLETE);
+        h_free(&h);
+    }
 }
 
 /* Review B, B9 (probe P5): a member's acks that hold something else make the
@@ -2354,7 +2425,7 @@ int main(int argc, char **argv)
     SECTION("restores", test_restores());
     SECTION("errors", (test_errors(), test_eviction_order(), test_restart_keeps_unfinished(), test_handoff_calls(), test_key_gone_mid_round(), test_abort_blame(), test_result_foreign_item(), test_proposal_scope(),
                        test_blame_across_attempts(), test_deadline_abort(), test_proposal_too_long(), test_ack_signature(), test_acked_attempt_abandoned(), test_h11_member(), test_h11_unfinished(), test_h11_unparsable_inputs(), test_other_tree_on_unresolved(), test_released(),
-                       test_message_scope(), test_early_partials(), test_bad_ack_rate(), test_revived_round_funding(),test_many_rounds(g_quick ? 60 : 1000)));
+                       test_message_scope(), test_early_partials(), test_bad_ack_rate(), test_revived_round_funding(), test_h11_same_tx(), test_funding_inputs_cap(), test_many_rounds(g_quick ? 60 : 1000)));
     printf("  illegal-argument callbacks: %d\n", g_illegal);
     CHECK(g_illegal == 0);
     if (g_ctx) secp256k1_context_destroy(g_ctx);
