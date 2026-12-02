@@ -340,6 +340,11 @@ typedef struct {
     uint8_t has_scope;              /* 0: not known (fail closed) */
     uint32_t ack_tip;               /* the member's tip when it acked, if it did (its C11 funding deadline counts from it) */
     uint64_t since_ms;              /* the keep clock when its exposure record was saved (the unfinished deadline counts from it) */
+    uint8_t n_fin;                  /* its funding transaction's first inputs (the record's field 8), for H11 */
+    uint8_t fin[GZ_SIGN_FUND_INPUTS_KEPT][36];
+    /* No purpose is kept: every round is a creation in Slice 1 (load_round refuses others), so H11 treats
+     * every unresolved entry as a creation attempt. TODO when rounds of other purposes arrive: save the
+     * purpose in the exposure record and check H11 against creation entries only. */
 } gz_sign_exposed_t;
 
 /* Host only: the next attempt after a failed one. `blamed` (bit i =
@@ -721,6 +726,9 @@ int gz_sign_tx_output(const gz_sign_tx_t *tx, uint32_t vout, uint64_t *amount, c
  * 1 and its amount and script, or 0 if the bytes are not exactly one such
  * transaction or it has no such output. */
 int gz_sign_tx_find_output(const uint8_t *tx, size_t len, uint32_t vout, uint64_t *amount, const uint8_t **script, size_t *script_len);
+/* The first `max` input outpoints (txid 32, vout 4, as serialised) of a transaction without
+ * witnesses, by the same reader. Their count, or -1 if it does not parse. */
+int gz_sign_tx_inputs(const uint8_t *tx, size_t len, uint8_t (*ins)[36], int max);
 /* The txid (internal order) of a transaction without witness. */
 void gz_sign_txid(const uint8_t *tx, size_t len, uint8_t out[32]);
 

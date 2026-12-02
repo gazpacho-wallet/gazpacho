@@ -10,6 +10,8 @@
 #ifndef GZ_NODE_INTERNAL_H
 #define GZ_NODE_INTERNAL_H
 
+#include <stddef.h>
+
 #include "gazpacho/command.h"
 #include "gazpacho/envelope.h"
 #include "gazpacho/node.h"
@@ -209,13 +211,23 @@ _Static_assert(GZ_SIGN_MAX_ROUNDS >= GZ_NODE_MAX_SLOTS, "one Active round for ea
 #define SG_MAX_QUEUED GZ_NODE_MAX_SLOTS     /* outcomes waiting for a lobby's call to return */
 
 /* The caller's memory for the signing engine (node.h sign_mem): the engine and the builders' work
- * space, so that a node with no engine carries none of it. */
+ * space, so that a node with no engine carries none of it. The signing engine, by far the largest
+ * (several MB), comes last: a member's address is taken as the memory's plus its offset, and a
+ * sanitized build checks that sum against minus the offset. An offset from 0x900000 up to 0xa00000
+ * puts a constant of the vsyscall page's form (0xffffffffff6.....) in the code, which the isolation
+ * check refuses as a jump to a fixed address (tools/check-core-isolation.sh, point 4). */
 typedef struct {
-    gz_sign_t sign;
+    gz_fund_t fund;                 /* the funding engine (fundslot.c) */
     gz_tree_t tree;
     gz_tree_import_t imp;
-    gz_fund_t fund;                 /* the funding engine (fundslot.c) */
+    gz_sign_t sign;
 } sg_mem_t;
+/* This covers sg_mem_t's own members only. Offsets deeper in (a field of the signing engine at a
+ * large offset) can make the same constant: the real guard is the isolation check itself, run on
+ * the sanitized build in CI (node_isolation, node_test_isolation, signing_isolation). */
+#define SG_MEM_OFFSET_OK(m) (offsetof(sg_mem_t, m) < 0x900000u || offsetof(sg_mem_t, m) > 0xa00000u)
+_Static_assert(SG_MEM_OFFSET_OK(fund) && SG_MEM_OFFSET_OK(tree) && SG_MEM_OFFSET_OK(imp) && SG_MEM_OFFSET_OK(sign),
+               "no member of sg_mem_t at an offset whose negation reads as the vsyscall page (isolation check)");
 
 typedef struct {
     int kind;
@@ -867,6 +879,9 @@ int gz_sg_own_depth(const gz_node_t *c, const gz_sign_round_t *r, uint8_t *depth
 const gz_sign_round_t *gz_fd_round(const gz_node_t *c, const uint8_t *round_id, const uint8_t scope[32]);
 /* The member's round whose funding is this outpoint, in this scope (a funding report's round). */
 const gz_sign_round_t *gz_fd_round_of_funding(const gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *op);
+const uint8_t *gz_fd_exposed_of_funding(const gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *op);
+/* The member's round a funding report resolves (fd_report's choice): 1 and its identifier, or 0. */
+int gz_fd_report_round(const gz_node_t *c, const gz_fund_report_t *rep, uint8_t id[32]);
 size_t np_guard_for_round(gz_node_t *c, uint8_t *buf);
 
 #ifdef GZ_TEST_KINDS

@@ -5001,7 +5001,72 @@ static void test_report_round_by_outpoint(void)
         CHECK(gz_fd_round_of_funding(N[1].n, t.scope, &o1) == a);
         CHECK(gz_fd_round_of_funding(N[1].n, t.scope, &o3) == NULL);          /* same txid, other vout */
         CHECK(gz_fd_round_of_funding(N[1].n, other, &o2) == NULL);            /* another scope */
+        {   /* fd_report's own choice, from real reports of each outpoint (M1) */
+            gz_fund_report_t rep;
+            uint8_t got[32];
+            memset(&rep, 0, sizeof rep);
+            rep.kind = GZ_FUND_R_LIVE;
+            memcpy(rep.scope, t.scope, 32);
+            memset(a->id, 0xa1, 32); memset(b2->id, 0xb2, 32);
+            rep.funding = o2;
+            CHECK(gz_fd_report_round(N[1].n, &rep, got) == 1 && !memcmp(got, b2->id, 32));   /* attempt 2's burial: attempt 2 */
+            rep.kind = GZ_FUND_R_DEAD; rep.funding = o1;
+            CHECK(gz_fd_report_round(N[1].n, &rep, got) == 1 && !memcmp(got, a->id, 32));    /* attempt 1 Dead: attempt 1 only */
+            rep.funding = o3;
+            CHECK(gz_fd_report_round(N[1].n, &rep, got) == 0);
+        }
         memset(a, 0, sizeof *a); memset(b2, 0, sizeof *b2);
+    }
+    /* Reviews of #124, M1: attempt 1 Aborted before any partial signature, on the outpoint attempt 2
+     * reuses (funding.c allows it), never takes attempt 2's report, in either slot order. */
+    for (int order = 0; order < 2; order++) {
+        gz_sign_round_t *a = &N[1].n->sign->rounds[order ? 1 : 0], *b2 = &N[1].n->sign->rounds[order ? 0 : 1];
+        gz_fund_report_t rep;
+        uint8_t got[32];
+        memset(a, 0, sizeof *a); memset(b2, 0, sizeof *b2);
+        a->state = GZ_SIGN_ROUND_ABORTED;                                      /* attempt 1 */
+        b2->state = GZ_SIGN_ROUND_COMPLETE;                                   /* attempt 2, acked, same outpoint */
+        memcpy(a->def.outer_digest, t.scope, 32); memcpy(a->def.funding_txid, o2.txid, 32); a->def.funding_vout = o2.vout;
+        memcpy(b2->def.outer_digest, t.scope, 32); memcpy(b2->def.funding_txid, o2.txid, 32); b2->def.funding_vout = o2.vout;
+        memset(a->id, 0xa1, 32); memset(b2->id, 0xb2, 32);
+        CHECK(gz_fd_round_of_funding(N[1].n, t.scope, &o2) == b2);
+        memset(&rep, 0, sizeof rep);
+        rep.kind = GZ_FUND_R_LIVE; memcpy(rep.scope, t.scope, 32); rep.funding = o2;
+        CHECK(gz_fd_report_round(N[1].n, &rep, got) == 1 && !memcmp(got, b2->id, 32));
+        b2->state = GZ_SIGN_ROUND_LIVE;                                       /* ended rounds take no report either */
+        CHECK(gz_fd_round_of_funding(N[1].n, t.scope, &o2) == NULL);
+        memset(a, 0, sizeof *a); memset(b2, 0, sizeof *b2);
+    }
+    /* Reviews of #124 (L2, and M1 for entries): a report of a round that left memory is resolved
+     * through its exposure entry, by fd_report itself; of two entries on one outpoint (two attempts of
+     * one tree), the one already ended does not take it, in either order. */
+    for (int order = 0; order < 2; order++) {
+        gz_node_t *c = N[1].n;
+        size_t n0 = c->sign->n_exposures;
+        gz_sign_exposed_t *x = &c->sign->exposed[n0 + (order ? 1 : 0)], *y = &c->sign->exposed[n0 + (order ? 0 : 1)];
+        gz_fund_report_t rep;
+        gz_action_list_t l;
+        CHECK(c->fund_on && n0 + 2 <= GZ_SIGN_MAX_EXPOSURES);
+        memset(x, 0, sizeof *x); memset(y, 0, sizeof *y);
+        for (int k = 0; k < 2; k++) {
+            c->sign->exposures[n0 + k].funding.vout = o2.vout;
+            memcpy(c->sign->exposures[n0 + k].funding.txid, o2.txid, 32);
+        }
+        memset(x->round_id, 0xc1, 32); x->state = GZ_SIGN_ROUND_LIVE;          /* attempt 1: ended */
+        memset(y->round_id, 0xc2, 32); y->state = GZ_SIGN_ROUND_UNFINISHED;    /* attempt 2: left memory, unresolved */
+        x->has_scope = y->has_scope = 1; memcpy(x->scope, t.scope, 32); memcpy(y->scope, t.scope, 32);
+        c->sign->n_exposures = n0 + 2;
+        CHECK(gz_fd_exposed_of_funding(c, t.scope, &o2) == y->round_id);
+        memset(&rep, 0, sizeof rep);
+        rep.kind = GZ_FUND_R_DEAD; memcpy(rep.scope, t.scope, 32); rep.funding = o2;
+        gz_action_list_init(&l, N[1].slots, GZ_NODE_LIST_ACTIONS, N[1].bytes, GZ_NODE_LIST_BYTES);
+        CHECK(c->fund->cfg.hooks.report(c->fund->cfg.hooks.ctx, &rep, &l) == GZ_OK);
+        /* attempt 2 resolved Dead: its entry leaves the set (C4(d)); attempt 1's stays Live */
+        CHECK(c->sign->n_exposures == n0 + 1 && c->sign->exposed[n0].state == GZ_SIGN_ROUND_LIVE &&
+              c->sign->exposed[n0].round_id[0] == 0xc1);
+        memset(&c->sign->exposed[n0], 0, 2 * sizeof c->sign->exposed[0]);
+        memset(&c->sign->exposures[n0], 0, 2 * sizeof c->sign->exposures[0]);
+        c->sign->n_exposures = n0;
     }
     w_free(1);
 }
