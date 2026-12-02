@@ -1203,18 +1203,18 @@ static void test_leave_request_ids(void)
     go_live(&h, 0);
     chain_ev(&h, GZ_CHAIN_NEW_TIP, 290000);
     size_t m = h_mark(&h);
-    leave_rid(&h, "rid-leave-1", 0x11);
+    leave_rid(&h, "rid-leave-0000001", 0x11);
     if (!h_said(&h, m, "result 202"))                         /* say what came instead */
         for (size_t i = m; i < h.n_log; i++)
             if (h.log[i].a.kind == GZ_ACTION_NOTIFY && h.log[i].text[0]) fprintf(stderr, "leave_rid: %s\n", h.log[i].text);
     CHECK(h_said(&h, m, "result 202"));
     CHECK(h_records_of(&h, GZ_XE_REC_STARTED) == 1);
     m = h_mark(&h);
-    leave_rid(&h, "rid-leave-1", 0x11);                       /* the same request again */
+    leave_rid(&h, "rid-leave-0000001", 0x11);                       /* the same request again */
     CHECK(h_said(&h, m, "result 202") && !h_said(&h, m, "already_exiting"));
     CHECK(h_records_of(&h, GZ_XE_REC_STARTED) == 1);          /* nothing done twice */
     m = h_mark(&h);
-    leave_rid(&h, "rid-leave-1", 0x22);                       /* the id, another request */
+    leave_rid(&h, "rid-leave-0000001", 0x22);                       /* the id, another request */
     CHECK(h_said(&h, m, "result 409 request_id_reused"));
     CHECK_NO_NODE_ERROR(&h);
     h_free(&h);
