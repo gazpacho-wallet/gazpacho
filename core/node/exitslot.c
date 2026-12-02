@@ -28,6 +28,8 @@ static gz_status_t xs_plan_lines(gz_node_t *c, const gz_xe_t *x, gz_action_list_
 static int xs_retire_ended(gz_node_t *c);
 static int xs_is_ended(const gz_node_t *c, const uint8_t scope[32]);
 static gz_status_t xs_retry(gz_node_t *c, gz_action_list_t *out);
+static gz_status_t xs_save_mark(gz_node_t *c, const uint8_t scope[32], int why, gz_action_list_t *out);
+static int xs_live_add(gz_node_t *c, const uint8_t scope[32]);
 
 /* Why a factory has no exit to start (the answer to leave-alone). */
 enum { XS_NONE = 0, XS_HOST = 1, XS_NOT_TREE_HALF = 2 };
@@ -142,9 +144,11 @@ void gz_c_test_channel(gz_node_t *c, const uint8_t scope[32], int has_channel, u
     c->xs_chan[k].bal = balance_sat;
 }
 
-void gz_c_test_exit_arm_scope(gz_node_t *c, const uint8_t scope[32])
+void gz_c_test_exit_arm_scope(gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *funding)
 {
     memcpy(c->xs_arm_scope, scope, 32);
+    c->xs_arm_has_funding = funding != NULL;
+    if (funding) c->xs_arm_funding = *funding;
     c->xs_arm_by_scope = 1;
 }
 
@@ -182,7 +186,7 @@ gz_status_t gz_c_exit_live(gz_node_t *c, const void *tree_in, uint32_t member, c
     e = gz_xe_plan_member(&in, member, own_key, &c->xs_plan);
     if (e == GZ_XE_PLAN_NOT_TREE_HALF) {
         xs_set_mark(c, in.scope, XS_NOT_TREE_HALF);
-        return GZ_OK;
+        return xs_save_mark(c, in.scope, XS_NOT_TREE_HALF, out);   /* kept across a start (L5) */
     }
     if (e != GZ_XE_PLAN_OK) {                    /* loud: the tree was C1's, so this is a fault (H3) */
         c->xs_failed++;
@@ -201,11 +205,13 @@ gz_status_t gz_c_exit_live(gz_node_t *c, const void *tree_in, uint32_t member, c
     return st;
 }
 
+#define XS_LIVE (2u * GZ_NODE_EXIT_PLANS)   /* Live factories remembered: the funding engine's, with room */
+
 /* ---- Live, kept (the crypto re-check of #135: no Live factory without a plan) ---- */
 
 static int xs_live_find(const gz_node_t *c, const uint8_t scope[32])
 {
-    for (size_t k = 0; k < GZ_NODE_EXIT_PLANS; k++)
+    for (size_t k = 0; k < XS_LIVE; k++)
         if (c->xs_live[k].used && memcmp(c->xs_live[k].scope, scope, 32) == 0) return (int)k;
     return -1;
 }
@@ -216,24 +222,57 @@ static int xs_live_add(gz_node_t *c, const uint8_t scope[32])
 {
     int k = xs_live_find(c, scope);
     if (k >= 0) return k;
-    for (size_t i = 0; i < GZ_NODE_EXIT_PLANS; i++)
+    for (size_t i = 0; i < XS_LIVE; i++)
         if (!c->xs_live[i].used) { k = (int)i; break; }
-    if (k < 0) k = (int)(c->xs_live_next++ % GZ_NODE_EXIT_PLANS);
+    if (k < 0) k = (int)(c->xs_live_next++ % XS_LIVE);
     c->xs_live[k].used = 1;
     c->xs_live[k].id[0] = 0;
     memcpy(c->xs_live[k].scope, scope, 32);
     return k;
 }
 
-/* Live: saved once (GZ_XS_REC_LIVE), so that a start knows it whatever the
- * plan's fate. */
-static gz_status_t xs_mark_live(gz_node_t *c, const uint8_t scope[32], gz_action_list_t *out)
+/* Live: saved once per funding outpoint (GZ_XS_REC_LIVE: 0 scope, 2 the
+ * funding outpoint, txid and u32 vout), so that a start knows it, and which
+ * attempt went Live, whatever the plan's fate. */
+static gz_status_t xs_mark_live(gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *funding,
+                                gz_action_list_t *out)
 {
     gz_action_t a = {.kind = GZ_ACTION_SAVE};
-    if (xs_live_find(c, scope) >= 0) return GZ_OK;
-    xs_live_add(c, scope);
+    int k = xs_live_find(c, scope);
+    if (k >= 0 && (!funding || (c->xs_live[k].has_funding && memcmp(&c->xs_live[k].funding.txid, funding->txid, 32) == 0 &&
+                                c->xs_live[k].funding.vout == funding->vout)))
+        return GZ_OK;
+    k = xs_live_add(c, scope);
+    if (funding) {
+        c->xs_live[k].has_funding = 1;
+        c->xs_live[k].funding = *funding;
+    }
     c->xs_rec_at = 0;
     if (gz_rec_put(c->xs_rec, sizeof c->xs_rec, &c->xs_rec_at, 0, scope, 32) != GZ_OK) return gz_c_bug(c, ENG_EXIT);
+    if (funding) {
+        uint8_t o[36];
+        memcpy(o, funding->txid, 32);
+        gz_put_u32(o + 32, funding->vout);
+        if (gz_rec_put(c->xs_rec, sizeof c->xs_rec, &c->xs_rec_at, 2, o, 36) != GZ_OK) return gz_c_bug(c, ENG_EXIT);
+    }
+    c->xs_rec_r.type = GZ_XS_REC_LIVE;
+    c->xs_rec_r.bytes.data = c->xs_rec;
+    c->xs_rec_r.bytes.len = c->xs_rec_at;
+    a.u.save.records = &c->xs_rec_r;
+    a.u.save.n_records = 1;
+    return gz_action_list_add(out, &a);
+}
+
+/* The reason a Live factory has no exit offered, saved (GZ_XS_REC_LIVE field 4). */
+static gz_status_t xs_save_mark(gz_node_t *c, const uint8_t scope[32], int why, gz_action_list_t *out)
+{
+    gz_action_t a = {.kind = GZ_ACTION_SAVE};
+    uint8_t w = (uint8_t)why;
+    xs_live_add(c, scope);
+    c->xs_rec_at = 0;
+    if (gz_rec_put(c->xs_rec, sizeof c->xs_rec, &c->xs_rec_at, 0, scope, 32) != GZ_OK ||
+        gz_rec_put(c->xs_rec, sizeof c->xs_rec, &c->xs_rec_at, 4, &w, 1) != GZ_OK)
+        return gz_c_bug(c, ENG_EXIT);
     c->xs_rec_r.type = GZ_XS_REC_LIVE;
     c->xs_rec_r.bytes.data = c->xs_rec;
     c->xs_rec_r.bytes.len = c->xs_rec_at;
@@ -252,16 +291,26 @@ void gz_xs_want_plan(gz_node_t *c, const uint8_t scope[32])
 /* The plan from the signing engine's records and the lobby's terms. */
 static gz_status_t xs_plan_scope(gz_node_t *c, const uint8_t scope[32], gz_action_list_t *out)
 {
-    if (xs_find(c, scope) >= 0 && xs_at(c, (size_t)xs_find(c, scope))->have_plan) return xs_pend_drop(c, scope), GZ_OK;
+    int lv = xs_live_find(c, scope), i = xs_find(c, scope);
+    const gz_outpoint_t *funding = lv >= 0 && c->xs_live[lv].has_funding ? &c->xs_live[lv].funding : NULL;
+    if (i >= 0 && xs_at(c, (size_t)i)->have_plan) {
+        const gz_xe_t *x = xs_at(c, (size_t)i);
+        /* A plan of another attempt's tree (made at an older ack), not started:
+         * made again from the round whose funding went Live (review of #137, H2). */
+        if (!funding || x->started || x->ended || (memcmp(x->plan.funding.txid, funding->txid, 32) == 0 &&
+                                                    x->plan.funding.vout == funding->vout))
+            return xs_pend_drop(c, scope), GZ_OK;
+    }
     xs_pend_add(c, scope);                        /* until a plan is saved, tried at every tip (H3) */
-    int why = gz_sg_exit_input(c, scope, &c->xs_tin, &c->xs_member, c->xs_key);
+    int why = gz_sg_exit_input(c, scope, funding, &c->xs_tin, &c->xs_member, c->xs_key);
     if (why == 0) return gz_c_exit_live(c, &c->xs_tin, c->xs_member, c->xs_key, out);
     c->xs_failed++;
     return xs_note(c, scope, "exit-no-tree: no completed round with the path's finals, lobby or rebuilt tree", (uint64_t)why,
                    out);
 }
 
-gz_status_t gz_c_exit_live_scope(gz_node_t *c, const uint8_t scope[32], gz_action_list_t *out)
+gz_status_t gz_c_exit_live_scope(gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *funding,
+                                 gz_action_list_t *out)
 {
     gz_status_t st;
     if (!gz_xs_on(c)) return GZ_OK;
@@ -269,7 +318,7 @@ gz_status_t gz_c_exit_live_scope(gz_node_t *c, const uint8_t scope[32], gz_actio
         xs_set_mark(c, scope, XS_HOST);
         return GZ_OK;
     }
-    if ((st = xs_mark_live(c, scope, out)) != GZ_OK) return st;
+    if ((st = xs_mark_live(c, scope, funding, out)) != GZ_OK) return st;
     return xs_plan_scope(c, scope, out);
 }
 
@@ -420,8 +469,20 @@ gz_status_t gz_xs_load(gz_node_t *c, const gz_record_t *rec, gz_batch_id_t at)
     int i;
     if (!gz_xs_on(c)) return GZ_ERR_CORRUPT;      /* records no engine of this node reads */
     if (rec->type == GZ_XS_REC_LIVE) {
+        gz_bytes_t o;
+        int k;
         if (gz_rec_find(rec->bytes, 0, &v) != 1 || v.len != 32) return GZ_ERR_CORRUPT;
-        xs_live_add(c, v.data);
+        if (gz_rec_find(rec->bytes, 4, &o) == 1) {               /* a mark: no exit offered */
+            if (o.len != 1 || (o.data[0] != XS_NOT_TREE_HALF && o.data[0] != XS_HOST)) return GZ_ERR_CORRUPT;
+            xs_set_mark(c, v.data, o.data[0]);
+        }
+        k = xs_live_add(c, v.data);
+        if (gz_rec_find(rec->bytes, 2, &o) == 1) {
+            if (o.len != 36) return GZ_ERR_CORRUPT;
+            c->xs_live[k].has_funding = 1;
+            memcpy(c->xs_live[k].funding.txid, o.data, 32);
+            c->xs_live[k].funding.vout = gz_get_u32(o.data + 32);
+        }
         return GZ_OK;
     }
     switch (rec->type) {                          /* M3: an unknown even type is not ours to pass over */
@@ -448,7 +509,7 @@ static gz_status_t xs_resume(void *e, gz_action_list_t *out, int *more)
         if ((st = gz_xe_resume(xs_at(c, i), out, &m)) != GZ_OK) return st;
     }
     /* Every factory Live without a plan: tried again at the tips (crypto re-check, 1). */
-    for (size_t k = 0; k < GZ_NODE_EXIT_PLANS; k++)
+    for (size_t k = 0; k < XS_LIVE; k++)
         if (c->xs_live[k].used) gz_xs_want_plan(c, c->xs_live[k].scope);
     return GZ_OK;
 }
@@ -495,6 +556,16 @@ static gz_status_t leave(gz_node_t *c, uint16_t code, gz_bytes_t cmd, gz_action_
     }
 }
 
+gz_status_t gz_xs_command_inline(gz_node_t *c, int eng, gz_action_list_t *out)
+{
+    gz_bytes_t v;
+    uint16_t code = 0;
+    (void)eng;
+    if (gz_rec_find(c->xs_cmd, GZ_CMD_REC_COMMAND, &v) == 1 && v.len == 2) code = gz_get_u16(v.data);
+    if (code == GZ_CMD_LEAVE_ALONE_PREVIEW || code == GZ_CMD_LEAVE_ALONE) return leave(c, code, c->xs_cmd, out);
+    return np_command_result(out, c->xs_cmd, 404, "unknown_command");
+}
+
 static gz_status_t xs_handle(void *e, const gz_event_t *ev, gz_action_list_t *out)
 {
     gz_node_t *c = e;
@@ -514,12 +585,14 @@ static gz_status_t xs_handle(void *e, const gz_event_t *ev, gz_action_list_t *ou
 #ifdef GZ_TEST_KINDS
     if (code == GZ_TE_CMD_EXIT_LIVE && c->xs_arm_by_scope) {
         c->xs_arm_by_scope = 0;
-        if ((st = gz_c_exit_live_scope(c, c->xs_arm_scope, out)) != GZ_OK) return st;
+        if ((st = gz_c_exit_live_scope(c, c->xs_arm_scope, c->xs_arm_has_funding ? &c->xs_arm_funding : NULL, out)) !=
+            GZ_OK)
+            return st;
         return np_command_result(out, ev->u.user.bytes, 200, NULL);
     }
     if (code == GZ_TE_CMD_EXIT_LIVE) {
         if (!c->xs_arm_in) return np_command_result(out, ev->u.user.bytes, 409, "not_armed");
-        st = xs_mark_live(c, ((const gz_xe_tree_in_t *)c->xs_arm_in)->scope, out);
+        st = xs_mark_live(c, ((const gz_xe_tree_in_t *)c->xs_arm_in)->scope, NULL, out);
         if (st == GZ_OK) st = gz_c_exit_live(c, c->xs_arm_in, c->xs_arm_member, c->xs_arm_key, out);
         c->xs_arm_in = NULL;
         if (st != GZ_OK) return st;
@@ -644,9 +717,9 @@ gz_status_t gz_xs_views(gz_node_t *c, int force, gz_action_list_t *out)
 {
     gz_status_t st;
     if (!gz_xs_on(c)) return GZ_OK;
-    for (size_t k = 0; k < GZ_NODE_EXIT_PLANS; k++) {
+    for (size_t k = 0; k < XS_LIVE; k++) {
         int j;
-        if (!c->xs_live[k].used) continue;
+        if (!c->xs_live[k].used || xs_mark_of(c, c->xs_live[k].scope) != XS_NONE) continue;   /* no exit offered */
         if ((j = xs_find(c, c->xs_live[k].scope)) >= 0 && xs_at(c, (size_t)j)->have_plan) {
             /* its plan's object goes under the same id */
             if (c->xs_live[k].id[0] && !c->xs_id[j][0]) memcpy(c->xs_id[j], c->xs_live[k].id, sizeof c->xs_id[j]);

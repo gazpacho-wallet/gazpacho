@@ -13,7 +13,6 @@
 #include "gazpacho/view.h"
 #include "gazpacho/round_msg.h"
 #include "gazpacho/signing.h"
-#include <secp256k1_musig.h>
 
 #define END (290000u + 180u)
 
@@ -24,6 +23,8 @@ static gz_tree_crypto_t CR;
 static uint8_t HOSTK[33], MEM[16][33];
 static uint32_t NMEM;
 static uint8_t SCOPE[32];
+static const char *FUND_LABEL = "gazpacho test funding";
+static int INJ_ROUND;
 static uint8_t FSCRIPT[34];
 
 static int ok_verify(void *ctx, const uint8_t *tx, size_t len, uint64_t amount, const uint8_t script[34])
@@ -57,7 +58,7 @@ static void build(uint32_t n)
     in.end_height = END;
     in.tree_feerate = P.tree_feerate;
     in.lstock_csv = 144;
-    tr_sha256((const uint8_t *)"gazpacho test funding", 21, in.funding_txid);
+    tr_sha256((const uint8_t *)FUND_LABEL, strlen(FUND_LABEL), in.funding_txid);
     in.funding_amount = P.funding_amount;
     if (!CR.agg_tweak(CR.ctx, HOSTK, (const uint8_t(*)[33])MEM, n, NULL, internal, okey)) abort();
     in.funding_script[0] = 0x51; in.funding_script[1] = 0x20;
@@ -494,7 +495,7 @@ static size_t make_proposal(void)
     for (uint32_t i = 0; i < NMEM; i++) memcpy(PARTS[i + 1].factory_key, MEM[i], 33);
     for (size_t i = 0; i < sizeof FTX; i++) FTX[i] = (uint8_t)i;
     p.purpose = 1;
-    tr_sha256((const uint8_t *)"gazpacho test funding", 21, p.funding_txid);
+    tr_sha256((const uint8_t *)FUND_LABEL, strlen(FUND_LABEL), p.funding_txid);
     p.funding_vout = 0;
     p.funding_amount = P.funding_amount;
     memcpy(p.funding_script, FSCRIPT, 34);
@@ -527,7 +528,7 @@ static void inject(h_t *h, uint32_t member, uint8_t state, int all_finals, int o
 {
     gz_node_t *c = (gz_node_t *)h->n;
     slot_t *s = &c->slots[0];
-    gz_sign_round_t *r = &c->sign->rounds[0];
+    gz_sign_round_t *r = &c->sign->rounds[INJ_ROUND];
     size_t n = make_proposal();
     CHECK(n > 0);
     s->kind = SLOT_KIND_LOBBY;
@@ -543,6 +544,8 @@ static void inject(h_t *h, uint32_t member, uint8_t state, int all_finals, int o
     r->me = (uint8_t)(member + 1);
     memcpy(r->def.outer_digest, SCOPE, 32);
     r->def.n_items = (uint16_t)TREE.n_nodes;
+    tr_sha256((const uint8_t *)FUND_LABEL, strlen(FUND_LABEL), r->def.funding_txid);   /* as the engine fills it */
+    r->def.funding_vout = 0;
     r->proposal_len = (uint32_t)n;
     memcpy(r->proposal, PROP, n);
     /* A member holds the finals of the items it signs, and only those (review
@@ -556,9 +559,19 @@ static void inject(h_t *h, uint32_t member, uint8_t state, int all_finals, int o
     }
 }
 
+/* The funding outpoint of the tree built last (FUND_LABEL, output 0). */
+static gz_outpoint_t fund_op(void)
+{
+    gz_outpoint_t o;
+    tr_sha256((const uint8_t *)FUND_LABEL, strlen(FUND_LABEL), o.txid);
+    o.vout = 0;
+    return o;
+}
+
 static void live_from_signing(h_t *h)
 {
-    gz_c_test_exit_arm_scope((gz_node_t *)h->n, SCOPE);
+    gz_outpoint_t o = fund_op();
+    gz_c_test_exit_arm_scope((gz_node_t *)h->n, SCOPE, &o);
     h_cmd(h, GZ_TE_CMD_EXIT_LIVE, NULL, 0);
 }
 
@@ -682,64 +695,37 @@ static void test_live_rebuild(void)
 
 /* ---- 11. review of #135: real signatures, exact bytes, the plans table ---- */
 
-/* Every tree transaction signed for real, as a full round signs it: MuSig2
- * over the host and the members below it, in tree order, with the taproot
- * tweak of its output (BIP 327 and 341, as core/signing does). THE KEYS ARE
+/* Every tree transaction of the test tree (build(4), FUND_LABEL as built
+ * first) signed for real, as a full round signs it: MuSig2 over the host and
+ * the members below it, in tree order, with the taproot tweak of its output
+ * (BIP 327 and 341, as core/signing does), from the test keys of terms.md 11.
+ * Made once with libsecp256k1-zkp's MuSig2 calls and kept here as vectors, so
+ * that this test makes no signer call (tools/check-signer-boundary.sh); the
+ * node's own BIP 340 check verifies them (test_real_signatures). THE KEYS ARE
  * TEST KEYS. */
+static const char *const REAL_SIGS[] = {
+    "d5f17e6f9b4ff0a6270132bf4114b4d252e25fa126f5e985c2f2885d2fbd40630ba8443c6287728be6ffdb42be3fa85af1c6d1ca3cb2067869bc21986b10e132",
+    "af9c52cbec65c5cd320265b662e42f01e441ffc63e6deb2d0ddb9421d68cc78d43f78ebb897bf3a701216b246f6bb64c59d85368b2e65bff42f36b27a92ceef6",
+    "b36e6308815a2f6a84156034dd07d575f24547ade72b5c6e1cd87da6ccfc7a86ba7b6fa693273512bcbd09db9f3cae135b193a6ba8850314bb7d9090fb2754ee",
+    "0504f79e786af75b7385e83c5140ca27a3b6a6b566e3f4b3701b9c289cc6cbf370f53b668b756c2b5d87fe0abc6dfc4e888e552bb1a77b7564c2586c3e79e403",
+    "0bc581bebe9e068f938fce81e75b78eee66d1afcd5ebfcc4ff9177e5f617d9f0869d953e9c843516486d3253bd87b53db2c9b1043eb427e0e0297a9f90396918",
+    "4b6514bcbb7ddb44931ccc8bad76d9a446e19f28f340130d3bb27c06c36684d3a577d9630e28b3bde2865d08c722a3725592634f385fce222ed4587a57429a60",
+    "0776c4e2a8151bfea64fbf119282a0bf6b33e67a148f7b8cf420bda7be2ddc5c0d194a83c47cdc9287bf2f01cf5ff03ecbf6b53a67cd937403663e67a5578c90",
+    "e76b117938ea398a92f8df578d7e65b1f11f5cba65ad564abc5ff893acbe8ab0fc613b2a2b0469fa3b8ec27e20c2462d59c8db91ee7a2c370afc4fe9f123e834",
+    "37d992d791ed748c4c35f91e0fccae44a355c4d8704bcb0c3125a0a2a4b8e3350ffc8b15cd0efd3314b8ecc5866570018dd09bfbaadf80223c1014b8463169f1",
+    "a758bb088305a4cb26e1053a5260f15853766b7f4d9184b5b06a416bb8eb4ea55c253ad41aab80c8f1e7ee8145264c62b6e7f4442f44a06b2a0995a9b1a3e45a",
+    "67cab23e415d8b7130abdbbb0422f486f49e66f6d95eae244e77a4a0e032d785ec4d2492fd08a1a1200b24643ce11e9316c9f815eb7f7100391faf70623257d5"
+};
+
 static void real_sign_tree(void)
 {
-    const secp256k1_context *ctx = test_ctx();
-    uint8_t sk[17][32];
-    char label[64];
-    test_secret("host", sk[0]);
-    for (uint32_t i = 0; i < NMEM; i++) {
-        snprintf(label, sizeof label, "member %u factory", i + 1);
-        test_secret(label, sk[i + 1]);
-    }
-    for (uint32_t k = 0; k < TREE.n_nodes; k++) {
-        const gz_tree_node_t *nd = &TREE.node[k];
-        size_t n = 1u + nd->count;
-        uint32_t who[17];
-        secp256k1_keypair kp[17];
-        secp256k1_pubkey pk[17];
-        const secp256k1_pubkey *pp[17];
-        secp256k1_musig_keyagg_cache cache;
-        secp256k1_xonly_pubkey agg;
-        secp256k1_musig_secnonce sec[17];
-        secp256k1_musig_pubnonce pub[17];
-        const secp256k1_musig_pubnonce *pubp[17];
-        secp256k1_musig_aggnonce an;
-        secp256k1_musig_session session;
-        secp256k1_musig_partial_sig ps[17];
-        const secp256k1_musig_partial_sig *psp[17];
-        uint8_t ser[32], tweak[32], msg[32], sid[32];
-        gz_sign_tx_t tx;
-        who[0] = 0;
-        for (uint32_t j = 0; j < nd->count; j++) who[j + 1] = 1u + nd->first + j;
-        for (size_t s = 0; s < n; s++) {
-            if (!secp256k1_keypair_create(ctx, &kp[s], sk[who[s]]) || !secp256k1_keypair_pub(ctx, &pk[s], &kp[s])) abort();
-            pp[s] = &pk[s];
+    CHECK(TREE.n_nodes == sizeof REAL_SIGS / sizeof REAL_SIGS[0]);
+    for (uint32_t k = 0; k < TREE.n_nodes && k < sizeof REAL_SIGS / sizeof REAL_SIGS[0]; k++)
+        for (int j = 0; j < 64; j++) {
+            unsigned v = 0;
+            sscanf(REAL_SIGS[k] + 2 * j, "%2x", &v);
+            SIGS[k][j] = (uint8_t)v;
         }
-        if (!secp256k1_musig_pubkey_agg(ctx, NULL, &agg, &cache, pp, n)) abort();
-        if (!secp256k1_xonly_pubkey_serialize(ctx, ser, &agg)) abort();
-        gz_sign_taptweak(ser, nd->has_merkle ? nd->merkle : NULL, tweak);
-        if (!secp256k1_musig_pubkey_xonly_tweak_add(ctx, NULL, &cache, tweak)) abort();
-        if (!gz_sign_tx_parse(nd->tx, nd->tx_len, &tx)) abort();
-        gz_sign_tx_sighash(&tx, nd->spent_amount, nd->spent_script, msg);
-        for (size_t s = 0; s < n; s++) {
-            memset(sid, 0, sizeof sid);
-            sid[0] = (uint8_t)k; sid[1] = (uint8_t)s; sid[2] = 0x5a;
-            if (!secp256k1_musig_nonce_gen(ctx, &sec[s], &pub[s], sid, sk[who[s]], &pk[s], msg, &cache, NULL)) abort();
-            pubp[s] = &pub[s];
-        }
-        if (!secp256k1_musig_nonce_agg(ctx, &an, pubp, n)) abort();
-        if (!secp256k1_musig_nonce_process(ctx, &session, &an, msg, &cache, NULL)) abort();
-        for (size_t s = 0; s < n; s++) {
-            if (!secp256k1_musig_partial_sign(ctx, &ps[s], &sec[s], &kp[s], &cache, &session)) abort();
-            psp[s] = &ps[s];
-        }
-        if (!secp256k1_musig_partial_sig_agg(ctx, SIGS[k], &session, psp, n)) abort();
-    }
 }
 
 /* The actions a node carried out, as bytes the test keeps. */
@@ -1141,6 +1127,99 @@ static void test_live_without_plan(void)
     h_free(&h);
 }
 
+/* Review of #137, H2: two Complete attempts of one lobby, the older (K1)
+ * planned first at its ack; the newer (K2) goes Live: the plan is made
+ * again from K2's round, the one whose funding went Live. */
+static void test_live_picks_its_round(void)
+{
+    h_t h;
+    int m0 = -1;
+    uint8_t k2_leaf[32];
+    gz_bytes_t v;
+    t1_terms(&TERMS);
+    TERMS.target = 16;
+    FUND_LABEL = "gazpacho test funding K2";
+    build(4);
+    for (uint32_t i = 0; i < NMEM && m0 < 0; i++)
+        if (P.depth[i] == 2) m0 = (int)i;
+    if (m0 < 0) { CHECK(0); FUND_LABEL = "gazpacho test funding"; return; }
+    memcpy(k2_leaf, leaf_txid((uint32_t)m0), 32);
+    node_with_signing(&h);
+    h.on_view = tap;
+    gz_c_test_exit_verify((gz_node_t *)h.n, yes_verify);
+    INJ_ROUND = 1;
+    inject(&h, (uint32_t)m0, GZ_SIGN_ROUND_COMPLETE, 1, 1);   /* K2 */
+    gz_outpoint_t k2 = fund_op();
+    FUND_LABEL = "gazpacho test funding K1";
+    build(4);
+    INJ_ROUND = 0;
+    inject(&h, (uint32_t)m0, GZ_SIGN_ROUND_COMPLETE, 1, 1);   /* K1, first in memory */
+    gz_xs_want_plan((gz_node_t *)h.n, SCOPE);                 /* K1's ack */
+    chain_ev(&h, GZ_CHAIN_NEW_TIP, 290000);
+    CHECK(h_records_of(&h, GZ_XE_REC_PLAN) == 1);
+    CHECK(vf_field(GZ_VFA_EXIT_STEPS, &v) && v.len == 4 * 34 && memcmp(v.data + 3 * 34 + 2, k2_leaf, 32) != 0);
+    gz_c_test_exit_arm_scope((gz_node_t *)h.n, SCOPE, &k2);   /* K2 goes Live */
+    h_cmd(&h, GZ_TE_CMD_EXIT_LIVE, NULL, 0);
+    CHECK(h_records_of(&h, GZ_XE_REC_PLAN) == 2);             /* made again, from K2 */
+    CHECK(vf_field(GZ_VFA_EXIT_STEPS, &v) && v.len == 4 * 34 && memcmp(v.data + 3 * 34 + 2, k2_leaf, 32) == 0);
+    /* And the same after a restart: K2's plan, kept. */
+    CHECK(h_restart(&h) == GZ_OK);
+    CHECK(vf_field(GZ_VFA_EXIT_STEPS, &v) && v.len == 4 * 34 && memcmp(v.data + 3 * 34 + 2, k2_leaf, 32) == 0);
+    CHECK_NO_NODE_ERROR(&h);
+    h_free(&h);
+    FUND_LABEL = "gazpacho test funding";
+}
+
+/* M4 (engineering review of #135): leave-alone goes through the API's
+ * request check: a request id sent again with the same request answers the
+ * first answer again (replayed, nothing done twice); with another request,
+ * 409 request_id_reused. */
+static gz_status_t leave_rid(h_t *h, const char *rid, uint8_t digest_fill)
+{
+    static uint8_t buf[512];
+    uint8_t c2[2], dg[32];
+    size_t at = 0;
+    gz_event_t ev;
+    gz_put_u16(c2, GZ_CMD_LEAVE_ALONE);
+    memset(dg, digest_fill, 32);
+    gz_rec_put(buf, sizeof buf, &at, GZ_CMD_REC_REQUEST_ID, (const uint8_t *)rid, strlen(rid));
+    gz_rec_put(buf, sizeof buf, &at, GZ_CMD_REC_METHOD, (const uint8_t *)"POST", 4);
+    gz_rec_put(buf, sizeof buf, &at, GZ_CMD_REC_PATH, (const uint8_t *)"/api/v1/factories/x/leave-alone", 31);
+    gz_rec_put(buf, sizeof buf, &at, GZ_CMD_REC_DIGEST, dg, 32);
+    gz_rec_put(buf, sizeof buf, &at, GZ_CMD_REC_COMMAND, c2, 2);
+    gz_rec_put(buf, sizeof buf, &at, GZ_CMD_REC_ARGS + 2, SCOPE, 32);
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_USER_COMMAND;
+    ev.u.user.bytes.data = buf;
+    ev.u.user.bytes.len = at;
+    return h_event(h, &ev);
+}
+
+static void test_leave_request_ids(void)
+{
+    h_t h;
+    build(4);
+    node_with_exits(&h, 0, 1);
+    go_live(&h, 0);
+    chain_ev(&h, GZ_CHAIN_NEW_TIP, 290000);
+    size_t m = h_mark(&h);
+    leave_rid(&h, "rid-leave-0000001", 0x11);
+    if (!h_said(&h, m, "result 202"))                         /* say what came instead */
+        for (size_t i = m; i < h.n_log; i++)
+            if (h.log[i].a.kind == GZ_ACTION_NOTIFY && h.log[i].text[0]) fprintf(stderr, "leave_rid: %s\n", h.log[i].text);
+    CHECK(h_said(&h, m, "result 202"));
+    CHECK(h_records_of(&h, GZ_XE_REC_STARTED) == 1);
+    m = h_mark(&h);
+    leave_rid(&h, "rid-leave-0000001", 0x11);                       /* the same request again */
+    CHECK(h_said(&h, m, "result 202") && !h_said(&h, m, "already_exiting"));
+    CHECK(h_records_of(&h, GZ_XE_REC_STARTED) == 1);          /* nothing done twice */
+    m = h_mark(&h);
+    leave_rid(&h, "rid-leave-0000001", 0x22);                       /* the id, another request */
+    CHECK(h_said(&h, m, "result 409 request_id_reused"));
+    CHECK_NO_NODE_ERROR(&h);
+    h_free(&h);
+}
+
 int main(void)
 {
     test_sizes();
@@ -1161,6 +1240,8 @@ int main(void)
     test_s2_end_to_end();
     test_plan_before_live();
     test_live_without_plan();
+    test_live_picks_its_round();
+    test_leave_request_ids();
     free(EXIT_MEM);
     return check_done();
 }
