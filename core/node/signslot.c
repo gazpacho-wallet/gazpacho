@@ -751,7 +751,9 @@ static gz_status_t sg_ops_resume(void *e, gz_action_list_t *out, int *more)
 /* Slice 1.5 P6e (test builds only, test_abort_after_partials): a host's partial signatures that
  * would complete a round (the last tier's, from the one participant still missing) are not
  * delivered; the round is cancelled instead (gz_sign_cancel: round_ended saved, a round_abort
- * to every member). Once per run. 1 if it did so. */
+ * to every member), and its lobby is told Retry with the attempt released, nobody blamed, as the
+ * engine's own failed attempt is reported (host_fail_as with a retry, report_of): the lobby runs a
+ * new check and attempt 2 follows H11. Once per run. 1 if it did so. */
 static int sg_test_abort(gz_node_t *c, const gz_event_t *ev, gz_action_list_t *out, gz_status_t *st)
 {
     uint32_t miss = 0;
@@ -765,6 +767,25 @@ static int sg_test_abort(gz_node_t *c, const gz_event_t *ev, gz_action_list_t *o
     *st = gz_sign_cancel(c->sign, ev->u.message.scope, out);
     if (*st == GZ_OK)
         *st = sg_line(c, out, "test-abort-after-partials cancel", ev->u.message.scope, NULL, " missing=", miss, NULL, 0);
+    for (int k = 0; *st == GZ_OK && k < GZ_SIGN_MAX_ROUNDS; k++) {
+        const gz_sign_round_t *r = &c->sign->rounds[k];
+        gz_sign_outcome_t o;
+        if (r->state != GZ_SIGN_ROUND_FAILED || memcmp(r->def.outer_digest, ev->u.message.scope, 32) != 0 ||
+            r->why != GZ_SIGN_WHY_CANCELLED)
+            continue;
+        memset(&o, 0, sizeof o);
+        o.kind = GZ_SIGN_OUTCOME_RETRY;
+        o.scope = r->def.outer_digest;
+        o.check_id = r->check_id;
+        o.attempt = r->attempt;
+        o.round_id = r->id;
+        o.released = 1;   /* the tier's nonce sets were out, every partial but one in: H11 */
+        *st = sg_outcome(c, &o, out);
+        if (*st == GZ_OK)
+            *st = sg_line(c, out, "test-abort-after-partials retry", ev->u.message.scope, r->check_id, " attempt=",
+                          r->attempt, NULL, 0);
+        break;
+    }
     return 1;
 }
 #endif
@@ -827,6 +848,10 @@ gz_status_t gz_sg_init(gz_node_t *c)
     sc.deadline_ticks = (uint32_t)(SG_STEP_MS / tick ? SG_STEP_MS / tick : 1);
     sc.status_ticks = sc.resend_ticks;
     sc.unfinished_ticks = (uint32_t)(SG_UNFINISHED_MS / tick ? SG_UNFINISHED_MS / tick : 1);
+#ifdef GZ_TEST_KINDS
+    if (c->cfg.test_unfinished_ms)   /* tests only: a shorter unfinished deadline (Slice 1.5 S9) */
+        sc.unfinished_ticks = (uint32_t)(c->cfg.test_unfinished_ms / tick ? c->cfg.test_unfinished_ms / tick : 1);
+#endif
     {
         gz_tree_conditions_t fc;
         sg_exit_conditions(&fc);

@@ -193,7 +193,18 @@ planned:
     }
     *n_prev = w->plans[k].info.selection.n_selected;
     w->used[k] = 1;
-    gzp_log("wallet-plan inputs=%zu fee=%llu", *n_prev, (unsigned long long)w->plans[k].info.fee);
+    {
+        char in0[65];   /* input 0 as explorers show it: H11 can be read from the output */
+        gzp_hex(w->plans[k].priv_tx.in[0].prev_txid, 32, in0);
+        for (int b = 0; b < 32; b++) {
+            char t0 = in0[2 * b], t1 = in0[2 * b + 1];
+            if (b >= 16) break;
+            in0[2 * b] = in0[62 - 2 * b]; in0[2 * b + 1] = in0[63 - 2 * b];
+            in0[62 - 2 * b] = t0; in0[63 - 2 * b] = t1;
+        }
+        gzp_log("wallet-plan inputs=%zu fee=%llu in0=%s:%u", *n_prev, (unsigned long long)w->plans[k].info.fee, in0,
+                (unsigned)w->plans[k].priv_tx.in[0].prev_vout);
+    }
     return 1;
 }
 
