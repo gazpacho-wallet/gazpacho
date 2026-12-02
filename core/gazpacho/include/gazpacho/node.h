@@ -101,7 +101,7 @@
 #include "gazpacho/ports.h"
 
 /* The list one node call may fill, at most (see SIZING). */
-#define GZ_NODE_LIST_ACTIONS 768   /* with the signing engine's worst step (P4.3) */
+#define GZ_NODE_LIST_ACTIONS 1152  /* with the signing engine's worst step (P4.3) and the exit engines' (P4) */
 #define GZ_NODE_LIST_BYTES   (4096u * 1024u)   /* with the signing engine's worst step (P4.3) */
 
 /* Timers the node may have set at once: the program's table holds this many.

@@ -18,13 +18,14 @@
 #include "gazpacho/exit_engine.h"
 #include "gazpacho/view.h"
 #include "gazpacho/tree.h"
+#include <stdint.h>
 #include <string.h>
 
 static gz_status_t xs_note(gz_node_t *c, const uint8_t scope[32], const char *what, uint64_t why, gz_action_list_t *out);
 static void xs_pend_add(gz_node_t *c, const uint8_t scope[32]);
 static void xs_pend_drop(gz_node_t *c, const uint8_t scope[32]);
 static gz_status_t xs_plan_lines(gz_node_t *c, const gz_xe_t *x, gz_action_list_t *out);
-static void xs_retire_ended(gz_node_t *c);
+static int xs_retire_ended(gz_node_t *c);
 static int xs_is_ended(const gz_node_t *c, const uint8_t scope[32]);
 static gz_status_t xs_retry(gz_node_t *c, gz_action_list_t *out);
 
@@ -55,14 +56,18 @@ static int xs_slot(gz_node_t *c, const uint8_t scope[32])
 {
     int i = xs_find(c, scope);
     if (i >= 0) return i;
-    for (size_t k = 0; k < c->xs_cap; k++)
-        if (!c->xs_used[k]) {
+    for (int pass = 0; pass < 2; pass++) {
+        if (pass == 1 && !xs_retire_ended(c)) break;   /* full: an ended exit gives its place */
+        for (size_t k = 0; k < c->xs_cap; k++) {
+            if (c->xs_used[k]) continue;
             if (gz_xe_init(xs_at(c, k), scope, NULL) != GZ_OK) return -1;
             c->xs_used[k] = 1;
             c->xs_id[k][0] = 0;
             c->xs_view_hash[k] = 0;
+            c->xs_last_id[k][0] = 0;
             return (int)k;
         }
+    }
     return -1;
 }
 
@@ -95,7 +100,9 @@ int gz_xs_on(const gz_node_t *c)
 
 void gz_xs_init(gz_node_t *c)
 {
-    if (c->cfg.exit_mem && c->cfg.exit_mem_size >= sizeof(gz_xe_t)) {
+    /* At least one gz_xe_t, aligned for one (a caller's malloc is). */
+    if (c->cfg.exit_mem && c->cfg.exit_mem_size >= sizeof(gz_xe_t) &&
+        (uintptr_t)c->cfg.exit_mem % _Alignof(gz_xe_t) == 0) {
         size_t n = c->cfg.exit_mem_size / sizeof(gz_xe_t);
         c->xs_mem = c->cfg.exit_mem;
         c->xs_cap = n < GZ_NODE_EXIT_PLANS ? n : GZ_NODE_EXIT_PLANS;
@@ -310,19 +317,25 @@ static void xs_pend_drop(gz_node_t *c, const uint8_t scope[32])
 /* At a tip: every hand-off still without a plan, again. */
 static gz_status_t xs_retry(gz_node_t *c, gz_action_list_t *out)
 {
-    gz_status_t st;
-    for (size_t k = 0; k < GZ_NODE_EXIT_PLANS; k++) {
+    /* One a tip, in turn: a tip's list holds one hand-off's actions (M2). */
+    for (size_t n = 0; n < GZ_NODE_EXIT_PLANS; n++) {
+        size_t k = (c->xs_pend_rr + n) % GZ_NODE_EXIT_PLANS;
         uint8_t scope[32];
         if (!c->xs_pend[k].used) continue;
+        c->xs_pend_rr = (k + 1) % GZ_NODE_EXIT_PLANS;
         memcpy(scope, c->xs_pend[k].scope, 32);
-        if ((st = gz_c_exit_live_scope(c, scope, out)) != GZ_OK) return st;
+        return gz_c_exit_live_scope(c, scope, out);
     }
     return GZ_OK;
 }
 
-/* An exit that ended gives its place back (H2); its scope stays known as
- * ended for leave-alone (409) and for its own records at the next start. */
-static void xs_retire_ended(gz_node_t *c)
+/* An exit that ended keeps its place (its view, its 409) until a new plan
+ * needs one (H2; M5): then the first ended exit gives it back, and its scope
+ * stays known as ended for leave-alone (409) and for its own records at the
+ * next start. The ring holds the last GZ_NODE_EXIT_PLANS scopes given back:
+ * an older one's records at a start take a place again, ended, which gives
+ * the same answers. 1 if a place was given back. */
+static int xs_retire_ended(gz_node_t *c)
 {
     for (size_t i = 0; i < c->xs_cap; i++) {
         uint8_t how = 0;
@@ -330,7 +343,9 @@ static void xs_retire_ended(gz_node_t *c)
         memcpy(c->xs_ended[c->xs_ended_next % GZ_NODE_EXIT_PLANS], xs_at(c, i)->scope, 32);
         c->xs_ended_next++;
         c->xs_used[i] = 0;
+        return 1;
     }
+    return 0;
 }
 
 static int xs_is_ended(const gz_node_t *c, const uint8_t scope[32])
@@ -348,12 +363,17 @@ gz_status_t gz_xs_load(gz_node_t *c, const gz_record_t *rec, gz_batch_id_t at)
     gz_bytes_t v;
     int i;
     if (!gz_xs_on(c)) return GZ_ERR_CORRUPT;      /* records no engine of this node reads */
+    switch (rec->type) {                          /* M3: an unknown even type is not ours to pass over */
+    case GZ_XE_REC_PLAN: case GZ_XE_REC_STARTED: case GZ_XE_REC_STEP: case GZ_XE_REC_SWEEP:
+    case GZ_XE_REC_SWEEP_DONE: case GZ_XE_REC_ENDED: case GZ_XE_REC_SEEN:
+        break;
+    default:
+        return (rec->type & 1u) ? GZ_OK : GZ_ERR_CORRUPT;
+    }
     if (gz_rec_find(rec->bytes, 0, &v) != 1 || v.len != 32) return GZ_ERR_CORRUPT;
     if (xs_is_ended(c, v.data)) return GZ_OK;     /* an ended exit's later records: nothing to hold */
     if ((i = xs_slot(c, v.data)) < 0) return GZ_ERR_CORRUPT;   /* more live plans than the memory holds: loud */
-    gz_status_t st = gz_xe_load(xs_at(c, (size_t)i), rec, at);
-    if (st == GZ_OK && rec->type == GZ_XE_REC_ENDED) xs_retire_ended(c);
-    return st;
+    return gz_xe_load(xs_at(c, (size_t)i), rec, at);
 }
 
 static gz_status_t xs_resume(void *e, gz_action_list_t *out, int *more)
@@ -528,11 +548,22 @@ gz_status_t gz_xs_views(gz_node_t *c, int force, gz_action_list_t *out)
         size_t n;
         if (!c->xs_used[i] || !x->have_plan) continue;
         if (!(id = gz_api_local_id(c, x->scope))) id = run_id(c, i);
+        if (c->xs_last_id[i][0] && strcmp(c->xs_last_id[i], id) != 0) {
+            /* The object's id changed (its lobby's id no longer kept): the old one gone. */
+            uint64_t last = 0;
+            if ((st = gz_view_gone(c, GZ_VIEW_FACTORY, c->xs_last_id[i], &last, out)) != GZ_OK) return st;
+            c->xs_view_hash[i] = 0;
+        }
+        {
+            size_t n = strlen(id);
+            if (n >= sizeof c->xs_last_id[i]) n = sizeof c->xs_last_id[i] - 1;
+            memcpy(c->xs_last_id[i], id, n);
+            c->xs_last_id[i][n] = 0;
+        }
         if (!(n = xs_body(c, x))) return gz_c_bug(c, ENG_EXIT);
         if ((st = gz_view_object(c, GZ_VIEW_FACTORY, id, c->view.body, n, &c->xs_view_hash[i], force, out)) != GZ_OK)
             return st;
     }
-    xs_retire_ended(c);                           /* shown ended, then its place given back */
     return GZ_OK;
 }
 
@@ -547,7 +578,7 @@ const gz_engine_ops_t *gz_xs_ops(void)
      * its watches, a step's package, a result. */
     static const gz_engine_ops_t ops = {
         GZ_AREA_EXIT, xs_load_op, xs_resume, xs_handle,
-        256, 256u * 1024u, 0
+        XS_MAX_STEP_ACTIONS, XS_MAX_STEP_BYTES, 0
     };
     return &ops;
 }

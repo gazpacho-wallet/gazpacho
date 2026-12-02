@@ -46,3 +46,13 @@ Review points. The lobby must still be open at Live, since its terms give the tr
 - **`GZ_NODE_MAX_EXITS`:** 4 proposed. A member rarely leaves more than one factory at once.
 - **The host's side (P5) needs its own watch design** (decided 2026-12-02). The P4 budget, `GZ_NODE_EXIT_WATCHES`, covers **member exits only**. A host's tree-wide watches (up to 2,400) fit no static budget; even watching only the frontier, as the engine already does, is too much for a 256-member tree at once. Recorded in CONCERNS.
 - **`exit_step_late`:** today a log notice. Should it also be an attention item in the view (`local-api.md` 10.2)?
+
+## 6. As built after the reviews of #135
+
+- **Plans and exits.** The exit memory holds up to `GZ_NODE_EXIT_PLANS` (16) plans, one per member factory gone Live, as many as the caller's memory holds (it must be aligned for `gz_xe_t`). At most `GZ_NODE_MAX_EXITS` (4) are started at once (409 `too_many_exits`): the watch budget is theirs. An ended exit keeps its place, its object and its 409 until a new plan needs the place.
+- **The hand-off.** `gz_c_exit_live_scope` takes the member's Complete or Live round, requires the finals of its own path only, takes its place and key from its seat, and refuses a path deeper than the budget. A failure is logged once (`exit-no-tree ... why=N`, `exit-no-plan`, `exit-table-full`) and tried again, one hand-off a tip. The saved plan is logged (`exit-plan`, `exit-plan-step` lines).
+- **Budgets.** The exit engines' worst step, `XS_MAX_STEP_ACTIONS` and `XS_MAX_STEP_BYTES` (internal.h), counts in the composite's list (`GZ_NODE_LIST_ACTIONS` 1152).
+- **Records.** An unknown even record type in areas 0x0007 and 0x0008 stops the start; an odd one is passed over.
+- **Commands.** The 0x07 range goes through `gz_api_precheck` (request ids, the pause) like the other API ranges; `chain_in_doubt` answers 409; the M5 gate is checked again at the confirm.
+- **View.** A step's state comes from the chain view's answers once they have come, and from the journal before (after a start, or for an ended exit). An object whose id changes is first said gone under the old id.
+- **Open for integration (blocker):** a Live factory whose hand-off failed and whose lobby has closed gets no plan after a restart; the program half (#136) must keep the terms and the path's finals with the factory, retry at every start and at the LIVE report, show the factory without a plan, and answer leave-alone 409 `no_exit_plan`.

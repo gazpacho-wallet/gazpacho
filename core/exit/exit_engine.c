@@ -1579,9 +1579,16 @@ int gz_xe_step_state(const gz_xe_t *x, size_t i)
     size_t first;
     if (!x || !x->have_plan || i >= x->plan.n_steps) return 0;
     {
-        uint32_t c = node_conf(x, x->plan.step[i].node);
+        size_t node = x->plan.step[i].node;
+        uint32_t c = node_conf(x, node);
         if (c >= x->plan.c.B) return GZ_XE_ST_BURIED;
         if (c >= 1) return GZ_XE_ST_CONFIRMED;
+        /* Before the chain view has answered for the step (after a start, or
+         * an ended exit, which watches nothing), the journal's word for it
+         * (engineering review of #135, M5). */
+        if (!x->in[node].synced && !x->txw[node].synced &&
+            (x->st[i].state == GZ_XE_ST_BURIED || x->st[i].state == GZ_XE_ST_CONFIRMED))
+            return x->st[i].state;
     }
     if (x->st[i].state == GZ_XE_ST_SENT) return GZ_XE_ST_SENT;
     if (!x->started) return GZ_XE_ST_PENDING;
