@@ -772,7 +772,8 @@ static int fake_sweep(void *ctx, const uint8_t scope[32], const gz_xe_sweep_in_t
     tx[at++] = 1;
     for (int i = 0; i < 8; i++) tx[at++] = (uint8_t)((sum - 500) >> (8 * i));
     tx[at++] = 34; tx[at++] = 0x51; tx[at++] = 0x20;
-    memset(tx + at, 0xab, 32); at += 32;
+    memset(tx + at, 0xab, 32);                                  /* a fresh address per call: */
+    tx[at] = (uint8_t)NCALL; at += 32;                          /* each sweep its own txid */
     if (MODE != 11)
         for (size_t i = 0; i < ni; i++) {
             if (MODE == 8 && i == ni - 1) { tx[at++] = 0; continue; }
