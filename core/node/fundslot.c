@@ -134,9 +134,10 @@ const gz_sign_round_t *gz_fd_round_of_funding(const gz_node_t *c, const uint8_t 
  * of #122, L2). Only an entry the report can resolve (as gz_fd_round_of_funding): two entries can
  * share an outpoint (two attempts of one tree), and the one already ended must not take the
  * report. An entry of no known lobby (a record saved before the lobby was kept) matches any
- * lobby's report of its outpoint: harmless, since a txid commits to the whole funding
- * transaction, so no two lobbies' fundings share an outpoint, and that entry's funding is the one
- * reported. NULL if none. */
+ * lobby's report of its outpoint, which is harmless: C7 lets this party hold one tree per funding
+ * outpoint, so the report is about this entry's funding; Live and Dead are facts of the outpoint
+ * itself, whichever lobby reports them; and Abandoned keeps the entry in C7 (only Dead removes
+ * it), while a later burial still makes it Live. NULL if none. */
 const uint8_t *gz_fd_exposed_of_funding(const gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *op)
 {
     if (!c->sign_on) return NULL;
