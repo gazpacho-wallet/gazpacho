@@ -441,6 +441,5 @@ rebuild-any-state	core/node/signslot.c	        if (r->state != GZ_SIGN_ROUND_COM
 rebuild-final-missing-ok	core/node/signslot.c	            if (!r->have_final[i]) return NULL;	            (void)i;
 rebuild-wrong-member	core/node/signslot.c	    *member = (uint32_t)r->me - 1;	    *member = (uint32_t)r->me;
 rebuild-verify-nothing	core/node/signslot.c	    return gz_sign_tx_verify((const secp256k1_context *)ctx, tx, len, amount, script);	    (void)ctx; (void)tx; (void)len; (void)amount; (void)script; return 1;
-rebuild-closed-lobby	core/node/signslot.c	    int i = sg_slot(c, scope);
-    const gz_terms_outer_t *o;	    int i = 0;
-    const gz_terms_outer_t *o;
+rebuild-closed-lobby	core/node/signslot.c	    int i = sg_slot(c, scope);	    int i = 0;	2
+# equivalent view-not-at-start: a second emission: at every start the exit engine's resume bracket emits each held exit's object first (its hash is new to the incarnation), so the start view's forced pass shows nothing new; test_view's restart holds rule 7
