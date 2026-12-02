@@ -144,8 +144,10 @@ static int held_elsewhere(const gz_fund_t *f, const gz_fund_factory_t *x, int is
 
 static uint32_t depth_of(const gz_fund_t *f, const gz_fund_factory_t *x)
 {
-    /* The host's burial depth; a member's own B (its conditions, C11). */
-    return f->cfg.host || x->exit.B == 0 ? f->cfg.burial : x->exit.B;
+    /* The host's burial depth; a member's own B (its conditions, C11), never below the engine's, so
+     * that a watch its exposures share is asked at one depth (follow-up to #128). */
+    uint32_t b = x->exit.B ? x->exit.B : f->cfg.burial;
+    return f->cfg.host ? f->cfg.burial : b > f->cfg.burial ? b : f->cfg.burial;   /* RULE:MEMBER_DEPTH */
 }
 
 static gz_status_t add(gz_action_list_t *out, const gz_action_t *a)
