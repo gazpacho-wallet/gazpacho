@@ -162,9 +162,10 @@ typedef enum {
  *
  * THE FALLBACK. The program sends the pair to every server that has a package
  * endpoint. When none has one (the chain port's NO_PACKAGE_RELAY), it sends
- * the two as two BROADCASTs, the parent then the child: a parent that meets
- * the relay floor on its own is then accepted (spec/exit.md 5.9, "Sent
- * alone"), and one that does not is refused, which its result says. Either
+ * the two as two BROADCASTs, the parent, then the child once the parent's
+ * result is in: a parent that meets the relay floor on its own is then
+ * accepted (spec/exit.md 5.9, "Sent alone"); one that does not is refused,
+ * and its child is then not sent and its result is a refusal too. Either
  * way the outcome comes back as two GZ_CHAIN_BROADCAST_RESULT events, one for
  * each transaction's txid, the parent's first: advice, as for a BROADCAST.
  * Like a BROADCAST it is outward and watches nothing. */

@@ -1478,6 +1478,11 @@ static gz_status_t on_refused(gz_xe_t *x, const gz_chain_event_t *c, gz_action_l
         if (memcmp(x->plan.node[x->plan.step[i].node].txid, c->txid, 32) != 0 &&
             memcmp(x->plan.step[i].child_txid, c->txid, 32) != 0)
             continue;
+        /* At most one refusal a tip counts: a step and its child refused at
+         * the same tip are one (L-1 of the review of #130). */
+        if (x->st[i].refused_tip_known && x->st[i].refused_tip == x->tip) return GZ_OK;
+        x->st[i].refused_tip = x->tip;
+        x->st[i].refused_tip_known = 1;
         if (++x->st[i].refused >= (x->plan.c.A ? x->plan.c.A : 1) && !x->st[i].held) {
             x->st[i].held = 1;
             return log_note(x, out, "exit_step_held_back");

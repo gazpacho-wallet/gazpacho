@@ -55,7 +55,7 @@ int main(int argc, char **argv)
         want = 2 * repeat;
         argc = 4;
     }
-    if (argc == 5 && (!(fl = unhex(argv[4], first, sizeof first)) || gzp_chain_broadcast(&c, first, fl) != 0)) {
+    if (argc == 5 && (!(fl = unhex(argv[4], first, sizeof first)) || gzp_chain_broadcast(&c, first, fl, NULL) != 0)) {
         fprintf(stderr, "FAIL: the first broadcast was refused\n");
         return 1;
     }
