@@ -177,7 +177,7 @@ def b1(exe, work, rt, depth, n_members):
             return
         check(h.wait_for(r"wallet-coins count=1 total_sat=%d" % B1_FUNDED_SAT, timeout=60) is not None,
               "%s: the host's wallet port finds its coin" % name)
-        t = slice1.Terms(w.hkey, 900, target=16, minimum=n_members)
+        t = slice1.Terms(w.hkey, 900, target=n_members, minimum=n_members)   # the lobby starts when full
         w.open(h, t)
         names = ["m%d" % (i + 1) for i in range(n_members)]
         ms = {n: w.member(n, "--member-signing", "auto", *tick) for n in names}
@@ -208,10 +208,13 @@ def b1(exe, work, rt, depth, n_members):
             others.update(x for x in p if x)
         # The host is gone after Live.
         kill_all([h])
-        mark = m1.count(r"command-result")
+        rt.mine(1)                                   # a tip after the host is gone
+        time.sleep(2)
+        mark = m1.mark()
         m1.send(cmd(0x0702, (12, t.scope)))
         res = m1.wait_for(r"command-result id=\S* status=(\d+)", timeout=30, start=mark)
-        check(res is not None and res.group(1) == "202", "%s: %s leaves alone (202)" % (name, m1n))
+        check(res is not None and res.group(1) == "202", "%s: %s leaves alone (202; got %s)"
+              % (name, m1n, res.group(0) if res else "nothing"))
         # One block at a time until its exit ends with its path buried.
         end = time.time() + 600
         while time.time() < end and not slice1.has(m1, r"exit_ended"):
