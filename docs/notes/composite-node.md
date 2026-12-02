@@ -239,7 +239,7 @@ A MESSAGE_RECEIVED carries (link, kind, scope, records). The transport has alrea
 
 ## 6. Actions and their mapping
 
-Engines emit contract v2 actions directly. The composite rewrites timer ids (7.1), brackets and merges saves (7.4), dedupes watches (7.2), and refuses a BROADCAST from any engine but funding (a bug: fatal).
+Engines emit contract v2 actions directly. The composite rewrites timer ids (7.1), brackets and merges saves (7.4), keeps the watch registry and the largest depth (7.2), and refuses a BROADCAST from any engine but funding (a bug: fatal).
 
 | Engine emits | Contract action | Program does (`program/net.c`, `pchain.c`) |
 |---|---|---|
@@ -278,7 +278,7 @@ What goes:
 ### 7.2 Watches
 
 - The composite keeps a registry: for each (WATCH_TX, txid) or (WATCH_OUTPOINT, outpoint), the engines that asked and the largest depth asked.
-- The first request issues the action. A later request with a larger depth issues it again with that depth. Other repeats issue nothing.
+- Every request issues the action, at the largest depth asked so far, never lower. A repeat is a real re-ask (review of #104, N1 and L-4): the chain view answers it again with its `WATCH_SYNCED`, so an engine that sets a watch again, or asks for one another engine holds, gets an answer of its own. Engines that did not ask again see one more SYNCED, which every engine accepts.
 - Reports go to every engine in the set. Each engine ignores what it no longer needs.
 - The registry is memory only. Rule 4 makes every engine set its watches again at start.
 - **Budgets** (review A F2). An engine cannot see how full the registry is, so the registry is never full: each engine has a budget of distinct watches (the test engines 16 each, a slot's engine 4), their sum is held to the registry's size by a static assertion, and an engine keeps its own cap and refuses a request past it (a command result 409). An engine that asks for more anyway broke that cap: `GZ_ERR_BUG`. When a slot closes, its engine's bit leaves every entry and an entry nobody asks for any more is free; reports for it then reach nobody. The funding engine's budget is set with P4.5 (task T-P45-1).

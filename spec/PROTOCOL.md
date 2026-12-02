@@ -286,7 +286,7 @@ Other fixed strings, which are plain SHA-256 inputs, not tags:
 | `gazpacho nostr listing kind` | One pick, giving the candidate Nostr listing kind | `discovery.md` 2; `tools/spec-vectors.py` D0 |
 | `gazpacho host card tlv`, `gazpacho nostr card kind` | Picks for the withdrawn host card (TLV 118685, Nostr kind 37329): **reserved only**, never reused | `discovery.md` 2 |
 | `gazpacho/v1/storage` | The HKDF salt of storage encryption. Not a tagged hash, and **not part of the shared protocol** | `storage-encryption.md` 4.4 |
-| `gazpacho stand-in lobby key` | A stand-in key derivation in the program (`program/net.c`) until the real derived keys (pull request #53). **Not part of the protocol**; to be removed with the stand-in | — |
+| `gazpacho stand-in lobby key` | Was a stand-in key derivation in the program (`program/net.c`); removed by pull request #53 (P8), whose keys are BIP 32 derivations (`docs/notes/keys.md`). **Not part of the protocol**; reserved, never reused | — |
 | `gazpacho test key: <label>`, `gazpacho test lobby salt` | Test keys and salt for vectors. Never for coins | `terms.md` 11 |
 | `gazpacho test …` (others: `bip39 seed`, `pool token`, `coin txid`, `funding`, `funding input`, `kdf salt 2`, `export kdf salt`, `exit parent`, `watch bundle id`, `watch penalty file id`, `r: <label>`, `key: host coin`, `key: host coin internal`) | Inputs for test vectors and unit tests only (`tools/spec-vectors.py`, `tests/`, `wallet/tests/`). Never for coins, never on the wire | The vector or test that uses each |
 
