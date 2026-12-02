@@ -205,11 +205,13 @@ gz_status_t gz_c_exit_live(gz_node_t *c, const void *tree_in, uint32_t member, c
     return st;
 }
 
+#define XS_LIVE (2u * GZ_NODE_EXIT_PLANS)   /* Live factories remembered: the funding engine's, with room */
+
 /* ---- Live, kept (the crypto re-check of #135: no Live factory without a plan) ---- */
 
 static int xs_live_find(const gz_node_t *c, const uint8_t scope[32])
 {
-    for (size_t k = 0; k < GZ_NODE_EXIT_PLANS; k++)
+    for (size_t k = 0; k < XS_LIVE; k++)
         if (c->xs_live[k].used && memcmp(c->xs_live[k].scope, scope, 32) == 0) return (int)k;
     return -1;
 }
@@ -220,9 +222,9 @@ static int xs_live_add(gz_node_t *c, const uint8_t scope[32])
 {
     int k = xs_live_find(c, scope);
     if (k >= 0) return k;
-    for (size_t i = 0; i < GZ_NODE_EXIT_PLANS; i++)
+    for (size_t i = 0; i < XS_LIVE; i++)
         if (!c->xs_live[i].used) { k = (int)i; break; }
-    if (k < 0) k = (int)(c->xs_live_next++ % GZ_NODE_EXIT_PLANS);
+    if (k < 0) k = (int)(c->xs_live_next++ % XS_LIVE);
     c->xs_live[k].used = 1;
     c->xs_live[k].id[0] = 0;
     memcpy(c->xs_live[k].scope, scope, 32);
@@ -507,7 +509,7 @@ static gz_status_t xs_resume(void *e, gz_action_list_t *out, int *more)
         if ((st = gz_xe_resume(xs_at(c, i), out, &m)) != GZ_OK) return st;
     }
     /* Every factory Live without a plan: tried again at the tips (crypto re-check, 1). */
-    for (size_t k = 0; k < GZ_NODE_EXIT_PLANS; k++)
+    for (size_t k = 0; k < XS_LIVE; k++)
         if (c->xs_live[k].used) gz_xs_want_plan(c, c->xs_live[k].scope);
     return GZ_OK;
 }
@@ -552,6 +554,16 @@ static gz_status_t leave(gz_node_t *c, uint16_t code, gz_bytes_t cmd, gz_action_
     case GZ_XE_REFUSED_NO_TIP: return np_command_result(out, cmd, 409, "chain_in_doubt");   /* local-api 16.3 (L1) */
     default: return np_command_result(out, cmd, 404, "no_such_factory");
     }
+}
+
+gz_status_t gz_xs_command_inline(gz_node_t *c, int eng, gz_action_list_t *out)
+{
+    gz_bytes_t v;
+    uint16_t code = 0;
+    (void)eng;
+    if (gz_rec_find(c->xs_cmd, GZ_CMD_REC_COMMAND, &v) == 1 && v.len == 2) code = gz_get_u16(v.data);
+    if (code == GZ_CMD_LEAVE_ALONE_PREVIEW || code == GZ_CMD_LEAVE_ALONE) return leave(c, code, c->xs_cmd, out);
+    return np_command_result(out, c->xs_cmd, 404, "unknown_command");
 }
 
 static gz_status_t xs_handle(void *e, const gz_event_t *ev, gz_action_list_t *out)
@@ -705,7 +717,7 @@ gz_status_t gz_xs_views(gz_node_t *c, int force, gz_action_list_t *out)
 {
     gz_status_t st;
     if (!gz_xs_on(c)) return GZ_OK;
-    for (size_t k = 0; k < GZ_NODE_EXIT_PLANS; k++) {
+    for (size_t k = 0; k < XS_LIVE; k++) {
         int j;
         if (!c->xs_live[k].used || xs_mark_of(c, c->xs_live[k].scope) != XS_NONE) continue;   /* no exit offered */
         if ((j = xs_find(c, c->xs_live[k].scope)) >= 0 && xs_at(c, (size_t)j)->have_plan) {

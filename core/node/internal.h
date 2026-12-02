@@ -634,10 +634,11 @@ struct gz_node {
     struct { int used; uint64_t why; uint8_t scope[32]; } xs_pend[GZ_NODE_EXIT_PLANS];   /* Live without a plan yet: retried */
     uint8_t xs_ended[GZ_NODE_EXIT_PLANS][32];   /* exits that ended, their places given back (a ring) */
     size_t xs_ended_next;
-    struct { int used, has_funding; uint8_t scope[32]; gz_outpoint_t funding; char id[24]; } xs_live[GZ_NODE_EXIT_PLANS];
+    struct { int used, has_funding; uint8_t scope[32]; gz_outpoint_t funding; char id[24]; } xs_live[2 * GZ_NODE_EXIT_PLANS];
                                        /* member factories Live (GZ_XS_REC_LIVE), with the funding outpoint that went Live */
     size_t xs_live_next;
-    uint64_t xs_live_hash[GZ_NODE_EXIT_PLANS];  /* its missing-plan object, as last emitted */
+    gz_bytes_t xs_cmd;                 /* the leave-alone command being run */
+    uint64_t xs_live_hash[2 * GZ_NODE_EXIT_PLANS];  /* its missing-plan object, as last emitted */
     uint8_t xs_rec[128];               /* a Live record being saved */
     size_t xs_rec_at;
     gz_record_t xs_rec_r;
@@ -746,6 +747,10 @@ gz_status_t gz_c_exit_live_scope(gz_node_t *c, const uint8_t scope[32], const gz
 /* A plan wanted before Live (the member's ack: the lobby and its round are
  * held now, maybe not at Live): tried at the next tips until saved. */
 void gz_xs_want_plan(gz_node_t *c, const uint8_t scope[32]);
+/* The leave-alone commands (0x07xx) in c->xs_cmd, as gz_c_slot_inline runs them. */
+gz_status_t gz_xs_command_inline(gz_node_t *c, int eng, gz_action_list_t *out);
+gz_status_t gz_c_slot_inline(gz_node_t *c, int eng, gz_status_t (*fn)(gz_node_t *, int, gz_action_list_t *),
+                             gz_action_list_t *out);
 /* Fill the exit's tree input from those records: 0, or why not (GZ_SG_EXIT_*). */
 int gz_sg_exit_input(gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *funding, gz_xe_tree_in_t *in,
                      uint32_t *member, uint8_t own_key[33]);

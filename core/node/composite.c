@@ -427,10 +427,23 @@ static gz_status_t on_command(gz_node_t *c, const gz_event_t *ev, gz_action_list
     if (code && GZ_CMD_RANGE(code) == GZ_CMD_RANGE_API) return gz_api_command(c, code, cmd, out);
     /* Leaving alone (P4): the exit engines', or 503 without their memory. */
     if (code && GZ_CMD_RANGE(code) == GZ_CMD_RANGE_EXIT) {
-        if (gz_xs_on(c)) return gz_c_bracket(c, ENG_EXIT, ev, out);
+        /* In the node's bracket, the exit engines' step inline, so that the
+         * request id is kept after the result (api.c, as a lobby's command;
+         * M4): a retry is answered again, never acted twice. */
         gz_status_t st = gz_c_node_bracket_begin(c, out);
-        if (st == GZ_OK) st = np_command_result(out, cmd, 503, "exit_unavailable");
-        if (st != GZ_OK) return st;
+        size_t from = out->count;
+        if (st == GZ_OK && gz_xs_on(c)) {
+            c->xs_cmd = cmd;
+            st = gz_c_slot_inline(c, ENG_EXIT, gz_xs_command_inline, out);
+            if (st == GZ_OK) st = gz_xs_views(c, 0, out);
+        } else if (st == GZ_OK) {
+            st = np_command_result(out, cmd, 503, "exit_unavailable");
+        }
+        if (st == GZ_OK) st = gz_api_after(c, cmd, from, out);
+        if (st != GZ_OK) {
+            c->bracket_on = 0;
+            return st;
+        }
         return gz_c_node_bracket_end(c, out);
     }
 #ifdef GZ_TEST_KINDS
