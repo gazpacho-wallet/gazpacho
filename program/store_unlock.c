@@ -974,20 +974,6 @@ int gzp_wallet_seed(gzp_wallet_t *w, uint8_t seed[64])
     return 0;
 }
 
-int gzp_wallet_transport_key(gzp_wallet_t *w, int (*valid)(const uint8_t key[32], void *ctx), void *ctx,
-                             uint8_t out[32])
-{
-    char label[48];
-    if (!w->unlocked || !w->u.vault) return -1;
-    for (unsigned i = 0; i < 256; i++) {
-        snprintf(label, sizeof label, "transport stand-in %u", i);
-        if (gz_sc_vault_derive(w->u.vault, label, out) != GZ_SC_OK) break;
-        if (!valid || valid(out, ctx)) return 0;
-    }
-    OPENSSL_cleanse(out, 32);
-    return -1;
-}
-
 const gz_sc_store_t *gzp_wallet_sc_store(gzp_wallet_t *w) { return &w->sc; }
 gz_sc_unlocked_t *gzp_wallet_sc_unlocked(gzp_wallet_t *w) { return w->unlocked ? &w->u : NULL; }
 
