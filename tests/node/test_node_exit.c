@@ -95,14 +95,14 @@ static void node_with_exits(h_t *h, int host, int with_mem)
     CHECK(h_start(h) == GZ_OK);
 }
 
-/* The Live hand-off, in a step of its own, executed like any other. */
+/* The Live hand-off, in the exit engine's own bracket, as the funding
+ * engine's report will run it (armed, then a test command). */
+static gz_xe_tree_in_t LIVE_IN;
 static void go_live(h_t *h, uint32_t member)
 {
-    gz_xe_tree_in_t in = tin();
-    gz_action_list_reset(&h->list);
-    CHECK(gz_c_exit_live((gz_node_t *)h->n, &in, member, MEM[member], &h->list) == GZ_OK);
-    h_execute(h, &h->list);
-    h_confirm_all(h);
+    LIVE_IN = tin();
+    gz_c_test_exit_arm((gz_node_t *)h->n, &LIVE_IN, member, MEM[member]);
+    h_cmd(h, GZ_TE_CMD_EXIT_LIVE, NULL, 0);
 }
 
 static gz_status_t leave(h_t *h, uint16_t code)

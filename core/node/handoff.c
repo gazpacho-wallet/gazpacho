@@ -12,7 +12,7 @@
  * engine it targets has returned. When the bracket closes, postprocess():
  *   - rewrites the timer ids of each engine (timers.c) and refuses an id at
  *     or above 2^32 (GZ_ERR_BUG);
- *   - refuses a BROADCAST or BROADCAST_PACKAGE from any engine but funding (GZ_ERR_BUG);
+ *   - refuses a BROADCAST or BROADCAST_PACKAGE from any engine but funding and exit (GZ_ERR_BUG);
  *   - keeps the watch registry and raises a repeated watch to the largest depth (watches.c);
  *   - notes the seats a slot's engine marks (SET_SEATED), and seats or
  *     unseats the key's connection (nodepart.c);
@@ -39,6 +39,7 @@ uint16_t gz_c_area(const gz_node_t *c, int eng)
     (void)c;
     if (eng == ENG_NODE) return (uint16_t)GZ_AREA_NODE;
     if (eng == ENG_SIGN) return (uint16_t)GZ_AREA_ROUND;
+    if (eng == ENG_EXIT) return (uint16_t)GZ_AREA_EXIT;
     if (eng >= ENG_SLOT0 && eng < ENG_N && c->slots[eng - ENG_SLOT0].kind == SLOT_KIND_LOBBY)
         return (uint16_t)GZ_AREA_LOBBY;
 #ifdef GZ_TEST_KINDS
@@ -64,6 +65,11 @@ static const gz_engine_ops_t *ops_of(const gz_node_t *c, int eng, void **inst)
         if (!c->sign_on) return NULL;
         *inst = (void *)c;
         return gz_sg_ops();
+    }
+    if (eng == ENG_EXIT) {
+        if (!gz_xs_on(c)) return NULL;
+        *inst = (void *)c;
+        return gz_xs_ops();
     }
     if (eng >= ENG_SLOT0 && eng < ENG_N && c->slots[eng - ENG_SLOT0].kind == SLOT_KIND_LOBBY) {
         *inst = (void *)&((gz_node_t *)c)->slots[eng - ENG_SLOT0];
@@ -385,7 +391,8 @@ gz_status_t gz_c_postprocess(gz_node_t *c, size_t from, int merge_all, gz_action
                     return gz_c_bug(c, eng); /* over its timer budget (7.1) */
             }
         } else if (a->kind == GZ_ACTION_BROADCAST || a->kind == GZ_ACTION_BROADCAST_PACKAGE) {
-            if (gz_c_area(c, eng) != GZ_AREA_FUNDING) return gz_c_bug(c, eng); /* 14.2, A11 */
+            if (gz_c_area(c, eng) != GZ_AREA_FUNDING && gz_c_area(c, eng) != GZ_AREA_EXIT)
+                return gz_c_bug(c, eng); /* 14.2, A11; the exit engines' steps (P4) */
         } else if (a->kind == GZ_ACTION_WATCH_TX || a->kind == GZ_ACTION_WATCH_OUTPOINT) {
             if (gz_watch_note(c, a, eng) < 0) return gz_c_bug(c, eng);   /* every request issued (7.2) */
         } else if (a->kind == GZ_ACTION_UNWATCH) {

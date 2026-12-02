@@ -61,6 +61,7 @@ gz_status_t gz_node_init(gz_node_t *c, const gz_ports_t *ports, const gz_node_co
     c->err_status = GZ_OK;
     c->tip = cfg->tip;
     for (int i = 0; i < NP_MAX_CONNS; i++) c->np.conns[i].slot = -1;
+    gz_xs_init(c);                     /* the exit engines, with the caller's memory (P4) */
     gz_status_t sst = gz_sg_init(c);   /* the signing engine, with a secp256k1 context */
     if (sst != GZ_OK) return sst;
 #ifdef GZ_TEST_KINDS
@@ -142,6 +143,8 @@ static gz_status_t load_record(gz_node_t *c, const gz_record_t *rec, gz_batch_id
     if (area == GZ_AREA_LOBBY) return gz_ls_load_record(c, rec);
     /* A Round record to the signing engine, which finds its lobby by scope. */
     if (area == GZ_AREA_ROUND && c->sign_on) return gz_sign_load(c->sign, rec, at);
+    /* Exit and Watch records to the exit engines (P4); a node without them stops. */
+    if (area == GZ_AREA_EXIT || area == GZ_AREA_WATCH) return gz_xs_load(c, rec, at);
 #ifdef GZ_TEST_KINDS
     if (area == 0x7e5au) return gz_ss_load(c, rec); /* the signing stand-in's */
 #endif
@@ -262,6 +265,13 @@ static gz_status_t resume_step(gz_node_t *c, gz_action_list_t *out, int *finishe
             gz_sg_started(c);
             if ((st = gz_c_release_held(c, ENG_SIGN, out)) != GZ_OK) return st;
         }
+        /* The exit engines (P4): every step journaled sent, again, first. */
+        if (gz_xs_on(c) && !c->resumed[ENG_EXIT]) {
+            if ((st = gz_c_resume(c, ENG_EXIT, out, &more)) != GZ_OK) return st;
+            if (more) return GZ_OK;
+            c->resumed[ENG_EXIT] = 1;
+            if ((st = gz_c_release_held(c, ENG_EXIT, out)) != GZ_OK) return st;
+        }
         c->resume_at = R_SLOT0;
         return GZ_OK;
     case R_TEST0:
@@ -349,6 +359,8 @@ static gz_status_t on_chain(gz_node_t *c, const gz_event_t *ev, gz_action_list_t
         for (int e = ENG_TEST0; e < ENG_TEST0 + c->n_test && st == GZ_OK; e++) st = gz_c_bracket(c, e, ev, out);
         /* A member's signing engine: C11's funding deadline of its Complete rounds (review B of PR 81, B-1). */
         if (st == GZ_OK && c->sign_on && !c->cfg.host) st = gz_c_bracket(c, ENG_SIGN, ev, out);   /* RULE-NODE:TIP_TO_SIGNING */
+        /* The exit engines judge their dates and decide at a synced tip (P4). */
+        if (st == GZ_OK && gz_xs_on(c)) st = gz_c_bracket(c, ENG_EXIT, ev, out);
         /* A host lobby whose automatic start waits for funds is asked again (review B of #55, M-1). */
         if (st == GZ_OK && c->cfg.host) st = gz_ls_funds_recheck(c, out);
         return st;
@@ -366,7 +378,9 @@ static gz_status_t on_chain(gz_node_t *c, const gz_event_t *ev, gz_action_list_t
             if (mask & (1u << e)) st = gz_c_bracket(c, e, ev, out);
         }
         return st;
-    case GZ_CHAIN_BROADCAST_RESULT: /* the funding engine's (P4.5) */
+    case GZ_CHAIN_BROADCAST_RESULT: /* the exit engines' (P4); the funding engine's (P4.5) on integration */
+        if (gz_xs_on(c)) return gz_c_bracket(c, ENG_EXIT, ev, out);
+        break;
     case GZ_CHAIN_SCRIPT_SPENT:     /* retired */
         break;
     }
@@ -405,6 +419,17 @@ static gz_status_t on_command(gz_node_t *c, const gz_event_t *ev, gz_action_list
         if (st != GZ_OK || done) return st;
     }
     if (code && GZ_CMD_RANGE(code) == GZ_CMD_RANGE_API) return gz_api_command(c, code, cmd, out);
+    /* Leaving alone (P4): the exit engines', or 503 without their memory. */
+    if (code && GZ_CMD_RANGE(code) == GZ_CMD_RANGE_EXIT) {
+        if (gz_xs_on(c)) return gz_c_bracket(c, ENG_EXIT, ev, out);
+        gz_status_t st = gz_c_node_bracket_begin(c, out);
+        if (st == GZ_OK) st = np_command_result(out, cmd, 503, "exit_unavailable");
+        if (st != GZ_OK) return st;
+        return gz_c_node_bracket_end(c, out);
+    }
+#ifdef GZ_TEST_KINDS
+    if (code == GZ_TE_CMD_EXIT_LIVE && gz_xs_on(c)) return gz_c_bracket(c, ENG_EXIT, ev, out);
+#endif
     /* The lobby's commands and the signing gate's (lobbyslot.c). */
     if (code && (GZ_CMD_RANGE(code) == GZ_CMD_RANGE_LOBBY || GZ_CMD_RANGE(code) == GZ_CMD_RANGE_NODE))
         return np_command(c, code, cmd, out);

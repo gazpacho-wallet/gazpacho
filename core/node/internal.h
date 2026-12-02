@@ -10,6 +10,7 @@
 #ifndef GZ_NODE_INTERNAL_H
 #define GZ_NODE_INTERNAL_H
 
+#include "gazpacho/exit_engine.h"
 #include "gazpacho/command.h"
 #include "gazpacho/envelope.h"
 #include "gazpacho/node.h"
@@ -178,7 +179,8 @@ enum {
     ENG_TEST0 = 1,
     ENG_TEST1 = 2,
     ENG_SIGN = 3,        /* the signing engine (signslot.c), node-wide */
-    ENG_SLOT0 = 4,
+    ENG_EXIT = 4,        /* the exit engines (exitslot.c, P4), node-wide */
+    ENG_SLOT0 = 5,
     ENG_N = ENG_SLOT0 + GZ_NODE_MAX_SLOTS
 };
 
@@ -615,6 +617,18 @@ struct gz_node {
 #endif
     slot_t slots[GZ_NODE_MAX_SLOTS];
     uint32_t slot_serial;
+    /* the exit engines (exitslot.c, P4): the caller's memory, NULL without */
+    void *xs_mem;
+    uint8_t xs_used[GZ_NODE_MAX_EXITS];
+    struct { uint8_t scope[32]; uint8_t why; } xs_mark[GZ_NODE_MAX_EXITS];  /* why a factory has no exit */
+    unsigned xs_mark_next;
+    gz_xe_plan_t xs_plan;              /* a plan being made at Live */
+#ifdef GZ_TEST_KINDS
+    struct { int used, has; uint8_t scope[32]; uint64_t bal; } xs_chan[GZ_NODE_MAX_EXITS];   /* the channel stand-in */
+    const void *xs_arm_in;             /* the Live hand-off a test armed */
+    uint32_t xs_arm_member;
+    uint8_t xs_arm_key[33];
+#endif
     np_t np;
     watch_t watches[MAX_WATCHES];
     uint64_t nw_timers[ENG_SLOT0][NW_MAX_TIMERS]; /* node-wide engines: packed ids set, not yet fired or cancelled */
@@ -688,7 +702,14 @@ void gz_c_channel_state(const gz_node_t *c, const uint8_t scope[32], int *has_ch
 /* Test builds: a stand-in for a channel engine's state, so the M5 gate can be
  * seen to bite. */
 void gz_c_test_channel(gz_node_t *c, const uint8_t scope[32], int has_channel, uint64_t balance_sat);
+/* Arm a Live hand-off: the next GZ_TE_CMD_EXIT_LIVE command runs it, in the
+ * exit engine's own bracket, as the funding engine's report would. */
+void gz_c_test_exit_arm(gz_node_t *c, const void *tree_in, uint32_t member, const uint8_t own_key[33]);
 #endif
+int gz_xs_on(const gz_node_t *c);
+void gz_xs_init(gz_node_t *c);
+gz_status_t gz_xs_load(gz_node_t *c, const gz_record_t *rec, gz_batch_id_t at);
+const gz_engine_ops_t *gz_xs_ops(void);
 gz_status_t gz_c_call(gz_node_t *c, int eng, const gz_event_t *ev, gz_action_list_t *out);
 gz_status_t gz_c_bracket(gz_node_t *c, int eng, const gz_event_t *ev, gz_action_list_t *out);
 gz_status_t gz_c_node_bracket_begin(gz_node_t *c, gz_action_list_t *out);
