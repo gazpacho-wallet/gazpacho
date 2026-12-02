@@ -53,7 +53,7 @@ TEST_STRINGS = (b"--test-pings", b"--test-ready-cap", b"--test-timer-ms", b"--te
                 b"--test-withhold-ack", b"test-withhold-ack dropped",
                 b"--test-replay-propose", b"test-replay-propose sent", b"test-replay-propose answer",
                 b"--test-abort-after-partials", b"test-abort-after-partials cancel", b"--test-unfinished-ms",
-                b"test-abort-after-partials retry")
+                b"test-abort-after-partials retry", b"in0=%s:%u")
 # Each fault switch (Slice 1.5 P6), by name, with its value if it takes one: the release build refuses it.
 FAULT_SWITCHES = (("--test-never-fund",), ("--test-fund-after-blocks", "40"), ("--test-replace-funding", "300"),
                   ("--test-funding-rate", "50"), ("--test-funding-child", "200"), ("--test-withhold-ack",),

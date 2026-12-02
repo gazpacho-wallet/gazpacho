@@ -651,7 +651,7 @@ struct gz_node {
     gz_action_list_t *sg_out;       /* the list of the engine call under way (the builder's notices) */
     gz_status_t sg_line_st;
 #ifdef GZ_TEST_KINDS
-    int sg_test_aborted;            /* test_abort_after_partials has cancelled its round (once per run) */
+    int sg_test_aborted;            /* test_abort_after_partials has cancelled its round (once per incarnation) */
 #endif
     uint8_t sg_begin_scope[32];
     uint8_t sg_guard[NP_GUARD_HEAD + 8 * (NP_MAX_OLD_EPOCHS + 1)];

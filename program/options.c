@@ -182,7 +182,7 @@ void gzp_usage(void)
         "  --test-withhold-ack           member: sign as usual, never send round_ack\n"
         "  --test-replay-propose         host: send each round_propose again, once, to a peer\n"
         "                                that connects later (its own, or all to a new peer)\n"
-        "  --test-abort-after-partials   host: once, every member has sent its partial signatures and the\n"
+        "  --test-abort-after-partials   host: once per incarnation, every member has sent its partial signatures and the\n"
         "                                round is cancelled (round_abort) before the host combines them\n"
         "  --test-unfinished-ms MS       member: an Unfinished round is Abandoned after MS, not an hour\n"
         "  --test-sign-outcome funding|retry|failed|unfinished   what the signing stand-in reports\n"

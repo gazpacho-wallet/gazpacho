@@ -748,31 +748,51 @@ static gz_status_t sg_ops_resume(void *e, gz_action_list_t *out, int *more)
 }
 
 #ifdef GZ_TEST_KINDS
-/* Slice 1.5 P6e (test builds only, test_abort_after_partials): a host's partial signatures that
- * would complete a round (the last tier's, from the one participant still missing) are not
- * delivered; the round is cancelled instead (gz_sign_cancel: round_ended saved, a round_abort
- * to every member), and its lobby is told Retry with the attempt released, nobody blamed, as the
- * engine's own failed attempt is reported (host_fail_as with a retry, report_of): the lobby runs a
- * new check and attempt 2 follows H11. Once per run. 1 if it did so. */
+/* Slice 1.5 P6e (test builds only, test_abort_after_partials). On a host, the partial signatures that
+ * would complete a round (the last tier's, from the one participant still missing, on its own link)
+ * are not delivered. The round is cancelled instead (gz_sign_cancel) and its lobby is told Retry,
+ * with the attempt released and nobody blamed. The actions keep the order of the engine's own failed
+ * attempt with a retry (host_fail_as): round_ended saved, then the lobby's outcome, then the aborts,
+ * with nothing outward between the two saves. Once per incarnation (the node's memory starts again
+ * at each restart from storage). 1 if it did so. */
+static void sg_test_move(gz_node_t *c, gz_action_list_t *out, size_t from, size_t to)
+{
+    gz_action_t a = out->slots[from];
+    int8_t o = c->owner[from - c->base];
+    memmove(&out->slots[to + 1], &out->slots[to], (from - to) * sizeof out->slots[0]);
+    memmove(&c->owner[to + 1 - c->base], &c->owner[to - c->base], (from - to) * sizeof c->owner[0]);
+    out->slots[to] = a;
+    c->owner[to - c->base] = o;
+}
+
 static int sg_test_abort(gz_node_t *c, const gz_event_t *ev, gz_action_list_t *out, gz_status_t *st)
 {
     uint32_t miss = 0;
-    int last = 0;
+    int last = 0, j = 0;
+    gz_sign_round_t *r = NULL;
+    size_t n0, n1, n2, first_out;
     if (!c->cfg.test_abort_after_partials || c->sg_test_aborted || ev->kind != GZ_EVENT_MESSAGE_RECEIVED ||
         ev->u.message.kind != GZ_KIND_ROUND_PARTIAL_SIGS ||
         !gz_sign_partials_missing(c->sign, ev->u.message.scope, &miss, &last) || !last || !miss ||
         (miss & (miss - 1)) != 0)
         return 0;
+    while (!(miss >> j & 1u)) j++;
+    for (int k = 0; k < GZ_SIGN_MAX_ROUNDS && !r; k++)
+        if (c->sign->rounds[k].state == GZ_SIGN_ROUND_ACTIVE &&
+            memcmp(c->sign->rounds[k].def.outer_digest, ev->u.message.scope, 32) == 0)
+            r = &c->sign->rounds[k];
+    /* the missing participant's own message, on its link: not a resend from one already counted */
+    if (!r || j >= r->def.n_participants ||
+        memcmp(ev->u.message.link.remote.key, r->def.participants[j].contribution_key, 33) != 0)
+        return 0;
     c->sg_test_aborted = 1;
-    *st = gz_sign_cancel(c->sign, ev->u.message.scope, out);
-    if (*st == GZ_OK)
-        *st = sg_line(c, out, "test-abort-after-partials cancel", ev->u.message.scope, NULL, " missing=", miss, NULL, 0);
-    for (int k = 0; *st == GZ_OK && k < GZ_SIGN_MAX_ROUNDS; k++) {
-        const gz_sign_round_t *r = &c->sign->rounds[k];
+    n0 = out->count;
+    if ((*st = gz_sign_cancel(c->sign, ev->u.message.scope, out)) != GZ_OK) return 1;
+    n1 = out->count;
+    for (first_out = n0; first_out < n1 && !gz_action_is_outward(&out->slots[first_out]); first_out++) {}
+    if (r->state == GZ_SIGN_ROUND_FAILED && r->why == GZ_SIGN_WHY_CANCELLED) {
         gz_sign_outcome_t o;
-        if (r->state != GZ_SIGN_ROUND_FAILED || memcmp(r->def.outer_digest, ev->u.message.scope, 32) != 0 ||
-            r->why != GZ_SIGN_WHY_CANCELLED)
-            continue;
+        r->reported = 1;   /* told once, here, as report() marks it */
         memset(&o, 0, sizeof o);
         o.kind = GZ_SIGN_OUTCOME_RETRY;
         o.scope = r->def.outer_digest;
@@ -780,12 +800,16 @@ static int sg_test_abort(gz_node_t *c, const gz_event_t *ev, gz_action_list_t *o
         o.attempt = r->attempt;
         o.round_id = r->id;
         o.released = 1;   /* the tier's nonce sets were out, every partial but one in: H11 */
-        *st = sg_outcome(c, &o, out);
-        if (*st == GZ_OK)
-            *st = sg_line(c, out, "test-abort-after-partials retry", ev->u.message.scope, r->check_id, " attempt=",
-                          r->attempt, NULL, 0);
-        break;
+        if ((*st = sg_outcome(c, &o, out)) != GZ_OK) return 1;
+        n2 = out->count;
+        if (n2 - c->base > GZ_NODE_LIST_ACTIONS) { *st = gz_c_bug(c, ENG_SIGN); return 1; }
+        /* the lobby's actions before the aborts */
+        for (size_t i = 0; i < n2 - n1; i++) sg_test_move(c, out, n1 + i, first_out + i);
+        *st = sg_line(c, out, "test-abort-after-partials retry", ev->u.message.scope, r->check_id, " attempt=",
+                      r->attempt, NULL, 0);
     }
+    if (*st == GZ_OK)
+        *st = sg_line(c, out, "test-abort-after-partials cancel", ev->u.message.scope, NULL, " missing=", miss, NULL, 0);
     return 1;
 }
 #endif
