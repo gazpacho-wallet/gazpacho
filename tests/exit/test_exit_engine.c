@@ -1707,7 +1707,7 @@ static void test_failed(void)
     CHECK(journal_step_count(0, GZ_XE_ST_SENT, jmark) == 0);
     CHECK(journal_count(GZ_XE_REC_STEP) > steps_before);
 
-    /* The funding spent long ago by something else: at risk, the end. */
+    /* The funding spent long ago by something else: at risk, and the exit goes on. */
     fresh_member(4, 2, &m);
     chain_force(&FUND);
     for (int i = 0; i < 3; i++) chain_mine();
