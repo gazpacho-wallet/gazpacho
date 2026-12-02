@@ -800,6 +800,7 @@ static void on_connected(void *ctx, const gz_link_t *link, int outbound, uint32_
 #ifdef GZP_TEST_BUILD
     /* The test traffic's own reconnect step: send again what is unanswered. */
     gzp_testping_connected(ex->tp, ex->net, link->remote.key);
+    if (!ex->fatal) gzp_fault_connected(ex->net, ex->opt, link);   /* --test-replay-propose (faults.h) */
 #endif
 }
 
@@ -832,6 +833,7 @@ static void on_message(void *ctx, const gz_link_t *link, uint16_t kind, const ui
         gzp_log("test-order message-from-unreported-peer peer=%016llx",
                 (unsigned long long)gzp_peer_id(link->remote.key));
     gzp_testping_message(ex->tp, link->remote.key, kind, records, len);
+    gzp_fault_message(ex->opt, link, kind, records, len);
 #endif
     memset(&ev, 0, sizeof ev);
     ev.kind = GZ_EVENT_MESSAGE_RECEIVED;

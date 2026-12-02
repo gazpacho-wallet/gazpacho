@@ -289,6 +289,11 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_withhold_ack
     COMMAND ${GZP_PY} ${GZP_T}/withhold_ack.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/withhold_ack)
   set_tests_properties(program_withhold_ack PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+  # Slice 1.5 P6g, S11's program half: a member restored from a backup taken before a round is sent
+  # that round's proposal again (--test-replay-propose) and refuses it.
+  add_test(NAME program_replay_propose
+    COMMAND ${GZP_PY} ${GZP_T}/replay_propose.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/replay_propose)
+  set_tests_properties(program_replay_propose PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
   # B16 (review B of PR 52, M1): a member restarted between its partial signatures and
   # round_complete judges its ack at its real depth in the tree.
   add_test(NAME program_ack_depth

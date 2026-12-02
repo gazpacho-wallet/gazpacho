@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "gazpacho/chain.h"
+#include "gazpacho/envelope.h"
 #include "gazpacho/tree.h"
 #include "sweep.h"
 #include "wport.h"
@@ -35,6 +36,20 @@ static struct {
 static size_t n_ft;
 static gz_wallet_port_t real_port, noting_port;
 static int funding_rate;   /* --test-funding-rate, sat/kvB (0: the engine's) */
+
+/* --test-replay-propose: the proposals sent, each with its recipient and the peers it was replayed to. */
+#define RP_MAX 8
+#define RP_BYTES 65536
+#define RP_PEERS 8
+static struct {
+    uint8_t to[33];
+    uint8_t scope[32];
+    uint8_t rec[RP_BYTES];
+    size_t len;
+    uint8_t sent[RP_PEERS][33];
+    size_t n_sent;
+} rp[RP_MAX];
+static size_t n_rp;
 
 static void txid_hex(const uint8_t txid[32], char hex[65])
 {
@@ -282,14 +297,62 @@ void gzp_fault_chain(gzp_chain_t *c, const gzp_options_t *o, const gz_event_t *e
 int gzp_fault_send(const gzp_options_t *o, const gz_link_t *link, uint16_t kind, const uint8_t scope[32],
                    const uint8_t *records, size_t len)
 {
-    (void)link;
-    (void)records;
-    (void)len;
     if (o->test_withhold_ack && kind == 76) {   /* GZ_KIND_ROUND_ACK */
         gzp_log("test-withhold-ack dropped scope=%02x%02x%02x%02x", scope[0], scope[1], scope[2], scope[3]);
         return 1;
     }
+    if (o->test_replay_propose && kind == 64 && n_rp < RP_MAX && len <= RP_BYTES) {   /* GZ_KIND_ROUND_PROPOSE */
+        for (size_t i = 0; i < n_rp; i++)
+            if (memcmp(rp[i].scope, scope, 32) == 0 && memcmp(rp[i].to, link->remote.key, 33) == 0) return 0;
+        memcpy(rp[n_rp].to, link->remote.key, 33);
+        memcpy(rp[n_rp].scope, scope, 32);
+        memcpy(rp[n_rp].rec, records, len);
+        rp[n_rp].len = len;
+        rp[n_rp].n_sent = 0;
+        n_rp++;
+        gzp_log("test-replay-propose kept scope=%02x%02x%02x%02x to=%016llx", scope[0], scope[1], scope[2], scope[3],
+                (unsigned long long)gzp_peer_id(link->remote.key));
+    }
     return 0;
+}
+
+void gzp_fault_connected(gzp_net_t *net, const gzp_options_t *o, const gz_link_t *link)
+{
+    int own = 0;
+    if (!o->test_replay_propose) return;
+    /* A peer that was a proposal's recipient (it connects again) gets its own proposals only;
+     * a peer new to the host gets every proposal kept. */
+    for (size_t i = 0; i < n_rp; i++) own |= memcmp(rp[i].to, link->remote.key, 33) == 0;
+    for (size_t i = 0; i < n_rp; i++) {
+        const uint8_t *s = rp[i].scope;
+        size_t k;
+        int r;
+        if (own && memcmp(rp[i].to, link->remote.key, 33) != 0) continue;
+        for (k = 0; k < rp[i].n_sent && memcmp(rp[i].sent[k], link->remote.key, 33) != 0; k++) {}
+        if (k < rp[i].n_sent || rp[i].n_sent == RP_PEERS) continue;   /* sent to this peer already */
+        memcpy(rp[i].sent[rp[i].n_sent++], link->remote.key, 33);
+        r = gzp_net_send(net, link, 64, s, rp[i].rec, rp[i].len);
+        gzp_log("test-replay-propose sent scope=%02x%02x%02x%02x to=%016llx ok=%d", s[0], s[1], s[2], s[3],
+                (unsigned long long)gzp_peer_id(link->remote.key), r == 0);
+    }
+}
+
+void gzp_fault_message(const gzp_options_t *o, const gz_link_t *link, uint16_t kind, const uint8_t *records,
+                       size_t len)
+{
+    gz_bytes_t all, v;
+    if (!o->test_replay_propose || kind != 78) return;   /* GZ_KIND_ROUND_ABORT */
+    for (size_t i = 0; i < n_rp; i++)
+        for (size_t k = 0; k < rp[i].n_sent; k++) {
+            if (memcmp(rp[i].sent[k], link->remote.key, 33) != 0) continue;
+            all.data = records;
+            all.len = len;
+            /* round_abort: 2 the round id, 4 the reason (u16) */
+            gzp_log("test-replay-propose answer from=%016llx kind=78 reason=%d",
+                    (unsigned long long)gzp_peer_id(link->remote.key),
+                    gz_rec_find(all, 4, &v) == 1 && v.len == 2 ? (int)gz_get_u16(v.data) : -1);
+            return;
+        }
 }
 
 int gzp_fault_send_now(gzp_chain_t *c, const char *label, const uint8_t *tx, size_t len)
