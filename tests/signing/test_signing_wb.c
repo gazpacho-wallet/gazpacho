@@ -460,7 +460,7 @@ static void test_exposure_room(void)
     gz_sign_t *e1 = h.p[1].e;
     size_t n0 = e1->n_exposures;
     e1->n_exposures = GZ_SIGN_MAX_EXPOSURES;                        /* as if full */
-    CHECK(add_exposure(e1, z, 0, z, z) == 0 && e1->exposures_lost);  /* not dropped silently */
+    CHECK(add_exposure(e1, z, 0, z, z, NULL, 0) == 0 && e1->exposures_lost);  /* not dropped silently */
     e1->n_exposures = n0;
     CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
     long k = q_find(&h, 0, 1, GZ_SIGN_MSG_PROPOSE);
@@ -1095,10 +1095,13 @@ static void test_exposures_recover(void)
     }
     gz_sign_t *e = h.p[1].e;
     CHECK(e->n_exposures == 3);
-    /* the set filled to its limit with records of rounds that left memory Unfinished */
+    /* the set filled to its limit with records of rounds that left memory Unfinished, of this lobby:
+     * their fundings spend the world's fixed host-coin input, as the rounds above do (H11 holds) */
+    const gz_sign_round_t *r0 = h_newest(&h, 1);
+    CHECK(r0->n_fin >= 1);
     for (size_t i = e->n_exposures; i < GZ_SIGN_MAX_EXPOSURES; i++) {
         fill[0] = (uint8_t)i; fill[1] = (uint8_t)(i >> 8); fill[2] = 0xee;
-        CHECK(add_exposure(e, fill, 7, fill, fill));
+        CHECK(add_exposure(e, fill, 7, fill, fill, (const uint8_t (*)[36])r0->fin, 1));
         e->exposed[i].state = GZ_SIGN_ROUND_UNFINISHED;
     }
     CHECK(e->n_exposures == GZ_SIGN_MAX_EXPOSURES && !e->exposures_lost);
@@ -1206,7 +1209,7 @@ static void test_c7_at_signing(void)
     memcpy(other, r->def.tree_digest, 32);
     other[0] ^= 1;
     memset(fid, 0x5a, 32);
-    CHECK(add_exposure(h.p[1].e, r->def.funding_txid, r->def.funding_vout, other, fid));
+    CHECK(add_exposure(h.p[1].e, r->def.funding_txid, r->def.funding_vout, other, fid, NULL, 0));
     size_t partials = h_count_kind(&h, 1, GZ_SIGN_MSG_PARTIALS), aborts = h_count_kind(&h, 1, GZ_SIGN_MSG_ABORT);
     h_deliver(&h, (size_t)k, 0);
     CHECK(h_count_kind(&h, 1, GZ_SIGN_MSG_PARTIALS) == partials);
@@ -1392,9 +1395,9 @@ static void test_exposure_per_round(void)
     gz_sign_t *e = h.p[1].e;
     memset(txid, 0x11, 32); memset(dig, 0x22, 32); memset(a, 0xa1, 32); memset(b, 0xb2, 32);
     size_t n0 = e->n_exposures;
-    CHECK(add_exposure(e, txid, 3, dig, a) && e->n_exposures == n0 + 1);
-    CHECK(add_exposure(e, txid, 3, dig, a) && e->n_exposures == n0 + 1);
-    CHECK(add_exposure(e, txid, 3, dig, b) && e->n_exposures == n0 + 2);
+    CHECK(add_exposure(e, txid, 3, dig, a, NULL, 0) && e->n_exposures == n0 + 1);
+    CHECK(add_exposure(e, txid, 3, dig, a, NULL, 0) && e->n_exposures == n0 + 1);
+    CHECK(add_exposure(e, txid, 3, dig, b, NULL, 0) && e->n_exposures == n0 + 2);
     CHECK(!memcmp(e->exposed[n0].round_id, a, 32) && !memcmp(e->exposed[n0 + 1].round_id, b, 32));
     h_free(&h);
 }

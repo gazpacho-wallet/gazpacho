@@ -107,6 +107,62 @@ const gz_sign_round_t *gz_fd_round(const gz_node_t *c, const uint8_t *round_id, 
     return NULL;
 }
 
+/* A state gz_sign_resolve takes an end in (signing.c): Complete, Unfinished, Abandoned. */
+static int fd_resolvable(uint8_t state)
+{
+    return state == GZ_SIGN_ROUND_COMPLETE || state == GZ_SIGN_ROUND_UNFINISHED || state == GZ_SIGN_ROUND_ABANDONED;
+}
+
+/* The member's round whose funding is this outpoint, in this scope: a lobby can hold two acked
+ * attempts (the host gave the first up, #122), so a funding report names its round by its
+ * outpoint, never by the scope alone (review of #122, H1). Only a round the report can resolve:
+ * an attempt Aborted before any partial signature may share its outpoint with the next attempt
+ * (funding.c allows the reuse), and must not take that attempt's report (reviews of #124, M1). */
+const gz_sign_round_t *gz_fd_round_of_funding(const gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *op)
+{
+    if (!c->sign_on) return NULL;
+    for (size_t i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) {
+        const gz_sign_round_t *r = &c->sign->rounds[i];
+        if (!fd_resolvable(r->state) || memcmp(r->def.outer_digest, scope, 32) != 0) continue;   /* RULE-NODE:REPORT_RESOLVABLE */
+        if (memcmp(r->def.funding_txid, op->txid, 32) == 0 && r->def.funding_vout == op->vout) return r;   /* RULE-NODE:REPORT_BY_OUTPOINT */
+    }
+    return NULL;
+}
+
+/* A round that left memory with its partial signatures out: its exposure entry, by the funding
+ * outpoint and the lobby, gives its identifier, and gz_sign_resolve reaches it there (review B
+ * of #122, L2). Only an entry the report can resolve (as gz_fd_round_of_funding): two entries can
+ * share an outpoint (two attempts of one tree), and the one already ended must not take the
+ * report. An entry of no known lobby (a record saved before the lobby was kept) matches any
+ * lobby's report of its outpoint, which is harmless: C7 lets this party hold one tree per funding
+ * outpoint, so the report is about this entry's funding; Live and Dead are facts of the outpoint
+ * itself, whichever lobby reports them; and Abandoned keeps the entry in C7 (only Dead removes
+ * it), while a later burial still makes it Live. NULL if none. */
+const uint8_t *gz_fd_exposed_of_funding(const gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *op)
+{
+    if (!c->sign_on) return NULL;
+    for (size_t i = 0; i < c->sign->n_exposures; i++) {
+        const gz_sign_exposed_t *x = &c->sign->exposed[i];
+        if (!fd_resolvable(x->state) || (x->has_scope && memcmp(x->scope, scope, 32) != 0)) continue;   /* held (Free): by its slot */
+        if (memcmp(c->sign->exposures[i].funding.txid, op->txid, 32) == 0 && c->sign->exposures[i].funding.vout == op->vout)
+            return x->round_id;
+    }
+    return NULL;
+}
+
+/* The member's round a funding report resolves: by the report's funding outpoint, held in memory,
+ * else by its exposure entry. 1 and its identifier in `id`, or 0 (a host's report, or no such
+ * round). The one place fd_report chooses (review of #122, M1). */
+int gz_fd_report_round(const gz_node_t *c, const gz_fund_report_t *rep, uint8_t id[32])
+{
+    const gz_sign_round_t *r;
+    const uint8_t *x;
+    if (c->cfg.host || !c->sign_on) return 0;
+    if ((r = gz_fd_round_of_funding(c, rep->scope, &rep->funding)) != NULL) { memcpy(id, r->id, 32); return 1; }   /* RULE-NODE:REPORT_ROUND */
+    if ((x = gz_fd_exposed_of_funding(c, rep->scope, &rep->funding)) != NULL) { memcpy(id, x, 32); return 1; }
+    return 0;
+}
+
 /* Record 18 (the funding transaction, without witnesses) of the round's saved proposal. */
 static int fd_proposed_tx(gz_node_t *c, const gz_sign_round_t *r, gz_bytes_t *tx)
 {
@@ -223,7 +279,8 @@ static gz_status_t fd_report(void *ctx, const gz_fund_report_t *rep, gz_action_l
     gz_node_t *c = ctx;
     fd_report_arg_t a;
     gz_status_t st;
-    const gz_sign_round_t *r = c->cfg.host ? NULL : gz_fd_round(c, NULL, rep->scope);
+    uint8_t idbuf[32];
+    int have = gz_fd_report_round(c, rep, idbuf);   /* a copy: resolving can move the exposure entries */
     memset(&a, 0, sizeof a);
     a.slot = -1;
     for (int i = 0; i < GZ_NODE_MAX_SLOTS; i++)
@@ -232,10 +289,10 @@ static gz_status_t fd_report(void *ctx, const gz_fund_report_t *rep, gz_action_l
             a.slot = i;
     st = fd_line(c, out, "fund-report", rep->scope, " kind=", (uint64_t)rep->kind);
     if (st != GZ_OK) return st;
-    /* The member's round: resolved by its own chain view (C11, C4(d)). */
-    if (r && c->sign_on && (rep->kind == GZ_FUND_R_LIVE || rep->kind == GZ_FUND_R_DEAD ||
-                            rep->kind == GZ_FUND_R_ABANDONED || rep->kind == GZ_FUND_R_FUNDED_LATE)) {
-        a.round_id = r->id;
+    /* The member's round: resolved by its own chain view (C11, C4(d)); held, or by its exposure entry. */
+    if (have && (rep->kind == GZ_FUND_R_LIVE || rep->kind == GZ_FUND_R_DEAD ||
+                 rep->kind == GZ_FUND_R_ABANDONED || rep->kind == GZ_FUND_R_FUNDED_LATE)) {
+        a.round_id = idbuf;
         a.end = rep->kind == GZ_FUND_R_DEAD ? GZ_SIGN_END_DEAD
               : rep->kind == GZ_FUND_R_ABANDONED ? GZ_SIGN_END_ABANDONED : GZ_SIGN_END_LIVE;
         if ((st = fd_nested(c, ENG_SIGN, fd_resolve_call, &a, out)) != GZ_OK) return st;
