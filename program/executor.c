@@ -521,7 +521,13 @@ static void execute(void *ctx, const gz_action_t *a)
                 a->u.set_seated.seated);
         break;
     case GZ_ACTION_BROADCAST:
-        chain_answer(ex, gzp_chain_broadcast(ex->chain, a->u.broadcast.tx.data, a->u.broadcast.tx.len),
+        chain_answer(ex, gzp_chain_broadcast(ex->chain, a->u.broadcast.tx.data, a->u.broadcast.tx.len, NULL),
+                     "chain-backlog-full");
+        break;
+    case GZ_ACTION_BROADCAST_PACKAGE:
+        chain_answer(ex, gzp_chain_broadcast_package(ex->chain, a->u.broadcast_package.txs.data,
+                                                     a->u.broadcast_package.txs.len,
+                                                     a->u.broadcast_package.parent_len),
                      "chain-backlog-full");
         break;
     case GZ_ACTION_WATCH_TX: {
@@ -941,7 +947,7 @@ static void test_line(gzp_exec_t *ex, char *line)
         if (!tx) abort();
         if (gzp_unhex(a1, strlen(a1), tx, n)) {
             gzp_log("test-chain-broadcast len=%zu", n);
-            chain_answer(ex, gzp_chain_broadcast(ex->chain, tx, n), "chain-backlog-full");
+            chain_answer(ex, gzp_chain_broadcast(ex->chain, tx, n, NULL), "chain-backlog-full");
         } else {
             gzp_log("test-command bad line");
         }

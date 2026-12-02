@@ -49,3 +49,5 @@ old-sweep-foreign ## exit_engine.c ## return !our_sweep(x, f->spender); ## retur
 old-sweep-forgotten ## exit_engine.c ## remember_old(x, s->txid); ## (void)0;
 anchor-gates ## exit_engine.c ## f->gate = kind != K_ANCHOR; ## f->gate = 1;
 sequence-bit31 ## exit_engine.c ## (seq == 0xffffffffu || !(seq & 0x80000000u)) ## (seq == 0xffffffffu)
+refused-every-broadcast ## exit_engine.c ## if (x->st[i].refused_tip_known && x->st[i].refused_tip == x->tip) return GZ_OK; ## (void)0;
+child-refusal-ignored ## exit_engine.c ## memcmp(x->plan.step[i].child_txid, c->txid, 32) != 0) ## 1)
