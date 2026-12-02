@@ -177,6 +177,18 @@ static void h_apply(harness_t *h, uint32_t g, const gz_action_list_t *list)
     }
 }
 
+/* The outcomes party g gave its lobby since the counts o0 (host) and m0 (member): host with how many
+ * it blamed, member with whether it had released partial signatures. */
+static void h_trace_outcomes(const harness_t *h, uint32_t g, size_t o0, size_t m0)
+{
+    if (!h_trace) return;
+    for (size_t k = o0; g == 0 && k < h->builder.n_outcomes && k < 64; k++)
+        fprintf(h_trace, "O %u kind=%d blamed=%zu\n", (unsigned)g, h->builder.outcomes[k], h->builder.outcome_blamed[k]);
+    for (size_t k = m0; g != 0 && k < h->builder.m_n_outcomes[g]; k++)
+        fprintf(h_trace, "O %u kind=%d released=%d\n", (unsigned)g, k < 8 ? h->builder.m_outcomes[g][k] : -1,
+                k < 8 ? h->builder.m_released[g][k] : -1);
+}
+
 static gz_action_t h_slots[512];
 static uint8_t h_bytes[1u << 23];
 
@@ -189,15 +201,8 @@ static gz_status_t h_event(harness_t *h, uint32_t g, const gz_event_t *ev)
     w_keys_wiped(h->p[g].e);
     h->events++;
     h_fold64(h, 0xe7e7u); h_fold64(h, (uint64_t)g << 8 | ev->kind); h_fold64(h, (uint64_t)st);
-    if (h_trace) {
-        fprintf(h_trace, "E %u kind=%u st=%d\n", (unsigned)g, (unsigned)ev->kind, (int)st);
-        /* the outcomes this event gave the lobby (host: with how many blamed; member: whether released) */
-        for (size_t k = o0; g == 0 && k < h->builder.n_outcomes && k < 64; k++)
-            fprintf(h_trace, "O %u kind=%d blamed=%zu\n", (unsigned)g, h->builder.outcomes[k], h->builder.outcome_blamed[k]);
-        for (size_t k = m0; g != 0 && k < h->builder.m_n_outcomes[g]; k++)
-            fprintf(h_trace, "O %u kind=%d released=%d\n", (unsigned)g, k < 8 ? h->builder.m_outcomes[g][k] : -1,
-                    k < 8 ? h->builder.m_released[g][k] : -1);
-    }
+    if (h_trace) fprintf(h_trace, "E %u kind=%u st=%d\n", (unsigned)g, (unsigned)ev->kind, (int)st);
+    h_trace_outcomes(h, g, o0, m0);
     if (st == GZ_OK) h_apply(h, g, &list); else h->errors++;
     h_snapshot(h);
     return st;
@@ -228,9 +233,12 @@ static gz_status_t h_start(harness_t *h, uint32_t g)
     int more = 1;
     gz_storage_reader_t r = {h_next, h_rewind, &h->p[g], h->p[g].incarnation, 0, {NULL, 0}};
     gz_action_list_init(&list, h_slots, 512, h_bytes, sizeof h_bytes);
+    size_t o0 = h->builder.n_outcomes, m0 = h->builder.m_n_outcomes[g];
     gz_status_t st = gz_sign_start(h->p[g].e, &r, &list, &more);
     w_keys_wiped(h->p[g].e);
     h_fold64(h, 0x5747u); h_fold64(h, g); h_fold64(h, (uint64_t)st);
+    if (h_trace) fprintf(h_trace, "B %u st=%d\n", (unsigned)g, (int)st);
+    h_trace_outcomes(h, g, o0, m0);
     if (st == GZ_OK) h_apply(h, g, &list); else h->errors++;
     h_snapshot(h);
     return st;
