@@ -648,6 +648,12 @@ struct gz_node {
     struct { int used; uint64_t why; uint8_t scope[32]; } xs_pend[GZ_NODE_EXIT_PLANS];   /* Live without a plan yet: retried */
     uint8_t xs_ended[GZ_NODE_EXIT_PLANS][32];   /* exits that ended, their places given back (a ring) */
     size_t xs_ended_next;
+    struct { int used; uint8_t scope[32]; char id[24]; } xs_live[GZ_NODE_EXIT_PLANS];   /* member factories Live (GZ_XS_REC_LIVE) */
+    size_t xs_live_next;
+    uint64_t xs_live_hash[GZ_NODE_EXIT_PLANS];  /* its missing-plan object, as last emitted */
+    uint8_t xs_rec[64];                /* a Live record being saved */
+    size_t xs_rec_at;
+    gz_record_t xs_rec_r;
     size_t xs_pend_rr;                 /* the next hand-off to try again (one a tip) */
     char xs_last_id[GZ_NODE_EXIT_PLANS][24];    /* the id its object was last emitted under */
     struct { uint8_t scope[32]; uint8_t why; } xs_mark[GZ_NODE_EXIT_PLANS];  /* why a factory has no exit */
@@ -753,6 +759,9 @@ void gz_c_channel_state(const gz_node_t *c, const uint8_t scope[32], int *has_ch
  * rebuilds it (signslot.c), then gz_c_exit_live. No plan, and a log line,
  * when any of them is missing. What the funding engine's LIVE report calls. */
 gz_status_t gz_c_exit_live_scope(gz_node_t *c, const uint8_t scope[32], gz_action_list_t *out);
+/* A plan wanted before Live (the member's ack: the lobby and its round are
+ * held now, maybe not at Live): tried at the next tips until saved. */
+void gz_xs_want_plan(gz_node_t *c, const uint8_t scope[32]);
 /* Fill the exit's tree input from those records: 0, or why not (GZ_SG_EXIT_*). */
 int gz_sg_exit_input(gz_node_t *c, const uint8_t scope[32], gz_xe_tree_in_t *in, uint32_t *member,
                      uint8_t own_key[33]);

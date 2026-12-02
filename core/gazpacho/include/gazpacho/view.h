@@ -190,6 +190,7 @@
 #define GZ_VFA_EXIT_READY          1   /* the plan held; not started (exit_progress null) */
 #define GZ_VFA_EXIT_EXITING        2
 #define GZ_VFA_EXIT_ENDED          3
+#define GZ_VFA_EXIT_MISSING        4   /* Live, and no plan held (exit_plan_missing): leave-alone answers 409 no_exit_plan */
 
 #define GZ_VFA_KIND_TREE           1   /* 16.3 kind: tree */
 #define GZ_VFA_KIND_LEAF_KICKOFF   2   /* leaf_kickoff */
