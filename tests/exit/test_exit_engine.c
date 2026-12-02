@@ -1547,9 +1547,17 @@ static void test_classes(void)
         chain_mine();
         tip_events();
         begin(GZ_XE_WHY_USER);
-        CHECK(ended(&how) && how == GZ_XE_END_UNEXPLAINED);
+        /* Audit A, M1: an unknown spend marks the member at risk, once, and
+         * the exit goes on rebroadcasting its step: rebroadcasting a double
+         * spend is free and harmless, and wins if the view was wrong. */
+        CHECK(!ended(&how));
         CHECK(journal_class(&o, GZ_XE_S8) && !journal_class(&o, GZ_XE_S2));
-        CHECK(has_log("unexplained_spend"));
+        CHECK(count_log("unexplained_spend") == 1);
+        size_t mark = NBC;
+        block();
+        block();
+        CHECK(count_bcast_after(step_txid(1), mark) >= 2);
+        CHECK(!ended(&how) && count_log("unexplained_spend") == 1);
     }
 
     /* S8 at one confirmation, then gone in a reorganisation: classified, but
@@ -1568,6 +1576,7 @@ static void test_classes(void)
         block();                                                    /* the stranger at 1 confirmation */
         CHECK(journal_class(&o, GZ_XE_S8));
         CHECK(!ended(NULL));
+        CHECK(count_log("unexplained_spend") == 0);                /* no alarm before B (M1) */
         chain_unconfirm(forced);
         tip_events();                                               /* the same height, another block */
         chain_vanish(forced);
@@ -1699,15 +1708,40 @@ static void test_failed(void)
     CHECK(journal_step_count(0, GZ_XE_ST_SENT, jmark) == 0);
     CHECK(journal_count(GZ_XE_REC_STEP) > steps_before);
 
-    /* The funding spent long ago by something else: at risk, the end. */
+    /* The funding spent long ago by something else: at risk, and the exit goes on. */
     fresh_member(4, 2, &m);
     chain_force(&FUND);
     for (int i = 0; i < 3; i++) chain_mine();
     FAIL_OP[N_FAIL_OP++] = FUND;
     tip_events();
     begin(GZ_XE_WHY_USER);
-    CHECK(ended(&how) && how == GZ_XE_END_UNEXPLAINED);
-    CHECK(NBC == 0 && has_log("exit_watch_failed") && has_log("unexplained_spend"));
+    /* M1: the funding has no host path, so its spend is unknown (S8): at
+     * risk, and the root is still sent, every tip. */
+    CHECK(!ended(&how));
+    CHECK(has_log("exit_watch_failed") && count_log("unexplained_spend") == 1);
+    {
+        size_t mark = NBC;
+        block();
+        CHECK(count_bcast_after(step_txid(0), mark) >= 1);
+    }
+
+    /* M1: step 1's input spent long ago by something other than step 1 (its
+     * input watch and step 1's txid watch both say so, with no height): the
+     * only other spend the member signed for is the host's timeout leaf, so
+     * this is the host's lawful sweep (S2), the end, and no alarm. */
+    fresh_member(4, 2, &m);
+    confirm_prefix(1);
+    {
+        gz_outpoint_t o;
+        input_op(&PLAN, 1, &o);
+        chain_force(&o);
+        for (int i = 0; i < 3; i++) chain_mine();
+        FAIL_OP[N_FAIL_OP++] = o;
+        tip_events();
+        begin(GZ_XE_WHY_USER);
+        CHECK(ended(&how) && how == GZ_XE_END_HOST_TIMEOUT);
+        CHECK(!has_log("unexplained_spend") && first_bcast(step_txid(1)) < 0);
+    }
 
     /* The host: a root output spent long ago by something else is never swept. */
     host_plan(4, NULL);

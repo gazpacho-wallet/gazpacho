@@ -68,6 +68,7 @@ static int find(const gz_node_t *c, int is_tx, const uint8_t key[36])
 static size_t budget(int eng)
 {
     if (eng == ENG_TEST0 || eng == ENG_TEST1) return TE_MAX_WATCHES;
+    if (eng == ENG_EXIT) return GZ_NODE_EXIT_WATCHES;   /* member exits only (P4) */
     if (eng >= ENG_SLOT0 && eng < ENG_N) return TS_MAX_WATCHES;
     return 0;
 }

@@ -900,6 +900,14 @@ static gz_status_t failed_input(gz_xe_t *x, size_t node, int *wait, gz_action_li
     return GZ_OK;
 }
 
+/* One unexplained_spend notice per step and incarnation (at_risk). */
+static gz_status_t at_risk(gz_xe_t *x, size_t i, gz_action_list_t *out)
+{
+    if (x->st[i].at_risk) return GZ_OK;
+    x->st[i].at_risk = 1;
+    return log_note(x, out, "unexplained_spend at_risk");
+}
+
 static gz_status_t decide_member(gz_xe_t *x, gz_action_list_t *out)
 {
     const gz_xe_plan_t *p = &x->plan;
@@ -917,16 +925,23 @@ static gz_status_t decide_member(gz_xe_t *x, gz_action_list_t *out)
     {
         size_t node = p->step[i].node;
         const gz_xe_fact_t *f = &x->in[node];
-        if (f->failed) {                           /* spent long ago: never sent */
+        if (f->failed) {                           /* spent long ago */
             if ((st = failed_input(x, node, &wait, out)) != GZ_OK || wait) return st;
-            /* Its txid is not on chain: something else spent it, long ago (S8). */
-            return end_exit(x, GZ_XE_END_UNEXPLAINED, out);
-        }
-        if (f->known && f->conf >= 1 && memcmp(f->spender, p->node[node].txid, 32) != 0) {
-            /* Taken by something else: the end only once it is buried (6.8). */
+            /* Its txid is not on chain: something else spent it, long ago, at
+             * a height nobody can say. Below the funding output the only other
+             * spend the member signed for is the host's timeout leaf: the
+             * host's lawful sweep (S2), the end (audit A, M1). The funding has
+             * no host path: unexplained, at risk, and the step is still sent. */
+            if (p->node[node].cltv != 0) return end_exit(x, GZ_XE_END_HOST_TIMEOUT, out);
+            if ((st = at_risk(x, i, out)) != GZ_OK) return st;
+        } else if (f->known && f->conf >= 1 && memcmp(f->spender, p->node[node].txid, 32) != 0) {
+            /* Taken by something else, buried: the host's sweep (S2) ends the
+             * exit; anything else (S8) marks it at risk and the step is still
+             * rebroadcast, free and harmless, and right if the view was wrong
+             * (6.8; audit A, M1). */
             if (confs(x, f) >= p->c.B) {
-                uint8_t cls = classify(x, K_IN, node, f);
-                return end_exit(x, cls == GZ_XE_S2 ? GZ_XE_END_HOST_TIMEOUT : GZ_XE_END_UNEXPLAINED, out);
+                if (classify(x, K_IN, node, f) == GZ_XE_S2) return end_exit(x, GZ_XE_END_HOST_TIMEOUT, out);
+                if ((st = at_risk(x, i, out)) != GZ_OK) return st;
             }
         }
     }
@@ -1358,6 +1373,7 @@ gz_status_t gz_xe_begin(gz_xe_t *x, const gz_xe_plan_t *plan, uint8_t reason, gz
     k++;
     if ((st = save(out, r, k)) != GZ_OK) return st;
     x->started = 1;
+    x->started_tip = x->tip;
     x->reason = reason;
     if ((st = set_watches(x, out)) != GZ_OK) return st;
     return decide(x, out);
@@ -1402,6 +1418,7 @@ gz_status_t gz_xe_load(void *e, const gz_record_t *rec, gz_batch_id_t at)
         if (x->started || !fields_ok(s, f_started, sizeof f_started) || !field(s, SR_WHY, 1, &v)) return GZ_ERR_CORRUPT;
         x->started = 1;
         x->reason = v.data[0];
+        if (field(s, SR_TIP, 4, &v)) x->started_tip = gz_get_u32(v.data);
         return GZ_OK;
     case GZ_XE_REC_STEP: {
         uint16_t i;
@@ -1562,9 +1579,16 @@ int gz_xe_step_state(const gz_xe_t *x, size_t i)
     size_t first;
     if (!x || !x->have_plan || i >= x->plan.n_steps) return 0;
     {
-        uint32_t c = node_conf(x, x->plan.step[i].node);
+        size_t node = x->plan.step[i].node;
+        uint32_t c = node_conf(x, node);
         if (c >= x->plan.c.B) return GZ_XE_ST_BURIED;
         if (c >= 1) return GZ_XE_ST_CONFIRMED;
+        /* Before the chain view has answered for the step (after a start, or
+         * an ended exit, which watches nothing), the journal's word for it
+         * (engineering review of #135, M5). */
+        if (!x->in[node].synced && !x->txw[node].synced &&
+            (x->st[i].state == GZ_XE_ST_BURIED || x->st[i].state == GZ_XE_ST_CONFIRMED))
+            return x->st[i].state;
     }
     if (x->st[i].state == GZ_XE_ST_SENT) return GZ_XE_ST_SENT;
     if (!x->started) return GZ_XE_ST_PENDING;

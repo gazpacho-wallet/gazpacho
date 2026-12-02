@@ -231,6 +231,7 @@ typedef struct {
     gz_xe_port_t port;
     int have_plan, started, ended;
     uint8_t reason, ended_how;
+    uint32_t started_tip;                      /* exit_started's tip; 0 before */
     gz_xe_plan_t plan;
     uint32_t tip;
     int tip_known, tip_synced;
@@ -245,6 +246,7 @@ typedef struct {
         uint8_t state;                         /* journaled: 0, SENT, CONFIRMED or BURIED */
         uint8_t late;                          /* exit_step_late noted this incarnation */
         uint8_t held;                          /* exit_step_held_back noted this incarnation */
+        uint8_t at_risk;                       /* unexplained_spend noted this incarnation (audit A, M1) */
         uint32_t refused;                      /* tips with a refused broadcast, this incarnation */
         uint32_t refused_tip;                  /* the tip of the last one counted */
         int refused_tip_known;
