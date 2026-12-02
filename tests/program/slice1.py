@@ -9,7 +9,9 @@ Starts its own regtest bitcoind (its own data folder under WORK_DIR, RPC on
 127.0.0.1 at a free port, -listen=0; stopped at the end) and the Esplora
 look-alike over it (tools/esplora-regtest.py), through which every
 process's chain worker sees the chain. Every fee here is 0.1 sat/vB.
-Exits 77 (skipped) when BITCOIN_BIN_DIR holds no bitcoind.
+Exits 77 (skipped) when BITCOIN_BIN_DIR holds no bitcoind. With
+GZ_ESPLORA_NO_PACKAGE=1 the look-alike answers 404 at its package paths, as
+servers without package relay do (program_slice1_nopackage).
 
   1. One host and three members (AUTO), from clean folders: the host's coins
      are real regtest coins, found by its wallet port at its start. The
@@ -32,7 +34,6 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import struct
 import subprocess
 import sys
@@ -40,8 +41,9 @@ import time
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from gzp_harness import Checks, Proc, free_port, kill_all, passphrase_file  # noqa: E402
+from gzp_harness import Checks, Proc, kill_all, passphrase_file  # noqa: E402
 import lobby  # noqa: E402
+import regtest_kit  # noqa: E402
 from lobby import World, cmd, conditions, parse_tlv, started, state, tlv  # noqa: E402
 
 check = Checks()
@@ -66,51 +68,27 @@ class Terms(lobby.Terms):
 
 
 class Regtest:
-    """Our own regtest node and the Esplora look-alike over it."""
+    """Our own regtest node and the Esplora look-alike over it (regtest_kit's
+    Node and Shim: one node, no peers, the version's own relay floor)."""
 
     def __init__(self, bindir, work):
-        self.bin, self.dir = bindir, os.path.join(work, "bitcoind")
-        shutil.rmtree(self.dir, ignore_errors=True)
-        os.makedirs(self.dir)
-        self.rpc_port = free_port()
-        self.proc = subprocess.Popen(
-            [os.path.join(bindir, "bitcoind"), "-regtest", "-datadir=" + self.dir, "-listen=0", "-server=1",
-             "-rpcbind=127.0.0.1", "-rpcallowip=127.0.0.1", "-rpcport=%d" % self.rpc_port, "-txindex=1",
-             "-fallbackfee=0.0001", "-mintxfee=0.000001", "-printtoconsole=0", "-daemon=0"],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        for _ in range(120):
-            try:
-                self.cli("getblockcount")
-                break
-            except RuntimeError:
-                time.sleep(0.5)
-        else:
-            raise SystemExit("bitcoind did not start")
-        pf = os.path.join(self.dir, "esplora.port")
-        self.es = subprocess.Popen([sys.executable, "-I", os.path.join(TOOLS, "esplora-regtest.py"), self.dir,
-                                    str(self.rpc_port), pf], stdout=subprocess.DEVNULL,
-                                   stderr=open(os.path.join(work, "esplora.log"), "w"))
-        for _ in range(80):
-            if os.path.exists(pf):
-                break
-            time.sleep(0.25)
-        with open(pf) as f:
-            self.url = "http://127.0.0.1:%s" % f.read().strip()
+        self.node = regtest_kit.Node(bindir, work, "bitcoind", listen=False)
+        self.bin, self.dir, self.rpc_port, self.proc = bindir, self.node.dir, self.node.rpc_port, self.node.proc
+        # GZ_ESPLORA_NO_PACKAGE=1: the look-alike answers 404 at the package paths
+        # (program_slice1_nopackage: the program with no package endpoint at all)
+        self.no_package = os.environ.get("GZ_ESPLORA_NO_PACKAGE") == "1"
+        try:
+            self.shim = regtest_kit.Shim(self.node, log=os.path.join(work, "esplora.log"), package=not self.no_package)
+        except BaseException:
+            self.node.stop()   # no node left behind when the look-alike cannot start
+            raise
+        self.es, self.url = self.shim.proc, self.shim.url
         self.cli("createwallet", "miner")
         self.miner = self.cli("-rpcwallet=miner", "getnewaddress")
         self.mine(101)
 
     def cli(self, *args):
-        r = subprocess.run([os.path.join(self.bin, "bitcoin-cli"), "-regtest", "-datadir=" + self.dir,
-                            "-rpcport=%d" % self.rpc_port, "-rpcconnect=127.0.0.1"] + list(args),
-                           capture_output=True, text=True, timeout=60)
-        if r.returncode != 0:
-            raise RuntimeError(r.stderr.strip())
-        out = r.stdout.strip()
-        try:
-            return json.loads(out)
-        except ValueError:
-            return out
+        return self.node.cli(*args)
 
     def mine(self, n):
         return self.cli("generatetoaddress", str(n), self.miner)
@@ -368,6 +346,9 @@ def main():
     os.makedirs(work, exist_ok=True)
     rt = Regtest(bindir, work)
     try:
+        if rt.no_package:
+            codes = [rt.shim.package(["00", "00"], path)[0] for path in ("/txs/package", "/v1/txs/package")]
+            check(codes == [404, 404], "0: the look-alike has no package endpoint: 404 at both paths (%s)" % codes)
         run_case(exe, work, rt, "1 three members", refusing=False)
         run_case(exe, work, rt, "2 one member refusing", refusing=True)
         two_lobbies(exe, work, rt)

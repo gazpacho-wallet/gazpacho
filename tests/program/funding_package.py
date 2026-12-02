@@ -3,7 +3,7 @@
 runs a and e): the host's --test-funding-rate and --test-funding-child on the
 local test chain, every party a separate gazpacho-test process, the chain a
 real Bitcoin Core regtest node (as program_slice1, whose node and Esplora
-look-alike it uses, here with its package endpoint: GZ_ESPLORA_PACKAGE).
+look-alike it uses; the look-alike serves POST /txs/package by default since #113).
 
     python3 -I funding_package.py PATH_TO_GAZPACHO_TEST WORK_DIR BITCOIN_BIN_DIR
 
@@ -164,7 +164,6 @@ def main():
         print("SKIP: no bitcoind (give BITCOIN_BIN_DIR or GZ_BITCOIN_BIN)")
         return 77
     os.makedirs(work, exist_ok=True)
-    os.environ["GZ_ESPLORA_PACKAGE"] = "1"   # the look-alike answers POST /txs/package
     rt = slice1.Regtest(bindir, work)
     try:
         negative(exe, work, rt)
