@@ -30,7 +30,8 @@ typedef enum req_kind {
   REQ_DROP_TX,
   REQ_DROP_OUTPOINT,
   REQ_RELEASE,
-  REQ_BROADCAST
+  REQ_BROADCAST,
+  REQ_TAG
 } req_kind;
 
 typedef struct request {
@@ -38,6 +39,8 @@ typedef struct request {
   uint8_t txid[GZ_HASH_LEN];
   uint32_t vout, depth, delay_ms;
   unsigned flags;
+  uint32_t tag; /* REQ_TAG */
+  bool tx;      /* REQ_TAG */
   uint64_t id;
   uint8_t *parent, *tx; /* heap copies, owned by the request until the engine takes them */
   size_t parent_len, len;
@@ -193,6 +196,7 @@ static void apply_requests(gz_chainw *w) {
       case REQ_DROP_TX: gz_watch_drop_tx(w->engine, r->txid); break;
       case REQ_DROP_OUTPOINT: gz_watch_drop_outpoint(w->engine, r->txid, r->vout); break;
       case REQ_RELEASE: gz_watch_release(w->engine, r->txid, r->delay_ms); break;
+      case REQ_TAG: gz_watch_tag(w->engine, r->tx, r->txid, r->vout, r->tag); break;
       case REQ_BROADCAST:
         /* the engine takes the copies; the loop already checked the limit */
         rc = gz_watch_broadcast(w->engine, r->id, r->parent, r->parent_len, r->tx, r->len);
@@ -400,8 +404,18 @@ int gz_chainw_watch_outpoint(gz_chainw *w, const uint8_t txid[GZ_HASH_LEN], uint
 }
 
 int gz_chainw_watch_tag(gz_chainw *w, bool tx, const uint8_t txid[GZ_HASH_LEN], uint32_t vout, uint32_t tag) {
-  (void)w; (void)tx; (void)txid; (void)vout; (void)tag;   /* test first: the fix follows */
-  return GZ_CHAINW_OK;
+  if (w == NULL || txid == NULL) return GZ_CHAINW_INVALID;
+  request r;
+  memset(&r, 0, sizeof r);
+  r.kind = REQ_TAG;
+  r.tx = tx;
+  memcpy(r.txid, txid, GZ_HASH_LEN);
+  r.vout = tx ? 0 : vout;
+  r.tag = tag;
+  pthread_mutex_lock(&w->mu);
+  int rc = enqueue(w, &r);
+  pthread_mutex_unlock(&w->mu);
+  return rc;
 }
 
 static int unwatch_any(gz_chainw *w, bool tx, const uint8_t txid[GZ_HASH_LEN], uint32_t vout) {

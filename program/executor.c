@@ -476,7 +476,7 @@ static void execute(void *ctx, const gz_action_t *a)
         gzp_log("watch-tx txid=%s depth=%u", hex, (unsigned)a->u.watch_tx.depth);
         /* BUSY is held and asked again (gzp_chain_retry); -1 is a refusal
          * that cannot be retried, or a full backlog: fatal, never ignored. */
-        chain_answer(ex, gzp_chain_watch_tx(ex->chain, a->u.watch_tx.txid, a->u.watch_tx.depth),
+        chain_answer(ex, gzp_chain_watch_tx(ex->chain, a->u.watch_tx.txid, a->u.watch_tx.depth, a->u.watch_tx.gen),
                      "chain-watch-refused");
         break;
     }
@@ -486,7 +486,8 @@ static void execute(void *ctx, const gz_action_t *a)
         gzp_log("watch-outpoint txid=%s vout=%u depth=%u", hex,
                 (unsigned)a->u.watch_outpoint.outpoint.vout, (unsigned)a->u.watch_outpoint.depth);
         chain_answer(ex, gzp_chain_watch_outpoint(ex->chain, a->u.watch_outpoint.outpoint.txid,
-                                                  a->u.watch_outpoint.outpoint.vout, a->u.watch_outpoint.depth),
+                                                  a->u.watch_outpoint.outpoint.vout, a->u.watch_outpoint.depth,
+                                                  a->u.watch_outpoint.gen),
                      "chain-watch-refused");
         break;
     }

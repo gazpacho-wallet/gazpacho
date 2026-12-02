@@ -18,12 +18,13 @@
  * answer would come back at every start (review of PR 50, M2). */
 _Static_assert(GZ_NODE_MAX_WATCHES <= GZP_MAX_WATCHES, "the chain worker holds fewer watches than the node asks for");
 
-enum { REQ_WATCH_TX = 1, REQ_WATCH_OUTPOINT, REQ_BROADCAST, REQ_UNWATCH_TX, REQ_UNWATCH_OUTPOINT };
+enum { REQ_WATCH_TX = 1, REQ_WATCH_OUTPOINT, REQ_BROADCAST, REQ_UNWATCH_TX, REQ_UNWATCH_OUTPOINT, REQ_TAG_TX, REQ_TAG_OUTPOINT };
 
 struct gzp_chain_req {
     int kind;
     uint8_t txid[32];
     uint32_t vout, depth;
+    uint32_t gen; /* REQ_TAG_*: the generation */
     uint64_t id;
     uint8_t *tx; /* REQ_BROADCAST: a copy */
     size_t len;
@@ -67,6 +68,8 @@ static int ask(gzp_chain_t *c, const gzp_chain_req_t *r)
     case REQ_WATCH_OUTPOINT: return gz_chainw_watch_outpoint(c->w, r->txid, r->vout, r->depth, 0);
     case REQ_UNWATCH_TX: return gz_chainw_unwatch_tx(c->w, r->txid);
     case REQ_UNWATCH_OUTPOINT: return gz_chainw_unwatch_outpoint(c->w, r->txid, r->vout);
+    case REQ_TAG_TX: return gz_chainw_watch_tag(c->w, true, r->txid, 0, r->gen);
+    case REQ_TAG_OUTPOINT: return gz_chainw_watch_tag(c->w, false, r->txid, r->vout, r->gen);
     default: return gz_chainw_broadcast(c->w, r->id, r->tx, r->len);
     }
 }
@@ -142,27 +145,44 @@ static int submit(gzp_chain_t *c, gzp_chain_req_t *r)
     return 0;
 }
 
-int gzp_chain_watch_tx(gzp_chain_t *c, const uint8_t txid[32], uint32_t depth)
+/* The watch's generation, as its tag, right after it (requests keep their order). */
+static int tag(gzp_chain_t *c, int is_tx, const uint8_t txid[32], uint32_t vout, uint32_t gen)
 {
     gzp_chain_req_t r;
+    if (!gen) return 0;
+    memset(&r, 0, sizeof r);
+    r.kind = is_tx ? REQ_TAG_TX : REQ_TAG_OUTPOINT;
+    memcpy(r.txid, txid, 32);
+    r.vout = vout;
+    r.gen = gen;
+    return submit(c, &r);
+}
+
+int gzp_chain_watch_tx(gzp_chain_t *c, const uint8_t txid[32], uint32_t depth, uint32_t gen)
+{
+    gzp_chain_req_t r;
+    int st;
     if (!c->active) return 0;
     memset(&r, 0, sizeof r);
     r.kind = REQ_WATCH_TX;
     memcpy(r.txid, txid, 32);
     r.depth = depth;
-    return submit(c, &r);
+    if ((st = submit(c, &r)) != 0) return st;
+    return tag(c, 1, txid, 0, gen);
 }
 
-int gzp_chain_watch_outpoint(gzp_chain_t *c, const uint8_t txid[32], uint32_t vout, uint32_t depth)
+int gzp_chain_watch_outpoint(gzp_chain_t *c, const uint8_t txid[32], uint32_t vout, uint32_t depth, uint32_t gen)
 {
     gzp_chain_req_t r;
+    int st;
     if (!c->active) return 0;
     memset(&r, 0, sizeof r);
     r.kind = REQ_WATCH_OUTPOINT;
     memcpy(r.txid, txid, 32);
     r.vout = vout;
     r.depth = depth;
-    return submit(c, &r);
+    if ((st = submit(c, &r)) != 0) return st;
+    return tag(c, 0, txid, vout, gen);
 }
 
 int gzp_chain_unwatch(gzp_chain_t *c, int is_tx, const uint8_t txid[32], uint32_t vout)
@@ -318,6 +338,7 @@ int gzp_chain_take(gzp_chain_t *c, gz_event_t *ev)
             return 1;
         case GZ_CHAINW_WATCH_PENDING:
             ev->u.chain.kind = GZ_CHAIN_WATCH_PENDING;
+            ev->u.chain.gen = w.tag;
             if (w.outpoint_watch) {
                 gz_hash_to_hex(w.outpoint_txid, hex2);
                 gzp_log("chain-watch-pending outpoint=%s:%u result=%s", hex2, w.outpoint_vout,
@@ -332,6 +353,7 @@ int gzp_chain_take(gzp_chain_t *c, gz_event_t *ev)
             return 1;
         case GZ_CHAINW_WATCH_FAILED:
             ev->u.chain.kind = GZ_CHAIN_WATCH_FAILED;
+            ev->u.chain.gen = w.tag;
             if (w.outpoint_watch) {
                 gz_hash_to_hex(w.outpoint_txid, hex2);
                 gzp_log("chain-watch-failed outpoint=%s:%u result=%s", hex2, w.outpoint_vout,
@@ -346,6 +368,7 @@ int gzp_chain_take(gzp_chain_t *c, gz_event_t *ev)
             return 1;
         case GZ_CHAINW_SYNCED:
             ev->u.chain.kind = GZ_CHAIN_WATCH_SYNCED;
+            ev->u.chain.gen = w.tag;
             if (w.outpoint_watch) {
                 gz_hash_to_hex(w.outpoint_txid, hex2);
                 gzp_log("chain-synced outpoint=%s:%u", hex2, w.outpoint_vout);

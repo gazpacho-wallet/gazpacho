@@ -117,8 +117,10 @@ int gzp_chain_timeout(const gzp_chain_t *c, uint64_t now_ms);
  * than the worker holds, which no restart can fix (the saved watches are set
  * again at every start): stop. */
 #define GZP_CHAIN_STOP (-2)
-int gzp_chain_watch_tx(gzp_chain_t *c, const uint8_t txid[32], uint32_t depth);
-int gzp_chain_watch_outpoint(gzp_chain_t *c, const uint8_t txid[32], uint32_t vout, uint32_t depth);
+/* `gen`: the action's generation (action.h, GENERATIONS), handed to the
+ * worker as the watch's tag and named on its SYNCED, FAILED and PENDING. */
+int gzp_chain_watch_tx(gzp_chain_t *c, const uint8_t txid[32], uint32_t depth, uint32_t gen);
+int gzp_chain_watch_outpoint(gzp_chain_t *c, const uint8_t txid[32], uint32_t vout, uint32_t depth, uint32_t gen);
 /* Drop a watch (UNWATCH, action.h): its place in the worker is freed. BUSY is
  * held and asked again like a watch; 0, or -1: fatal. */
 int gzp_chain_unwatch(gzp_chain_t *c, int is_tx, const uint8_t txid[32], uint32_t vout);

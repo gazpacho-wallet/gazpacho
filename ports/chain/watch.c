@@ -70,6 +70,7 @@ typedef struct watch {
   bool failed;       /* told GZ_CHAINW_WATCH_FAILED: not asked again until set again */
   uint32_t deferred; /* passes in a row with its answer put off */
   bool pending_told; /* told GZ_CHAINW_WATCH_PENDING since its last answer */
+  uint32_t tag;      /* the tag of its latest setting (gz_chainw_watch_tag); 0 none */
 } watch;
 
 typedef struct bjob {
@@ -284,7 +285,8 @@ static void drop(gz_watch *e, uint8_t kind, const uint8_t txid[GZ_HASH_LEN], uin
 }
 
 void gz_watch_tag(gz_watch *e, bool tx, const uint8_t txid[GZ_HASH_LEN], uint32_t vout, uint32_t tag) {
-  (void)e; (void)tx; (void)txid; (void)vout; (void)tag;   /* test first: the fix follows */
+  watch *w = e != NULL && txid != NULL ? find(e, tx ? KIND_TX : KIND_OUTPOINT, txid, tx ? 0 : vout) : NULL;
+  if (w != NULL) w->tag = tag;
 }
 
 void gz_watch_drop_tx(gz_watch *e, const uint8_t txid[GZ_HASH_LEN]) { drop(e, KIND_TX, txid, 0); }
@@ -627,6 +629,7 @@ static uint32_t cut(uint32_t n, uint32_t depth) { return n < depth ? n : depth; 
 
 static void watch_event(const watch *w, gz_chainw_event *ev, gz_chainw_kind kind) {
   event_init(ev, kind);
+  if (kind == GZ_CHAINW_SYNCED || kind == GZ_CHAINW_WATCH_FAILED || kind == GZ_CHAINW_WATCH_PENDING) ev->tag = w->tag;
   if (w->kind == KIND_TX) {
     memcpy(ev->txid, w->txid, GZ_HASH_LEN);
   } else {
