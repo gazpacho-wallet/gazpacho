@@ -399,6 +399,11 @@ int gz_chainw_watch_outpoint(gz_chainw *w, const uint8_t txid[GZ_HASH_LEN], uint
   return watch_any(w, false, txid, vout, depth, flags);
 }
 
+int gz_chainw_watch_tag(gz_chainw *w, bool tx, const uint8_t txid[GZ_HASH_LEN], uint32_t vout, uint32_t tag) {
+  (void)w; (void)tx; (void)txid; (void)vout; (void)tag;   /* test first: the fix follows */
+  return GZ_CHAINW_OK;
+}
+
 static int unwatch_any(gz_chainw *w, bool tx, const uint8_t txid[GZ_HASH_LEN], uint32_t vout) {
   if (w == NULL || txid == NULL) return GZ_CHAINW_INVALID;
   request r;

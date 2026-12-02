@@ -179,6 +179,9 @@ typedef struct gz_chainw_event {
   bool replaced;
   bool in_mempool;
   bool outpoint_watch; /* SYNCED: an outpoint watch, else a transaction watch */
+  /* SYNCED, WATCH_FAILED, WATCH_PENDING: the tag of the watch's latest
+   * setting (gz_chainw_watch_tag), 0 if none */
+  uint32_t tag;
   gz_chain_result sources;
   gz_chainw_broadcast_info broadcast;
 } gz_chainw_event;
@@ -317,6 +320,13 @@ GZ_CHAINW_MUST_CHECK int gz_chainw_watch_tx(gz_chainw *w, const uint8_t txid[GZ_
  */
 GZ_CHAINW_MUST_CHECK int gz_chainw_watch_outpoint(gz_chainw *w, const uint8_t txid[GZ_HASH_LEN], uint32_t vout,
                              uint32_t depth, unsigned flags);
+/* Tag the watch just set (L9 of the review of #104): its SYNCED,
+ * WATCH_FAILED and WATCH_PENDING events carry `tag` until it is set again,
+ * which clears it. Call it right after the gz_chainw_watch_* it tags:
+ * requests are applied in order. A watch not set: nothing. */
+GZ_CHAINW_MUST_CHECK int gz_chainw_watch_tag(gz_chainw *w, bool tx, const uint8_t txid[GZ_HASH_LEN], uint32_t vout,
+                                             uint32_t tag);
+
 /* Drop a watch. No event follows for it, except those already queued.
  * Dropping a watch that is not set is not an error. */
 GZ_CHAINW_MUST_CHECK int gz_chainw_unwatch_tx(gz_chainw *w, const uint8_t txid[GZ_HASH_LEN]);

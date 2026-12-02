@@ -151,6 +151,18 @@ typedef enum {
  * link is sent first, so a DISCONNECT listed after a final SEND never loses
  * it. */
 
+/* GENERATIONS (the review of #104, L9). A watch set again may still have an
+ * answer on its way for its earlier setting, which would otherwise pass for
+ * the answer to the new one. So the composite stamps every WATCH it issues
+ * with a generation, `gen`, from one counter that only grows; the program
+ * hands it to the chain view with the watch, and the view names on each
+ * WATCH_SYNCED, WATCH_FAILED and WATCH_PENDING the generation of the setting
+ * it answers. The composite gives such an answer only to the engines whose
+ * latest request for that watch has that generation or an earlier one: an
+ * engine that asked again never takes an answer to its older request for
+ * one to its newer. Generation 0 means "not given" and reaches every engine
+ * holding the watch, as before generations. */
+
 /* Why a DISCONNECT closes a link (composite-node.md section 6). It chooses
  * between the transport's warning and a quiet close, and names the cause in
  * the log. */
@@ -200,8 +212,11 @@ typedef struct {
          * GZ_CHAIN_BROADCAST_RESULT event, which is advice (event.h).
          * Broadcasting a transaction does not watch it. */
         struct { gz_bytes_t tx; } broadcast;
-        struct { uint8_t txid[32]; uint32_t depth; } watch_tx;      /* WATCH_TX; txid in hashing order */
-        struct { gz_outpoint_t outpoint; uint32_t depth; } watch_outpoint; /* WATCH_OUTPOINT */
+        /* WATCH_TX, WATCH_OUTPOINT. `gen`: set by the composite on every request it
+         * issues (an engine leaves it 0); the chain view names it on the answer
+         * (WATCHES, GENERATIONS). */
+        struct { uint8_t txid[32]; uint32_t depth; uint32_t gen; } watch_tx;      /* txid in hashing order */
+        struct { gz_outpoint_t outpoint; uint32_t depth; uint32_t gen; } watch_outpoint;
         struct { int is_tx; gz_outpoint_t what; } unwatch;          /* UNWATCH; what.vout unused for a txid */
         /* SET_TIMER: setting an identifier that is already set replaces it. */
         struct { uint64_t timer_id; uint64_t delay_ms; } set_timer;

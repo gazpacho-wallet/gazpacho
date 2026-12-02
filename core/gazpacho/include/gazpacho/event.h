@@ -77,6 +77,9 @@ typedef struct {
     gz_broadcast_outcome_t outcome; /* BROADCAST_RESULT */
     gz_bytes_t reason;       /* BROADCAST_RESULT, REFUSED: printable ASCII, at most 127
                                 bytes, the first refusing server's words */
+    uint32_t gen;            /* WATCH_SYNCED, WATCH_FAILED, WATCH_PENDING: the generation of
+                                the watch's setting this answers (action.h, GENERATIONS);
+                                0: not given */
     uint8_t block_hash[32];  /* NEW_TIP, TIP_SYNCED: the tip block's hash, as the chain hashes
                                 it; a TIP_SYNCED is for that block only, not another block at
                                 the same height. All zero: not given. Step P4.5 */

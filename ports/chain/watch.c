@@ -283,6 +283,10 @@ static void drop(gz_watch *e, uint8_t kind, const uint8_t txid[GZ_HASH_LEN], uin
   e->n_watches--;
 }
 
+void gz_watch_tag(gz_watch *e, bool tx, const uint8_t txid[GZ_HASH_LEN], uint32_t vout, uint32_t tag) {
+  (void)e; (void)tx; (void)txid; (void)vout; (void)tag;   /* test first: the fix follows */
+}
+
 void gz_watch_drop_tx(gz_watch *e, const uint8_t txid[GZ_HASH_LEN]) { drop(e, KIND_TX, txid, 0); }
 void gz_watch_drop_outpoint(gz_watch *e, const uint8_t txid[GZ_HASH_LEN], uint32_t vout) {
   drop(e, KIND_OUTPOINT, txid, vout);
