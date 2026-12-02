@@ -605,7 +605,8 @@ struct gz_node {
     int fenced, loaded, started, restored;
     gz_batch_id_t fence;
     int resume_at, resume_restore_done;
-    int stale_marked;                  /* BD2: the stale seats were left out before the signing resume */
+    int stale_marked;                  /* BD2: the stale seats' rounds were dropped before the signing resume */
+    uint32_t load_epoch;               /* the last key_epoch the journal holds (0: none), found before the walk */
     int resumed[ENG_N];
     uint32_t held[ENG_N];           /* confirmations held for an engine not yet resumed (7.5) */
 
@@ -828,7 +829,6 @@ size_t gz_api_loosens(const gz_lobby_conditions_t *from, const gz_lobby_conditio
 gz_status_t gz_ls_left_out_note(gz_node_t *c, int i, gz_action_list_t *out);
 #define GZ_LS_CLOSED_STALE 0x0bd2u          /* slot_closed reason: a seat of an older epoch given up at a rejoin (BD2) */
 int gz_ls_stale(const gz_node_t *c, int i);
-gz_status_t gz_ls_stale_out(gz_node_t *c, int i, gz_action_list_t *out);
 gz_status_t gz_c_slot_bracket(gz_node_t *c, int eng, gz_status_t (*fn)(gz_node_t *, int, gz_action_list_t *),
                               gz_action_list_t *out);
 /* signslot.c */

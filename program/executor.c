@@ -152,12 +152,19 @@ static int port_secret(void *ctx, uint32_t epoch, uint32_t index, uint8_t sec32[
     }
     if (ex->keys->scoped_only) {
         size_t grants = gzp_keys_grants_held(ex->keys);
-        int ok = gzp_keys_at_join_secret(ex->keys, epoch, index, sec32);
+        int ok;
+#ifdef GZP_TEST_BUILD
+        /* Every secret the key port gives, as on the derived path in net.c (review A of #115, M3): a test sees
+         * whether anything was asked for under an old epoch. */
+        if (ex->opt->test_log_sends)
+            gzp_log("key-secret epoch=%08x index=%u use=secret", (unsigned)epoch, (unsigned)index);
+#endif
+        ok = gzp_keys_at_join_secret(ex->keys, epoch, index, sec32);
         if (gzp_keys_grants_held(ex->keys) < grants) /* a join ready's grant answered (B25) */
             gzp_log("key-join-grant-used ok=%d held=%zu", ok, gzp_keys_grants_held(ex->keys));
         return ok;
     }
-    return gzp_net_key(ex->net, epoch, index, sec32, NULL);
+    return gzp_net_key(ex->net, epoch, index, sec32, NULL); /* logged there in tests (--test-log-sends) */
 }
 
 static int port_host_pub(void *ctx, uint8_t pub33[33])
@@ -489,6 +496,9 @@ static void execute(void *ctx, const gz_action_t *a)
                     (unsigned long long)gzp_peer_id(a->u.send.link.remote.key), (unsigned)a->u.send.kind, len);
         }
 #ifdef GZP_TEST_BUILD
+        if (ex->opt->test_log_sends)
+            gzp_log("test-send kind=%u scope=%02x%02x%02x%02x", (unsigned)a->u.send.kind, a->u.send.scope[0],
+                    a->u.send.scope[1], a->u.send.scope[2], a->u.send.scope[3]);
         if (ex->opt->test_oversize_send && (size_t)ex->opt->test_oversize_send > len) {
             /* --test-oversize-send: the same send, padded past the transport's limit. */
             padded = calloc(1, (size_t)ex->opt->test_oversize_send);

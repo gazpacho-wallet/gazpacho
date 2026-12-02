@@ -217,7 +217,8 @@ enum {
     GZ_SIGN_WHY_IGNORE,             /* a proposal the builder said to ignore: never answered */
     GZ_SIGN_WHY_BUDGET,             /* host: the signing budget ended with the round in flight */
     GZ_SIGN_WHY_CANCELLED,          /* host: the lobby was cancelled with the round in flight */
-    GZ_SIGN_WHY_MEMBER_LEFT         /* host: a chosen member left while it still owed its part */
+    GZ_SIGN_WHY_MEMBER_LEFT,        /* host: a chosen member left while it still owed its part */
+    GZ_SIGN_WHY_STALE_EPOCH         /* member: the seat's epoch was replaced by a restore (BD2): Abandoned */
 };
 /* The messages.md 7.9 reason a party sends for `why` (`built` is the
  * builder's own reason, used for GZ_SIGN_WHY_BUILD). */
@@ -334,6 +335,7 @@ typedef struct {
     uint8_t has_scope;              /* 0: not known (fail closed) */
     uint32_t ack_tip;               /* the member's tip when it acked, if it did (its C11 funding deadline counts from it) */
     uint64_t since_ms;              /* the keep clock when its exposure record was saved (the unfinished deadline counts from it) */
+    uint8_t save_abandoned;         /* made Abandoned by gz_sign_drop_scope: its round_ended is saved at the resume */
 } gz_sign_exposed_t;
 
 /* Host only: the next attempt after a failed one. `blamed` (bit i =
@@ -449,7 +451,6 @@ struct gz_sign_round {
     uint8_t ack_refused;            /* member: may_ack said no */
     uint8_t proposal_saved;         /* round_proposal is in the journal */
     uint16_t attempt;               /* record 7, for round_started */
-    uint8_t old_epoch;              /* member: started with a key of an earlier epoch (S5): kept refused, never resumed */
     uint32_t ack_tip;               /* member: its tip when it acked (round_completed field 8) */
     uint8_t check_id[32];           /* record 4: the check this attempt follows */
     uint64_t budget_end_ms;         /* host: the signing budget's end (Unix ms; 0 none); memory only */
@@ -622,7 +623,8 @@ gz_status_t gz_sign_member_left(gz_sign_t *e, const uint8_t scope[32], const uin
 void gz_sign_forget_scope(gz_sign_t *e, const uint8_t scope[32]);
 /* Member, at a start before gz_sign_resume: every round of `scope` is dropped from memory, its secrets
  * wiped, with nothing sent or saved: the scope's seat is of an older epoch (BD2, messages.md 6.4), so
- * nothing may be derived, made or sent for it again. The exposure records stay. */
+ * nothing may be derived, made or sent for it again. Their exposure records stay, Abandoned (with those of
+ * the scope's rounds that had already left memory unresolved), so that nothing waits on them. */
 void gz_sign_drop_scope(gz_sign_t *e, const uint8_t scope[32]);
 /* At a start, after gz_sign_resume: forget the kept host rounds of every scope `keep` says is gone
  * (review A of PR 52, L3: a scope whose Closing ended before the restart is otherwise kept again, and
