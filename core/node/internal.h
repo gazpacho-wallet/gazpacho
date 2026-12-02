@@ -634,7 +634,8 @@ struct gz_node {
     struct { int used; uint64_t why; uint8_t scope[32]; } xs_pend[GZ_NODE_EXIT_PLANS];   /* Live without a plan yet: retried */
     uint8_t xs_ended[GZ_NODE_EXIT_PLANS][32];   /* exits that ended, their places given back (a ring) */
     size_t xs_ended_next;
-    struct { int used; uint8_t scope[32]; char id[24]; } xs_live[GZ_NODE_EXIT_PLANS];   /* member factories Live (GZ_XS_REC_LIVE) */
+    struct { int used, has_funding; uint8_t scope[32]; gz_outpoint_t funding; char id[24]; } xs_live[GZ_NODE_EXIT_PLANS];
+                                       /* member factories Live (GZ_XS_REC_LIVE), with the funding outpoint that went Live */
     size_t xs_live_next;
     uint64_t xs_live_hash[GZ_NODE_EXIT_PLANS];  /* its missing-plan object, as last emitted */
     uint8_t xs_rec[64];                /* a Live record being saved */
@@ -657,6 +658,8 @@ struct gz_node {
 #ifdef GZ_TEST_KINDS
     uint8_t xs_arm_scope[32];          /* a hand-off by scope a test armed */
     int xs_arm_by_scope;
+    int xs_arm_has_funding;
+    gz_outpoint_t xs_arm_funding;
     int (*xs_test_verify)(void *ctx, const uint8_t *tx, size_t len, uint64_t amount, const uint8_t script[34]);
     struct { int used, has; uint8_t scope[32]; uint64_t bal; } xs_chan[GZ_NODE_EXIT_PLANS];   /* the channel stand-in */
     const void *xs_arm_in;             /* the Live hand-off a test armed */
@@ -738,16 +741,17 @@ void gz_c_channel_state(const gz_node_t *c, const uint8_t scope[32], int *has_ch
  * its open lobby's terms, the tree rebuilt from the round's proposal as C1
  * rebuilds it (signslot.c), then gz_c_exit_live. No plan, and a log line,
  * when any of them is missing. What the funding engine's LIVE report calls. */
-gz_status_t gz_c_exit_live_scope(gz_node_t *c, const uint8_t scope[32], gz_action_list_t *out);
+gz_status_t gz_c_exit_live_scope(gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *funding,
+                                 gz_action_list_t *out);
 /* A plan wanted before Live (the member's ack: the lobby and its round are
  * held now, maybe not at Live): tried at the next tips until saved. */
 void gz_xs_want_plan(gz_node_t *c, const uint8_t scope[32]);
 /* Fill the exit's tree input from those records: 0, or why not (GZ_SG_EXIT_*). */
-int gz_sg_exit_input(gz_node_t *c, const uint8_t scope[32], gz_xe_tree_in_t *in, uint32_t *member,
-                     uint8_t own_key[33]);
+int gz_sg_exit_input(gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *funding, gz_xe_tree_in_t *in,
+                     uint32_t *member, uint8_t own_key[33]);
 /* Why gz_sg_exit_input gave no input (0: it did). */
 enum { GZ_SG_EXIT_NO_ROUND = 1, GZ_SG_EXIT_NO_LOBBY, GZ_SG_EXIT_PROPOSAL, GZ_SG_EXIT_NOT_OURS, GZ_SG_EXIT_TREE,
-       GZ_SG_EXIT_FINALS, GZ_SG_EXIT_TOO_DEEP };
+       GZ_SG_EXIT_FINALS, GZ_SG_EXIT_TOO_DEEP, GZ_SG_EXIT_OTHER_FUNDING };
 #ifdef GZ_TEST_KINDS
 /* Test builds: a stand-in for a channel engine's state, so the M5 gate can be
  * seen to bite. */
@@ -756,7 +760,7 @@ void gz_c_test_channel(gz_node_t *c, const uint8_t scope[32], int has_channel, u
  * exit engine's own bracket, as the funding engine's report would. */
 void gz_c_test_exit_arm(gz_node_t *c, const void *tree_in, uint32_t member, const uint8_t own_key[33]);
 /* The same, by scope: the hand-off from the signing engine's records. */
-void gz_c_test_exit_arm_scope(gz_node_t *c, const uint8_t scope[32]);
+void gz_c_test_exit_arm_scope(gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *funding);
 /* A verifier in place of the node's own BIP 340 check (fixed-byte signatures). */
 void gz_c_test_exit_verify(gz_node_t *c, int (*verify)(void *ctx, const uint8_t *tx, size_t len, uint64_t amount,
                                                      const uint8_t script[34]));

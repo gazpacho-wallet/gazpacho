@@ -416,7 +416,7 @@ static int sg_exit_verify(void *ctx, const uint8_t *tx, size_t len, uint64_t amo
  * holds final signatures only for the items it signs, so only its path's are
  * required (H1). */
 static int sg_exit_round(gz_node_t *c, const gz_sign_round_t *r, const uint8_t scope[32], const slot_t *s,
-                         gz_xe_tree_in_t *in, uint32_t *member, uint8_t own_key[33])
+                         const gz_outpoint_t *funding, gz_xe_tree_in_t *in, uint32_t *member, uint8_t own_key[33])
 {
     const gz_tree_proposal_t *p = &c->xs_prop.p;
     uint32_t m = 0, n;
@@ -426,6 +426,10 @@ static int sg_exit_round(gz_node_t *c, const gz_sign_round_t *r, const uint8_t s
         gz_rmsg_propose_decode(c->xs_msg.records, c->xs_msg.records_len, &c->xs_prop) != GZ_RMSG_OK)
         return GZ_SG_EXIT_PROPOSAL;
     if (p->n_participants < 2) return GZ_SG_EXIT_PROPOSAL;
+    /* The round whose funding went Live, never an older attempt still held
+     * (review of #137, H2; as gz_fd_round_of_funding chooses). */
+    if (funding && (!sg_same(p->funding_txid, funding->txid, 32) || p->funding_vout != funding->vout))
+        return GZ_SG_EXIT_OTHER_FUNDING;
     n = (uint32_t)p->n_participants - 1;
     while (m < n && !sg_same(p->participants[m + 1].factory_key, s->lobby.m.factory_key, 33)) m++;
     if (m == n || r->me != m + 1) return GZ_SG_EXIT_NOT_OURS;
@@ -460,8 +464,8 @@ static int sg_exit_round(gz_node_t *c, const gz_sign_round_t *r, const uint8_t s
     return 0;
 }
 
-int gz_sg_exit_input(gz_node_t *c, const uint8_t scope[32], gz_xe_tree_in_t *in, uint32_t *member,
-                     uint8_t own_key[33])
+int gz_sg_exit_input(gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *funding, gz_xe_tree_in_t *in,
+                     uint32_t *member, uint8_t own_key[33])
 {
     int i = sg_slot(c, scope), why = GZ_SG_EXIT_NO_ROUND;
     const slot_t *s;
@@ -475,8 +479,8 @@ int gz_sg_exit_input(gz_node_t *c, const uint8_t scope[32], gz_xe_tree_in_t *in,
         int w;
         if (r->state != GZ_SIGN_ROUND_COMPLETE && r->state != GZ_SIGN_ROUND_LIVE) continue;
         if (!sg_same(r->def.outer_digest, scope, 32) || r->def.n_items == 0) continue;
-        if ((w = sg_exit_round(c, r, scope, s, in, member, own_key)) == 0) return 0;
-        why = w;
+        if ((w = sg_exit_round(c, r, scope, s, funding, in, member, own_key)) == 0) return 0;
+        if (why == GZ_SG_EXIT_NO_ROUND || w != GZ_SG_EXIT_OTHER_FUNDING) why = w;
     }
     return why;
 }
