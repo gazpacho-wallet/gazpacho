@@ -52,11 +52,13 @@ TEST_STRINGS = (b"--test-pings", b"--test-ready-cap", b"--test-timer-ms", b"--te
                 b"--test-funding-rate", b"test-funding-rate plan", b"--test-funding-child", b"test-funding-child package",
                 b"--test-withhold-ack", b"test-withhold-ack dropped",
                 b"--test-replay-propose", b"test-replay-propose sent", b"test-replay-propose answer",
-                b"--test-abort-after-partials", b"test-abort-after-partials cancel")
+                b"--test-abort-after-partials", b"test-abort-after-partials cancel", b"--test-unfinished-ms",
+                b"test-abort-after-partials retry")
 # Each fault switch (Slice 1.5 P6), by name, with its value if it takes one: the release build refuses it.
 FAULT_SWITCHES = (("--test-never-fund",), ("--test-fund-after-blocks", "40"), ("--test-replace-funding", "300"),
                   ("--test-funding-rate", "50"), ("--test-funding-child", "200"), ("--test-withhold-ack",),
-                  ("--test-replay-propose",), ("--test-abort-after-partials",))
+                  ("--test-replay-propose",), ("--test-abort-after-partials",),
+                  ("--test-unfinished-ms", "20000"))
 # In both builds: the key port's command gate runs on every USER_COMMAND (review of PR 53, H1).
 BOTH_STRINGS = (b"key-scope-open scope=", b"key-join-armed scope=", b"key-scope-closed scope=")
 

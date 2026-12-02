@@ -317,6 +317,8 @@ typedef struct {
     uint32_t test_abort_after_partials;/* test builds only (GZ_TEST_KINDS): a host's node, once, does not
                                         * deliver the partial signatures that would complete a round and
                                         * cancels the round instead (Slice 1.5 P6e, S9) */
+    uint32_t test_unfinished_ms;       /* test builds only (GZ_TEST_KINDS): a member's Unfinished round is
+                                        * Abandoned after this long, not SG_UNFINISHED_MS (0: that) */
 } gz_node_config_t;
 
 /* Opaque, caller-allocated: gz_node_size() bytes, aligned for any object
