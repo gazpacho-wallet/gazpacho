@@ -22,9 +22,10 @@ input 0) is a choice the wallet could get wrong, not the only coin it has.
      attempt 1's input 0 (H11, both "wallet-plan ... in0=" lines).
   4. Its funding F2 is broadcast; on chain its input 0 is that outpoint; once
      buried, the host and every member report the factory Live.
-  5. Each member's journal holds attempt 1's round_ended with outcome
-     Abandoned (after the shortened unfinished deadline), and attempt 2's is
-     not Abandoned.
+  5. Each member's journal holds attempt 1's round_ended Abandoned (after the
+     shortened unfinished deadline, which passes before attempt 2's funding is
+     mined), then Dead once that funding, which spends attempt 1's input 0, is
+     buried (S9 step 3); no other round ends Abandoned or Dead.
 Members refusing a round on attempt 1's outpoint (H11 at the member, reason 6)
 is not reached here: a host that follows H11 never proposes one. It is the
 member's own check (#122, #124), with its unit tests there.
@@ -47,7 +48,7 @@ lobby.check = check
 slice1.check = check
 FUNDED_SAT = slice1.FUNDED_SAT
 UNFINISHED_MS = 20000
-ROUND_ENDED, END_ABANDONED = 0x0002000e, 3
+ROUND_ENDED, END_ABANDONED, END_DEAD = 0x0002000e, 3, 4
 
 
 def has(p, pattern, start=0):
@@ -140,6 +141,9 @@ def abort_partials(exe, work, rt, name="S9 abort after partials"):
         f2 = slice1.funding_txid(h, t)
         if not check(f2 is not None, "%s: attempt 2's funding is broadcast" % name):
             return
+        # Attempt 1 is Abandoned at each member (the shortened unfinished deadline) before attempt 2's
+        # funding is mined, so that its burial then makes that old record Dead (S9 step 3).
+        time.sleep(UNFINISHED_MS / 1000 + 5)
         check(mine_until(rt, members + [h], r"fund-report scope=%s kind=1" % t.tag),
               "%s: once it is buried the host and every member report the factory Live" % name)
         tx = slice1.chain_tx(rt, f2)
@@ -156,16 +160,19 @@ def abort_partials(exe, work, rt, name="S9 abort after partials"):
         check(all(v == "2" for v in outs.values()),
               "%s: every member ended attempt 1 Unfinished: Retry, not Funding (%s)" % (name, outs))
 
-        # 5. Attempt 1 Abandoned in each member's journal, after the shortened deadline.
-        time.sleep(UNFINISHED_MS / 1000 + 5)
+        # 5. Each member's journal: attempt 1 Abandoned, then Dead once attempt 2's funding (which spends
+        # its input 0) is buried; attempt 2 never either.
+        time.sleep(10)
         w.clean(name)
         for m in members:
             m.stop()
         for n in names:
             e = ended(os.path.join(w.work, n), exe)
-            ab = [r for r, o in e.items() if END_ABANDONED in o]
-            check(len(ab) == 1, "%s: %s's journal holds one round Abandoned (attempt 1): %s" % (name, n, e))
-            print("note %s: %s round_ended outcomes by round: %s" % (name, n, list(e.values())))
+            old = [o for o in e.values() if END_ABANDONED in o]
+            check(len(old) == 1 and END_DEAD in old[0] and old[0].index(END_ABANDONED) < old[0].index(END_DEAD),
+                  "%s: %s's journal holds attempt 1 Abandoned, then Dead at attempt 2's burial: %s" % (name, n, e))
+            check(not any(END_DEAD in o or END_ABANDONED in o for o in e.values() if o is not (old[0] if old else None)),
+                  "%s: %s ended no other round Abandoned or Dead" % (name, n))
     finally:
         w.stop()
         kill_all(w.procs)
