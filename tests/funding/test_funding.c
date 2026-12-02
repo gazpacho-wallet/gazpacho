@@ -149,6 +149,8 @@ static void test_auto_live(void)
     CHECK(ft_saved_state(t) == GZ_FUND_ST_LIVE);
     CHECK(t->h.n == 1 && t->h.r[0].kind == GZ_FUND_R_LIVE && t->h.r[0].host == 1);
     CHECK(memcmp(t->h.r[0].funding.txid, p.funding.txid, 32) == 0);
+    CHECK(t->w.forgot == 1);   /* the wallet frees its hold: the factory is live (M-1, review B of PR 101) */
+    CHECK(t->w.forgot_n > 0 && t->w.forgot_spent == t->w.forgot_n);   /* every input spent (F-1) */
     CHECK(t->h.unwatched == 2 && t->f.n_watches == 0);
     CHECK(gz_fund_scope_state(&t->f, SCOPE_A, NULL) == GZ_FUND_SCOPE_LIVE);
     CHECK(gz_fund_scope_state(&t->f, SCOPE_B, NULL) == GZ_FUND_SCOPE_NONE);
@@ -442,6 +444,8 @@ static void test_abandon_replace(void)
         ft_t *u = ft_restart(t);
         CHECK(u->f.fac[0].used && u->f.fac[0].sb_len == x->sb_len && u->f.fac[0].sb_escalated == 2);
         CHECK(memcmp(u->f.fac[0].sb_txid, x->sb_txid, 32) == 0);
+        /* and the wallet is shown it, so its change raises the mark (B2-3, review B of PR 93) */
+        CHECK(u->w.noted == 1 && u->w.noted_tag == 0xee);
         free(u);
     }
     /* The spend-back buried: Dead, nothing more reported. */
@@ -451,6 +455,8 @@ static void test_abandon_replace(void)
     CHECK(ft_ev(t, &e) == GZ_OK);
     CHECK(ft_saved_state(t) == GZ_FUND_ST_DEAD && t->h.n == 1 && t->f.n_watches == 0);
     CHECK(gz_fund_scope_state(&t->f, SCOPE_A, NULL) == GZ_FUND_SCOPE_DEAD);
+    /* dead: only the input spent elsewhere (the spend-back's) is told spent (F-1) */
+    CHECK(t->w.forgot == 1 && t->w.forgot_n >= 1 && t->w.forgot_spent == 1 && t->w.forgot_spent0 == 1);
     free(t);
 }
 
@@ -1231,6 +1237,9 @@ static void test_restart_broadcast(void)
     p = host_fund(t, SCOPE_A, 0);
     u = ft_restart(t);
     CHECK(u->w.held == 1 && u->h.broadcasts == 1);   /* held again, and sent again */
+    /* with the outputs its inputs spend, so the wallet can sign it again (P97-3) */
+    CHECK(u->w.adopted_prev == 1 && t->f.fac[0].n_in > 0 && u->w.last_n_prev == t->f.fac[0].n_in);
+    CHECK(u->w.adopt_feerate == t->f.fac[0].feerate && u->w.adopt_feerate > 0);   /* its fee rate too */
     CHECK(u->f.fac[0].used && u->f.fac[0].state == GZ_FUND_ST_BROADCAST && u->f.fac[0].signed_len == t->f.fac[0].signed_len);
     CHECK(u->f.n_watches == 2);
     /* A plan whose round crashed: held again, not broadcast. */
@@ -2110,6 +2119,80 @@ static void test_plan_key_path(void)
     free(t);
 }
 
+/* The boundary re-review of PR 101: a plan record whose fee rate is 0 or above
+ * the engine's bound does not load; a raised one within it is not what the
+ * wallet is given at a resume (the engine's own rate is). */
+static gz_bytes_t ft_plan_feerate(ft_t *t)
+{
+    gz_bytes_t v;
+    memset(&v, 0, sizeof v);
+    for (size_t i = 0; i < t->jn; i++)
+        if (t->jrec[i].type == GZ_FUND_REC_PLAN && gz_rec_find(t->jrec[i].bytes, 10, &v) == 1 && v.len == 8) return v;
+    v.len = 0;
+    return v;
+}
+
+static void test_journal_feerate(void)
+{
+    gz_batch_id_t b = { 1, 1 };
+    static const uint64_t bad[2] = { 0, 100000001u };
+    for (int k = 0; k < 2; k++) {
+        ft_t *t = ft_new(1, GZ_HOST_FUNDING_AUTO), *u = ft_new(1, GZ_HOST_FUNDING_AUTO);
+        gz_event_t e = ev_tip(700);
+        gz_bytes_t v;
+        size_t i;
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        (void)host_fund(t, SCOPE_A, 0);
+        v = ft_plan_feerate(t);
+        CHECK(v.len == 8);
+        if (v.len == 8) gz_put_u64((uint8_t *)(uintptr_t)v.data, bad[k]);
+        for (i = 0; i < t->jn && t->jrec[i].type != GZ_FUND_REC_PLAN; i++) {}
+        CHECK(i < t->jn && gz_fund_load(&u->f, &t->jrec[i], b) == GZ_ERR_CORRUPT);
+        free(u);
+        free(t);
+    }
+    {
+        ft_t *t = ft_new(1, GZ_HOST_FUNDING_AUTO), *u;
+        gz_event_t e = ev_tip(700);
+        gz_bytes_t v;
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        (void)host_fund(t, SCOPE_A, 0);
+        v = ft_plan_feerate(t);
+        if (v.len == 8) gz_put_u64((uint8_t *)(uintptr_t)v.data, 50000);   /* raised, within the bound */
+        u = ft_restart(t);
+        CHECK(u->w.adopted_prev == 1 && u->w.adopt_feerate == u->cfg.feerate && u->w.adopt_feerate != 50000);
+        free(u);
+        free(t);
+    }
+}
+
+/* F1 (the boundary review of PR 101): a journal whose fee rate was raised
+ * (within the engine's bound) does not set a spend-back's fee after a
+ * restart: it is the engine's own rate. */
+static void test_spend_back_rate_not_journal(void)
+{
+    /* as test_confirm_deadline, across a restart: never signed, so the
+     * spend-back is at the ordinary rate, 12 sat on 111 vB at the engine's
+     * 100 sat/kvB, not 555,000 at the journal's 5,000,000 */
+    ft_t *t = ft_new(1, GZ_HOST_FUNDING_CONFIRM), *u;
+    gz_event_t e = ev_tip(300);
+    gz_bytes_t v;
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    (void)host_fund(t, SCOPE_A, 0);
+    v = ft_plan_feerate(t);
+    CHECK(v.len == 8);
+    if (v.len == 8) gz_put_u64((uint8_t *)(uintptr_t)v.data, 5000000);   /* 50,000 sat/vB */
+    u = ft_restart(t);
+    e = ev_tip(300 + 37);
+    CHECK(ft_ev(u, &e) == GZ_OK);
+    e = ev_tick();
+    CHECK(ft_ev(u, &e) == GZ_OK);
+    CHECK(ft_saved_state(u) == GZ_FUND_ST_ABANDONED);
+    CHECK(u->w.sb_n == 1 && u->w.last_sb_fee == 12);
+    free(u);
+    free(t);
+}
+
 static void test_corrupt(void)
 {
     ft_t *t = ft_new(1, GZ_HOST_FUNDING_AUTO);
@@ -2313,6 +2396,8 @@ int main(void)
     test_funds_short();
     test_plan_key_path();
     test_corrupt();
+    test_journal_feerate();
+    test_spend_back_rate_not_journal();
     test_journal_replay_steps();
     test_ignored_events();
     if (g_fail) {
