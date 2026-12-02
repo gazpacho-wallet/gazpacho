@@ -422,3 +422,12 @@ set-aside-zero-taken	core/node/lobbyslot.c	    if (gz_fund_set_aside_sat(&s->lob
 join-key-early	core/node/lobbyslot.c	        if (memcmp(m->frozen ? m->frozen_digest : m->current_digest, s->gate_digest, 32) == 0 &&\n            c->cfg.keys.secret	        if (1 &&\n            c->cfg.keys.secret
 keys-old-epoch	core/node/signslot.c	    if (!host && epoch != (c->np.have_epoch ? c->np.epoch : 0)) return 0;	    if (0) return 0;
 stale-marked-late	core/node/composite.c	        if (!c->stale_marked) {	        if (0) {
+# P4, the exit engines in the composite (exitslot.c and its wiring)
+exit-broadcast-forbidden	core/node/handoff.c	            if (gz_c_area(c, eng) != GZ_AREA_FUNDING && gz_c_area(c, eng) != GZ_AREA_EXIT)	            if (gz_c_area(c, eng) != GZ_AREA_FUNDING)
+exit-gate-from-caller	core/node/exitslot.c	    gz_c_channel_state(c, in.scope, &in.has_channel, &in.balance_sat);	    (void)0;
+exit-host-leaves	core/node/exitslot.c	    if (c->cfg.host || why == XS_HOST) return np_command_result(out, cmd, 409, "host_factory");	
+exit-not-resumed	core/node/composite.c	        if (gz_xs_on(c) && !c->resumed[ENG_EXIT]) {	        if (0) {
+exit-records-unread	core/node/composite.c	    if (area == GZ_AREA_EXIT || area == GZ_AREA_WATCH) return gz_xs_load(c, rec, at);	
+exit-no-tips	core/node/composite.c	        if (st == GZ_OK && gz_xs_on(c)) st = gz_c_bracket(c, ENG_EXIT, ev, out);	
+exit-no-memory-ok	core/node/composite.c	        if (st == GZ_OK) st = np_command_result(out, cmd, 503, "exit_unavailable");	        if (st == GZ_OK) st = np_command_result(out, cmd, 404, "unknown_command");
+exit-plan-not-saved	core/node/exitslot.c	    gz_status_t st = gz_xe_set_plan(xs_at(c, (size_t)i), &c->xs_plan, out, &refused);	    gz_status_t st = GZ_OK;
