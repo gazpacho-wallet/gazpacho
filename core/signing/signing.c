@@ -1654,7 +1654,12 @@ static void member_message(gz_sign_t *e, const gz_link_t *link, const gz_sign_ms
     case GZ_SIGN_MSG_COMPLETE: member_complete(e, r, m, bytes, len, em); break;
     case GZ_SIGN_MSG_ABORT:
         if (!signed_by(e, m, r->def.participants[0].contribution_key)) break;
-        if (r->state == GZ_SIGN_ROUND_ACTIVE && r->tier_state[r->tier] == GZ_SIGN_TIER_NONCES)
+        /* Nonces sent, or Signed (its partial signatures out, the result not come): section 7's table,
+         * round_abort -> Aborted before any partial signature, else Unfinished. In Signed the host has
+         * given the attempt up, so the result will not come: Unfinished now, as the step timeout
+         * would make it later, and C4(d) follows its inputs from here (#123's S9). */
+        if (r->state == GZ_SIGN_ROUND_ACTIVE &&
+            (r->tier_state[r->tier] == GZ_SIGN_TIER_NONCES || r->tier_state[r->tier] == GZ_SIGN_TIER_SIGNED))   /* RULE:HOST_ABORT_SIGNED */
             member_fail(e, r, GZ_SIGN_WHY_HOST_ABORT, em);    /* after a partial signature: Unfinished, never Aborted */
         else if (r->state == GZ_SIGN_ROUND_COMPLETE && !r->host_gave_up && len <= GZ_SIGN_MAX_SMALL_MSG)
             member_gave_up(e, r, bytes, len, em);
