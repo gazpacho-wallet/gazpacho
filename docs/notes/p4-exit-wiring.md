@@ -1,0 +1,46 @@
+# P4, core half: the exit engine in the composite node
+
+Slice 1.5 plan item P4 (`docs/SLICE-1.5-PLAN.md`), the part that lives in `core/node` on `main`. The program half (the HTTP calls of `local-api.md` 16.3, the interface's leave-alone screen, the regtest S2/S3 test) waits for `integration-slice1` to take main. **Draft, not reviewed.** Written against #130's head `c33b5f6`.
+
+## 1. What the composite gains
+
+| Piece | Where | What |
+|---|---|---|
+| `ENG_EXIT` | `internal.h` engine list | One node-wide engine, after `ENG_SIGN`; `ENG_N` goes from 12 to 13, within the 16-bit masks |
+| Exit table | `exitslot.c` (new) | Up to `GZ_NODE_MAX_EXITS` (4, proposed) concurrent factory exits, each a `gz_xe_t` keyed by scope |
+| Areas | `handoff.c`, `gz_c_area` | The engine owns area 0x0007 (Exit) and reads and writes 0x0008 (Watch, `spend_seen`): the composite routes both to it at load. Its timers and commands use 0x0007 |
+| Broadcasts | `handoff.c` | `BROADCAST` and `BROADCAST_PACKAGE` allowed from areas Funding and Exit; any other engine is still a bug |
+| Watch budget | `node.h`, static assertion | `GZ_NODE_EXIT_WATCHES`: per member exit 2·(D + 2) (each step's input and anchor) plus the txid watches a failed watch adds (D + 2): 3·(D + 2) = 30 at D = 8, the deepest a 256-member tree reaches. 4 exits: 120. `GZ_NODE_MAX_WATCHES` grows from 112 to 232 |
+| Commands | `route.c`, command 0x07xx | `GZ_CMD_LEAVE_ALONE_PREVIEW` (0x0701) and `GZ_CMD_LEAVE_ALONE` (0x0702), `local-api.md` 16.3; their results 200, 404 `no_such_factory`, 409 `already_exiting`, `host_factory`, `not_tree_half`, 410 `preview_expired`, 422 `confirm_mismatch`, 503 `chain_in_doubt` |
+| View | `view.c` | `exit_progress` (`local-api.md` 16.3): steps with kind and state from `gz_xe_step_state`, after the save of the state it shows (node.h rule 8) |
+| Hand-off | `handoff.c` | `gz_c_exit_live(c, scope, ...)`: when a member's factory goes Live, the plan is made and saved (`gz_xe_set_plan`), in the bracket that makes it Live (journal.md 9.1). The funding engine's `GZ_FUND_R_LIVE` report calls it on integration; on main a test hook does |
+
+## 2. Memory
+
+`gz_xe_t` is about 0.6 MB (a plan of up to 800 nodes for the host, 34 steps). The composite is caller-allocated (`gz_node_size()`), and four exits inside it would make it about 2.5 MB larger. **Proposed:** the exit table is not in `gz_node_t`. The program hands the node a caller-allocated array of `gz_xe_t` in `gz_node_config_t` (`exits`, `n_exits`), as it already hands ports. A test can give fewer. With none given, leave-alone answers 503 `exit_unavailable`. **Owner to confirm**; the alternative, a member-only `gz_xe_t` sized for 34 nodes (about 30 KB each), needs a second plan type.
+
+## 3. The M5 gate from real state
+
+`gz_xe_plan_member` refuses `not_tree_half` when `has_channel` or `balance_sat` is set. In Slice 1.5 no channel engine exists, so the composite fills both from the only state that could hold them: `has_channel` is 1 if any record of the channel area (0x0005, reserved) names the scope, and `balance_sat` is the sum of the member's channel balances from those records. Today both are always 0, but they come from a query, not from a constant, so the gate starts to bite as soon as Slice 2 writes channel records. A test writes a stand-in channel record and expects `not_tree_half`.
+
+## 4. The signing inputs
+
+The member's held tree and its final signatures are the signing engine's (`round_proposal`, `round_signed`, area 0x0002). At Live the composite asks the signing engine, through a hand-off query, for the proposal and the signatures, and rebuilds the tree (`gz_tree_build`, the same rebuild as C1). The verifier the plan needs is the crypto port's BIP 340 check (`gz_sign_tx_verify` through the node's crypto port). The rebuild runs once per factory, at Live and again at each start (the plan is saved, so a start needs no rebuild; only a new plan does).
+
+## 5. Tests first (`tests/node/test_node_exit.c`)
+
+1. The engine list: `ENG_EXIT` exists, its area is 0x0007, it loads 0x0007 and 0x0008 records and no others.
+2. A BROADCAST_PACKAGE from the exit engine passes; from a test engine it is still a bug.
+3. The watch budget: a member exit at the deepest T1 path fits; one more watch than the budget is a bug.
+4. Live hand-off: the plan is saved in the same bracket as Live; a restart loads it.
+5. Leave alone: preview, then confirm; a second confirm answers 409 `already_exiting`; a host factory answers 409 `host_factory`; a stale preview answers 410; with a stand-in channel record, 409 `not_tree_half`.
+6. Progress view: after each step's save, the view shows the step's state.
+7. The engine end to end in the composite, over a pretend chain, as `tests/exit/test_exit_engine.c` does for the engine alone: S2 at depth 2.
+8. Restart in the middle of a path: the sent step is rebroadcast first.
+
+## 6. Open points
+
+- **Memory** (section 2).
+- **`GZ_NODE_MAX_EXITS`:** 4 proposed. A member rarely leaves more than one factory at once.
+- **The host's side (P5):** its tree-wide watches (up to 2,400) do not fit any static budget. P5 needs its own design: watching only the frontier, as the engine already does, is still too much for a 256-member tree at once.
+- **`exit_step_late`:** today a log notice. Should it also be an attention item in the view (`local-api.md` 10.2)?
