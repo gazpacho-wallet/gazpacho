@@ -5263,6 +5263,51 @@ static void test_exposure_after_restart(void)
     w_free(1);
 }
 
+/* Follow-up to #128: the scan for the next exposure to follow starts after the one given last, so
+ * an exposure early in the table that comes back at every tip (a settled one forgotten past the
+ * ring) cannot starve the later ones; and one exposure is let go per tip. */
+static void test_exposure_rotation_letgo(void)
+{
+    w_reset();
+    w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    w_node_engine(1, 1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    for (int n = 0; n <= 1; n++) CHECK(w_start(n) == GZ_OK);
+    gz_node_t *c = N[1].n;
+    CHECK(c->sign_on && c->fund_on);
+    if (!c->sign_on || !c->fund_on) { w_free(1); return; }
+    size_t n0 = c->sign->n_exposures;
+    uint8_t in[4][36];
+    for (int i = 0; i < 4; i++) { memset(in[i], 0x60 + i, 36); in[i][32] = in[i][33] = in[i][34] = in[i][35] = 0; }
+    gz_sign_round_t *g0 = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 1], *g1 = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 2];
+    memset(g0, 0, sizeof *g0); memset(g1, 0, sizeof *g1);
+    g0->state = GZ_SIGN_ROUND_COMPLETE; g0->ack_tip = 2000; g0->ever_partial = 1; memset(g0->id, 0xe0, 32); memset(g0->def.outer_digest, 0x44, 32);
+    g1->state = GZ_SIGN_ROUND_UNFINISHED; g1->ever_partial = 1; memset(g1->id, 0xe1, 32); memset(g1->def.outer_digest, 0x44, 32);
+    ex_forge(c, n0, GZ_SIGN_ROUND_FREE, 0xe0, 0xc0, (const uint8_t (*)[36])&in[0], 1);   /* held, acked: not open */
+    ex_forge(c, n0 + 1, GZ_SIGN_ROUND_FREE, 0xe1, 0xc1, (const uint8_t (*)[36])&in[1], 1);
+    c->sign->n_exposures = n0 + 2;
+    ex_tip(2001);
+    CHECK(ex_followed(c, 0xc1) && !ex_followed(c, 0xc0));
+    g0->state = GZ_SIGN_ROUND_UNFINISHED;                                                  /* now open, earlier in the table */
+    ex_forge(c, n0 + 2, GZ_SIGN_ROUND_ABANDONED, 0xe2, 0xc2, (const uint8_t (*)[36])&in[2], 1);   /* and one later */
+    c->sign->n_exposures = n0 + 3;
+    ex_tip(2002);
+    CHECK(ex_followed(c, 0xc2) && !ex_followed(c, 0xc0));                                  /* after the last given */
+    ex_tip(2003);
+    CHECK(ex_followed(c, 0xc0));                                                           /* then round again */
+    /* two rounds that leave the states followed at once: one let go per tip */
+    g0->state = GZ_SIGN_ROUND_COMPLETE; g0->ack_tip = 2000;   /* (acked: no deadline before 2036) */
+    g1->state = GZ_SIGN_ROUND_COMPLETE; g1->ack_tip = 2000;
+    ex_tip(2004);
+    CHECK(ex_followed(c, 0xc0) + ex_followed(c, 0xc1) == 1 && ex_followed(c, 0xc2));
+    ex_tip(2005);
+    CHECK(!ex_followed(c, 0xc0) && !ex_followed(c, 0xc1) && ex_followed(c, 0xc2));
+    memset(g0, 0, sizeof *g0); memset(g1, 0, sizeof *g1);
+    memset(&c->sign->exposed[n0], 0, 3 * sizeof c->sign->exposed[0]);
+    memset(&c->sign->exposures[n0], 0, 3 * sizeof c->sign->exposures[0]);
+    c->sign->n_exposures = n0;
+    w_free(1);
+}
+
 int main(int argc, char **argv)
 {
     unsigned long events = argc > 1 ? strtoul(argv[1], NULL, 10) : 20000;
@@ -5330,6 +5375,7 @@ int main(int argc, char **argv)
     test_report_round_by_outpoint();
     test_exposure_dead_by_spend();
     test_exposure_after_restart();
+    test_exposure_rotation_letgo();
     test_hostile(events, seed);
     test_ready_over_limit();
     test_k1_factory_at_first_ready();
