@@ -2078,8 +2078,15 @@ static void test_floor(void)
     /* At 10 sat/vB not even the package: refused every block, held back. */
     fresh_member(4, 2, &m);
     FLOOR = 10000;
-    begin(GZ_XE_WHY_USER);
-    for (int i = 0; i < 8; i++) block();
+    begin(GZ_XE_WHY_USER);                                          /* the first send, at tip T0 */
+    /* The parent and its child are both refused at every tip: one refusal
+     * a tip counts, so held back after A tips' sends, not A/2 (L-1 of the
+     * review of #130). */
+    for (uint32_t i = 0; i + 2 < PLAN.c.A; i++) block();           /* sends at T0 .. T0 + A - 2 */
+    CHECK(count_log("exit_step_held_back") == 0);
+    block();                                                        /* the A-th */
+    CHECK(count_log("exit_step_held_back") == 1);
+    for (int i = 0; i < 3; i++) block();
     CHECK(tx_find(step_txid(0)) < 0);
     CHECK(count_log("exit_step_held_back") == 1);
     FLOOR = 0;

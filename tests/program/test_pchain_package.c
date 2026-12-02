@@ -6,8 +6,9 @@
  * where it has none. Either way the node is handed two BROADCAST_RESULT
  * events, the parent's first.
  *
- *   test_pchain_package URL PARENT_HEX CHILD_HEX [FIRST_HEX]
- * With FIRST_HEX, that transaction is broadcast alone first. Prints one line
+ *   test_pchain_package URL PARENT_HEX CHILD_HEX [FIRST_HEX | xN]
+ * With FIRST_HEX, that transaction is broadcast alone first; with xN the
+ * package is sent N times at once. Prints one line
  * per result: "result txid=<display hex> outcome=<n>". */
 #include <stdio.h>
 #include <stdlib.h>
@@ -34,7 +35,7 @@ int main(int argc, char **argv)
     gzp_chain_t c;
     const char *urls[1];
     size_t pl, cl;
-    int got = 0, want = argc == 5 ? 3 : 2;
+    int got = 0, want = argc == 5 ? 3 : 2, repeat = 1;
     static uint8_t first[4096];
     size_t fl = 0;
     if (argc != 4 && argc != 5) {
@@ -49,15 +50,21 @@ int main(int argc, char **argv)
         fprintf(stderr, "FAIL: the chain did not open\n");
         return 1;
     }
+    if (argc == 5 && argv[4][0] == 'x') {
+        repeat = atoi(argv[4] + 1);
+        want = 2 * repeat;
+        argc = 4;
+    }
     if (argc == 5 && (!(fl = unhex(argv[4], first, sizeof first)) || gzp_chain_broadcast(&c, first, fl) != 0)) {
         fprintf(stderr, "FAIL: the first broadcast was refused\n");
         return 1;
     }
-    if (gzp_chain_broadcast_package(&c, txs, pl + cl, pl) != 0) {
-        fprintf(stderr, "FAIL: the package was refused\n");
-        return 1;
-    }
-    for (int i = 0; i < 400 && got < want; i++) {
+    for (int r = 0; r < repeat; r++)
+        if (gzp_chain_broadcast_package(&c, txs, pl + cl, pl) != 0) {
+            fprintf(stderr, "FAIL: package %d was refused\n", r);
+            return 1;
+        }
+    for (int i = 0; i < 2400 && got < want; i++) {
         gz_event_t ev;
         if (gzp_chain_retry(&c) < 0) return 1;
         while (got < want && gzp_chain_take(&c, &ev)) {

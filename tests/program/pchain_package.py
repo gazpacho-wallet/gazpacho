@@ -116,12 +116,13 @@ threading.Thread(target=srv.serve_forever, daemon=True).start()
 url = "http://127.0.0.1:%d" % srv.server_address[1]
 
 
-def run(mode, first=False):
+def run(mode, first=False, repeat=0):
     MODE["m"] = mode
     with lock:
         del posts[:]
-    p = subprocess.run([EXE, url, PARENT, CHILD] + ([FIRST] if first else []), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                       timeout=120, text=True, errors="replace")
+    extra = [FIRST] if first else (["x%d" % repeat] if repeat else [])
+    p = subprocess.run([EXE, url, PARENT, CHILD] + extra, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                       timeout=240, text=True, errors="replace")
     res = [l.split() for l in p.stdout.splitlines() if l.startswith("result ")]
     res = [(r[1][5:], int(r[2][8:])) for r in res]
     with lock:
@@ -160,8 +161,11 @@ check(pr and cq and cq[0] > pr[0], "2b: the child queued only after the parent's
 # says so, with the server's reason, and so does the child's.
 rc, res, paths, bodies, out = run("refuse_alone")
 check(rc == 0, "2c: the driver ran")
-check(bodies == [PARENT, CHILD], "2c: the parent, then the child")
+# L-1 of the review of #130: a child is not sent after its parent was
+# refused alone; its result is a refusal all the same (two results).
+check(bodies == [PARENT], "2c: the parent only, no child after its refusal: %r" % bodies)
 check(res == [(TX_A, 2), (TX_SP, 2)], "2c: both refused, the parent's first: %r" % res)
+check("not sent: the parent was refused" in out, "2c: the child's refusal says why")
 check("outcome=refused reason=" in out and "min relay fee not met" in out,
       "2c: the refusal and the server's reason are written")
 
@@ -169,6 +173,15 @@ rc, res, paths, bodies, out = run("refuse")
 check(rc == 0, "3: the driver ran")
 check("/tx" not in paths, "3: no fallback when the endpoint answered: %r" % paths)
 check(res == [(TX_A, 2), (TX_SP, 2)], "3: two results, the parent's first, both refused: %r" % res)
+
+# L-b of the review of #130: more packages at once than the worker holds
+# (16) wait their turn instead of stopping the program; every one of them
+# gets its two results.
+rc, res, paths, bodies, out = run("package", repeat=20)
+check(rc == 0, "4: the driver ran")
+check(len(res) == 40 and res[0::2] == [(TX_A, 1)] * 20 and res[1::2] == [(TX_SP, 1)] * 20,
+      "4: twenty packages, forty results, each parent's before its child's: %d" % len(res))
+check("chain-package-full" not in out, "4: no package table full")
 
 srv.shutdown()
 if failures:
