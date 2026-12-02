@@ -65,6 +65,13 @@ static gz_status_t emit(gz_node_t *c, uint8_t kind, const char *id, const uint8_
     return gz_action_list_add(out, &a);
 }
 
+/* One object for another file's engine (the exit's factory object). */
+gz_status_t gz_view_object(gz_node_t *c, uint8_t kind, const char *id, const uint8_t *fields, size_t n,
+                           uint64_t *last, int force, gz_action_list_t *out)
+{
+    return emit(c, kind, id, fields, n, 0, last, force, out);
+}
+
 /* ---- a member's lobby (kind 2) ---------------------------------------------- */
 
 static int gate_state(const gz_node_t *c, const slot_t *s);
@@ -617,7 +624,8 @@ gz_status_t gz_view_start(gz_node_t *c, gz_action_list_t *out, int *done)
         c->slots[i].view.att_count = 0;
         st = slot_only(c, i, 1, out); /* the status once, at the end */
     } else {
-        st = gz_view_status(c, 1, out);
+        st = gz_xs_views(c, 1, out);   /* the exits' factory objects, then the status */
+        if (st == GZ_OK) st = gz_view_status(c, 1, out);
         *done = 1;
         c->view.start_step = 0;
     }

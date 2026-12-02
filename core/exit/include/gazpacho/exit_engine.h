@@ -231,6 +231,7 @@ typedef struct {
     gz_xe_port_t port;
     int have_plan, started, ended;
     uint8_t reason, ended_how;
+    uint32_t started_tip;                      /* exit_started's tip; 0 before */
     gz_xe_plan_t plan;
     uint32_t tip;
     int tip_known, tip_synced;

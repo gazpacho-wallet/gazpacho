@@ -623,6 +623,9 @@ struct gz_node {
     struct { uint8_t scope[32]; uint8_t why; } xs_mark[GZ_NODE_MAX_EXITS];  /* why a factory has no exit */
     unsigned xs_mark_next;
     gz_xe_plan_t xs_plan;              /* a plan being made at Live */
+    uint64_t xs_view_hash[GZ_NODE_MAX_EXITS];   /* each exit's factory object, as last emitted */
+    uint8_t xs_steps[34u * GZ_XE_MAX_STEPS];    /* its steps field, being made */
+    char xs_id[GZ_NODE_MAX_EXITS][24];          /* its id for the run when its lobby kept none */
 #ifdef GZ_TEST_KINDS
     struct { int used, has; uint8_t scope[32]; uint64_t bal; } xs_chan[GZ_NODE_MAX_EXITS];   /* the channel stand-in */
     const void *xs_arm_in;             /* the Live hand-off a test armed */
@@ -710,6 +713,7 @@ int gz_xs_on(const gz_node_t *c);
 void gz_xs_init(gz_node_t *c);
 gz_status_t gz_xs_load(gz_node_t *c, const gz_record_t *rec, gz_batch_id_t at);
 const gz_engine_ops_t *gz_xs_ops(void);
+gz_status_t gz_xs_views(gz_node_t *c, int force, gz_action_list_t *out);
 gz_status_t gz_c_call(gz_node_t *c, int eng, const gz_event_t *ev, gz_action_list_t *out);
 gz_status_t gz_c_bracket(gz_node_t *c, int eng, const gz_event_t *ev, gz_action_list_t *out);
 gz_status_t gz_c_node_bracket_begin(gz_node_t *c, gz_action_list_t *out);
@@ -841,6 +845,8 @@ gz_status_t gz_view_gone(gz_node_t *c, uint8_t kind, const char *id, uint64_t *l
 gz_status_t gz_view_status(gz_node_t *c, int force, gz_action_list_t *out);
 gz_status_t gz_view_slot(gz_node_t *c, int i, int force, gz_action_list_t *out);
 gz_status_t gz_view_start(gz_node_t *c, gz_action_list_t *out, int *done);
+gz_status_t gz_view_object(gz_node_t *c, uint8_t kind, const char *id, const uint8_t *fields, size_t n,
+                           uint64_t *last, int force, gz_action_list_t *out);
 
 /* api.c */
 gz_status_t gz_api_load(gz_node_t *c, const gz_record_t *rec);

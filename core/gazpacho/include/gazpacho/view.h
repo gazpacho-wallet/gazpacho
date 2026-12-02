@@ -171,8 +171,9 @@
  * `exit_progress` needs. The funding engine's fields (state, funding, tree,
  * dates) join it at integration, with codes of their own.
  * Emitted after the save of the state it shows (node.h rule 8) and at every
- * start (rule 7). A factory with no local id (none kept for its lobby) takes
- * one for the run, as a discovered lobby does. */
+ * start (rule 7). Its id is its lobby's local id; a factory whose lobby's id
+ * is no longer kept takes "fac_" and 16 hex digits for the run (P4 review
+ * point: the factory's own lasting id comes with the funding engine). */
 #define GZ_VFA_FINGERPRINT         6   /* 32 */
 #define GZ_VFA_EXIT                30  /* u8: GZ_VFA_EXIT_* */
 #define GZ_VFA_EXIT_STARTED        32  /* u32: the tip at the start (started_height); absent before */

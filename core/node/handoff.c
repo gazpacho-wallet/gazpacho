@@ -190,6 +190,7 @@ gz_status_t gz_c_bracket(gz_node_t *c, int eng, const gz_event_t *ev, gz_action_
      * after the signing engine's, the same for each lobby an outcome reached. */
     if (st == GZ_OK && eng >= ENG_SLOT0) st = gz_ls_after(c, eng - ENG_SLOT0, out);
     if (st == GZ_OK && eng == ENG_SIGN) st = gz_sg_after(c, out);
+    if (st == GZ_OK && eng == ENG_EXIT) st = gz_xs_views(c, 0, out);   /* after its saves (rule 8) */
     if (st != GZ_OK) {
         c->bracket_on = 0;
         return st;
@@ -211,6 +212,7 @@ gz_status_t gz_c_resume(gz_node_t *c, int eng, gz_action_list_t *out, int *more)
     gz_status_t st = call(c, eng, OP_RESUME, NULL, 0, out, more);
     if (st == GZ_OK && eng >= ENG_SLOT0) st = gz_ls_after(c, eng - ENG_SLOT0, out);
     if (st == GZ_OK && eng == ENG_SIGN) st = gz_sg_after(c, out);
+    if (st == GZ_OK && eng == ENG_EXIT) st = gz_xs_views(c, 0, out);
     if (st != GZ_OK) {
         c->bracket_on = 0;
         return st;

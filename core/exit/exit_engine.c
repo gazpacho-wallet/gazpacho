@@ -1373,6 +1373,7 @@ gz_status_t gz_xe_begin(gz_xe_t *x, const gz_xe_plan_t *plan, uint8_t reason, gz
     k++;
     if ((st = save(out, r, k)) != GZ_OK) return st;
     x->started = 1;
+    x->started_tip = x->tip;
     x->reason = reason;
     if ((st = set_watches(x, out)) != GZ_OK) return st;
     return decide(x, out);
@@ -1417,6 +1418,7 @@ gz_status_t gz_xe_load(void *e, const gz_record_t *rec, gz_batch_id_t at)
         if (x->started || !fields_ok(s, f_started, sizeof f_started) || !field(s, SR_WHY, 1, &v)) return GZ_ERR_CORRUPT;
         x->started = 1;
         x->reason = v.data[0];
+        if (field(s, SR_TIP, 4, &v)) x->started_tip = gz_get_u32(v.data);
         return GZ_OK;
     case GZ_XE_REC_STEP: {
         uint16_t i;
