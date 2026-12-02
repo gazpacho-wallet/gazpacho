@@ -13,6 +13,12 @@
  *                       tip is N blocks above the tip it was held at (S6);
  *                       the engine's spend-backs of its inputs are held for
  *                       good, so that the funding can still be mined late.
+ *   --test-replace-funding SATKVB
+ *                       right after the funding is queued, a replacement of it
+ *                       is queued too (S8): the wallet's spend-back builder
+ *                       (the engine's own, funding.h) spends the funding's
+ *                       input 0 back to the host at SATKVB sat/kvB, as one
+ *                       transaction that conflicts with the funding.
  *
  * The funding is known by its txid: a plan the wallet port signed (the
  * engine broadcasts what sign_plan gave it, at once). A spend-back is a
@@ -37,6 +43,9 @@ const gz_wallet_port_t *gzp_fault_port(const gzp_options_t *o, const gz_wallet_p
 /* A BROADCAST action: 1 if a switch took it (it is not sent), 0 to send it as
  * usual. */
 int gzp_fault_broadcast(gzp_chain_t *c, const gzp_options_t *o, const uint8_t *tx, size_t len);
+/* After a BROADCAST action was sent (queued through `c`): what a switch sends
+ * right after it. */
+void gzp_fault_after_broadcast(gzp_chain_t *c, const gzp_options_t *o, const uint8_t *tx, size_t len);
 /* A chain event the node has been given: a new tip may send what is held
  * (through `c`, as a BROADCAST would). */
 void gzp_fault_chain(gzp_chain_t *c, const gzp_options_t *o, const gz_event_t *ev);

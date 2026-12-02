@@ -19,6 +19,8 @@
  * funding held for later (--test-fund-after-blocks) keeps its bytes. */
 static struct {
     uint8_t txid[32];
+    uint8_t plan_id[32];  /* the txid as the engine names the plan (sign_plan, spend_back) */
+    int replaced;         /* --test-replace-funding: its replacement was queued */
     uint8_t in[FT_INPUTS][36];
     size_t n_in;
     uint8_t *held;        /* the signed bytes, while held */
@@ -80,6 +82,7 @@ static int noting_sign_plan(void *ctx, const uint8_t txid[32], uint8_t *out, siz
     if (ok && *out_len <= cap && gz_txid_from_raw(out, *out_len, id) && funding_of(id) < 0 && n_ft < FT_FUNDINGS) {
         int n = inputs_of(out, *out_len, ft[n_ft].in, FT_INPUTS);
         memcpy(ft[n_ft].txid, id, 32);
+        memcpy(ft[n_ft].plan_id, txid, 32);
         ft[n_ft].n_in = n > 0 ? (size_t)n : 0;
         n_ft++;
     }
@@ -88,7 +91,7 @@ static int noting_sign_plan(void *ctx, const uint8_t txid[32], uint8_t *out, siz
 
 const gz_wallet_port_t *gzp_fault_port(const gzp_options_t *o, const gz_wallet_port_t *real)
 {
-    if (!real || !(o->test_never_fund || o->test_fund_after_blocks)) return real;
+    if (!real || !(o->test_never_fund || o->test_fund_after_blocks || o->test_replace_funding)) return real;
     real_port = *real;
     noting_port = *real;
     noting_port.sign_plan = noting_sign_plan;
@@ -135,6 +138,47 @@ int gzp_fault_broadcast(gzp_chain_t *c, const gzp_options_t *o, const uint8_t *t
         return 1;
     }
     return 0;
+}
+
+/* --test-replace-funding: the funding's input 0 spent back to the host by the
+ * wallet's spend-back builder, at the switch's rate on its own size (asked
+ * again until the fee matches, as the engine's make_spend_back does). */
+static void replace(gzp_chain_t *c, const gzp_options_t *o, int i)
+{
+    static uint8_t tx[GZ_FUND_MAX_SPEND_BACK];
+    size_t len = 0;
+    uint64_t vsize = 111, fee = 0, need;
+    uint8_t id[32];
+    char hex[65], f[65];
+    txid_hex(ft[i].txid, f);
+    ft[i].replaced = 1;
+    for (int round = 0; round < 4; round++) {
+        need = (vsize * (uint64_t)o->test_replace_funding + 999) / 1000;
+        if (need == fee) break;
+        fee = need;
+        if (!real_port.spend_back(real_port.ctx, ft[i].plan_id, 0, fee, tx, sizeof tx, &len) || len > sizeof tx ||
+            !gz_fund_tx_vsize(tx, len, &vsize, NULL)) {
+            gzp_log("test-replace-funding failed funding=%s why=spend-back", f);
+            return;
+        }
+    }
+    if ((vsize * (uint64_t)o->test_replace_funding + 999) / 1000 != fee || !gz_txid_from_raw(tx, len, id)) {
+        gzp_log("test-replace-funding failed funding=%s why=fee", f);
+        return;
+    }
+    txid_hex(id, hex);
+    gzp_log("test-replace-funding sent txid=%s funding=%s fee=%llu vsize=%llu", hex, f, (unsigned long long)fee,
+            (unsigned long long)vsize);
+    if (gzp_chain_broadcast(c, tx, len) != 0) gzp_log("test-replace-funding not-queued txid=%s", hex);
+}
+
+void gzp_fault_after_broadcast(gzp_chain_t *c, const gzp_options_t *o, const uint8_t *tx, size_t len)
+{
+    uint8_t id[32];
+    int i;
+    if (!o->test_replace_funding || !gz_txid_from_raw(tx, len, id) || (i = funding_of(id)) < 0 || ft[i].replaced)
+        return;
+    replace(c, o, i);
 }
 
 void gzp_fault_chain(gzp_chain_t *c, const gzp_options_t *o, const gz_event_t *ev)
