@@ -1995,6 +1995,18 @@ static void h11_say(const harness_t *h, const gz_sign_round_t *nx)
            sent_abort_for(h, 2, nx->id), h_find(h, 2, nx->id) != NULL, (unsigned)h->p[2].e->counters[GZ_SIGN_COUNT_REJECTED],
            (unsigned)h->p[2].e->counters[GZ_SIGN_COUNT_IGNORED], nx->state, nx->def.n_participants, (unsigned)nx->attempt,
            (unsigned)props, (unsigned)last, (unsigned)h->n_sent, (unsigned)h->nq);
+    for (int k = 0; k < GZ_SIGN_MAX_ROUNDS; k++) {
+        const gz_sign_round_t *o = &h->p[0].e->rounds[k];
+        if (o->state != GZ_SIGN_ROUND_FREE)
+            printf("  h11: host round %02x%02x attempt %u state %d parts %d; member 2 answered %d\n", o->id[0], o->id[1], (unsigned)o->attempt,
+                   o->state, o->def.n_participants, sent_abort_for(h, 2, o->id));
+    }
+    for (size_t i = 0; i < h->n_sent; i++) {
+        gz_sign_msg_t m;
+        if (h->sent[i].party == 2 && gz_sign_decode(h->sent[i].b, h->sent[i].len, &m) && m.kind == GZ_SIGN_MSG_ABORT)
+            printf("  h11: member 2 abort at %u: round %02x%02x reason %u\n", (unsigned)i, m.round_id ? m.round_id[0] : 0,
+                   m.round_id ? m.round_id[1] : 0, (unsigned)m.reason);
+    }
 }
 
 /* Review B of #122, M1: H11 checked by the member. Beside an attempt it acked (Complete), a next
