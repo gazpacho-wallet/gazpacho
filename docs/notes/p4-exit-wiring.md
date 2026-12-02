@@ -7,7 +7,7 @@ Slice 1.5 plan item P4 (`docs/SLICE-1.5-PLAN.md`), the part that lives in `core/
 | Piece | Where | What |
 |---|---|---|
 | `ENG_EXIT` | `internal.h` engine list | One node-wide engine, after `ENG_SIGN`; `ENG_N` goes from 12 to 13, within the 16-bit masks |
-| Exit table | `exitslot.c` (new) | Up to `GZ_NODE_MAX_EXITS` (4, proposed) concurrent factory exits, each a `gz_xe_t` keyed by scope |
+| Exit table | `exitslot.c` (new) | Up to `GZ_NODE_MAX_EXITS` (4, decided) concurrent factory exits, each a `gz_xe_t` keyed by scope, in the caller's exit memory (decided: section 2) |
 | Areas | `handoff.c`, `gz_c_area` | The engine owns area 0x0007 (Exit) and reads and writes 0x0008 (Watch, `spend_seen`): the composite routes both to it at load. Its timers and commands use 0x0007 |
 | Broadcasts | `handoff.c` | `BROADCAST` and `BROADCAST_PACKAGE` allowed from areas Funding and Exit; any other engine is still a bug |
 | Watch budget | `node.h`, static assertion | `GZ_NODE_EXIT_WATCHES`: per member exit 2·(D + 2) (each step's input and anchor) plus the txid watches a failed watch adds (D + 2): 3·(D + 2) = 30 at D = 8, the deepest a 256-member tree reaches. 4 exits: 120. `GZ_NODE_MAX_WATCHES` grows from 112 to 232 |
@@ -17,7 +17,7 @@ Slice 1.5 plan item P4 (`docs/SLICE-1.5-PLAN.md`), the part that lives in `core/
 
 ## 2. Memory
 
-`gz_xe_t` is about 0.6 MB (a plan of up to 800 nodes for the host, 34 steps). The composite is caller-allocated (`gz_node_size()`), and four exits inside it would make it about 2.5 MB larger. **Proposed:** the exit table is not in `gz_node_t`. The program hands the node a caller-allocated array of `gz_xe_t` in `gz_node_config_t` (`exits`, `n_exits`), as it already hands ports. A test can give fewer. With none given, leave-alone answers 503 `exit_unavailable`. **Owner to confirm**; the alternative, a member-only `gz_xe_t` sized for 34 nodes (about 30 KB each), needs a second plan type.
+`gz_xe_t` is about 0.6 MB (a plan of up to 800 nodes for the host, 34 steps). The composite is caller-allocated (`gz_node_size()`), and four exits inside it would make it about 2.5 MB larger. **Decided (2026-12-02):** the exit table is not in `gz_node_t`. The program hands the node a caller-allocated array of `gz_xe_t` in `gz_node_config_t` (`exits`, `n_exits`), as it already hands ports. A test can give fewer. With none given, leave-alone answers 503 `exit_unavailable`. **Owner to confirm**; the alternative, a member-only `gz_xe_t` sized for 34 nodes (about 30 KB each), needs a second plan type.
 
 ## 3. The M5 gate from real state
 
@@ -42,5 +42,5 @@ The member's held tree and its final signatures are the signing engine's (`round
 
 - **Memory** (section 2).
 - **`GZ_NODE_MAX_EXITS`:** 4 proposed. A member rarely leaves more than one factory at once.
-- **The host's side (P5):** its tree-wide watches (up to 2,400) do not fit any static budget. P5 needs its own design: watching only the frontier, as the engine already does, is still too much for a 256-member tree at once.
+- **The host's side (P5) needs its own watch design** (decided 2026-12-02). The P4 budget, `GZ_NODE_EXIT_WATCHES`, covers **member exits only**. A host's tree-wide watches (up to 2,400) fit no static budget; even watching only the frontier, as the engine already does, is too much for a 256-member tree at once. Recorded in CONCERNS.
 - **`exit_step_late`:** today a log notice. Should it also be an attention item in the view (`local-api.md` 10.2)?
