@@ -1068,6 +1068,79 @@ static void test_s2_end_to_end(void)
     h_free(&h);
 }
 
+/* ---- 13. the crypto re-check of #135: a Live factory never left without a plan ---- */
+
+/* The plan made at the member's ack, before Live (the lobby and the round
+ * still held): leave-alone waits for Live (409 not_live), then works. */
+static void test_plan_before_live(void)
+{
+    h_t h;
+    int m0 = -1;
+    build(4);
+    t1_terms(&TERMS);
+    TERMS.target = 16;
+    real_sign_tree();
+    for (uint32_t i = 0; i < NMEM && m0 < 0; i++)
+        if (P.depth[i] == 2) m0 = (int)i;
+    if (m0 < 0) { CHECK(0); return; }
+    node_with_signing(&h);
+    inject(&h, (uint32_t)m0, GZ_SIGN_ROUND_COMPLETE, 1, 1);
+    gz_xs_want_plan((gz_node_t *)h.n, SCOPE);                 /* as the ack asks it */
+    chain_ev(&h, GZ_CHAIN_NEW_TIP, 290000);
+    CHECK(h_records_of(&h, GZ_XE_REC_PLAN) == 1);
+    size_t m = h_mark(&h);
+    leave(&h, GZ_CMD_LEAVE_ALONE);
+    CHECK(h_said(&h, m, "result 409 not_live"));
+    live_from_signing(&h);                                    /* Live: said and saved */
+    CHECK(h_records_of(&h, GZ_XS_REC_LIVE) == 1);
+    CHECK(h_records_of(&h, GZ_XE_REC_PLAN) == 1);             /* the plan it had */
+    m = h_mark(&h);
+    leave(&h, GZ_CMD_LEAVE_ALONE);
+    CHECK(h_said(&h, m, "result 202"));
+    CHECK_NO_NODE_ERROR(&h);
+    h_free(&h);
+}
+
+/* Live with no plan (no round held): said in the factory object, 409
+ * no_exit_plan, kept across a restart, and made once the inputs come. */
+static void test_live_without_plan(void)
+{
+    h_t h;
+    int m0 = -1;
+    build(4);
+    t1_terms(&TERMS);
+    TERMS.target = 16;
+    real_sign_tree();
+    for (uint32_t i = 0; i < NMEM && m0 < 0; i++)
+        if (P.depth[i] == 2) m0 = (int)i;
+    if (m0 < 0) { CHECK(0); return; }
+    node_with_signing(&h);
+    h.on_view = tap;
+    VF_N = 0;
+    live_from_signing(&h);                                    /* nothing held: no plan */
+    CHECK(h_records_of(&h, GZ_XS_REC_LIVE) == 1 && h_records_of(&h, GZ_XE_REC_PLAN) == 0);
+    CHECK(VF_N >= 1 && vf_u8(GZ_VFA_EXIT) == GZ_VFA_EXIT_MISSING);
+    size_t m = h_mark(&h);
+    leave(&h, GZ_CMD_LEAVE_ALONE);
+    CHECK(h_said(&h, m, "result 409 no_exit_plan"));
+    VF_N = 0;
+    CHECK(h_restart(&h) == GZ_OK);                            /* known Live after a start */
+    CHECK(VF_N >= 1 && vf_u8(GZ_VFA_EXIT) == GZ_VFA_EXIT_MISSING);
+    m = h_mark(&h);
+    leave(&h, GZ_CMD_LEAVE_ALONE);
+    CHECK(h_said(&h, m, "result 409 no_exit_plan"));
+    inject(&h, (uint32_t)m0, GZ_SIGN_ROUND_LIVE, 1, 1);       /* the inputs come back */
+    chain_ev(&h, GZ_CHAIN_NEW_TIP, 290000);                   /* tried again at the tip */
+    CHECK(h_records_of(&h, GZ_XE_REC_PLAN) == 1);
+    CHECK(vf_u8(GZ_VFA_EXIT) == GZ_VFA_EXIT_READY);
+    chain_ev(&h, GZ_CHAIN_NEW_TIP, 290001);
+    m = h_mark(&h);
+    leave(&h, GZ_CMD_LEAVE_ALONE);
+    CHECK(h_said(&h, m, "result 202"));
+    CHECK_NO_NODE_ERROR(&h);
+    h_free(&h);
+}
+
 int main(void)
 {
     test_sizes();
@@ -1086,6 +1159,8 @@ int main(void)
     test_unknown_records();
     test_watch_budget();
     test_s2_end_to_end();
+    test_plan_before_live();
+    test_live_without_plan();
     free(EXIT_MEM);
     return check_done();
 }
