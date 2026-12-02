@@ -239,6 +239,9 @@ static uint64_t outward_digest(const gz_action_t *a)
         h = fnv_number(h, a->u.connect.key_index, 4);
     } else if (a->kind == GZ_ACTION_BROADCAST) {
         h = fnv(h, a->u.broadcast.tx.data, a->u.broadcast.tx.len);
+    } else if (a->kind == GZ_ACTION_BROADCAST_PACKAGE) {
+        h = fnv_number(h, a->u.broadcast_package.parent_len, 4);
+        h = fnv(h, a->u.broadcast_package.txs.data, a->u.broadcast_package.txs.len);
     } else {
         h = fnv_number(h, a->u.notify.code, 4);
         h = fnv(h, a->u.notify.bytes.data, a->u.notify.bytes.len);
@@ -1042,6 +1045,16 @@ void sim_execute(sim_t *sim, uint32_t index, const gz_action_t *a)
         note_left(s, a);
         chain_broadcast(sim, index, a->u.broadcast.tx);
         break;
+    case GZ_ACTION_BROADCAST_PACKAGE: {   /* the pretend chain takes the two in order */
+        gz_bytes_t p = a->u.broadcast_package.txs, ch = p;
+        note_left(s, a);
+        p.len = a->u.broadcast_package.parent_len;
+        ch.data += p.len;
+        ch.len -= p.len;
+        chain_broadcast(sim, index, p);
+        chain_broadcast(sim, index, ch);
+        break;
+    }
     case GZ_ACTION_NOTIFY:
         note_left(s, a);
         trace(sim, "notify node=%u code=%u len=%zu digest=%016llx", index, a->u.notify.code, a->u.notify.bytes.len,
@@ -1268,6 +1281,8 @@ static int action_holds_secret(const slot_t *s, const gz_action_t *a)
                                           holds_secret(s, a->u.disconnect.link.remote.key, 33);
     case GZ_ACTION_SET_SEATED:     return holds_secret(s, a->u.set_seated.member.key, 33);
     case GZ_ACTION_BROADCAST:      return holds_secret(s, a->u.broadcast.tx.data, a->u.broadcast.tx.len);
+    case GZ_ACTION_BROADCAST_PACKAGE:
+        return holds_secret(s, a->u.broadcast_package.txs.data, a->u.broadcast_package.txs.len);
     case GZ_ACTION_NOTIFY:         return holds_secret(s, a->u.notify.bytes.data, a->u.notify.bytes.len);
     case GZ_ACTION_WATCH_SCRIPT:   return 0; /* retired */
     case GZ_ACTION_WATCH_TX:       return holds_secret(s, a->u.watch_tx.txid, 32);

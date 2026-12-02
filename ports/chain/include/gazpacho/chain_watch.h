@@ -179,6 +179,10 @@ typedef struct gz_chainw_event {
   bool replaced;
   bool in_mempool;
   bool outpoint_watch; /* SYNCED: an outpoint watch, else a transaction watch */
+  /* SYNCED, WATCH_FAILED, WATCH_PENDING: the tag of the watch's latest
+   * setting (gz_chainw_watch_tx_tagged, gz_chainw_watch_outpoint_tagged), 0
+   * if none */
+  uint32_t tag;
   gz_chain_result sources;
   gz_chainw_broadcast_info broadcast;
 } gz_chainw_event;
@@ -317,6 +321,17 @@ GZ_CHAINW_MUST_CHECK int gz_chainw_watch_tx(gz_chainw *w, const uint8_t txid[GZ_
  */
 GZ_CHAINW_MUST_CHECK int gz_chainw_watch_outpoint(gz_chainw *w, const uint8_t txid[GZ_HASH_LEN], uint32_t vout,
                              uint32_t depth, unsigned flags);
+/* The same, with a tag (L9 of the review of #104): the watch's SYNCED,
+ * WATCH_FAILED and WATCH_PENDING events carry `tag` until it is set again.
+ * One request, as for an untagged watch (review A of #132, L1: a tag sent as
+ * a request of its own doubled every start's requests and filled small
+ * queues). A tag of 0 is no tag. */
+GZ_CHAINW_MUST_CHECK int gz_chainw_watch_tx_tagged(gz_chainw *w, const uint8_t txid[GZ_HASH_LEN], uint32_t depth,
+                                                   unsigned flags, uint32_t tag);
+GZ_CHAINW_MUST_CHECK int gz_chainw_watch_outpoint_tagged(gz_chainw *w, const uint8_t txid[GZ_HASH_LEN],
+                                                         uint32_t vout, uint32_t depth, unsigned flags,
+                                                         uint32_t tag);
+
 /* Drop a watch. No event follows for it, except those already queued.
  * Dropping a watch that is not set is not an error. */
 GZ_CHAINW_MUST_CHECK int gz_chainw_unwatch_tx(gz_chainw *w, const uint8_t txid[GZ_HASH_LEN]);

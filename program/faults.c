@@ -259,7 +259,7 @@ static void replace(gzp_chain_t *c, const gzp_options_t *o, int i)
     txid_hex(id, hex);
     gzp_log("test-replace-funding sent txid=%s funding=%s fee=%llu vsize=%llu", hex, f, (unsigned long long)fee,
             (unsigned long long)vsize);
-    if (gzp_chain_broadcast(c, tx, len) != 0) gzp_log("test-replace-funding not-queued txid=%s", hex);
+    if (gzp_chain_broadcast(c, tx, len, NULL) != 0) gzp_log("test-replace-funding not-queued txid=%s", hex);
 }
 
 void gzp_fault_after_broadcast(gzp_chain_t *c, const gzp_options_t *o, const uint8_t *tx, size_t len)
@@ -288,7 +288,7 @@ void gzp_fault_chain(gzp_chain_t *c, const gzp_options_t *o, const gz_event_t *e
         if (h < ft[i].until) continue;
         ft[i].sent = 1;
         gzp_log("test-fund-late sent txid=%s tip=%u until=%u", hex, (unsigned)h, (unsigned)ft[i].until);
-        if (gzp_chain_broadcast(c, ft[i].held, ft[i].held_len) != 0) gzp_log("test-fund-late not-queued txid=%s", hex);
+        if (gzp_chain_broadcast(c, ft[i].held, ft[i].held_len, NULL) != 0) gzp_log("test-fund-late not-queued txid=%s", hex);
         free(ft[i].held);
         ft[i].held = NULL;
     }

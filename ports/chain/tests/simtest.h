@@ -119,6 +119,7 @@ static inline void st_format(const sim_world *w, const gz_chainw_event *ev, char
         snprintf(out, cap, "synced %s:%u", st_tx_name(w, ev->outpoint_txid), ev->outpoint_vout);
       else
         snprintf(out, cap, "synced %s", st_tx_name(w, ev->txid));
+      if (ev->tag) snprintf(out + strlen(out), cap - strlen(out), " tag=%u", (unsigned)ev->tag);
       break;
     default: snprintf(out, cap, "unknown-kind-%d", (int)ev->kind); break;
   }

@@ -355,6 +355,7 @@ static uint8_t BC[8192][32];
 static uint32_t BC_TIP[8192];
 static size_t NBC;
 static int DROP_BCAST;
+static size_t NPKG, NPLAIN;               /* packages and plain broadcasts carried out */
 static char LOGS[512][96];
 static size_t NLOG;
 static uint64_t DIGEST;
@@ -484,6 +485,7 @@ static void exec(void *ctx, const gz_action_t *a)
         PEND[NPEND++] = a->u.save.batch;
         break;
     case GZ_ACTION_BROADCAST:
+        NPLAIN++;
         mix(a->u.broadcast.tx.data, a->u.broadcast.tx.len);
         if (DROP_BCAST) break;
         if (NBC == sizeof BC / sizeof BC[0]) abort();
@@ -491,6 +493,22 @@ static void exec(void *ctx, const gz_action_t *a)
         BC_TIP[NBC++] = TIP;
         chain_broadcast(a->u.broadcast.tx.data, a->u.broadcast.tx.len);
         break;
+    case GZ_ACTION_BROADCAST_PACKAGE: {   /* the parent, then its child (action.h, PACKAGES) */
+        const uint8_t *t = a->u.broadcast_package.txs.data;
+        size_t pl = a->u.broadcast_package.parent_len, cl = a->u.broadcast_package.txs.len - pl;
+        NPKG++;
+        mix(&pl, sizeof pl);
+        mix(t, pl + cl);
+        if (DROP_BCAST) break;
+        if (NBC + 2 > sizeof BC / sizeof BC[0]) abort();
+        txid_of(t, pl, BC[NBC]);
+        BC_TIP[NBC++] = TIP;
+        chain_broadcast(t, pl);
+        txid_of(t + pl, cl, BC[NBC]);
+        BC_TIP[NBC++] = TIP;
+        chain_broadcast(t + pl, cl);
+        break;
+    }
     case GZ_ACTION_WATCH_OUTPOINT:
     case GZ_ACTION_WATCH_TX: {
         int is_tx = a->kind == GZ_ACTION_WATCH_TX;
@@ -805,7 +823,7 @@ static void reset_chain(void)
 static void reset_engine(void)
 {
     gz_xe_port_t port = { fake_sweep, NULL };
-    NJ = 0; JUSED = 0; NPEND = 0; NBC = 0; NLOG = 0; NW = 0; NCALL = 0; NRES = 0;
+    NJ = 0; JUSED = 0; NPEND = 0; NBC = 0; NLOG = 0; NW = 0; NCALL = 0; NRES = 0; NPKG = 0; NPLAIN = 0;
     DIGEST = 14695981039346656037ull;
     DROP_BCAST = 0; MODE = 0; VERIFY_OK = 1;
     CHECK(gz_xe_init(&X, SCOPE, &port) == GZ_OK);
@@ -854,6 +872,8 @@ static void restart(gz_action_kind_t first[2])
     memset(FIRST_TXID, 0, 32);
     if (L.count > 0 && L.slots[0].kind == GZ_ACTION_BROADCAST)
         txid_of(L.slots[0].u.broadcast.tx.data, L.slots[0].u.broadcast.tx.len, FIRST_TXID);
+    if (L.count > 0 && L.slots[0].kind == GZ_ACTION_BROADCAST_PACKAGE)
+        txid_of(L.slots[0].u.broadcast_package.txs.data, L.slots[0].u.broadcast_package.parent_len, FIRST_TXID);
     submit();
     deliver_results();
     tip_events();
@@ -1207,6 +1227,7 @@ static void test_member_path(uint32_t n, uint8_t d)
         CHECK(journal_step(i) == GZ_XE_ST_BURIED);
     }
     CHECK(n_watches() == 0);                                        /* every watch dropped */
+    CHECK(NPLAIN == 0 && NPKG >= PLAN.n_steps);                     /* each step with its child as one package (M6) */
     CHECK(journal_class(&FUND, GZ_XE_S1));
     CHECK(!has_log("exit_step_late") && !has_log("exit_step_held_back"));
     {
@@ -1289,7 +1310,7 @@ static void test_restart(uint32_t n, uint8_t d)
     chain_mine();                                                   /* while down */
     size_t mark = NBC;
     restart(first);
-    CHECK(first[0] == GZ_ACTION_BROADCAST && first[1] == GZ_ACTION_BROADCAST);   /* the sent step and its child first */
+    CHECK(first[0] == GZ_ACTION_BROADCAST_PACKAGE);                 /* the sent step and its child first, as one package */
     CHECK(memcmp(FIRST_TXID, step_txid(2), 32) == 0);
     CHECK(count_bcast_after(step_txid(0), mark) == 0 && count_bcast_after(step_txid(1), mark) == 0);
     run_until_end(40);
@@ -1526,9 +1547,17 @@ static void test_classes(void)
         chain_mine();
         tip_events();
         begin(GZ_XE_WHY_USER);
-        CHECK(ended(&how) && how == GZ_XE_END_UNEXPLAINED);
+        /* Audit A, M1: an unknown spend marks the member at risk, once, and
+         * the exit goes on rebroadcasting its step: rebroadcasting a double
+         * spend is free and harmless, and wins if the view was wrong. */
+        CHECK(!ended(&how));
         CHECK(journal_class(&o, GZ_XE_S8) && !journal_class(&o, GZ_XE_S2));
-        CHECK(has_log("unexplained_spend"));
+        CHECK(count_log("unexplained_spend") == 1);
+        size_t mark = NBC;
+        block();
+        block();
+        CHECK(count_bcast_after(step_txid(1), mark) >= 2);
+        CHECK(!ended(&how) && count_log("unexplained_spend") == 1);
     }
 
     /* S8 at one confirmation, then gone in a reorganisation: classified, but
@@ -1547,6 +1576,7 @@ static void test_classes(void)
         block();                                                    /* the stranger at 1 confirmation */
         CHECK(journal_class(&o, GZ_XE_S8));
         CHECK(!ended(NULL));
+        CHECK(count_log("unexplained_spend") == 0);                /* no alarm before B (M1) */
         chain_unconfirm(forced);
         tip_events();                                               /* the same height, another block */
         chain_vanish(forced);
@@ -1678,15 +1708,40 @@ static void test_failed(void)
     CHECK(journal_step_count(0, GZ_XE_ST_SENT, jmark) == 0);
     CHECK(journal_count(GZ_XE_REC_STEP) > steps_before);
 
-    /* The funding spent long ago by something else: at risk, the end. */
+    /* The funding spent long ago by something else: at risk, and the exit goes on. */
     fresh_member(4, 2, &m);
     chain_force(&FUND);
     for (int i = 0; i < 3; i++) chain_mine();
     FAIL_OP[N_FAIL_OP++] = FUND;
     tip_events();
     begin(GZ_XE_WHY_USER);
-    CHECK(ended(&how) && how == GZ_XE_END_UNEXPLAINED);
-    CHECK(NBC == 0 && has_log("exit_watch_failed") && has_log("unexplained_spend"));
+    /* M1: the funding has no host path, so its spend is unknown (S8): at
+     * risk, and the root is still sent, every tip. */
+    CHECK(!ended(&how));
+    CHECK(has_log("exit_watch_failed") && count_log("unexplained_spend") == 1);
+    {
+        size_t mark = NBC;
+        block();
+        CHECK(count_bcast_after(step_txid(0), mark) >= 1);
+    }
+
+    /* M1: step 1's input spent long ago by something other than step 1 (its
+     * input watch and step 1's txid watch both say so, with no height): the
+     * only other spend the member signed for is the host's timeout leaf, so
+     * this is the host's lawful sweep (S2), the end, and no alarm. */
+    fresh_member(4, 2, &m);
+    confirm_prefix(1);
+    {
+        gz_outpoint_t o;
+        input_op(&PLAN, 1, &o);
+        chain_force(&o);
+        for (int i = 0; i < 3; i++) chain_mine();
+        FAIL_OP[N_FAIL_OP++] = o;
+        tip_events();
+        begin(GZ_XE_WHY_USER);
+        CHECK(ended(&how) && how == GZ_XE_END_HOST_TIMEOUT);
+        CHECK(!has_log("unexplained_spend") && first_bcast(step_txid(1)) < 0);
+    }
 
     /* The host: a root output spent long ago by something else is never swept. */
     host_plan(4, NULL);
@@ -2057,13 +2112,40 @@ static void test_floor(void)
     /* At 10 sat/vB not even the package: refused every block, held back. */
     fresh_member(4, 2, &m);
     FLOOR = 10000;
-    begin(GZ_XE_WHY_USER);
-    for (int i = 0; i < 8; i++) block();
+    begin(GZ_XE_WHY_USER);                                          /* the first send, at tip T0 */
+    /* The parent and its child are both refused at every tip: one refusal
+     * a tip counts, so held back after A tips' sends, not A/2 (L-1 of the
+     * review of #130). */
+    for (uint32_t i = 0; i + 2 < PLAN.c.A; i++) block();           /* sends at T0 .. T0 + A - 2 */
+    CHECK(count_log("exit_step_held_back") == 0);
+    block();                                                        /* the A-th */
+    CHECK(count_log("exit_step_held_back") == 1);
+    for (int i = 0; i < 3; i++) block();
     CHECK(tx_find(step_txid(0)) < 0);
     CHECK(count_log("exit_step_held_back") == 1);
     FLOOR = 0;
     run_until_end(40);
     CHECK(ended(&how) && how == GZ_XE_END_TREE_PATH_DONE);
+}
+
+/* L-a of the review of #130: a stranger's child holds the root's anchor and
+ * the root stays in the mempool; our child is refused at every tip while the
+ * root itself is accepted (already there). Those refusals count too (5.4,
+ * held back). */
+static void test_child_held_back(void)
+{
+    int m;
+    gz_outpoint_t a;
+    fresh_member(4, 2, &m);
+    memcpy(HOLD, step_txid(0), 32);
+    HOLD_ON = 1;                                                    /* the root is not mined */
+    begin(GZ_XE_WHY_USER);
+    memcpy(a.txid, step_txid(0), 32);
+    a.vout = PLAN.node[PLAN.step[0].node].n_out - 1u;
+    chain_force(&a);                                                /* evicts our child */
+    for (int i = 0; i < 8; i++) block();
+    CHECK(count_log("exit_step_held_back") == 1);
+    HOLD_ON = 0;
 }
 
 /* ---- 16. a late step ------------------------------------------------------- */
@@ -2151,6 +2233,7 @@ int main(void)
     test_old_sweep();
     test_pending_anchor();
     test_late();
+    test_child_held_back();
     test_256();
     {
         uint64_t a = one_run(), b = one_run();

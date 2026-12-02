@@ -226,6 +226,31 @@ static void test_unwatch(void)
     CHECK(gz_action_list_add(&list, &a) == GZ_ERR_ARGUMENT && list.count == 0);
 }
 
+/* BROADCAST_PACKAGE (the review of #104, M6): the two transactions copied as
+ * one byte string, the parent's length 1 to txs.len - 1. */
+static void test_package(void)
+{
+    gz_action_t slots[2];
+    uint8_t bytes[64], txs[10] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
+    gz_action_list_t list;
+    gz_action_t a = {.kind = GZ_ACTION_BROADCAST_PACKAGE};
+    gz_action_list_init(&list, slots, 2, bytes, sizeof bytes);
+    a.u.broadcast_package.txs = (gz_bytes_t){txs, 10};
+    a.u.broadcast_package.parent_len = 6;
+    CHECK(gz_action_list_add(&list, &a) == GZ_OK && list.count == 1);
+    txs[0] = 99;                                                    /* a deep copy */
+    CHECK(list.slots[0].u.broadcast_package.txs.data != txs && list.slots[0].u.broadcast_package.txs.data[0] == 1);
+    CHECK(list.slots[0].u.broadcast_package.txs.len == 10 && list.slots[0].u.broadcast_package.parent_len == 6);
+    a.u.broadcast_package.parent_len = 0;                           /* no parent */
+    CHECK(gz_action_list_add(&list, &a) == GZ_ERR_ARGUMENT && list.count == 1);
+    a.u.broadcast_package.parent_len = 10;                          /* no child */
+    CHECK(gz_action_list_add(&list, &a) == GZ_ERR_ARGUMENT && list.count == 1);
+    a.u.broadcast_package.parent_len = 11;
+    CHECK(gz_action_list_add(&list, &a) == GZ_ERR_ARGUMENT && list.count == 1);
+    a.u.broadcast_package.parent_len = 9;                           /* a one-byte child */
+    CHECK(gz_action_list_add(&list, &a) == GZ_OK && list.count == 2);
+}
+
 static void test_which_actions_are_outward(void)
 {
     static const struct { gz_action_kind_t kind; int outward; } cases[] = {
@@ -233,6 +258,7 @@ static void test_which_actions_are_outward(void)
         {GZ_ACTION_CONNECT, 1}, {GZ_ACTION_DISCONNECT, 0}, {GZ_ACTION_SET_SEATED, 0},
         {GZ_ACTION_SET_TIMER, 0}, {GZ_ACTION_CANCEL_TIMER, 0}, {GZ_ACTION_NOTIFY, 1},
         {GZ_ACTION_WATCH_TX, 0}, {GZ_ACTION_WATCH_OUTPOINT, 0}, {GZ_ACTION_UNWATCH, 0},
+        {GZ_ACTION_BROADCAST_PACKAGE, 1},
     };
     for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
         gz_action_t a = {.kind = cases[i].kind};
@@ -296,6 +322,7 @@ int main(void)
     test_full_list_is_left_unchanged();
     test_bad_arguments();
     test_unwatch();
+    test_package();
     test_which_actions_are_outward();
     return check_done();
 }
