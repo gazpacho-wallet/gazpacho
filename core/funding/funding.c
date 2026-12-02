@@ -216,6 +216,22 @@ static void drop_watches(gz_fund_t *f, gz_fund_factory_t *x)
 /* A factory ends: remembered for the slot end conditions, then freed. */
 static void finish(gz_fund_t *f, gz_fund_factory_t *x, int state)
 {
+    /* the factory has ended: the wallet frees its plan and coins (M-1, review
+     * B of PR 101); a plan it does not hold (released before) is ignored */
+    if (f->cfg.host && x->tx_len && f->cfg.wallet.forget) {
+        uint8_t spent[GZ_FUND_MAX_INPUTS];
+        size_t n = x->n_in < GZ_FUND_MAX_INPUTS ? x->n_in : GZ_FUND_MAX_INPUTS;
+        /* which of its inputs are spent on chain (F-1, review B of PR 101,
+         * round 2): a live funding's, all; a dead one's, those spent
+         * elsewhere (an input past the watched ones counts as spent: its coin
+         * is left out until the next start's scan, never offered spent);
+         * a failed plan's, none */
+        for (size_t k = 0; k < n; k++)
+            spent[k] = state == GZ_FUND_ST_LIVE || state == GZ_FUND_ST_LIVE_LATE ? 1
+                       : state == GZ_FUND_ST_DEAD ? (uint8_t)(k >= GZ_FUND_WATCH_INPUTS || x->spender_known[k])
+                                                  : 0;
+        f->cfg.wallet.forget(f->cfg.wallet.ctx, x->tx, x->tx_len, spent, n);
+    }
     drop_watches(f, x);
     remember_end(f, x->scope, state, f->tip);
     memset(x, 0, sizeof *x);
@@ -932,6 +948,12 @@ static gz_status_t load_plan(gz_fund_t *f, gz_bytes_t s)
     x->attempt = gz_get_u16(v[2].data);
     x->mode = v[3].data[0];
     x->feerate = gz_get_u64(v[4].data);
+    /* within the engine's own bounds (gz_fund_init), or the record is not ours
+     * (the boundary re-review of PR 101) */
+    if (x->feerate == 0 || x->feerate > 100000000u) {
+        memset(x, 0, sizeof *x);
+        return GZ_ERR_CORRUPT;
+    }
     if (has_tip) {
         x->plan_tip = gz_get_u32(tipv.data);
         x->plan_tip_known = 1;
@@ -1140,7 +1162,13 @@ gz_status_t gz_fund_resume(void *e, gz_action_list_t *out, int *more)
         if (!x->used) continue;
         if (f->cfg.host) {
             /* The wallet's hold is in its memory only (A11). */
-            if (!f->cfg.wallet.adopt(f->cfg.wallet.ctx, x->tx, x->tx_len, x->script, x->amount) &&
+            /* with the outputs its inputs spend, when the wallet takes them, so it can
+             * hold the plan again and sign it or spend back from it (P97-3) */
+            if (!(f->cfg.wallet.adopt_plan ? f->cfg.wallet.adopt_plan(f->cfg.wallet.ctx, x->tx, x->tx_len, x->prev,
+                                                                     x->n_in, x->script, x->amount,
+                                                                     f->cfg.feerate)   /* never the journal's */
+                                           : f->cfg.wallet.adopt(f->cfg.wallet.ctx, x->tx, x->tx_len, x->script,
+                                                                 x->amount)) &&
                 (st = log_note(f, out, "funding-adopt-refused", x->scope)) != GZ_OK)
                 return st;
             if (x->state == GZ_FUND_ST_AWAITING && (st = attention(f, out, x->scope, 0)) != GZ_OK) return st;
@@ -1198,6 +1226,8 @@ static uint32_t sb_input(const gz_fund_factory_t *x)
  * 1 on success, 0 if the wallet failed or returned something else. */
 static int make_spend_back(gz_fund_t *f, gz_fund_factory_t *x, int level)
 {
+    /* the ordinary rate is the engine's own, never the journal's (F1, the
+     * boundary review of PR 101) */
     int replace = level > 0 && x->signed_len;
     uint64_t inc = level == 2 ? f->cfg.incremental_high : f->cfg.incremental;
     uint8_t tx[GZ_FUND_MAX_SPEND_BACK];   /* x->sb is kept until the new one is whole */
@@ -1209,20 +1239,20 @@ static int make_spend_back(gz_fund_t *f, gz_fund_factory_t *x, int level)
         if (!gz_fund_tx_vsize(x->signed_tx, x->signed_len, &pv, NULL)) return 0;
     }
     /* A first guess at the size of a one-in, one-out key-path spend. */
-    fee = replace ? gz_fund_replace_fee(pf, pv, 111, inc) : gz_fund_fee(x->feerate, 111);
+    fee = replace ? gz_fund_replace_fee(pf, pv, 111, inc) : gz_fund_fee(f->cfg.feerate, 111);
     for (int round = 0; round < 3; round++) {
         if (fee == UINT64_MAX || fee >= x->prev[idx].amount) return 0;
         if (!f->cfg.wallet.spend_back(f->cfg.wallet.ctx, x->funding.txid, idx, fee, tx, GZ_FUND_MAX_SPEND_BACK, &len) ||
             len > GZ_FUND_MAX_SPEND_BACK || !gz_fund_tx_vsize(tx, len, &vsize, &base))
             return 0;
-        need = replace ? gz_fund_replace_fee(pf, pv, vsize, inc) : gz_fund_fee(x->feerate, vsize);
+        need = replace ? gz_fund_replace_fee(pf, pv, vsize, inc) : gz_fund_fee(f->cfg.feerate, vsize);
         if (need == fee) break;
         fee = need;
         if (round == 2) return 0;
     }
     /* The ceiling: never above the top of the ladder, level 2 on this size
      * (signer.md's "ceiling x vsize" would refuse level 2; review B, M-3). */
-    if (fee > (replace ? gz_fund_replace_fee(pf, pv, vsize, f->cfg.incremental_high) : gz_fund_fee(x->feerate, vsize)))
+    if (fee > (replace ? gz_fund_replace_fee(pf, pv, vsize, f->cfg.incremental_high) : gz_fund_fee(f->cfg.feerate, vsize)))
         return 0;
     /* What the wallet made: one input, the chosen outpoint, one output that
      * does not pay the factory, and exactly the fee asked. */
