@@ -181,12 +181,13 @@ static void h_apply(harness_t *h, uint32_t g, const gz_action_list_t *list)
  * it blamed, member with whether it had released partial signatures. */
 static void h_trace_outcomes(const harness_t *h, uint32_t g, size_t o0, size_t m0)
 {
-    if (!h_trace) return;
-    for (size_t k = o0; g == 0 && k < h->builder.n_outcomes && k < 64; k++)
-        fprintf(h_trace, "O %u kind=%d blamed=%zu\n", (unsigned)g, h->builder.outcomes[k], h->builder.outcome_blamed[k]);
-    for (size_t k = m0; g != 0 && k < h->builder.m_n_outcomes[g]; k++)
-        fprintf(h_trace, "O %u kind=%d released=%d\n", (unsigned)g, k < 8 ? h->builder.m_outcomes[g][k] : -1,
-                k < 8 ? h->builder.m_released[g][k] : -1);
+    if (h_trace) {   /* the same guard as the other trace lines: a test that never traces builds with -Werror=nonnull */
+        for (size_t k = o0; g == 0 && k < h->builder.n_outcomes && k < 64; k++)
+            fprintf(h_trace, "O %u kind=%d blamed=%zu\n", (unsigned)g, h->builder.outcomes[k], h->builder.outcome_blamed[k]);
+        for (size_t k = m0; g != 0 && k < h->builder.m_n_outcomes[g]; k++)
+            fprintf(h_trace, "O %u kind=%d released=%d\n", (unsigned)g, k < 8 ? h->builder.m_outcomes[g][k] : -1,
+                    k < 8 ? h->builder.m_released[g][k] : -1);
+    }
 }
 
 static gz_action_t h_slots[512];
