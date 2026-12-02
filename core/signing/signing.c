@@ -2424,6 +2424,7 @@ static int replay(gz_sign_t *e, const gz_record_t *rec, const uint8_t **pending_
     gz_sign_msg_t m;
     gz_sign_round_t *r;
     uint8_t t, why;
+    uint8_t fin[GZ_SIGN_FUND_INPUTS_KEPT][36];   /* function scope, not per case: no ASan use-after-scope calls (isolation) */
     switch (rec->type) {
     case GZ_SIGN_REC_ROUND_PROPOSAL:
         /* kept until the round_started of its batch, which names its tier and our key */
@@ -2485,7 +2486,6 @@ static int replay(gz_sign_t *e, const gz_record_t *rec, const uint8_t **pending_
     case GZ_SIGN_REC_EXPOSURE: {
         if (e->cfg.host || gz_rmsg_fields(b, len, T_EXPOSURE, NFIELDS(T_EXPOSURE), g, NULL) != GZ_RMSG_OK) return 0;
         {   /* C7: whatever epoch it was made in; none lost silently. With its funding's first inputs (H11). */
-            uint8_t fin[GZ_SIGN_FUND_INPUTS_KEPT][36];
             int k = gz_sign_tx_inputs(g[3].v, g[3].len, fin, GZ_SIGN_FUND_INPUTS_KEPT);
             (void)add_exposure(e, g[2].v, be32(g[2].v + 32), g[4].v, g[0].v, (const uint8_t (*)[36])fin, k > 0 ? (uint8_t)k : 0);
         }
