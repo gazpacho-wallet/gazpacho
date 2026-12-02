@@ -545,6 +545,8 @@ static void inject(h_t *h, uint32_t member, uint8_t state, int all_finals, int o
     r->me = (uint8_t)(member + 1);
     memcpy(r->def.outer_digest, SCOPE, 32);
     r->def.n_items = (uint16_t)TREE.n_nodes;
+    tr_sha256((const uint8_t *)FUND_LABEL, strlen(FUND_LABEL), r->def.funding_txid);   /* as the engine fills it */
+    r->def.funding_vout = 0;
     r->proposal_len = (uint32_t)n;
     memcpy(r->proposal, PROP, n);
     /* A member holds the finals of the items it signs, and only those (review

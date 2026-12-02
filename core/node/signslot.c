@@ -428,7 +428,7 @@ static int sg_exit_round(gz_node_t *c, const gz_sign_round_t *r, const uint8_t s
     if (p->n_participants < 2) return GZ_SG_EXIT_PROPOSAL;
     /* The round whose funding went Live, never an older attempt still held
      * (review of #137, H2; as gz_fd_round_of_funding chooses). */
-    if (funding && (!sg_same(p->funding_txid, funding->txid, 32) || p->funding_vout != funding->vout))
+    if (funding && (!sg_same(r->def.funding_txid, funding->txid, 32) || r->def.funding_vout != funding->vout))
         return GZ_SG_EXIT_OTHER_FUNDING;
     n = (uint32_t)p->n_participants - 1;
     while (m < n && !sg_same(p->participants[m + 1].factory_key, s->lobby.m.factory_key, 33)) m++;

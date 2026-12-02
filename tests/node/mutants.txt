@@ -453,5 +453,5 @@ exit-watch-area-unread	core/node/composite.c	    if (area == GZ_AREA_EXIT || are
 exit-unknown-even-ok	core/node/exitslot.c	        return (rec->type & 1u) ? GZ_OK : GZ_ERR_CORRUPT;	        return GZ_OK;
 exit-journal-state-off	core/exit/exit_engine.c	        if (!x->in[node].synced && !x->txw[node].synced &&	        if (0 && !x->in[node].synced &&
 exit-no-precheck	core/node/composite.c	                 GZ_CMD_RANGE(code) == GZ_CMD_RANGE_API || GZ_CMD_RANGE(code) == GZ_CMD_RANGE_EXIT)) {   /* M4 */	                 GZ_CMD_RANGE(code) == GZ_CMD_RANGE_API)) {
-exit-other-funding-ok	core/node/signslot.c	    if (funding && (!sg_same(p->funding_txid, funding->txid, 32) || p->funding_vout != funding->vout))	    if (0 && funding)
+exit-other-funding-ok	core/node/signslot.c	    if (funding && (!sg_same(r->def.funding_txid, funding->txid, 32) || r->def.funding_vout != funding->vout))	    if (0 && funding)
 exit-live-not-kept	core/node/exitslot.c	        if (c->xs_live[k].used) gz_xs_want_plan(c, c->xs_live[k].scope);	        (void)k;

@@ -683,7 +683,7 @@ gz_status_t gz_xs_views(gz_node_t *c, int force, gz_action_list_t *out)
     if (!gz_xs_on(c)) return GZ_OK;
     for (size_t k = 0; k < GZ_NODE_EXIT_PLANS; k++) {
         int j;
-        if (!c->xs_live[k].used) continue;
+        if (!c->xs_live[k].used || xs_mark_of(c, c->xs_live[k].scope) != XS_NONE) continue;   /* no exit offered */
         if ((j = xs_find(c, c->xs_live[k].scope)) >= 0 && xs_at(c, (size_t)j)->have_plan) {
             /* its plan's object goes under the same id */
             if (c->xs_live[k].id[0] && !c->xs_id[j][0]) memcpy(c->xs_id[j], c->xs_live[k].id, sizeof c->xs_id[j]);
