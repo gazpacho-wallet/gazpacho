@@ -286,6 +286,7 @@ void gzp_keys_arm_join(gzp_keys_t *k, const uint8_t scope[32])
     if (!k || !scope) return;
     memcpy(k->join_scope, scope, 32);
     k->join_armed = 1;
+    k->join_floor = k->highest_index;
 }
 
 int gzp_keys_disarm_join(gzp_keys_t *k)
@@ -295,7 +296,29 @@ int gzp_keys_disarm_join(gzp_keys_t *k)
     used = k->join_armed == 2;
     k->join_armed = 0;
     memset(k->join_scope, 0, 32);
+    k->join_floor = 0;
     return used;
+}
+
+int gzp_keys_grant_join(gzp_keys_t *k)
+{
+    size_t i;
+    if (!k || k->join_armed != 1 || k->frozen) return 0;
+    for (i = 0; i < GZP_KEYS_MAX_SLOTS; i++) {
+        if (!k->slots[i].used || memcmp(k->slots[i].scope, k->join_scope, 32) ||
+            k->slots[i].index <= k->join_floor || k->slots[i].epoch != k->epoch)
+            continue;
+        k->slots[i].join_ready = 1;
+        return 1;
+    }
+    return 0;
+}
+
+size_t gzp_keys_grants_held(const gzp_keys_t *k)
+{
+    size_t i, n = 0;
+    for (i = 0; k && i < GZP_KEYS_MAX_SLOTS; i++) n += k->slots[i].used && k->slots[i].join_ready;
+    return n;
 }
 
 void gzp_keys_set_role(gzp_keys_t *k, int host, int at_join)
@@ -331,6 +354,7 @@ int gzp_keys_note_slot(gzp_keys_t *k, uint32_t serial, const uint8_t scope[32], 
         gzp_keys_scope_t *s = find_scope(k, scope);
         if (s && (s->epoch != epoch || s->index != index)) gzw_wipe(s, sizeof *s); /* not this slot's pair */
     }
+    if (k->slots[i].epoch != epoch || k->slots[i].index != index) k->slots[i].join_ready = 0;
     k->slots[i].used = 1;
     k->slots[i].serial = serial;
     k->slots[i].epoch = epoch;
@@ -452,6 +476,16 @@ int gzp_keys_at_join_secret(gzp_keys_t *k, uint32_t epoch, uint32_t index, uint8
 {
     size_t i;
     if (gzp_keys_scoped_at(k, epoch, index, sec)) return 1;
+    /* B25: the one factory key a join with the passphrase granted its own slot,
+     * derived now and not kept; the grant goes with this ask, given or not. */
+    for (i = 0; k && sec && i < GZP_KEYS_MAX_SLOTS; i++)
+        if (k->slots[i].used && k->slots[i].join_ready && k->slots[i].index + 1 == index && k->slots[i].epoch == epoch &&
+            epoch == k->epoch && !k->frozen) {
+            int ok;
+            k->slots[i].join_ready = 0; /* once */
+            ok = gzp_keys_lobby(k, epoch, index, sec, NULL, NULL);
+            return ok;
+        }
     for (i = 0; k && sec && i < GZP_KEYS_MAX_SLOTS; i++)
         if (k->slots[i].used && k->slots[i].epoch == epoch && k->slots[i].index == index)
             return gzp_keys_lobby(k, epoch, index, sec, NULL, NULL); /* the contribution key: not scoped */
@@ -464,9 +498,19 @@ void gzp_keys_forget(gzp_keys_t *k, const uint8_t scope[32])
     if (k && scope && (s = find_scope(k, scope)) != NULL) gzw_wipe(s, sizeof *s);
 }
 
+void gzp_keys_drop_grant(gzp_keys_t *k, const uint8_t scope[32])
+{
+    size_t i;
+    for (i = 0; k && scope && i < GZP_KEYS_MAX_SLOTS; i++)
+        if (k->slots[i].join_ready && !memcmp(k->slots[i].scope, scope, 32)) k->slots[i].join_ready = 0;
+}
+
 void gzp_keys_forget_all(gzp_keys_t *k)
 {
-    if (k) gzw_wipe(k->scopes, sizeof k->scopes);
+    size_t i;
+    if (!k) return;
+    gzw_wipe(k->scopes, sizeof k->scopes);
+    for (i = 0; i < GZP_KEYS_MAX_SLOTS; i++) k->slots[i].join_ready = 0;
 }
 
 size_t gzp_keys_scopes_held(const gzp_keys_t *k)

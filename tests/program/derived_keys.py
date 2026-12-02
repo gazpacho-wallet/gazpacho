@@ -348,7 +348,7 @@ def main():
         check(aj.wait_for(r"key-forget scope=%s held=0" % e7.tag, timeout=15) is not None,
               "7: leaving closes the gate, and the key port holds no scope (none held)")
         # 8. A join with the passphrase (#79's LOBBY_JOIN field 24) arms the key port for that one
-        # command: until #79 the node asks for no key at a join, so nothing is opened or held.
+        # command; the node asks for no key inside it, so nothing is opened or held there (B25 below).
         e8 = L.Terms(w6.hkey, 605)
         w6.open(h6, e8)
         check(h6.wait_for(r"slot-opened scope=%s .*role=host" % e8.tag, timeout=10) is not None, "8: a lobby")
@@ -358,6 +358,20 @@ def main():
         check(aj.wait_for(r"key-join-armed scope=%s" % e8.tag, timeout=10) is not None and
               aj.wait_for(r"key-scope-closed scope=%s join used=0 held=0" % e8.tag, timeout=10) is not None,
               "8: the join is armed for its own command only; unasked, it opens and holds nothing")
+        # B25: the node asks for the factory key only once the terms are here (#55, L-4). The
+        # join's own slot holds a grant for that one key, no secret, until then.
+        so8 = aj.find(r"slot-opened scope=%s .*role=member index=(\d+)" % e8.tag)[1]
+        i8 = int(so8.group(1)) if so8 else -1
+        check(i8 > 0 and aj.wait_for(r"key-join-granted scope=%s index=%d held=1" % (e8.tag, i8), timeout=10) is not None,
+              "8: the join's own slot (index %d) is granted its factory key, once, with no secret held" % i8)
+        check(aj.wait_for(r"key-join-grant-used ok=1 held=0", timeout=20) is not None,
+              "8: the terms are here: the node gets that one factory key, and no grant is left")
+        check(aj.wait_for(r"lobby scope=%s role=member .*joined=1 ready=1" % e8.tag, timeout=20) is not None,
+              "8: the member that joined ready is ready, its gate open")
+        check(key_secret(i8 + 1) == "0" and aj.count(r"key-scope-open scope=%s" % e8.tag) == 0,
+              "8: the factory key is not given again, and no scope was opened for it")
+        aj.send(L.cmd(L.LEAVE, (12, e8.scope)))
+        check(aj.wait_for(r"key-forget scope=%s held=0" % e8.tag, timeout=15) is not None, "8: leaving closes its gate")
         # 9. A restart inside a command with an open scope ----------------------
         e9 = L.Terms(w6.hkey, 606)
         w6.open(h6, e9)

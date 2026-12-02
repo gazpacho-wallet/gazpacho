@@ -357,6 +357,117 @@ static void join_gate(const secp256k1_context *secp)
 }
 
 /* The member slots and a ready with the passphrase (keys.md 7, integration W4). */
+/* B25: a join with the passphrase whose node asks for the factory key only once
+ * the lobby's terms are here (#55, L-4), after the join's command. The join's
+ * own slot (its scope, a pair fresh at the arm) gets a grant: ONE factory key,
+ * that slot's, current epoch, not frozen; no secret is held until then; the
+ * gate's close (forget), a restart or lock (forget_all) and the slot's end take
+ * the grant away. */
+static void join_grant(const secp256k1_context *secp)
+{
+    gzp_keys_t k;
+    raw_t r;
+    gzp_keys_err_t e;
+    uint8_t a[32], b[32], c[32], got[32], want[32];
+    CHECK(keys_over(&k, &r, secp, 0, GZW_NET_SIGNET));
+    gzp_keys_set_role(&k, 0, 1);
+    memset(a, 0xa1, 32);
+    memset(b, 0xb2, 32);
+    memset(c, 0xc3, 32);
+    gzp_keys_note_index(&k, 2);                 /* pair (1, 2) used */
+    CHECK(gzp_keys_note_slot(&k, 1, a, 0, 1));  /* lobby a's slot, from before */
+    /* Armed, unasked during the command; the join saves its slot (3, 4): granted. */
+    gzp_keys_arm_join(&k, b);
+    gzp_keys_note_index(&k, 4);
+    CHECK(gzp_keys_note_slot(&k, 2, b, 0, 3));
+    CHECK(gzp_keys_grants_held(&k) == 0);
+    CHECK(gzp_keys_grant_join(&k) == 1 && gzp_keys_grants_held(&k) == 1 && gzp_keys_scopes_held(&k) == 0);
+    CHECK(gzp_keys_disarm_join(&k) == 0 && gzp_keys_grants_held(&k) == 1);
+    /* The join's command then wipes its own scope (keys_command_done): the grant stays. */
+    gzp_keys_forget(&k, b);
+    CHECK(gzp_keys_grants_held(&k) == 1);
+    CHECK(gzp_keys_grant_join(&k) == 0);        /* disarmed: no second grant */
+    /* Nothing else is answered: not the other lobby's factory key, not another index, not another epoch. */
+    memset(got, 0xaa, 32);
+    CHECK(!gzp_keys_at_join_secret(&k, 0, 2, got) && all(got, 0, 32));
+    CHECK(!gzp_keys_at_join_secret(&k, 0, 6, got) && !gzp_keys_at_join_secret(&k, 0, 5, got));
+    CHECK(!gzp_keys_at_join_secret(&k, 1, 4, got) && gzp_keys_grants_held(&k) == 1);
+    /* Frozen: nothing, and the grant stays for the node's ask once unfrozen. */
+    gzp_keys_freeze(&k, 1);
+    CHECK(!gzp_keys_at_join_secret(&k, 0, 4, got) && all(got, 0, 32) && gzp_keys_grants_held(&k) == 1);
+    gzp_keys_freeze(&k, 0);
+    /* The contribution key as before, the grant untouched. */
+    CHECK(gzp_keys_at_join_secret(&k, 0, 3, got) && gzp_keys_lobby_raw(&k, 0, 3, want, NULL, &e) && !memcmp(got, want, 32));
+    CHECK(gzp_keys_grants_held(&k) == 1);
+    /* The terms are here: the node asks for the slot's factory key, once. */
+    CHECK(gzp_keys_at_join_secret(&k, 0, 4, got) && gzp_keys_lobby_raw(&k, 0, 4, want, NULL, &e) && !memcmp(got, want, 32));
+    CHECK(gzp_keys_grants_held(&k) == 0 && gzp_keys_scopes_held(&k) == 0); /* nothing held after it */
+    memset(got, 0xaa, 32);
+    CHECK(!gzp_keys_at_join_secret(&k, 0, 4, got) && all(got, 0, 32));
+    /* The gate closes first (the node's forget, port_forget: drop_grant): the grant goes, unused. */
+    gzp_keys_arm_join(&k, c);
+    gzp_keys_note_index(&k, 6);
+    CHECK(gzp_keys_note_slot(&k, 3, c, 0, 5) && gzp_keys_grant_join(&k) == 1);
+    gzp_keys_disarm_join(&k);
+    gzp_keys_drop_grant(&k, a);                 /* another lobby's close: kept */
+    CHECK(gzp_keys_grants_held(&k) == 1);
+    gzp_keys_drop_grant(&k, c);
+    CHECK(gzp_keys_grants_held(&k) == 0 && !gzp_keys_at_join_secret(&k, 0, 6, got));
+    gzp_keys_drop_grant(NULL, c);
+    gzp_keys_drop_grant(&k, NULL);
+    /* A restart or a lock (forget_all), and the slot's end, take it away too. */
+    gzp_keys_arm_join(&k, c);
+    gzp_keys_note_index(&k, 8);
+    CHECK(gzp_keys_note_slot(&k, 4, c, 0, 7) && gzp_keys_grant_join(&k) == 1);
+    gzp_keys_disarm_join(&k);
+    gzp_keys_forget_all(&k);
+    CHECK(gzp_keys_grants_held(&k) == 0 && !gzp_keys_at_join_secret(&k, 0, 8, got));
+    gzp_keys_arm_join(&k, c);
+    gzp_keys_note_index(&k, 10);
+    CHECK(gzp_keys_note_slot(&k, 5, c, 0, 9) && gzp_keys_grant_join(&k) == 1);
+    gzp_keys_disarm_join(&k);
+    gzp_keys_drop_slot(&k, 5);
+    CHECK(gzp_keys_grants_held(&k) == 0 && !gzp_keys_at_join_secret(&k, 0, 10, got));
+    /* No grant for: a pair not fresh at the arm (an older slot of that lobby), a
+     * slot of another lobby, a join whose factory key the command already took,
+     * another epoch's slot, or a frozen port. */
+    gzp_keys_arm_join(&k, a);                   /* lobby a's slot (1, 2) is older than the arm */
+    CHECK(gzp_keys_grant_join(&k) == 0);
+    gzp_keys_disarm_join(&k);
+    gzp_keys_arm_join(&k, b);
+    gzp_keys_note_index(&k, 12);
+    CHECK(gzp_keys_note_slot(&k, 6, c, 0, 11) && gzp_keys_grant_join(&k) == 0); /* the new slot is c's, not b's */
+    gzp_keys_disarm_join(&k);
+    gzp_keys_drop_slot(&k, 6);
+    gzp_keys_arm_join(&k, b);
+    CHECK(gzp_keys_scoped_at(&k, 0, 14, got));  /* asked inside the command (the armed path) */
+    gzp_keys_note_index(&k, 14);
+    CHECK(gzp_keys_note_slot(&k, 7, b, 0, 13) && gzp_keys_grant_join(&k) == 0 && gzp_keys_disarm_join(&k) == 1);
+    gzp_keys_forget(&k, b);
+    gzp_keys_drop_slot(&k, 7);
+    gzp_keys_arm_join(&k, b);
+    gzp_keys_note_index(&k, 16);
+    CHECK(gzp_keys_note_slot(&k, 8, b, 3, 15) && gzp_keys_grant_join(&k) == 0); /* not the current epoch */
+    gzp_keys_disarm_join(&k);
+    gzp_keys_drop_slot(&k, 8);
+    gzp_keys_arm_join(&k, b);
+    gzp_keys_note_index(&k, 18);
+    CHECK(gzp_keys_note_slot(&k, 9, b, 0, 17));
+    gzp_keys_freeze(&k, 1);
+    CHECK(gzp_keys_grant_join(&k) == 0);
+    gzp_keys_freeze(&k, 0);
+    gzp_keys_disarm_join(&k);
+    /* The slot's pair changes under its serial: the grant does not follow it. */
+    gzp_keys_arm_join(&k, b);
+    gzp_keys_note_index(&k, 20);
+    CHECK(gzp_keys_note_slot(&k, 10, b, 0, 19) && gzp_keys_grant_join(&k) == 1);
+    gzp_keys_disarm_join(&k);
+    CHECK(gzp_keys_note_slot(&k, 10, b, 0, 21) && gzp_keys_grants_held(&k) == 0 && !gzp_keys_at_join_secret(&k, 0, 22, got));
+    CHECK(gzp_keys_grant_join(NULL) == 0 && gzp_keys_grants_held(NULL) == 0);
+    gzp_keys_free(&k);
+    CHECK(all(&k, 0, sizeof k));
+}
+
 static void ready_gate(const secp256k1_context *secp)
 {
     gzp_keys_t k;
@@ -602,6 +713,7 @@ int main(void)
     epochs(secp);
     ready_gate(secp);
     join_gate(secp);
+    join_grant(secp);
     policy(secp);
     scoped(secp);
     standin(secp);
