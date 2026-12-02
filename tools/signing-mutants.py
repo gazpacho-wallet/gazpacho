@@ -21,6 +21,9 @@ ENGINE = ["core/signing/signing.c", "core/signing/sign_tx.c", "core/signing/roun
 RULES = {
     "S1_SAVE_FIRST": ("emit_batch(em, recs, n);", "{}"),
     "S2_KNOWN_ROUND": ("if (r) {", "if (0) {"),
+    "H11_MEMBER": ("if (!shares_input((const uint8_t (*)[36])o->fin, o->n_fin, r)) return GZ_SIGN_WHY_H11;", "(void)o;"),
+    "H11_EXPOSED": ("if (!shares_input((const uint8_t (*)[36])x->fin, x->n_fin, r)) return GZ_SIGN_WHY_H11;", "(void)x;"),
+    "ACKED_ABORT_RETRY": ("report_of(e, GZ_SIGN_OUTCOME_RETRY, r->def.outer_digest, r->check_id, r->attempt, r, 1, em);", "{}"),
     "S2_ONE_NONCE": ("if (s < 0 || r->secnonce_serial[i] || (r->have_nonce[i] >> s & 1u)) return 0;", "if (s < 0) return 0;"),
     "S2_ONE_PARTIAL": ("if (s < 0 || !r->secnonce_serial[i] || (r->have_psig[i] >> s & 1u)) return 0;", "if (s < 0) return 0;"),
     "S2_PARTIAL_NEEDS_SECRET": ("if (s < 0 || !r->secnonce_serial[i] ||", "if (s < 0 ||"),   # review B, L5

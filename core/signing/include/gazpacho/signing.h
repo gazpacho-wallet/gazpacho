@@ -167,6 +167,11 @@
  * each a TLV stream under the rules of messages.md 4.2 (gz_rmsg_fields), the
  * field numbers below being this engine's code table. Every saved message is
  * the whole envelope, as sent or received. Start reads the Round area only. */
+/* A member keeps the first inputs of each round's funding transaction, to check that a next
+ * attempt of the same lobby spends one of an unresolved attempt's (safety-rule.md H11; H11's
+ * reused input is input 0). An unresolved funding with more inputs than this, whose next attempt
+ * reuses only a later one, is refused: fail-safe. */
+#define GZ_SIGN_FUND_INPUTS_KEPT    8
 #define GZ_SIGN_REC_AREA            0x0002u
 #define GZ_SIGN_REC_ROUND_STARTED   0x00020002u  /* before a party's nonces of a tier leave (S1), with the guard */
 #define GZ_SIGN_REC_ROUND_PROPOSAL  0x00020004u  /* in the batch of the first round_started */
@@ -217,7 +222,8 @@ enum {
     GZ_SIGN_WHY_IGNORE,             /* a proposal the builder said to ignore: never answered */
     GZ_SIGN_WHY_BUDGET,             /* host: the signing budget ended with the round in flight */
     GZ_SIGN_WHY_CANCELLED,          /* host: the lobby was cancelled with the round in flight */
-    GZ_SIGN_WHY_MEMBER_LEFT         /* host: a chosen member left while it still owed its part */
+    GZ_SIGN_WHY_MEMBER_LEFT,        /* host: a chosen member left while it still owed its part */
+    GZ_SIGN_WHY_H11                 /* member: a next attempt's funding spends no input of an unresolved one's (H11) */
 };
 /* The messages.md 7.9 reason a party sends for `why` (`built` is the
  * builder's own reason, used for GZ_SIGN_WHY_BUILD). */
@@ -334,6 +340,11 @@ typedef struct {
     uint8_t has_scope;              /* 0: not known (fail closed) */
     uint32_t ack_tip;               /* the member's tip when it acked, if it did (its C11 funding deadline counts from it) */
     uint64_t since_ms;              /* the keep clock when its exposure record was saved (the unfinished deadline counts from it) */
+    uint8_t n_fin;                  /* its funding transaction's first inputs (the record's field 8), for H11 */
+    uint8_t fin[GZ_SIGN_FUND_INPUTS_KEPT][36];
+    /* No purpose is kept: every round is a creation in Slice 1 (load_round refuses others), so H11 treats
+     * every unresolved entry as a creation attempt. TODO when rounds of other purposes arrive: save the
+     * purpose in the exposure record and check H11 against creation entries only. */
 } gz_sign_exposed_t;
 
 /* Host only: the next attempt after a failed one. `blamed` (bit i =
@@ -447,6 +458,10 @@ struct gz_sign_round {
     uint8_t tail_msg[GZ_SIGN_MAX_SMALL_MSG];
     uint8_t evidence;               /* a second, different, validly signed proposal under this identifier was seen */
     uint8_t ack_refused;            /* member: may_ack said no */
+    uint8_t host_gave_up;           /* member: acked, and the host gave the attempt up (its signed round_abort,
+                                       saved in round_completed field 10); the round stays Complete (#122) */
+    uint8_t n_fin;                  /* member: the funding transaction's first inputs, for H11 (0: none read) */
+    uint8_t fin[GZ_SIGN_FUND_INPUTS_KEPT][36];
     uint8_t proposal_saved;         /* round_proposal is in the journal */
     uint16_t attempt;               /* record 7, for round_started */
     uint8_t old_epoch;              /* member: started with a key of an earlier epoch (S5): kept refused, never resumed */
@@ -711,6 +726,9 @@ int gz_sign_tx_output(const gz_sign_tx_t *tx, uint32_t vout, uint64_t *amount, c
  * 1 and its amount and script, or 0 if the bytes are not exactly one such
  * transaction or it has no such output. */
 int gz_sign_tx_find_output(const uint8_t *tx, size_t len, uint32_t vout, uint64_t *amount, const uint8_t **script, size_t *script_len);
+/* The first `max` input outpoints (txid 32, vout 4, as serialised) of a transaction without
+ * witnesses, by the same reader. Their count, or -1 if it does not parse. */
+int gz_sign_tx_inputs(const uint8_t *tx, size_t len, uint8_t (*ins)[36], int max);
 /* The txid (internal order) of a transaction without witness. */
 void gz_sign_txid(const uint8_t *tx, size_t len, uint8_t out[32]);
 

@@ -3541,12 +3541,36 @@ static void test_review_member(void)
     /* the signing engine's outcome for the member (F9) */
     acts_reset();
     CHECK(gz_lobby_member_round_result(&m2, 99, NULL, &A.l) == GZ_ERR_ARGUMENT && gz_lobby_member_round_result(NULL, 1, NULL, &A.l) == GZ_ERR_ARGUMENT);
+    size_t n_mk0 = N_MK;                               /* the records below are kept for one restore, then dropped */
     CHECK(gz_lobby_member_round_result(&m2, GZ_LOBBY_ROUND_FUNDING, NULL, &A.l) == GZ_OK && m2.lobby_state == GZ_LOBBY_FUNDING &&
           note(GZ_NOTE_SEAT, GZ_LOBBY_FUNDING, -1) && saves(GZ_REC_LOBBY_STATE) == 1);
-    acts_reset();                                      /* funded: no retry, and Funding once */
-    CHECK(gz_lobby_member_round_result(&m2, GZ_LOBBY_ROUND_RETRY, held_check(&m2), &A.l) == GZ_OK && refused(GZ_CMD_ROUND_RESULT) && m2.start_len == xn);
-    acts_reset();
+    mkeep();
+    acts_reset();                                      /* Funding once */
     CHECK(gz_lobby_member_round_result(&m2, GZ_LOBBY_ROUND_FUNDING, NULL, &A.l) == GZ_OK && refused(GZ_CMD_ROUND_RESULT) && !any_save());
+    {   /* a Retry for another check than the one acked: refused, nothing changes */
+        uint8_t other[32];
+        memcpy(other, held_check(&m2), 32);
+        other[0] ^= 1;
+        acts_reset();
+        CHECK(gz_lobby_member_round_result(&m2, GZ_LOBBY_ROUND_RETRY, other, &A.l) == GZ_OK && refused(GZ_CMD_ROUND_RESULT) &&
+              m2.start_len == xn && m2.round_state == GZ_LOBBY_FUNDING && !any_save());
+    }
+    /* the acked attempt given up by the host (spec section 10: another member withheld its ack):
+     * a Retry for that check takes the lobby out of Funding (round_state and lobby_state),
+     * saved, and that check is spent: it is never handed over again. The next check is a new
+     * one, which the lobby may answer (C10: an unresolved attempt does not block the next) */
+    acts_reset();
+    CHECK(gz_lobby_member_round_result(&m2, GZ_LOBBY_ROUND_RETRY, held_check(&m2), &A.l) == GZ_OK && !refused(GZ_CMD_ROUND_RESULT) &&
+          saves(GZ_REC_LOBBY_STATE) == 1 && m2.round_state == 0 && m2.lobby_state != GZ_LOBBY_FUNDING && m2.start_len == 0 &&
+          !gz_lobby_member_accepted(&m2, chk, 1, NULL));
+    mkeep();
+    {   /* restored from those records: the same, Funding left and the check spent */
+        static gz_lobby_member_t mr;
+        mrestore(&mr, &cond);
+        CHECK(mr.round_state == 0 && mr.lobby_state != GZ_LOBBY_FUNDING && mr.start_len == 0 && !gz_lobby_member_accepted(&mr, chk, 1, NULL));
+        while (N_MK > n_mk0) free(MKB[--N_MK]);
+    }
+    acts_reset();
     CHECK(gz_lobby_member_round_result(&m2, GZ_LOBBY_ROUND_FAILED, NULL, &A.l) == GZ_OK);
     /* unreadied after the start, then restarted: nothing resumes */
     acts_reset();

@@ -59,6 +59,13 @@ NAMED = [
     ("member.c", "link check: any remote key",
      "if (memcmp(in->link.local.key, m->ckey, 33) != 0 || memcmp(in->link.remote.key, m->host_key, 33) != 0)",
      "if (memcmp(in->link.local.key, m->ckey, 33) != 0)"),
+    # an acked attempt the host gave up: only that check's Retry leaves Funding (spec section 10, C10)
+    ("member.c", "funding left on any check's retry",
+     "(m->round_state == GZ_LOBBY_FUNDING && (outcome != GZ_LOBBY_ROUND_RETRY || !holds_check(m, check_id))))",
+     "(m->round_state == GZ_LOBBY_FUNDING && outcome != GZ_LOBBY_ROUND_RETRY))"),
+    ("member.c", "funding never left",
+     "(m->round_state == GZ_LOBBY_FUNDING && (outcome != GZ_LOBBY_ROUND_RETRY || !holds_check(m, check_id))))",
+     "(m->round_state == GZ_LOBBY_FUNDING))"),
     # restore: the record's scope
     ("member.c", "restore: any scope",
      "!gz_lf_read(rec->bytes.data, rec->bytes.len, m->scope, &f) ||",
