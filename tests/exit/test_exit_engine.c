@@ -2087,6 +2087,26 @@ static void test_floor(void)
     CHECK(ended(&how) && how == GZ_XE_END_TREE_PATH_DONE);
 }
 
+/* L-a of the review of #130: a stranger's child holds the root's anchor and
+ * the root stays in the mempool; our child is refused at every tip while the
+ * root itself is accepted (already there). Those refusals count too (5.4,
+ * held back). */
+static void test_child_held_back(void)
+{
+    int m;
+    gz_outpoint_t a;
+    fresh_member(4, 2, &m);
+    memcpy(HOLD, step_txid(0), 32);
+    HOLD_ON = 1;                                                    /* the root is not mined */
+    begin(GZ_XE_WHY_USER);
+    memcpy(a.txid, step_txid(0), 32);
+    a.vout = PLAN.node[PLAN.step[0].node].n_out - 1u;
+    chain_force(&a);                                                /* evicts our child */
+    for (int i = 0; i < 8; i++) block();
+    CHECK(count_log("exit_step_held_back") == 1);
+    HOLD_ON = 0;
+}
+
 /* ---- 16. a late step ------------------------------------------------------- */
 
 static void test_late(void)
@@ -2172,6 +2192,7 @@ int main(void)
     test_old_sweep();
     test_pending_anchor();
     test_late();
+    test_child_held_back();
     test_256();
     {
         uint64_t a = one_run(), b = one_run();

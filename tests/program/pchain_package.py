@@ -21,6 +21,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 
 EXE = sys.argv[1]
 DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "ports", "chain", "tests", "data")
@@ -38,6 +39,8 @@ HASH = {h: data("block_hash_%d.txt" % h) for h in (329437, 329438, 329439)}
 HEADER = {HASH[h]: data("header_%d.txt" % h) for h in HASH}
 TIP = 329438
 PARENT, CHILD = data("tx_a_hex.txt"), data("tx_spender_hex.txt")
+FIRST = data("tx_b_hex.txt")
+TX_B = "a8f29683fcf6687b0944580cca8ee91b44c7ce3fa79fddcafc3c33334e5f411f"
 MODE = {"m": "package"}
 posts = []
 lock = threading.Lock()
@@ -83,10 +86,18 @@ class H(http.server.BaseHTTPRequestHandler):
         with lock:
             posts.append((p, body))
         if p == "/tx":
-            txid = {PARENT: TX_A, CHILD: TX_SP}.get(body.strip())
+            b = body.strip()
+            if b == FIRST:                      # an earlier broadcast that holds a job slot a while
+                time.sleep(1.5)
+                return self.reply(200, TX_B)
+            if MODE["m"] == "refuse_alone":
+                return self.reply(400, "sendrawtransaction RPC error: {\"code\":-26,\"message\":\"min relay fee not met\"}"
+                                  if b == PARENT else
+                                  "sendrawtransaction RPC error: {\"code\":-25,\"message\":\"bad-txns-inputs-missingorspent\"}")
+            txid = {PARENT: TX_A, CHILD: TX_SP}.get(b)
             return self.reply(200, txid) if txid else self.reply(400, "bad tx")
         if p in ("/txs/package", "/v1/txs/package"):
-            if MODE["m"] == "none":
+            if MODE["m"] in ("none", "refuse_alone"):
                 return self.reply(404, "Not Found")
             if json.loads(body) != [PARENT, CHILD]:
                 return self.reply(400, "unexpected package")
@@ -105,17 +116,17 @@ threading.Thread(target=srv.serve_forever, daemon=True).start()
 url = "http://127.0.0.1:%d" % srv.server_address[1]
 
 
-def run(mode):
+def run(mode, first=False):
     MODE["m"] = mode
     with lock:
         del posts[:]
-    p = subprocess.run([EXE, url, PARENT, CHILD], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    p = subprocess.run([EXE, url, PARENT, CHILD] + ([FIRST] if first else []), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                        timeout=120, text=True, errors="replace")
     res = [l.split() for l in p.stdout.splitlines() if l.startswith("result ")]
     res = [(r[1][5:], int(r[2][8:])) for r in res]
     with lock:
         paths = [q for q, _ in posts]
-        bodies = [b for q, b in posts if q == "/tx"]
+        bodies = [b for q, b in posts if q == "/tx" and b != FIRST]
     return p.returncode, res, paths, bodies, p.stdout
 
 
@@ -129,8 +140,30 @@ check(rc == 0, "2: the driver ran")
 check(paths[:2] == ["/txs/package", "/v1/txs/package"] and paths[2:] == ["/tx", "/tx"],
       "2: both package paths absent, then two broadcasts: %r" % paths)
 check(bodies == [PARENT, CHILD], "2: the parent first, then the child")
-check(sorted(res) == sorted([(TX_A, 1), (TX_SP, 1)]) and len(res) == 2, "2: two results, both accepted: %r" % res)
+check(res == [(TX_A, 1), (TX_SP, 1)], "2: two results, the parent's first, both accepted: %r" % res)
 check("package-fallback" in out, "2: the fallback is written to the output")
+
+# The review of #130, M-a: an earlier broadcast holds the worker's first job
+# slot while the fallback starts, and frees it; the child still goes after the
+# parent, and only once the parent's result is in. No sorting anywhere.
+rc, res, paths, bodies, out = run("none", first=True)
+check(rc == 0, "2b: the driver ran")
+check(bodies == [PARENT, CHILD], "2b: the parent posted first, then the child: %r" % bodies)
+res2 = [r for r in res if r[0] != TX_B]
+check(res2 == [(TX_A, 1), (TX_SP, 1)], "2b: the parent's result first: %r" % res)
+lines = out.splitlines()
+pr = [i for i, l in enumerate(lines) if "chain-broadcast-result txid=%s" % TX_A in l]
+cq = [i for i, l in enumerate(lines) if "broadcast-queued" in l and TX_SP in l]
+check(pr and cq and cq[0] > pr[0], "2b: the child queued only after the parent's result")
+
+# The parent refused alone (below the server's relay minimum): its result
+# says so, with the server's reason, and so does the child's.
+rc, res, paths, bodies, out = run("refuse_alone")
+check(rc == 0, "2c: the driver ran")
+check(bodies == [PARENT, CHILD], "2c: the parent, then the child")
+check(res == [(TX_A, 2), (TX_SP, 2)], "2c: both refused, the parent's first: %r" % res)
+check("outcome=refused reason=" in out and "min relay fee not met" in out,
+      "2c: the refusal and the server's reason are written")
 
 rc, res, paths, bodies, out = run("refuse")
 check(rc == 0, "3: the driver ran")

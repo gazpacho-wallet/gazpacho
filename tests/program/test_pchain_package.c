@@ -6,8 +6,9 @@
  * where it has none. Either way the node is handed two BROADCAST_RESULT
  * events, the parent's first.
  *
- *   test_pchain_package URL PARENT_HEX CHILD_HEX
- * Prints one line per result: "result txid=<display hex> outcome=<n>". */
+ *   test_pchain_package URL PARENT_HEX CHILD_HEX [FIRST_HEX]
+ * With FIRST_HEX, that transaction is broadcast alone first. Prints one line
+ * per result: "result txid=<display hex> outcome=<n>". */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -33,9 +34,11 @@ int main(int argc, char **argv)
     gzp_chain_t c;
     const char *urls[1];
     size_t pl, cl;
-    int got = 0;
-    if (argc != 4) {
-        fprintf(stderr, "usage: test_pchain_package URL PARENT_HEX CHILD_HEX\n");
+    int got = 0, want = argc == 5 ? 3 : 2;
+    static uint8_t first[4096];
+    size_t fl = 0;
+    if (argc != 4 && argc != 5) {
+        fprintf(stderr, "usage: test_pchain_package URL PARENT_HEX CHILD_HEX [FIRST_HEX]\n");
         return 2;
     }
     urls[0] = argv[1];
@@ -46,14 +49,18 @@ int main(int argc, char **argv)
         fprintf(stderr, "FAIL: the chain did not open\n");
         return 1;
     }
+    if (argc == 5 && (!(fl = unhex(argv[4], first, sizeof first)) || gzp_chain_broadcast(&c, first, fl) != 0)) {
+        fprintf(stderr, "FAIL: the first broadcast was refused\n");
+        return 1;
+    }
     if (gzp_chain_broadcast_package(&c, txs, pl + cl, pl) != 0) {
         fprintf(stderr, "FAIL: the package was refused\n");
         return 1;
     }
-    for (int i = 0; i < 400 && got < 2; i++) {
+    for (int i = 0; i < 400 && got < want; i++) {
         gz_event_t ev;
         if (gzp_chain_retry(&c) < 0) return 1;
-        while (got < 2 && gzp_chain_take(&c, &ev)) {
+        while (got < want && gzp_chain_take(&c, &ev)) {
             char hex[65];
             if (ev.kind != GZ_EVENT_CHAIN || ev.u.chain.kind != GZ_CHAIN_BROADCAST_RESULT) continue;
             gz_hash_to_hex(ev.u.chain.txid, hex);
@@ -64,8 +71,8 @@ int main(int argc, char **argv)
         poll(NULL, 0, 50);
     }
     gzp_chain_close(&c);
-    if (got != 2) {
-        fprintf(stderr, "FAIL: %d results, not 2\n", got);
+    if (got != want) {
+        fprintf(stderr, "FAIL: %d results, not %d\n", got, want);
         return 1;
     }
     return 0;
