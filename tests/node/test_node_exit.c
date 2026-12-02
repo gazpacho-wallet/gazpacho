@@ -1204,6 +1204,9 @@ static void test_leave_request_ids(void)
     chain_ev(&h, GZ_CHAIN_NEW_TIP, 290000);
     size_t m = h_mark(&h);
     leave_rid(&h, "rid-leave-1", 0x11);
+    if (!h_said(&h, m, "result 202"))                         /* say what came instead */
+        for (size_t i = m; i < h.n_log; i++)
+            if (h.log[i].a.kind == GZ_ACTION_NOTIFY && h.log[i].text[0]) fprintf(stderr, "leave_rid: %s\n", h.log[i].text);
     CHECK(h_said(&h, m, "result 202"));
     CHECK(h_records_of(&h, GZ_XE_REC_STARTED) == 1);
     m = h_mark(&h);
