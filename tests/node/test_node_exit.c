@@ -10,6 +10,7 @@
 #include "internal.h"
 #include "gazpacho/exit_engine.h"
 #include "gazpacho/tree_import.h"
+#include "gazpacho/view.h"
 
 #define END (290000u + 180u)
 
@@ -273,6 +274,167 @@ static void test_m5_gate(void)
     h_free(&h);
 }
 
+/* ---- 8. the factory view: exit_progress (local-api.md 16.3) -------------- */
+
+/* The newest kind-4 object, its log index, and how many came. */
+static uint8_t VF[2048];
+static size_t VF_LEN, VF_AT, VF_N;
+static void tap(void *hp, uint32_t kind, gz_bytes_t b, size_t at)
+{
+    (void)hp;
+    if (kind != GZ_VIEW_FACTORY || b.len > sizeof VF) return;
+    memcpy(VF, b.data, b.len);
+    VF_LEN = b.len;
+    VF_AT = at;
+    VF_N++;
+}
+
+static int vf_field(uint64_t type, gz_bytes_t *v)
+{
+    gz_bytes_t all = {VF, VF_LEN};
+    return gz_rec_find(all, type, v) == 1;
+}
+
+static int vf_u8(uint64_t type) { gz_bytes_t v; return vf_field(type, &v) && v.len == 1 ? v.data[0] : -1; }
+
+static int64_t vf_u32(uint64_t type)
+{
+    gz_bytes_t v;
+    return vf_field(type, &v) && v.len == 4 ? (int64_t)gz_get_u32(v.data) : -1;
+}
+
+/* Step i's state in the newest object, -1 if absent. */
+static int vf_step(size_t i, uint8_t *kind)
+{
+    gz_bytes_t v;
+    if (!vf_field(GZ_VFA_EXIT_STEPS, &v) || v.len % 34 != 0 || i >= v.len / 34) return -1;
+    if (kind) *kind = v.data[i * 34];
+    return v.data[i * 34 + 1];
+}
+
+static size_t vf_steps(void)
+{
+    gz_bytes_t v;
+    return vf_field(GZ_VFA_EXIT_STEPS, &v) && v.len % 34 == 0 ? v.len / 34 : 0;
+}
+
+/* The log index of the newest SAVE holding a record of `type`. */
+static size_t last_save_with(const h_t *h, uint32_t type)
+{
+    size_t at = (size_t)-1;
+    for (size_t i = 0; i < h->n_log; i++) {
+        if (h->log[i].a.kind != GZ_ACTION_SAVE) continue;
+        for (size_t k = 0; k < h->log[i].n_records && k < 8; k++)
+            if (h->log[i].types[k] == type) at = i;
+    }
+    return at;
+}
+
+static void chain_ev(h_t *h, gz_chain_kind_t kind, uint32_t height)
+{
+    gz_event_t ev;
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_CHAIN;
+    ev.u.chain.kind = kind;
+    ev.u.chain.height = height;
+    h_event(h, &ev);
+}
+
+static void test_view(void)
+{
+    h_t h;
+    gz_bytes_t v;
+    uint8_t k = 0;
+    int m0 = -1;
+    node_with_exits(&h, 0, 1);
+    h.on_view = tap;
+    build(4);
+    for (uint32_t i = 0; i < NMEM && m0 < 0; i++)
+        if (P.depth[i] == 2) m0 = (int)i;
+    if (m0 < 0) { CHECK(0); return; }
+    VF_N = 0;
+    go_live(&h, (uint32_t)m0);
+    /* Live: the factory object, ready, its path all pending. */
+    CHECK(VF_N >= 1);
+    {
+        gz_bytes_t all = {VF, VF_LEN};
+        CHECK(gz_rec_find(all, GZ_VIEW_REC_ID, &v) == 1 && v.len >= 1);
+    }
+    CHECK(vf_field(GZ_VFA_FINGERPRINT, &v) && v.len == 32 && memcmp(v.data, SCOPE, 32) == 0);
+    CHECK(vf_u8(GZ_VFA_EXIT) == GZ_VFA_EXIT_READY);
+    CHECK(vf_u32(GZ_VFA_EXIT_STARTED) < 0);
+    size_t n = vf_steps();
+    CHECK(n == 2u + 2u);                                      /* d = 2 fixed kickoffs, the leaf kickoff, the leaf */
+    for (size_t i = 0; i < n; i++) CHECK(vf_step(i, NULL) == GZ_XE_ST_PENDING);
+    CHECK(vf_step(0, &k) >= 0 && k == GZ_VFA_KIND_TREE);
+    CHECK(vf_step(n - 2, &k) >= 0 && k == GZ_VFA_KIND_LEAF_KICKOFF);
+    CHECK(vf_step(n - 1, &k) >= 0 && k == GZ_VFA_KIND_LEAF);
+    CHECK(vf_u8(GZ_VFA_EXIT_ENDED_HOW) < 0 && vf_u8(GZ_VFA_EXIT_AT_RISK) < 0);
+    CHECK(VF_AT > last_save_with(&h, GZ_XE_REC_PLAN));        /* after the plan's save (rule 8) */
+
+    /* Started: exiting, from this tip; the root due, every step left. */
+    chain_ev(&h, GZ_CHAIN_NEW_TIP, 290000);
+    leave(&h, GZ_CMD_LEAVE_ALONE);
+    CHECK(vf_u8(GZ_VFA_EXIT) == GZ_VFA_EXIT_EXITING);
+    CHECK(vf_u32(GZ_VFA_EXIT_STARTED) == 290000);
+    CHECK(vf_step(0, NULL) == GZ_XE_ST_DUE && vf_step(1, NULL) == GZ_XE_ST_WAITING);
+    CHECK(vf_u32(GZ_VFA_EXIT_BLOCKS_LEFT) == (int64_t)n);
+    CHECK(vf_field(GZ_VFA_EXIT_FEE_SO_FAR, &v) && v.len == 8 && gz_get_u64(v.data) == 0);
+    CHECK(VF_AT > last_save_with(&h, GZ_XE_REC_STARTED));
+
+    /* Every watch answered, then the tip: the root goes, saved sent, and the
+     * object shows it after that save. */
+    for (size_t i = 0; i < h.n_log; i++) {
+        if (h.log[i].a.kind != GZ_ACTION_WATCH_OUTPOINT) continue;
+        gz_event_t s;
+        memset(&s, 0, sizeof s);
+        s.kind = GZ_EVENT_CHAIN;
+        s.u.chain.kind = GZ_CHAIN_WATCH_SYNCED;
+        s.u.chain.outpoint = h.log[i].a.u.watch_outpoint.outpoint;
+        h_event(&h, &s);
+    }
+    size_t before = VF_N;
+    chain_ev(&h, GZ_CHAIN_TIP_SYNCED, 290000);
+    CHECK(VF_N == before + 1);
+    CHECK(vf_step(0, NULL) == GZ_XE_ST_SENT);
+    CHECK(VF_AT > last_save_with(&h, GZ_XE_REC_STEP));
+
+    /* Nothing changed: no new object. */
+    before = VF_N;
+    chain_ev(&h, GZ_CHAIN_TIP_SYNCED, 290000);
+    CHECK(VF_N == before);
+
+    /* A restart: the object again (rule 7), as it was. */
+    before = VF_N;
+    CHECK(h_restart(&h) == GZ_OK);
+    CHECK(VF_N > before);
+    CHECK(vf_u8(GZ_VFA_EXIT) == GZ_VFA_EXIT_EXITING && vf_u32(GZ_VFA_EXIT_STARTED) == 290000);
+    CHECK(vf_step(0, NULL) == GZ_XE_ST_SENT);
+    CHECK_NO_NODE_ERROR(&h);
+    h_free(&h);
+}
+
+/* No exit memory, or no exit held: no factory object. */
+static void test_view_none(void)
+{
+    h_t h;
+    node_with_exits(&h, 0, 0);
+    h.on_view = tap;
+    VF_N = 0;
+    CHECK(h_restart(&h) == GZ_OK);
+    CHECK(VF_N == 0);
+    h_free(&h);
+    node_with_exits(&h, 0, 1);
+    h.on_view = tap;
+    build(4);
+    gz_c_test_channel((gz_node_t *)h.n, SCOPE, 1, 5000);
+    go_live(&h, 0);                                           /* refused at the M5 gate */
+    CHECK(h_restart(&h) == GZ_OK);
+    CHECK(VF_N == 0);
+    CHECK_NO_NODE_ERROR(&h);
+    h_free(&h);
+}
+
 int main(void)
 {
     test_sizes();
@@ -282,6 +444,8 @@ int main(void)
     test_package_passes();
     test_host();
     test_m5_gate();
+    test_view();
+    test_view_none();
     free(EXIT_MEM);
     return check_done();
 }
