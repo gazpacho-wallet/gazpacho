@@ -178,17 +178,18 @@ static void h_apply(harness_t *h, uint32_t g, const gz_action_list_t *list)
 }
 
 /* The outcomes party g gave its lobby since the counts o0 (host) and m0 (member): host with how many
- * it blamed, member with whether it had released partial signatures. */
-static void h_trace_outcomes(const harness_t *h, uint32_t g, size_t o0, size_t m0)
-{
-    if (h_trace) {   /* the same guard as the other trace lines: a test that never traces builds with -Werror=nonnull */
-        for (size_t k = o0; g == 0 && k < h->builder.n_outcomes && k < 64; k++)
-            fprintf(h_trace, "O %u kind=%d blamed=%zu\n", (unsigned)g, h->builder.outcomes[k], h->builder.outcome_blamed[k]);
-        for (size_t k = m0; g != 0 && k < h->builder.m_n_outcomes[g]; k++)
-            fprintf(h_trace, "O %u kind=%d released=%d\n", (unsigned)g, k < 8 ? h->builder.m_outcomes[g][k] : -1,
-                    k < 8 ? h->builder.m_released[g][k] : -1);
+ * it blamed, member with whether it had released partial signatures. A macro, written out where it
+ * is used, as the other trace lines are: as a function, gcc's -Werror=nonnull refuses it in a test
+ * that never traces (test_signing_wb). */
+#define H_TRACE_OUTCOMES(h, g, o0, m0)                                                                       \
+    if (h_trace) {                                                                                         \
+        for (size_t k_ = (o0); (g) == 0 && k_ < (h)->builder.n_outcomes && k_ < 64; k_++)                     \
+            fprintf(h_trace, "O %u kind=%d blamed=%zu\n", (unsigned)(g), (h)->builder.outcomes[k_],           \
+                    (h)->builder.outcome_blamed[k_]);                                                       \
+        for (size_t k_ = (m0); (g) != 0 && k_ < (h)->builder.m_n_outcomes[g]; k_++)                           \
+            fprintf(h_trace, "O %u kind=%d released=%d\n", (unsigned)(g),                                    \
+                    k_ < 8 ? (h)->builder.m_outcomes[g][k_] : -1, k_ < 8 ? (h)->builder.m_released[g][k_] : -1);  \
     }
-}
 
 static gz_action_t h_slots[512];
 static uint8_t h_bytes[1u << 23];
@@ -203,7 +204,7 @@ static gz_status_t h_event(harness_t *h, uint32_t g, const gz_event_t *ev)
     h->events++;
     h_fold64(h, 0xe7e7u); h_fold64(h, (uint64_t)g << 8 | ev->kind); h_fold64(h, (uint64_t)st);
     if (h_trace) fprintf(h_trace, "E %u kind=%u st=%d\n", (unsigned)g, (unsigned)ev->kind, (int)st);
-    h_trace_outcomes(h, g, o0, m0);
+    H_TRACE_OUTCOMES(h, g, o0, m0)
     if (st == GZ_OK) h_apply(h, g, &list); else h->errors++;
     h_snapshot(h);
     return st;
@@ -239,7 +240,7 @@ static gz_status_t h_start(harness_t *h, uint32_t g)
     w_keys_wiped(h->p[g].e);
     h_fold64(h, 0x5747u); h_fold64(h, g); h_fold64(h, (uint64_t)st);
     if (h_trace) fprintf(h_trace, "B %u st=%d\n", (unsigned)g, (int)st);
-    h_trace_outcomes(h, g, o0, m0);
+    H_TRACE_OUTCOMES(h, g, o0, m0)
     if (st == GZ_OK) h_apply(h, g, &list); else h->errors++;
     h_snapshot(h);
     return st;
