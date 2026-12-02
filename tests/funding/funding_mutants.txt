@@ -156,3 +156,15 @@ fs-no-port-enough ## txsize.c ## if (cfg == NULL || cfg->wallet.can_plan == NULL
 fs-other-rate ## txsize.c ## set_aside_sat, cfg->feerate, &sat, &n); ## set_aside_sat, 1000, &sat, &n);
 plan-any-prevout ## funding.c ## p->script_len != 34 || p->script[0] != 0x51 || p->script[1] != 0x20) ## p->script[1] != p->script_len - 2u)
 plan-any-change ## funding.c ## slen != 34 || scr[0] != 0x51 ||\n        scr[1] != 0x20) ## slen != 34)
+# Exposures followed for C4(d) without an ack (#123's S9)
+exposed-dead-shallow ## funding.c ## if (!x->spender_known[k] || x->spender_conf[k] < f->cfg.burial) continue; ## if (!x->spender_known[k]) continue;
+exposed-dead-own-funding ## funding.c ## if (memcmp(x->spender[k], x->funding.txid, 32) != 0) { ## if (1) {
+exposed-never-dead ## funding.c ## if ((st = f->cfg.hooks.report(f->cfg.hooks.ctx, &r, out)) != GZ_OK) return st; ## (void)r;
+exposed-not-watched ## funding.c ## a.u.watch_outpoint.depth = f->cfg.burial; ## a.kind = GZ_ACTION_NOTIFY;
+exposed-twice ## funding.c ## if (exposed_of(f, &in->funding)) return GZ_OK; ## (void)0;
+exposed-beside-factory ## funding.c ## f->fac[i].funding.vout == in->funding.vout)
+            return GZ_OK; ## f->fac[i].funding.vout == in->funding.vout)
+            (void)0;
+exposed-acked-kept ## funding.c ## if (ex) exposed_drop(f, ex); ## (void)ex;
+exposed-unwatch-shared ## funding.c ## if (!dup && !exposed_key_elsewhere(f, x, x->ins[k])) { ## if (!dup) {
+exposed-factory-unwatch-shared ## funding.c ## return !is_tx && exposed_holds(f, NULL, key); ## return 0;

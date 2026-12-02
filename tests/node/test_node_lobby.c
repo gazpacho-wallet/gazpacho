@@ -5071,6 +5071,105 @@ static void test_report_round_by_outpoint(void)
     w_free(1);
 }
 
+/* #123's S9: a member that released partial signatures for attempt 1 and never acked it (the host
+ * gave it up: Unfinished, later Abandoned) follows that exposure's funding inputs. When the next
+ * attempt's funding, which spends attempt 1's input 0 (H11), is buried, attempt 1 is resolved
+ * Dead (C4(d)), and its exposure entry and watches go. One exposure is taken per tip, held or
+ * left memory; an exposure of a Complete round is its acked factory's, never followed here; an
+ * exposure spent by its own funding is no longer followed and stays as it was. */
+static void test_exposure_dead_by_spend(void)
+{
+    terms_t t;
+    w_reset();
+    w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    w_node_engine(1, 1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    for (int n = 0; n <= 1; n++) CHECK(w_start(n) == GZ_OK);
+    make_terms(&t, 3, 3, 5203);
+    gz_node_t *c = N[1].n;
+    CHECK(c->sign_on && c->fund_on);
+    if (!c->sign_on || !c->fund_on) { w_free(1); return; }
+    size_t n0 = c->sign->n_exposures, w0 = c->fund->n_watches;
+    gz_sign_round_t *r = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 1], *k = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 2];
+    uint8_t in0[36], in2[36], spender[32];
+    memset(in0, 0x5a, 36); in0[32] = 0; in0[33] = in0[34] = in0[35] = 0;
+    memset(in2, 0x5c, 36); in2[32] = 1; in2[33] = in2[34] = in2[35] = 0;
+    memset(spender, 0x77, 32);                                         /* attempt 2's funding */
+    memset(r, 0, sizeof *r); memset(k, 0, sizeof *k);
+    /* attempt 1: partial signatures out, given up by the host: Unfinished, held */
+    r->state = GZ_SIGN_ROUND_UNFINISHED; r->ever_partial = 1;
+    memset(r->id, 0xd1, 32);
+    memcpy(r->def.outer_digest, t.scope, 32);
+    memset(r->def.funding_txid, 0xf1, 32); r->def.funding_vout = 0;
+    r->n_fin = 1; memcpy(r->fin[0], in0, 36);
+    /* another lobby's acked attempt, Complete: its acked factory's, never followed here */
+    k->state = GZ_SIGN_ROUND_COMPLETE; k->ever_partial = 1; k->ack_tip = 1000;
+    memset(k->id, 0xd2, 32);
+    memset(k->def.outer_digest, 0x33, 32);
+    memset(k->def.funding_txid, 0xf2, 32); k->def.funding_vout = 0;
+    k->n_fin = 1; memcpy(k->fin[0], in0, 36);
+    gz_sign_exposed_t *x = &c->sign->exposed[n0];
+    memset(x, 0, 3 * sizeof *x);
+    memset(&c->sign->exposures[n0], 0, 3 * sizeof c->sign->exposures[0]);
+    memcpy(x[0].round_id, r->id, 32); x[0].state = GZ_SIGN_ROUND_FREE; x[0].n_fin = 1; memcpy(x[0].fin[0], in0, 36);
+    x[0].has_scope = 1; memcpy(x[0].scope, t.scope, 32);
+    memcpy(c->sign->exposures[n0].funding.txid, r->def.funding_txid, 32);
+    memcpy(x[1].round_id, k->id, 32); x[1].state = GZ_SIGN_ROUND_FREE; x[1].n_fin = 1; memcpy(x[1].fin[0], in0, 36);
+    memcpy(c->sign->exposures[n0 + 1].funding.txid, k->def.funding_txid, 32);
+    /* an older attempt of another lobby that left memory Abandoned, no lobby known */
+    memset(x[2].round_id, 0xd3, 32); x[2].state = GZ_SIGN_ROUND_ABANDONED; x[2].n_fin = 1; memcpy(x[2].fin[0], in2, 36);
+    memset(c->sign->exposures[n0 + 2].funding.txid, 0xf3, 32);
+    c->sign->n_exposures = n0 + 3;
+    gz_event_t ev;
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_CHAIN;
+    ev.u.chain.kind = GZ_CHAIN_NEW_TIP;
+    ev.u.chain.height = 1001;
+    CHECK(w_event(1, &ev) == GZ_OK);                                   /* one per tip: attempt 1's */
+    CHECK(c->fund->exposed[0].used && !memcmp(c->fund->exposed[0].funding.txid, r->def.funding_txid, 32) &&
+          !c->fund->exposed[1].used && c->fund->n_watches == w0 + 1);
+    ev.u.chain.height = 1002;
+    CHECK(w_event(1, &ev) == GZ_OK);                                   /* then the one that left memory */
+    CHECK(c->fund->exposed[1].used && c->fund->exposed[1].funding.txid[0] == 0xf3 && c->fund->n_watches == w0 + 2);
+    ev.u.chain.height = 1003;
+    CHECK(w_event(1, &ev) == GZ_OK);                                   /* the Complete round's: never */
+    for (size_t i = 0; i < GZ_FUND_MAX_EXPOSED; i++)
+        CHECK(!c->fund->exposed[i].used || c->fund->exposed[i].funding.txid[0] != 0xf2);
+    /* attempt 2's funding spends input 0: shallow first, then buried */
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_CHAIN;
+    ev.u.chain.kind = GZ_CHAIN_OUTPOINT_SPENT;
+    memcpy(ev.u.chain.outpoint.txid, in0, 32);
+    ev.u.chain.outpoint.vout = 0;
+    memcpy(ev.u.chain.txid, spender, 32);
+    ev.u.chain.confirmations = 2;
+    CHECK(w_event(1, &ev) == GZ_OK);
+    w_run(500, 100);
+    CHECK(r->state == GZ_SIGN_ROUND_UNFINISHED);
+    ev.u.chain.confirmations = 3;
+    CHECK(w_event(1, &ev) == GZ_OK);
+    w_run(500, 100);
+    CHECK(r->state == GZ_SIGN_ROUND_DEAD);                             /* C4(d) */
+    CHECK(c->sign->n_exposures == n0 + 2);                             /* its C7 record leaves the set (Dead) */
+    for (size_t i = 0; i < c->sign->n_exposures; i++) CHECK(c->sign->exposed[i].round_id[0] != 0xd1);
+    CHECK(!c->fund->exposed[0].used && c->fund->n_watches == w0 + 1);
+    /* the one that left memory: spent by its own funding, buried: not Dead, no longer followed */
+    memcpy(ev.u.chain.outpoint.txid, in2, 32);
+    ev.u.chain.outpoint.vout = 1;
+    memset(ev.u.chain.txid, 0xf3, 32);
+    CHECK(w_event(1, &ev) == GZ_OK);
+    w_run(500, 100);
+    CHECK(!c->fund->exposed[1].used && c->fund->n_watches == w0);
+    int still = 0;
+    for (size_t i = 0; i < c->sign->n_exposures; i++)
+        still |= c->sign->exposed[i].round_id[0] == 0xd3 && c->sign->exposed[i].state == GZ_SIGN_ROUND_ABANDONED;
+    CHECK(still);
+    memset(r, 0, sizeof *r); memset(k, 0, sizeof *k);
+    memset(&c->sign->exposed[n0], 0, 3 * sizeof c->sign->exposed[0]);
+    memset(&c->sign->exposures[n0], 0, 3 * sizeof c->sign->exposures[0]);
+    c->sign->n_exposures = n0;
+    w_free(1);
+}
+
 int main(int argc, char **argv)
 {
     unsigned long events = argc > 1 ? strtoul(argv[1], NULL, 10) : 20000;
@@ -5136,6 +5235,7 @@ int main(int argc, char **argv)
     test_begin_needs_tip();
     test_keys_own_role_only();
     test_report_round_by_outpoint();
+    test_exposure_dead_by_spend();
     test_hostile(events, seed);
     test_ready_over_limit();
     test_k1_factory_at_first_ready();

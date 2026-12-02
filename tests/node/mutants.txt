@@ -422,3 +422,6 @@ report-round-by-scope	core/node/fundslot.c	        if (memcmp(r->def.funding_txi
 report-round-by-scope-only	core/node/fundslot.c	if ((r = gz_fd_round_of_funding(c, rep->scope, &rep->funding)) != NULL)	if ((r = gz_fd_round(c, NULL, rep->scope)) != NULL)
 report-round-any-state	core/node/fundslot.c	if (!fd_resolvable(r->state) || memcmp(r->def.outer_digest, scope, 32) != 0) continue;	if (r->state == GZ_SIGN_ROUND_FREE || memcmp(r->def.outer_digest, scope, 32) != 0) continue;
 report-exposed-any-state	core/node/fundslot.c	if (!fd_resolvable(x->state) || (x->has_scope	if (x->state == GZ_SIGN_ROUND_FREE || (x->has_scope
+exposure-not-followed	core/node/fundslot.c	        (st = fd_follow_exposures(c, out)) != GZ_OK)	        (st = GZ_OK) != GZ_OK)
+exposure-complete-followed	core/node/fundslot.c	if ((st != GZ_SIGN_ROUND_UNFINISHED && st != GZ_SIGN_ROUND_ABANDONED) || x->n_fin == 0) continue;	if (st == GZ_SIGN_ROUND_FREE || x->n_fin == 0) continue;
+exposure-all-per-tip	core/node/fundslot.c	        if (added) break;	        (void)added;
