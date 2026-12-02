@@ -52,7 +52,8 @@ TEST_STRINGS = (b"--test-pings", b"--test-ready-cap", b"--test-timer-ms", b"--te
 # Each fault switch (Slice 1.5 P6), by name, with its value if it takes one: the release build refuses it.
 FAULT_SWITCHES = (("--test-never-fund",), ("--test-fund-after-blocks", "40"), ("--test-replace-funding", "300"))
 # In both builds: the key port's command gate runs on every USER_COMMAND (review of PR 53, H1).
-BOTH_STRINGS = (b"key-scope-open scope=", b"key-join-armed scope=", b"key-scope-closed scope=")
+BOTH_STRINGS = (b"key-scope-open scope=", b"key-join-armed scope=", b"key-scope-closed scope=",
+                b"key-join-granted scope=", b"key-join-grant-used ok=")
 
 VECTORS_NAME = re.compile(r"^(gz_sg_vectors_build_never_ship|gz_sgv_)")
 VECTORS_TEXT = b"gazpacho signer vectors build: never ship"
