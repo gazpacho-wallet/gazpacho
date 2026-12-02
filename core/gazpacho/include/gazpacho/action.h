@@ -152,6 +152,21 @@ typedef enum {
  * link is sent first, so a DISCONNECT listed after a final SEND never loses
  * it. */
 
+/* GENERATIONS (the review of #104, L9). A watch set again may still have an
+ * answer on its way for its earlier setting, which would otherwise pass for
+ * the answer to the new one. So the composite stamps every WATCH it issues
+ * with a generation, `gen`, from one counter that only grows; the program
+ * hands it to the chain view with the watch, and the view names on each
+ * WATCH_SYNCED, WATCH_FAILED and WATCH_PENDING the generation of the setting
+ * it answers. The composite gives such an answer only to the engines whose
+ * latest request for that watch has that generation or an earlier one: an
+ * engine that asked again never takes an answer to its older request for
+ * one to its newer. Generation 0 means "not given" and reaches every engine
+ * holding the watch, as before generations. Only those three answers carry
+ * one: reports (TX_CONFIRMED, TX_UNCONFIRMED, OUTPOINT_SPENT) carry no
+ * generation and go to every engine holding the watch, which takes them as
+ * facts whatever setting they follow. */
+
 /* PACKAGES. BROADCAST_PACKAGE asks the program to publish a parent and one
  * child that spends it as one package (Bitcoin Core's submitpackage, through
  * the chain port: gz_chainw_broadcast_package), so that a parent below a
@@ -221,8 +236,11 @@ typedef struct {
         struct { gz_bytes_t tx; } broadcast;
         /* BROADCAST_PACKAGE: outward. The parent, then its child (PACKAGES). */
         struct { gz_bytes_t txs; uint32_t parent_len; } broadcast_package;
-        struct { uint8_t txid[32]; uint32_t depth; } watch_tx;      /* WATCH_TX; txid in hashing order */
-        struct { gz_outpoint_t outpoint; uint32_t depth; } watch_outpoint; /* WATCH_OUTPOINT */
+        /* WATCH_TX, WATCH_OUTPOINT. `gen`: set by the composite on every request it
+         * issues (an engine leaves it 0); the chain view names it on the answer
+         * (WATCHES, GENERATIONS). */
+        struct { uint8_t txid[32]; uint32_t depth; uint32_t gen; } watch_tx;      /* txid in hashing order */
+        struct { gz_outpoint_t outpoint; uint32_t depth; uint32_t gen; } watch_outpoint;
         struct { int is_tx; gz_outpoint_t what; } unwatch;          /* UNWATCH; what.vout unused for a txid */
         /* SET_TIMER: setting an identifier that is already set replaces it. */
         struct { uint64_t timer_id; uint64_t delay_ms; } set_timer;

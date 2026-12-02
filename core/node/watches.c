@@ -28,6 +28,20 @@ static void set_depth(gz_action_t *a, uint32_t depth)
     else a->u.watch_outpoint.depth = depth;
 }
 
+/* A new generation on the request, noted as the engine's latest (L9). */
+static void stamp(gz_node_t *c, gz_action_t *a, watch_t *w, int eng)
+{
+    /* A wrap past 2^32 - 1 (not reachable in one incarnation's life: the
+     * counter is memory only and starts again at each start) fails safe:
+     * after it, a newer request has a smaller number, so an answer to it is
+     * withheld from engines that asked before the wrap until they ask again;
+     * nothing is given to an engine that did not ask for it. */
+    if (++c->watch_gen == 0) c->watch_gen = 1;   /* 0 means "not given" */
+    if (a->kind == GZ_ACTION_WATCH_TX) a->u.watch_tx.gen = c->watch_gen;
+    else a->u.watch_outpoint.gen = c->watch_gen;
+    w->need[eng] = c->watch_gen;
+}
+
 static void key_of_action(const gz_action_t *a, int *is_tx, uint8_t key[36], uint32_t *depth)
 {
     memset(key, 0, 36);
@@ -79,6 +93,7 @@ int gz_watch_note(gz_node_t *c, gz_action_t *a, int eng)
         c->watches[i].mask |= (uint16_t)(1u << eng);
         if (depth > c->watches[i].depth) c->watches[i].depth = depth;
         set_depth(a, c->watches[i].depth);   /* never lower than another engine asked */
+        stamp(c, a, &c->watches[i], eng);
         return 1;
     }
     for (i = 0; i < MAX_WATCHES; i++) {
@@ -88,6 +103,8 @@ int gz_watch_note(gz_node_t *c, gz_action_t *a, int eng)
         memcpy(c->watches[i].key, key, 36);
         c->watches[i].depth = depth;
         c->watches[i].mask = (uint16_t)(1u << eng);
+        memset(c->watches[i].need, 0, sizeof c->watches[i].need);
+        stamp(c, a, &c->watches[i], eng);
         return 1;
     }
     return -1;
@@ -110,6 +127,12 @@ uint16_t gz_watch_mask(const gz_node_t *c, const gz_chain_event_t *ev)
         memcpy(key, ev->is_tx ? ev->txid : ev->outpoint.txid, 32);
         if (!ev->is_tx) gz_put_u32(key + 32, ev->outpoint.vout);
         i = find(c, ev->is_tx ? 1 : 0, key);
+        if (i >= 0 && ev->gen) {   /* only to engines whose latest request it answers (L9) */
+            uint16_t m = 0;
+            for (int e = 0; e < ENG_N; e++)
+                if ((c->watches[i].mask & (1u << e)) && c->watches[i].need[e] <= ev->gen) m |= (uint16_t)(1u << e);
+            return m;
+        }
     } else {
         return 0;
     }

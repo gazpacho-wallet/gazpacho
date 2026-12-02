@@ -24,6 +24,7 @@ struct gzp_chain_req {
     int kind;
     uint8_t txid[32];
     uint32_t vout, depth;
+    uint32_t gen; /* REQ_WATCH_*: the action's generation, the watch's tag */
     uint64_t id;
     uint8_t *tx; /* REQ_BROADCAST: a copy; REQ_PACKAGE: the parent then the child */
     size_t len;
@@ -72,8 +73,8 @@ static void backlog_clear(gzp_chain_t *c)
 static int ask(gzp_chain_t *c, const gzp_chain_req_t *r)
 {
     switch (r->kind) {
-    case REQ_WATCH_TX: return gz_chainw_watch_tx(c->w, r->txid, r->depth, 0);
-    case REQ_WATCH_OUTPOINT: return gz_chainw_watch_outpoint(c->w, r->txid, r->vout, r->depth, 0);
+    case REQ_WATCH_TX: return gz_chainw_watch_tx_tagged(c->w, r->txid, r->depth, 0, r->gen);
+    case REQ_WATCH_OUTPOINT: return gz_chainw_watch_outpoint_tagged(c->w, r->txid, r->vout, r->depth, 0, r->gen);
     case REQ_UNWATCH_TX: return gz_chainw_unwatch_tx(c->w, r->txid);
     case REQ_UNWATCH_OUTPOINT: return gz_chainw_unwatch_outpoint(c->w, r->txid, r->vout);
     case REQ_PACKAGE:
@@ -173,7 +174,7 @@ static int submit(gzp_chain_t *c, gzp_chain_req_t *r)
     return 0;
 }
 
-int gzp_chain_watch_tx(gzp_chain_t *c, const uint8_t txid[32], uint32_t depth)
+int gzp_chain_watch_tx(gzp_chain_t *c, const uint8_t txid[32], uint32_t depth, uint32_t gen)
 {
     gzp_chain_req_t r;
     if (!c->active) return 0;
@@ -181,10 +182,11 @@ int gzp_chain_watch_tx(gzp_chain_t *c, const uint8_t txid[32], uint32_t depth)
     r.kind = REQ_WATCH_TX;
     memcpy(r.txid, txid, 32);
     r.depth = depth;
+    r.gen = gen;                 /* the watch's tag, in the same request (review A of #132, L1) */
     return submit(c, &r);
 }
 
-int gzp_chain_watch_outpoint(gzp_chain_t *c, const uint8_t txid[32], uint32_t vout, uint32_t depth)
+int gzp_chain_watch_outpoint(gzp_chain_t *c, const uint8_t txid[32], uint32_t vout, uint32_t depth, uint32_t gen)
 {
     gzp_chain_req_t r;
     if (!c->active) return 0;
@@ -193,6 +195,7 @@ int gzp_chain_watch_outpoint(gzp_chain_t *c, const uint8_t txid[32], uint32_t vo
     memcpy(r.txid, txid, 32);
     r.vout = vout;
     r.depth = depth;
+    r.gen = gen;
     return submit(c, &r);
 }
 
@@ -498,6 +501,7 @@ int gzp_chain_take(gzp_chain_t *c, gz_event_t *ev)
             return 1;
         case GZ_CHAINW_WATCH_PENDING:
             ev->u.chain.kind = GZ_CHAIN_WATCH_PENDING;
+            ev->u.chain.gen = w.tag;
             if (w.outpoint_watch) {
                 gz_hash_to_hex(w.outpoint_txid, hex2);
                 gzp_log("chain-watch-pending outpoint=%s:%u result=%s", hex2, w.outpoint_vout,
@@ -512,6 +516,7 @@ int gzp_chain_take(gzp_chain_t *c, gz_event_t *ev)
             return 1;
         case GZ_CHAINW_WATCH_FAILED:
             ev->u.chain.kind = GZ_CHAIN_WATCH_FAILED;
+            ev->u.chain.gen = w.tag;
             if (w.outpoint_watch) {
                 gz_hash_to_hex(w.outpoint_txid, hex2);
                 gzp_log("chain-watch-failed outpoint=%s:%u result=%s", hex2, w.outpoint_vout,
@@ -526,6 +531,7 @@ int gzp_chain_take(gzp_chain_t *c, gz_event_t *ev)
             return 1;
         case GZ_CHAINW_SYNCED:
             ev->u.chain.kind = GZ_CHAIN_WATCH_SYNCED;
+            ev->u.chain.gen = w.tag;
             if (w.outpoint_watch) {
                 gz_hash_to_hex(w.outpoint_txid, hex2);
                 gzp_log("chain-synced outpoint=%s:%u", hex2, w.outpoint_vout);

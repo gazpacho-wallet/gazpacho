@@ -568,6 +568,7 @@ typedef struct {
     uint8_t key[36];                /* txid, or txid and vout */
     uint32_t depth;
     uint16_t mask;                  /* engines that asked */
+    uint32_t need[ENG_N];           /* each engine's latest request's generation (action.h, GENERATIONS) */
 } watch_t;
 
 /* Each engine's budget of distinct watches (7.2), as for timers: an engine
@@ -615,6 +616,7 @@ struct gz_node {
 #endif
     slot_t slots[GZ_NODE_MAX_SLOTS];
     uint32_t slot_serial;
+    uint32_t watch_gen;             /* the last generation stamped on a WATCH (only grows) */
     np_t np;
     watch_t watches[MAX_WATCHES];
     uint64_t nw_timers[ENG_SLOT0][NW_MAX_TIMERS]; /* node-wide engines: packed ids set, not yet fired or cancelled */
