@@ -360,7 +360,7 @@ def main():
               "8: the join is armed for its own command only; unasked, it opens and holds nothing")
         # B25: the node asks for the factory key only once the terms are here (#55, L-4). The
         # join's own slot holds a grant for that one key, no secret, until then.
-        so8 = aj.find(r"slot-opened scope=%s .*role=member index=(\d+)" % e8.tag)[1]
+        so8 = aj.wait_for(r"slot-opened scope=%s .*role=member index=(\d+)" % e8.tag, timeout=15)
         i8 = int(so8.group(1)) if so8 else -1
         check(i8 > 0 and aj.wait_for(r"key-join-granted scope=%s index=%d held=1" % (e8.tag, i8), timeout=10) is not None,
               "8: the join's own slot (index %d) is granted its factory key, once, with no secret held" % i8)
