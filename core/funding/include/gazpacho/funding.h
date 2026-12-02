@@ -76,8 +76,12 @@
 /* Exposures a member follows for C4(d) without an ack (gz_fund_member_exposed):
  * attempts it released partial signatures for that never reached Complete. Past
  * these, an exposure is not followed: it stays Abandoned, which blocks nothing
- * (C10), and is counted (exposed_full). */
+ * (C10); the node counts those waiting. */
 #define GZ_FUND_MAX_EXPOSED   8u
+/* Exposures dropped after a buried spend (reported Dead, or spent by their own
+ * funding), remembered so that the node does not give them again (memory only,
+ * the newest kept; review of #128, M1). */
+#define GZ_FUND_MAX_SETTLED   64u
 /* THE WATCH BUDGET (composite-node.md 7.2, task T-P45-1): distinct watches
  * the engine holds at once. A host factory holds 2 (the funding txid and its
  * input 0, which also shows the spend-back), a member factory at most
@@ -345,6 +349,7 @@ typedef struct {
     int used, watching, due;
     uint8_t scope[32];                  /* the lobby, zero if not known */
     gz_outpoint_t funding;
+    uint32_t depth;                     /* the burial a spend needs: the member's B, at least cfg.burial */
     size_t n_in;                        /* the watched inputs, at most GZ_FUND_WATCH_INPUTS */
     uint8_t ins[GZ_FUND_WATCH_INPUTS][36];
     uint8_t spender[GZ_FUND_WATCH_INPUTS][32];
@@ -368,7 +373,10 @@ typedef struct {
     gz_fund_ended_t ended[GZ_FUND_MAX_ENDED];
     size_t n_ended, ended_next;
     gz_fund_exposed_t exposed[GZ_FUND_MAX_EXPOSED];   /* member: exposures followed for C4(d) */
-    uint64_t exposed_full;              /* counted: exposures not followed, the table full */
+    uint64_t exposed_full;              /* counted: exposures given while the table was full (the
+                                           node asks only while there is room, gz_fund_exposed_room) */
+    gz_outpoint_t settled[GZ_FUND_MAX_SETTLED];   /* exposures settled by a buried spend (M1) */
+    size_t n_settled, settled_next;
     /* Member creations past the table: only their deadline is followed, and
      * they are reported Abandoned at it (never live: the safe side). */
     struct { int used; uint8_t scope[32]; gz_outpoint_t funding; uint32_t deadline; } pending[GZ_FUND_MAX_ENDED];
@@ -476,16 +484,34 @@ gz_status_t gz_fund_member_acked(gz_fund_t *f, const gz_fund_acked_in_t *in, gz_
  * transaction other than the funding itself, buried to the burial depth, it is
  * reported GZ_FUND_R_DEAD with this funding outpoint and dropped, its watches
  * with it. Spent by its own funding, buried, it can never be Dead and is
- * dropped. Nothing is saved: memory only. *added is 1 if it is now followed, 0
- * if it already was (or an acked factory of this funding follows it), or the
- * table is full (counted). GZ_ERR_ARGUMENT on a host or without inputs. */
+ * dropped. Either way it is then settled: given again, it is not followed (a Dead
+ * report the signing engine could not act on must not loop; review of #128, M1).
+ * The burial needed is the larger of the member's B (`depth`) and cfg.burial, as
+ * for its acked factory, so a watch both hold is asked at one depth. What the
+ * engine already knows of a watched input (an acked factory's, another
+ * exposure's) is taken at once: a repeated WATCH asks the chain view nothing.
+ * Like input_dead, this trusts the chain view: one that forges a buried spend
+ * makes the signing engine drop that C7 record. Nothing is saved: memory only.
+ * *added is 1 if it is now followed, 0 if it already was (or an acked factory of
+ * this funding follows it), it is settled, or the table is full (counted).
+ * GZ_ERR_ARGUMENT on a host or without inputs. */
 typedef struct {
     uint8_t scope[32];                 /* the lobby, zero if not known */
     gz_outpoint_t funding;
     const uint8_t (*ins)[36];          /* its funding's inputs, first first (36 bytes each) */
     size_t n_in;
+    uint32_t depth;                    /* the member's B; 0: cfg.burial */
 } gz_fund_exposed_in_t;
 gz_status_t gz_fund_member_exposed(gz_fund_t *f, const gz_fund_exposed_in_t *in, gz_action_list_t *out, int *added);
+/* Member: places free for exposures to follow. */
+size_t gz_fund_exposed_room(const gz_fund_t *f);
+/* Member: 1 if this funding outpoint is followed (as an exposure or by an acked
+ * factory) or settled, so giving it again would add nothing. */
+int gz_fund_exposed_known(const gz_fund_t *f, const gz_outpoint_t *funding);
+/* Member: stop following an exposure whose round has left the states followed
+ * (resolved some other way, or taken up again): its watches go; it is not
+ * settled, so it can be given again. Nothing if not followed. */
+gz_status_t gz_fund_member_unexpose(gz_fund_t *f, const gz_outpoint_t *funding, gz_action_list_t *out);
 
 /* ---- the slot end conditions (composite-node.md 2.4) ------------------- */
 

@@ -292,6 +292,51 @@ static gz_fund_exposed_t *exposed_of(gz_fund_t *f, const gz_outpoint_t *o)
     return NULL;
 }
 
+/* Settled exposures (review of #128, M1): a ring of the newest GZ_FUND_MAX_SETTLED. */
+static int exposed_settled(const gz_fund_t *f, const gz_outpoint_t *o)
+{
+    for (size_t i = 0; i < f->n_settled; i++)
+        if (memcmp(f->settled[i].txid, o->txid, 32) == 0 && f->settled[i].vout == o->vout) return 1;
+    return 0;
+}
+
+static void exposed_settle(gz_fund_t *f, const gz_outpoint_t *o)
+{
+    if (exposed_settled(f, o)) return;
+    f->settled[f->settled_next] = *o;
+    f->settled_next = (f->settled_next + 1) % GZ_FUND_MAX_SETTLED;
+    if (f->n_settled < GZ_FUND_MAX_SETTLED) f->n_settled++;
+}
+
+/* What the engine already knows of input `key` (an acked factory's report, or another exposure's):
+ * a repeated WATCH asks the chain view nothing, so a new holder hears of it only from here. */
+static int exposed_seed(const gz_fund_t *f, gz_fund_exposed_t *x, size_t k)
+{
+    for (size_t i = 0; i < GZ_FUND_MAX_FACTORIES; i++) {
+        const gz_fund_factory_t *y = &f->fac[i];
+        if (!y->used) continue;
+        for (size_t j = 0; j < GZ_FUND_WATCH_INPUTS && j < y->n_in; j++)
+            if (y->spender_known[j] && memcmp(y->ins[j], x->ins[k], 36) == 0) {
+                memcpy(x->spender[k], y->spender[j], 32);
+                x->spender_conf[k] = y->spender_conf[j];
+                return 1;
+            }
+    }
+    for (size_t i = 0; i < GZ_FUND_MAX_EXPOSED; i++) {
+        const gz_fund_exposed_t *y = &f->exposed[i];
+        if (!y->used || y == x) continue;
+        for (size_t j = 0; j < y->n_in; j++)
+            if (y->spender_known[j] && memcmp(y->ins[j], x->ins[k], 36) == 0) {
+                memcpy(x->spender[k], y->spender[j], 32);
+                x->spender_conf[k] = y->spender_conf[j];
+                return 1;
+            }
+    }
+    return 0;
+}
+
+static gz_status_t arm_tick(gz_fund_t *f, gz_action_list_t *out, uint64_t delay);
+
 static gz_status_t gz_fund_member_exposed_in(gz_fund_t *f, const gz_fund_exposed_in_t *in, gz_action_list_t *out,
                                              int *added)
 {
@@ -303,6 +348,7 @@ static gz_status_t gz_fund_member_exposed_in(gz_fund_t *f, const gz_fund_exposed
     if (!in || !out || f->cfg.host || !in->ins || in->n_in == 0) return GZ_ERR_ARGUMENT;
     /* followed already: as an exposure, or by an acked factory of this funding (C11 and C4(d)) */
     if (exposed_of(f, &in->funding)) return GZ_OK;
+    if (exposed_settled(f, &in->funding)) return GZ_OK;   /* settled by a buried spend: never again (M1) */
     for (size_t i = 0; i < GZ_FUND_MAX_FACTORIES; i++)
         if (f->fac[i].used && memcmp(f->fac[i].funding.txid, in->funding.txid, 32) == 0 &&
             f->fac[i].funding.vout == in->funding.vout)
@@ -316,6 +362,7 @@ static gz_status_t gz_fund_member_exposed_in(gz_fund_t *f, const gz_fund_exposed
     memset(x, 0, sizeof *x);
     memcpy(x->scope, in->scope, 32);
     x->funding = in->funding;
+    x->depth = in->depth > f->cfg.burial ? in->depth : f->cfg.burial;   /* the member's B, as its acked factory */
     x->n_in = in->n_in < GZ_FUND_WATCH_INPUTS ? in->n_in : GZ_FUND_WATCH_INPUTS;
     for (size_t k = 0; k < x->n_in; k++) memcpy(x->ins[k], in->ins[k], 36);
     for (size_t k = 0; k < x->n_in; k++) {
@@ -331,17 +378,22 @@ static gz_status_t gz_fund_member_exposed_in(gz_fund_t *f, const gz_fund_exposed
         CLEAR(&a);
         a.kind = GZ_ACTION_WATCH_OUTPOINT;
         outpoint_of(x->ins[k], &a.u.watch_outpoint.outpoint);
-        a.u.watch_outpoint.depth = f->cfg.burial;
+        a.u.watch_outpoint.depth = x->depth;
         if ((st = add(out, &a)) != GZ_OK) {
             memset(x, 0, sizeof *x);
             return st;
         }
     }
+    for (size_t k = 0; k < x->n_in; k++)
+        if (exposed_seed(f, x, k)) {
+            x->spender_known[k] = 1;
+            x->due = 1;
+        }
     x->used = 1;
     x->watching = 1;
     f->n_watches += extra;
     if (added) *added = 1;
-    return GZ_OK;
+    return x->due && !f->tick_armed ? arm_tick(f, out, f->cfg.tick_ms) : GZ_OK;
 }
 
 /* A followed exposure's step: an input spent by another transaction, buried, makes it Dead
@@ -351,7 +403,7 @@ static gz_status_t step_exposed(gz_fund_t *f, gz_fund_exposed_t *x, gz_action_li
     gz_fund_report_t r;   /* function scope, not per block: no ASan use-after-scope calls (isolation) */
     *did = 0;
     for (size_t k = 0; k < x->n_in; k++) {
-        if (!x->spender_known[k] || x->spender_conf[k] < f->cfg.burial) continue;
+        if (!x->spender_known[k] || x->spender_conf[k] < x->depth) continue;
         *did = 1;
         if (memcmp(x->spender[k], x->funding.txid, 32) != 0) {
             gz_status_t st;
@@ -364,6 +416,7 @@ static gz_status_t step_exposed(gz_fund_t *f, gz_fund_exposed_t *x, gz_action_li
             r.height = f->tip;
             if ((st = f->cfg.hooks.report(f->cfg.hooks.ctx, &r, out)) != GZ_OK) return st;
         }
+        exposed_settle(f, &x->funding);   /* whatever the report resolved: not given again (M1) */
         exposed_drop(f, x);
         return GZ_OK;
     }
@@ -1909,6 +1962,36 @@ gz_status_t gz_fund_member_acked(gz_fund_t *f, const gz_fund_acked_in_t *in, gz_
     if (!f) return GZ_ERR_ARGUMENT;
     f->cur_out = out;
     return done(f, gz_fund_member_acked_in(f, in, out));
+}
+
+size_t gz_fund_exposed_room(const gz_fund_t *f)
+{
+    size_t n = 0;
+    if (!f || f->cfg.host) return 0;
+    for (size_t i = 0; i < GZ_FUND_MAX_EXPOSED; i++) n += !f->exposed[i].used;
+    return n;
+}
+
+int gz_fund_exposed_known(const gz_fund_t *f, const gz_outpoint_t *o)
+{
+    if (!f || !o) return 0;
+    for (size_t i = 0; i < GZ_FUND_MAX_EXPOSED; i++)
+        if (f->exposed[i].used && memcmp(f->exposed[i].funding.txid, o->txid, 32) == 0 && f->exposed[i].funding.vout == o->vout)
+            return 1;
+    for (size_t i = 0; i < GZ_FUND_MAX_FACTORIES; i++)
+        if (f->fac[i].used && memcmp(f->fac[i].funding.txid, o->txid, 32) == 0 && f->fac[i].funding.vout == o->vout)
+            return 1;
+    return exposed_settled(f, o);
+}
+
+gz_status_t gz_fund_member_unexpose(gz_fund_t *f, const gz_outpoint_t *o, gz_action_list_t *out)
+{
+    gz_fund_exposed_t *x;
+    if (!f || !o || !out || f->cfg.host) return GZ_ERR_ARGUMENT;
+    if (!(x = exposed_of(f, o))) return GZ_OK;
+    f->cur_out = out;
+    exposed_drop(f, x);
+    return done(f, GZ_OK);
 }
 
 gz_status_t gz_fund_member_exposed(gz_fund_t *f, const gz_fund_exposed_in_t *in, gz_action_list_t *out, int *added)
