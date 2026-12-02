@@ -60,7 +60,8 @@ timer-not-packed	core/node/handoff.c	                *id = gz_timer_pack(gz_c_ar
 timer-no-area	core/node/handoff.c	                *id = gz_timer_pack(gz_c_area(c, eng), gen_of(c, eng), (uint32_t)*id);	                *id = gz_timer_pack(0, gen_of(c, eng), (uint32_t)*id);
 timer-untracked	core/node/handoff.c	                if (!gz_timer_note(c, eng, *id,\n                                                         a->kind == GZ_ACTION_SET_TIMER))\n                    return gz_c_bug(c, eng); /* over its timer budget (7.1) */\n	
 broadcast-any-engine	core/node/handoff.c	            if (gz_c_area(c, eng) != GZ_AREA_FUNDING) return gz_c_bug(c, eng); /* 14.2, A11 */	
-watch-never-dropped	core/node/handoff.c	            if (!keep) {\n                drop_action(c, out, i);\n                continue;\n            }	
+watch-depth-lowered	core/node/watches.c	        set_depth(a, c->watches[i].depth);   /* never lower than another engine asked */
+	
 seat-not-noted	core/node/handoff.c	        } else if (a->kind == GZ_ACTION_SET_SEATED && eng >= ENG_SLOT0) {	        } else if (a->kind == GZ_ACTION_SET_SEATED && eng > ENG_N) {
 adjacency-unchecked	core/node/handoff.c	            if (gz_action_is_outward(&out->slots[i])) return gz_c_bug(c, c->owner[i - c->base]);	            if (0) return gz_c_bug(c, c->owner[i - c->base]);
 adjacency-off-by-one	core/node/handoff.c	        for (i = first + 1; n > 1 && i < last; i++)	        for (i = first + 2; n > 1 && i < last; i++)
