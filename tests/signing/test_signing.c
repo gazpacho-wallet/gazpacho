@@ -2203,6 +2203,94 @@ static void test_early_partials(void)
     h_free(&h);
 }
 
+/* Member 1's copies of the host's round_tier_result and round_complete are held back (the first of each
+ * kept in `res` and `cpl`); every other message is delivered until nothing is queued. */
+static void rv_hold_back(harness_t *h, uint8_t *res, size_t *rlen, uint8_t *cpl, size_t *clen)
+{
+    *rlen = *clen = 0;
+    for (size_t guard = 0; h->nq && guard < 100000; guard++) {
+        const h_msg_t *m = &h->q[0];
+        uint8_t k = h_kind_of(m->b, m->len);
+        if (m->from == 0 && m->to == 1 && (k == GZ_SIGN_MSG_RESULT || k == GZ_SIGN_MSG_COMPLETE)) {
+            if (k == GZ_SIGN_MSG_RESULT && !*rlen) { memcpy(res, m->b, m->len); *rlen = m->len; }
+            if (k == GZ_SIGN_MSG_COMPLETE && !*clen) { memcpy(cpl, m->b, m->len); *clen = m->len; }
+            h_drop_msg(h, 0);
+        } else h_deliver(h, 0, 0);
+    }
+}
+
+/* Review of #133: a round given up and taken up again. Member 1 holds the round Signed (its last partial
+ * signatures out) and makes it Unfinished, telling its lobby Retry (released): (0) the host's tier result is
+ * bad, (1) no result comes before the step timeout, (2) the host's signed round_abort comes (#133). Then the
+ * host's valid round_tier_result and round_complete come after all: the round is Active again, member 1
+ * acks, and the round is Complete. Its lobby is told Funding (released) after the Retry, once: without it
+ * (REPORT_ONCE) the lobby stayed Open and the node never followed the acked factory, so its burial was
+ * dropped as the exposure's own funding and the journal kept the factory Abandoned. With a restart after
+ * the ack: the round comes back Complete with the same ack, and nothing is told again (the lobby's Funding
+ * was saved with the ack). */
+static void test_revived_round_funding(void)
+{
+    static uint8_t res[GZ_SIGN_MAX_MSG], cpl[GZ_SIGN_MAX_MSG], bad[GZ_SIGN_MAX_MSG];
+    static const uint8_t why[3] = {GZ_SIGN_WHY_BAD_RESULT, GZ_SIGN_WHY_DEADLINE, GZ_SIGN_WHY_HOST_ABORT};
+    for (int how = 0; how < 3; how++)
+        for (int restart = 0; restart < 2; restart++) {
+            harness_t h;
+            size_t rlen, clen;
+            uint8_t id[32];
+            h_init(&h, 3);
+            CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
+            rv_hold_back(&h, res, &rlen, cpl, &clen);
+            const gz_sign_round_t *m = h_newest(&h, 1);
+            CHECK(rlen > 0 && clen > 0 && m && m->state == GZ_SIGN_ROUND_ACTIVE && m->tier_state[0] == GZ_SIGN_TIER_SIGNED);
+            if (!rlen || !clen || !m) { h_free(&h); continue; }
+            memcpy(id, m->id, 32);
+            CHECK(h.builder.m_n_outcomes[1] == 0);
+            if (how == 0) {                                          /* a bad final signature, re-signed by the host */
+                gz_sign_msg_t mm;
+                memcpy(bad, res, rlen);
+                CHECK(gz_sign_decode(bad, rlen, &mm) && mm.n > 0);
+                bad[(size_t)(mm.entry[0] - bad) + 4 + 10] ^= 1;
+                w_resign(bad, rlen, 0);
+                h_inject(&h, 0, 1, bad, rlen);
+            } else if (how == 1) {                                   /* nothing reaches member 1 past its step timeout */
+                h.drop_to = 1u << 1;
+                for (int t = 0; t < 20; t++) { h_tick(&h, 1); h_flush(&h, 100000); }
+                h.drop_to = 0;
+            } else {                                                 /* the host's signed round_abort in Signed */
+                uint8_t ab[512];
+                h_inject(&h, 0, 1, ab, make_abort(ab, id, 4, 0));
+            }
+            m = h_find(&h, 1, id);
+            CHECK(m && m->state == GZ_SIGN_ROUND_UNFINISHED && m->why == why[how]);
+            CHECK(h.builder.m_n_outcomes[1] == 1 && h.builder.m_outcomes[1][0] == GZ_SIGN_OUTCOME_RETRY &&
+                  h.builder.m_released[1][0] == 1);
+            while (h.nq) h_drop_msg(&h, 0);
+            /* the host's valid result and round_complete, after all */
+            h_inject(&h, 0, 1, res, rlen);
+            m = h_find(&h, 1, id);
+            CHECK(m && m->state == GZ_SIGN_ROUND_ACTIVE && m->tier_state[0] == GZ_SIGN_TIER_DONE);
+            size_t acks = h_count_kind(&h, 1, GZ_SIGN_MSG_ACK);
+            h_inject(&h, 0, 1, cpl, clen);
+            m = h_find(&h, 1, id);
+            CHECK(m && m->state == GZ_SIGN_ROUND_COMPLETE && h_count_kind(&h, 1, GZ_SIGN_MSG_ACK) == acks + 1);
+            CHECK(h.builder.m_n_outcomes[1] == 2 && h.builder.m_outcomes[1][1] == GZ_SIGN_OUTCOME_FUNDING &&
+                  h.builder.m_released[1][1] == 1);                  /* Funding after the Retry */
+            h_flush(&h, 100000);
+            CHECK(h_find(&h, 0, id) && h_find(&h, 0, id)->state == GZ_SIGN_ROUND_DONE);
+            if (restart) {
+                uint8_t tail[GZ_SIGN_MAX_SMALL_MSG];
+                size_t tlen = m->tail_len;
+                memcpy(tail, m->tail_msg, tlen);
+                CHECK(h_restart(&h, 1) == GZ_OK);
+                m = h_find(&h, 1, id);
+                CHECK(m && m->state == GZ_SIGN_ROUND_COMPLETE && m->tail_len == tlen && !memcmp(m->tail_msg, tail, tlen));
+            }
+            h_ticks(&h, 3);
+            CHECK(h.builder.m_n_outcomes[1] == 2 && h.errors == 0);  /* told once */
+            h_free(&h);
+        }
+}
+
 /* Review B, B9 (probe P5): a member's acks that hold something else make the
  * host resend its results and round_complete at most once per member in a
  * tick, like status requests (status_ticks 0 means every tick, not without
@@ -2266,7 +2354,7 @@ int main(int argc, char **argv)
     SECTION("restores", test_restores());
     SECTION("errors", (test_errors(), test_eviction_order(), test_restart_keeps_unfinished(), test_handoff_calls(), test_key_gone_mid_round(), test_abort_blame(), test_result_foreign_item(), test_proposal_scope(),
                        test_blame_across_attempts(), test_deadline_abort(), test_proposal_too_long(), test_ack_signature(), test_acked_attempt_abandoned(), test_h11_member(), test_h11_unfinished(), test_h11_unparsable_inputs(), test_other_tree_on_unresolved(), test_released(),
-                       test_message_scope(), test_early_partials(), test_bad_ack_rate(), test_many_rounds(g_quick ? 60 : 1000)));
+                       test_message_scope(), test_early_partials(), test_bad_ack_rate(), test_revived_round_funding(),test_many_rounds(g_quick ? 60 : 1000)));
     printf("  illegal-argument callbacks: %d\n", g_illegal);
     CHECK(g_illegal == 0);
     if (g_ctx) secp256k1_context_destroy(g_ctx);

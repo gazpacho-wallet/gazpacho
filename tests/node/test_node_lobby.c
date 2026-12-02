@@ -5390,6 +5390,243 @@ static void test_exposure_host_abort_signed(void)
     w_free(1);
 }
 
+/* A host's signed round message under `scope` (records: the round id, then `why` if given), as the
+ * member's node takes it on its lobby's link `l`. */
+static void rv_host_msg(const lt_key_t *hk, const gz_link_t *l, uint16_t kind, const uint8_t scope[32], const uint8_t id[32],
+                        const uint8_t *why)
+{
+    uint8_t rec[256], d[32], sig[64];
+    gz_rmsg_wr_t w;
+    gz_event_t ev;
+    gz_rmsg_wr_init(&w, rec, sizeof rec);
+    gz_rmsg_put(&w, 2, id, 32);
+    if (why) gz_rmsg_put(&w, 4, why, 2);
+    gz_rmsg_hash((uint8_t)kind, scope, w.p, w.n, d);
+    CHECK(secp256k1_schnorrsig_sign32(TCTX, sig, d, &hk->kp, NULL) == 1);
+    gz_rmsg_put(&w, GZ_RMSG_SIG_TYPE, sig, 64);
+    CHECK(gz_rmsg_wr_ok(&w));
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_MESSAGE_RECEIVED;
+    ev.u.message.link = *l;
+    ev.u.message.kind = kind;
+    memcpy(ev.u.message.scope, scope, 32);
+    ev.u.message.records.data = rec;
+    ev.u.message.records.len = w.n;
+    CHECK(w_event(1, &ev) == GZ_OK);
+}
+
+/* The stored batch of node n holding a record of `type` whose bytes start with field 2 = `id`; -1 if none. */
+static long rv_batch_of(int n, uint32_t type, const uint8_t id[32])
+{
+    for (size_t b = 0; b < N[n].n_batches; b++)
+        for (size_t k = 0; k < N[n].batches[b].n; k++) {
+            const gz_record_t *r = &N[n].batches[b].recs[k];
+            if (r->type == type && r->bytes.len >= 34 && r->bytes.data[0] == 2 && r->bytes.data[1] == 32 &&
+                !memcmp(r->bytes.data + 2, id, 32))
+                return (long)b;
+        }
+    return -1;
+}
+
+static int rv_batch_has(int n, long b, uint32_t type)
+{
+    for (size_t k = 0; b >= 0 && k < N[n].batches[b].n; k++)
+        if (N[n].batches[b].recs[k].type == type) return 1;
+    return 0;
+}
+
+/* The member's acked factory of this funding txid in its funding engine, or NULL. */
+static const gz_fund_factory_t *rv_factory(const gz_node_t *c, const uint8_t txid[32])
+{
+    for (size_t i = 0; i < GZ_FUND_MAX_FACTORIES; i++)
+        if (c->fund->fac[i].used && !memcmp(c->fund->fac[i].funding.txid, txid, 32)) return &c->fund->fac[i];
+    return NULL;
+}
+
+/* Review of #133: a member's round given up and taken up again, the node's half (the signing tests take
+ * each trigger: a bad result, the step timeout, the host's abort). Member 1 holds attempt 1 Signed; the
+ * host's signed round_abort makes it Unfinished and its lobby hears Retry for the check it holds. The
+ * host then completes the attempt after all (the round Active again with every tier done, as a valid
+ * round_tier_result leaves it; set here) and sends round_complete: member 1 acks, and its lobby is told
+ * Funding in the same batch as the saved ack, and the funding engine takes the acked factory (C11 from
+ * the member's own ack). Its funding buried, the factory is reported Live: the round is Live, the lobby
+ * Active, and the journal says Live. Before the fix the lobby stayed Open, no factory was followed, and
+ * the burial changed nothing. With a restart between the ack and the burial, the lobby comes back
+ * Funding and the factory is followed from the journal, so the burial still gives Live (the forged
+ * round has no records before its ack, so its round_completed record is taken out of the journal for
+ * the restart; the signing engine's own restart is test_revived_round_funding's). */
+static void test_revived_round_live(void)
+{
+    for (int restart = 0; restart < 2; restart++) {
+        terms_t t;
+        gz_tree_params_t prm;
+        gz_tree_conditions_t cond;
+        gz_link_t l;
+        lt_key_t hk;
+        gz_lobby_msg_t g;
+        uint8_t me = 0, id[32], ftx[94], ftxid[32], script[34], in0[36], why[2] = {0, 4};
+        static uint8_t prop[GZ_SIGN_MAX_PROPOSAL];
+        static gz_tree_participant_t parts[4];
+        const uint32_t ack_tip = 1000, end_height = 100000;
+        const uint64_t amount = 200000;
+        w_reset();
+        w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+        w_node_engine(1, 1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+        w_node(2, 2, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+        w_node(3, 3, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+        for (int n = 0; n <= 3; n++) CHECK(w_start(n) == GZ_OK);
+        make_terms(&t, 3, 3, 11);   /* three members fill it; the deadline within the run */
+        CHECK(host_open(&t, 0) == 200);
+        for (int n = 1; n <= 3; n++) CHECK(member_join(n, &t) == 200);
+        w_run(60000, 500);   /* the ready window, the start, the hand-off to the engine */
+        gz_node_t *c = N[1].n;
+        int si = gz_route_slot_by_scope(c, t.scope);
+        slot_t *s = slot(1, &t);
+        whost(&hk);
+        CHECK(s && si >= 0 && c->sign_on && c->fund_on && s->lobby.m.have_terms && s->lobby.m.start_len > 0);
+        if (!s || si < 0 || !c->fund_on || !s->lobby.m.start_len || !gz_route_slot_link(c, si, &l) ||
+            gz_lobby_decode_env(s->lobby.m.start_msg, s->lobby.m.start_len, &g) != GZ_DEC_OK ||
+            gz_tree_params(&s->lobby.m.terms, 3, &prm) != GZ_TREE_P_OK) {
+            CHECK(0);
+            printf("  member 1: slot %d fund %d round %d host %d; its lines:\n", si, c->fund_on, member_round(1, &t), host_state(&t));
+            for (size_t i = 0; i < N[1].n_log; i++)
+                if (N[1].log[i].a.kind == GZ_ACTION_NOTIFY && (strstr(N[1].log[i].text, "sign") || strstr(N[1].log[i].text, "lobby") ||
+                                                               strstr(N[1].log[i].text, "error") || strstr(N[1].log[i].text, "seat")))
+                    printf("    %s\n", N[1].log[i].text);
+            w_free(3);
+            return;
+        }
+        CHECK(!memcmp(l.remote.key, hk.pub, 33));                    /* the host's key signs its round messages */
+        for (uint8_t j = 1; j <= 3; j++) if (!me || prm.depth[j - 1] > prm.depth[me - 1]) me = j;
+        memset(&cond, 0, sizeof cond);
+        cond.exit = gz_exit_signet();
+        cond.funding_deadline_blocks = 36;
+        CHECK(gz_tree_may_ack(end_height, prm.depth[me - 1], ack_tip, &cond));
+        /* the funding transaction: one input, the factory's output 0 */
+        memset(in0, 0x6a, 36); in0[32] = in0[33] = in0[34] = in0[35] = 0;
+        script[0] = 0x51; script[1] = 0x20; memset(script + 2, 0x7d, 32);
+        {
+            uint8_t *p = ftx;
+            static const uint8_t ver[4] = {2, 0, 0, 0}, seq[4] = {0xff, 0xff, 0xff, 0xff}, lock[4] = {0};
+            memcpy(p, ver, 4); p += 4;
+            *p++ = 1; memcpy(p, in0, 36); p += 36; *p++ = 0; memcpy(p, seq, 4); p += 4;
+            *p++ = 1; for (int k = 0; k < 8; k++) *p++ = (uint8_t)(amount >> (8 * k));
+            *p++ = 34; memcpy(p, script, 34); p += 34;
+            memcpy(p, lock, 4); p += 4;
+            CHECK((size_t)(p - ftx) == sizeof ftx);
+        }
+        gz_tx_txid(ftx, sizeof ftx, ftxid);
+        /* its saved round_propose: what the acked factory is read from (fd_proposed_tx) */
+        size_t plen;
+        {
+            gz_tree_proposal_t p;
+            gz_rmsg_propose_in_t pin;
+            gz_rmsg_wr_t w;
+            uint8_t rid[32], hr[32], sig[64];
+            memset(&p, 0, sizeof p); memset(&pin, 0, sizeof pin); memset(parts, 0, sizeof parts);
+            memset(rid, 0xe5, 32); memset(hr, 0x13, 32); memset(sig, 0x99, 64);
+            for (int k = 0; k < 4; k++) {
+                memset(parts[k].factory_key, 0x21 + k, 33); parts[k].factory_key[0] = 2;
+                memset(parts[k].contribution_key, 0x41 + k, 33); parts[k].contribution_key[0] = 2;
+                memset(parts[k].bind_by_contribution, 0x61 + k, 64);
+            }
+            p.purpose = 1; p.terms_version = 1; memset(p.terms_digest, 0x14, 32);
+            memcpy(p.funding_txid, ftxid, 32); p.funding_vout = 0; p.funding_amount = amount;
+            memcpy(p.funding_script, script, 34); p.funding_script_len = 34;
+            p.funding_tx = ftx; p.funding_tx_len = sizeof ftx;
+            p.participants = parts; p.n_participants = 4;
+            p.n_tiers = 1; p.tier_sizes[0] = 1;
+            p.end_height = end_height; p.tree_anchors = 1; p.tree_feerate = 100; p.lstock_delay = 144;
+            p.fixed_levels = 3; p.k = 1; p.layer_step = 144; p.layer_states = 4;
+            p.nonces_due_ms = 60000; p.sigs_due_ms = 59999;
+            pin.round_id = rid; pin.check_id = g.check_id; pin.host_random = hr; pin.p = &p;
+            plen = gz_rmsg_propose_encode(&pin, prop, sizeof prop);
+            CHECK(plen > 0);
+            gz_rmsg_wr_init(&w, prop + plen, sizeof prop - plen);
+            gz_rmsg_put(&w, GZ_RMSG_SIG_TYPE, sig, 64);
+            CHECK(gz_rmsg_wr_ok(&w));
+            plen += w.n;
+        }
+        /* attempt 1, held: Signed, its last partial signatures out, for the check the lobby holds */
+        gz_sign_round_t *r = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 1];
+        memset(r, 0, sizeof *r);
+        memset(id, 0xe5, 32);
+        memcpy(r->id, id, 32);
+        r->state = GZ_SIGN_ROUND_ACTIVE; r->ever_partial = 1; r->attempt = 1;
+        r->def.n_tiers = 1; r->tier = 0; r->tier_state[0] = GZ_SIGN_TIER_SIGNED;
+        r->def.n_participants = 4; r->me = me;
+        memcpy(r->def.participants[0].contribution_key, l.remote.key, 33);
+        memcpy(r->def.participants[me].contribution_key, l.local.key, 33);
+        r->def.n_items = 1; r->have_final[0] = 1;
+        memcpy(r->def.outer_digest, t.scope, 32);
+        memcpy(r->check_id, g.check_id, 32);
+        memcpy(r->def.funding_txid, ftxid, 32); r->def.funding_vout = 0; r->def.funding_amount = amount;
+        memcpy(r->def.funding_script, script, 34);
+        r->def.end_height = end_height;
+        r->n_fin = 1; memcpy(r->fin[0], in0, 36);
+        memcpy(r->proposal, prop, plen); r->proposal_len = (uint32_t)plen; r->proposal_saved = 1;
+        ex_tip(ack_tip);
+        /* the host's signed round_abort: Unfinished, and the lobby hears Retry for its check */
+        rv_host_msg(&hk, &l, GZ_SIGN_MSG_ABORT, t.scope, id, why);
+        CHECK(r->state == GZ_SIGN_ROUND_UNFINISHED && r->why == GZ_SIGN_WHY_HOST_ABORT);
+        CHECK(member_round(1, &t) != GZ_LOBBY_FUNDING && s->lobby.m.start_len == 0);   /* the check is spent */
+        /* the attempt completed after all: every tier done (a valid result), then round_complete */
+        r->state = GZ_SIGN_ROUND_ACTIVE; r->tier_state[0] = GZ_SIGN_TIER_DONE;
+        size_t mark = N[1].n_log;
+        rv_host_msg(&hk, &l, GZ_SIGN_MSG_COMPLETE, t.scope, id, NULL);
+        CHECK(r->state == GZ_SIGN_ROUND_COMPLETE && r->tail_len > 0 && r->ack_tip == ack_tip);
+        CHECK(member_round(1, &t) == GZ_LOBBY_FUNDING);              /* the lobby agrees: Funding */
+        const gz_fund_factory_t *f = rv_factory(c, ftxid);
+        CHECK(f && f->state == GZ_FUND_ST_ACKED && f->whole_tree && f->ack_tip == ack_tip);
+        /* the ack (round_completed) and the lobby's Funding in one batch; the funding engine's
+         * funding_status in its own, the next */
+        long b = rv_batch_of(1, GZ_SIGN_REC_ROUND_COMPLETED, id);
+        CHECK(b >= 0 && rv_batch_has(1, b, GZ_REC_LOBBY_STATE) && rv_batch_has(1, b + 1, GZ_FUND_REC_STATUS));
+        if (restart && b >= 0) {
+            h_batch_t *hb = &N[1].batches[b];
+            for (size_t k = 0; k < hb->n; k++)
+                if (hb->recs[k].type == GZ_SIGN_REC_ROUND_COMPLETED) {
+                    free((void *)hb->recs[k].bytes.data);
+                    memmove(&hb->recs[k], &hb->recs[k + 1], (hb->n - k - 1) * sizeof hb->recs[0]);
+                    hb->n--;
+                    break;
+                }
+            memset(r, 0, sizeof *r);
+            CHECK(w_restart(1) == GZ_OK);
+            c = N[1].n;
+            CHECK(member_round(1, &t) == GZ_LOBBY_FUNDING);          /* Funding, from the journal */
+            f = rv_factory(c, ftxid);
+            CHECK(f && f->state == GZ_FUND_ST_ACKED);                /* followed, from the journal */
+            r = NULL;
+        }
+        /* the funding is buried: Live */
+        size_t ended0 = 0, ended1 = 0;
+        for (size_t bb = 0; bb < N[1].n_batches; bb++)
+            for (size_t k = 0; k < N[1].batches[bb].n; k++) ended0 += N[1].batches[bb].recs[k].type == GZ_SIGN_REC_ROUND_ENDED;
+        {
+            gz_event_t ev;
+            memset(&ev, 0, sizeof ev);
+            ev.kind = GZ_EVENT_CHAIN;
+            ev.u.chain.kind = GZ_CHAIN_TX_CONFIRMED;
+            memcpy(ev.u.chain.txid, ftxid, 32);
+            ev.u.chain.confirmations = gz_exit_signet().B;
+            ev.u.chain.height = ack_tip + 1;
+            CHECK(w_event(1, &ev) == GZ_OK);
+        }
+        ex_tip(ack_tip + gz_exit_signet().B);
+        w_run(2000, 100);
+        CHECK(said(1, mark, "fund-report") >= 1);
+        CHECK(member_round(1, &t) == GZ_LOBBY_ACTIVE);               /* the lobby agrees: Live */
+        CHECK(!rv_factory(N[1].n, ftxid) || rv_factory(N[1].n, ftxid)->state == GZ_FUND_ST_LIVE);
+        for (size_t bb = 0; bb < N[1].n_batches; bb++)
+            for (size_t k = 0; k < N[1].batches[bb].n; k++) ended1 += N[1].batches[bb].recs[k].type == GZ_SIGN_REC_ROUND_ENDED;
+        if (r) CHECK(r->state == GZ_SIGN_ROUND_LIVE && ended1 == ended0 + 1);   /* the journal agrees: Live */
+        if (r) memset(r, 0, sizeof *r);
+        no_errors(3);
+        w_free(3);
+    }
+}
+
 int main(int argc, char **argv)
 {
     unsigned long events = argc > 1 ? strtoul(argv[1], NULL, 10) : 20000;
@@ -5459,6 +5696,7 @@ int main(int argc, char **argv)
     test_exposure_after_restart();
     test_exposure_rotation_letgo();
     test_exposure_host_abort_signed();
+    test_revived_round_live();
     test_hostile(events, seed);
     test_ready_over_limit();
     test_k1_factory_at_first_ready();
