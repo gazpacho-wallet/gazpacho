@@ -40,6 +40,11 @@ with tools/keys_ref.py, which shares no code with the program.
       the member does not start. 0x80000000 loads, gets no keys and is left out:
       it never comes back as a lobby and never connects. No node path reaches a
       generic key hook with such an index; their refusals (L2) are a second line.
+  11. A member (--test-engines 0) locks after its join and unlocks again
+      (crypto review of #53, M2): the lock wipes its transport key (zero=1),
+      the unlock gives back the same process key (gzp_net_rekey), and it
+      reconnects to the host with its lobby key. It never prints its process
+      key (L1): the key is derived (m/254315617'/2'/3'/k') and looked for in its output.
   6. One set of words as host and as member (keys.md 3, K2): a member made
      from the host's own words joins the host's lobby with two others; every
      seat is accepted and the lobby reaches Funding on the host and on that
@@ -65,12 +70,28 @@ SEED = R.bip39_seed(R.ART)      # the host's words
 SEED_M = R.bip39_seed(R.VOTE)   # the member's in steps 2 to 5; step 6 shares the host's
 
 
+ENTROPY = {}  # a data folder's path -> the 64 hex digits its wallet is created from
+
+
 def seed_folder(path, byte="00"):
-    os.makedirs(path, mode=0o700, exist_ok=True)
-    os.chmod(path, 0o700)
-    fd = os.open(os.path.join(path, "wallet-seed.standin"), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    os.write(fd, byte.encode() * 32 + b"\n")
-    os.close(fd)
+    """The wallet of `path` is made from 32 bytes of `byte` (#54: the sealed
+    storage creates it at the first start, from --test-entropy-hex)."""
+    ENTROPY[os.path.abspath(path)] = byte * 32
+
+
+def entropy_args(path):
+    e = ENTROPY.get(os.path.abspath(path))
+    return ["--test-entropy-hex", e] if e else []
+
+
+_world_start = L.World._start
+
+
+def _start_with_words(self, who, role, extra):
+    return _world_start(self, who, role, list(extra) + entropy_args(os.path.join(self.work, who)))
+
+
+L.World._start = _start_with_words
 
 
 def pub(sec):
@@ -158,7 +179,7 @@ def main():
         t4 = os.path.join(w.work, "host4")
         seed_folder(t4)
         p4 = Proc("host-t4", [exe, "--data-dir", t4, "--role", "host", "--network", "testnet4", "--name", "h4",
-                              "--no-chain", "--no-interface", "--listen", "127.0.0.1:0"], w.logs)
+                              "--no-chain", "--no-interface", "--listen", "127.0.0.1:0"] + entropy_args(t4), w.logs)
         procs.append(p4)
         k4 = p4.wait_for(r"host key=([0-9a-f]{66})")
         check(k4 is not None and k4.group(1) == host_key("testnet4") and k4.group(1) != w.hkey,
@@ -198,11 +219,9 @@ def main():
         m.stop()
         ki = key_index_values(m)
         check(ki[:2] == [2, 4], "2: the member's key_index records say 2, then 4 (%r)" % ki[:4])
-        backup = os.path.join(w.work, "m-backup.journal")
-        for f in os.listdir(os.path.join(w.work, "m")):
-            if f.startswith("journal.standin") and not f.endswith(tuple("-%d" % i for i in range(10))):
-                shutil.copyfile(os.path.join(w.work, "m", f), backup)
-                break
+        backup = os.path.join(w.work, "m-backup.gzj")  # the sealed journal (#54)
+        if os.path.exists(os.path.join(w.work, "m", "journal.gzj")):
+            shutil.copyfile(os.path.join(w.work, "m", "journal.gzj"), backup)
         check(os.path.exists(backup), "2: the member's journal is copied for step 4")
 
         # 3. restarted: the same keys ----------------------------------------
@@ -273,7 +292,7 @@ def main():
         check(L.started(h6) and w6.hkey == host_key("signet"), "6: a fresh host from the same words")
         d = L.Terms(w6.hkey, 603)
         w6.open(h6, d)
-        check(h6.wait_for(r"slot-opened scope=%s .*role=host index=1$" % d.tag, timeout=10) is not None,
+        check(h6.wait_for(r"slot-opened scope=%s .*role=host index=1 set_aside=\d+$" % d.tag, timeout=10) is not None,
               "6: its first lobby, the host's pair (1, 2)")
         ms = [w6.member(n, "--member-signing", "auto", "--test-sign-outcome", "funding") for n in ("ms", "x2", "x3")]
         procs += [p for p in ms if p not in procs]
@@ -329,7 +348,7 @@ def main():
         check(aj.wait_for(r"key-forget scope=%s held=0" % e7.tag, timeout=15) is not None,
               "7: leaving closes the gate, and the key port holds no scope (none held)")
         # 8. A join with the passphrase (#79's LOBBY_JOIN field 24) arms the key port for that one
-        # command: until #79 the node asks for no key at a join, so nothing is opened or held.
+        # command; the node asks for no key inside it, so nothing is opened or held there (B25 below).
         e8 = L.Terms(w6.hkey, 605)
         w6.open(h6, e8)
         check(h6.wait_for(r"slot-opened scope=%s .*role=host" % e8.tag, timeout=10) is not None, "8: a lobby")
@@ -339,6 +358,20 @@ def main():
         check(aj.wait_for(r"key-join-armed scope=%s" % e8.tag, timeout=10) is not None and
               aj.wait_for(r"key-scope-closed scope=%s join used=0 held=0" % e8.tag, timeout=10) is not None,
               "8: the join is armed for its own command only; unasked, it opens and holds nothing")
+        # B25: the node asks for the factory key only once the terms are here (#55, L-4). The
+        # join's own slot holds a grant for that one key, no secret, until then.
+        so8 = aj.wait_for(r"slot-opened scope=%s .*role=member index=(\d+)" % e8.tag, timeout=15)
+        i8 = int(so8.group(1)) if so8 else -1
+        check(i8 > 0 and aj.wait_for(r"key-join-granted scope=%s index=%d held=1" % (e8.tag, i8), timeout=10) is not None,
+              "8: the join's own slot (index %d) is granted its factory key, once, with no secret held" % i8)
+        check(aj.wait_for(r"key-join-grant-used ok=1 held=0", timeout=20) is not None,
+              "8: the terms are here: the node gets that one factory key, and no grant is left")
+        check(aj.wait_for(r"lobby scope=%s role=member .*joined=1 ready=1" % e8.tag, timeout=20) is not None,
+              "8: the member that joined ready is ready, its gate open")
+        check(key_secret(i8 + 1) == "0" and aj.count(r"key-scope-open scope=%s" % e8.tag) == 0,
+              "8: the factory key is not given again, and no scope was opened for it")
+        aj.send(L.cmd(L.LEAVE, (12, e8.scope)))
+        check(aj.wait_for(r"key-forget scope=%s held=0" % e8.tag, timeout=15) is not None, "8: leaving closes its gate")
         # 9. A restart inside a command with an open scope ----------------------
         e9 = L.Terms(w6.hkey, 606)
         w6.open(h6, e9)
@@ -371,16 +404,16 @@ def main():
             t = L.Terms(w6.hkey, port_tag)
             w6.open(h6, t)
             check(h6.wait_for(r"slot-opened scope=%s .*role=host" % t.tag, timeout=10) is not None, "10: a lobby")
-            p = w6.member(name, "--member-signing", "auto")
+            p = w6.member(name, "--member-signing", "auto", "--test-standin-store")
             procs.append(p)
-            check(L.started(p), "10: an AUTO member starts")
+            check(L.started(p), "10: an AUTO member starts (the plain journal stand-in: the sealed one cannot be forged)")
             w6.join(p, t)
             check(p.wait_for(r"lobby scope=%s role=member .*joined=1" % t.tag, timeout=20) is not None, "10: it joins")
             p.stop()
             check(forge_slot_index(os.path.join(w6.work, name), t.tag, value),
                   "10: its slot_opened record now names key index 0x%08x" % value)
             mk = h6.mark()
-            p = w6.member(name, "--member-signing", "auto")
+            p = w6.member(name, "--member-signing", "auto", "--test-standin-store")
             procs.append(p)
             return t, p, mk
         t10, cj, mk = forged("cj", 607, 0x80000000)
@@ -397,6 +430,35 @@ def main():
         check(cs.count(r"ready incarnation=") == 0 and cs.count(r" connected peer=") == 0,
               "10: that member never starts, and never connects")
         cs.stop()
+        # 11. A member's lock and unlock ---------------------------------------------
+        seed_folder(os.path.join(w6.work, "lk"), "ff")  # step 2's words, in a fresh folder: pair (1, 2) again
+        t12 = L.Terms(w6.hkey, 609)
+        w6.open(h6, t12)
+        check(h6.wait_for(r"slot-opened scope=%s .*role=host" % t12.tag, timeout=10) is not None, "11: a lobby")
+        mk = h6.mark()
+        lk = w6.member("lk", "--member-signing", "auto", "--test-lock-after-command", "1")
+        procs.append(lk)
+        check(L.started(lk), "11: a member with --test-engines 0 starts")
+        check(lk.find(r"member transport-key=process host-peer=%s" % peer(w6.hkey))[0] is not None and
+              lk.count(r"member key=") == 0, "11: it names no transport key of its own (L1)")
+        w6.join(lk, t12)
+        so = lk.wait_for(r"slot-opened scope=%s .*role=member index=(\d+)" % t12.tag, timeout=20)
+        kc = lobby_key(0, int(so.group(1))) if so else "none"
+        lock = lk.index_of(r"test-lock after-drop", timeout=30)
+        wiped = lk.index_of(r"transport-key wiped zero=1 ", timeout=20, start=lock or 0)
+        check(so is not None and lock is not None and wiped is not None,
+              "11: its join answered (its pair from index %s), it locks, and the lock wipes its transport key"
+              % (so.group(1) if so else None))
+        back = lk.index_of(r"transport-key restored member-process same=1", timeout=60, start=wiped or 0)
+        check(back is not None, "11: the unlock gives back the same process key (gzp_net_rekey refuses any other)")
+        check(lk.wait_for(r"connected peer=%s key=%s outbound=1" % (peer(w6.hkey), w6.hkey), timeout=60,
+                          start=back or 0) is not None and
+              h6.wait_for(r"connected peer=%s key=%s" % (peer(kc), kc), timeout=30, start=mk) is not None,
+              "11: after the unlock it connects to the host again, with its lobby key %s..." % kc[:16])
+        check(lk.wait_for(r"lobby scope=%s role=member .*joined=1" % t12.tag, timeout=30, start=back or 0) is not None,
+              "11: and it is still in the lobby")
+        pk = pub(R.process(SEED_M, "signet")[1])
+        check(not any(pk in ln for ln in lk.lines), "11: its process key %s... appears in no output line (L1)" % pk[:16])
         # Step 9's member fails once on purpose (--test-node-error-on-command); every other process never.
         # Step 9's and step 10's forged member fail on purpose; every other process never.
         bad = [(p.name, ln) for p in procs if p is not rj and not p.name.startswith("cs-")

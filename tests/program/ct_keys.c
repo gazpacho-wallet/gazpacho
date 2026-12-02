@@ -63,6 +63,9 @@ int main(void)
     r = gzp_keys_host(&k, sec, pub, NULL, NULL);
     VALGRIND_MAKE_MEM_DEFINED(&r, sizeof r);
     ok &= r;
+    r = gzp_keys_member_process(&k, sec, pub, NULL);
+    VALGRIND_MAKE_MEM_DEFINED(&r, sizeof r);
+    ok &= r;
     r = gzp_keys_scope_open(&k, scope, digest, 0, 1, NULL);
     VALGRIND_MAKE_MEM_DEFINED(&r, sizeof r);
     ok &= r;
