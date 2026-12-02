@@ -122,6 +122,18 @@ void gz_c_test_channel(gz_node_t *c, const uint8_t scope[32], int has_channel, u
     c->xs_chan[k].bal = balance_sat;
 }
 
+void gz_c_test_exit_arm_scope(gz_node_t *c, const uint8_t scope[32])
+{
+    memcpy(c->xs_arm_scope, scope, 32);
+    c->xs_arm_by_scope = 1;
+}
+
+void gz_c_test_exit_verify(gz_node_t *c, int (*verify)(void *ctx, const uint8_t *tx, size_t len, uint64_t amount,
+                                                     const uint8_t script[34]))
+{
+    c->xs_test_verify = verify;
+}
+
 void gz_c_test_exit_arm(gz_node_t *c, const void *tree_in, uint32_t member, const uint8_t own_key[33])
 {
     c->xs_arm_in = tree_in;
@@ -157,6 +169,18 @@ gz_status_t gz_c_exit_live(gz_node_t *c, const void *tree_in, uint32_t member, c
     gz_status_t st = gz_xe_set_plan(xs_at(c, (size_t)i), &c->xs_plan, out, &refused);
     if (st == GZ_OK && refused) c->xs_used[i] = xs_at(c, (size_t)i)->have_plan;
     return st;
+}
+
+gz_status_t gz_c_exit_live_scope(gz_node_t *c, const uint8_t scope[32], gz_action_list_t *out)
+{
+    if (!gz_xs_on(c)) return GZ_OK;
+    if (c->cfg.host) {
+        xs_set_mark(c, scope, XS_HOST);
+        return GZ_OK;
+    }
+    if (gz_sg_exit_input(c, scope, &c->xs_tin, &c->xs_member, c->xs_key))
+        return gz_c_exit_live(c, &c->xs_tin, c->xs_member, c->xs_key, out);
+    return np_log(c, out, "exit-no-tree: no completed round, lobby terms or rebuilt tree at Live");
 }
 
 /* ---- load, resume, handle ------------------------------------------------------- */
@@ -225,6 +249,11 @@ static gz_status_t xs_handle(void *e, const gz_event_t *ev, gz_action_list_t *ou
     if (ev->kind != GZ_EVENT_USER_COMMAND) return GZ_OK;   /* confirmations: nothing to do */
     if (gz_rec_find(ev->u.user.bytes, GZ_CMD_REC_COMMAND, &v) == 1 && v.len == 2) code = gz_get_u16(v.data);
 #ifdef GZ_TEST_KINDS
+    if (code == GZ_TE_CMD_EXIT_LIVE && c->xs_arm_by_scope) {
+        c->xs_arm_by_scope = 0;
+        if ((st = gz_c_exit_live_scope(c, c->xs_arm_scope, out)) != GZ_OK) return st;
+        return np_command_result(out, ev->u.user.bytes, 200, NULL);
+    }
     if (code == GZ_TE_CMD_EXIT_LIVE) {
         if (!c->xs_arm_in) return np_command_result(out, ev->u.user.bytes, 409, "not_armed");
         st = gz_c_exit_live(c, c->xs_arm_in, c->xs_arm_member, c->xs_arm_key, out);

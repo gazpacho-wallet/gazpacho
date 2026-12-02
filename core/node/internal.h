@@ -626,7 +626,16 @@ struct gz_node {
     uint64_t xs_view_hash[GZ_NODE_MAX_EXITS];   /* each exit's factory object, as last emitted */
     uint8_t xs_steps[34u * GZ_XE_MAX_STEPS];    /* its steps field, being made */
     char xs_id[GZ_NODE_MAX_EXITS][24];          /* its id for the run when its lobby kept none */
+    /* The Live hand-off from the signing engine's records (gz_sg_exit_input). */
+    gz_xe_tree_in_t xs_tin;
+    gz_sign_msg_t xs_msg;
+    gz_rmsg_propose_t xs_prop;
+    uint8_t xs_key[33];
+    uint32_t xs_member;
 #ifdef GZ_TEST_KINDS
+    uint8_t xs_arm_scope[32];          /* a hand-off by scope a test armed */
+    int xs_arm_by_scope;
+    int (*xs_test_verify)(void *ctx, const uint8_t *tx, size_t len, uint64_t amount, const uint8_t script[34]);
     struct { int used, has; uint8_t scope[32]; uint64_t bal; } xs_chan[GZ_NODE_MAX_EXITS];   /* the channel stand-in */
     const void *xs_arm_in;             /* the Live hand-off a test armed */
     uint32_t xs_arm_member;
@@ -701,6 +710,15 @@ gz_status_t gz_c_exit_live(gz_node_t *c, const void *tree_in, uint32_t member, c
 /* The member's channel and balance in a factory, as the channel engine holds
  * them. Slice 1.5 has no channel engine: none, 0. */
 void gz_c_channel_state(const gz_node_t *c, const uint8_t scope[32], int *has_channel, uint64_t *balance_sat);
+/* The Live hand-off of factory `scope` from the signing engine's records: the
+ * member's completed round (Complete or Live, every final signature held),
+ * its open lobby's terms, the tree rebuilt from the round's proposal as C1
+ * rebuilds it (signslot.c), then gz_c_exit_live. No plan, and a log line,
+ * when any of them is missing. What the funding engine's LIVE report calls. */
+gz_status_t gz_c_exit_live_scope(gz_node_t *c, const uint8_t scope[32], gz_action_list_t *out);
+/* Fill the exit's tree input from those records: 1, or 0 with no input. */
+int gz_sg_exit_input(gz_node_t *c, const uint8_t scope[32], gz_xe_tree_in_t *in, uint32_t *member,
+                     uint8_t own_key[33]);
 #ifdef GZ_TEST_KINDS
 /* Test builds: a stand-in for a channel engine's state, so the M5 gate can be
  * seen to bite. */
@@ -708,6 +726,11 @@ void gz_c_test_channel(gz_node_t *c, const uint8_t scope[32], int has_channel, u
 /* Arm a Live hand-off: the next GZ_TE_CMD_EXIT_LIVE command runs it, in the
  * exit engine's own bracket, as the funding engine's report would. */
 void gz_c_test_exit_arm(gz_node_t *c, const void *tree_in, uint32_t member, const uint8_t own_key[33]);
+/* The same, by scope: the hand-off from the signing engine's records. */
+void gz_c_test_exit_arm_scope(gz_node_t *c, const uint8_t scope[32]);
+/* A verifier in place of the node's own BIP 340 check (fixed-byte signatures). */
+void gz_c_test_exit_verify(gz_node_t *c, int (*verify)(void *ctx, const uint8_t *tx, size_t len, uint64_t amount,
+                                                     const uint8_t script[34]));
 #endif
 int gz_xs_on(const gz_node_t *c);
 void gz_xs_init(gz_node_t *c);

@@ -400,6 +400,65 @@ static int sg_def(const gz_terms_outer_t *o, const uint8_t scope[32], const gz_t
     return 1;
 }
 
+/* ---- the exit's tree at Live (P4; docs/notes/p4-exit-wiring.md) ---------------- */
+
+/* The node's own check of a signed tree transaction: BIP 340 over the
+ * transaction's key-path sighash (gz_sign_tx_verify), with its context. */
+static int sg_exit_verify(void *ctx, const uint8_t *tx, size_t len, uint64_t amount, const uint8_t script[34])
+{
+    return gz_sign_tx_verify((const secp256k1_context *)ctx, tx, len, amount, script);
+}
+
+/* The member's completed round of `scope` in the engine's memory: Complete
+ * (acked) or Live (resolved), with every item's final signature. */
+static const gz_sign_round_t *sg_done_round(const gz_node_t *c, const uint8_t scope[32])
+{
+    if (!c->sign) return NULL;
+    for (size_t k = 0; k < GZ_SIGN_MAX_ROUNDS; k++) {
+        const gz_sign_round_t *r = &c->sign->rounds[k];
+        if (r->state != GZ_SIGN_ROUND_COMPLETE && r->state != GZ_SIGN_ROUND_LIVE) continue;
+        if (!sg_same(r->def.outer_digest, scope, 32) || r->def.n_items == 0) continue;
+        for (uint16_t i = 0; i < r->def.n_items; i++)
+            if (!r->have_final[i]) return NULL;
+        return r;
+    }
+    return NULL;
+}
+
+int gz_sg_exit_input(gz_node_t *c, const uint8_t scope[32], gz_xe_tree_in_t *in, uint32_t *member,
+                     uint8_t own_key[33])
+{
+    const gz_sign_round_t *r = sg_done_round(c, scope);
+    int i = sg_slot(c, scope);
+    const gz_terms_outer_t *o;
+    const gz_tree_proposal_t *p = &c->xs_prop.p;
+    if (!r || i < 0 || c->slots[i].host || !c->slots[i].lobby.m.have_terms || c->cfg.host) return 0;
+    o = &c->slots[i].lobby.m.terms;
+    if (!gz_sign_decode(r->proposal, r->proposal_len, &c->xs_msg) || c->xs_msg.kind != GZ_KIND_ROUND_PROPOSE ||
+        !sg_same(c->xs_msg.scope, scope, 32) ||
+        gz_rmsg_propose_decode(c->xs_msg.records, c->xs_msg.records_len, &c->xs_prop) != GZ_RMSG_OK)
+        return 0;
+    if (r->me < 1 || r->me >= p->n_participants) return 0;
+    /* The tree the proposal names, rebuilt as C1 rebuilt it to sign. */
+    if (!c->sg_tree || !sg_tree(c, o, p, c->sg_tree) || c->sg_tree->n_nodes != r->def.n_items) return 0;
+    memset(in, 0, sizeof *in);
+    memcpy(in->scope, scope, 32);
+    in->tree = c->sg_tree;
+    in->sigs = (const uint8_t(*)[64])r->final_sig;
+    in->member_keys = (const uint8_t(*)[33])c->sg_keys;
+    in->n_members = (uint32_t)p->n_participants - 1;
+    in->end_height = p->end_height;
+    in->c = gz_exit_signet();
+    in->verify = sg_exit_verify;
+    in->verify_ctx = (void *)(uintptr_t)c->cfg.secp;
+#ifdef GZ_TEST_KINDS
+    if (c->xs_test_verify) in->verify = c->xs_test_verify;
+#endif
+    *member = (uint32_t)r->me - 1;
+    memcpy(own_key, p->participants[r->me].factory_key, 33);
+    return 1;
+}
+
 /* A member's conditions for the safe-to-sign checks, from its lobby's limits (terms.md 9). */
 static void sg_conditions(const gz_lobby_handoff_t *h, gz_tree_conditions_t *cond)
 {
