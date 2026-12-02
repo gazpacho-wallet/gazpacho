@@ -150,6 +150,9 @@ RULES = {
     "CANCEL_FAILS_ROUND": ("host_fail_as(e, r, 0, GZ_SIGN_WHY_CANCELLED, 0, &em);", "(void)0;"),
     "CANCEL_WIPES": ("wipe_secrets(&e->rounds[i]);", ""),
     "LEFT_ONLY_WHILE_OWING": ("if (!(owes >> j & 1u)) return GZ_OK;", "(void)owes;"),
+    # #123's S9: the host's abort to a member in Signed, or holding the last result, makes it Unfinished
+    "HOST_ABORT_SIGNED": (" || r->tier_state[r->tier] == GZ_SIGN_TIER_SIGNED ||", " ||"),
+    "HOST_ABORT_RESULT_HELD": ("r->tier_state[r->tier] == GZ_SIGN_TIER_DONE))", "0))"),
 
 }
 
