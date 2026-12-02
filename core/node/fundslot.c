@@ -314,9 +314,44 @@ static gz_status_t fd_ops_resume(void *e, gz_action_list_t *out, int *more)
     return gz_fund_resume(((gz_node_t *)e)->fund, out, more);
 }
 
+/* C4(d) for the exposures a member never acked (#123's S9): an attempt it released partial
+ * signatures for that ended Unfinished (the host gave it up, or a deadline) and then Abandoned is
+ * followed by no acked factory, so nothing would see a buried spend of its funding's inputs, the
+ * next attempt's funding among them (H11). Each tip, the funding engine is given the next such
+ * exposure it does not follow yet, one per tip (its step's bound): held Unfinished or Abandoned,
+ * or left memory so, with the inputs its record keeps (#124). After a start the same, from the
+ * journal's exposures. Complete rounds have their acked factory. RULE-NODE:EXPOSURE_FOLLOWED */
+static gz_status_t fd_follow_exposures(gz_node_t *c, gz_action_list_t *out)
+{
+    static const uint8_t no_scope[32];
+    for (size_t i = 0; i < c->sign->n_exposures; i++) {
+        const gz_sign_exposed_t *x = &c->sign->exposed[i];
+        const gz_sign_round_t *r = x->state == GZ_SIGN_ROUND_FREE ? gz_fd_round(c, x->round_id, NULL) : NULL;
+        uint8_t st = r ? r->state : x->state;
+        gz_fund_exposed_in_t in;
+        gz_status_t s;
+        int added = 0;
+        if ((st != GZ_SIGN_ROUND_UNFINISHED && st != GZ_SIGN_ROUND_ABANDONED) || x->n_fin == 0) continue;
+        memset(&in, 0, sizeof in);
+        memcpy(in.scope, r ? r->def.outer_digest : x->has_scope ? x->scope : no_scope, 32);
+        memcpy(in.funding.txid, c->sign->exposures[i].funding.txid, 32);
+        in.funding.vout = c->sign->exposures[i].funding.vout;
+        in.ins = (const uint8_t (*)[36])x->fin;
+        in.n_in = x->n_fin;
+        if ((s = gz_fund_member_exposed(c->fund, &in, out, &added)) != GZ_OK) return s;
+        if (added) break;
+    }
+    return GZ_OK;
+}
+
 static gz_status_t fd_ops_handle(void *e, const gz_event_t *ev, gz_action_list_t *out)
 {
-    return gz_fund_handle(((gz_node_t *)e)->fund, ev, out);
+    gz_node_t *c = e;
+    gz_status_t st;
+    if (!c->cfg.host && c->sign_on && ev->kind == GZ_EVENT_CHAIN && ev->u.chain.kind == GZ_CHAIN_NEW_TIP &&
+        (st = fd_follow_exposures(c, out)) != GZ_OK)
+        return st;
+    return gz_fund_handle(c->fund, ev, out);
 }
 
 static const gz_engine_ops_t FD_OPS = {

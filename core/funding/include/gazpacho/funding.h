@@ -73,12 +73,18 @@
  * pay, so a member sees both; a funding input past these spent elsewhere
  * leaves the creation Abandoned rather than Dead, which blocks nothing (C10). */
 #define GZ_FUND_WATCH_INPUTS 2u
+/* Exposures a member follows for C4(d) without an ack (gz_fund_member_exposed):
+ * attempts it released partial signatures for that never reached Complete. Past
+ * these, an exposure is not followed: it stays Abandoned, which blocks nothing
+ * (C10), and is counted (exposed_full). */
+#define GZ_FUND_MAX_EXPOSED   8u
 /* THE WATCH BUDGET (composite-node.md 7.2, task T-P45-1): distinct watches
  * the engine holds at once. A host factory holds 2 (the funding txid and its
  * input 0, which also shows the spend-back), a member factory at most
- * 1 + GZ_FUND_WATCH_INPUTS. The engine keeps its own count and gives back a
- * watch it no longer needs with an UNWATCH action (action.h). */
-#define GZ_FUND_MAX_WATCHES  (GZ_FUND_MAX_FACTORIES * (1u + GZ_FUND_WATCH_INPUTS))
+ * 1 + GZ_FUND_WATCH_INPUTS, a followed exposure at most GZ_FUND_WATCH_INPUTS.
+ * The engine keeps its own count and gives back a watch it no longer needs
+ * with an UNWATCH action (action.h). */
+#define GZ_FUND_MAX_WATCHES  (GZ_FUND_MAX_FACTORIES * (1u + GZ_FUND_WATCH_INPUTS) + GZ_FUND_MAX_EXPOSED * GZ_FUND_WATCH_INPUTS)
 _Static_assert(GZ_FUND_MAX_WATCHES <= GZ_NODE_FUNDING_WATCHES, "the funding engine's watches fit its budget in the registry (T-P45-1)");
 
 /* Its one timer (7.1): the tick, low 32 bits of the id. */
@@ -332,6 +338,19 @@ typedef struct {
     uint32_t height;
 } gz_fund_ended_t;
 
+/* An exposure a member follows for C4(d) only (gz_fund_member_exposed). Memory
+ * only: the node gives the signing engine's exposures again after a start. */
+typedef struct {
+    int used, watching, due;
+    uint8_t scope[32];                  /* the lobby, zero if not known */
+    gz_outpoint_t funding;
+    size_t n_in;                        /* the watched inputs, at most GZ_FUND_WATCH_INPUTS */
+    uint8_t ins[GZ_FUND_WATCH_INPUTS][36];
+    uint8_t spender[GZ_FUND_WATCH_INPUTS][32];
+    uint32_t spender_conf[GZ_FUND_WATCH_INPUTS];
+    int spender_known[GZ_FUND_WATCH_INPUTS];
+} gz_fund_exposed_t;
+
 typedef struct {
     gz_fund_config_t cfg;
     gz_ports_t ports;
@@ -347,6 +366,8 @@ typedef struct {
     gz_fund_factory_t fac[GZ_FUND_MAX_FACTORIES];
     gz_fund_ended_t ended[GZ_FUND_MAX_ENDED];
     size_t n_ended, ended_next;
+    gz_fund_exposed_t exposed[GZ_FUND_MAX_EXPOSED];   /* member: exposures followed for C4(d) */
+    uint64_t exposed_full;              /* counted: exposures not followed, the table full */
     /* Member creations past the table: only their deadline is followed, and
      * they are reported Abandoned at it (never live: the safe side). */
     struct { int used; uint8_t scope[32]; gz_outpoint_t funding; uint32_t deadline; } pending[GZ_FUND_MAX_ENDED];
@@ -446,6 +467,24 @@ typedef struct {
     uint32_t deadline_blocks;
 } gz_fund_acked_in_t;
 gz_status_t gz_fund_member_acked(gz_fund_t *f, const gz_fund_acked_in_t *in, gz_action_list_t *out);
+
+/* Member: an exposure to follow for C4(d) (safety-rule.md C4(d); #123's S9): a
+ * creation attempt this party released partial signatures for and never acked,
+ * Unfinished or Abandoned. Its funding's first inputs (at most
+ * GZ_FUND_WATCH_INPUTS are watched) are watched; once one is spent by a
+ * transaction other than the funding itself, buried to the burial depth, it is
+ * reported GZ_FUND_R_DEAD with this funding outpoint and dropped, its watches
+ * with it. Spent by its own funding, buried, it can never be Dead and is
+ * dropped. Nothing is saved: memory only. *added is 1 if it is now followed, 0
+ * if it already was (or an acked factory of this funding follows it), or the
+ * table is full (counted). GZ_ERR_ARGUMENT on a host or without inputs. */
+typedef struct {
+    uint8_t scope[32];                 /* the lobby, zero if not known */
+    gz_outpoint_t funding;
+    const uint8_t (*ins)[36];          /* its funding's inputs, first first (36 bytes each) */
+    size_t n_in;
+} gz_fund_exposed_in_t;
+gz_status_t gz_fund_member_exposed(gz_fund_t *f, const gz_fund_exposed_in_t *in, gz_action_list_t *out, int *added);
 
 /* ---- the slot end conditions (composite-node.md 2.4) ------------------- */
 
