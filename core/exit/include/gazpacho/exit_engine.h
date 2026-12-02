@@ -64,6 +64,8 @@
 #define GZ_XE_REC_SWEEP   0x00070010u
 #define GZ_XE_REC_SWEEP_DONE 0x00070012u
 #define GZ_XE_REC_SEEN    0x00080002u
+/* The node's (core/node/exitslot.c): the member's factory is Live (field 0, the scope). */
+#define GZ_XS_REC_LIVE    0x00070020u
 
 /* Step states: local-api.md 16.3's list, counted from `pending` = 1. */
 #define GZ_XE_ST_PENDING   1
