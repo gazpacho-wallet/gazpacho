@@ -5071,12 +5071,60 @@ static void test_report_round_by_outpoint(void)
     w_free(1);
 }
 
+/* A forged exposure entry of the signing engine at index i: left memory in `state`, round id
+ * bytes `id`, funding txid bytes `ftx` (output 0), its inputs in[0..n). */
+static void ex_forge(gz_node_t *c, size_t i, uint8_t state, uint8_t id, uint8_t ftx, const uint8_t (*in)[36], uint8_t n)
+{
+    gz_sign_exposed_t *x = &c->sign->exposed[i];
+    memset(x, 0, sizeof *x);
+    memset(&c->sign->exposures[i], 0, sizeof c->sign->exposures[0]);
+    memset(x->round_id, id, 32);
+    x->state = state;
+    x->n_fin = n;
+    for (uint8_t k = 0; k < n; k++) memcpy(x->fin[k], in[k], 36);
+    memset(c->sign->exposures[i].funding.txid, ftx, 32);
+}
+
+/* Is funding txid bytes `ftx` followed by the funding engine as an exposure? */
+static int ex_followed(const gz_node_t *c, uint8_t ftx)
+{
+    for (size_t i = 0; i < GZ_FUND_MAX_EXPOSED; i++)
+        if (c->fund->exposed[i].used && c->fund->exposed[i].funding.txid[0] == ftx) return 1;
+    return 0;
+}
+
+static void ex_tip(uint32_t h)
+{
+    gz_event_t ev;
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_CHAIN;
+    ev.u.chain.kind = GZ_CHAIN_NEW_TIP;
+    ev.u.chain.height = h;
+    CHECK(w_event(1, &ev) == GZ_OK);
+}
+
+static void ex_spent(const uint8_t op[36], uint32_t vout, uint8_t spender, uint32_t conf)
+{
+    gz_event_t ev;
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_CHAIN;
+    ev.u.chain.kind = GZ_CHAIN_OUTPOINT_SPENT;
+    memcpy(ev.u.chain.outpoint.txid, op, 32);
+    ev.u.chain.outpoint.vout = vout;
+    memset(ev.u.chain.txid, spender, 32);
+    ev.u.chain.confirmations = conf;
+    CHECK(w_event(1, &ev) == GZ_OK);
+    w_run(500, 100);
+}
+
 /* #123's S9: a member that released partial signatures for attempt 1 and never acked it (the host
  * gave it up: Unfinished, later Abandoned) follows that exposure's funding inputs. When the next
  * attempt's funding, which spends attempt 1's input 0 (H11), is buried, attempt 1 is resolved
- * Dead (C4(d)), and its exposure entry and watches go. One exposure is taken per tip, held or
- * left memory; an exposure of a Complete round is its acked factory's, never followed here; an
- * exposure spent by its own funding is no longer followed and stays as it was. */
+ * Dead (C4(d)), and its exposure entry and watches go. Taken at a new tip only, one per tip, held
+ * or left memory; never an exposure of a Complete round (its acked factory's) or one without
+ * inputs; one spent by its own funding is settled and never taken again, so a later one is
+ * (reviews of #128, M1); one whose round is taken up again is let go; those waiting for room are
+ * counted once; after a restart the funding engine takes them afresh. */
 static void test_exposure_dead_by_spend(void)
 {
     terms_t t;
@@ -5090,83 +5138,113 @@ static void test_exposure_dead_by_spend(void)
     if (!c->sign_on || !c->fund_on) { w_free(1); return; }
     size_t n0 = c->sign->n_exposures, w0 = c->fund->n_watches;
     gz_sign_round_t *r = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 1], *k = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 2];
-    uint8_t in0[36], in2[36], spender[32];
-    memset(in0, 0x5a, 36); in0[32] = 0; in0[33] = in0[34] = in0[35] = 0;
-    memset(in2, 0x5c, 36); in2[32] = 1; in2[33] = in2[34] = in2[35] = 0;
-    memset(spender, 0x77, 32);                                         /* attempt 2's funding */
+    uint8_t in[8][36];
+    for (int i = 0; i < 8; i++) { memset(in[i], 0x50 + i, 36); in[i][32] = (uint8_t)(i & 1); in[i][33] = in[i][34] = in[i][35] = 0; }
     memset(r, 0, sizeof *r); memset(k, 0, sizeof *k);
     /* attempt 1: partial signatures out, given up by the host: Unfinished, held */
     r->state = GZ_SIGN_ROUND_UNFINISHED; r->ever_partial = 1;
     memset(r->id, 0xd1, 32);
     memcpy(r->def.outer_digest, t.scope, 32);
     memset(r->def.funding_txid, 0xf1, 32); r->def.funding_vout = 0;
-    r->n_fin = 1; memcpy(r->fin[0], in0, 36);
+    r->n_fin = 1; memcpy(r->fin[0], in[0], 36);
     /* another lobby's acked attempt, Complete: its acked factory's, never followed here */
     k->state = GZ_SIGN_ROUND_COMPLETE; k->ever_partial = 1; k->ack_tip = 1000;
     memset(k->id, 0xd2, 32);
     memset(k->def.outer_digest, 0x33, 32);
     memset(k->def.funding_txid, 0xf2, 32); k->def.funding_vout = 0;
-    k->n_fin = 1; memcpy(k->fin[0], in0, 36);
-    gz_sign_exposed_t *x = &c->sign->exposed[n0];
-    memset(x, 0, 3 * sizeof *x);
-    memset(&c->sign->exposures[n0], 0, 3 * sizeof c->sign->exposures[0]);
-    memcpy(x[0].round_id, r->id, 32); x[0].state = GZ_SIGN_ROUND_FREE; x[0].n_fin = 1; memcpy(x[0].fin[0], in0, 36);
-    x[0].has_scope = 1; memcpy(x[0].scope, t.scope, 32);
-    memcpy(c->sign->exposures[n0].funding.txid, r->def.funding_txid, 32);
-    memcpy(x[1].round_id, k->id, 32); x[1].state = GZ_SIGN_ROUND_FREE; x[1].n_fin = 1; memcpy(x[1].fin[0], in0, 36);
-    memcpy(c->sign->exposures[n0 + 1].funding.txid, k->def.funding_txid, 32);
-    /* an older attempt of another lobby that left memory Abandoned, no lobby known */
-    memset(x[2].round_id, 0xd3, 32); x[2].state = GZ_SIGN_ROUND_ABANDONED; x[2].n_fin = 1; memcpy(x[2].fin[0], in2, 36);
-    memset(c->sign->exposures[n0 + 2].funding.txid, 0xf3, 32);
-    c->sign->n_exposures = n0 + 3;
-    gz_event_t ev;
-    memset(&ev, 0, sizeof ev);
-    ev.kind = GZ_EVENT_CHAIN;
-    ev.u.chain.kind = GZ_CHAIN_NEW_TIP;
-    ev.u.chain.height = 1001;
-    CHECK(w_event(1, &ev) == GZ_OK);                                   /* one per tip: attempt 1's */
-    CHECK(c->fund->exposed[0].used && !memcmp(c->fund->exposed[0].funding.txid, r->def.funding_txid, 32) &&
-          !c->fund->exposed[1].used && c->fund->n_watches == w0 + 1);
-    ev.u.chain.height = 1002;
-    CHECK(w_event(1, &ev) == GZ_OK);                                   /* then the one that left memory */
-    CHECK(c->fund->exposed[1].used && c->fund->exposed[1].funding.txid[0] == 0xf3 && c->fund->n_watches == w0 + 2);
-    ev.u.chain.height = 1003;
-    CHECK(w_event(1, &ev) == GZ_OK);                                   /* the Complete round's: never */
-    for (size_t i = 0; i < GZ_FUND_MAX_EXPOSED; i++)
-        CHECK(!c->fund->exposed[i].used || c->fund->exposed[i].funding.txid[0] != 0xf2);
+    k->n_fin = 1; memcpy(k->fin[0], in[0], 36);
+    ex_forge(c, n0, GZ_SIGN_ROUND_FREE, 0xd1, 0xf1, (const uint8_t (*)[36])in, 1);
+    c->sign->exposed[n0].has_scope = 1; memcpy(c->sign->exposed[n0].scope, t.scope, 32);
+    ex_forge(c, n0 + 1, GZ_SIGN_ROUND_FREE, 0xd2, 0xf2, (const uint8_t (*)[36])in, 1);
+    ex_forge(c, n0 + 2, GZ_SIGN_ROUND_ABANDONED, 0xd3, 0xf3, (const uint8_t (*)[36])&in[1], 1);   /* left memory, no lobby known */
+    ex_forge(c, n0 + 3, GZ_SIGN_ROUND_ABANDONED, 0xd6, 0xf6, NULL, 0);                            /* no inputs kept */
+    c->sign->n_exposures = n0 + 4;
+    /* not before a new tip: another chain event takes nothing */
+    {
+        gz_event_t ev;
+        memset(&ev, 0, sizeof ev);
+        ev.kind = GZ_EVENT_CHAIN;
+        ev.u.chain.kind = GZ_CHAIN_TIP_SYNCED;
+        ev.u.chain.height = 1000;
+        CHECK(w_event(1, &ev) == GZ_OK);
+        CHECK(!ex_followed(c, 0xf1) && c->fund->n_watches == w0);
+    }
+    ex_tip(1001);                                                      /* one per tip: attempt 1's */
+    CHECK(ex_followed(c, 0xf1) && !ex_followed(c, 0xf3) && c->fund->n_watches == w0 + 1);
+    CHECK(c->fund->exposed[0].depth == gz_exit_signet().B);
+    ex_tip(1002);                                                      /* then the one that left memory */
+    CHECK(ex_followed(c, 0xf3) && c->fund->n_watches == w0 + 2);
+    ex_tip(1003);                                                      /* never the Complete round's, nor one without inputs */
+    CHECK(!ex_followed(c, 0xf2) && !ex_followed(c, 0xf6) && c->fd_exposed_waiting == 0);
     /* attempt 2's funding spends input 0: shallow first, then buried */
-    memset(&ev, 0, sizeof ev);
-    ev.kind = GZ_EVENT_CHAIN;
-    ev.u.chain.kind = GZ_CHAIN_OUTPOINT_SPENT;
-    memcpy(ev.u.chain.outpoint.txid, in0, 32);
-    ev.u.chain.outpoint.vout = 0;
-    memcpy(ev.u.chain.txid, spender, 32);
-    ev.u.chain.confirmations = 2;
-    CHECK(w_event(1, &ev) == GZ_OK);
-    w_run(500, 100);
+    ex_spent(in[0], 0, 0x77, 2);
     CHECK(r->state == GZ_SIGN_ROUND_UNFINISHED);
-    ev.u.chain.confirmations = 3;
-    CHECK(w_event(1, &ev) == GZ_OK);
-    w_run(500, 100);
+    ex_spent(in[0], 0, 0x77, 3);
     CHECK(r->state == GZ_SIGN_ROUND_DEAD);                             /* C4(d) */
-    CHECK(c->sign->n_exposures == n0 + 2);                             /* its C7 record leaves the set (Dead) */
-    for (size_t i = 0; i < c->sign->n_exposures; i++) CHECK(c->sign->exposed[i].round_id[0] != 0xd1);
-    CHECK(!c->fund->exposed[0].used && c->fund->n_watches == w0 + 1);
-    /* the one that left memory: spent by its own funding, buried: not Dead, no longer followed */
-    memcpy(ev.u.chain.outpoint.txid, in2, 32);
-    ev.u.chain.outpoint.vout = 1;
-    memset(ev.u.chain.txid, 0xf3, 32);
-    CHECK(w_event(1, &ev) == GZ_OK);
-    w_run(500, 100);
-    CHECK(!c->fund->exposed[1].used && c->fund->n_watches == w0);
+    for (size_t i = 0; i < c->sign->n_exposures; i++) CHECK(c->sign->exposed[i].round_id[0] != 0xd1);   /* its C7 record left */
+    CHECK(!ex_followed(c, 0xf1) && c->fund->n_watches == w0 + 1);
+    /* the one that left memory: spent by its own funding, buried: not Dead, settled */
+    ex_spent(in[1], 1, 0xf3, 3);
+    CHECK(!ex_followed(c, 0xf3) && c->fund->n_watches == w0);
     int still = 0;
     for (size_t i = 0; i < c->sign->n_exposures; i++)
         still |= c->sign->exposed[i].round_id[0] == 0xd3 && c->sign->exposed[i].state == GZ_SIGN_ROUND_ABANDONED;
     CHECK(still);
+    /* M1: two more tips; the settled one is not taken again, and a later one is */
+    size_t m = c->sign->n_exposures;
+    ex_forge(c, m, GZ_SIGN_ROUND_ABANDONED, 0xd4, 0xf4, (const uint8_t (*)[36])&in[2], 1);
+    c->sign->n_exposures = m + 1;
+    ex_tip(1004);
+    CHECK(!ex_followed(c, 0xf3) && ex_followed(c, 0xf4));
+    ex_tip(1005);
+    CHECK(!ex_followed(c, 0xf3) && ex_followed(c, 0xf4) && c->fund->n_watches == w0 + 1);
+    /* a held round followed, then taken up again (Active): let go at the next tip */
+    gz_sign_round_t *g = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 3];
+    memset(g, 0, sizeof *g);
+    g->state = GZ_SIGN_ROUND_UNFINISHED; g->ever_partial = 1;
+    memset(g->id, 0xd7, 32);
+    memset(g->def.outer_digest, 0x44, 32);
+    memset(g->def.funding_txid, 0xf7, 32);
+    g->n_fin = 1; memcpy(g->fin[0], in[3], 36);
+    m = c->sign->n_exposures;
+    ex_forge(c, m, GZ_SIGN_ROUND_FREE, 0xd7, 0xf7, (const uint8_t (*)[36])&in[3], 1);
+    c->sign->n_exposures = m + 1;
+    ex_tip(1006);
+    CHECK(ex_followed(c, 0xf7));
+    g->state = GZ_SIGN_ROUND_ACTIVE;
+    ex_tip(1007);
+    CHECK(!ex_followed(c, 0xf7) && ex_followed(c, 0xf4) && c->fund->n_watches == w0 + 1);
+    memset(g, 0, sizeof *g);
+    c->sign->n_exposures = m;
+    /* more open exposures than room: those waiting are counted once each, and the count does not grow */
+    m = c->sign->n_exposures;
+    for (size_t i = 0; i < GZ_FUND_MAX_EXPOSED + 2; i++) {
+        uint8_t op[1][36];
+        memset(op[0], (uint8_t)(0x90 + i), 36); op[0][32] = op[0][33] = op[0][34] = op[0][35] = 0;
+        ex_forge(c, m + i, GZ_SIGN_ROUND_ABANDONED, (uint8_t)(0xa0 + i), (uint8_t)(0xb0 + i), (const uint8_t (*)[36])op, 1);
+    }
+    c->sign->n_exposures = m + GZ_FUND_MAX_EXPOSED + 2;
+    for (uint32_t h = 1008; h < 1008 + GZ_FUND_MAX_EXPOSED + 2; h++) ex_tip(h);
+    size_t open = 0, followed = 0;
+    for (size_t i = 0; i < GZ_FUND_MAX_EXPOSED; i++) followed += c->fund->exposed[i].used;
+    for (size_t i = 0; i < GZ_FUND_MAX_EXPOSED + 2; i++) open += !ex_followed(c, (uint8_t)(0xb0 + i));
+    uint64_t full0 = c->fund->exposed_full;
+    CHECK(followed == GZ_FUND_MAX_EXPOSED && gz_fund_exposed_room(c->fund) == 0 && c->fd_exposed_waiting == open && open == 3);
+    ex_tip(1100);
+    CHECK(c->fd_exposed_waiting == open && c->fund->exposed_full == full0);   /* counted once; not asked while full */
     memset(r, 0, sizeof *r); memset(k, 0, sizeof *k);
-    memset(&c->sign->exposed[n0], 0, 3 * sizeof c->sign->exposed[0]);
-    memset(&c->sign->exposures[n0], 0, 3 * sizeof c->sign->exposures[0]);
-    c->sign->n_exposures = n0;
+    /* after a restart the funding engine follows nothing, and takes the journal's exposures afresh at a tip */
+    CHECK(w_restart(1) == GZ_OK);
+    c = N[1].n;
+    CHECK(c->fund_on && gz_fund_exposed_room(c->fund) == GZ_FUND_MAX_EXPOSED);
+    m = c->sign->n_exposures;
+    ex_forge(c, m, GZ_SIGN_ROUND_ABANDONED, 0xd8, 0xf8, (const uint8_t (*)[36])&in[4], 1);   /* as restored from its record */
+    c->sign->n_exposures = m + 1;
+    ex_tip(1200);
+    CHECK(ex_followed(c, 0xf8));
+    memset(&c->sign->exposed[m], 0, sizeof c->sign->exposed[0]);
+    memset(&c->sign->exposures[m], 0, sizeof c->sign->exposures[0]);
+    c->sign->n_exposures = m;
     w_free(1);
 }
 

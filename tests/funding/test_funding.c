@@ -2540,6 +2540,181 @@ static void test_member_exposed_args(void)
     free(m);
 }
 
+/* Reviews of #128, M1: an exposure dropped after a buried spend (reported Dead, whatever the report
+ * resolved; or spent by its own funding) is settled: given again, it is not followed. A Dead report
+ * carries the tip. An exposure let go (its round ended some other way) is not settled. */
+static void test_member_exposed_settled(void)
+{
+    ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO);
+    uint8_t ia[2][36], ib[1][36], ic[2][36], other[32];
+    gz_event_t e;
+    int added = -1;
+    ft_op(ia[0], 0x41, 0); ft_op(ia[1], 0x42, 1);
+    ft_op(ib[0], 0x51, 0);
+    ft_op(ic[0], 0x61, 0); ft_op(ic[1], 0x62, 1);
+    memset(other, 0x98, 32);
+    gz_fund_exposed_in_t a = exposed_in(SCOPE_A, 0xa1, ia, 2), b = exposed_in(SCOPE_B, 0xb1, ib, 1),
+                         c = exposed_in(SCOPE_A, 0xc1, ic, 2);
+    CHECK(gz_fund_exposed_room(&t->f) == GZ_FUND_MAX_EXPOSED && !gz_fund_exposed_known(&t->f, &a.funding));
+    ft_reset(t);
+    CHECK(gz_fund_member_exposed(&t->f, &a, &t->out, &added) == GZ_OK && added == 1);
+    ft_after(t);
+    ft_reset(t);
+    CHECK(gz_fund_member_exposed(&t->f, &b, &t->out, &added) == GZ_OK && added == 1);
+    ft_after(t);
+    CHECK(gz_fund_exposed_room(&t->f) == GZ_FUND_MAX_EXPOSED - 2 && gz_fund_exposed_known(&t->f, &a.funding));
+    e = ev_tip(1234);
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    e = ev_spent(ia[0], other, 3);                     /* Dead */
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    e = ev_spent(ib[0], b.funding.txid, 3);            /* its own funding */
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    drain(t);
+    CHECK(t->h.n == 1 && t->h.r[0].kind == GZ_FUND_R_DEAD && t->h.r[0].height == 1234);
+    CHECK(t->f.n_watches == 0 && gz_fund_exposed_room(&t->f) == GZ_FUND_MAX_EXPOSED);
+    /* given again (the Dead report resolved nothing on the signing side, or the node gives it at every tip): nothing */
+    for (int k = 0; k < 2; k++) {
+        ft_reset(t);
+        CHECK(gz_fund_member_exposed(&t->f, k ? &b : &a, &t->out, &added) == GZ_OK && added == 0 && t->out.count == 0);
+        CHECK(gz_fund_exposed_known(&t->f, k ? &b.funding : &a.funding));
+    }
+    /* let go: its watches go, it is not settled, and it can be given again */
+    ft_reset(t);
+    CHECK(gz_fund_member_exposed(&t->f, &c, &t->out, &added) == GZ_OK && added == 1);
+    ft_after(t);
+    int unw = t->h.unwatched;
+    ft_reset(t);
+    CHECK(gz_fund_member_unexpose(&t->f, &c.funding, &t->out) == GZ_OK);
+    ft_after(t);
+    CHECK(t->h.unwatched == unw + 2 && t->f.n_watches == 0 && !gz_fund_exposed_known(&t->f, &c.funding));
+    ft_reset(t);
+    CHECK(gz_fund_member_unexpose(&t->f, &c.funding, &t->out) == GZ_OK && t->out.count == 0);   /* not followed: nothing */
+    ft_reset(t);
+    CHECK(gz_fund_member_exposed(&t->f, &c, &t->out, &added) == GZ_OK && added == 1);
+    ft_after(t);
+    free(t);
+}
+
+/* The burial a spend needs is the member's B when larger than the engine's, as for its acked
+ * factory; the watch asks that depth. */
+static void test_member_exposed_depth(void)
+{
+    ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO);
+    uint8_t ia[1][36], ib[1][36], other[32];
+    gz_event_t e;
+    int added = 0;
+    ft_op(ia[0], 0x41, 0);
+    ft_op(ib[0], 0x51, 0);
+    memset(other, 0x98, 32);
+    gz_fund_exposed_in_t a = exposed_in(SCOPE_A, 0xa1, ia, 1), b = exposed_in(SCOPE_A, 0xb1, ib, 1);
+    a.depth = 6;
+    b.depth = 1;
+    ft_reset(t);
+    CHECK(gz_fund_member_exposed(&t->f, &a, &t->out, &added) == GZ_OK && added == 1);
+    CHECK(ft_find(t, GZ_ACTION_WATCH_OUTPOINT) && ft_find(t, GZ_ACTION_WATCH_OUTPOINT)->u.watch_outpoint.depth == 6);
+    ft_after(t);
+    ft_reset(t);
+    CHECK(gz_fund_member_exposed(&t->f, &b, &t->out, &added) == GZ_OK && added == 1);
+    CHECK(ft_find(t, GZ_ACTION_WATCH_OUTPOINT) &&
+          ft_find(t, GZ_ACTION_WATCH_OUTPOINT)->u.watch_outpoint.depth == t->cfg.burial);   /* never below the engine's */
+    ft_after(t);
+    e = ev_spent(ia[0], other, 5);
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    e = ev_spent(ib[0], other, 2);
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    drain(t);
+    CHECK(t->h.n == 0);
+    e = ev_spent(ia[0], other, 6);
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    drain(t);
+    CHECK(t->h.n == 1 && !memcmp(t->h.r[0].funding.txid, a.funding.txid, 32));
+    e = ev_spent(ib[0], other, 3);
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    drain(t);
+    CHECK(t->h.n == 2 && !memcmp(t->h.r[1].funding.txid, b.funding.txid, 32));
+    free(t);
+}
+
+/* One change per tick (8.3), exposures too: two exposures buried at once go one tick each. */
+static void test_member_exposed_one_per_tick(void)
+{
+    ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO);
+    uint8_t ia[1][36], ib[1][36], other[32];
+    gz_event_t e;
+    int added = 0;
+    ft_op(ia[0], 0x41, 0);
+    ft_op(ib[0], 0x51, 0);
+    memset(other, 0x98, 32);
+    gz_fund_exposed_in_t a = exposed_in(SCOPE_A, 0xa1, ia, 1), b = exposed_in(SCOPE_A, 0xb1, ib, 1);
+    ft_reset(t);
+    CHECK(gz_fund_member_exposed(&t->f, &a, &t->out, &added) == GZ_OK && added == 1);
+    CHECK(gz_fund_member_exposed(&t->f, &b, &t->out, &added) == GZ_OK && added == 1);
+    ft_after(t);
+    e = ev_spent(ia[0], other, 3);
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    e = ev_spent(ib[0], other, 3);
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    e = ev_tick();
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    CHECK(t->h.n == 1 && ft_find(t, GZ_ACTION_SET_TIMER) != NULL);   /* one, and the tick again */
+    e = ev_tick();
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    CHECK(t->h.n == 2);
+    free(t);
+}
+
+/* A watch the engine already holds (an acked factory's input, H11's input 0) asks the chain view
+ * nothing when an exposure asks it again, so the exposure takes what the engine already knows: a
+ * spend reported before it was followed still settles it. */
+static void test_member_exposed_known_spend(void)
+{
+    ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO);
+    uint8_t tx[400];
+    size_t len;
+    gz_event_t e;
+    int added = 0;
+    gz_fund_acked_in_t a = acked_in(t, SCOPE_A, 0x40, 1000, &tx, &len);
+    ft_reset(t);
+    CHECK(gz_fund_member_acked(&t->f, &a, &t->out) == GZ_OK);
+    ft_after(t);
+    e = ev_spent(tx + 5, a.funding.txid, 3);            /* the acked attempt's funding spends input 0, buried */
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    drain(t);
+    CHECK(t->h.n == 0);                                  /* (the factory waits for its txid's burial) */
+    uint8_t ins[1][36];
+    memcpy(ins[0], tx + 5, 36);
+    gz_fund_exposed_in_t x = exposed_in(SCOPE_A, 0xe1, ins, 1);   /* an earlier attempt on the same input 0 */
+    ft_reset(t);
+    CHECK(gz_fund_member_exposed(&t->f, &x, &t->out, &added) == GZ_OK && added == 1);
+    CHECK(ft_find(t, GZ_ACTION_SET_TIMER) != NULL);       /* due at once: the tick is armed */
+    ft_after(t);
+    drain(t);
+    CHECK(t->h.n == 1 && t->h.r[0].kind == GZ_FUND_R_DEAD && !memcmp(t->h.r[0].funding.txid, x.funding.txid, 32));
+    free(t);
+}
+
+/* A funding whose first inputs are the same outpoint twice: one watch, given back once. */
+static void test_member_exposed_dup_inputs(void)
+{
+    ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO);
+    uint8_t ins[2][36], other[32];
+    gz_event_t e;
+    int added = 0;
+    ft_op(ins[0], 0x41, 0);
+    memcpy(ins[1], ins[0], 36);
+    memset(other, 0x98, 32);
+    gz_fund_exposed_in_t a = exposed_in(SCOPE_A, 0xa1, ins, 2);
+    ft_reset(t);
+    CHECK(gz_fund_member_exposed(&t->f, &a, &t->out, &added) == GZ_OK && added == 1);
+    ft_after(t);
+    CHECK(t->f.n_watches == 1);
+    e = ev_spent(ins[0], other, 3);
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    drain(t);
+    CHECK(t->h.n == 1 && t->f.n_watches == 0 && t->h.unwatched == 1);
+    free(t);
+}
+
 int main(void)
 {
     test_fees();
@@ -2578,6 +2753,11 @@ int main(void)
     test_member_exposed_acked();
     test_member_exposed_full();
     test_member_exposed_args();
+    test_member_exposed_settled();
+    test_member_exposed_depth();
+    test_member_exposed_one_per_tick();
+    test_member_exposed_known_spend();
+    test_member_exposed_dup_inputs();
     test_tip_jump();
     test_watch_failed();
     test_tip_hash();
