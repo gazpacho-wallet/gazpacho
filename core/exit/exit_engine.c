@@ -824,12 +824,22 @@ static gz_status_t end_exit(gz_xe_t *x, uint8_t how, gz_action_list_t *out)
     return log_note(x, out, note);
 }
 
+/* A step goes with its anchor-only child as one package (action.h,
+ * PACKAGES; the review of #104, M6): the program falls back to the two one
+ * after the other where no server has a package endpoint. */
 static gz_status_t send_step(gz_xe_t *x, size_t i, gz_action_list_t *out)
 {
     const gz_xe_step_t *s = &x->plan.step[i];
     gz_status_t st;
-    if ((st = broadcast(out, s->tx, s->len)) != GZ_OK) return st;
-    if ((st = broadcast(out, s->child, GZ_XE_CHILD_LEN)) != GZ_OK) return st;
+    gz_action_t a;
+    memcpy(x->work, s->tx, s->len);                /* the list copies them at once */
+    memcpy(x->work + s->len, s->child, GZ_XE_CHILD_LEN);
+    CLEAR(&a);
+    a.kind = GZ_ACTION_BROADCAST_PACKAGE;
+    a.u.broadcast_package.txs.data = x->work;
+    a.u.broadcast_package.txs.len = (size_t)s->len + GZ_XE_CHILD_LEN;
+    a.u.broadcast_package.parent_len = s->len;
+    if ((st = add(out, &a)) != GZ_OK) return st;
     x->st[i].last_bcast = x->tip;
     x->st[i].bcast_known = 1;
     return GZ_OK;

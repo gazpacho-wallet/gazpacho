@@ -20,6 +20,7 @@ void gz_action_list_reset(gz_action_list_t *list)
 int gz_action_is_outward(const gz_action_t *action)
 {
     return action->kind == GZ_ACTION_SEND || action->kind == GZ_ACTION_BROADCAST ||
+           action->kind == GZ_ACTION_BROADCAST_PACKAGE ||
            action->kind == GZ_ACTION_NOTIFY || action->kind == GZ_ACTION_CONNECT;
 }
 
@@ -132,7 +133,10 @@ static gz_status_t copy_payload(gz_action_list_t *list, gz_action_t *dst, const 
     case GZ_ACTION_SET_SEATED:   return src->u.set_seated.seated == 0 || src->u.set_seated.seated == 1
                                         ? GZ_OK : GZ_ERR_ARGUMENT;
     case GZ_ACTION_UNWATCH:      return src->u.unwatch.is_tx == 0 || src->u.unwatch.is_tx == 1 ? GZ_OK : GZ_ERR_ARGUMENT;
-    case GZ_ACTION_BROADCAST_PACKAGE: return GZ_ERR_ARGUMENT;   /* test first: the fix follows */
+    case GZ_ACTION_BROADCAST_PACKAGE:
+        if (src->u.broadcast_package.parent_len == 0 || src->u.broadcast_package.parent_len >= src->u.broadcast_package.txs.len)
+            return GZ_ERR_ARGUMENT;
+        return copy_bytes(list, &dst->u.broadcast_package.txs, src->u.broadcast_package.txs);
     case GZ_ACTION_SET_TIMER:
     case GZ_ACTION_CANCEL_TIMER: return GZ_OK;
     }
