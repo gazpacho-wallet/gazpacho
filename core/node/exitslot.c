@@ -11,6 +11,9 @@
  * never from the caller. Leave-alone (0x0701, 0x0702) starts the exit. Chain
  * events reach every exit; each ignores what is not its own. */
 #include "internal.h"
+#ifdef GZ_TEST_KINDS
+#include "gazpacho/test_engine.h"
+#endif
 #include "gazpacho/exit_engine.h"
 #include <string.h>
 

@@ -13,6 +13,9 @@
  * composite's own actions and a merge's record array (static assertions
  * below), so a list is never too small in the middle of a step. */
 #include "internal.h"
+#ifdef GZ_TEST_KINDS
+#include "gazpacho/test_engine.h"
+#endif
 #include <string.h>
 
 gz_status_t gz_c_resume(gz_node_t *c, int eng, gz_action_list_t *out, int *more);
