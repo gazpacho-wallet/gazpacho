@@ -292,7 +292,7 @@ def main():
         check(L.started(h6) and w6.hkey == host_key("signet"), "6: a fresh host from the same words")
         d = L.Terms(w6.hkey, 603)
         w6.open(h6, d)
-        check(h6.wait_for(r"slot-opened scope=%s .*role=host index=1$" % d.tag, timeout=10) is not None,
+        check(h6.wait_for(r"slot-opened scope=%s .*role=host index=1 set_aside=\d+$" % d.tag, timeout=10) is not None,
               "6: its first lobby, the host's pair (1, 2)")
         ms = [w6.member(n, "--member-signing", "auto", "--test-sign-outcome", "funding") for n in ("ms", "x2", "x3")]
         procs += [p for p in ms if p not in procs]

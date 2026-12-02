@@ -513,7 +513,10 @@ jobs:
     name: libFuzzer, 60 s per target
     runs-on: ubuntu-24.04
     # One minute per target, plus the build: 17 targets took 19 min 21 s.
-    timeout-minutes: 30
+    # With the sealed storage's targets there are about 36 (2026-12-01), and
+    # 30 minutes cut the run off; 75 leaves room to grow. Shard the job when
+    # the target count passes about 60.
+    timeout-minutes: 75
     # Heavy tier: the same condition as msan's (docs/notes/ci.md, "Tiers").
     if: >-
       github.event_name == 'merge_group' || github.event_name == 'push' ||

@@ -2,6 +2,12 @@
 
 Specification draft 2, 2026-11-12, amended 2026-11-17 (BD: the binding moves to `ready`; the amendment is not itself reviewed). Status: draft 1 brought fully in line with `signing-round.md` and `safety-rule.md` draft 4 after the third, joint review (`docs/reviews/spec-review-3.md`). Draft 2 has not itself been reviewed. Written for slice 1 (form a factory on signet). It gives the exact encoding of every message of `signing-round.md` section 4 for the creation round, and the lobby's messages. Items marked **(open)** are listed at the end. Draft 1's "(prov.)" marks are gone: every one is now settled by `signing-round.md` draft 4. Values marked **proposed, owner to confirm** are Slice 1 choices the owner has not objected to and has not yet confirmed.
 
+## Changes, 2026-11-26: cancel reason 5
+
+| Change | Where |
+|---|---|
+| `cancel` reason 5, "the host could not fund it by the deadline": the start rule asked for a ready check at or after the deadline and the host's wallet was short, or could not tell. Before, such a lobby ended with reason 2 (the host's choice), which told members the host walked away. Pre-launch, no old client reads reason 2 for it (review B of #106, L-1). Vector M4 | 6.10, 11 |
+
 ## Changes, 2026-11-17: BD, the binding moves from `join` to `ready`
 
 **Naming.** BD is the binding decision of 2026-11-17, and BD1 to BD6 are its rules. The binding check called them K1 and K1-1 to K1-6; they were renamed so as not to clash with K1 of `docs/DECISIONS-WITHOUT-OWNER.md` (the chain lag limits) or with the journal's vectors J1 to J6.
@@ -375,8 +381,9 @@ Requirements:
 
 The writer (member):
 - **BD2. Epoch and index.** At the seat's first `ready` the member MUST derive the factory key at the seat's saved key index plus one (the pair's second key, section 2 "Member key"), under the **restore epoch saved with the seat** (`journal.md` record `slot_opened`). If the saved epoch is not the node's current epoch (`key_epoch`), the seat is stale: the member MUST NOT send `ready` for it and MUST NOT derive a key under the saved epoch (`safety-rule.md` R3, C12); it MUST NOT connect, sign or send anything for that seat, `leave` included. It tells the user that the seat was lost, and may join the lobby again with a fresh key pair of the current epoch. The host sees a seat that never readies.
+- **BD2, at a restart (this wallet).** A restore draws the new epoch before anything else resumes. The signing engine then gives no key of an older epoch, and the seats of an older epoch are left out, their rounds dropped, before the signing engine resumes. One public key is still read under the old epoch: the seat's contribution public key, when its slot's records are loaded, to check `seat_key`'s binding, before the start knows the epoch is old. It is a public key only: nothing is signed, nothing is sent and no factory key is derived.
 - **BD3. Save before sending.** The member MUST save the factory public key with the seat (record `seat_key`, `journal.md` section 9) together with its `bind_by_contribution` in the same batch as, or before, the `ready_sent` record of its first `ready`, and MUST NOT send that `ready` until the batch is confirmed. The record is never replaced.
-- **BD5a. Compare at every derivation.** Whenever the member derives the seat's factory key again (at a later `ready` under AT_JOIN, or at signing), it MUST compare it with `seat_key`. On a difference at a `ready`, it MUST NOT send that `ready`, MUST keep `seat_key` unchanged, and tells the user that the passphrase differs from the one used at the seat's first `ready`.
+- **BD5a. Compare at every derivation.** Whenever the member derives the seat's factory key again (at a later `ready` under AT_JOIN, or at signing), it MUST compare it with `seat_key`. On a difference at a `ready`, it MUST NOT send that `ready`, MUST keep `seat_key` unchanged, and tells the user that the passphrase differs from the one used at the seat's first `ready`. In this wallet the passphrase only unlocks the sealed storage (`storage-encryption` 4): a wrong one fails the unlock and never derives another factory key, so at a `ready` the difference cannot arise and the rule is a check, kept as defence in depth. Later `ready`s derive nothing (they send `seat_key`'s bytes); the compare that matters is the one at signing (BD5).
 - Every later `ready` of the seat MUST carry the saved factory key and the saved `bind_by_contribution` (`seat_key` fields 4 and 10), byte for byte. Neither the seed nor the factory secret is needed for it.
 - MUST sign record 14 with the contribution key over the `binding` above, and record 240 as section 4.3 says.
 
@@ -478,7 +485,7 @@ Member with role 1: waits for `round_propose`, up to the terms' step timeout. Me
 
 | Type | Field | Size | Required |
 |---|---|---|---|
-| 2 | `reason` | `u16` | Yes. 1 deadline below the minimum, 2 host's choice, 3 signing failed within its time budget, 4 the funding did not confirm: the host's funding deadline passed, or a funding input was spent elsewhere and buried (step P4.5) |
+| 2 | `reason` | `u16` | Yes. 1 deadline below the minimum, 2 host's choice, 3 signing failed within its time budget, 4 the funding did not confirm: the host's funding deadline passed, or a funding input was spent elsewhere and buried (step P4.5), 5 the host could not fund it by the deadline: the start rule asked for a ready check at or after the deadline and the host's wallet was short, or could not tell (vector M4) |
 | 240 | `sig` | 64 | Yes. Host's long-term key |
 
 Ends the lobby. Signed so that a member's history can show the host's own reason. The member saves the end, erases any secret nonces, and keeps every round identifier it saved (they stay refused). Duplicate: ignore.
@@ -924,6 +931,16 @@ fd0400 fd0113                TLV 1024, length 275: M1 without its type and tag
 ```
 
 M2's two parts are 65,134 and 11,934 bytes through the adapter. `supported_factory_protocols` naming only our id is 40 bytes: `8020 0002 fd0200 20 c3a082d0…61c842f1`.
+
+**M4. The host's `cancel` of T1's lobby with reason 5**, the host could not fund it by the deadline (6.10). Signed by the host's test key; 110 bytes:
+
+```
+signed hash = e3b33a2a4d8309214228413c8639024f972669984f877500f67cf9bed5a0c6a7
+ce37 677a6601 0022 75e970b6d95c7de97bf35f67033e2c9f55de1ea54beecb8431419659f0a424f2
+0202 0005
+f040 82dd1591760bcd62361b9608ac5e7cd35901f41ba229b2efb4890409d1856c7bd2
+     1470570b9fcdd2aa050d1c79b1d253971d3d9371581f6009aa705d395aaf38
+```
 
 ## 12. Tests
 

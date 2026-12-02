@@ -74,6 +74,7 @@ static void test_constants(void)
         0x00010008, 0x0001000a, 0x0001000c, 0x0001000e, 0x00010010, 0x00010012, 0x00010014,
         0x00010016, 0x00020002, 0x00020004, 0x00020006, 0x00020008, 0x0002000a, 0x0002000c,
         0x0002000e, 0x00030002, 0x00030004, 0x00030006, 0x0004000c, 0x0004000e, 0x00010018,
+        0x0001001c,   /* seat_key (K1, journal.md 9.1): a member's journal holds one after its first ready */
         /* Local API, area 0x000d (journal.md 9): the Slice 1 rows (F6). */
         0x000d0002, 0x000d0004, 0x000d0006, 0x000d0008, 0x000d000a, 0x000d000c, 0x000d000e, 0x000d0010, 0x000d0012, 0x000d0014, 0x000d0016, 0x000d0024};
     for (size_t i = 0; i < sizeof known / sizeof known[0]; i++)
