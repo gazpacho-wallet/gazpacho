@@ -30,8 +30,7 @@ typedef enum req_kind {
   REQ_DROP_TX,
   REQ_DROP_OUTPOINT,
   REQ_RELEASE,
-  REQ_BROADCAST,
-  REQ_TAG
+  REQ_BROADCAST
 } req_kind;
 
 typedef struct request {
@@ -39,8 +38,7 @@ typedef struct request {
   uint8_t txid[GZ_HASH_LEN];
   uint32_t vout, depth, delay_ms;
   unsigned flags;
-  uint32_t tag; /* REQ_TAG */
-  bool tag_tx;  /* REQ_TAG */
+  uint32_t tag; /* REQ_WATCH_*: the watch's tag, 0 none */
   uint64_t id;
   uint8_t *parent, *tx; /* heap copies, owned by the request until the engine takes them */
   size_t parent_len, len;
@@ -189,14 +187,17 @@ static void apply_requests(gz_chainw *w) {
     request *r = &w->reqs[w->req_head];
     int rc = GZ_CHAINW_OK;
     switch (r->kind) {
-      case REQ_WATCH_TX: rc = gz_watch_tx(w->engine, r->txid, r->depth, r->flags); break;
+      case REQ_WATCH_TX:
+        rc = gz_watch_tx(w->engine, r->txid, r->depth, r->flags);
+        if (rc == GZ_CHAINW_OK && r->tag) gz_watch_tag(w->engine, true, r->txid, 0, r->tag);
+        break;
       case REQ_WATCH_OUTPOINT:
         rc = gz_watch_outpoint(w->engine, r->txid, r->vout, r->depth, r->flags);
+        if (rc == GZ_CHAINW_OK && r->tag) gz_watch_tag(w->engine, false, r->txid, r->vout, r->tag);
         break;
       case REQ_DROP_TX: gz_watch_drop_tx(w->engine, r->txid); break;
       case REQ_DROP_OUTPOINT: gz_watch_drop_outpoint(w->engine, r->txid, r->vout); break;
       case REQ_RELEASE: gz_watch_release(w->engine, r->txid, r->delay_ms); break;
-      case REQ_TAG: gz_watch_tag(w->engine, r->tag_tx, r->txid, r->vout, r->tag); break;
       case REQ_BROADCAST:
         /* the engine takes the copies; the loop already checked the limit */
         rc = gz_watch_broadcast(w->engine, r->id, r->parent, r->parent_len, r->tx, r->len);
@@ -364,7 +365,7 @@ static mirror *set_find(gz_chainw *w, bool tx, const uint8_t txid[GZ_HASH_LEN], 
 }
 
 static int watch_any(gz_chainw *w, bool tx, const uint8_t txid[GZ_HASH_LEN], uint32_t vout,
-                     uint32_t depth, unsigned flags) {
+                     uint32_t depth, unsigned flags, uint32_t tag) {
   if (w == NULL || txid == NULL || depth > GZ_CHAINW_MAX_DEPTH ||
       (flags & ~GZ_CHAINW_NOT_BEFORE) != 0)
     return GZ_CHAINW_INVALID;
@@ -375,6 +376,7 @@ static int watch_any(gz_chainw *w, bool tx, const uint8_t txid[GZ_HASH_LEN], uin
   r.vout = vout;
   r.depth = depth;
   r.flags = flags;
+  r.tag = tag;
   pthread_mutex_lock(&w->mu);
   int rc;
   bool known = set_find(w, tx, txid, vout) != NULL;
@@ -395,28 +397,24 @@ static int watch_any(gz_chainw *w, bool tx, const uint8_t txid[GZ_HASH_LEN], uin
 
 int gz_chainw_watch_tx(gz_chainw *w, const uint8_t txid[GZ_HASH_LEN], uint32_t depth,
                        unsigned flags) {
-  return watch_any(w, true, txid, 0, depth, flags);
+  return watch_any(w, true, txid, 0, depth, flags, 0);
 }
 
 int gz_chainw_watch_outpoint(gz_chainw *w, const uint8_t txid[GZ_HASH_LEN], uint32_t vout,
                              uint32_t depth, unsigned flags) {
-  return watch_any(w, false, txid, vout, depth, flags);
+  return watch_any(w, false, txid, vout, depth, flags, 0);
 }
 
-int gz_chainw_watch_tag(gz_chainw *w, bool tx, const uint8_t txid[GZ_HASH_LEN], uint32_t vout, uint32_t tag) {
-  if (w == NULL || txid == NULL) return GZ_CHAINW_INVALID;
-  request r;
-  memset(&r, 0, sizeof r);
-  r.kind = REQ_TAG;
-  r.tag_tx = tx;
-  memcpy(r.txid, txid, GZ_HASH_LEN);
-  r.vout = tx ? 0 : vout;
-  r.tag = tag;
-  pthread_mutex_lock(&w->mu);
-  int rc = enqueue(w, &r);
-  pthread_mutex_unlock(&w->mu);
-  return rc;
+int gz_chainw_watch_tx_tagged(gz_chainw *w, const uint8_t txid[GZ_HASH_LEN], uint32_t depth, unsigned flags,
+                              uint32_t tag) {
+  return watch_any(w, true, txid, 0, depth, flags, tag);
 }
+
+int gz_chainw_watch_outpoint_tagged(gz_chainw *w, const uint8_t txid[GZ_HASH_LEN], uint32_t vout, uint32_t depth,
+                                    unsigned flags, uint32_t tag) {
+  return watch_any(w, false, txid, vout, depth, flags, tag);
+}
+
 
 static int unwatch_any(gz_chainw *w, bool tx, const uint8_t txid[GZ_HASH_LEN], uint32_t vout) {
   if (w == NULL || txid == NULL) return GZ_CHAINW_INVALID;

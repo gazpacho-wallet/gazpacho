@@ -18,13 +18,13 @@
  * answer would come back at every start (review of PR 50, M2). */
 _Static_assert(GZ_NODE_MAX_WATCHES <= GZP_MAX_WATCHES, "the chain worker holds fewer watches than the node asks for");
 
-enum { REQ_WATCH_TX = 1, REQ_WATCH_OUTPOINT, REQ_BROADCAST, REQ_UNWATCH_TX, REQ_UNWATCH_OUTPOINT, REQ_TAG_TX, REQ_TAG_OUTPOINT };
+enum { REQ_WATCH_TX = 1, REQ_WATCH_OUTPOINT, REQ_BROADCAST, REQ_UNWATCH_TX, REQ_UNWATCH_OUTPOINT };
 
 struct gzp_chain_req {
     int kind;
     uint8_t txid[32];
     uint32_t vout, depth;
-    uint32_t gen; /* REQ_TAG_*: the generation */
+    uint32_t gen; /* REQ_WATCH_*: the action's generation, the watch's tag */
     uint64_t id;
     uint8_t *tx; /* REQ_BROADCAST: a copy */
     size_t len;
@@ -64,12 +64,10 @@ static void backlog_clear(gzp_chain_t *c)
 static int ask(gzp_chain_t *c, const gzp_chain_req_t *r)
 {
     switch (r->kind) {
-    case REQ_WATCH_TX: return gz_chainw_watch_tx(c->w, r->txid, r->depth, 0);
-    case REQ_WATCH_OUTPOINT: return gz_chainw_watch_outpoint(c->w, r->txid, r->vout, r->depth, 0);
+    case REQ_WATCH_TX: return gz_chainw_watch_tx_tagged(c->w, r->txid, r->depth, 0, r->gen);
+    case REQ_WATCH_OUTPOINT: return gz_chainw_watch_outpoint_tagged(c->w, r->txid, r->vout, r->depth, 0, r->gen);
     case REQ_UNWATCH_TX: return gz_chainw_unwatch_tx(c->w, r->txid);
     case REQ_UNWATCH_OUTPOINT: return gz_chainw_unwatch_outpoint(c->w, r->txid, r->vout);
-    case REQ_TAG_TX: return gz_chainw_watch_tag(c->w, true, r->txid, 0, r->gen);
-    case REQ_TAG_OUTPOINT: return gz_chainw_watch_tag(c->w, false, r->txid, r->vout, r->gen);
     default: return gz_chainw_broadcast(c->w, r->id, r->tx, r->len);
     }
 }
@@ -145,44 +143,29 @@ static int submit(gzp_chain_t *c, gzp_chain_req_t *r)
     return 0;
 }
 
-/* The watch's generation, as its tag, right after it (requests keep their order). */
-static int tag(gzp_chain_t *c, int is_tx, const uint8_t txid[32], uint32_t vout, uint32_t gen)
-{
-    gzp_chain_req_t r;
-    if (!gen) return 0;
-    memset(&r, 0, sizeof r);
-    r.kind = is_tx ? REQ_TAG_TX : REQ_TAG_OUTPOINT;
-    memcpy(r.txid, txid, 32);
-    r.vout = vout;
-    r.gen = gen;
-    return submit(c, &r);
-}
-
 int gzp_chain_watch_tx(gzp_chain_t *c, const uint8_t txid[32], uint32_t depth, uint32_t gen)
 {
     gzp_chain_req_t r;
-    int st;
     if (!c->active) return 0;
     memset(&r, 0, sizeof r);
     r.kind = REQ_WATCH_TX;
     memcpy(r.txid, txid, 32);
     r.depth = depth;
-    if ((st = submit(c, &r)) != 0) return st;
-    return tag(c, 1, txid, 0, gen);
+    r.gen = gen;                 /* the watch's tag, in the same request (review A of #132, L1) */
+    return submit(c, &r);
 }
 
 int gzp_chain_watch_outpoint(gzp_chain_t *c, const uint8_t txid[32], uint32_t vout, uint32_t depth, uint32_t gen)
 {
     gzp_chain_req_t r;
-    int st;
     if (!c->active) return 0;
     memset(&r, 0, sizeof r);
     r.kind = REQ_WATCH_OUTPOINT;
     memcpy(r.txid, txid, 32);
     r.vout = vout;
     r.depth = depth;
-    if ((st = submit(c, &r)) != 0) return st;
-    return tag(c, 0, txid, vout, gen);
+    r.gen = gen;
+    return submit(c, &r);
 }
 
 int gzp_chain_unwatch(gzp_chain_t *c, int is_tx, const uint8_t txid[32], uint32_t vout)
