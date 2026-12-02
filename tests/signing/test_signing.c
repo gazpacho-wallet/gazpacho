@@ -1985,28 +1985,26 @@ static int sent_abort_for(const harness_t *h, uint32_t g, const uint8_t id[32])
     return r;
 }
 
-/* What member 2 did with the next attempt, when a test above fails (diagnostics only). */
-static void h11_say(const harness_t *h, const gz_sign_round_t *nx)
+/* H11 checked by member 2 on every later attempt (review of #124): each proposal the host sent it
+ * after the attempt `first` is refused, reason 6, and not held; the host then leaves member 2 out
+ * (a member that refuses is not asked again), so the host's newest attempt does not name it.
+ * Returns how many such proposals there were (resends included), or -1. */
+static int next_attempts_refused(const harness_t *h, const uint8_t first[32])
 {
-    size_t props = 0, last = 0;
-    for (size_t i = 0; i < h->n_sent; i++)
-        if (h->sent[i].party == 0 && h->sent[i].peer == 2 && h->sent[i].kind == GZ_SIGN_MSG_PROPOSE) { props++; last = i; }
-    printf("  h11: member 2 answered %d, held %d, rejected %u, ignored %u; host round state %d parts %d attempt %u; proposals to 2 %u (last at %u of %u); queued %u\n",
-           sent_abort_for(h, 2, nx->id), h_find(h, 2, nx->id) != NULL, (unsigned)h->p[2].e->counters[GZ_SIGN_COUNT_REJECTED],
-           (unsigned)h->p[2].e->counters[GZ_SIGN_COUNT_IGNORED], nx->state, nx->def.n_participants, (unsigned)nx->attempt,
-           (unsigned)props, (unsigned)last, (unsigned)h->n_sent, (unsigned)h->nq);
-    for (int k = 0; k < GZ_SIGN_MAX_ROUNDS; k++) {
-        const gz_sign_round_t *o = &h->p[0].e->rounds[k];
-        if (o->state != GZ_SIGN_ROUND_FREE)
-            printf("  h11: host round %02x%02x attempt %u state %d parts %d; member 2 answered %d\n", o->id[0], o->id[1], (unsigned)o->attempt,
-                   o->state, o->def.n_participants, sent_abort_for(h, 2, o->id));
-    }
+    int n = 0;
     for (size_t i = 0; i < h->n_sent; i++) {
         gz_sign_msg_t m;
-        if (h->sent[i].party == 2 && gz_sign_decode(h->sent[i].b, h->sent[i].len, &m) && m.kind == GZ_SIGN_MSG_ABORT)
-            printf("  h11: member 2 abort at %u: round %02x%02x reason %u\n", (unsigned)i, m.round_id ? m.round_id[0] : 0,
-                   m.round_id ? m.round_id[1] : 0, (unsigned)m.reason);
+        if (h->sent[i].party != 0 || h->sent[i].peer != 2 || h->sent[i].kind != GZ_SIGN_MSG_PROPOSE) continue;
+        if (!gz_sign_decode(h->sent[i].b, h->sent[i].len, &m) || !m.round_id) return -1;
+        if (!memcmp(m.round_id, first, 32)) continue;
+        if (sent_abort_for(h, 2, m.round_id) != 6 || h_find(h, 2, m.round_id) != NULL) return -1;
+        n++;
     }
+    const gz_sign_round_t *nx = h_newest(h, 0);
+    if (!nx || !memcmp(nx->id, first, 32)) return -1;
+    for (int j = 0; j < nx->def.n_participants; j++)
+        if (w_party_of(nx->def.participants[j].contribution_key) == 2) return -1;
+    return n;
 }
 
 /* Review B of #122, M1: H11 checked by the member. Beside an attempt it acked (Complete), a next
@@ -2029,12 +2027,9 @@ static void test_h11_member(void)
         h_tick(&h, 0);
         flush_without(&h, 1, GZ_SIGN_MSG_ACK);     /* member 1 keeps withholding its (resent) ack */
     }
-    const gz_sign_round_t *nx = h_newest(&h, 0);
-    CHECK(nx && memcmp(nx->id, id, 32) != 0 && h.builder.retries >= 1);   /* the host's next attempt */
-    CHECK(h_count_kind(&h, 2, GZ_SIGN_MSG_NONCES) == nonces);       /* member 2 signed nothing for it */
-    CHECK(h_find(&h, 2, nx->id) == NULL);
-    CHECK(nx && sent_abort_for(&h, 2, nx->id) == 6);                 /* refused, reason 6 (L4) */
-    if (nx && sent_abort_for(&h, 2, nx->id) != 6) h11_say(&h, nx);
+    CHECK(h.builder.retries >= 1);                                   /* the host made next attempts */
+    CHECK(next_attempts_refused(&h, id) >= 1);                       /* each sent to member 2: refused, reason 6 (L4) */
+    CHECK(h_count_kind(&h, 2, GZ_SIGN_MSG_NONCES) == nonces);       /* member 2 signed nothing for them */
     h_free(&h);
 }
 
@@ -2056,14 +2051,13 @@ static void test_h11_unfinished(void)
         h_flush(&h, 100000);
     }
     CHECK(h_find(&h, 2, id) && h_find(&h, 2, id)->state == GZ_SIGN_ROUND_UNFINISHED);
+    size_t nonces = h_count_kind(&h, 2, GZ_SIGN_MSG_NONCES);
     for (uint32_t k = 0; k <= 4 * h.deadline_ticks && h_find(&h, 0, id)->state == GZ_SIGN_ROUND_ACTIVE; k++) {
         h_tick(&h, 0);
         flush_without(&h, 1, GZ_SIGN_MSG_PARTIALS);   /* member 1 keeps its partial signatures back */
     }
-    const gz_sign_round_t *nx = h_newest(&h, 0);
-    CHECK(nx && memcmp(nx->id, id, 32) != 0);                          /* the host's next attempt */
-    CHECK(nx && h_find(&h, 2, nx->id) == NULL && sent_abort_for(&h, 2, nx->id) == 6);
-    if (nx && sent_abort_for(&h, 2, nx->id) != 6) h11_say(&h, nx);
+    CHECK(next_attempts_refused(&h, id) >= 1);                       /* each next attempt sent to member 2: refused, reason 6 */
+    CHECK(h_count_kind(&h, 2, GZ_SIGN_MSG_NONCES) == nonces);       /* member 2 signed nothing for them */
     h_free(&h);
 }
 
