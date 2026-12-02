@@ -85,6 +85,24 @@ typedef struct {
      * waiting for gzp_chain_take */
     uint8_t refused_txids[16][32];
     size_t n_refused;
+    /* Packages the worker holds (BROADCAST_PACKAGE), kept for the fallback:
+     * where no server has a package endpoint, the two go as two broadcasts. */
+    struct {
+        uint64_t id;
+        uint8_t *txs;
+        size_t len, parent_len;
+        /* In the fallback: the parent's broadcast id. The child is handed to
+         * the worker only once that broadcast's final result is in (review of
+         * #130, M-a: the worker runs its jobs by slot, not by age). */
+        int fallback;
+        uint64_t parent_id;
+    } pkgs[GZ_CHAINW_MAX_BROADCASTS];
+    size_t n_pkgs;
+    /* A package's second result (the child's), waiting for gzp_chain_take. */
+    int pend;
+    uint8_t pend_txid[32];
+    int pend_outcome;
+    char pend_reason[128];
     char reason[128];   /* the reason bytes of the event last taken */
 } gzp_chain_t;
 
@@ -124,7 +142,16 @@ int gzp_chain_watch_outpoint(gzp_chain_t *c, const uint8_t txid[32], uint32_t vo
 /* Drop a watch (UNWATCH, action.h): its place in the worker is freed. BUSY is
  * held and asked again like a watch; 0, or -1: fatal. */
 int gzp_chain_unwatch(gzp_chain_t *c, int is_tx, const uint8_t txid[32], uint32_t vout);
-int gzp_chain_broadcast(gzp_chain_t *c, const uint8_t *tx, size_t len);
+/* *id (may be NULL): the broadcast's id, 0 if it was not handed on (no chain,
+ * mainnet, not a transaction). */
+int gzp_chain_broadcast(gzp_chain_t *c, const uint8_t *tx, size_t len, uint64_t *id);
+/* BROADCAST_PACKAGE (action.h, PACKAGES): txs[0..parent_len) the parent,
+ * the rest its child. Sent as one package; where no server has a package
+ * endpoint, as two broadcasts, the parent first, the child only after the
+ * parent's result and only if the parent was not refused. Its results come
+ * back as two BROADCAST_RESULT events, the parent's first. More packages
+ * than the worker holds wait in the backlog. 0, or -1: fatal. */
+int gzp_chain_broadcast_package(gzp_chain_t *c, const uint8_t *txs, size_t len, size_t parent_len);
 /* Asks the worker again for what it refused. 0, -1 or GZP_CHAIN_STOP, as above. */
 int gzp_chain_retry(gzp_chain_t *c);
 

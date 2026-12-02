@@ -178,6 +178,12 @@ static void test_broadcast_owner(void)
     CHECK(h_cmd(&h, GZ_TE_CMD_BROADCAST, NULL, 0) == GZ_ERR_BUG);
     CHECK(h.list.count == 0 && gz_node_error_area(h.n) == GZ_AREA_TEST);
     h_free(&h);
+    /* A package too (the review of #104, M6). */
+    h_init(&h, 1, 1);
+    h_start(&h);
+    CHECK(h_cmd(&h, GZ_TE_CMD_BROADCAST_PACKAGE, NULL, 0) == GZ_ERR_BUG);
+    CHECK(h.list.count == 0 && gz_node_error_area(h.n) == GZ_AREA_TEST);
+    h_free(&h);
 }
 
 static void confirm_one(h_t *h)
