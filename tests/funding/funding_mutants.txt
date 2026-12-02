@@ -162,9 +162,7 @@ exposed-dead-own-funding ## funding.c ## if (memcmp(x->spender[k], x->funding.tx
 exposed-never-dead ## funding.c ## if ((st = f->cfg.hooks.report(f->cfg.hooks.ctx, &r, out)) != GZ_OK) return st; ## (void)r;
 exposed-not-watched ## funding.c ## a.u.watch_outpoint.depth = f->cfg.burial; ## a.kind = GZ_ACTION_NOTIFY;
 exposed-twice ## funding.c ## if (exposed_of(f, &in->funding)) return GZ_OK; ## (void)0;
-exposed-beside-factory ## funding.c ## f->fac[i].funding.vout == in->funding.vout)
-            return GZ_OK; ## f->fac[i].funding.vout == in->funding.vout)
-            (void)0;
+exposed-beside-factory ## funding.c ## f->fac[i].funding.vout == in->funding.vout)\n            return GZ_OK; ## f->fac[i].funding.vout == in->funding.vout)\n            (void)0;
 exposed-acked-kept ## funding.c ## if (ex) exposed_drop(f, ex); ## (void)ex;
 exposed-unwatch-shared ## funding.c ## if (!dup && !exposed_key_elsewhere(f, x, x->ins[k])) { ## if (!dup) {
 exposed-factory-unwatch-shared ## funding.c ## return !is_tx && exposed_holds(f, NULL, key); ## return 0;
