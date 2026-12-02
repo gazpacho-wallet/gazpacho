@@ -358,7 +358,9 @@ static gz_status_t fd_follow_exposures(gz_node_t *c, gz_action_list_t *out)
         break;
     }
     room = gz_fund_exposed_room(c->fund);
-    for (size_t i = 0; i < c->sign->n_exposures; i++) {
+    size_t n = c->sign->n_exposures, start = n ? c->fd_exposure_next % n : 0;
+    for (size_t j = 0; j < n; j++) {
+        size_t i = (start + j) % n;   /* after the one given last: none starves the others (follow-up to #128) */
         if (!fd_exposure_open(c, i, &r, &o) || gz_fund_exposed_known(c->fund, &o)) continue;
         if (given || !room) {
             waiting++;
@@ -374,6 +376,7 @@ static gz_status_t fd_follow_exposures(gz_node_t *c, gz_action_list_t *out)
         added = 0;
         if ((s = gz_fund_member_exposed(c->fund, &in, out, &added)) != GZ_OK) return s;
         given = 1;
+        c->fd_exposure_next = i + 1;   /* RULE-NODE:EXPOSURE_ROTATE */
         if (!added) waiting++;
     }
     c->fd_exposed_waiting = waiting;

@@ -80,7 +80,11 @@
 #define GZ_FUND_MAX_EXPOSED   8u
 /* Exposures dropped after a buried spend (reported Dead, or spent by their own
  * funding), remembered so that the node does not give them again (memory only,
- * the newest kept; review of #128, M1). */
+ * the newest kept; review of #128, M1). Past this many, the oldest is forgotten:
+ * given again it is followed again, and dropped and settled again once its spend
+ * is reported (the watch is new, so the chain view answers it). That costs it a
+ * place for a while, never the others their turn: the node's scan starts after
+ * the exposure it gave last (fundslot.c). */
 #define GZ_FUND_MAX_SETTLED   64u
 /* THE WATCH BUDGET (composite-node.md 7.2, task T-P45-1): distinct watches
  * the engine holds at once. A host factory holds 2 (the funding txid and its

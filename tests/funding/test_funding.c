@@ -2715,6 +2715,101 @@ static void test_member_exposed_dup_inputs(void)
     free(t);
 }
 
+/* Follow-up to #128: a seeded exposure arms the tick only when it is not armed already (one tick). */
+static void test_member_exposed_seed_tick_armed(void)
+{
+    ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO);
+    uint8_t tx[400];
+    size_t len;
+    gz_event_t e;
+    int added = 0;
+    gz_fund_acked_in_t a = acked_in(t, SCOPE_A, 0x40, 1000, &tx, &len);
+    ft_reset(t);
+    CHECK(gz_fund_member_acked(&t->f, &a, &t->out) == GZ_OK);
+    ft_after(t);
+    e = ev_spent(tx + 5, a.funding.txid, 3);             /* arms the tick; not run yet */
+    CHECK(ft_ev(t, &e) == GZ_OK && ft_find(t, GZ_ACTION_SET_TIMER) != NULL);
+    uint8_t ins[1][36];
+    memcpy(ins[0], tx + 5, 36);
+    gz_fund_exposed_in_t x = exposed_in(SCOPE_A, 0xe1, ins, 1);
+    ft_reset(t);
+    CHECK(gz_fund_member_exposed(&t->f, &x, &t->out, &added) == GZ_OK && added == 1);
+    CHECK(ft_find(t, GZ_ACTION_SET_TIMER) == NULL);       /* armed already */
+    ft_after(t);
+    drain(t);
+    CHECK(t->h.n == 1 && t->h.r[0].kind == GZ_FUND_R_DEAD && !memcmp(t->h.r[0].funding.txid, x.funding.txid, 32));
+    free(t);
+}
+
+/* The settled ring keeps the newest GZ_FUND_MAX_SETTLED: past it, the oldest is forgotten and can be
+ * followed again (the node's rotating scan keeps the others served), the newest stay settled. */
+static void test_member_exposed_settled_churn(void)
+{
+    ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO);
+    gz_event_t e;
+    int added = 0;
+    uint8_t ins[GZ_FUND_MAX_SETTLED + 1][1][36];
+    gz_fund_exposed_in_t x[GZ_FUND_MAX_SETTLED + 1];
+    for (size_t i = 0; i <= GZ_FUND_MAX_SETTLED; i++) {
+        ft_op(ins[i][0], (uint8_t)(0x10 + i), 0);
+        x[i] = exposed_in(SCOPE_A, (uint8_t)(0x10 + i), ins[i], 1);
+        x[i].funding.vout = 7;
+        ft_reset(t);
+        CHECK(gz_fund_member_exposed(&t->f, &x[i], &t->out, &added) == GZ_OK && added == 1);
+        ft_after(t);
+        e = ev_spent(ins[i][0], x[i].funding.txid, 3);   /* by its own funding: settled */
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        drain(t);
+    }
+    CHECK(t->h.n == 0 && t->f.n_watches == 0 && t->f.n_settled == GZ_FUND_MAX_SETTLED);
+    CHECK(!gz_fund_exposed_known(&t->f, &x[0].funding));                    /* the oldest forgotten */
+    for (size_t i = 1; i <= GZ_FUND_MAX_SETTLED; i++) CHECK(gz_fund_exposed_known(&t->f, &x[i].funding));
+    ft_reset(t);
+    CHECK(gz_fund_member_exposed(&t->f, &x[GZ_FUND_MAX_SETTLED], &t->out, &added) == GZ_OK && added == 0);
+    ft_reset(t);
+    CHECK(gz_fund_member_exposed(&t->f, &x[0], &t->out, &added) == GZ_OK && added == 1);
+    ft_after(t);
+    free(t);
+}
+
+/* With the engine's burial above the member's B, a member's acked factory and its exposures ask the
+ * larger depth, so a watch both hold is asked at one depth, and a spend counts only at that depth. */
+static void test_member_depth_burial_above_b(void)
+{
+    ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO);
+    uint8_t tx[400], other[32];
+    size_t len;
+    gz_event_t e;
+    int added = 0;
+    t->f.cfg.burial = 6;
+    memset(other, 0x98, 32);
+    gz_fund_acked_in_t a = acked_in(t, SCOPE_A, 0x40, 1000, &tx, &len);   /* exit B 3 */
+    ft_reset(t);
+    CHECK(gz_fund_member_acked(&t->f, &a, &t->out) == GZ_OK);
+    for (size_t i = 0; i < t->out.count; i++) {
+        if (t->out.slots[i].kind == GZ_ACTION_WATCH_TX) CHECK(t->out.slots[i].u.watch_tx.depth == 6);
+        if (t->out.slots[i].kind == GZ_ACTION_WATCH_OUTPOINT) CHECK(t->out.slots[i].u.watch_outpoint.depth == 6);
+    }
+    ft_after(t);
+    uint8_t ins[1][36];
+    memcpy(ins[0], tx + 5 + 41, 36);                       /* the factory's input 1, shared */
+    gz_fund_exposed_in_t x = exposed_in(SCOPE_A, 0xe1, ins, 1);
+    x.depth = 3;
+    ft_reset(t);
+    CHECK(gz_fund_member_exposed(&t->f, &x, &t->out, &added) == GZ_OK && added == 1);
+    CHECK(ft_find(t, GZ_ACTION_WATCH_OUTPOINT) && ft_find(t, GZ_ACTION_WATCH_OUTPOINT)->u.watch_outpoint.depth == 6);
+    ft_after(t);
+    e = ev_spent(ins[0], other, 3);
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    drain(t);
+    CHECK(t->h.n == 0);                                    /* buried to B, not to the engine's depth */
+    e = ev_spent(ins[0], other, 6);
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    drain(t);
+    CHECK(t->h.n == 2 && t->h.r[0].kind == GZ_FUND_R_DEAD && t->h.r[1].kind == GZ_FUND_R_DEAD);
+    free(t);
+}
+
 int main(void)
 {
     test_fees();
@@ -2758,6 +2853,9 @@ int main(void)
     test_member_exposed_one_per_tick();
     test_member_exposed_known_spend();
     test_member_exposed_dup_inputs();
+    test_member_exposed_seed_tick_armed();
+    test_member_exposed_settled_churn();
+    test_member_depth_burial_above_b();
     test_tip_jump();
     test_watch_failed();
     test_tip_hash();

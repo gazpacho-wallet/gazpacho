@@ -430,3 +430,5 @@ exposure-asked-while-full	core/node/fundslot.c	if (given || !room) {	if (given) 
 exposure-not-let-go	core/node/fundslot.c	if ((s = gz_fund_member_unexpose(c->fund, &o, out)) != GZ_OK) return s;	(void)0;
 exposure-any-chain-event	core/node/fundslot.c	ev->kind == GZ_EVENT_CHAIN && ev->u.chain.kind == GZ_CHAIN_NEW_TIP &&	ev->kind == GZ_EVENT_CHAIN &&
 exposure-settled-retaken	core/node/fundslot.c	if (!fd_exposure_open(c, i, &r, &o) || gz_fund_exposed_known(c->fund, &o)) continue;	if (!fd_exposure_open(c, i, &r, &o)) continue;
+exposure-scan-from-zero	core/node/fundslot.c	start = n ? c->fd_exposure_next % n : 0;	start = 0;
+exposure-let-go-all	core/node/fundslot.c	/* RULE-NODE:EXPOSURE_LET_GO */\n        break;	/* RULE-NODE:EXPOSURE_LET_GO */
