@@ -381,9 +381,12 @@ static gz_status_t on_chain(gz_node_t *c, const gz_event_t *ev, gz_action_list_t
             if (mask & (1u << e)) st = gz_c_bracket(c, e, ev, out);
         }
         return st;
-    case GZ_CHAIN_BROADCAST_RESULT: /* the exit engines' (P4); the funding engine's (P4.5) on integration */
-        if (gz_xs_on(c)) return gz_c_bracket(c, ENG_EXIT, ev, out);
-        break;
+    case GZ_CHAIN_BROADCAST_RESULT:
+        /* To every engine that broadcasts, each taking only its own txids: the
+         * exit engines' (P4) here, the funding engine's too on integration; no
+         * early return, so no engine starves another (review of #135, L2). */
+        if (gz_xs_on(c)) st = gz_c_bracket(c, ENG_EXIT, ev, out);
+        return st;
     case GZ_CHAIN_SCRIPT_SPENT:     /* retired */
         break;
     }

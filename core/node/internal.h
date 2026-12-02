@@ -620,13 +620,18 @@ struct gz_node {
     uint32_t slot_serial;
     /* the exit engines (exitslot.c, P4): the caller's memory, NULL without */
     void *xs_mem;
-    uint8_t xs_used[GZ_NODE_MAX_EXITS];
-    struct { uint8_t scope[32]; uint8_t why; } xs_mark[GZ_NODE_MAX_EXITS];  /* why a factory has no exit */
+    uint8_t xs_used[GZ_NODE_EXIT_PLANS];
+    size_t xs_cap;                     /* the plans the exit memory holds, at most GZ_NODE_EXIT_PLANS */
+    uint64_t xs_failed;                /* hand-offs at Live that gave no plan (each also a log line) */
+    struct { int used; uint64_t why; uint8_t scope[32]; } xs_pend[GZ_NODE_EXIT_PLANS];   /* Live without a plan yet: retried */
+    uint8_t xs_ended[GZ_NODE_EXIT_PLANS][32];   /* exits that ended, their places given back (a ring) */
+    size_t xs_ended_next;
+    struct { uint8_t scope[32]; uint8_t why; } xs_mark[GZ_NODE_EXIT_PLANS];  /* why a factory has no exit */
     unsigned xs_mark_next;
     gz_xe_plan_t xs_plan;              /* a plan being made at Live */
-    uint64_t xs_view_hash[GZ_NODE_MAX_EXITS];   /* each exit's factory object, as last emitted */
+    uint64_t xs_view_hash[GZ_NODE_EXIT_PLANS];   /* each exit's factory object, as last emitted */
     uint8_t xs_steps[34u * GZ_XE_MAX_STEPS];    /* its steps field, being made */
-    char xs_id[GZ_NODE_MAX_EXITS][24];          /* its id for the run when its lobby kept none */
+    char xs_id[GZ_NODE_EXIT_PLANS][24];          /* its id for the run when its lobby kept none */
     /* The Live hand-off from the signing engine's records (gz_sg_exit_input). */
     gz_xe_tree_in_t xs_tin;
     gz_sign_msg_t xs_msg;
@@ -637,7 +642,7 @@ struct gz_node {
     uint8_t xs_arm_scope[32];          /* a hand-off by scope a test armed */
     int xs_arm_by_scope;
     int (*xs_test_verify)(void *ctx, const uint8_t *tx, size_t len, uint64_t amount, const uint8_t script[34]);
-    struct { int used, has; uint8_t scope[32]; uint64_t bal; } xs_chan[GZ_NODE_MAX_EXITS];   /* the channel stand-in */
+    struct { int used, has; uint8_t scope[32]; uint64_t bal; } xs_chan[GZ_NODE_EXIT_PLANS];   /* the channel stand-in */
     const void *xs_arm_in;             /* the Live hand-off a test armed */
     uint32_t xs_arm_member;
     uint8_t xs_arm_key[33];
@@ -718,9 +723,12 @@ void gz_c_channel_state(const gz_node_t *c, const uint8_t scope[32], int *has_ch
  * rebuilds it (signslot.c), then gz_c_exit_live. No plan, and a log line,
  * when any of them is missing. What the funding engine's LIVE report calls. */
 gz_status_t gz_c_exit_live_scope(gz_node_t *c, const uint8_t scope[32], gz_action_list_t *out);
-/* Fill the exit's tree input from those records: 1, or 0 with no input. */
+/* Fill the exit's tree input from those records: 0, or why not (GZ_SG_EXIT_*). */
 int gz_sg_exit_input(gz_node_t *c, const uint8_t scope[32], gz_xe_tree_in_t *in, uint32_t *member,
                      uint8_t own_key[33]);
+/* Why gz_sg_exit_input gave no input (0: it did). */
+enum { GZ_SG_EXIT_NO_ROUND = 1, GZ_SG_EXIT_NO_LOBBY, GZ_SG_EXIT_PROPOSAL, GZ_SG_EXIT_NOT_OURS, GZ_SG_EXIT_TREE,
+       GZ_SG_EXIT_FINALS, GZ_SG_EXIT_TOO_DEEP };
 #ifdef GZ_TEST_KINDS
 /* Test builds: a stand-in for a channel engine's state, so the M5 gate can be
  * seen to bite. */

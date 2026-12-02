@@ -12,6 +12,8 @@
 #include "gazpacho/tree_import.h"
 #include "gazpacho/view.h"
 #include "gazpacho/round_msg.h"
+#include "gazpacho/signing.h"
+#include <secp256k1_musig.h>
 
 #define END (290000u + 180u)
 
@@ -120,7 +122,8 @@ static gz_status_t leave(h_t *h, uint16_t code)
 static void test_sizes(void)
 {
     CHECK(GZ_NODE_MAX_EXITS == 4);
-    CHECK(gz_node_exit_size() == GZ_NODE_MAX_EXITS * sizeof(gz_xe_t));
+    CHECK(GZ_NODE_EXIT_PLANS == 16);
+    CHECK(gz_node_exit_size() == GZ_NODE_EXIT_PLANS * sizeof(gz_xe_t));
     CHECK(GZ_NODE_EXIT_WATCHES == 4u * 3u * (8u + 2u));
     CHECK(GZ_NODE_MAX_WATCHES >= 2 * TE_MAX_WATCHES + GZ_NODE_MAX_SLOTS * TS_MAX_WATCHES +
                                     GZ_NODE_FUNDING_WATCHES + GZ_NODE_EXIT_WATCHES);
@@ -530,6 +533,8 @@ static void inject(h_t *h, uint32_t member, uint8_t state, int all_finals, int o
     memcpy(s->scope, SCOPE, 32);
     s->lobby.m.terms = TERMS;
     s->lobby.m.have_terms = 1;
+    memcpy(s->lobby.m.factory_key, MEM[member], 33);   /* the seat's own key (M2) */
+    s->lobby.m.seat_key_saved = 1;
     memset(r, 0, sizeof *r);
     r->state = state;
     r->me = (uint8_t)(member + 1);
@@ -537,9 +542,14 @@ static void inject(h_t *h, uint32_t member, uint8_t state, int all_finals, int o
     r->def.n_items = (uint16_t)TREE.n_nodes;
     r->proposal_len = (uint32_t)n;
     memcpy(r->proposal, PROP, n);
+    /* A member holds the finals of the items it signs, and only those (review
+     * of #135, H1): its path's. Without all_finals, its leaf's is missing. */
     for (uint32_t i = 0; i < TREE.n_nodes; i++) {
+        const gz_tree_node_t *nd = &TREE.node[i];
+        int signs = member >= nd->first && member < (uint32_t)nd->first + nd->count;
+        if (!signs) continue;
         memcpy(r->final_sig[i], SIGS[i], 64);
-        r->have_final[i] = (uint8_t)(all_finals || i + 1 < TREE.n_nodes);
+        r->have_final[i] = (uint8_t)(all_finals || nd->kind != GZ_NODE_LEAF_STATE);
     }
 }
 
@@ -643,8 +653,287 @@ static void test_live_rebuild(void)
     CHECK(h_records_of(&h, GZ_XE_REC_PLAN) == 1);
     CHECK(path_ends_at(m1) && !path_ends_at((uint32_t)m0));
     h_free(&h);
+
+    /* M2: the member's own key is its seat's; a round naming another place
+     * for it gives no plan, and says why (4: not ours). */
+    node_with_signing(&h);
+    inject(&h, (uint32_t)m0, GZ_SIGN_ROUND_LIVE, 1, 1);
+    ((gz_node_t *)h.n)->sign->rounds[0].me = (uint8_t)(m1 + 1);
+    gz_c_test_exit_verify((gz_node_t *)h.n, yes_verify);
+    m = h_mark(&h);
+    live_from_signing(&h);
+    CHECK(h_records_of(&h, GZ_XE_REC_PLAN) == 0);
+    CHECK(h_said(&h, m, "exit-no-tree") && h_said(&h, m, "why=4"));
+    h_free(&h);
     free(SIGN_MEM);
     SIGN_MEM = NULL;
+}
+
+/* ---- 11. review of #135: real signatures, exact bytes, the plans table ---- */
+
+/* Every tree transaction signed for real, as a full round signs it: MuSig2
+ * over the host and the members below it, in tree order, with the taproot
+ * tweak of its output (BIP 327 and 341, as core/signing does). THE KEYS ARE
+ * TEST KEYS. */
+static void real_sign_tree(void)
+{
+    const secp256k1_context *ctx = test_ctx();
+    uint8_t sk[17][32];
+    char label[64];
+    test_secret("host", sk[0]);
+    for (uint32_t i = 0; i < NMEM; i++) {
+        snprintf(label, sizeof label, "member %u factory", i + 1);
+        test_secret(label, sk[i + 1]);
+    }
+    for (uint32_t k = 0; k < TREE.n_nodes; k++) {
+        const gz_tree_node_t *nd = &TREE.node[k];
+        size_t n = 1u + nd->count;
+        uint32_t who[17];
+        secp256k1_keypair kp[17];
+        secp256k1_pubkey pk[17];
+        const secp256k1_pubkey *pp[17];
+        secp256k1_musig_keyagg_cache cache;
+        secp256k1_xonly_pubkey agg;
+        secp256k1_musig_secnonce sec[17];
+        secp256k1_musig_pubnonce pub[17];
+        const secp256k1_musig_pubnonce *pubp[17];
+        secp256k1_musig_aggnonce an;
+        secp256k1_musig_session session;
+        secp256k1_musig_partial_sig ps[17];
+        const secp256k1_musig_partial_sig *psp[17];
+        uint8_t ser[32], tweak[32], msg[32], sid[32];
+        gz_sign_tx_t tx;
+        who[0] = 0;
+        for (uint32_t j = 0; j < nd->count; j++) who[j + 1] = 1u + nd->first + j;
+        for (size_t s = 0; s < n; s++) {
+            if (!secp256k1_keypair_create(ctx, &kp[s], sk[who[s]]) || !secp256k1_keypair_pub(ctx, &pk[s], &kp[s])) abort();
+            pp[s] = &pk[s];
+        }
+        if (!secp256k1_musig_pubkey_agg(ctx, NULL, &agg, &cache, pp, n)) abort();
+        if (!secp256k1_xonly_pubkey_serialize(ctx, ser, &agg)) abort();
+        gz_sign_taptweak(ser, nd->has_merkle ? nd->merkle : NULL, tweak);
+        if (!secp256k1_musig_pubkey_xonly_tweak_add(ctx, NULL, &cache, tweak)) abort();
+        if (!gz_sign_tx_parse(nd->tx, nd->tx_len, &tx)) abort();
+        gz_sign_tx_sighash(&tx, nd->spent_amount, nd->spent_script, msg);
+        for (size_t s = 0; s < n; s++) {
+            memset(sid, 0, sizeof sid);
+            sid[0] = (uint8_t)k; sid[1] = (uint8_t)s; sid[2] = 0x5a;
+            if (!secp256k1_musig_nonce_gen(ctx, &sec[s], &pub[s], sid, sk[who[s]], &pk[s], msg, &cache, NULL)) abort();
+            pubp[s] = &pub[s];
+        }
+        if (!secp256k1_musig_nonce_agg(ctx, &an, pubp, n)) abort();
+        if (!secp256k1_musig_nonce_process(ctx, &session, &an, msg, &cache, NULL)) abort();
+        for (size_t s = 0; s < n; s++) {
+            if (!secp256k1_musig_partial_sign(ctx, &ps[s], &sec[s], &kp[s], &cache, &session)) abort();
+            psp[s] = &ps[s];
+        }
+        if (!secp256k1_musig_partial_sig_agg(ctx, SIGS[k], &session, psp, n)) abort();
+    }
+}
+
+/* The actions a node carried out, as bytes the test keeps. */
+static uint8_t PKG[2][4096];
+static size_t PKG_LEN[2], N_PKG;
+static gz_outpoint_t WATCHED[64];
+static size_t N_WATCHED;
+static void keep_actions(void *hp, const gz_action_t *a)
+{
+    (void)hp;
+    if (a->kind == GZ_ACTION_BROADCAST_PACKAGE && N_PKG == 0 && a->u.broadcast_package.txs.len < sizeof PKG[0]) {
+        size_t pl = a->u.broadcast_package.parent_len;
+        memcpy(PKG[0], a->u.broadcast_package.txs.data, pl);
+        PKG_LEN[0] = pl;
+        memcpy(PKG[1], a->u.broadcast_package.txs.data + pl, a->u.broadcast_package.txs.len - pl);
+        PKG_LEN[1] = a->u.broadcast_package.txs.len - pl;
+        N_PKG++;
+    }
+    if (a->kind == GZ_ACTION_WATCH_OUTPOINT && N_WATCHED < 64) WATCHED[N_WATCHED++] = a->u.watch_outpoint.outpoint;
+}
+
+static int watched(const uint8_t txid[32], uint32_t vout)
+{
+    for (size_t i = 0; i < N_WATCHED; i++)
+        if (memcmp(WATCHED[i].txid, txid, 32) == 0 && WATCHED[i].vout == vout) return 1;
+    return 0;
+}
+
+/* The P2A anchor's output index in a transaction (OP_1 <0x4e73>). */
+static int anchor_vout(const uint8_t *tx, size_t len)
+{
+    for (uint32_t v = 0; v < 8; v++) {
+        uint64_t amt;
+        const uint8_t *sc;
+        size_t sl;
+        if (!gz_sign_tx_find_output(tx, len, v, &amt, &sc, &sl)) return -1;
+        if (sl == 4 && sc[0] == 0x51 && sc[1] == 0x02 && sc[2] == 0x4e && sc[3] == 0x73) return (int)v;
+    }
+    return -1;
+}
+
+/* The path of `member`, root first: tree node indices. */
+static size_t path_of(uint32_t member, int out[16])
+{
+    int k = -1, rev[16];
+    size_t n = 0;
+    for (uint32_t i = 0; i < TREE.n_nodes; i++)
+        if (TREE.node[i].kind == GZ_NODE_LEAF_STATE && TREE.node[i].first == member) k = (int)i;
+    for (; k >= 0 && n < 16; k = TREE.node[k].parent) rev[n++] = k;
+    for (size_t i = 0; i < n; i++) out[i] = rev[n - 1 - i];
+    return n;
+}
+
+/* M1, M3: real finals from a round, the node's own BIP 340 check, and the
+ * exact bytes: the root's package (the signed parent, then its anchor-only
+ * child) and every watched outpoint of the path. */
+static void test_real_signatures(void)
+{
+    h_t h;
+    int path[16], m0 = -1;
+    build(4);
+    t1_terms(&TERMS);
+    TERMS.target = 16;
+    real_sign_tree();
+    for (uint32_t i = 0; i < NMEM && m0 < 0; i++)
+        if (P.depth[i] == 2) m0 = (int)i;
+    if (m0 < 0) { CHECK(0); return; }
+    size_t np = path_of((uint32_t)m0, path);
+    CHECK(np == 4);
+    node_with_signing(&h);
+    h.on_view = tap;
+    h.on_action = keep_actions;
+    N_PKG = 0;
+    N_WATCHED = 0;
+    inject(&h, (uint32_t)m0, GZ_SIGN_ROUND_LIVE, 1, 1);
+    VF_N = 0;
+    live_from_signing(&h);                                  /* no stand-in verifier */
+    CHECK(h_records_of(&h, GZ_XE_REC_PLAN) == 1);
+    {
+        gz_bytes_t v;
+        CHECK(vf_field(GZ_VFA_EXIT_STEPS, &v) && v.len == np * 34);
+        for (size_t i = 0; i < np && v.len == np * 34; i++)
+            CHECK(memcmp(v.data + i * 34 + 2, TREE.node[path[i]].txid, 32) == 0);
+    }
+    chain_ev(&h, GZ_CHAIN_NEW_TIP, 290000);
+    size_t m = h_mark(&h);
+    leave(&h, GZ_CMD_LEAVE_ALONE);
+    CHECK(h_said(&h, m, "result 202"));
+    /* Exactly the path's watches: each step's input and anchor. */
+    CHECK(N_WATCHED == 2 * np);
+    for (size_t i = 0; i < np; i++) {
+        const gz_tree_node_t *nd = &TREE.node[path[i]];
+        int av = anchor_vout(nd->tx, nd->tx_len);
+        if (i == 0) {
+            uint8_t ftxid[32];
+            tr_sha256((const uint8_t *)"gazpacho test funding", 21, ftxid);
+            CHECK(watched(ftxid, 0));
+        } else {
+            CHECK(watched(TREE.node[path[i - 1]].txid, nd->parent_vout));
+        }
+        CHECK(av >= 0 && watched(nd->txid, (uint32_t)av));
+    }
+    for (size_t i = 0; i < h.n_log; i++) {
+        if (h.log[i].a.kind != GZ_ACTION_WATCH_OUTPOINT) continue;
+        gz_event_t s;
+        memset(&s, 0, sizeof s);
+        s.kind = GZ_EVENT_CHAIN;
+        s.u.chain.kind = GZ_CHAIN_WATCH_SYNCED;
+        s.u.chain.outpoint = h.log[i].a.u.watch_outpoint.outpoint;
+        h_event(&h, &s);
+    }
+    chain_ev(&h, GZ_CHAIN_TIP_SYNCED, 290000);
+    CHECK(N_PKG == 1);
+    {
+        const gz_tree_node_t *root = &TREE.node[path[0]];
+        uint8_t want[4096], child[GZ_XE_CHILD_LEN];
+        size_t wl = gz_sign_tx_attach(root->tx, root->tx_len, SIGS[path[0]], want, sizeof want);
+        int av = anchor_vout(root->tx, root->tx_len);
+        CHECK(wl > 0 && PKG_LEN[0] == wl && memcmp(PKG[0], want, wl) == 0);   /* the signed root */
+        CHECK(av >= 0);
+        if (av >= 0) gz_xe_anchor_child(root->txid, (uint32_t)av, child);
+        CHECK(PKG_LEN[1] == GZ_XE_CHILD_LEN && memcmp(PKG[1], child, GZ_XE_CHILD_LEN) == 0);   /* its child */
+        CHECK(gz_sign_tx_verify(test_ctx(), PKG[0], PKG_LEN[0], root->spent_amount, root->spent_script) == 1);
+    }
+    CHECK_NO_NODE_ERROR(&h);
+    h_free(&h);
+}
+
+/* H2: a plan for every factory gone Live, up to GZ_NODE_EXIT_PLANS; at most
+ * GZ_NODE_MAX_EXITS started; a full table said aloud; an ended exit gives its
+ * place back. M4: the M5 gate again at the confirm. */
+static void test_plans_table(void)
+{
+    h_t h;
+    uint8_t keep[32];
+    size_t m;
+    build(4);
+    memcpy(keep, SCOPE, 32);
+    node_with_exits(&h, 0, 1);
+    for (int f = 0; f < GZ_NODE_EXIT_PLANS; f++) {
+        SCOPE[0] = (uint8_t)(0x10 + f);
+        go_live(&h, 0);
+    }
+    CHECK(h_records_of(&h, GZ_XE_REC_PLAN) == GZ_NODE_EXIT_PLANS);
+    SCOPE[0] = 0x10 + GZ_NODE_EXIT_PLANS;                    /* one more: no place, said */
+    m = h_mark(&h);
+    go_live(&h, 0);
+    CHECK(h_records_of(&h, GZ_XE_REC_PLAN) == GZ_NODE_EXIT_PLANS);
+    CHECK(h_said(&h, m, "exit-table-full"));
+    chain_ev(&h, GZ_CHAIN_NEW_TIP, 290000);
+    for (int f = 0; f < GZ_NODE_MAX_EXITS; f++) {
+        SCOPE[0] = (uint8_t)(0x10 + f);
+        m = h_mark(&h);
+        leave(&h, GZ_CMD_LEAVE_ALONE);
+        CHECK(h_said(&h, m, "result 202"));
+    }
+    SCOPE[0] = 0x10 + GZ_NODE_MAX_EXITS;                     /* the fifth started at once: refused */
+    m = h_mark(&h);
+    leave(&h, GZ_CMD_LEAVE_ALONE);
+    CHECK(h_said(&h, m, "result 409 too_many_exits"));
+    /* M4: a channel appears after Live: the confirm refuses. */
+    SCOPE[0] = 0x10 + GZ_NODE_MAX_EXITS + 1;
+    gz_c_test_channel((gz_node_t *)h.n, SCOPE, 1, 5000);
+    m = h_mark(&h);
+    leave(&h, GZ_CMD_LEAVE_ALONE_PREVIEW);
+    CHECK(h_said(&h, m, "result 409 not_tree_half"));
+    /* A restart holds all sixteen again. */
+    CHECK(h_restart(&h) == GZ_OK);
+    SCOPE[0] = 0x10 + GZ_NODE_EXIT_PLANS - 1;
+    m = h_mark(&h);
+    leave(&h, GZ_CMD_LEAVE_ALONE_PREVIEW);
+    CHECK(h_said(&h, m, "result 409 too_many_exits"));      /* known, and four still started */
+    CHECK_NO_NODE_ERROR(&h);
+    h_free(&h);
+    memcpy(SCOPE, keep, 32);
+}
+
+/* H3: a hand-off with no plan is said once and tried again at each tip. */
+static void test_live_retry(void)
+{
+    h_t h;
+    int m0 = -1;
+    build(4);
+    t1_terms(&TERMS);
+    TERMS.target = 16;
+    real_sign_tree();
+    for (uint32_t i = 0; i < NMEM && m0 < 0; i++)
+        if (P.depth[i] == 2) m0 = (int)i;
+    if (m0 < 0) { CHECK(0); return; }
+    node_with_signing(&h);
+    inject(&h, (uint32_t)m0, GZ_SIGN_ROUND_LIVE, 0, 1);      /* the leaf's final not there yet */
+    size_t m = h_mark(&h);
+    live_from_signing(&h);
+    CHECK(h_records_of(&h, GZ_XE_REC_PLAN) == 0);
+    CHECK(h_said(&h, m, "exit-no-tree"));
+    m = h_mark(&h);
+    chain_ev(&h, GZ_CHAIN_NEW_TIP, 290001);                  /* tried again, said no more */
+    CHECK(h_records_of(&h, GZ_XE_REC_PLAN) == 0 && !h_said(&h, m, "exit-no-tree"));
+    inject(&h, (uint32_t)m0, GZ_SIGN_ROUND_LIVE, 1, 1);      /* the final arrives */
+    chain_ev(&h, GZ_CHAIN_NEW_TIP, 290002);
+    CHECK(h_records_of(&h, GZ_XE_REC_PLAN) == 1);
+    chain_ev(&h, GZ_CHAIN_NEW_TIP, 290003);                  /* and no second plan */
+    CHECK(h_records_of(&h, GZ_XE_REC_PLAN) == 1);
+    CHECK_NO_NODE_ERROR(&h);
+    h_free(&h);
 }
 
 int main(void)
@@ -659,6 +948,9 @@ int main(void)
     test_view();
     test_view_none();
     test_live_rebuild();
+    test_real_signatures();
+    test_plans_table();
+    test_live_retry();
     free(EXIT_MEM);
     return check_done();
 }

@@ -1,6 +1,7 @@
 /* The exit engines in the composite (P4, core half; docs/notes/p4-exit-wiring.md).
  *
- * One node-wide engine, ENG_EXIT, over up to GZ_NODE_MAX_EXITS factory exits,
+ * One node-wide engine, ENG_EXIT, over up to GZ_NODE_EXIT_PLANS factory exits
+ * (as many as the exit memory holds), at most GZ_NODE_MAX_EXITS of them started,
  * each a gz_xe_t (core/exit) in the caller's exit memory, keyed by scope. It
  * owns area 0x0007 (Exit) and reads 0x0008 (Watch: spend_seen). Member exits
  * only: a host's factory is noted as such and its leave-alone refused (the
@@ -19,12 +20,19 @@
 #include "gazpacho/tree.h"
 #include <string.h>
 
+static gz_status_t xs_note(gz_node_t *c, const uint8_t scope[32], const char *what, uint64_t why, gz_action_list_t *out);
+static void xs_pend_add(gz_node_t *c, const uint8_t scope[32]);
+static void xs_pend_drop(gz_node_t *c, const uint8_t scope[32]);
+static void xs_retire_ended(gz_node_t *c);
+static int xs_is_ended(const gz_node_t *c, const uint8_t scope[32]);
+static gz_status_t xs_retry(gz_node_t *c, gz_action_list_t *out);
+
 /* Why a factory has no exit to start (the answer to leave-alone). */
 enum { XS_NONE = 0, XS_HOST = 1, XS_NOT_TREE_HALF = 2 };
 
 size_t gz_node_exit_size(void)
 {
-    return (size_t)GZ_NODE_MAX_EXITS * sizeof(gz_xe_t);
+    return (size_t)GZ_NODE_EXIT_PLANS * sizeof(gz_xe_t);
 }
 
 /* ---- the table ------------------------------------------------------------ */
@@ -36,7 +44,7 @@ static gz_xe_t *xs_at(gz_node_t *c, size_t i)
 
 static int xs_find(gz_node_t *c, const uint8_t scope[32])
 {
-    for (size_t i = 0; i < GZ_NODE_MAX_EXITS; i++)
+    for (size_t i = 0; i < GZ_NODE_EXIT_PLANS; i++)
         if (c->xs_used[i] && memcmp(xs_at(c, i)->scope, scope, 32) == 0) return (int)i;
     return -1;
 }
@@ -46,7 +54,7 @@ static int xs_slot(gz_node_t *c, const uint8_t scope[32])
 {
     int i = xs_find(c, scope);
     if (i >= 0) return i;
-    for (size_t k = 0; k < GZ_NODE_MAX_EXITS; k++)
+    for (size_t k = 0; k < c->xs_cap; k++)
         if (!c->xs_used[k]) {
             if (gz_xe_init(xs_at(c, k), scope, NULL) != GZ_OK) return -1;
             c->xs_used[k] = 1;
@@ -59,22 +67,22 @@ static int xs_slot(gz_node_t *c, const uint8_t scope[32])
 
 static int xs_mark_of(const gz_node_t *c, const uint8_t scope[32])
 {
-    for (size_t i = 0; i < GZ_NODE_MAX_EXITS; i++)
+    for (size_t i = 0; i < GZ_NODE_EXIT_PLANS; i++)
         if (c->xs_mark[i].why && memcmp(c->xs_mark[i].scope, scope, 32) == 0) return c->xs_mark[i].why;
     return XS_NONE;
 }
 
 static void xs_set_mark(gz_node_t *c, const uint8_t scope[32], int why)
 {
-    size_t free_at = GZ_NODE_MAX_EXITS;
-    for (size_t i = 0; i < GZ_NODE_MAX_EXITS; i++) {
+    size_t free_at = GZ_NODE_EXIT_PLANS;
+    for (size_t i = 0; i < GZ_NODE_EXIT_PLANS; i++) {
         if (c->xs_mark[i].why && memcmp(c->xs_mark[i].scope, scope, 32) == 0) {
             c->xs_mark[i].why = (uint8_t)why;
             return;
         }
-        if (!c->xs_mark[i].why && free_at == GZ_NODE_MAX_EXITS) free_at = i;
+        if (!c->xs_mark[i].why && free_at == GZ_NODE_EXIT_PLANS) free_at = i;
     }
-    if (free_at == GZ_NODE_MAX_EXITS) free_at = c->xs_mark_next++ % GZ_NODE_MAX_EXITS;   /* the oldest gives way */
+    if (free_at == GZ_NODE_EXIT_PLANS) free_at = c->xs_mark_next++ % GZ_NODE_EXIT_PLANS;   /* the oldest gives way */
     memcpy(c->xs_mark[free_at].scope, scope, 32);
     c->xs_mark[free_at].why = (uint8_t)why;
 }
@@ -86,7 +94,11 @@ int gz_xs_on(const gz_node_t *c)
 
 void gz_xs_init(gz_node_t *c)
 {
-    if (c->cfg.exit_mem && c->cfg.exit_mem_size >= gz_node_exit_size()) c->xs_mem = c->cfg.exit_mem;
+    if (c->cfg.exit_mem && c->cfg.exit_mem_size >= sizeof(gz_xe_t)) {
+        size_t n = c->cfg.exit_mem_size / sizeof(gz_xe_t);
+        c->xs_mem = c->cfg.exit_mem;
+        c->xs_cap = n < GZ_NODE_EXIT_PLANS ? n : GZ_NODE_EXIT_PLANS;
+    }
 }
 
 /* ---- the channel state behind the M5 gate ----------------------------------- */
@@ -96,7 +108,7 @@ void gz_c_channel_state(const gz_node_t *c, const uint8_t scope[32], int *has_ch
     *has_channel = 0;
     *balance_sat = 0;
 #ifdef GZ_TEST_KINDS
-    for (size_t i = 0; i < GZ_NODE_MAX_EXITS; i++)
+    for (size_t i = 0; i < GZ_NODE_EXIT_PLANS; i++)
         if (c->xs_chan[i].used && memcmp(c->xs_chan[i].scope, scope, 32) == 0) {
             *has_channel = c->xs_chan[i].has;
             *balance_sat = c->xs_chan[i].bal;
@@ -110,12 +122,12 @@ void gz_c_channel_state(const gz_node_t *c, const uint8_t scope[32], int *has_ch
 #ifdef GZ_TEST_KINDS
 void gz_c_test_channel(gz_node_t *c, const uint8_t scope[32], int has_channel, uint64_t balance_sat)
 {
-    size_t k = GZ_NODE_MAX_EXITS;
-    for (size_t i = 0; i < GZ_NODE_MAX_EXITS; i++) {
+    size_t k = GZ_NODE_EXIT_PLANS;
+    for (size_t i = 0; i < GZ_NODE_EXIT_PLANS; i++) {
         if (c->xs_chan[i].used && memcmp(c->xs_chan[i].scope, scope, 32) == 0) { k = i; break; }
-        if (!c->xs_chan[i].used && k == GZ_NODE_MAX_EXITS) k = i;
+        if (!c->xs_chan[i].used && k == GZ_NODE_EXIT_PLANS) k = i;
     }
-    if (k == GZ_NODE_MAX_EXITS) k = 0;
+    if (k == GZ_NODE_EXIT_PLANS) k = 0;
     c->xs_chan[k].used = 1;
     memcpy(c->xs_chan[k].scope, scope, 32);
     c->xs_chan[k].has = has_channel;
@@ -164,10 +176,17 @@ gz_status_t gz_c_exit_live(gz_node_t *c, const void *tree_in, uint32_t member, c
         xs_set_mark(c, in.scope, XS_NOT_TREE_HALF);
         return GZ_OK;
     }
-    if (e != GZ_XE_PLAN_OK) return GZ_OK;          /* counted by the caller's checks: the tree was C1's */
-    if ((i = xs_slot(c, in.scope)) < 0) return GZ_OK;   /* the table is full: no exit kept */
+    if (e != GZ_XE_PLAN_OK) {                    /* loud: the tree was C1's, so this is a fault (H3) */
+        c->xs_failed++;
+        return xs_note(c, in.scope, "exit-no-plan: the plan refused the tree", (uint64_t)e, out);
+    }
+    if ((i = xs_slot(c, in.scope)) < 0) {         /* loud, and tried again (H2, H3) */
+        c->xs_failed++;
+        return xs_note(c, in.scope, "exit-table-full: no place for the plan", (uint64_t)c->xs_cap, out);
+    }
     gz_status_t st = gz_xe_set_plan(xs_at(c, (size_t)i), &c->xs_plan, out, &refused);
     if (st == GZ_OK && refused) c->xs_used[i] = xs_at(c, (size_t)i)->have_plan;
+    if (st == GZ_OK && !refused) xs_pend_drop(c, in.scope);
     return st;
 }
 
@@ -178,9 +197,98 @@ gz_status_t gz_c_exit_live_scope(gz_node_t *c, const uint8_t scope[32], gz_actio
         xs_set_mark(c, scope, XS_HOST);
         return GZ_OK;
     }
-    if (gz_sg_exit_input(c, scope, &c->xs_tin, &c->xs_member, c->xs_key))
-        return gz_c_exit_live(c, &c->xs_tin, c->xs_member, c->xs_key, out);
-    return np_log(c, out, "exit-no-tree: no completed round, lobby terms or rebuilt tree at Live");
+    if (xs_find(c, scope) >= 0 && xs_at(c, (size_t)xs_find(c, scope))->have_plan) return xs_pend_drop(c, scope), GZ_OK;
+    xs_pend_add(c, scope);                        /* until a plan is saved, tried at every tip (H3) */
+    int why = gz_sg_exit_input(c, scope, &c->xs_tin, &c->xs_member, c->xs_key);
+    if (why == 0) return gz_c_exit_live(c, &c->xs_tin, c->xs_member, c->xs_key, out);
+    c->xs_failed++;
+    return xs_note(c, scope, "exit-no-tree: no completed round with the path's finals, lobby or rebuilt tree", (uint64_t)why,
+                   out);
+}
+
+/* ---- loud failures, retried (review of #135, H3) --------------------------- */
+
+/* A log line naming the factory, once per scope and reason this run. */
+static gz_status_t xs_note(gz_node_t *c, const uint8_t scope[32], const char *what, uint64_t why, gz_action_list_t *out)
+{
+    static const char hex[] = "0123456789abcdef";
+    char line[160];
+    size_t n = 0;
+    for (size_t k = 0; k < GZ_NODE_EXIT_PLANS; k++)
+        if (c->xs_pend[k].used && memcmp(c->xs_pend[k].scope, scope, 32) == 0) {
+            if (c->xs_pend[k].why == why + 1) return GZ_OK;   /* said already */
+            c->xs_pend[k].why = why + 1;
+        }
+    for (const char *p = what; *p && n < 100; p++) line[n++] = *p;
+    memcpy(line + n, " scope=", 7);
+    n += 7;
+    for (int k = 0; k < 4; k++) {
+        line[n++] = hex[scope[k] >> 4];
+        line[n++] = hex[scope[k] & 15];
+    }
+    memcpy(line + n, " why=", 5);
+    n += 5;
+    {
+        char d[24];
+        int m = 0;
+        do d[m++] = (char)('0' + why % 10); while ((why /= 10) && m < 20);
+        while (m) line[n++] = d[--m];
+    }
+    line[n] = 0;
+    return np_log(c, out, line);
+}
+
+static void xs_pend_add(gz_node_t *c, const uint8_t scope[32])
+{
+    size_t free_at = GZ_NODE_EXIT_PLANS;
+    for (size_t k = 0; k < GZ_NODE_EXIT_PLANS; k++) {
+        if (c->xs_pend[k].used && memcmp(c->xs_pend[k].scope, scope, 32) == 0) return;
+        if (!c->xs_pend[k].used && free_at == GZ_NODE_EXIT_PLANS) free_at = k;
+    }
+    if (free_at == GZ_NODE_EXIT_PLANS) return;    /* counted in xs_failed; said in its line */
+    c->xs_pend[free_at].used = 1;
+    c->xs_pend[free_at].why = 0;
+    memcpy(c->xs_pend[free_at].scope, scope, 32);
+}
+
+static void xs_pend_drop(gz_node_t *c, const uint8_t scope[32])
+{
+    for (size_t k = 0; k < GZ_NODE_EXIT_PLANS; k++)
+        if (c->xs_pend[k].used && memcmp(c->xs_pend[k].scope, scope, 32) == 0) c->xs_pend[k].used = 0;
+}
+
+/* At a tip: every hand-off still without a plan, again. */
+static gz_status_t xs_retry(gz_node_t *c, gz_action_list_t *out)
+{
+    gz_status_t st;
+    for (size_t k = 0; k < GZ_NODE_EXIT_PLANS; k++) {
+        uint8_t scope[32];
+        if (!c->xs_pend[k].used) continue;
+        memcpy(scope, c->xs_pend[k].scope, 32);
+        if ((st = gz_c_exit_live_scope(c, scope, out)) != GZ_OK) return st;
+    }
+    return GZ_OK;
+}
+
+/* An exit that ended gives its place back (H2); its scope stays known as
+ * ended for leave-alone (409) and for its own records at the next start. */
+static void xs_retire_ended(gz_node_t *c)
+{
+    for (size_t i = 0; i < c->xs_cap; i++) {
+        uint8_t how = 0;
+        if (!c->xs_used[i] || !gz_xe_has_ended(xs_at(c, i), &how)) continue;
+        memcpy(c->xs_ended[c->xs_ended_next % GZ_NODE_EXIT_PLANS], xs_at(c, i)->scope, 32);
+        c->xs_ended_next++;
+        c->xs_used[i] = 0;
+    }
+}
+
+static int xs_is_ended(const gz_node_t *c, const uint8_t scope[32])
+{
+    size_t n = c->xs_ended_next < GZ_NODE_EXIT_PLANS ? c->xs_ended_next : GZ_NODE_EXIT_PLANS;
+    for (size_t k = 0; k < n; k++)
+        if (memcmp(c->xs_ended[k], scope, 32) == 0) return 1;
+    return 0;
 }
 
 /* ---- load, resume, handle ------------------------------------------------------- */
@@ -191,8 +299,11 @@ gz_status_t gz_xs_load(gz_node_t *c, const gz_record_t *rec, gz_batch_id_t at)
     int i;
     if (!gz_xs_on(c)) return GZ_ERR_CORRUPT;      /* records no engine of this node reads */
     if (gz_rec_find(rec->bytes, 0, &v) != 1 || v.len != 32) return GZ_ERR_CORRUPT;
-    if ((i = xs_slot(c, v.data)) < 0) return GZ_ERR_CORRUPT;
-    return gz_xe_load(xs_at(c, (size_t)i), rec, at);
+    if (xs_is_ended(c, v.data)) return GZ_OK;     /* an ended exit's later records: nothing to hold */
+    if ((i = xs_slot(c, v.data)) < 0) return GZ_ERR_CORRUPT;   /* more live plans than the memory holds: loud */
+    gz_status_t st = gz_xe_load(xs_at(c, (size_t)i), rec, at);
+    if (st == GZ_OK && rec->type == GZ_XE_REC_ENDED) xs_retire_ended(c);
+    return st;
 }
 
 static gz_status_t xs_resume(void *e, gz_action_list_t *out, int *more)
@@ -201,7 +312,7 @@ static gz_status_t xs_resume(void *e, gz_action_list_t *out, int *more)
     gz_status_t st;
     int m = 0;
     *more = 0;
-    for (size_t i = 0; i < GZ_NODE_MAX_EXITS; i++) {
+    for (size_t i = 0; i < GZ_NODE_EXIT_PLANS; i++) {
         if (!c->xs_used[i]) continue;
         if ((st = gz_xe_resume(xs_at(c, i), out, &m)) != GZ_OK) return st;
     }
@@ -219,16 +330,31 @@ static gz_status_t leave(gz_node_t *c, uint16_t code, gz_bytes_t cmd, gz_action_
     why = xs_mark_of(c, scope.data);
     if (c->cfg.host || why == XS_HOST) return np_command_result(out, cmd, 409, "host_factory");
     if (why == XS_NOT_TREE_HALF) return np_command_result(out, cmd, 409, "not_tree_half");
+    if (xs_is_ended(c, scope.data)) return np_command_result(out, cmd, 409, "already_exiting");
     if ((i = xs_find(c, scope.data)) < 0 || !xs_at(c, (size_t)i)->have_plan)
         return np_command_result(out, cmd, 404, "no_such_factory");
     x = xs_at(c, (size_t)i);
     if (x->started || x->ended) return np_command_result(out, cmd, 409, "already_exiting");
+    {
+        /* M5 again at the person's confirm, from the state now (review of #135, M4). */
+        int has = 0;
+        uint64_t bal = 0;
+        gz_c_channel_state(c, scope.data, &has, &bal);
+        if (has || bal) return np_command_result(out, cmd, 409, "not_tree_half");
+    }
+    {
+        /* At most GZ_NODE_MAX_EXITS exits started at once: their watches are the budget (H2). */
+        size_t n = 0;
+        for (size_t k = 0; k < c->xs_cap; k++)
+            if (c->xs_used[k] && xs_at(c, k)->started && !xs_at(c, k)->ended) n++;
+        if (n >= GZ_NODE_MAX_EXITS) return np_command_result(out, cmd, 409, "too_many_exits");
+    }
     if (code == GZ_CMD_LEAVE_ALONE_PREVIEW) return np_command_result(out, cmd, 200, NULL);
     if ((st = gz_xe_begin(x, NULL, GZ_XE_WHY_USER, out, &refused)) != GZ_OK) return st;
     switch (refused) {
     case 0: return np_command_result(out, cmd, 202, NULL);
     case GZ_XE_REFUSED_STARTED: return np_command_result(out, cmd, 409, "already_exiting");
-    case GZ_XE_REFUSED_NO_TIP: return np_command_result(out, cmd, 503, "chain_in_doubt");
+    case GZ_XE_REFUSED_NO_TIP: return np_command_result(out, cmd, 409, "chain_in_doubt");   /* local-api 16.3 (L1) */
     default: return np_command_result(out, cmd, 404, "no_such_factory");
     }
 }
@@ -240,7 +366,8 @@ static gz_status_t xs_handle(void *e, const gz_event_t *ev, gz_action_list_t *ou
     gz_bytes_t v;
     uint16_t code = 0;
     if (ev->kind == GZ_EVENT_CHAIN) {
-        for (size_t i = 0; i < GZ_NODE_MAX_EXITS; i++) {
+        if (ev->u.chain.kind == GZ_CHAIN_NEW_TIP && (st = xs_retry(c, out)) != GZ_OK) return st;
+        for (size_t i = 0; i < GZ_NODE_EXIT_PLANS; i++) {
             if (!c->xs_used[i]) continue;
             if ((st = gz_xe_handle(xs_at(c, i), ev, out)) != GZ_OK) return st;
         }
@@ -345,7 +472,7 @@ gz_status_t gz_xs_views(gz_node_t *c, int force, gz_action_list_t *out)
 {
     gz_status_t st;
     if (!gz_xs_on(c)) return GZ_OK;
-    for (size_t i = 0; i < GZ_NODE_MAX_EXITS; i++) {
+    for (size_t i = 0; i < GZ_NODE_EXIT_PLANS; i++) {
         gz_xe_t *x = xs_at(c, i);
         const char *id;
         size_t n;
@@ -355,6 +482,7 @@ gz_status_t gz_xs_views(gz_node_t *c, int force, gz_action_list_t *out)
         if ((st = gz_view_object(c, GZ_VIEW_FACTORY, id, c->view.body, n, &c->xs_view_hash[i], force, out)) != GZ_OK)
             return st;
     }
+    xs_retire_ended(c);                           /* shown ended, then its place given back */
     return GZ_OK;
 }
 

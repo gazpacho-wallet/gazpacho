@@ -438,8 +438,14 @@ view-ready-as-exiting	core/node/exitslot.c	    v[0] = ended ? GZ_VFA_EXIT_ENDED 
 view-started-tip-lost	core/exit/exit_engine.c	        if (field(s, SR_TIP, 4, &v)) x->started_tip = gz_get_u32(v.data);	
 view-emits-every-time	core/node/exitslot.c	        if ((st = gz_view_object(c, GZ_VIEW_FACTORY, id, c->view.body, n, &c->xs_view_hash[i], force, out)) != GZ_OK)	        if ((st = gz_view_object(c, GZ_VIEW_FACTORY, id, c->view.body, n, &c->xs_view_hash[i], 1, out)) != GZ_OK)
 rebuild-any-state	core/node/signslot.c	        if (r->state != GZ_SIGN_ROUND_COMPLETE && r->state != GZ_SIGN_ROUND_LIVE) continue;	        if (r->state == GZ_SIGN_ROUND_FREE) continue;
-rebuild-final-missing-ok	core/node/signslot.c	            if (!r->have_final[i]) return NULL;	            (void)i;
-rebuild-wrong-member	core/node/signslot.c	    *member = (uint32_t)r->me - 1;	    *member = (uint32_t)r->me;
+rebuild-final-missing-ok	core/node/signslot.c	            if (!r->have_final[k]) return GZ_SG_EXIT_FINALS;	            (void)0;
+rebuild-wrong-member	core/node/signslot.c	    *member = m;	    *member = (uint32_t)r->me;
 rebuild-verify-nothing	core/node/signslot.c	    return gz_sign_tx_verify((const secp256k1_context *)ctx, tx, len, amount, script);	    (void)ctx; (void)tx; (void)len; (void)amount; (void)script; return 1;
-rebuild-closed-lobby	core/node/signslot.c	    int i = sg_slot(c, scope);	    int i = 0;	2
+rebuild-closed-lobby	core/node/signslot.c	    int i = sg_slot(c, scope), why = GZ_SG_EXIT_NO_ROUND;	    int i = 0, why = GZ_SG_EXIT_NO_ROUND;
 # equivalent view-not-at-start: a second emission: at every start the exit engine's resume bracket emits each held exit's object first (its hash is new to the incarnation), so the start view's forced pass shows nothing new; test_view's restart holds rule 7
+review-finals-all-items	core/node/signslot.c	            if (!r->have_final[k]) return GZ_SG_EXIT_FINALS;	            if (!r->have_final[k]) return GZ_SG_EXIT_FINALS;\n            for (uint16_t q = 0; q < r->def.n_items; q++) if (!r->have_final[q]) return GZ_SG_EXIT_FINALS;
+review-own-key-from-round	core/node/signslot.c	    while (m < n && !sg_same(p->participants[m + 1].factory_key, s->lobby.m.factory_key, 33)) m++;	    m = r->me ? (uint32_t)r->me - 1 : 0;
+review-no-started-limit	core/node/exitslot.c	        if (n >= GZ_NODE_MAX_EXITS) return np_command_result(out, cmd, 409, "too_many_exits");	        (void)n;
+review-full-table-silent	core/node/exitslot.c	        return xs_note(c, in.scope, "exit-table-full: no place for the plan", (uint64_t)c->xs_cap, out);	        return GZ_OK;
+review-no-retry	core/node/exitslot.c	        if (ev->u.chain.kind == GZ_CHAIN_NEW_TIP && (st = xs_retry(c, out)) != GZ_OK) return st;	
+review-gate-at-live-only	core/node/exitslot.c	        if (has || bal) return np_command_result(out, cmd, 409, "not_tree_half");	        (void)has; (void)bal;
