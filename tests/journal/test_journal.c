@@ -448,6 +448,10 @@ static void test_write_read(void)
     n = C0;
     n += batch(d + n, n, 1, 1, 0x00050002, "even");
     CHECK(scan(d, n - 1).verdict == GZ_JOURNAL_TORN);
+    /* The exit engines' records are read back at a start (P4: a member with a plan restarts). */
+    CHECK(gz_journal_type_known(0x00070002) && gz_journal_type_known(0x00070004) && gz_journal_type_known(0x00070006) &&
+          gz_journal_type_known(0x0007000c) && gz_journal_type_known(0x00070010) && gz_journal_type_known(0x00070012) &&
+          gz_journal_type_known(0x00070020) && gz_journal_type_known(0x00080002) && !gz_journal_type_known(0x00070022));
     CHECK(gz_journal_type_known(0x00020006) && !gz_journal_type_known(0x00020010) &&
           gz_journal_type_known(0x7e57ffff) && !gz_journal_type_known(0x00040008));
 }
