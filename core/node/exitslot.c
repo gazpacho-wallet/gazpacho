@@ -28,6 +28,8 @@ static gz_status_t xs_plan_lines(gz_node_t *c, const gz_xe_t *x, gz_action_list_
 static int xs_retire_ended(gz_node_t *c);
 static int xs_is_ended(const gz_node_t *c, const uint8_t scope[32]);
 static gz_status_t xs_retry(gz_node_t *c, gz_action_list_t *out);
+static gz_status_t xs_save_mark(gz_node_t *c, const uint8_t scope[32], int why, gz_action_list_t *out);
+static int xs_live_add(gz_node_t *c, const uint8_t scope[32]);
 
 /* Why a factory has no exit to start (the answer to leave-alone). */
 enum { XS_NONE = 0, XS_HOST = 1, XS_NOT_TREE_HALF = 2 };
@@ -184,7 +186,7 @@ gz_status_t gz_c_exit_live(gz_node_t *c, const void *tree_in, uint32_t member, c
     e = gz_xe_plan_member(&in, member, own_key, &c->xs_plan);
     if (e == GZ_XE_PLAN_NOT_TREE_HALF) {
         xs_set_mark(c, in.scope, XS_NOT_TREE_HALF);
-        return GZ_OK;
+        return xs_save_mark(c, in.scope, XS_NOT_TREE_HALF, out);   /* kept across a start (L5) */
     }
     if (e != GZ_XE_PLAN_OK) {                    /* loud: the tree was C1's, so this is a fault (H3) */
         c->xs_failed++;
@@ -251,6 +253,24 @@ static gz_status_t xs_mark_live(gz_node_t *c, const uint8_t scope[32], const gz_
         gz_put_u32(o + 32, funding->vout);
         if (gz_rec_put(c->xs_rec, sizeof c->xs_rec, &c->xs_rec_at, 2, o, 36) != GZ_OK) return gz_c_bug(c, ENG_EXIT);
     }
+    c->xs_rec_r.type = GZ_XS_REC_LIVE;
+    c->xs_rec_r.bytes.data = c->xs_rec;
+    c->xs_rec_r.bytes.len = c->xs_rec_at;
+    a.u.save.records = &c->xs_rec_r;
+    a.u.save.n_records = 1;
+    return gz_action_list_add(out, &a);
+}
+
+/* The reason a Live factory has no exit offered, saved (GZ_XS_REC_LIVE field 4). */
+static gz_status_t xs_save_mark(gz_node_t *c, const uint8_t scope[32], int why, gz_action_list_t *out)
+{
+    gz_action_t a = {.kind = GZ_ACTION_SAVE};
+    uint8_t w = (uint8_t)why;
+    xs_live_add(c, scope);
+    c->xs_rec_at = 0;
+    if (gz_rec_put(c->xs_rec, sizeof c->xs_rec, &c->xs_rec_at, 0, scope, 32) != GZ_OK ||
+        gz_rec_put(c->xs_rec, sizeof c->xs_rec, &c->xs_rec_at, 4, &w, 1) != GZ_OK)
+        return gz_c_bug(c, ENG_EXIT);
     c->xs_rec_r.type = GZ_XS_REC_LIVE;
     c->xs_rec_r.bytes.data = c->xs_rec;
     c->xs_rec_r.bytes.len = c->xs_rec_at;
@@ -450,6 +470,10 @@ gz_status_t gz_xs_load(gz_node_t *c, const gz_record_t *rec, gz_batch_id_t at)
         gz_bytes_t o;
         int k;
         if (gz_rec_find(rec->bytes, 0, &v) != 1 || v.len != 32) return GZ_ERR_CORRUPT;
+        if (gz_rec_find(rec->bytes, 4, &o) == 1) {               /* a mark: no exit offered */
+            if (o.len != 1 || (o.data[0] != XS_NOT_TREE_HALF && o.data[0] != XS_HOST)) return GZ_ERR_CORRUPT;
+            xs_set_mark(c, v.data, o.data[0]);
+        }
         k = xs_live_add(c, v.data);
         if (gz_rec_find(rec->bytes, 2, &o) == 1) {
             if (o.len != 36) return GZ_ERR_CORRUPT;

@@ -638,7 +638,7 @@ struct gz_node {
                                        /* member factories Live (GZ_XS_REC_LIVE), with the funding outpoint that went Live */
     size_t xs_live_next;
     uint64_t xs_live_hash[GZ_NODE_EXIT_PLANS];  /* its missing-plan object, as last emitted */
-    uint8_t xs_rec[64];                /* a Live record being saved */
+    uint8_t xs_rec[128];               /* a Live record being saved */
     size_t xs_rec_at;
     gz_record_t xs_rec_r;
     size_t xs_pend_rr;                 /* the next hand-off to try again (one a tip) */
