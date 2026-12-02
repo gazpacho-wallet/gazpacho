@@ -13,7 +13,7 @@
  *   - rewrites the timer ids of each engine (timers.c) and refuses an id at
  *     or above 2^32 (GZ_ERR_BUG);
  *   - refuses a BROADCAST from any engine but funding (GZ_ERR_BUG);
- *   - keeps the watch registry and drops repeated watches (watches.c);
+ *   - keeps the watch registry and raises a repeated watch to the largest depth (watches.c);
  *   - notes the seats a slot's engine marks (SET_SEATED), and seats or
  *     unseats the key's connection (nodepart.c);
  *   - refuses a SEND of the reserved kind 0xffff (GZ_ERR_BUG: action.h);
@@ -387,12 +387,7 @@ gz_status_t gz_c_postprocess(gz_node_t *c, size_t from, int merge_all, gz_action
         } else if (a->kind == GZ_ACTION_BROADCAST) {
             if (gz_c_area(c, eng) != GZ_AREA_FUNDING) return gz_c_bug(c, eng); /* 14.2, A11 */
         } else if (a->kind == GZ_ACTION_WATCH_TX || a->kind == GZ_ACTION_WATCH_OUTPOINT) {
-            int keep = gz_watch_note(c, a, eng);
-            if (keep < 0) return gz_c_bug(c, eng);
-            if (!keep) {
-                drop_action(c, out, i);
-                continue;
-            }
+            if (gz_watch_note(c, a, eng) < 0) return gz_c_bug(c, eng);   /* every request issued (7.2) */
         } else if (a->kind == GZ_ACTION_UNWATCH) {
             if (!gz_watch_unnote(c, a, eng)) {
                 drop_action(c, out, i);
