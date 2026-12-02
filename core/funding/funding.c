@@ -348,12 +348,12 @@ static gz_status_t gz_fund_member_exposed_in(gz_fund_t *f, const gz_fund_exposed
  * (C4(d)); spent by its own funding, buried, it can never be Dead. Either way it goes. */
 static gz_status_t step_exposed(gz_fund_t *f, gz_fund_exposed_t *x, gz_action_list_t *out, int *did)
 {
+    gz_fund_report_t r;   /* function scope, not per block: no ASan use-after-scope calls (isolation) */
     *did = 0;
     for (size_t k = 0; k < x->n_in; k++) {
         if (!x->spender_known[k] || x->spender_conf[k] < f->cfg.burial) continue;
         *did = 1;
         if (memcmp(x->spender[k], x->funding.txid, 32) != 0) {
-            gz_fund_report_t r;
             gz_status_t st;
             CLEAR(&r);
             r.kind = GZ_FUND_R_DEAD;
@@ -1676,13 +1676,13 @@ static gz_status_t tick(gz_fund_t *f, gz_action_list_t *out)
 
 static void chain_event(gz_fund_t *f, const gz_chain_event_t *c)
 {
+    gz_outpoint_t eo;   /* function scope: no ASan use-after-scope calls (isolation) */
     for (size_t i = 0; c->kind == GZ_CHAIN_OUTPOINT_SPENT && i < GZ_FUND_MAX_EXPOSED; i++) {   /* C4(d) */
         gz_fund_exposed_t *x = &f->exposed[i];
         if (!x->used || !x->watching) continue;
         for (size_t k = 0; k < x->n_in; k++) {
-            gz_outpoint_t o;
-            outpoint_of(x->ins[k], &o);
-            if (memcmp(o.txid, c->outpoint.txid, 32) != 0 || o.vout != c->outpoint.vout) continue;
+            outpoint_of(x->ins[k], &eo);
+            if (memcmp(eo.txid, c->outpoint.txid, 32) != 0 || eo.vout != c->outpoint.vout) continue;
             memcpy(x->spender[k], c->txid, 32);
             x->spender_conf[k] = c->confirmations;
             x->spender_known[k] = 1;

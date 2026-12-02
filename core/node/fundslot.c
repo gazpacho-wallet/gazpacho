@@ -324,13 +324,14 @@ static gz_status_t fd_ops_resume(void *e, gz_action_list_t *out, int *more)
 static gz_status_t fd_follow_exposures(gz_node_t *c, gz_action_list_t *out)
 {
     static const uint8_t no_scope[32];
+    gz_fund_exposed_in_t in;   /* function scope: no ASan use-after-scope calls (isolation) */
+    int added;
     for (size_t i = 0; i < c->sign->n_exposures; i++) {
         const gz_sign_exposed_t *x = &c->sign->exposed[i];
         const gz_sign_round_t *r = x->state == GZ_SIGN_ROUND_FREE ? gz_fd_round(c, x->round_id, NULL) : NULL;
         uint8_t st = r ? r->state : x->state;
-        gz_fund_exposed_in_t in;
         gz_status_t s;
-        int added = 0;
+        added = 0;
         if ((st != GZ_SIGN_ROUND_UNFINISHED && st != GZ_SIGN_ROUND_ABANDONED) || x->n_fin == 0) continue;
         memset(&in, 0, sizeof in);
         memcpy(in.scope, r ? r->def.outer_digest : x->has_scope ? x->scope : no_scope, 32);
