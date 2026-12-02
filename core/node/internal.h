@@ -210,6 +210,14 @@ _Static_assert(GZ_SIGN_MAX_ROUNDS >= GZ_NODE_MAX_SLOTS, "one Active round for ea
  * bytes (signslot.c, sg_step_bytes). */
 #define SG_MAX_STEP_ACTIONS (3u * GZ_SIGN_MAX_PARTICIPANTS + GZ_SIGN_MAX_ROUNDS + 8u)
 #define SG_MAX_STEP_BYTES (2048u * 1024u)
+/* The exit engines' worst step (engineering review of #135, M2): each of the
+ * GZ_NODE_MAX_EXITS started member exits at one event, at the exit engine's
+ * own bound for a path of n = D + 2 steps (4 n + 4 n + 16 actions), and one
+ * hand-off tried again (its plan's save and its log lines). Bytes: each
+ * exit's step records and package, and one plan's save. */
+#define XS_PATH (GZ_NODE_EXIT_MAX_DEPTH + 2u)
+#define XS_MAX_STEP_ACTIONS (GZ_NODE_MAX_EXITS * (8u * XS_PATH + 16u) + XS_PATH + 8u)
+#define XS_MAX_STEP_BYTES (GZ_NODE_MAX_EXITS * 64u * 1024u + 128u * 1024u)
 #define SG_MAX_QUEUED GZ_NODE_MAX_SLOTS     /* outcomes waiting for a lobby's call to return */
 
 /* The caller's memory for the signing engine (node.h sign_mem): the engine and the builders' work
@@ -640,6 +648,8 @@ struct gz_node {
     struct { int used; uint64_t why; uint8_t scope[32]; } xs_pend[GZ_NODE_EXIT_PLANS];   /* Live without a plan yet: retried */
     uint8_t xs_ended[GZ_NODE_EXIT_PLANS][32];   /* exits that ended, their places given back (a ring) */
     size_t xs_ended_next;
+    size_t xs_pend_rr;                 /* the next hand-off to try again (one a tip) */
+    char xs_last_id[GZ_NODE_EXIT_PLANS][24];    /* the id its object was last emitted under */
     struct { uint8_t scope[32]; uint8_t why; } xs_mark[GZ_NODE_EXIT_PLANS];  /* why a factory has no exit */
     unsigned xs_mark_next;
     gz_xe_plan_t xs_plan;              /* a plan being made at Live */

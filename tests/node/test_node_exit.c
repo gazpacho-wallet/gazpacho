@@ -410,9 +410,12 @@ static void test_view(void)
     chain_ev(&h, GZ_CHAIN_TIP_SYNCED, 290000);
     CHECK(VF_N == before);
 
-    /* A restart: the object again (rule 7), as it was. */
+    /* A restart: the object again (rule 7), as it was, and the journaled
+     * sent step rebroadcast exactly once (engineering review of #135, M6). */
     before = VF_N;
+    size_t mk = h_mark(&h);
     CHECK(h_restart(&h) == GZ_OK);
+    CHECK(h_count(&h, mk, GZ_ACTION_BROADCAST_PACKAGE) == 1);
     CHECK(VF_N > before);
     CHECK(vf_u8(GZ_VFA_EXIT) == GZ_VFA_EXIT_EXITING && vf_u32(GZ_VFA_EXIT_STARTED) == 290000);
     CHECK(vf_step(0, NULL) == GZ_XE_ST_SENT);
@@ -944,6 +947,127 @@ static void test_live_retry(void)
     h_free(&h);
 }
 
+/* ---- 12. the engineering review of #135 ------------------------------------ */
+
+/* M3: an unknown record type in the exit areas: an even one refused (the
+ * start fails, as np_load refuses), an odd one passed over. */
+static void add_exit_record(h_t *h, uint32_t type)
+{
+    uint8_t rec[64];
+    size_t at = 0;
+    if (gz_rec_put(rec, sizeof rec, &at, 0, SCOPE, 32) != GZ_OK) abort();
+    h->incarnation++;
+    h_add_batch(h, h->incarnation, 1, type, rec, at);
+}
+
+static void test_unknown_records(void)
+{
+    h_t h;
+    build(4);
+    node_with_exits(&h, 0, 1);
+    go_live(&h, 0);
+    add_exit_record(&h, 0x000700ffu);                         /* odd: not understood, passed over */
+    CHECK(h_restart(&h) == GZ_OK);
+    add_exit_record(&h, 0x000800feu);                         /* even: must be understood */
+    CHECK(h_restart(&h) != GZ_OK);
+    h_free(&h);
+}
+
+/* The watch budget: the exit engines take GZ_NODE_EXIT_WATCHES watches (the
+ * deepest path, 3 (D + 2) each, for GZ_NODE_MAX_EXITS exits), and one more
+ * is refused. */
+static void test_watch_budget(void)
+{
+    h_t h;
+    gz_action_t a;
+    int ok = 1;
+    node_with_exits(&h, 0, 1);
+    for (uint32_t i = 0; i <= GZ_NODE_EXIT_WATCHES; i++) {
+        memset(&a, 0, sizeof a);
+        a.kind = GZ_ACTION_WATCH_OUTPOINT;
+        memset(a.u.watch_outpoint.outpoint.txid, 0x77, 32);
+        a.u.watch_outpoint.outpoint.vout = i;
+        a.u.watch_outpoint.depth = 6;
+        int r = gz_watch_note((gz_node_t *)h.n, &a, ENG_EXIT);
+        if (i < GZ_NODE_EXIT_WATCHES) ok &= r == 1;
+        else CHECK(r == -1);                                   /* one over: refused */
+    }
+    CHECK(ok);
+    h_free(&h);
+}
+
+static void spent(h_t *h, const uint8_t txid[32], uint32_t vout, const uint8_t by[32], uint32_t conf, uint32_t height)
+{
+    gz_event_t ev;
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_CHAIN;
+    ev.u.chain.kind = GZ_CHAIN_OUTPOINT_SPENT;
+    memcpy(ev.u.chain.outpoint.txid, txid, 32);
+    ev.u.chain.outpoint.vout = vout;
+    memcpy(ev.u.chain.txid, by, 32);
+    ev.u.chain.confirmations = conf;
+    ev.u.chain.height = height;
+    h_event(h, &ev);
+}
+
+/* S2 end to end in the composite: the root published and buried (S1, a
+ * spend_seen record in area 0x0008), then the host's lawful sweep of the
+ * next step's input above its timeout, buried: the exit ends host_timeout.
+ * A restart reads both areas and shows the journaled states (M5): the root
+ * buried, the exit ended host_timeout. */
+static void test_s2_end_to_end(void)
+{
+    h_t h;
+    int path[16], m0 = -1;
+    uint8_t ftxid[32], sweep[32];
+    const gz_exit_consts_t k = gz_exit_signet();
+    build(4);
+    for (uint32_t i = 0; i < NMEM && m0 < 0; i++)
+        if (P.depth[i] == 2) m0 = (int)i;
+    if (m0 < 0) { CHECK(0); return; }
+    size_t np = path_of((uint32_t)m0, path);
+    CHECK(np == 4);
+    tr_sha256((const uint8_t *)"gazpacho test funding", 21, ftxid);
+    memset(sweep, 0xee, 32);
+    node_with_exits(&h, 0, 1);
+    h.on_view = tap;
+    go_live(&h, (uint32_t)m0);
+    chain_ev(&h, GZ_CHAIN_NEW_TIP, 290000);
+    leave(&h, GZ_CMD_LEAVE_ALONE);
+    for (size_t i = 0; i < h.n_log; i++) {
+        if (h.log[i].a.kind != GZ_ACTION_WATCH_OUTPOINT) continue;
+        gz_event_t s;
+        memset(&s, 0, sizeof s);
+        s.kind = GZ_EVENT_CHAIN;
+        s.u.chain.kind = GZ_CHAIN_WATCH_SYNCED;
+        s.u.chain.outpoint = h.log[i].a.u.watch_outpoint.outpoint;
+        h_event(&h, &s);
+    }
+    chain_ev(&h, GZ_CHAIN_TIP_SYNCED, 290000);                /* the root sent */
+    const gz_tree_node_t *n1 = &TREE.node[path[1]];
+    uint32_t tip = (n1->cltv > 290000 ? n1->cltv : 290000) + k.B + 1;
+    chain_ev(&h, GZ_CHAIN_NEW_TIP, tip);
+    spent(&h, ftxid, 0, TREE.node[path[0]].txid, tip - 290001 + 1, 290001);     /* S1: the root, buried */
+    spent(&h, TREE.node[path[0]].txid, n1->parent_vout, sweep, k.B, n1->cltv + 1);   /* S2: the host's sweep */
+    chain_ev(&h, GZ_CHAIN_TIP_SYNCED, tip);
+    CHECK(h_records_of(&h, GZ_XE_REC_SEEN) >= 2);               /* area 0x0008 written */
+    CHECK(vf_u8(GZ_VFA_EXIT) == GZ_VFA_EXIT_ENDED && vf_u8(GZ_VFA_EXIT_ENDED_HOW) == GZ_XE_END_HOST_TIMEOUT);
+    CHECK(!h_said(&h, 0, "unexplained_spend"));
+    /* A restart: both areas read; the journaled states shown. */
+    VF_N = 0;
+    CHECK(h_restart(&h) == GZ_OK);
+    CHECK(VF_N >= 1);
+    CHECK(vf_u8(GZ_VFA_EXIT) == GZ_VFA_EXIT_ENDED && vf_u8(GZ_VFA_EXIT_ENDED_HOW) == GZ_XE_END_HOST_TIMEOUT);
+    CHECK(vf_step(0, NULL) == GZ_XE_ST_BURIED);
+    {
+        size_t m = h_mark(&h);
+        leave(&h, GZ_CMD_LEAVE_ALONE);
+        CHECK(h_said(&h, m, "result 409 already_exiting"));
+    }
+    CHECK_NO_NODE_ERROR(&h);
+    h_free(&h);
+}
+
 int main(void)
 {
     test_sizes();
@@ -959,6 +1083,9 @@ int main(void)
     test_real_signatures();
     test_plans_table();
     test_live_retry();
+    test_unknown_records();
+    test_watch_budget();
+    test_s2_end_to_end();
     free(EXIT_MEM);
     return check_done();
 }
