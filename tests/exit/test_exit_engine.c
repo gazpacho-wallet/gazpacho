@@ -355,6 +355,7 @@ static uint8_t BC[8192][32];
 static uint32_t BC_TIP[8192];
 static size_t NBC;
 static int DROP_BCAST;
+static size_t NPKG, NPLAIN;               /* packages and plain broadcasts carried out */
 static char LOGS[512][96];
 static size_t NLOG;
 static uint64_t DIGEST;
@@ -484,6 +485,7 @@ static void exec(void *ctx, const gz_action_t *a)
         PEND[NPEND++] = a->u.save.batch;
         break;
     case GZ_ACTION_BROADCAST:
+        NPLAIN++;
         mix(a->u.broadcast.tx.data, a->u.broadcast.tx.len);
         if (DROP_BCAST) break;
         if (NBC == sizeof BC / sizeof BC[0]) abort();
@@ -491,6 +493,22 @@ static void exec(void *ctx, const gz_action_t *a)
         BC_TIP[NBC++] = TIP;
         chain_broadcast(a->u.broadcast.tx.data, a->u.broadcast.tx.len);
         break;
+    case GZ_ACTION_BROADCAST_PACKAGE: {   /* the parent, then its child (action.h, PACKAGES) */
+        const uint8_t *t = a->u.broadcast_package.txs.data;
+        size_t pl = a->u.broadcast_package.parent_len, cl = a->u.broadcast_package.txs.len - pl;
+        NPKG++;
+        mix(&pl, sizeof pl);
+        mix(t, pl + cl);
+        if (DROP_BCAST) break;
+        if (NBC + 2 > sizeof BC / sizeof BC[0]) abort();
+        txid_of(t, pl, BC[NBC]);
+        BC_TIP[NBC++] = TIP;
+        chain_broadcast(t, pl);
+        txid_of(t + pl, cl, BC[NBC]);
+        BC_TIP[NBC++] = TIP;
+        chain_broadcast(t + pl, cl);
+        break;
+    }
     case GZ_ACTION_WATCH_OUTPOINT:
     case GZ_ACTION_WATCH_TX: {
         int is_tx = a->kind == GZ_ACTION_WATCH_TX;
@@ -805,7 +823,7 @@ static void reset_chain(void)
 static void reset_engine(void)
 {
     gz_xe_port_t port = { fake_sweep, NULL };
-    NJ = 0; JUSED = 0; NPEND = 0; NBC = 0; NLOG = 0; NW = 0; NCALL = 0; NRES = 0;
+    NJ = 0; JUSED = 0; NPEND = 0; NBC = 0; NLOG = 0; NW = 0; NCALL = 0; NRES = 0; NPKG = 0; NPLAIN = 0;
     DIGEST = 14695981039346656037ull;
     DROP_BCAST = 0; MODE = 0; VERIFY_OK = 1;
     CHECK(gz_xe_init(&X, SCOPE, &port) == GZ_OK);
@@ -854,6 +872,8 @@ static void restart(gz_action_kind_t first[2])
     memset(FIRST_TXID, 0, 32);
     if (L.count > 0 && L.slots[0].kind == GZ_ACTION_BROADCAST)
         txid_of(L.slots[0].u.broadcast.tx.data, L.slots[0].u.broadcast.tx.len, FIRST_TXID);
+    if (L.count > 0 && L.slots[0].kind == GZ_ACTION_BROADCAST_PACKAGE)
+        txid_of(L.slots[0].u.broadcast_package.txs.data, L.slots[0].u.broadcast_package.parent_len, FIRST_TXID);
     submit();
     deliver_results();
     tip_events();
@@ -1207,6 +1227,7 @@ static void test_member_path(uint32_t n, uint8_t d)
         CHECK(journal_step(i) == GZ_XE_ST_BURIED);
     }
     CHECK(n_watches() == 0);                                        /* every watch dropped */
+    CHECK(NPLAIN == 0 && NPKG >= PLAN.n_steps);                     /* each step with its child as one package (M6) */
     CHECK(journal_class(&FUND, GZ_XE_S1));
     CHECK(!has_log("exit_step_late") && !has_log("exit_step_held_back"));
     {
@@ -1289,7 +1310,7 @@ static void test_restart(uint32_t n, uint8_t d)
     chain_mine();                                                   /* while down */
     size_t mark = NBC;
     restart(first);
-    CHECK(first[0] == GZ_ACTION_BROADCAST && first[1] == GZ_ACTION_BROADCAST);   /* the sent step and its child first */
+    CHECK(first[0] == GZ_ACTION_BROADCAST_PACKAGE);                 /* the sent step and its child first, as one package */
     CHECK(memcmp(FIRST_TXID, step_txid(2), 32) == 0);
     CHECK(count_bcast_after(step_txid(0), mark) == 0 && count_bcast_after(step_txid(1), mark) == 0);
     run_until_end(40);

@@ -212,6 +212,13 @@ int gzp_chain_broadcast(gzp_chain_t *c, const uint8_t *tx, size_t len)
     return submit(c, &r);
 }
 
+int gzp_chain_broadcast_package(gzp_chain_t *c, const uint8_t *txs, size_t len, size_t parent_len)
+{
+    (void)c; (void)txs; (void)parent_len;
+    gzp_log("package-not-written-yet len=%zu", len);   /* test first: the fix follows */
+    return 0;
+}
+
 static void reason_bytes(gzp_chain_t *c, gz_event_t *ev, const char *why)
 {
     size_t n = strlen(why);

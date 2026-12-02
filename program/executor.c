@@ -470,6 +470,12 @@ static void execute(void *ctx, const gz_action_t *a)
         chain_answer(ex, gzp_chain_broadcast(ex->chain, a->u.broadcast.tx.data, a->u.broadcast.tx.len),
                      "chain-backlog-full");
         break;
+    case GZ_ACTION_BROADCAST_PACKAGE:
+        chain_answer(ex, gzp_chain_broadcast_package(ex->chain, a->u.broadcast_package.txs.data,
+                                                     a->u.broadcast_package.txs.len,
+                                                     a->u.broadcast_package.parent_len),
+                     "chain-backlog-full");
+        break;
     case GZ_ACTION_WATCH_TX: {
         char hex[65];
         gzp_hex(a->u.watch_tx.txid, 32, hex);

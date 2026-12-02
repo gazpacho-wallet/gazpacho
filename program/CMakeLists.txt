@@ -132,6 +132,14 @@ if(Python3_Interpreter_FOUND)
     # RUN_SERIAL: its step that waits for the worker's BUSY answer flaked under
     # load (review of PR 58, L1); running it alone keeps the wait as it is.
     set_tests_properties(program_chain_watch PROPERTIES TIMEOUT 300 RUN_SERIAL TRUE)
+    # BROADCAST_PACKAGE through the adapter: a package, the fallback to two
+    # broadcasts, a refused package (action.h, PACKAGES; review of #104, M6).
+    add_executable(test_pchain_package ${CMAKE_SOURCE_DIR}/tests/program/test_pchain_package.c)
+    target_link_libraries(test_pchain_package PRIVATE gazpacho_program_test)
+    target_compile_options(test_pchain_package PRIVATE ${GZ_NEW_CODE_WARNINGS})
+    add_test(NAME program_pchain_package
+      COMMAND ${GZP_PY} ${GZP_T}/pchain_package.py $<TARGET_FILE:test_pchain_package>)
+    set_tests_properties(program_pchain_package PROPERTIES TIMEOUT 300)
   endif()
   # The restart window and a stop during a restart (M6); the start queue's
   # messages under the right connection, after its connected, and the queue's
