@@ -1576,6 +1576,7 @@ static void test_classes(void)
         block();                                                    /* the stranger at 1 confirmation */
         CHECK(journal_class(&o, GZ_XE_S8));
         CHECK(!ended(NULL));
+        CHECK(count_log("unexplained_spend") == 0);                /* no alarm before B (M1) */
         chain_unconfirm(forced);
         tip_events();                                               /* the same height, another block */
         chain_vanish(forced);
