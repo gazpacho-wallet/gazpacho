@@ -5233,12 +5233,27 @@ static void test_exposure_dead_by_spend(void)
     ex_tip(1100);
     CHECK(c->fd_exposed_waiting == open && c->fund->exposed_full == full0);   /* counted once; not asked while full */
     memset(r, 0, sizeof *r); memset(k, 0, sizeof *k);
-    /* after a restart the funding engine follows nothing, and takes the journal's exposures afresh at a tip */
+    w_free(1);
+}
+
+/* After a restart (review A of #128): the funding engine follows nothing (memory only), and takes
+ * the exposures the signing engine restored from its journal afresh, at the first tip. (The forged
+ * entry stands for one restored from its record; the records themselves are the signing tests'.) */
+static void test_exposure_after_restart(void)
+{
+    w_reset();
+    w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    w_node_engine(1, 1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    for (int n = 0; n <= 1; n++) CHECK(w_start(n) == GZ_OK);
     CHECK(w_restart(1) == GZ_OK);
-    c = N[1].n;
-    CHECK(c->fund_on && gz_fund_exposed_room(c->fund) == GZ_FUND_MAX_EXPOSED);
-    m = c->sign->n_exposures;
-    ex_forge(c, m, GZ_SIGN_ROUND_ABANDONED, 0xd8, 0xf8, (const uint8_t (*)[36])&in[4], 1);   /* as restored from its record */
+    gz_node_t *c = N[1].n;
+    CHECK(c->sign_on && c->fund_on);
+    if (!c->sign_on || !c->fund_on) { w_free(1); return; }
+    CHECK(gz_fund_exposed_room(c->fund) == GZ_FUND_MAX_EXPOSED);
+    uint8_t in[1][36];
+    memset(in[0], 0x58, 36); in[0][32] = in[0][33] = in[0][34] = in[0][35] = 0;
+    size_t m = c->sign->n_exposures;
+    ex_forge(c, m, GZ_SIGN_ROUND_ABANDONED, 0xd8, 0xf8, (const uint8_t (*)[36])in, 1);
     c->sign->n_exposures = m + 1;
     ex_tip(1200);
     CHECK(ex_followed(c, 0xf8));
@@ -5314,6 +5329,7 @@ int main(int argc, char **argv)
     test_keys_own_role_only();
     test_report_round_by_outpoint();
     test_exposure_dead_by_spend();
+    test_exposure_after_restart();
     test_hostile(events, seed);
     test_ready_over_limit();
     test_k1_factory_at_first_ready();

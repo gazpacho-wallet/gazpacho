@@ -166,7 +166,7 @@ exposed-beside-factory ## funding.c ## f->fac[i].funding.vout == in->funding.vou
 exposed-acked-kept ## funding.c ## if (ex) exposed_drop(f, ex); ## (void)ex;
 exposed-unwatch-shared ## funding.c ## if (!dup && !exposed_key_elsewhere(f, x, x->ins[k])) { ## if (!dup) {
 exposed-factory-unwatch-shared ## funding.c ## return !is_tx && exposed_holds(f, NULL, key); ## return 0;
-exposed-watch-depth-1 ## funding.c ## a.u.watch_outpoint.depth = x->depth; ## a.u.watch_outpoint.depth = 1;
+exposed-watch-depth-one ## funding.c ## a.u.watch_outpoint.depth = x->depth; ## a.u.watch_outpoint.depth = 1;
 exposed-depth-engine ## funding.c ## x->depth = in->depth > f->cfg.burial ? in->depth : f->cfg.burial; ## x->depth = f->cfg.burial;
 exposed-depth-member ## funding.c ## x->depth = in->depth > f->cfg.burial ? in->depth : f->cfg.burial; ## x->depth = in->depth;
 exposed-settled-forgotten ## funding.c ## if (exposed_settled(f, &in->funding)) return GZ_OK; ## (void)0;
