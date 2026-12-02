@@ -373,7 +373,8 @@ int gzp_chain_take(gzp_chain_t *c, gz_event_t *ev)
         ev->u.chain.outcome = (gz_broadcast_outcome_t)c->pend_outcome;
         if (ev->u.chain.outcome == GZ_BROADCAST_REFUSED) reason_bytes(c, ev, c->pend_reason);
         gz_hash_to_hex(c->pend_txid, hex);
-        gzp_log("chain-broadcast-result txid=%s outcome=%s package=child", hex, outcome_word(ev->u.chain.outcome));
+        gzp_log("chain-broadcast-result txid=%s outcome=%s reason=%s package=child", hex, outcome_word(ev->u.chain.outcome),
+                ev->u.chain.outcome == GZ_BROADCAST_REFUSED ? c->reason : "-");
         return 1;
     }
     if (c->n_refused) {
