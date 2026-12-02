@@ -258,7 +258,15 @@ typedef struct {
     const uint8_t *round_id;
     uint8_t end;
     int lobby;   /* give the lobby Active */
+    const uint8_t *scope;
 } fd_report_arg_t;
+
+/* The member's exit at Live (P4): the plan from the signing engine's records,
+ * in the exit engines' nested bracket, while the lobby still holds its terms. */
+static gz_status_t fd_exit_call(gz_node_t *c, void *a, gz_action_list_t *out)
+{
+    return gz_c_exit_live_scope(c, ((fd_report_arg_t *)a)->scope, out);
+}
 
 static gz_status_t fd_resolve_call(gz_node_t *c, void *a, gz_action_list_t *out)
 {
@@ -296,6 +304,11 @@ static gz_status_t fd_report(void *ctx, const gz_fund_report_t *rep, gz_action_l
         a.end = rep->kind == GZ_FUND_R_DEAD ? GZ_SIGN_END_DEAD
               : rep->kind == GZ_FUND_R_ABANDONED ? GZ_SIGN_END_ABANDONED : GZ_SIGN_END_LIVE;
         if ((st = fd_nested(c, ENG_SIGN, fd_resolve_call, &a, out)) != GZ_OK) return st;
+    }
+    /* A member's factory Live: its exit plan, before the lobby closes (P4; RULE-NODE:EXIT_AT_LIVE). */
+    if (rep->kind == GZ_FUND_R_LIVE && a.slot >= 0 && !c->cfg.host && gz_xs_on(c)) {
+        a.scope = rep->scope;
+        if ((st = fd_nested(c, ENG_EXIT, fd_exit_call, &a, out)) != GZ_OK) return st;
     }
     if (rep->kind == GZ_FUND_R_LIVE && a.slot >= 0)
         return fd_nested(c, ENG_SLOT0 + a.slot, fd_lobby_call, &a, out);
