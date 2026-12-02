@@ -701,7 +701,7 @@ int gz_timer_note(gz_node_t *c, int eng, uint64_t packed, int set);
 size_t gz_timer_budget(const gz_node_t *c, int eng);
 
 /* watches.c */
-int gz_watch_note(gz_node_t *c, const gz_action_t *a, int eng); /* 1 keep, 0 drop, -1 over the engine's budget */
+int gz_watch_note(gz_node_t *c, gz_action_t *a, int eng); /* 1 keep (its depth raised to the largest asked), -1 over the engine's budget */
 uint16_t gz_watch_mask(const gz_node_t *c, const gz_chain_event_t *ev);
 void gz_watch_forget(gz_node_t *c, int eng);
 /* An engine's UNWATCH: its bit leaves the entry. 1 if nobody asks for the

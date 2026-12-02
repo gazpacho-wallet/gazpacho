@@ -1,10 +1,14 @@
 /* The watch registry (composite-node.md section 7.2).
  *
  * For each (WATCH_TX, txid) or (WATCH_OUTPOINT, outpoint): the engines that
- * asked and the largest depth asked. The first request issues the action; a
- * later request with a larger depth issues it again with that depth; other
- * repeats issue nothing. Reports go to every engine in the set, and each
- * ignores what it no longer needs. Memory only: every engine sets its watches
+ * asked and the largest depth asked. Every request issues the action, at the
+ * largest depth asked so far (never lower: setting a watch again replaces its
+ * depth, action.h). A repeat is a real re-ask (review of #104, N1 and L-4): the
+ * chain view answers it again, with its WATCH_SYNCED, so an engine that sets
+ * a watch again, or asks for one another engine holds, gets an answer of its
+ * own. Reports go to every engine in the set, and each ignores what it no
+ * longer needs (an engine that did not ask again sees one more SYNCED, which
+ * every engine accepts). Memory only: every engine sets its watches
  * again at start (node.h rule 4).
  *
  * BUDGETS. An engine cannot see how full the registry is, so it is never
@@ -17,6 +21,12 @@
  * program goes on reporting it; the report then reaches nobody. */
 #include "internal.h"
 #include <string.h>
+
+static void set_depth(gz_action_t *a, uint32_t depth)
+{
+    if (a->kind == GZ_ACTION_WATCH_TX) a->u.watch_tx.depth = depth;
+    else a->u.watch_outpoint.depth = depth;
+}
 
 static void key_of_action(const gz_action_t *a, int *is_tx, uint8_t key[36], uint32_t *depth)
 {
@@ -56,7 +66,7 @@ static size_t held_by(const gz_node_t *c, int eng)
     return n;
 }
 
-int gz_watch_note(gz_node_t *c, const gz_action_t *a, int eng)
+int gz_watch_note(gz_node_t *c, gz_action_t *a, int eng)
 {
     int is_tx, i;
     uint8_t key[36];
@@ -67,8 +77,8 @@ int gz_watch_note(gz_node_t *c, const gz_action_t *a, int eng)
     if ((i < 0 || !(c->watches[i].mask & (1u << eng))) && held_by(c, eng) >= budget(eng)) return -1;
     if (i >= 0) {
         c->watches[i].mask |= (uint16_t)(1u << eng);
-        if (depth <= c->watches[i].depth) return 0;
-        c->watches[i].depth = depth;
+        if (depth > c->watches[i].depth) c->watches[i].depth = depth;
+        set_depth(a, c->watches[i].depth);   /* never lower than another engine asked */
         return 1;
     }
     for (i = 0; i < MAX_WATCHES; i++) {
