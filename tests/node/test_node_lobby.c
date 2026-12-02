@@ -13,6 +13,8 @@
 #include "internal.h"
 #include "gazpacho/funding.h"
 #include <secp256k1.h>
+#include <secp256k1_extrakeys.h>
+#include <secp256k1_schnorrsig.h>
 
 #define NN 7                    /* node 0 is the host; 1 to 5 members; 6 a scratch node */
 #define SCRATCH 6
@@ -5308,6 +5310,86 @@ static void test_exposure_rotation_letgo(void)
     w_free(1);
 }
 
+/* #123's S9 on regtest: the host cancels attempt 1 at its last partial signatures and sends each
+ * member its signed round_abort. A member holding the round Signed (its partial signatures for the
+ * last tier out, the result not come) makes it Unfinished then (signing-round.md section 7), so
+ * that the funding engine follows its funding inputs from the next tip, and the burial of attempt
+ * 2's funding, which spends attempt 1's input 0, makes attempt 1 Dead (C4(d)). Before, the abort
+ * changed nothing in Signed: the round stayed Active until the step timeout, past the burial, and
+ * no exposure of an Active round is followed, so attempt 1 never became Dead. */
+static void test_exposure_host_abort_signed(void)
+{
+    w_reset();
+    w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    w_node_engine(1, 1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    for (int n = 0; n <= 1; n++) CHECK(w_start(n) == GZ_OK);
+    gz_node_t *c = N[1].n;
+    CHECK(c->sign_on && c->fund_on);
+    if (!c->sign_on || !c->fund_on) { w_free(1); return; }
+    /* the host's contribution key (participant 0), which signs its round_abort */
+    secp256k1_keypair kp;
+    secp256k1_xonly_pubkey xk;
+    uint8_t hsec[32], hpub[33], mpub[33], scope[32], in[1][36];
+    memset(hsec, 0x4b, 32);
+    CHECK(secp256k1_keypair_create(TCTX, &kp, hsec) == 1 && secp256k1_keypair_xonly_pub(TCTX, &xk, NULL, &kp) == 1);
+    hpub[0] = 2;
+    CHECK(secp256k1_xonly_pubkey_serialize(TCTX, hpub + 1, &xk) == 1);
+    memset(mpub, 0x5c, 33); mpub[0] = 3;
+    memset(scope, 0x3d, 32);
+    memset(in[0], 0x5e, 36); in[0][32] = in[0][33] = in[0][34] = in[0][35] = 0;
+    size_t n0 = c->sign->n_exposures;
+    /* attempt 1, held: Signed in its last tier, the exposure saved with its funding's input 0 */
+    gz_sign_round_t *r = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 1];
+    memset(r, 0, sizeof *r);
+    r->state = GZ_SIGN_ROUND_ACTIVE; r->ever_partial = 1;
+    r->def.n_tiers = 1; r->tier = 0; r->tier_state[0] = GZ_SIGN_TIER_SIGNED;
+    r->def.n_participants = 2; r->me = 1;
+    memcpy(r->def.participants[0].contribution_key, hpub, 33);
+    memcpy(r->def.participants[1].contribution_key, mpub, 33);
+    memset(r->id, 0xd9, 32);
+    memcpy(r->def.outer_digest, scope, 32);
+    memset(r->def.funding_txid, 0xf9, 32); r->def.funding_vout = 0;
+    r->n_fin = 1; memcpy(r->fin[0], in[0], 36);
+    ex_forge(c, n0, GZ_SIGN_ROUND_FREE, 0xd9, 0xf9, (const uint8_t (*)[36])in, 1);
+    c->sign->exposed[n0].has_scope = 1; memcpy(c->sign->exposed[n0].scope, scope, 32);
+    c->sign->n_exposures = n0 + 1;
+    ex_tip(1300);
+    CHECK(!ex_followed(c, 0xf9));                                      /* Active: its result may still come */
+    /* the host's signed round_abort (reason 4: the attempt ended), on the round's own link */
+    uint8_t rec[256], d[32], sig[64], why[2] = {0, 4};
+    gz_rmsg_wr_t w;
+    gz_rmsg_wr_init(&w, rec, sizeof rec);
+    gz_rmsg_put(&w, 2, r->id, 32);
+    gz_rmsg_put(&w, 4, why, 2);
+    gz_rmsg_hash(GZ_SIGN_MSG_ABORT, scope, w.p, w.n, d);
+    CHECK(secp256k1_schnorrsig_sign32(TCTX, sig, d, &kp, NULL) == 1);
+    gz_rmsg_put(&w, GZ_RMSG_SIG_TYPE, sig, 64);
+    CHECK(gz_rmsg_wr_ok(&w));
+    gz_event_t ev;
+    gz_action_list_t l;
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_MESSAGE_RECEIVED;
+    memcpy(ev.u.message.link.local.key, mpub, 33);
+    memcpy(ev.u.message.link.remote.key, hpub, 33);
+    ev.u.message.kind = GZ_SIGN_MSG_ABORT;
+    memcpy(ev.u.message.scope, scope, 32);
+    ev.u.message.records.data = rec;
+    ev.u.message.records.len = w.n;
+    gz_action_list_init(&l, N[1].slots, GZ_NODE_LIST_ACTIONS, N[1].bytes, GZ_NODE_LIST_BYTES);
+    CHECK(gz_sign_handle(c->sign, &ev, &l) == GZ_OK);
+    CHECK(r->state == GZ_SIGN_ROUND_UNFINISHED && r->why == GZ_SIGN_WHY_HOST_ABORT);   /* never Aborted */
+    ex_tip(1301);                                                      /* followed from the next tip */
+    CHECK(ex_followed(c, 0xf9));
+    /* attempt 2's funding spends input 0: buried, attempt 1 is reported Dead */
+    ex_spent(in[0], 0, 0x79, 3);
+    CHECK(r->state == GZ_SIGN_ROUND_DEAD);                             /* C4(d) */
+    for (size_t i = 0; i < c->sign->n_exposures; i++) CHECK(c->sign->exposed[i].round_id[0] != 0xd9);   /* its C7 record left */
+    CHECK(!ex_followed(c, 0xf9));
+    memset(r, 0, sizeof *r);
+    c->sign->n_exposures = n0;
+    w_free(1);
+}
+
 int main(int argc, char **argv)
 {
     unsigned long events = argc > 1 ? strtoul(argv[1], NULL, 10) : 20000;
@@ -5376,6 +5458,7 @@ int main(int argc, char **argv)
     test_exposure_dead_by_spend();
     test_exposure_after_restart();
     test_exposure_rotation_letgo();
+    test_exposure_host_abort_signed();
     test_hostile(events, seed);
     test_ready_over_limit();
     test_k1_factory_at_first_ready();
