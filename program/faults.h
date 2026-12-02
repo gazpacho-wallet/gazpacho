@@ -19,6 +19,16 @@
  *                       (the engine's own, funding.h) spends the funding's
  *                       input 0 back to the host at SATKVB sat/kvB, as one
  *                       transaction that conflicts with the funding.
+ *   --test-funding-rate SATKVB
+ *                       the funding is planned at SATKVB sat/kvB instead of
+ *                       the engine's rate, below the term's floor too (S7's
+ *                       negative half); the funds check asks at it as well.
+ *   --test-funding-child SATKVB
+ *                       before the funding goes out alone, it is sent with a
+ *                       child as one package (gz_chain_broadcast_package): the
+ *                       child spends the funding's change (output 1) whole
+ *                       back to its own script, at SATKVB sat/kvB on its own
+ *                       size (S7). The funding's own broadcast follows as usual.
  *
  * The funding is known by its txid: a plan the wallet port signed (the
  * engine broadcasts what sign_plan gave it, at once). A spend-back is a

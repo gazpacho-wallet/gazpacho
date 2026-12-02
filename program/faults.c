@@ -10,6 +10,8 @@
 
 #include "gazpacho/chain.h"
 #include "gazpacho/tree.h"
+#include "sweep.h"
+#include "wport.h"
 
 #define FT_FUNDINGS 16
 #define FT_INPUTS 16
@@ -21,6 +23,7 @@ static struct {
     uint8_t txid[32];
     uint8_t plan_id[32];  /* the txid as the engine names the plan (sign_plan, spend_back) */
     int replaced;         /* --test-replace-funding: its replacement was queued */
+    int packaged;         /* --test-funding-child: it was sent with its child */
     uint8_t in[FT_INPUTS][36];
     size_t n_in;
     uint8_t *held;        /* the signed bytes, while held */
@@ -31,6 +34,7 @@ static struct {
 } ft[FT_FUNDINGS];
 static size_t n_ft;
 static gz_wallet_port_t real_port, noting_port;
+static int funding_rate;   /* --test-funding-rate, sat/kvB (0: the engine's) */
 
 static void txid_hex(const uint8_t txid[32], char hex[65])
 {
@@ -89,13 +93,80 @@ static int noting_sign_plan(void *ctx, const uint8_t txid[32], uint8_t *out, siz
     return ok;
 }
 
+/* --test-funding-rate: the plan, and the funds check's dry run, at the switch's rate. */
+static int rate_plan(void *ctx, uint64_t amount, const uint8_t script[34], uint64_t feerate, const gz_outpoint_t *must,
+                     uint8_t *tx, size_t cap, size_t *tx_len, gz_fund_prevout_t *prev, size_t max_prev, size_t *n_prev)
+{
+    gzp_log("test-funding-rate plan feerate=%d asked=%llu", funding_rate, (unsigned long long)feerate);
+    return real_port.plan(ctx, amount, script, (uint64_t)funding_rate, must, tx, cap, tx_len, prev, max_prev, n_prev);
+}
+
+static int rate_can_plan(void *ctx, uint64_t amount, uint64_t feerate, uint64_t *have_sat, size_t *n_coins)
+{
+    (void)feerate;
+    return real_port.can_plan(ctx, amount, (uint64_t)funding_rate, have_sat, n_coins);
+}
+
 const gz_wallet_port_t *gzp_fault_port(const gzp_options_t *o, const gz_wallet_port_t *real)
 {
-    if (!real || !(o->test_never_fund || o->test_fund_after_blocks || o->test_replace_funding)) return real;
+    if (!real || !(o->test_never_fund || o->test_fund_after_blocks || o->test_replace_funding || o->test_funding_rate ||
+                   o->test_funding_child))
+        return real;
     real_port = *real;
     noting_port = *real;
     noting_port.sign_plan = noting_sign_plan;
+    if (o->test_funding_rate) {
+        funding_rate = o->test_funding_rate;
+        noting_port.plan = rate_plan;
+        if (real->can_plan) noting_port.can_plan = rate_can_plan;
+    }
     return &noting_port;
+}
+
+/* --test-funding-child: the funding and a child on its change, as one package,
+ * through the loop thread's own client; the outcome of each written. */
+static void package(gzp_chain_t *c, const gzp_options_t *o, int i, const uint8_t *tx, size_t len)
+{
+    static uint8_t bare[GZ_TX_MAX_BYTES];
+    uint8_t child[1024], cid[32];
+    size_t n = 0, clen = 0;
+    gz_tx_info_t info;
+    uint64_t amt;
+    const uint8_t *scr;
+    size_t sl;
+    char spec[200], f[65], to[69], ch[65];
+    gz_package_result r;
+    gzp_wport_t *w = real_port.ctx;
+    ft[i].packaged = 1;
+    txid_hex(ft[i].txid, f);
+    if (!gz_fund_tx_strip(tx, len, bare, sizeof bare, &n) || !gz_tx_parse(bare, n, &info) || info.n_out < 2 ||
+        !gz_tx_output(bare, n, &info, 1, &amt, &scr, &sl) || sl != 34) {
+        gzp_log("test-funding-child failed funding=%s why=no-change", f);
+        return;
+    }
+    gzp_hex(scr, 34, to);
+    snprintf(spec, sizeof spec, "%s:1:%llu:%s", f, (unsigned long long)amt, to);
+    {
+        gzp_spend_in_t in = {&w->unlock, (secp256k1_context *)w->secp, w->wnet, spec, scr, 34,
+                             (uint64_t)o->test_funding_child, NULL};
+        if (gzp_spend_make(&in, child, sizeof child, &clen) != 0 || !gz_txid_from_raw(child, clen, cid)) {
+            gzp_log("test-funding-child failed funding=%s why=child", f);
+            return;
+        }
+    }
+    txid_hex(cid, ch);
+    if (!c || !c->active || !c->lookup.view || !gz_network_is_test(c->network)) {
+        gzp_log("test-funding-child package parent=%s child=%s outcome=not-sent why=no-chain", f, ch);
+        return;
+    }
+    memset(&r, 0, sizeof r);
+    gz_chain_broadcast_package(c->lookup.view, tx, len, child, clen, &r);
+    gzp_log("test-funding-child package parent=%s child=%s outcome=%s result=%s parent-result=%s child-result=%s "
+            "status=%ld reason=%s parent-reason=%s child-reason=%s",
+            f, ch, r.result == GZ_CHAIN_OK ? "accepted" : r.result == GZ_CHAIN_REJECTED ? "refused" : "not-sent",
+            gz_chain_result_name(r.result), gz_chain_result_name(r.parent.result), gz_chain_result_name(r.child.result),
+            r.server_status, r.reason[0] ? r.reason : "-", r.parent.reason[0] ? r.parent.reason : "-",
+            r.child.reason[0] ? r.child.reason : "-");
 }
 
 /* --test-fund-after-blocks: the funding held, with the tip it goes out at. */
@@ -121,15 +192,19 @@ int gzp_fault_broadcast(gzp_chain_t *c, const gzp_options_t *o, const uint8_t *t
     uint8_t id[32];
     char hex[65];
     int i;
-    if (!(o->test_never_fund || o->test_fund_after_blocks) || !gz_txid_from_raw(tx, len, id)) return 0;
+    if (!(o->test_never_fund || o->test_fund_after_blocks || o->test_funding_child) || !gz_txid_from_raw(tx, len, id))
+        return 0;
     txid_hex(id, hex);
     if ((i = funding_of(id)) >= 0) {
         if (o->test_never_fund) {
             gzp_log("test-never-fund held txid=%s", hex);
             return 1;
         }
-        return fund_late(c, o, i, tx, len, hex);
+        if (o->test_fund_after_blocks) return fund_late(c, o, i, tx, len, hex);
+        if (!ft[i].packaged) package(c, o, i, tx, len);   /* then alone, as usual */
+        return 0;
     }
+    if (!(o->test_never_fund || o->test_fund_after_blocks)) return 0;
     if ((i = spend_back_of(tx, len)) >= 0) {
         char f[65];
         txid_hex(ft[i].txid, f);

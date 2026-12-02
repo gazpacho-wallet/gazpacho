@@ -279,6 +279,11 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_replace_funding
     COMMAND ${GZP_PY} ${GZP_T}/replace_funding.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/replace_funding)
   set_tests_properties(program_replace_funding PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+  # Slice 1.5 P6c, S7's program half: --test-funding-rate below the relay floor is refused alone and
+  # with a child (--test-funding-child); at the floor, the package with the child confirms the funding.
+  add_test(NAME program_funding_package
+    COMMAND ${GZP_PY} ${GZP_T}/funding_package.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/funding_package)
+  set_tests_properties(program_funding_package PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
   # B16 (review B of PR 52, M1): a member restarted between its partial signatures and
   # round_complete judges its ack at its real depth in the tree.
   add_test(NAME program_ack_depth

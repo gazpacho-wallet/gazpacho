@@ -116,6 +116,8 @@ typedef struct {
     int test_never_fund;           /* host: the funding and its spend-backs are never broadcast (faults.h) */
     int test_fund_after_blocks;    /* host: the funding sent N blocks after it was held; spend-backs held (faults.h) */
     int test_replace_funding;      /* host: right after the funding, a replacement at this sat/kvB (faults.h) */
+    int test_funding_rate;         /* host: the funding planned at this sat/kvB, not the engine's (faults.h) */
+    int test_funding_child;        /* host: the funding sent first with a child on its change, at this sat/kvB */
     int test_sign_delay_ms;        /* ... reported this long after the hand-off */
     int test_ready_cap;            /* a member's ready built in this many bytes (an over-limit ready: K1) */
     int test_sign_tick_ms;         /* the signing engine's tick (0: its own, 1 s) */
