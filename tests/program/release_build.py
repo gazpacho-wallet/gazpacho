@@ -46,7 +46,8 @@ TEST_STRINGS = (b"--test-pings", b"--test-ready-cap", b"--test-timer-ms", b"--te
                 b"--test-lock-after-drop", b"--test-lock-after-command", b"locked-memory node-zero",
                 b"test-key-secret epoch=", b"--test-node-error-on-command")  # P8: the key port's position check, gazpacho-test only
 # In both builds: the key port's command gate runs on every USER_COMMAND (review of PR 53, H1).
-BOTH_STRINGS = (b"key-scope-open scope=", b"key-join-armed scope=", b"key-scope-closed scope=")
+BOTH_STRINGS = (b"key-scope-open scope=", b"key-join-armed scope=", b"key-scope-closed scope=",
+                b"key-join-granted scope=", b"key-join-grant-used ok=")
 
 VECTORS_NAME = re.compile(r"^(gz_sg_vectors_build_never_ship|gz_sgv_)")
 VECTORS_TEXT = b"gazpacho signer vectors build: never ship"

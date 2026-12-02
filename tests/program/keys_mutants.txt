@@ -54,7 +54,7 @@ scope-no-wipe-locals	program/keys.c	    gzw_wipe(con, sizeof con);\n    gzw_wipe
 scoped-digest-ignored	program/keys.c	    if (gzw_ct_equal(s->digest, digest, 32) != 1) return 0;	
 scoped-no-zero	program/keys.c	    if (factory) gzw_wipe(factory, 32);\n    if (contribution) gzw_wipe(contribution, 32);\n	
 forget-used-only	program/keys.c	(s = find_scope(k, scope)) != NULL) gzw_wipe(s, sizeof *s);\n}	(s = find_scope(k, scope)) != NULL) s->used = 0;\n}
-forget-all-first	program/keys.c	if (k) gzw_wipe(k->scopes, sizeof k->scopes);	if (k) k->scopes[0].used = 0;
+forget-all-first	program/keys.c	    gzw_wipe(k->scopes, sizeof k->scopes);\n    for (i = 0; i < GZP_KEYS_MAX_SLOTS	    k->scopes[0].used = 0;\n    for (i = 0; i < GZP_KEYS_MAX_SLOTS
 free-nothing	program/keys.c	if (k) gzw_wipe(k, sizeof *k);	if (k) k->frozen = 0;
 held-count	program/keys.c	n += k->scopes[i].used != 0;	n += 1;
 unlock-negative-only	program/keys.c	u->seed(u->ctx, out) != 0) {	u->seed(u->ctx, out) < 0) {
@@ -86,7 +86,7 @@ open-ready-any-slot	program/keys.c	if (k->slots[i].used && !memcmp(k->slots[i].s
 exec-slots-not-read-back	program/executor.c	            keys_note_record(ex, &sb.records[i], 0);\n	
 main-payout-check	program/main.c	memcmp(spk, first->script_pubkey, sizeof spk) != 0	0
 net-key-fn-ignored	program/net.c	ok = n->key_fn && n->key_fn(n->key_ctx, epoch, index, s, NULL) == 1;	ok = n->key_fn != NULL; memset(s, 1, 32);
-exec-secret-scoped	program/executor.c	if (ex->keys->scoped_only) return gzp_keys_at_join_secret(	if (0) return gzp_keys_at_join_secret(
+exec-secret-scoped	program/executor.c	    if (ex->keys->scoped_only) {\n        size_t grants	    if (0) {\n        size_t grants
 exec-ready-gate-never	program/executor.c	    if (ev->kind == GZ_EVENT_USER_COMMAND)\n        gate = keys_command_gate(	    if (0)\n        gate = keys_command_gate(
 exec-ready-flag-ignored	program/executor.c	gz_rec_find(all, field, &flag) != 1 || flag.len != 1 || flag.data[0] != 1)	gz_rec_find(all, field, &flag) != 1 || flag.len != 1)
 exec-scope-kept	program/executor.c	    gzp_keys_forget(ex->keys, sc);\n	
@@ -103,8 +103,8 @@ at-join-factory-by-slot	program/keys.c	k->slots[i].index == index)\n            
 at-join-no-contribution	program/keys.c	            return gzp_keys_lobby(k, epoch, index, sec, NULL, NULL);	            return 0;
 at-join-raw	program/keys.c	return gzp_keys_lobby(k, epoch, index, sec, NULL, NULL);	return lobby_raw(k, epoch, index, sec, NULL, NULL);
 disarm-used	program/keys.c	used = k->join_armed == 2;	used = k->join_armed != 0;
-exec-done-on-error-missing	program/executor.c	        fail(ex, "node-error");\n        keys_command_done(ex, gate, gscope);\n	        fail(ex, "node-error");\n
-exec-done-missing	program/executor.c	    submit(ex);\n    keys_command_done(ex, gate, gscope);\n	    submit(ex);\n
+exec-done-on-error-missing	program/executor.c	        fail(ex, "node-error");\n        keys_command_done(ex, gate, gscope, 0);\n	        fail(ex, "node-error");\n
+exec-done-missing	program/executor.c	    submit(ex);\n    keys_command_done(ex, gate, gscope, !ex->fatal);\n	    submit(ex);\n
 exec-gate-code	program/executor.c	    code = gz_get_u16(cv.data);\n	    code = GZ_CMD_LOBBY_READY;\n
 join-window	program/keys.c	        index - 1 <= k->highest_index + 1 + 2u * (GZP_KEYS_JOIN_TRIES - 1) &&\n	
 join-window-wide	program/keys.c	index - 1 <= k->highest_index + 1 + 2u * (GZP_KEYS_JOIN_TRIES - 1) &&	index - 1 <= k->highest_index + 1 + 2u * GZP_KEYS_JOIN_TRIES &&
@@ -141,3 +141,19 @@ exec-pub-range	program/executor.c	    if (index >= 0x80000000u) {\n        memse
 #     2^31 or more gets no key from the key port's epoch policy, with or
 #     without port_pub's own refusal. T13 step 10 shows both. The refusals
 #     stay as a second line; PR #87 adds the core's bound at load.
+# B25: a join ready's one-shot grant for its own slot's factory key (keys.md 7).
+grant-any-scope	program/keys.c	if (!k->slots[i].used || memcmp(k->slots[i].scope, k->join_scope, 32) ||	if (!k->slots[i].used ||
+grant-not-fresh	program/keys.c	k->slots[i].index <= k->join_floor	k->slots[i].index < 1
+grant-any-epoch	program/keys.c	 || k->slots[i].epoch != k->epoch)\n            continue;	)\n            continue;
+grant-when-used	program/keys.c	if (!k || k->join_armed != 1 || k->frozen) return 0;	if (!k || !k->join_armed || k->frozen) return 0;
+grant-frozen	program/keys.c	if (!k || k->join_armed != 1 || k->frozen) return 0;	if (!k || k->join_armed != 1) return 0;
+grant-not-once	program/keys.c	            k->slots[i].join_ready = 0; /* once */\n	
+grant-any-index	program/keys.c	k->slots[i].join_ready && k->slots[i].index + 1 == index	k->slots[i].join_ready
+grant-used-frozen	program/keys.c	epoch == k->epoch && !k->frozen) {	epoch == k->epoch) {
+grant-drop-kept	program/keys.c	        if (k->slots[i].join_ready && !memcmp(k->slots[i].scope, scope, 32)) k->slots[i].join_ready = 0;\n	
+grant-forget-all-kept	program/keys.c	    for (i = 0; i < GZP_KEYS_MAX_SLOTS; i++) k->slots[i].join_ready = 0;\n	
+grant-follows-pair	program/keys.c	    if (k->slots[i].epoch != epoch || k->slots[i].index != index) k->slots[i].join_ready = 0;\n	
+exec-grant-missing	program/executor.c	if (gate == 2 && ok && gzp_keys_grant_join(ex->keys))	if (0)
+exec-grant-on-error	program/executor.c	if (gate == 2 && ok && gzp_keys_grant_join(ex->keys))	if (gate == 2 && gzp_keys_grant_join(ex->keys))
+exec-gate-close-keeps-grant	program/executor.c	    gzp_keys_drop_grant(ex->keys, scope);\n	
+grant-forget-drops	program/keys.c	    if (k && scope && (s = find_scope(k, scope)) != NULL) gzw_wipe(s, sizeof *s);\n}\n\nvoid gzp_keys_drop_grant(	    if (k && scope && (s = find_scope(k, scope)) != NULL) gzw_wipe(s, sizeof *s);\n    gzp_keys_drop_grant(k, scope);\n}\n\nvoid gzp_keys_drop_grant(

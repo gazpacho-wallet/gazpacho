@@ -104,6 +104,7 @@ typedef struct {
     int used;
     uint32_t serial, epoch, index;
     uint8_t scope[32];
+    int join_ready; /* B25: one factory key granted to this slot by its join with the passphrase; no secret */
 } gzp_keys_slot_t;
 
 typedef struct {
@@ -119,6 +120,7 @@ typedef struct {
     uint32_t highest_index;      /* the highest key_index seen under the current epoch */
     int join_armed;              /* a join with the passphrase is being delivered (keys.md 7) */
     uint8_t join_scope[32];
+    uint32_t join_floor;         /* highest_index when the join was armed: its pair is above it */
     gzp_keys_scope_t scopes[GZP_KEYS_MAX_SCOPES];
     gzp_keys_slot_t slots[GZP_KEYS_MAX_SLOTS];
 } gzp_keys_t;
@@ -229,6 +231,24 @@ int gzp_keys_scoped_at(gzp_keys_t *k, uint32_t epoch, uint32_t index, uint8_t se
 void gzp_keys_arm_join(gzp_keys_t *k, const uint8_t scope[32]);
 int gzp_keys_disarm_join(gzp_keys_t *k);
 
+/* B25: a join with the passphrase whose node did not ask inside the command:
+ * since #55 (review B, L-4) the node derives a join ready's factory key only
+ * once the lobby's terms are here and are the ones the person joined for, in a
+ * later host message. Called after the join's command was handled and its
+ * records saved, before the disarm. If the join is armed and unused and the
+ * key port now knows the join's own slot (its scope, current epoch, a pair
+ * above the highest index seen at the arm, so one this command allocated), that
+ * slot gets a grant: gzp_keys_at_join_secret answers ONE request for that
+ * slot's factory key (index + 1), derived then and never kept. The grant is
+ * no secret; gzp_keys_drop_grant of that scope (the gate's close), forget_all (a
+ * restart or a lock), the slot's end and a new pair under its serial take it
+ * away. Not when frozen. 1 if granted. grants_held: how many are open. */
+int gzp_keys_grant_join(gzp_keys_t *k);
+size_t gzp_keys_grants_held(const gzp_keys_t *k);
+/* The gate of that scope closed (the node's forget): its grant goes, unused.
+ * gzp_keys_forget alone, the command's own scope wipe, keeps it. */
+void gzp_keys_drop_grant(gzp_keys_t *k, const uint8_t scope[32]);
+
 /* The key_index records the node saves or reads back: the highest index
  * allocated under the current epoch (journal.md 8). */
 void gzp_keys_note_index(gzp_keys_t *k, uint32_t value);
@@ -238,7 +258,7 @@ void gzp_keys_note_index(gzp_keys_t *k, uint32_t value);
  * pair of a scope the person readied or joined for); otherwise the
  * contribution key of a member slot the key port knows, under the policy,
  * since the contribution key is not scoped. A factory key is never given
- * without a scope. */
+ * without a scope, or the one grant of a join with the passphrase (B25). */
 int gzp_keys_at_join_secret(gzp_keys_t *k, uint32_t epoch, uint32_t index, uint8_t sec[32]);
 void gzp_keys_forget(gzp_keys_t *k, const uint8_t scope[32]);
 void gzp_keys_forget_all(gzp_keys_t *k);

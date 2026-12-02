@@ -134,6 +134,7 @@ static void port_forget(void *ctx, const uint8_t scope[32])
 {
     gzp_exec_t *ex = ctx;
     gzp_keys_forget(ex->keys, scope);
+    gzp_keys_drop_grant(ex->keys, scope);
     gzp_log("key-forget scope=%02x%02x%02x%02x held=%zu", scope[0], scope[1], scope[2], scope[3],
             gzp_keys_scopes_held(ex->keys));
 }
@@ -150,7 +151,13 @@ static int port_secret(void *ctx, uint32_t epoch, uint32_t index, uint8_t sec32[
         memset(sec32, 0, 32);
         return 0;
     }
-    if (ex->keys->scoped_only) return gzp_keys_at_join_secret(ex->keys, epoch, index, sec32);
+    if (ex->keys->scoped_only) {
+        size_t grants = gzp_keys_grants_held(ex->keys);
+        int ok = gzp_keys_at_join_secret(ex->keys, epoch, index, sec32);
+        if (gzp_keys_grants_held(ex->keys) < grants) /* a join ready's grant answered (B25) */
+            gzp_log("key-join-grant-used ok=%d held=%zu", ok, gzp_keys_grants_held(ex->keys));
+        return ok;
+    }
     return gzp_net_key(ex->net, epoch, index, sec32, NULL);
 }
 
@@ -626,11 +633,20 @@ static int keys_command_gate(gzp_exec_t *ex, const uint8_t *tlv, size_t len, uin
 
 /* The scope a command opened lives for that command only: disarm and forget
  * once the node has handled it and its actions have been carried out, on
- * every path out, a node error included. */
-static void keys_command_done(gzp_exec_t *ex, int gate, const uint8_t sc[32])
+ * every path out, a node error included. A join the node took (ok), whose
+ * factory key it did not ask for inside the command, leaves its own slot a
+ * grant for that one key, asked once the terms are here (B25): no secret. */
+static void keys_command_done(gzp_exec_t *ex, int gate, const uint8_t sc[32], int ok)
 {
     int used;
     if (!gate) return;
+    if (gate == 2 && ok && gzp_keys_grant_join(ex->keys)) {
+        size_t i;
+        for (i = 0; i < GZP_KEYS_MAX_SLOTS; i++)
+            if (ex->keys->slots[i].used && ex->keys->slots[i].join_ready && !memcmp(ex->keys->slots[i].scope, sc, 32))
+                gzp_log("key-join-granted scope=%02x%02x%02x%02x index=%u held=%zu", sc[0], sc[1], sc[2], sc[3],
+                        (unsigned)ex->keys->slots[i].index, gzp_keys_grants_held(ex->keys));
+    }
     used = gate == 2 ? gzp_keys_disarm_join(ex->keys) : 1;
     gzp_keys_forget(ex->keys, sc);
     gzp_log("key-scope-closed scope=%02x%02x%02x%02x %s used=%d held=%zu", sc[0], sc[1], sc[2], sc[3],
@@ -672,11 +688,11 @@ static void deliver(gzp_exec_t *ex, const gz_event_t *ev)
          * the node is poisoned and never called again; start from storage. */
         gzp_log("node-error engine=0x%04x status=%s", (unsigned)gz_node_error_area(ex->node), status_name(st));
         fail(ex, "node-error");
-        keys_command_done(ex, gate, gscope);
+        keys_command_done(ex, gate, gscope, 0);
         return;
     }
     submit(ex);
-    keys_command_done(ex, gate, gscope);
+    keys_command_done(ex, gate, gscope, !ex->fatal);
 }
 
 /* Confirm the oldest durable batch not yet confirmed. 1 if there was one. */
