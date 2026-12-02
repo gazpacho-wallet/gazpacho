@@ -179,3 +179,4 @@ exposed-dup-add ## funding.c ## if (!dup && !exposed_key_elsewhere(f, x, x->ins[
 exposed-room-off ## funding.c ## for (size_t i = 0; i < GZ_FUND_MAX_EXPOSED; i++) n += !f->exposed[i].used; ## n = GZ_FUND_MAX_EXPOSED;
 exposed-unexpose-kept ## funding.c ## f->cur_out = out;\n    exposed_drop(f, x); ## f->cur_out = out;\n    (void)x;
 exposed-known-settled ## funding.c ## return exposed_settled(f, o);\n} ## return 0;\n}
+member-depth-b-only ## funding.c ## return f->cfg.host ? f->cfg.burial : b > f->cfg.burial ? b : f->cfg.burial; ## return f->cfg.host ? f->cfg.burial : b;

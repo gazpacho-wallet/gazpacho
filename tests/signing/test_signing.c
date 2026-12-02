@@ -982,7 +982,10 @@ static void test_definitions(int print)
  * and attempt, keys come per round from the hook, and the saved round state
  * changed (composite-node.md, P4.3 as built). Re-pinned for #124: the world's funding spends the
  * host coin as input 0 (H11, which members check); "trace-scenario K" with and without
- * GZ_SC_OLD_WORLD shows the transcripts' structure unchanged, only the funding's bytes. */
+ * GZ_SC_OLD_WORLD shows the transcripts' structure unchanged, only the funding's bytes. Re-pinned for
+ * #123's S9: host-faults, where the host's abort reaches the blamed member in Signed, which is now
+ * Unfinished (section 7's table); "trace-scenario 8" before and after differs only in that member's
+ * round (Active, then Unfinished with why host abort) and its one Retry outcome. */
 static const uint64_t SC_KNOWN[N_SCENARIOS] = {
     0xc8f7de4db106c0bfull, /* honest-1 */
     0x6283d4288aada589ull, /* honest-2 */
@@ -992,7 +995,7 @@ static const uint64_t SC_KNOWN[N_SCENARIOS] = {
     0x45a31aa67f20641dull, /* tier-abort */
     0xbc59ab7d4297f984ull, /* host-restarts */
     0x965158cc3a50dfdeull, /* timers */
-    0x4bd82a61c3b4205full, /* host-faults */
+    0x4bd82a61c3b4205dull, /* host-faults */
     0xf2f57f5f8af02435ull, /* member-faults */
     0xe375d378495773a2ull, /* proposals */
     0xebb26e02198ce407ull, /* journal */
