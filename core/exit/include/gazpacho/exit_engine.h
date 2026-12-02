@@ -45,6 +45,7 @@
 #define GZ_XE_MAX_SWEEPS   16u                         /* live sweeps at once (exit.md 6.8) */
 #define GZ_XE_STALE_TIPS   6u                          /* a mempool-only spend asked about again after */
 #define GZ_XE_SWEEP_LIFE   6u                          /* tips a sweep may go unseen before it retires */
+#define GZ_XE_OLD_SWEEPS   16u                         /* done sweeps still known as the host's */
 #define GZ_XE_DEEP         0x40000000u                 /* confirmations of a spend deeper than the view */
 #define GZ_XE_FUNDING      0xffffu                     /* parent index: the funding output */
 #define GZ_XE_NODE_ENC     74u                         /* bytes of one transaction in exit_plan */
@@ -205,6 +206,7 @@ typedef struct {
     uint8_t failed;            /* WATCH_FAILED: spent (confirmed) deeper than the view follows */
     uint8_t noted;             /* its exit_watch_failed notice given */
     uint8_t zero_known;        /* zero_tip holds */
+    uint8_t gate;              /* its answer holds decisions (every watch but an anchor's) */
     uint8_t spender[32];
     uint32_t conf, height;
     uint32_t zero_tip;         /* the tip of a 0-confirmation report */
@@ -220,7 +222,8 @@ typedef struct {
     gz_outpoint_t in[GZ_XE_MAX_SWEEP_IN];
     uint32_t last_bcast, born_tip;
     int bcast_known;
-    int sighted;               /* seen spending an input, in a block or a mempool */
+    uint32_t last_seen;        /* the last tip it was seen spending an input, in a block or a
+                                  mempool; born_tip until then (review B of #104, M-1) */
 } gz_xe_sweep_t;
 
 typedef struct {
@@ -247,6 +250,8 @@ typedef struct {
         uint32_t last_bcast;                   /* the tip it was last broadcast at */
     } st[GZ_XE_MAX_STEPS];
     gz_xe_sweep_t sweep[GZ_XE_MAX_SWEEPS];     /* live sweeps */
+    uint8_t old_sweep[GZ_XE_OLD_SWEEPS][32];   /* the txids of the last done sweeps (a ring) */
+    size_t n_old, old_next;
     uint32_t port_tip, slot_tip;               /* the tip of the last port call; of the last no-slot notice */
     int port_tip_known, slot_tip_known;
     uint64_t dropped;                          /* counted: reports nobody needs */
