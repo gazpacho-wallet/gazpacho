@@ -70,7 +70,7 @@ typedef struct watch {
   bool failed;       /* told GZ_CHAINW_WATCH_FAILED: not asked again until set again */
   uint32_t deferred; /* passes in a row with its answer put off */
   bool pending_told; /* told GZ_CHAINW_WATCH_PENDING since its last answer */
-  uint32_t tag;      /* the tag of its latest setting (gz_chainw_watch_tag); 0 none */
+  uint32_t tag;      /* the tag of its latest setting (gz_chainw_watch_*_tagged); 0 none */
 } watch;
 
 typedef struct bjob {
