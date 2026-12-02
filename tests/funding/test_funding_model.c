@@ -108,7 +108,7 @@ static void step(ft_t *t, const gz_event_t *e, model_t *m)
     CHECK(ft_saves_first(t));
     check_broadcasts(t);
     check_reports(t, from, m);
-    CHECK(t->f.n_watches <= GZ_FUND_MAX_WATCHES);   /* I6 */
+    CHECK(t->f.n_watches <= GZ_FUND_FACTORY_WATCHES);   /* I6 (factories only: the model follows no exposures) */
 }
 
 /* H-1 (review B of PR 56): just after a start, the node was down across a

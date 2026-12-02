@@ -156,3 +156,26 @@ fs-no-port-enough ## txsize.c ## if (cfg == NULL || cfg->wallet.can_plan == NULL
 fs-other-rate ## txsize.c ## set_aside_sat, cfg->feerate, &sat, &n); ## set_aside_sat, 1000, &sat, &n);
 plan-any-prevout ## funding.c ## p->script_len != 34 || p->script[0] != 0x51 || p->script[1] != 0x20) ## p->script[1] != p->script_len - 2u)
 plan-any-change ## funding.c ## slen != 34 || scr[0] != 0x51 ||\n        scr[1] != 0x20) ## slen != 34)
+# Exposures followed for C4(d) without an ack (#123's S9)
+exposed-dead-shallow ## funding.c ## if (!x->spender_known[k] || x->spender_conf[k] < x->depth) continue; ## if (!x->spender_known[k]) continue;
+exposed-dead-own-funding ## funding.c ## if (memcmp(x->spender[k], x->funding.txid, 32) != 0) { ## if (1) {
+exposed-never-dead ## funding.c ## if ((st = f->cfg.hooks.report(f->cfg.hooks.ctx, &r, out)) != GZ_OK) return st; ## (void)r;
+exposed-not-watched ## funding.c ## a.u.watch_outpoint.depth = x->depth; ## a.kind = GZ_ACTION_NOTIFY;
+exposed-twice ## funding.c ## if (exposed_of(f, &in->funding)) return GZ_OK; ## (void)0;
+exposed-beside-factory ## funding.c ## f->fac[i].funding.vout == in->funding.vout)\n            return GZ_OK; ## f->fac[i].funding.vout == in->funding.vout)\n            (void)0;
+exposed-acked-kept ## funding.c ## if (ex) exposed_drop(f, ex); ## (void)ex;
+exposed-unwatch-shared ## funding.c ## if (!dup && !exposed_key_elsewhere(f, x, x->ins[k])) { ## if (!dup) {
+exposed-factory-unwatch-shared ## funding.c ## return !is_tx && exposed_holds(f, NULL, key); ## return 0;
+exposed-watch-depth-one ## funding.c ## a.u.watch_outpoint.depth = x->depth; ## a.u.watch_outpoint.depth = 1;
+exposed-depth-engine ## funding.c ## x->depth = in->depth > f->cfg.burial ? in->depth : f->cfg.burial; ## x->depth = f->cfg.burial;
+exposed-depth-member ## funding.c ## x->depth = in->depth > f->cfg.burial ? in->depth : f->cfg.burial; ## x->depth = in->depth;
+exposed-settled-forgotten ## funding.c ## if (exposed_settled(f, &in->funding)) return GZ_OK; ## (void)0;
+exposed-not-settled ## funding.c ## exposed_settle(f, &x->funding);   /* whatever ## (void)0;   /* whatever
+exposed-not-seeded ## funding.c ## if (exposed_seed(f, x, k)) { ## if (0) {
+exposed-seed-no-tick ## funding.c ## return x->due && !f->tick_armed ? arm_tick(f, out, f->cfg.tick_ms) : GZ_OK; ## return GZ_OK;
+exposed-two-per-tick ## funding.c ## if (did) return arm_tick(f, out, f->cfg.tick_ms);   /* one change per tick (8.3) */ ## (void)did;
+exposed-height ## funding.c ## r.height = f->tip;\n            if ((st = f->cfg.hooks.report ## r.height = 0;\n            if ((st = f->cfg.hooks.report
+exposed-dup-add ## funding.c ## if (!dup && !exposed_key_elsewhere(f, x, x->ins[k])) extra++; ## if (!exposed_key_elsewhere(f, x, x->ins[k])) extra++;
+exposed-room-off ## funding.c ## for (size_t i = 0; i < GZ_FUND_MAX_EXPOSED; i++) n += !f->exposed[i].used; ## n = GZ_FUND_MAX_EXPOSED;
+exposed-unexpose-kept ## funding.c ## f->cur_out = out;\n    exposed_drop(f, x); ## f->cur_out = out;\n    (void)x;
+exposed-known-settled ## funding.c ## return exposed_settled(f, o);\n} ## return 0;\n}

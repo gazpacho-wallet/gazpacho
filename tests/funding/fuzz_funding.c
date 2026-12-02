@@ -190,7 +190,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n)
             ft_reset(t);
             if (gz_fund_handle(&t->f, &e, &t->out) != GZ_OK) abort();
             if (t->out.count > GZ_FUND_MAX_STEP_ACTIONS || t->out.used > GZ_FUND_MAX_STEP_BYTES) abort();
-            if (t->f.n_watches > GZ_FUND_MAX_WATCHES) abort();
+            if (t->f.n_watches > GZ_FUND_FACTORY_WATCHES) abort();
         }
     }
     if (g_corrupt) return 0; /* a corrupt journal stops the start: nothing runs after it */

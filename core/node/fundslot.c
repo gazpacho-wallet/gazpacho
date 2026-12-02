@@ -314,9 +314,80 @@ static gz_status_t fd_ops_resume(void *e, gz_action_list_t *out, int *more)
     return gz_fund_resume(((gz_node_t *)e)->fund, out, more);
 }
 
+/* Exposure i of the signing engine, if the funding engine should follow it: held Unfinished or
+ * Abandoned, or left memory so, with inputs kept (#124). Its funding outpoint into *o. */
+static int fd_exposure_open(const gz_node_t *c, size_t i, const gz_sign_round_t **r, gz_outpoint_t *o)
+{
+    const gz_sign_exposed_t *x = &c->sign->exposed[i];
+    uint8_t st;
+    *r = x->state == GZ_SIGN_ROUND_FREE ? gz_fd_round(c, x->round_id, NULL) : NULL;
+    st = *r ? (*r)->state : x->state;
+    memcpy(o->txid, c->sign->exposures[i].funding.txid, 32);
+    o->vout = c->sign->exposures[i].funding.vout;
+    return (st == GZ_SIGN_ROUND_UNFINISHED || st == GZ_SIGN_ROUND_ABANDONED) && x->n_fin > 0;   /* RULE-NODE:EXPOSURE_OPEN */
+}
+
+/* C4(d) for the exposures a member never acked (#123's S9): an attempt it released partial
+ * signatures for that ended Unfinished (the host gave it up, or a deadline) and then Abandoned is
+ * followed by no acked factory, so nothing would see a buried spend of its funding's inputs, the
+ * next attempt's funding among them (H11). Each tip, within the funding engine's step bound:
+ *  - one exposure it follows whose round has left those states some other way (resolved, taken up
+ *    again) is let go (review B of #128);
+ *  - the next exposure it neither follows nor has settled is given, while it has room; those that
+ *    wait for room are counted, each once (fd_exposed_waiting; review B of #128).
+ * After a start the same, from the journal's exposures. Complete rounds have their acked factory.
+ * RULE-NODE:EXPOSURE_FOLLOWED */
+static gz_status_t fd_follow_exposures(gz_node_t *c, gz_action_list_t *out)
+{
+    static const uint8_t no_scope[32];
+    gz_fund_exposed_in_t in;   /* function scope: no ASan use-after-scope calls (isolation) */
+    gz_outpoint_t o;
+    const gz_sign_round_t *r;
+    gz_status_t s;
+    int added, given = 0;
+    size_t waiting = 0, room;
+    for (size_t e = 0; e < GZ_FUND_MAX_EXPOSED; e++) {
+        const gz_fund_exposed_t *fx = &c->fund->exposed[e];
+        int open = 0;
+        if (!fx->used) continue;
+        for (size_t i = 0; i < c->sign->n_exposures && !open; i++)
+            open = fd_exposure_open(c, i, &r, &o) && memcmp(o.txid, fx->funding.txid, 32) == 0 && o.vout == fx->funding.vout;
+        if (open) continue;
+        o = fx->funding;
+        if ((s = gz_fund_member_unexpose(c->fund, &o, out)) != GZ_OK) return s;   /* RULE-NODE:EXPOSURE_LET_GO */
+        break;
+    }
+    room = gz_fund_exposed_room(c->fund);
+    for (size_t i = 0; i < c->sign->n_exposures; i++) {
+        if (!fd_exposure_open(c, i, &r, &o) || gz_fund_exposed_known(c->fund, &o)) continue;
+        if (given || !room) {
+            waiting++;
+            continue;
+        }
+        const gz_sign_exposed_t *x = &c->sign->exposed[i];
+        memset(&in, 0, sizeof in);
+        memcpy(in.scope, r ? r->def.outer_digest : x->has_scope ? x->scope : no_scope, 32);
+        in.funding = o;
+        in.ins = (const uint8_t (*)[36])x->fin;
+        in.n_in = x->n_fin;
+        in.depth = gz_exit_signet().B;   /* the member's B, as its acked factory's (gz_fd_member_acked) */
+        added = 0;
+        if ((s = gz_fund_member_exposed(c->fund, &in, out, &added)) != GZ_OK) return s;
+        given = 1;
+        if (!added) waiting++;
+    }
+    c->fd_exposed_waiting = waiting;
+    return GZ_OK;
+}
+
 static gz_status_t fd_ops_handle(void *e, const gz_event_t *ev, gz_action_list_t *out)
 {
-    return gz_fund_handle(((gz_node_t *)e)->fund, ev, out);
+    gz_node_t *c = e;
+    gz_status_t st;
+    if (!c->cfg.host && c->sign_on && ev->kind == GZ_EVENT_CHAIN && ev->u.chain.kind == GZ_CHAIN_NEW_TIP &&
+        (st = fd_follow_exposures(c, out)) != GZ_OK)
+        return st;
+    return gz_fund_handle(c->fund, ev, out);
 }
 
 static const gz_engine_ops_t FD_OPS = {
