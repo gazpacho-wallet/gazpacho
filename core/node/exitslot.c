@@ -23,6 +23,7 @@
 static gz_status_t xs_note(gz_node_t *c, const uint8_t scope[32], const char *what, uint64_t why, gz_action_list_t *out);
 static void xs_pend_add(gz_node_t *c, const uint8_t scope[32]);
 static void xs_pend_drop(gz_node_t *c, const uint8_t scope[32]);
+static gz_status_t xs_plan_lines(gz_node_t *c, const gz_xe_t *x, gz_action_list_t *out);
 static void xs_retire_ended(gz_node_t *c);
 static int xs_is_ended(const gz_node_t *c, const uint8_t scope[32]);
 static gz_status_t xs_retry(gz_node_t *c, gz_action_list_t *out);
@@ -186,7 +187,10 @@ gz_status_t gz_c_exit_live(gz_node_t *c, const void *tree_in, uint32_t member, c
     }
     gz_status_t st = gz_xe_set_plan(xs_at(c, (size_t)i), &c->xs_plan, out, &refused);
     if (st == GZ_OK && refused) c->xs_used[i] = xs_at(c, (size_t)i)->have_plan;
-    if (st == GZ_OK && !refused) xs_pend_drop(c, in.scope);
+    if (st == GZ_OK && !refused) {
+        xs_pend_drop(c, in.scope);
+        st = xs_plan_lines(c, xs_at(c, (size_t)i), out);
+    }
     return st;
 }
 
@@ -204,6 +208,52 @@ gz_status_t gz_c_exit_live_scope(gz_node_t *c, const uint8_t scope[32], gz_actio
     c->xs_failed++;
     return xs_note(c, scope, "exit-no-tree: no completed round with the path's finals, lobby or rebuilt tree", (uint64_t)why,
                    out);
+}
+
+/* The plan saved, said: its steps and their txids (display order), one line
+ * each, so that a log shows what the member would publish. */
+static gz_status_t xs_plan_lines(gz_node_t *c, const gz_xe_t *x, gz_action_list_t *out)
+{
+    static const char hex[] = "0123456789abcdef";
+    char line[160];
+    gz_status_t st;
+    const gz_xe_plan_t *p = &x->plan;
+    size_t n = 0;
+    memcpy(line, "exit-plan scope=", 16);
+    n = 16;
+    for (int k = 0; k < 4; k++) {
+        line[n++] = hex[x->scope[k] >> 4];
+        line[n++] = hex[x->scope[k] & 15];
+    }
+    memcpy(line + n, " steps=", 7);
+    n += 7;
+    line[n++] = (char)('0' + p->n_steps / 10);
+    line[n++] = (char)('0' + p->n_steps % 10);
+    line[n] = 0;
+    if (line[n - 2] == '0') { line[n - 2] = line[n - 1]; line[--n] = 0; }
+    if ((st = np_log(c, out, line)) != GZ_OK) return st;
+    for (size_t i = 0; i < p->n_steps; i++) {
+        const uint8_t *t = p->node[p->step[i].node].txid;
+        memcpy(line, "exit-plan-step scope=", 21);
+        n = 21;
+        for (int k = 0; k < 4; k++) {
+            line[n++] = hex[x->scope[k] >> 4];
+            line[n++] = hex[x->scope[k] & 15];
+        }
+        memcpy(line + n, " i=", 3);
+        n += 3;
+        if (i >= 10) line[n++] = (char)('0' + i / 10);
+        line[n++] = (char)('0' + i % 10);
+        memcpy(line + n, " txid=", 6);
+        n += 6;
+        for (int k = 31; k >= 0; k--) {
+            line[n++] = hex[t[k] >> 4];
+            line[n++] = hex[t[k] & 15];
+        }
+        line[n] = 0;
+        if ((st = np_log(c, out, line)) != GZ_OK) return st;
+    }
+    return GZ_OK;
 }
 
 /* ---- loud failures, retried (review of #135, H3) --------------------------- */

@@ -598,6 +598,14 @@ static void test_live_rebuild(void)
     CHECK(h_records_of(&h, GZ_XE_REC_PLAN) == 1);
     CHECK(VF_N >= 1 && vf_steps() == 4);
     CHECK(path_ends_at((uint32_t)m0));             /* the member's own path, in the same tree */
+    CHECK(h_said(&h, 0, "exit-plan scope=5c5c5c5c steps=4"));
+    {
+        char want[120], hx[65];
+        const uint8_t *lt = leaf_txid((uint32_t)m0);
+        for (int k = 0; k < 32; k++) snprintf(hx + 2 * k, 3, "%02x", lt[31 - k]);
+        snprintf(want, sizeof want, "exit-plan-step scope=5c5c5c5c i=3 txid=%s", hx);
+        CHECK(h_said(&h, 0, want));                    /* said in display order */
+    }
     size_t m = h_mark(&h);
     chain_ev(&h, GZ_CHAIN_NEW_TIP, 290000);
     leave(&h, GZ_CMD_LEAVE_ALONE);
