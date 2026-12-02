@@ -12,8 +12,8 @@ Slice 1.5 plan item P4 (`docs/SLICE-1.5-PLAN.md`), the part that lives in `core/
 | Broadcasts | `handoff.c` | `BROADCAST` and `BROADCAST_PACKAGE` allowed from areas Funding and Exit; any other engine is still a bug |
 | Watch budget | `node.h`, static assertion | `GZ_NODE_EXIT_WATCHES`: per member exit 2·(D + 2) (each step's input and anchor) plus the txid watches a failed watch adds (D + 2): 3·(D + 2) = 30 at D = 8, the deepest a 256-member tree reaches. 4 exits: 120. `GZ_NODE_MAX_WATCHES` grows from 112 to 232 |
 | Commands | `route.c`, command 0x07xx | `GZ_CMD_LEAVE_ALONE_PREVIEW` (0x0701) and `GZ_CMD_LEAVE_ALONE` (0x0702), `local-api.md` 16.3; their results 200, 404 `no_such_factory`, 409 `already_exiting`, `host_factory`, `not_tree_half`, 410 `preview_expired`, 422 `confirm_mismatch`, 503 `chain_in_doubt` |
-| View | `view.c` | `exit_progress` (`local-api.md` 16.3): steps with kind and state from `gz_xe_step_state`, after the save of the state it shows (node.h rule 8) |
-| Hand-off | `handoff.c` | `gz_c_exit_live(c, scope, ...)`: when a member's factory goes Live, the plan is made and saved (`gz_xe_set_plan`), in the bracket that makes it Live (journal.md 9.1). The funding engine's `GZ_FUND_R_LIVE` report calls it on integration; on main a test hook does |
+| View | `exitslot.c`, `view.c`, `view.h` kind 4 | `exit_progress` (`local-api.md` 16.3) as the factory object's exit fields (`GZ_VFA_*`): ready, exiting or ended; the start tip; each step's kind, state (`gz_xe_step_state`) and txid; the fewest blocks left; the fee so far (0); `ended_how`; `at_risk`. Emitted after the exit engine's saves in its bracket (node.h rule 8) and at every start (rule 7). Its id is the lobby's local id, or `fac_` and 16 hex digits for the run when none is kept (the factory's lasting id comes with the funding engine) |
+| Hand-off | `exitslot.c`, `signslot.c` | `gz_c_exit_live_scope(c, scope, out)` (section 4), then `gz_c_exit_live`: when a member's factory goes Live, the plan is made and saved (`gz_xe_set_plan`), in the bracket that makes it Live (journal.md 9.1). The funding engine's `GZ_FUND_R_LIVE` report calls it on integration; on main a test hook does |
 
 ## 2. Memory
 
@@ -25,7 +25,9 @@ Slice 1.5 plan item P4 (`docs/SLICE-1.5-PLAN.md`), the part that lives in `core/
 
 ## 4. The signing inputs
 
-The member's held tree and its final signatures are the signing engine's (`round_proposal`, `round_signed`, area 0x0002). At Live the composite asks the signing engine, through a hand-off query, for the proposal and the signatures, and rebuilds the tree (`gz_tree_build`, the same rebuild as C1). The verifier the plan needs is the crypto port's BIP 340 check (`gz_sign_tx_verify` through the node's crypto port). The rebuild runs once per factory, at Live and again at each start (the plan is saved, so a start needs no rebuild; only a new plan does).
+The member's held tree and its final signatures are the signing engine's (`round_proposal`, `round_signed`, area 0x0002). At Live, `gz_sg_exit_input` (`signslot.c`) takes the member's round of the scope from the engine's memory, Complete or Live, with every item's final signature; decodes its proposal; and rebuilds the tree from it and the open lobby's terms with `sg_tree`, the same rebuild C1 signed. The member's place is the round's (`me`), its key the proposal's participant at that place. The verifier is the node's own BIP 340 check of each signed tree transaction (`gz_sign_tx_verify` with the node's secp256k1 context). Any of these missing gives no plan and a log line `exit-no-tree`. The plan is saved, so a start needs no rebuild.
+
+Review points. The lobby must still be open at Live, since its terms give the tree's levels; if integration ends the slot before LIVE is reported, the terms must be kept with the factory. The exit constants are signet's (`gz_exit_signet`), the only set defined. Tests inject the round and the slot as the engine and the lobby leave them; the success path uses a stand-in verifier (the tree's signatures are fixed bytes), and a second case shows the node's own verifier refusing them.
 
 ## 5. Tests first (`tests/node/test_node_exit.c`)
 
