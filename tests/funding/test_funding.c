@@ -1423,7 +1423,7 @@ static void test_member_table_full(void)
         ft_reset(t);
         CHECK(gz_fund_member_acked(&t->f, &a, &t->out) == GZ_OK);
         ft_after(t);
-        CHECK(t->f.n_watches <= GZ_FUND_MAX_WATCHES);
+        CHECK(t->f.n_watches <= GZ_FUND_FACTORY_WATCHES);
     }
     CHECK(t->f.untracked == 4);
     {
@@ -1439,7 +1439,7 @@ static void test_member_table_full(void)
     /* A restart reloads them the same way. */
     {
         ft_t *u = ft_restart(t);
-        CHECK(u->f.n_watches <= GZ_FUND_MAX_WATCHES);
+        CHECK(u->f.n_watches <= GZ_FUND_FACTORY_WATCHES);
         free(u);
     }
     free(t);
@@ -1460,11 +1460,11 @@ static void test_member_evict(void)
         CHECK(gz_fund_member_acked(&t->f, &a, &t->out) == GZ_OK);
         ft_after(t);
     }
-    CHECK(t->f.n_watches == GZ_FUND_MAX_WATCHES);
+    CHECK(t->f.n_watches == GZ_FUND_FACTORY_WATCHES);
     e = ev_tip(1037);
     CHECK(ft_ev(t, &e) == GZ_OK);
     drain(t);
-    CHECK(t->h.n == 16 && t->f.n_watches == GZ_FUND_MAX_WATCHES);   /* all Abandoned, still watched */
+    CHECK(t->h.n == 16 && t->f.n_watches == GZ_FUND_FACTORY_WATCHES);   /* all Abandoned, still watched */
     {
         gz_fund_acked_in_t a = acked_in(t, SCOPE_A, 0x61, 1037, &tx, &len);
         a.scope[1] = 99;
@@ -1472,7 +1472,7 @@ static void test_member_evict(void)
         CHECK(gz_fund_member_acked(&t->f, &a, &t->out) == GZ_OK);
         ft_after(t);
         CHECK(ft_count(t, GZ_ACTION_UNWATCH) == 3 && ft_count(t, GZ_ACTION_WATCH_TX) == 1);
-        CHECK(t->f.n_watches == GZ_FUND_MAX_WATCHES && t->f.untracked == 0);
+        CHECK(t->f.n_watches == GZ_FUND_FACTORY_WATCHES && t->f.untracked == 0);
     }
     free(t);
 }

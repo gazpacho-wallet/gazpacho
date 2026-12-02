@@ -84,7 +84,8 @@
  * 1 + GZ_FUND_WATCH_INPUTS, a followed exposure at most GZ_FUND_WATCH_INPUTS.
  * The engine keeps its own count and gives back a watch it no longer needs
  * with an UNWATCH action (action.h). */
-#define GZ_FUND_MAX_WATCHES  (GZ_FUND_MAX_FACTORIES * (1u + GZ_FUND_WATCH_INPUTS) + GZ_FUND_MAX_EXPOSED * GZ_FUND_WATCH_INPUTS)
+#define GZ_FUND_FACTORY_WATCHES (GZ_FUND_MAX_FACTORIES * (1u + GZ_FUND_WATCH_INPUTS))   /* every factory's */
+#define GZ_FUND_MAX_WATCHES  (GZ_FUND_FACTORY_WATCHES + GZ_FUND_MAX_EXPOSED * GZ_FUND_WATCH_INPUTS)
 _Static_assert(GZ_FUND_MAX_WATCHES <= GZ_NODE_FUNDING_WATCHES, "the funding engine's watches fit its budget in the registry (T-P45-1)");
 
 /* Its one timer (7.1): the tick, low 32 bits of the id. */
