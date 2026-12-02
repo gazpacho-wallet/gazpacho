@@ -14,6 +14,7 @@ Draft 1, 2026-11-17. The engine of `docs/notes/composite-node.md` 9, 12.1 and 14
 | Host | Its funding deadline (its tip at the plan + 36; buried by it: Live; a burial after it: Abandoned, then funded late, with no spend-back): Abandoned (cancel reason 4), then the spend-back | tick |
 | Host | Abandoned, then the funding buried first: funded late; the spend-back buried: Dead, nothing more reported | tick |
 | Member | From its ack (the first `funding_status`): watches; C11 live, abandoned, late live (`gz_tree_c11`); C4(d) dead (`gz_tree_c4d_dead`) | `gz_fund_member_acked`, tick |
+| Member | An exposure it never acked (partial signatures out, then Unfinished or Abandoned; #123's S9): its funding's first inputs watched at the member's B; one spent by another transaction, buried: Dead (C4(d)); spent by its own funding, buried: no longer followed. Either way it is settled and not taken again (memory, the newest 64). What the engine already knows of a watched input is taken at once (a repeated WATCH asks the chain view nothing). Memory only: at each tip the node lets go one followed exposure whose round left those states, and gives the next one neither followed nor settled while there is room; those waiting are counted once (`fd_exposed_waiting`) | `gz_fund_member_exposed`, `gz_fund_member_unexpose`, tick |
 | Both | The slot end conditions: Live, Dead, abandoned, and the height after which no deadline of the scope can pass | `gz_fund_scope_state` |
 
 Every chain-driven end goes out through the one `report` hook, called inside the step after the engine's own save and before its outward actions, so the composite brackets the lobby's and the signing engine's records with it (7.4, brackets Live and Dead or abandoned). The engine never calls another engine.
@@ -62,7 +63,8 @@ Fields are TLV streams, every type even (journal.md open point 3, settled for th
 | Factories followed | 16 | Host: an open plan per slot, and fundings in flight. Member: creations awaiting funding; past 16, the oldest Abandoned stops being followed; with none abandoned, the new one is followed to its deadline only and then reported Abandoned (never live: the safe side) |
 | Ended factories remembered | 64 | `GZ_NODE_MAX_TOMBSTONES` |
 | Inputs a member watches | the first 2 | See 5 |
-| **Watch budget (T-P45-1)** | 48 = 16 × (1 + 2) | Host 2 per factory (txid, input 0, which also shows the spend-back); member 1 + 2. Counted as distinct keys: a watch two factories share (H11's input 0) counts once and is given back only when the last one ends |
+| Exposures followed without an ack | 8 | Past 8, an exposure is not followed: it stays Abandoned, which blocks nothing (C10); the node counts those waiting (`fd_exposed_waiting`) and does not ask while full; a place freed (Dead, spent by its own funding, or let go) takes the next at a later tip |
+| **Watch budget (T-P45-1)** | 64 = 16 × (1 + 2) + 8 × 2 | Host 2 per factory (txid, input 0, which also shows the spend-back); member 1 + 2; a followed exposure 2. Counted as distinct keys: a watch two factories or exposures share (H11's input 0) counts once and is given back only when the last one ends |
 | Timers | 1 | The tick, id 0x46540001 |
 | Worst step | 12 actions, 2 × 21,393 + 16 KiB bytes | One save (the signed funding and its status), one broadcast, its watches, a notice, the tick |
 
@@ -88,7 +90,7 @@ Everything the composite and the program must add; nothing here is done yet.
 
 **`core/gazpacho`**
 - `node.h`: `gz_node_config_t` gains `gz_wallet_port_t wallet` (from `gazpacho/funding.h`, or moved to `ports.h`), host only; and the funding settings (`feerate`, `incremental`, `incremental_high`), defaults of `gz_fund_config_default`.
-- Done in this PR: `GZ_NODE_MAX_WATCHES` is 112, with `GZ_NODE_FUNDING_WATCHES` (48) in the registry's static assertion; `funding.h` asserts its budget fits it.
+- Done in this PR: `GZ_NODE_MAX_WATCHES` is 112, with `GZ_NODE_FUNDING_WATCHES` (48) in the registry's static assertion; `funding.h` asserts its budget fits it. (Since the exposures followed without an ack: 128 and 64.)
 - `command.h` or `node.h`: `GZ_CMD_FUNDING_CONFIRM` 0x0301 listed with its results.
 
 **`core/node`**

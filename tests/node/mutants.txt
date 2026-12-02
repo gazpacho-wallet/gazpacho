@@ -422,3 +422,11 @@ report-round-by-scope	core/node/fundslot.c	        if (memcmp(r->def.funding_txi
 report-round-by-scope-only	core/node/fundslot.c	if ((r = gz_fd_round_of_funding(c, rep->scope, &rep->funding)) != NULL)	if ((r = gz_fd_round(c, NULL, rep->scope)) != NULL)
 report-round-any-state	core/node/fundslot.c	if (!fd_resolvable(r->state) || memcmp(r->def.outer_digest, scope, 32) != 0) continue;	if (r->state == GZ_SIGN_ROUND_FREE || memcmp(r->def.outer_digest, scope, 32) != 0) continue;
 report-exposed-any-state	core/node/fundslot.c	if (!fd_resolvable(x->state) || (x->has_scope	if (x->state == GZ_SIGN_ROUND_FREE || (x->has_scope
+exposure-not-followed	core/node/fundslot.c	        (st = fd_follow_exposures(c, out)) != GZ_OK)	        (st = GZ_OK) != GZ_OK)
+exposure-complete-followed	core/node/fundslot.c	return (st == GZ_SIGN_ROUND_UNFINISHED || st == GZ_SIGN_ROUND_ABANDONED) && x->n_fin > 0;	return st != GZ_SIGN_ROUND_FREE && x->n_fin > 0;
+exposure-no-inputs	core/node/fundslot.c	return (st == GZ_SIGN_ROUND_UNFINISHED || st == GZ_SIGN_ROUND_ABANDONED) && x->n_fin > 0;	return st == GZ_SIGN_ROUND_UNFINISHED || st == GZ_SIGN_ROUND_ABANDONED;
+exposure-all-per-tip	core/node/fundslot.c	if (given || !room) {	if (!room) {
+exposure-asked-while-full	core/node/fundslot.c	if (given || !room) {	if (given) {
+exposure-not-let-go	core/node/fundslot.c	if ((s = gz_fund_member_unexpose(c->fund, &o, out)) != GZ_OK) return s;	(void)0;
+exposure-any-chain-event	core/node/fundslot.c	ev->kind == GZ_EVENT_CHAIN && ev->u.chain.kind == GZ_CHAIN_NEW_TIP &&	ev->kind == GZ_EVENT_CHAIN &&
+exposure-settled-retaken	core/node/fundslot.c	if (!fd_exposure_open(c, i, &r, &o) || gz_fund_exposed_known(c->fund, &o)) continue;	if (!fd_exposure_open(c, i, &r, &o)) continue;
