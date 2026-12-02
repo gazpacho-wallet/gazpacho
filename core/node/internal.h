@@ -10,6 +10,8 @@
 #ifndef GZ_NODE_INTERNAL_H
 #define GZ_NODE_INTERNAL_H
 
+#include <stddef.h>
+
 #include "gazpacho/command.h"
 #include "gazpacho/envelope.h"
 #include "gazpacho/node.h"
@@ -209,13 +211,20 @@ _Static_assert(GZ_SIGN_MAX_ROUNDS >= GZ_NODE_MAX_SLOTS, "one Active round for ea
 #define SG_MAX_QUEUED GZ_NODE_MAX_SLOTS     /* outcomes waiting for a lobby's call to return */
 
 /* The caller's memory for the signing engine (node.h sign_mem): the engine and the builders' work
- * space, so that a node with no engine carries none of it. */
+ * space, so that a node with no engine carries none of it. The signing engine, by far the largest
+ * (several MB), comes last: a member's address is taken as the memory's plus its offset, and a
+ * sanitized build checks that sum against minus the offset. An offset from 0x900000 up to 0xa00000
+ * puts a constant of the vsyscall page's form (0xffffffffff6.....) in the code, which the isolation
+ * check refuses as a jump to a fixed address (tools/check-core-isolation.sh, point 4). */
 typedef struct {
-    gz_sign_t sign;
+    gz_fund_t fund;                 /* the funding engine (fundslot.c) */
     gz_tree_t tree;
     gz_tree_import_t imp;
-    gz_fund_t fund;                 /* the funding engine (fundslot.c) */
+    gz_sign_t sign;
 } sg_mem_t;
+#define SG_MEM_OFFSET_OK(m) (offsetof(sg_mem_t, m) < 0x900000u || offsetof(sg_mem_t, m) > 0xa00000u)
+_Static_assert(SG_MEM_OFFSET_OK(fund) && SG_MEM_OFFSET_OK(tree) && SG_MEM_OFFSET_OK(imp) && SG_MEM_OFFSET_OK(sign),
+               "no member of sg_mem_t at an offset whose negation reads as the vsyscall page (isolation check)");
 
 typedef struct {
     int kind;
