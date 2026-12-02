@@ -275,10 +275,28 @@ static void test_watch_registry(void)
     h_arg_t b[3] = {{10, a2, 2}, {12, txid, 32}, {14, d3, 4}};
     h_cmd(&h, GZ_TE_CMD_WATCH, b, 3);
     CHECK(h_count(&h, m, GZ_ACTION_WATCH_TX) == 2);
+    /* A repeat is a real re-ask (review of #104, N1 and L-4): issued again,
+     * at the largest depth asked, never lower, so its answer comes again
+     * and reaches every engine that holds the watch. */
     m = h_mark(&h);
-    h_cmd(&h, GZ_TE_CMD_WATCH, a, 2); /* a repeat at a smaller depth: nothing */
-    h_cmd(&h, GZ_TE_CMD_WATCH, b, 3); /* the same depth: nothing */
-    CHECK(h_count(&h, m, GZ_ACTION_WATCH_TX) == 0);
+    h_cmd(&h, GZ_TE_CMD_WATCH, a, 2); /* a repeat at a smaller depth: issued at 3 */
+    CHECK(h_count(&h, m, GZ_ACTION_WATCH_TX) == 1);
+    for (size_t i = m; i < h.n_log; i++)
+        if (h.log[i].a.kind == GZ_ACTION_WATCH_TX) CHECK(h.log[i].a.u.watch_tx.depth == 3);
+    m = h_mark(&h);
+    h_cmd(&h, GZ_TE_CMD_WATCH, b, 3); /* the same depth: issued again */
+    CHECK(h_count(&h, m, GZ_ACTION_WATCH_TX) == 1);
+    {   /* its SYNCED reaches the engine that asked again */
+        gz_event_t sy;
+        memset(&sy, 0, sizeof sy);
+        sy.kind = GZ_EVENT_CHAIN;
+        sy.u.chain.kind = GZ_CHAIN_WATCH_SYNCED;
+        sy.u.chain.is_tx = 1;
+        memcpy(sy.u.chain.txid, txid, 32);
+        m = h_mark(&h);
+        h_event(&h, &sy);
+        CHECK(h_said(&h, m, "test-chain area=0x7e57 kind=7") && h_said(&h, m, "test-chain area=0x7e58 kind=7"));
+    }
     gz_event_t ev;
     memset(&ev, 0, sizeof ev);
     ev.kind = GZ_EVENT_CHAIN;
@@ -293,6 +311,38 @@ static void test_watch_registry(void)
     m = h_mark(&h);
     h_event(&h, &ev);
     CHECK(!h_said(&h, m, "test-chain"));
+    CHECK_NO_NODE_ERROR(&h);
+    h_free(&h);
+}
+
+/* N1, L-4: an engine that asks for a watch another engine already holds
+ * gets an answer of its own: the action is issued again (not dropped), and
+ * the SYNCED that follows reaches it. */
+static void test_watch_second_engine(void)
+{
+    h_t h;
+    uint8_t txid[32], d2[4], a2[2];
+    memset(txid, 0xcd, sizeof txid);
+    gz_put_u32(d2, 2);
+    gz_put_u16(a2, GZ_AREA_TEST2);
+    h_init(&h, 1, 2);
+    h_start(&h);
+    h_arg_t a[2] = {{12, txid, 32}, {14, d2, 4}};
+    h_cmd(&h, GZ_TE_CMD_WATCH, a, 2);
+    gz_event_t sy;
+    memset(&sy, 0, sizeof sy);
+    sy.kind = GZ_EVENT_CHAIN;
+    sy.u.chain.kind = GZ_CHAIN_WATCH_SYNCED;
+    sy.u.chain.is_tx = 1;
+    memcpy(sy.u.chain.txid, txid, 32);
+    h_event(&h, &sy);                         /* the first engine's answer */
+    size_t m = h_mark(&h);
+    h_arg_t b[3] = {{10, a2, 2}, {12, txid, 32}, {14, d2, 4}};
+    h_cmd(&h, GZ_TE_CMD_WATCH, b, 3);         /* the second asks, at the same depth */
+    CHECK(h_count(&h, m, GZ_ACTION_WATCH_TX) == 1);
+    m = h_mark(&h);
+    h_event(&h, &sy);
+    CHECK(h_said(&h, m, "test-chain area=0x7e58 kind=7"));
     CHECK_NO_NODE_ERROR(&h);
     h_free(&h);
 }
@@ -1087,6 +1137,7 @@ int main(void)
     test_unknown_area();
     test_two_engines();
     test_watch_registry();
+    test_watch_second_engine();
     test_commands();
     test_connect();
     test_storage_that_is_not_a_journal();
