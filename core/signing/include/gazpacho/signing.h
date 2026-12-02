@@ -469,6 +469,9 @@ struct gz_sign_round {
     uint8_t check_id[32];           /* record 4: the check this attempt follows */
     uint64_t budget_end_ms;         /* host: the signing budget's end (Unix ms; 0 none); memory only */
     uint8_t reported;               /* its outcome has gone to the lobby */
+    uint8_t retry_told;             /* member: that outcome was Retry, so an ack after it still tells Funding
+                                       (a round taken up again after a bad result, the step timeout or the
+                                       host's abort in Signed); memory only, as `reported` */
 };
 
 /* Host: a round that left the full slots, compactly (GZ_SIGN_MAX_KEPT): what

@@ -1591,7 +1591,14 @@ static void member_complete(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_msg_
     completed_record(r, 1, &wc, e->work_records, sizeof e->work_records);
     if (!rec_of(em, &rec, GZ_SIGN_REC_ROUND_COMPLETED, &wc)) return;
     emit_batch(em, &rec, 1);
-    report(e, GZ_SIGN_OUTCOME_FUNDING, r, 1, em);                                     /* RULE:MEMBER_REPORTS_FUNDING */
+    /* A round its lobby was told Retry for (a bad result, the step timeout, the host's abort in Signed,
+     * each with partial signatures out) and that the host then completed after all: acked, it is the
+     * member's to follow as any acked creation (C11, from this ack), so its lobby hears Funding all the
+     * same, past REPORT_ONCE, as member_gave_up's Retry after a Funding. The lobby takes it after its
+     * Retry (gz_lobby_member_round_result), and the node gives the funding engine the acked factory in
+     * this batch (gz_fd_member_acked): never left Abandoned while its funding is buried (review of #133). */
+    if (r->retry_told) report_of(e, GZ_SIGN_OUTCOME_FUNDING, r->def.outer_digest, r->check_id, r->attempt, r, 1, em);   /* RULE:REVIVED_REPORTS_FUNDING */
+    else report(e, GZ_SIGN_OUTCOME_FUNDING, r, 1, em);                                /* RULE:MEMBER_REPORTS_FUNDING */
     send_host(em, r, r->tail_msg, r->tail_len);
 }
 
@@ -2266,6 +2273,7 @@ static void report(gz_sign_t *e, gz_sign_outcome_kind_t kind, gz_sign_round_t *r
 {
     if (r->reported) return;                                                      /* RULE:REPORT_ONCE */
     r->reported = 1;
+    if (kind == GZ_SIGN_OUTCOME_RETRY) r->retry_told = 1;                         /* RULE:RETRY_TOLD */
     report_of(e, kind, r->def.outer_digest, r->check_id, r->attempt, r, released, em);
 }
 
