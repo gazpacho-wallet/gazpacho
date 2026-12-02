@@ -131,7 +131,12 @@ RULES = {
     "MEMBER_REPORTS_FUNDING": ("report(e, GZ_SIGN_OUTCOME_FUNDING, r, 1, em);", "(void)0;"),
     "REPORT_ONCE": ("if (r->reported) return;", ""),
     # review of #133: a round given up (Retry told) and then acked still tells its lobby Funding
-    "REVIVED_REPORTS_FUNDING": ("if (r->retry_told) report_of(e, GZ_SIGN_OUTCOME_FUNDING,", "if (0) report_of(e, GZ_SIGN_OUTCOME_FUNDING,"),
+    "REVIVED_REPORTS_FUNDING": ("if (r->retry_told)", "if (0)"),
+    "REVIVED_RELEASED": ("r->check_id, r->attempt, r, 1, em);", "r->check_id, r->attempt, r, 0, em);"),
+    # review B of #137: H11 against another output of the same funding transaction; the funding input cap
+    "H11_SAME_TX": ("if (same(o->def.funding_txid, r->def.funding_txid, 32)) return GZ_SIGN_WHY_H11;", "{}"),
+    "H11_SAME_TX_EXPOSED": ("if (same(e->exposures[i].funding.txid, r->def.funding_txid, 32)) return GZ_SIGN_WHY_H11;", "{}"),
+    "FUNDING_INPUTS_CAP": ("> GZ_SIGN_MAX_FUNDING_INPUTS) return GZ_SIGN_WHY_CAPACITY;", "> 100000) return GZ_SIGN_WHY_CAPACITY;"),
     "RETRY_TOLD": ("if (kind == GZ_SIGN_OUTCOME_RETRY) r->retry_told = 1;", "(void)kind;"),
     "SUPERSEDE_OWN_CHECK": ("o->attempt < r->attempt;", "1;"),
     "BEGIN_FINISHED_IGNORED": ("(same(o->check_id, b->check_id, 32) && o->attempt == b->attempt) ||", "0 ||"),

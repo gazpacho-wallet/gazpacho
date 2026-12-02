@@ -817,6 +817,8 @@ static uint8_t load_round(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_msg_t 
     {
         int k = gz_sign_tx_inputs(pr->p.funding_tx, pr->p.funding_tx_len, r->fin, GZ_SIGN_FUND_INPUTS_KEPT);
         if (k < 0) return GZ_SIGN_WHY_INVALID_ROUND;
+        /* no more inputs than the funding engine follows: else the ack's factory could not be followed */
+        if (gz_sign_tx_n_inputs(pr->p.funding_tx, pr->p.funding_tx_len) > GZ_SIGN_MAX_FUNDING_INPUTS) return GZ_SIGN_WHY_CAPACITY;   /* RULE:FUNDING_INPUTS_CAP */
         r->n_fin = (uint8_t)k;
     }
     memset(d, 0, sizeof *d);
@@ -877,6 +879,9 @@ static uint8_t load_round(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_msg_t 
                 const gz_sign_round_t *o = &e->rounds[i];
                 if (o == r || o->state != GZ_SIGN_ROUND_COMPLETE || !same(o->def.outer_digest, r->def.outer_digest, 32) ||
                     (same(o->def.funding_txid, r->def.funding_txid, 32) && o->def.funding_vout == r->def.funding_vout)) continue;
+                /* H11 asks for a new funding transaction: another output of the same one could be funded
+                 * beside it (both outpoints exist once it is buried), two factories of one lobby live */
+                if (same(o->def.funding_txid, r->def.funding_txid, 32)) return GZ_SIGN_WHY_H11;            /* RULE:H11_SAME_TX */
                 if (!shares_input((const uint8_t (*)[36])o->fin, o->n_fin, r)) return GZ_SIGN_WHY_H11;     /* RULE:H11_MEMBER */
             }
             for (size_t i = 0; i < e->n_exposures; i++) {
@@ -886,6 +891,7 @@ static uint8_t load_round(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_msg_t 
                 if (!(st == GZ_SIGN_ROUND_UNFINISHED || st == GZ_SIGN_ROUND_COMPLETE || st == GZ_SIGN_ROUND_ACTIVE)) continue;
                 if (x->has_scope && !same(x->scope, r->def.outer_digest, 32)) continue;
                 if (same(e->exposures[i].funding.txid, r->def.funding_txid, 32) && e->exposures[i].funding.vout == r->def.funding_vout) continue;
+                if (same(e->exposures[i].funding.txid, r->def.funding_txid, 32)) return GZ_SIGN_WHY_H11;   /* RULE:H11_SAME_TX_EXPOSED */
                 if (!shares_input((const uint8_t (*)[36])x->fin, x->n_fin, r)) return GZ_SIGN_WHY_H11;     /* RULE:H11_EXPOSED */
             }
         }
@@ -1597,7 +1603,8 @@ static void member_complete(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_msg_
      * same, past REPORT_ONCE, as member_gave_up's Retry after a Funding. The lobby takes it after its
      * Retry (gz_lobby_member_round_result), and the node gives the funding engine the acked factory in
      * this batch (gz_fd_member_acked): never left Abandoned while its funding is buried (review of #133). */
-    if (r->retry_told) report_of(e, GZ_SIGN_OUTCOME_FUNDING, r->def.outer_digest, r->check_id, r->attempt, r, 1, em);   /* RULE:REVIVED_REPORTS_FUNDING */
+    if (r->retry_told)                                                                  /* RULE:REVIVED_REPORTS_FUNDING */
+        report_of(e, GZ_SIGN_OUTCOME_FUNDING, r->def.outer_digest, r->check_id, r->attempt, r, 1, em);   /* RULE:REVIVED_RELEASED */
     else report(e, GZ_SIGN_OUTCOME_FUNDING, r, 1, em);                                /* RULE:MEMBER_REPORTS_FUNDING */
     send_host(em, r, r->tail_msg, r->tail_len);
 }

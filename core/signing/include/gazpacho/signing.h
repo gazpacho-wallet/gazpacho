@@ -172,6 +172,10 @@
  * reused input is input 0). An unresolved funding with more inputs than this, whose next attempt
  * reuses only a later one, is refused: fail-safe. */
 #define GZ_SIGN_FUND_INPUTS_KEPT    8
+/* The most inputs a funding transaction may have: the funding engine's (GZ_FUND_MAX_INPUTS, checked
+ * equal in core/node/fundslot.c), so that a round this engine acks is one the funding engine follows
+ * (review B of #137, L2). */
+#define GZ_SIGN_MAX_FUNDING_INPUTS  197
 #define GZ_SIGN_REC_AREA            0x0002u
 #define GZ_SIGN_REC_ROUND_STARTED   0x00020002u  /* before a party's nonces of a tier leave (S1), with the guard */
 #define GZ_SIGN_REC_ROUND_PROPOSAL  0x00020004u  /* in the batch of the first round_started */
@@ -732,6 +736,8 @@ int gz_sign_tx_find_output(const uint8_t *tx, size_t len, uint32_t vout, uint64_
 /* The first `max` input outpoints (txid 32, vout 4, as serialised) of a transaction without
  * witnesses, by the same reader. Their count, or -1 if it does not parse. */
 int gz_sign_tx_inputs(const uint8_t *tx, size_t len, uint8_t (*ins)[36], int max);
+/* The number of inputs of a transaction without witnesses, or -1 if it does not parse. */
+long gz_sign_tx_n_inputs(const uint8_t *tx, size_t len);
 /* The txid (internal order) of a transaction without witness. */
 void gz_sign_txid(const uint8_t *tx, size_t len, uint8_t out[32]);
 
