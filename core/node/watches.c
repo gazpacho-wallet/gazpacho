@@ -31,6 +31,11 @@ static void set_depth(gz_action_t *a, uint32_t depth)
 /* A new generation on the request, noted as the engine's latest (L9). */
 static void stamp(gz_node_t *c, gz_action_t *a, watch_t *w, int eng)
 {
+    /* A wrap past 2^32 - 1 (not reachable in one incarnation's life: the
+     * counter is memory only and starts again at each start) fails safe:
+     * after it, a newer request has a smaller number, so an answer to it is
+     * withheld from engines that asked before the wrap until they ask again;
+     * nothing is given to an engine that did not ask for it. */
     if (++c->watch_gen == 0) c->watch_gen = 1;   /* 0 means "not given" */
     if (a->kind == GZ_ACTION_WATCH_TX) a->u.watch_tx.gen = c->watch_gen;
     else a->u.watch_outpoint.gen = c->watch_gen;

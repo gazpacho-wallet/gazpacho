@@ -161,7 +161,10 @@ typedef enum {
  * latest request for that watch has that generation or an earlier one: an
  * engine that asked again never takes an answer to its older request for
  * one to its newer. Generation 0 means "not given" and reaches every engine
- * holding the watch, as before generations. */
+ * holding the watch, as before generations. Only those three answers carry
+ * one: reports (TX_CONFIRMED, TX_UNCONFIRMED, OUTPOINT_SPENT) carry no
+ * generation and go to every engine holding the watch, which takes them as
+ * facts whatever setting they follow. */
 
 /* Why a DISCONNECT closes a link (composite-node.md section 6). It chooses
  * between the transport's warning and a quiet close, and names the cause in
