@@ -26,6 +26,9 @@
 #include "internal.h"
 #include <string.h>
 
+/* A funding transaction the signing engine takes is one the funding engine follows (review B of #137, L2). */
+typedef char fd_inputs_match[GZ_SIGN_MAX_FUNDING_INPUTS == GZ_FUND_MAX_INPUTS ? 1 : -1];
+
 static gz_status_t fd_line(gz_node_t *c, gz_action_list_t *out, const char *what, const uint8_t *scope,
                            const char *k1, uint64_t v1)
 {
@@ -274,35 +277,57 @@ static int fd_acked_followed(const gz_node_t *c, const gz_sign_round_t *r)
     return 0;
 }
 
-/* After a start, at each tip until none is left: a held round the member acked (Complete) whose acked
- * factory the funding engine does not follow is given to it again, from the round, one per tip (the
- * funding engine's step bound). The ack and the lobby's Funding are saved in one batch, the funding
- * engine's funding_status in the next (its own area): a node stopped between the two holds the round
- * Complete and its lobby Funding, and without this nothing would follow the factory, so its burial
- * would never make it Live (C11 from the member's own ack; review of #133). Never a round not acked. A
- * round the funding engine cannot take (no proposal, no depth) is passed over. 1 in *given if one was. */
-static gz_status_t fd_acked_after_start(gz_node_t *c, gz_action_list_t *out, int *given)
-{
-    gz_fund_acked_in_t in;
-    *given = 0;
-    if (!c->fd_acked_scan) return GZ_OK;
-    for (size_t i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) {
-        const gz_sign_round_t *r = &c->sign->rounds[i];
-        if (r->state != GZ_SIGN_ROUND_COMPLETE || fd_acked_followed(c, r)) continue;   /* RULE-NODE:ACKED_AFTER_START */
-        if (fd_acked_of(c, r, &in) != NULL) continue;
-        *given = 1;
-        return gz_fund_member_acked(c->fund, &in, out);
-    }
-    c->fd_acked_scan = 0;   /* none left: until the next start */
-    return GZ_OK;
-}
-
-/* Arms the pass of fd_acked_after_start (the scaffolding of the tests first). */
+/* Arms fd_acked_after_start's pass: at each start, and when a member's Funding outcome did not reach its
+ * slot at once (its lobby gone, or the outcome queued for a busy slot), so its acked factory may be
+ * missing (review A of #137, M1). */
 void gz_fd_acked_arm(gz_node_t *c)
 {
     if (c->cfg.host) return;
     c->fd_acked_scan = 1;
     c->fd_acked_done = 0;
+}
+
+/* After a start (or gz_fd_acked_arm), at each new tip until none is left: a held round the member acked
+ * (Complete) whose acked factory the funding engine does not follow is given to it again, from the
+ * round, one per tip (the funding engine's step bound). The ack and the lobby's Funding are saved in one
+ * batch, the funding engine's funding_status in the next (its own area): a node stopped between the two
+ * holds the round Complete and its lobby Funding, and without this nothing would follow the factory, so
+ * its burial would never make it Live (C11 from the member's own ack; review of #133). Never a round not
+ * acked. Each round is taken at most once a pass (review B of #137, H1): one the funding engine cannot
+ * take (no proposal, no depth: its lobby gone), one of its seat's earlier keys (#115: the lobby joined
+ * again with a new pair), one it refuses, and one it does not follow after all (no room, or another
+ * output of a funding transaction it follows) are each passed over with a line. Re-given after a stop
+ * between the funding engine's end of a factory (Live, Dead, Abandoned) and the round's resolution, the
+ * factory comes to the same end again from the chain, and the round is resolved then (review A, L1).
+ * 1 in *given if one was given this tip. */
+static gz_status_t fd_acked_after_start(gz_node_t *c, gz_action_list_t *out, int *given)
+{
+    gz_fund_acked_in_t in;
+    gz_status_t st;
+    gz_link_t l;
+    const char *why;
+    int si;
+    *given = 0;
+    if (!c->fd_acked_scan) return GZ_OK;
+    for (size_t i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) {
+        const gz_sign_round_t *r = &c->sign->rounds[i];
+        if (c->fd_acked_done >> i & 1u) continue;                                         /* RULE-NODE:ACKED_ONCE */
+        if (r->state != GZ_SIGN_ROUND_COMPLETE || fd_acked_followed(c, r)) continue;   /* RULE-NODE:ACKED_AFTER_START */
+        c->fd_acked_done |= 1u << i;
+        si = gz_route_slot_by_scope(c, r->def.outer_digest);
+        if (si >= 0 && r->me < r->def.n_participants && gz_route_slot_link(c, si, &l) &&
+            memcmp(l.local.key, r->def.participants[r->me].contribution_key, 33) != 0)            /* RULE-NODE:ACKED_OWN_SEAT */
+            return fd_line(c, out, "fund-acked-other-seat", r->def.outer_digest, NULL, 0);
+        if ((why = fd_acked_of(c, r, &in)) != NULL) return fd_line(c, out, why, r->def.outer_digest, NULL, 0);
+        st = gz_fund_member_acked(c->fund, &in, out);
+        if (st == GZ_ERR_ARGUMENT) return fd_line(c, out, "fund-acked-refused", r->def.outer_digest, NULL, 0);
+        if (st != GZ_OK) return st;
+        if (!fd_acked_followed(c, r)) return fd_line(c, out, "fund-acked-not-followed", r->def.outer_digest, NULL, 0);
+        *given = 1;
+        return GZ_OK;
+    }
+    c->fd_acked_scan = 0;   /* none left: until the next start */
+    return GZ_OK;
 }
 
 /* ---- the report hook ------------------------------------------------------------- */
@@ -478,6 +503,6 @@ gz_status_t gz_fd_init(gz_node_t *c)
     fc.hooks.report = fd_report;
     if (gz_fund_init(c->fund, &fc, &c->ports) != GZ_OK) return GZ_ERR_ARGUMENT;
     c->fund_on = 1;
-    c->fd_acked_scan = !c->cfg.host;   /* each start: fd_acked_after_start */
+    gz_fd_acked_arm(c);   /* each start: fd_acked_after_start */
     return GZ_OK;
 }

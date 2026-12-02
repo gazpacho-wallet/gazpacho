@@ -1016,7 +1016,14 @@ static gz_status_t gz_fund_member_acked_in(gz_fund_t *f, const gz_fund_acked_in_
     gz_status_t st;
     if (!f || !in || !out || f->cfg.host || !in->funding_tx) return GZ_ERR_ARGUMENT;
     if (in->funding_tx_len > GZ_FUND_MAX_TX) return GZ_ERR_ARGUMENT;  /* the signing engine holds at most this */
-    if ((x = find_txid(f, in->scope, in->funding.txid)) != NULL) return GZ_OK;   /* given twice: rule 3 */
+    if ((x = find_txid(f, in->scope, in->funding.txid)) != NULL) {
+        /* Given twice (rule 3), or another output of the same funding transaction: never a silent
+         * match of a different outpoint (review B of #137, H1) but counted, and not followed, since a
+         * factory's later records name its funding by txid alone. The member's signing engine refuses
+         * such a next attempt (H11_SAME_TX), so only a damaged journal could ask for it. */
+        if (x->funding.vout != in->funding.vout) f->same_tx++;                      /* RULE:SAME_TX_COUNTED */
+        return GZ_OK;
+    }
     memset(tmpp, 0, sizeof *tmpp);
     x = tmpp;
     memcpy(x->scope, in->scope, 32);

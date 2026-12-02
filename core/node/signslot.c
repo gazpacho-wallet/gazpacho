@@ -306,9 +306,18 @@ static gz_status_t sg_outcome(void *ctx, const gz_sign_outcome_t *o, gz_action_l
     int i = sg_slot(c, o->scope), eng;
     size_t start = out->count, used = out->used;
     gz_status_t st;
-    if (i < 0) { c->sg_lost++; return GZ_OK; }   /* the lobby has ended: nothing to tell it */
+    /* A member's Funding that does not reach its slot now: the acked factory is given at a tip after
+     * (gz_fd_acked_arm; review A of #137, M1) */
+    if (i < 0) {   /* the lobby has ended: nothing to tell it */
+        c->sg_lost++;
+        if (o->kind == GZ_SIGN_OUTCOME_FUNDING && c->fund_on) gz_fd_acked_arm(c);   /* RULE-NODE:ARM_LOST_FUNDING */
+        return GZ_OK;
+    }
     eng = ENG_SLOT0 + i;
-    if (c->busy[eng] || c->sg_defer) return sg_queue(c, o) ? GZ_OK : gz_c_bug(c, ENG_SIGN);
+    if (c->busy[eng] || c->sg_defer) {
+        if (o->kind == GZ_SIGN_OUTCOME_FUNDING && c->fund_on) gz_fd_acked_arm(c);   /* RULE-NODE:ARM_QUEUED_FUNDING */
+        return sg_queue(c, o) ? GZ_OK : gz_c_bug(c, ENG_SIGN);
+    }
     for (size_t k = 0; k < o->n_blamed && k < GZ_SIGN_MAX_PARTICIPANTS; k++) memcpy(c->sg_blamed + 33 * k, o->blamed[k], 33);
     int kind = (int)o->kind;
     /* H1 before the lobby saves Funding (14.2); a failed H1 gives the lobby Failed. */

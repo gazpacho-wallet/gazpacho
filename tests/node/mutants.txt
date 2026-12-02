@@ -270,7 +270,7 @@ sg-no-tip-refuses	core/node/signslot.c	if (!c->tip) return -1;	if (!c->tip) retu
 sg-may-ack-depth-zero	core/node/signslot.c	prm.depth[r->me - 1], c->tip	0, c->tip
 sg-may-ack-depth-deep	core/node/signslot.c	prm.depth[r->me - 1], c->tip	40, c->tip
 sg-outcome-to-member-failed	core/node/signslot.c	if (kind == GZ_SIGN_OUTCOME_FAILED) return GZ_OK;   /* a member waits for the host's cancel */	/* a member waits for the host's cancel */
-sg-outcome-not-queued	core/node/signslot.c	if (c->busy[eng] || c->sg_defer) return sg_queue(c, o) ? GZ_OK : gz_c_bug(c, ENG_SIGN);	(void)sg_queue;
+sg-outcome-not-queued	core/node/signslot.c	if (c->busy[eng] || c->sg_defer) {	if (0) {
 sg-begin-no-tip	core/node/signslot.c	if (!c->tip) return sg_refuse_begin(c, h, "sign-begin-refused-no-tip", out);	
 sg-timer-budget	core/node/timers.c	if (eng == ENG_SIGN) return 1;      /* the engine's one tick timer */	if (eng == ENG_SIGN) return 2;
 sg-init-without-secp	core/node/signslot.c	if (!c->cfg.secp || !c->cfg.sign_mem	if (!c->cfg.sign_mem
@@ -397,7 +397,6 @@ ls-alloc-ceiling-member	core/node/lobbyslot.c	    if (c->np.highest_index >= GZ_
 # untested sg-gate-digest-off: the AT_JOIN gate's digest compare (RULE-NODE:GATE_DIGEST) with the current terms changed behind an open gate; no test of tools/mutate-node.py's list reaches that case (CI run of #89). Follow-up test: #89's list
 # untested sg-accepted-only-off: the real engine's member builder (sg_build); the node's unit tests here run rounds through the signing stand-in (test_sign_outcome set), which never calls it. Follow-up test: #89's list
 # untested sg-outcome-to-member-failed: the real engine's outcome to a member slot (sg_deliver); the stand-in reports its own outcomes, so no unit test here reaches it. Follow-up test: #89's list
-# untested sg-outcome-not-queued: the real engine's outcome while the slot is busy or deferred (sg_queue); the stand-in never reports into a busy slot. Follow-up test: #89's list
 # --- #55's merge of main: the host's funds check (#80) and the join-ready factory key
 funds-open-unchecked	core/node/lobbyslot.c	    if (funds_refused(c, i, gz_fund_set_aside_sat(&s->lobby.h.terms), cmd, out, &st)) {	    if (0 && funds_refused(c, i, gz_fund_set_aside_sat(&s->lobby.h.terms), cmd, out, &st)) {
 funds-start-unchecked	core/node/lobbyslot.c	    if (funds_refused(c, i, aside, cmd, out, &st)) return st;	    if (0 && funds_refused(c, i, aside, cmd, out, &st)) return st;
@@ -433,11 +432,18 @@ exposure-settled-retaken	core/node/fundslot.c	if (!fd_exposure_open(c, i, &r, &o
 exposure-scan-from-zero	core/node/fundslot.c	start = n ? c->fd_exposure_next % n : 0;	start = 0;
 exposure-let-go-all	core/node/fundslot.c	/* RULE-NODE:EXPOSURE_LET_GO */\n        break;	/* RULE-NODE:EXPOSURE_LET_GO */
 # --- a round given up and taken up again (review of #133): the ack after a Retry still gives Funding
-revived-funding-gone	core/signing/signing.c	if (r->retry_told) report_of(e, GZ_SIGN_OUTCOME_FUNDING,	if (0) report_of(e, GZ_SIGN_OUTCOME_FUNDING,
-revived-funding-as-retry	core/signing/signing.c	if (r->retry_told) report_of(e, GZ_SIGN_OUTCOME_FUNDING,	if (r->retry_told) report_of(e, GZ_SIGN_OUTCOME_RETRY,
+revived-funding-gone	core/signing/signing.c	    if (r->retry_told)	    if (0)
+revived-funding-as-retry	core/signing/signing.c	report_of(e, GZ_SIGN_OUTCOME_FUNDING, r->def.outer_digest, r->check_id, r->attempt, r, 1, em);	report_of(e, GZ_SIGN_OUTCOME_RETRY, r->def.outer_digest, r->check_id, r->attempt, r, 1, em);
 revived-retry-not-told	core/signing/signing.c	if (kind == GZ_SIGN_OUTCOME_RETRY) r->retry_told = 1;	(void)kind;
 member-acked-not-followed	core/node/signslot.c	: gz_fd_member_acked(c, o, out);	: GZ_OK;
 acked-after-start-gone	core/node/fundslot.c	        if ((st = fd_acked_after_start(c, out, &given)) != GZ_OK) return st;	        (void)given;
 acked-after-start-any-state	core/node/fundslot.c	if (r->state != GZ_SIGN_ROUND_COMPLETE || fd_acked_followed(c, r)) continue;	if (r->state == GZ_SIGN_ROUND_FREE || fd_acked_followed(c, r)) continue;
 acked-after-start-never-cleared	core/node/fundslot.c	    c->fd_acked_scan = 0;   /* none left: until the next start */	    (void)0;
-acked-after-start-not-set	core/node/fundslot.c	c->fd_acked_scan = !c->cfg.host;	c->fd_acked_scan = 0;
+acked-after-start-not-set	core/node/fundslot.c	    c->fd_acked_scan = 1;\n    c->fd_acked_done = 0;	    c->fd_acked_scan = 0;\n    c->fd_acked_done = 0;
+acked-followed-no-pending	core/node/fundslot.c	    for (size_t i = 0; i < GZ_FUND_MAX_ENDED; i++)\n        if (c->fund->pending[i].used	    for (size_t i = 0; 0 && i < GZ_FUND_MAX_ENDED; i++)\n        if (c->fund->pending[i].used
+acked-after-start-unusable-stops	core/node/fundslot.c	if ((why = fd_acked_of(c, r, &in)) != NULL) return fd_line(	if ((why = fd_acked_of(c, r, &in)) != NULL) return c->fd_acked_scan = 0, fd_line(
+acked-after-start-and-exposures	core/node/fundslot.c	if (!given && (st = fd_follow_exposures(c, out)) != GZ_OK) return st;	if ((st = fd_follow_exposures(c, out)) != GZ_OK) return st;
+acked-once-gone	core/node/fundslot.c	if (c->fd_acked_done >> i & 1u) continue;	if (0) continue;
+acked-own-seat-gone	core/node/fundslot.c	            memcmp(l.local.key, r->def.participants[r->me].contribution_key, 33) != 0)	            0)
+arm-lost-funding-gone	core/node/signslot.c	if (o->kind == GZ_SIGN_OUTCOME_FUNDING && c->fund_on) gz_fd_acked_arm(c);   /* RULE-NODE:ARM_LOST_FUNDING */	(void)0;
+arm-queued-funding-gone	core/node/signslot.c	if (o->kind == GZ_SIGN_OUTCOME_FUNDING && c->fund_on) gz_fd_acked_arm(c);   /* RULE-NODE:ARM_QUEUED_FUNDING */	(void)0;
