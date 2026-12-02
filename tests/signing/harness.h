@@ -73,6 +73,9 @@ static int h_next(void *ctx, gz_stored_batch_t *b)
 static void h_rewind(void *ctx) { ((h_party_t *)ctx)->reader_at = 0; }
 
 static void h_fold(harness_t *h, const void *d, size_t n) { gz_sign_sha256_write(&h->tr, d, n); }
+/* "test_signing trace-scenario K": the transcript's structure, line by line, without bytes,
+ * identifiers or lengths (states, events, saves, messages, timers), to compare two worlds. */
+static FILE *h_trace;
 static void h_fold64(harness_t *h, uint64_t v)
 {
     uint8_t b[8];
@@ -93,6 +96,9 @@ static void h_snapshot(harness_t *h)
             const gz_sign_round_t *r = &e->rounds[k];
             if (r->state == GZ_SIGN_ROUND_FREE) { h_fold64(h, 0); continue; }
             uint8_t s[8] = {r->state, r->tier, r->ever_partial, r->me, r->why, r->tier_state[0], r->tier_state[1], (uint8_t)r->acked};
+            if (h_trace) fprintf(h_trace, "R %u %d st=%u tier=%u ep=%u me=%u why=%u ts=%u,%u acked=%llx blamed=%llx seq=%llu\n", (unsigned)g, k,
+                                 s[0], s[1], s[2], s[3], s[4], s[5], s[6], (unsigned long long)r->acked, (unsigned long long)r->blamed,
+                                 (unsigned long long)r->seq);
             h_fold(h, s, 8); h_fold(h, r->id, 4); h_fold64(h, r->blamed); h_fold64(h, r->seq); h_fold64(h, r->acked);
             h_fold64(h, r->nonces_len); h_fold64(h, r->tail_len);
             for (int i = 0; i < r->def.n_items; i++) {
@@ -108,6 +114,7 @@ static void h_apply(harness_t *h, uint32_t g, const gz_action_list_t *list)
     for (size_t k = 0; k < list->count; k++) {
         const gz_action_t *a = &list->slots[k];
         if (h->watch) h->watch(h, g, a);
+        if (h_trace) fprintf(h_trace, "A %u kind=%u\n", (unsigned)g, (unsigned)a->kind);
         h_fold64(h, (uint64_t)g << 8 | a->kind);
         if (a->kind == GZ_ACTION_SAVE) {
             h->p[g].batches++;
@@ -124,6 +131,7 @@ static void h_apply(harness_t *h, uint32_t g, const gz_action_list_t *list)
                 if (!rec->b) abort();
                 memcpy(rec->b, a->u.save.records[r].bytes.data, rec->len);
                 h_fold64(h, rec->type); h_fold(h, rec->b, rec->len);
+                if (h_trace) fprintf(h_trace, "S %u type=%08x\n", (unsigned)g, (unsigned)rec->type);
             }
         } else if (a->kind == GZ_ACTION_SEND) {
             /* Kept as the whole envelope, and its addressee as the party whose key the link names. */
@@ -133,6 +141,11 @@ static void h_apply(harness_t *h, uint32_t g, const gz_action_list_t *list)
             uint32_t peer = to < 0 ? 0xffffffffu : (uint32_t)to;
             if (!elen) abort();
             h_fold64(h, peer); h_fold(h, env, elen);
+            if (h_trace) {
+                gz_sign_msg_t tm;
+                int ab = h_kind_of(env, elen) == GZ_SIGN_MSG_ABORT && gz_sign_decode(env, elen, &tm);
+                fprintf(h_trace, "M %u->%u kind=%u reason=%d\n", (unsigned)g, (unsigned)peer, (unsigned)h_kind_of(env, elen), ab ? (int)tm.reason : -1);
+            }
             if (h->n_sent == h->cap_sent) {
                 h->cap_sent = h->cap_sent ? 2 * h->cap_sent : 256;
                 h->sent = realloc(h->sent, h->cap_sent * sizeof *h->sent);
@@ -158,9 +171,25 @@ static void h_apply(harness_t *h, uint32_t g, const gz_action_list_t *list)
             }
         } else if (a->kind == GZ_ACTION_SET_TIMER) {
             h_fold64(h, a->u.set_timer.timer_id); h_fold64(h, a->u.set_timer.delay_ms);
+            if (h_trace) fprintf(h_trace, "T %u id=%llx delay=%llu\n", (unsigned)g, (unsigned long long)a->u.set_timer.timer_id,
+                                 (unsigned long long)a->u.set_timer.delay_ms);
         }
     }
 }
+
+/* The outcomes party g gave its lobby since the counts o0 (host) and m0 (member): host with how many
+ * it blamed, member with whether it had released partial signatures. A macro, written out where it
+ * is used, as the other trace lines are: as a function, gcc's -Werror=nonnull refuses it in a test
+ * that never traces (test_signing_wb). */
+#define H_TRACE_OUTCOMES(h, g, o0, m0)                                                                       \
+    if (h_trace) {                                                                                         \
+        for (size_t k_ = (o0); (g) == 0 && k_ < (h)->builder.n_outcomes && k_ < 64; k_++)                     \
+            fprintf(h_trace, "O %u kind=%d blamed=%zu\n", (unsigned)(g), (h)->builder.outcomes[k_],           \
+                    (h)->builder.outcome_blamed[k_]);                                                       \
+        for (size_t k_ = (m0); (g) != 0 && k_ < (h)->builder.m_n_outcomes[g]; k_++)                           \
+            fprintf(h_trace, "O %u kind=%d released=%d\n", (unsigned)(g),                                    \
+                    k_ < 8 ? (h)->builder.m_outcomes[g][k_] : -1, k_ < 8 ? (h)->builder.m_released[g][k_] : -1);  \
+    }
 
 static gz_action_t h_slots[512];
 static uint8_t h_bytes[1u << 23];
@@ -169,10 +198,13 @@ static gz_status_t h_event(harness_t *h, uint32_t g, const gz_event_t *ev)
 {
     gz_action_list_t list;
     gz_action_list_init(&list, h_slots, 512, h_bytes, sizeof h_bytes);
+    size_t o0 = h->builder.n_outcomes, m0 = h->builder.m_n_outcomes[g];
     gz_status_t st = gz_sign_handle(h->p[g].e, ev, &list);
     w_keys_wiped(h->p[g].e);
     h->events++;
     h_fold64(h, 0xe7e7u); h_fold64(h, (uint64_t)g << 8 | ev->kind); h_fold64(h, (uint64_t)st);
+    if (h_trace) fprintf(h_trace, "E %u kind=%u st=%d\n", (unsigned)g, (unsigned)ev->kind, (int)st);
+    H_TRACE_OUTCOMES(h, g, o0, m0)
     if (st == GZ_OK) h_apply(h, g, &list); else h->errors++;
     h_snapshot(h);
     return st;
@@ -203,9 +235,12 @@ static gz_status_t h_start(harness_t *h, uint32_t g)
     int more = 1;
     gz_storage_reader_t r = {h_next, h_rewind, &h->p[g], h->p[g].incarnation, 0, {NULL, 0}};
     gz_action_list_init(&list, h_slots, 512, h_bytes, sizeof h_bytes);
+    size_t o0 = h->builder.n_outcomes, m0 = h->builder.m_n_outcomes[g];
     gz_status_t st = gz_sign_start(h->p[g].e, &r, &list, &more);
     w_keys_wiped(h->p[g].e);
     h_fold64(h, 0x5747u); h_fold64(h, g); h_fold64(h, (uint64_t)st);
+    if (h_trace) fprintf(h_trace, "B %u st=%d\n", (unsigned)g, (int)st);
+    H_TRACE_OUTCOMES(h, g, o0, m0)
     if (st == GZ_OK) h_apply(h, g, &list); else h->errors++;
     h_snapshot(h);
     return st;

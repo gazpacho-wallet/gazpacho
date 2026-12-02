@@ -213,7 +213,7 @@ State is kept **per round and per tier**. One tier's failure after an earlier ti
 | Nonces sent (tier t) | Holds secret nonces for tier t | Valid `round_all_nonces` → Signed (tier t). Deadline, invalid data, `round_abort`, or restart → **Aborted if no partial signature was ever sent in this round; otherwise Unfinished** |
 | Signed (tier t) | Partial signatures for tier t sent; exposure recorded | Valid tier result → Nonces sent (tier t+1), or Complete after the last tier. Step timeout, invalid result, `round_abort` → Unfinished |
 | Complete | Holds every tier result and `round_complete` | Ack sent → Awaiting funding |
-| Awaiting funding (creation) | Ack sent | Funding buried → Live. Funding deadline → Abandoned. A funding input spent elsewhere and buried → Dead |
+| Awaiting funding (creation) | Ack sent | Funding buried → Live. Funding deadline → Abandoned. A funding input spent elsewhere and buried → Dead. The host's `round_abort` (it gave the attempt up: section 10) changes none of these: it is saved with the round, and the member's lobby takes the next check (`messages.md` 7.9) |
 | Live | The factory is live (C11) | — |
 | Aborted | No partial signature was ever sent | Secret nonces erased; the identifier and items stay refused |
 | Unfinished | Partial signatures sent, result missing | Valid result (from `round_status_request` or a resend) → the state it completes. Unfinished deadline → for a creation round, **Abandoned** (there is nothing to exit); for other purposes, exit (section 10). A funding input spent elsewhere and buried → Dead |

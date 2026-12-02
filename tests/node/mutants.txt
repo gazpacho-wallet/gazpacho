@@ -226,7 +226,7 @@ c-lobby-record-ignored	core/node/composite.c	    if (area == GZ_AREA_LOBBY) retu
 c-slot-resume-skipped	core/node/composite.c	        if ((st = gz_c_resume(c, e, out, &more)) != GZ_OK) return st;\n        if (c->slots[i].state != SLOT_OPEN) return GZ_OK;	        if (c->slots[i].state != SLOT_OPEN) return GZ_OK;
 c-slot-not-marked-resumed	core/node/composite.c	        c->resumed[e] = 1;\n        return gz_c_release_held(c, e, out);	        return gz_c_release_held(c, e, out);
 c-sign-resume-after-lobbies	core/node/composite.c	        if ((st = gz_ss_resume(c, out, &more)) != GZ_OK) return st;\n        if (more) return GZ_OK;\n	
-h-no-after-step	core/node/handoff.c	    if (st == GZ_OK && eng >= ENG_SLOT0) st = gz_ls_after(c, eng - ENG_SLOT0, out);\n    if (st == GZ_OK && eng == ENG_SIGN) st = gz_sg_after(c, out);\n    if (st != GZ_OK) {\n        c->bracket_on = 0;\n        return st;\n    }\n    return bracket_end(c, out);\n}\n\n/* An engine's resume step	    if (st == GZ_OK && eng == ENG_SIGN) st = gz_sg_after(c, out);\n    if (st != GZ_OK) {\n        c->bracket_on = 0;\n        return st;\n    }\n    return bracket_end(c, out);\n}\n\n/* An engine's resume step
+h-no-after-step	core/node/handoff.c	    if (st == GZ_OK && eng >= ENG_SLOT0) st = gz_ls_after(c, eng - ENG_SLOT0, out);\n    if (st == GZ_OK && (eng == ENG_SIGN || eng == ENG_FUNDING)) st = gz_sg_after(c, out);	    if (st == GZ_OK && (eng == ENG_SIGN || eng == ENG_FUNDING)) st = gz_sg_after(c, out);	1
 # untested ls-closing-cap-unchecked: needs 65 lobbies ended during a round within one signing budget; the cap's arithmetic is the index's, which test_index reaches
 # equivalent ss-finished-check-begun-again: the lobbies never hand a finished check over again (their own saved outcome stops it), so the stand-in's second guard is not reached; lobby_handoff.h keeps the rule for the signing engine
 # --- T-P42-6: every engine held to its timer budget
@@ -418,3 +418,7 @@ set-aside-zero-taken	core/node/lobbyslot.c	    if (gz_fund_set_aside_sat(&s->lob
 join-key-early	core/node/lobbyslot.c	        if (memcmp(m->frozen ? m->frozen_digest : m->current_digest, s->gate_digest, 32) == 0 &&\n            c->cfg.keys.secret	        if (1 &&\n            c->cfg.keys.secret
 keys-old-epoch	core/node/signslot.c	    if (!host && epoch != (c->np.have_epoch ? c->np.epoch : 0)) return 0;	    if (0) return 0;
 stale-marked-late	core/node/composite.c	        if (!c->stale_marked) {	        if (0) {
+report-round-by-scope	core/node/fundslot.c	        if (memcmp(r->def.funding_txid, op->txid, 32) == 0 && r->def.funding_vout == op->vout) return r;   /* RULE-NODE:REPORT_BY_OUTPOINT */	        return r;   /* RULE-NODE:REPORT_BY_OUTPOINT */
+report-round-by-scope-only	core/node/fundslot.c	if ((r = gz_fd_round_of_funding(c, rep->scope, &rep->funding)) != NULL)	if ((r = gz_fd_round(c, NULL, rep->scope)) != NULL)
+report-round-any-state	core/node/fundslot.c	if (!fd_resolvable(r->state) || memcmp(r->def.outer_digest, scope, 32) != 0) continue;	if (r->state == GZ_SIGN_ROUND_FREE || memcmp(r->def.outer_digest, scope, 32) != 0) continue;
+report-exposed-any-state	core/node/fundslot.c	if (!fd_resolvable(x->state) || (x->has_scope	if (x->state == GZ_SIGN_ROUND_FREE || (x->has_scope
