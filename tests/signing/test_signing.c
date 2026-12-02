@@ -2061,6 +2061,60 @@ static void test_h11_unfinished(void)
     h_free(&h);
 }
 
+/* Review A of #124: an exposure record whose funding transaction does not parse gives its entry no
+ * inputs at the start, and H11 then fails closed: every next attempt sent to member 2 is refused,
+ * reason 6, though in this world each funding spends the previous one's input 0. Undamaged, the
+ * same run has member 2 sign the next attempt. */
+static void h11_after_load(int damage)
+{
+    harness_t h;
+    uint8_t id[32];
+    h_init(&h, 3);
+    CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);                       /* the world's fundings keep H11 */
+    memcpy(id, h_newest(&h, 0)->id, 32);
+    while (h.nq) {   /* member 1 never sends its partial signatures; member 2 sends its own */
+        if (h.q[0].from == 1 && h_kind_of(h.q[0].b, h.q[0].len) == GZ_SIGN_MSG_PARTIALS) h_drop_msg(&h, 0);
+        else h_deliver(&h, 0, 0);
+    }
+    /* member 2's exposure record: field 8, the funding transaction; its input count made 0 */
+    long at = -1;
+    for (size_t i = 0; i < h.p[2].n_recs; i++)
+        if (h.p[2].recs[i].type == GZ_SIGN_REC_EXPOSURE && h.p[2].recs[i].len > 34 && !memcmp(h.p[2].recs[i].b + 2, id, 32)) at = (long)i;
+    CHECK(at >= 0);
+    if (at >= 0 && damage) {
+        uint8_t *b = h.p[2].recs[at].b;
+        size_t len = h.p[2].recs[at].len, k = 0;
+        int done = 0;
+        while (k + 2 <= len && !done) {           /* type, then a one-byte length (every field before 8 is short) */
+            uint8_t type = b[k];
+            size_t l = b[k + 1], v = k + 2;
+            if (l >= 0xfd) { l = (size_t)b[k + 2] << 8 | b[k + 3]; v = k + 4; }
+            if (type == 8) { CHECK(l > 5 && b[v + 4] != 0); b[v + 4] = 0; done = 1; }
+            k = v + l;
+        }
+        CHECK(done);
+    }
+    CHECK(h_restart(&h, 2) == GZ_OK);
+    size_t nonces = h_count_kind(&h, 2, GZ_SIGN_MSG_NONCES);
+    for (uint32_t k = 0; k <= 4 * h.deadline_ticks && h_find(&h, 0, id)->state == GZ_SIGN_ROUND_ACTIVE; k++) {
+        h_tick(&h, 0);
+        flush_without(&h, 1, GZ_SIGN_MSG_PARTIALS);
+    }
+    if (damage) {
+        CHECK(next_attempts_refused(&h, id) >= 1);                   /* fail closed */
+        CHECK(h_count_kind(&h, 2, GZ_SIGN_MSG_NONCES) == nonces);
+    } else {
+        CHECK(h_count_kind(&h, 2, GZ_SIGN_MSG_NONCES) > nonces);     /* the control: member 2 signs the next attempt */
+    }
+    h_free(&h);
+}
+
+static void test_h11_unparsable_inputs(void)
+{
+    h11_after_load(0);
+    h11_after_load(1);
+}
+
 /* Mutants H78 and H79: what the host tells the next attempt about released
  * partial signatures (H11: a new funding outpoint after any release). None in
  * the nonce step; possible once a nonce set went out, though no tier is done;
@@ -2208,7 +2262,7 @@ int main(int argc, char **argv)
     SECTION("crashes", test_crashes());
     SECTION("restores", test_restores());
     SECTION("errors", (test_errors(), test_eviction_order(), test_restart_keeps_unfinished(), test_handoff_calls(), test_key_gone_mid_round(), test_abort_blame(), test_result_foreign_item(), test_proposal_scope(),
-                       test_blame_across_attempts(), test_deadline_abort(), test_proposal_too_long(), test_ack_signature(), test_acked_attempt_abandoned(), test_h11_member(), test_h11_unfinished(), test_other_tree_on_unresolved(), test_released(),
+                       test_blame_across_attempts(), test_deadline_abort(), test_proposal_too_long(), test_ack_signature(), test_acked_attempt_abandoned(), test_h11_member(), test_h11_unfinished(), test_h11_unparsable_inputs(), test_other_tree_on_unresolved(), test_released(),
                        test_message_scope(), test_early_partials(), test_bad_ack_rate(), test_many_rounds(g_quick ? 60 : 1000)));
     printf("  illegal-argument callbacks: %d\n", g_illegal);
     CHECK(g_illegal == 0);

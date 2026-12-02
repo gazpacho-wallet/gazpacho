@@ -222,6 +222,9 @@ typedef struct {
     gz_tree_import_t imp;
     gz_sign_t sign;
 } sg_mem_t;
+/* This covers sg_mem_t's own members only. Offsets deeper in (a field of the signing engine at a
+ * large offset) can make the same constant: the real guard is the isolation check itself, run on
+ * the sanitized build in CI (node_isolation, node_test_isolation, signing_isolation). */
 #define SG_MEM_OFFSET_OK(m) (offsetof(sg_mem_t, m) < 0x900000u || offsetof(sg_mem_t, m) > 0xa00000u)
 _Static_assert(SG_MEM_OFFSET_OK(fund) && SG_MEM_OFFSET_OK(tree) && SG_MEM_OFFSET_OK(imp) && SG_MEM_OFFSET_OK(sign),
                "no member of sg_mem_t at an offset whose negation reads as the vsyscall page (isolation check)");

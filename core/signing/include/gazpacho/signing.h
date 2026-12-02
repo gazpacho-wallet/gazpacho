@@ -342,6 +342,9 @@ typedef struct {
     uint64_t since_ms;              /* the keep clock when its exposure record was saved (the unfinished deadline counts from it) */
     uint8_t n_fin;                  /* its funding transaction's first inputs (the record's field 8), for H11 */
     uint8_t fin[GZ_SIGN_FUND_INPUTS_KEPT][36];
+    /* No purpose is kept: every round is a creation in Slice 1 (load_round refuses others), so H11 treats
+     * every unresolved entry as a creation attempt. TODO when rounds of other purposes arrive: save the
+     * purpose in the exposure record and check H11 against creation entries only. */
 } gz_sign_exposed_t;
 
 /* Host only: the next attempt after a failed one. `blamed` (bit i =

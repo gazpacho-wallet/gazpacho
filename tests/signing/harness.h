@@ -141,7 +141,11 @@ static void h_apply(harness_t *h, uint32_t g, const gz_action_list_t *list)
             uint32_t peer = to < 0 ? 0xffffffffu : (uint32_t)to;
             if (!elen) abort();
             h_fold64(h, peer); h_fold(h, env, elen);
-            if (h_trace) fprintf(h_trace, "M %u->%u kind=%u\n", (unsigned)g, (unsigned)peer, (unsigned)h_kind_of(env, elen));
+            if (h_trace) {
+                gz_sign_msg_t tm;
+                int ab = h_kind_of(env, elen) == GZ_SIGN_MSG_ABORT && gz_sign_decode(env, elen, &tm);
+                fprintf(h_trace, "M %u->%u kind=%u reason=%d\n", (unsigned)g, (unsigned)peer, (unsigned)h_kind_of(env, elen), ab ? (int)tm.reason : -1);
+            }
             if (h->n_sent == h->cap_sent) {
                 h->cap_sent = h->cap_sent ? 2 * h->cap_sent : 256;
                 h->sent = realloc(h->sent, h->cap_sent * sizeof *h->sent);
@@ -180,11 +184,20 @@ static gz_status_t h_event(harness_t *h, uint32_t g, const gz_event_t *ev)
 {
     gz_action_list_t list;
     gz_action_list_init(&list, h_slots, 512, h_bytes, sizeof h_bytes);
+    size_t o0 = h->builder.n_outcomes, m0 = h->builder.m_n_outcomes[g];
     gz_status_t st = gz_sign_handle(h->p[g].e, ev, &list);
     w_keys_wiped(h->p[g].e);
     h->events++;
     h_fold64(h, 0xe7e7u); h_fold64(h, (uint64_t)g << 8 | ev->kind); h_fold64(h, (uint64_t)st);
-    if (h_trace) fprintf(h_trace, "E %u kind=%u st=%d\n", (unsigned)g, (unsigned)ev->kind, (int)st);
+    if (h_trace) {
+        fprintf(h_trace, "E %u kind=%u st=%d\n", (unsigned)g, (unsigned)ev->kind, (int)st);
+        /* the outcomes this event gave the lobby (host: with how many blamed; member: whether released) */
+        for (size_t k = o0; g == 0 && k < h->builder.n_outcomes && k < 64; k++)
+            fprintf(h_trace, "O %u kind=%d blamed=%zu\n", (unsigned)g, h->builder.outcomes[k], h->builder.outcome_blamed[k]);
+        for (size_t k = m0; g != 0 && k < h->builder.m_n_outcomes[g]; k++)
+            fprintf(h_trace, "O %u kind=%d released=%d\n", (unsigned)g, k < 8 ? h->builder.m_outcomes[g][k] : -1,
+                    k < 8 ? h->builder.m_released[g][k] : -1);
+    }
     if (st == GZ_OK) h_apply(h, g, &list); else h->errors++;
     h_snapshot(h);
     return st;
