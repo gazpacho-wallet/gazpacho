@@ -434,7 +434,5 @@ exposure-scan-from-zero	core/node/fundslot.c	start = n ? c->fd_exposure_next % n
 exposure-let-go-all	core/node/fundslot.c	/* RULE-NODE:EXPOSURE_LET_GO */\n        break;	/* RULE-NODE:EXPOSURE_LET_GO */
 # --- signing.c: the host's round_abort to a member with partial signatures out (#123's S9; test_exposure_host_abort_signed)
 host-abort-signed-as-done	core/signing/signing.c	r->tier_state[r->tier] == GZ_SIGN_TIER_SIGNED ||	r->tier_state[r->tier] == GZ_SIGN_TIER_DONE ||
-host-abort-any-state	core/signing/signing.c	if (r->state == GZ_SIGN_ROUND_ACTIVE &&
-            (r->tier_state[r->tier] == GZ_SIGN_TIER_NONCES	if (1 &&
-            (r->tier_state[r->tier] == GZ_SIGN_TIER_NONCES
+host-abort-any-state	core/signing/signing.c	if (r->state == GZ_SIGN_ROUND_ACTIVE &&\n            (r->tier_state[r->tier] == GZ_SIGN_TIER_NONCES	if (1 &&\n            (r->tier_state[r->tier] == GZ_SIGN_TIER_NONCES
 host-abort-unsigned	core/signing/signing.c	if (!signed_by(e, m, r->def.participants[0].contribution_key)) break;	(void)0;
