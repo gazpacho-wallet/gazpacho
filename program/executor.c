@@ -532,11 +532,17 @@ static void execute(void *ctx, const gz_action_t *a)
         /* The host's funding fault switches (faults.h): a broadcast they hold is not sent. */
         if (gzp_fault_broadcast(ex->chain, ex->opt, a->u.broadcast.tx.data, a->u.broadcast.tx.len)) break;
 #endif
-        chain_answer(ex, gzp_chain_broadcast(ex->chain, a->u.broadcast.tx.data, a->u.broadcast.tx.len),
+        chain_answer(ex, gzp_chain_broadcast(ex->chain, a->u.broadcast.tx.data, a->u.broadcast.tx.len, NULL),
                      "chain-backlog-full");
 #ifdef GZP_TEST_BUILD
         if (!ex->fatal) gzp_fault_after_broadcast(ex->chain, ex->opt, a->u.broadcast.tx.data, a->u.broadcast.tx.len);
 #endif
+        break;
+    case GZ_ACTION_BROADCAST_PACKAGE:
+        chain_answer(ex, gzp_chain_broadcast_package(ex->chain, a->u.broadcast_package.txs.data,
+                                                     a->u.broadcast_package.txs.len,
+                                                     a->u.broadcast_package.parent_len),
+                     "chain-backlog-full");
         break;
     case GZ_ACTION_WATCH_TX: {
         char hex[65];
@@ -544,7 +550,7 @@ static void execute(void *ctx, const gz_action_t *a)
         gzp_log("watch-tx txid=%s depth=%u", hex, (unsigned)a->u.watch_tx.depth);
         /* BUSY is held and asked again (gzp_chain_retry); -1 is a refusal
          * that cannot be retried, or a full backlog: fatal, never ignored. */
-        chain_answer(ex, gzp_chain_watch_tx(ex->chain, a->u.watch_tx.txid, a->u.watch_tx.depth),
+        chain_answer(ex, gzp_chain_watch_tx(ex->chain, a->u.watch_tx.txid, a->u.watch_tx.depth, a->u.watch_tx.gen),
                      "chain-watch-refused");
         break;
     }
@@ -554,7 +560,8 @@ static void execute(void *ctx, const gz_action_t *a)
         gzp_log("watch-outpoint txid=%s vout=%u depth=%u", hex,
                 (unsigned)a->u.watch_outpoint.outpoint.vout, (unsigned)a->u.watch_outpoint.depth);
         chain_answer(ex, gzp_chain_watch_outpoint(ex->chain, a->u.watch_outpoint.outpoint.txid,
-                                                  a->u.watch_outpoint.outpoint.vout, a->u.watch_outpoint.depth),
+                                                  a->u.watch_outpoint.outpoint.vout, a->u.watch_outpoint.depth,
+                                                  a->u.watch_outpoint.gen),
                      "chain-watch-refused");
         break;
     }
@@ -958,7 +965,7 @@ static void test_line(gzp_exec_t *ex, char *line)
         if (!tx) abort();
         if (gzp_unhex(a1, strlen(a1), tx, n)) {
             gzp_log("test-chain-broadcast len=%zu", n);
-            chain_answer(ex, gzp_chain_broadcast(ex->chain, tx, n), "chain-backlog-full");
+            chain_answer(ex, gzp_chain_broadcast(ex->chain, tx, n, NULL), "chain-backlog-full");
         } else {
             gzp_log("test-command bad line");
         }
@@ -1490,6 +1497,12 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     if (!ex->sign_mem && !(ex->sign_mem = malloc(gz_node_sign_size()))) abort();
     cfg.sign_mem = ex->sign_mem;
     cfg.sign_mem_size = gz_node_sign_size();
+    /* The exit engines' memory (P4: leaving alone), the same way; zeroed at each start, which
+     * rebuilds every exit from the journal. */
+    if (!ex->exit_mem && !(ex->exit_mem = malloc(gz_node_exit_size()))) abort();
+    memset(ex->exit_mem, 0, gz_node_exit_size());
+    cfg.exit_mem = ex->exit_mem;
+    cfg.exit_mem_size = gz_node_exit_size();
     cfg.tip = (uint32_t)ex->opt->tip;
     cfg.host_funding = GZ_HOST_FUNDING_AUTO;
     cfg.wallet = ex->wallet_port; /* the host's coins (wport.h; P4.6) */

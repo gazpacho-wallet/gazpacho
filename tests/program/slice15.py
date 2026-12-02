@@ -22,13 +22,21 @@ Every fee is 0.1 sat/vB. Exits 77 (skipped) without bitcoind.
       Nobody judges the factory abandoned, dead or late. (The clock half of
       step 2, the deadline estimate advancing with real time while the tip
       is frozen, needs about 15 minutes of real time and is not run here.)
+
+  B1 (audit A of P3; P4, leaving alone): the factory goes Live, every
+      member saving its exit plan from its signing engine's records; the
+      host is killed; a member at depth 2, then (a second factory) one at
+      depth 3, leaves alone through the node's command. Only that member's
+      path appears on chain, its txids are the held tree's, the path and its
+      anchor children balance to the satoshi, and every step ends buried.
 """
+import json
 import os
 import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from gzp_harness import kill_all  # noqa: E402
+from gzp_harness import cmd, kill_all  # noqa: E402
 import regtest_kit as rk  # noqa: E402
 import slice1  # noqa: E402
 from lobby import started  # noqa: E402
@@ -135,6 +143,120 @@ def s13(exe, work, rt):
         hider.stop()
 
 
+def tx_full(rt, txid):
+    """getrawtransaction with prevouts (verbosity 2), or {}."""
+    try:
+        return rt.cli("getrawtransaction", txid, "2")
+    except RuntimeError:
+        return {}
+
+
+def sat(btc):
+    return int(round(float(btc) * 100000000))
+
+
+B1_FUNDED_SAT = 20000000   # 0.2 coins: a factory of up to sixteen members
+
+
+def b1(exe, work, rt, depth, n_members):
+    """B1 (audit A of P3; P4): with the host killed after Live, one member
+    leaves alone at `depth`. Only its path appears on chain, each step's txid
+    is the held tree's (the plan made at Live from the signing engine's
+    records), the chain's ledger of the path balances to the satoshi, and
+    every step ends buried."""
+    name = "B1 depth %d" % depth
+    w = slice1.ChainWorld(exe, work, "b1d%d" % depth, rt)
+    tick = ("--test-sign-tick-ms", "100")
+    try:
+        addr = w.host_address()
+        if not check(addr is not None, "%s: the host's first receive address" % name):
+            return
+        rt.pay(addr, B1_FUNDED_SAT)
+        h = w.host(*tick)
+        if not check(started(h) and w.hkey is not None, "%s: the host starts on regtest" % name):
+            return
+        check(h.wait_for(r"wallet-coins count=1 total_sat=%d" % B1_FUNDED_SAT, timeout=60) is not None,
+              "%s: the host's wallet port finds its coin" % name)
+        t = slice1.Terms(w.hkey, 900, target=n_members, minimum=n_members)   # the lobby starts when full
+        w.open(h, t)
+        names = ["m%d" % (i + 1) for i in range(n_members)]
+        ms = {n: w.member(n, "--member-signing", "auto", *tick) for n in names}
+        check(all(started(m) for m in ms.values()), "%s: %d members start" % (name, n_members))
+        for n in names:
+            w.join(ms[n], t)
+        check(slice1.state(h, t, "host", slice1.FUNDING, timeout=300), "%s: the round is signed" % name)
+        check(slice1.bury(rt, [h] + list(ms.values()), t, timeout=180), "%s: every party goes Live" % name)
+        # The plan each member made at Live, from its signing engine's records.
+        plans = {}
+        for n, m in ms.items():
+            hit = m.wait_for(r"exit-plan scope=%s steps=(\d+)" % t.tag, timeout=30)
+            if hit:
+                steps = int(hit.group(1))
+                path = []
+                for i in range(steps):
+                    s = m.wait_for(r"exit-plan-step scope=%s i=%d txid=([0-9a-f]{64})" % (t.tag, i), timeout=5)
+                    path.append(s.group(1) if s else None)
+                plans[n] = path
+        check(len(plans) == n_members, "%s: every member saved its plan at Live (%d of %d)" % (name, len(plans), n_members))
+        who = [n for n, p in plans.items() if len(p) == depth + 2]
+        if not check(bool(who), "%s: a member at depth %d" % (name, depth)):
+            return
+        m1n = who[0]
+        m1, path = ms[m1n], plans[m1n]
+        others = set()
+        for n, p in plans.items():
+            others.update(x for x in p if x)
+        # The host is gone after Live.
+        kill_all([h])
+        rt.mine(1)                                   # a tip after the host is gone
+        time.sleep(2)
+        mark = m1.mark()
+        m1.send(cmd(0x0702, (12, t.scope)))
+        res = m1.wait_for(r"command-result id=\S* status=(\d+)", timeout=30, start=mark)
+        check(res is not None and res.group(1) == "202", "%s: %s leaves alone (202; got %s)"
+              % (name, m1n, res.group(0) if res else "nothing"))
+        # One block at a time until its exit ends with its path buried.
+        end = time.time() + 600
+        while time.time() < end and not slice1.has(m1, r"exit_ended"):
+            rt.mine(1)
+            time.sleep(2)
+        check(slice1.has(m1, r"exit_ended") and not slice1.has(m1, r"unexplained_spend"),
+              "%s: %s's exit ends (tree path done), no unexplained spend" % (name, m1n))
+        # Only m1's path, its txids the held tree's, each buried.
+        on_chain = {}
+        for x in sorted(others):
+            tx = tx_full(rt, x)
+            if tx and tx.get("confirmations", 0) > 0:
+                on_chain[x] = tx
+        check(set(on_chain) == set(path), "%s: on chain exactly %s's path (%d of %d)"
+              % (name, m1n, len(set(on_chain) & set(path)), len(path)))
+        check(all(on_chain.get(x, {}).get("confirmations", 0) >= 6 for x in path),
+              "%s: every step buried (%s)" % (name, ",".join(str(on_chain.get(x, {}).get("confirmations", 0)) for x in path)))
+        # The ledger: the path and its anchor children, taken together: what
+        # enters from outside (the funding output) equals what they leave
+        # unspent plus every fee they paid, to the satoshi.
+        txs = [on_chain[x] for x in path if x in on_chain]
+        if check(len(txs) == len(path), "%s: every step fetched" % name):
+            for tx in list(txs):
+                for o in tx["vout"]:
+                    if o["scriptPubKey"]["hex"] == "51024e73":
+                        sp = rt.cli("gettxspendingprevout", json.dumps([{"txid": tx["txid"], "vout": o["n"]}]))
+                        if sp and sp[0].get("spendingtxid"):
+                            txs.append(tx_full(rt, sp[0]["spendingtxid"]))
+            made = {(tx["txid"], o["n"]) for tx in txs for o in tx["vout"]}
+            spent = {(v["txid"], v["vout"]) for tx in txs for v in tx["vin"]}
+            enter = sum(sat(v["prevout"]["value"]) for tx in txs for v in tx["vin"] if (v["txid"], v["vout"]) not in made)
+            left = sum(sat(o["value"]) for tx in txs for o in tx["vout"] if (tx["txid"], o["n"]) not in spent)
+            fees = sum(sat(tx.get("fee", 0)) for tx in txs)
+            check(enter == left + fees and enter > 0,
+                  "%s: the ledger balances (in %d = unspent %d + fees %d)" % (name, enter, left, fees))
+        check(not any(slice1.has(p, r"fatal|repair") for p in ms.values()), "%s: no fatal or repair line" % name)
+        w.clean(name)
+    finally:
+        w.stop()
+        kill_all(w.procs)
+
+
 def main():
     exe, work = sys.argv[1], sys.argv[2]
     bindir = sys.argv[3] if len(sys.argv) > 3 and sys.argv[3] else os.environ.get("GZ_BITCOIN_BIN", "")
@@ -145,6 +267,8 @@ def main():
     rt = slice1.Regtest(bindir, work)
     try:
         s13(exe, work, rt)
+        b1(exe, work, rt, 2, 4)
+        b1(exe, work, rt, 3, int(os.environ.get("GZ_B1_DEPTH3_MEMBERS", "16")))
     finally:
         rt.stop()
     return check.result("program_slice15", work)

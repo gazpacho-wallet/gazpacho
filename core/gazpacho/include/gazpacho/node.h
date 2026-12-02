@@ -101,7 +101,7 @@
 #include "gazpacho/ports.h"
 
 /* The list one node call may fill, at most (see SIZING). */
-#define GZ_NODE_LIST_ACTIONS 768   /* with the signing engine's worst step (P4.3) */
+#define GZ_NODE_LIST_ACTIONS 1152  /* with the signing engine's worst step (P4.3) and the exit engines' (P4) */
 #define GZ_NODE_LIST_BYTES   (4096u * 1024u)   /* with the signing engine's worst step (P4.3) */
 
 /* Timers the node may have set at once: the program's table holds this many.
@@ -112,6 +112,18 @@
  * ended lobbies whose rounds are still held (composite-node.md 2.4). */
 #define GZ_NODE_MAX_SLOTS 8
 #define GZ_NODE_MAX_TOMBSTONES 64
+
+/* Factory exits at once (the exit engine's tree half, P4; owner decision
+ * 2026-12-02): each a gz_xe_t (core/exit) in the caller's exit memory. */
+#define GZ_NODE_MAX_EXITS 4
+/* The plans the node holds: one per member factory gone Live, started or
+ * not (review of #135, H2), in exit memory of up to this many gz_xe_t; an
+ * exit that ends gives its place back. GZ_NODE_MAX_EXITS bounds the exits
+ * STARTED at once (their watches are the budget below). */
+#define GZ_NODE_EXIT_PLANS 16
+/* The deepest member path the watch budget is sized for: D = 8, past any
+ * tree of 256 members the terms allow. */
+#define GZ_NODE_EXIT_MAX_DEPTH 8u
 
 /* Connections a host's node holds at once (composite-node.md section 3). ONE
  * NUMBER for the three tables: the node part's, the program's adapter's and
@@ -124,6 +136,8 @@
 #define GZ_AREA_ROUND     0x0002u
 #define GZ_AREA_FUNDING   0x0003u
 #define GZ_AREA_NODE      0x0004u
+#define GZ_AREA_EXIT      0x0007u   /* the exit engine (spec/exit.md 6.8; journal.md 9.1) */
+#define GZ_AREA_WATCH     0x0008u   /* its spend_seen records */
 #define GZ_AREA_API       0x000du
 #define GZ_AREA_TEST      0x7e57u
 #define GZ_AREA_TEST2     0x7e58u
@@ -294,6 +308,12 @@ typedef struct {
      * that never signs (the simulator's, most unit tests') does not carry it. */
     void *sign_mem;
     size_t sign_mem_size;
+    /* The exit engines' memory (P4: about 0.6 MB each, GZ_NODE_MAX_EXITS of
+     * them), the caller's, at least gz_node_exit_size() bytes, suitably
+     * aligned, for the node's whole life. NULL: no exit engine; leave-alone
+     * then answers 503 exit_unavailable. */
+    void *exit_mem;
+    size_t exit_mem_size;
     gz_key_port_t keys;                /* per-lobby keys and the host key */
     gz_host_funding_t host_funding;    /* composite-node.md 12.1; AUTO by default */
     /* Host: the funding engine's wallet port (a gz_wallet_port_t, funding.h),
@@ -324,6 +344,8 @@ typedef struct gz_node gz_node_t;
 size_t gz_node_size(void);
 /* The signing engine's memory a node with the engine needs (gz_node_config_t.sign_mem). */
 size_t gz_node_sign_size(void);
+/* The exit engines' memory a node with them needs (gz_node_config_t.exit_mem). */
+size_t gz_node_exit_size(void);
 
 /* Prepare a node. `ports` and `cfg` are copied. `incarnation` is the one its
  * runner was given (runner.h).
@@ -408,9 +430,14 @@ gz_status_t gz_node_error_status(const gz_node_t *node);
 /* The most watches a node asks for at once, over all its engines (action.h,
  * WATCHES). A chain backend must hold at least this many: the program checks
  * it at build time (program/pchain.c). */
-#define GZ_NODE_MAX_WATCHES 128
+#define GZ_NODE_MAX_WATCHES 248
 /* Of them, the funding engine's budget (core/funding, GZ_FUND_MAX_WATCHES:
  * task T-P45-1). */
 #define GZ_NODE_FUNDING_WATCHES 64
+/* And the exit engines' (P4): per member exit, each step's input and anchor
+ * and the txid watch a failed input adds, 3 (D + 2) at the deepest D. MEMBER
+ * EXITS ONLY: the host's recovery (P5) watches a whole tree, which no static
+ * budget holds, and needs its own design (docs/notes/p4-exit-wiring.md). */
+#define GZ_NODE_EXIT_WATCHES (GZ_NODE_MAX_EXITS * 3u * (GZ_NODE_EXIT_MAX_DEPTH + 2u))
 
 #endif

@@ -49,3 +49,9 @@ old-sweep-foreign ## exit_engine.c ## return !our_sweep(x, f->spender); ## retur
 old-sweep-forgotten ## exit_engine.c ## remember_old(x, s->txid); ## (void)0;
 anchor-gates ## exit_engine.c ## f->gate = kind != K_ANCHOR; ## f->gate = 1;
 sequence-bit31 ## exit_engine.c ## (seq == 0xffffffffu || !(seq & 0x80000000u)) ## (seq == 0xffffffffu)
+refused-every-broadcast ## exit_engine.c ## if (x->st[i].refused_tip_known && x->st[i].refused_tip == x->tip) return GZ_OK; ## (void)0;
+child-refusal-ignored ## exit_engine.c ## memcmp(x->plan.step[i].child_txid, c->txid, 32) != 0) ## 1)
+m1-unknown-ends ## exit_engine.c ## if ((st = at_risk(x, i, out)) != GZ_OK) return st;\n            }\n        } ## return end_exit(x, GZ_XE_END_UNEXPLAINED, out);\n            }\n        }
+m1-failed-root-ends ## exit_engine.c ## if ((st = at_risk(x, i, out)) != GZ_OK) return st;\n        } else if ## return end_exit(x, GZ_XE_END_UNEXPLAINED, out);\n        } else if
+m1-failed-not-s2 ## exit_engine.c ## if (p->node[node].cltv != 0) return end_exit(x, GZ_XE_END_HOST_TIMEOUT, out); ## if (p->node[node].cltv != 0) return end_exit(x, GZ_XE_END_UNEXPLAINED, out);
+m1-at-risk-every-tip ## exit_engine.c ## x->st[i].at_risk = 1; ## x->st[i].at_risk = 0;
