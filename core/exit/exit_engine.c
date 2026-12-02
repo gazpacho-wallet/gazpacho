@@ -1473,7 +1473,11 @@ static gz_status_t on_refused(gz_xe_t *x, const gz_chain_event_t *c, gz_action_l
 {
     if (!x->have_plan || !x->started || x->ended) return GZ_OK;
     for (size_t i = 0; i < x->plan.n_steps; i++) {
-        if (memcmp(x->plan.node[x->plan.step[i].node].txid, c->txid, 32) != 0) continue;
+        /* The step, or its anchor-only child (review of #130, L-a: a child
+         * refused at every tip, the step accepted, is held back too, 5.4). */
+        if (memcmp(x->plan.node[x->plan.step[i].node].txid, c->txid, 32) != 0 &&
+            memcmp(x->plan.step[i].child_txid, c->txid, 32) != 0)
+            continue;
         if (++x->st[i].refused >= (x->plan.c.A ? x->plan.c.A : 1) && !x->st[i].held) {
             x->st[i].held = 1;
             return log_note(x, out, "exit_step_held_back");

@@ -91,6 +91,11 @@ typedef struct {
         uint64_t id;
         uint8_t *txs;
         size_t len, parent_len;
+        /* In the fallback: the parent's broadcast id. The child is handed to
+         * the worker only once that broadcast's final result is in (review of
+         * #130, M-a: the worker runs its jobs by slot, not by age). */
+        int fallback;
+        uint64_t parent_id;
     } pkgs[GZ_CHAINW_MAX_BROADCASTS];
     size_t n_pkgs;
     /* A package's second result (the child's), waiting for gzp_chain_take. */
