@@ -222,33 +222,79 @@ static gz_status_t fd_acked_call(gz_node_t *c, void *a, gz_action_list_t *out)
     return gz_fund_member_acked(c->fund, (const gz_fund_acked_in_t *)a, out);
 }
 
-gz_status_t gz_fd_member_acked(gz_node_t *c, const gz_sign_outcome_t *o, gz_action_list_t *out)
+/* What the funding engine takes of a member's acked round r, into *in (its funding transaction borrowed
+ * from c->fd_prop); NULL, or the line that says why not. */
+static const char *fd_acked_of(gz_node_t *c, const gz_sign_round_t *r, gz_fund_acked_in_t *in)
 {
-    const gz_sign_round_t *r = gz_fd_round(c, o->round_id, o->scope);
-    gz_fund_acked_in_t in;
     gz_bytes_t tx;
     uint16_t have = 0;
-    if (!c->fund_on) return GZ_OK;
-    if (!r || !fd_proposed_tx(c, r, &tx)) return fd_line(c, out, "fund-acked-no-round", o->scope, NULL, 0);
     uint8_t depth = 0;
+    if (!r || !fd_proposed_tx(c, r, &tx)) return "fund-acked-no-round";
     if (!gz_sg_own_depth(c, r, &depth))      /* the round's own depth (review B of PR 52, M1): fail closed */
-        return fd_line(c, out, "fund-acked-no-depth", o->scope, NULL, 0);
-    memset(&in, 0, sizeof in);
-    memcpy(in.scope, o->scope, 32);
-    in.funding_tx = tx.data;
-    in.funding_tx_len = tx.len;
-    memcpy(in.funding.txid, r->def.funding_txid, 32);
-    in.funding.vout = r->def.funding_vout;
-    in.amount = r->def.funding_amount;
-    memcpy(in.script, r->def.funding_script, 34);
-    in.ack_tip = r->ack_tip;
-    in.end_height = r->def.end_height;
-    in.own_depth = depth;
+        return "fund-acked-no-depth";
+    memset(in, 0, sizeof *in);
+    memcpy(in->scope, r->def.outer_digest, 32);
+    in->funding_tx = tx.data;
+    in->funding_tx_len = tx.len;
+    memcpy(in->funding.txid, r->def.funding_txid, 32);
+    in->funding.vout = r->def.funding_vout;
+    in->amount = r->def.funding_amount;
+    memcpy(in->script, r->def.funding_script, 34);
+    in->ack_tip = r->ack_tip;
+    in->end_height = r->def.end_height;
+    in->own_depth = depth;
     for (uint16_t i = 0; i < r->def.n_items; i++) have += r->have_final[i] ? 1 : 0;
-    in.whole_tree = have == r->def.n_items;
-    in.exit = gz_exit_signet();
-    in.deadline_blocks = 36;   /* Slice 1 (terms.md; safety-rule.md 12) */
+    in->whole_tree = have == r->def.n_items;
+    in->exit = gz_exit_signet();
+    in->deadline_blocks = 36;   /* Slice 1 (terms.md; safety-rule.md 12) */
+    return NULL;
+}
+
+gz_status_t gz_fd_member_acked(gz_node_t *c, const gz_sign_outcome_t *o, gz_action_list_t *out)
+{
+    gz_fund_acked_in_t in;
+    const char *why;
+    if (!c->fund_on) return GZ_OK;
+    if ((why = fd_acked_of(c, gz_fd_round(c, o->round_id, o->scope), &in)) != NULL) return fd_line(c, out, why, o->scope, NULL, 0);
     return fd_nested(c, ENG_FUNDING, fd_acked_call, &in, out);
+}
+
+/* 1 if the funding engine follows round r's funding as an acked factory: in its table, or past it
+ * (followed to its deadline only). */
+static int fd_acked_followed(const gz_node_t *c, const gz_sign_round_t *r)
+{
+    for (size_t i = 0; i < GZ_FUND_MAX_FACTORIES; i++) {
+        const gz_fund_factory_t *x = &c->fund->fac[i];
+        if (x->used && memcmp(x->funding.txid, r->def.funding_txid, 32) == 0 && x->funding.vout == r->def.funding_vout) return 1;
+    }
+    for (size_t i = 0; i < GZ_FUND_MAX_ENDED; i++)
+        if (c->fund->pending[i].used && memcmp(c->fund->pending[i].funding.txid, r->def.funding_txid, 32) == 0 &&
+            c->fund->pending[i].funding.vout == r->def.funding_vout)
+            return 1;
+    return 0;
+}
+
+/* After a start, at each tip until none is left: a held round the member acked (Complete) whose acked
+ * factory the funding engine does not follow is given to it again, from the round, one per tip (the
+ * funding engine's step bound). The ack and the lobby's Funding are saved in one batch, the funding
+ * engine's funding_status in the next (its own area): a node stopped between the two holds the round
+ * Complete and its lobby Funding, and without this nothing would follow the factory, so its burial
+ * would never make it Live (C11 from the member's own ack; review of #133). Never a round not acked. A
+ * round the funding engine cannot take (no proposal, no depth) is passed over. 1 in *given if one was. */
+static gz_status_t fd_acked_after_start(gz_node_t *c, gz_action_list_t *out, int *given)
+{
+    gz_fund_acked_in_t in;
+    *given = 0;
+    if (!c->fd_acked_scan) return GZ_OK;
+    for (size_t i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) {
+        const gz_sign_round_t *r = &c->sign->rounds[i];
+        if (r->state != GZ_SIGN_ROUND_COMPLETE || fd_acked_followed(c, r)) continue;   /* RULE-NODE:ACKED_AFTER_START */
+        if (fd_acked_of(c, r, &in) != NULL) continue;
+        *given = 1;
+        return gz_fund_member_acked(c->fund, &in, out);
+    }
+    c->fd_acked_scan = 0;   /* none left: until the next start */
+    return GZ_OK;
 }
 
 /* ---- the report hook ------------------------------------------------------------- */
@@ -387,9 +433,11 @@ static gz_status_t fd_ops_handle(void *e, const gz_event_t *ev, gz_action_list_t
 {
     gz_node_t *c = e;
     gz_status_t st;
-    if (!c->cfg.host && c->sign_on && ev->kind == GZ_EVENT_CHAIN && ev->u.chain.kind == GZ_CHAIN_NEW_TIP &&
-        (st = fd_follow_exposures(c, out)) != GZ_OK)
-        return st;
+    int given = 0;
+    if (!c->cfg.host && c->sign_on && ev->kind == GZ_EVENT_CHAIN && ev->u.chain.kind == GZ_CHAIN_NEW_TIP) {
+        if ((st = fd_acked_after_start(c, out, &given)) != GZ_OK) return st;
+        if (!given && (st = fd_follow_exposures(c, out)) != GZ_OK) return st;   /* one change per tip */
+    }
     return gz_fund_handle(c->fund, ev, out);
 }
 

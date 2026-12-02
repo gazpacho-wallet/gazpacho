@@ -422,13 +422,13 @@ report-round-by-scope	core/node/fundslot.c	        if (memcmp(r->def.funding_txi
 report-round-by-scope-only	core/node/fundslot.c	if ((r = gz_fd_round_of_funding(c, rep->scope, &rep->funding)) != NULL)	if ((r = gz_fd_round(c, NULL, rep->scope)) != NULL)
 report-round-any-state	core/node/fundslot.c	if (!fd_resolvable(r->state) || memcmp(r->def.outer_digest, scope, 32) != 0) continue;	if (r->state == GZ_SIGN_ROUND_FREE || memcmp(r->def.outer_digest, scope, 32) != 0) continue;
 report-exposed-any-state	core/node/fundslot.c	if (!fd_resolvable(x->state) || (x->has_scope	if (x->state == GZ_SIGN_ROUND_FREE || (x->has_scope
-exposure-not-followed	core/node/fundslot.c	        (st = fd_follow_exposures(c, out)) != GZ_OK)	        (st = GZ_OK) != GZ_OK)
+exposure-not-followed	core/node/fundslot.c	if (!given && (st = fd_follow_exposures(c, out)) != GZ_OK) return st;	if (!given && (st = GZ_OK) != GZ_OK) return st;
 exposure-complete-followed	core/node/fundslot.c	return (st == GZ_SIGN_ROUND_UNFINISHED || st == GZ_SIGN_ROUND_ABANDONED) && x->n_fin > 0;	return st != GZ_SIGN_ROUND_FREE && x->n_fin > 0;
 exposure-no-inputs	core/node/fundslot.c	return (st == GZ_SIGN_ROUND_UNFINISHED || st == GZ_SIGN_ROUND_ABANDONED) && x->n_fin > 0;	return st == GZ_SIGN_ROUND_UNFINISHED || st == GZ_SIGN_ROUND_ABANDONED;
 exposure-all-per-tip	core/node/fundslot.c	if (given || !room) {	if (!room) {
 exposure-asked-while-full	core/node/fundslot.c	if (given || !room) {	if (given) {
 exposure-not-let-go	core/node/fundslot.c	if ((s = gz_fund_member_unexpose(c->fund, &o, out)) != GZ_OK) return s;	(void)0;
-exposure-any-chain-event	core/node/fundslot.c	ev->kind == GZ_EVENT_CHAIN && ev->u.chain.kind == GZ_CHAIN_NEW_TIP &&	ev->kind == GZ_EVENT_CHAIN &&
+exposure-any-chain-event	core/node/fundslot.c	ev->kind == GZ_EVENT_CHAIN && ev->u.chain.kind == GZ_CHAIN_NEW_TIP) {	ev->kind == GZ_EVENT_CHAIN) {
 exposure-settled-retaken	core/node/fundslot.c	if (!fd_exposure_open(c, i, &r, &o) || gz_fund_exposed_known(c->fund, &o)) continue;	if (!fd_exposure_open(c, i, &r, &o)) continue;
 exposure-scan-from-zero	core/node/fundslot.c	start = n ? c->fd_exposure_next % n : 0;	start = 0;
 exposure-let-go-all	core/node/fundslot.c	/* RULE-NODE:EXPOSURE_LET_GO */\n        break;	/* RULE-NODE:EXPOSURE_LET_GO */
@@ -437,3 +437,7 @@ revived-funding-gone	core/signing/signing.c	if (r->retry_told) report_of(e, GZ_S
 revived-funding-as-retry	core/signing/signing.c	if (r->retry_told) report_of(e, GZ_SIGN_OUTCOME_FUNDING,	if (r->retry_told) report_of(e, GZ_SIGN_OUTCOME_RETRY,
 revived-retry-not-told	core/signing/signing.c	if (kind == GZ_SIGN_OUTCOME_RETRY) r->retry_told = 1;	(void)kind;
 member-acked-not-followed	core/node/signslot.c	: gz_fd_member_acked(c, o, out);	: GZ_OK;
+acked-after-start-gone	core/node/fundslot.c	        if ((st = fd_acked_after_start(c, out, &given)) != GZ_OK) return st;	        (void)given;
+acked-after-start-any-state	core/node/fundslot.c	if (r->state != GZ_SIGN_ROUND_COMPLETE || fd_acked_followed(c, r)) continue;	if (r->state == GZ_SIGN_ROUND_FREE || fd_acked_followed(c, r)) continue;
+acked-after-start-never-cleared	core/node/fundslot.c	    c->fd_acked_scan = 0;   /* none left: until the next start */	    (void)0;
+acked-after-start-not-set	core/node/fundslot.c	c->fd_acked_scan = !c->cfg.host;	c->fd_acked_scan = 0;
