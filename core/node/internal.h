@@ -656,6 +656,8 @@ struct gz_node {
     int fund_on;                    /* it runs (fundslot.c, gz_fd_init) */
     size_t fd_exposed_waiting;      /* exposures to follow for C4(d) waiting for room (fundslot.c), each once */
     size_t fd_exposure_next;        /* where the next scan for one to give starts: after the last given */
+    int fd_acked_scan;              /* member: after a start, the held acked rounds are still to be checked for
+                                       an acked factory the funding engine lost (fundslot.c, fd_acked_after_start) */
     int fd_released[GZ_NODE_MAX_SLOTS]; /* host: the slot's last attempt released a partial signature (H11) */
     gz_rmsg_propose_t fd_prop;      /* a saved proposal read again (record 18) */
     uint32_t sg_touched;            /* slots an outcome reached in the signing call under way */

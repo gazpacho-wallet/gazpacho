@@ -5451,13 +5451,16 @@ static const gz_fund_factory_t *rv_factory(const gz_node_t *c, const uint8_t txi
  * Funding in the same batch as the saved ack, and the funding engine takes the acked factory (C11 from
  * the member's own ack). Its funding buried, the factory is reported Live: the round is Live, the lobby
  * Active, and the journal says Live. Before the fix the lobby stayed Open, no factory was followed, and
- * the burial changed nothing. With a restart between the ack and the burial, the lobby comes back
+ * the burial changed nothing. Between the ack and the burial: (1) a restart: the lobby comes back
  * Funding and the factory is followed from the journal, so the burial still gives Live (the forged
  * round has no records before its ack, so its round_completed record is taken out of the journal for
- * the restart; the signing engine's own restart is test_revived_round_funding's). */
+ * the restart; the signing engine's own restart is test_revived_round_funding's); (2) the node stopped
+ * between the ack's batch and the funding engine's (the factory lost; set here): after the start the
+ * held Complete round gives the factory again at a tip, with its deadline from the ack, and the burial
+ * still gives Live. A round not acked is never given so. */
 static void test_revived_round_live(void)
 {
-    for (int restart = 0; restart < 2; restart++) {
+    for (int restart = 0; restart < 3; restart++) {
         terms_t t;
         gz_tree_params_t prm;
         gz_tree_conditions_t cond;
@@ -5570,6 +5573,9 @@ static void test_revived_round_live(void)
         rv_host_msg(&hk, &l, GZ_SIGN_MSG_ABORT, t.scope, id, why);
         CHECK(r->state == GZ_SIGN_ROUND_UNFINISHED && r->why == GZ_SIGN_WHY_HOST_ABORT);
         CHECK(member_round(1, &t) != GZ_LOBBY_FUNDING && s->lobby.m.start_len == 0);   /* the check is spent */
+        c->fd_acked_scan = 1;                                         /* as at a start: never a round not acked */
+        ex_tip(ack_tip);
+        CHECK(!rv_factory(c, ftxid) && c->fd_acked_scan == 0);
         /* the attempt completed after all: every tier done (a valid result), then round_complete */
         r->state = GZ_SIGN_ROUND_ACTIVE; r->tier_state[0] = GZ_SIGN_TIER_DONE;
         size_t mark = N[1].n_log;
@@ -5582,7 +5588,19 @@ static void test_revived_round_live(void)
          * funding_status in its own, the next */
         long b = rv_batch_of(1, GZ_SIGN_REC_ROUND_COMPLETED, id);
         CHECK(b >= 0 && rv_batch_has(1, b, GZ_REC_LOBBY_STATE) && rv_batch_has(1, b + 1, GZ_FUND_REC_STATUS));
-        if (restart && b >= 0) {
+        if (restart == 2 && f) {
+            /* the node stopped between those two batches: the round Complete and its lobby Funding, but no
+             * acked factory in the funding engine (its funding_status lost) */
+            memset((void *)f, 0, sizeof *f);
+            CHECK(!rv_factory(c, ftxid));
+            c->fd_acked_scan = 1;                                     /* as at a start */
+            ex_tip(ack_tip + 1);                                      /* given again, from the round */
+            f = rv_factory(c, ftxid);
+            CHECK(f && f->state == GZ_FUND_ST_ACKED && f->ack_tip == ack_tip && f->whole_tree);   /* its deadline from the ack */
+            ex_tip(ack_tip + 2);
+            CHECK(c->fd_acked_scan == 0);                             /* none left */
+        }
+        if (restart == 1 && b >= 0) {
             h_batch_t *hb = &N[1].batches[b];
             for (size_t k = 0; k < hb->n; k++)
                 if (hb->recs[k].type == GZ_SIGN_REC_ROUND_COMPLETED) {
@@ -5594,6 +5612,7 @@ static void test_revived_round_live(void)
             memset(r, 0, sizeof *r);
             CHECK(w_restart(1) == GZ_OK);
             c = N[1].n;
+            CHECK(c->fd_acked_scan == 1);                             /* each start: the acked rounds are checked */
             CHECK(member_round(1, &t) == GZ_LOBBY_FUNDING);          /* Funding, from the journal */
             f = rv_factory(c, ftxid);
             CHECK(f && f->state == GZ_FUND_ST_ACKED);                /* followed, from the journal */

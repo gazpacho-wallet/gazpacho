@@ -422,5 +422,6 @@ gz_status_t gz_fd_init(gz_node_t *c)
     fc.hooks.report = fd_report;
     if (gz_fund_init(c->fund, &fc, &c->ports) != GZ_OK) return GZ_ERR_ARGUMENT;
     c->fund_on = 1;
+    c->fd_acked_scan = !c->cfg.host;   /* each start: fd_acked_after_start */
     return GZ_OK;
 }
