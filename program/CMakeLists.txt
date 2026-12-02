@@ -254,6 +254,12 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_slice1
     COMMAND ${GZP_PY} ${GZP_T}/slice1.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/slice1)
   set_tests_properties(program_slice1 PROPERTIES TIMEOUT 1500 SKIP_RETURN_CODE 77)
+  # The same against a look-alike with no package endpoint (404 at both package paths, as
+  # servers without package relay answer): the program's paths still work end to end.
+  add_test(NAME program_slice1_nopackage
+    COMMAND ${GZP_PY} ${GZP_T}/slice1.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/slice1_nopackage)
+  set_tests_properties(program_slice1_nopackage PROPERTIES TIMEOUT 1500 SKIP_RETURN_CODE 77
+    ENVIRONMENT "GZ_ESPLORA_NO_PACKAGE=1")
   # The host's timeout sweep of a Live factory (exit.md 3.2, H15; the signet run's recovery), on regtest.
   add_test(NAME program_sweep
     COMMAND ${GZP_PY} ${GZP_T}/sweep.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/sweep)
@@ -297,6 +303,18 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_chain_throttle
     COMMAND ${GZP_PY} ${GZP_T}/chain_throttle.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/chain_throttle)
   set_tests_properties(program_chain_throttle PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+  # Slice 1.5 plan, P7: the regtest helpers (peered nodes at chosen floors and Core versions,
+  # reorganisations, the mempool filler, the look-alike's package, hide, freeze and minimum
+  # options, operator names) each do what they claim. Core versions from GZ_BITCOIN_BIN and
+  # GZ_BITCOIN_BIN_<version>; skipped with none.
+  add_test(NAME program_regtest_helpers
+    COMMAND ${GZP_PY} ${GZP_T}/regtest_helpers.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/regtest_helpers)
+  set_tests_properties(program_regtest_helpers PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+  # Slice 1.5 plan, the cases on regtest that need no program switch (S13: one of a member's
+  # two chain servers hides the funding); the others join as their pieces land.
+  add_test(NAME program_slice15
+    COMMAND ${GZP_PY} ${GZP_T}/slice15.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/slice15)
+  set_tests_properties(program_slice15 PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
   # F13 (H3): the key routing follows the signing setting in force, not --member-signing; real signing.
   add_test(NAME program_keys_setting
     COMMAND ${GZP_PY} ${GZP_T}/keys_setting.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/keys_setting)

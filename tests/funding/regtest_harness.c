@@ -124,7 +124,7 @@ static int w_sb(void *c, const uint8_t txid[32], uint32_t index, uint64_t fee, u
         if (gzt_funding_unsigned(f, buf, sizeof buf, &n) != GZT_OK) continue;
         gz_tx_txid(buf, n, id);
         if (memcmp(id, txid, 32) == 0)
-            return gzt_funding_spend_back(ctx, &master, f, index, dest.script_pubkey, 34, fee, aux, out, cap, out_len) ==
+            return gzt_funding_spend_back(ctx, &master, f, index, dest.script_pubkey, 34, fee, fee, aux, out, cap, out_len) ==
                    GZT_OK;
     }
     return 0;
