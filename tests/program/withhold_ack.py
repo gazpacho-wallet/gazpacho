@@ -20,19 +20,22 @@ Exits 77 (skipped) when BITCOIN_BIN_DIR holds no bitcoind. Every fee is 0.1 sat/
 Every process is checked for no node-error, repair or fatal line.
 """
 import os
+import re
+import subprocess
 import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from gzp_harness import Checks, kill_all  # noqa: E402
+from gzp_harness import Checks, kill_all, unlock_args  # noqa: E402
 import lobby  # noqa: E402
 import slice1  # noqa: E402
-from lobby import started  # noqa: E402
+from lobby import parse_tlv, started  # noqa: E402
 
 check = Checks()
 lobby.check = check
 slice1.check = check
 FUNDED_SAT = slice1.FUNDED_SAT
+ROUND_ENDED, END_ABANDONED, END_DEAD, END_LIVE = 0x0002000e, 3, 4, 5
 
 
 def has(p, pattern):
@@ -51,6 +54,24 @@ def mine_until(rt, procs, pattern, timeout=90):
 
 def either(txid):
     return "(?:%s|%s)" % (txid, bytes.fromhex(txid)[::-1].hex())
+
+
+def ended(folder, exe):
+    """{round id hex: [outcomes, in order]} of the round_ended records in a stopped member's journal
+    (gazpacho-test --test-dump-journal, with --test-regtest)."""
+    r = subprocess.run(unlock_args([exe, "--data-dir", folder, "--role", "member", "--test-regtest", "--no-chain",
+                                    "--test-dump-journal"]), capture_output=True, text=True, timeout=120)
+    if not check(r.returncode == 0, "the journal of %s is read (%s)" % (os.path.basename(folder), r.stderr.strip()[:120])):
+        return {}
+    out, rec = {}, re.compile(r"journal-record .*type=0x([0-9a-fA-F]+)(?: .*hex=([0-9a-f]*))?")
+    for line in r.stdout.splitlines():
+        m = rec.search(line)
+        if not m or int(m.group(1), 16) != ROUND_ENDED:
+            continue
+        f = dict(parse_tlv(bytes.fromhex(m.group(2) or "")))
+        if 2 in f and 4 in f:
+            out.setdefault(f[2].hex(), []).append(f[4][0])
+    return out
 
 
 def withhold(exe, work, rt, name="S10b ack withheld"):
@@ -99,7 +120,22 @@ def withhold(exe, work, rt, name="S10b ack withheld"):
         check(not has(ms["m1"], r"fund-report scope=%s kind=1" % t.tag) and
               not has(ms["m1"], r"watch-tx txid=%s" % either(f)),
               "%s: m1 is not in it: never Live, never watching the new funding" % name)
+        # After #122/#124: each member that acked attempt 1 ends it Dead (attempt 2's funding spends its input 0)
+        # or Abandoned, and attempt 2 Live, in its journal.
+        rt.mine(3)
+        time.sleep(10)
         w.clean(name)
+        for m in ms.values():
+            m.stop()
+        for n in ("m2", "m3", "m4"):
+            e = ended(os.path.join(w.work, n), exe)
+            live = [o for o in e.values() if END_LIVE in o]
+            old = [o for o in e.values() if END_LIVE not in o]
+            check(len(live) == 1 and len(old) == 1 and (END_DEAD in old[0] or END_ABANDONED in old[0]),
+                  "%s: %s's journal: attempt 2 Live, attempt 1 Dead or Abandoned (%s)" % (name, n, e))
+            print("note %s: %s round_ended outcomes by round: %s" % (name, n, list(e.values())))
+        e = ended(os.path.join(w.work, "m1"), exe)
+        check(not any(END_LIVE in o for o in e.values()), "%s: m1 has no round Live (%s)" % (name, e))
     finally:
         w.stop()
         kill_all(w.procs)
