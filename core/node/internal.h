@@ -573,7 +573,7 @@ typedef struct {
 /* Each engine's budget of distinct watches (7.2), as for timers: an engine
  * that asks for more broke its own cap (GZ_ERR_BUG), so the registry can
  * never be full. A slot's watches are forgotten when it closes. */
-_Static_assert(2 * TE_MAX_WATCHES + GZ_NODE_MAX_SLOTS * TS_MAX_WATCHES + GZ_NODE_FUNDING_WATCHES <= MAX_WATCHES,
+_Static_assert(2 * TE_MAX_WATCHES + GZ_NODE_MAX_SLOTS * TS_MAX_WATCHES + GZ_NODE_FUNDING_WATCHES + GZ_NODE_EXIT_WATCHES <= MAX_WATCHES,
                "the engines' watch budgets must fit the registry (7.2)");
 
 /* ---- hand-offs ---------------------------------------------------------- */
@@ -672,6 +672,23 @@ struct gz_node {
 /* handoff.c */
 uint16_t gz_c_area(const gz_node_t *c, int eng);
 gz_status_t gz_c_bug(gz_node_t *c, int eng);
+
+/* ---- the exit engines (exitslot.c; P4, docs/notes/p4-exit-wiring.md) ---- */
+/* A member's factory has gone Live: make and save its exit plan (journal.md
+ * 9.1: in the batch that makes it Live). `tree_in` is a gz_xe_tree_in_t
+ * (core/exit); the composite fills its has_channel and balance_sat from the
+ * channel state it holds (gz_c_channel_state), never from the caller (M5).
+ * On integration the funding engine's LIVE report calls it; tests call it. */
+gz_status_t gz_c_exit_live(gz_node_t *c, const void *tree_in, uint32_t member, const uint8_t own_key[33],
+                           gz_action_list_t *out);
+/* The member's channel and balance in a factory, as the channel engine holds
+ * them. Slice 1.5 has no channel engine: none, 0. */
+void gz_c_channel_state(const gz_node_t *c, const uint8_t scope[32], int *has_channel, uint64_t *balance_sat);
+#ifdef GZ_TEST_KINDS
+/* Test builds: a stand-in for a channel engine's state, so the M5 gate can be
+ * seen to bite. */
+void gz_c_test_channel(gz_node_t *c, const uint8_t scope[32], int has_channel, uint64_t balance_sat);
+#endif
 gz_status_t gz_c_call(gz_node_t *c, int eng, const gz_event_t *ev, gz_action_list_t *out);
 gz_status_t gz_c_bracket(gz_node_t *c, int eng, const gz_event_t *ev, gz_action_list_t *out);
 gz_status_t gz_c_node_bracket_begin(gz_node_t *c, gz_action_list_t *out);
