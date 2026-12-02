@@ -173,6 +173,7 @@ void gzp_usage(void)
         "  --test-funds ok|short|unknown  the funds check answers short or cannot tell (else the host's own wallet)\n"
         "  --test-never-fund             host: never broadcast the funding nor its spend-backs;\n"
         "                                with --test-spend-coin, broadcast the spend too\n"
+        "  --test-fund-after-blocks N    host: send the funding N blocks after the last ack (its spend-backs never)\n"
         "  --test-sign-outcome funding|retry|failed|unfinished   what the signing stand-in reports\n"
         "  --test-sign-delay-ms MS       ... this long after the hand-off\n"
         "  --test-ready-cap N            build a member's ready in N bytes (an over-limit ready is a node error)\n"
@@ -390,6 +391,7 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         else if (!strcmp(a, "--test-ready-cap")) { ok = num(val, 1, 100000, &v); o->test_ready_cap = (int)v; }
         else if (!strcmp(a, "--test-big-reply")) { ok = num(val, 1, 60000, &v); o->test_big_reply = (int)v; }
         else if (!strcmp(a, "--test-crash-after-save")) { ok = num(val, 1, 1000000, &v); o->test_crash_after_save = (int)v; }
+        else if (!strcmp(a, "--test-fund-after-blocks")) { ok = num(val, 1, 100000, &v); o->test_fund_after_blocks = (int)v; }
         else if (!strcmp(a, "--test-crash-before-confirm")) { ok = num(val, 1, 1000000, &v); o->test_crash_before_confirm = (int)v; }
 #endif
         else ok = 0;

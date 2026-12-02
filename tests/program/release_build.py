@@ -46,9 +46,10 @@ TEST_STRINGS = (b"--test-pings", b"--test-ready-cap", b"--test-timer-ms", b"--te
                 b"--test-lock-after-drop", b"--test-lock-after-command", b"locked-memory node-zero",
                 b"test-key-secret epoch=", b"--test-node-error-on-command",  # P8: the key port's position check, gazpacho-test only
                 # Slice 1.5 P6, the host's funding fault switches (program/faults.c)
-                b"--test-never-fund", b"test-never-fund held")
+                b"--test-never-fund", b"test-never-fund held",
+                b"--test-fund-after-blocks", b"test-fund-late held", b"test-fund-late sent")
 # Each fault switch (Slice 1.5 P6), by name, with its value if it takes one: the release build refuses it.
-FAULT_SWITCHES = (("--test-never-fund",),)
+FAULT_SWITCHES = (("--test-never-fund",), ("--test-fund-after-blocks", "40"))
 # In both builds: the key port's command gate runs on every USER_COMMAND (review of PR 53, H1).
 BOTH_STRINGS = (b"key-scope-open scope=", b"key-join-armed scope=", b"key-scope-closed scope=")
 

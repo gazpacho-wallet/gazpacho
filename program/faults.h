@@ -7,6 +7,12 @@
  *                       spend-back of its inputs: the inputs are spent only
  *                       by the test (--test-spend-coin, which with this
  *                       switch also broadcasts its spend).
+ *   --test-fund-after-blocks N
+ *                       the funding is held when the engine broadcasts it
+ *                       (right after the last ack) and sent once the chain
+ *                       tip is N blocks above the tip it was held at (S6);
+ *                       the engine's spend-backs of its inputs are held for
+ *                       good, so that the funding can still be mined late.
  *
  * The funding is known by its txid: a plan the wallet port signed (the
  * engine broadcasts what sign_plan gave it, at once). A spend-back is a
@@ -19,6 +25,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "gazpacho/event.h"
 #include "gazpacho/funding.h"
 #include "gzp.h"
 #include "pchain.h"
@@ -30,6 +37,9 @@ const gz_wallet_port_t *gzp_fault_port(const gzp_options_t *o, const gz_wallet_p
 /* A BROADCAST action: 1 if a switch took it (it is not sent), 0 to send it as
  * usual. */
 int gzp_fault_broadcast(gzp_chain_t *c, const gzp_options_t *o, const uint8_t *tx, size_t len);
+/* A chain event the node has been given: a new tip may send what is held
+ * (through `c`, as a BROADCAST would). */
+void gzp_fault_chain(gzp_chain_t *c, const gzp_options_t *o, const gz_event_t *ev);
 /* Sends `tx` now, through the loop thread's own client (pchain.h, lookup),
  * and writes the outcome: "LABEL-broadcast txid=.. outcome=accepted|refused
  * reason=..". 1 accepted, 0 refused, -1 not sent (no chain, mainnet, not a

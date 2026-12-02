@@ -5,6 +5,7 @@
 
 #ifdef GZP_TEST_BUILD
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "gazpacho/chain.h"
@@ -14,11 +15,17 @@
 #define FT_INPUTS 16
 
 /* The fundings the wallet signed this run (by txid), and the inputs of
- * each, read from its signed bytes: a spend-back spends one of them. */
+ * each, read from its signed bytes: a spend-back spends one of them. A
+ * funding held for later (--test-fund-after-blocks) keeps its bytes. */
 static struct {
     uint8_t txid[32];
     uint8_t in[FT_INPUTS][36];
     size_t n_in;
+    uint8_t *held;        /* the signed bytes, while held */
+    size_t held_len;
+    int until_known;      /* the tip it goes out at is known */
+    uint32_t until;
+    int sent;             /* sent at last: it goes out as usual from now on */
 } ft[FT_FUNDINGS];
 static size_t n_ft;
 static gz_wallet_port_t real_port, noting_port;
@@ -81,11 +88,29 @@ static int noting_sign_plan(void *ctx, const uint8_t txid[32], uint8_t *out, siz
 
 const gz_wallet_port_t *gzp_fault_port(const gzp_options_t *o, const gz_wallet_port_t *real)
 {
-    if (!real || !o->test_never_fund) return real;
+    if (!real || !(o->test_never_fund || o->test_fund_after_blocks)) return real;
     real_port = *real;
     noting_port = *real;
     noting_port.sign_plan = noting_sign_plan;
     return &noting_port;
+}
+
+/* --test-fund-after-blocks: the funding held, with the tip it goes out at. */
+static int fund_late(gzp_chain_t *c, const gzp_options_t *o, int i, const uint8_t *tx, size_t len, const char *hex)
+{
+    if (ft[i].sent) return 0;   /* sent already: a rebroadcast goes out as usual */
+    if (!ft[i].held) {
+        if (!(ft[i].held = malloc(len))) abort();
+        memcpy(ft[i].held, tx, len);
+        ft[i].held_len = len;
+        ft[i].until_known = c && c->have_tip;
+        ft[i].until = ft[i].until_known ? c->tip.height + (uint32_t)o->test_fund_after_blocks : 0;
+        if (ft[i].until_known)
+            gzp_log("test-fund-late held txid=%s tip=%u until=%u", hex, (unsigned)c->tip.height, (unsigned)ft[i].until);
+        else
+            gzp_log("test-fund-late held txid=%s tip=none until=first-tip+%d", hex, o->test_fund_after_blocks);
+    }
+    return 1;
 }
 
 int gzp_fault_broadcast(gzp_chain_t *c, const gzp_options_t *o, const uint8_t *tx, size_t len)
@@ -93,20 +118,46 @@ int gzp_fault_broadcast(gzp_chain_t *c, const gzp_options_t *o, const uint8_t *t
     uint8_t id[32];
     char hex[65];
     int i;
-    (void)c;
-    if (!o->test_never_fund || !gz_txid_from_raw(tx, len, id)) return 0;
+    if (!(o->test_never_fund || o->test_fund_after_blocks) || !gz_txid_from_raw(tx, len, id)) return 0;
     txid_hex(id, hex);
-    if (funding_of(id) >= 0) {
-        gzp_log("test-never-fund held txid=%s", hex);
-        return 1;
+    if ((i = funding_of(id)) >= 0) {
+        if (o->test_never_fund) {
+            gzp_log("test-never-fund held txid=%s", hex);
+            return 1;
+        }
+        return fund_late(c, o, i, tx, len, hex);
     }
     if ((i = spend_back_of(tx, len)) >= 0) {
         char f[65];
         txid_hex(ft[i].txid, f);
-        gzp_log("test-never-fund held-spend-back txid=%s funding=%s", hex, f);
+        gzp_log("%s held-spend-back txid=%s funding=%s", o->test_never_fund ? "test-never-fund" : "test-fund-late",
+                hex, f);
         return 1;
     }
     return 0;
+}
+
+void gzp_fault_chain(gzp_chain_t *c, const gzp_options_t *o, const gz_event_t *ev)
+{
+    if (!o->test_fund_after_blocks || ev->kind != GZ_EVENT_CHAIN || ev->u.chain.kind != GZ_CHAIN_NEW_TIP) return;
+    for (size_t i = 0; i < n_ft; i++) {
+        uint32_t h = ev->u.chain.height;
+        char hex[65];
+        if (!ft[i].held || ft[i].sent) continue;
+        txid_hex(ft[i].txid, hex);
+        if (!ft[i].until_known) {
+            ft[i].until_known = 1;
+            ft[i].until = h + (uint32_t)o->test_fund_after_blocks;
+            gzp_log("test-fund-late held txid=%s tip=%u until=%u", hex, (unsigned)h, (unsigned)ft[i].until);
+            continue;
+        }
+        if (h < ft[i].until) continue;
+        ft[i].sent = 1;
+        gzp_log("test-fund-late sent txid=%s tip=%u until=%u", hex, (unsigned)h, (unsigned)ft[i].until);
+        if (gzp_chain_broadcast(c, ft[i].held, ft[i].held_len) != 0) gzp_log("test-fund-late not-queued txid=%s", hex);
+        free(ft[i].held);
+        ft[i].held = NULL;
+    }
 }
 
 int gzp_fault_send_now(gzp_chain_t *c, const char *label, const uint8_t *tx, size_t len)
