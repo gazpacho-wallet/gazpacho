@@ -30,7 +30,7 @@ Not itself reviewed. The signing checks (`messages.md` draft 3) take their first
 | Change | Where |
 |---|---|
 | `ready` record 64 `payout_script` and `round_propose` record 64 `payout_scripts`: application records, in 4.1's range 64 to 239 | 4.1 |
-| `round_abort` reasons 128 (payout script) and 129 (watch budget): operation-specific, in 10.6's range 128 to 255 | 10.6 |
+| `round_abort` reasons 128 (payout script), 129 (watch budget) and 130 (a payout script used by two seats, also a `lobby_status` reason): operation-specific, in 10.6's range 128 to 255 | 10.6 |
 
 Documents it maps (drafts as of 2026-11-17, on `main` at `9a9d910`):
 
@@ -452,7 +452,7 @@ Journal entry kinds: 1 incarnation, 2 batch (`journal.md` 3).
 
 | Registry | Codes in use | Proposed for new codes |
 |---|---|---|
-| `round_abort` reasons (`u16`) | 1 to 12; 128 and 129, the creation round's (2026-12-03) (`messages.md` 7.9) | 13 to 127 generic (layer 2); 128 to 255 operation-specific (layer 3); unknown read as "other" |
+| `round_abort` reasons (`u16`) | 1 to 12; 128 to 130, the creation round's (2026-12-03) (`messages.md` 7.9) | 13 to 127 generic (layer 2); 128 to 255 operation-specific (layer 3); unknown read as "other" |
 | `cancel` reasons | 1 to 3 | Next free number |
 | `unready`, `leave` reasons | 1 to 3, 1 to 3 | Next free number |
 | Lobby states, seat states (`u8`) | 0 to 7 each | Next free number |
