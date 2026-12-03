@@ -7,11 +7,10 @@
 //
 //   1. Every party makes its wallet in the interface: the six-word password,
 //      the 24 words shown and checked, a preset.
-//   2. The host shows an address to receive coins (Settings); the run's chain
-//      helper pays it; the host is started again, so that its wallet reads the
-//      coin (the wallet port reads coins at its start), and signed in.
+//   2. The host's Hosting screen shows an address to receive coins; the run's
+//      chain helper pays it; "Check again" shows the coin, with no restart.
 //   3. The host writes terms (target 3, minimum 3, small channels, a short
-//      life) and opens the lobby with its password.
+//      life and wind-down) and opens the lobby with its password.
 //   4. The refusing member adds the host, joins ready, then tightens its
 //      conditions (fewest members 4): its own check refuses; both screens show it.
 //   5. Three members add the host and join ready: the lobby starts at its
@@ -39,6 +38,7 @@ const EXTRA = JSON.parse(process.env.GZ_S1_EXTRA_ARGS || '[]');
 const FUND_SAT = Number(process.env.GZ_S1_FUND_SAT || '200000');
 const CHANNEL_SAT = Number(process.env.GZ_S1_CHANNEL_SAT || '10000');
 const LIFETIME = Number(process.env.GZ_S1_LIFETIME || '144');
+const WINDDOWN = Number(process.env.GZ_S1_WINDDOWN || '432');
 const LIVE_MS = Number(process.env.GZ_S1_LIVE_MS || '600000');
 const FUND_MS = Number(process.env.GZ_S1_FUND_MS || '600000');
 
@@ -229,13 +229,15 @@ test('Slice 1 through the interface: a host and three members form a factory; a 
     // timeout sweep (gazpacho-test --test-sweep --test-passphrase-file) needs it to bring the
     // factory's coins and the funding's change back after the end height.
     writeFileSync(join(host.dir, 'passphrase.recovery'), hostPass, { mode: 0o600 });
-    // The interface cannot show an address in this release (POST /wallet/address answers 501
-    // not_in_this_release, needs "wallet"): the address is the one the program states at its
-    // start, the first receive address of the wallet just made (start-up output).
-    const addr = (await host.until(/first-address=((?:tb1|bcrt1)[a-z0-9]+)/, 60000))[1];
-    await hp.goto(host.url + '#/settings');
-    await shot(hp, 'host settings');
-    log('host: first receive address ' + addr + ' (from its start-up output)');
+    // The fund-the-host screen: an address from the program, never one given before.
+    await hp.goto(host.url + '#/host');
+    await expect(hp.locator('#host-coins')).toHaveAttribute('data-free-sat', '0');
+    await hp.locator('#host-address-get').click();
+    await expect(hp.locator('#host-address pre.addr')).toBeVisible({ timeout: 30000 });
+    const addr = (await hp.locator('#host-address pre.addr').innerText()).trim();
+    expect(addr).toMatch(/^(tb1|bcrt1)p[a-z0-9]+$/);
+    await shot(hp, 'host address to receive test coins');
+    log('host: the Hosting screen gave the address ' + addr);
     const req = await ctl('/fund', { address: addr, sat: FUND_SAT });
     log('host: coins asked for, request ' + req.id);
     let fund;
@@ -248,17 +250,19 @@ test('Slice 1 through the interface: a host and three members form a factory; a 
     }
     summary.host_coin = fund.txid;
     log(`host: paid ${FUND_SAT} sat, txid ${fund.txid}, confirmed`);
-    // The wallet port reads its coins at its start: start the host again and sign in.
-    // The page is closed first, so that the browser, not the program, closes its connections.
-    await hp.context().close();
-    await host.stop();
-    await host.start();
-    hp = await newPage(browser, host, watched);
-    await signIn(hp, host, hostPass);
+    // No restart: "Check again" until the coin shows on the screen.
+    for (const end = Date.now() + FUND_MS; ;) {
+      await hp.locator('#check-again').click();
+      await hp.waitForTimeout(3000);
+      const free = Number(await hp.locator('#host-coins').getAttribute('data-free-sat'));
+      if (free >= FUND_SAT) break;
+      if (Date.now() > end) throw new Error('the coin did not show on the Hosting screen (free ' + free + ')');
+      await hp.waitForTimeout(12000);
+    }
+    await shot(hp, 'host coin shown, no restart');
+    log('host: the coin shows on the Hosting screen, with no restart');
+    expect(host.runs).toBe(1);
     const key = (await host.until(/host key=([0-9a-f]{66})/, 60000))[1];
-    await host.until(new RegExp('wallet-coins count=[1-9]\\d* total_sat=([1-9]\\d*)'), 900000);
-    await hp.goto(host.url + '#/settings');
-    await shot(hp, 'host signed in again, coin found');
     const hostAddr = `${key}@127.0.0.1:${listen}`;
 
     // 2. The host writes terms and opens the lobby.
@@ -268,6 +272,7 @@ test('Slice 1 through the interface: a host and three members form a factory; a 
     await hp.getByLabel(/^Minimum/).fill('3');
     await hp.getByLabel('Channel size for each member').fill(String(CHANNEL_SAT));
     await hp.getByLabel('Factory life').fill(String(LIFETIME));
+    await hp.getByLabel('Wind-down after the life').fill(String(WINDDOWN));
     await expect(hp.locator('#preview')).toContainText('These terms can be opened.', { timeout: 30000 });
     await expect(hp.locator('#open-lobby')).toBeEnabled();
     await hp.waitForTimeout(1100);
@@ -277,7 +282,8 @@ test('Slice 1 through the interface: a host and three members form a factory; a 
     await hp.locator('dialog').getByRole('button', { name: 'Sign and open' }).click();
     await expect(hp.locator('#host-lobby')).toHaveAttribute('data-stage', 'open', { timeout: 60000 });
     await shot(hp, 'host lobby open');
-    log('host: lobby open, target 3, minimum 3, channel ' + CHANNEL_SAT + ' sat, life ' + LIFETIME + ' blocks');
+    log('host: lobby open, target 3, minimum 3, channel ' + CHANNEL_SAT + ' sat, life ' + LIFETIME + ' blocks, wind-down ' +
+      WINDDOWN + ' blocks');
 
     // 3. The members: their wallets.
     const connect = ['--connect', hostAddr];
@@ -311,7 +317,7 @@ test('Slice 1 through the interface: a host and three members form a factory; a 
     await expect(mr.locator('#lobby')).toContainText('Nothing was signed.');
     await shot(mr, 'mr refusing on its own screen');
     log('mr: its lobby screen says: ' + ((await mr.locator('#lobby .notice').allInnerTexts()).join(' / ').replace(/\s+/g, ' ').slice(0, 300)));
-    log('mr: its conditions no longer fit; it refused at its own check, seen on its screen and the host\'s');
+    log('mr: its tightened conditions made its app leave before signing anything; seen on its screen, and as a refused seat on the host\'s');
 
     // 5. Three members join ready: the lobby starts at its target.
     for (const n of ['m1', 'm2', 'm3']) await findAndJoin(pages[n], ms[n], hostAddr, pass[n]);

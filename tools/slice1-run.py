@@ -248,6 +248,7 @@ def ui_run(args, chain, ctl, n, log):
     env.update(GZ_PROGRAM=args.program, GZ_S1_CTL=ctl.url, GZ_S1_OUT=out, GZ_S1_WORK=work, GZ_S1_CHAIN=args.chain,
                GZ_S1_CHAIN_ARGS=json.dumps(chain.program_args()), GZ_S1_EXTRA_ARGS=json.dumps(extra_args(args)),
                GZ_S1_FUND_SAT=str(args.fund_sat), GZ_S1_CHANNEL_SAT=str(args.channel_sat), GZ_S1_LIFETIME=str(args.lifetime),
+               GZ_S1_WINDDOWN=str(args.winddown),
                GZ_S1_LIVE_MS=str(args.live_s * 1000), GZ_S1_FUND_MS=str(args.fund_wait_s * 1000),
                GZ_S1_TIMEOUT_MS=str((args.live_s + args.fund_wait_s + 1800) * 1000))
     env.pop("CI", None)
@@ -412,27 +413,33 @@ def api_run(args, chain, ctl, n, log):
         fd = os.open(os.path.join(host.dir, "passphrase.recovery"), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         os.write(fd, pw["host"].encode())
         os.close(fd)
-        # POST /wallet/address answers 501 not_in_this_release in this release: the address is
-        # the one the program states at its start (its first receive address).
-        s, j = host.call("POST", "/wallet/address", {})
-        plog("host: POST /wallet/address answered %d %s" % (s, (j or {}).get("code")))
-        addr = host.until(r"first-address=((?:tb1|bcrt1)[a-z0-9]+)", 60).group(1)
-        plog("host: first receive address %s (start-up output)" % addr)
+        addr = host.ok("POST", "/wallet/address", {})["address"]
+        plog("host: POST /wallet/address gave %s" % addr)
         req = ctl.wait(ctl.fund(addr, args.fund_sat), args.fund_wait_s)
         if req["state"] != "confirmed":
             raise RuntimeError("the host was not paid: %s" % req)
         summary["host_coin"] = req["txid"]
         plog("host: paid %d sat, txid %s" % (args.fund_sat, req["txid"]))
-        host.stop()
-        host.start()
-        host.sign_in(pw["host"])
+        # no restart: the wallet reads its coins again when asked (and at each new block)
+        end = time.time() + args.fund_wait_s
+        while True:
+            host.ok("POST", "/wallet/refresh", {}, codes=(202,))
+            time.sleep(3)
+            free = host.ok("GET", "/wallet")["free_sat"]
+            if free >= args.fund_sat:
+                break
+            if time.time() > end:
+                raise RuntimeError("the coin did not show in GET /wallet (free %d)" % free)
+            time.sleep(12)
+        plog("host: GET /wallet shows %d sat free, with no restart" % free)
+        if host.runs != 1:
+            raise RuntimeError("the host was restarted")
         key = host.until(r"host key=([0-9a-f]{66})", 60).group(1)
-        host.until(r"wallet-coins count=[1-9]\d* total_sat=[1-9]", 900)
         haddr = "%s@127.0.0.1:%d" % (key, listen)
         d = int(time.time())
         draft = {"name": "Slice 1 API run", "description": "", "profile": "standard", "target": 3, "minimum": 3,
                  "deadline_at": d + 6 * 3600, "on_shortfall": "cancel", "ready_window_ms": 60000, "signing_budget_ms": 600000,
-                 "step_timeout_ms": 60000, "lifetime_blocks": args.lifetime, "winddown_blocks": 432,
+                 "step_timeout_ms": 60000, "lifetime_blocks": args.lifetime, "winddown_blocks": args.winddown,
                  "channel_sat": args.channel_sat, "tree_feerate_sat_per_kvb": 100, "shape": "default",
                  "joining_fee_sat": {"now": 1000, "min": 500, "max": 1500}, "fee_base_msat": {"now": 1000, "min": 1000, "max": 1000},
                  "fee_ppm": {"now": 500, "min": 500, "max": 500}, "listed": True,
@@ -646,7 +653,9 @@ def main():
     ap.add_argument("--api-runs", type=int, default=1)
     ap.add_argument("--fund-sat", type=int, default=200000, help="what the host is paid per run (at most 1,000,000 on signet)")
     ap.add_argument("--channel-sat", type=int, default=10000)
-    ap.add_argument("--lifetime", type=int, default=144, help="the factory's life in blocks (the wind-down is the interface's 432)")
+    ap.add_argument("--lifetime", type=int, default=144, help="the factory's life in blocks")
+    ap.add_argument("--winddown", type=int, default=1,
+                    help="the wind-down in blocks (terms.md: 1 to 52,560): the host's coins come back after life + wind-down")
     ap.add_argument("--fund-cmd", default="", help="signet: the approved command that pays {address} {sat}")
     ap.add_argument("--change-base", type=int, default=0,
                     help="signet: {change} in --fund-cmd is this plus the request's number less one")
