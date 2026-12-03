@@ -830,6 +830,14 @@ int main(int argc, char **argv)
                 rc = GZP_EXIT_DATA;
                 goto out;
             }
+            /* The payout floor (exit.md 3.4): one past the highest payout index in the journal
+             * or the guard's payout_high. No payout index is allocated in this release (no
+             * payout record or guard field is written yet), so it is 0; the allocator that
+             * comes with 3.4 MUST pass it here, and take its own indexes from receive.gzm. */
+            gzp_wport_set_payout_floor(&wport, 0);
+#ifdef GZP_TEST_BUILD
+            wport.no_block_poll = opt.test_no_block_poll;
+#endif
             gzp_wport_rmarks_t rmarks = {receive_mark_load, receive_mark_save, wallet};
             if (gzp_wport_set_receive_marks(&wport, &rmarks) != 0) {
                 OPENSSL_cleanse(priv, sizeof priv);

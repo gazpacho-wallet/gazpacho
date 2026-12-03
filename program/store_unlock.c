@@ -892,8 +892,8 @@ void gzp_wallet_finish(gzp_wallet_t *w, gzp_unlock_job_t *job, int64_t now_ms)
         w->change_wide = k->op == GZP_UNLOCK_OP_RESTORE || w->u.restore;
         if (k->op == GZP_UNLOCK_OP_CREATE && gzp_wallet_change_mark_write(w, 0, 0) != 0)
             gzp_log("wallet-change-mark-not-kept at set-up (the first start reads the change chain wide)");
-        /* nor any receive address: its mark, 0, too (storage 10.5) */
-        if (k->op == GZP_UNLOCK_OP_CREATE && gzp_wallet_receive_mark_write(w, 0) != 0)
+        /* nor any receive address: its mark is 1, index 0 being the program's own (storage 10.5) */
+        if (k->op == GZP_UNLOCK_OP_CREATE && gzp_wallet_receive_mark_write(w, GZP_RECEIVE_MARK_FIRST) != 0)
             gzp_log("wallet-receive-mark-not-kept at set-up (no address is given before the coin list is read)");
         if (open_storage(w, r) != GZP_UNLOCK_OK) gzp_wallet_lock(w);
         goto out;

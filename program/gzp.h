@@ -105,6 +105,7 @@ typedef struct {
     int test_power_cut_at;         /* as --test-kill-at, the folder first put back to what a disk keeps */
     int test_plan_once;            /* host: one plan of this many sat, printed, then stop */
     int test_cut_after_mark;       /* a power cut once a change mark is kept */
+    int test_no_block_poll;        /* the wallet's coins re-read only when asked, not at a new block */
     int test_start_as_restore;     /* files behind at the unlock: start as a restore with the passphrase */
     int test_cut_after_derive;     /* a power cut when the derivation says wrong (the attempt count) */
     int test_check_forged;         /* CHECK against a key file forged with this wallet's ids: statuses only */

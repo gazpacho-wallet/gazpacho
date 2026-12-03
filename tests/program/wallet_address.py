@@ -7,12 +7,13 @@ Core regtest node.
 
   1. A host made through the API: POST /wallet/address gives a new address
      each time, a regtest one of the wallet's (never the same twice).
-  2. A coin paid to the second address after the start: GET /wallet shows it
-     after POST /wallet/refresh, without a restart.
-  3. A coin paid to the first address and mined, nothing asked: GET /wallet
-     shows it after the new block, without a restart.
-  4. The host stopped and started again on its folder: the receive mark is
-     read back, and the next address is none of the earlier ones.
+     Never index 0, the program's own (its start-up address, the sweep's).
+  2. With the re-read at new blocks off (--test-no-block-poll): a coin paid
+     and mined is not shown until POST /wallet/refresh, then it is, without a
+     restart, and the log says the read was the one asked for.
+  3. The host stopped and started again on its folder, re-reading at new
+     blocks: the receive mark is read back; a coin paid and mined, nothing
+     asked, shows after the block; the next address is none of the earlier.
   5. A member's wallet has no wallet port in Slice 1: 501 not_in_this_release.
 Exits 77 (skipped) without bitcoind. Standard library only, and regtest_kit."""
 import http.client
@@ -59,14 +60,15 @@ class Party:
         self.lines, self.proc, self.session, self.runs = [], None, None, 0
         self.cv = threading.Condition()
 
-    def start(self):
+    def start(self, extra=()):
         self.runs += 1
         self.lines = []
+        self.extra = list(extra)
         log = open(os.path.join(self.dir, "out-%d.log" % self.runs), "w")
         env = dict(os.environ, XDG_RUNTIME_DIR=self.dir)
         # the wallet is made through the API here, not from CTest's passphrase file
         env.pop("GZP_TEST_PASSPHRASE_FILE", None)
-        self.proc = subprocess.Popen(self.argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
+        self.proc = subprocess.Popen(self.argv + self.extra, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
 
         def reader():
             for ln in self.proc.stdout:
@@ -84,7 +86,7 @@ class Party:
             self.stop()
             time.sleep(65)
             self.runs -= 1
-            return self.start()
+            return self.start(self.extra)
         return m
 
     def until(self, pattern, timeout):
@@ -187,10 +189,12 @@ def main():
         listen = free_port()
         host = Party(exe, work, "host", "host", chain + ["--listen", "127.0.0.1:%d" % listen])
         parties = [host]
-        check(host.start() is not None, "the host starts on regtest")
+        # --test-no-block-poll: the coins are read again only when asked, so the refresh is tested alone
+        check(host.start(["--test-no-block-poll"]) is not None, "the host starts on regtest, no re-read at new blocks")
         check(host.first_run(), "its wallet is made through the API")
-        check(host.until(r"wallet-receive-mark mark=0 missing=0", 30) is not None,
-              "a new wallet's receive mark is kept at set-up: 0")
+        check(host.until(r"wallet-receive-mark mark=1 missing=0", 30) is not None,
+              "a new wallet's receive mark is kept at set-up: 1 (index 0 is the program's own)")
+        own = host.until(r"first-address=(bcrt1[a-z0-9]+)", 30)
         check(host.until(r"wallet-coins count=0 ", 60) is not None, "its first coin list: no coin")
         given = []
         for i in range(2):
@@ -199,31 +203,39 @@ def main():
             check(s == 200 and re.fullmatch(r"bcrt1p[a-z0-9]{58}", a) is not None, "address %d: a regtest taproot address" % (i + 1))
             given.append(a)
         check(len(set(given)) == 2, "two addresses, two different ones")
-        check(host.until(r"wallet-address index=1 ", 5) is not None, "the second is receive index 1, its mark kept first")
+        check(host.until(r"wallet-address index=1 ", 5) is not None and host.until(r"wallet-address index=2 ", 5) is not None,
+              "receive indexes 1 and 2, each mark kept first")
+        check(own is not None and own.group(1) not in given, "never index 0, the start-up address and the sweep's")
         check(host.free_sat() == 0, "GET /wallet: nothing free yet")
 
         pay(given[1], 150000)
+        time.sleep(6)   # three of the regtest polls: a re-read at the block would have run by now
+        check(host.free_sat() == 0 and host.until(r"wallet-coins rescan", 1) is None,
+              "paid and mined, not asked: no re-read, nothing shown")
         s, j = host.call("POST", "/wallet/refresh", {})
         check(s == 202 and (j or {}).get("reading") is True, "POST /wallet/refresh: 202, a read under way")
         check(wait(lambda: host.free_sat() == 150000, 60), "a coin paid after the start shows after the refresh, no restart")
-
-        pay(given[0], 50000)   # mined: a new block, and nothing asked
-        check(wait(lambda: host.free_sat() == 200000, 60), "a coin paid and mined shows after the new block, no restart")
+        check(host.until(r"wallet-coins rescan why=asked", 1) is not None and host.until(r"rescan why=new-block", 1) is None,
+              "by the read asked for, not by a block")
         s, j = host.call("GET", "/wallet")
         coins = (j or {}).get("coins", [])
-        check(s == 200 and len(coins) == 2 and all(c["confirmations"] >= 1 and c["held_for"] is None for c in coins),
-              "GET /wallet lists the two coins, confirmed, held for nothing")
+        check(s == 200 and len(coins) == 1 and coins[0]["confirmations"] >= 1 and coins[0]["held_for"] is None,
+              "GET /wallet lists the coin, confirmed, held for nothing")
         sent = {t["txid"] for t in node.cli("-rpcwallet=miner", "listtransactions", "*", "500")}
-        check(all(c["txid"] in sent for c in coins), "their txids as the node shows them")
+        check(all(c["txid"] in sent for c in coins), "its txid as the node shows it")
 
         host.stop()
-        check(host.start() is not None, "the host starts again on its folder")
+        check(host.start() is not None, "the host starts again on its folder, re-reading at new blocks")
         check(host.sign_in(), "and is signed in")
-        check(host.until(r"wallet-receive-mark mark=2 missing=0", 30) is not None, "the receive mark is read back: 2")
+        check(host.until(r"wallet-receive-mark mark=3 missing=0", 30) is not None, "the receive mark is read back: 3")
+        check(wait(lambda: host.free_sat() == 150000, 60), "the coin is read at the start")
+        pay(given[0], 50000)   # mined: a new block, and nothing asked
+        check(wait(lambda: host.free_sat() == 200000, 60), "a coin paid and mined shows after the new block, no restart")
+        check(host.until(r"wallet-coins rescan why=new-block", 1) is not None, "by the read at the block")
         s, j = host.call("POST", "/wallet/address", {})
         a = (j or {}).get("address", "")
         check(s == 200 and a and a not in given, "after the restart, a third address, none of the earlier ones")
-        check(host.until(r"wallet-address index=2 ", 5) is not None, "receive index 2")
+        check(host.until(r"wallet-address index=3 ", 5) is not None, "receive index 3")
         check(not any(g in ln for g in given + [a] for ln in host.lines if "wallet-address" in ln),
               "the program's output names the index, never the address it gave")
 
@@ -234,6 +246,8 @@ def main():
         check(member.start() is not None and member.first_run(), "a member's wallet is made through the API")
         s, j = member.call("POST", "/wallet/address", {})
         check(s == 501 and (j or {}).get("code") == "not_in_this_release", "a member: 501 not_in_this_release")
+        s, j = member.call("POST", "/wallet/refresh", {})
+        check(s == 501 and (j or {}).get("code") == "not_in_this_release", "and on POST /wallet/refresh")
         for p in parties:
             text = "\n".join(p.lines)
             check(not re.search(r"node-error|repair|fatal", text, re.I), "%s: no node-error, repair or fatal line" % p.name)

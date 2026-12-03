@@ -128,7 +128,7 @@
       });
     });
     return h("section", { class: "card", id: "onchain" }, h("h2", {}, "On chain"), ui.facts([
-      ["Free", u.sats(w.free_sat)], ["Not confirmed yet", u.sats(w.unconfirmed_sat)], ["Set aside for hosting", u.sats(w.set_aside_sat)],
+      ["Free", u.sats(w.free_sat)], ["Set aside for hosting", u.sats(w.set_aside_sat)],
       ["Coins", u.count((w.coins || []).length, "coin", "coins")]
     ]), w.chain_view === "in_doubt" ? ui.notice("warn", "These figures may be old.", "The chain view is in doubt, as of block " + u.number(w.as_of_height) + ".") : null,
     addr, msg, ui.actions(btn, again));

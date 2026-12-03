@@ -97,6 +97,7 @@ int gzp_wallet_change_mark_write(gzp_wallet_t *w, uint32_t mark, int wide);
  * cannot be read. write: 0 once it is on disk with its folder synced; -1 otherwise. */
 int gzp_wallet_receive_mark_read(gzp_wallet_t *w, uint32_t *mark, int *missing);
 int gzp_wallet_receive_mark_write(gzp_wallet_t *w, uint32_t mark);
+#define GZP_RECEIVE_MARK_FIRST 1   /* set-up's receive mark: index 0 is the program's own */
 /* For store_journal.c: the storage layer's folder and the unlocked keys
  * (NULL while locked). */
 const gz_sc_store_t *gzp_wallet_sc_store(gzp_wallet_t *w);
