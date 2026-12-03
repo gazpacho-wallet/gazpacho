@@ -59,10 +59,46 @@ static const gz_api_attention *find(const gzp_attention_t *a, const char *id)
     return NULL;
 }
 
+#include "api_lobby.h"
+
+/* you.outcome (local-api.md 14.1), the whole object for each code (reviews of #139, A M5). */
+static void outcome_is(uint8_t code, uint16_t reason, const char *want)
+{
+    gz_jw w;
+    uint8_t o[3] = {code, (uint8_t)(reason >> 8), (uint8_t)reason};
+    gz_jw_init(&w);
+    gzp_api_outcome_json(&w, o);
+    CHECK(!w.err && w.len == strlen(want) && memcmp(w.buf, want, w.len) == 0);
+    if (w.err || w.len != strlen(want) || memcmp(w.buf, want, w.len) != 0)
+        fprintf(stderr, "outcome %u/%u: %.*s, not %s\n", code, reason, (int)w.len, w.buf, want);
+    gz_jw_free(&w);
+}
+
+static void test_outcome_json(void)
+{
+    outcome_is(1, 0, "{\"code\":\"refused_at_check\"}");
+    outcome_is(3, 0, "{\"code\":\"refused_by_host\"}");
+    outcome_is(5, 1, "{\"code\":\"left\",\"reason\":\"conditions_tightened\"}");
+    outcome_is(5, 2, "{\"code\":\"left\",\"reason\":\"user\"}");
+    outcome_is(5, 3, "{\"code\":\"left\",\"reason\":\"host_fault_seen\"}");
+    outcome_is(5, 9, "{\"code\":\"left\"}");
+    outcome_is(6, 1, "{\"code\":\"cancelled\",\"reason\":\"deadline_below_minimum\"}");
+    outcome_is(6, 2, "{\"code\":\"cancelled\",\"reason\":\"host_choice\"}");
+    outcome_is(6, 3, "{\"code\":\"cancelled\",\"reason\":\"signing_budget_spent\"}");
+    outcome_is(6, 4, "{\"code\":\"cancelled\"}");
+    outcome_is(6, 5, "{\"code\":\"cancelled\",\"reason\":\"host_could_not_fund\"}");
+    outcome_is(8, 0, "{\"code\":\"not_chosen\"}");
+    outcome_is(10, 0, "{\"code\":\"abandoned\",\"still_watched\":true}");
+    outcome_is(11, 0, "{\"code\":\"dead\"}");
+    outcome_is(12, 0, "{\"code\":\"started\"}");
+    outcome_is(99, 0, "{\"code\":\"ended\"}");
+}
+
 int main(void)
 {
     static gzp_attention_t a;
     const gz_api_attention *x;
+    test_outcome_json();
     /* the item's own role wins over the lobby's view kind */
     lobby_view(GZ_VIEW_LOBBY, "lob_00000000000000a1");
     item("att_00000000000000a1", GZ_ATT_HOST_FUNDS_SHORT, "lob_00000000000000a1", 30, GZ_ROLE_HOSTED, 900, 400, 0);
