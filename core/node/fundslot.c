@@ -322,8 +322,8 @@ static gz_status_t fd_acked_after_start(gz_node_t *c, gz_action_list_t *out, int
         st = gz_fund_member_acked(c->fund, &in, out);
         if (st == GZ_ERR_ARGUMENT) return fd_line(c, out, "fund-acked-refused", r->def.outer_digest, NULL, 0);
         if (st != GZ_OK) return st;
+        *given = 1;   /* the funding engine acted this tip: no exposure is followed beside it (its step bound) */
         if (!fd_acked_followed(c, r)) return fd_line(c, out, "fund-acked-not-followed", r->def.outer_digest, NULL, 0);
-        *given = 1;
         return GZ_OK;
     }
     c->fd_acked_scan = 0;   /* none left: until the next start */
