@@ -5759,6 +5759,24 @@ static void test_revived_round_live(void)
             c->sign->n_exposures = n0;
             ex_tip(h7++);                                                                  /* let go */
             CHECK(!ex_followed(c, 0xf5));
+            {   /* with the lobby held, a round with no depth of its own (its place outside the round) is still
+                 * passed over (fail closed), never given with the member's B: B is only for a lobby gone */
+                gz_sign_round_t *q = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 4];
+                size_t m7b = N[1].n_log;
+                memset(q, 0, sizeof *q);
+                q->state = GZ_SIGN_ROUND_COMPLETE;
+                memset(q->id, 0xe9, 32);
+                memcpy(q->def.outer_digest, t.scope, 32);
+                q->def.n_participants = 4; q->me = 9;
+                memcpy(q->proposal, prop, plen); q->proposal_len = (uint32_t)plen;
+                memcpy(q->def.funding_txid, ftxid, 32); q->def.funding_vout = 1;   /* not followed: no factory of its outpoint */
+                q->def.funding_amount = amount; memcpy(q->def.funding_script, script, 34);
+                gz_fd_acked_arm(c);
+                ex_tip(h7++);
+                CHECK(said(1, m7b, "fund-acked-no-depth") == 1 && said(1, m7b, "fund-acked-not-followed") == 0);
+                memset(q, 0, sizeof *q);
+                ex_tip(h7++);
+            }
             f = rv_factory(c, ftxid);
         }
         if (restart == 4 && f) {
@@ -5812,6 +5830,14 @@ static void test_revived_round_live(void)
             gz_fd_acked_arm(c);
             for (int k = 0; k < 5; k++) ex_tip(h4++);
             CHECK(said(1, m4, "fund-acked-not-followed") == 1 && fu->dropped == d0 + 1 && c->fd_acked_scan == 0);
+            {   /* not followed after all: the person is told (re-review B of #137, M1) */
+                static const char HX[] = "0123456789abcdef";
+                char aid4[48];
+                memcpy(aid4, "funding-unwatched-", 18);
+                for (int k = 0; k < 8; k++) { aid4[18 + 2 * k] = HX[t.scope[k] >> 4]; aid4[19 + 2 * k] = HX[t.scope[k] & 15]; }
+                aid4[34] = 0;
+                CHECK(view_of(1, GZ_VIEW_ATTENTION, aid4) != NULL);
+            }
             /* back to ours alone, the factory lost, and an exposure open: the tip the factory is given at
              * follows no exposure; the next does */
             memset(o, 0, sizeof *o); memset(u, 0, sizeof *u);
