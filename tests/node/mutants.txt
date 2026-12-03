@@ -457,3 +457,4 @@ acked-unfollowed-no-attention	core/node/fundslot.c	return fd_attention(c, out, r
 arm-resets-running-pass	core/node/fundslot.c	c->fd_acked_again = 1;                                                    /* RULE-NODE:ARM_PASS_KEPT */\n        return;	c->fd_acked_again = 1;
 arm-again-ignored	core/node/fundslot.c	    if (c->fd_acked_again) {   /* armed while this pass ran: one more, from the next tip */	    if (0) {
 arm-swallowed-funding-gone	core/node/signslot.c	if (c->fund_on) gz_fd_acked_arm(c);                                             /* RULE-NODE:ARM_SWALLOWED_FUNDING */	(void)0;
+swallowed-funding-flag-gone	core/signing/signing.c	if (r->reported) e->acked_unreported = 1;	(void)0;
