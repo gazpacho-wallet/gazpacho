@@ -794,8 +794,8 @@ static int settled_for_good(uint8_t st)
  * Abandoned (C11 revives a late burial), Live; or, with partial signatures out, Unfinished or running. */
 static int may_be_funded(uint8_t st)
 {
-    return st == GZ_SIGN_ROUND_COMPLETE || st == GZ_SIGN_ROUND_ABANDONED || st == GZ_SIGN_ROUND_LIVE ||
-           st == GZ_SIGN_ROUND_UNFINISHED || st == GZ_SIGN_ROUND_ACTIVE;   /* RULE:H11_SHARED_STATES */
+    return st == GZ_SIGN_ROUND_COMPLETE || st == GZ_SIGN_ROUND_ABANDONED || st == GZ_SIGN_ROUND_LIVE ||   /* RULE:H11_SHARED_STATES */
+           st == GZ_SIGN_ROUND_UNFINISHED || st == GZ_SIGN_ROUND_ACTIVE;
 }
 
 /* H11 (safety-rule.md), checked by the member, not taken on trust, at the proposal and again before its
