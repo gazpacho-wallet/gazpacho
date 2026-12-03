@@ -20,7 +20,7 @@ From the signing-checks catalogue and the owner's decisions of 2026-12-03. Not i
 
 | Change | Where |
 |---|---|
-| The member's E check is `messages.md` record 24's lower bound; placement is the host's (H6) | 3.3, 4.4, C-6 |
+| The member's E check is `messages.md` record 24's lower bound, and (review of #138) an upper bound from the frozen terms; placement is the host's (H6); F defined | 3.3, 4.3, 4.4, C-6 |
 | One creation tier; nothing final released before commitment 0 is stored; the ack waits for commitment 0 and the leaf transaction | 3.3, 10.3, open point 23 |
 | Payouts pay at least the member's own channel output, the capacity check of 5.9 included; spare payouts as #508, 546 sat | 3.1, 3.3, 5.9, 6.4, 10.4 |
 | nSequence = 1 (owner decision 3) on the tree transactions of every design-2 factory, the only kind that can hold a balance; the free pin removed there; the rate cap removed; regtest test and vector X14 restated for nSequence = 1 | 1.2, 3.1, 5.5, 5.9, 7.2 E-1, 7.7, CH-11, 11.4, 11.5, open points 15, 19 and 26, 13 |
@@ -147,7 +147,7 @@ Amounts below use T1 (channel 100,000 sat, tree rate 0.1 sat/vB). Every tree tra
 | A kickoff output into a child kickoff | The child kickoff | **Its payout** to the members under it, each at least its capacity [PR] | — |
 | The leaf kickoff's output into the leaf transaction | The leaf transaction | None (as #508): the output is key-path only, and the member holds the leaf transaction fully signed before it acknowledges (3.3) | — |
 | Leaf output 0, the channel | Either side's commitment, both co-signed; a cooperative close of the channel | **Its payout** to the one member: the output's value less the payout's fee and anchor [PR], at least the capacity because the output carries the payout reserve P(r) above it (5.9) | — |
-| Leaf output 1, spare liquidity | Everyone in the leaf (host and member) | **Its payout** to the leaf's member (K = 1) [PR], its fee and anchor from the host's stock (5.9) | The host, 144 blocks after the leaf transaction confirms (relative delay, unchanged) [C] |
+| Leaf output 1, spare liquidity | Everyone in the leaf (host and member) | **Its payout** to the leaf's member (K = 1) [PR], its fee and anchor from the host's stock (5.9), only when the output covers its fee, its anchor and 546 sat (#508); otherwise none | The host, 144 blocks after the leaf transaction confirms (relative delay, unchanged) [C] |
 | Every P2A anchor (240 sat) | — | — | Anyone, no key, empty witness |
 
 So, under design 2, the host can take an output alone only through the spare liquidity's relative delay, and only after the leaf transaction is on chain. Everything else needs the member's co-signature or pays the member.
@@ -168,7 +168,7 @@ A host timeout spend has lock time h and can first be mined in block h + 1. **Re
 ### 3.3 Requirements
 
 The writer (the host, building a proposal):
-- MUST, under design 2, include in the creation round the distribution transaction and a payout for every shared output of 3.1, each with lock time E, built from the proposal's own values, and MUST NOT include any host output in them.
+- MUST, under design 2, include in the creation round the distribution transaction and a payout for every shared output of 3.1 that has one (not the leaf kickoff's output into the leaf transaction; a spare-liquidity output only as #508), each with lock time E, built from the proposal's own values, and MUST NOT include any host output in them.
 - MUST, under design 2, fund every payout's fee and anchor as 5.9 requires: each channel output at least its member's capacity plus P(r), each spare-liquidity output at least 546 sat; a spare-liquidity payout exists only when the output covers its fee, its anchor and 546 sat per member (#508).
 - MUST NOT release any final signature of the creation tier (the tree, the payouts and the distribution transaction, signed as one tier, `signing-round.md` 5) before the channel engine reports commitment 0 stored for every member's channel (`safety-rule.md` 4.3; #508 releases the payouts and the distribution in `FACTORY_PAYOUTS` only after commitment 0 is co-signed [PR]); if any member does not co-sign, the opening MUST be aborted and no final signature released.
 - MUST send every member its aggregated payouts before asking for, or waiting on, its funding acknowledgement (the reader's rule below), and MUST NOT fund without every acknowledgement (H1).
@@ -177,7 +177,7 @@ The writer (the host, building a proposal):
 The reader (the member's wallet, at signing):
 - MUST, under design 2, rebuild the distribution transaction and every payout on its payout path from the proposal and its own keys, and MUST refuse unless each verifies, has lock time exactly E, pays the member's own payout script (3.4, C2) at least its capacity (tree payouts and the distribution: at least its own channel output, with #508's exact split rebuilt and compared byte for byte; channel: the channel output less fee and anchor, at least the capacity because it carries the payout reserve of 5.9; the spare-liquidity payout, which exists only when the output covers its fee, its anchor and 546 sat per member as #508, is excluded from this bound), and pays the host nothing.
 - MUST, under design 2, refuse (reason 9) a proposal in which the leaf kickoff's output into the leaf transaction (the one shared output on its path that has no payout, 3.1) can be spent by any script path: it MUST be a P2TR output whose key is the BIP 86 key (no script tree) of the MuSig2 aggregate of the leaf's signers, the host and the member, so that only the leaf's signers together can spend it. More generally it MUST refuse a design-2 tree in which any shared output carries a path the host can use alone after an absolute height (the INTERIM timeout leaf of 3.2); that leaf is allowed only in an INTERIM factory, which holds no balance (1.2). The check is made on the bytes, not inferred from the builder's version, and it is part of the zero-balance gate (`safety-rule.md` C5, C8 and 12).
-- MUST refuse a proposal whose E fails `messages.md` record 24's design-2 bound (E > T + X + 6, T its counted tip). The placement rule of 4.4 binds the host (H6), not the member.
+- MUST refuse a proposal whose E fails `messages.md` record 24's design-2 bounds (E > T + X + 6, T its counted tip; and E no later than the frozen terms' lifetime and wind-down allow, after the member's funding deadline F and the placement below). The placement rule of 4.4, as a lower limit, binds the host (H6), not the member.
 - MUST NOT send its funding acknowledgement (`round_ack`, H1) under design 2 until it holds every payout of its payout path, the distribution transaction and the tree transactions of its path (the leaf transaction included, 3.1) **fully signed**, has verified each against the transactions it built, and has journaled them and written them to the bundle, and its channel engine reports commitment 0 stored for its own channel (`safety-rule.md` 4.3). A missing or invalid payout message is handled as C-4: no acknowledgement, the creation is abandoned on the member's side, and the host cannot fund without it.
 - MUST, while INTERIM rules apply to its slice (1.2), refuse a proposal that carries a payout (`safety-rule.md` 12 value 1); from the design-2 slices on, MUST refuse one that lacks any payout on its payout path.
 - MUST keep every payout on its payout path, fully signed, in its journal and in the bundle (6.6), and MUST NOT treat a payout as owed to the host.
@@ -238,6 +238,7 @@ Under TRUC a transaction may have one unconfirmed parent and one unconfirmed chi
 | **W** | 144, minimum | The member's revocation window for the host's commitments (CH-4): a channel term with the member's own minimum in its conditions. Arithmetic floor B + A + M + 1 = 24 on signet; proposed 144 so that the watch interval is 121 blocks (about 20 hours) | Proposed at least 2,016 (two weeks); open point 21 |
 | **Watch interval** | W − B − A − M | The longest time the wallet and every watcher holding its penalty file may all be off: 121 blocks with W = 144 on signet | W − B − A − M |
 | S_spare | 144 | The spare liquidity's relative delay: a proposal parameter (the import's `l_stock_csv`, default 144 [C]); every formula uses the proposal's value | From the proposal |
+| **F** | 36 | The member's funding deadline: blocks after the tip at its `round_ack` by which the funding must be buried (`safety-rule.md` 12 value 4). The host's placement takes E_wd as tip + F + lifetime + wind-down (4.4) | Open |
 | `PAY_STOP` | 6 (= A) | No new payment within this of the date that stops payments | = A |
 | `BLOCK_FAST_S` | 300 s | Clock floor of the tip estimate (4.6) | 300 s |
 | `GRACE_S` | 1,800 s | Wait for the view after a start or wake (4.6) | 1,800 s |
@@ -306,7 +307,7 @@ Under design 2 the member needs no stop date of its own: the acceptance rule abo
 
 In T1 at d = 2 the payment allowance is 52 blocks [X4]. The `+ 1` is the claim on the commitment's payment output. These hold under both rule sets; draft 2's text on outgoing payments, coinless members (`UNPROTECTED_MAX`) and second-stage penalties is unchanged (`docs/specs-history/exit-d2.md` 4.4).
 
-**Requirements.** The host MUST compute `host_spare_by(m)`, `host_force_by(m)` and `host_stop_credit(m)` for every member from its own constants and the member's held depth, and MUST NOT offer m a payment after `host_stop_credit(m)` unless m has been moved. The member's wallet MUST refuse a proposal that fails `messages.md` record 24's design-2 lower bound (3.3), MUST compute the payment and penalty dates above, MUST refuse a channel whose W is below its own minimum, and MUST tell the person the watch interval: the longest the wallet and every watcher may all be off. The wallet MUST NOT start an exit merely because E is near.
+**Requirements.** The host MUST compute `host_spare_by(m)`, `host_force_by(m)` and `host_stop_credit(m)` for every member from its own constants and the member's held depth, and MUST NOT offer m a payment after `host_stop_credit(m)` unless m has been moved. The member's wallet MUST refuse a proposal that fails `messages.md` record 24's design-2 bounds (3.3), MUST compute the payment and penalty dates above, MUST refuse a channel whose W is below its own minimum, and MUST tell the person the watch interval: the longest the wallet and every watcher may all be off. The wallet MUST NOT start an exit merely because E is near.
 
 **Rationale.** Design 2 turns the end date into the host's deadline: "If the blockheight approaches the `nLockTime` of the tree, the LSP ***must*** initiate the unilateral exit itself, *and* pay for the confirmation of those nodes, or else it risks loss of all funds still locked in that part of the sub-tree" (topic 1143 post 26 [S]). The placement rule gives the host room to do that after the wind-down, including the spare liquidity's delay and the sweep's own allowance, so moving members in the wind-down and forcing the rest do not overlap and forcing costs the host only fees. The watch interval exists because H19 gives the host a commitment of its own: every revoked one is a valid spend for ever, and only a penalty answers it. The payment rules stay because a host's forced exit can put an unsettled payment on chain before E, and Lightning's own deadlines then apply.
 
@@ -745,7 +746,7 @@ Each path: **status** (S specified, G specified with gaps, N not yet specified),
 - Gaps: H16 lacks the spend-back exception; no member wording for "the host gave up"; no vector for the spend-back's fee.
 
 **C-6. The funding is buried after the member's deadline.** S · both · test S6
-1. The member, still holding the whole signed tree and payouts, re-runs the time checks of C5 and C8 (and, under design 2, `messages.md` record 24's lower bound at the counted tip) at that moment.
+1. The member, still holding the whole signed tree and payouts, re-runs the time checks of C5 and C8 (and, under design 2, `messages.md` record 24's bounds at the counted tip) at that moment.
 2. If they pass, the factory becomes live and its plan is armed; otherwise it stays Abandoned and watched.
 - Fee: none.
 - Watches: the funding txid to B and funding input 0, as before.
@@ -1105,7 +1106,7 @@ INTERIM: draft 2's values (`leave_by`, `unlock_by`, `exit_missed`) stay for slic
 
 - Section 6 and section 12: state the design-2 target; mark value 1 and value 2 (timeout recovery) INTERIM.
 - C5 (done in this branch): under design 2 a host-alone absolute-height path on any shared output is an unrecognised way and fails the check, and the leaf kickoff's output into the leaf transaction is key-path only (3.3); the spare liquidity is the members' at E, not simply the host's.
-- C8 (done in this branch): the channel row checks channel output ≥ max(`channel_sat`, own minimum) + P(r) and every spare-liquidity output at least 546 sat; tree payouts and the distribution transaction pay at least the member's own channel output; the spare-liquidity payout is excluded from the capacity bound by name; one fee rule (5.9) and the nSequence row (no rate cap); `messages.md` record 24's design-2 lower bound on the end-height row (the placement of 4.4 is the host's, H6).
+- C8 (done in this branch): the channel row checks channel output ≥ max(`channel_sat`, own minimum) + P(r) and every spare-liquidity output at least 546 sat; tree payouts and the distribution transaction pay at least the member's own channel output; the spare-liquidity payout is excluded from the capacity bound by name; one fee rule (5.9) and the nSequence row (no rate cap); `messages.md` record 24's design-2 bounds on the end-height row (the placement of 4.4 is the host's, H6).
 - Section 10: H6 as above; H17 INTERIM (done in this branch); H19, H20 new.
 - Section 11: "a wallet left locked past `unlock_by`" and "the host takes a silent member's balance by timeout" INTERIM; "switched off longer than the watch interval" and "the free pin above the rate bound" added (done in this branch).
 - C2: the member's own outputs include its payout scripts (3.4). C12 and R3 unchanged.

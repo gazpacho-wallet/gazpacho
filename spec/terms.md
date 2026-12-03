@@ -13,7 +13,7 @@ Not itself reviewed.
 | Change | Where |
 |---|---|
 | Spare-liquidity output at least 546 sat; payouts pay at least the member's own channel output | 4.4 |
-| E's placement is checked by the host (H6); the member checks only `messages.md` record 24's lower bound | 4.5 |
+| E's placement is checked by the host (H6); the member checks `messages.md` record 24's lower bound and (review of #138) an upper bound from the frozen lifetime and wind-down | 4.5 |
 | A design-2 member accepts a `target` of at most 230 | 7 step 5a |
 
 ## Changes, 2026-11-16: the host-paid tree fee rate
@@ -234,7 +234,7 @@ E − E_wd ≥ (B − 1) + S_spare + (D + 3) × A + M_host          E_wd: fundin
                                                               S_spare: the proposal's spare-liquidity delay
 ```
 
-With the signet constants (B 3, A 6, M_host 8) and S_spare = 144 that is 178, 184 and 190 blocks at D = 1, 2, 3 (the + 3 counts the spare sweep's own allowance). **Decision taken 2026-11-17, pending the owner's confirmation** (`exit.md` 4.4, open point 22). The host checks it (H6), taking E_wd as tip + F + lifetime + wind-down at proposal time and again at funding with the real confirmation height. A member does not refuse a proposal for it; it checks only `messages.md` record 24's design-2 lower bound. The INTERIM slices (1, 1.5, 2) keep T1's E = tip + lifetime + wind-down.
+With the signet constants (B 3, A 6, M_host 8) and S_spare = 144 that is 178, 184 and 190 blocks at D = 1, 2, 3 (the + 3 counts the spare sweep's own allowance). **Decision taken 2026-11-17, pending the owner's confirmation** (`exit.md` 4.4, open point 22). The host checks it (H6), taking E_wd as tip + F + lifetime + wind-down at proposal time and again at funding with the real confirmation height. A member does not refuse a proposal for it; it checks only `messages.md` record 24's design-2 bounds: the lower bound, and an upper bound from the frozen `lifetime_blocks` and `winddown_blocks` with its funding deadline F and this placement at its own constants (review of #138). The INTERIM slices (1, 1.5, 2) keep T1's E = tip + lifetime + wind-down.
 
 ## 5. The current values
 

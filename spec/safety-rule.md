@@ -4,7 +4,7 @@ Specification draft 5, 2026-12-03. **Draft 5 applies the signing checks (section
 
 This document defines the check a member's software runs before it contributes to any signature, the matching rules for the host, and what the rule cannot protect against. The code that implements it is one module, the only place where "is this safe to sign?" is decided.
 
-Companion documents: `signing-round.md` (draft 5), `messages.md` (draft 3), `terms.md` (draft 3) and `journal.md` (draft 4), all brought in line with this draft; `exit.md` (draft 4; draft 3 replaced draft 2's "no end-date payout in 1.0.0" with design 2's payouts on every shared output; draft 2 rules this document still cites are INTERIM there), `storage-encryption.md` (draft 3) and `local-api.md` (draft 4), which the alignment section below uses; `THREAT-MODEL.md` (`docs/`).
+Companion documents: `signing-round.md` (draft 5), `messages.md` (draft 3), `terms.md` (draft 3) and `journal.md` (draft 4), all brought in line with this draft; `exit.md` (draft 4; draft 3 replaced draft 2's "no end-date payout in 1.0.0" with design 2's payouts on every shared output; draft 2 rules this document still cites are INTERIM there), `storage-encryption.md` (draft 3) and `local-api.md` (draft 6), which the alignment section below uses; `THREAT-MODEL.md` (`docs/`).
 
 ## Changes in draft 5 (2026-12-03): the signing checks
 
@@ -12,7 +12,7 @@ From the signing-checks catalogue and the owner's decisions of 2026-12-03 (desig
 
 | Change | Where |
 |---|---|
-| End height: under design 2 the member checks only `messages.md` record 24's lower bound; the placement of `terms.md` 4.5 is the host's (H6) | C8 end-height row, H6 |
+| End height: under design 2 the member checks `messages.md` record 24's lower bound and (review of #138) an upper bound from the frozen terms; the placement of `terms.md` 4.5 is the host's (H6) | C8 end-height row, H6 |
 | The distribution transaction is rebuilt, lock time exactly E, nSequence 0xFFFFFFFE, at most 230 members; its test | C8 distribution row, 13 |
 | One creation tier holding the tree, every payout and the distribution transaction; its results released only after commitment 0 is stored; the first channel exchange inside the creation round; H9 aborts the opening | C6, 4.3, H9 |
 | Payouts pay at least the member's own channel output; spare-liquidity outputs at least 546 sat, a spare payout only as #508 | C8 channel row |
@@ -247,7 +247,7 @@ Former open point 4 (which way the timeouts are staggered) is settled by the fir
 
 | Setting | Member's limit, or rule |
 |---|---|
-| End height (every host-only timeout derives from it) | Not past; not 0; the member's `leave_by` with every step of its path missing, H_leaf − (B − 1) − n·A − M (`spec/exit.md` 4.4, with H_leaf = E − 10·d and n = d + 3), is at least the funding deadline plus B plus one block of being live (C5, section 7) (INTERIM). Under design 2: `messages.md` record 24's design-2 lower bound at the member's counted tip (the placement of `terms.md` 4.5 is the host's, H6) |
+| End height (every host-only timeout derives from it) | Not past; not 0; the member's `leave_by` with every step of its path missing, H_leaf − (B − 1) − n·A − M (`spec/exit.md` 4.4, with H_leaf = E − 10·d and n = d + 3), is at least the funding deadline plus B plus one block of being live (C5, section 7) (INTERIM). Under design 2: `messages.md` record 24's design-2 bounds at the member's counted tip, the lower bound and an upper bound from the frozen terms' lifetime and wind-down (the placement of `terms.md` 4.5 is the host's, H6) |
 | Spare-liquidity delay | Inside its conditions |
 | Step and number of states of each timed layer | Inside its conditions. All levels are fixed in Slice 1 |
 | Shape | The level arity is the terms' shape entry for the member count, interior widths then the leaf kind 3 (`terms.md` section 4.1); inside its conditions |
@@ -517,7 +517,7 @@ Slice 1 (`docs/SLICES.md`): one host and at least three members, on separate pro
 | Section 7 | Exit-time sum only | For C8's "closer than exit time plus margin" |
 | H1, H2, H8, H11, H12, H13, H21 | Yes | H1 triggered by `round_ack`; H21 a SHOULD (hygiene) |
 | H3 to H7, H9, H10 | No | No credit and no channels; the zero-balance gate below applies |
-| Section 13 tests | For C1, C2, C5, C7, C8, C8a, C10, C11, C12, H1, H2, H8, H11, H12 | Including "two trees on one funding output", with and without a restore |
+| Section 13 tests | For C1, C2, C5, C7, C8, C8a, C10, C11, C12, H1, H2, H8, H11, H12, and H21 (a liveness test) | Including "two trees on one funding output", with and without a restore |
 
 **The zero-balance gate** (every slice, not only Slice 1; owner decision 1, 2026-12-03: design 2 before any member holds a balance). A member's wallet credits nothing to a factory, on any path (the opening split, an HTLC added, a fee credit, a rotation, a splice or swap-in, a close paying more than 0), unless the tree and payouts it holds pass every design-2 check of `exit.md` 3.3 again: scripts (the key-path-only output of 3.1 included), nSequence, amounts, lock time, and byte equality to the rebuild. The profile is derived from the held set, never from a slice flag or from the presence of payouts alone. It is derived at C11 and saved, with the builder pin it was derived under, in record `tree_profile` (`journal.md` 9) in the batch that makes the factory live; it is derived again after every start or restore, with the byte comparison under the builder pin of that record, and only the semantic checks under a later builder. An INTERIM tree has no payouts and never passes, so **no INTERIM factory holds a balance, in any slice** (Slice 2 included: a payment needs a design-2 factory, `exit.md` 1.2).
 
@@ -565,6 +565,15 @@ Named attack scenarios that must each be a test:
 - two overlapping rounds on one subtree;
 - a timeout in the past; a reused penalty hash; a node hash at index 512 or more;
 - a host that never funds: the record ends when a funding input is spent elsewhere;
+- a design-2 tree without nSequence 1 on a tree transaction: refused; an INTERIM tree with the import's 0xFFFFFFFE: signed, and nothing credited in it (the zero-balance gate);
+- record 64 of `round_propose` with two equal scripts (reason 1) or a wrong script for the member (reason 128);
+- the watch budget: 6 lobbies of one host all in progress, a 7th refused (reason 129); one of them Abandoned, dropped with `leave` and `watch_dropped`, the 7th accepted; a lobby's 17th creation refused; an attempt after an earlier one of the lobby was Abandoned refused; a dropped lobby funded late: nothing credited (funded, not live);
+- an attempt funded without the member holding its tree, and one funded after the member left: funded, not live, nothing credited, `funded_not_live`;
+- an H11 retry on a different input 0: refused (reason 6);
+- the zero-balance gate on an INTERIM factory and on a design-2 factory whose held set no longer passes: nothing credited; with a balance, fail closed (`gate_failed`, no close below the owed amount, leaving alone);
+- a design-2 proposal whose E is above record 24's upper bound: refused (reason 9);
+- payout indexes: 60 lobbies cancelled after the ready check, then an honest factory: every index of the 60 free again, and a restore's scan finds the honest payout;
+- H21 (liveness): a failed lobby spent back on input 0; every attempt Dead and the lobby out of the budget with no `watch_dropped`;
 - a silent member at the end date; a member exiting on the first day.
 
 The simulator's accounting computes exit value independently of this module, from the transactions alone.
