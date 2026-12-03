@@ -23,7 +23,8 @@ enum { S1_SCOPE = 2, S1_TXID = 4, S1_TX = 6 };
 enum {
     T_SCOPE = 2, T_TXID = 4, T_STATE = 6, T_HEIGHT = 8, T_DEADLINE = 10,
     T_FTX = 12, T_VOUT = 14, T_AMOUNT = 16, T_SCRIPT = 18, T_ACK_TIP = 20, T_END = 22, T_DEPTH = 24,
-    T_WHOLE = 26, T_EXIT = 28, T_DBLOCKS = 30, T_SB = 32, T_SB_FEE = 34, T_SB_ESC = 36, T_SB_INDEX = 38
+    T_WHOLE = 26, T_EXIT = 28, T_DBLOCKS = 30, T_SB = 32, T_SB_FEE = 34, T_SB_ESC = 36, T_SB_INDEX = 38,
+    T_TREE = 40
 };
 
 void gz_fund_config_default(gz_fund_config_t *cfg, int host)
@@ -60,7 +61,8 @@ gz_status_t gz_fund_init(gz_fund_t *f, const gz_fund_config_t *cfg, const gz_por
 
 static int is_terminal(int st)
 {
-    return st == GZ_FUND_ST_LIVE || st == GZ_FUND_ST_DEAD || st == GZ_FUND_ST_FAILED || st == GZ_FUND_ST_LIVE_LATE;
+    return st == GZ_FUND_ST_LIVE || st == GZ_FUND_ST_DEAD || st == GZ_FUND_ST_FAILED || st == GZ_FUND_ST_LIVE_LATE ||
+           st == GZ_FUND_ST_DROPPED;
 }
 
 static gz_fund_factory_t *find_txid(gz_fund_t *f, const uint8_t scope[32], const uint8_t txid[32])
@@ -606,6 +608,7 @@ static size_t enc_status(const gz_fund_factory_t *x, int state, uint32_t height,
         gz_put_u32(ex + 12, x->exit.M_host);
         put(&e, T_EXIT, ex, 16);
         put_u32(&e, T_DBLOCKS, x->deadline_blocks);
+        if (x->has_tree) put(&e, T_TREE, x->tree_digest, 32);
     }
     if (x->sb_len && state == GZ_FUND_ST_ABANDONED) {
         put(&e, T_SB, x->sb, x->sb_len);
@@ -998,11 +1001,11 @@ static int member_tx_ok(gz_fund_factory_t *x)
     return 1;
 }
 
-/* A place for a member's acked factory, or NULL. Never an Abandoned one's (re-reviews of #137, round 3): its
- * funding can still be buried late, C11 then revives it, and a second attempt of the same lobby (the same
- * factory keys) may be the one asking; giving its watches up would leave a live factory unseen. Full, the new
- * one is followed past the table (pending) and the node brings it to the person's attention (fundslot.c); the
- * node also makes no ack while the table is full (gz_fund_member_room). */
+/* A place for a member's acked factory, or NULL. Never an Abandoned one's taken silently (re-reviews of #137,
+ * round 3): its funding can still be buried late, and C11 then revives it. Under the watch budget the node
+ * drops one first, in the ack's batch, leaving its lobby and telling the person (gz_fund_member_drop;
+ * safety-rule.md C7; round 4). Full all the same, the new one is followed past the table (pending) and the
+ * node brings it to the person's attention (fundslot.c). */
 static gz_fund_factory_t *member_room(gz_fund_t *f)
 {
     return alloc(f);                                                    /* RULE:ABANDONED_KEPT */
@@ -1024,6 +1027,15 @@ static gz_status_t gz_fund_member_acked_in(gz_fund_t *f, const gz_fund_acked_in_
          * own step, or the node's pass after a start) sees it is not followed (fundslot.c, fd_acked_check):
          * the round's exposure entry stays followed and the person's attention is raised. */
         if (x->funding.vout != in->funding.vout) f->same_tx++;                      /* RULE:SAME_TX_COUNTED */
+        /* The same outpoint acked again with another tree, or the same tree at another ack tip (a later attempt
+         * of the lobby on the outpoint of one acked before): never a silent match, which would judge the new
+         * ack by the old one's deadline and C11 verdict (re-review B of #137, round 4, Blocker). Refused: the
+         * node tells the person and does not count the round followed. */
+        else if (x->has_tree != (in->has_tree != 0) || (x->has_tree && memcmp(x->tree_digest, in->tree_digest, 32) != 0) ||
+                 x->ack_tip != in->ack_tip) {
+            f->other_ack++;
+            return GZ_ERR_ARGUMENT;                                                     /* RULE:OTHER_ACK_REFUSED */
+        }
         return GZ_OK;
     }
     /* Past the table already (given again by the node's pass): not added twice, nothing saved again. */
@@ -1046,6 +1058,8 @@ static gz_status_t gz_fund_member_acked_in(gz_fund_t *f, const gz_fund_acked_in_
     x->exit = in->exit;
     x->deadline_blocks = in->deadline_blocks;
     x->deadline = in->ack_tip + in->deadline_blocks;
+    x->has_tree = in->has_tree ? 1 : 0;
+    if (x->has_tree) memcpy(x->tree_digest, in->tree_digest, 32);
     if (!member_tx_ok(x)) return GZ_ERR_ARGUMENT;   /* the signing engine checked all this (C1) */
     if ((st = save_status(f, x, GZ_FUND_ST_ACKED, 1, out)) != GZ_OK) return st;
     gz_fund_factory_t *slot = member_room(f);
@@ -1112,7 +1126,8 @@ gz_fund_scope_t gz_fund_scope_state(const gz_fund_t *f, const uint8_t scope[32],
         case GZ_FUND_ST_LIVE:
         case GZ_FUND_ST_LIVE_LATE: return GZ_FUND_SCOPE_LIVE;
         case GZ_FUND_ST_DEAD: return GZ_FUND_SCOPE_DEAD;
-        case GZ_FUND_ST_ABANDONED: return GZ_FUND_SCOPE_ABANDONED;
+        case GZ_FUND_ST_ABANDONED:
+        case GZ_FUND_ST_DROPPED: return GZ_FUND_SCOPE_ABANDONED;
         default: return GZ_FUND_SCOPE_FAILED;
         }
     }
@@ -1126,7 +1141,7 @@ static const uint8_t plan_fields[] = { P_SCOPE, P_CHECK, P_ATTEMPT, P_MODE, P_FE
 static const uint8_t signed_fields[] = { S1_SCOPE, S1_TXID, S1_TX };
 static const uint8_t status_fields[] = { T_SCOPE, T_TXID, T_STATE, T_HEIGHT, T_DEADLINE, T_FTX, T_VOUT,
                                          T_AMOUNT, T_SCRIPT, T_ACK_TIP, T_END, T_DEPTH, T_WHOLE, T_EXIT,
-                                         T_DBLOCKS, T_SB, T_SB_FEE, T_SB_ESC, T_SB_INDEX };
+                                         T_DBLOCKS, T_SB, T_SB_FEE, T_SB_ESC, T_SB_INDEX, T_TREE };
 
 static gz_status_t load_plan(gz_fund_t *f, gz_bytes_t s)
 {
@@ -1226,7 +1241,7 @@ static int legal_step(int host, int from, int to)
     switch (from) {
     case GZ_FUND_ST_ACKED:
         return to == GZ_FUND_ST_LIVE || to == GZ_FUND_ST_DEAD || to == GZ_FUND_ST_ABANDONED;
-    case GZ_FUND_ST_ABANDONED: return to == GZ_FUND_ST_LIVE || to == GZ_FUND_ST_DEAD;
+    case GZ_FUND_ST_ABANDONED: return to == GZ_FUND_ST_LIVE || to == GZ_FUND_ST_DEAD || to == GZ_FUND_ST_DROPPED;
     default: return 0;
     }
 }
@@ -1241,15 +1256,17 @@ static gz_status_t load_status(gz_fund_t *f, gz_bytes_t s)
         !field(s, T_HEIGHT, 4, 0, &h) || !field(s, T_DEADLINE, 4, 0, &dl))
         return GZ_ERR_CORRUPT;
     state = stv.data[0];
-    if (state < GZ_FUND_ST_ACKED || state > GZ_FUND_ST_LIVE_LATE) return GZ_ERR_CORRUPT;
+    if (state < GZ_FUND_ST_ACKED || state > GZ_FUND_ST_DROPPED) return GZ_ERR_CORRUPT;
     if (gz_rec_find(s, T_FTX, &v) == 1) {
         /* A member's first status: everything C11 and C4(d) need. */
-        gz_bytes_t vo, am, scr, at, en, dp, wh, ex, db;
+        gz_bytes_t vo, am, scr, at, en, dp, wh, ex, db, tr;
+        int has_tr = 0;
         gz_fund_factory_t *const tmpp = &f->tmp;
         if (f->cfg.host || state != GZ_FUND_ST_ACKED || v.len > GZ_FUND_MAX_TX) return GZ_ERR_CORRUPT;
         if (!field(s, T_VOUT, 4, 0, &vo) || !field(s, T_AMOUNT, 8, 0, &am) || !field(s, T_SCRIPT, 34, 0, &scr) ||
             !field(s, T_ACK_TIP, 4, 0, &at) || !field(s, T_END, 4, 0, &en) || !field(s, T_DEPTH, 1, 0, &dp) ||
-            !field(s, T_WHOLE, 1, 0, &wh) || !field(s, T_EXIT, 16, 0, &ex) || !field(s, T_DBLOCKS, 4, 0, &db))
+            !field(s, T_WHOLE, 1, 0, &wh) || !field(s, T_EXIT, 16, 0, &ex) || !field(s, T_DBLOCKS, 4, 0, &db) ||
+            !opt_field(s, T_TREE, 32, &tr, &has_tr))
             return GZ_ERR_CORRUPT;
         if (find_txid(f, sc.data, id.data)) return GZ_ERR_CORRUPT;   /* acked twice */
         memset(tmpp, 0, sizeof *tmpp);
@@ -1270,6 +1287,8 @@ static gz_status_t load_status(gz_fund_t *f, gz_bytes_t s)
         tmpp->exit.M_host = gz_get_u32(ex.data + 12);
         tmpp->deadline_blocks = gz_get_u32(db.data);
         tmpp->deadline = gz_get_u32(dl.data);
+        tmpp->has_tree = has_tr ? 1 : 0;
+        if (has_tr) memcpy(tmpp->tree_digest, tr.data, 32);
         if (wh.data[0] > 1 || tmpp->deadline != tmpp->ack_tip + tmpp->deadline_blocks || !member_tx_ok(tmpp))
             return GZ_ERR_CORRUPT;
         x = member_room(f);
@@ -1294,6 +1313,8 @@ static gz_status_t load_status(gz_fund_t *f, gz_bytes_t s)
         x->state = GZ_FUND_ST_ACKED;
         return GZ_OK;
     }
+    /* Field 40 (the tree digest acked) belongs to a member's first status only (save_status). */
+    if (gz_rec_find(s, T_TREE, &v) != 0) return GZ_ERR_CORRUPT;                        /* RULE:TREE_FIRST_ONLY */
     x = find_txid(f, sc.data, id.data);
     if (!x) {
         /* A creation no longer followed (past the table, or given up): a
@@ -1986,6 +2007,85 @@ int gz_fund_member_room(const gz_fund_t *f)
     if (!f || f->cfg.host) return 0;
     for (size_t i = 0; i < GZ_FUND_MAX_FACTORIES; i++)
         if (!f->fac[i].used) return 1;
+    return 0;
+}
+
+/* ---- the watch budget (safety-rule.md C7; re-reviews of #137, round 4) ---------------------------- */
+
+/* 1 if the table holds a factory of this lobby and every one it holds is Abandoned (no creation of the lobby
+ * in progress), with the age of its oldest in *oldest. */
+static int scope_settled(const gz_fund_t *f, const uint8_t scope[32], uint64_t *oldest)
+{
+    int any = 0;
+    uint64_t lo = UINT64_MAX;
+    for (size_t i = 0; i < GZ_FUND_MAX_FACTORIES; i++) {
+        const gz_fund_factory_t *x = &f->fac[i];
+        if (!x->used || memcmp(x->scope, scope, 32) != 0) continue;
+        if (x->state != GZ_FUND_ST_ABANDONED) return 0;                             /* RULE:DROP_LOBBY_SETTLED */
+        any = 1;
+        if (x->seq < lo) lo = x->seq;
+    }
+    if (oldest) *oldest = lo;
+    return any;
+}
+
+/* The oldest Abandoned factory of the oldest settled lobby but `keep`, or NULL. */
+static const gz_fund_factory_t *victim(const gz_fund_t *f, const uint8_t keep[32])
+{
+    const gz_fund_factory_t *best = NULL;
+    uint64_t best_age = UINT64_MAX, age = 0;
+    for (size_t i = 0; i < GZ_FUND_MAX_FACTORIES; i++) {
+        const gz_fund_factory_t *x = &f->fac[i];
+        if (!x->used || x->state != GZ_FUND_ST_ABANDONED || memcmp(x->scope, keep, 32) == 0) continue;   /* RULE:DROP_OTHER_LOBBY */
+        if (!scope_settled(f, x->scope, &age)) continue;
+        if (!best || age < best_age || (age == best_age && x->seq < best->seq)) {                       /* RULE:DROP_OLDEST */
+            best = x;
+            best_age = age;
+        }
+    }
+    return best;
+}
+
+size_t gz_fund_member_places(const gz_fund_t *f, const uint8_t scope[32])
+{
+    size_t n = 0;
+    if (!f || !scope || f->cfg.host) return 0;
+    for (size_t i = 0; i < GZ_FUND_MAX_FACTORIES; i++) {
+        const gz_fund_factory_t *x = &f->fac[i];
+        if (!x->used) n++;
+        else if (x->state == GZ_FUND_ST_ABANDONED && memcmp(x->scope, scope, 32) != 0 && scope_settled(f, x->scope, NULL))
+            n++;                                                                    /* RULE:PLACES_DROPPABLE */
+    }
+    return n;
+}
+
+int gz_fund_member_victim(const gz_fund_t *f, const uint8_t keep[32], uint8_t scope[32], gz_outpoint_t *funding)
+{
+    const gz_fund_factory_t *x;
+    if (!f || !keep || f->cfg.host || !(x = victim(f, keep))) return 0;
+    if (scope) memcpy(scope, x->scope, 32);
+    if (funding) *funding = x->funding;
+    return 1;
+}
+
+gz_status_t gz_fund_member_drop(gz_fund_t *f, const uint8_t scope[32], const gz_outpoint_t *funding, gz_action_list_t *out)
+{
+    gz_fund_factory_t *x;
+    gz_status_t st;
+    if (!f || !scope || !funding || !out || f->cfg.host) return GZ_ERR_ARGUMENT;
+    x = find_txid(f, scope, funding->txid);
+    if (!x || x->funding.vout != funding->vout || x->state != GZ_FUND_ST_ABANDONED) return GZ_ERR_ARGUMENT;   /* RULE:DROP_ABANDONED_ONLY */
+    f->cur_out = out;
+    st = save_status(f, x, GZ_FUND_ST_DROPPED, 0, out);                             /* RULE:DROP_SAVED */
+    if (st == GZ_OK) finish(f, x, GZ_FUND_ST_DROPPED);
+    return done(f, st);
+}
+
+int gz_fund_scope_dropped(const gz_fund_t *f, const uint8_t scope[32])
+{
+    if (!f || !scope) return 0;
+    for (size_t i = 0; i < f->n_ended; i++)
+        if (f->ended[i].state == GZ_FUND_ST_DROPPED && memcmp(f->ended[i].scope, scope, 32) == 0) return 1;
     return 0;
 }
 

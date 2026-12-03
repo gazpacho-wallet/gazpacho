@@ -157,6 +157,13 @@ RULES = {
     "NONCES_DUE_ONE_TICK": ("b->p->nonces_due_ms < e->cfg.tick_ms ||", ""),
     "BEGIN_REFUSAL_OUTCOME": ("report_of(e, GZ_SIGN_OUTCOME_FAILED, b->scope, b->check_id, b->attempt, NULL, 0, &em);", "(void)0;"),
     "BUDGET_FAILS": ("if (r->budget_end_ms && now_ms >= r->budget_end_ms) {", "if (0 && now_ms) {"),
+    # re-reviews of #137, round 4: no attempt after an abandonment (held, from an exposure entry), the watch budget's
+    # place, both at the proposal and before the first partial signature; field 12 never on a host's record
+    "NO_ATTEMPT_AFTER_ABANDONED": ("if (same(o->def.outer_digest, scope, 32)) return 1;", "(void)o;"),
+    "NO_ATTEMPT_AFTER_ABANDONED_EXPOSED": ("if (!x->has_scope || same(x->scope, scope, 32)) return 1;", "(void)x;"),
+    "WATCH_BUDGET_PLACE": ("return e->cfg.may_take && !e->cfg.may_take(e->cfg.hook_ctx, r);", "return 0;"),
+    "WATCH_BUDGET_AT_PROPOSAL": ("if (pr->p.purpose == 1 && budget_refuses(e, r)) return GZ_SIGN_WHY_WATCH_BUDGET;", ";"),
+    "WATCH_BUDGET_AT_SIGNING": ("member_fail(e, r, GZ_SIGN_WHY_WATCH_BUDGET, em); return;", "{}"),
     "FAIL_SAVE_REPORT_ABORTS": ("else if (outcome) host_retry(e, r, released, em);", "else if (0 && outcome) host_retry(e, r, released, em);"),
     "EARLY_NONCES": ("early = !count_items(r, j, t);", "early = !count_items(r, j, t) && 0;"),
     "BLAME_RESTART_WITHOUT_NONCES": ("if (!holds_nonces_of(r, j)) return bit(j);", "if (0 && !holds_nonces_of(r, j)) return bit(j);"),

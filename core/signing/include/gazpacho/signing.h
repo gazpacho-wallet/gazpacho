@@ -230,7 +230,9 @@ enum {
     GZ_SIGN_WHY_BUDGET,             /* host: the signing budget ended with the round in flight */
     GZ_SIGN_WHY_CANCELLED,          /* host: the lobby was cancelled with the round in flight */
     GZ_SIGN_WHY_MEMBER_LEFT,        /* host: a chosen member left while it still owed its part */
-    GZ_SIGN_WHY_H11                 /* member: a next attempt's funding spends no input of an unresolved one's (H11) */
+    GZ_SIGN_WHY_H11,                /* member: a next attempt's funding spends no input of an unresolved one's (H11) */
+    GZ_SIGN_WHY_WATCH_BUDGET        /* member: the watch budget (safety-rule.md C7): an earlier attempt of the lobby is
+                                     * Abandoned, or no place to follow the factory (reason 129) */
 };
 /* The messages.md 7.9 reason a party sends for `why` (`built` is the
  * builder's own reason, used for GZ_SIGN_WHY_BUILD). */
@@ -403,6 +405,10 @@ typedef struct {
      * from, such as no tip: the round_complete is ignored and the host's next
      * one asks again). NULL: always ack, tip 0, no depth. */
     int (*may_ack)(void *ctx, const gz_sign_round_t *r, uint32_t *ack_tip, uint8_t *depth);
+    /* Member, the watch budget (safety-rule.md C7), for a creation round, when its proposal is taken and again
+     * before its first partial signature: 1 to go on, 0 to refuse it (reason 129) before any partial signature
+     * leaves, as when nothing could follow its factory once acked. NULL: always. */
+    int (*may_take)(void *ctx, const gz_sign_round_t *r);
     /* The node's guard record (journal.md 8.3) for the batch of every
      * round_started: 1 and *rec filled (type GZ_SIGN_REC_GUARD, bytes valid
      * until the call returns), or 0 for none. NULL: none (tests). */
@@ -685,6 +691,12 @@ int gz_sign_holds_scope(const gz_sign_t *e, const uint8_t scope[32]);
 #define GZ_SIGN_OUT_THIS    1
 #define GZ_SIGN_OUT_UNKNOWN 2
 int gz_sign_partials_out(const gz_sign_t *e, const uint8_t scope[32]);
+/* Member, safety-rule.md C7 "No attempt after an abandonment": 1 if an attempt of lobby `scope` in which this
+ * member released partial signatures is Abandoned, held or with an exposure entry (an entry of no known lobby
+ * counts: fail closed). It then takes part in no further attempt of the lobby (reason 129, and its ready checks
+ * answered `unready` reason 4) until every such attempt is Dead. Funded-but-not-live is not kept by this engine
+ * yet, so only Dead lifts it. */
+int gz_sign_lobby_abandoned(const gz_sign_t *e, const uint8_t scope[32]);
 
 /* Member: the round's end as the embedding judged it from the chain
  * (safety-rule.md C11, C4(d)): GZ_SIGN_END_LIVE, _DEAD or _ABANDONED, saved as

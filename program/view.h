@@ -51,7 +51,7 @@ int gzp_view_lobby_class(uint32_t kind);
  * in `skipped`, and named in `dropped` (the first GZP_ATT_DROPPED_MAX, as
  * "id why") for the program's log. */
 #define GZP_ATT_DROPPED_MAX 8
-#define GZP_ATT_PARAMS_MAX 192
+#define GZP_ATT_PARAMS_MAX 256
 typedef struct {
     char id[GZ_API_MAX_ATTENTION][GZP_VIEW_ID_MAX + 1];
     char lobby[GZ_API_MAX_ATTENTION][GZP_VIEW_ID_MAX + 1];

@@ -247,12 +247,48 @@ int gz_sg_may_ack(void *ctx, const gz_sign_round_t *r, uint32_t *ack_tip, uint8_
     if (s->host || !s->lobby.m.have_terms || r->me < 1 || r->me >= r->def.n_participants ||
         gz_tree_params(&s->lobby.m.terms, (uint32_t)r->def.n_participants - 1, &prm) != GZ_TREE_P_OK)
         return 0;
-    /* No ack while the funding engine has no room to follow the acked factory as a watched one: past its
-     * table it would be followed to its deadline only, never Live (re-reviews of #137, round 3, High 2). The
-     * round is then left Unfinished, its ack refused, and Abandoned at its unfinished deadline. */
-    if (c->fund_on && !gz_fund_member_room(c->fund)) return 0;                     /* RULE-NODE:ACK_NEEDS_ROOM */
+    /* Never refused for room (re-reviews of #137, round 4, ruling 2): the place is checked at the proposal
+     * (gz_sg_may_take), and at the ack an Abandoned factory is dropped for it if need be (fundslot.c). */
     *depth = prm.depth[r->me - 1];          /* saved with the ack (round_completed), for after the lobby */
     return gz_tree_may_ack(r->def.end_height, prm.depth[r->me - 1], c->tip, &cond);   /* RULE-NODE:ACK_OWN_DEPTH */
+}
+
+/* The watch budget at the proposal and again before the first partial signature (safety-rule.md C7; re-reviews
+ * of #137, round 4, ruling 2): a member takes a creation round only while its factory, once acked, will have a
+ * place in the funding engine's table, free or held by an Abandoned factory of another lobby none of whose
+ * creations is in progress (dropped at the ack, fundslot.c), beyond the places its other creation rounds in flight
+ * will take (each running round of another lobby, and one of this lobby with partial signatures out). Else
+ * refused, reason 129, before any partial signature leaves, and the person told (watch_budget_full, `all`). Only
+ * the funding engine's one table is counted; C7's per-host and overall lobby counts come with the v6 code. */
+int gz_sg_may_take(void *ctx, const gz_sign_round_t *r)
+{
+    gz_node_t *c = ctx;
+    size_t places, busy = 0;
+    int i;
+    if (!c->fund_on || c->cfg.host) return 1;
+    places = gz_fund_member_places(c->fund, r->def.outer_digest);
+    for (size_t k = 0; k < GZ_SIGN_MAX_ROUNDS; k++) {
+        const gz_sign_round_t *o = &c->sign->rounds[k];
+        if (o == r || o->state != GZ_SIGN_ROUND_ACTIVE || o->def.purpose != 1) continue;
+        if (sg_same(o->def.outer_digest, r->def.outer_digest, 32) && !o->ever_partial) continue;   /* superseded by r */
+        busy++;                                                                        /* RULE-NODE:BUDGET_IN_FLIGHT */
+    }
+    i = sg_slot(c, r->def.outer_digest);
+    if (places > busy) {                                                               /* RULE-NODE:BUDGET_PLACE */
+        if (i >= 0 && c->slots[i].budget_full) {   /* a place again: its item goes */
+            c->slots[i].budget_full = 0;
+            c->sg_touched |= 1u << i;
+        }
+        return 1;
+    }
+    if (i >= 0) {
+        c->slots[i].budget_full = 1;                                                   /* RULE-NODE:BUDGET_FULL_TOLD */
+        c->sg_touched |= 1u << i;   /* its view after the step: watch_budget_full */
+    }
+    if (c->sg_out && c->sg_line_st == GZ_OK)
+        c->sg_line_st = sg_line(c, c->sg_out, "watch-budget-full", r->def.outer_digest, NULL, " places=", (uint64_t)places,
+                                " busy=", busy);
+    return 0;
 }
 
 /* A member's leaf depth in round r, worked out as gz_sg_may_ack does: the round's own, from its lobby's
@@ -828,6 +864,7 @@ gz_status_t gz_sg_init(gz_node_t *c)
     }
     sc.keys = gz_sg_keys;
     sc.may_ack = gz_sg_may_ack;
+    sc.may_take = gz_sg_may_take;
     sc.guard = sg_guard;
     sc.outcome = sg_outcome;
     sc.hook_ctx = c;

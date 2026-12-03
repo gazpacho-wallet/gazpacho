@@ -118,8 +118,18 @@ static const char *att_code(uint8_t code)
     case GZ_ATT_LOBBY_LEFT_OUT: return "lobby_left_out";
     case GZ_ATT_MEMBER_REFUSED: return "member_refused";
     case GZ_ATT_HOST_FUNDS_SHORT: return "host_funds_short";
+    case GZ_ATT_FUNDING_UNWATCHED: return "funding_unwatched";
+    case GZ_ATT_WATCH_DROPPED: return "watch_dropped";
+    case GZ_ATT_WATCH_BUDGET_FULL: return "watch_budget_full";
     default: return NULL;
     }
+}
+
+/* Codes whose item may name no lobby (round 4, ruling 3): an acked round whose lobby has ended, a dropped
+ * lobby's slot gone. Every other code's item names its lobby, else it is left out (no_lobby). */
+static int att_lobby_optional(uint8_t code)
+{
+    return code == GZ_ATT_FUNDING_UNWATCHED || code == GZ_ATT_WATCH_DROPPED;
 }
 
 /* The lobby's role: its own view says it (kind 2 joined, kind 3 hosted);
@@ -172,22 +182,28 @@ void gzp_view_attention(const gzp_view_t *v, gzp_attention_t *out)
         gz_bytes_t all = {ref[i].o->bytes, ref[i].o->len}, f;
         int k = out->n, w;
         uint8_t code = gz_rec_find(all, GZ_VAT_CODE, &f) == 1 && f.len == 1 ? f.data[0] : 0;
-        const char *name = att_code(code), *role;
+        const char *name = att_code(code), *role = NULL;
         char lob[GZP_VIEW_ID_MAX + 1];
-        if (!name || k == GZ_API_MAX_ATTENTION || gz_rec_find(all, GZ_VAT_LOBBY, &f) != 1 || !printable_id(f.data, f.len)) {
+        int has_lobby = gz_rec_find(all, GZ_VAT_LOBBY, &f) == 1 && printable_id(f.data, f.len);
+        if (!name || k == GZ_API_MAX_ATTENTION || (!has_lobby && !att_lobby_optional(code))) {
             att_drop(out, ref[i].o->id, !name ? "unknown_code" : k == GZ_API_MAX_ATTENTION ? "list_full" : "no_lobby");
             continue;
         }
-        memcpy(lob, f.data, f.len);                   /* a local copy: never read out while writing it */
-        lob[f.len] = 0;
-        memcpy(out->lobby[k], lob, f.len + 1);
-        role = att_role(v, all, lob, code);
-        if (!role) {
-            att_drop(out, ref[i].o->id, "no_role");
-            continue;
+        if (has_lobby) {
+            memcpy(lob, f.data, f.len);               /* a local copy: never read out while writing it */
+            lob[f.len] = 0;
+            memcpy(out->lobby[k], lob, f.len + 1);
+            role = att_role(v, all, lob, code);
+            if (!role) {
+                att_drop(out, ref[i].o->id, "no_role");
+                continue;
+            }
         }
         snprintf(out->id[k], sizeof out->id[k], "%s", ref[i].o->id);
-        w = snprintf(out->params[k], sizeof out->params[k], "{\"lobby_id\":\"%s\",\"lobby_role\":\"%s\"", lob, role);
+        if (has_lobby)
+            w = snprintf(out->params[k], sizeof out->params[k], "{\"lobby_id\":\"%s\",\"lobby_role\":\"%s\"", lob, role);
+        else
+            w = snprintf(out->params[k], sizeof out->params[k], "{");
         if (code == GZ_ATT_HOST_FUNDS_SHORT) {
             gz_bytes_t nd, hv;
             if (gz_rec_find(all, GZ_VAT_NEED, &nd) != 1 || nd.len != 8 || gz_rec_find(all, GZ_VAT_HAVE, &hv) != 1 || hv.len != 8) {
@@ -204,10 +220,22 @@ void gzp_view_attention(const gzp_view_t *v, gzp_attention_t *out)
             }
             w += snprintf(out->params[k] + w, sizeof out->params[k] - (size_t)w, ",\"count\":%u", (unsigned)gz_get_u16(f.data));
         }
+        /* the watch budget's and the funding engine's items: the host key, and why a proposal was refused (11.4) */
+        if (gz_rec_find(all, GZ_VAT_HOST_KEY, &f) == 1 && f.len == 33) {
+            static const char HX[] = "0123456789abcdef";
+            char hk[67];
+            for (int b = 0; b < 33; b++) { hk[2 * b] = HX[f.data[b] >> 4]; hk[2 * b + 1] = HX[f.data[b] & 15]; }
+            hk[66] = 0;
+            w += snprintf(out->params[k] + w, sizeof out->params[k] - (size_t)w, "%s\"host_key\":\"%s\"", w > 1 ? "," : "", hk);
+        }
+        if (code == GZ_ATT_WATCH_BUDGET_FULL && gz_rec_find(all, GZ_VAT_WHICH, &f) == 1 && f.len == 1 &&
+            (f.data[0] == GZ_WHICH_ALL || f.data[0] == GZ_WHICH_ABANDONED))
+            w += snprintf(out->params[k] + w, sizeof out->params[k] - (size_t)w, "%s\"which\":\"%s\"", w > 1 ? "," : "",
+                          f.data[0] == GZ_WHICH_ALL ? "all" : "abandoned");
         snprintf(out->params[k] + w, sizeof out->params[k] - (size_t)w, "}");
         out->item[k].id = out->id[k];
         out->item[k].code = name;
-        out->item[k].lobby_id = out->lobby[k];
+        out->item[k].lobby_id = has_lobby ? out->lobby[k] : NULL;
         out->item[k].lobby_role = role;
         out->item[k].params_json = out->params[k];
         out->n++;

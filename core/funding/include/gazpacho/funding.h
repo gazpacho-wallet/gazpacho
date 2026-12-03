@@ -121,6 +121,8 @@ _Static_assert(GZ_FUND_MAX_WATCHES <= GZ_NODE_FUNDING_WATCHES, "the funding engi
 #define GZ_FUND_ST_DEAD       6   /* a funding input spent elsewhere and buried (C4(d)) */
 #define GZ_FUND_ST_FAILED     7   /* host: the plan released, never funded */
 #define GZ_FUND_ST_LIVE_LATE  8   /* host: abandoned, then the funding was buried first */
+#define GZ_FUND_ST_DROPPED    9   /* member: an Abandoned factory no longer followed, to make room for another
+                                     (safety-rule.md C7, the watch budget; gz_fund_member_drop) */
 
 /* Command (0x03xx): the person confirms a funding in CONFIRM.
  *   12 scope (32). Results 200; 400 bad_request; 404 no_such_funding;
@@ -301,6 +303,10 @@ typedef struct {
     uint8_t own_depth, whole_tree;
     gz_exit_consts_t exit;
     uint32_t deadline_blocks;
+    /* member: the tree digest of the round acked (safety-rule.md C7), with which the node tells this factory
+     * from another ack of the same outpoint (re-review B of #137, round 4, M1) */
+    uint8_t tree_digest[32];
+    uint8_t has_tree;
     /* host: the spend-back */
     uint8_t sb[GZ_FUND_MAX_SPEND_BACK];
     size_t sb_len;
@@ -387,6 +393,8 @@ typedef struct {
     uint64_t dropped;                   /* counted: events and records nobody needs */
     uint64_t refused;                   /* counted: plans refused (wallet, size, table) */
     uint64_t untracked;                 /* counted: member creations only followed to their deadline */
+    uint64_t other_ack;                 /* counted: a member's ack of an outpoint a factory already holds with another
+                                           tree or ack tip (refused: never judged by the other ack's deadline) */
     uint64_t same_tx;                   /* counted: a member's acked creation on another output of a funding
                                            transaction a factory of its lobby already has (not followed:
                                            a factory's records name its funding by txid; the member's
@@ -482,6 +490,8 @@ typedef struct {
     uint8_t own_depth, whole_tree;
     gz_exit_consts_t exit;
     uint32_t deadline_blocks;
+    uint8_t tree_digest[32];           /* the round's tree digest (C7), saved with the first status */
+    int has_tree;
 } gz_fund_acked_in_t;
 gz_status_t gz_fund_member_acked(gz_fund_t *f, const gz_fund_acked_in_t *in, gz_action_list_t *out);
 
@@ -512,8 +522,23 @@ typedef struct {
 } gz_fund_exposed_in_t;
 gz_status_t gz_fund_member_exposed(gz_fund_t *f, const gz_fund_exposed_in_t *in, gz_action_list_t *out, int *added);
 /* Member: 1 if an acked factory given now would be followed as a watched one (a free place in the table);
- * else it would wait past the table, followed to its deadline only (the node then makes no ack). */
+ * else it would wait past the table, followed to its deadline only, unless the node first drops an Abandoned
+ * factory (gz_fund_member_drop). */
 int gz_fund_member_room(const gz_fund_t *f);
+/* Member, the watch budget (safety-rule.md C7; re-reviews of #137, round 4): the places an acked factory of
+ * lobby `scope` could have: those free, and each Abandoned factory of another lobby every one of whose
+ * factories in the table is Abandoned (no creation of it in progress), which the node may drop for it. */
+size_t gz_fund_member_places(const gz_fund_t *f, const uint8_t scope[32]);
+/* Member: the factory dropped next to make room for one of lobby `keep`: the oldest Abandoned factory of the
+ * oldest lobby (by its oldest factory) every one of whose factories is Abandoned, never one of `keep`. 1 with
+ * its lobby and funding outpoint, or 0 if none. */
+int gz_fund_member_victim(const gz_fund_t *f, const uint8_t keep[32], uint8_t scope[32], gz_outpoint_t *funding);
+/* Member: stop following that Abandoned factory: a funding_status "dropped" saved (a start does not follow it
+ * again), its watches given up, its end remembered. Never silent: the node, in the same batch, leaves its
+ * lobby (watch_dropped) and tells the person. GZ_ERR_ARGUMENT if it is not an Abandoned factory held. */
+gz_status_t gz_fund_member_drop(gz_fund_t *f, const uint8_t scope[32], const gz_outpoint_t *funding, gz_action_list_t *out);
+/* Member: 1 if a factory of this lobby was dropped (among the ends remembered). */
+int gz_fund_scope_dropped(const gz_fund_t *f, const uint8_t scope[32]);
 /* Member: places free for exposures to follow. */
 size_t gz_fund_exposed_room(const gz_fund_t *f);
 /* Member: 1 if this funding outpoint is followed (as an exposure or by an acked

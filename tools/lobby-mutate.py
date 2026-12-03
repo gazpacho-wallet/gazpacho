@@ -52,6 +52,19 @@ DELETE = re.compile(r"^\s*(TRY\(|if \(.*\) TRY\(|[a-z]+->[a-z_\[\]0-9.]+ = |memc
 
 # Named mutants: (file, what it breaks, the exact text, its replacement).
 NAMED = [
+    # re-reviews of #137, round 4: the watch budget's unready (reason 4, saved once) and its drop (one batch, reason 1)
+    ("member.c", "budget: answers the check",
+     "if (m->budget.blocked && m->budget.blocked(m->budget.ctx, m->scope)) {",
+     "if (0) {"),
+    ("member.c", "budget: unready saved at every check",
+     "if (!m->ready && m->unready_reason == 4) return send_reason(m, GZ_KIND_UNREADY, 4, out);",
+     "(void)0;"),
+    ("member.c", "watch_dropped apart from the leave's end",
+     "TRY(gz_la_save(out, recs, sizeof recs / sizeof recs[0]));",
+     "TRY(gz_la_save(out, recs, 1)); TRY(gz_la_save(out, recs + 1, 1));"),
+    ("member.c", "watch_dropped leave as the person's",
+     "return send_reason(m, GZ_KIND_LEAVE, 1, out);",
+     "return send_reason(m, GZ_KIND_LEAVE, 2, out);"),
     # the member takes inputs only on its own link (our key, the pinned host key)
     ("member.c", "link check: any local key",
      "if (memcmp(in->link.local.key, m->ckey, 33) != 0 || memcmp(in->link.remote.key, m->host_key, 33) != 0)",

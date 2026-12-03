@@ -108,6 +108,16 @@ static int ls_factory_pub(void *ctx, uint8_t pub[33])
     return c->cfg.keys.pub(c->cfg.keys.ctx, s->key_epoch, s->key_index + 1, pub) == 1;
 }
 
+/* The watch budget (safety-rule.md C7, "No attempt after an abandonment"; re-review B of #137, round 4): the
+ * member takes part in no further attempt of a lobby an attempt of which, with its partial signatures out, is
+ * Abandoned, until every such attempt is Dead (the signing engine's fact). */
+static int ls_budget_blocked(void *ctx, const uint8_t scope[32])
+{
+    const slot_t *s = ctx;
+    const gz_node_t *c = s->node;
+    return !s->host && c->sign_on && gz_sign_lobby_abandoned(c->sign, scope);          /* RULE-NODE:BUDGET_BLOCKS_READY */
+}
+
 /* The signing gate (12.2): none with AUTO, the node-wide gate with
  * WHEN_UNLOCKED, the slot's own with AT_JOIN. Memory only; closed at a start. */
 static int ls_may_answer(void *ctx, const uint8_t scope[32])
@@ -270,7 +280,12 @@ int gz_ls_init(gz_node_t *c, int i)
     gate.ctx = s;
     memcpy(s->link.local.key, ck, 33);
     s->link.remote = s->host_key;
-    return gz_lobby_member_init(&s->lobby.m, &c->ports, &cr, &sg, &gate, &s->cond, &mc) == GZ_OK;
+    if (gz_lobby_member_init(&s->lobby.m, &c->ports, &cr, &sg, &gate, &s->cond, &mc) != GZ_OK) return 0;
+    {
+        gz_lobby_budget_t b = {ls_budget_blocked, s};
+        gz_lobby_member_set_budget(&s->lobby.m, &b);
+    }
+    return 1;
 }
 
 /* ---- the engine interface -------------------------------------------------- */

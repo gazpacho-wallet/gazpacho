@@ -30,8 +30,8 @@
 #define GZ_NODE_N_TEST 0
 #endif
 
-/* The funding-unwatched attention items a member remembers, to withdraw them (fundslot.c). */
-#define GZ_NODE_FD_ATTENTION 8
+/* The funding_unwatched attention items (one per acked round) a member remembers, to withdraw them (fundslot.c). */
+#define GZ_NODE_FD_ATTENTION 16
 
 /* The highest key_index a slot_opened may name. Allocation counts up from 1
  * (highest_index + 1) and never comes near it; an index above it is damage:
@@ -248,6 +248,7 @@ typedef struct {
     int gate;
     uint8_t att_code;               /* the attention item emitted, 0 none */
     uint16_t att_count;
+    uint8_t att_which;              /* watch_budget_full: GZ_WHICH_* */
 } slot_view_t;
 
 /* A member's conditions as LOBBY_JOIN, slot_opened and the conditions
@@ -428,6 +429,8 @@ typedef struct {
     int set_aside_known;
     int stale;                      /* member: left out as a seat of an older epoch (BD2): nothing is sent for it */
     int bd5_mismatch;               /* member: the key hook found the factory key unlike seat_key (BD5); unready at the next step */
+    int budget_full;                /* member: a proposal refused for want of a place to follow its factory (gz_sg_may_take,
+                                       watch_budget_full); cleared when one is taken */
 } slot_t;
 
 _Static_assert(SLOT_MAX_SEATS >= GZ_LOBBY_MAX_SEATS, "a slot notes every seat its lobby can mark (T-P42-2)");
@@ -663,9 +666,8 @@ struct gz_node {
                                        an acked factory the funding engine lost (fundslot.c, fd_acked_after_start) */
     uint32_t fd_acked_done;         /* the round slots that pass has taken (each at most once a pass) */
     int fd_acked_again;             /* armed while that pass ran: one more pass after it (gz_fd_acked_arm) */
-    uint64_t fd_att_ver;            /* the last version of a funding-unwatched attention item (fundslot.c) */
     size_t fd_acked_xnext;          /* that pass's next exposure entry: acked rounds that left memory */
-    uint8_t fd_att_scope[GZ_NODE_FD_ATTENTION][32];   /* the scopes of funding-unwatched items raised, to withdraw them */
+    uint8_t fd_att_round[GZ_NODE_FD_ATTENTION][32];   /* the rounds of funding_unwatched items raised, to withdraw them */
     size_t fd_att_n, fd_att_next;
     int fd_released[GZ_NODE_MAX_SLOTS]; /* host: the slot's last attempt released a partial signature (H11) */
     gz_rmsg_propose_t fd_prop;      /* a saved proposal read again (record 18) */
@@ -833,6 +835,9 @@ gz_status_t gz_view_seen(gz_node_t *c, int k, gz_action_list_t *out);
 gz_status_t gz_view_gone(gz_node_t *c, uint8_t kind, const char *id, uint64_t *last, gz_action_list_t *out);
 gz_status_t gz_view_status(gz_node_t *c, int force, gz_action_list_t *out);
 gz_status_t gz_view_slot(gz_node_t *c, int i, int force, gz_action_list_t *out);
+/* A node attention item of its own (kind 7: funding_unwatched, watch_dropped), naming slot s's lobby when s is
+ * not NULL; `gone` withdraws it. */
+gz_status_t gz_view_attention_item(gz_node_t *c, const char *id, uint8_t code, const slot_t *s, int gone, gz_action_list_t *out);
 gz_status_t gz_view_start(gz_node_t *c, gz_action_list_t *out, int *done);
 
 /* api.c */
@@ -871,6 +876,7 @@ void gz_ls_wipe32(uint8_t *p);      /* 32 secret bytes, wiped */
 /* The engine's key hook (signing.h `keys`), for the node's tests too. */
 int gz_sg_keys(void *ctx, const uint8_t scope[32], const uint8_t *terms_digest, secp256k1_keypair *f, secp256k1_keypair *kc);
 int gz_sg_may_ack(void *ctx, const gz_sign_round_t *r, uint32_t *ack_tip, uint8_t *depth);   /* 1 ack, 0 no, -1 not yet */
+int gz_sg_may_take(void *ctx, const gz_sign_round_t *r);   /* the watch budget at the proposal: 1 take, 0 refuse (129) */
 /* GZ_SIGN_OUT_THIS if the member's round in lobby `scope` has partial signatures out and is not resolved,
  * GZ_SIGN_OUT_UNKNOWN for such a round whose lobby is not known, else GZ_SIGN_OUT_NONE (the signing
  * engine's fact, gz_sign_partials_out): the person's leave is then refused, Slice 1 blocker C1. The pause

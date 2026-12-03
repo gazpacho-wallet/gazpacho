@@ -102,6 +102,7 @@ uint16_t gz_sign_reason(uint8_t why, uint16_t built)
     case GZ_SIGN_WHY_BUSY: case GZ_SIGN_WHY_SUPERSEDED: case GZ_SIGN_WHY_H11: return 6;
     case GZ_SIGN_WHY_CAPACITY: return 9;
     case GZ_SIGN_WHY_NOT_MY_KEY: return 12;
+    case GZ_SIGN_WHY_WATCH_BUDGET: return 129;
     case GZ_SIGN_WHY_OTHER_TREE: return 11;
     case GZ_SIGN_WHY_HOST_ABORT: return 4;
     default: return 0;
@@ -839,6 +840,40 @@ static int h11_refuses(gz_sign_t *e, const gz_sign_round_t *r)
     return 0;
 }
 
+/* safety-rule.md C7, "No attempt after an abandonment" (re-review B of #137, round 4, Blocker): 1 if an attempt
+ * of lobby `scope` other than `skip`, in which this member released partial signatures, is Abandoned (its funding
+ * or unfinished deadline passed), held or with an exposure entry. Abandoned implies partial signatures out: an
+ * attempt Aborted before them is never Abandoned. A Dead attempt has no entry (C4(d) drops it) and does not count;
+ * an entry of no known lobby counts for every lobby (fail closed). Funded-but-not-live is not kept yet. */
+static int lobby_abandoned(const gz_sign_t *e, const uint8_t scope[32], const gz_sign_round_t *skip)
+{
+    for (int i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) {
+        const gz_sign_round_t *o = &e->rounds[i];
+        if (o == skip || o->state != GZ_SIGN_ROUND_ABANDONED) continue;
+        if (same(o->def.outer_digest, scope, 32)) return 1;                                  /* RULE:NO_ATTEMPT_AFTER_ABANDONED */
+    }
+    for (size_t i = 0; i < e->n_exposures; i++) {
+        const gz_sign_exposed_t *x = &e->exposed[i];
+        if (x->state != GZ_SIGN_ROUND_ABANDONED || (skip && same(x->round_id, skip->id, 32))) continue;   /* held (Free): above */
+        if (!x->has_scope || same(x->scope, scope, 32)) return 1;                            /* RULE:NO_ATTEMPT_AFTER_ABANDONED_EXPOSED */
+    }
+    return 0;
+}
+
+int gz_sign_lobby_abandoned(const gz_sign_t *e, const uint8_t scope[32])
+{
+    if (!e || !scope || e->cfg.host) return 0;
+    return lobby_abandoned(e, scope, NULL);
+}
+
+/* The watch budget for a creation round r the member would sign (safety-rule.md C7): no attempt after an
+ * abandonment of its lobby, and a place to follow its factory once acked (the may_take hook). */
+static int budget_refuses(gz_sign_t *e, const gz_sign_round_t *r)
+{
+    if (lobby_abandoned(e, r->def.outer_digest, r)) return 1;
+    return e->cfg.may_take && !e->cfg.may_take(e->cfg.hook_ctx, r);                         /* RULE:WATCH_BUDGET_PLACE */
+}
+
 /* Read a round_propose (the envelope `bytes`, whose view is `m`) into `r`:
  * the host's signature, the proposal's own consistency, the builder, the
  * engine's checks of what it built, and the identifier. `link` is where it
@@ -931,6 +966,7 @@ static uint8_t load_round(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_msg_t 
             return GZ_SIGN_WHY_OTHER_TREE;                                                           /* RULE:C7_NONCE_STEP */
         }
         if (pr->p.purpose == 1 && h11_refuses(e, r)) return GZ_SIGN_WHY_H11;                     /* creation only (A, L-new) */
+        if (pr->p.purpose == 1 && budget_refuses(e, r)) return GZ_SIGN_WHY_WATCH_BUDGET;        /* RULE:WATCH_BUDGET_AT_PROPOSAL */
         if (!exposure_room(e, r)) return GZ_SIGN_WHY_CAPACITY;                                      /* RULE:EXPOSURE_ROOM */
     }
     memcpy(r->id, id, 32);
@@ -1481,6 +1517,11 @@ static void member_all_nonces(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_ms
     /* H11 again (re-review B of #137, M2): no two rounds of the lobby sign on outputs of one transaction, nor
      * beside an unresolved attempt whose funding they do not spend from, whichever proposal came first. */
     if (!e->cfg.host && r->def.purpose == 1 && h11_refuses(e, r)) { member_fail(e, r, GZ_SIGN_WHY_H11, em); return; }   /* RULE:H11_AT_SIGNING */
+    /* The watch budget again, before the first partial signature only (once one is out, refusing protects
+     * nothing): an attempt of the lobby Abandoned since the proposal, or no place left for its factory. */
+    if (!e->cfg.host && r->def.purpose == 1 && !r->ever_partial && budget_refuses(e, r)) {
+        member_fail(e, r, GZ_SIGN_WHY_WATCH_BUDGET, em); return;                                 /* RULE:WATCH_BUDGET_AT_SIGNING */
+    }
     /* The factory key under the scope for these terms; none now (the gate's scoped secret is gone): this
      * party refuses the round (reason 12), never an error. */
     if (!hold_keys(e, r, 1, &took)) { member_fail(e, r, GZ_SIGN_WHY_NOT_MY_KEY, em); return; }
@@ -2625,7 +2666,7 @@ static int replay(gz_sign_t *e, const gz_record_t *rec, const uint8_t **pending_
             /* A round this start does not hold whose ack was saved: Complete, as it was (the host may fund it),
              * never Unfinished and so Abandoned an hour later (review A of PR 81). */
             gz_sign_exposed_t *x = e->cfg.host ? NULL : evicted(e, g[0].v);
-            if (g[5].present && g[5].v[0] >= GZ_TREE_MAX_DEPTH) return 0;
+            if (g[5].present && (e->cfg.host || g[5].v[0] >= GZ_TREE_MAX_DEPTH)) return 0;   /* round 4, L6: never a host's */
             if (x && x->state == GZ_SIGN_ROUND_UNFINISHED && g[2].present && g[3].present) {
                 x->state = GZ_SIGN_ROUND_COMPLETE;                                    /* RULE:REPLAY_UNHELD_COMPLETE */
                 x->ack_tip = be32(g[3].v);

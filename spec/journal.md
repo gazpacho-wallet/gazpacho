@@ -14,6 +14,7 @@ Not itself reviewed.
 | Last round of #138: the history of who has seen a payout script is kept while its index can be reused, else a duplicate claim is a retirement; guard format 2 in `storage-encryption.md` 10.1 | 8.3, 9.1, 13 point 2 |
 | Second confirmation of #138: guard field `payout_high`; record `payout_claims_cleared` (`0x00040010`); field 8 covers both retirement cases; `ready_sent` keeps `unready` reason 4 | 8.3, 9, 9.1 |
 | Reviews of #138: record `watch_dropped` (`0x00010020`), saved in one batch with the `leave` it causes; record `tree_profile` (`0x00030008`), the gate's profile and builder pin at C11; `round_ended` outcome funded-not-live; `payout_index` freed only once its seat is closed, saved with the receive counter; lobby records kept while an exposure record of the lobby is not archived; record 52 renumbered 64 | 9, 9.1, 13 point 2 |
+| Re-reviews of #137, round 4: `funding_status` field 40 (the tree digest acked) and member state 9 (dropped under the watch budget) | 9 |
 
 ## Changes, 2026-11-17: BD, the seat's factory key
 
@@ -345,7 +346,7 @@ Every Lobby record is a TLV stream whose **field 2 is the lobby's scope** (32 by
 |---|---|---|---|---|
 | `0x00030002` | `funding_plan` | Host | The unsigned funding transaction and the coins it spends, which the wallet now holds back from any other use | `round_started` of the attempt that uses it (the outpoint is in the identifier) |
 | `0x00030004` | `funding_signed` | Host | The signed funding transaction | Its broadcast; rebroadcast from it after a restart |
-| `0x00030006` | `funding_status` | Both | Txid, state (broadcast, seen, confirmed at height h with n confirmations, buried, reorganised away, input spent elsewhere), height; for the member also the height at which it sent its ack (the start of the funding deadline) | Telling the user; C11's "live" decision is taken from it |
+| `0x00030006` | `funding_status` | Both | Txid, state (broadcast, seen, confirmed at height h with n confirmations, buried, reorganised away, input spent elsewhere), height; for the member also the height at which it sent its ack (the start of the funding deadline), and, in its first status, the tree digest of the round acked (field 40: one factory per outpoint and tree; another ack of the same outpoint is refused, never judged by this one's deadline). Member state 9, dropped: an Abandoned factory no longer followed under the watch budget (`safety-rule.md` C7), saved in the batch of its lobby's `watch_dropped` where the lobby is still held; a start does not follow it again | Telling the user; C11's "live" decision is taken from it |
 
 The host keeps the per-member results while a member can still need them: until the creation is live, dead, or past the members' deadlines and a grace after a failed lobby (`messages.md` 7.6, `safety-rule.md` H12 as rewritten in P4.5).
 

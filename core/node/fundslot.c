@@ -259,78 +259,79 @@ static const char *fd_acked_of(gz_node_t *c, const gz_sign_round_t *r, gz_fund_a
     in->whole_tree = have == r->def.n_items;
     in->exit = gz_exit_signet();
     in->deadline_blocks = 36;   /* Slice 1 (terms.md; safety-rule.md 12) */
+    memcpy(in->tree_digest, r->def.tree_digest, 32);   /* the tree acked: one factory per outpoint and tree (round 4) */
+    in->has_tree = 1;
     return NULL;
 }
 
-/* 1 if the funding engine follows this funding outpoint as an acked factory, in its table: watched, so that
- * a burial makes it Live. Past the table (pending) is not: it is followed to its deadline only, never Live,
- * and its burial would be seen by nothing (re-reviews of #137, round 3, High 2). */
-static int fd_acked_followed_at(const gz_node_t *c, const uint8_t txid[32], uint32_t vout)
+/* The tree digest of what a member acked, held or with an exposure entry, and what it needs to be told apart. */
+typedef struct {
+    uint8_t state;
+    uint32_t ack_tip;
+    const uint8_t *scope;                   /* NULL: no known lobby */
+    gz_outpoint_t op;
+    const uint8_t *tree;
+} fd_acked_t;
+
+static void fd_facts_of_round(const gz_sign_round_t *r, fd_acked_t *a)
+{
+    a->state = r->state;
+    a->ack_tip = r->ack_tip;
+    a->scope = r->def.outer_digest;
+    memcpy(a->op.txid, r->def.funding_txid, 32);
+    a->op.vout = r->def.funding_vout;
+    a->tree = r->def.tree_digest;
+}
+
+static void fd_facts_of_entry(const gz_node_t *c, size_t i, fd_acked_t *a)
+{
+    const gz_sign_exposed_t *x = &c->sign->exposed[i];
+    a->state = x->state;
+    a->ack_tip = x->ack_tip;
+    a->scope = x->has_scope ? x->scope : NULL;
+    memcpy(a->op.txid, c->sign->exposures[i].funding.txid, 32);
+    a->op.vout = c->sign->exposures[i].funding.vout;
+    a->tree = c->sign->exposures[i].tree_digest;
+}
+
+/* A round the member acked, by its identifier: held, else by its exposure entry. 0 if neither (Dead: C4(d)
+ * dropped its entry; or wiped). */
+static int fd_facts_of(const gz_node_t *c, const uint8_t id[32], fd_acked_t *a)
+{
+    const gz_sign_round_t *r = gz_fd_round(c, id, NULL);
+    if (r) {
+        fd_facts_of_round(r, a);
+        return 1;
+    }
+    for (size_t i = 0; i < c->sign->n_exposures; i++)
+        if (memcmp(c->sign->exposed[i].round_id, id, 32) == 0) {
+            fd_facts_of_entry(c, i, a);
+            return 1;
+        }
+    return 0;
+}
+
+/* 1 if the funding engine follows this acked factory as a watched one, in its table: an entry on its funding
+ * outpoint with its tree digest, so that a burial makes it Live. Never the outpoint alone: a later attempt of the
+ * lobby on the outpoint of one acked before is another factory, with its own ack and deadline (re-review B of
+ * #137, round 4, Blocker and M1). Past the table (pending) is not followed: to its deadline only, never Live
+ * (round 3, High 2). */
+static int fd_followed_at(const gz_node_t *c, const gz_outpoint_t *op, const uint8_t tree[32])
 {
     for (size_t i = 0; i < GZ_FUND_MAX_FACTORIES; i++) {
         const gz_fund_factory_t *x = &c->fund->fac[i];
-        if (x->used && memcmp(x->funding.txid, txid, 32) == 0 && x->funding.vout == vout) return 1;   /* RULE-NODE:FOLLOWED_IN_TABLE */
+        if (x->used && memcmp(x->funding.txid, op->txid, 32) == 0 && x->funding.vout == op->vout &&   /* RULE-NODE:FOLLOWED_IN_TABLE */
+            x->has_tree && memcmp(x->tree_digest, tree, 32) == 0)                                   /* RULE-NODE:FOLLOWED_SAME_TREE */
+            return 1;
     }
     return 0;
 }
 
 static int fd_acked_followed(const gz_node_t *c, const gz_sign_round_t *r)
 {
-    return fd_acked_followed_at(c, r->def.funding_txid, r->def.funding_vout);
-}
-
-/* The attention item "funding-unwatched-<scope>" (as the funding engine's "confirm-funding" for the host,
- * 12.1): a round the member acked whose acked factory the funding engine does not follow as a watched one
- * (refused, past its table, another output of a funding transaction it follows, no depth or no proposal to
- * give it from, one of the seat's earlier keys, or a round that left memory). Its exposure entry is still
- * followed for a spend of its inputs (fd_exposure_open), but nothing makes it Live when its funding is
- * buried: the person is told (re-review B of #137, M1; round 3, M1). `gone`: withdrawn (round 3, Low 2). */
-static gz_status_t fd_attention_item(gz_node_t *c, gz_action_list_t *out, const uint8_t scope[32], int gone)
-{
-    static const char H[] = "0123456789abcdef";
-    char id[40] = "funding-unwatched-";
-    uint8_t buf[128], ver[8];
-    size_t at = 0, k = 18;
-    gz_status_t st;
-    uint64_t v = c->ports.clock.now_ms(c->ports.clock.ctx);
-    gz_action_t a;
-    for (int i = 0; i < 8; i++) { id[k++] = H[scope[i] >> 4]; id[k++] = H[scope[i] & 15]; }
-    if (v <= c->fd_att_ver) v = c->fd_att_ver + 1;   /* each item's version above the last */
-    c->fd_att_ver = v;
-    if ((st = gz_rec_put(buf, sizeof buf, &at, GZ_VIEW_REC_ID, (const uint8_t *)id, k)) != GZ_OK) return st;
-    if (gone && (st = gz_rec_put(buf, sizeof buf, &at, GZ_VIEW_REC_GONE, NULL, 0)) != GZ_OK) return st;
-    gz_put_u64(ver, v);
-    if ((st = gz_rec_put(buf, sizeof buf, &at, GZ_VIEW_REC_VERSION, ver, 8)) != GZ_OK) return st;
-    if ((st = gz_rec_put(buf, sizeof buf, &at, 6, scope, 32)) != GZ_OK) return st;
-    memset(&a, 0, sizeof a);
-    a.kind = GZ_ACTION_NOTIFY;
-    a.u.notify.code = GZ_NOTIFY_VIEW(GZ_VIEW_ATTENTION);
-    a.u.notify.bytes.data = buf;
-    a.u.notify.bytes.len = at;
-    return gz_action_list_add(out, &a);
-}
-
-/* Raise the item, and remember its scope (memory only: after a start the pass raises it again while the
- * factory is still not followed) so that it can be withdrawn. */
-static gz_status_t fd_attention(gz_node_t *c, gz_action_list_t *out, const uint8_t scope[32])
-{
-    size_t k;
-    for (k = 0; k < c->fd_att_n; k++)
-        if (memcmp(c->fd_att_scope[k], scope, 32) == 0) break;
-    if (k == c->fd_att_n) {
-        if (c->fd_att_n < GZ_NODE_FD_ATTENTION) c->fd_att_n++;
-        else k = c->fd_att_next++ % GZ_NODE_FD_ATTENTION;   /* full: the oldest is no longer withdrawn by itself */
-        memcpy(c->fd_att_scope[k], scope, 32);
-    }
-    return fd_attention_item(c, out, scope, 0);
-}
-
-/* A line and the person's attention: every round acked whose factory is not followed (fd_acked_after_start,
- * gz_fd_member_acked), never a line alone (re-reviews of #137, round 3, M1). */
-static gz_status_t fd_unwatched(gz_node_t *c, gz_action_list_t *out, const char *why, const uint8_t scope[32])
-{
-    gz_status_t st = fd_line(c, out, why, scope, NULL, 0);
-    return st != GZ_OK ? st : fd_attention(c, out, scope);                         /* RULE-NODE:UNWATCHED_ATTENTION */
+    fd_acked_t a;
+    fd_facts_of_round(r, &a);
+    return fd_followed_at(c, &a.op, a.tree);
 }
 
 /* A state of a round the member acked that the funding engine should follow as a factory: Complete (acked,
@@ -340,59 +341,163 @@ static int fd_acked_state(uint8_t state, uint32_t ack_tip)
     return state == GZ_SIGN_ROUND_COMPLETE || (state == GZ_SIGN_ROUND_ABANDONED && ack_tip != 0);
 }
 
-/* 1 if some round of this scope the member acked, held or left memory, is not followed as a factory. */
-static int fd_scope_unwatched(const gz_node_t *c, const uint8_t scope[32])
+/* 1 while an acked round needs the person's attention: acked (Complete, or Abandoned after its ack) and not
+ * followed as a watched factory. The alert ends once the round is Live or Dead (no longer acked, or its entry
+ * gone), followed after all, or, Abandoned, once its lobby was dropped under the watch budget, when the person
+ * was told watch_dropped instead (re-reviews of #137, round 4, ruling 4). */
+static int fd_needs_alert(const gz_node_t *c, const fd_acked_t *a)
 {
-    for (size_t i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) {
-        const gz_sign_round_t *r = &c->sign->rounds[i];
-        if (fd_acked_state(r->state, r->ack_tip) && memcmp(r->def.outer_digest, scope, 32) == 0 &&
-            !fd_acked_followed_at(c, r->def.funding_txid, r->def.funding_vout))
-            return 1;
-    }
-    for (size_t i = 0; i < c->sign->n_exposures; i++) {
-        const gz_sign_exposed_t *x = &c->sign->exposed[i];
-        if (fd_acked_state(x->state, x->ack_tip) && (!x->has_scope || memcmp(x->scope, scope, 32) == 0) &&
-            !fd_acked_followed_at(c, c->sign->exposures[i].funding.txid, c->sign->exposures[i].funding.vout))
-            return 1;
-    }
-    return 0;
+    if (!fd_acked_state(a->state, a->ack_tip) || fd_followed_at(c, &a->op, a->tree)) return 0;
+    if (a->state == GZ_SIGN_ROUND_ABANDONED && a->scope && gz_fund_scope_dropped(c->fund, a->scope)) return 0;   /* RULE-NODE:ALERT_ENDS_DROPPED */
+    return 1;
 }
 
-/* Withdraw the item of this scope once no acked round of it is left unfollowed (one went Live or Dead, or is
- * followed after all): round 3, Low 2. Only an item raised in this incarnation. */
-static gz_status_t fd_attention_gone(gz_node_t *c, gz_action_list_t *out, const uint8_t scope[32])
+/* The open lobby slot of a scope, or NULL. */
+static const slot_t *fd_slot(const gz_node_t *c, const uint8_t *scope)
 {
+    int si = scope ? gz_route_slot_by_scope(c, scope) : -1;
+    if (si < 0 || c->slots[si].state != SLOT_OPEN || c->slots[si].kind != SLOT_KIND_LOBBY) return NULL;
+    return &c->slots[si];
+}
+
+/* An attention id: `pre` ("att_fu_", "att_wd_") and 16 hex digits of `p` (a round identifier, a txid): never the
+ * lobby's fingerprint (local-api.md 7.3; round 4, review A, B1), and one item per round, so that one of no known
+ * lobby is raised and withdrawn by itself (review A, L2; review B, L1). */
+static void fd_att_id(char id[24], const char *pre, const uint8_t *p)
+{
+    static const char H[] = "0123456789abcdef";
+    size_t k = 0;
+    while (*pre) id[k++] = *pre++;
+    for (int i = 0; i < 8; i++) { id[k++] = H[p[i] >> 4]; id[k++] = H[p[i] & 15]; }
+    id[k] = 0;
+}
+
+/* The attention item funding_unwatched (local-api.md 11.4; re-reviews of #137, round 4, ruling 3): a round the
+ * member acked whose factory the funding engine does not follow as a watched one (refused, past its table,
+ * another output of a funding transaction it follows, another ack of its outpoint, no depth or no proposal to
+ * give it from, one of the seat's earlier keys, or a round that left memory). Its exposure entry is still
+ * followed for a spend of its inputs (fd_exposure_open), but nothing makes it Live when its funding is buried:
+ * the person is told, in /status (re-review B of #137, M1; round 3, M1). It names the lobby while its slot is
+ * open. The round is remembered (memory only: after a start the pass raises it again while it still needs it) so
+ * that the item can be withdrawn. */
+static gz_status_t fd_attention(gz_node_t *c, gz_action_list_t *out, const uint8_t round_id[32], const uint8_t *scope)
+{
+    char id[24];
     size_t k;
     for (k = 0; k < c->fd_att_n; k++)
-        if (memcmp(c->fd_att_scope[k], scope, 32) == 0) break;
-    if (k == c->fd_att_n || fd_scope_unwatched(c, scope)) return GZ_OK;
-    c->fd_att_n--;
-    memmove(c->fd_att_scope[k], c->fd_att_scope[k + 1], (c->fd_att_n - k) * 32);
-    return fd_attention_item(c, out, scope, 1);                                    /* RULE-NODE:ATTENTION_WITHDRAWN */
+        if (memcmp(c->fd_att_round[k], round_id, 32) == 0) break;
+    if (k == c->fd_att_n) {
+        if (c->fd_att_n < GZ_NODE_FD_ATTENTION) c->fd_att_n++;
+        else k = c->fd_att_next++ % GZ_NODE_FD_ATTENTION;   /* full: the oldest is no longer withdrawn by itself */
+        memcpy(c->fd_att_round[k], round_id, 32);
+    }
+    fd_att_id(id, "att_fu_", round_id);
+    return gz_view_attention_item(c, id, GZ_ATT_FUNDING_UNWATCHED, fd_slot(c, scope), 0, out);
 }
 
-/* The ack's own step (the member's Funding outcome, in its batch): the acked factory given to the funding
- * engine, and checked at once: one it does not follow as a watched factory (refused, past its table, another
- * output of a funding transaction it follows), or one that cannot be given (no proposal, no depth), is brought
- * to the person's attention now, not at the next start (re-reviews of #137, round 3, M3). */
+/* A line and the person's attention: every round acked whose factory is not followed (fd_acked_after_start,
+ * gz_fd_member_acked), never a line alone (re-reviews of #137, round 3, M1). */
+static gz_status_t fd_unwatched(gz_node_t *c, gz_action_list_t *out, const char *why, const uint8_t round_id[32],
+                                const uint8_t *scope)
+{
+    static const uint8_t no_scope[32];
+    gz_status_t st = fd_line(c, out, why, scope ? scope : no_scope, NULL, 0);
+    return st != GZ_OK ? st : fd_attention(c, out, round_id, scope);                 /* RULE-NODE:UNWATCHED_ATTENTION */
+}
+
+/* Withdraw at most one item raised in this incarnation whose round no longer needs it (fd_needs_alert): Live,
+ * Dead, followed after all, or of a dropped lobby (round 3, Low 2; round 4, ruling 4). One a call: the item's
+ * NOTIFY counts in the funding engine's step bound. */
+static gz_status_t fd_attention_sweep(gz_node_t *c, gz_action_list_t *out)
+{
+    fd_acked_t a;
+    char id[24];
+    for (size_t k = 0; k < c->fd_att_n; k++) {
+        if (fd_facts_of(c, c->fd_att_round[k], &a) && fd_needs_alert(c, &a)) continue;
+        fd_att_id(id, "att_fu_", c->fd_att_round[k]);
+        c->fd_att_n--;
+        memmove(c->fd_att_round[k], c->fd_att_round[k + 1], (c->fd_att_n - k) * 32);
+        return gz_view_attention_item(c, id, GZ_ATT_FUNDING_UNWATCHED, NULL, 1, out);   /* RULE-NODE:ATTENTION_WITHDRAWN */
+    }
+    return GZ_OK;
+}
+
+/* ---- the watch budget at the ack (safety-rule.md C7; re-reviews of #137, round 4, ruling 2) ---------------- */
+
+typedef struct {
+    uint8_t scope[32];
+    gz_outpoint_t funding;
+} fd_drop_arg_t;
+
+static gz_status_t fd_drop_call(gz_node_t *c, void *a, gz_action_list_t *out)
+{
+    fd_drop_arg_t *d = a;
+    return gz_fund_member_drop(c->fund, d->scope, &d->funding, out);
+}
+
+static gz_status_t fd_leave_inline(gz_node_t *c, int eng, gz_action_list_t *out)
+{
+    return gz_lobby_member_watch_dropped(&c->slots[eng - ENG_SLOT0].lobby.m, c->ports.clock.now_ms(c->ports.clock.ctx), out);
+}
+
+/* The ack is never refused for room. With the funding engine's table full, its oldest Abandoned factory of the
+ * oldest lobby none of whose creations is in progress (every factory of it Abandoned), never the acking lobby's,
+ * is dropped first, never silently, in this batch: its funding_status "dropped" and its watches given up (the
+ * funding engine); its lobby left, while its slot is open, with watch_dropped saved beside the leave's
+ * lobby_ended (leave reason 1; the slot's after-step adds slot_closed); the person told (watch_dropped). With
+ * none to drop the new factory waits past the table and the person is told (fd_unwatched): the proposal's check
+ * (gz_sg_may_take) keeps that from happening but after a damaged journal. Implemented on the funding engine's
+ * one table of 16; the per-host (6) and overall (24) lobby counts of C7 come with the v6 code. *dropped: 1 if
+ * one was dropped. `own`: called in the funding engine's own step (the pass), not nested in another's. */
+static gz_status_t fd_make_room(gz_node_t *c, const uint8_t keep[32], gz_action_list_t *out, int own, int *dropped)
+{
+    fd_drop_arg_t d;
+    const slot_t *s;
+    char id[24];
+    gz_status_t st;
+    *dropped = 0;
+    if (gz_fund_member_room(c->fund) || !gz_fund_member_victim(c->fund, keep, d.scope, &d.funding)) return GZ_OK;   /* RULE-NODE:ACK_MAKES_ROOM */
+    s = fd_slot(c, d.scope);
+    if (s && s->host) s = NULL;
+    /* The leave first: its save (watch_dropped, lobby_ended) is the one the slot's end merges every later save of
+     * the bracket into (slot_closed, lobbyslot.c), the funding engine's "dropped" status among them: one batch. */
+    if (s && !s->lobby.m.ended) {
+        int si = (int)(s - c->slots);
+        if ((st = gz_c_slot_inline(c, ENG_SLOT0 + si, fd_leave_inline, out)) != GZ_OK) return st;   /* RULE-NODE:DROP_LEAVES */
+        c->sg_touched |= 1u << si;   /* its after-step (gz_sg_after): slot_closed in the batch of its end */
+    }
+    st = own ? gz_fund_member_drop(c->fund, d.scope, &d.funding, out) : fd_nested(c, ENG_FUNDING, fd_drop_call, &d, out);
+    if (st != GZ_OK) return st;
+    *dropped = 1;
+    if ((st = fd_line(c, out, "watch-dropped", d.scope, NULL, 0)) != GZ_OK) return st;
+    fd_att_id(id, "att_wd_", d.funding.txid);
+    return gz_view_attention_item(c, id, GZ_ATT_WATCH_DROPPED, s, 0, out);                      /* RULE-NODE:DROP_TOLD */
+}
+
+/* The ack's own step (the member's Funding outcome, in its batch): room made if needed (fd_make_room), the acked
+ * factory given to the funding engine, and checked at once: one it does not follow as a watched factory
+ * (refused, past its table, another output of a funding transaction it follows, another ack of its outpoint), or
+ * one that cannot be given (no proposal, no depth), is brought to the person's attention now, not at the next
+ * start (re-reviews of #137, round 3, M3), and is not counted followed (round 4, ruling 4). */
 gz_status_t gz_fd_member_acked(gz_node_t *c, const gz_sign_outcome_t *o, gz_action_list_t *out)
 {
     gz_fund_acked_in_t in;
     const gz_sign_round_t *r;
     const char *why;
-    int area;
+    int area, dropped;
     gz_status_t st;
     if (!c->fund_on) return GZ_OK;
     r = gz_fd_round(c, o->round_id, o->scope);
-    if ((why = fd_acked_of(c, r, &in)) != NULL) return fd_unwatched(c, out, why, o->scope);   /* RULE-NODE:ACKED_NOW_UNUSABLE */
+    if ((why = fd_acked_of(c, r, &in)) != NULL) return fd_unwatched(c, out, why, o->round_id, o->scope);   /* RULE-NODE:ACKED_NOW_UNUSABLE */
+    if ((st = fd_make_room(c, o->scope, out, 0, &dropped)) != GZ_OK) return st;
     area = c->err_area;
     st = fd_nested(c, ENG_FUNDING, fd_acked_call, &in, out);
-    if (st == GZ_ERR_ARGUMENT) {   /* refused (nothing appended): told, the ack stands */
+    if (st == GZ_ERR_ARGUMENT) {   /* refused (nothing appended): told, and not followed */
         c->err_area = area;
-        return fd_unwatched(c, out, "fund-acked-refused", o->scope);              /* RULE-NODE:ACKED_NOW_REFUSED */
+        return fd_unwatched(c, out, "fund-acked-refused", o->round_id, o->scope);   /* RULE-NODE:ACKED_NOW_REFUSED */
     }
     if (st != GZ_OK) return st;
-    if (!fd_acked_followed(c, r)) return fd_unwatched(c, out, "fund-acked-not-followed", o->scope);   /* RULE-NODE:ACKED_NOW_CHECKED */
+    if (!fd_acked_followed(c, r)) return fd_unwatched(c, out, "fund-acked-not-followed", o->round_id, o->scope);   /* RULE-NODE:ACKED_NOW_CHECKED */
     return GZ_OK;
 }
 
@@ -420,42 +525,52 @@ void gz_fd_acked_arm(gz_node_t *c)
  * acked. Each round is taken at most once a pass (review B of #137, H1): one the funding engine cannot
  * take (no proposal, no depth saved with its ack and none from a lobby held), one of its seat's earlier
  * keys (#115: the lobby joined again with a new pair), one it refuses, one it does not follow after all
- * (past its table, or another output of a funding transaction it follows), and one Abandoned after its ack
- * without a factory followed are each passed over with a line and the person's attention (fd_unwatched;
- * re-reviews of #137, round 3, M1), and every one passed over keeps its exposure entry followed
- * (fd_exposure_open: a Complete round not followed is open; re-review B of #137, M1). Then the acked rounds
- * that left memory, from their exposure entries (round 3, M2). Re-given after a stop
- * between the funding engine's end of a factory (Live, Dead, Abandoned) and the round's resolution, the
- * factory comes to the same end again from the chain, and the round is resolved then (review A, L1).
- * 1 in *given if one was given this tip. */
+ * (past its table, another output of a funding transaction it follows, another ack of its outpoint), and one
+ * Abandoned after its ack without a factory followed are each passed over with a line and the person's
+ * attention (fd_unwatched; re-reviews of #137, round 3, M1), and every one passed over keeps its exposure entry
+ * followed (fd_exposure_open: a Complete round not followed is open; re-review B of #137, M1). With the table
+ * full, a tip drops an Abandoned factory under the watch budget (fd_make_room) and the round is given at the
+ * next. An Abandoned round of a lobby dropped is passed over in silence: the person was told watch_dropped
+ * (round 4, ruling 4). Then the acked rounds that left memory, from their exposure entries (round 3, M2).
+ * Re-given after a stop between the funding engine's end of a factory (Live, Dead, Abandoned) and the round's
+ * resolution, the factory comes to the same end again from the chain, and the round is resolved then (review A,
+ * L1). 1 in *given if the funding engine acted this tip. */
 static gz_status_t fd_acked_after_start(gz_node_t *c, gz_action_list_t *out, int *given)
 {
     gz_fund_acked_in_t in;
+    fd_acked_t a;
     gz_status_t st;
     gz_link_t l;
     const char *why;
-    int si;
+    int si, dropped;
     *given = 0;
     if (!c->fd_acked_scan) return GZ_OK;
     for (size_t i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) {
         const gz_sign_round_t *r = &c->sign->rounds[i];
         if (c->fd_acked_done >> i & 1u) continue;                                         /* RULE-NODE:ACKED_ONCE */
-        if (!fd_acked_state(r->state, r->ack_tip) || fd_acked_followed(c, r)) continue;   /* RULE-NODE:ACKED_AFTER_START */
+        fd_facts_of_round(r, &a);
+        if (!fd_needs_alert(c, &a)) continue;                                              /* RULE-NODE:ACKED_AFTER_START */
         c->fd_acked_done |= 1u << i;
         /* Abandoned after its ack: the funding engine ended it (its deadline) without following it as a
          * factory (past its table), so a late burial would be seen by nothing: told, not given again. */
         if (r->state != GZ_SIGN_ROUND_COMPLETE)
-            return fd_unwatched(c, out, "fund-acked-abandoned", r->def.outer_digest);   /* RULE-NODE:ACKED_ABANDONED_ATTENTION */
+            return fd_unwatched(c, out, "fund-acked-abandoned", r->id, r->def.outer_digest);   /* RULE-NODE:ACKED_ABANDONED_ATTENTION */
         si = gz_route_slot_by_scope(c, r->def.outer_digest);
         if (si >= 0 && r->me < r->def.n_participants && gz_route_slot_link(c, si, &l) &&
             memcmp(l.local.key, r->def.participants[r->me].contribution_key, 33) != 0)            /* RULE-NODE:ACKED_OWN_SEAT */
-            return fd_unwatched(c, out, "fund-acked-other-seat", r->def.outer_digest);
-        if ((why = fd_acked_of(c, r, &in)) != NULL) return fd_unwatched(c, out, why, r->def.outer_digest);   /* RULE-NODE:ACKED_UNUSABLE_ATTENTION */
+            return fd_unwatched(c, out, "fund-acked-other-seat", r->id, r->def.outer_digest);
+        if ((why = fd_acked_of(c, r, &in)) != NULL) return fd_unwatched(c, out, why, r->id, r->def.outer_digest);   /* RULE-NODE:ACKED_UNUSABLE_ATTENTION */
+        if ((st = fd_make_room(c, r->def.outer_digest, out, 1, &dropped)) != GZ_OK) return st;
+        if (dropped) {   /* one change a tip: this round is given at the next */
+            c->fd_acked_done &= ~(1u << i);                                                /* RULE-NODE:ACKED_AFTER_DROP */
+            *given = 1;
+            return GZ_OK;
+        }
         st = gz_fund_member_acked(c->fund, &in, out);
-        if (st == GZ_ERR_ARGUMENT) return fd_unwatched(c, out, "fund-acked-refused", r->def.outer_digest);   /* RULE-NODE:ACKED_REFUSED_ATTENTION */
+        if (st == GZ_ERR_ARGUMENT) return fd_unwatched(c, out, "fund-acked-refused", r->id, r->def.outer_digest);   /* RULE-NODE:ACKED_REFUSED_ATTENTION */
         if (st != GZ_OK) return st;
         *given = 1;   /* the funding engine acted this tip: no exposure is followed beside it (its step bound) */
-        if (!fd_acked_followed(c, r)) return fd_unwatched(c, out, "fund-acked-not-followed", r->def.outer_digest);   /* RULE-NODE:ACKED_UNFOLLOWED_ATTENTION */
+        if (!fd_acked_followed(c, r)) return fd_unwatched(c, out, "fund-acked-not-followed", r->id, r->def.outer_digest);   /* RULE-NODE:ACKED_UNFOLLOWED_ATTENTION */
         return GZ_OK;
     }
     /* An acked round that left memory (an eviction, a start that no longer holds it, a dropped scope) keeps
@@ -465,15 +580,15 @@ static gz_status_t fd_acked_after_start(gz_node_t *c, gz_action_list_t *out, int
     while (c->fd_acked_xnext < c->sign->n_exposures) {
         size_t i = c->fd_acked_xnext++;
         const gz_sign_exposed_t *x = &c->sign->exposed[i];
-        static const uint8_t no_scope[32];
-        if (!fd_acked_state(x->state, x->ack_tip) ||
-            fd_acked_followed_at(c, c->sign->exposures[i].funding.txid, c->sign->exposures[i].funding.vout))
-            continue;                                                                       /* RULE-NODE:ACKED_EVICTED */
-        return fd_unwatched(c, out, "fund-acked-evicted", x->has_scope ? x->scope : no_scope);
+        if (x->state == GZ_SIGN_ROUND_FREE) continue;   /* held: by its round above */
+        fd_facts_of_entry(c, i, &a);
+        if (!fd_needs_alert(c, &a)) continue;                                               /* RULE-NODE:ACKED_EVICTED */
+        return fd_unwatched(c, out, "fund-acked-evicted", x->round_id, a.scope);
     }
-    if (c->fd_acked_again) {   /* armed while this pass ran: one more, from the next tip */
+    if (c->fd_acked_again) {   /* armed while this pass ran: one more, from the next tip, over both */
         c->fd_acked_again = 0;
         c->fd_acked_done = 0;
+        c->fd_acked_xnext = 0;                                                              /* RULE-NODE:AGAIN_EVICTED_TOO */
         return GZ_OK;
     }
     c->fd_acked_scan = 0;   /* none left: until the next start */
@@ -526,9 +641,7 @@ static gz_status_t fd_report(void *ctx, const gz_fund_report_t *rep, gz_action_l
               : rep->kind == GZ_FUND_R_ABANDONED ? GZ_SIGN_END_ABANDONED : GZ_SIGN_END_LIVE;
         if ((st = fd_nested(c, ENG_SIGN, fd_resolve_call, &a, out)) != GZ_OK) return st;
     }
-    if (!c->cfg.host && c->sign_on && (rep->kind == GZ_FUND_R_LIVE || rep->kind == GZ_FUND_R_DEAD || rep->kind == GZ_FUND_R_FUNDED_LATE) &&
-        (st = fd_attention_gone(c, out, rep->scope)) != GZ_OK)
-        return st;
+    if (!c->cfg.host && c->sign_on && (st = fd_attention_sweep(c, out)) != GZ_OK) return st;   /* its alert, if it had one */
     if (rep->kind == GZ_FUND_R_LIVE && a.slot >= 0)
         return fd_nested(c, ENG_SLOT0 + a.slot, fd_lobby_call, &a, out);
     return GZ_OK;
@@ -559,7 +672,7 @@ static int fd_exposure_open(const gz_node_t *c, size_t i, const gz_sign_round_t 
     st = *r ? (*r)->state : x->state;
     memcpy(o->txid, c->sign->exposures[i].funding.txid, 32);
     o->vout = c->sign->exposures[i].funding.vout;
-    if (st == GZ_SIGN_ROUND_COMPLETE && !fd_acked_followed_at(c, o->txid, o->vout)) return x->n_fin > 0;   /* RULE-NODE:EXPOSURE_ACKED_UNFOLLOWED */
+    if (st == GZ_SIGN_ROUND_COMPLETE && !fd_followed_at(c, o, c->sign->exposures[i].tree_digest)) return x->n_fin > 0;   /* RULE-NODE:EXPOSURE_ACKED_UNFOLLOWED */
     return (st == GZ_SIGN_ROUND_UNFINISHED || st == GZ_SIGN_ROUND_ABANDONED) && x->n_fin > 0;   /* RULE-NODE:EXPOSURE_OPEN */
 }
 
@@ -628,6 +741,7 @@ static gz_status_t fd_ops_handle(void *e, const gz_event_t *ev, gz_action_list_t
     if (!c->cfg.host && c->sign_on && ev->kind == GZ_EVENT_CHAIN && ev->u.chain.kind == GZ_CHAIN_NEW_TIP) {
         if ((st = fd_acked_after_start(c, out, &given)) != GZ_OK) return st;
         if (!given && (st = fd_follow_exposures(c, out)) != GZ_OK) return st;   /* one change per tip */
+        if ((st = fd_attention_sweep(c, out)) != GZ_OK) return st;            /* an alert that has ended: withdrawn */
     }
     return gz_fund_handle(c->fund, ev, out);
 }
