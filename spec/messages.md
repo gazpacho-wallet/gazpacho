@@ -442,7 +442,7 @@ During a ready check, an `unready` withdraws the seat from that check. Once the 
 
 Host: seat becomes Left (saved); answer `lobby_status`. A later `join` from the same key while the lobby is Open creates the seat again. Duplicate: no change.
 
-A member in a round sends `round_abort` before `leave`. A member also sends `leave` (reason 1) when it stops following the lobby under `safety-rule.md` C7's watch budget; no attempt of that lobby is then in progress for it, and it takes no further part under that seat (a later `join` is a new seat with a new key pair, 6.4). No new message or reason value is needed: `leave` is never limited and always applied (section 6, "Limits on state changes"). A member that has sent partial signatures may still leave the lobby screen, but its round stays as `signing-round.md` section 7 says: nothing moves it to Aborted.
+A member in a round sends `round_abort` before `leave`. A member also sends `leave` (reason 1) when it stops following the lobby under `safety-rule.md` C7's watch budget; no attempt of that lobby is then in progress for it, and it takes no further part under that seat (a later `join` is a new seat with a new key pair, 6.4). No new message or reason value is needed: `leave` is never limited and always applied (section 6, "Limits on state changes"). A member that has sent partial signatures may still leave the lobby (the person may always leave, `local-api.md`): `leave` closes its seat, so it takes part in no further attempt, and a creation it signed whose funding is buried later is funded, not live (`safety-rule.md` section 2, C11). Its rounds stay as `signing-round.md` section 7 says: nothing moves them to Aborted, and they stay followed within the watch budget until resolved.
 
 ### 6.7 `lobby_status` (28), host → member
 
@@ -753,7 +753,7 @@ Reasons:
 | 11 | The funding outpoint already carries another tree this party signed for (another tree digest, `safety-rule.md` C7) |
 | 12 | The participant list lacks this member's current key for this lobby (`safety-rule.md` C7, "Fresh funding output"); among other cases, a proposal replayed to a restored member |
 | 13 | The payout script carried for this member differs from the one it sent in `ready` |
-| 15 | Watch budget full: the member already follows 6 unresolved lobbies of this host, or 24 in all, none of which it can stop following yet; or this lobby already has 16 creations with partial signatures out that are not Dead (`safety-rule.md` C7) |
+| 15 | Watch budget full: the member already follows 6 unresolved lobbies of this host, or 24 in all, none of which it can stop following yet; or this lobby already has 16 creations with partial signatures out that are not Dead; or an earlier attempt of this lobby is Abandoned, or its 17th was refused, so the member takes part in no further attempt of it (`safety-rule.md` C7) |
 
 An unknown code is read as "other". Codes are listed, not open-ended, so that a history can count them. Sent to a `round_id` the receiver does not know, a `round_abort` is ignored.
 

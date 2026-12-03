@@ -223,14 +223,15 @@ State is kept **per round and per tier**. One tier's failure after an earlier ti
 | Nonces sent (tier t) | Holds secret nonces for tier t | Valid `round_all_nonces` → Signed (tier t). Deadline, invalid data, `round_abort`, or restart → **Aborted if no partial signature was ever sent in this round; otherwise Unfinished** |
 | Signed (tier t) | Partial signatures for tier t sent; exposure recorded | Valid tier result → Nonces sent (tier t+1), or Complete after the last tier. Step timeout, invalid result, `round_abort` → Unfinished |
 | Complete | Holds every tier result and `round_complete` | Ack sent → Awaiting funding |
-| Awaiting funding (creation) | Ack sent | Funding buried → Live. Funding deadline → Abandoned. A funding input spent elsewhere and buried → Dead. The host's `round_abort` (it gave the attempt up: section 10) changes none of these: it is saved with the round, and the member's lobby takes the next check (`messages.md` 7.9) |
+| Awaiting funding (creation) | Ack sent | Funding buried → Live (`safety-rule.md` C11: the whole tree and payouts held, the seat still open), else Funded, not live. Funding deadline → Abandoned. A funding input spent elsewhere and buried → Dead. The host's `round_abort` (it gave the attempt up: section 10) changes none of these: it is saved with the round, and the member's lobby takes the next check (`messages.md` 7.9) |
 | Live | The factory is live (C11) | — |
 | Aborted | No partial signature was ever sent | Secret nonces erased; the identifier and items stay refused |
 | Unfinished | Partial signatures sent, result missing | Valid result (from `round_status_request` or a resend) → the state it completes. Unfinished deadline → for a creation round, **Abandoned** (there is nothing to exit); for other purposes, exit (section 10). A funding input spent elsewhere and buried → Dead |
-| Abandoned (creation) | Funded too late or not at all, or the result never came | Records kept; no longer blocks the member (C10). Funding buried later → Live, only if the member holds the whole signed tree and the C5 and C8 time checks pass again at that moment. A funding input spent elsewhere and buried → Dead |
+| Abandoned (creation) | Funded too late or not at all, or the result never came | Records kept; no longer blocks the member (C10). Funding buried later → Live, only if the seat is still open, the member holds the whole signed tree and the C5 and C8 time checks pass again at that moment; otherwise Funded, not live. A funding input spent elsewhere and buried → Dead |
+| Funded, not live (creation) | Its own funding is buried, but it is not live for this member (`safety-rule.md` section 2) | Terminal. Nothing is ever credited in it; it counts as Dead for the watch budget and C10; the person is told (`funded_not_live`). `journal.md` record `round_ended`, outcome funded-not-live |
 | Dead | The round's outputs can never exist (C4(d)) | Records **kept but no longer consulted**: they block nothing and count for nothing. Nothing is removed from the journal (`journal.md` record `round_ended`, outcome dead) |
 
-**Names.** "Abandoned" always means a deadline passed (funding or unfinished); "Dead" always means a funding input was spent by another buried transaction. No other document uses either word for the other case (review 3, F6).
+**Names.** "Abandoned" always means a deadline passed (funding or unfinished); "Dead" always means a funding input was spent by another buried transaction; "Funded, not live" always means the round's own funding is buried but the member may not use it. No other document uses either word for the other case (review 3, F6).
 
 **Aborted is reachable only while the member has sent no partial signature in the round.** After that, every failure leads to Unfinished, with the exposure recorded, because the host may hold signatures it can complete. A `round_abort` signed by the host, on the round's link, to a member in Signed, or to one that holds the last tier's result and has not yet had `round_complete`, makes the round Unfinished at once, as the table says and as the step timeout would later. It is never Aborted, no abort is sent back, and the lobby hears Retry once. This Unfinished is not saved, as the step timeout's is not: after a restart the round is Signed again and asks the host, whose saved answer for a failed attempt is its `round_abort` (H12); otherwise the step timeout makes it Unfinished. To a member in Unfinished, or in any later state, a `round_abort` changes nothing, apart from the acked case of `messages.md` 7.9. One not signed by the host, or on another link, changes nothing.
 
@@ -238,7 +239,7 @@ State is kept **per round and per tier**. One tier's failure after an earlier ti
 
 **Host:** collecting nonces → collecting partial signatures → tier result → next tier → complete → collecting acks → funded; or failed, with a list of who did not answer or sent something invalid. A host that restarts mid-attempt starts a new attempt (`safety-rule.md` H13), on a new funding outpoint if any partial signature had been released (H11).
 
-A party takes part in at most one unresolved round touching any given output. The host runs rounds one at a time per subtree.
+A party takes part in at most one round in progress (`safety-rule.md` section 2) touching any given output. The host runs rounds one at a time per subtree.
 
 ## 8. One-time secrets
 

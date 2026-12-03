@@ -332,7 +332,7 @@ Every Lobby record is a TLV stream whose **field 2 is the lobby's scope** (32 by
 | `0x00020008` | `round_signed` | Both | Member: final signatures for its items. Host: final signatures for every item, and the signed `round_tier_result` bytes for each member | Member: `round_ack`. Host: the `round_tier_result` messages |
 | `0x0002000a` | `round_completed` | Both | Member: the signed `round_complete` and `round_ack` bytes, and, saved again when the host gives the acked attempt up, field 10: the host's signed `round_abort` (`messages.md` 7.9; acted on once). Host: the signed `round_complete` bytes | Member: `round_ack`. Host: `round_complete` |
 | `0x0002000c` | `ack_received` | Host | Member's contribution key, the signed `round_ack` bytes | Signing the funding (H1) |
-| `0x0002000e` | `round_ended` | Both | Outcome: aborted, failed, **abandoned** (a funding or unfinished deadline passed), **dead** (a funding input spent by another buried transaction), or live; reason; evidence if any. A later record may move abandoned to live or dead | Nothing; the identifier is already refused by `round_started`. A dead round's records stay in the journal and are no longer consulted (review 3, F6) |
+| `0x0002000e` | `round_ended` | Both | Outcome: aborted, failed, **abandoned** (a funding or unfinished deadline passed), **dead** (a funding input spent by another buried transaction), **funded, not live** (its own funding buried, but not live for this member, `safety-rule.md` section 2), or live; reason; evidence if any. A later record may move abandoned to live, dead or funded, not live | Nothing; the identifier is already refused by `round_started`. A dead round's records stay in the journal and are no longer consulted (review 3, F6) |
 
 **Funding (0x0003)**
 
