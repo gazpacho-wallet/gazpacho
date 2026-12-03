@@ -3605,9 +3605,37 @@ static void test_review_member(void)
         CHECK(gz_lobby_member_round_result(&m2, GZ_LOBBY_ROUND_RETRY, c2, &A.l) == GZ_OK && !refused(GZ_CMD_ROUND_RESULT) &&
               saves(GZ_REC_LOBBY_STATE) == 1 && m2.round_state == 0 && m2.lobby_state != GZ_LOBBY_FUNDING);
         xn = host_msg(x, sizeof x, GZ_KIND_READY_CHECK, c3, 1, cd2, 30000, 0, &HOST);
-        CHECK(feed(&m2, x, xn) == GZ_OK);
+        CHECK(feed(&m2, x, xn) == GZ_OK); mkeep();
         xn = host_msg(x, sizeof x, GZ_KIND_START, c3, 0, NULL, 0, 1, &HOST);
         CHECK(feed(&m2, x, xn) == GZ_OK && gz_lobby_member_accepted(&m2, c3, 1, NULL));   /* the next attempt is taken */
+        mkeep();
+        {   /* review A of #137, L4: restored in Funding for c2, with c3 held after it, a saved Open naming c3 (a Retry
+             * for c3, which live refuses in Funding) does not take the lobby out of Funding: only the funded
+             * check's Retry does, as live */
+            static gz_lobby_member_t mr3;
+            size_t k, at = 0;
+            int forged = 0;
+            for (k = n_mk0; k < N_MK && !forged; k++) {
+                if (MK[k].type != GZ_REC_LOBBY_STATE) continue;
+                for (at = 0; at + 32 <= MK[k].bytes.len; at++)
+                    if (!memcmp(MK[k].bytes.data + at, c2, 32)) break;
+                if (at + 32 > MK[k].bytes.len || N_MK >= 64) continue;
+                MKB[N_MK] = malloc(MK[k].bytes.len + 1);   /* the first: the Open of c2's Retry */
+                CHECK(MKB[N_MK] != NULL);
+                if (!MKB[N_MK]) break;
+                memcpy(MKB[N_MK], MK[k].bytes.data, MK[k].bytes.len);
+                memcpy(MKB[N_MK] + at, c3, 32);
+                MK[N_MK].type = MK[k].type;
+                MK[N_MK].bytes.data = MKB[N_MK];
+                MK[N_MK].bytes.len = MK[k].bytes.len;
+                N_MK++;
+                forged = 1;
+            }
+            CHECK(forged);
+            mrestore(&mr3, &cond);
+            CHECK(mr3.round_state == GZ_LOBBY_FUNDING && mr3.has_funded_check &&
+                  !memcmp(mr3.funded_check, c2, 32));
+        }
         while (N_MK > n_mk0) free(MKB[--N_MK]);
     }
     acts_reset();

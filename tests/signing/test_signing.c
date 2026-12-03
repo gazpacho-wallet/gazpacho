@@ -2273,7 +2273,6 @@ static void test_revived_round_funding(void)
                 m = h_find(&h, 1, id);
                 CHECK(m && m->tier_state[0] == GZ_SIGN_TIER_SIGNED &&
                       (m->state == GZ_SIGN_ROUND_UNFINISHED || m->state == GZ_SIGN_ROUND_ACTIVE));   /* not given up for good */
-                if (m) printf("  revived, restarted before the result (trigger %d): state %u\n", how, m->state);
             }
             /* the host's valid result and round_complete, after all */
             h_inject(&h, 0, 1, res, rlen);
@@ -2287,16 +2286,48 @@ static void test_revived_round_funding(void)
             for (size_t k = 0; k < no && k < 8; k++) fundings += h.builder.m_outcomes[1][k] == GZ_SIGN_OUTCOME_FUNDING;
             CHECK(no >= 2 && no <= 8 && fundings == 1 && h.builder.m_outcomes[1][no - 1] == GZ_SIGN_OUTCOME_FUNDING &&
                   h.builder.m_released[1][no - 1] == 1);             /* Funding after the Retry, once */
+            /* exactly the Retry and then the Funding, both released, also with the restart before the result: the
+             * start tells nothing again (review A of #137, L on the range) */
+            CHECK(no == 2 && h.builder.m_outcomes[1][0] == GZ_SIGN_OUTCOME_RETRY && h.builder.m_released[1][0] == 1);
             CHECK(restart == 2 || no == 2);
             h_flush(&h, 100000);
             CHECK(h_find(&h, 0, id) && h_find(&h, 0, id)->state == GZ_SIGN_ROUND_DONE);
             if (restart == 1) {
                 uint8_t tail[GZ_SIGN_MAX_SMALL_MSG];
                 size_t tlen = m->tail_len;
+                uint32_t at0 = m->ack_tip;
+                uint8_t ftxid[32];
+                uint32_t fvout = m->def.funding_vout;
+                uint16_t nit = m->def.n_items;
+                uint8_t fin0[GZ_SIGN_MAX_ITEMS];
+                size_t have0 = 0;
+                for (uint16_t i = 0; i < nit; i++) have0 += (fin0[i] = m->have_final[i] ? 1 : 0);
+                memcpy(ftxid, m->def.funding_txid, 32);
                 memcpy(tail, m->tail_msg, tlen);
                 CHECK(h_restart(&h, 1) == GZ_OK);
                 m = h_find(&h, 1, id);
                 CHECK(m && m->state == GZ_SIGN_ROUND_COMPLETE && m->tail_len == tlen && !memcmp(m->tail_msg, tail, tlen));
+                if (m) {
+                    /* review A of #137, M3: the round read back from the journal holds what the node's backstop
+                     * gives the funding engine from (fundslot.c, fd_acked_of): its ack's tip, the same final
+                     * signatures (whole_tree), and its saved proposal, whose funding transaction is the round's */
+                    static gz_rmsg_propose_t rp;
+                    uint16_t kd = 0;
+                    const uint8_t *sc = NULL, *recs = NULL;
+                    size_t nrec = 0, have = 0;
+                    uint8_t txid[32];
+                    int ok = (gz_rmsg_open(m->proposal, m->proposal_len, &kd, &sc, &recs, &nrec) == 0 &&
+                              gz_rmsg_propose_decode(recs, nrec, &rp) == 0) ||
+                             gz_rmsg_propose_decode(m->proposal, m->proposal_len, &rp) == 0;
+                    for (uint16_t i = 0; i < m->def.n_items && i < nit; i++) have += (m->have_final[i] ? 1 : 0) == fin0[i];
+                    CHECK(m->ack_tip == at0 && m->def.n_items == nit && nit > 0 && have0 > 0 && have == nit);
+                    CHECK(ok && rp.p.funding_tx && rp.p.funding_tx_len > 0 && rp.p.funding_vout == fvout &&
+                          !memcmp(rp.p.funding_txid, ftxid, 32) && !memcmp(m->def.funding_txid, ftxid, 32));
+                    if (ok && rp.p.funding_tx) {
+                        gz_sign_txid(rp.p.funding_tx, rp.p.funding_tx_len, txid);
+                        CHECK(!memcmp(txid, ftxid, 32));
+                    }
+                }
             }
             h_ticks(&h, 3);
             CHECK(h.builder.m_n_outcomes[1] == no && h.errors == 0);  /* told once */
@@ -2340,6 +2371,108 @@ static void test_h11_same_tx(void)
         }
         CHECK(for2 == 0 && h_count_kind(&h, 2, GZ_SIGN_MSG_NONCES) >= nonces);
     }
+    h_free(&h);
+}
+
+/* Re-reviews of #137 (A: M1; B: H1). H11's new funding transaction, against attempt 1 in each state it can
+ * still be funded in, member 2 refusing attempt 2 on the other output of attempt 1's funding transaction,
+ * reason 6, before any nonce: (0) attempt 1 Signed and given up by the host before member 2's ack
+ * (Unfinished, held: its exposure entry and the round); (1) then Abandoned at its unfinished deadline (its
+ * funding can still be buried late, and attempt 1 is followed for that, while attempt 2 would not be: the
+ * funding engine follows a factory by its txid); (2) Abandoned and left memory (its exposure entry alone:
+ * H11_SAME_TX_EXPOSED); (3) attempt 1 held in its nonce step, no partial signature out (the round alone:
+ * H11_SAME_TX). Attempt 2's proposal reaches member 2 before anything else of attempt 2. */
+static void test_h11_same_tx_unresolved(void)
+{
+    for (int mode = 0; mode < 4; mode++) {
+        harness_t h;
+        uint8_t id[32], id2[32], ab[512], t1[32];
+        uint32_t v1;
+        h_init(&h, 3);
+        CHECK(h_begin(&h, 1, 3, WF_OTHER_VOUT) == GZ_OK);
+        memcpy(id, h_newest(&h, 0)->id, 32);
+        memcpy(t1, h_newest(&h, 0)->def.funding_txid, 32);
+        v1 = h_newest(&h, 0)->def.funding_vout;
+        if (mode == 3) {   /* member 2 holds attempt 1 in its nonce step; the host gives it up, unheard */
+            while (h.nq && !h_find(&h, 2, id)) h_deliver(&h, 0, 0);
+            while (h.nq) h_drop_msg(&h, 0);
+            for (uint32_t k = 0; k <= 4 * h.deadline_ticks && h_find(&h, 0, id) && h_find(&h, 0, id)->state == GZ_SIGN_ROUND_ACTIVE; k++) {
+                h_tick(&h, 0);
+                while (h.nq) h_drop_msg(&h, 0);
+            }
+            CHECK(!h_find(&h, 0, id) || h_find(&h, 0, id)->state != GZ_SIGN_ROUND_ACTIVE);
+        } else {           /* member 2 signs and never hears the result; the host then gives attempt 1 up */
+            while (h.nq) {
+                uint8_t k = h_kind_of(h.q[0].b, h.q[0].len);
+                if (h.q[0].to == 2 && (k == GZ_SIGN_MSG_RESULT || k == GZ_SIGN_MSG_COMPLETE)) h_drop_msg(&h, 0);
+                else h_deliver(&h, 0, 0);
+            }
+            h_inject(&h, 0, 2, ab, make_abort(ab, id, 4, 0));
+            while (h.nq) h_drop_msg(&h, 0);
+        }
+        gz_sign_round_t *o = (gz_sign_round_t *)h_find(&h, 2, id);
+        CHECK(o && (mode == 3 ? o->state == GZ_SIGN_ROUND_ACTIVE && !o->ever_partial
+                              : o->state == GZ_SIGN_ROUND_UNFINISHED && o->ever_partial && o->tail_len == 0));
+        if (!o) { h_free(&h); continue; }
+        if (mode == 1 || mode == 2) {
+            h.p[2].e->cfg.unfinished_ticks = 2;
+            for (int k = 0; k < 20 && o->state != GZ_SIGN_ROUND_ABANDONED; k++) { h_tick(&h, 2); while (h.nq) h_drop_msg(&h, 0); }
+            CHECK(o->state == GZ_SIGN_ROUND_ABANDONED);
+        }
+        if (mode == 2) {   /* the round leaves memory as an eviction leaves it: its exposure entry keeps its state */
+            size_t i, n = h.p[2].e->n_exposures;
+            for (i = 0; i < n; i++)
+                if (!memcmp(h.p[2].e->exposed[i].round_id, id, 32)) break;
+            CHECK(i < n);
+            if (i < n) h.p[2].e->exposed[i].state = o->state;
+            memset(o, 0, sizeof *o);
+            CHECK(h_find(&h, 2, id) == NULL);
+        }
+        size_t nonces = h_count_kind(&h, 2, GZ_SIGN_MSG_NONCES);
+        CHECK(h_begin(&h, 1, 3, WF_OTHER_VOUT) == GZ_OK);                  /* attempt 2: the same transaction, the other output */
+        const gz_sign_round_t *nx = h_newest(&h, 0);
+        CHECK(nx && memcmp(nx->id, id, 32) != 0 && !memcmp(nx->def.funding_txid, t1, 32) && nx->def.funding_vout != v1);
+        if (!nx) { h_free(&h); continue; }
+        memcpy(id2, nx->id, 32);
+        long k = q_find(&h, 0, 2, GZ_SIGN_MSG_PROPOSE);
+        CHECK(k >= 0);
+        if (k >= 0) h_deliver(&h, (size_t)k, 0);
+        CHECK(sent_abort_for(&h, 2, id2) == 6 && h_find(&h, 2, id2) == NULL);   /* refused, reason 6 */
+        CHECK(h_count_kind(&h, 2, GZ_SIGN_MSG_NONCES) == nonces);             /* no nonce for it */
+        h_free(&h);
+    }
+}
+
+/* Re-review B of #137, M2: H11 again before the partial signatures. Member 2 holds attempt 1 in its nonce
+ * step; a second Active round of the lobby on the other output of the same funding transaction is put
+ * beside it (as a round read back at a start, which no proposal check saw), and then attempt 1's nonce sets
+ * come: member 2 signs nothing for attempt 1 and refuses it, reason 6. */
+static void test_h11_at_signing(void)
+{
+    harness_t h;
+    uint8_t id[32];
+    h_init(&h, 3);
+    CHECK(h_begin(&h, 1, 3, WF_OTHER_VOUT) == GZ_OK);
+    memcpy(id, h_newest(&h, 0)->id, 32);
+    while (h.nq && q_find(&h, 0, 2, GZ_SIGN_MSG_ALL_NONCES) < 0) h_deliver(&h, 0, 0);
+    long k = q_find(&h, 0, 2, GZ_SIGN_MSG_ALL_NONCES);
+    const gz_sign_round_t *o = h_find(&h, 2, id);
+    gz_sign_round_t *b = NULL;
+    for (int i = 0; i < GZ_SIGN_MAX_ROUNDS && !b; i++)
+        if (h.p[2].e->rounds[i].state == GZ_SIGN_ROUND_FREE) b = &h.p[2].e->rounds[i];
+    CHECK(k >= 0 && o && o->state == GZ_SIGN_ROUND_ACTIVE && !o->ever_partial && b);
+    if (k < 0 || !o || !b) { h_free(&h); return; }
+    memset(b, 0, sizeof *b);
+    b->state = GZ_SIGN_ROUND_ACTIVE;
+    b->def = o->def;
+    b->def.funding_vout = o->def.funding_vout ^ 1u;
+    memset(b->id, 0xb2, 32);
+    b->seq = o->seq + 100;
+    size_t partials = h_count_kind(&h, 2, GZ_SIGN_MSG_PARTIALS);
+    h_deliver(&h, (size_t)k, 0);
+    CHECK(h_count_kind(&h, 2, GZ_SIGN_MSG_PARTIALS) == partials && h.p[2].e->counters[GZ_SIGN_COUNT_PARTIALS_MADE] == 0);
+    CHECK(sent_abort_for(&h, 2, id) == 6);
+    memset(b, 0, sizeof *b);
     h_free(&h);
 }
 
@@ -2425,7 +2558,7 @@ int main(int argc, char **argv)
     SECTION("restores", test_restores());
     SECTION("errors", (test_errors(), test_eviction_order(), test_restart_keeps_unfinished(), test_handoff_calls(), test_key_gone_mid_round(), test_abort_blame(), test_result_foreign_item(), test_proposal_scope(),
                        test_blame_across_attempts(), test_deadline_abort(), test_proposal_too_long(), test_ack_signature(), test_acked_attempt_abandoned(), test_h11_member(), test_h11_unfinished(), test_h11_unparsable_inputs(), test_other_tree_on_unresolved(), test_released(),
-                       test_message_scope(), test_early_partials(), test_bad_ack_rate(), test_revived_round_funding(), test_h11_same_tx(), test_funding_inputs_cap(), test_many_rounds(g_quick ? 60 : 1000)));
+                       test_message_scope(), test_early_partials(), test_bad_ack_rate(), test_revived_round_funding(), test_h11_same_tx(), test_h11_same_tx_unresolved(), test_h11_at_signing(), test_funding_inputs_cap(), test_many_rounds(g_quick ? 60 : 1000)));
     printf("  illegal-argument callbacks: %d\n", g_illegal);
     CHECK(g_illegal == 0);
     if (g_ctx) secp256k1_context_destroy(g_ctx);
