@@ -356,6 +356,12 @@ static gz_status_t sg_outcome(void *ctx, const gz_sign_outcome_t *o, gz_action_l
 gz_status_t gz_sg_after(gz_node_t *c, gz_action_list_t *out)
 {
     gz_status_t st = GZ_OK;
+    /* An ack whose Funding no lobby was told (its lobby cancelled): its acked factory from a tip after (review
+     * A of #137, L5) */
+    if (c->sign_on && c->sign->acked_unreported) {
+        c->sign->acked_unreported = 0;
+        if (c->fund_on) gz_fd_acked_arm(c);                                             /* RULE-NODE:ARM_SWALLOWED_FUNDING */
+    }
     for (int i = 0; i < GZ_NODE_MAX_SLOTS && st == GZ_OK; i++)
         if (c->sg_touched >> i & 1u) st = gz_ls_after(c, i, out);
     c->sg_touched = 0;

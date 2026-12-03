@@ -876,9 +876,11 @@ gz_status_t gz_lobby_member_restore(gz_lobby_member_t *m, const gz_record_t *rec
             return GZ_ERR_CORRUPT;
         if (m->stale_seat) return GZ_OK;              /* an older epoch's round */
         if (x[0] == GZ_LOBBY_OPEN) {                  /* the same rule as live */
-            int gave_up = m->round_state == GZ_LOBBY_FUNDING && funded_by(m, f.v[3]);
-            if (gave_up || holds_check(m, f.v[3])) {
-                if (m->round_state == GZ_LOBBY_FUNDING) {     /* an acked attempt the host gave up */
+            /* In Funding, only a Retry for the funded check leaves it (RULE-LOBBY:RETRY_FUNDED_CHECK): a
+             * Retry for another check held is refused live, so never taken here (review A of #137, L4). */
+            int fund = m->round_state == GZ_LOBBY_FUNDING;
+            if (fund ? funded_by(m, f.v[3]) : holds_check(m, f.v[3])) {   /* RULE-LOBBY:RESTORE_FUNDED_ONLY */
+                if (fund) {                                   /* an acked attempt the host gave up */
                     m->round_state = 0;
                     m->has_funded_check = 0;
                     if (m->lobby_state == GZ_LOBBY_FUNDING) m->lobby_state = GZ_LOBBY_OPEN;

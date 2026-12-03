@@ -79,6 +79,10 @@ NAMED = [
     ("member.c", "funded check: the held one only",
      "if (m->has_funded_check) return memcmp(m->funded_check, check, 32) == 0;",
      ""),
+    # re-review A of #137, L4: restored in Funding, only the funded check's Retry leaves it
+    ("member.c", "restore: Funding left by any held check",
+     "if (fund ? funded_by(m, f.v[3]) : holds_check(m, f.v[3])) {",
+     "if (fund ? funded_by(m, f.v[3]) || holds_check(m, f.v[3]) : holds_check(m, f.v[3])) {"),
     # restore: the record's scope
     ("member.c", "restore: any scope",
      "!gz_lf_read(rec->bytes.data, rec->bytes.len, m->scope, &f) ||",

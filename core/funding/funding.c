@@ -1019,8 +1019,11 @@ static gz_status_t gz_fund_member_acked_in(gz_fund_t *f, const gz_fund_acked_in_
     if ((x = find_txid(f, in->scope, in->funding.txid)) != NULL) {
         /* Given twice (rule 3), or another output of the same funding transaction: never a silent
          * match of a different outpoint (review B of #137, H1) but counted, and not followed, since a
-         * factory's later records name its funding by txid alone. The member's signing engine refuses
-         * such a next attempt (H11_SAME_TX), so only a damaged journal could ask for it. */
+         * factory's later records name its funding by txid alone. The member's signing engine refuses a
+         * proposal on another output of the funding transaction of any round of the lobby not settled for
+         * good, Abandoned included (H11_SAME_TX, H11_SAME_TX_EXPOSED; re-review B of #137, H1), so only a
+         * damaged journal, or a round taken before that check, could ask for it; the node then keeps the
+         * round's exposure entry followed and raises the person's attention (fundslot.c). */
         if (x->funding.vout != in->funding.vout) f->same_tx++;                      /* RULE:SAME_TX_COUNTED */
         return GZ_OK;
     }

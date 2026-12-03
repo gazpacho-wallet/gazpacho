@@ -21,8 +21,8 @@ ENGINE = ["core/signing/signing.c", "core/signing/sign_tx.c", "core/signing/roun
 RULES = {
     "S1_SAVE_FIRST": ("emit_batch(em, recs, n);", "{}"),
     "S2_KNOWN_ROUND": ("if (r) {", "if (0) {"),
-    "H11_MEMBER": ("if (!shares_input((const uint8_t (*)[36])o->fin, o->n_fin, r)) return GZ_SIGN_WHY_H11;", "(void)o;"),
-    "H11_EXPOSED": ("if (!shares_input((const uint8_t (*)[36])x->fin, x->n_fin, r)) return GZ_SIGN_WHY_H11;", "(void)x;"),
+    "H11_MEMBER": ("if (!shares_input((const uint8_t (*)[36])o->fin, o->n_fin, r)) return 1;", "(void)o;"),
+    "H11_EXPOSED": ("if (!shares_input((const uint8_t (*)[36])x->fin, x->n_fin, r)) return 1;", "(void)x;"),
     "ACKED_ABORT_RETRY": ("report_of(e, GZ_SIGN_OUTCOME_RETRY, r->def.outer_digest, r->check_id, r->attempt, r, 1, em);", "{}"),
     "S2_ONE_NONCE": ("if (s < 0 || r->secnonce_serial[i] || (r->have_nonce[i] >> s & 1u)) return 0;", "if (s < 0) return 0;"),
     "S2_ONE_PARTIAL": ("if (s < 0 || !r->secnonce_serial[i] || (r->have_psig[i] >> s & 1u)) return 0;", "if (s < 0) return 0;"),
@@ -134,8 +134,13 @@ RULES = {
     "REVIVED_REPORTS_FUNDING": ("if (r->retry_told)", "if (0)"),
     "REVIVED_RELEASED": ("r->check_id, r->attempt, r, 1, em);", "r->check_id, r->attempt, r, 0, em);"),
     # review B of #137: H11 against another output of the same funding transaction; the funding input cap
-    "H11_SAME_TX": ("if (same(o->def.funding_txid, r->def.funding_txid, 32)) return GZ_SIGN_WHY_H11;", "{}"),
-    "H11_SAME_TX_EXPOSED": ("if (same(e->exposures[i].funding.txid, r->def.funding_txid, 32)) return GZ_SIGN_WHY_H11;", "{}"),
+    "H11_SAME_TX": ("if (same(o->def.funding_txid, r->def.funding_txid, 32)) return 1;", "{}"),
+    "H11_SAME_TX_EXPOSED": ("if (same(e->exposures[i].funding.txid, r->def.funding_txid, 32)) return 1;", "{}"),
+    # re-reviews of #137: H11 counts Abandoned (any state not settled for good), and again before signing
+    "H11_SETTLED_ABANDONED": ("return st == GZ_SIGN_ROUND_FREE || st == GZ_SIGN_ROUND_LIVE || st == GZ_SIGN_ROUND_DEAD;",
+                              "return st == GZ_SIGN_ROUND_FREE || st == GZ_SIGN_ROUND_LIVE || st == GZ_SIGN_ROUND_DEAD || st == GZ_SIGN_ROUND_ABANDONED;"),
+    "H11_AT_SIGNING": ("if (!e->cfg.host && r->def.purpose == 1 && h11_refuses(e, r)) { member_fail(e, r, GZ_SIGN_WHY_H11, em); return; }", ";"),
+    "SWALLOWED_FUNDING_FLAG": ("if (r->reported) e->acked_unreported = 1;", "(void)0;"),
     "FUNDING_INPUTS_CAP": ("> GZ_SIGN_MAX_FUNDING_INPUTS) return GZ_SIGN_WHY_CAPACITY;", "> 100000) return GZ_SIGN_WHY_CAPACITY;"),
     "RETRY_TOLD": ("if (kind == GZ_SIGN_OUTCOME_RETRY) r->retry_told = 1;", "(void)kind;"),
     "SUPERSEDE_OWN_CHECK": ("o->attempt < r->attempt;", "1;"),

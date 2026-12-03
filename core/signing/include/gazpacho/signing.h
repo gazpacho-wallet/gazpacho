@@ -557,6 +557,10 @@ typedef struct {
     secp256k1_pubkey work_fpk;
     uint8_t work_fkey[33], work_ckey[33];
     int keys_held;                  /* what the work area holds now (signing.c) */
+    /* Member: a round was acked whose Funding REPORT_ONCE swallowed (its lobby cancelled with no Retry
+     * told). Memory only; the embedding clears it when it has seen it (the node arms its pass to follow
+     * the acked factory). */
+    uint8_t acked_unreported;
     int no_key;                     /* the last message could not be signed: it is not sent */
     /* A received message as its whole envelope (header, then the records). */
     uint8_t work_env[GZ_SIGN_MAX_MSG];

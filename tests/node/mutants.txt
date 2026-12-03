@@ -447,3 +447,13 @@ acked-once-gone	core/node/fundslot.c	if (c->fd_acked_done >> i & 1u) continue;	i
 acked-own-seat-gone	core/node/fundslot.c	            memcmp(l.local.key, r->def.participants[r->me].contribution_key, 33) != 0)	            0)
 arm-lost-funding-gone	core/node/signslot.c	if (o->kind == GZ_SIGN_OUTCOME_FUNDING && c->fund_on) gz_fd_acked_arm(c);   /* RULE-NODE:ARM_LOST_FUNDING */	(void)0;
 arm-queued-funding-gone	core/node/signslot.c	if (o->kind == GZ_SIGN_OUTCOME_FUNDING && c->fund_on) gz_fd_acked_arm(c);   /* RULE-NODE:ARM_QUEUED_FUNDING */	(void)0;
+# re-reviews of #137: a Complete round not followed stays watched; its depth with the lobby gone; attention; the pass kept; a swallowed Funding
+acked-depth-no-lobby-refused	core/node/fundslot.c	depth = (uint8_t)gz_exit_signet().B;	return "fund-acked-no-depth";
+acked-depth-lobby-held-ignored	core/node/fundslot.c	if (gz_route_slot_by_scope(c, r->def.outer_digest) >= 0) return "fund-acked-no-depth";	if (0) return "fund-acked-no-depth";
+exposure-acked-unfollowed-closed	core/node/fundslot.c	if (st == GZ_SIGN_ROUND_COMPLETE && !fd_acked_followed_at(c, o->txid, o->vout)) return x->n_fin > 0;	if (0) return x->n_fin > 0;
+exposure-acked-followed-open	core/node/fundslot.c	if (st == GZ_SIGN_ROUND_COMPLETE && !fd_acked_followed_at(c, o->txid, o->vout)) return x->n_fin > 0;	if (st == GZ_SIGN_ROUND_COMPLETE) return x->n_fin > 0;
+acked-refused-no-attention	core/node/fundslot.c	return fd_attention(c, out, r->def.outer_digest);                    /* RULE-NODE:ACKED_REFUSED_ATTENTION */	return GZ_OK;
+acked-unfollowed-no-attention	core/node/fundslot.c	return fd_attention(c, out, r->def.outer_digest);                    /* RULE-NODE:ACKED_UNFOLLOWED_ATTENTION */	return GZ_OK;
+arm-resets-running-pass	core/node/fundslot.c	c->fd_acked_again = 1;                                                    /* RULE-NODE:ARM_PASS_KEPT */\n        return;	c->fd_acked_again = 1;
+arm-again-ignored	core/node/fundslot.c	    if (c->fd_acked_again) {   /* armed while this pass ran: one more, from the next tip */	    if (0) {
+arm-swallowed-funding-gone	core/node/signslot.c	if (c->fund_on) gz_fd_acked_arm(c);                                             /* RULE-NODE:ARM_SWALLOWED_FUNDING */	(void)0;

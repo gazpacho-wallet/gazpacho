@@ -777,6 +777,49 @@ static int shares_input(const uint8_t (*fin)[36], uint8_t n, const gz_sign_round
     return 0;
 }
 
+/* A round's state that no later step can fund or follow: never funded (Free), or resolved for good (Live,
+ * Dead). Abandoned is not: its funding can still be buried late, and it is followed for that. */
+static int settled_for_good(uint8_t st)
+{
+    return st == GZ_SIGN_ROUND_FREE || st == GZ_SIGN_ROUND_LIVE || st == GZ_SIGN_ROUND_DEAD;   /* RULE:H11_SETTLED_ABANDONED */
+}
+
+/* H11 (safety-rule.md), checked by the member, not taken on trust, at the proposal and again before its
+ * partial signatures (re-review B of #137, M2): 1 if round r, a creation attempt of its lobby, may not be
+ * signed. A round of no known lobby counts as this lobby's (fail closed).
+ *  - H11 asks for a new funding transaction: r's funding transaction may not be that of any other round of
+ *    the lobby not settled for good, held or with an exposure entry, Abandoned included (re-review B of
+ *    #137, H1): once it is buried, both outpoints exist, and two factories of one lobby could be live,
+ *    while the funding engine follows a factory's later records by txid alone.
+ *  - Beside an unresolved attempt on another outpoint, r's funding spends an input of that one's funding,
+ *    so that at most one of the two can ever be funded (C10). Unresolved: acked and not yet live (Complete,
+ *    also given up by the host), or with partial signatures out (an exposure entry), held in memory or not
+ *    (review B of #122, M2).
+ * The same outpoint is C7's and C10's, not H11's. */
+static int h11_refuses(gz_sign_t *e, const gz_sign_round_t *r)
+{
+    for (int i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) {
+        const gz_sign_round_t *o = &e->rounds[i];
+        if (o == r || settled_for_good(o->state) || !same(o->def.outer_digest, r->def.outer_digest, 32) ||
+            (same(o->def.funding_txid, r->def.funding_txid, 32) && o->def.funding_vout == r->def.funding_vout)) continue;
+        if (same(o->def.funding_txid, r->def.funding_txid, 32)) return 1;                           /* RULE:H11_SAME_TX */
+        if (o->state != GZ_SIGN_ROUND_COMPLETE) continue;
+        if (!shares_input((const uint8_t (*)[36])o->fin, o->n_fin, r)) return 1;                    /* RULE:H11_MEMBER */
+    }
+    for (size_t i = 0; i < e->n_exposures; i++) {
+        const gz_sign_exposed_t *x = &e->exposed[i];
+        const gz_sign_round_t *o = x->state == GZ_SIGN_ROUND_FREE ? find(e, x->round_id) : NULL;
+        uint8_t st = o ? o->state : x->state;
+        if (o == r || settled_for_good(st)) continue;
+        if (x->has_scope && !same(x->scope, r->def.outer_digest, 32)) continue;
+        if (same(e->exposures[i].funding.txid, r->def.funding_txid, 32) && e->exposures[i].funding.vout == r->def.funding_vout) continue;
+        if (same(e->exposures[i].funding.txid, r->def.funding_txid, 32)) return 1;                  /* RULE:H11_SAME_TX_EXPOSED */
+        if (!(st == GZ_SIGN_ROUND_UNFINISHED || st == GZ_SIGN_ROUND_COMPLETE || st == GZ_SIGN_ROUND_ACTIVE)) continue;
+        if (!shares_input((const uint8_t (*)[36])x->fin, x->n_fin, r)) return 1;                    /* RULE:H11_EXPOSED */
+    }
+    return 0;
+}
+
 /* Read a round_propose (the envelope `bytes`, whose view is `m`) into `r`:
  * the host's signature, the proposal's own consistency, the builder, the
  * engine's checks of what it built, and the identifier. `link` is where it
@@ -868,33 +911,7 @@ static uint8_t load_round(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_msg_t 
                 o->attempt < pr->attempt && !o->ever_partial) continue;               /* superseded below */
             return GZ_SIGN_WHY_OTHER_TREE;                                                           /* RULE:C7_NONCE_STEP */
         }
-        /* H11 (safety-rule.md), checked by the member, not taken on trust: a next creation attempt of
-         * this lobby, beside an unresolved one on another outpoint, spends an input of that one's
-         * funding, so that at most one of the two can ever be funded (C10). Otherwise reason 6.
-         * Unresolved: acked and not yet live (Complete, also given up by the host), or with partial
-         * signatures out (an exposure entry), held in memory or not (review B of #122, M2). A round
-         * of no known lobby counts as this lobby's (fail closed). */
-        if (pr->p.purpose == 1) {                                                                   /* creation only (A, L-new) */
-            for (int i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) {
-                const gz_sign_round_t *o = &e->rounds[i];
-                if (o == r || o->state != GZ_SIGN_ROUND_COMPLETE || !same(o->def.outer_digest, r->def.outer_digest, 32) ||
-                    (same(o->def.funding_txid, r->def.funding_txid, 32) && o->def.funding_vout == r->def.funding_vout)) continue;
-                /* H11 asks for a new funding transaction: another output of the same one could be funded
-                 * beside it (both outpoints exist once it is buried), two factories of one lobby live */
-                if (same(o->def.funding_txid, r->def.funding_txid, 32)) return GZ_SIGN_WHY_H11;            /* RULE:H11_SAME_TX */
-                if (!shares_input((const uint8_t (*)[36])o->fin, o->n_fin, r)) return GZ_SIGN_WHY_H11;     /* RULE:H11_MEMBER */
-            }
-            for (size_t i = 0; i < e->n_exposures; i++) {
-                const gz_sign_exposed_t *x = &e->exposed[i];
-                const gz_sign_round_t *o = x->state == GZ_SIGN_ROUND_FREE ? find(e, x->round_id) : NULL;
-                uint8_t st = o ? o->state : x->state;
-                if (!(st == GZ_SIGN_ROUND_UNFINISHED || st == GZ_SIGN_ROUND_COMPLETE || st == GZ_SIGN_ROUND_ACTIVE)) continue;
-                if (x->has_scope && !same(x->scope, r->def.outer_digest, 32)) continue;
-                if (same(e->exposures[i].funding.txid, r->def.funding_txid, 32) && e->exposures[i].funding.vout == r->def.funding_vout) continue;
-                if (same(e->exposures[i].funding.txid, r->def.funding_txid, 32)) return GZ_SIGN_WHY_H11;   /* RULE:H11_SAME_TX_EXPOSED */
-                if (!shares_input((const uint8_t (*)[36])x->fin, x->n_fin, r)) return GZ_SIGN_WHY_H11;     /* RULE:H11_EXPOSED */
-            }
-        }
+        if (pr->p.purpose == 1 && h11_refuses(e, r)) return GZ_SIGN_WHY_H11;                     /* creation only (A, L-new) */
         if (!exposure_room(e, r)) return GZ_SIGN_WHY_CAPACITY;                                      /* RULE:EXPOSURE_ROOM */
     }
     memcpy(r->id, id, 32);
@@ -1442,6 +1459,9 @@ static void member_all_nonces(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_ms
             !same(e->exposures[i].tree_digest, r->def.tree_digest, 32)) {
             member_fail(e, r, GZ_SIGN_WHY_OTHER_TREE, em); return;                                 /* RULE:C7_AT_SIGNING */
         }
+    /* H11 again (re-review B of #137, M2): no two rounds of the lobby sign on outputs of one transaction, nor
+     * beside an unresolved attempt whose funding they do not spend from, whichever proposal came first. */
+    if (!e->cfg.host && r->def.purpose == 1 && h11_refuses(e, r)) { member_fail(e, r, GZ_SIGN_WHY_H11, em); return; }   /* RULE:H11_AT_SIGNING */
     /* The factory key under the scope for these terms; none now (the gate's scoped secret is gone): this
      * party refuses the round (reason 12), never an error. */
     if (!hold_keys(e, r, 1, &took)) { member_fail(e, r, GZ_SIGN_WHY_NOT_MY_KEY, em); return; }
@@ -1605,7 +1625,13 @@ static void member_complete(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_msg_
      * this batch (gz_fd_member_acked): never left Abandoned while its funding is buried (review of #133). */
     if (r->retry_told)                                                                  /* RULE:REVIVED_REPORTS_FUNDING */
         report_of(e, GZ_SIGN_OUTCOME_FUNDING, r->def.outer_digest, r->check_id, r->attempt, r, 1, em);   /* RULE:REVIVED_RELEASED */
-    else report(e, GZ_SIGN_OUTCOME_FUNDING, r, 1, em);                                /* RULE:MEMBER_REPORTS_FUNDING */
+    else {
+        /* Its lobby cancelled with no Retry told (gz_sign_cancel sets reported): REPORT_ONCE swallows the
+         * Funding, and the embedding is told so, that it may follow the acked factory all the same (the
+         * node's after-start pass; review A of #137, L5). */
+        if (r->reported) e->acked_unreported = 1;                                       /* RULE:SWALLOWED_FUNDING_FLAG */
+        report(e, GZ_SIGN_OUTCOME_FUNDING, r, 1, em);                                   /* RULE:MEMBER_REPORTS_FUNDING */
+    }
     send_host(em, r, r->tail_msg, r->tail_len);
 }
 
