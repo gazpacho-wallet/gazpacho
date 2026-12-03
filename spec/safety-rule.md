@@ -210,13 +210,13 @@ This rests on two assumptions, both enforced elsewhere in this rule:
 | Way | Where the import builds it |
 |---|---|
 | Everyone on the node signs: key path, or a script path under the untweaked aggregate key | Every tree output; the penalty leaf [C: `src/factory.c:97-118`, `musig.h:186-195`] |
-| Host alone after an absolute height | The timeout leaf of each node and of the channel output [C: `src/factory.c:199-214`, `:541-548`] |
+| Host alone after an absolute height | **INTERIM only.** The timeout leaf of each node and of the channel output [C: `src/factory.c:199-214`, `:541-548`]. Under design 2 it is not a recognised way on any shared output: a design-2 tree that carries one fails this check (`exit.md` 3.3) |
 | Host alone after a relative delay | The spare-liquidity output (default 144 blocks) [C at `50f7fa13`: `factory.h:59`, `:464`] |
 | Member alone | The member's own outputs |
 | Behind a hash, with the signatures the script names | The hash-gated penalty path of the spare-liquidity output [C: `factory.h:379-387`] |
 | **Anyone, for the anchor value only** | The keyless pay-to-anchor output on tree transactions and on the distribution transaction, last, 240 satoshis at any fee rate above 0 [C at `50f7fa13`: `src/factory.c:581-635`, `:600`; `channel.h:19-23`] |
 
-A way it does not recognise fails the check. The anchor way is valued at zero: spending it takes no value from the member.
+A way it does not recognise fails the check. The anchor way is valued at zero: spending it takes no value from the member. **Under design 2** the leaf kickoff's output into the leaf transaction, the one shared output on the path with no payout (`exit.md` 3.1), MUST be key-path only: a P2TR output whose key is the BIP 86 key (no script tree) of the MuSig2 aggregate of the leaf's signers. A script path on it of any kind fails this check (reason 9), because nothing at E would pay the member if the host could spend that output alone before E. The member holds the leaf transaction fully signed before it acknowledges (C11; `exit.md` 3.3), so it can always spend that output itself.
 
 The exit must be complete, with a margin, before the earliest **competing claim** on any output on the path or above it. A competing claim is any moment from which someone else can take or replace that output:
 
@@ -255,6 +255,7 @@ Former open point 4 (which way the timeouts are staggered) is settled by the fir
 | Tree anchors | On, always, in 1.0.0 (owner decision 6: pay-to-anchor outputs so anyone can raise a fee) |
 | Split of the leaf between channel and spare liquidity | Fixed at half each by the import [C: `src/factory.c:1299-1323`]; checked by rebuilding |
 | Channel amount | **Every** leaf's channel output at least the terms' `channel_sat` (a host that pays one member less than its terms promise is refused by all); the member's own channel at least its own minimum. Under design 2, every channel output at least max(`channel_sat`, that member's minimum where it is the member's own) + P(r), and every spare-liquidity output at least 546 sat (`terms.md` 4.4); the member's capacity is defined as output − P(r) only after this check. Every channel and tree payout and the distribution transaction pays the member at least its capacity (tree payouts and the distribution transaction: at least the member's own channel output, which is its capacity plus P(r); amounts are rebuilt exactly, `exit.md` 3.3, the remainder of a tree payout's division going to its fee); a spare-liquidity output has a payout only when it can pay each member under it at least 546 sat after the payout's fee and anchor, as #508; that payout is excluded from the capacity bound. After setup a channel's output value MUST NOT change unless every payout above it on the member's path that pays a capacity is re-signed at the new value, held and journaled before the old state is revoked; otherwise only while the member's balance stays at or below the smaller of the old and new capacity (owner decision 2a). No 1.0.0 operation changes a channel output |
+| **Script paths on shared outputs (design 2)** | None that the host can use alone after an absolute height; the leaf kickoff's output into the leaf transaction key-path only (C5; `exit.md` 3.3). The INTERIM timeout leaf is allowed only in an INTERIM factory, which holds no balance (section 12) |
 | Placement | Sequential only |
 | Hash path on spare-liquidity outputs, and one hash per node | Each hash used for one state only; the same hash for two states is refused. A tree in which any node with index 512 or more carries such a hash is refused, because the import's member copy ignores it there [C: `src/factory.c:393`]. Slice 1 carries no hashes (no penalties in Slice 1, `signing-round.md` section 15) |
 | Distribution transaction, if signed | Rebuilt by the member, not received (C1): lock time exactly E; input nSequence 0xFFFFFFFE; outputs from the import's distribution function with member capacities set to each member's channel output (each member its channel output, its leaf-stock share and an equal share of the rest, the remainder to the first member, `exit.md` 3.3), its own output at least its channel output; at most 230 members. Not signed in Slice 1 (**proposed, owner to confirm**, section 12) |
@@ -551,6 +552,7 @@ Named attack scenarios that must each be a test:
 - a retry after a failure in the partial-signature step: refused on the old outpoint, accepted on a new one; a retry after a failure in the nonce step: accepted on the same outpoint;
 - a proposal whose values differ from the frozen terms;
 - a tree with anchors (accepted) and a tree with an unrecognised spending path (refused);
+- a design-2 tree whose leaf kickoff's output into the leaf transaction keeps the host's timeout leaf, or has any script path: refused (C5, reason 9); with the check off, the host's sweep before E takes the member's channel;
 - a distribution transaction whose lock time is not exactly E, or whose bytes differ from the member's rebuild, or whose output for the member is below its channel output;
 - a withheld cooperative close published later;
 - a stale channel state on an old anchor;

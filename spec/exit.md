@@ -176,6 +176,7 @@ The writer (the host, building a proposal):
 
 The reader (the member's wallet, at signing):
 - MUST, under design 2, rebuild the distribution transaction and every payout on its payout path from the proposal and its own keys, and MUST refuse unless each verifies, has lock time exactly E, pays the member's own payout script (3.4, C2) at least its capacity (tree payouts and the distribution: at least its own channel output, with #508's exact split rebuilt and compared byte for byte; channel: the channel output less fee and anchor, at least the capacity because it carries the payout reserve of 5.9; the spare-liquidity payout, which exists only when the output covers its fee, its anchor and 546 sat per member as #508, is excluded from this bound), and pays the host nothing.
+- MUST, under design 2, refuse (reason 9) a proposal in which the leaf kickoff's output into the leaf transaction (the one shared output on its path that has no payout, 3.1) can be spent by any script path: it MUST be a P2TR output whose key is the BIP 86 key (no script tree) of the MuSig2 aggregate of the leaf's signers, the host and the member, so that only the leaf's signers together can spend it. More generally it MUST refuse a design-2 tree in which any shared output carries a path the host can use alone after an absolute height (the INTERIM timeout leaf of 3.2); that leaf is allowed only in an INTERIM factory, which holds no balance (1.2). The check is made on the bytes, not inferred from the builder's version, and it is part of the zero-balance gate (`safety-rule.md` C5, C8 and 12).
 - MUST refuse a proposal whose E fails `messages.md` record 24's design-2 bound (E > T + X + 6, T its counted tip). The placement rule of 4.4 binds the host (H6), not the member.
 - MUST NOT send its funding acknowledgement (`round_ack`, H1) under design 2 until it holds every payout of its payout path, the distribution transaction and the tree transactions of its path (the leaf transaction included, 3.1) **fully signed**, has verified each against the transactions it built, and has journaled them and written them to the bundle, and its channel engine reports commitment 0 stored for its own channel (`safety-rule.md` 4.3). A missing or invalid payout message is handled as C-4: no acknowledgement, the creation is abandoned on the member's side, and the host cannot fund without it.
 - MUST, while INTERIM rules apply to its slice (1.2), refuse a proposal that carries a payout (`safety-rule.md` 12 value 1); from the design-2 slices on, MUST refuse one that lacks any payout on its payout path.
@@ -988,7 +989,7 @@ From the moment the factory is live (and, for creations, from the round), the wa
 | Class | The spend | Meaning | Response |
 |---|---|---|---|
 | S1 | A path output spent by the expected next path transaction | A sibling's or the host's publication | Mark the step confirmed |
-| S2 | INTERIM. A path output or the channel output spent through the host's timeout leaf | The host's timeout sweep (H-2) | Record; loss if anything was owed below. **Cannot occur** under design 2: no such leaf exists |
+| S2 | INTERIM. A path output or the channel output spent through the host's timeout leaf | The host's timeout sweep (H-2) | Record; loss if anything was owed below (under the zero-balance gate nothing is owed in an INTERIM factory, 1.2). **Cannot occur** under design 2: the member refuses a design-2 tree that has such a leaf on any shared output (3.3) |
 | S3 | The spare-liquidity output spent by the host after its delay | The host's liquidity (H-3) | Record |
 | S4 | The channel output spent by the host's current commitment | The host closed (H-1) | Claim released payments before h; sweep when unlocked. Locked: `host_closed` |
 | S5 | The channel output spent by a revoked host commitment | Breach (O-1) | Penalty ladder; then watch its second stage (S10) |
@@ -1096,7 +1097,7 @@ INTERIM: draft 2's values (`leave_by`, `unlock_by`, `exit_missed`) stay for slic
 ### 10.4 `safety-rule.md`
 
 - Section 6 and section 12: state the design-2 target; mark value 1 and value 2 (timeout recovery) INTERIM.
-- C5: under design 2 no host-alone absolute-height path exists on any shared output; the spare liquidity is the members' at E, not simply the host's.
+- C5 (done in this branch): under design 2 a host-alone absolute-height path on any shared output is an unrecognised way and fails the check, and the leaf kickoff's output into the leaf transaction is key-path only (3.3); the spare liquidity is the members' at E, not simply the host's.
 - C8 (done in this branch): the channel row checks channel output ≥ max(`channel_sat`, own minimum) + P(r) and every spare-liquidity output at least 546 sat; tree payouts and the distribution transaction pay at least the member's own channel output; the spare-liquidity payout is excluded from the capacity bound by name; one fee rule (5.9) and the nSequence row (no rate cap); `messages.md` record 24's design-2 lower bound on the end-height row (the placement of 4.4 is the host's, H6).
 - Section 10: H6 as above; H17 INTERIM (done in this branch); H19, H20 new.
 - Section 11: "a wallet left locked past `unlock_by`" and "the host takes a silent member's balance by timeout" INTERIM; "switched off longer than the watch interval" and "the free pin above the rate bound" added (done in this branch).
@@ -1123,6 +1124,7 @@ Every path of section 7 as a scenario, honest and adversarial, with independent 
 3. A payout broadcast at tip E − 1 is refused as not final; at tip E accepted.
 4. A locked wallet through E: the watcher publishes the payouts; no unlock needed for the balance.
 5. A member owed nothing publishes its payouts at E (X-7).
+5a. A design-2 proposal whose leaf kickoff's output into the leaf transaction keeps the INTERIM host timeout leaf (or any script path), or whose any other shared output has a host-alone absolute-height path: refused by every member (3.3); with the check switched off, the host's sweep at H_leaf + 1 takes the member's channel before E.
 6. Every INTERIM test of draft 2 11.1 while its slices run.
 7. Crash at every save point; chain-view cases of 4.6; pinning on a payout's anchor and the own-output bump.
 
