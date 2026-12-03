@@ -1,8 +1,17 @@
 # Storage encryption
 
-Specification draft 3, 2026-11-12. Draft 2 (`e7bcfaa`) was confirmed by the second round of the independent review (verdict "ready to build from, once the Medium items R2-1 to R2-5 are folded in"; round 2 sits above round 1 in the reviewer's file, `docs/reviews/review-storage-encryption-d1.md`, archived with both rounds). This draft answers R2-1 to R2-11 and the four findings round 2 found only partly fixed (F3, F6, F20, F21), and aligns with `spec/local-api.md` draft 4 and the contradictions that the review of `spec/exit.md` draft 1 listed against this document. Draft 3 has not itself been reviewed on its own; it was read with its companions by the cross-specification review 1 (`docs/reviews/review-cross-spec-1.md`), whose fixes are applied below. Draft 2 is kept unchanged at `docs/specs-history/storage-encryption-d2.md`, draft 1 at `docs/specs-history/storage-encryption-d1.md`. Items marked **(open)** are listed in section 18; values marked **proposed** are first choices the owner has not confirmed.
+Specification draft 4, 2026-12-03. **Draft 4 adds `payout_high` to the guard's contents (section "Changes in draft 4") and is not itself reviewed.** Draft 3, 2026-11-12. Draft 2 (`e7bcfaa`) was confirmed by the second round of the independent review (verdict "ready to build from, once the Medium items R2-1 to R2-5 are folded in"; round 2 sits above round 1 in the reviewer's file, `docs/reviews/review-storage-encryption-d1.md`, archived with both rounds). This draft answers R2-1 to R2-11 and the four findings round 2 found only partly fixed (F3, F6, F20, F21), and aligns with `spec/local-api.md` draft 4 and the contradictions that the review of `spec/exit.md` draft 1 listed against this document. Draft 3 has not itself been reviewed on its own; it was read with its companions by the cross-specification review 1 (`docs/reviews/review-cross-spec-1.md`), whose fixes are applied below. Draft 2 is kept unchanged at `docs/specs-history/storage-encryption-d2.md`, draft 1 at `docs/specs-history/storage-encryption-d1.md`. Items marked **(open)** are listed in section 18; values marked **proposed** are first choices the owner has not confirmed.
 
 **Why it exists.** The owner decided on 2026-11-12 that every file the wallet keeps is encrypted from the start, on test networks too, and that the person signs in by typing the **wallet passphrase**, which unlocks the storage key, as in desktop wallets such as Sparrow (owner decisions 13 and 14, `docs/ux/decisions.md`; `spec/local-api.md`). The bar is "elite cryptography quality". This document is the cryptography: how a passphrase becomes a key, how the journal and the other files are sealed, what a thief with a copy of the files learns, what a locked wallet can still do, and what cannot be defended without state kept elsewhere.
+
+## Changes in draft 4 (2026-12-03): the guard's payout high-water mark
+
+Not itself reviewed. From the reviews of pull request #138 (the signing checks: `exit.md` 3.4, `journal.md` 8.3, `safety-rule.md` R6).
+
+| Change | Where |
+|---|---|
+| The guard's contents gain `payout_high` (`u32`, last), the highest payout index ever handed out; the guard's `format` becomes 2; a format 1 guard is still read, with `payout_high` = 0 | 10.1 |
+| Vectors E9 and E10 (E10a, E10b) are owed for format 2; the format 1 values stay as the reading test | 15, open point 19 |
 
 ## Changes after the storage-crypto review B
 
@@ -721,11 +730,11 @@ Replaces `journal.md` 8.3's format; its placement and storage duty are unchanged
 | Offset | Field | Size |
 |---|---|---|
 | 0 | `magic`, ASCII `GZGUARDE` | 8 |
-| 8 | `format`, 1 | 1 |
+| 8 | `format`, 2 (draft 4; 1 before) | 1 |
 | 9 | `chain` | 32 |
 | 41 | `seal(KG, contents, ad = bytes 0..40)` | 24 + n + 16 |
 
-Contents: `counter` (`u64`), `n_epochs` (`u16`), per epoch `epoch` and `highest_index` (`u32`, `u32`), `rounds_started` (`u64`). KG comes from the seed so the guard stays readable across a restore that makes a new key file. Vector E9.
+Contents: `counter` (`u64`), `n_epochs` (`u16`), per epoch `epoch` and `highest_index` (`u32`, `u32`), `rounds_started` (`u64`), and, in format 2, `payout_high` (`u32`): the highest payout index ever handed out (`exit.md` 3.4; `journal.md` 8.3), 0 when none. **Reading.** A reader accepts format 1 and format 2 and nothing else. In format 1 the contents end after `rounds_started` and `payout_high` is read as 0; in format 2 they end after `payout_high`; contents of any other length for their format are damaged. A writer always writes format 2, so the first batch with a `guard` record after an upgrade rewrites the file in format 2; on a restore the merged `payout_high` is the larger of the file's and the backup's (`journal.md` 8.3). KG comes from the seed so the guard stays readable across a restore that makes a new key file. Vector E9.
 
 ### 10.2 The mark file
 
@@ -999,7 +1008,7 @@ f242408d37dcd356d0f6f87d6b7139ef2604a1808114f651f2998654960024ec
 ff6616110f9ee510357504
 ```
 
-**E9. Guard file** (draft 3: no high-water mark, 107 bytes): counter 3; one epoch, 0, highest index 2; one round. KG `339b2585661fdf58c0d401e63d10bb836bb3b272b6b7dbb5f3d9e417fb630deb`:
+**E9. Guard file** (format 1, draft 3: no high-water mark, 107 bytes; kept as the test that a format 1 guard is read with `payout_high` = 0; the format 2 vector is owed, open point 19): counter 3; one epoch, 0, highest index 2; one round. KG `339b2585661fdf58c0d401e63d10bb836bb3b272b6b7dbb5f3d9e417fb630deb`:
 
 ```
 475a47554152444501f61eee3b63a380a477a063af32b2bbc97c9ff9f01f2c42
@@ -1188,3 +1197,4 @@ SHA-256 `94f90d8308e1d42c8359dfbed31a81712f3406612fb268a10b41a813d0a73afe`, for 
 16. **The cost of anchored batches** on channel updates, to be measured (test 11), with the mark file of draft 3.
 17. **The Linux server's store record** in the service's state folder (8.7.3): whether a credential the service can rewrite, or a TPM counter, should replace it.
 18. **Second-stage penalties** while locked: whether `channel.md` fixes the HTLC transactions so their penalties can be pre-signed, or the bound of 8.7.5 is accepted (`spec/exit.md` review F4).
+19. **Vectors for the guard's format 2** (draft 4): E9 with `payout_high` (111 bytes), and E10 (E10a, E10b), whose exports embed the guard, regenerated; to be added with the code and confirmed with libsodium as open point 12.
