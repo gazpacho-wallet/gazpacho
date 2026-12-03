@@ -153,8 +153,9 @@ class SignetChain:
             argv = [a.replace("{address}", address).replace("{sat}", str(sat)).replace("{change}", change)
                     for a in shlex.split(self.fund_cmd)]
             r = subprocess.run(argv, capture_output=True, text=True, timeout=600)
+            txids = re.findall(r"\b[0-9a-f]{64}\b", r.stdout)
             with open(os.path.join(self.out, "fund-%s.log" % req["id"]), "w") as f:
-                f.write("exit %d\n%s\n%s\n" % (r.returncode, r.stdout, r.stderr))
+                f.write("exit %d\ntxid %s\n" % (r.returncode, txids[-1] if txids else "none"))
             if r.returncode != 0:
                 req.update(state="failed", error="the funding command failed (exit %d)" % r.returncode)
                 return
@@ -178,10 +179,15 @@ class SignetChain:
 
 
 class Control:
-    """The walkthrough's control server: POST /fund {address, sat}; GET /fund/ID."""
+    """The walkthrough's control server: POST /fund {address}; GET /fund/ID. It pays only
+    the run's own amount (--fund-sat), at most once per interface or API run, and only
+    to a request that carries the run's token, as JSON, with no Origin header (no web
+    page can make it pay). On signet it pays only through --fund-cmd."""
 
-    def __init__(self, chain, log):
+    def __init__(self, chain, log, sat, limit):
         self.chain, self.log, self.reqs, self.n = chain, log, {}, 0
+        self.sat, self.limit, self.token = sat, limit, secrets.token_urlsafe(24)
+        self.lock = threading.Lock()
         outer = self
 
         class H(http.server.BaseHTTPRequestHandler):
@@ -196,13 +202,29 @@ class Control:
                 self.end_headers()
                 self.wfile.write(b)
 
+            def allowed(self):
+                return (self.headers.get("Origin") is None and
+                        secrets.compare_digest(self.headers.get("X-Slice1-Token", ""), outer.token))
+
             def do_POST(self):
-                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or b"{}")
+                if not self.allowed() or self.headers.get("Content-Type", "").split(";")[0] != "application/json":
+                    return self._send(403, {"error": "refused"})
+                try:
+                    body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length", "0")), 4096)) or b"{}")
+                except ValueError:
+                    return self._send(400, {"error": "bad request"})
                 if self.path != "/fund" or not re.fullmatch(r"(tb1|bcrt1)[a-z0-9]{20,90}", str(body.get("address", ""))):
                     return self._send(400, {"error": "bad request"})
-                self._send(200, dict(outer.fund(body["address"], int(body["sat"]))))
+                if "sat" in body and body["sat"] != outer.sat:
+                    return self._send(403, {"error": "the run pays its own amount only"})
+                r = outer.fund(body["address"])
+                if r is None:
+                    return self._send(429, {"error": "every run of this invocation has been paid"})
+                self._send(200, dict(r))
 
             def do_GET(self):
+                if not self.allowed():
+                    return self._send(403, {"error": "refused"})
                 m = re.fullmatch(r"/fund/(\d+)", self.path)
                 r = outer.reqs.get(m.group(1)) if m else None
                 self._send(200 if r else 404, dict(r) if r else {"error": "unknown"})
@@ -211,10 +233,15 @@ class Control:
         self.url = "http://127.0.0.1:%d" % self.server.server_address[1]
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
-    def fund(self, address, sat):
-        self.n += 1
-        req = {"id": str(self.n), "address": address, "sat": sat, "state": "waiting"}
-        self.reqs[req["id"]] = req
+    def fund(self, address):
+        sat = self.sat
+        with self.lock:
+            if self.n >= self.limit:
+                self.log("funding request refused: the %d of this invocation are made" % self.limit)
+                return None
+            self.n += 1
+            req = {"id": str(self.n), "address": address, "sat": sat, "state": "waiting"}
+            self.reqs[req["id"]] = req
         self.log("funding request %s: %d sat to %s" % (req["id"], sat, address))
 
         def run():
@@ -242,10 +269,11 @@ class Control:
 
 def ui_run(args, chain, ctl, n, log):
     out = os.path.join(args.out, "ui-run-%d" % n)
-    work = os.path.join(out, "work")
+    work = os.path.join(args.out, "PRIVATE", "ui-run-%d" % n)
     os.makedirs(work, exist_ok=True)
+    os.makedirs(out, exist_ok=True)
     env = dict(os.environ)
-    env.update(GZ_PROGRAM=args.program, GZ_S1_CTL=ctl.url, GZ_S1_OUT=out, GZ_S1_WORK=work, GZ_S1_CHAIN=args.chain,
+    env.update(GZ_PROGRAM=args.program, GZ_S1_CTL=ctl.url, GZ_S1_CTL_TOKEN=ctl.token, GZ_S1_OUT=out, GZ_S1_WORK=work, GZ_S1_CHAIN=args.chain,
                GZ_S1_CHAIN_ARGS=json.dumps(chain.program_args()), GZ_S1_EXTRA_ARGS=json.dumps(extra_args(args)),
                GZ_S1_FUND_SAT=str(args.fund_sat), GZ_S1_CHANNEL_SAT=str(args.channel_sat), GZ_S1_LIFETIME=str(args.lifetime),
                GZ_S1_WINDDOWN=str(args.winddown),
@@ -393,8 +421,9 @@ def rid():
 
 def api_run(args, chain, ctl, n, log):
     out = os.path.join(args.out, "api-run-%d" % n)
-    work = os.path.join(out, "work")
+    work = os.path.join(args.out, "PRIVATE", "api-run-%d" % n)
     os.makedirs(work, exist_ok=True)
+    os.makedirs(out, exist_ok=True)
     summary = {"chain": args.chain, "started": now()}
     parties = []
     pw = {k: "api run %d %s passphrase, test only, %s" % (n, k, secrets.token_hex(4)) for k in ("host", "mr", "m1", "m2", "m3")}
@@ -413,9 +442,20 @@ def api_run(args, chain, ctl, n, log):
         fd = os.open(os.path.join(host.dir, "passphrase.recovery"), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         os.write(fd, pw["host"].encode())
         os.close(fd)
-        addr = host.ok("POST", "/wallet/address", {})["address"]
+        end = time.time() + 300
+        while True:   # node_busy until the receive chain has been read since the start
+            s, j = host.call("POST", "/wallet/address", {})
+            if s == 200 or time.time() > end:
+                break
+            time.sleep(2)
+        if s != 200:
+            raise RuntimeError("host: POST /wallet/address answered %d %s" % (s, j))
+        addr = j["address"]
         plog("host: POST /wallet/address gave %s" % addr)
-        req = ctl.wait(ctl.fund(addr, args.fund_sat), args.fund_wait_s)
+        req = ctl.fund(addr)
+        if req is None:
+            raise RuntimeError("no payment left for this run")
+        req = ctl.wait(req, args.fund_wait_s)
         if req["state"] != "confirmed":
             raise RuntimeError("the host was not paid: %s" % req)
         summary["host_coin"] = req["txid"]
@@ -685,7 +725,7 @@ def main():
         chain = RegtestChain(args.bitcoin_bin, os.path.join(args.out, "chain"), log)
     else:
         chain = SignetChain(args.out, log, args.fund_cmd, args.change_base)
-    ctl = Control(chain, log)
+    ctl = Control(chain, log, args.fund_sat, args.ui_runs + args.api_runs)
     results = []
     try:
         for i in range(1, args.ui_runs + 1):
@@ -701,6 +741,8 @@ def main():
         log("%-16s %s" % (what, "PASS" if ok else "FAIL"))
     ok = bool(results) and all(r for _, r in results)
     log("Slice 1 run: %s" % ("PASS" if ok else "FAIL"))
+    log("PRIVATE/ holds every party's wallet folder and the hosts' passphrase.recovery: it opens the hosts' "
+        "wallets. Share the rest of %s, never PRIVATE/." % args.out)
     return 0 if ok else 1
 
 

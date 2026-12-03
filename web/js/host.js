@@ -152,7 +152,7 @@
         num("hours", "Closes in", "hours", "If fewer than the minimum are ready then, the lobby is cancelled and nothing is signed."),
         num("channel_sat", "Channel size for each member", "sats"),
         num("lifetime_blocks", "Factory life", "blocks"),
-        num("winddown_blocks", "Wind-down after the life", "blocks", "Members leave in this time; after it your coins come back to you. 1 to 52,560; 432 is about 3 days."),
+        num("winddown_blocks", "Wind-down after the life", "blocks", "After the life and this, your coins come back to you by your timeouts. In Slice 1 members are owed nothing. 1 to 52,560; 432 is about 3 days."),
         num("fee_min", "Joining fee, lowest you may set", "sats"), num("fee_now", "Joining fee now", "sats"), num("fee_max", "Joining fee, highest you may set", "sats"),
         num("base_msat", "Payment fee, fixed part", "msat"), num("ppm", "Payment fee, share", "per million"),
         msg, ui.actions(open)]);

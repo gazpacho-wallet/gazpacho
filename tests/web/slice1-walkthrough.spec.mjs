@@ -47,6 +47,10 @@ test.setTimeout(Number(process.env.GZ_S1_TIMEOUT_MS || '1800000'));
 test.use({ actionTimeout: 30000, navigationTimeout: 30000 });
 
 let shotNo = 0;
+// Every screenshot masks the 24 words and the check's fields, and none is taken while the words
+// are on screen: a failure inside makeWallet leaves that page blank first (reviews of #139, A M6).
+const secretParts = (page) => [page.locator('ol.words, #sixwords, input[data-word], input[type=password]')];
+const showingWords = new Set();
 function log(line) {
   const s = new Date().toISOString() + ' ' + line;
   console.log(s);
@@ -55,7 +59,7 @@ function log(line) {
 async function shot(page, what) {
   shotNo += 1;
   const name = String(shotNo).padStart(2, '0') + '-' + what.replace(/[^a-z0-9]+/gi, '-').toLowerCase() + '.png';
-  await page.screenshot({ path: join(OUT, name), fullPage: true });
+  await page.screenshot({ path: join(OUT, name), fullPage: true, mask: secretParts(page) });
   log('screenshot ' + name + ': ' + what);
 }
 
@@ -137,6 +141,7 @@ async function makeWallet(page, p) {
   const six = (await page.locator('#sixwords').innerText()).trim();
   await page.getByLabel(/Type the six words once/).fill(six);
   await page.getByRole('button', { name: 'Make the wallet' }).click();
+  showingWords.add(page);
   await page.getByRole('button', { name: 'Show the words' }).click();
   await expect(page.locator('ol.words li')).toHaveCount(24);
   const words = await page.locator('ol.words li').allInnerTexts();   // held here only, for the check
@@ -152,6 +157,7 @@ async function makeWallet(page, p) {
   await page.waitForTimeout(1100);   // one password check a second (the encrypted storage)
   await page.getByRole('button', { name: 'Check', exact: true }).click();
   await expect(page.getByText('Your words are written down correctly.')).toBeVisible();
+  showingWords.delete(page);
   await expect(page.getByRole('button', { name: 'Use this preset' })).toBeVisible();
   const everyday = page.getByLabel('Everyday');
   if (await everyday.count()) await everyday.check();   // the program's preset list; Everyday is the screen's default
@@ -173,7 +179,9 @@ async function signIn(page, p, pass) {
 }
 
 async function ctl(path, body) {
-  const r = await fetch(CTL + path, body ? { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } } : {});
+  const headers = { 'X-Slice1-Token': process.env.GZ_S1_CTL_TOKEN || '' };
+  if (body) headers['Content-Type'] = 'application/json';
+  const r = await fetch(CTL + path, body ? { method: 'POST', body: JSON.stringify(body), headers } : { headers });
   if (!r.ok) throw new Error('control ' + path + ': ' + r.status + ' ' + (await r.text()));
   return r.json();
 }
@@ -232,13 +240,19 @@ test('Slice 1 through the interface: a host and three members form a factory; a 
     // The fund-the-host screen: an address from the program, never one given before.
     await hp.goto(host.url + '#/host');
     await expect(hp.locator('#host-coins')).toHaveAttribute('data-free-sat', '0');
-    await hp.locator('#host-address-get').click();
-    await expect(hp.locator('#host-address pre.addr')).toBeVisible({ timeout: 30000 });
+    // node_busy until the receive chain has been read since the start: asked again until it answers
+    for (const end = Date.now() + 300000; ;) {
+      await hp.locator('#host-address-get').click();
+      if (await hp.locator('#host-address pre.addr').isVisible({ timeout: 3000 }).catch(() => false)) break;
+      await hp.waitForTimeout(3000);
+      if (await hp.locator('#host-address pre.addr').isVisible().catch(() => false)) break;
+      if (Date.now() > end) throw new Error('no address on the Hosting screen');
+    }
     const addr = (await hp.locator('#host-address pre.addr').innerText()).trim();
     expect(addr).toMatch(/^(tb1|bcrt1)p[a-z0-9]+$/);
     await shot(hp, 'host address to receive test coins');
     log('host: the Hosting screen gave the address ' + addr);
-    const req = await ctl('/fund', { address: addr, sat: FUND_SAT });
+    const req = await ctl('/fund', { address: addr });   // the run pays its own configured amount
     log('host: coins asked for, request ' + req.id);
     let fund;
     for (const end = Date.now() + FUND_MS; ;) {
@@ -352,7 +366,8 @@ test('Slice 1 through the interface: a host and three members form a factory; a 
     expect(host.out).not.toMatch(/sign-begin scope=\S+ .*members=4/);
     for (const p of parties) {
       expect(p.out, p.name + ': no node error, repair or fatal line').not.toMatch(/node-error|repair|fatal/i);
-      for (const s of [hostPass, ...Object.values(pass)]) expect(p.out, p.name + ': a password in its output').not.toContain(s);
+      // a boolean, so a failure never prints the password it found (A L8)
+      for (const s of [hostPass, ...Object.values(pass)]) expect(p.out.includes(s), p.name + ': a password in its output').toBe(false);
     }
     for (const w of watched) {
       for (const u of w.requests) {
@@ -370,7 +385,11 @@ test('Slice 1 through the interface: a host and three members form a factory; a 
     summary.result = 'fail';
     summary.error = String(e && e.message || e).slice(0, 2000);
     log('walkthrough FAILED: ' + summary.error.split('\n')[0]);
-    for (const w of watched) await w.page.screenshot({ path: join(OUT, 'fail-' + w.origin.replace(/\D+/g, '') + '.png'), fullPage: true }).catch(() => {});
+    for (const w of watched) {
+      if (showingWords.has(w.page)) await w.page.goto('about:blank').catch(() => {});   // the words never in a file
+      await w.page.screenshot({ path: join(OUT, 'fail-' + w.origin.replace(/\D+/g, '') + '.png'), fullPage: true,
+        mask: secretParts(w.page) }).catch(() => {});
+    }
     throw e;
   } finally {
     summary.ended = new Date().toISOString();
