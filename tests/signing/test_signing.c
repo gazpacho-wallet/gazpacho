@@ -1004,7 +1004,7 @@ static const uint64_t SC_KNOWN[N_SCENARIOS] = {
     0x0b8bcb6094b08c39ull, /* edges */
     0x6c09c0a7b434cf54ull, /* reconnect */
     0xf5b58c4df303aa9cull, /* records */
-    0x22b26b00b85bccd8ull, /* exposure */
+    0x1ff57621f4805033ull, /* exposure: round 4, no attempt after an abandonment (reason 129) */
 };
 
 static void test_golden(int print)
@@ -2729,6 +2729,182 @@ static void test_host_abort_after_partials(void)
     }
 }
 
+/* Re-reviews of #137, round 4 (review B's Blocker; safety-rule.md C7, "No attempt after an abandonment"): once
+ * an attempt of a lobby in which member 2 released partial signatures is Abandoned, member 2 takes part in no
+ * further attempt of the lobby. Attempt 2, whose funding spends an input of attempt 1's (H11 holds), is refused
+ * with reason 129: (0) at its proposal, before any nonce, attempt 1 Abandoned and held; (1) the same, attempt 1
+ * left memory (its exposure entry alone); (2) attempt 1 Abandoned after attempt 2's proposal was taken: refused
+ * before its first partial signature. Once attempt 1 is Dead the rule lapses (modes 0 and 1): attempt 3 is
+ * taken. Before, attempt 2 was signed and could be acked on attempt 1's outpoint and judged by its ack. */
+static void test_no_attempt_after_abandoned(void)
+{
+    for (int mode = 0; mode < 3; mode++) {
+        harness_t h;
+        uint8_t id[32], id2[32], ab[512];
+        h_init(&h, 3);
+        CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
+        memcpy(id, h_newest(&h, 0)->id, 32);
+        while (h.nq) {     /* member 2 signs and never hears the result; the host then gives attempt 1 up */
+            uint8_t k = h_kind_of(h.q[0].b, h.q[0].len);
+            if (h.q[0].to == 2 && (k == GZ_SIGN_MSG_RESULT || k == GZ_SIGN_MSG_COMPLETE)) h_drop_msg(&h, 0);
+            else h_deliver(&h, 0, 0);
+        }
+        h_inject(&h, 0, 2, ab, make_abort(ab, id, 4, 0));
+        while (h.nq) h_drop_msg(&h, 0);
+        gz_sign_round_t *o = (gz_sign_round_t *)h_find(&h, 2, id);
+        CHECK(o && o->ever_partial && o->state == GZ_SIGN_ROUND_UNFINISHED);
+        if (!o) { h_free(&h); continue; }
+        if (mode < 2) {
+            h.p[2].e->cfg.unfinished_ticks = 2;
+            for (int k = 0; k < 20 && o->state != GZ_SIGN_ROUND_ABANDONED; k++) { h_tick(&h, 2); while (h.nq) h_drop_msg(&h, 0); }
+            CHECK(o->state == GZ_SIGN_ROUND_ABANDONED && gz_sign_lobby_abandoned(h.p[2].e, o->def.outer_digest));
+        }
+        if (mode == 1) {   /* the round leaves memory as an eviction leaves it: its exposure entry alone */
+            size_t i, n = h.p[2].e->n_exposures;
+            for (i = 0; i < n; i++)
+                if (!memcmp(h.p[2].e->exposed[i].round_id, id, 32)) break;
+            CHECK(i < n);
+            if (i < n) {
+                h.p[2].e->exposed[i].state = o->state;
+                memset(o, 0, sizeof *o);
+                o = NULL;
+                CHECK(h_find(&h, 2, id) == NULL);
+            }
+        }
+        size_t nonces = h_count_kind(&h, 2, GZ_SIGN_MSG_NONCES), partials = h_count_kind(&h, 2, GZ_SIGN_MSG_PARTIALS);
+        CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);                                  /* attempt 2: spends attempt 1's input 0 */
+        const gz_sign_round_t *nx = h_newest(&h, 0);
+        CHECK(nx && memcmp(nx->id, id, 32) != 0);
+        if (!nx) { h_free(&h); continue; }
+        memcpy(id2, nx->id, 32);
+        long k = q_find(&h, 0, 2, GZ_SIGN_MSG_PROPOSE);
+        CHECK(k >= 0);
+        if (k >= 0) h_deliver(&h, (size_t)k, 0);
+        if (mode < 2) {
+            CHECK(sent_abort_for(&h, 2, id2) == 129 && h_find(&h, 2, id2) == NULL);   /* refused, reason 129 */
+            CHECK(h_count_kind(&h, 2, GZ_SIGN_MSG_NONCES) == nonces);                /* no nonce for it */
+        } else {
+            CHECK(sent_abort_for(&h, 2, id2) < 0 && h_find(&h, 2, id2) != NULL);     /* taken: attempt 1 Unfinished */
+            o->state = GZ_SIGN_ROUND_ABANDONED;                                       /* its unfinished deadline passes */
+            while (h.nq && q_find(&h, 0, 2, GZ_SIGN_MSG_ALL_NONCES) < 0) h_deliver(&h, 0, 0);
+            k = q_find(&h, 0, 2, GZ_SIGN_MSG_ALL_NONCES);
+            CHECK(k >= 0);
+            if (k >= 0) h_deliver(&h, (size_t)k, 0);
+            CHECK(h_count_kind(&h, 2, GZ_SIGN_MSG_PARTIALS) == partials && sent_abort_for(&h, 2, id2) == 129);
+            h_free(&h);
+            continue;
+        }
+        /* the host hears the refusal and settles attempt 2 before it begins another (no retry of its own) */
+        h.p[0].e->cfg.retry = NULL;
+        h_flush(&h, 100000);
+        h_ticks(&h, 12);
+        CHECK(h_newest(&h, 0)->state != GZ_SIGN_ROUND_DONE && h_find(&h, 2, id2) == NULL);
+        {   /* attempt 1 Dead (an input of its funding spent elsewhere and buried): the rule lapses */
+            static gz_action_t s[8];
+            static uint8_t sb[4096];
+            gz_action_list_t l;
+            gz_action_list_init(&l, s, 8, sb, sizeof sb);
+            CHECK(gz_sign_resolve(h.p[2].e, id, GZ_SIGN_END_DEAD, &l) == GZ_OK);
+            h_apply(&h, 2, &l);
+            while (h.nq) h_drop_msg(&h, 0);
+            CHECK(!gz_sign_lobby_abandoned(h.p[2].e, h_newest(&h, 0)->def.outer_digest));
+        }
+        CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);                                  /* attempt 3 */
+        nx = h_newest(&h, 0);
+        CHECK(nx && memcmp(nx->id, id2, 32) != 0);
+        if (nx) {
+            memcpy(id2, nx->id, 32);
+            k = q_find(&h, 0, 2, GZ_SIGN_MSG_PROPOSE);
+            CHECK(k >= 0);
+            if (k >= 0) h_deliver(&h, (size_t)k, 0);
+            CHECK(sent_abort_for(&h, 2, id2) < 0 && h_find(&h, 2, id2) != NULL);     /* taken */
+        }
+        h_free(&h);
+    }
+}
+
+static int g_may_take = 1, g_may_take_calls;
+static int may_take_hook(void *ctx, const gz_sign_round_t *r)
+{
+    (void)ctx;
+    (void)r;
+    g_may_take_calls++;
+    return g_may_take;
+}
+
+/* Re-reviews of #137, round 4, ruling 2: the watch budget's place (the may_take hook). A member refuses a
+ * creation round with reason 129 when the hook says no: (0) at its proposal, before any nonce; (1) between the
+ * proposal and its first partial signature, before any partial signature. Never refused for room at the ack. */
+static void test_watch_budget_place(void)
+{
+    for (int mode = 0; mode < 2; mode++) {
+        harness_t h;
+        uint8_t id[32];
+        h_init(&h, 3);
+        h.p[2].e->cfg.may_take = may_take_hook;
+        g_may_take = mode ? 1 : 0;
+        g_may_take_calls = 0;
+        CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
+        memcpy(id, h_newest(&h, 0)->id, 32);
+        size_t nonces = h_count_kind(&h, 2, GZ_SIGN_MSG_NONCES);
+        long k = q_find(&h, 0, 2, GZ_SIGN_MSG_PROPOSE);
+        CHECK(k >= 0);
+        if (k >= 0) h_deliver(&h, (size_t)k, 0);
+        CHECK(g_may_take_calls == 1);
+        if (!mode) {
+            CHECK(sent_abort_for(&h, 2, id) == 129 && h_find(&h, 2, id) == NULL &&
+                  h_count_kind(&h, 2, GZ_SIGN_MSG_NONCES) == nonces);
+        } else {
+            CHECK(sent_abort_for(&h, 2, id) < 0 && h_find(&h, 2, id) != NULL);
+            g_may_take = 0;                                                         /* no place left since */
+            while (h.nq && q_find(&h, 0, 2, GZ_SIGN_MSG_ALL_NONCES) < 0) h_deliver(&h, 0, 0);
+            k = q_find(&h, 0, 2, GZ_SIGN_MSG_ALL_NONCES);
+            CHECK(k >= 0);
+            if (k >= 0) h_deliver(&h, (size_t)k, 0);
+            CHECK(h_count_kind(&h, 2, GZ_SIGN_MSG_PARTIALS) == 0 && h.p[2].e->counters[GZ_SIGN_COUNT_PARTIALS_MADE] == 0);
+            CHECK(sent_abort_for(&h, 2, id) == 129 && g_may_take_calls == 2);
+        }
+        h.p[2].e->cfg.may_take = NULL;
+        h_free(&h);
+    }
+}
+
+/* Re-review A of #137, round 4, L4: field 12 of a member's round_completed (its ack's leaf depth) is what a start
+ * reads back, value for value: a depth written in its place is the depth loaded; 32 or more (no leaf is that
+ * deep) is refused, the start fails. */
+static void test_ack_depth_field(void)
+{
+    harness_t h;
+    uint8_t id[32];
+    long at = -1;
+    h_init(&h, 3);
+    CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
+    memcpy(id, h_newest(&h, 0)->id, 32);
+    h_flush(&h, 100000);
+    const gz_sign_round_t *r = h_find(&h, 2, id);
+    CHECK(r && r->state == GZ_SIGN_ROUND_COMPLETE && r->has_ack_depth);
+    for (size_t i = 0; i < h.p[2].n_recs; i++)
+        if (h.p[2].recs[i].type == GZ_SIGN_REC_ROUND_COMPLETED && h.p[2].recs[i].len > 37 && h.p[2].recs[i].b[0] == 2 &&
+            h.p[2].recs[i].b[1] == 32 && !memcmp(h.p[2].recs[i].b + 2, id, 32)) at = (long)i;
+    CHECK(at >= 0);
+    if (at >= 0) {
+        uint8_t *f12 = h.p[2].recs[at].b + h.p[2].recs[at].len - 3;   /* the record's last field: 12, length 1, the depth */
+        uint8_t was = f12[2];
+        CHECK(f12[0] == 12 && f12[1] == 1);
+        f12[2] = 7;
+        CHECK(h_restart(&h, 2) == GZ_OK);
+        r = h_find(&h, 2, id);
+        CHECK(r && r->has_ack_depth && r->ack_depth == 7);                 /* the saved depth, not a default */
+        f12[2] = 31;
+        CHECK(h_restart(&h, 2) == GZ_OK && (r = h_find(&h, 2, id)) != NULL && r->ack_depth == 31);
+        f12[2] = 32;
+        CHECK(h_restart(&h, 2) != GZ_OK);                                  /* refused */
+        f12[2] = was;
+        CHECK(h_restart(&h, 2) == GZ_OK && (r = h_find(&h, 2, id)) != NULL && r->ack_depth == was);
+    }
+    h_free(&h);
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 3 && !strcmp(argv[1], "replay-seeds")) return replay_seeds(argv[2]);
@@ -2756,7 +2932,7 @@ int main(int argc, char **argv)
     SECTION("restores", test_restores());
     SECTION("errors", (test_errors(), test_eviction_order(), test_restart_keeps_unfinished(), test_handoff_calls(), test_key_gone_mid_round(), test_abort_blame(), test_result_foreign_item(), test_proposal_scope(),
                        test_blame_across_attempts(), test_deadline_abort(), test_proposal_too_long(), test_ack_signature(), test_acked_attempt_abandoned(), test_h11_member(), test_h11_unfinished(), test_h11_unparsable_inputs(), test_other_tree_on_unresolved(), test_released(), test_host_abort_after_partials(),
-                       test_message_scope(), test_early_partials(), test_bad_ack_rate(), test_revived_round_funding(), test_h11_same_tx(), test_h11_same_tx_unresolved(), test_h11_at_signing(), test_ack_depth_saved(), test_h11_shared_input_settled(), test_drop_scope_keeps_state(), test_funding_inputs_cap(), test_many_rounds(g_quick ? 60 : 1000)));
+                       test_message_scope(), test_early_partials(), test_bad_ack_rate(), test_revived_round_funding(), test_h11_same_tx(), test_h11_same_tx_unresolved(), test_h11_at_signing(), test_ack_depth_saved(), test_h11_shared_input_settled(), test_drop_scope_keeps_state(), test_funding_inputs_cap(), test_no_attempt_after_abandoned(), test_watch_budget_place(), test_ack_depth_field(), test_many_rounds(g_quick ? 60 : 1000)));
     printf("  illegal-argument callbacks: %d\n", g_illegal);
     CHECK(g_illegal == 0);
     if (g_ctx) secp256k1_context_destroy(g_ctx);
