@@ -985,24 +985,26 @@ static void test_definitions(int print)
  * GZ_SC_OLD_WORLD shows the transcripts' structure unchanged, only the funding's bytes. Re-pinned for
  * #123's S9: host-faults, where the host's abort reaches the blamed member in Signed, which is now
  * Unfinished (section 7's table); "trace-scenario 8" before and after differs only in that member's
- * round (Active, then Unfinished with why host abort) and its one Retry outcome. */
+ * round (Active, then Unfinished with why host abort) and its one Retry outcome. Re-pinned for #137's
+ * round 3: a member's round_completed carries field 12, the leaf depth its ack was judged with; with that
+ * field's writes disabled, every scenario gives its earlier pin again (golden-print on the build server). */
 static const uint64_t SC_KNOWN[N_SCENARIOS] = {
-    0xc8f7de4db106c0bfull, /* honest-1 */
-    0x6283d4288aada589ull, /* honest-2 */
-    0xe8b41d81dcc132a5ull, /* duplicates */
-    0xcd758de4b920ca79ull, /* member-restart-nonces */
-    0x9b378dba12bdccf3ull, /* member-restart-signed */
+    0x57f3bf4dc200e206ull, /* honest-1 */
+    0x347ee95feea4d044ull, /* honest-2 */
+    0xf1ab44805516e8feull, /* duplicates */
+    0x6a65f93b080a1436ull, /* member-restart-nonces */
+    0x2a875cddd22f266dull, /* member-restart-signed */
     0x45a31aa67f20641dull, /* tier-abort */
-    0xbc59ab7d4297f984ull, /* host-restarts */
-    0x965158cc3a50dfdeull, /* timers */
-    0x4bd82a61c3b4205dull, /* host-faults */
-    0xf2f57f5f8af02435ull, /* member-faults */
-    0xe375d378495773a2ull, /* proposals */
-    0xebb26e02198ce407ull, /* journal */
-    0x1c169f815c88a931ull, /* edges */
-    0x7c761c513aa5083eull, /* reconnect */
-    0xf0583fe8faf60c27ull, /* records */
-    0x57ca3a011f9f5ceaull, /* exposure */
+    0x3148fd439d9a4261ull, /* host-restarts */
+    0xcdaf7794ab010584ull, /* timers */
+    0x2b77334e3f8d214dull, /* host-faults */
+    0xfec0f16335eb20aaull, /* member-faults */
+    0x8328b5c5fb5fabafull, /* proposals */
+    0x6f596a5a28538e63ull, /* journal */
+    0x0b8bcb6094b08c39ull, /* edges */
+    0x6c09c0a7b434cf54ull, /* reconnect */
+    0xf5b58c4df303aa9cull, /* records */
+    0x22b26b00b85bccd8ull, /* exposure */
 };
 
 static void test_golden(int print)
@@ -1904,10 +1906,12 @@ static void test_acked_attempt_abandoned(void)
                 h.p[2].recs[i].b[1] == 32 && !memcmp(h.p[2].recs[i].b + 2, id, 32)) at = (long)i;
         CHECK(at >= 0);
         if (at >= 0) {
-            h.p[2].recs[at].b[h.p[2].recs[at].len - 1] ^= 1;
+            /* the abort's last byte: field 12 (type, length, the ack's depth: three bytes) follows field 10 */
+            size_t last = h.p[2].recs[at].len - 1 - (h_find(&h, 2, id)->has_ack_depth ? 3u : 0u);
+            h.p[2].recs[at].b[last] ^= 1;
             /* refused, as any record that does not read back: the start fails (GZ_ERR_CORRUPT) */
             CHECK(h_restart(&h, 2) != GZ_OK);
-            h.p[2].recs[at].b[h.p[2].recs[at].len - 1] ^= 1;
+            h.p[2].recs[at].b[last] ^= 1;
         }
     }
     h_free(&h);
@@ -2595,7 +2599,7 @@ static void test_drop_scope_keeps_state(void)
     memcpy(id, h_newest(&h, 0)->id, 32);
     h_flush(&h, 100000);
     const gz_sign_round_t *r = h_find(&h, 2, id);
-    CHECK(r && r->state == GZ_SIGN_ROUND_COMPLETE && r->ack_tip);
+    CHECK(r && r->state == GZ_SIGN_ROUND_COMPLETE && r->has_ack_depth);
     if (!r) { h_free(&h); return; }
     uint32_t tip = r->ack_tip;
     uint8_t d = r->ack_depth, hd = r->has_ack_depth;
