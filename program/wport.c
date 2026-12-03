@@ -204,7 +204,21 @@ planned:
     *n_prev = w->plans[k].info.selection.n_selected;
     w->used[k] = 1;
     w->plan_feerate[k] = feerate;
+#ifdef GZP_TEST_BUILD
+    {   /* tests only: input 0 names a coin not yet broadcast; the release output names none */
+        char in0[65];   /* input 0 as explorers show it: H11 can be read from the output */
+        gzp_hex(w->plans[k].priv_tx.in[0].prev_txid, 32, in0);
+        for (int b = 0; b < 16; b++) {
+            char t0 = in0[2 * b], t1 = in0[2 * b + 1];
+            in0[2 * b] = in0[62 - 2 * b]; in0[2 * b + 1] = in0[63 - 2 * b];
+            in0[62 - 2 * b] = t0; in0[63 - 2 * b] = t1;
+        }
+        gzp_log("wallet-plan inputs=%zu fee=%llu in0=%s:%u", *n_prev, (unsigned long long)w->plans[k].info.fee, in0,
+                (unsigned)w->plans[k].priv_tx.in[0].prev_vout);
+    }
+#else
     gzp_log("wallet-plan inputs=%zu fee=%llu", *n_prev, (unsigned long long)w->plans[k].info.fee);
+#endif
     return 1;
 }
 

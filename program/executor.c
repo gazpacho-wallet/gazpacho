@@ -1505,6 +1505,8 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     cfg.test_sign_outcome = (uint32_t)ex->opt->test_sign_outcome;
     cfg.test_sign_delay_ms = (uint32_t)ex->opt->test_sign_delay_ms;
     cfg.test_ready_cap = (uint32_t)ex->opt->test_ready_cap;
+    cfg.test_abort_after_partials = (uint32_t)ex->opt->test_abort_after_partials;   /* P6e */
+    cfg.test_unfinished_ms = (uint32_t)ex->opt->test_unfinished_ms;
     cfg.sign_tick_ms = (uint32_t)ex->opt->test_sign_tick_ms;
     cfg.test_engines = (uint32_t)ex->opt->test_engines;
     /* The fault switches that must know the fundings (faults.h) see what sign_plan returns. */

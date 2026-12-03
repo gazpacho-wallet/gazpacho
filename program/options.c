@@ -182,6 +182,9 @@ void gzp_usage(void)
         "  --test-withhold-ack           member: sign as usual, never send round_ack\n"
         "  --test-replay-propose         host: send each round_propose again, once, to a peer\n"
         "                                that connects later (its own, or all to a new peer)\n"
+        "  --test-abort-after-partials   host: once per incarnation, every member has sent its partial signatures and the\n"
+        "                                round is cancelled (round_abort) before the host combines them\n"
+        "  --test-unfinished-ms MS       member: an Unfinished round is Abandoned after MS, not an hour\n"
         "  --test-sign-outcome funding|retry|failed|unfinished   what the signing stand-in reports\n"
         "  --test-sign-delay-ms MS       ... this long after the hand-off\n"
         "  --test-ready-cap N            build a member's ready in N bytes (an over-limit ready is a node error)\n"
@@ -288,6 +291,7 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         else if (!strcmp(a, "--test-never-fund")) { o->test_never_fund = 1; takes = 0; }
         else if (!strcmp(a, "--test-withhold-ack")) { o->test_withhold_ack = 1; takes = 0; }
         else if (!strcmp(a, "--test-replay-propose")) { o->test_replay_propose = 1; takes = 0; }
+        else if (!strcmp(a, "--test-abort-after-partials")) { o->test_abort_after_partials = 1; takes = 0; }
 #endif
         else if (!val) ok = 0;
         else if (!strcmp(a, "--data-dir")) o->data_dir = val;
@@ -405,6 +409,7 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         else if (!strcmp(a, "--test-replace-funding")) { ok = num(val, 1, 100000000, &v); o->test_replace_funding = (int)v; }
         else if (!strcmp(a, "--test-funding-rate")) { ok = num(val, 1, 100000000, &v); o->test_funding_rate = (int)v; }
         else if (!strcmp(a, "--test-funding-child")) { ok = num(val, 1, 100000000, &v); o->test_funding_child = (int)v; }
+        else if (!strcmp(a, "--test-unfinished-ms")) { ok = num(val, 1000, 3600000, &v); o->test_unfinished_ms = (int)v; }
         else if (!strcmp(a, "--test-crash-before-confirm")) { ok = num(val, 1, 1000000, &v); o->test_crash_before_confirm = (int)v; }
 #endif
         else ok = 0;
