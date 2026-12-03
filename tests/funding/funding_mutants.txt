@@ -56,7 +56,9 @@ scope-until ## funding.c ## if (until) *until = best->deadline + f->cfg.burial; 
 # --- review A of PR 56: its seven surviving mutants, and the fixes' own lines
 sb-input-largest ## funding.c ## if (x->prev[0].amount > 1000) return 0; ## (void)0;
 escalate-any-refusal ## funding.c ## x->state == GZ_FUND_ST_ABANDONED && x->sb_len && memcmp(c->txid, x->sb_txid, 32) == 0) { ## x->state == GZ_FUND_ST_ABANDONED && x->sb_len) {
-member-evict-keeps-watch ## funding.c ## drop_watches(f, old);\n    memset(old, 0, sizeof *old);\n    return alloc(f); ## memset(old, 0, sizeof *old);\n    return alloc(f);
+# --- re-reviews of #137, round 3: a full table never gives an Abandoned factory up; past the table once
+abandoned-evicted ## funding.c ## return alloc(f);                                                    /* RULE:ABANDONED_KEPT */ ## { gz_fund_factory_t *x = alloc(f); for (size_t i = 0; !x && i < GZ_FUND_MAX_FACTORIES; i++) if (f->fac[i].state == GZ_FUND_ST_ABANDONED) { drop_watches(f, &f->fac[i]); memset(&f->fac[i], 0, sizeof f->fac[i]); x = alloc(f); } return x; }
+pending-added-twice ## funding.c ## return GZ_OK;                                                             /* RULE:PENDING_ONCE */ ## break;
 deadline-pending-ignored ## funding.c ## if (x->deadline_pending && f->tip_known && (x->state == GZ_FUND_ST_AWAITING || x->state == GZ_FUND_ST_BROADCAST)) { ## if (0) {
 load-signed-unchecked ## funding.c ## if (!signed_ok(f, x, tx.data, tx.len)) return GZ_ERR_CORRUPT; ## (void)0;
 member-depth-host ## funding.c ## return f->cfg.host || x->exit.B == 0 ? f->cfg.burial : x->exit.B; ## return f->cfg.burial;

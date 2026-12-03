@@ -30,6 +30,9 @@
 #define GZ_NODE_N_TEST 0
 #endif
 
+/* The funding-unwatched attention items a member remembers, to withdraw them (fundslot.c). */
+#define GZ_NODE_FD_ATTENTION 8
+
 /* The highest key_index a slot_opened may name. Allocation counts up from 1
  * (highest_index + 1) and never comes near it; an index above it is damage:
  * the factory index (key_index + 1) would wrap, or the pair would meet the
@@ -661,6 +664,9 @@ struct gz_node {
     uint32_t fd_acked_done;         /* the round slots that pass has taken (each at most once a pass) */
     int fd_acked_again;             /* armed while that pass ran: one more pass after it (gz_fd_acked_arm) */
     uint64_t fd_att_ver;            /* the last version of a funding-unwatched attention item (fundslot.c) */
+    size_t fd_acked_xnext;          /* that pass's next exposure entry: acked rounds that left memory */
+    uint8_t fd_att_scope[GZ_NODE_FD_ATTENTION][32];   /* the scopes of funding-unwatched items raised, to withdraw them */
+    size_t fd_att_n, fd_att_next;
     int fd_released[GZ_NODE_MAX_SLOTS]; /* host: the slot's last attempt released a partial signature (H11) */
     gz_rmsg_propose_t fd_prop;      /* a saved proposal read again (record 18) */
     uint32_t sg_touched;            /* slots an outcome reached in the signing call under way */

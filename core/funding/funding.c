@@ -357,7 +357,9 @@ static gz_status_t gz_fund_member_exposed_in(gz_fund_t *f, const gz_fund_exposed
             return GZ_OK;
     for (size_t i = 0; i < GZ_FUND_MAX_EXPOSED && !x; i++)
         if (!f->exposed[i].used) x = &f->exposed[i];
-    if (!x) {   /* full: not followed; it stays Abandoned, which blocks nothing (C10) */
+    if (!x) {   /* full: not followed now; the node gives it again when there is room (fd_exposed_waiting), and an
+                 * acked round not followed by a watched factory has already been brought to the person's
+                 * attention (fundslot.c) */
         f->exposed_full++;
         return GZ_OK;
     }
@@ -996,18 +998,14 @@ static int member_tx_ok(gz_fund_factory_t *x)
     return 1;
 }
 
+/* A place for a member's acked factory, or NULL. Never an Abandoned one's (re-reviews of #137, round 3): its
+ * funding can still be buried late, C11 then revives it, and a second attempt of the same lobby (the same
+ * factory keys) may be the one asking; giving its watches up would leave a live factory unseen. Full, the new
+ * one is followed past the table (pending) and the node brings it to the person's attention (fundslot.c); the
+ * node also makes no ack while the table is full (gz_fund_member_room). */
 static gz_fund_factory_t *member_room(gz_fund_t *f)
 {
-    gz_fund_factory_t *x = alloc(f), *old = NULL;
-    if (x) return x;
-    /* Full: the oldest Abandoned creation stops being followed (it blocks
-     * nothing, C10; a late burial of it is then not seen until a restart). */
-    for (size_t i = 0; i < GZ_FUND_MAX_FACTORIES; i++)
-        if (f->fac[i].state == GZ_FUND_ST_ABANDONED && (!old || f->fac[i].seq < old->seq)) old = &f->fac[i];
-    if (!old) return NULL;
-    drop_watches(f, old);
-    memset(old, 0, sizeof *old);
-    return alloc(f);
+    return alloc(f);                                                    /* RULE:ABANDONED_KEPT */
 }
 
 static gz_status_t gz_fund_member_acked_in(gz_fund_t *f, const gz_fund_acked_in_t *in, gz_action_list_t *out)
@@ -1022,11 +1020,17 @@ static gz_status_t gz_fund_member_acked_in(gz_fund_t *f, const gz_fund_acked_in_
          * factory's later records name its funding by txid alone. The member's signing engine refuses a
          * proposal on another output of the funding transaction of any round of the lobby not settled for
          * good, Abandoned included (H11_SAME_TX, H11_SAME_TX_EXPOSED; re-review B of #137, H1), so only a
-         * damaged journal, or a round taken before that check, could ask for it; the node then keeps the
-         * round's exposure entry followed and raises the person's attention (fundslot.c). */
+         * damaged journal, or a round taken before that check, could ask for it. Whoever gave it (the ack's
+         * own step, or the node's pass after a start) sees it is not followed (fundslot.c, fd_acked_check):
+         * the round's exposure entry stays followed and the person's attention is raised. */
         if (x->funding.vout != in->funding.vout) f->same_tx++;                      /* RULE:SAME_TX_COUNTED */
         return GZ_OK;
     }
+    /* Past the table already (given again by the node's pass): not added twice, nothing saved again. */
+    for (size_t i = 0; i < GZ_FUND_MAX_ENDED; i++)
+        if (f->pending[i].used && memcmp(f->pending[i].funding.txid, in->funding.txid, 32) == 0 &&
+            f->pending[i].funding.vout == in->funding.vout)
+            return GZ_OK;                                                             /* RULE:PENDING_ONCE */
     memset(tmpp, 0, sizeof *tmpp);
     x = tmpp;
     memcpy(x->scope, in->scope, 32);
@@ -1046,7 +1050,8 @@ static gz_status_t gz_fund_member_acked_in(gz_fund_t *f, const gz_fund_acked_in_
     if ((st = save_status(f, x, GZ_FUND_ST_ACKED, 1, out)) != GZ_OK) return st;
     gz_fund_factory_t *slot = member_room(f);
     if (!slot) {
-        /* Past the table: followed to its deadline only (never live). */
+        /* Past the table: followed to its deadline only (never live). The node does not count it as followed
+         * and raises the person's attention (fundslot.c; re-reviews of #137, round 3, High 2). */
         size_t i;
         f->untracked++;
         for (i = 0; i < GZ_FUND_MAX_ENDED; i++)
@@ -1974,6 +1979,14 @@ gz_status_t gz_fund_member_acked(gz_fund_t *f, const gz_fund_acked_in_t *in, gz_
     if (!f) return GZ_ERR_ARGUMENT;
     f->cur_out = out;
     return done(f, gz_fund_member_acked_in(f, in, out));
+}
+
+int gz_fund_member_room(const gz_fund_t *f)
+{
+    if (!f || f->cfg.host) return 0;
+    for (size_t i = 0; i < GZ_FUND_MAX_FACTORIES; i++)
+        if (!f->fac[i].used) return 1;
+    return 0;
 }
 
 size_t gz_fund_exposed_room(const gz_fund_t *f)

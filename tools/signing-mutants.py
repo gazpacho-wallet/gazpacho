@@ -91,7 +91,7 @@ RULES = {
     "C7_AFTER_SAVE": ("if (em->st == GZ_OK && !add_exposure(", "if (!add_exposure("),
     "EXPOSURE_ROOM": ("if (!exposure_room(e, r)) return GZ_SIGN_WHY_CAPACITY;", ""),
     "EXPOSURE_NOT_DROPPED": ("{ e->exposures_lost = 1; return 0; }", "return 0;"),
-    "KEEP_EVICTED": ("{ e->exposed[i].state = state; e->exposed[i].why = r->why; e->exposed[i].ticks = 0; e->exposed[i].ack_tip = r->ack_tip; }", "{ (void)state; }"),
+    "KEEP_EVICTED": ("e->exposed[i].state = state; e->exposed[i].why = r->why; e->exposed[i].ticks = 0; e->exposed[i].ack_tip = r->ack_tip;", "(void)state;"),
     "C10_EVICTED": ("if (s == GZ_SIGN_ROUND_UNFINISHED || s == GZ_SIGN_ROUND_COMPLETE || s == GZ_SIGN_ROUND_ACTIVE)", "if (s && 0)"),
     "DECODE_FIRST": ("if (!len || !gz_sign_decode(b, len, &m))", "if (!len || (gz_sign_decode(b, len, &m), 0))"),
     "WIPE_NONCE_INPUTS": ("wipe(rnd, sizeof e->work_rnd); ", ""),
@@ -137,8 +137,16 @@ RULES = {
     "H11_SAME_TX": ("if (same(o->def.funding_txid, r->def.funding_txid, 32)) return 1;", "{}"),
     "H11_SAME_TX_EXPOSED": ("if (same(e->exposures[i].funding.txid, r->def.funding_txid, 32)) return 1;", "{}"),
     # re-reviews of #137: H11 counts Abandoned (any state not settled for good), and again before signing
-    "H11_SETTLED_ABANDONED": ("return st == GZ_SIGN_ROUND_FREE || st == GZ_SIGN_ROUND_LIVE || st == GZ_SIGN_ROUND_DEAD;",
-                              "return st == GZ_SIGN_ROUND_FREE || st == GZ_SIGN_ROUND_LIVE || st == GZ_SIGN_ROUND_DEAD || st == GZ_SIGN_ROUND_ABANDONED;"),
+    "H11_SETTLED_ABANDONED": ("return st == GZ_SIGN_ROUND_FREE || st == GZ_SIGN_ROUND_DEAD;",
+                              "return st == GZ_SIGN_ROUND_FREE || st == GZ_SIGN_ROUND_DEAD || st == GZ_SIGN_ROUND_ABANDONED;"),
+    # re-reviews of #137, round 3: H11's shared input against Abandoned and Live attempts; the ack's depth
+    # saved and read back; a dropped scope's exposure entries keep their state
+    "H11_SHARED_STATES": ("st == GZ_SIGN_ROUND_COMPLETE || st == GZ_SIGN_ROUND_ABANDONED || st == GZ_SIGN_ROUND_LIVE ||",
+                          "st == GZ_SIGN_ROUND_COMPLETE ||"),
+    "H11_MEMBER_STATES": ("o->state != GZ_SIGN_ROUND_ABANDONED && o->state != GZ_SIGN_ROUND_LIVE", "1"),
+    "ACK_DEPTH_SAVED": ("r->has_ack_depth = depth < GZ_TREE_MAX_DEPTH;", "r->has_ack_depth = 0;"),
+    "ACK_DEPTH_LOADED": ("r->has_ack_depth = g[5].present;", "r->has_ack_depth = 0;"),
+    "STALE_SCOPE_KEEPS_STATE": ("if (r->ever_partial) keep_exposed_state(e, r);", "(void)0;"),
     "H11_AT_SIGNING": ("if (!e->cfg.host && r->def.purpose == 1 && h11_refuses(e, r)) { member_fail(e, r, GZ_SIGN_WHY_H11, em); return; }", ";"),
     "SWALLOWED_FUNDING_FLAG": ("if (r->reported) e->acked_unreported = 1;", "(void)0;"),
     "FUNDING_INPUTS_CAP": ("> GZ_SIGN_MAX_FUNDING_INPUTS) return GZ_SIGN_WHY_CAPACITY;", "> 100000) return GZ_SIGN_WHY_CAPACITY;"),

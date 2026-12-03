@@ -511,6 +511,9 @@ typedef struct {
     uint32_t depth;                    /* the member's B; 0: cfg.burial */
 } gz_fund_exposed_in_t;
 gz_status_t gz_fund_member_exposed(gz_fund_t *f, const gz_fund_exposed_in_t *in, gz_action_list_t *out, int *added);
+/* Member: 1 if an acked factory given now would be followed as a watched one (a free place in the table);
+ * else it would wait past the table, followed to its deadline only (the node then makes no ack). */
+int gz_fund_member_room(const gz_fund_t *f);
 /* Member: places free for exposures to follow. */
 size_t gz_fund_exposed_room(const gz_fund_t *f);
 /* Member: 1 if this funding outpoint is followed (as an exposure or by an acked

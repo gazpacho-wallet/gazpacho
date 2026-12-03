@@ -554,7 +554,10 @@ static void keep_exposed_state(gz_sign_t *e, const gz_sign_round_t *r)
      * here will finish it, and Unfinished is what gz_sign_resolve and the unfinished deadline take (review B, B5). */
     uint8_t state = r->state == GZ_SIGN_ROUND_ACTIVE ? GZ_SIGN_ROUND_UNFINISHED : r->state;
     for (size_t i = 0; i < e->n_exposures; i++)
-        if (same(e->exposed[i].round_id, r->id, 32)) { e->exposed[i].state = state; e->exposed[i].why = r->why; e->exposed[i].ticks = 0; e->exposed[i].ack_tip = r->ack_tip; }   /* RULE:KEEP_EVICTED */
+        if (same(e->exposed[i].round_id, r->id, 32)) {
+            e->exposed[i].state = state; e->exposed[i].why = r->why; e->exposed[i].ticks = 0; e->exposed[i].ack_tip = r->ack_tip;   /* RULE:KEEP_EVICTED */
+            e->exposed[i].has_ack_depth = r->has_ack_depth; e->exposed[i].ack_depth = r->ack_depth;
+        }
 }
 
 /* The exposure entry of a round, whether it is held in a slot or has left memory, or NULL. */
@@ -691,6 +694,7 @@ static int add_exposure(gz_sign_t *e, const uint8_t txid[32], uint32_t vout, con
         memcpy(e->exposures[i].tree_digest, digest, 32);
         e->n_exposures++;
         e->exposed[i].has_scope = 0; e->exposed[i].since_ms = 0; e->exposed[i].ack_tip = 0;
+        e->exposed[i].has_ack_depth = 0; e->exposed[i].ack_depth = 0;
     }
     memcpy(e->exposed[i].round_id, round_id, 32);
     e->exposed[i].n_fin = n_fin > GZ_SIGN_FUND_INPUTS_KEPT ? GZ_SIGN_FUND_INPUTS_KEPT : n_fin;
@@ -777,24 +781,39 @@ static int shares_input(const uint8_t (*fin)[36], uint8_t n, const gz_sign_round
     return 0;
 }
 
-/* A round's state that no later step can fund or follow: never funded (Free), or resolved for good (Live,
- * Dead). Abandoned is not: its funding can still be buried late, and it is followed for that. */
+/* A round's state H11 passes over: no round (Free), or Dead (an input of its funding spent elsewhere and
+ * buried: its funding output can never exist). Abandoned is not: its funding can still be buried late, and C11
+ * then revives it. Live is not either: its funding output exists, and a next attempt beside it would be a
+ * second factory of the lobby (re-reviews of #137, round 3). */
 static int settled_for_good(uint8_t st)
 {
-    return st == GZ_SIGN_ROUND_FREE || st == GZ_SIGN_ROUND_LIVE || st == GZ_SIGN_ROUND_DEAD;   /* RULE:H11_SETTLED_ABANDONED */
+    return st == GZ_SIGN_ROUND_FREE || st == GZ_SIGN_ROUND_DEAD;   /* RULE:H11_SETTLED_ABANDONED */
+}
+
+/* A state whose funding can be, or is, buried: acked and not yet live (Complete, also given up by the host),
+ * Abandoned (C11 revives a late burial), Live; or, with partial signatures out, Unfinished or running. */
+static int may_be_funded(uint8_t st)
+{
+    return st == GZ_SIGN_ROUND_COMPLETE || st == GZ_SIGN_ROUND_ABANDONED || st == GZ_SIGN_ROUND_LIVE ||
+           st == GZ_SIGN_ROUND_UNFINISHED || st == GZ_SIGN_ROUND_ACTIVE;   /* RULE:H11_SHARED_STATES */
 }
 
 /* H11 (safety-rule.md), checked by the member, not taken on trust, at the proposal and again before its
  * partial signatures (re-review B of #137, M2): 1 if round r, a creation attempt of its lobby, may not be
  * signed. A round of no known lobby counts as this lobby's (fail closed).
  *  - H11 asks for a new funding transaction: r's funding transaction may not be that of any other round of
- *    the lobby not settled for good, held or with an exposure entry, Abandoned included (re-review B of
+ *    the lobby but a Dead one, held or with an exposure entry, Abandoned and Live included (re-review B of
  *    #137, H1): once it is buried, both outpoints exist, and two factories of one lobby could be live,
- *    while the funding engine follows a factory's later records by txid alone.
- *  - Beside an unresolved attempt on another outpoint, r's funding spends an input of that one's funding,
- *    so that at most one of the two can ever be funded (C10). Unresolved: acked and not yet live (Complete,
- *    also given up by the host), or with partial signatures out (an exposure entry), held in memory or not
- *    (review B of #122, M2).
+ *    while the funding engine follows a factory's later records by txid alone. A held Aborted round (no
+ *    partial signature out) counts too, which fails closed: its outpoint may be reused (C7), its transaction
+ *    for another output may not.
+ *  - Beside an attempt on another outpoint whose funding can still be, or is, buried (may_be_funded: acked,
+ *    Abandoned, Live, or with partial signatures out), held in memory or not (review B of #122, M2), r's
+ *    funding spends an input of that one's funding, so that at most one of the two can ever be funded (C10).
+ *    Abandoned and Live count (re-reviews of #137, round 3, review D's H-1): every attempt of a lobby has the
+ *    same factory keys, and an Abandoned one funded late is revived by C11, so a second funded beside it
+ *    would make two live factories of one lobby. A held Aborted round is passed over here: it released
+ *    nothing, so it can never be funded.
  * The same outpoint is C7's and C10's, not H11's. */
 static int h11_refuses(gz_sign_t *e, const gz_sign_round_t *r)
 {
@@ -803,7 +822,7 @@ static int h11_refuses(gz_sign_t *e, const gz_sign_round_t *r)
         if (o == r || settled_for_good(o->state) || !same(o->def.outer_digest, r->def.outer_digest, 32) ||
             (same(o->def.funding_txid, r->def.funding_txid, 32) && o->def.funding_vout == r->def.funding_vout)) continue;
         if (same(o->def.funding_txid, r->def.funding_txid, 32)) return 1;                           /* RULE:H11_SAME_TX */
-        if (o->state != GZ_SIGN_ROUND_COMPLETE) continue;
+        if (o->state != GZ_SIGN_ROUND_COMPLETE && o->state != GZ_SIGN_ROUND_ABANDONED && o->state != GZ_SIGN_ROUND_LIVE) continue;   /* RULE:H11_MEMBER_STATES */
         if (!shares_input((const uint8_t (*)[36])o->fin, o->n_fin, r)) return 1;                    /* RULE:H11_MEMBER */
     }
     for (size_t i = 0; i < e->n_exposures; i++) {
@@ -814,7 +833,7 @@ static int h11_refuses(gz_sign_t *e, const gz_sign_round_t *r)
         if (x->has_scope && !same(x->scope, r->def.outer_digest, 32)) continue;
         if (same(e->exposures[i].funding.txid, r->def.funding_txid, 32) && e->exposures[i].funding.vout == r->def.funding_vout) continue;
         if (same(e->exposures[i].funding.txid, r->def.funding_txid, 32)) return 1;                  /* RULE:H11_SAME_TX_EXPOSED */
-        if (!(st == GZ_SIGN_ROUND_UNFINISHED || st == GZ_SIGN_ROUND_COMPLETE || st == GZ_SIGN_ROUND_ACTIVE)) continue;
+        if (!may_be_funded(st)) continue;
         if (!shares_input((const uint8_t (*)[36])x->fin, x->n_fin, r)) return 1;                    /* RULE:H11_EXPOSED */
     }
     return 0;
@@ -1564,7 +1583,8 @@ static void member_result(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_msg_t 
     if (t + 1 < r->def.n_tiers) member_begin_tier(e, r, (uint8_t)(t + 1), em);
 }
 
-/* round_completed in `w` over `buf`: the round_complete, and a member's ack and the tip it acked at. */
+/* round_completed in `w` over `buf`: the round_complete, and a member's ack, the tip it acked at and the
+ * leaf depth it was judged with (field 12, when the hook gave one). */
 static void completed_record(const gz_sign_round_t *r, int member, gz_rmsg_wr_t *w, uint8_t *buf, size_t cap)
 {
     gz_rmsg_wr_init(w, buf, cap);
@@ -1573,6 +1593,7 @@ static void completed_record(const gz_sign_round_t *r, int member, gz_rmsg_wr_t 
     if (member) {
         gz_rmsg_put(w, 6, r->tail_msg, r->tail_len);
         f32(w, 8, r->ack_tip);
+        if (r->has_ack_depth) f8(w, 12, r->ack_depth);
     }
 }
 
@@ -1593,7 +1614,6 @@ static void member_complete(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_msg_
      * round_complete comes again (review B of PR 52, L4). */
     uint8_t depth = GZ_SIGN_DEPTH_UNKNOWN;
     int may = e->cfg.may_ack ? e->cfg.may_ack(e->cfg.hook_ctx, r, &tip, &depth) : 1;
-    (void)depth;
     if (may < 0) return;                                                                /* RULE:ACK_WAITS_FOR_TIP */
     if (!may) {                                                                         /* RULE:MAY_ACK */
         r->ack_refused = 1;
@@ -1613,6 +1633,10 @@ static void member_complete(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_msg_
     if (!r->tail_len) { e->no_key = 0; e->counters[GZ_SIGN_COUNT_IGNORED]++; return; }
     memcpy(r->complete_msg, bytes, len); r->complete_len = (uint32_t)len;
     r->ack_tip = tip;
+    /* the depth the ack was judged with, saved with it (re-reviews of #137, round 3, High 1): what follows
+     * the acked factory after its lobby is gone reads it here, and with none fails closed */
+    r->has_ack_depth = depth < GZ_TREE_MAX_DEPTH;                                       /* RULE:ACK_DEPTH_SAVED */
+    r->ack_depth = r->has_ack_depth ? depth : 0;
     r->state = GZ_SIGN_ROUND_COMPLETE;
     r->ticks = 0;
     /* round_completed, with the ack and its tip, before the ack leaves; the lobby's Funding joins its batch. */
@@ -1673,6 +1697,7 @@ static void member_gave_up(gz_sign_t *e, gz_sign_round_t *r, const uint8_t *byte
     gz_rmsg_put(&w, 6, r->tail_msg, r->tail_len);
     f32(&w, 8, r->ack_tip);
     gz_rmsg_put(&w, 10, bytes, len);
+    if (r->has_ack_depth) f8(&w, 12, r->ack_depth);
     if (!rec_of(em, &rec, GZ_SIGN_REC_ROUND_COMPLETED, &w)) return;
     /* Saved first; the Retry's lobby save (its Open with this check) follows in the same step with
      * nothing outward between them, so the node joins both in one batch (composite-node.md 8.1,
@@ -2406,7 +2431,7 @@ static const gz_rmsg_field_t T_EXPOSURE[] = {FX(2, 32), FX(4, 1), FX(6, 36), FV(
 static const gz_rmsg_field_t T_SIGNED[] = {FX(2, 32), FX(4, 1), FL(6, 68, 1, GZ_SIGN_MAX_ITEMS), OV(8, GZ_RMSG_HEADER, GZ_SIGN_MAX_LIST68_MSG)};
 static const gz_rmsg_field_t T_COMPLETED[] = {FX(2, 32), FV(4, GZ_RMSG_HEADER, GZ_SIGN_MAX_SMALL_MSG),
                                               OV(6, GZ_RMSG_HEADER, GZ_SIGN_MAX_SMALL_MSG), OX(8, 4),
-                                              OV(10, GZ_RMSG_HEADER, GZ_SIGN_MAX_SMALL_MSG)};
+                                              OV(10, GZ_RMSG_HEADER, GZ_SIGN_MAX_SMALL_MSG), OX(12, 1)};
 static const gz_rmsg_field_t T_ACK[] = {FX(2, 32), FX(4, 33), FV(6, GZ_RMSG_HEADER, GZ_SIGN_MAX_SMALL_MSG)};
 static const gz_rmsg_field_t T_ENDED[] = {FX(2, 32), FX(4, 1), FX(6, 2), OX(8, 4), FX(10, 1), OV(12, GZ_RMSG_HEADER, GZ_SIGN_MAX_SMALL_MSG)};
 #define NFIELDS(a) (sizeof (a) / sizeof (a)[0])
@@ -2600,9 +2625,12 @@ static int replay(gz_sign_t *e, const gz_record_t *rec, const uint8_t **pending_
             /* A round this start does not hold whose ack was saved: Complete, as it was (the host may fund it),
              * never Unfinished and so Abandoned an hour later (review A of PR 81). */
             gz_sign_exposed_t *x = e->cfg.host ? NULL : evicted(e, g[0].v);
+            if (g[5].present && g[5].v[0] >= GZ_TREE_MAX_DEPTH) return 0;
             if (x && x->state == GZ_SIGN_ROUND_UNFINISHED && g[2].present && g[3].present) {
                 x->state = GZ_SIGN_ROUND_COMPLETE;                                    /* RULE:REPLAY_UNHELD_COMPLETE */
                 x->ack_tip = be32(g[3].v);
+                x->has_ack_depth = g[5].present;
+                x->ack_depth = g[5].present ? g[5].v[0] : 0;
             }
             return is_known(e, g[0].v);
         }
@@ -2614,12 +2642,15 @@ static int replay(gz_sign_t *e, const gz_record_t *rec, const uint8_t **pending_
             if (!saved_msg(e, r, g[2].v, g[2].len, GZ_SIGN_MSG_ACK, r->me, &m)) return 0;
             memcpy(r->tail_msg, g[2].v, g[2].len); r->tail_len = (uint32_t)g[2].len;
             r->ack_tip = be32(g[3].v);
+            if (g[5].present && g[5].v[0] >= GZ_TREE_MAX_DEPTH) return 0;
+            r->has_ack_depth = g[5].present;                                          /* RULE:ACK_DEPTH_LOADED */
+            r->ack_depth = g[5].present ? g[5].v[0] : 0;
             /* the host gave this acked attempt up: its signed abort, saved (member_gave_up) */
             if (g[4].present) {
                 if (!saved_msg(e, r, g[4].v, g[4].len, GZ_SIGN_MSG_ABORT, 0, &m)) return 0;
                 r->host_gave_up = 1;
             }
-        } else if (g[4].present) return 0;
+        } else if (g[4].present || g[5].present) return 0;
         for (int k = 0; k < r->def.n_tiers; k++) r->tier_state[k] = GZ_SIGN_TIER_DONE;   /* an ack is made only with every tier done */
         r->state = GZ_SIGN_ROUND_COMPLETE;
         return 1;
@@ -3029,6 +3060,9 @@ void gz_sign_drop_scope(gz_sign_t *e, const uint8_t scope[32])
     for (int i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) {
         gz_sign_round_t *r = &e->rounds[i];
         if (r->state == GZ_SIGN_ROUND_FREE || !same(r->def.outer_digest, scope, 32)) continue;
+        /* its exposure entry keeps its state, as an eviction leaves it: never Free (held), which would read as
+         * settled for good while an acked factory may still be funded (re-reviews of #137, round 3, Low 1) */
+        if (r->ever_partial) keep_exposed_state(e, r);                     /* RULE:STALE_SCOPE_KEEPS_STATE */
         wipe_secrets(r);                                                   /* RULE:STALE_SCOPE_DROPPED */
         memset(r, 0, sizeof *r);
     }

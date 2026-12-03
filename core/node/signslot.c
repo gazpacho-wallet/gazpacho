@@ -226,26 +226,32 @@ static void sg_exit_conditions(gz_tree_conditions_t *cond)
     cond->end_window = 6;
 }
 
-/* The member's ack-time check (gz_tree_may_ack) at its tip: 1 to ack, 0 not to, -1 not yet. The leaf's
+/* The member's ack-time check (gz_tree_may_ack) at its tip: 1 to ack, 0 not to, -1 not yet; the depth it
+ * judged with into *depth (GZ_SIGN_DEPTH_UNKNOWN when it did not judge). The leaf's
  * depth is the round's own: from its lobby's terms and the member's place in the round, never something a
  * builder left in the slot, which a start does not restore and a second attempt overwrites (review B of
  * PR 52, M1). No tip yet (after a start, before the chain reports): not yet, so that the host's next
  * round_complete is judged (L4). */
 int gz_sg_may_ack(void *ctx, const gz_sign_round_t *r, uint32_t *ack_tip, uint8_t *depth)
 {
-    (void)depth;
     gz_node_t *c = ctx;
     gz_tree_conditions_t cond;
     gz_tree_params_t prm;
     int i = sg_slot(c, r->def.outer_digest);
     sg_exit_conditions(&cond);
     *ack_tip = c->tip;
+    *depth = GZ_SIGN_DEPTH_UNKNOWN;
     if (i < 0) return 0;                    /* no lobby: no ack (Abandoned at its deadline) */
     if (!c->tip) return -1;                 /* RULE-NODE:ACK_WAITS_FOR_TIP */
     const slot_t *s = &c->slots[i];
     if (s->host || !s->lobby.m.have_terms || r->me < 1 || r->me >= r->def.n_participants ||
         gz_tree_params(&s->lobby.m.terms, (uint32_t)r->def.n_participants - 1, &prm) != GZ_TREE_P_OK)
         return 0;
+    /* No ack while the funding engine has no room to follow the acked factory as a watched one: past its
+     * table it would be followed to its deadline only, never Live (re-reviews of #137, round 3, High 2). The
+     * round is then left Unfinished, its ack refused, and Abandoned at its unfinished deadline. */
+    if (c->fund_on && !gz_fund_member_room(c->fund)) return 0;                     /* RULE-NODE:ACK_NEEDS_ROOM */
+    *depth = prm.depth[r->me - 1];          /* saved with the ack (round_completed), for after the lobby */
     return gz_tree_may_ack(r->def.end_height, prm.depth[r->me - 1], c->tip, &cond);   /* RULE-NODE:ACK_OWN_DEPTH */
 }
 
