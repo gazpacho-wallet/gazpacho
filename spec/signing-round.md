@@ -17,6 +17,7 @@ Not itself reviewed.
 | A member with no saved seat key sends no nonce | 2 (BD5) |
 | The creation tier holds every payout and the distribution transaction under design 2; channel commitments are not its items; the first channel exchange inside the round | 5, 6 step 8, 14.2 |
 | Watches on input 0 of the lobby's funding transactions; H11's common input 0 | 6 step 9, 11, 12.1 |
+| Reviews of #138: the state Funded, not live; a closed seat's creation is never Live; "in progress" for one round per output | 7 |
 
 ## Changes, 2026-11-17: BD, a one-way binding sent at Ready
 

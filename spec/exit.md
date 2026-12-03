@@ -27,13 +27,17 @@ From the signing-checks catalogue and the owner's decisions of 2026-12-03. Not i
 | No payout on the leaf kickoff's output into the leaf transaction (owner decision, withdrawing the earlier "add it") | 3.1, 3.3, 6.4, open point 3, 13 |
 | The zero-balance gate: no INTERIM factory holds a balance, in any slice (Slice 2 included); fail closed on a factory that holds one | 1.2 |
 | CH-22, the channel-size rule; CH-23, commitments as upstream with three departures | 10.1 |
-| One payout index per lobby; restore gap | 3.4, open points 32 and 35 |
+| One payout index per lobby (per seat, after the reviews of #138); restore gap | 3.4, open points 32 and 35 |
 | Watches on input 0 of the lobby's funding transactions; `watch_dropped`, `watch_budget_full`, `lobby_two_live` | 7.1, 10.2 |
 | No key handover in 1.0.0; the conditions for a later version | 1.1 |
 | Spare auto-claim | 6.4 |
 | Burial evidence and operators | 4.6 |
 | The penalty record follows upstream's random secrets; complete copy writes; CH-OP-3 decided | CH-18, CH-19, 6.7, 10.1.1, 13 |
 | H21 listed | 9 |
+| Reviews of #138: no INTERIM factory holds a balance, Slice 2's payments need design 2, nSequence 1 required only (and always) in design-2 factories | 0, 1.2, 4.5, 5.5, 5.9, 7.7, 8 |
+| Reviews of #138: the reader refuses a design-2 tree whose leaf kickoff's output into the leaf has a script path, or with any host-alone absolute-height path; test 5a | 3.3, 8, 10.4, 11.1 |
+| Reviews of #138: payout indexes free once the seat is closed with no partial signature out, reused lowest first; the pool bound P and the restore gap 20 + 2P; open point 32 reopened with its residual | 3.4, 12 |
+| Reviews of #138: E's upper bound; F defined; the spare payout conditional in 3.1 and the writer rule; attention codes `funded_not_live` and `gate_failed` | 3.1, 3.3, 4.3, 4.4, 10.2 |
 
 ## Changes from draft 2
 

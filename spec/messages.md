@@ -14,6 +14,7 @@ Not itself reviewed.
 | `ready` record 64 `payout_script`; `round_propose` record 64 `payout_scripts`; duplicate scripts refused; reasons 128 and 129. Numbered in the application ranges of `PROTOCOL.md` 4.1 and 10.6 (review of #138; first published as records 16 and 52 and reasons 13 and 15) | 6.4, 7.2, 7.9 |
 | `leave` (reason 1) when the member stops following a lobby under the watch budget | 6.6 |
 | The member watches input 0 of `funding_tx`; H11's common input 0 | 7, 7.9 |
+| Reviews of #138: reason 129 also when an earlier attempt of the lobby is Abandoned; a member with partial signatures out may leave; record 24's upper bound | 6.6, 7.2, 7.9 |
 
 ## Changes, 2026-11-26: cancel reason 5
 
@@ -613,7 +614,7 @@ Every row is keyed on `round_id` (`signing-round.md` rule S6). "Saved" means the
 | A saved `round_id` the member has sent partial signatures for | Resend the saved `round_partial_sigs` bytes; state stays Unfinished |
 | A saved `round_id` in any other state (Complete, Awaiting funding, Abandoned, Dead, Aborted) | Answer as the state requires (resend the saved ack, or `round_abort` with the recorded reason); nothing new |
 | A new `round_id` whose participant list lacks, exactly once, the member's **current** key for this lobby (factory and contribution key), or for a lobby where it has no current-epoch seat | `round_abort` reason 12. This is how a replayed proposal after a restore is refused (`safety-rule.md` C7, R4) |
-| A new `round_id` touching an output in an unresolved round (C10: for creation, the same funding outpoint or tree) | `round_abort` reason 6 |
+| A new `round_id` touching an output in a round in progress (C10, `safety-rule.md` section 2: for creation, the same funding outpoint or tree) | `round_abort` reason 6 |
 | A new `round_id` on a funding outpoint with an exposure record and another tree digest | `round_abort` reason 11 (C7) |
 | A new `round_id` whose `check_id` the member never answered | Ignore |
 

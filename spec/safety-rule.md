@@ -28,6 +28,10 @@ From the signing-checks catalogue and the owner's decisions of 2026-12-03 (desig
 | Commitments without BOLT 3's obscured number | 4.3 |
 | The penalty record grows by one entry per update | C12 exception |
 | H21: a failed lobby is spent back (SHOULD) | 10, 12, 13 |
+| Reviews of #138: the zero-balance gate is its own rule for every slice, no INTERIM factory holds a balance, and a gate failure on a factory with a balance fails closed (`gate_failed`) | C8 nSequence row, 4.3, 11, H17, 12 |
+| Reviews of #138: under design 2 a host-alone absolute-height path is unrecognised, and the leaf kickoff's output into the leaf transaction is key-path only | C5, C8 |
+| Reviews of #138: one meaning of "unresolved", and "in progress", in section 2; the state "funded, not live"; watches per input-0 outpoint; no attempt after an abandonment; what a host can still pin; the person may always leave; a closed seat's creation is never live; archived records never count | 2, C1, C4(d), C7, C10, C11 |
+| Reviews of #138: an upper bound on E; reasons renumbered 128 and 129; C2's `at` removed; the payout index is the seat's; named tests | C2, C8, 12, 13 |
 
 ## Changes, 2026-11-17: BD, the member's own pair
 
