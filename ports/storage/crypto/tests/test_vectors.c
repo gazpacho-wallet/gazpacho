@@ -527,6 +527,42 @@ static void e5_to_e9m(void)
         }
     }
 
+    /* 10.5: the receive mark has its own magic and key: neither the change mark
+     * nor the start counter opens as it, nor it as either; a flag is damage. */
+    {
+        uint8_t rm[GZ_SC_RECEIVE_MARK_LEN], cm[GZ_SC_CHANGE_MARK_LEN], sb[GZ_SC_STARTS_LEN];
+        uint64_t x = 0;
+        int wf = 0;
+        CHECK(GZ_SC_RECEIVE_MARK_LEN == 90);
+        CHECK_ERR(gz_sc_receive_mark_seal(v, 3, rm), GZ_SC_OK);
+        CHECK_ERR(gz_sc_receive_mark_open(v, rm, sizeof rm, &x), GZ_SC_OK);
+        CHECK(x == 3);
+        CHECK_ERR(gz_sc_receive_mark_seal(v, 4000000000u, rm), GZ_SC_OK);
+        CHECK_ERR(gz_sc_receive_mark_open(v, rm, sizeof rm, &x), GZ_SC_OK);
+        CHECK(x == 4000000000u);
+        CHECK_ERR(gz_sc_change_mark_open(v, rm, sizeof rm, &x, &wf), GZ_SC_NOT_THIS_FORMAT);
+        CHECK_ERR(gz_sc_counter_open(v, rm, sizeof rm, &x), GZ_SC_NOT_THIS_FORMAT);
+        CHECK_ERR(gz_sc_change_mark_seal(v, 3, 0, cm), GZ_SC_OK);
+        CHECK_ERR(gz_sc_receive_mark_open(v, cm, sizeof cm, &x), GZ_SC_NOT_THIS_FORMAT);
+        CHECK_ERR(gz_sc_counter_seal(v, 3, sb), GZ_SC_OK);
+        CHECK_ERR(gz_sc_receive_mark_open(v, sb, sizeof sb, &x), GZ_SC_NOT_THIS_FORMAT);
+        {   /* the receive mark's header on a change mark's sealed bytes: the key differs */
+            uint8_t fx[GZ_SC_RECEIVE_MARK_LEN];
+            memcpy(fx, rm, 41);
+            memcpy(fx + 41, cm + 41, GZ_SC_RECEIVE_MARK_LEN - 41);
+            CHECK_ERR(gz_sc_receive_mark_open(v, fx, sizeof fx, &x), GZ_SC_DAMAGED);
+        }
+        {   /* another network's chain in the header */
+            uint8_t fx[GZ_SC_RECEIVE_MARK_LEN];
+            memcpy(fx, rm, sizeof fx);
+            fx[9] ^= 1;
+            CHECK_ERR(gz_sc_receive_mark_open(v, fx, sizeof fx, &x), GZ_SC_OTHER_NETWORK);
+        }
+        rm[60] ^= 1;
+        CHECK_ERR(gz_sc_receive_mark_open(v, rm, sizeof rm, &x), GZ_SC_DAMAGED);
+        CHECK_ERR(gz_sc_receive_mark_open(v, rm, sizeof rm - 1, &x), GZ_SC_NOT_THIS_FORMAT);
+    }
+
     /* E9d: the change mark (10.4), mark 7, no wide read pending; the flag kept
      * (review B of PR 93, M-1). */
     derive_hex("E9d KM", SEED64, 64, "change mark", SIGNET, 32, "9b9fe6e16c81147271a5e0f5d3f0c72eb9c37f88daef9dea28a96508bfa9558e");

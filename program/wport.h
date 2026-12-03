@@ -16,8 +16,9 @@
  * are never offered, and change (the change chain: a funding's change, a
  * spend-back) only once it is `burial` deep (review of PR 80, N-1).
  *
- * STAND-INS (docs/notes/integration.md): coins are read once, at the start
- * (a coin received later is seen at the next start); `adopt` holds again only
+ * Coins are read at the start, then again at each new block and when asked
+ * (POST /wallet/refresh), while no funding plan is live (a lobby's plan keeps
+ * the list it was made from). STAND-INS (docs/notes/integration.md): `adopt` holds again only
  * a plan this run made (after a process restart, a journal's plan is
  * refused, so it is never signed); in the test build without a chain, one
  * invented coin paying the wallet's first address, so that the tests that
@@ -64,6 +65,19 @@ typedef struct {
     int (*save)(void *ctx, uint32_t mark, int wide);
     void *ctx;
 } gzp_wport_marks_t;
+
+/* The receive mark (storage 10.5): the lowest receive index never handed out
+ * by gzp_wport_new_address, kept where a restart finds it. load gives it and
+ * `missing` (0 kept; 1 no file; 2 not opened); save keeps it durably before an
+ * address below it is given. 0, or -1. */
+typedef struct {
+    int (*load)(void *ctx, uint32_t *mark, int *missing);
+    int (*save)(void *ctx, uint32_t mark);
+    void *ctx;
+} gzp_wport_rmarks_t;
+#define GZP_WPORT_RECEIVE_GAP 20       /* the receive addresses a scan reads past the mark */
+#define GZP_WPORT_TIP_POLL_MS 15000    /* after the first list: a new block is looked for this often */
+enum { GZP_ADDR_OK = 0, GZP_ADDR_NOT_KEPT = -1, GZP_ADDR_BUSY = -2, GZP_ADDR_FULL = -3, GZP_ADDR_NO_WALLET = -4 };
 
 /* The coin list's state (local-api.md 11.2, `coins`). */
 enum { GZP_COINS_SCANNING = 0, GZP_COINS_COMPLETE, GZP_COINS_INCOMPLETE };
@@ -125,6 +139,13 @@ typedef struct {
     uint8_t hist_refusals[GZP_WPORT_CHANGE_MAX]; /* the same for a change address's history */
     uint8_t (*chg)[32];           /* change keys derived so far (M-4), n_chg of them */
     uint32_t n_chg;
+    gzp_wport_rmarks_t rmarks;    /* where the receive mark is kept, or none */
+    uint32_t rmark;               /* the lowest receive index never handed out, as kept */
+    int rmark_missing;            /* the mark was lost: no address before the coin list is read */
+    uint32_t recv_used;           /* one past the highest receive index a published list had a coin at */
+    uint32_t tip;                 /* the tip the current list was read at */
+    uint32_t coin_height[GZP_WPORT_COINS];   /* each listed coin's block */
+    _Atomic int rescan;           /* a read of the coins asked for (POST /wallet/refresh) */
 } gzp_wport_t;
 
 /* The master key from the unlocked seed. `burial` is the funding engine's B, as the node
@@ -184,6 +205,24 @@ int gzp_wport_set_marks(gzp_wport_t *w, const gzp_wport_marks_t *m);
  * this run (logged) and the next resume tries again (L2, review A of PR 101). */
 /* A host's port: plans and spend-backs are refused until marks are set. */
 void gzp_wport_require_marks(gzp_wport_t *w);
+/* Where the receive mark is kept: loads it now. Before the scan starts. 0, or -1. */
+int gzp_wport_set_receive_marks(gzp_wport_t *w, const gzp_wport_rmarks_t *m);
+/* A receive address never given before (local-api.md 18): the index is the
+ * kept mark, or past the highest receive index holding a coin if that is
+ * higher; the mark is kept past it first, so no restart or crash gives it
+ * again. Writes the address into out. GZP_ADDR_OK, GZP_ADDR_NOT_KEPT (the mark
+ * could not be kept: nothing given), GZP_ADDR_BUSY (the mark was lost and the
+ * coin list is not read yet), GZP_ADDR_FULL (within GZP_WPORT_RECEIVE_GAP of
+ * what a scan reads), GZP_ADDR_NO_WALLET. The index is logged, not the address. */
+int gzp_wport_new_address(gzp_wport_t *w, char *out, size_t cap);
+/* Ask the scan thread to read the coins again now (POST /wallet/refresh). 1 if a
+ * scan thread runs to do it, 0 otherwise. */
+int gzp_wport_request_rescan(gzp_wport_t *w);
+/* The current list for GET /wallet: up to max coins with their block heights
+ * and whether a plan holds them; the tip; 1 if a list was published. Returns
+ * the number of coins copied. */
+size_t gzp_wport_snapshot(gzp_wport_t *w, gzt_coin *coins, uint32_t *heights, uint8_t *held, size_t max,
+                          uint32_t *tip, int *published);
 /* Test build, no chain: one invented coin paying the first receive address. */
 int gzp_wport_invent(gzp_wport_t *w);
 void gzp_wport_close(gzp_wport_t *w);

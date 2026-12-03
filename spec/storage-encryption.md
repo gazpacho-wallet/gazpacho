@@ -189,6 +189,7 @@ In the data folder unless stated.
 | `guard.gzg` | Epochs, key indexes, rounds started | Sealed under a key from the seed (10.1) |
 | `starts.gzs`, the start counter | The highest incarnation this device has used for this wallet; outside the journal's backup set | Sealed under a key from the seed (10.3) |
 | `change.gzm`, the change mark | The host wallet port's lowest change index never handed out, and a pending wide read; outside the journal's backup set | Sealed under a key from the seed (10.4) |
+| `receive.gzm`, the receive mark | The host wallet port's lowest receive index never handed out by `POST /wallet/address`; outside the journal's backup set | Sealed under a key from the seed (10.5) |
 | `mark.gzm`, the mark file | The journal's high-water mark, one entry per anchored batch, appended | Sealed entries under a key from MSK (10.2) |
 | `watch.gzw`, the watch-and-exit bundle | Tree paths, dates, fee children, known txids (8.7.2) | Sealed under a subkey of KB (8.7.3) |
 | `watch.gzp`, the penalty file | Fully signed penalties against the host's revoked states, each with the journal position that recorded it, appended | Sealed entries under another subkey of KB (8.7.6) |
@@ -293,6 +294,7 @@ Implemented with libsodium's `crypto_kdf_hkdf_sha256_extract` and `_expand` (13)
 | KG | seed | `guard` | chain | The guard file |
 | KC | seed | `start counter` | chain | The start counter (10.3) |
 | KM | seed | `change mark` | chain | The wallet port's change mark (10.4) |
+| KN | seed | `receive mark` | chain | The wallet port's receive mark (10.5) |
 | KP | seed | `program keys` | chain | Not a sealing key: the root of the program's own keys from the seed, derive(KP, label, chain), so that none is a storage key (review B of PR 54, M2) |
 | BK | seed | `backup` | chain | Root of every export (not a sealing key) |
 | XR | BK | `export key` | chain, export_id | A profile 1 export's own key (not a sealing key; storage-crypto review B, L4) |
@@ -777,6 +779,25 @@ KC = keys(seed, `start counter`, chain) (4.4), so a restore from the words can r
 - **A wide read** asks each change address's history (`gz_chain_script_history`: every transaction that paid or spent it, so spent change counts), to index 1,000 and on to 200 past the highest used address found (not 20: abandoned lobbies leave unused stretches here). An address whose history says never used is still asked for its unspent outputs; any found, or a receive address with outputs and no history, is a server that lies or lags: the address counts as used and the read is not settled. It writes the mark past the highest used address and clears the flag only when every address was settled: no lookup failed, none was refused three times in a row, no key derivation failed. A read not settled is asked again later and later: 15 seconds, then doubled each time up to 10 minutes, at most 10 reads, then not until the next start; a read that cannot settle with this server (no history call or route, a key derivation that failed) is not asked again at all. `status.coins.change_mark` says why: `no_history`, `derivation_failed`, `history_refused`, `history_disagrees` or `reading`. Change handed out to the end of what a scan reads (4,096 addresses, or a mark that far) settles the read with a warning, `too_many_addresses`, keeping the mark, so nothing below it is handed out again; coins past it are not listed. Until a read is done the host refuses plans and `can_plan` cannot tell (`coins_unknown`); a spend-back goes on once the read has made a pass, its change past every address that pass read, kept as the mark with the flag still set; before a first pass it is refused (nothing is known yet of where the chain is used). After the tenth read a cause that can clear by itself (`history_refused`, `history_disagrees`, `reading`) is asked again once an hour. A read that publishes nothing (an unreachable server, a 5xx, a malformed answer) is asked again later and later too, up to 10 minutes apart. No change index within 20 of the end of what a scan reads is handed out: the plan or spend-back is refused, `change_chain_full`.
 - **From the journal.** At the start each plan in the funding engine's journal (its plan and signed records), and each spend-back it will send again, raises the mark past its change output's index, so a transaction saved and not yet on chain is never paid to again.
 - **Not defended:** a snapshot of the whole folder, or an older copy of this file alone, brings back an older mark (6.4); fundings compacted out of the journal are seen only through the chain.
+
+### 10.5 The receive mark
+
+`receive.gzm`, beside the change mark, outside the journal's backup set: the host wallet port's receive mark, the lowest receive index (m/86'/coin'/0'/0/i) never handed out by `POST /api/v1/wallet/address` (`local-api.md` 18).
+
+| Offset | Field | Size |
+|---|---|---|
+| 0 | magic `GZRCMRK1` | 8 |
+| 8 | format, 1 | 1 |
+| 9 | chain | 32 |
+| 41 | `seal(KN, u64 mark \|\| u8 flags, ad = bytes 0..40)` | 24 + 9 + 16 |
+
+90 bytes. KN = keys(seed, `receive mark`, chain) (4.4): neither this file, the change mark nor the start counter opens as another, and a restore from the words can read it. Flags: none; any bit set is damage.
+
+- **Kept first.** Replaced (temporary name, sync, rename, folder sync) before the address at the index below it is answered; if it cannot be kept, no address is given. Set-up writes mark 0.
+- **The next address** is at the mark, or one past the highest receive index the last coin list holds a coin at, if that is higher.
+- **Missing or not opened** (treated as missing, and logged): no address is given until the coin list has been read; then the next is past the highest receive address holding a coin. Addresses given and never paid may be given again then: a privacy loss, not a loss of coins, since every receive address up to the mark plus 20 is read.
+- **The scan** reads the receive chain to the mark plus 20 (at most 256 addresses). No address within 20 of that end is given.
+- **Not defended:** as the change mark (10.4).
 
 ## 11. Exports and the host's copy
 

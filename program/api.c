@@ -218,6 +218,49 @@ static int status(void *be, gz_api_status_facts *f)
 
 /* ---- calls ------------------------------------------------------------------ */
 
+/* GET /wallet (local-api.md 18) from the host's wallet port: its confirmed coins,
+ * held ones set aside; unconfirmed coins are not listed by the port (0). */
+static int wallet_json(gzp_api_t *a, gz_jw *w)
+{
+    static gzt_coin c[GZP_WPORT_COINS];
+    static uint32_t hs[GZP_WPORT_COINS];
+    static uint8_t held[GZP_WPORT_COINS];
+    uint32_t tip = 0;
+    int published = 0;
+    uint64_t free_sat = 0, aside = 0;
+    size_t n = gzp_wport_snapshot(a->wport, c, hs, held, GZP_WPORT_COINS, &tip, &published);
+    for (size_t i = 0; i < n; i++) {
+        if (held[i]) aside += c[i].amount;
+        else free_sat += c[i].amount;
+    }
+    gz_jw_obj(w);
+    gz_jw_kint(w, "free_sat", (int64_t)free_sat);
+    gz_jw_kint(w, "unconfirmed_sat", 0);
+    gz_jw_kint(w, "set_aside_sat", (int64_t)aside);
+    gz_jw_kraw(w, "set_aside_for", "[]");
+    gz_jw_key(w, "coins");
+    gz_jw_arr(w);
+    for (size_t i = 0; i < n && i < 50; i++) {
+        char hex[65];
+        gz_hash_to_hex(c[i].txid, hex);
+        gz_jw_obj(w);
+        gz_jw_kstr(w, "txid", hex);
+        gz_jw_kint(w, "vout", c[i].vout);
+        gz_jw_kint(w, "amount_sat", (int64_t)c[i].amount);
+        gz_jw_kint(w, "confirmations", hs[i] && tip >= hs[i] ? (int64_t)(tip - hs[i] + 1) : 0);
+        gz_jw_knull(w, "received_at");
+        if (held[i]) gz_jw_kstr(w, "held_for", "lobby");
+        else gz_jw_knull(w, "held_for");
+        gz_jw_end_obj(w);
+    }
+    gz_jw_end_arr(w);
+    gz_jw_kint(w, "as_of_height", published ? (int64_t)tip : 0);
+    gz_jw_kstr(w, "chain_view", "in_doubt");   /* one source (11.2) */
+    gz_jw_end_obj(w);
+    OPENSSL_cleanse(c, sizeof c);
+    return 200;
+}
+
 static int not_yet(gz_api_error *err, const char *needs)
 {
     gz_api_err_set(err, "not_in_this_release", NULL, "{\"release\":\"slice1\",\"needs\":\"%s\"}", needs);
@@ -347,6 +390,7 @@ static int call(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *err, int
         gz_api_err_set(err, "not_found", NULL, NULL);
         return 404;
     case GZ_API_C_WALLET:
+        if (a->wport) return wallet_json(a, w);
         gz_jw_obj(w);
         gz_jw_kint(w, "free_sat", 0);
         gz_jw_kint(w, "unconfirmed_sat", 0);
@@ -371,8 +415,30 @@ static int call(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *err, int
         gz_jw_end_obj(w);
         return 202;
     }
-    case GZ_API_C_WALLET_ADDRESS:
-        return not_yet(err, "wallet");
+    case GZ_API_C_WALLET_ADDRESS: {
+        char addr[GZW_ADDRESS_MAX];
+        int r;
+        if (!a->wport) return not_yet(err, "wallet");   /* a host's wallet port only, in Slice 1 */
+        r = gzp_wport_new_address(a->wport, addr, sizeof addr);
+        if (r == GZP_ADDR_BUSY || r == GZP_ADDR_NO_WALLET) {
+            gz_api_err_set(err, "node_busy", NULL, NULL);
+            return 503;
+        }
+        if (r != GZP_ADDR_OK) {
+            gz_api_err_set(err, "internal", NULL, NULL);
+            return 500;
+        }
+        gz_jw_obj(w);
+        gz_jw_kstr(w, "address", addr);
+        gz_jw_end_obj(w);
+        return 200;
+    }
+    case GZ_API_C_WALLET_REFRESH:
+        if (!a->wport) return not_yet(err, "wallet");
+        gz_jw_obj(w);
+        gz_jw_kbool(w, "reading", gzp_wport_request_rescan(a->wport));
+        gz_jw_end_obj(w);
+        return 202;
     case GZ_API_C_SIGNING_GET:
         signing_get(a, w);
         return 200;

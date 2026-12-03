@@ -2274,6 +2274,197 @@ static void test_spend_back_fee_capped(void)
     gzp_wport_close(&w);
 }
 
+/* ---- the receive mark (storage 10.5; local-api.md 18) ---------------------------- */
+
+/* A receive mark kept in memory, as receive.gzm keeps it across restarts. */
+typedef struct {
+    uint32_t v;
+    int fail, saves, missing;
+} rmark_store;
+
+static int rs_load(void *ctx, uint32_t *mark, int *missing)
+{
+    *mark = ((rmark_store *)ctx)->v;
+    *missing = ((rmark_store *)ctx)->missing;
+    return 0;
+}
+
+static int rs_save(void *ctx, uint32_t mark)
+{
+    rmark_store *s = ctx;
+    if (s->fail) return -1;
+    s->v = mark;
+    s->saves++;
+    return 0;
+}
+
+static void open_rmarked(gzp_wport_t *w, rmark_store *rs)
+{
+    gzp_wport_rmarks_t m = {rs_load, rs_save, rs};
+    open_w(w);
+    CHECK(gzp_wport_set_receive_marks(w, &m) == 0);
+}
+
+static int is_receive(gzp_wport_t *w, const char *a, uint32_t j)
+{
+    gzw_bip86_output o;
+    gzw_reason why;
+    CHECK(gzw_bip86_output_from_xpub(secp, &w->account, GZW_NET_SIGNET, 0, 0, j, &o, &why) == 1);
+    return strcmp(o.address, a) == 0;
+}
+
+/* Each address is the next receive index, and the mark is kept before it is given. */
+static void test_receive_mark_kept_before_use(void)
+{
+    static gzp_wport_t w;
+    rmark_store rs;
+    char a[GZW_ADDRESS_MAX], b[GZW_ADDRESS_MAX], c[GZW_ADDRESS_MAX];
+    memset(&rs, 0, sizeof rs);
+    open_rmarked(&w, &rs);
+    CHECK(gzp_wport_new_address(&w, a, sizeof a) == GZP_ADDR_OK);
+    CHECK(is_receive(&w, a, 0) && rs.v == 1 && rs.saves == 1);
+    CHECK(gzp_wport_new_address(&w, b, sizeof b) == GZP_ADDR_OK);
+    CHECK(is_receive(&w, b, 1) && rs.v == 2 && strcmp(a, b) != 0);
+    rs.fail = 1;   /* not kept: nothing given, nothing moved */
+    CHECK(gzp_wport_new_address(&w, c, sizeof c) == GZP_ADDR_NOT_KEPT);
+    CHECK(rs.v == 2 && w.rmark == 2);
+    rs.fail = 0;
+    CHECK(gzp_wport_new_address(&w, c, sizeof c) == GZP_ADDR_OK);
+    CHECK(is_receive(&w, c, 2) && rs.v == 3);
+    CHECK(gzp_wport_new_address(&w, c, 8) == GZP_ADDR_NOT_KEPT);   /* no room for it: not given */
+    CHECK(rs.v == 3);
+    gzp_wport_close(&w);
+}
+
+/* A restart reads the kept mark: no index given before is given again. */
+static void test_receive_mark_across_restart(void)
+{
+    static gzp_wport_t w;
+    rmark_store rs;
+    char a[GZW_ADDRESS_MAX];
+    memset(&rs, 0, sizeof rs);
+    open_rmarked(&w, &rs);
+    for (int i = 0; i < 3; i++) CHECK(gzp_wport_new_address(&w, a, sizeof a) == GZP_ADDR_OK);
+    gzp_wport_close(&w);
+    open_rmarked(&w, &rs);   /* the same store: the program started again */
+    CHECK(w.rmark == 3);
+    CHECK(gzp_wport_new_address(&w, a, sizeof a) == GZP_ADDR_OK);
+    CHECK(is_receive(&w, a, 3) && rs.v == 4);
+    gzp_wport_close(&w);
+}
+
+/* No place to keep the mark: no address. */
+static void test_receive_without_marks_refused(void)
+{
+    static gzp_wport_t w;
+    char a[GZW_ADDRESS_MAX];
+    open_w(&w);
+    CHECK(gzp_wport_new_address(&w, a, sizeof a) == GZP_ADDR_NOT_KEPT);
+    gzp_wport_close(&w);
+}
+
+/* A lost mark: nothing until the coin list is read, then past the highest
+ * receive address holding a coin, unconfirmed ones too. */
+static void test_receive_mark_lost(void)
+{
+    static gzp_wport_t w;
+    rmark_store rs;
+    gzt_coin cs[2];
+    uint32_t hs[2] = {100, 0};
+    char a[GZW_ADDRESS_MAX];
+    memset(&rs, 0, sizeof rs);
+    rs.missing = 1;
+    open_rmarked(&w, &rs);
+    CHECK(gzp_wport_new_address(&w, a, sizeof a) == GZP_ADDR_BUSY);
+    CHECK(rs.saves == 0);
+    cs[0] = coin(&w, 0, 4, 500000, 0x91);
+    cs[1] = coin(&w, 0, 6, 10000, 0x92);   /* in the mempool: not offered, but its index is used */
+    CHECK(gzp_wport_publish(&w, cs, hs, 2, 110) == 0);
+    CHECK(gzp_wport_new_address(&w, a, sizeof a) == GZP_ADDR_OK);
+    CHECK(is_receive(&w, a, 7) && rs.v == 8);
+    gzp_wport_close(&w);
+}
+
+/* A kept mark below a paid address: the next is past the paid one. */
+static void test_receive_past_paid(void)
+{
+    static gzp_wport_t w;
+    rmark_store rs;
+    gzt_coin k;
+    uint32_t h = 100;
+    char a[GZW_ADDRESS_MAX];
+    memset(&rs, 0, sizeof rs);
+    rs.v = 1;
+    open_rmarked(&w, &rs);
+    k = coin(&w, 0, 5, 500000, 0x93);
+    CHECK(gzp_wport_publish(&w, &k, &h, 1, 110) == 0);
+    CHECK(gzp_wport_new_address(&w, a, sizeof a) == GZP_ADDR_OK);
+    CHECK(is_receive(&w, a, 6) && rs.v == 7);
+    gzp_wport_close(&w);
+}
+
+/* The scan reads the receive chain to the mark plus the gap, so a coin paid
+ * to a given address past the first gap addresses is seen. */
+static void test_scan_reads_past_receive_mark(void)
+{
+    static gzp_wport_t w;
+    rmark_store rs;
+    fake_chain f;
+    gz_chain view;
+    gzt_coin c;
+    for (int kept = 0; kept < 2; kept++) {
+        memset(&rs, 0, sizeof rs);
+        rs.v = kept ? 6 : 0;
+        open_rmarked(&w, &rs);
+        w.gap = 3;
+        memset(&f, 0, sizeof f);
+        f.tip_before = f.tip_later = 110;
+        c = coin(&w, 0, 7, 500000, 0x94);   /* past 3; within 6 + 3 */
+        fk_add(&f, &c, 100);
+        view.ctx = &f;
+        view.ops = &fk_ops;
+        CHECK(gzp_wport_scan_view(&w, &view) == 1);
+        CHECK(w.n_coins == (size_t)(kept ? 1 : 0));
+        gzp_wport_close(&w);
+    }
+}
+
+/* No address within the gap of the end of what a scan reads. */
+static void test_receive_chain_full(void)
+{
+    static gzp_wport_t w;
+    rmark_store rs;
+    char a[GZW_ADDRESS_MAX];
+    memset(&rs, 0, sizeof rs);
+    rs.v = GZP_WPORT_GAP_MAX - GZP_WPORT_RECEIVE_GAP - 1;
+    open_rmarked(&w, &rs);
+    CHECK(gzp_wport_new_address(&w, a, sizeof a) == GZP_ADDR_OK);
+    CHECK(gzp_wport_new_address(&w, a, sizeof a) == GZP_ADDR_FULL);
+    CHECK(rs.v == GZP_WPORT_GAP_MAX - GZP_WPORT_RECEIVE_GAP);
+    gzp_wport_close(&w);
+}
+
+/* GET /wallet's figures: each listed coin with its block and its hold. */
+static void test_snapshot(void)
+{
+    static gzp_wport_t w;
+    gzt_coin cs[2], out[4];
+    uint32_t hs[2] = {100, 105}, ho[4], tip = 0;
+    uint8_t held[4], tx[GZ_FUND_MAX_TX];
+    size_t len;
+    int pub = 1;
+    open_w(&w);
+    CHECK(gzp_wport_snapshot(&w, out, ho, held, 4, &tip, &pub) == 0 && pub == 0);
+    cs[0] = coin(&w, 0, 0, 500000, 0x95);
+    cs[1] = coin(&w, 0, 1, 400000, 0x96);
+    CHECK(gzp_wport_publish(&w, cs, hs, 2, 110) == 0);
+    CHECK(plan(&w, 300000, tx, &len) == 1);
+    CHECK(gzp_wport_snapshot(&w, out, ho, held, 4, &tip, &pub) == 2 && pub == 1 && tip == 110);
+    CHECK(ho[0] == 100 && ho[1] == 105);
+    CHECK(held[0] + held[1] == 1);
+    gzp_wport_close(&w);
+}
+
 int main(void)
 {
     secp = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
@@ -2313,6 +2504,14 @@ int main(void)
     test_change_after_released_plans();
     test_chained_change_after_restart();
     test_mark_saved_before_use();
+    test_receive_mark_kept_before_use();
+    test_receive_mark_across_restart();
+    test_receive_without_marks_refused();
+    test_receive_mark_lost();
+    test_receive_past_paid();
+    test_scan_reads_past_receive_mark();
+    test_receive_chain_full();
+    test_snapshot();
     test_unsent_index_handed_back();
     test_sent_index_kept();
     test_no_marks_refused();

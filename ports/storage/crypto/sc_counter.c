@@ -161,3 +161,53 @@ gz_sc_err_t gz_sc_change_mark_open(const gz_sc_vault_t *v, const uint8_t *d, siz
     *wide = c[8];
     return GZ_SC_OK;
 }
+
+/* The wallet port's receive mark receive.gzm (10.5), 90 bytes: the change
+ * mark's layout under magic "GZRCMRK1" and KN = keys(seed, "receive mark",
+ * chain), so neither a change mark nor a start counter opens as it, nor the
+ * other way. The plaintext is u64 mark || u8 flags, the flags 0. */
+#define RM_MAGIC "GZRCMRK1"
+
+static gz_sc_err_t receive_keys(const gz_sc_vault_t *v, sc_keypair_t *kn)
+{
+    sodium_mprotect_readonly(v->seed);
+    gz_sc_err_t e = sc_keys(v->seed, 64, "receive mark", v->chain, 32, kn);
+    sodium_mprotect_noaccess(v->seed);
+    return e;
+}
+
+gz_sc_err_t gz_sc_receive_mark_seal(const gz_sc_vault_t *v, uint64_t mark, uint8_t out[GZ_SC_RECEIVE_MARK_LEN])
+{
+    uint8_t c[9];
+    sc_keypair_t kn;
+    gz_sc_err_t e = receive_keys(v, &kn);
+    if (e != GZ_SC_OK)
+        return e;
+    memcpy(out, RM_MAGIC, 8);
+    out[8] = 1;
+    memcpy(out + 9, v->chain, 32);
+    sc_put64(c, mark);
+    c[8] = 0;
+    e = sc_seal(&kn, c, 9, out, 41, out + 41);
+    sc_keys_free(&kn);
+    return e;
+}
+
+gz_sc_err_t gz_sc_receive_mark_open(const gz_sc_vault_t *v, const uint8_t *d, size_t len, uint64_t *mark)
+{
+    uint8_t c[9];
+    sc_keypair_t kn;
+    if (len != GZ_SC_RECEIVE_MARK_LEN || memcmp(d, RM_MAGIC, 8) != 0 || d[8] != 1)
+        return GZ_SC_NOT_THIS_FORMAT;
+    if (memcmp(d + 9, v->chain, 32) != 0)
+        return GZ_SC_OTHER_NETWORK;
+    gz_sc_err_t e = receive_keys(v, &kn);
+    if (e != GZ_SC_OK)
+        return e;
+    int r = sc_unseal(&kn, d + 41, GZ_SC_RECEIVE_MARK_LEN - 41, d, 41, c);
+    sc_keys_free(&kn);
+    if (r != 0 || c[8] != 0)
+        return GZ_SC_DAMAGED;
+    *mark = sc_get64(c);
+    return GZ_SC_OK;
+}
