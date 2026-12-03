@@ -23,6 +23,15 @@ Not itself reviewed. Nothing in it changes a number. It records what was merged 
 | Every `gazpacho/` tag and fixed string on `main` registered: `gazpacho/session-id`, `gazpacho/host-random`, `gazpacho/allnonces` and `gazpacho/known-filter` (the last three named only in code so far), `gazpacho keys`, the discovery picks, the storage salt, the program's stand-in string and the test strings. A CI check for unregistered tags is planned, not built. `gazpacho/tree` is now defined (`messages.md` 7.12); discovery vectors now run to D30; `unready` reasons now 1 to 3 | 8.2, 9.1, 10.6 |
 | Review of #59 to #63 (2026-11-18): the three local tags defined in `signing-round.md` 8 and marked specified, local to one implementation (L1); `gazpacho/test` moved to the tag table, reserved for tests (L2); BD (formerly K1) described as the owner's decision, specified in #59 (L3); one `main` commit, `9a9d910` (L4); 8.2 is the only registry (L5); the Backup and fee rows marked pending #61 (L6) | 5, 8.1, 8.2, 9.1, 13 |
 
+## Changes, 2026-12-03: numbers taken by the signing checks
+
+Not itself reviewed. The signing checks (`messages.md` draft 3) take their first numbers under the proposed rules of 4.1 and 10.6, after the reviews of pull request #138 found them first numbered in the layer 2 ranges. The documents table below is not updated by this note.
+
+| Change | Where |
+|---|---|
+| `ready` record 64 `payout_script` and `round_propose` record 64 `payout_scripts`: application records, in 4.1's range 64 to 239 | 4.1 |
+| `round_abort` reasons 128 (payout script), 129 (watch budget) and 130 (a payout script used by two seats, also a `lobby_status` reason): operation-specific, in 10.6's range 128 to 255 | 10.6 |
+
 Documents it maps (drafts as of 2026-11-17, on `main` at `9a9d910`):
 
 | Document | Draft | Review status | What it is |
@@ -137,6 +146,7 @@ Slice 1 was written for one application, so some layer 3 items sit in layer 2 me
 | `round_complete` records 3 `payouts` and 5 `penalties` | `messages.md` 7.7 | Application records |
 | `factory_funded` (kind 81) | Round range | A layer 3 hint numbered in the round range for Slice 1 |
 | Abort reasons 9 and 11 | `round_abort` | Application reasons in the generic list |
+| `ready` record 64 and `round_propose` record 64 (payout scripts, 2026-12-03) | `messages.md` 6.4, 7.2 | Application records, already in the range 64 to 239 of the rule below |
 | Terms types 24 to 32 (shape, lifetime, wind-down, channel size, tree fee rate) and 64 to 68 (fees) | `terms.md` 3 | Application terms; the library refuses any unknown even type and asks the application to judge known ones |
 
 **Proposed rule for new numbers** (not Slice 1): in a layer 2 message, record types 2 to 63 belong to layer 2, and 64 to 239 carry application records that the library passes to layer 3 to judge. The odd/even rule applies unchanged: an application record with an even type that layer 3 does not know refuses the message.
@@ -442,9 +452,9 @@ Journal entry kinds: 1 incarnation, 2 batch (`journal.md` 3).
 
 | Registry | Codes in use | Proposed for new codes |
 |---|---|---|
-| `round_abort` reasons (`u16`) | 1 to 12 (`messages.md` 7.9) | 13 to 127 generic (layer 2); 128 to 255 operation-specific (layer 3); unknown read as "other" |
+| `round_abort` reasons (`u16`) | 1 to 12; 128 to 130, the creation round's (2026-12-03) (`messages.md` 7.9) | 13 to 127 generic (layer 2); 128 to 255 operation-specific (layer 3); unknown read as "other" |
 | `cancel` reasons | 1 to 3 | Next free number |
-| `unready`, `leave` reasons | 1 to 3, 1 to 3 | Next free number |
+| `unready`, `leave` reasons | 1 to 4 (4 watch budget, 2026-12-03), 1 to 3 | Next free number |
 | Lobby states, seat states (`u8`) | 0 to 7 each | Next free number |
 
 ### 10.7 bLIP-56 numbers used by the adapter (not ours)
