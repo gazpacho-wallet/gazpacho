@@ -10,6 +10,7 @@ Not itself reviewed.
 |---|---|
 | Record `payout_index` (`0x0001001e`), the lobby's payout index and script, saved before the first `ready` carrying it | 9.1 |
 | A snapshot rollback can roll back C7's exposure records | 13, point 10 |
+| `round_proposal` is not compacted while its factory is live or a check reads it (the zero-balance gate) | 9, 13 point 2 |
 
 ## Changes, 2026-11-17: BD, the seat's factory key
 
@@ -326,7 +327,7 @@ Every Lobby record is a TLV stream whose **field 2 is the lobby's scope** (32 by
 | Type | Record | Kept by | Contents | Saved before |
 |---|---|---|---|---|
 | `0x00020002` | `round_started` | Both | Round id, funding outpoint, purpose, attempt, and the tier and item indices the party is about to send nonces for (`signing-round.md` rule S1). Small, never removed: the monotonic record of rounds started | Member: `round_nonces`. Host: `round_propose` (its own nonces are in `round_all_nonces`, which comes later). Same batch as a `guard` record |
-| `0x00020004` | `round_proposal` | Both | The signed `round_propose` bytes, as sent or received | Same batch as `round_started`. Kept for evidence and for the rebuild; may be dropped by a later compaction once the round is resolved, because `exposure` keeps what C7 and C4(d) need |
+| `0x00020004` | `round_proposal` | Both | The signed `round_propose` bytes, as sent or received | Same batch as `round_started`. Kept for evidence and for the rebuild; MUST NOT be compacted away while its factory is live or any check still reads it: the zero-balance gate re-reads record 52 (`payout_scripts`) from it (`safety-rule.md` 12; record `payout_index`). Once the round is resolved and its factory is not live (aborted, abandoned and archived, or dead), it may be dropped, because `exposure` keeps what C7 and C4(d) need |
 | `0x00020006` | `exposure` | Member | Round id, tier, funding outpoint, **the funding transaction** (as in `round_propose`, without witnesses), **the tree digest** (`messages.md` 7.12), for each item it signs: index, spent outpoint, signature digest; the time it was saved, in ms on the engine's keep clock (wall time, never back: the unfinished deadline counts from it, across starts); and, last, the signed `round_partial_sigs` bytes (whose scope is the round's lobby: what keeps a leave refused, `local-api.md`), so that the record ends in a signature | `round_partial_sigs`. **This is the C7 record, written before the first partial signature for that outpoint.** One batch: the record and the bytes it releases. Never compacted away: C7 compares tree digests with it, and C4(d) watches the funding transaction's inputs from it (review 3, F7) |
 | `0x00020008` | `round_signed` | Both | Member: final signatures for its items. Host: final signatures for every item, and the signed `round_tier_result` bytes for each member | Member: `round_ack`. Host: the `round_tier_result` messages |
 | `0x0002000a` | `round_completed` | Both | Member: the signed `round_complete` and `round_ack` bytes, and, saved again when the host gives the acked attempt up, field 10: the host's signed `round_abort` (`messages.md` 7.9; acted on once). Host: the signed `round_complete` bytes | Member: `round_ack`. Host: `round_complete` |
@@ -521,7 +522,7 @@ ddde3c927fd591a41118a5ec813fcd5a
 ## 13. Open points
 
 1. Closed: **encryption at rest** is in from Slice 1 (owner decision 13; open point 10).
-2. **Snapshots and compaction**, to bound start-up time, memory and file size. Rule to keep: `round_started`, `exposure` (with its funding transaction and tree digest), `key_epoch`, `key_index` and the newest `guard` records are never compacted away, and neither are sync marks after the newest compaction point.
+2. **Snapshots and compaction**, to bound start-up time, memory and file size. Rule to keep: `round_started`, `exposure` (with its funding transaction and tree digest), `key_epoch`, `key_index` and the newest `guard` records are never compacted away; `round_proposal` is kept while its factory is live or any check still reads it (the zero-balance gate reads its record 52, section 9); and neither are sync marks after the newest compaction point.
 3. **TLV field numbers inside each record type**, fixed with the engine's code tables.
 4. **Backups.** The journal is also the backup (`DESIGN.md` section 9). How it is exported and how a restore is triggered belongs to the backup specification; section 8 states only what a restore must write.
 5. Closed: section 8 follows `safety-rule.md` draft 4 section 9.

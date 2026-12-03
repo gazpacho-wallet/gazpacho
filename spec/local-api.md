@@ -1,6 +1,6 @@
 # The local API: program to interface
 
-Specification draft 5, 2026-11-16, amended 2026-11-17 after its review. **Draft 5 was reviewed once (the review of PR 49, verdict "accept after fixes"; its notes are not in the repository). This text carries those fixes, listed in "Changes after the review of draft 5". A confirmation of them (accept after one Medium fix) asked for C1 to C5, applied as listed at the end of that section.** It closes the fifteen gaps the Slice 1 interface found when it was wired to draft 4 (`docs/ux/slice1-screens.md`, "Gaps"; `docs/handoff/2026-11-15-interface-wiring.md`), and applies the owner's decisions of 13 November (`docs/ux/decisions.md` 16a to 16e: automatic host funding, several lobbies at once, host accountability, member signing modes, understudies). The table "Changes from draft 4", below, maps each gap to its change. Draft 4 (2026-11-12) answered the independent review of draft 3 (`docs/reviews/review-local-api-d3.md`) and was read with its companions by the cross-specification review 1 (`docs/reviews/review-cross-spec-1.md`), whose fixes it carries ("Changes after cross-spec review 1"); it is kept unchanged at `docs/specs-history/local-api-d4.md`, draft 3 (`8e4f9cb`) at `docs/specs-history/local-api-d3.md`, draft 2 at `docs/specs-history/local-api-d2.md`, draft 1 at `docs/specs-history/local-api-d1.md`. The tables of changes from drafts 3, 2 and 1 are kept as those drafts had them.
+Specification draft 6, 2026-12-03. **Draft 6 adds three attention codes for the signing checks (section "Changes in draft 6") and is not itself reviewed.** Draft 5, 2026-11-16, amended 2026-11-17 after its review. **Draft 5 was reviewed once (the review of PR 49, verdict "accept after fixes"; its notes are not in the repository). This text carries those fixes, listed in "Changes after the review of draft 5". A confirmation of them (accept after one Medium fix) asked for C1 to C5, applied as listed at the end of that section.** It closes the fifteen gaps the Slice 1 interface found when it was wired to draft 4 (`docs/ux/slice1-screens.md`, "Gaps"; `docs/handoff/2026-11-15-interface-wiring.md`), and applies the owner's decisions of 13 November (`docs/ux/decisions.md` 16a to 16e: automatic host funding, several lobbies at once, host accountability, member signing modes, understudies). The table "Changes from draft 4", below, maps each gap to its change. Draft 4 (2026-11-12) answered the independent review of draft 3 (`docs/reviews/review-local-api-d3.md`) and was read with its companions by the cross-specification review 1 (`docs/reviews/review-cross-spec-1.md`), whose fixes it carries ("Changes after cross-spec review 1"); it is kept unchanged at `docs/specs-history/local-api-d4.md`, draft 3 (`8e4f9cb`) at `docs/specs-history/local-api-d3.md`, draft 2 at `docs/specs-history/local-api-d2.md`, draft 1 at `docs/specs-history/local-api-d1.md`. The tables of changes from drafts 3, 2 and 1 are kept as those drafts had them.
 
 It replaces the prototype's proposal (`web/API.md` on branch `ui-prototype`), which was written from the screens' side and left the start-up token, paging and the restored wallet undesigned.
 
@@ -50,6 +50,14 @@ Added in draft 5 (checked 2026-11-16 against the document itself):
 | Short name | Document | What this specification relies on |
 |---|---|---|
 | HTML workers | HTML Living Standard, "Shared workers and the `SharedWorker` interface", https://html.spec.whatwg.org/multipage/workers.html | The constructor is `constructor((TrustedScriptURL or USVString) scriptURL, …)`, and its first step gets a Trusted Type compliant string for `TrustedScriptURL` with the sink name "SharedWorker constructor". Under the pages' `require-trusted-types-for 'script'; trusted-types 'none'` (5.4) no policy can make a `TrustedScriptURL`, so a page cannot create a shared worker; hence 10.3 has none |
+
+## Changes in draft 6 (2026-12-03): the signing checks
+
+Not itself reviewed. From `safety-rule.md` draft 5 (C7's watch budget, C11) and `exit.md` draft 4 (10.2).
+
+| Change | Where |
+|---|---|
+| Attention codes `watch_dropped`, `watch_budget_full` and `lobby_two_live` | 11.4 |
 
 ## Changes from draft 4
 
@@ -1445,6 +1453,9 @@ The example shows a 1.0.0 member with a live channel. **In Slice 1**, which has 
 | `funding_double_spent` | at_risk until seen | `factory_id`, `amount_lost_sat`: a funding input of a live factory spent by another buried transaction; the tree is void (`ended_how = void_funding`) | 1.0.0 |
 | `restored_commitment_choice` | at_risk | `factory_id`, `due` (`host_force_by`): a restored member whose host has not closed (`spec/exit.md` 5.7) | 1.0.0 |
 | `unexplained_spend` | at_risk | `factory_id`, `txid`: a watched output spent in a way only the member's key allows (`spec/exit.md` class S8); payments stopped | 1.0.0 |
+| `watch_dropped` | important | `lobby_id`, `lobby_role`, `host_key`, `attempts`: the wallet stopped following an unfinished lobby to make room in its watch budget and left it (`leave` reason 1). Nothing is owed in it, and anything it pays reaches the wallet (`spec/safety-rule.md` C7; `spec/exit.md` 10.2 wording) | 1.0.0 |
+| `watch_budget_full` | important | `lobby_id`, `lobby_role`, `host_key`, `which` (`host`: 6 lobbies of this host; `all`: 24 in all; `attempts`: this lobby's 17th attempt): a proposal refused with reason 15 because no followed lobby could be dropped (`spec/safety-rule.md` C7) | 1.0.0 |
+| `lobby_two_live` | important | `lobby_id`, `lobby_role`, `factory_ids` (both): two attempts of one lobby are both live; both are followed for exit (`spec/safety-rule.md` C11) | 1.0.0 |
 
 **Draft 5 rules for these items.**
 - Every item with a `lobby_id` MUST also carry `lobby_role`, `joined` or `hosted` (gap 1).
