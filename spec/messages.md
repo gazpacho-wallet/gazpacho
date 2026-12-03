@@ -14,6 +14,7 @@ Not itself reviewed.
 | `ready` record 64 `payout_script`; `round_propose` record 64 `payout_scripts`; duplicate scripts refused; reasons 128 and 129. Numbered in the application ranges of `PROTOCOL.md` 4.1 and 10.6 (review of #138; first published as records 16 and 52 and reasons 13 and 15) | 6.4, 7.2, 7.9 |
 | `leave` (reason 1) when the member stops following a lobby under the watch budget | 6.6 |
 | The member watches input 0 of `funding_tx`; H11's common input 0 | 7, 7.9 |
+| Second confirmation of #138: `unready` reason 4; a reason 130 on a script only this host has seen is a host fault | 6.4, 6.5 |
 | Confirmation reviews of #138: reason 130, a payout script used by two seats; the seat's script fixed from its first accepted `ready` | 6.4, 7.2, 7.9 |
 | Reviews of #138: reason 129 also when an earlier attempt of the lobby is Abandoned; a member with partial signatures out may leave; record 24's upper bound | 6.6, 7.2, 7.9 |
 
@@ -407,7 +408,7 @@ The reader (host):
 - MUST verify record 14 under the connection's contribution key and record 240 as section 4.3 says, and MUST check that `factory_key` is a valid point.
 - **BD1. One pair per lobby, for good.** For the whole life of the lobby, including seats that left or were removed, the host MUST keep every (contribution key, factory key) pair it accepted, and MUST refuse a `ready` whose factory key is (answered with `lobby_status` reason 5, invalid; the seat keeps its state): different from the factory key this seat already has; the host's own factory key or long-term key; the seat's own contribution key; or a factory key or contribution key of any other seat, past or present. So a contribution key is bound to at most one factory key, and a factory key to at most one contribution key, in each lobby. The host MUST NOT delete a seat record while its lobby exists (the 4 × `target` limit on seats ever created bounds them).
 - **The first `ready` fixes the seat's factory key.** The host saves it with the seat before it answers. A later `ready` with another factory key is refused (answered with `lobby_status` reason 5, invalid, section 7.9's codes; the seat keeps its state) and changes nothing. A later `ready` whose `bind_by_contribution` differs in bytes but verifies over the same `binding` is accepted, and the host keeps the first one it saved. A writer MUST still send the saved bytes.
-- **Payout scripts.** The host refuses a `ready` whose `payout_script` (record 64) equals one another seat of the lobby already sent (first come), answering `lobby_status` reason 130 (the seat keeps its state), and keeps a seat's script fixed from its first **accepted** `ready`. On reason 130 the member retires that index and readies again with a fresh one (`exit.md` 3.4); the refused script never binds the seat. A member that finds two equal scripts in record 64 of a proposal refuses with reason 130, the fault the host's, and retires its own index if one of the two is its own.
+- **Payout scripts.** The host refuses a `ready` whose `payout_script` (record 64) equals one another seat of the lobby already sent (first come), answering `lobby_status` reason 130 (the seat keeps its state), and keeps a seat's script fixed from its first **accepted** `ready`. On reason 130 the member retires that index and readies again with a fresh one, or, when only this host has seen the script, leaves and avoids the host (`exit.md` 3.4); the refused script never binds the seat. A member that finds two equal scripts in record 64 of a proposal refuses with reason 130, the fault the host's, and retires its own index if one of the two is its own.
 - **BD6. No factory key, never chosen.** A seat that has no factory key (one that has only joined) is never counted Ready, never sent a `start`, and never placed in a participant list. In this draft that follows from the rules above, because a seat becomes Ready only by a valid `ready`; it is stated so that an implementation never relies on a default. This holds for standby seats and understudies too.
 
 Valid when: the seat is Joined or Ready; `current_version` and `current_digest` are the host's latest (after a freeze, the frozen ones); both signatures verify; rule BD1 holds.
@@ -428,7 +429,7 @@ Host:
 
 | Type | Field | Size | Required |
 |---|---|---|---|
-| 1 | `reason` | `u16` | No. 1 conditions no longer met, 2 user's choice, 3 locked: the member's app may not sign now (its signing gate is closed, `docs/notes/composite-node.md` 12.2) |
+| 1 | `reason` | `u16` | No. 1 conditions no longer met, 2 user's choice, 3 locked: the member's app may not sign now (its signing gate is closed, `docs/notes/composite-node.md` 12.2), 4 watch budget: the member takes part in no further attempt of this lobby until every attempt it signed is Dead (`safety-rule.md` C7) |
 
 Valid while the seat exists and no round is under way for it. Host: seat becomes Joined; answer `lobby_status`. Duplicate: no change.
 

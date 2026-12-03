@@ -454,7 +454,7 @@ Journal entry kinds: 1 incarnation, 2 batch (`journal.md` 3).
 |---|---|---|
 | `round_abort` reasons (`u16`) | 1 to 12; 128 to 130, the creation round's (2026-12-03) (`messages.md` 7.9) | 13 to 127 generic (layer 2); 128 to 255 operation-specific (layer 3); unknown read as "other" |
 | `cancel` reasons | 1 to 3 | Next free number |
-| `unready`, `leave` reasons | 1 to 3, 1 to 3 | Next free number |
+| `unready`, `leave` reasons | 1 to 4 (4 watch budget, 2026-12-03), 1 to 3 | Next free number |
 | Lobby states, seat states (`u8`) | 0 to 7 each | Next free number |
 
 ### 10.7 bLIP-56 numbers used by the adapter (not ours)
