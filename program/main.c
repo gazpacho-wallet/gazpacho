@@ -81,6 +81,13 @@ static gzp_datadir_t dir;
 static gzp_api_t api;          /* the local API server (P5): one per process */
 static gzp_wallet_t *wallet;
 
+/* The wallet port's receive mark, kept sealed in the wallet's folder (storage 10.5). */
+static int receive_mark_load(void *ctx, uint32_t *mark, int *missing)
+{
+    return gzp_wallet_receive_mark_read(ctx, mark, missing);
+}
+static int receive_mark_save(void *ctx, uint32_t mark) { return gzp_wallet_receive_mark_write(ctx, mark); }
+
 /* The wallet port's change mark, kept sealed in the wallet's folder (M-3). */
 static int change_mark_load(void *ctx, uint32_t *mark, int *wide) { return gzp_wallet_change_mark_read(ctx, mark, wide); }
 #ifdef GZP_TEST_BUILD
@@ -820,6 +827,21 @@ int main(int argc, char **argv)
             if (gzp_wport_set_marks(&wport, &marks) != 0) {
                 OPENSSL_cleanse(priv, sizeof priv);
                 fprintf(stderr, "gazpacho: cannot read the wallet's change mark\n");
+                rc = GZP_EXIT_DATA;
+                goto out;
+            }
+            /* The payout floor (exit.md 3.4): one past the highest payout index in the journal
+             * or the guard's payout_high. No payout index is allocated in this release (no
+             * payout record or guard field is written yet), so it is 0; the allocator that
+             * comes with 3.4 MUST pass it here, and take its own indexes from receive.gzm. */
+            gzp_wport_set_payout_floor(&wport, 0);
+#ifdef GZP_TEST_BUILD
+            wport.no_block_poll = opt.test_no_block_poll;
+#endif
+            gzp_wport_rmarks_t rmarks = {receive_mark_load, receive_mark_save, wallet};
+            if (gzp_wport_set_receive_marks(&wport, &rmarks) != 0) {
+                OPENSSL_cleanse(priv, sizeof priv);
+                fprintf(stderr, "gazpacho: cannot read the wallet's receive mark\n");
                 rc = GZP_EXIT_DATA;
                 goto out;
             }
