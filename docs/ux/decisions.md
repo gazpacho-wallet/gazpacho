@@ -205,9 +205,12 @@ Order and shape:
 
 ## 2026-11-25
 
-### 17. The person's secret is called a password, not a passphrase (owner, 2026-11-25)
+### 18. The person's secret is called a password, not a passphrase (owner, 2026-11-25)
+
+*Numbered 18 though it comes before 17 by date: two branches each added a decision 17 on the same days, and the one of 26 November kept its number because it is cited as 17a to 17c.*
 
 In Bitcoin a "passphrase" is the BIP39 seed extension, which changes which wallet the words open; Gazpacho uses none. Its secret is a password that locks Gazpacho's files on this computer and signs the person in; the 24 words alone restore the wallet. So every shown text says "password", and the sign-in screen is kept minimal, as in Sparrow, Electrum, Ledger Live and Trezor Suite. The API's field names, error codes and paths (`passphrase`, `wrong_passphrase`, ...) are protocol and keep their names for now; renaming them is a separate decision.
+
 ## 2026-11-26
 
 ### 17. Owner decisions of 26 November (owner, 2026-11-26)

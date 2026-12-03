@@ -105,6 +105,7 @@ static void step(gzp_keys_t *k)
         if (next() % 2) e = k->epoch;
         ok = gzp_keys_lobby(k, e, i, sec, pub, &err);
         if (e != k->epoch || k->frozen) REQUIRE(!ok && err.why == GZP_KEYS_POLICY && zero(sec, 32) && zero(pub, 33));
+        else if (i == 0) REQUIRE(!ok && err.why == GZP_KEYS_BAD_ARGUMENT && zero(sec, 32) && zero(pub, 33));
         else REQUIRE(ok == gzp_keys_lobby_raw(k, e, i, sec2, pub2, NULL) && (!ok || !memcmp(sec, sec2, 32)));
         break;
     case 2:

@@ -244,9 +244,11 @@ def main():
         h.send(cmd(TE_WATCH, area(A), (12, txid), (14, struct.pack(">I", 1))))
         h.wait_for(r"command-result .*", start=hmark)
         time.sleep(0.5)
+        # Every request is a re-ask, at the largest depth asked so far (7.2;
+        # review of #104, N1 and L-4): depth 1, then 3, then A's repeat at 3.
         check(h.count(r"watch-tx txid=%s depth=1" % txid.hex(), start=hmark) == 1 and
-              h.count(r"watch-tx txid=%s depth=3" % txid.hex(), start=hmark) == 1,
-              "6: one watch, issued again only for the larger depth")
+              h.count(r"watch-tx txid=%s depth=3" % txid.hex(), start=hmark) == 2,
+              "6: one watch, each request issued again, never below the largest depth")
         h.send("chain-tx %s 2" % txid.hex())
         check(h.wait_for(r"test-chain area=0x7e57 .*conf=2", start=hmark, timeout=5) is not None and
               h.wait_for(r"test-chain area=0x7e58 .*conf=2", start=hmark, timeout=5) is not None,

@@ -95,8 +95,10 @@ static void zero_out(uint8_t sec[32], uint8_t pub[33])
     if (pub) memset(pub, 0, 33);
 }
 
-/* No policy: the release program reaches it only through gzp_keys_lobby and
- * the scoped table (review of PR 53's boundary, L1). */
+/* The per-lobby key at (epoch, index), with no epoch policy. The release
+ * program reaches it only through gzp_keys_lobby, which adds the policy (the
+ * scoped table opens its pairs through gzp_keys_lobby too); the test build also
+ * exports it as gzp_keys_lobby_raw (review of PR 53's boundary, L1). */
 static int lobby_raw(const gzp_keys_t *k, uint32_t epoch, uint32_t index, uint8_t sec[32], uint8_t pub[33],
                      gzp_keys_err_t *err)
 {
@@ -126,10 +128,18 @@ int gzp_keys_lobby(const gzp_keys_t *k, uint32_t epoch, uint32_t index, uint8_t 
         set_err(err, k ? GZP_KEYS_POLICY : GZP_KEYS_BAD_ARGUMENT, 0);
         return 0;
     }
+    if (index == 0) { /* no lobby's key: pairs start at (1, 2) (crypto review of #53, M1) */
+        zero_out(sec, pub);
+        set_err(err, GZP_KEYS_BAD_ARGUMENT, 0);
+        return 0;
+    }
     return lobby_raw(k, epoch, index, sec, pub, err);
 }
 
-int gzp_keys_host(const gzp_keys_t *k, uint8_t sec[32], uint8_t pub[33], uint32_t *k_out, gzp_keys_err_t *err)
+/* The first valid child k of m/254315617'/net'/branch'/k' (the host key, a
+ * member's process key). */
+static int first_valid(const gzp_keys_t *k, uint32_t branch, uint8_t sec[32], uint8_t pub[33], uint32_t *k_out,
+                       gzp_keys_err_t *err)
 {
     uint32_t path[3], i;
     gzw_xprv parent, x;
@@ -141,7 +151,7 @@ int gzp_keys_host(const gzp_keys_t *k, uint8_t sec[32], uint8_t pub[33], uint32_
         set_err(err, GZP_KEYS_BAD_ARGUMENT, 0);
         return 0;
     }
-    branch_path(k, GZP_KEYS_BRANCH_HOST, path);
+    branch_path(k, branch, path);
     if (!walk(k, path, 3, &parent, err)) {
         gzw_wipe(&parent, sizeof parent);
         return 0;
@@ -162,6 +172,11 @@ int gzp_keys_host(const gzp_keys_t *k, uint8_t sec[32], uint8_t pub[33], uint32_
     gzw_wipe(&x, sizeof x);
     if (!ok) zero_out(sec, pub);
     return ok;
+}
+
+int gzp_keys_host(const gzp_keys_t *k, uint8_t sec[32], uint8_t pub[33], uint32_t *k_out, gzp_keys_err_t *err)
+{
+    return first_valid(k, GZP_KEYS_BRANCH_HOST, sec, pub, k_out, err);
 }
 
 int gzp_keys_init(gzp_keys_t *k, const secp256k1_context *secp, gzw_network net, const gzp_seed_source_t *src,
@@ -526,6 +541,17 @@ gzp_seed_source_t gzp_keys_seed_from_unlock(const gzp_unlock_t *unlock)
 int gzp_keys_net_fn(void *ctx, uint32_t epoch, uint32_t index, uint8_t sec[32], uint8_t pub[33])
 {
     return gzp_keys_lobby((const gzp_keys_t *)ctx, epoch, index, sec, pub, NULL);
+}
+
+
+int gzp_keys_member_process(const gzp_keys_t *k, uint8_t sec[32], uint8_t pub[33], gzp_keys_err_t *err)
+{
+    if (!k || k->lobby_branch != GZP_KEYS_BRANCH_LOBBY) {
+        zero_out(sec, pub);
+        set_err(err, GZP_KEYS_BAD_ARGUMENT, 0);
+        return 0;
+    }
+    return first_valid(k, GZP_KEYS_BRANCH_PROCESS, sec, pub, NULL, err);
 }
 
 #ifdef GZP_TEST_BUILD
