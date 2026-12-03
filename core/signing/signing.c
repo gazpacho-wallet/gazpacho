@@ -1591,7 +1591,9 @@ static void member_complete(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_msg_
     /* The signing-time check again, at the tip the ack will be judged from (gz_tree_may_ack). Not yet (the
      * hook has nothing to judge from, such as no tip after a start): nothing changes, and the host's
      * round_complete comes again (review B of PR 52, L4). */
-    int may = e->cfg.may_ack ? e->cfg.may_ack(e->cfg.hook_ctx, r, &tip) : 1;
+    uint8_t depth = GZ_SIGN_DEPTH_UNKNOWN;
+    int may = e->cfg.may_ack ? e->cfg.may_ack(e->cfg.hook_ctx, r, &tip, &depth) : 1;
+    (void)depth;
     if (may < 0) return;                                                                /* RULE:ACK_WAITS_FOR_TIP */
     if (!may) {                                                                         /* RULE:MAY_ACK */
         r->ack_refused = 1;

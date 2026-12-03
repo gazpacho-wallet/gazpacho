@@ -378,7 +378,7 @@ static inline int w_key_hook(void *ctx, const uint8_t scope[32], const uint8_t *
  * with Slice 1's conditions: signet's exit constants, a 36-block funding
  * deadline. The member's depth here is its items less one (the test world's
  * stand-in for the verdict's own_depth). */
-static int w_may_ack(void *ctx, const gz_sign_round_t *r, uint32_t *ack_tip)
+static int w_may_ack(void *ctx, const gz_sign_round_t *r, uint32_t *ack_tip, uint8_t *depth)
 {
     w_builder_t *b = ((w_hctx_t *)ctx)->b;
     gz_tree_conditions_t cond;
@@ -391,7 +391,8 @@ static int w_may_ack(void *ctx, const gz_sign_round_t *r, uint32_t *ack_tip)
     b->may_ack_calls++;
     *ack_tip = b->tip;
     if (((w_hctx_t *)ctx)->g < 32 && (b->ack_wait >> ((w_hctx_t *)ctx)->g & 1u)) return -1;
-    ok = gz_tree_may_ack(r->def.end_height, (uint8_t)(items > 0 ? items - 1 : 0), b->tip, &cond);
+    *depth = (uint8_t)(items > 0 ? items - 1 : 0);
+    ok = gz_tree_may_ack(r->def.end_height, *depth, b->tip, &cond);
     b->may_ack_refused += !ok;
     return ok;
 }

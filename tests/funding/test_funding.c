@@ -1456,8 +1456,10 @@ static void test_member_table_full(void)
     free(t);
 }
 
-/* A full table: a new creation takes the place of the oldest Abandoned one,
- * whose watches are given back first. */
+/* A full table: a new creation never takes the place of an Abandoned one (re-reviews of #137, round 3: two
+ * attempts of one lobby). An Abandoned factory's funding can still be buried late, and C11 then revives it:
+ * its watches stay. The new one is followed past the table (pending: never live), which the node does not
+ * count as followed and brings to the person's attention (fundslot.c); given again, it is not added twice. */
 static void test_member_evict(void)
 {
     ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO);
@@ -1478,14 +1480,75 @@ static void test_member_evict(void)
     CHECK(t->h.n == 16 && t->f.n_watches == GZ_FUND_FACTORY_WATCHES);   /* all Abandoned, still watched */
     {
         gz_fund_acked_in_t a = acked_in(t, SCOPE_A, 0x61, 1037, &tx, &len);
+        size_t pend = 0;
         a.scope[1] = 99;
         ft_reset(t);
         CHECK(gz_fund_member_acked(&t->f, &a, &t->out) == GZ_OK);
         ft_after(t);
-        CHECK(ft_count(t, GZ_ACTION_UNWATCH) == 3 && ft_count(t, GZ_ACTION_WATCH_TX) == 1);
-        CHECK(t->f.n_watches == GZ_FUND_FACTORY_WATCHES && t->f.untracked == 0);
+        CHECK(ft_count(t, GZ_ACTION_UNWATCH) == 0 && ft_count(t, GZ_ACTION_WATCH_TX) == 0);   /* none given up */
+        CHECK(t->f.n_watches == GZ_FUND_FACTORY_WATCHES && t->f.untracked == 1);
+        for (size_t k = 0; k < GZ_FUND_MAX_FACTORIES; k++)
+            CHECK(t->f.fac[k].used && t->f.fac[k].state == GZ_FUND_ST_ABANDONED);
+        ft_reset(t);
+        CHECK(gz_fund_member_acked(&t->f, &a, &t->out) == GZ_OK && ft_count(t, GZ_ACTION_SAVE) == 0);   /* given again */
+        for (size_t k = 0; k < GZ_FUND_MAX_ENDED; k++)
+            pend += t->f.pending[k].used && !memcmp(t->f.pending[k].funding.txid, a.funding.txid, 32);
+        CHECK(pend == 1 && t->f.untracked == 1);
     }
     free(t);
+}
+
+/* Re-reviews of #137, round 3 (review D's H-1 of the signing checks): two attempts of one lobby, the
+ * first Abandoned at its deadline, the second acked after it, and both funded. With room in the table
+ * both are followed and both burials are reported; with the table full the first is still followed (its
+ * late burial reported) and the second waits past the table, which the node brings to the person's
+ * attention. Before, the second took the first's place, and the first's late burial was never seen. */
+static void test_member_two_attempts_funded(void)
+{
+    for (int full = 0; full < 2; full++) {
+        ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO);
+        uint8_t tx1[400], tx2[400], txo[400];
+        size_t l1, l2, lo;
+        gz_event_t e;
+        gz_fund_acked_in_t a1 = acked_in(t, SCOPE_A, 0x41, 1000, &tx1, &l1);
+        ft_reset(t);
+        CHECK(gz_fund_member_acked(&t->f, &a1, &t->out) == GZ_OK);
+        ft_after(t);
+        for (int i = 0; full && i < 15; i++) {
+            gz_fund_acked_in_t o = acked_in(t, SCOPE_B, (uint8_t)(0x81 + 2 * i), 1000, &txo, &lo);
+            o.scope[1] = (uint8_t)i;
+            ft_reset(t);
+            CHECK(gz_fund_member_acked(&t->f, &o, &t->out) == GZ_OK);
+            ft_after(t);
+        }
+        e = ev_tip(1037);
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        drain(t);
+        CHECK(t->h.n == (full ? 16u : 1u) && t->h.r[0].kind == GZ_FUND_R_ABANDONED);   /* attempt 1 Abandoned */
+        gz_fund_acked_in_t a2 = acked_in(t, SCOPE_A, 0x71, 1037, &tx2, &l2);
+        ft_reset(t);
+        CHECK(gz_fund_member_acked(&t->f, &a2, &t->out) == GZ_OK);
+        ft_after(t);
+        int f1 = 0, f2 = 0;
+        for (size_t k = 0; k < GZ_FUND_MAX_FACTORIES; k++) {
+            f1 |= t->f.fac[k].used && !memcmp(t->f.fac[k].funding.txid, a1.funding.txid, 32);
+            f2 |= t->f.fac[k].used && !memcmp(t->f.fac[k].funding.txid, a2.funding.txid, 32);
+        }
+        CHECK(f1 && f2 == !full && t->f.untracked == (uint64_t)full);   /* attempt 1 still followed */
+        size_t n0 = t->h.n;
+        e = ev_conf(a1.funding.txid, 3, 1040);
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        drain(t);
+        CHECK(t->h.n == n0 + 1 && t->h.r[n0].kind == GZ_FUND_R_LIVE &&
+              !memcmp(t->h.r[n0].funding.txid, a1.funding.txid, 32));   /* its late burial seen */
+        e = ev_conf(a2.funding.txid, 3, 1040);
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        drain(t);
+        if (!full) CHECK(t->h.n == n0 + 2 && t->h.r[n0 + 1].kind == GZ_FUND_R_LIVE &&
+                         !memcmp(t->h.r[n0 + 1].funding.txid, a2.funding.txid, 32));
+        else CHECK(t->h.n == n0 + 1);   /* past the table: the node's attention, not a report */
+        free(t);
+    }
 }
 
 /* A member's own burial depth B, not the host's. */
@@ -2851,6 +2914,7 @@ int main(void)
     test_member_shared_input();
     test_member_table_full();
     test_member_evict();
+    test_member_two_attempts_funded();
     test_member_own_depth();
     test_member_restart_resync();
     test_member_mismatch();

@@ -172,6 +172,8 @@
  * reused input is input 0). An unresolved funding with more inputs than this, whose next attempt
  * reuses only a later one, is refused: fail-safe. */
 #define GZ_SIGN_FUND_INPUTS_KEPT    8
+/* The may_ack hook's "no depth" (every real leaf depth is below GZ_TREE_MAX_DEPTH). */
+#define GZ_SIGN_DEPTH_UNKNOWN       0xffu
 /* The most inputs a funding transaction may have: the funding engine's (GZ_FUND_MAX_INPUTS, checked
  * equal in core/node/fundslot.c), so that a round this engine acks is one the funding engine follows
  * (review B of #137, L2). */
@@ -343,6 +345,7 @@ typedef struct {
     uint8_t scope[32];              /* its lobby: the scope of the round_partial_sigs it saved (review of PR 81, S1) */
     uint8_t has_scope;              /* 0: not known (fail closed) */
     uint32_t ack_tip;               /* the member's tip when it acked, if it did (its C11 funding deadline counts from it) */
+    uint8_t has_ack_depth, ack_depth;   /* its own leaf depth the ack was judged with, if one was saved (zero is a depth) */
     uint64_t since_ms;              /* the keep clock when its exposure record was saved (the unfinished deadline counts from it) */
     uint8_t n_fin;                  /* its funding transaction's first inputs (the record's field 8), for H11 */
     uint8_t fin[GZ_SIGN_FUND_INPUTS_KEPT][36];
@@ -391,11 +394,14 @@ typedef struct {
     int (*keys)(void *ctx, const uint8_t scope[32], const uint8_t *terms_digest, secp256k1_keypair *factory,
                 secp256k1_keypair *contribution);
     /* Member, before every round_ack it would make (gz_tree_may_ack): 1 to
-     * ack, with its tip in *ack_tip (saved with the ack, in round_completed);
-     * 0 not to ack (the round is then Abandoned at its unfinished deadline);
-     * -1 not yet (nothing to judge from, such as no tip: the round_complete
-     * is ignored and the host's next one asks again). NULL: always ack, tip 0. */
-    int (*may_ack)(void *ctx, const gz_sign_round_t *r, uint32_t *ack_tip);
+     * ack, with its tip in *ack_tip and its own leaf depth in *depth, the one
+     * the ack was judged with (both saved with the ack, in round_completed;
+     * *depth left at GZ_SIGN_DEPTH_UNKNOWN: none saved, and whatever follows
+     * the acked factory fails closed rather than guess one); 0 not to ack (the round is then
+     * Abandoned at its unfinished deadline); -1 not yet (nothing to judge
+     * from, such as no tip: the round_complete is ignored and the host's next
+     * one asks again). NULL: always ack, tip 0, no depth. */
+    int (*may_ack)(void *ctx, const gz_sign_round_t *r, uint32_t *ack_tip, uint8_t *depth);
     /* The node's guard record (journal.md 8.3) for the batch of every
      * round_started: 1 and *rec filled (type GZ_SIGN_REC_GUARD, bytes valid
      * until the call returns), or 0 for none. NULL: none (tests). */
@@ -470,6 +476,9 @@ struct gz_sign_round {
     uint16_t attempt;               /* record 7, for round_started */
     uint8_t old_epoch;              /* member: started with a key of an earlier epoch (S5): kept refused, never resumed */
     uint32_t ack_tip;               /* member: its tip when it acked (round_completed field 8) */
+    uint8_t has_ack_depth;          /* member: a depth was saved with its ack (round_completed field 12); 0: none,
+                                       and the node fails closed (fundslot.c) */
+    uint8_t ack_depth;              /* member: its own leaf depth the ack was judged with (gz_tree_may_ack) */
     uint8_t check_id[32];           /* record 4: the check this attempt follows */
     uint64_t budget_end_ms;         /* host: the signing budget's end (Unix ms; 0 none); memory only */
     uint8_t reported;               /* its outcome has gone to the lobby */

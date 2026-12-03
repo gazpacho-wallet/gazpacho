@@ -231,8 +231,9 @@ static void sg_exit_conditions(gz_tree_conditions_t *cond)
  * builder left in the slot, which a start does not restore and a second attempt overwrites (review B of
  * PR 52, M1). No tip yet (after a start, before the chain reports): not yet, so that the host's next
  * round_complete is judged (L4). */
-int gz_sg_may_ack(void *ctx, const gz_sign_round_t *r, uint32_t *ack_tip)
+int gz_sg_may_ack(void *ctx, const gz_sign_round_t *r, uint32_t *ack_tip, uint8_t *depth)
 {
+    (void)depth;
     gz_node_t *c = ctx;
     gz_tree_conditions_t cond;
     gz_tree_params_t prm;
