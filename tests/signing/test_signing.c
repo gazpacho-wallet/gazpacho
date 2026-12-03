@@ -2531,6 +2531,67 @@ static void test_bad_ack_rate(void)
     h_free(&h);
 }
 
+/* The host's round_abort to a member whose partial signatures are out (#123's S9; signing-round.md
+ * section 7, messages.md 7.9; review A of #133, L1, L2 and L4). In Signed, and holding the last tier's
+ * result before round_complete: Unfinished with why host abort, never Aborted, no abort sent back, and
+ * exactly one Retry to its lobby. Not the host's (another key's signature, or the host's on another
+ * link): nothing. Again, once Unfinished: nothing more. Not saved: after a restart the round is Signed
+ * again. */
+static void test_host_abort_after_partials(void)
+{
+    for (int held = 0; held < 2; held++) {
+        harness_t h;
+        uint8_t id[32], ab[512];
+        size_t len;
+        h_init(&h, 3);
+        CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
+        if (!held) {
+            flush_until(&h, 1, GZ_SIGN_MSG_PARTIALS, 1);
+        } else {
+            for (int guard = 0; h.nq && guard < 100000; guard++) {
+                const gz_sign_round_t *m = h_newest(&h, 1);
+                if (m && m->state == GZ_SIGN_ROUND_ACTIVE && m->tier_state[m->tier] == GZ_SIGN_TIER_DONE) break;
+                if (m && m->state != GZ_SIGN_ROUND_ACTIVE) break;
+                h_deliver(&h, 0, 0);
+            }
+        }
+        const gz_sign_round_t *m = h_newest(&h, 1);
+        CHECK(m && m->state == GZ_SIGN_ROUND_ACTIVE && m->ever_partial &&
+              m->tier_state[m->tier] == (held ? GZ_SIGN_TIER_DONE : GZ_SIGN_TIER_SIGNED));
+        if (!m) { h_free(&h); continue; }
+        memcpy(id, m->id, 32);
+        size_t aborts = h_count_kind(&h, 1, GZ_SIGN_MSG_ABORT), o0 = h.builder.m_n_outcomes[1];
+        /* signed by member 2, not the host: nothing */
+        len = make_abort(ab, id, 4, 2);
+        h_inject(&h, 0, 1, ab, len);
+        CHECK(h_find(&h, 1, id)->state == GZ_SIGN_ROUND_ACTIVE && h.builder.m_n_outcomes[1] == o0);
+        /* the host's, but on member 2's link: nothing */
+        len = make_abort(ab, id, 4, 0);
+        h_inject(&h, 2, 1, ab, len);
+        CHECK(h_find(&h, 1, id)->state == GZ_SIGN_ROUND_ACTIVE && h.builder.m_n_outcomes[1] == o0);
+        /* the host's, on its link: Unfinished, why host abort, nothing sent back, one Retry */
+        h_inject(&h, 0, 1, ab, len);
+        m = h_find(&h, 1, id);
+        CHECK(m->state == GZ_SIGN_ROUND_UNFINISHED && m->why == GZ_SIGN_WHY_HOST_ABORT);
+        CHECK(h_count_kind(&h, 1, GZ_SIGN_MSG_ABORT) == aborts);
+        CHECK(h.builder.m_n_outcomes[1] == o0 + 1 && o0 < 8 && h.builder.m_outcomes[1][o0] == GZ_SIGN_OUTCOME_RETRY &&
+              h.builder.m_released[1][o0] == 1);
+        for (int i = 0; i < m->def.n_items; i++) CHECK(m->secnonce_serial[i] == 0);
+        /* again: nothing more */
+        h_inject(&h, 0, 1, ab, len);
+        m = h_find(&h, 1, id);
+        CHECK(m->state == GZ_SIGN_ROUND_UNFINISHED && m->why == GZ_SIGN_WHY_HOST_ABORT && h.builder.m_n_outcomes[1] == o0 + 1 &&
+              h_count_kind(&h, 1, GZ_SIGN_MSG_ABORT) == aborts);
+        /* not saved: a restart finds it Signed (or holding its result) again, as before the abort */
+        if (!held) {
+            CHECK(h_restart(&h, 1) == GZ_OK);
+            m = h_find(&h, 1, id);
+            CHECK(m && m->state == GZ_SIGN_ROUND_ACTIVE && m->tier_state[m->tier] == GZ_SIGN_TIER_SIGNED);
+        }
+        h_free(&h);
+    }
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 3 && !strcmp(argv[1], "replay-seeds")) return replay_seeds(argv[2]);
@@ -2557,7 +2618,7 @@ int main(int argc, char **argv)
     SECTION("crashes", test_crashes());
     SECTION("restores", test_restores());
     SECTION("errors", (test_errors(), test_eviction_order(), test_restart_keeps_unfinished(), test_handoff_calls(), test_key_gone_mid_round(), test_abort_blame(), test_result_foreign_item(), test_proposal_scope(),
-                       test_blame_across_attempts(), test_deadline_abort(), test_proposal_too_long(), test_ack_signature(), test_acked_attempt_abandoned(), test_h11_member(), test_h11_unfinished(), test_h11_unparsable_inputs(), test_other_tree_on_unresolved(), test_released(),
+                       test_blame_across_attempts(), test_deadline_abort(), test_proposal_too_long(), test_ack_signature(), test_acked_attempt_abandoned(), test_h11_member(), test_h11_unfinished(), test_h11_unparsable_inputs(), test_other_tree_on_unresolved(), test_released(), test_host_abort_after_partials(),
                        test_message_scope(), test_early_partials(), test_bad_ack_rate(), test_revived_round_funding(), test_h11_same_tx(), test_h11_same_tx_unresolved(), test_h11_at_signing(), test_funding_inputs_cap(), test_many_rounds(g_quick ? 60 : 1000)));
     printf("  illegal-argument callbacks: %d\n", g_illegal);
     CHECK(g_illegal == 0);

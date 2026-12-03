@@ -2,6 +2,12 @@
 
 Specification draft 2, 2026-11-12, amended 2026-11-17 (BD: the binding moves to `ready`; the amendment is not itself reviewed). Status: draft 1 brought fully in line with `signing-round.md` and `safety-rule.md` draft 4 after the third, joint review (`docs/reviews/spec-review-3.md`). Draft 2 has not itself been reviewed. Written for slice 1 (form a factory on signet). It gives the exact encoding of every message of `signing-round.md` section 4 for the creation round, and the lobby's messages. Items marked **(open)** are listed at the end. Draft 1's "(prov.)" marks are gone: every one is now settled by `signing-round.md` draft 4. Values marked **proposed, owner to confirm** are Slice 1 choices the owner has not objected to and has not yet confirmed.
 
+## Changes, 2026-11-26: cancel reason 5
+
+| Change | Where |
+|---|---|
+| `cancel` reason 5, "the host could not fund it by the deadline": the start rule asked for a ready check at or after the deadline and the host's wallet was short, or could not tell. Before, such a lobby ended with reason 2 (the host's choice), which told members the host walked away. Pre-launch, no old client reads reason 2 for it (review B of #106, L-1). Vector M4 | 6.10, 11 |
+
 ## Changes, 2026-11-17: BD, the binding moves from `join` to `ready`
 
 **Naming.** BD is the binding decision of 2026-11-17, and BD1 to BD6 are its rules. The binding check called them K1 and K1-1 to K1-6; they were renamed so as not to clash with K1 of `docs/DECISIONS-WITHOUT-OWNER.md` (the chain lag limits) or with the journal's vectors J1 to J6.
@@ -479,7 +485,7 @@ Member with role 1: waits for `round_propose`, up to the terms' step timeout. Me
 
 | Type | Field | Size | Required |
 |---|---|---|---|
-| 2 | `reason` | `u16` | Yes. 1 deadline below the minimum, 2 host's choice, 3 signing failed within its time budget, 4 the funding did not confirm: the host's funding deadline passed, or a funding input was spent elsewhere and buried (step P4.5) |
+| 2 | `reason` | `u16` | Yes. 1 deadline below the minimum, 2 host's choice, 3 signing failed within its time budget, 4 the funding did not confirm: the host's funding deadline passed, or a funding input was spent elsewhere and buried (step P4.5), 5 the host could not fund it by the deadline: the start rule asked for a ready check at or after the deadline and the host's wallet was short, or could not tell (vector M4) |
 | 240 | `sig` | 64 | Yes. Host's long-term key |
 
 Ends the lobby. Signed so that a member's history can show the host's own reason. The member saves the end, erases any secret nonces, and keeps every round identifier it saved (they stay refused). Duplicate: ignore.
@@ -736,7 +742,7 @@ An unknown code is read as "other". Codes are listed, not open-ended, so that a 
 | Member's state | On a host's `round_abort` |
 |---|---|
 | No partial signature sent in this round | Erase secret nonces; Aborted; the identifier stays refused |
-| A partial signature sent | Record it, change nothing: Unfinished (`signing-round.md` section 7). For creation the member keeps watching the funding txid and every input outpoint of `funding_tx` (`signing-round.md` section 12.1). If one of those inputs is spent by another buried transaction, the funding can never exist and the round is **Dead**; if the unfinished deadline passes first, it is **Abandoned** |
+| A partial signature sent | Signed (partial signatures out, the tier result not come), or the last tier's result held and `round_complete` not come: **Unfinished at once**, as the step timeout would make it later (`signing-round.md` section 7). Never Aborted; no abort is sent back; the lobby hears Retry once. This Unfinished is not saved, as the step timeout's is not: after a restart the round is Signed again and sends `round_status_request`, which the host answers with this `round_abort` (H12), or the step timeout makes it Unfinished. Already Unfinished: nothing changes (its reason stays). For creation the member keeps watching the funding txid and every input outpoint of `funding_tx` (`signing-round.md` section 12.1). If one of those inputs is spent by another buried transaction, the funding can never exist and the round is **Dead**; if the unfinished deadline passes first, it is **Abandoned** |
 | Acked (Complete or Awaiting funding), its funding not yet seen | Recorded (saved with the round, so it is acted on once, also after a restart); the round **stays Awaiting funding**, with its own exits (`signing-round.md` section 7: buried → Live, funding deadline from the ack's tip → Abandoned, an input spent elsewhere and buried → Dead). The host gave this attempt up (another member withheld its ack, `signing-round.md` section 10), so the member's lobby leaves Funding for this check, once, and takes the host's next one: an unresolved attempt of the same lobby does not block the next (`safety-rule.md` C10). Before signing that next attempt, the member checks H11 itself: its funding spends an input of this one's (reason 6 otherwise; `safety-rule.md` C10). An abort for a round no longer held in memory is not acted on. It is not checked here: an evicted round keeps no host key in the signing engine (the lobby keeps one, but the engine does not ask it), and the round's funding deadline ends it. The consequence is liveness only, and rare: the member's lobby stays in Funding for this check, and the host may blame and drop the member from its next attempt. This replaces "never Unfinished" (review A of PR 81) for this case |
 
 The host, on a member's `round_abort`: removes the member from the attempt and runs a new attempt within the signing budget, on a new funding outpoint if any partial signature was released. Duplicates: ignore.
@@ -927,6 +933,16 @@ fd0400 fd0113                TLV 1024, length 275: M1 without its type and tag
 
 M2's two parts are 65,134 and 11,934 bytes through the adapter. `supported_factory_protocols` naming only our id is 40 bytes: `8020 0002 fd0200 20 c3a082d0…61c842f1`.
 
+**M4. The host's `cancel` of T1's lobby with reason 5**, the host could not fund it by the deadline (6.10). Signed by the host's test key; 110 bytes:
+
+```
+signed hash = e3b33a2a4d8309214228413c8639024f972669984f877500f67cf9bed5a0c6a7
+ce37 677a6601 0022 75e970b6d95c7de97bf35f67033e2c9f55de1ea54beecb8431419659f0a424f2
+0202 0005
+f040 82dd1591760bcd62361b9608ac5e7cd35901f41ba229b2efb4890409d1856c7bd2
+     1470570b9fcdd2aa050d1c79b1d253971d3d9371581f6009aa705d395aaf38
+```
+
 ## 12. Tests
 
 Decoders are generated from the tables in this document (`DESIGN.md` section 8), and every decoder is fuzzed.
@@ -973,7 +989,7 @@ Decoders are generated from the tables in this document (`DESIGN.md` section 8),
 31. A second `round_all_nonces` with one nonce changed: rejected, kept as evidence. The member's own nonce changed: abort reason 5.
 32. A member sends two validly signed different nonces for one item: the host removes it and the evidence verifies with a separate checker.
 33. A bad partial signature: the host names that member; the evidence verifies; an honest member cannot be framed.
-34. `round_abort` sent to a member after it sent partial signatures: no state change.
+34. `round_abort` sent to a member after it sent partial signatures: in Signed, or holding the last tier's result before `round_complete`, the round becomes Unfinished (never Aborted), with no abort sent back and exactly one Retry to the lobby; in Unfinished nothing changes and its reason stays; an abort not signed by the host, signed by another key, or on another link changes nothing.
 35. A host that never sends `round_complete`, or never funds: the member loses nothing and stays watching; at the unfinished or funding deadline the round is Abandoned; when an input of `funding_tx` is spent elsewhere and buried, the round is Dead. Neither blocks the next attempt (C10).
 36. The host funds before every ack: caught by the simulator's H1 invariant. An ack with a wrong `held_digest`: the host does not count it.
 37. Each proposal parameter of 7.2 changed in turn on one member's copy (end height, anchors, fee, delay, one node hash, fixed levels, K, layer step and states, funding amount, funding script, funding transaction): the member's identifier differs, or its check refuses, before any partial signature. A proposal carrying record 26: refused.

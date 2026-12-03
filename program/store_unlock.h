@@ -82,13 +82,6 @@ int gzp_wallet_seed(gzp_wallet_t *w, uint8_t seed[64]);
  * missing start counter is then told in softer words, never hidden. It changes
  * nothing that is done: the start is 6.3 step 0's restore (storage 7.4). */
 int gzp_wallet_setup_interrupted(const gzp_wallet_t *w);
-/* The transport's static key (stand-in until P8 derives per-member keys):
- * derived from the seed and this network, so it lives behind the key file
- * and survives a restore from the words. A secp256k1 secret (the caller
- * wipes it). 0, or -1. */
-int gzp_wallet_transport_key(gzp_wallet_t *w, int (*valid)(const uint8_t key[32], void *ctx), void *ctx,
-                             uint8_t out[32]);
-
 /* The wallet port's change mark (wport.h, M-3 of the review of PR 91): the
  * lowest change index never handed out, sealed with the vault in change.gzm
  * (the start counter's seal), replaced atomically and synced. read: 0 and the

@@ -4807,6 +4807,145 @@ static void test_funds_auto_start(void)
     w_free(3);
 }
 
+/* A tip event to node n at this height: the funds recheck's trigger. */
+static void w_tip(int n, uint32_t height)
+{
+    gz_event_t ev;
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_CHAIN;
+    ev.u.chain.kind = GZ_CHAIN_NEW_TIP;
+    ev.u.chain.height = height;
+    CHECK(w_event(n, &ev) == GZ_OK);
+}
+
+/* Review B of #55, second pass, M-2: a lobby that waits for the host's funds when its
+ * deadline comes ends there, cancel reason 5, the host could not fund it by the deadline
+ * (messages.md 6.10; review B of #106, L-1). It ends in the deadline second itself, not a
+ * second later (L-2, mutant funds-deadline-strict). No ready check starts later when the
+ * coins come back: a factory never starts after the date its members agreed it would start by. */
+static void test_funds_blocked_past_deadline(void)
+{
+    terms_t t;
+    char id[GZ_LOCAL_ID_MAX + 1], aid[GZ_LOCAL_ID_MAX + 8];
+    wview_t *w;
+    gz_bytes_t v;
+    w_world(3, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    make_terms(&t, 3, 3, 0);                                       /* its deadline is ten minutes away */
+    CHECK(host_open(&t, 0) == 200 && slot(0, &t));
+    if (!slot(0, &t)) { w_free(3); return; }
+    snprintf(id, sizeof id, "%s", lid(0, &t));
+    snprintf(aid, sizeof aid, "att_%s", id + 4);
+    FUNDS[0] = 1;                                                  /* the coins dropped since the open */
+    for (int n = 1; n <= 3; n++) CHECK(member_join(n, &t) == 200);
+    w_run(4000, 100);
+    CHECK(host_ready(&t) == 3 && host_state(&t) == GZ_LOBBY_OPEN && slot(0, &t)->funds_blocked);   /* before its deadline */
+    {
+        uint64_t dl_ms = (uint64_t)slot(0, &t)->lobby.h.terms.deadline * 1000;
+        uint64_t to = dl_ms - 1000;                                /* a second before the deadline */
+        CHECK(dl_ms > NOW + 2000 && (to - NOW) % 100 == 0);
+        w_run((to - NOW) / 1000 * 1000, 1000);
+        w_run(to - NOW, 100);                                      /* exactly there, no step past it */
+        CHECK(NOW == to);
+        CHECK(host_state(&t) == GZ_LOBBY_OPEN && slot(0, &t)->funds_blocked);
+        w_run(1500, 100);                                          /* the deadline second itself, still short: it ends */
+    }
+    CHECK(host_state(&t) == -1 && h_records_of(&N[0], GZ_REC_FREEZE) == 0);
+    w = view_of(0, GZ_VIEW_HOST_LOBBY, id);
+    CHECK(w && vf8(w, GZ_VHL_STAGE) == GZ_LOBBY_CANCELLED && vf(w, GZ_VHL_END_REASON, &v) && gz_get_u16(v.data) == 5);
+    w = view_of(0, GZ_VIEW_ATTENTION, aid);
+    CHECK(!w || w->gone);
+    FUNDS[0] = 0;                                                  /* the coins come back: nothing starts */
+    w_tip(0, 1001);
+    w_run(2000, 100);
+    CHECK(host_state(&t) == -1 && h_records_of(&N[0], GZ_REC_FREEZE) == 0);
+    no_errors(3);
+    w_free(3);
+}
+
+/* ... and its Low: the wait for funds ends when the rule stops asking for a start. A pause,
+ * then a member leaving below the target: each time funds_blocked and host_funds_short
+ * clear, and a tip asks the wallet nothing. */
+static void test_funds_blocked_clears(void)
+{
+    terms_t t;
+    char aid[GZ_LOCAL_ID_MAX + 8];
+    wview_t *w;
+    w_world(3, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    make_terms(&t, 3, 3, 3805);
+    CHECK(host_open(&t, 0) == 200 && slot(0, &t));
+    if (!slot(0, &t)) { w_free(3); return; }
+    snprintf(aid, sizeof aid, "att_%s", lid(0, &t) + 4);
+    FUNDS[0] = 1;
+    for (int n = 1; n <= 3; n++) CHECK(member_join(n, &t) == 200);
+    w_run(4000, 100);
+    CHECK(host_ready(&t) == 3 && host_state(&t) == GZ_LOBBY_OPEN && slot(0, &t)->funds_blocked);
+    w = view_of(0, GZ_VIEW_ATTENTION, aid);
+    CHECK(w && !w->gone && vf8(w, GZ_VAT_CODE) == GZ_ATT_HOST_FUNDS_SHORT);
+    /* the host pauses: no start is asked for, so nothing waits for funds */
+    CHECK(w_pause(0, 1, "FundsBlockPauseOn1") == 200);
+    w_run(1000, 100);
+    CHECK(host_state(&t) == GZ_LOBBY_OPEN && !slot(0, &t)->funds_blocked);
+    w = view_of(0, GZ_VIEW_ATTENTION, aid);
+    CHECK(w && w->gone);
+    FUNDS_ASKED[0] = 0;
+    w_tip(0, 1001);
+    w_run(500, 100);
+    CHECK(FUNDS_ASKED[0] == 0);
+    /* resumed, the target asks again and waits again */
+    CHECK(w_pause(0, 0, "FundsBlockPauseOff") == 200);
+    w_run(1000, 100);
+    CHECK(host_state(&t) == GZ_LOBBY_OPEN && slot(0, &t)->funds_blocked && FUNDS_ASKED[0] != 0);
+    w = view_of(0, GZ_VIEW_ATTENTION, aid);
+    CHECK(w && !w->gone && vf8(w, GZ_VAT_CODE) == GZ_ATT_HOST_FUNDS_SHORT);
+    /* a member leaves: below the target before the deadline, the rule waits */
+    {
+        h_arg_t s3[1] = {{12, t.scope, 32}};
+        CHECK(w_req(3, GZ_CMD_LOBBY_LEAVE, "FundsBlockLeave001", "/api/v1/lobbies/x/leave", 1, s3, 1) == 200);
+    }
+    w_run(2000, 100);
+    CHECK(host_state(&t) == GZ_LOBBY_OPEN && host_ready(&t) == 2 && !slot(0, &t)->funds_blocked);
+    w = view_of(0, GZ_VIEW_ATTENTION, aid);
+    CHECK(w && w->gone);
+    FUNDS_ASKED[0] = 0;
+    w_tip(0, 1002);
+    w_run(500, 100);
+    CHECK(FUNDS_ASKED[0] == 0 && host_state(&t) == GZ_LOBBY_OPEN);
+    no_errors(3);
+    w_free(3);
+}
+
+/* The wait for funds also ends when the funds come back but no ready check can start: the host's
+ * key will not sign the check, so the lobby stays Open with a start still due. Only the funds
+ * answer itself clears the wait then (ls_funds_ok; mutant funds-blocked-never-cleared): the
+ * attention item host_funds_short goes, and the lobby waits for its key, not for coins. */
+static void test_funds_ok_without_start(void)
+{
+    terms_t t;
+    char aid[GZ_LOCAL_ID_MAX + 8];
+    wview_t *w;
+    w_world(3, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    make_terms(&t, 3, 3, 3807);
+    CHECK(host_open(&t, 0) == 200 && slot(0, &t));
+    if (!slot(0, &t)) { w_free(3); return; }
+    snprintf(aid, sizeof aid, "att_%s", lid(0, &t) + 4);
+    FUNDS[0] = 1;
+    for (int n = 1; n <= 3; n++) CHECK(member_join(n, &t) == 200);
+    w_run(4000, 100);
+    CHECK(host_ready(&t) == 3 && host_state(&t) == GZ_LOBBY_OPEN && slot(0, &t)->funds_blocked);
+    w = view_of(0, GZ_VIEW_ATTENTION, aid);
+    CHECK(w && !w->gone && vf8(w, GZ_VAT_CODE) == GZ_ATT_HOST_FUNDS_SHORT);
+    FUNDS[0] = 0;                                                  /* the coins are back ... */
+    SIGN_FAIL[0] = 1;                                              /* ... but the host's key will not sign */
+    w_tip(0, 1001);
+    w_run(1000, 100);
+    SIGN_FAIL[0] = 0;
+    CHECK(host_state(&t) == GZ_LOBBY_OPEN && h_records_of(&N[0], GZ_REC_FREEZE) == 0);   /* no check started */
+    CHECK(slot(0, &t) && !slot(0, &t)->funds_blocked);
+    w = view_of(0, GZ_VIEW_ATTENTION, aid);
+    CHECK(w && w->gone);
+    w_free(3);
+}
+
 /* Review B of #98: the host's factory key is the pair's second key (key_index + 1), never the first, which
  * is its contribution role's index (mutant ls-factory-key-is-contribution). */
 static void test_k1_host_factory_index(void)
@@ -5340,13 +5479,73 @@ static void test_exposure_rotation_letgo(void)
     w_free(1);
 }
 
+/* A round_abort for round `id` under `scope` (reason 4: the attempt ended), signed with `kp` (NULL: no
+ * signature), as received by node n's signing engine on the link (local, remote); its actions in *l. */
+static gz_status_t ha_deliver(int n, const uint8_t id[32], const uint8_t scope[32], const secp256k1_keypair *kp,
+                              const uint8_t local[33], const uint8_t remote[33], gz_action_list_t *l)
+{
+    static uint8_t rec[256];
+    uint8_t d[32], sig[64], why[2] = {0, 4};
+    gz_rmsg_wr_t w;
+    gz_event_t ev;
+    gz_rmsg_wr_init(&w, rec, sizeof rec);
+    gz_rmsg_put(&w, 2, id, 32);
+    gz_rmsg_put(&w, 4, why, 2);
+    if (kp) {
+        gz_rmsg_hash(GZ_SIGN_MSG_ABORT, scope, w.p, w.n, d);
+        if (secp256k1_schnorrsig_sign32(TCTX, sig, d, kp, NULL) != 1) return GZ_ERR_BUG;
+        gz_rmsg_put(&w, GZ_RMSG_SIG_TYPE, sig, 64);
+    }
+    if (!gz_rmsg_wr_ok(&w)) return GZ_ERR_BUG;
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_MESSAGE_RECEIVED;
+    memcpy(ev.u.message.link.local.key, local, 33);
+    memcpy(ev.u.message.link.remote.key, remote, 33);
+    ev.u.message.kind = GZ_SIGN_MSG_ABORT;
+    memcpy(ev.u.message.scope, scope, 32);
+    ev.u.message.records.data = rec;
+    ev.u.message.records.len = w.n;
+    gz_action_list_init(l, N[n].slots, GZ_NODE_LIST_ACTIONS, N[n].bytes, GZ_NODE_LIST_BYTES);
+    return gz_sign_handle(N[n].n->sign, &ev, l);
+}
+
+/* The round_abort messages among the actions. */
+static size_t ha_aborts(const gz_action_list_t *l)
+{
+    size_t k = 0;
+    for (size_t i = 0; i < l->count; i++) k += l->slots[i].kind == GZ_ACTION_SEND && l->slots[i].u.send.kind == GZ_SIGN_MSG_ABORT;
+    return k;
+}
+
+/* A held member round of node c's engine in slot `slot`: round id bytes `id`, participant 0's key `hpub`,
+ * the member's `mpub`, in `state`, its one tier in `tier_state`, partial signatures out, why `why`. */
+static gz_sign_round_t *ha_round(gz_node_t *c, int slot, uint8_t id, const uint8_t hpub[33], const uint8_t mpub[33],
+                                 const uint8_t scope[32], uint8_t state, uint8_t tier_state, uint8_t why)
+{
+    gz_sign_round_t *r = &c->sign->rounds[slot];
+    memset(r, 0, sizeof *r);
+    r->state = state; r->ever_partial = 1; r->why = why;
+    r->def.n_tiers = 1; r->tier = 0; r->tier_state[0] = tier_state;
+    r->def.n_participants = 2; r->me = 1;
+    memcpy(r->def.participants[0].contribution_key, hpub, 33);
+    memcpy(r->def.participants[1].contribution_key, mpub, 33);
+    memset(r->id, id, 32);
+    memcpy(r->def.outer_digest, scope, 32);
+    memset(r->def.funding_txid, (uint8_t)(id + 0x20), 32);
+    return r;
+}
+
 /* #123's S9 on regtest: the host cancels attempt 1 at its last partial signatures and sends each
  * member its signed round_abort. A member holding the round Signed (its partial signatures for the
- * last tier out, the result not come) makes it Unfinished then (signing-round.md section 7), so
- * that the funding engine follows its funding inputs from the next tip, and the burial of attempt
- * 2's funding, which spends attempt 1's input 0, makes attempt 1 Dead (C4(d)). Before, the abort
- * changed nothing in Signed: the round stayed Active until the step timeout, past the burial, and
- * no exposure of an Active round is followed, so attempt 1 never became Dead. */
+ * last tier out, the result not come) makes it Unfinished then (signing-round.md section 7;
+ * messages.md 7.9), with no abort sent back and one Retry to its lobby, so that the funding engine
+ * follows its funding inputs from the next tip, and the burial of attempt 2's funding, which spends
+ * attempt 1's input 0, makes attempt 1 Dead (C4(d)). Before, the abort changed nothing in Signed:
+ * the round stayed Active until the step timeout, past the burial, and no exposure of an Active
+ * round is followed, so attempt 1 never became Dead. An abort without the host's signature, with
+ * another key's, or on another link changes nothing; nor does one to a round already Unfinished
+ * (its reason stays). One to a member that holds the last tier's result, round_complete not come,
+ * is the same as in Signed (review A of #133, L4). */
 static void test_exposure_host_abort_signed(void)
 {
     w_reset();
@@ -5356,58 +5555,56 @@ static void test_exposure_host_abort_signed(void)
     gz_node_t *c = N[1].n;
     CHECK(c->sign_on && c->fund_on);
     if (!c->sign_on || !c->fund_on) { w_free(1); return; }
-    /* the host's contribution key (participant 0), which signs its round_abort */
-    secp256k1_keypair kp;
+    /* the host's contribution key (participant 0), which signs its round_abort; another key */
+    secp256k1_keypair kp, kx;
     secp256k1_xonly_pubkey xk;
-    uint8_t hsec[32], hpub[33], mpub[33], scope[32], in[1][36];
+    uint8_t hsec[32], xsec[32], hpub[33], mpub[33], opub[33], scope[32], in[1][36];
     memset(hsec, 0x4b, 32);
+    memset(xsec, 0x4c, 32);
     CHECK(secp256k1_keypair_create(TCTX, &kp, hsec) == 1 && secp256k1_keypair_xonly_pub(TCTX, &xk, NULL, &kp) == 1);
+    CHECK(secp256k1_keypair_create(TCTX, &kx, xsec) == 1);
     hpub[0] = 2;
     CHECK(secp256k1_xonly_pubkey_serialize(TCTX, hpub + 1, &xk) == 1);
     memset(mpub, 0x5c, 33); mpub[0] = 3;
+    memset(opub, 0x5d, 33); opub[0] = 2;
     memset(scope, 0x3d, 32);
     memset(in[0], 0x5e, 36); in[0][32] = in[0][33] = in[0][34] = in[0][35] = 0;
     size_t n0 = c->sign->n_exposures;
+    gz_action_list_t l;
+    uint64_t lost = c->sg_lost;   /* the lobby's outcomes: no lobby holds this scope, so each is counted here */
     /* attempt 1, held: Signed in its last tier, the exposure saved with its funding's input 0 */
-    gz_sign_round_t *r = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 1];
-    memset(r, 0, sizeof *r);
-    r->state = GZ_SIGN_ROUND_ACTIVE; r->ever_partial = 1;
-    r->def.n_tiers = 1; r->tier = 0; r->tier_state[0] = GZ_SIGN_TIER_SIGNED;
-    r->def.n_participants = 2; r->me = 1;
-    memcpy(r->def.participants[0].contribution_key, hpub, 33);
-    memcpy(r->def.participants[1].contribution_key, mpub, 33);
-    memset(r->id, 0xd9, 32);
-    memcpy(r->def.outer_digest, scope, 32);
-    memset(r->def.funding_txid, 0xf9, 32); r->def.funding_vout = 0;
+    gz_sign_round_t *r = ha_round(c, GZ_SIGN_MAX_ROUNDS - 1, 0xd9, hpub, mpub, scope, GZ_SIGN_ROUND_ACTIVE, GZ_SIGN_TIER_SIGNED, 0);
     r->n_fin = 1; memcpy(r->fin[0], in[0], 36);
     ex_forge(c, n0, GZ_SIGN_ROUND_FREE, 0xd9, 0xf9, (const uint8_t (*)[36])in, 1);
     c->sign->exposed[n0].has_scope = 1; memcpy(c->sign->exposed[n0].scope, scope, 32);
     c->sign->n_exposures = n0 + 1;
     ex_tip(1300);
     CHECK(!ex_followed(c, 0xf9));                                      /* Active: its result may still come */
-    /* the host's signed round_abort (reason 4: the attempt ended), on the round's own link */
-    uint8_t rec[256], d[32], sig[64], why[2] = {0, 4};
-    gz_rmsg_wr_t w;
-    gz_rmsg_wr_init(&w, rec, sizeof rec);
-    gz_rmsg_put(&w, 2, r->id, 32);
-    gz_rmsg_put(&w, 4, why, 2);
-    gz_rmsg_hash(GZ_SIGN_MSG_ABORT, scope, w.p, w.n, d);
-    CHECK(secp256k1_schnorrsig_sign32(TCTX, sig, d, &kp, NULL) == 1);
-    gz_rmsg_put(&w, GZ_RMSG_SIG_TYPE, sig, 64);
-    CHECK(gz_rmsg_wr_ok(&w));
-    gz_event_t ev;
-    gz_action_list_t l;
-    memset(&ev, 0, sizeof ev);
-    ev.kind = GZ_EVENT_MESSAGE_RECEIVED;
-    memcpy(ev.u.message.link.local.key, mpub, 33);
-    memcpy(ev.u.message.link.remote.key, hpub, 33);
-    ev.u.message.kind = GZ_SIGN_MSG_ABORT;
-    memcpy(ev.u.message.scope, scope, 32);
-    ev.u.message.records.data = rec;
-    ev.u.message.records.len = w.n;
-    gz_action_list_init(&l, N[1].slots, GZ_NODE_LIST_ACTIONS, N[1].bytes, GZ_NODE_LIST_BYTES);
-    CHECK(gz_sign_handle(c->sign, &ev, &l) == GZ_OK);
+    /* not the host's: no signature, another key's signature, or the host's on another link */
+    CHECK(ha_deliver(1, r->id, scope, NULL, mpub, hpub, &l) == GZ_OK);
+    CHECK(r->state == GZ_SIGN_ROUND_ACTIVE && r->why == 0 && ha_aborts(&l) == 0 && c->sg_lost == lost);
+    CHECK(ha_deliver(1, r->id, scope, &kx, mpub, hpub, &l) == GZ_OK);
+    CHECK(r->state == GZ_SIGN_ROUND_ACTIVE && r->why == 0 && ha_aborts(&l) == 0 && c->sg_lost == lost);
+    CHECK(ha_deliver(1, r->id, scope, &kp, mpub, opub, &l) == GZ_OK);
+    CHECK(r->state == GZ_SIGN_ROUND_ACTIVE && r->why == 0 && ha_aborts(&l) == 0 && c->sg_lost == lost);
+    /* the host's signed round_abort on the round's own link: Unfinished, nothing sent back, one Retry */
+    CHECK(ha_deliver(1, r->id, scope, &kp, mpub, hpub, &l) == GZ_OK);
     CHECK(r->state == GZ_SIGN_ROUND_UNFINISHED && r->why == GZ_SIGN_WHY_HOST_ABORT);   /* never Aborted */
+    CHECK(ha_aborts(&l) == 0 && c->sg_lost == lost + 1);
+    /* again: nothing more */
+    CHECK(ha_deliver(1, r->id, scope, &kp, mpub, hpub, &l) == GZ_OK);
+    CHECK(r->state == GZ_SIGN_ROUND_UNFINISHED && r->why == GZ_SIGN_WHY_HOST_ABORT && ha_aborts(&l) == 0 && c->sg_lost == lost + 1);
+    /* a round already Unfinished (the step timeout): its reason stays, nothing sent, no Retry */
+    gz_sign_round_t *u = ha_round(c, GZ_SIGN_MAX_ROUNDS - 2, 0xda, hpub, mpub, scope, GZ_SIGN_ROUND_UNFINISHED, GZ_SIGN_TIER_SIGNED,
+                                  GZ_SIGN_WHY_DEADLINE);
+    CHECK(ha_deliver(1, u->id, scope, &kp, mpub, hpub, &l) == GZ_OK);
+    CHECK(u->state == GZ_SIGN_ROUND_UNFINISHED && u->why == GZ_SIGN_WHY_DEADLINE && ha_aborts(&l) == 0 && c->sg_lost == lost + 1);
+    /* the last tier's result held, round_complete not come: as in Signed */
+    gz_sign_round_t *h = ha_round(c, GZ_SIGN_MAX_ROUNDS - 3, 0xdb, hpub, mpub, scope, GZ_SIGN_ROUND_ACTIVE, GZ_SIGN_TIER_DONE, 0);
+    CHECK(ha_deliver(1, h->id, scope, &kp, mpub, hpub, &l) == GZ_OK);
+    CHECK(h->state == GZ_SIGN_ROUND_UNFINISHED && h->why == GZ_SIGN_WHY_HOST_ABORT && ha_aborts(&l) == 0 && c->sg_lost == lost + 2);
+    memset(u, 0, sizeof *u);
+    memset(h, 0, sizeof *h);
     ex_tip(1301);                                                      /* followed from the next tip */
     CHECK(ex_followed(c, 0xf9));
     /* attempt 2's funding spends input 0: buried, attempt 1 is reported Dead */
@@ -5967,6 +6164,9 @@ int main(int argc, char **argv)
     test_set_aside_zero();
     test_funds_no_wallet_start();
     test_funds_auto_start();
+    test_funds_blocked_past_deadline();
+    test_funds_blocked_clears();
+    test_funds_ok_without_start();
     test_two_lobbies();
     test_cancel_and_tombstone();
     test_refusals();

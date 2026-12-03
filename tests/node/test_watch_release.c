@@ -85,7 +85,7 @@ int main(void)
     CHECK(gz_watch_mask(c, &e) == (1u << ENG_TEST1));
     /* Shared by two engines: the entry stays until the last lets go. */
     a = watch_tx(2);
-    CHECK(gz_watch_note(c, &a, ENG_TEST1) == 0);    /* already watched: nothing new goes out */
+    CHECK(gz_watch_note(c, &a, ENG_TEST1) == 1);    /* already watched: asked again (7.2, N1) */
     a = unwatch_tx(2);
     CHECK(gz_watch_unnote(c, &a, ENG_TEST0) == 0);
     e = report(2);

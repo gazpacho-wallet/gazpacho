@@ -12,7 +12,7 @@ role-ignored	program/keys.c	k->lobby_branch = host ? GZP_KEYS_BRANCH_HOST_LOBBY 
 role-host-on-1	program/keys.c	k->lobby_branch = host ? GZP_KEYS_BRANCH_HOST_LOBBY : GZP_KEYS_BRANCH_LOBBY;	k->lobby_branch = host ? GZP_KEYS_BRANCH_HOST : GZP_KEYS_BRANCH_LOBBY;
 init-skip-host-lobby-branch	program/keys.c	    gzw_wipe(&x, sizeof x);\n    if (!walk(k, path, 3, &x, err)) goto out;	    gzw_wipe(&x, sizeof x);\n    (void)walk(k, path, 3, &x, err);	2
 main-role	program/main.c	gzp_keys_set_role(&keys, opt.role == GZP_ROLE_HOST, opt.member_signing == 0);	gzp_keys_set_role(&keys, 0, opt.member_signing == 0);
-host-branch	program/keys.c	branch_path(k, GZP_KEYS_BRANCH_HOST, path);\n    if (!walk(k, path, 3, &parent	branch_path(k, GZP_KEYS_BRANCH_LOBBY, path);\n    if (!walk(k, path, 3, &parent
+host-branch	program/keys.c	first_valid(k, GZP_KEYS_BRANCH_HOST, sec	first_valid(k, GZP_KEYS_BRANCH_LOBBY, sec
 init-checks-host-branch-twice	program/keys.c	branch_path(k, GZP_KEYS_BRANCH_LOBBY, path);\n    if (!walk(k, path, 3, &x, err)) goto out;	branch_path(k, GZP_KEYS_BRANCH_HOST, path);\n    if (!walk(k, path, 3, &x, err)) goto out;
 epoch-unhardened	program/keys.c	path[3] = epoch | H;	path[3] = epoch;	1
 index-unhardened	program/keys.c	path[4] = index | H;	path[4] = index;
@@ -31,7 +31,7 @@ pub-wipe	program/keys.c	    gzw_wipe(&p, sizeof p);\n    return 1;	    return 1;
 host-skip-two	program/keys.c	for (i = 0; i < GZP_KEYS_INDEX_LIMIT; i++) {	for (i = 0; i < GZP_KEYS_INDEX_LIMIT; i += 2) {
 host-k-out	program/keys.c	if (ok && k_out) *k_out = i;	if (ok && k_out) *k_out = 0;
 host-no-wipe-parent	program/keys.c	    gzw_wipe(&parent, sizeof parent);\n    gzw_wipe(&x, sizeof x);\n    if (!ok) zero_out	    gzw_wipe(&x, sizeof x);\n    if (!ok) zero_out
-host-no-zero-fail	program/keys.c	    gzw_wipe(&x, sizeof x);\n    if (!ok) zero_out(sec, pub);\n    return ok;\n}\n\nint gzp_keys_init(	    gzw_wipe(&x, sizeof x);\n    return ok;\n}\n\nint gzp_keys_init(
+host-no-zero-fail	program/keys.c	    gzw_wipe(&x, sizeof x);\n    if (!ok) zero_out(sec, pub);\n    return ok;\n}\n\nint gzp_keys_host(	    gzw_wipe(&x, sizeof x);\n    return ok;\n}\n\nint gzp_keys_host(
 init-skip-lobby-branch	program/keys.c	    if (!walk(k, path, 3, &x, err)) goto out;\n    branch_path(k, GZP_KEYS_BRANCH_HOST	    (void)walk(k, path, 3, &x, err);\n    branch_path(k, GZP_KEYS_BRANCH_HOST	1
 init-skip-host-branch	program/keys.c	    gzw_wipe(&x, sizeof x);\n    if (!walk(k, path, 3, &x, err)) goto out;	    gzw_wipe(&x, sizeof x);\n    (void)walk(k, path, 3, &x, err);	1
 init-unusable	program/keys.c	if (err && err->why == GZP_KEYS_INVALID_CHILD) err->why = GZP_KEYS_UNUSABLE;	(void)0;
@@ -141,6 +141,12 @@ exec-pub-range	program/executor.c	    if (index >= 0x80000000u) {\n        memse
 #     2^31 or more gets no key from the key port's epoch policy, with or
 #     without port_pub's own refusal. T13 step 10 shows both. The refusals
 #     stay as a second line; PR #87 adds the core's bound at load.
+# Crypto review of #53, M1: a member's process key on its own branch 3'; no lobby key at index 0.
+process-branch	program/keys.c	first_valid(k, GZP_KEYS_BRANCH_PROCESS, sec	first_valid(k, GZP_KEYS_BRANCH_HOST, sec
+process-lobby-zero	program/keys.c	return first_valid(k, GZP_KEYS_BRANCH_PROCESS, sec, pub, NULL, err);	return lobby_raw(k, 0, 0, sec, pub, err);
+process-on-host	program/keys.c	if (!k || k->lobby_branch != GZP_KEYS_BRANCH_LOBBY) {	if (!k) {
+lobby-index-zero	program/keys.c	if (index == 0) { /* no lobby	if (0) { /* no lobby
+lobby-index-zero-no-zero	program/keys.c	if (index == 0) { /* no lobby's key: pairs start at (1, 2) (crypto review of #53, M1) */\n        zero_out(sec, pub);\n	if (index == 0) { /* no lobby's key: pairs start at (1, 2) (crypto review of #53, M1) */\n
 # B25: a join ready's one-shot grant for its own slot's factory key (keys.md 7).
 grant-any-scope	program/keys.c	if (!k->slots[i].used || memcmp(k->slots[i].scope, k->join_scope, 32) ||	if (!k->slots[i].used ||
 grant-not-fresh	program/keys.c	k->slots[i].index <= k->join_floor	k->slots[i].index < 1

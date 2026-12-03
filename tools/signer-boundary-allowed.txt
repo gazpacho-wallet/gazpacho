@@ -28,24 +28,20 @@ tests/signing/world.h	secp256k1_keypair_create	6
 # ---- END S3
 
 # ---- BEGIN S4/S5, must move to signer/ (review A of #71, re-review).
-# program/main.c: wallet_open, which derived the master key from the words a second time,
-# is gone with #53 (P8): keys_open asks program/keys.c, the derivation layer the signer will
-# wrap (signer.md S2); keys.c moves into signer/ at S4. program/keys_standin.c: the STAND-IN
-# seed source turns its words into the seed until #54's storage gives it through unlock.h.
-# (Original note on wallet_open:)
-# program/main.c: wallet_open derives the master key from the words outside
-# the signer to check the first receive address, a second path from the words
-# to the master key. At S4 (S5 for the funding wallet) the check becomes a
-# signer call, or is dropped: gzw_bip32_master and gzw_phrase_to_seed go.
-# Its secp256k1_ec_seckey_verify is key_ok's check of the transport key, which
-# goes with S4's ECDH move.
-# program/unlock_standin.c: the stand-in unlock turns the words into the seed
-# outside the signer. At S4 the signer reads the seed only through its seed
-# source and does this step itself.
+# program/main.c: wallet_open, a second path from the words to the master key, is gone
+# with #53 (P8): keys_open asks program/keys.c, the derivation layer the signer will wrap
+# (signer.md S2), over the unlocked seed (unlock.h's seed()); keys.c moves into signer/
+# at S4. key_ok went with #54's vault transport key: the transport's key is the host
+# key or a member's process key, both from keys.c. program/keys_standin.c: the test
+# build's stand-in seed source for the unit tests.
+# program/store_unlock.c (PR 54, B3, in place of program/unlock_standin.c and
+# main.c's own use): set-up turns the words into the seed for the storage
+# layer outside the signer: the seed source; reasoned exemption until 1.0.0's
+# separate signer process.
 program/keys.c	gzw_bip32_child_priv	2
 program/keys.c	gzw_bip32_master	1
 program/keys_standin.c	gzw_phrase_to_seed	1
-program/main.c	secp256k1_ec_seckey_verify	1
+program/store_unlock.c	gzw_phrase_to_seed	1
 # ---- END S4/S5
 
 # ---- S4: everything else. The signing engine's, the lobby's and the
@@ -101,7 +97,13 @@ tests/net/test_peers.c	static_key	1
 tests/net/test_testkind.c	secp256k1_ec_pubkey_create	1
 tests/net/test_testkind.c	static_key	1
 tests/net/test_wipes.c	secp256k1_ec_pubkey_create	1
-tests/node/test_node_lobby.c	secp256k1_schnorrsig_sign32	1
+# K1 (#95): the outsider join signs no binding (3 -> 1)
+# test_exposure_host_abort_signed (#133, review of #123's S9): the node test
+# signs round_abort messages with a test host key and with another member's
+# key, to show the member acts only on the host's own abort. Test only, never
+# shipped; it goes to signer/ test helpers at S3 with the other test signing.
+tests/node/test_node_lobby.c	secp256k1_keypair_create	2
+tests/node/test_node_lobby.c	secp256k1_schnorrsig_sign32	2
 # Test only (#92): test_keys_own_role_only sets a member's key port to
 # w_any_host_secret, a port that hands out a host key to anyone who asks, so
 # that only gz_sg_keys' role check can refuse a host-role key on a member
@@ -115,6 +117,11 @@ tests/program/test_keys_rare.c	gzw_bip32_master	1
 tests/program/test_net.c	gzp_net_sign	6
 tests/regtest/tree_regtest.c	factory_sign_all	1
 tests/regtest/tree_regtest.c	secp256k1_keypair_create	1
+# Test only (#103, Slice 1.5 P8, test R6): the mass-exit driver signs a large
+# tree with the test keys of terms.md 11, as tree_regtest.c does for T1, for
+# a regtest node only. Nothing leaves the process but the signed test tree.
+tests/regtest/tree_massexit.c	factory_sign_all	1
+tests/regtest/tree_massexit.c	secp256k1_keypair_create	1
 tests/scale/tree_shapes.c	factory_sign_all	1
 tests/scale/tree_shapes.c	secp256k1_keypair_create	1
 tests/signing/decoders.h	secp256k1_keypair_create	1
@@ -244,9 +251,7 @@ wallet/vectors/official_vectors.c	secp256k1_schnorrsig_sign_custom	1
 #   more gate_secret uses and one more key-port secret call than #52's S3 block
 #   counts. #55's own boundary review; S3 removes them with the rest of the
 #   block.
-# program/store_unlock.c: the seed source (storage 9.1): it turns the words
-#   into the seed outside the signer, a reasoned exemption until 1.0.0's signer
-#   process. The seed buffers are gz_sc_salloc'd and freed on every path.
+# program/store_unlock.c: listed once, in the S4/S5 block above (main's #54 entry).
 # program/sweep.c: test build only (GZP_TEST_BUILD; the release object is
 #   empty, program_release_build): the host's timeout sweep and the one-coin
 #   spend of the signet recovery (integration.md 9): the host's per-lobby
@@ -271,7 +276,6 @@ wallet/vectors/official_vectors.c	secp256k1_schnorrsig_sign_custom	1
 # tests/program/test_wport.c: test_master_not_kept derives the test seed's
 #   master key (gzw_bip32_master) to check that the wallet port's memory never
 #   holds it. Tests: allowed by target name at S4.
-program/store_unlock.c	gzw_phrase_to_seed	1
 program/sweep.c	gzt_sign_keypath	1
 program/sweep.c	gzw_bip32_master	1
 program/sweep.c	gzw_bip86_tweaked_keypair	1
