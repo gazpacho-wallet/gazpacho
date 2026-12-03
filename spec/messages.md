@@ -11,7 +11,7 @@ Not itself reviewed.
 | Record 24's meaning split into INTERIM and design 2; the member's design-2 lower bound | 7.2 |
 | Record 44 under design 2 | 7.2 |
 | The creation tier's result waits for commitment 0; the payouts arrive in it | 7 |
-| `ready` record 16 `payout_script`; `round_propose` record 52 `payout_scripts`; duplicate scripts refused; reasons 13 and 15 | 6.4, 7.2, 7.9 |
+| `ready` record 64 `payout_script`; `round_propose` record 64 `payout_scripts`; duplicate scripts refused; reasons 128 and 129. Numbered in the application ranges of `PROTOCOL.md` 4.1 and 10.6 (review of #138; first published as records 16 and 52 and reasons 13 and 15) | 6.4, 7.2, 7.9 |
 | `leave` (reason 1) when the member stops following a lobby under the watch budget | 6.6 |
 | The member watches input 0 of `funding_tx`; H11's common input 0 | 7, 7.9 |
 
@@ -382,7 +382,7 @@ Duplicates: a `join` from a contribution key that already has a seat changes not
 | 11 | `min_members` | `u16` | No. The member's own smallest acceptable number of members, host not counted |
 | 12 | `factory_key` | 33 | Yes. The member's MuSig2 key for this factory (`point`) |
 | 14 | `bind_by_contribution` | 64 | Yes. By the contribution key over `binding = TH("gazpacho/bind", scope || factory_key || contribution_key)`, the contribution key as a 33-byte `point`. The same hash and the same signature as draft 2's record 6 of `join` |
-| 16 | `payout_script` | 34 | Sent by a member whose software signs design-2 factories (`exit.md` 1.2); otherwise absent. A host that builds design-2 trees refuses a `ready` without it; a host that does not know it refuses it, as an unknown even record. Exactly `OP_1 0x20 <32 bytes>`: the BIP 86 output key at the lobby's payout index (`exit.md` 3.4). Even |
+| 64 | `payout_script` | 34 | Sent by a member whose software signs design-2 factories (`exit.md` 1.2); otherwise absent. A host that builds design-2 trees refuses a `ready` without it; a host that does not know it refuses it, as an unknown even record. Exactly `OP_1 0x20 <32 bytes>`: the BIP 86 output key at the lobby's payout index (`exit.md` 3.4). Even |
 | 240 | `sig` | 64 | Yes. Contribution key |
 
 The member names both digests (owner decision 1): the outer rules it accepted and the exact values it is ready for. Its signature lets the host, and anyone the host shows it to, see what this seat agreed to.
@@ -405,7 +405,7 @@ The reader (host):
 - MUST verify record 14 under the connection's contribution key and record 240 as section 4.3 says, and MUST check that `factory_key` is a valid point.
 - **BD1. One pair per lobby, for good.** For the whole life of the lobby, including seats that left or were removed, the host MUST keep every (contribution key, factory key) pair it accepted, and MUST refuse a `ready` whose factory key is (answered with `lobby_status` reason 5, invalid; the seat keeps its state): different from the factory key this seat already has; the host's own factory key or long-term key; the seat's own contribution key; or a factory key or contribution key of any other seat, past or present. So a contribution key is bound to at most one factory key, and a factory key to at most one contribution key, in each lobby. The host MUST NOT delete a seat record while its lobby exists (the 4 × `target` limit on seats ever created bounds them).
 - **The first `ready` fixes the seat's factory key.** The host saves it with the seat before it answers. A later `ready` with another factory key is refused (answered with `lobby_status` reason 5, invalid, section 7.9's codes; the seat keeps its state) and changes nothing. A later `ready` whose `bind_by_contribution` differs in bytes but verifies over the same `binding` is accepted, and the host keeps the first one it saved. A writer MUST still send the saved bytes.
-- **Payout scripts.** The host refuses a `ready` whose `payout_script` (record 16) equals one another seat of the lobby already sent (first come), and keeps a seat's script fixed from its first `ready`. A member that finds two equal scripts in record 52 of a proposal refuses with reason 1, the fault the host's.
+- **Payout scripts.** The host refuses a `ready` whose `payout_script` (record 64) equals one another seat of the lobby already sent (first come), and keeps a seat's script fixed from its first `ready`. A member that finds two equal scripts in record 64 of a proposal refuses with reason 1, the fault the host's.
 - **BD6. No factory key, never chosen.** A seat that has no factory key (one that has only joined) is never counted Ready, never sent a `start`, and never placed in a participant list. In this draft that follows from the rules above, because a seat becomes Ready only by a valid `ready`; it is stated so that an implementation never relies on a default. This holds for standby seats and understudies too.
 
 Valid when: the seat is Joined or Ready; `current_version` and `current_digest` are the host's latest (after a freeze, the frozen ones); both signatures verify; rule BD1 holds.
@@ -591,7 +591,7 @@ The proposal carries every parameter the member rebuilds the tree from, as `sign
 | 46 | `host_random` | 32 | Yes | Fresh per attempt |
 | 48 | `nonces_due_ms` | `u32` | Yes | At most the terms' step timeout |
 | 50 | `sigs_due_ms` | `u32` | Yes | At most the terms' step timeout |
-| 52 | `payout_scripts` | 34 each, 1 to 230 | Present exactly when the host proposes a design-2 tree; otherwise absent. A member whose software signs design-2 factories refuses a proposal without it (reason 1: the payouts are missing) | One script per member, in participant order (participant 1 first), the host excluded: exactly participants − 1 of them, each `OP_1 0x20 <32 bytes>`. The one at the member's own position equals the `payout_script` of its `ready` (else reason 13); the scripts are pairwise distinct (else reason 1, the fault the host's). Bound into `round_id` through the payout items' signature digests (7.1). Even: a member that does not understand it refuses (a Slice 1 or 2 member, which signs no payouts) |
+| 64 | `payout_scripts` | 34 each, 1 to 230 | Present exactly when the host proposes a design-2 tree; otherwise absent. A member whose software signs design-2 factories refuses a proposal without it (reason 1: the payouts are missing) | One script per member, in participant order (participant 1 first), the host excluded: exactly participants − 1 of them, each `OP_1 0x20 <32 bytes>`. The one at the member's own position equals the `payout_script` of its `ready` (else reason 128); the scripts are pairwise distinct (else reason 1, the fault the host's). Bound into `round_id` through the payout items' signature digests (7.1). Even: a member that does not understand it refuses (a Slice 1 or 2 member, which signs no payouts) |
 | 240 | `sig` | 64 | Yes | Host's long-term key |
 
 Record 26 (`placement` in draft 1) is not used: placement is fixed by `signing-round.md` section 4.1 at the import's `PLACEMENT_SEQUENTIAL` (value 0) and written by the engine; it is never sent (review 3, F5). A proposal carrying record 26 is refused as an unknown even record.
@@ -602,7 +602,7 @@ Size: 130 bytes × 1,001 participants is 130,130 bytes; with 2,000 node hashes (
 
 Vectors: **(open)**, like 7.1's. Owed with them: the host's own binding by its long-term key, and one 130-byte participant entry.
 
-Member, in this order: verify the host's signature; look up `round_id` (the table below, first row that applies); verify everything above; compute `round_id`; run the safe-to-sign checks; **save the round identifier with the proposal's bytes** (`journal.md`); then generate nonces and send `round_nonces`. If `round_id` differs: `round_abort` reason 2, nothing saved that allows a contribution. If a check fails: reason 1, 9, 11, 12, 13 or 15.
+Member, in this order: verify the host's signature; look up `round_id` (the table below, first row that applies); verify everything above; compute `round_id`; run the safe-to-sign checks; **save the round identifier with the proposal's bytes** (`journal.md`); then generate nonces and send `round_nonces`. If `round_id` differs: `round_abort` reason 2, nothing saved that allows a contribution. If a check fails: reason 1, 9, 11, 12, 128 or 129.
 
 Every row is keyed on `round_id` (`signing-round.md` rule S6). "Saved" means the member holds a `round_started` record for it.
 
@@ -752,10 +752,10 @@ Reasons:
 | 10 | Too few signers remain |
 | 11 | The funding outpoint already carries another tree this party signed for (another tree digest, `safety-rule.md` C7) |
 | 12 | The participant list lacks this member's current key for this lobby (`safety-rule.md` C7, "Fresh funding output"); among other cases, a proposal replayed to a restored member |
-| 13 | The payout script carried for this member differs from the one it sent in `ready` |
-| 15 | Watch budget full: the member already follows 6 unresolved lobbies of this host, or 24 in all, none of which it can stop following yet; or this lobby already has 16 creations with partial signatures out that are not Dead; or an earlier attempt of this lobby is Abandoned, or its 17th was refused, so the member takes part in no further attempt of it (`safety-rule.md` C7) |
+| 128 | The payout script carried for this member differs from the one it sent in `ready` |
+| 129 | Watch budget full: the member already follows 6 unresolved lobbies of this host, or 24 in all, none of which it can stop following yet; or this lobby already has 16 creations with partial signatures out that are not Dead; or an earlier attempt of this lobby is Abandoned, or its 17th was refused, so the member takes part in no further attempt of it (`safety-rule.md` C7) |
 
-An unknown code is read as "other". Codes are listed, not open-ended, so that a history can count them. Sent to a `round_id` the receiver does not know, a `round_abort` is ignored.
+Codes 13 to 127 are kept for generic (layer 2) reasons and 128 to 255 for reasons of one operation (`PROTOCOL.md` 10.6); 128 and 129 are the creation round's. An unknown code is read as "other". Codes are listed, not open-ended, so that a history can count them. Sent to a `round_id` the receiver does not know, a `round_abort` is ignored.
 
 | Member's state | On a host's `round_abort` |
 |---|---|
