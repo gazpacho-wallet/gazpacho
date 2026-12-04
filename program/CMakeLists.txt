@@ -329,6 +329,12 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_keys_setting
     COMMAND ${GZP_PY} ${GZP_T}/keys_setting.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/keys_setting)
   set_tests_properties(program_keys_setting PROPERTIES TIMEOUT 600)
+  # POST /wallet/address and the coins without a restart (local-api.md 18; storage 10.5), on regtest:
+  # every address new, also after a restart; a coin paid after the start is seen at the next
+  # block and when asked (POST /wallet/refresh).
+  add_test(NAME program_wallet_address
+    COMMAND ${GZP_PY} ${GZP_T}/wallet_address.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/wallet_address)
+  set_tests_properties(program_wallet_address PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
   # Slice 1 on signet, against public servers: opt in (GZ_LIVE_TESTS=1 and GZ_SIGNET_DIR, a folder
   # kept between runs); skipped otherwise, and when the host's address holds no coin.
   add_test(NAME program_slice1_signet

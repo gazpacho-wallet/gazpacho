@@ -488,6 +488,8 @@ if(Python3_FOUND)
   # The independent coin ledger (docs/SLICE-1.5-PLAN.md, P1), on recorded
   # answers only: no network.
   add_test(NAME chain_ledger COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_chain_ledger.py)
+  # tools/slice1-run.py: the API run signs in again only after an idle sign-out; --idle-ms floor
+  add_test(NAME slice1_run_idle COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_slice1_run.py)
 endif()
 # The lobby calls the core (gz_action_list_add), so the check runs on the two
 # built together: the pair may call nothing outside itself.

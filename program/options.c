@@ -158,6 +158,7 @@ void gzp_usage(void)
         "  --test-check-forged           CHECK against a key file forged with this wallet's ids\n"
         "  --test-plan-once SAT          host: one plan of SAT to the first address, printed, then stop\n"
         "  --test-cut-after-mark         a power cut once a change mark is kept\n"
+        "  --test-no-block-poll          the wallet's coins re-read only when asked\n"
         "  --test-start-as-restore       files behind at the unlock: start as a restore\n"
         "  --test-cut-after-derive       a power cut when the derivation says wrong\n"
         "  --test-kill-at K              SIGKILL before the K-th storage write, sync or rename\n"
@@ -187,7 +188,8 @@ void gzp_usage(void)
         "  --test-ready-cap N            build a member's ready in N bytes (an over-limit ready is a node error)\n"
         "  --test-crash-before-confirm K exit just before the K-th confirmation\n"
         "  --test-exit-after-send        exit once the first test ping has left\n"
-        "  --test-drop-view KIND         view objects of this kind never reach the API\n");
+        "  --test-drop-view KIND         view objects of this kind never reach the API\n"
+        "  --test-idle-ms MS             the local API signs the browser out after MS without input\n");
 #endif
 }
 
@@ -281,6 +283,7 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         else if (!strcmp(a, "--test-seed-check")) { o->test_seed_check = 1; takes = 0; }
         else if (!strcmp(a, "--test-check-forged")) { o->test_check_forged = 1; takes = 0; }
         else if (!strcmp(a, "--test-cut-after-mark")) { o->test_cut_after_mark = 1; takes = 0; }
+        else if (!strcmp(a, "--test-no-block-poll")) { o->test_no_block_poll = 1; takes = 0; }
         else if (!strcmp(a, "--test-start-as-restore")) { o->test_start_as_restore = 1; takes = 0; }
         else if (!strcmp(a, "--test-cut-after-derive")) { o->test_cut_after_derive = 1; takes = 0; }
         else if (!strcmp(a, "--test-commands")) { o->test_commands = 1; takes = 0; }
@@ -337,6 +340,7 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         else if (!strcmp(a, "--test-sign-tick-ms")) { ok = num(val, 1, 60000, &v); o->test_sign_tick_ms = (int)v; }
         else if (!strcmp(a, "--test-plan-once")) { ok = num(val, 1, 100000000, &v); o->test_plan_once = (int)v; }
         else if (!strcmp(a, "--test-pings")) { ok = num(val, 0, 20000, &v); o->test_pings = (int)v; }
+        else if (!strcmp(a, "--test-idle-ms")) { ok = num(val, 1000, 86400000, &v); o->test_idle_ms = (int)v; }
         else if (!strcmp(a, "--test-drop-view")) { ok = num(val, 1, 255, &v); o->test_drop_view = (int)v; }
         else if (!strcmp(a, "--test-ping-ms")) { ok = num(val, 1, 600000, &v); o->test_ping_ms = (int)v; }
         else if (!strcmp(a, "--test-crash-at-ping")) { ok = num(val, 1, 1000000, &v); o->test_crash_at_ping = (int)v; }

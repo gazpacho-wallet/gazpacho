@@ -37,7 +37,7 @@ FORBIDDEN = re.compile(r"sim_rng|sim_chacha|gzp_testping|gzp_standin_fail_at|gzp
 # that each half of the check can fail (review of PR 27, M5).
 IN_TEST = ("gzp_keys_lobby_raw", "gzp_testping", "gzp_standin_fail_at", "gzp_standin_put_restore", "gzp_standin_test_hooks")
 TEST_STRINGS = (b"--test-pings", b"--test-ready-cap", b"--test-timer-ms", b"--test-start-delay-ms", b"--test-node-error-at",
-                b"--test-drop-view", b"--test-funds",
+                b"--test-drop-view", b"--test-funds", b"--test-idle-ms",
                 b"tests only (gazpacho-test)", b"test-timer fired", b"payload=%s", b"ping-payload",
                 b"--test-plan-once", b"--test-cut-after-mark", b"test-plan ok=", b"test-cut after=",
                 # the host's timeout sweep and the one-coin spend (program/sweep.c, test build only)
@@ -141,7 +141,8 @@ def main():
                         "--test-pings", "1")
         check(code == 2 and "only in the test build" in out and not os.path.exists(os.path.join(work, "x")),
               "the release build refuses --test-* (exit %s)" % code)
-        for sw in FAULT_SWITCHES:
+        # and the rehearsal's short idle sign-out (tools/slice1-run.py --idle-ms): test build only
+        for sw in FAULT_SWITCHES + (("--test-idle-ms", "5000"),):
             code, out = run(rel, "--data-dir", os.path.join(work, "x"), "--role", "host", "--no-chain", *sw)
             check(code == 2 and ("%s exists only in the test build" % sw[0]) in out and
                   not os.path.exists(os.path.join(work, "x")),

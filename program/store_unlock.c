@@ -892,6 +892,9 @@ void gzp_wallet_finish(gzp_wallet_t *w, gzp_unlock_job_t *job, int64_t now_ms)
         w->change_wide = k->op == GZP_UNLOCK_OP_RESTORE || w->u.restore;
         if (k->op == GZP_UNLOCK_OP_CREATE && gzp_wallet_change_mark_write(w, 0, 0) != 0)
             gzp_log("wallet-change-mark-not-kept at set-up (the first start reads the change chain wide)");
+        /* nor any receive address: its mark is 1, index 0 being the program's own (storage 10.5) */
+        if (k->op == GZP_UNLOCK_OP_CREATE && gzp_wallet_receive_mark_write(w, GZP_RECEIVE_MARK_FIRST) != 0)
+            gzp_log("wallet-receive-mark-not-kept at set-up (no address is given before the coin list is read)");
         if (open_storage(w, r) != GZP_UNLOCK_OK) gzp_wallet_lock(w);
         goto out;
     default:
@@ -1083,6 +1086,47 @@ int gzp_wallet_change_mark_write(gzp_wallet_t *w, uint32_t mark, int wide)
     /* DONE_WITH_FAULT: the folder sync failed and a power cut may bring the
      * old mark back, so it is not kept, and the index is not handed out */
     return gz_sc_fs_replace(s, GZP_CHANGE_MARK_FILE, out, sizeof out) == GZ_SC_OK ? 0 : -1;
+}
+
+/* ---- the wallet port's receive mark (storage 10.5) --------------------------- */
+#define GZP_RECEIVE_MARK_FILE "receive.gzm"
+
+int gzp_wallet_receive_mark_read(gzp_wallet_t *w, uint32_t *mark, int *missing)
+{
+    const gz_sc_store_t *s = gzp_wallet_sc_store(w);
+    gz_sc_unlocked_t *u = gzp_wallet_sc_unlocked(w);
+    uint8_t *data = NULL;
+    size_t len = 0;
+    uint64_t v = 0;
+    gz_sc_err_t e;
+    *mark = 0;
+    *missing = 0;
+    if (!s || !u || !u->vault) return -1;
+    e = gz_sc_fs_read(s, GZP_RECEIVE_MARK_FILE, GZ_SC_RECEIVE_MARK_LEN + 1, &data, &len);
+    if (e == GZ_SC_MISSING) {
+        *missing = 1;   /* lost, or a folder made by a restore: addresses may have been given */
+        return 0;
+    }
+    if (e != GZ_SC_OK) return -1;
+    e = gz_sc_receive_mark_open(u->vault, data, len, &v);
+    free(data);
+    if (e == GZ_SC_NOMEM || e == GZ_SC_LIBRARY) return -1;
+    if (e != GZ_SC_OK || v > UINT32_MAX) {
+        *missing = 2;   /* treated as missing, and told (as the change mark, 10.4) */
+        return 0;
+    }
+    *mark = (uint32_t)v;
+    return 0;
+}
+
+int gzp_wallet_receive_mark_write(gzp_wallet_t *w, uint32_t mark)
+{
+    const gz_sc_store_t *s = gzp_wallet_sc_store(w);
+    gz_sc_unlocked_t *u = gzp_wallet_sc_unlocked(w);
+    uint8_t out[GZ_SC_RECEIVE_MARK_LEN];
+    if (!s || !u || !u->vault || gz_sc_receive_mark_seal(u->vault, mark, out) != GZ_SC_OK) return -1;
+    /* DONE_WITH_FAULT: a power cut may bring the old mark back, so the address is not given */
+    return gz_sc_fs_replace(s, GZP_RECEIVE_MARK_FILE, out, sizeof out) == GZ_SC_OK ? 0 : -1;
 }
 
 /* unlock_impl.h: the API's passphrase layer is this wallet (B3). */

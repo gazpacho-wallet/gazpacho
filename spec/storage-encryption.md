@@ -198,6 +198,7 @@ In the data folder unless stated.
 | `guard.gzg` | Epochs, key indexes, rounds started | Sealed under a key from the seed (10.1) |
 | `starts.gzs`, the start counter | The highest incarnation this device has used for this wallet; outside the journal's backup set | Sealed under a key from the seed (10.3) |
 | `change.gzm`, the change mark | The host wallet port's lowest change index never handed out, and a pending wide read; outside the journal's backup set | Sealed under a key from the seed (10.4) |
+| `receive.gzm`, the receive mark | The host wallet port's lowest receive index never handed out by `POST /wallet/address`; outside the journal's backup set | Sealed under a key from the seed (10.5) |
 | `mark.gzm`, the mark file | The journal's high-water mark, one entry per anchored batch, appended | Sealed entries under a key from MSK (10.2) |
 | `watch.gzw`, the watch-and-exit bundle | Tree paths, dates, fee children, known txids (8.7.2) | Sealed under a subkey of KB (8.7.3) |
 | `watch.gzp`, the penalty file | Fully signed penalties against the host's revoked states, each with the journal position that recorded it, appended | Sealed entries under another subkey of KB (8.7.6) |
@@ -302,6 +303,7 @@ Implemented with libsodium's `crypto_kdf_hkdf_sha256_extract` and `_expand` (13)
 | KG | seed | `guard` | chain | The guard file |
 | KC | seed | `start counter` | chain | The start counter (10.3) |
 | KM | seed | `change mark` | chain | The wallet port's change mark (10.4) |
+| KN | seed | `receive mark` | chain | The wallet port's receive mark (10.5) |
 | KP | seed | `program keys` | chain | Not a sealing key: the root of the program's own keys from the seed, derive(KP, label, chain), so that none is a storage key (review B of PR 54, M2) |
 | BK | seed | `backup` | chain | Root of every export (not a sealing key) |
 | XR | BK | `export key` | chain, export_id | A profile 1 export's own key (not a sealing key; storage-crypto review B, L4) |
@@ -787,6 +789,26 @@ KC = keys(seed, `start counter`, chain) (4.4), so a restore from the words can r
 - **From the journal.** At the start each plan in the funding engine's journal (its plan and signed records), and each spend-back it will send again, raises the mark past its change output's index, so a transaction saved and not yet on chain is never paid to again.
 - **Not defended:** a snapshot of the whole folder, or an older copy of this file alone, brings back an older mark (6.4); fundings compacted out of the journal are seen only through the chain.
 
+### 10.5 The receive mark
+
+`receive.gzm`, beside the change mark, outside the journal's backup set: the host wallet port's receive mark, the lowest receive index (m/86'/coin'/0'/0/i) never handed out by `POST /api/v1/wallet/address` (`local-api.md` 18).
+
+| Offset | Field | Size |
+|---|---|---|
+| 0 | magic `GZRCMRK1` | 8 |
+| 8 | format, 1 | 1 |
+| 9 | chain | 32 |
+| 41 | `seal(KN, u64 mark \|\| u8 flags, ad = bytes 0..40)` | 24 + 9 + 16 |
+
+90 bytes. KN = keys(seed, `receive mark`, chain) (4.4): neither this file, the change mark nor the start counter opens as another, and a restore from the words can read it. Flags: none; any bit set is damage. Vector E9e.
+
+- **One allocator for the receive chain.** This mark allocates every receive index the wallet hands out: `POST /api/v1/wallet/address` and, when they are built, the payout indexes of `exit.md` 3.4, which raise and keep this mark before their `payout_index` record is journaled. Index 0 is the program's own (its start-up address and the timeout sweep's destination) and is never handed out: set-up writes mark 1.
+- **Kept first.** Replaced (temporary name, sync, rename, folder sync) before the address at the index below it is answered; if it cannot be kept, no address is given.
+- **The next index**, at every load and not only after a loss, is the highest of: the kept mark; one past the highest receive index the last read found used; the payout floor, one past the highest payout index recorded in the journal or as the guard's `payout_high` (10.1); and 1. So a lost mark, a restore, or an older copy of this file (which opens; a rollback is not detected, as for the change mark) never brings back an index that was paid or promised as a payout. What it can bring back is an address handed out and never paid: a privacy loss, not a loss of coins.
+- **The read.** The receive chain is read by its gap: on until 20 addresses in a row are unused, and at least 20 past the mark and the payout floor (at most 256 addresses). An address is used if it holds an output, confirmed or in the mempool, or if its history (`gz_chain_script_history`) shows any transaction, so an address paid and spent counts. No address is given until such a read has been published, at every start; nor while the last read left a receive address out (refused, too many outputs) or the server had no history call (`node_busy`).
+- **The gap is kept.** No address is given 20 or more past one past the highest used index or the payout floor (`addresses_unpaid`): a read by its gap after a restore always reaches the next paid address. Nor within 20 of the end of what a read covers (`addresses_exhausted`).
+- **Not defended:** a snapshot of the whole folder brings back an older mark (6.4), corrected as above by the chain and the journal; a mark and journal both older than the newest payout allocation are the case of `exit.md` 3.4 "Finding them after a restore".
+
 ## 11. Exports and the host's copy
 
 `DESIGN.md` 9: the journal is the backup; the person may export it and the host keeps a copy. Two profiles of one format, `.gzb`. (Owner decision 13 says "a backup export is the file as encrypted on disk"; this separate format needs the owner's amendment, open point 1.)
@@ -1023,6 +1045,14 @@ Against E7g and E7h, offset 400 is not a sync mark of the journal: refused as ro
 475a43484d524b3101f61eee3b63a380a477a063af32b2bbc97c9ff9f01f2c42
 25e97398810800000079cebbd79ec2092af2412c3b914b27485314b29878f33b
 7a5fa9165c0e39467504470e29aa7a25f5423d220b16d8ebb1b9
+```
+
+**E9e. Receive mark** (90 bytes, 10.5): mark 1 (set-up's), flags 0. KN `67e05eeb712f77214624e28f47f7bcfbc5e35b62d02a02939738c04edd9db4f3` (nonce key `e7ecf1a223fc70244476e8b9b21fd74cc16f68367a3647ac8959487231746c6a`); nonce input label `receive mark`:
+
+```
+475a52434d524b3101f61eee3b63a380a477a063af32b2bbc97c9ff9f01f2c42
+25e973988108000000ad7a6158a447f4d7a9724c1a404d8ec13ab2019957b8a7
+bfb30aee5e18d34c1d0661e824505425fa84ae1e41decad623ec
 ```
 
 **E10. Exports**, `export_id` `eba594bd30df323ee7faf88bd4e4bf81`, slot salt `sha256("gazpacho test export kdf salt")[0:16]`, E2's test parameters, created 1,794,000,100,000 ms, flags 0 (no words), body the entries of E6 and the guard of E9. BK `9a4617d2c2e8fb4163ddbe6b6b1968302c0a65114f261b444605aef8cf4e1b00`, EK (profile 2) `e172f2dabc7650d0a79495a05dc2736ae37151ef116fcc2f10dd9d590244ac1f`; profile 1's own key XR `5ce2ebd98c1cff355685984c9d5b8e2769eeead5132d21569cddbc78d83c894b` and its EK `d7f9ef583afd0bef0bc891b87dc820597def130f0964f0238c26191a16e9fcb3` (11; changed after the storage-crypto review B, L4: the slot wraps XR, not BK). E10a (profile 1, slot with commitment, 396 bytes) is printed by the tool. E10b, profile 2, 266 bytes (both changed in draft 3 because E9's guard is shorter):

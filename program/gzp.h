@@ -94,6 +94,7 @@ typedef struct {
     int test_crash_after_save;     /* exit once the K-th batch is durable, before the rest of its list */
     int test_crash_before_confirm; /* exit just before the K-th confirmation reaches the runner */
     int test_exit_after_send;      /* exit once the first test ping has been handed to the transport */
+    int test_idle_ms;              /* the local API's idle sign-out in ms (0: its own 15 minutes) */
     int test_drop_view;            /* view objects of this kind never reach the API (0: none) */
     int test_max_conns;            /* the transport's max_conns (0: the default, GZ_NODE_MAX_CONNS) */
     const char *test_passphrase_file; /* unlock (or set up) from this file: the passphrase's bytes */
@@ -105,6 +106,7 @@ typedef struct {
     int test_power_cut_at;         /* as --test-kill-at, the folder first put back to what a disk keeps */
     int test_plan_once;            /* host: one plan of this many sat, printed, then stop */
     int test_cut_after_mark;       /* a power cut once a change mark is kept */
+    int test_no_block_poll;        /* the wallet's coins re-read only when asked, not at a new block */
     int test_start_as_restore;     /* files behind at the unlock: start as a restore with the passphrase */
     int test_cut_after_derive;     /* a power cut when the derivation says wrong (the attempt count) */
     int test_check_forged;         /* CHECK against a key file forged with this wallet's ids: statuses only */

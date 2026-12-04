@@ -212,6 +212,8 @@ const char *gz_error_message(const char *code)
         {"too_many_attempts", "Too many wrong codes; the codes were cancelled."},
         {"wallet_exists", "A wallet already exists."},
         {"no_wallet", "There is no wallet yet."},
+        {"addresses_unpaid", "Twenty addresses given are still unpaid: use one of them."},
+        {"addresses_exhausted", "This wallet has given every receive address it can."},
         {"hosting_lobby_open", "Cancel the lobby you host before locking."},
         {"weak_passphrase", "This password does not meet the rules."},
         {"passphrases_differ", "The two passwords differ."},

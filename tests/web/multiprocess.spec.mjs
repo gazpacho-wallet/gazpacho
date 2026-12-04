@@ -208,6 +208,7 @@ test('a host and three members: one lobby opened, joined and readied up to the r
     await signIn(p2, m2, PASS.m2);
     const join2 = () => joinReady(p2, m2, PASS.m2);
     await join2();
+    const p2Lobby = p2.url();
     await expect(hp.locator('#host-counts')).toContainText('2 ready of 4', { timeout: 20000 });
     const p3 = await (await browser.newContext()).newPage();
     await signIn(p3, m3, PASS.m3);
@@ -230,6 +231,11 @@ test('a host and three members: one lobby opened, joined and readied up to the r
     await expect(hp.locator('#seats tr[data-seat-state="refused"]')).toHaveCount(1, { timeout: 20000 });
     await expect(hp.locator('#seats tr[data-seat-state="left"]')).toHaveCount(0);
     await expect(hp.locator('#host-counts')).toContainText('2 ready of 4', { timeout: 20000 });
+    // and its own screen says why: you.outcome left, reason conditions_tightened (14.1), nothing signed
+    await p2.goto(p2Lobby);
+    await expect(p2.locator('#lobby')).toHaveAttribute('data-seat', 'left', { timeout: 20000 });
+    await expect(p2.locator('#lobby')).toContainText('Your tighter conditions made the app leave.');
+    await expect(p2.locator('#lobby')).toContainText('Nothing was signed.');
 
     // it loosens again (a fresh sign-in) and joins ready, as a new seat with a new key (a rejoin
     // never uses a key twice): the old seat stays shown as refused until the lobby's next attempt
