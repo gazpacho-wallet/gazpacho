@@ -2630,6 +2630,64 @@ static void test_funding_inputs_cap(void)
         else CHECK(st == GZ_OK && m && m->state == GZ_SIGN_ROUND_COMPLETE);
         h_free(&h);
     }
+    {   /* review B of #137, round 5, L5: the member refuses it itself. The host's own begin refuses 198 inputs, so the
+         * host's 197-input proposal is made again with one more input (the transaction's id, and so the funding
+         * outpoint, follow), signed again with the host's key, and put to member 1 directly: no nonce, an abort with
+         * reason 9 (capacity), nothing held */
+        harness_t h;
+        static gz_rmsg_propose_t pr;
+        static uint8_t rec[GZ_SIGN_MAX_PROPOSAL], env[GZ_SIGN_MAX_PROPOSAL + 128], tx[GZ_SIGN_MAX_FUNDING_TX];
+        gz_tree_proposal_t p;
+        gz_rmsg_propose_in_t pin;
+        gz_rmsg_wr_t w;
+        uint8_t id[32], sig[64];
+        long k = -1;
+        memset(sig, 0, sizeof sig);
+        h_init(&h, 3);
+        W_FUNDING_INPUTS = 197;
+        gz_status_t st = h_begin(&h, 1, 3, 0);
+        W_FUNDING_INPUTS = 0;
+        CHECK(st == GZ_OK);
+        if (st == GZ_OK) k = q_find(&h, 0, 1, GZ_SIGN_MSG_PROPOSE);
+        CHECK(k >= 0);
+        if (k >= 0 && h.q[k].len > GZ_RMSG_HEADER &&
+            gz_rmsg_propose_decode(h.q[k].b + GZ_RMSG_HEADER, h.q[k].len - GZ_RMSG_HEADER, &pr) == GZ_RMSG_OK &&
+            pr.p.funding_tx_len + 41 <= sizeof tx && pr.p.funding_tx[4] == 197) {
+            size_t n = pr.p.funding_tx_len, in_end = 5 + 197 * 41, len, at;
+            size_t nonces = h_count_kind(&h, 1, GZ_SIGN_MSG_NONCES);
+            memcpy(id, pr.round_id, 32);
+            memcpy(tx, pr.p.funding_tx, in_end);                            /* version, count, the 197 inputs */
+            tx[4] = 198;
+            memcpy(tx + in_end, pr.p.funding_tx + 5, 41);                   /* one more: input 0 with another outpoint */
+            tx[in_end] ^= 0x5a;
+            memcpy(tx + in_end + 41, pr.p.funding_tx + in_end, n - in_end); /* the outputs and lock time */
+            p = pr.p;
+            p.funding_tx = tx;
+            p.funding_tx_len = n + 41;
+            gz_sign_txid(tx, p.funding_tx_len, p.funding_txid);
+            memset(&pin, 0, sizeof pin);
+            pin.round_id = pr.round_id; pin.check_id = pr.check_id; pin.host_random = pr.host_random;
+            pin.has_attempt = pr.has_attempt; pin.attempt = pr.attempt; pin.p = &p;
+            pin.lstock_hashes = pr.lstock_hashes; pin.distribution = pr.distribution; pin.distribution_len = pr.distribution_len;
+            len = gz_rmsg_propose_encode(&pin, rec, sizeof rec);
+            CHECK(len > 0 && GZ_RMSG_HEADER + len + 66 <= sizeof env);
+            if (len > 0 && GZ_RMSG_HEADER + len + 66 <= sizeof env) {
+                memcpy(env, h.q[k].b, GZ_RMSG_HEADER);                        /* its header: the kind and the scope */
+                memcpy(env + GZ_RMSG_HEADER, rec, len);
+                at = GZ_RMSG_HEADER + len;
+                gz_rmsg_wr_init(&w, env + at, sizeof env - at);
+                gz_rmsg_put(&w, GZ_RMSG_SIG_TYPE, sig, 64);
+                CHECK(gz_rmsg_wr_ok(&w));
+                at += w.n;
+                w_resign(env, at, 0);                                         /* the host's key */
+                h_drop_msg(&h, (size_t)k);
+                CHECK(h_inject(&h, 0, 1, env, at) == GZ_OK);
+                CHECK(sent_abort_for(&h, 1, id) == 9);                        /* refused: capacity */
+                CHECK(h_count_kind(&h, 1, GZ_SIGN_MSG_NONCES) == nonces && h_find(&h, 1, id) == NULL);
+            }
+        } else CHECK(0);
+        h_free(&h);
+    }
 }
 
 /* Review B, B9 (probe P5): a member's acks that hold something else make the
@@ -2854,6 +2912,18 @@ static void test_watch_budget_place(void)
         if (!mode) {
             CHECK(sent_abort_for(&h, 2, id) == 129 && h_find(&h, 2, id) == NULL &&
                   h_count_kind(&h, 2, GZ_SIGN_MSG_NONCES) == nonces);
+            {   /* review A of #137, round 5, L6: the host takes reason 129 as no refusal of its terms: member 2 is silent
+                 * for this attempt (local-api.md 15.3), the attempt ends and member 2 sits out the next, counted with the
+                 * silent, never with the faults */
+                uint64_t silent = h.p[0].e->counters[GZ_SIGN_COUNT_BLAME_SILENT], fault = h.p[0].e->counters[GZ_SIGN_COUNT_BLAME_FAULT];
+                long a = q_find(&h, 2, 0, GZ_SIGN_MSG_ABORT);
+                CHECK(a >= 0);
+                if (a >= 0) h_deliver(&h, (size_t)a, 0);
+                const gz_sign_round_t *hr = h_find(&h, 0, id);
+                CHECK(hr && hr->state == GZ_SIGN_ROUND_FAILED && hr->why == GZ_SIGN_WHY_MEMBER_ABORT && hr->blamed == (1u << 2) &&
+                      hr->abort_from == 2 && hr->abort_reason == 129);
+                CHECK(h.p[0].e->counters[GZ_SIGN_COUNT_BLAME_SILENT] == silent + 1 && h.p[0].e->counters[GZ_SIGN_COUNT_BLAME_FAULT] == fault);
+            }
         } else {
             CHECK(sent_abort_for(&h, 2, id) < 0 && h_find(&h, 2, id) != NULL);
             g_may_take = 0;                                                         /* no place left since */

@@ -138,6 +138,10 @@ gz_add_test(node_release tests/node/test_node_release.c gazpacho_node)
 # with real signatures (secp256k1 through the crypto port).
 target_link_libraries(test_node_lobby PRIVATE secp256k1)
 target_include_directories(test_node_lobby PRIVATE ${secp256k1-zkp_SOURCE_DIR}/include)
+# The program's view (program/view.c) beside the node: what node 1's own notices make of GET /status's attention
+# list, through the program's real path (re-reviews of #137, round 5).
+target_sources(test_node_lobby PRIVATE program/view.c)
+target_include_directories(test_node_lobby PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/ports/api/include)
 target_include_directories(test_node_release PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node)
 # Hostile peer events in a fuzz target: never an error from the node.
 if(GZ_LIBFUZZER)

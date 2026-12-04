@@ -306,6 +306,7 @@ static ft_t *run_member(ft_t *t, model_t *m, uint32_t *tip, int steps)
             a.whole_tree = (uint8_t)(rnd() % 2);
             a.exit = gz_exit_signet();
             a.deadline_blocks = 36;
+            a.has_tree = 1;   /* the tree acked: required of a new factory (re-reviews of #137, round 5) */
             ft_reset(t);
             CHECK(gz_fund_member_acked(&t->f, &a, &t->out) == GZ_OK);
             ft_after(t);
