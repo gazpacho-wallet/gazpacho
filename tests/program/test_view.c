@@ -148,6 +148,57 @@ static const char *jstr(const gz_json *o, const char *k)
     return v && v->type == GZ_JSON_STR ? v->s : NULL;
 }
 
+/* Re-reviews of #137, round 6, ruling 50: more items than the list holds (64 standing lobby_left_out, older) and a newer
+ * funding_unwatched: the newer one is shown and the oldest of the same tier left out (list_full); the list stays by tier,
+ * then oldest first. Before, the newest was cut. And watch_dropped's one item shows its count and its newest lobbies. */
+static void test_attention_order(void)
+{
+    static gzp_attention_t a;
+    static const char HX[] = "0123456789abcdef";
+    char id[40], lob[40], hx[67], want[600];
+    uint8_t b[512], v[8], code = GZ_ATT_WATCH_DROPPED, role = GZ_ROLE_JOINED, r[200], hk[33];
+    size_t at = 0, rn = 0;
+    char out[GZP_VIEW_ID_MAX + 1];
+    const gz_api_attention *x;
+    gzp_view_clear(&V);
+    for (int i = 0; i < GZ_API_MAX_ATTENTION; i++) {
+        snprintf(id, sizeof id, "att_%016x", (unsigned)(0x100 + i));
+        snprintf(lob, sizeof lob, "lob_%016x", (unsigned)(0x100 + i));
+        item(id, GZ_ATT_LOBBY_LEFT_OUT, lob, (uint64_t)(10 + i), GZ_ROLE_JOINED, 0, 0, 0);
+    }
+    node_item("att_fu_c6c6c6c6c6c6c6c6", 1, GZ_ATT_FUNDING_UNWATCHED, NULL, 5000, NULL, 0, 0);
+    gzp_view_attention(&V, &a);
+    CHECK(a.n == GZ_API_MAX_ATTENTION && a.skipped == 1 && strcmp(a.dropped[0], "att_0000000000000100 list_full") == 0);
+    CHECK(find(&a, "att_fu_c6c6c6c6c6c6c6c6") != NULL && !find(&a, "att_0000000000000100"));
+    CHECK(a.n == GZ_API_MAX_ATTENTION && strcmp(a.item[a.n - 1].id, "att_fu_c6c6c6c6c6c6c6c6") == 0 &&
+          strcmp(a.item[0].id, "att_0000000000000101") == 0);                 /* oldest first */
+    gzp_view_clear(&V);
+    memset(hk, 0x5a, 33);
+    hk[0] = 2;
+    for (int i = 0; i < 33; i++) { hx[2 * i] = HX[hk[i] >> 4]; hx[2 * i + 1] = HX[hk[i] & 15]; }
+    hx[66] = 0;
+    r[rn++] = 20; memcpy(r + rn, "lob_00000000000000b9", 20); rn += 20; r[rn++] = 1; memcpy(r + rn, hk, 33); rn += 33;
+    r[rn++] = 0; r[rn++] = 0;                                                  /* one with no lobby id kept, no host key */
+    gz_rec_put(b, sizeof b, &at, GZ_VIEW_REC_ID, (const uint8_t *)"att_watch_dropped", 17);
+    gz_rec_put(b, sizeof b, &at, GZ_VAT_CODE, &code, 1);
+    gz_rec_put(b, sizeof b, &at, GZ_VAT_LOBBY, (const uint8_t *)"lob_00000000000000b9", 20);
+    gz_put_u64(v, 77);
+    gz_rec_put(b, sizeof b, &at, GZ_VAT_SINCE, v, 8);
+    gz_rec_put(b, sizeof b, &at, GZ_VAT_ROLE, &role, 1);
+    gz_rec_put(b, sizeof b, &at, GZ_VAT_HOST_KEY, hk, 33);
+    gz_put_u32(v, 42);
+    gz_rec_put(b, sizeof b, &at, GZ_VAT_DROPS, v, 4);
+    gz_rec_put(b, sizeof b, &at, GZ_VAT_RECENT, r, rn);
+    CHECK(gzp_view_apply(&V, GZ_VIEW_ATTENTION, b, at, out) == 1);
+    gzp_view_attention(&V, &a);
+    x = find(&a, "att_watch_dropped");
+    snprintf(want, sizeof want,
+             "{\"lobby_id\":\"lob_00000000000000b9\",\"lobby_role\":\"joined\",\"host_key\":\"%s\",\"count\":42,"
+             "\"recent\":[{\"lobby_id\":\"lob_00000000000000b9\",\"host_key\":\"%s\"},{}]}", hx, hx);
+    CHECK(a.n == 1 && x && strcmp(x->code, "watch_dropped") == 0 && x->params_json && strcmp(x->params_json, want) == 0);
+    gzp_view_clear(&V);
+}
+
 static void test_status_round4(void)
 {
     static uint8_t hk[33];
@@ -234,6 +285,7 @@ int main(void)
     gzp_view_attention(&V, &a);
     CHECK(a.n == 0 && a.skipped == 1 && strcmp(a.dropped[0], "att_00000000000000a7 no_amounts") == 0);
     gzp_view_clear(&V);
+    test_attention_order();
     test_status_round4();
     if (failures) fprintf(stderr, "%d failures\n", failures);
     else printf("program_view: ok\n");

@@ -5900,12 +5900,43 @@ static void test_exposure_dropped_lobby(void)
     CHECK(!ex_followed(c, (uint8_t)(0x90 + GZ_FUND_MAX_EXPOSED)) && c->fd_exposed_waiting == 1);   /* the third lobby's waits */
     /* lobby D dropped (gz_fund_member_drop remembers it so) */
     memcpy(c->fund->drops[c->fund->n_drops].scope, dsc, 32);
-    memset(c->fund->drops[c->fund->n_drops].txid, 0x9f, 32);
+    c->fund->drops[c->fund->n_drops].seq = ++c->fund->drop_seq;
     c->fund->n_drops++;
     for (int k = 0; k < 20; k++) ex_tip(h++);
     for (size_t i = 0; i < GZ_FUND_MAX_EXPOSED; i++) still += (size_t)ex_followed(c, (uint8_t)(0x90 + i));
     CHECK(still == 0 && ex_followed(c, (uint8_t)(0x90 + GZ_FUND_MAX_EXPOSED)) && c->fd_exposed_waiting == 0);
     CHECK(gz_fund_exposed_room(c->fund) == GZ_FUND_MAX_EXPOSED - 1);                           /* the places freed */
+    {   /* round 6, ruling 49: the drops cache full of lobbies nothing is left of, one more lobby dropped: lobby D, whose
+         * attempts the signing engine still holds, stays (the oldest one not needed is let go), and is still not followed */
+        uint8_t other[32], s5f[32];
+        size_t got = 0, freej = GZ_FUND_MAX_FACTORIES;
+        gz_action_list_t al;
+        memset(other, 0x5e, 32);
+        memset(s5f, 0x5f, 32);
+        CHECK(gz_fd_drop_needed(c, dsc) == 1 && gz_fd_drop_needed(c, esc) == 1 && gz_fd_drop_needed(c, other) == 0);
+        for (size_t k = c->fund->n_drops; k < GZ_FUND_MAX_DROPS; k++) {
+            memset(c->fund->drops[k].scope, (int)(0x20 + k), 32);
+            c->fund->drops[k].seq = ++c->fund->drop_seq;
+        }
+        c->fund->n_drops = GZ_FUND_MAX_DROPS;
+        for (size_t j = 0; j < GZ_FUND_MAX_FACTORIES && freej == GZ_FUND_MAX_FACTORIES; j++)
+            if (!c->fund->fac[j].used) freej = j;
+        CHECK(freej < GZ_FUND_MAX_FACTORIES);
+        if (freej < GZ_FUND_MAX_FACTORIES) {
+            gz_fund_factory_t *x = &c->fund->fac[freej];
+            memset(x, 0, sizeof *x);
+            x->used = 1; x->state = GZ_FUND_ST_ABANDONED; x->seq = 999;
+            memcpy(x->scope, s5f, 32); memset(x->funding.txid, 0x5f, 32);
+            gz_action_list_init(&al, N[1].slots, GZ_NODE_LIST_ACTIONS, N[1].bytes, GZ_NODE_LIST_BYTES);
+            CHECK(gz_fund_member_drop_lobby(c->fund, s5f, &al, &got) == GZ_OK && got == 1);
+        }
+        CHECK(gz_fund_scope_dropped(c->fund, dsc) && gz_fund_scope_dropped(c->fund, s5f) && c->fund->drops_lost == 0 &&
+              c->fund->n_drops == GZ_FUND_MAX_DROPS);
+        for (int k = 0; k < 4; k++) ex_tip(h++);
+        still = 0;
+        for (size_t i = 0; i < GZ_FUND_MAX_EXPOSED; i++) still += (size_t)ex_followed(c, (uint8_t)(0x90 + i));
+        CHECK(still == 0);
+    }
     memset(&c->sign->exposed[n0], 0, (GZ_FUND_MAX_EXPOSED + 1) * sizeof c->sign->exposed[0]);
     memset(&c->sign->exposures[n0], 0, (GZ_FUND_MAX_EXPOSED + 1) * sizeof c->sign->exposures[0]);
     c->sign->n_exposures = n0;
@@ -6261,9 +6292,10 @@ static void test_revived_round_live(void)
                 int one = 0;
                 char w16[24], a16[24];
                 gz_lobby_msg_t g16;
-                uint8_t vtx16[32];
+                uint8_t vtx16[32], vtx16b[32];
                 memset(vtx16, 0xa6, 32);
-                memcpy(w16, "att_wd_a6a6a6a6a6a6a6a6", 24);
+                memset(vtx16b, 0xa2, 32);
+                memcpy(w16, GZ_NODE_FD_WD_ID, sizeof GZ_NODE_FD_WD_ID);   /* round 6, ruling 50: one item for every drop */
                 fu_id(a16, id);
                 CHECK(!rv_factory(c, ftxid) && said(1, m8, "fund-acked-not-followed") == 1 && said(1, m8, "watch-dropped") == 0);
                 for (size_t k = 0; k < GZ_FUND_MAX_ENDED; k++) pend += fu->pending[k].used && !memcmp(fu->pending[k].funding.txid, ftxid, 32);
@@ -6274,7 +6306,8 @@ static void test_revived_round_live(void)
                 ex_tip(ack_tip + 1);
                 CHECK(said(1, m16, "watch-dropped") == 1 && slot(1, &t2) == NULL && sent_count(1, ms16, GZ_KIND_LEAVE) == 1);
                 CHECK(last_sent(1, ms16, GZ_KIND_LEAVE, hk.pub, &g16) && g16.has_reason && g16.reason == 1);
-                CHECK(gz_fund_scope_dropped(fu, t2.scope) && !rv_factory(c, vtx16) && rv_factory(c, fu->fac[2].funding.txid) != NULL);
+                /* round 6, ruling 49 (round 5 dropped the older factory only): the lobby dropped whole */
+                CHECK(gz_fund_scope_dropped(fu, t2.scope) && !rv_factory(c, vtx16) && !rv_factory(c, vtx16b) && fu->drop_count == 1);
                 CHECK(rv_factory(c, ftxid) != NULL && rv_factory(c, ftxid)->state == GZ_FUND_ST_ACKED);   /* in the same step */
                 pend = 0;
                 for (size_t k = 0; k < GZ_FUND_MAX_ENDED; k++) pend += fu->pending[k].used && !memcmp(fu->pending[k].funding.txid, ftxid, 32);
@@ -6304,18 +6337,23 @@ static void test_revived_round_live(void)
                 CHECK(fu->fac[6].used && !memcmp(fu->fac[6].scope, t2.scope, 32));
             } else {
                 char wid[24];
-                uint8_t vtx[32];
+                uint8_t vtx[32], vtx2[32];
+                gz_bytes_t v10;
                 wview_t *wv;
                 gz_bytes_t v;
                 int one = 0;
                 memset(vtx, 0xa6, 32);
+                memset(vtx2, 0xa2, 32);
                 CHECK(member_round(1, &t) == GZ_LOBBY_FUNDING);
                 const gz_fund_factory_t *f10 = rv_factory(c, ftxid);
                 CHECK(f10 && f10->state == GZ_FUND_ST_ACKED && f10->has_tree);           /* ours followed */
-                CHECK(!rv_factory(c, vtx) && rv_factory(c, fu->fac[2].funding.txid) != NULL);   /* the older dropped */
+                /* round 6, ruling 49 (round 5 dropped the older factory only): the lobby dropped whole */
+                CHECK(!rv_factory(c, vtx) && !rv_factory(c, vtx2) && fu->drop_count == 1);
                 CHECK(said(1, m8, "watch-dropped") == 1 && said(1, m8, "fund-acked-not-followed") == 0);
                 CHECK(unwatched_view(1, t.scope) == NULL);                              /* followed: no alert */
-                memcpy(wid, "att_wd_a6a6a6a6a6a6a6a6", 24);
+                memcpy(wid, GZ_NODE_FD_WD_ID, sizeof GZ_NODE_FD_WD_ID);   /* round 6, ruling 50: one item for every drop */
+                CHECK(vf(view_of(1, GZ_VIEW_ATTENTION, wid), GZ_VAT_DROPS, &v10) && v10.len == 4 && gz_get_u32(v10.data) == 1);
+                CHECK(vf(view_of(1, GZ_VIEW_ATTENTION, wid), GZ_VAT_HOST_KEY, &v10) && v10.len == 33 && !memcmp(v10.data, hk.pub, 33));
                 wv = view_of(1, GZ_VIEW_ATTENTION, wid);
                 CHECK(wv && !wv->gone && vf8(wv, GZ_VAT_CODE) == GZ_ATT_WATCH_DROPPED && vf(wv, GZ_VAT_LOBBY, &v));
                 CHECK(slot(1, &t2) == NULL && sent_count(1, ms8, GZ_KIND_LEAVE) == 1);   /* left */
@@ -6391,6 +6429,58 @@ static void test_revived_round_live(void)
                     CHECK(rv_factory(c, ftxid) != NULL && said(1, m10, "watch-dropped") == 1);   /* nothing more dropped */
                     for (int k = 0; k < 4; k++) ex_tip(h10++);
                     CHECK(said(1, m10, "fund-acked-abandoned") == 0 && c->fd_acked_scan == 0);
+                    {   /* round 6, rulings 49 and 50: forty more lobbies dropped, one at each pass, more than the drops cache
+                         * holds (32): each drop made and the round given; the notice one item, its count every lobby dropped;
+                         * the second lobby, whose acked round the signing engine still holds, kept in the cache (no alert
+                         * for it); a later proposal still finds a place; and a new important item is shown in GET /status */
+                        wview_t *w6;
+                        gz_bytes_t v6;
+                        gz_sign_round_t *q6 = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 6];
+                        char a6[24];
+                        for (int k = 0; k < 40; k++) {
+                            for (int z = 0; z < 4 && c->fd_acked_scan; z++) ex_tip(h10++);   /* the last pass over: an arm starts a new one */
+                            size_t nw = fu->n_watches;   /* ours taken out by hand below, its watches still counted */
+                            if (rv_factory(c, ftxid)) memset((void *)rv_factory(c, ftxid), 0, sizeof fu->fac[0]);   /* ours lost again */
+                            r->ack_tip = h10;   /* given again with a deadline ahead of this loop's tips (a test shortcut) */
+                            for (size_t j = 0; j < GZ_FUND_MAX_FACTORIES; j++)
+                                if (!fu->fac[j].used) {
+                                    memset(&fu->fac[j], 0, sizeof fu->fac[j]);
+                                    fu->fac[j].used = 1; fu->fac[j].state = GZ_FUND_ST_ABANDONED; fu->fac[j].seq = (uint64_t)(200 + k);
+                                    memset(fu->fac[j].scope, 0x10 + k, 32); fu->fac[j].scope[0] = 0x6e;
+                                    memset(fu->fac[j].funding.txid, 0x10 + k, 32); fu->fac[j].funding.txid[0] = 0x6f;
+                                }
+                            gz_fd_acked_arm(c);
+                            ex_tip(h10++);
+                            CHECK(rv_factory(c, ftxid) != NULL);                               /* a lobby dropped, ours given */
+                            fu->n_watches = nw;          /* given again: its watches counted once */
+                        }
+                        CHECK(said(1, m10, "watch-dropped") == 41 && fu->drop_count == 42 && fu->n_drops == GZ_FUND_MAX_DROPS);
+                        CHECK(gz_fund_scope_dropped(fu, t2.scope) && said(1, m10, "fund-acked-abandoned") == 0);
+                        w6 = view_of(1, GZ_VIEW_ATTENTION, wid);
+                        CHECK(w6 && !w6->gone && vf(w6, GZ_VAT_DROPS, &v6) && v6.len == 4 && gz_get_u32(v6.data) == 42);
+                        CHECK(!vf(w6, GZ_VAT_LOBBY, &v6));                                   /* the newest dropped: no lobby id kept */
+                        CHECK(pv_agrees(wid, "watch_dropped") && pv_att(wid) && strstr(pv_att(wid)->params_json, "\"count\":42"));
+                        for (size_t j = 0; j < GZ_FUND_MAX_FACTORIES; j++)
+                            if (fu->fac[j].used && fu->fac[j].scope[0] == 0x99) {
+                                fu->fac[j].state = GZ_FUND_ST_ABANDONED;
+                                memset(fu->fac[j].scope, 0x6d, 32);
+                                break;
+                            }
+                        {
+                            size_t fr = 0;
+                            for (size_t j = 0; j < GZ_FUND_MAX_FACTORIES; j++) fr += !fu->fac[j].used;
+                            CHECK(gz_fund_member_places_if(fu, t.scope, gz_fd_scope_busy, c) == fr + 1);   /* the free ones and the settled lobby's */
+                        }
+                        memset(q6, 0, sizeof *q6);
+                        q6->state = GZ_SIGN_ROUND_ABANDONED; q6->ack_tip = ack_tip;
+                        memset(q6->id, 0xc6, 32); memset(q6->def.outer_digest, 0x6c, 32); memset(q6->def.funding_txid, 0xd6, 32);
+                        fu_id(a6, q6->id);
+                        gz_fd_acked_arm(c);
+                        ex_tip(h10++);
+                        ex_tip(h10++);
+                        CHECK(pv_agrees(a6, "funding_unwatched") && pv_agrees(wid, "watch_dropped"));
+                        memset(q6, 0, sizeof *q6);
+                    }
                     memset(q, 0, sizeof *q);
                 }
             }
