@@ -6291,6 +6291,52 @@ static void test_revived_round_live(void)
                 c->sign->n_exposures = n0c;
                 ex_tip(h7++);
             }
+            {   /* RULE-NODE:AGAIN_EVICTED_TOO: the pass after an arm that came while a pass ran walks the exposure
+                 * entries from the first again, not only the held rounds. An entry the running pass went past while
+                 * it needed nothing (its round held, followed) and that needs the person's attention before that pass
+                 * ends (its round left memory, acked, with no factory of its outpoint followed: as for a round acked
+                 * while the pass ran whose Funding missed its slot, which arms, and then evicted) is told by the
+                 * next pass, not left until the next start */
+                gz_sign_round_t *q = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 4];
+                size_t m7d = N[1].n_log, n0d = c->sign->n_exposures;
+                uint8_t ein3[1][36], ein4[1][36], rid3[32];
+                char aid3[24];
+                memset(ein3[0], 0x6f, 36); ein3[0][32] = ein3[0][33] = ein3[0][34] = ein3[0][35] = 0;
+                memset(ein4[0], 0x70, 36); ein4[0][32] = ein4[0][33] = ein4[0][34] = ein4[0][35] = 0;
+                memset(rid3, 0xec, 32);
+                fu_id(aid3, rid3);                                                         /* round 0xec's item */
+                memset(q, 0, sizeof *q);
+                q->state = GZ_SIGN_ROUND_COMPLETE; q->ack_tip = ack_tip;
+                memset(q->id, 0xec, 32); memcpy(q->def.outer_digest, t.scope, 32);
+                memset(q->def.funding_txid, 0xfc, 32);
+                q->def.n_participants = 4; q->me = me;
+                memcpy(q->def.participants[me].contribution_key, l.local.key, 33);
+                ex_factory(c, 0xfc, 1);                                                    /* held and followed */
+                ex_forge(c, n0d, GZ_SIGN_ROUND_FREE, 0xec, 0xfc, (const uint8_t (*)[36])ein3, 1);
+                ex_forge(c, n0d + 1, GZ_SIGN_ROUND_COMPLETE, 0xed, 0xfd, (const uint8_t (*)[36])ein4, 1);   /* acked, left memory */
+                c->sign->exposed[n0d + 1].ack_tip = ack_tip;
+                c->sign->exposed[n0d + 1].has_scope = 1; memcpy(c->sign->exposed[n0d + 1].scope, t.scope, 32);
+                c->sign->n_exposures = n0d + 2;
+                att_clear(1, t.scope);
+                gz_fd_acked_arm(c);
+                for (int k = 0; k < 4 && !said(1, m7d, "fund-acked-evicted"); k++) ex_tip(h7++);
+                CHECK(said(1, m7d, "fund-acked-evicted") == 1 && c->fd_acked_scan == 1);   /* the second entry told; the pass runs */
+                CHECK(view_of(1, GZ_VIEW_ATTENTION, aid3) == NULL);                        /* round 0xec needed nothing */
+                memset(q, 0, sizeof *q);                                                   /* round 0xec leaves memory, acked */
+                c->sign->exposed[n0d].state = GZ_SIGN_ROUND_COMPLETE;
+                c->sign->exposed[n0d].ack_tip = ack_tip;
+                c->sign->exposed[n0d].has_scope = 1; memcpy(c->sign->exposed[n0d].scope, t.scope, 32);
+                ex_factory(c, 0xfc, 0);                                                    /* no factory of its outpoint followed */
+                gz_fd_acked_arm(c);                                                        /* while the pass runs */
+                CHECK(c->fd_acked_again == 1 && c->fd_acked_scan == 1);
+                for (int k = 0; k < 8 && c->fd_acked_scan; k++) ex_tip(h7++);
+                CHECK(c->fd_acked_scan == 0 && view_of(1, GZ_VIEW_ATTENTION, aid3) != NULL);   /* the person is told */
+                CHECK(said(1, m7d, "fund-acked-evicted") == 3);                            /* both entries, by the next pass */
+                memset(&c->sign->exposed[n0d], 0, 2 * sizeof c->sign->exposed[0]);
+                memset(&c->sign->exposures[n0d], 0, 2 * sizeof c->sign->exposures[0]);
+                c->sign->n_exposures = n0d;
+                ex_tip(h7++);
+            }
             f = rv_factory(c, ftxid);
         }
         if (restart == 4 && f) {
