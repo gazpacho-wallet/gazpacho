@@ -5974,7 +5974,8 @@ static void test_attention_list_full(void)
  * keeps its exposure entry followed, one the funding engine refuses raises the person's attention, and an
  * arm while the pass runs does not begin it again. Re-reviews of #137, round 5: (12) to (15) a second lobby whose
  * factories are all Abandoned (attempt 1 acked, then given up) is not dropped while a creation of it is in progress:
- * attempt 2 held Unfinished with partial signatures out (12), Active (13), an exposure entry of no known lobby with
+ * attempt 2 held Unfinished with partial signatures out (12), Active before any partial signature (13: its result
+ * may still come and be acked, whatever the signing engine's partial-signature fact says), an exposure entry of no known lobby with
  * partial signatures out (14, fail closed), or a factory of it waiting past the table (15); our factory waits past the
  * table and the person is told, as with nothing to drop; once that creation is over, the lobby is droppable again.
  * (16) Our factory waiting past the table, the second lobby then settled: the pass after a start drops it from inside
@@ -6181,7 +6182,7 @@ static void test_revived_round_live(void)
             if (restart == 12 || restart == 13) {
                 memset(q2, 0, sizeof *q2);
                 q2->state = restart == 12 ? GZ_SIGN_ROUND_UNFINISHED : GZ_SIGN_ROUND_ACTIVE;
-                q2->ever_partial = 1; q2->def.purpose = 1;
+                q2->ever_partial = restart == 12; q2->def.purpose = 1;   /* (13): before any partial signature */
                 memset(q2->id, 0xee, 32); memcpy(q2->def.outer_digest, t2.scope, 32);
                 memset(q2->def.funding_txid, 0xfe, 32);
             }
