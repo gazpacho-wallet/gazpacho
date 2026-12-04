@@ -107,7 +107,7 @@ const gz_sign_round_t *gz_fd_round(const gz_node_t *c, const uint8_t *round_id, 
     for (size_t i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) {
         const gz_sign_round_t *r = &c->sign->rounds[i];
         if (r->state == GZ_SIGN_ROUND_FREE) continue;
-        if (round_id ? memcmp(r->id, round_id, 32) == 0 : memcmp(r->def.outer_digest, scope, 32) == 0) return r;
+        if (round_id ? memcmp(r->id, round_id, 32) == 0 : scope && memcmp(r->def.outer_digest, scope, 32) == 0) return r;
     }
     return NULL;
 }
