@@ -183,11 +183,8 @@ exposed-unexpose-kept ## funding.c ## f->cur_out = out;\n    exposed_drop(f, x);
 exposed-known-settled ## funding.c ## return exposed_settled(f, o);\n} ## return 0;\n}
 member-depth-b-only ## funding.c ## return f->cfg.host ? f->cfg.burial : b > f->cfg.burial ? b : f->cfg.burial; ## return f->cfg.host ? f->cfg.burial : b;
 # re-reviews of #137, round 4: another ack of an outpoint refused; the watch budget's drop (victim, places, saved, terminal, remembered); the tree saved and read back
-other-ack-silent ## funding.c ## f->other_ack++;
-            return GZ_ERR_ARGUMENT; ## f->other_ack++;
-            return GZ_OK;
-other-ack-tip-ignored ## funding.c ## ||
-                 x->ack_tip != in->ack_tip) { ## ) {
+other-ack-silent ## funding.c ## f->other_ack++;\n            return GZ_ERR_ARGUMENT; ## f->other_ack++;\n            return GZ_OK;
+other-ack-tip-ignored ## funding.c ## ||\n                 x->ack_tip != in->ack_tip) { ## ) {
 other-ack-tree-ignored ## funding.c ## (x->has_tree && memcmp(x->tree_digest, in->tree_digest, 32) != 0) || ## 0 ||
 drop-own-lobby ## funding.c ## x->state != GZ_FUND_ST_ABANDONED || memcmp(x->scope, keep, 32) == 0) continue; ## x->state != GZ_FUND_ST_ABANDONED) continue;
 drop-lobby-in-progress ## funding.c ## if (x->state != GZ_FUND_ST_ABANDONED) return 0; ## if (0) return 0;
@@ -195,12 +192,9 @@ drop-newest-lobby ## funding.c ## if (!best || age < best_age || (age == best_ag
 drop-newest-factory ## funding.c ## if (!best || age < best_age || (age == best_age && x->seq < best->seq)) { ## if (!best || age < best_age || (age == best_age && x->seq > best->seq)) {
 drop-not-saved ## funding.c ## st = save_status(f, x, GZ_FUND_ST_DROPPED, 0, out); ## st = GZ_OK;
 drop-any-state ## funding.c ## || x->state != GZ_FUND_ST_ABANDONED) return GZ_ERR_ARGUMENT; ## ) return GZ_ERR_ARGUMENT;
-places-droppable-gone ## funding.c ## scope_settled(f, x->scope, NULL))
-            n++; ## scope_settled(f, x->scope, NULL))
-            (void)0;
+places-droppable-gone ## funding.c ## scope_settled(f, x->scope, NULL))\n            n++; ## scope_settled(f, x->scope, NULL))\n            (void)0;
 places-own-lobby ## funding.c ## x->state == GZ_FUND_ST_ABANDONED && memcmp(x->scope, scope, 32) != 0 && ## x->state == GZ_FUND_ST_ABANDONED &&
 tree-not-saved ## funding.c ## if (x->has_tree) put(&e, T_TREE, x->tree_digest, 32); ## (void)0;
 tree-not-loaded ## funding.c ## tmpp->has_tree = has_tr ? 1 : 0; ## tmpp->has_tree = 0;
-dropped-not-terminal ## funding.c ## ||
-           st == GZ_FUND_ST_DROPPED; ## ;
+dropped-not-terminal ## funding.c ## ||\n           st == GZ_FUND_ST_DROPPED; ## ;
 scope-dropped-blind ## funding.c ## if (f->ended[i].state == GZ_FUND_ST_DROPPED && memcmp(f->ended[i].scope, scope, 32) == 0) return 1; ## (void)i;
