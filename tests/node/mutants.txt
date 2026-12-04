@@ -479,11 +479,8 @@ acked-followed-counts-pending	core/node/fundslot.c	/* RULE-NODE:FOLLOWED_SAME_TR
 acked-abandoned-ignored	core/node/fundslot.c	if (r->state != GZ_SIGN_ROUND_COMPLETE)\n            return fd_unwatched(c, out, "fund-acked-abandoned", r->id, r->def.outer_digest);	if (0)\n            return fd_unwatched(c, out, "fund-acked-abandoned", r->id, r->def.outer_digest);
 # re-reviews of #137, round 4: followed means the outpoint and the tree; the watch budget at the ack (a drop, never silent) and at the proposal; the alert ends for a dropped lobby; withdrawn at a tip; the item for an abandoned lobby; the ready gate
 followed-outpoint-only	core/node/fundslot.c	x->has_tree && memcmp(x->tree_digest, tree, 32) == 0)	1)
-alert-ends-dropped-gone	core/node/fundslot.c	if (a->state == GZ_SIGN_ROUND_ABANDONED && a->scope && gz_fund_scope_dropped(c->fund, a->scope)) return 0;	(void)0;
-ack-makes-no-room	core/node/fundslot.c	if (gz_fund_member_room(c->fund) || !gz_fund_member_victim(c->fund, keep, d.scope, &d.funding)) return GZ_OK;	return GZ_OK;
 drop-no-leave	core/node/fundslot.c	if ((st = gz_c_slot_inline(c, ENG_SLOT0 + si, fd_leave_inline, out)) != GZ_OK) return st;	(void)si;
 drop-not-told	core/node/fundslot.c	return gz_view_attention_item(c, id, GZ_ATT_WATCH_DROPPED, s, 0, out);	return GZ_OK;
-drop-round-never-given	core/node/fundslot.c	c->fd_acked_done &= ~(1u << i);	(void)0;
 tip-sweep-gone	core/node/fundslot.c	if ((st = fd_attention_sweep(c, out)) != GZ_OK) return st;            /* an alert that has ended: withdrawn */	(void)0;
 again-skips-evicted	core/node/fundslot.c	        c->fd_acked_xnext = 0;                                                              /* RULE-NODE:AGAIN_EVICTED_TOO */	        (void)0;
 budget-in-flight-ignored	core/node/signslot.c	busy++;                                                                        /* RULE-NODE:BUDGET_IN_FLIGHT */	(void)0;
@@ -494,3 +491,23 @@ budget-all-not-shown	core/node/view.c	else if (s->budget_full) which = GZ_WHICH_
 budget-abandoned-not-shown	core/node/view.c	if (c->sign_on && gz_sign_lobby_abandoned(c->sign, s->scope)) which = GZ_WHICH_ABANDONED;	if (0) which = GZ_WHICH_ABANDONED;
 budget-ready-not-blocked	core/node/lobbyslot.c	return !s->host && c->sign_on && gz_sign_lobby_abandoned(c->sign, scope);	return 0;
 ack-tree-not-given	core/node/fundslot.c	in->has_tree = 1;	in->has_tree = 0;
+# re-reviews of #137, round 5: the drop (never a lobby in progress, only for a factory taken, its place given in the
+# same step), Unfinished rounds in flight, the watch_dropped notice at every start, a dropped lobby's exposures, the
+# attention list full
+alert-ends-dropped-gone	core/node/fundslot.c	if (a->state == GZ_SIGN_ROUND_ABANDONED && fd_dropped(c, a->scope)) return 0;	(void)0;
+ack-makes-no-room	core/node/fundslot.c	if (gz_fund_member_room(c->fund) || !gz_fund_member_victim_if(c->fund, keep, gz_fd_scope_busy, c, d.scope, &d.funding))\n        return GZ_OK;	return GZ_OK;
+drop-busy-ignored	core/node/fundslot.c	gz_fund_member_victim_if(c->fund, keep, gz_fd_scope_busy, c, d.scope, &d.funding)	gz_fund_member_victim_if(c->fund, keep, NULL, c, d.scope, &d.funding)
+drop-active-ignored	core/node/fundslot.c	c->sign->rounds[i].state == GZ_SIGN_ROUND_ACTIVE && memcmp(c->sign->rounds[i].def.outer_digest, scope, 32) == 0)	0)
+drop-partials-ignored	core/node/fundslot.c	return gz_sign_partials_out(c->sign, scope) != GZ_SIGN_OUT_NONE;	return 0;
+drop-unknown-ignored	core/node/fundslot.c	return gz_sign_partials_out(c->sign, scope) != GZ_SIGN_OUT_NONE;	return gz_sign_partials_out(c->sign, scope) == GZ_SIGN_OUT_THIS;
+drop-even-if-refused	core/node/fundslot.c	if (gz_fund_member_would_take(c->fund, &in) &&                                     /* RULE-NODE:DROP_ONLY_IF_TAKEN */	if (1 &&                                     /* RULE-NODE:DROP_ONLY_IF_TAKEN */
+pass-drop-even-if-refused	core/node/fundslot.c	if (gz_fund_member_would_take(c->fund, &in) &&                                    /* RULE-NODE:PASS_DROP_ONLY_IF_TAKEN */	if (1 &&                                    /* RULE-NODE:PASS_DROP_ONLY_IF_TAKEN */
+pass-drop-given-next-tip	core/node/fundslot.c	st = gz_fund_member_acked(c->fund, &in, out);   /* the place freed, taken in the same step	if (dropped) return GZ_OK;\n        st = gz_fund_member_acked(c->fund, &in, out);   /* the place freed, taken in the same step
+exposure-dropped-followed	core/node/fundslot.c	if (st == GZ_SIGN_ROUND_ABANDONED && fd_dropped(c, *r ?	if (0 && fd_dropped(c, *r ?
+attention-full-overwrites	core/node/fundslot.c	else c->fd_att_lost++;	else memcpy(c->fd_att_round[c->fd_att_n - 1], round_id, 32);
+dropped-notice-not-raised	core/node/fundslot.c	st = gz_view_attention_ended(c, id, GZ_ATT_WATCH_DROPPED, gz_api_local_id(c, d->scope), hk, since, out);	st = GZ_OK;
+dropped-notice-no-lobby	core/node/fundslot.c	st = gz_view_attention_ended(c, id, GZ_ATT_WATCH_DROPPED, gz_api_local_id(c, d->scope), hk, since, out);	st = gz_view_attention_ended(c, id, GZ_ATT_WATCH_DROPPED, NULL, hk, since, out);
+dropped-notice-not-at-start	core/node/view.c	st = gz_fd_dropped_view(c, out);	st = GZ_OK;
+dropped-notice-host-lost	core/node/lobbyslot.c	if (rec->type == GZ_REC_WATCH_DROPPED) gz_fd_note_watch_dropped(c, scope, rec);	(void)0;
+budget-places-blind	core/node/signslot.c	gz_fund_member_places_if(c->fund, r->def.outer_digest, gz_fd_scope_busy, c)	gz_fund_member_places_if(c->fund, r->def.outer_digest, NULL, c)
+budget-unfinished-free	core/node/signslot.c	if (o->state != GZ_SIGN_ROUND_ACTIVE && o->state != GZ_SIGN_ROUND_UNFINISHED) continue;	if (o->state != GZ_SIGN_ROUND_ACTIVE) continue;

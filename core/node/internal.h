@@ -30,8 +30,16 @@
 #define GZ_NODE_N_TEST 0
 #endif
 
-/* The funding_unwatched attention items (one per acked round) a member remembers, to withdraw them (fundslot.c). */
-#define GZ_NODE_FD_ATTENTION 16
+/* The funding_unwatched attention items (one per acked round) a member remembers, to withdraw them (fundslot.c). Past
+ * this many, a new item is raised and not remembered (counted): it stays up until the next start at the latest, when
+ * the view is rebuilt and the pass raises only what still needs it; none is ever hidden (re-reviews of #137, round 5). */
+#define GZ_NODE_FD_ATTENTION 64
+/* The watch_dropped records read at a start (the host key and time of each drop's notice), by lobby. */
+#define GZ_NODE_FD_WD GZ_FUND_MAX_DROPS
+/* The funding engine's step in the composite (8.3): the engine's own, and what the node adds to it in the pass after a
+ * start: a drop for room (its status, its watches given up, a line, the notice) and an item withdrawn. */
+#define GZ_NODE_FD_STEP_ACTIONS (GZ_FUND_MAX_STEP_ACTIONS + 8u)
+#define GZ_NODE_FD_STEP_BYTES (GZ_FUND_MAX_STEP_BYTES + 4096u)
 
 /* The highest key_index a slot_opened may name. Allocation counts up from 1
  * (highest_index + 1) and never comes near it; an index above it is damage:
@@ -668,7 +676,10 @@ struct gz_node {
     int fd_acked_again;             /* armed while that pass ran: one more pass after it (gz_fd_acked_arm) */
     size_t fd_acked_xnext;          /* that pass's next exposure entry: acked rounds that left memory */
     uint8_t fd_att_round[GZ_NODE_FD_ATTENTION][32];   /* the rounds of funding_unwatched items raised, to withdraw them */
-    size_t fd_att_n, fd_att_next;
+    size_t fd_att_n;
+    uint64_t fd_att_lost;           /* items raised with the list full: not remembered (RULE-NODE:ATTENTION_FULL_KEPT) */
+    struct { int used; uint64_t seq, at_ms; uint8_t scope[32], host_key[33]; } fd_wd[GZ_NODE_FD_WD];   /* watch_dropped records read */
+    uint64_t fd_wd_seq;
     int fd_released[GZ_NODE_MAX_SLOTS]; /* host: the slot's last attempt released a partial signature (H11) */
     gz_rmsg_propose_t fd_prop;      /* a saved proposal read again (record 18) */
     uint32_t sg_touched;            /* slots an outcome reached in the signing call under way */
@@ -838,6 +849,9 @@ gz_status_t gz_view_slot(gz_node_t *c, int i, int force, gz_action_list_t *out);
 /* A node attention item of its own (kind 7: funding_unwatched, watch_dropped), naming slot s's lobby when s is
  * not NULL; `gone` withdraws it. */
 gz_status_t gz_view_attention_item(gz_node_t *c, const char *id, uint8_t code, const slot_t *s, int gone, gz_action_list_t *out);
+/* The same for a lobby whose slot is gone: its local id (NULL or empty: none), its host key (NULL: none), since `since`. */
+gz_status_t gz_view_attention_ended(gz_node_t *c, const char *id, uint8_t code, const char *lobby, const uint8_t *host_key,
+                                    uint64_t since, gz_action_list_t *out);
 gz_status_t gz_view_start(gz_node_t *c, gz_action_list_t *out, int *done);
 
 /* api.c */
@@ -895,6 +909,12 @@ int gz_fd_h1(gz_node_t *c, const gz_sign_outcome_t *o);
 gz_status_t gz_fd_apply(gz_node_t *c, const uint8_t scope[32], gz_action_list_t *out);
 gz_status_t gz_fd_member_acked(gz_node_t *c, const gz_sign_outcome_t *o, gz_action_list_t *out);
 void gz_fd_acked_arm(gz_node_t *c);
+/* 1 if lobby `scope` has a creation in progress the funding engine's table does not show: never dropped for room. */
+int gz_fd_scope_busy(void *ctx, const uint8_t scope[32]);
+/* A watch_dropped record read at a start (lobbyslot.c): its host key and time, for the notice raised again. */
+void gz_fd_note_watch_dropped(gz_node_t *c, const uint8_t scope[32], const gz_record_t *rec);
+/* At the end of every start: the watch_dropped notice of every lobby dropped, raised again (view.c). */
+gz_status_t gz_fd_dropped_view(gz_node_t *c, gz_action_list_t *out);
 int gz_sg_own_depth(const gz_node_t *c, const gz_sign_round_t *r, uint8_t *depth);
 const gz_sign_round_t *gz_fd_round(const gz_node_t *c, const uint8_t *round_id, const uint8_t scope[32]);
 /* The member's round whose funding is this outpoint, in this scope (a funding report's round). */

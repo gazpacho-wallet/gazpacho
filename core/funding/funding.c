@@ -106,6 +106,22 @@ static void remember_end(gz_fund_t *f, const uint8_t scope[32], int state, uint3
     if (f->n_ended < GZ_FUND_MAX_ENDED) f->n_ended++;
 }
 
+/* A lobby drop remembered for good: its lobby and the funding dropped (re-reviews of #137, round 5). Each once. 0 if
+ * the list is full, counted: no drop is made then (victim), so only a damaged journal could ask. */
+static int note_drop(gz_fund_t *f, const uint8_t scope[32], const uint8_t txid[32])
+{
+    for (size_t i = 0; i < f->n_drops; i++)
+        if (memcmp(f->drops[i].scope, scope, 32) == 0 && memcmp(f->drops[i].txid, txid, 32) == 0) return 1;
+    if (f->n_drops >= GZ_FUND_MAX_DROPS) {
+        f->dropped++;
+        return 0;
+    }
+    memcpy(f->drops[f->n_drops].scope, scope, 32);
+    memcpy(f->drops[f->n_drops].txid, txid, 32);
+    f->n_drops++;
+    return 1;
+}
+
 static size_t n_watch(const gz_fund_t *f, const gz_fund_factory_t *x)
 {
     size_t n = x->n_in < GZ_FUND_WATCH_INPUTS ? x->n_in : GZ_FUND_WATCH_INPUTS;
@@ -1038,11 +1054,20 @@ static gz_status_t gz_fund_member_acked_in(gz_fund_t *f, const gz_fund_acked_in_
         }
         return GZ_OK;
     }
-    /* Past the table already (given again by the node's pass): not added twice, nothing saved again. */
+    /* Past the table already (given again by the node's pass): not added twice, nothing saved again, while the table
+     * has no place for it. With one (the node dropped a factory for it, or one ended), it takes that place now, its
+     * first status saved again so that a start does the same: a place freed for it is never left empty (re-reviews
+     * of #137, round 5, ruling 47). */
+    size_t promote = 0;
     for (size_t i = 0; i < GZ_FUND_MAX_ENDED; i++)
         if (f->pending[i].used && memcmp(f->pending[i].funding.txid, in->funding.txid, 32) == 0 &&
-            f->pending[i].funding.vout == in->funding.vout)
-            return GZ_OK;                                                             /* RULE:PENDING_ONCE */
+            f->pending[i].funding.vout == in->funding.vout) {
+            if (!gz_fund_member_room(f)) return GZ_OK;                               /* RULE:PENDING_ONCE */
+            promote = i + 1;
+            break;
+        }
+    /* The tree acked, which the first status saves (field 40, required there): one factory per outpoint and tree. */
+    if (!in->has_tree) return GZ_ERR_ARGUMENT;                                       /* RULE:TREE_REQUIRED */
     memset(tmpp, 0, sizeof *tmpp);
     x = tmpp;
     memcpy(x->scope, in->scope, 32);
@@ -1061,6 +1086,7 @@ static gz_status_t gz_fund_member_acked_in(gz_fund_t *f, const gz_fund_acked_in_
     x->has_tree = in->has_tree ? 1 : 0;
     if (x->has_tree) memcpy(x->tree_digest, in->tree_digest, 32);
     if (!member_tx_ok(x)) return GZ_ERR_ARGUMENT;   /* the signing engine checked all this (C1) */
+    if (promote) f->pending[promote - 1].used = 0;                                    /* RULE:PENDING_TAKES_PLACE */
     if ((st = save_status(f, x, GZ_FUND_ST_ACKED, 1, out)) != GZ_OK) return st;
     gz_fund_factory_t *slot = member_room(f);
     if (!slot) {
@@ -1260,13 +1286,12 @@ static gz_status_t load_status(gz_fund_t *f, gz_bytes_t s)
     if (gz_rec_find(s, T_FTX, &v) == 1) {
         /* A member's first status: everything C11 and C4(d) need. */
         gz_bytes_t vo, am, scr, at, en, dp, wh, ex, db, tr;
-        int has_tr = 0;
         gz_fund_factory_t *const tmpp = &f->tmp;
         if (f->cfg.host || state != GZ_FUND_ST_ACKED || v.len > GZ_FUND_MAX_TX) return GZ_ERR_CORRUPT;
         if (!field(s, T_VOUT, 4, 0, &vo) || !field(s, T_AMOUNT, 8, 0, &am) || !field(s, T_SCRIPT, 34, 0, &scr) ||
             !field(s, T_ACK_TIP, 4, 0, &at) || !field(s, T_END, 4, 0, &en) || !field(s, T_DEPTH, 1, 0, &dp) ||
             !field(s, T_WHOLE, 1, 0, &wh) || !field(s, T_EXIT, 16, 0, &ex) || !field(s, T_DBLOCKS, 4, 0, &db) ||
-            !opt_field(s, T_TREE, 32, &tr, &has_tr))
+            !field(s, T_TREE, 32, 0, &tr))                                             /* RULE:TREE_REQUIRED_LOAD */
             return GZ_ERR_CORRUPT;
         if (find_txid(f, sc.data, id.data)) return GZ_ERR_CORRUPT;   /* acked twice */
         memset(tmpp, 0, sizeof *tmpp);
@@ -1287,10 +1312,16 @@ static gz_status_t load_status(gz_fund_t *f, gz_bytes_t s)
         tmpp->exit.M_host = gz_get_u32(ex.data + 12);
         tmpp->deadline_blocks = gz_get_u32(db.data);
         tmpp->deadline = gz_get_u32(dl.data);
-        tmpp->has_tree = has_tr ? 1 : 0;
-        if (has_tr) memcpy(tmpp->tree_digest, tr.data, 32);
+        tmpp->has_tree = 1;
+        memcpy(tmpp->tree_digest, tr.data, 32);
         if (wh.data[0] > 1 || tmpp->deadline != tmpp->ack_tip + tmpp->deadline_blocks || !member_tx_ok(tmpp))
             return GZ_ERR_CORRUPT;
+        /* Saved again once a place was freed for it while it waited past the table (gz_fund_member_acked): it takes
+         * the place now, as it did then (round 5, ruling 47). */
+        for (size_t i = 0; i < GZ_FUND_MAX_ENDED; i++)
+            if (f->pending[i].used && memcmp(f->pending[i].scope, tmpp->scope, 32) == 0 &&
+                memcmp(f->pending[i].funding.txid, tmpp->funding.txid, 32) == 0 && f->pending[i].funding.vout == tmpp->funding.vout)
+                f->pending[i].used = 0;                                                  /* RULE:LOAD_PENDING_TAKES_PLACE */
         x = member_room(f);
         if (!x) {
             /* Only possible after a long attack (more than 16 creations
@@ -1315,6 +1346,8 @@ static gz_status_t load_status(gz_fund_t *f, gz_bytes_t s)
     }
     /* Field 40 (the tree digest acked) belongs to a member's first status only (save_status). */
     if (gz_rec_find(s, T_TREE, &v) != 0) return GZ_ERR_CORRUPT;                        /* RULE:TREE_FIRST_ONLY */
+    /* A drop, whatever the table holds of it now: remembered for good (round 5, rulings 46 and 48). */
+    if (!f->cfg.host && state == GZ_FUND_ST_DROPPED) note_drop(f, sc.data, id.data);     /* RULE:DROP_REMEMBERED_LOAD */
     x = find_txid(f, sc.data, id.data);
     if (!x) {
         /* A creation no longer followed (past the table, or given up): a
@@ -2012,9 +2045,10 @@ int gz_fund_member_room(const gz_fund_t *f)
 
 /* ---- the watch budget (safety-rule.md C7; re-reviews of #137, round 4) ---------------------------- */
 
-/* 1 if the table holds a factory of this lobby and every one it holds is Abandoned (no creation of the lobby
- * in progress), with the age of its oldest in *oldest. */
-static int scope_settled(const gz_fund_t *f, const uint8_t scope[32], uint64_t *oldest)
+/* 1 if the table holds a factory of this lobby and every one it holds is Abandoned, none waits past the table, and the
+ * node (`busy`) knows of no creation of it in progress (re-reviews of #137, round 5, ruling 1), with the age of its
+ * oldest in *oldest. */
+static int scope_settled(const gz_fund_t *f, const uint8_t scope[32], uint64_t *oldest, gz_fund_busy_fn busy, void *ctx)
 {
     int any = 0;
     uint64_t lo = UINT64_MAX;
@@ -2025,19 +2059,24 @@ static int scope_settled(const gz_fund_t *f, const uint8_t scope[32], uint64_t *
         any = 1;
         if (x->seq < lo) lo = x->seq;
     }
+    if (!any) return 0;
+    for (size_t i = 0; i < GZ_FUND_MAX_ENDED; i++)
+        if (f->pending[i].used && memcmp(f->pending[i].scope, scope, 32) == 0) return 0;   /* RULE:DROP_NOT_PENDING */
+    if (busy && busy(ctx, scope)) return 0;                                            /* RULE:DROP_NOT_IN_PROGRESS */
     if (oldest) *oldest = lo;
-    return any;
+    return 1;
 }
 
-/* The oldest Abandoned factory of the oldest settled lobby but `keep`, or NULL. */
-static const gz_fund_factory_t *victim(const gz_fund_t *f, const uint8_t keep[32])
+/* The oldest Abandoned factory of the oldest settled lobby but `keep`, or NULL; none once the drops list is full. */
+static const gz_fund_factory_t *victim(const gz_fund_t *f, const uint8_t keep[32], gz_fund_busy_fn busy, void *ctx)
 {
     const gz_fund_factory_t *best = NULL;
     uint64_t best_age = UINT64_MAX, age = 0;
+    if (f->n_drops >= GZ_FUND_MAX_DROPS) return NULL;                                  /* RULE:DROP_LIST_FULL */
     for (size_t i = 0; i < GZ_FUND_MAX_FACTORIES; i++) {
         const gz_fund_factory_t *x = &f->fac[i];
         if (!x->used || x->state != GZ_FUND_ST_ABANDONED || memcmp(x->scope, keep, 32) == 0) continue;   /* RULE:DROP_OTHER_LOBBY */
-        if (!scope_settled(f, x->scope, &age)) continue;
+        if (!scope_settled(f, x->scope, &age, busy, ctx)) continue;
         if (!best || age < best_age || (age == best_age && x->seq < best->seq)) {                       /* RULE:DROP_OLDEST */
             best = x;
             best_age = age;
@@ -2046,26 +2085,55 @@ static const gz_fund_factory_t *victim(const gz_fund_t *f, const uint8_t keep[32
     return best;
 }
 
-size_t gz_fund_member_places(const gz_fund_t *f, const uint8_t scope[32])
+size_t gz_fund_member_places_if(const gz_fund_t *f, const uint8_t scope[32], gz_fund_busy_fn busy, void *ctx)
 {
     size_t n = 0;
+    int droppable;
     if (!f || !scope || f->cfg.host) return 0;
+    droppable = f->n_drops < GZ_FUND_MAX_DROPS;                                         /* RULE:PLACES_DROP_LIST_FULL */
     for (size_t i = 0; i < GZ_FUND_MAX_FACTORIES; i++) {
         const gz_fund_factory_t *x = &f->fac[i];
         if (!x->used) n++;
-        else if (x->state == GZ_FUND_ST_ABANDONED && memcmp(x->scope, scope, 32) != 0 && scope_settled(f, x->scope, NULL))
+        else if (droppable && x->state == GZ_FUND_ST_ABANDONED && memcmp(x->scope, scope, 32) != 0 &&
+                 scope_settled(f, x->scope, NULL, busy, ctx))
             n++;                                                                    /* RULE:PLACES_DROPPABLE */
     }
     return n;
 }
 
-int gz_fund_member_victim(const gz_fund_t *f, const uint8_t keep[32], uint8_t scope[32], gz_outpoint_t *funding)
+size_t gz_fund_member_places(const gz_fund_t *f, const uint8_t scope[32])
+{
+    return gz_fund_member_places_if(f, scope, NULL, NULL);
+}
+
+int gz_fund_member_victim_if(const gz_fund_t *f, const uint8_t keep[32], gz_fund_busy_fn busy, void *ctx, uint8_t scope[32],
+                             gz_outpoint_t *funding)
 {
     const gz_fund_factory_t *x;
-    if (!f || !keep || f->cfg.host || !(x = victim(f, keep))) return 0;
+    if (!f || !keep || f->cfg.host || !(x = victim(f, keep, busy, ctx))) return 0;
     if (scope) memcpy(scope, x->scope, 32);
     if (funding) *funding = x->funding;
     return 1;
+}
+
+int gz_fund_member_victim(const gz_fund_t *f, const uint8_t keep[32], uint8_t scope[32], gz_outpoint_t *funding)
+{
+    return gz_fund_member_victim_if(f, keep, NULL, NULL, scope, funding);
+}
+
+int gz_fund_member_would_take(gz_fund_t *f, const gz_fund_acked_in_t *in)
+{
+    gz_fund_factory_t *tmpp;
+    if (!f || !in || f->cfg.host || !in->funding_tx || in->funding_tx_len > GZ_FUND_MAX_TX || !in->has_tree) return 0;
+    if (find_txid(f, in->scope, in->funding.txid)) return 0;   /* followed, or never (another output, another ack) RULE:WOULD_TAKE_HELD */
+    tmpp = &f->tmp;
+    memset(tmpp, 0, sizeof *tmpp);
+    memcpy(tmpp->tx, in->funding_tx, in->funding_tx_len);
+    tmpp->tx_len = in->funding_tx_len;
+    tmpp->funding = in->funding;
+    tmpp->amount = in->amount;
+    memcpy(tmpp->script, in->script, 34);
+    return member_tx_ok(tmpp);                                                         /* RULE:WOULD_TAKE_CHECKED */
 }
 
 gz_status_t gz_fund_member_drop(gz_fund_t *f, const uint8_t scope[32], const gz_outpoint_t *funding, gz_action_list_t *out)
@@ -2075,17 +2143,21 @@ gz_status_t gz_fund_member_drop(gz_fund_t *f, const uint8_t scope[32], const gz_
     if (!f || !scope || !funding || !out || f->cfg.host) return GZ_ERR_ARGUMENT;
     x = find_txid(f, scope, funding->txid);
     if (!x || x->funding.vout != funding->vout || x->state != GZ_FUND_ST_ABANDONED) return GZ_ERR_ARGUMENT;   /* RULE:DROP_ABANDONED_ONLY */
+    if (f->n_drops >= GZ_FUND_MAX_DROPS) return GZ_ERR_ARGUMENT;                      /* RULE:DROP_LIST_FULL_REFUSED */
     f->cur_out = out;
     st = save_status(f, x, GZ_FUND_ST_DROPPED, 0, out);                             /* RULE:DROP_SAVED */
-    if (st == GZ_OK) finish(f, x, GZ_FUND_ST_DROPPED);
+    if (st == GZ_OK) {
+        note_drop(f, scope, funding->txid);                                         /* RULE:DROP_REMEMBERED */
+        finish(f, x, GZ_FUND_ST_DROPPED);
+    }
     return done(f, st);
 }
 
 int gz_fund_scope_dropped(const gz_fund_t *f, const uint8_t scope[32])
 {
     if (!f || !scope) return 0;
-    for (size_t i = 0; i < f->n_ended; i++)
-        if (f->ended[i].state == GZ_FUND_ST_DROPPED && memcmp(f->ended[i].scope, scope, 32) == 0) return 1;
+    for (size_t i = 0; i < f->n_drops; i++)
+        if (memcmp(f->drops[i].scope, scope, 32) == 0) return 1;                       /* RULE:SCOPE_DROPPED_KEPT */
     return 0;
 }
 

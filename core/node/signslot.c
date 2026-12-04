@@ -256,8 +256,10 @@ int gz_sg_may_ack(void *ctx, const gz_sign_round_t *r, uint32_t *ack_tip, uint8_
 /* The watch budget at the proposal and again before the first partial signature (safety-rule.md C7; re-reviews
  * of #137, round 4, ruling 2): a member takes a creation round only while its factory, once acked, will have a
  * place in the funding engine's table, free or held by an Abandoned factory of another lobby none of whose
- * creations is in progress (dropped at the ack, fundslot.c), beyond the places its other creation rounds in flight
- * will take (each running round of another lobby, and one of this lobby with partial signatures out). Else
+ * creations is in progress (dropped at the ack, fundslot.c; in progress as the signing engine also knows it,
+ * gz_fd_scope_busy: round 5, ruling 1), beyond the places its other creation rounds in flight will take (each
+ * round of another lobby Active or Unfinished, which a valid late result can bring back to be acked: round 5,
+ * ruling 2; and one of this lobby with partial signatures out). Else
  * refused, reason 129, before any partial signature leaves, and the person told (watch_budget_full, `all`). Only
  * the funding engine's one table is counted; C7's per-host and overall lobby counts come with the v6 code. */
 int gz_sg_may_take(void *ctx, const gz_sign_round_t *r)
@@ -266,10 +268,11 @@ int gz_sg_may_take(void *ctx, const gz_sign_round_t *r)
     size_t places, busy = 0;
     int i;
     if (!c->fund_on || c->cfg.host) return 1;
-    places = gz_fund_member_places(c->fund, r->def.outer_digest);
+    places = gz_fund_member_places_if(c->fund, r->def.outer_digest, gz_fd_scope_busy, c);   /* RULE-NODE:BUDGET_PLACES_BUSY */
     for (size_t k = 0; k < GZ_SIGN_MAX_ROUNDS; k++) {
         const gz_sign_round_t *o = &c->sign->rounds[k];
-        if (o == r || o->state != GZ_SIGN_ROUND_ACTIVE || o->def.purpose != 1) continue;
+        if (o == r || o->def.purpose != 1) continue;
+        if (o->state != GZ_SIGN_ROUND_ACTIVE && o->state != GZ_SIGN_ROUND_UNFINISHED) continue;   /* RULE-NODE:BUDGET_UNFINISHED_IN_FLIGHT */
         if (sg_same(o->def.outer_digest, r->def.outer_digest, 32) && !o->ever_partial) continue;   /* superseded by r */
         busy++;                                                                        /* RULE-NODE:BUDGET_IN_FLIGHT */
     }

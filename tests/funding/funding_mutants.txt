@@ -192,9 +192,27 @@ drop-newest-lobby ## funding.c ## if (!best || age < best_age || (age == best_ag
 drop-newest-factory ## funding.c ## if (!best || age < best_age || (age == best_age && x->seq < best->seq)) { ## if (!best || age < best_age || (age == best_age && x->seq > best->seq)) {
 drop-not-saved ## funding.c ## st = save_status(f, x, GZ_FUND_ST_DROPPED, 0, out); ## st = GZ_OK;
 drop-any-state ## funding.c ## || x->state != GZ_FUND_ST_ABANDONED) return GZ_ERR_ARGUMENT; ## ) return GZ_ERR_ARGUMENT;
-places-droppable-gone ## funding.c ## scope_settled(f, x->scope, NULL))\n            n++; ## scope_settled(f, x->scope, NULL))\n            (void)0;
 places-own-lobby ## funding.c ## x->state == GZ_FUND_ST_ABANDONED && memcmp(x->scope, scope, 32) != 0 && ## x->state == GZ_FUND_ST_ABANDONED &&
 tree-not-saved ## funding.c ## if (x->has_tree) put(&e, T_TREE, x->tree_digest, 32); ## (void)0;
-tree-not-loaded ## funding.c ## tmpp->has_tree = has_tr ? 1 : 0; ## tmpp->has_tree = 0;
 dropped-not-terminal ## funding.c ## ||\n           st == GZ_FUND_ST_DROPPED; ## ;
-scope-dropped-blind ## funding.c ## if (f->ended[i].state == GZ_FUND_ST_DROPPED && memcmp(f->ended[i].scope, scope, 32) == 0) return 1; ## (void)i;
+# re-reviews of #137, round 5: no lobby with a creation in progress or waiting past the table dropped; the drops kept
+# for good and bounded; the factory past the table takes the place freed (live and at a start); a new factory names
+# its tree; which factories a place is made for
+places-droppable-gone ## funding.c ## scope_settled(f, x->scope, NULL, busy, ctx))\n            n++; ## scope_settled(f, x->scope, NULL, busy, ctx))\n            (void)0;
+tree-not-loaded ## funding.c ## tmpp->has_tree = 1; ## tmpp->has_tree = 0;
+scope-dropped-blind ## funding.c ## if (memcmp(f->drops[i].scope, scope, 32) == 0) return 1; ## (void)i;
+drop-pending-ignored ## funding.c ## if (f->pending[i].used && memcmp(f->pending[i].scope, scope, 32) == 0) return 0; ## if (0) return 0;
+drop-busy-ignored ## funding.c ## if (busy && busy(ctx, scope)) return 0; ## if (0) return 0;
+drop-list-full-ignored ## funding.c ## if (f->n_drops >= GZ_FUND_MAX_DROPS) return NULL; ## (void)0;
+places-list-full-ignored ## funding.c ## droppable = f->n_drops < GZ_FUND_MAX_DROPS; ## droppable = 1;
+drop-list-full-taken ## funding.c ## if (f->n_drops >= GZ_FUND_MAX_DROPS) return GZ_ERR_ARGUMENT; ## (void)0;
+drop-not-remembered ## funding.c ## note_drop(f, scope, funding->txid); ## (void)0;
+drop-not-remembered-load ## funding.c ## if (!f->cfg.host && state == GZ_FUND_ST_DROPPED) note_drop(f, sc.data, id.data); ## (void)0;
+pending-never-takes-place ## funding.c ## if (!gz_fund_member_room(f)) return GZ_OK; ## return GZ_OK;
+pending-taken-without-room ## funding.c ## if (!gz_fund_member_room(f)) return GZ_OK; ## (void)0;
+pending-kept-twice ## funding.c ## if (promote) f->pending[promote - 1].used = 0; ## (void)promote;
+load-pending-kept ## funding.c ## f->pending[i].used = 0;                                                  /* RULE:LOAD_PENDING_TAKES_PLACE */ ## (void)0;
+tree-not-required ## funding.c ## if (!in->has_tree) return GZ_ERR_ARGUMENT; ## (void)0;
+tree-optional-at-load ## funding.c ## !field(s, T_TREE, 32, 0, &tr)) ## (gz_rec_find(s, T_TREE, &tr) != 1 ? (tr = sc, 0) : tr.len != 32))
+would-take-held ## funding.c ## if (find_txid(f, in->scope, in->funding.txid)) return 0; ## (void)0;
+would-take-unchecked ## funding.c ## return member_tx_ok(tmpp); ## return 1;

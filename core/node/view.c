@@ -496,6 +496,21 @@ gz_status_t gz_view_attention_item(gz_node_t *c, const char *id, uint8_t code, c
     return emit(c, GZ_VIEW_ATTENTION, id, c->view.body, w.at, gone, &last, 1, out);
 }
 
+gz_status_t gz_view_attention_ended(gz_node_t *c, const char *id, uint8_t code, const char *lobby, const uint8_t *host_key,
+                                    uint64_t since, gz_action_list_t *out)
+{
+    vw_t w = {c->view.body, sizeof c->view.body, 0, 0};
+    uint64_t last = 0;
+    int named = lobby && lobby[0];
+    put8(&w, GZ_VAT_CODE, code);
+    if (named) put(&w, GZ_VAT_LOBBY, lobby, slen(lobby));
+    put64(&w, GZ_VAT_SINCE, since);
+    if (named) put8(&w, GZ_VAT_ROLE, GZ_ROLE_JOINED);
+    if (named && host_key) put(&w, GZ_VAT_HOST_KEY, host_key, 33);
+    if (w.bad) return gz_c_bug(c, ENG_NODE);
+    return emit(c, GZ_VIEW_ATTENTION, id, c->view.body, w.at, 0, &last, 1, out);
+}
+
 /* ---- status (kind 1) -------------------------------------------------------- */
 
 static uint8_t slot_role(const slot_t *s) { return s->host ? GZ_ROLE_HOSTED : GZ_ROLE_JOINED; }
@@ -630,7 +645,9 @@ static gz_status_t ended_view(gz_node_t *c, const np_ended_t *e, gz_action_list_
 
 /* Rule 7: the whole view at the end of every start, over several calls so
  * that each node bracket stays within its step (8.3): the ended lobbies 64
- * at a time, then one slot a call, then the status. 1 in *done when over. */
+ * at a time, then one slot a call, then the lobbies dropped under the watch
+ * budget (their watch_dropped notices, at most GZ_FUND_MAX_DROPS: re-reviews
+ * of #137, round 5, ruling 46), then the status. 1 in *done when over. */
 gz_status_t gz_view_start(gz_node_t *c, gz_action_list_t *out, int *done)
 {
     size_t n_ended = sizeof c->np.ended / sizeof c->np.ended[0], step = c->view.start_step++;
@@ -645,6 +662,8 @@ gz_status_t gz_view_start(gz_node_t *c, gz_action_list_t *out, int *done)
         c->slots[i].view.att_code = 0;
         c->slots[i].view.att_count = 0;
         st = slot_only(c, i, 1, out); /* the status once, at the end */
+    } else if (step == chunks + GZ_NODE_MAX_SLOTS) {
+        st = gz_fd_dropped_view(c, out);                                               /* RULE-NODE:DROPPED_NOTICE_AT_START */
     } else {
         st = gz_view_status(c, 1, out);
         *done = 1;

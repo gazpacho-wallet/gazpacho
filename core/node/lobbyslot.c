@@ -677,6 +677,7 @@ gz_status_t gz_ls_load_record(gz_node_t *c, const gz_record_t *rec)
     size_t cancel_len;
     int i;
     if (!gz_lobby_rec_scope(rec, scope)) return GZ_ERR_CORRUPT;
+    if (rec->type == GZ_REC_WATCH_DROPPED) gz_fd_note_watch_dropped(c, scope, rec);   /* its notice, again at the start */
     if ((i = lobby_slot_by_scope(c, scope)) < 0) return GZ_OK; /* a closed lobby's, or a slot left out */
     slot_t *s = &c->slots[i];
     if (rec->type == GZ_REC_LOBBY_ENDED && gz_lobby_rec_ended(rec, scope, &st8, &reason, &cancel, &cancel_len)) {
