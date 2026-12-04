@@ -705,6 +705,11 @@ int gzp_api_open(gzp_api_t *a, const gzp_options_t *opt, gzp_datadir_t *dir, con
     cfg.backend_ctx = a;
     cfg.log = server_log;
     cfg.on_first_run_file = first_run_file;
+#ifdef GZP_TEST_BUILD
+    /* gazpacho-test only: a short idle sign-out for the Slice 1 rehearsal (tools/slice1-run.py
+     * --idle-ms). The release build keeps the server's 15 minutes (local-api.md 4.7). */
+    if (opt->test_idle_ms) cfg.limits.idle_sign_out_ms = opt->test_idle_ms;
+#endif
     a->srv = gz_api_server_new(&cfg, &why);
     if (!a->srv) {
         /* The port is taken, or loopback refused: the interface is off, the

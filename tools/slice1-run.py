@@ -276,7 +276,7 @@ def ui_run(args, chain, ctl, n, log):
     env.update(GZ_PROGRAM=args.program, GZ_S1_CTL=ctl.url, GZ_S1_CTL_TOKEN=ctl.token, GZ_S1_OUT=out, GZ_S1_WORK=work, GZ_S1_CHAIN=args.chain,
                GZ_S1_CHAIN_ARGS=json.dumps(chain.program_args()), GZ_S1_EXTRA_ARGS=json.dumps(extra_args(args)),
                GZ_S1_FUND_SAT=str(args.fund_sat), GZ_S1_CHANNEL_SAT=str(args.channel_sat), GZ_S1_LIFETIME=str(args.lifetime),
-               GZ_S1_WINDDOWN=str(args.winddown),
+               GZ_S1_WINDDOWN=str(args.winddown), GZ_S1_IDLE_MS=str(args.idle_ms),
                GZ_S1_LIVE_MS=str(args.live_s * 1000), GZ_S1_FUND_MS=str(args.fund_wait_s * 1000),
                GZ_S1_TIMEOUT_MS=str((args.live_s + args.fund_wait_s + 1800) * 1000))
     env.pop("CI", None)
@@ -299,8 +299,11 @@ def summary_result(out):
 
 def extra_args(args):
     # --test-kdf-floor: the storage library's test floor for the password's derivation, on regtest
-    # only; on signet the derivation runs at its real cost.
-    return ["--test-kdf-floor"] if args.chain == "regtest" else []
+    # only; on signet the derivation runs at its real cost. --test-idle-ms (--idle-ms): a short idle
+    # sign-out for the rehearsal, on regtest only; on signet the program's own 15 minutes.
+    if args.chain != "regtest":
+        return []
+    return ["--test-kdf-floor"] + (["--test-idle-ms", str(args.idle_ms)] if args.idle_ms else [])
 
 
 # ---------------------------------------------------------------- the API run
@@ -321,6 +324,7 @@ class Party:
         self.argv = [args.program, "--data-dir", self.data, "--role", role, "--name", name, "--interface-port",
                      str(self.port), "--test-engines", "0"] + chain.program_args() + extra_args(args) + list(extra)
         self.out, self.runs, self.lines, self.proc, self.session = out, 0, [], None, None
+        self.passphrase, self.sign_ins = None, 0   # held in memory only, to sign in again after an idle sign-out
         self.cv = threading.Condition()
 
     def start(self):
@@ -389,6 +393,14 @@ class Party:
 
     def ok(self, method, path, body=None, codes=(200, 201, 202)):
         s, j = self.call(method, path, body)
+        if s == 401 and self.passphrase and self.session and (j or {}).get("code") == "not_signed_in":
+            # The long waits outlast the idle sign-out (local-api.md 4.7: 15 minutes without input;
+            # these calls are never input). Signed in again, as the interface would, and said so.
+            reason = ((j.get("params") or {}).get("ended") or {}).get("reason")
+            self.sign_in(self.passphrase)
+            self.sign_ins += 1
+            self.log("%s: signed out while waiting (%s); signed in again" % (self.name, reason or "no reason given"))
+            s, j = self.call(method, path, body)
         if s not in codes:
             raise RuntimeError("%s: %s %s answered %d %s" % (self.name, method, path, s, json.dumps(j)[:400]))
         return j
@@ -399,6 +411,7 @@ class Party:
         self.session = self.ok("POST", "/session/start", {"start_token": tok})["session"]
         self.ok("POST", "/wallet/create", {"confirm": "create_wallet", "passphrase": passphrase, "confirm_passphrase": passphrase})
         self.ok("POST", "/wallet/finish-setup", {"preset": "everyday", "find": "browse"})
+        self.passphrase = passphrase
         self.log("%s: wallet made through the API" % self.name)
 
     def sign_in(self, passphrase):
@@ -559,6 +572,10 @@ def api_run(args, chain, ctl, n, log):
             raise RuntimeError("mr: its outcome is %s, not left for conditions_tightened" % json.dumps(you.get("outcome")))
         lids = {k: join(k) for k in ("m1", "m2", "m3")}
         wait(lambda: host_lobby()["stage"] in ("ready_check", "signing", "funding", "active"), 120, "the lobby starts")
+        if args.idle_ms:
+            # Regtest rehearsal: no call for longer than the idle sign-out, as on signet's burial wait.
+            plog("rehearsal: no call for %d ms, past the idle sign-out of %d ms" % (args.idle_ms + 15000, args.idle_ms))
+            time.sleep(args.idle_ms / 1000 + 15)
         wait(lambda: host_lobby()["stage"] in ("funding", "active"), 900, "the round is signed")
         f = host.until(r"broadcast-queued id=\d+ txid=([0-9a-f]{64})", 600)
         summary["funding_txid"] = f.group(1)
@@ -574,6 +591,11 @@ def api_run(args, chain, ctl, n, log):
             problems.append("mr signed or follows a funding")
         if not re.search(r"sign-begin scope=\S+ .*members=3", host.text()):
             problems.append("the round did not have three members")
+        if args.idle_ms:
+            for k in ("host", "m1", "m2", "m3"):
+                pt = host if k == "host" else ms[k]
+                if pt.sign_ins < 1:
+                    problems.append("%s: never signed out while waiting, so the rehearsal proved nothing" % k)
         for pt in parties:
             if re.search(r"node-error|repair|fatal", pt.text(), re.I):
                 problems.append("%s: a node-error, repair or fatal line" % pt.name)
@@ -703,10 +725,15 @@ def main():
     ap.add_argument("--sweep-plan", default="", help="signet: a host data folder; print its timeout sweep and stop")
     ap.add_argument("--fund-wait-s", type=int, default=0, help="how long a run waits for the host's coin")
     ap.add_argument("--live-s", type=int, default=0, help="how long a run waits for the funding to be buried")
+    ap.add_argument("--idle-ms", type=int, default=0,
+                    help="regtest: every party's idle sign-out in ms (gazpacho-test --test-idle-ms); each run then "
+                         "waits past it with no input and must sign in again")
     args = ap.parse_args()
     args.program, args.out = os.path.abspath(args.program), os.path.abspath(args.out)
     if args.chain == "signet" and args.fund_sat > 1000000:
         ap.error("at most 0.01 signet BTC per factory")
+    if args.idle_ms and (args.chain != "regtest" or args.idle_ms < 1000):
+        ap.error("--idle-ms is for the regtest rehearsal only, at least 1000")
     args.fund_wait_s = args.fund_wait_s or (300 if args.chain == "regtest" else 7200)
     args.live_s = args.live_s or (300 if args.chain == "regtest" else 10800)
     if args.sweep_plan:
