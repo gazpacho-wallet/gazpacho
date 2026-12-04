@@ -28,6 +28,7 @@ import { spawn } from 'node:child_process';
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
+import { IDLE_DEFAULT_MS, fillSecret, idleLines, signInCap, withoutSecrets } from './slice1-idle.mjs';
 
 const EXE = process.env.GZ_PROGRAM;
 const CTL = process.env.GZ_S1_CTL;
@@ -41,6 +42,10 @@ const LIFETIME = Number(process.env.GZ_S1_LIFETIME || '144');
 const WINDDOWN = Number(process.env.GZ_S1_WINDDOWN || '432');
 const LIVE_MS = Number(process.env.GZ_S1_LIVE_MS || '600000');
 const FUND_MS = Number(process.env.GZ_S1_FUND_MS || '600000');
+// Regtest rehearsal only: the parties' idle sign-out, shortened by the test build (0: the program's
+// own 15 minutes). The walkthrough then waits that long and more, with no input, before the long
+// waits, and checks that every seated party was signed out and signed in again.
+const IDLE_MS = Number(process.env.GZ_S1_IDLE_MS || '0');
 
 test.skip(!EXE || !CTL || !OUT || !WORK, 'run by tools/slice1-run.py (GZ_PROGRAM, GZ_S1_CTL, GZ_S1_OUT, GZ_S1_WORK)');
 test.setTimeout(Number(process.env.GZ_S1_TIMEOUT_MS || '1800000'));
@@ -51,6 +56,9 @@ let shotNo = 0;
 // are on screen: a failure inside makeWallet leaves that page blank first (reviews of #139, A M6).
 const secretParts = (page) => [page.locator('ol.words, #sixwords, input[data-word], input[type=password]')];
 const showingWords = new Set();
+// Every password of the run, held in memory only: removed from any error text before it is written
+// (summary.json, walkthrough.log) or rethrown to the reporter.
+const passwords = new Set();
 function log(line) {
   const s = new Date().toISOString() + ' ' + line;
   console.log(s);
@@ -139,7 +147,8 @@ async function makeWallet(page, p) {
   await expect(page.getByRole('heading', { name: 'Welcome to Gazpacho' })).toBeVisible();
   await page.getByRole('button', { name: 'Make a new wallet' }).click();
   const six = (await page.locator('#sixwords').innerText()).trim();
-  await page.getByLabel(/Type the six words once/).fill(six);
+  passwords.add(six);
+  await fillSecret(page.getByLabel(/Type the six words once/), six, p.name + ': the six words');
   await page.getByRole('button', { name: 'Make the wallet' }).click();
   showingWords.add(page);
   await page.getByRole('button', { name: 'Show the words' }).click();
@@ -150,10 +159,10 @@ async function makeWallet(page, p) {
   await expect(fields).toHaveCount(3);
   for (let i = 0; i < 3; i++) {
     const pos = Number(await fields.nth(i).getAttribute('data-word'));
-    await fields.nth(i).fill(words[pos - 1].replace(/^\s*\d+[.)]?\s*/, '').trim());
+    await fillSecret(fields.nth(i), words[pos - 1].replace(/^\s*\d+[.)]?\s*/, '').trim(), p.name + ': a word of the check');
   }
   words.length = 0;
-  await page.getByLabel('Password', { exact: true }).fill(six);
+  await fillSecret(page.getByLabel('Password', { exact: true }), six, p.name + ': the password at the check');
   await page.waitForTimeout(1100);   // one password check a second (the encrypted storage)
   await page.getByRole('button', { name: 'Check', exact: true }).click();
   await expect(page.getByText('Your words are written down correctly.')).toBeVisible();
@@ -173,7 +182,7 @@ async function makeWallet(page, p) {
 
 async function signIn(page, p, pass) {
   await page.goto(p.url);
-  await page.getByLabel('Password', { exact: true }).fill(pass);
+  await fillSecret(page.getByLabel('Password', { exact: true }), pass, p.name + ': sign in');
   await page.getByRole('button', { name: /^(Unlock|Sign in)$/ }).click();
   await expect(page.locator('body')).toHaveAttribute('data-chrome', 'app');
 }
@@ -199,7 +208,7 @@ async function findAndJoin(page, p, hostAddr, pass) {
   await page.locator('#join').click();
   const dlg = page.locator('dialog');
   if (await dlg.getByLabel('Password', { exact: true }).isVisible().catch(() => false)) {
-    await dlg.getByLabel('Password', { exact: true }).fill(pass);
+    await fillSecret(dlg.getByLabel('Password', { exact: true }), pass, p.name + ': the password to join');
     await dlg.getByRole('button', { name: 'Join', exact: true }).click();
   }
   await expect(page.locator('#lobby')).toHaveAttribute('data-seat', 'ready', { timeout: 60000 });
@@ -208,12 +217,72 @@ async function findAndJoin(page, p, hostAddr, pass) {
   return page.url();
 }
 
-// Wait for an attribute, reloading now and then: on signet this takes half an hour or more.
+// The long waits (the host's coin, the funding, its burial) outlast the idle sign-out (local-api.md
+// 4.7: 15 minutes without input; background refreshes never count). As a person coming back would,
+// the walkthrough then signs in again with that party's password, and says so in its log and a
+// screenshot. The password is typed into the masked field only, never logged or shown.
+// Only the idle rule's sign-out is healed: the party's program must have logged a new
+// "api session N signed out (idle)" line (ports/api/session.c) for each sign-in again. A session
+// revoked, replaced or ended early for any other reason fails the walkthrough.
+const owner = new Map();   // page -> { p, pass, run, idleSeen }
+function own(page, p, pass) {
+  owner.set(page, { p, pass, run: p.runs, idleSeen: idleLines(p.out) });
+}
+async function signedOut(page) {
+  return page.getByRole('heading', { name: 'Sign in', exact: true }).isVisible().catch(() => false);
+}
+// A new idle line in the party's output since its last sign-in again; waits a moment, as the
+// program writes it from its idle tick while the session ends.
+async function idleLineSeen(w) {
+  if (w.run !== w.p.runs) { w.run = w.p.runs; w.idleSeen = 0; }   // a new process: a new output
+  for (const end = Date.now() + 15000; ;) {
+    if (idleLines(w.p.out) > w.idleSeen) { w.idleSeen += 1; return true; }
+    if (Date.now() > end) return false;
+    await new Promise((r) => setTimeout(r, 200));
+  }
+}
+async function signInAgain(page) {
+  const w = owner.get(page);
+  if (!w || !(await signedOut(page))) return false;
+  if (!(await idleLineSeen(w))) {
+    throw new Error(w.p.name + ': signed out while waiting, but its program logged no new "api session N signed out (idle)" ' +
+      'line: not the idle rule (see ' + w.p.name + '-' + w.p.runs + '.log)');
+  }
+  const back = page.url();
+  for (let attempt = 1; ; attempt++) {
+    await page.waitForTimeout(1100);   // one password check a second (the encrypted storage)
+    await fillSecret(page.getByLabel('Password', { exact: true }), w.pass, w.p.name + ': sign in again');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    const ok = await expect(page.locator('body')).toHaveAttribute('data-chrome', 'app', { timeout: 60000 })
+      .then(() => true, () => false);
+    if (ok) break;
+    if (attempt >= 3) throw new Error(w.p.name + ': signed out while waiting, and signing in again failed');
+  }
+  if (page.url() !== back) await page.goto(back);
+  w.p.signIns = (w.p.signIns || 0) + 1;
+  await shot(page, w.p.name + ' signed out while waiting; signed in again');
+  log(`${w.p.name}: signed out while waiting; signed in again`);
+  return true;
+}
+
+// Wait for an attribute, reloading now and then: on signet this takes half an hour or more. A page
+// signed out by the idle rule is signed in again, at most signInCap() times in one wait, and the
+// wait's own deadline still holds after each.
 async function waitAttr(page, sel, attr, re, ms) {
   const end = Date.now() + ms;
+  const cap = signInCap(ms, IDLE_MS || IDLE_DEFAULT_MS);
+  let signIns = 0;
   for (let turn = 1; ; turn++) {
     const v = await page.locator(sel).getAttribute(attr, { timeout: 5000 }).catch(() => null);
     if (v !== null && re.test(v)) return v;
+    if (await signInAgain(page)) {
+      signIns += 1;
+      if (signIns > cap) {
+        throw new Error(`${owner.get(page).p.name}: signed in again ${signIns} times while waiting for ${sel} ${attr} ` +
+          `(at most ${cap} in ${ms} ms): sessions end faster than the idle rule allows`);
+      }
+      if (Date.now() <= end) continue;   // read the attribute again at once
+    }
     if (Date.now() > end) throw new Error(`${sel} ${attr} is ${v}, not ${re}, after ${ms} ms`);
     await page.waitForTimeout(3000);
     if (turn % 20 === 0) await page.reload().catch(() => {});   // once a minute, in case an event was missed
@@ -233,6 +302,7 @@ test('Slice 1 through the interface: a host and three members form a factory; a 
     parties.push(host);
     let hp = await newPage(browser, host, watched);
     const hostPass = await makeWallet(hp, host);
+    own(hp, host, hostPass);
     // Kept beside the host's folder, readable by its owner only, and never logged: the host's
     // timeout sweep (gazpacho-test --test-sweep --test-passphrase-file) needs it to bring the
     // factory's coins and the funding's change back after the end height.
@@ -266,6 +336,7 @@ test('Slice 1 through the interface: a host and three members form a factory; a 
     log(`host: paid ${FUND_SAT} sat, txid ${fund.txid}, confirmed`);
     // No restart: "Check again" until the coin shows on the screen.
     for (const end = Date.now() + FUND_MS; ;) {
+      await signInAgain(hp);   // the coin can take longer than the idle sign-out on signet
       await hp.locator('#check-again').click();
       await hp.waitForTimeout(3000);
       const free = Number(await hp.locator('#host-coins').getAttribute('data-free-sat'));
@@ -292,7 +363,7 @@ test('Slice 1 through the interface: a host and three members form a factory; a 
     await hp.waitForTimeout(1100);
     await shot(hp, 'host terms preview');
     await hp.locator('#open-lobby').click();
-    await hp.locator('dialog').getByLabel('Password', { exact: true }).fill(hostPass);
+    await fillSecret(hp.locator('dialog').getByLabel('Password', { exact: true }), hostPass, 'host: the password to open');
     await hp.locator('dialog').getByRole('button', { name: 'Sign and open' }).click();
     await expect(hp.locator('#host-lobby')).toHaveAttribute('data-stage', 'open', { timeout: 60000 });
     await shot(hp, 'host lobby open');
@@ -309,6 +380,7 @@ test('Slice 1 through the interface: a host and three members form a factory; a 
       parties.push(ms[n]);
       pages[n] = await newPage(browser, ms[n], watched);
       pass[n] = await makeWallet(pages[n], ms[n]);
+      own(pages[n], ms[n], pass[n]);
     }
 
     // 4. The refusing member: joins ready, then its conditions stop fitting; its own check refuses.
@@ -338,6 +410,11 @@ test('Slice 1 through the interface: a host and three members form a factory; a 
     const st = await waitAttr(hp, '#host-lobby', 'data-stage', /ready_check|signing|funding|active/, 120000);
     log('host: the lobby started (' + st + ')');
     await shot(hp, 'host lobby started');
+    if (IDLE_MS) {
+      // Regtest rehearsal: no input for longer than the idle sign-out, as on signet's burial wait.
+      log(`rehearsal: no input for ${IDLE_MS + 15000} ms, past the idle sign-out of ${IDLE_MS} ms`);
+      await hp.waitForTimeout(IDLE_MS + 15000);
+    }
     await waitAttr(hp, '#host-lobby', 'data-stage', /funding|active/, 900000);
     await shot(hp, 'host signed, funding');
     const f = await host.until(/broadcast-queued id=\d+ txid=([0-9a-f]{64})/, 600000);
@@ -360,7 +437,14 @@ test('Slice 1 through the interface: a host and three members form a factory; a 
     // The refusing member: never seated, signed nothing, follows no funding.
     expect(ms.mr.out).not.toMatch(/sign-begin|sign-outcome|fund-report/);
     await mr.goto(ms.mr.url);
+    await expect(mr.locator('body[data-chrome="app"], h1:text-is("Sign in")').first()).toBeVisible({ timeout: 30000 });
+    await signInAgain(mr);   // idle through the whole burial
     await expect(mr.locator('#doing')).not.toBeEmpty();
+    if (IDLE_MS) {
+      for (const p of [host, ms.mr, ms.m1, ms.m2, ms.m3]) {
+        expect(p.signIns || 0, p.name + ': signed out while waiting, and signed in again').toBeGreaterThan(0);
+      }
+    }
     await shot(mr, 'mr not in the factory');
     expect(host.out).toMatch(/sign-begin scope=\S+ .*members=3/);
     expect(host.out).not.toMatch(/sign-begin scope=\S+ .*members=4/);
@@ -381,9 +465,13 @@ test('Slice 1 through the interface: a host and three members form a factory; a 
     }
     summary.result = 'pass';
     log('walkthrough passed');
-  } catch (e) {
+  } catch (err) {
+    // No password in what is written or rethrown, whatever the error quotes (a fill's call log).
+    const raw = String(err && err.message || err);
+    const clean = withoutSecrets(raw, [...passwords]);
+    const e = clean === raw ? err : new Error(clean);
     summary.result = 'fail';
-    summary.error = String(e && e.message || e).slice(0, 2000);
+    summary.error = clean.slice(0, 2000);
     log('walkthrough FAILED: ' + summary.error.split('\n')[0]);
     for (const w of watched) {
       if (showingWords.has(w.page)) await w.page.goto('about:blank').catch(() => {});   // the words never in a file

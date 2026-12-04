@@ -46,6 +46,24 @@ import urllib.request
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 SIGNET_SERVERS = ("https://mempool.space/signet/api", "https://blockstream.info/signet/api")
 SPEC = "slice1-walkthrough.spec.mjs"
+# --idle-ms floor: shorter, the setup's own pages (the host's screen while the members make their
+# wallets, the refusing member's page) are signed out before the long waits, and the rehearsal
+# fails where nothing signs in again. 180 s is the shortest the rehearsal has passed with.
+IDLE_MS_MIN = 180000
+# The program's line for a session ended by the idle rule (ports/api/session.c, through the
+# program's "api" log prefix).
+IDLE_LINE = re.compile(r"api session \d+ signed out \(idle\)")
+
+
+def idle_lines(text):
+    """How many sessions the idle rule has ended, by the program's own log."""
+    return len(IDLE_LINE.findall(text))
+
+
+def idle_sign_in_due(idle_sign_out_at, now_s):
+    """True once a session's idle sign-out time (GET /session, idle_sign_out_at, whole seconds rounded
+    down, hence one second of slack) has passed. Before it, a 401 is not the idle rule."""
+    return idle_sign_out_at is not None and now_s >= idle_sign_out_at - 1
 
 
 def now():
@@ -276,7 +294,7 @@ def ui_run(args, chain, ctl, n, log):
     env.update(GZ_PROGRAM=args.program, GZ_S1_CTL=ctl.url, GZ_S1_CTL_TOKEN=ctl.token, GZ_S1_OUT=out, GZ_S1_WORK=work, GZ_S1_CHAIN=args.chain,
                GZ_S1_CHAIN_ARGS=json.dumps(chain.program_args()), GZ_S1_EXTRA_ARGS=json.dumps(extra_args(args)),
                GZ_S1_FUND_SAT=str(args.fund_sat), GZ_S1_CHANNEL_SAT=str(args.channel_sat), GZ_S1_LIFETIME=str(args.lifetime),
-               GZ_S1_WINDDOWN=str(args.winddown),
+               GZ_S1_WINDDOWN=str(args.winddown), GZ_S1_IDLE_MS=str(args.idle_ms),
                GZ_S1_LIVE_MS=str(args.live_s * 1000), GZ_S1_FUND_MS=str(args.fund_wait_s * 1000),
                GZ_S1_TIMEOUT_MS=str((args.live_s + args.fund_wait_s + 1800) * 1000))
     env.pop("CI", None)
@@ -299,14 +317,19 @@ def summary_result(out):
 
 def extra_args(args):
     # --test-kdf-floor: the storage library's test floor for the password's derivation, on regtest
-    # only; on signet the derivation runs at its real cost.
-    return ["--test-kdf-floor"] if args.chain == "regtest" else []
+    # only; on signet the derivation runs at its real cost. --test-idle-ms (--idle-ms): a short idle
+    # sign-out for the rehearsal, on regtest only; on signet the program's own 15 minutes.
+    if args.chain != "regtest":
+        return []
+    return ["--test-kdf-floor"] + (["--test-idle-ms", str(args.idle_ms)] if args.idle_ms else [])
 
 
 # ---------------------------------------------------------------- the API run
 
 class Party:
     """One gazpacho-test process and its local API, as the interface calls it."""
+
+    idle_line_wait = 15   # seconds to wait for the idle line after a 401 (the program writes it from its tick)
 
     def __init__(self, args, chain, out, work, name, role, extra, log):
         self.name, self.role, self.log = name, role, log
@@ -321,11 +344,14 @@ class Party:
         self.argv = [args.program, "--data-dir", self.data, "--role", role, "--name", name, "--interface-port",
                      str(self.port), "--test-engines", "0"] + chain.program_args() + extra_args(args) + list(extra)
         self.out, self.runs, self.lines, self.proc, self.session = out, 0, [], None, None
+        self.passphrase, self.sign_ins = None, 0   # held in memory only, to sign in again after an idle sign-out
+        self.idle_at, self.idle_seen = None, 0     # the session's idle sign-out time; idle lines already used
         self.cv = threading.Condition()
 
     def start(self):
         self.runs += 1
         self.lines = []
+        self.idle_seen = 0
         f = open(os.path.join(self.out, "%s-%d.log" % (self.name, self.runs)), "w")
         f.write("args: %s\n" % " ".join(self.argv))
         self.proc = subprocess.Popen(self.argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
@@ -389,6 +415,24 @@ class Party:
 
     def ok(self, method, path, body=None, codes=(200, 201, 202)):
         s, j = self.call(method, path, body)
+        if s == 401 and self.passphrase and self.session and (j or {}).get("code") == "not_signed_in":
+            # The long waits outlast the idle sign-out (local-api.md 4.7: 15 minutes without input).
+            # These calls are never input, so a session ends at its idle_sign_out_at, read after the
+            # sign-in. Only that end is healed, by signing in again as the interface would: the time
+            # must have passed and the program must have logged the idle end. Any other end (revoked,
+            # replaced, or a session ended early by a fault) fails the run. The 401 itself names no
+            # reason yet (local-api.md 10.2, params.ended), so it is not read.
+            t = time.time()
+            if not idle_sign_in_due(self.idle_at, t):
+                raise RuntimeError("%s: %s %s answered 401 not_signed_in at %d, before its idle sign-out time %s: "
+                                   "not the idle rule" % (self.name, method, path, int(t), self.idle_at))
+            if not self.idle_line_seen():
+                raise RuntimeError("%s: %s %s answered 401 not_signed_in, but its log has no new "
+                                   "'api session N signed out (idle)' line: not the idle rule" % (self.name, method, path))
+            self.sign_in(self.passphrase)
+            self.sign_ins += 1
+            self.log("%s: signed out by the idle rule while waiting (its log says so); signed in again" % self.name)
+            s, j = self.call(method, path, body)
         if s not in codes:
             raise RuntimeError("%s: %s %s answered %d %s" % (self.name, method, path, s, json.dumps(j)[:400]))
         return j
@@ -399,6 +443,8 @@ class Party:
         self.session = self.ok("POST", "/session/start", {"start_token": tok})["session"]
         self.ok("POST", "/wallet/create", {"confirm": "create_wallet", "passphrase": passphrase, "confirm_passphrase": passphrase})
         self.ok("POST", "/wallet/finish-setup", {"preset": "everyday", "find": "browse"})
+        self.note_session()
+        self.passphrase = passphrase
         self.log("%s: wallet made through the API" % self.name)
 
     def sign_in(self, passphrase):
@@ -411,8 +457,32 @@ class Party:
             if s != 200:
                 raise RuntimeError("%s: sign-in answered %d %s" % (self.name, s, j))
             self.session = j["session"]
+            self.note_session()
             return
         raise RuntimeError("%s: sign-in rate limited" % self.name)
+
+    def note_session(self):
+        """After every sign-in: when the idle rule will end this session (GET /session, idle_sign_out_at,
+        local-api.md 4.4). The run's calls never send X-Gazpacho-User, so nothing moves it later."""
+        s, j = self.call("GET", "/session")
+        if s != 200 or not (j or {}).get("signed_in") or not isinstance((j or {}).get("idle_sign_out_at"), int):
+            raise RuntimeError("%s: GET /session answered %d %s" % (self.name, s, json.dumps(j)[:400]))
+        self.idle_at = j["idle_sign_out_at"]
+
+    def idle_line_seen(self):
+        """True when the program's log holds an idle line not used by an earlier sign-in again. Waits a
+        moment for it: the program writes it from its idle tick, as the session ends."""
+        end = time.time() + self.idle_line_wait
+        with self.cv:
+            while True:
+                n = idle_lines("\n".join(self.lines))
+                if n > self.idle_seen:
+                    self.idle_seen += 1
+                    return True
+                left = end - time.time()
+                if left <= 0:
+                    return False
+                self.cv.wait(min(left, 1))
 
 
 def rid():
@@ -559,6 +629,13 @@ def api_run(args, chain, ctl, n, log):
             raise RuntimeError("mr: its outcome is %s, not left for conditions_tightened" % json.dumps(you.get("outcome")))
         lids = {k: join(k) for k in ("m1", "m2", "m3")}
         wait(lambda: host_lobby()["stage"] in ("ready_check", "signing", "funding", "active"), 120, "the lobby starts")
+        if args.idle_ms:
+            # Regtest rehearsal. These calls never count as input (no X-Gazpacho-User), so every party's
+            # session ends idle_ms after its sign-in, whatever it calls. The wait only makes sure that
+            # happens before the round is signed, as on signet's burial wait.
+            plog("rehearsal: waiting %d ms, past the idle sign-out of %d ms (API calls are never input, so "
+                 "every party's session ends by then)" % (args.idle_ms + 15000, args.idle_ms))
+            time.sleep(args.idle_ms / 1000 + 15)
         wait(lambda: host_lobby()["stage"] in ("funding", "active"), 900, "the round is signed")
         f = host.until(r"broadcast-queued id=\d+ txid=([0-9a-f]{64})", 600)
         summary["funding_txid"] = f.group(1)
@@ -574,6 +651,11 @@ def api_run(args, chain, ctl, n, log):
             problems.append("mr signed or follows a funding")
         if not re.search(r"sign-begin scope=\S+ .*members=3", host.text()):
             problems.append("the round did not have three members")
+        if args.idle_ms:
+            for k in ("host", "m1", "m2", "m3"):
+                pt = host if k == "host" else ms[k]
+                if pt.sign_ins < 1:
+                    problems.append("%s: never signed out while waiting, so the rehearsal proved nothing" % k)
         for pt in parties:
             if re.search(r"node-error|repair|fatal", pt.text(), re.I):
                 problems.append("%s: a node-error, repair or fatal line" % pt.name)
@@ -703,10 +785,15 @@ def main():
     ap.add_argument("--sweep-plan", default="", help="signet: a host data folder; print its timeout sweep and stop")
     ap.add_argument("--fund-wait-s", type=int, default=0, help="how long a run waits for the host's coin")
     ap.add_argument("--live-s", type=int, default=0, help="how long a run waits for the funding to be buried")
+    ap.add_argument("--idle-ms", type=int, default=0,
+                    help="regtest: every party's idle sign-out in ms (gazpacho-test --test-idle-ms), at least %d; "
+                         "each run then waits past it with no input and must sign in again" % IDLE_MS_MIN)
     args = ap.parse_args()
     args.program, args.out = os.path.abspath(args.program), os.path.abspath(args.out)
     if args.chain == "signet" and args.fund_sat > 1000000:
         ap.error("at most 0.01 signet BTC per factory")
+    if args.idle_ms and (args.chain != "regtest" or args.idle_ms < IDLE_MS_MIN):
+        ap.error("--idle-ms is for the regtest rehearsal only, at least %d" % IDLE_MS_MIN)
     args.fund_wait_s = args.fund_wait_s or (300 if args.chain == "regtest" else 7200)
     args.live_s = args.live_s or (300 if args.chain == "regtest" else 10800)
     if args.sweep_plan:
