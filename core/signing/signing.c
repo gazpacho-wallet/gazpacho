@@ -2082,8 +2082,8 @@ static void host_partials(gz_sign_t *e, gz_sign_round_t *r, uint8_t j, const gz_
  *   partial signature may have left: only such a round can be unresolved at
  *   an honest member (C10; a round that ended before any partial signature
  *   is Aborted there and blocks nothing). Otherwise the member is blamed.
- *   Any other reason is blamed: the next attempt can only succeed without it.
- *   Reason 129 (its watch budget) is no refusal of the terms: silent (B_SILENT). */
+ *   Any other reason is blamed, 129 (its watch budget) too: the next attempt
+ *   can only succeed without it. host_fail counts it COUNT_BLAME_SILENT. */
 /* 1 if the host holds every nonce of participant j for the round's tier. */
 static int holds_nonces_of(const gz_sign_round_t *r, uint8_t j)
 {

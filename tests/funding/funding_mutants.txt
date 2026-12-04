@@ -203,11 +203,6 @@ tree-not-loaded ## funding.c ## tmpp->has_tree = 1; ## tmpp->has_tree = 0;
 scope-dropped-blind ## funding.c ## if (memcmp(f->drops[i].scope, scope, 32) == 0) return 1; ## (void)i;
 drop-pending-ignored ## funding.c ## if (f->pending[i].used && memcmp(f->pending[i].scope, scope, 32) == 0) return 0; ## if (0) return 0;
 drop-busy-ignored ## funding.c ## if (busy && busy(ctx, scope)) return 0; ## if (0) return 0;
-drop-list-full-ignored ## funding.c ## if (f->n_drops >= GZ_FUND_MAX_DROPS) return NULL; ## (void)0;
-places-list-full-ignored ## funding.c ## droppable = f->n_drops < GZ_FUND_MAX_DROPS; ## droppable = 1;
-drop-list-full-taken ## funding.c ## if (f->n_drops >= GZ_FUND_MAX_DROPS) return GZ_ERR_ARGUMENT; ## (void)0;
-drop-not-remembered ## funding.c ## note_drop(f, scope, funding->txid); ## (void)0;
-drop-not-remembered-load ## funding.c ## if (!f->cfg.host && state == GZ_FUND_ST_DROPPED) note_drop(f, sc.data, id.data); ## (void)0;
 pending-never-takes-place ## funding.c ## if (!gz_fund_member_room(f)) return GZ_OK; ## return GZ_OK;
 pending-taken-without-room ## funding.c ## if (!gz_fund_member_room(f)) return GZ_OK; ## (void)0;
 pending-kept-twice ## funding.c ## if (promote) f->pending[promote - 1].used = 0; ## (void)promote;
@@ -216,3 +211,17 @@ tree-not-required ## funding.c ## if (!in->has_tree) return GZ_ERR_ARGUMENT; ## 
 tree-optional-at-load ## funding.c ## !field(s, T_TREE, 32, 0, &tr)) ## (gz_rec_find(s, T_TREE, &tr) != 1 ? (tr = sc, 0) : tr.len != 32))
 would-take-held ## funding.c ## if (find_txid(f, in->scope, in->funding.txid)) return 0; ## (void)0;
 would-take-unchecked ## funding.c ## return member_tx_ok(tmpp); ## return 1;
+# re-reviews of #137, round 6: the drops cache (by lobby, never stopping a drop, the node's question first), a lobby dropped
+# whole, the count once a lobby, a repeated first status
+drop-not-remembered ## funding.c ## note_drop(f, scope);                                                        /* RULE:DROP_REMEMBERED */ ## (void)0;
+drop-not-remembered-load ## funding.c ## if (!f->cfg.host && state == GZ_FUND_ST_DROPPED) note_drop(f, sc.data);              /* RULE:DROP_REMEMBERED_LOAD */ ## (void)0;
+drop-count-every-status ## funding.c ## if (f->drop_count == 0 || memcmp(f->drop_last, scope, 32) != 0) f->drop_count++; ## f->drop_count++;
+drop-cache-needed-ignored ## funding.c ## (!f->drop_needed || !f->drop_needed(f->drop_needed_ctx, f->drops[k].scope)) && ## 1 &&
+drop-cache-lost-uncounted ## funding.c ## f->drops_lost++;                                                              /* RULE:DROP_CACHE_LOST_COUNTED */ ## (void)0;
+drop-cache-newest-evicted ## funding.c ## (pick == GZ_FUND_MAX_DROPS || f->drops[k].seq < f->drops[pick].seq)) ## (pick == GZ_FUND_MAX_DROPS || f->drops[k].seq > f->drops[pick].seq))
+drop-lobby-unsettled ## funding.c ## || !scope_settled(f, scope, NULL, NULL, NULL)) return GZ_ERR_ARGUMENT; ## ) return GZ_ERR_ARGUMENT;
+drop-lobby-one-factory ## funding.c ## finish(f, x, GZ_FUND_ST_DROPPED);                                            /* RULE:DROP_LOBBY_WHOLE */ ## finish(f, x, GZ_FUND_ST_DROPPED);                                            /* RULE:DROP_LOBBY_WHOLE */ break;
+drop-lobby-unsaved ## funding.c ## if ((st = save_status(f, x, GZ_FUND_ST_DROPPED, 0, out)) != GZ_OK) break;    /* RULE:DROP_LOBBY_SAVED */ ## (void)0;
+drop-lobby-unremembered ## funding.c ## if (st == GZ_OK) note_drop(f, sc);                                               /* RULE:DROP_LOBBY_REMEMBERED */ ## (void)0;
+repeated-first-corrupt ## funding.c ## return GZ_OK;                                                            /* RULE:REPEATED_FIRST_SAME */ ## return GZ_ERR_CORRUPT;
+repeated-first-any ## funding.c ## if (x->funding.vout == gz_get_u32(vo.data) && x->has_tree && memcmp(x->tree_digest, tr.data, 32) == 0 && ## if (1 || (x->funding.vout == gz_get_u32(vo.data) && x->has_tree && memcmp(x->tree_digest, tr.data, 32) == 0) ||

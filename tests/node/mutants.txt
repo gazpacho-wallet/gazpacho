@@ -480,7 +480,6 @@ acked-abandoned-ignored	core/node/fundslot.c	if (r->state != GZ_SIGN_ROUND_COMPL
 # re-reviews of #137, round 4: followed means the outpoint and the tree; the watch budget at the ack (a drop, never silent) and at the proposal; the alert ends for a dropped lobby; withdrawn at a tip; the item for an abandoned lobby; the ready gate
 followed-outpoint-only	core/node/fundslot.c	x->has_tree && memcmp(x->tree_digest, tree, 32) == 0)	1)
 drop-no-leave	core/node/fundslot.c	if ((st = gz_c_slot_inline(c, ENG_SLOT0 + si, fd_leave_inline, out)) != GZ_OK) return st;	(void)si;
-drop-not-told	core/node/fundslot.c	return gz_view_attention_item(c, id, GZ_ATT_WATCH_DROPPED, s, 0, out);	return GZ_OK;
 tip-sweep-gone	core/node/fundslot.c	if ((st = fd_attention_sweep(c, out)) != GZ_OK) return st;            /* an alert that has ended: withdrawn */	(void)0;
 again-skips-evicted	core/node/fundslot.c	        c->fd_acked_xnext = 0;                                                              /* RULE-NODE:AGAIN_EVICTED_TOO */	        (void)0;
 budget-in-flight-ignored	core/node/signslot.c	busy++;                                                                        /* RULE-NODE:BUDGET_IN_FLIGHT */	(void)0;
@@ -505,9 +504,19 @@ pass-drop-even-if-refused	core/node/fundslot.c	if (gz_fund_member_would_take(c->
 pass-drop-given-next-tip	core/node/fundslot.c	st = gz_fund_member_acked(c->fund, &in, out);   /* the place freed, taken in the same step	if (dropped) return GZ_OK;\n        st = gz_fund_member_acked(c->fund, &in, out);   /* the place freed, taken in the same step
 exposure-dropped-followed	core/node/fundslot.c	if (st == GZ_SIGN_ROUND_ABANDONED && fd_dropped(c, *r ?	if (0 && fd_dropped(c, *r ?
 attention-full-overwrites	core/node/fundslot.c	else c->fd_att_lost++;	else memcpy(c->fd_att_round[c->fd_att_n - 1], round_id, 32);
-dropped-notice-not-raised	core/node/fundslot.c	st = gz_view_attention_ended(c, id, GZ_ATT_WATCH_DROPPED, gz_api_local_id(c, d->scope), hk, since, out);	st = GZ_OK;
-dropped-notice-no-lobby	core/node/fundslot.c	st = gz_view_attention_ended(c, id, GZ_ATT_WATCH_DROPPED, gz_api_local_id(c, d->scope), hk, since, out);	st = gz_view_attention_ended(c, id, GZ_ATT_WATCH_DROPPED, NULL, hk, since, out);
 dropped-notice-not-at-start	core/node/view.c	st = gz_fd_dropped_view(c, out);	st = GZ_OK;
 dropped-notice-host-lost	core/node/lobbyslot.c	if (rec->type == GZ_REC_WATCH_DROPPED) gz_fd_note_watch_dropped(c, scope, rec);	(void)0;
 budget-places-blind	core/node/signslot.c	gz_fund_member_places_if(c->fund, r->def.outer_digest, gz_fd_scope_busy, c)	gz_fund_member_places_if(c->fund, r->def.outer_digest, NULL, c)
 budget-unfinished-free	core/node/signslot.c	if (o->state != GZ_SIGN_ROUND_ACTIVE && o->state != GZ_SIGN_ROUND_UNFINISHED) continue;	if (o->state != GZ_SIGN_ROUND_ACTIVE) continue;
+# re-reviews of #137, round 6: a lobby dropped whole; the drops cache and the node's question; one watch_dropped item
+drop-not-told	core/node/fundslot.c	return fd_dropped_notice(c, out);                                                 /* RULE-NODE:DROP_TOLD */	return GZ_OK;
+dropped-notice-not-raised	core/node/fundslot.c	return fd_dropped_notice(c, out);                                                   /* RULE-NODE:DROPPED_NOTICE_KEPT */	return GZ_OK;
+drop-notice-none-for-one	core/node/fundslot.c	if (!f->drop_count) return GZ_OK;	if (f->drop_count < 2) return GZ_OK;
+drop-notice-no-lobby	core/node/fundslot.c	lob[n] = gz_api_local_id(c, f->drops[best].scope);	lob[n] = NULL;
+drop-notice-oldest-first	core/node/fundslot.c	if (!taken && (best == f->n_drops || f->drops[i].seq > f->drops[best].seq)) best = i;	if (!taken && (best == f->n_drops || f->drops[i].seq < f->drops[best].seq)) best = i;
+drop-host-key-lost	core/node/fundslot.c	fd_wd_note(c, d.scope, s ? hk : NULL, c->ports.clock.now_ms(c->ports.clock.ctx));	(void)0;
+drop-needed-held-ignored	core/node/fundslot.c	if (c->sign->rounds[i].state != GZ_SIGN_ROUND_FREE && memcmp(c->sign->rounds[i].def.outer_digest, scope, 32) == 0)	if (0)
+drop-needed-exposed-ignored	core/node/fundslot.c	if (c->sign->exposed[i].has_scope && memcmp(c->sign->exposed[i].scope, scope, 32) == 0)	if (0)
+drop-needed-unset	core/node/fundslot.c	gz_fund_member_set_drop_needed(c->fund, gz_fd_drop_needed, c);	(void)0;
+drop-one-factory-nested	core/node/fundslot.c	return gz_fund_member_drop_lobby(c->fund, d->scope, out, NULL);	return gz_fund_member_drop(c->fund, d->scope, &d->funding, out);
+drop-one-factory-pass	core/node/fundslot.c	st = own ? gz_fund_member_drop_lobby(c->fund, d.scope, out, NULL)	st = own ? gz_fund_member_drop(c->fund, d.scope, &d.funding, out)

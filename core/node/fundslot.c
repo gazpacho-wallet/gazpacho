@@ -455,7 +455,7 @@ typedef struct {
 static gz_status_t fd_drop_call(gz_node_t *c, void *a, gz_action_list_t *out)
 {
     fd_drop_arg_t *d = a;
-    return gz_fund_member_drop(c->fund, d->scope, &d->funding, out);
+    return gz_fund_member_drop_lobby(c->fund, d->scope, out, NULL);
 }
 
 static gz_status_t fd_leave_inline(gz_node_t *c, int eng, gz_action_list_t *out)
@@ -463,12 +463,79 @@ static gz_status_t fd_leave_inline(gz_node_t *c, int eng, gz_action_list_t *out)
     return gz_lobby_member_watch_dropped(&c->slots[eng - ENG_SLOT0].lobby.m, c->ports.clock.now_ms(c->ports.clock.ctx), out);
 }
 
+/* The node's question for the drops cache (gz_fund_member_set_drop_needed; re-reviews of #137, round 6, ruling 49): a
+ * dropped lobby of which the signing engine still holds a round or an exposure entry stays in the cache, so that it is
+ * never followed again (fd_exposure_open) nor alerted on (fd_needs_alert); one of which it holds nothing has nothing left
+ * to follow, and its drop is still in the journal. */
+int gz_fd_drop_needed(void *ctx, const uint8_t scope[32])
+{
+    const gz_node_t *c = ctx;
+    if (!c->sign_on) return 0;
+    for (size_t i = 0; i < GZ_SIGN_MAX_ROUNDS; i++)
+        if (c->sign->rounds[i].state != GZ_SIGN_ROUND_FREE && memcmp(c->sign->rounds[i].def.outer_digest, scope, 32) == 0)
+            return 1;                                                                   /* RULE-NODE:DROP_NEEDED_HELD */
+    for (size_t i = 0; i < c->sign->n_exposures; i++)
+        if (c->sign->exposed[i].has_scope && memcmp(c->sign->exposed[i].scope, scope, 32) == 0)
+            return 1;                                                                   /* RULE-NODE:DROP_NEEDED_EXPOSED */
+    return 0;
+}
+
+/* A drop's host key (NULL: none) and time, for the notice's newest lobbies; by lobby, the oldest let go when full. */
+static void fd_wd_note(gz_node_t *c, const uint8_t scope[32], const uint8_t *host_key, uint64_t at_ms)
+{
+    size_t k, old = 0;
+    for (k = 0; k < GZ_NODE_FD_WD; k++) {
+        if (c->fd_wd[k].used && memcmp(c->fd_wd[k].scope, scope, 32) == 0) break;
+        if (!c->fd_wd[k].used) break;
+        if (c->fd_wd[k].seq < c->fd_wd[old].seq) old = k;
+    }
+    if (k == GZ_NODE_FD_WD) k = old;
+    c->fd_wd[k].used = 1;
+    c->fd_wd[k].seq = ++c->fd_wd_seq;
+    memcpy(c->fd_wd[k].scope, scope, 32);
+    c->fd_wd[k].has_hk = host_key != NULL;
+    if (host_key) memcpy(c->fd_wd[k].host_key, host_key, 33);
+    c->fd_wd[k].at_ms = at_ms;
+}
+
+/* The watch_dropped notice, one item for every lobby dropped (re-reviews of #137, round 6, ruling 50): how many the
+ * journal holds, and the newest GZ_NODE_FD_RECENT by their local ids (while kept) and host keys, the newest named as the
+ * item's lobby, since the newest drop. Raised again at each drop and at every start; nothing withdraws it. */
+static gz_status_t fd_dropped_notice(gz_node_t *c, gz_action_list_t *out)
+{
+    const gz_fund_t *f = c->fund;
+    const char *lob[GZ_NODE_FD_RECENT];
+    const uint8_t *hk[GZ_NODE_FD_RECENT];
+    size_t n = 0, pick[GZ_NODE_FD_RECENT];
+    uint64_t since = c->ports.clock.now_ms(c->ports.clock.ctx);
+    if (!f->drop_count) return GZ_OK;
+    while (n < GZ_NODE_FD_RECENT) {   /* the newest cache entries, newest first */
+        size_t best = f->n_drops;
+        for (size_t i = 0; i < f->n_drops; i++) {
+            int taken = 0;
+            for (size_t j = 0; j < n; j++) taken |= pick[j] == i;
+            if (!taken && (best == f->n_drops || f->drops[i].seq > f->drops[best].seq)) best = i;
+        }
+        if (best == f->n_drops) break;
+        pick[n] = best;
+        lob[n] = gz_api_local_id(c, f->drops[best].scope);
+        hk[n] = NULL;
+        for (size_t k = 0; k < GZ_NODE_FD_WD; k++)
+            if (c->fd_wd[k].used && memcmp(c->fd_wd[k].scope, f->drops[best].scope, 32) == 0) {
+                if (c->fd_wd[k].has_hk) hk[n] = c->fd_wd[k].host_key;
+                if (n == 0) since = c->fd_wd[k].at_ms;
+            }
+        n++;
+    }
+    return gz_view_attention_dropped(c, GZ_NODE_FD_WD_ID, f->drop_count, lob, hk, n, since, out);   /* RULE-NODE:DROP_NOTICE_ONE */
+}
+
 /* The ack is never refused for room. With the funding engine's table full, its oldest Abandoned factory of the
  * oldest lobby none of whose creations is in progress (every factory of it Abandoned, none waiting past the table,
  * and none of its rounds in progress in the signing engine: gz_fd_scope_busy, round 5, ruling 1), never the acking
  * lobby's, is dropped first, never silently, in this batch, and only for a factory the funding engine will take into
- * the place freed (gz_fund_member_would_take, by the callers; round 5, ruling 47): its funding_status "dropped" and its watches given up (the
- * funding engine); its lobby left, while its slot is open, with watch_dropped saved beside the leave's
+ * the place freed (gz_fund_member_would_take, by the callers; round 5, ruling 47): the lobby is dropped whole, every
+ * factory of it given funding_status "dropped" and its watches given up (the funding engine; round 6, ruling 49); its lobby left, while its slot is open, with watch_dropped saved beside the leave's
  * lobby_ended (leave reason 1; the slot's after-step adds slot_closed); the person told (watch_dropped). With
  * none to drop the new factory waits past the table and the person is told (fd_unwatched): the proposal's check
  * (gz_sg_may_take) keeps that from happening but after a damaged journal. Implemented on the funding engine's
@@ -478,13 +545,14 @@ static gz_status_t fd_make_room(gz_node_t *c, const uint8_t keep[32], gz_action_
 {
     fd_drop_arg_t d;
     const slot_t *s;
-    char id[24];
+    uint8_t hk[33];
     gz_status_t st;
     *dropped = 0;
     if (gz_fund_member_room(c->fund) || !gz_fund_member_victim_if(c->fund, keep, gz_fd_scope_busy, c, d.scope, &d.funding))
         return GZ_OK;                                                                   /* RULE-NODE:ACK_MAKES_ROOM */
     s = fd_slot(c, d.scope);
     if (s && s->host) s = NULL;
+    if (s) memcpy(hk, s->host_key.key, 33);
     /* The leave first: its save (watch_dropped, lobby_ended) is the one the slot's end merges every later save of
      * the bracket into (slot_closed, lobbyslot.c), the funding engine's "dropped" status among them: one batch. */
     if (s && !s->lobby.m.ended) {
@@ -492,12 +560,12 @@ static gz_status_t fd_make_room(gz_node_t *c, const uint8_t keep[32], gz_action_
         if ((st = gz_c_slot_inline(c, ENG_SLOT0 + si, fd_leave_inline, out)) != GZ_OK) return st;   /* RULE-NODE:DROP_LEAVES */
         c->sg_touched |= 1u << si;   /* its after-step (gz_sg_after): slot_closed in the batch of its end */
     }
-    st = own ? gz_fund_member_drop(c->fund, d.scope, &d.funding, out) : fd_nested(c, ENG_FUNDING, fd_drop_call, &d, out);
+    st = own ? gz_fund_member_drop_lobby(c->fund, d.scope, out, NULL) : fd_nested(c, ENG_FUNDING, fd_drop_call, &d, out);
     if (st != GZ_OK) return st;
     *dropped = 1;
+    fd_wd_note(c, d.scope, s ? hk : NULL, c->ports.clock.now_ms(c->ports.clock.ctx));
     if ((st = fd_line(c, out, "watch-dropped", d.scope, NULL, 0)) != GZ_OK) return st;
-    fd_att_id(id, "att_wd_", d.funding.txid);
-    return gz_view_attention_item(c, id, GZ_ATT_WATCH_DROPPED, s, 0, out);                      /* RULE-NODE:DROP_TOLD */
+    return fd_dropped_notice(c, out);                                                 /* RULE-NODE:DROP_TOLD */
 }
 
 /* The ack's own step (the member's Funding outcome, in its batch): room made if needed (fd_make_room), the acked
@@ -787,44 +855,17 @@ static const gz_engine_ops_t FD_OPS = {
 void gz_fd_note_watch_dropped(gz_node_t *c, const uint8_t scope[32], const gz_record_t *rec)
 {
     gz_bytes_t hk, at;
-    size_t k, old = 0;
     if (c->cfg.host || gz_rec_find(rec->bytes, 4, &hk) != 1 || hk.len != 33 || gz_rec_find(rec->bytes, 6, &at) != 1 || at.len != 8)
         return;   /* the lobby engine's restore refuses it */
-    for (k = 0; k < GZ_NODE_FD_WD; k++) {
-        if (c->fd_wd[k].used && memcmp(c->fd_wd[k].scope, scope, 32) == 0) break;   /* its newest */
-        if (!c->fd_wd[k].used) { old = k; break; }
-        if (c->fd_wd[k].seq < c->fd_wd[old].seq) old = k;
-    }
-    if (k == GZ_NODE_FD_WD) k = old;   /* full: the oldest's host key and time go; its notice is still raised */
-    c->fd_wd[k].used = 1;
-    c->fd_wd[k].seq = ++c->fd_wd_seq;
-    memcpy(c->fd_wd[k].scope, scope, 32);
-    memcpy(c->fd_wd[k].host_key, hk.data, 33);
-    c->fd_wd[k].at_ms = gz_get_u64(at.data);
+    fd_wd_note(c, scope, hk.data, gz_get_u64(at.data));
 }
 
-/* Every lobby dropped (the funding engine's drops, read back from its "dropped" statuses): its watch_dropped notice,
- * the one the drop raised (fd_make_room: "att_wd_" and the funding's txid), raised again, so that a restart never
- * hides it; it names the lobby by its local id while one is kept, with the host key and time of its watch_dropped
- * record. Nothing ever withdraws it (local-api.md 11.4). */
+/* At every start: the watch_dropped notice, from the journal's drops (the funding engine's count and cache) and the
+ * watch_dropped records read; a restart never hides it (local-api.md 11.4). */
 gz_status_t gz_fd_dropped_view(gz_node_t *c, gz_action_list_t *out)
 {
-    char id[24];
-    gz_status_t st = GZ_OK;
     if (c->cfg.host || !c->fund_on) return GZ_OK;
-    for (size_t i = 0; i < c->fund->n_drops && st == GZ_OK; i++) {
-        const gz_fund_drop_t *d = &c->fund->drops[i];
-        const uint8_t *hk = NULL;
-        uint64_t since = c->ports.clock.now_ms(c->ports.clock.ctx);
-        for (size_t k = 0; k < GZ_NODE_FD_WD; k++)
-            if (c->fd_wd[k].used && memcmp(c->fd_wd[k].scope, d->scope, 32) == 0) {
-                hk = c->fd_wd[k].host_key;
-                since = c->fd_wd[k].at_ms;
-            }
-        fd_att_id(id, "att_wd_", d->txid);
-        st = gz_view_attention_ended(c, id, GZ_ATT_WATCH_DROPPED, gz_api_local_id(c, d->scope), hk, since, out);   /* RULE-NODE:DROPPED_NOTICE_KEPT */
-    }
-    return st;
+    return fd_dropped_notice(c, out);                                                   /* RULE-NODE:DROPPED_NOTICE_KEPT */
 }
 
 const gz_engine_ops_t *gz_fd_ops(void)
@@ -850,6 +891,7 @@ gz_status_t gz_fd_init(gz_node_t *c)
     fc.hooks.ctx = c;
     fc.hooks.report = fd_report;
     if (gz_fund_init(c->fund, &fc, &c->ports) != GZ_OK) return GZ_ERR_ARGUMENT;
+    gz_fund_member_set_drop_needed(c->fund, gz_fd_drop_needed, c);   /* before the load: the drops cache (round 6) */
     c->fund_on = 1;
     gz_fd_acked_arm(c);   /* each start: fd_acked_after_start */
     return GZ_OK;

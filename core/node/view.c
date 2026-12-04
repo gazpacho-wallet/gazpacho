@@ -496,17 +496,31 @@ gz_status_t gz_view_attention_item(gz_node_t *c, const char *id, uint8_t code, c
     return emit(c, GZ_VIEW_ATTENTION, id, c->view.body, w.at, gone, &last, 1, out);
 }
 
-gz_status_t gz_view_attention_ended(gz_node_t *c, const char *id, uint8_t code, const char *lobby, const uint8_t *host_key,
-                                    uint64_t since, gz_action_list_t *out)
+gz_status_t gz_view_attention_dropped(gz_node_t *c, const char *id, uint64_t count, const char *const *lobby,
+                                      const uint8_t *const *host_key, size_t n, uint64_t since, gz_action_list_t *out)
 {
     vw_t w = {c->view.body, sizeof c->view.body, 0, 0};
+    uint8_t r[3 * (2 + GZ_LOCAL_ID_MAX + 33)];
+    size_t at = 0;
     uint64_t last = 0;
-    int named = lobby && lobby[0];
-    put8(&w, GZ_VAT_CODE, code);
-    if (named) put(&w, GZ_VAT_LOBBY, lobby, slen(lobby));
+    int named = n > 0 && lobby[0] && lobby[0][0];
+    if (n > 3) n = 3;
+    for (size_t k = 0; k < n; k++) {
+        size_t l = lobby[k] ? slen(lobby[k]) : 0;
+        if (l > GZ_LOCAL_ID_MAX) l = 0;
+        r[at++] = (uint8_t)l;
+        if (l) memcpy(r + at, lobby[k], l);
+        at += l;
+        r[at++] = host_key[k] ? 1 : 0;
+        if (host_key[k]) { memcpy(r + at, host_key[k], 33); at += 33; }
+    }
+    put8(&w, GZ_VAT_CODE, GZ_ATT_WATCH_DROPPED);
+    if (named) put(&w, GZ_VAT_LOBBY, lobby[0], slen(lobby[0]));
     put64(&w, GZ_VAT_SINCE, since);
     if (named) put8(&w, GZ_VAT_ROLE, GZ_ROLE_JOINED);
-    if (named && host_key) put(&w, GZ_VAT_HOST_KEY, host_key, 33);
+    if (named && host_key[0]) put(&w, GZ_VAT_HOST_KEY, host_key[0], 33);
+    put32(&w, GZ_VAT_DROPS, count > UINT32_MAX ? UINT32_MAX : (uint32_t)count);
+    if (at) put(&w, GZ_VAT_RECENT, r, at);
     if (w.bad) return gz_c_bug(c, ENG_NODE);
     return emit(c, GZ_VIEW_ATTENTION, id, c->view.body, w.at, 0, &last, 1, out);
 }

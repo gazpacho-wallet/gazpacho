@@ -190,6 +190,9 @@
 #define GZ_ATT_WATCH_BUDGET_FULL   7   /* a proposal refused with reason 129 (safety-rule.md C7) */
 #define GZ_VAT_HOST_KEY            22  /* 33: watch_dropped, watch_budget_full, funding_unwatched: the lobby's host key */
 #define GZ_VAT_WHICH               24  /* u8: watch_budget_full, GZ_WHICH_* */
+#define GZ_VAT_DROPS               26  /* u32: watch_dropped, the lobbies dropped (re-reviews of #137, round 6) */
+#define GZ_VAT_RECENT              28  /* watch_dropped: the newest lobbies dropped, each u8 n, n bytes of its local id (0:
+                                          none), then u8 1 and its host key (33), or u8 0 */
 #define GZ_WHICH_ALL               1   /* no place to follow another factory (local-api.md 11.4 `all`) */
 #define GZ_WHICH_ABANDONED         2   /* an earlier attempt of the lobby is Abandoned (`abandoned`) */
 

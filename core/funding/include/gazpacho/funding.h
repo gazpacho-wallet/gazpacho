@@ -86,17 +86,24 @@
  * place for a while, never the others their turn: the node's scan starts after
  * the exposure it gave last (fundslot.c). */
 #define GZ_FUND_MAX_SETTLED   64u
-/* Lobbies a member dropped under the watch budget (safety-rule.md C7), remembered for good: from every funding_status
- * "dropped", saved or read back at a start, never from a ring that forgets (re-reviews of #137, round 5). A dropped
- * lobby's Abandoned attempts are not followed again, its alerts stay ended, and its watch_dropped notice is raised
- * again at every start. Once this many are held no further lobby is dropped: a factory without room then waits past
- * the table and the person is told (funding_unwatched), and a proposal finds no place (reason 129), so that no drop
- * is ever forgotten. */
-#define GZ_FUND_MAX_DROPS    64u
+/* The lobbies a member dropped under the watch budget (safety-rule.md C7), by lobby: a cache of the journal's
+ * funding_status "dropped" records, which are the record of truth, rebuilt from them at every start (re-reviews of #137,
+ * round 6, ruling 49). Sized to the lobbies a wallet follows at once (24) and a margin. A full cache never stops a drop:
+ * the entry let go is the oldest whose lobby the node no longer needs (nothing of it left in the signing engine to
+ * follow or alert on: gz_fund_member_set_drop_needed), else the oldest, counted (drops_lost). A dropped lobby's
+ * Abandoned attempts are not followed again and its alerts stay ended. */
+#define GZ_FUND_MAX_DROPS    32u
 typedef struct {
     uint8_t scope[32];
-    uint8_t txid[32];                  /* the funding of the factory dropped */
+    uint64_t seq;                      /* newer drops higher */
 } gz_fund_drop_t;
+/* A question the node answers about a lobby, by its scope: 1 or 0. */
+typedef int (*gz_fund_busy_fn)(void *ctx, const uint8_t scope[32]);
+/* What the node adds to the engine's own step in its pass after a start (re-reviews of #137, round 6, B-N3): a factory
+ * given (its first status, its funding watch and input watches, the exposure it replaces let go: its input watches),
+ * and a lobby dropped whole (each factory's status and its funding and input watches given up). */
+#define GZ_FUND_GIVE_ACTIONS (2u + 2u * GZ_FUND_WATCH_INPUTS)
+#define GZ_FUND_DROP_LOBBY_ACTIONS (GZ_FUND_MAX_FACTORIES * (2u + GZ_FUND_WATCH_INPUTS))
 /* THE WATCH BUDGET (composite-node.md 7.2, task T-P45-1): distinct watches
  * the engine holds at once. A host factory holds 2 (the funding txid and its
  * input 0, which also shows the spend-back), a member factory at most
@@ -406,8 +413,14 @@ typedef struct {
     uint64_t untracked;                 /* counted: member creations only followed to their deadline */
     uint64_t other_ack;                 /* counted: a member's ack of an outpoint a factory already holds with another
                                            tree or ack tip (refused: never judged by the other ack's deadline) */
-    gz_fund_drop_t drops[GZ_FUND_MAX_DROPS];   /* member: the lobbies dropped (RULE:DROP_REMEMBERED) */
+    gz_fund_drop_t drops[GZ_FUND_MAX_DROPS];   /* member: the newest lobbies dropped, a cache (RULE:DROP_REMEMBERED) */
     size_t n_drops;
+    uint64_t drop_seq;
+    uint64_t drop_count;                /* the lobby drops the journal holds: the notice's count */
+    uint8_t drop_last[32];              /* the lobby of the last "dropped" status (a lobby's statuses count once) */
+    uint64_t drops_lost;                /* counted: cache entries let go while the node still needed them */
+    gz_fund_busy_fn drop_needed;        /* the node's: 1 for a lobby still needed in the cache */
+    void *drop_needed_ctx;
     uint64_t same_tx;                   /* counted: a member's acked creation on another output of a funding
                                            transaction a factory of its lobby already has (not followed:
                                            a factory's records name its funding by txid; the member's
@@ -549,8 +562,7 @@ int gz_fund_member_victim(const gz_fund_t *f, const uint8_t keep[32], uint8_t sc
 /* The same, with what only the node knows (re-reviews of #137, round 5, ruling 1): `busy` (may be NULL) answers 1 for a
  * lobby with a creation in progress that the table does not show (a round held Active, or one with partial signatures
  * out, in the signing engine). Such a lobby, and one with a creation waiting past the table, is never dropped, and
- * its Abandoned factories are no place for another lobby's. None once GZ_FUND_MAX_DROPS lobbies were dropped. */
-typedef int (*gz_fund_busy_fn)(void *ctx, const uint8_t scope[32]);
+ * its Abandoned factories are no place for another lobby's (gz_fund_busy_fn: above). */
 size_t gz_fund_member_places_if(const gz_fund_t *f, const uint8_t scope[32], gz_fund_busy_fn busy, void *ctx);
 int gz_fund_member_victim_if(const gz_fund_t *f, const uint8_t keep[32], gz_fund_busy_fn busy, void *ctx, uint8_t scope[32],
                              gz_outpoint_t *funding);
@@ -563,7 +575,13 @@ int gz_fund_member_would_take(gz_fund_t *f, const gz_fund_acked_in_t *in);
  * again), its watches given up, its end remembered. Never silent: the node, in the same batch, leaves its
  * lobby (watch_dropped) and tells the person. GZ_ERR_ARGUMENT if it is not an Abandoned factory held. */
 gz_status_t gz_fund_member_drop(gz_fund_t *f, const uint8_t scope[32], const gz_outpoint_t *funding, gz_action_list_t *out);
-/* Member: 1 if a factory of this lobby was dropped (the drops remembered for good, GZ_FUND_MAX_DROPS). */
+/* Member: stop following a lobby whole (safety-rule.md C7; re-reviews of #137, round 6, ruling 49): every factory of it in
+ * the table, all Abandoned and none waiting past the table, gets a funding_status "dropped" and its watches given up,
+ * in this step; the lobby is remembered dropped. *n: the factories dropped. GZ_ERR_ARGUMENT for a lobby not so. */
+gz_status_t gz_fund_member_drop_lobby(gz_fund_t *f, const uint8_t scope[32], gz_action_list_t *out, size_t *n);
+/* Member: the node's question for the drops cache (above); NULL: none. Set after gz_fund_init, before the load. */
+void gz_fund_member_set_drop_needed(gz_fund_t *f, gz_fund_busy_fn fn, void *ctx);
+/* Member: 1 if this lobby was dropped (the drops cache). */
 int gz_fund_scope_dropped(const gz_fund_t *f, const uint8_t scope[32]);
 /* Member: places free for exposures to follow. */
 size_t gz_fund_exposed_room(const gz_fund_t *f);

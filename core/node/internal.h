@@ -34,12 +34,19 @@
  * this many, a new item is raised and not remembered (counted): it stays up until the next start at the latest, when
  * the view is rebuilt and the pass raises only what still needs it; none is ever hidden (re-reviews of #137, round 5). */
 #define GZ_NODE_FD_ATTENTION 64
-/* The watch_dropped records read at a start (the host key and time of each drop's notice), by lobby. */
+/* The host key and time of the newest lobby drops (the watch_dropped notice's newest lobbies), by lobby. */
 #define GZ_NODE_FD_WD GZ_FUND_MAX_DROPS
-/* The funding engine's step in the composite (8.3): the engine's own, and what the node adds to it in the pass after a
- * start: a drop for room (its status, its watches given up, a line, the notice) and an item withdrawn. */
-#define GZ_NODE_FD_STEP_ACTIONS (GZ_FUND_MAX_STEP_ACTIONS + 8u)
-#define GZ_NODE_FD_STEP_BYTES (GZ_FUND_MAX_STEP_BYTES + 4096u)
+/* The watch_dropped notice: one item for every lobby dropped (re-reviews of #137, round 6, ruling 50), naming this many
+ * of the newest. */
+#define GZ_NODE_FD_RECENT 3
+#define GZ_NODE_FD_WD_ID "att_watch_dropped"
+/* The funding engine's step in the composite (8.3), derived for the pass's worst tip (re-reviews of #137, round 6, B-N3):
+ * the engine's own step on that tip (GZ_FUND_MAX_STEP_ACTIONS), the round given the place (GZ_FUND_GIVE_ACTIONS), the
+ * lobby dropped whole for it (GZ_FUND_DROP_LOBBY_ACTIONS), the drop's line and notice (2), and the pass's own line and
+ * item and the item withdrawn after it (3). The leave the drop makes is its slot's (gz_c_slot_inline). The bytes: the
+ * engine's, a status per factory dropped, the lines, the notice and the leave's save, within 8 KiB. */
+#define GZ_NODE_FD_STEP_ACTIONS (GZ_FUND_MAX_STEP_ACTIONS + GZ_FUND_GIVE_ACTIONS + GZ_FUND_DROP_LOBBY_ACTIONS + 2u + 3u)
+#define GZ_NODE_FD_STEP_BYTES (GZ_FUND_MAX_STEP_BYTES + 8192u)
 
 /* The highest key_index a slot_opened may name. Allocation counts up from 1
  * (highest_index + 1) and never comes near it; an index above it is damage:
@@ -678,7 +685,7 @@ struct gz_node {
     uint8_t fd_att_round[GZ_NODE_FD_ATTENTION][32];   /* the rounds of funding_unwatched items raised, to withdraw them */
     size_t fd_att_n;
     uint64_t fd_att_lost;           /* items raised with the list full: not remembered (RULE-NODE:ATTENTION_FULL_KEPT) */
-    struct { int used; uint64_t seq, at_ms; uint8_t scope[32], host_key[33]; } fd_wd[GZ_NODE_FD_WD];   /* watch_dropped records read */
+    struct { int used, has_hk; uint64_t seq, at_ms; uint8_t scope[32], host_key[33]; } fd_wd[GZ_NODE_FD_WD];   /* drops' host keys and times */
     uint64_t fd_wd_seq;
     int fd_released[GZ_NODE_MAX_SLOTS]; /* host: the slot's last attempt released a partial signature (H11) */
     gz_rmsg_propose_t fd_prop;      /* a saved proposal read again (record 18) */
@@ -849,9 +856,10 @@ gz_status_t gz_view_slot(gz_node_t *c, int i, int force, gz_action_list_t *out);
 /* A node attention item of its own (kind 7: funding_unwatched, watch_dropped), naming slot s's lobby when s is
  * not NULL; `gone` withdraws it. */
 gz_status_t gz_view_attention_item(gz_node_t *c, const char *id, uint8_t code, const slot_t *s, int gone, gz_action_list_t *out);
-/* The same for a lobby whose slot is gone: its local id (NULL or empty: none), its host key (NULL: none), since `since`. */
-gz_status_t gz_view_attention_ended(gz_node_t *c, const char *id, uint8_t code, const char *lobby, const uint8_t *host_key,
-                                    uint64_t since, gz_action_list_t *out);
+/* The watch_dropped notice (re-reviews of #137, round 6, ruling 50): `count` lobbies dropped; the newest `n`, each its
+ * local id (NULL or empty: none) and host key (NULL: none), the first named as the item's lobby; since `since`. */
+gz_status_t gz_view_attention_dropped(gz_node_t *c, const char *id, uint64_t count, const char *const *lobby,
+                                      const uint8_t *const *host_key, size_t n, uint64_t since, gz_action_list_t *out);
 gz_status_t gz_view_start(gz_node_t *c, gz_action_list_t *out, int *done);
 
 /* api.c */
@@ -911,6 +919,8 @@ gz_status_t gz_fd_member_acked(gz_node_t *c, const gz_sign_outcome_t *o, gz_acti
 void gz_fd_acked_arm(gz_node_t *c);
 /* 1 if lobby `scope` has a creation in progress the funding engine's table does not show: never dropped for room. */
 int gz_fd_scope_busy(void *ctx, const uint8_t scope[32]);
+/* 1 if the signing engine still holds a round or an exposure entry of lobby `scope`: its drop stays in the cache. */
+int gz_fd_drop_needed(void *ctx, const uint8_t scope[32]);
 /* A watch_dropped record read at a start (lobbyslot.c): its host key and time, for the notice raised again. */
 void gz_fd_note_watch_dropped(gz_node_t *c, const uint8_t scope[32], const gz_record_t *rec);
 /* At the end of every start: the watch_dropped notice of every lobby dropped, raised again (view.c). */
