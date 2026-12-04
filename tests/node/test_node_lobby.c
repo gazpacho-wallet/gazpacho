@@ -5627,6 +5627,12 @@ static void test_exposure_rotation_letgo(void)
 
 /* A round_abort for round `id` under `scope` (reason 4: the attempt ended), signed with `kp` (NULL: no
  * signature), as received by node n's signing engine on the link (local, remote); its actions in *l. */
+/* A round message's signature by `kp` over digest `d`: the one place these tests sign one. 1 on success. */
+static int rmsg_sign(const secp256k1_keypair *kp, const uint8_t d[32], uint8_t sig[64])
+{
+    return secp256k1_schnorrsig_sign32(TCTX, sig, d, kp, NULL) == 1;
+}
+
 static gz_status_t ha_deliver(int n, const uint8_t id[32], const uint8_t scope[32], const secp256k1_keypair *kp,
                               const uint8_t local[33], const uint8_t remote[33], gz_action_list_t *l)
 {
@@ -5639,7 +5645,7 @@ static gz_status_t ha_deliver(int n, const uint8_t id[32], const uint8_t scope[3
     gz_rmsg_put(&w, 4, why, 2);
     if (kp) {
         gz_rmsg_hash(GZ_SIGN_MSG_ABORT, scope, w.p, w.n, d);
-        if (secp256k1_schnorrsig_sign32(TCTX, sig, d, kp, NULL) != 1) return GZ_ERR_BUG;
+        if (!rmsg_sign(kp, d, sig)) return GZ_ERR_BUG;
         gz_rmsg_put(&w, GZ_RMSG_SIG_TYPE, sig, 64);
     }
     if (!gz_rmsg_wr_ok(&w)) return GZ_ERR_BUG;
@@ -5775,7 +5781,7 @@ static void rv_host_msg(const lt_key_t *hk, const gz_link_t *l, uint16_t kind, c
     gz_rmsg_put(&w, 2, id, 32);
     if (why) gz_rmsg_put(&w, 4, why, 2);
     gz_rmsg_hash((uint8_t)kind, scope, w.p, w.n, d);
-    CHECK(secp256k1_schnorrsig_sign32(TCTX, sig, d, &hk->kp, NULL) == 1);
+    CHECK(rmsg_sign(&hk->kp, d, sig));
     gz_rmsg_put(&w, GZ_RMSG_SIG_TYPE, sig, 64);
     CHECK(gz_rmsg_wr_ok(&w));
     memset(&ev, 0, sizeof ev);
