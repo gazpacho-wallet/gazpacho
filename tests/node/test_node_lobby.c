@@ -6260,6 +6260,23 @@ static void test_exposure_dropped_lobby(void)
         memset(other, 0x5e, 32);
         memset(s5f, 0x5f, 32);
         CHECK(gz_fd_drop_needed(c, dsc) == 1 && gz_fd_drop_needed(c, esc) == 1 && gz_fd_drop_needed(c, other) == 0);
+        {   /* a lobby of which the signing engine holds a round, and no exposure entry, is needed too (RULE-NODE:DROP_NEEDED_HELD) */
+            uint8_t hsc[32];
+            unsigned char keep[sizeof c->sign->rounds[0]];
+            size_t r = GZ_SIGN_MAX_ROUNDS;
+            memset(hsc, 0x5d, 32);
+            for (size_t i = 0; i < GZ_SIGN_MAX_ROUNDS && r == GZ_SIGN_MAX_ROUNDS; i++)
+                if (c->sign->rounds[i].state == GZ_SIGN_ROUND_FREE) r = i;
+            CHECK(r < GZ_SIGN_MAX_ROUNDS && gz_fd_drop_needed(c, hsc) == 0);
+            if (r < GZ_SIGN_MAX_ROUNDS) {
+                memcpy(keep, &c->sign->rounds[r], sizeof keep);
+                memcpy(c->sign->rounds[r].def.outer_digest, hsc, 32);
+                c->sign->rounds[r].state = GZ_SIGN_ROUND_ABANDONED;
+                CHECK(gz_fd_drop_needed(c, hsc) == 1);
+                memcpy(&c->sign->rounds[r], keep, sizeof keep);
+                CHECK(gz_fd_drop_needed(c, hsc) == 0);
+            }
+        }
         for (size_t k = c->fund->n_drops; k < GZ_FUND_MAX_DROPS; k++) {
             memset(c->fund->drops[k].scope, (int)(0x20 + k), 32);
             c->fund->drops[k].seq = ++c->fund->drop_seq;
