@@ -1460,8 +1460,8 @@ static void save_exposure(gz_sign_t *e, gz_sign_round_t *r, uint8_t t, emit_t *e
     if (!rec_of(em, &rec, GZ_SIGN_REC_EXPOSURE, &w)) return;
     emit_batch(em, &rec, 1);
     /* The in-memory C7 set follows the saved record, never runs ahead of it (review A, F1). */
-    if (em->st == GZ_OK && !add_exposure(e, r->def.funding_txid, r->def.funding_vout, r->def.tree_digest, r->id,
-                                          (const uint8_t (*)[36])r->fin, r->n_fin))   /* RULE:C7_AFTER_SAVE */
+    if (em->st == GZ_OK && !add_exposure(e, r->def.funding_txid, r->def.funding_vout, r->def.tree_digest, r->id,   /* RULE:C7_AFTER_SAVE */
+                                          (const uint8_t (*)[36])r->fin, r->n_fin))
         em->st = GZ_ERR_FAILED;
     if (em->st == GZ_OK) exposure_meta(e, r->id, r->def.outer_digest, e->keep_now);   /* the time the record holds */
 }
@@ -1721,7 +1721,7 @@ static void member_resend(gz_sign_t *e, gz_sign_round_t *r, emit_t *em)
 {
     size_t n;
     if (r->state != GZ_SIGN_ROUND_ACTIVE && r->state != GZ_SIGN_ROUND_UNFINISHED && r->state != GZ_SIGN_ROUND_COMPLETE) return;
-    /* A round of an older epoch is never held (S5 refuses it at load, RULE:OLD_EPOCH_REFUSED), and a stale
+    /* A round of an older epoch is never held (S5 refuses it at load, OLD_EPOCH_REFUSED), and a stale
      * seat's rounds are dropped before the resume (gz_sign_drop_scope): nothing of either is resent. */
     if (r->ack_refused) return;
     if (r->state != GZ_SIGN_ROUND_COMPLETE) {
