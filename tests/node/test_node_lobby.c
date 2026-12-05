@@ -5567,6 +5567,116 @@ static void ex_spent(const uint8_t op[36], uint32_t vout, uint8_t spender, uint3
     w_run(500, 100);
 }
 
+/* Reviews A and B of #141, M1 (safety-rule.md C7 "Closed seat", exit.md 3.4, messages.md 6.4 BD2): a member
+ * restored from its words while an attempt of its old seat is unresolved does not join the lobby again while that
+ * attempt is followed. The join is refused at once with closed_seat_followed, rather than taken and then left
+ * unready under the watch budget: nothing is saved or sent, the stale seat stays left out, and the old attempt is
+ * still followed. First a Complete attempt the restore's drop keeps (partial signatures out, unresolved), then an
+ * Active one the drop makes Abandoned (reason 12). Once that one is Dead (input 0's spender buried), the join is
+ * taken: a new seat of the current epoch, and the stale one closed (BD2). */
+static void test_k1_rejoin_while_followed(void)
+{
+    terms_t t;
+    uint8_t in[2][36];
+    w_reset();
+    w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    w_node_engine(1, 1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    for (int n = 0; n <= 1; n++) CHECK(w_start(n) == GZ_OK);
+    make_terms(&t, 4, 3, 3175);
+    CHECK(host_open(&t, 0) == 200 && member_join(1, &t) == 200);
+    w_run(3000, 100);
+    slot_t *s = slot(1, &t);
+    CHECK(s && member_ready(1, &t) == 1);
+    if (!s) { w_free(1); return; }
+    uint32_t e0 = s->key_epoch;
+    /* a restore from the words: a new epoch, the seat stale and left out */
+    N[1].restored = 1;
+    CHECK(w_restart(1) == GZ_OK);
+    N[1].restored = 0;
+    gz_node_t *c = N[1].n;
+    CHECK(c->np.epoch != e0 && slot(1, &t) == NULL && left_out(1, &t) != NULL && c->sign_on && c->fund_on);
+    if (!c->sign_on || !c->fund_on || !left_out(1, &t)) { w_free(1); return; }
+    size_t n0 = c->sign->n_exposures;
+    CHECK(n0 + 1 < GZ_SIGN_MAX_EXPOSURES);
+    if (n0 + 1 >= GZ_SIGN_MAX_EXPOSURES) { w_free(1); return; }
+    for (int i = 0; i < 2; i++) { memset(in[i], 0x60 + i, 36); in[i][32] = in[i][33] = in[i][34] = in[i][35] = 0; }
+    gz_sign_round_t *r = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 1];
+    CHECK(r->state == GZ_SIGN_ROUND_FREE);
+    size_t opened = h_records_of(&N[1], GZ_RECORD_SLOT_OPENED), closed = h_records_of(&N[1], GZ_RECORD_SLOT_CLOSED);
+    uint32_t skipped = c->np.skipped_slots;
+    size_t mark, sent0;
+
+    /* 1. A Complete attempt of the old seat, as the restored start's drop keeps it (its ack is out) */
+    memset(r, 0, sizeof *r);
+    r->state = GZ_SIGN_ROUND_COMPLETE; r->ever_partial = 1; r->ack_tip = 1000;
+    memset(r->id, 0xc1, 32);
+    memcpy(r->def.outer_digest, t.scope, 32);
+    memset(r->def.funding_txid, 0xe1, 32);
+    r->n_fin = 1; memcpy(r->fin[0], in[1], 36);
+    ex_forge(c, n0, GZ_SIGN_ROUND_FREE, 0xc1, 0xe1, (const uint8_t (*)[36])&in[1], 1);
+    c->sign->exposed[n0].has_scope = 1; memcpy(c->sign->exposed[n0].scope, t.scope, 32);
+    c->sign->n_exposures = n0 + 1;
+    gz_sign_drop_scope(c->sign, t.scope);
+    CHECK(c->sign->exposed[n0].state == GZ_SIGN_ROUND_COMPLETE && !gz_sign_lobby_abandoned(c->sign, t.scope) &&
+          gz_ls_partials_out(c, t.scope) == GZ_SIGN_OUT_THIS);
+    mark = N[1].n_log; sent0 = NSENT;
+    CHECK(member_join(1, &t) == 409 && said(1, mark, "closed_seat_followed") >= 1);   /* the person is told why */
+    w_run(1000, 100);
+    CHECK(slot(1, &t) == NULL && left_out(1, &t) != NULL && c->np.skipped_slots == skipped);
+    CHECK(h_records_of(&N[1], GZ_RECORD_SLOT_OPENED) == opened && h_records_of(&N[1], GZ_RECORD_SLOT_CLOSED) == closed);
+    CHECK(sent_count(1, sent0, GZ_KIND_JOIN) == 0 && sent_count(1, sent0, GZ_KIND_READY) == 0);
+    memset(&c->sign->exposed[n0], 0, sizeof c->sign->exposed[n0]);   /* set aside: its resolution is not this test's */
+    c->sign->n_exposures = n0;
+
+    /* 2. An Active attempt of the old seat: the drop makes it Abandoned (reason 12), and it is followed */
+    memset(r, 0, sizeof *r);
+    r->state = GZ_SIGN_ROUND_ACTIVE; r->ever_partial = 1;
+    memset(r->id, 0xc2, 32);
+    memcpy(r->def.outer_digest, t.scope, 32);
+    memset(r->def.funding_txid, 0xe2, 32);
+    r->n_fin = 1; memcpy(r->fin[0], in[0], 36);
+    ex_forge(c, n0, GZ_SIGN_ROUND_FREE, 0xc2, 0xe2, (const uint8_t (*)[36])in, 1);
+    c->sign->exposed[n0].has_scope = 1; memcpy(c->sign->exposed[n0].scope, t.scope, 32);
+    c->sign->n_exposures = n0 + 1;
+    gz_sign_drop_scope(c->sign, t.scope);
+    CHECK(c->sign->exposed[n0].state == GZ_SIGN_ROUND_ABANDONED && gz_sign_lobby_abandoned(c->sign, t.scope) &&
+          gz_ls_partials_out(c, t.scope) == GZ_SIGN_OUT_NONE);
+    ex_tip(1001);
+    CHECK(ex_followed(c, 0xe2));                                      /* who is followed: the old attempt (C4(d)) */
+    mark = N[1].n_log; sent0 = NSENT;
+    CHECK(member_join(1, &t) == 409 && said(1, mark, "closed_seat_followed") >= 1);
+    w_run(1000, 100);
+    CHECK(slot(1, &t) == NULL && left_out(1, &t) != NULL && c->np.skipped_slots == skipped && ex_followed(c, 0xe2));
+    CHECK(h_records_of(&N[1], GZ_RECORD_SLOT_OPENED) == opened && h_records_of(&N[1], GZ_RECORD_SLOT_CLOSED) == closed);
+    CHECK(sent_count(1, sent0, GZ_KIND_JOIN) == 0 && sent_count(1, sent0, GZ_KIND_READY) == 0);
+    /* input 0 spent by another transaction, not yet buried: still followed, still refused */
+    ex_spent(in[0], 0, 0x77, 2);
+    mark = N[1].n_log;
+    CHECK(ex_followed(c, 0xe2) && member_join(1, &t) == 409 && said(1, mark, "closed_seat_followed") >= 1);
+    CHECK(slot(1, &t) == NULL && left_out(1, &t) != NULL);
+    /* buried: the old attempt is Dead, no longer followed, and the join is taken */
+    ex_spent(in[0], 0, 0x77, 3);
+    CHECK(!gz_sign_lobby_abandoned(c->sign, t.scope) && !ex_followed(c, 0xe2));
+    for (size_t i = 0; i < c->sign->n_exposures; i++) CHECK(c->sign->exposed[i].round_id[0] != 0xc2);
+    mark = N[1].n_log;
+    CHECK(member_join(1, &t) == 200 && said(1, mark, "closed_seat_followed") == 0);
+    {
+        const gz_record_t *rc = last_rec(1, GZ_RECORD_SLOT_CLOSED);
+        gz_bytes_t b, v;
+        CHECK(rc != NULL && h_records_of(&N[1], GZ_RECORD_SLOT_CLOSED) == closed + 1);
+        if (rc) {
+            b.data = rc->bytes.data; b.len = rc->bytes.len;
+            CHECK(gz_rec_find(b, 6, &v) == 1 && v.len == 2 && gz_get_u16(v.data) == 0x0bd2);   /* the stale seat given up */
+        }
+    }
+    w_run(3000, 100);
+    s = slot(1, &t);
+    CHECK(s && left_out(1, &t) == NULL && s->key_epoch == c->np.epoch && c->np.skipped_slots + 1 == skipped);
+    CHECK(member_ready(1, &t) == 1);                                  /* the new seat takes part */
+    no_errors(1);
+    w_free(1);
+}
+
 /* #123's S9: a member that released partial signatures for attempt 1 and never acked it (the host
  * gave it up: Unfinished, later Abandoned) follows that exposure's funding inputs. When the next
  * attempt's funding, which spends attempt 1's input 0 (H11), is buried, attempt 1 is resolved
@@ -7147,6 +7257,7 @@ int main(int argc, char **argv)
     test_k1_bd5_unready();
     test_k1_stale_keys();
     test_k1_drop_scope();
+    test_k1_rejoin_while_followed();
     test_k1_host_keys_after_restore();
     return check_done();
 }

@@ -1115,8 +1115,9 @@ gz_status_t gz_ls_left_out_note(gz_node_t *c, int i, gz_action_list_t *out)
 }
 
 /* BD2 (messages.md 6.4; review A of PR 95, M1): a member slot left out at load as stale (gz_ls_load_opened):
- * its rounds are dropped from the signing engine before that resumes. Joining the lobby again makes a new
- * slot with a new pair of the current epoch (cmd_join), which closes this one. */
+ * its rounds are dropped from the signing engine before that resumes. Joining the lobby again, once none of
+ * its attempts is followed any more (closed_seat_followed), makes a new slot with a new pair of the current
+ * epoch (cmd_join), which closes this one. */
 int gz_ls_stale(const gz_node_t *c, int i)
 {
     const slot_t *s = &c->slots[i];
@@ -1781,6 +1782,18 @@ static gz_status_t cmd_open(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
     return np_command_result_o(out, cmd, 200, NULL, NULL, s->view.local_id);
 }
 
+/* safety-rule.md C7 "Closed seat" and exit.md 3.4 (local-api.md, join: closed_seat_followed): 1 while lobby
+ * `scope` is still followed for this member: an attempt of it with its partial signatures out is unresolved
+ * (gz_ls_partials_out: Active, Unfinished or Complete, or an entry of no known lobby, fail closed), or one is
+ * Abandoned and not yet Dead (gz_sign_lobby_abandoned), whatever the cause: a deadline passed, or the seat
+ * was stale after a restore from the words (round_ended reason 12). Once every such attempt is Dead it lapses.
+ * Asked only where no seat of the scope is open. */
+static int closed_seat_followed(const gz_node_t *c, const uint8_t scope[32])
+{
+    if (gz_ls_partials_out(c, scope) != GZ_SIGN_OUT_NONE) return 1;                     /* RULE-NODE:CLOSED_SEAT_OUT */
+    return c->sign_on && gz_sign_lobby_abandoned(c->sign, scope);                       /* RULE-NODE:CLOSED_SEAT_ABANDONED */
+}
+
 static gz_status_t cmd_join(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
 {
     gz_bytes_t scope, hk, addr, cond = {NULL, 0}, v, seen = {NULL, 0};
@@ -1834,6 +1847,10 @@ static gz_status_t cmd_join(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
     int stale_i = left_out_by_scope(c, scope.data);
     if (stale_i >= 0 && !c->slots[stale_i].stale) return np_command_result(out, cmd, 503, "no_key"); /* H1 */
     if (gz_route_slot_by_scope(c, scope.data) >= 0) return np_command_result(out, cmd, 409, "lobby_exists");
+    /* No seat of the lobby is open here, so an attempt of it still followed is a closed seat's (a leave, a
+     * removal, the lobby's end, or a stale seat after a restore): refused at once, the person told why, and
+     * nothing kept; a stale slot stays left out (safety-rule.md C7 "Closed seat", exit.md 3.4). */
+    if (closed_seat_followed(c, scope.data)) return np_command_result(out, cmd, 409, "closed_seat_followed");   /* RULE-NODE:CLOSED_SEAT_FOLLOWED */
     if ((i = free_slot(c)) < 0) return np_command_result(out, cmd, 409, "too_many_lobbies");
     if (c->np.highest_index >= GZ_LS_KEY_INDEX_MAX) return np_command_result(out, cmd, 503, "no_key");   /* the next index would not load (#87, L1) */
     slot_t *s = &c->slots[i];

@@ -850,7 +850,8 @@ static int h11_refuses(gz_sign_t *e, const gz_sign_round_t *r)
 
 /* safety-rule.md C7, "No attempt after an abandonment" (re-review B of #137, round 4, Blocker): 1 if an attempt
  * of lobby `scope` other than `skip`, in which this member released partial signatures, is Abandoned (its funding
- * or unfinished deadline passed), held or with an exposure entry. Abandoned implies partial signatures out: an
+ * or unfinished deadline passed, or its seat was stale after a restore from the words: gz_sign_drop_scope, reason
+ * 12), held or with an exposure entry. Abandoned implies partial signatures out: an
  * attempt Aborted before them is never Abandoned. A Dead attempt has no entry (C4(d) drops it) and does not count;
  * an entry of no known lobby counts for every lobby (fail closed). Funded-but-not-live is not kept yet. */
 static int lobby_abandoned(const gz_sign_t *e, const uint8_t scope[32], const gz_sign_round_t *skip)

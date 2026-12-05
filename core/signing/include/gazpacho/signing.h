@@ -694,10 +694,10 @@ int gz_sign_holds_scope(const gz_sign_t *e, const uint8_t scope[32]);
 #define GZ_SIGN_OUT_UNKNOWN 2
 int gz_sign_partials_out(const gz_sign_t *e, const uint8_t scope[32]);
 /* Member, safety-rule.md C7 "No attempt after an abandonment": 1 if an attempt of lobby `scope` in which this
- * member released partial signatures is Abandoned, held or with an exposure entry (an entry of no known lobby
- * counts: fail closed). It then takes part in no further attempt of the lobby (reason 129, and its ready checks
+ * member released partial signatures is Abandoned (a deadline passed, or its seat was stale after a restore from
+ * the words, reason 12), held or with an exposure entry (an entry of no known lobby counts: fail closed). It then takes part in no further attempt of the lobby (reason 129, and its ready checks
  * answered `unready` reason 4) until every such attempt is Dead. Funded-but-not-live is not kept by this engine
- * yet, so only Dead lifts it. */
+ * yet, so only Dead lifts it. The node also refuses a join of the lobby while it holds (closed_seat_followed). */
 int gz_sign_lobby_abandoned(const gz_sign_t *e, const uint8_t scope[32]);
 
 /* Member: the round's end as the embedding judged it from the chain
