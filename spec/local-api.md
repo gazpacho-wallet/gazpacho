@@ -63,6 +63,7 @@ Not itself reviewed. From `safety-rule.md` draft 5 (C7's watch budget, C11) and 
 | Confirmation reviews of #138: attention `payout_scripts_claimed`; join errors `closed_seat_followed` and `payout_scripts_claimed`; reason 130 | 11.4, 14.2, 15.3 |
 | Reviews of #138: the host's seat for `round_abort` reasons 128 (refused, `safety_check`) and 129 (not a refusal) | 15.3 |
 | Reviews of #138: attention codes `funded_not_live` and `gate_failed`; round state and outcome `funded_not_live`; `still_watched` false once a lobby is dropped; `dead` through input 0; `leave` always allowed (no `too_late`); `watch_budget_full` `which: abandoned` | 11.4, 14, 16.1 |
+| Re-reviews of #137, round 4: attention code `funding_unwatched` | 11.4 |
 
 ## Changes from draft 4
 
@@ -1393,7 +1394,7 @@ The example shows a 1.0.0 member with a live channel. **In Slice 1**, which has 
 
 ### 11.4 Attention
 
-`attention` lists what needs the person, most important first. Each item:
+`attention` lists what needs the person, most important first: by tier, then oldest first. When more items are up than the list holds (64), the oldest of the lowest tier are left out, never a newer item of a higher or the same tier for an older one. Each item:
 
 ```json
 { "id": "att_88", "tier": "act_now", "code": "move_last_try", "due": { "...": "a date" }, "factory_id": "fac_2d91", "params": { } }
@@ -1458,7 +1459,8 @@ The example shows a 1.0.0 member with a live channel. **In Slice 1**, which has 
 | `funding_double_spent` | at_risk until seen | `factory_id`, `amount_lost_sat`: a funding input of a live factory spent by another buried transaction; the tree is void (`ended_how = void_funding`) | 1.0.0 |
 | `restored_commitment_choice` | at_risk | `factory_id`, `due` (`host_force_by`): a restored member whose host has not closed (`spec/exit.md` 5.7) | 1.0.0 |
 | `unexplained_spend` | at_risk | `factory_id`, `txid`: a watched output spent in a way only the member's key allows (`spec/exit.md` class S8); payments stopped | 1.0.0 |
-| `watch_dropped` | important | `lobby_id`, `lobby_role`, `host_key`, `attempts`: the wallet stopped following an unfinished lobby to make room in its watch budget and left it (`leave` reason 1). Nothing is owed in it, and anything it pays reaches the wallet (`spec/safety-rule.md` C7; `spec/exit.md` 10.2 wording) | 1.0.0 |
+| `funding_unwatched` | important | `lobby_id`, `lobby_role` and `host_key` while the lobby is held (none once it has ended): a creation the wallet acknowledged whose factory it cannot follow to see it become live (refused, past its table, another acknowledgement of the same funding outpoint, no depth or proposal to follow it from, a seat of earlier keys). A spend of its inputs is still watched. Cleared when the creation is live or dead, when it is followed after all, or, abandoned, when its lobby is dropped under the watch budget (`watch_dropped` then says it). One item per creation: its id is made from the round, never from the lobby's fingerprint | S1 |
+| `watch_dropped` | important | One item for every lobby dropped: `count`, the lobbies dropped; `recent`, the newest three, each `{ "lobby_id", "host_key" }` (each while known); and `lobby_id`, `lobby_role`, `host_key` of the newest; `attempts` comes with 1.0.0: the wallet stopped following an unfinished lobby to make room in its watch budget and left it (`leave` reason 1). Nothing is owed in it, and anything it pays reaches the wallet (`spec/safety-rule.md` C7; `spec/exit.md` 10.2 wording). No later event clears it, and a start raises it again from the journal (the factory's `funding_status` "dropped" and the lobby's `watch_dropped` record), so a restart never hides it; the person clears it (`DELETE /api/v1/attention/{id}`, 1.0.0, which takes this code) | 1.0.0 |
 | `watch_budget_full` | important | `lobby_id`, `lobby_role`, `host_key`, `which` (`host`: 6 lobbies of this host; `all`: 24 in all; `attempts`: this lobby's 17th attempt; `abandoned`: an earlier attempt of this lobby is abandoned, so the wallet takes part in no further one): a proposal refused with reason 129 (`spec/safety-rule.md` C7). Raised once per lobby | 1.0.0 |
 | `payout_scripts_claimed` | important | `count`, `limit`: other seats sent the wallet's payout scripts first (`lobby_status` reason 130) so often that it retired R of them (`spec/exit.md` 3.4); it readies in no new lobby until a higher address is used on chain or the person clears the count (`POST /api/v1/payout-indexes/clear`, 14.2). Wording: "Gazpacho set aside <count> addresses that other people claimed. Clear this to join new factories. If you ever restore from your 24 words alone, scan at least <scan> addresses." | 1.0.0 |
 | `host_fault_payout_script` | important | `lobby_id`, `host_key`: the host claimed another seat had sent a payout script only it had seen; the wallet left the lobby and avoids this host (`spec/exit.md` 3.4) | 1.0.0 |
@@ -1473,7 +1475,7 @@ The example shows a 1.0.0 member with a live channel. **In Slice 1**, which has 
 - **`member_refused`** (gap 4). Raised on the host's side when seats become `refused` (15.3); cleared at the lobby's next attempt (a refusal is shown until then, decision K21) or when the lobby ends. **In Slice 1 there is one item per lobby, with `count`, not one per seat.** Every attention item the core raises for a lobby has one id, `att_` and the lobby's local id, and an item per seat would need ids the core does not have; `activity_id` has nothing to name before activity entries (P6b); and each refused seat's values are already in the hosted lobby's `seats[].refusal` (15.3), which the interface opens from the item. Per-seat items with `seat`, `activity_id`, `which` and `condition` come with activity entries.
 - **`lobby_left_out`** (the core's H1). Raised for each lobby, joined or hosted, whose keys a start could not give. The person should see it, but it is not urgent: nothing is at risk while the lobby waits, and nothing can be done for it but unlocking or restarting with the keys (`important`, decision K35).
 
-`DELETE /api/v1/attention/{id}` (1.0.0) dismisses a `heads_up` or `recommended` item. Other tiers clear only when their cause does; dismissing them answers `409`, code `cannot_dismiss`.
+`DELETE /api/v1/attention/{id}` (1.0.0) dismisses a `heads_up` or `recommended` item, and `watch_dropped`, whose cause never ends. Other items clear only when their cause does; dismissing them answers `409`, code `cannot_dismiss`.
 
 ### 11.5 While the app was closed
 

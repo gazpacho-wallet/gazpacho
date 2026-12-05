@@ -30,7 +30,7 @@ static const struct { uint32_t type; const char *name; } NAMES[] = {
     {0x0004000a, "guard"}, {0x00010002, "lobby_opened"}, {0x00010004, "terms_version"},
     {0x00010006, "seat"}, {0x00010008, "freeze"}, {0x0001000a, "lobby_ended"},
     {0x0001000c, "terms_received"}, {0x0001000e, "joined"}, {0x00010010, "ready_sent"},
-    {0x00010012, "host_fault"}, {0x00010014, "start_sent"}, {0x00010016, "start_received"},
+    {0x00010012, "host_fault"}, {0x00010014, "start_sent"}, {0x00010016, "start_received"}, {0x00010020, "watch_dropped"},
     {0x00020002, "round_started"}, {0x00020004, "round_proposal"}, {0x00020006, "exposure"},
     {0x00020008, "round_signed"}, {0x0002000a, "round_completed"}, {0x0002000c, "ack_received"},
     {0x0002000e, "round_ended"}, {0x00030002, "funding_plan"}, {0x00030004, "funding_signed"},

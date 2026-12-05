@@ -11,6 +11,8 @@
 #include "gazpacho/envelope.h"
 #include "gazpacho/view.h"
 #include "view.h"
+#include "../../ports/api/internal.h"   /* gz_status_write: what GET /status answers (round 4 of #137) */
+#include <stdlib.h>
 
 static int failures;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #c); failures++; } } while (0)
@@ -57,6 +59,182 @@ static const gz_api_attention *find(const gzp_attention_t *a, const char *id)
     for (int i = 0; i < a->n; i++)
         if (strcmp(a->item[i].id, id) == 0) return &a->item[i];
     return NULL;
+}
+
+/* ---- re-reviews of #137, round 4, ruling 3: the funding engine's and the watch budget's items in GET /status ---- */
+
+static int st_facts(void *be, gz_api_status_facts *f);
+static gz_api_status_facts SF;
+static int st_facts(void *be, gz_api_status_facts *f)
+{
+    (void)be;
+    *f = SF;
+    return 0;
+}
+static int st_ws(void *be) { (void)be; return GZ_API_WALLET_UNLOCKED; }
+static void st_pp(void *be, gz_api_pp_job *j) { (void)be; (void)j; }
+static int st_call(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *e, int *eff)
+{
+    (void)be; (void)c; (void)w; (void)e; (void)eff;
+    return 500;
+}
+static const gz_api_backend ST_BE = {"t", "signet", st_ws, st_pp, NULL, st_facts, st_call, NULL, NULL, NULL};
+
+/* An item as the node makes it (core/node/view.c gz_view_attention_item, the slot's attention()): id, version,
+ * code, lobby (or none), since, role, host key, which; or `gone`. */
+static void node_item(const char *id, uint64_t version, uint8_t code, const char *lobby, uint64_t since,
+                      const uint8_t *hk, uint8_t which, int gone)
+{
+    uint8_t b[256], v[8], role = GZ_ROLE_JOINED;
+    size_t at = 0;
+    char out[GZP_VIEW_ID_MAX + 1];
+    gz_rec_put(b, sizeof b, &at, GZ_VIEW_REC_ID, (const uint8_t *)id, strlen(id));
+    if (gone) gz_rec_put(b, sizeof b, &at, GZ_VIEW_REC_GONE, NULL, 0);
+    gz_put_u64(v, version);
+    gz_rec_put(b, sizeof b, &at, GZ_VIEW_REC_VERSION, v, 8);
+    if (!gone) {
+        gz_rec_put(b, sizeof b, &at, GZ_VAT_CODE, &code, 1);
+        if (lobby) gz_rec_put(b, sizeof b, &at, GZ_VAT_LOBBY, (const uint8_t *)lobby, strlen(lobby));
+        gz_put_u64(v, since);
+        gz_rec_put(b, sizeof b, &at, GZ_VAT_SINCE, v, 8);
+        if (lobby) gz_rec_put(b, sizeof b, &at, GZ_VAT_ROLE, &role, 1);
+        if (hk) gz_rec_put(b, sizeof b, &at, GZ_VAT_HOST_KEY, hk, 33);
+        if (which) gz_rec_put(b, sizeof b, &at, GZ_VAT_WHICH, &which, 1);
+    }
+    CHECK(gzp_view_apply(&V, GZ_VIEW_ATTENTION, b, at, out) == 1);
+}
+
+/* GET /status's attention[] as the server writes it from the program's list; its items, parsed. */
+static int status_attention(gz_json_doc *d, const gz_json **list)
+{
+    static gzp_attention_t a;
+    gz_api_server *s = calloc(1, sizeof *s);
+    gz_jw w;
+    int r;
+    if (!s) return -1;
+    s->be = &ST_BE;
+    s->peer_check_ok = 1;
+    memset(&SF, 0, sizeof SF);
+    SF.network = "signet";
+    SF.test_coins = 1;
+    SF.wallet = GZ_API_STW_READY;
+    SF.chain_state = GZ_API_CHAIN_AGREE;
+    SF.has_something_to_watch = 1;
+    SF.pause_state = "off";
+    gzp_view_attention(&V, &a);
+    for (int i = 0; i < a.n; i++) SF.attention[i] = a.item[i];
+    SF.nattention = a.n;
+    gz_jw_init(&w);
+    r = gz_status_write(s, &w, 0, 1);
+    if (r == 0) r = gz_json_parse((const uint8_t *)w.buf, w.len, d);
+    gz_jw_free(&w);
+    free(s);
+    *list = r == 0 ? gz_json_get(d->root, "attention") : NULL;
+    return r;
+}
+
+static const gz_json *att_by_id(const gz_json *list, const char *id)
+{
+    for (const gz_json *x = list ? list->child : NULL; x; x = x->next) {
+        const gz_json *v = gz_json_get(x, "id");
+        if (v && v->type == GZ_JSON_STR && strcmp(v->s, id) == 0) return x;
+    }
+    return NULL;
+}
+
+static const char *jstr(const gz_json *o, const char *k)
+{
+    const gz_json *v = o ? gz_json_get(o, k) : NULL;
+    return v && v->type == GZ_JSON_STR ? v->s : NULL;
+}
+
+/* Re-reviews of #137, round 6, ruling 50: more items than the list holds (64 standing lobby_left_out, older) and a newer
+ * funding_unwatched: the newer one is shown and the oldest of the same tier left out (list_full); the list stays by tier,
+ * then oldest first. Before, the newest was cut. And watch_dropped's one item shows its count and its newest lobbies. */
+static void test_attention_order(void)
+{
+    static gzp_attention_t a;
+    static const char HX[] = "0123456789abcdef";
+    char id[40], lob[40], hx[67], want[600];
+    uint8_t b[512], v[8], code = GZ_ATT_WATCH_DROPPED, role = GZ_ROLE_JOINED, r[200], hk[33];
+    size_t at = 0, rn = 0;
+    char out[GZP_VIEW_ID_MAX + 1];
+    const gz_api_attention *x;
+    gzp_view_clear(&V);
+    for (int i = 0; i < GZ_API_MAX_ATTENTION; i++) {
+        snprintf(id, sizeof id, "att_%016x", (unsigned)(0x100 + i));
+        snprintf(lob, sizeof lob, "lob_%016x", (unsigned)(0x100 + i));
+        item(id, GZ_ATT_LOBBY_LEFT_OUT, lob, (uint64_t)(10 + i), GZ_ROLE_JOINED, 0, 0, 0);
+    }
+    node_item("att_fu_c6c6c6c6c6c6c6c6", 1, GZ_ATT_FUNDING_UNWATCHED, NULL, 5000, NULL, 0, 0);
+    gzp_view_attention(&V, &a);
+    CHECK(a.n == GZ_API_MAX_ATTENTION && a.skipped == 1 && strcmp(a.dropped[0], "att_0000000000000100 list_full") == 0);
+    CHECK(find(&a, "att_fu_c6c6c6c6c6c6c6c6") != NULL && !find(&a, "att_0000000000000100"));
+    CHECK(a.n == GZ_API_MAX_ATTENTION && strcmp(a.item[a.n - 1].id, "att_fu_c6c6c6c6c6c6c6c6") == 0 &&
+          strcmp(a.item[0].id, "att_0000000000000101") == 0);                 /* oldest first */
+    gzp_view_clear(&V);
+    memset(hk, 0x5a, 33);
+    hk[0] = 2;
+    for (int i = 0; i < 33; i++) { hx[2 * i] = HX[hk[i] >> 4]; hx[2 * i + 1] = HX[hk[i] & 15]; }
+    hx[66] = 0;
+    r[rn++] = 20; memcpy(r + rn, "lob_00000000000000b9", 20); rn += 20; r[rn++] = 1; memcpy(r + rn, hk, 33); rn += 33;
+    r[rn++] = 0; r[rn++] = 0;                                                  /* one with no lobby id kept, no host key */
+    gz_rec_put(b, sizeof b, &at, GZ_VIEW_REC_ID, (const uint8_t *)"att_watch_dropped", 17);
+    gz_rec_put(b, sizeof b, &at, GZ_VAT_CODE, &code, 1);
+    gz_rec_put(b, sizeof b, &at, GZ_VAT_LOBBY, (const uint8_t *)"lob_00000000000000b9", 20);
+    gz_put_u64(v, 77);
+    gz_rec_put(b, sizeof b, &at, GZ_VAT_SINCE, v, 8);
+    gz_rec_put(b, sizeof b, &at, GZ_VAT_ROLE, &role, 1);
+    gz_rec_put(b, sizeof b, &at, GZ_VAT_HOST_KEY, hk, 33);
+    gz_put_u32(v, 42);
+    gz_rec_put(b, sizeof b, &at, GZ_VAT_DROPS, v, 4);
+    gz_rec_put(b, sizeof b, &at, GZ_VAT_RECENT, r, rn);
+    CHECK(gzp_view_apply(&V, GZ_VIEW_ATTENTION, b, at, out) == 1);
+    gzp_view_attention(&V, &a);
+    x = find(&a, "att_watch_dropped");
+    snprintf(want, sizeof want,
+             "{\"lobby_id\":\"lob_00000000000000b9\",\"lobby_role\":\"joined\",\"host_key\":\"%s\",\"count\":42,"
+             "\"recent\":[{\"lobby_id\":\"lob_00000000000000b9\",\"host_key\":\"%s\"},{}]}", hx, hx);
+    CHECK(a.n == 1 && x && strcmp(x->code, "watch_dropped") == 0 && x->params_json && strcmp(x->params_json, want) == 0);
+    gzp_view_clear(&V);
+}
+
+static void test_status_round4(void)
+{
+    static uint8_t hk[33];
+    gz_json_doc d;
+    const gz_json *list, *x;
+    char hex[67];
+    static const char HX[] = "0123456789abcdef";
+    memset(hk, 0x02, 1);
+    memset(hk + 1, 0x5a, 32);
+    for (int i = 0; i < 33; i++) { hex[2 * i] = HX[hk[i] >> 4]; hex[2 * i + 1] = HX[hk[i] & 15]; }
+    hex[66] = 0;
+    gzp_view_clear(&V);
+    lobby_view(GZ_VIEW_LOBBY, "lob_00000000000000a9");
+    node_item("att_fu_e5e5e5e5e5e5e5e5", 1, GZ_ATT_FUNDING_UNWATCHED, "lob_00000000000000a9", 10, hk, 0, 0);
+    node_item("att_fu_e6e6e6e6e6e6e6e6", 2, GZ_ATT_FUNDING_UNWATCHED, NULL, 11, NULL, 0, 0);   /* its lobby gone */
+    node_item("att_wd_a6a6a6a6a6a6a6a6", 3, GZ_ATT_WATCH_DROPPED, "lob_00000000000000b9", 12, hk, 0, 0);
+    node_item("att_00000000000000a9", 4, GZ_ATT_WATCH_BUDGET_FULL, "lob_00000000000000a9", 13, hk, GZ_WHICH_ABANDONED, 0);
+    CHECK(status_attention(&d, &list) == 0 && list && list->len == 4);
+    x = att_by_id(list, "att_fu_e5e5e5e5e5e5e5e5");
+    CHECK(x && jstr(x, "code") && !strcmp(jstr(x, "code"), "funding_unwatched") && !strcmp(jstr(x, "tier"), "important") &&
+          jstr(x, "lobby_id") && !strcmp(jstr(x, "lobby_id"), "lob_00000000000000a9") && !strcmp(jstr(x, "lobby_role"), "joined"));
+    x = att_by_id(list, "att_fu_e6e6e6e6e6e6e6e6");
+    CHECK(x && !strcmp(jstr(x, "code"), "funding_unwatched") && !strcmp(jstr(x, "tier"), "important"));
+    CHECK(x && (!gz_json_get(x, "lobby_id") || gz_json_get(x, "lobby_id")->type == GZ_JSON_NULL));   /* no lobby named */
+    x = att_by_id(list, "att_wd_a6a6a6a6a6a6a6a6");
+    CHECK(x && !strcmp(jstr(x, "code"), "watch_dropped") && !strcmp(jstr(x, "tier"), "important") &&
+          jstr(gz_json_get(x, "params"), "host_key") && !strcmp(jstr(gz_json_get(x, "params"), "host_key"), hex));
+    x = att_by_id(list, "att_00000000000000a9");
+    CHECK(x && !strcmp(jstr(x, "code"), "watch_budget_full") && !strcmp(jstr(x, "tier"), "important") &&
+          jstr(gz_json_get(x, "params"), "which") && !strcmp(jstr(gz_json_get(x, "params"), "which"), "abandoned"));
+    gz_json_free(&d);
+    /* withdrawn: gone from the list */
+    node_item("att_fu_e5e5e5e5e5e5e5e5", 5, 0, NULL, 0, NULL, 0, 1);
+    CHECK(status_attention(&d, &list) == 0 && list && list->len == 3 && !att_by_id(list, "att_fu_e5e5e5e5e5e5e5e5"));
+    gz_json_free(&d);
+    gzp_view_clear(&V);
 }
 
 #include "api_lobby.h"
@@ -143,6 +321,8 @@ int main(void)
     gzp_view_attention(&V, &a);
     CHECK(a.n == 0 && a.skipped == 1 && strcmp(a.dropped[0], "att_00000000000000a7 no_amounts") == 0);
     gzp_view_clear(&V);
+    test_attention_order();
+    test_status_round4();
     if (failures) fprintf(stderr, "%d failures\n", failures);
     else printf("program_view: ok\n");
     return failures != 0;

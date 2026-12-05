@@ -270,7 +270,7 @@ sg-no-tip-refuses	core/node/signslot.c	if (!c->tip) return -1;	if (!c->tip) retu
 sg-may-ack-depth-zero	core/node/signslot.c	prm.depth[r->me - 1], c->tip	0, c->tip
 sg-may-ack-depth-deep	core/node/signslot.c	prm.depth[r->me - 1], c->tip	40, c->tip
 sg-outcome-to-member-failed	core/node/signslot.c	if (kind == GZ_SIGN_OUTCOME_FAILED) return GZ_OK;   /* a member waits for the host's cancel */	/* a member waits for the host's cancel */
-sg-outcome-not-queued	core/node/signslot.c	if (c->busy[eng] || c->sg_defer) return sg_queue(c, o) ? GZ_OK : gz_c_bug(c, ENG_SIGN);	(void)sg_queue;
+sg-outcome-not-queued	core/node/signslot.c	if (c->busy[eng] || c->sg_defer) {	if (0) {
 sg-begin-no-tip	core/node/signslot.c	if (!c->tip) return sg_refuse_begin(c, h, "sign-begin-refused-no-tip", out);	
 sg-timer-budget	core/node/timers.c	if (eng == ENG_SIGN) return 1;      /* the engine's one tick timer */	if (eng == ENG_SIGN) return 2;
 sg-init-without-secp	core/node/signslot.c	if (!c->cfg.secp || !c->cfg.sign_mem	if (!c->cfg.sign_mem
@@ -396,7 +396,6 @@ ls-alloc-ceiling-member	core/node/lobbyslot.c	    if (c->np.highest_index >= GZ_
 # equivalent ls-alloc-ceiling-member: with highest_index == GZ_LS_KEY_INDEX_MAX, the one value where > and >= differ, the join goes on to ls_init_next, whose first candidate np_next_first(highest_index + 1) is at least 0xfffffff1 (np_next_first never moves down), so ls_init_next refuses it (first > 0xfffffff0) before gz_ls_init; the slot is wiped and the answer is 503 no_key with nothing saved, as at the ceiling check. In between only fields of the free slot are written. Second guard at ls_init_next (8d96e60); equivalent while it stays: remove that guard and this mutant comes back. The check stays as #87's L1
 # untested sg-accepted-only-off: the real engine's member builder (sg_build); the node's unit tests here run rounds through the signing stand-in (test_sign_outcome set), which never calls it. Follow-up test: #89's list
 # untested sg-outcome-to-member-failed: the real engine's outcome to a member slot (sg_deliver); the stand-in reports its own outcomes, so no unit test here reaches it. Follow-up test: #89's list
-# untested sg-outcome-not-queued: the real engine's outcome while the slot is busy or deferred (sg_queue); the stand-in never reports into a busy slot. Follow-up test: #89's list
 # --- #55's merge of main: the host's funds check (#80) and the join-ready factory key
 funds-open-unchecked	core/node/lobbyslot.c	    if (funds_refused(c, i, gz_fund_set_aside_sat(&s->lobby.h.terms), cmd, out, &st)) {	    if (0 && funds_refused(c, i, gz_fund_set_aside_sat(&s->lobby.h.terms), cmd, out, &st)) {
 funds-start-unchecked	core/node/lobbyslot.c	    if (funds_refused(c, i, aside, cmd, out, &st)) return st;	    if (0 && funds_refused(c, i, aside, cmd, out, &st)) return st;
@@ -426,17 +425,98 @@ report-round-by-scope	core/node/fundslot.c	        if (memcmp(r->def.funding_txi
 report-round-by-scope-only	core/node/fundslot.c	if ((r = gz_fd_round_of_funding(c, rep->scope, &rep->funding)) != NULL)	if ((r = gz_fd_round(c, NULL, rep->scope)) != NULL)
 report-round-any-state	core/node/fundslot.c	if (!fd_resolvable(r->state) || memcmp(r->def.outer_digest, scope, 32) != 0) continue;	if (r->state == GZ_SIGN_ROUND_FREE || memcmp(r->def.outer_digest, scope, 32) != 0) continue;
 report-exposed-any-state	core/node/fundslot.c	if (!fd_resolvable(x->state) || (x->has_scope	if (x->state == GZ_SIGN_ROUND_FREE || (x->has_scope
-exposure-not-followed	core/node/fundslot.c	        (st = fd_follow_exposures(c, out)) != GZ_OK)	        (st = GZ_OK) != GZ_OK)
+exposure-not-followed	core/node/fundslot.c	if (!given && (st = fd_follow_exposures(c, out)) != GZ_OK) return st;	if (!given && (st = GZ_OK) != GZ_OK) return st;
 exposure-complete-followed	core/node/fundslot.c	return (st == GZ_SIGN_ROUND_UNFINISHED || st == GZ_SIGN_ROUND_ABANDONED) && x->n_fin > 0;	return st != GZ_SIGN_ROUND_FREE && x->n_fin > 0;
 exposure-no-inputs	core/node/fundslot.c	return (st == GZ_SIGN_ROUND_UNFINISHED || st == GZ_SIGN_ROUND_ABANDONED) && x->n_fin > 0;	return st == GZ_SIGN_ROUND_UNFINISHED || st == GZ_SIGN_ROUND_ABANDONED;
 exposure-all-per-tip	core/node/fundslot.c	if (given || !room) {	if (!room) {
 exposure-asked-while-full	core/node/fundslot.c	if (given || !room) {	if (given) {
 exposure-not-let-go	core/node/fundslot.c	if ((s = gz_fund_member_unexpose(c->fund, &o, out)) != GZ_OK) return s;	(void)0;
-exposure-any-chain-event	core/node/fundslot.c	ev->kind == GZ_EVENT_CHAIN && ev->u.chain.kind == GZ_CHAIN_NEW_TIP &&	ev->kind == GZ_EVENT_CHAIN &&
+exposure-any-chain-event	core/node/fundslot.c	ev->kind == GZ_EVENT_CHAIN && ev->u.chain.kind == GZ_CHAIN_NEW_TIP) {	ev->kind == GZ_EVENT_CHAIN) {
 exposure-settled-retaken	core/node/fundslot.c	if (!fd_exposure_open(c, i, &r, &o) || gz_fund_exposed_known(c->fund, &o)) continue;	if (!fd_exposure_open(c, i, &r, &o)) continue;
 exposure-scan-from-zero	core/node/fundslot.c	start = n ? c->fd_exposure_next % n : 0;	start = 0;
 exposure-let-go-all	core/node/fundslot.c	/* RULE-NODE:EXPOSURE_LET_GO */\n        break;	/* RULE-NODE:EXPOSURE_LET_GO */
+# --- a round given up and taken up again (review of #133): the ack after a Retry still gives Funding
+revived-funding-gone	core/signing/signing.c	    if (r->retry_told)	    if (0)
+revived-funding-as-retry	core/signing/signing.c	report_of(e, GZ_SIGN_OUTCOME_FUNDING, r->def.outer_digest, r->check_id, r->attempt, r, 1, em);	report_of(e, GZ_SIGN_OUTCOME_RETRY, r->def.outer_digest, r->check_id, r->attempt, r, 1, em);
+revived-retry-not-told	core/signing/signing.c	if (kind == GZ_SIGN_OUTCOME_RETRY) r->retry_told = 1;	(void)kind;
+member-acked-not-followed	core/node/signslot.c	: gz_fd_member_acked(c, o, out);	: GZ_OK;
+acked-after-start-gone	core/node/fundslot.c	        if ((st = fd_acked_after_start(c, out, &given)) != GZ_OK) return st;	        (void)given;
+acked-after-start-any-state	core/node/fundslot.c	if (!fd_needs_alert(c, &a)) continue;                                              /* RULE-NODE:ACKED_AFTER_START */	if (r->state == GZ_SIGN_ROUND_FREE || fd_acked_followed(c, r)) continue;   /* RULE-NODE:ACKED_AFTER_START */
+acked-after-start-never-cleared	core/node/fundslot.c	    c->fd_acked_scan = 0;   /* none left: until the next start */	    (void)0;
+acked-after-start-not-set	core/node/fundslot.c	    c->fd_acked_scan = 1;\n    c->fd_acked_done = 0;	    c->fd_acked_scan = 0;\n    c->fd_acked_done = 0;
+acked-after-start-and-exposures	core/node/fundslot.c	if (!given && (st = fd_follow_exposures(c, out)) != GZ_OK) return st;	if ((st = fd_follow_exposures(c, out)) != GZ_OK) return st;
+acked-once-gone	core/node/fundslot.c	if (c->fd_acked_done >> i & 1u) continue;	if (0) continue;
+acked-own-seat-gone	core/node/fundslot.c	            memcmp(l.local.key, r->def.participants[r->me].contribution_key, 33) != 0)	            0)
+arm-lost-funding-gone	core/node/signslot.c	if (o->kind == GZ_SIGN_OUTCOME_FUNDING && c->fund_on) gz_fd_acked_arm(c);   /* RULE-NODE:ARM_LOST_FUNDING */	(void)0;
+arm-queued-funding-gone	core/node/signslot.c	if (o->kind == GZ_SIGN_OUTCOME_FUNDING && c->fund_on) gz_fd_acked_arm(c);   /* RULE-NODE:ARM_QUEUED_FUNDING */	(void)0;
+# re-reviews of #137: a Complete round not followed stays watched; its depth with the lobby gone; attention; the pass kept; a swallowed Funding
+exposure-acked-unfollowed-closed	core/node/fundslot.c	if (st == GZ_SIGN_ROUND_COMPLETE && !fd_followed_at(c, o, c->sign->exposures[i].tree_digest)) return x->n_fin > 0;	if (0) return x->n_fin > 0;
+exposure-acked-followed-open	core/node/fundslot.c	if (st == GZ_SIGN_ROUND_COMPLETE && !fd_followed_at(c, o, c->sign->exposures[i].tree_digest)) return x->n_fin > 0;	if (st == GZ_SIGN_ROUND_COMPLETE) return x->n_fin > 0;
+arm-resets-running-pass	core/node/fundslot.c	c->fd_acked_again = 1;                                                    /* RULE-NODE:ARM_PASS_KEPT */\n        return;	c->fd_acked_again = 1;
+arm-again-ignored	core/node/fundslot.c	    if (c->fd_acked_again) {   /* armed while this pass ran: one more, from the next tip, over both */	    if (0) {
+arm-swallowed-funding-gone	core/node/signslot.c	if (c->fund_on) gz_fd_acked_arm(c);                                             /* RULE-NODE:ARM_SWALLOWED_FUNDING */	(void)0;
+swallowed-funding-flag-gone	core/signing/signing.c	if (r->reported) e->acked_unreported = 1;	(void)0;
 # --- signing.c: the host's round_abort to a member with partial signatures out (#123's S9; test_exposure_host_abort_signed)
 host-abort-signed-as-done	core/signing/signing.c	r->tier_state[r->tier] == GZ_SIGN_TIER_SIGNED ||	r->tier_state[r->tier] == GZ_SIGN_TIER_DONE ||
 host-abort-any-state	core/signing/signing.c	if (r->state == GZ_SIGN_ROUND_ACTIVE &&\n            (r->tier_state[r->tier] == GZ_SIGN_TIER_NONCES	if (1 &&\n            (r->tier_state[r->tier] == GZ_SIGN_TIER_NONCES
 host-abort-unsigned	core/signing/signing.c	if (!signed_by(e, m, r->def.participants[0].contribution_key)) break;	(void)0;
+# re-reviews of #137, round 3: the depth saved with the ack, fail closed without; past the table not followed; every pass-over told; the ack's own step checked; no ack without room; acked rounds that left memory; the item withdrawn
+acked-after-start-unusable-stops	core/node/fundslot.c	if ((why = fd_acked_of(c, r, &in)) != NULL) return fd_unwatched(c, out, why, r->id, r->def.outer_digest);	if ((why = fd_acked_of(c, r, &in)) != NULL) return c->fd_acked_scan = 0, fd_unwatched(c, out, why, r->id, r->def.outer_digest);
+acked-depth-saved-ignored	core/node/fundslot.c	if (r->has_ack_depth) depth = r->ack_depth;	if (0) depth = r->ack_depth;
+acked-depth-guess-b	core/node/fundslot.c	else if (!gz_sg_own_depth(c, r, &depth)) return "fund-acked-no-depth";	else if (!gz_sg_own_depth(c, r, &depth)) depth = (uint8_t)gz_exit_signet().B;
+acked-depth-lobby-ignored	core/node/fundslot.c	else if (!gz_sg_own_depth(c, r, &depth)) return "fund-acked-no-depth";	else return "fund-acked-no-depth";
+acked-refused-no-attention	core/node/fundslot.c	if (st == GZ_ERR_ARGUMENT) return fd_unwatched(c, out, "fund-acked-refused", r->id, r->def.outer_digest);	if (st == GZ_ERR_ARGUMENT) return fd_line(c, out, "fund-acked-refused", r->def.outer_digest, NULL, 0);
+acked-unfollowed-no-attention	core/node/fundslot.c	if (!fd_acked_followed(c, r)) return fd_unwatched(c, out, "fund-acked-not-followed", r->id, r->def.outer_digest);	if (!fd_acked_followed(c, r)) return fd_line(c, out, "fund-acked-not-followed", r->def.outer_digest, NULL, 0);
+acked-other-seat-no-attention	core/node/fundslot.c	return fd_unwatched(c, out, "fund-acked-other-seat", r->id, r->def.outer_digest);	return fd_line(c, out, "fund-acked-other-seat", r->def.outer_digest, NULL, 0);
+acked-unusable-no-attention	core/node/fundslot.c	if ((why = fd_acked_of(c, r, &in)) != NULL) return fd_unwatched(c, out, why, r->id, r->def.outer_digest);	if ((why = fd_acked_of(c, r, &in)) != NULL) return fd_line(c, out, why, r->def.outer_digest, NULL, 0);
+unwatched-no-attention	core/node/fundslot.c	return st != GZ_OK ? st : fd_attention(c, out, round_id, scope);	return st;
+acked-now-unchecked	core/node/fundslot.c	if (!fd_acked_followed(c, r)) return fd_unwatched(c, out, "fund-acked-not-followed", o->round_id, o->scope);	(void)0;
+acked-abandoned-not-taken	core/node/fundslot.c	return state == GZ_SIGN_ROUND_COMPLETE || (state == GZ_SIGN_ROUND_ABANDONED && ack_tip != 0);	return state == GZ_SIGN_ROUND_COMPLETE;
+acked-evicted-ignored	core/node/fundslot.c	return fd_unwatched(c, out, "fund-acked-evicted", x->round_id, a.scope);	continue;
+attention-not-withdrawn	core/node/fundslot.c	return gz_view_attention_item(c, id, GZ_ATT_FUNDING_UNWATCHED, NULL, 1, out);	return GZ_OK;
+ack-depth-not-given	core/node/signslot.c	*depth = prm.depth[r->me - 1];          /* saved with the ack	(void)prm;          /* saved with the ack
+acked-followed-counts-pending	core/node/fundslot.c	/* RULE-NODE:FOLLOWED_SAME_TREE */\n            return 1;\n    }\n    return 0;	/* RULE-NODE:FOLLOWED_SAME_TREE */\n            return 1;\n    }\n    for (size_t i = 0; i < GZ_FUND_MAX_ENDED; i++)\n        if (c->fund->pending[i].used && memcmp(c->fund->pending[i].funding.txid, op->txid, 32) == 0) return 1;\n    return 0;
+acked-abandoned-ignored	core/node/fundslot.c	if (r->state != GZ_SIGN_ROUND_COMPLETE)\n            return fd_unwatched(c, out, "fund-acked-abandoned", r->id, r->def.outer_digest);	if (0)\n            return fd_unwatched(c, out, "fund-acked-abandoned", r->id, r->def.outer_digest);
+# re-reviews of #137, round 4: followed means the outpoint and the tree; the watch budget at the ack (a drop, never silent) and at the proposal; the alert ends for a dropped lobby; withdrawn at a tip; the item for an abandoned lobby; the ready gate
+followed-outpoint-only	core/node/fundslot.c	x->has_tree && memcmp(x->tree_digest, tree, 32) == 0)	1)
+drop-no-leave	core/node/fundslot.c	if ((st = gz_c_slot_inline(c, ENG_SLOT0 + si, fd_leave_inline, out)) != GZ_OK) return st;	(void)si;
+tip-sweep-gone	core/node/fundslot.c	if ((st = fd_attention_sweep(c, out)) != GZ_OK) return st;            /* an alert that has ended: withdrawn */	(void)0;
+again-skips-evicted	core/node/fundslot.c	        c->fd_acked_xnext = 0;                                                              /* RULE-NODE:AGAIN_EVICTED_TOO */	        (void)0;
+budget-in-flight-ignored	core/node/signslot.c	busy++;                                                                        /* RULE-NODE:BUDGET_IN_FLIGHT */	(void)0;
+budget-place-any	core/node/signslot.c	if (places > busy) {                                                               /* RULE-NODE:BUDGET_PLACE */	if (1) {
+budget-superseded-counted	core/node/signslot.c	if (sg_same(o->def.outer_digest, r->def.outer_digest, 32) && !o->ever_partial) continue;   /* superseded by r */	(void)0;
+budget-full-not-told	core/node/signslot.c	c->slots[i].budget_full = 1;                                                   /* RULE-NODE:BUDGET_FULL_TOLD */	(void)0;
+budget-all-not-shown	core/node/view.c	else if (s->budget_full) which = GZ_WHICH_ALL;	else if (0) which = GZ_WHICH_ALL;
+budget-abandoned-not-shown	core/node/view.c	if (c->sign_on && gz_sign_lobby_abandoned(c->sign, s->scope)) which = GZ_WHICH_ABANDONED;	if (0) which = GZ_WHICH_ABANDONED;
+budget-ready-not-blocked	core/node/lobbyslot.c	return !s->host && c->sign_on && gz_sign_lobby_abandoned(c->sign, scope);	return 0;
+ack-tree-not-given	core/node/fundslot.c	in->has_tree = 1;	in->has_tree = 0;
+# re-reviews of #137, round 5: the drop (never a lobby in progress, only for a factory taken, its place given in the
+# same step), Unfinished rounds in flight, the watch_dropped notice at every start, a dropped lobby's exposures, the
+# attention list full
+alert-ends-dropped-gone	core/node/fundslot.c	if (a->state == GZ_SIGN_ROUND_ABANDONED && fd_dropped(c, a->scope)) return 0;	(void)0;
+ack-makes-no-room	core/node/fundslot.c	if (gz_fund_member_room(c->fund) || !gz_fund_member_victim_if(c->fund, keep, gz_fd_scope_busy, c, d.scope, &d.funding))\n        return GZ_OK;	return GZ_OK;
+drop-busy-ignored	core/node/fundslot.c	gz_fund_member_victim_if(c->fund, keep, gz_fd_scope_busy, c, d.scope, &d.funding)	gz_fund_member_victim_if(c->fund, keep, NULL, c, d.scope, &d.funding)
+drop-active-ignored	core/node/fundslot.c	c->sign->rounds[i].state == GZ_SIGN_ROUND_ACTIVE && memcmp(c->sign->rounds[i].def.outer_digest, scope, 32) == 0)	0)
+drop-partials-ignored	core/node/fundslot.c	return gz_sign_partials_out(c->sign, scope) != GZ_SIGN_OUT_NONE;	return 0;
+drop-unknown-ignored	core/node/fundslot.c	return gz_sign_partials_out(c->sign, scope) != GZ_SIGN_OUT_NONE;	return gz_sign_partials_out(c->sign, scope) == GZ_SIGN_OUT_THIS;
+drop-even-if-refused	core/node/fundslot.c	if (gz_fund_member_would_take(c->fund, &in) &&                                     /* RULE-NODE:DROP_ONLY_IF_TAKEN */	if (1 &&                                     /* RULE-NODE:DROP_ONLY_IF_TAKEN */
+pass-drop-even-if-refused	core/node/fundslot.c	if (gz_fund_member_would_take(c->fund, &in) &&                                    /* RULE-NODE:PASS_DROP_ONLY_IF_TAKEN */	if (1 &&                                    /* RULE-NODE:PASS_DROP_ONLY_IF_TAKEN */
+pass-drop-given-next-tip	core/node/fundslot.c	st = gz_fund_member_acked(c->fund, &in, out);   /* the place freed, taken in the same step	if (dropped) return GZ_OK;\n        st = gz_fund_member_acked(c->fund, &in, out);   /* the place freed, taken in the same step
+exposure-dropped-followed	core/node/fundslot.c	if (st == GZ_SIGN_ROUND_ABANDONED && fd_dropped(c, *r ?	if (0 && fd_dropped(c, *r ?
+attention-full-overwrites	core/node/fundslot.c	else c->fd_att_lost++;	else memcpy(c->fd_att_round[c->fd_att_n - 1], round_id, 32);
+dropped-notice-not-at-start	core/node/view.c	st = gz_fd_dropped_view(c, out);	st = GZ_OK;
+dropped-notice-host-lost	core/node/lobbyslot.c	if (rec->type == GZ_REC_WATCH_DROPPED) gz_fd_note_watch_dropped(c, scope, rec);	(void)0;
+budget-places-blind	core/node/signslot.c	gz_fund_member_places_if(c->fund, r->def.outer_digest, gz_fd_scope_busy, c)	gz_fund_member_places_if(c->fund, r->def.outer_digest, NULL, c)
+budget-unfinished-free	core/node/signslot.c	if (o->state != GZ_SIGN_ROUND_ACTIVE && o->state != GZ_SIGN_ROUND_UNFINISHED) continue;	if (o->state != GZ_SIGN_ROUND_ACTIVE) continue;
+# re-reviews of #137, round 6: a lobby dropped whole; the drops cache and the node's question; one watch_dropped item
+drop-not-told	core/node/fundslot.c	return fd_dropped_notice(c, out);                                                 /* RULE-NODE:DROP_TOLD */	return GZ_OK;
+dropped-notice-not-raised	core/node/fundslot.c	return fd_dropped_notice(c, out);                                                   /* RULE-NODE:DROPPED_NOTICE_KEPT */	return GZ_OK;
+drop-notice-none-for-one	core/node/fundslot.c	if (!f->drop_count) return GZ_OK;	if (f->drop_count < 2) return GZ_OK;
+drop-notice-no-lobby	core/node/fundslot.c	lob[n] = gz_api_local_id(c, f->drops[best].scope);	lob[n] = NULL;
+drop-notice-oldest-first	core/node/fundslot.c	if (!taken && (best == f->n_drops || f->drops[i].seq > f->drops[best].seq)) best = i;	if (!taken && (best == f->n_drops || f->drops[i].seq < f->drops[best].seq)) best = i;
+drop-host-key-lost	core/node/fundslot.c	fd_wd_note(c, d.scope, s ? hk : NULL, c->ports.clock.now_ms(c->ports.clock.ctx));	(void)0;
+drop-needed-held-ignored	core/node/fundslot.c	if (c->sign->rounds[i].state != GZ_SIGN_ROUND_FREE && memcmp(c->sign->rounds[i].def.outer_digest, scope, 32) == 0)	if (0)
+drop-needed-exposed-ignored	core/node/fundslot.c	if (c->sign->exposed[i].has_scope && memcmp(c->sign->exposed[i].scope, scope, 32) == 0)	if (0)
+drop-needed-unset	core/node/fundslot.c	gz_fund_member_set_drop_needed(c->fund, gz_fd_drop_needed, c);	(void)0;
+drop-one-factory-nested	core/node/fundslot.c	return gz_fund_member_drop_lobby(c->fund, d->scope, out, NULL);	return gz_fund_member_drop(c->fund, d->scope, &d->funding, out);
+drop-one-factory-pass	core/node/fundslot.c	st = own ? gz_fund_member_drop_lobby(c->fund, d.scope, out, NULL)	st = own ? gz_fund_member_drop(c->fund, d.scope, &d.funding, out)

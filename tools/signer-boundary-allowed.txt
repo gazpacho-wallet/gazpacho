@@ -102,6 +102,8 @@ tests/net/test_wipes.c	secp256k1_ec_pubkey_create	1
 # signs round_abort messages with a test host key and with another member's
 # key, to show the member acts only on the host's own abort. Test only, never
 # shipped; it goes to signer/ test helpers at S3 with the other test signing.
+# rv_host_msg (#137) signs the host's round messages through the same helper
+# (rmsg_sign), so the count stays at 2.
 tests/node/test_node_lobby.c	secp256k1_keypair_create	2
 tests/node/test_node_lobby.c	secp256k1_schnorrsig_sign32	2
 # Test only (#92): test_keys_own_role_only sets a member's key port to

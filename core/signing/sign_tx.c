@@ -259,6 +259,14 @@ int gz_sign_tx_inputs(const uint8_t *p, size_t len, uint8_t (*ins)[36], int max)
     return tx_scan(p, len, 0, NULL, NULL, NULL, ins, max, &n) ? n : -1;
 }
 
+long gz_sign_tx_n_inputs(const uint8_t *p, size_t len)
+{
+    size_t at = 4;
+    uint64_t n;
+    if (!tx_scan(p, len, 0, NULL, NULL, NULL, NULL, 0, NULL) || !varint(p, len, &at, &n)) return -1;
+    return (long)n;   /* at most len: tx_scan checked it */
+}
+
 void gz_sign_txid(const uint8_t *tx, size_t len, uint8_t out[32])
 {
     uint8_t h[32];

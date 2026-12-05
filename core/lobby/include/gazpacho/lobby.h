@@ -106,6 +106,7 @@
 #define GZ_LOBBY_REC_MAX_START_RECEIVED (GZ_LOBBY_REC_SCOPE + GZ_LOBBY_FIELD(GZ_LOBBY_MAX_SAVED_MSG))
 #define GZ_LOBBY_REC_MAX_STATE        (GZ_LOBBY_REC_SCOPE + GZ_LOBBY_FIELD(1u) + GZ_LOBBY_FIELD(32u))
 #define GZ_LOBBY_REC_MAX_SEAT_KEY     (GZ_LOBBY_REC_SCOPE + GZ_LOBBY_FIELD(33u) + 2u * GZ_LOBBY_FIELD(4u) + GZ_LOBBY_FIELD(64u))
+#define GZ_LOBBY_REC_MAX_WATCH_DROPPED (GZ_LOBBY_REC_SCOPE + GZ_LOBBY_FIELD(33u) + GZ_LOBBY_FIELD(8u))
 #define GZ_LOBBY_REC_MAX              GZ_LOBBY_REC_MAX_START_SENT   /* the largest of all (asserted) */
 /* The table itself, for readers and tests: `*n` rows of (type, largest size). */
 typedef struct { uint32_t type; uint32_t max; const char *name; } gz_lobby_rec_max_t;
@@ -291,6 +292,8 @@ enum { GZ_SEAT_NONE = 0, GZ_SEAT_JOINED, GZ_SEAT_READY, GZ_SEAT_CHOSEN, GZ_SEAT_
 #define GZ_REC_TERMS_VERSION  0x00010004u   /* host: a new current version, before it is sent */
 #define GZ_REC_LOBBY_STATE    0x00010018u   /* the signing outcome: host and member (new; docs/notes/lobby.md) */
 #define GZ_REC_SEAT_KEY       0x0001001cu   /* member: its seat's factory key, saved before the first ready (K1) */
+#define GZ_REC_WATCH_DROPPED  0x00010020u   /* member: the lobby no longer followed under the watch budget, and left
+                                               (journal.md; safety-rule.md C7): 4 host key, 6 time (u64 ms) */
 
 /* Notification codes (GZ_ACTION_NOTIFY). Bytes: see each. 0x4c01 (close)
  * and 0x4c08 (seated) are gone: DISCONNECT and SET_SEATED replace them. */
@@ -554,6 +557,14 @@ typedef struct {
     void *ctx;
 } gz_lobby_gate_t;
 
+/* The watch budget (safety-rule.md C7, "No attempt after an abandonment"): `blocked` returns 1 while the member
+ * takes part in no further attempt of `scope`; every ready_check is then answered `unready` reason 4, so the host
+ * neither chooses it nor reads it as a refusal of its terms. Not set (init clears it): never. */
+typedef struct {
+    int (*blocked)(void *ctx, const uint8_t scope[32]);
+    void *ctx;
+} gz_lobby_budget_t;
+
 /* What a member needs of its slot (composite-node.md 2.4, 2.5): where its
  * host is, and which of its keys it uses there. */
 typedef struct {
@@ -573,6 +584,7 @@ typedef struct {
     gz_lobby_crypto_t crypto;
     gz_lobby_signing_t signing;
     gz_lobby_gate_t gate;
+    gz_lobby_budget_t budget;        /* set after init (gz_lobby_member_set_budget) */
     gz_lobby_conditions_t cond;
     uint8_t scope[32], host_key[33], factory_key[33], ckey[33];
     uint8_t address[GZ_LOBBY_MAX_ADDRESS]; uint8_t address_len;
@@ -604,6 +616,7 @@ typedef struct {
     uint16_t unready_reason, leave_reason;   /* of the saved unready and leave, for resends */
     int stale_seat;                  /* restoring: the saved seat is of other keys (an older epoch) */
     int round_state;                 /* the saved signing outcome: 0, or GZ_LOBBY_FUNDING or _ACTIVE */
+    uint8_t funded_check[32]; int has_funded_check;   /* Funding: the check it came from (saved with it) */
     int resends;                     /* state messages resent on lobby_status, this connection */
     int retries;                     /* joins again after a refusal for a limit, this connection */
     int sent_here;                   /* the join was already sent on this connection */
@@ -645,6 +658,12 @@ gz_status_t gz_lobby_member_handle(gz_lobby_member_t *m, const gz_lobby_input_t 
 gz_status_t gz_lobby_member_ready(gz_lobby_member_t *m, gz_action_list_t *out);
 gz_status_t gz_lobby_member_unready(gz_lobby_member_t *m, gz_action_list_t *out);
 gz_status_t gz_lobby_member_leave(gz_lobby_member_t *m, gz_action_list_t *out);
+/* The watch budget (safety-rule.md C7): the wallet stops following this lobby to make room, and leaves it:
+ * watch_dropped (the host key, `now_ms`) saved in one batch with the leave's lobby_ended, then `leave` reason 1.
+ * Nothing if the lobby has ended. */
+gz_status_t gz_lobby_member_watch_dropped(gz_lobby_member_t *m, uint64_t now_ms, gz_action_list_t *out);
+/* The watch budget's question (gz_lobby_budget_t), after init. */
+void gz_lobby_member_set_budget(gz_lobby_member_t *m, const gz_lobby_budget_t *b);
 gz_status_t gz_lobby_member_set_conditions(gz_lobby_member_t *m, const gz_lobby_conditions_t *c,
                                            gz_action_list_t *out);
 /* The person's conditions changed while this lobby holds its copy

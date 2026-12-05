@@ -575,7 +575,7 @@ static void test_helpers(void)
         size_t nt = 0, i, k;
         const gz_lobby_rec_max_t *t = gz_lobby_rec_table(&nt);
         uint32_t top = 0;
-        CHECK(t != NULL && nt == 13 && gz_lobby_rec_table(NULL) == t);
+        CHECK(t != NULL && nt == 14 && gz_lobby_rec_table(NULL) == t);   /* round 4 of #137 adds watch_dropped */
         for (i = 0; i < nt; i++) {
             CHECK(t[i].max >= GZ_LOBBY_REC_SCOPE && t[i].name && t[i].name[0] && gz_lobby_rec_max(t[i].type) == t[i].max);
             for (k = 0; k < i; k++) CHECK(t[k].type != t[i].type);
@@ -591,7 +591,7 @@ static void test_helpers(void)
                 {GZ_REC_JOINED, GZ_LOBBY_REC_MAX_JOINED}, {GZ_REC_READY_SENT, GZ_LOBBY_REC_MAX_READY_SENT},
                 {GZ_REC_HOST_FAULT, GZ_LOBBY_REC_MAX_HOST_FAULT}, {GZ_REC_START_SENT, GZ_LOBBY_REC_MAX_START_SENT},
                 {GZ_REC_START_RECEIVED, GZ_LOBBY_REC_MAX_START_RECEIVED}, {GZ_REC_LOBBY_STATE, GZ_LOBBY_REC_MAX_STATE},
-                {GZ_REC_SEAT_KEY, GZ_LOBBY_REC_MAX_SEAT_KEY},
+                {GZ_REC_SEAT_KEY, GZ_LOBBY_REC_MAX_SEAT_KEY}, {GZ_REC_WATCH_DROPPED, GZ_LOBBY_REC_MAX_WATCH_DROPPED},
             };
             for (i = 0; i < sizeof want / sizeof want[0]; i++) CHECK(gz_lobby_rec_max(want[i].type) == want[i].max);
             CHECK(sizeof want / sizeof want[0] == nt);
@@ -602,6 +602,7 @@ static void test_helpers(void)
                   GZ_LOBBY_REC_MAX_READY_SENT == 424 && GZ_LOBBY_REC_MAX_HOST_FAULT == 2225 &&
                   GZ_LOBBY_REC_MAX_START_SENT == 13496 && GZ_LOBBY_REC_MAX_START_RECEIVED == 424 && GZ_LOBBY_REC_MAX_STATE == 77 &&
                   GZ_LOBBY_REC_MAX_SEAT_KEY == 157);
+            CHECK(GZ_LOBBY_REC_MAX_WATCH_DROPPED == 36 + 37 + 12);          /* scope, host key, time (u64) */
         }
     }
 }
@@ -888,7 +889,7 @@ static void test_largest(void)
 {
     static gz_lobby_host_t h, h2;
     static gz_lobby_member_t m, mf;
-    static journal_t HJ, MJ, FJ;
+    static journal_t HJ, MJ, FJ, WJ;
     static uint8_t ob[8000], ob2[8000], buf[600], rb[GZ_LOBBY_REC_MAX + 8], list[GZ_LOBBY_MAX_SEATS * GZ_LOBBY_START_ITEM + 300];
     uint8_t chk[32], c1[32];
     size_t n, on, i, nt;
@@ -1005,6 +1006,19 @@ static void test_largest(void)
           note(GZ_NOTE_HOST_FAULT, GZ_FAULT_TWO_VALUES, -1) && mf.ended && mf.left);
     keep(&FJ);
 
+    /* A MEMBER THE WATCH BUDGET DROPS (round 4 of #137): watch_dropped beside the leave's lobby_ended */
+    {
+        static gz_lobby_member_t mw;
+        member_new(&mw, 1, &MEM[1], BSCOPE, 0, &BCOND);
+        m_in(&mw, 1, GZ_LIN_CONNECTED);
+        on = offer_env(ob, sizeof ob, BSCOPE, BO, BON, BC, BCN, &HOST);
+        CHECK(feed(&mw, 1, ob, on) == GZ_OK);
+        keep(&WJ);
+        acts_reset();
+        CHECK(gz_lobby_member_watch_dropped(&mw, W_T0, &A.l) == GZ_OK && saves(GZ_REC_WATCH_DROPPED) == 1 &&
+              saves(GZ_REC_LOBBY_ENDED) == 1 && mw.ended);
+        keep(&WJ);
+    }
     /* EVERY ROW OF THE TABLE, on each side that has the record */
     memset(COVERED, 0, sizeof COVERED);
     row(&HJ, 1, GZ_REC_LOBBY_OPENED);
@@ -1023,6 +1037,7 @@ static void test_largest(void)
     row(&MJ, 0, GZ_REC_LOBBY_ENDED);
     row(&FJ, 0, GZ_REC_HOST_FAULT);
     row(&MJ, 0, GZ_REC_SEAT_KEY);                       /* K1 */
+    row(&WJ, 0, GZ_REC_WATCH_DROPPED);                  /* round 4 of #137 */
     for (i = 0; i < nt; i++) {
         CHECK(COVERED[i] >= 1);
         if (!COVERED[i]) printf("  no largest record for row %s\n", tab[i].name);
@@ -1036,6 +1051,7 @@ static void test_largest(void)
     CHECK(MJ.r[largest(&MJ, GZ_REC_LOBBY_ENDED)].bytes.len == 34 + 3 + 4 + 4 + GZ_LOBBY_MAX_SAVED_MSG);
     CHECK(MJ.r[largest(&MJ, GZ_REC_LOBBY_STATE)].bytes.len == 34 + 3 + 34);
     CHECK(MJ.r[largest(&MJ, GZ_REC_SEAT_KEY)].bytes.len == 34 + 35 + 6 + 6 + 66);   /* K1: key, epoch, index, binding */
+    CHECK(WJ.r[largest(&WJ, GZ_REC_WATCH_DROPPED)].bytes.len == 34 + 35 + 10);       /* host key, time */
     CHECK(FJ.r[largest(&FJ, GZ_REC_HOST_FAULT)].bytes.len == 34 + 3 + 2 * (4 + BCN + 64));
     CHECK(HJ.r[largest(&HJ, GZ_REC_START_SENT)].bytes.len == 34 + 34 + 10 + 4 + 32 * (35 + 145));
     for (i = 0; i < nt; i++) {
@@ -1927,6 +1943,78 @@ static void test_hello_again(void)
           sends(GZ_KIND_HELLO) == 1 && timers(GZ_LOBBY_TIMER_RETRY) == 1);
 }
 
+/* ---------------------------------------- the watch budget (safety-rule.md C7; re-reviews of #137, round 4) */
+
+static int BUDGET_BLOCKED;
+static int budget_fn(void *ctx, const uint8_t scope[32])
+{
+    (void)ctx;
+    (void)scope;
+    return BUDGET_BLOCKED;
+}
+
+/* "No attempt after an abandonment": while the member takes part in no further attempt of the lobby, it answers
+ * every ready_check `unready` reason 4 (saved once, sent each time), never `ready`; once that lapses, the next
+ * check is answered ready. The budget's drop: watch_dropped and the leave's lobby_ended in one save, then `leave`
+ * reason 1; a restart reads both back and the seat stays closed. */
+static void test_budget(void)
+{
+    static gz_lobby_member_t m, m2;
+    static journal_t J;
+    static uint8_t ob[8000], buf[600];
+    uint8_t c1[32], c2[32], c3[32];
+    gz_lobby_budget_t b = {budget_fn, NULL};
+    gz_lobby_msg_t g;
+    size_t on, n, i;
+    big_terms();
+    BCOND = lt_cond_fits();
+    memset(c1, 0xd1, 32);
+    memset(c2, 0xd2, 32);
+    memset(c3, 0xd3, 32);
+    CLOCK = W_T0 - 3600000;
+    memset(&J, 0, sizeof J);
+    member_new(&m, 1, &MEM[1], BSCOPE, 0, &BCOND);
+    gz_lobby_member_set_budget(&m, &b);
+    m_in(&m, 1, GZ_LIN_CONNECTED);
+    on = offer_env(ob, sizeof ob, BSCOPE, BO, BON, BC, BCN, &HOST);
+    CHECK(on > 0 && feed(&m, 1, ob, on) == GZ_OK && m.joined && m.ready);
+    keep(&J);
+    BUDGET_BLOCKED = 1;
+    n = host_env(buf, sizeof buf, BSCOPE, GZ_KIND_READY_CHECK, c1, 1, BCD, 0, 0, 0, 0, &HOST);
+    CHECK(n > 0 && feed(&m, 1, buf, n) == GZ_OK);
+    CHECK(sends(GZ_KIND_READY) == 0 && sends(GZ_KIND_UNREADY) == 1 && last_sent(GZ_KIND_UNREADY, &g) && g.reason == 4);
+    CHECK(saves(GZ_REC_READY_SENT) == 1 && !m.ready && m.unready_reason == 4);
+    keep(&J);
+    n = host_env(buf, sizeof buf, BSCOPE, GZ_KIND_READY_CHECK, c2, 1, BCD, 0, 0, 0, 0, &HOST);
+    CHECK(n > 0 && feed(&m, 1, buf, n) == GZ_OK);
+    CHECK(sends(GZ_KIND_READY) == 0 && sends(GZ_KIND_UNREADY) == 1 && last_sent(GZ_KIND_UNREADY, &g) && g.reason == 4);
+    CHECK(saves(GZ_REC_READY_SENT) == 0);                                  /* saved once */
+    BUDGET_BLOCKED = 0;                                                   /* every abandoned attempt Dead */
+    n = host_env(buf, sizeof buf, BSCOPE, GZ_KIND_READY_CHECK, c3, 1, BCD, 0, 0, 0, 0, &HOST);
+    CHECK(n > 0 && feed(&m, 1, buf, n) == GZ_OK && sends(GZ_KIND_READY) == 1 && sends(GZ_KIND_UNREADY) == 0 && m.ready);
+    keep(&J);
+    /* the drop */
+    acts_reset();
+    CHECK(gz_lobby_member_watch_dropped(&m, 1794440000123ull, &A.l) == GZ_OK);
+    {
+        int one = 0;
+        for (i = 0; i < A.l.count; i++)
+            if (A.s[i].kind == GZ_ACTION_SAVE && A.s[i].u.save.n_records == 2 &&
+                A.s[i].u.save.records[0].type == GZ_REC_WATCH_DROPPED && A.s[i].u.save.records[1].type == GZ_REC_LOBBY_ENDED)
+                one = 1;
+        CHECK(one);                                                       /* one batch */
+    }
+    CHECK(sends(GZ_KIND_LEAVE) == 1 && last_sent(GZ_KIND_LEAVE, &g) && g.reason == 1 && m.ended && m.left && m.leave_reason == 1);
+    keep(&J);
+    acts_reset();
+    CHECK(gz_lobby_member_watch_dropped(&m, 1794440000999ull, &A.l) == GZ_OK && A.l.count == 0);   /* once */
+    member_new(&m2, 1, &MEM[1], BSCOPE, 0, &BCOND);
+    for (i = 0; i < J.n; i++) CHECK(gz_lobby_member_restore(&m2, &J.r[i]) == GZ_OK);
+    acts_reset();
+    CHECK(gz_lobby_member_resume(&m2, &A.l) == GZ_OK && m2.ended && m2.left && m2.leave_reason == 1);
+    CHECK(sends(GZ_KIND_READY) == 0 && sends(GZ_KIND_JOIN) == 0);
+}
+
 int main(void)
 {
     int i;
@@ -1954,6 +2042,7 @@ int main(void)
     test_accepted();
     test_ended_saved();
     test_hello_again();
+    test_budget();
     CHECK(OVERSIZE == 0);
     return check_done();
 }

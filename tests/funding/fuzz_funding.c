@@ -58,6 +58,7 @@ static void seeds(void)
         memcpy(a.script, scr[0], 34);
         a.exit = gz_exit_signet();
         a.deadline_blocks = 36;
+        a.has_tree = 1;   /* the tree acked: required of a new factory (re-reviews of #137, round 5) */
         ft_reset(S_member);
         gz_fund_member_acked(&S_member->f, &a, &S_member->out);
         ft_after(S_member);
