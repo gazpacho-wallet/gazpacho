@@ -5692,6 +5692,7 @@ static void test_k1_rejoin_while_followed(void)
     memset(r->def.funding_txid, 0xe2, 32);
     r->n_fin = 1; memcpy(r->fin[0], in[0], 36);
     ex_forge(c, n0, GZ_SIGN_ROUND_FREE, 0xc2, 0xe2, (const uint8_t (*)[36])in, 1);
+    j_old_attempt(1, t.scope, 0xc2, 0xe2, in[0], 0);   /* its records, as a real round's: read back at the start below */
     c->sign->exposed[n0].has_scope = 1; memcpy(c->sign->exposed[n0].scope, t.scope, 32);
     c->sign->n_exposures = n0 + 1;
     gz_sign_drop_scope(c->sign, t.scope);
@@ -5729,6 +5730,33 @@ static void test_k1_rejoin_while_followed(void)
     s = slot(1, &t);
     CHECK(s && left_out(1, &t) == NULL && s->key_epoch == c->np.epoch && c->np.skipped_slots + 1 == skipped);
     CHECK(member_ready(1, &t) == 1);                                  /* the new seat takes part */
+    /* Review B of #141, R2-3: a start after the taken rejoin, the old seat's attempt in the journal (its proposal and
+     * round_started under the old seat's key, its exposure, its end Dead): the old attempt is neither held, nor given
+     * keys, nor followed or counted again; the new seat keeps its keys and its ready; the stale seat stays closed */
+    {
+        uint8_t d[32];
+        secp256k1_keypair f, kc;
+        uint32_t e1 = c->np.epoch;
+        uint64_t k1 = s ? (uint64_t)s->key_index : 0;
+        size_t closed1 = h_records_of(&N[1], GZ_RECORD_SLOT_CLOSED);
+        int sec0 = NSEC[1];
+        gz_terms_current_digest(t.current, t.cn, d);
+        CHECK(w_restart(1) == GZ_OK);
+        c = N[1].n;
+        s = slot(1, &t);
+        CHECK(c->np.epoch == e1 && s != NULL && left_out(1, &t) == NULL && c->sign_on);
+        CHECK(s && s->key_epoch == e1 && (uint64_t)s->key_index == k1);
+        CHECK(h_records_of(&N[1], GZ_RECORD_SLOT_CLOSED) == closed1);           /* nothing closed again at the start */
+        for (int i = 0; c->sign_on && i < GZ_SIGN_MAX_ROUNDS; i++)
+            CHECK(c->sign->rounds[i].state == GZ_SIGN_ROUND_FREE || c->sign->rounds[i].id[0] != 0xc2);   /* not resumed */
+        for (size_t i = 0; c->sign_on && i < c->sign->n_exposures; i++) CHECK(c->sign->exposed[i].round_id[0] != 0xc2);
+        CHECK(c->sign_on && !gz_sign_lobby_abandoned(c->sign, t.scope) && gz_ls_partials_out(c, t.scope) == GZ_SIGN_OUT_NONE);
+        CHECK(c->fund_on && !ex_followed(c, 0xe2));
+        CHECK(gz_sg_keys(c, t.scope, d, &f, &kc) == 1);                         /* the new seat's keys */
+        CHECK(secrets_at(1, sec0, e0) == 0);                                     /* none under the old epoch */
+        w_run(3000, 100);
+        CHECK(slot(1, &t) != NULL && member_ready(1, &t) == 1);
+    }
     no_errors(1);
     w_free(1);
 }
