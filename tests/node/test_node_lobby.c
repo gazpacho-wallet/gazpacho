@@ -5567,6 +5567,62 @@ static void ex_spent(const uint8_t op[36], uint32_t vout, uint8_t spender, uint3
     w_run(500, 100);
 }
 
+/* A batch of two records put straight into node n's storage (a proposal and its round_started), as h_add_batch. */
+static void j_batch2(int n, uint32_t t1, const uint8_t *b1, size_t l1, uint32_t t2, const uint8_t *b2, size_t l2)
+{
+    h_t *h = &N[n];
+    h_add_batch(h, h->incarnation, ++h->seq, t1, b1, l1);
+    h_batch_t *b = &h->batches[h->n_batches - 1];
+    gz_record_t *r = realloc(b->recs, 2 * sizeof *r);
+    uint8_t *c = malloc(l2 + 1);
+    CHECK(r != NULL && c != NULL);
+    if (r) b->recs = r;
+    if (!r || !c) { free(c); return; }
+    memcpy(c, b2, l2);
+    r[1].type = t2; r[1].bytes.data = c; r[1].bytes.len = l2;
+    b->n = 2;
+}
+
+/* The records an attempt of lobby `scope` of an earlier seat leaves in node n's journal, as a start reads them
+ * (#141, round 3): its proposal and round_started in one batch, under a key that is not the seat's now (refused at a
+ * start, S5: never resumed, never given keys), its exposure (funding outpoint txid bytes `ftx`, vout 0, its funding
+ * spending `in0`; the lobby read from its round_partial_sigs' scope), and, with `end`, its round_ended. */
+static void j_old_attempt(int n, const uint8_t scope[32], uint8_t id, uint8_t ftx, const uint8_t in0[36], uint8_t end)
+{
+    static uint8_t prop[GZ_RMSG_HEADER + 34], msg[GZ_RMSG_HEADER], b1[256], b2[256], b3[512], b4[128], tx[94];
+    uint8_t rid[32], op[36], key[33], zero[72], at[8] = {0, 0, 0, 0, 0, 0, 0, 1}, one = 1, none = 0, att[2] = {0, 1};
+    uint8_t item[4] = {0, 0, 0, 0}, reason[2] = {0, 0}, *p = tx;
+    static const uint8_t ver[4] = {2, 0, 0, 0}, seq[4] = {0xff, 0xff, 0xff, 0xff};
+    gz_rmsg_wr_t w1, w2, w3, w4;
+    memset(rid, id, 32);
+    memset(op, ftx, 32); op[32] = op[33] = op[34] = op[35] = 0;
+    memset(key, 0x3c, 33); key[0] = 2;
+    memset(zero, 0, sizeof zero);
+    CHECK(gz_rmsg_header(prop, sizeof prop, GZ_SIGN_MSG_PROPOSE, scope) == GZ_RMSG_HEADER);
+    prop[GZ_RMSG_HEADER] = 2; prop[GZ_RMSG_HEADER + 1] = 32; memcpy(prop + GZ_RMSG_HEADER + 2, rid, 32);
+    CHECK(gz_rmsg_header(msg, sizeof msg, GZ_SIGN_MSG_PARTIALS, scope) == GZ_RMSG_HEADER);
+    memcpy(p, ver, 4); p += 4;
+    *p++ = 1; memcpy(p, in0, 36); p += 36; *p++ = 0; memcpy(p, seq, 4); p += 4;
+    *p++ = 1; for (int k = 0; k < 8; k++) *p++ = (uint8_t)(100000u >> (8 * k));
+    *p++ = 34; *p++ = 0x51; *p++ = 0x20; memset(p, 0x7e, 32); p += 32;
+    memset(p, 0, 4); p += 4;
+    CHECK((size_t)(p - tx) == sizeof tx);
+    gz_rmsg_wr_init(&w1, b1, sizeof b1);
+    gz_rmsg_put(&w1, 2, rid, 32); gz_rmsg_put(&w1, 4, prop, sizeof prop);
+    gz_rmsg_wr_init(&w2, b2, sizeof b2);
+    gz_rmsg_put(&w2, 2, rid, 32); gz_rmsg_put(&w2, 4, op, 36); gz_rmsg_put(&w2, 6, &one, 1); gz_rmsg_put(&w2, 8, att, 2);
+    gz_rmsg_put(&w2, 10, &none, 1); gz_rmsg_put(&w2, 12, item, 4); gz_rmsg_put(&w2, 14, key, 33);
+    gz_rmsg_wr_init(&w3, b3, sizeof b3);
+    gz_rmsg_put(&w3, 2, rid, 32); gz_rmsg_put(&w3, 4, &none, 1); gz_rmsg_put(&w3, 6, op, 36); gz_rmsg_put(&w3, 8, tx, sizeof tx);
+    gz_rmsg_put(&w3, 10, zero, 32); gz_rmsg_put(&w3, 12, zero, 72); gz_rmsg_put(&w3, 14, at, 8); gz_rmsg_put(&w3, 16, msg, sizeof msg);
+    gz_rmsg_wr_init(&w4, b4, sizeof b4);
+    gz_rmsg_put(&w4, 2, rid, 32); gz_rmsg_put(&w4, 4, &end, 1); gz_rmsg_put(&w4, 6, reason, 2); gz_rmsg_put(&w4, 10, &none, 1);
+    CHECK(gz_rmsg_wr_ok(&w1) && gz_rmsg_wr_ok(&w2) && gz_rmsg_wr_ok(&w3) && gz_rmsg_wr_ok(&w4));
+    j_batch2(n, GZ_SIGN_REC_ROUND_PROPOSAL, b1, w1.n, GZ_SIGN_REC_ROUND_STARTED, b2, w2.n);
+    h_add_batch(&N[n], N[n].incarnation, ++N[n].seq, GZ_SIGN_REC_EXPOSURE, b3, w3.n);
+    if (end) h_add_batch(&N[n], N[n].incarnation, ++N[n].seq, GZ_SIGN_REC_ROUND_ENDED, b4, w4.n);
+}
+
 /* Reviews A and B of #141, M1 (safety-rule.md C7 "Closed seat", exit.md 3.4, messages.md 6.4 BD2): a member
  * restored from its words while an attempt of its old seat is unresolved does not join the lobby again while that
  * attempt is followed. The join is refused at once with closed_seat_followed, rather than taken and then left
@@ -6152,10 +6208,18 @@ static void test_exposure_dropped_lobby(void)
     for (int k = 0; k < 20; k++) ex_tip(h++);
     for (size_t i = 0; i < GZ_FUND_MAX_EXPOSED; i++) CHECK(ex_followed(c, (uint8_t)(0x90 + i)));
     CHECK(!ex_followed(c, (uint8_t)(0x90 + GZ_FUND_MAX_EXPOSED)) && c->fd_exposed_waiting == 1);   /* the third lobby's waits */
-    /* lobby D dropped (gz_fund_member_drop remembers it so) */
+    /* lobby D dropped: the funding engine remembers it (its drops), and the signing engine archives its Abandoned
+     * attempts in the drop's step (gz_sign_archive_scope, as fd_make_room has it done; #141, round 3) */
     memcpy(c->fund->drops[c->fund->n_drops].scope, dsc, 32);
     c->fund->drops[c->fund->n_drops].seq = ++c->fund->drop_seq;
     c->fund->n_drops++;
+    {
+        gz_action_list_t al;
+        gz_action_list_init(&al, N[1].slots, GZ_NODE_LIST_ACTIONS, N[1].bytes, GZ_NODE_LIST_BYTES);
+        CHECK(gz_sign_archive_scope(c->sign, dsc, &al) == GZ_OK && al.count == 1 && al.slots[0].kind == GZ_ACTION_SAVE);
+        for (size_t i = 0; i < GZ_FUND_MAX_EXPOSED; i++) CHECK(c->sign->exposed[n0 + i].archived);
+        CHECK(!c->sign->exposed[n0 + GZ_FUND_MAX_EXPOSED].archived);   /* another lobby's: not */
+    }
     for (int k = 0; k < 20; k++) ex_tip(h++);
     for (size_t i = 0; i < GZ_FUND_MAX_EXPOSED; i++) still += (size_t)ex_followed(c, (uint8_t)(0x90 + i));
     CHECK(still == 0 && ex_followed(c, (uint8_t)(0x90 + GZ_FUND_MAX_EXPOSED)) && c->fd_exposed_waiting == 0);
@@ -6190,6 +6254,19 @@ static void test_exposure_dropped_lobby(void)
         still = 0;
         for (size_t i = 0; i < GZ_FUND_MAX_EXPOSED; i++) still += (size_t)ex_followed(c, (uint8_t)(0x90 + i));
         CHECK(still == 0);
+    }
+    {   /* #141, round 3: the drops cache alone decides nothing. Lobby E put in it (a dropped lobby whose attempt here is
+         * not archived: a later seat's) is still followed; lobby D, out of it, is still not (its attempts archived) */
+        size_t k0 = GZ_FUND_MAX_DROPS;
+        for (size_t k = 0; k < c->fund->n_drops; k++)
+            if (!memcmp(c->fund->drops[k].scope, dsc, 32)) k0 = k;
+        CHECK(k0 < GZ_FUND_MAX_DROPS);
+        if (k0 < GZ_FUND_MAX_DROPS) memcpy(c->fund->drops[k0].scope, esc, 32);
+        for (int k = 0; k < 4; k++) ex_tip(h++);
+        still = 0;
+        for (size_t i = 0; i < GZ_FUND_MAX_EXPOSED; i++) still += (size_t)ex_followed(c, (uint8_t)(0x90 + i));
+        CHECK(still == 0 && !gz_fund_scope_dropped(c->fund, dsc) && gz_fund_scope_dropped(c->fund, esc));
+        CHECK(ex_followed(c, (uint8_t)(0x90 + GZ_FUND_MAX_EXPOSED)));
     }
     memset(&c->sign->exposed[n0], 0, (GZ_FUND_MAX_EXPOSED + 1) * sizeof c->sign->exposed[0]);
     memset(&c->sign->exposures[n0], 0, (GZ_FUND_MAX_EXPOSED + 1) * sizeof c->sign->exposures[0]);
@@ -6267,12 +6344,18 @@ static void test_attention_list_full(void)
  * the funding engine's own step, its slot open: left (reason 1), one batch, told, and our factory given the place in
  * the same step. (17) As (10), then a start, and another: the watch_dropped notice is raised again each time, naming
  * the lobby and its host. (18) As (10) with our outpoint followed under another tree: the funding engine would refuse
- * our factory, so no lobby is dropped for it, at the ack or in the pass. Every item is also checked in the program's
- * GET /status list, built from node 1's own notices. */
+ * our factory, so no lobby is dropped for it, at the ack or in the pass. #141, round 3: in (10) the acked round of the
+ * dropped lobby exists before the drop, which archives it; (19) as (10), the second lobby with an Abandoned attempt
+ * that left memory too, and a third lobby (never dropped) with a closed seat's Abandoned attempt: the drop archives the
+ * second lobby's two attempts in its own batch (exposure_archived) and nothing else; the second lobby's join is then
+ * taken and the new seat readies, while the third lobby's is still refused (closed_seat_followed); an attempt of the
+ * second lobby made after the rejoin, Abandoned, is followed, and refuses a further join once its seat is closed, until
+ * it is Dead. (20) As (19), then a start: the archive is read back from the journal and the join is taken. Every item
+ * is also checked in the program's GET /status list, built from node 1's own notices. */
 static void test_revived_round_live(void)
 {
-    for (int restart = 0; restart < 19; restart++) {
-        terms_t t, t2;
+    for (int restart = 0; restart < 21; restart++) {
+        terms_t t, t2, t3;
         gz_tree_params_t prm;
         gz_tree_conditions_t cond;
         gz_link_t l;
@@ -6283,6 +6366,7 @@ static void test_revived_round_live(void)
         static gz_tree_participant_t parts[4];
         const uint32_t ack_tip = 1000, end_height = 100000;
         const uint64_t amount = 200000;
+        memset(&t3, 0, sizeof t3);
         w_reset();
         w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
         w_node_engine(1, 1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
@@ -6294,6 +6378,7 @@ static void test_revived_round_live(void)
         for (int n = 1; n <= 3; n++) CHECK(member_join(n, &t) == 200);
         if (restart == 10 || restart >= 12) {   /* a second lobby, member 1 alone in it: the one the watch budget drops */
             make_terms(&t2, 3, 3, 4000);
+            if (restart >= 19) make_terms(&t3, 3, 3, 4100);   /* (19): a third lobby's scope, never joined here */
             CHECK(host_open(&t2, 0) == 200 && member_join(1, &t2) == 200);
         }
         w_run(60000, 500);   /* the ready window, the start, the hand-off to the engine */
@@ -6490,6 +6575,32 @@ static void test_revived_round_live(void)
                 memcpy(x18->funding.txid, ftxid, 32); x18->deadline = 900000;
                 x18->has_tree = 1; memset(x18->tree_digest, 0x77, 32); x18->ack_tip = ack_tip - 40;
             }
+            /* (10), (19), (20): an acked attempt of the second lobby, Abandoned with no factory, held (q) with its exposure
+             * entry; (19), (20): an earlier attempt of it that left memory Abandoned, and a third lobby's (a closed seat's,
+             * never dropped); (20): that earlier attempt's records in the journal, as a start reads them (#141, round 3) */
+            gz_sign_round_t *q = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 4];
+            uint8_t qid[32], qin[3][36];
+            memset(qid, 0xec, 32);
+            for (int k = 0; k < 3; k++) { memset(qin[k], 0x6c + k, 36); qin[k][32] = qin[k][33] = qin[k][34] = qin[k][35] = 0; }
+            if (restart == 10 || restart >= 19) {
+                size_t xn = c->sign->n_exposures;
+                memset(q, 0, sizeof *q);
+                q->state = GZ_SIGN_ROUND_ABANDONED; q->ack_tip = ack_tip;
+                memcpy(q->id, qid, 32); memcpy(q->def.outer_digest, t2.scope, 32);
+                memset(q->def.funding_txid, 0xfc, 32);
+                ex_forge(c, xn, GZ_SIGN_ROUND_FREE, 0xec, 0xfc, (const uint8_t (*)[36])&qin[0], 1);
+                c->sign->exposed[xn].has_scope = 1; memcpy(c->sign->exposed[xn].scope, t2.scope, 32);
+                c->sign->n_exposures = ++xn;
+                if (restart >= 19) {
+                    ex_forge(c, xn, GZ_SIGN_ROUND_ABANDONED, 0xe7, 0xf7, (const uint8_t (*)[36])&qin[1], 1);
+                    c->sign->exposed[xn].has_scope = 1; memcpy(c->sign->exposed[xn].scope, t2.scope, 32);
+                    c->sign->n_exposures = ++xn;
+                    if (restart == 20) j_old_attempt(1, t2.scope, 0xe7, 0xf7, qin[1], GZ_SIGN_END_ABANDONED);
+                    ex_forge(c, xn, GZ_SIGN_ROUND_ABANDONED, 0xe8, 0xf8, (const uint8_t (*)[36])&qin[2], 1);
+                    c->sign->exposed[xn].has_scope = 1; memcpy(c->sign->exposed[xn].scope, t3.scope, 32);
+                    c->sign->n_exposures = ++xn;
+                }
+            }
             att_clear(1, t.scope);
             r->state = GZ_SIGN_ROUND_ACTIVE; r->tier_state[0] = GZ_SIGN_TIER_DONE;
             rv_host_msg(&hk, &l, GZ_SIGN_MSG_COMPLETE, t.scope, id, NULL);
@@ -6617,6 +6728,92 @@ static void test_revived_round_live(void)
                 CHECK(one);                                                              /* one batch */
                 CHECK(gz_fund_scope_dropped(fu, t2.scope));
                 CHECK(pv_agrees(wid, "watch_dropped"));   /* round 5: GET /status, as the program builds it */
+                if (restart == 19 || restart == 20) {
+                    /* #141, round 3 (safety-rule.md C7 "Watch budget", exit.md 3.4): the drop archived the second lobby's
+                     * Abandoned attempts, held (q) or left memory (0xe7), in its own batch, and no other lobby's */
+                    uint8_t oid[32], tid[32];
+                    size_t m19;
+                    long ba = -1;
+                    memset(oid, 0xe7, 32);
+                    memset(tid, 0xe8, 32);
+                    for (size_t b19 = nb8; b19 < N[1].n_batches; b19++)
+                        if (rv_batch_has(1, (long)b19, GZ_REC_WATCH_DROPPED) && rv_batch_has(1, (long)b19, GZ_SIGN_REC_EXPOSURE_ARCHIVED))
+                            ba = (long)b19;
+                    CHECK(ba >= 0);
+                    for (size_t k = 0; ba >= 0 && k < N[1].batches[ba].n; k++) {
+                        const gz_record_t *ar = &N[1].batches[ba].recs[k];
+                        gz_bytes_t ab, av;
+                        if (ar->type != GZ_SIGN_REC_EXPOSURE_ARCHIVED) continue;
+                        ab.data = ar->bytes.data; ab.len = ar->bytes.len;
+                        CHECK(gz_rec_find(ab, 2, &av) == 1 && av.len == 32 && !memcmp(av.data, t2.scope, 32));
+                        CHECK(gz_rec_find(ab, 4, &av) == 1 && av.len == 64);
+                        if (av.len == 64)
+                            CHECK((!memcmp(av.data, qid, 32) && !memcmp(av.data + 32, oid, 32)) ||
+                                  (!memcmp(av.data, oid, 32) && !memcmp(av.data + 32, qid, 32)));
+                    }
+                    CHECK(gz_sign_archived(c->sign, qid) && gz_sign_archived(c->sign, oid) && !gz_sign_lobby_abandoned(c->sign, t2.scope));
+                    CHECK(!gz_sign_archived(c->sign, tid) && gz_sign_lobby_abandoned(c->sign, t3.scope));
+                    if (restart == 20) {
+                        /* a start: the archive is read back from the journal (the old attempt's records, then the drop's
+                         * batch); the round's round_completed is replaced as in (1) */
+                        long b20 = rv_batch_of(1, GZ_SIGN_REC_ROUND_COMPLETED, id);
+                        CHECK(b20 >= 0);
+                        for (size_t k = 0; b20 >= 0 && k < N[1].batches[b20].n; k++) {
+                            h_batch_t *hb = &N[1].batches[b20];
+                            if (hb->recs[k].type != GZ_SIGN_REC_ROUND_COMPLETED) continue;
+                            uint8_t *e2 = malloc(64);
+                            CHECK(e2 != NULL);
+                            if (!e2) break;
+                            free((void *)hb->recs[k].bytes.data);
+                            memcpy(e2, t.scope, 32); memcpy(e2 + 32, r->check_id, 32);
+                            hb->recs[k].type = 0x7e5a0004u;   /* the stand-in's SS_REC_ENDED (lobbyslot.c) */
+                            hb->recs[k].bytes.data = e2;
+                            hb->recs[k].bytes.len = 64;
+                            break;
+                        }
+                        memset(r, 0, sizeof *r);
+                        memset(q, 0, sizeof *q);
+                        CHECK(w_restart(1) == GZ_OK);
+                        c = N[1].n;
+                        CHECK(c->sign_on && gz_sign_archived(c->sign, oid) && !gz_sign_lobby_abandoned(c->sign, t2.scope));
+                        CHECK(gz_ls_partials_out(c, t2.scope) == GZ_SIGN_OUT_NONE && slot(1, &t2) == NULL);
+                    } else {
+                        /* (d) a lobby not dropped: its closed seat's Abandoned attempt still refuses the join */
+                        m19 = N[1].n_log;
+                        CHECK(member_join(1, &t3) == 409 && said(1, m19, "closed_seat_followed") >= 1 && slot(1, &t3) == NULL);
+                    }
+                    /* (a), (b) the dropped lobby joined again: taken, and the new seat readies */
+                    m19 = N[1].n_log;
+                    CHECK(member_join(1, &t2) == 200 && said(1, m19, "closed_seat_followed") == 0);
+                    w_run(3000, 100);
+                    CHECK(slot(1, &t2) != NULL && member_ready(1, &t2) == 1);
+                    if (restart == 19 && slot(1, &t2) != NULL) {
+                        /* (c) an attempt made after the drop is a new exposure: Abandoned, it is followed, and once its
+                         * seat is closed it refuses a further join until it is Dead */
+                        uint8_t nid[32], nin[1][36];
+                        uint32_t h19 = ack_tip + 1;
+                        size_t xn = c->sign->n_exposures;
+                        memset(nid, 0xe9, 32);
+                        memset(nin[0], 0x6f, 36); nin[0][32] = nin[0][33] = nin[0][34] = nin[0][35] = 0;
+                        ex_forge(c, xn, GZ_SIGN_ROUND_ABANDONED, 0xe9, 0xf9, (const uint8_t (*)[36])nin, 1);
+                        c->sign->exposed[xn].has_scope = 1; memcpy(c->sign->exposed[xn].scope, t2.scope, 32);
+                        c->sign->n_exposures = xn + 1;
+                        CHECK(!gz_sign_archived(c->sign, nid) && gz_sign_lobby_abandoned(c->sign, t2.scope));
+                        for (int k = 0; k < 8; k++) ex_tip(h19++);
+                        CHECK(ex_followed(c, 0xf9));
+                        CHECK(scope_cmd(1, GZ_CMD_LOBBY_LEAVE, &t2, 0) == 200);
+                        w_run(2000, 100);
+                        m19 = N[1].n_log;
+                        CHECK(slot(1, &t2) == NULL && member_join(1, &t2) == 409 && said(1, m19, "closed_seat_followed") >= 1);
+                        ex_spent(nin[0], 0, 0x7a, 3);   /* input 0's spender buried: Dead */
+                        CHECK(!gz_sign_lobby_abandoned(c->sign, t2.scope) && !ex_followed(c, 0xf9));
+                        m19 = N[1].n_log;
+                        CHECK(member_join(1, &t2) == 200 && said(1, m19, "closed_seat_followed") == 0);
+                    }
+                    no_errors(3);
+                    w_free(3);
+                    continue;
+                }
                 if (restart == 17) {
                     /* round 5, ruling 46: a start, and another: the notice is raised again each time, with the lobby's
                      * local id and its host key, from the journal (the funding engine's "dropped" and the lobby's
@@ -6657,16 +6854,13 @@ static void test_revived_round_live(void)
                     w_free(3);
                     continue;
                 }
-                {   /* an acked round of the dropped lobby, Abandoned with no factory: no alert (the person was told
+                {   /* an acked round of the dropped lobby, Abandoned with no factory, archived by the drop (forged before
+                     * it): no alert (the person was told
                      * watch_dropped); and the pass, the table full again with a settled lobby's factories and our
                      * factory lost: room made, and the round given the place, at one tip (round 5, ruling 47) */
-                    gz_sign_round_t *q = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 4];
                     size_t m10 = N[1].n_log;
                     uint32_t h10 = ack_tip + 1;
-                    memset(q, 0, sizeof *q);
-                    q->state = GZ_SIGN_ROUND_ABANDONED; q->ack_tip = ack_tip;
-                    memset(q->id, 0xec, 32); memcpy(q->def.outer_digest, t2.scope, 32);
-                    memset(q->def.funding_txid, 0xfc, 32);
+                    CHECK(q->state == GZ_SIGN_ROUND_ABANDONED && gz_sign_archived(c->sign, qid));
                     memset((void *)rv_factory(c, ftxid), 0, sizeof fu->fac[0]);       /* ours lost */
                     for (size_t k = 0; k < GZ_FUND_MAX_FACTORIES; k++)
                         if (!fu->fac[k].used) {
@@ -6703,9 +6897,26 @@ static void test_revived_round_live(void)
                                     memset(fu->fac[j].scope, 0x10 + k, 32); fu->fac[j].scope[0] = 0x6e;
                                     memset(fu->fac[j].funding.txid, 0x10 + k, 32); fu->fac[j].funding.txid[0] = 0x6f;
                                 }
+                            size_t nb0 = N[1].n_batches, x0 = c->sign->n_exposures;
+                            if (k == 0) {   /* #141, round 3: a drop with no seat open archives too, in the drop's batch */
+                                uint8_t in0k[1][36];
+                                memset(in0k[0], 0x5d, 36); in0k[0][32] = in0k[0][33] = in0k[0][34] = in0k[0][35] = 0;
+                                ex_forge(c, x0, GZ_SIGN_ROUND_ABANDONED, 0xd0, 0xd1, (const uint8_t (*)[36])in0k, 1);
+                                c->sign->exposed[x0].has_scope = 1;
+                                memset(c->sign->exposed[x0].scope, 0x10, 32); c->sign->exposed[x0].scope[0] = 0x6e;
+                                c->sign->n_exposures = x0 + 1;
+                            }
                             gz_fd_acked_arm(c);
                             ex_tip(h10++);
                             CHECK(rv_factory(c, ftxid) != NULL);                               /* a lobby dropped, ours given */
+                            if (k == 0) {
+                                uint8_t dk0[32];
+                                int one0 = 0;
+                                memset(dk0, 0xd0, 32);
+                                for (size_t b0 = nb0; b0 < N[1].n_batches; b0++)
+                                    one0 |= rv_batch_has(1, (long)b0, GZ_FUND_REC_STATUS) && rv_batch_has(1, (long)b0, GZ_SIGN_REC_EXPOSURE_ARCHIVED);
+                                CHECK(one0 && gz_sign_archived(c->sign, dk0));   /* with the funding engine's "dropped" */
+                            }
                             fu->n_watches = nw;          /* given again: its watches counted once */
                         }
                         CHECK(said(1, m10, "watch-dropped") == 41 && fu->drop_count == 42 && fu->n_drops == GZ_FUND_MAX_DROPS);

@@ -1786,8 +1786,9 @@ static gz_status_t cmd_open(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
  * `scope` is still followed for this member: an attempt of it with its partial signatures out is unresolved
  * (gz_ls_partials_out: Active, Unfinished or Complete, or an entry of no known lobby, fail closed), or one is
  * Abandoned and not yet Dead (gz_sign_lobby_abandoned), whatever the cause: a deadline passed, or the seat
- * was stale after a restore from the words (round_ended reason 12). Once every such attempt is Dead it lapses.
- * Asked only where no seat of the scope is open. */
+ * was stale after a restore from the words (round_ended reason 12). Once every such attempt is Dead, or archived
+ * when the lobby was dropped under the watch budget (gz_sign_archive_scope; #141, round 3), it lapses. Asked only
+ * where no seat of the scope is open. */
 static int closed_seat_followed(const gz_node_t *c, const uint8_t scope[32])
 {
     if (gz_ls_partials_out(c, scope) != GZ_SIGN_OUT_NONE) return 1;                     /* RULE-NODE:CLOSED_SEAT_OUT */

@@ -500,7 +500,7 @@ ack-tree-not-given	core/node/fundslot.c	in->has_tree = 1;	in->has_tree = 0;
 # re-reviews of #137, round 5: the drop (never a lobby in progress, only for a factory taken, its place given in the
 # same step), Unfinished rounds in flight, the watch_dropped notice at every start, a dropped lobby's exposures, the
 # attention list full
-alert-ends-dropped-gone	core/node/fundslot.c	if (a->state == GZ_SIGN_ROUND_ABANDONED && fd_dropped(c, a->scope)) return 0;	(void)0;
+alert-ends-dropped-gone	core/node/fundslot.c	if (a->state == GZ_SIGN_ROUND_ABANDONED && gz_sign_archived(c->sign, a->id)) return 0;	(void)0;
 ack-makes-no-room	core/node/fundslot.c	if (gz_fund_member_room(c->fund) || !gz_fund_member_victim_if(c->fund, keep, gz_fd_scope_busy, c, d.scope, &d.funding))\n        return GZ_OK;	return GZ_OK;
 drop-busy-ignored	core/node/fundslot.c	gz_fund_member_victim_if(c->fund, keep, gz_fd_scope_busy, c, d.scope, &d.funding)	gz_fund_member_victim_if(c->fund, keep, NULL, c, d.scope, &d.funding)
 drop-active-ignored	core/node/fundslot.c	c->sign->rounds[i].state == GZ_SIGN_ROUND_ACTIVE && memcmp(c->sign->rounds[i].def.outer_digest, scope, 32) == 0)	0)
@@ -509,7 +509,7 @@ drop-unknown-ignored	core/node/fundslot.c	return gz_sign_partials_out(c->sign, s
 drop-even-if-refused	core/node/fundslot.c	if (gz_fund_member_would_take(c->fund, &in) &&                                     /* RULE-NODE:DROP_ONLY_IF_TAKEN */	if (1 &&                                     /* RULE-NODE:DROP_ONLY_IF_TAKEN */
 pass-drop-even-if-refused	core/node/fundslot.c	if (gz_fund_member_would_take(c->fund, &in) &&                                    /* RULE-NODE:PASS_DROP_ONLY_IF_TAKEN */	if (1 &&                                    /* RULE-NODE:PASS_DROP_ONLY_IF_TAKEN */
 pass-drop-given-next-tip	core/node/fundslot.c	st = gz_fund_member_acked(c->fund, &in, out);   /* the place freed, taken in the same step	if (dropped) return GZ_OK;\n        st = gz_fund_member_acked(c->fund, &in, out);   /* the place freed, taken in the same step
-exposure-dropped-followed	core/node/fundslot.c	if (st == GZ_SIGN_ROUND_ABANDONED && fd_dropped(c, *r ?	if (0 && fd_dropped(c, *r ?
+exposure-dropped-followed	core/node/fundslot.c	if (st == GZ_SIGN_ROUND_ABANDONED && x->archived) return 0;	if (0 && x->archived) return 0;
 attention-full-overwrites	core/node/fundslot.c	else c->fd_att_lost++;	else memcpy(c->fd_att_round[c->fd_att_n - 1], round_id, 32);
 dropped-notice-not-at-start	core/node/view.c	st = gz_fd_dropped_view(c, out);	st = GZ_OK;
 dropped-notice-host-lost	core/node/lobbyslot.c	if (rec->type == GZ_REC_WATCH_DROPPED) gz_fd_note_watch_dropped(c, scope, rec);	(void)0;
@@ -554,3 +554,15 @@ drop-not-saved	core/signing/signing.c	    x->ticks = 0;\n    x->save_abandoned =
 drop-scope-not-called	core/node/composite.c	                if (gz_ls_stale(c, i) && c->sign_on && c->sign) gz_sign_drop_scope(c->sign, c->slots[i].scope);	                (void)0;
 # equivalent keys-before-restore: defence in depth. The restore batch is the first resume step (R_RESTORE, alone in its list), and the load gives no member key for a restored journal (KEYS_LOAD_EPOCH), so nothing asks for a member key between the load and the restore batch; program_partials_hold case 4 (case 2 before composite-p6a's lock cases) passes with it applied (agent run 46689894003). Kept so that a later resume step placed before R_RESTORE cannot be given an old epoch's key
 keys-before-restore	core/node/signslot.c	        if (c->restored && !c->resume_restore_done) return 0;	        if (0) return 0;
+# --- reviews of #141, round 2 (B R2-1, A L1): a drop under the watch budget archives the dropped lobby's Abandoned
+# attempts, per attempt, saved in the drop's batch; archived attempts are not consulted by the join's closed-seat
+# check nor by "no attempt after an abandonment" (nor followed or alerted on: exposure-dropped-followed,
+# alert-ends-dropped-gone above); an attempt made after the drop is checked as usual
+drop-archive-not-made	core/node/fundslot.c	if ((st = fd_archive_note(c, d.scope, from)) != GZ_OK) return st;	(void)from;
+drop-archive-not-run	core/node/signslot.c	if ((st = gz_fd_archive_dropped(c, out)) != GZ_OK) return st;	(void)0;
+drop-archive-not-one-batch	core/node/fundslot.c	return first < before ? gz_ls_merge_saves(c, out, first) : GZ_OK;	return GZ_OK;
+drop-archive-not-saved	core/signing/signing.c	if (rec_of(&em, &rec, GZ_SIGN_REC_EXPOSURE_ARCHIVED, &w)) emit_batch(&em, &rec, 1);	(void)rec_of(&em, &rec, GZ_SIGN_REC_EXPOSURE_ARCHIVED, &w);
+drop-archive-not-loaded	core/signing/signing.c	same(x->scope, g[0].v, 32)) x->archived = 1;	same(x->scope, g[0].v, 32)) (void)x;
+drop-archive-held-consulted	core/signing/signing.c	o->state != GZ_SIGN_ROUND_ABANDONED || archived_id(e, o->id)) continue;	o->state != GZ_SIGN_ROUND_ABANDONED) continue;
+drop-archive-exposed-consulted	core/signing/signing.c	x->state != GZ_SIGN_ROUND_ABANDONED || x->archived || (skip	x->state != GZ_SIGN_ROUND_ABANDONED || (skip
+drop-archive-any-lobby	core/signing/signing.c	if (x->archived || !x->has_scope || !same(x->scope, scope, 32) ||	if (x->archived || !x->has_scope ||

@@ -14,13 +14,14 @@
  * it is written in. The reader's tables (T_* below) take their bounds from
  * the same constants. */
 _Static_assert(GZ_SIGN_WORK_RECORDS >= GZ_SIGN_REC_PROPOSAL_MAX && GZ_SIGN_WORK_RECORDS >= GZ_SIGN_REC_EXPOSURE_MAX &&
-               GZ_SIGN_WORK_RECORDS >= GZ_SIGN_REC_SIGNED_MAX && GZ_SIGN_WORK_RECORDS >= GZ_SIGN_REC_COMPLETED_MAX,
+               GZ_SIGN_WORK_RECORDS >= GZ_SIGN_REC_SIGNED_MAX && GZ_SIGN_WORK_RECORDS >= GZ_SIGN_REC_COMPLETED_MAX &&
+               GZ_SIGN_WORK_RECORDS >= GZ_SIGN_REC_ARCHIVED_MAX,
                "a large record does not fit work_records");
 _Static_assert(GZ_SIGN_WORK_REC2 >= GZ_SIGN_REC_STARTED_MAX && GZ_SIGN_WORK_REC2 >= GZ_SIGN_REC_ACK_MAX &&
                GZ_SIGN_WORK_REC2 >= GZ_SIGN_REC_ENDED_MAX && GZ_SIGN_WORK_REC2 >= GZ_SIGN_REC_FUNDING_MAX &&
                GZ_SIGN_WORK_REC2 >= GZ_SIGN_FIELD(32u) + GZ_SIGN_FIELD(GZ_SIGN_MAX_SMALL_MSG),
                "a small record does not fit work_rec2");
-_Static_assert(GZ_SIGN_MAX_ITEMS <= GZ_RMSG_MAX_ENTRIES && GZ_SIGN_MAX_PARTICIPANTS <= 32 && GZ_SIGN_MAX_SIGNERS <= 32,
+_Static_assert(GZ_SIGN_MAX_ITEMS <= GZ_RMSG_MAX_ENTRIES && GZ_SIGN_ARCHIVE_MAX <= GZ_RMSG_MAX_ENTRIES && GZ_SIGN_MAX_PARTICIPANTS <= 32 && GZ_SIGN_MAX_SIGNERS <= 32,
                "the lists of a record or the bit masks are too small");
 
 /* ---- small helpers ---- */
@@ -704,6 +705,7 @@ static int add_exposure(gz_sign_t *e, const uint8_t txid[32], uint32_t vout, con
         e->n_exposures++;
         e->exposed[i].has_scope = 0; e->exposed[i].since_ms = 0; e->exposed[i].ack_tip = 0;
         e->exposed[i].has_ack_depth = 0; e->exposed[i].ack_depth = 0;
+        e->exposed[i].archived = 0;
     }
     memcpy(e->exposed[i].round_id, round_id, 32);
     e->exposed[i].n_fin = n_fin > GZ_SIGN_FUND_INPUTS_KEPT ? GZ_SIGN_FUND_INPUTS_KEPT : n_fin;
@@ -848,22 +850,32 @@ static int h11_refuses(gz_sign_t *e, const gz_sign_round_t *r)
     return 0;
 }
 
+/* The archive mark of a round's exposure entry (gz_sign_archive_scope); 0 if it has no entry. */
+static int archived_id(const gz_sign_t *e, const uint8_t id[32])
+{
+    for (size_t i = 0; i < e->n_exposures; i++)
+        if (same(e->exposed[i].round_id, id, 32)) return e->exposed[i].archived;
+    return 0;
+}
+
 /* safety-rule.md C7, "No attempt after an abandonment" (re-review B of #137, round 4, Blocker): 1 if an attempt
  * of lobby `scope` other than `skip`, in which this member released partial signatures, is Abandoned (its funding
  * or unfinished deadline passed, or its seat was stale after a restore from the words: gz_sign_drop_scope, reason
  * 12), held or with an exposure entry. Abandoned implies partial signatures out: an
  * attempt Aborted before them is never Abandoned. A Dead attempt has no entry (C4(d) drops it) and does not count;
- * an entry of no known lobby counts for every lobby (fail closed). Funded-but-not-live is not kept yet. */
+ * an entry of no known lobby counts for every lobby (fail closed). One archived when its lobby was dropped under
+ * the watch budget (gz_sign_archive_scope; #141, round 3) is kept, not consulted. Funded-but-not-live is not kept
+ * yet. */
 static int lobby_abandoned(const gz_sign_t *e, const uint8_t scope[32], const gz_sign_round_t *skip)
 {
     for (int i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) {
         const gz_sign_round_t *o = &e->rounds[i];
-        if (o == skip || o->state != GZ_SIGN_ROUND_ABANDONED) continue;
+        if (o == skip || o->state != GZ_SIGN_ROUND_ABANDONED || archived_id(e, o->id)) continue;   /* archived: not consulted */
         if (same(o->def.outer_digest, scope, 32)) return 1;                                  /* RULE:NO_ATTEMPT_AFTER_ABANDONED */
     }
     for (size_t i = 0; i < e->n_exposures; i++) {
         const gz_sign_exposed_t *x = &e->exposed[i];
-        if (x->state != GZ_SIGN_ROUND_ABANDONED || (skip && same(x->round_id, skip->id, 32))) continue;   /* held (Free): above */
+        if (x->state != GZ_SIGN_ROUND_ABANDONED || x->archived || (skip && same(x->round_id, skip->id, 32))) continue;   /* held (Free): above */
         if (!x->has_scope || same(x->scope, scope, 32)) return 1;                            /* RULE:NO_ATTEMPT_AFTER_ABANDONED_EXPOSED */
     }
     return 0;
@@ -2489,6 +2501,7 @@ static const gz_rmsg_field_t T_COMPLETED[] = {FX(2, 32), FV(4, GZ_RMSG_HEADER, G
                                               OV(10, GZ_RMSG_HEADER, GZ_SIGN_MAX_SMALL_MSG), OX(12, 1)};
 static const gz_rmsg_field_t T_ACK[] = {FX(2, 32), FX(4, 33), FV(6, GZ_RMSG_HEADER, GZ_SIGN_MAX_SMALL_MSG)};
 static const gz_rmsg_field_t T_ENDED[] = {FX(2, 32), FX(4, 1), FX(6, 2), OX(8, 4), FX(10, 1), OV(12, GZ_RMSG_HEADER, GZ_SIGN_MAX_SMALL_MSG)};
+static const gz_rmsg_field_t T_ARCHIVED[] = {FX(2, 32), FL(4, 32, 1, GZ_SIGN_ARCHIVE_MAX)};
 #define NFIELDS(a) (sizeof (a) / sizeof (a)[0])
 
 /* Drop every round and refused identifier held in memory (a start rebuilds
@@ -2753,6 +2766,15 @@ static int replay(gz_sign_t *e, const gz_record_t *rec, const uint8_t **pending_
         case GZ_SIGN_END_LIVE: r->state = GZ_SIGN_ROUND_LIVE; return 1;
         default: return 0;
         }
+    }
+    case GZ_SIGN_REC_EXPOSURE_ARCHIVED: {
+        /* safety-rule.md C7 "Watch budget": the attempts a drop archived. One this start holds no entry of (Dead
+         * since, or a held round of which nothing was saved) is passed over. */
+        gz_sign_exposed_t *x;
+        if (e->cfg.host || gz_rmsg_fields(b, len, T_ARCHIVED, NFIELDS(T_ARCHIVED), g, NULL) != GZ_RMSG_OK) return 0;
+        for (n = 0; n < g[1].len / 32; n++)
+            if ((x = exposed_of(e, g[1].v + 32 * n)) != NULL && x->has_scope && same(x->scope, g[0].v, 32)) x->archived = 1;
+        return 1;
     }
     default:
         return 0;
@@ -3231,6 +3253,45 @@ gz_status_t gz_sign_resolve(gz_sign_t *e, const uint8_t round_id[32], uint8_t ou
     state = outcome == GZ_SIGN_END_LIVE ? GZ_SIGN_ROUND_LIVE : outcome == GZ_SIGN_END_DEAD ? GZ_SIGN_ROUND_DEAD : GZ_SIGN_ROUND_ABANDONED;
     if (r) r->state = state; else x->state = state;
     if (state == GZ_SIGN_ROUND_DEAD) drop_exposure(e, round_id);            /* RULE:DEAD_LEAVES_C7 */
+    return GZ_OK;
+}
+
+int gz_sign_archived(const gz_sign_t *e, const uint8_t round_id[32])
+{
+    return e && round_id && archived_id(e, round_id);
+}
+
+/* safety-rule.md C7 "Watch budget" (reviews of #141, round 2: B R2-1, A L1): per attempt, never per lobby, so
+ * that an attempt of a later seat in the same lobby is followed and checked as usual. */
+gz_status_t gz_sign_archive_scope(gz_sign_t *e, const uint8_t scope[32], gz_action_list_t *out)
+{
+    size_t count, used, n = 0, pick[GZ_SIGN_ARCHIVE_MAX];
+    emit_t em;
+    gz_rmsg_wr_t w;
+    gz_record_t rec;
+    if (!e || !scope || !out || e->cfg.host) return GZ_ERR_ARGUMENT;
+    if (e->failed) return GZ_ERR_FAILED;
+    for (size_t i = 0; i < e->n_exposures; i++) {
+        const gz_sign_exposed_t *x = &e->exposed[i];
+        const gz_sign_round_t *r = x->state == GZ_SIGN_ROUND_FREE ? find(e, x->round_id) : NULL;
+        if (x->archived || !x->has_scope || !same(x->scope, scope, 32) ||
+            (r ? r->state : x->state) != GZ_SIGN_ROUND_ABANDONED) continue;
+        if (n == GZ_SIGN_ARCHIVE_MAX) {   /* past C7's 16 creations of a lobby: none archived, the lobby stays refused */
+            e->counters[GZ_SIGN_COUNT_IGNORED]++;
+            return GZ_OK;
+        }
+        memcpy(e->scratch + 32 * n, x->round_id, 32);
+        pick[n++] = i;
+    }
+    if (!n) return GZ_OK;
+    count = out->count; used = out->used;
+    em.out = out; em.st = GZ_OK; em.e = e;
+    gz_rmsg_wr_init(&w, e->work_records, sizeof e->work_records);
+    gz_rmsg_put(&w, 2, scope, 32);
+    gz_rmsg_put(&w, 4, e->scratch, 32 * n);
+    if (rec_of(&em, &rec, GZ_SIGN_REC_EXPOSURE_ARCHIVED, &w)) emit_batch(&em, &rec, 1);
+    if (em.st != GZ_OK) { out->count = count; out->used = used; return fail_engine(e, em.st); }
+    for (size_t k = 0; k < n; k++) e->exposed[pick[k]].archived = 1;
     return GZ_OK;
 }
 

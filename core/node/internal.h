@@ -40,6 +40,9 @@
  * of the newest. */
 #define GZ_NODE_FD_RECENT 3
 #define GZ_NODE_FD_WD_ID "att_watch_dropped"
+/* The lobbies dropped under the watch budget in the bracket under way whose attempts the signing engine archives
+ * after the call (fundslot.c, gz_fd_archive_dropped): at most one a factory given, a few in all. */
+#define GZ_NODE_FD_ARCH 4
 /* The funding engine's step in the composite (8.3), derived for the pass's worst tip (re-reviews of #137, round 6, B-N3):
  * the engine's own step on that tip (GZ_FUND_MAX_STEP_ACTIONS), the round given the place (GZ_FUND_GIVE_ACTIONS), the
  * lobby dropped whole for it (GZ_FUND_DROP_LOBBY_ACTIONS), the drop's line and notice (2), and the pass's own line and
@@ -690,6 +693,8 @@ struct gz_node {
     uint64_t fd_att_lost;           /* items raised with the list full: not remembered (RULE-NODE:ATTENTION_FULL_KEPT) */
     struct { int used, has_hk; uint64_t seq, at_ms; uint8_t scope[32], host_key[33]; } fd_wd[GZ_NODE_FD_WD];   /* drops' host keys and times */
     uint64_t fd_wd_seq;
+    struct { uint8_t scope[32]; size_t from; } fd_arch[GZ_NODE_FD_ARCH];   /* drops to archive, and where each began */
+    size_t fd_arch_n;
     int fd_released[GZ_NODE_MAX_SLOTS]; /* host: the slot's last attempt released a partial signature (H11) */
     gz_rmsg_propose_t fd_prop;      /* a saved proposal read again (record 18) */
     uint32_t sg_touched;            /* slots an outcome reached in the signing call under way */
@@ -923,6 +928,9 @@ void gz_fd_acked_arm(gz_node_t *c);
 int gz_fd_scope_busy(void *ctx, const uint8_t scope[32]);
 /* 1 if the signing engine still holds a round or an exposure entry of lobby `scope`: its drop stays in the cache. */
 int gz_fd_drop_needed(void *ctx, const uint8_t scope[32]);
+/* After a signing or funding call: the signing engine archives the Abandoned attempts of each lobby the call dropped
+ * under the watch budget, saved in the drop's batch (safety-rule.md C7 "Watch budget"). */
+gz_status_t gz_fd_archive_dropped(gz_node_t *c, gz_action_list_t *out);
 /* A watch_dropped record read at a start (lobbyslot.c): its host key and time, for the notice raised again. */
 void gz_fd_note_watch_dropped(gz_node_t *c, const uint8_t scope[32], const gz_record_t *rec);
 /* At the end of every start: the watch_dropped notice of every lobby dropped, raised again (view.c). */

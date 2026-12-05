@@ -419,6 +419,9 @@ gz_status_t gz_sg_after(gz_node_t *c, gz_action_list_t *out)
         c->sign->acked_unreported = 0;
         if (c->fund_on) gz_fd_acked_arm(c);                                             /* RULE-NODE:ARM_SWALLOWED_FUNDING */
     }
+    /* a drop under the watch budget in this call: its attempts archived, in the drop's batch, before the slots'
+     * ends (fundslot.c) */
+    if ((st = gz_fd_archive_dropped(c, out)) != GZ_OK) return st;
     for (int i = 0; i < GZ_NODE_MAX_SLOTS && st == GZ_OK; i++)
         if (c->sg_touched >> i & 1u) st = gz_ls_after(c, i, out);
     c->sg_touched = 0;
