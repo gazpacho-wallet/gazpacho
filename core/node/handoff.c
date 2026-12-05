@@ -12,7 +12,7 @@
  * engine it targets has returned. When the bracket closes, postprocess():
  *   - rewrites the timer ids of each engine (timers.c) and refuses an id at
  *     or above 2^32 (GZ_ERR_BUG);
- *   - refuses a BROADCAST from any engine but funding (GZ_ERR_BUG);
+ *   - refuses a BROADCAST or BROADCAST_PACKAGE from any engine but funding (GZ_ERR_BUG);
  *   - keeps the watch registry and raises a repeated watch to the largest depth (watches.c);
  *   - notes the seats a slot's engine marks (SET_SEATED), and seats or
  *     unseats the key's connection (nodepart.c);
@@ -390,7 +390,7 @@ gz_status_t gz_c_postprocess(gz_node_t *c, size_t from, int merge_all, gz_action
                                                          a->kind == GZ_ACTION_SET_TIMER))
                     return gz_c_bug(c, eng); /* over its timer budget (7.1) */
             }
-        } else if (a->kind == GZ_ACTION_BROADCAST) {
+        } else if (a->kind == GZ_ACTION_BROADCAST || a->kind == GZ_ACTION_BROADCAST_PACKAGE) {
             if (gz_c_area(c, eng) != GZ_AREA_FUNDING) return gz_c_bug(c, eng); /* 14.2, A11 */
         } else if (a->kind == GZ_ACTION_WATCH_TX || a->kind == GZ_ACTION_WATCH_OUTPOINT) {
             if (gz_watch_note(c, a, eng) < 0) return gz_c_bug(c, eng);   /* every request issued (7.2) */

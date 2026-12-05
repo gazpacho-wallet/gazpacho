@@ -630,6 +630,17 @@ gz_status_t gz_ls_load_opened(gz_node_t *c, const gz_record_t *rec)
         c->np.skipped_slots++;
         return GZ_OK;
     }
+    /* BD2 (messages.md 6.4; review A of #115, H1): a member slot of an epoch other than the journal's final
+     * one, or any member slot of a restored journal (its restore batch draws a new epoch), is stale. It is
+     * left out here, before its engine is made: nothing is derived for it, not even its contribution public
+     * key, at this start or any later one. Its Lobby records are nobody's; the person is told at its resume
+     * step, and its rounds are dropped from the signing engine before that resumes (composite.c, R_SIGN). */
+    if (!s->host && (c->restored || s->key_epoch != c->load_epoch)) {                   /* RULE-NODE:STALE_AT_LOAD */
+        s->state = SLOT_LEFT_OUT;
+        s->stale = 1;
+        c->np.skipped_slots++;
+        return GZ_OK;
+    }
     /* Keys the port cannot give now (a locked seed, a signer away, an epoch
      * this wallet cannot derive): a placeholder that keeps the slot's place
      * and scope. Its Lobby records are nobody's this run; the person is told
@@ -662,6 +673,8 @@ gz_status_t gz_ls_load_closed(gz_node_t *c, const gz_record_t *rec)
         if (s->host)
             ended_add(c, s->scope, state.data[0], gz_get_u16(reason.data), s->end_cancel, s->have_end ? s->end_cancel_len : 0);
         gz_sg_keyed_add(c, s);   /* its rounds may still need its keys across this start (2.5) */
+        /* A slot left out at its slot_opened (a stale seat closed by a rejoin) no longer counts as left out. */
+        if (s->state == SLOT_LEFT_OUT && c->np.skipped_slots) c->np.skipped_slots--;
         memset(s, 0, sizeof *s); /* Free: Closing is derived (the signing engine keeps what its rounds need) */
         return GZ_OK;
     }
@@ -1101,29 +1114,13 @@ gz_status_t gz_ls_left_out_note(gz_node_t *c, int i, gz_action_list_t *out)
     return gz_c_node_bracket_end(c, out);
 }
 
-/* BD2 (messages.md 6.4; review A of PR 95, M1): a member slot whose saved epoch is not the node's current
- * one (a restore from the words since its pair was chosen) is stale. */
+/* BD2 (messages.md 6.4; review A of PR 95, M1): a member slot left out at load as stale (gz_ls_load_opened):
+ * its rounds are dropped from the signing engine before that resumes. Joining the lobby again makes a new
+ * slot with a new pair of the current epoch (cmd_join), which closes this one. */
 int gz_ls_stale(const gz_node_t *c, int i)
 {
     const slot_t *s = &c->slots[i];
-    return s->kind == SLOT_KIND_LOBBY && s->state == SLOT_OPEN && !s->host &&
-           s->key_epoch != (c->np.have_epoch ? c->np.epoch : 0);
-}
-
-/* A stale seat at its resume step: never resumed. Its engine is dropped before it connects, derives a
- * factory key or sends anything (leave included); the slot is left out, keeping its scope, and the person
- * is told. Joining the lobby again makes a new slot with a new pair of the current epoch (cmd_join), which
- * closes this one. */
-gz_status_t gz_ls_stale_out(gz_node_t *c, int i, gz_action_list_t *out)
-{
-    slot_t *s = &c->slots[i];
-    gate_close(c, s);
-    memset(&s->lobby, 0, sizeof s->lobby);
-    s->state = SLOT_LEFT_OUT;
-    s->stale = 1;
-    c->np.skipped_slots++;
-    (void)out;                                        /* the person is told at the slot's own resume step */
-    return GZ_OK;
+    return s->kind == SLOT_KIND_LOBBY && s->state == SLOT_LEFT_OUT && s->stale;
 }
 
 /* The stale slot `i` ends as the person joins its lobby again: slot_closed (state 6, Cancelled for this

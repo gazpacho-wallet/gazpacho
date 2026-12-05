@@ -117,6 +117,7 @@
 #define GZ_TE_CMD_TWO_SAVES      0x7e0eu
 #define GZ_TE_CMD_SEND_RESERVED  0x7e0fu
 #define GZ_TE_CMD_UNWATCH        0x7e10u /* 12 txid, 14 vout (u32), 16 is_tx (u8): release a watch */
+#define GZ_TE_CMD_BROADCAST_PACKAGE 0x7e11u /* a package of two fixed byte strings (the composite refuses it) */
 #define GZ_TE_CMD_SLOT_OPEN      0x7e80u
 #define GZ_TE_CMD_SLOT_CLOSE     0x7e81u
 #define GZ_TE_CMD_SLOT_SEAT      0x7e82u

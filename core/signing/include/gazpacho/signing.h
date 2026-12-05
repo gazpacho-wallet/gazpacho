@@ -231,8 +231,9 @@ enum {
     GZ_SIGN_WHY_CANCELLED,          /* host: the lobby was cancelled with the round in flight */
     GZ_SIGN_WHY_MEMBER_LEFT,        /* host: a chosen member left while it still owed its part */
     GZ_SIGN_WHY_H11,                /* member: a next attempt's funding spends no input of an unresolved one's (H11) */
-    GZ_SIGN_WHY_WATCH_BUDGET        /* member: the watch budget (safety-rule.md C7): an earlier attempt of the lobby is
+    GZ_SIGN_WHY_WATCH_BUDGET,       /* member: the watch budget (safety-rule.md C7): an earlier attempt of the lobby is
                                      * Abandoned, or no place to follow the factory (reason 129) */
+    GZ_SIGN_WHY_STALE_EPOCH         /* member: the seat's epoch was replaced by a restore (BD2): Abandoned */
 };
 /* The messages.md 7.9 reason a party sends for `why` (`built` is the
  * builder's own reason, used for GZ_SIGN_WHY_BUILD). */
@@ -355,6 +356,7 @@ typedef struct {
     /* No purpose is kept: every round is a creation in Slice 1 (load_round refuses others), so H11 treats
      * every unresolved entry as a creation attempt. TODO when rounds of other purposes arrive: save the
      * purpose in the exposure record and check H11 against creation entries only. */
+    uint8_t save_abandoned;         /* made Abandoned by gz_sign_drop_scope: its round_ended is saved at the resume */
 } gz_sign_exposed_t;
 
 /* Host only: the next attempt after a failed one. `blamed` (bit i =
@@ -481,7 +483,6 @@ struct gz_sign_round {
     uint8_t fin[GZ_SIGN_FUND_INPUTS_KEPT][36];
     uint8_t proposal_saved;         /* round_proposal is in the journal */
     uint16_t attempt;               /* record 7, for round_started */
-    uint8_t old_epoch;              /* member: started with a key of an earlier epoch (S5): kept refused, never resumed */
     uint32_t ack_tip;               /* member: its tip when it acked (round_completed field 8) */
     uint8_t has_ack_depth;          /* member: a depth was saved with its ack (round_completed field 12); 0: none,
                                        and the node fails closed (fundslot.c) */
@@ -664,7 +665,8 @@ gz_status_t gz_sign_member_left(gz_sign_t *e, const uint8_t scope[32], const uin
 void gz_sign_forget_scope(gz_sign_t *e, const uint8_t scope[32]);
 /* Member, at a start before gz_sign_resume: every round of `scope` is dropped from memory, its secrets
  * wiped, with nothing sent or saved: the scope's seat is of an older epoch (BD2, messages.md 6.4), so
- * nothing may be derived, made or sent for it again. The exposure records stay. */
+ * nothing may be derived, made or sent for it again. Their exposure records stay, Abandoned (with those of
+ * the scope's rounds that had already left memory unresolved), so that nothing waits on them. */
 void gz_sign_drop_scope(gz_sign_t *e, const uint8_t scope[32]);
 /* At a start, after gz_sign_resume: forget the kept host rounds of every scope `keep` says is gone
  * (review A of PR 52, L3: a scope whose Closing ended before the restart is otherwise kept again, and

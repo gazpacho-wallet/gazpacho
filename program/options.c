@@ -165,6 +165,7 @@ void gzp_usage(void)
         "  --test-power-cut-at K         the same, what a power cut loses dropped first\n"
         "  --test-append-batch HEX       save one batch of records (type, length, bytes ...), then stop\n"
         "  --test-drop-kind K            drop every received message of kind K\n"
+        "  --test-log-sends 1            log every message sent and every key derived under an epoch\n"
         "  --test-lock-after-drop        lock once after the first dropped message, then unlock again\n"
         "  --test-lock-after-command N   lock once after the N-th command answered 200, then unlock again\n"
         "  --test-commands               read test commands from standard input\n"
@@ -382,6 +383,7 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         else if (!strcmp(a, "--test-engines")) { ok = num(val, 0, 2, &v); o->test_engines = (int)v; }
         else if (!strcmp(a, "--test-max-conns")) { ok = num(val, 1, 64, &v); o->test_max_conns = (int)v; }
         else if (!strcmp(a, "--test-drop-kind")) { ok = num(val, 1, 65535, &v); o->test_drop_kind = (int)v; }
+        else if (!strcmp(a, "--test-log-sends")) { ok = num(val, 0, 1, &v); o->test_log_sends = (int)v; }
         else if (!strcmp(a, "--test-funds")) {
             if (!strcmp(val, "ok")) o->test_funds = 0;
             else if (!strcmp(val, "short")) o->test_funds = 1;

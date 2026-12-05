@@ -4820,6 +4820,9 @@ static void test_k1_stale_epoch(void)
     /* no factory key under e0, and nothing signed (the contribution key's public key is still read back at
      * load, to check seat_key's binding, before the epoch is known to be old) */
     CHECK(left_out(1, &t) && pubs_at(1, pub0, e0, left_out(1, &t)->key_index + 1) == 0 && SIGNS[1] == signs0);
+    /* not even its contribution public key: a member slot of a restored journal is stale before its engine
+     * is made (review A of #115, H1) */
+    CHECK(left_out(1, &t) && pubs_at(1, pub0, e0, left_out(1, &t)->key_index) == 0);
     /* leave: nothing is sent for the stale seat */
     sent0 = NSENT;
     CHECK(scope_cmd(1, GZ_CMD_LOBBY_LEAVE, &t, 0) != 200);
@@ -5181,9 +5184,144 @@ static void test_k1_stale_keys(void)
     CHECK(gz_sg_keys(N[1].n, u.scope, NULL, NULL, &kc) == 0);         /* the ended lobby's entry: old epoch, none */
     CHECK(secrets_at(1, sec0, e0) == 0);                              /* nothing derived under the old epoch */
     CHECK(!gz_sign_holds_scope(N[1].n->sign, t.scope));
+    /* The rule while a journal loads (review B of #115, 1: an ended lobby's entry is not a slot, so it is not
+     * left out at load; only the key rule refuses it). The hook is asked as during the load: for a restored
+     * journal, no member key at all, not even of the journal's final epoch (e0 here). */
+    N[1].n->loaded = 0;
+    CHECK(gz_sg_keys(N[1].n, u.scope, NULL, NULL, &kc) == 0);
+    N[1].n->loaded = 1;
+    /* in the same restored run, once the restore batch has run, the person's new slot (a rejoin, the new
+     * epoch) is given its keys: the rule refuses the old epoch, not the run (review B of #115) */
+    CHECK(member_join(1, &t) == 200);
+    w_run(3000, 100);
+    CHECK(slot(1, &t) && slot(1, &t)->key_epoch == N[1].n->np.epoch && member_ready(1, &t) == 1);
+    CHECK(gz_sg_keys(N[1].n, t.scope, d, &f, &kc) == 1);
+    /* An ordinary start after the restore (review A of #115, H1): while the journal loads, its walk replays
+     * the old records before the restore batch's key_epoch, so the node's epoch is still e0 for them; only
+     * the journal's final epoch counts. The ended lobby's entry (e0) gets none; the new slot (the final
+     * epoch) gets its keys. */
+    uint32_t e1 = N[1].n->np.epoch;
+    CHECK(w_restart(1) == GZ_OK && N[1].n->np.epoch == e1 && N[1].n->load_epoch == e1);
+    N[1].n->loaded = 0;
+    CHECK(gz_sg_keys(N[1].n, u.scope, NULL, NULL, &kc) == 0);
+    CHECK(gz_sg_keys(N[1].n, t.scope, NULL, NULL, &kc) == 1);
+    N[1].n->loaded = 1;
+    CHECK(secrets_at(1, sec0, e0) == 0);
     no_errors(1);
     w_free(1);
 }
+
+/* Review B of #98, Low, and reviews A and B of #115 (M2, L1): dropping a stale seat's scope
+ * (gz_sign_drop_scope, before the signing resume).
+ * - A round of the scope held in memory is freed. Its exposure becomes Abandoned if the round was
+ *   unresolved and running (Active or Unfinished); otherwise it keeps the round's own state (Complete,
+ *   Live, Dead), as any round leaving memory does.
+ * - An exposure of the scope whose round had already left memory becomes Abandoned if it was Active or
+ *   Unfinished. A Complete one stays Complete, so C11's funding deadline still watches it.
+ * - Every exposure made Abandoned starts its ticks again. One with no scope known is untouched (fail
+ *   closed), and so is another scope's round. */
+static void test_k1_drop_scope(void)
+{
+    terms_t t;
+    uint8_t other[32];
+    static const uint8_t held_state[5] = {GZ_SIGN_ROUND_ACTIVE, GZ_SIGN_ROUND_UNFINISHED, GZ_SIGN_ROUND_COMPLETE,
+                                          GZ_SIGN_ROUND_LIVE, GZ_SIGN_ROUND_DEAD};
+    static const uint8_t held_want[5] = {GZ_SIGN_ROUND_ABANDONED, GZ_SIGN_ROUND_ABANDONED, GZ_SIGN_ROUND_COMPLETE,
+                                         GZ_SIGN_ROUND_LIVE, GZ_SIGN_ROUND_DEAD};
+    static const uint8_t gone_state[4] = {GZ_SIGN_ROUND_UNFINISHED, GZ_SIGN_ROUND_ACTIVE, GZ_SIGN_ROUND_COMPLETE,
+                                          GZ_SIGN_ROUND_UNFINISHED};
+    static const uint8_t gone_want[4] = {GZ_SIGN_ROUND_ABANDONED, GZ_SIGN_ROUND_ABANDONED, GZ_SIGN_ROUND_COMPLETE,
+                                         GZ_SIGN_ROUND_UNFINISHED};
+    w_reset();
+    w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    w_node_engine(1, 1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    for (int n = 0; n <= 1; n++) CHECK(w_start(n) == GZ_OK);
+    make_terms(&t, 4, 3, 3170);
+    CHECK(host_open(&t, 0) == 200 && member_join(1, &t) == 200);
+    w_run(3000, 100);
+    gz_node_t *c = N[1].n;
+    CHECK(c->sign_on && c->sign && slot(1, &t));
+    if (!c->sign) { w_free(1); return; }
+    memset(other, 0x6c, 32);
+    size_t n0 = c->sign->n_exposures;
+    CHECK(n0 + 9 < GZ_SIGN_MAX_EXPOSURES && GZ_SIGN_MAX_ROUNDS >= 6);
+    if (n0 + 9 >= GZ_SIGN_MAX_EXPOSURES || GZ_SIGN_MAX_ROUNDS < 6) { w_free(1); return; }
+    gz_sign_exposed_t *x = &c->sign->exposed[n0];
+    memset(&c->sign->exposures[n0], 0, 9 * sizeof c->sign->exposures[n0]);
+    memset(x, 0, 9 * sizeof *x);
+    /* five rounds of the scope in memory, one of another scope; each with its exposure entry (held) */
+    for (int k = 0; k < 5; k++) {
+        gz_sign_round_t *r = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 1 - k];
+        CHECK(r->state == GZ_SIGN_ROUND_FREE);
+        memset(r, 0, sizeof *r);
+        r->state = held_state[k]; r->ever_partial = 1; r->id[0] = (uint8_t)(0xd0 + k);
+        memcpy(r->def.outer_digest, t.scope, 32);
+        x[k].round_id[0] = (uint8_t)(0xd0 + k); x[k].state = GZ_SIGN_ROUND_FREE; x[k].ticks = 7;
+        /* The held Active and Unfinished rounds' exposures have no scope known: the round itself names its
+         * scope, so the first loop abandons them; the second loop (by the exposure's scope) never would
+         * (kills drop-held-not-active and drop-held-not-unfinished, which keep them Unfinished). */
+        x[k].has_scope = k >= 2; memcpy(x[k].scope, t.scope, 32);
+    }
+    gz_sign_round_t *o = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 6];
+    memset(o, 0, sizeof *o);
+    o->state = GZ_SIGN_ROUND_ACTIVE; o->ever_partial = 1; o->id[0] = 0xdf;
+    memcpy(o->def.outer_digest, other, 32);
+    /* four exposures of rounds that had left memory: Unfinished, Active, Complete, and one with no scope known */
+    for (int k = 0; k < 4; k++) {
+        gz_sign_exposed_t *y = &x[5 + k];
+        y->round_id[0] = (uint8_t)(0xe0 + k); y->state = gone_state[k]; y->ticks = 7;
+        y->has_scope = k < 3; memcpy(y->scope, t.scope, 32);
+    }
+    c->sign->n_exposures = n0 + 9;
+    CHECK(gz_ls_partials_out(c, t.scope) != GZ_SIGN_OUT_NONE);
+    gz_sign_drop_scope(c->sign, t.scope);
+    for (int k = 0; k < 5; k++) {
+        CHECK(c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 1 - k].state == GZ_SIGN_ROUND_FREE);
+        CHECK(x[k].state == held_want[k]);
+        if (x[k].state != held_want[k]) printf("  drop_scope: held round %d: exposure state %d\n", k, (int)x[k].state);
+    }
+    for (int k = 0; k < 4; k++) {
+        CHECK(x[5 + k].state == gone_want[k]);
+        if (x[5 + k].state != gone_want[k]) printf("  drop_scope: gone round %d: exposure state %d\n", k, (int)x[5 + k].state);
+    }
+    for (int k = 0; k < 9; k++)
+        if (x[k].state == GZ_SIGN_ROUND_ABANDONED) CHECK(x[k].ticks == 0);   /* its deadline counts from now */
+    CHECK(o->state == GZ_SIGN_ROUND_ACTIVE);                                  /* the other scope's stays */
+    CHECK(!gz_sign_holds_scope(c->sign, t.scope));
+    /* the Complete ones stay unresolved (C11 watches them); with them gone too, nothing of the scope is out */
+    CHECK(gz_ls_partials_out(c, t.scope) != GZ_SIGN_OUT_NONE);
+    x[2].state = GZ_SIGN_ROUND_ABANDONED; x[7].state = GZ_SIGN_ROUND_ABANDONED; x[8].state = GZ_SIGN_ROUND_ABANDONED;
+    CHECK(gz_ls_partials_out(c, t.scope) == GZ_SIGN_OUT_NONE);
+    memset(o, 0, sizeof *o);
+    memset(x, 0, 9 * sizeof *x);
+    c->sign->n_exposures = n0;
+    no_errors(1);
+    w_free(1);
+}
+
+/* Review B of #115: a host's keys are not of the member's epoch rule. Restored from its words, a host's open
+ * lobby still has its factory key (the rule is the member's: its seat is the one a restore loses). */
+static void test_k1_host_keys_after_restore(void)
+{
+    terms_t t;
+    uint8_t d[32];
+    secp256k1_keypair f;
+    w_reset();
+    w_node_engine(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    CHECK(w_start(0) == GZ_OK);
+    make_terms(&t, 4, 3, 3180);
+    CHECK(host_open(&t, 0) == 200 && slot(0, &t));
+    gz_terms_current_digest(t.current, t.cn, d);
+    CHECK(gz_sg_keys(N[0].n, t.scope, d, &f, NULL) == 1);            /* the control */
+    uint32_t e0 = N[0].n->np.epoch;
+    N[0].restored = 1;
+    CHECK(w_restart(0) == GZ_OK);
+    N[0].restored = 0;
+    CHECK(N[0].n->np.epoch != e0 && slot(0, &t) != NULL);
+    CHECK(gz_sg_keys(N[0].n, t.scope, d, &f, NULL) == 1);
+    w_free(0);
+}
+
 
 /* The real engine's begin at the host refuses with no chain tip (review of
  * #89, L1; kills sg-begin-no-tip). The host runs the signing engine itself
@@ -7008,5 +7146,7 @@ int main(int argc, char **argv)
     test_k1_host_factory_index();
     test_k1_bd5_unready();
     test_k1_stale_keys();
+    test_k1_drop_scope();
+    test_k1_host_keys_after_restore();
     return check_done();
 }
