@@ -64,6 +64,7 @@
     needs_invitation: "This lobby needs an invitation.",
     host_unreachable: "The host is not answering. Nothing was joined.",
     lobby_full: "Every seat in this lobby is taken.",
+    closed_seat_followed: "Your wallet is still watching an earlier seat of yours in this lobby, one you left or lost when the wallet was restored. You can join again once that earlier attempt has ended for good. Nothing was joined.",
     host_avoided: "This host is on your list of hosts to avoid.",
     not_joined: "You are not in this lobby.",
     too_late: "Too late: signing has begun. Signatures already sent cannot be called back.",

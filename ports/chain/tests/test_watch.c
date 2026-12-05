@@ -865,6 +865,17 @@ static void test_synced(test_state *T) {
   both(&f, SIM_A, SIM_H0 + 9);
   SEQ(go(&f), "tip 1009 | confirmed T n=5 at a5 buried | synced T | tip-synced 1009");
   SEQ(go(&f), "");   /* once per tip */
+  /* L9 of the review of #104: a watch's tag, set right after it, is stamped
+   * on its SYNCED; set again, the tag is that of the new setting. */
+  CHECK(gz_watch_tx(f.e, TXID(&f, SIM_T), 0, 0) == GZ_CHAINW_OK);
+  gz_watch_tag(f.e, true, TXID(&f, SIM_T), 0, 41);
+  SEQ(go(&f), "confirmed T n=5 at a5 buried | synced T tag=41");
+  CHECK(gz_watch_tx(f.e, TXID(&f, SIM_T), 0, 0) == GZ_CHAINW_OK);
+  gz_watch_tag(f.e, true, TXID(&f, SIM_T), 0, 42);
+  SEQ(go(&f), "confirmed T n=5 at a5 buried | synced T tag=42");
+  CHECK(gz_watch_tx(f.e, TXID(&f, SIM_T), 0, 0) == GZ_CHAINW_OK);   /* set again untagged: 0 */
+  SEQ(go(&f), "confirmed T n=5 at a5 buried | synced T");
+  gz_watch_tag(f.e, true, TXID(&f, SIM_T), 1, 43);                 /* no such watch: nothing */
   CHECK(gz_watch_tx(f.e, TXID(&f, SIM_T), 7, 0) == GZ_CHAINW_OK);
   SEQ(go(&f), "confirmed T n=5 at a5 | synced T");
   both(&f, SIM_A, SIM_H0 + 10);

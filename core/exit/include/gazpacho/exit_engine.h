@@ -245,7 +245,9 @@ typedef struct {
         uint8_t state;                         /* journaled: 0, SENT, CONFIRMED or BURIED */
         uint8_t late;                          /* exit_step_late noted this incarnation */
         uint8_t held;                          /* exit_step_held_back noted this incarnation */
-        uint32_t refused;                      /* broadcasts refused this incarnation */
+        uint32_t refused;                      /* tips with a refused broadcast, this incarnation */
+        uint32_t refused_tip;                  /* the tip of the last one counted */
+        int refused_tip_known;
         int bcast_known;
         uint32_t last_bcast;                   /* the tip it was last broadcast at */
     } st[GZ_XE_MAX_STEPS];

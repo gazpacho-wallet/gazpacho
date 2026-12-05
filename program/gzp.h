@@ -89,6 +89,7 @@ typedef struct {
     int test_lock_after_command;   /* lock once after the N-th command answered 200, then unlock again */
     int test_lock_after_drop;      /* lock once after the first dropped message, then unlock again */
     int test_drop_kind;            /* drop received messages of this kind (0: none) */
+    int test_log_sends;            /* log every send and every secret the key port gives (tests only) */
     int test_commands;             /* read test commands from standard input */
     int test_big_reply;            /* pad every test reply with this many bytes */
     int test_crash_after_save;     /* exit once the K-th batch is durable, before the rest of its list */

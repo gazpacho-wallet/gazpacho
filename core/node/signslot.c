@@ -164,10 +164,21 @@ int gz_sg_keys(void *ctx, const uint8_t scope[32], const uint8_t *terms_digest, 
     int host, slot, ok = 1;
     if (!sg_scope_keys(c, scope, &host, &epoch, &index, &slot)) return 0;
     if (host != (c->cfg.host != 0)) return 0;
-    /* BD2 (review A of #98, M1): a member's keys of an older epoch than the node's current one are never
-     * given, for a slot or an ended lobby's entry alike: nothing is derived under a saved epoch that a
-     * restore has replaced. (The restore batch runs before the signing engine resumes.) */
-    if (!host && epoch != (c->np.have_epoch ? c->np.epoch : 0)) return 0;                /* RULE-NODE:KEYS_CURRENT_EPOCH */
+    /* BD2 (review A of #98, M1; review A of #115, H1): a member's keys of an older epoch than the node's are
+     * never given, for a slot or an ended lobby's entry alike: nothing is derived under a saved epoch that a
+     * restore has replaced. The host's are not of this rule (its key is its long-term one). */
+    if (!host) {
+        if (!c->loaded) {
+            /* While the journal loads, the node's epoch is the one of the records walked so far, which a later
+             * restore batch has replaced: only the journal's final epoch counts (found before the walk), and
+             * a restored journal's keys are all of an epoch its restore batch, not yet run, replaces. */
+            if (c->restored || epoch != c->load_epoch) return 0;                       /* RULE-NODE:KEYS_LOAD_EPOCH */
+        } else if (epoch != (c->np.have_epoch ? c->np.epoch : 0)) {
+            return 0;                                                                  /* RULE-NODE:KEYS_CURRENT_EPOCH */
+        }
+        /* ... and none before the restore batch has drawn the new epoch. */
+        if (c->restored && !c->resume_restore_done) return 0;                          /* RULE-NODE:KEYS_NOT_BEFORE_RESTORE */
+    }
     if (kc) {
         /* the host's long-term key, or the member's contribution key of the lobby */
         int got = host ? (c->cfg.keys.host_secret && c->cfg.keys.host_secret(c->cfg.keys.ctx, sec) == 1)
