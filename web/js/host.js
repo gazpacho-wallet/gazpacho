@@ -2,11 +2,47 @@
 /* Hosting: always available, never a mode. Write terms with a live preview,
    open the lobby (the passphrase in the request), follow it, start it early,
    cancel it, remove a seat. Funding is published by the program itself.
-   Calls: GET /host/lobbies, GET /wallet, POST /host/preview, POST /host/lobbies,
+   Calls: GET /host/lobbies, GET /wallet, POST /wallet/address, POST /wallet/refresh,
+   POST /host/preview, POST /host/lobbies,
    GET /host/lobbies/{id}, POST …/start, POST …/cancel, DELETE …/seats/{seat}. */
 (function () {
   "use strict";
   var gz = window.gz, u = gz.util, h = u.h, W = gz.words, ui = gz.ui, api = gz.api;
+
+  /* The address last shown here, kept across live redraws: a new one only when asked for. */
+  var hostAddress = null;
+
+  function coinsCard(w) {
+    var msg = h("div", { id: "host-coins-msg" }), addr = h("div", { id: "host-address" });
+    function show(a) {
+      u.clear(addr);
+      u.add(addr, [h("pre", { class: "addr" }, a), h("p", { class: "small mute" }, "A new address each time you ask. Send only Signet test coins to it.")]);
+    }
+    if (hostAddress) show(hostAddress);
+    var get = ui.button("Show an address to receive coins", function () {
+      var b = this;
+      ui.run(b, msg, function () {
+        return api.call("POST", "/wallet/address", {}).then(function (r) { hostAddress = r.address; show(r.address); });
+      });
+    });
+    get.id = "host-address-get";
+    var again = ui.button("Check again", function () {
+      var b = this;
+      ui.run(b, msg, function () {
+        /* the program reads its coins again; the figures come with the next redraw */
+        return api.call("POST", "/wallet/refresh", {}).then(function () {
+          return new Promise(function (ok) { setTimeout(ok, 2000); });
+        }).then(function () { gz.app.redraw(); });
+      });
+    });
+    again.id = "check-again";
+    return h("section", { class: "card", id: "host-coins", "data-free-sat": String(w.free_sat || 0) }, h("h2", {}, "Coins for hosting"), ui.facts([
+      ["On chain and free", u.sats(w.free_sat)],
+      ["Set aside for lobbies you host", u.sats(w.set_aside_sat), "Free again if the lobby is cancelled."]
+    ]), w.chain_view === "in_doubt" ? ui.notice("warn", "These figures may be old.", "The chain view is in doubt.") : null,
+    h("p", { class: "small mute" }, "To host you need test coins in this wallet. New coins show after a new block, or when you check again."),
+    addr, msg, ui.actions(get, again));
+  }
 
   gz.screens.host = {
     title: "Hosting", nav: "host", topics: ["host_lobby", "status", "wallet"],
@@ -21,11 +57,7 @@
         return h("div", {},
           h("h1", {}, "Hosting"),
           h("p", { class: "lead" }, "Every wallet can host. You write the terms, members join, and you fund the factory; members bring no coins. Hosting needs the app to stay open until the factory is live."),
-          h("section", { class: "card" }, h("h2", {}, "Coins for hosting"), ui.facts([
-            ["On chain and free", u.sats(w.free_sat)],
-            ["Set aside for lobbies you host", u.sats(w.set_aside_sat), "Free again if the lobby is cancelled."]
-          ]), w.chain_view === "in_doubt" ? ui.notice("warn", "These figures may be old.", "The chain view is in doubt.") : null,
-          h("p", { class: "small mute" }, "To host you need test coins in this wallet. ", h("a", { href: "#/settings" }, "Show an address to receive them"), ".")),
+          coinsCard(w),
           h("section", { class: "card" }, h("h2", {}, "My lobbies"),
             lobbies.length ? ul : h("p", { class: "mute" }, "You host no lobby yet."),
             ui.actions(h("a", { class: "btn primary", href: "#/host/new", id: "write-terms" }, "Write terms for a lobby"))));
@@ -38,7 +70,7 @@
   var openRid = {};          /* request id per previewed draft (7.4) */
 
   function defaults() {
-    return { name: "", description: "", target: 4, minimum: 3, hours: 6, channel_sat: 500000, lifetime_blocks: 4752,
+    return { name: "", description: "", target: 4, minimum: 3, hours: 6, channel_sat: 500000, lifetime_blocks: 4752, winddown_blocks: 432,
       fee_now: 1000, fee_min: 500, fee_max: 1500, base_msat: 1000, ppm: 500, deadline_at: Math.floor(Date.now() / 1000) + 6 * 3600 };
   }
 
@@ -47,7 +79,7 @@
       name: d.name, description: d.description, profile: "standard",
       target: d.target, minimum: d.minimum, deadline_at: d.deadline_at, on_shortfall: "cancel",
       ready_window_ms: 60000, signing_budget_ms: 600000, step_timeout_ms: 60000,
-      lifetime_blocks: d.lifetime_blocks, winddown_blocks: 432,
+      lifetime_blocks: d.lifetime_blocks, winddown_blocks: d.winddown_blocks,
       channel_sat: d.channel_sat, tree_feerate_sat_per_kvb: 100, shape: "default",
       joining_fee_sat: { now: d.fee_now, min: d.fee_min, max: d.fee_max },
       fee_base_msat: { now: d.base_msat, min: d.base_msat, max: d.base_msat },
@@ -120,6 +152,7 @@
         num("hours", "Closes in", "hours", "If fewer than the minimum are ready then, the lobby is cancelled and nothing is signed."),
         num("channel_sat", "Channel size for each member", "sats"),
         num("lifetime_blocks", "Factory life", "blocks"),
+        num("winddown_blocks", "Wind-down after the life", "blocks", "After the life and this, your coins come back to you by your timeouts. In Slice 1 members are owed nothing. 1 to 52,560; 432 is about 3 days."),
         num("fee_min", "Joining fee, lowest you may set", "sats"), num("fee_now", "Joining fee now", "sats"), num("fee_max", "Joining fee, highest you may set", "sats"),
         num("base_msat", "Payment fee, fixed part", "msat"), num("ppm", "Payment fee, share", "per million"),
         msg, ui.actions(open)]);

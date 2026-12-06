@@ -12,11 +12,12 @@ round_complete it is sent (--test-drop-kind 74): its partial signatures are
 out and the round cannot end on its side. Then the person asks m1 to leave
 the lobby: refused now (409 too_late); the slot stays open, nothing is
 aborted. m1 starts again without the drop: it acks, and the host reaches
-Funding. (The pause's case, local-api.md 11.3, comes with the local-API
-engine, PR 55.) Every process is checked for no node-error, repair or fatal
+Funding. Case 2, the pause (local-api.md 11.3, PR 55): m1 is paused while its
+partial signatures are out: held for signing (202), the slot stays open, and
+after a start without the drop m1 acks and the host reaches Funding. Every process is checked for no node-error, repair or fatal
 line.
 
-Case 2 (review A of PR 54, M-2): the same, but m1 locks once its partials
+Case 2b (review A of PR 54, M-2): the same, but m1 locks once its partials
 are out (--test-lock-after-drop) and unlocks again from its passphrase,
 without the drop: while locked, the node's and the signing engine's memory
 read zero (no gate secret, nonce or keypair kept); after the unlock a leave
@@ -30,12 +31,16 @@ signing engine's memory read zero; after the unlock its gate is closed
 (ready=0) and none of its rounds begins until it readies again; readied,
 the lobby reaches Funding.
 
-Case 4 (K1, BD2; reviews of #98 and #115): m1 restored from its words while
-its round is in flight (--test-restore-from, a copy of its sealed journal
-as the backup). Then an ordinary start while the old seat is left out,
-and one after the person rejoined: at none of them is anything derived or
-sent under the old epoch or the old round resumed, and a fresh slot's leave
-is answered 200 (the old round's exposure is Abandoned, and saved so).
+Case 4 (K1, BD2; reviews of #98, #115 and #141): m1 restored from its words
+while its round is in flight (--test-restore-from, a copy of its sealed
+journal as the backup). Then an ordinary start while the old seat is left
+out, and another after the person tried to join the lobby again: at none of
+them is anything derived or sent under the old epoch or the old round
+resumed. The old round's exposure is Abandoned (reason 12) and followed until
+it is Dead, so the person's rejoin is refused at once with
+closed_seat_followed (safety-rule.md C7 "Closed seat", exit.md 3.4): no new
+slot, nothing sent, and the old seat stays left out (its leave answered
+seat_lost).
 """
 import os
 import re
@@ -44,14 +49,16 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from gzp_harness import kill_all  # noqa: E402
-from lobby import LEAVE, World, cmd, started, state  # noqa: E402
+from gzp_harness import dump_journal, kill_all  # noqa: E402
+from lobby import LEAVE, World, cmd, parse_tlv, started, state  # noqa: E402
 import signing  # noqa: E402
 
 check = signing.check
 TIP = signing.TIP
 FUNDING = 4
 ROUND_COMPLETE_KIND = 74
+ROUND_ENDED, END_ABANDONED, REASON_STALE_EPOCH = 0x0002000e, 3, 12
+API_PAUSE = 0x0d01
 
 
 def leave_held(exe, work):
@@ -105,8 +112,49 @@ def leave_held(exe, work):
         kill_all(w.procs)
 
 
+def pause_held(exe, work):
+    name = "2 pause"
+    w = World(exe, work, "case2")
+    tick = ("--test-sign-tick-ms", "100")
+    try:
+        h = w.host("--tip", str(TIP), *tick)
+        if not check(started(h) and w.hkey is not None, "%s: the host starts" % name):
+            return
+        t = signing.Terms(w.hkey, 900, target=3)
+        w.open(h, t)
+        check(h.wait_for(r"slot-opened scope=%s .*role=host" % t.tag, timeout=10) is not None, "%s: the lobby opens" % name)
+        ms = {"m1": w.member("m1", "--member-signing", "auto", "--tip", str(TIP),
+                             "--test-drop-kind", str(ROUND_COMPLETE_KIND), *tick)}
+        for n in ("m2", "m3"):
+            ms[n] = w.member(n, "--member-signing", "auto", "--tip", str(TIP), *tick)
+        check(all(started(m) for m in ms.values()), "%s: three members start" % name)
+        for n in ("m1", "m2", "m3"):
+            w.join(ms[n], t)
+        m1 = ms["m1"]
+        check(m1.wait_for(r"test-drop kind=%d" % ROUND_COMPLETE_KIND, timeout=120) is not None,
+              "%s: m1's partial signatures are out (the host's round_complete reached it, and was dropped)" % name)
+        mk, hk = m1.mark(), h.mark()
+        m1.send(cmd(API_PAUSE, (12, bytes([1]))))
+        r = m1.wait_for(r"command-result id=\S+ status=(\d+)", timeout=10, start=mk)
+        check(r is not None and r.group(1) == "202", "%s: a pause while partials are out: held for signing, 202 (got %s)"
+              % (name, r.group(1) if r else None))
+        time.sleep(2)
+        check(m1.count(r"slot-closed scope=%s" % t.tag, start=mk) == 0, "%s: m1's slot stays open" % name)
+        check(h.count(r"lobby scope=%s\S* role=host state=\d+ joined=[012] " % t.tag, start=hk) == 0,
+              "%s: the host received no leave: m1 is still seated" % name)
+        m1.stop()
+        m1 = w.member("m1", "--member-signing", "auto", "--tip", str(TIP), *tick)
+        check(started(m1), "%s: m1 starts again, without the drop (still paused, held)" % name)
+        check(m1.wait_for(r"sign-outcome scope=%s .*outcome=1 " % t.tag, timeout=90) is not None,
+              "%s: m1 acks: Funding" % name)
+        check(state(h, t, "host", FUNDING, timeout=60), "%s: the host reaches Funding: the factory is not abandoned" % name)
+        w.clean(name)
+    finally:
+        kill_all(w.procs)
+
+
 def lock_held(exe, work):
-    name = "2 lock"
+    name = "2b lock"
     w = World(exe, work, "case2")
     tick = ("--test-sign-tick-ms", "100")
     try:
@@ -199,6 +247,21 @@ def journal_file(w, who):
     return stand
 
 
+def abandoned_at_restore(w, who):
+    """The round_ended records of a stopped member's journal that say Abandoned, reason 12 (BD2: its seat's
+    epoch replaced by a restore while the round was unresolved; journal.md round_ended)."""
+    n = 0
+    for e in dump_journal(os.path.join(w.work, who), w.exe):
+        if e[0] != "BTCH":
+            continue
+        for typ, b in e[3]:
+            if typ != ROUND_ENDED:
+                continue
+            f = dict(parse_tlv(b))
+            n += f.get(4, b"")[:1] == bytes([END_ABANDONED]) and f.get(6) == REASON_STALE_EPOCH.to_bytes(2, "big")
+    return n
+
+
 def restore_mid_round(exe, work):
     """Case 4, K1 (BD2; review A of #98, M1): m1 restored from its words while its round is in flight (its
     partial signatures out, the host's round_complete dropped). The restored node has a new epoch: the
@@ -257,24 +320,28 @@ def restore_mid_round(exe, work):
             check(m.count(r"sign-(begin|outcome|refused) scope=%s" % t.tag) == 0,
                   "%s, %s: the old round is not resumed" % (name, when))
 
-        def rejoin_and_leave(m, when):
-            """The person joins the lobby again (a new slot, a new key pair) and leaves it. Were the old
-            round's exposure unresolved (its partials were out), the leave would be refused (409 too_late)."""
+        def rejoin_refused(m, when):
+            """The person joins the lobby again while the old seat's round is followed (Abandoned at the
+            restore, reason 12, until it is Dead): refused at once with closed_seat_followed, not taken and
+            then left unready under the watch budget (reviews A and B of #141, M1). No new slot, nothing sent
+            for the lobby, and the old seat stays the lobby's, left out (its leave answered seat_lost)."""
             mk_j = m.mark()
             w.join(m, t)
-            rj = m.wait_for(r"command-result id=\S+ status=(\d+)", timeout=10, start=mk_j)
-            check(rj is not None and rj.group(1) == "200" and
-                  m.wait_for(r"slot-opened scope=%s .*role=member" % t.tag, timeout=10, start=mk_j) is not None,
-                  "%s, %s: the person joins the lobby again: a new slot (join answered %s)"
-                  % (name, when, rj.group(1) if rj else None))
+            rj = m.wait_for(r"command-result id=\S+ status=(\d+) error=(\S+)", timeout=10, start=mk_j)
+            check(rj is not None and rj.group(1) == "409" and rj.group(2) == "closed_seat_followed",
+                  "%s, %s: the person's rejoin is refused, told closed_seat_followed (got %s %s)"
+                  % (name, when, rj.group(1) if rj else None, rj.group(2) if rj else None))
             time.sleep(1)
+            check(m.count(r"slot-opened scope=%s .*role=member" % t.tag, start=mk_j) == 0,
+                  "%s, %s: no new slot for the lobby" % (name, when))
+            check(m.count(r"test-send kind=\d+ scope=%s" % t.tag, start=mk_j) == 0,
+                  "%s, %s: nothing sent for the lobby after the refused rejoin" % (name, when))
             mk_l = m.mark()
             m.send(cmd(LEAVE, (12, t.scope)))
-            rl = m.wait_for(r"command-result id=\S+ status=(\d+)", timeout=10, start=mk_l)
-            check(rl is not None and rl.group(1) == "200", "%s, %s: its leave is answered 200, not too_late (got %s)"
-                  % (name, when, rl.group(1) if rl else None))
-            check(m.count(r"too_late", start=mk_l) == 0,
-                  "%s, %s: no too_late: the old round's exposure is Abandoned" % (name, when))
+            rl = m.wait_for(r"command-result id=\S+ status=(\d+) error=(\S+)", timeout=10, start=mk_l)
+            check(rl is not None and rl.group(1) == "409" and rl.group(2) == "seat_lost",
+                  "%s, %s: the old seat is still left out: its leave answered seat_lost (got %s %s)"
+                  % (name, when, rl.group(1) if rl else None, rl.group(2) if rl else None))
 
         # A: the restored start
         m1 = w.member("m1", *flags, "--test-restore-from", words)
@@ -292,15 +359,24 @@ def restore_mid_round(exe, work):
               "%s: the old seat is left out again" % name)
         quiet(m1, "start after the restore", t.scope)
         check(m1.count(r"restore-batch") == 0, "%s: an ordinary start: no restore batch, the epoch kept" % name)
-        rejoin_and_leave(m1, "start after the restore")
-        # C: an ordinary start after the rejoin closed the old slot (review A of #115, H1): the old round is not
-        # loaded under the new slot's keys, and a fresh slot's leave is still answered 200
+        rejoin_refused(m1, "start after the restore")
         m1.stop()
+        # The old round's end, saved at the restored start (it is what the refusal rests on, and what a later start
+        # reads): Abandoned, reason 12
+        ab = abandoned_at_restore(w, "m1")
+        check(ab >= 1, "%s: m1's journal holds the old round's end: Abandoned, reason 12 (%d)" % (name, ab))
+        # C: an ordinary start after the refused rejoin: the old seat is left out again, nothing of the old epoch
+        # derived or sent, and the rejoin still refused (the old round is still followed)
         m1 = w.member("m1", *flags)
-        check(started(m1), "%s: m1 starts again after the rejoin" % name)
-        quiet(m1, "start after the rejoin", bytes([0x5a]) * 32)
-        check(m1.count(r"restore-batch") == 0, "%s, start after the rejoin: no restore batch, the epoch kept" % name)
-        rejoin_and_leave(m1, "start after the rejoin")
+        check(started(m1), "%s: m1 starts again after the refused rejoin" % name)
+        check(m1.wait_for(r"lobby-left-out scope=%s\S* .*why=stale_epoch" % t.tag, timeout=20) is not None,
+              "%s: the old seat is left out once more" % name)
+        quiet(m1, "start after the refused rejoin", bytes([0x5a]) * 32)
+        check(m1.count(r"restore-batch") == 0, "%s, start after the refused rejoin: no restore batch, the epoch kept" % name)
+        rejoin_refused(m1, "start after the refused rejoin")
+        m1.stop()
+        ab2 = abandoned_at_restore(w, "m1")
+        check(ab2 == ab, "%s: a later start saves no second end for the old round (%d, then %d)" % (name, ab, ab2))
         w.clean(name)
     finally:
         kill_all(w.procs)
@@ -310,6 +386,7 @@ def main():
     exe, work = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
     os.makedirs(work, exist_ok=True)
     leave_held(exe, work)
+    pause_held(exe, work)
     lock_held(exe, work)
     at_join_lock(exe, work)
     restore_mid_round(exe, work)

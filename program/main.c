@@ -32,6 +32,7 @@
 #include "datadir.h"
 #include "executor.h"
 #include "gzp.h"
+#include "sweep.h"
 #include "keys.h"
 #include "net.h"
 #include "notify.h"
@@ -39,6 +40,7 @@
 #include "pchain.h"
 #include "store_unlock.h"
 #include "testping.h"
+#include "wport.h"
 #ifdef GZP_TEST_BUILD
 #include "gz_storage_crypto_test.h"
 #endif
@@ -76,10 +78,39 @@ static gzp_chain_t chain;
 #endif
 static gzp_testping_t tp;
 static gzp_datadir_t dir;
-static gzp_wallet_t *wallet;
-static gzp_keys_t keys;           /* the key port's keys (keys.h; docs/notes/keys.md) */
-static gzp_unlock_t unlock_tbl;   /* the wallet's unlock.h table: the key port's seed source */
 static gzp_api_t api;          /* the local API server (P5): one per process */
+static gzp_wallet_t *wallet;
+
+/* The wallet port's receive mark, kept sealed in the wallet's folder (storage 10.5). */
+static int receive_mark_load(void *ctx, uint32_t *mark, int *missing)
+{
+    return gzp_wallet_receive_mark_read(ctx, mark, missing);
+}
+static int receive_mark_save(void *ctx, uint32_t mark) { return gzp_wallet_receive_mark_write(ctx, mark); }
+
+/* The wallet port's change mark, kept sealed in the wallet's folder (M-3). */
+static int change_mark_load(void *ctx, uint32_t *mark, int *wide) { return gzp_wallet_change_mark_read(ctx, mark, wide); }
+#ifdef GZP_TEST_BUILD
+static int test_cut_after_mark; /* --test-cut-after-mark */
+#endif
+static int change_mark_save(void *ctx, uint32_t mark, int wide)
+{
+    int r = gzp_wallet_change_mark_write(ctx, mark, wide);
+#ifdef GZP_TEST_BUILD
+    /* a power cut once the mark is kept, before its index is used (follow-up
+     * of the review of PR 91): what a disk keeps is put back, then SIGKILL */
+    if (r == 0 && test_cut_after_mark) {
+        printf("test-cut after=change-mark mark=%u\n", (unsigned)mark);
+        fflush(stdout);
+        gzp_pc_cut();
+        kill(getpid(), SIGKILL);
+    }
+#endif
+    return r;
+}
+static gzp_keys_t keys;        /* the key port's keys (keys.h) */
+static gzp_unlock_t unlock_tab; /* the unlocked storage's unlock.h table: the key port's seed source */
+static gzp_wport_t wport;     /* host: the funding engine's wallet port (wport.h) */
 
 #ifdef GZP_TEST_BUILD
 /* --test-dump-journal: every batch and record of the journal, read only (the
@@ -173,8 +204,10 @@ static int keys_open(const secp256k1_context *secp, gzw_network wnet, gzw_bip86_
     gzp_seed_source_t src;
     gzp_keys_err_t e;
     uint8_t spk[34];
-    unlock_tbl = gzp_wallet_unlock_api(wallet);
-    src = gzp_keys_seed_from_unlock(&unlock_tbl);
+    /* The seed is the unlocked storage layer's (storage 9.1), through
+     * unlock.h: P8's merge blocker 1, done where #54 and #53 meet. */
+    unlock_tab = gzp_wallet_unlock_api(wallet);
+    src = gzp_keys_seed_from_unlock(&unlock_tab);
     if (!gzp_keys_init(&keys, secp, wnet, &src, &e)) {
         fprintf(stderr, e.why == GZP_KEYS_UNUSABLE ? "gazpacho: these words cannot be used with Gazpacho: make a new wallet\n"
                                                    : "gazpacho: cannot derive the wallet's keys\n");
@@ -596,6 +629,9 @@ int main(int argc, char **argv)
         gzp_log("process dumpable=%d core=%llu", d, (unsigned long long)cl.rlim_cur);
     }
 #endif
+#ifdef GZP_TEST_BUILD
+    if (opt.test_regtest) gz_network_allow_regtest(true); /* the local test chain (P4.6) */
+#endif
     if (!gz_network_from_name(opt.network, &network) || !gz_network_is_test(network) ||
         !gzw_network_from_name(opt.network, &wnet) || wnet == GZW_NET_MAINNET) {
         fprintf(stderr, "gazpacho: refusing network %s\n", opt.network);
@@ -603,6 +639,9 @@ int main(int argc, char **argv)
     }
     chain_hash = network == GZ_NET_SIGNET ? GZ_LN_CHAIN_SIGNET
                : network == GZ_NET_TESTNET4 ? GZ_LN_CHAIN_TESTNET4 : NULL;
+#ifdef GZP_TEST_BUILD
+    if (network == GZ_NET_REGTEST) chain_hash = GZ_LN_CHAIN_REGTEST; /* the local test chain (P4.6) */
+#endif
     if (!chain_hash) {
         fprintf(stderr, "gazpacho: refusing network %s (signet or testnet4)\n", opt.network);
         return GZP_EXIT_USAGE;
@@ -672,6 +711,10 @@ int main(int argc, char **argv)
     if (opt.test_kdf_floor) gzp_wallet_test_kdf_floor(wallet);
     if (opt.test_dump_journal) gzp_wallet_test_keys_only(wallet);
     if (opt.test_kill_at) gzp_store_test_kill_at((unsigned)opt.test_kill_at);
+    if (opt.test_cut_after_mark) {
+        gzp_store_test_power_cut();
+        test_cut_after_mark = 1;
+    }
     if (opt.test_cut_after_derive && wallet) {
         gzp_store_test_power_cut();
         gzp_wallet_test_cut_after_derive(wallet);
@@ -731,12 +774,103 @@ int main(int argc, char **argv)
     if ((rc = transport_key(&opt, priv)) != 0) goto out;
     gzp_log("wallet network=%s first-address=%s", opt.network, first.address);
 
+#ifdef GZP_TEST_BUILD
+    if (opt.test_sweep || opt.test_spend_coin) {
+        uint8_t to[64];
+        size_t to_len = sizeof first.script_pubkey;
+        memcpy(to, first.script_pubkey, to_len);
+        if (opt.test_sweep_to) {
+            size_t hl = strlen(opt.test_sweep_to);
+            to_len = hl / 2;
+            if (hl % 2 || to_len < 4 || to_len > sizeof to) to_len = 0;
+            for (size_t k = 0; k < to_len; k++) {
+                unsigned v;
+                if (sscanf(opt.test_sweep_to + 2 * k, "%2x", &v) != 1) to_len = 0;
+                else to[k] = (uint8_t)v;
+            }
+        }
+        OPENSSL_cleanse(priv, sizeof priv);
+        if (opt.role != GZP_ROLE_HOST || !to_len) {
+            fprintf(stderr, "gazpacho: --test-sweep: a host, and a destination script\n");
+            rc = GZP_EXIT_USAGE;
+            goto out;
+        }
+        if (opt.test_spend_coin) {
+            gzp_spend_in_t sp = {&unlock_tab, secp, wnet, opt.test_spend_coin, to, to_len, 100,
+                                 opt.test_never_fund ? &chain : NULL};
+            rc = gzp_spend_coin(&sp);
+            goto out;
+        }
+        gzp_sweep_in_t sw = {dir.dir, wallet, &keys, secp, (uint32_t)opt.test_sweep, opt.test_sweep_force,
+                             opt.test_owed, to, to_len, 100};
+        rc = gzp_sweep_run(&sw);
+        goto out;
+    }
+#endif
     if (opt.check_chain) {
         OPENSSL_cleanse(priv, sizeof priv);
         if (chain.active) gzp_chain_show_outputs(&chain, first.script_pubkey, sizeof first.script_pubkey);
         rc = 0;
         goto out;
     }
+
+    /* The host's coins, for the funding engine (wport.h; P4.6): read once, at the start. */
+    if (opt.role == GZP_ROLE_HOST) {
+        if (gzp_wport_open(&wport, secp, &unlock_tab, wnet, ex.funding_burial) != 0) {
+            OPENSSL_cleanse(priv, sizeof priv);
+            fprintf(stderr, "gazpacho: cannot open the wallet's coins\n");
+            rc = GZP_EXIT_DATA;
+            goto out;
+        }
+        if (wallet) {
+            gzp_wport_marks_t marks = {change_mark_load, change_mark_save, wallet};
+            if (gzp_wport_set_marks(&wport, &marks) != 0) {
+                OPENSSL_cleanse(priv, sizeof priv);
+                fprintf(stderr, "gazpacho: cannot read the wallet's change mark\n");
+                rc = GZP_EXIT_DATA;
+                goto out;
+            }
+            /* The payout floor (exit.md 3.4): one past the highest payout index in the journal
+             * or the guard's payout_high. No payout index is allocated in this release (no
+             * payout record or guard field is written yet), so it is 0; the allocator that
+             * comes with 3.4 MUST pass it here, and take its own indexes from receive.gzm. */
+            gzp_wport_set_payout_floor(&wport, 0);
+#ifdef GZP_TEST_BUILD
+            wport.no_block_poll = opt.test_no_block_poll;
+#endif
+            gzp_wport_rmarks_t rmarks = {receive_mark_load, receive_mark_save, wallet};
+            if (gzp_wport_set_receive_marks(&wport, &rmarks) != 0) {
+                OPENSSL_cleanse(priv, sizeof priv);
+                fprintf(stderr, "gazpacho: cannot read the wallet's receive mark\n");
+                rc = GZP_EXIT_DATA;
+                goto out;
+            }
+        }
+        gzp_wport_require_marks(&wport);
+        if (chain.active) gzp_wport_scan_start(&wport, opt.chain_urls[0], 20);
+#ifdef GZP_TEST_BUILD
+        else gzp_wport_invent(&wport);
+#endif
+        ex.wallet_port = &wport.port;
+    }
+#ifdef GZP_TEST_BUILD
+    /* --test-plan-once SAT: one plan paying the first address, its change
+     * index and the mark printed, the plan released unsigned, then stop */
+    if (opt.test_plan_once && opt.role == GZP_ROLE_HOST) {
+        static uint8_t ptx[GZ_FUND_MAX_TX];
+        gz_fund_prevout_t pv[GZ_FUND_MAX_INPUTS];
+        size_t pl = 0, np = 0;
+        int ok = wport.port.plan(wport.port.ctx, (uint64_t)opt.test_plan_once, first.script_pubkey, 100, NULL, ptx,
+                                 sizeof ptx, &pl, pv, GZ_FUND_MAX_INPUTS, &np);
+        printf("test-plan ok=%d change=%u mark=%u\n", ok, ok ? (unsigned)wport.plans[0].info.change_index : 0u,
+               (unsigned)wport.mark);
+        if (ok) wport.port.release(wport.port.ctx, ptx, pl);
+        fflush(stdout);
+        OPENSSL_cleanse(priv, sizeof priv);
+        rc = 0;
+        goto out;
+    }
+#endif
 
     /* The transport (peers.h). Nothing listens or connects until the start. */
     lim.handshake_ms = opt.handshake_ms;
@@ -774,6 +908,7 @@ int main(int argc, char **argv)
             gzp_log("member transport-key=process host-peer=%016llx", (unsigned long long)gzp_peer_id(opt.connect_key));
     }
 
+    if (opt.role == GZP_ROLE_HOST) api.wport = &wport;   /* status.coins (local-api.md 11.2); the API is open from before the unlock (#54, B3) */
 
 #ifdef GZP_TEST_BUILD
     gzp_testping_init(&tp, opt.test_pings, opt.test_ping_ms, opt.name, opt.test_engines);
@@ -942,6 +1077,7 @@ out:
     wallet = NULL;
     if (stopped) gzp_log("shutdown storage-closed transport=%d storage=%d lock=%d", net.peers != NULL,
                          ex.store_open, dir.lock_fd >= 0);
+    gzp_wport_close(&wport);
     if (secp) secp256k1_context_destroy(secp);
     if (have_dir) gzp_datadir_close(&dir);
     if (stopped) gzp_log("shutdown lock-released transport=%d storage=%d lock=%d", net.peers != NULL,

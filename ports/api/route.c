@@ -154,6 +154,7 @@ static const gz_route ROUTES[] = {
     /* funding (18) */
     S1(M_GET, "/api/v1/wallet", H_CALL, GZ_API_C_WALLET, 0, NULL, NULL),
     S1(M_POST, "/api/v1/wallet/address", H_CALL, GZ_API_C_WALLET_ADDRESS, 0, S_NONE, NULL),
+    S1(M_POST, "/api/v1/wallet/refresh", H_CALL, GZ_API_C_WALLET_REFRESH, 0, S_NONE, NULL),
     /* record (19) */
     S1(M_GET, "/api/v1/activity", H_CALL, GZ_API_C_ACTIVITY, 0, NULL, "show,cursor,limit"),
     S1(M_GET, "/api/v1/activity/{act}", H_CALL, GZ_API_C_ACTIVITY_ONE, 0, NULL, NULL),

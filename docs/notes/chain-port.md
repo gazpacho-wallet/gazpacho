@@ -661,7 +661,7 @@ The contract gained `GZ_ACTION_UNWATCH` (`action.h`): an engine drops a transact
 - **The composite** (`core/node/watches.c`, `gz_watch_unnote`) clears the engine's bit in the registry and lets the UNWATCH out only when no engine asks for the watch any more; otherwise it is dropped. A report for a released watch reaches nobody.
 - **The program** (`program/executor.c`, `pchain.c`) passes it to the worker's `gz_chainw_unwatch_tx` or `gz_chainw_unwatch_outpoint`, which frees the place in the watch set. BUSY is held in the backlog and asked again, like a watch.
 - **At a restart** the worker forgets everything (`gz_chainw_reset`) and every engine sets again only the watches it still needs (node.h rule 4), so a released watch does not come back.
-- `GZ_NODE_MAX_WATCHES` is 112: the test engines 32, the slots 32, the funding engine 48 (`GZ_NODE_FUNDING_WATCHES`, task T-P45-1), held by the registry's static assertion; the worker holds `GZP_MAX_WATCHES` (256).
+- `GZ_NODE_MAX_WATCHES` is 128: the test engines 32, the slots 32, the funding engine 64 (`GZ_NODE_FUNDING_WATCHES`, task T-P45-1), held by the registry's static assertion; the worker holds `GZP_MAX_WATCHES` (256).
 - Not yet: a slot that closes (`gz_watch_forget`) frees its registry entries without an UNWATCH; the worker keeps them until the next start. Slots watch nothing in Slice 1.
 
 ## WATCH_SYNCED (step P4.5; review B of PR 56, H-1)

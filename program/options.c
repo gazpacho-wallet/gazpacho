@@ -145,12 +145,20 @@ void gzp_usage(void)
         "  --test-stop-at-restart        a SIGTERM to itself as an incarnation ends\n"
         "  --test-engines N              test engines in the node, 0 to 2 (default 1)\n"
         "  --test-dump-journal           print the journal's batches and records, then stop\n"
+        "  --test-sweep HEIGHT           host: print the factory's timeout sweep at HEIGHT, then stop\n"
+        "  --test-sweep-force            with --test-sweep: build the spends below their heights too\n"
+        "  --test-owed N                 with --test-sweep: member N (tree order) is owed: its outputs are refused\n"
+        "  --test-sweep-to HEX           with --test-sweep: the destination script (default: the first address)\n"
+        "  --test-spend-coin T:V:A:S     host: one coin of this wallet spent to the first address, printed, then stop\n"
         "  --test-passphrase-file PATH   unlock with the passphrase in PATH (set up a wallet if none)\n"
         "  --test-kdf-floor              set up at the storage library's test floor (1 pass, 8 KiB)\n"
         "  --test-standin-store          the journal stand-in instead of the sealed journal\n"
         "  --test-reveal-check           after the unlock: reveal and words check (statuses only)\n"
         "  --test-seed-check             seed() locked, unlocked and with a storage fault (results only)\n"
         "  --test-check-forged           CHECK against a key file forged with this wallet's ids\n"
+        "  --test-plan-once SAT          host: one plan of SAT to the first address, printed, then stop\n"
+        "  --test-cut-after-mark         a power cut once a change mark is kept\n"
+        "  --test-no-block-poll          the wallet's coins re-read only when asked\n"
         "  --test-start-as-restore       files behind at the unlock: start as a restore\n"
         "  --test-cut-after-derive       a power cut when the derivation says wrong\n"
         "  --test-kill-at K              SIGKILL before the K-th storage write, sync or rename\n"
@@ -164,13 +172,25 @@ void gzp_usage(void)
         "  --test-big-reply BYTES        pad every test reply with BYTES\n"
         "  --test-crash-after-save K     exit once the K-th batch is durable\n"
         "  --test-crash-after-record T   exit once a batch with a record of type T (hex) is durable\n"
-        "  --test-funds ok|short|unknown  the stand-in wallet's answer to a host's funds check\n"
+        "  --test-funds ok|short|unknown  the funds check answers short or cannot tell (else the host's own wallet)\n"
+        "  --test-never-fund             host: never broadcast the funding nor its spend-backs;\n"
+        "                                with --test-spend-coin, broadcast the spend too\n"
+        "  --test-fund-after-blocks N    host: send the funding N blocks after the last ack (its spend-backs never)\n"
+        "  --test-replace-funding SATKVB host: right after the funding, a spend of its input 0 back to the host\n"
+        "                                at SATKVB sat/kvB (the spend-back builder), replacing it\n"
+        "  --test-funding-rate SATKVB    host: plan the funding at SATKVB sat/kvB, below the term's floor too\n"
+        "  --test-funding-child SATKVB   host: send the funding first as a package with a child on its change\n"
+        "                                at SATKVB sat/kvB, then alone as usual\n"
+        "  --test-withhold-ack           member: sign as usual, never send round_ack\n"
+        "  --test-replay-propose         host: send each round_propose again, once, to a peer\n"
+        "                                that connects later (its own, or all to a new peer)\n"
         "  --test-sign-outcome funding|retry|failed|unfinished   what the signing stand-in reports\n"
         "  --test-sign-delay-ms MS       ... this long after the hand-off\n"
         "  --test-ready-cap N            build a member's ready in N bytes (an over-limit ready is a node error)\n"
         "  --test-crash-before-confirm K exit just before the K-th confirmation\n"
         "  --test-exit-after-send        exit once the first test ping has left\n"
-        "  --test-drop-view KIND         view objects of this kind never reach the API\n");
+        "  --test-drop-view KIND         view objects of this kind never reach the API\n"
+        "  --test-idle-ms MS             the local API signs the browser out after MS without input\n");
 #endif
 }
 
@@ -256,15 +276,22 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         else if (!strcmp(a, "--test-chain-backlog")) { ok = num(val, 1, 1024, &v); o->test_chain_backlog = (int)v; }
         else if (!strcmp(a, "--test-stop-at-restart")) { o->test_stop_at_restart = 1; takes = 0; }
         else if (!strcmp(a, "--test-dump-journal")) { o->test_dump_journal = 1; takes = 0; }
+        else if (!strcmp(a, "--test-sweep-force")) { o->test_sweep_force = 1; takes = 0; }
         else if (!strcmp(a, "--test-kdf-floor")) { o->test_kdf_floor = 1; takes = 0; }
+        else if (!strcmp(a, "--test-regtest")) { o->test_regtest = 1; o->network = "regtest"; takes = 0; }
         else if (!strcmp(a, "--test-standin-store")) { o->test_standin_store = 1; takes = 0; }
         else if (!strcmp(a, "--test-reveal-check")) { o->test_reveal_check = 1; takes = 0; }
         else if (!strcmp(a, "--test-seed-check")) { o->test_seed_check = 1; takes = 0; }
         else if (!strcmp(a, "--test-check-forged")) { o->test_check_forged = 1; takes = 0; }
+        else if (!strcmp(a, "--test-cut-after-mark")) { o->test_cut_after_mark = 1; takes = 0; }
+        else if (!strcmp(a, "--test-no-block-poll")) { o->test_no_block_poll = 1; takes = 0; }
         else if (!strcmp(a, "--test-start-as-restore")) { o->test_start_as_restore = 1; takes = 0; }
         else if (!strcmp(a, "--test-cut-after-derive")) { o->test_cut_after_derive = 1; takes = 0; }
         else if (!strcmp(a, "--test-commands")) { o->test_commands = 1; takes = 0; }
         else if (!strcmp(a, "--test-exit-after-send")) { o->test_exit_after_send = 1; takes = 0; }
+        else if (!strcmp(a, "--test-never-fund")) { o->test_never_fund = 1; takes = 0; }
+        else if (!strcmp(a, "--test-withhold-ack")) { o->test_withhold_ack = 1; takes = 0; }
+        else if (!strcmp(a, "--test-replay-propose")) { o->test_replay_propose = 1; takes = 0; }
 #endif
         else if (!val) ok = 0;
         else if (!strcmp(a, "--data-dir")) o->data_dir = val;
@@ -312,7 +339,9 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         else if (!strcmp(a, "--tip")) { ok = num(val, 1, 499999999, &v); o->tip = (int)v; }
 #ifdef GZP_TEST_BUILD
         else if (!strcmp(a, "--test-sign-tick-ms")) { ok = num(val, 1, 60000, &v); o->test_sign_tick_ms = (int)v; }
+        else if (!strcmp(a, "--test-plan-once")) { ok = num(val, 1, 100000000, &v); o->test_plan_once = (int)v; }
         else if (!strcmp(a, "--test-pings")) { ok = num(val, 0, 20000, &v); o->test_pings = (int)v; }
+        else if (!strcmp(a, "--test-idle-ms")) { ok = num(val, 1000, 86400000, &v); o->test_idle_ms = (int)v; }
         else if (!strcmp(a, "--test-drop-view")) { ok = num(val, 1, 255, &v); o->test_drop_view = (int)v; }
         else if (!strcmp(a, "--test-ping-ms")) { ok = num(val, 1, 600000, &v); o->test_ping_ms = (int)v; }
         else if (!strcmp(a, "--test-crash-at-ping")) { ok = num(val, 1, 1000000, &v); o->test_crash_at_ping = (int)v; }
@@ -322,6 +351,10 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         else if (!strcmp(a, "--test-entropy-hex")) o->test_entropy_hex = val;
         else if (!strcmp(a, "--test-passphrase-file")) o->test_passphrase_file = val;
         else if (!strcmp(a, "--test-append-batch")) o->test_append_batch = val;
+        else if (!strcmp(a, "--test-sweep")) { ok = num(val, 1, 100000000, &v); o->test_sweep = v; }
+        else if (!strcmp(a, "--test-owed")) { ok = num(val, 1, 256, &v); o->test_owed = (int)v; }
+        else if (!strcmp(a, "--test-sweep-to")) o->test_sweep_to = val;
+        else if (!strcmp(a, "--test-spend-coin")) o->test_spend_coin = val;
         else if (!strcmp(a, "--test-kill-at")) { ok = num(val, 1, 100000000, &v); o->test_kill_at = (int)v; }
         else if (!strcmp(a, "--test-power-cut-at")) { ok = num(val, 1, 100000000, &v); o->test_power_cut_at = (int)v; }
         else if (!strcmp(a, "--test-sync-fail-at")) { ok = num(val, 1, 1000000, &v); o->test_sync_fail_at = (int)v; }
@@ -374,6 +407,10 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         else if (!strcmp(a, "--test-ready-cap")) { ok = num(val, 1, 100000, &v); o->test_ready_cap = (int)v; }
         else if (!strcmp(a, "--test-big-reply")) { ok = num(val, 1, 60000, &v); o->test_big_reply = (int)v; }
         else if (!strcmp(a, "--test-crash-after-save")) { ok = num(val, 1, 1000000, &v); o->test_crash_after_save = (int)v; }
+        else if (!strcmp(a, "--test-fund-after-blocks")) { ok = num(val, 1, 100000, &v); o->test_fund_after_blocks = (int)v; }
+        else if (!strcmp(a, "--test-replace-funding")) { ok = num(val, 1, 100000000, &v); o->test_replace_funding = (int)v; }
+        else if (!strcmp(a, "--test-funding-rate")) { ok = num(val, 1, 100000000, &v); o->test_funding_rate = (int)v; }
+        else if (!strcmp(a, "--test-funding-child")) { ok = num(val, 1, 100000000, &v); o->test_funding_child = (int)v; }
         else if (!strcmp(a, "--test-crash-before-confirm")) { ok = num(val, 1, 1000000, &v); o->test_crash_before_confirm = (int)v; }
 #endif
         else ok = 0;
@@ -390,7 +427,11 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         fprintf(stderr, "gazpacho: refusing to run on mainnet: this build runs on test networks only\n");
         return GZP_EXIT_USAGE;
     }
-    if (strcmp(o->network, "signet") && strcmp(o->network, "testnet4")) {
+    if (strcmp(o->network, "signet") && strcmp(o->network, "testnet4")
+#ifdef GZP_TEST_BUILD
+        && !(o->test_regtest && !strcmp(o->network, "regtest")) /* --test-regtest only (P4.6) */
+#endif
+    ) {
         fprintf(stderr, "gazpacho: unknown network %s (signet or testnet4)\n", o->network);
         return GZP_EXIT_USAGE;
     }

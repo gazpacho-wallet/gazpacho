@@ -81,6 +81,11 @@ typedef struct {
     int test_stop_at_restart;      /* SIGTERM to itself as an incarnation ends (a stop during a restart) */
     int test_engines;              /* test engines in the node, 0 to 2 (default 1) */
     int test_dump_journal;         /* print the journal and stop */
+    long test_sweep;               /* host: print the timeout sweep at this height and stop (sweep.h); 0: none */
+    int test_sweep_force;          /* build the spends below their heights too (the node must refuse them) */
+    int test_owed;                 /* the sweep counts this member (1-based, tree order) as owed */
+    const char *test_spend_coin;   /* host: TXID:VOUT:AMOUNT:SCRIPT, one wallet coin spent to the first address (sweep.h) */
+    const char *test_sweep_to;     /* hex of the destination script (default: the first receive address) */
     int test_lock_after_command;   /* lock once after the N-th command answered 200, then unlock again */
     int test_lock_after_drop;      /* lock once after the first dropped message, then unlock again */
     int test_drop_kind;            /* drop received messages of this kind (0: none) */
@@ -90,14 +95,19 @@ typedef struct {
     int test_crash_after_save;     /* exit once the K-th batch is durable, before the rest of its list */
     int test_crash_before_confirm; /* exit just before the K-th confirmation reaches the runner */
     int test_exit_after_send;      /* exit once the first test ping has been handed to the transport */
+    int test_idle_ms;              /* the local API's idle sign-out in ms (0: its own 15 minutes) */
     int test_drop_view;            /* view objects of this kind never reach the API (0: none) */
     int test_max_conns;            /* the transport's max_conns (0: the default, GZ_NODE_MAX_CONNS) */
     const char *test_passphrase_file; /* unlock (or set up) from this file: the passphrase's bytes */
     int test_kdf_floor;            /* set-up at the storage library's test floor (1 pass, 8 KiB) */
+    int test_regtest;              /* --test-regtest: the local test chain (P4.6) */
     int test_standin_store;        /* the journal stand-in instead of the sealed journal (its files are read) */
     const char *test_append_batch; /* save this batch (hex: type, len, bytes ...) and stop */
     int test_kill_at;
     int test_power_cut_at;         /* as --test-kill-at, the folder first put back to what a disk keeps */
+    int test_plan_once;            /* host: one plan of this many sat, printed, then stop */
+    int test_cut_after_mark;       /* a power cut once a change mark is kept */
+    int test_no_block_poll;        /* the wallet's coins re-read only when asked, not at a new block */
     int test_start_as_restore;     /* files behind at the unlock: start as a restore with the passphrase */
     int test_cut_after_derive;     /* a power cut when the derivation says wrong (the attempt count) */
     int test_check_forged;         /* CHECK against a key file forged with this wallet's ids: statuses only */
@@ -105,7 +115,14 @@ typedef struct {
     int test_reveal_check;         /* after the unlock: reveal and words check, statuses only */              /* SIGKILL before the K-th storage write, sync or rename (store.h) */
     unsigned test_crash_after_record; /* exit once a batch holding a record of this type is durable */
     int test_sign_outcome;         /* the signing stand-in's outcome: 1 funding, 2 retry, 3 failed, 4 unfinished */
-    int test_funds;                /* the stand-in wallet's dry run (can_plan): 0 enough, 1 short, 2 cannot tell */
+    int test_funds;                /* can_plan overridden: 0 the host's own wallet answers, 1 short, 2 cannot tell */
+    int test_never_fund;           /* host: the funding and its spend-backs are never broadcast (faults.h) */
+    int test_fund_after_blocks;    /* host: the funding sent N blocks after it was held; spend-backs held (faults.h) */
+    int test_replace_funding;      /* host: right after the funding, a replacement at this sat/kvB (faults.h) */
+    int test_funding_rate;         /* host: the funding planned at this sat/kvB, not the engine's (faults.h) */
+    int test_funding_child;        /* host: the funding sent first with a child on its change, at this sat/kvB */
+    int test_withhold_ack;         /* member: every round_ack it would send is dropped (faults.h) */
+    int test_replay_propose;       /* host: each round_propose sent again to peers that connect later (faults.h) */
     int test_sign_delay_ms;        /* ... reported this long after the hand-off */
     int test_ready_cap;            /* a member's ready built in this many bytes (an over-limit ready: K1) */
     int test_sign_tick_ms;         /* the signing engine's tick (0: its own, 1 s) */

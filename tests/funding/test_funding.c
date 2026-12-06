@@ -149,6 +149,8 @@ static void test_auto_live(void)
     CHECK(ft_saved_state(t) == GZ_FUND_ST_LIVE);
     CHECK(t->h.n == 1 && t->h.r[0].kind == GZ_FUND_R_LIVE && t->h.r[0].host == 1);
     CHECK(memcmp(t->h.r[0].funding.txid, p.funding.txid, 32) == 0);
+    CHECK(t->w.forgot == 1);   /* the wallet frees its hold: the factory is live (M-1, review B of PR 101) */
+    CHECK(t->w.forgot_n > 0 && t->w.forgot_spent == t->w.forgot_n);   /* every input spent (F-1) */
     CHECK(t->h.unwatched == 2 && t->f.n_watches == 0);
     CHECK(gz_fund_scope_state(&t->f, SCOPE_A, NULL) == GZ_FUND_SCOPE_LIVE);
     CHECK(gz_fund_scope_state(&t->f, SCOPE_B, NULL) == GZ_FUND_SCOPE_NONE);
@@ -442,6 +444,8 @@ static void test_abandon_replace(void)
         ft_t *u = ft_restart(t);
         CHECK(u->f.fac[0].used && u->f.fac[0].sb_len == x->sb_len && u->f.fac[0].sb_escalated == 2);
         CHECK(memcmp(u->f.fac[0].sb_txid, x->sb_txid, 32) == 0);
+        /* and the wallet is shown it, so its change raises the mark (B2-3, review B of PR 93) */
+        CHECK(u->w.noted == 1 && u->w.noted_tag == 0xee);
         free(u);
     }
     /* The spend-back buried: Dead, nothing more reported. */
@@ -451,6 +455,8 @@ static void test_abandon_replace(void)
     CHECK(ft_ev(t, &e) == GZ_OK);
     CHECK(ft_saved_state(t) == GZ_FUND_ST_DEAD && t->h.n == 1 && t->f.n_watches == 0);
     CHECK(gz_fund_scope_state(&t->f, SCOPE_A, NULL) == GZ_FUND_SCOPE_DEAD);
+    /* dead: only the input spent elsewhere (the spend-back's) is told spent (F-1) */
+    CHECK(t->w.forgot == 1 && t->w.forgot_n >= 1 && t->w.forgot_spent == 1 && t->w.forgot_spent0 == 1);
     free(t);
 }
 
@@ -1231,6 +1237,9 @@ static void test_restart_broadcast(void)
     p = host_fund(t, SCOPE_A, 0);
     u = ft_restart(t);
     CHECK(u->w.held == 1 && u->h.broadcasts == 1);   /* held again, and sent again */
+    /* with the outputs its inputs spend, so the wallet can sign it again (P97-3) */
+    CHECK(u->w.adopted_prev == 1 && t->f.fac[0].n_in > 0 && u->w.last_n_prev == t->f.fac[0].n_in);
+    CHECK(u->w.adopt_feerate == t->f.fac[0].feerate && u->w.adopt_feerate > 0);   /* its fee rate too */
     CHECK(u->f.fac[0].used && u->f.fac[0].state == GZ_FUND_ST_BROADCAST && u->f.fac[0].signed_len == t->f.fac[0].signed_len);
     CHECK(u->f.n_watches == 2);
     /* A plan whose round crashed: held again, not broadcast. */
@@ -1276,6 +1285,8 @@ static gz_fund_acked_in_t acked_in(ft_t *t, const uint8_t scope[32], uint8_t tag
     a.whole_tree = 1;
     a.exit = gz_exit_signet();
     a.deadline_blocks = 36;
+    a.has_tree = 1;                    /* round 5: a new factory names the tree acked (field 40, required) */
+    memset(a.tree_digest, tag, 32);
     return a;
 }
 
@@ -1297,7 +1308,18 @@ static void test_member(void)
     CHECK(gz_fund_scope_state(&t->f, SCOPE_A, &until) == GZ_FUND_SCOPE_OPEN && until == 1000 + 36 + 3);
     /* Given twice (rule 3): nothing. */
     ft_reset(t);
-    CHECK(gz_fund_member_acked(&t->f, &a, &t->out) == GZ_OK && t->out.count == 0);
+    CHECK(gz_fund_member_acked(&t->f, &a, &t->out) == GZ_OK && t->out.count == 0 && t->f.same_tx == 0);
+    {   /* review B of #137, H1: another output of the same funding transaction is no silent match of
+         * the factory: counted, and not followed (its records would name it by txid alone) */
+        gz_fund_acked_in_t a1 = a;
+        a1.funding.vout = 1;
+        a1.amount = 5000;
+        ft_script(a1.script, 0xcc);
+        ft_reset(t);
+        CHECK(gz_fund_member_acked(&t->f, &a1, &t->out) == GZ_OK && t->out.count == 0 && t->f.same_tx == 1);
+        ft_reset(t);
+        CHECK(gz_fund_member_acked(&t->f, &a, &t->out) == GZ_OK && t->out.count == 0 && t->f.same_tx == 1);
+    }
     ft_reset(t);
     CHECK(gz_fund_member_acked(&t->f, &b, &t->out) == GZ_OK);
     ft_after(t);
@@ -1414,7 +1436,7 @@ static void test_member_table_full(void)
         ft_reset(t);
         CHECK(gz_fund_member_acked(&t->f, &a, &t->out) == GZ_OK);
         ft_after(t);
-        CHECK(t->f.n_watches <= GZ_FUND_MAX_WATCHES);
+        CHECK(t->f.n_watches <= GZ_FUND_FACTORY_WATCHES);
     }
     CHECK(t->f.untracked == 4);
     {
@@ -1430,14 +1452,16 @@ static void test_member_table_full(void)
     /* A restart reloads them the same way. */
     {
         ft_t *u = ft_restart(t);
-        CHECK(u->f.n_watches <= GZ_FUND_MAX_WATCHES);
+        CHECK(u->f.n_watches <= GZ_FUND_FACTORY_WATCHES);
         free(u);
     }
     free(t);
 }
 
-/* A full table: a new creation takes the place of the oldest Abandoned one,
- * whose watches are given back first. */
+/* A full table: a new creation never takes the place of an Abandoned one (re-reviews of #137, round 3: two
+ * attempts of one lobby). An Abandoned factory's funding can still be buried late, and C11 then revives it:
+ * its watches stay. The new one is followed past the table (pending: never live), which the node does not
+ * count as followed and brings to the person's attention (fundslot.c); given again, it is not added twice. */
 static void test_member_evict(void)
 {
     ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO);
@@ -1451,20 +1475,546 @@ static void test_member_evict(void)
         CHECK(gz_fund_member_acked(&t->f, &a, &t->out) == GZ_OK);
         ft_after(t);
     }
-    CHECK(t->f.n_watches == GZ_FUND_MAX_WATCHES);
+    CHECK(t->f.n_watches == GZ_FUND_FACTORY_WATCHES);
     e = ev_tip(1037);
     CHECK(ft_ev(t, &e) == GZ_OK);
     drain(t);
-    CHECK(t->h.n == 16 && t->f.n_watches == GZ_FUND_MAX_WATCHES);   /* all Abandoned, still watched */
+    CHECK(t->h.n == 16 && t->f.n_watches == GZ_FUND_FACTORY_WATCHES);   /* all Abandoned, still watched */
     {
         gz_fund_acked_in_t a = acked_in(t, SCOPE_A, 0x61, 1037, &tx, &len);
+        size_t pend = 0;
         a.scope[1] = 99;
         ft_reset(t);
         CHECK(gz_fund_member_acked(&t->f, &a, &t->out) == GZ_OK);
         ft_after(t);
-        CHECK(ft_count(t, GZ_ACTION_UNWATCH) == 3 && ft_count(t, GZ_ACTION_WATCH_TX) == 1);
-        CHECK(t->f.n_watches == GZ_FUND_MAX_WATCHES && t->f.untracked == 0);
+        CHECK(ft_count(t, GZ_ACTION_UNWATCH) == 0 && ft_count(t, GZ_ACTION_WATCH_TX) == 0);   /* none given up */
+        CHECK(t->f.n_watches == GZ_FUND_FACTORY_WATCHES && t->f.untracked == 1);
+        for (size_t k = 0; k < GZ_FUND_MAX_FACTORIES; k++)
+            CHECK(t->f.fac[k].used && t->f.fac[k].state == GZ_FUND_ST_ABANDONED);
+        ft_reset(t);
+        CHECK(gz_fund_member_acked(&t->f, &a, &t->out) == GZ_OK && ft_count(t, GZ_ACTION_SAVE) == 0);   /* given again */
+        for (size_t k = 0; k < GZ_FUND_MAX_ENDED; k++)
+            pend += t->f.pending[k].used && !memcmp(t->f.pending[k].funding.txid, a.funding.txid, 32);
+        CHECK(pend == 1 && t->f.untracked == 1);
     }
+    free(t);
+}
+
+/* Re-reviews of #137, round 3 (review D's H-1 of the signing checks): two attempts of one lobby, the
+ * first Abandoned at its deadline, the second acked after it, and both funded. With room in the table
+ * both are followed and both burials are reported; with the table full the first is still followed (its
+ * late burial reported) and the second waits past the table, which the node brings to the person's
+ * attention. Before, the second took the first's place, and the first's late burial was never seen. */
+static void test_member_two_attempts_funded(void)
+{
+    for (int full = 0; full < 2; full++) {
+        ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO);
+        uint8_t tx1[400], tx2[400], txo[400];
+        size_t l1, l2, lo;
+        gz_event_t e;
+        gz_fund_acked_in_t a1 = acked_in(t, SCOPE_A, 0x41, 1000, &tx1, &l1);
+        ft_reset(t);
+        CHECK(gz_fund_member_acked(&t->f, &a1, &t->out) == GZ_OK);
+        ft_after(t);
+        for (int i = 0; full && i < 15; i++) {
+            gz_fund_acked_in_t o = acked_in(t, SCOPE_B, (uint8_t)(0x81 + 2 * i), 1000, &txo, &lo);
+            o.scope[1] = (uint8_t)i;
+            ft_reset(t);
+            CHECK(gz_fund_member_acked(&t->f, &o, &t->out) == GZ_OK);
+            ft_after(t);
+        }
+        e = ev_tip(1037);
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        drain(t);
+        CHECK(t->h.n == (full ? 16u : 1u) && t->h.r[0].kind == GZ_FUND_R_ABANDONED);   /* attempt 1 Abandoned */
+        gz_fund_acked_in_t a2 = acked_in(t, SCOPE_A, 0x71, 1037, &tx2, &l2);
+        ft_reset(t);
+        CHECK(gz_fund_member_acked(&t->f, &a2, &t->out) == GZ_OK);
+        ft_after(t);
+        int f1 = 0, f2 = 0;
+        for (size_t k = 0; k < GZ_FUND_MAX_FACTORIES; k++) {
+            f1 |= t->f.fac[k].used && !memcmp(t->f.fac[k].funding.txid, a1.funding.txid, 32);
+            f2 |= t->f.fac[k].used && !memcmp(t->f.fac[k].funding.txid, a2.funding.txid, 32);
+        }
+        CHECK(f1 && f2 == !full && t->f.untracked == (uint64_t)full);   /* attempt 1 still followed */
+        size_t n0 = t->h.n;
+        e = ev_conf(a1.funding.txid, 3, 1040);
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        drain(t);
+        CHECK(t->h.n == n0 + 1 && t->h.r[n0].kind == GZ_FUND_R_LIVE &&
+              !memcmp(t->h.r[n0].funding.txid, a1.funding.txid, 32));   /* its late burial seen */
+        e = ev_conf(a2.funding.txid, 3, 1040);
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        drain(t);
+        if (!full) CHECK(t->h.n == n0 + 2 && t->h.r[n0 + 1].kind == GZ_FUND_R_LIVE &&
+                         !memcmp(t->h.r[n0 + 1].funding.txid, a2.funding.txid, 32));
+        else CHECK(t->h.n == n0 + 1);   /* past the table: the node's attention, not a report */
+        free(t);
+    }
+}
+
+/* Re-reviews of #137, round 4, ruling 2 (safety-rule.md C7, the watch budget): with the table full of Abandoned
+ * factories, the node makes room by dropping one, never silently. The victim is the oldest Abandoned factory of the
+ * oldest lobby every one of whose factories is Abandoned, never one of the lobby asking, never a lobby with a
+ * creation in progress (an acked factory). Dropping it saves its status "dropped", gives its watches up and frees
+ * its place; a start does not follow it again, and the lobby is remembered as dropped. Only an Abandoned factory
+ * held can be dropped. */
+static void test_member_drop(void)
+{
+    ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO), *u;
+    uint8_t tx[400], keep[32], vs[32], busy[32];
+    size_t len;
+    gz_event_t e;
+    gz_outpoint_t vo, ao;
+    for (int i = 0; i < 16; i++) {
+        gz_fund_acked_in_t a = acked_in(t, SCOPE_A, (uint8_t)(2 * i + 1), 1000, &tx, &len);
+        a.scope[1] = (uint8_t)(i < 2 ? 0 : i);        /* lobby 0 holds the two oldest factories */
+        ft_reset(t);
+        CHECK(gz_fund_member_acked(&t->f, &a, &t->out) == GZ_OK);
+        ft_after(t);
+    }
+    memcpy(keep, SCOPE_A, 32);
+    keep[1] = 99;
+    CHECK(!gz_fund_member_room(&t->f) && gz_fund_member_places(&t->f, keep) == 0);   /* every one acked: none to drop */
+    CHECK(!gz_fund_member_victim(&t->f, keep, vs, &vo));
+    e = ev_tip(1037);
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    drain(t);
+    CHECK(t->h.n == 16);                                                  /* all Abandoned */
+    CHECK(gz_fund_member_places(&t->f, keep) == 16);
+    memcpy(busy, SCOPE_A, 32);
+    busy[1] = 0;
+    CHECK(gz_fund_member_places(&t->f, busy) == 14);                      /* never the asking lobby's own */
+    CHECK(gz_fund_member_victim(&t->f, keep, vs, &vo) && !memcmp(vs, busy, 32));   /* the oldest lobby */
+    {   /* its oldest factory: the lowest age among the lobby's */
+        uint64_t lo = UINT64_MAX, vseq = 0;
+        for (size_t k = 0; k < GZ_FUND_MAX_FACTORIES; k++) {
+            if (!t->f.fac[k].used || memcmp(t->f.fac[k].scope, busy, 32) != 0) continue;
+            if (t->f.fac[k].seq < lo) lo = t->f.fac[k].seq;
+            if (!memcmp(t->f.fac[k].funding.txid, vo.txid, 32)) vseq = t->f.fac[k].seq;
+        }
+        CHECK(vseq != 0 && vseq == lo);
+    }
+    /* the asking lobby's own is never the victim: lobby 0 asking, the next lobby's */
+    CHECK(gz_fund_member_victim(&t->f, busy, vs, &ao) && vs[1] == 2);
+    /* a lobby with a creation in progress (an acked factory beside its Abandoned ones) is never dropped */
+    {
+        gz_fund_factory_t *x = NULL;
+        for (size_t k = 0; k < GZ_FUND_MAX_FACTORIES; k++)
+            if (t->f.fac[k].used && !memcmp(t->f.fac[k].scope, busy, 32) && memcmp(t->f.fac[k].funding.txid, vo.txid, 32))
+                x = &t->f.fac[k];
+        CHECK(x != NULL);
+        if (x) {
+            x->state = GZ_FUND_ST_ACKED;
+            CHECK(gz_fund_member_victim(&t->f, keep, vs, &ao) && vs[1] == 2 && gz_fund_member_places(&t->f, keep) == 14);
+            ft_reset(t);
+            CHECK(gz_fund_member_drop(&t->f, busy, &vo, &t->out) == GZ_OK);   /* by hand: it is Abandoned */
+            ft_after(t);
+            CHECK(gz_fund_member_drop(&t->f, busy, &x->funding, &t->out) == GZ_ERR_ARGUMENT);   /* acked: never */
+            x->state = GZ_FUND_ST_ABANDONED;
+        }
+    }
+    CHECK(ft_saved_state(t) == GZ_FUND_ST_DROPPED && ft_count(t, GZ_ACTION_UNWATCH) == 3);
+    CHECK(gz_fund_member_room(&t->f) && gz_fund_scope_dropped(&t->f, busy) && !gz_fund_scope_dropped(&t->f, keep));
+    for (size_t k = 0; k < GZ_FUND_MAX_FACTORIES; k++)
+        CHECK(!t->f.fac[k].used || memcmp(t->f.fac[k].funding.txid, vo.txid, 32) != 0);
+    ft_reset(t);
+    CHECK(gz_fund_member_drop(&t->f, busy, &vo, &t->out) == GZ_ERR_ARGUMENT && t->out.count == 0);   /* not held now */
+    /* a start: the dropped factory is not followed again; the lobby is still known dropped */
+    u = ft_restart(t);
+    {
+        size_t used = 0;
+        for (size_t k = 0; k < GZ_FUND_MAX_FACTORIES; k++) {
+            used += u->f.fac[k].used;
+            CHECK(!u->f.fac[k].used || memcmp(u->f.fac[k].funding.txid, vo.txid, 32) != 0);
+        }
+        CHECK(used == 15 && gz_fund_member_room(&u->f) && gz_fund_scope_dropped(&u->f, busy));
+    }
+    free(u);
+    free(t);
+}
+
+/* Re-reviews of #137, round 5. (1) Ruling 1: a lobby is dropped only if every factory of it in the table is Abandoned,
+ * none of it waits past the table, and the node knows of no creation of it in progress (the `busy` question): else the
+ * next lobby is tried, and with none, nothing is dropped and no place is counted. (2) Ruling 47: a factory waiting past
+ * the table takes a place freed for it when it is given again, its first status saved again, so that a start puts it
+ * in the table too; a stop between the drop and that save leaves it waiting with the place free, and giving it again
+ * then takes the place. gz_fund_member_would_take says for which factories a place may be made. (3) Rulings 46 and 48:
+ * the drops are remembered for good, past the ring of ends; once GZ_FUND_MAX_DROPS are held no further lobby is dropped,
+ * so that none is forgotten. (4) A new factory names its tree, and a first status without field 40 fails a start. */
+static uint8_t R5_BUSY[32];
+static int r5_busy(void *ctx, const uint8_t scope[32]) { (void)ctx; return memcmp(scope, R5_BUSY, 32) == 0; }
+static int r5_all(void *ctx, const uint8_t scope[32]) { (void)ctx; (void)scope; return 1; }
+static int r5_held(const ft_t *t, const gz_fund_acked_in_t *a)
+{
+    for (size_t k = 0; k < GZ_FUND_MAX_FACTORIES; k++)
+        if (t->f.fac[k].used && !memcmp(t->f.fac[k].funding.txid, a->funding.txid, 32)) return 1;
+    return 0;
+}
+static int r5_pending(const ft_t *t, const gz_fund_acked_in_t *a)
+{
+    int n = 0;
+    for (size_t k = 0; k < GZ_FUND_MAX_ENDED; k++)
+        n += t->f.pending[k].used && !memcmp(t->f.pending[k].funding.txid, a->funding.txid, 32);
+    return n;
+}
+
+static void test_member_drop_round5(void)
+{
+    ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO), *u;
+    uint8_t tx[400], txr[400], txn[400], keep[32], vs[32], l0[32], l1[32];
+    size_t len, lr, ln, mark;
+    gz_event_t e;
+    gz_outpoint_t vo;
+    for (int i = 0; i < 16; i++) {   /* lobby 0 the two oldest factories, lobby 1 the next two, then a lobby each */
+        gz_fund_acked_in_t a = acked_in(t, SCOPE_A, (uint8_t)(2 * i + 1), 1000, &tx, &len);
+        a.scope[1] = (uint8_t)(i < 2 ? 0 : i < 4 ? 1 : i);
+        ft_reset(t);
+        CHECK(gz_fund_member_acked(&t->f, &a, &t->out) == GZ_OK);
+        ft_after(t);
+    }
+    e = ev_tip(1037);
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    drain(t);
+    CHECK(t->h.n == 16);                                                  /* all Abandoned */
+    memcpy(keep, SCOPE_A, 32); keep[1] = 99;
+    memcpy(l0, SCOPE_A, 32); l0[1] = 0;
+    memcpy(l1, SCOPE_A, 32); l1[1] = 1;
+    /* (1) the table alone would drop lobby 0; with a creation of it in progress at the node, lobby 1 */
+    memcpy(R5_BUSY, l0, 32);
+    CHECK(gz_fund_member_victim(&t->f, keep, vs, &vo) && !memcmp(vs, l0, 32));
+    CHECK(gz_fund_member_victim_if(&t->f, keep, r5_busy, NULL, vs, &vo) && !memcmp(vs, l1, 32));
+    CHECK(gz_fund_member_places(&t->f, keep) == 16 && gz_fund_member_places_if(&t->f, keep, r5_busy, NULL) == 14);
+    CHECK(!gz_fund_member_victim_if(&t->f, keep, r5_all, NULL, vs, &vo) && gz_fund_member_places_if(&t->f, keep, r5_all, NULL) == 0);
+    /* one of lobby 0 waiting past the table: lobby 0 is not settled, lobby 1 is dropped first */
+    t->f.pending[0].used = 1;
+    memcpy(t->f.pending[0].scope, l0, 32);
+    memset(t->f.pending[0].funding.txid, 0xee, 32);
+    t->f.pending[0].deadline = 900000;
+    CHECK(gz_fund_member_victim(&t->f, keep, vs, &vo) && !memcmp(vs, l1, 32) && gz_fund_member_places(&t->f, keep) == 14);
+    memset(&t->f.pending[0], 0, sizeof t->f.pending[0]);
+    /* (2) another lobby's factory with the table full: past the table; given again while no place: nothing again */
+    gz_fund_acked_in_t ar = acked_in(t, keep, 0x70, 1040, &txr, &lr);
+    CHECK(gz_fund_member_would_take(&t->f, &ar) == 1);
+    ft_reset(t);
+    CHECK(gz_fund_member_acked(&t->f, &ar, &t->out) == GZ_OK);
+    ft_after(t);
+    CHECK(r5_pending(t, &ar) == 1 && !r5_held(t, &ar) && gz_fund_member_would_take(&t->f, &ar) == 1);
+    ft_reset(t);
+    CHECK(gz_fund_member_acked(&t->f, &ar, &t->out) == GZ_OK && ft_count(t, GZ_ACTION_SAVE) == 0);
+    ft_after(t);
+    CHECK(r5_pending(t, &ar) == 1 && !r5_held(t, &ar));
+    /* the node drops lobby 0's oldest for it, then gives it again: it takes the place, its first status saved again */
+    CHECK(gz_fund_member_victim(&t->f, keep, vs, &vo) && !memcmp(vs, l0, 32));
+    ft_reset(t);
+    CHECK(gz_fund_member_drop(&t->f, l0, &vo, &t->out) == GZ_OK);
+    ft_after(t);
+    mark = t->jn;
+    CHECK(gz_fund_scope_dropped(&t->f, l0) && t->f.n_drops == 1);
+    ft_reset(t);
+    CHECK(gz_fund_member_acked(&t->f, &ar, &t->out) == GZ_OK && ft_saved_state(t) == GZ_FUND_ST_ACKED &&
+          ft_count(t, GZ_ACTION_WATCH_TX) == 1);
+    ft_after(t);
+    CHECK(r5_held(t, &ar) && r5_pending(t, &ar) == 0 && gz_fund_member_would_take(&t->f, &ar) == 0 && !gz_fund_member_room(&t->f));
+    /* a start: the same */
+    u = ft_restart(t);
+    CHECK(r5_held(u, &ar) && r5_pending(u, &ar) == 0 && gz_fund_scope_dropped(&u->f, l0) && u->f.n_drops == 1);
+    free(u);
+    {   /* a stop between the drop and the factory's save: it waits past the table with a place free; given again (the
+         * node's pass after the start) it takes the place */
+        size_t jn = t->jn;
+        t->jn = mark;
+        u = ft_restart(t);
+        t->jn = jn;
+        CHECK(r5_pending(u, &ar) == 1 && !r5_held(u, &ar) && gz_fund_member_room(&u->f) && gz_fund_scope_dropped(&u->f, l0));
+        ft_reset(u);
+        CHECK(gz_fund_member_acked(&u->f, &ar, &u->out) == GZ_OK && ft_saved_state(u) == GZ_FUND_ST_ACKED);
+        ft_after(u);
+        CHECK(r5_held(u, &ar) && r5_pending(u, &ar) == 0);
+        free(u);
+    }
+    /* (3) the drops are kept past the ring of ends */
+    for (size_t k = 0; k < GZ_FUND_MAX_ENDED; k++) {
+        memset(t->f.ended[k].scope, 0x33, 32);
+        t->f.ended[k].state = GZ_FUND_ST_ABANDONED;
+    }
+    t->f.n_ended = GZ_FUND_MAX_ENDED;
+    CHECK(gz_fund_scope_dropped(&t->f, l0) && !gz_fund_scope_dropped(&t->f, l1));
+    /* round 6, ruling 49 (round 5 stopped every drop here, for good): the drops cache full never stops a drop; the
+     * entry let go is the oldest (no node here to say which it still needs), never lobby 0's, the newer */
+    for (size_t k = t->f.n_drops; k < GZ_FUND_MAX_DROPS; k++) {
+        memset(t->f.drops[k].scope, (int)(0x40 + k), 32);
+        t->f.drops[k].seq = 0;
+    }
+    t->f.n_drops = GZ_FUND_MAX_DROPS;
+    CHECK(gz_fund_member_places(&t->f, keep) == 15 && gz_fund_member_victim(&t->f, keep, vs, &vo));
+    {
+        gz_outpoint_t xo;
+        int have = 0;
+        for (size_t k = 0; k < GZ_FUND_MAX_FACTORIES; k++)
+            if (t->f.fac[k].used && !memcmp(t->f.fac[k].scope, l1, 32)) { xo = t->f.fac[k].funding; have = 1; }
+        CHECK(have);
+        if (have) {
+            ft_reset(t);
+            CHECK(gz_fund_member_drop(&t->f, l1, &xo, &t->out) == GZ_OK && ft_saved_state(t) == GZ_FUND_ST_DROPPED);
+            ft_after(t);
+        }
+    }
+    CHECK(gz_fund_scope_dropped(&t->f, l1) && gz_fund_scope_dropped(&t->f, l0) && t->f.n_drops == GZ_FUND_MAX_DROPS);
+    /* (4) the tree: a new factory without it is refused, and taken for no place; one whose transaction does not pay
+     * what it names is taken for no place either */
+    gz_fund_acked_in_t an = acked_in(t, SCOPE_B, 0x90, 1040, &txn, &ln);
+    an.has_tree = 0;
+    CHECK(gz_fund_member_would_take(&t->f, &an) == 0);
+    ft_reset(t);
+    CHECK(gz_fund_member_acked(&t->f, &an, &t->out) == GZ_ERR_ARGUMENT && t->out.count == 0);
+    an.has_tree = 1;
+    an.amount += 1;
+    CHECK(gz_fund_member_would_take(&t->f, &an) == 0);
+    {   /* a member's first status without field 40 fails a start */
+        long at = -1;
+        for (size_t i = 0; i < t->jn; i++) {
+            gz_bytes_t v;
+            if (t->jrec[i].type == GZ_FUND_REC_STATUS && gz_rec_find(t->jrec[i].bytes, 40, &v) == 1 && v.len == 32) at = (long)i;
+        }
+        CHECK(at >= 0);
+        if (at >= 0) {
+            static uint8_t cut[GZ_FUND_MAX_TX + 1024];
+            gz_bytes_t v;
+            const gz_record_t *r = &t->jrec[at];
+            gz_record_t c2;
+            gz_batch_id_t b = { 1, 1 };
+            ft_t *w = ft_new(0, GZ_HOST_FUNDING_AUTO);
+            size_t pre;
+            CHECK(gz_rec_find(r->bytes, 40, &v) == 1 && r->bytes.len <= sizeof cut);
+            pre = (size_t)(v.data - r->bytes.data) - 2;                   /* its type and its length, one byte each */
+            memcpy(cut, r->bytes.data, pre);
+            memcpy(cut + pre, v.data + 32, r->bytes.len - pre - 34);
+            c2.type = r->type;
+            c2.bytes.data = cut;
+            c2.bytes.len = r->bytes.len - 34;
+            CHECK(gz_rec_valid(c2.bytes) && gz_rec_find(c2.bytes, 40, &v) == 0);
+            CHECK(gz_fund_load(&w->f, &c2, b) == GZ_ERR_CORRUPT);
+            CHECK(gz_fund_load(&w->f, r, b) == GZ_OK);
+            free(w);
+        }
+    }
+    free(t);
+}
+
+/* Re-reviews of #137, round 6. (1) Ruling 49, the review's hostile host: four lobbies of 16 acked attempts each, given
+ * up, each dropped whole (one call, 16 factories, within GZ_FUND_DROP_LOBBY_ACTIONS) when the next lobby is acked: 64
+ * factories dropped, and a fifth lobby pinning the table can still be dropped for a later proposal (round 5: none, for
+ * good). Then forty more lobbies dropped, more than the drops cache holds: every drop made, counted once a lobby.
+ * (2) A start after them: the count from the journal, the newest lobbies in the cache, a place. (3) The node's question:
+ * a lobby it still needs is never let go of; with every one needed, the oldest is, counted. (4) Ruling 51: a factory's
+ * first status read again, the same factory held (output, tree, ack tip), changes nothing; with another tree the start
+ * fails. Every give within GZ_FUND_GIVE_ACTIONS (B-N3). */
+static uint8_t R6_NEED[32];
+static int r6_need(void *ctx, const uint8_t scope[32]) { (void)ctx; return memcmp(scope, R6_NEED, 32) == 0; }
+static void r6_scope(uint8_t s[32], int i)
+{
+    memcpy(s, SCOPE_A, 32);
+    s[1] = 0x50;
+    s[2] = (uint8_t)i;
+}
+
+/* ft_after for a step the node takes beside the engine's own (a lobby dropped whole): its own bound, then journaled. */
+static void r6_after(ft_t *t, size_t bound)
+{
+    CHECK(t->out.count <= bound);
+    for (size_t i = 0; i < t->out.count; i++) {
+        const gz_action_t *a = &t->out.slots[i];
+        if (a->kind != GZ_ACTION_SAVE) continue;
+        for (size_t k = 0; k < a->u.save.n_records; k++) {
+            const gz_record_t *r = &a->u.save.records[k];
+            if (t->jn == 4096 || t->jat + r->bytes.len > sizeof t->jbuf) exit(4);
+            memcpy(t->jbuf + t->jat, r->bytes.data, r->bytes.len);
+            t->jrec[t->jn].type = r->type;
+            t->jrec[t->jn].bytes.data = t->jbuf + t->jat;
+            t->jrec[t->jn].bytes.len = r->bytes.len;
+            t->jat += r->bytes.len;
+            t->jn++;
+        }
+    }
+}
+
+/* A fresh member engine with the node's question `fn`, t's journal loaded into it (no resume); its status in *st. */
+static ft_t *r6_reload(ft_t *t, gz_fund_busy_fn fn, gz_status_t *st)
+{
+    ft_t *u = ft_new(0, GZ_HOST_FUNDING_AUTO);
+    gz_batch_id_t b = { 1, 1 };
+    gz_fund_member_set_drop_needed(&u->f, fn, NULL);
+    *st = GZ_OK;
+    for (size_t i = 0; i < t->jn && *st == GZ_OK; i++) *st = gz_fund_load(&u->f, &t->jrec[i], b);
+    return u;
+}
+
+/* Lobby i: k factories acked at tip h, then the tip past their deadline: all Abandoned. */
+static void r6_lobby(ft_t *t, int i, int k, uint32_t h, int *tag)
+{
+    uint8_t s[32], tx[400];
+    size_t len;
+    gz_event_t e;
+    r6_scope(s, i);
+    for (int j = 0; j < k; j++) {
+        gz_fund_acked_in_t a = acked_in(t, s, (uint8_t)(*tag)++, h, &tx, &len);
+        ft_reset(t);
+        CHECK(gz_fund_member_acked(&t->f, &a, &t->out) == GZ_OK && t->out.count <= GZ_FUND_GIVE_ACTIONS);
+        ft_after(t);
+    }
+    e = ev_tip(h + 37);
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    drain(t);
+}
+
+/* The victim is lobby i: dropped whole, its n factories, each its status. */
+static void r6_drop(ft_t *t, const uint8_t keep[32], int i, size_t n)
+{
+    uint8_t vs[32], s[32];
+    gz_outpoint_t vo;
+    size_t got = 0;
+    r6_scope(s, i);
+    CHECK(gz_fund_member_victim(&t->f, keep, vs, &vo) && !memcmp(vs, s, 32));
+    ft_reset(t);
+    CHECK(gz_fund_member_drop_lobby(&t->f, s, &t->out, &got) == GZ_OK && got == n && ft_count(t, GZ_ACTION_SAVE) == n);
+    r6_after(t, GZ_FUND_DROP_LOBBY_ACTIONS);
+    CHECK(gz_fund_scope_dropped(&t->f, s));
+    for (size_t k = 0; k < GZ_FUND_MAX_FACTORIES; k++) CHECK(!t->f.fac[k].used || memcmp(t->f.fac[k].scope, s, 32) != 0);
+}
+
+static void test_member_drop_round6(void)
+{
+    ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO), *u;
+    uint8_t keep[32], s[32], vs[32];
+    gz_outpoint_t vo;
+    gz_status_t st;
+    int tag = 1, i;
+    memcpy(keep, SCOPE_B, 32);
+    for (i = 0; i < 5; i++) {
+        if (i) r6_drop(t, keep, i - 1, 16);
+        r6_lobby(t, i, 16, 1000 + 100 * (uint32_t)i, &tag);
+    }
+    CHECK(t->f.drop_count == 4);
+    {   /* a lobby not settled is refused whole */
+        size_t n = 9;
+        ft_reset(t);
+        CHECK(gz_fund_member_drop_lobby(&t->f, keep, &t->out, &n) == GZ_ERR_ARGUMENT && n == 0 && t->out.count == 0);
+    }
+    CHECK(!gz_fund_member_room(&t->f) && gz_fund_member_places(&t->f, keep) == 16);
+    r6_scope(s, 4);
+    CHECK(gz_fund_member_victim(&t->f, keep, vs, &vo) && !memcmp(vs, s, 32));
+    for (i = 5; i < 45; i++) {
+        r6_drop(t, keep, i - 1, i == 5 ? 16 : 2);
+        r6_lobby(t, i, 2, 1000 + 100 * (uint32_t)i, &tag);
+    }
+    CHECK(t->f.drop_count == 44 && t->f.n_drops == GZ_FUND_MAX_DROPS && t->f.drops_lost == 0);
+    r6_scope(s, 43);
+    CHECK(gz_fund_scope_dropped(&t->f, s));
+    r6_scope(s, 0);
+    CHECK(!gz_fund_scope_dropped(&t->f, s));                              /* past the cache, needed by no one */
+    CHECK(gz_fund_member_places(&t->f, keep) == 16 && gz_fund_member_victim(&t->f, keep, vs, &vo));
+    /* (2) */
+    u = ft_restart(t);
+    CHECK(u->f.drop_count == 44 && u->f.n_drops == GZ_FUND_MAX_DROPS && u->f.drops_lost == 0);
+    r6_scope(s, 43);
+    CHECK(gz_fund_scope_dropped(&u->f, s));
+    r6_scope(s, 12);
+    CHECK(gz_fund_scope_dropped(&u->f, s));                               /* the 32 newest: lobbies 12 to 43 */
+    r6_scope(s, 11);
+    CHECK(!gz_fund_scope_dropped(&u->f, s));
+    CHECK(gz_fund_member_places(&u->f, keep) == 16 && gz_fund_member_victim(&u->f, keep, vs, &vo));
+    free(u);
+    /* (3) */
+    r6_scope(R6_NEED, 0);
+    u = r6_reload(t, r6_need, &st);
+    CHECK(st == GZ_OK && u->f.drop_count == 44 && u->f.drops_lost == 0);
+    r6_scope(s, 0);
+    CHECK(gz_fund_scope_dropped(&u->f, s));                               /* still needed: kept */
+    r6_scope(s, 12);
+    CHECK(!gz_fund_scope_dropped(&u->f, s));                              /* the oldest not needed let go for it */
+    r6_scope(s, 13);
+    CHECK(gz_fund_scope_dropped(&u->f, s));
+    free(u);
+    u = r6_reload(t, r5_all, &st);
+    CHECK(st == GZ_OK && u->f.drops_lost == 44 - GZ_FUND_MAX_DROPS && u->f.n_drops == GZ_FUND_MAX_DROPS);
+    free(u);
+    {   /* (4) */
+        ft_t *w = ft_new(0, GZ_HOST_FUNDING_AUTO), *x;
+        static uint8_t copy[GZ_FUND_MAX_TX + 1024];
+        uint8_t tx[400];
+        size_t len, held = 0;
+        long at = -1;
+        gz_fund_acked_in_t a = acked_in(w, keep, 0xf0, 2000, &tx, &len);
+        ft_reset(w);
+        CHECK(gz_fund_member_acked(&w->f, &a, &w->out) == GZ_OK);
+        ft_after(w);
+        for (size_t k = 0; k < w->jn; k++) {
+            gz_bytes_t v;
+            if (w->jrec[k].type == GZ_FUND_REC_STATUS && gz_rec_find(w->jrec[k].bytes, 40, &v) == 1) at = (long)k;
+        }
+        CHECK(at >= 0 && w->jrec[at >= 0 ? at : 0].bytes.len <= sizeof copy);
+        if (at >= 0 && w->jrec[at].bytes.len <= sizeof copy) {
+            gz_bytes_t v;
+            w->jrec[w->jn++] = w->jrec[at];                                 /* the same record again */
+            x = r6_reload(w, NULL, &st);
+            for (size_t k = 0; k < GZ_FUND_MAX_FACTORIES; k++) held += x->f.fac[k].used;
+            CHECK(st == GZ_OK && held == 1);
+            free(x);
+            memcpy(copy, w->jrec[at].bytes.data, w->jrec[at].bytes.len);
+            w->jrec[w->jn - 1].bytes.data = copy;
+            CHECK(gz_rec_find(w->jrec[w->jn - 1].bytes, 40, &v) == 1 && v.len == 32);
+            copy[(size_t)(v.data - copy)] ^= 1;                             /* another tree */
+            x = r6_reload(w, NULL, &st);
+            CHECK(st == GZ_ERR_CORRUPT);
+            free(x);
+        }
+        free(w);
+    }
+    free(t);
+}
+
+/* Re-review B of #137, round 4 (Blocker, fix 2; M1): an ack of an outpoint the table already follows is a
+ * silent match only when it is the same factory: the same tree and the same ack tip (the node's pass giving it
+ * again). Another tree, or the same tree acked at another tip (a later attempt on the outpoint of one acked
+ * before), is refused and counted, and the entry keeps its own ack: never judged by the other's deadline. The
+ * tree digest is saved with the first status and read back. */
+static void test_member_other_ack(void)
+{
+    ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO), *u;
+    uint8_t tx[400];
+    size_t len;
+    gz_fund_acked_in_t a = acked_in(t, SCOPE_A, 0x40, 1000, &tx, &len), b;
+    memset(a.tree_digest, 0x3c, 32);
+    a.has_tree = 1;
+    ft_reset(t);
+    CHECK(gz_fund_member_acked(&t->f, &a, &t->out) == GZ_OK);
+    ft_after(t);
+    ft_reset(t);
+    CHECK(gz_fund_member_acked(&t->f, &a, &t->out) == GZ_OK && t->out.count == 0 && t->f.other_ack == 0);   /* given again */
+    b = a;
+    b.ack_tip = 1040;                                                     /* the same tree, acked later */
+    ft_reset(t);
+    CHECK(gz_fund_member_acked(&t->f, &b, &t->out) == GZ_ERR_ARGUMENT && t->out.count == 0 && t->f.other_ack == 1);
+    b = a;
+    b.tree_digest[5] ^= 1;                                                /* another tree */
+    CHECK(gz_fund_member_acked(&t->f, &b, &t->out) == GZ_ERR_ARGUMENT && t->f.other_ack == 2);
+    b = a;
+    b.has_tree = 0;                                                       /* no tree named */
+    CHECK(gz_fund_member_acked(&t->f, &b, &t->out) == GZ_ERR_ARGUMENT && t->f.other_ack == 3);
+    for (size_t k = 0; k < GZ_FUND_MAX_FACTORIES; k++)
+        if (t->f.fac[k].used) CHECK(t->f.fac[k].ack_tip == 1000 && t->f.fac[k].deadline == 1036 && t->f.fac[k].has_tree);
+    u = ft_restart(t);
+    {
+        int found = 0;
+        for (size_t k = 0; k < GZ_FUND_MAX_FACTORIES; k++)
+            if (u->f.fac[k].used) {
+                found = 1;
+                CHECK(u->f.fac[k].has_tree && !memcmp(u->f.fac[k].tree_digest, a.tree_digest, 32));
+            }
+        CHECK(found);
+    }
+    free(u);
     free(t);
 }
 
@@ -2110,6 +2660,80 @@ static void test_plan_key_path(void)
     free(t);
 }
 
+/* The boundary re-review of PR 101: a plan record whose fee rate is 0 or above
+ * the engine's bound does not load; a raised one within it is not what the
+ * wallet is given at a resume (the engine's own rate is). */
+static gz_bytes_t ft_plan_feerate(ft_t *t)
+{
+    gz_bytes_t v;
+    memset(&v, 0, sizeof v);
+    for (size_t i = 0; i < t->jn; i++)
+        if (t->jrec[i].type == GZ_FUND_REC_PLAN && gz_rec_find(t->jrec[i].bytes, 10, &v) == 1 && v.len == 8) return v;
+    v.len = 0;
+    return v;
+}
+
+static void test_journal_feerate(void)
+{
+    gz_batch_id_t b = { 1, 1 };
+    static const uint64_t bad[2] = { 0, 100000001u };
+    for (int k = 0; k < 2; k++) {
+        ft_t *t = ft_new(1, GZ_HOST_FUNDING_AUTO), *u = ft_new(1, GZ_HOST_FUNDING_AUTO);
+        gz_event_t e = ev_tip(700);
+        gz_bytes_t v;
+        size_t i;
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        (void)host_fund(t, SCOPE_A, 0);
+        v = ft_plan_feerate(t);
+        CHECK(v.len == 8);
+        if (v.len == 8) gz_put_u64((uint8_t *)(uintptr_t)v.data, bad[k]);
+        for (i = 0; i < t->jn && t->jrec[i].type != GZ_FUND_REC_PLAN; i++) {}
+        CHECK(i < t->jn && gz_fund_load(&u->f, &t->jrec[i], b) == GZ_ERR_CORRUPT);
+        free(u);
+        free(t);
+    }
+    {
+        ft_t *t = ft_new(1, GZ_HOST_FUNDING_AUTO), *u;
+        gz_event_t e = ev_tip(700);
+        gz_bytes_t v;
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        (void)host_fund(t, SCOPE_A, 0);
+        v = ft_plan_feerate(t);
+        if (v.len == 8) gz_put_u64((uint8_t *)(uintptr_t)v.data, 50000);   /* raised, within the bound */
+        u = ft_restart(t);
+        CHECK(u->w.adopted_prev == 1 && u->w.adopt_feerate == u->cfg.feerate && u->w.adopt_feerate != 50000);
+        free(u);
+        free(t);
+    }
+}
+
+/* F1 (the boundary review of PR 101): a journal whose fee rate was raised
+ * (within the engine's bound) does not set a spend-back's fee after a
+ * restart: it is the engine's own rate. */
+static void test_spend_back_rate_not_journal(void)
+{
+    /* as test_confirm_deadline, across a restart: never signed, so the
+     * spend-back is at the ordinary rate, 12 sat on 111 vB at the engine's
+     * 100 sat/kvB, not 555,000 at the journal's 5,000,000 */
+    ft_t *t = ft_new(1, GZ_HOST_FUNDING_CONFIRM), *u;
+    gz_event_t e = ev_tip(300);
+    gz_bytes_t v;
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    (void)host_fund(t, SCOPE_A, 0);
+    v = ft_plan_feerate(t);
+    CHECK(v.len == 8);
+    if (v.len == 8) gz_put_u64((uint8_t *)(uintptr_t)v.data, 5000000);   /* 50,000 sat/vB */
+    u = ft_restart(t);
+    e = ev_tip(300 + 37);
+    CHECK(ft_ev(u, &e) == GZ_OK);
+    e = ev_tick();
+    CHECK(ft_ev(u, &e) == GZ_OK);
+    CHECK(ft_saved_state(u) == GZ_FUND_ST_ABANDONED);
+    CHECK(u->w.sb_n == 1 && u->w.last_sb_fee == 12);
+    free(u);
+    free(t);
+}
+
 static void test_corrupt(void)
 {
     ft_t *t = ft_new(1, GZ_HOST_FUNDING_AUTO);
@@ -2152,10 +2776,16 @@ static void test_corrupt(void)
     r.bytes.len = at;
     CHECK(gz_fund_load(&t->f, &r, b) == GZ_OK);
     CHECK(gz_fund_scope_state(&t->f, scope, NULL) == GZ_FUND_SCOPE_LIVE);
-    gz_rec_put(buf, sizeof buf, &at, 40, h, 4);
+    {   /* round 4: field 40 is now the tree digest, kept for a member's first status only */
+        size_t at40 = at;
+        gz_rec_put(buf, sizeof buf, &at40, 40, h, 4);
+        r.bytes.len = at40;
+        CHECK(gz_fund_load(&t->f, &r, b) == GZ_ERR_CORRUPT);    /* field 40 outside a first status */
+    }
+    gz_rec_put(buf, sizeof buf, &at, 42, h, 4);
     r.bytes.len = at;
     CHECK(gz_fund_load(&t->f, &r, b) == GZ_ERR_CORRUPT);    /* an unknown even field */
-    st = 9;
+    st = 10;   /* round 4: 9 is now a member's "dropped"; 10 is the first state nobody knows */
     at = 0;
     gz_rec_put(buf, sizeof buf, &at, 2, scope, 32);
     gz_rec_put(buf, sizeof buf, &at, 4, id, 32);
@@ -2270,6 +2900,463 @@ static void test_ignored_events(void)
     free(t);
 }
 
+/* ---- C4(d) for an exposure a member never acked (#123's S9) ---------------- */
+
+/* An exposure to follow: its funding outpoint (txid of bytes `tag`, output 0) and its funding's
+ * first inputs. */
+static gz_fund_exposed_in_t exposed_in(const uint8_t scope[32], uint8_t tag, uint8_t ins[][36], size_t n)
+{
+    gz_fund_exposed_in_t x;
+    memset(&x, 0, sizeof x);
+    memcpy(x.scope, scope, 32);
+    memset(x.funding.txid, tag, 32);
+    x.funding.vout = 0;
+    x.ins = (const uint8_t (*)[36])ins;
+    x.n_in = n;
+    return x;
+}
+
+/* A member follows an exposure it never acked (partial signatures out, then Unfinished or
+ * Abandoned): its funding's inputs are watched, and once one is spent by another transaction,
+ * buried, the exposure is reported Dead (C4(d)); then its watches go. Nothing is saved: the node
+ * gives the exposures again after a start. */
+static void test_member_exposed(void)
+{
+    ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO);
+    uint8_t ins[2][36], other[32];
+    gz_event_t e;
+    int added = -1;
+    ft_op(ins[0], 0x41, 0);
+    ft_op(ins[1], 0x42, 1);
+    memset(other, 0x98, 32);
+    gz_fund_exposed_in_t a = exposed_in(SCOPE_A, 0xa1, ins, 2);
+    ft_reset(t);
+    CHECK(gz_fund_member_exposed(&t->f, &a, &t->out, &added) == GZ_OK && added == 1);
+    ft_after(t);
+    CHECK(ft_count(t, GZ_ACTION_WATCH_OUTPOINT) == 2 && ft_count(t, GZ_ACTION_WATCH_TX) == 0 &&
+          ft_count(t, GZ_ACTION_SAVE) == 0 && t->f.n_watches == 2);
+    CHECK(gz_fund_scope_state(&t->f, SCOPE_A, NULL) == GZ_FUND_SCOPE_NONE);   /* not a factory: no slot end condition */
+    /* given again: nothing */
+    ft_reset(t);
+    CHECK(gz_fund_member_exposed(&t->f, &a, &t->out, &added) == GZ_OK && added == 0 && t->out.count == 0);
+    /* input 1 spent elsewhere, not yet buried: nothing; buried: Dead */
+    e = ev_tip(1000);
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    e = ev_spent(ins[1], other, 2);
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    drain(t);
+    CHECK(t->h.n == 0);
+    e = ev_spent(ins[1], other, 3);
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    drain(t);
+    CHECK(t->h.n == 1 && t->h.r[0].kind == GZ_FUND_R_DEAD && t->h.r[0].host == 0 && t->h.r[0].cancel_reason == 4 &&
+          !memcmp(t->h.r[0].scope, SCOPE_A, 32) && !memcmp(t->h.r[0].funding.txid, a.funding.txid, 32) &&
+          t->h.r[0].funding.vout == 0);
+    CHECK(t->f.n_watches == 0 && t->h.unwatched == 2);
+    /* gone: a later spend tells nothing */
+    e = ev_spent(ins[0], other, 5);
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    drain(t);
+    CHECK(t->h.n == 1);
+    /* an exposure whose input is spent by its own funding, buried: never Dead; no longer followed */
+    gz_fund_exposed_in_t b = exposed_in(SCOPE_B, 0xb1, ins, 1);
+    ft_reset(t);
+    CHECK(gz_fund_member_exposed(&t->f, &b, &t->out, &added) == GZ_OK && added == 1);
+    ft_after(t);
+    e = ev_spent(ins[0], b.funding.txid, 3);
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    drain(t);
+    CHECK(t->h.n == 1 && t->f.n_watches == 0);
+    free(t);
+}
+
+/* Two exposures of one lobby share input 0 (H11): one watch for it, held while either needs it.
+ * The next attempt's funding spends it, buried: the earlier attempt is Dead, and the next one's
+ * exposure (spent by its own funding) is no longer followed. */
+static void test_member_exposed_shared(void)
+{
+    ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO);
+    uint8_t i1[2][36], i2[2][36];
+    gz_event_t e;
+    int added = 0;
+    ft_op(i1[0], 0x41, 0);
+    ft_op(i1[1], 0x42, 1);
+    memcpy(i2[0], i1[0], 36);
+    ft_op(i2[1], 0x52, 1);
+    gz_fund_exposed_in_t a = exposed_in(SCOPE_A, 0xa1, i1, 2), b = exposed_in(SCOPE_A, 0xa2, i2, 2);
+    ft_reset(t);
+    CHECK(gz_fund_member_exposed(&t->f, &a, &t->out, &added) == GZ_OK && added == 1);
+    ft_after(t);
+    ft_reset(t);
+    CHECK(gz_fund_member_exposed(&t->f, &b, &t->out, &added) == GZ_OK && added == 1);
+    ft_after(t);
+    CHECK(ft_count(t, GZ_ACTION_WATCH_OUTPOINT) == 2 && t->f.n_watches == 3);
+    e = ev_tip(1000);
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    e = ev_spent(i1[0], b.funding.txid, 3);
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    drain(t);
+    CHECK(t->h.n == 1 && t->h.r[0].kind == GZ_FUND_R_DEAD && !memcmp(t->h.r[0].funding.txid, a.funding.txid, 32));
+    CHECK(t->f.n_watches == 0 && t->h.unwatched == 3);
+    free(t);
+}
+
+/* An exposure and an acked factory of the same funding: the factory follows it (C11 and C4(d));
+ * the exposure is not followed twice, in either order. */
+static void test_member_exposed_acked(void)
+{
+    for (int order = 0; order < 2; order++) {
+        ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO);
+        uint8_t tx[400];
+        size_t len;
+        int added = -1;
+        gz_fund_acked_in_t a = acked_in(t, SCOPE_A, 0x40, 1000, &tx, &len);
+        uint8_t ins[2][36];
+        memcpy(ins[0], tx + 5, 36);
+        memcpy(ins[1], tx + 5 + 41, 36);
+        gz_fund_exposed_in_t x = exposed_in(SCOPE_A, 0, ins, 2);
+        x.funding = a.funding;
+        if (order) {
+            ft_reset(t);
+            CHECK(gz_fund_member_exposed(&t->f, &x, &t->out, &added) == GZ_OK && added == 1);
+            ft_after(t);
+        }
+        ft_reset(t);
+        CHECK(gz_fund_member_acked(&t->f, &a, &t->out) == GZ_OK);
+        ft_after(t);
+        ft_reset(t);
+        CHECK(gz_fund_member_exposed(&t->f, &x, &t->out, &added) == GZ_OK && added == 0);
+        ft_after(t);
+        CHECK(t->f.n_watches == 3);
+        for (size_t i = 0; i < GZ_FUND_MAX_EXPOSED; i++) CHECK(!t->f.exposed[i].used);
+        free(t);
+    }
+}
+
+/* The table of followed exposures is bounded (the watch budget): past it, an exposure is not
+ * followed (it stays Abandoned: the safe side) and is counted; a place freed takes the next. */
+static void test_member_exposed_full(void)
+{
+    ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO);
+    uint8_t ins[GZ_FUND_MAX_EXPOSED + 1][2][36], other[32];
+    gz_event_t e;
+    int added = 0;
+    memset(other, 0x98, 32);
+    for (size_t i = 0; i <= GZ_FUND_MAX_EXPOSED; i++) {
+        ft_op(ins[i][0], (uint8_t)(0x10 + i), 0);
+        ft_op(ins[i][1], (uint8_t)(0x40 + i), 1);
+        gz_fund_exposed_in_t x = exposed_in(SCOPE_A, (uint8_t)(0x80 + i), ins[i], 2);
+        ft_reset(t);
+        CHECK(gz_fund_member_exposed(&t->f, &x, &t->out, &added) == GZ_OK);
+        ft_after(t);
+        CHECK(added == (i < GZ_FUND_MAX_EXPOSED));
+    }
+    CHECK(t->f.n_watches == 2 * GZ_FUND_MAX_EXPOSED && t->f.n_watches <= GZ_FUND_MAX_WATCHES && t->f.exposed_full == 1);
+    e = ev_tip(1000);
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    e = ev_spent(ins[0][0], other, 3);
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    drain(t);
+    CHECK(t->h.n == 1 && t->f.n_watches == 2 * GZ_FUND_MAX_EXPOSED - 2);
+    gz_fund_exposed_in_t last = exposed_in(SCOPE_A, (uint8_t)(0x80 + GZ_FUND_MAX_EXPOSED), ins[GZ_FUND_MAX_EXPOSED], 2);
+    ft_reset(t);
+    CHECK(gz_fund_member_exposed(&t->f, &last, &t->out, &added) == GZ_OK && added == 1);
+    ft_after(t);
+    free(t);
+}
+
+/* A host follows no exposure; bad arguments are refused, with nothing appended. */
+static void test_member_exposed_args(void)
+{
+    ft_t *h = ft_new(1, GZ_HOST_FUNDING_AUTO), *m = ft_new(0, GZ_HOST_FUNDING_AUTO);
+    uint8_t ins[2][36];
+    int added = 0;
+    ft_op(ins[0], 0x41, 0);
+    ft_op(ins[1], 0x42, 1);
+    gz_fund_exposed_in_t x = exposed_in(SCOPE_A, 0xa1, ins, 2);
+    ft_reset(h);
+    CHECK(gz_fund_member_exposed(&h->f, &x, &h->out, &added) == GZ_ERR_ARGUMENT && h->out.count == 0);
+    x.n_in = 0;
+    ft_reset(m);
+    CHECK(gz_fund_member_exposed(&m->f, &x, &m->out, &added) == GZ_ERR_ARGUMENT && m->out.count == 0);
+    x.n_in = 2;
+    x.ins = NULL;
+    CHECK(gz_fund_member_exposed(&m->f, &x, &m->out, &added) == GZ_ERR_ARGUMENT);
+    CHECK(gz_fund_member_exposed(&m->f, NULL, &m->out, &added) == GZ_ERR_ARGUMENT);
+    free(h);
+    free(m);
+}
+
+/* Reviews of #128, M1: an exposure dropped after a buried spend (reported Dead, whatever the report
+ * resolved; or spent by its own funding) is settled: given again, it is not followed. A Dead report
+ * carries the tip. An exposure let go (its round ended some other way) is not settled. */
+static void test_member_exposed_settled(void)
+{
+    ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO);
+    uint8_t ia[2][36], ib[1][36], ic[2][36], other[32];
+    gz_event_t e;
+    int added = -1;
+    ft_op(ia[0], 0x41, 0); ft_op(ia[1], 0x42, 1);
+    ft_op(ib[0], 0x51, 0);
+    ft_op(ic[0], 0x61, 0); ft_op(ic[1], 0x62, 1);
+    memset(other, 0x98, 32);
+    gz_fund_exposed_in_t a = exposed_in(SCOPE_A, 0xa1, ia, 2), b = exposed_in(SCOPE_B, 0xb1, ib, 1),
+                         c = exposed_in(SCOPE_A, 0xc1, ic, 2);
+    CHECK(gz_fund_exposed_room(&t->f) == GZ_FUND_MAX_EXPOSED && !gz_fund_exposed_known(&t->f, &a.funding));
+    ft_reset(t);
+    CHECK(gz_fund_member_exposed(&t->f, &a, &t->out, &added) == GZ_OK && added == 1);
+    ft_after(t);
+    ft_reset(t);
+    CHECK(gz_fund_member_exposed(&t->f, &b, &t->out, &added) == GZ_OK && added == 1);
+    ft_after(t);
+    CHECK(gz_fund_exposed_room(&t->f) == GZ_FUND_MAX_EXPOSED - 2 && gz_fund_exposed_known(&t->f, &a.funding));
+    e = ev_tip(1234);
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    e = ev_spent(ia[0], other, 3);                     /* Dead */
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    e = ev_spent(ib[0], b.funding.txid, 3);            /* its own funding */
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    drain(t);
+    CHECK(t->h.n == 1 && t->h.r[0].kind == GZ_FUND_R_DEAD && t->h.r[0].height == 1234);
+    CHECK(t->f.n_watches == 0 && gz_fund_exposed_room(&t->f) == GZ_FUND_MAX_EXPOSED);
+    /* given again (the Dead report resolved nothing on the signing side, or the node gives it at every tip): nothing */
+    for (int k = 0; k < 2; k++) {
+        ft_reset(t);
+        CHECK(gz_fund_member_exposed(&t->f, k ? &b : &a, &t->out, &added) == GZ_OK && added == 0 && t->out.count == 0);
+        CHECK(gz_fund_exposed_known(&t->f, k ? &b.funding : &a.funding));
+    }
+    /* let go: its watches go, it is not settled, and it can be given again */
+    ft_reset(t);
+    CHECK(gz_fund_member_exposed(&t->f, &c, &t->out, &added) == GZ_OK && added == 1);
+    ft_after(t);
+    int unw = t->h.unwatched;
+    ft_reset(t);
+    CHECK(gz_fund_member_unexpose(&t->f, &c.funding, &t->out) == GZ_OK);
+    ft_after(t);
+    CHECK(t->h.unwatched == unw + 2 && t->f.n_watches == 0 && !gz_fund_exposed_known(&t->f, &c.funding));
+    ft_reset(t);
+    CHECK(gz_fund_member_unexpose(&t->f, &c.funding, &t->out) == GZ_OK && t->out.count == 0);   /* not followed: nothing */
+    ft_reset(t);
+    CHECK(gz_fund_member_exposed(&t->f, &c, &t->out, &added) == GZ_OK && added == 1);
+    ft_after(t);
+    free(t);
+}
+
+/* The burial a spend needs is the member's B when larger than the engine's, as for its acked
+ * factory; the watch asks that depth. */
+static void test_member_exposed_depth(void)
+{
+    ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO);
+    uint8_t ia[1][36], ib[1][36], other[32];
+    gz_event_t e;
+    int added = 0;
+    ft_op(ia[0], 0x41, 0);
+    ft_op(ib[0], 0x51, 0);
+    memset(other, 0x98, 32);
+    gz_fund_exposed_in_t a = exposed_in(SCOPE_A, 0xa1, ia, 1), b = exposed_in(SCOPE_A, 0xb1, ib, 1);
+    a.depth = 6;
+    b.depth = 1;
+    ft_reset(t);
+    CHECK(gz_fund_member_exposed(&t->f, &a, &t->out, &added) == GZ_OK && added == 1);
+    CHECK(ft_find(t, GZ_ACTION_WATCH_OUTPOINT) && ft_find(t, GZ_ACTION_WATCH_OUTPOINT)->u.watch_outpoint.depth == 6);
+    ft_after(t);
+    ft_reset(t);
+    CHECK(gz_fund_member_exposed(&t->f, &b, &t->out, &added) == GZ_OK && added == 1);
+    CHECK(ft_find(t, GZ_ACTION_WATCH_OUTPOINT) &&
+          ft_find(t, GZ_ACTION_WATCH_OUTPOINT)->u.watch_outpoint.depth == t->cfg.burial);   /* never below the engine's */
+    ft_after(t);
+    e = ev_spent(ia[0], other, 5);
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    e = ev_spent(ib[0], other, 2);
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    drain(t);
+    CHECK(t->h.n == 0);
+    e = ev_spent(ia[0], other, 6);
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    drain(t);
+    CHECK(t->h.n == 1 && !memcmp(t->h.r[0].funding.txid, a.funding.txid, 32));
+    e = ev_spent(ib[0], other, 3);
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    drain(t);
+    CHECK(t->h.n == 2 && !memcmp(t->h.r[1].funding.txid, b.funding.txid, 32));
+    free(t);
+}
+
+/* One change per tick (8.3), exposures too: two exposures buried at once go one tick each. */
+static void test_member_exposed_one_per_tick(void)
+{
+    ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO);
+    uint8_t ia[1][36], ib[1][36], other[32];
+    gz_event_t e;
+    int added = 0;
+    ft_op(ia[0], 0x41, 0);
+    ft_op(ib[0], 0x51, 0);
+    memset(other, 0x98, 32);
+    gz_fund_exposed_in_t a = exposed_in(SCOPE_A, 0xa1, ia, 1), b = exposed_in(SCOPE_A, 0xb1, ib, 1);
+    ft_reset(t);
+    CHECK(gz_fund_member_exposed(&t->f, &a, &t->out, &added) == GZ_OK && added == 1);
+    CHECK(gz_fund_member_exposed(&t->f, &b, &t->out, &added) == GZ_OK && added == 1);
+    ft_after(t);
+    e = ev_spent(ia[0], other, 3);
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    e = ev_spent(ib[0], other, 3);
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    e = ev_tick();
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    CHECK(t->h.n == 1 && ft_find(t, GZ_ACTION_SET_TIMER) != NULL);   /* one, and the tick again */
+    e = ev_tick();
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    CHECK(t->h.n == 2);
+    free(t);
+}
+
+/* A watch the engine already holds (an acked factory's input, H11's input 0) asks the chain view
+ * nothing when an exposure asks it again, so the exposure takes what the engine already knows: a
+ * spend reported before it was followed still settles it. */
+static void test_member_exposed_known_spend(void)
+{
+    ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO);
+    uint8_t tx[400];
+    size_t len;
+    gz_event_t e;
+    int added = 0;
+    gz_fund_acked_in_t a = acked_in(t, SCOPE_A, 0x40, 1000, &tx, &len);
+    ft_reset(t);
+    CHECK(gz_fund_member_acked(&t->f, &a, &t->out) == GZ_OK);
+    ft_after(t);
+    e = ev_spent(tx + 5, a.funding.txid, 3);            /* the acked attempt's funding spends input 0, buried */
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    drain(t);
+    CHECK(t->h.n == 0);                                  /* (the factory waits for its txid's burial) */
+    uint8_t ins[1][36];
+    memcpy(ins[0], tx + 5, 36);
+    gz_fund_exposed_in_t x = exposed_in(SCOPE_A, 0xe1, ins, 1);   /* an earlier attempt on the same input 0 */
+    ft_reset(t);
+    CHECK(gz_fund_member_exposed(&t->f, &x, &t->out, &added) == GZ_OK && added == 1);
+    CHECK(ft_find(t, GZ_ACTION_SET_TIMER) != NULL);       /* due at once: the tick is armed */
+    ft_after(t);
+    drain(t);
+    CHECK(t->h.n == 1 && t->h.r[0].kind == GZ_FUND_R_DEAD && !memcmp(t->h.r[0].funding.txid, x.funding.txid, 32));
+    free(t);
+}
+
+/* A funding whose first inputs are the same outpoint twice: one watch, given back once. */
+static void test_member_exposed_dup_inputs(void)
+{
+    ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO);
+    uint8_t ins[2][36], other[32];
+    gz_event_t e;
+    int added = 0;
+    ft_op(ins[0], 0x41, 0);
+    memcpy(ins[1], ins[0], 36);
+    memset(other, 0x98, 32);
+    gz_fund_exposed_in_t a = exposed_in(SCOPE_A, 0xa1, ins, 2);
+    ft_reset(t);
+    CHECK(gz_fund_member_exposed(&t->f, &a, &t->out, &added) == GZ_OK && added == 1);
+    ft_after(t);
+    CHECK(t->f.n_watches == 1);
+    e = ev_spent(ins[0], other, 3);
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    drain(t);
+    CHECK(t->h.n == 1 && t->f.n_watches == 0 && t->h.unwatched == 1);
+    free(t);
+}
+
+/* Follow-up to #128: a seeded exposure arms the tick only when it is not armed already (one tick). */
+static void test_member_exposed_seed_tick_armed(void)
+{
+    ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO);
+    uint8_t tx[400];
+    size_t len;
+    gz_event_t e;
+    int added = 0;
+    gz_fund_acked_in_t a = acked_in(t, SCOPE_A, 0x40, 1000, &tx, &len);
+    ft_reset(t);
+    CHECK(gz_fund_member_acked(&t->f, &a, &t->out) == GZ_OK);
+    ft_after(t);
+    e = ev_spent(tx + 5, a.funding.txid, 3);             /* arms the tick; not run yet */
+    CHECK(ft_ev(t, &e) == GZ_OK && ft_find(t, GZ_ACTION_SET_TIMER) != NULL);
+    uint8_t ins[1][36];
+    memcpy(ins[0], tx + 5, 36);
+    gz_fund_exposed_in_t x = exposed_in(SCOPE_A, 0xe1, ins, 1);
+    ft_reset(t);
+    CHECK(gz_fund_member_exposed(&t->f, &x, &t->out, &added) == GZ_OK && added == 1);
+    CHECK(ft_find(t, GZ_ACTION_SET_TIMER) == NULL);       /* armed already */
+    ft_after(t);
+    drain(t);
+    CHECK(t->h.n == 1 && t->h.r[0].kind == GZ_FUND_R_DEAD && !memcmp(t->h.r[0].funding.txid, x.funding.txid, 32));
+    free(t);
+}
+
+/* The settled ring keeps the newest GZ_FUND_MAX_SETTLED: past it, the oldest is forgotten and can be
+ * followed again (the node's rotating scan keeps the others served), the newest stay settled. */
+static void test_member_exposed_settled_churn(void)
+{
+    ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO);
+    gz_event_t e;
+    int added = 0;
+    uint8_t ins[GZ_FUND_MAX_SETTLED + 1][1][36];
+    gz_fund_exposed_in_t x[GZ_FUND_MAX_SETTLED + 1];
+    for (size_t i = 0; i <= GZ_FUND_MAX_SETTLED; i++) {
+        ft_op(ins[i][0], (uint8_t)(0x10 + i), 0);
+        x[i] = exposed_in(SCOPE_A, (uint8_t)(0x10 + i), ins[i], 1);
+        x[i].funding.vout = 7;
+        ft_reset(t);
+        CHECK(gz_fund_member_exposed(&t->f, &x[i], &t->out, &added) == GZ_OK && added == 1);
+        ft_after(t);
+        e = ev_spent(ins[i][0], x[i].funding.txid, 3);   /* by its own funding: settled */
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        drain(t);
+    }
+    CHECK(t->h.n == 0 && t->f.n_watches == 0 && t->f.n_settled == GZ_FUND_MAX_SETTLED);
+    CHECK(!gz_fund_exposed_known(&t->f, &x[0].funding));                    /* the oldest forgotten */
+    for (size_t i = 1; i <= GZ_FUND_MAX_SETTLED; i++) CHECK(gz_fund_exposed_known(&t->f, &x[i].funding));
+    ft_reset(t);
+    CHECK(gz_fund_member_exposed(&t->f, &x[GZ_FUND_MAX_SETTLED], &t->out, &added) == GZ_OK && added == 0);
+    ft_reset(t);
+    CHECK(gz_fund_member_exposed(&t->f, &x[0], &t->out, &added) == GZ_OK && added == 1);
+    ft_after(t);
+    free(t);
+}
+
+/* With the engine's burial above the member's B, a member's acked factory and its exposures ask the
+ * larger depth, so a watch both hold is asked at one depth, and a spend counts only at that depth. */
+static void test_member_depth_burial_above_b(void)
+{
+    ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO);
+    uint8_t tx[400], other[32];
+    size_t len;
+    gz_event_t e;
+    int added = 0;
+    t->f.cfg.burial = 6;
+    memset(other, 0x98, 32);
+    gz_fund_acked_in_t a = acked_in(t, SCOPE_A, 0x40, 1000, &tx, &len);   /* exit B 3 */
+    ft_reset(t);
+    CHECK(gz_fund_member_acked(&t->f, &a, &t->out) == GZ_OK);
+    for (size_t i = 0; i < t->out.count; i++) {
+        if (t->out.slots[i].kind == GZ_ACTION_WATCH_TX) CHECK(t->out.slots[i].u.watch_tx.depth == 6);
+        if (t->out.slots[i].kind == GZ_ACTION_WATCH_OUTPOINT) CHECK(t->out.slots[i].u.watch_outpoint.depth == 6);
+    }
+    ft_after(t);
+    uint8_t ins[1][36];
+    memcpy(ins[0], tx + 5 + 41, 36);                       /* the factory's input 1, shared */
+    gz_fund_exposed_in_t x = exposed_in(SCOPE_A, 0xe1, ins, 1);
+    x.depth = 3;
+    ft_reset(t);
+    CHECK(gz_fund_member_exposed(&t->f, &x, &t->out, &added) == GZ_OK && added == 1);
+    CHECK(ft_find(t, GZ_ACTION_WATCH_OUTPOINT) && ft_find(t, GZ_ACTION_WATCH_OUTPOINT)->u.watch_outpoint.depth == 6);
+    ft_after(t);
+    e = ev_spent(ins[0], other, 3);
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    drain(t);
+    CHECK(t->h.n == 0);                                    /* buried to B, not to the engine's depth */
+    e = ev_spent(ins[0], other, 6);
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    drain(t);
+    CHECK(t->h.n == 2 && t->h.r[0].kind == GZ_FUND_R_DEAD && t->h.r[1].kind == GZ_FUND_R_DEAD);
+    free(t);
+}
+
 int main(void)
 {
     test_fees();
@@ -2300,9 +3387,27 @@ int main(void)
     test_member_shared_input();
     test_member_table_full();
     test_member_evict();
+    test_member_two_attempts_funded();
+    test_member_drop();
+    test_member_drop_round5();
+    test_member_drop_round6();
+    test_member_other_ack();
     test_member_own_depth();
     test_member_restart_resync();
     test_member_mismatch();
+    test_member_exposed();
+    test_member_exposed_shared();
+    test_member_exposed_acked();
+    test_member_exposed_full();
+    test_member_exposed_args();
+    test_member_exposed_settled();
+    test_member_exposed_depth();
+    test_member_exposed_one_per_tick();
+    test_member_exposed_known_spend();
+    test_member_exposed_dup_inputs();
+    test_member_exposed_seed_tick_armed();
+    test_member_exposed_settled_churn();
+    test_member_depth_burial_above_b();
     test_tip_jump();
     test_watch_failed();
     test_tip_hash();
@@ -2313,6 +3418,8 @@ int main(void)
     test_funds_short();
     test_plan_key_path();
     test_corrupt();
+    test_journal_feerate();
+    test_spend_back_rate_not_journal();
     test_journal_replay_steps();
     test_ignored_events();
     if (g_fail) {

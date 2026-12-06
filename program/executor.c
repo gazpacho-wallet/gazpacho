@@ -43,6 +43,7 @@ static unsigned test_ok_results; /* commands answered 200 (--test-lock-after-com
 #include "store_unlock.h"
 #ifdef GZP_TEST_BUILD
 #include "gazpacho/test_engine.h"
+#include "faults.h"
 #endif
 
 /* ---- ports -------------------------------------------------------------- */
@@ -109,21 +110,22 @@ static int port_sign(void *ctx, int host, uint32_t epoch, uint32_t index, const 
 }
 
 #ifdef GZP_TEST_BUILD
-/* The stand-in wallet's dry run of a host's funding (funding.h, can_plan):
- * the test build has no wallet port yet (it comes with integration), so its
- * answer is the test's (--test-funds): enough, short or cannot tell. A
- * release build gives the node none, and a host's open and start are
- * refused no_wallet until the real wallet port is there. */
+/* --test-funds short|unknown (test build): the funds check's answer
+ * overridden, for the tests of a short or an unsure wallet. The port is
+ * otherwise the program's own (wport.h): its plan, signing and spend-backs
+ * stay the real ones and only can_plan answers as the test asks. Without
+ * the option the node asks the host's own wallet (P4.6). */
 static gz_wallet_port_t TEST_WALLET;
+static gzp_exec_t *TEST_WALLET_EX;
 
 static int port_can_plan(void *ctx, uint64_t amount, uint64_t feerate, uint64_t *have_sat, size_t *n_coins)
 {
-    gzp_exec_t *ex = ctx;
+    (void)ctx;
     (void)feerate;
-    if (ex->opt->test_funds == 2) return -1;
+    if (TEST_WALLET_EX->opt->test_funds == 2) return -1;
     *n_coins = 1;
-    *have_sat = ex->opt->test_funds == 1 ? amount / 2 : amount + 100000;
-    return ex->opt->test_funds == 1 ? 0 : 1;
+    *have_sat = amount / 2;
+    return 0;
 }
 #endif
 
@@ -489,6 +491,11 @@ static void execute(void *ctx, const gz_action_t *a)
         size_t len = a->u.send.records.len;
         uint8_t *padded = NULL;
         int r;
+#ifdef GZP_TEST_BUILD
+        /* The fault switches (faults.h): a message they take is not sent. */
+        if (gzp_fault_send(ex->opt, &a->u.send.link, a->u.send.kind, a->u.send.scope,
+                           a->u.send.records.data, a->u.send.records.len)) break;
+#endif
         if (ex->starting) {
             /* The start resends nothing since contract v2 (rule 6): counted. */
             ex->resent++;
@@ -531,8 +538,15 @@ static void execute(void *ctx, const gz_action_t *a)
                 a->u.set_seated.seated);
         break;
     case GZ_ACTION_BROADCAST:
+#ifdef GZP_TEST_BUILD
+        /* The host's funding fault switches (faults.h): a broadcast they hold is not sent. */
+        if (gzp_fault_broadcast(ex->chain, ex->opt, a->u.broadcast.tx.data, a->u.broadcast.tx.len)) break;
+#endif
         chain_answer(ex, gzp_chain_broadcast(ex->chain, a->u.broadcast.tx.data, a->u.broadcast.tx.len, NULL),
                      "chain-backlog-full");
+#ifdef GZP_TEST_BUILD
+        if (!ex->fatal) gzp_fault_after_broadcast(ex->chain, ex->opt, a->u.broadcast.tx.data, a->u.broadcast.tx.len);
+#endif
         break;
     case GZ_ACTION_BROADCAST_PACKAGE:
         chain_answer(ex, gzp_chain_broadcast_package(ex->chain, a->u.broadcast_package.txs.data,
@@ -803,6 +817,7 @@ static void on_connected(void *ctx, const gz_link_t *link, int outbound, uint32_
 #ifdef GZP_TEST_BUILD
     /* The test traffic's own reconnect step: send again what is unanswered. */
     gzp_testping_connected(ex->tp, ex->net, link->remote.key);
+    if (!ex->fatal) gzp_fault_connected(ex->net, ex->opt, link);   /* --test-replay-propose (faults.h) */
 #endif
 }
 
@@ -835,6 +850,7 @@ static void on_message(void *ctx, const gz_link_t *link, uint16_t kind, const ui
         gzp_log("test-order message-from-unreported-peer peer=%016llx",
                 (unsigned long long)gzp_peer_id(link->remote.key));
     gzp_testping_message(ex->tp, link->remote.key, kind, records, len);
+    gzp_fault_message(ex->opt, link, kind, records, len);
 #endif
     memset(&ev, 0, sizeof ev);
     ev.kind = GZ_EVENT_MESSAGE_RECEIVED;
@@ -871,7 +887,8 @@ static int api_command(void *ctx, const uint8_t *tlv, size_t len)
 /* A USER_COMMAND: request_id, command code, then the arguments (already a
  * TLV stream of records 10 and up). With `api_rid`, it is shaped as the API
  * server sends a request (local-api.md 7.4): that id, a method, a path and a
- * digest (here 32 bytes derived from the arguments, not RFC 8785's). */
+ * digest (here 32 bytes derived from the arguments, not RFC 8785's). The key
+ * port's command gate runs on every USER_COMMAND as it is delivered (#53, H1). */
 static void deliver_command(gzp_exec_t *ex, uint16_t code, const uint8_t *args, size_t args_len, const char *api_rid)
 {
     uint8_t *buf = malloc(args_len + 192), c2[2], dig[32];
@@ -1102,6 +1119,9 @@ static void start_node(gzp_exec_t *ex)
             }
             gzp_log("member-signing in-force=%s option=%s%s", name[now % 3], name[was % 3],
                     now != was ? " source=saved" : "");
+            /* The key routing from the value in force (view-objects.md 6, H3): AT_JOIN takes round secrets
+             * from the scoped table only; a host derives its own (gzp_keys_set_role, #53). */
+            gzp_keys_set_role(ex->keys, ex->opt->role == GZP_ROLE_HOST, ex->member_signing == GZ_MEMBER_SIGNING_AT_JOIN);
         }
         if (st == GZ_WAITING) {
             more = 1;
@@ -1246,6 +1266,9 @@ static int turn(gzp_exec_t *ex, struct pollfd *fds, size_t cap, uint64_t until_m
         if (!gzp_chain_take(ex->chain, &ev)) break;
         deliver(ex, &ev);
         drain(ex);
+#ifdef GZP_TEST_BUILD
+        if (!ex->fatal) gzp_fault_chain(ex->chain, ex->opt, &ev);   /* a new tip may send a held funding */
+#endif
     }
     return ex->fatal ? GZP_RUN_RESTART : -1;
 }
@@ -1486,6 +1509,8 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     cfg.sign_mem_size = gz_node_sign_size();
     cfg.tip = (uint32_t)ex->opt->tip;
     cfg.host_funding = GZ_HOST_FUNDING_AUTO;
+    cfg.wallet = ex->wallet_port; /* the host's coins (wport.h; P4.6) */
+    cfg.funding_burial = ex->funding_burial; /* the wallet port was opened with the same B */
     cfg.member_signing = (gz_member_signing_t)ex->opt->member_signing; /* until the load: gz_node_member_signing */
     ex->member_signing = -1;
     cfg.crypto.verify = port_verify;
@@ -1499,9 +1524,14 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     cfg.test_ready_cap = (uint32_t)ex->opt->test_ready_cap;
     cfg.sign_tick_ms = (uint32_t)ex->opt->test_sign_tick_ms;
     cfg.test_engines = (uint32_t)ex->opt->test_engines;
-    TEST_WALLET.can_plan = port_can_plan;
-    TEST_WALLET.ctx = ex;
-    cfg.wallet = &TEST_WALLET;
+    /* The fault switches that must know the fundings (faults.h) see what sign_plan returns. */
+    if (ex->wallet_port) cfg.wallet = gzp_fault_port(ex->opt, (const gz_wallet_port_t *)ex->wallet_port);
+    if (ex->opt->test_funds && ex->wallet_port) {   /* --test-funds short|unknown */
+        TEST_WALLET = *(const gz_wallet_port_t *)cfg.wallet;
+        TEST_WALLET.can_plan = port_can_plan;
+        TEST_WALLET_EX = ex;
+        cfg.wallet = &TEST_WALLET;
+    }
 #endif
     if (!ex->node && !(ex->node = malloc(gz_node_size()))) abort();
     if (gz_node_init(ex->node, &ports, &cfg, ex->incarnation) != GZ_OK ||

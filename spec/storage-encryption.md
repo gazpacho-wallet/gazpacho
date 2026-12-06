@@ -1,8 +1,17 @@
 # Storage encryption
 
-Specification draft 3, 2026-11-12. Draft 2 (`e7bcfaa`) was confirmed by the second round of the independent review (verdict "ready to build from, once the Medium items R2-1 to R2-5 are folded in"; round 2 sits above round 1 in the reviewer's file, `docs/reviews/review-storage-encryption-d1.md`, archived with both rounds). This draft answers R2-1 to R2-11 and the four findings round 2 found only partly fixed (F3, F6, F20, F21), and aligns with `spec/local-api.md` draft 4 and the contradictions that the review of `spec/exit.md` draft 1 listed against this document. Draft 3 has not itself been reviewed on its own; it was read with its companions by the cross-specification review 1 (`docs/reviews/review-cross-spec-1.md`), whose fixes are applied below. Draft 2 is kept unchanged at `docs/specs-history/storage-encryption-d2.md`, draft 1 at `docs/specs-history/storage-encryption-d1.md`. Items marked **(open)** are listed in section 18; values marked **proposed** are first choices the owner has not confirmed.
+Specification draft 4, 2026-12-03. **Draft 4 adds `payout_high` to the guard's contents (section "Changes in draft 4") and is not itself reviewed.** Draft 3, 2026-11-12. Draft 2 (`e7bcfaa`) was confirmed by the second round of the independent review (verdict "ready to build from, once the Medium items R2-1 to R2-5 are folded in"; round 2 sits above round 1 in the reviewer's file, `docs/reviews/review-storage-encryption-d1.md`, archived with both rounds). This draft answers R2-1 to R2-11 and the four findings round 2 found only partly fixed (F3, F6, F20, F21), and aligns with `spec/local-api.md` draft 4 and the contradictions that the review of `spec/exit.md` draft 1 listed against this document. Draft 3 has not itself been reviewed on its own; it was read with its companions by the cross-specification review 1 (`docs/reviews/review-cross-spec-1.md`), whose fixes are applied below. Draft 2 is kept unchanged at `docs/specs-history/storage-encryption-d2.md`, draft 1 at `docs/specs-history/storage-encryption-d1.md`. Items marked **(open)** are listed in section 18; values marked **proposed** are first choices the owner has not confirmed.
 
 **Why it exists.** The owner decided on 2026-11-12 that every file the wallet keeps is encrypted from the start, on test networks too, and that the person signs in by typing the **wallet passphrase**, which unlocks the storage key, as in desktop wallets such as Sparrow (owner decisions 13 and 14, `docs/ux/decisions.md`; `spec/local-api.md`). The bar is "elite cryptography quality". This document is the cryptography: how a passphrase becomes a key, how the journal and the other files are sealed, what a thief with a copy of the files learns, what a locked wallet can still do, and what cannot be defended without state kept elsewhere.
+
+## Changes in draft 4 (2026-12-03): the guard's payout high-water mark
+
+Not itself reviewed. From the reviews of pull request #138 (the signing checks: `exit.md` 3.4, `journal.md` 8.3, `safety-rule.md` R6).
+
+| Change | Where |
+|---|---|
+| The guard's contents gain `payout_high` (`u32`, last), the highest payout index ever handed out; the guard's `format` becomes 2; a format 1 guard is still read, with `payout_high` = 0 | 10.1 |
+| Vectors E9 and E10 (E10a, E10b) are owed for format 2; the format 1 values stay as the reading test | 15, open point 19 |
 
 ## Changes after the storage-crypto review B
 
@@ -188,6 +197,8 @@ In the data folder unless stated.
 | `journal.gzj` | Every record of `journal.md` 9 and the API's records | Header authenticated, every entry sealed (5) |
 | `guard.gzg` | Epochs, key indexes, rounds started | Sealed under a key from the seed (10.1) |
 | `starts.gzs`, the start counter | The highest incarnation this device has used for this wallet; outside the journal's backup set | Sealed under a key from the seed (10.3) |
+| `change.gzm`, the change mark | The host wallet port's lowest change index never handed out, and a pending wide read; outside the journal's backup set | Sealed under a key from the seed (10.4) |
+| `receive.gzm`, the receive mark | The host wallet port's lowest receive index never handed out by `POST /wallet/address`; outside the journal's backup set | Sealed under a key from the seed (10.5) |
 | `mark.gzm`, the mark file | The journal's high-water mark, one entry per anchored batch, appended | Sealed entries under a key from MSK (10.2) |
 | `watch.gzw`, the watch-and-exit bundle | Tree paths, dates, fee children, known txids (8.7.2) | Sealed under a subkey of KB (8.7.3) |
 | `watch.gzp`, the penalty file | Fully signed penalties against the host's revoked states, each with the journal position that recorded it, appended | Sealed entries under another subkey of KB (8.7.6) |
@@ -291,6 +302,8 @@ Implemented with libsodium's `crypto_kdf_hkdf_sha256_extract` and `_expand` (13)
 | KR | seed | `journal recovery` | chain, file_id | MSK in the journal header |
 | KG | seed | `guard` | chain | The guard file |
 | KC | seed | `start counter` | chain | The start counter (10.3) |
+| KM | seed | `change mark` | chain | The wallet port's change mark (10.4) |
+| KN | seed | `receive mark` | chain | The wallet port's receive mark (10.5) |
 | KP | seed | `program keys` | chain | Not a sealing key: the root of the program's own keys from the seed, derive(KP, label, chain), so that none is a storage key (review B of PR 54, M2) |
 | BK | seed | `backup` | chain | Root of every export (not a sealing key) |
 | XR | BK | `export key` | chain, export_id | A profile 1 export's own key (not a sealing key; storage-crypto review B, L4) |
@@ -717,11 +730,11 @@ Replaces `journal.md` 8.3's format; its placement and storage duty are unchanged
 | Offset | Field | Size |
 |---|---|---|
 | 0 | `magic`, ASCII `GZGUARDE` | 8 |
-| 8 | `format`, 1 | 1 |
+| 8 | `format`, 2 (draft 4; 1 before) | 1 |
 | 9 | `chain` | 32 |
 | 41 | `seal(KG, contents, ad = bytes 0..40)` | 24 + n + 16 |
 
-Contents: `counter` (`u64`), `n_epochs` (`u16`), per epoch `epoch` and `highest_index` (`u32`, `u32`), `rounds_started` (`u64`). KG comes from the seed so the guard stays readable across a restore that makes a new key file. Vector E9.
+Contents: `counter` (`u64`), `n_epochs` (`u16`), per epoch `epoch` and `highest_index` (`u32`, `u32`), `rounds_started` (`u64`), and, in format 2, `payout_high` (`u32`): the highest payout index ever handed out (`exit.md` 3.4; `journal.md` 8.3), 0 when none. **Reading.** A reader accepts format 1 and format 2 and nothing else. In format 1 the contents end after `rounds_started` and `payout_high` is read as 0; in format 2 they end after `payout_high`; contents of any other length for their format are damaged. A writer always writes format 2, so the first batch with a `guard` record after an upgrade rewrites the file in format 2; on a restore the merged `payout_high` is the larger of the file's and the backup's (`journal.md` 8.3). KG comes from the seed so the guard stays readable across a restore that makes a new key file. Vector E9.
 
 ### 10.2 The mark file
 
@@ -755,6 +768,46 @@ Vector E9m.
 | 41 | `seal(KC, u64 counter, ad = bytes 0..40)` | 24 + 8 + 16 |
 
 KC = keys(seed, `start counter`, chain) (4.4), so a restore from the words can read it. Replaced (write `starts.gzs.tmp`, sync, rename, sync the folder) at every start, before the incarnation entry. A file that is short, of another format or network, or fails its tag is treated as missing, and the person is told. Vector E9c.
+
+
+### 10.4 The change mark
+
+`change.gzm` (not the journal's mark file `mark.gzm`; their magic tells them apart), beside the start counter, outside the journal's backup set: the host wallet port's change mark, the lowest change index (m/86'/coin'/0'/1/i) never handed out, and whether a wide read of the change chain is pending.
+
+| Offset | Field | Size |
+|---|---|---|
+| 0 | magic `GZCHMRK1` | 8 |
+| 8 | format, 1 | 1 |
+| 9 | chain | 32 |
+| 41 | `seal(KM, u64 mark \|\| u8 flags, ad = bytes 0..40)` | 24 + 9 + 16 |
+
+90 bytes. KM = keys(seed, `change mark`, chain) (4.4): neither this file nor the start counter opens as the other, and a restore from the words can read it. Flags: bit 0, a wide read pending; any other bit is damage. Vector E9d.
+
+- **Kept first.** Replaced (temporary name, sync, rename, folder sync) before any index below the mark is used. Set-up writes mark 0, no flag.
+- **Read wide** when the file is missing, when it does not open (short, long, another format or network, a failed tag: **treated as missing, and the person is told**, as the start counter in 10.3; `status.coins.change_mark` is `not_opened`), when its flag is set, or when the start is a restore. The start writes the flag first, so a stop before the read is done leaves it pending.
+- **A wide read** asks each change address's history (`gz_chain_script_history`: every transaction that paid or spent it, so spent change counts), to index 1,000 and on to 200 past the highest used address found (not 20: abandoned lobbies leave unused stretches here). An address whose history says never used is still asked for its unspent outputs; any found, or a receive address with outputs and no history, is a server that lies or lags: the address counts as used and the read is not settled. It writes the mark past the highest used address and clears the flag only when every address was settled: no lookup failed, none was refused three times in a row, no key derivation failed. A read not settled is asked again later and later: 15 seconds, then doubled each time up to 10 minutes, at most 10 reads, then not until the next start; a read that cannot settle with this server (no history call or route, a key derivation that failed) is not asked again at all. `status.coins.change_mark` says why: `no_history`, `derivation_failed`, `history_refused`, `history_disagrees` or `reading`. Change handed out to the end of what a scan reads (4,096 addresses, or a mark that far) settles the read with a warning, `too_many_addresses`, keeping the mark, so nothing below it is handed out again; coins past it are not listed. Until a read is done the host refuses plans and `can_plan` cannot tell (`coins_unknown`); a spend-back goes on once the read has made a pass, its change past every address that pass read, kept as the mark with the flag still set; before a first pass it is refused (nothing is known yet of where the chain is used). After the tenth read a cause that can clear by itself (`history_refused`, `history_disagrees`, `reading`) is asked again once an hour. A read that publishes nothing (an unreachable server, a 5xx, a malformed answer) is asked again later and later too, up to 10 minutes apart. No change index within 20 of the end of what a scan reads is handed out: the plan or spend-back is refused, `change_chain_full`.
+- **From the journal.** At the start each plan in the funding engine's journal (its plan and signed records), and each spend-back it will send again, raises the mark past its change output's index, so a transaction saved and not yet on chain is never paid to again.
+- **Not defended:** a snapshot of the whole folder, or an older copy of this file alone, brings back an older mark (6.4); fundings compacted out of the journal are seen only through the chain.
+
+### 10.5 The receive mark
+
+`receive.gzm`, beside the change mark, outside the journal's backup set: the host wallet port's receive mark, the lowest receive index (m/86'/coin'/0'/0/i) never handed out by `POST /api/v1/wallet/address` (`local-api.md` 18).
+
+| Offset | Field | Size |
+|---|---|---|
+| 0 | magic `GZRCMRK1` | 8 |
+| 8 | format, 1 | 1 |
+| 9 | chain | 32 |
+| 41 | `seal(KN, u64 mark \|\| u8 flags, ad = bytes 0..40)` | 24 + 9 + 16 |
+
+90 bytes. KN = keys(seed, `receive mark`, chain) (4.4): neither this file, the change mark nor the start counter opens as another, and a restore from the words can read it. Flags: none; any bit set is damage. Vector E9e.
+
+- **One allocator for the receive chain.** This mark allocates every receive index the wallet hands out: `POST /api/v1/wallet/address` and, when they are built, the payout indexes of `exit.md` 3.4, which raise and keep this mark before their `payout_index` record is journaled. Index 0 is the program's own (its start-up address and the timeout sweep's destination) and is never handed out: set-up writes mark 1.
+- **Kept first.** Replaced (temporary name, sync, rename, folder sync) before the address at the index below it is answered; if it cannot be kept, no address is given.
+- **The next index**, at every load and not only after a loss, is the highest of: the kept mark; one past the highest receive index the last read found used; the payout floor, one past the highest payout index recorded in the journal or as the guard's `payout_high` (10.1); and 1. So a lost mark, a restore, or an older copy of this file (which opens; a rollback is not detected, as for the change mark) never brings back an index that was paid or promised as a payout. What it can bring back is an address handed out and never paid: a privacy loss, not a loss of coins.
+- **The read.** The receive chain is read by its gap: on until 20 addresses in a row are unused, and at least 20 past the mark and the payout floor (at most 256 addresses). An address is used if it holds an output, confirmed or in the mempool, or if its history (`gz_chain_script_history`) shows any transaction, so an address paid and spent counts. No address is given until such a read has been published, at every start; nor while the last read left a receive address out (refused, too many outputs) or the server had no history call (`node_busy`).
+- **The gap is kept.** No address is given 20 or more past one past the highest used index or the payout floor (`addresses_unpaid`): a read by its gap after a restore always reaches the next paid address. Nor within 20 of the end of what a read covers (`addresses_exhausted`).
+- **Not defended:** a snapshot of the whole folder brings back an older mark (6.4), corrected as above by the chain and the journal; a mark and journal both older than the newest payout allocation are the case of `exit.md` 3.4 "Finding them after a restore".
 
 ## 11. Exports and the host's copy
 
@@ -956,7 +1009,7 @@ f242408d37dcd356d0f6f87d6b7139ef2604a1808114f651f2998654960024ec
 ff6616110f9ee510357504
 ```
 
-**E9. Guard file** (draft 3: no high-water mark, 107 bytes): counter 3; one epoch, 0, highest index 2; one round. KG `339b2585661fdf58c0d401e63d10bb836bb3b272b6b7dbb5f3d9e417fb630deb`:
+**E9. Guard file** (format 1, draft 3: no high-water mark, 107 bytes; kept as the test that a format 1 guard is read with `payout_high` = 0; the format 2 vector is owed, open point 19): counter 3; one epoch, 0, highest index 2; one round. KG `339b2585661fdf58c0d401e63d10bb836bb3b272b6b7dbb5f3d9e417fb630deb`:
 
 ```
 475a47554152444501f61eee3b63a380a477a063af32b2bbc97c9ff9f01f2c42
@@ -984,6 +1037,22 @@ Against E7g and E7h, offset 400 is not a sync mark of the journal: refused as ro
 475a53544152543101f61eee3b63a380a477a063af32b2bbc97c9ff9f01f2c42
 25e9739881080000003e1548311c3b6d3514c42130359d6d276e7ec4f8cab128
 9bd7436585cc222346a83020831e7b5eed7bda6cf75aaca1a1
+```
+
+**E9d. Change mark** (90 bytes): mark 7, flags 0. KM `9b9fe6e16c81147271a5e0f5d3f0c72eb9c37f88daef9dea28a96508bfa9558e` (nonce key `6978689495db1f048a34a90029e91570f40b9e812b670d76e6179698918ecb86`); nonce input label `change mark`:
+
+```
+475a43484d524b3101f61eee3b63a380a477a063af32b2bbc97c9ff9f01f2c42
+25e97398810800000079cebbd79ec2092af2412c3b914b27485314b29878f33b
+7a5fa9165c0e39467504470e29aa7a25f5423d220b16d8ebb1b9
+```
+
+**E9e. Receive mark** (90 bytes, 10.5): mark 1 (set-up's), flags 0. KN `67e05eeb712f77214624e28f47f7bcfbc5e35b62d02a02939738c04edd9db4f3` (nonce key `e7ecf1a223fc70244476e8b9b21fd74cc16f68367a3647ac8959487231746c6a`); nonce input label `receive mark`:
+
+```
+475a52434d524b3101f61eee3b63a380a477a063af32b2bbc97c9ff9f01f2c42
+25e973988108000000ad7a6158a447f4d7a9724c1a404d8ec13ab2019957b8a7
+bfb30aee5e18d34c1d0661e824505425fa84ae1e41decad623ec
 ```
 
 **E10. Exports**, `export_id` `eba594bd30df323ee7faf88bd4e4bf81`, slot salt `sha256("gazpacho test export kdf salt")[0:16]`, E2's test parameters, created 1,794,000,100,000 ms, flags 0 (no words), body the entries of E6 and the guard of E9. BK `9a4617d2c2e8fb4163ddbe6b6b1968302c0a65114f261b444605aef8cf4e1b00`, EK (profile 2) `e172f2dabc7650d0a79495a05dc2736ae37151ef116fcc2f10dd9d590244ac1f`; profile 1's own key XR `5ce2ebd98c1cff355685984c9d5b8e2769eeead5132d21569cddbc78d83c894b` and its EK `d7f9ef583afd0bef0bc891b87dc820597def130f0964f0238c26191a16e9fcb3` (11; changed after the storage-crypto review B, L4: the slot wraps XR, not BK). E10a (profile 1, slot with commitment, 396 bytes) is printed by the tool. E10b, profile 2, 266 bytes (both changed in draft 3 because E9's guard is shorter):
@@ -1137,3 +1206,4 @@ SHA-256 `94f90d8308e1d42c8359dfbed31a81712f3406612fb268a10b41a813d0a73afe`, for 
 16. **The cost of anchored batches** on channel updates, to be measured (test 11), with the mark file of draft 3.
 17. **The Linux server's store record** in the service's state folder (8.7.3): whether a credential the service can rewrite, or a TPM counter, should replace it.
 18. **Second-stage penalties** while locked: whether `channel.md` fixes the HTLC transactions so their penalties can be pre-signed, or the bound of 8.7.5 is accepted (`spec/exit.md` review F4).
+19. **Vectors for the guard's format 2** (draft 4): E9 with `payout_high` (111 bytes), and E10 (E10a, E10b), whose exports embed the guard, regenerated; to be added with the code and confirmed with libsodium as open point 12.

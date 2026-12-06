@@ -108,6 +108,16 @@ static int ls_factory_pub(void *ctx, uint8_t pub[33])
     return c->cfg.keys.pub(c->cfg.keys.ctx, s->key_epoch, s->key_index + 1, pub) == 1;
 }
 
+/* The watch budget (safety-rule.md C7, "No attempt after an abandonment"; re-review B of #137, round 4): the
+ * member takes part in no further attempt of a lobby an attempt of which, with its partial signatures out, is
+ * Abandoned, until every such attempt is Dead (the signing engine's fact). */
+static int ls_budget_blocked(void *ctx, const uint8_t scope[32])
+{
+    const slot_t *s = ctx;
+    const gz_node_t *c = s->node;
+    return !s->host && c->sign_on && gz_sign_lobby_abandoned(c->sign, scope);          /* RULE-NODE:BUDGET_BLOCKS_READY */
+}
+
 /* The signing gate (12.2): none with AUTO, the node-wide gate with
  * WHEN_UNLOCKED, the slot's own with AT_JOIN. Memory only; closed at a start. */
 static int ls_may_answer(void *ctx, const uint8_t scope[32])
@@ -270,7 +280,12 @@ int gz_ls_init(gz_node_t *c, int i)
     gate.ctx = s;
     memcpy(s->link.local.key, ck, 33);
     s->link.remote = s->host_key;
-    return gz_lobby_member_init(&s->lobby.m, &c->ports, &cr, &sg, &gate, &s->cond, &mc) == GZ_OK;
+    if (gz_lobby_member_init(&s->lobby.m, &c->ports, &cr, &sg, &gate, &s->cond, &mc) != GZ_OK) return 0;
+    {
+        gz_lobby_budget_t b = {ls_budget_blocked, s};
+        gz_lobby_member_set_budget(&s->lobby.m, &b);
+    }
+    return 1;
 }
 
 /* ---- the engine interface -------------------------------------------------- */
@@ -675,6 +690,7 @@ gz_status_t gz_ls_load_record(gz_node_t *c, const gz_record_t *rec)
     size_t cancel_len;
     int i;
     if (!gz_lobby_rec_scope(rec, scope)) return GZ_ERR_CORRUPT;
+    if (rec->type == GZ_REC_WATCH_DROPPED) gz_fd_note_watch_dropped(c, scope, rec);   /* its notice, again at the start */
     if ((i = lobby_slot_by_scope(c, scope)) < 0) return GZ_OK; /* a closed lobby's, or a slot left out */
     slot_t *s = &c->slots[i];
     if (rec->type == GZ_REC_LOBBY_ENDED && gz_lobby_rec_ended(rec, scope, &st8, &reason, &cancel, &cancel_len)) {
@@ -710,10 +726,9 @@ gz_status_t gz_ls_pause_changed(gz_node_t *c, gz_action_list_t *out)
  * there is none in a release build, so the pause holds nothing there. */
 int gz_ls_partials_out(const gz_node_t *c, const uint8_t scope[32])
 {
-    /* The signing engine's fact (PR 81, three answers: GZ_SIGN_OUT_NONE, _THIS, or
-     * _UNKNOWN, which fails closed); where none runs, the test build's stand-in's
-     * (PR 55), as GZ_SIGN_OUT_THIS. As on integration-slice1 (80421aa). */
+    /* The signing engine's fact (PR 81, three answers); where none runs, the test build's stand-in's (PR 55). */
     if (c->sign_on) return gz_sign_partials_out(c->sign, scope);
+    {
 #ifdef GZ_TEST_KINDS
     for (int k = 0; k < SS_MAX; k++)
         if (c->ss.r[k].used && !c->ss.r[k].ended && c->ss.r[k].partials && memcmp(c->ss.r[k].scope, scope, 32) == 0)
@@ -721,7 +736,8 @@ int gz_ls_partials_out(const gz_node_t *c, const uint8_t scope[32])
 #else
     (void)scope;
 #endif
-    return GZ_SIGN_OUT_NONE;
+    return 0;
+    }
 }
 
 #ifdef GZ_TEST_KINDS
@@ -1099,8 +1115,9 @@ gz_status_t gz_ls_left_out_note(gz_node_t *c, int i, gz_action_list_t *out)
 }
 
 /* BD2 (messages.md 6.4; review A of PR 95, M1): a member slot left out at load as stale (gz_ls_load_opened):
- * its rounds are dropped from the signing engine before that resumes. Joining the lobby again makes a new
- * slot with a new pair of the current epoch (cmd_join), which closes this one. */
+ * its rounds are dropped from the signing engine before that resumes. Joining the lobby again, once none of
+ * its attempts is followed any more (closed_seat_followed), makes a new slot with a new pair of the current
+ * epoch (cmd_join), which closes this one. */
 int gz_ls_stale(const gz_node_t *c, int i)
 {
     const slot_t *s = &c->slots[i];
@@ -1617,6 +1634,11 @@ static int funds_ask(gz_node_t *c, int self, uint64_t own, uint64_t *need, uint6
     const gz_wallet_port_t *wp = c->cfg.wallet;
     *need = *have = 0;
     if (!wp || !wp->can_plan) return 3;
+    /* This lobby's own funding is already planned (a new attempt after a failed one): its
+     * coins are held by that plan, which the next attempt's plan replaces (H11), so they are
+     * this lobby's and enough. The wallet's dry run offers only coins no plan holds, so it
+     * would answer short, and the automatic start would wait for good (integration F21). */
+    if (c->fund_on && gz_fund_scope_state(c->fund, c->slots[self].scope, NULL) == GZ_FUND_SCOPE_OPEN) return 0;
     gz_fund_config_default(&fc, 1);
     fc.wallet = *wp;
     per = gz_fund_funding_fee_bound(&fc, GZ_FUND_MAX_INPUTS);
@@ -1760,6 +1782,19 @@ static gz_status_t cmd_open(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
     return np_command_result_o(out, cmd, 200, NULL, NULL, s->view.local_id);
 }
 
+/* safety-rule.md C7 "Closed seat" and exit.md 3.4 (local-api.md, join: closed_seat_followed): 1 while lobby
+ * `scope` is still followed for this member: an attempt of it with its partial signatures out is unresolved
+ * (gz_ls_partials_out: Active, Unfinished or Complete, or an entry of no known lobby, fail closed), or one is
+ * Abandoned and not yet Dead (gz_sign_lobby_abandoned), whatever the cause: a deadline passed, or the seat
+ * was stale after a restore from the words (round_ended reason 12). Once every such attempt is Dead, or archived
+ * when the lobby was dropped under the watch budget (gz_sign_archive_scope; #141, round 3), it lapses. Asked only
+ * where no seat of the scope is open. */
+static int closed_seat_followed(const gz_node_t *c, const uint8_t scope[32])
+{
+    if (gz_ls_partials_out(c, scope) != GZ_SIGN_OUT_NONE) return 1;                     /* RULE-NODE:CLOSED_SEAT_OUT */
+    return c->sign_on && gz_sign_lobby_abandoned(c->sign, scope);                       /* RULE-NODE:CLOSED_SEAT_ABANDONED */
+}
+
 static gz_status_t cmd_join(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
 {
     gz_bytes_t scope, hk, addr, cond = {NULL, 0}, v, seen = {NULL, 0};
@@ -1813,6 +1848,10 @@ static gz_status_t cmd_join(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
     int stale_i = left_out_by_scope(c, scope.data);
     if (stale_i >= 0 && !c->slots[stale_i].stale) return np_command_result(out, cmd, 503, "no_key"); /* H1 */
     if (gz_route_slot_by_scope(c, scope.data) >= 0) return np_command_result(out, cmd, 409, "lobby_exists");
+    /* No seat of the lobby is open here, so an attempt of it still followed is a closed seat's (a leave, a
+     * removal, the lobby's end, or a stale seat after a restore): refused at once, the person told why, and
+     * nothing kept; a stale slot stays left out (safety-rule.md C7 "Closed seat", exit.md 3.4). */
+    if (closed_seat_followed(c, scope.data)) return np_command_result(out, cmd, 409, "closed_seat_followed");   /* RULE-NODE:CLOSED_SEAT_FOLLOWED */
     if ((i = free_slot(c)) < 0) return np_command_result(out, cmd, 409, "too_many_lobbies");
     if (c->np.highest_index >= GZ_LS_KEY_INDEX_MAX) return np_command_result(out, cmd, 503, "no_key");   /* the next index would not load (#87, L1) */
     slot_t *s = &c->slots[i];
@@ -1924,6 +1963,7 @@ static gz_status_t gates_changed(gz_node_t *c, int opened, gz_action_list_t *out
     }
     return GZ_OK;
 }
+
 
 gz_status_t gz_ls_command(gz_node_t *c, uint16_t code, gz_bytes_t cmd, gz_action_list_t *out)
 {

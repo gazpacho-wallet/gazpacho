@@ -21,6 +21,9 @@ ENGINE = ["core/signing/signing.c", "core/signing/sign_tx.c", "core/signing/roun
 RULES = {
     "S1_SAVE_FIRST": ("emit_batch(em, recs, n);", "{}"),
     "S2_KNOWN_ROUND": ("if (r) {", "if (0) {"),
+    "H11_MEMBER": ("if (!shares_input((const uint8_t (*)[36])o->fin, o->n_fin, r)) return 1;", "(void)o;"),
+    "H11_EXPOSED": ("if (!shares_input((const uint8_t (*)[36])x->fin, x->n_fin, r)) return 1;", "(void)x;"),
+    "ACKED_ABORT_RETRY": ("report_of(e, GZ_SIGN_OUTCOME_RETRY, r->def.outer_digest, r->check_id, r->attempt, r, 1, em);", "{}"),
     "S2_ONE_NONCE": ("if (s < 0 || r->secnonce_serial[i] || (r->have_nonce[i] >> s & 1u)) return 0;", "if (s < 0) return 0;"),
     "S2_ONE_PARTIAL": ("if (s < 0 || !r->secnonce_serial[i] || (r->have_psig[i] >> s & 1u)) return 0;", "if (s < 0) return 0;"),
     "S2_PARTIAL_NEEDS_SECRET": ("if (s < 0 || !r->secnonce_serial[i] ||", "if (s < 0 ||"),   # review B, L5
@@ -88,7 +91,7 @@ RULES = {
     "C7_AFTER_SAVE": ("if (em->st == GZ_OK && !add_exposure(", "if (!add_exposure("),
     "EXPOSURE_ROOM": ("if (!exposure_room(e, r)) return GZ_SIGN_WHY_CAPACITY;", ""),
     "EXPOSURE_NOT_DROPPED": ("{ e->exposures_lost = 1; return 0; }", "return 0;"),
-    "KEEP_EVICTED": ("{ e->exposed[i].state = state; e->exposed[i].why = r->why; e->exposed[i].ticks = 0; e->exposed[i].ack_tip = r->ack_tip; }", "{ (void)state; }"),
+    "KEEP_EVICTED": ("e->exposed[i].state = state; e->exposed[i].why = r->why; e->exposed[i].ticks = 0; e->exposed[i].ack_tip = r->ack_tip;", "(void)state;"),
     "C10_EVICTED": ("if (s == GZ_SIGN_ROUND_UNFINISHED || s == GZ_SIGN_ROUND_COMPLETE || s == GZ_SIGN_ROUND_ACTIVE)", "if (s && 0)"),
     "DECODE_FIRST": ("if (!len || !gz_sign_decode(b, len, &m))", "if (!len || (gz_sign_decode(b, len, &m), 0))"),
     "WIPE_NONCE_INPUTS": ("wipe(rnd, sizeof e->work_rnd); ", ""),
@@ -119,7 +122,7 @@ RULES = {
     # each half of the comparison alone (test_keys_still_rounds: the factory key, the contribution key)
     "KEYS_SAME_CONTRIBUTION": ("if (!same(e->work_ckey, r->def.participants[r->me].contribution_key, 33) ||", "if (0 ||"),
     # review B of #115: a message signed with a key taken for it alone is signed by the round's own key only
-    "KEYS_SAME_CONTRIBUTION_SIGN": ("if (expect && !same(e->work_ckey, expect, 33)) {", "if (0) {"),
+    "KEYS_SAME_CONTRIBUTION_SIGN": ("if (expect && !same(e->work_ckey, expect, 33)) {", "if ((void)expect, 0) {"),
     "KEYS_SAME_FACTORY": ("(factory && !same(e->work_fkey, r->def.participants[r->me].factory_key, 33))", "(factory && 0)"),
     "IGNORE_UNACCEPTED": ("if (why == GZ_SIGN_WHY_IGNORE) {", "if (0) {"),
     "ATTEMPT_REQUIRED": ("if (!pr->has_attempt || !pr->check_id) return GZ_SIGN_WHY_INVALID_ROUND;", ""),
@@ -129,12 +132,48 @@ RULES = {
     "MEMBER_REPORTS": ("if (why != GZ_SIGN_WHY_SUPERSEDED) report(", "if (0) report("),
     "MEMBER_REPORTS_FUNDING": ("report(e, GZ_SIGN_OUTCOME_FUNDING, r, 1, em);", "(void)0;"),
     "REPORT_ONCE": ("if (r->reported) return;", ""),
+    # review of #133: a round given up (Retry told) and then acked still tells its lobby Funding
+    "REVIVED_REPORTS_FUNDING": ("if (r->retry_told)", "if (0)"),
+    "REVIVED_RELEASED": ("r->check_id, r->attempt, r, 1, em);", "r->check_id, r->attempt, r, 0, em);"),
+    # review B of #137: H11 against another output of the same funding transaction; the funding input cap
+    "H11_SAME_TX": ("if (same(o->def.funding_txid, r->def.funding_txid, 32)) return 1;", "{}"),
+    "H11_SAME_TX_EXPOSED": ("if (same(e->exposures[i].funding.txid, r->def.funding_txid, 32)) return 1;", "{}"),
+    # #141, round 3 (design row 55): an archived attempt is not consulted for H11's shared input (test_h11_archived)
+    "H11_ARCHIVED_HELD": ("if (archived_id(e, o->id)) continue;", "{}"),
+    "H11_ARCHIVED_EXPOSED": ("if (x->archived) continue;", "{}"),
+    # #141, round 3 (B R3-2, A R3-L1): past 16, none archived (test_archive_past_max); the first 16 archived must fail
+    "ARCHIVE_PAST_MAX": ("e->counters[GZ_SIGN_COUNT_IGNORED]++;", "break;"),
+    # re-reviews of #137: H11 counts Abandoned (any state not settled for good), and again before signing
+    "H11_SETTLED_ABANDONED": ("return st == GZ_SIGN_ROUND_FREE || st == GZ_SIGN_ROUND_DEAD;",
+                              "return st == GZ_SIGN_ROUND_FREE || st == GZ_SIGN_ROUND_DEAD || st == GZ_SIGN_ROUND_ABANDONED;"),
+    # re-reviews of #137, round 3: H11's shared input against Abandoned and Live attempts; the ack's depth
+    # saved and read back; a dropped scope's exposure entries keep their state
+    "H11_SHARED_STATES": ("st == GZ_SIGN_ROUND_COMPLETE || st == GZ_SIGN_ROUND_ABANDONED || st == GZ_SIGN_ROUND_LIVE ||",
+                          "st == GZ_SIGN_ROUND_COMPLETE ||"),
+    "H11_MEMBER_STATES": ("o->state != GZ_SIGN_ROUND_ABANDONED && o->state != GZ_SIGN_ROUND_LIVE", "1"),
+    "ACK_DEPTH_SAVED": ("r->has_ack_depth = depth < GZ_TREE_MAX_DEPTH;", "r->has_ack_depth = 0;"),
+    "ACK_DEPTH_LOADED": ("r->has_ack_depth = g[5].present;", "r->has_ack_depth = 0;"),
+    "STALE_SCOPE_KEEPS_STATE": ("keep_exposed_state(e, r);", "(void)0;"),
+    "H11_AT_SIGNING": ("if (!e->cfg.host && r->def.purpose == 1 && h11_refuses(e, r)) { member_fail(e, r, GZ_SIGN_WHY_H11, em); return; }", ";"),
+    # Killed at node level only: the flag is read by the node's after-start pass, which the signing tests cannot
+    # see. tests/node/mutants.txt swallowed-funding-flag-gone (the same text) is killed by test_node_lobby, so this
+    # rule shows SURVIVOR in a signing run by design.
+    "SWALLOWED_FUNDING_FLAG": ("if (r->reported) e->acked_unreported = 1;", "(void)0;"),
+    "FUNDING_INPUTS_CAP": ("> GZ_SIGN_MAX_FUNDING_INPUTS) return GZ_SIGN_WHY_CAPACITY;", "> 100000) return GZ_SIGN_WHY_CAPACITY;"),
+    "RETRY_TOLD": ("if (kind == GZ_SIGN_OUTCOME_RETRY) r->retry_told = 1;", "(void)kind;"),
     "SUPERSEDE_OWN_CHECK": ("o->attempt < r->attempt;", "1;"),
     "BEGIN_FINISHED_IGNORED": ("(same(o->check_id, b->check_id, 32) && o->attempt == b->attempt) ||", "0 ||"),
     "ONE_ACTIVE_PER_SCOPE": ("(o->state == GZ_SIGN_ROUND_ACTIVE && same(o->def.outer_digest, b->scope, 32))) {", "0) {"),
     "NONCES_DUE_ONE_TICK": ("b->p->nonces_due_ms < e->cfg.tick_ms ||", ""),
     "BEGIN_REFUSAL_OUTCOME": ("report_of(e, GZ_SIGN_OUTCOME_FAILED, b->scope, b->check_id, b->attempt, NULL, 0, &em);", "(void)0;"),
     "BUDGET_FAILS": ("if (r->budget_end_ms && now_ms >= r->budget_end_ms) {", "if (0 && now_ms) {"),
+    # re-reviews of #137, round 4: no attempt after an abandonment (held, from an exposure entry), the watch budget's
+    # place, both at the proposal and before the first partial signature; field 12 never on a host's record
+    "NO_ATTEMPT_AFTER_ABANDONED": ("if (same(o->def.outer_digest, scope, 32)) return 1;", "(void)o;"),
+    "NO_ATTEMPT_AFTER_ABANDONED_EXPOSED": ("if (!x->has_scope || same(x->scope, scope, 32)) return 1;", "(void)x;"),
+    "WATCH_BUDGET_PLACE": ("return e->cfg.may_take && !e->cfg.may_take(e->cfg.hook_ctx, r);", "return 0;"),
+    "WATCH_BUDGET_AT_PROPOSAL": ("if (pr->p.purpose == 1 && budget_refuses(e, r)) return GZ_SIGN_WHY_WATCH_BUDGET;", ";"),
+    "WATCH_BUDGET_AT_SIGNING": ("member_fail(e, r, GZ_SIGN_WHY_WATCH_BUDGET, em); return;", "{}"),
     "FAIL_SAVE_REPORT_ABORTS": ("else if (outcome) host_retry(e, r, released, em);", "else if (0 && outcome) host_retry(e, r, released, em);"),
     "EARLY_NONCES": ("early = !count_items(r, j, t);", "early = !count_items(r, j, t) && 0;"),
     "BLAME_RESTART_WITHOUT_NONCES": ("if (!holds_nonces_of(r, j)) return bit(j);", "if (0 && !holds_nonces_of(r, j)) return bit(j);"),
@@ -149,6 +188,9 @@ RULES = {
     "CANCEL_FAILS_ROUND": ("host_fail_as(e, r, 0, GZ_SIGN_WHY_CANCELLED, 0, &em);", "(void)0;"),
     "CANCEL_WIPES": ("wipe_secrets(&e->rounds[i]);", ""),
     "LEFT_ONLY_WHILE_OWING": ("if (!(owes >> j & 1u)) return GZ_OK;", "(void)owes;"),
+    # #123's S9: the host's abort to a member in Signed, or holding the last result, makes it Unfinished
+    "HOST_ABORT_SIGNED": (" || r->tier_state[r->tier] == GZ_SIGN_TIER_SIGNED ||", " ||"),
+    "HOST_ABORT_RESULT_HELD": ("r->tier_state[r->tier] == GZ_SIGN_TIER_DONE))", "0))"),
 
 }
 

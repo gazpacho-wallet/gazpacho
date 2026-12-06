@@ -64,6 +64,7 @@
     needs_invitation: "This lobby needs an invitation.",
     host_unreachable: "The host is not answering. Nothing was joined.",
     lobby_full: "Every seat in this lobby is taken.",
+    closed_seat_followed: "Your wallet still watches an earlier seat of yours in this lobby. That seat closed: you left, the host removed you, the lobby ended, or the seat was lost at a restore. A start of that seat is not settled yet: it was abandoned, or it is still open. You can join again once it is settled for good. Nothing was joined.",
     host_avoided: "This host is on your list of hosts to avoid.",
     not_joined: "You are not in this lobby.",
     too_late: "Too late: signing has begun. Signatures already sent cannot be called back.",
@@ -240,6 +241,8 @@
     unlock_to_take_part: "A seat of yours is locked: it does not take part until you mark ready again with your password.",
     host_can_start: "Enough members are ready in a lobby you host: you can start it now.",
     host_funds_short: "A lobby you host needs more coins than this wallet has free.",
+    coins_unknown: "Gazpacho cannot yet tell which coins this wallet holds, so it cannot fund a lobby. It keeps asking the chain server.",
+    coins_incomplete: "Gazpacho could not read all of this wallet's coins. Some may be missing from what it can spend on a lobby.",
     member_refused: "A member of a lobby you host refused its values. Open the lobby to see which.",
     lobby_left_out: "A lobby you are in is waiting: this start could not get its keys. Nothing is signed or sent for it until it can."
   };
@@ -271,6 +274,7 @@
   var cannotOpen = {
     problems: "The terms have problems (listed above).", funds_short: "This wallet does not hold enough free coins to fund the lobby at its target.",
     no_wallet: "There is no wallet yet.", chain_in_doubt: "Gazpacho cannot trust its view of the chain right now.",
+    coins_unknown: "Gazpacho cannot yet tell which coins this wallet holds.",
     already_hosting: "This build allows one hosted lobby at a time, and you are hosting one.", host_node_missing: "Hosting needs a Lightning node, which is not set up."
   };
   var headlines = {
@@ -344,7 +348,7 @@
       return { strong: "In a lobby:", rest: (typeof p.ready === "number" ? u.number(p.ready) + " of " + u.number(p.target) + " ready. Starts at " + u.number(p.target) + ", or at its deadline with " + u.number(p.minimum) + " or more; otherwise cancelled. " : "") + "Then the app signs by itself." };
     case "creation_dead": return { strong: "The start can never be funded.", rest: "The tree you signed can never be used. Nothing was owed." };
     case "creation_abandoned":
-      return { strong: "Start abandoned.", rest: "Signatures went out, but the factory was not funded in time. You owe nothing and are owed nothing." + (p.still_watched ? " Gazpacho still watches in case the funding appears." : "") };
+      return { strong: "Start abandoned.", rest: "Signatures went out, but this start will not go ahead. The factory was not funded in time, signing did not finish in time, or your seat closed. A seat closes when you leave, when the host removes you, when the lobby ends, or when it is lost at a restore. You owe nothing and are owed nothing." + (p.still_watched ? " Gazpacho still watches in case the funding appears." : "") };
     case "refused":
       return { strong: "Did not sign.", rest: (Array.isArray(p.failures) ? failuresText(p.failures) + " " : "") + "Nothing was signed. Nothing moved." };
     case "refused_by_host": return { strong: "The host refused your seat.", rest: "Nothing was signed. Nothing moved." };
