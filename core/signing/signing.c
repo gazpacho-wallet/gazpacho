@@ -3284,7 +3284,7 @@ gz_status_t gz_sign_archive_scope(gz_sign_t *e, const uint8_t scope[32], gz_acti
         if (x->archived || !x->has_scope || !same(x->scope, scope, 32) ||
             (r ? r->state : x->state) != GZ_SIGN_ROUND_ABANDONED) continue;
         if (n == GZ_SIGN_ARCHIVE_MAX) {   /* past C7's 16 creations of a lobby: none archived, the lobby stays refused */
-            e->counters[GZ_SIGN_COUNT_IGNORED]++;
+            e->counters[GZ_SIGN_COUNT_IGNORED]++;                                     /* RULE:ARCHIVE_PAST_MAX */
             return GZ_OK;
         }
         memcpy(e->scratch + 32 * n, x->round_id, 32);

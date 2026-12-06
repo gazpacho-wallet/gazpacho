@@ -141,6 +141,8 @@ RULES = {
     # #141, round 3 (design row 55): an archived attempt is not consulted for H11's shared input (test_h11_archived)
     "H11_ARCHIVED_HELD": ("if (archived_id(e, o->id)) continue;", "{}"),
     "H11_ARCHIVED_EXPOSED": ("if (x->archived) continue;", "{}"),
+    # #141, round 3 (B R3-2, A R3-L1): past 16, none archived (test_archive_past_max); the first 16 archived must fail
+    "ARCHIVE_PAST_MAX": ("e->counters[GZ_SIGN_COUNT_IGNORED]++;", "break;"),
     # re-reviews of #137: H11 counts Abandoned (any state not settled for good), and again before signing
     "H11_SETTLED_ABANDONED": ("return st == GZ_SIGN_ROUND_FREE || st == GZ_SIGN_ROUND_DEAD;",
                               "return st == GZ_SIGN_ROUND_FREE || st == GZ_SIGN_ROUND_DEAD || st == GZ_SIGN_ROUND_ABANDONED;"),

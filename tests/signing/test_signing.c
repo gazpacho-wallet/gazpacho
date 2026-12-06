@@ -2679,6 +2679,54 @@ static void test_h11_archived(void)
     }
 }
 
+/* #141, round 3 (B R3-2, A R3-L1): more than GZ_SIGN_ARCHIVE_MAX Abandoned attempts of the dropped lobby: none
+ * is archived and nothing is saved (fail closed), counted as ignored; the attempts are still consulted (the join
+ * stays refused) and, not archived, the node follows them again (fd_exposure_open) until they are Dead. With
+ * exactly the maximum, every one is archived, in one record, and another lobby's attempt is not. */
+static void test_archive_past_max(void)
+{
+    for (int over = 0; over < 2; over++) {
+        harness_t h;
+        uint8_t scope[32], other[32], rid[32];
+        static gz_action_t s[8];
+        static uint8_t sb[4096];
+        gz_action_list_t l;
+        size_t m = GZ_SIGN_ARCHIVE_MAX + (size_t)over, n0, arch = 0;
+        gz_sign_t *e;
+        h_init(&h, 3);
+        e = h.p[2].e;
+        n0 = e->n_exposures;
+        memset(scope, 0x3a, 32);
+        memset(other, 0x3b, 32);
+        for (size_t k = 0; k <= m; k++) {   /* m Abandoned attempts of the lobby, and one of another lobby */
+            gz_sign_exposed_t *x = &e->exposed[n0 + k];
+            memset(x, 0, sizeof *x);
+            memset(&e->exposures[n0 + k], 0, sizeof e->exposures[0]);
+            memset(x->round_id, 0x40 + (int)k, 32);
+            x->state = GZ_SIGN_ROUND_ABANDONED;
+            x->has_scope = 1;
+            memcpy(x->scope, k < m ? scope : other, 32);
+        }
+        e->n_exposures = n0 + m + 1;
+        const __typeof__(e->counters[0]) ign = e->counters[GZ_SIGN_COUNT_IGNORED];
+        gz_action_list_init(&l, s, 8, sb, sizeof sb);
+        CHECK(gz_sign_archive_scope(e, scope, &l) == GZ_OK && !e->failed);
+        for (size_t k = 0; k <= m; k++) {
+            memset(rid, 0x40 + (int)k, 32);
+            arch += (size_t)gz_sign_archived(e, rid);
+        }
+        if (over) {
+            CHECK(arch == 0 && l.count == 0 && e->counters[GZ_SIGN_COUNT_IGNORED] == ign + 1);
+            CHECK(gz_sign_lobby_abandoned(e, scope));     /* still consulted: the join stays refused until Dead */
+        } else {
+            CHECK(arch == m && l.count >= 1 && e->counters[GZ_SIGN_COUNT_IGNORED] == ign);
+            CHECK(!gz_sign_lobby_abandoned(e, scope) && gz_sign_lobby_abandoned(e, other));
+        }
+        e->n_exposures = n0;
+        h_free(&h);
+    }
+}
+
 /* Re-reviews of #137, round 3, Low 1: a seat of an earlier epoch dropped at a start (gz_sign_drop_scope)
  * leaves its acked round's exposure entry in the round's state, with its ack tip and depth, as an eviction
  * does: never Free (held), which reads as a round settled for good, so the node still brings an acked
@@ -3095,7 +3143,7 @@ int main(int argc, char **argv)
     SECTION("restores", test_restores());
     SECTION("errors", (test_errors(), test_eviction_order(), test_restart_keeps_unfinished(), test_handoff_calls(), test_key_gone_mid_round(), test_abort_blame(), test_result_foreign_item(), test_proposal_scope(),
                        test_blame_across_attempts(), test_deadline_abort(), test_proposal_too_long(), test_ack_signature(), test_acked_attempt_abandoned(), test_h11_member(), test_h11_unfinished(), test_h11_unparsable_inputs(), test_other_tree_on_unresolved(), test_released(), test_host_abort_after_partials(),
-                       test_message_scope(), test_early_partials(), test_bad_ack_rate(), test_revived_round_funding(), test_h11_same_tx(), test_h11_same_tx_unresolved(), test_h11_at_signing(), test_ack_depth_saved(), test_h11_shared_input_settled(), test_h11_archived(), test_drop_scope_keeps_state(), test_funding_inputs_cap(), test_no_attempt_after_abandoned(), test_watch_budget_place(), test_ack_depth_field(), test_many_rounds(g_quick ? 60 : 1000)));
+                       test_message_scope(), test_early_partials(), test_bad_ack_rate(), test_revived_round_funding(), test_h11_same_tx(), test_h11_same_tx_unresolved(), test_h11_at_signing(), test_ack_depth_saved(), test_h11_shared_input_settled(), test_archive_past_max(), test_h11_archived(), test_drop_scope_keeps_state(), test_funding_inputs_cap(), test_no_attempt_after_abandoned(), test_watch_budget_place(), test_ack_depth_field(), test_many_rounds(g_quick ? 60 : 1000)));
     printf("  illegal-argument callbacks: %d\n", g_illegal);
     CHECK(g_illegal == 0);
     if (g_ctx) secp256k1_context_destroy(g_ctx);
