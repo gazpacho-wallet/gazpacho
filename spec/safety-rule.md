@@ -6,6 +6,15 @@ This document defines the check a member's software runs before it contributes t
 
 Companion documents: `signing-round.md` (draft 5), `messages.md` (draft 3), `terms.md` (draft 3) and `journal.md` (draft 4), all brought in line with this draft; `exit.md` (draft 4; draft 3 replaced draft 2's "no end-date payout in 1.0.0" with design 2's payouts on every shared output; draft 2 rules this document still cites are INTERIM there), `storage-encryption.md` (draft 3) and `local-api.md` (draft 6), which the alignment section below uses; `THREAT-MODEL.md` (`docs/`).
 
+## Changes, 2026-12-06: the INTERIM gate on the host's sweeps (Slice 1.5, P5)
+
+Not itself reviewed. From the P5 design; the rules are `exit.md` 6.8's.
+
+| Change | Where |
+|---|---|
+| H15 gains the INTERIM gate: no host timeout sweep unless the profile derived from the held tree's bytes is INTERIM (`payout_tree` otherwise), the spare included; the owed snapshot fails closed and is fixed at the start, which rests on the zero-balance gate | 10 |
+| The host plans the recovery before it signs a funding, and signs no funding it cannot plan | 10 (H15) |
+
 ## Changes in draft 5 (2026-12-03): the signing checks
 
 From the signing-checks catalogue and the owner's decisions of 2026-12-03 (design 2 with members paid at the end date; nSequence = 1; one payout index per lobby; a per-lobby watch budget; no key handover in 1.0.0; the kickoff-output payout withdrawn). Not itself reviewed.
@@ -459,6 +468,12 @@ The host's software runs the same module with the roles exchanged, plus:
 
 - **H14.** The host watches every member's channel output and answers a member's revoked commitment with the penalty by `penalty_send_by`, at its own constants.
 - **H15.** The host's sweeps of outputs it may take alone follow a schedule; it never sweeps an unpublished tree output with an owed member below it.
+  **The INTERIM gate** (Slice 1.5, P5; `exit.md` 6.8 and 9). The host's software:
+  - MUST derive the tree's profile from the held tree's bytes, by the rule of section 12 (every tree input below the root carries the host-only timeout leaf whose Merkle root matches, and no output is a payout), never from a slice flag, a member's `tree_profile` record or a balance report; and MUST refuse to plan (`payout_tree`), start or sweep, the spare-liquidity output included, unless that profile is INTERIM. The signer derives the same profile from its own copy of the tree and refuses otherwise (`docs/notes/signer.md`, `host_sweep`);
+  - MUST plan the recovery on the held tree and final signatures before it signs the funding, and MUST NOT sign or broadcast a funding it cannot plan;
+  - MUST read "owed" from a snapshot that **fails closed**: a member whose owed state is unknown (a channel record whose balance is unknown) counts as owed. The snapshot is fixed when the recovery starts, so a member who became owed after the start would be invisible; that is safe only because the zero-balance gate (section 12) stops every member of an INTERIM factory from accepting a balance. Any change that lets an INTERIM factory accept a channel MUST reopen this rule first.
+
+  Rationale: the host's software is the only thing that stops its own timeout sweep, the spare's in particular, from running on a design-2 tree whose outputs pay members from E; the check is made on bytes so that a field reused at #508 cannot turn it on. A member cannot check H15 and its safety does not depend on it (`exit.md` 9).
 - **H16.** The host never replaces the funding transaction by fee. **Today** the host's funding always has a change output (the funding engine refuses any other shape [C: `core/funding/funding.c`, `plan_ok`]), and the host bumps a stuck funding only by a child spending that change. Members do not check the change or its absence (C1).
   **Planned (owner decision 17c, piece P9 of the Slice 1.5 plan; not current rules):**
   - a **host-keyed speed-up anchor** on the funding: a small P2TR output to a host key, spendable only by the host, so that nobody else can pin it. It is added by a host-only setting (Auto, Always, Never; Auto adds it near the relay floor, 0.1 to 1 sat/vB, when no change is possible). Not a keyless P2A: A keyless P2A on a version-2 funding would let anyone pin it with a large, low-fee child, griefing the host's bump and its deadline spend-back (review B of #108, M-1). The alternative, a TRUC (version 3) funding with a P2A, is to be considered before mainnet;
