@@ -5603,7 +5603,7 @@ static void j_old_attempt(int n, const uint8_t scope[32], uint8_t id, uint8_t ft
     CHECK(gz_rmsg_header(msg, sizeof msg, GZ_SIGN_MSG_PARTIALS, scope) == GZ_RMSG_HEADER);
     memcpy(p, ver, 4); p += 4;
     *p++ = 1; memcpy(p, in0, 36); p += 36; *p++ = 0; memcpy(p, seq, 4); p += 4;
-    *p++ = 1; for (int k = 0; k < 8; k++) *p++ = (uint8_t)(100000u >> (8 * k));
+    *p++ = 1; for (int k = 0; k < 8; k++) *p++ = (uint8_t)((uint64_t)100000u >> (8 * k));
     *p++ = 34; *p++ = 0x51; *p++ = 0x20; memset(p, 0x7e, 32); p += 32;
     memset(p, 0, 4); p += 4;
     CHECK((size_t)(p - tx) == sizeof tx);
