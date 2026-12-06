@@ -669,7 +669,8 @@ void gz_fd_acked_arm(gz_node_t *c)
  * followed (fd_exposure_open: a Complete round not followed is open; re-review B of #137, M1). With the table
  * full, a round the funding engine will take (new, or waiting past the table) has an Abandoned factory dropped for
  * it under the watch budget (fd_make_room) and is given the place in the same step, also after a start that finds
- * the drop saved and the round not yet given (re-reviews of #137, round 5, ruling 47). An Abandoned round archived by its lobby's drop is passed over in silence: the person was told watch_dropped
+ * the drop saved and the round not yet given (re-reviews of #137, round 5, ruling 47).
+ * An Abandoned round archived by its lobby's drop is passed over in silence: the person was told watch_dropped
  * (round 4, ruling 4). Then the acked rounds that left memory, from their exposure entries (round 3, M2).
  * Re-given after a stop between the funding engine's end of a factory (Live, Dead, Abandoned) and the round's
  * resolution, the factory comes to the same end again from the chain, and the round is resolved then (review A,

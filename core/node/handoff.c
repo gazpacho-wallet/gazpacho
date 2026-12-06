@@ -165,6 +165,12 @@ static gz_status_t run_deferred(gz_node_t *c, gz_action_list_t *out)
 static gz_status_t bracket_end(gz_node_t *c, gz_action_list_t *out)
 {
     gz_status_t st = run_deferred(c, out);
+    /* A watch-budget drop is archived in its own signing or funding bracket (gz_sg_after). One still waiting here
+     * would be saved in a later batch, apart from the drop: fail closed (review B of #141, round 3, R3-2). */
+    if (st == GZ_OK && c->fd_arch_n) {
+        c->fd_arch_n = 0;
+        st = gz_c_bug(c, ENG_NODE);
+    }
     if (st == GZ_OK) st = gz_c_postprocess(c, c->bracket_from, c->bracket_handoff, out);
     c->bracket_on = 0;
     return st;
