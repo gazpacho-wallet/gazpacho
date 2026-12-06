@@ -94,6 +94,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <a class="sec" href="#c3-16-milestones" title="16. Milestones">16. Milestones</a>
 <a class="sec" href="#c3-17-not-designed-yet" title="17. Not designed yet">17. Not designed yet</a>
 <a class="ch" href="#c4">Safe-to-sign rule</a>
+<a class="sec" href="#c4-changes-2026-12-06-the-interim-gate-on-t" title="Changes, 2026-12-06: the INTERIM gate on the host&#x27;s sweeps (Slice 1.5, P5)">Changes, 2026-12-06: the INTERIM gate on the host&#x27;s sweeps (Slice 1.5, P5)</a>
 <a class="sec" href="#c4-changes-in-draft-5-2026-12-03-the-signin" title="Changes in draft 5 (2026-12-03): the signing checks">Changes in draft 5 (2026-12-03): the signing checks</a>
 <a class="sec" href="#c4-changes-2026-11-17-bd-the-member-s-own-p" title="Changes, 2026-11-17: BD, the member&#x27;s own pair">Changes, 2026-11-17: BD, the member&#x27;s own pair</a>
 <a class="sec" href="#c4-changes-2026-11-17-review-of-pr-48" title="Changes, 2026-11-17: review of PR #48">Changes, 2026-11-17: review of PR #48</a>
@@ -1412,6 +1413,25 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <div class="intro"><p>Specification draft 5, 2026-12-03. <strong>Draft 5 applies the signing checks (section "Changes in draft 5") and is not itself reviewed.</strong> Draft 4, 2026-11-12, amended 2026-11-17 (BD, C7 and C12; the amendment is not itself reviewed). Status of draft 4: draft 3 brought in line with the four companion specifications after a third, joint review (<code>docs/reviews/spec-review-3.md</code>, findings F1 to F28), which judged draft 3 "ready after listed changes" and found that no finding needs a different cryptographic design. Draft 4 has not itself been reviewed. Nothing here has been reviewed outside this project. Values marked <strong>proposed, owner to confirm</strong> are Slice 1 choices the owner has not objected to and has not yet confirmed.</p>
 <p>This document defines the check a member's software runs before it contributes to any signature, the matching rules for the host, and what the rule cannot protect against. The code that implements it is one module, the only place where "is this safe to sign?" is decided.</p>
 <p>Companion documents: <code>signing-round.md</code> (draft 5), <code>messages.md</code> (draft 3), <code>terms.md</code> (draft 3) and <code>journal.md</code> (draft 4), all brought in line with this draft; <code>exit.md</code> (draft 4; draft 3 replaced draft 2's "no end-date payout in 1.0.0" with design 2's payouts on every shared output; draft 2 rules this document still cites are INTERIM there), <code>storage-encryption.md</code> (draft 3) and <code>local-api.md</code> (draft 6), which the alignment section below uses; <code>THREAT-MODEL.md</code> (<code>docs/</code>).</p></div>
+<details id="c4-changes-2026-12-06-the-interim-gate-on-t"><summary>Changes, 2026-12-06: the INTERIM gate on the host&#x27;s sweeps (Slice 1.5, P5)</summary><div class="body"><p>Not itself reviewed. From the P5 design; the rules are <code>exit.md</code> 6.8's.</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>Change</th>
+<th>Where</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>H15 gains the INTERIM gate: no host timeout sweep unless the profile derived from the held tree's bytes is INTERIM (<code>payout_tree</code> otherwise), the spare included; the owed snapshot fails closed and is fixed at the start, which rests on the zero-balance gate</td>
+<td>10</td>
+</tr>
+<tr>
+<td>The host plans the recovery before it signs a funding, and signs no funding it cannot plan</td>
+<td>10 (H15)</td>
+</tr>
+</tbody>
+</table></div></div></details>
 <details id="c4-changes-in-draft-5-2026-12-03-the-signin"><summary>Changes in draft 5 (2026-12-03): the signing checks</summary><div class="body"><p>From the signing-checks catalogue and the owner's decisions of 2026-12-03 (design 2 with members paid at the end date; nSequence = 1; one payout index per lobby; a per-lobby watch budget; no key handover in 1.0.0; the kickoff-output payout withdrawn). Not itself reviewed.</p>
 <div class="tw"><table>
 <thead>
@@ -2345,14 +2365,19 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <p><strong>H14 to H18</strong> are specified in <code>spec/exit.md</code> section 9 (proposed, owner to confirm), and listed here so that this section names every host rule:</p>
 <ul>
 <li><strong>H14.</strong> The host watches every member's channel output and answers a member's revoked commitment with the penalty by <code>penalty_send_by</code>, at its own constants.</li>
-<li><strong>H15.</strong> The host's sweeps of outputs it may take alone follow a schedule; it never sweeps an unpublished tree output with an owed member below it.</li>
-<li><strong>H16.</strong> The host never replaces the funding transaction by fee. <strong>Today</strong> the host's funding always has a change output (the funding engine refuses any other shape [C: <code>core/funding/funding.c</code>, <code>plan_ok</code>]), and the host bumps a stuck funding only by a child spending that change. Members do not check the change or its absence (C1).
-  <strong>Planned (owner decision 17c, piece P9 of the Slice 1.5 plan; not current rules):</strong></li>
-<li>a <strong>host-keyed speed-up anchor</strong> on the funding: a small P2TR output to a host key, spendable only by the host, so that nobody else can pin it. It is added by a host-only setting (Auto, Always, Never; Auto adds it near the relay floor, 0.1 to 1 sat/vB, when no change is possible). Not a keyless P2A: A keyless P2A on a version-2 funding would let anyone pin it with a large, low-fee child, griefing the host's bump and its deadline spend-back (review B of #108, M-1). The alternative, a TRUC (version 3) funding with a P2A, is to be considered before mainnet;</li>
-<li>fundings with no change;</li>
-<li>"Never", with neither output, allowed;</li>
-<li>a warning that never blocks, when such a funding's rate is near what may not get through.</li>
+<li><strong>H15.</strong> The host's sweeps of outputs it may take alone follow a schedule; it never sweeps an unpublished tree output with an owed member below it.
+  <strong>The INTERIM gate</strong> (Slice 1.5, P5; <code>exit.md</code> 6.8 and 9). The host's software:</li>
+<li>MUST derive the tree's profile from the held tree's bytes, by the rule of section 12 (every tree input below the root carries the host-only timeout leaf whose Merkle root matches, and no output is a payout), never from a slice flag, a member's <code>tree_profile</code> record or a balance report; and MUST refuse to plan (<code>payout_tree</code>), start or sweep, the spare-liquidity output included, unless that profile is INTERIM. The signer derives the same profile from its own copy of the tree and refuses otherwise (<code>docs/notes/signer.md</code>, <code>host_sweep</code>);</li>
+<li>MUST plan the recovery on the held tree and final signatures before it signs the funding, and MUST NOT sign or broadcast a funding it cannot plan;</li>
+<li>MUST read "owed" from a snapshot that <strong>fails closed</strong>: a member whose owed state is unknown (a channel record whose balance is unknown) counts as owed. The snapshot is fixed when the recovery starts, so a member who became owed after the start would be invisible; that is safe only because the zero-balance gate (section 12) stops every member of an INTERIM factory from accepting a balance. Any change that lets an INTERIM factory accept a channel MUST reopen this rule first.</li>
 </ul>
+<p>Rationale: the host's software is the only thing that stops its own timeout sweep, the spare's in particular, from running on a design-2 tree whose outputs pay members from E; the check is made on bytes so that a field reused at #508 cannot turn it on. A member cannot check H15 and its safety does not depend on it (<code>exit.md</code> 9).
+- <strong>H16.</strong> The host never replaces the funding transaction by fee. <strong>Today</strong> the host's funding always has a change output (the funding engine refuses any other shape [C: <code>core/funding/funding.c</code>, <code>plan_ok</code>]), and the host bumps a stuck funding only by a child spending that change. Members do not check the change or its absence (C1).
+  <strong>Planned (owner decision 17c, piece P9 of the Slice 1.5 plan; not current rules):</strong>
+  - a <strong>host-keyed speed-up anchor</strong> on the funding: a small P2TR output to a host key, spendable only by the host, so that nobody else can pin it. It is added by a host-only setting (Auto, Always, Never; Auto adds it near the relay floor, 0.1 to 1 sat/vB, when no change is possible). Not a keyless P2A: A keyless P2A on a version-2 funding would let anyone pin it with a large, low-fee child, griefing the host's bump and its deadline spend-back (review B of #108, M-1). The alternative, a TRUC (version 3) funding with a P2A, is to be considered before mainnet;
+  - fundings with no change;
+  - "Never", with neither output, allowed;
+  - a warning that never blocks, when such a funding's rate is near what may not get through.</p>
 <p>None of these will change a member's checks.</p>
 <p><strong>The one exception to "never replaces" is abandoning</strong> (<code>docs/notes/composite-node.md</code> 14.3; <code>exit.md</code> C-5): at the host's funding deadline, a funding not yet buried is replaced on purpose by the <strong>spend-back</strong>, which spends funding input 0 back to the host's own wallet, with other host coins added for its fee when needed (C4(d)), pays nothing to the factory, and pays the smallest fee that replaces the funding and any child of it (the evicted package's fee plus the incremental relay fee on its own size). Once it is buried every member's records for the factory end under C4(d).
 - <strong>H17.</strong> <strong>INTERIM</strong> (while the import has host-only timeouts and no payouts: Slices 1 and 1.5, and Slice 2 before the #508 re-import; replaced by H6 under design 2). The host's software never takes a member's balance through a timeout: it forces a silent owed member out with its own latest commitment by <code>host_force_by</code> (<code>exit.md</code> 4.5). A policy of honest host software, not a protection. Under the zero-balance gate (section 12) no member of an INTERIM factory is owed anything, so H17 has nothing to act on there.
