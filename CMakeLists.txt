@@ -314,7 +314,9 @@ if(GZ_VALGRIND AND GZ_VALGRIND_TESTS AND NOT GZ_SANITIZE)
   # ctest -j runs three other tests beside it (docs/notes/ci.md, tests in
   # parallel). The other valgrind_ tests take under a minute each and run
   # beside the rest.
-  set_tests_properties(valgrind_signing PROPERTIES RUN_SERIAL TRUE)
+  # test_signing under valgrind took 411 s and then over 600 s on CI's runners (#66):
+  # its own limit, above the jobs' --timeout 600.
+  set_tests_properties(valgrind_signing PROPERTIES RUN_SERIAL TRUE TIMEOUT 1200)
   add_test(NAME valgrind_round_msg COMMAND ${GZ_MEMCHECK} $<TARGET_FILE:test_round_msg>)
 endif()
 
