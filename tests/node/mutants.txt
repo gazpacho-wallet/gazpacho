@@ -603,3 +603,4 @@ exit-other-funding-ok	core/node/signslot.c	    if (funding && (!sg_same(r->def.f
 exit-live-not-kept	core/node/exitslot.c	        if (c->xs_live[k].used) gz_xs_want_plan(c, c->xs_live[k].scope);	        (void)k;
 exit-request-id-not-kept	core/node/composite.c	        if (st == GZ_OK) st = gz_api_after(c, cmd, from, out);\n        if (st != GZ_OK) {\n            c->bracket_on = 0;	        (void)from;\n        if (st != GZ_OK) {\n            c->bracket_on = 0;
 exit-stride-unset	core/node/exitslot.c	        c->xs_stride = sizeof(gz_xe_t);	        c->xs_stride = 0;
+broadcast-result-no-engine-silent	core/node/composite.c	        if (!c->fund_on && !gz_xs_on(c)) break;	        (void)0;
