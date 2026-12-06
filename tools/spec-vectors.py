@@ -2118,6 +2118,20 @@ print("  KM =", KM[0].hex(), "nonce key", KM[1].hex())
 print("  E9d change.gzm =", e_mark.hex())
 show("change mark", e_mark)
 
+# ---------------------------------------------------- the receive mark --------
+# Section 10.5: receive.gzm, the wallet's receive mark, mark 1 (set-up's), flags 0.
+# The change mark's layout under its own magic and key.
+KN = keys(SEED64, "receive mark", chain)
+_rh = b"GZRCMRK1" + u8(1) + chain
+e_rmark = _rh + sealed(KN, "receive mark", u64(1) + u8(0), _rh)
+assert len(e_rmark) == 90
+assert unseal(KN, e_rmark[41:], _rh) == u64(1) + u8(0)
+assert KN[0] != KM[0] and KN[0] != KC[0]
+print("\n== vector E9e, receive mark receive.gzm: mark 1, flags 0")
+print("  KN =", KN[0].hex(), "nonce key", KN[1].hex())
+print("  E9e receive.gzm =", e_rmark.hex())
+show("receive mark", e_rmark)
+
 # ---------------------------------------------------- the mark file -------------
 # Section 10.2, draft 3: append-only, one sealed 56-byte entry per anchored batch:
 # seal(KH, u64 incarnation || u64 mark_offset, ad = the 57-byte header || u64 entry

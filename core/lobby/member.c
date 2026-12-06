@@ -455,6 +455,14 @@ static gz_status_t on_check(gz_lobby_member_t *m, const uint8_t *env, size_t len
     /* The check is the host's signed freeze: values that fit only now are
      * fixed by answering it (terms.md 9), so any class but "does not fit". */
     if (m->user_unready || class_of(m, &term) == GZ_FIT_NO || !len) return GZ_OK;
+    /* The watch budget (safety-rule.md C7): while the member takes part in no further attempt of this lobby, it
+     * answers the check `unready` reason 4 (saved once; sent again at each check). A check it answered still in
+     * flight keeps its answer; this one gets none. */
+    if (m->budget.blocked && m->budget.blocked(m->budget.ctx, m->scope)) {                          /* RULE-LOBBY:BUDGET_UNREADY */
+        if (m->ready && check_in_flight(m)) return GZ_OK;
+        if (!m->ready && m->unready_reason == 4) return send_reason(m, GZ_KIND_UNREADY, 4, out);
+        return unready(m, 4, out);
+    }
     /* A closed gate does not answer: "locked", at once and again at every
      * check, so the host never runs a check that locked seats would make
      * fail (composite-node.md 12.2, R5). An earlier check still in flight
@@ -526,6 +534,14 @@ int gz_lobby_member_round_ok(const gz_lobby_member_t *m) { return m && (m->has_a
 static int holds_check(const gz_lobby_member_t *m, const uint8_t check[32])
 {
     return start_role_of(m, check, NULL) != 0 || (m->has_answered && memcmp(m->answered_check, check, 32) == 0);
+}
+
+/* In Funding: the check the Funding came from (saved with it), or, for a Funding saved without one,
+ * the check held. A Retry for it is the host giving that acked attempt up (review of #137, H1 and M1). */
+static int funded_by(const gz_lobby_member_t *m, const uint8_t check[32])
+{
+    if (m->has_funded_check) return memcmp(m->funded_check, check, 32) == 0;
+    return holds_check(m, check);
 }
 
 static void spend_start(gz_lobby_member_t *m, const uint8_t check[32])
@@ -860,22 +876,34 @@ gz_status_t gz_lobby_member_restore(gz_lobby_member_t *m, const gz_record_t *rec
         else if (f.v[5]) { m->end_how = f.v[5][0]; m->never_joined = m->end_how != GZ_LOBBY_END_REMOVED; }
         else { m->left = 1; m->leave_reason = (uint16_t)gz_lw_get(f.v[3], 2); m->never_joined = !m->joined; }
         return GZ_OK;
+    case GZ_REC_WATCH_DROPPED:                        /* the watch budget: its lobby_ended in the same batch ends it */
+        if (!gz_lf_fixed(&f, 4, 33) || !gz_lf_fixed(&f, 6, 8)) return GZ_ERR_CORRUPT;
+        return GZ_OK;
     case GZ_REC_LOBBY_STATE:                          /* the signing outcome (B2) */
         if (!(x = gz_lf_fixed(&f, 4, 1))) return GZ_ERR_CORRUPT;
         if (x[0] == GZ_LOBBY_OPEN ? !gz_lf_fixed(&f, 6, 32)
-                                  : (f.v[3] || (x[0] != GZ_LOBBY_FUNDING && x[0] != GZ_LOBBY_ACTIVE)))
+                                  : ((x[0] != GZ_LOBBY_FUNDING && x[0] != GZ_LOBBY_ACTIVE) ||
+                                     (f.v[3] && (x[0] != GZ_LOBBY_FUNDING || !gz_lf_fixed(&f, 6, 32)))))
             return GZ_ERR_CORRUPT;
         if (m->stale_seat) return GZ_OK;              /* an older epoch's round */
         if (x[0] == GZ_LOBBY_OPEN) {                  /* the same rule as live */
-            if (holds_check(m, f.v[3])) {
-                if (m->round_state == GZ_LOBBY_FUNDING) {     /* an acked attempt the host gave up */
+            /* In Funding, only a Retry for the funded check leaves it (RULE-LOBBY:RETRY_FUNDED_CHECK): a
+             * Retry for another check held is refused live, so never taken here (review A of #137, L4). */
+            int fund = m->round_state == GZ_LOBBY_FUNDING;
+            if (fund ? funded_by(m, f.v[3]) : holds_check(m, f.v[3])) {   /* RULE-LOBBY:RESTORE_FUNDED_ONLY */
+                if (fund) {                                   /* an acked attempt the host gave up */
                     m->round_state = 0;
+                    m->has_funded_check = 0;
                     if (m->lobby_state == GZ_LOBBY_FUNDING) m->lobby_state = GZ_LOBBY_OPEN;
                 }
                 spend_start(m, f.v[3]);
             }
         }
-        else m->round_state = m->lobby_state = x[0];
+        else {
+            m->round_state = m->lobby_state = x[0];
+            m->has_funded_check = x[0] == GZ_LOBBY_FUNDING && f.v[3];
+            if (m->has_funded_check) memcpy(m->funded_check, f.v[3], 32);
+        }
         return GZ_OK;
     default:
         return GZ_ERR_CORRUPT;                        /* a host's record in a member's lobby */
@@ -911,9 +939,18 @@ gz_status_t gz_lobby_member_round_result(gz_lobby_member_t *m, int outcome, cons
         if (m->round_state == GZ_LOBBY_ACTIVE ||
             (outcome == GZ_LOBBY_ROUND_FUNDING && m->round_state == GZ_LOBBY_FUNDING))
             return gz_la_cmd_refused(out, GZ_CMD_ROUND_RESULT, m->lobby_state);
+        /* Funding names its check: the one held, or, with none in flight, a check already spent by a
+         * Retry whose round the host then completed after all (review of #137, M1). Never a check other
+         * than one in flight: that attempt runs on. The check is saved with it, so that a later Retry for
+         * it (the host gives the acked attempt up) takes the lobby out of Funding, also after a start. */
+        if (outcome == GZ_LOBBY_ROUND_FUNDING && check_id && !holds_check(m, check_id) && check_in_flight(m))   /* RULE-LOBBY:FUNDING_OWN_CHECK */
+            return gz_la_cmd_refused(out, GZ_CMD_ROUND_RESULT, m->lobby_state);
         gz_lr_int(&w, 4, (uint64_t)st8, 1);
+        if (outcome == GZ_LOBBY_ROUND_FUNDING && check_id) gz_lr_put(&w, 6, check_id, 32);
         TRY(gz_lr_save(out, GZ_REC_LOBBY_STATE, &w));
         m->round_state = m->lobby_state = st8;
+        m->has_funded_check = outcome == GZ_LOBBY_ROUND_FUNDING && check_id;
+        if (m->has_funded_check) memcpy(m->funded_check, check_id, 32);
         return note2(out, GZ_NOTE_SEAT, (uint8_t)m->lobby_state, (uint8_t)m->seat_state);
     }
     /* Funding is final but for one case: a Retry for the very check this member acked, when
@@ -921,18 +958,19 @@ gz_status_t gz_lobby_member_round_result(gz_lobby_member_t *m, int outcome, cons
      * section 10, messages.md 7.9). Its round stays unresolved and watched in the signing
      * engine; the lobby takes the next check (safety-rule.md C10). Active never goes back. */
     if (m->ended || m->round_state == GZ_LOBBY_ACTIVE ||
-        (m->round_state == GZ_LOBBY_FUNDING && (outcome != GZ_LOBBY_ROUND_RETRY || !holds_check(m, check_id))))
+        (m->round_state == GZ_LOBBY_FUNDING && (outcome != GZ_LOBBY_ROUND_RETRY || !funded_by(m, check_id))))   /* RULE-LOBBY:RETRY_FUNDED_CHECK */
         return gz_la_cmd_refused(out, GZ_CMD_ROUND_RESULT, m->lobby_state);
     /* A Retry for the check the member holds (its start, or its answer when
      * the proposal came without a start): that check is spent, the next
      * check's start is new. A Retry for another check, an older one whose
      * report came late, is ignored: what is held stands. */
-    if (outcome == GZ_LOBBY_ROUND_RETRY && holds_check(m, check_id)) {
+    if (outcome == GZ_LOBBY_ROUND_RETRY && (m->round_state == GZ_LOBBY_FUNDING || holds_check(m, check_id))) {
         gz_lr_int(&w, 4, GZ_LOBBY_OPEN, 1);
         gz_lr_put(&w, 6, check_id, 32);
         TRY(gz_lr_save(out, GZ_REC_LOBBY_STATE, &w));
         if (m->round_state == GZ_LOBBY_FUNDING) {
             m->round_state = 0;
+            m->has_funded_check = 0;
             /* the seat note, the pause and the conditions read lobby_state: not Funding any more
              * (review of #122, L1); the host's next lobby_status says where it stands */
             if (m->lobby_state == GZ_LOBBY_FUNDING) m->lobby_state = GZ_LOBBY_OPEN;
@@ -973,6 +1011,37 @@ gz_status_t gz_lobby_member_leave(gz_lobby_member_t *m, gz_action_list_t *out)
     if (m->ended) return gz_la_cmd_refused(out, GZ_CMD_LEAVE, m->lobby_state);
     m->never_joined = !m->joined;
     return leave(m, 0, NULL, 0, NULL, 0, 2, out);
+}
+
+void gz_lobby_member_set_budget(gz_lobby_member_t *m, const gz_lobby_budget_t *b)
+{
+    if (!m) return;
+    if (b) m->budget = *b;
+    else memset(&m->budget, 0, sizeof m->budget);
+}
+
+gz_status_t gz_lobby_member_watch_dropped(gz_lobby_member_t *m, uint64_t now_ms, gz_action_list_t *out)
+{
+    uint8_t wd[GZ_LOBBY_REC_MAX_WATCH_DROPPED], end[GZ_LOBBY_REC_MAX_ENDED];
+    gz_lr_t ww, wn;
+    gz_record_t recs[2];
+    if (!m || !out) return GZ_ERR_ARGUMENT;
+    if (m->ended) return GZ_OK;
+    gz_lr_start(&ww, wd, sizeof wd, m->scope);
+    gz_lr_put(&ww, 4, m->host_key, 33);
+    gz_lr_int(&ww, 6, now_ms, 8);
+    gz_lr_start(&wn, end, sizeof end, m->scope);
+    gz_lr_int(&wn, 4, 0, 1);
+    gz_lr_int(&wn, 6, 1, 2);
+    if (ww.bad || wn.bad) return GZ_ERR_BUG;
+    recs[0].type = GZ_REC_WATCH_DROPPED; recs[0].bytes.data = wd; recs[0].bytes.len = gz_lr_done(&ww);
+    recs[1].type = GZ_REC_LOBBY_ENDED; recs[1].bytes.data = end; recs[1].bytes.len = gz_lr_done(&wn);
+    m->never_joined = !m->joined;
+    m->ended = m->left = 1;
+    m->leave_reason = 1;
+    withdraw(m, m->unready_reason);
+    TRY(gz_la_save(out, recs, sizeof recs / sizeof recs[0]));                         /* RULE-LOBBY:WATCH_DROPPED_ONE_BATCH */
+    return send_reason(m, GZ_KIND_LEAVE, 1, out);
 }
 
 gz_status_t gz_lobby_member_set_conditions(gz_lobby_member_t *m, const gz_lobby_conditions_t *c,

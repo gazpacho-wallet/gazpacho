@@ -527,6 +527,65 @@ static void e5_to_e9m(void)
         }
     }
 
+    /* 10.5: the receive mark has its own magic and key: neither the change mark
+     * nor the start counter opens as it, nor it as either; a flag is damage. */
+    {
+        uint8_t rm[GZ_SC_RECEIVE_MARK_LEN], cm[GZ_SC_CHANGE_MARK_LEN], sb[GZ_SC_STARTS_LEN];
+        uint64_t x = 0;
+        int wf = 0;
+        CHECK(GZ_SC_RECEIVE_MARK_LEN == 90);
+        CHECK_ERR(gz_sc_receive_mark_seal(v, 3, rm), GZ_SC_OK);
+        CHECK_ERR(gz_sc_receive_mark_open(v, rm, sizeof rm, &x), GZ_SC_OK);
+        CHECK(x == 3);
+        CHECK_ERR(gz_sc_receive_mark_seal(v, 4000000000u, rm), GZ_SC_OK);
+        CHECK_ERR(gz_sc_receive_mark_open(v, rm, sizeof rm, &x), GZ_SC_OK);
+        CHECK(x == 4000000000u);
+        CHECK_ERR(gz_sc_change_mark_open(v, rm, sizeof rm, &x, &wf), GZ_SC_NOT_THIS_FORMAT);
+        CHECK_ERR(gz_sc_counter_open(v, rm, sizeof rm, &x), GZ_SC_NOT_THIS_FORMAT);
+        CHECK_ERR(gz_sc_change_mark_seal(v, 3, 0, cm), GZ_SC_OK);
+        CHECK_ERR(gz_sc_receive_mark_open(v, cm, sizeof cm, &x), GZ_SC_NOT_THIS_FORMAT);
+        CHECK_ERR(gz_sc_counter_seal(v, 3, sb), GZ_SC_OK);
+        CHECK_ERR(gz_sc_receive_mark_open(v, sb, sizeof sb, &x), GZ_SC_NOT_THIS_FORMAT);
+        {   /* the receive mark's header on a change mark's sealed bytes: the key differs */
+            uint8_t fx[GZ_SC_RECEIVE_MARK_LEN];
+            memcpy(fx, rm, 41);
+            memcpy(fx + 41, cm + 41, GZ_SC_RECEIVE_MARK_LEN - 41);
+            CHECK_ERR(gz_sc_receive_mark_open(v, fx, sizeof fx, &x), GZ_SC_DAMAGED);
+        }
+        {   /* another network's chain in the header */
+            uint8_t fx[GZ_SC_RECEIVE_MARK_LEN];
+            memcpy(fx, rm, sizeof fx);
+            fx[9] ^= 1;
+            CHECK_ERR(gz_sc_receive_mark_open(v, fx, sizeof fx, &x), GZ_SC_OTHER_NETWORK);
+        }
+        rm[60] ^= 1;
+        CHECK_ERR(gz_sc_receive_mark_open(v, rm, sizeof rm, &x), GZ_SC_DAMAGED);
+        CHECK_ERR(gz_sc_receive_mark_open(v, rm, sizeof rm - 1, &x), GZ_SC_NOT_THIS_FORMAT);
+    }
+
+    /* E9e: the receive mark (10.5), mark 1, computed by tools/spec-vectors.py (review B of #139, L-1). */
+    derive_hex("E9e KN", SEED64, 64, "receive mark", SIGNET, 32, "67e05eeb712f77214624e28f47f7bcfbc5e35b62d02a02939738c04edd9db4f3");
+    {
+        uint8_t rm[GZ_SC_RECEIVE_MARK_LEN];
+        uint64_t x = 0;
+        r_queue("receive mark", NULL);
+        CHECK_ERR(gz_sc_receive_mark_seal(v, 1, rm), GZ_SC_OK);
+        eq_hex("E9e receive mark", rm, sizeof rm, "475a52434d524b3101f61eee3b63a380a477a063af32b2bbc97c9ff9f01f2c4225e973988108000000ad7a6158a447f4d7a9724c1a404d8ec13ab2019957b8a7bfb30aee5e18d34c1d0661e824505425fa84ae1e41decad623ec");
+        CHECK_ERR(gz_sc_receive_mark_open(v, rm, sizeof rm, &x), GZ_SC_OK);
+        CHECK(x == 1);
+    }
+    /* L-2: the change mark's header on a receive mark's sealed bytes: the key differs, both ways */
+    {
+        uint8_t rm[GZ_SC_RECEIVE_MARK_LEN], cm[GZ_SC_CHANGE_MARK_LEN], fx[GZ_SC_CHANGE_MARK_LEN];
+        uint64_t x = 0;
+        int wf = 0;
+        CHECK_ERR(gz_sc_receive_mark_seal(v, 5, rm), GZ_SC_OK);
+        CHECK_ERR(gz_sc_change_mark_seal(v, 5, 0, cm), GZ_SC_OK);
+        memcpy(fx, cm, 41);
+        memcpy(fx + 41, rm + 41, GZ_SC_CHANGE_MARK_LEN - 41);
+        CHECK_ERR(gz_sc_change_mark_open(v, fx, sizeof fx, &x, &wf), GZ_SC_DAMAGED);
+    }
+
     /* E9d: the change mark (10.4), mark 7, no wide read pending; the flag kept
      * (review B of PR 93, M-1). */
     derive_hex("E9d KM", SEED64, 64, "change mark", SIGNET, 32, "9b9fe6e16c81147271a5e0f5d3f0c72eb9c37f88daef9dea28a96508bfa9558e");

@@ -22,5 +22,7 @@ int gzp_api_unhex32(const char *s, uint8_t out[32]);
 /* A draft's terms as members will see them (15.1's as_members_see_it): a
  * terms object with fingerprint null and signatures_checked false. */
 void gzp_api_draft_json(gz_jw *w, const gz_terms_outer_t *o, const gz_terms_current_t *c);
+/* you.outcome (14.1) from the view's 3 bytes: code, then the u16 reason. */
+void gzp_api_outcome_json(gz_jw *w, const uint8_t *o);
 
 #endif

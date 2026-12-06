@@ -108,6 +108,16 @@ static int ls_factory_pub(void *ctx, uint8_t pub[33])
     return c->cfg.keys.pub(c->cfg.keys.ctx, s->key_epoch, s->key_index + 1, pub) == 1;
 }
 
+/* The watch budget (safety-rule.md C7, "No attempt after an abandonment"; re-review B of #137, round 4): the
+ * member takes part in no further attempt of a lobby an attempt of which, with its partial signatures out, is
+ * Abandoned, until every such attempt is Dead (the signing engine's fact). */
+static int ls_budget_blocked(void *ctx, const uint8_t scope[32])
+{
+    const slot_t *s = ctx;
+    const gz_node_t *c = s->node;
+    return !s->host && c->sign_on && gz_sign_lobby_abandoned(c->sign, scope);          /* RULE-NODE:BUDGET_BLOCKS_READY */
+}
+
 /* The signing gate (12.2): none with AUTO, the node-wide gate with
  * WHEN_UNLOCKED, the slot's own with AT_JOIN. Memory only; closed at a start. */
 static int ls_may_answer(void *ctx, const uint8_t scope[32])
@@ -270,7 +280,12 @@ int gz_ls_init(gz_node_t *c, int i)
     gate.ctx = s;
     memcpy(s->link.local.key, ck, 33);
     s->link.remote = s->host_key;
-    return gz_lobby_member_init(&s->lobby.m, &c->ports, &cr, &sg, &gate, &s->cond, &mc) == GZ_OK;
+    if (gz_lobby_member_init(&s->lobby.m, &c->ports, &cr, &sg, &gate, &s->cond, &mc) != GZ_OK) return 0;
+    {
+        gz_lobby_budget_t b = {ls_budget_blocked, s};
+        gz_lobby_member_set_budget(&s->lobby.m, &b);
+    }
+    return 1;
 }
 
 /* ---- the engine interface -------------------------------------------------- */
@@ -615,6 +630,17 @@ gz_status_t gz_ls_load_opened(gz_node_t *c, const gz_record_t *rec)
         c->np.skipped_slots++;
         return GZ_OK;
     }
+    /* BD2 (messages.md 6.4; review A of #115, H1): a member slot of an epoch other than the journal's final
+     * one, or any member slot of a restored journal (its restore batch draws a new epoch), is stale. It is
+     * left out here, before its engine is made: nothing is derived for it, not even its contribution public
+     * key, at this start or any later one. Its Lobby records are nobody's; the person is told at its resume
+     * step, and its rounds are dropped from the signing engine before that resumes (composite.c, R_SIGN). */
+    if (!s->host && (c->restored || s->key_epoch != c->load_epoch)) {                   /* RULE-NODE:STALE_AT_LOAD */
+        s->state = SLOT_LEFT_OUT;
+        s->stale = 1;
+        c->np.skipped_slots++;
+        return GZ_OK;
+    }
     /* Keys the port cannot give now (a locked seed, a signer away, an epoch
      * this wallet cannot derive): a placeholder that keeps the slot's place
      * and scope. Its Lobby records are nobody's this run; the person is told
@@ -647,6 +673,8 @@ gz_status_t gz_ls_load_closed(gz_node_t *c, const gz_record_t *rec)
         if (s->host)
             ended_add(c, s->scope, state.data[0], gz_get_u16(reason.data), s->end_cancel, s->have_end ? s->end_cancel_len : 0);
         gz_sg_keyed_add(c, s);   /* its rounds may still need its keys across this start (2.5) */
+        /* A slot left out at its slot_opened (a stale seat closed by a rejoin) no longer counts as left out. */
+        if (s->state == SLOT_LEFT_OUT && c->np.skipped_slots) c->np.skipped_slots--;
         memset(s, 0, sizeof *s); /* Free: Closing is derived (the signing engine keeps what its rounds need) */
         return GZ_OK;
     }
@@ -662,6 +690,7 @@ gz_status_t gz_ls_load_record(gz_node_t *c, const gz_record_t *rec)
     size_t cancel_len;
     int i;
     if (!gz_lobby_rec_scope(rec, scope)) return GZ_ERR_CORRUPT;
+    if (rec->type == GZ_REC_WATCH_DROPPED) gz_fd_note_watch_dropped(c, scope, rec);   /* its notice, again at the start */
     if ((i = lobby_slot_by_scope(c, scope)) < 0) return GZ_OK; /* a closed lobby's, or a slot left out */
     slot_t *s = &c->slots[i];
     if (rec->type == GZ_REC_LOBBY_ENDED && gz_lobby_rec_ended(rec, scope, &st8, &reason, &cancel, &cancel_len)) {
@@ -1085,29 +1114,14 @@ gz_status_t gz_ls_left_out_note(gz_node_t *c, int i, gz_action_list_t *out)
     return gz_c_node_bracket_end(c, out);
 }
 
-/* BD2 (messages.md 6.4; review A of PR 95, M1): a member slot whose saved epoch is not the node's current
- * one (a restore from the words since its pair was chosen) is stale. */
+/* BD2 (messages.md 6.4; review A of PR 95, M1): a member slot left out at load as stale (gz_ls_load_opened):
+ * its rounds are dropped from the signing engine before that resumes. Joining the lobby again, once none of
+ * its attempts is followed any more (closed_seat_followed), makes a new slot with a new pair of the current
+ * epoch (cmd_join), which closes this one. */
 int gz_ls_stale(const gz_node_t *c, int i)
 {
     const slot_t *s = &c->slots[i];
-    return s->kind == SLOT_KIND_LOBBY && s->state == SLOT_OPEN && !s->host &&
-           s->key_epoch != (c->np.have_epoch ? c->np.epoch : 0);
-}
-
-/* A stale seat at its resume step: never resumed. Its engine is dropped before it connects, derives a
- * factory key or sends anything (leave included); the slot is left out, keeping its scope, and the person
- * is told. Joining the lobby again makes a new slot with a new pair of the current epoch (cmd_join), which
- * closes this one. */
-gz_status_t gz_ls_stale_out(gz_node_t *c, int i, gz_action_list_t *out)
-{
-    slot_t *s = &c->slots[i];
-    gate_close(c, s);
-    memset(&s->lobby, 0, sizeof s->lobby);
-    s->state = SLOT_LEFT_OUT;
-    s->stale = 1;
-    c->np.skipped_slots++;
-    (void)out;                                        /* the person is told at the slot's own resume step */
-    return GZ_OK;
+    return s->kind == SLOT_KIND_LOBBY && s->state == SLOT_LEFT_OUT && s->stale;
 }
 
 /* The stale slot `i` ends as the person joins its lobby again: slot_closed (state 6, Cancelled for this
@@ -1768,6 +1782,19 @@ static gz_status_t cmd_open(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
     return np_command_result_o(out, cmd, 200, NULL, NULL, s->view.local_id);
 }
 
+/* safety-rule.md C7 "Closed seat" and exit.md 3.4 (local-api.md, join: closed_seat_followed): 1 while lobby
+ * `scope` is still followed for this member: an attempt of it with its partial signatures out is unresolved
+ * (gz_ls_partials_out: Active, Unfinished or Complete, or an entry of no known lobby, fail closed), or one is
+ * Abandoned and not yet Dead (gz_sign_lobby_abandoned), whatever the cause: a deadline passed, or the seat
+ * was stale after a restore from the words (round_ended reason 12). Once every such attempt is Dead, or archived
+ * when the lobby was dropped under the watch budget (gz_sign_archive_scope; #141, round 3), it lapses. Asked only
+ * where no seat of the scope is open. */
+static int closed_seat_followed(const gz_node_t *c, const uint8_t scope[32])
+{
+    if (gz_ls_partials_out(c, scope) != GZ_SIGN_OUT_NONE) return 1;                     /* RULE-NODE:CLOSED_SEAT_OUT */
+    return c->sign_on && gz_sign_lobby_abandoned(c->sign, scope);                       /* RULE-NODE:CLOSED_SEAT_ABANDONED */
+}
+
 static gz_status_t cmd_join(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
 {
     gz_bytes_t scope, hk, addr, cond = {NULL, 0}, v, seen = {NULL, 0};
@@ -1821,6 +1848,10 @@ static gz_status_t cmd_join(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
     int stale_i = left_out_by_scope(c, scope.data);
     if (stale_i >= 0 && !c->slots[stale_i].stale) return np_command_result(out, cmd, 503, "no_key"); /* H1 */
     if (gz_route_slot_by_scope(c, scope.data) >= 0) return np_command_result(out, cmd, 409, "lobby_exists");
+    /* No seat of the lobby is open here, so an attempt of it still followed is a closed seat's (a leave, a
+     * removal, the lobby's end, or a stale seat after a restore): refused at once, the person told why, and
+     * nothing kept; a stale slot stays left out (safety-rule.md C7 "Closed seat", exit.md 3.4). */
+    if (closed_seat_followed(c, scope.data)) return np_command_result(out, cmd, 409, "closed_seat_followed");   /* RULE-NODE:CLOSED_SEAT_FOLLOWED */
     if ((i = free_slot(c)) < 0) return np_command_result(out, cmd, 409, "too_many_lobbies");
     if (c->np.highest_index >= GZ_LS_KEY_INDEX_MAX) return np_command_result(out, cmd, 503, "no_key");   /* the next index would not load (#87, L1) */
     slot_t *s = &c->slots[i];

@@ -1131,14 +1131,29 @@ static void test_exposures_recover(void)
     CHECK(gz_sign_resolve(e, fill, GZ_SIGN_END_DEAD, &list) == GZ_OK && e->n_exposures == GZ_SIGN_MAX_EXPOSURES - 2 && !exposed_of(e, fill));
     for (size_t i = 0; i < e->n_exposures; i++)                                     /* the set stays whole: no hole, no entry twice */
         CHECK(!all_zero(e->exposed[i].round_id, 32) && exposed_of(e, e->exposed[i].round_id) == &e->exposed[i]);
-    CHECK(h_begin(&h, 1, 1, 0) == GZ_OK);                                          /* room again: signed */
+    /* Re-reviews of #137, round 4 (safety-rule.md C7, "No attempt after an abandonment"): there is room again,
+     * but ids[1], an attempt of this lobby with partial signatures out, is Abandoned, so the member takes part in
+     * no further attempt of the lobby (reason 129) until it is Dead. (Before round 4 this attempt was signed.) */
+    CHECK(h_begin(&h, 1, 1, 0) == GZ_OK);
+    {
+        size_t sent = h.n_sent;
+        gz_sign_msg_t m;
+        h_flush(&h, 1);
+        CHECK(h.n_sent == sent + 1 && gz_sign_decode(h.sent[sent].b, h.sent[sent].len, &m) && m.kind == GZ_SIGN_MSG_ABORT && m.reason == 129);
+        h_flush(&h, 100000);
+    }
+    gz_action_list_init(&list, h_slots, 512, h_bytes, sizeof h_bytes);
+    CHECK(gz_sign_resolve(e, ids[1], GZ_SIGN_END_DEAD, &list) == GZ_OK);
+    h_apply(&h, 1, &list);
+    CHECK(e->n_exposures == GZ_SIGN_MAX_EXPOSURES - 3 && !exposed_of(e, ids[1]));
+    CHECK(h_begin(&h, 1, 1, 0) == GZ_OK);                                          /* room again, ids[1] Dead: signed */
     h_flush(&h, 100000);
     CHECK(h_newest(&h, 0)->state == GZ_SIGN_ROUND_DONE && h_newest(&h, 1)->state == GZ_SIGN_ROUND_COMPLETE);
-    CHECK(e->n_exposures == GZ_SIGN_MAX_EXPOSURES - 1);
-    /* a start reads the same from the journal: the Dead round's record is not in the set, the others are */
+    CHECK(e->n_exposures == GZ_SIGN_MAX_EXPOSURES - 2);
+    /* a start reads the same from the journal: the Dead rounds' records are not in the set, the others are */
     CHECK(h_restart(&h, 1) == GZ_OK);
     e = h.p[1].e;
-    CHECK(e->n_exposures == 3 && !exposed_of(e, ids[2]) && exposed_of(e, ids[0]) && exposed_of(e, ids[1]) && !e->exposures_lost);
+    CHECK(e->n_exposures == 2 && !exposed_of(e, ids[2]) && !exposed_of(e, ids[1]) && exposed_of(e, ids[0]) && !e->exposures_lost);
     /* the Dead outpoint is free for C7 (it can never exist); the Live one still holds its one tree */
     h_free(&h);
 }
@@ -1357,6 +1372,30 @@ static void test_keys_still_rounds(void)
 {
     keys_still_rounds(0);   /* the factory key */
     keys_still_rounds(1);   /* the contribution key */
+}
+
+/* Review B of #115: a message of a round signed with a key taken for it alone (sign_digest) is signed only by
+ * the round's own contribution key. Member 1's key hook gives another contribution key (as after a restore,
+ * a new seat's): its abort for the round is not built (no signature, nothing to send), so the old seat and
+ * the new are never linked; with its own key back, it is. */
+static void test_sign_digest_own_key(void)
+{
+    harness_t h;
+    static uint8_t buf[4096];
+    h_init(&h, 3);
+    CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
+    deliver_until_sent(&h, 1, GZ_SIGN_MSG_NONCES);
+    gz_sign_t *e = h.p[1].e;
+    gz_sign_round_t *r = round_of(&h, 1);
+    CHECK(r && e->keys_held == KEYS_NONE);
+    if (r) {
+        h.builder.other_contribution = 1u << 1;
+        CHECK(build_abort(e, r, r->id, r->def.outer_digest, 4, -1, 0, buf, sizeof buf) == 0 && e->keys_held == KEYS_NONE);
+        h.builder.other_contribution = 0;
+        CHECK(build_abort(e, r, r->id, r->def.outer_digest, 4, -1, 0, buf, sizeof buf) > 0 && e->keys_held == KEYS_NONE);
+    }
+    h.builder.other_contribution = 0;
+    h_free(&h);
 }
 
 /* SUPERSEDE_OWN_CHECK: a proposal supersedes only an older attempt of its own check in its own lobby;
@@ -1770,6 +1809,7 @@ int main(void)
     test_ignore_unaccepted();
     test_attempt_required();
     test_keys_still_rounds();
+    test_sign_digest_own_key();
     test_older_attempt();
     test_exposure_per_round();
     test_excuse_only_released();

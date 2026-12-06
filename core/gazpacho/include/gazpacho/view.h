@@ -213,6 +213,21 @@
 #define GZ_VAT_NEED                16  /* u64: host_funds_short, what the funding needs */
 #define GZ_VAT_HAVE                18  /* u64: ... what the wallet holds for it */
 #define GZ_VAT_ROLE                20  /* u8: GZ_ROLE_JOINED or GZ_ROLE_HOSTED (11.4: every lobby item names its role) */
+/* The funding engine's and the watch budget's items (re-reviews of #137, round 4, ruling 3). funding_unwatched
+ * and watch_dropped are the node's own items (fundslot.c), "att_fu_" or "att_wd_" and 16 hex digits of the round
+ * identifier or of the dropped funding's txid (never the fingerprint): they name their lobby while its slot is
+ * open, and none once it is gone (a round acked whose lobby has ended), which these codes allow. watch_budget_full
+ * is the slot's own item ("att_" and the local id). */
+#define GZ_ATT_FUNDING_UNWATCHED   5   /* an acked factory the funding engine does not follow as a watched one */
+#define GZ_ATT_WATCH_DROPPED       6   /* an Abandoned factory no longer followed, to make room; its lobby left */
+#define GZ_ATT_WATCH_BUDGET_FULL   7   /* a proposal refused with reason 129 (safety-rule.md C7) */
+#define GZ_VAT_HOST_KEY            22  /* 33: watch_dropped, watch_budget_full, funding_unwatched: the lobby's host key */
+#define GZ_VAT_WHICH               24  /* u8: watch_budget_full, GZ_WHICH_* */
+#define GZ_VAT_DROPS               26  /* u32: watch_dropped, the lobbies dropped (re-reviews of #137, round 6) */
+#define GZ_VAT_RECENT              28  /* watch_dropped: the newest lobbies dropped, each u8 n, n bytes of its local id (0:
+                                          none), then u8 1 and its host key (33), or u8 0 */
+#define GZ_WHICH_ALL               1   /* no place to follow another factory (local-api.md 11.4 `all`) */
+#define GZ_WHICH_ABANDONED         2   /* an earlier attempt of the lobby is Abandoned (`abandoned`) */
 
 /* ---- the local-API engine (area 0x000d) --------------------------------- */
 /* Commands (command.h; arguments from type 10). */

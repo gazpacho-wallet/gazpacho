@@ -19,6 +19,7 @@ static const gz_lobby_rec_max_t REC_MAX[] = {
     {GZ_REC_START_RECEIVED, GZ_LOBBY_REC_MAX_START_RECEIVED, "start_received"},
     {GZ_REC_LOBBY_STATE, GZ_LOBBY_REC_MAX_STATE, "lobby_state"},
     {GZ_REC_SEAT_KEY, GZ_LOBBY_REC_MAX_SEAT_KEY, "seat_key"},
+    {GZ_REC_WATCH_DROPPED, GZ_LOBBY_REC_MAX_WATCH_DROPPED, "watch_dropped"},
 };
 #define N_REC_MAX (sizeof REC_MAX / sizeof REC_MAX[0])
 
@@ -56,6 +57,7 @@ static const struct { uint32_t type, fields; } REC_FIELDS[] = {
     {GZ_REC_START_RECEIVED, FLD(4)},
     {GZ_REC_LOBBY_STATE, FLD(4) | FLD(6)},
     {GZ_REC_SEAT_KEY, FLD(4) | FLD(6) | FLD(8) | FLD(10)},
+    {GZ_REC_WATCH_DROPPED, FLD(4) | FLD(6)},
 };
 _Static_assert(sizeof REC_FIELDS / sizeof REC_FIELDS[0] == N_REC_MAX, "one row of fields for each record type");
 

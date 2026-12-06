@@ -2109,6 +2109,13 @@ static int call_inner(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *er
         gz_jw_kstr(w, "chain_view", f->chain_state <= GZ_API_CHAIN_LAGGING ? "trusted" : "in_doubt");
         gz_jw_end_obj(w);
         break;
+    case GZ_API_C_WALLET_REFRESH:
+        /* TEST ONLY: the fake's coins never change; the read is accepted */
+        gz_jw_obj(w);
+        gz_jw_kbool(w, "reading", 1);
+        gz_jw_end_obj(w);
+        status = 202;
+        break;
     case GZ_API_C_WALLET_ADDRESS: {
         /* TEST ONLY: not a real address (no valid checksum); a new one each time */
         char a[80];

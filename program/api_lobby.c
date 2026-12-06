@@ -245,6 +245,28 @@ static const char *seat_name(int s)
     }
 }
 
+/* you.outcome (local-api.md 14.1) by its name, from the core's code (view.h GZ_OUTCOME_*); a
+ * leave's reason (messages.md 6.6: 1 conditions, 2 user, 3 host fault seen) as the interface
+ * names it. A code this release does not name is "ended", as before. */
+void gzp_api_outcome_json(gz_jw *w, const uint8_t *o)
+{
+    static const char *const names[] = {NULL, "refused_at_check", "aborted_before_signatures", "refused_by_host",
+                                        "removed", "left", "cancelled", "not_unlocked_in_time", "not_chosen",
+                                        "signing_unfinished", "abandoned", "dead", "started"};
+    uint16_t reason = (uint16_t)((unsigned)o[1] << 8 | o[2]);
+    gz_jw_obj(w);
+    gz_jw_kstr(w, "code", o[0] < sizeof names / sizeof names[0] && names[o[0]] ? names[o[0]] : "ended");
+    if (o[0] == GZ_OUTCOME_LEFT && reason >= 1 && reason <= 3)
+        gz_jw_kstr(w, "reason", reason == 1 ? "conditions_tightened" : reason == 2 ? "user" : "host_fault_seen");
+    /* cancel reasons (messages.md 6.10) as 14.1 names them; 4 has no name there */
+    if (o[0] == GZ_OUTCOME_CANCELLED && (reason == 1 || reason == 2 || reason == 3 || reason == 5))
+        gz_jw_kstr(w, "reason", reason == 1 ? "deadline_below_minimum" : reason == 2 ? "host_choice"
+                                : reason == 3 ? "signing_budget_spent" : "host_could_not_fund");
+    /* an abandoned creation is still watched (safety-rule.md C11): never said to be over */
+    if (o[0] == GZ_OUTCOME_ABANDONED) gz_jw_kbool(w, "still_watched", 1);
+    gz_jw_end_obj(w);
+}
+
 static const char *fit_name(int c)
 {
     return c == GZ_VFIT_FITS ? "fits" : c == GZ_VFIT_FITS_NOW_ONLY ? "fits_only_now" : "does_not_fit";
@@ -374,7 +396,10 @@ void gzp_api_lobby_json(gzp_api_t *a, gz_jw *w, const gzp_view_obj_t *o, int row
     } else {
         gz_jw_knull(w, "gate");
     }
-    if (field(o, GZ_VLB_OUTCOME, &v) && v.len == 3) gz_jw_kraw(w, "outcome", "{\"code\":\"ended\"}");
+    if (field(o, GZ_VLB_OUTCOME, &v) && v.len == 3) {
+        gz_jw_key(w, "outcome");
+        gzp_api_outcome_json(w, v.data);
+    }
     else gz_jw_knull(w, "outcome");
     gz_jw_end_obj(w);
     if (row) {
