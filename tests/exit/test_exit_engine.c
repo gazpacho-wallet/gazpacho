@@ -753,6 +753,12 @@ static size_t NCALL;
  * input's txid altered; 13 every CSV sequence one short; 14 every non-CSV
  * sequence with bit 31 clear (a relative lock of one block). */
 static int MODE;
+/* The shape of a sound sweep: its version, every non-CSV input's sequence,
+ * and an offset added to the lock time. reset_engine sets the version-2
+ * shape the tests above were written against (2, 0xfffffffe, 0); the P5
+ * builder's shape is 3, 0xfffffffd, 0 (exit.md 6.8). */
+static uint32_t SW_VERSION, SW_SEQ;
+static int32_t SW_LOCK_OFF;
 
 static void le32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24); }
 
@@ -777,11 +783,11 @@ static int fake_sweep(void *ctx, const uint8_t scope[32], const gz_xe_sweep_in_t
     if (MODE == 5) { memset(&ins[ni], 0, sizeof ins[ni]); ins[ni].outpoint = FUND; ni++; }
     if (MODE == 6 && ni > 1) ni--;
     if (MODE == 7 && ni > 1) { gz_xe_sweep_in_t t = ins[0]; ins[0] = ins[1]; ins[1] = t; }
-    le32(tx + at, MODE == 9 ? 1 : 2); at += 4;
+    le32(tx + at, MODE == 9 ? 1 : SW_VERSION); at += 4;
     if (MODE != 11) { tx[at++] = 0; tx[at++] = 1; }
     tx[at++] = (uint8_t)ni;
     for (size_t i = 0; i < ni; i++) {
-        uint32_t seq = ins[i].csv ? (MODE == 13 ? ins[i].csv - 1 : ins[i].csv) : (MODE == 4 ? 0xffffffffu : MODE == 14 ? 0x00000001u : 0xfffffffeu);
+        uint32_t seq = ins[i].csv ? (MODE == 13 ? ins[i].csv - 1 : ins[i].csv) : (MODE == 4 ? 0xffffffffu : MODE == 14 ? 0x00000001u : SW_SEQ);
         op36(&ins[i].outpoint, tx + at); at += 36;
         if (MODE == 10 && i == 0) { tx[at++] = 1; tx[at++] = 0x51; }
         else tx[at++] = 0;
@@ -797,7 +803,7 @@ static int fake_sweep(void *ctx, const uint8_t scope[32], const gz_xe_sweep_in_t
             if (MODE == 8 && i == ni - 1) { tx[at++] = 0; continue; }
             tx[at++] = 1; tx[at++] = 64; memset(tx + at, 0x77, 64); at += 64;
         }
-    le32(tx + at, MODE == 3 ? locktime + 1 : locktime); at += 4;
+    le32(tx + at, (MODE == 3 ? locktime + 1 : locktime) + (uint32_t)SW_LOCK_OFF); at += 4;
     *tx_len = at;
     return 1;
 }
@@ -826,6 +832,7 @@ static void reset_engine(void)
     NJ = 0; JUSED = 0; NPEND = 0; NBC = 0; NLOG = 0; NW = 0; NCALL = 0; NRES = 0; NPKG = 0; NPLAIN = 0;
     DIGEST = 14695981039346656037ull;
     DROP_BCAST = 0; MODE = 0; VERIFY_OK = 1;
+    SW_VERSION = 2; SW_SEQ = 0xfffffffeu; SW_LOCK_OFF = 0;
     CHECK(gz_xe_init(&X, SCOPE, &port) == GZ_OK);
     CHECK(gz_runner_init(&RUN, RSLOTS, sizeof RSLOTS / sizeof RSLOTS[0], RBYTES, sizeof RBYTES, ++INC, exec, NULL) == GZ_OK);
     gz_action_list_init(&L, LSLOTS, sizeof LSLOTS / sizeof LSLOTS[0], LBYTES, sizeof LBYTES);
@@ -1830,6 +1837,158 @@ static void test_port(void)
     CHECK(ended(&how) && how == GZ_XE_END_HOST_RECOVERED);
 }
 
+/* ---- 11a. the shape of the host's sweep: version 3 (P5, row 105) ---------- */
+
+/* The engine recognises a sweep by what the port hands back, which is what
+ * goes on chain: version 2 or more, the wanted inputs exactly and in order,
+ * every non-CSV sequence with bit 31 set and below 0xffffffff, the lock
+ * time asked for, and a witness on every input. It does not ask for
+ * version 3: the P5 builder (exit.md 6.8, signer.md host_sweep) is what
+ * makes version 3, sequence 0xfffffffd and the leaf's cltv, so a version-2
+ * sweep stays recognised. These tests pin that the P5 shape is recognised
+ * as the host's sweep of exactly the wanted outpoints, and that each
+ * departure from it is refused. */
+
+static size_t journal_sweep(size_t nth, uint8_t *tx, size_t cap);
+
+/* The number of live sweep slots; the first live one (NULL none). */
+static size_t live_sweeps(void)
+{
+    size_t n = 0;
+    for (size_t k = 0; k < GZ_XE_MAX_SWEEPS; k++) n += X.sweep[k].used != 0;
+    return n;
+}
+
+static const gz_xe_sweep_t *live_slot(void)
+{
+    for (size_t k = 0; k < GZ_XE_MAX_SWEEPS; k++)
+        if (X.sweep[k].used) return &X.sweep[k];
+    return NULL;
+}
+
+/* A sweep of shape (ver, seq) offered at E - 5 is the host's: saved,
+ * broadcast, its inputs exactly the wanted ones and marked swept (never
+ * offered again), settled, and the recovery ends. */
+static void sweep_recognised(uint32_t ver, uint32_t seq)
+{
+    uint8_t how = 0, tx[GZ_XE_MAX_SWEEP], bare[GZ_XE_MAX_SWEEP], txid[32];
+    size_t len, bl;
+    int wit, sw;
+    uint32_t lock = 0;
+    gz_tx_info_t info;
+    const gz_xe_sweep_t *s;
+    host_plan(4, NULL);
+    begin(GZ_XE_WHY_HOST_RECOVER);
+    SW_VERSION = ver;
+    SW_SEQ = seq;
+    while (TIP < END - 5) block();
+    CHECK(NCALL == 1 && CALLS[0].n >= 2);
+    if (NCALL != 1) return;
+    CHECK(X.port_refused == 0);
+    CHECK(journal_count(GZ_XE_REC_SWEEP) == 1);
+    /* The lock time asked for is the largest cltv among the inputs' leaves. */
+    for (size_t i = 0; i < CALLS[0].n; i++) {
+        const gz_xe_sweep_in_t *in = &CALLS[0].in[i];
+        CHECK(in->csv == 0 && in->lock == PLAN.node[in->node].cltv && in->lock != 0);
+        if (in->lock > lock) lock = in->lock;
+    }
+    CHECK(CALLS[0].locktime == lock && lock == END - 5);
+    /* The saved bytes are the shape asked for: version, one output, the
+     * lock time, every sequence. */
+    len = journal_sweep(0, tx, sizeof tx);
+    CHECK(len > 0);
+    if (!len) return;
+    CHECK(gz_xe_strip_witness(tx, len, bare, sizeof bare, &bl, &wit) && wit);
+    CHECK(gz_tx_parse(bare, bl, &info));
+    CHECK(info.version == ver && info.n_out == 1 && info.locktime == lock && info.n_in == CALLS[0].n);
+    for (size_t i = 0; i < info.n_in; i++) {
+        const uint8_t *op;
+        size_t sl;
+        uint32_t sq = 0;
+        CHECK(gz_tx_input(bare, bl, &info, i, &op, &sl, &sq) && sq == seq);
+    }
+    txid_of(tx, len, txid);
+    /* One live sweep, holding exactly the wanted outpoints in order. */
+    CHECK(live_sweeps() == 1);
+    s = live_slot();
+    CHECK(s != NULL);
+    if (!s) return;
+    CHECK(memcmp(s->txid, txid, 32) == 0 && s->n_in == CALLS[0].n);
+    for (size_t i = 0; i < CALLS[0].n && i < s->n_in; i++) CHECK(same_op(&s->in[i], &CALLS[0].in[i].outpoint));
+    /* Broadcast, and on the pretend chain the spender of every input. */
+    CHECK(first_bcast(txid) >= 0);
+    sw = tx_find(txid);
+    CHECK(sw >= 0);
+    for (size_t i = 0; i < CALLS[0].n; i++) {
+        uint8_t b[36];
+        op36(&CALLS[0].in[i].outpoint, b);
+        CHECK(spender(b) == sw);
+    }
+    /* Its inputs are swept: no new sweep of them while it settles. */
+    while (journal_done(GZ_XE_SWEEP_SETTLED) == 0 && TIP < END + 20) {
+        block();
+        for (size_t c = 1; c < NCALL; c++)
+            for (size_t i = 0; i < CALLS[c].n; i++)
+                for (size_t j = 0; j < CALLS[0].n; j++)
+                    CHECK(!same_op(&CALLS[c].in[i].outpoint, &CALLS[0].in[j].outpoint));
+    }
+    CHECK(journal_done(GZ_XE_SWEEP_SETTLED) >= 1);
+    CHECK(journal_done(GZ_XE_SWEEP_DEAD) == 0 && journal_done(GZ_XE_SWEEP_RETIRED) == 0);
+    CHECK(X.port_refused == 0);
+    run_until_end(30);
+    CHECK(ended(&how) && how == GZ_XE_END_HOST_RECOVERED);
+    CHECK(X.port_refused == 0 && journal_done(GZ_XE_SWEEP_DEAD) == 0);
+}
+
+/* A P5-shaped sweep with one fault: not the host's. Nothing saved or
+ * broadcast, no input marked swept, the same inputs offered again at the
+ * next tip, and the sound P5 shape then taken. */
+static void sweep_refused(int mode, uint32_t seq, int32_t lock_off, const char *what)
+{
+    uint8_t how = 0;
+    host_plan(4, NULL);
+    begin(GZ_XE_WHY_HOST_RECOVER);
+    SW_VERSION = 3;
+    SW_SEQ = seq;
+    SW_LOCK_OFF = lock_off;
+    MODE = mode;
+    while (TIP < END - 5) block();
+    CHECK(NCALL == 1 && CALLS[0].n >= 2);
+    CHECK(X.port_refused == 1);
+    if (X.port_refused != 1) printf("version-3 sweep with %s recognised\n", what);
+    CHECK(journal_count(GZ_XE_REC_SWEEP) == 0 && live_sweeps() == 0);
+    CHECK(NBC == 2);                                                /* the root and its child only */
+    for (size_t i = 0; i < CALLS[0].n; i++) {
+        uint8_t b[36];
+        op36(&CALLS[0].in[i].outpoint, b);
+        CHECK(spender(b) < 0);
+    }
+    MODE = 0;
+    SW_SEQ = 0xfffffffdu;
+    SW_LOCK_OFF = 0;
+    block();
+    CHECK(NCALL == 2 && CALLS[1].n == CALLS[0].n);
+    for (size_t i = 0; i < CALLS[0].n && i < CALLS[1].n; i++)
+        CHECK(same_op(&CALLS[1].in[i].outpoint, &CALLS[0].in[i].outpoint));
+    CHECK(X.port_refused == 1 && journal_count(GZ_XE_REC_SWEEP) == 1 && live_sweeps() == 1);
+    run_until_end(30);
+    CHECK(ended(&how) && how == GZ_XE_END_HOST_RECOVERED);
+}
+
+static void test_v3_sweep(void)
+{
+    sweep_recognised(3, 0xfffffffdu);                               /* the P5 shape */
+    sweep_recognised(2, 0xfffffffeu);                               /* version 2: still the host's */
+    sweep_refused(0, 0xfffffffdu, 1, "the lock time one late");
+    sweep_refused(0, 0xfffffffdu, -1, "the lock time one early");
+    sweep_refused(0, 0xffffffffu, 0, "a final sequence");
+    sweep_refused(0, 0x7ffffffdu, 0, "bit 31 of the sequence clear");
+    sweep_refused(11, 0xfffffffdu, 0, "no witness");
+    sweep_refused(8, 0xfffffffdu, 0, "an empty witness");
+    sweep_refused(5, 0xfffffffdu, 0, "an extra input");
+    sweep_refused(6, 0xfffffffdu, 0, "an input missing");
+}
+
 /* ---- 12. a sweep losing an input; the own-transaction exclusion ------------ */
 
 static void test_dead_sweep(void)
@@ -2191,6 +2350,7 @@ int main(void)
     test_unsynced();
     test_failed();
     test_port();
+    test_v3_sweep();
     test_dead_sweep();
     test_host_chain();
     test_host_restart();
