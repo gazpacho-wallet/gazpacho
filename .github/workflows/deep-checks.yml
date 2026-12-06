@@ -6,6 +6,12 @@ name: Deep checks
 # nightly on main. Never required for a merge. How to start it and read the
 # results: docs/notes/ci.md, "Deep checks".
 #
+# Mutation: every tool's mutants, split into shards (select=all, nightly), or
+# only those that act on the lines a branch changed (select=changed, from the
+# merge base with `base`), or named ones (select=names). Every run of the
+# mutation suite begins with the list check: each listed mutant must still
+# apply (its OLD text once in its file, or its Nth occurrence present).
+#
 # A pull request that changes this file or its helper runs a small smoke set
 # (a short fuzz run, one small mutation tool, the regtest run), so the deep
 # checks are themselves tested before they merge.
@@ -37,9 +43,25 @@ on:
         type: choice
         options: [all, fuzz, mutation, valgrind, msan, sanitizers, regtest]
       tools:
-        description: "Mutation tools, separated by commas (all, or: tree,node,api,chain-watch,net,storage,keys,s5s6,lobby,signing)"
+        description: "Mutation tools, separated by commas (all, or: tree,node,api,chain-watch,net,storage,keys,s5s6,exit,funding,signer,lobby,journal,signing,signing-rules)"
         required: false
         default: all
+        type: string
+      select:
+        description: "Which mutants: all; changed (those acting on lines changed since base, or whose list entry changed); names (the names input)"
+        required: false
+        default: all
+        type: choice
+        options: [all, changed, names]
+      base:
+        description: "select=changed: the branch (or commit) the changes are counted from, at its merge base with ref"
+        required: false
+        default: main
+        type: string
+      names:
+        description: "select=names: TOOL:NAME items, separated by commas or spaces (e.g. signing-rules:H11_MEMBER,node:kind-lobby-first)"
+        required: false
+        default: ""
         type: string
       shards:
         description: Shards per mutation tool (0 = each tool's default)
@@ -63,7 +85,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: deep-checks-${{ github.event.pull_request.number || inputs.ref || 'main' }}-${{ inputs.suite || 'all' }}-${{ inputs.tools || 'all' }}
+  group: deep-checks-${{ github.event.pull_request.number || inputs.ref || 'main' }}-${{ inputs.suite || 'all' }}-${{ inputs.tools || 'all' }}-${{ inputs.select || 'all' }}-${{ inputs.base || 'main' }}-${{ inputs.names || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Every third-party action is pinned to a full commit SHA; the comment names
@@ -94,14 +116,25 @@ jobs:
           TOOLS: ${{ inputs.tools || 'all' }}
           SHARDS: ${{ inputs.shards || '0' }}
           FUZZ_SECONDS: ${{ inputs.fuzz_seconds || '600' }}
+          SELECT: ${{ inputs.select || 'all' }}
+          BASE: ${{ inputs.base || 'main' }}
+          NAMES: ${{ inputs.names || '' }}
         run: |
-          if [ "$EVENT" = pull_request ]; then SUITE=smoke; TOOLS=chain-watch; SHARDS=2; FUZZ_SECONDS=30; fi
+          if [ "$EVENT" = pull_request ]; then SUITE=smoke; TOOLS=chain-watch; SHARDS=2; FUZZ_SECONDS=30; SELECT=all; NAMES=; fi
           echo "$REF" | grep -Eqx '[A-Za-z0-9][A-Za-z0-9._/-]{0,199}' || { echo "::error::bad ref: $REF"; exit 1; }
           echo "$SUITE" | grep -Eqx 'all|smoke|fuzz|mutation|valgrind|msan|sanitizers|regtest' || { echo "::error::bad suite: $SUITE"; exit 1; }
           echo "$TOOLS" | grep -Eqx '[a-z0-9,-]{1,200}' || { echo "::error::bad tools: $TOOLS"; exit 1; }
           echo "$SHARDS" | grep -Eqx '[0-9]{1,2}' || { echo "::error::shards must be 0 to 99"; exit 1; }
           echo "$FUZZ_SECONDS" | grep -Eqx '[0-9]{1,5}' && [ "$FUZZ_SECONDS" -ge 10 ] && [ "$FUZZ_SECONDS" -le 18000 ] \
             || { echo "::error::fuzz_seconds must be 10 to 18000"; exit 1; }
+          echo "$SELECT" | grep -Eqx 'all|changed|names' || { echo "::error::bad select: $SELECT"; exit 1; }
+          echo "$BASE" | grep -Eqx '[A-Za-z0-9][A-Za-z0-9._/-]{0,199}' || { echo "::error::bad base: $BASE"; exit 1; }
+          case "$BASE" in *..*) echo "::error::bad base: $BASE"; exit 1 ;; esac
+          if [ "$SELECT" = names ]; then
+            echo "$NAMES" | grep -Eqx '[A-Za-z0-9_.:, -]{1,4000}' || { echo "::error::names: TOOL:NAME items of letters, digits and _.:- only"; exit 1; }
+          else
+            [ -z "$NAMES" ] || { echo "::error::names is for select=names only"; exit 1; }
+          fi
           for x in fuzz mutation valgrind msan sanitizers regtest; do
             case "$SUITE:$x" in
               all:*|"$x:$x"|smoke:fuzz|smoke:mutation|smoke:regtest) echo "run_$x=true" ;;
@@ -110,11 +143,13 @@ jobs:
           done >> "$GITHUB_OUTPUT"
           {
             echo "ref=$REF"; echo "suite=$SUITE"; echo "tools=$TOOLS"; echo "shards=$SHARDS"; echo "fuzz_seconds=$FUZZ_SECONDS"
+            echo "select=$SELECT"; echo "base=$BASE"; echo "names=$NAMES"
           } >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ steps.inputs.outputs.ref }}
           path: src
+          fetch-depth: 0   # select=changed: the merge base with base
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -138,13 +173,33 @@ jobs:
           RUN: ${{ steps.inputs.outputs.run_mutation }}
           TOOLS: ${{ steps.inputs.outputs.tools }}
           SHARDS: ${{ steps.inputs.outputs.shards }}
+          SELECT: ${{ steps.inputs.outputs.select }}
+          BASE: ${{ steps.inputs.outputs.base }}
+          NAMES: ${{ steps.inputs.outputs.names }}
         run: |
+          mkdir -p "$RUNNER_TEMP/selection"
           if [ "$RUN" = true ]; then
-            python3 -I ci/tools/deep-checks.py plan src --tools "$TOOLS" --shards "$SHARDS"
+            a=(--tools "$TOOLS" --shards "$SHARDS" --select "$SELECT" --selection "$RUNNER_TEMP/selection/selection.json")
+            if [ "$SELECT" = changed ]; then
+              b=$(git -C src rev-parse --verify -q "refs/remotes/origin/$BASE^{commit}" || git -C src rev-parse --verify -q "$BASE^{commit}") \
+                || { echo "::error::base $BASE is not a branch or commit of this repository"; exit 1; }
+              mb=$(git -C src merge-base HEAD "$b") || { echo "::error::no merge base of the ref and $BASE"; exit 1; }
+              echo "Mutants of the lines changed since $BASE (merge base $mb)" >> "$GITHUB_STEP_SUMMARY"
+              a+=(--base "$mb")
+            fi
+            if [ "$SELECT" = names ]; then a+=(--names "$NAMES"); fi
+            python3 -I ci/tools/deep-checks.py plan src "${a[@]}"
           else
             echo 'mutation={"include":[]}' >> "$GITHUB_OUTPUT"
             echo "mutation_count=0" >> "$GITHUB_OUTPUT"
+            echo '{"mode": "all", "tools": {}}' > "$RUNNER_TEMP/selection/selection.json"
           fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-selection
+          path: ${{ runner.temp }}/selection
+          retention-days: 14
+          if-no-files-found: error
 
   # --- fuzz: one build, then every target for fuzz_seconds under ASan+UBSan ---
   fuzz-build:
@@ -262,7 +317,12 @@ jobs:
           sparse-checkout: tools/deep-checks.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mutation-selection
+          path: ${{ runner.temp }}/selection
       - name: Install dependencies
+        if: matrix.tool != 'lists'
         run: >
           sudo apt-get update && sudo apt-get install -y cmake build-essential libssl-dev libcurl4-openssl-dev
           valgrind python3-cryptography clang-18 libclang-rt-18-dev
@@ -278,7 +338,8 @@ jobs:
           OF: ${{ matrix.of }}
         run: |
           rc=0
-          python3 -I ci/tools/deep-checks.py mutate src "$TOOL" "$SHARD" "$OF" "$RUNNER_TEMP/out" --budget 335 --jobs "$(nproc)" || rc=$?
+          python3 -I ci/tools/deep-checks.py mutate src "$TOOL" "$SHARD" "$OF" "$RUNNER_TEMP/out" --budget 335 --jobs "$(nproc)" \
+            --selection "$RUNNER_TEMP/selection/selection.json" || rc=$?
           if [ "$rc" -eq 3 ] && [ "$EVENT" = pull_request ]; then
             echo "::notice::$TOOL shard $SHARD: surviving mutants only (listed in the summary)"
             exit 0
@@ -332,9 +393,9 @@ jobs:
           if [ -z "$re" ]; then echo "no compiled tests in this shard"; exit 0; fi
           python3 -I .deep-ci/tools/deep-checks.py run "valgrind $((SHARD + 1))/$OF" "$RUNNER_TEMP/out" --budget 320 -- \
             python3 -I tools/valgrind-tests.py build --include "$re"
-      - name: Storage and signing constant-time checks
+      - name: Storage, signing and signer constant-time checks
         if: matrix.shard == 0
-        run: ctest --test-dir build -R '^(storage|signing)_ctime$' --output-on-failure --no-tests=error --timeout 7200
+        run: ctest --test-dir build -R '^(storage|signing|signer)_ctime$' --output-on-failure --no-tests=error --timeout 7200
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -500,7 +561,7 @@ jobs:
           if-no-files-found: warn
 
   tsan:
-    name: sanitizers (chain worker under TSan)
+    name: sanitizers (chain workers under TSan)
     needs: plan
     if: needs.plan.outputs.run_sanitizers == 'true'
     runs-on: ubuntu-24.04
@@ -511,12 +572,13 @@ jobs:
           ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false
       - name: Install dependencies
-        run: sudo apt-get update && sudo apt-get install -y build-essential libssl-dev
-      - name: Chain worker under ThreadSanitizer
+        run: sudo apt-get update && sudo apt-get install -y build-essential libssl-dev libcurl4-openssl-dev
+      - name: Chain worker and program chain worker under ThreadSanitizer
         run: |
           if [ ! -f tools/chain-tsan.sh ]; then echo "::notice::tools/chain-tsan.sh is not on this ref"; exit 0; fi
           sudo sysctl -w vm.mmap_rnd_bits=28
           sh tools/chain-tsan.sh "$RUNNER_TEMP/chain-tsan"
+          if [ -f tools/pchain-tsan.sh ]; then sh tools/pchain-tsan.sh "$RUNNER_TEMP/pchain-tsan"; fi
 
   # --- regtest: a real Bitcoin Core 29.1 node, verified before it is run ------------
   regtest:
@@ -524,7 +586,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.run_regtest == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 150
     env:
       CORE_VERSION: "29.1"
       CORE_TARBALL: bitcoin-29.1-x86_64-linux-gnu.tar.gz
@@ -560,7 +622,7 @@ jobs:
           else echo "::notice::tools/regtest-tree.py is not on this ref; nothing to run."; echo "run=false" >> "$GITHUB_OUTPUT"; fi
       - name: Install dependencies
         if: steps.has.outputs.run == 'true'
-        run: sudo apt-get update && sudo apt-get install -y cmake build-essential libssl-dev libcurl4-openssl-dev gnupg
+        run: sudo apt-get update && sudo apt-get install -y cmake build-essential libssl-dev libcurl4-openssl-dev gnupg python3-cryptography
       - name: Download Bitcoin Core and verify it
         if: steps.has.outputs.run == 'true'
         run: |
@@ -588,17 +650,31 @@ jobs:
           echo "$CORE_SHA256  $CORE_TARBALL" | sha256sum --check --strict
           tar xzf "$CORE_TARBALL"
           "bitcoin-$CORE_VERSION/bin/bitcoind" -version | head -n 1
-      - name: Build tree_regtest
+      - name: Build
         if: steps.has.outputs.run == 'true'
         run: |
           cmake -S src -B build -DCMAKE_BUILD_TYPE=Release -DGZW_BREAK_CHECKS=OFF
-          cmake --build build -j --target tree_regtest
+          cmake --build build -j
       - name: A T1 tree on regtest (tools/regtest-tree.py)
         if: steps.has.outputs.run == 'true'
         run: |
           tool=$(find build -type f -name tree_regtest -perm -u+x | head -n 1)
-          python3 -I ci/tools/deep-checks.py run "regtest tree (Core $CORE_VERSION)" "$RUNNER_TEMP/out" --budget 40 -- \
+          python3 -I ci/tools/deep-checks.py run "regtest tree (Core $CORE_VERSION)" "$RUNNER_TEMP/out/tree" --budget 40 -- \
             python3 -I src/tools/regtest-tree.py "$RUNNER_TEMP/core/bitcoin-$CORE_VERSION/bin" "$RUNNER_TEMP/regtest-data" "$tool"
+      - name: Every test that needs a node (those reading GZ_BITCOIN_BIN); none may skip
+        if: steps.has.outputs.run == 'true'
+        run: |
+          set -eu
+          export GZ_BITCOIN_BIN="$RUNNER_TEMP/core/bitcoin-$CORE_VERSION/bin"
+          re=$(python3 -I ci/tools/deep-checks.py regtest-tests build src)
+          if [ -z "$re" ]; then echo "::notice::no test reads GZ_BITCOIN_BIN on this ref"; exit 0; fi
+          echo "$re"
+          # A skipped test (exit 77: no node found) fails the run, in its result too.
+          python3 -I ci/tools/deep-checks.py run "regtest tests (Core $CORE_VERSION)" "$RUNNER_TEMP/out/tests" --budget 110 -- \
+            bash -c 'set -o pipefail; rc=0
+                     ctest --test-dir build -R "$1" --output-on-failure --no-tests=error --timeout 3600 -j 2 2>&1 | tee "$2" || rc=$?
+                     if grep -q "\*\*\*Skipped" "$2"; then echo "FAIL: a regtest test was skipped"; exit 1; fi
+                     exit $rc' bash "$re" "$RUNNER_TEMP/regtest-ctest.txt"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
