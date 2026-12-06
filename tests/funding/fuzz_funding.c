@@ -58,6 +58,7 @@ static void seeds(void)
         memcpy(a.script, scr[0], 34);
         a.exit = gz_exit_signet();
         a.deadline_blocks = 36;
+        a.has_tree = 1;   /* the tree acked: required of a new factory (re-reviews of #137, round 5) */
         ft_reset(S_member);
         gz_fund_member_acked(&S_member->f, &a, &S_member->out);
         ft_after(S_member);
@@ -190,7 +191,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n)
             ft_reset(t);
             if (gz_fund_handle(&t->f, &e, &t->out) != GZ_OK) abort();
             if (t->out.count > GZ_FUND_MAX_STEP_ACTIONS || t->out.used > GZ_FUND_MAX_STEP_BYTES) abort();
-            if (t->f.n_watches > GZ_FUND_MAX_WATCHES) abort();
+            if (t->f.n_watches > GZ_FUND_FACTORY_WATCHES) abort();
         }
     }
     if (g_corrupt) return 0; /* a corrupt journal stops the start: nothing runs after it */

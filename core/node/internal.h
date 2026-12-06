@@ -10,6 +10,8 @@
 #ifndef GZ_NODE_INTERNAL_H
 #define GZ_NODE_INTERNAL_H
 
+#include <stddef.h>
+
 #include "gazpacho/exit_engine.h"
 #include "gazpacho/command.h"
 #include "gazpacho/envelope.h"
@@ -18,6 +20,7 @@
 #include "engine.h"
 #include "gazpacho/lobby.h"
 #include "gazpacho/signing.h"
+#include "gazpacho/funding.h"
 #include "gazpacho/tree.h"
 
 #ifdef GZ_TEST_KINDS
@@ -27,6 +30,27 @@
 #define GZ_NODE_CHECKS 0
 #define GZ_NODE_N_TEST 0
 #endif
+
+/* The funding_unwatched attention items (one per acked round) a member remembers, to withdraw them (fundslot.c). Past
+ * this many, a new item is raised and not remembered (counted): it stays up until the next start at the latest, when
+ * the view is rebuilt and the pass raises only what still needs it; none is ever hidden (re-reviews of #137, round 5). */
+#define GZ_NODE_FD_ATTENTION 64
+/* The host key and time of the newest lobby drops (the watch_dropped notice's newest lobbies), by lobby. */
+#define GZ_NODE_FD_WD GZ_FUND_MAX_DROPS
+/* The watch_dropped notice: one item for every lobby dropped (re-reviews of #137, round 6, ruling 50), naming this many
+ * of the newest. */
+#define GZ_NODE_FD_RECENT 3
+#define GZ_NODE_FD_WD_ID "att_watch_dropped"
+/* The lobbies dropped under the watch budget in the bracket under way whose attempts the signing engine archives
+ * after the call (fundslot.c, gz_fd_archive_dropped): at most one a factory given, a few in all. */
+#define GZ_NODE_FD_ARCH 4
+/* The funding engine's step in the composite (8.3), derived for the pass's worst tip (re-reviews of #137, round 6, B-N3):
+ * the engine's own step on that tip (GZ_FUND_MAX_STEP_ACTIONS), the round given the place (GZ_FUND_GIVE_ACTIONS), the
+ * lobby dropped whole for it (GZ_FUND_DROP_LOBBY_ACTIONS), the drop's line and notice (2), and the pass's own line and
+ * item and the item withdrawn after it (3). The leave the drop makes is its slot's (gz_c_slot_inline). The bytes: the
+ * engine's, a status per factory dropped, the lines, the notice and the leave's save, within 8 KiB. */
+#define GZ_NODE_FD_STEP_ACTIONS (GZ_FUND_MAX_STEP_ACTIONS + GZ_FUND_GIVE_ACTIONS + GZ_FUND_DROP_LOBBY_ACTIONS + 2u + 3u)
+#define GZ_NODE_FD_STEP_BYTES (GZ_FUND_MAX_STEP_BYTES + 8192u)
 
 /* The highest key_index a slot_opened may name. Allocation counts up from 1
  * (highest_index + 1) and never comes near it; an index above it is damage:
@@ -179,11 +203,62 @@ enum {
     ENG_TEST0 = 1,
     ENG_TEST1 = 2,
     ENG_SIGN = 3,        /* the signing engine (signslot.c), node-wide */
-    ENG_EXIT = 4,        /* the exit engines (exitslot.c, P4), node-wide */
-    ENG_SLOT0 = 5,
+    ENG_FUNDING = 4,     /* the funding engine (fundslot.c), node-wide */
+    ENG_EXIT = 5,        /* the exit engines (exitslot.c, P4), node-wide */
+    ENG_SLOT0 = 6,
     ENG_N = ENG_SLOT0 + GZ_NODE_MAX_SLOTS
 };
 
+/* ---- the signing engine (signslot.c) -------------------------------------- */
+
+/* Its timing (composite-node.md 8.3, R12): one tick a second; a round's
+ * resends every 5 s, so that with every slot's round visited in turn
+ * (GZ_NODE_MAX_SLOTS ticks) a resend still comes well inside the shortest
+ * step timeout, 60 s; a member's Unfinished creation is Abandoned after an
+ * hour (the funding engine's own deadline, P4.5, comes from the chain).
+ * node.h's sign_tick_ms shortens the tick in tests: the rest follows. */
+#define SG_TICK_MS 1000u
+#define SG_RESEND_MS 5000u
+#define SG_STEP_MS 60000u
+#define SG_UNFINISHED_MS 3600000u
+_Static_assert((uint64_t)GZ_NODE_MAX_SLOTS * SG_RESEND_MS < SG_STEP_MS,
+               "a round's resend must come inside the step timeout with every slot's round in turn (R12)");
+_Static_assert(GZ_SIGN_MAX_ROUNDS >= GZ_NODE_MAX_SLOTS, "one Active round for each lobby (H8)");
+/* Its worst step (8.3): a message to every member and the saves, or a
+ * failed attempt's aborts with one round's resends and the abandoned rounds
+ * that left memory. 2 MB holds a tier's nonce sets to every member of a
+ * 32-member tree; a host begins no round whose own steps could pass the
+ * bytes (signslot.c, sg_step_bytes). */
+#define SG_MAX_STEP_ACTIONS (3u * GZ_SIGN_MAX_PARTICIPANTS + GZ_SIGN_MAX_ROUNDS + 8u)
+#define SG_MAX_STEP_BYTES (2048u * 1024u)
+#define SG_MAX_QUEUED GZ_NODE_MAX_SLOTS     /* outcomes waiting for a lobby's call to return */
+
+/* The caller's memory for the signing engine (node.h sign_mem): the engine and the builders' work
+ * space, so that a node with no engine carries none of it. The signing engine, by far the largest
+ * (several MB), comes last: a member's address is taken as the memory's plus its offset, and a
+ * sanitized build checks that sum against minus the offset. An offset from 0x900000 up to 0xa00000
+ * puts a constant of the vsyscall page's form (0xffffffffff6.....) in the code, which the isolation
+ * check refuses as a jump to a fixed address (tools/check-core-isolation.sh, point 4). */
+typedef struct {
+    gz_fund_t fund;                 /* the funding engine (fundslot.c) */
+    gz_tree_t tree;
+    gz_tree_import_t imp;
+    gz_sign_t sign;
+} sg_mem_t;
+/* This covers sg_mem_t's own members only. Offsets deeper in (a field of the signing engine at a
+ * large offset) can make the same constant: the real guard is the isolation check itself, run on
+ * the sanitized build in CI (node_isolation, node_test_isolation, signing_isolation). */
+#define SG_MEM_OFFSET_OK(m) (offsetof(sg_mem_t, m) < 0x900000u || offsetof(sg_mem_t, m) > 0xa00000u)
+_Static_assert(SG_MEM_OFFSET_OK(fund) && SG_MEM_OFFSET_OK(tree) && SG_MEM_OFFSET_OK(imp) && SG_MEM_OFFSET_OK(sign),
+               "no member of sg_mem_t at an offset whose negation reads as the vsyscall page (isolation check)");
+
+typedef struct {
+    int kind;
+    uint8_t scope[32], check[32];
+    uint16_t attempt;
+    uint8_t blamed[GZ_SIGN_MAX_PARTICIPANTS * 33];
+    size_t n_blamed;
+} sg_queued_t;
 /* ---- the view and the local-API engine (P6a; view.c, api.c) --------------- */
 typedef struct {
     char local_id[GZ_LOCAL_ID_MAX + 1]; /* "lob_..." (local-api.md 7.3); empty: none saved */
@@ -193,6 +268,7 @@ typedef struct {
     int gate;
     uint8_t att_code;               /* the attention item emitted, 0 none */
     uint16_t att_count;
+    uint8_t att_which;              /* watch_budget_full: GZ_WHICH_* */
 } slot_view_t;
 
 /* A member's conditions as LOBBY_JOIN, slot_opened and the conditions
@@ -315,28 +391,8 @@ typedef struct {
     size_t start_step;
 } view_t;
 
-/* ---- the signing engine (signslot.c) -------------------------------------- */
+/* ---- the exit engines (exitslot.c) --------------------------------------- */
 
-/* Its timing (composite-node.md 8.3, R12): one tick a second; a round's
- * resends every 5 s, so that with every slot's round visited in turn
- * (GZ_NODE_MAX_SLOTS ticks) a resend still comes well inside the shortest
- * step timeout, 60 s; a member's Unfinished creation is Abandoned after an
- * hour (the funding engine's own deadline, P4.5, comes from the chain).
- * node.h's sign_tick_ms shortens the tick in tests: the rest follows. */
-#define SG_TICK_MS 1000u
-#define SG_RESEND_MS 5000u
-#define SG_STEP_MS 60000u
-#define SG_UNFINISHED_MS 3600000u
-_Static_assert((uint64_t)GZ_NODE_MAX_SLOTS * SG_RESEND_MS < SG_STEP_MS,
-               "a round's resend must come inside the step timeout with every slot's round in turn (R12)");
-_Static_assert(GZ_SIGN_MAX_ROUNDS >= GZ_NODE_MAX_SLOTS, "one Active round for each lobby (H8)");
-/* Its worst step (8.3): a message to every member and the saves, or a
- * failed attempt's aborts with one round's resends and the abandoned rounds
- * that left memory. 2 MB holds a tier's nonce sets to every member of a
- * 32-member tree; a host begins no round whose own steps could pass the
- * bytes (signslot.c, sg_step_bytes). */
-#define SG_MAX_STEP_ACTIONS (3u * GZ_SIGN_MAX_PARTICIPANTS + GZ_SIGN_MAX_ROUNDS + 8u)
-#define SG_MAX_STEP_BYTES (2048u * 1024u)
 /* The exit engines' worst step (engineering review of #135, M2): each of the
  * GZ_NODE_MAX_EXITS started member exits at one event, at the exit engine's
  * own bound for a path of n = D + 2 steps (4 n + 4 n + 16 actions), and one
@@ -345,23 +401,6 @@ _Static_assert(GZ_SIGN_MAX_ROUNDS >= GZ_NODE_MAX_SLOTS, "one Active round for ea
 #define XS_PATH (GZ_NODE_EXIT_MAX_DEPTH + 2u)
 #define XS_MAX_STEP_ACTIONS (GZ_NODE_MAX_EXITS * (8u * XS_PATH + 16u) + XS_PATH + 8u)
 #define XS_MAX_STEP_BYTES (GZ_NODE_MAX_EXITS * 64u * 1024u + 128u * 1024u)
-#define SG_MAX_QUEUED GZ_NODE_MAX_SLOTS     /* outcomes waiting for a lobby's call to return */
-
-/* The caller's memory for the signing engine (node.h sign_mem): the engine and the builders' work
- * space, so that a node with no engine carries none of it. */
-typedef struct {
-    gz_sign_t sign;
-    gz_tree_t tree;
-    gz_tree_import_t imp;
-} sg_mem_t;
-
-typedef struct {
-    int kind;
-    uint8_t scope[32], check[32];
-    uint16_t attempt;
-    uint8_t blamed[GZ_SIGN_MAX_PARTICIPANTS * 33];
-    size_t n_blamed;
-} sg_queued_t;
 
 #define SLOT_FREE    0
 #define SLOT_OPEN    1
@@ -421,6 +460,8 @@ typedef struct {
     int set_aside_known;
     int stale;                      /* member: left out as a seat of an older epoch (BD2): nothing is sent for it */
     int bd5_mismatch;               /* member: the key hook found the factory key unlike seat_key (BD5); unready at the next step */
+    int budget_full;                /* member: a proposal refused for want of a place to follow its factory (gz_sg_may_take,
+                                       watch_budget_full); cleared when one is taken */
 } slot_t;
 
 _Static_assert(SLOT_MAX_SEATS >= GZ_LOBBY_MAX_SEATS, "a slot notes every seat its lobby can mark (T-P42-2)");
@@ -615,7 +656,8 @@ struct gz_node {
     int fenced, loaded, started, restored;
     gz_batch_id_t fence;
     int resume_at, resume_restore_done;
-    int stale_marked;                  /* BD2: the stale seats were left out before the signing resume */
+    int stale_marked;                  /* BD2: the stale seats' rounds were dropped before the signing resume */
+    uint32_t load_epoch;               /* the last key_epoch the journal holds (0: none), found before the walk */
     int resumed[ENG_N];
     uint32_t held[ENG_N];           /* confirmations held for an engine not yet resumed (7.5) */
 
@@ -691,6 +733,24 @@ struct gz_node {
     uint32_t tip;                   /* the newest tip the chain (or the configuration) gave */
     sg_queued_t sq[SG_MAX_QUEUED];
     size_t n_sq, sq_cur;
+    gz_fund_t *fund;                /* the funding engine, in sign_mem, or NULL */
+    int fund_on;                    /* it runs (fundslot.c, gz_fd_init) */
+    size_t fd_exposed_waiting;      /* exposures to follow for C4(d) waiting for room (fundslot.c), each once */
+    size_t fd_exposure_next;        /* where the next scan for one to give starts: after the last given */
+    int fd_acked_scan;              /* member: after a start, the held acked rounds are still to be checked for
+                                       an acked factory the funding engine lost (fundslot.c, fd_acked_after_start) */
+    uint32_t fd_acked_done;         /* the round slots that pass has taken (each at most once a pass) */
+    int fd_acked_again;             /* armed while that pass ran: one more pass after it (gz_fd_acked_arm) */
+    size_t fd_acked_xnext;          /* that pass's next exposure entry: acked rounds that left memory */
+    uint8_t fd_att_round[GZ_NODE_FD_ATTENTION][32];   /* the rounds of funding_unwatched items raised, to withdraw them */
+    size_t fd_att_n;
+    uint64_t fd_att_lost;           /* items raised with the list full: not remembered (RULE-NODE:ATTENTION_FULL_KEPT) */
+    struct { int used, has_hk; uint64_t seq, at_ms; uint8_t scope[32], host_key[33]; } fd_wd[GZ_NODE_FD_WD];   /* drops' host keys and times */
+    uint64_t fd_wd_seq;
+    struct { uint8_t scope[32]; size_t from; } fd_arch[GZ_NODE_FD_ARCH];   /* drops to archive, and where each began */
+    size_t fd_arch_n;
+    int fd_released[GZ_NODE_MAX_SLOTS]; /* host: the slot's last attempt released a partial signature (H11) */
+    gz_rmsg_propose_t fd_prop;      /* a saved proposal read again (record 18) */
     uint32_t sg_touched;            /* slots an outcome reached in the signing call under way */
     int sg_defer;                   /* a lobby called the engine: its outcomes wait (U1) */
     uint64_t sg_lost, sg_refused;   /* outcomes for a lobby that has ended; proposals the checks refused */
@@ -905,6 +965,13 @@ gz_status_t gz_view_seen(gz_node_t *c, int k, gz_action_list_t *out);
 gz_status_t gz_view_gone(gz_node_t *c, uint8_t kind, const char *id, uint64_t *last, gz_action_list_t *out);
 gz_status_t gz_view_status(gz_node_t *c, int force, gz_action_list_t *out);
 gz_status_t gz_view_slot(gz_node_t *c, int i, int force, gz_action_list_t *out);
+/* A node attention item of its own (kind 7: funding_unwatched, watch_dropped), naming slot s's lobby when s is
+ * not NULL; `gone` withdraws it. */
+gz_status_t gz_view_attention_item(gz_node_t *c, const char *id, uint8_t code, const slot_t *s, int gone, gz_action_list_t *out);
+/* The watch_dropped notice (re-reviews of #137, round 6, ruling 50): `count` lobbies dropped; the newest `n`, each its
+ * local id (NULL or empty: none) and host key (NULL: none), the first named as the item's lobby; since `since`. */
+gz_status_t gz_view_attention_dropped(gz_node_t *c, const char *id, uint64_t count, const char *const *lobby,
+                                      const uint8_t *const *host_key, size_t n, uint64_t since, gz_action_list_t *out);
 gz_status_t gz_view_start(gz_node_t *c, gz_action_list_t *out, int *done);
 gz_status_t gz_view_object(gz_node_t *c, uint8_t kind, const char *id, const uint8_t *fields, size_t n,
                            uint64_t *last, int force, gz_action_list_t *out);
@@ -931,7 +998,6 @@ size_t gz_api_loosens(const gz_lobby_conditions_t *from, const gz_lobby_conditio
 gz_status_t gz_ls_left_out_note(gz_node_t *c, int i, gz_action_list_t *out);
 #define GZ_LS_CLOSED_STALE 0x0bd2u          /* slot_closed reason: a seat of an older epoch given up at a rejoin (BD2) */
 int gz_ls_stale(const gz_node_t *c, int i);
-gz_status_t gz_ls_stale_out(gz_node_t *c, int i, gz_action_list_t *out);
 gz_status_t gz_c_slot_bracket(gz_node_t *c, int eng, gz_status_t (*fn)(gz_node_t *, int, gz_action_list_t *),
                               gz_action_list_t *out);
 /* signslot.c */
@@ -944,7 +1010,8 @@ int gz_sg_set_funding(gz_node_t *c, gz_tree_proposal_t *p, const uint8_t *tx, si
 void gz_ls_wipe32(uint8_t *p);      /* 32 secret bytes, wiped */
 /* The engine's key hook (signing.h `keys`), for the node's tests too. */
 int gz_sg_keys(void *ctx, const uint8_t scope[32], const uint8_t *terms_digest, secp256k1_keypair *f, secp256k1_keypair *kc);
-int gz_sg_may_ack(void *ctx, const gz_sign_round_t *r, uint32_t *ack_tip);   /* 1 ack, 0 no, -1 not yet */
+int gz_sg_may_ack(void *ctx, const gz_sign_round_t *r, uint32_t *ack_tip, uint8_t *depth);   /* 1 ack, 0 no, -1 not yet */
+int gz_sg_may_take(void *ctx, const gz_sign_round_t *r);   /* the watch budget at the proposal: 1 take, 0 refuse (129) */
 /* GZ_SIGN_OUT_THIS if the member's round in lobby `scope` has partial signatures out and is not resolved,
  * GZ_SIGN_OUT_UNKNOWN for such a round whose lobby is not known, else GZ_SIGN_OUT_NONE (the signing
  * engine's fact, gz_sign_partials_out): the person's leave is then refused, Slice 1 blocker C1. The pause
@@ -955,6 +1022,32 @@ gz_status_t gz_sg_after(gz_node_t *c, gz_action_list_t *out);
 gz_status_t gz_sg_drain(gz_node_t *c, gz_action_list_t *out);
 void gz_sg_keyed_add(gz_node_t *c, const slot_t *s);
 void gz_sg_signing(slot_t *s, gz_lobby_signing_t *sg);
+/* The funding engine (fundslot.c). */
+gz_status_t gz_fd_init(gz_node_t *c);
+const gz_engine_ops_t *gz_fd_ops(void);
+gz_status_t gz_fd_plan(gz_node_t *c, const gz_fund_plan_in_t *in, gz_action_list_t *out, gz_fund_plan_out_t *res);
+int gz_fd_h1(gz_node_t *c, const gz_sign_outcome_t *o);
+gz_status_t gz_fd_apply(gz_node_t *c, const uint8_t scope[32], gz_action_list_t *out);
+gz_status_t gz_fd_member_acked(gz_node_t *c, const gz_sign_outcome_t *o, gz_action_list_t *out);
+void gz_fd_acked_arm(gz_node_t *c);
+/* 1 if lobby `scope` has a creation in progress the funding engine's table does not show: never dropped for room. */
+int gz_fd_scope_busy(void *ctx, const uint8_t scope[32]);
+/* 1 if the signing engine still holds a round or an exposure entry of lobby `scope`: its drop stays in the cache. */
+int gz_fd_drop_needed(void *ctx, const uint8_t scope[32]);
+/* After a signing or funding call: the signing engine archives the Abandoned attempts of each lobby the call dropped
+ * under the watch budget, saved in the drop's batch (safety-rule.md C7 "Watch budget"). */
+gz_status_t gz_fd_archive_dropped(gz_node_t *c, gz_action_list_t *out);
+/* A watch_dropped record read at a start (lobbyslot.c): its host key and time, for the notice raised again. */
+void gz_fd_note_watch_dropped(gz_node_t *c, const uint8_t scope[32], const gz_record_t *rec);
+/* At the end of every start: the watch_dropped notice of every lobby dropped, raised again (view.c). */
+gz_status_t gz_fd_dropped_view(gz_node_t *c, gz_action_list_t *out);
+int gz_sg_own_depth(const gz_node_t *c, const gz_sign_round_t *r, uint8_t *depth);
+const gz_sign_round_t *gz_fd_round(const gz_node_t *c, const uint8_t *round_id, const uint8_t scope[32]);
+/* The member's round whose funding is this outpoint, in this scope (a funding report's round). */
+const gz_sign_round_t *gz_fd_round_of_funding(const gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *op);
+const uint8_t *gz_fd_exposed_of_funding(const gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *op);
+/* The member's round a funding report resolves (fd_report's choice): 1 and its identifier, or 0. */
+int gz_fd_report_round(const gz_node_t *c, const gz_fund_report_t *rep, uint8_t id[32]);
 size_t np_guard_for_round(gz_node_t *c, uint8_t *buf);
 
 #ifdef GZ_TEST_KINDS

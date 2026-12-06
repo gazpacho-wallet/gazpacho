@@ -227,7 +227,7 @@
       return h("div", {}, ui.notice("bad", "Signing did not finish.", "Your app sent its signatures and no result came back. It treats both outcomes as possible and keeps watching until this is settled. Not live. Keep the app running." +
         (o.cancel_received ? " The host sent a cancel, which does not undo signatures already sent." : "")),
         r && r.unfinished_deadline ? ui.dates([r.unfinished_deadline]) : null);
-    case "abandoned": return ui.notice("warn", "Start abandoned.", "Signatures went out, but the factory was not funded in time. You owe nothing and are owed nothing." + (o.still_watched ? " Gazpacho still watches in case the funding appears." : ""));
+    case "abandoned": return ui.notice("warn", "Start abandoned.", "Signatures went out, but this start will not go ahead. The factory was not funded in time, signing did not finish in time, or your seat closed. A seat closes when you leave, when the host removes you, when the lobby ends, or when it is lost at a restore. You owe nothing and are owed nothing." + (o.still_watched ? " Gazpacho still watches in case the funding appears." : ""));
     case "dead": return ui.notice("warn", "This start can never be funded.", "The tree you signed can never be used. Nothing was owed.");
     case "started": return ui.notice("ok", "Signed and complete.", l.stage === "active" ? "The factory is live." : "Waiting for the host's funding. Not live yet.");
     default: return ui.notice("warn", "Unknown state (" + String(o.code) + ").", "This page does not know this outcome. See Activity.");

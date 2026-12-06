@@ -29,12 +29,15 @@ gz_status_t gz_c_release_held(gz_node_t *c, int eng, gz_action_list_t *out);
  * bracket's merge. */
 #define LIST_ACTIONS_NEEDED (NP_MAX_STEP_ACTIONS + GZ_NODE_N_TEST * TE_MAX_STEP_ACTIONS + \
                              GZ_NODE_MAX_SLOTS * TS_MAX_STEP_ACTIONS + SLOT_MAX_TIMERS + LS_MAX_STEP_ACTIONS + \
-                             GZ_NODE_MAX_SLOTS * 4 + SG_MAX_STEP_ACTIONS + XS_MAX_STEP_ACTIONS)
+                             GZ_NODE_MAX_SLOTS * 4 + SG_MAX_STEP_ACTIONS + \
+                             GZ_NODE_FD_STEP_ACTIONS + GZ_NODE_FD_ARCH + XS_MAX_STEP_ACTIONS)
 /* With the signing engine's worst step: an event reaches it and at most one
  * lobby (a message, a tick, an outcome; or a lobby's start and its begin). */
 #define LIST_BYTES_NEEDED (NP_MAX_STEP_BYTES + GZ_NODE_N_TEST * TE_MAX_STEP_BYTES + \
                            GZ_NODE_MAX_SLOTS * TS_MAX_STEP_BYTES + GZ_ACTION_MERGE_BYTES(GZ_NODE_LIST_ACTIONS) + \
-                           LS_MAX_STEP_BYTES + GZ_NODE_MAX_SLOTS * 8192u + SG_MAX_STEP_BYTES + XS_MAX_STEP_BYTES)
+                           LS_MAX_STEP_BYTES + GZ_NODE_MAX_SLOTS * 8192u + SG_MAX_STEP_BYTES + \
+                           GZ_NODE_FD_STEP_BYTES + GZ_NODE_FD_ARCH * (GZ_SIGN_REC_ARCHIVED_MAX + 64u) + \
+                           GZ_ACTION_MERGE_BYTES(GZ_NODE_LIST_ACTIONS) + XS_MAX_STEP_BYTES)
 _Static_assert(NP_MAX_LISTED <= GZ_NODE_MAX_SLOTS, "a listing reaches no more engines than there are slots");
 _Static_assert(LIST_ACTIONS_NEEDED <= GZ_NODE_LIST_ACTIONS, "GZ_NODE_LIST_ACTIONS below the engines' worst steps");
 _Static_assert(LIST_BYTES_NEEDED <= GZ_NODE_LIST_BYTES, "GZ_NODE_LIST_BYTES below the engines' worst steps");
@@ -67,6 +70,7 @@ gz_status_t gz_node_init(gz_node_t *c, const gz_ports_t *ports, const gz_node_co
     gz_xs_init(c);                     /* the exit engines, with the caller's memory (P4) */
     gz_status_t sst = gz_sg_init(c);   /* the signing engine, with a secp256k1 context */
     if (sst != GZ_OK) return sst;
+    if ((sst = gz_fd_init(c)) != GZ_OK) return sst;   /* the funding engine, beside it (P4.6) */
 #ifdef GZ_TEST_KINDS
     te_hooks_t hooks = {c, gz_c_handoff, gz_c_handoff_now};
     for (int i = 0; i < c->n_test; i++) {
@@ -146,6 +150,7 @@ static gz_status_t load_record(gz_node_t *c, const gz_record_t *rec, gz_batch_id
     if (area == GZ_AREA_LOBBY) return gz_ls_load_record(c, rec);
     /* A Round record to the signing engine, which finds its lobby by scope. */
     if (area == GZ_AREA_ROUND && c->sign_on) return gz_sign_load(c->sign, rec, at);
+    if (area == GZ_AREA_FUNDING && c->fund_on) return gz_fund_load(c->fund, rec, at);
     /* Exit and Watch records to the exit engines (P4); a node without them stops. */
     if (area == GZ_AREA_EXIT || area == GZ_AREA_WATCH) return gz_xs_load(c, rec, at);
 #ifdef GZ_TEST_KINDS
@@ -168,11 +173,25 @@ static gz_status_t load(gz_node_t *c, const gz_storage_reader_t *storage)
     if (!c->fenced) {
         /* Storage now holds all an earlier program will ever have (ports.h). */
         storage->rewind(storage->ctx);
-        while (storage->next(storage->ctx, &batch))
+        while (storage->next(storage->ctx, &batch)) {
             if (batch.id.incarnation < storage->incarnation) c->fence = batch.id;
+            /* The journal's final epoch, known before the walk (review A of #115, H1): the walk replays a
+             * slot and its round before a later restore batch's key_epoch, so while it loads the node's epoch
+             * is not yet the one the journal ends at. A malformed record is the walk's to refuse. */
+            for (size_t i = 0; i < batch.n_records; i++) {
+                gz_bytes_t v;
+                if (batch.records[i].type == GZ_RECORD_KEY_EPOCH && gz_rec_find(batch.records[i].bytes, 2, &v) == 1 &&
+                    v.len == 4)
+                    c->load_epoch = gz_get_u32(v.data);
+            }
+        }
         c->fenced = 1;
     }
     storage->rewind(storage->ctx);
+    /* Known before the walk: a restored journal's keys are of an epoch the restore batch replaces, so no
+     * member key is given while it loads; otherwise only the journal's final epoch's (signslot.c,
+     * gz_sg_keys; lobbyslot.c, gz_ls_load_opened). */
+    c->restored = storage->restored;
     if (c->sign_on) gz_sign_load_begin(c->sign);
     while (storage->next(storage->ctx, &batch)) {
         if (!id_after(previous, batch.id) || batch.id.sequence == 0 || batch.id.incarnation > storage->incarnation)
@@ -192,14 +211,13 @@ static gz_status_t load(gz_node_t *c, const gz_storage_reader_t *storage)
         if (st != GZ_OK) return st;
     }
     c->loaded = 1;
-    c->restored = storage->restored;
     if (c->restored) np_guard_file(c, storage->guard);
     return GZ_OK;
 }
 
 /* Phase 2's order (10): the restore batch, the node part, the test engines,
  * then the view (each engine emits its own view objects in its resume). */
-enum { R_RESTORE = 0, R_NODE, R_SIGN, R_SLOT0, R_SLOT_LAST = R_SLOT0 + GZ_NODE_MAX_SLOTS - 1, R_TEST0, R_TEST1, R_VIEW, R_DONE };
+enum { R_RESTORE = 0, R_NODE, R_SIGN, R_SLOT0, R_SLOT_LAST = R_SLOT0 + GZ_NODE_MAX_SLOTS - 1, R_FUND, R_TEST0, R_TEST1, R_VIEW, R_DONE };
 
 static gz_status_t resume_step(gz_node_t *c, gz_action_list_t *out, int *finished)
 {
@@ -242,16 +260,14 @@ static gz_status_t resume_step(gz_node_t *c, gz_action_list_t *out, int *finishe
         c->resume_at = R_SIGN;
         return GZ_OK;
     case R_SIGN:
-        /* BD2 (review A of #98, M1): the seats of an older epoch are left out before the signing engine
-         * resumes, and their rounds dropped from it, so that none of them derives, makes or sends anything
-         * under the old epoch. Once, before the first round. */
+        /* BD2 (review A of #98, M1; review A of #115, H1): the seats of an older epoch were left out at load
+         * (gz_ls_load_opened); their rounds are dropped from the signing engine before it resumes, so that
+         * none of them derives, makes or sends anything under the old epoch, and their unresolved exposures
+         * become Abandoned (saved by the engine's resume, below). Once, before the first round. */
         if (!c->stale_marked) {
             c->stale_marked = 1;
             for (int i = 0; i < GZ_NODE_MAX_SLOTS; i++)
-                if (gz_ls_stale(c, i)) {
-                    if (c->sign_on && c->sign) gz_sign_drop_scope(c->sign, c->slots[i].scope);
-                    if ((st = gz_ls_stale_out(c, i, out)) != GZ_OK) return st;
-                }
+                if (gz_ls_stale(c, i) && c->sign_on && c->sign) gz_sign_drop_scope(c->sign, c->slots[i].scope);
         }
         /* Signing before the lobbies (10): an attempt found unfinished is
          * failed first, so its lobby hands nothing over again; a member
@@ -276,6 +292,16 @@ static gz_status_t resume_step(gz_node_t *c, gz_action_list_t *out, int *finishe
             if ((st = gz_c_release_held(c, ENG_EXIT, out)) != GZ_OK) return st;
         }
         c->resume_at = R_SLOT0;
+        return GZ_OK;
+    case R_FUND:
+        /* Funding after the lobbies (funding.md 7: the start's step 7). */
+        if (c->fund_on && !c->resumed[ENG_FUNDING]) {
+            if ((st = gz_c_resume(c, ENG_FUNDING, out, &more)) != GZ_OK) return st;
+            if (more) return GZ_OK;
+            c->resumed[ENG_FUNDING] = 1;
+            if ((st = gz_c_release_held(c, ENG_FUNDING, out)) != GZ_OK) return st;
+        }
+        c->resume_at = R_TEST0;
         return GZ_OK;
     case R_TEST0:
     case R_TEST1: {
@@ -360,6 +386,7 @@ static gz_status_t on_chain(gz_node_t *c, const gz_event_t *ev, gz_action_list_t
          * Lobbies take no tips. */
         c->tip = ev->u.chain.height;
         for (int e = ENG_TEST0; e < ENG_TEST0 + c->n_test && st == GZ_OK; e++) st = gz_c_bracket(c, e, ev, out);
+        if (st == GZ_OK && c->fund_on) st = gz_c_bracket(c, ENG_FUNDING, ev, out);
         /* A member's signing engine: C11's funding deadline of its Complete rounds (review B of PR 81, B-1). */
         if (st == GZ_OK && c->sign_on && !c->cfg.host) st = gz_c_bracket(c, ENG_SIGN, ev, out);   /* RULE-NODE:TIP_TO_SIGNING */
         /* The exit engines judge their dates and decide at a synced tip (P4). */
@@ -383,9 +410,10 @@ static gz_status_t on_chain(gz_node_t *c, const gz_event_t *ev, gz_action_list_t
         return st;
     case GZ_CHAIN_BROADCAST_RESULT:
         /* To every engine that broadcasts, each taking only its own txids: the
-         * exit engines' (P4) here, the funding engine's too on integration; no
-         * early return, so no engine starves another (review of #135, L2). */
-        if (gz_xs_on(c)) st = gz_c_bracket(c, ENG_EXIT, ev, out);
+         * funding engine's (P4.5) and the exit engines' (P4); no early return,
+         * so no engine starves another (review of #135, L2). */
+        if (c->fund_on) st = gz_c_bracket(c, ENG_FUNDING, ev, out);
+        if (st == GZ_OK && gz_xs_on(c)) st = gz_c_bracket(c, ENG_EXIT, ev, out);
         return st;
     case GZ_CHAIN_SCRIPT_SPENT:     /* retired */
         break;
@@ -449,6 +477,8 @@ static gz_status_t on_command(gz_node_t *c, const gz_event_t *ev, gz_action_list
 #ifdef GZ_TEST_KINDS
     if (code == GZ_TE_CMD_EXIT_LIVE && gz_xs_on(c)) return gz_c_bracket(c, ENG_EXIT, ev, out);
 #endif
+    /* The funding engine's (0x03xx: the person's confirm). */
+    if (code && (code >> 8) == 0x03u && c->fund_on) return gz_c_bracket(c, ENG_FUNDING, ev, out);
     /* The lobby's commands and the signing gate's (lobbyslot.c). */
     if (code && (GZ_CMD_RANGE(code) == GZ_CMD_RANGE_LOBBY || GZ_CMD_RANGE(code) == GZ_CMD_RANGE_NODE))
         return np_command(c, code, cmd, out);

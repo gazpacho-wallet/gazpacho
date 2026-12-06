@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 /* Settings (the words, on-chain coins, watching, connections, lock and
    sign-out), Activity with its saved copies, and About.
-   Calls: GET /backup, GET /wallet, POST /wallet/address, GET /settings/connections,
+   Calls: GET /backup, GET /wallet, POST /wallet/address, POST /wallet/refresh, GET /settings/connections,
    POST /wallet/phrase/reveal, …/check-start, …/check, DELETE /session,
    POST /wallet/lock, POST /session/revoke-all, GET /activity, GET /activity/{id}. */
 (function () {
@@ -119,11 +119,19 @@
         });
       });
     });
+    var again = ui.button("Check again", function () {
+      var b = this;
+      ui.run(b, msg, function () {
+        return api.call("POST", "/wallet/refresh", {}).then(function () {
+          return new Promise(function (ok) { setTimeout(ok, 2000); });
+        }).then(function () { gz.app.redraw(); });
+      });
+    });
     return h("section", { class: "card", id: "onchain" }, h("h2", {}, "On chain"), ui.facts([
-      ["Free", u.sats(w.free_sat)], ["Not confirmed yet", u.sats(w.unconfirmed_sat)], ["Set aside for hosting", u.sats(w.set_aside_sat)],
+      ["Free", u.sats(w.free_sat)], ["Set aside for hosting", u.sats(w.set_aside_sat)],
       ["Coins", u.count((w.coins || []).length, "coin", "coins")]
     ]), w.chain_view === "in_doubt" ? ui.notice("warn", "These figures may be old.", "The chain view is in doubt, as of block " + u.number(w.as_of_height) + ".") : null,
-    addr, msg, ui.actions(btn));
+    addr, msg, ui.actions(btn, again));
   }
 
   gz.screens.settings = {

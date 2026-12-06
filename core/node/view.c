@@ -432,7 +432,7 @@ static gz_status_t attention(gz_node_t *c, slot_t *s, int force, gz_action_list_
     char id[GZ_LOCAL_ID_MAX + 8];
     vw_t w = {c->view.body, sizeof c->view.body, 0, 0};
     uint64_t last = 0;
-    uint8_t code = 0;
+    uint8_t code = 0, which = 0;
     uint16_t count = 0;
     size_t k = 0;
     int ended;
@@ -444,13 +444,19 @@ static gz_status_t attention(gz_node_t *c, slot_t *s, int force, gz_action_list_
         code = 0;
     } else if (!s->host) {
         if (member_locked(c, s) && gate_kind(c) != GZ_GATE_NONE) code = GZ_ATT_UNLOCK_TO_TAKE_PART;
+        /* The watch budget (safety-rule.md C7; re-reviews of #137, round 4): the member takes part in no
+         * further attempt of this lobby (an earlier one Abandoned), or a proposal of it was refused for want of
+         * a place to follow its factory. The more pressing: unlocking would not help. */
+        if (c->sign_on && gz_sign_lobby_abandoned(c->sign, s->scope)) which = GZ_WHICH_ABANDONED;   /* RULE-NODE:BUDGET_TOLD */
+        else if (s->budget_full) which = GZ_WHICH_ALL;
+        if (which) code = GZ_ATT_WATCH_BUDGET_FULL;
     } else {
         for (int q = 0; q < s->lobby.h.n_seats; q++) count += s->lobby.h.seats[q].refused != 0;
         if (count) code = GZ_ATT_MEMBER_REFUSED;
         if (s->funds_blocked && s->lobby.h.state == GZ_LOBBY_OPEN) code = GZ_ATT_HOST_FUNDS_SHORT;   /* the more pressing */
     }
     if (!s->view.local_id[0]) return GZ_OK;
-    if (!force && code == s->view.att_code && count == s->view.att_count) return GZ_OK;
+    if (!force && code == s->view.att_code && count == s->view.att_count && which == s->view.att_which) return GZ_OK;
     if (!code && !s->view.att_code) return GZ_OK;
     /* "att_" and the local id after its "lob_": at most 64 characters, one
      * item per lobby (review A of PR 55, N2: never cut, so never shared). */
@@ -459,6 +465,7 @@ static gz_status_t attention(gz_node_t *c, slot_t *s, int force, gz_action_list_
     id[k] = 0;
     s->view.att_code = code;
     s->view.att_count = count;
+    s->view.att_which = which;
     if (code) {
         put8(&w, GZ_VAT_CODE, code);
         put(&w, GZ_VAT_LOBBY, s->view.local_id, slen(s->view.local_id));
@@ -468,10 +475,61 @@ static gz_status_t attention(gz_node_t *c, slot_t *s, int force, gz_action_list_
             put64(&w, GZ_VAT_NEED, s->funds_need);
             put64(&w, GZ_VAT_HAVE, s->funds_have);
         }
-        put8(&w, GZ_VAT_ROLE, slot_role(s));          /* last: records in increasing type */
+        put8(&w, GZ_VAT_ROLE, slot_role(s));          /* records in increasing type */
+        if (code == GZ_ATT_WATCH_BUDGET_FULL) {
+            put(&w, GZ_VAT_HOST_KEY, s->host_key.key, 33);
+            put8(&w, GZ_VAT_WHICH, which);
+        }
         if (w.bad) return gz_c_bug(c, ENG_NODE);
     }
     return emit(c, GZ_VIEW_ATTENTION, id, c->view.body, w.at, !code, &last, 1, out);
+}
+
+static uint8_t slot_role(const slot_t *s);
+
+gz_status_t gz_view_attention_item(gz_node_t *c, const char *id, uint8_t code, const slot_t *s, int gone, gz_action_list_t *out)
+{
+    vw_t w = {c->view.body, sizeof c->view.body, 0, 0};
+    uint64_t last = 0;
+    int lobby = s && s->view.local_id[0];
+    if (!gone) {
+        put8(&w, GZ_VAT_CODE, code);
+        if (lobby) put(&w, GZ_VAT_LOBBY, s->view.local_id, slen(s->view.local_id));
+        put64(&w, GZ_VAT_SINCE, wall(c));
+        if (lobby) put8(&w, GZ_VAT_ROLE, slot_role(s));
+        if (lobby && !s->host) put(&w, GZ_VAT_HOST_KEY, s->host_key.key, 33);
+        if (w.bad) return gz_c_bug(c, ENG_NODE);
+    }
+    return emit(c, GZ_VIEW_ATTENTION, id, c->view.body, w.at, gone, &last, 1, out);
+}
+
+gz_status_t gz_view_attention_dropped(gz_node_t *c, const char *id, uint64_t count, const char *const *lobby,
+                                      const uint8_t *const *host_key, size_t n, uint64_t since, gz_action_list_t *out)
+{
+    vw_t w = {c->view.body, sizeof c->view.body, 0, 0};
+    uint8_t r[3 * (2 + GZ_LOCAL_ID_MAX + 33)];
+    size_t at = 0;
+    uint64_t last = 0;
+    int named = n > 0 && lobby[0] && lobby[0][0];
+    if (n > 3) n = 3;
+    for (size_t k = 0; k < n; k++) {
+        size_t l = lobby[k] ? slen(lobby[k]) : 0;
+        if (l > GZ_LOCAL_ID_MAX) l = 0;
+        r[at++] = (uint8_t)l;
+        if (l) memcpy(r + at, lobby[k], l);
+        at += l;
+        r[at++] = host_key[k] ? 1 : 0;
+        if (host_key[k]) { memcpy(r + at, host_key[k], 33); at += 33; }
+    }
+    put8(&w, GZ_VAT_CODE, GZ_ATT_WATCH_DROPPED);
+    if (named) put(&w, GZ_VAT_LOBBY, lobby[0], slen(lobby[0]));
+    put64(&w, GZ_VAT_SINCE, since);
+    if (named) put8(&w, GZ_VAT_ROLE, GZ_ROLE_JOINED);
+    if (named && host_key[0]) put(&w, GZ_VAT_HOST_KEY, host_key[0], 33);
+    put32(&w, GZ_VAT_DROPS, count > UINT32_MAX ? UINT32_MAX : (uint32_t)count);
+    if (at) put(&w, GZ_VAT_RECENT, r, at);
+    if (w.bad) return gz_c_bug(c, ENG_NODE);
+    return emit(c, GZ_VIEW_ATTENTION, id, c->view.body, w.at, 0, &last, 1, out);
 }
 
 /* ---- status (kind 1) -------------------------------------------------------- */
@@ -608,7 +666,9 @@ static gz_status_t ended_view(gz_node_t *c, const np_ended_t *e, gz_action_list_
 
 /* Rule 7: the whole view at the end of every start, over several calls so
  * that each node bracket stays within its step (8.3): the ended lobbies 64
- * at a time, then one slot a call, then the status. 1 in *done when over. */
+ * at a time, then one slot a call, then the lobbies dropped under the watch
+ * budget (their watch_dropped notices, at most GZ_FUND_MAX_DROPS: re-reviews
+ * of #137, round 5, ruling 46), then the status. 1 in *done when over. */
 gz_status_t gz_view_start(gz_node_t *c, gz_action_list_t *out, int *done)
 {
     size_t n_ended = sizeof c->np.ended / sizeof c->np.ended[0], step = c->view.start_step++;
@@ -623,6 +683,8 @@ gz_status_t gz_view_start(gz_node_t *c, gz_action_list_t *out, int *done)
         c->slots[i].view.att_code = 0;
         c->slots[i].view.att_count = 0;
         st = slot_only(c, i, 1, out); /* the status once, at the end */
+    } else if (step == chunks + GZ_NODE_MAX_SLOTS) {
+        st = gz_fd_dropped_view(c, out);                                               /* RULE-NODE:DROPPED_NOTICE_AT_START */
     } else {
         st = gz_xs_views(c, 1, out);   /* the exits' factory objects, then the status */
         if (st == GZ_OK) st = gz_view_status(c, 1, out);

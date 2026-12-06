@@ -144,6 +144,11 @@ gz_add_test(node_release tests/node/test_node_release.c gazpacho_node)
 # with real signatures (secp256k1 through the crypto port).
 target_link_libraries(test_node_lobby PRIVATE secp256k1)
 target_include_directories(test_node_lobby PRIVATE ${secp256k1-zkp_SOURCE_DIR}/include)
+# The program's view (program/view.c) beside the node: what node 1's own notices make of GET /status's attention
+# list, through the program's real path (re-reviews of #137, round 5).
+target_sources(test_node_lobby PRIVATE program/view.c)
+target_link_libraries(test_node_lobby PRIVATE gazpacho_api)   # gz_attention_tier: the list's order by tier (round 6)
+target_include_directories(test_node_lobby PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/ports/api/include)
 target_include_directories(test_node_release PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node)
 # Hostile peer events in a fuzz target: never an error from the node.
 if(GZ_LIBFUZZER)
@@ -157,6 +162,14 @@ target_link_libraries(fuzz_node PRIVATE gazpacho_node_test)
 target_include_directories(fuzz_node PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node)
 target_compile_definitions(fuzz_node PRIVATE GZ_TEST_KINDS)
 target_compile_options(fuzz_node PRIVATE ${GZ_NEW_CODE_WARNINGS})
+
+# The registry's release (UNWATCH, step P4.5).
+add_executable(test_watch_release tests/node/test_watch_release.c)
+target_link_libraries(test_watch_release PRIVATE gazpacho_node_test)
+target_include_directories(test_watch_release PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node)
+target_compile_definitions(test_watch_release PRIVATE GZ_TEST_KINDS)
+target_compile_options(test_watch_release PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_test(NAME node_watch_release COMMAND test_watch_release)
 # The local-API engine's records and the slots' in a journal (P6a): a start is OK or CORRUPT.
 if(GZ_LIBFUZZER)
   add_executable(fuzz_api tests/node/fuzz_api.c)
@@ -169,14 +182,6 @@ target_link_libraries(fuzz_api PRIVATE gazpacho_node_test)
 target_include_directories(fuzz_api PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node)
 target_compile_definitions(fuzz_api PRIVATE GZ_TEST_KINDS)
 target_compile_options(fuzz_api PRIVATE ${GZ_NEW_CODE_WARNINGS})
-
-# The registry's release (UNWATCH, step P4.5).
-add_executable(test_watch_release tests/node/test_watch_release.c)
-target_link_libraries(test_watch_release PRIVATE gazpacho_node_test)
-target_include_directories(test_watch_release PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node)
-target_compile_definitions(test_watch_release PRIVATE GZ_TEST_KINDS)
-target_compile_options(test_watch_release PRIVATE ${GZ_NEW_CODE_WARNINGS})
-add_test(NAME node_watch_release COMMAND test_watch_release)
 gz_add_test(rng       tests/sim/test_rng.c        gazpacho_sim)
 gz_add_test(sim       tests/sim/test_sim.c        gazpacho_sim)
 # One fixed seed must give the trace digest written in the test: compares
@@ -315,7 +320,9 @@ if(GZ_VALGRIND AND GZ_VALGRIND_TESTS AND NOT GZ_SANITIZE)
   # ctest -j runs three other tests beside it (docs/notes/ci.md, tests in
   # parallel). The other valgrind_ tests take under a minute each and run
   # beside the rest.
-  set_tests_properties(valgrind_signing PROPERTIES RUN_SERIAL TRUE)
+  # test_signing under valgrind took 411 s and then over 600 s on CI's runners (#66):
+  # its own limit, above the jobs' --timeout 600.
+  set_tests_properties(valgrind_signing PROPERTIES RUN_SERIAL TRUE TIMEOUT 1200)
   add_test(NAME valgrind_round_msg COMMAND ${GZ_MEMCHECK} $<TARGET_FILE:test_round_msg>)
 endif()
 
@@ -489,6 +496,8 @@ if(Python3_FOUND)
   # The independent coin ledger (docs/SLICE-1.5-PLAN.md, P1), on recorded
   # answers only: no network.
   add_test(NAME chain_ledger COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_chain_ledger.py)
+  # tools/slice1-run.py: the API run signs in again only after an idle sign-out; --idle-ms floor
+  add_test(NAME slice1_run_idle COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_slice1_run.py)
 endif()
 # The lobby calls the core (gz_action_list_add), so the check runs on the two
 # built together: the pair may call nothing outside itself.

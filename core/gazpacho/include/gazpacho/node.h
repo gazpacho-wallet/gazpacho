@@ -217,8 +217,10 @@
  * SIGNING_LOCK, no arguments.
  * Results: 200; 400 bad_request, bad_terms, bad_address, bad_host_key,
  * bad_conditions; 404 no_such_lobby; 409 too_many_lobbies, lobby_exists,
- * refused_now, bad_values, not_a_host, not_a_member; 503 no_key,
- * signing_unavailable. Never a node error.
+ * closed_seat_followed (LOBBY_JOIN: an attempt of a closed seat of the
+ * lobby is still followed, safety-rule.md C7), refused_now, bad_values,
+ * not_a_host, not_a_member; 503 no_key, signing_unavailable. Never a node
+ * error.
  * A node built without a secp256k1 context (gz_node_config_t.secp NULL) has
  * no signing engine: its release build answers LOBBY_OPEN and LOBBY_JOIN
  * with 503 signing_unavailable, since a lobby that could start a round
@@ -317,13 +319,15 @@ typedef struct {
     gz_key_port_t keys;                /* per-lobby keys and the host key */
     gz_host_funding_t host_funding;    /* composite-node.md 12.1; AUTO by default */
     /* Host: the funding engine's wallet port (a gz_wallet_port_t, funding.h),
-     * the program's, for the node's whole life, as on integration-slice1. Its
+     * the program's, for the node's whole life (program/wport.h). Its
      * can_plan is local-api.md 15.2's funds check, asked at the funding
      * engine's own rate (gz_fund_config_default: one rate, review B of #55,
      * L-2) before an open, an early start and an automatic start. NULL, or no
      * can_plan: no wallet port, and all three are refused (no_wallet; the
-     * automatic start waits). Members need none. */
+     * automatic start waits); a host with no port begins no round. Members
+     * need none. */
     const void *wallet;
+    uint32_t funding_burial;           /* the burial depth B (0: Slice 1's 3) */
     gz_member_signing_t member_signing;/* composite-node.md 12.2; AT_JOIN by default */
     gz_node_crypto_t crypto;           /* signatures for the lobbies; all NULL: no lobby opens */
     uint32_t test_sign_outcome;        /* test builds only: GZ_TEST_SIGN_* (0: funding) */
@@ -428,10 +432,10 @@ gz_status_t gz_node_error_status(const gz_node_t *node);
 /* The most watches a node asks for at once, over all its engines (action.h,
  * WATCHES). A chain backend must hold at least this many: the program checks
  * it at build time (program/pchain.c). */
-#define GZ_NODE_MAX_WATCHES 232
+#define GZ_NODE_MAX_WATCHES 248
 /* Of them, the funding engine's budget (core/funding, GZ_FUND_MAX_WATCHES:
  * task T-P45-1). */
-#define GZ_NODE_FUNDING_WATCHES 48
+#define GZ_NODE_FUNDING_WATCHES 64
 /* And the exit engines' (P4): per member exit, each step's input and anchor
  * and the txid watch a failed input adds, 3 (D + 2) at the deepest D. MEMBER
  * EXITS ONLY: the host's recovery (P5) watches a whole tree, which no static

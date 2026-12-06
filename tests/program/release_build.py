@@ -36,10 +36,26 @@ FORBIDDEN = re.compile(r"sim_rng|sim_chacha|gzp_testping|gzp_standin_fail_at|gzp
 # Each name the release check looks for, and that the test build does have, so
 # that each half of the check can fail (review of PR 27, M5).
 IN_TEST = ("gzp_keys_lobby_raw", "gzp_testping", "gzp_standin_fail_at", "gzp_standin_put_restore", "gzp_standin_test_hooks")
-TEST_STRINGS = (b"--test-pings", b"--test-ready-cap", b"--test-timer-ms", b"--test-start-delay-ms", b"--test-node-error-at", b"--test-drop-view", b"--test-funds",
+TEST_STRINGS = (b"--test-pings", b"--test-ready-cap", b"--test-log-sends", b"key-secret epoch=", b"test-send kind=", b"--test-timer-ms", b"--test-start-delay-ms", b"--test-node-error-at",
+                b"--test-drop-view", b"--test-funds", b"--test-idle-ms",
                 b"tests only (gazpacho-test)", b"test-timer fired", b"payload=%s", b"ping-payload",
-                b"test-key-secret epoch=", b"--test-node-error-on-command",
-                b"--test-lock-after-drop", b"--test-lock-after-command", b"locked-memory node-zero")  # P8's test strings, then the storage's
+                b"--test-plan-once", b"--test-cut-after-mark", b"test-plan ok=", b"test-cut after=",
+                # the host's timeout sweep and the one-coin spend (program/sweep.c, test build only)
+                b"--test-sweep", b"--test-sweep-force", b"--test-sweep-to", b"--test-owed",
+                b"--test-spend-coin", b"sweep-spend", b"spend-coin",
+                b"--test-lock-after-drop", b"--test-lock-after-command", b"locked-memory node-zero",
+                b"test-key-secret epoch=", b"--test-node-error-on-command",  # P8: the key port's position check, gazpacho-test only
+                # Slice 1.5 P6, the host's funding fault switches (program/faults.c)
+                b"--test-never-fund", b"test-never-fund held",
+                b"--test-fund-after-blocks", b"test-fund-late held", b"test-fund-late sent",
+                b"--test-replace-funding", b"test-replace-funding sent",
+                b"--test-funding-rate", b"test-funding-rate plan", b"--test-funding-child", b"test-funding-child package",
+                b"--test-withhold-ack", b"test-withhold-ack dropped",
+                b"--test-replay-propose", b"test-replay-propose sent", b"test-replay-propose answer")
+# Each fault switch (Slice 1.5 P6), by name, with its value if it takes one: the release build refuses it.
+FAULT_SWITCHES = (("--test-never-fund",), ("--test-fund-after-blocks", "40"), ("--test-replace-funding", "300"),
+                  ("--test-funding-rate", "50"), ("--test-funding-child", "200"), ("--test-withhold-ack",),
+                  ("--test-replay-propose",))
 # In both builds: the key port's command gate runs on every USER_COMMAND (review of PR 53, H1).
 BOTH_STRINGS = (b"key-scope-open scope=", b"key-join-armed scope=", b"key-scope-closed scope=",
                 b"key-join-granted scope=", b"key-join-grant-used ok=")
@@ -125,6 +141,12 @@ def main():
                         "--test-pings", "1")
         check(code == 2 and "only in the test build" in out and not os.path.exists(os.path.join(work, "x")),
               "the release build refuses --test-* (exit %s)" % code)
+        # and the rehearsal's short idle sign-out (tools/slice1-run.py --idle-ms): test build only
+        for sw in FAULT_SWITCHES + (("--test-idle-ms", "5000"),):
+            code, out = run(rel, "--data-dir", os.path.join(work, "x"), "--role", "host", "--no-chain", *sw)
+            check(code == 2 and ("%s exists only in the test build" % sw[0]) in out and
+                  not os.path.exists(os.path.join(work, "x")),
+                  "the release build refuses %s (exit %s)" % (sw[0], code))
 
         # The release host: its first run through the local API (B3).
         pf = os.environ.get("GZP_TEST_PASSPHRASE_FILE")

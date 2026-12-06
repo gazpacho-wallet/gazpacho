@@ -6,6 +6,7 @@
 #include "gazpacho/wallet_tx.h"
 
 static int fails;
+#define MAXF UINT64_C(1000000)   /* a spend-back's fee ceiling the tests' fees stay under */
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "%s:%d: CHECK(%s)\n", __FILE__, __LINE__, #c); fails++; } } while (0)
 
 static secp256k1_context *ctx;
@@ -120,28 +121,28 @@ static void test_spend_back(void)
     uint64_t w, vs;
     memset(aux, 1, 32);
     CHECK(gzw_bip86_output_from_master(ctx, &master, GZW_NET_SIGNET, 0, 1, 2000, &dest, NULL));
-    CHECK(gzt_funding_spend_back(ctx, &master, &f, 0, dest.script_pubkey, 34, 12, aux, out, sizeof out, &n) == GZT_ERR_STATE);
+    CHECK(gzt_funding_spend_back(ctx, &master, &f, 0, dest.script_pubkey, 34, 12, MAXF, aux, out, sizeof out, &n) == GZT_ERR_STATE);
     CHECK(gzt_funding_build(ctx, &master, &r, coins, 3, aux, &f) == GZT_OK);
-    CHECK(gzt_funding_spend_back(ctx, &master, &f, 0, dest.script_pubkey, 34, 12, aux, out, sizeof out, &n) == GZT_OK);
+    CHECK(gzt_funding_spend_back(ctx, &master, &f, 0, dest.script_pubkey, 34, 12, MAXF, aux, out, sizeof out, &n) == GZT_OK);
     CHECK(gzt_tx_parse(out, n, &parsed) == GZT_OK && parsed.n_in == 1 && parsed.n_out == 1);
     CHECK(memcmp(parsed.in[0].prev_txid, coins[0].txid, 32) == 0 && parsed.in[0].prev_vout == 0);
     CHECK(parsed.out[0].value == 300000 - 12 && parsed.in[0].witness_count == 1 && parsed.in[0].witness[0].len == 64);
     CHECK(parsed.in[0].sequence == 0xfffffffdu && parsed.version == 2);
     CHECK(gzt_tx_weight(&parsed, &w, &vs) == GZT_OK && vs == 111);
     /* Never to the factory, never below dust, never past the inputs. */
-    CHECK(gzt_funding_spend_back(ctx, &master, &f, 0, factory, 34, 12, aux, out, sizeof out, &n) == GZT_ERR_SCRIPT);
-    CHECK(gzt_funding_spend_back(ctx, &master, &f, 0, dest.script_pubkey, 34, 300000 - 100, aux, out, sizeof out, &n) ==
+    CHECK(gzt_funding_spend_back(ctx, &master, &f, 0, factory, 34, 12, MAXF, aux, out, sizeof out, &n) == GZT_ERR_SCRIPT);
+    CHECK(gzt_funding_spend_back(ctx, &master, &f, 0, dest.script_pubkey, 34, 300000 - 100, MAXF, aux, out, sizeof out, &n) ==
           GZT_ERR_DUST);
-    CHECK(gzt_funding_spend_back(ctx, &master, &f, 1, dest.script_pubkey, 34, 12, aux, out, sizeof out, &n) == GZT_ERR_ARG);
-    CHECK(gzt_funding_spend_back(ctx, &master, &f, 0, dest.script_pubkey, 34, 12, aux, out, 20, &n) == GZT_ERR_BUFFER);
+    CHECK(gzt_funding_spend_back(ctx, &master, &f, 1, dest.script_pubkey, 34, 12, MAXF, aux, out, sizeof out, &n) == GZT_ERR_ARG);
+    CHECK(gzt_funding_spend_back(ctx, &master, &f, 0, dest.script_pubkey, 34, 12, MAXF, aux, out, 20, &n) == GZT_ERR_BUFFER);
     /* A fee above the input, and a destination that is not a witness program. */
-    CHECK(gzt_funding_spend_back(ctx, &master, &f, 0, dest.script_pubkey, 34, 300001, aux, out, sizeof out, &n) ==
+    CHECK(gzt_funding_spend_back(ctx, &master, &f, 0, dest.script_pubkey, 34, 300001, MAXF, aux, out, sizeof out, &n) ==
           GZT_ERR_DUST);
     {
         uint8_t p2pkh[25] = {0x76, 0xa9, 0x14};
         p2pkh[23] = 0x88;
         p2pkh[24] = 0xac;
-        CHECK(gzt_funding_spend_back(ctx, &master, &f, 0, p2pkh, 25, 12, aux, out, sizeof out, &n) == GZT_ERR_SCRIPT);
+        CHECK(gzt_funding_spend_back(ctx, &master, &f, 0, p2pkh, 25, 12, MAXF, aux, out, sizeof out, &n) == GZT_ERR_SCRIPT);
     }
     gzt_funding_wipe(&f);
 }
@@ -284,6 +285,150 @@ static void test_can_plan(void)
     agree(many, 100, 150000, GZT_ERR_LIMIT);   /* the sum (200,000) is enough; 64 coins are not */
 }
 
+/* P97-3 (review B of PR 97): a funding built before a restart, held again
+ * from its unsigned bytes, its spent outputs and their key paths: the same
+ * txid, fee and size, and it can be signed and spent back from; a wrong
+ * change index, key path or amount is refused. */
+static void test_adopt(void)
+{
+    static gzt_funding f, g;
+    gzt_funding_request r = request(100000);
+    uint8_t aux[32], tx[GZT_MAX_TX_BYTES];
+    static uint8_t out[GZT_MAX_TX_BYTES], out2[GZT_MAX_TX_BYTES];
+    size_t len, n = 0, n2 = 0, ni;
+    gzt_adopt_input in[GZT_MAX_INPUTS];
+    gzw_bip86_output dest;
+    gzt_feerate ceil = {1000};   /* 1 sat/vB */
+    memset(aux, 1, 32);
+    r.require_change = 1;
+    CHECK(gzt_funding_build(ctx, &master, &r, coins, 3, aux, &f) == GZT_OK);
+    CHECK(gzt_funding_unsigned(&f, tx, sizeof tx, &len) == GZT_OK);
+    ni = f.info.selection.n_selected;
+    for (size_t i = 0; i < ni; i++) {
+        const gzt_coin *c = &coins[f.info.selection.selected[i]];
+        in[i].amount = c->amount;
+        in[i].script = c->script;
+        in[i].script_len = 34;
+        in[i].change = c->change;
+        in[i].index = c->index;
+    }
+    CHECK(gzt_funding_adopt(ctx, &master, GZT_NET_SIGNET, 0, tx, len, in, ni, 50, ceil, aux, &g) == GZT_OK);
+    CHECK(memcmp(g.info.txid, f.info.txid, 32) == 0 && g.info.fee == f.info.fee && g.info.vsize == f.info.vsize);
+    CHECK(g.info.amount == 100000 && g.info.has_change && g.info.change == f.info.change && g.info.change_index == 50);
+    CHECK(gzt_funding_release(ctx, &master, &g, f.info.txid, aux, out, sizeof out, &n) == GZT_OK);
+    CHECK(gzt_funding_release(ctx, &master, &f, f.info.txid, aux, out2, sizeof out2, &n2) == GZT_OK);
+    CHECK(n == n2 && memcmp(out, out2, n) == 0);   /* the same signed funding */
+    CHECK(gzw_bip86_output_from_master(ctx, &master, GZW_NET_SIGNET, 0, 1, 2000, &dest, NULL));
+    CHECK(gzt_funding_spend_back(ctx, &master, &g, 0, dest.script_pubkey, 34, 12, MAXF, aux, out, sizeof out, &n) == GZT_OK);
+    /* refused: the change is not at that index; a key path that is not the
+     * input's; an input worth less than the outputs; inputs miscounted */
+    CHECK(gzt_funding_adopt(ctx, &master, GZT_NET_SIGNET, 0, tx, len, in, ni, 51, ceil, aux, &g) == GZT_ERR_KEY);
+    in[0].index ^= 1;
+    CHECK(gzt_funding_adopt(ctx, &master, GZT_NET_SIGNET, 0, tx, len, in, ni, 50, ceil, aux, &g) == GZT_ERR_KEY);
+    in[0].index ^= 1;
+    in[0].amount = 1;
+    CHECK(gzt_funding_adopt(ctx, &master, GZT_NET_SIGNET, 0, tx, len, in, ni, 50, ceil, aux, &g) == GZT_ERR_ARG);
+    in[0].amount = coins[f.info.selection.selected[0]].amount;
+    CHECK(gzt_funding_adopt(ctx, &master, GZT_NET_SIGNET, 0, tx, len, in, ni + 1, 50, ceil, aux, &g) == GZT_ERR_ARG);
+    CHECK(g.priv_state == 0);   /* wiped on failure */
+    gzt_funding_wipe(&f);
+    gzt_funding_wipe(&g);
+}
+
+/* The boundary review of PR 101: a funding whose journaled bytes were changed
+ * to pay a dear fee (its change lowered) is refused before anything is
+ * signed, and nothing is held. */
+static void test_adopt_fee_ceiling(void)
+{
+    static gzt_funding f, g;
+    gzt_funding_request r = request(100000);
+    uint8_t aux[32], tx[GZT_MAX_TX_BYTES];
+    static uint8_t out[GZT_MAX_TX_BYTES];
+    size_t len, n = 7, ni;
+    gzt_adopt_input in[GZT_MAX_INPUTS];
+    gzt_feerate ceil = {1000};   /* 1 sat/vB: ten times the plan's rate */
+    gzt_tx t;
+    memset(aux, 1, 32);
+    r.require_change = 1;
+    CHECK(gzt_funding_build(ctx, &master, &r, coins, 3, aux, &f) == GZT_OK);
+    CHECK(gzt_funding_unsigned(&f, tx, sizeof tx, &len) == GZT_OK);
+    ni = f.info.selection.n_selected;
+    for (size_t i = 0; i < ni; i++) {
+        const gzt_coin *c = &coins[f.info.selection.selected[i]];
+        in[i].amount = c->amount;
+        in[i].script = c->script;
+        in[i].script_len = 34;
+        in[i].change = c->change;
+        in[i].index = c->index;
+    }
+    CHECK(gzt_funding_adopt(ctx, &master, GZT_NET_SIGNET, 0, tx, len, in, ni, 50, ceil, aux, &g) == GZT_OK);
+    gzt_funding_wipe(&g);
+    CHECK(gzt_tx_parse(tx, len, &t) == GZT_OK && t.n_out == 2);
+    t.out[1].value -= 50000;   /* the change 50,000 sat lower: the fee 50,000 higher */
+    CHECK(gzt_tx_serialize(&t, GZT_SER_NO_WITNESS, tx, sizeof tx, &len) == GZT_OK);
+    CHECK(gzt_funding_adopt(ctx, &master, GZT_NET_SIGNET, 0, tx, len, in, ni, 50, ceil, aux, &g) == GZT_ERR_FEE_CEILING);
+    CHECK(g.priv_state == 0);   /* nothing held */
+    CHECK(gzt_funding_release(ctx, &master, &g, f.info.txid, aux, out, sizeof out, &n) == GZT_ERR_STATE && n == 0);
+    gzt_funding_wipe(&f);
+}
+
+/* The boundary re-review of PR 101: adopt fails closed on its ceiling: one of
+ * 0 or above GZT_FEERATE_MAX_SAT_PER_KVB is refused, never read as "no limit",
+ * and nothing is held. */
+static void test_adopt_ceiling_bounds(void)
+{
+    static gzt_funding f, g;
+    gzt_funding_request r = request(100000);
+    uint8_t aux[32], tx[GZT_MAX_TX_BYTES];
+    size_t len, ni;
+    gzt_adopt_input in[GZT_MAX_INPUTS];
+    gzt_feerate zero = {0}, huge = {GZT_FEERATE_MAX_SAT_PER_KVB + 1}, top = {GZT_FEERATE_MAX_SAT_PER_KVB};
+    memset(aux, 1, 32);
+    r.require_change = 1;
+    CHECK(gzt_funding_build(ctx, &master, &r, coins, 3, aux, &f) == GZT_OK);
+    CHECK(gzt_funding_unsigned(&f, tx, sizeof tx, &len) == GZT_OK);
+    ni = f.info.selection.n_selected;
+    for (size_t i = 0; i < ni; i++) {
+        const gzt_coin *c = &coins[f.info.selection.selected[i]];
+        in[i].amount = c->amount;
+        in[i].script = c->script;
+        in[i].script_len = 34;
+        in[i].change = c->change;
+        in[i].index = c->index;
+    }
+    CHECK(gzt_funding_adopt(ctx, &master, GZT_NET_SIGNET, 0, tx, len, in, ni, 50, zero, aux, &g) == GZT_ERR_ARG);
+    CHECK(g.priv_state == 0);
+    CHECK(gzt_funding_adopt(ctx, &master, GZT_NET_SIGNET, 0, tx, len, in, ni, 50, huge, aux, &g) == GZT_ERR_ARG);
+    CHECK(g.priv_state == 0);
+    CHECK(gzt_funding_adopt(ctx, &master, GZT_NET_SIGNET, 0, tx, len, in, ni, 50, top, aux, &g) == GZT_OK);
+    gzt_funding_wipe(&g);
+    gzt_funding_wipe(&f);
+}
+
+/* F2 (the boundary review of PR 101): a spend-back's fee above the caller's
+ * ceiling is refused before signing, and nothing is written. */
+static void test_spend_back_fee_ceiling(void)
+{
+    static gzt_funding f;
+    gzt_funding_request r = request(100000);
+    uint8_t aux[32];
+    static uint8_t out[GZT_MAX_TX_BYTES];
+    size_t n = 7;
+    gzw_bip86_output dest;
+    memset(aux, 1, 32);
+    CHECK(gzw_bip86_output_from_master(ctx, &master, GZW_NET_SIGNET, 0, 1, 2000, &dest, NULL));
+    CHECK(gzt_funding_build(ctx, &master, &r, coins, 3, aux, &f) == GZT_OK);
+    memset(out, 0xee, sizeof out);
+    CHECK(gzt_funding_spend_back(ctx, &master, &f, 0, dest.script_pubkey, 34, 5000, 4999, aux, out, sizeof out, &n) ==
+          GZT_ERR_FEE_CEILING);
+    CHECK(n == 0 && out[0] != 0x02);   /* nothing signed is handed out */
+    CHECK(gzt_funding_spend_back(ctx, &master, &f, 0, dest.script_pubkey, 34, 5000, 0, aux, out, sizeof out, &n) ==
+          GZT_ERR_FEE_CEILING);
+    CHECK(gzt_funding_spend_back(ctx, &master, &f, 0, dest.script_pubkey, 34, 5000, 5000, aux, out, sizeof out, &n) ==
+          GZT_OK);
+    gzt_funding_wipe(&f);
+}
+
 int main(void)
 {
     setup();
@@ -293,6 +438,10 @@ int main(void)
     test_require_change();
     test_must_reach();
     test_can_plan();
+    test_adopt();
+    test_adopt_fee_ceiling();
+    test_adopt_ceiling_bounds();
+    test_spend_back_fee_ceiling();
     secp256k1_context_destroy(ctx);
     if (fails) return 1;
     printf("wallet funding port: all passed\n");

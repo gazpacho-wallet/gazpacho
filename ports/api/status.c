@@ -72,7 +72,7 @@ static const char *const ATTENTION[][2] = {
     {"restored_factories_unknown", "important"}, {"storage_nearly_full", "important"},
     {"restored_seats_lost", "important"}, {"terms_changed", "heads_up"}, {"date_near", "heads_up"},
     {"refused_to_sign", "record"}, {"use_own_chain_server", "recommended"}, {"choose_watching", "recommended"},
-    {"host_can_start", "important"}, {"host_funds_short", "important"}, {"host_members_not_moved", "important"},
+    {"host_can_start", "important"}, {"host_funds_short", "important"}, {"coins_incomplete", "important"}, {"host_members_not_moved", "important"},
     {"host_listing_renew", "important"}, {"host_node_missing", "important"}, {"exit_needs_fee_coin", "important"},
     {"payments_stopped_for_exit", "important"}, {"exit_step_late", "at_risk"},
     {"exit_step_held_back", "at_risk"}, {"exit_fee_budget_reached", "act_now"}, {"exit_missed", "at_risk"},
@@ -81,6 +81,9 @@ static const char *const ATTENTION[][2] = {
     {"unlock_to_take_part", "important"},   /* draft 5, 14.3 rule 3: never act_now, no check waits for it */
     {"member_refused", "important"},        /* draft 5 gap 4, the host's side (15.3) */
     {"lobby_left_out", "important"},        /* the core's: a lobby whose keys this start could not give (H1); 11.4, K35 */
+    {"funding_unwatched", "important"},     /* an acked factory not followed as a watched one (re-reviews of #137) */
+    {"watch_dropped", "important"},         /* safety-rule.md C7: a lobby left to make room in the watch budget */
+    {"watch_budget_full", "important"},     /* safety-rule.md C7: a proposal refused with reason 129 */
 };
 
 const char *gz_attention_tier(const char *code, int at_risk_override)
@@ -366,6 +369,7 @@ static int write_unlocked(gz_api_server *srv, gz_api_status_facts *f, gz_jw *w)
     gz_jw_kstr(w, "state", "off");
     gz_jw_end_obj(w);
     gz_jw_kraw(w, "hosting", f->hosting_json);
+    gz_jw_kraw(w, "coins", f->coins_json);
     gz_jw_key(w, "money");
     gz_jw_obj(w);
     gz_jw_kint(w, "can_send_sat", f->can_send_sat);

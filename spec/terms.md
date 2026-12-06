@@ -1,10 +1,20 @@
 # The host terms record
 
-Specification draft 2, 2026-11-12. Status: draft 1 reworked after the third review (`docs/reviews/spec-review-3.md`), which found section 4 unable to express the tree Slice 1 needs. Draft 2 has not itself been reviewed. It specifies owner decision 1 of 2026-11-11 (`docs/ux/decisions.md`): a lobby's outer rules are fixed when it opens; adjustable values move only inside signed ranges and freeze at the ready check; the outer rules have a fingerprint that is the lobby's identity; the current values have a version and their own digest that includes the outer one; a member's ready names both. Items marked **(open)** are listed at the end. Values marked **proposed, owner to confirm** are Slice 1 choices the owner has not objected to and has not yet confirmed.
+Specification draft 3, 2026-12-03. **Draft 3 applies the signing checks (section "Changes in draft 3") and is not itself reviewed.** Draft 2, 2026-11-12. Status of draft 2: draft 1 reworked after the third review (`docs/reviews/spec-review-3.md`), which found section 4 unable to express the tree Slice 1 needs. Draft 2 has not itself been reviewed. It specifies owner decision 1 of 2026-11-11 (`docs/ux/decisions.md`): a lobby's outer rules are fixed when it opens; adjustable values move only inside signed ranges and freeze at the ready check; the outer rules have a fingerprint that is the lobby's identity; the current values have a version and their own digest that includes the outer one; a member's ready names both. Items marked **(open)** are listed at the end. Values marked **proposed, owner to confirm** are Slice 1 choices the owner has not objected to and has not yet confirmed.
 
 Conventions (integers, `point`, `sig`, `TH`) are those of `messages.md` section 1. Line citations into the import are at the pin `e6573950` unless they name `50f7fa13`, the pin of the re-import of 2026-11-16 (`core/superscalar/IMPORT.md`); passages that re-import changed cite the new pin.
 
 **Re-import of SuperScalar `50f7fa13` (2026-11-16).** Tree transactions are version 3 (TRUC), and each pays the tree fee rate for its own exact signed size instead of one fee for every transaction. Section 4.2's fee and funding rules, its build table and T7 changed with it; T1 to T6 did not.
+
+## Changes in draft 3 (2026-12-03): the signing checks
+
+Not itself reviewed.
+
+| Change | Where |
+|---|---|
+| Spare-liquidity output at least 546 sat; payouts pay at least the member's own channel output | 4.4 |
+| E's placement is checked by the host (H6); the member checks `messages.md` record 24's lower bound and (review of #138) an upper bound from the frozen lifetime and wind-down | 4.5 |
+| A design-2 member accepts a `target` of at most 230 | 7 step 5a |
 
 ## Changes, 2026-11-16: the host-paid tree fee rate
 
@@ -206,14 +216,14 @@ The member's app still builds the real tree at signing and checks every leaf (`s
 P(r) = ⌈ r × 125 / 1000 ⌉ + 240        (125: a one-member payout, vbytes, with room for a 65-byte signature;
                                          124 with a 64-byte one; exact size owed by #508)
 channel output         ≥ max(channel_sat, the member's own minimum) + P(r)
-spare-liquidity output ≥ P(r) + 330
+spare-liquidity output ≥ 546
 ```
 
-The writer (the host) MUST build every leaf so, passing `channel_sat` + P(r) to the builder as every member's capacity (section 4.2's design-2 R(leaf)); the reader (the member) MUST refuse a tree that does not satisfy both lines (`safety-rule.md` C8). Only after that check is the member's **capacity**, for decision 5 and `exit.md` CH-14, defined as the channel output less P(r). The tree payouts and the distribution transaction pay each member "its capacity as carried in the proposal" [PR #508], that is `channel_sat` + P(r); the reader checks that. The spare-liquidity payout pays the spare output less P(r), at least 330 sat, and is not bound to the capacity. P(r) assumes a key-path input, one P2TR member output and one P2A; a member-named payout script (`exit.md` open point 5) MUST be at most 34 bytes.
+The writer (the host) MUST build every leaf so, passing `channel_sat` + P(r) to the builder as every member's capacity (section 4.2's design-2 R(leaf)); the reader (the member) MUST refuse a tree that does not satisfy both lines (`safety-rule.md` C8). Only after that check is the member's **capacity**, for decision 5 and `exit.md` CH-14, defined as the channel output less P(r). The tree payouts and the distribution transaction pay each member at least its own channel output, by #508's split, which the reader rebuilds and compares byte for byte (`exit.md` 3.3). Because the writer passes the same capacity for every member, the channel outputs are equal; 1.0.0 has no record for unequal ones. The spare-liquidity output has a payout only when it covers the payout's fee and anchor and 546 sat per member (#508); that payout is not bound to the capacity. P(r) assumes a key-path input, one P2TR member output and one P2A; a member-named payout script (`exit.md` open point 5) MUST be at most 34 bytes.
 
 **After 1.0.0.** A fee ladder, several pre-signed copies at rising rates, is not part of 1.0.0.
 
-**Rationale.** The fee is already the host's; this section only says so, sets the floor, and closes the one gap, the channel payout, where a fee would otherwise come out of the member's capacity. P(r) is in T1 253 sat at 0.1 sat/vB, 365 at 1 and 1,490 at 10; with T1's spare liquidity of 100,000 sat the second line holds up to about 795 sat/vB. Term 32's floor of 100 sat/kvB rules out a later zero-fee tree with ephemeral anchors without a new term version; and servers on Bitcoin Core 28.x and 29.0 still need a package at 0.1 sat/vB (`exit.md` 5.9).
+**Rationale.** The fee is already the host's; this section only says so, sets the floor, and closes the one gap, the channel payout, where a fee would otherwise come out of the member's capacity. P(r) is in T1 253 sat at 0.1 sat/vB, 365 at 1 and 1,490 at 10. Term 32's floor of 100 sat/kvB rules out a later zero-fee tree with ephemeral anchors without a new term version; and servers on Bitcoin Core 28.x and 29.0 still need a package at 0.1 sat/vB (`exit.md` 5.9).
 
 ### 4.5 The end height under design 2
 
@@ -224,7 +234,7 @@ E − E_wd ≥ (B − 1) + S_spare + (D + 3) × A + M_host          E_wd: fundin
                                                               S_spare: the proposal's spare-liquidity delay
 ```
 
-With the signet constants (B 3, A 6, M_host 8) and S_spare = 144 that is 178, 184 and 190 blocks at D = 1, 2, 3 (the + 3 counts the spare sweep's own allowance). **Decision taken 2026-11-17, pending the owner's confirmation** (`exit.md` 4.4, open point 22). A member checks it with its own B and A and M_safe + M_lag in place of M_host. The INTERIM slices (1, 1.5, 2) keep T1's E = tip + lifetime + wind-down.
+With the signet constants (B 3, A 6, M_host 8) and S_spare = 144 that is 178, 184 and 190 blocks at D = 1, 2, 3 (the + 3 counts the spare sweep's own allowance). **Decision taken 2026-11-17, pending the owner's confirmation** (`exit.md` 4.4, open point 22). The host checks it (H6), taking E_wd as tip + F + lifetime + wind-down at proposal time and again at funding with the real confirmation height. A member does not refuse a proposal for it; it checks only `messages.md` record 24's design-2 bounds: the lower bound, and an upper bound from the frozen `lifetime_blocks` and `winddown_blocks` with its funding deadline F and this placement at its own constants (review of #138). The INTERIM slices (1, 1.5, 2) keep T1's E = tip + lifetime + wind-down.
 
 ## 5. The current values
 
@@ -260,6 +270,7 @@ In this order; any failure refuses the offer and saves nothing.
 3. `host_key` equals the pinned BOLT 8 key; both signatures verify under it.
 4. `chain` is the member's own network (signet or testnet4).
 5. Every bound in sections 3 and 4, including the shape check of section 4.3.
+5a. A member whose own software signs design-2 factories (`exit.md` 1.2) accepts only a `target` of at most 230 (`safety-rule.md` C8), so it never joins a lobby whose full count it would refuse; section 4.3's check of every member count then runs for n up to min(target, 230).
 6. The current record's `outer_digest` equals the computed outer digest; it has exactly the outer record's adjustable types; each value is inside its range.
 7. Its `version` is higher than any accepted for this lobby, or equal with identical bytes (a duplicate). Equal with different bytes is the host signing two values under one version: keep both as evidence and leave.
 8. The lobby is not frozen (section 8), or the record is the frozen one.
