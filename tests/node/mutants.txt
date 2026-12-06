@@ -46,7 +46,9 @@ claim-all	core/node/handoff.c	        if (c->owner[k] < 0) {\n            c->own
 step-actions-unchecked	core/node/handoff.c	    if (own > ops->max_step_actions || own_bytes > ops->max_step_bytes) return gz_c_bug(c, eng);	    if (own_bytes > ops->max_step_bytes) return gz_c_bug(c, eng);
 error-area-lost	core/node/handoff.c	    if (st != GZ_OK && st != GZ_WAITING) {\n        if (!c->err_area) c->err_area = gz_c_area(c, eng);\n        return st;\n    }	    if (st != GZ_OK && st != GZ_WAITING) {\n        return st;\n    }
 error-swallowed	core/node/handoff.c	    if (st != GZ_OK && st != GZ_WAITING) {\n        if (!c->err_area) c->err_area = gz_c_area(c, eng);\n        return st;\n    }	    if (st != GZ_OK && st != GZ_WAITING) {\n        if (!c->err_area) c->err_area = gz_c_area(c, eng);\n        return GZ_OK;\n    }
-deferred-never-run	core/node/handoff.c	    gz_status_t st = run_deferred(c, out);\n    if (st == GZ_OK) st = gz_c_postprocess	    gz_status_t st = GZ_OK;\n    if (st == GZ_OK) st = gz_c_postprocess
+deferred-never-run	core/node/handoff.c	    gz_status_t st = run_deferred(c, out);	    gz_status_t st = GZ_OK;
+# untested bracket-end-arch-ignored: no path in today's code leaves fd_arch_n set at a bracket's end (a watch-budget drop is archived inside its own signing or funding bracket, gz_sg_after), so no test can reach the guard; it is a fail-closed check kept for future paths (reviews A and B of #141, round 4).
+bracket-end-arch-ignored	core/node/handoff.c	    if (st == GZ_OK && c->fd_arch_n) {	    if (0) {
 no-defer	core/node/handoff.c	    if (may_defer && c->busy[target]) {	    if (0 && may_defer && c->busy[target]) {
 defer-always	core/node/handoff.c	    if (may_defer && c->busy[target]) {	    if (may_defer) {
 handoff-flag-lost	core/node/handoff.c	    c->bracket_handoff = 1;\n    if (may_defer	    if (may_defer
