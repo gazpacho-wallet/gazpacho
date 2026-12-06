@@ -670,6 +670,11 @@ struct gz_node {
     uint32_t slot_serial;
     /* the exit engines (exitslot.c, P4): the caller's memory, NULL without */
     void *xs_mem;
+    /* sizeof(gz_xe_t), held at run time: with the size a constant, a loop over the
+     * plans lets the compiler fold k * sizeof(gz_xe_t) into an immediate, and some
+     * multiple of a stride under 1 MB lies in 0x900000..0xa00000, whose negation
+     * reads as the vsyscall page to the isolation check (point 4). */
+    size_t xs_stride;
     uint8_t xs_used[GZ_NODE_EXIT_PLANS];
     size_t xs_cap;                     /* the plans the exit memory holds, at most GZ_NODE_EXIT_PLANS */
     uint64_t xs_failed;                /* hand-offs at Live that gave no plan (each also a log line) */

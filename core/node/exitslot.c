@@ -41,9 +41,10 @@ size_t gz_node_exit_size(void)
 
 /* ---- the table ------------------------------------------------------------ */
 
+/* By the stride held in the node, never a constant (internal.h, xs_stride). */
 static gz_xe_t *xs_at(gz_node_t *c, size_t i)
 {
-    return &((gz_xe_t *)c->xs_mem)[i];
+    return (gz_xe_t *)(void *)((uint8_t *)c->xs_mem + i * c->xs_stride);
 }
 
 static int xs_find(gz_node_t *c, const uint8_t scope[32])
@@ -107,6 +108,7 @@ void gz_xs_init(gz_node_t *c)
         (uintptr_t)c->cfg.exit_mem % _Alignof(gz_xe_t) == 0) {
         size_t n = c->cfg.exit_mem_size / sizeof(gz_xe_t);
         c->xs_mem = c->cfg.exit_mem;
+        c->xs_stride = sizeof(gz_xe_t);
         c->xs_cap = n < GZ_NODE_EXIT_PLANS ? n : GZ_NODE_EXIT_PLANS;
     }
 }
