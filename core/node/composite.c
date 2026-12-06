@@ -411,7 +411,9 @@ static gz_status_t on_chain(gz_node_t *c, const gz_event_t *ev, gz_action_list_t
     case GZ_CHAIN_BROADCAST_RESULT:
         /* To every engine that broadcasts, each taking only its own txids: the
          * funding engine's (P4.5) and the exit engines' (P4); no early return,
-         * so no engine starves another (review of #135, L2). */
+         * so no engine starves another (review of #135, L2). With neither,
+         * it is dropped and counted, as on main. */
+        if (!c->fund_on && !gz_xs_on(c)) break;
         if (c->fund_on) st = gz_c_bracket(c, ENG_FUNDING, ev, out);
         if (st == GZ_OK && gz_xs_on(c)) st = gz_c_bracket(c, ENG_EXIT, ev, out);
         return st;
