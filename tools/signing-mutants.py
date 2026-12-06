@@ -21,9 +21,13 @@ ENGINE = ["core/signing/signing.c", "core/signing/sign_tx.c", "core/signing/roun
 RULES = {
     "S1_SAVE_FIRST": ("emit_batch(em, recs, n);", "{}"),
     "S2_KNOWN_ROUND": ("if (r) {", "if (0) {"),
+    "H11_MEMBER": ("if (!shares_input((const uint8_t (*)[36])o->fin, o->n_fin, r)) return 1;", "(void)o;"),
+    "H11_EXPOSED": ("if (!shares_input((const uint8_t (*)[36])x->fin, x->n_fin, r)) return 1;", "(void)x;"),
+    "ACKED_ABORT_RETRY": ("report_of(e, GZ_SIGN_OUTCOME_RETRY, r->def.outer_digest, r->check_id, r->attempt, r, 1, em);", "{}"),
     "S2_ONE_NONCE": ("if (s < 0 || r->secnonce_serial[i] || (r->have_nonce[i] >> s & 1u)) return 0;", "if (s < 0) return 0;"),
     "S2_ONE_PARTIAL": ("if (s < 0 || !r->secnonce_serial[i] || (r->have_psig[i] >> s & 1u)) return 0;", "if (s < 0) return 0;"),
-    "S3_RESEND_SAVED": ("emit_send(em, host, r->nonces_msg, r->nonces_len);", "{}"),
+    "S2_PARTIAL_NEEDS_SECRET": ("if (s < 0 || !r->secnonce_serial[i] ||", "if (s < 0 ||"),   # review B, L5
+    "S3_RESEND_SAVED": ("send_host(em, r, r->nonces_msg, r->nonces_len);", "{}"),
     "S4_FRESH_ID": ("gz_sign_sha256_write(&s, host_random, 32);", "(void)host_random;"),
     "HOST_RANDOM_MIX": ("hw.n = 32; put64(&hw, e->incarnation); put64(&hw, e->attempt_counter++);", "hw.n = 32;"),
     "RESTART_ANSWERS_ABORT": ("member_fail(e, r, GZ_SIGN_WHY_RESTARTED, &em);", "member_begin_tier(e, r, r->tier, &em);"),
@@ -40,7 +44,26 @@ RULES = {
     "C10_UNRESOLVED": ("return GZ_SIGN_WHY_BUSY;", "{}"),
     "C7_OTHER_TREE": ("!same(e->exposures[i].tree_digest, r->def.tree_digest, 32)) return GZ_SIGN_WHY_OTHER_TREE;", "0) return GZ_SIGN_WHY_OTHER_TREE;"),
     "EXPOSURE_FIRST": ("save_exposure(e, r, t, em);", "if (0) save_exposure(e, r, t, em);"),
-    "MAY_ACK": ("if (e->cfg.may_ack && !e->cfg.may_ack(e->cfg.hook_ctx, r, &tip)) {", "if (0) {"),
+    "MAY_ACK": ("if (!may) {", "if (0) {"),
+    # review B of PR 52, L4: no tip is not yet, never a no
+    "ACK_WAITS_FOR_TIP": ("if (may < 0) return;", "{}"),
+    # Slice 1 blocker C1: the partials-out fact
+    "PARTIALS_OUT_HELD": ("same(r->def.outer_digest, scope, 32)) return GZ_SIGN_OUT_THIS;", "same(r->def.outer_digest, scope, 32)) return GZ_SIGN_OUT_NONE;"),
+    # reviews A and B of PR 81
+    "PARTIALS_OUT_HELD_SCOPE": ("unresolved_state(r->state) && same(r->def.outer_digest, scope, 32))", "unresolved_state(r->state))"),
+    "PARTIALS_OUT_EVER_PARTIAL": ("if (r->ever_partial && unresolved_state(r->state)", "if (unresolved_state(r->state)"),
+    "PARTIALS_OUT_FAIL_CLOSED": ("if (!x->has_scope) unknown = 1;", "if (!x->has_scope) {}"),
+    "PARTIALS_OUT_EVICTED": ("else if (same(x->scope, scope, 32)) return GZ_SIGN_OUT_THIS;", "else if (same(x->scope, scope, 32)) {}"),
+    "PARTIALS_OUT_EVICTED_SCOPE": ("else if (same(x->scope, scope, 32)) return", "else if (1) return"),
+    "UNRESOLVED_STATES": ("|| s == GZ_SIGN_ROUND_COMPLETE;", ";"),
+    "UNRESOLVED_ENDED": ("return s == GZ_SIGN_ROUND_ACTIVE ||", "return s == GZ_SIGN_ROUND_ABANDONED || s == GZ_SIGN_ROUND_LIVE || s == GZ_SIGN_ROUND_DEAD || s == GZ_SIGN_ROUND_ACTIVE ||"),
+    "UNFINISHED_SAVED_TIME": ("return now > x->since_ms &&", "return 0 && now > x->since_ms &&"),
+    "REPLAY_UNHELD_COMPLETE": ("x->state = GZ_SIGN_ROUND_COMPLETE;", "(void)0;"),
+    "FUNDING_DEADLINE_HELD": ("r->state = GZ_SIGN_ROUND_ABANDONED;", "(void)0;"),
+    "FUNDING_DEADLINE_EVICTED": ("x->state = GZ_SIGN_ROUND_ABANDONED;", "(void)0;"),
+    # B-6: past the deadline, as C11, not at it
+    "FUNDING_DEADLINE_PAST": ("(uint64_t)tip <= (uint64_t)r->ack_tip", "(uint64_t)tip < (uint64_t)r->ack_tip"),
+    "FUNDING_DEADLINE_PAST_EVICTED": ("(uint64_t)tip <= (uint64_t)x->ack_tip", "(uint64_t)tip < (uint64_t)x->ack_tip"),
     "OLD_EPOCH_REFUSED": ("return refuse_id(e, id);", "return 1;"),
     "UNFINISHED_ABANDONED": ("r->state = GZ_SIGN_ROUND_ABANDONED;", "r->state = GZ_SIGN_ROUND_UNFINISHED;"),
     "PER_ITEM_ANSWER": ("wr32(q, (uint32_t)i); q += 4;", "wr32(q, 0u); q += 4;"),
@@ -63,24 +86,23 @@ RULES = {
     "FAIL_ON_ERROR": ("e->failed = 1;", "(void)0;"),
     # review A: F7 (C1: the root needs everyone), F4 (who a member's abort blames)
     "C1_ROOT_ALL": ("if (it->n_signers != d->n_participants) return GZ_SIGN_WHY_INVALID_ROUND;", ""),
-    "BLAME_SECOND_RESTART": ("if (same(e->restarted[k], key, 33)) return bit(j);", "if (same(e->restarted[k], key, 33)) return 0;"),
     "BLAME_FALSE_SUPERSEDED": ("return bit(j);", "return 0;"),
     # review A: F1 (the C7 set follows the save), F2 (room, never dropped), F3 (rounds that left memory)
     "C7_AFTER_SAVE": ("if (em->st == GZ_OK && !add_exposure(", "if (!add_exposure("),
     "EXPOSURE_ROOM": ("if (!exposure_room(e, r)) return GZ_SIGN_WHY_CAPACITY;", ""),
     "EXPOSURE_NOT_DROPPED": ("{ e->exposures_lost = 1; return 0; }", "return 0;"),
-    "KEEP_EVICTED": ("{ e->exposed[i].state = state; e->exposed[i].why = r->why; e->exposed[i].ticks = 0; }", "{ (void)state; }"),
+    "KEEP_EVICTED": ("e->exposed[i].state = state; e->exposed[i].why = r->why; e->exposed[i].ticks = 0; e->exposed[i].ack_tip = r->ack_tip;", "(void)state;"),
     "C10_EVICTED": ("if (s == GZ_SIGN_ROUND_UNFINISHED || s == GZ_SIGN_ROUND_COMPLETE || s == GZ_SIGN_ROUND_ACTIVE)", "if (s && 0)"),
-    "DECODE_FIRST": ("if (!b || !gz_sign_decode(b, len, &m))", "if (!b || (gz_sign_decode(b, len, &m), 0))"),
+    "DECODE_FIRST": ("if (!len || !gz_sign_decode(b, len, &m))", "if (!len || (gz_sign_decode(b, len, &m), 0))"),
     "WIPE_NONCE_INPUTS": ("wipe(rnd, sizeof e->work_rnd); ", ""),
-    "RESOLVE_EVICTED": ("if (!(r = find(e, round_id)) && !(x = evicted(e, round_id))) return GZ_ERR_ARGUMENT;", "if (!(r = find(e, round_id))) return GZ_ERR_ARGUMENT;"),
+    "RESOLVE_EVICTED": ("if (!(r = find(e, round_id)) && !(x = evicted(e, round_id)))", "if (!(r = find(e, round_id)))"),
     # review B: B6 (C6: children before parents), B5 (a start leaves a superseded round Unfinished)
     "C6_CHILDREN_FIRST": ("if (it->tier > d->items[j].tier) return GZ_SIGN_WHY_INVALID_ROUND;", ""),
     "REPLAY_SUPERSEDES": ("{ o->state = GZ_SIGN_ROUND_UNFINISHED; o->why = GZ_SIGN_WHY_SUPERSEDED; }", "{ }"),
     # review B: B3 and B4 (blame), B9 (resends)
     "EXCUSE_ONLY_RELEASED": ("may_have_released(o, o->why) &&", ""),
     "BLAME_EARLY_DEADLINE": ("if (reason == 4) return bit(j);", "if (reason == 4) return 0;"),
-    "NONCE_MARGIN": ("if (!e->cfg.host) t += GZ_SIGN_NONCE_MARGIN_TICKS;", ""),
+    "NONCE_MARGIN": ("if (!e->cfg.host) t += e->cfg.deadline_ticks;", ""),
     "NONCE_DUE_FROM_PROPOSAL": ("(psigs ? e->cfg.deadline_ticks : r->nonce_ticks)", "e->cfg.deadline_ticks"),
     "ANSWER_RATE": ("if (r->status_tick[j] &&", "if (0 &&"),
     # review B: B1 (what is saved is read back), B10 (a filter hit at a start), B5 (rounds that left memory,
@@ -92,6 +114,84 @@ RULES = {
     "DEAD_LEAVES_C7": ("if (state == GZ_SIGN_ROUND_DEAD) drop_exposure(e, round_id);", ""),
     "FAILED_START_WIPES": ("return fail_engine(e, em.st); }", "return em.st; }"),
     "REPLAY_REVIVES": ("if (!e->cfg.host && r->state == GZ_SIGN_ROUND_UNFINISHED) r->state = GZ_SIGN_ROUND_ACTIVE;", ""),
+    # P4.3 (notes/p4-3-signing-changes.md): keys through the hook, outcomes, the check and its attempts,
+    # links, the budget, results kept, the hand-off's begin/cancel/left
+    "WIPE_KEYS": ("wipe(&e->work_fkp, sizeof e->work_fkp);", ""),
+    "KEYS_FOR_PROPOSAL": ("!take_keys(e, m->scope, e->prop.p.terms_digest, 1)) {", "0) {"),
+    "KEYS_STILL_ROUNDS": ("{ drop_keys(e); return 0; }", "{ }"),
+    # each half of the comparison alone (test_keys_still_rounds: the factory key, the contribution key)
+    "KEYS_SAME_CONTRIBUTION": ("if (!same(e->work_ckey, r->def.participants[r->me].contribution_key, 33) ||", "if (0 ||"),
+    # review B of #115: a message signed with a key taken for it alone is signed by the round's own key only
+    "KEYS_SAME_CONTRIBUTION_SIGN": ("if (expect && !same(e->work_ckey, expect, 33)) {", "if ((void)expect, 0) {"),
+    "KEYS_SAME_FACTORY": ("(factory && !same(e->work_fkey, r->def.participants[r->me].factory_key, 33))", "(factory && 0)"),
+    "IGNORE_UNACCEPTED": ("if (why == GZ_SIGN_WHY_IGNORE) {", "if (0) {"),
+    "ATTEMPT_REQUIRED": ("if (!pr->has_attempt || !pr->check_id) return GZ_SIGN_WHY_INVALID_ROUND;", ""),
+    "PROPOSAL_LINK": ("return GZ_SIGN_WHY_INVALID_ROUND;", "{}"),
+    "MEMBER_LINK": ("if (!r || !is_link_of(r, 0, link) || !same(m->scope, r->def.outer_digest, 32)) return;", "if (!r) return;"),
+    "HOST_LINK": ("if (is_link_of(r, q, link)) j = q;", "if (q == 1) j = q;"),
+    "MEMBER_REPORTS": ("if (why != GZ_SIGN_WHY_SUPERSEDED) report(", "if (0) report("),
+    "MEMBER_REPORTS_FUNDING": ("report(e, GZ_SIGN_OUTCOME_FUNDING, r, 1, em);", "(void)0;"),
+    "REPORT_ONCE": ("if (r->reported) return;", ""),
+    # review of #133: a round given up (Retry told) and then acked still tells its lobby Funding
+    "REVIVED_REPORTS_FUNDING": ("if (r->retry_told)", "if (0)"),
+    "REVIVED_RELEASED": ("r->check_id, r->attempt, r, 1, em);", "r->check_id, r->attempt, r, 0, em);"),
+    # review B of #137: H11 against another output of the same funding transaction; the funding input cap
+    "H11_SAME_TX": ("if (same(o->def.funding_txid, r->def.funding_txid, 32)) return 1;", "{}"),
+    "H11_SAME_TX_EXPOSED": ("if (same(e->exposures[i].funding.txid, r->def.funding_txid, 32)) return 1;", "{}"),
+    # #141, round 3 (design row 55): an archived attempt is not consulted for H11's shared input (test_h11_archived)
+    "H11_ARCHIVED_HELD": ("if (archived_id(e, o->id)) continue;", "{}"),
+    "H11_ARCHIVED_EXPOSED": ("if (x->archived) continue;", "{}"),
+    # #141, round 3 (B R3-2, A R3-L1): past 16, none archived (test_archive_past_max); the first 16 archived must fail
+    "ARCHIVE_PAST_MAX": ("e->counters[GZ_SIGN_COUNT_IGNORED]++;", "break;"),
+    # re-reviews of #137: H11 counts Abandoned (any state not settled for good), and again before signing
+    "H11_SETTLED_ABANDONED": ("return st == GZ_SIGN_ROUND_FREE || st == GZ_SIGN_ROUND_DEAD;",
+                              "return st == GZ_SIGN_ROUND_FREE || st == GZ_SIGN_ROUND_DEAD || st == GZ_SIGN_ROUND_ABANDONED;"),
+    # re-reviews of #137, round 3: H11's shared input against Abandoned and Live attempts; the ack's depth
+    # saved and read back; a dropped scope's exposure entries keep their state
+    "H11_SHARED_STATES": ("st == GZ_SIGN_ROUND_COMPLETE || st == GZ_SIGN_ROUND_ABANDONED || st == GZ_SIGN_ROUND_LIVE ||",
+                          "st == GZ_SIGN_ROUND_COMPLETE ||"),
+    "H11_MEMBER_STATES": ("o->state != GZ_SIGN_ROUND_ABANDONED && o->state != GZ_SIGN_ROUND_LIVE", "1"),
+    "ACK_DEPTH_SAVED": ("r->has_ack_depth = depth < GZ_TREE_MAX_DEPTH;", "r->has_ack_depth = 0;"),
+    "ACK_DEPTH_LOADED": ("r->has_ack_depth = g[5].present;", "r->has_ack_depth = 0;"),
+    "STALE_SCOPE_KEEPS_STATE": ("keep_exposed_state(e, r);", "(void)0;"),
+    "H11_AT_SIGNING": ("if (!e->cfg.host && r->def.purpose == 1 && h11_refuses(e, r)) { member_fail(e, r, GZ_SIGN_WHY_H11, em); return; }", ";"),
+    # Killed at node level only: the flag is read by the node's after-start pass, which the signing tests cannot
+    # see. tests/node/mutants.txt swallowed-funding-flag-gone (the same text) is killed by test_node_lobby, so this
+    # rule shows SURVIVOR in a signing run by design.
+    "SWALLOWED_FUNDING_FLAG": ("if (r->reported) e->acked_unreported = 1;", "(void)0;"),
+    "FUNDING_INPUTS_CAP": ("> GZ_SIGN_MAX_FUNDING_INPUTS) return GZ_SIGN_WHY_CAPACITY;", "> 100000) return GZ_SIGN_WHY_CAPACITY;"),
+    "RETRY_TOLD": ("if (kind == GZ_SIGN_OUTCOME_RETRY) r->retry_told = 1;", "(void)kind;"),
+    "SUPERSEDE_OWN_CHECK": ("o->attempt < r->attempt;", "1;"),
+    "BEGIN_FINISHED_IGNORED": ("(same(o->check_id, b->check_id, 32) && o->attempt == b->attempt) ||", "0 ||"),
+    "ONE_ACTIVE_PER_SCOPE": ("(o->state == GZ_SIGN_ROUND_ACTIVE && same(o->def.outer_digest, b->scope, 32))) {", "0) {"),
+    "NONCES_DUE_ONE_TICK": ("b->p->nonces_due_ms < e->cfg.tick_ms ||", ""),
+    "BEGIN_REFUSAL_OUTCOME": ("report_of(e, GZ_SIGN_OUTCOME_FAILED, b->scope, b->check_id, b->attempt, NULL, 0, &em);", "(void)0;"),
+    "BUDGET_FAILS": ("if (r->budget_end_ms && now_ms >= r->budget_end_ms) {", "if (0 && now_ms) {"),
+    # re-reviews of #137, round 4: no attempt after an abandonment (held, from an exposure entry), the watch budget's
+    # place, both at the proposal and before the first partial signature; field 12 never on a host's record
+    "NO_ATTEMPT_AFTER_ABANDONED": ("if (same(o->def.outer_digest, scope, 32)) return 1;", "(void)o;"),
+    "NO_ATTEMPT_AFTER_ABANDONED_EXPOSED": ("if (!x->has_scope || same(x->scope, scope, 32)) return 1;", "(void)x;"),
+    "WATCH_BUDGET_PLACE": ("return e->cfg.may_take && !e->cfg.may_take(e->cfg.hook_ctx, r);", "return 0;"),
+    "WATCH_BUDGET_AT_PROPOSAL": ("if (pr->p.purpose == 1 && budget_refuses(e, r)) return GZ_SIGN_WHY_WATCH_BUDGET;", ";"),
+    "WATCH_BUDGET_AT_SIGNING": ("member_fail(e, r, GZ_SIGN_WHY_WATCH_BUDGET, em); return;", "{}"),
+    "FAIL_SAVE_REPORT_ABORTS": ("else if (outcome) host_retry(e, r, released, em);", "else if (0 && outcome) host_retry(e, r, released, em);"),
+    "EARLY_NONCES": ("early = !count_items(r, j, t);", "early = !count_items(r, j, t) && 0;"),
+    "BLAME_RESTART_WITHOUT_NONCES": ("if (!holds_nonces_of(r, j)) return bit(j);", "if (0 && !holds_nonces_of(r, j)) return bit(j);"),
+    "EXCUSE_RESTART_ONCE": ("if (excused_before(e, r, j)) return bit(j);", "if (0 && excused_before(e, r, j)) return bit(j);"),
+    # audit e2e, H1: C7 for rounds in their nonce step, and again at signing (signing-round.md 6 step 5)
+    "C7_NONCE_STEP": ("return GZ_SIGN_WHY_OTHER_TREE;", "continue;"),
+    "C7_AT_SIGNING": ("member_fail(e, r, GZ_SIGN_WHY_OTHER_TREE, em); return;", ";"),
+    "EXCUSE_KEPT": ("if (o->used && o->released &&", "if (0 &&"),
+    "KEEP_HOST_RESULTS": (")) keep_round(e, best);", ") && 0) keep_round(e, best);"),
+    "EXPOSURE_PER_ROUND": (" && same(e->exposed[i].round_id, round_id, 32)) break;", ") break;"),
+    "RESUME_LOADED_ONLY": (" || r->seq > e->resume_seq) continue;", ") continue;"),
+    "CANCEL_FAILS_ROUND": ("host_fail_as(e, r, 0, GZ_SIGN_WHY_CANCELLED, 0, &em);", "(void)0;"),
+    "CANCEL_WIPES": ("wipe_secrets(&e->rounds[i]);", ""),
+    "LEFT_ONLY_WHILE_OWING": ("if (!(owes >> j & 1u)) return GZ_OK;", "(void)owes;"),
+    # #123's S9: the host's abort to a member in Signed, or holding the last result, makes it Unfinished
+    "HOST_ABORT_SIGNED": (" || r->tier_state[r->tier] == GZ_SIGN_TIER_SIGNED ||", " ||"),
+    "HOST_ABORT_RESULT_HELD": ("r->tier_state[r->tier] == GZ_SIGN_TIER_DONE))", "0))"),
+
 }
 
 
@@ -156,14 +256,14 @@ def run_variant(build, rel, text, args, timeout):
     orig = open(path).read()
     try:
         open(path, "w").write(text)
-        b = subprocess.run(["cmake", "--build", build, "--target", "test_signing", "test_signing_wb", "test_round_msg", "test_bip341", "test_bip327"],
+        b = subprocess.run(["cmake", "--build", build, "--target", "test_signing", "test_signing_wb", "test_round_msg", "test_bip341", "test_bip327", "test_c7_audit"],
                            capture_output=True, timeout=600)
         if b.returncode != 0:
             return "no-compile", ""
         try:
             env = dict(os.environ, GZ_STOP_ON_FAIL="1")
             # the standards' vectors and the white-box guards first (seconds), then the whole suite
-            for exe, a in (("test_bip341", []), ("test_bip327", []), ("test_round_msg", []), ("test_signing_wb", []), ("test_signing", args)):
+            for exe, a in (("test_bip341", []), ("test_bip327", []), ("test_round_msg", []), ("test_signing_wb", []), ("test_signing", args), ("test_c7_audit", [])):
                 t = subprocess.run([os.path.join(build, exe)] + a, capture_output=True, timeout=timeout, env=env)
                 if t.returncode != 0:
                     fails = sorted(set(re.findall(r"FAIL \S+/(\w+\.[ch]:\d+)", t.stdout.decode(errors="replace"))))
@@ -187,6 +287,7 @@ def main():
         else: builds.append(a)
     if mode == "rules":
         variants, args, timeout = rule_variants(src), [], 5400
+        if names is not None: variants = [v for v in variants if v[0] in names]
     else:
         variants, args, timeout = mutant_variants(src, only), [], 5400   # the full suite, stopping at the first failing section
         if names is not None: variants = [v for v in variants if v[0] in names]
@@ -216,6 +317,10 @@ def main():
     print("SUMMARY %s: %s in %.0f s" % (mode, counts, time.time() - start))
     for name, (k, _) in sorted(results):
         if k in ("survived", "marker-missing"): print("SURVIVOR" if k == "survived" else "MISSING", name)
+    # A rule whose marker or text no longer matches the code is not checked at all: never a quiet pass.
+    if counts.get("marker-missing"):
+        print("FAIL: %d rule(s) whose marker or text no longer matches the code" % counts["marker-missing"])
+        sys.exit(1)
 
 
 if __name__ == "__main__":

@@ -214,15 +214,21 @@ int gz_sign_tx_output(const gz_sign_tx_t *tx, uint32_t vout, uint64_t *amount, c
     }
 }
 
-int gz_sign_tx_find_output(const uint8_t *p, size_t len, uint32_t vout, uint64_t *amount, const uint8_t **script, size_t *script_len)
+/* One reader of a transaction without witnesses, for both uses (review B of #122, L3): output
+ * `vout` (when `amount` is given) and the first `max` input outpoints (when `ins` is given; their
+ * count in *n_ins). 1 if it parses whole (and output `vout` exists, when asked for). */
+static int tx_scan(const uint8_t *p, size_t len, uint32_t vout, uint64_t *amount, const uint8_t **script, size_t *script_len,
+                   uint8_t (*ins)[36], int max, int *n_ins)
 {
     size_t at = 4;
     uint64_t n, v, k;
     int found = 0;
+    if (n_ins) *n_ins = 0;
     if (len < 10 || len > 100000 || p[4] == 0) return 0;          /* no witness (messages.md 7.2 record 18) */
     if (!varint(p, len, &at, &n) || n == 0 || n > len) return 0;
     for (k = 0; k < n; k++) {
         if (len - at < 36) return 0;
+        if (ins && n_ins && *n_ins < max) memcpy(ins[(*n_ins)++], p + at, 36);
         at += 36;
         if (!varint(p, len, &at, &v) || v > len - at) return 0;
         at += (size_t)v;
@@ -236,10 +242,29 @@ int gz_sign_tx_find_output(const uint8_t *p, size_t len, uint32_t vout, uint64_t
         for (int b = 0; b < 8; b++) a |= (uint64_t)p[at + (size_t)b] << (8 * b);
         at += 8;
         if (!varint(p, len, &at, &v) || v > len - at) return 0;
-        if (k == vout) { *amount = a; *script = p + at; *script_len = (size_t)v; found = 1; }
+        if (amount && k == vout) { *amount = a; *script = p + at; *script_len = (size_t)v; found = 1; }
         at += (size_t)v;
     }
-    return found && len - at == 4;
+    return (found || !amount) && len - at == 4;
+}
+
+int gz_sign_tx_find_output(const uint8_t *p, size_t len, uint32_t vout, uint64_t *amount, const uint8_t **script, size_t *script_len)
+{
+    return amount && script && script_len && tx_scan(p, len, vout, amount, script, script_len, NULL, 0, NULL);
+}
+
+int gz_sign_tx_inputs(const uint8_t *p, size_t len, uint8_t (*ins)[36], int max)
+{
+    int n = 0;
+    return tx_scan(p, len, 0, NULL, NULL, NULL, ins, max, &n) ? n : -1;
+}
+
+long gz_sign_tx_n_inputs(const uint8_t *p, size_t len)
+{
+    size_t at = 4;
+    uint64_t n;
+    if (!tx_scan(p, len, 0, NULL, NULL, NULL, NULL, 0, NULL) || !varint(p, len, &at, &n)) return -1;
+    return (long)n;   /* at most len: tx_scan checked it */
 }
 
 void gz_sign_txid(const uint8_t *tx, size_t len, uint8_t out[32])

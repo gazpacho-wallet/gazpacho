@@ -14,9 +14,25 @@ async function start(info, args) {
   allow(info, fake);
 }
 
+// Under at_join (14.3), the default, joining ready carries the passphrase.
+async function joinClick(page) {
+  await page.waitForTimeout(1100); // one passphrase attempt a second (4.3)
+  await page.locator('#join').click();
+  await page.locator('dialog').getByLabel('Password', { exact: true }).fill(PASS);
+  await page.locator('dialog').getByRole('button', { name: 'Join', exact: true }).click();
+}
+
+// "I am ready" asks for the passphrase in a dialog (14.3 interface rule 2).
+async function readyAgain(page) {
+  await page.locator('#ready-toggle').click();
+  await page.waitForTimeout(1100);
+  await page.locator('dialog').getByLabel('Password', { exact: true }).fill(PASS);
+  await page.locator('dialog').getByRole('button', { name: 'Mark ready' }).click();
+}
+
 async function join(page) {
   await page.goto(fake.url + '#/lobby/lob_7k2q');
-  await page.locator('#join').click();
+  await joinClick(page);
   await expect(page.locator('#lobby')).toHaveAttribute('data-seat', 'ready');
 }
 
@@ -59,7 +75,7 @@ test('find a host by its address, read the terms and the fit, join, wait, sign, 
   await expect(page.locator('.sealed input, .sealed button')).toHaveCount(0);
   await expect(page.locator('table.fit caption')).toContainText('Fits your conditions');
   await expect(page.locator('#review')).toContainText('Joining is your consent.');
-  await page.locator('#join').click();
+  await joinClick(page);
   await expect(page.locator('#lobby')).toHaveAttribute('data-seat', 'ready');
   await expect(page.locator('#seat-line')).toContainText('You are counted.');
   await expect(page.locator('#counts')).toContainText('30 ready of 50');
@@ -70,7 +86,7 @@ test('find a host by its address, read the terms and the fit, join, wait, sign, 
   await page.locator('#ready-toggle').click();
   await expect(page.locator('#lobby')).toHaveAttribute('data-seat', 'joined_not_ready');
   await expect(page.locator('#doing')).toContainText('In a lobby, not ready.');
-  await page.locator('#ready-toggle').click();
+  await readyAgain(page);
   await expect(page.locator('#lobby')).toHaveAttribute('data-seat', 'ready');
 
   // the start, live, with no click: ready check, the signing moment, funding, live
@@ -162,7 +178,7 @@ test('signing that did not finish is never called "nothing was signed"', async (
   await expect(page.locator('#leave')).toHaveCount(0);
 });
 
-test('conditions: the live fit line, tightening leaves a lobby, loosening asks for the passphrase; several lobbies at once', async ({ page }, info) => {
+test('conditions: the live fit line, tightening leaves a lobby, loosening asks for the password; several lobbies at once', async ({ page }, info) => {
   await start(info, ['--fresh-ms', '500']);
   await signIn(page, fake);
   await join(page);
@@ -185,8 +201,13 @@ test('conditions: the live fit line, tightening leaves a lobby, loosening asks f
   await expect(page.locator('#fitline')).toContainText('2 of 2 lobbies');
   await page.waitForTimeout(600);
   await page.locator('#save-conditions').click();
+  // before anything is sent, what this change loosens is shown and confirmed (13.2)
+  const loosen = page.locator('dialog').filter({ has: page.locator('#loosen-confirm') });
+  await expect(loosen).toContainText('This loosens: joining fee, at most.');
+  await loosen.getByRole('button', { name: 'Loosen and save' }).click();
   const dlg = page.locator('dialog');
-  await dlg.getByLabel('Wallet passphrase').fill(PASS);
+  await expect(dlg).toContainText('This loosens: joining fee, at most.');   // next to the passphrase box
+  await dlg.getByLabel('Password', { exact: true }).fill(PASS);
   await dlg.getByRole('button', { name: 'Continue' }).click();
   await expect(dlg).toHaveCount(0);
   await expect(page.getByLabel('Joining fee, at most')).toHaveValue('5000');
@@ -198,7 +219,7 @@ test('conditions: the live fit line, tightening leaves a lobby, loosening asks f
 
   // both lobbies fit now: join both
   await page.goto(fake.url + '#/lobby/lob_b19d');
-  await page.locator('#join').click();
+  await joinClick(page);
   await expect(page.locator('#lobby')).toHaveAttribute('data-seat', 'ready');
   await join(page);
   await page.goto(fake.url + '#/');
@@ -211,11 +232,32 @@ test('conditions: the live fit line, tightening leaves a lobby, loosening asks f
   await expect(page.locator('#toasts')).toContainText('Paused. Gazpacho left');
   await expect(page.locator('#doing')).toContainText('Paused.');
   await page.goto(fake.url + '#/lobby/lob_7k2q');
-  await page.locator('#join').click();
+  await joinClick(page);
   await expect(page.locator('#review [data-code="paused"]')).toBeVisible();
 });
 
-test('host a lobby: terms with a live preview, open with the passphrase, seats, a member seen to refuse, start, funding by itself, live', async ({ page }, info) => {
+test('conditions: a loosening whose list changed at saving is shown again, and only the shown list is sent', async ({ page }, info) => {
+  // the fake's second preview on loosens max_fee_ppm too (gz-api-fake --loosen-extra-after 2):
+  // the save-time preview then differs from the one on screen (local-api.md 13.2)
+  await start(info, ['--loosen-extra-after', '2']);
+  await signIn(page, fake);
+  await page.goto(fake.url + '#/conditions');
+  const puts = [];
+  page.on('request', (r) => { if (r.method() === 'PUT' && r.url().endsWith('/api/v1/conditions')) puts.push(JSON.parse(r.postData())); });
+  await page.getByLabel('Joining fee, at most').fill('5000');
+  await expect(page.locator('#cond-warn')).toContainText('This loosens: joining fee, at most.');    // on screen
+  await page.locator('#save-conditions').click();
+  const loosen = page.locator('dialog').filter({ has: page.locator('#loosen-confirm') });
+  await expect(loosen).toContainText('What this saves loosens has changed');
+  await expect(loosen).toContainText('This loosens: joining fee, at most, payment fee, share, at most.');
+  expect(puts).toHaveLength(0);                                                                 // nothing sent before the person says yes
+  await loosen.getByRole('button', { name: 'Loosen and save' }).click();
+  await expect(page.locator('#toasts')).toContainText('Saved');
+  expect(puts).toHaveLength(1);
+  expect(puts[0].confirm_loosens).toEqual(['max_joining_fee_sat', 'max_fee_ppm']);                 // exactly the list shown
+});
+
+test('host a lobby: terms with a live preview, open with the password, seats, a member seen to refuse, start, funding by itself, live', async ({ page }, info) => {
   await start(info);
   await signIn(page, fake);
   await page.goto(fake.url + '#/host');
@@ -236,11 +278,11 @@ test('host a lobby: terms with a live preview, open with the passphrase, seats, 
   const dlg = page.locator('dialog');
   await expect(dlg).toContainText('Opening sets aside 3,000,000 sats');
   await expect(dlg).toContainText('publishes the funding by itself');
-  await dlg.getByLabel('Wallet passphrase').fill('not the passphrase at all');
+  await dlg.getByLabel('Password', { exact: true }).fill('not the passphrase at all');
   await dlg.getByRole('button', { name: 'Sign and open' }).click();
   await expect(dlg.locator('[data-code="wrong_passphrase"]')).toBeVisible();
   await page.waitForTimeout(1100);
-  await dlg.getByLabel('Wallet passphrase').fill(PASS);
+  await dlg.getByLabel('Password', { exact: true }).fill(PASS);
   await dlg.getByRole('button', { name: 'Sign and open' }).click();
 
   await expect(page.locator('#host-lobby')).toHaveAttribute('data-stage', 'open');
@@ -311,7 +353,7 @@ test('a hosted lobby can be cancelled before signing; the coins set aside are fr
   await expect(page.locator('#open-lobby')).toBeEnabled();
   await page.waitForTimeout(1100);
   await page.locator('#open-lobby').click();
-  await page.locator('dialog').getByLabel('Wallet passphrase').fill(PASS);
+  await page.locator('dialog').getByLabel('Password', { exact: true }).fill(PASS);
   await page.locator('dialog').getByRole('button', { name: 'Sign and open' }).click();
   await expect(page.locator('#host-funding')).toContainText('3,000,000 sats');
   await page.locator('#cancel').click();
@@ -326,11 +368,11 @@ test('node busy: the page says so, and the retry is the same request, done once'
   await signIn(page, fake);
   await page.goto(fake.url + '#/lobby/lob_7k2q');
   await fake.cmd('hold forever'); // the save is never confirmed: the server answers 503 node_busy
-  await page.locator('#join').click();
+  await joinClick(page);
   await expect(page.locator('#review [data-code="node_busy"]')).toContainText('still saving your last request');
   const first = page.gzRequests.length;
   await fake.cmd('release');
-  await page.locator('#join').click();
+  await page.locator('#join').click(); // the same request id, no passphrase: a replay may omit it (7.4)
   await expect(page.locator('#lobby')).toHaveAttribute('data-seat', 'ready');
   expect(page.gzRequests.length).toBeGreaterThan(first);
 });
@@ -348,7 +390,7 @@ test('the chain view in doubt: at risk on every screen, figures marked old, join
   await expect(page.locator('#chips')).toContainText('Watching: nothing to watch');
   await page.goto(fake.url + '#/lobby/lob_7k2q');
   await expect(page.locator('#alerts .alertbar[data-code="chain_disagree"]')).toBeVisible();
-  await page.locator('#join').click();
+  await joinClick(page);
   await expect(page.locator('#review [data-code="chain_in_doubt"]')).toBeVisible();
   await fake.cmd('chain one_source');
   await expect(page.locator('#alerts .alertbar[data-code="chain_one_source"]')).toContainText('Only one chain server answers.');
@@ -404,9 +446,9 @@ test('M1: a refusal on a list and a range shows both values: at join, at the che
   await signIn(page, fake);
   await fake.cmd('join-refuse-list');
   await page.goto(fake.url + '#/lobby/lob_7k2q');
-  await page.locator('#join').click();
+  await joinClick(page);
   await expect(page.locator('#join-msg [data-code="conditions_not_met"]')).toContainText(LIST_WANT);
-  await page.locator('#join').click();
+  await joinClick(page);
   await expect(page.locator('#lobby')).toHaveAttribute('data-seat', 'ready');
   await fake.cmd('member-refuse-list');
   await fake.cmd('step');
@@ -444,7 +486,7 @@ test('L4b: a request kept after node busy is never sent again with a different b
   await fake.cmd('hold off');
   await fake.cmd('chain lagging'); // an event: the screen is drawn again, now "not ready"
   await expect(page.locator('#lobby')).toHaveAttribute('data-seat', 'joined_not_ready');
-  await page.locator('#ready-toggle').click(); // "I am ready": a request of its own
+  await readyAgain(page); // "I am ready": a request of its own
   await expect(page.locator('#lobby')).toHaveAttribute('data-seat', 'ready');
   await expect(page.locator('[data-code="request_id_reused"]')).toHaveCount(0);
 });
@@ -454,7 +496,7 @@ test('L6: a held call waits for its save under the default limits (held_ms is 30
   await signIn(page, fake);
   await page.goto(fake.url + '#/lobby/lob_7k2q');
   await fake.cmd('hold on');
-  await page.locator('#join').click();
+  await joinClick(page);
   await page.waitForTimeout(4000);
   await expect(page.locator('#join-msg [data-code]')).toHaveCount(0);
   await expect(page.locator('#join')).toBeDisabled();
@@ -486,7 +528,7 @@ test('L2: the 24 words shown from Settings stay through a dropped and resumed st
     await page.goto(base + '/#/settings/words');
     await page.getByRole('button', { name: 'Show the 24 words' }).click();
     await page.waitForTimeout(1100); // one passphrase attempt a second (4.3)
-    await page.locator('dialog').getByLabel('Wallet passphrase').fill(PASS);
+    await page.locator('dialog').getByLabel('Password', { exact: true }).fill(PASS);
     await page.locator('dialog').getByRole('button', { name: 'Show the words' }).click();
     await page.getByRole('button', { name: 'Show the words' }).click();
     await expect(page.locator('ol.words li')).toHaveCount(24);
@@ -509,11 +551,11 @@ test('M17: the retry after node busy carries the same request id, and acts once'
   page.on('request', (r) => { if (r.url().endsWith('/join')) ids.push(JSON.parse(r.postData()).request_id); });
   await page.goto(fake.url + '#/lobby/lob_7k2q');
   await fake.cmd('hold forever');
-  await page.locator('#join').click();
+  await joinClick(page);
   await expect(page.locator('#join-msg [data-code="node_busy"]')).toBeVisible();
   await fake.cmd('release');
   await fake.cmd('hold off');
-  await page.locator('#join').click();
+  await page.locator('#join').click(); // the same request id, no passphrase: a replay may omit it (7.4)
   await expect(page.locator('#lobby')).toHaveAttribute('data-seat', 'ready');
   expect(ids).toHaveLength(2);
   expect(ids[1]).toBe(ids[0]);

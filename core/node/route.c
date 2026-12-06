@@ -197,6 +197,7 @@ static rt_t route_lobby(const gz_node_t *c, int conn, const gz_link_t *link, uin
         if (kind == GZ_MSG_KIND_HELLO && (s = gz_ls_ended_find(c, scope)) >= 0) return mk(RT_ENDED_HELLO, s, -1, 0);
         return kind == GZ_MSG_KIND_HELLO ? mk(RT_UNKNOWN_HELLO, -1, -1, 0) : mk(RT_DROP, -1, -1, DROP_NO_SLOT);
     }
+    if (gz_dq_link(c, link)) return mk(RT_DISCOVERY, -1, -1, 0); /* a query's link: only its answer comes there */
     if (zero) return mk(RT_DROP, -1, -1, DROP_SCOPE_ZERO);
     s = gz_route_slot_by_scope(c, scope);
     if (s < 0) return mk(RT_DROP, -1, -1, DROP_NO_SLOT);
@@ -209,10 +210,15 @@ static rt_t route_round(const gz_node_t *c, const gz_link_t *link, const uint8_t
 {
     int s;
     if (all_zero(scope, 32)) return mk(RT_DROP, -1, -1, DROP_SCOPE_ZERO);
-    /* (P4.3: first, any round the signing engine holds under the scope,
-     * resolved rounds included, with its link from the saved round.) */
     s = gz_route_slot_by_scope(c, scope);
-    if (s < 0 || !c->slots[s].round_ok) return mk(RT_DROP, -1, -1, DROP_NO_SLOT);
+    /* First, any round the signing engine holds under the scope, resolved
+     * rounds included (H12, 2.4): the engine takes a message only on the
+     * round's own link, from the saved round (section 4, 13). */
+    if (c->sign_on && gz_sign_holds_scope(c->sign, scope) && (s < 0 || c->cfg.host)) return mk(RT_SIGNING, s, -1, 0);   /* RULE-NODE:ROUTE_HELD */
+    if (s < 0 || !c->slots[s].round_ok) {
+        if (c->sign_on && gz_sign_holds_scope(c->sign, scope)) return mk(RT_SIGNING, s, -1, 0);
+        return mk(RT_DROP, -1, -1, DROP_NO_SLOT);
+    }
     if (!c->cfg.host) {
         gz_link_t l;
         if (!gz_route_slot_link(c, s, &l) || !np_same_link(&l, link)) return mk(RT_REFUSE, -1, -1, DROP_LINK);

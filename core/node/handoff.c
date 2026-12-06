@@ -12,8 +12,8 @@
  * engine it targets has returned. When the bracket closes, postprocess():
  *   - rewrites the timer ids of each engine (timers.c) and refuses an id at
  *     or above 2^32 (GZ_ERR_BUG);
- *   - refuses a BROADCAST from any engine but funding (GZ_ERR_BUG);
- *   - keeps the watch registry and drops repeated watches (watches.c);
+ *   - refuses a BROADCAST or BROADCAST_PACKAGE from any engine but funding (GZ_ERR_BUG);
+ *   - keeps the watch registry and raises a repeated watch to the largest depth (watches.c);
  *   - notes the seats a slot's engine marks (SET_SEATED), and seats or
  *     unseats the key's connection (nodepart.c);
  *   - refuses a SEND of the reserved kind 0xffff (GZ_ERR_BUG: action.h);
@@ -38,6 +38,8 @@ uint16_t gz_c_area(const gz_node_t *c, int eng)
 {
     (void)c;
     if (eng == ENG_NODE) return (uint16_t)GZ_AREA_NODE;
+    if (eng == ENG_SIGN) return (uint16_t)GZ_AREA_ROUND;
+    if (eng == ENG_FUNDING) return (uint16_t)GZ_AREA_FUNDING;
     if (eng >= ENG_SLOT0 && eng < ENG_N && c->slots[eng - ENG_SLOT0].kind == SLOT_KIND_LOBBY)
         return (uint16_t)GZ_AREA_LOBBY;
 #ifdef GZ_TEST_KINDS
@@ -59,6 +61,16 @@ static const gz_engine_ops_t *ops_of(const gz_node_t *c, int eng, void **inst)
     (void)c;
     (void)eng;
     *inst = NULL;
+    if (eng == ENG_SIGN) {
+        if (!c->sign_on) return NULL;
+        *inst = (void *)c;
+        return gz_sg_ops();
+    }
+    if (eng == ENG_FUNDING) {
+        if (!c->fund_on) return NULL;
+        *inst = (void *)c;
+        return gz_fd_ops();
+    }
     if (eng >= ENG_SLOT0 && eng < ENG_N && c->slots[eng - ENG_SLOT0].kind == SLOT_KIND_LOBBY) {
         *inst = (void *)&((gz_node_t *)c)->slots[eng - ENG_SLOT0];
         return gz_ls_ops();
@@ -153,6 +165,12 @@ static gz_status_t run_deferred(gz_node_t *c, gz_action_list_t *out)
 static gz_status_t bracket_end(gz_node_t *c, gz_action_list_t *out)
 {
     gz_status_t st = run_deferred(c, out);
+    /* A watch-budget drop is archived in its own signing or funding bracket (gz_sg_after). One still waiting here
+     * would be saved in a later batch, apart from the drop: fail closed (review B of #141, round 3, R3-2). */
+    if (st == GZ_OK && c->fd_arch_n) {
+        c->fd_arch_n = 0;
+        st = gz_c_bug(c, ENG_NODE);
+    }
     if (st == GZ_OK) st = gz_c_postprocess(c, c->bracket_from, c->bracket_handoff, out);
     c->bracket_on = 0;
     return st;
@@ -172,9 +190,12 @@ gz_status_t gz_c_bracket(gz_node_t *c, int eng, const gz_event_t *ev, gz_action_
     c->bracket_top = eng;
     c->bracket_from = out->count;
     c->n_deferred = 0;
+    c->sg_touched = 0;
     gz_status_t st = call(c, eng, OP_HANDLE, ev, 0, out, NULL);
-    /* After a lobby's step: its gates, its log line, its end (lobbyslot.c). */
+    /* After a lobby's step: its gates, its log line, its end (lobbyslot.c);
+     * after the signing engine's, the same for each lobby an outcome reached. */
     if (st == GZ_OK && eng >= ENG_SLOT0) st = gz_ls_after(c, eng - ENG_SLOT0, out);
+    if (st == GZ_OK && (eng == ENG_SIGN || eng == ENG_FUNDING)) st = gz_sg_after(c, out);
     if (st != GZ_OK) {
         c->bracket_on = 0;
         return st;
@@ -192,8 +213,10 @@ gz_status_t gz_c_resume(gz_node_t *c, int eng, gz_action_list_t *out, int *more)
     c->bracket_top = eng;
     c->bracket_from = out->count;
     c->n_deferred = 0;
+    c->sg_touched = 0;
     gz_status_t st = call(c, eng, OP_RESUME, NULL, 0, out, more);
     if (st == GZ_OK && eng >= ENG_SLOT0) st = gz_ls_after(c, eng - ENG_SLOT0, out);
+    if (st == GZ_OK && (eng == ENG_SIGN || eng == ENG_FUNDING)) st = gz_sg_after(c, out);
     if (st != GZ_OK) {
         c->bracket_on = 0;
         return st;
@@ -373,12 +396,12 @@ gz_status_t gz_c_postprocess(gz_node_t *c, size_t from, int merge_all, gz_action
                                                          a->kind == GZ_ACTION_SET_TIMER))
                     return gz_c_bug(c, eng); /* over its timer budget (7.1) */
             }
-        } else if (a->kind == GZ_ACTION_BROADCAST) {
+        } else if (a->kind == GZ_ACTION_BROADCAST || a->kind == GZ_ACTION_BROADCAST_PACKAGE) {
             if (gz_c_area(c, eng) != GZ_AREA_FUNDING) return gz_c_bug(c, eng); /* 14.2, A11 */
         } else if (a->kind == GZ_ACTION_WATCH_TX || a->kind == GZ_ACTION_WATCH_OUTPOINT) {
-            int keep = gz_watch_note(c, a, eng);
-            if (keep < 0) return gz_c_bug(c, eng);
-            if (!keep) {
+            if (gz_watch_note(c, a, eng) < 0) return gz_c_bug(c, eng);   /* every request issued (7.2) */
+        } else if (a->kind == GZ_ACTION_UNWATCH) {
+            if (!gz_watch_unnote(c, a, eng)) {
                 drop_action(c, out, i);
                 continue;
             }

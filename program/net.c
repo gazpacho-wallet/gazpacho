@@ -143,32 +143,32 @@ static int ours(const gzp_net_t *n, const uint8_t key[33])
 
 int gzp_net_key(const gzp_net_t *n, uint32_t epoch, uint32_t index, uint8_t sec[32], uint8_t pub[33])
 {
-    static const char tag[] = "gazpacho stand-in lobby key";
-    uint8_t buf[sizeof tag + 40], s[32];
-    unsigned int dn = 0;
+    uint8_t s[32];
     secp256k1_pubkey pk;
     size_t len = 33;
     int ok;
-    if (index == 0 || n->single_key) {
+    if (sec) OPENSSL_cleanse(sec, 32);
+    if (pub) memset(pub, 0, 33);
+    if (n->single_key || index == GZP_NET_KEY_STATIC) {
         memcpy(s, n->cfg.static_key, 32);
     } else {
-        memcpy(buf, tag, sizeof tag);
-        memcpy(buf + sizeof tag, n->cfg.static_key, 32);
-        buf[sizeof tag + 32] = (uint8_t)(epoch >> 24);
-        buf[sizeof tag + 33] = (uint8_t)(epoch >> 16);
-        buf[sizeof tag + 34] = (uint8_t)(epoch >> 8);
-        buf[sizeof tag + 35] = (uint8_t)epoch;
-        buf[sizeof tag + 36] = (uint8_t)(index >> 24);
-        buf[sizeof tag + 37] = (uint8_t)(index >> 16);
-        buf[sizeof tag + 38] = (uint8_t)(index >> 8);
-        buf[sizeof tag + 39] = (uint8_t)index;
-        ok = EVP_Digest(buf, sizeof buf, s, &dn, EVP_sha256(), NULL) && dn == 32;
-        OPENSSL_cleanse(buf, sizeof buf);
-        if (!ok) return 0;
+#ifdef GZP_TEST_BUILD
+        /* Every key derived under an epoch, secret or public alone, for the signing hook, a signature or a
+         * CONNECT (review A of #115, M3): a test sees whether anything was derived under an old epoch. */
+        if (n->log_keys)
+            gzp_log("key-secret epoch=%08x index=%u use=%s", (unsigned)epoch, (unsigned)index, sec ? "secret" : "pub");
+#endif
+        /* The key port derives it (keys.md 3: the current epoch only). */
+        ok = n->key_fn && n->key_fn(n->key_ctx, epoch, index, s, NULL) == 1;
+        if (!ok) {
+            OPENSSL_cleanse(s, sizeof s);
+            return 0;
+        }
     }
     ok = secp256k1_ec_seckey_verify(n->secp, s) && secp256k1_ec_pubkey_create(n->secp, &pk, s);
     if (ok && pub) ok = secp256k1_ec_pubkey_serialize(n->secp, pub, &len, &pk, SECP256K1_EC_COMPRESSED) && len == 33;
     if (ok && sec) memcpy(sec, s, 32);
+    if (!ok && pub) memset(pub, 0, 33);
     OPENSSL_cleanse(s, sizeof s);
     return ok;
 }
@@ -177,10 +177,14 @@ int gzp_net_sign(const gzp_net_t *n, uint32_t epoch, uint32_t index, const uint8
 {
     uint8_t s[32];
     secp256k1_keypair kp;
-    int ok = gzp_net_key(n, epoch, index, s, NULL) && secp256k1_keypair_create(n->secp, &kp, s) &&
-             secp256k1_schnorrsig_sign32(n->secp, sig, msg, &kp, NULL);
+    uint8_t aux[32];
+    int ok;
+    gzp_os_random(aux, sizeof aux);   /* K20: fresh aux randomness in every signature */
+    ok = gzp_net_key(n, epoch, index, s, NULL) && secp256k1_keypair_create(n->secp, &kp, s) &&
+         secp256k1_schnorrsig_sign32(n->secp, sig, msg, &kp, aux);
     OPENSSL_cleanse(s, sizeof s);
     OPENSSL_cleanse(&kp, sizeof kp);
+    OPENSSL_cleanse(aux, sizeof aux);
     return ok;
 }
 
@@ -250,6 +254,8 @@ int gzp_net_connect(gzp_net_t *n, const uint8_t host_key[33], const uint8_t *add
     long port;
     int i, free_i = -1;
     gzp_target_t *t;
+    /* A lobby key only: an index of 2^31 or more (GZP_NET_KEY_STATIC above all) is no lobby's. */
+    if (key_index >= 0x80000000u) return connect_failed(n, host_key, "no-key");
     if (address_len == 0 || address_len >= sizeof buf) return connect_failed(n, host_key, "bad-address");
     memcpy(buf, address, address_len);
     buf[address_len] = 0;
@@ -461,6 +467,7 @@ static void handle(gzp_net_t *n, const gz_peer_event_t *ev, uint64_t now)
             break;
         }
         if (n->drop_kind && ev->kind == n->drop_kind) {
+            n->test_drops++;
             gzp_log("test-drop kind=%u peer=%016llx", (unsigned)ev->kind, (unsigned long long)c->peer_id);
             break;
         }
@@ -624,6 +631,33 @@ int gzp_net_reset(gzp_net_t *n)
     n->open = 0;
     n->queued_total = 0;
     n->peers = gz_peers_new(&n->cfg);
+    return n->peers ? 0 : -1;
+}
+
+void gzp_net_forget_key(gzp_net_t *n)
+{
+    gz_peers_free(n->peers); /* its copy of the configuration, the key in it, is wiped */
+    n->peers = NULL;
+    OPENSSL_cleanse(n->cfg.static_key, sizeof n->cfg.static_key);
+}
+
+int gzp_net_key_is_zero(const gzp_net_t *n)
+{
+    unsigned char acc = 0;
+    for (size_t i = 0; i < sizeof n->cfg.static_key; i++) acc |= n->cfg.static_key[i];
+    return acc == 0;
+}
+
+int gzp_net_rekey(gzp_net_t *n, const uint8_t priv[32])
+{
+    secp256k1_pubkey pk;
+    uint8_t pub[33];
+    size_t len = sizeof pub;
+    if (!secp256k1_ec_pubkey_create(n->secp, &pk, priv) ||
+        !secp256k1_ec_pubkey_serialize(n->secp, pub, &len, &pk, SECP256K1_EC_COMPRESSED) || memcmp(pub, n->pub, 33) != 0)
+        return -1; /* another wallet's key: this transport's identity is n->pub */
+    memcpy(n->cfg.static_key, priv, 32);
+    if (!n->peers) n->peers = gz_peers_new(&n->cfg);
     return n->peers ? 0 : -1;
 }
 

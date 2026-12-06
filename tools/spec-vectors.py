@@ -385,9 +385,11 @@ show("current v3", cur_out)
 # --------------------------------------------- the ready message --------------
 KIND_READY = 22
 binding = tagged_hash("gazpacho/bind", outer_digest + compressed(mem_factory_sk) + compressed(mem_contrib_sk))
-binding_sig = schnorr_sign(binding, mem_factory_sk, AUX)
+# messages.md 6.4 (BD, option c): the factory key signs no binding; the
+# contribution key's binding signature and the factory key travel in `ready`.
 binding_sig_c = schnorr_sign(binding, mem_contrib_sk, AUX)
-ready_body = tlv([(2, outer_digest), (4, u32(1)), (6, cur1_digest)])
+ready_body = tlv([(2, outer_digest), (4, u32(1)), (6, cur1_digest),
+                  (12, compressed(mem_factory_sk)), (14, binding_sig_c)])
 header = MAGIC + u16(KIND_READY) + outer_digest
 msg_hash = tagged_hash("gazpacho/msg", header + ready_body)
 ready_sig = schnorr_sign(msg_hash, mem_contrib_sk, AUX)
@@ -396,13 +398,27 @@ wire = u16(custom_type) + ready_env
 adapted = piggyback(ready_env[4:])   # the tag is dropped; TLV 0 carries the id
 print("\n== messages.md: vector M1, member 1 'ready' for T1 / T2, no ready check")
 print("binding = tagged_hash('gazpacho/bind', lobby_id||factory_key||contribution_key) =", binding.hex())
-print("bind_by_factory      =", binding_sig.hex())
 print("bind_by_contribution =", binding_sig_c.hex())
 print("signed hash = tagged_hash('gazpacho/msg', tag||kind||scope||records before 240) =", msg_hash.hex())
 show("Lightning message, native (52791, tag, kind, scope, records)", wire)
 print("\n== vector M3, the same message through the bLIP-56 adapter (same signature)")
 show("Lightning message, adapter (32800, submessage 4, TLV 0, TLV 1024)", adapted)
-assert MAGIC + adapted[2 + 2 + 34 + 4:] == ready_env
+# type, submessage, TLV 0 (34), TLV 1024's type (fd0400) and its BigSize length
+assert MAGIC + adapted[2 + 2 + 34 + 3 + len(bigsize(len(ready_env) - 4)):] == ready_env
+
+# --------------------------------------------- a cancel, reason 5 -------------
+# messages.md 6.10 and vector M4: the host could not fund the lobby by its
+# deadline (review B of #106, L-1). Signed by the host's long-term key.
+KIND_CANCEL = 34
+cancel_body = tlv([(2, u16(5))])
+cancel_header = MAGIC + u16(KIND_CANCEL) + outer_digest
+cancel_hash = tagged_hash("gazpacho/msg", cancel_header + cancel_body)
+cancel_sig = schnorr_sign(cancel_hash, host_sk, AUX)
+assert schnorr_verify(cancel_hash, xonly(host_sk), cancel_sig)
+cancel_env = cancel_header + cancel_body + tlv([(240, cancel_sig)])
+print("\n== messages.md: vector M4, the host's 'cancel' of T1's lobby, reason 5")
+print("signed hash =", cancel_hash.hex())
+show("Lightning message, native (52791, tag, kind, scope, records 2, 240)", u16(custom_type) + cancel_env)
 
 # --------------------------------------------- a part --------------------------
 inner = bytes(range(256)) * 300   # 76,800 bytes of test data as an inner body
@@ -2074,6 +2090,47 @@ print("  guard key KG =", KG[0].hex(), "(from the BIP 39 seed)")
 show("guard file", e_guard)
 _gp = unseal(KG, e_guard[41:], e_guard[:41])
 assert _gp == GUARD_PLAIN
+
+# ---------------------------------------------------- the start counter --------
+# Section 10.3 (contract-v2.md section 8, P9): starts.gzs, counter 6.
+KC = keys(SEED64, "start counter", chain)
+_sh = b"GZSTART1" + u8(1) + chain
+e_starts = _sh + sealed(KC, "start counter", u64(6), _sh)
+assert len(e_starts) == 89
+assert unseal(KC, e_starts[41:], _sh) == u64(6)
+print("\n== vector E9c, start counter starts.gzs: counter 6")
+print("  KC =", KC[0].hex(), "nonce key", KC[1].hex())
+print("  E9c starts.gzs =", e_starts.hex())
+show("start counter", e_starts)
+
+# ---------------------------------------------------- the change mark ----------
+# Section 10.4: change.gzm, the host wallet port's change mark, mark 7, no wide read
+# pending. The start counter's header under its own magic and key (neither opens
+# as the other); the sealed plaintext is u64 mark || u8 flags (bit 0: wide read pending).
+KM = keys(SEED64, "change mark", chain)
+_mh = b"GZCHMRK1" + u8(1) + chain
+e_mark = _mh + sealed(KM, "change mark", u64(7) + u8(0), _mh)
+assert len(e_mark) == 90
+assert unseal(KM, e_mark[41:], _mh) == u64(7) + u8(0)
+assert KM[0] != KC[0] and KM[1] != KC[1]
+print("\n== vector E9d, change mark change.gzm: mark 7, flags 0")
+print("  KM =", KM[0].hex(), "nonce key", KM[1].hex())
+print("  E9d change.gzm =", e_mark.hex())
+show("change mark", e_mark)
+
+# ---------------------------------------------------- the receive mark --------
+# Section 10.5: receive.gzm, the wallet's receive mark, mark 1 (set-up's), flags 0.
+# The change mark's layout under its own magic and key.
+KN = keys(SEED64, "receive mark", chain)
+_rh = b"GZRCMRK1" + u8(1) + chain
+e_rmark = _rh + sealed(KN, "receive mark", u64(1) + u8(0), _rh)
+assert len(e_rmark) == 90
+assert unseal(KN, e_rmark[41:], _rh) == u64(1) + u8(0)
+assert KN[0] != KM[0] and KN[0] != KC[0]
+print("\n== vector E9e, receive mark receive.gzm: mark 1, flags 0")
+print("  KN =", KN[0].hex(), "nonce key", KN[1].hex())
+print("  E9e receive.gzm =", e_rmark.hex())
+show("receive mark", e_rmark)
 
 # ---------------------------------------------------- the mark file -------------
 # Section 10.2, draft 3: append-only, one sealed 56-byte entry per anchored batch:

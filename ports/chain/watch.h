@@ -24,6 +24,7 @@ typedef struct gz_watch_config {
   size_t max_watches;
   uint32_t broadcast_attempts, broadcast_backoff_ms, broadcast_backoff_max_ms;
   uint32_t header_window, max_catchup, max_link;
+  bool report_synced; /* as in gz_chainw_config */
   uint64_t (*now_ms)(void *clock_ctx); /* required */
   void *clock_ctx;
   /* Optional. Asked between chain calls; true ends the pass at once, with no
@@ -52,6 +53,8 @@ void gz_watch_free(gz_watch *e);
 int gz_watch_tx(gz_watch *e, const uint8_t txid[GZ_HASH_LEN], uint32_t depth, unsigned flags);
 int gz_watch_outpoint(gz_watch *e, const uint8_t txid[GZ_HASH_LEN], uint32_t vout, uint32_t depth,
                       unsigned flags);
+/* The tag of a watch's latest setting (gz_chainw_watch_tag). */
+void gz_watch_tag(gz_watch *e, bool tx, const uint8_t txid[GZ_HASH_LEN], uint32_t vout, uint32_t tag);
 void gz_watch_drop_tx(gz_watch *e, const uint8_t txid[GZ_HASH_LEN]);
 void gz_watch_drop_outpoint(gz_watch *e, const uint8_t txid[GZ_HASH_LEN], uint32_t vout);
 void gz_watch_release(gz_watch *e, const uint8_t txid[GZ_HASH_LEN], uint32_t delay_ms);

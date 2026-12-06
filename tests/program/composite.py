@@ -46,6 +46,7 @@ import hashlib
 import os
 import shutil
 import struct
+import subprocess
 import sys
 import time
 
@@ -83,6 +84,18 @@ def append_batch(path, records):
     journal stand-in, under its newest incarnation and the next sequence, as
     an earlier program would have saved it (gzp_harness.parse_journal's
     format)."""
+    folder = os.path.dirname(path)
+    if not os.path.exists(path) and os.path.exists(os.path.join(folder, "journal.gzj")):
+        # The sealed journal: saved through the program (--test-append-batch).
+        from gzp_harness import LAST_TEST_EXE, unlock_args
+        with open(os.path.join(folder, "identity")) as fh:
+            role, network = fh.read().split()
+        hexs = "".join(struct.pack(">II", t, len(b)).hex() + b.hex() for t, b in records)
+        r = subprocess.run(unlock_args([LAST_TEST_EXE, "--data-dir", folder, "--role", role, "--network", network,
+                                        "--no-chain", "--no-interface", "--test-append-batch", hexs]),
+                           capture_output=True, text=True, timeout=120)
+        assert r.returncode == 0, r.stdout + r.stderr
+        return
     with open(path, "rb") as fh:
         data = fh.read()
     inc, seq, off = 0, 0, 16
@@ -231,9 +244,11 @@ def main():
         h.send(cmd(TE_WATCH, area(A), (12, txid), (14, struct.pack(">I", 1))))
         h.wait_for(r"command-result .*", start=hmark)
         time.sleep(0.5)
+        # Every request is a re-ask, at the largest depth asked so far (7.2;
+        # review of #104, N1 and L-4): depth 1, then 3, then A's repeat at 3.
         check(h.count(r"watch-tx txid=%s depth=1" % txid.hex(), start=hmark) == 1 and
-              h.count(r"watch-tx txid=%s depth=3" % txid.hex(), start=hmark) == 1,
-              "6: one watch, issued again only for the larger depth")
+              h.count(r"watch-tx txid=%s depth=3" % txid.hex(), start=hmark) == 2,
+              "6: one watch, each request issued again, never below the largest depth")
         h.send("chain-tx %s 2" % txid.hex())
         check(h.wait_for(r"test-chain area=0x7e57 .*conf=2", start=hmark, timeout=5) is not None and
               h.wait_for(r"test-chain area=0x7e58 .*conf=2", start=hmark, timeout=5) is not None,

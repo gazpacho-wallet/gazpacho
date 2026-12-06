@@ -86,8 +86,38 @@ typedef enum gz_chainw_kind {
   /* Blocks left the best chain. `height` is the lowest height whose block
    * changed, `disconnected` how many blocks were removed. Sent before the
    * new tip and before what the reorganisation did to each watch. */
-  GZ_CHAINW_REORG = 10
+  GZ_CHAINW_REORG = 10,
+  /* Only with `report_synced`: a watch set (or set again) has had its first
+   * answer, for the tip last reported, and what that answer found was told
+   * just before. `outpoint_watch` says which watch: `txid`, or
+   * `outpoint_txid` and `outpoint_vout`. Step P4.5. */
+  GZ_CHAINW_SYNCED = 11,
+  /* Only with `report_synced`: every watch held has had its answer for the
+   * tip last reported (`height`), and what the answers found was told
+   * before. Once per tip, after the first pass that answered all of them.
+   * Step P4.5 (integration B12). */
+  GZ_CHAINW_TIP_SYNCED = 12,
+  /* Only with `report_synced`: a watch that no pass can answer (`sources`:
+   * GZ_CHAIN_TOO_LARGE, a confirmation more than `max_link` below the tip).
+   * Told once, as that watch's answer, which TIP_SYNCED then counts; the
+   * watch is not asked about again until it is set again, so that it holds
+   * back neither TIP_SYNCED nor the sources of every other watch.
+   * `outpoint_watch` says which watch, as for SYNCED. Step P4.5 (review B of
+   * PR 56, second confirmation, G-1). */
+  GZ_CHAINW_WATCH_FAILED = 13,
+  /* Only with `report_synced`: a watch whose answer has been put off for
+   * GZ_CHAINW_DEFER_PASSES passes in a row (a confirmation still being
+   * linked to the checked chain, a spender gone between two questions, or
+   * an answer too large to fetch: `sources` GZ_CHAIN_TOO_LARGE, else OK).
+   * Told once; TIP_SYNCED then no longer waits for it. The watch is still
+   * asked at every pass, and its SYNCED follows its answer when it comes.
+   * `outpoint_watch` says which watch, as for SYNCED. Step P4.5 (review B of
+   * PR 56, third confirmation). */
+  GZ_CHAINW_WATCH_PENDING = 14
 } gz_chainw_kind;
+
+/* Passes in a row with a watch's answer put off before it is told pending. */
+#define GZ_CHAINW_DEFER_PASSES 2u
 
 typedef enum gz_chainw_outcome {
   GZ_CHAINW_ACCEPTED = 1,      /* a server took it */
@@ -148,6 +178,11 @@ typedef struct gz_chainw_event {
   bool reorg;
   bool replaced;
   bool in_mempool;
+  bool outpoint_watch; /* SYNCED: an outpoint watch, else a transaction watch */
+  /* SYNCED, WATCH_FAILED, WATCH_PENDING: the tag of the watch's latest
+   * setting (gz_chainw_watch_tx_tagged, gz_chainw_watch_outpoint_tagged), 0
+   * if none */
+  uint32_t tag;
   gz_chain_result sources;
   gz_chainw_broadcast_info broadcast;
 } gz_chainw_event;
@@ -204,9 +239,13 @@ typedef struct gz_chainw_config {
   /* Most block hashes ever kept, which bounds how far below the tip a
    * confirmation can be linked to the checked chain before it counts:
    * header_window..10,000,000. A confirmation further down is not told, and
-   * the sources say GZ_CHAIN_TOO_LARGE. 32 bytes each, held only while a
+   * the sources say GZ_CHAIN_TOO_LARGE; with `report_synced`, the watch is
+   * told failed instead (GZ_CHAINW_WATCH_FAILED). 32 bytes each, held only while a
    * confirmation that deep is being linked. */
   uint32_t max_link;
+  /* Report GZ_CHAINW_SYNCED for each watch once its first answer since it
+   * was set (or set again) has been told. Off by default. */
+  bool report_synced;
   /* The clock for every wait above: milliseconds, never going backwards.
    * NULL: the system's monotonic clock. */
   uint64_t (*now_ms)(void *clock_ctx);
@@ -282,6 +321,17 @@ GZ_CHAINW_MUST_CHECK int gz_chainw_watch_tx(gz_chainw *w, const uint8_t txid[GZ_
  */
 GZ_CHAINW_MUST_CHECK int gz_chainw_watch_outpoint(gz_chainw *w, const uint8_t txid[GZ_HASH_LEN], uint32_t vout,
                              uint32_t depth, unsigned flags);
+/* The same, with a tag (L9 of the review of #104): the watch's SYNCED,
+ * WATCH_FAILED and WATCH_PENDING events carry `tag` until it is set again.
+ * One request, as for an untagged watch (review A of #132, L1: a tag sent as
+ * a request of its own doubled every start's requests and filled small
+ * queues). A tag of 0 is no tag. */
+GZ_CHAINW_MUST_CHECK int gz_chainw_watch_tx_tagged(gz_chainw *w, const uint8_t txid[GZ_HASH_LEN], uint32_t depth,
+                                                   unsigned flags, uint32_t tag);
+GZ_CHAINW_MUST_CHECK int gz_chainw_watch_outpoint_tagged(gz_chainw *w, const uint8_t txid[GZ_HASH_LEN],
+                                                         uint32_t vout, uint32_t depth, unsigned flags,
+                                                         uint32_t tag);
+
 /* Drop a watch. No event follows for it, except those already queued.
  * Dropping a watch that is not set is not an error. */
 GZ_CHAINW_MUST_CHECK int gz_chainw_unwatch_tx(gz_chainw *w, const uint8_t txid[GZ_HASH_LEN]);

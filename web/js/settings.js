@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 /* Settings (the words, on-chain coins, watching, connections, lock and
    sign-out), Activity with its saved copies, and About.
-   Calls: GET /backup, GET /wallet, POST /wallet/address, GET /settings/connections,
+   Calls: GET /backup, GET /wallet, POST /wallet/address, POST /wallet/refresh, GET /settings/connections,
    POST /wallet/phrase/reveal, …/check-start, …/check, DELETE /session,
    POST /wallet/lock, POST /session/revoke-all, GET /activity, GET /activity/{id}. */
 (function () {
@@ -22,7 +22,7 @@
     var all = ui.button("Sign out everywhere", function () {
       var btn = this;
       ui.run(btn, msg, function () {
-        return api.act("POST", "/session/revoke-all", { confirm: "revoke_all" }, { why: "This signs out every window and cancels every code, so Gazpacho asks for your passphrase." })
+        return api.act("POST", "/session/revoke-all", { confirm: "revoke_all" }, { why: "This signs out every window and cancels every code, so Gazpacho asks for your password." })
           .then(function () { api.dropSession("you"); });
       });
     });
@@ -31,14 +31,14 @@
       ui.confirm({
         title: "Lock the wallet?", yes: "Lock", danger: true,
         body: h("div", {},
-          h("p", {}, "While locked, Gazpacho joins nothing, signs nothing and answers no host until you type your passphrase."),
+          h("p", {}, "While locked, Gazpacho joins nothing, signs nothing and answers no host until you type your password."),
           watch ? h("p", { id: "lock-warning" }, h("b", {}, "While locked, nobody watches your factories and nothing leaves in time. "), "Nothing of yours is inside them to take out; Gazpacho checks what happened when you unlock.") : null)
       }).then(function (yes) {
         var body = { confirm: "lock_wallet" };
         if (!yes) return;
         if (watch) body.confirm_locked = "nobody_watching";
         ui.run(lock, msg, function () {
-          return api.act("POST", "/wallet/lock", body, { why: "Locking while something needs watching is like going offline, so Gazpacho asks for your passphrase." }).then(function (r) {
+          return api.act("POST", "/wallet/lock", body, { why: "Locking while something needs watching is like going offline, so Gazpacho asks for your password." }).then(function (r) {
             if (r && r.wallet === "locked") { api.dropSession("locked"); return; }
             ui.toast("Your signatures are out, so the lock waits until signing ends.");
             gz.app.refreshStatus(false);
@@ -49,6 +49,45 @@
     return h("section", { class: "card", id: "session-box" }, h("h2", {}, "Sign out and lock"),
       h("p", {}, "Signing out closes this browser's session; the wallet stays unlocked and keeps working. Locking drops the wallet's key from memory: it then does nothing for you until you unlock it."),
       msg, ui.actions(out, all, lock));
+  }
+
+  /* GET/PUT /signing. A change takes effect at the next start (confirmation C1);
+     to auto only behind a fresh sign-in, with the echo (review H1). */
+  function signingBox(sg) {
+    var box = h("section", { class: "card", id: "signing-box" }), msg = h("div", { id: "signing-msg" });
+    function draw(g, saved) {
+      var list = h("div", { class: "choices", role: "radiogroup", "aria-label": "How Gazpacho signs in lobbies" }), want = g.pending || g.member_signing;
+      var save = h("button", { type: "button", class: "btn", id: "signing-save" }, "Save");
+      u.clear(box);
+      (g.available || ["at_join", "auto"]).forEach(function (v) {
+        var id = "signing-" + v, r = h("input", { type: "radio", name: "member_signing", id: id, value: v });
+        r.checked = v === want;
+        list.appendChild(h("div", { class: "choice" }, r, " ", h("label", { for: id }, W.known(W.signingNames, v)),
+          h("p", { class: "small mute" }, W.signing[v] || "")));
+      });
+      save.addEventListener("click", function () {
+        var pick = list.querySelector("input:checked"), v = pick ? pick.value : null, body;
+        if (!v || v === want) return;
+        body = { based_on_version: g.version, member_signing: v };
+        if (v === "auto") body.confirm_member_signing = "auto";
+        ui.run(save, msg, function () {
+          return api.act("PUT", "/signing", body, { why: "Letting Gazpacho sign by itself changes what it does for you, so it asks for your password again." })
+            .then(function (r) { draw(r, true); });
+        });
+      });
+      u.add(box, [h("h2", {}, "Signing in lobbies"),
+        h("p", { id: "signing-now" }, h("b", {}, "In force now: "), W.known(W.signingNames, g.member_signing) + "."),
+        g.pending ? h("p", { id: "signing-pending" }, h("b", {}, "From the next start: "), W.known(W.signingNames, g.pending) + ".") : null,
+        h("p", { class: "small" }, W.signing[g.member_signing] || ""),
+        list, msg, ui.actions(save)]);
+      if (saved) {
+        u.add(msg, ui.notice("ok", W.SIGNING_SAVED));
+        msg.setAttribute("data-keep", "");
+      }
+    }
+    if (!sg) return null;
+    draw(sg, false);
+    return box;
   }
 
   function chainBox(c) {
@@ -80,17 +119,26 @@
         });
       });
     });
+    var again = ui.button("Check again", function () {
+      var b = this;
+      ui.run(b, msg, function () {
+        return api.call("POST", "/wallet/refresh", {}).then(function () {
+          return new Promise(function (ok) { setTimeout(ok, 2000); });
+        }).then(function () { gz.app.redraw(); });
+      });
+    });
     return h("section", { class: "card", id: "onchain" }, h("h2", {}, "On chain"), ui.facts([
-      ["Free", u.sats(w.free_sat)], ["Not confirmed yet", u.sats(w.unconfirmed_sat)], ["Set aside for hosting", u.sats(w.set_aside_sat)],
+      ["Free", u.sats(w.free_sat)], ["Set aside for hosting", u.sats(w.set_aside_sat)],
       ["Coins", u.count((w.coins || []).length, "coin", "coins")]
     ]), w.chain_view === "in_doubt" ? ui.notice("warn", "These figures may be old.", "The chain view is in doubt, as of block " + u.number(w.as_of_height) + ".") : null,
-    addr, msg, ui.actions(btn));
+    addr, msg, ui.actions(btn, again));
   }
 
   gz.screens.settings = {
     title: "Settings", nav: "settings", topics: ["status", "chain", "settings", "wallet"],
     render: function () {
-      return Promise.all([api.get("/backup"), api.get("/wallet"), api.get("/settings/connections")]).then(function (r) {
+      return Promise.all([api.get("/backup"), api.get("/wallet"), api.get("/settings/connections"),
+        api.get("/signing").catch(function () { return null; })]).then(function (r) {
         var b = r[0].words || {}, s = gz.app.status || {}, wt = s.watching || {};
         return h("div", {},
           h("h1", {}, "Settings"),
@@ -101,9 +149,10 @@
           h("section", { class: "card", id: "watching" }, h("h2", {}, "Watching"),
             h("p", {}, h("b", {}, "Who watches: "), W.known(W.watching, wt.state) + "."),
             h("p", { class: "small mute" }, "Watching runs only while the app runs, unlocked. In this build nothing of yours is inside a factory, so there is nothing to take out.")),
+          signingBox(r[3]),
           chainBox(r[2]),
           lockBox(s),
-          s.interface && s.interface.peer_check === "unavailable" ? ui.notice("warn", "Other accounts on this computer can reach Gazpacho's page;", "your passphrase is what keeps them out.") : null,
+          s.interface && s.interface.peer_check === "unavailable" ? ui.notice("warn", "Other accounts on this computer can reach Gazpacho's page;", "your password is what keeps them out.") : null,
           h("p", {}, h("a", { href: "#/about" }, "About Gazpacho")));
       });
     }
@@ -200,7 +249,7 @@
         h("h2", {}, "Dedication"),
         h("p", {}, "Gazpacho is dedicated to the developers who paid for our freedom to hold our own keys."),
         h("h2", {}, "Credits"),
-        h("p", {}, "The SuperScalar design by ZmnSCPxj and its reference code; libsecp256k1 and libsecp256k1-zkp; OpenSSL's libcrypto; libsodium; llhttp; the Lightning and Bitcoin specifications; the EFF's large word list for the suggested passphrase (CC BY 3.0 US); the BIP 39 English word list."),
+        h("p", {}, "The SuperScalar design by ZmnSCPxj and its reference code; libsecp256k1 and libsecp256k1-zkp; OpenSSL's libcrypto; libsodium; llhttp; the Lightning and Bitcoin specifications; the EFF's large word list for the suggested password (CC BY 3.0 US); the BIP 39 English word list."),
         h("h2", {}, "Licences"),
         h("p", {}, "Gazpacho is under the MIT licence. The licence texts of the libraries it is built on come with the program's source.")));
     }

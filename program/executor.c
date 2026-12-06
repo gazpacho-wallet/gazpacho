@@ -28,13 +28,22 @@
 #include <string.h>
 #include <unistd.h>
 
+#include <openssl/crypto.h>
+
 #include <fcntl.h>
 
 #include "gazpacho/command.h"
 #include "gazpacho/envelope.h"
+#include "gazpacho/funding.h"
+#include "gazpacho/tree_import.h"
 #include "executor.h"
 #ifdef GZP_TEST_BUILD
+static unsigned test_ok_results; /* commands answered 200 (--test-lock-after-command) */
+#endif
+#include "store_unlock.h"
+#ifdef GZP_TEST_BUILD
 #include "gazpacho/test_engine.h"
+#include "faults.h"
 #endif
 
 /* ---- ports -------------------------------------------------------------- */
@@ -62,12 +71,20 @@ static uint64_t port_mono(void *ctx)
     return gzp_mono_ms();
 }
 
-/* The key port (ports.h) over the stand-in transport key, until P8 derives
- * per-lobby keys: every (epoch, index) is the transport's key, and the host
- * key is it too. No secret is handed out before the signing engine needs one. */
+/* The key port (ports.h; docs/notes/keys.md): per-lobby keys derived from
+ * the seed under the current epoch only (keys.h's policy, through
+ * gzp_net_key), the host key the transport's own. */
 static int port_pub(void *ctx, uint32_t epoch, uint32_t index, uint8_t pub33[33])
 {
     gzp_exec_t *ex = ctx;
+    /* A lobby index only (L2), as gzp_net_connect: never GZP_NET_KEY_STATIC.
+     * A second line: the core refuses a slot naming 0xffffffff, and a slot
+     * naming any other index of 2^31 or more gets no key from the key port's
+     * policy anyway (T13 step 10). */
+    if (index >= 0x80000000u) {
+        memset(pub33, 0, 33);
+        return 0;
+    }
     return gzp_net_key(ex->net, epoch, index, NULL, pub33);
 }
 
@@ -85,25 +102,71 @@ static int port_point_ok(void *ctx, const uint8_t pub[33])
 static int port_sign(void *ctx, int host, uint32_t epoch, uint32_t index, const uint8_t msg[32], uint8_t sig[64])
 {
     gzp_exec_t *ex = ctx;
-    if (host) return ex->opt->role == GZP_ROLE_HOST ? gzp_net_sign(ex->net, 0, 0, msg, sig) : 0;
+    /* A lobby index only: never GZP_NET_KEY_STATIC or anything at or above 2^31
+     * (review of PR 53's boundary, L2; as gzp_net_connect). */
+    if (!host && index >= 0x80000000u) return 0;
+    if (host) return ex->opt->role == GZP_ROLE_HOST ? gzp_net_sign(ex->net, 0, GZP_NET_KEY_STATIC, msg, sig) : 0;
     return gzp_net_sign(ex->net, epoch, index, msg, sig);
 }
 
-/* A lobby's signing gate closed (AT_JOIN): its scoped factory secret is
- * wiped. The stand-in keys hold none apart; the line shows the moment. */
+#ifdef GZP_TEST_BUILD
+/* --test-funds short|unknown (test build): the funds check's answer
+ * overridden, for the tests of a short or an unsure wallet. The port is
+ * otherwise the program's own (wport.h): its plan, signing and spend-backs
+ * stay the real ones and only can_plan answers as the test asks. Without
+ * the option the node asks the host's own wallet (P4.6). */
+static gz_wallet_port_t TEST_WALLET;
+static gzp_exec_t *TEST_WALLET_EX;
+
+static int port_can_plan(void *ctx, uint64_t amount, uint64_t feerate, uint64_t *have_sat, size_t *n_coins)
+{
+    (void)ctx;
+    (void)feerate;
+    if (TEST_WALLET_EX->opt->test_funds == 2) return -1;
+    *n_coins = 1;
+    *have_sat = amount / 2;
+    return 0;
+}
+#endif
+
+/* A lobby's signing gate closed (AT_JOIN): its scoped secrets are wiped
+ * (keys.md 7); the line shows the moment. */
 static void port_forget(void *ctx, const uint8_t scope[32])
 {
-    (void)ctx;
-    gzp_log("key-forget scope=%02x%02x%02x%02x", scope[0], scope[1], scope[2], scope[3]);
+    gzp_exec_t *ex = ctx;
+    gzp_keys_forget(ex->keys, scope);
+    gzp_keys_drop_grant(ex->keys, scope);
+    gzp_log("key-forget scope=%02x%02x%02x%02x held=%zu", scope[0], scope[1], scope[2], scope[3],
+            gzp_keys_scopes_held(ex->keys));
 }
 
+/* A secret for the node (the key hook, P4.3), by position. Under AT_JOIN the
+ * factory key comes only from a scope the person's ready or join opened for
+ * that one command, and the contribution key of a known member slot is
+ * derived, as composite-node.md 12.2 says (keys.md 7, audit M2). Otherwise
+ * derived now, under the current epoch only. */
 static int port_secret(void *ctx, uint32_t epoch, uint32_t index, uint8_t sec32[32])
 {
-    (void)ctx;
-    (void)epoch;
-    (void)index;
-    (void)sec32;
-    return 0;
+    gzp_exec_t *ex = ctx;
+    if (index >= 0x80000000u) { /* a lobby index only (L2) */
+        memset(sec32, 0, 32);
+        return 0;
+    }
+    if (ex->keys->scoped_only) {
+        size_t grants = gzp_keys_grants_held(ex->keys);
+        int ok;
+#ifdef GZP_TEST_BUILD
+        /* Every secret the key port gives, as on the derived path in net.c (review A of #115, M3): a test sees
+         * whether anything was asked for under an old epoch. */
+        if (ex->opt->test_log_sends)
+            gzp_log("key-secret epoch=%08x index=%u use=secret", (unsigned)epoch, (unsigned)index);
+#endif
+        ok = gzp_keys_at_join_secret(ex->keys, epoch, index, sec32);
+        if (gzp_keys_grants_held(ex->keys) < grants) /* a join ready's grant answered (B25) */
+            gzp_log("key-join-grant-used ok=%d held=%zu", ok, gzp_keys_grants_held(ex->keys));
+        return ok;
+    }
+    return gzp_net_key(ex->net, epoch, index, sec32, NULL); /* logged there in tests (--test-log-sends) */
 }
 
 static int port_host_pub(void *ctx, uint8_t pub33[33])
@@ -112,6 +175,25 @@ static int port_host_pub(void *ctx, uint8_t pub33[33])
     if (ex->opt->role != GZP_ROLE_HOST) return 0;
     memcpy(pub33, ex->net->pub, 33);
     return 1;
+}
+
+/* The host's long-term secret (keys.md 4): the host key that the transport
+ * and port_sign use, m/254315617'/net'/1'/k' (gzp_keys_host), never the
+ * lobby path at (0, 0), which P8's policy derives only under the current
+ * epoch and which is not the key the terms name (audit M2). */
+static int port_host_secret(void *ctx, uint8_t sec32[32])
+{
+    gzp_exec_t *ex = ctx;
+    gzp_keys_err_t e;
+    if (ex->opt->role != GZP_ROLE_HOST) return 0;
+    return gzp_keys_host(ex->keys, sec32, NULL, NULL, &e);
+}
+
+/* The imported builder, for a member's checks (tree_import.h). */
+static int port_tree_import(void *ctx, const void *in, void *out)
+{
+    return gz_tree_import_build((secp256k1_context *)ctx, (const gz_tree_build_in_t *)in, (gz_tree_import_t *)out) ==
+           GZ_TREE_I_OK;
 }
 
 /* ---- helpers ------------------------------------------------------------ */
@@ -243,6 +325,25 @@ static int is_ping_record(const gz_record_t *r)
     return (r->type == 0x7e570001u || r->type == 0x7e580001u) && r->bytes.len >= PING_HEADER;
 }
 
+/* The key port's member slots (keys.md 7), from the records the node saves
+ * or reads back; and a line for each key_index saved, for the tests (T13). */
+static void keys_note_record(gzp_exec_t *ex, const gz_record_t *r, int saved)
+{
+    gz_bytes_t v, scope, role, ep, ix;
+    if (r->type == GZ_RECORD_SLOT_OPENED && gz_rec_find(r->bytes, 2, &v) == 1 && v.len == 4 &&
+        gz_rec_find(r->bytes, 4, &scope) == 1 && scope.len == 32 && gz_rec_find(r->bytes, 6, &role) == 1 &&
+        role.len == 1 && role.data[0] == 0 && gz_rec_find(r->bytes, 12, &ep) == 1 && ep.len == 4 &&
+        gz_rec_find(r->bytes, 14, &ix) == 1 && ix.len == 4) {
+        if (!gzp_keys_note_slot(ex->keys, gz_get_u32(v.data), scope.data, gz_get_u32(ep.data), gz_get_u32(ix.data)))
+            gzp_log("key-slots full");
+    } else if (r->type == GZ_RECORD_SLOT_CLOSED && gz_rec_find(r->bytes, 2, &v) == 1 && v.len == 4) {
+        gzp_keys_drop_slot(ex->keys, gz_get_u32(v.data));
+    } else if (r->type == GZ_RECORD_KEY_INDEX && gz_rec_find(r->bytes, 2, &v) == 1 && v.len == 4) {
+        gzp_keys_note_index(ex->keys, gz_get_u32(v.data));
+        if (saved) gzp_log("key-index value=%u", (unsigned)gz_get_u32(v.data));
+    }
+}
+
 static void do_save(gzp_exec_t *ex, const gz_action_t *a)
 {
     size_t i;
@@ -279,11 +380,17 @@ static void do_save(gzp_exec_t *ex, const gz_action_t *a)
         const gz_record_t *r = &a->u.save.records[i];
         if (r->type == GZ_RECORD_KEY_EPOCH) {
             gz_bytes_t v;
-            if (gz_rec_find(r->bytes, 2, &v) == 1 && v.len == 4)
+            if (gz_rec_find(r->bytes, 2, &v) == 1 && v.len == 4) {
                 gzp_log("%s seq=%llu epoch=%02x%02x%02x%02x", restored ? "restore-batch" : "key-epoch",
                         (unsigned long long)a->u.save.batch.sequence, v.data[0], v.data[1], v.data[2], v.data[3]);
+                /* Durable: the key port derives under it from now on, and a
+                 * restore batch ends the restore start's freeze (keys.md 3). */
+                gzp_keys_set_epoch(ex->keys, gz_get_u32(v.data));
+                if (restored) gzp_keys_freeze(ex->keys, 0);
+            }
             continue;
         }
+        keys_note_record(ex, r, 1);
         if (!is_ping_record(r)) continue;
         ex->pings_saved++;
 #ifdef GZP_TEST_BUILD
@@ -307,7 +414,7 @@ static void do_save(gzp_exec_t *ex, const gz_action_t *a)
             gzp_log("restore-guard chain=%s counter=%llu", hex, (unsigned long long)gz_get_u64(r->bytes.data + 40));
         }
     }
-    if (gzp_standin_take_restore_answered(&ex->store)) gzp_log("restore answered: the restore marker is gone");
+    if (gzp_store_take_restore_answered(&ex->store)) gzp_log("restore answered: the restore marker is gone");
 #ifdef GZP_TEST_BUILD
     /* Tests: stop once the K-th batch is durable, before the rest of its list
      * (its sends, timers, notices) is carried out. */
@@ -355,6 +462,9 @@ static void show_notify(uint32_t code, gz_bytes_t b)
             err[w.len] = 0;
         }
         gzp_log("command-result id=%s status=%u error=%s", id, (unsigned)gz_get_u16(v.data), err);
+#ifdef GZP_TEST_BUILD
+        if (gz_get_u16(v.data) == 200) test_ok_results++;
+#endif
     } else if ((code >> 16) == 1 && gz_rec_find(b, GZ_VIEW_REC_ID, &v) == 1 && v.len < 65) {
         char id[70];
         for (i = 0; i < v.len; i++) id[i] = v.data[i] > 32 && v.data[i] < 127 ? (char)v.data[i] : '?';
@@ -381,6 +491,11 @@ static void execute(void *ctx, const gz_action_t *a)
         size_t len = a->u.send.records.len;
         uint8_t *padded = NULL;
         int r;
+#ifdef GZP_TEST_BUILD
+        /* The fault switches (faults.h): a message they take is not sent. */
+        if (gzp_fault_send(ex->opt, &a->u.send.link, a->u.send.kind, a->u.send.scope,
+                           a->u.send.records.data, a->u.send.records.len)) break;
+#endif
         if (ex->starting) {
             /* The start resends nothing since contract v2 (rule 6): counted. */
             ex->resent++;
@@ -388,6 +503,9 @@ static void execute(void *ctx, const gz_action_t *a)
                     (unsigned long long)gzp_peer_id(a->u.send.link.remote.key), (unsigned)a->u.send.kind, len);
         }
 #ifdef GZP_TEST_BUILD
+        if (ex->opt->test_log_sends)
+            gzp_log("test-send kind=%u scope=%02x%02x%02x%02x", (unsigned)a->u.send.kind, a->u.send.scope[0],
+                    a->u.send.scope[1], a->u.send.scope[2], a->u.send.scope[3]);
         if (ex->opt->test_oversize_send && (size_t)ex->opt->test_oversize_send > len) {
             /* --test-oversize-send: the same send, padded past the transport's limit. */
             padded = calloc(1, (size_t)ex->opt->test_oversize_send);
@@ -420,7 +538,20 @@ static void execute(void *ctx, const gz_action_t *a)
                 a->u.set_seated.seated);
         break;
     case GZ_ACTION_BROADCAST:
-        chain_answer(ex, gzp_chain_broadcast(ex->chain, a->u.broadcast.tx.data, a->u.broadcast.tx.len),
+#ifdef GZP_TEST_BUILD
+        /* The host's funding fault switches (faults.h): a broadcast they hold is not sent. */
+        if (gzp_fault_broadcast(ex->chain, ex->opt, a->u.broadcast.tx.data, a->u.broadcast.tx.len)) break;
+#endif
+        chain_answer(ex, gzp_chain_broadcast(ex->chain, a->u.broadcast.tx.data, a->u.broadcast.tx.len, NULL),
+                     "chain-backlog-full");
+#ifdef GZP_TEST_BUILD
+        if (!ex->fatal) gzp_fault_after_broadcast(ex->chain, ex->opt, a->u.broadcast.tx.data, a->u.broadcast.tx.len);
+#endif
+        break;
+    case GZ_ACTION_BROADCAST_PACKAGE:
+        chain_answer(ex, gzp_chain_broadcast_package(ex->chain, a->u.broadcast_package.txs.data,
+                                                     a->u.broadcast_package.txs.len,
+                                                     a->u.broadcast_package.parent_len),
                      "chain-backlog-full");
         break;
     case GZ_ACTION_WATCH_TX: {
@@ -429,7 +560,7 @@ static void execute(void *ctx, const gz_action_t *a)
         gzp_log("watch-tx txid=%s depth=%u", hex, (unsigned)a->u.watch_tx.depth);
         /* BUSY is held and asked again (gzp_chain_retry); -1 is a refusal
          * that cannot be retried, or a full backlog: fatal, never ignored. */
-        chain_answer(ex, gzp_chain_watch_tx(ex->chain, a->u.watch_tx.txid, a->u.watch_tx.depth),
+        chain_answer(ex, gzp_chain_watch_tx(ex->chain, a->u.watch_tx.txid, a->u.watch_tx.depth, a->u.watch_tx.gen),
                      "chain-watch-refused");
         break;
     }
@@ -439,7 +570,17 @@ static void execute(void *ctx, const gz_action_t *a)
         gzp_log("watch-outpoint txid=%s vout=%u depth=%u", hex,
                 (unsigned)a->u.watch_outpoint.outpoint.vout, (unsigned)a->u.watch_outpoint.depth);
         chain_answer(ex, gzp_chain_watch_outpoint(ex->chain, a->u.watch_outpoint.outpoint.txid,
-                                                  a->u.watch_outpoint.outpoint.vout, a->u.watch_outpoint.depth),
+                                                  a->u.watch_outpoint.outpoint.vout, a->u.watch_outpoint.depth,
+                                                  a->u.watch_outpoint.gen),
+                     "chain-watch-refused");
+        break;
+    }
+    case GZ_ACTION_UNWATCH: {
+        char hex[65];
+        gzp_hex(a->u.unwatch.what.txid, 32, hex);
+        gzp_log("unwatch txid=%s vout=%u tx=%d", hex, (unsigned)a->u.unwatch.what.vout, a->u.unwatch.is_tx);
+        chain_answer(ex, gzp_chain_unwatch(ex->chain, a->u.unwatch.is_tx, a->u.unwatch.what.txid,
+                                           a->u.unwatch.what.vout),
                      "chain-watch-refused");
         break;
     }
@@ -450,6 +591,11 @@ static void execute(void *ctx, const gz_action_t *a)
         timer_cancel(ex, a->u.cancel_timer.timer_id);
         break;
     case GZ_ACTION_NOTIFY:
+#ifdef GZP_TEST_BUILD
+        if (ex->opt->test_drop_view && (a->u.notify.code >> 16) == 1 &&
+            (a->u.notify.code & 0xffffu) == (uint32_t)ex->opt->test_drop_view)
+            break;                                    /* --test-drop-view: as if never emitted */
+#endif
         ex->notify.emit(ex->notify.ctx, a->u.notify.code, a->u.notify.bytes.data, a->u.notify.bytes.len);
 #ifdef GZP_TEST_BUILD
         show_notify(a->u.notify.code, a->u.notify.bytes);
@@ -470,10 +616,81 @@ static void submit(gzp_exec_t *ex)
     else if (st != GZ_OK) fail(ex, st == GZ_ERR_REFUSED ? "runner-refused-list" : status_name(st));
 }
 
+/* LOBBY_JOIN's unlock record (#79: given with the passphrase under AT_JOIN,
+ * the gate is open from the join; local-api.md 14.3). */
+#define GZP_JOIN_REC_UNLOCK 24
+
+/* A ready (record 14 = 1) or a join (record 24 = 1, #79) given with the
+ * passphrase, on a member under AT_JOIN. The passphrase was checked before
+ * the command came here (the local API checks it), so the key port opens
+ * that lobby's scope now, before the node gets the command (node.h,
+ * LOBBY_READY; keys.md 7, integration W4): for a ready, the slot's pair; for
+ * a join, whose pair the node allocates inside the command, the join is
+ * armed for one fresh factory key (gzp_keys_arm_join). Either way the scope
+ * lives for that one command only: the node keeps the gate's secret itself
+ * (gate_secret), so afterwards the key port holds no factory key. It runs in deliver() for every
+ * USER_COMMAND, the local API's and the test command line's alike (review of
+ * PR 53, H1). Returns 1 (ready) or 2 (join) with the scope, or 0. Without it the node's gate would
+ * open on the flag alone with no key behind it (audit M4): it fails safe,
+ * signing nothing. */
+static int keys_command_gate(gzp_exec_t *ex, const uint8_t *tlv, size_t len, uint8_t sc[32])
+{
+    gz_bytes_t all, scope, flag, cv;
+    uint16_t code;
+    gzp_keys_err_t e;
+    unsigned field;
+    int ok;
+    all.data = tlv;
+    all.len = len;
+    /* The command's own records (command.h: 0 to 8) come first; its arguments from 12. */
+    if (gz_rec_find(all, GZ_CMD_REC_COMMAND, &cv) != 1 || cv.len != 2) return 0;
+    code = gz_get_u16(cv.data);
+    field = code == GZ_CMD_LOBBY_READY ? 14u : code == GZ_CMD_LOBBY_JOIN ? GZP_JOIN_REC_UNLOCK : 0u;
+    if (!field || !ex->keys->scoped_only || gz_rec_find(all, 12, &scope) != 1 || scope.len != 32 ||
+        gz_rec_find(all, field, &flag) != 1 || flag.len != 1 || flag.data[0] != 1)
+        return 0;
+    memcpy(sc, scope.data, 32);
+    if (code == GZ_CMD_LOBBY_JOIN) {
+        gzp_keys_arm_join(ex->keys, sc);
+        gzp_log("key-join-armed scope=%02x%02x%02x%02x", sc[0], sc[1], sc[2], sc[3]);
+        return 2;
+    }
+    ok = gzp_keys_open_ready(ex->keys, sc, &e);
+    gzp_log("key-scope-open scope=%02x%02x%02x%02x ok=%d held=%zu", sc[0], sc[1], sc[2], sc[3], ok,
+            gzp_keys_scopes_held(ex->keys));
+    return ok;
+}
+
+/* The scope a command opened lives for that command only: disarm and forget
+ * once the node has handled it and its actions have been carried out, on
+ * every path out, a node error included. A join the node took (ok), whose
+ * factory key it did not ask for inside the command, leaves its own slot a
+ * grant for that one key, asked once the terms are here (B25): no secret. */
+static void keys_command_done(gzp_exec_t *ex, int gate, const uint8_t sc[32], int ok)
+{
+    int used;
+    if (!gate) return;
+    if (gate == 2 && ok && gzp_keys_grant_join(ex->keys)) {
+        size_t i;
+        for (i = 0; i < GZP_KEYS_MAX_SLOTS; i++)
+            if (ex->keys->slots[i].used && ex->keys->slots[i].join_ready && !memcmp(ex->keys->slots[i].scope, sc, 32))
+                gzp_log("key-join-granted scope=%02x%02x%02x%02x index=%u held=%zu", sc[0], sc[1], sc[2], sc[3],
+                        (unsigned)ex->keys->slots[i].index, gzp_keys_grants_held(ex->keys));
+    }
+    used = gate == 2 ? gzp_keys_disarm_join(ex->keys) : 1;
+    gzp_keys_forget(ex->keys, sc);
+    gzp_log("key-scope-closed scope=%02x%02x%02x%02x %s used=%d held=%zu", sc[0], sc[1], sc[2], sc[3],
+            gate == 2 ? "join" : "ready", used, gzp_keys_scopes_held(ex->keys));
+}
+
 static void deliver(gzp_exec_t *ex, const gz_event_t *ev)
 {
     gz_status_t st;
+    uint8_t gscope[32] = {0};
+    int gate = 0;
     if (ex->fatal) return; /* nothing reaches a node after its incarnation's fatal error */
+    if (ev->kind == GZ_EVENT_USER_COMMAND)
+        gate = keys_command_gate(ex, ev->u.user.bytes.data, ev->u.user.bytes.len, gscope);
     gz_action_list_reset(&ex->list);
     st = gz_node_handle(ex->node, ev, &ex->list);
     ex->delivered++;
@@ -483,15 +700,29 @@ static void deliver(gzp_exec_t *ex, const gz_event_t *ev)
         gz_action_list_reset(&ex->list);
         st = GZ_ERR_NO_SPACE; /* as if the node had refused the event */
     }
+    /* Tests: a node error right after the node has handled one command (and
+     * taken its key), so the incarnation restarts from storage with that
+     * command's scope still open until keys_command_done (review of PR 53). */
+    if (ex->number == 1 && ex->opt->test_node_error_on_command && ev->kind == GZ_EVENT_USER_COMMAND) {
+        gz_bytes_t all, cv;
+        all = ev->u.user.bytes;
+        if (gz_rec_find(all, GZ_CMD_REC_COMMAND, &cv) == 1 && cv.len == 2 &&
+            gz_get_u16(cv.data) == (uint16_t)ex->opt->test_node_error_on_command) {
+            gz_action_list_reset(&ex->list);
+            st = GZ_ERR_NO_SPACE;
+        }
+    }
 #endif
     if (st != GZ_OK) {
         /* Fatal for the whole node (node.h, ERRORS): the list is as it was,
          * the node is poisoned and never called again; start from storage. */
         gzp_log("node-error engine=0x%04x status=%s", (unsigned)gz_node_error_area(ex->node), status_name(st));
         fail(ex, "node-error");
+        keys_command_done(ex, gate, gscope, 0);
         return;
     }
     submit(ex);
+    keys_command_done(ex, gate, gscope, !ex->fatal);
 }
 
 /* Confirm the oldest durable batch not yet confirmed. 1 if there was one. */
@@ -586,6 +817,7 @@ static void on_connected(void *ctx, const gz_link_t *link, int outbound, uint32_
 #ifdef GZP_TEST_BUILD
     /* The test traffic's own reconnect step: send again what is unanswered. */
     gzp_testping_connected(ex->tp, ex->net, link->remote.key);
+    if (!ex->fatal) gzp_fault_connected(ex->net, ex->opt, link);   /* --test-replay-propose (faults.h) */
 #endif
 }
 
@@ -618,6 +850,7 @@ static void on_message(void *ctx, const gz_link_t *link, uint16_t kind, const ui
         gzp_log("test-order message-from-unreported-peer peer=%016llx",
                 (unsigned long long)gzp_peer_id(link->remote.key));
     gzp_testping_message(ex->tp, link->remote.key, kind, records, len);
+    gzp_fault_message(ex->opt, link, kind, records, len);
 #endif
     memset(&ev, 0, sizeof ev);
     ev.kind = GZ_EVENT_MESSAGE_RECEIVED;
@@ -630,24 +863,50 @@ static void on_message(void *ctx, const gz_link_t *link, uint16_t kind, const ui
     drain(ex);
 }
 
+/* A command for a call the API holds (contract-v2.md 11): given to the node
+ * as a USER_COMMAND, at once; its outcome comes back as a command-result
+ * NOTIFY. -1 while the node starts or after a fatal error. */
+static int api_command(void *ctx, const uint8_t *tlv, size_t len)
+{
+    gzp_exec_t *ex = ctx;
+    gz_event_t ev;
+    if (ex->starting || ex->fatal || !ex->node) return -1;
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_USER_COMMAND;
+    ev.u.user.bytes.data = tlv;
+    ev.u.user.bytes.len = len;
+    deliver(ex, &ev);
+    drain(ex);
+    return 0;
+}
+
 /* ---- user commands ------------------------------------------------------ */
 
 #ifdef GZP_TEST_BUILD
 
 /* A USER_COMMAND: request_id, command code, then the arguments (already a
- * TLV stream of records 10 and up). */
-static void deliver_command(gzp_exec_t *ex, uint16_t code, const uint8_t *args, size_t args_len)
+ * TLV stream of records 10 and up). With `api_rid`, it is shaped as the API
+ * server sends a request (local-api.md 7.4): that id, a method, a path and a
+ * digest (here 32 bytes derived from the arguments, not RFC 8785's). The key
+ * port's command gate runs on every USER_COMMAND as it is delivered (#53, H1). */
+static void deliver_command(gzp_exec_t *ex, uint16_t code, const uint8_t *args, size_t args_len, const char *api_rid)
 {
-    uint8_t *buf = malloc(args_len + 64), c2[2];
-    char rid[32];
-    size_t at = 0;
+    uint8_t *buf = malloc(args_len + 192), c2[2], dig[32];
+    char rid[72];
+    size_t at = 0, cap = args_len + 192;
     gz_event_t ev;
     if (!buf) abort();
-    snprintf(rid, sizeof rid, "p-%llu-%llu", (unsigned long long)ex->incarnation,
-             (unsigned long long)++ex->next_request);
+    if (api_rid) snprintf(rid, sizeof rid, "%s", api_rid);
+    else snprintf(rid, sizeof rid, "p-%llu-%llu", (unsigned long long)ex->incarnation,
+                  (unsigned long long)++ex->next_request);
     gz_put_u16(c2, code);
-    if (gz_rec_put(buf, args_len + 64, &at, GZ_CMD_REC_REQUEST_ID, (const uint8_t *)rid, strlen(rid)) != GZ_OK ||
-        gz_rec_put(buf, args_len + 64, &at, GZ_CMD_REC_COMMAND, c2, 2) != GZ_OK) {
+    memset(dig, 0x5a, sizeof dig);
+    for (size_t i = 0; i < args_len; i++) dig[i % 32] ^= args[i];
+    if (gz_rec_put(buf, cap, &at, GZ_CMD_REC_REQUEST_ID, (const uint8_t *)rid, strlen(rid)) != GZ_OK ||
+        (api_rid && (gz_rec_put(buf, cap, &at, GZ_CMD_REC_METHOD, (const uint8_t *)"PUT", 3) != GZ_OK ||
+                     gz_rec_put(buf, cap, &at, GZ_CMD_REC_PATH, (const uint8_t *)"/api/v1/test", 12) != GZ_OK ||
+                     gz_rec_put(buf, cap, &at, GZ_CMD_REC_DIGEST, dig, 32) != GZ_OK)) ||
+        gz_rec_put(buf, cap, &at, GZ_CMD_REC_COMMAND, c2, 2) != GZ_OK) {
         free(buf);
         return;
     }
@@ -664,6 +923,7 @@ static void deliver_command(gzp_exec_t *ex, uint16_t code, const uint8_t *args, 
 
 /* Test commands from standard input (--test-commands), one per line:
  *   cmd CODE [ARGS-HEX]   a USER_COMMAND (CODE hex, ARGS a TLV stream of records 10 and up)
+ *   api CODE RID [ARGS-HEX]       the same as an API request with id RID (method, path, digest)
  *   chain-tx TXID-HEX CONF        a GZ_CHAIN_TX_CONFIRMED report
  *   tip HEIGHT                    a GZ_CHAIN_NEW_TIP
  *   chain-broadcast TX-HEX        bytes straight to the chain adapter's broadcast (pchain.c), as a
@@ -674,10 +934,14 @@ static void deliver_command(gzp_exec_t *ex, uint16_t code, const uint8_t *args, 
  * and the other lines wait. */
 static void test_line(gzp_exec_t *ex, char *line)
 {
-    char *w = strtok(line, " "), *a1 = strtok(NULL, " "), *a2 = strtok(NULL, " ");
+    char *w = strtok(line, " "), *a1 = strtok(NULL, " "), *a2 = strtok(NULL, " "), *api = NULL;
     gz_event_t ev;
     if (!w) return;
-    if (!strcmp(w, "cmd") && a1) {
+    if (!strcmp(w, "api") && a1 && a2) {
+        api = a2;
+        a2 = strtok(NULL, " ");
+    }
+    if ((api || !strcmp(w, "cmd")) && a1) {
         unsigned long code = strtoul(a1, NULL, 16);
         size_t n = a2 ? strlen(a2) / 2 : 0;
         uint8_t *args = malloc(n + 1);
@@ -685,7 +949,7 @@ static void test_line(gzp_exec_t *ex, char *line)
         if (ex->starting) {
             gzp_log("command-answer status=503 code=node_stopped reason=rebuilding");
         } else if (code <= 0xffff && (!a2 || gzp_unhex(a2, strlen(a2), args, n))) {
-            deliver_command(ex, (uint16_t)code, args, n);
+            deliver_command(ex, (uint16_t)code, args, n, api);
         } else {
             gzp_log("test-command bad line");
         }
@@ -711,15 +975,20 @@ static void test_line(gzp_exec_t *ex, char *line)
         if (!tx) abort();
         if (gzp_unhex(a1, strlen(a1), tx, n)) {
             gzp_log("test-chain-broadcast len=%zu", n);
-            chain_answer(ex, gzp_chain_broadcast(ex->chain, tx, n), "chain-backlog-full");
+            chain_answer(ex, gzp_chain_broadcast(ex->chain, tx, n, NULL), "chain-backlog-full");
         } else {
             gzp_log("test-command bad line");
         }
         free(tx);
     } else if (!strcmp(w, "raw-kind") && a1) {
         gzp_net_test_raw(ex->net, (uint16_t)strtoul(a1, NULL, 10), a2 && !strcmp(a2, "zero"));
+    } else if (!strcmp(w, "key-secret") && a1 && a2) {
+        uint8_t sk[32];
+        int ok = port_secret(ex, (uint32_t)strtoul(a1, NULL, 10), (uint32_t)strtoul(a2, NULL, 10), sk);
+        gzw_wipe(sk, sizeof sk);
+        gzp_log("test-key-secret epoch=%s index=%s ok=%d", a1, a2, ok);
     } else if (!strcmp(w, "sync-fail-ping")) {
-        gzp_standin_fail_next_ping(&ex->store);
+        if (ex->store.ops->test_fail_next_ping) ex->store.ops->test_fail_next_ping(ex->store.ctx);
         gzp_log("test-sync-fail armed for the next ping record");
     } else {
         gzp_log("test-command bad line");
@@ -776,6 +1045,38 @@ static void rd_rewind(void *ctx)
     ex->store.ops->rewind(ex->store.ctx);
 }
 
+/* The key port's epoch at a start (keys.md 3): that of the newest key_epoch
+ * record in storage, 0 if there is none; with the restore marker, nothing
+ * at all until the restore batch's new epoch is saved (do_save), so the
+ * backup's slots load without their old keys (safety-rule.md C12, R3).
+ * Every scoped secret is gone at a start (composite-node.md 12.2). */
+static void keys_from_storage(gzp_exec_t *ex, int restored)
+{
+    gzp_batch_t sb;
+    uint32_t epoch = 0;
+    size_t i;
+    memset(ex->keys->slots, 0, sizeof ex->keys->slots);
+    gzp_keys_set_epoch(ex->keys, 0);
+    ex->keys->highest_index = 0;
+    ex->store.ops->rewind(ex->store.ctx);
+    while (ex->store.ops->next(ex->store.ctx, &sb))
+        for (i = 0; i < sb.n_records; i++) {
+            gz_bytes_t v;
+            keys_note_record(ex, &sb.records[i], 0);
+            if (sb.records[i].type == GZ_RECORD_KEY_EPOCH && gz_rec_find(sb.records[i].bytes, 2, &v) == 1 &&
+                v.len == 4) {
+                epoch = gz_get_u32(v.data);
+                gzp_keys_set_epoch(ex->keys, epoch); /* key_index records after it are this epoch's */
+            }
+        }
+    ex->store.ops->rewind(ex->store.ctx);
+    gzp_keys_forget_all(ex->keys);
+    gzp_keys_set_epoch(ex->keys, epoch);
+    gzp_keys_freeze(ex->keys, restored);
+    gzp_log("keys epoch=%08x frozen=%d held=%zu", (unsigned)ex->keys->epoch, ex->keys->frozen,
+            gzp_keys_scopes_held(ex->keys));
+}
+
 /* node.h's stepped start. Between steps, storage confirmations (and only
  * those) are given to the node; GZ_WAITING waits for the next one. */
 static void start_node(gzp_exec_t *ex)
@@ -794,12 +1095,34 @@ static void start_node(gzp_exec_t *ex)
     if (rd.restored && ex->store.ops->guard &&
         ex->store.ops->guard(ex->store.ctx, &rd.guard.data, &rd.guard.len) == 1)
         gzp_log("restore-guard-file counter=%llu", (unsigned long long)(rd.guard.len >= 48 ? gz_get_u64(rd.guard.data + 40) : 0));
+    keys_from_storage(ex, rd.restored);
     ex->store.ops->rewind(ex->store.ctx);
     while (more && !ex->fatal) {
         gz_status_t st;
         gz_action_list_reset(&ex->list);
         st = gz_node_start(ex->node, &rd, &ex->list, &more);
         steps++;
+        if (steps == 1 && (st == GZ_OK || st == GZ_WAITING)) {
+            /* The walk is done: the signing setting in force is known before
+             * the first list goes to the runner and before any key secret is
+             * asked for. The key routing is set from it, never from the
+             * option alone (review A of PR 55, H3). */
+            static const char *const name[] = {"at-join", "auto", "when-unlocked"};
+            int was = ex->opt->member_signing, now = (int)gz_node_member_signing(ex->node);
+            ex->member_signing = now;
+            if (ex->api) {                     /* the calls under at_join ask for the passphrase (W12) */
+                ex->api->member_signing = now;
+                if (ex->opt->role == GZP_ROLE_HOST) {
+                    memcpy(ex->api->host_key, ex->net->pub, 33);
+                    ex->api->host_key_set = 1;
+                }
+            }
+            gzp_log("member-signing in-force=%s option=%s%s", name[now % 3], name[was % 3],
+                    now != was ? " source=saved" : "");
+            /* The key routing from the value in force (view-objects.md 6, H3): AT_JOIN takes round secrets
+             * from the scoped table only; a host derives its own (gzp_keys_set_role, #53). */
+            gzp_keys_set_role(ex->keys, ex->opt->role == GZP_ROLE_HOST, ex->member_signing == GZ_MEMBER_SIGNING_AT_JOIN);
+        }
         if (st == GZ_WAITING) {
             more = 1;
             /* A synchronous store has already reported every durable batch
@@ -834,7 +1157,7 @@ static int min_timeout(int a, int b)
 static int turn(gzp_exec_t *ex, struct pollfd *fds, size_t cap, uint64_t until_ms)
 {
     uint64_t now = gzp_mono_ms();
-    size_t nfds, nnet;
+    size_t nfds, n_net, n_api, api_at;
     int timeout = -1, t, i;
     if (*ex->stop) return GZP_RUN_STOP;
     if (ex->fatal) return GZP_RUN_RESTART;
@@ -857,8 +1180,8 @@ static int turn(gzp_exec_t *ex, struct pollfd *fds, size_t cap, uint64_t until_m
 #ifdef GZP_TEST_BUILD
     if (ex->opt->test_commands && !ex->in_eof) fds[1].fd = 0;
 #endif
-    nnet = gzp_net_pollfds(ex->net, fds + 2, cap - 3, &t, now);
-    nfds = 2 + nnet;
+    n_net = gzp_net_pollfds(ex->net, fds + 2, cap - 3, &t, now);
+    nfds = 2 + n_net;
     /* The chain worker's wake fd: readable when it has events. Not while
      * waiting for a batch to be stored (until_ms): events wait in its queue. */
     if (!until_ms && gzp_chain_fd(ex->chain) >= 0) {
@@ -868,6 +1191,11 @@ static int turn(gzp_exec_t *ex, struct pollfd *fds, size_t cap, uint64_t until_m
         nfds++;
     }
     timeout = min_timeout(timeout, t);
+    /* The local API server's descriptors and deadline (contract-v2.md 4; P5). */
+    api_at = nfds;
+    n_api = ex->api ? gzp_api_pollfds(ex->api, fds + api_at, cap - api_at, &t) : 0;
+    if (n_api || t >= 0) timeout = min_timeout(timeout, t);
+    nfds += n_api;
     if (until_ms) {
         timeout = min_timeout(timeout, until_ms > now ? (int)(until_ms - now) : 0);
     } else {
@@ -883,7 +1211,19 @@ static int turn(gzp_exec_t *ex, struct pollfd *fds, size_t cap, uint64_t until_m
     }
     if (fds[0].revents || *ex->stop) return GZP_RUN_STOP;
     now = gzp_mono_ms();
-    gzp_net_dispatch(ex->net, fds + 2, nnet, now);
+    gzp_net_dispatch(ex->net, fds + 2, n_net, now);
+    if (ex->api) gzp_api_dispatch(ex->api, fds + api_at, n_api);
+    /* A lock stops the node (unlock.h; local-api.md 4.7): this incarnation ends. */
+    if (ex->api && gzp_api_lock_pending(ex->api)) return GZP_RUN_LOCKED;
+#ifdef GZP_TEST_BUILD
+    if (((ex->opt->test_lock_after_drop && ex->net->test_drops > 0) ||
+         (ex->opt->test_lock_after_command && test_ok_results >= (unsigned)ex->opt->test_lock_after_command)) &&
+        !ex->test_locked_once) {
+        ex->test_locked_once = 1;
+        gzp_log("test-lock after-drop");
+        return GZP_RUN_LOCKED;
+    }
+#endif
 #ifdef GZP_TEST_BUILD
     if (fds[1].revents && !ex->fatal) read_commands(ex);
 #endif
@@ -926,6 +1266,9 @@ static int turn(gzp_exec_t *ex, struct pollfd *fds, size_t cap, uint64_t until_m
         if (!gzp_chain_take(ex->chain, &ev)) break;
         deliver(ex, &ev);
         drain(ex);
+#ifdef GZP_TEST_BUILD
+        if (!ex->fatal) gzp_fault_chain(ex->chain, ex->opt, &ev);   /* a new tip may send a held funding */
+#endif
     }
     return ex->fatal ? GZP_RUN_RESTART : -1;
 }
@@ -934,7 +1277,10 @@ static int turn(gzp_exec_t *ex, struct pollfd *fds, size_t cap, uint64_t until_m
 
 static const char *counter_name(int s)
 {
-    return s == GZP_COUNTER_FOUND ? "found" : s == GZP_COUNTER_CREATED ? "created" : "missing";
+    return s == GZP_COUNTER_FOUND             ? "found"
+         : s == GZP_COUNTER_CREATED           ? "created"
+         : s == GZP_COUNTER_SETUP_INTERRUPTED ? "setup_interrupted"
+                                              : "missing";
 }
 
 /* After the start: what the options ask of the node. A member's --connect
@@ -953,7 +1299,7 @@ static void after_start(gzp_exec_t *ex)
         snprintf(addr, sizeof addr, "%s:%u", ex->opt->connect_host, (unsigned)ex->opt->connect_port);
         if (gz_rec_put(args, sizeof args, &at, 12, ex->opt->connect_key, 33) == GZ_OK &&
             gz_rec_put(args, sizeof args, &at, 14, (const uint8_t *)addr, strlen(addr)) == GZ_OK)
-            deliver_command(ex, GZ_TE_CMD_CONNECT, args, at);
+            deliver_command(ex, GZ_TE_CMD_CONNECT, args, at, NULL);
     }
     for (a = 0; ex->opt->test_big_reply && a < ex->opt->test_engines && !ex->fatal; a++) {
         uint8_t ar[2], v[4];
@@ -961,13 +1307,62 @@ static void after_start(gzp_exec_t *ex)
         gz_put_u16(ar, (uint16_t)(GZ_AREA_TEST + (unsigned)a));
         gz_put_u32(v, (uint32_t)ex->opt->test_big_reply);
         if (gz_rec_put(args, sizeof args, &at, 10, ar, 2) == GZ_OK && gz_rec_put(args, sizeof args, &at, 12, v, 4) == GZ_OK)
-            deliver_command(ex, GZ_TE_CMD_BIG_REPLY, args, at);
+            deliver_command(ex, GZ_TE_CMD_BIG_REPLY, args, at, NULL);
     }
     if (ex->opt->test_commands && !ex->fatal) read_commands(ex);
 #else
     if (ex->number == 1 && ex->opt->have_connect)
         gzp_log("connect: no engine in this build makes the connection yet (the lobby, P4.2)");
 #endif
+}
+
+int gzp_exec_wait_unlocked(gzp_exec_t *ex)
+{
+    size_t cap = 1 + (ex->api ? gzp_api_max_fds(ex->api) : 0), n;
+    struct pollfd *fds = calloc(cap, sizeof *fds);
+    int t, rc = GZP_RUN_STOP;
+    if (!fds) abort();
+    if (ex->api) gzp_api_node_starting(ex->api);   /* no node: held calls answered, the view emptied */
+    gzp_log("node-stopped-locked incarnation=%llu", (unsigned long long)ex->incarnation);
+    for (;;) {
+        if (*ex->stop) break;
+        if (!ex->api || gzp_api_unlocked(ex->api)) { rc = ex->api ? GZP_RUN_RESTART : GZP_RUN_STOP; break; }
+        fds[0].fd = ex->stop_fd;
+        fds[0].events = POLLIN;
+        fds[0].revents = 0;
+        n = gzp_api_pollfds(ex->api, fds + 1, cap - 1, &t);
+        if (poll(fds, (nfds_t)(1 + n), t) < 0 && errno != EINTR) {
+            gzp_log("poll-failed errno=%d", errno);
+            break;
+        }
+        if (fds[0].revents) break;
+        gzp_api_dispatch(ex->api, fds + 1, n);
+    }
+    free(fds);
+    if (rc == GZP_RUN_RESTART) gzp_log("node-starting-unlocked");
+    return rc;
+}
+
+int gzp_exec_test_memory_zero(const gzp_exec_t *ex, int *node_zero, int *sign_zero)
+{
+#ifdef GZP_TEST_BUILD
+    (void)test_ok_results;
+#endif
+    const unsigned char *p;
+    unsigned char acc = 0;
+    size_t i;
+    *node_zero = *sign_zero = 1;
+    if (ex->node) {
+        p = (const unsigned char *)ex->node;
+        for (i = 0, acc = 0; i < gz_node_size(); i++) acc |= p[i];
+        *node_zero = acc == 0;
+    }
+    if (ex->sign_mem) {
+        p = (const unsigned char *)ex->sign_mem;
+        for (i = 0, acc = 0; i < gz_node_sign_size(); i++) acc |= p[i];
+        *sign_zero = acc == 0;
+    }
+    return 0;
 }
 
 void gzp_exec_close_storage(gzp_exec_t *ex)
@@ -985,7 +1380,7 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     struct pollfd *fds;
     size_t cap;
     uint64_t counter = 0;
-    int rc = -1, cstate, restored;
+    int rc = -1, cstate, restored, begun;
 
     ex->number = number;
     ex->incarnation = 0;
@@ -1008,43 +1403,78 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     ex->net->ev = nev;
     gzp_net_queue_begin(ex->net); /* nothing reaches a starting node */
 
+    /* Storage (program.md 2, steps 2 and 3): the store the unlock opened
+     * for this incarnation, or a new one over the unlocked wallet. The
+     * stand-in only for the tests that read its files. */
 #ifdef GZP_TEST_BUILD
-    if (number == 1 && ex->opt->test_restore_from &&
-        gzp_standin_put_restore(ex->dir->dir, ex->opt->test_restore_from, err, sizeof err) != 0) {
-        fprintf(stderr, "gazpacho: %s\n", err);
-        return GZP_RUN_FAILED;
-    }
+    if (ex->opt->test_standin_store) {
+        if (number == 1 && ex->opt->test_restore_from &&
+            gzp_standin_put_restore(ex->dir->dir, ex->opt->test_restore_from, err, sizeof err) != 0) {
+            fprintf(stderr, "gazpacho: %s\n", err);
+            return GZP_RUN_FAILED;
+        }
+        if (gzp_standin_open(&ex->store, ex->dir->dir, err, sizeof err) != 0) {
+            fprintf(stderr, "gazpacho: cannot open storage: %s\n", err);
+            return GZP_RUN_FAILED;
+        }
+        begun = 0;
+    } else
 #endif
-    if (gzp_standin_open(&ex->store, ex->dir->dir, err, sizeof err) != 0) {
+    if (gzp_wallet_take_store(ex->wallet, &ex->store) == 0) {
+        begun = 1; /* the unlock opened it: fence, start rule, incarnation */
+    } else if (gzp_wallet_open_store(ex->wallet, &ex->store, err, sizeof err) != 0) {
         fprintf(stderr, "gazpacho: cannot open storage: %s\n", err);
         return GZP_RUN_FAILED;
+    } else {
+        begun = 0;
     }
     ex->store_open = 1;
 #ifdef GZP_TEST_BUILD
-    if (number == 1 && ex->opt->test_storage_fail_at)
-        gzp_standin_fail_at(&ex->store, (unsigned)ex->opt->test_storage_fail_at);
+    if (number == 1 && ex->opt->test_storage_fail_at && ex->store.ops->test_fail_at)
+        ex->store.ops->test_fail_at(ex->store.ctx, (unsigned)ex->opt->test_storage_fail_at);
+    if (ex->store.ops->test_hooks)
+        ex->store.ops->test_hooks(ex->store.ctx, number == 1 ? (unsigned)ex->opt->test_sync_fail_at : 0u,
+                                  ex->opt->test_cut_fail, number == 1 && ex->opt->test_crash_after_counter,
+                                  ex->opt->name);
 #endif
-#ifdef GZP_TEST_BUILD
-    gzp_standin_test_hooks(&ex->store, number == 1 ? (unsigned)ex->opt->test_sync_fail_at : 0u,
-                           ex->opt->test_cut_fail, number == 1 && ex->opt->test_crash_after_counter,
-                           ex->opt->name);
-#endif
-    if (gzp_standin_cut_bytes(&ex->store))
-        gzp_log("journal-cut torn_bytes=%llu kept=journal.standin.cut-%u",
-                (unsigned long long)gzp_standin_cut_bytes(&ex->store), gzp_standin_cut_kept(&ex->store));
-    restored = ex->store.ops->restored(ex->store.ctx);
     /* The incarnation is durable before the runner exists (runner.h), and
      * above every number this folder has used (the start counter). */
-    if (ex->store.ops->begin(ex->store.ctx, &ex->incarnation, err, sizeof err) != 0 ||
-        gzp_datadir_sync(ex->dir) != 0) {
-        fprintf(stderr, "gazpacho: cannot start storage: %s\n", err);
+    if (!begun) {
+        int br = ex->store.ops->begin(ex->store.ctx, &ex->incarnation, err, sizeof err);
+        if (br == GZP_STORE_BEHIND) {
+            /* Files behind (storage 6.3) found at a restart from storage: the
+             * keys stay, the node does not start; a person decides. */
+            gzp_log("start-refused why=files-behind");
+            gzp_exec_close_storage(ex);
+            return GZP_RUN_FAILED;
+        }
+        if (br != 0) {
+            fprintf(stderr, "gazpacho: cannot start storage: %s\n", err);
+            gzp_log("start-refused why=storage");
+            gzp_exec_close_storage(ex);
+            return GZP_RUN_FAILED;
+        }
+    } else {
+        ex->incarnation = gzp_journal_store_incarnation(&ex->store); /* the unlock's open wrote it */
+    }
+    if (gzp_datadir_sync(ex->dir) != 0) {
+        fprintf(stderr, "gazpacho: cannot sync the data folder\n");
         gzp_log("start-refused why=storage");
         gzp_exec_close_storage(ex);
         return GZP_RUN_FAILED;
     }
-    cstate = gzp_standin_counter_state(&ex->store, &counter);
+    if (gzp_store_cut_bytes(&ex->store))
+        gzp_log("journal-cut torn_bytes=%llu", (unsigned long long)gzp_store_cut_bytes(&ex->store));
+    restored = ex->store.ops->restored(ex->store.ctx);
+    cstate = gzp_store_counter_state(&ex->store, &counter);
     gzp_log("start-counter state=%s incarnation=%llu restored=%d", counter_name(cstate),
             (unsigned long long)ex->incarnation, restored);
+    /* Beside the set-up marker the words are softer, but the person is still
+     * told: the marker is not authenticated, so a planted one could hide a
+     * real removal of a used wallet's records. */
+    if (cstate == GZP_COUNTER_SETUP_INTERRUPTED)
+        gzp_log("start-counter was not found; set-up may have been interrupted: a restore with a new epoch; "
+                "the person is told");
     if (cstate == GZP_COUNTER_MISSING) {
         if (restored)
             gzp_log("restore counter_found=0: the person is told (the restore rests on the epoch's random draw)");
@@ -1060,11 +1490,29 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     cfg.host = ex->opt->role == GZP_ROLE_HOST;
     if (ex->chain_hash) memcpy(cfg.chain, ex->chain_hash, 32);
     cfg.keys.pub = port_pub;
+    cfg.keys.epoch_ok = NULL; /* every epoch of the stand-in key file is (P8 sets it) */
     cfg.keys.secret = port_secret;
     cfg.keys.host_pub = port_host_pub;
+    cfg.keys.host_secret = port_host_secret;
     cfg.keys.ctx = ex;
+    /* The signing engine: the transport's secp256k1 context (its illegal-argument callback reports, never
+     * aborts: main.c), the tree library's crypto provider over it, and the imported builder. */
+    gz_tree_secp_crypto((secp256k1_context *)ex->net->secp, &ex->tree_crypto);
+    cfg.secp = ex->net->secp;
+    cfg.tree_crypto = &ex->tree_crypto;
+    cfg.tree_import = port_tree_import;
+    cfg.tree_import_ctx = (void *)ex->net->secp;
+    /* The engine's memory, the program's for its whole run (node.h): one block, kept across in-process
+     * restarts like the node itself. */
+    if (!ex->sign_mem && !(ex->sign_mem = malloc(gz_node_sign_size()))) abort();
+    cfg.sign_mem = ex->sign_mem;
+    cfg.sign_mem_size = gz_node_sign_size();
+    cfg.tip = (uint32_t)ex->opt->tip;
     cfg.host_funding = GZ_HOST_FUNDING_AUTO;
-    cfg.member_signing = (gz_member_signing_t)ex->opt->member_signing;
+    cfg.wallet = ex->wallet_port; /* the host's coins (wport.h; P4.6) */
+    cfg.funding_burial = ex->funding_burial; /* the wallet port was opened with the same B */
+    cfg.member_signing = (gz_member_signing_t)ex->opt->member_signing; /* until the load: gz_node_member_signing */
+    ex->member_signing = -1;
     cfg.crypto.verify = port_verify;
     cfg.crypto.point_ok = port_point_ok;
     cfg.crypto.sign = port_sign;
@@ -1073,23 +1521,42 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
 #ifdef GZP_TEST_BUILD
     cfg.test_sign_outcome = (uint32_t)ex->opt->test_sign_outcome;
     cfg.test_sign_delay_ms = (uint32_t)ex->opt->test_sign_delay_ms;
+    cfg.test_ready_cap = (uint32_t)ex->opt->test_ready_cap;
+    cfg.sign_tick_ms = (uint32_t)ex->opt->test_sign_tick_ms;
     cfg.test_engines = (uint32_t)ex->opt->test_engines;
+    /* The fault switches that must know the fundings (faults.h) see what sign_plan returns. */
+    if (ex->wallet_port) cfg.wallet = gzp_fault_port(ex->opt, (const gz_wallet_port_t *)ex->wallet_port);
+    if (ex->opt->test_funds && ex->wallet_port) {   /* --test-funds short|unknown */
+        TEST_WALLET = *(const gz_wallet_port_t *)cfg.wallet;
+        TEST_WALLET.can_plan = port_can_plan;
+        TEST_WALLET_EX = ex;
+        cfg.wallet = &TEST_WALLET;
+    }
 #endif
     if (!ex->node && !(ex->node = malloc(gz_node_size()))) abort();
     if (gz_node_init(ex->node, &ports, &cfg, ex->incarnation) != GZ_OK ||
         gz_runner_init(&ex->runner, ex->rslots, GZP_RUNNER_SLOTS, ex->rbytes, GZP_RUNNER_BYTES,
                        ex->incarnation, execute, ex) != GZ_OK) {
         gzp_exec_close_storage(ex);
-        return GZP_RUN_FAILED;
+        rc = GZP_RUN_FAILED;
+        goto wipe;
     }
     gz_action_list_init(&ex->list, ex->lslots, GZP_LIST_SLOTS, ex->lbytes, GZP_LIST_BYTES);
 
-    cap = 3 + gzp_net_max_fds(ex->net);
+    /* the stop pipe, standard input, the chain worker's wake fd, the network, the API server */
+    cap = 3 + gzp_net_max_fds(ex->net) + (ex->api ? gzp_api_max_fds(ex->api) : 0);
     fds = calloc(cap, sizeof *fds);
     if (!fds) abort();
+    gzp_log("poll-set cap=%zu net=%zu api=%zu", cap, gzp_net_max_fds(ex->net), ex->api ? gzp_api_max_fds(ex->api) : 0);
 
     ex->starting = 1;
     ex->delivered = 0;
+    if (ex->api) {
+        /* The view is rebuilt by this start's notices (node rule 7); held calls are answered 503 rebuilding. */
+        gzp_api_node_starting(ex->api);
+        ex->api->command = api_command;
+        ex->api->command_ctx = ex;
+    }
 #ifdef GZP_TEST_BUILD
     /* Set before the start, so that with a held start it comes due during it. */
     if (ex->opt->test_timer_ms)
@@ -1108,14 +1575,16 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
 #endif
     if (rc < 0) start_node(ex);
     ex->starting = 0;
-    if (ex->fatal && gzp_standin_poisoned(&ex->store)) rc = GZP_RUN_RESTART; /* turned into POISONED below */
+    if (ex->api) gzp_api_node_started(ex->api);
+    if (ex->fatal && gzp_store_poisoned(&ex->store)) rc = GZP_RUN_RESTART; /* turned into POISONED below */
     if (rc < 0 && !ex->fatal) {
         gzp_log("ready incarnation=%llu resent=%u", (unsigned long long)ex->incarnation, ex->resent);
         /* Only now does the host listen and the member connect. */
         if (gzp_net_open(ex->net) != 0) {
             free(fds);
             gzp_exec_close_storage(ex);
-            return GZP_RUN_FAILED;
+            rc = GZP_RUN_FAILED;
+            goto wipe; /* the node ran: its memory is wiped as at every end */
         }
         if (ex->net->listening) gzp_log("listening address=%s:%u", ex->net->listen_host, (unsigned)ex->net->bound_port);
         /* The node learns the tip at every start (review of PR 27, L4). */
@@ -1134,14 +1603,21 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     }
     while (rc < 0) rc = turn(ex, fds, cap, 0);
     free(fds);
-    if (rc == GZP_RUN_RESTART && ex->fatal_stop && !gzp_standin_poisoned(&ex->store)) {
+    if (rc == GZP_RUN_RESTART && ex->fatal_stop && !gzp_store_poisoned(&ex->store)) {
         gzp_log("stopping why=%s: a restart from storage cannot fix it", ex->fatal_why);
         rc = GZP_RUN_LIMIT;
     }
-    if (rc != GZP_RUN_STOP && gzp_standin_poisoned(&ex->store)) {
+    if (rc != GZP_RUN_STOP && gzp_store_poisoned(&ex->store)) {
         gzp_log("storage poisoned: a failed write could not be undone; not restarting (storage.failed)");
         rc = GZP_RUN_POISONED;
     }
     if (rc != GZP_RUN_STOP) gzp_exec_close_storage(ex);
+    /* The node's memory holds AT_JOIN gate secrets (from the seed) and the
+     * signing engine's any round's secret nonces and keypairs: wiped when the
+     * incarnation ends, on a lock, a restart or a stop (review A of PR 54,
+     * M-2). The next start rebuilds both from the journal. */
+wipe:
+    if (ex->node) OPENSSL_cleanse(ex->node, gz_node_size());
+    if (ex->sign_mem) OPENSSL_cleanse(ex->sign_mem, gz_node_sign_size());
     return rc;
 }

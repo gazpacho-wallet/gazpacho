@@ -90,16 +90,25 @@
   /* Ask for the wallet passphrase in a dialog and hand it to o.run. The field
      is emptied as soon as the request is sent (12.7). Resolves with run's
      result; rejects with { code: "cancelled" } if the person closes it. */
+  var openDialogs = [];      /* the passphrase dialogs on screen, dropped with the session (12.7) */
+  function dropDialogs() {
+    openDialogs.slice().forEach(function (drop) { drop(); });
+  }
+
   function askPassphrase(o) {
     return new Promise(function (resolve, reject) {
-      var f = passField("Wallet passphrase", false);
+      var f = passField("Password", false);
       var msg = h("div", {});
       var go = h("button", { class: "btn primary", type: "submit" }, o.button || "Continue");
       var cancel = button("Cancel", function () { finish(); reject({ code: "cancelled" }); });
       var form = h("form", { novalidate: true },
         h("h2", { id: "ask-title" }, o.title), h("p", {}, o.why), o.extra || null, f.wrap, msg, actions(go, cancel));
       var dlg = h("dialog", { class: "dlg", "aria-labelledby": "ask-title" }, form);
+      function drop() { finish(); reject({ code: "cancelled" }); }
+      openDialogs.push(drop);
       function finish() {
+        var i = openDialogs.indexOf(drop);
+        if (i >= 0) openDialogs.splice(i, 1);
         f.input.value = "";
         if (dlg.open) dlg.close();
         if (dlg.parentNode) dlg.parentNode.removeChild(dlg);
@@ -109,7 +118,7 @@
         ev.preventDefault();
         f.input.value = "";
         u.clear(msg);
-        if (!pass) { u.add(msg, notice("warn", "Type your passphrase first.")); f.input.focus(); return; }
+        if (!pass) { u.add(msg, notice("warn", "Enter your password.")); f.input.focus(); return; }
         go.disabled = true;
         u.add(msg, h("p", { role: "status" }, "Checking…"));
         Promise.resolve().then(function () { return o.run(pass); }).then(function (r) {
@@ -250,7 +259,7 @@
 
   gz.ui = {
     notice: notice, error: error, toast: toast, actions: actions, button: button, run: run, holdOff: holdOff,
-    field: field, passField: passField, askPassphrase: askPassphrase, confirm: confirm, facts: facts, value: value,
+    field: field, passField: passField, askPassphrase: askPassphrase, dropDialogs: dropDialogs, confirm: confirm, facts: facts, value: value,
     fitTable: fitTable, terms: terms, dates: dates, pill: pill
   };
 })();

@@ -51,12 +51,14 @@ static uint64_t action_id(const gz_action_t *a)
                                      g_payloads_ok = 0;
                                  return bytes_id(a->u.send.records);
     case GZ_ACTION_BROADCAST:    return bytes_id(a->u.broadcast.tx);
+    case GZ_ACTION_BROADCAST_PACKAGE: return bytes_id(a->u.broadcast_package.txs);
     case GZ_ACTION_WATCH_SCRIPT: return 0; /* retired: never released */
     case GZ_ACTION_CONNECT:      return bytes_id(a->u.connect.address);
     case GZ_ACTION_DISCONNECT:   return bytes_id((gz_bytes_t){a->u.disconnect.link.remote.key, 8});
     case GZ_ACTION_SET_SEATED:   return bytes_id((gz_bytes_t){a->u.set_seated.member.key, 8});
     case GZ_ACTION_WATCH_TX:     return bytes_id((gz_bytes_t){a->u.watch_tx.txid, 8});
     case GZ_ACTION_WATCH_OUTPOINT: return bytes_id((gz_bytes_t){a->u.watch_outpoint.outpoint.txid, 8});
+    case GZ_ACTION_UNWATCH:      return bytes_id((gz_bytes_t){a->u.unwatch.what.txid, 8});
     case GZ_ACTION_NOTIFY:       if (a->u.notify.code != (uint32_t)bytes_id(a->u.notify.bytes)) g_payloads_ok = 0;
                                  return bytes_id(a->u.notify.bytes);
     case GZ_ACTION_SET_TIMER:    return a->u.set_timer.timer_id;
@@ -88,7 +90,7 @@ static void record_confirm(uint64_t seq)
 
 static int is_outward_kind(gz_action_kind_t k)
 {
-    return k == GZ_ACTION_SEND || k == GZ_ACTION_BROADCAST || k == GZ_ACTION_NOTIFY;
+    return k == GZ_ACTION_SEND || k == GZ_ACTION_BROADCAST || k == GZ_ACTION_BROADCAST_PACKAGE || k == GZ_ACTION_NOTIFY;
 }
 
 /* Write down every action of a list as offered, in order. */
@@ -188,6 +190,7 @@ static void add_kind(gz_action_kind_t kind, uint64_t id)
     switch (kind) {
     case GZ_ACTION_SEND:      memcpy(a.u.send.link.remote.key, b, 8); a.u.send.kind = 16; a.u.send.records = (gz_bytes_t){b, 8}; break;
     case GZ_ACTION_BROADCAST: a.u.broadcast.tx = (gz_bytes_t){b, 8}; break;
+    case GZ_ACTION_BROADCAST_PACKAGE: a.u.broadcast_package.txs = (gz_bytes_t){b, 8}; a.u.broadcast_package.parent_len = 3; break;
     case GZ_ACTION_DISCONNECT: memcpy(a.u.disconnect.link.remote.key, b, 8); break;
     case GZ_ACTION_WATCH_TX:  memcpy(a.u.watch_tx.txid, b, 8); a.u.watch_tx.depth = 1; break;
     case GZ_ACTION_WATCH_OUTPOINT: memcpy(a.u.watch_outpoint.outpoint.txid, b, 8); a.u.watch_outpoint.depth = 1; break;
@@ -201,6 +204,7 @@ static void add_kind(gz_action_kind_t kind, uint64_t id)
 static void add_send(uint64_t id)      { add_kind(GZ_ACTION_SEND, id); }
 static void add_notify(uint64_t id)    { add_kind(GZ_ACTION_NOTIFY, id); }
 static void add_broadcast(uint64_t id) { add_kind(GZ_ACTION_BROADCAST, id); }
+static void add_package(uint64_t id)   { add_kind(GZ_ACTION_BROADCAST_PACKAGE, id); }
 /* A non-outward action that carries the identifier (once WATCH_SCRIPT, retired). */
 static void add_watch(uint64_t id)     { add_kind(GZ_ACTION_DISCONNECT, id); }
 static void add_watch_tx(uint64_t id)  { add_kind(GZ_ACTION_WATCH_TX, id); }
@@ -494,6 +498,21 @@ static void test_broadcast_and_notify_wait_too(void)
     CHECK(RELEASED(100, 7, 101));
     CHECK(d->confirm(d, 2) == GZ_OK);
     CHECK(RELEASED(100, 7, 101, 8));
+    CHECK(!log_breaks_rule());
+}
+
+/* A package (BROADCAST_PACKAGE, the review of #104 M6) waits for its save
+ * like a broadcast, and is released with both transactions' bytes intact. */
+static void test_package_waits_and_keeps_its_bytes(void)
+{
+    driver_t *d = &g_driver;
+    driver_init(d, 0);
+    list_begin(); add_save(100); add_package(9);
+    CHECK(d->submit(d, &l) == GZ_OK);
+    CHECK(RELEASED(100));
+    CHECK(d->confirm(d, 1) == GZ_OK);
+    CHECK(RELEASED(100, 9));
+    CHECK(g_payloads_ok);
     CHECK(!log_breaks_rule());
 }
 
@@ -932,6 +951,8 @@ static void test_unknown_kinds_are_refused(void)
     CHECK(gz_runner_submit(&d->runner, &list) == GZ_ERR_ARGUMENT && g_log_n == 0);
     raw[1].kind = GZ_ACTION_WATCH_SCRIPT;          /* retired in contract v2: refused like an unknown kind */
     CHECK(gz_runner_submit(&d->runner, &list) == GZ_ERR_ARGUMENT && g_log_n == 0);
+    raw[1].kind = (gz_action_kind_t)(GZ_ACTION_BROADCAST_PACKAGE + 1);   /* past the last kind */
+    CHECK(gz_runner_submit(&d->runner, &list) == GZ_ERR_ARGUMENT && g_log_n == 0);
     raw[1].kind = GZ_ACTION_CANCEL_TIMER;
     CHECK(gz_runner_submit(&d->runner, &list) == GZ_OK && g_log_n == 3);
 }
@@ -1136,6 +1157,7 @@ int main(void)
     test_no_save_means_no_waiting();
     test_send_waits_for_its_save();
     test_broadcast_and_notify_wait_too();
+    test_package_waits_and_keeps_its_bytes();
     test_saves_never_wait();
     test_send_waits_for_every_earlier_save();
     test_empty_batch_is_a_batch();

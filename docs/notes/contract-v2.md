@@ -429,6 +429,8 @@ typedef enum {
 
 `gz_chain_event_t` gains `gz_broadcast_outcome_t outcome;` and `gz_bytes_t reason;` (printable ASCII, at most 127 bytes, the first refusing server's words); `txid` holds the broadcast transaction's txid, computed by the program from the bytes sent. `action.h`, BROADCAST: "Its outcome comes back as a GZ_CHAIN_BROADCAST_RESULT event, which is advice (event.h). Broadcasting a transaction does not watch it."
 
+**BROADCAST_PACKAGE** (the review of #104, M6; the exit engine's steps, `spec/exit.md` 6.8). A parent and its one child, back to back in one byte string with the parent's length, sent as one package through the chain port (`gz_chainw_broadcast_package`). Where no server has a package endpoint (`GZ_CHAINW_NO_PACKAGE_RELAY`) the program falls back to two BROADCASTs, the parent first. Either way two `GZ_CHAIN_BROADCAST_RESULT` events come back, the parent's first. Outward; the composite lets only the engine that may broadcast send one (`action.h`, PACKAGES).
+
 **Owner.** core, S8 (worker result), S11 (conversion).
 
 **Test T9, `program_broadcast_result`** (P7). The local test server set to accept, then to answer "already known", then to refuse with a reason, then to be down. A test user command broadcasts a transaction each time; the node's notices show accepted, accepted, refused with the server's reason, unreachable. A restart from storage while a broadcast is outstanding: no result reaches the new incarnation.

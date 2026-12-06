@@ -96,7 +96,8 @@ enum {
   SIM_PKG_FAIL,     /* at /txs/package: refuses the parent (and so the child) */
   SIM_PKG_DOWN,
   SIM_PKG_BUSY_FIRST, /* /txs/package answers 429; /v1/txs/package accepts */
-  SIM_PKG_KNOWN       /* at /txs/package: accepts, both already in its mempool */
+  SIM_PKG_KNOWN,      /* at /txs/package: accepts, both already in its mempool */
+  SIM_PKG_LIE         /* at /txs/package: "success" listing the parent only; takes neither */
 };
 
 typedef struct sim_view {
@@ -127,6 +128,11 @@ typedef struct sim_view {
   int post;
   int package;
   unsigned posts, packages;
+  /* serves this transaction's bytes with another witness added (one item,
+   * not checked: nothing here validates scripts, and nothing reads a
+   * witness): the same txid, another wtxid, as a host can make for its own
+   * funding and give each server its own (C-2) */
+  bool alt_witness[SIM_NTX];
 } sim_view;
 
 void sim_view_init(sim_view *v, const sim_world *w, int branch, uint32_t tip);

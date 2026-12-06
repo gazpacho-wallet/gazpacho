@@ -6,13 +6,22 @@
   "use strict";
   var gz = window.gz, u = gz.util;
 
+  /* 14.3, interface rules 3 to 5: what each signing setting does, in the words the person reads */
+  var LOCKED_SEAT = "Not taking part until you mark ready again: your app told the host this seat is locked.";
+  var signing = {
+    at_join: "Gazpacho asks for your password when you mark ready in a lobby. Only then does it make that lobby's signing key, and only for the terms you readied for; it forgets the key when that check ends. While Gazpacho is unlocked it still holds your wallet's seed, so this stops signing you did not mean, not someone who controls this computer.",
+    auto: "Gazpacho signs in every lobby you are ready in, by itself, whenever it is unlocked."
+  };
+  var signingNames = { at_join: "Ask for my password when I mark ready", auto: "Sign by itself in every lobby I am ready in", when_unlocked: "Sign while signing is unlocked" };
+  var SIGNING_SAVED = "Saved. This takes effect the next time Gazpacho starts; until then it keeps signing as it does now.";
+
   var errors = {
     unreachable: "Gazpacho is not answering. Check that the program is still running on this computer.",
-    not_signed_in: "You are signed out. Type your passphrase to go on.",
-    wallet_locked: "The wallet is locked. Type your passphrase to unlock it.",
-    wrong_passphrase: "That passphrase is not right. Nothing was done.",
-    passphrase_not_checked: "Gazpacho could not check the passphrase just now. It was not counted as wrong. Try again.",
-    passphrases_differ: "The two passphrases are not the same. Type them again.",
+    not_signed_in: "You are signed out. Type your password to go on.",
+    wallet_locked: "The wallet is locked. Type your password to unlock it.",
+    wrong_passphrase: "That password is not right. Nothing was done.",
+    passphrase_not_checked: "Gazpacho could not check the password just now. It was not counted as wrong. Try again.",
+    passphrases_differ: "The two passwords are not the same. Type them again.",
     no_wallet: "There is no wallet here yet.",
     wallet_exists: "A wallet already exists here.",
     wallet_restoring: "This wallet is still being restored. Wait until it has current data.",
@@ -20,7 +29,7 @@
     code_expired: "That code is more than 10 minutes old. Ask the program for a new one.",
     too_many_attempts: "Too many wrong codes. Every unused code was cancelled. Ask the program for a new one.",
     token_used: "This start link was already used.",
-    fresh_sign_in_needed: "Gazpacho needs your passphrase again for this.",
+    fresh_sign_in_needed: "Gazpacho needs your password again for this.",
     confirm_mismatch: "What this page showed you no longer matches what Gazpacho would do. Nothing was done. Look again and repeat it.",
     request_id_reused: "The page repeated an old request by mistake. Nothing was done. Try again.",
     changed_elsewhere: "This was changed in another window. Nothing was saved. The page shows the newer values now.",
@@ -28,6 +37,9 @@
     signing_now: "Gazpacho is signing right now. Try again in a few seconds.",
     chain_in_doubt: "Gazpacho cannot trust its view of the chain right now, so it will not do this. See Connections.",
     node_busy: "Gazpacho is still saving your last request. Nothing is lost. Try again: the same request is never done twice.",
+    view_pending: "It was done; Gazpacho is still catching up on showing it. Try again: the same request is answered, never done twice.",
+    coins_unknown: "Gazpacho cannot tell right now whether the wallet's coins cover this. Try again in a moment.",
+    request_in_progress: "That request is still being answered. Try again in a moment: it is never done twice.",
     node_stopped: "Gazpacho's node stopped and is starting again from its saved files. Try again in a moment.",
     internal: "Something went wrong inside Gazpacho. Nothing was done.",
     bad_value: "One of the values is outside what Gazpacho accepts.",
@@ -52,6 +64,7 @@
     needs_invitation: "This lobby needs an invitation.",
     host_unreachable: "The host is not answering. Nothing was joined.",
     lobby_full: "Every seat in this lobby is taken.",
+    closed_seat_followed: "Your wallet still watches an earlier seat of yours in this lobby. That seat closed: you left, the host removed you, the lobby ended, or the seat was lost at a restore. A start of that seat is not settled yet: it was abandoned, or it is still open. You can join again once it is settled for good. Nothing was joined.",
     host_avoided: "This host is on your list of hosts to avoid.",
     not_joined: "You are not in this lobby.",
     too_late: "Too late: signing has begun. Signatures already sent cannot be called back.",
@@ -63,7 +76,7 @@
     below_minimum: "Fewer members are ready than the lobby's minimum, so it cannot start yet.",
     frozen: "The ready check has run. Nothing about the seats can change now.",
     not_host: "This lobby is not one you host.",
-    weak_passphrase: "This passphrase is not strong enough."
+    weak_passphrase: "This password is not strong enough."
   };
 
   function errorText(e) {
@@ -74,11 +87,11 @@
         : "Too many tries. Wait a moment and try again.";
     }
     if (code === "weak_passphrase") {
-      if (p.reason === "too_short") return "This passphrase is too short (" + u.number(p.length) + " of " + u.number(p.minimum) + " characters).";
-      if (p.reason === "too_long") return "This passphrase is too long.";
-      if (p.reason === "too_common") return "This passphrase is too common. Choose another.";
-      if (p.reason === "names_the_wallet") return "This passphrase names the wallet. Choose another.";
-      if (p.reason === "uses_the_words") return "This passphrase uses your 24 words. Choose another.";
+      if (p.reason === "too_short") return "This password is too short (" + u.number(p.length) + " of " + u.number(p.minimum) + " characters).";
+      if (p.reason === "too_long") return "This password is too long.";
+      if (p.reason === "too_common") return "This password is too common. Choose another.";
+      if (p.reason === "names_the_wallet") return "This password names the wallet. Choose another.";
+      if (p.reason === "uses_the_words") return "This password uses your 24 words. Choose another.";
     }
     if (code === "bad_words") {
       if (typeof p.position === "number") return "Word " + p.position + " is not in the word list. Check the spelling on your paper.";
@@ -112,7 +125,8 @@
     max_exit_blocks: "Leaving alone takes, at most",
     min_confirmations: "Confirmations before live",
     payment_sizes_sat: "Payment sizes",
-    compare_with: "Compare with"
+    compare_with: "Compare with",
+    ready_hint: "Fewest members I sign with"
   };
   var conditionUnits = {
     min_members: "members", min_channel_sat: "sats", max_joining_fee_sat: "sats", max_fee_base_msat: "msat",
@@ -150,7 +164,9 @@
   };
   var seats = {
     none: "Not joined", joining: "Joining…", joined_not_ready: "Joined, not ready", ready: "Ready",
-    chosen: "Chosen", not_chosen: "Not chosen", left: "Left", removed: "Removed by the host", refused_by_host: "Refused by the host"
+    chosen: "Chosen", not_chosen: "Not chosen", left: "Left", removed: "Removed by the host", refused_by_host: "Refused by the host",
+    /* the host's side (15.3) */
+    locked: "Locked: out of the count until it marks ready again", refused: "Refused at its own check"
   };
   var rounds = {
     checking: "Checking the proposal", nonces_sent: "First round sent", signed: "Signatures sent", complete: "Complete",
@@ -184,7 +200,7 @@
   };
   var watching = {
     this_app: "this app, while it runs",
-    watcher_locked: "this app, locked: it watches, but cannot finish leaving a factory without your passphrase",
+    watcher_locked: "this app, locked: it watches, but cannot finish leaving a factory without your password",
     nobody_locked: "nobody is watching while Gazpacho is locked",
     nobody_restoring: "nobody is watching the factories this wallet may have been in",
     nobody_offline: "nobody is watching",
@@ -222,8 +238,13 @@
     storage_nearly_full: "Gazpacho's storage is nearly full.",
     terms_changed: "A host moved a value in a lobby you are in.",
     refused_to_sign: "The app refused to sign for a lobby. Nothing was signed. Nothing moved.",
+    unlock_to_take_part: "A seat of yours is locked: it does not take part until you mark ready again with your password.",
     host_can_start: "Enough members are ready in a lobby you host: you can start it now.",
-    host_funds_short: "A lobby you host needs more coins than this wallet has free."
+    host_funds_short: "A lobby you host needs more coins than this wallet has free.",
+    coins_unknown: "Gazpacho cannot yet tell which coins this wallet holds, so it cannot fund a lobby. It keeps asking the chain server.",
+    coins_incomplete: "Gazpacho could not read all of this wallet's coins. Some may be missing from what it can spend on a lobby.",
+    member_refused: "A member of a lobby you host refused its values. Open the lobby to see which.",
+    lobby_left_out: "A lobby you are in is waiting: this start could not get its keys. Nothing is signed or sent for it until it can."
   };
   var tiers = { at_risk: "At risk", act_now: "Act now", important: "Important", recommended: "Recommended", heads_up: "Heads-up", record: "Record" };
   var activityKinds = {
@@ -253,6 +274,7 @@
   var cannotOpen = {
     problems: "The terms have problems (listed above).", funds_short: "This wallet does not hold enough free coins to fund the lobby at its target.",
     no_wallet: "There is no wallet yet.", chain_in_doubt: "Gazpacho cannot trust its view of the chain right now.",
+    coins_unknown: "Gazpacho cannot yet tell which coins this wallet holds.",
     already_hosting: "This build allows one hosted lobby at a time, and you are hosting one.", host_node_missing: "Hosting needs a Lightning node, which is not set up."
   };
   var headlines = {
@@ -264,16 +286,16 @@
     },
     nobody_watching_locked: "Gazpacho is locked, and nobody watches your factories while it is locked. Unlock to watch them.",
     nobody_watching_at_risk: "Locked. Nothing is watched. Unlock, or a factory balance is at risk.",
-    unlock_before: "Locked. Gazpacho is still watching. Unlock soon: leaving a factory alone needs your passphrase for its last step.",
+    unlock_before: "Locked. Gazpacho is still watching. Unlock soon: leaving a factory alone needs your password for its last step.",
     past_unlock_by: "Unlock at once. It may already be too late to leave a factory in time.",
     deadline_passed_while_locked: "Unlock. A factory's deadline passed while Gazpacho was locked; it will check what happened.",
-    waiting_for_unlock: "Unlock now. Only the last step of leaving a factory is left, and it needs your passphrase.",
-    publishing_tree_steps: "Locked and leaving a factory alone. The last step needs your passphrase. Unlock soon.",
+    waiting_for_unlock: "Unlock now. Only the last step of leaving a factory is left, and it needs your password.",
+    publishing_tree_steps: "Locked and leaving a factory alone. The last step needs your password. Unlock soon.",
     tree_step_late: "Unlock now. Leaving a factory is behind and needs a higher fee, which Gazpacho can only pay once unlocked.",
     penalty_file_short: "Unlock now. Some of Gazpacho's answers to your host's old states are missing from this computer.",
     old_state_answered: "Locked. The host published an old state and Gazpacho answered it. Unlock to see.",
     host_closed: "The host closed this channel. Your balance waits for you; unlock to collect it.",
-    second_stage_after_breach: "Unlock now. The host published an old state; answering it fully needs your passphrase.",
+    second_stage_after_breach: "Unlock now. The host published an old state; answering it fully needs your password.",
     payment_secret_released: "Unlock now, or a payment you received may be lost."
   };
 
@@ -318,17 +340,21 @@
       return { strong: "Signed. Waiting for the host's funding:", rest: (typeof p.confirmations === "number" ? u.number(p.confirmations) + " of " + u.number(p.needed) + " confirmations. " : "") + "Not live yet." };
     case "paused": return { strong: "Paused.", rest: "The app signs nothing new and joins nothing until you resume. Dates still apply and watching goes on." };
     case "ready_check": return { strong: "Ready check.", rest: "The lobby's start rule was met. Keep the app open: signing follows by itself." };
-    case "in_lobby_not_ready": return { strong: "In a lobby, not ready.", rest: "You are not counted until you say you are ready." };
+    case "in_lobby_not_ready":
+      if ((p.reasons || []).indexOf("not_unlocked") >= 0) return { strong: "In a lobby, locked.", rest: LOCKED_SEAT };
+      return { strong: "In a lobby, not ready.", rest: "You are not counted until you say you are ready." };
     case "in_lobby_not_counted": return { strong: "In a lobby, not counted yet.", rest: "Fewer members are ready than you asked for. If that stays so, the lobby starts without you or is cancelled." };
     case "in_lobby_waiting":
       return { strong: "In a lobby:", rest: (typeof p.ready === "number" ? u.number(p.ready) + " of " + u.number(p.target) + " ready. Starts at " + u.number(p.target) + ", or at its deadline with " + u.number(p.minimum) + " or more; otherwise cancelled. " : "") + "Then the app signs by itself." };
     case "creation_dead": return { strong: "The start can never be funded.", rest: "The tree you signed can never be used. Nothing was owed." };
     case "creation_abandoned":
-      return { strong: "Start abandoned.", rest: "Signatures went out, but the factory was not funded in time. You owe nothing and are owed nothing." + (p.still_watched ? " Gazpacho still watches in case the funding appears." : "") };
+      return { strong: "Start abandoned.", rest: "Signatures went out, but this start will not go ahead. The factory was not funded in time, signing did not finish in time, or your seat closed. A seat closes when you leave, when the host removes you, when the lobby ends, or when it is lost at a restore. You owe nothing and are owed nothing." + (p.still_watched ? " Gazpacho still watches in case the funding appears." : "") };
     case "refused":
       return { strong: "Did not sign.", rest: (Array.isArray(p.failures) ? failuresText(p.failures) + " " : "") + "Nothing was signed. Nothing moved." };
     case "refused_by_host": return { strong: "The host refused your seat.", rest: "Nothing was signed. Nothing moved." };
-    case "lobby_cancelled": return { strong: "Lobby cancelled.", rest: "Not your doing. Nothing was signed. Nothing moved." };
+    case "lobby_cancelled":
+      if (p.reason === "host_could_not_fund") return { strong: "Lobby cancelled: the host could not fund it by its deadline.", rest: "Not your doing. Nothing was signed. Nothing moved." };
+      return { strong: "Lobby cancelled.", rest: "Not your doing. Nothing was signed. Nothing moved." };
     case "not_chosen": return { strong: "Not chosen.", rest: "The lobby started without you. Not your doing. Nothing was signed. Nothing moved." };
     case "idle_in_factory": return { strong: "In a live factory.", rest: "Nothing to do." };
     case "idle_no_factory": return { strong: "", rest: "Not in a factory. You cannot pay or receive until you are in a live one." };
@@ -343,6 +369,6 @@
     funding: funding, factoryStates: factoryStates, chain: chain, watching: watching, dateKinds: dateKinds,
     atZero: atZero, provenance: provenance, attention: attention, tiers: tiers, activityKinds: activityKinds,
     who: who, rules: rules, problems: problems, cannotOpen: cannotOpen, headline: headline, dateText: dateText,
-    doing: doing
+    doing: doing, signing: signing, signingNames: signingNames, SIGNING_SAVED: SIGNING_SAVED, LOCKED_SEAT: LOCKED_SEAT
   };
 })();

@@ -112,6 +112,8 @@ typedef enum {
     GZ_TREE_P_OVERFLOW          /* R(root) does not fit 64 bits */
 } gz_tree_p_err_t;
 gz_tree_p_err_t gz_tree_params(const gz_terms_outer_t *t, uint32_t n_members, gz_tree_params_t *p);
+/* The number of tree transactions the rules build for the parameters' members (gz_tree_build's n_nodes). */
+uint32_t gz_tree_node_count(const gz_tree_params_t *p);
 /* R(root) for given levels, member count, channel and fee rate in satoshis
  * per 1,000 vbytes (anchors on). Returns 0 on overflow, a fee that cannot be
  * paid or an invalid split, else 1. */
@@ -261,8 +263,7 @@ int gz_tx_sighash1(const uint8_t *tx, size_t len, uint64_t amount, const uint8_t
 typedef struct {
     uint8_t factory_key[33];
     uint8_t contribution_key[33];
-    uint8_t bind_by_factory[64];
-    uint8_t bind_by_contribution[64];
+    uint8_t bind_by_contribution[64];   /* the factory key signs no binding (K1) */
 } gz_tree_participant_t;
 
 /* The tree digest of messages.md 7.12, over the funding outpoint, amount,

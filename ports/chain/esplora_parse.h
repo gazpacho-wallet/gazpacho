@@ -2,7 +2,7 @@
  * Parsers for Esplora response bodies. Internal to ports/chain; exposed in a
  * header so the unit tests and the mutation tests can call them directly.
  * A real fuzzer (libFuzzer or AFL++) should be attached to exactly these
- * functions, plus gz_json_parse and gz_txid_from_raw.
+ * functions, plus gz_chain_json_parse and gz_txid_from_raw.
  *
  * Every parser takes the body as bytes with a length (no terminating zero is
  * assumed), accepts only the exact shape documented in
@@ -85,15 +85,25 @@ typedef struct gz_es_package {
  * result: {"package_msg":"..","tx-results":{"<wtxid>":{"txid":"..",
  * "error":".."?, ...}, ...}, ...}. Unlike the other parsers this one allows
  * fields it does not know, because the result has grown with each Core
- * release; it requires an object with a string "package_msg", and, if
- * "tx-results" is present, an object of objects whose "txid" (if present) is
- * a hash and whose "error" (if present) is a string. `parent` and `child`
- * are the txids sent. */
+ * release. It requires an object with a string "package_msg"; if
+ * "tx-results" is present, an object of objects, each with a "txid" that is
+ * one of the two sent (`parent`, `child`), neither listed twice, and an
+ * "error", if present, that is a string. "success" requires both listed
+ * without an error, and any other message requires at least one not in:
+ * an answer that contradicts itself is refused (false). */
 bool gz_es_parse_package(const char *s, size_t len, const uint8_t parent[GZ_HASH_LEN],
                          const uint8_t child[GZ_HASH_LEN], gz_es_package *out);
 
 /* True if a server's refusal text says it already has the transaction
  * (in a block, in its mempool, or its outputs already exist). */
 bool gz_es_reason_is_already_known(const char *reason);
+
+/* The body of GET /scripthash/{hash}: exactly "scripthash" (this script's
+ * hash, lowercase hex, not reversed), "chain_stats" and "mempool_stats", each
+ * with exactly funded_txo_count, funded_txo_sum, spent_txo_count,
+ * spent_txo_sum and tx_count, integers that agree (a transaction count needs
+ * an output funded or spent; in blocks no more spent than funded). */
+bool gz_es_parse_script_stats(const char *s, size_t len, const uint8_t script_hash[GZ_HASH_LEN],
+                              gz_script_history *out);
 
 #endif /* GAZPACHO_CHAIN_ESPLORA_PARSE_H */
