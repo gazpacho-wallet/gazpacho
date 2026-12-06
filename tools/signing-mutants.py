@@ -138,6 +138,9 @@ RULES = {
     # review B of #137: H11 against another output of the same funding transaction; the funding input cap
     "H11_SAME_TX": ("if (same(o->def.funding_txid, r->def.funding_txid, 32)) return 1;", "{}"),
     "H11_SAME_TX_EXPOSED": ("if (same(e->exposures[i].funding.txid, r->def.funding_txid, 32)) return 1;", "{}"),
+    # #141, round 3 (design row 55): an archived attempt is not consulted for H11's shared input (test_h11_archived)
+    "H11_ARCHIVED_HELD": ("if (archived_id(e, o->id)) continue;", "{}"),
+    "H11_ARCHIVED_EXPOSED": ("if (x->archived) continue;", "{}"),
     # re-reviews of #137: H11 counts Abandoned (any state not settled for good), and again before signing
     "H11_SETTLED_ABANDONED": ("return st == GZ_SIGN_ROUND_FREE || st == GZ_SIGN_ROUND_DEAD;",
                               "return st == GZ_SIGN_ROUND_FREE || st == GZ_SIGN_ROUND_DEAD || st == GZ_SIGN_ROUND_ABANDONED;"),

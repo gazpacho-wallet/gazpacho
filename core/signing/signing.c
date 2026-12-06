@@ -825,7 +825,12 @@ static int may_be_funded(uint8_t st)
  *    same factory keys, and an Abandoned one funded late is revived by C11, so a second funded beside it
  *    would make two live factories of one lobby. A held Aborted round is passed over here: it released
  *    nothing, so it can never be funded.
- * The same outpoint is C7's and C10's, not H11's. */
+ * The same outpoint is C7's and C10's, not H11's.
+ * An attempt archived under the watch budget (gz_sign_archive_scope; #141, round 3, design row 55) is a closed
+ * seat's: kept, not consulted for the shared input (C7 "Compact records"; H11 holds while the seat is open),
+ * since a later seat's trees are on a fresh funding output and an archived attempt is never Live for this
+ * member (C11). Its funding transaction is still not reused (the same-txid refusal, fail closed). */
+static int archived_id(const gz_sign_t *e, const uint8_t id[32]);
 static int h11_refuses(gz_sign_t *e, const gz_sign_round_t *r)
 {
     for (int i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) {
@@ -833,6 +838,7 @@ static int h11_refuses(gz_sign_t *e, const gz_sign_round_t *r)
         if (o == r || settled_for_good(o->state) || !same(o->def.outer_digest, r->def.outer_digest, 32) ||
             (same(o->def.funding_txid, r->def.funding_txid, 32) && o->def.funding_vout == r->def.funding_vout)) continue;
         if (same(o->def.funding_txid, r->def.funding_txid, 32)) return 1;                           /* RULE:H11_SAME_TX */
+        if (archived_id(e, o->id)) continue;                                                        /* RULE:H11_ARCHIVED_HELD */
         if (o->state != GZ_SIGN_ROUND_COMPLETE && o->state != GZ_SIGN_ROUND_ABANDONED && o->state != GZ_SIGN_ROUND_LIVE) continue;   /* RULE:H11_MEMBER_STATES */
         if (!shares_input((const uint8_t (*)[36])o->fin, o->n_fin, r)) return 1;                    /* RULE:H11_MEMBER */
     }
@@ -844,6 +850,7 @@ static int h11_refuses(gz_sign_t *e, const gz_sign_round_t *r)
         if (x->has_scope && !same(x->scope, r->def.outer_digest, 32)) continue;
         if (same(e->exposures[i].funding.txid, r->def.funding_txid, 32) && e->exposures[i].funding.vout == r->def.funding_vout) continue;
         if (same(e->exposures[i].funding.txid, r->def.funding_txid, 32)) return 1;                  /* RULE:H11_SAME_TX_EXPOSED */
+        if (x->archived) continue;                                                                  /* RULE:H11_ARCHIVED_EXPOSED */
         if (!may_be_funded(st)) continue;
         if (!shares_input((const uint8_t (*)[36])x->fin, x->n_fin, r)) return 1;                    /* RULE:H11_EXPOSED */
     }
