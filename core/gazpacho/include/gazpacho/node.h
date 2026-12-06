@@ -203,8 +203,10 @@
  * SIGNING_LOCK, no arguments.
  * Results: 200; 400 bad_request, bad_terms, bad_address, bad_host_key,
  * bad_conditions; 404 no_such_lobby; 409 too_many_lobbies, lobby_exists,
- * refused_now, bad_values, not_a_host, not_a_member; 503 no_key,
- * signing_unavailable. Never a node error.
+ * closed_seat_followed (LOBBY_JOIN: an attempt of a closed seat of the
+ * lobby is still followed, safety-rule.md C7), refused_now, bad_values,
+ * not_a_host, not_a_member; 503 no_key, signing_unavailable. Never a node
+ * error.
  * A node built without a secp256k1 context (gz_node_config_t.secp NULL) has
  * no signing engine: its release build answers LOBBY_OPEN and LOBBY_JOIN
  * with 503 signing_unavailable, since a lobby that could start a round

@@ -271,11 +271,13 @@ typedef struct {
     const uint8_t *scope;                   /* NULL: no known lobby */
     gz_outpoint_t op;
     const uint8_t *tree;
+    const uint8_t *id;                      /* its round */
 } fd_acked_t;
 
 static void fd_facts_of_round(const gz_sign_round_t *r, fd_acked_t *a)
 {
     a->state = r->state;
+    a->id = r->id;
     a->ack_tip = r->ack_tip;
     a->scope = r->def.outer_digest;
     memcpy(a->op.txid, r->def.funding_txid, 32);
@@ -287,6 +289,7 @@ static void fd_facts_of_entry(const gz_node_t *c, size_t i, fd_acked_t *a)
 {
     const gz_sign_exposed_t *x = &c->sign->exposed[i];
     a->state = x->state;
+    a->id = x->round_id;
     a->ack_tip = x->ack_tip;
     a->scope = x->has_scope ? x->scope : NULL;
     memcpy(a->op.txid, c->sign->exposures[i].funding.txid, 32);
@@ -334,12 +337,6 @@ static int fd_acked_followed(const gz_node_t *c, const gz_sign_round_t *r)
     return fd_followed_at(c, &a.op, a.tree);
 }
 
-/* 1 if this lobby was dropped under the watch budget (the funding engine's drops, kept for good). */
-static int fd_dropped(const gz_node_t *c, const uint8_t *scope)
-{
-    return scope && gz_fund_scope_dropped(c->fund, scope);
-}
-
 /* A state of a round the member acked that the funding engine should follow as a factory: Complete (acked,
  * not yet resolved), or Abandoned after an ack (its funding can still be buried late: C11 revives it). */
 static int fd_acked_state(uint8_t state, uint32_t ack_tip)
@@ -349,12 +346,13 @@ static int fd_acked_state(uint8_t state, uint32_t ack_tip)
 
 /* 1 while an acked round needs the person's attention: acked (Complete, or Abandoned after its ack) and not
  * followed as a watched factory. The alert ends once the round is Live or Dead (no longer acked, or its entry
- * gone), followed after all, or, Abandoned, once its lobby was dropped under the watch budget, when the person
- * was told watch_dropped instead (re-reviews of #137, round 4, ruling 4). */
+ * gone), followed after all, or, Abandoned, once archived by its lobby's drop under the watch budget, when the
+ * person was told watch_dropped instead (re-reviews of #137, round 4, ruling 4). Per attempt (#141, round 3): one
+ * made in the lobby after the drop, by a later seat, is alerted on as any other. */
 static int fd_needs_alert(const gz_node_t *c, const fd_acked_t *a)
 {
     if (!fd_acked_state(a->state, a->ack_tip) || fd_followed_at(c, &a->op, a->tree)) return 0;
-    if (a->state == GZ_SIGN_ROUND_ABANDONED && fd_dropped(c, a->scope)) return 0;   /* RULE-NODE:ALERT_ENDS_DROPPED */
+    if (a->state == GZ_SIGN_ROUND_ABANDONED && gz_sign_archived(c->sign, a->id)) return 0;   /* RULE-NODE:ALERT_ENDS_ARCHIVED */
     return 1;
 }
 
@@ -464,8 +462,9 @@ static gz_status_t fd_leave_inline(gz_node_t *c, int eng, gz_action_list_t *out)
 }
 
 /* The node's question for the drops cache (gz_fund_member_set_drop_needed; re-reviews of #137, round 6, ruling 49): a
- * dropped lobby of which the signing engine still holds a round or an exposure entry stays in the cache, so that it is
- * never followed again (fd_exposure_open) nor alerted on (fd_needs_alert); one of which it holds nothing has nothing left
+ * dropped lobby of which the signing engine still holds a round or an exposure entry stays in the cache, so that the
+ * watch_dropped notice still names it (what is followed, fd_exposure_open, or alerted on, fd_needs_alert, is decided
+ * per attempt by its archive mark, not by this cache: #141, round 3); one of which it holds nothing has nothing left
  * to follow, and its drop is still in the journal. */
 int gz_fd_drop_needed(void *ctx, const uint8_t scope[32])
 {
@@ -530,13 +529,53 @@ static gz_status_t fd_dropped_notice(gz_node_t *c, gz_action_list_t *out)
     return gz_view_attention_dropped(c, GZ_NODE_FD_WD_ID, f->drop_count, lob, hk, n, since, out);   /* RULE-NODE:DROP_NOTICE_ONE */
 }
 
+/* ---- a drop's archive (safety-rule.md C7 "Watch budget"; reviews of #141, round 2: B R2-1, A L1) ------------------ */
+
+/* A lobby dropped in this bracket: the signing engine archives its Abandoned attempts once its own call is over (the
+ * drop can come from its outcome hook, and no engine is entered from its own hook: U1), in the same bracket. `from`:
+ * the drop's first action, so that the archive joins the drop's batch (gz_fd_archive_dropped). */
+static gz_status_t fd_archive_note(gz_node_t *c, const uint8_t scope[32], size_t from)
+{
+    if (c->fd_arch_n == GZ_NODE_FD_ARCH) return gz_c_bug(c, ENG_NODE);
+    memcpy(c->fd_arch[c->fd_arch_n].scope, scope, 32);
+    c->fd_arch[c->fd_arch_n].from = from;
+    c->fd_arch_n++;
+    return GZ_OK;
+}
+
+static gz_status_t fd_archive_call(gz_node_t *c, void *a, gz_action_list_t *out)
+{
+    return gz_sign_archive_scope(c->sign, a, out);
+}
+
+/* After the signing or the funding engine's call (gz_sg_after), before the slots' ends: each lobby dropped in it has
+ * its Abandoned attempts archived (gz_sign_archive_scope), and the exposure_archived saved goes into the drop's batch
+ * (its leave's lobby_ended and watch_dropped, or the funding engine's "dropped" alone when no seat was open), with
+ * every save after it: a restart never keeps the drop and forgets the archive, or the reverse. Moving a later save
+ * earlier only makes a send between them wait longer (handoff.c). */
+gz_status_t gz_fd_archive_dropped(gz_node_t *c, gz_action_list_t *out)
+{
+    size_t n = c->fd_arch_n, from = (size_t)-1, before = out->count, first;
+    gz_status_t st = GZ_OK;
+    if (!n) return GZ_OK;
+    c->fd_arch_n = 0;
+    for (size_t k = 0; k < n && st == GZ_OK; k++) {
+        if (c->fd_arch[k].from < from) from = c->fd_arch[k].from;
+        st = fd_nested(c, ENG_SIGN, fd_archive_call, c->fd_arch[k].scope, out);
+    }
+    if (st != GZ_OK || out->count == before) return st;
+    for (first = from; first < before && out->slots[first].kind != GZ_ACTION_SAVE; first++) {}
+    return first < before ? gz_ls_merge_saves(c, out, first) : GZ_OK;                 /* RULE-NODE:DROP_ARCHIVE_ONE_BATCH */
+}
+
 /* The ack is never refused for room. With the funding engine's table full, its oldest Abandoned factory of the
  * oldest lobby none of whose creations is in progress (every factory of it Abandoned, none waiting past the table,
  * and none of its rounds in progress in the signing engine: gz_fd_scope_busy, round 5, ruling 1), never the acking
  * lobby's, is dropped first, never silently, in this batch, and only for a factory the funding engine will take into
  * the place freed (gz_fund_member_would_take, by the callers; round 5, ruling 47): the lobby is dropped whole, every
  * factory of it given funding_status "dropped" and its watches given up (the funding engine; round 6, ruling 49); its lobby left, while its slot is open, with watch_dropped saved beside the leave's
- * lobby_ended (leave reason 1; the slot's after-step adds slot_closed); the person told (watch_dropped). With
+ * lobby_ended (leave reason 1; the slot's after-step adds slot_closed); its Abandoned attempts archived in the
+ * signing engine, in the same batch (gz_fd_archive_dropped; #141, round 3); the person told (watch_dropped). With
  * none to drop the new factory waits past the table and the person is told (fd_unwatched): the proposal's check
  * (gz_sg_may_take) keeps that from happening but after a damaged journal. Implemented on the funding engine's
  * one table of 16; the per-host (6) and overall (24) lobby counts of C7 come with the v6 code. *dropped: 1 if
@@ -547,6 +586,7 @@ static gz_status_t fd_make_room(gz_node_t *c, const uint8_t keep[32], gz_action_
     const slot_t *s;
     uint8_t hk[33];
     gz_status_t st;
+    size_t from = out->count;   /* the drop's first action: its archive joins the drop's batch */
     *dropped = 0;
     if (gz_fund_member_room(c->fund) || !gz_fund_member_victim_if(c->fund, keep, gz_fd_scope_busy, c, d.scope, &d.funding))
         return GZ_OK;                                                                   /* RULE-NODE:ACK_MAKES_ROOM */
@@ -563,6 +603,7 @@ static gz_status_t fd_make_room(gz_node_t *c, const uint8_t keep[32], gz_action_
     st = own ? gz_fund_member_drop_lobby(c->fund, d.scope, out, NULL) : fd_nested(c, ENG_FUNDING, fd_drop_call, &d, out);
     if (st != GZ_OK) return st;
     *dropped = 1;
+    if ((st = fd_archive_note(c, d.scope, from)) != GZ_OK) return st;                  /* RULE-NODE:DROP_ARCHIVES */
     fd_wd_note(c, d.scope, s ? hk : NULL, c->ports.clock.now_ms(c->ports.clock.ctx));
     if ((st = fd_line(c, out, "watch-dropped", d.scope, NULL, 0)) != GZ_OK) return st;
     return fd_dropped_notice(c, out);                                                 /* RULE-NODE:DROP_TOLD */
@@ -628,7 +669,8 @@ void gz_fd_acked_arm(gz_node_t *c)
  * followed (fd_exposure_open: a Complete round not followed is open; re-review B of #137, M1). With the table
  * full, a round the funding engine will take (new, or waiting past the table) has an Abandoned factory dropped for
  * it under the watch budget (fd_make_room) and is given the place in the same step, also after a start that finds
- * the drop saved and the round not yet given (re-reviews of #137, round 5, ruling 47). An Abandoned round of a lobby dropped is passed over in silence: the person was told watch_dropped
+ * the drop saved and the round not yet given (re-reviews of #137, round 5, ruling 47).
+ * An Abandoned round archived by its lobby's drop is passed over in silence: the person was told watch_dropped
  * (round 4, ruling 4). Then the acked rounds that left memory, from their exposure entries (round 3, M2).
  * Re-given after a stop between the funding engine's end of a factory (Live, Dead, Abandoned) and the round's
  * resolution, the factory comes to the same end again from the chain, and the round is resolved then (review A,
@@ -758,9 +800,11 @@ static gz_status_t fd_ops_resume(void *e, gz_action_list_t *out, int *more)
  * Abandoned, or left memory so, with inputs kept (#124); or Complete (acked), held or not, while the
  * funding engine follows no acked factory of its outpoint (its lobby gone, one of the seat's earlier keys,
  * refused, not followed; re-review B of #137, Blocker 1), so that a buried spend of its inputs by another
- * transaction still makes it Dead (C4(d)). Never an Abandoned attempt of a lobby dropped under the watch budget:
- * the wallet stopped following that lobby and left it (C7, C11), so it is let go and its place freed for the
- * attempts of lobbies still followed (re-reviews of #137, round 5, ruling 48). Its funding outpoint into *o. */
+ * transaction still makes it Dead (C4(d)). Never an Abandoned attempt archived by its lobby's drop under the watch
+ * budget (gz_sign_archive_scope): the wallet stopped following that lobby and left it (C7, C11), so it is let go and
+ * its place freed for the attempts of lobbies still followed (re-reviews of #137, round 5, ruling 48). An attempt of
+ * the lobby made after the drop, by a later seat, is followed as any other (#141, round 3). Its funding outpoint
+ * into *o. */
 static int fd_exposure_open(const gz_node_t *c, size_t i, const gz_sign_round_t **r, gz_outpoint_t *o)
 {
     const gz_sign_exposed_t *x = &c->sign->exposed[i];
@@ -770,8 +814,7 @@ static int fd_exposure_open(const gz_node_t *c, size_t i, const gz_sign_round_t 
     memcpy(o->txid, c->sign->exposures[i].funding.txid, 32);
     o->vout = c->sign->exposures[i].funding.vout;
     if (st == GZ_SIGN_ROUND_COMPLETE && !fd_followed_at(c, o, c->sign->exposures[i].tree_digest)) return x->n_fin > 0;   /* RULE-NODE:EXPOSURE_ACKED_UNFOLLOWED */
-    if (st == GZ_SIGN_ROUND_ABANDONED && fd_dropped(c, *r ? (*r)->def.outer_digest : x->has_scope ? x->scope : NULL))
-        return 0;                                                                       /* RULE-NODE:EXPOSURE_DROPPED_LOBBY */
+    if (st == GZ_SIGN_ROUND_ABANDONED && x->archived) return 0;                       /* RULE-NODE:EXPOSURE_ARCHIVED */
     return (st == GZ_SIGN_ROUND_UNFINISHED || st == GZ_SIGN_ROUND_ABANDONED) && x->n_fin > 0;   /* RULE-NODE:EXPOSURE_OPEN */
 }
 

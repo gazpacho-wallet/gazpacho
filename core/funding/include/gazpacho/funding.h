@@ -581,7 +581,8 @@ gz_status_t gz_fund_member_drop(gz_fund_t *f, const uint8_t scope[32], const gz_
 gz_status_t gz_fund_member_drop_lobby(gz_fund_t *f, const uint8_t scope[32], gz_action_list_t *out, size_t *n);
 /* Member: the node's question for the drops cache (above); NULL: none. Set after gz_fund_init, before the load. */
 void gz_fund_member_set_drop_needed(gz_fund_t *f, gz_fund_busy_fn fn, void *ctx);
-/* Member: 1 if this lobby was dropped (the drops cache). */
+/* Member: 1 if this lobby was dropped (the drops cache). Only the watch_dropped notice reads the cache (and the
+ * tests ask this): what is followed no longer depends on it (#141, round 3: archived attempts, per attempt). */
 int gz_fund_scope_dropped(const gz_fund_t *f, const uint8_t scope[32]);
 /* Member: places free for exposures to follow. */
 size_t gz_fund_exposed_room(const gz_fund_t *f);

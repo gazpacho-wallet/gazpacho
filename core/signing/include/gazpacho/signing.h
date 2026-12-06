@@ -154,6 +154,9 @@
 #define GZ_SIGN_REC_ACK_MAX          (GZ_SIGN_FIELD(32u) + GZ_SIGN_FIELD(33u) + GZ_SIGN_FIELD(GZ_SIGN_MAX_SMALL_MSG))
 #define GZ_SIGN_REC_ENDED_MAX        (GZ_SIGN_FIELD(32u) + GZ_SIGN_FIELD(1u) + GZ_SIGN_FIELD(2u) + GZ_SIGN_FIELD(4u) + GZ_SIGN_FIELD(1u) +                                       GZ_SIGN_FIELD(GZ_SIGN_MAX_SMALL_MSG))
 #define GZ_SIGN_REC_FUNDING_MAX      (GZ_SIGN_FIELD(32u) + GZ_SIGN_FIELD(1u) + GZ_SIGN_FIELD(4u))
+/* exposure_archived names at most this many attempts: C7's 16 creations of one lobby that are not Dead. */
+#define GZ_SIGN_ARCHIVE_MAX          16u
+#define GZ_SIGN_REC_ARCHIVED_MAX     (GZ_SIGN_FIELD(32u) + GZ_SIGN_FIELD(32u * GZ_SIGN_ARCHIVE_MAX))
 /* The two work areas: the large records, and the small ones that share a batch with a large one. */
 #define GZ_SIGN_WORK_RECORDS         GZ_SIGN_REC_EXPOSURE_MAX
 #define GZ_SIGN_WORK_REC2            512u
@@ -187,6 +190,7 @@
 #define GZ_SIGN_REC_ROUND_COMPLETED 0x0002000au  /* member: complete, ack and its tip; host: complete */
 #define GZ_SIGN_REC_ACK_RECEIVED    0x0002000cu  /* host: a member's ack */
 #define GZ_SIGN_REC_ROUND_ENDED     0x0002000eu  /* the outcome */
+#define GZ_SIGN_REC_EXPOSURE_ARCHIVED 0x00020010u  /* member: a lobby dropped under the watch budget, its attempts archived */
 #define GZ_SIGN_REC_GUARD           0x0004000au  /* the node's guard record (the guard hook) */
 /* The engine no longer writes funding_status (composite-node.md 7.3): the
  * member's ack tip is field 8 of its round_completed, and the funding engine
@@ -204,6 +208,7 @@
  *   ack_received:    2 round_id, 4 the member's contribution key 33, 6 the round_ack
  *   round_ended:     2 round_id, 4 outcome u8 (GZ_SIGN_END_*), 6 reason u16 (messages.md 7.9),
  *                    8 blamed u32 (host: participant bits), 10 why u8, 12 member: the round_abort it sent
+ *   exposure_archived: 2 the lobby 32, 4 the round ids it archives, 32 each (1 to GZ_SIGN_ARCHIVE_MAX)
  * The host keeps no per-member round_tier_result bytes: it signs them
  * deterministically (BIP 340 with zero aux_rand) from the finals it saves, so
  * a resend is the same bytes. */
@@ -231,8 +236,9 @@ enum {
     GZ_SIGN_WHY_CANCELLED,          /* host: the lobby was cancelled with the round in flight */
     GZ_SIGN_WHY_MEMBER_LEFT,        /* host: a chosen member left while it still owed its part */
     GZ_SIGN_WHY_H11,                /* member: a next attempt's funding spends no input of an unresolved one's (H11) */
-    GZ_SIGN_WHY_WATCH_BUDGET        /* member: the watch budget (safety-rule.md C7): an earlier attempt of the lobby is
+    GZ_SIGN_WHY_WATCH_BUDGET,       /* member: the watch budget (safety-rule.md C7): an earlier attempt of the lobby is
                                      * Abandoned, or no place to follow the factory (reason 129) */
+    GZ_SIGN_WHY_STALE_EPOCH         /* member: the seat's epoch was replaced by a restore (BD2): Abandoned */
 };
 /* The messages.md 7.9 reason a party sends for `why` (`built` is the
  * builder's own reason, used for GZ_SIGN_WHY_BUILD). */
@@ -355,6 +361,8 @@ typedef struct {
     /* No purpose is kept: every round is a creation in Slice 1 (load_round refuses others), so H11 treats
      * every unresolved entry as a creation attempt. TODO when rounds of other purposes arrive: save the
      * purpose in the exposure record and check H11 against creation entries only. */
+    uint8_t save_abandoned;         /* made Abandoned by gz_sign_drop_scope: its round_ended is saved at the resume */
+    uint8_t archived;               /* its lobby dropped under the watch budget (exposure_archived): kept, not consulted */
 } gz_sign_exposed_t;
 
 /* Host only: the next attempt after a failed one. `blamed` (bit i =
@@ -481,7 +489,6 @@ struct gz_sign_round {
     uint8_t fin[GZ_SIGN_FUND_INPUTS_KEPT][36];
     uint8_t proposal_saved;         /* round_proposal is in the journal */
     uint16_t attempt;               /* record 7, for round_started */
-    uint8_t old_epoch;              /* member: started with a key of an earlier epoch (S5): kept refused, never resumed */
     uint32_t ack_tip;               /* member: its tip when it acked (round_completed field 8) */
     uint8_t has_ack_depth;          /* member: a depth was saved with its ack (round_completed field 12); 0: none,
                                        and the node fails closed (fundslot.c) */
@@ -664,7 +671,8 @@ gz_status_t gz_sign_member_left(gz_sign_t *e, const uint8_t scope[32], const uin
 void gz_sign_forget_scope(gz_sign_t *e, const uint8_t scope[32]);
 /* Member, at a start before gz_sign_resume: every round of `scope` is dropped from memory, its secrets
  * wiped, with nothing sent or saved: the scope's seat is of an older epoch (BD2, messages.md 6.4), so
- * nothing may be derived, made or sent for it again. The exposure records stay. */
+ * nothing may be derived, made or sent for it again. Their exposure records stay, Abandoned (with those of
+ * the scope's rounds that had already left memory unresolved), so that nothing waits on them. */
 void gz_sign_drop_scope(gz_sign_t *e, const uint8_t scope[32]);
 /* At a start, after gz_sign_resume: forget the kept host rounds of every scope `keep` says is gone
  * (review A of PR 52, L3: a scope whose Closing ended before the restart is otherwise kept again, and
@@ -692,11 +700,22 @@ int gz_sign_holds_scope(const gz_sign_t *e, const uint8_t scope[32]);
 #define GZ_SIGN_OUT_UNKNOWN 2
 int gz_sign_partials_out(const gz_sign_t *e, const uint8_t scope[32]);
 /* Member, safety-rule.md C7 "No attempt after an abandonment": 1 if an attempt of lobby `scope` in which this
- * member released partial signatures is Abandoned, held or with an exposure entry (an entry of no known lobby
- * counts: fail closed). It then takes part in no further attempt of the lobby (reason 129, and its ready checks
- * answered `unready` reason 4) until every such attempt is Dead. Funded-but-not-live is not kept by this engine
- * yet, so only Dead lifts it. */
+ * member released partial signatures is Abandoned (a deadline passed, or its seat was stale after a restore from
+ * the words, reason 12), held or with an exposure entry (an entry of no known lobby counts: fail closed), and
+ * not archived (gz_sign_archive_scope). It then takes part in no further attempt of the lobby (reason 129, and
+ * its ready checks answered `unready` reason 4) until every such attempt is Dead or archived. Funded-but-not-live
+ * is not kept by this engine yet. The node also refuses a join of the lobby while it holds (closed_seat_followed). */
 int gz_sign_lobby_abandoned(const gz_sign_t *e, const uint8_t scope[32]);
+/* Member, safety-rule.md C7 "Watch budget": lobby `scope` was dropped under the watch budget (the node, in the
+ * drop's bracket). Every attempt of it that is Abandoned now, held or with an exposure entry only, is archived:
+ * saved (exposure_archived, its round ids; the node puts it in the drop's batch), kept, and no longer consulted
+ * by "No attempt after an abandonment" (gz_sign_lobby_abandoned, reason 129) nor followed by the node. An attempt
+ * of the lobby made later is a new exposure, checked as usual. Nothing to archive: nothing saved. More than
+ * GZ_SIGN_ARCHIVE_MAX: none is archived (fail closed: the lobby stays refused), counted (GZ_SIGN_COUNT_IGNORED).
+ * GZ_ERR_ARGUMENT for a missing argument or a host engine. */
+gz_status_t gz_sign_archive_scope(gz_sign_t *e, const uint8_t scope[32], gz_action_list_t *out);
+/* 1 if the exposure entry of round `round_id` is archived (gz_sign_archive_scope). */
+int gz_sign_archived(const gz_sign_t *e, const uint8_t round_id[32]);
 
 /* Member: the round's end as the embedding judged it from the chain
  * (safety-rule.md C11, C4(d)): GZ_SIGN_END_LIVE, _DEAD or _ABANDONED, saved as

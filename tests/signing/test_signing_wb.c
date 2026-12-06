@@ -1374,6 +1374,30 @@ static void test_keys_still_rounds(void)
     keys_still_rounds(1);   /* the contribution key */
 }
 
+/* Review B of #115: a message of a round signed with a key taken for it alone (sign_digest) is signed only by
+ * the round's own contribution key. Member 1's key hook gives another contribution key (as after a restore,
+ * a new seat's): its abort for the round is not built (no signature, nothing to send), so the old seat and
+ * the new are never linked; with its own key back, it is. */
+static void test_sign_digest_own_key(void)
+{
+    harness_t h;
+    static uint8_t buf[4096];
+    h_init(&h, 3);
+    CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
+    deliver_until_sent(&h, 1, GZ_SIGN_MSG_NONCES);
+    gz_sign_t *e = h.p[1].e;
+    gz_sign_round_t *r = round_of(&h, 1);
+    CHECK(r && e->keys_held == KEYS_NONE);
+    if (r) {
+        h.builder.other_contribution = 1u << 1;
+        CHECK(build_abort(e, r, r->id, r->def.outer_digest, 4, -1, 0, buf, sizeof buf) == 0 && e->keys_held == KEYS_NONE);
+        h.builder.other_contribution = 0;
+        CHECK(build_abort(e, r, r->id, r->def.outer_digest, 4, -1, 0, buf, sizeof buf) > 0 && e->keys_held == KEYS_NONE);
+    }
+    h.builder.other_contribution = 0;
+    h_free(&h);
+}
+
 /* SUPERSEDE_OWN_CHECK: a proposal supersedes only an older attempt of its own check in its own lobby;
  * the same attempt, a later one, another check or another lobby runs on. */
 static void test_older_attempt(void)
@@ -1785,6 +1809,7 @@ int main(void)
     test_ignore_unaccepted();
     test_attempt_required();
     test_keys_still_rounds();
+    test_sign_digest_own_key();
     test_older_attempt();
     test_exposure_per_round();
     test_excuse_only_released();

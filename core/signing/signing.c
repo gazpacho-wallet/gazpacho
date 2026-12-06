@@ -14,13 +14,14 @@
  * it is written in. The reader's tables (T_* below) take their bounds from
  * the same constants. */
 _Static_assert(GZ_SIGN_WORK_RECORDS >= GZ_SIGN_REC_PROPOSAL_MAX && GZ_SIGN_WORK_RECORDS >= GZ_SIGN_REC_EXPOSURE_MAX &&
-               GZ_SIGN_WORK_RECORDS >= GZ_SIGN_REC_SIGNED_MAX && GZ_SIGN_WORK_RECORDS >= GZ_SIGN_REC_COMPLETED_MAX,
+               GZ_SIGN_WORK_RECORDS >= GZ_SIGN_REC_SIGNED_MAX && GZ_SIGN_WORK_RECORDS >= GZ_SIGN_REC_COMPLETED_MAX &&
+               GZ_SIGN_WORK_RECORDS >= GZ_SIGN_REC_ARCHIVED_MAX,
                "a large record does not fit work_records");
 _Static_assert(GZ_SIGN_WORK_REC2 >= GZ_SIGN_REC_STARTED_MAX && GZ_SIGN_WORK_REC2 >= GZ_SIGN_REC_ACK_MAX &&
                GZ_SIGN_WORK_REC2 >= GZ_SIGN_REC_ENDED_MAX && GZ_SIGN_WORK_REC2 >= GZ_SIGN_REC_FUNDING_MAX &&
                GZ_SIGN_WORK_REC2 >= GZ_SIGN_FIELD(32u) + GZ_SIGN_FIELD(GZ_SIGN_MAX_SMALL_MSG),
                "a small record does not fit work_rec2");
-_Static_assert(GZ_SIGN_MAX_ITEMS <= GZ_RMSG_MAX_ENTRIES && GZ_SIGN_MAX_PARTICIPANTS <= 32 && GZ_SIGN_MAX_SIGNERS <= 32,
+_Static_assert(GZ_SIGN_MAX_ITEMS <= GZ_RMSG_MAX_ENTRIES && GZ_SIGN_ARCHIVE_MAX <= GZ_RMSG_MAX_ENTRIES && GZ_SIGN_MAX_PARTICIPANTS <= 32 && GZ_SIGN_MAX_SIGNERS <= 32,
                "the lists of a record or the bit masks are too small");
 
 /* ---- small helpers ---- */
@@ -101,7 +102,7 @@ uint16_t gz_sign_reason(uint8_t why, uint16_t built)
     case GZ_SIGN_WHY_BAD_MESSAGE: return 5;
     case GZ_SIGN_WHY_BUSY: case GZ_SIGN_WHY_SUPERSEDED: case GZ_SIGN_WHY_H11: return 6;
     case GZ_SIGN_WHY_CAPACITY: return 9;
-    case GZ_SIGN_WHY_NOT_MY_KEY: return 12;
+    case GZ_SIGN_WHY_NOT_MY_KEY: case GZ_SIGN_WHY_STALE_EPOCH: return 12;
     case GZ_SIGN_WHY_WATCH_BUDGET: return 129;
     case GZ_SIGN_WHY_OTHER_TREE: return 11;
     case GZ_SIGN_WHY_HOST_ABORT: return 4;
@@ -246,12 +247,20 @@ static int take_keys(gz_sign_t *e, const uint8_t scope[32], const uint8_t *terms
 
 /* BIP 340 by this party's contribution key under `scope`: the one the
  * operation holds, or one taken for this signature alone. 0 (and `sig`
- * zero) if there is none: the message is then not sent (emit_send). */
-static int sign_digest(gz_sign_t *e, const uint8_t scope[32], const uint8_t digest[32], uint8_t sig[64], int deterministic)
+ * zero) if there is none: the message is then not sent (emit_send).
+ * `expect`, when given, is the round's own contribution key: a key taken
+ * here that is another (the hook now gives a different one) is no key, as
+ * in hold_keys (review B of #115). */
+static int sign_digest(gz_sign_t *e, const uint8_t scope[32], const uint8_t digest[32], uint8_t sig[64], int deterministic,
+                       const uint8_t *expect)
 {
     uint8_t aux[32] = {0};
     int own = e->keys_held == KEYS_NONE, ok;
     if (own && !take_keys(e, scope, NULL, 0)) { memset(sig, 0, 64); e->no_key = 1; return 0; }
+    if (expect && !same(e->work_ckey, expect, 33)) {                                            /* RULE:KEYS_SAME_CONTRIBUTION_SIGN */
+        if (own) drop_keys(e);
+        memset(sig, 0, 64); e->no_key = 1; return 0;
+    }
     if (!deterministic) e->ports.random.fill(e->ports.random.ctx, GZ_RANDOM_ORDINARY, aux, 32);
     ok = secp256k1_schnorrsig_sign32(e->cfg.ctx, sig, digest, &e->work_ckp, aux);
     GZ_SIGN_DECLASSIFY(&ok, sizeof ok);
@@ -277,12 +286,12 @@ static int signed_by(const gz_sign_t *e, const gz_sign_msg_t *m, const uint8_t k
 }
 
 /* A message being written: the envelope header, then records. */
-typedef struct { uint8_t *buf; size_t cap; uint16_t kind; const uint8_t *scope; gz_rmsg_wr_t w; } msg_t;
+typedef struct { uint8_t *buf; size_t cap; uint16_t kind; const uint8_t *scope; const uint8_t *ckey; gz_rmsg_wr_t w; } msg_t;
 
 static void msg_begin(msg_t *m, uint8_t *buf, size_t cap, uint16_t kind, const uint8_t scope[32])
 {
     size_t h = gz_rmsg_header(buf, cap, kind, scope);
-    m->buf = buf; m->cap = cap; m->kind = kind; m->scope = scope;
+    m->buf = buf; m->cap = cap; m->kind = kind; m->scope = scope; m->ckey = NULL;
     gz_rmsg_wr_init(&m->w, buf + h, h ? cap - h : 0);
     if (!h) m->w.bad = 1;
 }
@@ -292,7 +301,7 @@ static size_t msg_end_signed(gz_sign_t *e, msg_t *m, int deterministic)
     uint8_t d[32], sig[64];
     if (!gz_rmsg_wr_ok(&m->w)) return 0;
     gz_rmsg_hash(m->kind, m->scope, m->w.p, m->w.n, d);
-    if (!sign_digest(e, m->scope, d, sig, deterministic)) return 0;   /* no key: nothing to send */
+    if (!sign_digest(e, m->scope, d, sig, deterministic, m->ckey)) return 0;   /* no key: nothing to send */
     gz_rmsg_put(&m->w, GZ_RMSG_SIG_TYPE, sig, 64);
     return msg_end(m);
 }
@@ -696,6 +705,7 @@ static int add_exposure(gz_sign_t *e, const uint8_t txid[32], uint32_t vout, con
         e->n_exposures++;
         e->exposed[i].has_scope = 0; e->exposed[i].since_ms = 0; e->exposed[i].ack_tip = 0;
         e->exposed[i].has_ack_depth = 0; e->exposed[i].ack_depth = 0;
+        e->exposed[i].archived = 0;
     }
     memcpy(e->exposed[i].round_id, round_id, 32);
     e->exposed[i].n_fin = n_fin > GZ_SIGN_FUND_INPUTS_KEPT ? GZ_SIGN_FUND_INPUTS_KEPT : n_fin;
@@ -815,7 +825,12 @@ static int may_be_funded(uint8_t st)
  *    same factory keys, and an Abandoned one funded late is revived by C11, so a second funded beside it
  *    would make two live factories of one lobby. A held Aborted round is passed over here: it released
  *    nothing, so it can never be funded.
- * The same outpoint is C7's and C10's, not H11's. */
+ * The same outpoint is C7's and C10's, not H11's.
+ * An attempt archived under the watch budget (gz_sign_archive_scope; #141, round 3, design row 55) is a closed
+ * seat's: kept, not consulted for the shared input (C7 "Compact records"; H11 holds while the seat is open),
+ * since a later seat's trees are on a fresh funding output and an archived attempt is never Live for this
+ * member (C11). Its funding transaction is still not reused (the same-txid refusal, fail closed). */
+static int archived_id(const gz_sign_t *e, const uint8_t id[32]);
 static int h11_refuses(gz_sign_t *e, const gz_sign_round_t *r)
 {
     for (int i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) {
@@ -823,6 +838,7 @@ static int h11_refuses(gz_sign_t *e, const gz_sign_round_t *r)
         if (o == r || settled_for_good(o->state) || !same(o->def.outer_digest, r->def.outer_digest, 32) ||
             (same(o->def.funding_txid, r->def.funding_txid, 32) && o->def.funding_vout == r->def.funding_vout)) continue;
         if (same(o->def.funding_txid, r->def.funding_txid, 32)) return 1;                           /* RULE:H11_SAME_TX */
+        if (archived_id(e, o->id)) continue;                                                        /* RULE:H11_ARCHIVED_HELD */
         if (o->state != GZ_SIGN_ROUND_COMPLETE && o->state != GZ_SIGN_ROUND_ABANDONED && o->state != GZ_SIGN_ROUND_LIVE) continue;   /* RULE:H11_MEMBER_STATES */
         if (!shares_input((const uint8_t (*)[36])o->fin, o->n_fin, r)) return 1;                    /* RULE:H11_MEMBER */
     }
@@ -834,27 +850,39 @@ static int h11_refuses(gz_sign_t *e, const gz_sign_round_t *r)
         if (x->has_scope && !same(x->scope, r->def.outer_digest, 32)) continue;
         if (same(e->exposures[i].funding.txid, r->def.funding_txid, 32) && e->exposures[i].funding.vout == r->def.funding_vout) continue;
         if (same(e->exposures[i].funding.txid, r->def.funding_txid, 32)) return 1;                  /* RULE:H11_SAME_TX_EXPOSED */
+        if (x->archived) continue;                                                                  /* RULE:H11_ARCHIVED_EXPOSED */
         if (!may_be_funded(st)) continue;
         if (!shares_input((const uint8_t (*)[36])x->fin, x->n_fin, r)) return 1;                    /* RULE:H11_EXPOSED */
     }
     return 0;
 }
 
+/* The archive mark of a round's exposure entry (gz_sign_archive_scope); 0 if it has no entry. */
+static int archived_id(const gz_sign_t *e, const uint8_t id[32])
+{
+    for (size_t i = 0; i < e->n_exposures; i++)
+        if (same(e->exposed[i].round_id, id, 32)) return e->exposed[i].archived;
+    return 0;
+}
+
 /* safety-rule.md C7, "No attempt after an abandonment" (re-review B of #137, round 4, Blocker): 1 if an attempt
  * of lobby `scope` other than `skip`, in which this member released partial signatures, is Abandoned (its funding
- * or unfinished deadline passed), held or with an exposure entry. Abandoned implies partial signatures out: an
+ * or unfinished deadline passed, or its seat was stale after a restore from the words: gz_sign_drop_scope, reason
+ * 12), held or with an exposure entry. Abandoned implies partial signatures out: an
  * attempt Aborted before them is never Abandoned. A Dead attempt has no entry (C4(d) drops it) and does not count;
- * an entry of no known lobby counts for every lobby (fail closed). Funded-but-not-live is not kept yet. */
+ * an entry of no known lobby counts for every lobby (fail closed). One archived when its lobby was dropped under
+ * the watch budget (gz_sign_archive_scope; #141, round 3) is kept, not consulted. Funded-but-not-live is not kept
+ * yet. */
 static int lobby_abandoned(const gz_sign_t *e, const uint8_t scope[32], const gz_sign_round_t *skip)
 {
     for (int i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) {
         const gz_sign_round_t *o = &e->rounds[i];
-        if (o == skip || o->state != GZ_SIGN_ROUND_ABANDONED) continue;
+        if (o == skip || o->state != GZ_SIGN_ROUND_ABANDONED || archived_id(e, o->id)) continue;   /* archived: not consulted */
         if (same(o->def.outer_digest, scope, 32)) return 1;                                  /* RULE:NO_ATTEMPT_AFTER_ABANDONED */
     }
     for (size_t i = 0; i < e->n_exposures; i++) {
         const gz_sign_exposed_t *x = &e->exposed[i];
-        if (x->state != GZ_SIGN_ROUND_ABANDONED || (skip && same(x->round_id, skip->id, 32))) continue;   /* held (Free): above */
+        if (x->state != GZ_SIGN_ROUND_ABANDONED || x->archived || (skip && same(x->round_id, skip->id, 32))) continue;   /* held (Free): above */
         if (!x->has_scope || same(x->scope, scope, 32)) return 1;                            /* RULE:NO_ATTEMPT_AFTER_ABANDONED_EXPOSED */
     }
     return 0;
@@ -1015,7 +1043,7 @@ static int make_nonce(gz_sign_t *e, gz_sign_round_t *r, int i)
     wipe(e->work_sk, sizeof e->work_sk);
     if (!ok) { wipe(&r->secnonce[i], sizeof r->secnonce[i]); return 0; }
     gz_rmsg_nonce_hash(r->id, it->tier, (uint32_t)i, r->nonce[i][s], d);   /* RULE:NONCE_SIG_COVERS_ITEM */
-    sign_digest(e, r->def.outer_digest, d, r->nonce_sig[i][s], 0);
+    sign_digest(e, r->def.outer_digest, d, r->nonce_sig[i][s], 0, e->cfg.host ? NULL : r->def.participants[r->me].contribution_key);
     r->have_nonce[i] |= bit((unsigned)s);
     r->secnonce_serial[i] = ++e->next_serial;
     e->counters[GZ_SIGN_COUNT_NONCES_MADE]++;
@@ -1088,6 +1116,7 @@ static size_t build_abort(gz_sign_t *e, const gz_sign_round_t *r, const uint8_t 
     uint8_t b[2] = {(uint8_t)(reason >> 8), (uint8_t)reason}, t8 = (uint8_t)tier, *q;
     uint16_t n;
     msg_begin(&m, buf, cap, GZ_SIGN_MSG_ABORT, scope);
+    if (r && !e->cfg.host) m.ckey = r->def.participants[r->me].contribution_key;   /* a member's: the round's own key */
     gz_rmsg_put(&m.w, 2, id, 32);
     gz_rmsg_put(&m.w, 4, b, 2);
     if (r && tier >= 0 && tier < r->def.n_tiers && r->def.n_tiers > 1) {
@@ -1450,8 +1479,8 @@ static void save_exposure(gz_sign_t *e, gz_sign_round_t *r, uint8_t t, emit_t *e
     if (!rec_of(em, &rec, GZ_SIGN_REC_EXPOSURE, &w)) return;
     emit_batch(em, &rec, 1);
     /* The in-memory C7 set follows the saved record, never runs ahead of it (review A, F1). */
-    if (em->st == GZ_OK && !add_exposure(e, r->def.funding_txid, r->def.funding_vout, r->def.tree_digest, r->id,
-                                          (const uint8_t (*)[36])r->fin, r->n_fin))   /* RULE:C7_AFTER_SAVE */
+    if (em->st == GZ_OK && !add_exposure(e, r->def.funding_txid, r->def.funding_vout, r->def.tree_digest, r->id,   /* RULE:C7_AFTER_SAVE */
+                                          (const uint8_t (*)[36])r->fin, r->n_fin))
         em->st = GZ_ERR_FAILED;
     if (em->st == GZ_OK) exposure_meta(e, r->id, r->def.outer_digest, e->keep_now);   /* the time the record holds */
 }
@@ -1527,6 +1556,7 @@ static void member_all_nonces(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_ms
     if (!hold_keys(e, r, 1, &took)) { member_fail(e, r, GZ_SIGN_WHY_NOT_MY_KEY, em); return; }
     /* Sign, then save the bytes, then send. */
     msg_begin(&w, r->partials_msg[t], sizeof r->partials_msg[t], GZ_SIGN_MSG_PARTIALS, r->def.outer_digest);
+    w.ckey = r->def.participants[r->me].contribution_key;
     gz_rmsg_put(&w.w, 2, r->id, 32);
     gz_rmsg_put(&w.w, 4, &t, 1);
     q = gz_rmsg_reserve(&w.w, 6, 68u * n_mine);
@@ -1666,6 +1696,7 @@ static void member_complete(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_msg_
     }
     held_digest(r, r->me, held);
     msg_begin(&w, r->tail_msg, sizeof r->tail_msg, GZ_SIGN_MSG_ACK, r->def.outer_digest);
+    w.ckey = r->def.participants[r->me].contribution_key;
     gz_rmsg_put(&w.w, 2, r->id, 32);
     gz_rmsg_put(&w.w, 4, held, 32);
     e->no_key = 0;
@@ -1709,7 +1740,9 @@ static void member_resend(gz_sign_t *e, gz_sign_round_t *r, emit_t *em)
 {
     size_t n;
     if (r->state != GZ_SIGN_ROUND_ACTIVE && r->state != GZ_SIGN_ROUND_UNFINISHED && r->state != GZ_SIGN_ROUND_COMPLETE) return;
-    if (r->ack_refused || r->old_epoch) return;
+    /* A round of an older epoch is never held (S5 refuses it at load, OLD_EPOCH_REFUSED), and a stale
+     * seat's rounds are dropped before the resume (gz_sign_drop_scope): nothing of either is resent. */
+    if (r->ack_refused) return;
     if (r->state != GZ_SIGN_ROUND_COMPLETE) {
         if (r->tier_state[r->tier] < GZ_SIGN_TIER_SIGNED) return;
         if (r->tier_state[r->tier] == GZ_SIGN_TIER_SIGNED && r->partials_len[r->tier])
@@ -2337,7 +2370,7 @@ static gz_status_t host_begin(gz_sign_t *e, const gz_sign_begin_t *b, emit_t *em
     n = h ? gz_rmsg_propose_encode(&in, e->scratch + h, GZ_SIGN_MAX_PROPOSAL - h - 67) : 0;
     if (!n) { memset(r, 0, sizeof *r); drop_keys(e); return GZ_ERR_REFUSED; }
     gz_rmsg_hash(GZ_SIGN_MSG_PROPOSE, r->def.outer_digest, e->scratch + h, n, d);
-    sign_digest(e, r->def.outer_digest, d, sig, 0);
+    sign_digest(e, r->def.outer_digest, d, sig, 0, NULL);
     gz_rmsg_wr_init(&w, e->scratch + h, GZ_SIGN_MAX_PROPOSAL - h);
     w.n = n; w.last = 50;
     gz_rmsg_put(&w, GZ_RMSG_SIG_TYPE, sig, 64);
@@ -2475,6 +2508,7 @@ static const gz_rmsg_field_t T_COMPLETED[] = {FX(2, 32), FV(4, GZ_RMSG_HEADER, G
                                               OV(10, GZ_RMSG_HEADER, GZ_SIGN_MAX_SMALL_MSG), OX(12, 1)};
 static const gz_rmsg_field_t T_ACK[] = {FX(2, 32), FX(4, 33), FV(6, GZ_RMSG_HEADER, GZ_SIGN_MAX_SMALL_MSG)};
 static const gz_rmsg_field_t T_ENDED[] = {FX(2, 32), FX(4, 1), FX(6, 2), OX(8, 4), FX(10, 1), OV(12, GZ_RMSG_HEADER, GZ_SIGN_MAX_SMALL_MSG)};
+static const gz_rmsg_field_t T_ARCHIVED[] = {FX(2, 32), FL(4, 32, 1, GZ_SIGN_ARCHIVE_MAX)};
 #define NFIELDS(a) (sizeof (a) / sizeof (a)[0])
 
 /* Drop every round and refused identifier held in memory (a start rebuilds
@@ -2740,6 +2774,15 @@ static int replay(gz_sign_t *e, const gz_record_t *rec, const uint8_t **pending_
         default: return 0;
         }
     }
+    case GZ_SIGN_REC_EXPOSURE_ARCHIVED: {
+        /* safety-rule.md C7 "Watch budget": the attempts a drop archived. One this start holds no entry of (Dead
+         * since, or a held round of which nothing was saved) is passed over. */
+        gz_sign_exposed_t *x;
+        if (e->cfg.host || gz_rmsg_fields(b, len, T_ARCHIVED, NFIELDS(T_ARCHIVED), g, NULL) != GZ_RMSG_OK) return 0;
+        for (n = 0; n < g[1].len / 32; n++)
+            if ((x = exposed_of(e, g[1].v + 32 * n)) != NULL && x->has_scope && same(x->scope, g[0].v, 32)) x->archived = 1;
+        return 1;
+    }
     default:
         return 0;
     }
@@ -2789,9 +2832,18 @@ gz_status_t gz_sign_resume(gz_sign_t *e, gz_action_list_t *out, int *more)
     em.out = out; em.st = GZ_OK; em.e = e;
     e->no_key = 0;
     *more = 0;
+    /* First the round_ended (abandoned) of each exposure gz_sign_drop_scope abandoned, one a call. */
+    for (size_t k = 0; k < e->n_exposures; k++)
+        if (e->exposed[k].save_abandoned) {
+            e->exposed[k].save_abandoned = 0;
+            save_ended_of(e, e->exposed[k].round_id, 0, GZ_SIGN_WHY_STALE_EPOCH, NULL, 0, GZ_SIGN_END_ABANDONED,
+                          gz_sign_reason(GZ_SIGN_WHY_STALE_EPOCH, 0), &em);                 /* RULE:STALE_ABANDON_SAVED */
+            *more = 1;
+            break;
+        }
     /* Only the rounds the load found: an attempt the retry hook begins in this resume is new, and runs. */
     if (!e->resume_at) e->resume_seq = e->next_seq;
-    while (e->resume_at < GZ_SIGN_MAX_ROUNDS) {
+    while (!*more && e->resume_at < GZ_SIGN_MAX_ROUNDS) {
         gz_sign_round_t *r = &e->rounds[e->resume_at++];
         size_t before = out->count;
         if (r->state == GZ_SIGN_ROUND_FREE || r->seq > e->resume_seq) continue;            /* RULE:RESUME_LOADED_ONLY */
@@ -3095,18 +3147,47 @@ void gz_sign_forget_scope(gz_sign_t *e, const uint8_t scope[32])
         if (e->kept[k].used && same(e->kept[k].scope, scope, 32)) memset(&e->kept[k], 0, sizeof e->kept[k]);
 }
 
+/* An exposure made Abandoned because its seat's epoch was replaced (BD2): its deadline counts from now, and
+ * a round_ended (abandoned, reason 12) is saved for it in the engine's resume, so that the state survives a
+ * restart (review A of #115, M1). */
+static void abandon_stale(gz_sign_exposed_t *x)
+{
+    x->state = GZ_SIGN_ROUND_ABANDONED;
+    x->why = GZ_SIGN_WHY_STALE_EPOCH;
+    x->ticks = 0;
+    x->save_abandoned = 1;
+}
+
 void gz_sign_drop_scope(gz_sign_t *e, const uint8_t scope[32])
 {
     if (!e || !scope || e->cfg.host) return;
+    /* A held round of a stale scope is defence in depth: at a start, no key of a stale seat's epoch is given
+     * while the journal loads (signslot.c, KEYS_LOAD_EPOCH), so S5 refuses its rounds and none is held here.
+     * Its exposures are then the ones out of memory, which the second loop below takes. */
     for (int i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) {
         gz_sign_round_t *r = &e->rounds[i];
         if (r->state == GZ_SIGN_ROUND_FREE || !same(r->def.outer_digest, scope, 32)) continue;
-        /* its exposure entry keeps its state, as an eviction leaves it: never Free (held), which would read as
-         * settled for good while an acked factory may still be funded (re-reviews of #137, round 3, Low 1) */
-        if (r->ever_partial) keep_exposed_state(e, r);                     /* RULE:STALE_SCOPE_KEEPS_STATE */
+        /* An unresolved running round's exposure leaves with it as Abandoned (review B of #98): the
+         * partials-out check, the unresolved-funding list and the funding deadline see a round that will
+         * never end otherwise. A final state stays (Live, Dead, Aborted, Abandoned), and so does Complete:
+         * its ack is out and the host may fund it, so C11's funding deadline still watches it (review A of
+         * PR 81; reviews A and B of #115, M2 and L1). Never Free (held), which would read as settled for good
+         * while an acked factory may still be funded (re-reviews of #137, round 3, Low 1). */
+        if (r->state == GZ_SIGN_ROUND_ACTIVE || r->state == GZ_SIGN_ROUND_UNFINISHED) {      /* RULE:STALE_DROP_UNRESOLVED */
+            for (size_t k = 0; k < e->n_exposures; k++)
+                if (same(e->exposed[k].round_id, r->id, 32)) abandon_stale(&e->exposed[k]);   /* RULE:STALE_EXPOSURE_ABANDONED */
+        } else {
+            keep_exposed_state(e, r);                                                        /* RULE:STALE_KEEP_FINAL RULE:STALE_SCOPE_KEEPS_STATE */
+        }
         wipe_secrets(r);                                                   /* RULE:STALE_SCOPE_DROPPED */
         memset(r, 0, sizeof *r);
     }
+    /* An exposure of this scope whose round had already left memory unresolved and running: Abandoned too.
+     * Complete stays (C11), as above; one with no scope known is not touched (fail closed). */
+    for (size_t k = 0; k < e->n_exposures; k++)
+        if (e->exposed[k].has_scope && same(e->exposed[k].scope, scope, 32) &&                /* RULE:STALE_GONE_SCOPE */
+            (e->exposed[k].state == GZ_SIGN_ROUND_UNFINISHED || e->exposed[k].state == GZ_SIGN_ROUND_ACTIVE))
+            abandon_stale(&e->exposed[k]);                                                   /* RULE:STALE_GONE_ABANDONED */
     gz_sign_forget_scope(e, scope);
 }
 
@@ -3179,6 +3260,45 @@ gz_status_t gz_sign_resolve(gz_sign_t *e, const uint8_t round_id[32], uint8_t ou
     state = outcome == GZ_SIGN_END_LIVE ? GZ_SIGN_ROUND_LIVE : outcome == GZ_SIGN_END_DEAD ? GZ_SIGN_ROUND_DEAD : GZ_SIGN_ROUND_ABANDONED;
     if (r) r->state = state; else x->state = state;
     if (state == GZ_SIGN_ROUND_DEAD) drop_exposure(e, round_id);            /* RULE:DEAD_LEAVES_C7 */
+    return GZ_OK;
+}
+
+int gz_sign_archived(const gz_sign_t *e, const uint8_t round_id[32])
+{
+    return e && round_id && archived_id(e, round_id);
+}
+
+/* safety-rule.md C7 "Watch budget" (reviews of #141, round 2: B R2-1, A L1): per attempt, never per lobby, so
+ * that an attempt of a later seat in the same lobby is followed and checked as usual. */
+gz_status_t gz_sign_archive_scope(gz_sign_t *e, const uint8_t scope[32], gz_action_list_t *out)
+{
+    size_t count, used, n = 0, pick[GZ_SIGN_ARCHIVE_MAX];
+    emit_t em;
+    gz_rmsg_wr_t w;
+    gz_record_t rec;
+    if (!e || !scope || !out || e->cfg.host) return GZ_ERR_ARGUMENT;
+    if (e->failed) return GZ_ERR_FAILED;
+    for (size_t i = 0; i < e->n_exposures; i++) {
+        const gz_sign_exposed_t *x = &e->exposed[i];
+        const gz_sign_round_t *r = x->state == GZ_SIGN_ROUND_FREE ? find(e, x->round_id) : NULL;
+        if (x->archived || !x->has_scope || !same(x->scope, scope, 32) ||
+            (r ? r->state : x->state) != GZ_SIGN_ROUND_ABANDONED) continue;
+        if (n == GZ_SIGN_ARCHIVE_MAX) {   /* past C7's 16 creations of a lobby: none archived, the lobby stays refused */
+            e->counters[GZ_SIGN_COUNT_IGNORED]++;                                     /* RULE:ARCHIVE_PAST_MAX */
+            return GZ_OK;
+        }
+        memcpy(e->scratch + 32 * n, x->round_id, 32);
+        pick[n++] = i;
+    }
+    if (!n) return GZ_OK;
+    count = out->count; used = out->used;
+    em.out = out; em.st = GZ_OK; em.e = e;
+    gz_rmsg_wr_init(&w, e->work_records, sizeof e->work_records);
+    gz_rmsg_put(&w, 2, scope, 32);
+    gz_rmsg_put(&w, 4, e->scratch, 32 * n);
+    if (rec_of(&em, &rec, GZ_SIGN_REC_EXPOSURE_ARCHIVED, &w)) emit_batch(&em, &rec, 1);
+    if (em.st != GZ_OK) { out->count = count; out->used = used; return fail_engine(e, em.st); }
+    for (size_t k = 0; k < n; k++) e->exposed[pick[k]].archived = 1;
     return GZ_OK;
 }
 

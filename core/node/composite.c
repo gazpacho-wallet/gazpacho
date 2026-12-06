@@ -27,13 +27,14 @@ gz_status_t gz_c_release_held(gz_node_t *c, int eng, gz_action_list_t *out);
 #define LIST_ACTIONS_NEEDED (NP_MAX_STEP_ACTIONS + GZ_NODE_N_TEST * TE_MAX_STEP_ACTIONS + \
                              GZ_NODE_MAX_SLOTS * TS_MAX_STEP_ACTIONS + SLOT_MAX_TIMERS + LS_MAX_STEP_ACTIONS + \
                              GZ_NODE_MAX_SLOTS * 4 + SG_MAX_STEP_ACTIONS + \
-                             GZ_NODE_FD_STEP_ACTIONS)
+                             GZ_NODE_FD_STEP_ACTIONS + GZ_NODE_FD_ARCH)
 /* With the signing engine's worst step: an event reaches it and at most one
  * lobby (a message, a tick, an outcome; or a lobby's start and its begin). */
 #define LIST_BYTES_NEEDED (NP_MAX_STEP_BYTES + GZ_NODE_N_TEST * TE_MAX_STEP_BYTES + \
                            GZ_NODE_MAX_SLOTS * TS_MAX_STEP_BYTES + GZ_ACTION_MERGE_BYTES(GZ_NODE_LIST_ACTIONS) + \
                            LS_MAX_STEP_BYTES + GZ_NODE_MAX_SLOTS * 8192u + SG_MAX_STEP_BYTES + \
-                           GZ_NODE_FD_STEP_BYTES)
+                           GZ_NODE_FD_STEP_BYTES + GZ_NODE_FD_ARCH * (GZ_SIGN_REC_ARCHIVED_MAX + 64u) + \
+                           GZ_ACTION_MERGE_BYTES(GZ_NODE_LIST_ACTIONS))
 _Static_assert(NP_MAX_LISTED <= GZ_NODE_MAX_SLOTS, "a listing reaches no more engines than there are slots");
 _Static_assert(LIST_ACTIONS_NEEDED <= GZ_NODE_LIST_ACTIONS, "GZ_NODE_LIST_ACTIONS below the engines' worst steps");
 _Static_assert(LIST_BYTES_NEEDED <= GZ_NODE_LIST_BYTES, "GZ_NODE_LIST_BYTES below the engines' worst steps");
@@ -166,11 +167,25 @@ static gz_status_t load(gz_node_t *c, const gz_storage_reader_t *storage)
     if (!c->fenced) {
         /* Storage now holds all an earlier program will ever have (ports.h). */
         storage->rewind(storage->ctx);
-        while (storage->next(storage->ctx, &batch))
+        while (storage->next(storage->ctx, &batch)) {
             if (batch.id.incarnation < storage->incarnation) c->fence = batch.id;
+            /* The journal's final epoch, known before the walk (review A of #115, H1): the walk replays a
+             * slot and its round before a later restore batch's key_epoch, so while it loads the node's epoch
+             * is not yet the one the journal ends at. A malformed record is the walk's to refuse. */
+            for (size_t i = 0; i < batch.n_records; i++) {
+                gz_bytes_t v;
+                if (batch.records[i].type == GZ_RECORD_KEY_EPOCH && gz_rec_find(batch.records[i].bytes, 2, &v) == 1 &&
+                    v.len == 4)
+                    c->load_epoch = gz_get_u32(v.data);
+            }
+        }
         c->fenced = 1;
     }
     storage->rewind(storage->ctx);
+    /* Known before the walk: a restored journal's keys are of an epoch the restore batch replaces, so no
+     * member key is given while it loads; otherwise only the journal's final epoch's (signslot.c,
+     * gz_sg_keys; lobbyslot.c, gz_ls_load_opened). */
+    c->restored = storage->restored;
     if (c->sign_on) gz_sign_load_begin(c->sign);
     while (storage->next(storage->ctx, &batch)) {
         if (!id_after(previous, batch.id) || batch.id.sequence == 0 || batch.id.incarnation > storage->incarnation)
@@ -190,7 +205,6 @@ static gz_status_t load(gz_node_t *c, const gz_storage_reader_t *storage)
         if (st != GZ_OK) return st;
     }
     c->loaded = 1;
-    c->restored = storage->restored;
     if (c->restored) np_guard_file(c, storage->guard);
     return GZ_OK;
 }
@@ -240,16 +254,14 @@ static gz_status_t resume_step(gz_node_t *c, gz_action_list_t *out, int *finishe
         c->resume_at = R_SIGN;
         return GZ_OK;
     case R_SIGN:
-        /* BD2 (review A of #98, M1): the seats of an older epoch are left out before the signing engine
-         * resumes, and their rounds dropped from it, so that none of them derives, makes or sends anything
-         * under the old epoch. Once, before the first round. */
+        /* BD2 (review A of #98, M1; review A of #115, H1): the seats of an older epoch were left out at load
+         * (gz_ls_load_opened); their rounds are dropped from the signing engine before it resumes, so that
+         * none of them derives, makes or sends anything under the old epoch, and their unresolved exposures
+         * become Abandoned (saved by the engine's resume, below). Once, before the first round. */
         if (!c->stale_marked) {
             c->stale_marked = 1;
             for (int i = 0; i < GZ_NODE_MAX_SLOTS; i++)
-                if (gz_ls_stale(c, i)) {
-                    if (c->sign_on && c->sign) gz_sign_drop_scope(c->sign, c->slots[i].scope);
-                    if ((st = gz_ls_stale_out(c, i, out)) != GZ_OK) return st;
-                }
+                if (gz_ls_stale(c, i) && c->sign_on && c->sign) gz_sign_drop_scope(c->sign, c->slots[i].scope);
         }
         /* Signing before the lobbies (10): an attempt found unfinished is
          * failed first, so its lobby hands nothing over again; a member

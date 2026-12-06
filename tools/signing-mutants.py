@@ -121,6 +121,8 @@ RULES = {
     "KEYS_STILL_ROUNDS": ("{ drop_keys(e); return 0; }", "{ }"),
     # each half of the comparison alone (test_keys_still_rounds: the factory key, the contribution key)
     "KEYS_SAME_CONTRIBUTION": ("if (!same(e->work_ckey, r->def.participants[r->me].contribution_key, 33) ||", "if (0 ||"),
+    # review B of #115: a message signed with a key taken for it alone is signed by the round's own key only
+    "KEYS_SAME_CONTRIBUTION_SIGN": ("if (expect && !same(e->work_ckey, expect, 33)) {", "if ((void)expect, 0) {"),
     "KEYS_SAME_FACTORY": ("(factory && !same(e->work_fkey, r->def.participants[r->me].factory_key, 33))", "(factory && 0)"),
     "IGNORE_UNACCEPTED": ("if (why == GZ_SIGN_WHY_IGNORE) {", "if (0) {"),
     "ATTEMPT_REQUIRED": ("if (!pr->has_attempt || !pr->check_id) return GZ_SIGN_WHY_INVALID_ROUND;", ""),
@@ -136,6 +138,11 @@ RULES = {
     # review B of #137: H11 against another output of the same funding transaction; the funding input cap
     "H11_SAME_TX": ("if (same(o->def.funding_txid, r->def.funding_txid, 32)) return 1;", "{}"),
     "H11_SAME_TX_EXPOSED": ("if (same(e->exposures[i].funding.txid, r->def.funding_txid, 32)) return 1;", "{}"),
+    # #141, round 3 (design row 55): an archived attempt is not consulted for H11's shared input (test_h11_archived)
+    "H11_ARCHIVED_HELD": ("if (archived_id(e, o->id)) continue;", "{}"),
+    "H11_ARCHIVED_EXPOSED": ("if (x->archived) continue;", "{}"),
+    # #141, round 3 (B R3-2, A R3-L1): past 16, none archived (test_archive_past_max); the first 16 archived must fail
+    "ARCHIVE_PAST_MAX": ("e->counters[GZ_SIGN_COUNT_IGNORED]++;", "break;"),
     # re-reviews of #137: H11 counts Abandoned (any state not settled for good), and again before signing
     "H11_SETTLED_ABANDONED": ("return st == GZ_SIGN_ROUND_FREE || st == GZ_SIGN_ROUND_DEAD;",
                               "return st == GZ_SIGN_ROUND_FREE || st == GZ_SIGN_ROUND_DEAD || st == GZ_SIGN_ROUND_ABANDONED;"),
@@ -146,8 +153,11 @@ RULES = {
     "H11_MEMBER_STATES": ("o->state != GZ_SIGN_ROUND_ABANDONED && o->state != GZ_SIGN_ROUND_LIVE", "1"),
     "ACK_DEPTH_SAVED": ("r->has_ack_depth = depth < GZ_TREE_MAX_DEPTH;", "r->has_ack_depth = 0;"),
     "ACK_DEPTH_LOADED": ("r->has_ack_depth = g[5].present;", "r->has_ack_depth = 0;"),
-    "STALE_SCOPE_KEEPS_STATE": ("if (r->ever_partial) keep_exposed_state(e, r);", "(void)0;"),
+    "STALE_SCOPE_KEEPS_STATE": ("keep_exposed_state(e, r);", "(void)0;"),
     "H11_AT_SIGNING": ("if (!e->cfg.host && r->def.purpose == 1 && h11_refuses(e, r)) { member_fail(e, r, GZ_SIGN_WHY_H11, em); return; }", ";"),
+    # Killed at node level only: the flag is read by the node's after-start pass, which the signing tests cannot
+    # see. tests/node/mutants.txt swallowed-funding-flag-gone (the same text) is killed by test_node_lobby, so this
+    # rule shows SURVIVOR in a signing run by design.
     "SWALLOWED_FUNDING_FLAG": ("if (r->reported) e->acked_unreported = 1;", "(void)0;"),
     "FUNDING_INPUTS_CAP": ("> GZ_SIGN_MAX_FUNDING_INPUTS) return GZ_SIGN_WHY_CAPACITY;", "> 100000) return GZ_SIGN_WHY_CAPACITY;"),
     "RETRY_TOLD": ("if (kind == GZ_SIGN_OUTCOME_RETRY) r->retry_told = 1;", "(void)kind;"),
