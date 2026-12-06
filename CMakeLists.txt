@@ -138,6 +138,11 @@ gz_add_test(node_release tests/node/test_node_release.c gazpacho_node)
 # with real signatures (secp256k1 through the crypto port).
 target_link_libraries(test_node_lobby PRIVATE secp256k1)
 target_include_directories(test_node_lobby PRIVATE ${secp256k1-zkp_SOURCE_DIR}/include)
+# The program's view (program/view.c) beside the node: what node 1's own notices make of GET /status's attention
+# list, through the program's real path (re-reviews of #137, round 5).
+target_sources(test_node_lobby PRIVATE program/view.c)
+target_link_libraries(test_node_lobby PRIVATE gazpacho_api)   # gz_attention_tier: the list's order by tier (round 6)
+target_include_directories(test_node_lobby PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/ports/api/include)
 target_include_directories(test_node_release PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node)
 # Hostile peer events in a fuzz target: never an error from the node.
 if(GZ_LIBFUZZER)
@@ -309,7 +314,9 @@ if(GZ_VALGRIND AND GZ_VALGRIND_TESTS AND NOT GZ_SANITIZE)
   # ctest -j runs three other tests beside it (docs/notes/ci.md, tests in
   # parallel). The other valgrind_ tests take under a minute each and run
   # beside the rest.
-  set_tests_properties(valgrind_signing PROPERTIES RUN_SERIAL TRUE)
+  # test_signing under valgrind took 411 s and then over 600 s on CI's runners (#66):
+  # its own limit, above the jobs' --timeout 600.
+  set_tests_properties(valgrind_signing PROPERTIES RUN_SERIAL TRUE TIMEOUT 1200)
   add_test(NAME valgrind_round_msg COMMAND ${GZ_MEMCHECK} $<TARGET_FILE:test_round_msg>)
 endif()
 
@@ -480,6 +487,11 @@ if(Python3_FOUND)
   add_test(NAME lobby_model COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/lobby/lobby_model.py
            check $<TARGET_FILE:lobby_model_driver> 30000 1)
   add_test(NAME lobby_model_selftest COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/lobby/lobby_model.py selftest)
+  # The independent coin ledger (docs/SLICE-1.5-PLAN.md, P1), on recorded
+  # answers only: no network.
+  add_test(NAME chain_ledger COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_chain_ledger.py)
+  # tools/slice1-run.py: the API run signs in again only after an idle sign-out; --idle-ms floor
+  add_test(NAME slice1_run_idle COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_slice1_run.py)
 endif()
 # The lobby calls the core (gz_action_list_add), so the check runs on the two
 # built together: the pair may call nothing outside itself.
@@ -586,6 +598,7 @@ endif()
 # --- trees from terms and the creation checks (core/tree) ---
 add_subdirectory(core/tree)
 add_subdirectory(core/funding)
+add_subdirectory(core/exit)
 
 # --- storage encryption (ports/storage/crypto): libsodium, outside the core ---
 add_subdirectory(ports/storage/crypto)

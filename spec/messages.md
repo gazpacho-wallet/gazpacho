@@ -1,6 +1,28 @@
 # Factory messages
 
-Specification draft 2, 2026-11-12, amended 2026-11-17 (BD: the binding moves to `ready`; the amendment is not itself reviewed). Status: draft 1 brought fully in line with `signing-round.md` and `safety-rule.md` draft 4 after the third, joint review (`docs/reviews/spec-review-3.md`). Draft 2 has not itself been reviewed. Written for slice 1 (form a factory on signet). It gives the exact encoding of every message of `signing-round.md` section 4 for the creation round, and the lobby's messages. Items marked **(open)** are listed at the end. Draft 1's "(prov.)" marks are gone: every one is now settled by `signing-round.md` draft 4. Values marked **proposed, owner to confirm** are Slice 1 choices the owner has not objected to and has not yet confirmed.
+Specification draft 3, 2026-12-03. **Draft 3 applies the signing checks (section "Changes in draft 3") and is not itself reviewed.** Draft 2, 2026-11-12, amended 2026-11-17 (BD: the binding moves to `ready`; the amendment is not itself reviewed). Status of draft 2: draft 1 brought fully in line with `signing-round.md` and `safety-rule.md` draft 4 after the third, joint review (`docs/reviews/spec-review-3.md`). Draft 2 has not itself been reviewed. Written for slice 1 (form a factory on signet). It gives the exact encoding of every message of `signing-round.md` section 4 for the creation round, and the lobby's messages. Items marked **(open)** are listed at the end. Draft 1's "(prov.)" marks are gone: every one is now settled by `signing-round.md` draft 4. Values marked **proposed, owner to confirm** are Slice 1 choices the owner has not objected to and has not yet confirmed.
+
+## Changes in draft 3 (2026-12-03): the signing checks
+
+Not itself reviewed.
+
+| Change | Where |
+|---|---|
+| Record 24's meaning split into INTERIM and design 2; the member's design-2 lower bound, and (review of #138) an upper bound from the frozen terms | 7.2 |
+| Record 44 under design 2 | 7.2 |
+| The creation tier's result waits for commitment 0; the payouts arrive in it | 7 |
+| `ready` record 64 `payout_script`; `round_propose` record 64 `payout_scripts`; duplicate scripts refused; reasons 128 and 129. Numbered in the application ranges of `PROTOCOL.md` 4.1 and 10.6 (review of #138; first published as records 16 and 52 and reasons 13 and 15) | 6.4, 7.2, 7.9 |
+| `leave` (reason 1) when the member stops following a lobby under the watch budget | 6.6 |
+| The member watches input 0 of `funding_tx`; H11's common input 0 | 7, 7.9 |
+| Second confirmation of #138: `unready` reason 4; a reason 130 on a script only this host has seen is a host fault | 6.4, 6.5 |
+| Confirmation reviews of #138: reason 130, a payout script used by two seats; the seat's script fixed from its first accepted `ready` | 6.4, 7.2, 7.9 |
+| Reviews of #138: reason 129 also when an earlier attempt of the lobby is Abandoned; a member with partial signatures out may leave; record 24's upper bound | 6.6, 7.2, 7.9 |
+
+## Changes, 2026-11-26: cancel reason 5
+
+| Change | Where |
+|---|---|
+| `cancel` reason 5, "the host could not fund it by the deadline": the start rule asked for a ready check at or after the deadline and the host's wallet was short, or could not tell. Before, such a lobby ended with reason 2 (the host's choice), which told members the host walked away. Pre-launch, no old client reads reason 2 for it (review B of #106, L-1). Vector M4 | 6.10, 11 |
 
 ## Changes, 2026-11-17: BD, the binding moves from `join` to `ready`
 
@@ -363,6 +385,7 @@ Duplicates: a `join` from a contribution key that already has a seat changes not
 | 11 | `min_members` | `u16` | No. The member's own smallest acceptable number of members, host not counted |
 | 12 | `factory_key` | 33 | Yes. The member's MuSig2 key for this factory (`point`) |
 | 14 | `bind_by_contribution` | 64 | Yes. By the contribution key over `binding = TH("gazpacho/bind", scope || factory_key || contribution_key)`, the contribution key as a 33-byte `point`. The same hash and the same signature as draft 2's record 6 of `join` |
+| 64 | `payout_script` | 34 | Sent by a member whose software signs design-2 factories (`exit.md` 1.2); otherwise absent. A host that builds design-2 trees refuses a `ready` without it; a host that does not know it refuses it, as an unknown even record. Exactly `OP_1 0x20 <32 bytes>`: the BIP 86 output key at the lobby's payout index (`exit.md` 3.4). Even |
 | 240 | `sig` | 64 | Yes. Contribution key |
 
 The member names both digests (owner decision 1): the outer rules it accepted and the exact values it is ready for. Its signature lets the host, and anyone the host shows it to, see what this seat agreed to.
@@ -374,8 +397,8 @@ The member names both digests (owner decision 1): the outer rules it accepted an
 Requirements:
 
 The writer (member):
-- **BD2. Epoch and index.** At the seat's first `ready` the member MUST derive the factory key at the seat's saved key index plus one (the pair's second key, section 2 "Member key"), under the **restore epoch saved with the seat** (`journal.md` record `slot_opened`). If the saved epoch is not the node's current epoch (`key_epoch`), the seat is stale: the member MUST NOT send `ready` for it and MUST NOT derive a key under the saved epoch (`safety-rule.md` R3, C12); it MUST NOT connect, sign or send anything for that seat, `leave` included. It tells the user that the seat was lost, and may join the lobby again with a fresh key pair of the current epoch. The host sees a seat that never readies.
-- **BD2, at a restart (this wallet).** A restore draws the new epoch before anything else resumes. The signing engine then gives no key of an older epoch, and the seats of an older epoch are left out, their rounds dropped, before the signing engine resumes. One public key is still read under the old epoch: the seat's contribution public key, when its slot's records are loaded, to check `seat_key`'s binding, before the start knows the epoch is old. It is a public key only: nothing is signed, nothing is sent and no factory key is derived.
+- **BD2. Epoch and index.** At the seat's first `ready` the member MUST derive the factory key at the seat's saved key index plus one (the pair's second key, section 2 "Member key"), under the **restore epoch saved with the seat** (`journal.md` record `slot_opened`). If the saved epoch is not the node's current epoch (`key_epoch`), the seat is stale: the member MUST NOT send `ready` for it and MUST NOT derive a key under the saved epoch (`safety-rule.md` R3, C12); it MUST NOT connect, sign or send anything for that seat, `leave` included. It tells the user that the seat was lost, and may join the lobby again with a fresh key pair of the current epoch once no attempt of the old seat is followed any more (`safety-rule.md` C7 "Closed seat", `exit.md` 3.4); until then the join is refused (`closed_seat_followed`, `local-api.md`). The host sees a seat that never readies.
+- **BD2, at a restart (this wallet).** The start knows the journal's final epoch before it loads anything, and whether the journal was restored. While it loads, the signing engine is given no member key except of that final epoch, and none at all for a restored journal (its restore batch draws a new epoch before anything else resumes); after it loads, none except of the current epoch. A member seat of another epoch, or any member seat of a restored journal, is left out when its `slot_opened` is loaded, before anything is derived for it, not even its contribution public key, at the first start after the restore and at every later one. Its rounds are dropped from the signing engine before that resumes: an Active or Unfinished one becomes Abandoned (`signing-round.md` section 7, "Names"), saved as `round_ended` (abandoned, reason 12), so that no later start resumes it; a Complete one stays Complete for its funding deadline. While any of those rounds is followed (an Abandoned one until it is Dead, input 0's spender buried; a Complete one until it is resolved), a join of the lobby is refused at once with `closed_seat_followed` and the old seat stays left out. Once none is, joining the lobby again makes a new seat of the current epoch, which closes the old one.
 - **BD3. Save before sending.** The member MUST save the factory public key with the seat (record `seat_key`, `journal.md` section 9) together with its `bind_by_contribution` in the same batch as, or before, the `ready_sent` record of its first `ready`, and MUST NOT send that `ready` until the batch is confirmed. The record is never replaced.
 - **BD5a. Compare at every derivation.** Whenever the member derives the seat's factory key again (at a later `ready` under AT_JOIN, or at signing), it MUST compare it with `seat_key`. On a difference at a `ready`, it MUST NOT send that `ready`, MUST keep `seat_key` unchanged, and tells the user that the passphrase differs from the one used at the seat's first `ready`. In this wallet the passphrase only unlocks the sealed storage (`storage-encryption` 4): a wrong one fails the unlock and never derives another factory key, so at a `ready` the difference cannot arise and the rule is a check, kept as defence in depth. Later `ready`s derive nothing (they send `seat_key`'s bytes); the compare that matters is the one at signing (BD5).
 - Every later `ready` of the seat MUST carry the saved factory key and the saved `bind_by_contribution` (`seat_key` fields 4 and 10), byte for byte. Neither the seed nor the factory secret is needed for it.
@@ -385,6 +408,7 @@ The reader (host):
 - MUST verify record 14 under the connection's contribution key and record 240 as section 4.3 says, and MUST check that `factory_key` is a valid point.
 - **BD1. One pair per lobby, for good.** For the whole life of the lobby, including seats that left or were removed, the host MUST keep every (contribution key, factory key) pair it accepted, and MUST refuse a `ready` whose factory key is (answered with `lobby_status` reason 5, invalid; the seat keeps its state): different from the factory key this seat already has; the host's own factory key or long-term key; the seat's own contribution key; or a factory key or contribution key of any other seat, past or present. So a contribution key is bound to at most one factory key, and a factory key to at most one contribution key, in each lobby. The host MUST NOT delete a seat record while its lobby exists (the 4 × `target` limit on seats ever created bounds them).
 - **The first `ready` fixes the seat's factory key.** The host saves it with the seat before it answers. A later `ready` with another factory key is refused (answered with `lobby_status` reason 5, invalid, section 7.9's codes; the seat keeps its state) and changes nothing. A later `ready` whose `bind_by_contribution` differs in bytes but verifies over the same `binding` is accepted, and the host keeps the first one it saved. A writer MUST still send the saved bytes.
+- **Payout scripts.** The host refuses a `ready` whose `payout_script` (record 64) equals one another seat of the lobby already sent (first come), answering `lobby_status` reason 130 (the seat keeps its state), and keeps a seat's script fixed from its first **accepted** `ready`. On reason 130 the member retires that index and readies again with a fresh one, or, when only this host has seen the script, leaves and avoids the host (`exit.md` 3.4); the refused script never binds the seat. A member that finds two equal scripts in record 64 of a proposal refuses with reason 130, the fault the host's, and retires its own index if one of the two is its own.
 - **BD6. No factory key, never chosen.** A seat that has no factory key (one that has only joined) is never counted Ready, never sent a `start`, and never placed in a participant list. In this draft that follows from the rules above, because a seat becomes Ready only by a valid `ready`; it is stated so that an implementation never relies on a default. This holds for standby seats and understudies too.
 
 Valid when: the seat is Joined or Ready; `current_version` and `current_digest` are the host's latest (after a freeze, the frozen ones); both signatures verify; rule BD1 holds.
@@ -405,7 +429,7 @@ Host:
 
 | Type | Field | Size | Required |
 |---|---|---|---|
-| 1 | `reason` | `u16` | No. 1 conditions no longer met, 2 user's choice, 3 locked: the member's app may not sign now (its signing gate is closed, `docs/notes/composite-node.md` 12.2) |
+| 1 | `reason` | `u16` | No. 1 conditions no longer met, 2 user's choice, 3 locked: the member's app may not sign now (its signing gate is closed, `docs/notes/composite-node.md` 12.2), 4 watch budget: the member takes part in no further attempt of this lobby until every attempt it signed is Dead (`safety-rule.md` C7) |
 
 Valid while the seat exists and no round is under way for it. Host: seat becomes Joined; answer `lobby_status`. Duplicate: no change.
 
@@ -421,7 +445,7 @@ During a ready check, an `unready` withdraws the seat from that check. Once the 
 
 Host: seat becomes Left (saved); answer `lobby_status`. A later `join` from the same key while the lobby is Open creates the seat again. Duplicate: no change.
 
-A member in a round sends `round_abort` before `leave`. A member that has sent partial signatures may still leave the lobby screen, but its round stays as `signing-round.md` section 7 says: nothing moves it to Aborted.
+A member in a round sends `round_abort` before `leave`. A member also sends `leave` (reason 1) when it stops following the lobby under `safety-rule.md` C7's watch budget; no attempt of that lobby is then in progress for it, and it takes no further part under that seat (a later `join` is a new seat with a new key pair, 6.4). No new message or reason value is needed: `leave` is never limited and always applied (section 6, "Limits on state changes"). A member that has sent partial signatures may still leave the lobby (the person may always leave, `local-api.md`): `leave` closes its seat, so it takes part in no further attempt, and a creation it signed whose funding is buried later is funded, not live (`safety-rule.md` section 2, C11). Its rounds stay as `signing-round.md` section 7 says: nothing moves them to Aborted, and they stay followed within the watch budget until resolved.
 
 ### 6.7 `lobby_status` (28), host → member
 
@@ -479,7 +503,7 @@ Member with role 1: waits for `round_propose`, up to the terms' step timeout. Me
 
 | Type | Field | Size | Required |
 |---|---|---|---|
-| 2 | `reason` | `u16` | Yes. 1 deadline below the minimum, 2 host's choice, 3 signing failed within its time budget, 4 the funding did not confirm: the host's funding deadline passed, or a funding input was spent elsewhere and buried (step P4.5) |
+| 2 | `reason` | `u16` | Yes. 1 deadline below the minimum, 2 host's choice, 3 signing failed within its time budget, 4 the funding did not confirm: the host's funding deadline passed, or a funding input was spent elsewhere and buried (step P4.5), 5 the host could not fund it by the deadline: the start rule asked for a ready check at or after the deadline and the host's wallet was short, or could not tell (vector M4) |
 | 240 | `sig` | 64 | Yes. Host's long-term key |
 
 Ends the lobby. Signed so that a member's history can show the host's own reason. The member saves the end, erases any secret nonces, and keeps every round identifier it saved (they stay refused). Duplicate: ignore.
@@ -492,7 +516,7 @@ A `cancel` does not undo partial signatures already sent. A member with an unres
 
 ## 7. Signing round messages
 
-These encode the messages of `signing-round.md` section 4 for slice 1's one purpose, **creation**, as a "creation, tree only" profile: one tier (index 0) holding the tree transactions and nothing else. Slice 1 has no channel engine, so the creation tier holds no channel states (`signing-round.md` section 15). Slice 1 signs no distribution transaction (record 44 below; **proposed, owner to confirm**).
+These encode the messages of `signing-round.md` section 4 for slice 1's one purpose, **creation**, as a "creation, tree only" profile: one tier (index 0) holding the tree transactions and nothing else. Slice 1 has no channel engine, so the creation tier holds no channel states (`signing-round.md` section 15). Slice 1 signs no distribution transaction (record 44 below; **proposed, owner to confirm**). When the creation tier creates channel outputs (from Slice 2), the host sends `round_tier_result` only after the channel engine reports commitment 0 stored for every channel, and the first channel exchange takes place between the partial signatures and that result (`safety-rule.md` 4.3; `signing-round.md` section 6, step 8). Under design 2 the profile's one tier also holds every payout and the distribution transaction (`exit.md` 3.3); `round_complete` record 3 `payouts` is not used: the payouts arrive in the tier result.
 
 General rules:
 
@@ -500,7 +524,7 @@ General rules:
 - **Item indices are unique within a round**, across all tiers: 0, 1, 2 … in tier order. Nonces and partial signatures are always named by (round, tier, item).
 - **A party never sends two different nonces, or two different partial signatures, for one (round, item).** Saved messages are resent byte for byte.
 - **A member's state is kept per tier.** A member reaches Aborted only if it has sent no partial signature in the round; otherwise the round is Unfinished, with its exposure recorded. Slice 1 has one tier, so per-round and per-tier coincide, but the encoding carries `tier` everywhere so that later rounds need no new format.
-- **After any partial signature has been released in an attempt, the next attempt uses a new funding outpoint** (the host builds a new, unbroadcast funding transaction that spends an input of the previous one). A member refuses a different tree on an outpoint for which it holds an exposure record (`safety-rule.md` C7): one whose tree digest (7.12) differs from the recorded one.
+- **After any partial signature has been released in an attempt, the next attempt uses a new funding outpoint** (the host builds a new, unbroadcast funding transaction whose input 0 is the previous one's input 0, `safety-rule.md` H11). A member refuses a different tree on an outpoint for which it holds an exposure record (`safety-rule.md` C7): one whose tree digest (7.12) differs from the recorded one.
 - **Every case is keyed on `round_id`** (`signing-round.md` rule S6), never on a message's bytes alone.
 
 ### 7.1 The round identifier
@@ -557,7 +581,7 @@ The proposal carries every parameter the member rebuilds the tree from, as `sign
 | 18 | `funding_tx` | 60 to 100,000 | Yes | The host's unsigned funding transaction, no witnesses. It fixes the txid before signing and lets the member see its inputs spent elsewhere (N16). 100,000 bytes: a standard transaction is at most 400,000 weight units, and a witness-free transaction weighs 4 units per byte |
 | 20 | `participants` | 130 each, 2 to 1,001 | Yes | Per participant: factory key (33), contribution key (33), `bind_by_contribution` (64). Host first. The host's entry is its factory key, its long-term key and a binding signed by the long-term key; that key MUST equal the outer terms' `host_key`. Every key distinct. Its own pair present exactly once, and neither of its keys beside another key (`safety-rule.md` C7, BD4). Every binding verifies (6.4) |
 | 22 | `tier_sizes` | `u32` each, 1 to 8 | Yes | Equals its own rebuild |
-| 24 | `end_height` | `u32` | Yes | The tree's absolute end height (the import's `cltv_timeout`, from which every host-only timeout is derived). Within 6 blocks of its own tip + `lifetime_blocks` + `winddown_blocks` from the terms. 6 blocks (about an hour) allows for chain views a little apart. C8: the leaf's timeout leaves the exit time plus margin |
+| 24 | `end_height` | `u32` | Yes | The tree's absolute end height (the import's `cltv_timeout`). **INTERIM:** every host-only timeout derives from it; within 6 blocks of the member's counted tip + `lifetime_blocks` + `winddown_blocks`; C8: the leaf's timeout leaves the exit time plus margin. **Design 2:** the lock time of every payout and of the distribution transaction. The member checks E ≠ 0, E < 500,000,000 and E > T + X + 6, where T is its counted tip (refusing when it has none) and X = (B − 1) + (D + 3)·A + M, with B, A and M the constants of `exit.md` 4.3 at the member's own values and D the depth of the deepest leaf (record 36), as #508's `cli_validate_proposed_cltv`. It also checks an upper bound from the frozen terms (review of #138): E ≤ T + F + `lifetime_blocks` + `winddown_blocks` + (B − 1) + S + (D + 3)·A + M + 6, where F is its funding deadline (`exit.md` 4.3) and S the proposal's `lstock_delay` (record 32). That is the latest E that `exit.md` 4.4's placement gives for a funding buried within the member's own deadline, with its own margin M (at least the host's M_host) and 6 blocks for tips that differ; a later E keeps its capacity committed longer than the terms it signed. Either bound failed: reason 9. **The upper bound costs liveness only, and can cost it with an honest host:** it uses the member's own F, B and A, while the host places E with its own; a host whose funding allowance, burial depth or allowance per transaction is larger than the member's (by enough to use up the bound's slack of M − M_host + 6 blocks, 12 on signet) places E above every such member's bound, and those members refuse its every proposal. No money is at risk either way; publishing the host's constants in the terms (`exit.md` open point 2) would let the member bound E with them instead. The placement of `exit.md` 4.4 (at least that far after the wind-down) is the host's rule (H6), not the member's |
 | 28 | `tree_anchors` | `u8` | Yes | **1**: anchors are always on in 1.0.0 (`signing-round.md` 4.1, owner decision 6) |
 | 30 | `tree_feerate` | `u64` | Yes | The tree fee rate, satoshis per 1,000 vbytes: exactly the frozen terms' `tree_feerate` (term 32); at most its own rate ceiling. Every tree transaction pays it for its own signed size (`terms.md` section 4.2). Until the re-import of SuperScalar `50f7fa13` this record carried a derived fee per transaction (`fee_per_tx_sat`); the type and width are unchanged, the meaning is not (owner, 2026-11-16) |
 | 32 | `lstock_delay` | `u32` | Yes | The spare-liquidity delay, in blocks. Inside its conditions |
@@ -566,10 +590,11 @@ The proposal carries every parameter the member rebuilds the tree from, as `sign
 | 38 | `k` | `u8` | Yes | Members per sub-factory. 1 (owner decision 5) |
 | 40 | `layer_step` | `u16` | Yes | Blocks per state step of a timed layer. Slice 1: **144** (changes no byte while every level is fixed; fixed so that one tree has one encoding) |
 | 42 | `layer_states` | `u16` | Yes | States per timed layer. Slice 1: **4**, as above |
-| 44 | `distribution` | | No | The funding-level distribution transaction: lock time (`u32`), then outputs, each amount (`u64`), script length (`u8`, at most 34), script. **Not in Slice 1** (**proposed, owner to confirm**): a Slice 1 member refuses a proposal that carries it. Even: a member that does not understand it refuses |
+| 44 | `distribution` | | No | The funding-level distribution transaction: lock time (`u32`), then outputs, each amount (`u64`), script length (`u8`, at most 34), script. **Not in Slice 1** (**proposed, owner to confirm**): a Slice 1 member refuses a proposal that carries it. Under design 2 the record is removed: the member rebuilds the distribution from the proposal (C1). While a host still sends it, its lock time and outputs MUST equal the member's rebuild byte for byte, else the member refuses (reason 1). Even: a member that does not understand it refuses |
 | 46 | `host_random` | 32 | Yes | Fresh per attempt |
 | 48 | `nonces_due_ms` | `u32` | Yes | At most the terms' step timeout |
 | 50 | `sigs_due_ms` | `u32` | Yes | At most the terms' step timeout |
+| 64 | `payout_scripts` | 34 each, 1 to 230 | Present exactly when the host proposes a design-2 tree; otherwise absent. A member whose software signs design-2 factories refuses a proposal without it (reason 1: the payouts are missing) | One script per member, in participant order (participant 1 first), the host excluded: exactly participants − 1 of them, each `OP_1 0x20 <32 bytes>`. The one at the member's own position equals the `payout_script` of its `ready` (else reason 128); the scripts are pairwise distinct (else reason 130, the fault the host's). Bound into `round_id` through the payout items' signature digests (7.1). Even: a member that does not understand it refuses (a Slice 1 or 2 member, which signs no payouts) |
 | 240 | `sig` | 64 | Yes | Host's long-term key |
 
 Record 26 (`placement` in draft 1) is not used: placement is fixed by `signing-round.md` section 4.1 at the import's `PLACEMENT_SEQUENTIAL` (value 0) and written by the engine; it is never sent (review 3, F5). A proposal carrying record 26 is refused as an unknown even record.
@@ -580,7 +605,7 @@ Size: 130 bytes × 1,001 participants is 130,130 bytes; with 2,000 node hashes (
 
 Vectors: **(open)**, like 7.1's. Owed with them: the host's own binding by its long-term key, and one 130-byte participant entry.
 
-Member, in this order: verify the host's signature; look up `round_id` (the table below, first row that applies); verify everything above; compute `round_id`; run the safe-to-sign checks; **save the round identifier with the proposal's bytes** (`journal.md`); then generate nonces and send `round_nonces`. If `round_id` differs: `round_abort` reason 2, nothing saved that allows a contribution. If a check fails: reason 1, 9, 11 or 12.
+Member, in this order: verify the host's signature; look up `round_id` (the table below, first row that applies); verify everything above; compute `round_id`; run the safe-to-sign checks; **save the round identifier with the proposal's bytes** (`journal.md`); then generate nonces and send `round_nonces`. If `round_id` differs: `round_abort` reason 2, nothing saved that allows a contribution. If a check fails: reason 1, 9, 11, 12, 128 or 129.
 
 Every row is keyed on `round_id` (`signing-round.md` rule S6). "Saved" means the member holds a `round_started` record for it.
 
@@ -591,7 +616,7 @@ Every row is keyed on `round_id` (`signing-round.md` rule S6). "Saved" means the
 | A saved `round_id` the member has sent partial signatures for | Resend the saved `round_partial_sigs` bytes; state stays Unfinished |
 | A saved `round_id` in any other state (Complete, Awaiting funding, Abandoned, Dead, Aborted) | Answer as the state requires (resend the saved ack, or `round_abort` with the recorded reason); nothing new |
 | A new `round_id` whose participant list lacks, exactly once, the member's **current** key for this lobby (factory and contribution key), or for a lobby where it has no current-epoch seat | `round_abort` reason 12. This is how a replayed proposal after a restore is refused (`safety-rule.md` C7, R4) |
-| A new `round_id` touching an output in an unresolved round (C10: for creation, the same funding outpoint or tree) | `round_abort` reason 6 |
+| A new `round_id` touching an output in a round in progress (C10, `safety-rule.md` section 2: for creation, the same funding outpoint or tree) | `round_abort` reason 6 |
 | A new `round_id` on a funding outpoint with an exposure record and another tree digest | `round_abort` reason 11 (C7) |
 | A new `round_id` whose `check_id` the member never answered | Ignore |
 
@@ -730,14 +755,17 @@ Reasons:
 | 10 | Too few signers remain |
 | 11 | The funding outpoint already carries another tree this party signed for (another tree digest, `safety-rule.md` C7) |
 | 12 | The participant list lacks this member's current key for this lobby (`safety-rule.md` C7, "Fresh funding output"); among other cases, a proposal replayed to a restored member |
+| 128 | The payout script carried for this member differs from the one it sent in `ready` |
+| 130 | A payout script is used by two seats: the host's answer (`lobby_status`) to a `ready` whose script another seat sent first, or a member's refusal of a proposal carrying two equal scripts. The member retires that index and takes a fresh one (`exit.md` 3.4) |
+| 129 | Watch budget full: the member already follows 6 unresolved lobbies of this host, or 24 in all, none of which it can stop following yet; or this lobby already has 16 creations with partial signatures out that are not Dead; or an earlier attempt of this lobby is Abandoned, or its 17th was refused, so the member takes part in no further attempt of it (`safety-rule.md` C7) |
 
-An unknown code is read as "other". Codes are listed, not open-ended, so that a history can count them. Sent to a `round_id` the receiver does not know, a `round_abort` is ignored.
+Codes 13 to 127 are kept for generic (layer 2) reasons and 128 to 255 for reasons of one operation (`PROTOCOL.md` 10.6); 128 to 130 are the creation round's. An unknown code is read as "other". Codes are listed, not open-ended, so that a history can count them. Sent to a `round_id` the receiver does not know, a `round_abort` is ignored.
 
 | Member's state | On a host's `round_abort` |
 |---|---|
 | No partial signature sent in this round | Erase secret nonces; Aborted; the identifier stays refused |
-| A partial signature sent | Signed (partial signatures out, the tier result not come), or the last tier's result held and `round_complete` not come: **Unfinished at once**, as the step timeout would make it later (`signing-round.md` section 7). Never Aborted; no abort is sent back; the lobby hears Retry once. This Unfinished is not saved, as the step timeout's is not: after a restart the round is Signed again and sends `round_status_request`, which the host answers with this `round_abort` (H12), or the step timeout makes it Unfinished. Already Unfinished: nothing changes (its reason stays). For creation the member keeps watching the funding txid and every input outpoint of `funding_tx` (`signing-round.md` section 12.1). If one of those inputs is spent by another buried transaction, the funding can never exist and the round is **Dead**; if the unfinished deadline passes first, it is **Abandoned** |
-| Acked (Complete or Awaiting funding), its funding not yet seen | Recorded (saved with the round, so it is acted on once, also after a restart); the round **stays Awaiting funding**, with its own exits (`signing-round.md` section 7: buried → Live, funding deadline from the ack's tip → Abandoned, an input spent elsewhere and buried → Dead). The host gave this attempt up (another member withheld its ack, `signing-round.md` section 10), so the member's lobby leaves Funding for this check, once, and takes the host's next one: an unresolved attempt of the same lobby does not block the next (`safety-rule.md` C10). Before signing that next attempt, the member checks H11 itself: its funding spends an input of this one's (reason 6 otherwise; `safety-rule.md` C10). An abort for a round no longer held in memory is not acted on. It is not checked here: an evicted round keeps no host key in the signing engine (the lobby keeps one, but the engine does not ask it), and the round's funding deadline ends it. The consequence is liveness only, and rare: the member's lobby stays in Funding for this check, and the host may blame and drop the member from its next attempt. This replaces "never Unfinished" (review A of PR 81) for this case |
+| A partial signature sent | Signed (partial signatures out, the tier result not come), or the last tier's result held and `round_complete` not come: **Unfinished at once**, as the step timeout would make it later (`signing-round.md` section 7). Never Aborted; no abort is sent back; the lobby hears Retry once. This Unfinished is not saved, as the step timeout's is not: after a restart the round is Signed again and sends `round_status_request`, which the host answers with this `round_abort` (H12), or the step timeout makes it Unfinished. Already Unfinished: nothing changes (its reason stays). For creation the member keeps watching input 0 of `funding_tx`, common to every attempt of the lobby, and its spender (`signing-round.md` section 12.1; `safety-rule.md` C4(d) and C7's watch budget). If input 0 is spent by another buried transaction, the funding can never exist and the round is **Dead**; if the unfinished deadline passes first, it is **Abandoned** |
+| Acked (Complete or Awaiting funding), its funding not yet seen | Recorded (saved with the round, so it is acted on once, also after a restart); the round **stays Awaiting funding**, with its own exits (`signing-round.md` section 7: buried → Live, funding deadline from the ack's tip → Abandoned, an input spent elsewhere and buried → Dead). The host gave this attempt up (another member withheld its ack, `signing-round.md` section 10), so the member's lobby leaves Funding for this check, once, and takes the host's next one: an unresolved attempt of the same lobby does not block the next (`safety-rule.md` C10). Before signing that next attempt, the member checks H11 itself: its funding has this one's input 0 (reason 6 otherwise; `safety-rule.md` H11, C10). An abort for a round no longer held in memory is not acted on. It is not checked here: an evicted round keeps no host key in the signing engine (the lobby keeps one, but the engine does not ask it), and the round's funding deadline ends it. The consequence is liveness only, and rare: the member's lobby stays in Funding for this check, and the host may blame and drop the member from its next attempt. This replaces "never Unfinished" (review A of PR 81) for this case |
 
 The host, on a member's `round_abort`: removes the member from the attempt and runs a new attempt within the signing budget, on a new funding outpoint if any partial signature was released. Duplicates: ignore.
 
@@ -926,6 +954,16 @@ fd0400 fd0113                TLV 1024, length 275: M1 without its type and tag
 ```
 
 M2's two parts are 65,134 and 11,934 bytes through the adapter. `supported_factory_protocols` naming only our id is 40 bytes: `8020 0002 fd0200 20 c3a082d0…61c842f1`.
+
+**M4. The host's `cancel` of T1's lobby with reason 5**, the host could not fund it by the deadline (6.10). Signed by the host's test key; 110 bytes:
+
+```
+signed hash = e3b33a2a4d8309214228413c8639024f972669984f877500f67cf9bed5a0c6a7
+ce37 677a6601 0022 75e970b6d95c7de97bf35f67033e2c9f55de1ea54beecb8431419659f0a424f2
+0202 0005
+f040 82dd1591760bcd62361b9608ac5e7cd35901f41ba229b2efb4890409d1856c7bd2
+     1470570b9fcdd2aa050d1c79b1d253971d3d9371581f6009aa705d395aaf38
+```
 
 ## 12. Tests
 

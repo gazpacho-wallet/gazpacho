@@ -746,6 +746,15 @@ static gz_status_t on_command(te_t *t, gz_bytes_t cmd, gz_action_list_t *out)
         if ((st = gz_action_list_add(out, &a)) != GZ_OK) return st;
         return result(out, cmd, 200, NULL);
     }
+    case GZ_TE_CMD_BROADCAST_PACKAGE: {
+        static const uint8_t txs[6] = {1, 2, 3, 4, 5, 6};
+        gz_action_t a = {.kind = GZ_ACTION_BROADCAST_PACKAGE};
+        a.u.broadcast_package.txs.data = txs;
+        a.u.broadcast_package.txs.len = sizeof txs;
+        a.u.broadcast_package.parent_len = 4;
+        if ((st = gz_action_list_add(out, &a)) != GZ_OK) return st;
+        return result(out, cmd, 200, NULL);
+    }
     case GZ_TE_CMD_SEND_RESERVED: {
         /* A bug: a SEND of the reserved kind, written past the list's check
          * (as the lobby's bridge was until P4.2). The composite refuses it. */

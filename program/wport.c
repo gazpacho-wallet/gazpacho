@@ -467,6 +467,7 @@ static void w_forget(void *ctx, const uint8_t *tx, size_t len, const uint8_t *sp
                 if (w->coins[j].vout == t->in[i].prev_vout && memcmp(w->coins[j].txid, t->in[i].prev_txid, 32) == 0) {
                     memmove(&w->coins[j], &w->coins[j + 1], (w->n_coins - j - 1) * sizeof w->coins[0]);
                     memmove(&w->held[j], &w->held[j + 1], (w->n_coins - j - 1) * sizeof w->held[0]);
+                    memmove(&w->coin_height[j], &w->coin_height[j + 1], (w->n_coins - j - 1) * sizeof w->coin_height[0]);
                     w->n_coins--;
                     break;
                 }
@@ -613,19 +614,25 @@ static int w_can_plan(void *ctx, uint64_t amount, uint64_t feerate, uint64_t *ha
 int gzp_wport_publish(gzp_wport_t *w, const gzt_coin *coins, const uint32_t *heights, size_t n, uint32_t tip)
 {
     static gzt_coin keep[GZP_WPORT_COINS];
+    static uint32_t keep_h[GZP_WPORT_COINS];
     size_t nk = 0;
     pthread_mutex_lock(&w->mu);
     for (size_t i = 0; i < n; i++)   /* every change coin given is a used index (N-2) */
         if (coins[i].change == 1 && coins[i].index + 1 > w->next_change) w->next_change = coins[i].index + 1;
+    for (size_t i = 0; i < n; i++)   /* and every receive coin's index is never given again (10.5) */
+        if (coins[i].change == 0 && coins[i].index + 1 > w->recv_used) w->recv_used = coins[i].index + 1;
     for (size_t i = 0; i < n && nk < GZP_WPORT_COINS; i++) {
         /* confirmed only (review A of PR 56, M5); change once buried (B deep),
          * which a funding's change is not before it is buried (N-1) */
         if (heights[i] == 0 || heights[i] > tip) continue;
         if (coins[i].change == 1 && tip - heights[i] + 1 < w->burial) continue;
+        keep_h[nk] = heights[i];
         keep[nk++] = coins[i];
     }
     memcpy(w->coins, keep, nk * sizeof keep[0]);
+    memcpy(w->coin_height, keep_h, nk * sizeof keep_h[0]);
     w->n_coins = nk;
+    w->tip = tip;
     rehold_locked(w);   /* every live plan's coins, in the new list (N-1; L-1) */
     w->published = 1;
     for (int k = 0; k < GZP_WPORT_PLANS; k++)   /* plans from the journal waiting for this list (F2) */
@@ -799,12 +806,19 @@ int gzp_wport_scan_view(gzp_wport_t *w, const gz_chain *view)
     int refused_out = 0, disagrees = 0, too_many = 0;   /* why a wide read did not settle (P97-1) */
     uint32_t reach = 0;   /* how far the change chain was read */
     const char *left_out = NULL, *left_error = NULL;   /* the first address left out, and why */
+    uint32_t rreach;   /* the receive addresses read at least: the gap past the mark and the payout floor (10.5) */
+    uint32_t recv_next = 0;   /* one past the highest receive index used: any output or any history */
+    int recv_left = 0;        /* a receive address left out: its use is not known */
     int left_chain = -1, left_index = -1;
     unsigned attempt;
     gz_chain_result tr;
     pthread_mutex_lock(&w->mu);
     attempt = ++w->coin_list.attempts;
     wide = w->wide;
+    {
+        uint64_t fl = w->rmark > w->payout_floor ? w->rmark : w->payout_floor;
+        rreach = fl + w->gap > GZP_WPORT_GAP_MAX ? GZP_WPORT_GAP_MAX : (uint32_t)(fl + w->gap);
+    }
     pthread_mutex_unlock(&w->mu);
     /* the tip first, then the heights: a block found during the scan cannot make
      * a change coin look deeper than it is (review B of PR 83, L-2) */
@@ -820,7 +834,7 @@ int gzp_wport_scan_view(gzp_wport_t *w, const gz_chain *view)
          * row, a gap limit, since the wallet takes change indexes one after
          * another and a fixed range would stop seeing them (N-2, review of PR 90) */
         for (uint32_t j = 0, unused = 0;
-             !w->stop && (change == 0 ? j < w->gap
+             !w->stop && (change == 0 ? ((j < rreach || unused < w->gap) && j < GZP_WPORT_GAP_MAX)
                                       : ((j < w->mark + w->gap ||
                                           (wide ? j < (next_change > GZP_WPORT_CHANGE_WIDE ? next_change
                                                                                           : GZP_WPORT_CHANGE_WIDE) +
@@ -833,6 +847,34 @@ int gzp_wport_scan_view(gzp_wport_t *w, const gz_chain *view)
             int known = 0;   /* the history said whether this change address was used */
             if (change == 1) reach = j + 1;
             int never = 0;   /* and it said never */
+            int rhist = 0;   /* a receive address the history says was used (paid, spent, or in the mempool) */
+            if (change == 0) {
+                /* the receive chain is read by its gap: an address paid and spent, or
+                 * paid in the mempool, is used too (reviews of #139, B H-2 and M-1) */
+                gz_script_history hr_s;
+                gz_chain_result hr;
+                if (!out_of(w, 0, j, &o)) {
+                    failed = 1;
+                    break;
+                }
+                hr = gz_chain_script_history(view, o.script_pubkey, sizeof o.script_pubkey, &hr_s);
+                if (hr == GZ_CHAIN_OK) {
+                    rhist = hr_s.confirmed_txs > 0 || hr_s.mempool_txs > 0;
+                } else if (hr == GZ_CHAIN_REJECTED || hr == GZ_CHAIN_NOT_FOUND) {
+                    rhist = 1;          /* counted as used, its use not known */
+                    recv_left = 1;
+                } else if (hr != GZ_CHAIN_INVALID_ARG && hr != GZ_CHAIN_UNSUPPORTED) {
+                    set_coins(w, GZP_COINS_SCANNING, "lookup", 0, (int)j, result_name(hr));
+                    if (gzp_wport_log_attempt(attempt))
+                        gzp_log("wallet-coins incomplete why=history chain=0 index=%u error=%s attempt=%u", (unsigned)j,
+                                result_name(hr), attempt);
+                    OPENSSL_cleanse(found, sizeof found);
+                    return w->stop ? -1 : 0;
+                } else {
+                    recv_left = 1;      /* no history from this server: spent use not known */
+                }
+                if (rhist && j + 1 > recv_next) recv_next = j + 1;
+            }
             if (change == 1 && j + 1 == GZP_WPORT_CHANGE_MAX) end_reached = 1;
             if (!out_of(w, change, j, &o)) {
                 failed = 1;
@@ -913,7 +955,7 @@ int gzp_wport_scan_view(gzp_wport_t *w, const gz_chain *view)
                         unused = 0;
                     }
                 } else if (!known) {
-                    unused = n == 0 ? unused + 1 : 0;
+                    unused = n == 0 && !rhist ? unused + 1 : 0;
                 }
             } else if (r == GZ_CHAIN_TOO_LARGE ||
                        ((r == GZ_CHAIN_REJECTED || r == GZ_CHAIN_NOT_FOUND) &&
@@ -931,6 +973,10 @@ int gzp_wport_scan_view(gzp_wport_t *w, const gz_chain *view)
                         result_name(r));
                 unused = 0;   /* an address with outputs, unread: used */
                 if (change == 1 && j + 1 > next_change) next_change = j + 1;   /* M-3, review B of PR 93 */
+                if (change == 0) {
+                    recv_left = 1;
+                    if (j + 1 > recv_next) recv_next = j + 1;
+                }
                 continue;
             } else {
                 /* could not ask (unreachable, a 5xx, a malformed answer), or a
@@ -948,6 +994,7 @@ int gzp_wport_scan_view(gzp_wport_t *w, const gz_chain *view)
                 /* any output, in the mempool too, makes its change index used:
                  * the next one goes past it, never reused (N-2) */
                 if (change == 1 && j + 1 > next_change) next_change = j + 1;
+                if (change == 0 && j + 1 > recv_next) recv_next = j + 1;   /* in the mempool too (10.5) */
                 if (!outs[i].confirmed) continue;   /* confirmed coins only (review A of PR 56, M5) */
                 /* what gzp_wport_publish would drop anyway (above the tip, change
                  * not yet buried) is left out before the largest are chosen, so it
@@ -998,6 +1045,9 @@ int gzp_wport_scan_view(gzp_wport_t *w, const gz_chain *view)
     }
     pthread_mutex_lock(&w->mu);
     if (next_change > w->next_change) w->next_change = next_change;
+    if (recv_next > w->recv_used) w->recv_used = recv_next;
+    w->recv_read = 1;
+    w->recv_left_out = recv_left;
     if (wide) w->wide_reach = reach;
     if (wide && w->wide && w->marks.save) {
         /* read wide (no mark, or a restore): the mark goes past what was
@@ -1062,6 +1112,11 @@ uint32_t gzp_wport_failed_retry_ms(uint32_t base, unsigned n, int wide)
 int gzp_wport_scan_until(gzp_wport_t *w, const gz_chain *view, uint32_t wait_ms)
 {
     unsigned unsettled = 0, failed_in_row = 0;
+    if (w->published) {   /* a re-read: its attempts are its own (reviews of #139, A L3) */
+        pthread_mutex_lock(&w->mu);
+        w->coin_list.attempts = 0;
+        pthread_mutex_unlock(&w->mu);
+    }
     for (unsigned tries = 1;; tries++) {
         int r = gzp_wport_scan_view(w, view);
         int pending, final;
@@ -1135,7 +1190,42 @@ static void *scan_thread(void *arg)
     pthread_mutex_lock(&w->mu);
     w->http_live = &http;
     pthread_mutex_unlock(&w->mu);
-    (void)gzp_wport_scan_until(w, &view, GZP_WPORT_TIP_RETRY_MS);
+    if (gzp_wport_scan_until(w, &view, GZP_WPORT_TIP_RETRY_MS) == 1) {
+        /* Then again at each new block, and when asked (POST /wallet/refresh), so a
+         * coin received after the start is seen without one. Not while a funding plan
+         * is live: a lobby's plan keeps the list it was made from. */
+        uint32_t poll = w->wnet == GZW_NET_REGTEST ? 2000 : GZP_WPORT_TIP_POLL_MS;
+        int deferred = 0;
+        while (!w->stop) {
+            int newb = 0, asked, d;
+            for (uint32_t t = 0; t < poll && !w->stop; t += 100) {
+                struct timespec ts = {0, 100000000L};
+                if (w->rescan && !deferred) break;   /* a request, not yet deferred: at once */
+                nanosleep(&ts, NULL);
+            }
+            if (w->stop) break;
+            asked = w->rescan;
+            if (!w->no_block_poll) {
+                gz_chain_tip tp;
+                memset(&tp, 0, sizeof tp);
+                if (gz_chain_tip_get(&view, &tp) == GZ_CHAIN_OK && tp.height != 0) {
+                    pthread_mutex_lock(&w->mu);
+                    newb = tp.height != w->tip;
+                    pthread_mutex_unlock(&w->mu);
+                }
+            }
+            d = gzp_wport_rescan_due(w, newb);
+            if (d == 2) {
+                if (!deferred && asked) gzp_log("wallet-coins rescan-deferred (a funding plan is live; the request is kept)");
+                deferred = 1;
+                continue;
+            }
+            deferred = 0;
+            if (d != 1) continue;
+            gzp_log("wallet-coins rescan why=%s", asked ? "asked" : "new-block");
+            if (gzp_wport_scan_until(w, &view, GZP_WPORT_TIP_RETRY_MS) < 0) break;
+        }
+    }
     pthread_mutex_lock(&w->mu);
     w->http_live = NULL;
     pthread_mutex_unlock(&w->mu);
@@ -1184,6 +1274,123 @@ int gzp_wport_set_marks(gzp_wport_t *w, const gzp_wport_marks_t *m)
         gzp_log("wallet-change-mark-not-kept the pending wide read (pending in memory; plans are refused)");
     pthread_mutex_unlock(&w->mu);
     return 0;
+}
+
+int gzp_wport_set_receive_marks(gzp_wport_t *w, const gzp_wport_rmarks_t *m)
+{
+    uint32_t mark = 0;
+    int missing = 0;
+    if (!m || !m->load || !m->save || m->load(m->ctx, &mark, &missing) != 0) return -1;
+    gzp_log("wallet-receive-mark mark=%u missing=%d", (unsigned)mark, missing);
+    if (missing == 2)
+        gzp_log("wallet-receive-mark-not-opened: receive.gzm did not open (damaged, foreign, or another file); read as "
+                "missing: no address is given before the coin list is read");
+    pthread_mutex_lock(&w->mu);
+    w->rmarks = *m;
+    w->rmark = mark;
+    w->rmark_missing = missing != 0;
+    pthread_mutex_unlock(&w->mu);
+    return 0;
+}
+
+int gzp_wport_new_address(gzp_wport_t *w, char *out, size_t cap)
+{
+    gzw_bip86_output o;
+    uint32_t i, gap;
+    int r = GZP_ADDR_OK;
+    if (!w->have_master) return GZP_ADDR_NO_WALLET;
+    pthread_mutex_lock(&w->mu);
+    gap = w->gap ? w->gap : GZP_WPORT_RECEIVE_GAP;
+    {
+        uint32_t used = w->recv_used > w->payout_floor ? w->recv_used : w->payout_floor;
+        i = w->rmark > used ? w->rmark : used;
+        if (i < GZP_WPORT_RECEIVE_FIRST) i = GZP_WPORT_RECEIVE_FIRST;
+        if (!w->rmarks.save) {
+            r = GZP_ADDR_NOT_KEPT;   /* nowhere to keep it: a restart could give it again */
+        } else if (!w->recv_read || w->recv_left_out) {
+            /* at every load, not only a lost mark: an older copy of the file is
+             * corrected by what the chain shows used (reviews of #139, B M-2, M-3) */
+            r = GZP_ADDR_BUSY;
+        } else if (i + gap >= GZP_WPORT_GAP_MAX) {
+            r = GZP_ADDR_FULL;       /* past what a scan reads, its coins would be out of sight */
+        } else if (i >= (used > GZP_WPORT_RECEIVE_FIRST ? used : GZP_WPORT_RECEIVE_FIRST) + gap) {
+            r = GZP_ADDR_UNPAID;     /* a gap-limited read after a restore would stop before it (B H-2) */
+        }
+    }
+    if (r != GZP_ADDR_OK) {
+    } else if (!out_of(w, 0, i, &o) || strlen(o.address) + 1 > cap) {
+        r = GZP_ADDR_NOT_KEPT;
+    } else if (w->rmarks.save(w->rmarks.ctx, i + 1) != 0) {
+        r = GZP_ADDR_NOT_KEPT;   /* not kept: not given */
+    } else {
+        w->rmark = i + 1;
+        w->rmark_missing = 0;
+        memcpy(out, o.address, strlen(o.address) + 1);
+    }
+    pthread_mutex_unlock(&w->mu);
+    if (r == GZP_ADDR_OK) gzp_log("wallet-address index=%u (the mark kept first)", (unsigned)i);
+    else gzp_log("wallet-address-refused index=%u why=%d", (unsigned)i, r);
+    OPENSSL_cleanse(&o, sizeof o);
+    return r;
+}
+
+static int plan_live_locked(const gzp_wport_t *w)
+{
+    for (int k = 0; k < GZP_WPORT_PLANS; k++)
+        if (w->used[k] || w->pend[k].used) return 1;
+    return 0;
+}
+
+int gzp_wport_request_rescan(gzp_wport_t *w)
+{
+    int live;
+    if (!w->have_master || !w->th_on) return 0;
+    pthread_mutex_lock(&w->mu);
+    live = plan_live_locked(w);
+    w->rescan = 1;
+    pthread_mutex_unlock(&w->mu);
+    return live ? -1 : 1;
+}
+
+int gzp_wport_rescan_due(gzp_wport_t *w, int new_block)
+{
+    int r;
+    pthread_mutex_lock(&w->mu);
+    if (!w->rescan && !new_block) r = 0;
+    else if (plan_live_locked(w)) r = 2;
+    else {
+        w->rescan = 0;
+        r = 1;
+    }
+    pthread_mutex_unlock(&w->mu);
+    return r;
+}
+
+void gzp_wport_set_payout_floor(gzp_wport_t *w, uint32_t floor)
+{
+    pthread_mutex_lock(&w->mu);
+    if (floor > w->payout_floor) w->payout_floor = floor;
+    pthread_mutex_unlock(&w->mu);
+    gzp_log("wallet-receive-floor payout=%u", (unsigned)floor);
+}
+
+size_t gzp_wport_snapshot(gzp_wport_t *w, gzt_coin *coins, uint32_t *heights, uint8_t *held, size_t max,
+                          uint32_t *tip, int *published)
+{
+    size_t n = 0;
+    *tip = 0;
+    *published = 0;
+    if (!w->have_master) return 0;
+    pthread_mutex_lock(&w->mu);
+    for (; n < w->n_coins && n < max; n++) {
+        coins[n] = w->coins[n];
+        heights[n] = w->coin_height[n];
+        held[n] = w->held[n] ? 1 : 0;
+    }
+    *tip = w->tip;
+    *published = w->published;
+    pthread_mutex_unlock(&w->mu);
+    return n;
 }
 
 void gzp_wport_require_marks(gzp_wport_t *w)

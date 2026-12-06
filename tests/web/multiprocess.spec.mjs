@@ -14,7 +14,7 @@
 // and API engine (P6a, W12): the program answers the lobby calls from them.
 import { test, expect } from '@playwright/test';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -39,20 +39,20 @@ function freePort() {
   });
 }
 
-// One gazpacho process: its data folder (with a fixed test seed, as
-// tests/program/api_program.py writes it), its interface port, its output.
+// One gazpacho process: its data folder, a fixed test seed for the wallet it creates
+// (--test-entropy-hex, as tests/program/api_program.py gives it), the storage library's
+// test floor for the password's derivation (--test-kdf-floor), its interface port, its output.
 async function program(name, role, extra) {
   const dir = mkdtempSync(join(tmpdir(), 'gzmp-' + name + '-'));
   const data = join(dir, 'd');
   mkdirSync(data, { mode: 0o700 });
   const seed = createHash('sha256').update('gazpacho multiprocess test seed ' + name).digest('hex');
-  writeFileSync(join(data, 'wallet-seed.standin'), seed + '\n', { mode: 0o600, flag: 'wx' });
   const port = await freePort();
   // --test-engines 0, as tests/program/lobby.py runs its lobbies: with a test engine the test
   // build gives every link the transport key (net.h, single_key), so a member's query link
   // and its lobby links to one host would share a key and replace each other at the host.
   const args = ['--data-dir', data, '--role', role, '--name', name, '--no-chain', '--interface-port', String(port),
-    '--test-engines', '0', ...extra];
+    '--test-engines', '0', '--test-entropy-hex', seed, '--test-kdf-floor', ...extra];
   const proc = spawn(EXE, args, { env: { ...process.env, XDG_RUNTIME_DIR: dir }, stdio: ['ignore', 'pipe', 'pipe'] });
   let out = '';
   proc.stdout.on('data', (b) => { out += b; });
@@ -94,7 +94,15 @@ async function setUp(request, p, pass) {
 // A session of the program's own API (POST /session with the passphrase).
 async function apiSession(request, p, pass) {
   const h = { Origin: p.origin, 'Content-Type': 'application/json', 'Sec-Fetch-Site': 'same-origin', 'Sec-Fetch-Mode': 'cors', 'Sec-Fetch-Dest': 'empty' };
-  const s = await request.post(p.url + 'api/v1/session', { headers: h, data: { passphrase: pass } });
+  // one password check a second (the encrypted storage): a client waits retry_after_s and asks again
+  let s = await request.post(p.url + 'api/v1/session', { headers: h, data: { passphrase: pass } });
+  for (let k = 0; k < 5 && s.status() === 429; k++) {
+    const e = await s.json();
+    expect(e.code).toBe('rate_limited');
+    expect(e.params.retry_after_s).toBeGreaterThanOrEqual(1);
+    await new Promise((r) => setTimeout(r, e.params.retry_after_s * 1000 + 50));
+    s = await request.post(p.url + 'api/v1/session', { headers: h, data: { passphrase: pass } });
+  }
   expect(s.status()).toBe(200);
   return { ...h, 'X-Gazpacho-Session': (await s.json()).session };
 }
@@ -112,13 +120,14 @@ test('a host and three members: one lobby opened, joined and readied up to the r
     const listen = await freePort();
     const host = await program('host', 'host', ['--listen', '127.0.0.1:' + listen]);
     procs.push(host);
+    // the transport key comes from the wallet: the host says it once set up (encrypted storage)
+    await setUp(request, host, PASS.host);
     const key = (await host.until(/host key=([0-9a-f]{66})/))[1];
     const connect = ['--connect', `${key}@127.0.0.1:${listen}`];
     const m1 = await program('m1', 'member', connect);
     const m2 = await program('m2', 'member', connect);
     const m3 = await program('m3', 'member', connect);
     procs.push(m1, m2, m3);
-    await setUp(request, host, PASS.host);
     await setUp(request, m1, PASS.m1);
     await setUp(request, m2, PASS.m2);
     await setUp(request, m3, PASS.m3);
@@ -199,6 +208,7 @@ test('a host and three members: one lobby opened, joined and readied up to the r
     await signIn(p2, m2, PASS.m2);
     const join2 = () => joinReady(p2, m2, PASS.m2);
     await join2();
+    const p2Lobby = p2.url();
     await expect(hp.locator('#host-counts')).toContainText('2 ready of 4', { timeout: 20000 });
     const p3 = await (await browser.newContext()).newPage();
     await signIn(p3, m3, PASS.m3);
@@ -221,6 +231,11 @@ test('a host and three members: one lobby opened, joined and readied up to the r
     await expect(hp.locator('#seats tr[data-seat-state="refused"]')).toHaveCount(1, { timeout: 20000 });
     await expect(hp.locator('#seats tr[data-seat-state="left"]')).toHaveCount(0);
     await expect(hp.locator('#host-counts')).toContainText('2 ready of 4', { timeout: 20000 });
+    // and its own screen says why: you.outcome left, reason conditions_tightened (14.1), nothing signed
+    await p2.goto(p2Lobby);
+    await expect(p2.locator('#lobby')).toHaveAttribute('data-seat', 'left', { timeout: 20000 });
+    await expect(p2.locator('#lobby')).toContainText('Your tighter conditions made the app leave.');
+    await expect(p2.locator('#lobby')).toContainText('Nothing was signed.');
 
     // it loosens again (a fresh sign-in) and joins ready, as a new seat with a new key (a rejoin
     // never uses a key twice): the old seat stays shown as refused until the lobby's next attempt

@@ -3570,6 +3570,74 @@ static void test_review_member(void)
         CHECK(mr.round_state == 0 && mr.lobby_state != GZ_LOBBY_FUNDING && mr.start_len == 0 && !gz_lobby_member_accepted(&mr, chk, 1, NULL));
         while (N_MK > n_mk0) free(MKB[--N_MK]);
     }
+    {   /* Review of #137 (A: H1; B: M1): Funding names its check. A Funding for a check other than the one
+         * in flight is refused (that attempt runs on). A check given up (Retry: spent) and then completed
+         * by the host after all takes Funding for that spent check, saved with it; the host's later Retry
+         * for it (it gave the acked attempt up) takes the lobby out of Funding, also when restored, while
+         * a Retry for another check does not; and the next check is answered and begun. */
+        uint8_t c2[32], c3[32], c4[32];
+        static gz_lobby_member_t mr2;
+        memset(c2, 0x4e, 32); memset(c3, 0x4f, 32); memset(c4, 0x50, 32);
+        xn = host_msg(x, sizeof x, GZ_KIND_READY_CHECK, c2, 1, cd2, 30000, 0, &HOST);
+        CHECK(feed(&m2, x, xn) == GZ_OK); mkeep();
+        xn = host_msg(x, sizeof x, GZ_KIND_START, c2, 0, NULL, 0, 1, &HOST);
+        CHECK(feed(&m2, x, xn) == GZ_OK && gz_lobby_member_accepted(&m2, c2, 1, NULL)); mkeep();
+        acts_reset();
+        CHECK(gz_lobby_member_round_result(&m2, GZ_LOBBY_ROUND_FUNDING, c4, &A.l) == GZ_OK && refused(GZ_CMD_ROUND_RESULT) &&
+              m2.round_state == 0 && !any_save());
+        acts_reset();
+        CHECK(gz_lobby_member_round_result(&m2, GZ_LOBBY_ROUND_RETRY, c2, &A.l) == GZ_OK && saves(GZ_REC_LOBBY_STATE) == 1 &&
+              m2.start_len == 0 && m2.round_state == 0);
+        mkeep();
+        acts_reset();
+        CHECK(gz_lobby_member_round_result(&m2, GZ_LOBBY_ROUND_FUNDING, c2, &A.l) == GZ_OK && !refused(GZ_CMD_ROUND_RESULT) &&
+              m2.round_state == GZ_LOBBY_FUNDING && saves(GZ_REC_LOBBY_STATE) == 1);
+        mkeep();
+        mrestore(&mr2, &cond);
+        CHECK(mr2.round_state == GZ_LOBBY_FUNDING && mr2.has_funded_check && !memcmp(mr2.funded_check, c2, 32));
+        acts_reset();
+        CHECK(gz_lobby_member_round_result(&mr2, GZ_LOBBY_ROUND_RETRY, c4, &A.l) == GZ_OK && refused(GZ_CMD_ROUND_RESULT) &&
+              mr2.round_state == GZ_LOBBY_FUNDING);
+        acts_reset();
+        CHECK(gz_lobby_member_round_result(&mr2, GZ_LOBBY_ROUND_RETRY, c2, &A.l) == GZ_OK && !refused(GZ_CMD_ROUND_RESULT) &&
+              mr2.round_state == 0 && mr2.lobby_state != GZ_LOBBY_FUNDING);
+        acts_reset();
+        CHECK(gz_lobby_member_round_result(&m2, GZ_LOBBY_ROUND_RETRY, c2, &A.l) == GZ_OK && !refused(GZ_CMD_ROUND_RESULT) &&
+              saves(GZ_REC_LOBBY_STATE) == 1 && m2.round_state == 0 && m2.lobby_state != GZ_LOBBY_FUNDING);
+        xn = host_msg(x, sizeof x, GZ_KIND_READY_CHECK, c3, 1, cd2, 30000, 0, &HOST);
+        CHECK(feed(&m2, x, xn) == GZ_OK); mkeep();
+        xn = host_msg(x, sizeof x, GZ_KIND_START, c3, 0, NULL, 0, 1, &HOST);
+        CHECK(feed(&m2, x, xn) == GZ_OK && gz_lobby_member_accepted(&m2, c3, 1, NULL));   /* the next attempt is taken */
+        mkeep();
+        {   /* review A of #137, L4: restored in Funding for c2, with c3 held after it, a saved Open naming c3 (a Retry
+             * for c3, which live refuses in Funding) does not take the lobby out of Funding: only the funded
+             * check's Retry does, as live */
+            static gz_lobby_member_t mr3;
+            size_t k, at = 0;
+            int forged = 0;
+            for (k = n_mk0; k < N_MK && !forged; k++) {
+                if (MK[k].type != GZ_REC_LOBBY_STATE) continue;
+                for (at = 0; at + 32 <= MK[k].bytes.len; at++)
+                    if (!memcmp(MK[k].bytes.data + at, c2, 32)) break;
+                if (at + 32 > MK[k].bytes.len || N_MK >= 64) continue;
+                MKB[N_MK] = malloc(MK[k].bytes.len + 1);   /* the first: the Open of c2's Retry */
+                CHECK(MKB[N_MK] != NULL);
+                if (!MKB[N_MK]) break;
+                memcpy(MKB[N_MK], MK[k].bytes.data, MK[k].bytes.len);
+                memcpy(MKB[N_MK] + at, c3, 32);
+                MK[N_MK].type = MK[k].type;
+                MK[N_MK].bytes.data = MKB[N_MK];
+                MK[N_MK].bytes.len = MK[k].bytes.len;
+                N_MK++;
+                forged = 1;
+            }
+            CHECK(forged);
+            mrestore(&mr3, &cond);
+            CHECK(mr3.round_state == GZ_LOBBY_FUNDING && mr3.has_funded_check &&
+                  !memcmp(mr3.funded_check, c2, 32));
+        }
+        while (N_MK > n_mk0) free(MKB[--N_MK]);
+    }
     acts_reset();
     CHECK(gz_lobby_member_round_result(&m2, GZ_LOBBY_ROUND_FAILED, NULL, &A.l) == GZ_OK);
     /* unreadied after the start, then restarted: nothing resumes */
@@ -4342,7 +4410,8 @@ static void test_review_b_member(void)
         CHECK(gz_lobby_member_restore(&mb2, &r) == GZ_OK && mb2.start_len == 0 && !gz_lobby_member_accepted(&mb2, chk, 1, NULL));
     }
     /* the record: state 1 (Open) with the spent check in field 6, 4 Funding
-     * or 5 Active alone; nothing else */
+     * alone or with the check it came from in field 6 (review of #137), or 5
+     * Active alone; nothing else */
     {
         uint8_t rb[96], c5[33], two[2] = {0, 1};
         memset(c5, 0x5c, sizeof c5);
@@ -4352,7 +4421,7 @@ static void test_review_b_member(void)
             r.bytes.len = lt_rec_state(rb, sizeof rb, SCOPE, (uint8_t)o, NULL);
             CHECK(gz_lobby_member_restore(&mb, &r) == (o == 4 || o == 5 ? GZ_OK : GZ_ERR_CORRUPT));
             r.bytes.len = lt_rec_state(rb, sizeof rb, SCOPE, (uint8_t)o, c5);
-            CHECK(gz_lobby_member_restore(&mb, &r) == (o == 1 ? GZ_OK : GZ_ERR_CORRUPT));
+            CHECK(gz_lobby_member_restore(&mb, &r) == (o == 1 || o == 4 ? GZ_OK : GZ_ERR_CORRUPT));
         }
         {   /* a state of two bytes; a check of 33 */
             uint8_t base[96];

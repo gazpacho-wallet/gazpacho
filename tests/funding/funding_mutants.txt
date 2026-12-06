@@ -45,7 +45,7 @@ resume-no-rebroadcast ## funding.c ## if (x->state == GZ_FUND_ST_BROADCAST && (s
 load-unknown-even ## funding.c ## if (i == n_allowed) return 0; ## (void)0;
 load-illegal-step ## funding.c ## if (!legal_step(f->cfg.host, x->state, state)) return GZ_ERR_CORRUPT; ## (void)0;
 load-unknown-type ## funding.c ## default: return GZ_ERR_CORRUPT;   /* every type ## default: return GZ_OK;   /* every type
-load-bad-state ## funding.c ## if (state < GZ_FUND_ST_ACKED || state > GZ_FUND_ST_LIVE_LATE) return GZ_ERR_CORRUPT; ## (void)0;
+load-bad-state ## funding.c ## if (state < GZ_FUND_ST_ACKED || state > GZ_FUND_ST_DROPPED) return GZ_ERR_CORRUPT; ## (void)0;
 cmd-not-awaiting ## funding.c ## } else if (x->state != GZ_FUND_ST_AWAITING) { ## } else if (0) {
 cmd-sign-unchecked ## funding.c ## n > sizeof x->signed_tx || !signed_ok(f, x, x->signed_tx, n)) { ## n > sizeof x->signed_tx) {
 report-reason ## funding.c ## r.cancel_reason = (kind == GZ_FUND_R_DEAD || kind == GZ_FUND_R_ABANDONED) ? GZ_FUND_CANCEL_FUNDING : 0; ## r.cancel_reason = GZ_FUND_CANCEL_SIGNING;
@@ -56,7 +56,9 @@ scope-until ## funding.c ## if (until) *until = best->deadline + f->cfg.burial; 
 # --- review A of PR 56: its seven surviving mutants, and the fixes' own lines
 sb-input-largest ## funding.c ## if (x->prev[0].amount > 1000) return 0; ## (void)0;
 escalate-any-refusal ## funding.c ## x->state == GZ_FUND_ST_ABANDONED && x->sb_len && memcmp(c->txid, x->sb_txid, 32) == 0) { ## x->state == GZ_FUND_ST_ABANDONED && x->sb_len) {
-member-evict-keeps-watch ## funding.c ## drop_watches(f, old);\n    memset(old, 0, sizeof *old);\n    return alloc(f); ## memset(old, 0, sizeof *old);\n    return alloc(f);
+# --- re-reviews of #137, round 3: a full table never gives an Abandoned factory up; past the table once
+abandoned-evicted ## funding.c ## return alloc(f);                                                    /* RULE:ABANDONED_KEPT */ ## { gz_fund_factory_t *x = alloc(f); for (size_t i = 0; !x && i < GZ_FUND_MAX_FACTORIES; i++) if (f->fac[i].state == GZ_FUND_ST_ABANDONED) { drop_watches(f, &f->fac[i]); memset(&f->fac[i], 0, sizeof f->fac[i]); x = alloc(f); } return x; }
+pending-added-twice ## funding.c ## if (!gz_fund_member_room(f)) return GZ_OK; ## if (!gz_fund_member_room(f)) break;
 deadline-pending-ignored ## funding.c ## if (x->deadline_pending && f->tip_known && (x->state == GZ_FUND_ST_AWAITING || x->state == GZ_FUND_ST_BROADCAST)) { ## if (0) {
 load-signed-unchecked ## funding.c ## if (!signed_ok(f, x, tx.data, tx.len)) return GZ_ERR_CORRUPT; ## (void)0;
 member-depth-host ## funding.c ## return f->cfg.host || x->exit.B == 0 ? f->cfg.burial : x->exit.B; ## return f->cfg.burial;
@@ -180,3 +182,46 @@ exposed-room-off ## funding.c ## for (size_t i = 0; i < GZ_FUND_MAX_EXPOSED; i++
 exposed-unexpose-kept ## funding.c ## f->cur_out = out;\n    exposed_drop(f, x); ## f->cur_out = out;\n    (void)x;
 exposed-known-settled ## funding.c ## return exposed_settled(f, o);\n} ## return 0;\n}
 member-depth-b-only ## funding.c ## return f->cfg.host ? f->cfg.burial : b > f->cfg.burial ? b : f->cfg.burial; ## return f->cfg.host ? f->cfg.burial : b;
+# re-reviews of #137, round 4: another ack of an outpoint refused; the watch budget's drop (victim, places, saved, terminal, remembered); the tree saved and read back
+other-ack-silent ## funding.c ## f->other_ack++;\n            return GZ_ERR_ARGUMENT; ## f->other_ack++;\n            return GZ_OK;
+other-ack-tip-ignored ## funding.c ## ||\n                 x->ack_tip != in->ack_tip) { ## ) {
+other-ack-tree-ignored ## funding.c ## (x->has_tree && memcmp(x->tree_digest, in->tree_digest, 32) != 0) || ## 0 ||
+drop-own-lobby ## funding.c ## x->state != GZ_FUND_ST_ABANDONED || memcmp(x->scope, keep, 32) == 0) continue; ## x->state != GZ_FUND_ST_ABANDONED) continue;
+drop-lobby-in-progress ## funding.c ## if (x->state != GZ_FUND_ST_ABANDONED) return 0; ## if (0) return 0;
+drop-newest-lobby ## funding.c ## if (!best || age < best_age || (age == best_age && x->seq < best->seq)) { ## if (!best || age > best_age || (age == best_age && x->seq < best->seq)) {
+drop-newest-factory ## funding.c ## if (!best || age < best_age || (age == best_age && x->seq < best->seq)) { ## if (!best || age < best_age || (age == best_age && x->seq > best->seq)) {
+drop-not-saved ## funding.c ## st = save_status(f, x, GZ_FUND_ST_DROPPED, 0, out); ## st = GZ_OK;
+drop-any-state ## funding.c ## || x->state != GZ_FUND_ST_ABANDONED) return GZ_ERR_ARGUMENT; ## ) return GZ_ERR_ARGUMENT;
+places-own-lobby ## funding.c ## x->state == GZ_FUND_ST_ABANDONED && memcmp(x->scope, scope, 32) != 0 && ## x->state == GZ_FUND_ST_ABANDONED &&
+tree-not-saved ## funding.c ## if (x->has_tree) put(&e, T_TREE, x->tree_digest, 32); ## (void)0;
+dropped-not-terminal ## funding.c ## ||\n           st == GZ_FUND_ST_DROPPED; ## ;
+# re-reviews of #137, round 5: no lobby with a creation in progress or waiting past the table dropped; the drops kept
+# for good and bounded; the factory past the table takes the place freed (live and at a start); a new factory names
+# its tree; which factories a place is made for
+places-droppable-gone ## funding.c ## scope_settled(f, x->scope, NULL, busy, ctx))\n            n++; ## scope_settled(f, x->scope, NULL, busy, ctx))\n            (void)0;
+tree-not-loaded ## funding.c ## tmpp->has_tree = 1; ## tmpp->has_tree = 0;
+scope-dropped-blind ## funding.c ## if (memcmp(f->drops[i].scope, scope, 32) == 0) return 1; ## (void)i;
+drop-pending-ignored ## funding.c ## if (f->pending[i].used && memcmp(f->pending[i].scope, scope, 32) == 0) return 0; ## if (0) return 0;
+drop-busy-ignored ## funding.c ## if (busy && busy(ctx, scope)) return 0; ## if (0) return 0;
+pending-never-takes-place ## funding.c ## if (!gz_fund_member_room(f)) return GZ_OK; ## return GZ_OK;
+pending-taken-without-room ## funding.c ## if (!gz_fund_member_room(f)) return GZ_OK; ## (void)0;
+pending-kept-twice ## funding.c ## if (promote) f->pending[promote - 1].used = 0; ## (void)promote;
+load-pending-kept ## funding.c ## f->pending[i].used = 0;                                                  /* RULE:LOAD_PENDING_TAKES_PLACE */ ## (void)0;
+tree-not-required ## funding.c ## if (!in->has_tree) return GZ_ERR_ARGUMENT; ## (void)0;
+tree-optional-at-load ## funding.c ## !field(s, T_TREE, 32, 0, &tr)) ## (gz_rec_find(s, T_TREE, &tr) != 1 ? (tr = sc, 0) : tr.len != 32))
+would-take-held ## funding.c ## if (find_txid(f, in->scope, in->funding.txid)) return 0; ## (void)0;
+would-take-unchecked ## funding.c ## return member_tx_ok(tmpp); ## return 1;
+# re-reviews of #137, round 6: the drops cache (by lobby, never stopping a drop, the node's question first), a lobby dropped
+# whole, the count once a lobby, a repeated first status
+drop-not-remembered ## funding.c ## note_drop(f, scope);                                                        /* RULE:DROP_REMEMBERED */ ## (void)0;
+drop-not-remembered-load ## funding.c ## if (!f->cfg.host && state == GZ_FUND_ST_DROPPED) note_drop(f, sc.data);              /* RULE:DROP_REMEMBERED_LOAD */ ## (void)0;
+drop-count-every-status ## funding.c ## if (f->drop_count == 0 || memcmp(f->drop_last, scope, 32) != 0) f->drop_count++; ## f->drop_count++;
+drop-cache-needed-ignored ## funding.c ## (!f->drop_needed || !f->drop_needed(f->drop_needed_ctx, f->drops[k].scope)) && ## 1 &&
+drop-cache-lost-uncounted ## funding.c ## f->drops_lost++;                                                              /* RULE:DROP_CACHE_LOST_COUNTED */ ## (void)0;
+drop-cache-newest-evicted ## funding.c ## (pick == GZ_FUND_MAX_DROPS || f->drops[k].seq < f->drops[pick].seq)) ## (pick == GZ_FUND_MAX_DROPS || f->drops[k].seq > f->drops[pick].seq))
+drop-lobby-unsettled ## funding.c ## || !scope_settled(f, scope, NULL, NULL, NULL)) return GZ_ERR_ARGUMENT; ## ) return GZ_ERR_ARGUMENT;
+drop-lobby-one-factory ## funding.c ## finish(f, x, GZ_FUND_ST_DROPPED);                                            /* RULE:DROP_LOBBY_WHOLE */ ## finish(f, x, GZ_FUND_ST_DROPPED);                                            /* RULE:DROP_LOBBY_WHOLE */ break;
+drop-lobby-unsaved ## funding.c ## if ((st = save_status(f, x, GZ_FUND_ST_DROPPED, 0, out)) != GZ_OK) break;    /* RULE:DROP_LOBBY_SAVED */ ## (void)0;
+drop-lobby-unremembered ## funding.c ## if (st == GZ_OK) note_drop(f, sc);                                               /* RULE:DROP_LOBBY_REMEMBERED */ ## (void)0;
+repeated-first-corrupt ## funding.c ## return GZ_OK;                                                            /* RULE:REPEATED_FIRST_SAME */ ## return GZ_ERR_CORRUPT;
+repeated-first-any ## funding.c ## if (x->funding.vout == gz_get_u32(vo.data) && x->has_tree && memcmp(x->tree_digest, tr.data, 32) == 0 && ## if (1 || (x->funding.vout == gz_get_u32(vo.data) && x->has_tree && memcmp(x->tree_digest, tr.data, 32) == 0) ||

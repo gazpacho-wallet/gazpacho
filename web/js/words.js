@@ -64,6 +64,7 @@
     needs_invitation: "This lobby needs an invitation.",
     host_unreachable: "The host is not answering. Nothing was joined.",
     lobby_full: "Every seat in this lobby is taken.",
+    closed_seat_followed: "Your wallet still watches an earlier seat of yours in this lobby. That seat closed: you left, the host removed you, the lobby ended, or the seat was lost at a restore. A start of that seat is not settled yet: it was abandoned, or it is still open. You can join again once it is settled for good. Nothing was joined.",
     host_avoided: "This host is on your list of hosts to avoid.",
     not_joined: "You are not in this lobby.",
     too_late: "Too late: signing has begun. Signatures already sent cannot be called back.",
@@ -347,11 +348,13 @@
       return { strong: "In a lobby:", rest: (typeof p.ready === "number" ? u.number(p.ready) + " of " + u.number(p.target) + " ready. Starts at " + u.number(p.target) + ", or at its deadline with " + u.number(p.minimum) + " or more; otherwise cancelled. " : "") + "Then the app signs by itself." };
     case "creation_dead": return { strong: "The start can never be funded.", rest: "The tree you signed can never be used. Nothing was owed." };
     case "creation_abandoned":
-      return { strong: "Start abandoned.", rest: "Signatures went out, but the factory was not funded in time. You owe nothing and are owed nothing." + (p.still_watched ? " Gazpacho still watches in case the funding appears." : "") };
+      return { strong: "Start abandoned.", rest: "Signatures went out, but this start will not go ahead. The factory was not funded in time, signing did not finish in time, or your seat closed. A seat closes when you leave, when the host removes you, when the lobby ends, or when it is lost at a restore. You owe nothing and are owed nothing." + (p.still_watched ? " Gazpacho still watches in case the funding appears." : "") };
     case "refused":
       return { strong: "Did not sign.", rest: (Array.isArray(p.failures) ? failuresText(p.failures) + " " : "") + "Nothing was signed. Nothing moved." };
     case "refused_by_host": return { strong: "The host refused your seat.", rest: "Nothing was signed. Nothing moved." };
-    case "lobby_cancelled": return { strong: "Lobby cancelled.", rest: "Not your doing. Nothing was signed. Nothing moved." };
+    case "lobby_cancelled":
+      if (p.reason === "host_could_not_fund") return { strong: "Lobby cancelled: the host could not fund it by its deadline.", rest: "Not your doing. Nothing was signed. Nothing moved." };
+      return { strong: "Lobby cancelled.", rest: "Not your doing. Nothing was signed. Nothing moved." };
     case "not_chosen": return { strong: "Not chosen.", rest: "The lobby started without you. Not your doing. Nothing was signed. Nothing moved." };
     case "idle_in_factory": return { strong: "In a live factory.", rest: "Nothing to do." };
     case "idle_no_factory": return { strong: "", rest: "Not in a factory. You cannot pay or receive until you are in a live one." };

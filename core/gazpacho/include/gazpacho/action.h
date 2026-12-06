@@ -44,7 +44,8 @@ typedef enum {
     GZ_ACTION_CONNECT,      /* keep a connection to a host, with one of our keys */
     GZ_ACTION_DISCONNECT,   /* flush, close a link and stop keeping it */
     GZ_ACTION_SET_SEATED,   /* host: a member's key holds a seat, or no longer does */
-    GZ_ACTION_UNWATCH       /* stop a WATCH_TX or WATCH_OUTPOINT: nothing is reported for it again */
+    GZ_ACTION_UNWATCH,      /* stop a WATCH_TX or WATCH_OUTPOINT: nothing is reported for it again */
+    GZ_ACTION_BROADCAST_PACKAGE /* broadcast a parent and one child as a package (PACKAGES below) */
 } gz_action_kind_t;
 
 /* WATCHES. A watch asks the chain view to report, through GZ_EVENT_CHAIN
@@ -151,6 +152,39 @@ typedef enum {
  * link is sent first, so a DISCONNECT listed after a final SEND never loses
  * it. */
 
+/* GENERATIONS (the review of #104, L9). A watch set again may still have an
+ * answer on its way for its earlier setting, which would otherwise pass for
+ * the answer to the new one. So the composite stamps every WATCH it issues
+ * with a generation, `gen`, from one counter that only grows; the program
+ * hands it to the chain view with the watch, and the view names on each
+ * WATCH_SYNCED, WATCH_FAILED and WATCH_PENDING the generation of the setting
+ * it answers. The composite gives such an answer only to the engines whose
+ * latest request for that watch has that generation or an earlier one: an
+ * engine that asked again never takes an answer to its older request for
+ * one to its newer. Generation 0 means "not given" and reaches every engine
+ * holding the watch, as before generations. Only those three answers carry
+ * one: reports (TX_CONFIRMED, TX_UNCONFIRMED, OUTPOINT_SPENT) carry no
+ * generation and go to every engine holding the watch, which takes them as
+ * facts whatever setting they follow. */
+
+/* PACKAGES. BROADCAST_PACKAGE asks the program to publish a parent and one
+ * child that spends it as one package (Bitcoin Core's submitpackage, through
+ * the chain port: gz_chainw_broadcast_package), so that a parent below a
+ * server's relay floor gets in with the child that pays for it (spec/exit.md
+ * 5.1, 6.3 step 4; the review of #104, M6). `txs` holds the two transactions
+ * back to back, the parent first; `parent_len` is the parent's length, at
+ * least 1 and below txs.len.
+ *
+ * THE FALLBACK. The program sends the pair to every server that has a package
+ * endpoint. When none has one (the chain port's NO_PACKAGE_RELAY), it sends
+ * the two as two BROADCASTs, the parent, then the child once the parent's
+ * result is in: a parent that meets the relay floor on its own is then
+ * accepted (spec/exit.md 5.9, "Sent alone"); one that does not is refused,
+ * and its child is then not sent and its result is a refusal too. Either
+ * way the outcome comes back as two GZ_CHAIN_BROADCAST_RESULT events, one for
+ * each transaction's txid, the parent's first: advice, as for a BROADCAST.
+ * Like a BROADCAST it is outward and watches nothing. */
+
 /* Why a DISCONNECT closes a link (composite-node.md section 6). It chooses
  * between the transport's warning and a quiet close, and names the cause in
  * the log. */
@@ -200,8 +234,13 @@ typedef struct {
          * GZ_CHAIN_BROADCAST_RESULT event, which is advice (event.h).
          * Broadcasting a transaction does not watch it. */
         struct { gz_bytes_t tx; } broadcast;
-        struct { uint8_t txid[32]; uint32_t depth; } watch_tx;      /* WATCH_TX; txid in hashing order */
-        struct { gz_outpoint_t outpoint; uint32_t depth; } watch_outpoint; /* WATCH_OUTPOINT */
+        /* BROADCAST_PACKAGE: outward. The parent, then its child (PACKAGES). */
+        struct { gz_bytes_t txs; uint32_t parent_len; } broadcast_package;
+        /* WATCH_TX, WATCH_OUTPOINT. `gen`: set by the composite on every request it
+         * issues (an engine leaves it 0); the chain view names it on the answer
+         * (WATCHES, GENERATIONS). */
+        struct { uint8_t txid[32]; uint32_t depth; uint32_t gen; } watch_tx;      /* txid in hashing order */
+        struct { gz_outpoint_t outpoint; uint32_t depth; uint32_t gen; } watch_outpoint;
         struct { int is_tx; gz_outpoint_t what; } unwatch;          /* UNWATCH; what.vout unused for a txid */
         /* SET_TIMER: setting an identifier that is already set replaces it. */
         struct { uint64_t timer_id; uint64_t delay_ms; } set_timer;
@@ -249,7 +288,8 @@ void gz_action_list_reset(gz_action_list_t *list);
  * discarded as soon as this returns.
  * Returns GZ_OK; GZ_ERR_ARGUMENT for an unknown or retired kind
  * (WATCH_SCRIPT), a byte string with a length but no data, a transaction or
- * outpoint watch of depth 0, an UNWATCH whose `is_tx` is not 0 or 1, a SEND of kind 0 or 2 or with records over
+ * outpoint watch of depth 0, an UNWATCH whose `is_tx` is not 0 or 1, a BROADCAST_PACKAGE whose `parent_len`
+ * is 0 or not below txs.len, a SEND of kind 0 or 2 or with records over
  * GZ_SEND_MAX_RECORDS, a CONNECT whose address fails gz_connect_address_ok
  * (below), a DISCONNECT whose `why` is not a GZ_DISCONNECT_*
  * value, or a SET_SEATED whose `seated` is not 0 or 1; GZ_ERR_NO_SPACE if a
@@ -283,7 +323,7 @@ int gz_connect_address_ok(gz_bytes_t address);
 #define GZ_ACTION_MERGE_BYTES(n) ((size_t)(n) * sizeof(gz_record_t) + _Alignof(gz_record_t))
 
 /* 1 if the action is visible outside this party once carried out and so must
- * wait for earlier saves: send, broadcast, notify, connect. 0 otherwise. */
+ * wait for earlier saves: send, broadcast, a package, notify, connect. 0 otherwise. */
 int gz_action_is_outward(const gz_action_t *action);
 
 #endif

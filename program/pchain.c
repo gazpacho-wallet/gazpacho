@@ -48,15 +48,17 @@ gz_esplora_pacer *gzp_chain_pacer(const char *url, int local)
  * answer would come back at every start (review of PR 50, M2). */
 _Static_assert(GZ_NODE_MAX_WATCHES <= GZP_MAX_WATCHES, "the chain worker holds fewer watches than the node asks for");
 
-enum { REQ_WATCH_TX = 1, REQ_WATCH_OUTPOINT, REQ_BROADCAST, REQ_UNWATCH_TX, REQ_UNWATCH_OUTPOINT };
+enum { REQ_WATCH_TX = 1, REQ_WATCH_OUTPOINT, REQ_BROADCAST, REQ_UNWATCH_TX, REQ_UNWATCH_OUTPOINT, REQ_PACKAGE };
 
 struct gzp_chain_req {
     int kind;
     uint8_t txid[32];
     uint32_t vout, depth;
+    uint32_t gen; /* REQ_WATCH_*: the action's generation, the watch's tag */
     uint64_t id;
-    uint8_t *tx; /* REQ_BROADCAST: a copy */
+    uint8_t *tx; /* REQ_BROADCAST: a copy; REQ_PACKAGE: the parent then the child */
     size_t len;
+    size_t parent_len; /* REQ_PACKAGE */
 };
 
 void gzp_chain_none(gzp_chain_t *c, gz_network network)
@@ -82,6 +84,14 @@ static void req_free(gzp_chain_req_t *r)
     r->tx = NULL;
 }
 
+static void pkgs_clear(gzp_chain_t *c)
+{
+    size_t i;
+    for (i = 0; i < c->n_pkgs; i++) free(c->pkgs[i].txs);
+    c->n_pkgs = 0;
+    c->pend = 0;
+}
+
 static void backlog_clear(gzp_chain_t *c)
 {
     size_t i;
@@ -93,10 +103,16 @@ static void backlog_clear(gzp_chain_t *c)
 static int ask(gzp_chain_t *c, const gzp_chain_req_t *r)
 {
     switch (r->kind) {
-    case REQ_WATCH_TX: return gz_chainw_watch_tx(c->w, r->txid, r->depth, 0);
-    case REQ_WATCH_OUTPOINT: return gz_chainw_watch_outpoint(c->w, r->txid, r->vout, r->depth, 0);
+    case REQ_WATCH_TX: return gz_chainw_watch_tx_tagged(c->w, r->txid, r->depth, 0, r->gen);
+    case REQ_WATCH_OUTPOINT: return gz_chainw_watch_outpoint_tagged(c->w, r->txid, r->vout, r->depth, 0, r->gen);
     case REQ_UNWATCH_TX: return gz_chainw_unwatch_tx(c->w, r->txid);
     case REQ_UNWATCH_OUTPOINT: return gz_chainw_unwatch_outpoint(c->w, r->txid, r->vout);
+    case REQ_PACKAGE:
+        /* Its bytes are kept until its result: while the table is full it
+         * waits in the backlog, as for a busy worker (L-b of #130). */
+        if (c->n_pkgs == sizeof c->pkgs / sizeof c->pkgs[0]) return GZ_CHAINW_BUSY;
+        return gz_chainw_broadcast_package(c->w, r->id, r->tx, r->parent_len, r->tx + r->parent_len,
+                                           r->len - r->parent_len);
     default: return gz_chainw_broadcast(c->w, r->id, r->tx, r->len);
     }
 }
@@ -105,7 +121,7 @@ static int ask(gzp_chain_t *c, const gzp_chain_req_t *r)
  * GZP_CHAIN_STOP: the watch set is full. */
 static int refused(gzp_chain_t *c, const gzp_chain_req_t *r, int rc)
 {
-    if (rc == GZ_CHAINW_BUSY || (rc == GZ_CHAINW_FULL && r->kind == REQ_BROADCAST)) {
+    if (rc == GZ_CHAINW_BUSY || (rc == GZ_CHAINW_FULL && (r->kind == REQ_BROADCAST || r->kind == REQ_PACKAGE))) {
         c->refusals++;
         return 1;
     }
@@ -118,6 +134,22 @@ static int refused(gzp_chain_t *c, const gzp_chain_req_t *r, int rc)
     gzp_log("chain-request-refused kind=%d answer=%s", r->kind,
             rc == GZ_CHAINW_FULL ? "full" : rc == GZ_CHAINW_INVALID ? "invalid" : "other");
     return -1;
+}
+
+/* A request the worker took: a package's bytes are kept for its fallback,
+ * anything else is freed. */
+static void taken(gzp_chain_t *c, gzp_chain_req_t *r)
+{
+    if (r->kind == REQ_PACKAGE && c->n_pkgs < sizeof c->pkgs / sizeof c->pkgs[0]) {
+        c->pkgs[c->n_pkgs].id = r->id;
+        c->pkgs[c->n_pkgs].txs = r->tx;
+        c->pkgs[c->n_pkgs].len = r->len;
+        c->pkgs[c->n_pkgs].parent_len = r->parent_len;
+        c->n_pkgs++;
+        r->tx = NULL;
+        return;
+    }
+    req_free(r);
 }
 
 /* Asks again for what was refused, oldest first; stops at the first that is
@@ -133,7 +165,7 @@ int gzp_chain_retry(gzp_chain_t *c)
             if (k < 0) return k;
             break;
         }
-        req_free(&c->backlog[done]);
+        taken(c, &c->backlog[done]);
         done++;
     }
     if (done) {
@@ -152,7 +184,7 @@ static int submit(gzp_chain_t *c, gzp_chain_req_t *r)
     if (c->n_backlog == 0) {
         rc = ask(c, r);
         if (rc == GZ_CHAINW_OK) {
-            req_free(r);
+            taken(c, r);
             return 0;
         }
         int k = refused(c, r, rc);
@@ -172,7 +204,7 @@ static int submit(gzp_chain_t *c, gzp_chain_req_t *r)
     return 0;
 }
 
-int gzp_chain_watch_tx(gzp_chain_t *c, const uint8_t txid[32], uint32_t depth)
+int gzp_chain_watch_tx(gzp_chain_t *c, const uint8_t txid[32], uint32_t depth, uint32_t gen)
 {
     gzp_chain_req_t r;
     if (!c->active) return 0;
@@ -180,10 +212,11 @@ int gzp_chain_watch_tx(gzp_chain_t *c, const uint8_t txid[32], uint32_t depth)
     r.kind = REQ_WATCH_TX;
     memcpy(r.txid, txid, 32);
     r.depth = depth;
+    r.gen = gen;                 /* the watch's tag, in the same request (review A of #132, L1) */
     return submit(c, &r);
 }
 
-int gzp_chain_watch_outpoint(gzp_chain_t *c, const uint8_t txid[32], uint32_t vout, uint32_t depth)
+int gzp_chain_watch_outpoint(gzp_chain_t *c, const uint8_t txid[32], uint32_t vout, uint32_t depth, uint32_t gen)
 {
     gzp_chain_req_t r;
     if (!c->active) return 0;
@@ -192,6 +225,7 @@ int gzp_chain_watch_outpoint(gzp_chain_t *c, const uint8_t txid[32], uint32_t vo
     memcpy(r.txid, txid, 32);
     r.vout = vout;
     r.depth = depth;
+    r.gen = gen;
     return submit(c, &r);
 }
 
@@ -206,10 +240,11 @@ int gzp_chain_unwatch(gzp_chain_t *c, int is_tx, const uint8_t txid[32], uint32_
     return submit(c, &r);
 }
 
-int gzp_chain_broadcast(gzp_chain_t *c, const uint8_t *tx, size_t len)
+int gzp_chain_broadcast(gzp_chain_t *c, const uint8_t *tx, size_t len, uint64_t *id)
 {
     gzp_chain_req_t r;
     uint8_t txid[32];
+    if (id) *id = 0;
     if (!c->active) {
         gzp_log("broadcast-dropped len=%zu why=no-chain", len);
         return 0;
@@ -234,12 +269,117 @@ int gzp_chain_broadcast(gzp_chain_t *c, const uint8_t *tx, size_t len)
     if (!(r.tx = malloc(len))) return -1;
     memcpy(r.tx, tx, len);
     r.len = len;
+    if (id) *id = r.id;
     {
         char hex[65];
         gz_hash_to_hex(txid, hex);
         gzp_log("broadcast-queued id=%llu txid=%s", (unsigned long long)r.id, hex);
     }
     return submit(c, &r);
+}
+
+int gzp_chain_broadcast_package(gzp_chain_t *c, const uint8_t *txs, size_t len, size_t parent_len)
+{
+    gzp_chain_req_t r;
+    uint8_t ptxid[32], ctxid[32];
+    char hex[65], hex2[65];
+    if (!c->active) {
+        gzp_log("package-dropped len=%zu why=no-chain", len);
+        return 0;
+    }
+    if (!gz_network_is_test(c->network)) { /* never reached: options.c refuses mainnet */
+        gzp_log("package-refused why=mainnet");
+        return 0;
+    }
+    if (parent_len == 0 || parent_len >= len || parent_len > GZ_TX_MAX_BYTES || len - parent_len > GZ_TX_MAX_BYTES ||
+        !gz_txid_from_raw(txs, parent_len, ptxid) || !gz_txid_from_raw(txs + parent_len, len - parent_len, ctxid)) {
+        /* As for a broadcast: the node is told, as advice, that neither was sent. */
+        if (c->n_refused + 2 > sizeof c->refused_txids / sizeof c->refused_txids[0]) {
+            gzp_log("broadcast-refused-full");
+            return -1;
+        }
+        memset(c->refused_txids[c->n_refused++], 0, 32);
+        memset(c->refused_txids[c->n_refused++], 0, 32);
+        gzp_log("package-refused len=%zu why=not-a-transaction", len);
+        return 0;
+    }
+    memset(&r, 0, sizeof r);
+    r.kind = REQ_PACKAGE;
+    r.id = ++c->next_id;
+    if (!(r.tx = malloc(len))) return -1;
+    memcpy(r.tx, txs, len);
+    r.len = len;
+    r.parent_len = parent_len;
+    gz_hash_to_hex(ptxid, hex);
+    gz_hash_to_hex(ctxid, hex2);
+    gzp_log("package-queued id=%llu parent=%s child=%s", (unsigned long long)r.id, hex, hex2);
+    return submit(c, &r);
+}
+
+/* The fallback (action.h, PACKAGES): no server has a package endpoint, so
+ * the two go as two broadcasts, the parent first. */
+static int package_fallback(gzp_chain_t *c, size_t k)
+{
+    int st;
+    uint64_t pid = 0;
+    gzp_log("package-fallback id=%llu why=no-package-relay", (unsigned long long)c->pkgs[k].id);
+    st = gzp_chain_broadcast(c, c->pkgs[k].txs, c->pkgs[k].parent_len, &pid);
+    if (st != 0 || pid == 0) {
+        free(c->pkgs[k].txs);
+        c->pkgs[k] = c->pkgs[--c->n_pkgs];
+        return st;
+    }
+    /* The child waits here for the parent's final result. */
+    c->pkgs[k].fallback = 1;
+    c->pkgs[k].parent_id = pid;   /* L-2 of #130: the id the call assigned */
+    return 0;
+}
+
+/* A broadcast's final result: if it was a fallback's parent, its child goes
+ * now. 0, or -1: fatal. */
+static int fallback_child(gzp_chain_t *c, uint64_t id, gz_broadcast_outcome_t parent)
+{
+    size_t k;
+    uint8_t *txs;
+    size_t len, pl;
+    int st;
+    for (k = 0; k < c->n_pkgs; k++)
+        if (c->pkgs[k].fallback && c->pkgs[k].parent_id == id) break;
+    if (k == c->n_pkgs) return 0;
+    txs = c->pkgs[k].txs;
+    len = c->pkgs[k].len;
+    pl = c->pkgs[k].parent_len;
+    c->pkgs[k] = c->pkgs[--c->n_pkgs];
+    if (parent == GZ_BROADCAST_REFUSED) {
+        /* Not sent: a child of a refused parent is refused too, and would
+         * only count twice (L-1 of #130). Its result says so, after the
+         * parent's (two results, action.h, PACKAGES). */
+        c->pend = 1;
+        gz_txid_from_raw(txs + pl, len - pl, c->pend_txid);
+        c->pend_outcome = (int)GZ_BROADCAST_REFUSED;
+        snprintf(c->pend_reason, sizeof c->pend_reason, "not sent: the parent was refused");
+        gzp_log("package-child-not-sent id=%llu why=parent-refused", (unsigned long long)id);
+        free(txs);
+        return 0;
+    }
+    st = gzp_chain_broadcast(c, txs + pl, len - pl, NULL);
+    free(txs);
+    return st;
+}
+
+static gz_broadcast_outcome_t outcome_of(gz_chainw_outcome o)
+{
+    switch (o) {
+    case GZ_CHAINW_ACCEPTED:
+    case GZ_CHAINW_ALREADY_KNOWN: return GZ_BROADCAST_ACCEPTED;
+    case GZ_CHAINW_UNREACHABLE: return GZ_BROADCAST_UNREACHABLE;
+    default: return GZ_BROADCAST_REFUSED;
+    }
+}
+
+static const char *outcome_word(gz_broadcast_outcome_t o)
+{
+    return o == GZ_BROADCAST_ACCEPTED ? "accepted" : o == GZ_BROADCAST_UNREACHABLE ? "unreachable" : "refused";
 }
 
 static void reason_bytes(gzp_chain_t *c, gz_event_t *ev, const char *why)
@@ -259,6 +399,17 @@ int gzp_chain_take(gzp_chain_t *c, gz_event_t *ev)
     if (!c->active) return 0;
     memset(ev, 0, sizeof *ev);
     ev->kind = GZ_EVENT_CHAIN;
+    if (c->pend) {   /* a package's child result, after its parent's */
+        c->pend = 0;
+        ev->u.chain.kind = GZ_CHAIN_BROADCAST_RESULT;
+        memcpy(ev->u.chain.txid, c->pend_txid, 32);
+        ev->u.chain.outcome = (gz_broadcast_outcome_t)c->pend_outcome;
+        if (ev->u.chain.outcome == GZ_BROADCAST_REFUSED) reason_bytes(c, ev, c->pend_reason);
+        gz_hash_to_hex(c->pend_txid, hex);
+        gzp_log("chain-broadcast-result txid=%s outcome=%s reason=%s package=child", hex, outcome_word(ev->u.chain.outcome),
+                ev->u.chain.outcome == GZ_BROADCAST_REFUSED ? c->reason : "-");
+        return 1;
+    }
     if (c->n_refused) {
         c->n_refused--;
         ev->u.chain.kind = GZ_CHAIN_BROADCAST_RESULT;
@@ -309,6 +460,35 @@ int gzp_chain_take(gzp_chain_t *c, gz_event_t *ev)
             gzp_log("chain-broadcast id=%llu outcome=%s final=%d tries=%u", (unsigned long long)w.broadcast.id,
                     gz_chainw_outcome_name(w.broadcast.outcome), w.broadcast.final ? 1 : 0, w.broadcast.attempts);
             if (!w.broadcast.final) continue;
+            if (w.broadcast.package) {
+                size_t k;
+                gz_chainw_outcome po = w.broadcast.parent_outcome ? w.broadcast.parent_outcome : w.broadcast.outcome;
+                gz_chainw_outcome co = w.broadcast.child_outcome ? w.broadcast.child_outcome : w.broadcast.outcome;
+                for (k = 0; k < c->n_pkgs && (c->pkgs[k].fallback || c->pkgs[k].id != w.broadcast.id); k++)
+                    ;
+                if (w.broadcast.outcome == GZ_CHAINW_NO_PACKAGE_RELAY && k < c->n_pkgs) {
+                    if (package_fallback(c, k) < 0)
+                        gzp_log("package-fallback-failed id=%llu", (unsigned long long)w.broadcast.id);
+                    continue;
+                }
+                if (k < c->n_pkgs) {
+                    free(c->pkgs[k].txs);
+                    c->pkgs[k] = c->pkgs[--c->n_pkgs];
+                }
+                /* The parent's result now, the child's next (action.h, PACKAGES). */
+                c->pend = 1;
+                memcpy(c->pend_txid, w.txid, 32);
+                c->pend_outcome = (int)outcome_of(co);
+                snprintf(c->pend_reason, sizeof c->pend_reason, "%s", w.broadcast.reason);
+                ev->u.chain.kind = GZ_CHAIN_BROADCAST_RESULT;
+                memcpy(ev->u.chain.txid, w.broadcast.parent_txid, 32);
+                ev->u.chain.outcome = outcome_of(po);
+                if (ev->u.chain.outcome == GZ_BROADCAST_REFUSED) reason_bytes(c, ev, w.broadcast.reason);
+                gz_hash_to_hex(w.broadcast.parent_txid, hex2);
+                gzp_log("chain-broadcast-result txid=%s outcome=%s package=parent", hex2,
+                        outcome_word(ev->u.chain.outcome));
+                return 1;
+            }
             ev->u.chain.kind = GZ_CHAIN_BROADCAST_RESULT;
             memcpy(ev->u.chain.txid, w.txid, 32);
             switch (w.broadcast.outcome) {
@@ -326,6 +506,9 @@ int gzp_chain_take(gzp_chain_t *c, gz_event_t *ev)
                     : ev->u.chain.outcome == GZ_BROADCAST_UNREACHABLE ? "unreachable"
                                                                       : "refused",
                     ev->u.chain.outcome == GZ_BROADCAST_REFUSED ? c->reason : "-");
+            /* After the parent's result: a fallback's child (M-a). */
+            if (fallback_child(c, w.broadcast.id, ev->u.chain.outcome) < 0)
+                gzp_log("package-fallback-failed id=%llu", (unsigned long long)w.broadcast.id);
             return 1;
         case GZ_CHAINW_SOURCES:
             gzp_log("chain-sources %s", gz_chain_result_name(w.sources));
@@ -348,6 +531,7 @@ int gzp_chain_take(gzp_chain_t *c, gz_event_t *ev)
             return 1;
         case GZ_CHAINW_WATCH_PENDING:
             ev->u.chain.kind = GZ_CHAIN_WATCH_PENDING;
+            ev->u.chain.gen = w.tag;
             if (w.outpoint_watch) {
                 gz_hash_to_hex(w.outpoint_txid, hex2);
                 gzp_log("chain-watch-pending outpoint=%s:%u result=%s", hex2, w.outpoint_vout,
@@ -362,6 +546,7 @@ int gzp_chain_take(gzp_chain_t *c, gz_event_t *ev)
             return 1;
         case GZ_CHAINW_WATCH_FAILED:
             ev->u.chain.kind = GZ_CHAIN_WATCH_FAILED;
+            ev->u.chain.gen = w.tag;
             if (w.outpoint_watch) {
                 gz_hash_to_hex(w.outpoint_txid, hex2);
                 gzp_log("chain-watch-failed outpoint=%s:%u result=%s", hex2, w.outpoint_vout,
@@ -376,6 +561,7 @@ int gzp_chain_take(gzp_chain_t *c, gz_event_t *ev)
             return 1;
         case GZ_CHAINW_SYNCED:
             ev->u.chain.kind = GZ_CHAIN_WATCH_SYNCED;
+            ev->u.chain.gen = w.tag;
             if (w.outpoint_watch) {
                 gz_hash_to_hex(w.outpoint_txid, hex2);
                 gzp_log("chain-synced outpoint=%s:%u", hex2, w.outpoint_vout);
@@ -586,9 +772,10 @@ void gzp_chain_restart(gzp_chain_t *c)
      * incarnation sends again what it needs. Written, so a missing result
      * can be explained (review of PR 50, L3). */
     for (i = 0; i < c->n_backlog; i++)
-        if (c->backlog[i].kind == REQ_BROADCAST)
+        if (c->backlog[i].kind == REQ_BROADCAST || c->backlog[i].kind == REQ_PACKAGE)
             gzp_log("chain-broadcast-dropped id=%llu why=restart", (unsigned long long)c->backlog[i].id);
     backlog_clear(c);
+    pkgs_clear(c);
     c->n_refused = 0;
     c->why = NULL;
     if (c->active && c->w) {
@@ -603,6 +790,7 @@ void gzp_chain_close(gzp_chain_t *c)
     if (c->w) gz_chainw_free(c->w);
     c->w = NULL;
     if (c->backlog) backlog_clear(c);
+    pkgs_clear(c);
     free(c->backlog);
     c->backlog = NULL;
     client_close(&c->worker);

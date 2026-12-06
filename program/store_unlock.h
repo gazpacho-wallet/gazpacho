@@ -82,13 +82,6 @@ int gzp_wallet_seed(gzp_wallet_t *w, uint8_t seed[64]);
  * missing start counter is then told in softer words, never hidden. It changes
  * nothing that is done: the start is 6.3 step 0's restore (storage 7.4). */
 int gzp_wallet_setup_interrupted(const gzp_wallet_t *w);
-/* The transport's static key (stand-in until P8 derives per-member keys):
- * derived from the seed and this network, so it lives behind the key file
- * and survives a restore from the words. A secp256k1 secret (the caller
- * wipes it). 0, or -1. */
-int gzp_wallet_transport_key(gzp_wallet_t *w, int (*valid)(const uint8_t key[32], void *ctx), void *ctx,
-                             uint8_t out[32]);
-
 /* The wallet port's change mark (wport.h, M-3 of the review of PR 91): the
  * lowest change index never handed out, sealed with the vault in change.gzm
  * (the start counter's seal), replaced atomically and synced. read: 0 and the
@@ -98,6 +91,13 @@ int gzp_wallet_transport_key(gzp_wallet_t *w, int (*valid)(const uint8_t key[32]
  * write: 0 once it is on disk with its folder synced; -1 otherwise. */
 int gzp_wallet_change_mark_read(gzp_wallet_t *w, uint32_t *mark, int *wide);
 int gzp_wallet_change_mark_write(gzp_wallet_t *w, uint32_t mark, int wide);
+/* The wallet port's receive mark, receive.gzm (storage 10.5), sealed beside it:
+ * read gives the mark and `missing`: 0 kept; 1 no file (lost, or a restore into
+ * a new folder); 2 the file did not open (read as missing, and told). -1 if it
+ * cannot be read. write: 0 once it is on disk with its folder synced; -1 otherwise. */
+int gzp_wallet_receive_mark_read(gzp_wallet_t *w, uint32_t *mark, int *missing);
+int gzp_wallet_receive_mark_write(gzp_wallet_t *w, uint32_t mark);
+#define GZP_RECEIVE_MARK_FIRST 1   /* set-up's receive mark: index 0 is the program's own */
 /* For store_journal.c: the storage layer's folder and the unlocked keys
  * (NULL while locked). */
 const gz_sc_store_t *gzp_wallet_sc_store(gzp_wallet_t *w);

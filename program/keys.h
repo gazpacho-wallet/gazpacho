@@ -46,6 +46,7 @@
 #define GZP_KEYS_BRANCH_LOBBY 0u
 #define GZP_KEYS_BRANCH_HOST 1u
 #define GZP_KEYS_BRANCH_HOST_LOBBY 2u /* a host's own per-lobby pairs (keys.md 3, K2) */
+#define GZP_KEYS_BRANCH_PROCESS 3u    /* a member's process key (keys.md 4) */
 #define GZP_KEYS_MAX_SCOPES 8     /* GZ_NODE_MAX_SLOTS */
 #define GZP_KEYS_INDEX_LIMIT 0x80000000u
 #define GZP_KEYS_MAX_SLOTS 32     /* member slots the key port knows (open and closing) */
@@ -154,6 +155,14 @@ int gzp_keys_lobby(const gzp_keys_t *k, uint32_t epoch, uint32_t index, uint8_t 
 /* The host's long-term key, k the first valid of 0, 1, 2, ...; *k_out (may
  * be NULL) says which. sec or pub may be NULL. */
 int gzp_keys_host(const gzp_keys_t *k, uint8_t sec[32], uint8_t pub[33], uint32_t *k_out, gzp_keys_err_t *err);
+
+/* A member's process key: the transport's static key on a member, which only a
+ * listener would use and a member never listens (keys.md 4). On its own
+ * branch, m/254315617'/net'/3'/k', k the first valid of 0, 1, 2, ..., as for
+ * the host key: no epoch and no lobby index by construction (crypto review of
+ * #53, M1). The same at every derivation, so a re-key after a lock gives the
+ * same key back. A host has none (GZP_KEYS_BAD_ARGUMENT). */
+int gzp_keys_member_process(const gzp_keys_t *k, uint8_t sec[32], uint8_t pub[33], gzp_keys_err_t *err);
 
 /* The payout script of receive index j (exit.md 3.4): 51 20 <BIP 86 output
  * key of m/86'/coin'/0'/0/j>, from the account's public key alone. */

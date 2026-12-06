@@ -110,7 +110,12 @@ static void w_terms(uint8_t out[32]) { w_tag32("test/terms", out); }
  * kind 3, every interior level fixed: fixed_levels D), which at 16 members is
  * 17 participants and 45 items. */
 enum { WF_SAME_TREE = 1, WF_DUP_KEY = 2, WF_BAD_MODE = 4, WF_DUP_SIGNER = 8, WF_BAD_SCRIPT = 16, WF_T1 = 32,
-       WF_FRESH_INPUTS = 64 /* every attempt's funding on inputs of its own: H11 broken (the member refuses) */ };
+       WF_FRESH_INPUTS = 64 /* every attempt's funding on inputs of its own: H11 broken (the member refuses) */,
+       WF_OTHER_VOUT = 128  /* every attempt on one funding transaction of two outputs, each attempt on the other
+                               output (review B of #137: H11 asks for a new transaction; the member refuses) */ };
+/* Tests only: when not 0, every funding transaction the world's host proposes has this many inputs
+ * (review B of #137, L2: GZ_SIGN_MAX_FUNDING_INPUTS). */
+static int W_FUNDING_INPUTS;
 
 static size_t w_params(uint8_t out[W_PARAMS], uint8_t tiers, uint32_t attempt, uint32_t mask, uint8_t flags)
 {
@@ -144,15 +149,18 @@ static int w_agg_script(const uint8_t (*keys)[33], size_t n, uint8_t spk[34])
 
 /* An unsigned funding transaction: input 0 a made-up coin of the world's host, the same in
  * every attempt (so each attempt's funding spends an input of the one before: safety-rule.md
- * H11, which members check), unless `fresh`; then a made-up coin named by `seed`; one output of
- * `amount` to `spk`. Returns its length (135, or 94 when fresh). */
-static size_t w_funding_tx(const uint8_t seed[8], int fresh, uint64_t amount, const uint8_t spk[34], uint8_t out[140])
+ * H11, which members check), unless `fresh`; then a made-up coin named by `seed`; `extra` more
+ * made-up coins; `outs` outputs (1 or 2) of `amount` to `spk`. Returns its length (135, or 94
+ * when fresh, with no extra input and one output). */
+static size_t w_funding_tx(const uint8_t seed[8], int fresh, int extra, int outs, uint64_t amount, const uint8_t spk[34], uint8_t *out)
 {
     size_t n = 0;
     uint8_t prev[32];
     static const uint8_t host_coin[8] = {'h', 'o', 's', 't', 'c', 'o', 'i', 'n'};
+    int n_in = (fresh ? 1 : 2) + extra;
     out[n++] = 2; out[n++] = 0; out[n++] = 0; out[n++] = 0;             /* version */
-    out[n++] = fresh ? 1 : 2;                                            /* inputs */
+    if (n_in < 0xfd) out[n++] = (uint8_t)n_in;                           /* inputs */
+    else { out[n++] = 0xfd; out[n++] = (uint8_t)n_in; out[n++] = (uint8_t)(n_in >> 8); }
     if (!fresh) {
         sha256_tagged("test/funding", host_coin, 8, prev);
         memcpy(out + n, prev, 32); n += 32;
@@ -165,9 +173,17 @@ static size_t w_funding_tx(const uint8_t seed[8], int fresh, uint64_t amount, co
     memset(out + n, 0, 4); n += 4;                                       /* vout 0 */
     out[n++] = 0;                                                        /* no script */
     memset(out + n, 0xff, 4); n += 4;                                    /* sequence */
-    out[n++] = 1;                                                        /* one output */
-    for (int b = 0; b < 8; b++) out[n++] = (uint8_t)(amount >> (8 * b));
-    out[n++] = 34; memcpy(out + n, spk, 34); n += 34;
+    for (int k = 0; k < extra; k++) {                                    /* more coins */
+        memcpy(out + n, prev, 32); out[n] ^= (uint8_t)(k + 1); out[n + 1] ^= (uint8_t)((k + 1) >> 8); n += 32;
+        memset(out + n, 0, 4); n += 4;
+        out[n++] = 0;
+        memset(out + n, 0xff, 4); n += 4;
+    }
+    out[n++] = (uint8_t)outs;                                            /* outputs */
+    for (int o = 0; o < outs; o++) {
+        for (int b = 0; b < 8; b++) out[n++] = (uint8_t)(amount >> (8 * b));
+        out[n++] = 34; memcpy(out + n, spk, 34); n += 34;
+    }
     memset(out + n, 0, 4); n += 4;                                       /* lock time */
     return n;
 }
@@ -276,7 +292,7 @@ static void w_tree_in(const gz_tree_proposal_t *p, uint8_t damage, w_tree_in_t *
 typedef struct {
     gz_tree_proposal_t p;
     gz_tree_participant_t parts[GZ_SIGN_MAX_PARTICIPANTS];
-    uint8_t funding_tx[140];
+    uint8_t funding_tx[GZ_SIGN_MAX_FUNDING_TX];
     uint8_t check_id[32], scope[32];
     gz_sign_begin_t b;
 } w_begin_t;
@@ -362,7 +378,7 @@ static inline int w_key_hook(void *ctx, const uint8_t scope[32], const uint8_t *
  * with Slice 1's conditions: signet's exit constants, a 36-block funding
  * deadline. The member's depth here is its items less one (the test world's
  * stand-in for the verdict's own_depth). */
-static int w_may_ack(void *ctx, const gz_sign_round_t *r, uint32_t *ack_tip)
+static int w_may_ack(void *ctx, const gz_sign_round_t *r, uint32_t *ack_tip, uint8_t *depth)
 {
     w_builder_t *b = ((w_hctx_t *)ctx)->b;
     gz_tree_conditions_t cond;
@@ -375,7 +391,8 @@ static int w_may_ack(void *ctx, const gz_sign_round_t *r, uint32_t *ack_tip)
     b->may_ack_calls++;
     *ack_tip = b->tip;
     if (((w_hctx_t *)ctx)->g < 32 && (b->ack_wait >> ((w_hctx_t *)ctx)->g & 1u)) return -1;
-    ok = gz_tree_may_ack(r->def.end_height, (uint8_t)(items > 0 ? items - 1 : 0), b->tip, &cond);
+    *depth = (uint8_t)(items > 0 ? items - 1 : 0);
+    ok = gz_tree_may_ack(r->def.end_height, *depth, b->tip, &cond);
     b->may_ack_refused += !ok;
     return ok;
 }
@@ -439,12 +456,16 @@ static int w_make_begin(w_builder_t *b, const uint8_t *p, size_t len, w_begin_t 
     if (!w_agg_script((const uint8_t (*)[33])keys, n, q->funding_script)) return 0;
     q->funding_script_len = 34;
     memcpy(seed, p + 2, 4); seed[4] = p[8]; seed[5] = p[9]; seed[4] ^= p[7]; seed[6] = 0x46; seed[7] = 0x44;
-    if (flags & WF_SAME_TREE) memset(seed, 0, 4);       /* every attempt on one funding outpoint */
-    q->funding_tx_len = w_funding_tx(seed, (flags & WF_FRESH_INPUTS) != 0 || getenv("GZ_SC_OLD_WORLD") != NULL,   /* the world before #124 */
-                                     q->funding_amount, q->funding_script, out->funding_tx);
+    if (flags & (WF_SAME_TREE | WF_OTHER_VOUT)) memset(seed, 0, 4);   /* every attempt on one funding outpoint, or transaction */
+    {
+        int fresh = (flags & WF_FRESH_INPUTS) != 0 || getenv("GZ_SC_OLD_WORLD") != NULL;   /* the world before #124 */
+        int extra = W_FUNDING_INPUTS ? W_FUNDING_INPUTS - (fresh ? 1 : 2) : 0;
+        q->funding_tx_len = w_funding_tx(seed, fresh, extra, (flags & WF_OTHER_VOUT) ? 2 : 1, q->funding_amount, q->funding_script,
+                                         out->funding_tx);
+    }
     q->funding_tx = out->funding_tx;
     gz_sign_txid(out->funding_tx, q->funding_tx_len, q->funding_txid);
-    q->funding_vout = 0;
+    q->funding_vout = (flags & WF_OTHER_VOUT) ? (w_be32(p + 2) & 1u) : 0;
     q->participants = out->parts; q->n_participants = n;
     q->n_tiers = p[1];
     q->end_height = 100000; q->tree_anchors = 1; q->tree_feerate = 100; q->lstock_delay = 144;

@@ -15,7 +15,7 @@ Exits 77 (skipped) when BITCOIN_BIN_DIR holds no bitcoind. Every fee is 0.1 sat/
      sent ("test-replay-propose kept").
   2. m1 is stopped and started from the backup (--test-restore-from: a new
      restore epoch). It leaves its old seat in A out (lobby-left-out,
-     keys_unavailable: K1), so it does not come back for A; it joins the
+     stale_epoch: K1, BD2), so it does not come back for A; it joins the
      host's lobby B (the host's second coin) under its new epoch. That
      connection is new to the host, which sends it A's proposal again
      ("test-replay-propose sent ... ok=1").
@@ -90,7 +90,7 @@ def replay(exe, work, rt, name="S11 replayed proposal"):
         mark = h.mark()
         r1 = w.member("m1", "--member-signing", "auto", "--test-restore-from", backup, *tick)
         check(started(r1), "%s: m1 starts again from the backup, as a restore" % name)
-        check(r1.wait_for(r"attention lobby-left-out scope=%s role=member why=keys_unavailable" % t.tag,
+        check(r1.wait_for(r"attention lobby-left-out scope=%s role=member why=stale_epoch" % t.tag,
                           timeout=20) is not None,
               "%s: the restored m1 leaves its old seat in A out (its keys are under the old epoch)" % name)
         # So it does not come back for A: it joins the host's lobby B, under its new epoch.

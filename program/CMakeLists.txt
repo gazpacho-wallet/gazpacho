@@ -168,6 +168,14 @@ if(Python3_Interpreter_FOUND)
     # RUN_SERIAL: its step that waits for the worker's BUSY answer flaked under
     # load (review of PR 58, L1); running it alone keeps the wait as it is.
     set_tests_properties(program_chain_watch PROPERTIES TIMEOUT 300 RUN_SERIAL TRUE)
+    # BROADCAST_PACKAGE through the adapter: a package, the fallback to two
+    # broadcasts, a refused package (action.h, PACKAGES; review of #104, M6).
+    add_executable(test_pchain_package ${CMAKE_SOURCE_DIR}/tests/program/test_pchain_package.c)
+    target_link_libraries(test_pchain_package PRIVATE gazpacho_program_test)
+    target_compile_options(test_pchain_package PRIVATE ${GZ_NEW_CODE_WARNINGS})
+    add_test(NAME program_pchain_package
+      COMMAND ${GZP_PY} ${GZP_T}/pchain_package.py $<TARGET_FILE:test_pchain_package>)
+    set_tests_properties(program_pchain_package PROPERTIES TIMEOUT 300)
   endif()
   # The restart window and a stop during a restart (M6); the start queue's
   # messages under the right connection, after its connected, and the queue's
@@ -335,6 +343,12 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_keys_setting
     COMMAND ${GZP_PY} ${GZP_T}/keys_setting.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/keys_setting)
   set_tests_properties(program_keys_setting PROPERTIES TIMEOUT 600)
+  # POST /wallet/address and the coins without a restart (local-api.md 18; storage 10.5), on regtest:
+  # every address new, also after a restart; a coin paid after the start is seen at the next
+  # block and when asked (POST /wallet/refresh).
+  add_test(NAME program_wallet_address
+    COMMAND ${GZP_PY} ${GZP_T}/wallet_address.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/wallet_address)
+  set_tests_properties(program_wallet_address PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
   # Slice 1 on signet, against public servers: opt in (GZ_LIVE_TESTS=1 and GZ_SIGNET_DIR, a folder
   # kept between runs); skipped otherwise, and when the host's address holds no coin.
   add_test(NAME program_slice1_signet

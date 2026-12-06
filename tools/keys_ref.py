@@ -116,6 +116,20 @@ def host(seed, net):
     raise Invalid("host")
 
 
+def process(seed, net):
+    """(k, secret) for a member's process key m/254315617'/net'/3'/k', k the first
+    valid (docs/notes/keys.md 4)."""
+    k0, c0 = master(seed)
+    for idx in (PURPOSE | HARD, NET_LEVEL[net] | HARD, 3 | HARD):
+        k0, c0 = child(k0, c0, idx)
+    for k in range(2 ** 31):
+        try:
+            return k, child(k0, c0, k | HARD)[0]
+        except Invalid:
+            continue
+    raise Invalid("process")
+
+
 def bip86(seed, net, change, j):
     """(internal x-only key, output x-only key, 34-byte script) at m/86'/coin'/0'/change/j."""
     d = derive(seed, [86 | HARD, COIN[net] | HARD, 0 | HARD, change, j])

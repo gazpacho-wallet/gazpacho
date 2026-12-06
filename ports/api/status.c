@@ -81,6 +81,9 @@ static const char *const ATTENTION[][2] = {
     {"unlock_to_take_part", "important"},   /* draft 5, 14.3 rule 3: never act_now, no check waits for it */
     {"member_refused", "important"},        /* draft 5 gap 4, the host's side (15.3) */
     {"lobby_left_out", "important"},        /* the core's: a lobby whose keys this start could not give (H1); 11.4, K35 */
+    {"funding_unwatched", "important"},     /* an acked factory not followed as a watched one (re-reviews of #137) */
+    {"watch_dropped", "important"},         /* safety-rule.md C7: a lobby left to make room in the watch budget */
+    {"watch_budget_full", "important"},     /* safety-rule.md C7: a proposal refused with reason 129 */
 };
 
 const char *gz_attention_tier(const char *code, int at_risk_override)

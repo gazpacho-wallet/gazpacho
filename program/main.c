@@ -34,7 +34,6 @@
 #include "gzp.h"
 #include "sweep.h"
 #include "keys.h"
-#include "keys_standin.h"
 #include "net.h"
 #include "notify.h"
 #include "api.h"
@@ -81,6 +80,13 @@ static gzp_testping_t tp;
 static gzp_datadir_t dir;
 static gzp_api_t api;          /* the local API server (P5): one per process */
 static gzp_wallet_t *wallet;
+
+/* The wallet port's receive mark, kept sealed in the wallet's folder (storage 10.5). */
+static int receive_mark_load(void *ctx, uint32_t *mark, int *missing)
+{
+    return gzp_wallet_receive_mark_read(ctx, mark, missing);
+}
+static int receive_mark_save(void *ctx, uint32_t mark) { return gzp_wallet_receive_mark_write(ctx, mark); }
 
 /* The wallet port's change mark, kept sealed in the wallet's folder (M-3). */
 static int change_mark_load(void *ctx, uint32_t *mark, int *wide) { return gzp_wallet_change_mark_read(ctx, mark, wide); }
@@ -181,11 +187,6 @@ static void on_illegal(const char *msg, void *data)
     gzp_log("secp-illegal-argument %s", msg ? msg : "");
 }
 
-static int key_ok(const uint8_t key[32], void *ctx)
-{
-    return secp256k1_ec_seckey_verify((const secp256k1_context *)ctx, key);
-}
-
 /* The transport's own random type (noise.h): the system's source at each call. */
 static void net_random(void *ctx, uint8_t *out, size_t len)
 {
@@ -193,11 +194,11 @@ static void net_random(void *ctx, uint8_t *out, size_t len)
     gzp_os_random(out, len);
 }
 
-/* The wallet's keys (docs/notes/keys.md): the seed source (the stand-in
- * seed file until storage), the key port over it, and the first receive
- * address (BIP 86, account 0), derived from the seed privately and publicly
- * and checked against the payout script of receive index 0, which comes
- * from the account's public key alone. */
+/* The wallet's keys (docs/notes/keys.md): the key port over the unlocked
+ * wallet's seed, taken through unlock.h's seed() (keys.md 9), and the first
+ * receive address (BIP 86, account 0), derived from the seed privately and
+ * publicly and checked against the payout script of receive index 0, which
+ * comes from the account's public key alone. */
 static int keys_open(const secp256k1_context *secp, gzw_network wnet, gzw_bip86_output *first)
 {
     gzp_seed_source_t src;
@@ -220,17 +221,13 @@ static int keys_open(const secp256k1_context *secp, gzw_network wnet, gzw_bip86_
     return 0;
 }
 
-/* The transport's static key (keys.md 4): the host's long-term key on a
- * host. On a member, a fresh random key per process, never saved and never
- * used on the wire (every CONNECT brings its own contribution key), except
- * in a test build with test engines, whose CONNECTs and test pings name one
- * key under any index: the lobby key at (0, 1). */
-/* A member's transport key, kept for the unlock: random per process (keys.md 4), never from the
- * seed, so not derivable again after a lock; a test build's test-engine member's is the lobby key
- * at (0, 1), kept the same way. Wiped at exit. */
-static uint8_t member_tk[32];
-
-static int transport_key(const secp256k1_context *secp, const gzp_options_t *o, uint8_t priv[32])
+/* The transport's static key (keys.md 4), from one source at the start and
+ * at every re-key after a lock, so the unlock gives back the same key
+ * (gzp_net_rekey): the host's long-term key on a host; on a member, its
+ * process key, never used on the wire (every CONNECT brings its own
+ * contribution key); in a test build with test engines, whose CONNECTs and
+ * test pings name one key under any index, the lobby key at (0, 1). */
+static int transport_key(const gzp_options_t *o, uint8_t priv[32])
 {
     gzp_keys_err_t e;
     if (o->role == GZP_ROLE_HOST) {
@@ -240,9 +237,7 @@ static int transport_key(const secp256k1_context *secp, const gzp_options_t *o, 
         if (gzp_keys_lobby_raw(&keys, 0, 1, priv, NULL, &e)) return 0;
 #endif
     } else {
-        do gzp_os_random(priv, 32);
-        while (!key_ok(priv, (void *)secp));
-        return 0;
+        if (gzp_keys_member_process(&keys, priv, NULL, &e)) return 0;
     }
     fprintf(stderr, "gazpacho: cannot derive the transport's key\n");
     return GZP_EXIT_DATA;
@@ -770,12 +765,13 @@ int main(int argc, char **argv)
         goto out;
     }
     OPENSSL_cleanse(rseed, sizeof rseed);
+    /* The key port over the unlocked seed (keys.md 9), then the transport's
+     * key from it (keys.md 4). A host's own pairs on 2' (keys.md K2). AT_JOIN
+     * (gzp.h, 0): a member's round secrets only from the scoped table; a host
+     * derives its own pairs for every round it proposes (integration F4). */
     if ((rc = keys_open(secp, wnet, &first)) != 0) goto out;
-    /* A host's own pairs on 2' (keys.md K2). AT_JOIN (gzp.h, 0): a member's round secrets only from the
-     * scoped table; a host derives its own pairs for every round it proposes (integration F4). */
     gzp_keys_set_role(&keys, opt.role == GZP_ROLE_HOST, opt.member_signing == 0);
-    if ((rc = transport_key(secp, &opt, priv)) != 0) goto out;
-    if (opt.role != GZP_ROLE_HOST) memcpy(member_tk, priv, sizeof member_tk);
+    if ((rc = transport_key(&opt, priv)) != 0) goto out;
     gzp_log("wallet network=%s first-address=%s", opt.network, first.address);
 
 #ifdef GZP_TEST_BUILD
@@ -834,6 +830,21 @@ int main(int argc, char **argv)
                 rc = GZP_EXIT_DATA;
                 goto out;
             }
+            /* The payout floor (exit.md 3.4): one past the highest payout index in the journal
+             * or the guard's payout_high. No payout index is allocated in this release (no
+             * payout record or guard field is written yet), so it is 0; the allocator that
+             * comes with 3.4 MUST pass it here, and take its own indexes from receive.gzm. */
+            gzp_wport_set_payout_floor(&wport, 0);
+#ifdef GZP_TEST_BUILD
+            wport.no_block_poll = opt.test_no_block_poll;
+#endif
+            gzp_wport_rmarks_t rmarks = {receive_mark_load, receive_mark_save, wallet};
+            if (gzp_wport_set_receive_marks(&wport, &rmarks) != 0) {
+                OPENSSL_cleanse(priv, sizeof priv);
+                fprintf(stderr, "gazpacho: cannot read the wallet's receive mark\n");
+                rc = GZP_EXIT_DATA;
+                goto out;
+            }
         }
         gzp_wport_require_marks(&wport);
         if (chain.active) gzp_wport_scan_start(&wport, opt.chain_urls[0], 20);
@@ -888,7 +899,13 @@ int main(int argc, char **argv)
         gzp_net_set_listen(&net, opt.listen_host, opt.listen_port);
         gzp_log("host key=%s", hex);
     } else {
-        gzp_log("member key=%s host-peer=%016llx", hex, (unsigned long long)gzp_peer_id(opt.connect_key));
+#ifdef GZP_TEST_BUILD
+        if (opt.test_engines > 0) /* the test engines' single key is the one on the wire */
+            gzp_log("member key=%s host-peer=%016llx", hex, (unsigned long long)gzp_peer_id(opt.connect_key));
+        else
+#endif
+            /* A member's process key is never on the wire: not shown (crypto review of #53, L1). */
+            gzp_log("member transport-key=process host-peer=%016llx", (unsigned long long)gzp_peer_id(opt.connect_key));
     }
 
     if (opt.role == GZP_ROLE_HOST) api.wport = &wport;   /* status.coins (local-api.md 11.2); the API is open from before the unlock (#54, B3) */
@@ -898,6 +915,7 @@ int main(int argc, char **argv)
     gzp_testping_burst(&tp, opt.test_burst_n, opt.test_burst_bytes);
     tp.exit_after_send = opt.test_exit_after_send;
     net.drop_kind = (unsigned)opt.test_drop_kind;
+    net.log_keys = opt.test_log_sends;
     net.single_key = opt.test_engines > 0;
     if (opt.test_commands) fcntl(0, F_SETFL, fcntl(0, F_GETFL) | O_NONBLOCK);
 #endif
@@ -970,13 +988,9 @@ int main(int argc, char **argv)
                 stopped = 1;
                 break;
             }
-            /* Derived again from the unlocked seed; the same wallet's, or no start. */
-            /* The host's from the unlocked seed by the key port (#53's rule: the host key), a
-             * member's as it was; the same identity, or no start. */
-            int tk = 0;
-            if (opt.role == GZP_ROLE_HOST) tk = transport_key(secp, &opt, priv);
-            else memcpy(priv, member_tk, sizeof member_tk);
-            if (tk != 0 || gzp_net_rekey(&net, priv) != 0) {
+            /* Derived again from the unlocked seed, from the same source as at the
+             * start (transport_key); the same wallet's, or no start. */
+            if (transport_key(&opt, priv) != 0 || gzp_net_rekey(&net, priv) != 0) {
                 OPENSSL_cleanse(priv, sizeof priv);
                 fprintf(stderr, "gazpacho: the unlocked wallet does not give this transport's key\n");
                 rc = GZP_EXIT_DATA;
@@ -984,7 +998,14 @@ int main(int argc, char **argv)
             }
             OPENSSL_cleanse(priv, sizeof priv);
             gzp_hex(net.pub, 33, hex);
-            gzp_log("transport-key restored key=%s", hex);
+#ifdef GZP_TEST_BUILD
+            if (opt.role != GZP_ROLE_HOST && opt.test_engines == 0)
+#else
+            if (opt.role != GZP_ROLE_HOST)
+#endif
+                gzp_log("transport-key restored member-process same=1"); /* gzp_net_rekey checked it (L1) */
+            else
+                gzp_log("transport-key restored key=%s", hex);
             continue;
         }
         if (r == GZP_RUN_POISONED) {
@@ -1029,7 +1050,6 @@ int main(int argc, char **argv)
     }
 
 out:
-    OPENSSL_cleanse(member_tk, sizeof member_tk);
     /* The shutdown order (contract-v2.md section 4): the node is stopped (its
      * runner and every held action are gone with the incarnation); the API
      * server and the chain worker come here with P5 to P7; then every
@@ -1052,11 +1072,11 @@ out:
     if (stopped) gzp_log("shutdown connections-closed transport=%d storage=%d lock=%d", net.peers != NULL,
                          ex.store_open, dir.lock_fd >= 0);
     gzp_exec_close_storage(&ex);
+    gzp_keys_free(&keys);
     gzp_wallet_free(wallet); /* every key wiped (storage 8.3) */
     wallet = NULL;
     if (stopped) gzp_log("shutdown storage-closed transport=%d storage=%d lock=%d", net.peers != NULL,
                          ex.store_open, dir.lock_fd >= 0);
-    gzp_keys_free(&keys);
     gzp_wport_close(&wport);
     if (secp) secp256k1_context_destroy(secp);
     if (have_dir) gzp_datadir_close(&dir);
