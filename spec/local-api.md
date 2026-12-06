@@ -51,6 +51,20 @@ Added in draft 5 (checked 2026-11-16 against the document itself):
 |---|---|---|
 | HTML workers | HTML Living Standard, "Shared workers and the `SharedWorker` interface", https://html.spec.whatwg.org/multipage/workers.html | The constructor is `constructor((TrustedScriptURL or USVString) scriptURL, …)`, and its first step gets a Trusted Type compliant string for `TrustedScriptURL` with the sink name "SharedWorker constructor". Under the pages' `require-trusted-types-for 'script'; trusted-types 'none'` (5.4) no policy can make a `TrustedScriptURL`, so a page cannot create a shared worker; hence 10.3 has none |
 
+## Changes, 2026-12-06: the host's recovery (Slice 1.5, P5, INTERIM)
+
+Not itself reviewed. From the P5 design; the engine's rules are `spec/exit.md` 6.8's. Every value below is INTERIM and goes at the re-import of #508.
+
+| Change | Where |
+|---|---|
+| Release mark S1.5 | 2 |
+| The recover calls at the host's path, the preview and its binding (the receive mark included), kind A with `confirm_back_sat`, the error states, the release path, `recover_progress`, `host_view.recovery` | 15.6, 4.8, 16.1 |
+| `ended_how`: the host's factory `host_timeout_recovered` or `funding_spent_elsewhere`; a member's `host_timeout` | 16.1 |
+| Attention codes `host_sweep_below_floor`, `host_recovery_held`, `host_recovery_unplanned`; activity kinds `host_recovery_started`, `host_recovery_swept`, `host_recovery_done`; date kind `recover_step_due` | 11.4, 19, 7.2 |
+| The lock's answer lists `host_recovery_pending` | 4.5, 4.7 |
+| The exit-slot rule: `exit_slots_full` when a hosted lobby is opened | 14.4, 15.1 |
+| Preview ids spent from Slice 1.5, for the recover preview | 7.4, 7.5 |
+
 ## Changes in draft 6 (2026-12-03): the signing checks
 
 Not itself reviewed. From `safety-rule.md` draft 5 (C7's watch budget, C11) and `exit.md` draft 4 (10.2).
@@ -307,6 +321,7 @@ Every call and every reserved field carries one mark.
 | Mark | Meaning |
 |---|---|
 | **S1** | Slice 1's minimum. The program and the interface build these first. Slice 1 is done when one host and at least three members, each a separate process, form a factory on signet twice from a clean start, and a member whose conditions are not met is seen to refuse (`SLICES.md`). **Slice 1 ships with the interface** (owner decision 11, 2026-11-12): every Slice 1 action (creating or restoring a wallet, the backup check, conditions, finding and joining a lobby, hosting a lobby, the signing moment and refusals, the live factory) is done through these calls from the interface. The command line is for start-up and diagnostics only |
+| **S1.5** | Slice 1.5's additions (the exit engine's tree half: the member's path and the host's recovery). Every S1.5 value of the host's recovery (15.6) is also **INTERIM** (`spec/exit.md` 1.2): it exists only while the tree carries host-only timeout leaves, and is removed at the re-import of #508 |
 | **1.0.0** | In the first release, after Slice 1. Built with the engine that needs it (payments with Slice 2, leaving alone with Slice 3, rotation with M4) |
 | **1.1.0 reserved** | Path and field names are fixed now, so the interface can keep its hidden place for them (decision 3). The program answers `501` with code `not_in_this_release` and `params.release = "1.1.0"` |
 | **later reserved** | As 1.1.0, with `params.release = "later"` |
@@ -525,7 +540,7 @@ All **S1**.
 | `POST /api/v1/session` | `{ "passphrase": "…" }` | `200`, `{ "session": "<token>", … the fields of GET }`. Unlocks the wallet if it was locked (the unlock order of 4.7); otherwise runs storage's **check**. When the unlock finds the files older than the wallet's last saved state (storage 6.3 step 4), the answer is still `200`, with a session of **kind `files_behind`**, `wallet: "files_behind"` and `params.cause`: `behind` or `possibly_old` (4.7). The wallet stays locked (the keys are dropped again, and the watcher runs, 1.0.0) | `wrong_passphrase`, `rate_limited` (`params.retry_after_s`), `no_wallet`, `passphrase_not_checked` (the derivation failed, for example out of memory; not counted as wrong, storage 8.4), `node_stopped` (`journal_corrupt` or `storage_failed` found at unlock; the wallet stays locked, 4.7) |
 | `POST /api/v1/session/fresh` | `{ "passphrase": "…" }` | `{ "fresh_until_at": … }` | `wrong_passphrase`, `rate_limited` |
 | `DELETE /api/v1/session` | | `204`, `Clear-Site-Data`. Signs this browser out; the wallet stays unlocked and keeps working | |
-| `POST /api/v1/wallet/lock` | `{ "confirm": "lock_wallet" }`, and while anything needs watching also `"confirm_locked"`: `"watcher_only"` while a watcher will run, or `"nobody_watching"` when none will (the watcher off, no key store, and every Slice 1 build); and, **only when `watching.unlock_by` is not `null`** (something to take out, 1.0.0), `"confirm_unlock_by_height"`: the `watching.unlock_by.due_height` the warning showed (4.7). Slice 1 never sends it. Fresh sign-in while anything needs watching | `202`, `{ "wallet": "locked" }`, or `{ "lock": { "state": "held_for_signing", "lobby_ids": [ … ] } }` while a ready check this program answered is within its attempts or partial signatures are out (4.7), or (1.0.0) `{ "lock": { "state": "held_for_payment" } }` while an incoming payment's secret is released and the payment is not settled (4.7). Sessions end when the key is actually dropped, not before | `fresh_sign_in_needed`, `confirm_mismatch`, `hosting_lobby_open` (`params.lobby_ids`: every Open hosted lobby; cancel them first, 4.7) |
+| `POST /api/v1/wallet/lock` | `{ "confirm": "lock_wallet" }`, and while anything needs watching also `"confirm_locked"`: `"watcher_only"` while a watcher will run, or `"nobody_watching"` when none will (the watcher off, no key store, and every Slice 1 build); and, **only when `watching.unlock_by` is not `null`** (something to take out, 1.0.0), `"confirm_unlock_by_height"`: the `watching.unlock_by.due_height` the warning showed (4.7). Slice 1 never sends it. Fresh sign-in while anything needs watching | `202`, `{ "wallet": "locked" }`, or `{ "lock": { "state": "held_for_signing", "lobby_ids": [ … ] } }` while a ready check this program answered is within its attempts or partial signatures are out (4.7), or (1.0.0) `{ "lock": { "state": "held_for_payment" } }` while an incoming payment's secret is released and the payment is not settled (4.7). From S1.5 every answer also carries `host_recovery_pending`: the ids of the hosted factories whose recovery is planned or running (15.6), `[]` when none; when it is not empty the interface says "Recovery runs only while the program is unlocked." Sessions end when the key is actually dropped, not before | `fresh_sign_in_needed`, `confirm_mismatch`, `hosting_lobby_open` (`params.lobby_ids`: every Open hosted lobby; cancel them first, 4.7) |
 | `POST /api/v1/session/revoke-all` | `{ "confirm": "revoke_all" }` | `204`. Every session ends, every code and start token is cancelled, the socket token is rotated. **The wallet stays unlocked and the storage key is kept.** Fresh sign-in | `fresh_sign_in_needed` |
 | `POST /api/v1/wallet/start-as-restore` (S1) | `{ "confirm": "restore_new_keys", "passphrase": "…" }` (4.8, kind A), from a `files_behind` session or on the local socket | `202`, `{ "wallet": "restoring" }`. Storage's **start as restore** (storage 6.3 step 4, 8.2): the program starts on these files with a restore marker and a new epoch (`journal.md` 8.2), keeps the guard's epochs and any `.newer` watcher files, and goes on with the unlock order of 4.7 from step 4. The session becomes `normal`. Factories from the files are `restoring_unconfirmed` until their hosts or the chain show current data (12.6), and lost seats are listed (`restored_seats_lost`) | `wrong_passphrase`, `rate_limited`, `confirm_mismatch`, `not_files_behind` (the wallet is not in that state) |
 
@@ -559,7 +574,7 @@ So signing out, locking and stopping are three different things:
 | The API | Everything, to a signed-in session | Over TCP: `GET /api/v1/status` (the locked shape below), `GET /api/v1/version`, `GET /api/v1/session`, `POST /api/v1/session` (which unlocks), and from a `files_behind` session its calls (below). On the local socket, without a token: `GET /api/v1/status`, `GET /api/v1/version`, `POST /api/v1/wallet/unlock`, and while `files_behind` `POST /api/v1/wallet/start-as-restore` (4.6). Every other call `423 wallet_locked` | Nothing |
 | The browser | Needs the passphrase again | Needs the passphrase again, which unlocks | — |
 
-What goes into the bundle and the penalty file is storage 8.7.2's list (items B1 to B9) and `spec/exit.md` 5.6's records. Not in either, and so stopped while locked: **moving to the next factory** (it needs new signatures), the **commitment** step of leaving, claiming payments, and the host's own duties (answering members, running a ready check, rebroadcasting a funding it signed, cancelling a lobby at its deadline). Whether a host's signed funding belongs in the bundle is `spec/exit.md` 9.4's (24.2 item 23).
+What goes into the bundle and the penalty file is storage 8.7.2's list (items B1 to B9) and `spec/exit.md` 5.6's records. Not in either, and so stopped while locked: **moving to the next factory** (it needs new signatures), the **commitment** step of leaving, claiming payments, and the host's own duties (answering members, running a ready check, rebroadcasting a funding it signed, cancelling a lobby at its deadline). Whether a host's signed funding belongs in the bundle is `spec/exit.md` 9.4's (24.2 item 23). **The host's recovery of a factory** (15.6, S1.5, INTERIM) is stopped too: a locked program runs no engine, so nothing starts, sweeps or raises an item until the next unlock, from which it resumes; the lock's answer lists those factories (`host_recovery_pending`, 4.5). Nothing is lost by waiting, since nobody else can take a timed-out output except by publishing the next tree level, which keeps the coins in the tree.
 
 **Idle sign-out** (Slice 1: 15 minutes without input, **default, owner to confirm**; 1.0.0 Settings: never, 15 minutes, 1 hour). Only requests with `X-Gazpacho-User: 1`, set only from handlers of the person's input events, refresh the timer; event-driven refreshes never do (review F9). Idle **signs the browser out; it never locks the wallet** (D13, accepted by the review): a locked wallet takes no part in rounds, moves or payments, and cannot finish an exit, and a timer must not cause that unseen.
 
@@ -683,6 +698,7 @@ Draft 2 had one kind: a 5-minute window, opened by any passphrase entry includin
 | `POST /api/v1/payments` | 1.0.0 | A, **every payment** (D5) | `confirm_amount_sat`, `confirm_total_max_sat`, `review_id` | Spends channel balance |
 | `POST /api/v1/factories/{id}/leave-alone` | 1.0.0 | A | `preview_id`, `confirm: "leave_alone"`, `confirm_amount_sat_estimate` | Cannot be undone |
 | `POST /api/v1/host/factories/{id}/force-path`, `…/force-close` | 1.0.0 | A | `preview_id`, `confirm_cost_sat` | Spends on chain |
+| `POST /api/v1/host/factories/{id}/recover` (INTERIM) | S1.5 | A | `preview_id`, `confirm: "recover"`, `confirm_back_sat` | Cannot be undone, and ends the factory for every member (15.6) |
 | `POST /api/v1/backup/export` | 1.0.0 | A | `confirm: "export_backup"` | The file holds the words' entropy and opens with the passphrase (12.6; storage 11) |
 | `POST /api/v1/wallet/replace`, `/remove` | 1.0.0 | A | `confirm` strings | They replace or remove keys |
 | `POST /api/v1/factories/{id}/move` with `decision: "move"` | 1.0.0 | B | `seen_current_digest` | Moves the balance into a new factory under new terms, the same consent as joining |
@@ -908,8 +924,8 @@ Every date the interface shows comes as one shape, because every countdown must 
 
 | Field | Values |
 |---|---|
-| `kind` | `open_app_by`, `unlock_by` (1.0.0: the last height at which an unlock still lets the node finish leaving, `spec/exit.md` 5.6; 4.7), `lobby_starts_by`, `ready_check_answer_by`, `signing_ends_by`, `funding_deadline`, `unfinished_deadline`, `move_window_opens`, `move_try`, `move_by`, `start_leaving_by`, `leave_step_due`, `factory_ends`, `payment_back_by`, `invoice_expires`, `listing_renew_by` (host), `host_fund_by` (host), `host_online_for_try` (host) |
-| `at_zero.code` | What happens at zero: `nobody_answers_old_state`, `lobby_applies_start_rule`, `lobby_cancelled`, `round_abandoned`, `last_try_passes`, `next_date_takes_over`, `starts_leaving_alone`, `step_deadline_passes`, `factory_end_rule_applies`, `invoice_unpayable`, `listing_drops`, `lobby_cancelled_by_host_absence` |
+| `kind` | `open_app_by`, `unlock_by` (1.0.0: the last height at which an unlock still lets the node finish leaving, `spec/exit.md` 5.6; 4.7), `lobby_starts_by`, `ready_check_answer_by`, `signing_ends_by`, `funding_deadline`, `unfinished_deadline`, `move_window_opens`, `move_try`, `move_by`, `start_leaving_by`, `leave_step_due`, `factory_ends`, `payment_back_by`, `invoice_expires`, `listing_renew_by` (host), `host_fund_by` (host), `host_online_for_try` (host), `recover_step_due` (host, S1.5, INTERIM: the tip from which a step of the recovery can be accepted, 15.6) |
+| `at_zero.code` | What happens at zero: `nobody_answers_old_state`, `lobby_applies_start_rule`, `lobby_cancelled`, `round_abandoned`, `last_try_passes`, `next_date_takes_over`, `starts_leaving_alone`, `step_deadline_passes`, `factory_end_rule_applies`, `invoice_unpayable`, `listing_drops`, `lobby_cancelled_by_host_absence`, `recover_step_sent` (S1.5: the program sends the step if it is running unlocked) |
 | `at_zero.needs` | What the outcome depends on: `app_running`, `fee_coins`, `host_answers`, `watcher` (later). Empty when nothing is needed |
 | `source` | `signed_term` (the date follows from the host's signed terms) or `worked_out` (this program computed it) |
 | `provenance.code` | `term_start_plus_life`, `term_window_before_end`, `leaf_timeout_less_burial_exit_margin` (`spec/exit.md` 4.4: the leaf's timeout H_leaf = E − 10·d, less the burial, the allowance for the missing steps and the margins; draft 3's `end_less_exit_less_margin`), `unlock_by_from_last_safe_confirm`, `revocation_window_less_margin`, `ack_height_plus_deadline`, `signing_budget_from_sent`, `invoice_expiry`, `payment_deadline` |
@@ -948,7 +964,7 @@ The example is signet's (`spec/exit.md` 4.3: B = 3, A = 6, M = 14): H_leaf = 334
 - **How long ids are kept:** until the object they act on has ended (lobby ended, payment settled or failed, factory ended) and 30 days have passed (**proposed**). After that the same id is a new call. Ids are small; compaction may drop them only under this rule.
   - **Deviation in Slice 1** (review of PR 75, M1). Ids of calls that name no object (pause, the signing setting, the node gate) are kept in a ring of the newest 32, not for 30 days. A replay of one that has left the ring acts as a new call, so each such call carries a version: `PUT /api/v1/pause` and `PUT /api/v1/signing` take `based_on_version`, and a stale resume or signing change answers `409 changed_elsewhere`. A pause never needs one: it only tightens, and a stale one is applied. The node gate's unlock (1.0.0) must get the same before it ships. Each lobby's ids are kept under the rule above, within a share of 64 per lobby (and 4 more for `leave` and a host's `cancel`); a call over its lobby's share answers `503 node_busy`.
 
-**Review and preview ids** (1.0.0: `review_id`, `preview_id`): made by a preview call, valid for 10 minutes (**proposed**), single-use, bound to the exact values the preview showed. Using one saves it as spent in the same batch as the action (7.5); a spent or expired id answers `409 review_expired` or `preview_expired`. The echo fields of 4.8 are compared with the values bound to the id.
+**Review and preview ids** (1.0.0: `review_id`, `preview_id`; S1.5 for the recover preview, 15.6): made by a preview call, valid for 10 minutes (**proposed**), single-use, bound to the exact values the preview showed. Using one saves it as spent in the same batch as the action (7.5); a spent or expired id answers `409 review_expired` or `preview_expired`. The echo fields of 4.8 are compared with the values bound to the id.
 
 **`based_on_version`.** A call that changes a stored object takes `based_on_version` (the object's `version` from the last read). If the object changed since, `409`, code `changed_elsewhere`. This protects against two browser tabs. Versions are saved with the object (7.5), so they survive a restart.
 
@@ -997,7 +1013,7 @@ The API needs state that is not protocol bytes. Draft 1 left it without a home (
 | **Signing setting** | `member_signing` and `host_funding` (14.3), with their `version`. Never a gate or a scoped secret: those live in memory only and close at every start (composite 12.2) | Before `PUT /api/v1/signing` answers | S1 |
 | **Sign-out setting** | `sign_out_after_idle_s` (idle signs the browser out and never locks, 4.7; draft 4 called it `lock_after_idle_s`) | Before the settings call answers (1.0.0; Slice 1 uses the fixed default and saves nothing) | 1.0.0 |
 | **Settings** | Every field of section 20 that is not computed | Before the `PATCH` answers | 1.0.0 |
-| **Review and preview ids spent** | Id, spent or expired | In the same batch as the action that uses it | 1.0.0 |
+| **Review and preview ids spent** | Id, spent or expired | In the same batch as the action that uses it | 1.0.0; S1.5 for the recover preview (15.6) |
 | **Host-node setting** | Kind, address, the two file paths, the pinned certificate digest (15.5) | Before `PUT /host/node` answers | 1.0.0 |
 | **User-added chain servers** | Address, protocol, `added_at`; their operator is always "you" (20.3) | Before the call answers | 1.0.0 |
 | **While-closed reports** | Id, heights checked, findings, `seen` | When the program starts after being closed | 1.0.0 |
@@ -1467,6 +1483,9 @@ The example shows a 1.0.0 member with a live channel. **In Slice 1**, which has 
 | `funded_not_live` | important | `lobby_id`, `lobby_role`, `host_key`, `funding_txid`, `why` (`not_held`: the wallet does not hold the whole signed tree and payouts; `left`: the seat was closed first; `late`: the late time checks failed): an attempt was funded but is not live for this member; nothing is credited in it (`spec/safety-rule.md` section 2, C11) | 1.0.0 |
 | `gate_failed` | at_risk | `factory_id`: a factory that holds a balance no longer passes the zero-balance gate; payments stopped, nothing owed is given up, and the wallet leaves by its held path (`spec/safety-rule.md` 12) | 1.0.0 |
 | `lobby_two_live` | important | `lobby_id`, `lobby_role`, `factory_ids` (both): two attempts of one lobby are both live; both are followed for exit (`spec/safety-rule.md` C11) | 1.0.0 |
+| `host_sweep_below_floor` | important | `factory_id`, `count` (the outpoints held), `fee_rate_sat_per_kvb` (the rate they were refused at): every server refused two sweeps containing them for their fee (`spec/exit.md` 6.8). Cleared by a release, the recover preview and confirm (15.6), which is the only way out; no rate rises by itself (host, INTERIM) | S1.5 |
+| `host_recovery_held` | important | `factory_id`, `members`, `count`: outputs the recovery will not sweep because a member below is owed. In Slice 1.5 this item is the whole response (host, INTERIM) | S1.5 |
+| `host_recovery_unplanned` | at_risk | `factory_id`, `reason` (`bad_tree`, `bad_signature`, `payout_tree`): a hosted factory went live without a recovery plan, which the check before funding should make impossible (`spec/exit.md` 6.8). Durable: raised again at every start until the factory ends (host, INTERIM) | S1.5 |
 
 **Draft 5 rules for these items.**
 - Every item with a `lobby_id` MUST also carry `lobby_role`, `joined` or `hosted` (gap 1).
@@ -1931,7 +1950,7 @@ A member who leaves (or pauses) after sending partial signatures keeps the round
 | `POST /api/v1/lobbies/{id}/join` | S1 | `{ "request_id", "seen_current_digest": "…", "ready": true, "passphrase": "…" }`. `passphrase` is required when `ready` is `true` and `member_signing` is `at_join` (kind A, 4.8: it opens this lobby's gate for these values, 14.3), and refused otherwise (`bad_value`). The join takes no mode (review H1) | `202`, the lobby object with `you.seat = "joining"` and `you.gate` | `not_open`, `conditions_not_met` (with failures), `fits_only_now` (the member did not choose the looser comparison), `terms_changed` (the digest the person reviewed is no longer current: show the change, then ask again), `lobby_limit_reached` (`params.role`, `params.limit`, `params.lobby_ids`; 14.4), `own_lobby` (14.4), `paused`, `chain_in_doubt`, `needs_invitation`, `host_unreachable`, `lobby_full`, `host_avoided`, `wallet_restoring`, `wrong_passphrase`, `rate_limited`, `missing_field` (`/passphrase`), `bad_value` (`/passphrase` where none is wanted), `closed_seat_followed` (the wallet still follows a seat of this lobby it left, was removed from, or lost at a restore from the words: an attempt of it is unresolved, or Abandoned, not yet Dead and not archived by a drop under the watch budget; `spec/exit.md` 3.4; the person may stop following it, `stop-following` below), `payout_scripts_claimed` (11.4). Draft 4's `already_in_lobby` is withdrawn (owner decision 16b) |
 | `PUT /api/v1/lobbies/{id}/ready` | S1 | `{ "request_id", "ready": true\|false, "seen_current_digest", "passphrase" }`. `passphrase` as for `join`: required for `ready: true` under `at_join`, every time, because the gate is bound to the values readied for (14.3); never for `ready: false` | `202`, the lobby object | `not_joined`, `conditions_not_met`, `terms_changed`, `too_late` (a round is under way), `paused` (for `true`), `wrong_passphrase`, `rate_limited`, `missing_field`, `bad_value` |
 | `POST /api/v1/lobbies/ready` | S1 | `{ "request_id", "passphrase": "…", "lobbies": [ { "lobby_id", "seen_current_digest" } ] }`, 1 to `max_joined` entries (kind A; review M3) | `200`, `{ "results": [ … ] }`, one per lobby in order: `{ "lobby_id", "status": 202, "lobby": { … } }` or `{ "lobby_id", "status": 409, "error": { "code", "params" } }`. The per-lobby checks first, then one passphrase check, then the ready of `PUT …/ready` for each lobby that passed (order and replays: below) | For the whole call: `wrong_passphrase`, `rate_limited`, `missing_field`, `bad_value`. Per lobby: the codes of `PUT …/ready` |
-| `POST /api/v1/payout-indexes/clear` | 1.0.0 | `{ "request_id" }` | `200`, `{ "cleared": 16, "payout_high": 412, "words_only_scan": 512 }`: the count of outstanding retired payout indexes is cleared; `payout_high` is saved in the guard and in record `payout_claims_cleared` first; `words_only_scan` is the index up to which a restore from the 24 words alone must scan (`payout_high` + 20 + 2P + R, `spec/exit.md` 3.4). The interface shows that number and asks the person to note it; from then on every reminder to keep the words or make an export (`words_not_checked`, the export screen) shows the current `words_only_scan` while it exceeds the default | `nothing_to_clear` |
+| `POST /api/v1/payout-indexes/clear` | 1.0.0 | `{ "request_id" }` | `200`, `{ "cleared": 16, "payout_high": 412, "words_only_scan": 512 }`: the count of outstanding retired payout indexes is cleared; `payout_high` is saved in the guard and in record `payout_claims_cleared` first; `words_only_scan` is the index up to which a restore from the 24 words alone must scan (`payout_high` + 20 + 2P + R + 2S, `spec/exit.md` 3.4). The interface shows that number and asks the person to note it; from then on every reminder to keep the words or make an export (`words_not_checked`, the export screen) shows the current `words_only_scan` while it exceeds the default | `nothing_to_clear` |
 | `POST /api/v1/lobbies/{id}/stop-following` | 1.0.0 | `{ "request_id" }` | `202`, the lobby object: the wallet stops following a lobby whose seat is closed and none of whose creations is in progress, as a watch-budget drop (`spec/safety-rule.md` C7, "Stopping by hand"), with the notice `watch_dropped`; the person can then join it again | `not_followed`, `seat_open`, `in_progress` |
 | `POST /api/v1/lobbies/{id}/leave` | S1 | `{ "request_id" }` | `202`, the lobby object. Always allowed (`safety-rule.md` C7): with partial signatures out, the member sends `leave` (reason 2) and closes its seat, so it takes part in no further attempt; the rounds it signed keep their outcome (`signing_unfinished` and onwards) and stay followed within the watch budget until resolved, and a creation of it funded later is `funded_not_live`, never live. The answer then carries `round`, and the interface says so before the person confirms | `not_joined` |
 | `PUT /api/v1/lobbies/{id}/members/{seat}/blocked` | 1.0.0 | `{ "blocked": true }` | The member row | `names_off`, `not_joined` |
@@ -2048,6 +2067,7 @@ A wallet may hold seats in several lobbies and host several lobbies at the same 
 2. Refuse a join of a lobby this program hosts: `409 own_lobby`. A host taking a member seat in its own lobby would sign both sides of every check that lobby makes.
 3. Keep everything per lobby: the conditions copied at joining, the request ids, the signing gate (14.3), the set-aside amount, the outcome. Nothing about one lobby changes because of another, except what is the person's across all of them: pause (11.3) acts on every lobby; a change of conditions applies the copying rule to each joined lobby; a lock is held while any lobby has signatures out and refused while any hosted lobby is Open.
 4. Add up hosted lobbies' set-aside amounts: an opening is checked against what the wallet has free after every other set-aside (`set_aside_elsewhere_sat`, 15.1), or `funds_short`.
+   - **Exit slots** (S1.5, INTERIM; `spec/exit.md` 6.8, "Slots and the plan before funding"). The program MUST keep (open hosted lobbies) + (hosted factories funded or live whose recovery has not ended) at or below its exit slot count S. An opening that would break it gives `cannot_open_because: ["exit_slots_full"]` (15.1) with `params.slots` (S) and `params.in_use`; the program checks it again before it signs any funding. A hosted lobby keeps its slot after it ends while any of its attempts can still go live: a funding already broadcast keeps it until that funding is Dead or its spend-back is buried, or until the factory's recovery ends. So a host never commits to a factory it could not recover.
 5. Report every lobby in `status.lobbies` with its `role` (11.1), give `doing.role`, and carry `lobby_role` on every attention item with a `lobby_id` (11.4). Where draft 4 named one lobby, name a list: `pause.lobby_ids`, `lock.lobby_ids`, `held_lobbies` (11.3), `hosting_lobby_open.params.lobby_ids` (4.5, 8.1).
 6. Never send `already_in_lobby` or `already_hosting`. Both codes are withdrawn.
 7. **Ready several lobbies at once** (review M3.3). After a restart under `at_join`, every Ready seat is locked. `POST /api/v1/lobbies/ready` (14.2) readies a list of lobbies with one passphrase check: one derivation, then each lobby's ready in turn, each with its own outcome. The interface SHOULD offer it as "Mark ready in all". Otherwise it MUST send the per-lobby readies one at a time, because 4.3 runs one derivation at a time.
@@ -2056,7 +2076,7 @@ A wallet may hold seats in several lobbies and host several lobbies at the same 
 
 **Rationale.** Owner decision 16b. Several lobbies raise no new double-effect risk, because request ids are bound to their lobby and body (7.4), and no new signing risk, because each round's safety checks are per lobby and per output (`safety-rule.md` C10). Contribution keys are per lobby (`messages.md` 6.3), so two seats with one host are not linked by key; they may be by network address, which is the transport's to hide (Tor, 1.0.0).
 
-**Errors.** `lobby_limit_reached`, `own_lobby`; `funds_short` as before.
+**Errors.** `lobby_limit_reached`, `own_lobby`, `exit_slots_full` (S1.5); `funds_short` as before.
 
 **Example.**
 
@@ -2174,7 +2194,7 @@ Answer:
 | `on_shortfall_not_in_slice` | Slice 1 accepts `cancel` only |
 | `reserved_term_set` | A `reserved` field is not `null` |
 
-`cannot_open_because`: `problems`, `funds_short` (counting what other hosted lobbies have set aside, `set_aside_elsewhere_sat`), `no_wallet`, `coins_unknown` (the coin list cannot be read yet, 11.2 `coins`), `chain_in_doubt`, `lobby_limit_reached` (`max_hosted`, 14.4), `host_node_missing` (1.0.0, once payments need the host's Lightning node; not in Slice 1). Draft 4's `already_hosting` is withdrawn (owner decision 16b).
+`cannot_open_because`: `problems`, `funds_short` (counting what other hosted lobbies have set aside, `set_aside_elsewhere_sat`), `no_wallet`, `coins_unknown` (the coin list cannot be read yet, 11.2 `coins`), `chain_in_doubt`, `lobby_limit_reached` (`max_hosted`, 14.4), `exit_slots_full` (S1.5, INTERIM: no exit slot is free, 14.4), `host_node_missing` (1.0.0, once payments need the host's Lightning node; not in Slice 1). Draft 4's `already_hosting` is withdrawn (owner decision 16b).
 
 
 `shape`: `default` lets the program choose shapes by `terms.md` section 4 and the scale-check rules (`DESIGN.md` section 7); an explicit table is accepted in the same form as `outer.shape`.
@@ -2271,6 +2291,7 @@ The automatic start needs no fresh sign-in: the person consented to the spend, w
 | `POST /api/v1/host/factories/{id}/force-path` | 1.0.0 | `{ "seat", "preview_id", "confirm_cost_sat", "passphrase" }`. Preview first: `POST …/force-path/preview` gives cost and time. The passphrase in the request (4.8, kind A) |
 | `POST /api/v1/host/factories/{id}/wind-down` | 1.0.0 | With rotation (M4) |
 | `POST /api/v1/host/factories/{id}/force-close` | 1.0.0 | Preview, then `{ "preview_id", "confirm_cost_sat", "passphrase" }` (4.8, kind A) |
+| `POST /api/v1/host/factories/{id}/recover/preview`, `POST …/recover`, `GET …/recover` | S1.5, INTERIM | The host's recovery: 15.6 |
 | `POST /api/v1/host/factories/{id}/sell-room` | 1.1.0 reserved | Sales of receiving room |
 | `GET /api/v1/host/earnings` | 1.0.0 | `?period=30d\|factory\|all`. Fees received, on-chain costs, idle funds. "Spare liquidity not yet sold" is a 1.1.0 field, `null` in 1.0.0 |
 | `GET /api/v1/host/setup`, `PATCH /api/v1/host/setup` | 1.0.0 | Host name, publish record, contact address, funds limits (`max_per_factory_sat`, `max_total_sat`), public address, saved terms templates. The host key cannot change while a lobby or factory is open (`key_in_use`). Raising a funds limit or changing the key needs a fresh sign-in and the new values echoed (4.8) |
@@ -2291,6 +2312,105 @@ Draft 1 let any session point the program at any file and any address and then "
 - **Which files may be read.** Each path must resolve, after following links, to a **regular file** owned by the user and **outside the program's data folder** and outside the folder of the key file; it must be at most 16 KiB; and its contents must have the expected form: for `lnd`, a binary macaroon (version byte 2) and a PEM certificate; for `cln`, a rune in base64url and a PEM certificate. Otherwise `file_refused`, with `params.reason` one of `not_regular`, `inside_data_folder`, `too_large`, `wrong_form`, `not_owner`. The file is read when the setting is saved; its contents are kept in memory only and re-read at unlock. **Every read, the first and each re-read, runs every check again** (review residual of F4), and checks the file it actually opened: the path is resolved once (following links, as above), the resolved path is opened without following a final link (for example `O_NOFOLLOW` on POSIX), and owner, type and size are taken from the open descriptor (`fstat`, or its Windows equivalent), so a link swapped in after the check is never read.
 - **Where the credential may go.** Only to the saved address, and only after a TLS handshake whose server certificate is exactly the one in the saved `certificate_file` (pinned by its SHA-256). A handshake that fails the pin sends nothing and answers `certificate_mismatch`. So the credential never reaches any address the person did not confirm with a fresh sign-in, and never a server that cannot prove it is that node.
 - **No other call reads a path.** `POST /api/v1/discovery/query` and `POST /api/v1/settings/connections/servers` take an address, never a path, and send no stored credential to it: a discovery query is a BOLT 8 handshake and lobby messages (`discovery.md`), a chain-server check is a public request. Both reveal this machine's network address to the address given, as the interface says (section 21).
+
+### 15.6 Recovering a hosted factory (S1.5, INTERIM)
+
+**INTERIM.** Every call, object and value of this section exists only while the host's tree carries the host-only timeout leaves of `spec/exit.md` 3.2, and is removed at the re-import of #508 (`spec/exit.md` 6.8, open point 40). Under design 2 there is no timeout to recover by: the end pays the members. The program answers `payout_tree` for any factory whose held tree is not INTERIM, and the interface MUST NOT say that coins come back automatically at the end for such a factory.
+
+The host's recovery of a factory is the exit engine's (`spec/exit.md` 6.8, "The host's recovery in the program"). It starts **by itself** at `auto_from_height` (E − 5 − A), or at once when a member's publication puts a tree transaction on chain; the calls below let the host start it earlier, after a preview, and release outputs held below every server's fee floor. Starting it **ends the factory for every member and cannot be undone**.
+
+| Call | Release | Request | Answer | Errors |
+|---|---|---|---|---|
+| `POST /api/v1/host/factories/{id}/recover/preview` | S1.5 | `{}`; after a start, optionally `{ "fee_rate_sat_per_kvb" }` for a release (below) | `recover_preview` | `not_host_factory`, `not_live`, `no_recovery_plan`, `payout_tree`, `chain_in_doubt`, `nothing_to_recover`, `not_yet`, `member_owed`, `bad_value` |
+| `POST /api/v1/host/factories/{id}/recover` | S1.5 | `{ "request_id", "preview_id", "confirm": "recover", "confirm_back_sat", "passphrase": "…" }` (4.8, kind A) | `202`, `recover_progress` | `preview_expired`, `confirm_mismatch`, `wrong_passphrase`, `chain_in_doubt`, `member_owed`, `payout_tree`, `not_yet`, `nothing_to_recover` |
+| `GET /api/v1/host/factories/{id}/recover` | S1.5 | | `recover_progress` | `not_recovering` |
+
+These calls are in Slice 1.5 although the rest of `/api/v1/host/factories/` is 1.0.0. The path is the host's, as `force-path` and `force-close` are (15.4), so the call cannot reach a member's factory.
+
+**`recover_preview`:**
+
+```json
+{
+  "preview_id": "pv_…",
+  "tip": 333900,
+  "ends_factory_for_members": true,
+  "destination": { "address": "tb1p…", "wallet_index": 7, "reserved": false },
+  "fee_rate_sat_per_kvb": 100,
+  "transactions": [
+    { "kind": "tree", "txid": "…", "spends": ["<funding>:0"], "valid_from_tip": 333900,
+      "vsize": 167, "fee_sat": 17, "fee_paid": "prepaid_in_tree", "anchor_sat": 240, "anchor": "left_on_chain" },
+    { "kind": "sweep", "txid": "…", "spends": ["<kickoff>:0", "<kickoff>:1"],
+      "amount_in_sat": 82554, "valid_from_tip": 333970, "mined_from_block": 333971,
+      "vsize": 260, "fee_sat": 26, "out_sat": 82528 }
+  ],
+  "held": [ { "outpoint": "…", "why": "member_owed", "members": [3] } ],
+  "releases": [],
+  "factory_amount_sat": 82811,
+  "back_sat": 82528,
+  "fees_sat": 43,
+  "left_on_chain_sat": 240,
+  "assumes": "no member publishes a path before these heights, and the program runs unlocked at each height",
+  "expires_at": 1796000000
+}
+```
+
+- `transactions` is the schedule the engine would follow if nothing else happens on chain (`spec/exit.md` 6.8, "The preview"): the root kickoff first while the funding is unspent, then every sweep in the order and grouping the engine will use, one sweep per tip for every output due at that tip. `valid_from_tip` is the first tip at which the transaction is accepted into a mempool, `mined_from_block` the first block that can hold it (`spec/exit.md` 3.2).
+- `txid` is the transaction id, not the witness id. A sweep signed later with the same inputs, output, rate and lock time has the same txid.
+- `held` lists the outputs the recovery will not sweep, each with `why`: `member_owed` (`members`: the owed members below), `watch_failed`, `spent_elsewhere`, or `below_floor` (held after two fee retirements, `spec/exit.md` 6.8).
+- `releases` (after a start only) lists the `below_floor` outpoints this preview's confirm would release, with their re-made sweeps in `transactions` at `fee_rate_sat_per_kvb`.
+- `destination.reserved` is `false` until the factory's first sweep is about to be signed: the preview shows the wallet's next receive index (the receive mark, `storage-encryption.md` 10.5) **without taking it**. Once taken it is the index saved in `exit_destination`, and `reserved` is `true`.
+- `back_sat` is what comes back to the wallet by the schedule; `fees_sat` the fees it pays, the kickoff's prepaid fee included; `left_on_chain_sat` the anchors left unspent. `factory_amount_sat` = `back_sat` + `fees_sat` + `left_on_chain_sat` + the outputs held.
+- `assumes` says the schedule is a forecast for anything not yet valid: if a member publishes its path, the program is stopped or locked at a due height, or another receive address is taken before the first sweep (so the destination moves), the engine sweeps what is then due, and the grouping, the destination and so the txids can differ. The progress object shows what was done.
+
+**What the confirm does.** In one journal batch: the preview id saved as spent (7.5), the `request_id` (7.4), `exit_plan` again if the owed snapshot changed, and `exit_started` with reason `host_recover` and the rate. It takes **no** destination index: that is taken in its own batch just before the first sweep is signed (`spec/exit.md` 6.8). Then the engine broadcasts the root kickoff. Every later sweep is the automatic path, under the same rules. **"Broadcasts what was previewed"** holds as: every transaction broadcast has a txid the preview listed, as long as the chain did what the preview assumed and the program ran unlocked at each due height. It is not a byte-for-byte promise, because sweeps are signed when due.
+
+**The preview is bound** to the plan's digest (the owed snapshot and the derived profile included), the tip it was computed at, the destination index and receive mark it showed, and the fee rate. The confirm MUST answer `preview_expired`, and do nothing, when the preview is older than 10 minutes (7.4), already spent, a newer `exit_plan` exists, a new tip changes the schedule's first transaction, or the receive mark has moved since the preview (an address was handed out, for example by `POST /api/v1/wallet/address`); the next preview shows the new index. `confirm_back_sat` MUST equal the preview's `back_sat`, else `confirm_mismatch`.
+
+**Errors, one state each** (409 unless marked):
+- `not_host_factory` (404): no factory this program hosts has that id.
+- `not_live`: the factory is not `live` (awaiting funding, abandoned, dead, or `funding_reorganised`).
+- `no_recovery_plan`: the factory has no `exit_plan` (it went live before Slice 1.5's recovery; a factory funded since cannot lack one, `spec/exit.md` 6.8 "Slots and the plan before funding"). Such a factory is recovered by hand.
+- `payout_tree`: the profile derived from the held tree's bytes is not INTERIM.
+- `chain_in_doubt`: the engine has no counted tip, or a watch it needs is pending.
+- `nothing_to_recover`: the recovery has ended, or every output is spent or settled.
+- `not_yet` (`params.first_valid_height` and `params.progress`, a `recover_progress`): the recovery has started (by an earlier call or by itself), nothing is held below the floor, and no output is due now, so the call would add nothing.
+- `member_owed` (`params.members`): every output still to recover has an owed member below. If only some do, the call succeeds and lists the rest in `held`.
+- `bad_value` (400, `field` `/fee_rate_sat_per_kvb`): a rate given before the start, below the rate saved in `exit_started`, or above the signer's sweep ceiling (`docs/notes/signer.md`, `host_sweep`).
+- `not_recovering` (`GET`): no recovery has started.
+
+**The release path.** After a start, a preview with outputs held `below_floor` lists them in `releases`; its confirm (kind A, the same echo) saves `exit_release` (the outpoints and the confirmed rate) in one batch with the spent preview id and the `request_id`, and the engine offers them again at the next synced tip at that rate. A restart rebuilds released sweeps at the rate saved in `exit_release`. A release at the same rate holds again after two more fee retirements, so when `host_sweep_below_floor` came from a server's floor above the wallet rate the interface SHOULD offer a higher rate.
+
+**`recover_progress`** uses 16.3's step states, with kinds `tree` and `sweep` only:
+
+```json
+{ "started_height": 333900, "started_by": "host",
+  "steps": [ { "kind": "sweep", "txid": "…", "spends": ["…"], "state": "sent",
+               "sweep_done": null, "wait": { "...": "a date, kind recover_step_due" } } ],
+  "back_sat_so_far": 0, "fees_sat_so_far": 17,
+  "held": [], "first_valid_height": 333970,
+  "done": false, "ended_how": null }
+```
+
+- `started_by`: `host` (the call) or `automatic` (`spec/exit.md` 6.8, "The automatic start").
+- `steps[].state`: `pending`, `waiting`, `due`, `sent`, `confirmed`, `buried` (16.3). `sweep_done`: `null`, `settled`, `dead`, `retired`.
+- `first_valid_height`: the next height at which an output falls due, or `null`.
+- `ended_how`: `null` until done, then `host_timeout_recovered` or `funding_spent_elsewhere` (16.1).
+
+**In the factory object.** `host_view.recovery` (16.1) is `null` for a factory with no plan, else `{ "state": "planned"|"running"|"done", "auto_from_height", "progress": recover_progress|null }`. Each sweep appears in `GET /api/v1/wallet/transactions` with `kind: "host_recovery"` (18). Activity (19): `host_recovery_started` (`params.started_by`), `host_recovery_swept` (`txid`, `amount_sat`), `host_recovery_done` (`ended_how`). Attention (11.4): `host_sweep_below_floor`, `host_recovery_held`, `host_recovery_unplanned`.
+
+**While locked** no engine runs (4.7): the recovery runs whenever the program is unlocked, signed out included, and resumes at the first unlock after a start. The lock's answer lists the factories whose recovery is planned or running (4.5, `host_recovery_pending`).
+
+**The interface MUST**, before a start, show on the hosted factory "Coins come back automatically from block X (about <date>) while the program is unlocked" and a "Recover now" action, which opens the preview: each transaction, its heights and fees, the total back, the address, and the sentence "This ends the factory for every member. It cannot be undone." It then asks for the passphrase and shows the progress. Its words never use "staking" and promise nothing for a design-2 factory.
+
+**Rationale.** A preview, then a kind-A confirm with an echo, as for every call that spends or cannot be undone (4.8); the binding to the receive mark makes a preview that showed an address another call has since taken expire, rather than pay an address the person was not shown. The automatic start needs no call because nobody is owed in an INTERIM factory and nothing is gained by waiting past E − 5 − A.
+
+**Example.**
+
+```
+POST /api/v1/host/factories/fac_2d91/recover
+{ "request_id": "…", "preview_id": "pv_…", "confirm": "recover", "confirm_back_sat": 82528, "passphrase": "…" }
+202 { "started_height": 333900, "started_by": "host", "steps": [ { "kind": "tree", "txid": "…", "state": "sent", … } ], … }
+```
 
 ---
 
@@ -2347,7 +2467,7 @@ Draft 1 let any session point the program at any file and any address and then "
 | `move_unfinished` | A move try's signatures went out and no result came back | 1.0.0 |
 | `left_behind` | The group moved on without this member | 1.0.0 |
 | `exiting` | Leaving alone, step by step | 1.0.0 |
-| `ended` | Over. `ended_how`: `all_signed_close`, `moved`, `left_alone`, `host_timeout` (Slice 1's signet recovery, `safety-rule.md` section 12 point 2), `forced_by_host`, `void_funding` (a funding input of a live factory spent elsewhere and buried, `spec/exit.md` 7 C-h; 1.0.0) | S1 (`host_timeout`) |
+| `ended` | Over. `ended_how`: `all_signed_close`, `moved`, `left_alone`, `host_timeout` (a **member's** factory whose outputs the host took by its timeout, Slice 1's signet recovery included, `safety-rule.md` section 12 point 2), `host_timeout_recovered` (the **host's** factory, recovered by its own timeout sweeps, 15.6; S1.5, INTERIM), `funding_spent_elsewhere` (the host's factory, whose funding output was spent by something other than the root kickoff and buried; S1.5), `forced_by_host`, `void_funding` (a funding input of a live factory spent elsewhere and buried, `spec/exit.md` 7 C-h; 1.0.0) | S1 (`host_timeout`); S1.5 (`host_timeout_recovered`, `funding_spent_elsewhere`) |
 
 - **`funding.needed`** (review gap G6): for a member, the larger of the program's floor and the member's `min_confirmations` **as copied at joining** (7.5). The floor is 3 blocks on signet, seen by both chain servers of the chain view (`safety-rule.md` section 12 point 3, **proposed, owner to confirm**, `OPEN-QUESTIONS.md` A4). For the host, which does not know members' conditions, the floor. `live` is reached at `needed`, never earlier.
 - **`still_watched`** on `abandoned`: `true` while the member follows the lobby (`safety-rule.md` C7) and the funding could still appear and make the creation live (C11), that is until funding input 0 is spent elsewhere and buried (then `dead`), the factory goes live, or its funding is buried and it is `funded_not_live`; `false` once the wallet stopped following the lobby (`watch_dropped`), although its funding could still appear: nothing would be credited in it. The interface never says "over" or "ended" while it is `true`. It is part of what `watching.state` counts (11.2).
@@ -2359,7 +2479,7 @@ Draft 1 let any session point the program at any file and any address and then "
 - `covered_sat`: 1.1.0 reserved, `null`.
 - `trouble[]`: `{ "code", "at", "params" }` with `code` `old_state_published` (`answer`: `sent`, `confirmed`, `buried`), `host_caught_cheating`, `branch_partly_on_chain`, `funding_reorganised`, `host_fault_evidence` (two values under one version, or a version after the freeze). Answering is not winning: `answer` says how far it got.
 - `unfinished_round`: `null`, or `{ "purpose": "start"\|"move", "sent_at", "last_heard_at", "checked_to_height", "both_outcomes_watched": true, "deadline": { a date }, "payments_paused": true }`.
-- `host_view` (a factory this program hosts; then `channel` and `tree.path` are `null`): `{ "funded_sat", "members_online", "members_moved", "fee_funds_ready_sat", "deadlines": [ dates ], "tree": { "depth", "levels", "leaves", "leaf", "members" } }`. `host_view.tree` is the whole tree's shape, without any member's path, so the host's Slice 1 screen can show "the lobby, the tree and the confirmation" (`SLICES.md`; review gap G7).
+- `host_view` (a factory this program hosts; then `channel` and `tree.path` are `null`): `{ "funded_sat", "members_online", "members_moved", "fee_funds_ready_sat", "deadlines": [ dates ], "tree": { "depth", "levels", "leaves", "leaf", "members" } }`. From S1.5 `host_view` also has `recovery` (15.6): `null` when the factory has no recovery plan, else `{ "state": "planned"|"running"|"done", "auto_from_height", "progress" }`. `host_view.tree` is the whole tree's shape, without any member's path, so the host's Slice 1 screen can show "the lobby, the tree and the confirmation" (`SLICES.md`; review gap G7).
 
 ### 16.2 Dates and "where this date comes from"
 
@@ -2426,7 +2546,7 @@ All **1.0.0** (Slice 2), except buying receiving room (**1.1.0 reserved**).
 | `PUT /api/v1/wallet/payout` | 1.1.0 reserved | Per-factory derived address (decision 6) | | |
 | `PUT /api/v1/wallet/payout/outside` | later reserved | Outside wallet, proven before use | | |
 
-The default fee rate on test networks is 0.1 sat/vB (`100`), set in Settings, Wallet (1.0.0). **Slice 1** uses 100 sat/kvB, fixed, for the funding transaction and every wallet transaction (review gap G8), and the terms' `tree_feerate_sat_per_kvb` defaults to 100 in the host preview. The program never spends set-aside coins for anything but the lobby they are held for.
+The default fee rate on test networks is 0.1 sat/vB (`100`), set in Settings, Wallet (1.0.0). **The host's recovery sweeps** (15.6, S1.5) pay a receive index taken from the receive mark just before the factory's first sweep is signed, and the wallet does not spend a sweep's output until it is confirmed (a version-3 output, `spec/exit.md` 6.8); an index handed back unpaid is reused only by a later recovery, never by `POST /api/v1/wallet/address`. **Slice 1** uses 100 sat/kvB, fixed, for the funding transaction and every wallet transaction (review gap G8), and the terms' `tree_feerate_sat_per_kvb` defaults to 100 in the host preview. The program never spends set-aside coins for anything but the lobby they are held for.
 
 ---
 
@@ -2467,6 +2587,7 @@ What happened, newest first: payments, and everything the app did by itself, wit
 | Value | Release |
 |---|---|
 | `wallet_created`, `words_checked`, `lobby_found`, `joined`, `readied`, `unreadied`, `left`, `removed_by_host`, `refused`, `aborted_before_signatures`, `not_chosen`, `lobby_cancelled`, `signed`, `signing_unfinished`, `creation_abandoned`, `creation_dead`, `factory_live`, `funding_reorganised`, `host_fault_evidence`, `paused`, `resumed`, `lobby_opened` (host), `values_moved` (host), `ready_check_run` (host), `funded` (host), `host_recovered` (host), `received_coins`, `sent_coins` | S1 |
+| `host_recovery_started` (host; `params.started_by`: `host` or `automatic`), `host_recovery_swept` (host; `txid`, `amount_sat`), `host_recovery_done` (host; `ended_how`); INTERIM | S1.5 |
 | `paid`, `received`, `payment_failed`, `invoice_made`, `moved`, `move_tried`, `move_unfinished`, `left_behind`, `leave_alone_started`, `leave_alone_step`, `leave_alone_done`, `old_state_answered`, `factory_ended`, `while_closed`, `restored`, `backup_exported`, `auto_join_told`, `auto_join_joined`, `auto_join_refused`, `settings_changed`, `offline`, `online`, `signed_in`, `revoked_all` | 1.0.0 |
 | `room_bought` | 1.1.0 reserved |
 
