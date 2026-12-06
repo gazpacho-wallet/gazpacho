@@ -2,6 +2,17 @@
 
 Specification draft 4, 2026-12-03. **Draft 4 adds the record `payout_index` and notes a snapshot rollback for the signing checks (section "Changes in draft 4"); it is not itself reviewed.** Draft 3, 2026-11-12. Draft 3 folds in `spec/storage-encryption.md` draft 3: from the first build every file is encrypted (owner decision 13), so the header, the entry framing, the limits and the guard file below are storage's, and a mark file holds the journal's high-water mark. The write, sync, mark and confirm rules, the order rules, the torn-tail rule and the restore rules are unchanged. Draft 2 corrected draft 1 after the third, joint review of the five Slice 1 specifications (`docs/reviews/spec-review-3.md`), which found its torn-tail rule and its restore section wrong. Neither draft 2 nor draft 3 has itself been reviewed. The file-based journal that slice 1 needs (`docs/SLICES.md`: "A file-based journal"). It implements the storage side of the runner contract in `core/gazpacho/include/gazpacho/runner.h`. Items marked **(open)** are listed at the end. Draft 1's "(prov.)" marks are gone: `safety-rule.md` and `signing-round.md` draft 4 settle them.
 
+## Changes, 2026-12-06: the host's recovery (Slice 1.5, P5)
+
+Not itself reviewed. From the P5 design and `spec/exit.md` 6.8 ("The host's recovery in the program").
+
+| Change | Where |
+|---|---|
+| New Exit records, numbered in order: `exit_destination` (`0x00070014`), `exit_release` (`0x00070016`), `exit_dest_returned` (`0x00070018`), host only | 9.1 |
+| New fields: `exit_plan` 18 (the derived profile), `exit_started` 8 (the sweeps' rate), `exit_sweep_done` 8 (`fee_refused`), all host only; values `exit_started` reason 4 `host_auto` and `exit_sweep_done` how 4 `held_below_floor` | 9.1, `spec/exit.md` 6.8 |
+| The one-batch `exit_started` + `exit_ended` of a plan that never started; never an end without a start | 9.1 |
+| `review_id_spent` written from Slice 1.5, for the host's recover preview | 9.1 |
+
 ## Changes in draft 4 (2026-12-03): the signing checks
 
 Not itself reviewed.
@@ -376,7 +387,10 @@ Numbered after cross-spec review 1, under the same rules: `u32`, the high 16 bit
 | `0x0007000c` | `exit_ended` | `ended_how`; amounts recovered from the confirmed transactions | Nothing | Slice 1.5 for the tree half (`spec/exit.md` 6.8 gives its fields), Slice 3 in full |
 | `0x0007000e` | `bundle_written` | The bundle counter (storage 8.7.4 rule 4) | Nothing; in the batch that rewrites the bundle | Slice 3 |
 | `0x00070010` | `exit_sweep` | The host's INTERIM timeout sweep as built: its txid, the signed bytes, the tip (`spec/exit.md` 6.8) | Its first broadcast | Slice 1.5 |
-| `0x00070012` | `exit_sweep_done` | A sweep settled, dead or retired: its txid, how, the tip (`spec/exit.md` 6.8) | Its inputs are offered again | Slice 1.5 |
+| `0x00070012` | `exit_sweep_done` | A sweep settled, dead, retired or retired and held below the floor: its txid, how, the tip; on the host whether its last broadcast was refused for its fee by every server that answered (`spec/exit.md` 6.8) | Its inputs are offered again | Slice 1.5 |
+| `0x00070014` | `exit_destination` | Host only: the factory's sweep destination, a receive index of the wallet's BIP 86 receive chain (`spec/exit.md` 6.8) | The factory's first sweep is signed; in its own batch, after the receive mark is raised past the index and kept (`storage-encryption.md` 10.5) | Slice 1.5 (INTERIM) |
+| `0x00070016` | `exit_release` | Host only: outpoints released from the fee hold and the rate they are released at (`spec/exit.md` 6.8) | The released outpoints are offered again; in one batch with the spent preview id (`review_id_spent`) and the confirm's `request_id` | Slice 1.5 (INTERIM) |
+| `0x00070018` | `exit_dest_returned` | Host only: a sweep destination handed back unpaid, to be reused only by a later sweep destination, lowest first (`spec/exit.md` 6.8) | Nothing; in the `exit_ended` batch | Slice 1.5 (INTERIM) |
 
 **Watch (0x0008)**
 
@@ -385,7 +399,9 @@ Numbered after cross-spec review 1, under the same rules: `u32`, the high 16 bit
 | `0x00080002` | `spend_seen` | Outpoint; spender txid; classification (`spec/exit.md` section 8) | Any response | Slice 3 (Slice 1.5 for the tree's outputs) |
 | `0x00080004` | `response_sent` | Trigger txid; response bytes; deadline | The response's broadcast | Slice 3 |
 
-`exit_plan`, `exit_started`, `exit_step`, `exit_sweep`, `exit_sweep_done`, `exit_ended`, `coin_reserved`, `fee_child`, `spend_seen` and `response_sent` are never compacted while their factory is not `ended` or `dead` (`spec/exit.md` 10.3).
+`exit_plan`, `exit_started`, `exit_step`, `exit_sweep`, `exit_sweep_done`, `exit_release`, `exit_ended`, `coin_reserved`, `fee_child`, `spend_seen` and `response_sent` are never compacted while their factory is not `ended` or `dead` (`spec/exit.md` 10.3). `exit_destination` and `exit_dest_returned` are never compacted: they are small, and the receive pool's handed-back indexes are computed from them.
+
+**Order rules for the Exit records** (checked on reading, as section 3.4's). An `exit_ended` needs an `exit_started` of the same scope in an earlier batch or in its own batch; the two share a batch only when a host plan ends `funding_spent_elsewhere` without having started (`spec/exit.md` 6.8, "The automatic start"). An `exit_plan` after `exit_started`, an `exit_ended` with no `exit_started`, a second `exit_destination` for one scope, or an `exit_dest_returned` whose index is not the scope's `exit_destination` is a corrupt journal.
 
 **Local API (0x000d)** (`spec/local-api.md` 7.5, which gives each record's contents and the batch it is saved with)
 
@@ -404,7 +420,7 @@ Numbered after cross-spec review 1, under the same rules: `u32`, the high 16 bit
 | `0x000d0016` | `set_aside` | Set-aside funds. Reserved, not written in S1: the amount follows from the terms in `lobby_opened` | 1.0.0 |
 | `0x000d0018` | `sign_out_setting` | Sign-out setting | 1.0.0 |
 | `0x000d001a` | `settings` | Settings | 1.0.0 |
-| `0x000d001c` | `review_id_spent` | Review and preview ids spent | 1.0.0 |
+| `0x000d001c` | `review_id_spent` | Review and preview ids spent | 1.0.0; Slice 1.5 for the host's recover preview (`local-api.md` 15.6) |
 | `0x000d001e` | `host_node` | Host-node setting | 1.0.0 |
 | `0x000d0020` | `chain_server_added` | User-added chain servers | 1.0.0 |
 | `0x000d0022` | `while_closed_report` | While-closed reports | 1.0.0 |
