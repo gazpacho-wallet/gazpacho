@@ -1,6 +1,12 @@
 # Slice 1.5: every path a tree can take, tested end to end
 
-**Plan, draft 2, 2026-11-26. Not reviewed.** Design and planning only: nothing in it is built yet. Implementation starts after Slice 1 closes (section 4 says what can start earlier).
+**Plan, draft 2, 2026-11-26. Not reviewed.** Written as design and planning only; the pieces of section 3 have since been built in part. Status below.
+
+**Status of the pieces (2026-12-07, `main` after #144):**
+- **Merged:** P1 (#102), P2 (#109), P3 (#104, follow-up #126), P6a (#114), P6b (#117), P6c (#119), P6d (#118), P6f (#120), P6g (#121), P7 (#113), P8 (#103). The P6 switches and P7 reached `main` with the integration branch (#66).
+- **P5:** the specification is merged (#144); the code is in progress.
+- **In progress:** P4 (#135 core half, #136 program half), P5's code, P6e (#123).
+- **Not started:** P9. P0's missing names are in `TEST_STRINGS`, added by the owners' PRs; the check generated from the usage block is not built.
 
 **Draft 2** takes in the owner's answers of 2026-11-26 to section 7:
 - Q1 A: the milestone capital is moved only when the set is ready, at 0.1 sat/vB after checking mempool rates.
@@ -364,34 +370,45 @@ Each is one pull request, test first (the failing test is the first commit). "Sp
 **Already owed: `TEST_STRINGS` lists only four option names** (`--test-pings`, `--test-timer-ms`, `--test-start-delay-ms`, `--test-node-error-at`) [C: `tests/program/release_build.py:29-30`, `integration-slice1`]. The existing `--test-sweep`, `--test-sweep-force`, `--test-sweep-to`, `--test-owed` and `--test-spend-coin` are not in it. P0 below adds them.
 
 ### P0. `TEST_STRINGS` catches up (integration branch, then each owner's PR)
+**Status:** the names are in the list (owners' PRs); the generated check is not built.
+
 - Adds every `--test-*` name `program/options.c` knows today, generated from its usage block so the list cannot fall behind again (a check that each name in the test build's usage text is in `TEST_STRINGS`).
 - Tests first: `program_release_build` fails on a test binary built with one name removed from the list.
 - Depends on: nothing. Base: `integration-slice1` (the sweep and spend-coin options live there), folded into their owners' PRs.
 
 ### P1. The independent coin-total check, `tools/chain-ledger.py` (main)
+**Status:** merged (#102).
+
 - Spec: `docs/TESTING.md` principle 2; `exit.md` 11.1 "independent accounting" (X-I6).
 - Tests first: recorded Esplora answers of `program_sweep`'s regtest factory and of run 1 on signet (both public chain data), which must balance; the same with one satoshi altered, an extra unknown spend, and two servers disagreeing, which must fail.
 - Depends on: nothing. Its own transaction parser; no Gazpacho code.
 
 ### P2. Package broadcast in the chain port, `gz_chain_broadcast_package` (main)
+**Status:** merged (#109).
+
 - Spec: `exit.md` 10.5 (chain port), 5.1, 5.8 (package relay), 11.2 release blocker item 1; open point 14; `THREAT-MODEL.md` 2.4.
 - What: `POST /txs/package` (Esplora [S: `API.md`]) with one parent and one child; per-server results (accepted, refused with reason, endpoint absent); `gz-chain package` and `gz-chain package --probe` (the malformed-body probe of 0.3).
 - Tests first: against local hostile servers, as `chain_local_servers` does: endpoint 404, 400 on malformed input, parent refused and child accepted, both accepted, slow and huge answers; mainnet refused as for `POST /tx`.
 - Depends on: nothing (`ports/chain` is on main).
 
 ### P3. The exit engine, tree half (main, core)
+**Status:** merged (#104; follow-up #126).
+
 - Spec: `exit.md` 2 (path, step), 4.2 (one level per block), 4.5 (INTERIM dates, for display), 5.2 (anchor-only child), 5.4 (rebroadcast every block; no wallet child in 1.5), 6.2, 6.3 steps 0, 2, 4 and 8 (no channel, so no commitment, no claims), 7.3 U-1 and U-2, 8 (watch by outpoint and txid; classes S1, S2, S3, S7 not reachable, S8, S9); `journal.md` 9.1 records `exit_plan`, `exit_started`, `exit_step`, `exit_ended` (type numbers already assigned, D13), brought forward from Slice 3; `local-api.md` 16.3's step kinds and states.
 - What: a core engine (no input or output) that, from the held signed tree and the chain view, plans the member's path, builds each step's anchor-only child, saves before it sends, skips a step already confirmed, and classifies every spend of a watched output.
 - Tests first, in the simulator: U-1 at depths 1, 2, 3; U-2 with every prefix of the path already confirmed; a sibling's identical anchor-only child (S9a); a foreign child (S9b); a step's input spent by an unknown transaction (S8, `unexplained_spend`); a crash at every save point and a restart that rebroadcasts every `sent` step first; a reorganisation that removes a confirmed step.
 - Depends on: the core contract's outpoint and txid watches and broadcast results (on main with the funding engine, #56).
 
 ### P4. The member's "publish my path" command (integration, then main with Slice 1's program)
+**Status:** in progress (#135 core half, #136 program half).
+
 - Spec: `local-api.md` 16.3 (`leave-alone/preview`, `leave-alone`, `GET leave-alone`, kind A confirmation); `exit.md` 6.1 trigger `user`, 6.3; 11.2 release blocker items 2 and 3 (check that each configured server accepts a version-3 step, alone or as a package; the strip's `chain_no_truc_server`); `exit.md` 10.2 attention codes used (`exit_step_late`, `exit_step_held_back`).
 - What: the program wires P3 into the composite node, its broadcasts and packages to P2, its progress to a view, and the interface's leave-alone screen (concept H). In Slice 1.5 the answer's amount is 0 and the steps are tree steps only.
 - Tests first: `tests/program/leave_alone.py` on regtest (S2, S3 shapes), and the API test for 16.3's errors (`host_factory`, `already_exiting`, `preview_expired`, `confirm_mismatch`, `chain_in_doubt`).
 - Depends on: P2, P3; **#54** (the sealed journal, where the member's held tree and the exit records live); **#55** (view objects for `exit_progress`); **#53** only for the kind-A confirmation's real unlock (the anchor-only children need no key); the integration branch's wiring.
 
 ### P5. The host's recovery: a recover call with a preview, and the automatic sweep by timeout (integration)
+**Status:** specification merged (#144); code in progress.
 
 **Definition (owner, 2026-11-26, Q4 A).** Two ways in, one engine:
 1. **A local-API recover call with a preview, which the host confirms.**
@@ -421,6 +438,7 @@ Both pay the tree rate, 0.1 sat/vB (the owner's preference), and bump through a 
   - **#55** (the preview and progress views).
 
 ### P6. The fault switches, one pull request each (integration)
+**Status:** P6a (#114), P6b (#117), P6c (#119), P6d (#118), P6f (#120) and P6g (#121) merged, on `main` through #66; P6e in progress (#123).
 
 Every one: test build only; in `TEST_STRINGS`; a program test that shows the switch does what it says, and the release build refusing it.
 
@@ -437,6 +455,8 @@ Every one: test build only; in `TEST_STRINGS`; a program test that shows the swi
 S13 needs no program switch: the hiding is in the test's shim (P7), so the program under test is the one shipped.
 
 ### P7. Harness additions (integration, test side only)
+**Status:** merged (#113), on `main` through #66.
+
 - `tools/esplora-regtest.py`: `POST /txs/package` through `submitpackage`, with an option to answer 404 instead (as today); a hide option for one txid and a frozen tip (S13); per-shim operator name.
 - A regtest helper module for the tests: two peered nodes with chosen floors and versions, `invalidateblock` and `reconsiderblock`, a mempool filler paying a chosen rate (R4), `generatetoaddress`.
 - `tests/program/slice15.py`: S1 to S13 as cases, P1 run after each; and `tests/program/slice15_signet.py`, opt in as `slice1_signet.py` (`GZ_LIVE_TESTS`), for the milestone set.
@@ -444,11 +464,15 @@ S13 needs no program switch: the hiding is in the test's shim (P7), so the progr
 - Depends on: #57 for the workflow.
 
 ### P8. The mass-exit driver for R6 (main)
+**Status:** merged (#103).
+
 - `tests/regtest/` gains a driver that builds a 128- and a 256-member tree (owner, 2026-11-26; `docs/notes/r6-mass-exit.md`) with the core in one process (as `tree_regtest.c` does for T1), signs it with test keys, and publishes every member's path at once against one node with a full mempool; P1 checks the totals.
 - Needs terms whose shapes reach 256 members (`terms.md` shape table; `tree_shapes` already builds to 1,000 [`TESTING.md` Part 1]).
 - Depends on: P1, P3.
 
 ### P9. Stuck fundings, host-only (integration; owner decision 17c)
+**Status:** not started.
+
 - **Spec:** owner decision 17c (`docs/ux/decisions.md`); `spec/safety-rule.md` C1 (the member reads only the output the tree spends) and H16; `spec/exit.md` 5.7; `local-api.md`, new: the speed-up setting, the funding preview's warning, the "Speed up" preview and call, and the waiting status for host and members.
 - **What:**
   - coin selection preferring change;
@@ -553,7 +577,7 @@ No question is open.
 
 ## 8. What this plan did not check
 
-- Nothing was built or run for it. Every regtest time is an estimate [R]; the signet times come from run 1's 16-minute confirmation and 30-minute burial.
+- Nothing was built or run for it when it was written (2026-11-26); the status at the top says what has been built since. Every regtest time is an estimate [R]; the signet times come from run 1's 16-minute confirmation and 30-minute burial.
 - Whether either public signet operator accepts `POST /txs/package`: that is S12's job. The research note's mention of a mempool.space package path was not checked against its own documentation.
 - The funding needed at host + 9 (whether the 16-member shape pads leaves): check with `tools/spec-vectors.py` or the program's own message before funding.
 - Whether the funding engine's H11 path reuses exactly one old input (S9 asserts it; read only in outline here).
