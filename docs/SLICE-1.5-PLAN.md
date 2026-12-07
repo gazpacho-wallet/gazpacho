@@ -4,9 +4,10 @@
 
 **Status of the pieces (2026-12-07, `main` after #144):**
 - **Merged:** P1 (#102), P2 (#109), P3 (#104, follow-up #126), P6a (#114), P6b (#117), P6c (#119), P6d (#118), P6f (#120), P6g (#121), P7 (#113), P8 (#103). The P6 switches and P7 reached `main` with the integration branch (#66).
-- **P5:** the specification is merged (#144); the code is in progress.
+- **P5:** the specification is merged (#144); the code is in progress, with no pull request open yet.
 - **In progress:** P4 (#135 core half, #136 program half), P5's code, P6e (#123).
-- **Not started:** P9. P0's missing names are in `TEST_STRINGS`, added by the owners' PRs; the check generated from the usage block is not built.
+- **In part:** P0. The sweep, spend-coin and P6 names are in `TEST_STRINGS`; about 40 other test option names are not, and the check generated from the usage block is not built (section 3, P0).
+- **Not started:** P9.
 
 **Draft 2** takes in the owner's answers of 2026-11-26 to section 7:
 - Q1 A: the milestone capital is moved only when the set is ready, at 0.1 sat/vB after checking mempool rates.
@@ -367,10 +368,10 @@ One signet milestone pass (two runs of S1, S2 at both depths, S5, S12, and the f
 
 Each is one pull request, test first (the failing test is the first commit). "Spec" lists the sections it implements. Every new `--test-*` option is compiled into `gazpacho-test` only, follows `program.md`'s rule (the release build refuses `--test-*` without knowing their names, B4), and is **added to `TEST_STRINGS` in `tests/program/release_build.py`** so `program_release_build` fails if its name reaches the release binary.
 
-**Already owed: `TEST_STRINGS` lists only four option names** (`--test-pings`, `--test-timer-ms`, `--test-start-delay-ms`, `--test-node-error-at`) [C: `tests/program/release_build.py:29-30`, `integration-slice1`]. The existing `--test-sweep`, `--test-sweep-force`, `--test-sweep-to`, `--test-owed` and `--test-spend-coin` are not in it. P0 below adds them.
+**Already owed (2026-11-26): `TEST_STRINGS` listed only four option names** (`--test-pings`, `--test-timer-ms`, `--test-start-delay-ms`, `--test-node-error-at`) [C: `tests/program/release_build.py:29-30`, `integration-slice1` at `8bb508a`]; `--test-sweep`, `--test-sweep-force`, `--test-sweep-to`, `--test-owed` and `--test-spend-coin` were missing. **Since then (2026-12-07):** those five and the P6 switches are in it [C: `tests/program/release_build.py:44-45`, `main` after #144], but about 40 other `--test-*` names in `program/options.c` are still not (for example `--test-crash-at-ping`, `--test-kill-at`, `--test-regtest`). P0's generated check closes that gap.
 
 ### P0. `TEST_STRINGS` catches up (integration branch, then each owner's PR)
-**Status:** the names are in the list (owners' PRs); the generated check is not built.
+**Status:** in part. The sweep, spend-coin and P6 names are in the list (owners' PRs); about 40 other test option names are not, and the check generated from the usage block is not built.
 
 - Adds every `--test-*` name `program/options.c` knows today, generated from its usage block so the list cannot fall behind again (a check that each name in the test build's usage text is in `TEST_STRINGS`).
 - Tests first: `program_release_build` fails on a test binary built with one name removed from the list.
@@ -408,7 +409,7 @@ Each is one pull request, test first (the failing test is the first commit). "Sp
 - Depends on: P2, P3; **#54** (the sealed journal, where the member's held tree and the exit records live); **#55** (view objects for `exit_progress`); **#53** only for the kind-A confirmation's real unlock (the anchor-only children need no key); the integration branch's wiring.
 
 ### P5. The host's recovery: a recover call with a preview, and the automatic sweep by timeout (integration)
-**Status:** specification merged (#144); code in progress.
+**Status:** specification merged (#144); code in progress, no pull request open yet.
 
 **Definition (owner, 2026-11-26, Q4 A).** Two ways in, one engine:
 1. **A local-API recover call with a preview, which the host confirms.**
