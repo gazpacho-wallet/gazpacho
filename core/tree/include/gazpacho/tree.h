@@ -236,6 +236,14 @@ typedef enum {
  * what is refused. */
 gz_tree_b_err_t gz_tree_build(const gz_tree_build_in_t *in, const gz_tree_crypto_t *cr, gz_tree_t *t);
 
+/* The BIP 341 leaf hash of the host-only timeout leaf of exit.md 3.2,
+ * `<cltv> OP_CHECKLOCKTIMEVERIFY OP_DROP <host x-only key> OP_CHECKSIG`
+ * (leaf version 0xc0), the one leaf of every tree input below the root: the
+ * Merkle root gz_tree_build gives such an output (node.merkle). Hashing only,
+ * no curve code: the exit engine's host-side profile check (exit.md 6.8,
+ * "The host's profile check") rebuilds it from `cltv` and the host's key. */
+void gz_tree_timeout_leaf(uint32_t cltv, const uint8_t host_key[33], uint8_t leaf_hash[32]);
+
 /* Transaction helpers (exposed for the tests). */
 /* 1 if `tx` is exactly one transaction without witness; fills the counts and
  * where the outputs start. */
