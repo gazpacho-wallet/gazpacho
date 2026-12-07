@@ -288,6 +288,12 @@ typedef struct {
        funding only by a child on it): a selection that would leave change
        below dust takes another coin, or GZT_ERR_FUNDS.  0: as before. */
     int require_change;
+    /* 1, with require_change 0 (owner decision 17c, item 1): change when any
+       selection can leave it, at least its dust, taking another coin for it;
+       a funding without change only when none can.  The change is the host's
+       speed-up handle (safety-rule.md H16).  0: the first selection that
+       pays, with or without change. */
+    int prefer_change;
 } gzt_funding_request;
 
 typedef struct {
@@ -333,6 +339,14 @@ gzt_err gzt_funding_build(const secp256k1_context *ctx, const gzw_xprv *master,
    or as gzt_select_coins for bad arguments. */
 gzt_err gzt_funding_can_plan(const gzt_coin *coins, size_t n_coins, uint64_t amount,
                              gzt_fee_policy fee, gzt_selection *out);
+
+/* The same dry run for a build with prefer_change 1 and the given
+   require_change: require_change 1 answers as gzt_funding_can_plan;
+   0 answers with change when a selection can leave it, else without, and
+   GZT_ERR_FEE_CEILING when the only selection that pays would leave more
+   than the ceiling as its fee. */
+gzt_err gzt_funding_can_plan_handle(const gzt_coin *coins, size_t n_coins, uint64_t amount,
+                                    gzt_fee_policy fee, int require_change, gzt_selection *out);
 
 /* Sign and serialise the funding.  Call it after the whole tree is signed.
    Refused (GZT_ERR_STATE) unless f was built, its transaction is within the

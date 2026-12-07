@@ -666,4 +666,60 @@ int gz_fund_tx_vsize(const uint8_t *tx, size_t len, uint64_t *vsize, size_t *bas
 /* The bytes without witnesses of a transaction, into out (cap): 1, or 0. */
 int gz_fund_tx_strip(const uint8_t *tx, size_t len, uint8_t *out, size_t cap, size_t *out_len);
 
+/* ---- stuck fundings (owner decision 17c; safety-rule.md H16; Slice 1.5
+ * plan, P9). Host only: none of this is in the lobby terms, sent to
+ * members, or read by a member's checks (C1 reads only the factory's
+ * output). Pure; speedup.c. ------------------------------------------------ */
+
+/* The host's setting "Speed-up output on fundings". The speed-up handle is
+ * a host-keyed P2TR output of the funding, spendable by the host's wallet
+ * alone, which a child (CPFP) spends to speed a stuck funding up: the
+ * funding's change, at least GZ_FUND_CHANGE_DUST (on a version-2 funding a
+ * separate host-keyed output could be no smaller, so it is the change;
+ * docs/notes/stuck-funding.md). */
+typedef enum {
+    GZ_FUND_SPEEDUP_AUTO = 0,     /* the default: a handle near the relay floor */
+    GZ_FUND_SPEEDUP_ALWAYS = 1,   /* a handle at every rate */
+    GZ_FUND_SPEEDUP_NEVER = 2     /* none required: change only when the coins leave it */
+} gz_fund_speedup_t;
+
+/* Auto requires a handle at rates up to this, sat/kvB (1 sat/vB; the relay
+ * floor is 0.1 to 1 sat/vB). */
+#define GZ_FUND_SPEEDUP_AUTO_MAX 1000u
+/* The static relay floor the warning starts from, sat/kvB (0.1 sat/vB, the
+ * terms' least funding rate). */
+#define GZ_FUND_RELAY_FLOOR 100u
+/* The warning's margin: a rate at most this many times the higher of the
+ * floor and the servers' mempool minimum. */
+#define GZ_FUND_WARN_MARGIN 2u
+/* The waiting status: amber once the funding has waited more than this many
+ * blocks since the acknowledgement; red when this many or fewer are left to
+ * the funding deadline. */
+#define GZ_FUND_WAIT_NORMAL 6u
+#define GZ_FUND_WAIT_RED_LEFT 6u
+
+/* 1 when a funding planned at `feerate` (sat/kvB) must carry a speed-up
+ * handle under setting `s`, else 0. An unknown setting answers 1 (fail
+ * closed: the plan is refused rather than made without a handle). */
+int gz_fund_handle_required(gz_fund_speedup_t s, uint64_t feerate);
+/* The setting from its name ("auto", "always", "never"), or -1. */
+gz_fund_speedup_t gz_fund_speedup_parse(const char *name);
+/* The name of a setting, or "unknown". */
+const char *gz_fund_speedup_name(gz_fund_speedup_t s);
+
+/* 1 when the funding preview warns: the funding has no speed-up handle and
+ * its rate is at most GZ_FUND_WARN_MARGIN times the higher of `floor` and
+ * `mempool_min` (the higher of the chain servers' answers; 0 when none
+ * answered), all in sat/kvB. Never a refusal. */
+int gz_fund_stuck_warning(int has_handle, uint64_t feerate, uint64_t floor, uint64_t mempool_min);
+
+typedef enum { GZ_FUND_WAIT_OK = 0, GZ_FUND_WAIT_AMBER = 1, GZ_FUND_WAIT_RED = 2 } gz_fund_wait_t;
+/* The waiting status of an unconfirmed funding, for the host and members:
+ * *waited (N) the blocks since the acknowledgement's tip, *left (M) the
+ * blocks to the funding deadline (0 once passed), and its colour: red when M
+ * is GZ_FUND_WAIT_RED_LEFT or fewer, else amber when N is more than
+ * GZ_FUND_WAIT_NORMAL. Either pointer may be NULL. */
+gz_fund_wait_t gz_fund_wait_level(uint32_t tip, uint32_t ack_tip, uint32_t deadline, uint32_t *waited,
+                                  uint32_t *left);
+
 #endif

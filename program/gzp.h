@@ -129,6 +129,9 @@ typedef struct {
     int tip;                       /* --tip: the tip to start from until the chain reports one (0: none) */
     /* a setting, both builds */
     int member_signing;            /* 0 at-join (the default), 1 auto, 2 when-unlocked (composite-node.md 12.2) */
+    /* host: "Speed-up output on fundings" (owner decision 17c), a gz_fund_speedup_t: 0 auto (the
+     * default), 1 always, 2 never. Host only: not in the terms, never sent to members. */
+    int speed_up_output;
 } gzp_options_t;
 
 /* Parses argv into `o` (defaults first). Returns 0, or GZP_EXIT_USAGE after

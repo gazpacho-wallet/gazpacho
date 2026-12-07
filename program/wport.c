@@ -162,7 +162,10 @@ static int plan_locked(void *ctx, uint64_t amount, const uint8_t script[34], uin
     req.funding_script_len = 34;
     req.amount = amount;
     if (take_change(w, &req.change_index) != 0) return 0;
-    req.require_change = 1;              /* H16: change for a child */
+    /* H16: change for a child, the speed-up handle; required by the host's setting at this
+     * rate, and preferred always (owner decision 17c) */
+    req.require_change = gz_fund_handle_required((gz_fund_speedup_t)w->speedup, feerate);
+    req.prefer_change = 1;
     req.fee = policy(feerate);
     if (must) {                          /* H11: the previous plan's input 0 */
         req.must_spend = 1;
@@ -204,7 +207,9 @@ planned:
     *n_prev = w->plans[k].info.selection.n_selected;
     w->used[k] = 1;
     w->plan_feerate[k] = feerate;
-    gzp_log("wallet-plan inputs=%zu fee=%llu", *n_prev, (unsigned long long)w->plans[k].info.fee);
+    w->last_handle = w->plans[k].info.has_change;
+    gzp_log("wallet-plan inputs=%zu fee=%llu handle=%s speed-up=%s", *n_prev, (unsigned long long)w->plans[k].info.fee,
+            w->last_handle ? "change" : "none", gz_fund_speedup_name((gz_fund_speedup_t)w->speedup));
     return 1;
 }
 
@@ -298,14 +303,14 @@ static int receive_index_of(gzp_wport_t *w, const uint8_t *script, uint32_t *ind
     return 0;
 }
 
-/* Holds again only a plan this run made, with its change (the stand-in of wport.h). */
+/* Holds again only a plan this run made, with or without change (the stand-in of wport.h). */
 static int w_adopt(void *ctx, const uint8_t *tx, size_t len, const uint8_t script[34], uint64_t amount)
 {
     gzp_wport_t *w = ctx;
     gzt_funding *f;
     raise_from_journal(w, tx, len);
     f = by_tx(w, tx, len, NULL);
-    return f && f->info.has_change && f->info.vout == 0 && f->info.amount == amount &&
+    return f && f->info.vout == 0 && f->info.amount == amount &&   /* with or without change (17c) */
            memcmp(f->priv_tx.out[0].script, script, 34) == 0;
 }
 
@@ -463,6 +468,34 @@ static void w_forget(void *ctx, const uint8_t *tx, size_t len, const uint8_t *sp
     pthread_mutex_unlock(&w->mu);
 }
 
+/* The funding preview's warning (owner decision 17c, second refinement): a
+ * funding with no speed-up handle at a rate within the margin of the higher of
+ * the relay floor and the servers' current minimum. It never blocks: the plan
+ * stands. Outside the mutex: the servers are asked. */
+static void stuck_warning(gzp_wport_t *w, uint64_t feerate)
+{
+    uint64_t mm = 0;
+    int answered = 0;
+    uint32_t m = w->deadline_blocks;
+    if (!m) {
+        gz_fund_config_t fc;
+        gz_fund_config_default(&fc, 1);
+        m = fc.funding_deadline_blocks;
+    }
+    w->last_warning = 0;
+    if (w->last_handle) return;
+    if (w->mempool_min) answered = w->mempool_min(w->mempool_ctx, &mm);
+    if (answered <= 0) mm = 0;
+    w->last_warning = gz_fund_stuck_warning(0, feerate, GZ_FUND_RELAY_FLOOR, mm);
+    gzp_log("funding-speed-up handle=none rate=%llu floor=%u mempool-min=%llu servers=%d warning=%s",
+            (unsigned long long)feerate, (unsigned)GZ_FUND_RELAY_FLOOR, (unsigned long long)mm, answered,
+            w->last_warning ? "yes" : "no");
+    if (w->last_warning)
+        gzp_log("funding-warning code=no_speed_up_handle blocks=%u text=\"This funding can't be sped up if it gets "
+                "stuck. If it doesn't confirm within %u blocks, the lobby ends and the members are released. The "
+                "coins stay yours.\"", (unsigned)m, (unsigned)m);
+}
+
 /* The coins and their holds, under the mutex the scan publishes with. */
 static int w_plan(void *ctx, uint64_t amount, const uint8_t script[34], uint64_t feerate, const gz_outpoint_t *must,
                   uint8_t *tx, size_t cap, size_t *tx_len, gz_fund_prevout_t *prev, size_t max_prev, size_t *n_prev)
@@ -472,6 +505,7 @@ static int w_plan(void *ctx, uint64_t amount, const uint8_t script[34], uint64_t
     pthread_mutex_lock(&w->mu);
     r = plan_locked(ctx, amount, script, feerate, must, tx, cap, tx_len, prev, max_prev, n_prev);
     pthread_mutex_unlock(&w->mu);
+    if (r) stuck_warning(w, feerate);
     return r;
 }
 
@@ -582,7 +616,8 @@ static int w_can_plan(void *ctx, uint64_t amount, uint64_t feerate, uint64_t *ha
     }
     for (size_t k = 0; k < nt; k++) *have_sat += top[k];
     *n_coins = nt;
-    e = gzt_funding_can_plan(offer, n, amount, policy(feerate), &sel);
+    e = gzt_funding_can_plan_handle(offer, n, amount, policy(feerate),
+                                    gz_fund_handle_required((gz_fund_speedup_t)w->speedup, feerate), &sel);
     r = e == GZT_OK ? 1 : (e == GZT_ERR_FUNDS || e == GZT_ERR_LIMIT || e == GZT_ERR_DUST) ? 0 : -1;
     /* the coins left out of an incomplete list might cover what these do not:
      * "not enough" is not known, so the open answers coins_unknown, with the

@@ -11,7 +11,7 @@ REPO is the source tree, BUILD a configured and built tree of it (for the
 prebuilt key library, imported code and secp256k1).  Every mutant changes one
 thing in one library source file: a comparison, a logical operator, an
 arithmetic operator, an integer constant, a returned error code, a negation,
-or a whole one-line statement removed.  Then the four test programs and the
+or a whole one-line statement removed.  Then the five test programs and the
 tool test are rebuilt against the mutant and run; a mutant that no test
 notices SURVIVES.  Mutants that do not compile are counted apart, not as
 caught.  The named "rule removed" runs at the top are reported first.
@@ -31,6 +31,11 @@ SRC = ["wallet/tx/src/tx.c", "wallet/tx/src/sighash.c", "wallet/tx/src/funding.c
 
 # (name, file, text, replacement): each safety rule removed.
 RULES = [
+    ("prefer-change-off", "funding.c", "return prefer_change && !require_change && (e == GZT_ERR_FUNDS || e == GZT_ERR_LIMIT);",
+     "return 0;"),
+    ("prefer-change-overrides-require", "funding.c",
+     "return prefer_change && !require_change && (e == GZT_ERR_FUNDS || e == GZT_ERR_LIMIT);",
+     "return prefer_change && (e == GZT_ERR_FUNDS || e == GZT_ERR_LIMIT);"),
     ("mainnet-name", "tx.c", 'if (strcmp(name, "mainnet") == 0) return GZT_ERR_MAINNET;', ""),
     ("rate-above-ceiling", "funding.c",
      "if (fee.rate.sat_per_kvb > fee.ceiling.sat_per_kvb) return GZT_ERR_FEE_CEILING;", ""),
@@ -176,7 +181,7 @@ def run(m):
         if c != 0:
             return label, "BUILD ERROR"
         links = []
-        for t in ("test_tx_vectors", "test_tx", "fuzz_tx_parse", "test_tx_faults"):
+        for t in ("test_tx_vectors", "test_tx", "fuzz_tx_parse", "test_tx_faults", "test_tx_funding_port"):
             extra = "-Wl,--wrap=secp256k1_schnorrsig_sign32" if t == "test_tx_faults" else ""
             if t == "fuzz_tx_parse":
                 extra = "%s/objs/fuzz_tx_main.o" % SCRATCH
@@ -187,6 +192,7 @@ def run(m):
         caught = []
         for t, cmd in (("vectors", "./test_tx_vectors"), ("unit", "./test_tx"),
                        ("fuzz", "./fuzz_tx_parse 20000"), ("faults", "./test_tx_faults"),
+                       ("port", "./test_tx_funding_port"),
                        ("tool", "sh %s/wallet/tx/tests/test_tool.sh ./gz-wallet-tx tool" % REPO)):
             r = sh(cmd + " >/dev/null 2>&1", work, 120)
             if r != 0:
@@ -230,7 +236,7 @@ def main():
         libs.append(found)
     LIBS = " ".join(libs) + " -lcrypto"
     os.makedirs(SCRATCH + "/objs")
-    for t in ("test_tx_vectors", "test_tx", "fuzz_tx_parse", "fuzz_tx_main", "test_tx_faults"):
+    for t in ("test_tx_vectors", "test_tx", "fuzz_tx_parse", "fuzz_tx_main", "test_tx_faults", "test_tx_funding_port"):
         if sh("gcc %s -c %s/wallet/tx/tests/%s.c -o objs/%s.o" % (CFLAGS, REPO, t, t), SCRATCH):
             sys.exit("cannot compile " + t)
     if sh("gcc %s -c %s/tools/gz-wallet-tx/main.c -o objs/main.o" % (CFLAGS, REPO), SCRATCH):

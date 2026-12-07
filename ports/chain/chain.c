@@ -497,6 +497,15 @@ gz_chain_result gz_chain_fee_estimates(const gz_chain *c, gz_fee_estimates *out)
   return c->ops->fee_estimates(c->ctx, out);
 }
 
+gz_chain_result gz_chain_mempool_min(const gz_chain *c, uint64_t *sat_per_kvb) {
+  if (!usable(c) || sat_per_kvb == NULL) return GZ_CHAIN_INVALID_ARG;
+  *sat_per_kvb = 0;
+  if (c->ops->mempool_min == NULL) return GZ_CHAIN_UNSUPPORTED;
+  gz_chain_result r = c->ops->mempool_min(c->ctx, sat_per_kvb);
+  if (r != GZ_CHAIN_OK) *sat_per_kvb = 0;
+  return r;
+}
+
 bool gz_chain_describe(const gz_chain *c, gz_chain_info *out) {
   if (out == NULL) return false;
   memset(out, 0, sizeof *out);

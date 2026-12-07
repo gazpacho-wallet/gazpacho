@@ -285,6 +285,76 @@ static void test_can_plan(void)
     agree(many, 100, 150000, GZT_ERR_LIMIT);   /* the sum (200,000) is enough; 64 coins are not */
 }
 
+/* prefer_change (owner decision 17c, item 1; Slice 1.5 P9): change when any
+ * selection can leave it, taking another coin for it, and a funding without
+ * change only when none can; require_change wins over it. The dry run with
+ * the same choice answers what the build does. */
+static void test_prefer_change(void)
+{
+    static gzt_funding f, g, h, k;
+    gzt_funding_request r = request(300000 - 62);
+    gzt_selection sel;
+    uint8_t aux[32], tx[GZT_MAX_TX_BYTES];
+    size_t len;
+    gzt_tx parsed;
+    memset(aux, 1, 32);
+    r.prefer_change = 1;
+    /* three coins: the second is taken for the change, as require_change does */
+    CHECK(gzt_funding_build(ctx, &master, &r, coins, 3, aux, &f) == GZT_OK);
+    CHECK(f.info.selection.n_selected == 2 && f.info.has_change && f.info.change >= 330);
+    CHECK(f.info.change == 300000 + 200000 - (300000 - 62) - f.info.fee);
+    CHECK(gzt_funding_can_plan_handle(coins, 3, 300000 - 62, r.fee, 0, &sel) == GZT_OK && sel.has_change &&
+          sel.n_selected == 2 && sel.fee == f.info.fee);
+    /* one coin: no selection leaves change, so the funding has none, one
+     * output, and pays what is left as its fee (62 sat, under the ceiling) */
+    CHECK(gzt_funding_build(ctx, &master, &r, coins, 1, aux, &g) == GZT_OK);
+    CHECK(g.info.selection.n_selected == 1 && !g.info.has_change && g.info.change == 0 && g.info.fee == 62);
+    CHECK(gzt_funding_unsigned(&g, tx, sizeof tx, &len) == GZT_OK && gzt_tx_parse(tx, len, &parsed) == GZT_OK);
+    CHECK(parsed.n_out == 1 && parsed.out[0].value == 300000 - 62 && memcmp(parsed.out[0].script, factory, 34) == 0);
+    CHECK(gzt_funding_can_plan_handle(coins, 1, 300000 - 62, r.fee, 0, &sel) == GZT_OK && !sel.has_change &&
+          sel.fee == 62);
+    {   /* and it can be signed */
+        static uint8_t out[GZT_MAX_TX_BYTES];
+        size_t n;
+        CHECK(gzt_funding_release(ctx, &master, &g, g.info.txid, aux, out, sizeof out, &n) == GZT_OK);
+    }
+    /* required: one coin is short, in the build and in the dry run */
+    r.require_change = 1;
+    CHECK(gzt_funding_build(ctx, &master, &r, coins, 1, aux, &h) == GZT_ERR_FUNDS);
+    CHECK(gzt_funding_can_plan_handle(coins, 1, 300000 - 62, r.fee, 1, &sel) == GZT_ERR_FUNDS);
+    CHECK(gzt_funding_can_plan(coins, 1, 300000 - 62, r.fee, &sel) == GZT_ERR_FUNDS);
+    /* not preferred, not required: the first selection that pays, without change (as before) */
+    r.require_change = 0;
+    r.prefer_change = 0;
+    CHECK(gzt_funding_build(ctx, &master, &r, coins, 3, aux, &h) == GZT_OK && h.info.selection.n_selected == 1 &&
+          !h.info.has_change);
+    /* preferred, one coin, and what is left above the fee ceiling: refused */
+    r = request(300000 - 2000);   /* 2,000 sat left over; the ceiling pays 111 vB x 1 sat/vB */
+    r.prefer_change = 1;
+    CHECK(gzt_funding_build(ctx, &master, &r, coins, 1, aux, &k) == GZT_OK && k.info.has_change);
+    gzt_funding_wipe(&k);
+    r = request(300000 - 300);    /* 300 left: change would be below dust, the fee above the ceiling */
+    r.prefer_change = 1;
+    CHECK(gzt_funding_build(ctx, &master, &r, coins, 1, aux, &k) == GZT_ERR_FEE_CEILING);
+    CHECK(gzt_funding_can_plan_handle(coins, 1, 300000 - 300, r.fee, 0, &sel) == GZT_ERR_FEE_CEILING);
+    /* no coins is short, not an argument error; no answer slot is an argument error */
+    CHECK(gzt_funding_can_plan_handle(coins, 0, 1000, r.fee, 0, &sel) == GZT_ERR_FUNDS);
+    CHECK(gzt_funding_can_plan_handle(coins, 0, 1000, r.fee, 1, &sel) == GZT_ERR_FUNDS);
+    CHECK(gzt_funding_can_plan_handle(coins, 3, 1000, r.fee, 0, NULL) == GZT_ERR_ARG);
+    /* with the must-spend coin first, change from the next coin */
+    r = request(4000);
+    r.prefer_change = 1;
+    r.must_spend = 1;
+    memcpy(r.must_txid, coins[2].txid, 32);
+    r.must_vout = coins[2].vout;
+    CHECK(gzt_funding_build(ctx, &master, &r, coins, 3, aux, &k) == GZT_OK && k.info.has_change &&
+          k.info.selection.selected[0] == 2);
+    gzt_funding_wipe(&f);
+    gzt_funding_wipe(&g);
+    gzt_funding_wipe(&h);
+    gzt_funding_wipe(&k);
+}
+
 /* P97-3 (review B of PR 97): a funding built before a restart, held again
  * from its unsigned bytes, its spent outputs and their key paths: the same
  * txid, fee and size, and it can be signed and spent back from; a wrong
@@ -436,6 +506,7 @@ int main(void)
     test_must_spend();
     test_spend_back();
     test_require_change();
+    test_prefer_change();
     test_must_reach();
     test_can_plan();
     test_adopt();

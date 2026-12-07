@@ -105,6 +105,12 @@ static gzt_err select_coins(const gzt_coin *coins, size_t n_coins, const uint8_t
     return GZT_ERR_FUNDS;
 }
 
+/* prefer_change: a selection with change failed for want of coins (or of
+   inputs); without change is tried next, unless change is required. */
+static int prefer_retry(gzt_err e, int require_change, int prefer_change) {
+    return prefer_change && !require_change && (e == GZT_ERR_FUNDS || e == GZT_ERR_LIMIT);
+}
+
 gzt_err gzt_select_coins(const gzt_coin *coins, size_t n_coins, const uint8_t *dest,
                          size_t dest_len, uint64_t amount, gzt_fee_policy fee,
                          gzt_selection *out) {
@@ -172,7 +178,10 @@ static gzt_err build(const secp256k1_context *ctx, const gzw_xprv *master,
             if (coins[i].vout == req->must_vout && memcmp(coins[i].txid, req->must_txid, 32) == 0) must = (long)i;
         if (must < 0) return GZT_ERR_ARG;
     }
-    e = select_coins(coins, n_coins, fs, P2TR_LEN, req->amount, req->fee, must, req->require_change, sel);
+    e = select_coins(coins, n_coins, fs, P2TR_LEN, req->amount, req->fee, must,
+                     req->require_change || req->prefer_change, sel);
+    if (prefer_retry(e, req->require_change, req->prefer_change))
+        e = select_coins(coins, n_coins, fs, P2TR_LEN, req->amount, req->fee, must, 0, sel);
     if (e) return e;
 
     f->priv_net = req->net;
@@ -233,14 +242,24 @@ static gzt_err build(const secp256k1_context *ctx, const gzw_xprv *master,
     return GZT_OK;
 }
 
+/* the factory's script is OP_1 <32 bytes>: only its length counts in a dry run */
+static const uint8_t p2tr[P2TR_LEN] = {0x51, 0x20};
+
 gzt_err gzt_funding_can_plan(const gzt_coin *coins, size_t n_coins, uint64_t amount,
                              gzt_fee_policy fee, gzt_selection *out) {
-    /* the factory's script is OP_1 <32 bytes>: only its length counts here */
-    static const uint8_t p2tr[P2TR_LEN] = {0x51, 0x20};
     if (!out) return GZT_ERR_ARG;
     memset(out, 0, sizeof *out);
     if (coins && n_coins == 0) return GZT_ERR_FUNDS; /* no coins: short, not an argument error */
     return select_coins(coins, n_coins, p2tr, P2TR_LEN, amount, fee, -1, 1, out);
+}
+
+gzt_err gzt_funding_can_plan_handle(const gzt_coin *coins, size_t n_coins, uint64_t amount,
+                                    gzt_fee_policy fee, int require_change, gzt_selection *out) {
+    /* first with change, exactly as gzt_funding_can_plan; then, unless change is required
+     * (or there are no coins: short, as there), without */
+    gzt_err e = gzt_funding_can_plan(coins, n_coins, amount, fee, out);
+    if (n_coins > 0 && prefer_retry(e, require_change, 1)) e = select_coins(coins, n_coins, p2tr, P2TR_LEN, amount, fee, -1, 0, out);
+    return e;
 }
 
 gzt_err gzt_funding_build(const secp256k1_context *ctx, const gzw_xprv *master,
