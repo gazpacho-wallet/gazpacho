@@ -1,6 +1,6 @@
 # Member backups
 
-**Proposed. OWNER TO CONFIRM. Nothing here is built yet.** This proposes to resolve [`spec/exit.md`](../../spec/exit.md) CH-20 as its **option C**, which is owner decision P7, still pending. If confirmed, it supersedes one line of [`docs/DESIGN.md`](../DESIGN.md) section 9 ("one copy with the host, one the user can export") and extends CH-19 and [`spec/safety-rule.md`](../../spec/safety-rule.md) R8. Marks: [V] verified, [U] unverified, [I] inference, [P] proposed (see `README.md`).
+**OWNER-APPROVED 2026-12-07. Nothing here is built yet.** The owner approved this backup proposal on 2026-12-07. It resolves [`spec/exit.md`](../../spec/exit.md) CH-20 as its **option C**, which was owner decision P7. `spec/exit.md` CH-20 and `spec/safety-rule.md` R8 on main still say "PENDING OWNER DECISION (P7)"; they are to be brought in line in a later spec change, not edited here. It supersedes one line of [`docs/DESIGN.md`](../DESIGN.md) section 9 ("one copy with the host, one the user can export") and extends CH-19 and [`spec/safety-rule.md`](../../spec/safety-rule.md) R8. Marks: [V] verified, [U] unverified, [I] inference, [P] proposed (see `README.md`).
 
 ## 1. The problem, in plain words
 
@@ -27,9 +27,11 @@ In Phoenix and Core Lightning the peer that keeps the backup is also the channel
 
 So **the host's copy is never the only copy** (safety-rule R8: the wallet "MUST NOT present the host's copy as the member's only backup of the penalty data") [V: `spec/safety-rule.md` R8].
 
-Phoenix accepts that trust in ACINQ; its library says so plainly (§2). Gazpacho's design aims for "Self-custody is only real if a client can recover **without** the LSP" [V: superscalar.win, how-it-works/client-recovery], so it does not accept it above a small amount [P].
+Phoenix accepts that trust in ACINQ; its library says so plainly (§2). Gazpacho's design aims for "Self-custody is only real if a client can recover **without** the LSP" [V: superscalar.win, how-it-works/client-recovery], so it does not accept it above a small amount.
 
-## 4. The proposal (option C of CH-20, in plain words) [P]
+**The trust principle (owner, restated 2026-12-07).** Never trust the host. Each member's wallet, and the watchtower working for it, verify everything themselves. A backup the host returns is checked like any other untrusted input, and counts for nothing on its own.
+
+## 4. The design (option C of CH-20, in plain words; owner-approved 2026-12-07)
 
 1. **The phone keeps the full record.** The member's own journal holds the penalty record for every channel, appended at every update, as CH-19 already requires [V: `spec/exit.md` CH-19].
 2. **The watchtower is the default independent copy.** At every update the member sends the tower one encrypted blob for the newly revoked state (`WATCHTOWER.md` §4). The same tower also stores the member's encrypted backup blob, so a restored wallet can rebuild its record from the tower alone. The tower is offered at joining, and ours is the default.
@@ -64,7 +66,7 @@ A restore is treated as **possibly stale until checked** [V: `spec/exit.md` 6.7 
 
 ## 8. Design decisions raised here
 
-- `[OPTIONS] CH-20 option — penalty check: A; chain re-check: C; owner decision P7 pending — options: A require, B warn, C softened — choice: C, with our tower on by default so the cap rarely binds; fail closed above the cap — revisit if towers prove unreliable (then A), or if the owner prefers A.`
+- `[OPTIONS] CH-20 option — penalty check: A; chain re-check: C — options: A require, B warn, C softened — choice: C, owner-approved 2026-12-07 (decision P7), with our tower on by default so the cap rarely binds; fail closed above the cap — revisit if tower acknowledgement latency hurts payments, or if towers prove unreliable (then A).`
 - `[UNCLEAR] Value of UNPROTECTED_MAX for backups — spec/exit.md uses it for coinless claims (1% of the channel, at most 10,000 sat) — options: same value, a separate smaller value — choice: same value, one number for the person — revisit with CH-OP-4.`
 - `[OPTIONS] Cloud copy default — Bitcoin Design Guide: suits smaller amounts, needs trust in the cloud provider — options: on by default, off by default — choice: off by default, since the tower is already the independent copy and the cloud account is another party — revisit after user testing.`
 - `[DEVIATION] DESIGN.md section 9 "one copy with the host, one the user can export" — choice: four copies, the host's never counting — revisit only with the owner.`

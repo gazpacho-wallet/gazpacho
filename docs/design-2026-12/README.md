@@ -1,6 +1,6 @@
 # Design close-out, December 2026
 
-Written 2026-12-07, from what was learned on 2026-12-06. **Proposed, for review. Nothing here is built yet.** `BACKUPS.md` waits for the owner's confirmation.
+Written 2026-12-07, from what was learned on 2026-12-06. **Proposed, for review. Nothing here is built yet.** `BACKUPS.md` was approved by the owner on 2026-12-07.
 
 These documents close out the design before review. Code will be built from them later. They add to the older plans; they do not edit them. Where they differ from an older plan, the older plan is marked below as superseded or extended, and the older file is left as it was.
 
@@ -10,20 +10,21 @@ These documents close out the design before review. Code will be built from them
 |---|---|---|
 | [ROADMAP.md](ROADMAP.md) | Where the slices stand, what must exist before Slice 2, when laddering lands, and the path to mainnet | Proposed |
 | [WATCHTOWER.md](WATCHTOWER.md) | The key-less watchtower: what it holds, what it can and cannot do | Owner-approved 2026-12-06 (the product decision); the details are proposed |
-| [BACKUPS.md](BACKUPS.md) | Where a member's channel records are copied, and how a restore is treated. Resolves CH-20 as option C | Proposed. **OWNER TO CONFIRM** |
+| [BACKUPS.md](BACKUPS.md) | Where a member's channel records are copied, and how a restore is treated. Resolves CH-20 as option C | **Owner-approved 2026-12-07**; the details are not built |
 | [SIGNING-CEREMONIES.md](SIGNING-CEREMONIES.md) | How signing sessions could need fewer meetings without weakening the nonce rules | Proposed |
 | [LADDERING.md](LADDERING.md) | A review of `MULTI-FACTORY.md` against the designer's posts, and the user experience of moving between factories | Proposed |
 | [SOURCES.md](SOURCES.md) | Which sources count, in which order, and every source read, with its date | Owner-approved order 2026-12-06 |
 
-## What changed on 2026-12-06, and why
+## What changed on 2026-12-06 and 2026-12-07, and why
 
 1. **The owner approved a key-less watchtower as part of the wallet product.** In the owner's view, a place to keep signed transactions in a mempool-watching tower is part of launching a wallet product. It holds only pre-signed transactions and triggers on chain or mempool conditions. We run a public one; others may host their own public towers. A member may run their own always-on node with its own keys; a third party never holds a member's keys. Why: superscalar.win's security model says a client that comes online once a month is safe, but our own spec needs something holding the penalty data to run far more often than that (`spec/exit.md` 4.4, X-4). A tower closes that gap. See `WATCHTOWER.md`.
 2. **The owner set the order of authority for sources.** The designer's own posts and refinements come first. superscalar.win, the upstream repository, soup wallet and other implementations are "good but incomplete". See `SOURCES.md`.
 3. **Laddering was found to be planned already, not missing.** It is core SuperScalar (Delving topic 1143 post 1, topic 1242 post 1) and is planned for Gazpacho 1.1.0 in `docs/MULTI-FACTORY.md` (draft 1, not reviewed) and `docs/DESIGN.md` line 85. An earlier note that day said it was missing; that note had searched only `docs/SLICES.md`. The open question is timing. See `LADDERING.md` and `ROADMAP.md`.
-4. **Member backups got a concrete proposal.** CH-19 and CH-20 of `spec/exit.md` left the owner a choice between option A (require an independent copy), B (warn) and C (a softened rule) as owner decision P7. `BACKUPS.md` proposes option C, built from how other Lightning wallets handle backups. The owner has not confirmed it.
+4. **Member backups got a design, approved by the owner on 2026-12-07.** CH-19 and CH-20 of `spec/exit.md` left the owner a choice between option A (require an independent copy), B (warn) and C (a softened rule) as owner decision P7. `BACKUPS.md` takes option C, built from how other Lightning wallets handle backups. With it the owner restated the trust principle: never trust the host; each member's wallet and the watchtower verify everything.
 5. **The member-side zero-balance gate was named a must-have before Slice 2.** Today's trees (called INTERIM) still give the host the money at the timeout. Every guard on the host's side can be bypassed by a hostile host. So the member's own wallet must refuse any balance on an INTERIM tree. The rule is written (`spec/safety-rule.md` section 12, "The zero-balance gate") but not yet in code. See `ROADMAP.md`.
 6. **Signing ceremonies were checked against BIP 327 and simple taproot channels.** BIP 327 allows sending nonces early, with extra care. The merged simple taproot channel text was read first-hand and turned out to differ from its author's original "100% ephemeral" stance. See `SIGNING-CEREMONIES.md`.
 7. **A figure in `MULTI-FACTORY.md` was traced to the wrong source.** Its "about 30 days active and 3 dying, so about 33 at once" is cited to topic 1143 post 1. The designer's post says "30 such mechanisms" and a "30-day mechanism", and gives a worked example of 7 days active and 2 dying. The 3-day dying period and the 33 factories come from superscalar.win. See `LADDERING.md` section 2.
+8. **Trust and release hygiene are kept apart (owner, 2026-12-07).** Trustlessness is a property of the protocol and the code: members never trust the host, and their wallet and the tower verify. The software supply chain (accounts, reviews, signing, reproducible builds, the audit) is release hygiene before public release and mainnet. It has its own section, `ROADMAP.md` §6, separate from the protocol's trust model.
 
 ## Older documents this set supersedes or extends
 
@@ -36,7 +37,7 @@ No older file is edited. Read the older file together with the row below.
 | [`docs/MULTI-FACTORY.md`](../MULTI-FACTORY.md) | **Extends** (a review of draft 1) | `LADDERING.md` checks it against the designer's posts, corrects the 30 + 3 citation, and adds the user-experience choices and the timing question. Draft 1 stays the plan until it is reviewed |
 | [`docs/AWAY.md`](../AWAY.md) | **Supersedes** its "Acting without the person" table, rows 2 and 3 | The "watcher holding pre-signed responses" row becomes the product's watchtower (`WATCHTOWER.md`). The "watcher holding keys" row becomes: only the member's own always-on node may hold keys; never a third party. The rest of `AWAY.md` stands |
 | [`spec/exit.md`](../../spec/exit.md) CH-19 | **Extends** | `WATCHTOWER.md` and `BACKUPS.md` say where the penalty record's copies live. The record's contents stand |
-| [`spec/exit.md`](../../spec/exit.md) CH-20 | **Proposes to resolve**, as its option C (owner decision P7 still pending) | `BACKUPS.md` |
+| [`spec/exit.md`](../../spec/exit.md) CH-20 | **Resolves**, as its option C (owner decision P7, approved 2026-12-07; the spec text on main still says pending and is to be updated separately) | `BACKUPS.md` |
 | [`spec/exit.md`](../../spec/exit.md) CH-OP-5 | **Proposes to resolve**, as approved by the owner | A tower independent of the host, offered at joining (`WATCHTOWER.md`) |
 | [`spec/signing-round.md`](../../spec/signing-round.md) section 8 and 11 | **Extends** (proposals only) | `SIGNING-CEREMONIES.md`. The rules S1, S2 and "no recreation" stand unchanged |
 

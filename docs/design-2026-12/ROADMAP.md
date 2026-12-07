@@ -35,9 +35,9 @@ Slice 2 is the first slice where a member holds a balance (a payment, `docs/SLIC
 
 A tower that holds pre-signed transactions only and has no keys. See `WATCHTOWER.md`. It must be ready when Slice 2 starts, because a member with a balance needs someone to answer a revoked host state while the app is closed [V: `spec/exit.md` 4.4: something holding the penalty file must run at least every W − B − A − M blocks].
 
-### 2.3 Member backups (proposed; owner to confirm)
+### 2.3 Member backups (owner-approved 2026-12-07)
 
-A copy of the member's penalty record that the host does not choose. See `BACKUPS.md`. Without it, a member who restores from the host's copy can lose a channel to a host that returns an old copy [V: `spec/safety-rule.md` R8; `spec/exit.md` 6.7]. The owner has not yet chosen between CH-20's options (decision P7). `BACKUPS.md` proposes option C.
+A copy of the member's penalty record that the host does not choose. See `BACKUPS.md`. Without it, a member who restores from the host's copy can lose a channel to a host that returns an old copy [V: `spec/safety-rule.md` R8; `spec/exit.md` 6.7]. The owner approved `BACKUPS.md`, CH-20's option C (decision P7), on 2026-12-07, and on the same day approved shipping the watchtower before Slice 2.
 
 ### 2.4 Pre-signed safety actions that run without an unlock
 
@@ -86,7 +86,19 @@ All three are needed. None is done.
 
 Also listed as "before mainnet" in older documents, unchanged here: compact block filters as the default private light mode, and reconsidering a version-3 funding [V: `docs/SLICES.md`, "Chain sources" and "A stuck funding"]; a separate signer process before 1.0.0 [V: `docs/SLICES.md`, "Key exposure, next steps"].
 
-## 6. Design decisions raised here
+## 6. Before release: the software supply chain
+
+This section is **not** part of the protocol's trust model. Trustlessness is a property of the protocol and the code: a member never trusts the host, and the member's wallet and the watchtower verify everything (owner, 2026-12-07). The items below are release hygiene: they protect people from a compromised build or account, not from a dishonest host. They are owed before public release and before mainnet (owner, 2026-12-07).
+
+| Item | What it means | State |
+|---|---|---|
+| Accounts | No single account controls the repository, the upstream import and the build server together; the build server works with an unprivileged identity and the admin account stays offline | Proposed by the coordinator; owner to decide |
+| Reviews | Every merge to main has a required human review | Not yet required |
+| Signing | Release artefacts and tags are signed, by independent signers | A multi-signer quorum is specified in draft PR #40 (release engineering baseline); signer names and custody stay owner decisions [V: the PR's description, 2026-12-07] |
+| Reproducible builds | Anyone can rebuild a release and get the same bytes | Not yet |
+| The audit | An independent audit once design 2 lands (§5), with a date set by the owner | Accepted in principle (owner decision 6); no date |
+
+## 7. Design decisions raised here
 
 - `[CRITICAL] Zero-balance gate before Slice 2 — the designer's original design (t/1143 #1) gives the LSP the timeout; his inversion (t/1143 #26, t/1242 #1) gives it to the clients; our INTERIM trees follow the original — options: (a) code the member-side gate before Slice 2, (b) no channels at all on INTERIM trees until #508 — choice: both: (a) as the defence, (b) in practice — revisit at the #508 re-import, when INTERIM trees go.`
 - `[OPTIONS] Laddering in 1.1.0 or alongside Slice 2 — designer: laddering is core (t/1143 #1, t/1242 #1); MULTI-FACTORY.md: 1.1.0 — options in §3 — choice: none; the owner decides after MULTI-FACTORY.md is reviewed — revisit after that review.`
