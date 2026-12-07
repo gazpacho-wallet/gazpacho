@@ -85,7 +85,8 @@ Out, and where it lives:
 | `W_host` | The host's `to_self_delay` on the member's commitments (`exit.md` H14, open point 37) |
 | `commit_feerate` | The rate, in sat/kvB, at which each commitment pays its own fee (6.2) |
 | `UNPROTECTED_MAX` | 1% of the channel, at most 10,000 sat (`exit.md` 5.8, 7.6, CH-20) |
-| `htlc_min` | The smallest amount for which a payment output is built (`exit.md` CH-25; 4.6) |
+| `htlc_min` | The smallest amount for which a payment output is built (`exit.md` CH-25 (i); 4.6) |
+| `htlc_safe` | The smallest amount whose payment output is protected: both its ladders keep a rung at `htlc_protect_rate` (CH-25 (iii); 4.6) |
 | Counting copy | A host-independent copy of the penalty data that counts for CH-20: a tower that acknowledged, or a folder the person chose (`watchtower.md` 7.2) |
 | Design-2 factory | A factory whose held tree and payouts pass every design-2 check of `exit.md` 3.3 (`safety-rule.md` 12) |
 
@@ -221,8 +222,10 @@ where `anchor` is 330 on the member's commitment and 240 on the host's, and `fee
 ### 4.6 Trimming
 
 - A main output below `dust_limit` = **330 sat** (Bitcoin Core's P2TR dust threshold) is omitted and its value goes to the fee.
-- A payment is trimmed (no output, its amount added to the fee) when its amount is below `htlc_min = 330 + max(F_top(1), F_top(2))`, where F_top is the top rung's fee of its payment-output ladder and of its second-stage ladder (`exit.md` CH-25). So every untrimmed payment gets two complete ladders that each leave at least 330 sat.
-- Both sides compute `htlc_min` from the channel's penalty terms (the ladder's top rate and the rung's size), which are fixed at opening (8.2). It is the same for both directions and both commitments.
+- A payment is trimmed (no output, its amount added to the fee) when its amount is below `htlc_min = 330 + max(F(1, r_min), F(2, r_min))`, where F(k, r) = ⌈r · V(k)⌉, V(1) and V(2) are the virtual sizes of the payment-output penalty and the second-stage penalty, and r_min is the channel's minimum rate, rung 0 of CH-5: about 346 sat at 0.1 sat/vB (`exit.md` CH-25 (i)). So every untrimmed payment gets rung 0 of both ladders.
+- **Shorter ladders for small payments** (CH-25 (ii)): a rung that would leave the member less than 330 sat, or whose fee would exceed half the swept value, is dropped, and CH-17's relative locks are computed over the rungs that remain.
+- A payment output is **protected** when its amount is at least `htlc_safe` (CH-25 (iii)): both its ladders keep a rung at `htlc_protect_rate` (proposed 10 sat/vB, owner to confirm), about 3,000 sat. Between `htlc_min` and `htlc_safe` it is untrimmed but unprotected, and counts toward the budget of 7.3 L6.
+- Both sides compute `htlc_min` and `htlc_safe` from fixed reference rates and the penalties' sizes, never from a value-dependent cut, so they are the same for both directions and both commitments, fixed at opening (8.2).
 
 **Rationale for section 4.** The output scripts are simple taproot channels' wherever the factory allows it, so the HTLC and revocation logic, the scripts and the test vectors are standard and the 2-of-2 leaves give option C its signed HTLC transactions. The departures (15) are the ones the factory needs: TRUC, so the anchors work with one-parent-one-child packages and the free pin of a pre-signed child is impossible; nSequence 1 on the host's commitment, so no pre-signed transaction can sit as the child of an unconfirmed tree transaction (`exit.md` 5.5); the member's output fixed to a receive-chain script, so a restored wallet finds it (CH-16); a member-keyed anchor, because a coinless member's commitment must be confirmable without a stranger taking its child slot (CH-2). Upstream's `to_local` uses the revocation key as internal key with an optional revocation leaf, and pays `to_remote` to a tweaked key path [C: upstream `channel_build_commitment_tx_impl`]; this draft follows the extension instead (departure from CH-23, decision CN-D1).
 
@@ -279,13 +282,15 @@ An HTLC transaction is version 3, pays no fee and spends a version-3 commitment:
 
 ### 6.2 The commitment fee rate
 
-**CN-15.** `commit_feerate` is set by the host and is at least the factory's tree fee rate (`exit.md` 5.1; default 100 sat/kvB, 0.1 sat/vB). It starts at the value in the host's terms and changes only by `update_fee`, which only the host sends (BOLT 2). The member (reader) MUST refuse (fail the channel, 13.3) an `update_fee` below the tree fee rate, above its own ceiling (`exit.md` open point 18), or one that would leave the host's side below CH-14's floor (7.1). The fee never comes from the member's output, whatever the rate.
+**CN-15.** `commit_feerate` is set by the host and is at least the factory's tree fee rate R (term 32; `exit.md` 5.1; default 100 sat/kvB, 0.1 sat/vB). It starts at the value in the host's terms and changes only by `update_fee`, which only the host sends (BOLT 2). The member (reader) MUST refuse (fail the channel, 13.3) an `update_fee` below R, above its own ceiling (`exit.md` open point 18), or one that would leave the host's side below CH-14's floor (7.1). The fee never comes from the member's output, whatever the rate.
+
+**CN-15a. The rate check on every host commitment** (`docs/design-2026-12/EXIT-FEES.md` check C1, option I's mechanism). Before it co-signs a host commitment, the member (reader) MUST check that the commitment's own fee rate (its fee over its own virtual size, without any child) is at least R, and that its anchor is present (4.4); otherwise it does not sign (the update is refused, 7.4). Its own commitment is checked the same way. With R at the market rate, the host's latest commitment is mined once the market falls to R, so it cannot be held in mempools to stall the channel's payout at E at no cost (EXIT-FEES B-28). Which R the host must pay is the owner's choice (EXIT-FEES `[CRITICAL]`); the check works at any R.
 
 **CN-16.** A commitment fee of zero is not used: a commitment that pays the 0.1 sat/vB minimum relays alone on Bitcoin Core 29.1 and later, so in calm conditions neither side needs package relay, which only one public server offers today (`exit.md` 5.8).
 
 ### 6.3 The exit-fees design
 
-The task named a design job's branch `exit-fees`. It does not exist on the remote as of this draft (checked 2026-12-07). This section takes the fee rules of `exit.md` 5 and CH-25 as they stand; when that design lands, 6.1's table is to be checked against it (CN-OP-8).
+The exit-fees design note (`docs/design-2026-12/EXIT-FEES.md` draft 2, merged with pull request #150 on 2026-12-07) asks one thing of this document: the member's rate check on every host commitment it co-signs (its C1), here CN-15a, with CH-14's host floor including that fee (7.1). Its other points (the host pays before E by forcing; P2A payouts and the own-output bump from E; option I's rate R left to the owner; no payout ladder) concern the tree and the payouts and are consistent with 6.1. If the owner sets R above 0.1 sat/vB, `commit_feerate`'s floor rises with it (CN-15).
 
 **Rationale.** The designer puts the burden of unilateral close on the host: "the burden of unilateral close is placed on LSPs" (topic 1242 post 1 [S]); "force the LSP to handle unilateral closes and pay for them" (topic 1143 post 26 [S]); and members "may not have onchain UTXOs with which to pay for unilateral exit" (topic 1143 post 16 [S]). BOLT 3 already makes the opener pay the commitment fee and the anchors [S: groundwork 1.2]; the host is always the opener here. A fixed non-zero rate departs from zero-fee commitments (`zero_fee_commitments`, BOLT 3 "`shared_anchor` Output") and from the designer's 0-fee transactions (topic 1143 post 16 [S] says that of the leaf's state transaction; whether topic 1242 post 1 says it of commitments was not found in the part of the post read first-hand, decision CN-D5).
 
@@ -294,7 +299,7 @@ The task named a design job's branch `exit-fees`. It does not exist on the remot
 ### 7.1 Reserves
 
 - **The member has no reserve.** `channel_reserve_satoshis` toward the member is 0 (topic 1242 post 2 [S]: "The LSP does not impose channel reserves on the client (i.e. 0% reserve on the client side, but non-0 on the LSP side)").
-- **The host's side has a floor** (CH-14): the host (writer) MUST keep `B_h` at or above P(r) + the commitment fee + the anchor + 330·|H| on both commitments, so it never offers a payment, or sends an `update_fee`, that breaks it. The member (reader) treats an offer that breaks it as 7.4 says.
+- **The host's side has a floor** (CH-14, as amended by round 2 of #145): the host (writer) MUST keep `B_h` at or above P(r) + the commitment fee at `commit_feerate` + the anchor + 330·|H| on both commitments, so it never offers a payment, or sends an `update_fee`, that breaks it. The member (reader) refuses an update after which the host's output on either commitment cannot fund those (L10; `watchtower.md` WT-T27).
 
 ### 7.2 The member's balance cap (CH-14)
 
@@ -307,12 +312,13 @@ Before it **commits** an incoming payment (signs a commitment that contains it) 
 | # | Check | Source | Fails how |
 |---|---|---|---|
 | L1 | The factory is a design-2 factory (the zero-balance gate) | 14 | Fail back; never fulfil |
-| L2 | Balance + pending incoming ≤ `channel_sat` | CH-14 | Protocol violation by the host (7.4) |
-| L3 | Number of payment outputs on either commitment ≤ `max_accepted_htlcs` (7.5) | BOLT 2 | Protocol violation |
-| L4 | Value of pending incoming ≤ the member's `max_htlc_value_in_flight` toward the host; default the capacity (CH-OP-4) | BOLT 2 | Protocol violation |
+| L2 | Balance + pending incoming ≤ `channel_sat` | CH-14 | Refuse |
+| L3 | Number of payment outputs on either commitment ≤ `max_accepted_htlcs` (7.5) | BOLT 2 | Refuse |
+| L4 | Value of pending incoming ≤ the member's `max_htlc_value_in_flight` toward the host; default the capacity (CH-OP-4) | BOLT 2 | Refuse |
 | L5 | Until a counting copy has acknowledged a write for this channel, balance + pending incoming ≤ `UNPROTECTED_MAX` | CH-20 (a) | Fail back |
-| L6 | Trimmed incoming payments (below `htlc_min`) total ≤ `UNPROTECTED_MAX`: they cannot be claimed on chain | 4.6; BOLT's dust exposure | Fail back |
-| L7 | A coinless member: incoming payments whose claim needs its own HTLC-success, while the fee estimate for the blocks before their date is above the anchor-only package rate (5.3), count toward `UNPROTECTED_MAX` with L6 and are shown "not protected on chain" | CH-6, CH-25, P-1 | Fail back above the cap |
+| L6 | **One budget for unprotected value**, on each commitment: (a) trimmed pending payments, incoming and outgoing, (b) untrimmed pending payments below `htlc_safe`, and (c) L7's payments, together ≤ `UNPROTECTED_MAX`. The member also MUST NOT send an `update_add_htlc` that would exceed it | CH-25 (iv); BOLT's dust exposure | Refuse |
+| L7 | A coinless member: incoming payments whose claim needs its own HTLC-success, while the fee estimate for the blocks before their date is above the anchor-only package rate (5.3), count toward L6 and are shown "not protected on chain" | CH-6, CH-25, P-1 | Refuse (at commit); fail back (at release, when the estimate has risen since) |
+| L10 | After the update the host's output on both commitments still funds the commitment fee at `commit_feerate`, the anchor and 330 sat per untrimmed payment (7.1) | CH-14 (B-L8); `EXIT-FEES.md` C1 | Refuse |
 | L8 | The expiry rule: `h ≥ tip + (n + 1)·A + (B − 1) + M`, and `tip < payments_stop_at` (INTERIM) or before `host_stop_credit` (design 2); invoices carry `min_final_cltv_expiry_delta` at least `(n + 1)·A + (B − 1) + M` | `exit.md` 4.4, CH-9 | Fail back |
 | L9 | Before release only: no host commitment below the current number unrevoked, and, above `UNPROTECTED_MAX`, every penalty-record entry up to this update acknowledged by a counting copy | CH-12, CH-20 (b) | Wait; fail back if L8's date passes |
 
@@ -321,7 +327,8 @@ The member's outgoing payments are bounded by its balance and by the host's limi
 ### 7.4 Refusing
 
 - **Fail back** means: the payment is committed as BOLT 2 requires, and the member never fulfils it and fails it with `update_fail_htlc` at once. It credits nothing.
-- **A protocol violation by the host** (L2 to L4, an `update_fee` out of bounds, a commitment that does not verify): the member MUST NOT sign a commitment containing it, stops the channel, raises an attention code, and sends `close_request` (CH-21). It MUST NOT fulfil anything after that.
+- **Refuse** means: the member MUST NOT sign a commitment that contains the update. It answers with `update_refused` (the update's id and a reason; a Gazpacho message, CN-OP-1), and the host removes the update from both commitments before its next `commitment_signed`, as upstream's `channel_rollback_htlc` does [C: upstream `channel.h`]. A host that limits itself correctly (CH-14, CH-25 (iv): "the host (writer) MUST NOT offer one") never meets a refusal. This is departure D18 (15).
+- **The channel fails** (13.3) when the host signs or keeps an update the member refused, sends a `commitment_signed` that does not verify, or sends an `update_fee` out of 6.2's bounds. The member raises an attention code, sends `close_request` (CH-21), and MUST NOT fulfil anything after that.
 
 ### 7.5 The number of payment outputs
 
@@ -379,7 +386,7 @@ An update is "irrevocably committed" as BOLT 2: both commitments contain it and 
 ### 9.3 A payment to the member, step by step
 
 1. Host: `update_add_htlc`, then `commitment_signed` for the member's commitment `n_m + 1`, with its partial signature and its signatures on the member's HTLC transactions.
-2. Member: runs L1 to L8 (7.3), rebuilds commitment `n_m + 1` and its HTLC transactions, verifies everything, signs the anchor-only children (4.4, 5.3), journals the batch (9.4 S2), then sends `revoke_and_ack` for `n_m` with its next verification nonce, and `commitment_signed` for the host's commitment `n_h + 1` with its signatures on the host's HTLC transactions, journaling their txids first (9.4 S1).
+2. Member: runs L1 to L8 and L10 (7.3), rebuilds commitment `n_m + 1` and its HTLC transactions, verifies everything, signs the anchor-only children (4.4, 5.3), journals the batch (9.4 S2), then sends `revoke_and_ack` for `n_m` with its next verification nonce, and `commitment_signed` for the host's commitment `n_h + 1` with its signatures on the host's HTLC transactions, journaling their txids first (9.4 S1).
 3. Host: `revoke_and_ack` for `n_h`.
 4. Member: checks the secret, appends it to the penalty record, signs the ladders, writes the penalty-file entry, journals the tower blobs, all in one batch (9.4 S3); sends the blobs (11).
 5. Member: once L9 holds, sends `update_fulfill_htlc` (9.4 S4) and the removal runs as another round of steps 1 to 4 in the other direction.
@@ -449,7 +456,7 @@ The update counts for L9 (CH-20 (b)) when one counting copy has acknowledged bot
 
 ### 11.2 `state_blob_size`
 
-The size of the largest state the channel allows: the header, one `to_local` ladder, and two ladders for each of the at most 24 payment outputs (7.5), each of R rungs, rounded up to a multiple of 1,024 bytes (`watchtower.md` 2.2). Each record has 5 bytes of kind and length; the header body is 7 bytes; a ladder's body is 38 bytes before its rungs, and each rung adds 4 bytes of length. With `V_0` the size of a `to_local` rung (its witness holds the revoke leaf and a 65-byte control block, about 297 bytes) and `V_1` that of a key-path rung (about 162 bytes):
+The size of the largest state the channel allows: the header, one `to_local` ladder, and two ladders for each of the at most 24 payment outputs (7.5), each of at most R rungs (small payments have fewer, 4.6), rounded up to a multiple of 1,024 bytes (`watchtower.md` 2.2). Each record has 5 bytes of kind and length; the header body is 7 bytes; a ladder's body is 38 bytes before its rungs, and each rung adds 4 bytes of length. With `V_0` the size of a `to_local` rung (its witness holds the revoke leaf and a 65-byte control block, about 297 bytes) and `V_1` that of a key-path rung (about 162 bytes):
 
 ```
 state_blob_size = 1,024 · ⌈(12 + (43 + R·(4 + V_0)) + 48·(43 + R·(4 + V_1))) / 1,024⌉
@@ -522,7 +529,7 @@ Each row is a [DEVIATION] in the tagged form of section 16 where it is new in th
 | D6 | Simple taproot channels, anchors | Member's commitment: one member-keyed 330-sat anchor, key path only (no `OP_16 OP_CHECKSEQUENCEVERIFY` leaf), present in every state; host's commitment: a keyless 240-sat P2A; no anchor for the other side | A coinless member's commitment cannot be pinned; the host's is the host's risk | CH-2; `exit.md` P2 |
 | D7 | BOLT 2/3 fee model, `zero_fee_commitments`, and the designer's 0-fee transactions | Commitments pay `commit_feerate` (at least the tree rate), from the host's side; every anchor is host-funded | Relays alone at 0.1 sat/vB on Core 29.1+; the host pays | 6.2; decision CN-D5 |
 | D8 | BOLT 3 / simple taproot channels, HTLC transactions | `SIGHASH_DEFAULT` by both sides (not `SINGLE|ANYONECANPAY`), exactly one per payment output per number, zero fee with a 330-sat broadcaster-keyed anchor; payment output = amount + 330 | Fixed second-stage txids (option C) | CH-24, CH-25; `exit.md` 10.1.2 |
-| D9 | BOLT 3 trimming | Payments trimmed below `htlc_min`, not `dust_limit` plus second-stage fee | Two complete ladders per untrimmed payment | CH-25 |
+| D9 | BOLT 3 trimming | Payments trimmed below `htlc_min` (rung 0 of both penalties plus 330), with shorter ladders for small payments and one `UNPROTECTED_MAX` budget for what no output enforces | Every untrimmed payment has rung 0 of both ladders | CH-25 |
 | D10 | BOLT 3 secrets | The host's per-commitment secrets are random, stored one by one; the member's follow BOLT 3 | CH-OP-3 | CH-OP-3; decision CN-D3 |
 | D11 | BOLT 2 reserves | No reserve on the member; the host's floor is P(r) plus anchors and fee | The designer's 0% client reserve; CH-14 | 7.1 |
 | D12 | BOLT 2 data-loss protection | A restored wallet sends `close_request`, never `channel_reestablish` | CH-21 | CH-21 |
@@ -531,6 +538,7 @@ Each row is a [DEVIATION] in the tagged form of section 16 where it is new in th
 | D15 | Upstream SuperScalar and `exit.md` CH-23's "upstream format" | `to_local` and payment outputs use simple taproot channels' scripts (NUMS internal key and a revoke leaf on `to_local`; 2-of-2 second-stage leaves), not upstream's (revocation key as internal key, single-key claim leaves with CSV) | Option C needs 2-of-2 second-stage leaves; the standard scripts have vectors | Decision CN-D1 |
 | D16 | The designer (topic 1242 post 1: standard Poon-Dryja, "the LSP publishes its latest commitment") | The host holds a commitment the member co-signed in every update (H19), and the member's penalty data goes to a key-less tower | Design 2 needs a host-held state (`exit.md` penalty check 8.2) | H19; CH-20 |
 | D17 | Upstream (random revocation basepoints) | The member's revocation basepoint is derived in its own family (CH-18) | Restore can sign a penalty | CH-18 |
+| D18 | BOLT 2 (an invalid update fails the channel; limits are enforced by failing back) | `update_refused`: the member declines to sign an update that breaks a limit the host should have kept, and the host rolls it back | CH-14 and CH-25 (iv) say "refuse"; failing the channel for a host-side rounding slip would cost every member a close | 7.4; decision CN-D12 |
 
 ## 16. Design decisions
 
@@ -545,7 +553,8 @@ In the project's tagged form: `[TAG] title — position — options — choice a
 - **CN-D7. [OPTIONS] Penalties pay `payout_script`.** — CH-OP-1 recommends it. — (a) `payout_script`; (b) a fresh receive index per revocation. — **(a)**: a restored wallet finds it, no message needed. — Revisit if address reuse across penalties is judged a privacy problem.
 - **CN-D8. [OPTIONS] HTLC signature sighash.** — CH-24 says `SIGHASH_ALL`. — `SIGHASH_ALL` (0x01, 65 bytes) or `SIGHASH_DEFAULT` (0x00, 64 bytes); both commit to the whole transaction. — **`SIGHASH_DEFAULT`**: same coverage, shorter, the BIP 341 default. — Revisit never, unless a tool requires 0x01.
 - **CN-D9. [CRITICAL] Slice 2 is blocked on design 2.** — The zero-balance gate forbids any member balance in an INTERIM factory; every factory the current import builds is INTERIM. — (a) import #508 first; (b) relax the gate for signet. — **(a)**, fail closed; (b) would break owner decision 1. — Revisit when #508 lands.
-- **CN-D10. [UNCLEAR] Exit-fees design missing.** — The brief points to a design job's `exit-fees` branch; none exists. — Wait, or write from `exit.md` 5 and CH-25. — Written from `exit.md`; 6.1 to be checked (CN-OP-8). — Revisit when that branch exists.
+- **CN-D10. [OPTIONS] The exit-fees note's commitment check.** — `EXIT-FEES.md` (merged #150) recommends the member refuse any host commitment whose own rate is below R, and leaves R to the owner. — (a) check against R; (b) no check, accept the B-28 stall. — **(a)**, CN-15a, at whatever R the owner sets; `commit_feerate` ≥ R already. — Revisit with the owner's choice of R.
+- **CN-D12. [DEVIATION] Refusing an update.** — BOLT 2 fails the channel on an invalid update; CH-14 and CH-25 (iv) say the member "refuses". — (a) fail the channel; (b) a Gazpacho `update_refused` and a rollback, failing the channel only if the host persists. — **(b)**: upstream already rolls back refused offers, and a close costs the host a forced exit. Safe either way: nothing refused is ever signed. — Revisit if the rollback adds a state the update protocol cannot recover from (simulator SIM-CH-9).
 - **CN-D11. [UNCLEAR] Unverified script and nonce details.** — The extension changed materially on 2026-10-19 (pull request 1352); the offered-payment leaves and the verification-nonce HMAC tag were not re-read against the final text. — Re-read now, or mark and owe vectors. — Marked [U] and owed as V-CH-13; nothing is built before it. — Revisit at the first review round.
 
 ## 17. Open points
@@ -559,7 +568,7 @@ In the project's tagged form: `[TAG] title — position — options — choice a
 | CN-OP-5 | `close_answer_blocks` | `exit.md`; owner | 144 on signet |
 | CN-OP-6 | The member's own maximum for `W_host` and its minimum W | Owner; `terms.md` | W ≥ 144 signet, ≥ 2,016 mainnet (CH-15); `W_host` ≤ 144 |
 | CN-OP-7 | The penalty ladder's rates and R, which fix `htlc_min` and `state_blob_size` | Owner; `exit.md` CH-5 | CH-5's rates; R = 8 |
-| CN-OP-8 | Check 6.1 against the exit-fees design when it exists | This spec | — |
+| CN-OP-8 | The rate R on the host's commitments (EXIT-FEES `[CRITICAL]`) | Owner | CN-15a works at any R |
 | CN-OP-9 | Which servers accept the HTLC transaction's package (Core 28+) | Chain port | `exit.md` open point 14 |
 | CN-OP-10 | The payment specification: onion, invoices, the host's node | Owner; new spec | Groundwork 2.8 |
 | CN-OP-11 | Every [U] item (CN-D11) re-verified against the extension's final text and vectors | This spec | First review round |
@@ -578,7 +587,7 @@ Each in `tools/spec-vectors.py`, section CH, with expected bytes, txids and amou
 | V-CH-6 | The member's anchor-only child for a commitment and its package rate |
 | V-CH-7 | Penalty ladders for a revoked host commitment with two payments: targets 0, 1 and 2, every rung's lock, fee and output |
 | V-CH-8 | The state blob plaintext and ciphertext for V-CH-7, and a backup blob (`watchtower.md` 2.1, 2.4) |
-| V-CH-9 | `htlc_min` and the host's floor (7.1) at 0.1, 1 and 10 sat/vB |
+| V-CH-9 | `htlc_min`, `htlc_safe`, the dropped rungs of a small payment's ladders, and the host's floor (7.1), at `commit_feerate` 0.1, 1 and 10 sat/vB |
 | V-CH-10 | The member's verification nonce for (O, n) from a fixed seed |
 | V-CH-11 | `state_blob_size` at 12 + 12 payments and R = 8 |
 | V-CH-12 | Restore identification: a host commitment's number found by matching `to_local` from the record |
@@ -604,7 +613,8 @@ Each asserts outcomes: amounts at the right scripts, txids, and who can spend wh
 | SIM-CH-12 | Restore with two towers, one answering "none" for its newest blobs | Merge gives the full record; completeness judged against the guard |
 | SIM-CH-13 | An INTERIM factory: the host offers a payment | Refused; the member's balance stays 0 on every commitment signed |
 | SIM-CH-14 | The gate fails after a balance exists | `gate_failed`; the channel freezes; the member leaves by its held path and receives its balance |
-| SIM-CH-15 | Payments at `htlc_min` − 1 and `htlc_min` | Trimmed and counted toward L6; untrimmed with two complete ladders leaving ≥ 330 sat |
+| SIM-CH-15 | Payments at `htlc_min` − 1, `htlc_min`, `htlc_safe` − 1 and `htlc_safe`, with the budget L6 one sat from full | Trimmed or unprotected ones counted toward L6 and the one that overflows it refused; every rung kept leaves ≥ 330 sat; a revoked state then costs the member at most `UNPROTECTED_MAX` (`watchtower.md` WT-T25, WT-T26) |
+| SIM-CH-18 | A host commitment at own rate R − 1 sat/kvB, at R, and without its anchor | The first and third are refused and not co-signed; R is co-signed (EXIT-FEES C1) |
 | SIM-CH-16 | The host behind on reconnect; the member behind on reconnect | 12.2's actions; no commitment completed by a member proven behind |
 | SIM-CH-17 | Payouts at E with a payment in flight and the channel output unspent | The member receives at least its capacity |
 
