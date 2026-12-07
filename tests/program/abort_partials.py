@@ -215,7 +215,7 @@ def abort_partials(exe, work, rt, name="S9 abort after partials"):
             return
 
         # The ledger (plan 2.9): one funding on chain, spending an input of the old plan; the old one never exists.
-        check(slice1.chain_tx(rt, p1["txid"]) is None,
+        check(not slice1.chain_tx(rt, p1["txid"]),   # {}: the node knows it in neither byte order
               "%s: attempt 1's funding %s never reached the node (mempool or chain)" % (name, p1["txid"]))
         spent = ["%s:%d" % (i["txid"], i["vout"]) for i in tx["vin"]]
         own = [c[0] for c in coins]
