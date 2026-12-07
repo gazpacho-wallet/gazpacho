@@ -2771,6 +2771,19 @@ static void test_end_load(void)
             gz_put_u32(c4, PLAN.node[lf].cltv);
             gz_put_u32(copy + (v.data - copy), PLAN.node[0].cltv + 7u);         /* the root has no channel */
             CHECK(load_recs(q, 1) == GZ_ERR_CORRUPT);
+            gz_put_u32(copy + (v.data - copy), 0);
+            {                                                                   /* an inner node's own cltv: no channel either */
+                uint16_t in_n = 0;
+                for (uint16_t n = 1; n < PLAN.n_nodes && !in_n; n++)
+                    if (PLAN.node[n].kind != GZ_NODE_LEAF_STATE && PLAN.node[n].cltv != 0) in_n = n;
+                CHECK(in_n != 0);
+                uint8_t *ci = copy + (v.data - copy) + 4u * in_n;
+                CHECK(gz_get_u32(ci) == 0);
+                gz_put_u32(ci, PLAN.node[in_n].cltv);
+                CHECK(load_recs(q, 1) == GZ_ERR_CORRUPT);
+                gz_put_u32(ci, 0);
+            }
+            CHECK(load_recs(q, 1) == GZ_OK && X.plan.node[lf].chan_cltv == PLAN.node[lf].cltv);
         }
     }
 }

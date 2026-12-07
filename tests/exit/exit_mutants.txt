@@ -101,8 +101,8 @@ fee-retire-ignored ## exit_engine.c ## int held = s->fee_refused ? count_fee(x, 
 fee-hold-at-one ## exit_engine.c ## if (h->fee_count < GZ_XE_FEE_HOLD) h->fee_count++; ## h->fee_count = GZ_XE_FEE_HOLD;
 fee-hold-ignored ## exit_engine.c ## if (hold_at(v, kind, n)->fee_count >= GZ_XE_FEE_HOLD) return 0; ## (void)0;
 fee-load-ignored ## exit_engine.c ## if (tp.data[0] && (how == GZ_XE_SWEEP_RETIRED || how == GZ_XE_SWEEP_HELD)) (void)count_fee(x, slot); ## (void)0;
-release-load-count-kept ## exit_engine.c ## h->fee_count = 0;                                        /* released: its count starts again */ ## (void)h;
-release-load-rate-lost ## exit_engine.c ## h->rate = rate;                                          /* and its sweeps pay this rate */ ## (void)rate;
+release-load-count-kept ## exit_engine.c ## h->fee_count = 0;                                    /* released: its count starts again */ ## (void)h;
+release-load-rate-lost ## exit_engine.c ## h->rate = rate;                                      /* and its sweeps pay this rate */ ## (void)rate;
 release-count-kept ## exit_engine.c ## h->fee_count = 0;\n        h->rate = rate;\n    }\n    *refused = 0; ## h->rate = rate;\n    }\n    *refused = 0;
 release-rate-lost ## exit_engine.c ## h->fee_count = 0;\n        h->rate = rate;\n    }\n    *refused = 0; ## h->fee_count = 0;\n    }\n    *refused = 0;
 release-not-held ## exit_engine.c ## if (!h || h->fee_count < GZ_XE_FEE_HOLD) return GZ_OK; ## if (!h) return GZ_OK;
@@ -114,6 +114,6 @@ pv-port-asked ## exit_engine.c ## no_offer = started && x->port_tip_known && x->
 pv-auto-now ## exit_engine.c ## else s0 = ab > tip ? ab : tip; ## else s0 = tip;
 pv-settle-late ## exit_engine.c ## out->w_slot[k] = h + B;                         /* mined at h + 1, B deep at h + B */ ## out->w_slot[k] = h + B + 1u;
 # survivor: pv-settle-late a sweep slot is busy B tips in the walk; the 16 slots fill only when sweeps stay unmined, which the walk assumes they do not (a full table is the engine's host_sweep_no_slot case)
-pv-held-owed ## exit_engine.c ## else if (kind != K_SPARE && owed_below(p, nd->first, kind == K_IN ? nd->count : 1u)) why = GZ_XE_HELD_OWED; ## (void)0;
-pv-held-floor ## exit_engine.c ## else if (h->fee_count >= GZ_XE_FEE_HOLD) why = GZ_XE_HELD_FLOOR; ## (void)0;
+pv-held-owed ## exit_engine.c ## else if (kind != K_SPARE && owed_below(p, nd->first, kind == K_IN ? nd->count : 1u)) why = GZ_XE_HELD_OWED; ## else if (0) why = GZ_XE_HELD_OWED;
+pv-held-floor ## exit_engine.c ## else if (h->fee_count >= GZ_XE_FEE_HOLD) why = GZ_XE_HELD_FLOOR; ## else if (0) why = GZ_XE_HELD_FLOOR;
 planned-unwatched-start ## exit_engine.c ## if (!f->watched || !f->synced) return GZ_OK;                        /* nothing on absence alone */ ## (void)0;
