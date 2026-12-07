@@ -46,7 +46,8 @@ Documents it maps (drafts as of 2026-11-17, on `main` at `9a9d910`):
 | `storage-encryption.md` | 3 | Draft 2 confirmed by round 2 of its review; draft 3 answers round 2 and review B of the code | Gazpacho's encryption at rest. **Not part of the shared protocol** |
 | `local-api.md` | 5, amended 2026-11-17 (pull request #49) | Reviewed once (accept after fixes); fixes confirmed (C1 to C5) | The local web interface's API. **Not part of the shared protocol** |
 | `discovery.md` | 4.1 | Draft 4 confirmed by a third review; draft 4.1's changes not reviewed | Discovery: the feature bit, listing, queries, lobby beacon, overlay links, store nodes and the pool request, anchors, overlay peering (informative), Nostr annex (section 7) |
-| `../docs/research/channel-groundwork.md` | — | — | Groundwork for the channel specification (`channel.md`, not written) |
+| `channel.md` | 1.1 (2026-12-07), builds on #145 and #150 (both merged); built on tentative owner decisions (2026-12-07) | Reviewed once (#152, fix round 1 applied) | The channel inside a leaf: funding output, taproot commitments with option C's HTLC transactions, fees (the host pays), the in-flight caps, the update protocol, revocation and penalties, what the tower gets, reconnection and restore, the zero-balance gate, every departure from BOLT 2, 3, 5 and the designer |
+| `../docs/research/channel-groundwork.md` | — | — | Groundwork for the channel specification (`channel.md`) |
 | `../docs/research/discovery-research.md` | — | — | Research behind `discovery.md` |
 
 Words: **host** is the party that funds and coordinates (the SuperScalar papers say LSP); **member** is a party with a channel in the factory (the papers say client). "Specified" means a draft exists that fixes the bytes. "Reserved" means the numbers are kept and nothing else.
@@ -282,6 +283,16 @@ Kind ranges are in section 10.1. "Acceptance rules" names the checks a receiver 
 | `gazpacho/card` | Was the digest of a signed host card | 5 | `discovery.md` 4 | **Reserved**: the card is withdrawn in draft 2; the tag is never reused |
 | `gazpacho/anchor` | A coin anchor statement | 5 | `discovery.md` 9.1 | Specified |
 | `gazpacho/beacon` | A lobby beacon; also its deduplication id | 5 | `discovery.md` 8.1 | Specified |
+| `gazpacho/tower-session` | A member's session key binding itself to one tower, in `session_open` | tower | `watchtower.md` 3.2 | Specified (draft 1, not reviewed; built on tentative owner decisions of 2026-12-07); no vector yet |
+| `gazpacho/tower-store` | Digest a member's session signature on a stored blob covers | tower | `watchtower.md` 3.2 | Specified (draft 1, not reviewed; built on tentative owner decisions of 2026-12-07); no vector yet |
+| `gazpacho/tower-ack` | Digest a tower's acknowledgement of a stored blob covers | tower | `watchtower.md` 5 | Specified (draft 1, not reviewed; built on tentative owner decisions of 2026-12-07); no vector yet |
+| `gazpacho/tower-status` | Digest a tower's signed liveness status covers | tower | `watchtower.md` 6 | Specified (draft 1, not reviewed; built on tentative owner decisions of 2026-12-07); no vector yet |
+| `gazpacho/tower-check` | Digest a tower's signed answer to a challenged `check` covers | tower | `watchtower.md` 6 | Specified (draft 2, not reviewed; built on tentative owner decisions of 2026-12-07); no vector yet |
+| `gazpacho/tower-query` | Digest a member's session signature on `check` and `tower_status_request` covers | tower | `watchtower.md` 3.2 | Specified (draft 2, not reviewed; built on tentative owner decisions of 2026-12-07); no vector yet |
+| `gazpacho/tower-extend` | Digest a member's session signature on `extend` covers | tower | `watchtower.md` 3.2 | Specified (draft 2, not reviewed; built on tentative owner decisions of 2026-12-07); no vector yet |
+| `gazpacho/tower-delete` | Digest a member's session signature on `delete` covers | tower | `watchtower.md` 3.2 | Specified (draft 2, not reviewed; built on tentative owner decisions of 2026-12-07); no vector yet |
+| `gazpacho/tower-backup-locator` | Locator of a member's backup blob, from its `backup_root` and counter | tower | `watchtower.md` 2.4 | Specified (draft 1, not reviewed; built on tentative owner decisions of 2026-12-07); no vector yet |
+| `gazpacho/tower-backup-key` | Encryption key of a member's backup blob, from its `backup_root` and counter | tower | `watchtower.md` 2.4 | Specified (draft 1, not reviewed; built on tentative owner decisions of 2026-12-07); no vector yet |
 | `gazpacho/test` | A tagged hash in a unit test (`wallet/tests/test_wallet_keys.c`). Never for coins, never on the wire | — | The test that uses it | Reserved (tests only) |
 
 Other fixed strings, which are plain SHA-256 inputs, not tags:

@@ -6607,11 +6607,14 @@ static void test_attention_list_full(void)
  * second lobby's two attempts in its own batch (exposure_archived) and nothing else; the second lobby's join is then
  * taken and the new seat readies, while the third lobby's is still refused (closed_seat_followed); an attempt of the
  * second lobby made after the rejoin, Abandoned, is followed, and refuses a further join once its seat is closed, until
- * it is Dead. (20) As (19), then a start: the archive is read back from the journal and the join is taken. Every item
- * is also checked in the program's GET /status list, built from node 1's own notices. */
+ * it is Dead. (20) As (19), then a start: the archive is read back from the journal and the join is taken. (21) As
+ * (19) with 17 Abandoned attempts of the second lobby, past what one archive names (reviews of #141, round 4: B R4-2,
+ * A R4-N2): the drop archives none of them and saves no exposure_archived, the join stays refused
+ * (closed_seat_followed), the attempts are followed again, and once input 0's spenders are buried they are Dead and
+ * the join is taken. Every item is also checked in the program's GET /status list, built from node 1's own notices. */
 static void test_revived_round_live(void)
 {
-    for (int restart = 0; restart < 21; restart++) {
+    for (int restart = 0; restart < 22; restart++) {
         terms_t t, t2, t3;
         gz_tree_params_t prm;
         gz_tree_conditions_t cond;
@@ -6856,6 +6859,12 @@ static void test_revived_round_live(void)
                     ex_forge(c, xn, GZ_SIGN_ROUND_ABANDONED, 0xe8, 0xf8, (const uint8_t (*)[36])&qin[2], 1);
                     c->sign->exposed[xn].has_scope = 1; memcpy(c->sign->exposed[xn].scope, t3.scope, 32);
                     c->sign->n_exposures = ++xn;
+                    for (int k = 0; restart == 21 && k < (int)GZ_SIGN_ARCHIVE_MAX - 1; k++) {   /* (21): 17 in all */
+                        ex_forge(c, xn, GZ_SIGN_ROUND_ABANDONED, (uint8_t)(0xd0 + k), (uint8_t)(0xb0 + k),
+                                 (const uint8_t (*)[36])&qin[1], 1);
+                        c->sign->exposed[xn].has_scope = 1; memcpy(c->sign->exposed[xn].scope, t2.scope, 32);
+                        c->sign->n_exposures = ++xn;
+                    }
                 }
             }
             att_clear(1, t.scope);
@@ -6985,6 +6994,40 @@ static void test_revived_round_live(void)
                 CHECK(one);                                                              /* one batch */
                 CHECK(gz_fund_scope_dropped(fu, t2.scope));
                 CHECK(pv_agrees(wid, "watch_dropped"));   /* round 5: GET /status, as the program builds it */
+                if (restart == 21) {
+                    /* reviews of #141, round 4 (B R4-2, A R4-N2): 17 Abandoned attempts of the dropped lobby, more than
+                     * one archive names: none archived, nothing saved; the join stays refused; they are followed
+                     * again (fd_exposure_open) until they are Dead, and then the join is taken */
+                    uint8_t oid[32], did[32];
+                    size_t m21, arch = 0, alive = 0, seen = 0;
+                    uint32_t h21 = ack_tip + 1;
+                    memset(oid, 0xe7, 32);
+                    for (size_t b21 = nb8; b21 < N[1].n_batches; b21++)
+                        CHECK(!rv_batch_has(1, (long)b21, GZ_SIGN_REC_EXPOSURE_ARCHIVED));
+                    for (int k = 0; k < (int)GZ_SIGN_ARCHIVE_MAX - 1; k++) {
+                        memset(did, 0xd0 + k, 32);
+                        arch += (size_t)gz_sign_archived(c->sign, did);
+                    }
+                    CHECK(arch == 0 && !gz_sign_archived(c->sign, qid) && !gz_sign_archived(c->sign, oid));
+                    CHECK(gz_sign_lobby_abandoned(c->sign, t2.scope) && slot(1, &t2) == NULL);
+                    m21 = N[1].n_log;
+                    CHECK(member_join(1, &t2) == 409 && said(1, m21, "closed_seat_followed") >= 1 && slot(1, &t2) == NULL);
+                    for (int k = 0; k < 8; k++) ex_tip(h21++);
+                    for (int k = 0; k < (int)GZ_SIGN_ARCHIVE_MAX - 1; k++) seen += (size_t)ex_followed(c, (uint8_t)(0xb0 + k));
+                    CHECK(seen > 0);                                            /* followed again */
+                    for (int k = 0; k < 60 && gz_sign_lobby_abandoned(c->sign, t2.scope); k++) {
+                        ex_spent(qin[0], 0, 0x7b, 3);   /* input 0's spenders buried: Dead, as each is followed */
+                        ex_spent(qin[1], 0, 0x7c, 3);
+                        ex_tip(h21++);
+                    }
+                    for (int k = 0; k < (int)GZ_SIGN_ARCHIVE_MAX - 1; k++) alive += (size_t)ex_followed(c, (uint8_t)(0xb0 + k));
+                    CHECK(!gz_sign_lobby_abandoned(c->sign, t2.scope) && alive == 0 && !ex_followed(c, 0xf7));
+                    m21 = N[1].n_log;
+                    CHECK(member_join(1, &t2) == 200 && said(1, m21, "closed_seat_followed") == 0);
+                    no_errors(3);
+                    w_free(3);
+                    continue;
+                }
                 if (restart == 19 || restart == 20) {
                     /* #141, round 3 (safety-rule.md C7 "Watch budget", exit.md 3.4): the drop archived the second lobby's
                      * Abandoned attempts, held (q) or left memory (0xe7), in its own batch, and no other lobby's */
