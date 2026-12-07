@@ -78,7 +78,9 @@ BOTH_STRINGS = (b"key-scope-open scope=", b"key-join-armed scope=", b"key-scope-
 
 # Any --test-* option name, as it stands in a binary (Slice 1.5 P0): the
 # registry above must hold every one the test build has, so it cannot fall
-# behind the options again.
+# behind the options again. It assumes each name is written out whole, in
+# lower case, as program/options.c does; a name put together at run time
+# ("--test-%s") would not be seen.
 OPTION_NAME = re.compile(rb"--test-[a-z0-9]+(?:-[a-z0-9]+)*")
 
 
@@ -151,18 +153,23 @@ def main():
         leaked = [n.decode() for n in TEST_STRINGS if n in relb]
         check(not leaked, "the release binary holds no test option name, test usage line, test-timer line or "
                           "payload format %s" % leaked)
-        unseen = [n.decode() for n in TEST_STRINGS if n not in tstb]
+        names = option_names(tstb)
+        # An option name is matched whole: --test-sweep is not seen inside --test-sweep-force.
+        unseen = [n.decode() for n in TEST_STRINGS
+                  if (n.decode() not in names if n.startswith(b"--test-") else n not in tstb)]
         check(not unseen, "the check would see them: the test build has each (missing %s)" % unseen)
         # P0: the registry holds every --test-* name the test build has, and
         # the release binary holds none, registered or not.
-        names = option_names(tstb)
         check(len(names) > 40, "the test build's --test-* names are found (%d)" % len(names))
         late = unregistered(tstb, TEST_STRINGS)
         check(not late, "TEST_STRINGS lists every --test-* name of the test build (missing %s)" % late)
         check(not option_names(relb), "the release binary holds no --test-* name at all %s" % option_names(relb))
-        # The check would see a name left out: drop each in turn from the registry.
-        blind = [n for n in names if n not in unregistered(tstb, tuple(s for s in TEST_STRINGS if s != n.encode()))]
-        check(not blind, "the check would see each name left out of TEST_STRINGS (not seen %s)" % blind)
+        # The checks would see a new, unlisted name: one written into a copy
+        # of the release binary between other strings, as a compiler keeps it.
+        planted = relb + b"\0usage:  --test-p0-unlisted-name N   a new switch\0"
+        check(unregistered(planted, TEST_STRINGS) == ["--test-p0-unlisted-name"] and
+              option_names(planted) == ["--test-p0-unlisted-name"],
+              "the checks would see an unlisted --test-* name in a binary")
         absent = [n.decode() for n in BOTH_STRINGS if n not in relb or n not in tstb]
         check(not absent, "the key port's command gate is in both builds (missing %s)" % absent)
         # The signer's vectors build, by symbol and by the marker's text, in
