@@ -2591,9 +2591,10 @@ static void test_h11_shared_input_settled(void)
  * the result, the host gives it up, and it is Abandoned at its unfinished deadline (partial signatures out). The
  * node then drops the lobby under the watch budget, which archives it (gz_sign_archive_scope); the host spends
  * input 0 back, which member 2 never learns (an archived attempt is not followed), while members 1 and 3, which
- * still follow attempt 1, see it Dead; the person joins again. In modes 3 and 4 attempt 2 spends input 0 again, so
- * input 0 was not spent back: members 1 and 3 keep attempt 1 Complete (reviews of #141, round 4, B R4-3). Then
- * attempt 2 of the lobby reaches member 2:
+ * still follow attempt 1, see it Dead; the person joins again. In modes 1 to 4 attempt 2 spends input 0 again (in
+ * 1 and 2 as attempt 1's own funding transaction), so input 0 was not spent back: members 1 and 3 keep attempt 1
+ * Complete (reviews of #141, round 4, B R4-3; review B of #149, L1), and in modes 1 and 2 they refuse attempt 2
+ * too, reason 6 (H11_SAME_TX, attempt 1 not archived for them). Then attempt 2 of the lobby reaches member 2:
  *  (0) on a new input 0 (inputs of its own, none of attempt 1's): signed, no abort, nonces and partial signatures
  *      sent (before: refused, reason 6, at every later attempt, for good);
  *  (1) on the other output of attempt 1's funding transaction: still refused, reason 6 (H11_SAME_TX), no nonce;
@@ -2632,9 +2633,10 @@ static void test_h11_archived(void)
         CHECK(o && o->ever_partial && o->state == GZ_SIGN_ROUND_ABANDONED);
         if (!o) { h_free(&h); continue; }
         memcpy(scope, o->def.outer_digest, 32);
-        for (uint32_t g = 1; g <= 3 && mode != 3 && mode != 4; g += 2) {   /* members 1 and 3, which still follow
+        for (uint32_t g = 1; g <= 3 && f2 == WF_FRESH_INPUTS; g += 2) {    /* members 1 and 3, which still follow
                                                                             * attempt 1, see the host's spend-back
-                                                                            * of input 0 buried: Dead */
+                                                                            * of input 0 buried: Dead (only when
+                                                                            * attempt 2 has inputs of its own) */
             gz_action_list_init(&al, as, 8, asb, sizeof asb);
             CHECK(gz_sign_resolve(h.p[g].e, id, GZ_SIGN_END_DEAD, &al) == GZ_OK);
             h_apply(&h, g, &al);
@@ -2668,6 +2670,12 @@ static void test_h11_archived(void)
         if (same_tx) {     /* the archived attempt's funding transaction: refused, reason 6 (H11) */
             CHECK(sent_abort_for(&h, 2, id2) == 6 && h_find(&h, 2, id2) == NULL);
             CHECK(h_count_kind(&h, 2, GZ_SIGN_MSG_NONCES) == nonces);
+            for (uint32_t g = 1; g <= 3; g += 2) {   /* members 1 and 3 still follow attempt 1: also reason 6 */
+                long kg = q_find(&h, 0, g, GZ_SIGN_MSG_PROPOSE);
+                CHECK(kg >= 0);
+                if (kg >= 0) h_deliver(&h, (size_t)kg, 0);
+                CHECK(sent_abort_for(&h, g, id2) == 6 && h_find(&h, g, id2) == NULL);
+            }
         } else if (!archive) {     /* C7 "No attempt after an abandonment": reason 129 (A R4-N1, B R4-3) */
             CHECK(sent_abort_for(&h, 2, id2) == 129 && h_find(&h, 2, id2) == NULL);
             CHECK(h_count_kind(&h, 2, GZ_SIGN_MSG_NONCES) == nonces);
