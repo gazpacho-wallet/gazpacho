@@ -1180,7 +1180,9 @@ The host runs the same engines with the roles exchanged, plus these rules (for `
 
 ## 10. Requirements on other specifications
 
-### 10.1 `channel.md` (not written)
+### 10.1 `channel.md` (draft 1, 2026-12-07)
+
+**`channel.md` draft 1.1 now specifies these rows (built on tentative owner decisions, 2026-12-07; reviewed once, fix round 1 applied).** It proposes three changes here, pending its review: CH-23's "upstream's format" becomes simple taproot channels' scripts with CH-23's three departures kept (`channel.md` CN-D1); open point 33 is closed by a key-path-only `to_remote` (CN-D4); and CH-14's host floor gains the commitment fee at `commit_feerate`, as `EXIT-FEES.md` section 9 asks (`channel.md` 7.1, CN-OP-3). The HTLC signatures follow CH-24 and CH-19 as written (`SIGHASH_ALL`). Until the coordinator accepts them, the rows below stand as written.
 
 CH-1 to CH-10 of draft 2 (section 10.1 there) stand: the member completes its own commitment at any later time while unlocked and never writes a completed one outside the journal (CH-1); a TRUC member commitment with a member-keyed anchor whose child is pre-signed at update time, a 240-sat P2A the fallback (CH-2); the channel's funding output is the leaf's output 0 (CH-3; under design 2 key path only, no timeout leaf); the member's revocation window W for the host's commitments is a channel term (CH-4); penalties as a ladder of fee rates stored at each revocation (CH-5); second-stage claims and coinless members (CH-6); a fully signed first commitment before funding (CH-7); the engine stops at `exit_started` (CH-8); invoices' `min_final_cltv_expiry_delta` (CH-9); anchored families for secrets and commitments (CH-10). New:
 
