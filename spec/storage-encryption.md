@@ -12,6 +12,7 @@ Built on tentative owner decisions (2026-12-07); to be compared with the owner's
 |---|---|
 | A penalty entry holds one ladder per output and one second-stage ladder per payment output, each naming the outpoint it spends (`spec/exit.md` CH-OP-2, option C; `spec/watchtower.md` 2.2) | 8.7.6, B6 |
 | The second-stage loss while locked now arises only after a restore without those ladders | 8.7.5 |
+| Review of #145: the penalty file's `format` becomes 2 (L7); the guard's format 3 with a per-channel `revoked_high` (H1); vector E9 owed for format 3 | 8.7.6, 10.1 |
 
 ## Changes in draft 4 (2026-12-03): the guard's payout high-water mark
 
@@ -701,7 +702,7 @@ The bundle trades this privacy loss and griefing, for anyone holding the person'
 **`watch.gzw`**: `magic` ASCII `GZWATCH1` (8); `format` 1 (1); `chain` (32); `bundle_id` (16); `counter` (`u64`); then `seal(KWB, contents, ad = these 65 bytes)`. Contents: `spec/exit.md` 5.6's TLV stream, B1 to B5 and B7 to B9 (no B6). Nothing else is clear: `leave_by_locked`, `unlock_by` and the next action are read by the watcher from the opened contents and served to the local API (8.6 item 3; review F10; draft 1 of `spec/exit.md` asked for clear copies, which would reveal the member's next exit date to anyone with the folder, while the only reader, the watcher, always holds KB; its draft 2, 10.4 item 3, takes this position). Vectors E12, E13.
 
 **`watch.gzp`, append-only** (`spec/exit.md` 10.4 item 2; review R2-1, R2-4). The bundle would otherwise be rewritten whole at each host revocation, about once per payment, and grow with every penalty. So penalties live in their own file:
-- **Header**, 97 bytes: `magic` ASCII `GZPENALT` (8), `format` 1 (1), `chain` (32), `file_id` (16, random), then `seal(KWP, empty, ad = these 57 bytes)`.
+- **Header**, 97 bytes: `magic` ASCII `GZPENALT` (8), `format` 2 (1; 2026-12-07, per-output ladders; no format-1 file can hold a penalty entry, since no slice before Slice 2 has a channel, so a reader refuses format 1), `chain` (32), `file_id` (16, random), then `seal(KWP, empty, ad = these 57 bytes)`.
 - **Entries** in 5.4's framing, sealed under KWP with associated data `file_id ‖ u64 offset ‖ bytes 0 to 20`: kind 2, a **penalty entry**, with incarnation 0 and sequence its number from 1, with no gap; kind 3, a sync mark, as in the journal. No kind 1.
 - **A penalty entry's payload** is `spec/exit.md` 5.6's penalty entry, one TLV stream per revoked host commitment, whose type 2 is the journal `file_id` (16) and type 4 the `u64` sync-mark offset of the journal batch that recorded the host's revocation, followed by the factory, the revoked commitment's number, the trigger txid, the send-by delta and the penalty ladders: under option C of `spec/exit.md` CH-OP-2 (tentative owner decision 2026-12-07), one ladder per output (`to_local`, each payment output) and one second-stage ladder per payment output, each naming the txid and output index it spends, as `spec/watchtower.md` 2.2's kind-2 record. The journal position is what 6.3 step 3 compares; the sequence number is what rule 7 compares with `penalty_count`.
 - Written by appending and syncing the entry and a sync mark, then raising `penalty_count` (7 step 2). A crash after the sync and before the store write leaves the file one ahead of the count, which is harmless and corrected at the next write; torn tails are cut as in the journal.
@@ -739,11 +740,11 @@ Replaces `journal.md` 8.3's format; its placement and storage duty are unchanged
 | Offset | Field | Size |
 |---|---|---|
 | 0 | `magic`, ASCII `GZGUARDE` | 8 |
-| 8 | `format`, 2 (draft 4; 1 before) | 1 |
+| 8 | `format`, 3 (2026-12-07; 2 in draft 4; 1 before) | 1 |
 | 9 | `chain` | 32 |
 | 41 | `seal(KG, contents, ad = bytes 0..40)` | 24 + n + 16 |
 
-Contents: `counter` (`u64`), `n_epochs` (`u16`), per epoch `epoch` and `highest_index` (`u32`, `u32`), `rounds_started` (`u64`), and, in format 2, `payout_high` (`u32`): the highest payout index ever handed out (`exit.md` 3.4; `journal.md` 8.3), 0 when none. **Reading.** A reader accepts format 1 and format 2 and nothing else. In format 1 the contents end after `rounds_started` and `payout_high` is read as 0; in format 2 they end after `payout_high`; contents of any other length for their format are damaged. A writer always writes format 2, so the first batch with a `guard` record after an upgrade rewrites the file in format 2; on a restore the merged `payout_high` is the larger of the file's and the backup's (`journal.md` 8.3). KG comes from the seed so the guard stays readable across a restore that makes a new key file. Vector E9.
+Contents: `counter` (`u64`), `n_epochs` (`u16`), per epoch `epoch` and `highest_index` (`u32`, `u32`), `rounds_started` (`u64`), and, in format 2, `payout_high` (`u32`): the highest payout index ever handed out (`exit.md` 3.4; `journal.md` 8.3), 0 when none. In format 3 (`safety-rule.md` R6; review of #145 H1) `payout_high` is followed by `n_channels` (`u16`, at most 1,024) and, per channel, `epoch` (`u32`), `channel_index` (`u32`) and `revoked_high` (`u64`), as `journal.md` 8.3 says. **Reading.** A reader accepts formats 1, 2 and 3 and nothing else. In format 1 the contents end after `rounds_started` and `payout_high` is read as 0; in format 2 they end after `payout_high` and no channel is listed; in format 3 they end after the last channel entry; contents of any other length for their format are damaged. A writer always writes format 3, so the first batch with a `guard` record after an upgrade rewrites the file in format 3; on a restore the merged `payout_high` is the larger of the file's and the backup's (`journal.md` 8.3). KG comes from the seed so the guard stays readable across a restore that makes a new key file. Vector E9.
 
 ### 10.2 The mark file
 
