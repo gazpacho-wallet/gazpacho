@@ -327,11 +327,11 @@ The workflow file and its helper, `tools/deep-checks.py`, are taken from the wor
 | `regtest` | 17 min | 1 (10 min) | 14 node tests on Core 29.1 and the T1 tree, none skipped |
 | `sanitizers` | 44 min | 6 + TSan | gcc and clang ASan+UBSan, long tests included |
 | `fuzz`, 60 s per target | 26 min | build + 22 | 4 targets at a time |
-| `msan` | 34 min | OpenSSL + 4 | |
-| `valgrind` | 60 min | 6 | full arguments, and the constant-time checks |
+| `msan` | 19 min | OpenSSL + 5 | OpenSSL built in the run (2 min), each shard checks it against the digest; measured 2026-12-07 |
+| `valgrind` | 60 min | 6 | full arguments, and the constant-time checks; measured before the split into 4 shards and the constant-time job |
 | `mutation`, `select=all` | 4 h 53 min | 68 | 6 shards at a time; the 16 `signing` shards are the long part (31 to 51 min each, up to 2 h when a mutant hangs until the tool's 90-minute limit); 615 survivors, 579 of them operator mutants of the signing engine, which the tool does not triage |
 | `mutation -f tools=signing-rules` | 17 min | lists + 8 | the 141 rules, 7 to 12 min per shard (61 min on the build server with 3 workers) |
-| pull request smoke set | 36 min | | |
+| pull request smoke set | 50 min | lists + `exit` 2 + fuzz 22 + regtest | one job at a time; measured 2026-12-07 |
 
 `select=changed` on a typical branch runs a few shards of the touched tools: minutes for the list tools, about 15 minutes for a `signing` or `signing-rules` shard (most of it the build).
 
