@@ -137,6 +137,7 @@ hold-spare	signer/sweep.c	                e->kind = SG_SW_CSV;    /* a leaf's sp
 hold-c10	signer/sweep.c	    if (held_of(sg, slot->scope)) return GZ_SG_E_SWEEP_TREE;	
 hold-room	signer/sweep.c	    if (!h) return GZ_SG_E_SLOT;	    if (!h) h = &sg->held[0];
 hold-refusal-wipes	signer/sweep.c	        gzw_wipe(h, sizeof *h);               /* a refusal makes it all zero again */\n        return e;	        return e;
+# equivalent hold-refusal-wipes: unreachable; only read_tree's refusal reaches this wipe, read_tree runs only on the signer's own gz_tree_build output (always well formed), and nothing writes the entry before it
 hold-pin	signer/sweep.c	    h->pin = pin;	    h->pin = GZ_SG_SWEEP_NO_PIN;
 hold-pin-range	signer/sweep.c	    if (pin != GZ_SG_SWEEP_NO_PIN && pin >= sg->cfg.sweep_index_cap) return GZ_SG_E_ARG;	
 hold-host-key	signer/sweep.c	    if (memcmp(terms->host_key, s->factory_pub, 33) != 0) return GZ_SG_E_SWEEP_TREE;	

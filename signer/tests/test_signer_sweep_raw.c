@@ -227,6 +227,12 @@ static void test_shape(void)
     ALT = TREE;
     ALT.node[1].parent_vout = (uint8_t)(ALT.node[1].parent_vout + 1);   /* not its parent's output */
     CHECK(r_hold(sg, &sl, &ALT) == GZ_SG_E_ARG);
+    /* moved onto the root's anchor, an output no other node spends: only the
+     * check that the node's input is its parent's named output refuses it */
+    ALT = TREE;
+    ALT.node[1].parent_vout = (uint8_t)(TREE.node[0].n_out - 1u);
+    CHECK(TREE.node[0].out_kind[TREE.node[0].n_out - 1] == GZ_OUT_ANCHOR);
+    CHECK(r_hold(sg, &sl, &ALT) == GZ_SG_E_ARG && sg->held[0].used == 0);
     ALT = TREE;
     ALT.n_nodes = 0;
     CHECK(r_hold(sg, &sl, &ALT) == GZ_SG_E_ARG);
