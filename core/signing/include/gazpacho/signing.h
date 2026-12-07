@@ -717,6 +717,15 @@ gz_status_t gz_sign_archive_scope(gz_sign_t *e, const uint8_t scope[32], gz_acti
 /* 1 if the exposure entry of round `round_id` is archived (gz_sign_archive_scope). */
 int gz_sign_archived(const gz_sign_t *e, const uint8_t round_id[32]);
 
+/* Host: the round under `scope` that is collecting partial signatures (its
+ * current tier's nonce sets are out): in *missing the participants whose
+ * partial signatures for that tier have not come (bit j for participant j),
+ * and in *last_tier 1 if that tier is the round's last (its partial
+ * signatures complete the round). 1 if there is such a round; 0 otherwise (a
+ * member's engine, no round under the scope, or a round in another step).
+ * Reads only. */
+int gz_sign_partials_missing(const gz_sign_t *e, const uint8_t scope[32], uint32_t *missing, int *last_tier);
+
 /* Member: the round's end as the embedding judged it from the chain
  * (safety-rule.md C11, C4(d)): GZ_SIGN_END_LIVE, _DEAD or _ABANDONED, saved as
  * round_ended. Rounds that are Complete, Unfinished or Abandoned only; for a
