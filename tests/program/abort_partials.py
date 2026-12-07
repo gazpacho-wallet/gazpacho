@@ -45,12 +45,15 @@ engine reuses attempt 1's plan and outpoint):
   6. Every later attempt is proposed on attempt 1's outpoint, and every member
      refuses each with C10's rule (GZ_CHK_C10_BUSY: the outpoint carries an
      unresolved round of its own) and reason 6 (messages.md 7.9, "another round
-     touches the same output"), and still once attempt 1 is Abandoned (here
-     --test-unfinished-ms 1000: about a second after the abort, while the host
-     goes on proposing). C10 comes before C7, so reason 11 (another
+     touches the same output"), while attempt 1 is Unfinished. Once it is
+     Abandoned, a member refuses every further attempt of the lobby at the
+     proposal, on any outpoint (signing.c NO_ATTEMPT_AFTER_ABANDONED: the
+     watch budget's reason 129), before the tree checks, so with no
+     sign-refused line; the test reads that only through the journals below.
+     C10 comes before C7, so reason 11 (another
      tree on the outpoint, which the plan names) is not what a member gives
-     while attempt 1 is unresolved, Unfinished or Abandoned: it refuses every
-     tree there, the same one included. Nothing more is signed (each member's
+     while attempt 1 is Unfinished: it refuses every tree there, the same one
+     included. Nothing more is signed (each member's
      journal holds attempt 1's exposure only), nothing is funded or broadcast,
      and the host's wallet made one plan only.
 Every process is checked for no node-error, repair or fatal line.
@@ -294,7 +297,6 @@ def abort_partials(exe, work, rt, name="S9 abort after partials"):
         kill_all(w.procs)
 
 
-REUSE_UNFINISHED_MS = 1000     # --test-unfinished-ms's least value
 C10_BUSY, REASON_BUSY = 24, 6   # GZ_CHK_C10_BUSY (core/tree/include/gazpacho/tree.h); messages.md 7.9 reason 6
 
 
@@ -313,9 +315,9 @@ def reuse_outpoint(exe, work, rt, name="S9 a host that breaks H11"):
         t = slice1.Terms(w.hkey, 900, target=4, minimum=4)
         w.open(h, t)
         names = ("n1", "n2", "n3", "n4")
-        # the shortest unfinished deadline: attempt 1 is Abandoned about a second after the abort, while the
-        # host goes on proposing on its outpoint (about one attempt per ready window, until it blames)
-        ms = {n: w.member(n, "--member-signing", "auto", "--test-unfinished-ms", str(REUSE_UNFINISHED_MS), *tick)
+        # the host proposes on the old outpoint about once per ready window, ten times, then blames: well
+        # within the unfinished deadline, so every refusal here is C10's
+        ms = {n: w.member(n, "--member-signing", "auto", "--test-unfinished-ms", str(UNFINISHED_MS), *tick)
               for n in names}
         check(all(started(m) for m in ms.values()), "%s: four members start" % name)
         for n in names:
@@ -329,25 +331,17 @@ def reuse_outpoint(exe, work, rt, name="S9 a host that breaks H11"):
                      is not None, "%s: the host cancels attempt 1 at its last partial signatures, Retry" % name):
             return
         t_retry = time.time()
-        # 6. Later attempts on the old outpoint: each member refuses each, C10, reason 6. Three each, and one
-        # past attempt 1's shortened unfinished deadline, when it is Abandoned and still unresolved.
-        late_from = t_retry + REUSE_UNFINISHED_MS / 1000 + 2
-        mk = None
+        # 6. Later attempts on the old outpoint, while attempt 1 is Unfinished: each member refuses each, C10,
+        # reason 6; at least three each.
         refused = re.compile(r"sign-refused scope=%s check=(?!%s)(\S+) rule=(\d+) reason=(\d+)" % (t.tag, first))
         end = time.time() + 120
         while time.time() < end and not all(m.count(refused.pattern) >= 3 for m in members):
-            if mk is None and time.time() >= late_from:
-                mk = {n: ms[n].mark() for n in names}   # lines from here on come after attempt 1 is Abandoned
-            time.sleep(0.2)
+            time.sleep(0.5)
         got = {n: [(x.group(2), x.group(3)) for x in (refused.search(l) for l in ms[n].lines) if x] for n in names}
         check(all(len(v) >= 3 and all(r == (str(C10_BUSY), str(REASON_BUSY)) for r in v) for v in got.values()),
               "%s: every member refuses every later attempt on attempt 1's outpoint: C10, reason 6 (%s)" % (name, got))
-        if mk is None:
-            time.sleep(max(0, late_from - time.time()))
-            mk = {n: ms[n].mark() for n in names}
-        late = {n: ms[n].wait_for(refused.pattern, timeout=60, start=mk[n]) for n in names}
-        check(all(x is not None and x.group(2) == str(C10_BUSY) and x.group(3) == str(REASON_BUSY) for x in late.values()),
-              "%s: and still once attempt 1 is Abandoned (unresolved): C10, reason 6" % name)
+        # past attempt 1's unfinished deadline before the members stop, so that their journals show it Abandoned
+        time.sleep(max(0, t_retry + UNFINISHED_MS / 1000 + 5 - time.time()))
         plans = plans_of(h)
         check(len(plans) == 1 and plans[0]["must"] == "none",
               "%s: the host's wallet made one plan only, which later attempts reuse: %s" % (name, plans))
