@@ -15,10 +15,10 @@ Run on 2026-12-07 [M: `program_packages`, Core 29.1.0]:
 | Step | alpha (floor 0.1 sat/vB) | beta (floor 1 sat/vB) | gamma (no endpoint) |
 |---|---|---|---|
 | 1. Probe | present: HTTP 400 at `/txs/package` (Core: "Array must contain between 1 and 25 transactions") | present, same | absent: HTTP 404 at every package path |
-| 2. Zero-fee v3 parent alone | refused: `min relay fee not met, 0 < 123` | refused, same | (not sent) |
+| 2. Zero-fee v3 parent alone (123 vB) | refused: `min relay fee not met, 0 < 13` | refused: `min relay fee not met, 0 < 123` | (not sent) |
 | 3. Parent + anchor-only child, one package | accepted | accepted: 240 sat over 189 vB, 1.27 sat/vB | not sent at all; its coin stays unspent |
 | 3. The same package sent again to both | accepted | accepted | |
-| 4. Host's signed root kickoff alone (17 sat, 167 vB, 0.1 sat/vB) | would be accepted (testmempoolaccept) | refused: `min relay fee not met` | |
+| 4. Host's signed root kickoff alone (17 sat, 167 vB, 0.1 sat/vB) | would be accepted (testmempoolaccept) | refused: `min relay fee not met, 17 < 167` | |
 | 4. Root kickoff + anchor-only child, one package | accepted | accepted: 257 sat over 233 vB, 1.10 sat/vB | |
 
 The test checks outcomes, not just answers. Nothing is in a mempool after the probe or after a refusal. Each mined parent pays its coin back to the coin's own script less exactly 240 sat; the parent's fee is 0 and the child's the whole 240. For the tree step: the root spends the funding output, its anchor is spent by the child and nothing else, every other root output is unspent, no other tree transaction is on chain, and funding 802,811 = root fee 17 + outputs 802,794.
@@ -37,7 +37,7 @@ Run 2026-12-07T01:13Z at tip 334089 [M: `gz-chain package --probe`, and `curl` f
 **Finding: blockstream.info now has a package endpoint on signet.** `docs/CHAIN-SERVERS.md` (checked 2026-11-14) lists none. The no-such-path check answers 404, so its 400 at `/txs/package` is the endpoint's own refusal and not a framework's answer to any body. Both operators of the chain view can now take a package; whether either accepts a zero-fee version-3 parent in one is step 3, not run (below).
 
 What earlier runs already show, without a new coin moved:
-- **TRUC alone at 0.1 sat/vB, on both servers.** The Slice 1 root kickoffs are version 3 with a 240-sat P2A last, 17 sat over 167 vB. They were accepted by both operators (for example `28cdf675…bff6`, block 333805; `8d737b4e…c1f5`, block 333949; `FUNDS.md` 2026-12-05 and 2026-12-06).
+- **TRUC alone at 0.1 sat/vB, on both servers.** The Slice 1 root kickoffs are version 3 with a 240-sat P2A last, 17 sat over 167 vB. `28cdf675…bff6` was accepted by both operators and mined in block 333805 (`FUNDS.md`, 2026-12-05). `8d737b4e…c1f5` was mined in block 333949; for it, `FUNDS.md` does not record which servers accepted it.
 - **P2A spends relay on signet.** Third parties sweep our left-over anchors: signet-4's anchor `8d737b4e…:2` was spent by `63d6f991…4dd5` in block 333950, one block after its kickoff. This does not show which server relayed the spend.
 
 ## The report (plan step 5)

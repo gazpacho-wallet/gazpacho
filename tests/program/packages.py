@@ -268,7 +268,7 @@ def tree_step(g, exe, work, net, alpha, beta):
         kept = all(a.rpc("gettxout", rtxid, i) is not None for i in range(anchor))
         check(kept, "S12 4: every root output but the anchor is unspent")
         check(fee_of(a, rtxid) == root_fee and int(rnd["amount"]) == root_fee + outs
-              and root_fee >= rvs * 0.1 and root_fee < rvs * 0.2 + 2 and fee_of(a, ctxid) == rk.ANCHOR_SAT,
+              and root_fee == (100 * rvs + 999) // 1000 and fee_of(a, ctxid) == rk.ANCHOR_SAT,
               "S12 4: funding %s = root fee %d (0.1 sat/vB of %d vB) + outputs %d; the child's fee is the anchor's 240"
               % (rnd["amount"], root_fee, rvs, outs))
     finally:

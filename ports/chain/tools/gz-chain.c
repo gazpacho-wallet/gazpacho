@@ -89,7 +89,6 @@ static void usage(FILE *to) {
           "and needs --server.\n"
           "\n"
 #endif
-
           "The network defaults to signet. Without --server, the servers listed in\n"
           "docs/CHAIN-SERVERS.md for the network are used, each with its operator named.\n"
           "Addresses must be https, except http for a server on this machine (localhost,\n"

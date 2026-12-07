@@ -123,6 +123,9 @@ if(CURL_FOUND)
   add_test(NAME chain_tool_release_has_no_regtest
     COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/expect-exit.sh 2 "unknown option --test-regtest"
             $<TARGET_FILE:gz-chain> --test-regtest --server http://127.0.0.1:1 tip)
+  # ...and its bytes do not hold the option at all (as release_build.py checks gazpacho).
+  add_test(NAME chain_tool_release_has_no_regtest_bytes
+    COMMAND sh -c "! grep -q -a -- --test-regtest \"$1\"" sh $<TARGET_FILE:gz-chain>)
 
   # The real transport and the tool against servers started on this machine
   # only (127.0.0.1): a hostile HTTP server, HTTPS servers with bad
