@@ -5120,10 +5120,10 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <ul>
 <li><strong>The host must not be able to steal.</strong> 1143/1 and 1242/1: "We must ensure that the LSP cannot steal funds, i.e. it is not sufficient to have one-honest-member security assumption, unless every end-user can be their own single honest member". So every member assumes that <strong>the host and every other member are one adversary</strong>: 1143/16, "the other participants could actually be sockpuppets of <code>L</code>"; 1242/1, "for maximum security for <code>B</code>, it should assume that <code>A</code> is a sockpuppet of the LSP <code>L</code>". SR 2 already takes this adversary.</li>
 <li><strong>The timeout must bind the host, not the member.</strong> 1143/26: "the construction needs a timeout … but does not actually need to have the timeout default to the LSP"; "the LSP <strong><em>must</em></strong> initiate the unilateral exit itself, <em>and</em> pay for the confirmation of those nodes". 1242/1: "we should use the 'inversion of timeout default' technique in actual implementations"; "The LSP is thus obligated to publish <em>and pay for</em> the unilateral exit of the client". Gazpacho's INTERIM trees are the model before the inversion; design 2 is the inversion.</li>
-<li><strong>A coinless member cannot force the latest state without the inversion.</strong> 1242/1: "if the client has no external UTXO at all, and the kickoff transaction is 0-fee with a P2A output … the client has no practical way to force the LSP to begin the exit"; the inversion "covers that weakness of old state poisoning".</li>
-<li><strong>Old backups are a key-leak risk.</strong> 1242/1: "client bugs or attempts to recover from old backups (e.g. automated cloud backups of mobile phone data) may cause the client to reuse <code>R</code>, which can leak a private key". With key handover, "the client must use hardened hierarchical derivation, and must select new keys at each timeout tree".</li>
+<li><strong>A coinless member cannot force the latest state without the inversion.</strong> 1242/1: "if the client has no external UTXO at all, and the kickoff transaction is 0-fee with a P2A output … the client has no practical way to force the LSP to begin the exit"; combining the inversion with old-state poisoning: "the combination of both schemes covers that weakness of old state poisoning".</li>
+<li><strong>Key handover is allowed by the designer, only atomically; old backups are a key-leak risk.</strong> 1242/1 offers two cooperative exits, cooperative signing and "Private key handover", made atomic by a PTLC "pay-for-scalar"; 1143/26 describes assisted exit as "a PTLC-based swap that exchanges the client private key". Gazpacho hands over no key in 1.0.0 (OD Q4; EX 1.1), a recorded departure from the design. 1242/1: "client bugs or attempts to recover from old backups (e.g. automated cloud backups of mobile phone data) may cause the client to reuse <code>R</code>, which can leak a private key". With key handover, "the client must use hardened hierarchical derivation, and must select new keys at each timeout tree".</li>
 <li><strong>A silent member must leave.</strong> 1143/1: a client that misses the last day of the dying period "<strong><em>MUST</em></strong> exit the mechanism, with all the costs implied by the exit". Under the inversion those costs fall on the host.</li>
-<li><strong>No splicing inside the factory.</strong> 1143/16: "it is not safe to use internal splicing inside offchain mechanisms"; a sockpuppet "can trivially invalidate the splice transaction".</li>
+<li><strong>No splicing inside the factory.</strong> 1143/16: "it is not safe to use internal splicing inside offchain mechanisms"; with <code>B</code> a sockpuppet, "the LSP can trivially invalidate the splice transaction".</li>
 <li><strong>Silent on:</strong> watchtowers, chain views and light clients, privacy, reorganisations, device loss, the supply chain, and griefing by members. Rows on those rest on our own reasoning, and say so.</li>
 </ul></div></details>
 <details id="c13-1-keys-used-in-this-document"><summary>1. Keys used in this document</summary><div class="body"><p><strong>Status</strong> (one of four):
@@ -5139,6 +5139,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 - <strong>later</strong>: 1.1.0 or after, or accepted.
 - <strong>—</strong>: DEFENDED; the deadline is to keep the test green.</p>
 <p><strong>Severity</strong> follows the audit (Critical, High, Medium, Low; the stricter rating where reviewers differed). Most High and Critical ratings are latent today: no member holds a balance.</p>
+<p><strong>IDs</strong> are this document's own. The families HO (host), CS (chain servers), OM (other members), DV (device), SC (supply chain) and UP (upstream) are named so they cannot be mistaken for the audit's H, C, O, D, S and U rows; the "Audit" column gives the audit's ID.</p>
 <p><strong>Abbreviations.</strong> E: the end height. INTERIM: today's tree, with a host-only timeout path below the root. HH-n: a case of the hostile-host suite (section 5). EXP-n: an experiment (section 6).</p></div></details>
 <details id="c13-2-threats-by-point-of-view"><summary>2. Threats by point of view</summary><div class="body"><p>Each table: <strong>ID</strong>; <strong>attacker</strong>; <strong>what the attacker gains</strong>; <strong>defence</strong>; <strong>status</strong>; <strong>deadline</strong>; <strong>severity</strong>; <strong>audit row</strong>.</p>
 <h4>2.1 A member with zero sats</h4>
@@ -5165,7 +5166,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>DEFENDED (P6a to P6d tests)</td>
 <td>—</td>
 <td>Low</td>
-<td>H-4</td>
+<td>— (host-side funding faults; H-4 is the host's view)</td>
 </tr>
 <tr>
 <td>Z-2</td>
@@ -5237,10 +5238,20 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>Medium</td>
 <td>G-3</td>
 </tr>
+<tr>
+<td>Z-9</td>
+<td>Host</td>
+<td>P5's host recovery (#144) rests on host-side guards (H15, the owed snapshot) the member cannot check</td>
+<td>EX 9: the member's safety must not depend on them; the member-side gate (Z-4) on the same tree</td>
+<td>PLANNED (with Z-4)</td>
+<td>before Slice 2</td>
+<td>Low now; Critical without Z-4</td>
+<td>G-5</td>
+</tr>
 </tbody>
 </table></div>
 <h4>2.2 A member with a balance</h4>
-<p>The money case. None of these is live today, and every one must be closed before the first balance.</p>
+<p>The money case. None of these is live today. Each row's deadline says when it must be closed; most fall before Slice 2 or before the first balance.</p>
 <div class="tw"><table>
 <thead>
 <tr>
@@ -5281,7 +5292,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>Publishes a revoked channel commitment while the member's device watches</td>
 <td>Penalty ladder pre-signed at revocation (CH-5, CH-17); watcher every W − B − A − M blocks (EX 4.4)</td>
 <td>PLANNED (<code>channel.md</code> unwritten; S17)</td>
-<td>before balances</td>
+<td>before Slice 2</td>
 <td>High</td>
 <td>W-1</td>
 </tr>
@@ -5291,7 +5302,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td><strong>Publishes a revoked commitment while the member is offline longer than the watch interval</strong> (about 20 hours on signet, about 13.8 days on mainnet). "Online once a month" is false without a tower</td>
 <td>A key-less tower holding the pre-signed penalties, two or more, never only the host's</td>
 <td>NOT PLANNED on <code>main</code> (owner approved the tower 2026-12-06; <code>docs/ux/decisions.md</code> 16h and <code>docs/PLAN.md</code> still put towers after 1.2.0)</td>
-<td>before balances</td>
+<td>before Slice 2</td>
 <td><strong>Critical</strong></td>
 <td>W-8, W-1, W-5</td>
 </tr>
@@ -5301,7 +5312,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>Moves an HTLC output to its second stage while the member is locked; the second-stage penalty cannot be pre-signed</td>
 <td>Fixed second-stage txids in <code>channel.md</code> (P3, P6), so every penalty is pre-signed and tower-held; a default in-flight cap</td>
 <td>NOT PLANNED (P3 pending; no slice)</td>
-<td>before balances</td>
+<td>before Slice 2</td>
 <td>High</td>
 <td>L-2, W-2</td>
 </tr>
@@ -5311,7 +5322,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>Cuts or rolls back the penalty file, then the host publishes a newest revoked state</td>
 <td>Detected by the key store's counter (ST 8.7.4); prevented only by a second holder (a tower)</td>
 <td>PLANNED (detection, 1.0.0), NOT PLANNED (prevention)</td>
-<td>before balances</td>
+<td>before Slice 2</td>
 <td>High</td>
 <td>L-3</td>
 </tr>
@@ -5321,7 +5332,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>Waits out a locked member with no watch bundle ("maximum privacy", no OS key store)</td>
 <td>Refuse that setting while a balance exists and no tower has acknowledged</td>
 <td>NOT PLANNED</td>
-<td>before balances</td>
+<td>before Slice 2</td>
 <td>High</td>
 <td>L-4</td>
 </tr>
@@ -5331,7 +5342,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td><strong>Free pin</strong>: broadcasts the next pre-signed level as its parent's only TRUC child</td>
 <td>nSequence = 1 on every design-2 tree transaction and host commitment, checked by the member (OD decision 3; vector X14)</td>
 <td>PLANNED (spec; import still <code>0xFFFFFFFE</code>)</td>
-<td>before balances</td>
+<td>before Slice 2</td>
 <td>High</td>
 <td>F-3</td>
 </tr>
@@ -5369,7 +5380,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>B-12</td>
 <td>Host</td>
 <td><strong>Races the end-date payout</strong>: publishes the next tree transaction or its own commitment at E so the payout above it becomes invalid, hoping the member does not follow</td>
-<td>Every payout down the path is signed at setup (EX 3.1); the member's engine follows the path and claims at least its capacity (EX 11.1 item 2)</td>
+<td>Every payout down the path is signed at setup (EX 3.1); the member's engine follows the path and claims at least its capacity (EX 11.1 items 1 and 2)</td>
 <td>PLANNED (simulator tests, EX 11.1)</td>
 <td>before balances</td>
 <td>Critical if wrong</td>
@@ -5381,7 +5392,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>Returns an old backup: revoked states the member cannot punish, later factories' signed trees missing</td>
 <td>Option C (independent copy, small cap before an ack) approved 2026-12-07 for penalty data; nothing for the held set</td>
 <td>NOT PLANNED on <code>main</code> (P7 still "pending"); NOT PLANNED for the held set</td>
-<td>before balances</td>
+<td>before Slice 2</td>
 <td>High</td>
 <td>X-6, W-6</td>
 </tr>
@@ -5431,7 +5442,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>The member reuses a payout index; payout scripts collide</td>
 <td><code>payout_high</code> in the guard; the allocator and gap scan</td>
 <td>PLANNED (spec; not coded)</td>
-<td>before balances</td>
+<td>before Slice 2</td>
 <td>Medium (High at payouts)</td>
 <td>X-4, X-7</td>
 </tr>
@@ -5463,7 +5474,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>PLANNED (1.1.0, <code>docs/MULTI-FACTORY.md</code>)</td>
 <td>later (B-11 covers 1.0.0)</td>
 <td>Medium</td>
-<td>U-1</td>
+<td>—</td>
 </tr>
 <tr>
 <td>B-22</td>
@@ -5474,6 +5485,56 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>later (1.1.0)</td>
 <td>High in 1.1.0</td>
 <td>Q-1</td>
+</tr>
+<tr>
+<td>B-23</td>
+<td>Host, via a stale backup or a copied or rolled-back device</td>
+<td><strong>The member publishes its own revoked commitment</strong>, and the host takes the whole channel with its penalty</td>
+<td>After a restore, never broadcast a commitment of the member's own (EX 6.7; S20 "no automatic commitment"); only the current journal's latest commitment is ever published</td>
+<td>PLANNED (S20, <code>channel.md</code>)</td>
+<td>before balances</td>
+<td>High</td>
+<td>X-6, X-2, X-5</td>
+</tr>
+<tr>
+<td>B-24</td>
+<td>Host</td>
+<td><strong>Pins the member's penalty</strong>: publishes a revoked commitment, then keeps it or its second stages from confirming in time (a pin on the commitment's anchor, or a second-stage transaction racing the penalty), and sweeps its delayed output after the delay</td>
+<td>The penalty ladder replaces by fee (CH-17) and needs no anchor; an own-output or tower fee coin; deadline-based bumping (EX 5.4)</td>
+<td>UNKNOWN (penalty form pending <code>channel.md</code>; no test)</td>
+<td>before balances</td>
+<td>High</td>
+<td>F-2, L-2</td>
+</tr>
+<tr>
+<td>B-25</td>
+<td>Host</td>
+<td><strong>Payments in flight while the member is locked</strong>: the host forces its commitment and lets an incoming payment the member already released time out (claiming it needs an unlock, EX 6.6 <code>go_on_chain_by</code>)</td>
+<td><code>UNPROTECTED_MAX</code> bounds what is at stake; reminders before <code>go_on_chain_by</code></td>
+<td>PLANNED (cap in Slice 2), NOT PLANNED (test)</td>
+<td>before balances</td>
+<td>Medium</td>
+<td>F-1, SEC-11</td>
+</tr>
+<tr>
+<td>B-26</td>
+<td>Defects in the restore rules</td>
+<td>A restore that signs again with an old key, or loses the held set, in a way nobody independent checked</td>
+<td>An adversarial review outside this operator of SR 9 (R1 to R8), JN 8 and ST 6 and 10 against the code (EXP-2)</td>
+<td>NOT PLANNED</td>
+<td>before Slice 2</td>
+<td>High</td>
+<td>X-1, Q-2</td>
+</tr>
+<tr>
+<td>B-27</td>
+<td>Miners</td>
+<td>The funding reorganised out after burial</td>
+<td>Detection only (EX C-9); mainnet B = 6</td>
+<td>NOT PLANNED (accepted)</td>
+<td>before mainnet (set B)</td>
+<td>Low (mainnet), Medium (signet)</td>
+<td>R-1</td>
 </tr>
 </tbody>
 </table></div>
@@ -5494,7 +5555,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </thead>
 <tbody>
 <tr>
-<td>H-1</td>
+<td>HO-1</td>
 <td>A member</td>
 <td>Spoils rounds anonymously; after partials each retry costs a new funding outpoint</td>
 <td>H2, H11, the retry rule</td>
@@ -5504,7 +5565,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>H-1</td>
 </tr>
 <tr>
-<td>H-2</td>
+<td>HO-2</td>
 <td>A member</td>
 <td>Withholds its acknowledgement</td>
 <td>H1: the host does not fund</td>
@@ -5514,7 +5575,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>H-4</td>
 </tr>
 <tr>
-<td>H-3</td>
+<td>HO-3</td>
 <td>An outsider</td>
 <td>Takes every seat with free fresh keys (SEC-14)</td>
 <td>Limits only (32 seats, 48 connections, 4 per address); invitation-only by default, a per-address-group cap, a coin proof for public lobbies</td>
@@ -5524,7 +5585,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>H-2</td>
 </tr>
 <tr>
-<td>H-4</td>
+<td>HO-4</td>
 <td>An outsider</td>
 <td>Escapes blame with a fresh key (refusal loop, BUG-03)</td>
 <td>Key the skip to transport identity or address group</td>
@@ -5534,37 +5595,37 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>H-3</td>
 </tr>
 <tr>
-<td>H-5</td>
+<td>HO-5</td>
 <td>Silent free seats (sockpuppets of a rival, or griefers)</td>
 <td>Collect the design-2 payout at E and make the host force each out on chain at its own cost</td>
-<td>SR 14.2 asks a deposit; OD rec 7 says free in 1.0; H6</td>
+<td>SR 14 point 2 asks a deposit; OD rec 7 says free in 1.0; H6</td>
 <td>NOT PLANNED, and conflicting</td>
 <td>before mainnet; invitation-only design-2 lobbies before balances</td>
 <td>High (host)</td>
 <td>H-5</td>
 </tr>
 <tr>
-<td>H-6</td>
+<td>HO-6</td>
 <td>A member</td>
 <td>Fills the host's commitment with small HTLCs so it cannot relay (H10)</td>
 <td>HTLC cap in <code>channel.md</code></td>
 <td>PLANNED (Slice 2)</td>
-<td>before balances</td>
+<td>before Slice 2</td>
 <td>High</td>
 <td>H-6</td>
 </tr>
 <tr>
-<td>H-7</td>
+<td>HO-7</td>
 <td>A member</td>
 <td>Publishes an old channel state</td>
 <td>H14 penalty by <code>penalty_send_by</code></td>
 <td>PLANNED (<code>channel.md</code>)</td>
 <td>before balances</td>
 <td>High</td>
-<td>O-2 (EX)</td>
+<td>— (EX 7.5, path O-2)</td>
 </tr>
 <tr>
-<td>H-8</td>
+<td>HO-8</td>
 <td>A member</td>
 <td>Publishes an old state while the host is offline past the shortest revocation window</td>
 <td>A key-less tower for hosts</td>
@@ -5574,7 +5635,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>H-9, W-9</td>
 </tr>
 <tr>
-<td>H-9</td>
+<td>HO-9</td>
 <td>Members or outsiders</td>
 <td>Fill the C7 set or the watch budget with abandoned attempts</td>
 <td>Drop-oldest-Abandoned and reason 129 coded; per-host 6 and total 24 not coded</td>
@@ -5584,7 +5645,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>H-7</td>
 </tr>
 <tr>
-<td>H-10</td>
+<td>HO-10</td>
 <td>Outsiders</td>
 <td>Handshake floods and closing strangers keep a seated member out</td>
 <td>Per-address-group handshake cap</td>
@@ -5594,7 +5655,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>H-8</td>
 </tr>
 <tr>
-<td>H-11</td>
+<td>HO-11</td>
 <td>A member</td>
 <td>Leaves on day one to cost the host fees</td>
 <td>Accepted; under design 2 the host pays (1143/26)</td>
@@ -5604,7 +5665,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>—</td>
 </tr>
 <tr>
-<td>H-12</td>
+<td>HO-12</td>
 <td>Whoever reaches the host's key</td>
 <td>Generic hash-signing hooks reach the host factory key</td>
 <td>As B-19</td>
@@ -5614,7 +5675,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>K-1</td>
 </tr>
 <tr>
-<td>H-13</td>
+<td>HO-13</td>
 <td>Whoever holds the host factory key</td>
 <td>The host key alone guards INTERIM timeout leaves</td>
 <td>Design 2 removes those leaves</td>
@@ -5622,6 +5683,16 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>before balances</td>
 <td>Medium</td>
 <td>K-10</td>
+</tr>
+<tr>
+<td>HO-14</td>
+<td>Miners</td>
+<td>The host's INTERIM sweep made non-final by a reorganisation deeper than B (TDD 79, P5 D24)</td>
+<td>Accepted for Slice 1.5; removed with INTERIM</td>
+<td>NOT PLANNED (accepted)</td>
+<td>later</td>
+<td>Low</td>
+<td>R-4</td>
 </tr>
 </tbody>
 </table></div>
@@ -5647,7 +5718,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>Links a member's updates, factories and address; upload timing shows payment cadence</td>
 <td>Per-factory session keys, Tor for tower traffic, batched or padded uploads; locators as BOLT 13</td>
 <td>NOT PLANNED on <code>main</code> (DD TW-6 only)</td>
-<td>before balances</td>
+<td>before Slice 2</td>
 <td>Medium</td>
 <td>W-3</td>
 </tr>
@@ -5657,7 +5728,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>Drops blobs or refuses registration, so the penalty is never sent</td>
 <td>At least two independent towers plus the device watcher, never only the host's tower</td>
 <td>NOT PLANNED on <code>main</code> (DD TW-3 proposed)</td>
-<td>before balances</td>
+<td>before Slice 2</td>
 <td>Medium (High with one tower)</td>
 <td>W-4, W-5</td>
 </tr>
@@ -5667,7 +5738,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>A write never acknowledged, or a dead tower, looks like protection</td>
 <td>The ack record and per-tower liveness in LA; <code>behind</code> in the strip; a periodic restore drill (fetch and decrypt one blob)</td>
 <td>NOT PLANNED on <code>main</code></td>
-<td>before balances</td>
+<td>before Slice 2</td>
 <td>High</td>
 <td>W-6</td>
 </tr>
@@ -5677,7 +5748,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>Publishes a held tree path or payout early (when its trigger is "certain conditions"), forcing an on-chain exit</td>
 <td>Blobs encrypted to a trigger the tower cannot know early (a breach txid); for tree paths, only payouts valid from E</td>
 <td>UNKNOWN (the trigger set is not specified; EXP-12)</td>
-<td>before balances</td>
+<td>before Slice 2</td>
 <td>Low-Medium (grief)</td>
 <td>—</td>
 </tr>
@@ -5697,7 +5768,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>The operator stops; penalty fees conflict with "P2A on everything a tower might publish"</td>
 <td>Resolve P1, P2 (TDD 133: replacement ladder plus own-output child when unlocked); state the operator model</td>
 <td>NOT PLANNED</td>
-<td>before balances</td>
+<td>before Slice 2</td>
 <td>Medium</td>
 <td>W-7</td>
 </tr>
@@ -5729,7 +5800,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </thead>
 <tbody>
 <tr>
-<td>C-1</td>
+<td>CS-1</td>
 <td>One server</td>
 <td>Hides blocks or freezes the tip so a deadline is acted on late</td>
 <td>Two-operator comparison DEFENDED; the clock floor <code>T_dl</code> (EX 4.6) in spec only</td>
@@ -5739,7 +5810,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>C-1</td>
 </tr>
 <tr>
-<td>C-2</td>
+<td>CS-2</td>
 <td>Colluding operators</td>
 <td>Fake depth: PoW checked only against the network limit</td>
 <td>Header linking DEFENDED; expected-difficulty rule or checkpoints</td>
@@ -5749,17 +5820,17 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>C-2</td>
 </tr>
 <tr>
-<td>C-3</td>
+<td>CS-3</td>
 <td>One party running two "operators"</td>
 <td>Counts burial alone</td>
 <td>Operators counted, not hosts; names default from host names; ship a list of named independent operators</td>
 <td>NOT PLANNED (the default list)</td>
-<td>before balances</td>
-<td>Medium</td>
+<td>before Slice 2</td>
+<td>Medium; High on mainnet</td>
 <td>C-3</td>
 </tr>
 <tr>
-<td>C-4</td>
+<td>CS-4</td>
 <td>All the member's servers</td>
 <td>Full eclipse also swallows the member's broadcasts</td>
 <td>A broadcast-only route independent of the view's servers (lost in the renumbering of open points); the tower's own node as one route</td>
@@ -5769,17 +5840,17 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>C-6</td>
 </tr>
 <tr>
-<td>C-5</td>
+<td>CS-5</td>
 <td>Servers</td>
 <td>False fee rates, so the member underpays</td>
 <td>Test networks: fixed 0.1 sat/vB; mainnet: lowest estimate, refuse a factor-3 disagreement; bump by deadline (EX 5.4)</td>
-<td>DEFENDED (test networks), PLANNED (mainnet)</td>
+<td>PLANNED (fixed rate coded on test networks but untested; mainnet estimate rule)</td>
 <td>before mainnet</td>
 <td>Medium</td>
 <td>F-5</td>
 </tr>
 <tr>
-<td>C-6</td>
+<td>CS-6</td>
 <td>Servers and relay policy</td>
 <td>Refuse a v3 step or a package, or a 0.1 sat/vB step alone (Core before 29.1)</td>
 <td>Package broadcast DEFENDED; per-server v3 check and <code>chain_no_truc_server</code></td>
@@ -5789,7 +5860,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>F-7, C-5</td>
 </tr>
 <tr>
-<td>C-7</td>
+<td>CS-7</td>
 <td>Operators</td>
 <td>Group a factory's members and host by address</td>
 <td>Tor, own node, block-based lookups (1.0.0); the program sets no chain proxy today</td>
@@ -5799,7 +5870,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>P-3</td>
 </tr>
 <tr>
-<td>C-8</td>
+<td>CS-8</td>
 <td>One server</td>
 <td>Tells a restored host its change addresses were unused (reuse)</td>
 <td>The scan over every configured server through the comparing backend</td>
@@ -5809,7 +5880,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>—</td>
 </tr>
 <tr>
-<td>C-9</td>
+<td>CS-9</td>
 <td>Servers disagreeing</td>
 <td>The spender's signature is not checked (BUG-17)</td>
 <td>Check it in the watch engine</td>
@@ -5819,7 +5890,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>C-7</td>
 </tr>
 <tr>
-<td>C-10</td>
+<td>CS-10</td>
 <td>Servers</td>
 <td>The user has no fully self-verifying option</td>
 <td>Own node, compact filters (M5)</td>
@@ -5846,7 +5917,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </thead>
 <tbody>
 <tr>
-<td>O-1</td>
+<td>OM-1</td>
 <td>Other members with the host</td>
 <td>Everything in 2.1 and 2.2</td>
 <td>SR 2's adversary is the host plus all others (the designer's sockpuppet model); MuSig2 n-of-n</td>
@@ -5856,7 +5927,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>O-1</td>
 </tr>
 <tr>
-<td>O-2</td>
+<td>OM-2</td>
 <td>Other members</td>
 <td>Learn who shares their branch</td>
 <td>Fresh per-lobby keys</td>
@@ -5866,9 +5937,9 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>O-2</td>
 </tr>
 <tr>
-<td>O-3</td>
+<td>OM-3</td>
 <td>A sibling</td>
-<td>Exits alone and drags this member's path on chain (all kickoff outputs MUST be consumed, 1143/1)</td>
+<td>Exits alone and drags this member's path on chain ("any outputs of a confirmed kickoff transaction <strong><em>MUST</em></strong> be consumed by a state transaction", 1143/1)</td>
 <td>1.0.0: one member per leaf; under design 2 this member's payout is unchanged</td>
 <td>NOT PLANNED (accepted; simulator assertion owed)</td>
 <td>before balances</td>
@@ -5876,7 +5947,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>—</td>
 </tr>
 <tr>
-<td>O-4</td>
+<td>OM-4</td>
 <td>A sockpuppet sibling (1.1.0 shared leaves)</td>
 <td>Invalidates a splice, or claws back sold liquidity</td>
 <td>No internal splicing (1143/16); chaining, not replacing</td>
@@ -5980,7 +6051,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </thead>
 <tbody>
 <tr>
-<td>D-1</td>
+<td>DV-1</td>
 <td>A thief, device locked, or a copy of the folder</td>
 <td>Keys and balances</td>
 <td>Sealed files, Argon2id at 256 MiB in a helper process</td>
@@ -5990,7 +6061,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>D-1, K-11</td>
 </tr>
 <tr>
-<td>D-2</td>
+<td>DV-2</td>
 <td>A thief, device unlocked</td>
 <td>Co-signs with the host and pays the balance out</td>
 <td>Idle lock (Slice 1.5), one-lobby keys, signer process (1.0.0)</td>
@@ -6000,17 +6071,17 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>K-9</td>
 </tr>
 <tr>
-<td>D-3</td>
+<td>DV-3</td>
 <td>The user's own copy</td>
 <td>Two devices run one key: a second tree on one outpoint, or a reused nonce</td>
 <td>ST OP 7 (ask the host for the newest round and key index seen); a "running elsewhere?" warning</td>
 <td>NOT PLANNED</td>
-<td>before mainnet (warning before balances)</td>
+<td>before balances</td>
 <td>High</td>
 <td>X-2</td>
 </tr>
 <tr>
-<td>D-4</td>
+<td>DV-4</td>
 <td>A VM snapshot or fork of a running program</td>
 <td>A secret nonce used twice reveals the key (1242/1's old-backup warning)</td>
 <td>Say snapshots are unsafe; consider a monotonic counter</td>
@@ -6020,7 +6091,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>X-3</td>
 </tr>
 <tr>
-<td>D-5</td>
+<td>DV-5</td>
 <td>Whoever can write the folder</td>
 <td>Journal cut or rolled back</td>
 <td>The mark file and the guard; a journal behind is a restore under a new epoch</td>
@@ -6030,17 +6101,17 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>D-3</td>
 </tr>
 <tr>
-<td>D-6</td>
+<td>DV-6</td>
 <td>Same</td>
 <td>The whole folder rolled back with the OS key store</td>
 <td>Only R2's random epoch protects</td>
 <td>NOT PLANNED (ST 6.4)</td>
-<td>before mainnet</td>
+<td>before balances</td>
 <td>Medium</td>
 <td>X-5</td>
 </tr>
 <tr>
-<td>D-7</td>
+<td>DV-7</td>
 <td>Same</td>
 <td>A forged <code>restore.gzr</code> or <code>setup.gzp</code></td>
 <td>Sealed and checked (ST 7.4)</td>
@@ -6050,7 +6121,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>X-8</td>
 </tr>
 <tr>
-<td>D-8</td>
+<td>DV-8</td>
 <td>A restored old copy</td>
 <td>Reuses an old key or slot</td>
 <td>Random epoch; keys only in the current epoch; stale key refused (reason 12)</td>
@@ -6060,7 +6131,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>X-4</td>
 </tr>
 <tr>
-<td>D-9</td>
+<td>DV-9</td>
 <td>Another OS user</td>
 <td>Reaches the local API</td>
 <td><code>SO_PEERCRED</code> on Linux; macOS and Windows at their ports</td>
@@ -6070,7 +6141,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>D-4</td>
 </tr>
 <tr>
-<td>D-10</td>
+<td>DV-10</td>
 <td>A squatter page or service worker</td>
 <td>Phishes the passphrase</td>
 <td>Sign-in phrase (LA OP 25); service-worker defence after T14</td>
@@ -6080,7 +6151,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>D-5</td>
 </tr>
 <tr>
-<td>D-11</td>
+<td>DV-11</td>
 <td>Malware as the same user</td>
 <td>Everything</td>
 <td>The OS account is the boundary; the signer process narrows it</td>
@@ -6090,17 +6161,17 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>D-6</td>
 </tr>
 <tr>
-<td>D-12</td>
+<td>DV-12</td>
 <td>Core dumps, ptrace</td>
 <td>Secrets from memory</td>
 <td>Disabled on Linux; nothing on macOS or Windows</td>
 <td>DEFENDED (Linux)</td>
 <td>before mainnet (other OSes)</td>
-<td>Low</td>
+<td>Low; Medium on other OSes</td>
 <td>K-8</td>
 </tr>
 <tr>
-<td>D-13</td>
+<td>DV-13</td>
 <td>Locked device, key store readable</td>
 <td>A thief reads the watch bundle and publishes the member's tree path early</td>
 <td>Cannot publish a revoked state or move value (ST 8.7.5, invariant T)</td>
@@ -6110,7 +6181,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>—</td>
 </tr>
 <tr>
-<td>D-14</td>
+<td>DV-14</td>
 <td>Anyone forging the attempts file</td>
 <td>Locks the wallet for good</td>
 <td>Capped at now + 900 s</td>
@@ -6119,10 +6190,20 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>Low</td>
 <td>D-7</td>
 </tr>
+<tr>
+<td>DV-15</td>
+<td>A bad or all-zero MuSig2 structure reaching libsecp256k1</td>
+<td>Abort of a watcher (denial of service), or a silent wrong value</td>
+<td>The program installs a non-aborting illegal callback; the engine validates first; bad secret nonce refused through the callback (<code>test_bip327.c</code>)</td>
+<td>DEFENDED (secret nonce), NOT PLANNED (all-zero session and cache test, EXP-4)</td>
+<td>before Slice 2</td>
+<td>Low</td>
+<td>Q-4</td>
+</tr>
 </tbody>
 </table></div>
 <h4>2.9 The supply chain</h4>
-<p><strong>The single point of failure (S-1).</strong> One GitHub account is the sole admin of the repository, the author of every commit, the owner of upstream SuperScalar, and holds a token on the build server. <code>main</code> requires CI checks but no approving review and no signed commits; the build server's deny list is client-side only. Whoever controls that account or that server can land code on <code>main</code>, change upstream to match, and pass the import check, which compares against hashes stored in the same repository.</p>
+<p><strong>The single point of failure (SC-1).</strong> One GitHub account is the sole admin of the repository, the author of every commit, the owner of upstream SuperScalar, and holds a token on the build server. <code>main</code> requires CI checks but no approving review and no signed commits; the build server's deny list is client-side only. Whoever controls that account or that server can land code on <code>main</code>, change upstream to match, and pass the import check, which compares against hashes stored in the same repository.</p>
 <div class="tw"><table>
 <thead>
 <tr>
@@ -6138,17 +6219,17 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </thead>
 <tbody>
 <tr>
-<td>S-1</td>
+<td>SC-1</td>
 <td>Whoever takes the account or the build server</td>
 <td>Ships theft code to every user, with matching upstream</td>
 <td>A separate unprivileged identity for the build server (no admin, no <code>workflow</code> scope); admin kept off the server; required approving review by a different human; code-owner review; signed commits; org 2FA</td>
 <td>NOT PLANNED</td>
-<td><strong>before balances</strong> (and before the first public binary)</td>
+<td><strong>before Slice 2</strong> (the branch-rule check, which HH-9 relies on); <strong>before balances</strong> and before the first public binary (the rest)</td>
 <td><strong>Critical</strong></td>
 <td>S-1</td>
 </tr>
 <tr>
-<td>S-2</td>
+<td>SC-2</td>
 <td>Same, or a builder</td>
 <td>A binary that does not match the source</td>
 <td>Reproducible builds (#40) and a second builder on separate infrastructure</td>
@@ -6158,17 +6239,17 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>S-2</td>
 </tr>
 <tr>
-<td>S-3</td>
+<td>SC-3</td>
 <td>Same</td>
 <td>Unsigned or moved tags and releases</td>
 <td>Tag protection, immutable releases, an offline signing key, two signers</td>
 <td>PLANNED (#40)</td>
 <td>before mainnet (before any binary)</td>
-<td>High</td>
+<td>High (Critical at the first binary)</td>
 <td>S-3</td>
 </tr>
 <tr>
-<td>S-4</td>
+<td>SC-4</td>
 <td>Same</td>
 <td>Unsigned commits pass as the maintainer's</td>
 <td>Sign with a key held off this server; require signatures</td>
@@ -6178,7 +6259,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>S-4</td>
 </tr>
 <tr>
-<td>S-5</td>
+<td>SC-5</td>
 <td>Every defect the operator cannot see</td>
 <td>No independent audit</td>
 <td>An outside audit: signer boundary, import, storage crypto, release pipeline, restore rules</td>
@@ -6188,8 +6269,8 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>S-5, X-1</td>
 </tr>
 <tr>
-<td>S-6</td>
-<td>Same as S-1</td>
+<td>SC-6</td>
+<td>Same as SC-1</td>
 <td>The import check trusts its own hash table</td>
 <td>A CI job fetching the pinned upstream commit without credentials and comparing; CODEOWNERS on <code>core/superscalar/</code> and the import tools</td>
 <td>NOT PLANNED</td>
@@ -6198,17 +6279,17 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>S-6, U-5</td>
 </tr>
 <tr>
-<td>S-7</td>
+<td>SC-7</td>
 <td>A dependency</td>
 <td>System OpenSSL and libcurl in a release</td>
 <td>Build from hashed source</td>
 <td>PLANNED (#40 RE3b)</td>
 <td>before mainnet</td>
-<td>Medium</td>
+<td>Medium (High at release)</td>
 <td>S-7</td>
 </tr>
 <tr>
-<td>S-8</td>
+<td>SC-8</td>
 <td>A dependency or action</td>
 <td>Unmonitored advisories; SHA pinning not enforced</td>
 <td>Enable both</td>
@@ -6218,7 +6299,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>S-8</td>
 </tr>
 <tr>
-<td>S-9</td>
+<td>SC-9</td>
 <td>Anyone</td>
 <td>Users cannot check what they install</td>
 <td><code>docs/VERIFY.md</code></td>
@@ -6228,7 +6309,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>S-9</td>
 </tr>
 <tr>
-<td>S-10</td>
+<td>SC-10</td>
 <td>A dependency host</td>
 <td>secp256k1-zkp fetched at configure time by commit only</td>
 <td>A retained archive with a SHA-256, or vendored</td>
@@ -6238,7 +6319,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>S-10</td>
 </tr>
 <tr>
-<td>S-11</td>
+<td>SC-11</td>
 <td>Whoever supplied the server's bitcoind</td>
 <td>Tests pass against a doctored node</td>
 <td>Check it as CI checks its own (guix.sigs)</td>
@@ -6248,12 +6329,12 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>S-11</td>
 </tr>
 <tr>
-<td>S-12</td>
+<td>SC-12</td>
 <td>A pull request</td>
 <td>CI as an attack path</td>
-<td>SHA-pinned actions, read-only tokens, hosted runners, no <code>pull_request_target</code>, no secrets</td>
-<td>DEFENDED</td>
-<td>—</td>
+<td>SHA-pinned actions, read-only tokens, hosted runners, no <code>pull_request_target</code>, no secrets (in place by configuration)</td>
+<td>NOT PLANNED (test: a lint step)</td>
+<td>before balances</td>
 <td>Low</td>
 <td>S-12</td>
 </tr>
@@ -6275,27 +6356,27 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </thead>
 <tbody>
 <tr>
-<td>U-1</td>
+<td>UP-1</td>
 <td>Upstream code adopted carelessly</td>
 <td><strong>Upstream's experimental auto-rotation</strong>: members hand their factory keys to the LSP, which closes the old factory paying every output, balances included, to its own wallet. <strong>It must never be adopted.</strong></td>
-<td>Not imported (<code>lsp.c</code>, <code>client.c</code> absent); no key handover in 1.0.0 (OD Q4, EX 1.1); M4 rotation specified as a co-signed close into the new factory, as the designer has clients "transfer their funds" (1143/1)</td>
-<td>DEFENDED today by absence; NOT PLANNED: the static ban on <code>ladder_*</code> (<code>ladder.c</code> is compiled though unused)</td>
+<td>Not imported (<code>lsp.c</code>, <code>client.c</code> absent); no key handover in 1.0.0 (OD Q4, EX 1.1); M4 rotation specified as a co-signed close into the new factory, with no key handover; the designer has clients "transfer their funds" (1143/1) and allows key handover only with PTLC atomicity (1242/1), while Gazpacho refuses handover in 1.0.0 (OD Q4, a recorded departure)</td>
+<td>NOT PLANNED (the ban and its test; today safe only because the rotation code is not imported, and <code>ladder.c</code> is compiled though unused)</td>
 <td>before Slice 2 (the ban); never (adoption)</td>
 <td>Low today; Critical if adopted</td>
 <td>U-1</td>
 </tr>
 <tr>
-<td>U-2</td>
+<td>UP-2</td>
 <td>Upstream</td>
-<td>Design 2 rests on #508, an open draft with no reviews, by the same account (S-1)</td>
-<td>Finish #508 (payout script, nSequence 1, no kickoff payout), have it reviewed outside this operator, re-import with S-6's check and Gazpacho's own design-2 checks</td>
+<td>Design 2 rests on #508, an open draft with no reviews, by the same account (SC-1)</td>
+<td>Finish #508 (payout script, nSequence 1, no kickoff payout), have it reviewed outside this operator, re-import with SC-6's check and Gazpacho's own design-2 checks</td>
 <td>PLANNED (fix; OD rec 5), NOT PLANNED (independent review)</td>
 <td>before balances</td>
 <td><strong>Critical</strong></td>
 <td>U-3, G-2</td>
 </tr>
 <tr>
-<td>U-3</td>
+<td>UP-3</td>
 <td>Upstream defects</td>
 <td>The eight tree-builder defects of #486</td>
 <td>All eight fixes are in the import</td>
@@ -6305,7 +6386,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>U-2</td>
 </tr>
 <tr>
-<td>U-4</td>
+<td>UP-4</td>
 <td>Upstream code compiled but forbidden</td>
 <td>The nonce pool (SEC-20), <code>ladder.c</code>, signing helpers called by mistake</td>
 <td>Static symbol ban, enforced as <code>--no-growth</code>, not <code>--fail</code>; compile only the needed units</td>
@@ -6316,17 +6397,18 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </tr>
 </tbody>
 </table></div></div></details>
-<details id="c13-3-threats-without-a-test-the-gap-list"><summary>3. Threats without a test (the gap list)</summary><div class="body"><p>A threat whose test does not exist on <code>main</code> is a gap, whatever its status. Section 4 gives each one its test layer. On <code>main</code> at <code>2a46ec7</code> these have <strong>no test at all</strong>:</p>
-<p>Z-4, Z-5, Z-6, Z-8, B-1 to B-22 (every balance threat), H-5 to H-8, H-13, T-1 to T-7, C-1 (<code>T_dl</code>), C-3, C-4, C-5 (mainnet), C-6 (per-server v3), C-7, C-9, C-10, O-3, O-4, N-3, N-4, D-2, D-3, D-4, D-6, D-10, S-1 to S-11 (process controls: their "test" is a CI or settings check, section 4.3), U-1 (the ban), U-2, U-4 (with <code>--fail</code>).</p>
+<details id="c13-3-threats-without-a-test-the-gap-list"><summary>3. Threats without a test (the gap list)</summary><div class="body"><p>A threat is a gap when section 4 gives it no "have": no test on <code>main</code> that covers it, whatever its status. "Related" tests do not count. Derived from the matrix of section 4 on <code>main</code> at <code>2a46ec7</code>:</p>
+<p><strong>No covering test (88 of 108):</strong> Z-2, Z-4, Z-5, Z-6, Z-7, Z-8, Z-9, B-1, B-2, B-3, B-4, B-5, B-6, B-7, B-8, B-9, B-10, B-11, B-12, B-13, B-14, B-15, B-16, B-17, B-18, B-19, B-20, B-21, B-22, B-23, B-24, B-25, B-26, B-27, HO-3, HO-4, HO-5, HO-6, HO-7, HO-8, HO-11, HO-12, HO-13, HO-14, T-1, T-2, T-3, T-4, T-5, T-6, T-7, CS-3, CS-4, CS-5, CS-7, CS-8, CS-9, CS-10, OM-2, OM-3, OM-4, N-2, N-3, N-4, N-5, N-6, DV-2, DV-3, DV-4, DV-6, DV-10, DV-11, DV-13, SC-1, SC-2, SC-3, SC-4, SC-5, SC-6, SC-7, SC-8, SC-9, SC-10, SC-11, SC-12, UP-1, UP-2, UP-4.</p>
+<p><strong>Covered only in part</strong> (a test covers one side; the rest is a gap): Z-1 (outcome asserts (HH-0)); Z-3 (S11 on signet); CS-1 (<code>T_dl</code>); CS-2 (retargeting); CS-6 (the per-server v3 check); HO-9 (the per-host and total counts); HO-10 (the per-address-group cap); DV-9 (macOS and Windows); DV-12 (other OSes); DV-15 (the all-zero session and cache); OM-1 (channels).</p>
 <p>Z-2 and Z-7 have tests on open pull requests only (#123; #135, #136).</p></div></details>
 <details id="c13-4-the-threat-to-test-matrix"><summary>4. The threat-to-test matrix</summary><div class="body"><p>Layers:
-- <strong>SIM</strong>: the deterministic simulator (<code>tests/sim</code>), with invariants checked after every step and independent accounting from the confirmed transactions alone (EX X-I6).
+- <strong>SIM</strong>: the deterministic simulator (<code>tests/sim</code>), with invariants checked after every step and independent accounting from the confirmed transactions alone (the independent accounting EX 11.1 asks for, invariant X-I6).
 - <strong>RT</strong>: regtest with several real program processes (<code>tests/program/*.py</code>, <code>tests/regtest</code>), using <code>GZ_BITCOIN_BIN</code>.
 - <strong>HH</strong>: the hostile-host suite of section 5 (RT with a hostile host).
 - <strong>FI</strong>: fault injection: the test build's <code>--test-*</code> switches, crashes at save points, storage faults.
 - <strong>FZ/MU</strong>: fuzzers (<code>fuzz_*</code>) and the mutant lists (<code>*mutants.txt</code>).
 - <strong>SN</strong>: signet runs (EX 11.2, 11.3), with coins logged and recovered.</p>
-<p>"have" names a test on <code>main</code>; "owe" names a test that must be written. A row with only "owe" entries is a gap (section 3).</p>
+<p>"have" names a test on <code>main</code> that covers the threat; "related" names a test on <code>main</code> that checks something nearby (parsing, a crash case) and does <strong>not</strong> cover it; "owe" names a test that must be written. A row with no "have" is a gap (section 3).</p>
 <h4>4.1 Members</h4>
 <div class="tw"><table>
 <thead>
@@ -6385,7 +6467,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>owe: framing scenario</td>
 <td>—</td>
 <td>—</td>
-<td>have: <code>fuzz_round_msg</code> (parsing only)</td>
+<td>related: <code>fuzz_round_msg</code> (parsing)</td>
 <td>—</td>
 </tr>
 <tr>
@@ -6393,7 +6475,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>—</td>
 <td>owe: #136's B1</td>
 <td>—</td>
-<td>have: <code>tests/exit/exit_mutants.txt</code> (engine only)</td>
+<td>related: <code>tests/exit/exit_mutants.txt</code> (engine only)</td>
 <td>owe: S1 to S3</td>
 </tr>
 <tr>
@@ -6402,7 +6484,15 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>—</td>
 <td>—</td>
 <td>—</td>
-<td>— (documentation)</td>
+<td>— (documentation; checked by review)</td>
+</tr>
+<tr>
+<td>Z-9</td>
+<td>owe: as Z-4 on a P5 recovery tree</td>
+<td>owe: HH-9 on the P5 tree</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
 </tr>
 <tr>
 <td>B-2</td>
@@ -6414,7 +6504,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </tr>
 <tr>
 <td>B-3</td>
-<td>owe: O-1 paths</td>
+<td>owe: EX path O-1</td>
 <td>owe: HH-2</td>
 <td>—</td>
 <td>owe: penalty builder mutants</td>
@@ -6441,7 +6531,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>—</td>
 <td>owe: HH-1b</td>
 <td>owe: penalty file cut</td>
-<td>have: <code>fuzz_sc_counter</code></td>
+<td>related: <code>fuzz_sc_counter</code></td>
 <td>—</td>
 </tr>
 <tr>
@@ -6511,9 +6601,9 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <tr>
 <td>B-16 / B-17</td>
 <td>owe: reorg events</td>
-<td>owe: R2 of the Slice 1.5 plan</td>
-<td>have: <code>test_sim</code> crash cases (not reorgs)</td>
-<td>have: <code>fuzz_chain_watch</code> (parsing)</td>
+<td>owe: R2 of the Slice 1.5 plan; HH-10</td>
+<td>related: <code>test_sim</code> crash cases</td>
+<td>related: <code>fuzz_chain_watch</code> (parsing)</td>
 <td>—</td>
 </tr>
 <tr>
@@ -6525,11 +6615,11 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>owe: S20</td>
 </tr>
 <tr>
-<td>B-19 / H-12</td>
+<td>B-19 / HO-12</td>
 <td>—</td>
 <td>—</td>
 <td>—</td>
-<td>have: boundary check (<code>--no-growth</code>); owe: <code>--fail</code></td>
+<td>related: boundary check (<code>--no-growth</code>); owe: <code>--fail</code></td>
 <td>—</td>
 </tr>
 <tr>
@@ -6550,8 +6640,48 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </tr>
 <tr>
 <td>B-22</td>
-<td>owe: SR 13 old-anchor tests</td>
+<td>owe: SR 13 old-anchor tests (EXP-1)</td>
 <td>—</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>B-23</td>
+<td>owe: restore then breach</td>
+<td>owe: HH-1 (no own commitment)</td>
+<td>owe: <code>--test-restore-from</code> with a later commitment</td>
+<td>—</td>
+<td>owe: S20</td>
+</tr>
+<tr>
+<td>B-24</td>
+<td>—</td>
+<td>owe: HH-2p</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>B-25</td>
+<td>owe: claim near <code>go_on_chain_by</code> while locked</td>
+<td>owe: HH-7f</td>
+<td>—</td>
+<td>—</td>
+<td>owe: S19 locked</td>
+</tr>
+<tr>
+<td>B-26</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+<td>— (EXP-2, an outside review)</td>
+</tr>
+<tr>
+<td>B-27</td>
+<td>owe: funding reorg after burial</td>
+<td>owe: R2 of the Slice 1.5 plan</td>
 <td>—</td>
 <td>—</td>
 <td>—</td>
@@ -6572,7 +6702,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </thead>
 <tbody>
 <tr>
-<td>H-1</td>
+<td>HO-1</td>
 <td>have: <code>test_sim</code></td>
 <td>have: <code>withhold_ack.py</code>, <code>partials_hold.py</code>, <code>refusals.py</code></td>
 <td>have: P6f, <code>--test-drop-kind</code></td>
@@ -6580,7 +6710,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>owe: S10</td>
 </tr>
 <tr>
-<td>H-2</td>
+<td>HO-2</td>
 <td>—</td>
 <td>have: <code>withhold_ack.py</code></td>
 <td>have: P6f</td>
@@ -6588,15 +6718,15 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>owe: S10</td>
 </tr>
 <tr>
-<td>H-3 / H-4</td>
+<td>HO-3 / HO-4</td>
 <td>—</td>
 <td>owe: hostile-member flood</td>
 <td>owe: <code>--test-seat-flood</code> (member side)</td>
-<td>have: <code>fuzz_lobby</code></td>
+<td>related: <code>fuzz_lobby</code></td>
 <td>—</td>
 </tr>
 <tr>
-<td>H-5</td>
+<td>HO-5</td>
 <td>owe: silent free seats at E, host's cost</td>
 <td>owe: HH-8 (host's side)</td>
 <td>—</td>
@@ -6604,7 +6734,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>—</td>
 </tr>
 <tr>
-<td>H-6 / H-7</td>
+<td>HO-6 / HO-7</td>
 <td>owe: with <code>channel.md</code></td>
 <td>owe</td>
 <td>—</td>
@@ -6612,7 +6742,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>owe: S18</td>
 </tr>
 <tr>
-<td>H-8</td>
+<td>HO-8</td>
 <td>owe: host offline model</td>
 <td>owe: HH-2 reversed</td>
 <td>—</td>
@@ -6620,7 +6750,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>—</td>
 </tr>
 <tr>
-<td>H-9</td>
+<td>HO-9</td>
 <td>—</td>
 <td>—</td>
 <td>—</td>
@@ -6628,7 +6758,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>—</td>
 </tr>
 <tr>
-<td>H-10</td>
+<td>HO-10</td>
 <td>—</td>
 <td>have: <code>queue_peers.py</code>, <code>slow_peers.py</code> (partly)</td>
 <td>—</td>
@@ -6636,7 +6766,15 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>—</td>
 </tr>
 <tr>
-<td>H-13</td>
+<td>HO-11</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+<td>— (accepted)</td>
+</tr>
+<tr>
+<td>HO-13</td>
 <td>—</td>
 <td>owe: with #508</td>
 <td>—</td>
@@ -6644,7 +6782,15 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>—</td>
 </tr>
 <tr>
-<td>T-1 to T-7</td>
+<td>HO-14</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+<td>— (accepted; removed with INTERIM)</td>
+</tr>
+<tr>
+<td>T-1 / T-2 / T-3 / T-4 / T-5 / T-6 / T-7</td>
 <td>owe: with the tower spec</td>
 <td>owe: HH-3 (acks), tower down</td>
 <td>owe: tower restore drill</td>
@@ -6652,7 +6798,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>owe</td>
 </tr>
 <tr>
-<td>C-1</td>
+<td>CS-1</td>
 <td>—</td>
 <td>owe: <code>T_dl</code> with hidden blocks</td>
 <td>have: <code>--test-no-block-poll</code></td>
@@ -6660,7 +6806,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>have: two-server runs (S13 owed)</td>
 </tr>
 <tr>
-<td>C-2</td>
+<td>CS-2</td>
 <td>—</td>
 <td>—</td>
 <td>—</td>
@@ -6668,23 +6814,23 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>—</td>
 </tr>
 <tr>
-<td>C-3 / C-4</td>
+<td>CS-3 / CS-4</td>
 <td>—</td>
-<td>owe: one operator with two names; eclipse with a separate broadcast route</td>
+<td>owe: one operator with two names; HH-10 (eclipse with a separate broadcast route)</td>
 <td>—</td>
 <td>—</td>
 <td>—</td>
 </tr>
 <tr>
-<td>C-5</td>
+<td>CS-5</td>
 <td>—</td>
 <td>owe: HH-6</td>
 <td>—</td>
-<td>have: chain fee tests (test networks)</td>
+<td>related: <code>test_esplora.c</code> fee-estimate parsing; owe: the fixed test-network rate and the factor-3 refusal</td>
 <td>—</td>
 </tr>
 <tr>
-<td>C-6</td>
+<td>CS-6</td>
 <td>—</td>
 <td>have: <code>pchain_package.py</code>; owe: per-server v3 check</td>
 <td>—</td>
@@ -6692,15 +6838,39 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>owe: release blocker items</td>
 </tr>
 <tr>
-<td>C-7 / N-3 / N-4</td>
+<td>CS-8</td>
 <td>—</td>
-<td>owe: with Tor (have: <code>ports/chain/tests/socks_recorder.py</code> for the tool only)</td>
+<td>owe: restored host scan with one lying server</td>
 <td>—</td>
 <td>—</td>
 <td>—</td>
 </tr>
 <tr>
-<td>O-1</td>
+<td>CS-9</td>
+<td>—</td>
+<td>owe: servers disagreeing on a spender</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>CS-10</td>
+<td>—</td>
+<td>owe: own-node backend</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>CS-7 / N-3 / N-4</td>
+<td>—</td>
+<td>owe: with Tor (related: <code>ports/chain/tests/socks_recorder.py</code>, for the <code>gz-chain</code> tool only)</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>OM-1</td>
 <td>—</td>
 <td>have: <code>slice1.py</code>, <code>slice15.py</code></td>
 <td>—</td>
@@ -6708,8 +6878,24 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>have: Slice 1 signet</td>
 </tr>
 <tr>
-<td>O-3</td>
-<td>owe: sibling exit leaves my payout unchanged</td>
+<td>OM-2</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+<td>— (accepted)</td>
+</tr>
+<tr>
+<td>OM-3</td>
+<td>owe: sibling exit leaves my payout unchanged (EXP-14)</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>OM-4</td>
+<td>owe: 1.1.0 shared-leaf scenarios</td>
 <td>—</td>
 <td>—</td>
 <td>—</td>
@@ -6724,7 +6910,15 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>—</td>
 </tr>
 <tr>
-<td>D-1</td>
+<td>N-2 / N-5 / N-6</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+<td>— (accepted)</td>
+</tr>
+<tr>
+<td>DV-1</td>
 <td>—</td>
 <td>have: <code>unlock.py</code></td>
 <td>have: <code>--test-kdf-floor</code></td>
@@ -6732,7 +6926,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>—</td>
 </tr>
 <tr>
-<td>D-2</td>
+<td>DV-2</td>
 <td>—</td>
 <td>owe: idle lock</td>
 <td>—</td>
@@ -6740,7 +6934,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>—</td>
 </tr>
 <tr>
-<td>D-5 / D-8</td>
+<td>DV-5 / DV-8</td>
 <td>have: <code>test_sim</code> crash cases</td>
 <td>have: <code>journal_kill.py</code>, <code>journal_restore.py</code>, <code>restore_counter.py</code>, <code>storage_damage.py</code></td>
 <td>have: <code>--test-crash-*</code>, <code>--test-cut-*</code></td>
@@ -6748,7 +6942,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>—</td>
 </tr>
 <tr>
-<td>D-3 / D-4 / D-6</td>
+<td>DV-3 / DV-4 / DV-6</td>
 <td>owe: two live copies of one wallet</td>
 <td>owe</td>
 <td>owe: snapshot replay</td>
@@ -6756,7 +6950,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>—</td>
 </tr>
 <tr>
-<td>D-7 / D-14</td>
+<td>DV-7 / DV-14</td>
 <td>—</td>
 <td>have: <code>storage_damage.py</code></td>
 <td>—</td>
@@ -6764,7 +6958,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>—</td>
 </tr>
 <tr>
-<td>D-9</td>
+<td>DV-9</td>
 <td>—</td>
 <td>—</td>
 <td>—</td>
@@ -6772,9 +6966,33 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>—</td>
 </tr>
 <tr>
-<td>D-12</td>
+<td>DV-10</td>
+<td>—</td>
+<td>owe: EXP-10</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>DV-11 / DV-13</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+<td>— (accepted)</td>
+</tr>
+<tr>
+<td>DV-12</td>
 <td>—</td>
 <td>have: <code>unlock.py</code></td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>DV-15</td>
+<td>—</td>
+<td>have: <code>tests/signing/test_bip327.c</code> (secret nonce); owe: EXP-4 (all-zero session and cache)</td>
 <td>—</td>
 <td>—</td>
 <td>—</td>
@@ -6793,39 +7011,69 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </thead>
 <tbody>
 <tr>
-<td>S-1, S-4</td>
+<td>SC-1, SC-4</td>
 <td>A scheduled CI job (read-only token) that reads the branch rules of <code>main</code> and fails unless an approving review by someone other than the author and signed commits are required</td>
 <td>owe</td>
 </tr>
 <tr>
-<td>S-2</td>
+<td>SC-2</td>
 <td>Two builds on separate infrastructure compared byte for byte</td>
 <td>owe (#40)</td>
 </tr>
 <tr>
-<td>S-3</td>
+<td>SC-3</td>
 <td>Tag protection and immutable releases read back by the same job</td>
 <td>owe</td>
 </tr>
 <tr>
-<td>S-6, U-2, U-5</td>
+<td>SC-5</td>
+<td>The outside audit's report, with each finding tracked to a test</td>
+<td>owe</td>
+</tr>
+<tr>
+<td>SC-7</td>
+<td>The release build fails if it links a system OpenSSL or libcurl</td>
+<td>owe (#40)</td>
+</tr>
+<tr>
+<td>SC-8</td>
+<td>Dependency alerts and SHA pinning read back by the settings job</td>
+<td>owe (#40)</td>
+</tr>
+<tr>
+<td>SC-9</td>
+<td><code>docs/VERIFY.md</code> followed end to end by a second person</td>
+<td>owe (#40)</td>
+</tr>
+<tr>
+<td>SC-10</td>
+<td>The configure step checks the secp256k1-zkp archive's SHA-256</td>
+<td>owe</td>
+</tr>
+<tr>
+<td>SC-11</td>
+<td>EXP-13</td>
+<td>owe</td>
+</tr>
+<tr>
+<td>SC-6, UP-2</td>
 <td>A CI job that fetches the pinned upstream commit without credentials and compares every imported file</td>
 <td>owe (today <code>tools/check-import.sh</code> compares with hashes in this repository)</td>
 </tr>
 <tr>
-<td>U-1, U-4</td>
+<td>UP-1, UP-4</td>
 <td><code>tools/signer-only-symbols.txt</code> gains <code>ladder_*</code>, and the boundary check runs with <code>--fail</code></td>
 <td>owe</td>
 </tr>
 <tr>
-<td>U-3</td>
+<td>UP-3</td>
 <td><code>tests/test_reference_tree.c</code>, the tree import tests</td>
 <td>have</td>
 </tr>
 <tr>
-<td>S-12</td>
+<td>SC-12</td>
 <td><code>ci.yml</code> review rules (SHA pins, permissions)</td>
-<td>have, by review; owe: a lint step</td>
+<td>related: checked by review; owe: a lint step</td>
 </tr>
 </tbody>
 </table></div></div></details>
@@ -6888,7 +7136,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <p><strong>Rules for every case.</strong>
 1. <strong>Switches live only in the test build</strong> (<code>gazpacho-test</code>), as P6a to P6g do; <code>release_build.py</code> already checks that the release binary has none of them. New switches continue the series (P6h onward).
 2. <strong>On-chain acts by "anyone"</strong> (pins, publishing a pre-signed transaction) are done by a separate regtest script with its own wallet, not by the host program, because anyone can do them.
-3. <strong>The oracle is independent.</strong> Each case computes the expected outcome from the signed transactions it captured and the confirmed transactions alone (EX X-I6), never from the member's own view.
+3. <strong>The oracle is independent.</strong> Each case computes the expected outcome from the signed transactions it captured and the confirmed transactions alone (the independent accounting EX 11.1 asks for, invariant X-I6), never from the member's own view.
 4. <strong>Every case asserts the exact outcome:</strong> the txids that confirm (equal to the pre-signed txids captured at signing), the sats each member receives (exact, or a stated lower bound with the formula), the script that receives them (the member's payout script, key path only, no other spending path), the height by which they confirm, the member's state names and reasons, and that nothing was signed that should not have been. A case that only checks a refusal message fails review.
 5. <strong>Each case runs in both directions where it can</strong>: with the defence on (the member's outcome holds) and, in a mutant or a <code>--test-unsafe-*</code> build, with the defence off (the oracle shows the loss). This shows the test can fail.
 6. <strong>Fee rate 0.1 sat/vB</strong>; every amount is from regtest, so no coins move outside regtest. Signet repeats follow <code>FUNDS.md</code>.
@@ -6900,28 +7148,37 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 - Today's tests check the states; HH-0 adds the sat and txid asserts.</p>
 <p><strong>HH-1. Stale backups.</strong> Slice 1.5 for keys; before balances for penalties and the held set. New switch P6h <code>--test-hostile-backup K</code>: the host serves the K-th oldest version it holds of the member's backup, or a version cut to exclude the last factory.
 - Steps: the member joins factories F1, F2, F3; its device is wiped; it restores from the host's copy at version F1.
-- Assert: the restored member draws a new epoch and signs nothing with an old key (zero partials under old-epoch keys; any old proposal dropped, <code>drop why=no-slot</code>); its payout index allocator starts above <code>payout_high</code> (no payout script reused, checked by script bytes); it reports F2 and F3 as missing from the held set; with option C's independent copy present, F2 and F3's penalty data are restored from it and match the captured blobs byte for byte. <strong>HH-1b</strong>: the penalty file alone is cut; the member reports <code>penalty_file_short</code> and, with a tower acknowledged, the tower's blob answers HH-2.
-- Before balances, with a balance on F2: the oracle shows the member's loss without option C and no loss with it.</p>
+- Assert: the restored member draws a new epoch and signs nothing with an old key (zero partials under old-epoch keys; any old proposal dropped, <code>drop why=no-slot</code>); its payout index allocator starts above <code>payout_high</code> (no payout script reused, checked by script bytes); it never broadcasts a commitment of its own from the restored state (zero member commitments in the mempool and the chain for the whole run; the oracle finds the host's penalty income is 0 sat); it reports F2 and F3 as missing from the held set; with option C's independent copy present, F2 and F3's penalty data are restored from it and match the captured blobs byte for byte. <strong>HH-1b</strong>: the penalty file alone is cut; the member reports <code>penalty_file_short</code> and, with a tower acknowledged, the tower's blob answers HH-2.
+- Before balances, with a balance <code>b2</code> on F2: with the independent copy, F2's payout (txid captured at setup) confirms at E to the member's payout script and the oracle's amount is at least <code>b2</code>; without it, the oracle's amount for F2 is stated (the loss is the case's recorded expected result, and the case fails if the member's received sats differ from it by one sat). The same with the device copied (DV-3) and rolled back (DV-6) instead of wiped.</p>
 <p><strong>HH-2. Old states published.</strong> Before balances (needs <code>channel.md</code>). Switch P6i <code>--test-publish-revoked N</code>: the host publishes its commitment N states old.
 - Variants: member online; member's device off and its watcher (or tower) running once per watch interval; member offline longer than the watch interval with two towers; member offline with no tower (the stated loss); after E (it voids the payout, so it must still be answered).
-- Assert: the penalty txid is one of the pre-signed ladder's rungs; it confirms by <code>penalty_send_by</code>; the member receives the whole channel output less the rung's fee, at its payout script; the host receives zero from that channel. <strong>HH-2b</strong>: an HTLC moved to its second stage while the member is locked: under fixed second-stage txids the second penalty is pre-signed and confirms; otherwise the oracle records the loss, capped by the in-flight cap. <strong>HH-2r</strong>, the host's side: a member publishes an old state while the host is down for less, then more, than the revocation window.</p>
+- Assert: the penalty txid is one of the pre-signed ladder's rungs; it confirms by <code>penalty_send_by</code>; the member receives the whole channel output less the rung's fee, at its payout script; the host receives zero from that channel. <strong>HH-2b</strong>: an HTLC moved to its second stage while the member is locked: under fixed second-stage txids the second penalty is pre-signed and confirms; otherwise the oracle records the loss, capped by the in-flight cap. <strong>HH-2p</strong>, the penalty pinned: the pin script pins the revoked commitment's anchor, and the host races a second-stage transaction against the penalty; assert the penalty (a rung txid) confirms by <code>penalty_send_by</code> and the host receives 0 sat from the channel, or the case fails (B-24). <strong>HH-2r</strong>, the host's side: a member publishes an old state while the host is down for less, then more, than the revocation window.</p>
 <p><strong>HH-3. Withheld acks and results.</strong> Slice 1.5 for rounds; before balances for revocations and towers. Switches P6j <code>--test-withhold-result</code> (host never sends <code>round_complete</code> or the aggregated payouts, EX S35) and P6k <code>--test-withhold-revoke</code> (host never revokes its previous commitment, or never acknowledges the member's revocation).
 - Assert, rounds: no member acknowledges; the host does not fund (H1); every member goes Abandoned, then Dead; no coin of any member moves.
 - Assert, channels: the member refuses further updates, pays nothing more, and at E its payout pays at least its last fully revoked balance; the oracle checks that no state the host could publish pays the member less than that balance.
 - Assert, towers: a tower that never acks leaves the member's strip showing <code>behind</code> within one interval, and a balance-raising update is refused above option C's cap.</p>
 <p><strong>HH-4. Pinned anchors.</strong> Before mainnet; regtest before balances. A separate pin script spends a tree step's or a payout's P2A first with a large low-rate child (the 234-sat threshold on TRUC), on Core 29.0 and 29.1.
-- Assert: under design 2 the member's payout confirms by E + the confirmation allowance with the payout txid captured at setup; the member's amount equals <code>cap_m</code> or more; with the own-output bump after unlock, the bump's child pays from the member's own output only. Record the confirmation height against the deadline; a case that misses the deadline is a failure, not a measurement. <strong>HH-4b</strong>, the free pin: the script broadcasts the next pre-signed level as the parent's only child; assert it is not in the same block as its unconfirmed parent at any rate (nSequence 1) and that the member refuses a design-2 tree without nSequence 1 (vector X14).</p>
+- Assert: under design 2 the member's payout confirms by E + the confirmation allowance with the payout txid captured at setup; the member's amount equals <code>cap_m</code> or more; with the own-output bump after unlock, the bump's child pays from the member's own output only. Record the confirmation height against the deadline; a case that misses the deadline is a failure, not a measurement. <strong>HH-4b</strong>, the free pin: the script broadcasts the next pre-signed level as the parent's only child; record that it does not enter the same block as its unconfirmed parent at any rate (a check of relay rules, not of Gazpacho); the pass condition is that the member refuses a design-2 tree without nSequence 1 (vector X14).</p>
 <p><strong>HH-5. Censored migrations.</strong> 1.1.0 (laddering); its 1.0.0 form now. Switch P6l <code>--test-refuse-migration</code>: the host refuses the member a seat in the next factory and refuses a cooperative close.
-- Assert: the member is not offered any key handover and makes none (EX 1.1; zero key-export calls); it waits; at E the host must force it out (H19) or the payout confirms; the member's received amount is at least <code>cap_m</code> + its share, at its payout script; the member paid zero fees for it unless it chose to exit early.</p>
+- Assert: the member is not offered any key handover and makes none (EX 1.1; zero key-export calls); it waits; at E the host must have forced it out (H6) or the payout confirms; the member's received amount is at least its last balance on the host's forced commitment (H19), or at least <code>cap_m</code> from its channel payout, at its payout script (a forced member never receives its leaf's spare liquidity, EX 4.4); the member paid zero fees for it unless it chose to exit early.</p>
 <p><strong>HH-6. Lies about fees.</strong> Slice 1.5 for the tree; before mainnet for live estimates. Switch P6m <code>--test-fee-lie</code>: the host states one tree rate in its terms and signs transactions at another; or tells members an exit costs far more than the bytes do; or (with the chain stub) the fee estimate is inflated or deflated.
 - Assert: the member computes each fee from the transaction bytes, refuses a proposal whose actual rate or reserve differs from its terms (reason named), and signs nothing; on test networks the member's own rate stays 0.1 sat/vB whatever the host or server says; on a mainnet-shaped stub a factor-3 disagreement is refused.</p>
 <p><strong>HH-7. The end-date payout race.</strong> Before balances (needs #508). Switch P6n <code>--test-race-payout</code>: at E − 1, E and E + 1 the host publishes the next tree transaction, or its own commitment, or a revoked commitment, aiming to invalidate the payout above.
-- Assert, for every depth and every published prefix of the path (EX 11.1 item 1): a payout broadcast at tip E − 1 is refused as not final, accepted at E; the member ends with at least <code>cap_m</code> (tree) or its output less fee and anchor (channel), at its payout script, by a payout or commitment txid captured at setup; no output reaches the host except the spare liquidity after its 144-block delay. Repeat locked (EX 11.1 item 4): no unlock needed.</p>
+- Assert, for every depth and every published prefix of the path (EX 11.1 item 1): the member's wallet never broadcasts a payout before its own tip estimate (with <code>T_dl</code>) reaches E; the member ends at its payout script with:
+  - when a <strong>revoked</strong> commitment confirms: the penalty (a rung txid captured at revocation), the whole channel output less the rung's fee, and 0 sat to the host from that channel;
+  - when the <strong>current</strong> commitment confirms: at least the member's latest balance on it (the host's own output on it is legitimate);
+  - when no commitment confirms: the channel payout, at least <code>cap_m</code>, by the payout txid captured at setup.
+  No other output reaches the host except the spare liquidity after its 144-block delay.
+- Repeat locked (EX 11.1 item 4): no unlock needed for the cases above. <strong>HH-7f</strong>, payments in flight: an incoming payment the member released is pending when the host forces its commitment while the member is locked past <code>go_on_chain_by</code>; assert the member's loss is at most <code>UNPROTECTED_MAX</code> and every other sat as above (B-25).</p>
 <p><strong>HH-8. Floods of free seats.</strong> Slice 1.5 for formation; before balances for payouts. Switch P6o <code>--test-host-seats N</code>: the host fills N seats of the lobby with its own keys (sockpuppets), which sign normally and then fall silent.
-- Assert, the honest member: its tree checks pass or fail exactly as with honest neighbours (the checks do not depend on who the others are); it can leave alone with the same txids and amounts as in an all-honest factory; at E its payout is at least <code>cap_m</code>; the sockpuppets' payouts pay only their own scripts. The oracle confirms no value moves from the honest member to the sockpuppets in any published combination.
-- Assert, the host's side (H-5, reported, not a pass condition yet): the cost the host pays to force out N silent free seats, in sats at 0.1 sat/vB, recorded for the owner's decision on seat cost.</p>
+- Assert, the honest member: its tree checks pass or fail exactly as with honest neighbours (the checks do not depend on who the others are); it can leave alone, with the txids captured at its own signing and the amounts of an all-honest factory of the same shape; at E its payout is at least <code>cap_m</code>; the sockpuppets' payouts pay only their own scripts. The oracle confirms no value moves from the honest member to the sockpuppets in any published combination.
+- Assert, the host's side (HO-5, reported, not a pass condition yet): the cost the host pays to force out N silent free seats, in sats at 0.1 sat/vB, recorded for the owner's decision on seat cost.</p>
 <p><strong>HH-9. The INTERIM gate.</strong> Before Slice 2; this is the CI test that must block the first channel pull request (G-1). No switch: the host offers a credit on an INTERIM factory.
+- The credit paths are listed in the test itself (today: a channel output on the leaf; an incoming payment; a liquidity sale; a transfer from another factory). A CI check fails when a new message kind or engine call that can raise a member's balance has no refusal case in this list, so the test cannot pass for lack of anything to refuse.
+- The gate is only as strong as SC-1: one admin can remove the required check. The branch-rule check of 4.3 is therefore due before Slice 2 too.
 - Assert: every credit path is refused (<code>gate_failed</code>), the member's balance stays 0 sat, the profile is re-derived after a restart and after a restore with the same result, and a forged saved profile is ignored. With the gate off (mutant): the host's sweep at <code>H_leaf + 1</code> takes the credited sats (the oracle shows the exact loss).</p>
+<p><strong>HH-10. Reorganisations and a hidden breach.</strong> Before balances. The host also runs the member's chain servers (a stub serving a stale view), publishes a revoked commitment, and the regtest node reorganises at depth B − 1 and B across the host's forced commitment near E (EX 11.4).
+- Assert: the member's clock floor <code>T_dl</code> starts the exit or the penalty on time despite the stale view (a second route, the tower's node, sees the breach); the penalty or payout is rebroadcast after the reorganisation until buried B deep; the final amounts are exactly those of HH-2 or HH-7; with the stale view and no second route, the oracle shows the stated loss (CS-4).</p>
 <h4>5.3 Harness</h4>
 <ul>
 <li>One Python module (<code>tests/hostile/hh.py</code>) on top of <code>regtest_kit.py</code>: starts the host with its hostile switches, the members honest, the pin script, and the oracle.</li>
@@ -6941,98 +7198,98 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <tr>
 <td>EXP-1</td>
 <td>SR 8: keeping old anchors current removes the old-layer-state loss in 1.0.0 (TM 4; Q-1)</td>
-<td>Simulator: every 1.0.0 operation, asserting no operation advances a layer (TST-28); then an adversarial host publishing every older anchor</td>
-<td>No 1.0.0 operation advances a layer; the honest member's oracle amount never drops below its balance</td>
+<td>Simulator: every 1.0.0 operation, asserting no operation advances a layer (TST-28); then an adversarial host publishing every older anchor, 10,000 seeds</td>
+<td>Zero operations advance a layer, and in every seed the honest member's oracle amount is at least its balance. Deadline: before balances</td>
 </tr>
 <tr>
 <td>EXP-2</td>
 <td>Do the restore rules R1 to R8 survive an independent review (TM 4; X-1)</td>
 <td>A review by a party outside this operator of SR 9, JN 8, ST 6 and 10 against the code: two devices, folder rollback, forged guard, 16-epoch drop</td>
-<td>Written review with no open High or Critical finding; each finding has a test</td>
+<td>Written review with no open High or Critical finding, and each finding has a test. Deadline: before Slice 2 (B-26)</td>
 </tr>
 <tr>
 <td>EXP-3</td>
 <td>B, A, M_spike on signet and mainnet (TM 4; Q-3)</td>
-<td>Measure confirmation delays for 0.1 sat/vB v3 packages on signet over two weeks; replay mainnet fee history for M_spike</td>
-<td>Owner confirms the Slice 1 values; mainnet B = 6 recorded; each deadline formula has measured inputs</td>
+<td>Measure confirmation delays of 0.1 sat/vB v3 packages on signet over two weeks (at least 200 samples); replay two years of mainnet fee history for M_spike</td>
+<td>The measured 99th percentile of confirmation delay is at most the A in force, and the replayed spike is at most M_spike; otherwise the constants are raised before balances (signet) or mainnet</td>
 </tr>
 <tr>
 <td>EXP-4</td>
-<td>libsecp256k1 with an all-zero session, cache or secret nonce on the program's own context (TM 4; Q-4)</td>
+<td>TM 4's libsecp256k1 question is answered from the pinned source (audit Q-4: an unset structure fails its magic-byte argument check; the program's callback does not abort; <code>test_bip327.c</code> covers a bad secret nonce). Still open: an all-zero session or key-aggregation cache on the program's own context</td>
 <td>Unit test on the program's context: pass all-zero structures to each session function</td>
-<td>Return 0; exactly one illegal-callback call; no abort</td>
+<td>Each returns 0; exactly one illegal-callback call each; no abort. Deadline: before Slice 2</td>
 </tr>
 <tr>
 <td>EXP-5</td>
-<td>Payout anchor pin cost (F-2)</td>
-<td>HH-4 on Core 29.0 and 29.1 with pins of 100 to 100,000 sat</td>
-<td>Payout confirms by its deadline in every case, or the threshold above which it does not is recorded as an accepted limit in SR 11</td>
+<td>Payout and penalty pin cost (F-2, B-24)</td>
+<td>HH-4 and HH-2p on Core 29.0 and 29.1 with pins of 100, 1,000, 10,000 and 100,000 sat</td>
+<td>Every payout confirms by E + A and every penalty by <code>penalty_send_by</code> at every pin size; any miss blocks balances until an opt-in fee coin is built and the case passes with it</td>
 </tr>
 <tr>
 <td>EXP-6</td>
 <td>Mass expiry under full blocks (F-6)</td>
 <td><code>tree_massexit.c</code> at 128, 230 and 512 members with full mempools</td>
-<td>All payouts confirm by E + allowance, or the shortfall is quantified and stated at joining</td>
+<td>Every payout confirms by E + A at 230 members; if not, the member limit for balances is the largest size that passes</td>
 </tr>
 <tr>
 <td>EXP-7</td>
 <td>Do public relays accept a v3 step at 0.1 sat/vB, alone and as a package (F-7)</td>
 <td>Probe each configured signet server with a harmless v3 package</td>
-<td>Each server classified; the program's check matches the classification</td>
+<td>At least two independent servers accept the package; the program's per-server check agrees with the probe for every server</td>
 </tr>
 <tr>
 <td>EXP-8</td>
 <td>Is a device watcher every W − B − A − M blocks enough without a tower (W-8)</td>
-<td>Signet for 30 days: member device off except one run per interval; host publishes a revoked state at the worst moment</td>
-<td>Penalty confirms by <code>penalty_send_by</code> in every trial; else balances require a tower</td>
+<td>Signet, 20 trials over 30 days: member device off except one run per interval; host publishes a revoked state at the worst moment</td>
+<td>Penalty confirms by <code>penalty_send_by</code> in 20 of 20 trials; any miss means balances require an acknowledged tower</td>
 </tr>
 <tr>
 <td>EXP-9</td>
 <td>Does a VM snapshot of a running wallet reuse a nonce (X-3)</td>
-<td>Snapshot a test wallet mid-round, resume both copies</td>
-<td>Either no second partial is produced, or the risk is shown at joining and in the backup guide</td>
+<td>Snapshot a test wallet mid-round, resume both copies, 50 trials at different steps</td>
+<td>No second partial signature on any nonce in 50 of 50 trials; any reuse means a monotonic counter is required before balances</td>
 </tr>
 <tr>
 <td>EXP-10</td>
-<td>The service-worker squatter (D-5; LA OP 43)</td>
-<td>Run LA test 23.6 T14</td>
-<td>A defence chosen and its test passes</td>
+<td>The service-worker squatter (audit D-5; LA OP 43)</td>
+<td>Run LA test 23.6 T14 in Firefox, Chromium and Safari</td>
+<td>The squatter obtains no passphrase or sign-in phrase in any browser</td>
 </tr>
 <tr>
 <td>EXP-11</td>
-<td>Does the held set fit in a tower blob (decision row 6)</td>
+<td>Does the held set fit the independent copy (B-13)</td>
 <td>Size the signed trees and payouts per factory at 4, 64 and 230 members</td>
-<td>Fits the tower's per-blob cap, or a separate store is specified</td>
+<td>At 230 members the held set of one factory fits the per-blob cap the tower spec sets; if not, a separate store is specified before balances</td>
 </tr>
 <tr>
 <td>EXP-12</td>
 <td>Which triggers a key-less tower may hold without being able to grief (T-4)</td>
-<td>List each pre-signed transaction and when it becomes valid; test whether an early broadcast harms the member</td>
-<td>Every allowed trigger is harmless when fired early, or is encrypted to its breach</td>
+<td>List each pre-signed transaction and when it becomes valid; broadcast each early on regtest</td>
+<td>For every allowed trigger the early broadcast leaves every member's oracle amount unchanged; a trigger that changes it is not allowed</td>
 </tr>
 <tr>
 <td>EXP-13</td>
-<td>Provenance of the build server's bitcoind (S-11)</td>
+<td>Provenance of the build server's bitcoind (SC-11)</td>
 <td>Check its hash against guix.sigs as CI does</td>
-<td>Matches three signers; else replace it</td>
+<td>It matches at least three signers; otherwise it is replaced before the next regtest gate</td>
 </tr>
 <tr>
 <td>EXP-14</td>
-<td>Does a sibling's exit change this member's payout (O-3)</td>
+<td>Does a sibling's exit change this member's payout (OM-3)</td>
 <td>Simulator: every sibling exit at every depth</td>
-<td>This member's oracle amount and payout txids unchanged</td>
+<td>This member's oracle amount and payout txids are unchanged in every case</td>
 </tr>
 </tbody>
 </table></div></div></details>
 <details id="c13-7-design-decisions-in-this-document"><summary>7. Design decisions in this document</summary><div class="body"><p><code>[OPTIONS] Status vocabulary — the audit has five states (with SPEC); this job asks for four — options: keep SPEC; fold it — choice: fold SPEC into PLANNED when a slice or PR owns it, else NOT PLANNED, and require a test on main for DEFENDED, so code without a test is never counted as a defence (fail closed) — revisit if the owner wants SPEC back.</code></p>
-<p><code>[UNCLEAR] "Before Slice 2" against "before balances" — SLICES.md: Slice 2 is the first payment, so the two are close — options: one deadline; two — choice: two, with "before Slice 2" meaning before the first channel-engine PR merges (the gate, keys, chain checks) and "before balances" before any non-zero balance, because some items must be in place before channel code is written on top of them — revisit when Slice 2's plan is written.</code></p>
+<p><code>[UNCLEAR] "Before Slice 2" against "before balances" — SLICES.md: Slice 2 is the first payment, so the two are close — options: one deadline; two — choice: two, with "before Slice 2" meaning before the first channel-engine PR merges (the gate, keys, chain checks) and "before balances" before any non-zero balance, because some items must be in place before channel code is written on top of them; wherever the trust audit set an earlier deadline than this document would, the audit's (stricter) deadline is used — revisit when Slice 2's plan is written.</code></p>
 <p><code>[CRITICAL] The INTERIM gate as a merge blocker — SR 12; designer 1143/26 and 1242/1 (the inversion); no code on main — options: a CI test (HH-9) that blocks the first channel PR; rely on review — choice: the CI test, with a mutant proving it can fail — revisit at the #508 re-import, when INTERIM goes.</code></p>
 <p><code>[DEVIATION] Towers before balances — main (ux/decisions.md 16h, PLAN.md) puts towers after 1.2.0; the owner approved the key-less tower on 2026-12-06; the designer's posts do not mention towers — options: keep the main schedule and refuse balances to members without a running watcher; towers before balances — choice: towers before balances (B-4 deadline), and until then refuse a balance to a member with no acknowledged tower and no running watcher (fail closed) — revisit when main's plan is amended or the owner keeps 16h's order.</code></p>
 <p><code>[OPTIONS] Where hostile behaviour lives — P6a to P6g are switches in the test build — options: more switches; a separate hostile host binary; a message-level proxy — choice: switches in gazpacho-test for the host's own acts (consistent with P6, checked absent from release by release_build.py) and a separate regtest script for acts anyone can do (pins, publishing pre-signed transactions) — revisit if switches start to change production code paths beyond a guarded hook.</code></p>
 <p><code>[OPTIONS] Expected-red tests for unbuilt features — options: write HH cases only when their feature lands; write them now as listed expected failures — choice: write each as soon as its switch can exist and list it as an expected failure naming the feature that turns it green, so every gap stays visible in ctest — revisit if expected failures hide real regressions.</code></p>
-<p><code>[UNCLEAR] Free seats against the design-2 payout (H-5) — SR 14.2 makes a deposit a precondition; OD rec 7 keeps seats free in 1.0; the designer makes the host pay for silent members (1242/1, case 1) — options: deposit; joining minimum from the first payment; coin proof; invitation-only — choice: HH-8 measures the host's cost and asserts only the member's outcome; recommend invitation-only design-2 lobbies before balances and a minimum or coin proof before public lobbies — revisit with the owner's answer on seat cost.</code></p>
-<p><code>[CRITICAL] One account controls repository, upstream and build server (S-1) — no spec position — options: as now; an unprivileged build identity, required review by a different human, signed commits — choice: the latter, deadline before balances, with a CI check that fails if the branch rules weaken — revisit when a second maintainer exists.</code></p>
-<p><code>[DEVIATION] Upstream rotation must never be adopted (U-1) — upstream's experimental rotation hands member keys to the LSP and pays every output to the LSP; the designer has clients transfer their own funds (1143/1); OD Q4: no key handover in 1.0.0 — options: import upstream rotation after its fixes; build a co-signed close into the new factory — choice: our own co-signed close, and ban ladder_* now (compiled, unused) — revisit only after upstream's fixes have an independent review, and never for the key-handover form.</code></p>
+<p><code>[UNCLEAR] Free seats against the design-2 payout (HO-5) — SR 14 point 2 makes a deposit a precondition; OD rec 7 keeps seats free in 1.0; the designer makes the host pay for silent members (1242/1, case 1) — options: deposit; joining minimum from the first payment; coin proof; invitation-only — choice: HH-8 measures the host's cost and asserts only the member's outcome; recommend invitation-only design-2 lobbies before balances and a minimum or coin proof before public lobbies — revisit with the owner's answer on seat cost.</code></p>
+<p><code>[CRITICAL] One account controls repository, upstream and build server (SC-1) — no spec position — options: as now; an unprivileged build identity, required review by a different human, signed commits — choice: the latter, deadline before balances, with a CI check that fails if the branch rules weaken — revisit when a second maintainer exists.</code></p>
+<p><code>[DEVIATION] Upstream rotation must never be adopted (UP-1) — upstream's experimental rotation hands member keys to the LSP and pays every output to the LSP; the designer has clients transfer their own funds (1143/1) and allows key handover only atomically, by a PTLC pay-for-scalar (1242/1); OD Q4: no key handover in 1.0.0, a Gazpacho departure from the designer — options: import upstream rotation after its fixes; build a co-signed close into the new factory — choice: our own co-signed close, and ban ladder_* now (compiled, unused); a non-atomic handover such as upstream's is never adopted — revisit an atomic handover only with the owner, after upstream's fixes have an independent review.</code></p>
 <p><code>[UNCLEAR] Tower triggers on "certain conditions" (T-4) — owner 2026-12-06 wording; no specification — options: penalties only; penalties and payouts; any pre-signed transaction — choice: penalties only until EXP-12 shows another trigger is harmless when fired early (fail closed) — revisit after EXP-12.</code></p>
 <p><code>[UNCLEAR] The held set after an old host-held backup (B-13) — option C covers penalty data only — options: extend the independent copy to every signed tree and payout; accept — choice: extend, subject to EXP-11 — revisit if the held set does not fit a tower blob.</code></p></div></details>
 <details id="c13-8-what-this-changes-elsewhere"><summary>8. What this changes elsewhere</summary><div class="body"><p>Nothing yet: this is a design document. Each "owe" in section 4 becomes a work item in the slice its deadline names. The coordinator records the decisions of section 7. TM gains one line linking here.</p></div></details>
