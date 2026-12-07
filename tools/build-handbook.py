@@ -29,6 +29,7 @@ CHAPTERS = [
  ("Vertical slices", "docs/SLICES.md", "What each runnable slice shows, what it needs, and when it is done."),
  ("Slice 1 board", "docs/SLICE1-WORK.md", "The live board: every Slice 1 piece with its state, branch or pull request, dependencies, next step and reviews."),
  ("Threat model", "docs/THREAT-MODEL.md", "Who can attack what, and which rule answers each attack."),
+ ("Threat model 2", "docs/design-2026-12/THREAT-MODEL-2.md", "Every point of view with status and deadline, the threat-to-test matrix, the hostile-host suite and the experiments."),
  ("Engineering checklist", "docs/ENGINEERING-CHECKLIST.md", "What every piece of work must satisfy before review, drawn from what reviews found."),
  ("Testing", "docs/TESTING.md", "What runs today and where; then the plan, each item with its milestone."),
  ("Review ledger", "docs/reviews/README.md", "Every review round of every pull request and specification, with verdicts and open findings."),

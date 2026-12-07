@@ -163,8 +163,8 @@ Privacy roadmap (owner decision 16g): Slice 1 sends a generic user agent, uses a
 - For every member below a timed layer: a channel engine that fails to keep an old anchor current.
 - A wallet left locked past `unlock_by` with a factory balance: the locked watcher publishes the tree path but not the member's commitment, and after H_leaf a dishonest host takes the balance (`safety-rule.md` 11; `spec/exit.md` 5.6).
 - A locked wallet with no watch-and-exit bundle ("maximum privacy", no OS key store, or Slice 1): nothing is published while locked.
-- Pinning of a keyless anchor: anyone can spend a tree step's pay-to-anchor output first with a large low-rate child (about 234 sat on a TRUC tree, about 10,000 sat on a version-2 tree), and a member without on-chain coins cannot replace it (`spec/exit.md` 5.5; the bound and the proposed payout ladders are in `docs/design-2026-12/EXIT-FEES.md`, draft, tentative).
-- A breach while locked, for the payment outputs: penalties against the host's second-stage payment transactions cannot be pre-signed, so a member that stays locked past `second_stage_unlock_by` loses those outputs (`spec/exit.md` 4.4).
+- Pinning of a keyless anchor: anyone can spend a tree step's pay-to-anchor output first with a large low-rate child (about 234 sat on a TRUC tree, about 10,000 sat on a version-2 tree), and a member without on-chain coins cannot replace it (`spec/exit.md` 6.5).
+- A breach after a restore with no copy of the penalty ladders, for the payment outputs: under option C (tentative owner decision 2026-12-07; `spec/exit.md` CH-OP-2, CH-24) the HTLC transactions' txids are fixed, so every second-stage penalty is pre-signed at revocation and held in the penalty file, every counting copy and the tower's blob; only a wallet that lost all of them cannot answer the payment outputs (`spec/exit.md` 4.4, CH-20; `spec/safety-rule.md` 11).
 - A penalty file cut or rolled back while locked: detected and reported (`penalty_file_short`), but a host that publishes one of the newest revoked states while the person stays locked past its revocation window takes that channel's balance; not detected if the OS key store is rolled back too (`storage-encryption.md` 8.7.5).
 
 ## 4. What is not yet known
@@ -173,3 +173,5 @@ Privacy roadmap (owner decision 16g): Slice 1 sends a generic user agent, uses a
 - Whether the restore rules survive an independent review.
 - The burial depth, the funding and unfinished deadlines, and the confirmation allowance per transaction.
 - Whether the libsecp256k1 session functions, given an unset structure, fail an argument check (and so abort) in the pinned build. Expected, not tested.
+
+Second threat model, with deadlines, a threat-to-test matrix and the hostile-host test suite: [`docs/design-2026-12/THREAT-MODEL-2.md`](design-2026-12/THREAT-MODEL-2.md).

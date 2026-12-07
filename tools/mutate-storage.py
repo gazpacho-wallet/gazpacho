@@ -23,7 +23,7 @@ import sys
 import tempfile
 
 LIB = ["sc_core.c", "sc_keyfile.c", "sc_journal.c", "sc_export.c", "sc_misc.c", "sc_pass.c",
-       "sc_wordlist.c", "sc_blocklist.c", "sc_kdf.c", "sc_files.c"]
+       "sc_wordlist.c", "sc_blocklist.c", "sc_kdf.c", "sc_files.c", "sc_counter.c"]
 TESTS = [  # name, sources, arguments, test library (True) or release (False)
     ("vectors", ["tests/test_vectors.c", "tests/sc_test.c"], [], True),
     ("formats", ["tests/test_formats.c", "tests/sc_test.c"], [], True),
