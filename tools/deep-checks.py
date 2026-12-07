@@ -44,6 +44,7 @@ result.json, which the summary job merges.
 Standard library only. Builds nothing on its own except what a mutation tool
 needs before it starts.
 """
+import fnmatch
 import importlib.util
 import json
 import math
@@ -110,6 +111,30 @@ TOOLS = {
     "signing": dict(script="tools/signing-mutants.py", list=None, shards=16, prep="signing",
                     survivor=r"^(?:SURVIVOR|MISSING) (.+)$", generated=True),
 }
+# The tests each tool runs (globs over SRC). select=changed: a changed test can
+# no longer kill what it killed, so a change to one of these files selects the
+# tool's whole list (the list file itself is handled entry by entry).
+TEST_FILES = {
+    "signing-rules": ["tests/signing/*"],
+    "signing": ["tests/signing/*"],
+    "tree": ["tests/tree/*"],
+    "node": ["tests/node/*"],
+    "api": ["tests/api/*"],
+    "chain-watch": ["ports/chain/tests/*"],
+    "net": ["tests/net/*"],
+    "storage": ["ports/storage/crypto/tests/*"],
+    "keys": ["tests/program/*keys*", "tools/keys-vectors.py", "tools/keys_ref.py"],
+    "s5s6": ["tests/journal/*", "ports/storage/crypto/tests/*", "tests/program/*unlock*", "tests/program/*storage*",
+             "tests/program/*journal*"],
+    "exit": ["tests/exit/*"],
+    "funding": ["tests/funding/*"],
+    "signer": ["signer/tests/*", "tests/tools/test_check_*"],
+    "lobby": ["tests/lobby/*"],
+    "journal": ["tests/journal/*", "tools/gz-journal.c"],
+}
+MAX_SHARDS = 16     # per tool; a matrix holds at most 256 jobs
+MAX_MATRIX = 256
+
 # Used only if the targets cannot be read from tools/signing-mutants.py.
 SIGNING_TARGETS = ["test_signing", "test_signing_wb", "test_round_msg", "test_bip341", "test_bip327", "test_c7_audit"]
 CONFIGURE = ["-DCMAKE_BUILD_TYPE=Release", "-DGZW_BREAK_CHECKS=OFF", "-DGZ_MUTATION_BUILD=ON"]
@@ -328,7 +353,15 @@ def changed_lines(src, base):
     return out
 
 
+def tests_changed(tool, changed):
+    """The changed files among the tests TOOL runs (its list file excluded)."""
+    lst = TOOLS[tool].get("list")
+    return sorted(p for p in changed if p != lst and any(fnmatch.fnmatch(p, g) for g in TEST_FILES.get(tool, [])))
+
+
 def select_changed(src, tool, changed):
+    if tests_changed(tool, changed):
+        return list_names(src, tool)
     names = []
     for name, path, first, last, lpath, lline in mutant_places(src, tool):
         hit = path is None   # a mutant that no longer applies: run it, so it is reported
@@ -351,6 +384,8 @@ def cmd_plan(args):
     src = pos[0]
     want = o["tools"].strip() or "all"
     shards = int(o["shards"] or "0")
+    if not 0 <= shards <= MAX_SHARDS:
+        sys.exit("--shards must be 0 to %d" % MAX_SHARDS)
     mode = o["select"]
     if mode not in ("all", "changed", "names"):
         sys.exit("--select must be all, changed or names")
@@ -360,10 +395,12 @@ def cmd_plan(args):
         sys.exit("unknown mutation tools: %s (known: %s)" % (", ".join(unknown), ", ".join(TOOLS)))
     asked = {}
     if mode == "names":
-        for item in re.split(r"[,\s]+", o["names"].strip()):
+        for item in o["names"].split(","):
+            item = item.strip()
             if not item:
                 continue
             tool, _, name = item.partition(":")
+            tool, name = tool.strip(), name.strip()
             if tool not in TOOLS or not name:
                 sys.exit("--names wants TOOL:NAME items; bad item %r" % item)
             asked.setdefault(tool, []).append(name)
@@ -383,6 +420,7 @@ def cmd_plan(args):
         print("changed since %s: %d files" % (o["base"], len(changed)))
     matrix = [{"tool": "lists", "shard": 0, "of": 1}]
     selection = {"mode": mode, "base": o["base"], "tools": {}}
+    chosen_by, every_by = {}, {}
     for tool in names:
         t = TOOLS[tool]
         if not os.path.exists(os.path.join(src, t["script"])) or (t["list"] and
@@ -394,6 +432,8 @@ def cmd_plan(args):
         try:
             every = list_names(src, tool)
             chosen = select_changed(src, tool, changed) if mode == "changed" else every
+            if mode == "changed" and tests_changed(tool, changed):
+                print("%s: its tests changed (%s): every mutant" % (tool, ", ".join(tests_changed(tool, changed))))
         except (SystemExit, Exception) as e:   # a broken list: reported by the list check and the shard
             print("::warning::%s: cannot list its mutants (%s); one shard of everything" % (tool, e))
             every, chosen = [None], None
@@ -404,6 +444,28 @@ def cmd_plan(args):
             if missing:
                 sys.exit("%s has no mutant named: %s" % (tool, ", ".join(missing)))
             chosen = [n for n in every if n in asked[tool]]
+        chosen_by[tool], every_by[tool] = chosen, every
+    # A signing rule only the node tests can kill counts as killed only if its
+    # node mutant runs in the same run and is killed (the summary checks): so
+    # the node mutants of the chosen rules are chosen too.
+    if chosen_by.get("signing-rules") and os.path.exists(os.path.join(src, TOOLS["node"]["script"])):
+        try:
+            covered = signing_rule_covered(src)
+        except Exception as e:
+            print("::warning::cannot match signing rules with node mutants (%s)" % e)
+            covered = {}
+        need = [covered[r] for r in chosen_by["signing-rules"] if r in covered]
+        if need:
+            if "node" not in chosen_by:
+                chosen_by["node"], every_by["node"] = [], list_names(src, "node")
+            have = chosen_by["node"]
+            if have is not None:
+                add = [n for n in need if n not in have]
+                chosen_by["node"] = [n for n in every_by["node"] if n in have or n in add]
+                if add:
+                    print("node: added %s, the node mutants that kill signing rules" % ", ".join(add))
+    for tool in [n for n in TOOLS if n in chosen_by]:
+        t, chosen, every = TOOLS[tool], chosen_by[tool], every_by[tool]
         if chosen is not None and not chosen:
             print("%s: no mutant selected" % tool)
             continue
@@ -415,9 +477,11 @@ def cmd_plan(args):
             # A shard of a selection is as large as a shard of the whole list.
             per = max(1, math.ceil(len(every) / (shards or t["shards"])))
             n = max(1, min(shards or t["shards"], math.ceil(count / per)))
-        for s in range(n):
-            matrix.append({"tool": tool, "shard": s, "of": n})
+        for s_ in range(n):
+            matrix.append({"tool": tool, "shard": s_, "of": n})
         print("%s: %d of %d mutants, %d shards" % (tool, count, len(every), n))
+    if len(matrix) > MAX_MATRIX:
+        sys.exit("%d mutation jobs: GitHub runs at most %d in one matrix; lower --shards" % (len(matrix), MAX_MATRIX))
     if o["selection"]:
         with open(o["selection"], "w") as f:
             json.dump(selection, f, indent=1)
@@ -677,9 +741,11 @@ def cmd_mutate(args):
     start = time.time()
     try:
         return mutate(os.path.abspath(pos[0]), tool, shard, of, out, o)
-    except SystemExit as e:   # the tool's preparation failed: still leave a result for the summary
-        if e.code in (None, 0):
+    except (SystemExit, Exception) as e:   # preparation failed (or the list cannot be read): still a result
+        if isinstance(e, SystemExit) and e.code in (None, 0):
             raise
+        code = e.code if isinstance(e, SystemExit) else "%s: %s" % (type(e).__name__, e)
+        e = SystemExit(code)
         print("FAILED before the run: %s" % e.code)
         os.makedirs(out, exist_ok=True)
         with open(os.path.join(out, "log.txt"), "a") as log:
@@ -768,15 +834,25 @@ def mutate(src, tool, shard, of, out, o):
     surv = survivors_of(tool, text)
     note = ""
     if tool == "signing-rules":
+        # A rule only the node tests can kill is set aside only if its node
+        # mutant is chosen in this run; the summary then requires a node shard
+        # to have killed it (covered.txt), and counts the rule a survivor if not.
         covered = signing_rule_covered(src)
-        kept = [s for s in surv if s not in covered]
-        if len(kept) != len(surv):
-            note = "killed at node level only: " + ", ".join(
-                "%s (node mutant %s)" % (s, covered[s]) for s in surv if s in covered)
+        sel_tools = {}
+        if o["selection"]:
+            with open(o["selection"]) as f:
+                sel_tools = json.load(f).get("tools", {})
+        running = (lambda m: "node" in sel_tools and (sel_tools["node"] is None or m in sel_tools["node"]))
+        aside = [x for x in surv if x in covered and running(covered[x])]
+        if aside:
+            note = "killed at node level only, if the node shard kills it: " + ", ".join(
+                "%s (node mutant %s)" % (x, covered[x]) for x in aside)
             log_text += "\n" + note + "\n"
             with open(os.path.join(out, "log.txt"), "a") as log:
                 log.write("\nNOTE " + note + "\n")
-        surv = kept
+            with open(os.path.join(out, "covered.txt"), "w") as f:
+                f.write("".join("%s\t%s\n" % (x, covered[x]) for x in aside))
+        surv = [x for x in surv if x not in aside]
     with open(os.path.join(out, "survivors.txt"), "w") as f:
         f.write("".join("%s\t%s\n" % (tool, s) for s in surv))
     problems = other_problems(log_text + "\n" + text, t.get("generated", False))
@@ -866,8 +942,14 @@ def cmd_summary(args):
     if o["needs"]:
         with open(o["needs"]) as f:
             needs = json.load(f)
-    results, survivors = [], []
+    results, survivors, covered, node_killed = [], [], [], set()
     for root, _, files in os.walk(src):
+        if "covered.txt" in files:
+            with open(os.path.join(root, "covered.txt")) as f:
+                covered.extend(tuple(l.rstrip("\n").split("\t")) for l in f if l.strip())
+        if "log.txt" in files and os.path.basename(root).startswith("deep-mutation-node-"):
+            with open(os.path.join(root, "log.txt"), errors="replace") as f:
+                node_killed.update(m.group(1) for m in re.finditer(r"^killed\s+(\S+)", f.read(), re.M))
         if "result.json" in files:
             with open(os.path.join(root, "result.json")) as f:
                 r = json.load(f)
@@ -876,6 +958,9 @@ def cmd_summary(args):
         if "survivors.txt" in files:
             with open(os.path.join(root, "survivors.txt"), errors="replace") as f:
                 survivors.extend(l.rstrip("\n") for l in f if l.strip())
+    unproven = [(r, m) for r, m in covered if m not in node_killed]
+    for r, m in unproven:
+        survivors.append("signing-rules\t%s (its node mutant %s was not killed in this run)" % (r, m))
     results.sort(key=lambda r: (r.get("kind", ""), r.get("tool", ""), r.get("name", "")))
     bad = [r for r in results if r.get("status") != "ok"]
     jobs_bad = sorted(k for k, v in needs.items() if v.get("result") not in ("success", "skipped"))
@@ -896,6 +981,10 @@ def cmd_summary(args):
     notes = [r for r in results if r.get("note")]
     if notes:
         lines += ["", "## Notes", ""] + ["- %s: %s" % (r.get("name"), r.get("note")) for r in notes]
+    if covered:
+        lines += ["", "## Signing rules killed only by node tests", ""] + [
+            "- %s: node mutant %s %s" % (r, m, "killed" if m in node_killed else "**not killed in this run: a survivor**")
+            for r, m in covered]
     if survivors:
         lines += ["", "## Surviving mutants", "", "```"] + sorted(survivors) + ["```"]
     if needs:
@@ -912,7 +1001,7 @@ def cmd_summary(args):
         with open(step, "a") as f:
             f.write(text)
     print(text)
-    return 0
+    return 1 if unproven else 0
 
 
 def main():

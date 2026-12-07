@@ -22,17 +22,21 @@ name: Deep checks
 # builds the ref runs its CMake code and tests in the same workspace before the
 # helper reports, so a hostile ref could rewrite the report (with a read-only
 # token, and a ref decides its own tests anyway). On pull_request, github.sha
-# is the merge commit, so the helper is the pull request's own copy.
+# is the merge commit, so the helper is the pull request's own copy. Only refs
+# on this repository's branches are checked; every job of a run shares the
+# run's cache scope, so nothing here restores a cache (MSan's OpenSSL is built
+# in each run and checked by its digest).
 #
 # Runners: the repository's 20 runners are shared with CI, whose 13 required
-# jobs must always find one. So the suites run one after another (needs:
-# sanitizers, valgrind, msan, fuzz, mutation), each within its max-parallel,
-# and at most 7 deep-check jobs run at once.
+# jobs must always find one. One deep run at a time (the concurrency group);
+# within it the suites run one after another (sanitizers and tsan, valgrind
+# and its constant-time job, OpenSSL then msan, fuzz, mutation, regtest), each
+# stage holding at most 5 runners. A pull request's smoke set holds at most 2.
 on:
   workflow_dispatch:
     inputs:
       ref:
-        description: Branch, tag or commit to check
+        description: A branch of this repository, or a tag or commit on one
         required: true
         default: main
         type: string
@@ -84,9 +88,16 @@ on:
 permissions:
   contents: read
 
+# One deep run at a time, across all dispatches and the nightly run: they queue
+# in one group and never cancel a running one. GitHub keeps only one waiting
+# run per group, so a dispatch made while another waits replaces it (the one
+# replaced shows as cancelled). The smoke sets of pull requests queue in a
+# group of their own. A deep run holds at most 5 runners and a smoke set at
+# most 2, so the deep checks never hold more than 7 of the 20, and CI's 13
+# required jobs always find one.
 concurrency:
-  group: deep-checks-${{ github.event.pull_request.number || inputs.ref || 'main' }}-${{ inputs.suite || 'all' }}-${{ inputs.tools || 'all' }}-${{ inputs.select || 'all' }}-${{ inputs.base || 'main' }}-${{ inputs.names || '' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.event_name == 'pull_request' && 'deep-checks-smoke' || 'deep-checks' }}
+  cancel-in-progress: false
 
 # Every third-party action is pinned to a full commit SHA; the comment names
 # the release. Update both together (docs/notes/ci.md).
@@ -104,6 +115,7 @@ jobs:
       run_sanitizers: ${{ steps.inputs.outputs.run_sanitizers }}
       run_regtest: ${{ steps.inputs.outputs.run_regtest }}
       fuzz_seconds: ${{ steps.inputs.outputs.fuzz_seconds }}
+      par: ${{ steps.inputs.outputs.par }}
       mutation: ${{ steps.plan.outputs.mutation }}
       mutation_count: ${{ steps.plan.outputs.mutation_count }}
     steps:
@@ -120,18 +132,21 @@ jobs:
           BASE: ${{ inputs.base || 'main' }}
           NAMES: ${{ inputs.names || '' }}
         run: |
-          if [ "$EVENT" = pull_request ]; then SUITE=smoke; TOOLS=chain-watch; SHARDS=2; FUZZ_SECONDS=30; SELECT=all; NAMES=; fi
+          # The smoke set: a short fuzz run, one small mutation tool, regtest; 2 runners at most.
+          if [ "$EVENT" = pull_request ]; then SUITE=smoke; TOOLS=exit; SHARDS=2; FUZZ_SECONDS=30; SELECT=all; NAMES=; PAR=1; else PAR=5; fi
           echo "$REF" | grep -Eqx '[A-Za-z0-9][A-Za-z0-9._/-]{0,199}' || { echo "::error::bad ref: $REF"; exit 1; }
           echo "$SUITE" | grep -Eqx 'all|smoke|fuzz|mutation|valgrind|msan|sanitizers|regtest' || { echo "::error::bad suite: $SUITE"; exit 1; }
           echo "$TOOLS" | grep -Eqx '[a-z0-9,-]{1,200}' || { echo "::error::bad tools: $TOOLS"; exit 1; }
-          echo "$SHARDS" | grep -Eqx '[0-9]{1,2}' || { echo "::error::shards must be 0 to 99"; exit 1; }
+          echo "$SHARDS" | grep -Eqx '[0-9]{1,2}' && [ "$SHARDS" -le 16 ] || { echo "::error::shards must be 0 to 16"; exit 1; }
           echo "$FUZZ_SECONDS" | grep -Eqx '[0-9]{1,5}' && [ "$FUZZ_SECONDS" -ge 10 ] && [ "$FUZZ_SECONDS" -le 18000 ] \
             || { echo "::error::fuzz_seconds must be 10 to 18000"; exit 1; }
           echo "$SELECT" | grep -Eqx 'all|changed|names' || { echo "::error::bad select: $SELECT"; exit 1; }
           echo "$BASE" | grep -Eqx '[A-Za-z0-9][A-Za-z0-9._/-]{0,199}' || { echo "::error::bad base: $BASE"; exit 1; }
           case "$BASE" in *..*) echo "::error::bad base: $BASE"; exit 1 ;; esac
           if [ "$SELECT" = names ]; then
-            echo "$NAMES" | grep -Eqx '[A-Za-z0-9_.:, -]{1,4000}' || { echo "::error::names: TOOL:NAME items of letters, digits and _.:- only"; exit 1; }
+            # TOOL:NAME items separated by commas; a name may hold spaces and the
+            # operators of a signing mutant's name. Checked against the lists in plan.
+            echo "$NAMES" | grep -Eqx '[][A-Za-z0-9_.:, =!<>|&+@?()\\/-]{1,4000}' || { echo "::error::names: TOOL:NAME items separated by commas"; exit 1; }
           else
             [ -z "$NAMES" ] || { echo "::error::names is for select=names only"; exit 1; }
           fi
@@ -143,7 +158,7 @@ jobs:
           done >> "$GITHUB_OUTPUT"
           {
             echo "ref=$REF"; echo "suite=$SUITE"; echo "tools=$TOOLS"; echo "shards=$SHARDS"; echo "fuzz_seconds=$FUZZ_SECONDS"
-            echo "select=$SELECT"; echo "base=$BASE"; echo "names=$NAMES"
+            echo "select=$SELECT"; echo "base=$BASE"; echo "names=$NAMES"; echo "par=$PAR"
           } >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -163,8 +178,18 @@ jobs:
         env:
           REF: ${{ steps.inputs.outputs.ref }}
           SUITE: ${{ steps.inputs.outputs.suite }}
+          EVENT: ${{ github.event_name }}
         run: |
           sha=$(git -C src rev-parse HEAD)
+          # Only code on this repository's branches is checked (written by people
+          # who can push here): no pull request ref, no fork's commit. Every job
+          # of a run shares its cache scope, so the ref is trusted code.
+          if [ "$EVENT" != pull_request ]; then
+            case "$REF" in refs/pull/*|pull/*) echo "::error::a pull request ref is not checked here: name its branch"; exit 1 ;; esac
+            if [ -z "$(git -C src branch -r --contains "$sha" 2>/dev/null)" ]; then
+              echo "::error::$REF ($sha) is on no branch of this repository"; exit 1
+            fi
+          fi
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "Checking $REF at $sha, suite $SUITE" >> "$GITHUB_STEP_SUMMARY"
       - name: Mutation shards
@@ -251,7 +276,7 @@ jobs:
     timeout-minutes: 330
     strategy:
       fail-fast: false
-      max-parallel: 4   # the 20 runners are shared with CI
+      max-parallel: ${{ fromJSON(needs.plan.outputs.par) }}   # the run's runner budget (see concurrency)
       matrix:
         target: ${{ fromJSON(needs.fuzz-build.outputs.targets) }}
     steps:
@@ -302,7 +327,7 @@ jobs:
     timeout-minutes: 355
     strategy:
       fail-fast: false
-      max-parallel: 6   # the 20 runners are shared with CI
+      max-parallel: ${{ fromJSON(needs.plan.outputs.par) }}   # the run's runner budget (see concurrency)
       matrix: ${{ fromJSON(needs.plan.outputs.mutation) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -362,7 +387,7 @@ jobs:
     timeout-minutes: 355
     strategy:
       fail-fast: false
-      max-parallel: 3   # the 20 runners are shared with CI
+      max-parallel: 4   # with valgrind-ctime, the run's budget of 5 (see concurrency)
       matrix:
         shard: [0, 1, 2, 3, 4, 5]
     env:
@@ -393,9 +418,6 @@ jobs:
           if [ -z "$re" ]; then echo "no compiled tests in this shard"; exit 0; fi
           python3 -I .deep-ci/tools/deep-checks.py run "valgrind $((SHARD + 1))/$OF" "$RUNNER_TEMP/out" --budget 320 -- \
             python3 -I tools/valgrind-tests.py build --include "$re"
-      - name: Storage, signing and signer constant-time checks
-        if: matrix.shard == 0
-        run: ctest --test-dir build -R '^(storage|signing|signer)_ctime$' --output-on-failure --no-tests=error --timeout 7200
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -404,34 +426,69 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
+  # The constant-time checks in a job of their own, with their own time: in a
+  # memcheck shard their two hours could outrun the job's limit.
+  valgrind-ctime:
+    name: valgrind (constant time)
+    needs: [plan, sanitizers, tsan]
+    if: ${{ !cancelled() && needs.plan.outputs.run_valgrind == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: .deep-ci
+          sparse-checkout: tools/deep-checks.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y cmake build-essential libssl-dev libcurl4-openssl-dev valgrind
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DGZW_BREAK_CHECKS=OFF
+      - name: Build
+        run: cmake --build build -j
+      - name: Storage, signing and signer constant-time checks
+        run: |
+          python3 -I .deep-ci/tools/deep-checks.py run "valgrind constant time" "$RUNNER_TEMP/out" --budget 170 -- \
+            ctest --test-dir build -R '^(storage|signing|signer)_ctime$' --output-on-failure --no-tests=error --timeout 7200
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: deep-valgrind-ctime
+          path: ${{ runner.temp }}/out
+          retention-days: 14
+          if-no-files-found: warn
+
   # --- MemorySanitizer: every test, the long ones too ----------------------------
-  # OpenSSL built with MSan, in a job that never checks out the ref under test,
-  # so untrusted code never runs where the cache entry is written; the msan
-  # shards only restore it.
+  # OpenSSL built with MSan in every run, in a job that never checks out the
+  # ref, and never from a cache: any job of a run can write the run's cache
+  # scope (the runtime token is shared, and a step can read it), so a cached
+  # build is not trusted. The job's output names the tarball's sha256; another
+  # job cannot set this job's outputs, so a shard that downloads the artifact
+  # and finds that digest has this job's build.
   openssl-msan:
     name: msan (OpenSSL)
-    needs: plan
-    if: needs.plan.outputs.run_msan == 'true'
+    needs: [plan, valgrind, valgrind-ctime]
+    if: ${{ !cancelled() && needs.plan.outputs.run_msan == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    outputs:
+      digest: ${{ steps.pack.outputs.digest }}
     env:
       OPENSSL_VERSION: 3.0.22
       OPENSSL_SHA256: 67ebca7e50d17383028045486653492195b83db95f8558709701bb47b5c1ef81
     steps:
-      - name: Cache OpenSSL built with MemorySanitizer
-        id: openssl-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/openssl-msan
-          key: openssl-${{ env.OPENSSL_VERSION }}-msan-clang18-ubuntu24.04-deep-v1
       - name: Install dependencies
-        if: steps.openssl-cache.outputs.cache-hit != 'true'
         run: sudo apt-get update && sudo apt-get install -y clang-18 libclang-rt-18-dev
       - name: Build OpenSSL with MemorySanitizer
-        if: steps.openssl-cache.outputs.cache-hit != 'true'
         run: |
           cd "$RUNNER_TEMP"
-          curl -fsSL -o openssl.tar.gz "https://github.com/openssl/openssl/releases/download/openssl-$OPENSSL_VERSION/openssl-$OPENSSL_VERSION.tar.gz"
+          curl -fsSL --proto '=https' -o openssl.tar.gz "https://github.com/openssl/openssl/releases/download/openssl-$OPENSSL_VERSION/openssl-$OPENSSL_VERSION.tar.gz"
           echo "$OPENSSL_SHA256  openssl.tar.gz" | sha256sum --check --strict
           tar xzf openssl.tar.gz
           cd "openssl-$OPENSSL_VERSION"
@@ -440,22 +497,34 @@ jobs:
             CFLAGS="-fsanitize-memory-track-origins -fno-omit-frame-pointer -g -O1" > /dev/null
           make -j"$(nproc)" build_libs > /dev/null
           make install_dev > /dev/null
+      - name: Pack it and name its digest
+        id: pack
+        run: |
+          tar -C "$HOME" -cf "$RUNNER_TEMP/openssl-msan.tar" openssl-msan
+          d=$(sha256sum "$RUNNER_TEMP/openssl-msan.tar" | cut -d' ' -f1)
+          echo "digest=$d" >> "$GITHUB_OUTPUT"
+          echo "OpenSSL $OPENSSL_VERSION with MSan: sha256 $d" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: openssl-msan
+          path: ${{ runner.temp }}/openssl-msan.tar
+          retention-days: 1
+          if-no-files-found: error
 
   msan:
     name: msan (${{ matrix.shard }})
-    needs: [plan, valgrind, openssl-msan]
+    needs: [plan, openssl-msan]
     if: ${{ !cancelled() && needs.plan.outputs.run_msan == 'true' && needs.openssl-msan.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     strategy:
       fail-fast: false
-      max-parallel: 2   # the 20 runners are shared with CI
+      max-parallel: 5   # the run's runner budget (see concurrency)
       matrix:
-        shard: [0, 1, 2, 3]
+        shard: [0, 1, 2, 3, 4]
     env:
       CC: clang-18
-      OF: 4
-      OPENSSL_VERSION: 3.0.22
+      OF: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -470,12 +539,19 @@ jobs:
           persist-credentials: false
       - name: Install dependencies
         run: sudo apt-get update && sudo apt-get install -y cmake clang-18 libclang-rt-18-dev
-      - name: OpenSSL built with MemorySanitizer (restored only, never saved here)
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          path: ~/openssl-msan
-          key: openssl-${{ env.OPENSSL_VERSION }}-msan-clang18-ubuntu24.04-deep-v1
-          fail-on-cache-miss: true
+          name: openssl-msan
+          path: ${{ runner.temp }}/openssl-msan
+      - name: OpenSSL built with MemorySanitizer in this run (checked against its job's digest)
+        env:
+          DIGEST: ${{ needs.openssl-msan.outputs.digest }}
+        run: |
+          set -eu
+          echo "$DIGEST" | grep -Eqx '[0-9a-f]{64}' || { echo "::error::no OpenSSL digest from msan (OpenSSL)"; exit 1; }
+          echo "$DIGEST  $RUNNER_TEMP/openssl-msan/openssl-msan.tar" | sha256sum --check --strict
+          rm -rf "$HOME/openssl-msan"
+          tar -C "$HOME" -xf "$RUNNER_TEMP/openssl-msan/openssl-msan.tar"
       - name: Configure (as CI's msan job, with the long tests)
         run: >
           cmake -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DGZW_BREAK_CHECKS=OFF -DGZ_LONG_TESTS=ON
@@ -510,7 +586,7 @@ jobs:
     timeout-minutes: 300
     strategy:
       fail-fast: false
-      max-parallel: 3   # the 20 runners are shared with CI
+      max-parallel: 4   # with tsan, the run's budget of 5 (see concurrency)
       matrix:
         compiler: [gcc, clang]
         shard: [0, 1, 2]
@@ -583,8 +659,8 @@ jobs:
   # --- regtest: a real Bitcoin Core 29.1 node, verified before it is run ------------
   regtest:
     name: regtest (Bitcoin Core 29.1)
-    needs: plan
-    if: needs.plan.outputs.run_regtest == 'true'
+    needs: [plan, mutation]   # last, so the run never holds more than its budget
+    if: ${{ !cancelled() && needs.plan.outputs.run_regtest == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     env:
@@ -686,7 +762,7 @@ jobs:
   # --- every shard's result in one table ---------------------------------------------
   summary:
     name: summary
-    needs: [plan, fuzz-build, fuzz, mutation, valgrind, openssl-msan, msan, sanitizers, tsan, regtest]
+    needs: [plan, fuzz-build, fuzz, mutation, valgrind, valgrind-ctime, openssl-msan, msan, sanitizers, tsan, regtest]
     if: always() && needs.plan.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
