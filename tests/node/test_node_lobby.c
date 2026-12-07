@@ -4979,7 +4979,7 @@ static void test_zero_balance_gate_composite(void)
     CHECK(w_start(1) == GZ_OK);
     gz_node_t *c = N[1].n;
     CHECK(c->sign_on && c->sign && c->sg_tree);
-    if (!c->sign_on || !c->sign) { w_free(1); return; }
+    if (!c->sign_on || !c->sign) abort();   /* no engine: nothing below can run; a failure, loudly */
     gz_tree_secp_crypto(TCTX, &cr);
     c->cfg.tree_crypto = &cr;
     memset(scope, 0x71, 32);
@@ -5063,6 +5063,26 @@ static void test_zero_balance_gate_composite(void)
     CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_UNKNOWN);
     r->def.n_participants = 5;
     CHECK(gz_c_zb_credit(c, scope, &fo, 0, 1, &p) == GZ_ZB_REFUSED && p == GZ_PROFILE_INTERIM);
+    /* two held rounds on one funding output (a stale acked one and the live one): neither is taken, UNKNOWN;
+     * the other freed, this one again */
+    {
+        static gz_sign_round_t saved;
+        gz_sign_round_t *r2 = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 2];
+        saved = *r2;
+        *r2 = *r;
+        r2->state = GZ_SIGN_ROUND_LIVE;
+        CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_UNKNOWN);
+        CHECK(gz_c_zb_credit(c, scope, &fo, 100000, 100000, &p) == GZ_ZB_GATE_FAILED && p == GZ_PROFILE_UNKNOWN);
+        r2->def.funding_vout ^= 1;   /* another funding output: one round again */
+        CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_INTERIM);
+        r2->def.funding_vout ^= 1;
+        r2->def.outer_digest[0] ^= 1;   /* another lobby */
+        CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_INTERIM);
+        r2->def.outer_digest[0] ^= 1;
+        r2->state = GZ_SIGN_ROUND_ABANDONED;
+        CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_INTERIM);
+        *r2 = saved;
+    }
     /* a design-2-shaped tree: no payouts held in the composite yet, so not design 2, refused */
     CHECK(zb_round_of(r, &cr, &T, scope, 0, 1));
     CHECK(gz_c_zb_credit(c, scope, &fo, 0, 1, &p) == GZ_ZB_REFUSED && p == GZ_PROFILE_UNKNOWN);
@@ -7682,7 +7702,7 @@ int main(int argc, char **argv)
     test_node_record_fields();
     test_index_ceiling();
     test_sign_needs_secp();
-    test_zero_balance_gate_composite();
+    RUN_COUNTED(test_zero_balance_gate_composite);
     test_timer_of_ended_lobby();
     test_gate_refused_ready();
     test_gate_bound_to_terms();

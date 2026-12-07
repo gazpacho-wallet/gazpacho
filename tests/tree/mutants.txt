@@ -348,7 +348,7 @@ fee-bound-geq	core/tree/shape.c	if (feerate > GZ_TREE_FEE_MAX_SAT * 1000 / v) re
 
 # --- gate.c: the zero-balance gate (safety-rule.md 12); every condition of the profile and the decision
 gate-p2a-script	core/tree/gate.c	0x4e, 0x73};	0x4e, 0x74};
-gate-p2tr-len	core/tree/gate.c	return len == 34 && script[0] == 0x51	return script[0] == 0x51
+gate-p2tr-len	core/tree/gate.c	return len == 34 && script[0] == 0x51	return len >= 34 && script[0] == 0x51
 gate-p2tr-version	core/tree/gate.c	len == 34 && script[0] == 0x51 && script[1]	len == 34 && script[1]
 gate-p2tr-push	core/tree/gate.c	script[1] == 0x20 && tr_eq(script + 2	tr_eq(script + 2
 gate-agg-fails-passes	core/tree/gate.c	        return 0;\n    return is_p2tr(script, len, key);	        return 1;\n    return is_p2tr(script, len, key);
@@ -362,14 +362,14 @@ gate-lstock-default	core/tree/gate.c	in->lstock_csv ? in->lstock_csv : GZ_TREE_L
 gate-spare-op	core/tree/gate.c	GZ_TREE_LSTOCK_DEFAULT, 0xb2,	GZ_TREE_LSTOCK_DEFAULT, 0xb1,
 gate-spare-per-node	core/tree/gate.c	        spare_seen = 0;\n	        spare_seen = 1;\n
 gate-leaves-parse	core/tree/gate.c	if (!gz_tx_parse(n->tx, n->tx_len, &info)) return 0;	if (!gz_tx_parse(n->tx, n->tx_len, &info)) return 1;
-gate-leaves-skip-spent-none	core/tree/gate.c	if (spent[i] >> o & 1u) continue;	if (0) continue;
-gate-leaves-skip-spent-all	core/tree/gate.c	if (spent[i] >> o & 1u) continue;	if (1) continue;
+gate-leaves-skip-spent-none	core/tree/gate.c	if (spent[i] >> o & 1u) continue;	if ((void)spent, 0) continue;
+gate-leaves-skip-spent-all	core/tree/gate.c	if (spent[i] >> o & 1u) continue;	if ((void)spent, 1) continue;
 gate-leaves-output	core/tree/gate.c	if (!gz_tx_output(n->tx, n->tx_len, &info, o, &amount, &script, &len)) return 0;	if (!gz_tx_output(n->tx, n->tx_len, &info, o, &amount, &script, &len)) return 1;
 gate-anchor-len	core/tree/gate.c	if (len == 4 && tr_eq(script, P2A_SCRIPT, 4))	if (tr_eq(script, P2A_SCRIPT, 4))
 gate-anchor-amount	core/tree/gate.c	if (amount != GZ_TREE_ANCHOR_SAT) return 0;	if (0) return 0;
 gate-channel-keypath	core/tree/gate.c	if (signers_output(in, keys, n, NULL, script, len)) continue;	if (0) continue;
 gate-spare-any-node	core/tree/gate.c	if (n->count == 1 && !spare_seen &&	if (!spare_seen &&
-gate-spare-many	core/tree/gate.c	if (n->count == 1 && !spare_seen &&	if (n->count == 1 &&
+gate-spare-many	core/tree/gate.c	if (n->count == 1 && !spare_seen &&	if ((void)spare_seen, n->count == 1 &&
 gate-spare-mark	core/tree/gate.c	                spare_seen = 1;\n	
 gate-unknown-output	core/tree/gate.c	            return 0;\n        }\n    }\n    return 1;	            continue;\n        }\n    }\n    return 1;
 gate-arg-in	core/tree/gate.c	if (!in || !in->t ||	if (!in->t ||
@@ -398,7 +398,7 @@ gate-root-funding-txid	core/tree/gate.c	if (!tr_eq(op, in->funding_txid, 32) || 
 gate-root-funding-vout	core/tree/gate.c	|| vout != in->funding_vout) return	|| 0) return
 gate-parent-none	core/tree/gate.c	        if (j == i) return GZ_PROFILE_UNKNOWN;\n	        if (j == i) j = 0;\n
 gate-parent-search-root	core/tree/gate.c	for (j = 0; j < i && !tr_eq(op, t->node[j].txid, 32); j++) {}	for (j = 0; j < i && 0; j++) {}
-gate-parent-output	core/tree/gate.c	|| !gz_tx_output(p->tx, p->tx_len, &pinfo, vout, &amount, &script, &len)\n	\n
+gate-parent-output	core/tree/gate.c	|| !gz_tx_output(p->tx, p->tx_len, &pinfo, vout, &amount, &script, &len)\n	|| !gz_tx_output(p->tx, p->tx_len, &pinfo, 0, &amount, &script, &len)\n
 gate-spent-twice	core/tree/gate.c	\n            || (spent[j] >> vout & 1u))\n	)\n
 gate-spent-mark	core/tree/gate.c	        spent[j] = (uint16_t)(spent[j] | 1u << vout);\n	
 gate-depth	core/tree/gate.c	depth[i] = (uint16_t)(depth[j] + 1u);	depth[i] = (uint16_t)(depth[j] + 2u);
@@ -406,7 +406,7 @@ gate-interim-sticky	core/tree/gate.c	if (interim) interim = host_timeout_output	
 gate-design2-sticky	core/tree/gate.c	if (design2) design2 = signers_output	design2 = signers_output
 gate-interim-payouts	core/tree/gate.c	return in->n_payouts == 0 ? GZ_PROFILE_INTERIM	return 1 ? GZ_PROFILE_INTERIM
 gate-design2-flag	core/tree/gate.c	    if (!design2) return GZ_PROFILE_UNKNOWN;\n	
-gate-design2-leaves	core/tree/gate.c	    if (!design2_leaves(in, (const uint8_t(*)[33])keys, spent)) return GZ_PROFILE_UNKNOWN;\n	
+gate-design2-leaves	core/tree/gate.c	    if (!design2_leaves(in, (const uint8_t(*)[33])keys, spent)) return GZ_PROFILE_UNKNOWN;\n	    if (0 && !design2_leaves(in, (const uint8_t(*)[33])keys, spent)) return GZ_PROFILE_UNKNOWN;\n
 gate-payouts-none	core/tree/gate.c	if (in->n_payouts == 0 || !in->design2_payouts	if (!in->design2_payouts
 gate-payouts-no-verifier	core/tree/gate.c	|| !in->design2_payouts || in->design2_payouts(in->design2_ctx, t) != 1)	|| in->design2_payouts(in->design2_ctx, t) != 1)
 gate-payouts-verdict	core/tree/gate.c	in->design2_payouts(in->design2_ctx, t) != 1)	in->design2_payouts(in->design2_ctx, t) == 0)

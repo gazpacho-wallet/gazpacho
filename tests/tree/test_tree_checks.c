@@ -1146,7 +1146,7 @@ int main(void)
     crypto_and_arguments();
     identities();
     c4d_c10_c11_h1();
-    zero_balance_at_signing();
+    RUN_COUNTED(zero_balance_at_signing);
     names();
     return check_done();
 }

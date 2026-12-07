@@ -382,7 +382,7 @@ typedef enum {
     GZ_CHK_C6_TIERS,              /* not one tier holding every tree transaction */
     GZ_CHK_C5_UNKNOWN_PATH,       /* an output on the path with a way to spend it the module does not know (reason 1) */
     GZ_CHK_ZB_BALANCE,            /* the zero-balance gate: a credit in a tree that is not design 2 (reason 1) */
-    GZ_CHK_CRYPTO,               /* the provider failed (reason 1) */
+    GZ_CHK_CRYPTO,                /* the provider failed (reason 1) */
     GZ_CHK_ARGUMENT               /* a NULL input (reason 1) */
 } gz_chk_t;
 
@@ -606,7 +606,10 @@ typedef struct {
     /* Design 2's payouts (exit.md 3.1). None exist before the #508
      * re-import: with n_payouts 0 or no verifier no tree is design 2. The
      * verifier runs exit.md 3.3's reader checks on every held payout and
-     * returns 1 only if all pass. */
+     * returns 1 only if all pass. It MUST also check what the bytes check
+     * here leaves out: every amount other than the anchors', and the tree's
+     * byte equality to the rebuild (safety-rule.md 12). A DESIGN2 answer is
+     * valid only with such a verifier. */
     size_t n_payouts;
     int (*design2_payouts)(void *ctx, const gz_tree_t *t);
     void *design2_ctx;

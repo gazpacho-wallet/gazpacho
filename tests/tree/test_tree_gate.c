@@ -153,6 +153,42 @@ static uint8_t *out_script(gz_tree_node_t *n, size_t o, uint8_t **amount)
     return (uint8_t *)s;
 }
 
+/* The last node that spends an output of the root. */
+static uint16_t root_child(const gz_tree_t *t)
+{
+    uint16_t i, k = 0;
+    for (i = 1; i < t->n_nodes; i++)
+        if (t->node[i].parent == 0) k = i;
+    if (k == 0) abort();
+    return k;
+}
+
+/* A copy of node i, its first output's amount changed (so another txid),
+ * appended: the outpoint node i spends is spent a second time, by a node
+ * with the same signers at the same depth. */
+static void spend_again(gz_tree_t *t, uint16_t i)
+{
+    gz_tree_node_t *c = &t->node[t->n_nodes];
+    uint8_t *a;
+    *c = t->node[i];
+    (void)out_script(c, 0, &a);
+    a[0] ^= 1;
+    gz_tx_txid(c->tx, c->tx_len, c->txid);
+    t->n_nodes++;
+}
+
+/* Output o's script one byte longer (a 0 after the key): 35 bytes that start
+ * as the P2TR output they were. */
+static void longer_script(gz_tree_node_t *n, size_t o)
+{
+    uint8_t *s = out_script(n, o, NULL);
+    size_t at = (size_t)(s - n->tx) + 34u;
+    memmove(n->tx + at + 1, n->tx + at, n->tx_len - at);
+    n->tx[at] = 0;
+    s[-1] = 35;
+    n->tx_len++;
+}
+
 /* Bytes again from the node's output fields (one input kept as it is). */
 static void reserialise(gz_tree_node_t *n)
 {
@@ -379,6 +415,13 @@ static void bytes_and_links(void)
     INTERIM_AFTER((TREE.node[1].tx[37] = 9, relink(&TREE)));                      /* past the parent's outputs */
     /* an output spent twice: node 2 and node 1 both spend the root's output 0 */
     INTERIM_AFTER((TREE.node[2].parent = 0, memcpy(TREE.node[2].tx + 5, TREE.node[1].tx + 5, 36), relink(&TREE)));
+    /* ... and by a copy of a leaf transaction (same signers, same depth, same host leaf): only the second spend
+     * is wrong */
+    INTERIM_AFTER(spend_again(&TREE, TREE.leaf_state[0]));
+    /* a node that spends the root directly, its outpoint naming no node: not taken as the root's */
+    INTERIM_AFTER(orphan(&TREE, root_child(&TREE)));
+    /* the spent output one byte longer than P2TR, its first 34 bytes unchanged */
+    INTERIM_AFTER((longer_script(&TREE.node[0], 0), relink(&TREE)));
     /* signers out of range */
     INTERIM_AFTER(TREE.node[1].count = 0);
     INTERIM_AFTER(TREE.node[1].first = 4);
@@ -479,6 +522,12 @@ static void design2_conditions(void)
     /* an INTERIM output on one input of an otherwise design-2 tree: mixed, refused */
     CHECK(build(4, E_T1, &TREE2));
     D2_AFTER((memcpy(out_script(&TREE.node[0], 0, NULL), TREE2.node[0].out_script[0], 34), relink(&TREE)));
+    /* the links, on a design-2 tree: an output spent twice by a copy of a leaf transaction (its own outputs
+     * all channel, spare and anchor), a direct child of the root that names no node, and the channel output
+     * one byte longer than P2TR */
+    D2_AFTER(spend_again(&TREE, TREE.leaf_state[0]));
+    D2_AFTER(orphan(&TREE, root_child(&TREE)));
+    D2_AFTER((longer_script(&TREE.node[TREE.leaf_state[0]], 0), relink(&TREE)));
 }
 
 /* The profile is derived from the bytes on every call: a tree rebuilt after
@@ -522,8 +571,8 @@ static void restart_and_hints(void)
 int main(void)
 {
     gz_tree_secp_crypto(test_ctx(), &CR);
-    interim_nonzero_balance_refused();
-    design2_balance_not_refused();
+    RUN_COUNTED(interim_nonzero_balance_refused);
+    RUN_COUNTED(design2_balance_not_refused);
     decision();
     arguments();
     bytes_and_links();

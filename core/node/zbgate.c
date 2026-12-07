@@ -23,16 +23,21 @@
 #include <string.h>
 
 /* The round that holds factory `funding` of lobby `scope` for this member,
- * signed by it: Complete (acked) or Live. */
+ * signed by it: Complete (acked) or Live. Two such rounds (one funding
+ * output, two trees) give none: which tree is the factory's is not for the
+ * slot order to say, so the gate refuses. */
 static const gz_sign_round_t *zb_round(const gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *funding)
 {
+    const gz_sign_round_t *found = NULL;
     for (size_t i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) {
         const gz_sign_round_t *r = &c->sign->rounds[i];
         if (r->state != GZ_SIGN_ROUND_COMPLETE && r->state != GZ_SIGN_ROUND_LIVE) continue;
         if (memcmp(r->def.outer_digest, scope, 32) != 0) continue;
-        if (memcmp(r->def.funding_txid, funding->txid, 32) == 0 && r->def.funding_vout == funding->vout) return r;
+        if (memcmp(r->def.funding_txid, funding->txid, 32) != 0 || r->def.funding_vout != funding->vout) continue;
+        if (found) return NULL;
+        found = r;
     }
-    return NULL;
+    return found;
 }
 
 /* The held tree as core/tree reads it: per item its bytes, their txid and
