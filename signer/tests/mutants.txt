@@ -136,9 +136,26 @@ hold-channel	signer/sweep.c	                e->kind = SG_SW_CLTV;   /* a leaf's 
 hold-spare	signer/sweep.c	                e->kind = SG_SW_CSV;    /* a leaf's spare liquidity */	                e->kind = SG_SW_OTHER;
 hold-c10	signer/sweep.c	    if (held_of(sg, slot->scope)) return GZ_SG_E_SWEEP_TREE;	
 hold-room	signer/sweep.c	    if (!h) return GZ_SG_E_SLOT;	    if (!h) h = &sg->held[0];
-hold-refusal-wipes	signer/sweep.c	        gzw_wipe(h, sizeof *h);\n        return e;	        return e;
+hold-refusal-wipes	signer/sweep.c	        gzw_wipe(h, sizeof *h);               /* a refusal makes it all zero again */\n        return e;	        return e;
 hold-pin	signer/sweep.c	    h->pin = pin;	    h->pin = GZ_SG_SWEEP_NO_PIN;
-hold-pin-range	signer/sweep.c	    if (pin != GZ_SG_SWEEP_NO_PIN && pin >= GZ_SG_INDEX_LIMIT) return GZ_SG_E_ARG;	
+hold-pin-range	signer/sweep.c	    if (pin != GZ_SG_SWEEP_NO_PIN && pin >= sg->cfg.sweep_index_cap) return GZ_SG_E_ARG;	
+hold-host-key	signer/sweep.c	    if (memcmp(terms->host_key, s->factory_pub, 33) != 0) return GZ_SG_E_SWEEP_TREE;	
+hold-same-tree	signer/sweep.c	 == GZ_TREE_B_OK && same_tree(tree, &sg->work))	 == GZ_TREE_B_OK)
+hold-own-read	signer/sweep.c	        e = read_tree(sg, s, &sg->work, h);	        e = read_tree(sg, s, tree, h);
+hold-work-zero	signer/sweep.c	    memset(&sg->work, 0, sizeof sg->work);	
+same-tree-members	signer/sweep.c	    if (t->n_members != own->n_members || t->n_nodes	    if (t->n_nodes
+same-tree-nodes	signer/sweep.c	 || t->n_nodes != own->n_nodes) return 0;	) return 0;
+same-tree-len	signer/sweep.c	        if (t->node[i].tx_len != own->node[i].tx_len ||\n            memcmp	        if (memcmp
+same-tree-bytes	signer/sweep.c	 ||\n            memcmp(t->node[i].tx, own->node[i].tx, own->node[i].tx_len) != 0)	)
+sweep-pin-not-yet	signer/sweep.c	    if (!h) return GZ_SG_E_NOT_YET;\n    *index	    if (!h) return GZ_SG_OK;\n    *index
+sweep-index-cap-default	signer/signer.c	    if (sg->cfg.sweep_index_cap == 0) sg->cfg.sweep_index_cap = GZ_SG_SWEEP_INDEX_CAP_DEFAULT;	
+sweep-index-cap-bound	signer/signer.c	    if (cfg->sweep_index_cap > GZ_SG_INDEX_LIMIT) return GZ_SG_E_ARG;	
+sweep-fee-over-total	signer/sweep.c	    if (fee > total || total - fee	    if (total - fee
+# equivalent sweep-fee-over-total: a fee above the value swept wraps the dust test, but the 5% test or, past its own wrap at fee x 100, the rate test refuses it (test_signer_sweep_raw's test_fee: FEE either way)
+sweep-dest-reason	signer/sweep.c	why == GZW_REASON_INVALID_CHILD ? GZ_SG_E_SWEEP_DEST : GZ_SG_E_INTERNAL	why == GZW_REASON_INVALID_CHILD ? GZ_SG_E_INTERNAL : GZ_SG_E_SWEEP_DEST
+# equivalent sweep-dest-reason: unreachable; every index is below the cap (at most 2^31), and a BIP 32 child is invalid with probability about 2^-127
+sweep-key-self-check	signer/sweep.c	    if (e == GZ_SG_OK && memcmp(pub, s->factory_pub, 33) != 0) e = GZ_SG_E_INTERNAL;	
+sweep-scriptnum-pad	signer/sweep.c	    if (tmp[n - 1] & 0x80) tmp[n++] = 0;	
 forget-wipes	signer/sweep.c	    if (h) gzw_wipe(h, sizeof *h);	    if (h) h->used = 0;
 drop-forgets	signer/signer.c	    sg_sweep_forget(sg, scope);   /* the held tree and its pin go with the slot */	
 # the caller: role, epoch, slot, zeroing
@@ -149,7 +166,7 @@ sweep-zeroes	signer/sweep.c	    if (out) memset(out, 0, cap);\n    if (len) *len
 sweep-zeroes-late	signer/sweep.c	        memset(out, 0, cap);\n        return e;	        return e;
 # check 1: own tree; 2: profile; 3: leaf
 sweep-tree	signer/sweep.c	        if (!(e[i] = output_of(h, &in[i]))) return GZ_SG_E_SWEEP_TREE;	        if (!(e[i] = output_of(h, &in[i]))) e[i] = &h->out[0];
-sweep-tree-held	signer/sweep.c	    h = held_of(sg, slot->scope);\n    if (!h) return GZ_SG_E_SWEEP_TREE;\n    memset(spent	    h = held_of(sg, slot->scope);\n    if (!h) h = &sg->held[0];\n    memset(spent
+sweep-tree-held	signer/sweep.c	    h = held_of(sg, slot->scope);\n    if (!h) return GZ_SG_E_NOT_YET;\n    memset(spent	    h = held_of(sg, slot->scope);\n    if (!h) h = &sg->held[0];\n    memset(spent
 sweep-profile	signer/sweep.c	    if (!h->interim) return GZ_SG_E_SWEEP_PROFILE;	
 sweep-leaf	signer/sweep.c	        if (e[i]->kind != SG_SW_CLTV && e[i]->kind != SG_SW_CSV) return GZ_SG_E_SWEEP_LEAF;	
 sweep-leaf-key	signer/sweep.c	sl = leaf_of(e[i]->kind, e[i]->lock, s->factory_pub, script, leafh[i]);	sl = leaf_of(e[i]->kind, e[i]->lock, s->contribution_pub, script, leafh[i]);
@@ -171,7 +188,7 @@ sweep-one-output	signer/sweep.c	    tx->n_out = 1;	    tx->n_out = 2;
 sweep-dest-index	signer/sweep.c	sg->cfg.network, 0, 0, index, &o, &why)	sg->cfg.network, 0, 0, index + 1, &o, &why)
 sweep-dest-chain	signer/sweep.c	sg->cfg.network, 0, 0, index, &o, &why)	sg->cfg.network, 0, 1, index, &o, &why)
 sweep-index-bound	signer/sweep.c	(uint64_t)reported_mark + GZ_SG_SWEEP_GAP)	(uint64_t)reported_mark + GZ_SG_SWEEP_GAP + 1)
-sweep-index-limit	signer/sweep.c	    if (wallet_index >= GZ_SG_INDEX_LIMIT || (uint64_t)wallet_index	    if ((uint64_t)wallet_index
+sweep-index-cap	signer/sweep.c	    if (wallet_index >= sg->cfg.sweep_index_cap || (uint64_t)wallet_index	    if ((uint64_t)wallet_index
 sweep-index-pin	signer/sweep.c	    if (h->pin != GZ_SG_SWEEP_NO_PIN && wallet_index != h->pin) return GZ_SG_E_SWEEP_DEST;	
 sweep-pin-set	signer/sweep.c	    if (h->pin == GZ_SG_SWEEP_NO_PIN) h->pin = wallet_index;	
 # check 9: SIGHASH_DEFAULT, the script path, the slot's own factory key

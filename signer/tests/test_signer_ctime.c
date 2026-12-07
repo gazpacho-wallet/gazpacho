@@ -96,7 +96,7 @@ int main(void)
         s3.key_index = 5;
         CHECK(gz_sg_slot_add(h, &s3, pub, fpub) == GZ_SG_OK);
         CHECK(sweep_tree_build(&t, fpub, 4, 1000, NULL, 1, &w));
-        CHECK(gz_sg_sweep_hold(h, &s3, &t, GZ_SG_SWEEP_NO_PIN) == GZ_SG_OK);
+        CHECK(gz_sg_sweep_hold(h, &s3, &w.in, &t, GZ_SG_SWEEP_NO_PIN) == GZ_SG_OK);
         memcpy(in.txid, t.node[0].txid, 32);
         in.vout = 0;
         in.sequence = 0xfffffffdu;

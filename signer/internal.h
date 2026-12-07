@@ -17,7 +17,8 @@ typedef struct {
 } sg_slot_t;
 
 /* host_sweep's held tree (signer.md 2.3, check 1): every output of every
- * tree transaction, read from the tree's own bytes at gz_sg_sweep_hold. */
+ * tree transaction, read at gz_sg_sweep_hold from the tree the signer
+ * rebuilt itself. */
 #define SG_SW_MAX_OUT (2u * GZ_TREE_MAX_NODES + 2u * GZ_TREE_MAX_MEMBERS)   /* children, anchors, channel and spare */
 enum { SG_SW_OTHER = 0, SG_SW_CLTV = 1, SG_SW_CSV = 2 };
 
@@ -50,6 +51,9 @@ struct gz_signer {
     secp256k1_keypair host_kp;           /* SECRET, held while the program runs */
     sg_slot_t slots[GZ_SG_MAX_SLOTS];
     sg_held_t held[GZ_SG_SWEEP_MAX_TREES];
+    /* gz_sg_sweep_hold's own rebuild of a tree (about 1.3 MB): all zero
+     * between calls, so a refused hold leaves the signer's bytes unchanged */
+    gz_tree_t work;
 };
 
 /* signer.c's helpers, for sweep.c */

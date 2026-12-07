@@ -12,8 +12,10 @@ set_target_properties(gazpacho_signer PROPERTIES C_STANDARD 11 C_STANDARD_REQUIR
 target_include_directories(gazpacho_signer PUBLIC ${GZ_SIGNER_DIR}/include
   PRIVATE ${GZ_ROOT_DIR}/core/lobby/include)
 # gz_rmsg_hash (core/signing/round_msg.c), BIP 32 (wallet), the wallet's
-# transaction types (wallet/tx), secp256k1-zkp.
-target_link_libraries(gazpacho_signer PUBLIC gazpacho_signing gazpacho_wallet_keys gazpacho_wallet_tx secp256k1)
+# transaction types (wallet/tx), core/tree's rules (gz_tree_build: host_sweep
+# rebuilds the tree it holds), secp256k1-zkp.
+target_link_libraries(gazpacho_signer PUBLIC gazpacho_signing gazpacho_wallet_keys gazpacho_wallet_tx gazpacho_tree
+                      secp256k1)
 target_compile_options(gazpacho_signer PRIVATE ${GZ_NEW_CODE_WARNINGS} -pedantic -Wvla)
 
 # The vectors build: the same sources with GZ_SG_VECTORS (other entry-point
@@ -24,7 +26,8 @@ set_target_properties(gazpacho_signer_vectors PROPERTIES C_STANDARD 11 C_STANDAR
 target_include_directories(gazpacho_signer_vectors PUBLIC ${GZ_SIGNER_DIR}/include
   PRIVATE ${GZ_ROOT_DIR}/core/lobby/include)
 target_compile_definitions(gazpacho_signer_vectors PRIVATE GZ_SG_VECTORS GZ_SG_VECTORS_BUILD_TARGET)
-target_link_libraries(gazpacho_signer_vectors PUBLIC gazpacho_signing gazpacho_wallet_keys gazpacho_wallet_tx secp256k1)
+target_link_libraries(gazpacho_signer_vectors PUBLIC gazpacho_signing gazpacho_wallet_keys gazpacho_wallet_tx
+                      gazpacho_tree secp256k1)
 target_compile_options(gazpacho_signer_vectors PRIVATE ${GZ_NEW_CODE_WARNINGS} -pedantic -Wvla)
 
 # test_signer: the production library (fresh aux_rand always).
@@ -49,6 +52,18 @@ target_link_libraries(test_signer_sweep PRIVATE gazpacho_signer gazpacho_tree_im
 target_compile_options(test_signer_sweep PRIVATE ${GZ_NEW_CODE_WARNINGS})
 target_compile_definitions(test_signer_sweep PRIVATE GZ_SIGNER_VECTORS="${GZ_SIGNER_DIR}/tests/vectors.txt")
 add_test(NAME signer_sweep COMMAND test_signer_sweep ${GZ_SIGNER_DIR}/tests/vectors.txt)
+
+# The checks behind the hold's rebuild (the profile, the 5% share and the
+# dust limit on a changed tree, the tree's shape, the key's self-check),
+# white box: the signer's sources compiled in, as test_signer_ctime does.
+add_executable(test_signer_sweep_raw tests/test_signer_sweep_raw.c policy.c)
+set_target_properties(test_signer_sweep_raw PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+target_include_directories(test_signer_sweep_raw PRIVATE ${GZ_SIGNER_DIR}/include ${GZ_ROOT_DIR}/core/lobby/include
+                           ${GZ_ROOT_DIR}/wallet/include)
+target_link_libraries(test_signer_sweep_raw PRIVATE gazpacho_signing gazpacho_wallet_keys gazpacho_wallet_tx
+                      gazpacho_tree_import secp256k1)
+target_compile_options(test_signer_sweep_raw PRIVATE ${GZ_NEW_CODE_WARNINGS} -Wno-unused-function)
+add_test(NAME signer_sweep_raw COMMAND test_signer_sweep_raw)
 
 # The same sweeps on a real Bitcoin Core regtest node (GZ_BITCOIN_BIN: the
 # folder holding bitcoind and bitcoin-cli; skipped without it): the tree,

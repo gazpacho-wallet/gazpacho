@@ -78,7 +78,7 @@ static void fill(void *c, gz_random_purpose_t purpose, uint8_t *out, size_t len)
     for (size_t i = 0; i < len; i++) out[i] = g_next++;
 }
 
-static gz_signer_t *make_with(gz_sg_role_t role, uint32_t epoch, uint64_t sweep_ceiling)
+static gz_signer_t *make_cfg(gz_sg_role_t role, uint32_t epoch, uint64_t sweep_ceiling, uint32_t index_cap)
 {
     gz_sg_config_t c;
     gz_signer_t *sg = malloc(gz_signer_size());
@@ -89,10 +89,15 @@ static gz_signer_t *make_with(gz_sg_role_t role, uint32_t epoch, uint64_t sweep_
     c.epoch = epoch;
     c.max_feerate = 1000;
     c.sweep_ceiling = sweep_ceiling;
+    c.sweep_index_cap = index_cap;
     c.seed.seed = seed_fn;
     c.random.fill = fill;
     CHECK(sg && gz_signer_init(sg, gz_signer_size(), &c) == GZ_SG_OK);
     return sg;
+}
+static gz_signer_t *make_with(gz_sg_role_t role, uint32_t epoch, uint64_t sweep_ceiling)
+{
+    return make_cfg(role, epoch, sweep_ceiling, 0);
 }
 static gz_signer_t *make(void) { return make_with(GZ_SG_ROLE_HOST, 7, 0); }
 static void drop(gz_signer_t *sg) { gz_signer_wipe(sg); free(sg); }
@@ -130,12 +135,12 @@ static gz_sg_slot_t slot_of(uint8_t tag, uint32_t index)
 /* ---- the tree ---- */
 
 static gz_tree_t TREE, ALT;   /* T1, and a copy a test changes */
+static sweep_tree_in_t TW;    /* TREE's terms */
 static uint8_t HOSTF[33];     /* the signer's factory key of slot (7, 1) */
 
-static void build_tree(gz_tree_t *t, const uint8_t host[33], uint32_t n, uint32_t end)
+static void build_tree(gz_tree_t *t, const uint8_t host[33], uint32_t n, uint32_t end, sweep_tree_in_t *w)
 {
-    static sweep_tree_in_t w;
-    CHECK(sweep_tree_build(t, host, n, end, NULL, 1, &w));
+    CHECK(sweep_tree_build(t, host, n, end, NULL, 1, w));
 }
 
 /* Change output `vout` of node `i` (its value, and its script when given),
@@ -404,15 +409,28 @@ static int refused(gz_signer_t *sg, const gz_sg_slot_t *sl, const gz_sg_sweep_in
     return ok;
 }
 
-/* A host signer with slot (7, 1) holding `t`. */
-static gz_signer_t *holding(const gz_tree_t *t, gz_sg_slot_t *sl, uint32_t pin)
+/* A host signer with slot (7, 1) holding the tree of terms `w`, `t`. */
+static gz_signer_t *holding_w(const gz_tree_t *t, const sweep_tree_in_t *w, gz_sg_slot_t *sl, uint32_t pin)
 {
     gz_signer_t *sg = make();
     uint8_t c[33], f[33];
     *sl = slot_of(0, 1);
     CHECK(gz_sg_slot_add(sg, sl, c, f) == GZ_SG_OK && memcmp(f, HOSTF, 33) == 0);
-    CHECK(gz_sg_sweep_hold(sg, sl, t, pin) == GZ_SG_OK);
+    CHECK(gz_sg_sweep_hold(sg, sl, &w->in, t, pin) == GZ_SG_OK);
     return sg;
+}
+/* ... holding T1's TREE */
+static gz_signer_t *holding(gz_sg_slot_t *sl, uint32_t pin) { return holding_w(&TREE, &TW, sl, pin); }
+/* A hold refused for `want`, the signer's bytes unchanged. */
+static int hold_refused(gz_signer_t *sg, const gz_sg_slot_t *sl, const gz_tree_build_in_t *terms, const gz_tree_t *t,
+                        uint32_t pin, gz_sg_err_t want)
+{
+    uint8_t *before = snap(sg);
+    gz_sg_err_t e = gz_sg_sweep_hold(sg, sl, terms, t, pin);
+    int ok = e == want;
+    ok = same(sg, before) && ok;
+    if (!ok) printf("  hold: got %d, want %d\n", e, want);
+    return ok;
 }
 
 /* ---- the tests, named as in signer.md 8 ---- */
@@ -439,7 +457,7 @@ static void test_setup(void)
 static void test_valid(void)
 {
     gz_sg_slot_t sl;
-    gz_signer_t *sg = holding(&TREE, &sl, GZ_SG_SWEEP_NO_PIN);
+    gz_signer_t *sg = holding(&sl, GZ_SG_SWEEP_NO_PIN);
     gz_sg_sweep_in_t in[GZ_SG_SWEEP_MAX_IN];
     uint32_t n = 0, pin = 0;
     static gzt_tx tx;
@@ -483,7 +501,7 @@ static void test_valid(void)
 static void test_amounts(void)
 {
     gz_sg_slot_t sl;
-    gz_signer_t *sg = holding(&TREE, &sl, GZ_SG_SWEEP_NO_PIN);
+    gz_signer_t *sg = holding(&sl, GZ_SG_SWEEP_NO_PIN);
     gz_sg_sweep_in_t in[2] = {root_out(&TREE, 0), root_out(&TREE, 1)};
     static gzt_tx tx;
     uint64_t amounts[2];
@@ -506,11 +524,12 @@ static void test_amounts(void)
     drop(sg);
 }
 
-/* signer_sweep_refuses_foreign_input; no tree held */
+/* signer_sweep_refuses_foreign_input; no tree held: not yet, never a tree
+ * the caller supplies (D3) */
 static void test_tree(void)
 {
     gz_sg_slot_t sl, other = slot_of(1, 3);
-    gz_signer_t *sg = holding(&TREE, &sl, GZ_SG_SWEEP_NO_PIN);
+    gz_signer_t *sg = holding(&sl, GZ_SG_SWEEP_NO_PIN);
     gz_sg_sweep_in_t in[2] = {root_out(&TREE, 0), root_out(&TREE, 0)};
     uint8_t c[33];
     in[1].txid[0] ^= 1;                              /* not an output of the held tree */
@@ -522,82 +541,37 @@ static void test_tree(void)
     memcpy(in[1].txid, TREE.node[0].spent_txid, 32);
     in[1].vout = TREE.node[0].spent_vout;
     CHECK(refused(sg, &sl, in, 2, E_HEIGHT - 5, 3, 4, 60, GZ_SG_E_SWEEP_TREE));
-    /* a slot with no tree held: never a tree the caller supplies */
+    /* a slot with no tree held: not yet, whatever the inputs */
     CHECK(gz_sg_slot_add(sg, &other, c, NULL) == GZ_SG_OK);
-    CHECK(refused(sg, &other, in, 1, E_HEIGHT - 5, 3, 4, 60, GZ_SG_E_SWEEP_TREE));
+    CHECK(refused(sg, &other, in, 1, E_HEIGHT - 5, 3, 4, 60, GZ_SG_E_NOT_YET));
     {
         uint32_t pin = 7;
-        CHECK(gz_sg_sweep_pin(sg, &other, &pin) == GZ_SG_E_SWEEP_TREE && pin == GZ_SG_SWEEP_NO_PIN);
+        CHECK(gz_sg_sweep_pin(sg, &other, &pin) == GZ_SG_E_NOT_YET && pin == GZ_SG_SWEEP_NO_PIN);
     }
     drop(sg);
 }
 
-/* signer_sweep_refuses_design2_tree: a spare that pays a member on its key
- * path alone is a payout; the profile is not INTERIM, and nothing of that
- * tree is signed, the host's own leaves included. */
+/* signer_sweep_refuses_design2_tree, through the public calls: a tree whose
+ * end height is 0 has no timeout leaf at all (cltv 0), so it is not INTERIM;
+ * nothing of it is signed. The changed copies of a real tree (a payout on a
+ * spare, a cltv the bytes do not commit to) are refused at the hold, since
+ * the signer holds only its own rebuild (test_hold); the profile check on
+ * them is test_signer_sweep_raw's. */
 static void test_profile(void)
 {
     gz_sg_slot_t sl;
     gz_signer_t *sg;
-    uint8_t member[33], spk[34], ok_out[32];
-    gz_tree_crypto_t cr;
-    uint16_t L = leaf0(&TREE);
     gz_sg_sweep_in_t in[1];
-    test_pub("member 1 factory", member);
-    gz_tree_secp_crypto(test_ctx(), &cr);
-    {
-        uint8_t internal[32];
-        CHECK(cr.agg_tweak(cr.ctx, member, NULL, 0, NULL, internal, ok_out));
-    }
-    spk[0] = 0x51; spk[1] = 0x20;
-    memcpy(spk + 2, ok_out, 32);
-    ALT = TREE;
-    patch_output(&ALT, L, 1, ALT.node[L].out_amount[1], spk);
-    sg = holding(&ALT, &sl, GZ_SG_SWEEP_NO_PIN);
-    in[0] = root_out(&ALT, 0);
-    CHECK(refused(sg, &sl, in, 1, E_HEIGHT - 5, 3, 4, 60, GZ_SG_E_SWEEP_PROFILE));
-    in[0] = chan_of(&ALT);
-    CHECK(refused(sg, &sl, in, 1, ALT.node[L].cltv, 3, 4, 60, GZ_SG_E_SWEEP_PROFILE));
+    static gz_tree_t none;
+    static sweep_tree_in_t nw;
+    build_tree(&none, HOSTF, 4, 0, &nw);
+    CHECK(none.node[1].cltv == 0);
+    sg = holding_w(&none, &nw, &sl, GZ_SG_SWEEP_NO_PIN);
+    in[0] = root_out(&none, 0);
+    CHECK(refused(sg, &sl, in, 1, 0, 3, 4, 60, GZ_SG_E_SWEEP_PROFILE));
+    in[0] = spare_of(&none);                         /* its spare too: the whole tree is refused */
+    CHECK(refused(sg, &sl, in, 1, 0, 3, 4, 60, GZ_SG_E_SWEEP_PROFILE));
     drop(sg);
-    /* one tree input below the root whose output does not carry the host's
-     * leaf for that input's height (the struct says another cltv than the
-     * bytes commit to): every other output is still refused */
-    {
-        uint16_t bad = 0, good = 0;
-        for (uint16_t j = 1; j < TREE.n_nodes; j++)
-            if (TREE.node[j].parent == 0) {
-                if (!bad) bad = j;
-                else if (!good) good = j;
-            }
-        CHECK(bad && good);
-        ALT = TREE;
-        ALT.node[bad].cltv += 1;
-        sg = holding(&ALT, &sl, GZ_SG_SWEEP_NO_PIN);
-        in[0] = root_out(&ALT, ALT.node[good].parent_vout);
-        CHECK(refused(sg, &sl, in, 1, E_HEIGHT - 5, 3, 4, 60, GZ_SG_E_SWEEP_PROFILE));
-        drop(sg);
-    }
-    /* a tree of another host key */
-    {
-        static gz_tree_t other;
-        uint8_t h2[33];
-        test_pub("host", h2);
-        build_tree(&other, h2, 4, E_HEIGHT);
-        sg = holding(&other, &sl, GZ_SG_SWEEP_NO_PIN);
-        in[0] = root_out(&other, 0);
-        CHECK(refused(sg, &sl, in, 1, E_HEIGHT - 5, 3, 4, 60, GZ_SG_E_SWEEP_PROFILE));
-        drop(sg);
-    }
-    /* a tree whose end height is 0 has no timeout leaf at all (cltv 0) */
-    {
-        static gz_tree_t none;
-        build_tree(&none, HOSTF, 4, 0);
-        CHECK(none.node[1].cltv == 0);
-        sg = holding(&none, &sl, GZ_SG_SWEEP_NO_PIN);
-        in[0] = root_out(&none, 0);
-        CHECK(refused(sg, &sl, in, 1, 0, 3, 4, 60, GZ_SG_E_SWEEP_PROFILE));
-        drop(sg);
-    }
 }
 
 /* signer_sweep_refuses_other_leaf: an anchor is an output of the held tree,
@@ -605,7 +579,7 @@ static void test_profile(void)
 static void test_leaf(void)
 {
     gz_sg_slot_t sl;
-    gz_signer_t *sg = holding(&TREE, &sl, GZ_SG_SWEEP_NO_PIN);
+    gz_signer_t *sg = holding(&sl, GZ_SG_SWEEP_NO_PIN);
     gz_sg_sweep_in_t in[2] = {root_out(&TREE, 0), root_out(&TREE, TREE.node[0].n_out - 1u)};
     CHECK(TREE.node[0].out_kind[TREE.node[0].n_out - 1] == GZ_OUT_ANCHOR);
     CHECK(refused(sg, &sl, in, 2, E_HEIGHT - 5, 3, 4, 60, GZ_SG_E_SWEEP_LEAF));
@@ -619,7 +593,7 @@ static void test_leaf(void)
 static void test_inputs(void)
 {
     gz_sg_slot_t sl;
-    gz_signer_t *sg = holding(&TREE, &sl, GZ_SG_SWEEP_NO_PIN);
+    gz_signer_t *sg = holding(&sl, GZ_SG_SWEEP_NO_PIN);
     gz_sg_sweep_in_t in[33];
     in[0] = root_out(&TREE, 0);
     in[1] = root_out(&TREE, 1);
@@ -640,7 +614,7 @@ static void test_inputs(void)
 static void test_seq(void)
 {
     gz_sg_slot_t sl;
-    gz_signer_t *sg = holding(&TREE, &sl, GZ_SG_SWEEP_NO_PIN);
+    gz_signer_t *sg = holding(&sl, GZ_SG_SWEEP_NO_PIN);
     gz_sg_sweep_in_t in[2] = {chan_of(&TREE), spare_of(&TREE)};
     uint32_t h = TREE.node[leaf0(&TREE)].cltv;
     in[0].sequence = 0x7ffffffdu;
@@ -669,7 +643,7 @@ static void test_seq(void)
 static void test_lock(void)
 {
     gz_sg_slot_t sl;
-    gz_signer_t *sg = holding(&TREE, &sl, GZ_SG_SWEEP_NO_PIN);
+    gz_signer_t *sg = holding(&sl, GZ_SG_SWEEP_NO_PIN);
     gz_sg_sweep_in_t in[2] = {root_out(&TREE, 0), chan_of(&TREE)};
     uint32_t h = TREE.node[leaf0(&TREE)].cltv;
     CHECK(refused(sg, &sl, in, 2, E_HEIGHT - 6, 3, 4, 60, GZ_SG_E_SWEEP_LOCK));
@@ -682,8 +656,9 @@ static void test_lock(void)
     /* a tree whose heights are past 500,000,000: its lock time would be a time */
     {
         static gz_tree_t late;
-        build_tree(&late, HOSTF, 4, 500000100u);
-        sg = holding(&late, &sl, GZ_SG_SWEEP_NO_PIN);
+        static sweep_tree_in_t lw;
+        build_tree(&late, HOSTF, 4, 500000100u, &lw);
+        sg = holding_w(&late, &lw, &sl, GZ_SG_SWEEP_NO_PIN);
         in[0] = root_out(&late, 0);
         CHECK(late.node[1].cltv == 500000095u);
         CHECK(refused(sg, &sl, in, 1, 500000095u, 3, 4, 60, GZ_SG_E_SWEEP_LOCK));
@@ -692,11 +667,11 @@ static void test_lock(void)
 }
 
 /* signer_sweep_refuses_index_at_mark (D38: the reported mark + 20),
- * signer_sweep_refuses_second_index */
+ * signer_sweep_refuses_second_index, and the signer's own index cap */
 static void test_dest(void)
 {
     gz_sg_slot_t sl;
-    gz_signer_t *sg = holding(&TREE, &sl, GZ_SG_SWEEP_NO_PIN);
+    gz_signer_t *sg = holding(&sl, GZ_SG_SWEEP_NO_PIN);
     gz_sg_sweep_in_t in[1] = {root_out(&TREE, 0)};
     uint32_t pin = 0;
     CHECK(refused(sg, &sl, in, 1, E_HEIGHT - 5, 24, 4, 60, GZ_SG_E_SWEEP_DEST));   /* at the cap */
@@ -714,43 +689,70 @@ static void test_dest(void)
     CHECK(sweep_ok(sg, &sl, &TREE, in, 1, E_HEIGHT - 5, 23, 4, 60, NULL) > 0);
     drop(sg);
     /* at a mark of 0 the first 20 indexes are admitted */
-    sg = holding(&TREE, &sl, GZ_SG_SWEEP_NO_PIN);
+    sg = holding(&sl, GZ_SG_SWEEP_NO_PIN);
     CHECK(sweep_ok(sg, &sl, &TREE, in, 1, E_HEIGHT - 5, 19, 0, 60, NULL) > 0);
     drop(sg);
+    /* the signer's own cap, whatever mark the program reports (review A of
+     * #155, M1): by default every index is below 1,000 */
+    sg = holding(&sl, GZ_SG_SWEEP_NO_PIN);
+    CHECK(refused(sg, &sl, in, 1, E_HEIGHT - 5, 2000000000u, 2000000000u, 60, GZ_SG_E_SWEEP_DEST));
+    CHECK(refused(sg, &sl, in, 1, E_HEIGHT - 5, GZ_SG_SWEEP_INDEX_CAP_DEFAULT, 990, 60, GZ_SG_E_SWEEP_DEST));
+    CHECK(sweep_ok(sg, &sl, &TREE, in, 1, E_HEIGHT - 5, GZ_SG_SWEEP_INDEX_CAP_DEFAULT - 1, 990, 60, NULL) > 0);
+    drop(sg);
+    /* a cap the signer was started with: 50 */
+    {
+        gz_signer_t *x = make_cfg(GZ_SG_ROLE_HOST, 7, 0, 50);
+        uint8_t c[33];
+        sl = slot_of(0, 1);
+        CHECK(gz_sg_slot_add(x, &sl, c, NULL) == GZ_SG_OK);
+        CHECK(hold_refused(x, &sl, &TW.in, &TREE, 50, GZ_SG_E_ARG));       /* a pin at the cap */
+        CHECK(gz_sg_sweep_hold(x, &sl, &TW.in, &TREE, GZ_SG_SWEEP_NO_PIN) == GZ_SG_OK);
+        CHECK(refused(x, &sl, in, 1, E_HEIGHT - 5, 50, 45, 60, GZ_SG_E_SWEEP_DEST));
+        CHECK(sweep_ok(x, &sl, &TREE, in, 1, E_HEIGHT - 5, 49, 45, 60, NULL) > 0);
+        drop(x);
+    }
 }
 
 /* signer_sweep_pin_survives_restart: the program journals the index and
- * holds the tree again with it after a restart */
+ * holds the tree again with it after a restart. A program that holds again
+ * with no pin can move the index only below the reported mark + 20 and the
+ * signer's own cap (DEVIATION: the pin is not in a store of the signer's) */
 static void test_restart(void)
 {
     gz_sg_slot_t sl;
-    gz_signer_t *sg = holding(&TREE, &sl, GZ_SG_SWEEP_NO_PIN);
+    gz_signer_t *sg = holding(&sl, GZ_SG_SWEEP_NO_PIN);
     gz_sg_sweep_in_t in[1] = {root_out(&TREE, 0)};
     uint32_t pin = 0;
     CHECK(sweep_ok(sg, &sl, &TREE, in, 1, E_HEIGHT - 5, 5, 4, 60, NULL) > 0);
     CHECK(gz_sg_sweep_pin(sg, &sl, &pin) == GZ_SG_OK && pin == 5);
     drop(sg);                                        /* the restart */
-    sg = holding(&TREE, &sl, pin);
+    sg = holding(&sl, pin);
     CHECK(refused(sg, &sl, in, 1, E_HEIGHT - 5, 6, 10, 60, GZ_SG_E_SWEEP_DEST));
     CHECK(sweep_ok(sg, &sl, &TREE, in, 1, E_HEIGHT - 5, 5, 4, 60, NULL) > 0);
     drop(sg);
-    /* a pin is an index below 2^31 */
+    /* the review's case: held again with no pin, an index of 2,000,000,000 is refused */
+    sg = holding(&sl, GZ_SG_SWEEP_NO_PIN);
+    CHECK(refused(sg, &sl, in, 1, E_HEIGHT - 5, 2000000000u, 2000000000u, 60, GZ_SG_E_SWEEP_DEST));
+    drop(sg);
+    /* a pin is an index below the signer's cap */
     sg = make();
     {
         uint8_t c[33];
         CHECK(gz_sg_slot_add(sg, &sl, c, NULL) == GZ_SG_OK);
-        uint8_t *before = snap(sg);
-        CHECK(gz_sg_sweep_hold(sg, &sl, &TREE, 0x80000000u) == GZ_SG_E_ARG);
-        CHECK(same(sg, before));
+        CHECK(hold_refused(sg, &sl, &TW.in, &TREE, 0x80000000u, GZ_SG_E_ARG));
+        CHECK(hold_refused(sg, &sl, &TW.in, &TREE, GZ_SG_SWEEP_INDEX_CAP_DEFAULT, GZ_SG_E_ARG));
+        CHECK(gz_sg_sweep_hold(sg, &sl, &TW.in, &TREE, GZ_SG_SWEEP_INDEX_CAP_DEFAULT - 1) == GZ_SG_OK);
     }
     drop(sg);
 }
 
-/* signer_sweep_refuses_rate_above_ceiling, _fee_above_5pct, _output_below_dust */
+/* signer_sweep_refuses_rate_above_ceiling; the 5% and dust limits on a
+ * changed copy of the tree are test_signer_sweep_raw's (the signer holds
+ * only its own rebuild) */
 static void test_fee(void)
 {
     gz_sg_slot_t sl;
-    gz_signer_t *sg = holding(&TREE, &sl, GZ_SG_SWEEP_NO_PIN);
+    gz_signer_t *sg = holding(&sl, GZ_SG_SWEEP_NO_PIN);
     gz_sg_sweep_in_t in[1] = {root_out(&TREE, 0)};
     uint64_t v = sweep_ok(sg, &sl, &TREE, in, 1, E_HEIGHT - 5, 3, 4, 0, NULL);
     CHECK(v > 100 && v < 200);
@@ -763,38 +765,11 @@ static void test_fee(void)
     {
         gz_signer_t *low = make_with(GZ_SG_ROLE_HOST, 7, 100);
         uint8_t c[33];
-        CHECK(gz_sg_slot_add(low, &sl, c, NULL) == GZ_SG_OK && gz_sg_sweep_hold(low, &sl, &TREE, GZ_SG_SWEEP_NO_PIN) == GZ_SG_OK);
+        CHECK(gz_sg_slot_add(low, &sl, c, NULL) == GZ_SG_OK &&
+              gz_sg_sweep_hold(low, &sl, &TW.in, &TREE, GZ_SG_SWEEP_NO_PIN) == GZ_SG_OK);
         CHECK(sweep_ok(low, &sl, &TREE, in, 1, E_HEIGHT - 5, 3, 4, (v + 9) / 10, NULL) == v);
         CHECK(refused(low, &sl, in, 1, E_HEIGHT - 5, 3, 4, (v + 9) / 10 + 1, GZ_SG_E_FEE));
         drop(low);
-    }
-    /* 5%: a channel of 1,000 sat (a changed copy of the tree) pays at most 50 */
-    {
-        uint16_t L = leaf0(&TREE);
-        gz_sg_sweep_in_t c[1];
-        uint32_t h = TREE.node[L].cltv;
-        ALT = TREE;
-        patch_output(&ALT, L, 0, 1000, NULL);
-        sg = holding(&ALT, &sl, GZ_SG_SWEEP_NO_PIN);
-        c[0] = chan_of(&ALT);
-        CHECK(refused(sg, &sl, c, 1, h, 3, 4, 51, GZ_SG_E_FEE));
-        CHECK(sweep_ok(sg, &sl, &ALT, c, 1, h, 3, 4, 50, NULL) > 50);   /* the rate allows 51 and more */
-        drop(sg);
-        /* the dust limit: 340 sat less 11 is 329 */
-        ALT = TREE;
-        patch_output(&ALT, L, 0, 340, NULL);
-        sg = holding(&ALT, &sl, GZ_SG_SWEEP_NO_PIN);
-        c[0] = chan_of(&ALT);
-        CHECK(refused(sg, &sl, c, 1, h, 3, 4, 11, GZ_SG_E_FEE));
-        CHECK(sweep_ok(sg, &sl, &ALT, c, 1, h, 3, 4, 10, NULL) > 0);
-        drop(sg);
-        /* below the dust limit even at no fee */
-        ALT = TREE;
-        patch_output(&ALT, L, 0, 329, NULL);
-        sg = holding(&ALT, &sl, GZ_SG_SWEEP_NO_PIN);
-        c[0] = chan_of(&ALT);
-        CHECK(refused(sg, &sl, c, 1, h, 3, 4, 0, GZ_SG_E_FEE));
-        drop(sg);
     }
 }
 
@@ -802,7 +777,7 @@ static void test_fee(void)
 static void test_args(void)
 {
     gz_sg_slot_t sl, bad;
-    gz_signer_t *sg = holding(&TREE, &sl, GZ_SG_SWEEP_NO_PIN);
+    gz_signer_t *sg = holding(&sl, GZ_SG_SWEEP_NO_PIN);
     gz_sg_sweep_in_t in[1] = {root_out(&TREE, 0)};
     static uint8_t buf[BIG];
     size_t len = 9;
@@ -849,6 +824,11 @@ static void test_args(void)
         CHECK(gz_signer_init(x, gz_signer_size(), &c) == GZ_SG_E_ARG);
         c.sweep_ceiling = GZ_SG_FEERATE_HARD_MAX;
         CHECK(gz_signer_init(x, gz_signer_size(), &c) == GZ_SG_OK);
+        /* the index cap: at most 2^31 */
+        c.sweep_index_cap = GZ_SG_INDEX_LIMIT + 1;
+        CHECK(gz_signer_init(x, gz_signer_size(), &c) == GZ_SG_E_ARG);
+        c.sweep_index_cap = GZ_SG_INDEX_LIMIT;
+        CHECK(gz_signer_init(x, gz_signer_size(), &c) == GZ_SG_OK);
         drop(x);
     }
     /* a member signs no sweep and holds no tree */
@@ -857,68 +837,165 @@ static void test_args(void)
         uint8_t c[33];
         uint32_t pin;
         CHECK(gz_sg_slot_add(m, &sl, c, NULL) == GZ_SG_OK);
-        CHECK(gz_sg_sweep_hold(m, &sl, &TREE, GZ_SG_SWEEP_NO_PIN) == GZ_SG_E_KIND);
+        CHECK(gz_sg_sweep_hold(m, &sl, &TW.in, &TREE, GZ_SG_SWEEP_NO_PIN) == GZ_SG_E_KIND);
         CHECK(refused(m, &sl, in, 1, E_HEIGHT - 5, 3, 4, 60, GZ_SG_E_KIND));
         CHECK(gz_sg_sweep_pin(m, &sl, &pin) == GZ_SG_E_KIND);
         drop(m);
     }
 }
 
-/* gz_sg_sweep_hold's own refusals, and slot_drop */
+/* gz_sg_sweep_hold's own refusals, and slot_drop. The signer holds only
+ * the complete tree it rebuilt itself from the factory's terms, with its own
+ * factory key as participant 0 (review A of #155, H1; D3): a partial tree, a
+ * tree of other terms or of another host key, and changed bytes are refused,
+ * and nothing is signed until a tree is held. */
 static void test_hold(void)
 {
     gz_sg_slot_t sl = slot_of(0, 1), s2;
     gz_signer_t *sg = make();
-    uint8_t c[33], *before;
-    CHECK(gz_sg_sweep_hold(sg, &sl, &TREE, GZ_SG_SWEEP_NO_PIN) == GZ_SG_E_SLOT);   /* no slot yet */
+    uint8_t c[33];
+    gz_sg_sweep_in_t in[1];
+    CHECK(gz_sg_sweep_hold(sg, &sl, &TW.in, &TREE, GZ_SG_SWEEP_NO_PIN) == GZ_SG_E_SLOT);   /* no slot yet */
     CHECK(gz_sg_slot_add(sg, &sl, c, NULL) == GZ_SG_OK);
-    CHECK(gz_sg_sweep_hold(sg, &sl, NULL, GZ_SG_SWEEP_NO_PIN) == GZ_SG_E_ARG);
+    CHECK(hold_refused(sg, &sl, &TW.in, NULL, GZ_SG_SWEEP_NO_PIN, GZ_SG_E_ARG));
+    CHECK(hold_refused(sg, &sl, NULL, &TREE, GZ_SG_SWEEP_NO_PIN, GZ_SG_E_ARG));
+    {
+        gz_tree_build_in_t t = TW.in;
+        t.member_keys = NULL;
+        CHECK(hold_refused(sg, &sl, &t, &TREE, GZ_SG_SWEEP_NO_PIN, GZ_SG_E_ARG));
+        t = TW.in;
+        t.levels = NULL;
+        CHECK(hold_refused(sg, &sl, &t, &TREE, GZ_SG_SWEEP_NO_PIN, GZ_SG_E_ARG));
+        t = TW.in;
+        t.host_key = NULL;
+        CHECK(hold_refused(sg, &sl, &t, &TREE, GZ_SG_SWEEP_NO_PIN, GZ_SG_E_ARG));
+    }
     s2 = sl;
     s2.epoch = 8;
-    CHECK(gz_sg_sweep_hold(sg, &s2, &TREE, GZ_SG_SWEEP_NO_PIN) == GZ_SG_E_EPOCH);
-    /* malformed: a node that does not spend its parent's output */
-    ALT = TREE;
-    ALT.node[1].parent_vout = (uint8_t)(ALT.node[1].parent_vout + 1);
-    before = snap(sg);
-    CHECK(gz_sg_sweep_hold(sg, &sl, &ALT, GZ_SG_SWEEP_NO_PIN) == GZ_SG_E_ARG && same(sg, before));
-    ALT = TREE;
-    ALT.n_nodes = 0;
-    CHECK(gz_sg_sweep_hold(sg, &sl, &ALT, GZ_SG_SWEEP_NO_PIN) == GZ_SG_E_ARG);
-    ALT = TREE;
-    ALT.node[0].parent = 0;
-    CHECK(gz_sg_sweep_hold(sg, &sl, &ALT, GZ_SG_SWEEP_NO_PIN) == GZ_SG_E_ARG);
-    ALT = TREE;
-    ALT.node[2].parent = 2;                          /* parents come first */
-    CHECK(gz_sg_sweep_hold(sg, &sl, &ALT, GZ_SG_SWEEP_NO_PIN) == GZ_SG_E_ARG);
-    ALT = TREE;
-    ALT.node[0].tx[0] ^= 0xff;                       /* the bytes, not the struct, give the txid */
-    ALT.node[0].tx_len = 3;
-    CHECK(gz_sg_sweep_hold(sg, &sl, &ALT, GZ_SG_SWEEP_NO_PIN) == GZ_SG_E_ARG);
-    /* one tree per scope (C10) */
-    CHECK(gz_sg_sweep_hold(sg, &sl, &TREE, GZ_SG_SWEEP_NO_PIN) == GZ_SG_OK);
-    before = snap(sg);
-    CHECK(gz_sg_sweep_hold(sg, &sl, &TREE, 3) == GZ_SG_E_SWEEP_TREE && same(sg, before));
-    /* room for GZ_SG_SWEEP_MAX_TREES */
-    for (uint32_t i = 1; i < GZ_SG_SWEEP_MAX_TREES; i++) {
-        s2 = slot_of((uint8_t)i, 2 * i + 1);
-        CHECK(gz_sg_slot_add(sg, &s2, c, NULL) == GZ_SG_OK && gz_sg_sweep_hold(sg, &s2, &TREE, GZ_SG_SWEEP_NO_PIN) == GZ_SG_OK);
+    CHECK(hold_refused(sg, &s2, &TW.in, &TREE, GZ_SG_SWEEP_NO_PIN, GZ_SG_E_EPOCH));
+
+    /* a partial tree: the review's case, leaf 1's transaction held alone as
+     * a root, then its spare asked for; and the tree less its last node */
+    {
+        uint16_t L1 = TREE.leaf_state[1];
+        ALT = TREE;
+        ALT.node[0] = TREE.node[L1];
+        ALT.node[0].parent = -1;
+        ALT.n_nodes = 1;
+        CHECK(hold_refused(sg, &sl, &TW.in, &ALT, GZ_SG_SWEEP_NO_PIN, GZ_SG_E_SWEEP_TREE));
+        memcpy(in[0].txid, TREE.node[L1].txid, 32);
+        in[0].vout = 1;
+        in[0].sequence = TREE.node[L1].lstock_csv;
+        CHECK(refused(sg, &sl, in, 1, 0, 3, 4, 60, GZ_SG_E_NOT_YET));
+        ALT = TREE;
+        ALT.n_nodes = (uint16_t)(TREE.n_nodes - 1);
+        CHECK(hold_refused(sg, &sl, &TW.in, &ALT, GZ_SG_SWEEP_NO_PIN, GZ_SG_E_SWEEP_TREE));
+        ALT = TREE;
+        ALT.n_members = TREE.n_members - 1;
+        CHECK(hold_refused(sg, &sl, &TW.in, &ALT, GZ_SG_SWEEP_NO_PIN, GZ_SG_E_SWEEP_TREE));
     }
-    s2 = slot_of(0x30, 99);
-    CHECK(gz_sg_slot_add(sg, &s2, c, NULL) == GZ_SG_OK);
-    before = snap(sg);
-    CHECK(gz_sg_sweep_hold(sg, &s2, &TREE, GZ_SG_SWEEP_NO_PIN) == GZ_SG_E_SLOT && same(sg, before));
-    /* a slot dropped takes its tree with it, and frees the room */
-    s2 = slot_of(1, 3);
-    gz_sg_slot_drop(sg, s2.scope);
-    s2 = slot_of(0x30, 99);
-    CHECK(gz_sg_sweep_hold(sg, &s2, &TREE, GZ_SG_SWEEP_NO_PIN) == GZ_SG_OK);
+    /* changed bytes: a payout on leaf 0's spare (design 2), a channel's
+     * amount, one byte of the root */
+    {
+        uint8_t member[33], spk[34], internal[32], q[32];
+        gz_tree_crypto_t cr;
+        uint16_t L = leaf0(&TREE);
+        test_pub("member 1 factory", member);
+        gz_tree_secp_crypto(test_ctx(), &cr);
+        CHECK(cr.agg_tweak(cr.ctx, member, NULL, 0, NULL, internal, q));
+        spk[0] = 0x51; spk[1] = 0x20;
+        memcpy(spk + 2, q, 32);
+        ALT = TREE;
+        patch_output(&ALT, L, 1, ALT.node[L].out_amount[1], spk);
+        CHECK(hold_refused(sg, &sl, &TW.in, &ALT, GZ_SG_SWEEP_NO_PIN, GZ_SG_E_SWEEP_TREE));
+        ALT = TREE;
+        patch_output(&ALT, L, 0, 1000, NULL);
+        CHECK(hold_refused(sg, &sl, &TW.in, &ALT, GZ_SG_SWEEP_NO_PIN, GZ_SG_E_SWEEP_TREE));
+        ALT = TREE;
+        ALT.node[0].tx[ALT.node[0].tx_len - 1] ^= 1;
+        CHECK(hold_refused(sg, &sl, &TW.in, &ALT, GZ_SG_SWEEP_NO_PIN, GZ_SG_E_SWEEP_TREE));
+        ALT = TREE;
+        ALT.node[0].tx_len = (uint16_t)(ALT.node[0].tx_len + 1);   /* one byte more */
+        CHECK(hold_refused(sg, &sl, &TW.in, &ALT, GZ_SG_SWEEP_NO_PIN, GZ_SG_E_SWEEP_TREE));
+    }
+    /* the program's copy is compared by its bytes only and never read: a copy
+     * whose fields say another cltv for a root child holds, and its outputs
+     * are swept by the rebuild's leaves */
+    {
+        gz_signer_t *x = make();
+        gz_sg_slot_t xs = slot_of(0, 1);
+        uint16_t first = 0;
+        for (uint16_t j = 1; j < TREE.n_nodes && !first; j++)
+            if (TREE.node[j].parent == 0) first = j;
+        ALT = TREE;
+        ALT.node[first].cltv += 1;
+        CHECK(gz_sg_slot_add(x, &xs, c, NULL) == GZ_SG_OK);
+        CHECK(gz_sg_sweep_hold(x, &xs, &TW.in, &ALT, GZ_SG_SWEEP_NO_PIN) == GZ_SG_OK);
+        in[0] = root_out(&TREE, TREE.node[first].parent_vout);
+        CHECK(sweep_ok(x, &xs, &TREE, in, 1, E_HEIGHT - 5, 3, 4, 60, NULL) > 0);
+        drop(x);
+    }
+    /* a mismatched tree: the terms of another factory (funding vout, end
+     * height) against this tree, and this tree's terms against another's */
+    {
+        static gz_tree_t other;
+        static sweep_tree_in_t ow;
+        gz_tree_build_in_t t = TW.in;
+        t.funding_vout = TW.in.funding_vout + 1;
+        CHECK(hold_refused(sg, &sl, &t, &TREE, GZ_SG_SWEEP_NO_PIN, GZ_SG_E_SWEEP_TREE));
+        build_tree(&other, HOSTF, 4, E_HEIGHT + 1, &ow);
+        CHECK(hold_refused(sg, &sl, &ow.in, &TREE, GZ_SG_SWEEP_NO_PIN, GZ_SG_E_SWEEP_TREE));
+        CHECK(hold_refused(sg, &sl, &TW.in, &other, GZ_SG_SWEEP_NO_PIN, GZ_SG_E_SWEEP_TREE));
+        /* terms that build no tree: a funding below the import's minimum */
+        t = TW.in;
+        t.funding_amount = 1000;
+        CHECK(hold_refused(sg, &sl, &t, &TREE, GZ_SG_SWEEP_NO_PIN, GZ_SG_E_SWEEP_TREE));
+    }
+    /* another host key as participant 0, a consistent tree and terms: not
+     * this slot's factory */
+    {
+        static gz_tree_t other;
+        static sweep_tree_in_t ow;
+        static uint8_t h2[33];
+        test_pub("host", h2);
+        build_tree(&other, h2, 4, E_HEIGHT, &ow);
+        CHECK(hold_refused(sg, &sl, &ow.in, &other, GZ_SG_SWEEP_NO_PIN, GZ_SG_E_SWEEP_TREE));
+        in[0] = root_out(&other, 0);
+        CHECK(refused(sg, &sl, in, 1, E_HEIGHT - 5, 3, 4, 60, GZ_SG_E_NOT_YET));
+    }
+    /* one tree per scope (C10) */
+    CHECK(gz_sg_sweep_hold(sg, &sl, &TW.in, &TREE, GZ_SG_SWEEP_NO_PIN) == GZ_SG_OK);
+    CHECK(hold_refused(sg, &sl, &TW.in, &TREE, 3, GZ_SG_E_SWEEP_TREE));
+    /* room for GZ_SG_SWEEP_MAX_TREES: each slot's own key, its own tree */
+    {
+        static gz_tree_t t2[GZ_SG_SWEEP_MAX_TREES];
+        static sweep_tree_in_t w2[GZ_SG_SWEEP_MAX_TREES];
+        static uint8_t f2[GZ_SG_SWEEP_MAX_TREES][33];
+        for (uint32_t i = 1; i < GZ_SG_SWEEP_MAX_TREES; i++) {
+            s2 = slot_of((uint8_t)i, 2 * i + 1);
+            CHECK(gz_sg_slot_add(sg, &s2, c, f2[i]) == GZ_SG_OK);
+            build_tree(&t2[i], f2[i], 4, E_HEIGHT, &w2[i]);
+            /* another slot's tree is not this one's */
+            if (i == 1) CHECK(hold_refused(sg, &s2, &TW.in, &TREE, GZ_SG_SWEEP_NO_PIN, GZ_SG_E_SWEEP_TREE));
+            CHECK(gz_sg_sweep_hold(sg, &s2, &w2[i].in, &t2[i], GZ_SG_SWEEP_NO_PIN) == GZ_SG_OK);
+        }
+        s2 = slot_of(0x30, 99);
+        CHECK(gz_sg_slot_add(sg, &s2, c, f2[0]) == GZ_SG_OK);
+        build_tree(&t2[0], f2[0], 4, E_HEIGHT, &w2[0]);
+        CHECK(hold_refused(sg, &s2, &w2[0].in, &t2[0], GZ_SG_SWEEP_NO_PIN, GZ_SG_E_SLOT));
+        /* a slot dropped takes its tree with it, and frees the room */
+        s2 = slot_of(1, 3);
+        gz_sg_slot_drop(sg, s2.scope);
+        s2 = slot_of(0x30, 99);
+        CHECK(gz_sg_sweep_hold(sg, &s2, &w2[0].in, &t2[0], GZ_SG_SWEEP_NO_PIN) == GZ_SG_OK);
+    }
     drop(sg);
     /* after a drop the signer's bytes are those of one that never held a tree */
     {
         gz_signer_t *a = make(), *b = make();
-        gz_sg_sweep_in_t in[1] = {root_out(&TREE, 0)};
+        in[0] = root_out(&TREE, 0);
         CHECK(gz_sg_slot_add(a, &sl, c, NULL) == GZ_SG_OK && gz_sg_slot_add(b, &sl, c, NULL) == GZ_SG_OK);
-        CHECK(gz_sg_sweep_hold(a, &sl, &TREE, GZ_SG_SWEEP_NO_PIN) == GZ_SG_OK);
+        CHECK(gz_sg_sweep_hold(a, &sl, &TW.in, &TREE, GZ_SG_SWEEP_NO_PIN) == GZ_SG_OK);
         CHECK(sweep_ok(a, &sl, &TREE, in, 1, E_HEIGHT - 5, 3, 4, 60, NULL) > 0);
         gz_sg_slot_drop(a, sl.scope);
         gz_sg_slot_drop(b, sl.scope);
@@ -940,7 +1017,7 @@ int main(int argc, char **argv)
         CHECK(gz_sg_slot_add(sg, &sl, c, HOSTF) == GZ_SG_OK);
         drop(sg);
     }
-    build_tree(&TREE, HOSTF, 4, E_HEIGHT);
+    build_tree(&TREE, HOSTF, 4, E_HEIGHT, &TW);
     printf("signer sweep: T1 tree of 4 members, %u transactions\n", (unsigned)TREE.n_nodes);
     test_setup();
     test_valid();

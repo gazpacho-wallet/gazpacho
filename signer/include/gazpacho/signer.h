@@ -118,6 +118,12 @@ typedef struct {
      * GZ_SG_SWEEP_CEILING_DEFAULT; at most GZ_SG_FEERATE_HARD_MAX. A signer
      * setting from the program's own policy, never passed by a caller. */
     uint64_t sweep_ceiling;
+    /* host_sweep's absolute bound on the destination index (check 8): 0 means
+     * GZ_SG_SWEEP_INDEX_CAP_DEFAULT; at most GZ_SG_INDEX_LIMIT. Fixed when the
+     * signer starts, so a sweep's caller cannot raise it: it limits how far
+     * past the receive mark a sweep can pay even when the program's reported
+     * mark and its journalled pin are wrong (review A of #155, M1). */
+    uint32_t sweep_index_cap;
 } gz_sg_config_t;
 
 /* The bound on max_feerate: 5 sat/vB, fifty times the owner's 0.1 sat/vB. */
@@ -323,6 +329,7 @@ uint64_t gz_sg_spend_back_fee_cap(const gz_signer_t *sg, uint64_t plan_fee, uint
 #define GZ_SG_SWEEP_NO_PIN 0xffffffffu     /* no destination index pinned for the scope yet */
 #define GZ_SG_SWEEP_GAP 20u                /* D38: the index is below the reported mark + 20 */
 #define GZ_SG_SWEEP_CEILING_DEFAULT 1000u  /* sat/kvB */
+#define GZ_SG_SWEEP_INDEX_CAP_DEFAULT 1000u /* the destination index is below this, whatever the mark */
 #define GZ_SG_SWEEP_DUST 330u              /* the P2TR dust limit, sat */
 #define GZ_SG_SWEEP_MAX_FEE_PCT 5u         /* the fee is at most 5% of the value swept */
 
@@ -338,34 +345,44 @@ typedef struct {
  * scope, when the host signs the tree (the creation round), and again after
  * every restart with the index the program journalled at the scope's first
  * sweep (`pin`, or GZ_SG_SWEEP_NO_PIN). Until step S4 the signer does not
- * make the tree's partial signatures itself, so this call is the stand-in
- * for round_open's record (DEVIATION, docs/notes/signer.md 2.3).
+ * make the tree's partial signatures itself, so it cannot record the tree
+ * then; instead it REBUILDS the complete tree here, by core/tree's own rules
+ * (gz_tree_build, with its own MuSig2 key aggregation), from the factory's
+ * terms, and holds only what it built (review A of #155, H1; DEVIATION,
+ * docs/notes/signer.md 2.3). `tree` is the program's copy, compared with the
+ * rebuild and never read for anything else.
  *   1. A live host signer (GZ_SG_E_KIND on a member), the current epoch
  *      (GZ_SG_E_EPOCH) and a held slot with that scope, epoch and key_index
- *      (GZ_SG_E_SLOT)
+ *      (GZ_SG_E_SLOT); `terms` with its keys and levels, `tree`, and `pin`
+ *      below the signer's sweep_index_cap or GZ_SG_SWEEP_NO_PIN  GZ_SG_E_ARG
  *   2. No tree held for the scope already: one tree per scope, C10
  *                                                              GZ_SG_E_SWEEP_TREE
  *   3. Room: at most GZ_SG_SWEEP_MAX_TREES                     GZ_SG_E_SLOT
- *   4. The tree reads from its own bytes: every node's unsigned transaction
- *      parses, its txid is recomputed, the root spends one outpoint and
- *      every other node spends exactly its parent's output, at that output's
- *      amount; at most GZ_TREE_MAX_NODES nodes; `pin` below 2^31 or
- *      GZ_SG_SWEEP_NO_PIN                                      GZ_SG_E_ARG
- * It keeps, for every output of every tree transaction, the outpoint, the
- * amount (from the bytes) and, where the output's script is exactly the one
- * rebuilt here from the slot's OWN factory key and a timelock (the node's
- * cltv for a child or channel output, the leaf's spare delay for the spare),
- * the internal key and that timelock. The profile is derived here from the
- * same bytes (safety-rule.md 12, H15): INTERIM when every input below the
- * root spends a host-only CLTV leaf and every output is a child's input, a
- * leaf's channel or spare with the host's leaf, or a P2A anchor. Anything
- * else is a payout: the tree is held but refused at every sweep
+ *   4. The factory is this slot's: participant 0 of `terms` is the slot's
+ *      own factory key, derived here                          GZ_SG_E_SWEEP_TREE
+ *   5. The terms build a complete tree (gz_tree_build): every transaction
+ *      from the funding outpoint down to every member's leaf, the funding
+ *      output being the MuSig2 key of every participant, this signer's
+ *      included                                                GZ_SG_E_SWEEP_TREE
+ *   6. `tree` is exactly that tree: the same member count, node count and
+ *      every node's unsigned transaction byte for byte. A partial tree, a
+ *      tree of other terms or changed bytes are refused       GZ_SG_E_SWEEP_TREE
+ * It keeps, from ITS OWN rebuild, for every output of every tree
+ * transaction, the outpoint, the amount and, where the output's script is
+ * exactly the one rebuilt from the slot's own factory key and a timelock (the
+ * node's cltv for a child or channel output, the leaf's spare delay for the
+ * spare), the internal key and that timelock. The profile is derived from
+ * the same complete tree (safety-rule.md 12, H15): INTERIM when every input
+ * below the root spends a host-only CLTV leaf and every output is a child's
+ * input, a leaf's channel or spare with the host's leaf, or a P2A anchor.
+ * Anything else is a payout: the tree is held but refused at every sweep
  * (GZ_SG_E_SWEEP_PROFILE). gz_sg_slot_drop forgets and wipes it. */
-gz_sg_err_t gz_sg_sweep_hold(gz_signer_t *sg, const gz_sg_slot_t *slot, const gz_tree_t *tree, uint32_t pin);
+gz_sg_err_t gz_sg_sweep_hold(gz_signer_t *sg, const gz_sg_slot_t *slot, const gz_tree_build_in_t *terms,
+                             const gz_tree_t *tree, uint32_t pin);
 
 /* The destination index pinned for the scope (GZ_SG_SWEEP_NO_PIN when none),
  * for a program restored without its journal record (exit.md 6.8, "The
- * sweep destination"). GZ_SG_E_SWEEP_TREE when no tree is held. */
+ * sweep destination"). GZ_SG_E_NOT_YET when no tree is held. */
 gz_sg_err_t gz_sg_sweep_pin(gz_signer_t *sg, const gz_sg_slot_t *slot, uint32_t *index);
 
 /* Sign the host's sweep of timed-out outputs of the tree held for `slot`
@@ -375,7 +392,8 @@ gz_sg_err_t gz_sg_sweep_pin(gz_signer_t *sg, const gz_sg_slot_t *slot, uint32_t 
  *   - a live host signer, the current epoch, the held slot   GZ_SG_E_ARG,
  *                                                              GZ_SG_E_KIND, GZ_SG_E_EPOCH, GZ_SG_E_SLOT
  *   4. 1 to GZ_SG_SWEEP_MAX_IN inputs, no outpoint twice      GZ_SG_E_ARG
- *   1. a tree is held for the scope, and every input is an output of it;
+ *   1. a tree is held for the scope (GZ_SG_E_NOT_YET until one is: never
+ *      a tree the caller supplies), and every input is an output of it;
  *      amounts and scripts are the held tree's                GZ_SG_E_SWEEP_TREE
  *   2. the held tree's profile is INTERIM                      GZ_SG_E_SWEEP_PROFILE
  *   3. every input is spendable by the host-only CLTV leaf or the spare's
@@ -386,11 +404,12 @@ gz_sg_err_t gz_sg_sweep_pin(gz_signer_t *sg, const gz_sg_slot_t *slot, uint32_t 
  *      of the CLTV inputs, or 0 when there are none           GZ_SG_E_SWEEP_LOCK
  *   7. version 3, set here
  *   8. exactly one output, the BIP 86 key-path script of m/86'/coin'/0'/0/
- *      wallet_index, derived here from the seed. The index is below
- *      `reported_mark` + GZ_SG_SWEEP_GAP (DEVIATION D38: this signer stage
- *      cannot read the receive mark from storage, so the program reports it)
- *      and equals the index pinned for the scope, if any; the first
- *      signature for a scope pins it                          GZ_SG_E_SWEEP_DEST
+ *      wallet_index, derived here from the seed. The index is below the
+ *      signer's own sweep_index_cap, below `reported_mark` +
+ *      GZ_SG_SWEEP_GAP (DEVIATION D38: this signer stage cannot read the
+ *      receive mark from storage, so the program reports it), and equals
+ *      the index pinned for the scope, if any; the first signature for a
+ *      scope pins it                                          GZ_SG_E_SWEEP_DEST
  *   9. SIGHASH_DEFAULT only, set here; 64-byte signatures
  *  10. the fee: fee <= ceil(sweep_ceiling x vsize / 1000), vsize computed
  *      from the bytes built here with 64-byte signatures; fee x 100 <= 5 x

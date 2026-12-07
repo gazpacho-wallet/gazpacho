@@ -222,7 +222,7 @@ int main(int argc, char **argv)
         } else {
             return 2;
         }
-        if (gz_sg_sweep_hold(sg, &sl, &T, GZ_SG_SWEEP_NO_PIN) != GZ_SG_OK) return 1;
+        if (gz_sg_sweep_hold(sg, &sl, &w.in, &T, GZ_SG_SWEEP_NO_PIN) != GZ_SG_OK) return 1;
         /* the size at no fee, then the fee at RATE for that size (the size does not depend on it) */
         e = gz_sg_host_sweep(sg, &sl, in, n, lock, index, index + 1, 0, buf, sizeof buf, &len);
         if (e != GZ_SG_OK || gzt_tx_parse(buf, len, &tx) != GZT_OK || gzt_tx_weight(&tx, &weight, &vsize) != GZT_OK) {
