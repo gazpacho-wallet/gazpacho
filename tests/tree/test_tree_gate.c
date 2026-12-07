@@ -15,6 +15,8 @@
 #include "gazpacho/tree_import.h"
 #include "../../core/tree/internal.h"
 
+#include <stddef.h>
+
 #define TIP 290000u
 #define E_T1 (TIP + 180u)
 
@@ -568,6 +570,101 @@ static void restart_and_hints(void)
     CHECK(profile_d2(&TREE2) == GZ_PROFILE_DESIGN2);
 }
 
+/* ---- the bounds: a tree one node longer than the array, a node of 17 outputs, a signer run past the keys ---- */
+
+/* A tree and one node right after its array: node[GZ_TREE_MAX_NODES], were it
+ * read, would be `past`. */
+typedef struct {
+    gz_tree_t t;
+    gz_tree_node_t past;
+} big_tree_t;
+_Static_assert(sizeof(gz_tree_t) == offsetof(gz_tree_t, node) + GZ_TREE_MAX_NODES * sizeof(gz_tree_node_t),
+               "node[] ends gz_tree_t");
+_Static_assert(offsetof(big_tree_t, past) == sizeof(gz_tree_t), "past follows the array");
+static big_tree_t BIG;
+
+/* A one-member chain link: spends output `vout` of `prev`, signed by the host
+ * and member 1, its one output the INTERIM kickoff output a child at depth
+ * child_depth spends (the host-only leaf at E - 5 (2j - 1)). */
+static void chain_node(gz_tree_node_t *n, const uint8_t prev[32], uint32_t vout, uint32_t child_depth, uint32_t E)
+{
+    uint8_t leaf[32], internal[32], key[32];
+    size_t i = 0;
+    int k;
+    memset(n, 0, sizeof *n);
+    n->first = 0;
+    n->count = 1;
+    tr_timelock_leaf(E - 5u * (2u * child_depth - 1u), 0xb1, PARTS[0].factory_key, leaf);
+    if (!CR.agg_tweak(CR.ctx, PARTS[0].factory_key, (const uint8_t(*)[33])PARTS[1].factory_key, 1, leaf, internal, key))
+        abort();
+    n->tx[i++] = 3; n->tx[i++] = 0; n->tx[i++] = 0; n->tx[i++] = 0;
+    n->tx[i++] = 1;
+    memcpy(n->tx + i, prev, 32); i += 32;
+    for (k = 0; k < 4; k++) n->tx[i++] = (uint8_t)(vout >> (8 * k));
+    n->tx[i++] = 0;
+    n->tx[i++] = 0xfe; n->tx[i++] = 0xff; n->tx[i++] = 0xff; n->tx[i++] = 0xff;
+    n->tx[i++] = 1;
+    for (k = 0; k < 8; k++) n->tx[i++] = (uint8_t)(100000u >> (8 * k));
+    n->tx[i++] = 34;
+    n->tx[i++] = 0x51; n->tx[i++] = 0x20;
+    memcpy(n->tx + i, key, 32); i += 32;
+    memset(n->tx + i, 0, 4); i += 4;
+    n->tx_len = (uint16_t)i;
+    gz_tx_txid(n->tx, n->tx_len, n->txid);
+}
+
+/* Node n given outputs up to `total`, each 0 sat with an empty script, before
+ * its lock time (one input, empty scriptSig: the count is byte 46). */
+static void more_outputs(gz_tree_node_t *n, uint8_t total)
+{
+    size_t at = (size_t)n->tx_len - 4u, add = (size_t)(total - n->tx[46]) * 9u;
+    memmove(n->tx + at + add, n->tx + at, 4);
+    memset(n->tx + at, 0, add);
+    n->tx[46] = total;
+    n->tx_len = (uint16_t)(n->tx_len + add);
+    gz_tx_txid(n->tx, n->tx_len, n->txid);
+}
+
+static void bounds(void)
+{
+    const uint32_t E = 100000u;
+    gz_tree_profile_in_t in;
+    uint32_t k;
+    /* a chain of GZ_TREE_MAX_NODES + 1 valid INTERIM links: the whole array is a tree, and one node more
+     * (right after the array) is refused before it is read */
+    CHECK(build(4, E_T1, &TREE));            /* the keys */
+    memset(&BIG, 0, sizeof BIG);
+    BIG.t.n_members = 1;
+    for (k = 0; k <= GZ_TREE_MAX_NODES; k++) {
+        gz_tree_node_t *x = k < GZ_TREE_MAX_NODES ? &BIG.t.node[k] : &BIG.past;
+        chain_node(x, k == 0 ? FUND_TXID : BIG.t.node[k - 1].txid, k == 0 ? 1u : 0u, k + 1u, E);
+    }
+    in = input(&BIG.t, E);
+    BIG.t.n_nodes = GZ_TREE_MAX_NODES;
+    CHECK(gz_tree_profile(&in) == GZ_PROFILE_INTERIM);
+    BIG.t.n_nodes = GZ_TREE_MAX_NODES + 1;
+    CHECK(gz_tree_profile(&in) == GZ_PROFILE_UNKNOWN);
+    CHECK(gz_tree_zb_check(&in, 0, 1, NULL) == GZ_ZB_REFUSED);
+    /* a leaf transaction of 16 outputs (its extra ones unspent, which INTERIM does not read): still INTERIM;
+     * of 17, past what the spent mask holds: UNKNOWN */
+    CHECK(build(4, E_T1, &TREE));
+    in = input(&TREE, E_T1);
+    more_outputs(&TREE.node[TREE.leaf_state[0]], GZ_TREE_MAX_OUTPUTS);
+    CHECK(gz_tree_profile(&in) == GZ_PROFILE_INTERIM);
+    more_outputs(&TREE.node[TREE.leaf_state[0]], GZ_TREE_MAX_OUTPUTS + 1);
+    CHECK(TREE.node[TREE.leaf_state[0]].tx_len <= GZ_TREE_MAX_TX);
+    CHECK(gz_tree_profile(&in) == GZ_PROFILE_UNKNOWN);
+    /* a signer run starting past the members: inside the key array (5) and just past it (256, which an
+     * ASan build reports if it is ever read) */
+    CHECK(build(4, E_T1, &TREE));
+    in = input(&TREE, E_T1);
+    TREE.node[1].first = 5;
+    TREE.node[1].count = 1;
+    CHECK(gz_tree_profile(&in) == GZ_PROFILE_UNKNOWN);
+    TREE.node[1].first = GZ_TREE_MAX_MEMBERS;
+    CHECK(gz_tree_profile(&in) == GZ_PROFILE_UNKNOWN);
+}
+
 int main(void)
 {
     gz_tree_secp_crypto(test_ctx(), &CR);
@@ -578,5 +675,6 @@ int main(void)
     bytes_and_links();
     design2_conditions();
     restart_and_hints();
+    bounds();
     return check_done();
 }

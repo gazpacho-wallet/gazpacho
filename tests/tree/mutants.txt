@@ -425,9 +425,7 @@ zb-name	core/tree/checks.c	"zb_balance\\0"	"zb_balanc\\0"
 # equivalent gate-height-zero: a height of 0 builds the leaf <0> CLTV DROP <host> CHECKSIG, which no builder makes; with it the node is neither INTERIM nor design 2 either way, so the profile is refused alike
 # equivalent gate-leaves-parse: design2_leaves runs only after every node parsed in the main loop: the parse cannot fail here
 # equivalent gate-leaves-output: o is below info.n_out of the same parse: gz_tx_output cannot fail here
-# equivalent gate-nodes-max: a memory-safety bound: past the array there is no node whose bytes parse as a linked tree, so the profile is UNKNOWN both ways (ASan builds see the read)
 # equivalent gate-members-min: no node's signer run fits in 0 members (first >= n_members), so the profile is UNKNOWN both ways
 # equivalent gate-txlen: a memory-safety bound: gz_tx_parse refuses every length but the transaction's exact one, and a tree transaction is at most GZ_TREE_MAX_TX bytes
-# equivalent gate-outputs-max: a bound for the 16-bit spent mask: a tree transaction has at most 15 children and the anchor, and gz_tx_output bounds vout by the parsed count
-# equivalent gate-first-max: a memory-safety bound: a run past the members reads keys no output carries, so the profile is UNKNOWN both ways (ASan builds see the read)
+# equivalent gate-first-max: in the Release mutation build a run past the members reads key slots no output carries (uninitialised, or past keys[]), so the profile is UNKNOWN both ways; test_tree_gate bounds() puts first at 256, just past keys[], so the ASan build of tree_zero_balance_gate reports the read if the bound goes
 # equivalent gate-count-max: as gate-first-max
