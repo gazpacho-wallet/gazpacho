@@ -145,16 +145,23 @@ def s13(exe, work, rt):
             check(st.get("confirmed") and st.get("block_height") == start_tip - 5,
                   "%s 0: %s claims the funding confirmed six deep (%s)" % (name, s.operator, st))
         check(honest.get_json("/tx/%s/status" % ftx) == {"confirmed": False}, "%s 0: the honest server: unconfirmed" % name)
-        # the chain moves on without the funding (empty blocks), so the lie stays six deep at every tip
-        for _ in range(3):
+        # The chain moves on without the funding (empty blocks), so the lie stays six deep at
+        # every tip: at least three blocks, and on until m1 has read the lie and m2 has asked
+        # for the forged proof (when m2 asks depends on when its watch passes meet the tips).
+        empty = 0
+        while empty < 10:
             rt.node.rpc("generateblock", rt.node.address(), [])
+            empty += 1
             time.sleep(3)
-        reads = asked(gets, "hider", status_path) - lie_from
+            reads = asked(gets, "hider", status_path) - lie_from
+            proofs = sum(asked(gets, s.operator, proof_path) for s in liars) - proof_from
+            if empty >= 3 and reads >= 1 and proofs >= 1:
+                break
         check(reads >= 1, "%s 0: m1 read the hider's lie (%d status reads)" % (name, reads))
-        proofs = sum(asked(gets, s.operator, proof_path) for s in liars) - proof_from
-        check(proofs >= 1, "%s 0: m2's two servers agreed, so m2 asked for the proof (%d times)" % (name, proofs))
-        check(rt.node.tip() == start_tip + 3 and rt.node.in_mempool(ftx),
-              "%s 0: three empty blocks later the funding is still only in the mempool" % name)
+        check(proofs >= 1, "%s 0: m2's two servers agreed, so m2 asked for the proof (%d times, %d empty blocks)"
+              % (name, proofs, empty))
+        check(rt.node.tip() == start_tip + empty and rt.node.in_mempool(ftx),
+              "%s 0: %d empty blocks later the funding is still only in the mempool" % (name, empty))
         check(not slice1.has(ms["m1"], r"fund-report scope=%s kind=1" % t.tag),
               "%s 0: m1 does not go Live on one server's forged burial" % name)
         check(not slice1.has(ms["m2"], r"fund-report scope=%s kind=1" % t.tag),
