@@ -1,0 +1,368 @@
+# The watchtower: a key-less tower of pre-signed transactions
+
+**Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.**
+
+**Specification draft 1, 2026-12-07. Not itself reviewed.** It will get a review round before anything is built from it.
+
+This document specifies Gazpacho's watchtower: what a tower is trusted with, what it stores, when it acts, how a member knows it is alive, how several towers and public or self-hosted towers fit, what a tower learns, how it limits abuse, who pays the fees of what it publishes, and what it cannot do. It rests on these owner decisions, all tentative as of 2026-12-07:
+
+- **The key-less watchtower** (approved 2026-12-06, and on 2026-12-07 set to ship before Slice 2): a tower holds only pre-signed transactions and acts on chain or mempool conditions. The Gazpacho project runs a public one; anyone may host their own, public or private. A member may run its own keyed always-on node, but a third party never holds a member's keys.
+- **Option C of the chain re-check** (`exit.md` 10.1.2): two-stage payment outputs, fixed second-stage txids, one penalty per output, no anchor on penalties, P2A + TRUC on the HTLC transactions. That is what lets a tower hold every penalty of a revoked state (`exit.md` CH-19, P6).
+- **Member backups** (`exit.md` CH-20, option C): the tower is the default independent copy of the penalty data, with one encrypted blob per revoked host state.
+- **Fees:** the host pays (section 10).
+
+Companion documents: `exit.md` (O-1, 4.4, 5.4, 6.6, 6.7, CH-5, CH-17 to CH-21, CH-OP-2, 10.1.2), `safety-rule.md` (R6, R8, C12, section 11), `storage-encryption.md` (8.7, the penalty file), `transport.md`, `PROTOCOL.md` (8.2, 10), `local-api.md`. The channel specification (`channel.md`) does not exist yet; where this document needs it, it says so.
+
+**Sources.** The designer's posts (Delving Bitcoin topics 1143 and 1242) say nothing about towers beyond the host's: "watchtowers with uptime uncorrelated with their actual LN node" (topic 1242 post 2 [S], quoted in `exit.md` H14). The old-leaf-state responses are the designer's: the "burn" transaction of topic 1143 post 16 [S] and the poisoning transaction of topic 1242 post 1 [S]. The locator and blob encryption follow the draft BOLT 13 ("Watchtower protocol specification (BOLT DRAFT REV.1)", McCorry and Delgado, `sr-gi/bolt13`, `13-watchtowers.md`) [S]. LND's towers are evidence only: they cover `to_local` only, so their blob format is not used.
+
+**Marks.** As `exit.md`: **[S]** checked in a primary source, **[C]** read in code, **[R]** reasoning, not checked by a source or a test.
+
+**Requirement words.** MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are used as in BOLT 0 (RFC 2119). "The member" is the client wallet that hires a tower: a member, or a host using a tower for its own penalties (section 7.4). "The tower" is the service. Each section ends with its **rationale**.
+
+## Contents
+
+1. The model
+2. What a tower stores
+3. Messages
+4. Triggers and what the tower publishes
+5. Acknowledgements
+6. Liveness
+7. Several towers, and which count
+8. Public and self-hosted towers
+9. Privacy: what a tower learns
+10. Fees: who pays, and how
+11. Denial of service and quotas
+12. What a tower cannot do
+13. When it ships
+14. Design decisions
+15. Open points
+16. Tests owed
+
+---
+
+## 1. The model
+
+A tower is **key-less**. It holds no key that can spend, sign for, or move any coin of a member or a host. Everything it may publish is a complete transaction, fully signed and witnessed by the member before upload, encrypted so that the tower can read it only once the transaction it answers is seen. Its only key is its own identity key: the BOLT 8 static key its connections use, which also signs its acknowledgements and status (sections 5 and 6).
+
+**So a misbehaving tower can only fail to act.** It cannot steal: every output of everything it holds pays the member's `payout_script` (`exit.md` CH-OP-1), or, for an old-leaf-state response, is fixed by the designer's construction (2.3), and all of it is signed. It cannot publish early to any effect, since each transaction it holds spends an output of a transaction that exists only if a revoked state is published. It can fail to publish, publish late, lose data, return stale backup blobs, or leak what it learns (section 9). The member's defences against those are acknowledgements and accountability (5), liveness checks (6), several towers (7), its own watcher (`exit.md` 6.6), the restore guard (`safety-rule.md` R6) and the cap of `exit.md` CH-20.
+
+**Requirements.**
+- A tower MUST NOT ask for, accept or store a private key, a seed, a passphrase, a partial signature, a nonce, or an unsigned or partly signed transaction of a member.
+- A member's wallet MUST upload only complete transactions it built and verified itself, each paying only the member's `payout_script` (penalties) or what the old-state construction fixes (2.3), and MUST NOT upload any transaction that spends from, or completes, a commitment of the member's own (`exit.md` W2).
+- A member's wallet MUST NOT upload anything that `storage-encryption.md` 8.7's invariant T forbids in the penalty file: no copy may move value from its rightful owner.
+
+**Rationale.** This is the owner's model ("a place where we can use signed utxos in a mempool watchtower setup"). The safety argument is the same as for the locked watcher's penalty file (`storage-encryption.md` B6): a pre-signed penalty pays only the member and is valid only against a revoked state, so handing it out costs nothing but privacy.
+
+## 2. What a tower stores
+
+A tower stores two kinds of item for each session (3): **state blobs** (2.1 to 2.3), one per revoked state, which it may act on; and **backup blobs** (2.4), which it only keeps and returns.
+
+### 2.1 State blobs: locator and encryption
+
+One blob per revoked state: per revoked host commitment of a member's channel, and, where old leaf states can exist (2.3), per superseded leaf state. Its **trigger** is that state's transaction, identified by its txid T (32 bytes in internal byte order, as in an outpoint).
+
+```
+locator         = T[0..16]                                   (the first 16 bytes of T)
+key             = SHA256(T)
+encrypted_blob  = ChaCha20-Poly1305(key, nonce = 12 zero bytes, no associated data, plaintext)    (RFC 8439)
+```
+
+This is BOLT 13's draft [S]: "first half of the commitment transaction id", `SHA256(commitment_txid)`, "A 12-byte long 0". The draft does not say which byte order "transaction id" means; Gazpacho uses internal byte order (14, UNCLEAR).
+
+**Requirements.**
+- The member MUST build at most one plaintext per trigger txid and MUST NOT encrypt a different plaintext under the same T. A resend MUST be byte-identical.
+- The tower MUST treat a store under a locator it already holds for the same session as a resend: it MUST accept a byte-identical one and acknowledge it again, and MUST refuse a different one (reason `different_blob`, 3.3).
+- The tower MUST keep blobs of different sessions under the same locator separately; a store from one session never replaces another's.
+
+**Rationale.** The fixed zero nonce is safe only because each key encrypts one plaintext; two plaintexts under one key and nonce would give the tower their XOR before any breach. Keying by txid means the tower learns nothing until the revoked state appears, and then learns everything it needs at once. Keeping sessions apart stops a stranger from replacing a member's blob with garbage.
+
+### 2.2 State blobs: the plaintext
+
+The plaintext is a list of records, each `kind (u8), length (u32), body`, followed by padding. Integers are big-endian. The whole plaintext MUST be padded with a kind-0 record so that its length is a multiple of 1,024 bytes.
+
+| Kind | Name | Body | Sent by 1.0.0 |
+|---|---|---|---|
+| 0 | `padding` | Zero bytes | Yes |
+| 1 | `header` | `version` (u8, = 1); `send_by_delta` (u32): blocks after the trigger's confirmation by which the first rung of every ladder must be out, `W − B − A − M` (`exit.md` 4.4); `climb` (u16): `CLIMB` (`exit.md` 5.4); `rush` (u16): the blocks before a ladder's send-by date within which it climbs every block, A/2 | Yes, exactly one, first |
+| 2 | `penalty_ladder` | `target` (u8): 0 = the trigger's `to_local` output, 1 = a payment output of the trigger, 2 = the output of a second-stage HTLC transaction; `spent_txid` (32 bytes): the txid of the transaction whose output the ladder spends, which is T for targets 0 and 1 and the HTLC transaction's fixed txid for target 2; `spent_vout` (u32); `rungs` (u8, 1 to 32); then each rung as `length (u32), transaction bytes`, lowest fee first | Yes: one for `to_local`, one per payment output, one second-stage ladder per payment output (`exit.md` O-1, CH-19, P4, P6) |
+| 3 | `old_state_response` | `spent_txid`, `spent_vout`, `rungs`, then the rungs, as kind 2: the designer's response to a superseded leaf state (2.3) | **No.** Reserved for 1.1.0 |
+
+Rungs follow `exit.md` CH-5 and CH-17: each rung spends exactly the one outpoint named, carries no anchor and no output another party can spend, takes its fee from the value it sweeps, and replaces the rung below (higher absolute fee by at least the incremental relay fee times its size, and a higher rate).
+
+**Requirements on the member.**
+- It MUST build the blob at the revocation it receives (`exit.md` CH-23), from the ladders it has just signed for its own penalty file, and MUST upload it to every tower it uses (7).
+- It MUST include every output of the revoked commitment it holds a penalty for: `to_local`, each payment output, and each payment output's second stage. Under option C every second-stage txid is fixed when the state is signed (`exit.md` CH-OP-2), so every ladder is complete at revocation.
+- A 1.0.0 member MUST NOT send kind 3.
+
+**Requirements on the tower** (when it decrypts a blob, 4.2).
+- It MUST parse every record, MUST ignore a kind it does not implement, and MUST publish nothing from a record that fails 4.2's checks.
+- A 1.0.0 tower implements kinds 0 to 2. It MUST store a blob it cannot yet read, since it cannot see the kinds before decryption.
+
+**Rationale.** One ladder per output is option C's rule (`exit.md` P4): a combined penalty could be invalidated by the cheater's HTLC transaction. The second-stage ladders name their own `spent_txid`, so the tower, having decrypted the blob, also knows which HTLC transactions to watch; no second locator is needed. Fixed-size padding hides how many payments were in flight (9).
+
+### 2.3 Old leaf states
+
+In 1.0.0 leaf states never advance: one tree version per funding output (`exit.md` X-I7), one member per leaf, no liquidity sales. **So in 1.0.0 there is no old leaf state, and no kind-3 record.** From 1.1.0, when leaf states advance (`exit.md` open point 36), a superseded leaf state is a revoked state with its own trigger txid, and the member's blob for it carries a kind-3 record: the designer's response to that old state, fully signed in advance. Topic 1143 post 16 [S] gives a "burn" transaction ("its fee is effectively the entire value of the liquidity stock"); topic 1242 post 1 [S] makes old state "punishable" by a poisoning transaction. Whether that response redistributes the host's L-stock among the leaf's members or burns it is settled with open point 36, not here (14, UNCLEAR). Whichever it is, it MUST be fully signed before upload and MUST take its fee from the value it spends, since a tower cannot add a child (10).
+
+### 2.4 Backup blobs: the member's independent copy
+
+A tower is also the default host-independent copy of the member's penalty record (`exit.md` CH-19, CH-20 option C). The member writes **one backup blob per revoked host state**. Each carries every entry of the penalty record that this tower has not yet acknowledged, plus the channel's fixed fields, so each blob stands alone and a lost write is repaired by the next (`exit.md` CH-19).
+
+```
+backup_root     = a 32-byte secret derived from the seed in a hardened family of its own,
+                  outside the restore epochs, used for nothing else (path: open point WT-2)
+ref             = u32(restore epoch) || u32(channel index)     (the channel's CH-18 pair)
+locator_i       = TH("gazpacho/tower-backup-locator", backup_root || tower_key || ref || u64(i))[0..16]
+key_i           = TH("gazpacho/tower-backup-key",     backup_root || tower_key || ref || u64(i))
+blob_i          = ChaCha20-Poly1305(key_i, nonce = 12 zero bytes, no associated data, plaintext_i)
+```
+
+`tower_key` is the tower's 33-byte static key. `i` is the channel's backup counter, one per channel, starting at 0 and raised by one per revoked host state, journaled before blob i is built. Each tower gets its own plaintext (the entries it has not acknowledged), and the tower key in the derivation gives each its own key, so no key ever encrypts two plaintexts. The plaintext holds: `version` (u8, = 1); the channel's reference (factory and channel index); the CH-19 fixed fields (restore epoch and revocation basepoint index of CH-18, the host's delayed-payment and payment basepoints, `use_revocation_leaf`, `to_self_delay`, the channel output, the `payout_script`); the entries `(commitment number, secret)` not yet acknowledged by this tower; the highest commitment number revoked; then padding to a multiple of 1,024 bytes.
+
+**Requirements on the member.**
+- It MUST NOT use a counter value twice with different plaintexts for one tower. It journals the counter before building the blob, and resends are byte-identical.
+- It MUST give every backup blob of a channel, at every tower, the same `retain_until`, and extend them together (2.5), so a channel's blobs expire together and never leave a gap in its counter.
+- **After a restore** it MUST NOT write a backup blob for any channel that existed before the restore: it assumes every such channel stale and closes it (`exit.md` 6.7, CH-21). New channels have a new restore epoch, so a stale journal can never reuse a key.
+- **To read after a restore,** for each restore epoch it knows (the restored data and the restore guard, `safety-rule.md` R6) and each channel index up to the highest the guard records for that epoch (WT-6), it reads blobs from each tower it knows (the towers named in the restored data and the built-in default, 8) from i = 0 upwards until 8 consecutive locators are missing. Where the guard records no highest channel index, it reads up to 20 consecutive channel indexes with no blob at i = 0, and MUST treat the result as possibly incomplete.
+- It MUST treat what it reads as untrusted: it decrypts and checks each blob, rebuilds the penalty record, and counts it complete only as `exit.md` 6.7 item 3 says (an entry for every number from 0 to the highest, and the restore guard's count, open point 38 there).
+
+**Requirements on the tower.** It MUST return a backup blob (kind 2 only) to anyone who presents its locator (3.2, `backup_read`), with no session, and MUST rate-limit such reads (11). It MUST NOT answer `backup_read` with a state blob or say whether a state blob exists under a locator; otherwise the host, which knows every txid of its own commitments, could ask whether a member uses this tower.
+
+**Rationale.** `exit.md` 6.7 protects a restored member only if a complete penalty record survives somewhere the host did not choose. Reading by locator needs no key of any epoch, so a restored wallet signs nothing with an old key and `safety-rule.md` C12 is untouched: `backup_root` is a symmetric secret, never a signing key. A locator nobody else can compute is the read capability. Per-channel counters, shared expiry and no writes to pre-restore channels make key reuse impossible after a stale restore, and keep each channel's blobs gap-free for the scan. A tower that answers "none" falsely only makes the record incomplete, which fails closed (`exit.md` 6.7 counts the channel `at_risk`). What a backup blob would give a thief is the host's revoked secrets, which sign nothing without the member's revocation basepoint secret; invariant T holds.
+
+### 2.5 Retention
+
+Every stored blob carries `retain_until` (a block height). A tower MUST keep a blob it acknowledged until the tip passes `retain_until`, and MAY delete it after. A member sets `retain_until` for a state blob as late as the tower's `max_retention` allows, and at least to the channel's factory end height E plus 2,016 blocks; it MUST extend it (3.2, `extend`) whenever it runs and the channel output is still unspent by a payout or a current commitment within 2,016 blocks of the old value; for a backup blob, the same for the channel it names. A tower states its longest retention in its terms (3.2; at least 52,560 blocks, about a year) and refuses longer (`retention_too_long`). **The member's `watch_by` date** (`exit.md` 10.2) MUST NOT be later than the earliest `retain_until`, less 144 blocks, among the state blobs its counting towers hold for a channel whose output is unspent: past that date nothing guarantees an answer, and the wallet must run.
+
+**Rationale.** A revoked state can be published at any time until the channel output is spent by a payout or the current commitment (`exit.md` 4.4, O-1). Under design 2 the payouts at E spend it, but only once someone publishes them, and a tower does not (12); a host planning to cheat will not. So a tower's cover ends at `retain_until`, and the person is told that date as the latest the wallet must next run. Expiry rather than deletion is the default, since a deletion names the member's blobs together (9).
+
+## 3. Messages
+
+### 3.1 Transport and sessions
+
+A tower is reached over Lightning's encrypted, authenticated connection (BOLT 8) with BOLT 1 framing, as in `transport.md`. The member pins the tower's static key from its address, `pubkey@host:port` (or an onion address). Tower messages use a message type of their own, chosen and registered as type 52791 was (`PROTOCOL.md` 10; open point WT-1).
+
+A **session** is a key the member draws at random for one tower and one factory and keeps in its journal; it signs the session's stores. It is not derived from the seed and is not a key of any coin. Losing it loses nothing but the ability to extend or delete; backup blobs are read without it (2.4).
+
+### 3.2 The messages
+
+| Message | From | Fields | Answer |
+|---|---|---|---|
+| `tower_terms_request` | member | — | `tower_terms` |
+| `tower_terms` | tower | network (signet, testnet or regtest; a tower MUST refuse mainnet while Gazpacho does); `max_blob` (u32, bytes); `max_blobs_per_session` (u32); `max_retention` (u32, blocks); `max_sessions_per_connection` (u16); `price` (0 in 1.0.0) | — |
+| `session_open` | member | session public key; signature by the session key over TH("gazpacho/tower-session", tower key ‖ session key) | `session_opened` or `tower_reject` |
+| `store` | member | session key; `kind` (u8: 1 = state blob, 2 = backup blob); `locator` (16 bytes); `retain_until` (u32); `encrypted_blob`; signature by the session key over TH("gazpacho/tower-store", locator ‖ kind ‖ u32 retain_until ‖ SHA256(encrypted_blob)) | `stored` (5) or `tower_reject` |
+| `extend` | member | session key; locator; new `retain_until`; session signature | `stored` or `tower_reject` |
+| `delete` | member | session key; locator; session signature | `deleted` or `tower_reject` |
+| `check` | member | session key; locator | `checked`: SHA256 of the blob held, or "none" |
+| `tower_status_request` | member | session key; a 32-byte random challenge | `tower_status` (6) |
+| `backup_read` | anyone | locator | `backup_blob` (the blob, or "none") |
+| `tower_reject` | tower | the request's locator if any; reason (u16, 3.3); optional text | — |
+
+### 3.3 Reasons
+
+1 `quota_full`; 2 `too_large`; 3 `retention_too_long`; 4 `unknown_session`; 5 `bad_signature`; 6 `rate_limited`; 7 `different_blob`; 8 `wrong_network`; 9 `shutting_down`. A refused state blob leaves that state unprotected at that tower: for that state the tower does not count (5, 7.2).
+
+**Rationale.** The shape follows BOLT 13's draft (register, add/update appointment, accepted or rejected, delete, a signed receipt) [S], with Gazpacho's backup blobs and liveness added. Message numbers, TLV encoding and vectors belong in `messages.md` once this draft is reviewed (WT-1).
+
+## 4. Triggers and what the tower publishes
+
+### 4.1 Watching
+
+A tower MUST follow the chain through a full node it runs or controls, and SHOULD also follow that node's mempool. For every transaction in every new block, and every transaction entering the mempool it follows, it MUST compute the locator from the txid and look it up among its state blobs. A tower SHOULD run more than one node, in more than one place, so that its uptime is not correlated with any host's (topic 1242 post 2 [S]).
+
+### 4.2 A match
+
+On a match the tower decrypts every state blob held under that locator with `SHA256(T)`. A blob whose authentication fails is not for this transaction: the tower ignores it. For each blob that decrypts, the tower MUST check, before it publishes anything from a record:
+
+- the `header` is present, first, and of a version it implements;
+- every rung of a ladder spends exactly the outpoint `spent_txid:spent_vout`, and for targets 0 and 1 `spent_txid` is T and that output exists in T;
+- every rung is a complete transaction its node accepts as standard apart from its inputs being unconfirmed or not yet existing;
+- the rungs' fees rise as 2.2 requires.
+
+A record that fails is not published; the tower logs it as `bad_record` against the session.
+
+**Trigger in the mempool.** The tower MUST arm the blob at once: decrypt, check, and start watching every `spent_txid` it names. It MAY submit the first rung of each target-0 and target-1 ladder as soon as its node accepts it (for example as a package with T, which TRUC allows only for a version-3 rung while T's one child slot is free; the version of penalties is `channel.md`'s). It MUST broadcast them no later than the first block that confirms T.
+
+**Trigger in a block.** Let c be T's confirmation height. The tower MUST broadcast the first rung of every target-0 and target-1 ladder at once.
+
+**A second stage.** When a transaction with a txid named by a target-2 ladder appears in the mempool or a block, the tower treats it as the trigger for that ladder, as above, with s, its confirmation height, in place of c.
+
+### 4.3 The ladder
+
+For each ladder in flight, the tower MUST rebroadcast the current rung every block, move up one rung every `climb` blocks, and move up every block once the tip is within `rush` blocks of the ladder's send-by date (`c + send_by_delta`, or `s + send_by_delta`). It stops when the ladder's outpoint is spent: by one of its rungs buried B deep (done), or by anything else buried B deep (for target 1 the host's HTLC transaction, whose target-2 ladder then runs; otherwise lost). The top rung is the most it can do (10).
+
+**Requirements.** A tower MUST NOT broadcast any rung before its trigger is seen. It MUST NOT disclose the decrypted contents of a blob to anyone other than by broadcasting them as section 4 says. It SHOULD keep, until `retain_until`, a record of what it published and when, as evidence for the member (5).
+
+**Rationale.** Arming on the mempool costs nothing and gains the time between the revoked state being seen and confirmed. Publishing at once on confirmation leaves the whole delay for the ladder to climb (`exit.md` 5.4). Under TRUC a commitment admits one unconfirmed child, so an early penalty may not be accepted; the MAY leaves it to the node, and the MUST at confirmation is what the safety argument relies on. The same tower and the member's own watcher may broadcast the same rung; identical transactions do not conflict.
+
+## 5. Acknowledgements
+
+A tower acknowledges a store only after the blob is written to durable storage.
+
+```
+stored = { locator, retain_until, start_height (u32): the tip when stored,
+           tower_sig: BIP 340 signature by the tower's static key over
+           TH("gazpacho/tower-ack", session key || locator || u8 kind || u32 retain_until || u32 start_height || SHA256(encrypted_blob)) }
+```
+
+**Requirements on the tower.** It MUST NOT acknowledge a blob it has not durably stored, and MUST keep every acknowledged blob until `retain_until` (2.5).
+
+**Requirements on the member.**
+- It MUST verify `tower_sig` and keep the acknowledgement in its journal with the blob's hash.
+- For `exit.md` CH-20: a state counts as written to a tower when that tower has acknowledged **both** the state blob of that revoked state and a backup blob holding its entry; a refusal of either means it does not. Above `UNPROTECTED_MAX` an update counts as done (`exit.md` CH-12, CH-20 (b)) only once at least one counting copy (7.2) has acknowledged it.
+- It MUST resend every blob a tower has not acknowledged (`exit.md` CH-19), with backoff, until acknowledged or the tower is dropped.
+
+**Rationale.** A signed acknowledgement over the exact bytes is BOLT 13's receipt [S]: with it, a member can prove to anyone that a tower took a blob and then failed to act. That is all the accountability a key-less, unpaid tower can offer; reputation does the rest.
+
+## 6. Liveness
+
+```
+tower_status = { tip_height (u32), tip_hash (32 bytes), blob_count (u32): state and backup blobs held for this session,
+                 tower_sig over TH("gazpacho/tower-status", session key || challenge || u32 tip_height || tip_hash || u32 blob_count) }
+```
+
+A tower is **live** for a member when, at the member's last status check, the signature verified over the member's fresh challenge, `tip_hash` is on the member's own chain view at `tip_height`, `tip_height` is at most 2 blocks behind the member's tip, and `blob_count` is at least the number of blobs the member holds acknowledgements for in that session.
+
+**Requirements on the member.**
+- It MUST check every tower's status at least once per quarter of the watch interval (`exit.md` 4.4: W − B − A − M), and at least once a day, while any channel has something to answer.
+- At each status check it SHOULD also `check` one acknowledged locator chosen at random, and MUST treat a missing or different blob as a lost-data failure: the tower is not live, and every blob of the session is resent.
+- It MUST show each tower's state (live, behind, not answering, lost data) with the time it was last live, in the strip and the tower setting (`local-api.md`; codes owed, WT-5).
+- It MUST raise `no_live_tower` (`at_risk` while a channel's balance is above `UNPROTECTED_MAX`, `important` otherwise) when no counting copy (7.2) is live, and MUST then hold the next update of such a channel as `exit.md` CH-20 (b) says.
+- It MUST NOT treat a live tower as a reason to skip its own watching: the member's watcher (`exit.md` 6.6) runs whenever the device does.
+
+**Rationale.** A tower that silently stopped is the main failure of a key-less design. A signed, challenge-bound tip proves the tower is following the chain now; the blob count and spot checks catch lost data. The strip tells the person whether "Gazpacho or your tower runs at least every <watch interval>" (`exit.md` 10.2) is actually true.
+
+## 7. Several towers, and which count
+
+### 7.1 Several towers per member
+
+A member MAY use several towers and SHOULD use at least two, of different operators. It sends every state blob and every backup blob to each, with a session per tower and factory (3.1). Each tower acts alone; nothing is coordinated between towers.
+
+### 7.2 Which copies count for `exit.md` CH-20
+
+A **counting copy** is a tower, or a folder the person chose (`exit.md` CH-19), that the host does not control. A tower does not count when its static key is the host's node key or any key the host has announced, or when the person marked it as run by the host. The member cannot detect a host that runs a tower under another identity; the default public tower (8) is run by the Gazpacho project, not by a host. One counting copy's acknowledgement suffices for CH-20 (b); the rest add availability.
+
+### 7.3 The host's own penalties
+
+The protocol is symmetric. A host MAY use any tower for its penalties against members' revoked commitments (`exit.md` H14, O-2), and SHOULD use one whose uptime is uncorrelated with its node (topic 1242 post 2 [S]).
+
+**Rationale.** Several towers turn "a tower failed to act" into "every tower failed". One acknowledgement is enough for the cap rule because each tower already holds the complete answer; waiting for all would let the slowest tower stall payments.
+
+## 8. Public and self-hosted towers
+
+The tower software is the same in every deployment.
+
+- **The Gazpacho public tower.** The project runs one, offered at joining and preselected as the member's first independent copy (`exit.md` CH-20). It is free in 1.0.0, within its quotas (11).
+- **Public towers run by others.** Anyone MAY run a tower open to the public. A member adds one by address (3.1). Discovery of towers is not specified (WT-4).
+- **Self-hosted towers.** A person MAY run a tower for themselves on an always-on machine, private or public. It counts as an independent copy (7.2).
+- **Not a tower: the person's own keyed node.** A person MAY run their own always-on Gazpacho node holding their keys. That is the wallet itself, not a tower, and none of this document's limits apply to it. A third party never holds a member's keys.
+
+A member's wallet MUST work, with the cap of `exit.md` CH-20 (a), when no tower is reachable, and MUST let the person remove the default tower.
+
+**Rationale.** The owner asked for a product tower and for people to host their own, public ones included. Making the default a tower rather than a folder is what lets a phone that is off for weeks still be answered for (`exit.md` 4.4's watch interval).
+
+## 9. Privacy: what a tower learns
+
+**Before any breach, a tower learns:** that a session exists, from which network address unless the member uses Tor; when each revocation happened (each store); how many blobs each session holds; the padded size of each blob (multiples of 1,024 bytes, so roughly how many payment outputs a state had, in coarse steps); and `retain_until`, which hints at the factory's end height. It does not learn the channel, the amounts, the host, or any txid. Backup blobs reveal nothing but their count and size.
+
+**After a breach, the tower learns** everything about that state: the revoked commitment, the channel output, the amounts, the payment outputs, and the member's `payout_script`. It can then link the session's other blobs to that channel.
+
+**After a restore,** the sequence of `backup_read` calls links that wallet's backup blobs together, and to the reader's network address.
+
+**The host learns nothing from the tower itself.** It may see timing: above `UNPROTECTED_MAX` the member waits for an acknowledgement before an update counts (5), which adds the tower's round trip to each payment. `exit.md` CH-OP-5's aim that "the host cannot tell whether one is used" therefore holds only at or below the cap (14, OPTIONS).
+
+**Requirements.**
+- A member MUST use a separate session per tower and factory, and SHOULD reach towers over Tor where it can.
+- A member SHOULD let blobs expire rather than delete them (2.5), and MUST NOT delete a factory's blobs in one batch.
+- A tower MUST NOT publish, sell or share what it stores or learns, and SHOULD keep connection logs no longer than it needs for rate limiting.
+
+**Rationale.** These are BOLT 13's privacy properties [S]: "the Watchtower does not learn any information about the client's channel unless there is a channel breach", and bulk deletion "could result in a privacy leak". Padding and per-factory sessions narrow the rest.
+
+## 10. Fees: who pays, and how
+
+**The host pays** (tentative owner decision 2026-12-07). This document coordinates with that decision; it does not design the fee mechanism, which is specified separately with `exit.md` 5.9 (the host-paid tree fee rate) and the host's obligations of `exit.md` H6 and H7.
+
+What a tower publishes pays for itself out of the host's value:
+- a **penalty** takes its fee from the value it sweeps (`exit.md` CH-17), which is what the cheating host would otherwise have kept;
+- an **old-state response** (1.1.0) takes its fee from the value it spends, the host's L-stock (2.3).
+
+So a tower never pays a fee, holds no coins, and never adds a child: penalties carry no anchor (`exit.md` P2). Above its top rung it can do nothing more; an unlocked member can (`exit.md` P1: a live re-signed rung, or a child spending the penalty's own output). A tower does not publish tree, payout, commitment or HTLC transactions in 1.0.0; their fees are the host's under the separate mechanism, and the member's anchors and wallet children are `exit.md` section 5's.
+
+**Rationale.** The designer puts fees on the host ("forcing the LSP to provide onchain services on behalf of clients", topic 1242 post 1 [S]; "the LSP *must* initiate the unilateral exit itself, and pay", topic 1143 post 26 [S]). A key-less tower can only honour that if every fee is inside the transaction it holds.
+
+## 11. Denial of service and quotas
+
+A tower is a public service that stores data for strangers and runs a trial decryption per locator match.
+
+**Requirements on the tower.**
+- It MUST state its limits in `tower_terms` (3.2) and MUST refuse a request beyond them with the reason, never by silently dropping a blob it acknowledged.
+- It MUST refuse a blob larger than `max_blob` and a session beyond `max_blobs_per_session`.
+- It MUST NOT cap the blobs held under one locator across sessions. The host knows the txid of every commitment of its own before it is revoked, so such a cap would let it fill a locator with its own sessions and lock a member's blob out. The cost of trial decryption at a match is bounded by the per-session quotas and the rate limit on sessions instead.
+- It MUST rate-limit `session_open`, `store` and `backup_read` per connection and per network address.
+- It SHOULD admit stores in order of arrival and MAY refuse new sessions when near its storage limit; it MUST keep serving existing sessions.
+
+**Requirements on the member.**
+- It MUST keep each state blob within the smallest `max_blob` of its counting towers. Since a blob grows with the number of payment outputs, the member MUST NOT accept more pending payments on a channel than the blob limit allows (open point WT-3, with `channel.md`'s `max_accepted_htlcs`).
+- On `quota_full`, `rate_limited` or `shutting_down` it MUST tell the person and offer another tower; such a tower does not count until it acknowledges.
+
+**Rationale.** BOLT 13's draft uses paid slots to price storage and to make "locator reuse" attacks costly [S]. 1.0.0's public tower is free, so the same protection comes from quotas and rate limits; a paid tier can come later (14, OPTIONS). A stranger can only make a tower refuse new work, never lose a member's accepted blob, which is the property the member depends on.
+
+## 12. What a tower cannot do
+
+A tower holds no keys, so it cannot:
+- **renew or migrate a member.** Moving to a new factory (rotation, laddering), a friendly or cooperative close, or a channel update needs the member's signatures, fresh keys and nonces (`safety-rule.md` C7, C12). A member that misses a factory's end still gets its payouts at E (`exit.md` 6.4), not a place in the next factory;
+- **claim an incoming payment** whose secret was released, or sign anything that needs the member's key;
+- **sweep the member's outputs** after a penalty or payout, or **bump by a child**;
+- **publish or complete the member's own commitment** (`exit.md` W2) or leave a factory for the member;
+- **publish the payouts at E.** They are not stored in 1.0.0; the member's watcher publishes them (`exit.md` 6.4, 6.6; 14, OPTIONS);
+- **answer a revoked state whose blob it never acknowledged**, or a breach of a state revoked after its last acknowledgement;
+- **change where anything pays.**
+
+**Rationale.** These follow from holding only pre-signed transactions. A member who wants any of them done while away needs its own keyed always-on node (8).
+
+## 13. When it ships
+
+The tower, and the member's tower client for state blobs and backup blobs, ship before Slice 2 (`docs/SLICES.md`: the first slice in which a member holds a channel balance) (tentative owner decision 2026-12-07). Until a channel exists, a member has nothing to upload. From Slice 2 on, CH-20 option C applies from the first payment: no balance above `UNPROTECTED_MAX` without a counting copy's acknowledgement.
+
+## 14. Design decisions
+
+Each is recorded for the coordinator. All rest on tentative owner decisions of 2026-12-07.
+
+- [OPTIONS] Blob format — BOLT 13's draft and LND define towers; LND covers `to_local` only — options: LND's format, BOLT 13's draft unchanged, BOLT 13's locator and encryption with Gazpacho's own plaintext — chosen: the last, because option C needs every output's ladder and second stages in one blob — revisit if BOLT 13 is merged with a plaintext format that carries per-output ladders.
+- [UNCLEAR] Txid byte order in the locator and key — BOLT 13's draft says "commitment transaction id" without a byte order — options: internal order, display order — chosen: internal (as in an outpoint), the bytes the hash produces — revisit when the draft settles it or a second implementation differs.
+- [UNCLEAR] The old-leaf-state response — the designer gives a burn (1143/16) and a poisoning transaction (1242/1); the owner's brief says "L-stock redistribution" — options: burn, redistribute, poison only channel outputs — chosen: none in 1.0.0 (no old leaf states exist); kind 3 reserved; decided with `exit.md` open point 36 — revisit at 1.1.0.
+- [CRITICAL] Backup blobs read without a session — none from the designer — options: authenticate reads with a seed key of some epoch (touches C12), or read by an unguessable locator — chosen: the locator, with `backup_root` outside the restore epochs and never a signing key — revisit if `safety-rule.md` C12's review objects to an epoch-independent secret.
+- [CRITICAL] Backup key reuse — a wallet-wide counter would give two towers, or a stale restore, the same key and zero nonce over different plaintexts (XOR and forgery) — options: random nonces (XChaCha20), per-tower and per-channel derivation — chosen: the tower key and the channel's (epoch, index) in the derivation, one expiry per channel, and no writes to pre-restore channels — revisit if channels can continue across a restore.
+- [CRITICAL] Enumerating channels after a restore — expired channels leave gaps in channel indexes — options: gap limit only, the highest channel index in the restore guard — chosen: the guard's index where present, else a gap limit of 20 marked possibly incomplete — revisit with WT-6, which should be settled before Slice 2.
+- [CRITICAL] No cap per locator — a cross-session cap lets the host, which knows its own txids, crowd out a member's blob — chosen: no such cap; per-session quotas bound the work — revisit if trial decryption load becomes a real cost.
+- [OPTIONS] What counts as independent — `exit.md` CH-20 option C — options: every tower, towers not keyed by the host, only the person's choice — chosen: any tower not keyed or marked as the host's, one acknowledgement enough — revisit if hosts are seen running towers under other keys.
+- [OPTIONS] Hiding tower use from the host — `exit.md` CH-OP-5 recommends that the host cannot tell — options: always wait for acknowledgements, never wait, wait only above the cap — chosen: above the cap only (option C), accepting a timing signal there — revisit if timing becomes a real concern.
+- [OPTIONS] Payouts at E on the tower — the payouts are pre-signed and key-less to publish with an anchor-only child; until someone publishes them, a revoked state can still appear, so a tower's cover ends at `retain_until` — options: store them (the tower publishes from E and the channel output is closed for good, but it learns the member's path, amounts and `payout_script` before any breach), do not — chosen: not in 1.0.0, with long retention and `watch_by` capped by it (2.5) — revisit if members stay off past `retain_until` in practice.
+- [OPTIONS] Paying for a tower — BOLT 13's draft has paid slots — options: free with quotas, paid — chosen: free with quotas in 1.0.0 — revisit when the public tower's load is known.
+- [DEVIATION] P2A on what a tower publishes — owner decision 16h item 6 asks for "P2A anchors on everything a tower might publish" — chosen: no anchor on penalties, as `exit.md` P2 decides under option C, so a tower cannot bump — revisit with `exit.md` P2.
+
+## 15. Open points
+
+| # | Point | Owner |
+|---|---|---|
+| WT-1 | The tower message type and TLV encoding; registration in `PROTOCOL.md` 10 and `messages.md`; vectors | Specification |
+| WT-2 | The derivation path of `backup_root` in `docs/notes/keys.md`, apart from every factory, contribution and revocation branch; a test that it signs nothing | `docs/notes/keys.md` |
+| WT-3 | `max_blob`'s default and the matching limit on pending payments per channel | `channel.md`, owner |
+| WT-4 | Tower discovery beyond a typed address and the built-in default | Later |
+| WT-5 | The attention codes `no_live_tower`, `tower_behind`, `tower_lost_data` and the tower setting in `local-api.md` | `local-api.md` |
+| WT-6 | The restore guard carries, per restore epoch, the highest channel index allocated (`safety-rule.md` R6), so a restore enumerates every channel's backup blobs exactly. Needed before Slice 2 | `safety-rule.md`, `journal.md` |
+| WT-7 | Kind 3, the old-leaf-state response | 1.1.0, `exit.md` open point 36 |
+
+## 16. Tests owed
+
+Each asserts an outcome, not only that a check ran.
+- Regtest: a host publishes a revoked commitment with two payment outputs while the member's wallet is off; a tower alone confirms the `to_local` penalty and both payment-output penalties; the member's `payout_script` receives the swept amounts less the rungs' fees, to the satoshi.
+- Regtest: the host's HTLC transaction wins the race for a payment output; the tower publishes the second-stage ladder against its fixed txid and the member's `payout_script` receives that output's value less fees.
+- Regtest: the trigger seen first in the mempool; the penalties are out no later than the block confirming it.
+- A tower given a blob that decrypts but whose rung spends another outpoint publishes nothing from that record and still publishes the valid records.
+- A restore from a stale journal reads the backup blobs, rebuilds a complete record for every channel the guard names, writes no backup blob for any of those channels, and no two blobs ever share a key (two towers, same channel and counter: different keys).
+- A host opening many sessions under its own commitment's locator does not stop the member's blob from being stored and acted on.
+- A tower that stops following the chain is reported not live within one status interval; a tower that loses a blob is caught by `check`.
+- A store beyond quota is refused with its reason and is never acknowledged; an acknowledged blob is kept until `retain_until`.
+- Vectors: locator, key and blob for a test txid and plaintext; the backup locators and keys for a test `backup_root`; the acknowledgement and status signatures.
