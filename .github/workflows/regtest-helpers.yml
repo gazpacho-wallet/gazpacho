@@ -27,6 +27,9 @@ on:
       - tests/program/funding_package.py
       - tests/program/withhold_ack.py
       - tests/program/replay_propose.py
+      - tests/program/packages.py
+      - ports/chain/tools/gz-chain.c
+      - ports/chain/CMakeLists.txt
       - .github/workflows/regtest-helpers.yml
 
 permissions:
@@ -89,11 +92,11 @@ jobs:
             tar xzf "$tarball"
             "bitcoin-$v/bin/bitcoind" -version | head -n 1
           done
-      - name: Build gazpacho-test (CI's gcc-off build)
+      - name: Build gazpacho-test and gz-chain-test (CI's gcc-off build)
         uses: ./.github/actions/gz-build
         with:
           config: gcc-off
-          targets: gazpacho-test
+          targets: gazpacho-test gz-chain-test
           save-cache: "false"
       - name: The helpers do what they claim (program_regtest_helpers, Core 29.0 and 29.1)
         run: |
@@ -113,7 +116,9 @@ jobs:
           set -eu
           export GZ_BITCOIN_BIN="$RUNNER_TEMP/core/29.1/bitcoin-29.1/bin"
           [ -x "$GZ_BITCOIN_BIN/bitcoind" ] && [ -x "$GZ_BITCOIN_BIN/bitcoin-cli" ] || { echo "::error::no bitcoind in $GZ_BITCOIN_BIN"; exit 1; }
-          ctest --test-dir build -R '^program_(slice1|slice1_nopackage|slice15|sweep|host_funds|chain_throttle|never_fund|fund_late|replace_funding|funding_package|withhold_ack|replay_propose)$' \
+          # program_packages exists only where gz-chain-test is built (libcurl): it must be there
+          ctest --test-dir build -N -R '^program_packages$' | grep -q 'Total Tests: 1' || { echo "::error::program_packages is not registered"; exit 1; }
+          ctest --test-dir build -R '^program_(slice1|slice1_nopackage|slice15|sweep|host_funds|chain_throttle|never_fund|fund_late|replace_funding|funding_package|withhold_ack|replay_propose|packages)$' \
             --output-on-failure --no-tests=error -j 2 2>&1 | tee look-alike.log
           [ "${PIPESTATUS[0]}" -eq 0 ] || exit 1
           if grep -q 'Skipped' look-alike.log; then echo "::error::a regtest test skipped"; exit 1; fi
@@ -135,5 +140,6 @@ jobs:
             build/program/funding_package
             build/program/withhold_ack
             build/program/replay_propose
+            build/program/packages
           retention-days: 14
           if-no-files-found: warn
