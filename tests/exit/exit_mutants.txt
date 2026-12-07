@@ -17,8 +17,8 @@ parse-only-input-0 ## exit_engine.c ## if (want) {\n            op_bytes ## if (
 dead-never ## exit_engine.c ## if (!f || f->failed || (f->known && !ours && confs(x, f) >= B)) dead = 1; ## if (0) dead = 1;
 dead-at-one ## exit_engine.c ## if (!f || f->failed || (f->known && !ours && confs(x, f) >= B)) dead = 1; ## if (!f || f->failed || (f->known && !ours && confs(x, f) >= 1)) dead = 1;
 own-mempool ## exit_engine.c ## if (own_txid && memcmp(f->spender, own_txid, 32) == 0) return 0; ## (void)own_txid;
-owed-channel ## exit_engine.c ## x->tip >= nd->cltv && !owed_below(p, nd->first, 1) ## x->tip >= nd->cltv
-owed-input ## exit_engine.c ## || owed_below(p, nd->first, nd->count)) continue; ## ) continue;
+owed-channel ## exit_engine.c ## v->tip < nd->chan_cltv || owed_below(p, nd->first, 1)) return 0; ## v->tip < nd->chan_cltv) return 0;
+owed-input ## exit_engine.c ## v->tip < nd->cltv || owed_below(p, nd->first, nd->count)) return 0; ## v->tip < nd->cltv) return 0;
 host-load-sweep ## exit_engine.c ## slot->used = 1;\n        slot->born_tip ## slot->used = 0;\n        slot->born_tip
 resume-no-sweep ## exit_engine.c ## if (x->sweep[k].used && (st = broadcast(out, x->sweep[k].tx, x->sweep[k].len)) != GZ_OK) return st;\n    return set_watches ## (void)k;\n    return set_watches
 tip-hash-unchecked ## exit_engine.c ## (given && memcmp(c->block_hash, x->tip_hash, 32) != 0) ## 0
@@ -44,10 +44,76 @@ seen-unknown-corrupt ## exit_engine.c ## if (!(f = find_fact(x, &o, &kind, &idx)
 # The follow-up of the reviews of #104.
 seen-once-never-retires ## exit_engine.c ## if (seen > s->last_seen) s->last_seen = seen; ## if (seen > s->last_seen) s->last_seen = 0xfffffff0u;
 seen-mempool-is-now ## exit_engine.c ## f->conf ? x->tip : f->zero_known ? f->zero_tip : s->last_seen; ## x->tip;
-old-sweep-classify ## exit_engine.c ## if (p->host) return our_sweep(x, f->spender) ? GZ_XE_S2 : GZ_XE_S8; ## if (p->host) return live_sweep(x, f->spender) ? GZ_XE_S2 : GZ_XE_S8;
-old-sweep-foreign ## exit_engine.c ## return !our_sweep(x, f->spender); ## return live_sweep(x, f->spender) == NULL;
+old-sweep-classify ## exit_engine.c ## if (p->host) return our_sweep(x, f->spender) ? GZ_XE_S2 : GZ_XE_S8; ## if (p->host) return live_index(x, f->spender) >= 0 ? GZ_XE_S2 : GZ_XE_S8;
+old-sweep-foreign ## exit_engine.c ## return !our_sweep(x, f->spender); ## return live_index(x, f->spender) < 0;
 old-sweep-forgotten ## exit_engine.c ## remember_old(x, s->txid); ## (void)0;
 anchor-gates ## exit_engine.c ## f->gate = kind != K_ANCHOR; ## f->gate = 1;
 sequence-bit31 ## exit_engine.c ## (seq == 0xffffffffu || !(seq & 0x80000000u)) ## (seq == 0xffffffffu)
 refused-every-broadcast ## exit_engine.c ## if (x->st[i].refused_tip_known && x->st[i].refused_tip == x->tip) return GZ_OK; ## (void)0;
 child-refusal-ignored ## exit_engine.c ## memcmp(x->plan.step[i].child_txid, c->txid, 32) != 0) ## 1)
+# P5 build step 3 (exit.md 6.8, the host's recovery in the program; D1, D2, D6, D10, D32-D37).
+# The host-side profile check (D32) and the channel output's own host leaf (D35).
+profile-plan-skipped ## exit_engine.c ## if (gz_xe_profile_host(t, in->host_key) != GZ_XE_PROFILE_INTERIM) { ## if (0) {
+profile-no-leaf ## exit_engine.c ## if (n->cltv == 0 || !n->has_merkle) return 0; ## if (n->cltv == 0) return 0;
+profile-merkle-unchecked ## exit_engine.c ## if (memcmp(leaf, n->merkle, 32) != 0) return 0; ## (void)leaf;
+profile-payout-output ## exit_engine.c ## if (!interim_output(n->out_kind[o])) return 0; ## (void)o;
+profile-root-leaf ## exit_engine.c ## if (n->cltv != 0 || n->has_merkle) return 0; ## (void)0;
+chan-leaf-copied ## exit_engine.c ## if (s->kind == GZ_NODE_LEAF_STATE && s->out_script_len[0] == 34 && memcmp(s->out_script[0], s->spent_script, 34) == 0) ## if (s->kind == GZ_NODE_LEAF_STATE)
+chan-height-input ## exit_engine.c ## if (nd->chan_cltv == 0 || v->tip < nd->chan_cltv || ## if (nd->cltv == 0 || v->tip < nd->cltv ||
+setplan-profile ## exit_engine.c ## if (plan->host && plan->profile != GZ_XE_PROFILE_INTERIM) { *refused = GZ_XE_REFUSED_PROFILE; return GZ_OK; } ## (void)0;
+begin-profile ## exit_engine.c ## if (use->profile != GZ_XE_PROFILE_INTERIM) { *refused = GZ_XE_REFUSED_PROFILE; return GZ_OK; } ## (void)0;
+due-profile ## exit_engine.c ## if (p->profile != GZ_XE_PROFILE_INTERIM) return 0; ## (void)0;
+planned-profile ## exit_engine.c ## if (p->profile != GZ_XE_PROFILE_INTERIM) return GZ_OK;              /* never starts */ ## (void)0;
+load-profile-any ## exit_engine.c ## if (r != 1 || v.len != 1 || v.data[0] != GZ_XE_PROFILE_INTERIM) return 0; ## if (r != 1 || v.len != 1) return 0;
+load-chan-unchecked ## exit_engine.c ## if (c != 0 && (c != p->node[i].cltv || p->node[i].kind != GZ_NODE_LEAF_STATE)) return 0; ## (void)0;
+load-chan-any-node ## exit_engine.c ## if (c != 0 && (c != p->node[i].cltv || p->node[i].kind != GZ_NODE_LEAF_STATE)) return 0; ## if (c != 0 && c != p->node[i].cltv) return 0;
+# The owed snapshot fails closed (D2).
+owed-null-none ## exit_engine.c ## if (!owed || !in || !in->host_key) return GZ_XE_PLAN_ARGUMENT; ## if (!in || !in->host_key) return GZ_XE_PLAN_ARGUMENT;\n    if (!owed) owed = (const uint8_t *)"\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+owed-unknown-not-owed ## exit_engine.c ## if (!fn || fn(ctx, m) != GZ_XE_OWED_NO) ## if (!fn || fn(ctx, m) == GZ_XE_OWED_YES)
+owed-no-hook-none ## exit_engine.c ## if (!fn || fn(ctx, m) != GZ_XE_OWED_NO) ## if (fn && fn(ctx, m) != GZ_XE_OWED_NO)
+# The due test, shared with the preview (D6).
+due-input-early ## exit_engine.c ## if (nd->cltv == 0 || v->tip < nd->cltv || ## if (nd->cltv == 0 || v->tip + 1 < nd->cltv ||
+due-channel-early ## exit_engine.c ## v->tip < nd->chan_cltv || ## v->tip + 1 < nd->chan_cltv ||
+due-spare-early ## exit_engine.c ## } else if (nd->spare_csv == 0 || c < nd->spare_csv) { ## } else if (nd->spare_csv == 0 || c + 1 < nd->spare_csv) {
+due-rates-mixed ## exit_engine.c ## if (*n_c && r != *rate) return; ## (void)0;
+# The automatic start (D1) and the planned engine's funding watch (D36, D37).
+auto-early ## exit_engine.c ## if (ab != 0 && x->tip >= ab) return start( ## if (ab != 0 && x->tip + 1 >= ab) return start(
+auto-never ## exit_engine.c ## if (ab != 0 && x->tip >= ab) return start( ## if (0) return start(
+auto-begin-off ## exit_engine.c ## return m > p->c.A ? m - p->c.A : 1; ## return m > p->c.A ? m - p->c.A - 1u : 1;
+auto-second-rule-off ## exit_engine.c ## if (memcmp(f->spender, p->node[0].txid, 32) == 0)              /* the second rule */ ## if (0)
+auto-rate-ignored ## exit_engine.c ## return r ? r : GZ_XE_RATE_DEFAULT; ## (void)r; return GZ_XE_RATE_DEFAULT;
+planned-end-at-one ## exit_engine.c ## if (confs(x, f) >= p->c.B) return end_planned(x, auto_rate(x), out); ## if (confs(x, f) >= 1) return end_planned(x, auto_rate(x), out);
+planned-failed-unspent ## exit_engine.c ## if (f->failed) {\n        /* Spent deeper ## if (0) {\n        /* Spent deeper
+planned-txid-synced-starts ## exit_engine.c ## if (t->failed || (t->known && confs(x, t) >= 1)) return start( ## if (1) return start(
+planned-txid-failed-ends ## exit_engine.c ## if (t->failed || (t->known && confs(x, t) >= 1)) return start( ## if ((t->known && confs(x, t) >= 1)) return start(
+planned-end-two-batches ## exit_engine.c ## || (st = save(out, r, 2)) != GZ_OK) ## || (st = save(out, r, 1)) != GZ_OK || (st = save(out, r + 1, 1)) != GZ_OK)
+setplan-no-watch ## exit_engine.c ## return plan->host ? watch(x, K_IN, 0, out) : GZ_OK; ## return GZ_OK;
+resume-planned-no-watch ## exit_engine.c ## if (!x->started) return x->plan.host ? watch(x, K_IN, 0, out) : GZ_OK; ## if (!x->started) return GZ_OK;
+load-end-without-start ## exit_engine.c ## if (!x->started) return GZ_ERR_CORRUPT;\n        if (at.incarnation ## (void)0;\n        if (at.incarnation
+load-pair-any-end ## exit_engine.c ## && !(x->plan.host && v.data[0] == GZ_XE_END_FUNDING_SPENT && x->reason == GZ_XE_WHY_HOST_AUTO)) ## && 0)
+load-rate-optional ## exit_engine.c ## if (r != 1 || v.len != 4 || gz_get_u32(v.data) == 0) return GZ_ERR_CORRUPT; ## if (r == 1 && (v.len != 4 || gz_get_u32(v.data) == 0)) return GZ_ERR_CORRUPT;
+load-rate-zero ## exit_engine.c ## if (r != 1 || v.len != 4 || gz_get_u32(v.data) == 0) return GZ_ERR_CORRUPT; ## if (r != 1 || v.len != 4) return GZ_ERR_CORRUPT;
+load-rate-lost ## exit_engine.c ## x->rate = gz_get_u32(v.data); ## x->rate = GZ_XE_RATE_DEFAULT;
+# The fee hold and its release (D10).
+fee-any-class ## exit_engine.c ## s->fee_refused = c->refusal == GZ_REFUSAL_FEE; ## s->fee_refused = 1;
+fee-not-reset ## exit_engine.c ## s->bcast_known = 1;\n            s->fee_refused = 0; ## s->bcast_known = 1;
+fee-retire-ignored ## exit_engine.c ## int held = s->fee_refused ? count_fee(x, s) : 0; ## int held = 0;
+fee-hold-at-one ## exit_engine.c ## if (h->fee_count < GZ_XE_FEE_HOLD) h->fee_count++; ## h->fee_count = GZ_XE_FEE_HOLD;
+fee-hold-ignored ## exit_engine.c ## if (hold_at(v, kind, n)->fee_count >= GZ_XE_FEE_HOLD) return 0; ## (void)0;
+fee-load-ignored ## exit_engine.c ## if (tp.data[0] && (how == GZ_XE_SWEEP_RETIRED || how == GZ_XE_SWEEP_HELD)) (void)count_fee(x, slot); ## (void)0;
+release-load-count-kept ## exit_engine.c ## h->fee_count = 0;                                        /* released: its count starts again */ ## (void)h;
+release-load-rate-lost ## exit_engine.c ## h->rate = rate;                                          /* and its sweeps pay this rate */ ## (void)rate;
+release-count-kept ## exit_engine.c ## h->fee_count = 0;\n        h->rate = rate;\n    }\n    *refused = 0; ## h->rate = rate;\n    }\n    *refused = 0;
+release-rate-lost ## exit_engine.c ## h->fee_count = 0;\n        h->rate = rate;\n    }\n    *refused = 0; ## h->fee_count = 0;\n    }\n    *refused = 0;
+release-not-held ## exit_engine.c ## if (!h || h->fee_count < GZ_XE_FEE_HOLD) return GZ_OK; ## if (!h) return GZ_OK;
+release-duplicate ## exit_engine.c ## if (same_op(&ops[i], &ops[j])) return GZ_OK; ## (void)j;
+port-start-rate ## exit_engine.c ## c, n, lock, rate, x->work ## c, n, lock, x->rate, x->work
+# The preview (D6).
+pv-kick-late ## exit_engine.c ## out->w_height[0] = h + 1; ## out->w_height[0] = h + 2;
+pv-port-asked ## exit_engine.c ## no_offer = started && x->port_tip_known && x->port_tip == tip; ## no_offer = 0;
+pv-auto-now ## exit_engine.c ## else s0 = ab > tip ? ab : tip; ## else s0 = tip;
+pv-settle-late ## exit_engine.c ## out->w_slot[k] = h + B;                         /* mined at h + 1, B deep at h + B */ ## out->w_slot[k] = h + B + 1u;
+# survivor: pv-settle-late a sweep slot is busy B tips in the walk; the 16 slots fill only when sweeps stay unmined, which the walk assumes they do not (a full table is the engine's host_sweep_no_slot case)
+pv-held-owed ## exit_engine.c ## else if (kind != K_SPARE && owed_below(p, nd->first, kind == K_IN ? nd->count : 1u)) why = GZ_XE_HELD_OWED; ## (void)0;
+pv-held-floor ## exit_engine.c ## else if (h->fee_count >= GZ_XE_FEE_HOLD) why = GZ_XE_HELD_FLOOR; ## (void)0;
+planned-unwatched-start ## exit_engine.c ## if (!f->watched || !f->synced) return GZ_OK;                        /* nothing on absence alone */ ## (void)0;
