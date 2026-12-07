@@ -13,6 +13,7 @@ These documents close out the design before review. Code will be built from them
 | [BACKUPS.md](BACKUPS.md) | Where a member's channel records are copied, and how a restore is treated. Resolves CH-20 as option C | **Owner-approved 2026-12-07**; the details are not built |
 | [SIGNING-CEREMONIES.md](SIGNING-CEREMONIES.md) | How signing sessions could need fewer meetings without weakening the nonce rules | Proposed |
 | [LADDERING.md](LADDERING.md) | A review of `MULTI-FACTORY.md` against the designer's posts, and the user experience of moving between factories | Proposed |
+| [EXIT-FEES.md](EXIT-FEES.md) | Who pays exit and payout fees for a member with no on-chain coins: pinning and its bound, the options and their trust, the host-paid rate R left to the owner, and the tests | Proposed; built on tentative owner decisions (2026-12-07) |
 | [SOURCES.md](SOURCES.md) | Which sources count, in which order, and every source read, with its date | Owner-approved order 2026-12-06 |
 
 ## What changed on 2026-12-06 and 2026-12-07, and why

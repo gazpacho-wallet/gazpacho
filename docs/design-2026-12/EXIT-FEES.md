@@ -1,21 +1,18 @@
 # Exit and payout fees for a member with no on-chain coins
 
-Design note, draft 1, 2026-12-07. Not reviewed. No code.
+Design note, **draft 2**, 2026-12-07. Not reviewed. No code. Marks: [V] verified first-hand, [U] unverified, [I] inference or arithmetic done here, [P] proposed (as `README.md` of this folder).
 
-**Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** The decision this note rests on is row 144: **the host pays**, as the designer intends.
+**Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** The decision this note rests on is row 144: **the host pays**, as the designer intends. It also agrees with the decisions merged in #145: P1, P2, CH-14, CH-17, CH-24, CH-25 and `spec/watchtower.md`.
 
-**In one paragraph.** A pre-signed transaction fixes its fee when it is signed. Its keyless pay-to-anchor (P2A) output lets anyone add a fee later, so anyone can also spend it first and keep the transaction from confirming ("pinning"). A member with no coins cannot outbid a pin. Under TRUC (BIP 431) the pinning child is at most 1,000 vB, which bounds the pin: about r × (V + 1,000) sat for a parent of V vB at a market rate of r sat/vB. This note compares six ways for the host to pay. It recommends four things:
+**In one paragraph.** A pre-signed transaction fixes its fee when it is signed. A keyless pay-to-anchor (P2A) output lets anyone add a fee later. It also lets anyone spend the anchor first with a child of low rate and high absolute fee ("pinning"). A member with no coins cannot outbid that child.
 
-- **Before the end height E**, the host pays by publishing the member's path itself, with children from its own wallet. This is H6 and H7 as written, plus a test.
-- **From E**, every payout gets a **pre-signed replacement ladder** (several copies at rising fees), funded by the host. Payouts lose their keyless anchor, so a keyless watcher or tower can confirm one, and nobody else can attach a child to a single-member payout.
-- **Tree transactions keep their P2A anchor.** A ladder is impossible there, because each copy would change every signature below it.
-- **What remains:**
-  - **Delay, never loss**, at and after E. No path then pays the member less than its balance, and the host can take nothing alone except its own spare liquidity, 144 blocks after the leaf transaction.
-  - **Before E**, a payment claim can be pinned. The payment cap `UNPROTECTED_MAX` already bounds that loss.
-
-The tests in section 8 prove these claims with exact amounts and txids.
-
-Labels: [S] a source read first-hand for this note (section 11); [C] the code or a specification in this repository at `origin/main`; [R] reasoning or arithmetic done here (a scratch script, not committed; the formulas are given so anyone can redo them).
+- **When pinning works.** A pin stops only a parent whose **own** rate is below what miners take. A parent that pays the market rate by itself is mined without its child.
+- **Two consequences.** The designer's own remedy, "a fee for the kickoff transaction that is reasonable for most times" (1242/1), defeats every pin below that rate. And under TRUC, a pin of a parent that does need a bump is bounded at about r × (V + 1,000) sat.
+- **What this note recommends.** The host pays every exit before the end height E by publishing and bumping with its own coins: H6 and H7, H7 sized to the worst pin. From E, the payouts keep their P2A (P2), and an unlocked member bumps from its own output.
+- **The one real choice, left to the owner:** the rate R that the host pre-pays on the tree, the payouts and its own commitments.
+  - At R = 0.1 sat/vB (today's rule), a locked, coinless member can be stalled from E until blocks clear down to about the minimum relay rate. A pinner chooses the timing.
+  - At a higher R, the stall lasts only while the market stays above R, whatever a pinner does. It costs the host R × the vbytes it publishes, and up to R × 6,913 vB of tree fees held in a 16-member funding.
+- **Not proposed: a ladder of pre-signed fee levels on payouts.** Draft 1 proposed one. It conflicts with owner decision 3 ("No multiple presigned fee rates"). It would need CH-17's relative locks. The host's commitment would defeat it. And its shared rungs would be paid from the members' surplus.
 
 ---
 
@@ -23,318 +20,322 @@ Labels: [S] a source read first-hand for this note (section 11); [C] the code or
 
 ### 1.1 What is pre-signed, and with what fee
 
-Under design 2 (`spec/exit.md` 3.1, 5.1) [C]:
+Under design 2 (`spec/exit.md` 3.1, 5.1, 5.9, P2, CH-2, CH-17, CH-25) [V]:
 
 | Transaction | Fee fixed at signing | How a fee is added later |
 |---|---|---|
-| Tree transactions (kickoffs, leaf kickoff, leaf transaction): version 3, nSequence 1, lock time 0 | The tree rate (term 32, default 0.1 sat/vB), paid by the host from the funding (5.9) | A child on the keyless 240-sat P2A anchor |
-| Payouts and the distribution transaction: version 3, lock time E, nSequence 1 | The tree rate, plus the payout reserve P(r) on the channel output (5.9) | A child on the P2A anchor, or on the member's own output (5.3) |
-| The member's commitment | Not specified yet (`channel.md`) | A member-keyed anchor whose child is pre-signed at update time (CH-2) |
-| Penalties | From the swept value, a pre-signed ladder of replacements, no anchor (5.4, CH-5, CH-17; pending owner P1 and P2) | Replacement only |
+| Tree transactions: version 3, nSequence 1, lock time 0 | The tree rate (term 32, default 0.1 sat/vB), paid by the host from the funding (5.9) | A child on the keyless 240-sat P2A (P2) |
+| Payouts and the distribution transaction: version 3, lock time E, nSequence 1 | The tree rate. On the channel output the host funds it as P(r) above the capacity (5.9, CH-14) | A child on the P2A (P2), or on the member's own output (5.3) |
+| The host's commitment, co-signed by the member (H19), nSequence 1 (B-8 of `THREAT-MODEL-2.md`) | Not specified yet (`channel.md`). Its anchor is paid from the host's balance | A child on its P2A (P2) |
+| The member's own commitment | Not specified yet | A member-keyed anchor with a pre-signed child; a P2A as fallback (CH-2) |
+| The member's HTLC transactions | One per payment output, txid fixed (CH-24) | A 330-sat anchor **keyed to the broadcaster**, funded by the host, with a pre-signed anchor-only child, about 1 sat/vB for a coinless member (CH-25) |
+| Penalties | From the swept value, a pre-signed ladder of replacements, rung k of n locked by BIP 68 for ⌊k·L/(n−1)⌋ blocks, no anchor (CH-17, P1, P2) | Replacement only; live re-signing or an own-output child when unlocked (P1) |
 
-### 1.2 Pinning, as Bitcoin Core's rules make it
+### 1.2 When a pin works, and its bound
 
-The facts this rests on, each read at the source:
+Facts read at the source [V]:
 
-- A P2A output is the four bytes `51 02 4e 73`. It is spent with an empty witness: Core treats a non-empty one as witness stuffing and refuses it [S: Core `script.cpp` `IsPayToAnchor`, `policy.cpp`]. So anyone can spend it, with no key. Spending it is standard from 28.0 [S: 28.0 release notes].
-- **TRUC limits** [S: BIP 431 rules 3 and 5; Core `truc_policy.h`]:
-  - An unconfirmed TRUC transaction has at most one unconfirmed ancestor and one unconfirmed descendant.
-  - The child is at most 1,000 vB; a TRUC transaction is at most 10,000 vB.
-  - CPFP carve-out is not granted to TRUC transactions.
-- **Sibling eviction.** A new child of a TRUC parent that already has one is checked as a replacement of the sitting child, under rules 3 (absolute fee), 4 (the incremental relay fee on its own size) and 6 (the feerate diagram) [S: Core `validation.cpp`, `m_sibling_eviction`; `doc/policy/mempool-replacements.md`]. It is considered only when the child is submitted alone, not inside a package [S: Core `validation.cpp`, "This only occurs in single transaction package settings"].
-- **Package RBF.** One parent with one child, whose parent has no ancestor in the mempool, may replace conflicting clusters of size 2 or less [S: Core `doc/policy/packages.md`]. A transaction submitted alone must meet rules 3, 4 and 6 by itself; its child's fees do not count [S: BIP 431].
-- **Defaults.** The incremental relay fee is 0.1 sat/vB from 29.1 (1 sat/vB on 28.x and 29.0) [S: 29.1 release notes; the earlier 1 sat/vB is hand-off `2026-11-12-tree-fees.md` F1]. Mempool entries expire after 336 hours [S: Core `kernel/mempool_options.h`].
+- **P2A.** The output is the four bytes `51 02 4e 73`. It is spent with an empty witness, since Core refuses a non-empty one as witness stuffing (Core `script.cpp` `IsPayToAnchor`, `policy.cpp`). Spending it is standard from 28.0.
+- **TRUC limits** (BIP 431 rules 3 and 5; Core `truc_policy.h`). An unconfirmed TRUC transaction has at most one unconfirmed ancestor and one unconfirmed descendant. A child is at most 1,000 vB, and any TRUC transaction at most 10,000 vB. TRUC gets no CPFP carve-out.
+- **Sibling eviction** is checked as a replacement of the sitting child under rules 3, 4 and 6, and only for a child submitted alone (Core `validation.cpp`).
+- **Package RBF.** A one-parent, one-child package whose parent has no ancestor in the mempool may replace clusters of size 2 or less (`doc/policy/packages.md`). A transaction submitted alone meets rules 3, 4 and 6 by itself; its child's fees do not count (BIP 431).
+- **Defaults.** Minimum relay and incremental relay rates are 0.1 sat/vB from 29.1 (29.1 release notes); they were 1 sat/vB on 28.x and 29.0 (hand-off `2026-11-12-tree-fees.md` F1). Mempool entries expire after 336 hours.
+- **Mining and eviction in 29.1** (`src/node/miner.cpp`, `src/txmempool.h` at v29.1):
+  - Blocks are assembled by **ancestor score**. A transaction whose inputs are all confirmed is scored by its own rate.
+  - The mempool evicts by **max(own rate, rate with descendants)**.
+  - So a parent whose own rate is at least the market rate is mined, and kept, **without** its low-rate child. A child can delay only a parent that needs it. (For cluster mempool, Core 31, this is [I]; test F2 checks it on the node we ship against.)
 
-**The bound.** Let a pinner's child of V_a ≤ 1,000 vB pay F_a. The pin holds only while the package rate (f_p + F_a) / (V_p + V_a) stays below the rate r that miners take. So:
+**Correction of draft 1** (review B, H1). Draft 1 said a transaction "that already pays a high fee is still pinned by a child that is low in rate but large in absolute fee". That is wrong. What is true is the following.
 
-- F_a is below r × (V_p + 1,000) − f_p.
-- A child of V_h vB evicts the pin and confirms when it pays at least max(F_a + incremental × V_h, r × (V_p + V_h) − f_p) and passes rule 6.
-- The pinner pays nothing unless its package is mined, and once it is mined the pin is over.
+**The bound, for a parent that needs a bump.** Let the parent's own rate f_p / V_p be below the market rate r, and let a pinner's child of up to 1,000 vB pay F_a.
 
-BIP 431 gives the same reason for its 1,000-vB cap: it "reduces the upper bound of the additional fees by a factor of 100" [S].
+- The pin holds only while (f_p + F_a) / (V_p + V_a) < r, so F_a < r × (V_p + 1,000) − f_p.
+- A child of V_h vB evicts the pin and confirms if it pays at least max(F_a + incremental × V_h, r × (V_p + V_h) − f_p) and passes rule 6.
+- The pinner pays only if its package is mined, and then the pin is over.
 
-With a 111-vB child (one P2TR key-path input, one P2TR output) [R], the worst pin and the fee needed to beat it are:
+At 0.1 sat/vB pre-signed, with V_h = 111 vB [I]:
 
-| Parent | At 2 sat/vB | 5 | 10 | 20 | Fee to confirm at 10 sat/vB with no pin |
+| Parent | Worst pin / evicting child, at 2 sat/vB | 5 | 10 | 20 | No pin, at 10 |
 |---|---|---|---|---|---|
 | Leaf kickoff, 124 vB | 2,234 / 2,345 | 5,606 / 5,717 | 11,226 / 11,337 | 22,466 / 22,577 | 2,337 |
 | Two-output kickoff or leaf transaction, 167 vB | 2,316 / 2,427 | 5,817 / 5,928 | 11,652 / 11,763 | 23,322 / 23,433 | 2,763 |
 | Four-output root kickoff, 253 vB | 2,479 / 2,590 | 6,238 / 6,349 | 12,503 / 12,614 | 25,033 / 25,144 | 3,614 |
 | 16-member distribution transaction, 769 vB | 3,460 / 3,571 | 8,767 / 8,878 | 17,612 / 17,723 | 35,302 / 35,413 | 8,723 |
 
-Each cell gives the largest pin in sat, then the smallest evicting child's fee (incremental relay 1 sat/vB). Parents pay 0.1 sat/vB. [R]
+Units: sat; incremental relay at 1 sat/vB.
 
-**The coinless member.** The 65-byte anchor-only child pays 240 sat. A pin of **234 sat** already defeats it (`spec/exit.md` 5.5, vector X8 [C]; recomputed here [R]). Sibling eviction does not help a member that has no coin to add.
+**The coinless member.** A pin of 234 sat defeats the 240-sat anchor-only child (`exit.md` 5.5, X8; recomputed) [V][I].
+
+**How long a pin can last.** It ends at the first block whose lowest included rate is at or below the pinned package's rate. The pinner chooses that rate, down to the relay minimum: 0.1 sat/vB on 29.1, 1 sat/vB on older nodes. If the parent's own rate is R, the pin is irrelevant while the market is at or below R.
 
 ### 1.3 Who can pin, and what each pin is worth
 
-| Moment | Step | Who can pin | What the attacker gains | What the member loses |
+| Moment | What is pinned | By whom | Gain to the pinner | Cost to a coinless member |
 |---|---|---|---|---|
-| Before E, member leaving alone | Each tree step (P2A) | Anyone | The host: an incoming payment whose claim misses its date. Others: nothing | That payment, capped at `UNPROTECTED_MAX` (1% of the channel, at most 10,000 sat; `exit.md` 7.6 [C]); otherwise time |
-| Before E, host's forced exit (H6) | Each tree step | Anyone | Nothing: the host evicts with its own coins (H7) | Nothing, if the host pays |
-| From E, payouts | A payout's P2A; any member's own output on a shared payout | Anyone (P2A); a co-member, perhaps the host's sock-puppet (own output) | Nothing: a stalled payout stays valid, and the host has no path alone (`exit.md` 5.5) | Time |
-| From E, conflicting spends | The next tree transaction, put in a mempool before E with a pinning child, against the payout of the same output | Anyone holding the tree | The host might get its latest commitment confirmed first. That pays the member its **balance**, not its capacity: the host saves capacity − balance | The surplus above the balance; never the balance |
-| From E, the leaf transaction (its input has no payout: open point 3, closed by the owner on 2026-12-03) | Its P2A | Anyone | Nothing | Time: the balance waits until the pin's package is mined or expires |
-| After a revoked host commitment | The penalty | No anchor, so nobody (CH-17) | — | — |
+| Before E, the member leaving alone | Each tree step's P2A | Anyone | The host: a payment whose claim misses its date | That payment. The member's own HTLC transaction has a **keyed** anchor (CH-25), so no third party can pin it. Its anchor-only child reaches about 1 sat/vB. Everything unenforceable stays within the one `UNPROTECTED_MAX` budget (CH-25 (iv)) |
+| Before E, the host's forced exit (H6) | Each tree step | Anyone | Nothing: the host evicts with its own coins (H7) | Nothing |
+| From E, a payout's P2A or a co-member's own output on a shared payout (also re-pinned after each rebroadcast) | The payout | Anyone; a co-member, perhaps the host's sock-puppet | Nothing directly | Time: until blocks clear to the pin's rate, or to the payout's own rate (1.2) |
+| From E, a conflicting pre-signed spend in the mempool with a pinning child: the next tree transaction, or **the host's commitment** (B-28) | The payout of that output, which must replace the pair (rule 3) | Anyone holding the tree; for the commitment, the host | The host: if its commitment confirms, the member gets its **balance**, not its capacity, plus the spare's payout (B-28) | Time, then possibly the surplus (capacity − balance) and the spare. Never the balance |
+| From E, the leaf transaction (its input has no payout: open point 3, closed by the owner 2026-12-03) | Its P2A | Anyone | Nothing | Time. If the market stays above the spare payout's rate for 144 blocks after the leaf transaction confirms, the host's delayed path takes the spare (**a bounded loss of the spare, never the balance**) |
+| A revoked host commitment | The penalty | Nobody (no anchor; replacement with locked rungs, CH-17) | — | — |
+| Replacement cycling (B-29) | A payout, or a claim | The host with an outside party | Delay | Time. The member's wallet or watcher rebroadcasts every block (6.4); a cycled-out payout returns once the conflict leaves |
 
-So the threat to a coinless member's **owed balance** is limited to two cases: a payment claim before E (capped), and a watcher that fails to run (O-1). Pinning at or after E costs time and possibly the surplus, but never the balance. This holds because no path gives the host anything alone except the spare liquidity's 144-block delay, and every end pays the member at least its balance (`exit.md` 3.1, 5.8 [C]).
-
-**Correction found while checking.** `docs/THREAT-MODEL.md` section 3 and this job's brief cite "`spec/exit.md` 6.5" for pinning. In draft 4 that section is "Pause and the planner"; pinning is **5.5**. This branch corrects the threat model's reference.
+**What this shows.** A coinless member's owed balance is at risk only in two places: a payment claim before E, within the budget, and a watcher that does not run (O-1). From E, what is at risk is time, plus the late-host penalty: the surplus and the spare (B-28). No path lets the host take a member's balance alone (`exit.md` 3.1, 5.8) [V].
 
 ## 2. What the designer says
 
-Read first-hand (section 11):
+Read first-hand [V]:
 
-- "The LSP is thus obligated to publish *and pay for* the unilateral exit of the client" (topic 1242 post 1, "Inversion of Timeout Default"). Context: a client that drained its channel and then disappeared. The duty is enforced economically: the timeout transaction "distributes the funds among the clients, without any funds going to the LSP", so "the LSP always has something to lose at the timeout".
-- "the burden of unilateral close is placed on LSPs", because "the LSP likely has access to more Bitcoin liquidity than the client has" (1242/1, "Digression: The LSP vs Client Difference").
-- At the timeout, "As the clients have unilateral control of the outputs, they can trivially fee-bump this alternate timeout transaction to any level" (topic 1143 post 26). At the end date the designer lets **the client pay from its own output**.
-- "Incentivizing LSP-pays-mining-fee" (1143/16) opens with "clients may not have onchain UTXOs with which to pay for unilateral exit". Its tool is again an incentive, not a fee output. A 0-fee version-3 state transaction "has a P2A output for feebumping". If the LSP will not pay for it, clients publish a "burn" transaction, so "the LSP has incentive to always publish --- and pay for confirmation of --- the correct latest state".
-- On a member with a large balance and a hostile LSP, "the simple solution is for `B` to move some funds onchain and reserve it for paying for unilateral close fees", offered as optional "deposit insurance" (1242/1, "Old State Poisoning").
-- The designer's own weakness statement: "if the client has no external UTXO at all, and the kickoff transaction is 0-fee with a P2A output ... the client has no practical way to force the LSP to begin the exit". The inversion of the timeout default "removes this weakness" (1242/1).
-- The four posts do not use the word "pinning". This note found no designer position on it.
+- **The host's duty.** "The LSP is thus obligated to publish *and pay for* the unilateral exit of the client" (1242/1, "Inversion of Timeout Default"). It is enforced by what the host loses at the timeout: "the LSP always has something to lose at the timeout".
+- **Why the host.** "the burden of unilateral close is placed on LSPs"; "The LSP likely has access to more Bitcoin liquidity than the client has" (1242/1, "Digression").
+- **The client may pay at the timeout.** "As the clients have unilateral control of the outputs, they can trivially fee-bump this alternate timeout transaction to any level" (1143/26).
+- **Incentive, not fee outputs.** "Incentivizing LSP-pays-mining-fee" opens with "clients may not have onchain UTXOs with which to pay for unilateral exit". The state transaction is 0-fee with "a P2A output for feebumping"; the threat of the burn transaction makes the LSP "always publish --- and pay for confirmation of --- the correct latest state" (1143/16).
+- **The designer's own fee remedy.** "This can be arranged by putting a fee for the kickoff transaction that is reasonable for most times, but during fee spikes, if the client cannot pay exogenous fees, it cannot initiate a unilateral exit." The inversion of the timeout default covers the spikes (1242/1, "Combining Decker-Wattenhofer Old State Poisoning With Timeout Tree Inversion Of Timeout Default").
+- **A client's own reserve, optional.** "the simple solution is for `B` to move some funds onchain and reserve it for paying for unilateral close fees", offered as "deposit insurance" (1242/1, "Old State Poisoning").
+- **Pinning.** The four posts do not mention it.
 
-**Reading.** The designer's "host pays" means the host **acts and pays from its own coins**, forced to by what it loses at the timeout. It does not mean pre-funded fee outputs. At the timeout the member pays from what it is paid. Gazpacho's design 2 already has this shape: H6, H7 and H19 before E, payouts at E. What the designer leaves open is a coinless member that cannot act, such as a locked wallet or a sleeping phone, facing a pinner.
+**Reading.** "Host pays" means the host acts, pays from its coins, and loses if it does not. The designer also accepts an **endogenous, host-funded fee at a reasonable rate**, the very lever that defeats pins below that rate. Gazpacho has it: `exit.md` 5.9 lets the host choose a tree rate at or above 0.1 sat/vB. The project rule fixes 0.1 sat/vB unless the owner says otherwise, so the owner chooses (section 10).
 
 ## 3. The options
 
-### A. A host-funded fee reserve output in the tree
+Letters as in draft 1. **I is new.**
 
-**Mechanism.** On every tree transaction, an output that only the member can spend (a member fee key) carries V_res sat, funded by the host from the funding. Without the keyless anchor, nobody else can attach a child. With it, the member's reserve child must evict a P2A pin by sibling eviction.
+### A. A host-funded, member-keyed fee reserve output on every tree transaction
 
-**Cost.** The reserve must cover the bound of 1.2 on every step of every member's path:
-- Kickoffs are shared, so each needs one reserve output per member below it, or one output with a script leaf per member. A co-member could spend that one, and keep the value or pin with it.
-- The deepest path of T1's 16-member tree is 253 + 167 + 167 + 124 + 167 vB. Per member it needs **12,216 / 29,850 / 59,240 / 118,020 sat** against the worst pin at 2 / 5 / 10 / 20 sat/vB, and 2,776 / 7,075 / 14,240 / 28,570 sat without pins [R]. Against a 100,000-sat channel this is too much at any useful rate.
-- Every output adds 43 vB to its transaction.
-
-**Trust.** Against pins by others, none: only the member's key spends it. A shared reserve output trusts every co-member, who could take it.
-
-**Verdict.** Not for tree transactions. A reduced form survives as recommendation 7.1(b): fee headroom inside a payout's own amounts, where it costs no extra output.
+- **What it costs.** It must cover the worst pin of 1.2 on every step: **12,216 / 29,850 / 59,240 / 118,020 sat per member** on the deepest path of T1's 16-member tree (253 + 167 + 167 + 124 + 167 vB) at 2 / 5 / 10 / 20 sat/vB [I]. That is one output per member per shared node, or one shared output a co-member could take.
+- **Trust.** Nobody, if the output is per member. If it is shared, the co-members.
+- **Verdict.** Rejected: too costly. I does the same job for less (shared nodes are paid once).
 
 ### B. A host-keyed speed-up anchor (as P9 for fundings)
 
-**Mechanism.** A small P2TR output that only the host can spend, as owner decision 17c plans for the funding (`safety-rule.md` H16; `ux/decisions.md` 17c) [C].
+- **What it does.** If the P2A is kept, it adds nothing. If it replaces the P2A, only the host can bump, and the coinless member's anchor-only child and the watcher's are gone.
+- **Trust.** The host, fully: the very party a `host_fault` exit flees.
+- **Verdict.** Rejected. P9's reasoning holds only for the funding, which is the host's own transaction.
 
-**Effect.**
-- With the P2A kept, nothing changes: the host can already bump through the P2A, and anyone can still pin it.
-- Without the P2A, only the host can add a fee. That removes third-party pins, but it also takes away the coinless member's only keyless lever and the locked watcher's anchor-only child. The member's exit before E would then depend on the host entirely.
+### C. A fee from the member's capacity, fixed at signing
 
-**Trust.** Full trust in the host to bump. The host is the very party a member leaving alone may be fleeing (`host_fault`).
+- **What it does.** A fixed fee at or above the market defeats pins (corrected, 1.2), so the mechanism works.
+- **Why rejected.** The member pays. That conflicts with row 144, C8 and 5.9 ("no fee reduces any member output"). Its variable form already exists: the member's own-output child at exit time (G).
 
-**Verdict.** Not for tree transactions or payouts. P9's own reason, that a keyless P2A on a version-2 funding is pinnable, does not carry over. The funding is the host's own transaction, and the host is the party that needs it confirmed.
+### D1. A ladder of pre-signed fee levels on tree transactions
 
-### C. The member's capacity pays part of the fee, fixed at signing
+- **Infeasible.** A taproot signature commits to the outpoints it spends (BIP 341 `sha_prevouts`, or `outpoint` under ANYONECANPAY) [V]. So a path of n steps with k rungs needs about kⁿ signed transactions.
+- It also conflicts with owner decision 3.
 
-**Mechanism.** Each payout, or a member output on the path, carries a fee taken from the member's capacity at signing.
+### D2. A ladder of pre-signed fee levels on payouts (draft 1's recommendation, now withdrawn)
 
-**Conflicts.**
-- Row 144 (the host pays).
-- `safety-rule.md` C8 and `exit.md` 5.9: every payout pays at least the capacity, and no fee reduces any member output.
-- Open point 4, closed by the payout reserve P(r).
+The arithmetic of draft 1 holds: a channel ladder at 0.1 to 20 sat/vB is 13, 138, 263, 625, 1,250 and 2,500 sat [I]. Reviews A and B showed it cannot carry the recommendation:
 
-**Effect.** A fixed fee is right only by chance: it overpays in calm times and underpays in spikes. Nor does it stop a pin. A transaction that already pays a high fee is still pinned by a child that is low in rate but large in absolute fee.
+1. **Owner decision 3** (accepted 2026-12-03): "nSequence = 1 on tree transactions … **No multiple presigned fee rates.**" (`refdocs/owner-decisions-2026-12.md`; `exit.md` 5.5). A ladder is multiple pre-signed rates. The decision's reason was the free pin (B-8), which payout rungs would not bring back: they carry nSequence 1 and spend a confirmed output [I]. Still, adopting a ladder would be a `[DEVIATION]` for the owner.
+2. **Rungs need locks.** Without CH-17's BIP 68 locks, the host, a co-member or a thief of the bundle can send the top rung at once and give the member's headroom to miners. With locks, a rung is out of reach until its lock passes, so the ladder is slower than the market.
+3. **The shared rungs would be paid by the members.** From E, the surplus in a shared output goes to the members (`exit.md` 5.9 (c); 1242/1). Every satoshi of a shared rung's fee above rung 0 is the members' money, not the host's.
+4. **The host's commitment defeats the channel ladder.** Put in mempools with a low-rate child of up to 1,000 vB, it can be replaced only by a rung paying about r × (V_c + 1,000), more than 2,500 sat at 5 sat/vB and above. A co-member can also re-pin each rung of a shared payout.
+5. **Towers do not publish payouts in 1.0.0** (`watchtower.md`), so a keyless tower would not use the rungs.
 
-**Trust.** None in others; the member pays.
+**Verdict.** Not proposed. I bounds the same stall with one rate and none of these problems (5).
 
-**Verdict.** Rejected. Its useful, variable form already exists: a child on the member's own payout output (`exit.md` 5.3), at exit time, chosen by the member.
+### E. TRUC one-parent-one-child with the host's child: the host publishes and bumps with its own coins
 
-### D. A replacement ladder of pre-signed fee levels
+- **This is H6 and H7** [V]. Sibling eviction lets the host out-pay any pin by at most 1.2's evicting fee per step.
+- **Trust.** For the member's money, none: if the host does not act before E, the payouts pay the member, and the host loses the surplus and the spare. For timing before E, the host, as the designer accepts.
+- **Verdict.** Recommended (7).
 
-**Mechanism.** Each transaction is signed k times at rising fees. Each copy (rung) replaces the one below: it must pay at least the lower rung's fee plus the incremental relay fee times its size, at a higher rate (rules 3, 4, 6). A watcher needs no key and no coin; it broadcasts the next rung.
+### F. A tower or third party pays the CPFP and is reimbursed by an output
 
-**D1, on tree transactions: infeasible.**
-- A taproot signature commits to the outpoints it spends, `sha_prevouts` or, under `ANYONECANPAY`, its own `outpoint` [S: BIP 341]. So every rung of a parent needs its own signed copy of every transaction below it.
-- A path of n steps with k rungs needs about kⁿ signed transactions. With 6 rungs on a 6-step path that is 46,656, and every channel update would re-sign commitments for each rung of the leaf transaction.
-- The design already says "Not in 1.0.0" (`exit.md` 5.9).
+- **Evidence.** BOLT 13's draft has an "on-chain bounty" output that allows "fee-bumping via CPFP by including an output dedicated to the tower" [V]. lnd fixes the justice transaction's rate when it builds the blob (default "10 sat/byte"), and its reward towers are not released [V].
+- **Problems.** The tower would be named at signing. The output pays whether or not the tower helped. Its key can pin or skim. And `watchtower.md` makes the 1.0.0 tower keyless, coinless and penalty-only.
+- **Verdict.** Rejected.
 
-**D2, on payouts and the distribution transaction: feasible.**
-- Nothing pre-signed spends a payout's outputs. The member's sweep is signed later. So rungs multiply only the payout signatures, k times.
-- **Where the fee comes from.**
-  - A **tree payout or the distribution transaction** spends an output that already holds the spare liquidity and the unpublished fees of the whole subtree. In T1 at 16 members the distribution transaction's surplus above the capacities exceeds 1,600,000 sat (`exit.md` 5.9) [C]. High rungs there cost the host no new capital: their fee comes out of a surplus the host has already forfeited at E.
-  - A **channel payout** spends the channel output. That output holds only the capacity plus P(r), so the top rung's fee must be added there by the host as headroom: P(r) grows from one fee to the top rung's fee. In normal closes the headroom sits on the host's side of the channel and comes back to it (`exit.md` 5.9, writer rule 4) [C].
-- **Unused headroom goes to the member.** Every rung pays the host nothing (C8). Rung i pays the member capacity + (top fee − fee_i).
-- **No keyless anchor on the rungs.** Without one, a single-member channel payout has **no output anyone but the member can spend**, so it cannot be pinned by a child. Its only conflicting spends are commitments. The latest ones pay the member at least its balance; a revoked one is answered by the penalty (O-1). A shared payout can still get a child from a co-member's own output. A rung must then out-pay that child (rule 3), so the top rungs of shared payouts should sit well above the channel's. The subtree's surplus pays for them.
-- **Signing cost.** Each payout is signed k times in the creation round (MuSig2, every signer of the output). A member stores k copies of each payout on its payout path in its journal and bundle.
+### G. A child on the member's own payout output (kept, `exit.md` 5.3)
 
-Ladder fees for rungs at 0.1 (rung 0, today's payout), 1, 2, 5, 10 and 20 sat/vB, each at least the rung below plus 1 sat/vB × size [R]:
+- It needs an unlocked wallet.
+- It evicts any bounded pin with value the member owns.
+- It can carry a payout in a one-parent-one-child package RBF against a conflicting pre-signed transaction plus its child (cluster size 2). That answers B-28 while the member is unlocked, paid from its surplus.
 
-| Payout | Rung fees (sat) | Headroom above rung 0 |
-|---|---|---|
-| One-member channel payout, 125 vB | 13, 138, 263, 625, 1,250, 2,500 | 2,487 (host-funded, on the host's side of the channel) |
-| Two-member tree payout, 167 vB | 17, 184, 351, 835, 1,670, 3,340 | 3,323 (from the subtree's surplus) |
-| Four-member tree payout, 253 vB | 26, 279, 532, 1,265, 2,530, 5,060 | 5,034 (from the surplus) |
-| 16-member distribution transaction, 769 vB | 77, 846, 1,615, 3,845, 7,690, 15,380 | 15,303 (from the surplus) |
+### H. An optional member fee coin (kept, owner decision 6, `exit.md` 5.6, open point 9)
 
-Dropping the 240-sat anchor from every payout gives back 240 sat of each P(r).
+The designer's "deposit insurance". Never required.
 
-**Trust.** None. The rungs are fully signed and pay only members. Anyone can broadcast them, and a copy in anyone's hands is harmless.
+### I. A host-paid rate R above 0.1 sat/vB on the member's whole exit (new; the designer's remedy)
 
-**Verdict.** **Recommended for payouts** (7.1 b).
+**Mechanism.** Every transaction on a member's path that someone other than the member could make it wait for carries an **own** rate of at least R, paid by the host:
 
-### E. TRUC one parent, one child, with the host's child
+- the tree transactions: the tree rate R, already allowed by `exit.md` 5.9;
+- the payouts: their fee at the tree rate, with P(R) funding the channel payout (5.9, CH-14);
+- **the host's commitments**: new. The member co-signs each one (H19) and would refuse one whose own rate is below R. That is a `channel.md` requirement.
 
-**Mechanism.** The host publishes the member's path and pays every step with a child of its own coins, spending the P2A plus a host coin. Under a pin it evicts the sitting child by sibling eviction, with the fee of 1.2's table. This is H6 (forced exit, "paying from its wallet") and H7 (a coin per concurrent TRUC child) [C].
+The P2A stays on all of them (P2).
 
-**Effect.** Every pin is bounded by 1.2, and the host has coins, so the host always wins at a cost it can plan for. H7's coin sizes should be computed from the worst-pin column, not from the confirming fee (7.2).
+**Effect** (1.2) [V for 29.1; I for Core 31]. While the market is at or below R, each of these is mined without any child, so no pin, re-pin or cycling can hold it. A pinner gains nothing. Conflicting pre-signed spends both pay ≥ R, so whichever enters a block first wins, and each pays the member at least its balance.
 
-**Trust.** For the member's money, none:
-- If the host does not pay before E, the member is paid at E by the payouts. The host loses capacity − balance and its spare liquidity under that member, the designer's incentive.
-- For timing, the member trusts the host only if it wants out **before** E without coins. That is the designer's acknowledged weakness, covered by the inversion.
+**The bound it gives** (answers review B, M1):
 
-**Verdict.** **Recommended as the primary path before E** (7.1 a). It is the designer's model.
+- A locked, coinless member at E is paid within **one block per remaining level after the market first falls to R**, given the wallet or watcher rebroadcasts every block (6.4).
+- Without I (R = 0.1), the stall ends only when blocks clear down to the **pinner's** chosen rate, about the relay minimum.
 
-### F. A tower or third party pays the CPFP, reimbursed by an output
+**Cost** (`exit.md` 5.9's table [V]):
 
-**Mechanism.** A pre-signed transaction carries an output keyed to a named tower. The tower spends it in its child, paying the fee and keeping the rest. BOLT 13's draft lists this "on-chain bounty" and notes that it allows "fee-bumping via CPFP by including an output dedicated to the tower" [S]. lnd's towers have no such output: the justice fee rate is fixed by the client when the blob is made ("The default value is 10 sat/byte"), and reward towers are not yet released [S: lnd `docs/watchtower.md`].
+| R | Tree fees in the funding, 16 members (6,913 vB) | Deepest path, paid by the host on a forced exit (878 vB) | Channel payout reserve P(R), per member |
+|---|---|---|---|
+| 1 sat/vB | 6,913 | 878 | 365 |
+| 2 | 13,826 | 1,756 | 490 |
+| 5 | 34,565 | 4,390 | 865 |
+| 10 | 69,130 | 8,780 | 1,490 |
 
-**Problems.**
-- The tower must be named when the factory is signed, since the output is in the signed bytes. Owner decision 16h puts third-party towers (D1) after 1.2.0.
-- The output pays whether or not the tower helped.
-- The tower's key can spend the output early, as a low-rate pin of its own, and keep the value.
-- A keyless "reward" output would be taken by anyone, a miner first.
+All figures in sat. Shared nodes are paid once, not per member. In a cooperative close or a rotation the host recovers the unpublished fees.
 
-**Trust.** The member trusts the tower not to pin or skim, up to the reward. It is a smaller version of A's shared-reserve problem.
+**Overpayment.** When the market is calm, a published path overpays (R − market) × size. The host pays it on forced exits. A member leaving alone spends the host's prepaid fees (5.9 SHOULD).
 
-**Verdict.** Not recommended. D2 lets a tower without keys or rewards confirm a payout by broadcasting rungs (section 6), and penalties already work that way (CH-17).
+**At E it is not strictly host-paid.** Shared payouts pay their fee out of an output whose surplus is the members' from E (5.9 (c)). Every member still gets at least its channel output (C8), but the fee reduces the members' windfall. Strictly, this is a member-funded fee from forfeited host money: `[UNCLEAR]` against row 144 (section 10).
 
-### Also present, and kept
+**Above R**, everything falls back to the anchors: pinnable, but bounded by 1.2, and the host still pays its forced exits.
 
-- **G. A child on the member's own payout output** (`exit.md` 5.3). This is the designer's "trivially fee-bump". It needs an unlocked wallet. It evicts any bounded pin with value the member owns, and it can carry a rung in a 1P1C package RBF against a conflicting tree transaction and its child (cluster size 2). It costs the member only what it chooses to spend of its surplus.
-- **H. An optional member fee coin.** This is the designer's "deposit insurance" and `exit.md` 5.6's ladder of children, offered on `exit_needs_fee_coin` (open point 9). It stays optional, as owner decision 6 requires (no reserve required in 1.0.0).
+**Trust.** None added. The rate is in the signed bytes, every member checks it (`exit.md` 5.9 reader, C8a), and it creates no new output or key.
+
+**Verdict.** The rate is **the owner's choice** (section 10, `[CRITICAL]`). The mechanism is recommended either way: a term that is 0.1 sat/vB by default, with the member's commitment check ready.
 
 ## 4. The trust each option implies
 
-| Option | Who pays | Who can pin it | Whom the member trusts | Works locked, without coins |
+| Option | Who pays | Who can stall it | Whom the member trusts | Works locked, without coins |
 |---|---|---|---|---|
-| A, member-keyed reserve per step | Host, up front | Nobody else (only via a kept P2A) | Nobody; co-members if the output is shared | Only if the watcher holds the fee key |
-| B, host-keyed anchor only | Host, at exit | Nobody else | The host, fully | No |
-| C, fixed fee from the capacity | Member, at signing | Anyone, if a P2A is kept | Nobody | Only if the fee happens to suffice |
-| D1, ladder on tree transactions | Host, up front | — | Nobody | — (infeasible) |
-| D2, ladder on payouts | Host: from the subtree's forfeited surplus, plus the channel's headroom | Single-member payout: nobody. Shared: a co-member's own output | Nobody | **Yes**, up to the top rung |
-| E, host's child | Host, at exit | Anyone, but the host out-pays any bounded pin | The host for timing only; the payouts at E for money | Yes, for a forced exit; it is the host's act |
-| F, tower reward output | Host or member, up front | The tower | The tower, up to the reward | Yes, if the tower acts |
-| G, own-output child | Member, from its payout | — (it evicts) | Nobody | No: needs the key |
-| H, member fee coin | Member, its own coin | — (it evicts) | Nobody | Only with a pre-signed child ladder (5.6) |
+| A, reserve per step | Host, up front | Nobody else (shared: co-members) | Nobody, or co-members | Only if the watcher holds the fee key |
+| B, host-keyed anchor | Host, at exit | Nobody else | The host, fully | No |
+| C, fixed fee from the capacity | Member | Nobody below that rate | Nobody | Yes, below that rate |
+| D1, tree ladder | — | — | — | Infeasible |
+| D2, payout ladder | Members' surplus (shared); host (channel) | The host, via its commitment; co-members, by re-pinning | Nobody, but stall-able | Only to the top rung, and not against B-28 |
+| E, host's child | Host, at exit | Nobody beyond the bound of 1.2 | The host for timing before E; the payouts for money | Yes, as the host's act |
+| F, tower reward | Host or member | The tower | The tower | If the tower acts |
+| G, own-output child | Member, from its payout | Nobody (it evicts) | Nobody | No (needs the key) |
+| H, fee coin | Member's coin | Nobody (it evicts) | Nobody | With 5.6's pre-signed children |
+| I, rate R | Host (tree, path, commitments); members' surplus on shared payouts at E | Only the market above R | Nobody | **Yes**, while the market ≤ R |
 
 ## 5. Interplay with design 2's payout at E
 
-- **The host's deadline carries the fees.** H6 has the host force a silent member out before E, paying every step. A pin before E costs the host at most the table of 1.2 per step, because sibling eviction lets it out-pay. If it fails, the member is paid by the payouts and the host loses the surplus. Pinning therefore cannot shift the end date's cost onto the member.
-- **At E, the cost moves to the member's side only as an option.** The payouts confirm through:
-  - the ladder (D2), which is host-funded and works locked;
-  - the member's own output (G), when unlocked;
-  - the subtree's surplus, through high rungs on shared payouts.
-  The member pays from its own value only if it chooses to buy speed above the top rung.
-- **The conflicting tree transaction.** Any holder of the tree can put the next tree transaction (nSequence 1, valid once its parent is confirmed) in mempools before E with a pinning child. From E the payout of that output must replace both: fee at least f_tree + F_pin + incremental × V_payout (rules 3 and 4). That is package RBF on a cluster of size 2, or a single high rung. Shared payouts' rungs are paid from the surplus, so the top rung should reach the worst pin on a 167-vB tree transaction at the design rate, for example 11,652 sat at 10 sat/vB (an OPTIONS decision, section 10).
-- **The leaf transaction has no payout on its input** (owner, 2026-12-03, open point 3). Anyone can pin it through its P2A. Its input can be spent only by the leaf transaction itself, with all signers, so the pin costs the member time, not money. Once the leaf transaction confirms, the channel payout's ladder cannot be pinned (D2). Revisiting open point 3 would not cure this: the leaf transaction is valid before E, so a pin placed before E would conflict with a new payout exactly as above.
-- **The host's commitment against the channel payout** (`exit.md` 6.4) is a fee auction over capacity − balance. Either outcome pays the member at least its balance (6.3 step 5). The ladder adds host-funded rungs to the member's side of that auction.
-- **What the member is owed** is its balance on the latest commitment. The payouts pay at least its capacity, which is at least that balance (CH-14). The tests assert both, exactly.
+- **Before E, the host carries the fees.** H6 forces a silent member out, paying every step; H7's coins must cover the worst pin of 1.2 at the host's design rate, for every path it may force at once. With I, H7 is needed only above R. A spike past `host_force_by` is the host's risk: the member is then paid at E.
+- **From E, the payouts.** A locked, coinless member's watcher sends each payout with its anchor-only child (6.4) and **rebroadcasts every block**, so a payout cycled or evicted out of mempools comes back (B-29). An unlocked member also bumps from its own output (G).
+  - **Without I**, a pinner can hold a payout until blocks clear to its own chosen rate. It can also re-pin after each rebroadcast through a co-member's output on a shared payout. **Delay, not loss of the balance.**
+  - **With I**, nothing holds a payout beyond the time the market is above R.
+- **The host's commitment against the channel payout (B-28; reviews A-M5, B-M1a).** Both are valid from E, so the host can put its latest commitment with a pinning child in mempools.
+  - Without I, that stalls the payout at no cost to the host, and if the commitment later confirms, the member gets its balance.
+  - With I's commitment check, the commitment pays its own R and is mined once the market ≤ R. The member then gets its balance on it; whichever of the two enters a block first is final.
+  - Only an unlocked member (G, package RBF) or a mined payout keeps the surplus and the spare. **The balance is never at risk; the late-host penalty is** (B-28, open).
+- **The leaf transaction** has no payout on its input (open point 3). It is pinnable through its P2A without I, and mined alone with I.
+- **Spikes above R** (or above the anchors' rate at R = 0.1): a locked member waits. Payouts have no deadline. The penalty's watch interval (O-1) runs on until the channel output is spent.
+- **What the member is owed** is its balance on the latest commitment. The payouts pay at least its capacity (CH-14). The tests assert both, exactly.
 
 ## 6. Interplay with the watchtower and the locked watcher
 
-- **Owner decision 16h** puts every tower variant after 1.2.0 and keeps the built-in locked watcher in 1.0.0. Its item 6 asks for "P2A anchors on everything a tower might publish, even at 0.1 sat/vB" [C].
-- **With D2, a watcher or a passive tower (D1, D2) confirms payouts without any key or coin** by broadcasting rungs. Penalties already work this way (CH-5, CH-17).
-  - A keyless anchor would add nothing it could use beyond the 240-sat anchor-only child.
-  - It would give any third party a child slot that every later rung must out-pay.
-  - **Dropping the P2A from payouts departs from item 6 and from #508** (section 10, X1's sibling).
-- **What a tower stores grows with k.** Rungs are fully signed transactions paying only members, so a stolen copy can only publish them, which is safe from E on (invariant T, `storage-encryption.md` 8.7.5). The bundle grows by k − 1 copies per payout on the path.
-- **The watch interval (O-1) is unchanged.** A penalty's fee comes from what it sweeps, so a coinless member's tower needs no fee source. Neither fee approach in the watchtower research (job rlsp) is needed here: a CPFP output the client planned in advance, or an anchor. Replacement covers both payouts and penalties.
-- **Tree transactions keep their P2A** (item 6 holds there). A locked watcher still sends the anchor-only child on tree steps, and pins there cost time only from E, and before E the capped payment.
+- **The tower** (`watchtower.md`, merged with #145; owner, 2026-12-07: it ships before Slice 2):
+  - It is keyless and coinless, and in 1.0.0 publishes **only penalties and old-state responses**. Each one pays its fee from the value it sweeps, by CH-17's locked rungs. So it needs no fee source, no reward output (F) and no anchor (P2).
+  - **Payouts at E are not stored on the tower in 1.0.0** (`watchtower.md`, OPTIONS): the member's own watcher publishes them. This note keeps that.
+  - With I, a tower that one day stores payouts would need nothing more than the payouts themselves, since they pay their own fee. That is a point for `watchtower.md`'s OPTIONS item, not a change here.
+- **The locked watcher** sends the anchor-only child on tree steps and payouts, rebroadcasts every block, and cannot follow a pin (no coin). Its reach is the anchor-only rate (about 1 sat/vB) without I, and max(R, that rate) with I.
+- **Relay floor.** At 0.1 sat/vB a step relays alone only through nodes on 29.1 or later, otherwise as a one-parent-one-child package with its anchor child (Core 28.0 floor, `exit.md` 5.9). With R ≥ 1 sat/vB it relays alone through 28.x and 29.0 as well.
 
 ## 7. Recommendation
 
-### 7.1 For 1.0.0
+1. **Before E, the host pays** (E: H6 and H7). [P] H7's coin sizes come from 1.2's evicting-fee column at the host's design rate, summed over the paths it may force at once.
+2. **From E, the payouts as merged:** P2A on every payout (P2), the member's own-output bump when unlocked (G), and the watcher rebroadcasting every block. No payout ladder (D2 withdrawn: owner decision 3, review A-M2 to A-M5, B-M1).
+3. **[P] Option I as a mechanism, the rate for the owner.**
+   - The tree rate R is already a term (5.9). Add the member's check that **every host commitment it co-signs pays an own rate ≥ R** (a `channel.md` requirement), so the payout path and its conflicts all pay R.
+   - The owner chooses R. Section 10 sets out the trade-off: 0.1 sat/vB with a stall at a pinner's discretion, against a higher R, the stall bounded by the market, at the cost in 3 I.
+4. **Before E, a coinless member leaving alone** (`CRITICAL`, section 10):
+   - At R = 0.1 its tree steps are pinnable, and the anchor-only child reaches about 1 sat/vB.
+   - Its HTLC transactions cannot be pinned (CH-25's keyed anchor).
+   - What it can lose stays inside `UNPROTECTED_MAX` (CH-25 (iv)), plus the optional fee coin (H).
+   - With I, its steps are safe from pins at or below R.
+5. **Rejected:** A, B, C, D1, D2, F.
+6. **Stale references (not edited here; the owner's DOCS plan keeps older documents unchanged).** `docs/THREAT-MODEL.md` section 3 and `spec/safety-rule.md` section 11 (two items) cite "`spec/exit.md` 6.5" for pinning. In draft 4 the section is **5.5**. To be fixed when those files are next revised.
 
-a. **The host pays the exit before E** (E, as H6 and H7 already say). New: H7's fee coins are sized to the worst-pin column of 1.2 at the host's chosen design rate, summed over each path it may have to force, one coin per concurrent child. The forced exit's tests are those of section 8.
+**Why.** It is the designer's model: the host acts and pays before E, and loses if it does not. It adds the designer's own fee remedy as the one knob that bounds a coinless member's stall against any pinner. It keeps owner decisions 3 and 6 and P1, P2 and CH-25 as merged. Nothing in it lets the host take a balance.
 
-b. **Payout ladders** (D2) on every payout and the distribution transaction, **with no keyless anchor**:
-   - The rungs are a term: rung 0 at the tree rate, then by default 1, 2, 5, 10 and 20 sat/vB on channel payouts. Shared payouts go higher, at least to the rate whose fee covers the worst pin on the tree transaction they conflict with (5).
-   - The host funds the channel payout's top rung as headroom on its side of the channel, replacing P(r). Shared rungs come from the subtree's surplus.
-   - Every rung pays every member at least what C8 requires today, pays the host nothing, and pays any unused headroom to the member.
-
-c. **Tree transactions unchanged**: P2A anchor, anchor-only child, own-output child on payouts.
-
-d. **Before E, a coinless member leaving alone is still exposed to pins.** The payment cap `UNPROTECTED_MAX` bounds what this can cost, and the optional fee coin (H) covers it fully. This stays a stated gap: `THREAT-MODEL.md` section 3, with its reference corrected to 5.5.
-
-e. **Not adopted**: per-member reserve outputs (A), a host-only anchor (B), a member-funded fixed fee (C), ladders on tree transactions (D1), tower reward outputs (F).
-
-### 7.2 Why
-
-- It is the designer's model, made robust: the host pays by acting before E, and loses if it does not.
-- It closes the one case the designer leaves open, a coinless member that cannot act (locked, asleep), for everything from E. The ladder needs neither a key nor a coin, and nobody can attach a child to a single-member payout.
-- It is cheap:
-  - The shared rungs spend surplus the host has already forfeited.
-  - The channel's headroom (2,487 sat in T1 at a 20-sat/vB top rung) comes back to the host in every normal close.
-  - Option A would lock 59,240 sat per member at 10 sat/vB.
-- It removes a third-party pin surface (the payout P2A) instead of adding a new key.
-
-### 7.3 What would change this
-
-- **Better relay.** Package relay for larger clusters, or a lower TRUC child limit, would shrink the bound of 1.2. A change to sibling eviction would also change it.
-- **A covenant or `SIGHASH_ANYPREVOUT`.** Either would make ladders on tree transactions possible (D1) and remove the pre-E gap.
-- **The owner's final answer on row 144, on 16h item 6, or on open point 3.**
-- **Signet measurements** showing the k-fold payout signing too slow for the creation round.
+**What would change it.**
+- Package relay of larger clusters, or a change to sibling eviction or to Core 31's linearization: test F2 must pass on the node shipped.
+- Covenants or ANYPREVOUT, which would make D1 possible.
+- The owner's answers on row 144, the tree rate, B-28 and the payouts on the tower.
 
 ## 8. Tests that prove it
 
-Each test asserts outcomes: amounts, txids, who spends what. A test passes only on exact values computed from the signed transactions. Regtest tests need `GZ_BITCOIN_BIN` (Bitcoin Core 29.1 or later, plus one run against a 28.x node for the 1-sat/vB incremental rule).
+Shared set-up:
 
-**The market.** A miner node with `-blockmintxfee` set to the market rate r stands in for the market, so a package below r is not mined.
+- Regtest with `GZ_BITCOIN_BIN` (Bitcoin Core 29.1 or later; F2 is repeated on the cluster-mempool release once shipped). One run uses a 28.x node for the 1 sat/vB relay rules.
+- **The market** is a mining node started with `-blockmintxfee` = r. Changing r **restarts** that node, which keeps its mempool.
+- **The pinner** is a separate wallet. Its child is 1,000 vB at fee F_pin = r × (V_p + 1,000) − f_p − 1 (1.2), whose exact value each test states.
+- The member's wallet holds **no coins** unless a test says so.
 
-**The attacker** is a separate wallet with coins. Its child is built by the test: 1,000 vB at the largest fee that keeps the package below r, the "worst pin" of 1.2. The member's wallet holds **no coins** in every test unless one says otherwise.
+Each test asserts:
+
+- every confirmed transaction's txid against the one signed in the creation round, or built by the named party;
+- every fee to the satoshi;
+- the member's received amount exactly.
 
 | # | Name | Set-up | Asserts |
 |---|---|---|---|
-| F1 | `fees_forced_exit_pinned` | Before E, the host forces a silent member out (H6) at r = 10 sat/vB. The attacker pins each tree step as it enters the mempool | Every step confirms by `host_force_by`'s schedule. The confirmed child of each step spends the host's coin, and its fee is at least the evicting fee of 1.2 for that parent. The member's commitment output pays exactly its balance to its script. **No confirmed transaction has an input of the member's wallet.** Sum of host fees = sum of its children's fees |
-| F2 | `fees_payout_ladder_locked` | At E, the funding unspent, host gone, member wallet locked, r = 5 | The watcher confirms the distribution transaction's rung whose rate is the lowest ≥ r. Its txid equals the rung signed in the creation round. Every member's output = its signed amount for that rung, which is ≥ its channel output (C8). No host output. No member key used |
-| F3 | `fees_channel_payout_unpinnable` | Leaf transaction confirmed at E, member locked. The attacker tries to attach any child to the channel payout | The payout has no output but the member's, so the attacker can build no valid child (it cannot sign for that output). The rung confirms. The member gets exactly capacity + headroom − fee_i |
-| F4 | `fees_tree_payout_vs_pinned_tree_tx` | Before E, the attacker puts the next tree transaction plus its worst-pin child in the mempool (r = 10). At E the watcher sends rungs | The first rung whose fee ≥ f_tree + F_pin + incremental × V replaces both: the pinning child and the tree transaction are gone, the rung confirms. Every member under the payout gets its signed amount for that rung, ≥ its channel output |
-| F5 | `fees_shared_payout_sockpuppet` | A co-member (the host's sock-puppet) pins a shared payout with a 1,000-vB child on its own output | Locked: the next sufficient rung replaces payout and child, and every member's amount = its rung amount. Unlocked, rungs withheld: the member's own-output child evicts it, and the member ends with exactly its payout amount − its own child fee, the fee ≤ 1.2's evicting fee |
-| F6 | `fees_leaf_tx_pinned_delay_not_loss` | At E the attacker pins the leaf transaction (worst pin at r) | While pinned: the channel output is unspent, and no transaction that pays the host from it, or pays the member less than its balance, is accepted. After the miner lowers `-blockmintxfee` below the pin's package rate: the leaf transaction confirms, the channel payout rung confirms, and the member gets exactly its rung amount. The spare-liquidity output is spent only by its payout or by the host's 144-block path |
-| F7 | `fees_host_commitment_auction` | At E the host's latest commitment is in the mempool against the channel payout | Whichever confirms, the member's output pays ≥ its balance, and exactly the signed value of that transaction |
-| F8 | `fees_anchor_only_child_loses_to_pin` (the gap, stated) | Before E, a coinless member leaves alone. Pin of 234 sat on its first step | The anchor-only child is refused (insufficient fee). `exit_step_held_back` is raised. With a fee coin of the 1.2 size the member's wallet child evicts the pin. Incoming payments without a coin stay within the cap of `exit.md` 7.6 (`UNPROTECTED_MAX`) |
-| F9 | `fees_penalty_tower_keyless` | Revoked host commitment, member locked, a tower holding only the penalty file | The tower confirms a penalty rung. The member gets exactly the channel total − that rung's fee. The tower's data holds no private key (scan as storage test 12) |
-| C1 | `check_payout_ladder_refusals` (unit, the signing check) | Proposals with one defect each | Refused: a rung paying a member below C8's bound, a rung with a host output, a rung with a keyless anchor, a missing rung, rungs not strictly increasing in fee and rate or closer than the incremental fee × size, a channel output below capacity + top-rung fee, a rung with a different lock time or nSequence. Accepted: the T1 vector |
-| X15 | Vectors | `tools/spec-vectors.py` | The bound of 1.2 (the table), the ladder fees of D2, and H7's coin sizes, each asserted |
+| F1 | `fees_forced_exit_pinned` | Before E, the host forces a silent member out (H6) on T1, d = 2, r = 10, R = 0.1. The pinner pins each tree step with F_pin: 11,652 sat on the 167-vB steps, 11,226 on the leaf kickoff | Each step's confirmed child spends the P2A and one host coin, with fee exactly F_pin + ⌈incremental × V_h⌉ or the rule-6 minimum, whichever the vector X15 gives (11,763 on 167 vB at 1 sat/vB incremental). Its txid is the host wallet's. The member's commitment output pays exactly its balance to its `payout_script`. **No confirmed transaction has an input from the member's wallet.** The host's total fee is the sum of those exact child fees plus the pre-signed fees |
+| F2 | `fees_parent_at_market_ignores_pin` (B-H1) | One tree step signed at R = 10, the pinner's 1,000-vB child on its P2A at package rate 1 sat/vB, market r = 5 | The next block contains the step's txid and not the child's txid. The child stays in the mempool as a transaction of its own. Repeat for a payout and for a host commitment at R |
+| F3 | `fees_payout_locked_at_R` | At E, R = 5, r = 5, member locked. The pinner pins the channel payout's P2A, re-pinning after every block | The channel payout confirms in the first block. Its txid is the signed payout's. The member's output is exactly the signed amount (capacity). The pinner's child is not mined |
+| F4 | `fees_host_commitment_vs_payout` (A-M5 F3b, B-M1a) | At E the host's latest commitment and a worst-pin child are in the mempool first; the member is locked. Case (a): R = 0.1, r = 5. Case (b): R = 5 | (a) For 20 blocks neither the commitment nor the payout confirms, the channel output stays unspent, and every transaction offered that pays the member less than its balance is refused. After restarting the miner below the pin's package rate: the commitment confirms and the member's output is exactly its balance. (b) The commitment confirms in the first block, the member's output is exactly its balance, and `exit.md` 6.4 records the result. Variant: payout broadcast first, so the payout confirms and the member gets exactly its capacity |
+| F5 | `fees_shared_payout_repin` (B-M1b) | A co-member (the host's sock-puppet) pins a two-member tree payout from its own output and re-pins after each rebroadcast. Case (a): R = 0.1. Case (b): R ≥ r | (a) The stall holds for 20 blocks with no output below the members' channel outputs. Unlocked, the member's own-output package evicts it: the member's amount is exactly the payout amount less its child's exact fee. (b) The payout confirms in the first block, and each member gets exactly its signed amount |
+| F6 | `fees_leaf_tx_pinned_and_spare` (A-L3) | At E the leaf transaction is pinned (R = 0.1). Then the miner is restarted below the pin's rate, and the market is held above the spare payout's rate for 144 blocks | The leaf transaction confirms, then the channel payout. The member gets exactly its capacity. The host's delayed path takes the spare, so the member's loss against design 2's promise is exactly the spare payout's amount. **No output pays the member below its balance** |
+| F7 | `fees_payout_cycling` (B-29, A-L1, B-L3) | At E the pinner replaces the payout with the conflicting next tree transaction plus a child (package RBF), then double-spends that child's own coin | The watcher rebroadcasts the payout in the next block. Either the payout confirms (member: exactly its signed amount), or the tree transaction does and the next level's payout follows. The final txids and the member's amount match the signed set |
+| F8 | `fees_coinless_before_E` (the stated gap) | A coinless member leaves alone at R = 0.1 with a 234-sat pin on its first step | `testmempoolaccept` refuses the anchor-only child for an insufficient fee, and `exit_step_held_back` is raised. With R ≥ r, the step confirms in the first block. With a fee coin, the wallet child's fee is exactly the X15 value. The member's HTLC transaction confirms through its keyed anchor-only child at the CH-25 rate while a third party's spend attempt has no input it can sign |
+| C1 | `check_host_commitment_rate` (unit, member check) | Host commitments at own rate R − 1 sat/kvB, R, and with a missing anchor | The first and third are refused (no co-signature, channel not updated); R is accepted. Tree and payouts not at the terms' rate are refused (existing C8a) |
+| X15 | Vectors (`tools/spec-vectors.py`) | — | 1.2's table, F_pin and the evicting fees, 3 I's cost table, and H7's coin sizes, each asserted |
 
-Each new code path gets its mutants listed when it is written, and F1 to F9 run under valgrind as the touched tests.
+There are no rung tests: the ladder is withdrawn. The tower's penalty behaviour is WT-T1, WT-T2, WT-T25 and WT-T26 of `watchtower.md`, unchanged.
 
 ## 9. Changes this would need, when adopted (no code here)
 
-- `spec/exit.md`:
-  - 3.1 and 3.3: payouts as ladders, no P2A on payouts.
-  - 5.1: the beneficiary table gains "the host's surplus" for payouts.
-  - 5.2 and 5.3: the anchor-only child on tree steps only.
-  - 5.5: the bound of 1.2 replaces the 234-sat-only statement.
-  - 5.9: P(r) becomes the top rung's fee.
-  - 6.4: the watcher sends rungs.
+- **`spec/exit.md`:**
+  - 5.5: the pin condition of 1.2 (own rate below the market) and the bound.
+  - 5.9: R as the lever, with its overpayment.
   - H7: sized to the worst pin.
-  - 11: tests F1 to F9.
-- `spec/safety-rule.md` C8: the ladder checks of C1 above.
-- `spec/terms.md`: a new term for the rung rates. `spec/messages.md`: the rung signatures in the creation tier.
-- `docs/THREAT-MODEL.md` section 3: the pre-E gap stated with the bound.
-- A hand-off to upstream (#508): payouts at k rungs without P2A, and a caller's rung list.
+  - 6.4: rebroadcast every block, already there; state its purpose against cycling.
+  - Section 11: F1 to F8.
+- **`channel.md` (not written):** the member refuses a host commitment whose own rate is below the terms' tree rate (C1). CH-14's host-side floor then includes that fee.
+- **`spec/terms.md`:** term 32's meaning extends to the host's commitments.
+- **`docs/design-2026-12/THREAT-MODEL-2.md`:** B-10 and B-28 cite this note's bound and option I.
+- **The stale references** of 7.6.
 
 ## 10. Decisions
 
-- `[DEVIATION] No keyless anchor on payouts — owner decision 16h item 6 asks for P2A on everything a tower might publish; upstream #508's payouts carry one; the designer's 1143/16 state transaction has one — options: keep P2A on payouts; drop it and use ladders; keep it only on shared payouts — choice: drop it on every payout, because with ladders a tower needs no anchor, a single-member payout then has no third-party child slot, and each rung would otherwise have to out-pay any stranger's child; tree transactions keep theirs — revisit if the owner reaffirms 16h item 6 for payouts, or relay rules make P2A pins cheaper to beat.`
-- `[OPTIONS] Who funds the end-date fee — row 144: the host pays; designer: the LSP pays before the timeout, the client may bump its own output at it — options: A reserve outputs, B host-keyed anchor, C member's fixed fee, D1/D2 ladders, E host's child, F tower reward — choice: E before E, D2 from E, G and H as the member's own options — revisit on the owner's final answer to row 144.`
-- `[OPTIONS] Rung rates — no source; Core's replacement rules set only the spacing — options: few rungs (signing cost) or many (finer fees); channel top at 20 or 50 sat/vB — choice: channel rungs 0.1, 1, 2, 5, 10, 20; shared payouts higher, to the worst pin on their conflicting tree transaction at 10 sat/vB, paid from the surplus — revisit after signet measurement of the creation round's signing time and the T1 surplus check.`
-- `[DEVIATION] Unused ladder headroom goes to the member — the designer's timeout transaction gives the LSP nothing; C8 forbids host outputs on payouts — options: to the member, or to fees on every rung — choice: to the member, as the cheaper and C8-compatible one — revisit if the owner prefers burning it to fees.`
-- `[UNCLEAR] Pinning at E costs time, not money, at the leaf transaction — designer silent on pinning; open point 3 closed (no payout on the leaf kickoff's output) — options: accept the delay; ladder the leaf transaction (k-fold commitment signing); add that payout back — choice: accept the delay and test that no loss follows (F6), because a payout there would conflict with a pinned leaf transaction placed before E anyway — revisit if signet shows long-lived pins.`
-- `[CRITICAL] The coinless member before E — the designer acknowledges that a client with no UTXO cannot force an exit while the LSP refuses service, and relies on the timeout inversion — options: per-member reserves (A), the payment cap, an optional fee coin — choice: keep the cap and the optional coin; A is too costly (59,240 sat per member at 10 sat/vB in T1's 16-member tree) — revisit if covenants or ANYPREVOUT allow tree ladders, or the owner raises the cap.`
-- `[UNCLEAR] Stale reference — THREAT-MODEL.md section 3 cited exit.md 6.5 for pinning; it is 5.5 in draft 4 — options: fix the reference, or leave it — choice: fixed on this branch — revisit never.`
+- `[CRITICAL] A coinless member, before E and when locked from E — designer: "a fee for the kickoff transaction that is reasonable for most times", the inversion covering spikes (1242/1); project rule: 0.1 sat/vB unless the owner says otherwise — options: (a) R = 0.1, stall at a pinner's discretion (until blocks clear to about the relay minimum), losses capped by UNPROTECTED_MAX, optional fee coin; (b) a host-paid R (1, 2, 5 or 10 sat/vB) on tree, payouts and host commitments, stall bounded by the market, cost per 3 I (8,780 sat per 16-member forced path at 10); (c) per-member reserves (59,240 sat per member at 10), rejected — choice: left to the owner; the mechanism of (b) is specified so it costs nothing at R = 0.1 — revisit on the owner's answer, or if test F2 fails on Core 31.`
+- `[OPTIONS] The host's commitment rate — designer silent; P2 puts P2A on commitments; B-28 open — options: member requires own rate ≥ R on every host commitment it co-signs; no host-spendable anchor on the host's commitment while a payout is valid (review B); accept the stall — choice: the rate check, because it keeps P2 and works at any R the owner chooses — revisit when channel.md is written.`
+- `[UNCLEAR] Shared payouts' fee at R is paid from the members' windfall — row 144: the host pays; exit.md 5.9 (c): the unpublished surplus is the members' at E — options: accept (members still get at least their channel output, C8); have the host add R × V to each shared output on top — choice: accept for now, as it is forfeited host money and needs no new funding rule — revisit on the owner's reading of row 144.`
+- `[DEVIATION] withdrawn: draft 1's payout ladder without P2A — it conflicted with owner decision 3 and P2 — no deviation remains: P2A stays on payouts, one pre-signed rate per transaction — revisit only if the owner asks for ladders, which would then need CH-17's BIP 68 locks and host-funded shared headroom.`
+- `[UNCLEAR] Pins at the leaf transaction from E — open point 3 closed (no payout on its input) — options: accept the delay; I — choice: accept at R = 0.1, removed by I — revisit if signet shows long pins.`
+- `[UNCLEAR] Stale references to exit.md 6.5 in THREAT-MODEL.md section 3 and safety-rule.md section 11 — older documents are not edited (owner's DOCS plan) — options: edit, or list — choice: listed in 7.6 — revisit when those files are next revised.`
 
 ## 11. Sources read for this note
 
 | Source | What it settled |
 |---|---|
 | https://delvingbitcoin.org/raw/1143/1, /1143/16, /1143/26, /1242/1 | The designer's positions (section 2) |
-| https://github.com/bitcoin/bips/blob/master/bip-0431.mediawiki | TRUC limits, the 1,000-vB child, no carve-out, child's fees not counted alone |
-| https://github.com/bitcoin/bips/blob/master/bip-0341.mediawiki | A signature commits to the outpoints (D1) |
-| https://github.com/bitcoin/bitcoin/blob/master/doc/policy/mempool-replacements.md | Rules 3 to 6, incremental relay fee |
-| https://github.com/bitcoin/bitcoin/blob/master/doc/policy/packages.md | 1P1C package RBF, clusters of size 2 |
-| Bitcoin Core `src/policy/truc_policy.h`, `truc_policy.cpp`, `src/validation.cpp`, `src/script/script.cpp`, `src/policy/policy.cpp`, `src/kernel/mempool_options.h` (master, 2026-12-07) | TRUC constants, sibling eviction as a replacement and only for a single transaction, the P2A script and empty witness, mempool expiry |
-| https://bitcoincore.org/en/releases/28.0/, /29.0/, /29.1/ | P2A, TRUC and package relay from 28.0; ephemeral dust 29.0; 0.1 sat/vB defaults from 29.1 |
-| https://github.com/lightningnetwork/lnd/blob/master/docs/watchtower.md | Justice fee fixed by the client, 10 sat/byte default; reward towers not released |
-| https://github.com/sr-gi/bolt13/blob/master/13-watchtowers.md | On-chain bounty output, CPFP through it |
-| `spec/exit.md` draft 4, `spec/safety-rule.md`, `docs/ux/decisions.md` 6, 16h, 17c, `docs/THREAT-MODEL.md`, `tools/spec-vectors.py` X8 | The design as it stands |
-| Research notes of jobs rlsp and rark (build server) | Context only: their watchtower fee caveat (W6, W11) was re-read at its sources above; the Ark notes say nothing on exit fees beyond "slow and expensive" exits |
+| BIP 431; BIP 341 | TRUC limits, children's fees not counted alone; signatures commit to outpoints |
+| Bitcoin Core `doc/policy/mempool-replacements.md`, `doc/policy/packages.md`; `src/policy/truc_policy.h`, `truc_policy.cpp`, `src/validation.cpp`, `src/script/script.cpp`, `src/policy/policy.cpp`, `src/kernel/mempool_options.h` (master); `src/node/miner.cpp`, `src/txmempool.h` (v29.1) | Replacement and package rules, sibling eviction, P2A, expiry, ancestor-score mining, descendant-score eviction |
+| bitcoincore.org release notes 28.0, 29.0, 29.1 | P2A, TRUC, package relay; ephemeral dust; 0.1 sat/vB defaults |
+| lnd `docs/watchtower.md`; BOLT 13 draft (sr-gi) | Towers' fee rate fixed in the blob; the bounty output |
+| `spec/exit.md` (main after #145: 3.1, 5.1 to 5.9, P1, P2, H6, H7, H19, CH-2, CH-14, CH-17, CH-24, CH-25, open point 3), `spec/watchtower.md`, `docs/design-2026-12/THREAT-MODEL-2.md` (B-8, B-10, B-28, B-29), owner decisions of December 2026 (decisions 3, 6; the tower before Slice 2), `tools/spec-vectors.py` X8 | The design as merged |
+| Reviews of draft 1: A (M1 to M5, L1 to L3, nit), B (H1, M1, L1 to L5, N1 to N3) | Section 12 |
+
+## 12. Changes in draft 2: each review finding
+
+| Finding | What changed |
+|---|---|
+| A-M1 (base before #145) | Merged main. 1.1, 1.3, 5, 6, 7 and 10 restated against P1/P2 (decided), CH-14, CH-17 (rung locks), CH-25 (keyed HTLC anchor, one budget) and `watchtower.md` (penalty-only tower; payouts not on the tower; tower before Slice 2). The tower test is dropped; WT-T1, WT-T2, WT-T25 and WT-T26 cover it. P(r) is unchanged (no ladder) |
+| A-M2 (owner decision 3) | Payout ladder withdrawn (3 D2, 10). No multiple pre-signed rates remain |
+| A-M3 (no rung locks) | Ladder withdrawn. 3 D2 records that any revival needs CH-17's locks |
+| A-M4 (shared rungs are the members' money) | Stated in 3 D2. The same point for option I at E is an `[UNCLEAR]` in 10 |
+| A-M5 (the host's commitment pins the channel payout) | 1.3, 5 and 3 I. Defence: the member's rate check on host commitments, `[OPTIONS]`. Test F4 |
+| A-L1, B-L3 (replacement cycling) | 1.3, 5 (rebroadcast every block), test F7 |
+| A-L2 (inexact tests) | Section 8 now asserts exact txids, fees and amounts, with the pin values stated |
+| A-L3 (spare) | 1.3, 5, test F6: a bounded loss of the spare, never the balance |
+| A nit, D1/D2 versus tower variants | Tower variant letters are no longer used |
+| B-H1 (wrong pinning claim; the designer's remedy) | 1.2 corrected, and the mining rule verified at v29.1. Designer's sentence added (2). Option I added. The `[CRITICAL]` item is re-decided and left to the owner. Test F2 |
+| B-M1 (free stall from E) | Bounded by option I (one block per level once the market ≤ R); at R = 0.1 the bound is the pinner's chosen rate. Defence against the host's commitment pin (C1). Tests F3, F4, F5 |
+| B-L1 (incomplete reference fix; DOCS plan) | The `THREAT-MODEL.md` edit is reverted. Both stale references are listed in 7.6 |
+| B-L2 (towers after 1.2.0) | Updated: the tower ships before Slice 2 (6) |
+| B-L4 (spikes above the top rate) | Section 5 |
+| B-L5 (relay below 29.1) | Section 6 |
+| B-N1, B-N2 (ladder table; `channel.md`) | Ladder withdrawn. The `channel.md` change for C1 is in 9 |
+| B-N3 (miner restart) | Section 8 set-up |
