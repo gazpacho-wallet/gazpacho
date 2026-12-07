@@ -9,7 +9,7 @@ These documents close out the design before review. Code will be built from them
 | File | What it says | Status |
 |---|---|---|
 | [ROADMAP.md](ROADMAP.md) | Where the slices stand, what must exist before Slice 2, when laddering lands, and the path to mainnet | Proposed |
-| [WATCHTOWER.md](WATCHTOWER.md) | The key-less watchtower: what it holds, what it can and cannot do | Owner-approved 2026-12-06 (the product decision); the details are proposed |
+| [WATCHTOWER.md](WATCHTOWER.md) | The key-less watchtower: what it holds, what it can and cannot do | Owner-approved 2026-12-06 (the product decision), and set on 2026-12-07 to ship before Slice 2; the protocol is in `spec/watchtower.md` of PR #145, which governs |
 | [BACKUPS.md](BACKUPS.md) | Where a member's channel records are copied, and how a restore is treated. Resolves CH-20 as option C | **Owner-approved 2026-12-07**; the details are not built |
 | [SIGNING-CEREMONIES.md](SIGNING-CEREMONIES.md) | How signing sessions could need fewer meetings without weakening the nonce rules | Proposed |
 | [LADDERING.md](LADDERING.md) | A review of `MULTI-FACTORY.md` against the designer's posts, and the user experience of moving between factories | Proposed |
@@ -23,8 +23,7 @@ These documents close out the design before review. Code will be built from them
 4. **Member backups got a design, approved by the owner on 2026-12-07.** CH-19 and CH-20 of `spec/exit.md` left the owner a choice between option A (require an independent copy), B (warn) and C (a softened rule) as owner decision P7. `BACKUPS.md` takes option C, built from how other Lightning wallets handle backups. With it the owner restated the trust principle: never trust the host; each member's wallet and the watchtower verify everything.
 5. **The member-side zero-balance gate was named a must-have before Slice 2.** Today's trees (called INTERIM) still give the host the money at the timeout. Every guard on the host's side can be bypassed by a hostile host. So the member's own wallet must refuse any balance on an INTERIM tree. The rule is written (`spec/safety-rule.md` section 12, "The zero-balance gate") but not yet in code. See `ROADMAP.md`.
 6. **Signing ceremonies were checked against BIP 327 and simple taproot channels.** BIP 327 allows sending nonces early, with extra care. The merged simple taproot channel text was read first-hand and turned out to differ from its author's original "100% ephemeral" stance. See `SIGNING-CEREMONIES.md`.
-7. **A figure in `MULTI-FACTORY.md` was traced to the wrong source.** Its "about 30 days active and 3 dying, so about 33 at once" is cited to topic 1143 post 1. The designer's post says "30 such mechanisms" and a "30-day mechanism", and gives a worked example of 7 days active and 2 dying. The 3-day dying period and the 33 factories come from superscalar.win. See `LADDERING.md` section 2.
-8. **Trust and release hygiene are kept apart (owner, 2026-12-07).** Trustlessness is a property of the protocol and the code: members never trust the host, and their wallet and the tower verify. The software supply chain (accounts, reviews, signing, reproducible builds, the audit) is release hygiene before public release and mainnet. It has its own section, `ROADMAP.md` §6, separate from the protocol's trust model.
+7. **Trust and release hygiene are kept apart (owner, 2026-12-07).** Trustlessness is a property of the protocol and the code: members never trust the host, and their wallet and the tower verify. The software supply chain (accounts, reviews, signing, reproducible builds, the audit) is release hygiene before public release and mainnet. It has its own section, `ROADMAP.md` §6, separate from the protocol's trust model.
 
 ## Older documents this set supersedes or extends
 
@@ -33,12 +32,12 @@ No older file is edited. Read the older file together with the row below.
 | Older document | Relation | What changes |
 |---|---|---|
 | [`docs/SLICES.md`](../SLICES.md) | **Extends** | `ROADMAP.md` adds Slice 1's completion, Slice 1.5's state, and the must-haves before Slice 2 (zero-balance gate, tower, backups, safety actions without an unlock). The slice definitions stand |
-| [`docs/DESIGN.md`](../DESIGN.md) | **Extends**; **supersedes** one line of section 9 if the owner confirms `BACKUPS.md` | Section 9 says the backup is "one copy with the host, one the user can export". `BACKUPS.md` proposes four copies, with the host's copy never the only one. Line 85 (rotation at wind-down) stands; `LADDERING.md` covers how |
-| [`docs/MULTI-FACTORY.md`](../MULTI-FACTORY.md) | **Extends** (a review of draft 1) | `LADDERING.md` checks it against the designer's posts, corrects the 30 + 3 citation, and adds the user-experience choices and the timing question. Draft 1 stays the plan until it is reviewed |
+| [`docs/DESIGN.md`](../DESIGN.md) | **Extends**; **supersedes** one line of section 9 (owner-approved 2026-12-07) | Section 9 says the backup is "one copy with the host, one the user can export". `BACKUPS.md` has four copies, with the host's copy never the only one. Line 85 (rotation at wind-down) stands; `LADDERING.md` covers how |
+| [`docs/MULTI-FACTORY.md`](../MULTI-FACTORY.md) | **Extends** (a review of draft 1) | `LADDERING.md` checks it against the designer's posts (its 30 + 3 days and 33 factories are the designer's own suggestion, correctly cited), and adds the user-experience choices and the timing question. Draft 1 stays the plan until it is reviewed |
 | [`docs/AWAY.md`](../AWAY.md) | **Supersedes** its "Acting without the person" table, rows 2 and 3 | The "watcher holding pre-signed responses" row becomes the product's watchtower (`WATCHTOWER.md`). The "watcher holding keys" row becomes: only the member's own always-on node may hold keys; never a third party. The rest of `AWAY.md` stands |
 | [`spec/exit.md`](../../spec/exit.md) CH-19 | **Extends** | `WATCHTOWER.md` and `BACKUPS.md` say where the penalty record's copies live. The record's contents stand |
 | [`spec/exit.md`](../../spec/exit.md) CH-20 | **Resolves**, as its option C (owner decision P7, approved 2026-12-07; the spec text on main still says pending and is to be updated separately) | `BACKUPS.md` |
-| [`spec/exit.md`](../../spec/exit.md) CH-OP-5 | **Proposes to resolve**, as approved by the owner | A tower independent of the host, offered at joining (`WATCHTOWER.md`) |
+| [`spec/exit.md`](../../spec/exit.md) CH-OP-5 | **Resolved by PR #145** (`spec/watchtower.md`, not yet merged) | A tower independent of the host, offered at joining. `WATCHTOWER.md` explains it in plain words |
 | [`spec/signing-round.md`](../../spec/signing-round.md) section 8 and 11 | **Extends** (proposals only) | `SIGNING-CEREMONIES.md`. The rules S1, S2 and "no recreation" stand unchanged |
 
 ## How claims are marked

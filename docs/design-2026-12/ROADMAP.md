@@ -33,7 +33,7 @@ Slice 2 is the first slice where a member holds a balance (a payment, `docs/SLIC
 
 ### 2.2 The key-less watchtower (owner-approved 2026-12-06)
 
-A tower that holds pre-signed transactions only and has no keys. See `WATCHTOWER.md`. It must be ready when Slice 2 starts, because a member with a balance needs someone to answer a revoked host state while the app is closed [V: `spec/exit.md` 4.4: something holding the penalty file must run at least every W − B − A − M blocks].
+A tower that holds pre-signed transactions only and has no keys. See `WATCHTOWER.md`; the protocol is specified in `spec/watchtower.md` of PR #145 (not yet merged). The owner set it to ship before Slice 2 on 2026-12-07. It must be ready when Slice 2 starts, because a member with a balance needs someone to answer a revoked host state while the app is closed [V: `spec/exit.md` 4.4: something holding the penalty file must run at least every W − B − A − M blocks].
 
 ### 2.3 Member backups (owner-approved 2026-12-07)
 
@@ -46,7 +46,8 @@ A copy of the member's penalty record that the host does not choose. See `BACKUP
 **Where it stands.**
 - Under design 2, the payouts are signed once and never revoked, so the watcher may publish them from the end date without an unlock [V: `spec/exit.md` 6.6].
 - A penalty against a revoked host state is pre-signed at revocation, as a ladder of fee rates [V: `spec/exit.md` O-1 step 2, CH-17].
-- **Still needing an unlock** today: claiming an incoming payment whose secret was released; a host second-stage transaction after a breach, if channels use two-stage payment outputs; sweeping the member's own outputs; and fee bumps from a payout's own output [V: `spec/exit.md` 6.6]. The second-stage case goes away if channels use single-stage payment outputs (CH-OP-2, owner decision P3, open).
+- **Payment outputs: P3 is decided as option C** (tentative owner decision 2026-12-07; recorded in `spec/exit.md` CH-OP-2, CH-24 and CH-25 on PR #145): two-stage payment outputs with fixed second-stage txids and one penalty per output. So every penalty of a revoked state, second stages included, is pre-signed at revocation and held by the tower and the device's watcher, with no unlock (`spec/watchtower.md` 2.2, #145).
+- **Still needing an unlock:** claiming an incoming payment whose secret was released; sweeping the member's own outputs; fee bumps from a payout's own output [V: `spec/exit.md` 6.6]; and a host second-stage transaction after a breach **only** when its second-stage penalty is not held, which happens only after a restore with no counting copy (#145, `spec/exit.md` 4.4, 6.6).
 - A locked Slice 1 wallet watches nothing (`watching.state = nobody_locked`) [V: `spec/local-api.md` 4.7]. That must change before Slice 2.
 
 **[P] Must-have:** before Slice 2, list every protective action, mark which need an unlock, and for each one either pre-sign it or show the person a dated "unlock by" warning. The list is a spec change to `spec/exit.md` 6.6 and the planned `channel.md`.
@@ -57,14 +58,14 @@ Laddering is the host running many factories with staggered end dates, and membe
 
 Without laddering in 1.0.0, every factory end pays its members out on chain through design 2's payouts [I: follows from `spec/exit.md` 3.1].
 
-**[OPTIONS] The choice, for the owner:**
+**[OPTIONS] The choice.** On 2026-12-07 the owner gave a **tentative yes to (b)**, pulling laddering forward alongside Slice 2, to be compared with the owner's final answer after review:
 
 | Option | What it means | For | Against |
 |---|---|---|---|
 | (a) Keep 1.1.0, as planned | 1.0.0 has rotation by paying across (M4) but no automatic moves | Smaller first release; `MULTI-FACTORY.md` gets its review first | Every member must act by hand each month, or is paid out on chain at the end |
 | (b) Pull forward, alongside Slice 2 | The host's automatic rotation (a successor lobby per ending factory) and the member's automatic migration (on app open, within the member's rules) ship with payments | Matches the designer's model, where moving is the normal monthly event [V: topic 1242 post 2, "paying the monthly maintenance fee is actually moving from an old, dying SuperScalar"] | More to build and review before Slice 2; needs two live factories per member in the core (`MULTI-FACTORY.md` P1) |
 
-**Recommendation [P]:** review `MULTI-FACTORY.md` now, since it is unreviewed, then decide. If (b), build only the host's successor lobby and the member's "roll forward with the same host" rule early; leave cross-host moves, caps and the member's own ladder in 1.1.0. Details in `LADDERING.md`.
+**Recommendation [P]:** work proceeds on (b), as the tentative decision says. Review `MULTI-FACTORY.md` first, since it is unreviewed. Build only the host's successor lobby and the member's "roll forward with the same host" rule early; leave cross-host moves, caps and the member's own ladder in 1.1.0. Details in `LADDERING.md`.
 
 ## 4. Signing-ceremony improvements
 
@@ -81,7 +82,7 @@ None changes the current rules S1, S2 and "no recreation" of `spec/signing-round
 All three are needed. None is done.
 
 1. **Design 2 in the code.** The owner chose design 2 on 2026-12-03 and requires it before any member holds a balance. It comes from upstream PR #508 ("End-date payouts: no LSP-alone path at the end date…"), which is still an open draft, last updated 2026-11-14 [V: `gh pr view 508 -R 8144225309/SuperScalar`, 2026-12-07]. Gazpacho re-imports it pinned once fixed upstream (owner decision 5).
-2. **An independent audit.** The owner accepted independent verification once design 2 lands (owner decision 6). Scope and auditor are not chosen.
+2. **An independent audit.** The owner accepted independent verification once design 2 lands (owner decision 6). Scope and auditor are not chosen. Its date follows the threat model's SC-5: before a public signet binary (PR #146, `THREAT-MODEL-2.md`), which also puts it before release and mainnet (§6).
 3. **The owner's timing decision.** The programs refuse mainnet today [V: `docs/SLICES.md`, rule 3]. Only the owner decides when that changes.
 
 Also listed as "before mainnet" in older documents, unchanged here: compact block filters as the default private light mode, and reconsidering a version-3 funding [V: `docs/SLICES.md`, "Chain sources" and "A stuck funding"]; a separate signer process before 1.0.0 [V: `docs/SLICES.md`, "Key exposure, next steps"].
@@ -96,10 +97,10 @@ This section is **not** part of the protocol's trust model. Trustlessness is a p
 | Reviews | Every merge to main has a required human review | Not yet required |
 | Signing | Release artefacts and tags are signed, by independent signers | A multi-signer quorum is specified in draft PR #40 (release engineering baseline); signer names and custody stay owner decisions [V: the PR's description, 2026-12-07] |
 | Reproducible builds | Anyone can rebuild a release and get the same bytes | Not yet |
-| The audit | An independent audit once design 2 lands (§5), with a date set by the owner | Accepted in principle (owner decision 6); no date |
+| The audit | An independent audit once design 2 lands (§5), and before a public signet binary (threat model SC-5, PR #146) | Accepted in principle (owner decision 6); no date |
 
 ## 7. Design decisions raised here
 
 - `[CRITICAL] Zero-balance gate before Slice 2 — the designer's original design (t/1143 #1) gives the LSP the timeout; his inversion (t/1143 #26, t/1242 #1) gives it to the clients; our INTERIM trees follow the original — options: (a) code the member-side gate before Slice 2, (b) no channels at all on INTERIM trees until #508 — choice: both: (a) as the defence, (b) in practice — revisit at the #508 re-import, when INTERIM trees go.`
-- `[OPTIONS] Laddering in 1.1.0 or alongside Slice 2 — designer: laddering is core (t/1143 #1, t/1242 #1); MULTI-FACTORY.md: 1.1.0 — options in §3 — choice: none; the owner decides after MULTI-FACTORY.md is reviewed — revisit after that review.`
-- `[UNCLEAR] Which safety actions need an unlock — spec/exit.md 6.6 lists four; CH-OP-2 (P3) would remove one — options: pre-sign each, or warn with an unlock-by date — choice: pre-sign where the format allows, warn otherwise, fail closed — revisit when channel.md is written.`
+- `[OPTIONS] Laddering in 1.1.0 or alongside Slice 2 — designer: laddering is core (t/1143 #1, t/1242 #1); MULTI-FACTORY.md: 1.1.0 — options in §3 — choice: (b), the owner's tentative yes of 2026-12-07; build the same-host path first and review MULTI-FACTORY.md before building — revisit when the owner's final answer differs.`
+- `[UNCLEAR] Which safety actions need an unlock — spec/exit.md 6.6 lists four; P3 option C (#145) leaves the second-stage one only after a restore with no counting copy — options: pre-sign each, or warn with an unlock-by date — choice: pre-sign where the format allows, warn otherwise, fail closed — revisit when channel.md is written.`

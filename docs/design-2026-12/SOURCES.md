@@ -8,7 +8,7 @@ When sources disagree, the higher one wins. Lower sources are evidence, not auth
 
 1. **The designer's own posts and his later refinements.** ZmnSCPxj on Delving Bitcoin: topic 1143 ("SuperScalar: Laddered Timeout-Tree-Structured Decker-Wattenhofer Factories"), including post 16 (the liquidity stock and its "burn" transaction) and post 26 (the "Inversion of Timelock Default"); and topic 1242 (the pseudo-Spilman version, post 1, and his user-experience notes, post 2). Read as raw markdown at `https://delvingbitcoin.org/raw/<topic>/<post>`, or a whole topic at `https://delvingbitcoin.org/raw/<topic>`, so that quotes are exact. Where a later post of his changes an earlier one, the later one wins (for example, post 26 over post 1 on who gets the money at the timeout).
 2. **Our verified reading of the code.** Gazpacho's own code and specifications, and the imported upstream code, cited by file and line or by section.
-3. **Implementations, as evidence only.** superscalar.win, the upstream repository `github.com/8144225309/SuperScalar`, soup wallet and others. In the owner's words they are "good but incomplete" implementations. They show what someone built or wrote down, not what the design requires. Where one disagrees with the designer, we follow the designer and record the difference (as `LADDERING.md` §1.1 does for "30 + 3 days" and `WATCHTOWER.md` §4.2 for the burn transaction).
+3. **Implementations, as evidence only.** superscalar.win, the upstream repository `github.com/8144225309/SuperScalar`, soup wallet and others. In the owner's words they are "good but incomplete" implementations. They show what someone built or wrote down, not what the design requires. Where one disagrees with the designer, we follow the designer and record the difference (for example, upstream's automatic rotation, which pays members' balances to the host's wallet, `LADDERING.md` L-6).
 4. **Other projects and standards** (Lightning implementations, BIPs, BOLTs, Ark wallets, design guides) are prior art. A BIP or BOLT is the authority for its own protocol, never for SuperScalar's design.
 
 ## 2. Every source read for this folder
@@ -59,4 +59,4 @@ Read first-hand on the date shown. "Raw" means the source file itself was downlo
 
 ### 2.5 Leads not re-read
 
-Research notes written on 2026-12-06 (on Ark wallets, LSP wallets and watchtowers, and SuperScalar's own user experience) were used to find sources. Each quote used in this folder was re-read at its source, except where marked [U]: rust-teos's subscription slots (`WATCHTOWER.md` TW-7). One figure in those notes was wrong: they credited "30 days active and 3 dying" to topic 1143 post 1 (see `LADDERING.md` §1.1).
+Research notes written on 2026-12-06 (on Ark wallets, LSP wallets and watchtowers, and SuperScalar's own user experience) were used to find sources. Each quote used in this folder was re-read at its source, except where marked [U]: rust-teos's subscription slots (`WATCHTOWER.md` TW-7).

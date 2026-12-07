@@ -18,7 +18,7 @@ From `spec/signing-round.md` [V, at commit `2a46ec7`]:
 - **Memory only.** "A secret nonce lives in memory only, and is erased as soon as it has signed or the round ends for any reason" (section 8).
 - **No recreation** (line 273). "Rebuilding a node from its journal never recreates a secret nonce. Any item found with a nonce sent and no partial signature can never be signed" (section 8).
 - **Bound to the message.** Each nonce is made with the item's signature digest as `msg32` and the round identifier and item as `extra_input32` (section 8, nonce table).
-- **No nonces before the proposal.** Sending nonces at the ready check "is incompatible with this specification": there is no round identifier yet, so S1 has nothing to save and the binding inputs are missing (section 11, "Nonces at the ready check").
+- **No nonces before the proposal.** Sending nonces at the ready check "is **incompatible with this specification**": there is no round identifier yet, so S1 has nothing to save and the binding inputs are missing (section 11, "Nonces at the ready check").
 
 The designer gives a reason to keep these rules. Clients that retain nonce secrets risk that "client bugs or attempts to recover from old backups (e.g. automated cloud backups of mobile phone data) may cause the client to reuse `R`, which can leak a private key" [V: Delving topic 1242 post 1, 2024-11-04]. Since our secret nonces never leave memory, no backup can bring one back.
 
