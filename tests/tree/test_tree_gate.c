@@ -604,7 +604,7 @@ static void chain_node(gz_tree_node_t *n, const uint8_t prev[32], uint32_t vout,
     n->tx[i++] = 0;
     n->tx[i++] = 0xfe; n->tx[i++] = 0xff; n->tx[i++] = 0xff; n->tx[i++] = 0xff;
     n->tx[i++] = 1;
-    for (k = 0; k < 8; k++) n->tx[i++] = (uint8_t)(100000u >> (8 * k));
+    for (k = 0; k < 8; k++) n->tx[i++] = (uint8_t)((uint64_t)100000u >> (8 * k));
     n->tx[i++] = 34;
     n->tx[i++] = 0x51; n->tx[i++] = 0x20;
     memcpy(n->tx + i, key, 32); i += 32;
