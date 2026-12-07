@@ -58,8 +58,9 @@ static const char *const NO_TAGS[] = {NULL};
 
 static const gz_sg_purpose_t PURPOSES[] = {
     {GZ_SG_KEY_HOST, GZ_SG_ROLE_HOST, "m/254315617'/net'/1'/k'", 1u, HOST_TAGS, GZ_SG_SIGHASH_NONE, 1, 1},
+    /* the host's factory key also signs host_sweep's script-path spends (2.3, 3.1; Slice 1.5, INTERIM) */
     {GZ_SG_KEY_FACTORY, GZ_SG_ROLE_HOST, "m/254315617'/net'/2'/epoch'/(i+1)'", 2u, FACTORY_TAGS,
-     GZ_SG_SIGHASH_TREE_MUSIG, 0, 0},
+     GZ_SG_SIGHASH_TREE_MUSIG | GZ_SG_SIGHASH_HOST_SWEEP, 0, 1},
     {GZ_SG_KEY_CONTRIBUTION, GZ_SG_ROLE_MEMBER, "m/254315617'/net'/0'/epoch'/i'", 0u, CONTRIBUTION_TAGS,
      GZ_SG_SIGHASH_NONE, 1, 1},
     {GZ_SG_KEY_FACTORY, GZ_SG_ROLE_MEMBER, "m/254315617'/net'/0'/epoch'/(i+1)'", 0u, FACTORY_TAGS,
