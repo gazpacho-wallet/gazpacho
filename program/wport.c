@@ -141,6 +141,16 @@ static gzt_fee_policy policy(uint64_t feerate)
     return p;
 }
 
+#ifdef GZP_TEST_BUILD
+/* 32 bytes in internal order, as hex in the order explorers show (reversed). */
+static void gzp_hex_rev(const uint8_t in[32], char out[65])
+{
+    uint8_t r[32];
+    for (int i = 0; i < 32; i++) r[i] = in[31 - i];
+    gzp_hex(r, 32, out);
+}
+#endif
+
 static int plan_locked(void *ctx, uint64_t amount, const uint8_t script[34], uint64_t feerate, const gz_outpoint_t *must,
                   uint8_t *tx, size_t cap, size_t *tx_len, gz_fund_prevout_t *prev, size_t max_prev, size_t *n_prev)
 {
@@ -205,16 +215,20 @@ planned:
     w->used[k] = 1;
     w->plan_feerate[k] = feerate;
 #ifdef GZP_TEST_BUILD
-    {   /* tests only: input 0 names a coin not yet broadcast; the release output names none */
-        char in0[65];   /* input 0 as explorers show it: H11 can be read from the output */
-        gzp_hex(w->plans[k].priv_tx.in[0].prev_txid, 32, in0);
-        for (int b = 0; b < 16; b++) {
-            char t0 = in0[2 * b], t1 = in0[2 * b + 1];
-            in0[2 * b] = in0[62 - 2 * b]; in0[2 * b + 1] = in0[63 - 2 * b];
-            in0[62 - 2 * b] = t0; in0[63 - 2 * b] = t1;
+    {   /* tests only: input 0 names a coin not yet broadcast; the release output names none. As explorers show
+         * them: input 0, the input the funding engine required (H11; none for a first plan) and the txid, so
+         * S9 can tell H11's requirement from plain coin selection (review B of #123, M1) and follow the ledger */
+        char in0[65], need[76] = "none", id[65];
+        gzp_hex_rev(w->plans[k].priv_tx.in[0].prev_txid, in0);
+        gzp_hex_rev(w->plans[k].info.txid, id);
+        if (must) {
+            gzp_hex_rev(must->txid, need);
+            snprintf(need + 64, sizeof need - 64, ":%u", (unsigned)must->vout);
         }
-        gzp_log("wallet-plan inputs=%zu fee=%llu in0=%s:%u", *n_prev, (unsigned long long)w->plans[k].info.fee, in0,
-                (unsigned)w->plans[k].priv_tx.in[0].prev_vout);
+        gzp_log("wallet-plan inputs=%zu fee=%llu in0=%s:%u must=%s txid=%s amount=%llu vsize=%llu change=%llu", *n_prev,
+                (unsigned long long)w->plans[k].info.fee, in0, (unsigned)w->plans[k].priv_tx.in[0].prev_vout, need, id,
+                (unsigned long long)w->plans[k].info.amount, (unsigned long long)w->plans[k].info.vsize,
+                (unsigned long long)(w->plans[k].info.has_change ? w->plans[k].info.change : 0));
     }
 #else
     gzp_log("wallet-plan inputs=%zu fee=%llu", *n_prev, (unsigned long long)w->plans[k].info.fee);

@@ -186,6 +186,8 @@ void gzp_usage(void)
         "                                that connects later (its own, or all to a new peer)\n"
         "  --test-abort-after-partials   host: once per incarnation, every member has sent its partial signatures and the\n"
         "                                round is cancelled (round_abort) before the host combines them\n"
+        "  --test-abort-reuse-outpoint   host: as --test-abort-after-partials, then the next attempt on the same\n"
+        "                                funding outpoint (a host that breaks H11)\n"
         "  --test-unfinished-ms MS       member: an Unfinished round is Abandoned after MS, not an hour\n"
         "  --test-sign-outcome funding|retry|failed|unfinished   what the signing stand-in reports\n"
         "  --test-sign-delay-ms MS       ... this long after the hand-off\n"
@@ -296,6 +298,7 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         else if (!strcmp(a, "--test-withhold-ack")) { o->test_withhold_ack = 1; takes = 0; }
         else if (!strcmp(a, "--test-replay-propose")) { o->test_replay_propose = 1; takes = 0; }
         else if (!strcmp(a, "--test-abort-after-partials")) { o->test_abort_after_partials = 1; takes = 0; }
+        else if (!strcmp(a, "--test-abort-reuse-outpoint")) { o->test_abort_after_partials = 2; takes = 0; }
 #endif
         else if (!val) ok = 0;
         else if (!strcmp(a, "--data-dir")) o->data_dir = val;
@@ -461,6 +464,17 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         fprintf(stderr, "gazpacho: --connect is for a member\n");
         return GZP_EXIT_USAGE;
     }
+#ifdef GZP_TEST_BUILD
+    /* Each S9 switch only in the role it acts in (review B of #123, N2): elsewhere it would do nothing. */
+    if (o->role == GZP_ROLE_HOST && o->test_unfinished_ms) {
+        fprintf(stderr, "gazpacho: --test-unfinished-ms is for a member\n");
+        return GZP_EXIT_USAGE;
+    }
+    if (o->role == GZP_ROLE_MEMBER && o->test_abort_after_partials) {
+        fprintf(stderr, "gazpacho: --test-abort-after-partials and --test-abort-reuse-outpoint are for a host\n");
+        return GZP_EXIT_USAGE;
+    }
+#endif
     if (o->no_chain && o->n_chain_urls) {
         fprintf(stderr, "gazpacho: --no-chain and --chain-url together\n");
         return GZP_EXIT_USAGE;

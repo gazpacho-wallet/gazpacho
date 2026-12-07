@@ -856,7 +856,9 @@ static int sg_test_abort(gz_node_t *c, const gz_event_t *ev, gz_action_list_t *o
         if (c->sign->rounds[k].state == GZ_SIGN_ROUND_ACTIVE &&
             memcmp(c->sign->rounds[k].def.outer_digest, ev->u.message.scope, 32) == 0)
             r = &c->sign->rounds[k];
-    /* the missing participant's own message, on its link: not a resend from one already counted */
+    /* the missing participant's own message, on its link: not a resend from one already counted. Its bytes are
+     * not parsed: a malformed round_partial_sigs from that participant cancels the round as well (test builds
+     * only; no check is skipped for a message that is processed, as this one never is; review A of #123, N1) */
     if (!r || j >= r->def.n_participants ||
         memcmp(ev->u.message.link.remote.key, r->def.participants[j].contribution_key, 33) != 0)
         return 0;
@@ -867,14 +869,17 @@ static int sg_test_abort(gz_node_t *c, const gz_event_t *ev, gz_action_list_t *o
     for (first_out = n0; first_out < n1 && !gz_action_is_outward(&out->slots[first_out]); first_out++) {}
     if (r->state == GZ_SIGN_ROUND_FAILED && r->why == GZ_SIGN_WHY_CANCELLED) {
         gz_sign_outcome_t o;
-        r->reported = 1;   /* told once, here, as report() marks it */
+        r->reported = 1;   /* told once, here, as report() marks it, Retry included (RULE:RETRY_TOLD) */
+        r->retry_told = 1;
         memset(&o, 0, sizeof o);
         o.kind = GZ_SIGN_OUTCOME_RETRY;
         o.scope = r->def.outer_digest;
         o.check_id = r->check_id;
         o.attempt = r->attempt;
         o.round_id = r->id;
-        o.released = 1;   /* the tier's nonce sets were out, every partial but one in: H11 */
+        /* the tier's nonce sets were out, every partial but one in: H11. Value 2 is a host that breaks H11 and
+         * says none were, so its funding engine reuses the old plan and outpoint for the next attempt */
+        o.released = c->cfg.test_abort_after_partials != 2;
         if ((*st = sg_outcome(c, &o, out)) != GZ_OK) return 1;
         n2 = out->count;
         if (n2 - c->base > GZ_NODE_LIST_ACTIONS) { *st = gz_c_bug(c, ENG_SIGN); return 1; }

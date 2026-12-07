@@ -123,7 +123,8 @@ typedef struct {
     int test_funding_child;        /* host: the funding sent first with a child on its change, at this sat/kvB */
     int test_withhold_ack;         /* member: every round_ack it would send is dropped (faults.h) */
     int test_replay_propose;       /* host: each round_propose sent again to peers that connect later (faults.h) */
-    int test_abort_after_partials; /* host: the node cancels the round instead of taking its last partials */
+    int test_abort_after_partials; /* host: the node cancels the round instead of taking its last partials;
+                                    * 2: and the next attempt reuses the old outpoint (breaks H11) */
     int test_unfinished_ms;        /* member: an Unfinished round is Abandoned after this long (S9) */
     int test_sign_delay_ms;        /* ... reported this long after the hand-off */
     int test_ready_cap;            /* a member's ready built in this many bytes (an over-limit ready: K1) */

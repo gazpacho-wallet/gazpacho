@@ -319,7 +319,10 @@ typedef struct {
     uint32_t test_abort_after_partials;/* test builds only (GZ_TEST_KINDS): a host's node, once per
                                         * incarnation, does not
                                         * deliver the partial signatures that would complete a round and
-                                        * cancels the round instead (Slice 1.5 P6e, S9) */
+                                        * cancels the round instead (Slice 1.5 P6e, S9); 2: and tells its
+                                        * lobby Retry as if no partial signature were out, so the next attempt
+                                        * reuses the old plan and outpoint (a host that breaks H11: S9 step 2's
+                                        * member refusal) */
     uint32_t test_unfinished_ms;       /* test builds only (GZ_TEST_KINDS): a member's Unfinished round is
                                         * Abandoned after this long, not SG_UNFINISHED_MS (0: that) */
 } gz_node_config_t;
