@@ -264,7 +264,7 @@ class Shim:
         os.replace(tmp, self.control_file)
 
     def control(self, **kv):
-        """Set (or, with None, clear) control fields: package, hide, freeze_at, mempool_min."""
+        """Set (or, with None, clear) control fields: package, hide, freeze_at, mempool_min, lie."""
         for k, v in kv.items():
             if v is None:
                 self.ctl.pop(k, None)
@@ -285,6 +285,13 @@ class Shim:
 
     def unfreeze(self):
         self.control(freeze_at=None)
+
+    def lie(self, txid, depth):
+        """This server claims txid confirmed `depth` deep, with a forged Merkle branch."""
+        self.control(lie=dict(self.ctl.get("lie", {}), **{txid: depth}))
+
+    def unlie(self):
+        self.control(lie=None)
 
     def set_package(self, on):
         self.control(package=bool(on))
