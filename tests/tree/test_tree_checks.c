@@ -1030,6 +1030,37 @@ static void terms_rechecked(void)
 }
 
 /* Every check's name, against its enum value (the names are a list in enum order). */
+/* The zero-balance gate at signing (safety-rule.md 12): the tree every
+ * proposal builds today is INTERIM, so an opening split that credits the
+ * member anything is refused (reason 1), for every member of every size;
+ * with nothing credited the same proposal passes. */
+static void zero_balance_at_signing(void)
+{
+    uint32_t n, me;
+    gz_tree_verdict_t v;
+    scenario(4, 2);
+    v = run();
+    CHECK(v.check == GZ_CHK_OK && v.profile == GZ_PROFILE_INTERIM);
+    S.in.opening_credit_sat = 1;
+    EXPECT(GZ_CHK_ZB_BALANCE, 1);
+    v = run();
+    CHECK(v.at == 1 && v.profile == GZ_PROFILE_INTERIM && v.leave_by == 0);
+    S.in.opening_credit_sat = 100000;
+    EXPECT(GZ_CHK_ZB_BALANCE, 1);
+    S.in.opening_credit_sat = UINT64_MAX;
+    EXPECT(GZ_CHK_ZB_BALANCE, 1);
+    S.in.opening_credit_sat = 0;
+    OK();
+    for (n = 3; n <= 8; n++)
+        for (me = 1; me <= n; me++) {
+            scenario(n, me);
+            S.in.opening_credit_sat = 546;
+            v = run();
+            CHECK(v.check == GZ_CHK_ZB_BALANCE && v.reason == GZ_REASON_UNSAFE && v.at == (int32_t)(me - 1) &&
+                  v.profile == GZ_PROFILE_INTERIM);
+        }
+}
+
 static void names(void)
 {
     static const struct { gz_chk_t c; const char *n; } NAMES[] = {
@@ -1089,6 +1120,7 @@ static void names(void)
         {GZ_CHK_C8_CHANNEL_OWN, "c8_channel_own"},
         {GZ_CHK_C6_TIERS, "c6_tiers"},
         {GZ_CHK_C5_UNKNOWN_PATH, "c5_unknown_path"},
+        {GZ_CHK_ZB_BALANCE, "zb_balance"},
         {GZ_CHK_CRYPTO, "crypto"},
         {GZ_CHK_ARGUMENT, "argument"},
     };
@@ -1114,6 +1146,7 @@ int main(void)
     crypto_and_arguments();
     identities();
     c4d_c10_c11_h1();
+    zero_balance_at_signing();
     names();
     return check_done();
 }

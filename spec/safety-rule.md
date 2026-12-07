@@ -6,6 +6,15 @@ This document defines the check a member's software runs before it contributes t
 
 Companion documents: `signing-round.md` (draft 5), `messages.md` (draft 3), `terms.md` (draft 3) and `journal.md` (draft 4), all brought in line with this draft; `exit.md` (draft 4; draft 3 replaced draft 2's "no end-date payout in 1.0.0" with design 2's payouts on every shared output; draft 2 rules this document still cites are INTERIM there), `storage-encryption.md` (draft 3) and `local-api.md` (draft 6), which the alignment section below uses; `THREAT-MODEL.md` (`docs/`).
 
+## Changes, 2026-12-07: the zero-balance gate in code (row 17)
+
+Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers. Not itself reviewed.
+
+| Change | Where |
+|---|---|
+| "The gate in code": where the member checks the zero-balance gate (the opening split at signing, every later change through the composite), the profile derived from the held bytes on every call, fail closed; `tree_profile` is not yet written | 12 |
+| The gate's named tests, required by CI for every channel change | 13 |
+
 ## Changes, 2026-12-06: the INTERIM gate on the host's sweeps (Slice 1.5, P5)
 
 Not itself reviewed. From the P5 design; the rules are `exit.md` 6.8's.
@@ -544,6 +553,14 @@ Slice 1 (`docs/SLICES.md`): one host and at least three members, on separate pro
 
 **The zero-balance gate** (every slice, not only Slice 1; owner decision 1, 2026-12-03: design 2 before any member holds a balance). A member's wallet credits nothing to a factory, on any path (the opening split, an HTLC added, a fee credit, a rotation, a splice or swap-in, a close paying more than 0), unless the tree and payouts it holds pass every design-2 check of `exit.md` 3.3 again: scripts (the key-path-only output of 3.1 included), nSequence, amounts, lock time, and byte equality to the rebuild. The profile is derived from the held set, never from a slice flag or from the presence of payouts alone. It is derived at C11 and saved, with the builder pin it was derived under, in record `tree_profile` (`journal.md` 9) in the batch that makes the factory live; it is derived again after every start or restore, with the byte comparison under the builder pin of that record, and only the semantic checks under a later builder. An INTERIM tree has no payouts and never passes, so **no INTERIM factory holds a balance, in any slice** (Slice 2 included: a payment needs a design-2 factory, `exit.md` 1.2).
 
+**The gate in code** (row 17 of the design decisions; trust audit G-1). The member checks the gate at every point where what it is owed could change, and nowhere takes the profile from a flag, a slice, a saved value or the host's word:
+- **the opening split, at signing.** `gz_tree_member_check` (C1 to C11 above) ends with the gate on what the member would credit itself at the opening (`opening_credit_sat`, 0 until a channel engine exists): refused unless the tree just checked is design 2 (`zb_balance`, reason 1). Every tree a member can sign today is INTERIM, so any opening credit is refused;
+- **every later change** (an HTLC added, a fee credit, a rotation, a splice or swap-in, a close paying more than 0, and the channel's own opening if it is made after the round): the composite's `gz_c_zb_credit`, called with what is owed now and what would be owed after, before the change is made. It derives the profile again on every call from the member's held round for that factory (the unsigned tree transactions it signed and their signers, which a start or restore rebuilds from the saved `round_propose`), so after a start or a restore the profile is derived again from what is held. A round not held, or held in another state than acked or live, gives no profile and is refused;
+- **the profile rule on the bytes** (`gz_tree_profile`): INTERIM when every output a tree transaction spends is the P2TR key of the host and its signers tweaked with the one leaf `<h> CLTV DROP <host> CHECKSIG` at the INTERIM height of its place (E − 5·(2j − 1) or E − 10·(j − 1)) and no payout is held; design 2 when every such output is key path only, every input's nSequence is 1, every other output is an anchor, a key-path output of its signers or one spare-liquidity output on a one-member node, and the held payouts pass `exit.md` 3.3's reader checks; anything else is neither, and is refused like INTERIM;
+- **the decision**: design 2, allowed; otherwise a factory already holding a balance fails closed (below), any other credit is refused, and only owed zero stays zero;
+- **not yet**: the payouts and their verifier come with the #508 re-import, so until then no factory is design 2 and every credit is refused; the `tree_profile` record (`journal.md` 9) and its builder pin are written with that re-import, when a second builder exists to pin against. Until then nothing is saved, and the profile is always the one derived from the held bytes at that moment;
+- **CI**: the gate's tests (`tree_zero_balance_gate`, the signing-time and composite tests) are required by `tools/check-zero-balance-gate.py`, which also fails any change that adds channel code without a call to `gz_c_zb_credit` or without the channel engine's own test `channel_interim_zero_balance` (an INTERIM factory's channel holds no balance on every path that credits).
+
 **When the gate fails on a factory that already holds a balance** (a builder change, a damaged or wrongly compacted record, a restore), the member fails closed:
 - it credits nothing more in that factory and stops payments on it;
 - it never lowers the owed amount that C3 and C4 use, so it signs no close, rotation or other request that pays it less than that amount;
@@ -594,6 +611,7 @@ Named attack scenarios that must each be a test:
 - an attempt funded without the member holding its tree, and one funded after the member left: funded, not live, nothing credited, `funded_not_live`;
 - an H11 retry on a different input 0: refused (reason 6);
 - the zero-balance gate on an INTERIM factory and on a design-2 factory whose held set no longer passes: nothing credited; with a balance, fail closed (`gate_failed`, no close below the owed amount, leaving alone);
+  the tests that CI requires for it (`tools/check-zero-balance-gate.py`): `tree_zero_balance_gate` (an INTERIM tree with any nonzero balance refused, a held balance failing closed; a design-2 tree not refused; every condition of the profile broken once), `zero_balance_at_signing` (the opening credit), `test_zero_balance_gate_composite` (the composite's path, a round not held refused), and, from the first channel change, `channel_interim_zero_balance`;
 - a design-2 proposal whose E is above record 24's upper bound: refused (reason 9);
 - payout indexes: 60 lobbies cancelled after the ready check, then an honest factory: every index of the 60 free again, and a restore's scan finds the honest payout;
 - H21 (liveness): a failed lobby spent back on input 0; every attempt Dead and the lobby out of the budget with no `watch_dropped`;

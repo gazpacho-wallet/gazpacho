@@ -28,7 +28,7 @@ FUND = os.path.join(ROOT, "core", "funding")
 LIST = os.path.join(ROOT, "tests", "funding", "funding_mutants.txt")
 CC = os.environ.get("CC", "cc")
 OTHER = [os.path.join(ROOT, "core", "gazpacho", f) for f in ("action.c", "envelope.c")] + \
-        [os.path.join(ROOT, "core", "tree", f) for f in ("sha256.c", "terms.c", "shape.c", "model.c", "checks.c", "exit.c")]
+        [os.path.join(ROOT, "core", "tree", f) for f in ("sha256.c", "terms.c", "shape.c", "model.c", "checks.c", "exit.c", "gate.c")]
 INC = ["-I" + os.path.join(ROOT, p) for p in ("core/gazpacho/include", "core/tree/include", "tests/funding")]
 NL = chr(92) + "n"
 
