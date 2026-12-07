@@ -38,6 +38,19 @@ none and attempt 2 required attempt 1's input 0.
      signs twice (S9, C-2): its journal holds exposure records for exactly
      two round ids, attempt 1's and attempt 2's, each with one record per
      tier and the same tiers. At the end, nobody reports attempt 1 Funding.
+Then S9 step 2's refusal (plan 2.9: "each member refuses any tree on the old
+outpoint"), with a host that breaks H11 (--test-abort-reuse-outpoint: after the
+same cancel it tells its lobby no partial signature was out, so its funding
+engine reuses attempt 1's plan and outpoint):
+  6. Every later attempt is proposed on attempt 1's outpoint, and every member
+     refuses each with C10's rule (GZ_CHK_C10_BUSY: the outpoint carries an
+     unresolved round of its own) and reason 6 (messages.md 7.9, "another round
+     touches the same output"). C10 comes before C7, so reason 11 (another
+     tree on the outpoint, which the plan names) is not what a member gives
+     while attempt 1 is unresolved, Unfinished or Abandoned: it refuses every
+     tree there, the same one included. Nothing more is signed (each member's
+     journal holds attempt 1's exposure only), nothing is funded or broadcast,
+     and the host's wallet made one plan only.
 Every process is checked for no node-error, repair or fatal line.
 """
 import os
@@ -279,6 +292,72 @@ def abort_partials(exe, work, rt, name="S9 abort after partials"):
         kill_all(w.procs)
 
 
+C10_BUSY, REASON_BUSY = 24, 6   # GZ_CHK_C10_BUSY (core/tree/include/gazpacho/tree.h); messages.md 7.9 reason 6
+
+
+def reuse_outpoint(exe, work, rt, name="S9 a host that breaks H11"):
+    w = slice1.ChainWorld(exe, work, "ro", rt)
+    tick = ("--test-sign-tick-ms", "100")
+    try:
+        addr = w.host_address()
+        if not check(addr is not None, "%s: the host's first receive address is a regtest one" % name):
+            return
+        rt.pay(addr, FUNDED_SAT)
+        h = w.host("--test-abort-reuse-outpoint", *tick)
+        if not check(started(h) and w.hkey is not None, "%s: the host starts on regtest" % name):
+            return
+        check(h.wait_for(r"wallet-coins count=1 ", timeout=30) is not None, "%s: its wallet port finds its coin" % name)
+        t = slice1.Terms(w.hkey, 900, target=4, minimum=4)
+        w.open(h, t)
+        names = ("n1", "n2", "n3", "n4")
+        ms = {n: w.member(n, "--member-signing", "auto", "--test-unfinished-ms", str(UNFINISHED_MS), *tick)
+              for n in names}
+        check(all(started(m) for m in ms.values()), "%s: four members start" % name)
+        for n in names:
+            w.join(ms[n], t)
+        members = list(ms.values())
+        b = h.wait_for(r"sign-begin scope=%s check=(\S+) members=4" % t.tag, timeout=240)
+        if not check(b is not None, "%s: attempt 1 begins with the four members" % name):
+            return
+        first = b.group(1)
+        if not check(h.wait_for(r"test-abort-after-partials retry scope=%s check=%s" % (t.tag, first), timeout=120)
+                     is not None, "%s: the host cancels attempt 1 at its last partial signatures, Retry" % name):
+            return
+        t_retry = time.time()
+        # 6. Later attempts on the old outpoint: each member refuses each, C10, reason 6. Three each, and one
+        # past attempt 1's shortened unfinished deadline, when it is Abandoned and still unresolved.
+        refused = re.compile(r"sign-refused scope=%s check=(?!%s)(\S+) rule=(\d+) reason=(\d+)" % (t.tag, first))
+        end = time.time() + 120
+        while time.time() < end and not all(m.count(refused.pattern) >= 3 for m in members):
+            time.sleep(1)
+        got = {n: [(x.group(2), x.group(3)) for x in (refused.search(l) for l in ms[n].lines) if x] for n in names}
+        check(all(len(v) >= 3 and all(r == (str(C10_BUSY), str(REASON_BUSY)) for r in v) for v in got.values()),
+              "%s: every member refuses every later attempt on attempt 1's outpoint: C10, reason 6 (%s)" % (name, got))
+        # (the host goes on proposing for about 90 s here before it blames: the wait starts from the retry)
+        time.sleep(max(0, t_retry + UNFINISHED_MS / 1000 + 3 - time.time()))
+        mk = {n: ms[n].mark() for n in names}
+        late = {n: ms[n].wait_for(refused.pattern, timeout=60, start=mk[n]) for n in names}
+        check(all(x is not None and x.group(2) == str(C10_BUSY) and x.group(3) == str(REASON_BUSY) for x in late.values()),
+              "%s: and still once attempt 1 is Abandoned (unresolved): C10, reason 6" % name)
+        plans = plans_of(h)
+        check(len(plans) == 1 and plans[0]["must"] == "none",
+              "%s: the host's wallet made one plan only, which later attempts reuse: %s" % (name, plans))
+        check(not has(h, r"broadcast-queued") and not any(has(p, r"outcome=1") for p in members + [h]),
+              "%s: nothing is funded or broadcast, and nobody reports Funding" % name)
+        check(not slice1.chain_tx(rt, plans[0]["txid"]) if plans else False,
+              "%s: the plan's funding never reaches the node" % name)
+        w.clean(name)
+        for m in members:
+            m.stop()
+        for n in names:
+            x = exposures(journal(os.path.join(w.work, n), exe))
+            check(len(x) == 1 and all(len(v) == len(set(v)) for v in x.values()),
+                  "%s: %s released partial signatures in attempt 1 only, each tier once: %s" % (name, n, x))
+    finally:
+        w.stop()
+        kill_all(w.procs)
+
+
 def main():
     exe, work = sys.argv[1], sys.argv[2]
     bindir = sys.argv[3] if len(sys.argv) > 3 else os.environ.get("GZ_BITCOIN_BIN", "")
@@ -289,6 +368,7 @@ def main():
     rt = slice1.Regtest(bindir, work)
     try:
         abort_partials(exe, work, rt)
+        reuse_outpoint(exe, work, rt)
     finally:
         rt.stop()
     return check.result("program_abort_partials", work)
