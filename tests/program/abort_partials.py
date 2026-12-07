@@ -7,8 +7,11 @@ separate gazpacho-test process, the chain a real Bitcoin Core regtest node
     python3 -I abort_partials.py PATH_TO_GAZPACHO_TEST WORK_DIR BITCOIN_BIN_DIR
 
 Exits 77 (skipped) when BITCOIN_BIN_DIR holds no bitcoind. Every fee is 0.1 sat/vB.
-The host holds two coins, so that H11 (the next plan spends the old plan's
-input 0) is a choice the wallet could get wrong, not the only coin it has.
+The host holds two coins. Plain coin selection (largest first) would take the
+same coin as attempt 1's input 0 again, so the coins alone cannot show H11
+(review B of #123, M1): the test build's wallet-plan line names the input the
+funding engine required (must=), and the test asserts that attempt 1 required
+none and attempt 2 required attempt 1's input 0.
 
   1. A host with --test-abort-after-partials and four AUTO members (each with
      --test-unfinished-ms, a shortened unfinished deadline). Every member sends
@@ -18,17 +21,23 @@ input 0) is a choice the wallet could get wrong, not the only coin it has.
      every member, and tells the lobby Retry ("... retry").
   2. Attempt 1 is never combined or funded. Each member, its partial
      signatures out, ends it Unfinished (a sign-outcome Retry, not Funding).
-  3. Attempt 2 begins with the four members, on a new plan whose input 0 is
-     attempt 1's input 0 (H11, both "wallet-plan ... in0=" lines).
+  3. Attempt 2 begins with the four members, on a new plan that the funding
+     engine required to spend attempt 1's input 0 (H11: attempt 2's
+     "wallet-plan ... must=" is attempt 1's "in0="), with a txid of its own.
   4. Its funding F2 is broadcast; on chain its input 0 is that outpoint; once
-     buried, the host and every member report the factory Live.
+     buried, the host and every member report the factory Live. The ledger
+     (plan 2.9): attempt 1's funding never reaches the node; F2's output 0 is
+     the planned factory amount, its change the planned change, its fee the
+     planned fee at 0.1 sat/vB; neither of the host's coins is spent by
+     anything but F2; the host's wallet then holds the two coins less the
+     factory amount and F2's fee, to the satoshi.
   5. Each member's journal holds attempt 1's round_ended Abandoned (after the
      shortened unfinished deadline, which passes before attempt 2's funding is
      mined), then Dead once that funding, which spends attempt 1's input 0, is
-     buried (S9 step 3); no other round ends Abandoned or Dead.
-Members refusing a round on attempt 1's outpoint (H11 at the member, reason 6)
-is not reached here: a host that follows H11 never proposes one. It is the
-member's own check (#122, #124), with its unit tests there.
+     buried (S9 step 3); no other round ends Abandoned or Dead. No member
+     signs twice (S9, C-2): its journal holds exposure records for exactly
+     two round ids, attempt 1's and attempt 2's, each with one record per
+     tier and the same tiers. At the end, nobody reports attempt 1 Funding.
 Every process is checked for no node-error, repair or fatal line.
 """
 import os
@@ -48,7 +57,7 @@ lobby.check = check
 slice1.check = check
 FUNDED_SAT = slice1.FUNDED_SAT
 UNFINISHED_MS = 20000
-ROUND_ENDED, END_ABANDONED, END_DEAD = 0x0002000e, 3, 4
+ROUND_ENDED, EXPOSURE, END_ABANDONED, END_DEAD = 0x0002000e, 0x00020006, 3, 4
 
 
 def has(p, pattern, start=0):
@@ -65,21 +74,60 @@ def mine_until(rt, procs, pattern, timeout=90):
     return all(has(p, pattern) for p in procs)
 
 
-def ended(folder, exe):
-    """{round id hex: [outcomes, in order]} of the round_ended records in a stopped member's journal,
-    read through gazpacho-test --test-dump-journal (on regtest: --test-regtest, which the harness's
-    dump_journal does not pass)."""
+PLAN = re.compile(r"wallet-plan inputs=(\d+) fee=(\d+) in0=(\S+) must=(\S+) txid=([0-9a-f]{64}) amount=(\d+) "
+                  r"vsize=(\d+) change=(\d+)")
+
+
+def plans_of(h):
+    """The host's wallet-plan lines (test build), in order: in0, must, txid (as explorers show them), sats."""
+    out = []
+    for line in h.lines:
+        m = PLAN.search(line)
+        if m:
+            out.append({"inputs": int(m.group(1)), "fee": int(m.group(2)), "in0": m.group(3), "must": m.group(4),
+                        "txid": m.group(5), "amount": int(m.group(6)), "vsize": int(m.group(7)),
+                        "change": int(m.group(8))})
+    return out
+
+
+def coin_of(rt, txid, address):
+    """The outpoint "txid:vout" and amount of the coin a payment made to the address."""
+    tx = rt.cli("getrawtransaction", txid, "1")
+    for o in tx["vout"]:
+        if o["scriptPubKey"].get("address") == address:
+            return "%s:%d" % (txid, o["n"]), round(o["value"] * 1e8)
+    return None, 0
+
+
+def journal(folder, exe):
+    """[(type, {field: bytes})] of a stopped member's journal records, read through gazpacho-test
+    --test-dump-journal (on regtest: --test-regtest, which the harness's dump_journal does not pass)."""
     r = subprocess.run(unlock_args([exe, "--data-dir", folder, "--role", "member", "--test-regtest", "--no-chain",
                                     "--test-dump-journal"]), capture_output=True, text=True, timeout=120)
     if not check(r.returncode == 0, "the journal of %s is read (%s)" % (os.path.basename(folder), r.stderr.strip()[:120])):
-        return {}
-    out, rec = {}, re.compile(r"journal-record .*type=0x([0-9a-fA-F]+)(?: .*hex=([0-9a-f]*))?")
+        return []
+    out, rec = [], re.compile(r"journal-record .*type=0x([0-9a-fA-F]+)(?: .*hex=([0-9a-f]*))?")
     for line in r.stdout.splitlines():
         m = rec.search(line)
-        if not m or int(m.group(1), 16) != ROUND_ENDED:
-            continue
-        f = dict(parse_tlv(bytes.fromhex(m.group(2) or "")))
-        if 2 in f and 4 in f:
+        if m:
+            out.append((int(m.group(1), 16), dict(parse_tlv(bytes.fromhex(m.group(2) or "")))))
+    return out
+
+
+def ended(records):
+    """{round id hex: [outcomes, in order]} of the round_ended records."""
+    out = {}
+    for t, f in records:
+        if t == ROUND_ENDED and 2 in f and 4 in f:
+            out.setdefault(f[2].hex(), []).append(f[4][0])
+    return out
+
+
+def exposures(records):
+    """{round id hex: [tiers, in order]} of the exposure records (the partial signatures a member released)."""
+    out = {}
+    for t, f in records:
+        if t == EXPOSURE and 2 in f and 4 in f:
             out.setdefault(f[2].hex(), []).append(f[4][0])
     return out
 
@@ -91,8 +139,9 @@ def abort_partials(exe, work, rt, name="S9 abort after partials"):
         addr = w.host_address()
         if not check(addr is not None, "%s: the host's first receive address is a regtest one" % name):
             return
-        rt.pay(addr, FUNDED_SAT)
-        rt.pay(addr, FUNDED_SAT + 100000)
+        coins = [coin_of(rt, rt.pay(addr, FUNDED_SAT), addr), coin_of(rt, rt.pay(addr, FUNDED_SAT + 100000), addr)]
+        if not check(all(c[0] for c in coins), "%s: the host's two coins are on chain: %s" % (name, coins)):
+            return
         h = w.host("--test-abort-after-partials", *tick)
         if not check(started(h) and w.hkey is not None, "%s: the host starts on regtest" % name):
             return
@@ -133,23 +182,62 @@ def abort_partials(exe, work, rt, name="S9 abort after partials"):
         if not check(b2 is not None, "%s: attempt 2 begins with the four members" % name):
             return
         second = b2.group(1)
-        plans = [m.group(1) for m in (re.search(r"wallet-plan inputs=\d+ fee=\d+ in0=(\S+)", l) for l in h.lines) if m]
-        check(len(plans) >= 2 and plans[0] == plans[1],
-              "%s: attempt 2's plan spends attempt 1's input 0 (H11): %s" % (name, plans[:2]))
+        plans = plans_of(h)
+        if not check(len(plans) == 2, "%s: two plans, one per attempt: %s" % (name, plans)):
+            return
+        p1, p2 = plans
+        check(p1["must"] == "none", "%s: attempt 1's plan was required to spend nothing (must=%s)" % (name, p1["must"]))
+        # H11 is the engine's requirement, not the selection's choice: plain selection takes the same coin
+        check(p2["must"] == p1["in0"] and p2["in0"] == p1["in0"],
+              "%s: attempt 2's plan was required to spend attempt 1's input 0, and does (H11): must=%s in0=%s, "
+              "attempt 1's in0=%s" % (name, p2["must"], p2["in0"], p1["in0"]))
+        check(p1["txid"] != p2["txid"], "%s: attempt 2's funding is another transaction than attempt 1's (%s, %s)"
+              % (name, p1["txid"], p2["txid"]))
+        check(p1["amount"] == p2["amount"] > 0, "%s: both attempts fund the same factory amount (%d, %d)"
+              % (name, p1["amount"], p2["amount"]))
 
         # 4. Attempt 2 funded, its input 0 that outpoint on chain, buried: Live everywhere.
         f2 = slice1.funding_txid(h, t)
         if not check(f2 is not None, "%s: attempt 2's funding is broadcast" % name):
             return
+        check(f2 in (p2["txid"], bytes.fromhex(p2["txid"])[::-1].hex()),
+              "%s: the funding broadcast is attempt 2's plan (%s, planned %s)" % (name, f2, p2["txid"]))
         # Attempt 1 is Abandoned at each member (the shortened unfinished deadline) before attempt 2's
         # funding is mined, so that its burial then makes that old record Dead (S9 step 3).
         time.sleep(UNFINISHED_MS / 1000 + 5)
         check(mine_until(rt, members + [h], r"fund-report scope=%s kind=1" % t.tag),
               "%s: once it is buried the host and every member report the factory Live" % name)
+        mk = h.mark()
         tx = slice1.chain_tx(rt, f2)
         vin0 = "%s:%d" % (tx["vin"][0]["txid"], tx["vin"][0]["vout"]) if tx else None
-        check(tx.get("confirmations", 0) >= 3 and plans and vin0 == plans[0],
-              "%s: on chain its input 0 is attempt 1's (%s)" % (name, vin0))
+        if not check(bool(tx) and tx.get("confirmations", 0) >= 3 and vin0 == p1["in0"],
+                     "%s: on chain its input 0 is attempt 1's (%s)" % (name, vin0)):
+            return
+
+        # The ledger (plan 2.9): one funding on chain, spending an input of the old plan; the old one never exists.
+        check(slice1.chain_tx(rt, p1["txid"]) is None,
+              "%s: attempt 1's funding %s never reached the node (mempool or chain)" % (name, p1["txid"]))
+        spent = ["%s:%d" % (i["txid"], i["vout"]) for i in tx["vin"]]
+        own = [c[0] for c in coins]
+        check(len(spent) == p2["inputs"] and all(o in own for o in spent),
+              "%s: F2 spends only the host's coins, as many as planned: %s" % (name, spent))
+        for o in own:
+            if o not in spent:
+                txid, vout = o.split(":")
+                check(rt.cli("gettxout", txid, vout, "true") is not None,
+                      "%s: the host's coin %s that F2 does not spend is unspent" % (name, o))
+        outs = [round(o["value"] * 1e8) for o in tx["vout"]]
+        check(len(outs) == 2 and outs[0] == p2["amount"] and outs[1] == p2["change"],
+              "%s: F2 pays the factory amount (output 0) and the planned change, nothing else: %s, planned %d and %d"
+              % (name, outs, p2["amount"], p2["change"]))
+        fee = sum(c[1] for c in coins if c[0] in spent) - sum(outs)
+        check(fee == p2["fee"] and tx["vsize"] * 0.1 <= fee < tx["vsize"] * 0.2 + 2,
+              "%s: F2's fee is the planned %d sat for %d vB: 0.1 sat/vB (got %d)" % (name, p2["fee"], tx["vsize"], fee))
+        left = sum(c[1] for c in coins) - p2["amount"] - fee
+        rt.mine(1)   # the wallet lists its coins again at each new block
+        check(h.wait_for(r"wallet-coins count=\d+ total_sat=%d " % left, timeout=60, start=mk) is not None,
+              "%s: the host's wallet then holds its two coins less the factory amount and F2's fee: %d sat"
+              % (name, left))
         check(all(has(m, r"sign-outcome scope=%s check=%s outcome=1" % (t.tag, second)) for m in members),
               "%s: every member signed attempt 2 to Funding" % name)
 
@@ -160,19 +248,32 @@ def abort_partials(exe, work, rt, name="S9 abort after partials"):
         check(all(v == "2" for v in outs.values()),
               "%s: every member ended attempt 1 Unfinished: Retry, not Funding (%s)" % (name, outs))
 
+        # Nobody, at the end either, reports attempt 1 Funding (outcome 1).
+        check(not any(has(p, r"sign-outcome scope=%s check=%s outcome=1" % (t.tag, first)) for p in members + [h]),
+              "%s: at the end, neither the host nor any member reports attempt 1 Funding" % name)
+
         # 5. Each member's journal: attempt 1 Abandoned, then Dead once attempt 2's funding (which spends
-        # its input 0) is buried; attempt 2 never either.
+        # its input 0) is buried; attempt 2 never either. No member signs twice.
         time.sleep(10)
         w.clean(name)
         for m in members:
             m.stop()
         for n in names:
-            e = ended(os.path.join(w.work, n), exe)
-            old = [o for o in e.values() if END_ABANDONED in o]
-            check(len(old) == 1 and END_DEAD in old[0] and old[0].index(END_ABANDONED) < old[0].index(END_DEAD),
+            recs = journal(os.path.join(w.work, n), exe)
+            e = ended(recs)
+            old = [r for r, o in e.items() if END_ABANDONED in o]
+            check(len(old) == 1 and END_DEAD in e[old[0]] and e[old[0]].index(END_ABANDONED) < e[old[0]].index(END_DEAD),
                   "%s: %s's journal holds attempt 1 Abandoned, then Dead at attempt 2's burial: %s" % (name, n, e))
-            check(not any(END_DEAD in o or END_ABANDONED in o for o in e.values() if o is not (old[0] if old else None)),
+            check(not any(END_DEAD in o or END_ABANDONED in o for r, o in e.items() if r not in old),
                   "%s: %s ended no other round Abandoned or Dead" % (name, n))
+            # S9, C-2: partial signatures released once per round and tier; attempt 2 a round of its own
+            x = exposures(recs)
+            new = [r for r in x if r not in old]
+            check(len(x) == 2 and len(old) == 1 and old[0] in x and len(new) == 1,
+                  "%s: %s released partial signatures in exactly two rounds, attempt 1's and another: %s"
+                  % (name, n, sorted(x)))
+            check(all(len(v) == len(set(v)) for v in x.values()) and len(set(tuple(sorted(v)) for v in x.values())) == 1,
+                  "%s: %s released each tier's partial signatures once in each, over the same tiers: %s" % (name, n, x))
     finally:
         w.stop()
         kill_all(w.procs)
