@@ -285,29 +285,57 @@ gz_xe_plan_err_t gz_xe_plan_member(const gz_xe_tree_in_t *in, uint32_t member, c
 }
 
 /* Every output kind an INTERIM tree has (tree.h); anything else, a payout
- * among them, is not INTERIM. */
+ * among them, is not INTERIM. Every kind tree.h defines today is one, so
+ * this refuses only a kind tree.h does not define; a design-2 tree is
+ * refused by the leaf check (review A of #154, L-2). A new kind breaks the
+ * build here until it is classified. */
+_Static_assert(GZ_OUT_KINDS == 6, "classify the new tree output kind in interim_output");
 static int interim_output(uint8_t kind)
 {
     return kind == GZ_OUT_CHILD || kind == GZ_OUT_CHANNEL || kind == GZ_OUT_LSTOCK || kind == GZ_OUT_ANCHOR
         || kind == GZ_OUT_STATE;
 }
 
+/* The profile rests on the tree's derived fields; the ones a tree input's
+ * script comes from are tied here to bytes a txid covers (review A of #154,
+ * L-1): each node's spent script is its parent's output script, and every
+ * output a tree child spends is the script in the node's own transaction.
+ * A channel output's script stays untied: a false one either holds the
+ * output (fails closed) or makes a sweep the chain refuses (6.8, D35). The
+ * tweak (internal key and Merkle root to the output key) is C1's. */
 int gz_xe_profile_host(const gz_tree_t *t, const uint8_t host_key[33])
 {
     uint8_t leaf[32];
     if (!t || !host_key || t->n_nodes == 0 || t->n_nodes > GZ_XE_MAX_NODES) return 0;
     for (size_t i = 0; i < t->n_nodes; i++) {
         const gz_tree_node_t *n = &t->node[i];
+        gz_tx_info_t info;
         if (n->n_out > GZ_TREE_MAX_OUTPUTS) return 0;
+        if (!gz_tx_parse(n->tx, n->tx_len, &info) || info.n_out != n->n_out) return 0;
         if (i == 0) {
             if (n->cltv != 0 || n->has_merkle) return 0;           /* the root spends the funding: no host leaf */
         } else {
+            const gz_tree_node_t *up;
+            if (n->parent < 0 || (size_t)n->parent >= t->n_nodes || (size_t)n->parent == i) return 0;
+            up = &t->node[n->parent];
+            if (n->parent_vout >= up->n_out || up->out_script_len[n->parent_vout] != 34
+                || memcmp(up->out_script[n->parent_vout], n->spent_script, 34) != 0)
+                return 0;                                           /* the script it spends is its parent's */
             if (n->cltv == 0 || !n->has_merkle) return 0;          /* every input below carries the host leaf */
             gz_tree_timeout_leaf(n->cltv, host_key, leaf);
             if (memcmp(leaf, n->merkle, 32) != 0) return 0;         /* at that height, for that key */
         }
-        for (size_t o = 0; o < n->n_out; o++)
+        for (size_t o = 0; o < n->n_out; o++) {
             if (!interim_output(n->out_kind[o])) return 0;
+            if (n->out_kind[o] == GZ_OUT_CHILD || n->out_kind[o] == GZ_OUT_STATE) {
+                uint64_t v;
+                const uint8_t *sc;
+                size_t sl;
+                if (!gz_tx_output(n->tx, n->tx_len, &info, o, &v, &sc, &sl) || sl != n->out_script_len[o]
+                    || memcmp(sc, n->out_script[o], sl) != 0)
+                    return 0;                                       /* as the txid covers it */
+            }
+        }
     }
     return GZ_XE_PROFILE_INTERIM;
 }
@@ -326,7 +354,7 @@ int gz_xe_owed_no_channels(void *ctx, uint32_t member)
     return GZ_XE_OWED_NO;
 }
 
-gz_xe_plan_err_t gz_xe_plan_host(const gz_xe_tree_in_t *in, const uint8_t *owed, gz_xe_plan_t *out)
+static gz_xe_plan_err_t plan_host_fill(const gz_xe_tree_in_t *in, const uint8_t *owed, gz_xe_plan_t *out)
 {
     uint16_t root[1];
     gz_xe_plan_err_t e;
@@ -367,6 +395,14 @@ gz_xe_plan_err_t gz_xe_plan_host(const gz_xe_tree_in_t *in, const uint8_t *owed,
     if (!steps_verified(in, out, root)) return GZ_XE_PLAN_BAD_SIGNATURE;
     derive_children(out);
     return GZ_XE_PLAN_OK;
+}
+
+/* No partial plan on any refusal (review A of #154, N-1). */
+gz_xe_plan_err_t gz_xe_plan_host(const gz_xe_tree_in_t *in, const uint8_t *owed, gz_xe_plan_t *out)
+{
+    gz_xe_plan_err_t e = plan_host_fill(in, owed, out);
+    if (e != GZ_XE_PLAN_OK && out) memset(out, 0, sizeof *out);
+    return e;
 }
 
 /* ---- actions ---------------------------------------------------------------- */
@@ -1702,7 +1738,7 @@ gz_status_t gz_xe_begin(gz_xe_t *x, const gz_xe_plan_t *plan, uint8_t reason, ui
     use = plan ? plan : &x->plan;
     if (use->host) {
         if (use->profile != GZ_XE_PROFILE_INTERIM) { *refused = GZ_XE_REFUSED_PROFILE; return GZ_OK; }
-        if (rate == 0) return GZ_ERR_ARGUMENT;
+        if (rate == 0) return GZ_ERR_ARGUMENT;          /* any other rate: its bound (the fee share) is the program's */
     }
     return start(x, plan, reason, rate, out);
 }
@@ -1714,6 +1750,7 @@ gz_status_t gz_xe_release(gz_xe_t *x, const gz_outpoint_t *ops, size_t n, uint32
     uint8_t *v;
     gz_record_t r;
     gz_status_t st;
+    /* Any nonzero rate: its bound (the fee share and the 330-sat output) is the program's (15.6). */
     if (!x || !ops || !out || !refused || n == 0 || n > GZ_XE_PV_MAX_IN || rate == 0) return GZ_ERR_ARGUMENT;
     *refused = GZ_XE_REFUSED_NOT_HELD;
     if (!x->have_plan || !x->plan.host || !x->started || x->ended) return GZ_OK;

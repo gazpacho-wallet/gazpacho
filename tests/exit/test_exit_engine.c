@@ -153,8 +153,11 @@ static ctx_t T[1024];
 static size_t NT;
 static uint32_t TIP, HASHSEQ, FORCED;
 static uint64_t FLOOR;                       /* relay floor, sat/kvB; 0 none */
-static int REJECT_V2;                        /* refuse every version-2 transaction (the sweeps) */
-static uint8_t REJECT_CLASS = GZ_REFUSAL_OTHER;   /* the class REJECT_V2 refuses with */
+static int REJECT_SWEEPS;                    /* refuse every sweep the port made (by txid) */
+static uint8_t SWEEP_TXID[256][32];          /* the txids of the sweeps the port made */
+static size_t N_SWEEP_TXID;
+static uint32_t SWEEP_V = 3;                 /* the port's sweep version: 3 (6.8), or 2 (still recognised) */
+static uint8_t REJECT_CLASS = GZ_REFUSAL_OTHER;   /* the class REJECT_SWEEPS refuses with */
 static uint8_t LAST_CLASS;                   /* the class of chain_try's last refusal */
 static uint8_t HOLD[32];                     /* a transaction no block takes */
 static int HOLD_ON;
@@ -251,7 +254,9 @@ static int chain_try(const uint8_t *raw, size_t len, int ignore_floor, uint64_t 
     gz_tx_txid(bare, bl, txid);
     if (tx_find(txid) >= 0) return 1;
     LAST_CLASS = GZ_REFUSAL_OTHER;
-    if (REJECT_V2 && info.version == 2) { LAST_CLASS = REJECT_CLASS; return 0; }
+    if (REJECT_SWEEPS)
+        for (size_t k = 0; k < N_SWEEP_TXID; k++)
+            if (memcmp(SWEEP_TXID[k], txid, 32) == 0) { LAST_CLASS = REJECT_CLASS; return 0; }
     if (NT + 1 >= sizeof T / sizeof T[0]) abort();
     ctx_t *t = &T[NT];
     memset(t, 0, sizeof *t);
@@ -764,7 +769,8 @@ static size_t NCALL;
  * missing; 7 the first two swapped; 8 the last input's witness empty; 9
  * version 1; 10 a scriptSig on input 0; 11 no witness at all; 12 the last
  * input's txid altered; 13 every CSV sequence one short; 14 every non-CSV
- * sequence with bit 31 clear (a relative lock of one block). */
+ * sequence with bit 31 clear (a relative lock of one block). Version and
+ * non-CSV sequence: SWEEP_V 3 with 0xfffffffd (6.8), or 2 with 0xfffffffe. */
 static int MODE;
 static uint32_t WALLET_RATE;                  /* what the port's fee_rate answers; 0 none */
 static uint32_t port_rate(void *ctx) { (void)ctx; return WALLET_RATE; }
@@ -793,11 +799,11 @@ static int fake_sweep(void *ctx, const uint8_t scope[32], const gz_xe_sweep_in_t
     if (MODE == 5) { memset(&ins[ni], 0, sizeof ins[ni]); ins[ni].outpoint = FUND; ni++; }
     if (MODE == 6 && ni > 1) ni--;
     if (MODE == 7 && ni > 1) { gz_xe_sweep_in_t t = ins[0]; ins[0] = ins[1]; ins[1] = t; }
-    le32(tx + at, MODE == 9 ? 1 : 2); at += 4;
+    le32(tx + at, MODE == 9 ? 1 : SWEEP_V); at += 4;
     if (MODE != 11) { tx[at++] = 0; tx[at++] = 1; }
     tx[at++] = (uint8_t)ni;
     for (size_t i = 0; i < ni; i++) {
-        uint32_t seq = ins[i].csv ? (MODE == 13 ? ins[i].csv - 1 : ins[i].csv) : (MODE == 4 ? 0xffffffffu : MODE == 14 ? 0x00000001u : 0xfffffffeu);
+        uint32_t seq = ins[i].csv ? (MODE == 13 ? ins[i].csv - 1 : ins[i].csv) : (MODE == 4 ? 0xffffffffu : MODE == 14 ? 0x00000001u : SWEEP_V == 3 ? 0xfffffffdu : 0xfffffffeu);
         op36(&ins[i].outpoint, tx + at); at += 36;
         if (MODE == 10 && i == 0) { tx[at++] = 1; tx[at++] = 0x51; }
         else tx[at++] = 0;
@@ -815,6 +821,13 @@ static int fake_sweep(void *ctx, const uint8_t scope[32], const gz_xe_sweep_in_t
         }
     le32(tx + at, MODE == 3 ? locktime + 1 : locktime); at += 4;
     *tx_len = at;
+    {
+        static uint8_t bare[1u << 16];
+        size_t bl;
+        int w;
+        if (N_SWEEP_TXID < 256 && gz_xe_strip_witness(tx, at, bare, sizeof bare, &bl, &w))
+            gz_tx_txid(bare, bl, SWEEP_TXID[N_SWEEP_TXID++]);
+    }
     return 1;
 }
 
@@ -827,7 +840,7 @@ static void reset_chain(void)
     HASHSEQ = 1;
     FORCED = 0;
     FLOOR = 0;
-    REJECT_V2 = 0;
+    REJECT_SWEEPS = 0;
     REJECT_CLASS = GZ_REFUSAL_OTHER;
     HOLD_ON = 0;
     N_FAIL_OP = 0;
@@ -842,7 +855,7 @@ static void reset_engine(void)
     gz_xe_port_t port = { fake_sweep, port_rate, NULL };
     NJ = 0; JUSED = 0; NPEND = 0; NBC = 0; NLOG = 0; NW = 0; NCALL = 0; NRES = 0; NPKG = 0; NPLAIN = 0;
     DIGEST = 14695981039346656037ull;
-    DROP_BCAST = 0; MODE = 0; VERIFY_OK = 1; WALLET_RATE = 0;
+    DROP_BCAST = 0; MODE = 0; VERIFY_OK = 1; WALLET_RATE = 0; SWEEP_V = 3; N_SWEEP_TXID = 0;
     CHECK(gz_xe_init(&X, SCOPE, &port) == GZ_OK);
     CHECK(gz_runner_init(&RUN, RSLOTS, sizeof RSLOTS / sizeof RSLOTS[0], RBYTES, sizeof RBYTES, ++INC, exec, NULL) == GZ_OK);
     gz_action_list_init(&L, LSLOTS, sizeof LSLOTS / sizeof LSLOTS[0], LBYTES, sizeof LBYTES);
@@ -1073,7 +1086,9 @@ static void test_plans(void)
     CHECK(gz_xe_plan_member(&in, 1, own, &PLAN) == GZ_XE_PLAN_OK && VERIFY_CALLS == PLAN.n_steps);
     VERIFY_OK = 0;
     CHECK(gz_xe_plan_member(&in, 1, own, &PLAN) == GZ_XE_PLAN_BAD_SIGNATURE);
+    memset(&PLAN, 0x5a, sizeof PLAN);
     CHECK(gz_xe_plan_host(&in, NO_OWED, &PLAN) == GZ_XE_PLAN_BAD_SIGNATURE);
+    CHECK(PLAN.n_nodes == 0 && PLAN.host == 0 && PLAN.profile == 0);       /* no partial plan claims INTERIM */
     VERIFY_OK = 1;
     in.verify = NULL;
     CHECK(gz_xe_plan_member(&in, 1, own, &PLAN) == GZ_XE_PLAN_ARGUMENT);
@@ -1104,7 +1119,9 @@ static void test_plans(void)
         memcpy(&TREE, &SAVED, sizeof TREE);
         TREE.node[0].tx[0] = 2;                                /* the root, for the host */
         gz_tx_txid(TREE.node[0].tx, TREE.node[0].tx_len, TREE.node[0].txid);
+        memset(&PLAN, 0x5a, sizeof PLAN);
         CHECK(gz_xe_plan_host(&in, NO_OWED, &PLAN) == GZ_XE_PLAN_BAD_TREE);
+        CHECK(PLAN.n_nodes == 0 && PLAN.host == 0 && PLAN.profile == 0);
     }
     memcpy(&TREE, &SAVED, sizeof TREE);
     CHECK(gz_xe_plan_member(&in, 1, own, &PLAN) == GZ_XE_PLAN_OK);
@@ -1800,9 +1817,11 @@ static void test_failed(void)
 static void test_port(void)
 {
     uint8_t how = 0;
+    for (int vi = 0; vi < 2; vi++)                                  /* each fault in both recognised shapes */
     for (int mode = 1; mode <= 14; mode++) {
         if (mode == 13) continue;                                   /* a spare's delay: below */
         host_plan(4, NULL);
+        SWEEP_V = vi == 0 ? 3u : 2u;
         begin(GZ_XE_WHY_HOST_RECOVER);
         MODE = mode;
         while (TIP < END - 5) block();
@@ -1853,7 +1872,7 @@ static void test_port(void)
      * inputs offered again (M2, item 3). */
     host_plan(4, NULL);
     begin(GZ_XE_WHY_HOST_RECOVER);
-    REJECT_V2 = 1;
+    REJECT_SWEEPS = 1;
     while (TIP < END - 5) block();
     CHECK(NCALL == 1 && journal_count(GZ_XE_REC_SWEEP) == 1);
     while (TIP < END - 5 + GZ_XE_SWEEP_LIFE - 1) block();
@@ -1862,7 +1881,7 @@ static void test_port(void)
     CHECK(journal_done(GZ_XE_SWEEP_RETIRED) == 1 && has_log("host_sweep_retired"));
     CHECK(has_log("host_sweep_refused"));
     CHECK(NCALL == 2);                                              /* offered again at once */
-    REJECT_V2 = 0;
+    REJECT_SWEEPS = 0;
     run_until_end(20);
     CHECK(ended(&how) && how == GZ_XE_END_HOST_RECOVERED);
 }
@@ -1997,13 +2016,13 @@ static void test_sweep_evicted(void)
     block();                                                        /* seen in the mempool at E - 4 */
     block();
     chain_vanish(sw);                                               /* evicted, unreported */
-    REJECT_V2 = 1;
+    REJECT_SWEEPS = 1;
     while (TIP < END + 1) block();
     CHECK(journal_done(GZ_XE_SWEEP_RETIRED) == 0 && NCALL == 1);    /* not before E - 4 + 6 */
     block();                                                        /* E + 2 */
     CHECK(journal_done(GZ_XE_SWEEP_RETIRED) == 1);
     CHECK(NCALL == 2);                                              /* its inputs offered again */
-    REJECT_V2 = 0;
+    REJECT_SWEEPS = 0;
     HOLD_ON = 0;
     run_until_end(30);
     CHECK(ended(&how) && how == GZ_XE_END_HOST_RECOVERED);
@@ -2040,6 +2059,78 @@ static void test_old_sweep(void)
     CHECK(ended(&how) && how == GZ_XE_END_HOST_RECOVERED);
     CHECK(journal_class(&CALLS[0].in[0].outpoint, GZ_XE_S2));
     CHECK(!journal_class(&CALLS[0].in[0].outpoint, GZ_XE_S8));
+}
+
+/* Owner row 105: the engine recognises its own version-3 sweep (6.8: version
+ * 3, 0xfffffffd on every CLTV-leaf input), and a version-2 one with
+ * 0xfffffffe still. The sweep as broadcast, its settlement, its spends
+ * classed as the host's own across a restart at one confirmation, and the
+ * old-sweep ring across a restart. The faults (lock time, 0xffffffff, bit 31
+ * clear, a missing witness, an extra or a missing input) are test_port's,
+ * run in both shapes. */
+static void test_sweep_version(uint32_t v)
+{
+    uint8_t how = 0, old[GZ_XE_MAX_SWEEP], oid[32], sw[32], b[36];
+    size_t olen;
+    uint64_t fee, vs;
+    gz_action_kind_t first[2];
+    int i;
+    host_plan(4, NULL);
+    SWEEP_V = v;
+    begin(GZ_XE_WHY_HOST_RECOVER);
+    while (TIP < END - 5) block();                                  /* the sweep, at E - 5 */
+    CHECK(NCALL == 1 && N_SWEEP_TXID == 1);
+    if (NCALL != 1 || N_SWEEP_TXID != 1) return;
+    memcpy(sw, SWEEP_TXID[0], 32);
+    i = tx_find(sw);
+    CHECK(i >= 0 && T[i].height == 0);                              /* broadcast, in the mempool */
+    if (i < 0) return;
+    CHECK(T[i].version == v && T[i].locktime == END - 5 && T[i].n_in == CALLS[0].n);
+    for (size_t k = 0; k < T[i].n_in; k++) {
+        CHECK(CALLS[0].in[k].csv == 0);
+        CHECK(T[i].seq[k] == (v == 3 ? 0xfffffffdu : 0xfffffffeu));
+    }
+    block();                                                        /* mined: one confirmation */
+    CHECK(T[i].height == TIP);
+    restart(first);                                                 /* recognised from the journal */
+    run_until_end(20);
+    CHECK(ended(&how) && how == GZ_XE_END_HOST_RECOVERED);
+    CHECK(NCALL == 1 && journal_done(GZ_XE_SWEEP_SETTLED) == 1 && journal_done(GZ_XE_SWEEP_RETIRED) == 0);
+    for (size_t k = 0; k < CALLS[0].n; k++) {
+        const gz_outpoint_t *o = &CALLS[0].in[k].outpoint;
+        op36(o, b);
+        CHECK(spender(b) == i && T[i].height != 0);                 /* spent by that sweep, buried */
+        CHECK(journal_class(o, GZ_XE_S2) && !journal_class(o, GZ_XE_S8));
+    }
+
+    /* The old-sweep ring: a retired sweep of this shape turns up after a
+     * restart and is still the host's own. */
+    host_plan(4, NULL);
+    SWEEP_V = v;
+    begin(GZ_XE_WHY_HOST_RECOVER);
+    while (TIP < END - 6) block();
+    DROP_BCAST = 1;
+    block();
+    CHECK(NCALL == 1);
+    while (TIP < END + 1) block();
+    CHECK(journal_done(GZ_XE_SWEEP_RETIRED) == 1 && NCALL == 2);
+    olen = journal_sweep(0, old, sizeof old);
+    CHECK(olen > 0);
+    if (!olen) return;
+    CHECK(old[0] == v && old[1] == 0 && old[2] == 0 && old[3] == 0);   /* the journal keeps the shape */
+    CHECK(chain_try(old, olen, 1, &fee, &vs) == 1);                 /* the retired one turns up after all */
+    txid_of(old, olen, oid);
+    memcpy(HOLD, oid, 32);
+    HOLD_ON = 1;
+    restart(first);                                                 /* and the ring comes back from the journal */
+    while (TIP < END + 12) block();
+    CHECK(journal_done(GZ_XE_SWEEP_RETIRED) == 2 && NCALL == 2);
+    HOLD_ON = 0;
+    run_until_end(20);
+    CHECK(ended(&how) && how == GZ_XE_END_HOST_RECOVERED);
+    op36(&CALLS[0].in[0].outpoint, b);
+    CHECK(spender(b) >= 0 && memcmp(T[spender(b)].txid, oid, 32) == 0 && T[spender(b)].height != 0);
+    CHECK(journal_class(&CALLS[0].in[0].outpoint, GZ_XE_S2) && !journal_class(&CALLS[0].in[0].outpoint, GZ_XE_S8));
 }
 
 /* L-2: an anchor's watch told pending does not hold the path. */
@@ -2090,12 +2181,12 @@ static void test_host_restart(void)
     /* More than 16 sweeps over a life, every one retired but the last. */
     host_plan(4, NULL);
     begin(GZ_XE_WHY_HOST_RECOVER);
-    REJECT_V2 = 1;
+    REJECT_SWEEPS = 1;
     while (NCALL < 18 && TIP < END + 200) block();
     CHECK(NCALL >= 18 && journal_count(GZ_XE_REC_SWEEP) >= 17);
     restart(first);                                                 /* loads, no slot short */
     CHECK(first[0] == GZ_ACTION_BROADCAST);
-    REJECT_V2 = 0;
+    REJECT_SWEEPS = 0;
     run_until_end(30);
     CHECK(ended(&how) && how == GZ_XE_END_HOST_RECOVERED);
 }
@@ -2315,8 +2406,9 @@ static void test_profile(void)
     CHECK(gz_xe_plan_host(&in, NO_OWED, &PLAN) == GZ_XE_PLAN_PAYOUT_TREE && PLAN.n_nodes == 0 && PLAN.profile == 0);
     in.host_key = HOSTK;
     /* Trees that are not INTERIM: refused, and no plan is made. */
-    for (int c = 0; c < 7; c++) {
+    for (int c = 0; c < 11; c++) {
         uint16_t leaf = TREE.leaf_state[0], last = (uint16_t)(TREE.n_nodes - 1u);
+        uint8_t pv = TREE.node[1].parent_vout;
         memcpy(&TREE2, &TREE, sizeof TREE);
         switch (c) {
         case 0: TREE2.node[1].cltv = 0; TREE2.node[1].has_merkle = 0; break;      /* an input without the host leaf */
@@ -2329,7 +2421,14 @@ static void test_profile(void)
             gz_tree_timeout_leaf(END, HOSTK, TREE2.node[0].merkle);
             break;
         case 5: TREE2.node[last].has_merkle = 0; break;                           /* the leaf's input, height kept */
-        default: TREE2.node[last].cltv = 0; break;                                /* the leaf's input, no height */
+        case 6: TREE2.node[last].cltv = 0; break;                                 /* the leaf's input, no height */
+        case 7: TREE2.node[1].spent_script[5] ^= 1; break;                        /* not the script its parent pays */
+        case 8:                                                                   /* both fields moved, the bytes not */
+            TREE2.node[0].out_script[pv][5] ^= 1;
+            TREE2.node[1].spent_script[5] ^= 1;
+            break;
+        case 9: TREE2.node[1].parent = (int16_t)TREE.n_nodes; break;              /* no such parent */
+        default: TREE2.node[leaf].n_out--; break;                                 /* an output count the bytes have not */
         }
         in.tree = &TREE2;
         CHECK(gz_xe_profile_host(&TREE2, HOSTK) == 0);
@@ -2975,14 +3074,14 @@ static void test_fee_classes(void)
         gz_outpoint_t o;
         host_plan(4, NULL);
         begin(GZ_XE_WHY_HOST_RECOVER);
-        REJECT_V2 = 1;
+        REJECT_SWEEPS = 1;
         REJECT_CLASS = cls[c];
         while (TIP < END + 40) block();
         input_op(&PLAN, 1, &o);
         CHECK(count_offered(&o) >= 7);                                          /* retired and made again, every 6 tips */
         CHECK(journal_done(GZ_XE_SWEEP_HELD) == 0 && !has_log("host_sweep_below_floor"));
         CHECK(journal_done(GZ_XE_SWEEP_RETIRED) >= 6 && done_with_fee(1) == 0);
-        REJECT_V2 = 0;
+        REJECT_SWEEPS = 0;
         run_until_end(30);
         CHECK(ended(&how) && how == GZ_XE_END_HOST_RECOVERED);
     }
@@ -3212,6 +3311,8 @@ int main(void)
     test_floor();
     test_sweep_evicted();
     test_old_sweep();
+    test_sweep_version(3);
+    test_sweep_version(2);
     test_pending_anchor();
     test_late();
     test_child_held_back();

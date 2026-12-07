@@ -113,7 +113,16 @@ pv-kick-late ## exit_engine.c ## out->w_height[0] = h + 1; ## out->w_height[0] =
 pv-port-asked ## exit_engine.c ## no_offer = started && x->port_tip_known && x->port_tip == tip; ## no_offer = 0;
 pv-auto-now ## exit_engine.c ## else s0 = ab > tip ? ab : tip; ## else s0 = tip;
 pv-settle-late ## exit_engine.c ## out->w_slot[k] = h + B;                         /* mined at h + 1, B deep at h + B */ ## out->w_slot[k] = h + B + 1u;
-# survivor: pv-settle-late a sweep slot is busy B tips in the walk; the 16 slots fill only when sweeps stay unmined, which the walk assumes they do not (a full table is the engine's host_sweep_no_slot case)
+# survivor: pv-settle-late equivalent while B < 16: the walk makes at most one sweep a tip and each settles B tips later, so at most B (3) of the 16 slots are ever busy and a slot freed one tip later changes no schedule (a full table is the engine's host_sweep_no_slot case)
 pv-held-owed ## exit_engine.c ## else if (kind != K_SPARE && owed_below(p, nd->first, kind == K_IN ? nd->count : 1u)) why = GZ_XE_HELD_OWED; ## else if (0) why = GZ_XE_HELD_OWED;
 pv-held-floor ## exit_engine.c ## else if (h->fee_count >= GZ_XE_FEE_HOLD) why = GZ_XE_HELD_FLOOR; ## else if (0) why = GZ_XE_HELD_FLOOR;
 planned-unwatched-start ## exit_engine.c ## if (!f->watched || !f->synced) return GZ_OK;                        /* nothing on absence alone */ ## (void)0;
+parse-version-v2-only ## exit_engine.c ## info.version < 2)) return 0; ## info.version != 2)) return 0;
+parse-version-v3-only ## exit_engine.c ## info.version < 2)) return 0; ## info.version != 3)) return 0;
+profile-parent-script ## exit_engine.c ## || memcmp(up->out_script[n->parent_vout], n->spent_script, 34) != 0) ## )
+profile-parent-range ## exit_engine.c ## if (n->parent < 0 || (size_t)n->parent >= t->n_nodes || (size_t)n->parent == i) return 0; ## if (n->parent < 0) return 0;
+# survivor: profile-parent-range a parent index past the tree reads a node with no outputs (the array is GZ_TREE_MAX_NODES long and zero past n_nodes), so the next check refuses it; gz_xe_plan_host also requires parent < i
+profile-tx-parse ## exit_engine.c ## if (!gz_tx_parse(n->tx, n->tx_len, &info) || info.n_out != n->n_out) return 0; ## if (!gz_tx_parse(n->tx, n->tx_len, &info)) return 0;
+profile-out-bytes ## exit_engine.c ## || memcmp(sc, n->out_script[o], sl) != 0) ## )
+profile-out-bytes-skipped ## exit_engine.c ## if (n->out_kind[o] == GZ_OUT_CHILD || n->out_kind[o] == GZ_OUT_STATE) { ## if (0) {
+plan-host-partial ## exit_engine.c ## if (e != GZ_XE_PLAN_OK && out) memset(out, 0, sizeof *out); ## (void)e;

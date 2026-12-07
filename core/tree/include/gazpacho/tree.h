@@ -160,7 +160,9 @@ int gz_exit_signing_check(int64_t E, uint32_t d, int64_t funding_deadline, const
 /* ------------------------------------------------------------- the tree */
 
 enum { GZ_NODE_FIXED = 1, GZ_NODE_LEAF_KICKOFF = 2, GZ_NODE_LEAF_STATE = 3 };
-enum { GZ_OUT_CHILD = 1, GZ_OUT_CHANNEL = 2, GZ_OUT_LSTOCK = 3, GZ_OUT_ANCHOR = 4, GZ_OUT_STATE = 5 };
+/* GZ_OUT_KINDS stays last: a new kind goes before it, and the exit engine's
+ * profile check fails to build until the kind is classified (#508). */
+enum { GZ_OUT_CHILD = 1, GZ_OUT_CHANNEL = 2, GZ_OUT_LSTOCK = 3, GZ_OUT_ANCHOR = 4, GZ_OUT_STATE = 5, GZ_OUT_KINDS };
 
 /* One tree transaction, as gz_tree_build rebuilt it. Node order is the
  * import's (depth first: a fixed kickoff, then its children in order; a leaf
