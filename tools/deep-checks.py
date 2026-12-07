@@ -69,6 +69,10 @@ import time
 #   the tool makes its own operator mutants, so one that does not compile is
 #   an ordinary result, not a broken list.
 TOOLS = {
+    # First: the matrix runs in this order, and the rule-removed run is the one
+    # a signing change most needs.
+    "signing-rules": dict(script="tools/signing-mutants.py", list=None, shards=8, prep="signing",
+                          survivor=r"^(?:SURVIVOR|MISSING) (.+)$"),
     "tree": dict(script="tools/mutate-tree.py", list="tests/tree/mutants.txt", sep="\t", base="", esc="module",
                  shards=6, prep=None, cmd=["{src}", "{work}", "-j", "{jobs}"],
                  survivor=r"^\s*SURVIVOR, NOT TRIAGED: (\S+)"),
@@ -105,8 +109,6 @@ TOOLS = {
                     survivor=r"^SURVIVED (\d+ line \d+: .*)$", generated=True),
     "signing": dict(script="tools/signing-mutants.py", list=None, shards=16, prep="signing",
                     survivor=r"^(?:SURVIVOR|MISSING) (.+)$", generated=True),
-    "signing-rules": dict(script="tools/signing-mutants.py", list=None, shards=8, prep="signing",
-                          survivor=r"^(?:SURVIVOR|MISSING) (.+)$"),
 }
 # Used only if the targets cannot be read from tools/signing-mutants.py.
 SIGNING_TARGETS = ["test_signing", "test_signing_wb", "test_round_msg", "test_bip341", "test_bip327", "test_c7_audit"]

@@ -304,22 +304,43 @@ The long checks, on GitHub's runners instead of the build server: the repository
 Suites (`suite`):
 
 - `fuzz`: one libFuzzer build (as the CI job), then one job per `fuzz_*` target, 600 seconds each by default (`fuzz_seconds`), under ASan and UBSan. A finding is saved as a `crash-*` or `leak-*` file in the target's artifact.
-- `mutation`: every mutation tool present on the ref (`tree`, `node`, `api`, `chain-watch`, `net`, `storage`, `lobby`, `signing` and the signing rule-removed run, and on their branches `keys` and `s5s6`), each list split into shards that run in parallel. `tools` picks some (`-f tools=tree,net`), `shards` overrides the number of shards per tool. Each shard runs the tool's own script on its share of the mutants, so the verdict is the tool's: a shard fails when the tool exits non-zero. The helper exits 3 when the tool's only complaint is surviving mutants (no mutant that failed to apply or build, no failing baseline, no crash, no timeout), and 1 for anything else.
-- `valgrind`: every compiled test under memcheck with its full arguments (CI runs reduced ones), in 6 shards, and the constant-time checks.
+- `mutation`: every mutation tool present on the ref, each list split into shards that run in parallel: `tree`, `node`, `api`, `chain-watch`, `net`, `storage`, `keys`, `s5s6`, `exit`, `funding`, `signer`, `lobby`, `journal` (one shard: the tool makes and runs its mutants as one set), `signing` (the operator mutants of the signing engine) and `signing-rules` (every safety rule of `core/signing/signing.c` removed in turn, 141 today: the run the build server made with `tools/signing-mutants.py rules`). `tools` picks some (`-f tools=signing-rules,node`), `shards` overrides the number of shards per tool. Each shard runs the tool's own script on its share of the mutants, so the verdict is the tool's. A shard is `ok`, `survivors` (exit 3: untriaged surviving mutants and nothing else wrong) or `failed` (exit 1: a mutant that did not apply or build, a failing baseline, a crash; or `timeout`). A survivor the tool's list triages is not counted. A tool that exits 0 but prints untriaged survivors (`signing`, `signing-rules`, `journal`) counts as `survivors`, not `ok`. The signing shards build every target the tool rebuilds and run the unmutated tests first. A signing rule whose exact text is also an untriaged mutant of `tests/node/mutants.txt` (`SWALLOWED_FUNDING_FLAG`, `RETRY_TOLD`) cannot be killed by the signing tests; its survival is shown as a note naming the node mutant, which the `node` shards must kill.
+  - **The list check** (`mutation (lists 0)`) runs first in every mutation run, in a minute: each mutant of every list must still apply, its OLD text exactly once in its file or, with N, its Nth occurrence present; every signing rule's `RULE:` marker must be on one line holding the rule's text; every lobby named mutant must apply once. A mutant that no longer applies tests nothing, and the tools find it only when they reach it. `python3 -I tools/deep-checks.py lists . /tmp/lists` runs it locally.
+  - **Which mutants** (`select`): `all` (the default, and the nightly run); `changed`, the mutants that act on a line changed since the merge base with `base` (default `main`), or whose own list entry is new or changed (the `journal` tool runs all of its mutants if any is selected); `names`, the `TOOL:NAME` items of `names`, separated by commas or spaces. A selection gets as many shards as it needs, at the size of a full run's shard. A full `node` run shards with the tool's own `--shard`, so its check of orphaned triage lines still runs; a selection passes names. A change to a tool's own code is not a changed line of any mutant: run that tool whole (`-f tools=<tool>`).
+- `valgrind`: every compiled test under memcheck with its full arguments (CI runs reduced ones), in 6 shards, and the constant-time checks (`storage_ctime`, `signing_ctime`, `signer_ctime`).
 - `msan`: the MemorySanitizer build of CI with `-DGZ_LONG_TESTS=ON`, every test, in 4 shards. The MSan OpenSSL is built and cached by a job of its own that never checks out the ref under test; the shards only restore it, so a dispatch of an untrusted branch cannot write a tampered OpenSSL into `main`'s cache.
-- `sanitizers`: gcc and clang with ASan and UBSan and the long tests (gcc with the wallet break-checks too), 3 shards each, and the chain worker under ThreadSanitizer.
-- `regtest`: `tools/regtest-tree.py` against Bitcoin Core 29.1. The tarball comes from bitcoincore.org; the job requires good signatures on `SHA256SUMS` from at least 3 builder keys of `bitcoin-core/guix.sigs` (pinned by commit), requires `SHA256SUMS` to name the hash pinned in the workflow, and checks the tarball against it.
+- `sanitizers`: gcc and clang with ASan and UBSan and the long tests (gcc with the wallet break-checks too), 3 shards each, and the chain worker and the program's chain adapter under ThreadSanitizer (`tools/chain-tsan.sh`, `tools/pchain-tsan.sh`).
+- `regtest`: against Bitcoin Core 29.1, `tools/regtest-tree.py` and every CTest test that runs a script reading `GZ_BITCOIN_BIN` (the program's Slice 1, Slice 1.5, sweep, funding and helper tests: those that skip on a server without a node); a skipped one fails the run. The tarball comes from bitcoincore.org; the job requires good signatures on `SHA256SUMS` from at least 3 builder keys of `bitcoin-core/guix.sigs` (pinned by commit), requires `SHA256SUMS` to name the hash pinned in the workflow, and checks the tarball against it.
 - `all` (the default, and the nightly run): everything above.
 
 **It shares the runners with CI.** The repository gets 20 jobs at once in all, for pull requests' CI and the deep checks together, and CI's 13 required jobs must always find a runner. So the deep checks never hold more than 7: the suites run one after another (sanitizers and TSan, then valgrind, msan, fuzz, mutation; regtest and the OpenSSL build beside the first), each suite's shards limited by `max-parallel` (mutation 6, fuzz 4, valgrind 3, sanitizers 3, msan 2). A suite that fails does not stop the ones after it. `all` therefore takes many hours and is meant for the nightly run; prefer one suite, and `tools` for a mutation run.
 
 The workflow file and its helper, `tools/deep-checks.py`, are taken from the workflow's own commit; only the code under test comes from `ref`. That holds against an honest ref only: a job that builds the ref runs its CMake code and tests in the same workspace before the helper reports, so a hostile ref could rewrite its own report. The token is read-only and no secret is present, so it can harm nothing but its own result (and a ref decides its own tests anyway). On a pull request the workflow's commit is the merge commit, so the helper there is the pull request's own copy. Adding a mutation tool is one entry in the helper's `TOOLS` table. A pull request that changes either file runs a smoke set on its own head: fuzz at 30 seconds per target, `chain-watch` in 2 shards (exit 3, survivors only, passes there and the survivors are listed; a failed preparation or a timeout stays red), and regtest.
 
+**How long each suite takes** (measured 2026-12-06 on this branch, merged with `main`; wall clock from the dispatch to the summary, while other suites and CI's runs shared the 20 runners, so queueing is included):
+
+| Suite | Wall clock | Jobs | Notes |
+|---|---|---|---|
+| `regtest` | 17 min | 1 (10 min) | 14 node tests on Core 29.1 and the T1 tree, none skipped |
+| `sanitizers` | 44 min | 6 + TSan | gcc and clang ASan+UBSan, long tests included |
+| `fuzz`, 60 s per target | 26 min | build + 22 | 4 targets at a time |
+| `msan` | 34 min | OpenSSL + 4 | |
+| `valgrind` | 60 min | 6 | full arguments, and the constant-time checks |
+| `mutation`, `select=all` | 4 h 53 min | 68 | 6 shards at a time; the 16 `signing` shards are the long part (31 to 51 min each, up to 2 h when a mutant hangs until the tool's 90-minute limit); 615 survivors, 579 of them operator mutants of the signing engine, which the tool does not triage |
+| `mutation -f tools=signing-rules` | 17 min | lists + 8 | the 141 rules, 7 to 12 min per shard (61 min on the build server with 3 workers) |
+| pull request smoke set | 36 min | | |
+
+`select=changed` on a typical branch runs a few shards of the touched tools: minutes for the list tools, about 15 minutes for a `signing` or `signing-rules` shard (most of it the build).
+
 **Starting a run.** Run it on your own branch, and keep runs on someone else's branch small:
 
-    gh workflow run deep-checks.yml -f ref=<branch> -f suite=mutation
+    gh workflow run deep-checks.yml -f ref=<branch> -f suite=mutation -f select=changed      # the mutants of your changed lines
+    gh workflow run deep-checks.yml -f ref=<branch> -f suite=mutation -f tools=signing-rules # the 141 rules
+    gh workflow run deep-checks.yml -f ref=<branch> -f suite=mutation -f select=names -f names='signing-rules:H11_MEMBER node:kind-lobby-first'
     gh workflow run deep-checks.yml -f ref=<branch> -f suite=mutation -f tools=net -f shards=4
     gh workflow run deep-checks.yml -f ref=<sha> -f suite=fuzz -f fuzz_seconds=1800
+
+The workflow runs from `main` unless `--ref` names another branch; `-f ref=` is the code checked. A builder checks its own branch with `select=changed` while it works, and before handing over; the full run is the nightly one.
 
 **Reading the results.**
 
@@ -329,5 +350,6 @@ The workflow file and its helper, `tools/deep-checks.py`, are taken from the wor
     gh run view <run-id> --log-failed                     # the failing steps' output
     gh run download <run-id> -n summary                   # summary.md, survivors.txt, results.json
     gh run download <run-id> -p 'deep-mutation-net-*'     # each shard's log.txt, survivors.txt, result.json
+    gh run download <run-id> -n mutation-selection        # the mutants the plan chose, per tool
 
-The `summary` job merges every shard's `result.json` and `survivors.txt` into one table (also shown on the run's page) and one list of surviving mutants, one `TOOL<tab>MUTANT` per line. A shard stopped by its time budget says `timeout`; its log and the survivors found so far are still kept. A job that did not succeed is named in the headline even when it failed before writing a result (in Configure or Build, say), and every job's result is listed at the end. Artifacts are kept 14 days, the summary 30.
+The `summary` job merges every shard's `result.json` and `survivors.txt` into one table (also shown on the run's page) and one list of surviving mutants, one `TOOL<tab>MUTANT` per line (`survivors.txt` of the `summary` artifact: the survivors to kill or triage). Each shard's `log.txt` has the tool's whole output, with the test that killed each mutant; the `lobby` and `journal` shards keep the tool's `results.txt` too. A shard stopped by its time budget says `timeout`; its log and the survivors found so far are still kept. A job that did not succeed is named in the headline even when it failed before writing a result (in Configure or Build, say), and every job's result is listed at the end. Artifacts are kept 14 days, the summary 30.
