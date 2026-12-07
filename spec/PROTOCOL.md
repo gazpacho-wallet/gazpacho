@@ -282,6 +282,16 @@ Kind ranges are in section 10.1. "Acceptance rules" names the checks a receiver 
 | `gazpacho/card` | Was the digest of a signed host card | 5 | `discovery.md` 4 | **Reserved**: the card is withdrawn in draft 2; the tag is never reused |
 | `gazpacho/anchor` | A coin anchor statement | 5 | `discovery.md` 9.1 | Specified |
 | `gazpacho/beacon` | A lobby beacon; also its deduplication id | 5 | `discovery.md` 8.1 | Specified |
+| `gazpacho/tower-session` | A member's session key binding itself to one tower, in `session_open` | tower | `watchtower.md` 3.2 | Specified (draft 1, not reviewed; built on tentative owner decisions of 2026-12-07); no vector yet |
+| `gazpacho/tower-store` | Digest a member's session signature on a stored blob covers | tower | `watchtower.md` 3.2 | Specified (draft 1, not reviewed; built on tentative owner decisions of 2026-12-07); no vector yet |
+| `gazpacho/tower-ack` | Digest a tower's acknowledgement of a stored blob covers | tower | `watchtower.md` 5 | Specified (draft 1, not reviewed; built on tentative owner decisions of 2026-12-07); no vector yet |
+| `gazpacho/tower-status` | Digest a tower's signed liveness status covers | tower | `watchtower.md` 6 | Specified (draft 1, not reviewed; built on tentative owner decisions of 2026-12-07); no vector yet |
+| `gazpacho/tower-check` | Digest a tower's signed answer to a challenged `check` covers | tower | `watchtower.md` 6 | Specified (draft 2, not reviewed; built on tentative owner decisions of 2026-12-07); no vector yet |
+| `gazpacho/tower-query` | Digest a member's session signature on `check` and `tower_status_request` covers | tower | `watchtower.md` 3.2 | Specified (draft 2, not reviewed; built on tentative owner decisions of 2026-12-07); no vector yet |
+| `gazpacho/tower-extend` | Digest a member's session signature on `extend` covers | tower | `watchtower.md` 3.2 | Specified (draft 2, not reviewed; built on tentative owner decisions of 2026-12-07); no vector yet |
+| `gazpacho/tower-delete` | Digest a member's session signature on `delete` covers | tower | `watchtower.md` 3.2 | Specified (draft 2, not reviewed; built on tentative owner decisions of 2026-12-07); no vector yet |
+| `gazpacho/tower-backup-locator` | Locator of a member's backup blob, from its `backup_root` and counter | tower | `watchtower.md` 2.4 | Specified (draft 1, not reviewed; built on tentative owner decisions of 2026-12-07); no vector yet |
+| `gazpacho/tower-backup-key` | Encryption key of a member's backup blob, from its `backup_root` and counter | tower | `watchtower.md` 2.4 | Specified (draft 1, not reviewed; built on tentative owner decisions of 2026-12-07); no vector yet |
 | `gazpacho/test` | A tagged hash in a unit test (`wallet/tests/test_wallet_keys.c`). Never for coins, never on the wire | — | The test that uses it | Reserved (tests only) |
 
 Other fixed strings, which are plain SHA-256 inputs, not tags:
