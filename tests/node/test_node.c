@@ -275,10 +275,28 @@ static void test_watch_registry(void)
     h_arg_t b[3] = {{10, a2, 2}, {12, txid, 32}, {14, d3, 4}};
     h_cmd(&h, GZ_TE_CMD_WATCH, b, 3);
     CHECK(h_count(&h, m, GZ_ACTION_WATCH_TX) == 2);
+    /* A repeat is a real re-ask (review of #104, N1 and L-4): issued again,
+     * at the largest depth asked, never lower, so its answer comes again
+     * and reaches every engine that holds the watch. */
     m = h_mark(&h);
-    h_cmd(&h, GZ_TE_CMD_WATCH, a, 2); /* a repeat at a smaller depth: nothing */
-    h_cmd(&h, GZ_TE_CMD_WATCH, b, 3); /* the same depth: nothing */
-    CHECK(h_count(&h, m, GZ_ACTION_WATCH_TX) == 0);
+    h_cmd(&h, GZ_TE_CMD_WATCH, a, 2); /* a repeat at a smaller depth: issued at 3 */
+    CHECK(h_count(&h, m, GZ_ACTION_WATCH_TX) == 1);
+    for (size_t i = m; i < h.n_log; i++)
+        if (h.log[i].a.kind == GZ_ACTION_WATCH_TX) CHECK(h.log[i].a.u.watch_tx.depth == 3);
+    m = h_mark(&h);
+    h_cmd(&h, GZ_TE_CMD_WATCH, b, 3); /* the same depth: issued again */
+    CHECK(h_count(&h, m, GZ_ACTION_WATCH_TX) == 1);
+    {   /* its SYNCED reaches the engine that asked again */
+        gz_event_t sy;
+        memset(&sy, 0, sizeof sy);
+        sy.kind = GZ_EVENT_CHAIN;
+        sy.u.chain.kind = GZ_CHAIN_WATCH_SYNCED;
+        sy.u.chain.is_tx = 1;
+        memcpy(sy.u.chain.txid, txid, 32);
+        m = h_mark(&h);
+        h_event(&h, &sy);
+        CHECK(h_said(&h, m, "test-chain area=0x7e57 kind=7") && h_said(&h, m, "test-chain area=0x7e58 kind=7"));
+    }
     gz_event_t ev;
     memset(&ev, 0, sizeof ev);
     ev.kind = GZ_EVENT_CHAIN;
@@ -293,6 +311,108 @@ static void test_watch_registry(void)
     m = h_mark(&h);
     h_event(&h, &ev);
     CHECK(!h_said(&h, m, "test-chain"));
+    CHECK_NO_NODE_ERROR(&h);
+    h_free(&h);
+}
+
+/* N1, L-4: an engine that asks for a watch another engine already holds
+ * gets an answer of its own: the action is issued again (not dropped), and
+ * the SYNCED that follows reaches it. */
+static void test_watch_second_engine(void)
+{
+    h_t h;
+    uint8_t txid[32], d2[4], a2[2];
+    memset(txid, 0xcd, sizeof txid);
+    gz_put_u32(d2, 2);
+    gz_put_u16(a2, GZ_AREA_TEST2);
+    h_init(&h, 1, 2);
+    h_start(&h);
+    h_arg_t a[2] = {{12, txid, 32}, {14, d2, 4}};
+    h_cmd(&h, GZ_TE_CMD_WATCH, a, 2);
+    gz_event_t sy;
+    memset(&sy, 0, sizeof sy);
+    sy.kind = GZ_EVENT_CHAIN;
+    sy.u.chain.kind = GZ_CHAIN_WATCH_SYNCED;
+    sy.u.chain.is_tx = 1;
+    memcpy(sy.u.chain.txid, txid, 32);
+    h_event(&h, &sy);                         /* the first engine's answer */
+    size_t m = h_mark(&h);
+    h_arg_t b[3] = {{10, a2, 2}, {12, txid, 32}, {14, d2, 4}};
+    h_cmd(&h, GZ_TE_CMD_WATCH, b, 3);         /* the second asks, at the same depth */
+    CHECK(h_count(&h, m, GZ_ACTION_WATCH_TX) == 1);
+    m = h_mark(&h);
+    h_event(&h, &sy);
+    CHECK(h_said(&h, m, "test-chain area=0x7e58 kind=7"));
+    CHECK_NO_NODE_ERROR(&h);
+    h_free(&h);
+}
+
+/* L9 of the review of #104: each WATCH the composite issues carries a
+ * generation of its own, and a WATCH_SYNCED (or FAILED, or PENDING) names
+ * the generation it answers. An engine is given an answer only for its own
+ * latest request or a later one, never one for a request it made before
+ * asking again; an answer with generation 0 (not given) reaches all. */
+static void test_watch_generation(void)
+{
+    h_t h;
+    uint8_t txid[32], d1[4], a2[2];
+    uint32_t g1 = 0, g2 = 0;
+    memset(txid, 0xef, sizeof txid);
+    gz_put_u32(d1, 1);
+    gz_put_u16(a2, GZ_AREA_TEST2);
+    h_init(&h, 1, 2);
+    h_start(&h);
+    size_t m = h_mark(&h);
+    h_arg_t a[2] = {{12, txid, 32}, {14, d1, 4}};
+    h_cmd(&h, GZ_TE_CMD_WATCH, a, 2);
+    for (size_t i = m; i < h.n_log; i++)
+        if (h.log[i].a.kind == GZ_ACTION_WATCH_TX) g1 = h.log[i].a.u.watch_tx.gen;
+    CHECK(g1 != 0);
+    m = h_mark(&h);
+    h_arg_t b[3] = {{10, a2, 2}, {12, txid, 32}, {14, d1, 4}};
+    h_cmd(&h, GZ_TE_CMD_WATCH, b, 3);
+    for (size_t i = m; i < h.n_log; i++)
+        if (h.log[i].a.kind == GZ_ACTION_WATCH_TX) g2 = h.log[i].a.u.watch_tx.gen;
+    CHECK(g2 > g1);
+    gz_event_t sy;
+    memset(&sy, 0, sizeof sy);
+    sy.kind = GZ_EVENT_CHAIN;
+    sy.u.chain.kind = GZ_CHAIN_WATCH_SYNCED;
+    sy.u.chain.is_tx = 1;
+    memcpy(sy.u.chain.txid, txid, 32);
+    sy.u.chain.gen = g1;                       /* the answer to A's request, late */
+    m = h_mark(&h);
+    h_event(&h, &sy);
+    CHECK(h_said(&h, m, "test-chain area=0x7e57 kind=7") && !h_said(&h, m, "test-chain area=0x7e58"));
+    sy.u.chain.gen = g2;                       /* the answer to B's: A's request is older, both */
+    m = h_mark(&h);
+    h_event(&h, &sy);
+    CHECK(h_said(&h, m, "test-chain area=0x7e57 kind=7") && h_said(&h, m, "test-chain area=0x7e58 kind=7"));
+    sy.u.chain.kind = GZ_CHAIN_WATCH_FAILED;   /* the same rule for FAILED and PENDING */
+    sy.u.chain.gen = g1;
+    m = h_mark(&h);
+    h_event(&h, &sy);
+    CHECK(h_said(&h, m, "test-chain area=0x7e57") && !h_said(&h, m, "test-chain area=0x7e58"));
+    sy.u.chain.kind = GZ_CHAIN_WATCH_PENDING;
+    m = h_mark(&h);
+    h_event(&h, &sy);
+    CHECK(h_said(&h, m, "test-chain area=0x7e57") && !h_said(&h, m, "test-chain area=0x7e58"));
+    sy.u.chain.kind = GZ_CHAIN_WATCH_SYNCED;   /* not given: every engine, as before */
+    sy.u.chain.gen = 0;
+    m = h_mark(&h);
+    h_event(&h, &sy);
+    CHECK(h_said(&h, m, "test-chain area=0x7e57 kind=7") && h_said(&h, m, "test-chain area=0x7e58 kind=7"));
+    /* A asks again: g3; an answer for g2 is now stale for A, still B's. */
+    m = h_mark(&h);
+    h_cmd(&h, GZ_TE_CMD_WATCH, a, 2);
+    uint32_t g3 = 0;
+    for (size_t i = m; i < h.n_log; i++)
+        if (h.log[i].a.kind == GZ_ACTION_WATCH_TX) g3 = h.log[i].a.u.watch_tx.gen;
+    CHECK(g3 > g2);
+    sy.u.chain.gen = g2;
+    m = h_mark(&h);
+    h_event(&h, &sy);
+    CHECK(!h_said(&h, m, "test-chain area=0x7e57") && h_said(&h, m, "test-chain area=0x7e58 kind=7"));
     CHECK_NO_NODE_ERROR(&h);
     h_free(&h);
 }
@@ -447,6 +567,9 @@ static void test_the_fence(void)
     h_confirm_all(&h);
     CHECK(start_step(&h, &more) == GZ_OK && h.list.count == 1 && h.list.slots[0].kind == GZ_ACTION_NOTIFY);
     h_execute(&h, &h.list);
+    CHECK(start_step(&h, &more) == GZ_OK && h.list.count == 1 && h.list.slots[0].kind == GZ_ACTION_NOTIFY &&
+          h.list.slots[0].u.notify.code == GZ_NOTIFY_VIEW(GZ_VIEW_STATUS)); /* the status object (rule 7, P6a) */
+    h_execute(&h, &h.list);
     CHECK(start_step(&h, &more) == GZ_OK && more == 0 && h.list.count == 0);
     CHECK_NO_NODE_ERROR(&h);
     h_free(&h);
@@ -483,6 +606,9 @@ static void test_restore_batch_alone(void)
     h_confirm_all(&h);
     /* The next step: the view, not in the restore batch's list. */
     CHECK(start_step(&h, &more) == GZ_OK && h.list.count == 1 && h.list.slots[0].kind == GZ_ACTION_NOTIFY);
+    h_execute(&h, &h.list);
+    CHECK(start_step(&h, &more) == GZ_OK && h.list.count == 1 && h.list.slots[0].kind == GZ_ACTION_NOTIFY &&
+          h.list.slots[0].u.notify.code == GZ_NOTIFY_VIEW(GZ_VIEW_STATUS)); /* the status object (rule 7, P6a) */
     h_execute(&h, &h.list);
     CHECK(start_step(&h, &more) == GZ_OK && more == 0);
     /* An empty journal restored: the newest batch's incarnation is 0. */
@@ -1081,6 +1207,8 @@ int main(void)
     test_unknown_area();
     test_two_engines();
     test_watch_registry();
+    test_watch_second_engine();
+    test_watch_generation();
     test_commands();
     test_connect();
     test_storage_that_is_not_a_journal();

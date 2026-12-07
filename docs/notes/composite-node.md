@@ -239,7 +239,7 @@ A MESSAGE_RECEIVED carries (link, kind, scope, records). The transport has alrea
 
 ## 6. Actions and their mapping
 
-Engines emit contract v2 actions directly. The composite rewrites timer ids (7.1), brackets and merges saves (7.4), dedupes watches (7.2), and refuses a BROADCAST from any engine but funding (a bug: fatal).
+Engines emit contract v2 actions directly. The composite rewrites timer ids (7.1), brackets and merges saves (7.4), keeps the watch registry and the largest depth (7.2), and refuses a BROADCAST from any engine but funding (a bug: fatal).
 
 | Engine emits | Contract action | Program does (`program/net.c`, `pchain.c`) |
 |---|---|---|
@@ -278,7 +278,7 @@ What goes:
 ### 7.2 Watches
 
 - The composite keeps a registry: for each (WATCH_TX, txid) or (WATCH_OUTPOINT, outpoint), the engines that asked and the largest depth asked.
-- The first request issues the action. A later request with a larger depth issues it again with that depth. Other repeats issue nothing.
+- Every request issues the action, at the largest depth asked so far, never lower. A repeat is a real re-ask (review of #104, N1 and L-4): the chain view answers it again with its `WATCH_SYNCED`, so an engine that sets a watch again, or asks for one another engine holds, gets an answer of its own. Engines that did not ask again see one more SYNCED, which every engine accepts. Each request carries a generation (`action.h`, GENERATIONS; review of #104, L9): a SYNCED, FAILED or PENDING that names one reaches only the engines whose latest request it answers, so a late answer to an earlier setting never passes for the answer to a newer one.
 - Reports go to every engine in the set. Each engine ignores what it no longer needs.
 - The registry is memory only. Rule 4 makes every engine set its watches again at start.
 - **Budgets** (review A F2). An engine cannot see how full the registry is, so the registry is never full: each engine has a budget of distinct watches (the test engines 16 each, a slot's engine 4), their sum is held to the registry's size by a static assertion, and an engine keeps its own cap and refuses a request past it (a command result 409). An engine that asks for more anyway broke that cap: `GZ_ERR_BUG`. When a slot closes, its engine's bit leaves every entry and an entry nobody asks for any more is free; reports for it then reach nobody. The funding engine's budget is set with P4.5 (task T-P45-1).
@@ -532,7 +532,7 @@ Each member re-checks the new set in its own builder: the member count against i
 **Phase 2, resume.** In this order, each over one or more calls:
 
 1. **Restore batch.** With the restore marker, the node part appends `key_epoch`, `restored`, `guard` alone (node rule 5).
-2. **Pause** (`local-api.md` 11.3). A saved pause is applied before any CONNECT: a member slot that 11.3 makes leave gets its `leave`; nothing new is joined or readied; a held round runs to its end. A paused host runs no ready check.
+2. **Pause** (`local-api.md` 11.3). A saved pause is applied before any CONNECT: a member slot that 11.3 makes leave gets its `leave`; nothing new is joined or readied; a held round runs to its end. A paused host runs no ready check. The saved conditions (`local-api.md` 13.2) are applied after the same steps: a member lobby they fit worse than its own copy is left, reason 1, once its link is up, unless its round is on (`view-objects.md` section 6).
 3. **Node.** Re-binds nothing (connections come after the start). Re-arms its idle timer.
 4. **Signing.** `gz_sign_resume`: a member answers per item (S2); a host fails every unfinished attempt (H13). Each outcome goes through 9.3's map to the slot's lobby (loaded, not yet resumed), in a bracket.
 5. **Repairs.** For each repair marked in phase 1, the outcome is given again to the lobby through the idempotent `round_result`, in a bracket of its own.
@@ -709,7 +709,7 @@ Decided by the coordinator; each is a task of the named step and its pull reques
 | T-P42-8 | **Rate-limit the drop notices** before the release build prints them (review A F15) | P4.2 |
 | T-P42-9 | **Tests the stand-in cannot make** (surviving mutants of reviews A and B, none a fault): brackets with two engines and no hand-off, two deferrals, the queue and deferral overflows (`a-deferred-lifo`, `a-queue-overflow-unchecked`, `a-adjacent-owner-shift`, `a-nested-bytes`, `a-deferred-overflow-unchecked`); held confirmations released after a resume (`a-held-released-once`, `held-confirmations-not-released`); CONNECT's key index reaching the handshake and the connected event (`p-connect-index-lost`, `adapter-connected-without-key-index`); a SEND on a key that is not ours, with a connection up (`adapter-sends-on-a-foreign-key`); an engine that returns `GZ_WAITING` after appending (`waiting-after-append-ok`). The lobby's tests must kill them | P4.2 |
 | T-P43-1 | **Remove the signing engine's bridge (`GZ_SIGN_SEND_WHOLE`, `gz_sign_link_peer`, `gz_sign_link_set_peer` in `signing.h`) and the simulator's `whole_messages`.** `main` gained the signing engine written against contract v1 while P4.1 was in review; to build on contract v2's types it carries, exactly as the lobby does, the peer's number in the link and the whole message in `records` under the one reserved kind 0xffff (the lobby's kind is reused: the composite's refusal and the adapter's cover both, and a second kind would need a second of each guard). Nine lines of the engine changed and none of its behaviour: its scenarios' pinned digests, the BIP vectors and its rule removals are unchanged. P4.3 puts the engine on links, with its crypto review, deletes the bridge and the simulator's contract-v1 network for it; `tools/check-send-whole.sh` fails once a program links the engine while the bridge exists | P4.3 |
-| T-P45-1 | **The funding engine's watch budget** in the static assertion of 7.2. Set in P4.5: `GZ_FUND_MAX_WATCHES`, 48 (`docs/notes/funding.md` 4), held in the registry's static assertion as `GZ_NODE_FUNDING_WATCHES`, with `GZ_NODE_MAX_WATCHES` 112 (`docs/notes/chain-port.md`, UNWATCH); `budget()` returns it for the engine with the wiring (`docs/notes/funding.md` 7) | P4.5 |
+| T-P45-1 | **The funding engine's watch budget** in the static assertion of 7.2. Set in P4.5: `GZ_FUND_MAX_WATCHES`, 48, now 64 with the exposures followed without an ack (`docs/notes/funding.md` 4), held in the registry's static assertion as `GZ_NODE_FUNDING_WATCHES`, with `GZ_NODE_MAX_WATCHES` 112, now 128 (`docs/notes/chain-port.md`, UNWATCH); `budget()` returns it for the engine with the wiring (`docs/notes/funding.md` 7) | P4.5 |
 
 ### P4.2, `program_lobby`
 
@@ -731,7 +731,7 @@ One host process with two lobbies at once, three members, one of them in both lo
 What the code of P4.2 does where this note left room, and where it differs. Each line is a decision to confirm or overrule.
 
 - **Timer budgets** (T-P42-6). Every engine is held to its own budget of timers set at once, as a slot's engine was: the node part 3 (the idle timer, the continuation timer, and in test builds the signing stand-in's), a test engine 4, a slot's lobby 6, the stand-in 6. An engine that sets one more broke its own cap: `GZ_ERR_BUG`. The node part reads `lobby_ended` (for the index of ended lobbies).
-- **Commands.** `node.h` lists them: 0x0101 to 0x0108 for the lobby (open, join, ready, unready, leave, set values, remove, cancel), each naming its lobby by scope; 0x0401 and 0x0402 unlock and lock signing. "Ready" given with the passphrase carries a flag, which opens that lobby's gate (AT_JOIN).
+- **Commands.** `node.h` lists them: 0x0101 to 0x0109 for the lobby (open, join, ready, unready, leave, set values, remove, cancel, and the host's early start, `view-objects.md` section 6), each naming its lobby by scope; 0x0401 and 0x0402 unlock and lock signing. "Ready" given with the passphrase carries a flag, which opens that lobby's gate (AT_JOIN).
 - **Signatures.** The lobbies sign and verify through `gz_node_crypto_t` in the node's configuration, which the program implements over its key port; the core still calls nothing outside itself. Its `forget(scope)` is the key port's `forget` of 12.2.
 - **The release build hosts and joins nothing until P4.3.** `LOBBY_OPEN` and `LOBBY_JOIN` are answered 503 `signing_unavailable` unless the node is built with the test engines (where the signing stand-in is behind the hand-off). A release node still loads and runs lobbies found in storage; it cannot open one.
 - **The signing stand-in** (test builds, `core/node/lobbyslot.c`): `begin`, `cancel` and `member_left` of `lobby_handoff.h`; it saves a record when a round begins and one when it ends (area 0x7e5a), reports the outcome set by `--test-sign-outcome` after `--test-sign-delay-ms`, ignores a finished check (rule 3), and at a start fails every attempt it finds unfinished before the lobbies resume (H13), on both roles.
@@ -748,6 +748,21 @@ What the code of P4.2 does where this note left room, and where it differs. Each
 - **A member whose ready never became durable** (a crash, a failed save) readies when the host's terms come again after its restart, and a member whose host lost its seat sends its join again.
 - **Stand-in keys.** Until P8 the program derives each (epoch, index) from the transport key by a hash; with test engines (`--test-engines` above 0) every index is the transport key, as before.
 - **`program_lobby`** runs cases 1 to 3, 5 to 7, 9 and 10 of the list above. Case 4 (a rejoin with the same contribution key, B1) cannot be made through the composite, which never uses a key pair twice; the engine's own tests keep it. Case 8 (a raw client; seventeen silent connections) is at the node level (`tests/node/test_node_conns.c`, `tests/lobby`). The twenty restarts of case 7 are at the node level (`tests/node/test_node_lobby.c`).
+
+### P6a as built (the view objects and the API engine)
+
+- **The view** (`core/node/view.c`).
+  - Kinds 1 `status`, 2 `lobby`, 3 `host_lobby` and 7 `attention`. Their fields are in `core/gazpacho/include/gazpacho/view.h`, and `docs/notes/view-objects.md` maps each to `local-api.md`.
+  - **When an object is emitted.** After every step of a slot, its object is emitted if its fields changed, behind the step's saves (rule 8). Every object is emitted at each start (resume step 9, rule 7), over several calls: the host's ended lobbies 64 at a time, then one slot a call, then the status.
+  - **Versions.** The incarnation in the high 32 bits, so that a start's objects are newer than anything released before.
+  - **Ended lobbies.** A lobby's last object is emitted before its slot is freed. A host's ended lobbies come back at a start from the index; a member's do not (no index).
+- **Local ids.** `lob_` and 16 hex digits, random and mixed with the slot serial. Record `local_ids` goes in the slot's first batch.
+- **The API engine** (`core/node/api.c`, area 0x000d).
+  - **Request ids.** A command with a digest is an API request. Before it runs, a replay is answered from the saved status, and an id bound to another request answers `409 request_id_reused`. After it runs, its `request_id` record goes right after its first save (one batch), before its result notice. A request that saved nothing keeps no id. Ids are kept by 7.4's rule (the object ended and 30 days passed) on a clock that never goes back: each lobby has a share of 64, with 4 more for a `leave`, and a call over its lobby's share answers `503 node_busy`; ids with no object are the newest 32 in a ring.
+  - **Pause.** Saved first. By 11.3's table: a member's lobby whose round has partial signatures out is held (`202`, held for signing) until that round ends, then the pause is saved `on`; Awaiting funding and Live are unchanged; every other lobby, joined or joining, is left, after a `round_abort` where its round had begun. At every start each member lobby is dealt with after its resume, once its link is up. `join` and `ready` answer `409 paused`. A host runs no check while paused and cancels at the deadline with reason 2, through a new host port `paused`. Partial signatures are the signing engine's fact (P4.3); until then none in a release build, and the stand-in's `GZ_TEST_SIGN_PARTIALS` in tests.
+  - **`member_signing`.** Saved with a version, and in force from the next start; `gz_node_member_signing` gives the program the value in force, for its key routing. Widening to `auto` needs an API request and the echo; `when_unlocked` is `501`.
+- **In the lobby engine.** A host seat keeps a refusal (an `unready` or `leave` with reason 1) and its stage, until it readies or joins again. It is memory only: activity entries are P6b.
+- **What P6a does not give.** The member's counts, the round states (P4.3), funding (P4.5), activity entries (P6b), and the values of a host-side refusal (24.2 item 33). Their numbers are reserved in `view.h`.
 
 ### P4.3, `program_signing`
 

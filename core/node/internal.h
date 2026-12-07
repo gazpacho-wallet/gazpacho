@@ -10,12 +10,16 @@
 #ifndef GZ_NODE_INTERNAL_H
 #define GZ_NODE_INTERNAL_H
 
+#include <stddef.h>
+
 #include "gazpacho/command.h"
 #include "gazpacho/envelope.h"
 #include "gazpacho/node.h"
+#include "gazpacho/view.h"
 #include "engine.h"
 #include "gazpacho/lobby.h"
 #include "gazpacho/signing.h"
+#include "gazpacho/funding.h"
 #include "gazpacho/tree.h"
 
 #ifdef GZ_TEST_KINDS
@@ -25,6 +29,27 @@
 #define GZ_NODE_CHECKS 0
 #define GZ_NODE_N_TEST 0
 #endif
+
+/* The funding_unwatched attention items (one per acked round) a member remembers, to withdraw them (fundslot.c). Past
+ * this many, a new item is raised and not remembered (counted): it stays up until the next start at the latest, when
+ * the view is rebuilt and the pass raises only what still needs it; none is ever hidden (re-reviews of #137, round 5). */
+#define GZ_NODE_FD_ATTENTION 64
+/* The host key and time of the newest lobby drops (the watch_dropped notice's newest lobbies), by lobby. */
+#define GZ_NODE_FD_WD GZ_FUND_MAX_DROPS
+/* The watch_dropped notice: one item for every lobby dropped (re-reviews of #137, round 6, ruling 50), naming this many
+ * of the newest. */
+#define GZ_NODE_FD_RECENT 3
+#define GZ_NODE_FD_WD_ID "att_watch_dropped"
+/* The lobbies dropped under the watch budget in the bracket under way whose attempts the signing engine archives
+ * after the call (fundslot.c, gz_fd_archive_dropped): at most one a factory given, a few in all. */
+#define GZ_NODE_FD_ARCH 4
+/* The funding engine's step in the composite (8.3), derived for the pass's worst tip (re-reviews of #137, round 6, B-N3):
+ * the engine's own step on that tip (GZ_FUND_MAX_STEP_ACTIONS), the round given the place (GZ_FUND_GIVE_ACTIONS), the
+ * lobby dropped whole for it (GZ_FUND_DROP_LOBBY_ACTIONS), the drop's line and notice (2), and the pass's own line and
+ * item and the item withdrawn after it (3). The leave the drop makes is its slot's (gz_c_slot_inline). The bytes: the
+ * engine's, a status per factory dropped, the lines, the notice and the leave's save, within 8 KiB. */
+#define GZ_NODE_FD_STEP_ACTIONS (GZ_FUND_MAX_STEP_ACTIONS + GZ_FUND_GIVE_ACTIONS + GZ_FUND_DROP_LOBBY_ACTIONS + 2u + 3u)
+#define GZ_NODE_FD_STEP_BYTES (GZ_FUND_MAX_STEP_BYTES + 8192u)
 
 /* The highest key_index a slot_opened may name. Allocation counts up from 1
  * (highest_index + 1) and never comes near it; an index above it is damage:
@@ -159,6 +184,7 @@ const gz_engine_ops_t *gz_ls_ops(void);
 #define SS_MAX 32
 typedef struct {
     int used, ended;
+    int partials;                      /* GZ_TEST_SIGN_PARTIALS: counted as having sent partial signatures */
     uint64_t seq, due_ms;              /* due_ms 0: no outcome is coming */
     uint8_t scope[32], check[32];
 } ss_round_t;
@@ -176,7 +202,8 @@ enum {
     ENG_TEST0 = 1,
     ENG_TEST1 = 2,
     ENG_SIGN = 3,        /* the signing engine (signslot.c), node-wide */
-    ENG_SLOT0 = 4,
+    ENG_FUNDING = 4,     /* the funding engine (fundslot.c), node-wide */
+    ENG_SLOT0 = 5,
     ENG_N = ENG_SLOT0 + GZ_NODE_MAX_SLOTS
 };
 
@@ -205,12 +232,23 @@ _Static_assert(GZ_SIGN_MAX_ROUNDS >= GZ_NODE_MAX_SLOTS, "one Active round for ea
 #define SG_MAX_QUEUED GZ_NODE_MAX_SLOTS     /* outcomes waiting for a lobby's call to return */
 
 /* The caller's memory for the signing engine (node.h sign_mem): the engine and the builders' work
- * space, so that a node with no engine carries none of it. */
+ * space, so that a node with no engine carries none of it. The signing engine, by far the largest
+ * (several MB), comes last: a member's address is taken as the memory's plus its offset, and a
+ * sanitized build checks that sum against minus the offset. An offset from 0x900000 up to 0xa00000
+ * puts a constant of the vsyscall page's form (0xffffffffff6.....) in the code, which the isolation
+ * check refuses as a jump to a fixed address (tools/check-core-isolation.sh, point 4). */
 typedef struct {
-    gz_sign_t sign;
+    gz_fund_t fund;                 /* the funding engine (fundslot.c) */
     gz_tree_t tree;
     gz_tree_import_t imp;
+    gz_sign_t sign;
 } sg_mem_t;
+/* This covers sg_mem_t's own members only. Offsets deeper in (a field of the signing engine at a
+ * large offset) can make the same constant: the real guard is the isolation check itself, run on
+ * the sanitized build in CI (node_isolation, node_test_isolation, signing_isolation). */
+#define SG_MEM_OFFSET_OK(m) (offsetof(sg_mem_t, m) < 0x900000u || offsetof(sg_mem_t, m) > 0xa00000u)
+_Static_assert(SG_MEM_OFFSET_OK(fund) && SG_MEM_OFFSET_OK(tree) && SG_MEM_OFFSET_OK(imp) && SG_MEM_OFFSET_OK(sign),
+               "no member of sg_mem_t at an offset whose negation reads as the vsyscall page (isolation check)");
 
 typedef struct {
     int kind;
@@ -219,6 +257,137 @@ typedef struct {
     uint8_t blamed[GZ_SIGN_MAX_PARTICIPANTS * 33];
     size_t n_blamed;
 } sg_queued_t;
+/* ---- the view and the local-API engine (P6a; view.c, api.c) --------------- */
+typedef struct {
+    char local_id[GZ_LOCAL_ID_MAX + 1]; /* "lob_..." (local-api.md 7.3); empty: none saved */
+    uint64_t hash;                  /* of the object last emitted */
+    uint64_t since_ms, gate_ms, locked_ms;
+    uint32_t key;                   /* stage, seat and doing when since_ms was taken */
+    int gate;
+    uint8_t att_code;               /* the attention item emitted, 0 none */
+    uint16_t att_count;
+    uint8_t att_which;              /* watch_budget_full: GZ_WHICH_* */
+} slot_view_t;
+
+/* A member's conditions as LOBBY_JOIN, slot_opened and the conditions
+ * record carry them (lobbyslot.c, gz_ls_cond_decode). */
+#define COND_HEAD 27u
+#define COND_MAX (COND_HEAD + 9u * GZ_TERMS_MAX_ADJ)
+#define API_MAX_PRESET 16
+#define API_MAX_IDS (GZ_NODE_MAX_SLOTS + GZ_NODE_MAX_TOMBSTONES + 256)
+#define API_MAX_METHOD 16
+#define API_MAX_PATH 192
+#define API_MAX_ERROR 32
+/* A lobby's local id; ended_ms: when its slot ended (0 while it holds one,
+ * or not yet known: an ended lobby counts from the start that loads it). */
+typedef struct { int used; uint64_t seq, ended_ms; uint8_t scope[32]; char id[GZ_LOCAL_ID_MAX + 1]; } api_lid_t;
+typedef struct {
+    int used;
+    uint64_t seq;
+    char rid[GZ_CMD_MAX_REQUEST_ID + 1];
+    char method[API_MAX_METHOD]; uint8_t method_len;
+    char path[API_MAX_PATH]; uint16_t path_len;
+    uint8_t digest[32];
+    uint16_t status;
+    uint64_t created_ms;
+    char object[GZ_LOCAL_ID_MAX + 1];
+    char error[API_MAX_ERROR + 1];  /* the first answer's error code, "" on success */
+} api_req_t;
+typedef struct {
+    int pause;                      /* GZ_PAUSE_* */
+    uint64_t pause_since;
+    uint32_t pause_version;         /* the person's pause changes, saved: a resume names it (M1 of PR 75's review) */
+    uint8_t held[GZ_NODE_MAX_SLOTS][32];
+    int n_held;
+    int have_signing;
+    uint8_t signing_saved, host_funding_saved;
+    uint32_t signing_version;
+    /* The person's conditions (local-api.md 13; record 0x000d0008): in force
+     * for every member lobby against its own copy (lobbyslot.c, cond_apply)
+     * and copied into a join that names none. */
+    int have_cond;
+    gz_lobby_conditions_t cond;
+    uint8_t cond_bytes[COND_MAX];
+    size_t cond_len;
+    uint32_t cond_version;
+    uint32_t cond_tightened;        /* the version of the last save that tightened anything (record field 8) */
+    char preset[API_MAX_PRESET + 1];
+    unsigned cond_left;             /* the slots a conditions change left (bit i) */
+    api_lid_t ids[API_MAX_IDS];
+    uint64_t id_seq;
+    api_req_t reqs[GZ_API_MAX_REQUESTS]; /* ids with an object (a lobby): each lobby's share, kept by 7.4 */
+    api_req_t ring[GZ_API_RING];    /* ids with none (pause, signing): the newest, a ring */
+    int ring_next;
+    uint64_t req_seq;
+    /* The clock the 30 days are counted on: never back. Wall time while the
+     * wall clock runs ahead of it, else the monotonic clock's progress; at a
+     * load it starts at the newest time the journal holds (api.c, keep_clock). */
+    uint64_t keep_now, keep_mono;
+    int keep_mono_set;
+    int opened;                     /* the slot a command opened, plus one */
+    unsigned left, aborted;         /* a pause's answer: the slots it left, and aborted (bit i) */
+    int status_dirty;               /* the pause changed inside a slot's step: the status object follows it */
+    char pids[GZ_NODE_MAX_SLOTS][GZ_LOCAL_ID_MAX + 1]; /* their ids, before the pause */
+    uint8_t res[2400], rec[640];
+    char params[2048];              /* a pause's three lists of at most 8 ids each, or a 409's first call */
+} api_t;
+_Static_assert(GZ_API_MAX_REQUESTS == GZ_NODE_MAX_SLOTS * (GZ_API_LOBBY_SHARE + GZ_API_LOBBY_RESERVE),
+               "request ids: every slot's lobby its share and its reserve (7.4; review A of PR 55, N1)");
+_Static_assert(sizeof(((api_t *)0)->rec) >= COND_MAX + 4u + API_MAX_PRESET + 12u, "the conditions record fits api.rec");
+
+/* ---- a query to a host for its lobbies (discovery.c) ---------------------- */
+#define DQ_MAX_OFFERS 16
+#define DQ_QUIET_MS 1500u              /* answered this long after the last offer */
+#define DQ_LIMIT_MS 10000u             /* failed when nothing came in this long */
+#define DQ_ASKING 1
+#define DQ_ANSWERED 2
+#define DQ_FAILED 3
+typedef struct {
+    uint8_t scope[32];
+    uint8_t outer[GZ_TERMS_OUTER_MAX]; size_t outer_len; uint8_t outer_sig[64];
+    uint8_t current[GZ_TERMS_CURRENT_MAX]; size_t current_len; uint8_t current_sig[64];
+    gz_terms_outer_t terms;
+    gz_terms_current_t values;
+    uint64_t hash;                  /* of its view object, last emitted */
+} dq_offer_t;
+/* A lobby seen in a query, not joined: its local id for the run (7.3), in a
+ * table of its own, so that queries never fill or churn the saved ids of
+ * api.ids (review of #79, M2). One query's worth; the oldest not in the
+ * current query goes. */
+typedef struct {
+    int used;
+    uint32_t seq;
+    uint8_t scope[32];
+    char id[GZ_LOCAL_ID_MAX + 1];
+} dq_seen_t;
+typedef struct {
+    int state;                      /* 0 none yet, DQ_* */
+    const char *why;                /* failed: no_answer, unreachable */
+    uint32_t serial;
+    char id[16];                    /* "q_" and the serial */
+    gz_node_id_t host;
+    uint8_t address[GZ_LOBBY_MAX_ADDRESS]; uint8_t address_len;
+    uint32_t key_epoch, key_index;
+    gz_link_t link;
+    int link_wanted, connected;
+    uint64_t asked_ms, ended_ms;    /* wall clock */
+    uint64_t deadline, quiet;       /* the monotonic clock */
+    dq_offer_t offers[DQ_MAX_OFFERS];
+    int n;
+    uint64_t hash;                  /* of the query's view object */
+    dq_seen_t seen[DQ_MAX_OFFERS];
+    uint32_t seen_seq;
+} dq_t;
+
+#define VIEW_BODY 12288
+typedef struct {
+    uint8_t head[VIEW_BODY + 128];
+    uint8_t body[VIEW_BODY];
+    uint8_t seats[GZ_LOBBY_MAX_SEATS * GZ_VHL_SEAT_LEN + GZ_NODE_MAX_SLOTS * (11 + GZ_LOCAL_ID_MAX)];
+    uint8_t list[GZ_NODE_MAX_SLOTS * (GZ_LOCAL_ID_MAX + 1)];
+    uint64_t counter, status_hash;
+    size_t start_step;
+} view_t;
 
 #define SLOT_FREE    0
 #define SLOT_OPEN    1
@@ -268,6 +437,18 @@ typedef struct {
     uint8_t end_cancel[GZ_LOBBY_MAX_SAVED_MSG];
     size_t end_cancel_len;
     slot_lobby_t lobby;
+    slot_view_t view;               /* P6a */
+    int awake;                      /* resumed at this start, or opened in this run: the pause acts on it */
+    uint64_t set_aside;             /* host: gz_fund_set_aside_sat of its terms, once known */
+    int funds_blocked;              /* host: its automatic start waits for funds (host_funds_short) */
+    uint64_t funds_need, funds_have; /* ... what the wallet's dry run said */
+    int gate_derive;                /* member: a join ready's factory key, derived once its terms check */
+    uint32_t cond_seen;             /* member: the saved conditions' version when it joined (slot_opened 24) */
+    int set_aside_known;
+    int stale;                      /* member: left out as a seat of an older epoch (BD2): nothing is sent for it */
+    int bd5_mismatch;               /* member: the key hook found the factory key unlike seat_key (BD5); unready at the next step */
+    int budget_full;                /* member: a proposal refused for want of a place to follow its factory (gz_sg_may_take,
+                                       watch_budget_full); cleared when one is taken */
 } slot_t;
 
 _Static_assert(SLOT_MAX_SEATS >= GZ_LOBBY_MAX_SEATS, "a slot notes every seat its lobby can mark (T-P42-2)");
@@ -312,10 +493,11 @@ _Static_assert(LS_MAX_TIMERS <= TS_MAX_TIMERS, "a lobby's timers are within a sl
  * step's notices, timer and result. Test builds hold every step to it. */
 #define NP_MAX_STEP_ACTIONS (NP_MAX_CONNS + SLOT_MAX_SEATS + SLOT_MAX_TIMERS + 16)
 #define NP_MAX_STEP_BYTES (16u * 1024u)
-#define NP_MAX_TIMERS 3                /* the unbound idle timer, the continuation timer */
+#define NP_MAX_TIMERS 4                /* the unbound idle timer, the continuation timer, ... */
 #define NP_TIMER_IDLE 1u
 #define NP_TIMER_CONTINUE 2u           /* the next thing due later: a Closing slot's end */
 #define NP_TIMER_SIGN 3u               /* test builds: the signing stand-in's outcome */
+#define NP_TIMER_DISCOVERY 4u          /* a query to a host for its lobbies (discovery.c) */
 #define NP_MAX_ENDED 256               /* ended lobbies answered from the index (2.4) */
 
 /* An ended lobby in the index: what a late hello is answered with. */
@@ -424,6 +606,7 @@ typedef struct {
     uint8_t key[36];                /* txid, or txid and vout */
     uint32_t depth;
     uint16_t mask;                  /* engines that asked */
+    uint32_t need[ENG_N];           /* each engine's latest request's generation (action.h, GENERATIONS) */
 } watch_t;
 
 /* Each engine's budget of distinct watches (7.2), as for timers: an engine
@@ -460,6 +643,8 @@ struct gz_node {
     int fenced, loaded, started, restored;
     gz_batch_id_t fence;
     int resume_at, resume_restore_done;
+    int stale_marked;                  /* BD2: the stale seats' rounds were dropped before the signing resume */
+    uint32_t load_epoch;               /* the last key_epoch the journal holds (0: none), found before the walk */
     int resumed[ENG_N];
     uint32_t held[ENG_N];           /* confirmations held for an engine not yet resumed (7.5) */
 
@@ -470,11 +655,15 @@ struct gz_node {
 #endif
     slot_t slots[GZ_NODE_MAX_SLOTS];
     uint32_t slot_serial;
+    uint32_t watch_gen;             /* the last generation stamped on a WATCH (only grows) */
     np_t np;
     watch_t watches[MAX_WATCHES];
     uint64_t nw_timers[ENG_SLOT0][NW_MAX_TIMERS]; /* node-wide engines: packed ids set, not yet fired or cancelled */
     size_t n_nw_timers[ENG_SLOT0];
     int unlocked;                   /* the node-wide signing gate (12.2): memory only, closed at a start */
+    api_t api;                      /* the local-API engine (P6a) */
+    dq_t dq;                        /* a query to a host for its lobbies (discovery.c, W12) */
+    view_t view;                    /* the view objects (P6a) */
     struct {                        /* a lobby command being carried out */
         uint16_t code;
         int refused;
@@ -490,6 +679,24 @@ struct gz_node {
     uint32_t tip;                   /* the newest tip the chain (or the configuration) gave */
     sg_queued_t sq[SG_MAX_QUEUED];
     size_t n_sq, sq_cur;
+    gz_fund_t *fund;                /* the funding engine, in sign_mem, or NULL */
+    int fund_on;                    /* it runs (fundslot.c, gz_fd_init) */
+    size_t fd_exposed_waiting;      /* exposures to follow for C4(d) waiting for room (fundslot.c), each once */
+    size_t fd_exposure_next;        /* where the next scan for one to give starts: after the last given */
+    int fd_acked_scan;              /* member: after a start, the held acked rounds are still to be checked for
+                                       an acked factory the funding engine lost (fundslot.c, fd_acked_after_start) */
+    uint32_t fd_acked_done;         /* the round slots that pass has taken (each at most once a pass) */
+    int fd_acked_again;             /* armed while that pass ran: one more pass after it (gz_fd_acked_arm) */
+    size_t fd_acked_xnext;          /* that pass's next exposure entry: acked rounds that left memory */
+    uint8_t fd_att_round[GZ_NODE_FD_ATTENTION][32];   /* the rounds of funding_unwatched items raised, to withdraw them */
+    size_t fd_att_n;
+    uint64_t fd_att_lost;           /* items raised with the list full: not remembered (RULE-NODE:ATTENTION_FULL_KEPT) */
+    struct { int used, has_hk; uint64_t seq, at_ms; uint8_t scope[32], host_key[33]; } fd_wd[GZ_NODE_FD_WD];   /* drops' host keys and times */
+    uint64_t fd_wd_seq;
+    struct { uint8_t scope[32]; size_t from; } fd_arch[GZ_NODE_FD_ARCH];   /* drops to archive, and where each began */
+    size_t fd_arch_n;
+    int fd_released[GZ_NODE_MAX_SLOTS]; /* host: the slot's last attempt released a partial signature (H11) */
+    gz_rmsg_propose_t fd_prop;      /* a saved proposal read again (record 18) */
     uint32_t sg_touched;            /* slots an outcome reached in the signing call under way */
     int sg_defer;                   /* a lobby called the engine: its outcomes wait (U1) */
     uint64_t sg_lost, sg_refused;   /* outcomes for a lobby that has ended; proposals the checks refused */
@@ -553,7 +760,7 @@ int gz_timer_note(gz_node_t *c, int eng, uint64_t packed, int set);
 size_t gz_timer_budget(const gz_node_t *c, int eng);
 
 /* watches.c */
-int gz_watch_note(gz_node_t *c, const gz_action_t *a, int eng); /* 1 keep, 0 drop, -1 over the engine's budget */
+int gz_watch_note(gz_node_t *c, gz_action_t *a, int eng); /* 1 keep (its depth raised to the largest asked), -1 over the engine's budget */
 uint16_t gz_watch_mask(const gz_node_t *c, const gz_chain_event_t *ev);
 void gz_watch_forget(gz_node_t *c, int eng);
 /* An engine's UNWATCH: its bit leaves the entry. 1 if nobody asks for the
@@ -571,7 +778,8 @@ typedef enum {
     RT_TEST,             /* to test engine `eng` */
     RT_LISTING,          /* host: a scope-zero hello, to every listed slot */
     RT_UNKNOWN_HELLO,    /* host: lobby_status state 0 for an unknown scope */
-    RT_ENDED_HELLO       /* host: a late hello for ended lobby `slot` of the index: its final state and cancel */
+    RT_ENDED_HELLO,      /* host: a late hello for ended lobby `slot` of the index: its final state and cancel */
+    RT_DISCOVERY         /* member: a message on the link of a query for a host's lobbies */
 } rt_kind_t;
 
 typedef struct {
@@ -606,6 +814,10 @@ gz_status_t np_command(gz_node_t *c, uint16_t code, gz_bytes_t cmd, gz_action_li
 gz_status_t np_log(gz_node_t *c, gz_action_list_t *out, const char *text);
 gz_status_t np_drop(gz_node_t *c, int why, uint16_t kind, gz_action_list_t *out);
 gz_status_t np_command_result(gz_action_list_t *out, gz_bytes_t cmd, uint16_t status, const char *error);
+gz_status_t np_command_result_o(gz_action_list_t *out, gz_bytes_t cmd, uint16_t status, const char *error,
+                                const char *params, const char *object);
+gz_status_t np_command_result_p(gz_action_list_t *out, gz_bytes_t cmd, uint16_t status, const char *error,
+                                const char *params);
 int np_conn_find(const gz_node_t *c, const gz_link_t *link);
 int np_same_key(const gz_node_id_t *a, const gz_node_id_t *b);
 int np_same_link(const gz_link_t *a, const gz_link_t *b);
@@ -614,6 +826,7 @@ gz_status_t np_set_timer(gz_action_list_t *out, uint32_t id, uint64_t delay);
 gz_status_t np_disconnect(gz_action_list_t *out, const gz_link_t *link, uint16_t why);
 gz_status_t np_slot_freed(gz_node_t *c, int i, gz_action_list_t *out);
 gz_status_t np_save_pair(gz_node_t *c, uint32_t first, const gz_record_t *extra, gz_action_list_t *out);
+uint32_t np_next_first(const gz_node_t *c, uint32_t from);
 
 /* lobbyslot.c */
 int gz_ls_init(gz_node_t *c, int i);
@@ -626,7 +839,59 @@ int gz_ls_ended_find(const gz_node_t *c, const uint8_t scope[32]);
 gz_status_t gz_ls_ended_answer(const gz_node_t *c, int idx, const gz_link_t *link, gz_action_list_t *out);
 gz_status_t gz_ls_closing_timer(gz_node_t *c, gz_action_list_t *out);
 int gz_ls_closing_count(const gz_node_t *c);
+gz_status_t gz_ls_pause_changed(gz_node_t *c, gz_action_list_t *out);
+gz_status_t gz_ls_funds_recheck(gz_node_t *c, gz_action_list_t *out);
+int gz_ls_cond_decode(const uint8_t *p, size_t n, gz_lobby_conditions_t *c);
+size_t gz_ls_cond_encode(const gz_lobby_conditions_t *c, uint8_t *p, size_t cap);
+int gz_ls_conditions_blocked(const gz_node_t *c, const gz_lobby_conditions_t *person, unsigned *slots);
+gz_status_t gz_ls_conditions_changed(gz_node_t *c, gz_action_list_t *out);
+gz_status_t gz_ls_merge_saves(gz_node_t *c, gz_action_list_t *out, size_t from);
+uint64_t gz_ls_set_aside(slot_t *s);
+
+/* discovery.c */
+gz_status_t gz_dq_command(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out);
+int gz_dq_link(const gz_node_t *c, const gz_link_t *link);
+gz_status_t gz_dq_peer(gz_node_t *c, const gz_event_t *ev, gz_action_list_t *out);
+gz_status_t gz_dq_message(gz_node_t *c, const gz_event_t *ev, gz_action_list_t *out);
+gz_status_t gz_dq_timer(gz_node_t *c, gz_action_list_t *out);
+
+/* view.c */
+gz_status_t gz_view_query(gz_node_t *c, gz_action_list_t *out);
+gz_status_t gz_view_seen(gz_node_t *c, int k, gz_action_list_t *out);
+gz_status_t gz_view_gone(gz_node_t *c, uint8_t kind, const char *id, uint64_t *last, gz_action_list_t *out);
+gz_status_t gz_view_status(gz_node_t *c, int force, gz_action_list_t *out);
+gz_status_t gz_view_slot(gz_node_t *c, int i, int force, gz_action_list_t *out);
+/* A node attention item of its own (kind 7: funding_unwatched, watch_dropped), naming slot s's lobby when s is
+ * not NULL; `gone` withdraws it. */
+gz_status_t gz_view_attention_item(gz_node_t *c, const char *id, uint8_t code, const slot_t *s, int gone, gz_action_list_t *out);
+/* The watch_dropped notice (re-reviews of #137, round 6, ruling 50): `count` lobbies dropped; the newest `n`, each its
+ * local id (NULL or empty: none) and host key (NULL: none), the first named as the item's lobby; since `since`. */
+gz_status_t gz_view_attention_dropped(gz_node_t *c, const char *id, uint64_t count, const char *const *lobby,
+                                      const uint8_t *const *host_key, size_t n, uint64_t since, gz_action_list_t *out);
+gz_status_t gz_view_start(gz_node_t *c, gz_action_list_t *out, int *done);
+
+/* api.c */
+gz_status_t gz_api_load(gz_node_t *c, const gz_record_t *rec);
+gz_status_t gz_api_loaded(gz_node_t *c);
+const char *gz_api_local_id(gz_node_t *c, const uint8_t scope[32]);
+int gz_api_held(const gz_node_t *c, const uint8_t scope[32]);
+int gz_api_paused(const gz_node_t *c);
+gz_status_t gz_api_slot_opened(gz_node_t *c, int i, gz_action_list_t *out);
+gz_status_t gz_api_seen_id(gz_node_t *c, const uint8_t scope[32]);
+int gz_api_seen_only(gz_node_t *c, const uint8_t scope[32]);
+const gz_lobby_conditions_t *gz_api_conditions(const gz_node_t *c);
+void gz_api_slot_ended(gz_node_t *c, const uint8_t scope[32]);
+gz_status_t gz_api_resume(gz_node_t *c, gz_action_list_t *out);
+gz_status_t gz_api_save_pause(gz_node_t *c, gz_action_list_t *out);
+gz_status_t gz_api_release(gz_node_t *c, const uint8_t scope[32], gz_action_list_t *out);
+int gz_api_req_kept(gz_node_t *c, const char *rid);
+gz_status_t gz_api_precheck(gz_node_t *c, uint16_t code, gz_bytes_t cmd, gz_action_list_t *out, int *done);
+gz_status_t gz_api_after(gz_node_t *c, gz_bytes_t cmd, size_t from, gz_action_list_t *out);
+gz_status_t gz_api_command(gz_node_t *c, uint16_t code, gz_bytes_t cmd, gz_action_list_t *out);
+size_t gz_api_loosens(const gz_lobby_conditions_t *from, const gz_lobby_conditions_t *to, uint8_t *l);
 gz_status_t gz_ls_left_out_note(gz_node_t *c, int i, gz_action_list_t *out);
+#define GZ_LS_CLOSED_STALE 0x0bd2u          /* slot_closed reason: a seat of an older epoch given up at a rejoin (BD2) */
+int gz_ls_stale(const gz_node_t *c, int i);
 gz_status_t gz_c_slot_bracket(gz_node_t *c, int eng, gz_status_t (*fn)(gz_node_t *, int, gz_action_list_t *),
                               gz_action_list_t *out);
 /* signslot.c */
@@ -639,7 +904,8 @@ int gz_sg_set_funding(gz_node_t *c, gz_tree_proposal_t *p, const uint8_t *tx, si
 void gz_ls_wipe32(uint8_t *p);      /* 32 secret bytes, wiped */
 /* The engine's key hook (signing.h `keys`), for the node's tests too. */
 int gz_sg_keys(void *ctx, const uint8_t scope[32], const uint8_t *terms_digest, secp256k1_keypair *f, secp256k1_keypair *kc);
-int gz_sg_may_ack(void *ctx, const gz_sign_round_t *r, uint32_t *ack_tip);   /* 1 ack, 0 no, -1 not yet */
+int gz_sg_may_ack(void *ctx, const gz_sign_round_t *r, uint32_t *ack_tip, uint8_t *depth);   /* 1 ack, 0 no, -1 not yet */
+int gz_sg_may_take(void *ctx, const gz_sign_round_t *r);   /* the watch budget at the proposal: 1 take, 0 refuse (129) */
 /* GZ_SIGN_OUT_THIS if the member's round in lobby `scope` has partial signatures out and is not resolved,
  * GZ_SIGN_OUT_UNKNOWN for such a round whose lobby is not known, else GZ_SIGN_OUT_NONE (the signing
  * engine's fact, gz_sign_partials_out): the person's leave is then refused, Slice 1 blocker C1. The pause
@@ -650,6 +916,32 @@ gz_status_t gz_sg_after(gz_node_t *c, gz_action_list_t *out);
 gz_status_t gz_sg_drain(gz_node_t *c, gz_action_list_t *out);
 void gz_sg_keyed_add(gz_node_t *c, const slot_t *s);
 void gz_sg_signing(slot_t *s, gz_lobby_signing_t *sg);
+/* The funding engine (fundslot.c). */
+gz_status_t gz_fd_init(gz_node_t *c);
+const gz_engine_ops_t *gz_fd_ops(void);
+gz_status_t gz_fd_plan(gz_node_t *c, const gz_fund_plan_in_t *in, gz_action_list_t *out, gz_fund_plan_out_t *res);
+int gz_fd_h1(gz_node_t *c, const gz_sign_outcome_t *o);
+gz_status_t gz_fd_apply(gz_node_t *c, const uint8_t scope[32], gz_action_list_t *out);
+gz_status_t gz_fd_member_acked(gz_node_t *c, const gz_sign_outcome_t *o, gz_action_list_t *out);
+void gz_fd_acked_arm(gz_node_t *c);
+/* 1 if lobby `scope` has a creation in progress the funding engine's table does not show: never dropped for room. */
+int gz_fd_scope_busy(void *ctx, const uint8_t scope[32]);
+/* 1 if the signing engine still holds a round or an exposure entry of lobby `scope`: its drop stays in the cache. */
+int gz_fd_drop_needed(void *ctx, const uint8_t scope[32]);
+/* After a signing or funding call: the signing engine archives the Abandoned attempts of each lobby the call dropped
+ * under the watch budget, saved in the drop's batch (safety-rule.md C7 "Watch budget"). */
+gz_status_t gz_fd_archive_dropped(gz_node_t *c, gz_action_list_t *out);
+/* A watch_dropped record read at a start (lobbyslot.c): its host key and time, for the notice raised again. */
+void gz_fd_note_watch_dropped(gz_node_t *c, const uint8_t scope[32], const gz_record_t *rec);
+/* At the end of every start: the watch_dropped notice of every lobby dropped, raised again (view.c). */
+gz_status_t gz_fd_dropped_view(gz_node_t *c, gz_action_list_t *out);
+int gz_sg_own_depth(const gz_node_t *c, const gz_sign_round_t *r, uint8_t *depth);
+const gz_sign_round_t *gz_fd_round(const gz_node_t *c, const uint8_t *round_id, const uint8_t scope[32]);
+/* The member's round whose funding is this outpoint, in this scope (a funding report's round). */
+const gz_sign_round_t *gz_fd_round_of_funding(const gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *op);
+const uint8_t *gz_fd_exposed_of_funding(const gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *op);
+/* The member's round a funding report resolves (fd_report's choice): 1 and its identifier, or 0. */
+int gz_fd_report_round(const gz_node_t *c, const gz_fund_report_t *rep, uint8_t id[32]);
 size_t np_guard_for_round(gz_node_t *c, uint8_t *buf);
 
 #ifdef GZ_TEST_KINDS

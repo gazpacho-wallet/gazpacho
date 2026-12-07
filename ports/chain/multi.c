@@ -524,6 +524,39 @@ static gz_chain_result multi_script_outputs(void *ctx, const uint8_t *script, si
   return finish(m, GZ_CHAIN_OK);
 }
 
+/* ---- script history -------------------------------------------------------
+ * The confirmed count must be the same on every server: a difference is lag
+ * only when the tips show a server behind, else disagreement. The mempool
+ * count is the highest any server gives (more "used" is the safe side). */
+static gz_chain_result multi_script_history(void *ctx, const uint8_t *script, size_t script_len,
+                                            gz_script_history *out) {
+  multi *m = ctx;
+  gz_multi_answer *a = m->report.answers;
+  bool in[GZ_MULTI_MAX_SERVERS] = {false};
+  size_t first = m->n;
+  uint64_t mem = 0;
+  begin(m, GZ_CALL_SCRIPT_HISTORY);
+  for (size_t i = 0; i < m->n; i++) {
+    if (!ready(m, i)) continue;
+    a[i].result = gz_chain_script_history(&m->servers[i], script, script_len, &a[i].u.history);
+    if (a[i].result != GZ_CHAIN_OK) continue;
+    in[i] = true;
+    if (first == m->n) first = i;
+  }
+  if (operators_among(m, in) < m->cfg.quorum) return finish(m, no_quorum(m));
+  for (size_t i = 0; i < m->n; i++) {
+    if (!in[i]) continue;
+    if (a[i].u.history.confirmed_txs != a[first].u.history.confirmed_txs) {
+      gz_chain_tip tips[GZ_MULTI_MAX_SERVERS];
+      return finish(m, tips_show_lag(m, in, tips) && lag_still_allowed(m) ? GZ_CHAIN_LAG : GZ_CHAIN_DISAGREE);
+    }
+    if (a[i].u.history.mempool_txs > mem) mem = a[i].u.history.mempool_txs;
+  }
+  out->confirmed_txs = a[first].u.history.confirmed_txs;
+  out->mempool_txs = mem;
+  return finish(m, GZ_CHAIN_OK);
+}
+
 /* ---- outspend ------------------------------------------------------------ */
 
 static bool same_spender(const gz_outspend *x, const gz_outspend *y) {
@@ -722,29 +755,41 @@ static gz_chain_result multi_broadcast(void *ctx, const uint8_t *raw, size_t len
  * is reported before anything else; GZ_CHAIN_UNSUPPORTED only when every
  * server that could be asked has no package endpoint, so that "nobody here
  * relays packages" is never mistaken for a server being down. The report
- * holds, per server, the child's result under the pair's result code.
+ * holds, per server, its whole result (`package`) and, as for a single
+ * transaction, the child's result under the pair's result code.
  */
 static gz_chain_result multi_broadcast_package(void *ctx, const uint8_t *parent, size_t parent_len,
                                                const uint8_t *child, size_t child_len,
                                                gz_package_result *out) {
   multi *m = ctx;
   gz_package_result one, accepted, refused, other;
+  uint8_t ptxid[GZ_HASH_LEN], ctxid[GZ_HASH_LEN];
   bool have_accepted = false, have_refused = false, have_other = false;
   size_t asked = 0, unsupported = 0;
   memset(&accepted, 0, sizeof accepted);
   memset(&refused, 0, sizeof refused);
   memset(&other, 0, sizeof other);
   begin(m, GZ_CALL_BROADCAST);
+  m->report.package = true;
   memset(out, 0, sizeof *out);
+  if (!gz_txid_from_raw(parent, parent_len, ptxid) || !gz_txid_from_raw(child, child_len, ctxid))
+    return finish(m, out->result = out->parent.result = out->child.result = GZ_CHAIN_INVALID_ARG);
   for (size_t i = 0; i < m->n; i++) {
     gz_multi_answer *a = &m->report.answers[i];
     /* a server on another chain is never sent the transactions */
     if (!ready(m, i)) {
       a->u.broadcast.result = a->result;
+      a->package.result = a->package.parent.result = a->package.child.result = a->result;
       continue;
     }
     asked++;
     a->result = gz_chain_broadcast_package(&m->servers[i], parent, parent_len, child, child_len, &one);
+    /* "took it" under other txids is not taking it, as for one transaction */
+    if (a->result == GZ_CHAIN_OK &&
+        (!hash_eq(one.parent.txid, ptxid) || !hash_eq(one.child.txid, ctxid))) {
+      a->result = one.result = one.parent.result = one.child.result = GZ_CHAIN_MALFORMED;
+    }
+    a->package = one;
     a->u.broadcast = one.child;
     a->u.broadcast.result = a->result;
     a->u.broadcast.server_status = one.server_status;
@@ -863,6 +908,7 @@ static const gz_chain_ops multi_ops = {
     .block_summary = multi_block_summary,
     .tx_status = multi_tx_status,
     .script_outputs = multi_script_outputs,
+    .script_history = multi_script_history,
     .outspend = multi_outspend,
     .raw_tx = multi_raw_tx,
     .merkle_proof = multi_merkle_proof,

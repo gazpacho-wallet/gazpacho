@@ -30,6 +30,7 @@
 #include <stdint.h>
 
 #include "gazpacho/chain.h"
+#include "gazpacho/chain_esplora.h"
 #include "gazpacho/chain_watch.h"
 #include "gazpacho/event.h"
 #ifdef GZP_HAVE_CURL
@@ -85,6 +86,24 @@ typedef struct {
      * waiting for gzp_chain_take */
     uint8_t refused_txids[16][32];
     size_t n_refused;
+    /* Packages the worker holds (BROADCAST_PACKAGE), kept for the fallback:
+     * where no server has a package endpoint, the two go as two broadcasts. */
+    struct {
+        uint64_t id;
+        uint8_t *txs;
+        size_t len, parent_len;
+        /* In the fallback: the parent's broadcast id. The child is handed to
+         * the worker only once that broadcast's final result is in (review of
+         * #130, M-a: the worker runs its jobs by slot, not by age). */
+        int fallback;
+        uint64_t parent_id;
+    } pkgs[GZ_CHAINW_MAX_BROADCASTS];
+    size_t n_pkgs;
+    /* A package's second result (the child's), waiting for gzp_chain_take. */
+    int pend;
+    uint8_t pend_txid[32];
+    int pend_outcome;
+    char pend_reason[128];
     char reason[128];   /* the reason bytes of the event last taken */
 } gzp_chain_t;
 
@@ -117,12 +136,23 @@ int gzp_chain_timeout(const gzp_chain_t *c, uint64_t now_ms);
  * than the worker holds, which no restart can fix (the saved watches are set
  * again at every start): stop. */
 #define GZP_CHAIN_STOP (-2)
-int gzp_chain_watch_tx(gzp_chain_t *c, const uint8_t txid[32], uint32_t depth);
-int gzp_chain_watch_outpoint(gzp_chain_t *c, const uint8_t txid[32], uint32_t vout, uint32_t depth);
+/* `gen`: the action's generation (action.h, GENERATIONS), handed to the
+ * worker as the watch's tag and named on its SYNCED, FAILED and PENDING. */
+int gzp_chain_watch_tx(gzp_chain_t *c, const uint8_t txid[32], uint32_t depth, uint32_t gen);
+int gzp_chain_watch_outpoint(gzp_chain_t *c, const uint8_t txid[32], uint32_t vout, uint32_t depth, uint32_t gen);
 /* Drop a watch (UNWATCH, action.h): its place in the worker is freed. BUSY is
  * held and asked again like a watch; 0, or -1: fatal. */
 int gzp_chain_unwatch(gzp_chain_t *c, int is_tx, const uint8_t txid[32], uint32_t vout);
-int gzp_chain_broadcast(gzp_chain_t *c, const uint8_t *tx, size_t len);
+/* *id (may be NULL): the broadcast's id, 0 if it was not handed on (no chain,
+ * mainnet, not a transaction). */
+int gzp_chain_broadcast(gzp_chain_t *c, const uint8_t *tx, size_t len, uint64_t *id);
+/* BROADCAST_PACKAGE (action.h, PACKAGES): txs[0..parent_len) the parent,
+ * the rest its child. Sent as one package; where no server has a package
+ * endpoint, as two broadcasts, the parent first, the child only after the
+ * parent's result and only if the parent was not refused. Its results come
+ * back as two BROADCAST_RESULT events, the parent's first. More packages
+ * than the worker holds wait in the backlog. 0, or -1: fatal. */
+int gzp_chain_broadcast_package(gzp_chain_t *c, const uint8_t *txs, size_t len, size_t parent_len);
 /* Asks the worker again for what it refused. 0, -1 or GZP_CHAIN_STOP, as above. */
 int gzp_chain_retry(gzp_chain_t *c);
 
@@ -141,5 +171,14 @@ int gzp_chain_show_outputs(gzp_chain_t *c, const uint8_t *script, size_t len);
 void gzp_chain_restart(gzp_chain_t *c);
 /* Stops and joins the worker, then frees the backends and the transport. */
 void gzp_chain_close(gzp_chain_t *c);
+
+/* The pace of the chain server at `url`, one for every client of the program that asks it
+ * (the worker's, the loop's lookups, the wallet's scan): at most one request every two seconds
+ * to a public server (mempool.space, measured: about 33 requests at four a second, or 38 at one
+ * a second, and it answers nothing for minutes; 73 of 75 answered at one every two seconds). NULL, no shared pace (each client keeps its own, four a second), for the local
+ * test chain (`local`: regtest) and a server on this machine (a plain http:// address, which
+ * the chain port takes only for this machine); also for no URL or a full table. Made on first
+ * use, kept until the program ends. */
+gz_esplora_pacer *gzp_chain_pacer(const char *url, int local);
 
 #endif

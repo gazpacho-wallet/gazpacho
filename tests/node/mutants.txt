@@ -46,7 +46,9 @@ claim-all	core/node/handoff.c	        if (c->owner[k] < 0) {\n            c->own
 step-actions-unchecked	core/node/handoff.c	    if (own > ops->max_step_actions || own_bytes > ops->max_step_bytes) return gz_c_bug(c, eng);	    if (own_bytes > ops->max_step_bytes) return gz_c_bug(c, eng);
 error-area-lost	core/node/handoff.c	    if (st != GZ_OK && st != GZ_WAITING) {\n        if (!c->err_area) c->err_area = gz_c_area(c, eng);\n        return st;\n    }	    if (st != GZ_OK && st != GZ_WAITING) {\n        return st;\n    }
 error-swallowed	core/node/handoff.c	    if (st != GZ_OK && st != GZ_WAITING) {\n        if (!c->err_area) c->err_area = gz_c_area(c, eng);\n        return st;\n    }	    if (st != GZ_OK && st != GZ_WAITING) {\n        if (!c->err_area) c->err_area = gz_c_area(c, eng);\n        return GZ_OK;\n    }
-deferred-never-run	core/node/handoff.c	    gz_status_t st = run_deferred(c, out);\n    if (st == GZ_OK) st = gz_c_postprocess	    gz_status_t st = GZ_OK;\n    if (st == GZ_OK) st = gz_c_postprocess
+deferred-never-run	core/node/handoff.c	    gz_status_t st = run_deferred(c, out);	    gz_status_t st = GZ_OK;
+# untested bracket-end-arch-ignored: no path in today's code leaves fd_arch_n set at a bracket's end (a watch-budget drop is archived inside its own signing or funding bracket, gz_sg_after), so no test can reach the guard; it is a fail-closed check kept for future paths (reviews A and B of #141, round 4).
+bracket-end-arch-ignored	core/node/handoff.c	    if (st == GZ_OK && c->fd_arch_n) {	    if (0) {
 no-defer	core/node/handoff.c	    if (may_defer && c->busy[target]) {	    if (0 && may_defer && c->busy[target]) {
 defer-always	core/node/handoff.c	    if (may_defer && c->busy[target]) {	    if (may_defer) {
 handoff-flag-lost	core/node/handoff.c	    c->bracket_handoff = 1;\n    if (may_defer	    if (may_defer
@@ -60,7 +62,7 @@ timer-not-packed	core/node/handoff.c	                *id = gz_timer_pack(gz_c_ar
 timer-no-area	core/node/handoff.c	                *id = gz_timer_pack(gz_c_area(c, eng), gen_of(c, eng), (uint32_t)*id);	                *id = gz_timer_pack(0, gen_of(c, eng), (uint32_t)*id);
 timer-untracked	core/node/handoff.c	                if (!gz_timer_note(c, eng, *id,\n                                                         a->kind == GZ_ACTION_SET_TIMER))\n                    return gz_c_bug(c, eng); /* over its timer budget (7.1) */\n	
 broadcast-any-engine	core/node/handoff.c	            if (gz_c_area(c, eng) != GZ_AREA_FUNDING) return gz_c_bug(c, eng); /* 14.2, A11 */	
-watch-never-dropped	core/node/handoff.c	            if (!keep) {\n                drop_action(c, out, i);\n                continue;\n            }	
+watch-depth-lowered	core/node/watches.c	        set_depth(a, c->watches[i].depth);   /* never lower than another engine asked */\n	
 seat-not-noted	core/node/handoff.c	        } else if (a->kind == GZ_ACTION_SET_SEATED && eng >= ENG_SLOT0) {	        } else if (a->kind == GZ_ACTION_SET_SEATED && eng > ENG_N) {
 adjacency-unchecked	core/node/handoff.c	            if (gz_action_is_outward(&out->slots[i])) return gz_c_bug(c, c->owner[i - c->base]);	            if (0) return gz_c_bug(c, c->owner[i - c->base]);
 adjacency-off-by-one	core/node/handoff.c	        for (i = first + 1; n > 1 && i < last; i++)	        for (i = first + 2; n > 1 && i < last; i++)
@@ -107,7 +109,7 @@ guard-file-epochs-newest-dropped	core/node/nodepart.c	    for (i = 0; i < n_newe
 guard-file-older-index-dropped	core/node/nodepart.c	all[n][1] = k >= 0 && older[k][1] > newer[i][1] ? older[k][1] : newer[i][1];	all[n][1] = newer[i][1];
 guard-file-other-chain-taken	core/node/nodepart.c	|| memcmp(b, GUARD_MAGIC, 8) != 0 || memcmp(b + 8, c->cfg.chain, 32) != 0)\n        return;	|| memcmp(b, GUARD_MAGIC, 8) != 0)\n        return;
 guard-epochs-not-read-back	core/node/nodepart.c	            guard_epochs(c, b + 50, n);\n	
-epoch-redraw-known-off	core/node/nodepart.c	    } while (epoch == 0 || epoch_known(c, epoch));	    } while (epoch == 0);
+epoch-redraw-known-off	core/node/nodepart.c	    } while (epoch == 0 || epoch_known(c, epoch) ||\n	    } while (epoch == 0 ||\n
 epoch-redraw-same-draw	core/node/nodepart.c	epoch = restore_epoch(gz_get_u64(drawn) + again++, c->incarnation);	epoch = restore_epoch(gz_get_u64(drawn) + 0 * again++, c->incarnation);
 a-old-epoch-forgets-none	core/node/nodepart.c	        if (p->n_old_epochs == NP_MAX_OLD_EPOCHS) {	        if (0) {
 # --- connections (A F5, F9, F12; B 1, 2, 7, group C)
@@ -170,10 +172,11 @@ address-no-port	core/gazpacho/action.c	    if (colon < 2 || colon == n || n - co
 address-names-taken	core/gazpacho/action.c	        if ((p[i] < '0' || p[i] > '9') && p[i] != '.') return 0;	        if (p[i] == ' ') return 0;
 address-list-unchecked	core/gazpacho/action.c	    if (!gz_connect_address_ok(src->u.connect.address)) return GZ_ERR_ARGUMENT;	    if (!src->u.connect.address.len) return GZ_ERR_ARGUMENT;
 # --- P4.2: a slot's lobby (lobbyslot.c), its records, gates, commands, the index, Closing; the node part's additions
-ls-factory-signs-with-contribution	core/node/lobbyslot.c	return k->sign(k->ctx, 0, s->key_epoch, s->key_index + 1, msg, sig);	return k->sign(k->ctx, 0, s->key_epoch, s->key_index, msg, sig);
+ls-factory-signs	core/node/lobbyslot.c	    return 0;                                         /* RULE-NODE:LS_NO_FACTORY */	    if (which == GZ_LOBBY_KEY_FACTORY) return k->sign(k->ctx, 0, s->key_epoch, s->key_index + 1, msg, sig);\n    return 0;
 ls-gate-auto-closed	core/node/lobbyslot.c	case GZ_MEMBER_SIGNING_AUTO: return 1;	case GZ_MEMBER_SIGNING_AUTO: return 0;
 ls-gate-unlocked-ignored	core/node/lobbyslot.c	case GZ_MEMBER_SIGNING_WHEN_UNLOCKED: return s->node->unlocked;	case GZ_MEMBER_SIGNING_WHEN_UNLOCKED: return 1;
-ls-gate-at-join-open	core/node/lobbyslot.c	        if (!s->gate_open) return 0;\n        if (!s->gate_have) return !s->node->sign_on;	        if (!s->gate_have) return !s->node->sign_on;
+ls-gate-at-join-open	core/node/lobbyslot.c	        if (!s->gate_open || !s->gate_have) return 0;	        if (!s->gate_have) return 0;
+# untested ls-gate-at-join-open: equivalent: every path that sets gate_have sets gate_open too (the join, the ready), and gate_close clears both, so gate_have alone never answers for a closed gate; the check of gate_open stays as defence in depth
 ls-factory-key-is-contribution	core/node/lobbyslot.c	c->cfg.keys.pub(c->cfg.keys.ctx, s->key_epoch, s->key_index + 1, fk) != 1)	c->cfg.keys.pub(c->cfg.keys.ctx, s->key_epoch, s->key_index, fk) != 1)
 ls-every-hello-a-listing	core/node/lobbyslot.c	if (s->host && ev->u.message.kind == GZ_MSG_KIND_HELLO && all_zero(ev->u.message.scope, 32))	if (s->host && ev->u.message.kind == GZ_MSG_KIND_HELLO)
 ls-index-forgets-newest	core/node/lobbyslot.c	if (c->np.ended[i].seq < c->np.ended[oldest].seq) oldest = i;	if (c->np.ended[i].seq > c->np.ended[oldest].seq) oldest = i;
@@ -202,7 +205,7 @@ cmd-open-ended-again	core/node/lobbyslot.c	    if (gz_route_slot_by_scope(c, s->
 cmd-open-bad-terms-kept	core/node/lobbyslot.c	        return st == GZ_ERR_ARGUMENT ? np_command_result(out, cmd, 400, "bad_terms") : st;	        return st;
 cmd-join-address-unchecked	core/node/lobbyslot.c	    if (!gz_connect_address_ok(addr)) return np_command_result(out, cmd, 400, "bad_address");\n	
 cmd-join-key-unchecked	core/node/lobbyslot.c	    if (!c->cfg.crypto.point_ok || c->cfg.crypto.point_ok(c->cfg.crypto.ctx, hk.data) != 1)\n        return np_command_result(out, cmd, 400, "bad_host_key");\n	
-cmd-join-conditions-unchecked	core/node/lobbyslot.c	    if (!cond_decode(cond.data, cond.len, &cd)) return np_command_result(out, cmd, 400, "bad_conditions");	    (void)cond_decode(cond.data, cond.len, &cd);
+cmd-join-conditions-unchecked	core/node/lobbyslot.c	    if (!gz_ls_cond_decode(cond.data, cond.len, &cd)) return np_command_result(out, cmd, 400, "bad_conditions");	    (void)gz_ls_cond_decode(cond.data, cond.len, &cd);
 cmd-join-twice	core/node/lobbyslot.c	    if (gz_route_slot_by_scope(c, scope.data) >= 0) return np_command_result(out, cmd, 409, "lobby_exists");\n	
 cmd-join-on-host	core/node/lobbyslot.c	    if (c->cfg.host) return np_command_result(out, cmd, 409, "not_a_member");\n	
 cmd-ready-unlock-ignored	core/node/lobbyslot.c	        opened = !s->gate_open;\n        s->gate_open = 1;	        opened = !s->gate_open;\n        s->gate_open = 0;
@@ -210,7 +213,7 @@ cmd-ready-always-unlocks	core/node/lobbyslot.c	    if (code == GZ_CMD_LOBBY_READ
 cmd-lock-keeps-lobby-gates	core/node/lobbyslot.c	        if (!opened) gate_close(c, s);\n	
 cmd-wrong-role-taken	core/node/lobbyslot.c	(i = lobby_slot_by_scope(c, scope.data)) < 0 || c->slots[i].host != want_host)	(i = lobby_slot_by_scope(c, scope.data)) < 0)
 np-pair-no-epoch	core/node/nodepart.c	    if (!p->have_epoch) {\n        recs[n].type = GZ_RECORD_KEY_EPOCH;	    if (0) {\n        recs[n].type = GZ_RECORD_KEY_EPOCH;
-np-pair-no-guard	core/node/nodepart.c	    recs[n].bytes.len = guard_record(c, gb);\n    n++;\n    recs[n++] = *extra;	    recs[n].bytes.len = guard_record(c, gb);\n    recs[n++] = *extra;
+np-pair-no-guard	core/node/nodepart.c	    recs[n].bytes.len = guard_record(c, gb);\n    n++;\n    if (extra)	    recs[n].bytes.len = guard_record(c, gb);\n    if (extra)
 np-pair-overlaps	core/node/nodepart.c	    p->highest_index = first + 1;\n    gz_put_u32(v, p->highest_index);	    p->highest_index = first;\n    gz_put_u32(v, p->highest_index);
 np-pair-guard-counter-kept	core/node/nodepart.c	    p->guard_counter++;\n    recs[n].type = GZ_RECORD_GUARD;	    recs[n].type = GZ_RECORD_GUARD;
 np-drop-notices-unlimited	core/node/nodepart.c	    if (c->np.drops[why] > NP_DROP_NOTICES && (c->np.drops[why] & (c->np.drops[why] - 1)) != 0) return GZ_OK;\n	
@@ -225,7 +228,7 @@ c-lobby-record-ignored	core/node/composite.c	    if (area == GZ_AREA_LOBBY) retu
 c-slot-resume-skipped	core/node/composite.c	        if ((st = gz_c_resume(c, e, out, &more)) != GZ_OK) return st;\n        if (c->slots[i].state != SLOT_OPEN) return GZ_OK;	        if (c->slots[i].state != SLOT_OPEN) return GZ_OK;
 c-slot-not-marked-resumed	core/node/composite.c	        c->resumed[e] = 1;\n        return gz_c_release_held(c, e, out);	        return gz_c_release_held(c, e, out);
 c-sign-resume-after-lobbies	core/node/composite.c	        if ((st = gz_ss_resume(c, out, &more)) != GZ_OK) return st;\n        if (more) return GZ_OK;\n	
-h-no-after-step	core/node/handoff.c	    if (st == GZ_OK && eng >= ENG_SLOT0) st = gz_ls_after(c, eng - ENG_SLOT0, out);\n    if (st == GZ_OK && eng == ENG_SIGN) st = gz_sg_after(c, out);\n    if (st != GZ_OK) {\n        c->bracket_on = 0;\n        return st;\n    }\n    return bracket_end(c, out);\n}\n\n/* An engine's resume step	    if (st == GZ_OK && eng == ENG_SIGN) st = gz_sg_after(c, out);\n    if (st != GZ_OK) {\n        c->bracket_on = 0;\n        return st;\n    }\n    return bracket_end(c, out);\n}\n\n/* An engine's resume step
+h-no-after-step	core/node/handoff.c	    if (st == GZ_OK && eng >= ENG_SLOT0) st = gz_ls_after(c, eng - ENG_SLOT0, out);\n    if (st == GZ_OK && (eng == ENG_SIGN || eng == ENG_FUNDING)) st = gz_sg_after(c, out);	    if (st == GZ_OK && (eng == ENG_SIGN || eng == ENG_FUNDING)) st = gz_sg_after(c, out);	1
 # untested ls-closing-cap-unchecked: needs 65 lobbies ended during a round within one signing budget; the cap's arithmetic is the index's, which test_index reaches
 # equivalent ss-finished-check-begun-again: the lobbies never hand a finished check over again (their own saved outcome stops it), so the stand-in's second guard is not reached; lobby_handoff.h keeps the rule for the signing engine
 # --- T-P42-6: every engine held to its timer budget
@@ -241,9 +244,11 @@ seat-room-not-asked	core/lobby/host.c	 ||\n        (h->cfg.seat_room && !h->cfg.
 closing-keys-unseated	core/node/route.c	    return gz_route_slot_seated(c, key) >= 0 || gz_route_closing_seated(c, key);	    return gz_route_slot_seated(c, key) >= 0;
 closing-newcomer-unseated	core/node/nodepart.c	    int seat = s >= 0 || gz_route_closing_seated(c, &ev->u.peer.link.remote);	    int seat = s >= 0;
 refused-ready-keeps-gate	core/node/lobbyslot.c	    if (refused && opened && s->state == SLOT_OPEN) gate_close(c, s);\n	
-ls-left-out-is-corrupt	core/node/lobbyslot.c	        c->np.skipped_slots++;\n        return GZ_OK;	        c->np.skipped_slots++;\n        return GZ_ERR_CORRUPT;	2
+ls-left-out-is-corrupt	core/node/lobbyslot.c	        c->np.skipped_slots++;\n        return GZ_OK;	        c->np.skipped_slots++;\n        return GZ_ERR_CORRUPT;	3
 ls-left-out-place-free	core/node/lobbyslot.c	        memset(&s->lobby, 0, sizeof s->lobby);\n        s->state = SLOT_LEFT_OUT;	        memset(s, 0, sizeof *s);
-ls-left-out-rejoin	core/node/lobbyslot.c	    if (left_out_by_scope(c, scope.data) >= 0) return np_command_result(out, cmd, 503, "no_key"); /* H1 */\n	
+ls-left-out-rejoin	core/node/lobbyslot.c	    if (stale_i >= 0 && !c->slots[stale_i].stale) return np_command_result(out, cmd, 503, "no_key"); /* H1 */\n	
+ls-factory-at-init	core/node/lobbyslot.c	    cr.factory_pub = ls_factory_pub;	    cr.factory_pub = NULL; memcpy(mc.factory_key, ck, 33);
+bd5-no-compare	core/node/signslot.c	sg_same(pub, c->slots[slot].lobby.m.factory_key, 33);	1;
 ls-left-out-not-told	core/node/composite.c	        if (c->slots[i].state == SLOT_LEFT_OUT) return gz_ls_left_out_note(c, i, out);\n	
 ls-unknown-field-taken	core/node/lobbyslot.c	        if (!(t & 1) && (t >= 64 || !(known & (1u << (t / 2))))) return 0;\n	
 ls-index-wraps	core/node/lobbyslot.c	 ||\n        gz_get_u32(index.data) > GZ_LS_KEY_INDEX_MAX)	)
@@ -267,25 +272,299 @@ sg-no-tip-refuses	core/node/signslot.c	if (!c->tip) return -1;	if (!c->tip) retu
 sg-may-ack-depth-zero	core/node/signslot.c	prm.depth[r->me - 1], c->tip	0, c->tip
 sg-may-ack-depth-deep	core/node/signslot.c	prm.depth[r->me - 1], c->tip	40, c->tip
 sg-outcome-to-member-failed	core/node/signslot.c	if (kind == GZ_SIGN_OUTCOME_FAILED) return GZ_OK;   /* a member waits for the host's cancel */	/* a member waits for the host's cancel */
-sg-outcome-not-queued	core/node/signslot.c	if (c->busy[eng] || c->sg_defer) return sg_queue(c, o) ? GZ_OK : gz_c_bug(c, ENG_SIGN);	(void)sg_queue;
+sg-outcome-not-queued	core/node/signslot.c	if (c->busy[eng] || c->sg_defer) {	if (0) {
 sg-begin-no-tip	core/node/signslot.c	if (!c->tip) return sg_refuse_begin(c, h, "sign-begin-refused-no-tip", out);	
 sg-timer-budget	core/node/timers.c	if (eng == ENG_SIGN) return 1;      /* the engine's one tick timer */	if (eng == ENG_SIGN) return 2;
 sg-init-without-secp	core/node/signslot.c	if (!c->cfg.secp || !c->cfg.sign_mem	if (!c->cfg.sign_mem
 sg-ready-any-digest	core/node/lobbyslot.c	if (memcmp(seen.data, m->frozen ? m->frozen_digest : m->current_digest, 32) != 0)	if (0)
 sg-refused-ready-rebinds	core/node/lobbyslot.c	        memcpy(s->gate_digest, old_digest, 32);	
+# --- P6a: the view, the API engine; the key changes asked by P8
+# equivalent api-local-id-repeats: a second guard: the slot serial mixed into every id makes two slots' ids differ even where the random source repeats, so the check against the table never finds one taken
+view-never-updated	core/node/view.c	    if (!force && *last == h) return GZ_OK;	    if (!force) return GZ_OK;
+view-version-repeats	core/node/view.c	(++c->view.counter & 0xffffffffu)	(c->view.counter & 0xffffffffu)
+view-version-no-incarnation	core/node/view.c	(c->incarnation << 32) | (++c->view.counter	(++c->view.counter
+view-start-no-slots	core/node/view.c	    } else if (step < chunks + GZ_NODE_MAX_SLOTS) {	    } else if (0) {
+view-start-no-status	core/node/view.c	        st = gz_view_status(c, 1, out);\n        *done = 1;	        *done = 1;
+view-seat-never-ready	core/node/view.c	    return m->ready ? GZ_VSEAT_READY : GZ_VSEAT_JOINED;	    return GZ_VSEAT_JOINED;
+view-locked-ignores-gate	core/node/view.c	(!gate_state(c, s) || m->unready_reason == 3)	(m->unready_reason == 3)
+view-fit-values-swapped	core/node/view.c	    case GZ_TT_MINIMUM: *yours = l->min_members; *offered = o->minimum; return;	    case GZ_TT_MINIMUM: *yours = o->minimum; *offered = l->min_members; return;
+view-refused-not-shown	core/node/view.c	        if (q->refused) {	        if (0) {
+view-attention-never-gone	core/node/view.c	c->view.body, w.at, !code, &last, 1, out);	c->view.body, w.at, 0, &last, 1, out);
+view-gate-digest-never	core/node/view.c	            n = 42;\n	
+view-outcome-none	core/node/view.c	    if (outcome != GZ_OUTCOME_NONE) {	    if (0) {
+view-before-slot-end-gone	core/node/lobbyslot.c	    if (st == GZ_OK) st = gz_view_slot(c, i, 0, out); /* its view, after the step's saves (rule 8) */\n	
+api-replay-refused	core/node/api.c	memcmp(r->digest, digest.data, 32) == 0) {	memcmp(r->digest, digest.data, 32) == 0 && 0) {
+api-ids-forgotten	core/node/api.c	    } else if (kind == 1 && (r = req_find(c, rid)) != NULL) {	    } else if (0) {
+api-id-not-saved	core/node/api.c	    if (first == out->count || !status) return GZ_OK; /* nothing saved: no id (7.4) */	    return GZ_OK;
+api-id-own-batch	core/node/api.c	    move_after(c, out, first);\n	
+api-id-format-unchecked	core/node/api.c	rid.len >= 16 &&	rid.len >= 1 &&
+api-pause-not-saved	core/node/api.c	    if ((st = gz_api_save_pause(c, out)) != GZ_OK) return st;\n    if ((st = gz_ls_pause_changed(c, out)) != GZ_OK) return st;\n    p[k++] = '{';	    if ((st = gz_ls_pause_changed(c, out)) != GZ_OK) return st;\n    p[k++] = '{';
+api-pause-not-loaded	core/node/api.c	        c->api.pause = v.data[0];\n	
+api-paused-join-allowed	core/node/api.c	    } else if (gz_api_paused(c) && (code == GZ_CMD_LOBBY_JOIN || code == GZ_CMD_LOBBY_READY)) {	    } else if (0) {
+api-pause-no-leave	core/node/lobbyslot.c	    if ((st = gz_c_slot_inline(c, ENG_SLOT0 + i, leave_inline, out)) != GZ_OK) return st;\n	
+api-signing-not-applied	core/node/api.c	        c->cfg.member_signing = (gz_member_signing_t)c->api.signing_saved;\n	
+api-signing-version-unchecked	core/node/api.c	    if (gz_get_u32(b.data) != c->api.signing_version) return result(c, cmd, 409, "changed_elsewhere", NULL, NULL, out);\n	
+api-local-id-not-loaded	core/node/api.c	                memcpy(s->view.local_id, w.data, w.len);\n	
+api-local-id-repeats	core/node/api.c	        if (!lid_by_id(c, id, 20) && !seen_by_id(c, id, 20)) break;	        break;	1
+api-unknown-even-taken	core/node/api.c	        return rec->type & 1 ? GZ_OK : GZ_ERR_CORRUPT;	        return GZ_OK;
+host-pause-ignored	core/lobby/host.c	    if (paused) return	    if (0) return
+host-pause-no-cancel	core/lobby/host.c	? end_lobby(h, 2, out) : GZ_OK;	? GZ_OK : GZ_OK;
+host-refusal-not-kept	core/lobby/host.c	        s->refused = m->reason;\n	
+key-skip-none	core/node/lobbyslot.c	    for (uint32_t k = 0; k < LS_KEY_TRIES; k++) {	    for (uint32_t k = 0; k < 1; k++) {
+key-skip-overlaps	core/node/lobbyslot.c	c->np.highest_index + 1 + 2 * k)	c->np.highest_index + 1 + k)
+epoch-ok-unchecked	core/node/nodepart.c	 ||\n             (again < NP_EPOCH_TRIES && c->cfg.keys.epoch_ok	 ||\n             (0 && c->cfg.keys.epoch_ok
+# --- review A of PR 55: its mutants (rv-*), adapted to the fixes, and the fixes' own
+rv-replay-ignores-digest	core/node/api.c	memcmp(r->path, path.data, path.len) == 0 && memcmp(r->digest, digest.data, 32) == 0) {	memcmp(r->path, path.data, path.len) == 0) {
+rv-replay-ignores-path	core/node/api.c	            memcmp(r->path, path.data, path.len) == 0 && memcmp(r->digest	            memcmp(r->digest
+rv-replay-ignores-method	core/node/api.c	        if (r->method_len == method.len && r->path_len	        if (r->path_len
+rv-req-load-dropped	core/node/api.c	        *r = tmp;\n	        r->used = 0;\n
+rv-pause-unknown-field	core/node/api.c	        if (!only_fields(b, 0x1eu) || !arg(b, 2, 1, &v) || v.data[0] > GZ_PAUSE_HELD	        if (!only_fields(b, 0xfeu) || !arg(b, 2, 1, &v) || v.data[0] > GZ_PAUSE_HELD
+rv-lid-unknown-field	core/node/api.c	only_fields(b, 0x06u)	only_fields(b, 0xfeu)
+rv-signing-unknown-field	core/node/api.c	        if (!only_fields(b, 0x0eu) || !arg(b, 2, 1, &v) || v.data[0] > GZ_MEMBER_SIGNING_WHEN_UNLOCKED	        if (!only_fields(b, 0xfeu) || !arg(b, 2, 1, &v) || v.data[0] > GZ_MEMBER_SIGNING_WHEN_UNLOCKED
+req-unknown-field	core/node/api.c	only_fields(b, 0xfeu)	only_fields(b, 0x1feu)
+rv-pause-holds-all	core/node/api.c	            gz_ls_partials_out(c, s->scope)) {	            1) {
+rv-pause-holds-none	core/node/api.c	            gz_ls_partials_out(c, s->scope)) {	            0) {
+pause-partials-ignored	core/node/lobbyslot.c	c->ss.r[k].partials && memcmp	memcmp
+rv-paused-ready-allowed	core/node/api.c	    } else if (gz_api_paused(c) && (code == GZ_CMD_LOBBY_JOIN || code == GZ_CMD_LOBBY_READY)) {	    } else if (gz_api_paused(c) && (code == GZ_CMD_LOBBY_JOIN)) {
+rv-paused-plain-cmd-unchecked	core/node/api.c	    if (kind == 0 && !(gz_api_paused(c) && (code == GZ_CMD_LOBBY_JOIN || code == GZ_CMD_LOBBY_READY))) return GZ_OK;	    if (kind == 0) return GZ_OK;
+rv-signing-any-value	core/node/api.c	    if (!arg(cmd, 12, 1, &v) || v.data[0] > GZ_MEMBER_SIGNING_WHEN_UNLOCKED || !arg(cmd, 14, 4, &b))	    if (!arg(cmd, 12, 1, &v) || !arg(cmd, 14, 4, &b))
+rv-signing-applied-now	core/node/api.c	    c->api.signing_version++;\n	    c->api.signing_version++;\n    c->cfg.member_signing = (gz_member_signing_t)v.data[0];\n
+rv-pause-any-value	core/node/api.c	if (!arg(cmd, 12, 1, &v) || v.data[0] > 1) return	if (!arg(cmd, 12, 1, &v)) return
+rv-held-not-loaded	core/node/api.c	for (size_t k = 0; k < x.len / 32; k++) memcpy(c->api.held[c->api.n_held++], x.data + 32 * k, 32);	for (size_t k = 0; k < x.len / 32; k++) c->api.n_held += 0;
+rv-held-bound-loose	core/node/api.c	x.len / 32 > GZ_NODE_MAX_SLOTS)	x.len / 32 > GZ_NODE_MAX_SLOTS + 2)
+rv-status-no-pending	core/node/view.c	? c->api.signing_saved : 0xff;	? 0xff : 0xff;
+rv-view-paused-flag-off	core/node/view.c	    if (c->api.pause != GZ_PAUSE_OFF && gz_api_held(c, s->scope) >= 0) put8(&w, GZ_VLB_PAUSED, 1);\n	
+rv-req-object-lost	core/node/api.c	    memcpy(r->object, object, slen(object) < GZ_LOCAL_ID_MAX ? slen(object) : GZ_LOCAL_ID_MAX);\n	
+req-object-not-loaded	core/node/api.c	            memcpy(tmp.object, o.data, o.len);\n	
+req-error-not-replayed	core/node/api.c	st = result(c, cmd, r->status, r->error,	st = result(c, cmd, r->status, NULL,
+rv-reuse-no-params	core/node/api.c	st = result(c, cmd, 409, "request_id_reused", NULL, p, out);	st = result(c, cmd, 409, "request_id_reused", NULL, NULL, out);
+rv-replay-status-200	core/node/api.c	st = result(c, cmd, r->status, r->error	st = result(c, cmd, 200, r->error
+rv-replay-no-flag	core/node/api.c	r->object, "{\\"replayed\\":true}", out);	r->object, NULL, out);
+rv-bad-id-runs	core/node/api.c	    if (kind < 0) {\n        st = result(c, cmd, 400	    if (0) {\n        st = result(c, cmd, 400
+rv-printable-unchecked	core/node/api.c	path.len <= API_MAX_PATH && printable(method) && printable(path);	path.len <= API_MAX_PATH;
+rv-host-cancel-reason-1	core/lobby/host.c	? end_lobby(h, 2, out) : GZ_OK;	? end_lobby(h, 1, out) : GZ_OK;
+rv-resume-no-rule	core/node/api.c	        if ((st = gz_api_save_pause(c, out)) != GZ_OK) return st;\n        if ((st = gz_ls_pause_changed(c, out)) != GZ_OK) return st;\n	        if ((st = gz_api_save_pause(c, out)) != GZ_OK) return st;\n
+rv-host-ready-any-version	core/node/view.c	q->ready_version == h->values.version) ready++;	1) ready++;
+rv-pause-since-zero	core/node/api.c	    gz_put_u64(v, c->api.pause_since);\n	    gz_put_u64(v, 0);\n
+rv-host-funding-not-applied	core/node/api.c	        c->cfg.host_funding = (gz_host_funding_t)c->api.host_funding_saved;\n	
+rv-lid-evicts-open	core/node/api.c	            if (slot_holds(c, c->api.ids[k].scope)) continue;\n	
+rv-id-max-len-off	core/node/api.c	rid.len >= 16 && rid.len <= GZ_CMD_MAX_REQUEST_ID &&	rid.len >= 16 &&
+rv-pause-held-state-on	core/node/api.c	c->api.pause = c->api.n_held ? GZ_PAUSE_HELD : GZ_PAUSE_ON;	c->api.pause = GZ_PAUSE_ON;
+rv-pause-answers-200	core/node/api.c	return result(c, cmd, c->api.n_held ? 202 : 200,	return result(c, cmd, 200,
+pause-leaves-joined-only	core/node/lobbyslot.c	    if (!m->connected && (m->joined || m->join_len)) return GZ_OK;\n	    if (!m->joined) return GZ_OK;\n	1
+pause-leaves-unconnected	core/node/lobbyslot.c	    if (!m->connected && (m->joined || m->join_len)) return GZ_OK;\n		1
+pause-hold-never-released	core/node/lobbyslot.c	    if (!out_now && gz_api_held(c, s->scope) >= 0 && (st = gz_api_release(c, s->scope, out)) != GZ_OK) return st;\n	
+pause-funding-left	core/node/lobbyslot.c	    if (m->lobby_state == GZ_LOBBY_FUNDING || m->lobby_state == GZ_LOBBY_ACTIVE || m->round_state) return GZ_OK;\n		1
+pause-no-round-abort	core/node/lobbyslot.c	    if ((st = round_abort(c, s, out, &aborted)) != GZ_OK) return st;\n	
+pause-release-not-saved	core/node/api.c	    c->api.status_dirty = 1;\n    return gz_api_save_pause(c, out);	    c->api.status_dirty = 1;\n    return GZ_OK;
+pause-gone-held-kept	core/node/api.c	        if (!open && (st = gz_api_release(c, c->api.held[k], out)) != GZ_OK) return st;\n	
+pause-held-empty-taken	core/node/api.c	        if ((c->api.pause == GZ_PAUSE_HELD) != (c->api.n_held > 0)) return GZ_ERR_CORRUPT;\n	
+signing-auto-no-request	core/node/api.c	if (gz_rec_find(cmd, GZ_CMD_REC_DIGEST, &e) != 1) return result(c, cmd, 403	if (0) return result(c, cmd, 403
+signing-auto-no-echo	core/node/api.c	        if (!arg(cmd, 16, 1, &e) || e.data[0] != GZ_MEMBER_SIGNING_AUTO)	        if (0)
+signing-when-unlocked-taken	core/node/api.c	    if (v.data[0] == GZ_MEMBER_SIGNING_WHEN_UNLOCKED)\n        return result(c, cmd, 501	    if (0)\n        return result(c, cmd, 501
+req-full-acts	core/node/api.c	    } else if (GZ_CMD_RANGE(code) != GZ_CMD_RANGE_API && !lobby_room(c, code, cmd)) {	    } else if (0) {
+req-kept-dropped	core/node/api.c	    return now >= end && now - end >= API_KEEP_MS;	    return 1;
+lid-duplicate-taken	core/node/api.c	        if ((have = lid_by_id(c, (const char *)w.data, w.len)) != NULL && memcmp(have->scope, v.data, 32) != 0)\n            return GZ_ERR_CORRUPT;\n	
+lid-prefix-unchecked	core/node/api.c	memcmp(w.data, "lob_", 4) == 0 && 	
+req-load-parts-unchecked	core/node/api.c	    if (!parts_ok(rid, method, path) || digest.len != 32) return 0;	    if (digest.len != 32) return 0;
+member-signing-from-option	core/node/api.c	    return c ? c->cfg.member_signing : GZ_MEMBER_SIGNING_AT_JOIN;	    return c ? GZ_MEMBER_SIGNING_AT_JOIN : GZ_MEMBER_SIGNING_AT_JOIN;
+# --- review A of PR 55, N1 and N2: the request-id shares, the ring, the keep clock; attention ids
+n1-share-unenforced	core/node/api.c	&& lobby_count(c, id) >= limit)	&& 0)
+n1-no-reserve	core/node/api.c	(code == GZ_CMD_LOBBY_LEAVE || code == GZ_CMD_LOBBY_CANCEL ? GZ_API_LOBBY_RESERVE : 0)	0
+n1-ring-unused	core/node/api.c	r = object[0] ? req_slot(c) : ring_slot(c);	r = req_slot(c);
+n1-keep-clock-wall-only	core/node/api.c	    if (c->api.keep_mono_set && m > c->api.keep_mono) c->api.keep_now += m - c->api.keep_mono;\n	
+n1-keep-clock-wall-back	core/node/api.c	    if (w > c->api.keep_now) c->api.keep_now = w;	    c->api.keep_now = w;
+n2-attention-id-cut	core/node/view.c	for (size_t j = memcmp(s->view.local_id, "lob_", 4) == 0 ? 4 : 0; s->view.local_id[j]; j++)	for (size_t j = 0; s->view.local_id[j] && k < GZ_LOCAL_ID_MAX; j++)
+# --- review of PR 75: its mutants, and the fixes' own
+p75-ended-fallback-off	core/node/api.c	    return best ? best : ended;	    return best;
+p75-reserve-unbounded	core/node/api.c	code == GZ_CMD_LOBBY_CANCEL ? GZ_API_LOBBY_RESERVE : 0);	code == GZ_CMD_LOBBY_CANCEL ? 1000000 : 0);
+p75-ring-not-loaded	core/node/api.c	        if (!r) r = tmp.object[0] ? req_slot(c) : ring_slot(c);	        if (!r) r = req_slot(c);
+p75-keep-load-ignored	core/node/api.c	        if (tmp.created_ms > c->api.keep_now) c->api.keep_now = tmp.created_ms; /* the keep clock never goes back */\n	
+m1-resume-unversioned	core/node/api.c	    if (v.data[0] == 0 && (!arg(cmd, 14, 4, &bv)	    if (0 && (!arg(cmd, 14, 4, &bv)
+m1-version-not-loaded	core/node/api.c	        c->api.pause_version = gz_get_u32(y.data);\n	
+m1-version-not-bumped	core/node/api.c	    c->api.pause_version++;\n	
+l1-cancel-no-reserve	core/node/api.c	code == GZ_CMD_LOBBY_LEAVE || code == GZ_CMD_LOBBY_CANCEL ?	code == GZ_CMD_LOBBY_LEAVE ?
+p75-load-ended-unknown	core/node/api.c	(e->ended_ms || !c->loaded));	e->ended_ms);
 sg-leave-partials-out-off	core/node/lobbyslot.c	if (held_out == GZ_SIGN_OUT_THIS) return	if (0) return
-sg-partials-out-never	core/node/lobbyslot.c	return c->sign_on ? gz_sign_partials_out(c->sign, scope) : GZ_SIGN_OUT_NONE;	return GZ_SIGN_OUT_NONE;
+sg-partials-out-never	core/node/lobbyslot.c	    if (c->sign_on) return gz_sign_partials_out(c->sign, scope);	    if (0) return gz_sign_partials_out(c->sign, scope);
 sg-unready-gated	core/node/lobbyslot.c	int held_out = code == GZ_CMD_LOBBY_LEAVE ?	int held_out = (code == GZ_CMD_LOBBY_LEAVE || code == GZ_CMD_LOBBY_UNREADY) ?
 sg-unknown-as-this	core/node/lobbyslot.c	return np_command_result(out, cmd, 409, "too_late_unknown_round");	return np_command_result(out, cmd, 409, "too_late");
 sg-unknown-not-refused	core/node/lobbyslot.c	if (held_out == GZ_SIGN_OUT_UNKNOWN) return	if (0) return
 sg-tip-not-to-signing	core/node/composite.c	if (st == GZ_OK && c->sign_on && !c->cfg.host) st = gz_c_bracket(c, ENG_SIGN, ev, out);	
 sg-no-funding-deadline	core/node/signslot.c	sc.funding_deadline_blocks = fc.funding_deadline_blocks;	sc.funding_deadline_blocks = 0;
 ls-alloc-ceiling-host	core/node/lobbyslot.c	    if (c->np.highest_index >= GZ_LS_KEY_INDEX_MAX) return np_command_result(out, cmd, 503, "no_key");	    if (c->np.highest_index > GZ_LS_KEY_INDEX_MAX) return np_command_result(out, cmd, 503, "no_key");	1
+# equivalent ls-alloc-ceiling-host: with highest_index == GZ_LS_KEY_INDEX_MAX, the one value where > and >= differ, the open goes on to ls_init_next, whose first candidate np_next_first(highest_index + 1) is at least 0xfffffff1 (np_next_first never moves down), so ls_init_next refuses it (first > 0xfffffff0) before gz_ls_init; the slot is wiped and the answer is 503 no_key with nothing saved, as at the ceiling check. In between only fields of the free slot are written. Second guard at ls_init_next (8d96e60); equivalent while it stays: remove that guard and this mutant comes back. The check stays as #87's L1
 ls-alloc-ceiling-member	core/node/lobbyslot.c	    if (c->np.highest_index >= GZ_LS_KEY_INDEX_MAX) return np_command_result(out, cmd, 503, "no_key");	    if (c->np.highest_index > GZ_LS_KEY_INDEX_MAX) return np_command_result(out, cmd, 503, "no_key");	2
-# untested sg-gate-digest-off: the AT_JOIN gate's digest compare (RULE-NODE:GATE_DIGEST) with the current terms changed behind an open gate; no test of tools/mutate-node.py's list reaches that case (CI run of #89). Follow-up test: #89's list
+# equivalent ls-alloc-ceiling-member: with highest_index == GZ_LS_KEY_INDEX_MAX, the one value where > and >= differ, the join goes on to ls_init_next, whose first candidate np_next_first(highest_index + 1) is at least 0xfffffff1 (np_next_first never moves down), so ls_init_next refuses it (first > 0xfffffff0) before gz_ls_init; the slot is wiped and the answer is 503 no_key with nothing saved, as at the ceiling check. In between only fields of the free slot are written. Second guard at ls_init_next (8d96e60); equivalent while it stays: remove that guard and this mutant comes back. The check stays as #87's L1
 # untested sg-accepted-only-off: the real engine's member builder (sg_build); the node's unit tests here run rounds through the signing stand-in (test_sign_outcome set), which never calls it. Follow-up test: #89's list
 # untested sg-outcome-to-member-failed: the real engine's outcome to a member slot (sg_deliver); the stand-in reports its own outcomes, so no unit test here reaches it. Follow-up test: #89's list
-# untested sg-refused-ready-rebinds: restoring the gate's old digest when a later bind under AT_JOIN is refused after the key was taken; no test of tools/mutate-node.py's list reaches that case (CI run of #89). Follow-up test: #89's list
-# untested sg-keys-any-role: gz_sg_keys' role check; slots of the other role are left out at load and cannot be opened, so it is reached only through an ended lobby's keyed record of the other role, which no unit test here forges. Follow-up test: #89's list
-# untested sg-outcome-not-queued: the real engine's outcome while the slot is busy or deferred (sg_queue); the stand-in never reports into a busy slot. Follow-up test: #89's list
-# untested sg-begin-no-tip: the real engine's host-side begin with no chain tip (sg_begin); the node's unit tests here run rounds through the signing stand-in, which does not call it. Follow-up test: #89's list
+# --- #55's merge of main: the host's funds check (#80) and the join-ready factory key
+funds-open-unchecked	core/node/lobbyslot.c	    if (funds_refused(c, i, gz_fund_set_aside_sat(&s->lobby.h.terms), cmd, out, &st)) {	    if (0 && funds_refused(c, i, gz_fund_set_aside_sat(&s->lobby.h.terms), cmd, out, &st)) {
+funds-start-unchecked	core/node/lobbyslot.c	    if (funds_refused(c, i, aside, cmd, out, &st)) return st;	    if (0 && funds_refused(c, i, aside, cmd, out, &st)) return st;
+funds-unknown-as-ok	core/node/lobbyslot.c	    case GZ_FUND_FUNDS_OK:\n        return 0;\n    case GZ_FUND_FUNDS_SHORT:\n        return 1;	    case GZ_FUND_FUNDS_OK:\n    case GZ_FUND_FUNDS_UNKNOWN:\n        return 0;\n    case GZ_FUND_FUNDS_SHORT:\n        return 1;
+funds-others-dropped	core/node/lobbyslot.c	        amount = add == UINT64_MAX || amount > UINT64_MAX - add ? UINT64_MAX : amount + add;	        (void)add;
+join-key-other-digest	core/node/lobbyslot.c	/* bound to the values the person saw (26, checked above) */\n        memcpy(s->gate_digest, seen.data, 32);	/* bound to the values the person saw (26, checked above) */\n        memcpy(s->gate_digest, seen.data, 32);\n        s->gate_digest[0] ^= 1;
+join-key-not-derived	core/node/lobbyslot.c	            memcpy(s->gate_secret, fresh, 32);\n            derived = 1;	            derived = 1;
+derive-fail-gate-open	core/node/lobbyslot.c	        if (!derived) {\n            gate_close(c, s);	        if (0) {\n            gate_close(c, s);
+gate-secret-not-wiped	core/node/lobbyslot.c	    for (size_t i = 0; i < sizeof s->gate_secret; i++) v[i] = 0;	    (void)v;
+seat-end-gate-kept	core/node/lobbyslot.c	        !gz_lobby_member_check_in_flight(&s->lobby.m))\n        gate_close(c, s);	        !gz_lobby_member_check_in_flight(&s->lobby.m))\n        (void)0;
+# --- review B of #55: the automatic start's funds check (M-1), and review A's L2
+funds-auto-unchecked	core/lobby/host.c	    if (rule == GZ_RULE_CHECK && h->cfg.funds_ok && !h->cfg.funds_ok(h->cfg.seat_ctx))\n        return now_ms(h)	    if (0)\n        return now_ms(h)
+funds-deadline-kept	core/lobby/host.c	? end_lobby(h, 5, out) : GZ_OK;   /* M-2 */	? GZ_OK : GZ_OK;   /* M-2 */
+funds-deadline-strict	core/lobby/host.c	return now_ms(h) / 1000 >= h->terms.deadline ? end_lobby(h, 5, out)	return now_ms(h) / 1000 > h->terms.deadline ? end_lobby(h, 5, out)
+funds-deadline-reason-2	core/lobby/host.c	? end_lobby(h, 5, out) : GZ_OK;   /* M-2 */	? end_lobby(h, 2, out) : GZ_OK;   /* M-2 */
+funds-wait-kept-after-leave	core/node/lobbyslot.c	if (st == GZ_OK && s->host && s->funds_blocked && !gz_lobby_host_start_due(&s->lobby.h))	if (0)
+start-due-ignores-pause	core/lobby/host.c	    if (h->cfg.paused && h->cfg.paused(h->cfg.seat_ctx)) return 0;	    if (0) return 0;
+funds-recheck-off	core/node/composite.c	        if (st == GZ_OK && c->cfg.host) st = gz_ls_funds_recheck(c, out);\n	
+funds-attention-off	core/node/view.c	        if (s->funds_blocked && s->lobby.h.state == GZ_LOBBY_OPEN) code = GZ_ATT_HOST_FUNDS_SHORT;   /* the more pressing */\n	
+funds-blocked-never-cleared	core/node/lobbyslot.c	    s->funds_blocked = r != 0;	    s->funds_blocked |= r != 0;
+set-aside-zero-taken	core/node/lobbyslot.c	    if (gz_fund_set_aside_sat(&s->lobby.h.terms) == 0) {	    if (0) {
+# equivalent set-aside-zero-taken: unreachable. gz_lobby_host_open's adopt refuses target + standbys above GZ_LOBBY_MAX_SEATS (32), so for any terms it accepts the fundability check (core/tree check_fundable, up to min(target, GZ_TREE_MAX_MEMBERS = 256)) has checked every count from the minimum to the target: each has a tree whose funding amount is above a positive bound, and gz_fund_set_aside_sat, their largest, is never 0. test_set_aside_zero shows target-300 terms refused before it. Equivalent while the seat cap stays under 257 (review A of #55 asked for the test; the guard stays as defence in depth)
+join-key-early	core/node/lobbyslot.c	        if (memcmp(m->frozen ? m->frozen_digest : m->current_digest, s->gate_digest, 32) == 0 &&\n            c->cfg.keys.secret	        if (1 &&\n            c->cfg.keys.secret
+keys-old-epoch	core/node/signslot.c	        } else if (epoch != (c->np.have_epoch ? c->np.epoch : 0)) {\n            return 0;	        } else if (0) {\n            return 0;
+# untested stale-marked-late: with the drop never made, a stale seat's old round is still refused at load (KEYS_LOAD_EPOCH), so no node unit test sees the difference; only the exposure left Unfinished does, which needs a real-engine round saved across a restore. program_partials_hold case 4 kills it (the old round's end, Abandoned reason 12, is missing from the journal after the restored start; before #141's M1 fix it was seen as the fresh slot's leave refused too_late): agent run 46823243407
+stale-marked-late	core/node/composite.c	        if (!c->stale_marked) {	        if (0) {
+report-round-by-scope	core/node/fundslot.c	        if (memcmp(r->def.funding_txid, op->txid, 32) == 0 && r->def.funding_vout == op->vout) return r;   /* RULE-NODE:REPORT_BY_OUTPOINT */	        return r;   /* RULE-NODE:REPORT_BY_OUTPOINT */
+report-round-by-scope-only	core/node/fundslot.c	if ((r = gz_fd_round_of_funding(c, rep->scope, &rep->funding)) != NULL)	if ((r = gz_fd_round(c, NULL, rep->scope)) != NULL)
+report-round-any-state	core/node/fundslot.c	if (!fd_resolvable(r->state) || memcmp(r->def.outer_digest, scope, 32) != 0) continue;	if (r->state == GZ_SIGN_ROUND_FREE || memcmp(r->def.outer_digest, scope, 32) != 0) continue;
+report-exposed-any-state	core/node/fundslot.c	if (!fd_resolvable(x->state) || (x->has_scope	if (x->state == GZ_SIGN_ROUND_FREE || (x->has_scope
+exposure-not-followed	core/node/fundslot.c	if (!given && (st = fd_follow_exposures(c, out)) != GZ_OK) return st;	if (!given && (st = GZ_OK) != GZ_OK) return st;
+exposure-complete-followed	core/node/fundslot.c	return (st == GZ_SIGN_ROUND_UNFINISHED || st == GZ_SIGN_ROUND_ABANDONED) && x->n_fin > 0;	return st != GZ_SIGN_ROUND_FREE && x->n_fin > 0;
+exposure-no-inputs	core/node/fundslot.c	return (st == GZ_SIGN_ROUND_UNFINISHED || st == GZ_SIGN_ROUND_ABANDONED) && x->n_fin > 0;	return st == GZ_SIGN_ROUND_UNFINISHED || st == GZ_SIGN_ROUND_ABANDONED;
+exposure-all-per-tip	core/node/fundslot.c	if (given || !room) {	if (!room) {
+exposure-asked-while-full	core/node/fundslot.c	if (given || !room) {	if (given) {
+exposure-not-let-go	core/node/fundslot.c	if ((s = gz_fund_member_unexpose(c->fund, &o, out)) != GZ_OK) return s;	(void)0;
+exposure-any-chain-event	core/node/fundslot.c	ev->kind == GZ_EVENT_CHAIN && ev->u.chain.kind == GZ_CHAIN_NEW_TIP) {	ev->kind == GZ_EVENT_CHAIN) {
+exposure-settled-retaken	core/node/fundslot.c	if (!fd_exposure_open(c, i, &r, &o) || gz_fund_exposed_known(c->fund, &o)) continue;	if (!fd_exposure_open(c, i, &r, &o)) continue;
+exposure-scan-from-zero	core/node/fundslot.c	start = n ? c->fd_exposure_next % n : 0;	start = 0;
+exposure-let-go-all	core/node/fundslot.c	/* RULE-NODE:EXPOSURE_LET_GO */\n        break;	/* RULE-NODE:EXPOSURE_LET_GO */
+# --- a round given up and taken up again (review of #133): the ack after a Retry still gives Funding
+revived-funding-gone	core/signing/signing.c	    if (r->retry_told)	    if (0)
+revived-funding-as-retry	core/signing/signing.c	report_of(e, GZ_SIGN_OUTCOME_FUNDING, r->def.outer_digest, r->check_id, r->attempt, r, 1, em);	report_of(e, GZ_SIGN_OUTCOME_RETRY, r->def.outer_digest, r->check_id, r->attempt, r, 1, em);
+revived-retry-not-told	core/signing/signing.c	if (kind == GZ_SIGN_OUTCOME_RETRY) r->retry_told = 1;	(void)kind;
+member-acked-not-followed	core/node/signslot.c	: gz_fd_member_acked(c, o, out);	: GZ_OK;
+acked-after-start-gone	core/node/fundslot.c	        if ((st = fd_acked_after_start(c, out, &given)) != GZ_OK) return st;	        (void)given;
+acked-after-start-any-state	core/node/fundslot.c	if (!fd_needs_alert(c, &a)) continue;                                              /* RULE-NODE:ACKED_AFTER_START */	if (r->state == GZ_SIGN_ROUND_FREE || fd_acked_followed(c, r)) continue;   /* RULE-NODE:ACKED_AFTER_START */
+acked-after-start-never-cleared	core/node/fundslot.c	    c->fd_acked_scan = 0;   /* none left: until the next start */	    (void)0;
+acked-after-start-not-set	core/node/fundslot.c	    c->fd_acked_scan = 1;\n    c->fd_acked_done = 0;	    c->fd_acked_scan = 0;\n    c->fd_acked_done = 0;
+acked-after-start-and-exposures	core/node/fundslot.c	if (!given && (st = fd_follow_exposures(c, out)) != GZ_OK) return st;	if ((st = fd_follow_exposures(c, out)) != GZ_OK) return st;
+acked-once-gone	core/node/fundslot.c	if (c->fd_acked_done >> i & 1u) continue;	if (0) continue;
+acked-own-seat-gone	core/node/fundslot.c	            memcmp(l.local.key, r->def.participants[r->me].contribution_key, 33) != 0)	            0)
+arm-lost-funding-gone	core/node/signslot.c	if (o->kind == GZ_SIGN_OUTCOME_FUNDING && c->fund_on) gz_fd_acked_arm(c);   /* RULE-NODE:ARM_LOST_FUNDING */	(void)0;
+arm-queued-funding-gone	core/node/signslot.c	if (o->kind == GZ_SIGN_OUTCOME_FUNDING && c->fund_on) gz_fd_acked_arm(c);   /* RULE-NODE:ARM_QUEUED_FUNDING */	(void)0;
+# re-reviews of #137: a Complete round not followed stays watched; its depth with the lobby gone; attention; the pass kept; a swallowed Funding
+exposure-acked-unfollowed-closed	core/node/fundslot.c	if (st == GZ_SIGN_ROUND_COMPLETE && !fd_followed_at(c, o, c->sign->exposures[i].tree_digest)) return x->n_fin > 0;	if (0) return x->n_fin > 0;
+exposure-acked-followed-open	core/node/fundslot.c	if (st == GZ_SIGN_ROUND_COMPLETE && !fd_followed_at(c, o, c->sign->exposures[i].tree_digest)) return x->n_fin > 0;	if (st == GZ_SIGN_ROUND_COMPLETE) return x->n_fin > 0;
+arm-resets-running-pass	core/node/fundslot.c	c->fd_acked_again = 1;                                                    /* RULE-NODE:ARM_PASS_KEPT */\n        return;	c->fd_acked_again = 1;
+arm-again-ignored	core/node/fundslot.c	    if (c->fd_acked_again) {   /* armed while this pass ran: one more, from the next tip, over both */	    if (0) {
+arm-swallowed-funding-gone	core/node/signslot.c	if (c->fund_on) gz_fd_acked_arm(c);                                             /* RULE-NODE:ARM_SWALLOWED_FUNDING */	(void)0;
+swallowed-funding-flag-gone	core/signing/signing.c	if (r->reported) e->acked_unreported = 1;	(void)0;
+# --- signing.c: the host's round_abort to a member with partial signatures out (#123's S9; test_exposure_host_abort_signed)
+host-abort-signed-as-done	core/signing/signing.c	r->tier_state[r->tier] == GZ_SIGN_TIER_SIGNED ||	r->tier_state[r->tier] == GZ_SIGN_TIER_DONE ||
+host-abort-any-state	core/signing/signing.c	if (r->state == GZ_SIGN_ROUND_ACTIVE &&\n            (r->tier_state[r->tier] == GZ_SIGN_TIER_NONCES	if (1 &&\n            (r->tier_state[r->tier] == GZ_SIGN_TIER_NONCES
+host-abort-unsigned	core/signing/signing.c	if (!signed_by(e, m, r->def.participants[0].contribution_key)) break;	(void)0;
+# re-reviews of #137, round 3: the depth saved with the ack, fail closed without; past the table not followed; every pass-over told; the ack's own step checked; no ack without room; acked rounds that left memory; the item withdrawn
+acked-after-start-unusable-stops	core/node/fundslot.c	if ((why = fd_acked_of(c, r, &in)) != NULL) return fd_unwatched(c, out, why, r->id, r->def.outer_digest);	if ((why = fd_acked_of(c, r, &in)) != NULL) return c->fd_acked_scan = 0, fd_unwatched(c, out, why, r->id, r->def.outer_digest);
+acked-depth-saved-ignored	core/node/fundslot.c	if (r->has_ack_depth) depth = r->ack_depth;	if (0) depth = r->ack_depth;
+acked-depth-guess-b	core/node/fundslot.c	else if (!gz_sg_own_depth(c, r, &depth)) return "fund-acked-no-depth";	else if (!gz_sg_own_depth(c, r, &depth)) depth = (uint8_t)gz_exit_signet().B;
+acked-depth-lobby-ignored	core/node/fundslot.c	else if (!gz_sg_own_depth(c, r, &depth)) return "fund-acked-no-depth";	else return "fund-acked-no-depth";
+acked-refused-no-attention	core/node/fundslot.c	if (st == GZ_ERR_ARGUMENT) return fd_unwatched(c, out, "fund-acked-refused", r->id, r->def.outer_digest);	if (st == GZ_ERR_ARGUMENT) return fd_line(c, out, "fund-acked-refused", r->def.outer_digest, NULL, 0);
+acked-unfollowed-no-attention	core/node/fundslot.c	if (!fd_acked_followed(c, r)) return fd_unwatched(c, out, "fund-acked-not-followed", r->id, r->def.outer_digest);	if (!fd_acked_followed(c, r)) return fd_line(c, out, "fund-acked-not-followed", r->def.outer_digest, NULL, 0);
+acked-other-seat-no-attention	core/node/fundslot.c	return fd_unwatched(c, out, "fund-acked-other-seat", r->id, r->def.outer_digest);	return fd_line(c, out, "fund-acked-other-seat", r->def.outer_digest, NULL, 0);
+acked-unusable-no-attention	core/node/fundslot.c	if ((why = fd_acked_of(c, r, &in)) != NULL) return fd_unwatched(c, out, why, r->id, r->def.outer_digest);	if ((why = fd_acked_of(c, r, &in)) != NULL) return fd_line(c, out, why, r->def.outer_digest, NULL, 0);
+unwatched-no-attention	core/node/fundslot.c	return st != GZ_OK ? st : fd_attention(c, out, round_id, scope);	return st;
+acked-now-unchecked	core/node/fundslot.c	if (!fd_acked_followed(c, r)) return fd_unwatched(c, out, "fund-acked-not-followed", o->round_id, o->scope);	(void)0;
+acked-abandoned-not-taken	core/node/fundslot.c	return state == GZ_SIGN_ROUND_COMPLETE || (state == GZ_SIGN_ROUND_ABANDONED && ack_tip != 0);	return state == GZ_SIGN_ROUND_COMPLETE;
+acked-evicted-ignored	core/node/fundslot.c	return fd_unwatched(c, out, "fund-acked-evicted", x->round_id, a.scope);	continue;
+attention-not-withdrawn	core/node/fundslot.c	return gz_view_attention_item(c, id, GZ_ATT_FUNDING_UNWATCHED, NULL, 1, out);	return GZ_OK;
+ack-depth-not-given	core/node/signslot.c	*depth = prm.depth[r->me - 1];          /* saved with the ack	(void)prm;          /* saved with the ack
+acked-followed-counts-pending	core/node/fundslot.c	/* RULE-NODE:FOLLOWED_SAME_TREE */\n            return 1;\n    }\n    return 0;	/* RULE-NODE:FOLLOWED_SAME_TREE */\n            return 1;\n    }\n    for (size_t i = 0; i < GZ_FUND_MAX_ENDED; i++)\n        if (c->fund->pending[i].used && memcmp(c->fund->pending[i].funding.txid, op->txid, 32) == 0) return 1;\n    return 0;
+acked-abandoned-ignored	core/node/fundslot.c	if (r->state != GZ_SIGN_ROUND_COMPLETE)\n            return fd_unwatched(c, out, "fund-acked-abandoned", r->id, r->def.outer_digest);	if (0)\n            return fd_unwatched(c, out, "fund-acked-abandoned", r->id, r->def.outer_digest);
+# re-reviews of #137, round 4: followed means the outpoint and the tree; the watch budget at the ack (a drop, never silent) and at the proposal; the alert ends for a dropped lobby; withdrawn at a tip; the item for an abandoned lobby; the ready gate
+followed-outpoint-only	core/node/fundslot.c	x->has_tree && memcmp(x->tree_digest, tree, 32) == 0)	1)
+drop-no-leave	core/node/fundslot.c	if ((st = gz_c_slot_inline(c, ENG_SLOT0 + si, fd_leave_inline, out)) != GZ_OK) return st;	(void)si;
+tip-sweep-gone	core/node/fundslot.c	if ((st = fd_attention_sweep(c, out)) != GZ_OK) return st;            /* an alert that has ended: withdrawn */	(void)0;
+again-skips-evicted	core/node/fundslot.c	        c->fd_acked_xnext = 0;                                                              /* RULE-NODE:AGAIN_EVICTED_TOO */	        (void)0;
+budget-in-flight-ignored	core/node/signslot.c	busy++;                                                                        /* RULE-NODE:BUDGET_IN_FLIGHT */	(void)0;
+budget-place-any	core/node/signslot.c	if (places > busy) {                                                               /* RULE-NODE:BUDGET_PLACE */	if (1) {
+budget-superseded-counted	core/node/signslot.c	if (sg_same(o->def.outer_digest, r->def.outer_digest, 32) && !o->ever_partial) continue;   /* superseded by r */	(void)0;
+budget-full-not-told	core/node/signslot.c	c->slots[i].budget_full = 1;                                                   /* RULE-NODE:BUDGET_FULL_TOLD */	(void)0;
+budget-all-not-shown	core/node/view.c	else if (s->budget_full) which = GZ_WHICH_ALL;	else if (0) which = GZ_WHICH_ALL;
+budget-abandoned-not-shown	core/node/view.c	if (c->sign_on && gz_sign_lobby_abandoned(c->sign, s->scope)) which = GZ_WHICH_ABANDONED;	if (0) which = GZ_WHICH_ABANDONED;
+budget-ready-not-blocked	core/node/lobbyslot.c	return !s->host && c->sign_on && gz_sign_lobby_abandoned(c->sign, scope);	return 0;
+# --- reviews A and B of #141, M1: a join of a lobby a closed seat of which is still followed is refused (closed_seat_followed)
+closed-seat-join-taken	core/node/lobbyslot.c	    if (closed_seat_followed(c, scope.data)) return np_command_result(out, cmd, 409, "closed_seat_followed");	    if (0) return np_command_result(out, cmd, 409, "closed_seat_followed");
+closed-seat-out-ignored	core/node/lobbyslot.c	    if (gz_ls_partials_out(c, scope) != GZ_SIGN_OUT_NONE) return 1;	    (void)0;
+closed-seat-out-unknown-only	core/node/lobbyslot.c	    if (gz_ls_partials_out(c, scope) != GZ_SIGN_OUT_NONE) return 1;	    if (gz_ls_partials_out(c, scope) == GZ_SIGN_OUT_UNKNOWN) return 1;
+closed-seat-abandoned-ignored	core/node/lobbyslot.c	return c->sign_on && gz_sign_lobby_abandoned(c->sign, scope);	return 0;
+closed-seat-stale-closed-first	core/node/lobbyslot.c	    if (closed_seat_followed(c, scope.data)) return np_command_result(out, cmd, 409, "closed_seat_followed");	    if (closed_seat_followed(c, scope.data) && (stale_i < 0 || stale_close(c, stale_i, out) == GZ_OK)) return np_command_result(out, cmd, 409, "closed_seat_followed");
+ack-tree-not-given	core/node/fundslot.c	in->has_tree = 1;	in->has_tree = 0;
+# re-reviews of #137, round 5: the drop (never a lobby in progress, only for a factory taken, its place given in the
+# same step), Unfinished rounds in flight, the watch_dropped notice at every start, a dropped lobby's exposures, the
+# attention list full
+alert-ends-dropped-gone	core/node/fundslot.c	if (a->state == GZ_SIGN_ROUND_ABANDONED && gz_sign_archived(c->sign, a->id)) return 0;	(void)0;
+ack-makes-no-room	core/node/fundslot.c	if (gz_fund_member_room(c->fund) || !gz_fund_member_victim_if(c->fund, keep, gz_fd_scope_busy, c, d.scope, &d.funding))\n        return GZ_OK;	return GZ_OK;
+drop-busy-ignored	core/node/fundslot.c	gz_fund_member_victim_if(c->fund, keep, gz_fd_scope_busy, c, d.scope, &d.funding)	gz_fund_member_victim_if(c->fund, keep, NULL, c, d.scope, &d.funding)
+drop-active-ignored	core/node/fundslot.c	c->sign->rounds[i].state == GZ_SIGN_ROUND_ACTIVE && memcmp(c->sign->rounds[i].def.outer_digest, scope, 32) == 0)	0)
+drop-partials-ignored	core/node/fundslot.c	return gz_sign_partials_out(c->sign, scope) != GZ_SIGN_OUT_NONE;	return 0;
+drop-unknown-ignored	core/node/fundslot.c	return gz_sign_partials_out(c->sign, scope) != GZ_SIGN_OUT_NONE;	return gz_sign_partials_out(c->sign, scope) == GZ_SIGN_OUT_THIS;
+drop-even-if-refused	core/node/fundslot.c	if (gz_fund_member_would_take(c->fund, &in) &&                                     /* RULE-NODE:DROP_ONLY_IF_TAKEN */	if (1 &&                                     /* RULE-NODE:DROP_ONLY_IF_TAKEN */
+pass-drop-even-if-refused	core/node/fundslot.c	if (gz_fund_member_would_take(c->fund, &in) &&                                    /* RULE-NODE:PASS_DROP_ONLY_IF_TAKEN */	if (1 &&                                    /* RULE-NODE:PASS_DROP_ONLY_IF_TAKEN */
+pass-drop-given-next-tip	core/node/fundslot.c	st = gz_fund_member_acked(c->fund, &in, out);   /* the place freed, taken in the same step	if (dropped) return GZ_OK;\n        st = gz_fund_member_acked(c->fund, &in, out);   /* the place freed, taken in the same step
+exposure-dropped-followed	core/node/fundslot.c	if (st == GZ_SIGN_ROUND_ABANDONED && x->archived) return 0;	if (0 && x->archived) return 0;
+attention-full-overwrites	core/node/fundslot.c	else c->fd_att_lost++;	else memcpy(c->fd_att_round[c->fd_att_n - 1], round_id, 32);
+dropped-notice-not-at-start	core/node/view.c	st = gz_fd_dropped_view(c, out);	st = GZ_OK;
+dropped-notice-host-lost	core/node/lobbyslot.c	if (rec->type == GZ_REC_WATCH_DROPPED) gz_fd_note_watch_dropped(c, scope, rec);	(void)0;
+budget-places-blind	core/node/signslot.c	gz_fund_member_places_if(c->fund, r->def.outer_digest, gz_fd_scope_busy, c)	gz_fund_member_places_if(c->fund, r->def.outer_digest, NULL, c)
+budget-unfinished-free	core/node/signslot.c	if (o->state != GZ_SIGN_ROUND_ACTIVE && o->state != GZ_SIGN_ROUND_UNFINISHED) continue;	if (o->state != GZ_SIGN_ROUND_ACTIVE) continue;
+# re-reviews of #137, round 6: a lobby dropped whole; the drops cache and the node's question; one watch_dropped item
+drop-not-told	core/node/fundslot.c	return fd_dropped_notice(c, out);                                                 /* RULE-NODE:DROP_TOLD */	return GZ_OK;
+dropped-notice-not-raised	core/node/fundslot.c	return fd_dropped_notice(c, out);                                                   /* RULE-NODE:DROPPED_NOTICE_KEPT */	return GZ_OK;
+drop-notice-none-for-one	core/node/fundslot.c	if (!f->drop_count) return GZ_OK;	if (f->drop_count < 2) return GZ_OK;
+drop-notice-no-lobby	core/node/fundslot.c	lob[n] = gz_api_local_id(c, f->drops[best].scope);	lob[n] = NULL;
+drop-notice-oldest-first	core/node/fundslot.c	if (!taken && (best == f->n_drops || f->drops[i].seq > f->drops[best].seq)) best = i;	if (!taken && (best == f->n_drops || f->drops[i].seq < f->drops[best].seq)) best = i;
+drop-host-key-lost	core/node/fundslot.c	fd_wd_note(c, d.scope, s ? hk : NULL, c->ports.clock.now_ms(c->ports.clock.ctx));	(void)0;
+drop-needed-held-ignored	core/node/fundslot.c	if (c->sign->rounds[i].state != GZ_SIGN_ROUND_FREE && memcmp(c->sign->rounds[i].def.outer_digest, scope, 32) == 0)	if (0)
+drop-needed-exposed-ignored	core/node/fundslot.c	if (c->sign->exposed[i].has_scope && memcmp(c->sign->exposed[i].scope, scope, 32) == 0)	if (0)
+drop-needed-unset	core/node/fundslot.c	gz_fund_member_set_drop_needed(c->fund, gz_fd_drop_needed, c);	(void)0;
+drop-one-factory-nested	core/node/fundslot.c	return gz_fund_member_drop_lobby(c->fund, d->scope, out, NULL);	return gz_fund_member_drop(c->fund, d->scope, &d->funding, out);
+drop-one-factory-pass	core/node/fundslot.c	st = own ? gz_fund_member_drop_lobby(c->fund, d.scope, out, NULL)	st = own ? gz_fund_member_drop(c->fund, d.scope, &d.funding, out)
+drop-scope-empty	core/signing/signing.c	        wipe_secrets(r);                                                   /* RULE:STALE_SCOPE_DROPPED */\n        memset(r, 0, sizeof *r);	
+# --- reviews A and B of #115: the final epoch at load, the stale seat left out at load, the drop by state, its save
+keys-host-only	core/node/signslot.c	    if (!host) {\n        if (!c->loaded) {	    if (1) {\n        if (!c->loaded) {
+keys-restore-run	core/node/signslot.c	        if (c->restored && !c->resume_restore_done) return 0;	        if (c->restored) return 0;
+stale-at-load-off	core/node/lobbyslot.c	    if (!s->host && (c->restored || s->key_epoch != c->load_epoch)) {	    if (0) {
+stale-at-load-host	core/node/lobbyslot.c	    if (!s->host && (c->restored || s->key_epoch != c->load_epoch)) {	    if ((c->restored || s->key_epoch != c->load_epoch)) {
+stale-at-load-is-corrupt	core/node/lobbyslot.c	        c->np.skipped_slots++;\n        return GZ_OK;	        c->np.skipped_slots++;\n        return GZ_ERR_CORRUPT;	2
+drop-held-any-state	core/signing/signing.c	        if (r->state == GZ_SIGN_ROUND_ACTIVE || r->state == GZ_SIGN_ROUND_UNFINISHED) {	        if (1) {
+drop-held-not-active	core/signing/signing.c	        if (r->state == GZ_SIGN_ROUND_ACTIVE || r->state == GZ_SIGN_ROUND_UNFINISHED) {	        if (r->state == GZ_SIGN_ROUND_UNFINISHED) {
+drop-held-not-unfinished	core/signing/signing.c	        if (r->state == GZ_SIGN_ROUND_ACTIVE || r->state == GZ_SIGN_ROUND_UNFINISHED) {	        if (r->state == GZ_SIGN_ROUND_ACTIVE) {
+drop-exposure-kept	core/signing/signing.c	if (same(e->exposed[k].round_id, r->id, 32)) abandon_stale(&e->exposed[k]);	if (same(e->exposed[k].round_id, r->id, 32)) (void)0;
+drop-final-not-kept	core/signing/signing.c	            keep_exposed_state(e, r);                                                        /* RULE:STALE_KEEP_FINAL RULE:STALE_SCOPE_KEEPS_STATE */	            (void)0;
+drop-gone-any-scope	core/signing/signing.c	        if (e->exposed[k].has_scope && same(e->exposed[k].scope, scope, 32) &&	        if (same(e->exposed[k].scope, scope, 32) &&
+drop-gone-not-unfinished	core/signing/signing.c	            (e->exposed[k].state == GZ_SIGN_ROUND_UNFINISHED || e->exposed[k].state == GZ_SIGN_ROUND_ACTIVE))	            (e->exposed[k].state == GZ_SIGN_ROUND_ACTIVE))
+drop-gone-not-active	core/signing/signing.c	            (e->exposed[k].state == GZ_SIGN_ROUND_UNFINISHED || e->exposed[k].state == GZ_SIGN_ROUND_ACTIVE))	            (e->exposed[k].state == GZ_SIGN_ROUND_UNFINISHED))
+drop-gone-complete	core/signing/signing.c	            (e->exposed[k].state == GZ_SIGN_ROUND_UNFINISHED || e->exposed[k].state == GZ_SIGN_ROUND_ACTIVE))	            (e->exposed[k].state == GZ_SIGN_ROUND_UNFINISHED || e->exposed[k].state == GZ_SIGN_ROUND_ACTIVE || e->exposed[k].state == GZ_SIGN_ROUND_COMPLETE))
+drop-gone-kept	core/signing/signing.c	            abandon_stale(&e->exposed[k]);                                                   /* RULE:STALE_GONE_ABANDONED */	            (void)0;
+drop-ticks-kept	core/signing/signing.c	    x->ticks = 0;\n    x->save_abandoned = 1;	    x->save_abandoned = 1;
+keys-load-epoch	core/node/signslot.c	            if (c->restored || epoch != c->load_epoch) return 0;	            if (0) return 0;
+keys-load-not-restored	core/node/signslot.c	            if (c->restored || epoch != c->load_epoch) return 0;	            if (epoch != c->load_epoch) return 0;
+keys-load-any-epoch	core/node/signslot.c	            if (c->restored || epoch != c->load_epoch) return 0;	            if (c->restored) return 0;
+# untested drop-not-saved: the save is seen only at a later start whose old slot was closed by a rejoin (so nothing drops the round again); program_partials_hold case 4 (case 2 before composite-p6a's lock cases) kills it (the old round's end, Abandoned reason 12, is missing from the journal read after the restored start; before #141's M1 fix it was seen after a rejoin and a restart, as the fresh slot's leave refused too_late): agent run 46689876655
+drop-not-saved	core/signing/signing.c	    x->ticks = 0;\n    x->save_abandoned = 1;	    x->ticks = 0;
+# untested drop-scope-not-called: the node runner runs unit tests only, and none holds a real-engine round across a restore; program_partials_hold case 4 (case 2 before composite-p6a's lock cases) kills it (no round_ended Abandoned, reason 12, in the journal after the restored start; before #141's M1 fix it was seen as the person's leave after the rejoin refused too_late): agent run 46703176588
+drop-scope-not-called	core/node/composite.c	                if (gz_ls_stale(c, i) && c->sign_on && c->sign) gz_sign_drop_scope(c->sign, c->slots[i].scope);	                (void)0;
+# equivalent keys-before-restore: defence in depth. The restore batch is the first resume step (R_RESTORE, alone in its list), and the load gives no member key for a restored journal (KEYS_LOAD_EPOCH), so nothing asks for a member key between the load and the restore batch; program_partials_hold case 4 (case 2 before composite-p6a's lock cases) passes with it applied (agent run 46689894003). Kept so that a later resume step placed before R_RESTORE cannot be given an old epoch's key
+keys-before-restore	core/node/signslot.c	        if (c->restored && !c->resume_restore_done) return 0;	        if (0) return 0;
+# --- reviews of #141, round 2 (B R2-1, A L1): a drop under the watch budget archives the dropped lobby's Abandoned
+# attempts, per attempt, saved in the drop's batch; archived attempts are not consulted by the join's closed-seat
+# check nor by "no attempt after an abandonment" (nor followed or alerted on: exposure-dropped-followed,
+# alert-ends-dropped-gone above); an attempt made after the drop is checked as usual
+drop-archive-not-made	core/node/fundslot.c	if ((st = fd_archive_note(c, d.scope, from)) != GZ_OK) return st;	(void)from;
+drop-archive-not-run	core/node/signslot.c	if ((st = gz_fd_archive_dropped(c, out)) != GZ_OK) return st;	(void)0;
+drop-archive-not-one-batch	core/node/fundslot.c	return first < before ? gz_ls_merge_saves(c, out, first) : GZ_OK;	return GZ_OK;
+drop-archive-not-saved	core/signing/signing.c	if (rec_of(&em, &rec, GZ_SIGN_REC_EXPOSURE_ARCHIVED, &w)) emit_batch(&em, &rec, 1);	(void)rec_of(&em, &rec, GZ_SIGN_REC_EXPOSURE_ARCHIVED, &w);
+drop-archive-not-loaded	core/signing/signing.c	same(x->scope, g[0].v, 32)) x->archived = 1;	same(x->scope, g[0].v, 32)) (void)x;
+drop-archive-held-consulted	core/signing/signing.c	o->state != GZ_SIGN_ROUND_ABANDONED || archived_id(e, o->id)) continue;	o->state != GZ_SIGN_ROUND_ABANDONED) continue;
+drop-archive-exposed-consulted	core/signing/signing.c	x->state != GZ_SIGN_ROUND_ABANDONED || x->archived || (skip	x->state != GZ_SIGN_ROUND_ABANDONED || (skip
+drop-archive-any-lobby	core/signing/signing.c	if (x->archived || !x->has_scope || !same(x->scope, scope, 32) ||	if (x->archived || !x->has_scope ||

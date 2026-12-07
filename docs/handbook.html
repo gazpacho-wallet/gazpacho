@@ -94,6 +94,8 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <a class="sec" href="#c3-16-milestones" title="16. Milestones">16. Milestones</a>
 <a class="sec" href="#c3-17-not-designed-yet" title="17. Not designed yet">17. Not designed yet</a>
 <a class="ch" href="#c4">Safe-to-sign rule</a>
+<a class="sec" href="#c4-changes-2026-12-06-the-interim-gate-on-t" title="Changes, 2026-12-06: the INTERIM gate on the host&#x27;s sweeps (Slice 1.5, P5)">Changes, 2026-12-06: the INTERIM gate on the host&#x27;s sweeps (Slice 1.5, P5)</a>
+<a class="sec" href="#c4-changes-in-draft-5-2026-12-03-the-signin" title="Changes in draft 5 (2026-12-03): the signing checks">Changes in draft 5 (2026-12-03): the signing checks</a>
 <a class="sec" href="#c4-changes-2026-11-17-bd-the-member-s-own-p" title="Changes, 2026-11-17: BD, the member&#x27;s own pair">Changes, 2026-11-17: BD, the member&#x27;s own pair</a>
 <a class="sec" href="#c4-changes-2026-11-17-review-of-pr-48" title="Changes, 2026-11-17: review of PR #48">Changes, 2026-11-17: review of PR #48</a>
 <a class="sec" href="#c4-changes-2026-11-17-penalty-fixes" title="Changes, 2026-11-17: penalty fixes">Changes, 2026-11-17: penalty fixes</a>
@@ -117,6 +119,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <a class="sec" href="#c4-13-how-it-is-tested" title="13. How it is tested">13. How it is tested</a>
 <a class="sec" href="#c4-14-open-points" title="14. Open points">14. Open points</a>
 <a class="ch" href="#c5">Signing round</a>
+<a class="sec" href="#c5-changes-in-draft-5-2026-12-03-the-signin" title="Changes in draft 5 (2026-12-03): the signing checks">Changes in draft 5 (2026-12-03): the signing checks</a>
 <a class="sec" href="#c5-changes-2026-11-17-bd-a-one-way-binding-" title="Changes, 2026-11-17: BD, a one-way binding sent at Ready">Changes, 2026-11-17: BD, a one-way binding sent at Ready</a>
 <a class="sec" href="#c5-changes-2026-11-16-the-host-paid-tree-fe" title="Changes, 2026-11-16: the host-paid tree fee rate">Changes, 2026-11-16: the host-paid tree fee rate</a>
 <a class="sec" href="#c5-changes-after-review-3" title="Changes after review 3">Changes after review 3</a>
@@ -166,9 +169,12 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <a class="ch" href="#c10">Vertical slices</a>
 <a class="sec" href="#c10-rules-for-every-slice" title="Rules for every slice">Rules for every slice</a>
 <a class="sec" href="#c10-slice-1-form-a-factory" title="Slice 1: form a factory">Slice 1: form a factory</a>
+<a class="sec" href="#c10-right-after-slice-1-the-idle-lock-owner-" title="Right after Slice 1: the idle lock (owner, 2026-11-26)">Right after Slice 1: the idle lock (owner, 2026-11-26)</a>
 <a class="sec" href="#c10-slice-2-a-payment" title="Slice 2: a payment">Slice 2: a payment</a>
 <a class="sec" href="#c10-slice-3-leaving-alone" title="Slice 3: leaving alone">Slice 3: leaving alone</a>
 <a class="sec" href="#c10-later-slices" title="Later slices">Later slices</a>
+<a class="sec" href="#c10-a-stuck-funding-owner-2026-11-26" title="A stuck funding (owner, 2026-11-26)">A stuck funding (owner, 2026-11-26)</a>
+<a class="sec" href="#c10-chain-sources-owner-2026-11-26" title="Chain sources (owner, 2026-11-26)">Chain sources (owner, 2026-11-26)</a>
 <a class="sec" href="#c10-where-slices-run" title="Where slices run">Where slices run</a>
 <a class="sec" href="#c10-what-slices-do-not-replace" title="What slices do not replace">What slices do not replace</a>
 <a class="ch" href="#c11">Slice 1 board</a>
@@ -358,7 +364,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <a class="sec" href="#c27-rough-totals" title="Rough totals">Rough totals</a>
 <a class="sec" href="#c27-biggest-unknowns" title="Biggest unknowns">Biggest unknowns</a></nav>
 <main>
-<p class="lead">Every project document in one file. Closed, it is a list of contents; open a line to read that part, or use "Open all" for the complete text. Built on 2026-11-25 from the repository's documents. The illustrated summary with diagrams is <a href="design.html">design.html</a>.</p>
+<p class="lead">Every project document in one file. Closed, it is a list of contents; open a line to read that part, or use "Open all" for the complete text. Built on 2026-12-06 from the repository's documents. The illustrated summary with diagrams is <a href="design.html">design.html</a>.</p>
 <section class="chapter" id="c1"><h2>Start here</h2><p class="desc">Terms, facts, decisions in force, and how sure we are of each claim.</p><p class="file">Gazpacho knowledge base · <code>docs/KNOWLEDGE-BASE.md</code></p>
 <div class="intro"><p>The single place to start. It gathers what has been learned and decided, says how sure we are of each thing, and points to the document that holds the detail. Updated 2026-11-12. Update it whenever a decision is made or a fact is checked.</p></div>
 <details id="c1-1-where-everything-is"><summary>1. Where everything is</summary><div class="body"><div class="tw"><table>
@@ -797,7 +803,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </tr>
 <tr>
 <td>Funding</td>
-<td>One funder per factory, the host, who signs funding only after the whole tree is signed. Members start at zero. Funding is automatic and on by default: once H1 passes, the host broadcasts without asking; consent is at opening the lobby and at the start. Before real money it becomes a setting that still defaults to automatic (owner decision 16a, 2026-11-13)</td>
+<td>One funder per factory, the host, who signs funding only after the whole tree is signed. Members start at zero. Funding is automatic and on by default: once H1 passes, the host broadcasts without asking; consent is at opening the lobby and at the start. Before real money it becomes a setting that still defaults to automatic (owner decision 16a, 2026-11-13). A stuck funding is bumped by a child on its change (today), or on a planned host-keyed speed-up anchor, never replaced, since the tree is signed against its txid. The speed-up output is a host setting only: not in the terms, not sent to members, not checked by them. The funding stays version 2 (owner, 2026-11-26, decision 17c; <code>SLICES.md</code>, "A stuck funding")</td>
 </tr>
 <tr>
 <td>Lobbies per wallet</td>
@@ -813,7 +819,15 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </tr>
 <tr>
 <td>Privacy</td>
-<td>Slice 1: a generic user agent, an explicit chain proxy, no addresses in logs. 1.0.0: one Tor setting (<code>socks5h</code> only, no silent clearnet fallback), onion-service hosts, the chain server over Tor or your own node, block-based chain lookups. Later: built-in Tor and a compact block filter client (owner decision 16g)</td>
+<td>Slice 1: a generic user agent, an explicit chain proxy, no addresses in logs. 1.0.0: one Tor setting (<code>socks5h</code> only, no silent clearnet fallback), onion-service hosts, the chain server over Tor or your own node, block-based chain lookups. Later: built-in Tor (owner decision 16g). Compact block filters move earlier: before mainnet, as the default private light mode (owner, 2026-11-26; row "Chain sources")</td>
+</tr>
+<tr>
+<td>Idle lock</td>
+<td>The wallet locks itself after N minutes without use. N is a setting. The lock wipes keys from memory as the manual lock of #54 does. It goes in the slice right after Slice 1 (owner, 2026-11-26: "right after, get it on the roadmap for the next slice"). Then, to cut key exposure further: keys unlocked for one lobby only, before Slice 2; a separate signer process, before 1.0.0 (<code>SLICES.md</code>, "Key exposure")</td>
+</tr>
+<tr>
+<td>Chain sources</td>
+<td>All the options covered (owner, 2026-11-26: "we need all the options covered"), in this order: Electrum-protocol servers (Fulcrum, ElectrumX, electrs); the person's own Bitcoin node over RPC, pruned nodes included; compact block filters (BIP 157/158) as the default private light mode before mainnet. Today's comparison of two Esplora operators stays. Trust and privacy of each: <code>SLICES.md</code>, "Chain sources"</td>
 </tr>
 <tr>
 <td>Messages</td>
@@ -925,7 +939,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </tr>
 <tr>
 <td>M5</td>
-<td>Hardening of storage, transport and chain view; Electrum backend; a node of our own for controlled-chain tests</td>
+<td>Hardening of storage, transport and chain view; the Electrum-protocol backend (Fulcrum, ElectrumX, electrs); the person's own node over RPC, pruned included; a node of our own for controlled-chain tests</td>
 <td></td>
 </tr>
 <tr>
@@ -954,7 +968,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <tbody>
 <tr>
 <td>1.0.0</td>
-<td>The milestones above. One member per leaf. Fees (proposed, owner to confirm): per payment, and an optional joining fee from the first payment received. Payout to one wallet. No on-chain reserve. Host accountability: signed seat receipts, the signer-choice rule in the terms, signed removals, signed counts. Member signing modes A to C. Understudies: standby seats that answered the ready check are swapped in automatically, at the ready check for a no-show or mid-signing for a member who drops, as a new attempt with fresh nonces and every member's limits re-checked (owner decision 16e). One Tor setting, onion-service hosts, the chain server over Tor or your own node, block-based chain lookups (owner decision 16)</td>
+<td>The milestones above. One member per leaf. Fees (proposed, owner to confirm): per payment, and an optional joining fee from the first payment received. Payout to one wallet. No on-chain reserve. Host accountability: signed seat receipts, the signer-choice rule in the terms, signed removals, signed counts. Member signing modes A to C. Understudies: standby seats that answered the ready check are swapped in automatically, at the ready check for a no-show or mid-signing for a member who drops, as a new attempt with fresh nonces and every member's limits re-checked (owner decision 16e). One Tor setting, onion-service hosts, the chain server over Tor or your own node, block-based chain lookups (owner decision 16). Compact block filters (BIP 157/158) as the default private light mode, the two-Esplora comparison kept beside them (owner, 2026-11-26)</td>
 </tr>
 <tr>
 <td>1.1.0</td>
@@ -962,7 +976,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </tr>
 <tr>
 <td>Later</td>
-<td>Payout to an outside or cold wallet. Closing into the next factory; the reference's key-hand-over rotation; swap-out as a fallback; a companion device for unattended moves. Built-in Tor (for example Arti), a BIP 157/158 compact block filter light client, automatic onion creation and DNS-name hosts (owner decision 16g). Accountability proofs published to Nostr from fresh keys after a lobby ends. After 1.2.0: mode D, watchtower services, as the fourth way to take part: D2 first, then D1 (opt-in, at least two services, built-in watcher stays on); D3 off by default; D4 never offered (decision 16h)</td>
+<td>Payout to an outside or cold wallet. Closing into the next factory; the reference's key-hand-over rotation; swap-out as a fallback; a companion device for unattended moves. Built-in Tor (for example Arti), automatic onion creation and DNS-name hosts (owner decision 16g). Accountability proofs published to Nostr from fresh keys after a lobby ends. After 1.2.0: mode D, watchtower services, as the fourth way to take part: D2 first, then D1 (opt-in, at least two services, built-in watcher stays on); D3 off by default; D4 never offered (decision 16h)</td>
 </tr>
 </tbody>
 </table></div></div></details>
@@ -1010,6 +1024,22 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <tr>
 <td>Lift the one-lobby limit in <code>spec/local-api.md</code> (open point 9, <code>already_in_lobby</code>, <code>already_hosting</code>) and <code>MULTI-FACTORY.md</code>: several lobbies at once from Slice 1</td>
 <td>Decision 16b</td>
+</tr>
+<tr>
+<td>Idle auto-lock: lock after N minutes without use, a setting, wiping keys as the manual lock does (#54). In the slice right after Slice 1</td>
+<td>Owner, 2026-11-26</td>
+</tr>
+<tr>
+<td>Keys unlocked for one lobby only (the rest stay sealed), before Slice 2; a separate signer process, before 1.0.0</td>
+<td>Owner, 2026-11-26 (follow-ons of the idle lock)</td>
+</tr>
+<tr>
+<td>A stuck funding (decision 17c): coin selection that prefers leaving change; the host-keyed speed-up anchor (a small P2TR output only the host can spend; not a keyless P2A, which anyone could pin) when no change is possible (setting Auto, Always, Never; Auto turns it on near the relay floor, 0.1 to 1 sat/vB); "Never" (no change, no anchor) fully allowed, with a non-blocking warning when the rate is within a margin (for example 2×) of the higher of the relay floor and the servers' current mempool minimum; the chain port's "current minimum fee" read for it; the host's "Speed up" button with a preview (CPFP only); the waiting status for host and members, with amber and red; version 3 for fundings reconsidered before mainnet</td>
+<td>Owner, 2026-11-26</td>
+</tr>
+<tr>
+<td>Chain sources, in order: Electrum-protocol servers; the person's own node over RPC, pruned included; compact block filters as the default light mode before mainnet. Each closes the host wallet's single-server scan gap (<code>THREAT-MODEL.md</code> 2.4 on <code>integration-slice1</code>, from #97) as <code>SLICES.md</code> says</td>
+<td>Owner, 2026-11-26</td>
 </tr>
 <tr>
 <td>Measure on signet: route timelock totals for moves across hosts, funding burial times, and the lead times for "move by" and "give up by"</td>
@@ -1380,9 +1410,127 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <details id="c3-17-not-designed-yet"><summary>17. Not designed yet</summary><div class="body"><p>See <code>docs/OPEN-QUESTIONS.md</code> and the open points at the end of each specification.</p></div></details>
 </section>
 <section class="chapter" id="c4"><h2>Safe-to-sign rule</h2><p class="desc">Specification: the checks run before every signature.</p><p class="file">The safe-to-sign rule · <code>spec/safety-rule.md</code></p>
-<div class="intro"><p>Specification draft 4, 2026-11-12, amended 2026-11-17 (BD, C7 and C12; the amendment is not itself reviewed). Status: draft 3 brought in line with the four companion specifications after a third, joint review (<code>docs/reviews/spec-review-3.md</code>, findings F1 to F28), which judged draft 3 "ready after listed changes" and found that no finding needs a different cryptographic design. Draft 4 has not itself been reviewed. Nothing here has been reviewed outside this project. Values marked <strong>proposed, owner to confirm</strong> are Slice 1 choices the owner has not objected to and has not yet confirmed.</p>
+<div class="intro"><p>Specification draft 5, 2026-12-03. <strong>Draft 5 applies the signing checks (section "Changes in draft 5") and is not itself reviewed.</strong> Draft 4, 2026-11-12, amended 2026-11-17 (BD, C7 and C12; the amendment is not itself reviewed). Status of draft 4: draft 3 brought in line with the four companion specifications after a third, joint review (<code>docs/reviews/spec-review-3.md</code>, findings F1 to F28), which judged draft 3 "ready after listed changes" and found that no finding needs a different cryptographic design. Draft 4 has not itself been reviewed. Nothing here has been reviewed outside this project. Values marked <strong>proposed, owner to confirm</strong> are Slice 1 choices the owner has not objected to and has not yet confirmed.</p>
 <p>This document defines the check a member's software runs before it contributes to any signature, the matching rules for the host, and what the rule cannot protect against. The code that implements it is one module, the only place where "is this safe to sign?" is decided.</p>
-<p>Companion documents: <code>signing-round.md</code> (draft 4), <code>messages.md</code> (draft 2), <code>terms.md</code> (draft 2) and <code>journal.md</code> (draft 3), all brought in line with this draft; <code>exit.md</code> (draft 3, which replaces draft 2's "no end-date payout in 1.0.0" with design 2's payouts on every shared output; draft 2 rules this document still cites are INTERIM there), <code>storage-encryption.md</code> (draft 3) and <code>local-api.md</code> (draft 4), which the alignment section below uses; <code>THREAT-MODEL.md</code> (<code>docs/</code>).</p></div>
+<p>Companion documents: <code>signing-round.md</code> (draft 5), <code>messages.md</code> (draft 3), <code>terms.md</code> (draft 3) and <code>journal.md</code> (draft 4), all brought in line with this draft; <code>exit.md</code> (draft 4; draft 3 replaced draft 2's "no end-date payout in 1.0.0" with design 2's payouts on every shared output; draft 2 rules this document still cites are INTERIM there), <code>storage-encryption.md</code> (draft 3) and <code>local-api.md</code> (draft 6), which the alignment section below uses; <code>THREAT-MODEL.md</code> (<code>docs/</code>).</p></div>
+<details id="c4-changes-2026-12-06-the-interim-gate-on-t"><summary>Changes, 2026-12-06: the INTERIM gate on the host&#x27;s sweeps (Slice 1.5, P5)</summary><div class="body"><p>Not itself reviewed. From the P5 design; the rules are <code>exit.md</code> 6.8's.</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>Change</th>
+<th>Where</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>H15 gains the INTERIM gate: no host timeout sweep unless the profile derived from the held tree's bytes is INTERIM (<code>payout_tree</code> otherwise), the spare included; the owed snapshot fails closed and is fixed at the start, which rests on the zero-balance gate</td>
+<td>10</td>
+</tr>
+<tr>
+<td>The host plans the recovery before it signs a funding, and signs no funding it cannot plan</td>
+<td>10 (H15)</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details id="c4-changes-in-draft-5-2026-12-03-the-signin"><summary>Changes in draft 5 (2026-12-03): the signing checks</summary><div class="body"><p>From the signing-checks catalogue and the owner's decisions of 2026-12-03 (design 2 with members paid at the end date; nSequence = 1; one payout index per lobby; a per-lobby watch budget; no key handover in 1.0.0; the kickoff-output payout withdrawn). Not itself reviewed.</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>Change</th>
+<th>Where</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>End height: under design 2 the member checks <code>messages.md</code> record 24's lower bound and (review of #138) an upper bound from the frozen terms; the placement of <code>terms.md</code> 4.5 is the host's (H6)</td>
+<td>C8 end-height row, H6</td>
+</tr>
+<tr>
+<td>The distribution transaction is rebuilt, lock time exactly E, nSequence 0xFFFFFFFE, at most 230 members; its test</td>
+<td>C8 distribution row, 13</td>
+</tr>
+<tr>
+<td>One creation tier holding the tree, every payout and the distribution transaction; its results released only after commitment 0 is stored; the first channel exchange inside the creation round; H9 aborts the opening</td>
+<td>C6, 4.3, H9</td>
+</tr>
+<tr>
+<td>Payouts pay at least the member's own channel output; spare-liquidity outputs at least 546 sat, a spare payout only as #508</td>
+<td>C8 channel row</td>
+</tr>
+<tr>
+<td>nSequence = 1 on everything someone other than the member can complete; on the tree transactions of every design-2 factory, the only kind that can hold a balance; the tree-rate cap removed</td>
+<td>C8 nSequence and fee rows, 11</td>
+</tr>
+<tr>
+<td>The zero-balance gate, binding every slice: no INTERIM factory holds a balance (Slice 2 included); fail closed on a factory that holds one</td>
+<td>12</td>
+</tr>
+<tr>
+<td>C11: the whole signed tree and payouts held, burial proven, the counted tip</td>
+<td>C11</td>
+</tr>
+<tr>
+<td>A snapshot can roll back C7's records</td>
+<td>11</td>
+</tr>
+<tr>
+<td>The channel's size is fixed after setup (owner decision 2a)</td>
+<td>C8 channel row</td>
+</tr>
+<tr>
+<td>At most 230 members under design 2</td>
+<td>C8 member-count row</td>
+</tr>
+<tr>
+<td>The payout index is the seat's; distinct payout scripts; reason 128</td>
+<td>C2</td>
+</tr>
+<tr>
+<td>Closed seats, compact records, the per-lobby watch budget with leave-on-drop, reason 129 and the codes <code>watch_dropped</code>, <code>watch_budget_full</code> and <code>lobby_two_live</code>; C4(d) on input 0; the spend-back on input 0</td>
+<td>C4(d), C7, H16</td>
+</tr>
+<tr>
+<td>H11: input 0 common to every attempt of a lobby, checked by the member while its seat is open; C10 and C11 follow</td>
+<td>H11, C10, C11</td>
+</tr>
+<tr>
+<td>Commitments without BOLT 3's obscured number</td>
+<td>4.3</td>
+</tr>
+<tr>
+<td>The penalty record grows by one entry per update</td>
+<td>C12 exception</td>
+</tr>
+<tr>
+<td>H21: a failed lobby is spent back (SHOULD)</td>
+<td>10, 12, 13</td>
+</tr>
+<tr>
+<td>Reviews of #138: the zero-balance gate is its own rule for every slice, no INTERIM factory holds a balance, and a gate failure on a factory with a balance fails closed (<code>gate_failed</code>)</td>
+<td>C8 nSequence row, 4.3, 11, H17, 12</td>
+</tr>
+<tr>
+<td>Reviews of #138: under design 2 a host-alone absolute-height path is unrecognised, and the leaf kickoff's output into the leaf transaction is key-path only</td>
+<td>C5, C8</td>
+</tr>
+<tr>
+<td>Reviews of #138: one meaning of "unresolved", and "in progress", in section 2; the state "funded, not live"; watches per input-0 outpoint; no attempt after an abandonment; what a host can still pin; the person may always leave; a closed seat's creation is never live; archived records never count</td>
+<td>2, C1, C4(d), C7, C10, C11</td>
+</tr>
+<tr>
+<td>Second confirmation of #138: host-alone paths with no time lock refused; <code>unready</code> reason 4; stopping a closed seat's lobby by hand; <code>payout_high</code> in the guard</td>
+<td>C5, C7, C8, R6, 13</td>
+</tr>
+<tr>
+<td>Confirmation reviews of #138: reason 130 and index retirement; relative-delay host paths banned under design 2 except the spare liquidity; H1 after a leave or <code>cancel</code>; the abandonment rule lapses when every attempt is Dead; no rejoin while a closed seat is followed; E's upper bound's liveness cost</td>
+<td>C2, C5, C7, C8, H1</td>
+</tr>
+<tr>
+<td>Reviews of #138: an upper bound on E; reasons renumbered 128 and 129; C2's <code>at</code> removed; the payout index is the seat's; named tests</td>
+<td>C2, C8, 12, 13</td>
+</tr>
+</tbody>
+</table></div></div></details>
 <details id="c4-changes-2026-11-17-bd-the-member-s-own-p"><summary>Changes, 2026-11-17: BD, the member&#x27;s own pair</summary><div class="body"><p><strong>Naming.</strong> BD is the binding decision of 2026-11-17, and BD1 to BD6 are its rules. The binding check called them K1 and K1-1 to K1-6; they were renamed so as not to clash with K1 of <code>docs/DECISIONS-WITHOUT-OWNER.md</code> (the chain lag limits) or with the journal's vectors J1 to J6.</p>
 <p><strong>Not itself reviewed.</strong> Follows the owner's decision on <code>docs/notes/k1-join-binding-check.md</code> (option c): the factory key signs no binding, and the seat's factory key is fixed at its first <code>ready</code> (<code>messages.md</code> 6.4), not at <code>join</code>. The member's own check therefore carries what the factory key's signature used to give.</p>
 <div class="tw"><table>
@@ -1869,23 +2017,43 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </tr>
 <tr>
 <td><strong>Abandoned creation</strong></td>
-<td>A creation round whose factory was not funded and buried by the member's funding deadline, or that stayed Unfinished past the unfinished deadline. Its records are kept, but it no longer blocks the member (C10). It can still become live (C11)</td>
+<td>A creation round whose factory was not funded and buried by the member's funding deadline, that stayed Unfinished past the unfinished deadline, or that was Active or Unfinished when its seat was found stale after a restore from the words (<code>round_ended</code> reason 12; <code>messages.md</code> 6.4 BD2; <code>signing-round.md</code> section 7, "Names"). Its records are kept, but it no longer blocks the member (C10). It can still become live (C11), except one of a closed seat, which can only be funded, not live</td>
 </tr>
 <tr>
 <td><strong>Dead creation</strong></td>
 <td>A creation round one of whose funding inputs was spent by another transaction that is buried, so its funding output can never exist (C4(d)). Its records are no longer consulted for any decision; they are never removed from the journal</td>
 </tr>
+<tr>
+<td><strong>Funded, not live</strong></td>
+<td>A creation whose own funding transaction is buried, but which is not live for this member (C11): it does not hold the whole signed tree (and, under design 2, every payout of its payout path and the distribution transaction), or its seat was closed (C7) before the funding was buried, or C11's time checks failed at a late funding. Terminal. Nothing is ever credited in it; C7 and C10 count it as Dead; the person is told (<code>funded_not_live</code>, <code>local-api.md</code> 11.4). It arises only when the host funds without this member's ack (breaking H1), after the member's deadline, or after the member left</td>
+</tr>
+<tr>
+<td><strong>Unresolved</strong></td>
+<td>A creation for which the member released partial signatures is unresolved while it is neither Live, Dead nor funded-not-live: Abandoned ones included. A lobby is unresolved while any of its creations is. C4(d), C7 and C10 use this one meaning</td>
+</tr>
+<tr>
+<td><strong>In progress</strong></td>
+<td>A round is in progress from the member's first nonce until it is Aborted, Live, Abandoned, Dead or funded-not-live: Unfinished, Complete and Awaiting funding included. C10's blocking and C7's drop rule use it</td>
+</tr>
 </tbody>
 </table></div></div></details>
 <details id="c4-3-the-checks"><summary>3. The checks</summary><div class="body"><p>A request is safe to sign only if all of these hold. Each is evaluated on data the member's software built or stored itself.</p>
 <p><strong>C1. Rebuilt, not received.</strong> The member's software constructs every transaction in the request itself, from its own stored state, the host's terms and the proposal's parameters, and signs only digests it computed. Every setting that changes the transactions' bytes is set explicitly, never left to a default of the imported code (<code>signing-round.md</code> section 4.1). Every item is signed in one fixed way: a 64-byte signature, the default hash type, no annex, and a stated mode (key path with a stated tweak, or script path with a stated leaf). No item uses a hash type that lets inputs be added. A participant list containing the same key twice is refused. <strong>The funding output's script is checked:</strong> it must be the BIP 86 key of the MuSig2 aggregate of the participant keys in order, read from the output of the funding transaction that the outpoint names. The first import's <code>factory_set_funding</code> took the script on trust [C: <code>src/factory.c:1214-1228</code>]; at <code>50f7fa13</code> the import refuses one that is not the root's key [C: <code>src/factory.c:2415-2425</code>], and this check stays the member's own.</p>
-<p><strong>C2. Own outputs are recognised by own keys.</strong> The member's software identifies its outputs by deriving the scripts from its own keys, never from labels, indexes or positions in the request. This includes any output of the distribution transaction, which the import pays to the member's factory key [C at <code>50f7fa13</code>: <code>factory.h:1456-1465</code>]; under design 2 every payout and the distribution transaction pay instead the member's own payout script, a 34-byte P2TR script from its BIP 86 receive chain at an index given to that factory only (<code>exit.md</code> 3.4), and the member refuses a proposal carrying any other script for itself.</p>
+<p><strong>Only that output is the member's concern</strong> (owner decision 17c, 2026-11-26). The member's checks read three things from the funding transaction:
+- its txid;
+- the one output the funding outpoint names (its index, amount and script);
+- the outpoint of its input 0, which it watches for C4(d), and of its input 1, which it may also watch (<code>GZ_FUND_WATCH_INPUTS</code>).</p>
+<p>Nothing else in it is judged [C: <code>core/tree/checks.c</code>, <code>check_funding</code>; <code>core/funding/funding.c</code>]. Any other output, whether the host's change, a planned host-keyed speed-up anchor or none at all, is the host's business. It never changes the member's verdict under this rule, and a member never refuses a funding because of it.</p>
+<p>This rests on two assumptions, both enforced elsewhere in this rule:
+- the member's money enters only once that exact txid is buried (C11);
+- any other spend of a watched input ends the creation as Dead (C4(d)).</p>
+<p><strong>C2. Own outputs are recognised by own keys.</strong> The member's software identifies its outputs by deriving the scripts from its own keys, never from labels, indexes or positions in the request. This includes any output of the distribution transaction, which the import pays to the member's factory key [C at <code>50f7fa13</code>: <code>factory.h:1456-1465</code>]; under design 2 every payout and the distribution transaction pay instead the member's own payout script, a 34-byte P2TR script from its BIP 86 receive chain at an index given to that seat only, used by every attempt of its lobby (<code>exit.md</code> 3.4), and the member refuses a proposal carrying any other script for itself. Under design 2 the proposal's payout scripts are pairwise distinct and the one at the member's own position is the one it sent; else reason 130 (a duplicate) or 128; on reason 130 the member retires the index (<code>exit.md</code> 3.4).</p>
 <p><strong>C3. Value.</strong> The exit value after the request is at least the amount owed after the request. The adversary draws from the exposed set; the member draws from the held set, and may rely only on responses it can make within its maximum safe absence and with fee funds it actually has. In 1.0.0 a member is not expected to hold on-chain coins (owner decision 6, <code>docs/ux/decisions.md</code>), so a response that needs a fee beyond what is built into the transaction counts as unavailable unless the member has the coins. Two import facts bear on this: the leaf chain transactions after the first carry no anchor output [C: <code>src/factory.c:2776-2779</code>], so they confirm only at their built-in fee; and the distribution transaction gets no anchor when the fee estimator reports below 1 sat/vB [C: <code>src/fee.c:90-97</code>, <code>src/factory.c:4532-4539</code>].</p>
 <p><strong>C4. Every exposed transaction is accounted for.</strong> For every transaction in the exposed set after the request, the module names which of these applies, and refuses if none does:
 - <strong>(a) Harmless:</strong> if it is published, the member still reaches at least what it is owed from its held set.
 - <strong>(b) Revoked:</strong> the member holds a secret or a signed transaction that lets it take the funds if this appears, within a stated window W.
 - <strong>(c) Outraced:</strong> the member must get a specific transaction buried within R blocks of a specific on-chain event, and has the means to. The module states R.
-- <strong>(d) Dead:</strong> an input it spends has been spent by a different transaction that is buried. For a creation round this includes any input of the funding transaction: once one is spent by another buried transaction, the funding output can never exist. Seeing this needs a watch on each input outpoint of the funding transaction, whose scripts the member does not know (<code>signing-round.md</code> section 12.1). A dead record stays in the journal and is no longer consulted.</p>
+- <strong>(d) Dead:</strong> an input it spends has been spent by a different transaction that is buried. For a creation round this includes any input of the funding transaction: once one is spent by another buried transaction, the funding output can never exist. Seeing this needs a watch on input 0 of the funding transaction (H11), and optionally on input 1, whose scripts the member does not know (<code>signing-round.md</code> section 12.1). The member keeps these watches for every creation it released partial signatures for and that is unresolved (section 2), acked or not: from its ack, or, for an attempt it never acked (Unfinished, then Abandoned), from the inputs its exposure record keeps [C: <code>core/funding/funding.c</code>, <code>gz_fund_member_exposed</code>; <code>core/node/fundslot.c</code>]. How many lobbies the member follows is bounded by C7's watch budget. Dead rests on the spend being buried to the member's depth B (the same as for its acked creations), against a reorganisation; and, as for every chain fact here, on the chain view: one that forged a buried spend would make the member drop that C7 record. Under H11, input 0 is the same outpoint in every attempt of a lobby, so the member watches it once per input-0 outpoint of the lobby (normally one; a second when it joined the lobby again as a new seat, or when the host moved to a new input 0 after every attempt on the old one was Dead), with its spender followed to the burial depth, and may also watch input 1 (<code>GZ_FUND_WATCH_INPUTS</code> [C: <code>core/funding/include/gazpacho/funding.h</code>]). One buried spender of input 0 resolves every attempt of the lobby: if it is the funding transaction of one attempt, that attempt is Live by C11 or else funded, not live (section 2), and every other attempt is Dead; any other spender makes every attempt Dead. The spend-back always spends input 0, adding other host coins for its fee when input 0 is small, so an honest host's failed creation reaches Dead. A creation stays Abandoned until input 0's spender is buried, or until the member stops following its lobby under C7's watch budget, leaves it and tells the person; a host that never spends input 0 holds a place in that budget until then. A dead record stays in the journal and is no longer consulted.</p>
 <p><strong>C5. Time, from the scripts.</strong> For every output on the member's exit path, the module lists every way that output can be spent, from the script of the transaction it built. The recognised ways are:</p>
 <div class="tw"><table>
 <thead>
@@ -1901,11 +2069,15 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </tr>
 <tr>
 <td>Host alone after an absolute height</td>
-<td>The timeout leaf of each node and of the channel output [C: <code>src/factory.c:199-214</code>, <code>:541-548</code>]</td>
+<td><strong>INTERIM only.</strong> The timeout leaf of each node and of the channel output [C: <code>src/factory.c:199-214</code>, <code>:541-548</code>]. Under design 2 it is not a recognised way on any shared output: a design-2 tree that carries one fails this check (<code>exit.md</code> 3.3)</td>
+</tr>
+<tr>
+<td>Host alone, with no time lock (a hash and the host's signature, or the host's key alone)</td>
+<td>Not recognised under design 2 on any shared output (<code>exit.md</code> 3.3)</td>
 </tr>
 <tr>
 <td>Host alone after a relative delay</td>
-<td>The spare-liquidity output (default 144 blocks) [C at <code>50f7fa13</code>: <code>factory.h:59</code>, <code>:464</code>]</td>
+<td>Only the spare-liquidity output, under design 2 as under INTERIM: on any other shared output of a design-2 tree it fails this check (<code>exit.md</code> 3.1, 3.3). The spare-liquidity output (default 144 blocks) [C at <code>50f7fa13</code>: <code>factory.h:59</code>, <code>:464</code>]</td>
 </tr>
 <tr>
 <td>Member alone</td>
@@ -1921,21 +2093,27 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </tr>
 </tbody>
 </table></div>
-<p>A way it does not recognise fails the check. The anchor way is valued at zero: spending it takes no value from the member.</p>
+<p>A way it does not recognise fails the check. The anchor way is valued at zero: spending it takes no value from the member. <strong>Under design 2</strong> the leaf kickoff's output into the leaf transaction, the one shared output on the path with no payout (<code>exit.md</code> 3.1), MUST be key-path only: a P2TR output whose key is the BIP 86 key (no script tree) of the MuSig2 aggregate of the leaf's signers. A script path on it of any kind fails this check (reason 9), because nothing at E would pay the member if the host could spend that output alone before E. The member holds the leaf transaction fully signed before it acknowledges (C11; <code>exit.md</code> 3.3), so it can always spend that output itself.</p>
 <p>The exit must be complete, with a margin, before the earliest <strong>competing claim</strong> on any output on the path or above it. A competing claim is any moment from which someone else can take or replace that output:</p>
 <ul>
 <li>each host-only timeout on the path. In the import every tree transaction below the root kickoff spends an output that carries one, and the root kickoff has none [C: <code>src/factory.c:1475</code>, <code>:1632-1644</code>]. A fixed kickoff (and a leaf's kickoff) at depth j ≥ 1 spends an output timing out at E − 5·(2j − 1); a leaf transaction at depth d spends one timing out at E − 10·d, and the leaf's channel output copies that script, so it carries the same height [C: <code>src/factory.c:1312-1316</code>, <code>:1635-1644</code>, <code>:1749-1754</code>]. Deeper outputs expire <strong>earlier</strong>, by 10 blocks per level of depth (the import's step of 5 was written for kickoff-and-state pairs; with fixed levels each level is one transaction but still steps by 10). So the binding one is the leaf's, <strong>H_leaf = E − 10·d</strong>, where d is the depth of the member's leaf (<code>spec/exit.md</code> 4.1, vectors X1). An end height of 0 builds no timeouts at all [C: <code>src/factory.c:185</code>, <code>:541</code>, <code>:1636-1644</code>];</li>
 <li>the lock time of <strong>every pre-signed transaction in the exposed set</strong> that spends an output on the path or above it, whenever the member's balance exceeds what that transaction pays the member. Today that is the <strong>distribution transaction</strong>, which already exists in the import: a key-path spend of the funding output, locked to a chosen height, co-signed by every participant at creation [C: <code>factory.h:471-486</code>, <code>:1237-1256</code>; <code>src/factory.c:4430-4624</code>]. Once its lock time passes, anyone holding it can publish it and void the whole tree, unless the root kickoff is already buried, in which case it is dead under C4(d).</li>
 </ul>
 <p>Former open point 4 (which way the timeouts are staggered) is settled by the first bullet.</p>
-<p><strong>C6. Children before parents.</strong> A round is divided into ordered tiers (<code>signing-round.md</code> section 5). The member releases its partial signatures for a tier only after it holds and has verified the final signatures of the tier below. So the member never helps create an output without already holding its own signed exit from it. Creation may use one tier, because of C11. For tree transactions, "holds" means holds the fully signed transaction. What "holds" means for a channel commitment is not specified yet (section 4.3).</p>
+<p><strong>C6. Children before parents.</strong> A round is divided into ordered tiers (<code>signing-round.md</code> section 5). The member releases its partial signatures for a tier only after it holds and has verified the final signatures of the tier below. So the member never helps create an output without already holding its own signed exit from it. Creation may use one tier, because of C11. Under design 2 that tier holds the tree transactions, every payout and the distribution transaction (<code>exit.md</code> 3.3); C11 requires the payouts held before the factory is live. For tree transactions, "holds" means holds the fully signed transaction. What "holds" means for a channel commitment is not specified yet (section 4.3).</p>
 <p><strong>C7. Exposure is recorded before it happens.</strong>
 - <strong>When.</strong> The exposure record for a transaction is written durably <strong>before the member's first partial signature or channel signature for it is sent</strong>, in the same atomic write as the bytes to be sent. It is not written at nonce time: a public nonce exposes nothing. So a failure in the nonce step leaves no record, and a retry may use the same funding outpoint.
 - <strong>Two spends of one output.</strong> Two different transactions that spend the same output may both be signed only if C3 to C5 hold with both in the exposed set. Two cooperative closes that pay the member the same amount pass.
 - <strong>One tree per funding output, ever.</strong> The record for a creation round (<code>journal.md</code> record <code>exposure</code>) holds the funding outpoint, the funding transaction and the <strong>tree digest</strong> (section 2; <code>messages.md</code> section 7.12). The member refuses a round on an outpoint it holds a record for unless the round's tree digest equals the recorded one (<code>round_abort</code> reason 11). So a retry after any partial signature was released must use a new funding outpoint (H11). The host builds a new funding transaction for it, unbroadcast, which costs nothing. The funding transaction is kept in the record because C4(d) needs its inputs for as long as the record lasts, and compaction never drops it.
 - <strong>Fresh funding output.</strong> The member contributes to a creation round only if the funding output's script (C1) is the aggregate over a participant list that contains, exactly once, <strong>the member's current key for this lobby</strong>: the factory key and contribution key it derived under its current restore epoch for this lobby, as fixed at the seat's first <code>ready</code> (<code>messages.md</code> 6.4) and saved in <code>seat_key</code>. Otherwise it refuses with <code>round_abort</code> reason 12. This needs no recognition of old keys: the member compares the list with the one key it holds for the lobby now. A tree the member signed with any other key spends an output that commits to that other key, so it cannot spend this one [R]. This is what makes C7 survive a restore (section 9).
 - <strong>BD4. Its own pair, exactly once</strong> (BD, 2026-11-17). The member MUST refuse (<code>round_abort</code> reason 12) a participant list in which its pair (factory key, contribution key) is not present exactly once, its factory key stands beside another contribution key, or its contribution key stands beside another factory key. Before its first nonce it MUST also derive its factory key again and compare it with <code>seat_key</code> (<code>signing-round.md</code> section 2, BD5). Rationale: since BD no factory-key signature ties the factory key to its seat. Only the key's owner can lose by a wrong pairing, and this check is the owner's own. Any other seat that claims the factory key cannot make its partial signatures, and the blame falls on the contribution key that claimed it (<code>docs/notes/k1-join-binding-check.md</code> section 3).
-- <strong>Leaving the record.</strong> A record leaves the exposed set only by C4(d).</p>
+- <strong>Leaving the record.</strong> A record leaves the exposed set only by C4(d), or, for an Abandoned creation, by archiving under the watch budget below. The transactions of an Abandoned creation are C4 class (a), harmless: nothing is owed in a creation that is not live (C11), and every pre-signed transaction of it that can pay the member pays a script of its own receive chain (C2; <code>exit.md</code> CH-16).
+- <strong>Closed seat.</strong> The member's seat in a lobby is closed when it sent <code>leave</code> for it (<code>messages.md</code> 6.6; the person may always leave, <code>local-api.md</code>), the host removed it, the lobby ended (Cancelled or Failed), or the seat is stale after a restore (<code>messages.md</code> 6.4 BD2). From then on the member answers nothing for that seat and never derives its factory key again; a later join of the lobby is a new seat with a new key pair, whose trees cannot spend an outpoint of the old seat (this rule's fresh funding output). The member does not join a lobby again while a closed seat of it is still followed (<code>exit.md</code> 3.4): while an attempt of the closed seat is unresolved, or Abandoned and not yet Dead, a join of the lobby is refused at once (<code>closed_seat_followed</code>, <code>local-api.md</code>), a stale seat after a restore included. An attempt archived under the watch budget (below) is no longer followed and does not count, so the person may join a dropped lobby again (at most 16 attempts of a lobby are archived: a lobby with more is not, fail closed, and its join waits until they are Dead). A creation of a closed seat never becomes Live (C11): if its funding is buried it is funded, not live (section 2).
+- <strong>Stopping by hand.</strong> The person may stop following a lobby whose seat is closed and none of whose creations is in progress (<code>local-api.md</code>, <code>POST /lobbies/{id}/stop-following</code>). It is the same act as a budget drop, without the <code>leave</code> (the seat is already closed): record <code>watch_dropped</code>, the records archived, the payout index free, the notice <code>watch_dropped</code>. The person can then join the lobby again.
+- <strong>Compact records.</strong> A record of an Abandoned creation moves out of memory into a compact form (outpoint, tree digest, the funding transaction's inputs, lobby, host key, deadlines); the <code>exposure</code> record itself stays in the journal (<code>journal.md</code> 9), and whether it is archived is read from records that are not compacted while it is not (<code>round_ended</code>, <code>watch_dropped</code>, <code>exposure_archived</code>, <code>slot_closed</code>; <code>journal.md</code> 13 point 2). This rule and H11's member check consult it while the member's seat in its lobby is open; C11 consults it while the member follows the lobby. Once neither holds, it is archived at once: kept, not consulted, since that seat's factory key never signs again (<code>signing-round.md</code> 2). A Dead record is archived.
+- <strong>Watch budget.</strong> It applies to creation rounds (<code>purpose</code> 1), whose funding transaction the member does not sign; no other purpose is counted or dropped by it. It counts unresolved lobbies (section 2). The member follows an unresolved lobby by one watch per input-0 outpoint of its funding transactions, normally the same outpoint in every attempt (H11), with the spender followed to the burial depth (C4(d)); the budget counts the lobby once. It follows at most 6 unresolved lobbies of one host and 24 in all, and at most 16 creations with partial signatures out in one lobby that are not Dead (Dead ones do not count: once input 0's spender is buried every attempt of the lobby is Dead, and a later one on a new input 0 starts a new count). When a proposal would exceed 6 or 24, it first stops following the oldest lobby of that host (or of any host, for 24) in which no creation is in progress (section 2: every one Abandoned, Dead or funded-not-live; none held Active, none Unfinished or Complete with partial signatures out, none acked and waiting for a place to be followed), records that it did (<code>journal.md</code> record <code>watch_dropped</code>), <strong>leaves that lobby</strong> (<code>leave</code>, reason 1, saved in the same write), and tells the person, naming the host and the lobby (<code>watch_dropped</code>, <code>local-api.md</code> 11.4); it never stops following one without telling the person and leaving it. The lobby's records are then archived, in the same write: every attempt of it that is Abandoned is named in record <code>exposure_archived</code> (<code>journal.md</code> 9), so a restart keeps them archived (a lobby with more than 16 such attempts is not archived: fail closed, its join stays refused until they are Dead); and its payout index is free (<code>exit.md</code> 3.4). Archiving is per attempt, never per lobby: an attempt the member signs in that lobby later, under a new seat, is a new record, followed and checked as usual. Only when no such lobby exists, or for a lobby's 17th creation, does it refuse the proposal (reason 129), and it tells the person once per lobby (<code>watch_budget_full</code>, <code>local-api.md</code> 11.4). This is safe: nothing is credited in a creation that is not live (C11), and every pre-signed transaction of a design-2 factory that can pay the member pays a script of its own receive chain (C2; <code>exit.md</code> CH-16). A funding transaction can spend an output the member co-owns only if the member signed it, in a close or rotation round (<code>purpose</code> 4 or 5), which the old factory's exit engine follows (<code>exit.md</code> section 8, spend class S6) and this budget never drops. A coalition of free seats can fail 16 creations of one lobby (at most 4 × <code>target</code> seats, <code>messages.md</code> 6 "Seats and reconnects"); the refusal then only ends the member's part in a lobby already being disrupted.
+- <strong>No attempt after an abandonment.</strong> Once any attempt of a lobby in which the member released partial signatures is Abandoned (its funding or unfinished deadline passed, or its seat was stale after a restore from the words: <code>round_ended</code> reason 12, section 2), or once it refused that lobby's 17th creation, the member takes part in no further attempt of that lobby: it refuses a later proposal of it (reason 129) and follows only what it already signed. While it refuses for this cause it answers every <code>ready_check</code> of the lobby with <code>unready</code> (reason 4, watch budget), so the host does not choose it and does not read it as a refusal of its terms. An attempt archived under the watch budget (above) does not count. The rule lapses once every attempt of the lobby in which it released partial signatures is Dead (or funded, not live): the host's next attempt then has a new input 0 (H11, H21) and is judged afresh. An honest host's retries are not affected: they come within the lobby's signing budget, before any of those deadlines; an acked attempt it gives up becomes Dead once its next attempt's funding, or its spend-back (H21), is buried.
+- <strong>What a hostile host can still pin, and for how long.</strong> A followed lobby can be dropped once no creation of it is in progress. By the rule above, the last attempt that can be in progress is one started before the lobby's first abandonment, so a lobby holds a place in the budget, undroppable, for at most two of the longer of the member's deadlines after its first partial signature in it: two unfinished deadlines (one signing budget each, at most a day by <code>terms.md</code> term 20, less under the member's own conditions) or two funding deadlines (2 × 36 blocks in Slice 1, about 12 hours). A party that can get the member to join 24 lobbies (with at least four host keys, six lobbies each) and to release partial signatures in each can make the member refuse every other proposal (reason 129) for that long, and for longer only by getting it to join new lobbies. Dropping never runs out: the member drops a lobby whole, and its memory of the lobbies it dropped is a cache of the journal's records, which a full cache never stops (re-reviews of #137, round 6). It gains nothing else: nothing is owed in a creation that is not live. The person can always leave a lobby (<code>local-api.md</code>, <code>POST /lobbies/{id}/leave</code>); that stops further attempts in it at once, and its place in the budget then lasts at most until the deadlines of the attempts already signed.</p>
 <p><strong>C8. Parameters inside the member's own limits.</strong> Every setting that affects who can spend an output, or when, or how much it holds, is inside a range set by the member's own conditions. Matching the host's published terms is necessary and proves nothing about safety. The settings, each with its source and encoding in <code>signing-round.md</code> section 4.1:</p>
 <div class="tw"><table>
 <thead>
@@ -1947,7 +2125,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <tbody>
 <tr>
 <td>End height (every host-only timeout derives from it)</td>
-<td>Not past; not 0; the member's <code>leave_by</code> with every step of its path missing, H_leaf − (B − 1) − n·A − M (<code>spec/exit.md</code> 4.4, with H_leaf = E − 10·d and n = d + 3), is at least the funding deadline plus B plus one block of being live (C5, section 7) (INTERIM). Under design 2: not past, not 0, and E − E_wd at least the placement of <code>terms.md</code> 4.5 at the member's own B and A (<code>exit.md</code> 4.4)</td>
+<td>Not past; not 0; the member's <code>leave_by</code> with every step of its path missing, H_leaf − (B − 1) − n·A − M (<code>spec/exit.md</code> 4.4, with H_leaf = E − 10·d and n = d + 3), is at least the funding deadline plus B plus one block of being live (C5, section 7) (INTERIM). Under design 2: <code>messages.md</code> record 24's design-2 bounds at the member's counted tip, the lower bound and an upper bound from the frozen terms' lifetime and wind-down (the placement of <code>terms.md</code> 4.5 is the host's, H6)</td>
 </tr>
 <tr>
 <td>Spare-liquidity delay</td>
@@ -1975,11 +2153,15 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </tr>
 <tr>
 <td>Member count</td>
-<td>Inside its conditions (its own minimum, at least)</td>
+<td>Inside its conditions (its own minimum, at least). Under design 2 at most 230 (one TRUC payout must pay every member under an output; #508)</td>
 </tr>
 <tr>
 <td>Tree fee rate</td>
-<td>The proposal's rate (record 30) is exactly the frozen terms' <code>tree_feerate</code>; every tree transaction pays exactly ⌈rate × its own signed size / 1000⌉ (<code>terms.md</code> 4.2, the builder of #46 and later), which the rebuild and the import's own audit (<code>factory_check_tree_fees</code>) check. The rate at least 100 sat/kvB and at most ⌊175,000 / V_occ⌋ sat/kvB, rounded down, with V_occ from the tree the member built (1,047 in T1; <code>exit.md</code> 5.5, 5.9; owner to confirm, open point 26), else refuse; at most the member's ceiling, a sanity bound only and by default the term's maximum, because the host pays every tree fee from the funding (<code>terms.md</code> 4.4; <code>exit.md</code> 5.9)</td>
+<td>The proposal's rate (record 30) is exactly the frozen terms' <code>tree_feerate</code>; every tree transaction pays exactly ⌈rate × its own signed size / 1000⌉ (<code>terms.md</code> 4.2, the builder of #46 and later), which the rebuild and the import's own audit (<code>factory_check_tree_fees</code>) check. The rate at least 100 sat/kvB, else refuse; at most the member's ceiling, a sanity bound only and by default the term's maximum, because the host pays every tree fee from the funding (<code>terms.md</code> 4.4; <code>exit.md</code> 5.9)</td>
+</tr>
+<tr>
+<td><strong>nSequence</strong></td>
+<td><strong>On the tree transactions of every design-2 factory</strong> exactly 0x00000001, with version 3: a member refuses a design-2 tree without it. Only a design-2 factory can hold a balance (owner decision 1; the zero-balance gate, section 12); an INTERIM factory, in any slice, credits nothing, so its tree may carry the import's 0xFFFFFFFE. Under design 2, exactly 0x00000001, with version 3, on the input of every transaction the member partially signs that is a tree transaction or spends a tree output and that someone other than the member can complete and broadcast: the tree transactions (root and fixed kickoffs, the leaf kickoff, the leaf transaction), every payout, the host's commitment, every cooperative close, and from 1.1.0 every splice, leaf change and pseudo-Spilman chain step. Not required on the member's own commitment, which only the member can complete and which carries the channel format's 0xFFFFFFFE (upstream; both sides build the same bytes, so no other value is signed), on the distribution transaction (it spends the funding output; 0xFFFFFFFE), or on a timed layer's state (its delay). No payout or distribution with 0xFFFFFFFF (owner decision 3, 2026-12-03; regtest evidence <code>design-compare-2026-12-02</code>)</td>
 </tr>
 <tr>
 <td>Tree anchors</td>
@@ -1991,7 +2173,11 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </tr>
 <tr>
 <td>Channel amount</td>
-<td><strong>Every</strong> leaf's channel output at least the terms' <code>channel_sat</code> (a host that pays one member less than its terms promise is refused by all); the member's own channel at least its own minimum. Under design 2, every channel output at least max(<code>channel_sat</code>, that member's minimum where it is the member's own) + P(r), and every spare-liquidity output at least P(r) + 330 sat (<code>terms.md</code> 4.4); the member's capacity is defined as output − P(r) only after this check. Every channel and tree payout and the distribution transaction pays the member at least its capacity (tree payouts and the distribution transaction: <code>channel_sat</code> + P(r)); the spare-liquidity payout is excluded from that bound and pays at least 330 sat</td>
+<td><strong>Every</strong> leaf's channel output at least the terms' <code>channel_sat</code> (a host that pays one member less than its terms promise is refused by all); the member's own channel at least its own minimum. Under design 2, every channel output at least max(<code>channel_sat</code>, that member's minimum where it is the member's own) + P(r), and every spare-liquidity output at least 546 sat (<code>terms.md</code> 4.4); the member's capacity is defined as output − P(r) only after this check. Every channel and tree payout and the distribution transaction pays the member at least its capacity (tree payouts and the distribution transaction: at least the member's own channel output, which is its capacity plus P(r); amounts are rebuilt exactly, <code>exit.md</code> 3.3, the remainder of a tree payout's division going to its fee); a spare-liquidity output has a payout only when it can pay each member under it at least 546 sat after the payout's fee and anchor, as #508; that payout is excluded from the capacity bound. After setup a channel's output value MUST NOT change unless every payout above it on the member's path that pays a capacity is re-signed at the new value, held and journaled before the old state is revoked; otherwise only while the member's balance stays at or below the smaller of the old and new capacity (owner decision 2a). No 1.0.0 operation changes a channel output</td>
+</tr>
+<tr>
+<td><strong>Script paths on shared outputs (design 2)</strong></td>
+<td>None that the host can use alone, with or without a time lock (after an absolute height, after a relative delay, or behind a hash and its signature alone), except the spare-liquidity output's relative delay (<code>exit.md</code> 3.1); the leaf kickoff's output into the leaf transaction key-path only (C5; <code>exit.md</code> 3.3). The INTERIM timeout leaf is allowed only in an INTERIM factory, which holds no balance (section 12)</td>
 </tr>
 <tr>
 <td>Placement</td>
@@ -2003,7 +2189,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </tr>
 <tr>
 <td>Distribution transaction, if signed</td>
-<td>Lock time no earlier than the end height; the member's share at least its channel capacity; outputs and lock time are proposal parameters. Not signed in Slice 1 (<strong>proposed, owner to confirm</strong>, section 12)</td>
+<td>Rebuilt by the member, not received (C1): lock time exactly E; input nSequence 0xFFFFFFFE; outputs from the import's distribution function with member capacities set to each member's channel output (each member its channel output, its leaf-stock share and an equal share of the rest, the remainder to the first member, <code>exit.md</code> 3.3), its own output at least its channel output; at most 230 members. Not signed in Slice 1 (<strong>proposed, owner to confirm</strong>, section 12)</td>
 </tr>
 <tr>
 <td>Funding amount and script</td>
@@ -2015,11 +2201,11 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <p>A timeout that is already past, or closer than the exit time plus margin, is refused. Concretely for 1.0.0: the check of the end-height row above, at the member's own constants (<code>spec/exit.md</code> 4.3).</p>
 <p><strong>C8a. The frozen terms.</strong> Every proposal parameter that the terms fix equals the frozen current value, and the proposal's terms digests (outer and current) equal the ones named in the member's own <code>ready</code> (owner decision 1; <code>terms.md</code> section 8). Attempts within one round's time budget reuse the same frozen values.</p>
 <p><strong>C9. Nothing in flight is stranded, and the channel is quiet.</strong> A request that touches a channel's anchor is refused unless the channel has been paused by agreement of both sides, and stays paused until the request is resolved. A request that closes or replaces a channel is refused while a payment is in flight on it, unless the resulting sets still let the member claim or reclaim that payment.</p>
-<p><strong>C10. One open round per output.</strong> The member takes part in at most one unresolved round touching any given output it has an interest in. A second proposal touching such an output is refused (reason 6). What a round touches: a <strong>creation round touches only its own funding outpoint and the outputs of its own tree</strong>, not the inputs of its funding transaction. An attempt of the same lobby that is Unfinished, Complete or Awaiting funding does not block that lobby's next attempt, which H11 puts on a new outpoint spending an input of the old funding transaction; at most one of the two can ever be funded, and C7 keeps both records. An Abandoned or Dead creation no longer counts as unresolved. (Review 3, F6: without this rule every retry after a partial-signature failure would be refused.)</p>
-<p><strong>C11. A factory is live only when its funding is buried.</strong> The member treats a factory as live, and accepts any payment in it, only when the exact funding output of its held tree, with the exact amount and script, is buried. The funding is the host's own coins and can be spent elsewhere until then. If the funding is not buried by the member's funding deadline, the creation is abandoned. Funding buried later makes an abandoned creation live only if the member still holds the whole signed tree <strong>and</strong> C5's and C8's time checks pass again at that moment, since the margin was judged at signing; otherwise it stays abandoned. Watching for this needs a "watch this txid to a depth" action (<code>signing-round.md</code> section 12.1).</p>
+<p><strong>C10. One open round per output.</strong> The member takes part in at most one round in progress (section 2) touching any given output it has an interest in. A second proposal touching such an output is refused (reason 6). What a round touches: a <strong>creation round touches only its own funding outpoint and the outputs of its own tree</strong>, not the inputs of its funding transaction. An attempt of the same lobby that is in progress (Unfinished, Complete or Awaiting funding) does not block that lobby's next attempt, which H11 puts on a new outpoint whose funding transaction has the same input 0 as the old one; at most one of the two can ever be funded, and C7 keeps both records. An Abandoned creation is no longer in progress and blocks no round on its outpoint, but it stays unresolved (section 2): it still counts for H11's member check (H11), and its lobby stays watched within the member's watch budget (C7) until resolved or until the member stops following it there, leaves it and tells the person; H11's member check consults it only while the member's seat in that lobby is open (C7). <strong>The member checks H11 itself</strong> against every creation attempt of the lobby in which it released partial signatures and that is not Dead (acked or not, Abandoned included), whether the round is still in memory or only in its exposure record, which keeps the funding transaction: the next attempt's funding must have the same input 0, or it is refused, reason 6. So, while the member's seat in the lobby is open (C7), "at most one can be funded" does not rest on the host. Once the seat is closed the member takes no further part in that lobby; a late funding of an Abandoned attempt is then followed only as C11 says. An exposure record that is not archived and whose lobby the member cannot identify counts as this lobby's (fail closed); an archived record never counts (C7). A lobby's records are not compacted while an exposure record of that lobby is not archived (<code>journal.md</code> 13 point 2), so only a damaged journal can produce such a record. (Review 3, F6: without this rule every retry after a partial-signature failure would be refused.)</p>
+<p><strong>C11. A factory is live only when its funding is buried.</strong> The member treats a factory as live, and accepts any payment in it, only when it holds the whole signed tree (and, under design 2, every payout of its payout path and the distribution transaction, <code>exit.md</code> 3.3), its seat in the lobby is still open (C7), and the exact funding output of that tree, with the exact amount and script, is buried, the burial proven as <code>exit.md</code> 4.6 requires; while the view is in doubt it waits. Every tip a signing check uses is the view's current counted tip, re-derived at each new tip and reorganisation. The funding is the host's own coins and can be spent elsewhere until then. If the funding is not buried by the member's funding deadline, the creation is abandoned. Funding buried later makes an abandoned creation live only if its seat is still open, the member still holds the whole signed tree (and, under design 2, those payouts) <strong>and</strong> C5's and C8's time checks pass again at that moment (under design 2: <code>messages.md</code> record 24's bounds at the counted tip), since the margin was judged at signing. A creation whose own funding is buried and that fails any of these is <strong>funded, not live</strong> (section 2): terminal, nothing is ever credited in it, it no longer counts in C7's budget, and the member raises <code>funded_not_live</code> (<code>local-api.md</code> 11.4). Watching for this needs a "watch this txid to a depth" action (<code>signing-round.md</code> section 12.1). The member keeps following every lobby in which it released partial signatures until it is resolved (C4(d)), within its watch budget (C7); when it stops following an Abandoned one to make room it leaves that lobby and tells the person, and a funding of that lobby buried later is not followed. Nothing is ever credited in it: its seat is closed, so if the member sees it at all, it is funded, not live. If two attempts of one lobby are both live, it raises attention (<code>lobby_two_live</code>, <code>local-api.md</code> 11.4); both stay followed for exit. In 1.0.0 no key is handed over (<code>exit.md</code> 1.1).</p>
 <p><strong>C12. After a restore, sign nothing with old keys.</strong> A restored node signs only with keys of its current restore epoch, and contributes to a request only through C7's fresh-key rule: its own entry must be its current key for that lobby, the pair fixed at the seat's first <code>ready</code> under the current epoch. A seat whose saved epoch is not the current one sends no <code>ready</code> (<code>messages.md</code> 6.4, BD2), so it never gets a factory key under an old epoch. It never derives a key of an earlier epoch in order to sign, so it cannot sign with one, whatever the request names, and whether or not the backup knew of the factory or round. This is how C12 is implemented; no step tries to recognise an old key in a request (review 3, F3: a restored node does not know the epochs and indexes used after the backup, so it could not). The recovery procedure (a recovery close or exit after the host proves the latest state, <code>DESIGN.md</code> sections 6 and 9) belongs with the exit engine (Slice 3), and it alone may ever derive old keys. Its 1.0.0 part is now <code>exit.md</code> 5.7: the restored member asks the host to close with its own commitment, never publishes its own automatically, and at <code>host_force_by</code> is offered the choice; recovering the keys of factories joined after the backup (R7) is not yet specified. Section 9 gives the rules.</p>
 <ul>
-<li><strong>C12 exception (proposed).</strong> <em>Proposed, under audit (<code>docs/reviews/deviation-audit-2026-11-18.md</code>); not itself reviewed.</em> A restored node MAY derive a channel's revocation basepoint secret of an earlier epoch, at the epoch and index named in that channel's penalty record (<code>exit.md</code> CH-19) (the key family of <code>exit.md</code> CH-18, used for nothing else), solely to sign a penalty transaction, and only when (a) the transaction it spends is a commitment of the host already confirmed on the node's trusted chain view, (b) that commitment is one the node holds the revocation secret for, and (c) every output of the penalty pays the member's current <code>payout_script</code> for that factory. The secret is used for nothing else and never leaves the signing module. It MUST NOT be used to derive or use a key of the factory or contribution branches, or to produce a MuSig2 nonce or partial signature (<code>exit.md</code> CH-18). <strong>Rationale for the exception:</strong> a penalty is a one-key spend of an output that is already on chain; no round, tree or nonce is involved, so it cannot cause the double signing R3 prevents. Without it, a restored wallet holding only the compact penalty record (<code>exit.md</code> CH-19) could see a breach and not answer it. The alternative, signing every penalty at revocation and keeping only signed data, cannot be held in a constant-size record (one ladder per revoked commitment).</li>
+<li><strong>C12 exception (proposed).</strong> <em>Proposed, under audit (<code>docs/reviews/deviation-audit-2026-11-18.md</code>); not itself reviewed.</em> A restored node MAY derive a channel's revocation basepoint secret of an earlier epoch, at the epoch and index named in that channel's penalty record (<code>exit.md</code> CH-19) (the key family of <code>exit.md</code> CH-18, used for nothing else), solely to sign a penalty transaction, and only when (a) the transaction it spends is a commitment of the host already confirmed on the node's trusted chain view, (b) that commitment is one the node holds the revocation secret for, and (c) every output of the penalty pays the member's current <code>payout_script</code> for that factory. The secret is used for nothing else and never leaves the signing module. It MUST NOT be used to derive or use a key of the factory or contribution branches, or to produce a MuSig2 nonce or partial signature (<code>exit.md</code> CH-18). <strong>Rationale for the exception:</strong> a penalty is a one-key spend of an output that is already on chain; no round, tree or nonce is involved, so it cannot cause the double signing R3 prevents. Without it, a restored wallet holding only the penalty record (<code>exit.md</code> CH-19) could see a breach and not answer it. The alternative, signing every penalty at revocation and keeping only signed data, would store a ladder of signed transactions per revoked commitment instead of one 40-byte secret.</li>
 </ul>
 <p><strong>C13. A payment is a signature.</strong> Accepting or making a payment signs new channel states, so it runs this module like any other request. A member with an unbroadcast cooperative close in its exposed set therefore refuses further payments on that channel.</p>
 <p>If any check fails, the member's software sends nothing for that request, tells the host it refused, and keeps its sets unchanged.</p></div></details>
@@ -2046,9 +2232,10 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <p>The requirement, for the channel engine's specification:</p>
 <ul>
 <li>Channel commitments are signed by the channel engine under the channel format's own nonce rules, not the round's.</li>
-<li>The round engine releases a tier that creates a new channel output only after the channel engine reports "commitment stored for the new outpoint".</li>
+<li>The host releases the results of a tier that creates a new channel output only after the channel engine reports "commitment stored for the new outpoint" for every such output; a member acknowledges a creation only after its own channel engine reports it for its channel (<code>exit.md</code> 3.3). Both bind from the slice whose creation tier opens channels (Slice 2); Slice 1 and 1.5 trees have a channel output but no channel engine, and no exchange.</li>
 <li>For C6, "holds" a commitment means: holds the peer's verified partial signature and nonce, and can complete its own.</li>
-<li>One place is chosen for the first channel exchange: inside the creation round, or the standard opening messages after <code>round_complete</code> and before funding. H9 is written for the second.</li>
+<li>The first channel exchange takes place inside the creation round, by the channel engine's own messages: the host starts it once it has verified every member's partial signatures (<code>signing-round.md</code> section 6, step 6), and releases the creation tier's results only after it (the second bullet). A member takes part in it only for the channel output of a proposal it accepted, which fixes every channel outpoint. The opening messages after <code>round_complete</code> are not used for it. C9 does not apply to this exchange: the channel it opens has no earlier state. This binds every creation tier that opens a channel, whatever its tree's profile; a channel in an INTERIM factory still holds no balance (the zero-balance gate, section 12).</li>
+<li>The commitment does not carry BOLT 3's obscured commitment number (upstream's format, <code>exit.md</code> CH-23).</li>
 </ul></div></details>
 <details id="c4-5-what-the-member-is-owed"><summary>5. What the member is owed</summary><div class="body"><p>Always from the member's own records, never from the request. Stated after the channel reserve and the fees the member has agreed to.</p>
 <div class="tw"><table>
@@ -2155,34 +2342,47 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <p><strong>R3. Old keys are recovery-only.</strong> Every key derived under an earlier epoch is recovery-only. The key index is never restored backwards into use: a restored node never derives a key it may have used before. A member restored while in an open lobby loses its seat there and must join again with a new key. There is no separate "fresh start" confirmation: the new epoch is enough, and the app simply tells the user that it was restored and which seats were lost.</p>
 <p><strong>R4. Nothing is signed with a recovery-only key</strong> except the recovery procedure (C12; its 1.0.0 part is <code>exit.md</code> 5.7). R4 is a consequence of C7's fresh-key rule and needs no step of its own: a replayed proposal names the member's old key, the member's current key for that lobby is absent from it (or the member has no current key for that lobby at all), and the member refuses with <code>round_abort</code> reason 12 (<code>messages.md</code> section 7.9). It signs no nonce for it. This closes the restart frame of review 2, N1, step 4a.</p>
 <p><strong>R5. A creation round needs a fresh funding output</strong> (C7, "Fresh funding output"). This closes the second tree on an old outpoint, review 2, N1, step 4b: every tree signed before the restore commits to an old key, so it cannot spend an output whose script commits to the new one [R].</p>
-<p><strong>R6. A restore guard record detects stale backups.</strong> A small record holding a write counter, the epochs used, the highest key index allocated under each, and the count of rounds ever started (format in <code>journal.md</code> section 8.3). The core puts a <code>guard</code> record, with the complete new contents, <strong>in the same save batch</strong> as each <code>key_index</code> record (before a key is used) and each <code>round_started</code> record (before a round's first contribution). The storage program stores the batch in the journal <strong>and</strong> replaces the guard file, which lives on the device outside the journal in a place a restore never overwrites, and confirms the batch only when both are synced (<code>journal.md</code> section 8.3). So the existing runner rule (nothing outward before the save is confirmed) orders the guard before the key's first use and before the first nonce; no new action or port is needed. The guard is also in every export the user holds; it is never only in the host's copy. On a restore, if a guard is found whose counter is ahead of the backup's newest <code>guard</code> record, the backup is known to be stale and the app tells the user. If no guard is found, the backup is treated as possibly stale. <strong>The guard only detects; R2 to R5 are what protect.</strong></p>
+<p><strong>R6. A restore guard record detects stale backups.</strong> A small record holding a write counter, the epochs used, the highest key index allocated under each, the count of rounds ever started, and <code>payout_high</code>, the highest payout index ever handed out (<code>exit.md</code> 3.4) (format in <code>journal.md</code> section 8.3). The core puts a <code>guard</code> record, with the complete new contents, <strong>in the same save batch</strong> as each <code>key_index</code> record (before a key is used) and each <code>round_started</code> record (before a round's first contribution). The storage program stores the batch in the journal <strong>and</strong> replaces the guard file, which lives on the device outside the journal in a place a restore never overwrites, and confirms the batch only when both are synced (<code>journal.md</code> section 8.3). So the existing runner rule (nothing outward before the save is confirmed) orders the guard before the key's first use and before the first nonce; no new action or port is needed. The guard is also in every export the user holds; it is never only in the host's copy. On a restore, if a guard is found whose counter is ahead of the backup's newest <code>guard</code> record, the backup is known to be stale and the app tells the user. If no guard is found, the backup is treated as possibly stale. <strong>The guard only detects; R2 to R5 are what protect.</strong></p>
 <p><strong>R8. Penalty data the host does not choose</strong> (Proposed, under audit (<code>docs/reviews/deviation-audit-2026-11-18.md</code>); not itself reviewed.). The backup the host keeps (<code>DESIGN.md</code> 9) is a version the host chooses when it returns it. A host that returns one older than the newest revocation, and then publishes a commitment revoked after it, takes what the member held in that state above what it holds now (<code>exit.md</code> 6.7, T3). So:
 - the wallet MUST NOT present the host's copy as the member's only backup of the penalty data (<code>exit.md</code> CH-19), and MUST offer a copy the host does not control: a tower, or an automatic encrypted write to a folder the person chooses;
 - <strong>option A (require):</strong> the wallet keeps every channel's balance at zero until such a copy has acknowledged a write, and waits for it at every update. <strong>Option B (warn):</strong> it accepts payments without one and shows <code>no_independent_copy</code> while there is none. <strong>Option C (softened, the chain re-check's Q4):</strong> a small cap (<code>UNPROTECTED_MAX</code>) before any independent copy; above it, each update counts only after the copy or a tower acknowledges; assume stale on restore. <strong>PENDING OWNER DECISION (P7)</strong>: the owner has not chosen (<code>exit.md</code> CH-20, 10.1.2);
 - after any restore the wallet assumes every channel stale: it publishes nothing of its own, stops payments, sends only <code>close_request</code> (which alone does not say that it is behind; <code>exit.md</code> CH-21), and treats each channel's funds as <code>at_risk</code> until its close is buried or a complete penalty record is found (<code>exit.md</code> 6.7). "Complete" needs a revocation count per channel in the restore guard (R6; <code>exit.md</code> open point 38).</p>
 <p><strong>R7. Recovering keys.</strong> The keys of factories joined after the backup can be found again only if the guard, or a later export, holds their epoch. Without one, those keys cannot be re-derived from the seed, and funds in those factories depend on the recovery procedure the host must support. That is listed in section 11.</p></div></details>
 <details id="c4-10-the-host-s-side"><summary>10. The host&#x27;s side</summary><div class="body"><p>The host's software runs the same module with the roles exchanged, plus:</p>
-<p><strong>H1. Funding last.</strong> The host signs funding only after every tree transaction is fully signed and verified, and it holds a valid <code>round_ack</code> from every chosen member (<code>signing-round.md</code> section 4). It signs exactly the funding transaction it sent in the proposal. That transaction spends only segwit inputs, so its txid cannot change between the round and the broadcast.</p>
+<p><strong>H1. Funding last.</strong> The host signs funding only after every tree transaction is fully signed and verified, and it holds a valid <code>round_ack</code> from every chosen member (<code>signing-round.md</code> section 4). It does not fund, or broadcast again, an attempt once a chosen seat has left or been removed after its ack, or once it has sent <code>cancel</code> for the lobby: that member's factory would be funded, not live (section 2; <code>exit.md</code> C-5). It signs exactly the funding transaction it sent in the proposal. That transaction spends only segwit inputs, so its txid cannot change between the round and the broadcast.</p>
 <p><strong>H2. Every partial signature is verified</strong> as it arrives, against its sender's key and nonce.</p>
 <p><strong>H3. No credit before it is covered.</strong> The host does not act on an operation for a member until the transactions protecting the host in the new state are fully signed. It gives no channel credit before funding is buried.</p>
 <p><strong>H4. The host always holds its own signed channel state</strong> for every channel on every live anchor, kept current through every update.</p>
 <p><strong>H5. Secrets after, not before.</strong> The host does not reveal an old state's liquidity secret, or revoke its own old channel state, until it holds the new state fully signed.</p>
-<p><strong>H6. A deadline for forcing out.</strong> For every member, the host knows the date by which it must start publishing that member's path so that it resolves by real balances before any pre-signed payout becomes valid: under design 2, from <code>host_spare_by</code> and at the latest <code>host_force_by</code> (<code>exit.md</code> 4.4, section 9). It stops extending credit to a non-cooperating member before that date. H6 applies once the end-date payouts exist, which 1.0.0 requires from Slice 3 (<code>exit.md</code> draft 3); while the INTERIM import has none, H17 below takes its place.</p>
+<p><strong>H6. A deadline for forcing out.</strong> For every member, the host knows the date by which it must start publishing that member's path so that it resolves by real balances before any pre-signed payout becomes valid: under design 2, from <code>host_spare_by</code> and at the latest <code>host_force_by</code> (<code>exit.md</code> 4.4, section 9). It stops extending credit to a non-cooperating member before that date. H6 applies once the end-date payouts exist, which 1.0.0 requires from Slice 3 (<code>exit.md</code> draft 3); while the INTERIM import has none, H17 below takes its place. Under design 2 the host also places E at least <code>host_spare_by</code> after the wind-down (<code>terms.md</code> 4.5), with E_wd taken from tip + F at proposal and re-checked at funding. Members do not enforce this (owner notice, 2026-12-03: 2b's enforcement moved to the host).</p>
 <p><strong>H7. A fee reserve.</strong> The host holds on-chain coins sufficient to add fees to every path it may have to publish.</p>
 <p><strong>H8. Rounds one at a time per subtree.</strong></p>
-<p><strong>H9. A member who never completes the first channel exchange</strong> is treated as absent from the start: its seat gets no credit and is forced out under H6.</p>
+<p><strong>H9. A member who never completes the first channel exchange</strong> makes the opening abort: the host releases no result of the creation tier (4.3); a new attempt without that member follows H11.</p>
 <p><strong>H10. A cap on HTLCs.</strong> The host refuses an HTLC that would take its commitment beyond the relay size limit for its transaction version. Otherwise a member can fill the commitment with small HTLCs, go silent, and leave the host with a commitment it cannot relay (review 2, N19, from the SuperScalar payout review).</p>
-<p><strong>H11. A new funding outpoint after any release.</strong> An attempt that follows one in which any partial signature was released uses a new funding transaction. The new one spends at least one input of the previous one, so that once it is buried the previous outpoint can never exist and every member's records for it end under C4(d).</p>
+<p><strong>H11. A new funding outpoint after any release.</strong> An attempt that follows one in which any partial signature was released uses a new funding transaction. <strong>Input 0 of the new funding transaction MUST be the same outpoint as input 0 of every earlier attempt of the lobby in which any partial signature was released and that is not Dead</strong> (the host counts every attempt for which it sent <code>round_all_nonces</code>), so that at most one of them can ever be funded and, once one spend of that outpoint is buried, every member's records for the others end under C4(d). A member checks this itself and refuses otherwise (reason 6), counting Abandoned attempts and Live ones too, at the proposal and again before its partial signatures, for as long as its seat in the lobby is open (C7): every attempt of a lobby uses the same factory key (<code>signing-round.md</code> 2). <strong>Assumption: no reorganisation deeper than B.</strong> H11, C7's rule against an attempt after an abandonment and the watch budget pass over a Dead attempt once the spend that killed it is buried B deep (C4(d)). A reorganisation deeper than B that took that spend away would make the Dead attempt fundable again beside a later one; like C4(d) itself, this rule assumes none (re-review B of #137, round 4, L5).</p>
 <p><strong>H12. Results are kept and answered.</strong> The host keeps, for each member and round, the bytes of every <code>round_tier_result</code> and <code>round_complete</code> it sent, while a member can still need them: until the creation is live (its funding buried), dead under C4(d), or, after a failed or cancelled lobby, past the latest member deadline (the unfinished deadline, and the funding deadline plus the burial depth) and a grace (<code>docs/notes/composite-node.md</code> 2.4, F1). It answers <code>round_status_request</code> with them. After that a status request for the round is ignored, as for an unknown round (<code>messages.md</code> 7.10). (Rewritten in step P4.5: "until the funding output is spent" kept results for a factory's whole life, which no member needs once its creation is resolved.)</p>
 <p><strong>H13. A restored host never resumes a round.</strong> A host loaded from a backup starts new attempts only, with new random values; it never contributes again to a round identifier found in its records.</p>
 <p><strong>H14 to H18</strong> are specified in <code>spec/exit.md</code> section 9 (proposed, owner to confirm), and listed here so that this section names every host rule:</p>
 <ul>
 <li><strong>H14.</strong> The host watches every member's channel output and answers a member's revoked commitment with the penalty by <code>penalty_send_by</code>, at its own constants.</li>
-<li><strong>H15.</strong> The host's sweeps of outputs it may take alone follow a schedule; it never sweeps an unpublished tree output with an owed member below it.</li>
-<li><strong>H16.</strong> The host never replaces the funding transaction by fee; it bumps it only by a child on its own change output (or a P2A of the funding's own), which the funding must therefore have. <strong>The one exception is abandoning</strong> (<code>docs/notes/composite-node.md</code> 14.3; <code>exit.md</code> C-5): at the host's funding deadline, a funding not yet buried is replaced on purpose by the <strong>spend-back</strong>, which spends one funding input back to the host's own wallet, pays nothing to the factory, and pays the smallest fee that replaces the funding and any child of it (the evicted package's fee plus the incremental relay fee on its own size). Once it is buried every member's records for the factory end under C4(d).</li>
-<li><strong>H17.</strong> <strong>INTERIM</strong> (while the import has host-only timeouts and no payouts: Slices 1, 1.5 and 2; replaced by H6 under design 2). The host's software never takes a member's balance through a timeout: it forces a silent owed member out with its own latest commitment by <code>host_force_by</code> (<code>exit.md</code> 4.5). A policy of honest host software, not a protection.</li>
-<li><strong>H18.</strong> The host's expiry delta toward a factory member, and its go-on-chain height for each payment it offers that member, cover that member's whole path, its own commitment and its HTLC-timeout transaction: (n + 1)·A + (B − 1) + M_host with n = d + 3.</li>
-</ul></div></details>
+<li><strong>H15.</strong> The host's sweeps of outputs it may take alone follow a schedule; it never sweeps an unpublished tree output with an owed member below it.
+  <strong>The INTERIM gate</strong> (Slice 1.5, P5; <code>exit.md</code> 6.8 and 9). The host's software:</li>
+<li>MUST derive the tree's profile from the held tree's bytes, by the rule of section 12 (every tree input below the root carries the host-only timeout leaf whose Merkle root matches, and no output is a payout), never from a slice flag, a member's <code>tree_profile</code> record or a balance report; and MUST refuse to plan (<code>payout_tree</code>), start or sweep, the spare-liquidity output included, unless that profile is INTERIM. The signer derives the same profile from its own copy of the tree and refuses otherwise (<code>docs/notes/signer.md</code>, <code>host_sweep</code>);</li>
+<li>MUST plan the recovery on the held tree and final signatures before it signs the funding, and MUST NOT sign or broadcast a funding it cannot plan;</li>
+<li>MUST read "owed" from a snapshot that <strong>fails closed</strong>: a member whose owed state is unknown (a channel record whose balance is unknown) counts as owed. The snapshot is fixed when the recovery starts, so a member who became owed after the start would be invisible; that is safe only because the zero-balance gate (section 12) stops every member of an INTERIM factory from accepting a balance. Any change that lets an INTERIM factory accept a channel MUST reopen this rule first.</li>
+</ul>
+<p>Rationale: the host's software is the only thing that stops its own timeout sweep, the spare's in particular, from running on a design-2 tree whose outputs pay members from E; the check is made on bytes so that a field reused at #508 cannot turn it on. A member cannot check H15 and its safety does not depend on it (<code>exit.md</code> 9).
+- <strong>H16.</strong> The host never replaces the funding transaction by fee. <strong>Today</strong> the host's funding always has a change output (the funding engine refuses any other shape [C: <code>core/funding/funding.c</code>, <code>plan_ok</code>]), and the host bumps a stuck funding only by a child spending that change. Members do not check the change or its absence (C1).
+  <strong>Planned (owner decision 17c, piece P9 of the Slice 1.5 plan; not current rules):</strong>
+  - a <strong>host-keyed speed-up anchor</strong> on the funding: a small P2TR output to a host key, spendable only by the host, so that nobody else can pin it. It is added by a host-only setting (Auto, Always, Never; Auto adds it near the relay floor, 0.1 to 1 sat/vB, when no change is possible). Not a keyless P2A: A keyless P2A on a version-2 funding would let anyone pin it with a large, low-fee child, griefing the host's bump and its deadline spend-back (review B of #108, M-1). The alternative, a TRUC (version 3) funding with a P2A, is to be considered before mainnet;
+  - fundings with no change;
+  - "Never", with neither output, allowed;
+  - a warning that never blocks, when such a funding's rate is near what may not get through.</p>
+<p>None of these will change a member's checks.</p>
+<p><strong>The one exception to "never replaces" is abandoning</strong> (<code>docs/notes/composite-node.md</code> 14.3; <code>exit.md</code> C-5): at the host's funding deadline, a funding not yet buried is replaced on purpose by the <strong>spend-back</strong>, which spends funding input 0 back to the host's own wallet, with other host coins added for its fee when needed (C4(d)), pays nothing to the factory, and pays the smallest fee that replaces the funding and any child of it (the evicted package's fee plus the incremental relay fee on its own size). Once it is buried every member's records for the factory end under C4(d).
+- <strong>H17.</strong> <strong>INTERIM</strong> (while the import has host-only timeouts and no payouts: Slices 1 and 1.5, and Slice 2 before the #508 re-import; replaced by H6 under design 2). The host's software never takes a member's balance through a timeout: it forces a silent owed member out with its own latest commitment by <code>host_force_by</code> (<code>exit.md</code> 4.5). A policy of honest host software, not a protection. Under the zero-balance gate (section 12) no member of an INTERIM factory is owed anything, so H17 has nothing to act on there.
+- <strong>H18.</strong> The host's expiry delta toward a factory member, and its go-on-chain height for each payment it offers that member, cover that member's whole path, its own commitment and its HTLC-timeout transaction: (n + 1)·A + (B − 1) + M_host with n = d + 3.</p>
+<p><strong>H21. A failed lobby is spent back.</strong> When a lobby ends (cancelled, or out of its signing budget) with no attempt Live and no funding broadcast, and the host sent <code>round_all_nonces</code> for any attempt of it, the host SHOULD spend funding input 0, which H11 makes common to every such attempt, back to its own wallet as the spend-back of H16 does: at once, and no later than the latest unfinished deadline of those attempts. Once it is buried, every member's records of every attempt of that lobby end under C4(d) and the lobby leaves the member's watch budget (C7). Without it the members' wallets stop following the lobby only when their budget is full, leave it and tell their people; nothing is lost either way, so this rule is hygiene. Once input 0 is spent and buried, by this rule or otherwise, every earlier attempt of the lobby is Dead, and the host's next attempt uses a new input 0. A funding already broadcast keeps the deadline spend-back of H16. The trigger is the host's own act (<code>round_all_nonces</code>), so it is one the host knows; a partial signature may have been sent without reaching it.</p></div></details>
 <details id="c4-11-what-this-rule-does-not-protect-again"><summary>11. What this rule does not protect against</summary><div class="body"><ul>
 <li><strong>Being ignored.</strong> A host can refuse service. The remedy is to leave.</li>
 <li><strong>A withheld or lost round result.</strong> The member stays paused on the affected channels and must exit after its unfinished deadline, at its own cost in fees and time (section 4.1 rule 5).</li>
@@ -2192,8 +2392,8 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <li><strong>Fees far above what the member can fund</strong>, including fees above what the tree's anchors pay when the member holds no on-chain coin (<code>spec/exit.md</code> 6.5).</li>
 <li><strong>Pinning of a keyless anchor.</strong> Anyone, the host in particular, can spend a tree transaction's pay-to-anchor output first with a large low-rate child, for about 234 sat a step: tree transactions are TRUC since the re-import of <code>50f7fa13</code>, which caps the child at 1,000 vbytes (a version-2 tree allowed a pin of about 10,000 sat). A member without on-chain coins then cannot replace it, and its step can be held back while blocks clear above about 0.2 sat/vB. A member without coins confirms in calm conditions unless someone pays to stop it (<code>spec/exit.md</code> 6.5).</li>
 <li><strong>A wallet switched off, with no locked watcher or tower holding its penalty file, for longer than the watch interval</strong> (W − B − A − M blocks, <code>exit.md</code> 4.4), before or after the end height: a revoked host commitment published in that time and not penalised within W takes the host's share of that older state, up to the whole channel. Design 2's payouts do not cover this.</li>
-<li><strong>The free pin by a pre-signed next level</strong> at a tree rate above ⌊175,000 / V_occ⌋ sat/kvB (1,047 in T1), which a member refuses at signing (C8): anyone holding the tree can occupy a step's only child slot at no cost; a member without a spare coin cannot evict it (<code>exit.md</code> 5.5).</li>
-<li><strong>INTERIM: a wallet left locked past <code>unlock_by</code></strong> with a factory balance: the locked watcher publishes the tree path but cannot publish the member's own commitment (<code>spec/exit.md</code> 5.6). After H_leaf a dishonest host takes the balance. An honest host closes with its own commitment by <code>host_force_by</code> (H17), and the balance then waits in the member's output, with no deadline, until the unlock.</li>
+<li><strong>The free pin by a pre-signed next level</strong>, only in an INTERIM factory, where no member can hold a balance (the zero-balance gate, section 12; nSequence = 1 on the tree transactions of every design-2 factory, C8, removes it wherever a balance can exist; <code>exit.md</code> 5.5): anyone holding the tree can occupy a step's only child slot at no cost; a member without a spare coin cannot evict it (<code>exit.md</code> 5.5).</li>
+<li><strong>INTERIM: a wallet left locked past <code>unlock_by</code></strong> with a factory balance (kept to describe the import; under the zero-balance gate, section 12, no INTERIM factory holds a balance, so this cannot arise): the locked watcher publishes the tree path but cannot publish the member's own commitment (<code>spec/exit.md</code> 5.6). After H_leaf a dishonest host takes the balance. An honest host closes with its own commitment by <code>host_force_by</code> (H17), and the balance then waits in the member's output, with no deadline, until the unlock.</li>
 <li><strong>A penalty file cut while locked</strong> (or replaced by an older copy) by anyone who can write the data folder, which needs no key: the locked watcher detects it, reports it (<code>penalty_file_short</code>, <code>at_risk</code>) and keeps answering with the penalties it still holds, but a host that publishes one of the newest revoked states while the person stays locked past that state's revocation window takes that channel's balance (<code>storage-encryption.md</code> 8.7.4 rule 7, 8.7.5). Not detected at all if the OS key store is rolled back with it.</li>
 <li><strong>A locked wallet with no watch-and-exit bundle</strong> ("maximum privacy", no OS key store, or Slice 1): nothing is published while locked.</li>
 <li><strong>A restore from a backup older than the newest revocation, with no copy of the penalty data the host does not control</strong> (Proposed, under audit (<code>docs/reviews/deviation-audit-2026-11-18.md</code>); not itself reviewed.). A host that returns such a backup and publishes a commitment revoked after it takes up to the member's balance in that channel. The restored wallet cannot prevent it alone, unless it was restored at most d + 2 blocks before the end height with its path still off chain, and even then only through a fee race in block E + 1 (<code>exit.md</code> 6.7). Under option A of R8 this needs the independent copy to be lost too; under option B it needs only that the person ignored the warning.</li>
@@ -2202,7 +2402,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <li><strong>Loss of the held set or the exposed set.</strong> Losing the record of what was signed is as serious as losing the transactions.</li>
 <li><strong>A host that returns an old backup.</strong> Section 9 stops it from getting a second tree or a second nonce. It does not stop the member losing sight of factories joined after the backup, whose keys it may not be able to re-derive (R7). Nor does the backup hold the <strong>held set</strong> of those factories, the signed tree the member needs to leave alone: in 1.0.0 that is a loss of funds unless the host or another member hands the signed tree back, not only a denial of service (review 3, F16). Not relevant in Slice 1, where nothing is owed.</li>
 <li><strong>The same key running on two devices.</strong></li>
-<li><strong>A copy of a running program</strong> (a snapshot or a fork) that repeats a one-time signing secret.</li>
+<li><strong>A copy of a running program</strong> (a snapshot or a fork) that repeats a one-time signing secret. It can also roll back C7's exposure records, after which the member could sign a second tree on an outpoint it already signed one for, or a second attempt of a lobby beside a live one; nothing in software prevents this.</li>
 <li><strong>Funding that is reorganised away</strong> after it was buried to the member's chosen depth.</li>
 <li><strong>A chain reorganisation that changes which leaf link confirmed</strong> (1.1.0, if leaf chains are used).</li>
 <li><strong>Relay rules</strong> that keep a pre-signed transaction from spreading, or let someone obstruct it (pinning, above, is the known case).</li>
@@ -2264,7 +2464,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <tr>
 <td>C9, C13</td>
 <td>No</td>
-<td>No channels or payments</td>
+<td>No channels or payments. The zero-balance gate below binds every slice</td>
 </tr>
 <tr>
 <td>C10</td>
@@ -2292,22 +2492,28 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>For C8's "closer than exit time plus margin"</td>
 </tr>
 <tr>
-<td>H1, H2, H8, H11, H12, H13</td>
+<td>H1, H2, H8, H11, H12, H13, H21</td>
 <td>Yes</td>
-<td>H1 triggered by <code>round_ack</code></td>
+<td>H1 triggered by <code>round_ack</code>; H21 a SHOULD (hygiene)</td>
 </tr>
 <tr>
 <td>H3 to H7, H9, H10</td>
 <td>No</td>
-<td>No credit and no channels</td>
+<td>No credit and no channels; the zero-balance gate below applies</td>
 </tr>
 <tr>
 <td>Section 13 tests</td>
-<td>For C1, C2, C5, C7, C8, C8a, C10, C11, C12, H1, H2, H8, H11, H12</td>
+<td>For C1, C2, C5, C7, C8, C8a, C10, C11, C12, H1, H2, H8, H11, H12, and H21 (a liveness test)</td>
 <td>Including "two trees on one funding output", with and without a restore</td>
 </tr>
 </tbody>
 </table></div>
+<p><strong>The zero-balance gate</strong> (every slice, not only Slice 1; owner decision 1, 2026-12-03: design 2 before any member holds a balance). A member's wallet credits nothing to a factory, on any path (the opening split, an HTLC added, a fee credit, a rotation, a splice or swap-in, a close paying more than 0), unless the tree and payouts it holds pass every design-2 check of <code>exit.md</code> 3.3 again: scripts (the key-path-only output of 3.1 included), nSequence, amounts, lock time, and byte equality to the rebuild. The profile is derived from the held set, never from a slice flag or from the presence of payouts alone. It is derived at C11 and saved, with the builder pin it was derived under, in record <code>tree_profile</code> (<code>journal.md</code> 9) in the batch that makes the factory live; it is derived again after every start or restore, with the byte comparison under the builder pin of that record, and only the semantic checks under a later builder. An INTERIM tree has no payouts and never passes, so <strong>no INTERIM factory holds a balance, in any slice</strong> (Slice 2 included: a payment needs a design-2 factory, <code>exit.md</code> 1.2).</p>
+<p><strong>When the gate fails on a factory that already holds a balance</strong> (a builder change, a damaged or wrongly compacted record, a restore), the member fails closed:
+- it credits nothing more in that factory and stops payments on it;
+- it never lowers the owed amount that C3 and C4 use, so it signs no close, rotation or other request that pays it less than that amount;
+- it raises <code>gate_failed</code> (<code>at_risk</code>, <code>local-api.md</code> 11.4);
+- it treats the factory as one it must leave by the safe path: it starts leaving alone at once by its held path (<code>exit.md</code> 6.3), and a cooperative close the host offers that pays at least the owed amount, buried before that path completes, ends the exit.</p>
 <p><strong>Slice 1 values</strong> (each <strong>proposed, owner to confirm</strong>; the owner has not objected to any):</p>
 <ol>
 <li><strong>INTERIM. No distribution transaction in Slice 1</strong> (and Slices 1.5 and 2; from Slice 3 a member refuses a proposal that <strong>lacks</strong> the payouts, <code>exit.md</code> 1.2). The creation round signs tree transactions only. A Slice 1 member refuses a proposal that carries one (<code>messages.md</code> record 44). So nothing pre-signed can overtake the host's timeout recovery (point 2), and C2 and C5 have no payout to cover.</li>
@@ -2317,7 +2523,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <li><strong>Unfinished deadline: one signing budget</strong> (the terms' <code>signing_budget_ms</code>, 10 minutes in T1) on the member's own clock, counted from when the member sent its partial signatures. Within the budget the host may legitimately still be collecting, combining or resending results (<code>round_status_request</code>); past it the host's own terms say the round is over. A creation round still Unfinished then becomes <strong>Abandoned</strong> (there is nothing to exit, since nothing is owed until funding is buried); its records stay, and it becomes Dead if a funding input is spent elsewhere.</li>
 <li>Confirmation allowance per transaction for the exit-time sum (section 7, open point 7): A = 6 blocks, with burial B = 3 and the margin M = 14 blocks of <code>spec/exit.md</code> 4.3 (M_safe 6, M_lag 2, M_spike 6), judged against H_leaf = E − 10·d. For Slice 1's C8 check this gives <code>leave_by</code> at E − 50, E − 66 and E − 82 at depths 1, 2 and 3, which T1 passes with room to spare (vectors X3). Draft 4 said a margin of 6 against the end height; both were too loose.</li>
 </ol></div></details>
-<details id="c4-13-how-it-is-tested"><summary>13. How it is tested</summary><div class="body"><p>For every check C1 to C13, C8a and H1 to H13:</p>
+<details id="c4-13-how-it-is-tested"><summary>13. How it is tested</summary><div class="body"><p>For every check C1 to C13, C8a, H1 to H13 and H21:</p>
 <ol>
 <li>A simulator scenario where the other side sends a request that violates the check. The software must refuse and its sets must be unchanged.</li>
 <li>The same scenario with the check switched off. The simulator's independent accounting, which replays what each party could actually publish, must then show a loss, or for a liveness rule the failure it exists to prevent.</li>
@@ -2330,19 +2536,29 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <li>the same with the backup's journal damaged instead: a flipped bit in a confirmed <code>exposure</code> entry stops the start (<code>journal.md</code> section 5), rather than being cut away;</li>
 <li>a tree whose shape gives a multi-member leaf, or a one-member leaf that is not pseudo-Spilman: refused by every member (C8 leaf kind);</li>
 <li>a host that pays one member's channel below <code>channel_sat</code>, or proposes a funding amount or fee other than the terms' rule: refused;</li>
-<li>a retry after a partial-signature failure, on a new outpoint spending an input of the old funding transaction: accepted, not refused by C10;</li>
+<li>a retry after a partial-signature failure, on a new outpoint whose funding transaction has the same input 0 as the old one: accepted, not refused by C10;</li>
 <li>funding buried after the funding deadline: live only if the time checks pass again;</li>
 <li>a funding script that is not the aggregate of the participants;</li>
 <li>a retry after a failure in the partial-signature step: refused on the old outpoint, accepted on a new one; a retry after a failure in the nonce step: accepted on the same outpoint;</li>
 <li>a proposal whose values differ from the frozen terms;</li>
 <li>a tree with anchors (accepted) and a tree with an unrecognised spending path (refused);</li>
-<li>a distribution transaction whose lock time is before the end height, or whose share for the member is below its capacity;</li>
+<li>a design-2 tree whose leaf kickoff's output into the leaf transaction keeps the host's timeout leaf, or has any script path: refused (C5, reason 9); with the check off, the host's sweep before E takes the member's channel;</li>
+<li>a distribution transaction whose lock time is not exactly E, or whose bytes differ from the member's rebuild, or whose output for the member is below its channel output;</li>
 <li>a withheld cooperative close published later;</li>
 <li>a stale channel state on an old anchor;</li>
 <li>an old layer state against an absent member, with rule 3 kept (no loss in 1.0.0) and with rule 3 broken (loss): the test that checks section 8's reasoning;</li>
 <li>two overlapping rounds on one subtree;</li>
 <li>a timeout in the past; a reused penalty hash; a node hash at index 512 or more;</li>
 <li>a host that never funds: the record ends when a funding input is spent elsewhere;</li>
+<li>a design-2 tree without nSequence 1 on a tree transaction: refused; an INTERIM tree with the import's 0xFFFFFFFE: signed, and nothing credited in it (the zero-balance gate);</li>
+<li>record 64 of <code>round_propose</code> with two equal scripts (reason 130; the member's own index retired when one of them is its own, or the host left and avoided when only this host had seen it) or a wrong script for the member (reason 128); a host's false <code>lobby_status</code> reason 130 on a fresh script: host fault, no index retired;</li>
+<li>the watch budget: 6 lobbies of one host all in progress, a 7th refused (reason 129); one of them Abandoned, dropped with <code>leave</code> and <code>watch_dropped</code>, the 7th accepted; a lobby's 17th creation refused; an attempt after an earlier one of the lobby was Abandoned refused; a dropped lobby funded late: nothing credited (funded, not live);</li>
+<li>an attempt funded without the member holding its tree, and one funded after the member left: funded, not live, nothing credited, <code>funded_not_live</code>;</li>
+<li>an H11 retry on a different input 0: refused (reason 6);</li>
+<li>the zero-balance gate on an INTERIM factory and on a design-2 factory whose held set no longer passes: nothing credited; with a balance, fail closed (<code>gate_failed</code>, no close below the owed amount, leaving alone);</li>
+<li>a design-2 proposal whose E is above record 24's upper bound: refused (reason 9);</li>
+<li>payout indexes: 60 lobbies cancelled after the ready check, then an honest factory: every index of the 60 free again, and a restore's scan finds the honest payout;</li>
+<li>H21 (liveness): a failed lobby spent back on input 0; every attempt Dead and the lobby out of the budget with no <code>watch_dropped</code>;</li>
 <li>a silent member at the end date; a member exiting on the first day.</li>
 </ul>
 <p>The simulator's accounting computes exit value independently of this module, from the transactions alone.</p></div></details>
@@ -2369,10 +2585,37 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <p>Closed since draft 2: former open point 3 (how value moves into a one-member leaf: it does not, section 4.2) and former open point 4 (timeout order: C5).</p></div></details>
 </section>
 <section class="chapter" id="c5"><h2>Signing round</h2><p class="desc">Specification: messages, steps, one-time secrets, proving who broke a round.</p><p class="file">The signing round · <code>spec/signing-round.md</code></p>
-<div class="intro"><p>Specification draft 4, 2026-11-12, amended 2026-11-17 (BD, section 2; the amendment is not itself reviewed). Status: draft 3 corrected after a third, joint review of the five Slice 1 specifications (<code>docs/reviews/spec-review-3.md</code>), which judged draft 3 "ready after listed changes" and found that no finding needs a different cryptographic design. Draft 4 has not itself been reviewed. The parts on proving fault are this project's own design and have had no outside review. Values marked <strong>proposed, owner to confirm</strong> are Slice 1 choices the owner has not objected to and has not yet confirmed.</p>
+<div class="intro"><p>Specification draft 5, 2026-12-03. <strong>Draft 5 applies the signing checks (section "Changes in draft 5") and is not itself reviewed.</strong> Draft 4, 2026-11-12, amended 2026-11-17 (BD, section 2; the amendment is not itself reviewed). Status of draft 4: draft 3 corrected after a third, joint review of the five Slice 1 specifications (<code>docs/reviews/spec-review-3.md</code>), which judged draft 3 "ready after listed changes" and found that no finding needs a different cryptographic design. Draft 4 has not itself been reviewed. The parts on proving fault are this project's own design and have had no outside review. Values marked <strong>proposed, owner to confirm</strong> are Slice 1 choices the owner has not objected to and has not yet confirmed.</p>
 <p>A signing round produces group signatures for a set of transactions. One engine runs every round in Gazpacho: creating a factory, updating a layer, rotating, closing. It follows the MuSig2 standard (BIP 327) and uses the imported signing code, with the exceptions in section 13.</p>
-<p>Companion documents: <code>safety-rule.md</code> (draft 4), <code>messages.md</code>, <code>terms.md</code> and <code>journal.md</code> (draft 2, brought in line with this draft).</p>
+<p>Companion documents: <code>safety-rule.md</code> (draft 5), <code>messages.md</code> (draft 3), <code>terms.md</code> (draft 3) and <code>journal.md</code> (draft 4), brought in line with this draft; <code>exit.md</code> (draft 4).</p>
 <p>Marks used where it matters: <strong>[C]</strong> read in the imported code (file and line); <strong>[S]</strong> checked in a primary source (the secp256k1-zkp headers at the pinned commit were read for this draft; statements about BIP 327 rely on the passages review 2 fetched and quoted); <strong>[R]</strong> reasoning, not yet checked by a source or a test. Line citations into the import are at the pin <code>e6573950</code> unless they name <code>50f7fa13</code>, the pin of the re-import of 2026-11-16 (<code>core/superscalar/IMPORT.md</code>); passages that re-import changed cite the new pin.</p></div>
+<details id="c5-changes-in-draft-5-2026-12-03-the-signin"><summary>Changes in draft 5 (2026-12-03): the signing checks</summary><div class="body"><p>Not itself reviewed.</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>Change</th>
+<th>Where</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A member with no saved seat key sends no nonce</td>
+<td>2 (BD5)</td>
+</tr>
+<tr>
+<td>The creation tier holds every payout and the distribution transaction under design 2; channel commitments are not its items; the first channel exchange inside the round</td>
+<td>5, 6 step 8, 14.2</td>
+</tr>
+<tr>
+<td>Watches on input 0 of the lobby's funding transactions; H11's common input 0</td>
+<td>6 step 9, 11, 12.1</td>
+</tr>
+<tr>
+<td>Reviews of #138: the state Funded, not live; a closed seat's creation is never Live; "in progress" for one round per output</td>
+<td>7</td>
+</tr>
+</tbody>
+</table></div></div></details>
 <details id="c5-changes-2026-11-17-bd-a-one-way-binding-"><summary>Changes, 2026-11-17: BD, a one-way binding sent at Ready</summary><div class="body"><p><strong>Naming.</strong> BD is the binding decision of 2026-11-17, and BD1 to BD6 are its rules. The binding check called them K1 and K1-1 to K1-6; they were renamed so as not to clash with K1 of <code>docs/DECISIONS-WITHOUT-OWNER.md</code> (the chain lag limits) or with the journal's vectors J1 to J6.</p>
 <p><strong>Not itself reviewed.</strong> Owner decision of 2026-11-17 on the check <code>docs/notes/k1-join-binding-check.md</code> (option c with its five additions). It reverses one part of review 2's N17, the factory key's half of the binding; N17's other changes (a contribution key per lobby, duplicates refused) stand. The round identifier is unchanged.</p>
 <div class="tw"><table>
@@ -2623,7 +2866,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <li><strong>Which key before the lobby is known</strong> (review 3, F12). The member opens a connection with a BOLT 8 key before it may know the lobby (a <code>hello</code> with scope zero lists lobbies). Rule: for every new connection that is not for a lobby it already has a seat in, the member allocates a <strong>fresh key index</strong> (saved in <code>key_index</code>, with the guard of <code>safety-rule.md</code> R6, before the handshake), and uses that key as BOLT 8 key; if it joins a lobby on that connection, that key becomes the lobby's contribution key, bound to the lobby by the saved <code>join</code>. Its factory key is the key at the next index, derived at the seat's first <code>ready</code> and bound there (BD). A connection for a lobby with a seat reuses the seat's key. An index allocated and never used for a join is simply skipped; nothing ever reuses it.</li>
 <li><strong>Binding, one way</strong> (BD, 2026-11-17, replacing draft 4's "both ways"; <code>docs/notes/k1-join-binding-check.md</code>). The contribution key signs <code>TH("gazpacho/bind", lobby || factory key || contribution key)</code>. The member sends that signature and the factory key in the seat's <strong>first <code>ready</code></strong>, not in <code>join</code> (<code>messages.md</code> 6.4). The factory key signs no binding. Every participant's binding signature travels to every signer in <code>round_propose</code>, so anyone can check that each contribution key vouches for its factory key. The host keeps one (contribution key, factory key) pair per seat for the lobby's whole life and refuses any key that another seat, past or present, used (<code>messages.md</code> 6.4, rule BD1). The member checks that its own pair is in the list exactly once (<code>safety-rule.md</code> C7).</li>
 <li><strong>When the factory key is derived</strong> (BD). Never at <code>join</code>. At the seat's first <code>ready</code> the member derives the factory public key at the seat's key index plus one, under the restore epoch saved with the seat, and saves it before sending (<code>messages.md</code> 6.4, BD2 and BD3). If the saved epoch is not the current one, the seat is stale and no <code>ready</code> is sent. The factory <strong>secret</strong> is derived only to sign the group-signature items of a round and is wiped after them.</li>
-<li><strong>BD5. Compare again at signing.</strong> Before it generates any nonce for a round, the member MUST derive its factory key again (under the seat's epoch and index), and MUST compare the public key with the one saved at the first <code>ready</code> (<code>journal.md</code> record <code>seat_key</code>) and with its entry in the proposal. On any difference it MUST NOT send a nonce (the same comparison at a later <code>ready</code> is BD5a, <code>messages.md</code> 6.4). It sends <code>round_abort</code> with reason 12 and keeps the seat's factory key unchanged. A difference means the seed in use is not the one that made the seat, for example a mistyped passphrase. Signing with it would release partial signatures that cannot verify, for which the member would be blamed.</li>
+<li><strong>BD5. Compare again at signing.</strong> Before it generates any nonce for a round, the member MUST derive its factory key again (under the seat's epoch and index), and MUST compare the public key with the one saved at the first <code>ready</code> (<code>journal.md</code> record <code>seat_key</code>) and with its entry in the proposal. On any difference it MUST NOT send a nonce (the same comparison at a later <code>ready</code> is BD5a, <code>messages.md</code> 6.4). It sends <code>round_abort</code> with reason 12 and keeps the seat's factory key unchanged. A difference means the seed in use is not the one that made the seat, for example a mistyped passphrase. Signing with it would release partial signatures that cannot verify, for which the member would be blamed. A member with no saved seat key sends no nonce (fail closed).</li>
 <li>The <strong>host's long-term key</strong> signs terms, proposals and results, and serves as the host's contribution key for its own nonces.</li>
 <li>Every signed protocol message is a tagged hash with a tag specific to this protocol, so it can never equal the digest of a transaction.</li>
 <li>A participant list with any key twice is refused.</li>
@@ -2854,7 +3097,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <tbody>
 <tr>
 <td><strong>Creation</strong></td>
-<td>One tier: the tree transactions, and the distribution transaction if the owner decides it is signed. Nothing is at stake until funding is buried, and the host funds last. Whether the first channel states belong here is not specified yet (section 14.2). Slice 1 signs no distribution transaction (<strong>proposed, owner to confirm</strong>)</td>
+<td>One tier: the tree transactions and, under design 2, every payout and the distribution transaction (<code>exit.md</code> 3.3). The host releases its results only after the channel engine reports commitment 0 stored for every channel (section 14.2). Nothing is at stake until funding is buried, and the host funds last. Channel commitments are not items of this tier (section 14.2). Slice 1 signs no distribution transaction (<strong>proposed, owner to confirm</strong>)</td>
 </tr>
 <tr>
 <td><strong>Cooperative close</strong></td>
@@ -2882,8 +3125,8 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <li><strong>Verify and sign.</strong> Each member checks every nonce's signature, confirms its own nonces are present and unchanged, runs the safe-to-sign checks again, then saves in one atomic write the exposure record (<code>safety-rule.md</code> C7) and the <code>round_partial_sigs</code> bytes, and only then sends them. After a reconnect while the result is missing, the member resends these saved bytes after <code>hello</code>, before <code>round_status_request</code> (rule S3; review 3, F26), so a host still collecting partial signatures gets them.</li>
 <li><strong>Verify.</strong> The host verifies each partial signature as it arrives.</li>
 <li><strong>Result.</strong> The host combines, verifies each final signature from the transaction's bytes, saves the result, and sends <code>round_tier_result</code>.</li>
-<li><strong>Accept.</strong> Each member verifies the final signatures and saves them. The next tier begins, or <code>round_complete</code> ends the round. A member waits for the result at most the terms' step timeout after sending its partial signatures; then it is Unfinished (section 7).</li>
-<li><strong>Acknowledge (creation).</strong> Each member verifies and stores <code>round_complete</code>, then sends <code>round_ack</code>. The host funds only when it holds every chosen member's ack (<code>safety-rule.md</code> H1). Each member then watches the funding txid to the burial depth and every input outpoint of the funding transaction (section 12.1), until its funding deadline.</li>
+<li><strong>Accept.</strong> Each member verifies the final signatures and saves them. The next tier begins, or <code>round_complete</code> ends the round. A member waits for the result at most the terms' step timeout after sending its partial signatures; then it is Unfinished (section 7). When the tier creates channel outputs, the first channel exchange happens between steps 6 and 7 (<code>safety-rule.md</code> 4.3): the member waits at most the step timeout after sending its partial signatures for the exchange to start, and at most the step timeout after its own commitment 0 is stored for the result; either expiry makes it Unfinished, and a late result is still accepted. An Unfinished member still takes part in the opening exchange for the channel of its accepted proposal until its unfinished deadline (section 7): a late exchange, like a late result, is accepted. (The host starts the exchange only after the slowest member's partial signatures, so a fast member's wait can end first; if it then refused to co-sign commitment 0, H9 would abort the opening for everyone.)</li>
+<li><strong>Acknowledge (creation).</strong> Each member verifies and stores <code>round_complete</code>, then sends <code>round_ack</code>. The ack is never refused for want of a place to follow the factory: that place is checked when the proposal is taken and again before the first partial signature (<code>safety-rule.md</code> C7's watch budget, reason 129), and at the ack the member drops an Abandoned factory of a lobby none of whose creations is in progress, leaving that lobby and telling the person (<code>watch_dropped</code>), if it needs the place. The host funds only when it holds every chosen member's ack (<code>safety-rule.md</code> H1). Each member then watches the funding txid to the burial depth until its funding deadline, and input 0 of the funding transaction, common to every attempt of the lobby, with its spender, until the lobby is resolved or it stops following it under <code>safety-rule.md</code> C7's watch budget (section 12.1; C4(d)).</li>
 </ol></div></details>
 <details id="c5-7-states"><summary>7. States</summary><div class="body"><p>State is kept <strong>per round and per tier</strong>. One tier's failure after an earlier tier released partial signatures does not erase what that earlier tier exposed.</p>
 <p><strong>Member</strong></p>
@@ -2924,7 +3167,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <tr>
 <td>Awaiting funding (creation)</td>
 <td>Ack sent</td>
-<td>Funding buried → Live. Funding deadline → Abandoned. A funding input spent elsewhere and buried → Dead</td>
+<td>Funding buried → Live (<code>safety-rule.md</code> C11: the whole tree and payouts held, the seat still open), else Funded, not live. Funding deadline → Abandoned. A funding input spent elsewhere and buried → Dead. The host's <code>round_abort</code> (it gave the attempt up: section 10) changes none of these: it is saved with the round, and the member's lobby takes the next check (<code>messages.md</code> 7.9)</td>
 </tr>
 <tr>
 <td>Live</td>
@@ -2943,8 +3186,13 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </tr>
 <tr>
 <td>Abandoned (creation)</td>
-<td>Funded too late or not at all, or the result never came</td>
-<td>Records kept; no longer blocks the member (C10). Funding buried later → Live, only if the member holds the whole signed tree and the C5 and C8 time checks pass again at that moment. A funding input spent elsewhere and buried → Dead</td>
+<td>Funded too late or not at all, or the result never came, or (this wallet) the seat's epoch was replaced by a restore while the round was unresolved and running (<code>messages.md</code> 6.4 BD2; <code>round_ended</code> reason 12)</td>
+<td>Records kept; no longer blocks the member (C10). Funding buried later → Live, only if the seat is still open, the member holds the whole signed tree and the C5 and C8 time checks pass again at that moment; otherwise Funded, not live. A funding input spent elsewhere and buried → Dead</td>
+</tr>
+<tr>
+<td>Funded, not live (creation)</td>
+<td>Its own funding is buried, but it is not live for this member (<code>safety-rule.md</code> section 2)</td>
+<td>Terminal. Nothing is ever credited in it; it counts as Dead for the watch budget and C10; the person is told (<code>funded_not_live</code>). <code>journal.md</code> record <code>round_ended</code>, outcome funded-not-live</td>
 </tr>
 <tr>
 <td>Dead</td>
@@ -2953,11 +3201,11 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </tr>
 </tbody>
 </table></div>
-<p><strong>Names.</strong> "Abandoned" always means a deadline passed (funding or unfinished); "Dead" always means a funding input was spent by another buried transaction. No other document uses either word for the other case (review 3, F6).</p>
-<p><strong>Aborted is reachable only while the member has sent no partial signature in the round.</strong> After that, every failure leads to Unfinished, with the exposure recorded, because the host may hold signatures it can complete. A <code>round_abort</code> from the host to a member in Signed or Unfinished is recorded and changes nothing.</p>
+<p><strong>Names.</strong> "Abandoned" means one of three things: a funding deadline passed, an unfinished deadline passed, or the member's seat for the round's lobby belonged to a restore epoch that a restore from the words has replaced (BD2), so that nothing of the round can be signed or sent again; only an Active or Unfinished round is abandoned for that third cause, never a Complete one (its ack is out and the funding deadline still watches it). "Dead" always means a funding input was spent by another buried transaction; "Funded, not live" always means the round's own funding is buried but the member may not use it. No other document uses any of these words for another's case (review 3, F6).</p>
+<p><strong>Aborted is reachable only while the member has sent no partial signature in the round.</strong> After that, every failure leads to Unfinished, with the exposure recorded, because the host may hold signatures it can complete. A <code>round_abort</code> signed by the host, on the round's link, to a member in Signed, or to one that holds the last tier's result and has not yet had <code>round_complete</code>, makes the round Unfinished at once, as the table says and as the step timeout would later. It is never Aborted, no abort is sent back, and the lobby hears Retry once. This Unfinished is not saved, as the step timeout's is not: after a restart the round is Signed again and asks the host, whose saved answer for a failed attempt is its <code>round_abort</code> (H12); otherwise the step timeout makes it Unfinished. To a member in Unfinished, or in any later state, a <code>round_abort</code> changes nothing, apart from the acked case of <code>messages.md</code> 7.9. One not signed by the host, or on another link, changes nothing.</p>
 <p><strong>A restart.</strong> Secret nonces are gone. For every item whose nonce was sent and whose partial signature was not, the member sends <code>round_abort</code> for those items when asked again (S2). The round becomes Aborted if no partial signature was ever sent, else Unfinished. Saved partial-signature bytes are resent when asked.</p>
 <p><strong>Host:</strong> collecting nonces → collecting partial signatures → tier result → next tier → complete → collecting acks → funded; or failed, with a list of who did not answer or sent something invalid. A host that restarts mid-attempt starts a new attempt (<code>safety-rule.md</code> H13), on a new funding outpoint if any partial signature had been released (H11).</p>
-<p>A party takes part in at most one unresolved round touching any given output. The host runs rounds one at a time per subtree.</p></div></details>
+<p>A party takes part in at most one round in progress (<code>safety-rule.md</code> section 2) touching any given output. The host runs rounds one at a time per subtree.</p></div></details>
 <details id="c5-8-one-time-secrets"><summary>8. One-time secrets</summary><div class="body"><p>BIP 327 says a secret nonce must never be used to sign twice, since two signatures can reveal the signer's key, and that nonces must not be derived deterministically from the session's parameters [S].</p>
 <p><strong>How a secret nonce is made.</strong> The engine has its own nonce function. It calls <code>secp256k1_musig_nonce_gen</code> of the pinned secp256k1-zkp directly [S: <code>include/secp256k1_musig.h</code> at commit <code>6152622</code>] with:</p>
 <div class="tw"><table>
@@ -3098,7 +3346,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <details id="c5-11-time-attempts-and-size"><summary>11. Time, attempts and size</summary><div class="body"><ul>
 <li><strong>A time budget, not a count.</strong> With many signers, a fixed number of attempts does not converge: if each of 512 members fails an attempt one time in a hundred, about one attempt in 170 succeeds. The host sets a total time for the round (the terms' signing budget); attempts repeat within it, each preceded by a ready check a few seconds earlier, each without those who failed the last.</li>
 <li><strong>Frozen values across attempts.</strong> Every attempt within one round's time budget uses the same frozen terms (owner decision 1; <code>safety-rule.md</code> C8a). Only the participant set, the funding outpoint and the host's random value may change between attempts.</li>
-<li><strong>A new funding outpoint after any release.</strong> An attempt that follows one in which any partial signature was released uses a new funding transaction, which spends at least one input of the previous one (<code>safety-rule.md</code> H11). Members refuse a different tree on an outpoint they hold an exposure record for (C7), and they are right to: the members who dropped out are part of the adversary, so the earlier tree may be complete in the host's hands. An attempt that failed in the nonce step may reuse the outpoint: no exposure record exists yet.</li>
+<li><strong>A new funding outpoint after any release.</strong> An attempt that follows one in which any partial signature was released uses a new funding transaction whose input 0 is the previous one's input 0 (<code>safety-rule.md</code> H11). Members refuse a different tree on an outpoint they hold an exposure record for (C7), and they are right to: the members who dropped out are part of the adversary, so the earlier tree may be complete in the host's hands. An attempt that failed in the nonce step may reuse the outpoint: no exposure record exists yet.</li>
 <li><strong>Nonces at the ready check</strong> would leave one exchange that everyone must complete in place of two. As written it is <strong>incompatible with this specification</strong>: at the ready check there is no proposal, hence no round identifier and no item digests, so the nonces cannot be bound to a round, rule S1 has nothing to save, and the library's misuse-resistance inputs are unavailable. BIP 327 allows early nonces with more care and says they are not compatible with the defence-in-depth inputs [S]. It would need its own pre-round identifier fixed by the ready check, with its own refusal record. It stays off.</li>
 <li><strong>Deadlines run on each party's own clock.</strong> Someone who can delay messages can push chosen members out of an attempt. That costs them a seat, not money.</li>
 <li><strong>Size at 512 members</strong> (shape 15, 15, pseudo-Spilman leaves): a member signs roughly 17 to 20 items and uploads a few kilobytes; it downloads on the order of 130 kilobytes per attempt; the host sends on the order of 70 megabytes per attempt and makes about ten thousand verifications. These are estimates. Until the import's defects in section 12 are fixed, a factory is limited to about 128 members.</li>
@@ -3210,7 +3458,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </tr>
 <tr>
 <td><strong>Watch an outpoint</strong>: report when a given outpoint is spent, with the spending txid and its confirmations</td>
-<td>C4(d) and Dead: the member watches each input of the funding transaction, whose scripts it does not know (the funding transaction is sent without its previous outputs)</td>
+<td>C4(d) and Dead: the member watches input 0 of the lobby's funding transactions, the same outpoint in every attempt (<code>safety-rule.md</code> H11), and optionally input 1; it does not know their scripts (the funding transaction is sent without its previous outputs)</td>
 <td><code>GZ_ACTION_WATCH_OUTPOINT</code>, answered by <code>GZ_CHAIN_OUTPOINT_SPENT</code>, 0 confirmations meaning not final (<code>action.h</code>). The Esplora-style chain view can answer both (<code>docs/CHAIN-SERVERS.md</code>)</td>
 </tr>
 <tr>
@@ -3296,7 +3544,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <h4>14.1 The leaf change (to be specified with 1.1.0 sales)</h4>
 <p>Draft 2's tier "Leaf change" (channel states on the new output, then the new leaf transaction) is withdrawn. It described the imported K = 1 leaf advance, which only moves the channel and makes it smaller by the fee [C: <code>src/factory.c:2769-2782</code>]. Owner decision 5 instead has every 1.1.0 sale spend only the spare liquidity into a new channel and the remaining stock, with existing channels never moving. The tiers for that operation, and its own hazards (the second-spend guard on the shared stock; the stale-chain penalty firing on honest exits), are to be specified with sales. <code>safety-rule.md</code> section 4.2 lists the requirements.</p>
 <h4>14.2 Channel commitments inside rounds (to be specified with the channel engine, before Slice 2)</h4>
-<p>Draft 2 put "the first channel states" in the creation tier and "channel states on the new output" in later tiers, and section 8 applied the round's nonce rules to everything the engine signs. That conflicts with the standard taproot channel format, which the project has chosen: the holder of a commitment completes its own signature at broadcast with a verification nonce that must be reproducible weeks later, and the format recommends deriving it from a per-channel shachain (<code>docs/research/channel-groundwork.md</code>, Part 1.1). The requirement: channel commitments are signed by the channel engine under the channel format's own nonce rules, outside sections 3 and 8; the round engine releases a tier that creates a channel output only after the channel engine reports the commitment stored for it; "holds" a commitment means holds the peer's verified partial signature and can complete its own; and one place is chosen for the first channel exchange, the creation round or the standard opening messages after <code>round_complete</code> and before funding.</p>
+<p>Draft 2 put "the first channel states" in the creation tier and "channel states on the new output" in later tiers, and section 8 applied the round's nonce rules to everything the engine signs. That conflicts with the standard taproot channel format, which the project has chosen: the holder of a commitment completes its own signature at broadcast with a verification nonce that must be reproducible weeks later, and the format recommends deriving it from a per-channel shachain (<code>docs/research/channel-groundwork.md</code>, Part 1.1). The requirement: channel commitments are signed by the channel engine under the channel format's own nonce rules, outside sections 3 and 8; the round engine releases a tier that creates a channel output only after the channel engine reports the commitment stored for it; "holds" a commitment means holds the peer's verified partial signature and can complete its own; and the first channel exchange takes place inside the creation round, before the host releases the creation tier's results (<code>safety-rule.md</code> 4.3).</p>
 <h4>14.3 The layer-update identifier (to be specified with layer updates)</h4>
 <p>Draft 2's identifier hashes every item's signature digest. In a layer update the first tier would hold every member's new channel states, so member A would need the digests of member B's commitments. A cannot compute them (it lacks B's per-commitment points, HTLCs and balance), and if the host supplied them every member would learn every other member's balance. The requirement: tree items, which everyone can rebuild, are bound into the identifier directly; each member's private items are bound by a per-member digest that only that member and the host check, or are kept out of the round altogether (14.2). No member learns another member's channel state through a round.</p></div></details>
 <details id="c5-15-slice-1-profile"><summary>15. Slice 1 profile</summary><div class="body"><p>Slice 1 (<code>docs/SLICES.md</code>) runs one purpose, <strong>creation</strong>, in a <strong>"creation, tree only"</strong> profile, as review 2, section 5, recommends.</p>
@@ -3987,6 +4235,16 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <p><strong>Not in slice 1:</strong> payments, liquidity changes, rotation, exits, the host's Lightning node, Nostr listings (the member is given the host's address directly), invitations, profiles beyond Standard.</p>
 <p><strong>Through the interface</strong> (owner decision 11, 2026-11-12, <code>ux/decisions.md</code>): Slice 1 ships with the local web interface in place, and every Slice 1 action is done through it: creating or restoring a wallet, the backup check of the 24 words, conditions, finding and joining a lobby, hosting a lobby, the signing moment and refusals, and the live factory. The command line is for start-up and diagnostics. The calls are in <code>spec/local-api.md</code>, section 2.1.</p>
 <p><strong>Done when:</strong> one host and at least three members on separate processes form a factory on signet from a clean start, twice in a row, by following the walkthrough <strong>in the interface</strong>; the automated run does the same through the same local API; and a member whose conditions are not met is seen to refuse, on the screen.</p></div></details>
+<details id="c10-right-after-slice-1-the-idle-lock-owner-"><summary>Right after Slice 1: the idle lock (owner, 2026-11-26)</summary><div class="body"><p>The owner: "right after, get it on the roadmap for the next slice". It goes in the slice that follows Slice 1, which is Slice 1.5 if the plan in PR #99 is adopted, and Slice 2 otherwise.</p>
+<p><strong>What you see:</strong> a setting, "Lock after N minutes without use". When the time passes with no request from the person, the wallet locks itself. That lock is the one the person can choose by hand (#54): keys are wiped from memory, the sign-in page comes back, and the locked wallet does what a locked wallet does (<code>spec/local-api.md</code> 4.7).</p>
+<p><strong>Still to specify</strong> (in <code>spec/local-api.md</code> and <code>spec/storage-encryption.md</code>, before it is built): the default N, and whether "never" is offered; what counts as use (a request from the interface counts; the engines' own background work does not); what happens if the time runs out during a signing round whose partial signatures are out. Since #81, leaving is refused then, so the lock should probably wait for the round to end. The specification pass decides.</p>
+<p><strong>Done when:</strong> a wallet left alone for N minutes is locked, with its key material wiped, as the lock's own test shows for the manual lock; a request just before the limit resets the timer; and the setting survives a restart.</p>
+<h4>Key exposure, next steps (owner, 2026-11-26)</h4>
+<p>The idle lock shortens how long keys sit in memory. These follow it, in order:</p>
+<ol>
+<li><strong>Keys for one lobby only, before Slice 2.</strong> An unlock opens the keys of the lobby that needs them, not the whole wallet's.</li>
+<li><strong>A separate signer, before 1.0.0.</strong> Signing keys live in their own process, and the program never holds them. The signer boundary check (<code>tools/check-signer-boundary.sh</code>) already keeps secret-key symbols inside <code>signer/</code>.</li>
+</ol></div></details>
 <details id="c10-slice-2-a-payment"><summary>Slice 2: a payment</summary><div class="body"><p><strong>What you see:</strong> one member pays another through the host, and both balances change on the screen.</p>
 <p>Needs the channel engine on Lightning's standard taproot format and the payment engine (M2).</p>
 <p><strong>Done when:</strong> payments in both directions succeed, a payment with too little time before its deadline is refused, and killing either program in the middle of a payment loses nothing after restart.</p></div></details>
@@ -3995,6 +4253,102 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <p><strong>Done when:</strong> the exit completes with the host gone, the amount equals what the member was owed, and the screen showed the dates correctly beforehand.</p></div></details>
 <details id="c10-later-slices"><summary>Later slices</summary><div class="body"><p>Rotation into the next factory (M4); paying and being paid across the wider Lightning network through the host's node; finding hosts through discovery (<code>spec/discovery.md</code>). Liquidity changes and timed levels are 1.1.0 (owner decision 9).</p>
 <p><strong>Many factories and rolling forward</strong> (1.1.0, <code>MULTI-FACTORY.md</code>): one member in three factories with two hosts moves its balance from an ending factory into a live one over Lightning, by a standing rule and without anyone acting, and the app settles to chain by its own deadline when no lobby is available.</p></div></details>
+<details id="c10-a-stuck-funding-owner-2026-11-26"><summary>A stuck funding (owner, 2026-11-26)</summary><div class="body"><p>The funding's txid is fixed before anything is signed, because the whole tree is signed against it. A replacement by fee therefore kills the factory (H16), so a funding that waits can only be helped by a child transaction (CPFP). The funding stays version 2.</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>Piece</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Coin selection</td>
+<td>Prefers a plan that leaves a change output, adding a small coin if needed</td>
+</tr>
+<tr>
+<td>Speed-up output</td>
+<td>When no change is possible, the funding preview says so plainly and offers a <strong>host-keyed speed-up anchor</strong>: a small P2TR output to a host key, which only the host can spend, so that nobody can pin it. It is not a keyless P2A: A keyless P2A on a version-2 funding would let anyone pin it with a large, low-fee child, griefing the host's bump and its deadline spend-back (review B of #108, M-1). A TRUC (version 3) funding with a P2A is the alternative, to consider before mainnet. <strong>A host setting only</strong>, "Speed-up output on fundings": <strong>Auto</strong> (the default: on when the chosen rate is near the relay floor, 0.1 to 1 sat/vB, off otherwise), <strong>Always</strong> or <strong>Never</strong>. It is not in the lobby terms and is not sent to members, and members cannot object to it: how the host funds is the host's business. <strong>Never</strong> is fully allowed: a funding with no change and no anchor is a valid choice</td>
+</tr>
+<tr>
+<td>Warning (host)</td>
+<td>When the funding has no speed-up handle (no change, no anchor) and its rate is within a margin (for example 2×) of the higher of the static relay floor and the current mempool minimum fee (the higher of the two chain servers' answers), the preview says: "This funding can't be sped up if it gets stuck. If it doesn't confirm within M blocks, the lobby ends and the members are released. The coins stay yours." It never blocks; the host can go ahead</td>
+</tr>
+<tr>
+<td>Chain port</td>
+<td>A "current minimum fee" read, from Esplora's fee estimates and mempool information on each server, taking the higher answer. Part of this feature</td>
+</tr>
+<tr>
+<td>"Speed up" (host)</td>
+<td>On a funding that is waiting, a button with a preview of the child: what it spends (the change or the speed-up output), its fee and the package rate. It never replaces the funding</td>
+</tr>
+<tr>
+<td>Status (host and members)</td>
+<td>"Funding not confirmed: waited N blocks; the lobby ends in M blocks if it doesn't confirm", where M counts to the funding deadline (the tip at the acknowledgement plus 36). Amber once the wait is longer than normal; red when M is small (for example 6 or fewer)</td>
+</tr>
+<tr>
+<td>Status (members)</td>
+<td>"The host's funding is waiting; you are released automatically in M blocks." No button. For later: members could bump through a keyless anchor</td>
+</tr>
+<tr>
+<td>Version 3</td>
+<td>Reconsidered before mainnet. A TRUC funding with a P2A is the alternative to the host-keyed anchor; otherwise it would only add zero-fee fundings, which are not needed</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>Members' safety is unaffected by the funding's shape.</strong> Their checks read only the funding output the tree spends, plus the inputs they watch (<code>spec/safety-rule.md</code> C1). An extra change or anchor output never changes their verdict. The countdown is shown to them because it is about their seat.</p>
+<p><strong>Host-side code to change before this is built.</strong> Today two host-side checks would refuse a funding with a speed-up anchor, or one with no change:
+- the funding engine's plan check, which requires exactly two outputs, the factory's and a P2TR change at output 1 (<code>core/funding/funding.c</code>, <code>plan_ok</code>);
+- the signer's adopt check, which requires every other output to be change (<code>docs/notes/signer.md</code>, <code>gz_sg_fund_adopt</code> step 3).</p>
+<p>The wallet's funding builder can already require change (<code>require_change</code>). It has no speed-up output yet.</p>
+<p>Tested in the Slice 1.5 plan's S7 (PR #99), on regtest at 0.1 and 1 sat/vB floors.</p></div></details>
+<details id="c10-chain-sources-owner-2026-11-26"><summary>Chain sources (owner, 2026-11-26)</summary><div class="body"><p>The owner: "we need all the options covered". Today's comparison of two Esplora operators stays. These are added in this order:</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>#</th>
+<th>Source</th>
+<th>When</th>
+<th>Trust</th>
+<th>Privacy</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>—</td>
+<td><strong>Two Esplora operators, compared</strong> (today)</td>
+<td>Slice 1</td>
+<td>Either server can hide or delay something. Headers are checked, and only what both operators agree on counts (<code>THREAT-MODEL.md</code> 2.4)</td>
+<td>Each operator sees every script and txid asked about, and the address the query came from unless it goes over Tor</td>
+</tr>
+<tr>
+<td>1</td>
+<td><strong>Electrum-protocol servers</strong> (Fulcrum, ElectrumX, electrs)</td>
+<td>M5</td>
+<td>The same as Esplora: a server can hide or withhold, and headers can be checked. Two operators are compared, or the person runs their own server on their own node</td>
+<td>A public server sees every script hash subscribed and the address the query came from. A server of one's own on one's own node shows nothing to anyone</td>
+</tr>
+<tr>
+<td>2</td>
+<td><strong>The person's own Bitcoin node over RPC</strong>, pruned nodes included</td>
+<td>M5</td>
+<td>The node validates everything itself, so there is nothing to trust beyond it</td>
+<td>Nothing about the wallet leaves the machine; broadcasts go out through the node's peers. <strong>Pruned:</strong> blocks below the prune height are gone, so a restore that must find history older than that needs another source (the node can still list current coins, but not their history)</td>
+</tr>
+<tr>
+<td>3</td>
+<td><strong>Compact block filters</strong> (BIP 157/158) as the <strong>default private light mode</strong></td>
+<td>Before mainnet</td>
+<td>The wallet fetches filters from several peers and compares their filter headers, so a peer that lies is caught when the others disagree. Blocks are checked against their headers and proof of work</td>
+<td>Peers learn which blocks the wallet downloads, not which scripts it watches, and no server sees its addresses. Cost: the filters since the wallet's birthday, plus every block that matches. There is no mempool view, so the two-Esplora comparison stays for unconfirmed spends and package broadcast</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>The single-server scan gap.</strong> The host wallet's scan asks one server, and believes it when that server answers "never used" and also hides the coins (<code>THREAT-MODEL.md</code> 2.4, the "Reuse" row, added on <code>integration-slice1</code> by #97). Each source above closes it differently:
+- Electrum-protocol servers close it when the scan goes through the comparing backend over two operators, which is the same fix the Esplora path needs before mainnet.
+- One's own node closes it completely.
+- Compact filters close it because the wallet matches every block's filter itself.</p>
+<p>This decision moves compact block filters from "later" (owner decision 16g) to "before mainnet".</p></div></details>
 <details id="c10-where-slices-run"><summary>Where slices run</summary><div class="body"><p>On the project's build server at first, with the screen viewed through a secure tunnel. Running natively on Windows is tracked separately and follows slice 1.</p></div></details>
 <details id="c10-what-slices-do-not-replace"><summary>What slices do not replace</summary><div class="body"><p>The simulator remains the main safety net. A slice on signet shows the path works once, slowly, with honest parties. Dropped messages, crashes at every save point and cheating are tested in the simulator, and the controlled-chain scenarios wait for a node of our own.</p></div></details>
 </section>
@@ -4632,6 +4986,11 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>Not addressed</td>
 </tr>
 <tr>
+<td><strong>Reuse</strong>: tell a restored host its change addresses were never used, so it pays to them again</td>
+<td>The wide read checks each history of "never used" against the unspent outputs, and a receive address's outputs against its history (<code>spec/storage-encryption.md</code> 10.4)</td>
+<td>The host wallet's scan asks one server (the first configured): a server that answers zero history and hides the unspent outputs too is believed. <strong>Before mainnet:</strong> the scan over every configured server through the comparing backend, which already compares history counts</td>
+</tr>
+<tr>
 <td><strong>Observe</strong>: link every member's IP address, and the host's, to one factory</td>
 <td>Slice 1: the User-Agent no longer names Gazpacho (it does not disguise the client: TLS fingerprint and access pattern still show it); no proxy is taken from the environment, and an optional <code>socks5h://</code> proxy (Tor) can be set (<code>ports/chain</code>, <code>gz-chain --proxy</code>); a member must not ask about the funding txid before it can have been broadcast (<code>docs/notes/chain-port.md</code> section 9)</td>
 <td>Each member polls the same funding txid and tree outputs from its own address, and every query goes to every configured operator, so each operator can group a factory's members and host by address, add each member's wallet scripts, and see the host as the first broadcaster. Not defended without Tor or the user's own server. 1.0.0 plan in 2.8</td>
@@ -4710,6 +5069,8 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <li>Two devices running one key.</li>
 <li>Copies of a running program.</li>
 <li>A whole data folder put back from an older copy, together with the key store (storage 6.4).</li>
+<li>An older copy of <code>change.gzm</code> put back alone, which rolls the host's change mark back without notice (storage 10.4).</li>
+<li>One chain server, the host wallet's, believed about which change addresses were used after a restore (2.4), until the scan uses the comparing backend; needed before mainnet.</li>
 <li>Offline guessing of a weak wallet passphrase from a stolen or copied file (storage 3.3).</li>
 <li>Theft of unlocked keys.</li>
 <li>Relay rules that obstruct pre-signed transactions.</li>
@@ -6441,7 +6802,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </tr>
 <tr>
 <td>K11</td>
-<td><strong>The host's tree-rate bound ⌊175,000 / V_occ⌋ sat/kvB</strong> (1,047 in T1): the host MUST NOT choose a higher rate, and the member refuses one. <strong>Pending owner.</strong> Reason: above it the free pin by the next pre-signed level cannot be evicted by the member's anchor-only child on Core 28.x and 29.0</td>
+<td><strong>Superseded 2026-12-03 by owner decision 3: nSequence = 1 on every tree transaction and every pre-signed transaction spending a tree output that someone other than the member can complete (<code>spec/safety-rule.md</code> C8 nSequence row); the rate bound is removed.</strong> Was: <strong>the host's tree-rate bound ⌊175,000 / V_occ⌋ sat/kvB</strong> (1,047 in T1): the host MUST NOT choose a higher rate, and the member refuses one. Reason: above it the free pin by the next pre-signed level cannot be evicted by the member's anchor-only child on Core 28.x and 29.0</td>
 <td><code>spec/exit.md</code> 5.9 and open point 26; <code>spec/safety-rule.md</code> C8; audit item 2c (<code>reviews/deviation-audit-2026-11-18.md</code>)</td>
 <td>Which tree rates a host may offer</td>
 <td>No bound, a different bound, or Core 29.1's ⌊233,000 / V_occ⌋. Or <code>nSequence</code> = 1 on every tree-transaction and payout input, which removes the free pin at any rate (upstream change; <code>relitigate-chain.md</code> Q5b). Keep the cap until it lands</td>
@@ -6501,6 +6862,20 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td><code>spec/local-api.md</code> 14.3 (<code>PUT /api/v1/signing</code>) and 24.2 item 46; PR #55 <code>core/node/api.c</code> (<code>cmd_signing</code>); PR #52 <code>core/node/lobbyslot.c</code> (<code>GZ_CMD_SIGNING_SET</code>)</td>
 <td>How a member's choice of signing mode reaches the core, and when</td>
 <td>Keep #52's immediate switch as the public command (and make it versioned), or keep both with one documented as the API's</td>
+</tr>
+<tr>
+<td>K35</td>
+<td><strong><code>lobby_left_out</code> is an attention item, tier <code>important</code>.</strong> A person whose seat was left out at a start (its keys could not be given) should see it, but it is not urgent</td>
+<td><code>spec/local-api.md</code> 11.4</td>
+<td>The attention list of a wallet restarted locked or without its signer</td>
+<td>It would be <code>heads_up</code> (told once), or not shown</td>
+</tr>
+<tr>
+<td>K36</td>
+<td><strong>How decisions 17a and 17b were placed</strong> (2026-11-26). (a) "The next slice" after Slice 1 is read as Slice 1.5 if PR #99's plan is adopted, Slice 2 otherwise. (b) The idle lock's default N, whether "never" is offered, what counts as use, and what happens when the time runs out during a signing round are left to the specification pass. None is chosen here. (c) Compact block filters are placed in the 1.0.0 release row (1.0.0 is the first release meant for mainnet), and Electrum-protocol servers and the person's own node in M5.</td>
+<td><code>PLAN.md</code> (Decisions in force, Milestones, Releases, Work list); <code>SLICES.md</code></td>
+<td>Which slice carries the idle lock; which release carries compact filters</td>
+<td>Say which slice, or which release, instead</td>
 </tr>
 </tbody>
 </table></div></div></details>
@@ -9044,7 +9419,7 @@ docs/      plan, assessment, user guides
 {
  "about": "Not displayed. Sources and conventions for readers working from this file alone. The full text of every document is in the page itself, inside the collapsed sections.",
  "repository": "https://github.com/gazpacho-wallet/gazpacho",
- "built": "2026-11-25",
+ "built": "2026-12-06",
  "wording": "Say host (the papers say LSP) and member (client). Never say staking; say hosting, providing liquidity, fees.",
  "authoritative": "The Markdown files in the repository. This page is generated from them by tools/build-handbook.py.",
  "chapters": [

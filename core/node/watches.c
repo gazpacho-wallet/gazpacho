@@ -1,10 +1,14 @@
 /* The watch registry (composite-node.md section 7.2).
  *
  * For each (WATCH_TX, txid) or (WATCH_OUTPOINT, outpoint): the engines that
- * asked and the largest depth asked. The first request issues the action; a
- * later request with a larger depth issues it again with that depth; other
- * repeats issue nothing. Reports go to every engine in the set, and each
- * ignores what it no longer needs. Memory only: every engine sets its watches
+ * asked and the largest depth asked. Every request issues the action, at the
+ * largest depth asked so far (never lower: setting a watch again replaces its
+ * depth, action.h). A repeat is a real re-ask (review of #104, N1 and L-4): the
+ * chain view answers it again, with its WATCH_SYNCED, so an engine that sets
+ * a watch again, or asks for one another engine holds, gets an answer of its
+ * own. Reports go to every engine in the set, and each ignores what it no
+ * longer needs (an engine that did not ask again sees one more SYNCED, which
+ * every engine accepts). Memory only: every engine sets its watches
  * again at start (node.h rule 4).
  *
  * BUDGETS. An engine cannot see how full the registry is, so it is never
@@ -17,6 +21,26 @@
  * program goes on reporting it; the report then reaches nobody. */
 #include "internal.h"
 #include <string.h>
+
+static void set_depth(gz_action_t *a, uint32_t depth)
+{
+    if (a->kind == GZ_ACTION_WATCH_TX) a->u.watch_tx.depth = depth;
+    else a->u.watch_outpoint.depth = depth;
+}
+
+/* A new generation on the request, noted as the engine's latest (L9). */
+static void stamp(gz_node_t *c, gz_action_t *a, watch_t *w, int eng)
+{
+    /* A wrap past 2^32 - 1 (not reachable in one incarnation's life: the
+     * counter is memory only and starts again at each start) fails safe:
+     * after it, a newer request has a smaller number, so an answer to it is
+     * withheld from engines that asked before the wrap until they ask again;
+     * nothing is given to an engine that did not ask for it. */
+    if (++c->watch_gen == 0) c->watch_gen = 1;   /* 0 means "not given" */
+    if (a->kind == GZ_ACTION_WATCH_TX) a->u.watch_tx.gen = c->watch_gen;
+    else a->u.watch_outpoint.gen = c->watch_gen;
+    w->need[eng] = c->watch_gen;
+}
 
 static void key_of_action(const gz_action_t *a, int *is_tx, uint8_t key[36], uint32_t *depth)
 {
@@ -44,6 +68,7 @@ static int find(const gz_node_t *c, int is_tx, const uint8_t key[36])
 static size_t budget(int eng)
 {
     if (eng == ENG_TEST0 || eng == ENG_TEST1) return TE_MAX_WATCHES;
+    if (eng == ENG_FUNDING) return GZ_FUND_MAX_WATCHES;
     if (eng >= ENG_SLOT0 && eng < ENG_N) return TS_MAX_WATCHES;
     return 0;
 }
@@ -56,7 +81,7 @@ static size_t held_by(const gz_node_t *c, int eng)
     return n;
 }
 
-int gz_watch_note(gz_node_t *c, const gz_action_t *a, int eng)
+int gz_watch_note(gz_node_t *c, gz_action_t *a, int eng)
 {
     int is_tx, i;
     uint8_t key[36];
@@ -67,8 +92,9 @@ int gz_watch_note(gz_node_t *c, const gz_action_t *a, int eng)
     if ((i < 0 || !(c->watches[i].mask & (1u << eng))) && held_by(c, eng) >= budget(eng)) return -1;
     if (i >= 0) {
         c->watches[i].mask |= (uint16_t)(1u << eng);
-        if (depth <= c->watches[i].depth) return 0;
-        c->watches[i].depth = depth;
+        if (depth > c->watches[i].depth) c->watches[i].depth = depth;
+        set_depth(a, c->watches[i].depth);   /* never lower than another engine asked */
+        stamp(c, a, &c->watches[i], eng);
         return 1;
     }
     for (i = 0; i < MAX_WATCHES; i++) {
@@ -78,6 +104,8 @@ int gz_watch_note(gz_node_t *c, const gz_action_t *a, int eng)
         memcpy(c->watches[i].key, key, 36);
         c->watches[i].depth = depth;
         c->watches[i].mask = (uint16_t)(1u << eng);
+        memset(c->watches[i].need, 0, sizeof c->watches[i].need);
+        stamp(c, a, &c->watches[i], eng);
         return 1;
     }
     return -1;
@@ -100,6 +128,12 @@ uint16_t gz_watch_mask(const gz_node_t *c, const gz_chain_event_t *ev)
         memcpy(key, ev->is_tx ? ev->txid : ev->outpoint.txid, 32);
         if (!ev->is_tx) gz_put_u32(key + 32, ev->outpoint.vout);
         i = find(c, ev->is_tx ? 1 : 0, key);
+        if (i >= 0 && ev->gen) {   /* only to engines whose latest request it answers (L9) */
+            uint16_t m = 0;
+            for (int e = 0; e < ENG_N; e++)
+                if ((c->watches[i].mask & (1u << e)) && c->watches[i].need[e] <= ev->gen) m |= (uint16_t)(1u << e);
+            return m;
+        }
     } else {
         return 0;
     }

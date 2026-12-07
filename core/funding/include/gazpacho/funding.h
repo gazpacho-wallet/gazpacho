@@ -73,12 +73,45 @@
  * pay, so a member sees both; a funding input past these spent elsewhere
  * leaves the creation Abandoned rather than Dead, which blocks nothing (C10). */
 #define GZ_FUND_WATCH_INPUTS 2u
+/* Exposures a member follows for C4(d) without an ack (gz_fund_member_exposed):
+ * attempts it released partial signatures for that never reached Complete. Past
+ * these, an exposure is not followed: it stays Abandoned, which blocks nothing
+ * (C10); the node counts those waiting. */
+#define GZ_FUND_MAX_EXPOSED   8u
+/* Exposures dropped after a buried spend (reported Dead, or spent by their own
+ * funding), remembered so that the node does not give them again (memory only,
+ * the newest kept; review of #128, M1). Past this many, the oldest is forgotten:
+ * given again it is followed again, and dropped and settled again once its spend
+ * is reported (the watch is new, so the chain view answers it). That costs it a
+ * place for a while, never the others their turn: the node's scan starts after
+ * the exposure it gave last (fundslot.c). */
+#define GZ_FUND_MAX_SETTLED   64u
+/* The lobbies a member dropped under the watch budget (safety-rule.md C7), by lobby: a cache of the journal's
+ * funding_status "dropped" records, which are the record of truth, rebuilt from them at every start (re-reviews of #137,
+ * round 6, ruling 49). Sized to the lobbies a wallet follows at once (24) and a margin. A full cache never stops a drop:
+ * the entry let go is the oldest whose lobby the node no longer needs (nothing of it left in the signing engine to
+ * follow or alert on: gz_fund_member_set_drop_needed), else the oldest, counted (drops_lost). A dropped lobby's
+ * Abandoned attempts are not followed again and its alerts stay ended. */
+#define GZ_FUND_MAX_DROPS    32u
+typedef struct {
+    uint8_t scope[32];
+    uint64_t seq;                      /* newer drops higher */
+} gz_fund_drop_t;
+/* A question the node answers about a lobby, by its scope: 1 or 0. */
+typedef int (*gz_fund_busy_fn)(void *ctx, const uint8_t scope[32]);
+/* What the node adds to the engine's own step in its pass after a start (re-reviews of #137, round 6, B-N3): a factory
+ * given (its first status, its funding watch and input watches, the exposure it replaces let go: its input watches),
+ * and a lobby dropped whole (each factory's status and its funding and input watches given up). */
+#define GZ_FUND_GIVE_ACTIONS (2u + 2u * GZ_FUND_WATCH_INPUTS)
+#define GZ_FUND_DROP_LOBBY_ACTIONS (GZ_FUND_MAX_FACTORIES * (2u + GZ_FUND_WATCH_INPUTS))
 /* THE WATCH BUDGET (composite-node.md 7.2, task T-P45-1): distinct watches
  * the engine holds at once. A host factory holds 2 (the funding txid and its
  * input 0, which also shows the spend-back), a member factory at most
- * 1 + GZ_FUND_WATCH_INPUTS. The engine keeps its own count and gives back a
- * watch it no longer needs with an UNWATCH action (action.h). */
-#define GZ_FUND_MAX_WATCHES  (GZ_FUND_MAX_FACTORIES * (1u + GZ_FUND_WATCH_INPUTS))
+ * 1 + GZ_FUND_WATCH_INPUTS, a followed exposure at most GZ_FUND_WATCH_INPUTS.
+ * The engine keeps its own count and gives back a watch it no longer needs
+ * with an UNWATCH action (action.h). */
+#define GZ_FUND_FACTORY_WATCHES (GZ_FUND_MAX_FACTORIES * (1u + GZ_FUND_WATCH_INPUTS))   /* every factory's */
+#define GZ_FUND_MAX_WATCHES  (GZ_FUND_FACTORY_WATCHES + GZ_FUND_MAX_EXPOSED * GZ_FUND_WATCH_INPUTS)
 _Static_assert(GZ_FUND_MAX_WATCHES <= GZ_NODE_FUNDING_WATCHES, "the funding engine's watches fit its budget in the registry (T-P45-1)");
 
 /* Its one timer (7.1): the tick, low 32 bits of the id. */
@@ -106,6 +139,8 @@ _Static_assert(GZ_FUND_MAX_WATCHES <= GZ_NODE_FUNDING_WATCHES, "the funding engi
 #define GZ_FUND_ST_DEAD       6   /* a funding input spent elsewhere and buried (C4(d)) */
 #define GZ_FUND_ST_FAILED     7   /* host: the plan released, never funded */
 #define GZ_FUND_ST_LIVE_LATE  8   /* host: abandoned, then the funding was buried first */
+#define GZ_FUND_ST_DROPPED    9   /* member: an Abandoned factory no longer followed, to make room for another
+                                     (safety-rule.md C7, the watch budget; gz_fund_member_drop) */
 
 /* Command (0x03xx): the person confirms a funding in CONFIRM.
  *   12 scope (32). Results 200; 400 bad_request; 404 no_such_funding;
@@ -178,6 +213,25 @@ typedef struct {
     int (*spend_back)(void *ctx, const uint8_t txid[32], uint32_t index, uint64_t fee,
                       uint8_t *out, size_t cap, size_t *out_len);
     int (*can_plan)(void *ctx, uint64_t amount, uint64_t feerate, uint64_t *have_sat, size_t *n_coins);
+    /* Optional (may be NULL), at a resume: a transaction from the journal
+     * the wallet made and the engine will send again, a spend-back, without
+     * witnesses. The wallet notes the change it pays (its change mark). */
+    void (*note_tx)(void *ctx, const uint8_t *tx, size_t tx_len);
+    /* Optional (may be NULL: adopt is used then), at a resume: adopt, with the
+     * outputs the plan's inputs spend as the journal keeps them, so the
+     * wallet can hold the plan again and sign it or spend back from it
+     * after a restart (P97-3, review B of PR 97), and the engine's own fee
+     * rate (sat/kvb, cfg.feerate, never the journal's: the same fee ceiling
+     * as for plan). The same answer as adopt. */
+    int (*adopt_plan)(void *ctx, const uint8_t *tx, size_t tx_len, const gz_fund_prevout_t *prev, size_t n_prev,
+                      const uint8_t script[34], uint64_t amount, uint64_t feerate);
+    /* Optional (may be NULL): the factory of this plan has ended (live,
+     * dead or failed); the wallet frees what it holds for it (M-1, review B
+     * of PR 101). spent[i] is 1 for each of the plan's n_in inputs now spent
+     * on chain (all of a live funding's; a dead one's spent elsewhere), whose
+     * coin leaves the wallet's list (F-1, review B of PR 101, round 2); 0 for
+     * an input still the wallet's. A plan it does not hold is ignored. */
+    void (*forget)(void *ctx, const uint8_t *tx, size_t tx_len, const uint8_t *spent, size_t n_in);
     void *ctx;
 } gz_wallet_port_t;
 
@@ -267,6 +321,10 @@ typedef struct {
     uint8_t own_depth, whole_tree;
     gz_exit_consts_t exit;
     uint32_t deadline_blocks;
+    /* member: the tree digest of the round acked (safety-rule.md C7), with which the node tells this factory
+     * from another ack of the same outpoint (re-review B of #137, round 4, M1) */
+    uint8_t tree_digest[32];
+    uint8_t has_tree;
     /* host: the spend-back */
     uint8_t sb[GZ_FUND_MAX_SPEND_BACK];
     size_t sb_len;
@@ -313,6 +371,20 @@ typedef struct {
     uint32_t height;
 } gz_fund_ended_t;
 
+/* An exposure a member follows for C4(d) only (gz_fund_member_exposed). Memory
+ * only: the node gives the signing engine's exposures again after a start. */
+typedef struct {
+    int used, watching, due;
+    uint8_t scope[32];                  /* the lobby, zero if not known */
+    gz_outpoint_t funding;
+    uint32_t depth;                     /* the burial a spend needs: the member's B, at least cfg.burial */
+    size_t n_in;                        /* the watched inputs, at most GZ_FUND_WATCH_INPUTS */
+    uint8_t ins[GZ_FUND_WATCH_INPUTS][36];
+    uint8_t spender[GZ_FUND_WATCH_INPUTS][32];
+    uint32_t spender_conf[GZ_FUND_WATCH_INPUTS];
+    int spender_known[GZ_FUND_WATCH_INPUTS];
+} gz_fund_exposed_t;
+
 typedef struct {
     gz_fund_config_t cfg;
     gz_ports_t ports;
@@ -328,12 +400,31 @@ typedef struct {
     gz_fund_factory_t fac[GZ_FUND_MAX_FACTORIES];
     gz_fund_ended_t ended[GZ_FUND_MAX_ENDED];
     size_t n_ended, ended_next;
+    gz_fund_exposed_t exposed[GZ_FUND_MAX_EXPOSED];   /* member: exposures followed for C4(d) */
+    uint64_t exposed_full;              /* counted: exposures given while the table was full (the
+                                           node asks only while there is room, gz_fund_exposed_room) */
+    gz_outpoint_t settled[GZ_FUND_MAX_SETTLED];   /* exposures settled by a buried spend (M1) */
+    size_t n_settled, settled_next;
     /* Member creations past the table: only their deadline is followed, and
      * they are reported Abandoned at it (never live: the safe side). */
     struct { int used; uint8_t scope[32]; gz_outpoint_t funding; uint32_t deadline; } pending[GZ_FUND_MAX_ENDED];
     uint64_t dropped;                   /* counted: events and records nobody needs */
     uint64_t refused;                   /* counted: plans refused (wallet, size, table) */
     uint64_t untracked;                 /* counted: member creations only followed to their deadline */
+    uint64_t other_ack;                 /* counted: a member's ack of an outpoint a factory already holds with another
+                                           tree or ack tip (refused: never judged by the other ack's deadline) */
+    gz_fund_drop_t drops[GZ_FUND_MAX_DROPS];   /* member: the newest lobbies dropped, a cache (RULE:DROP_REMEMBERED) */
+    size_t n_drops;
+    uint64_t drop_seq;
+    uint64_t drop_count;                /* the lobby drops the journal holds: the notice's count */
+    uint8_t drop_last[32];              /* the lobby of the last "dropped" status (a lobby's statuses count once) */
+    uint64_t drops_lost;                /* counted: cache entries let go while the node still needed them */
+    gz_fund_busy_fn drop_needed;        /* the node's: 1 for a lobby still needed in the cache */
+    void *drop_needed_ctx;
+    uint64_t same_tx;                   /* counted: a member's acked creation on another output of a funding
+                                           transaction a factory of its lobby already has (not followed:
+                                           a factory's records name its funding by txid; the member's
+                                           signing engine refuses such an attempt, H11) */
     gz_action_list_t *cur_out;          /* the list of the call under way (UNWATCH) */
     gz_status_t cur_st;
     uint8_t scratch[2u * GZ_FUND_MAX_SIGNED + 32u * 1024u]; /* the records of one save */
@@ -425,8 +516,83 @@ typedef struct {
     uint8_t own_depth, whole_tree;
     gz_exit_consts_t exit;
     uint32_t deadline_blocks;
+    uint8_t tree_digest[32];           /* the round's tree digest (C7), saved with the first status */
+    int has_tree;
 } gz_fund_acked_in_t;
 gz_status_t gz_fund_member_acked(gz_fund_t *f, const gz_fund_acked_in_t *in, gz_action_list_t *out);
+
+/* Member: an exposure to follow for C4(d) (safety-rule.md C4(d); #123's S9): a
+ * creation attempt this party released partial signatures for and never acked,
+ * Unfinished or Abandoned. Its funding's first inputs (at most
+ * GZ_FUND_WATCH_INPUTS are watched) are watched; once one is spent by a
+ * transaction other than the funding itself, buried to the burial depth, it is
+ * reported GZ_FUND_R_DEAD with this funding outpoint and dropped, its watches
+ * with it. Spent by its own funding, buried, it can never be Dead and is
+ * dropped. Either way it is then settled: given again, it is not followed (a Dead
+ * report the signing engine could not act on must not loop; review of #128, M1).
+ * The burial needed is the larger of the member's B (`depth`) and cfg.burial, as
+ * for its acked factory, so a watch both hold is asked at one depth. What the
+ * engine already knows of a watched input (an acked factory's, another
+ * exposure's) is taken at once: a repeated WATCH asks the chain view nothing.
+ * Like input_dead, this trusts the chain view: one that forges a buried spend
+ * makes the signing engine drop that C7 record. Nothing is saved: memory only.
+ * *added is 1 if it is now followed, 0 if it already was (or an acked factory of
+ * this funding follows it), it is settled, or the table is full (counted).
+ * GZ_ERR_ARGUMENT on a host or without inputs. */
+typedef struct {
+    uint8_t scope[32];                 /* the lobby, zero if not known */
+    gz_outpoint_t funding;
+    const uint8_t (*ins)[36];          /* its funding's inputs, first first (36 bytes each) */
+    size_t n_in;
+    uint32_t depth;                    /* the member's B; 0: cfg.burial */
+} gz_fund_exposed_in_t;
+gz_status_t gz_fund_member_exposed(gz_fund_t *f, const gz_fund_exposed_in_t *in, gz_action_list_t *out, int *added);
+/* Member: 1 if an acked factory given now would be followed as a watched one (a free place in the table);
+ * else it would wait past the table, followed to its deadline only, unless the node first drops an Abandoned
+ * factory (gz_fund_member_drop). */
+int gz_fund_member_room(const gz_fund_t *f);
+/* Member, the watch budget (safety-rule.md C7; re-reviews of #137, round 4): the places an acked factory of
+ * lobby `scope` could have: those free, and each Abandoned factory of another lobby every one of whose
+ * factories in the table is Abandoned (no creation of it in progress), which the node may drop for it. */
+size_t gz_fund_member_places(const gz_fund_t *f, const uint8_t scope[32]);
+/* Member: the factory dropped next to make room for one of lobby `keep`: the oldest Abandoned factory of the
+ * oldest lobby (by its oldest factory) every one of whose factories is Abandoned, never one of `keep`. 1 with
+ * its lobby and funding outpoint, or 0 if none. */
+int gz_fund_member_victim(const gz_fund_t *f, const uint8_t keep[32], uint8_t scope[32], gz_outpoint_t *funding);
+/* The same, with what only the node knows (re-reviews of #137, round 5, ruling 1): `busy` (may be NULL) answers 1 for a
+ * lobby with a creation in progress that the table does not show (a round held Active, or one with partial signatures
+ * out, in the signing engine). Such a lobby, and one with a creation waiting past the table, is never dropped, and
+ * its Abandoned factories are no place for another lobby's (gz_fund_busy_fn: above). */
+size_t gz_fund_member_places_if(const gz_fund_t *f, const uint8_t scope[32], gz_fund_busy_fn busy, void *ctx);
+int gz_fund_member_victim_if(const gz_fund_t *f, const uint8_t keep[32], gz_fund_busy_fn busy, void *ctx, uint8_t scope[32],
+                             gz_outpoint_t *funding);
+/* Member: 1 if gz_fund_member_acked would take this factory into a place of the table, were one free: a new one (not
+ * held, not another output of a funding transaction held, its transaction as named), or one waiting past the table
+ * (given again: it takes the place). 0 if it is followed already, or would be refused or not followed. The node drops
+ * a lobby for room only then (re-reviews of #137, round 5, ruling 47). Uses the engine's work factory. */
+int gz_fund_member_would_take(gz_fund_t *f, const gz_fund_acked_in_t *in);
+/* Member: stop following that Abandoned factory: a funding_status "dropped" saved (a start does not follow it
+ * again), its watches given up, its end remembered. Never silent: the node, in the same batch, leaves its
+ * lobby (watch_dropped) and tells the person. GZ_ERR_ARGUMENT if it is not an Abandoned factory held. */
+gz_status_t gz_fund_member_drop(gz_fund_t *f, const uint8_t scope[32], const gz_outpoint_t *funding, gz_action_list_t *out);
+/* Member: stop following a lobby whole (safety-rule.md C7; re-reviews of #137, round 6, ruling 49): every factory of it in
+ * the table, all Abandoned and none waiting past the table, gets a funding_status "dropped" and its watches given up,
+ * in this step; the lobby is remembered dropped. *n: the factories dropped. GZ_ERR_ARGUMENT for a lobby not so. */
+gz_status_t gz_fund_member_drop_lobby(gz_fund_t *f, const uint8_t scope[32], gz_action_list_t *out, size_t *n);
+/* Member: the node's question for the drops cache (above); NULL: none. Set after gz_fund_init, before the load. */
+void gz_fund_member_set_drop_needed(gz_fund_t *f, gz_fund_busy_fn fn, void *ctx);
+/* Member: 1 if this lobby was dropped (the drops cache). Only the watch_dropped notice reads the cache (and the
+ * tests ask this): what is followed no longer depends on it (#141, round 3: archived attempts, per attempt). */
+int gz_fund_scope_dropped(const gz_fund_t *f, const uint8_t scope[32]);
+/* Member: places free for exposures to follow. */
+size_t gz_fund_exposed_room(const gz_fund_t *f);
+/* Member: 1 if this funding outpoint is followed (as an exposure or by an acked
+ * factory) or settled, so giving it again would add nothing. */
+int gz_fund_exposed_known(const gz_fund_t *f, const gz_outpoint_t *funding);
+/* Member: stop following an exposure whose round has left the states followed
+ * (resolved some other way, or taken up again): its watches go; it is not
+ * settled, so it can be given again. Nothing if not followed. */
+gz_status_t gz_fund_member_unexpose(gz_fund_t *f, const gz_outpoint_t *funding, gz_action_list_t *out);
 
 /* ---- the slot end conditions (composite-node.md 2.4) ------------------- */
 
@@ -442,6 +608,18 @@ typedef enum {
  * after which no deadline of it can still pass (its funding deadline plus
  * the burial depth), 0 if none. */
 gz_fund_scope_t gz_fund_scope_state(const gz_fund_t *f, const uint8_t scope[32], uint32_t *until);
+
+/* ---- the set-aside amount (local-api.md 15.2) ---------------------------- */
+
+/* What a hosted lobby sets aside at opening and an early start echoes
+ * (`confirm_funding_max_sat`): the most its funding can pay to the factory,
+ * the funding amount R(root) of terms.md 4.2 at the member count, from the
+ * terms' minimum to their target, that needs the most (the target for every
+ * shape so far). 0 if some count in that range has no tree (terms a reader
+ * refuses on receipt, terms.md 7 step 5): nothing can be confirmed then.
+ * Pure, from the outer terms alone; the node reads it for the host's view
+ * and checks the start's echo against it (setaside.c). */
+uint64_t gz_fund_set_aside_sat(const gz_terms_outer_t *t);
 
 /* ---- fees (14.3) -------------------------------------------------------- */
 
@@ -463,8 +641,8 @@ uint64_t gz_fund_funding_fee_bound(const gz_fund_config_t *cfg, size_t n_coins);
 typedef enum {
     GZ_FUND_FUNDS_OK = 1,      /* the wallet can plan the set-aside, with change, now */
     GZ_FUND_FUNDS_SHORT,       /* it cannot: refuse with `funds_short` */
-    GZ_FUND_FUNDS_UNKNOWN      /* it cannot tell (no can_plan, or it answers -1): refuse as
-                                  for `no_wallet`. Never treat it as enough */
+    GZ_FUND_FUNDS_UNKNOWN      /* it cannot tell (no can_plan, or it answers -1): refuse with
+                                  `coins_unknown` (local-api 8.1). Never treat it as enough */
 } gz_fund_funds_t;
 /* Asks the wallet port's dry run (can_plan) whether a funding of
  * `set_aside_sat` (gz_fund_set_aside_sat of the lobby's terms, plus what

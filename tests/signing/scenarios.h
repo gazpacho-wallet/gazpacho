@@ -240,7 +240,8 @@ static void honest_counts(harness_t *h, uint8_t tiers)
             const uint8_t *ftx = xr ? rec_field(xr, 8, &fl) : NULL, *dig = xr ? rec_field(xr, 10, NULL) : NULL;
             const uint8_t *its = xr ? rec_field(xr, 12, &il) : NULL, *pms = xr ? rec_field(xr, 16, &pl) : NULL;
             const h_sent_t *ps0 = h_sent_kind(h, j, GZ_SIGN_MSG_PARTIALS, 0);
-            CHECK(ftx && fl == 94 && dig && memcmp(dig, r->def.tree_digest, 32) == 0 && its && il == 72u * (size_t)mine);
+            CHECK(ftx && fl == (getenv("GZ_SC_OLD_WORLD") ? 94u : 135u) && dig &&   /* the world's funding: two inputs since #124 */
+                  memcmp(dig, r->def.tree_digest, 32) == 0 && its && il == 72u * (size_t)mine);
             CHECK(pms && ps0 && pl == ps0->len && memcmp(pms, ps0->b, pl) == 0);
             size_t tl = 0;
             CHECK(xr && rec_field(xr, 14, &tl) && tl == 8);                  /* the time it was saved */
@@ -1551,12 +1552,21 @@ static uint64_t sc_exposure(void)
     CHECK(check_abort(&h.sent[h.n_sent - 1], 11, WHOLE, 0, NULL) && h.sent[h.n_sent - 1].party == 1);
     h_flush(&h, 100000);
     h_ticks(&h, 12);
-    /* the same tree as A on it: accepted, and the round completes */
+    /* the same tree as A on it: C7 lets it pass, but A is an attempt of the same lobby, Abandoned with member
+     * 1's partial signatures out. Re-reviews of #137, round 4 (safety-rule.md C7, "No attempt after an
+     * abandonment"): member 1 takes part in no further attempt of the lobby until A is Dead, so it refuses this
+     * one at its proposal, reason 129, and holds nothing of it. (Before round 4 it was signed, and its ack could
+     * be judged by A's: re-review B's Blocker.) */
     resolve_all(&h);
     h.builder.mutate = NULL;
     CHECK(h_begin(&h, 1, 3, WF_SAME_TREE) == GZ_OK);
+    pi = q_find(&h, 0, 1, GZ_SIGN_MSG_PROPOSE);
+    CHECK(pi >= 0);
+    h_deliver(&h, (size_t)pi, 0);
+    CHECK(check_abort(&h.sent[h.n_sent - 1], 129, WHOLE, 0, NULL) && h.sent[h.n_sent - 1].party == 1);
+    CHECK(h_find(&h, 1, h_newest(&h, 0)->id) == NULL);
     h_flush(&h, 100000);
-    CHECK(h_newest(&h, 0)->state == GZ_SIGN_ROUND_DONE);
+    CHECK(h_newest(&h, 0)->state != GZ_SIGN_ROUND_DONE);
     CHECK(memcmp(h_newest(&h, 0)->def.tree_digest, h.p[1].e->exposures[0].tree_digest, 32) == 0);
     /* the exposure records survive a restart, also of rounds pushed out of memory */
     size_t ne = h.p[1].e->n_exposures;

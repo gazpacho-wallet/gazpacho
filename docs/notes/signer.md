@@ -137,7 +137,7 @@ It computes both digests (`gazpacho/terms/outer`, `gazpacho/terms/current`) and 
 
 **`gz_sg_sign_binding(sg, scope, uint8_t sig[64])`**
 
-The signer computes `binding = TH("gazpacho/bind", scope ‖ factory_pub ‖ contribution_pub)` from the slot's own two public keys and signs it with the contribution key (member) or the host key (host). Under PR #59 there is only this one signature, `bind_by_contribution`, carried in the first ready. **It is made once per seat**, at the seat's first ready (BD3): the node saves it in `seat_key` field 10 together with the factory public key, and every later ready sends the saved bytes, with no call to this operation and no seed (`messages.md` 6.4, `journal.md` 9.1). The host accepts any valid signature over the same binding and keeps the first it saved, so a re-signature after a crash before the save is harmless; the signer need not reproduce the bytes. Before PR #59 a second call with `GZ_SG_KEY_FACTORY` gives `bind_by_factory`. That call is removed when PR #59's code lands (section 9).
+The signer computes `binding = TH("gazpacho/bind", scope ‖ factory_pub ‖ contribution_pub)` from the slot's own two public keys and signs it with the contribution key (member) or the host key (host). Under PR #59 there is only this one signature, `bind_by_contribution`, carried in the first ready. **It is made once per seat**, at the seat's first ready (BD3): the node saves it in `seat_key` field 10 together with the factory public key, and every later ready sends the saved bytes, with no call to this operation and no seed (`messages.md` 6.4, `journal.md` 9.1). The host accepts any valid signature over the same binding and keeps the first it saved, so a re-signature after a crash before the save is harmless; the signer need not reproduce the bytes. Before PR #59 a second call with `GZ_SG_KEY_FACTORY` gave `bind_by_factory`; with PR #59's code (S6) the factory key's tag list is empty, so that call is refused.
 
 1. The slot is held.
 2. Its factory public key is known (gate opened, or before PR #59, slot added).
@@ -245,7 +245,27 @@ The journal is our own encrypted storage. The check makes adopted bytes as trust
 
 **`gz_sg_fund_release(sg, const uint8_t txid[32])`** drops and wipes a plan.
 
-Later typed wallet operations (sends the person confirmed, exits, timeout sweeps, penalties) are added the same way when their features land. Each gets its own section in this note and its own rows in section 3. **There is never a "sign this transaction" operation.** The penalty operation, if `safety-rule.md` C12's proposed exception is adopted, is the only operation that may use an earlier epoch, and only in the revocation-basepoint family (`exit.md` CH-18, PR #61, pending the owner); every other operation refuses another epoch (`GZ_SG_E_EPOCH`).
+#### The host's timeout sweep (Slice 1.5, P5, INTERIM)
+
+**`gz_sg_host_sweep(sg, const gz_sg_slot_t *scope, const gz_sg_sweep_in_t *inputs, size_t n, uint32_t locktime, uint32_t wallet_index, uint64_t fee, uint8_t *out, size_t cap, size_t *len)`**, where each input is an outpoint and its sequence only: no amount, no script, no tree. It signs the host's sweep of timed-out outputs of a hosted factory (`spec/exit.md` 6.8, "The host's transactions"). The signer builds the transaction itself and MUST refuse, before any signature, unless every check below holds. The caller MUST NOT be able to pass anything a check reads, except the values named in the call.
+
+1. **Its own held tree.** Every input is an output of the tree of that scope that this signer holds from the creation round: the tree whose partial signatures and binding it produced, kept by the signer (or under a digest it recorded when it signed). Never a tree the program supplies. Each input's amount and script, for the sighash and the fee check, are read from that tree. (`GZ_SG_E_SWEEP_TREE`)
+2. **The profile, derived here** from that tree's bytes, by the rule of `spec/safety-rule.md` 12 and H15 (every tree input below the root carries the host-only timeout leaf with a matching Merkle root, and no output is a payout). It signs only under INTERIM, for both leaves (the CLTV leaf and the spare's CSV leaf). The program's word on the profile is never taken. (`GZ_SG_E_SWEEP_PROFILE`)
+3. **The leaf.** Each input spends the host-only timeout leaf of that output, or the spare-liquidity output's CSV leaf, rebuilt here from the tree. (`GZ_SG_E_SWEEP_LEAF`)
+4. **Inputs:** no outpoint twice; at least one and at most 32. (`GZ_SG_E_ARG`)
+5. **Sequences:** a spare input's sequence equals its delay exactly; every CLTV-leaf input's sequence is below `0xffffffff` with bit 31 set (the lock time binds; no relative lock). Vectors: `0xfffffffd` accepted, `0x7ffffffd` and `0xffffffff` refused. (`GZ_SG_E_SWEEP_SEQ`)
+6. **Lock time:** a height (below 500,000,000) equal to the largest `cltv` of the CLTV-leaf inputs, or 0 when there are none. (`GZ_SG_E_SWEEP_LOCK`)
+7. **Version** 3. The signer sets it.
+8. **Exactly one output**, paying the BIP 86 key-path script of the wallet's receive chain at `wallet_index` (m/86'/coin'/0'/0/i), derived here from the seed. No second output, no OP_RETURN. The index MUST be below the wallet's receive mark (`storage-encryption.md` 10.5) as the signer reads it from storage, never as the program reports it, and is **pinned per scope** at the first signature for that scope: a later call for the same scope with another index is refused. The pin is the real guard, and MUST be kept in the same durable store as the held tree of check 1, so that a restart does not lose it. (`GZ_SG_E_SWEEP_DEST`)
+   - **DEVIATION D38, only if the signer stage cannot read the mark.** The only fallback is a cap of the mark the program reports + 20. It puts the bound back in the program's hands, so the per-scope pin remains the guard and the cap only limits how far a compromised program can push the **first** index. The pull request that builds this operation MUST say which of the two shipped; the fallback is removed when the signer stage reads storage.
+9. **Sighash type** `SIGHASH_DEFAULT` only, set here: a NONE, SINGLE or ANYONECANPAY signature would let anyone change the output after signing. Signatures are 64 bytes.
+10. **Fee within the signer's own policy** (`policy-sweep-fee-range`): the signer computes the virtual size from the bytes it built, with 64-byte signatures, and the input total from its tree. The rate `fee` × 1000 / vsize MUST be at most the signer's **sweep ceiling**, a signer setting (default 1,000 sat/kvB) never passed by a caller; the fee MUST be at most 5% of the value swept; and the output MUST be at least 330 sat (the P2TR dust limit). (`GZ_SG_E_FEE`)
+
+It signs each input with BIP 340 and fresh auxiliary randomness, and returns the signed transaction. It cannot be asked for a raw sighash. A refusal zeroes every output, as for every operation. If the signer stage that holds the creation round's tree (step S4) is not there, the operation answers `GZ_SG_E_NOT_YET`; it never falls back to a tree the caller supplies.
+
+**Rationale.** The host factory key is the lone key in every timeout leaf, so this operation is the only thing between a buggy or compromised program and a lone-key spend of the tree to outputs of its choosing. Every value a check reads therefore comes from the signer's own state: the tree it signed, the seed, the mark, its own settings. A caller-supplied amount, a second output or a weaker sighash type would let value leave under a correct-looking destination. Gating both leaves on the profile the signer derives itself means the #508 re-import deletes one branch (the CLTV leaf) and re-decides the other (the spare's, `spec/exit.md` open point 40), not the operation. It closes section 0's concern for this key, and it is the typed timeout sweep that 3.1, 10 and O2 reserve.
+
+Later typed wallet operations (sends the person confirmed, exits, penalties) are added the same way when their features land. Each gets its own section in this note and its own rows in section 3. **There is never a "sign this transaction" operation.** The penalty operation, if `safety-rule.md` C12's proposed exception is adopted, is the only operation that may use an earlier epoch, and only in the revocation-basepoint family (`exit.md` CH-18, PR #61, pending the owner); every other operation refuses another epoch (`GZ_SG_E_EPOCH`).
 
 ### 2.4 Refusal reasons
 
@@ -261,7 +281,13 @@ Later typed wallet operations (sends the person confirmed, exits, timeout sweeps
 | `GZ_SG_E_ROUND` | A round check of 2.3 failed: the round id, a script, an amount, C6, C10, or this party missing or present twice |
 | `GZ_SG_E_NONCE` | No secret nonce, already used, or our own nonce missing from the set |
 | `GZ_SG_E_PLAN` | No plan under that txid, or the plan check failed |
-| `GZ_SG_E_FEE` | Above the ceiling, or above the spend-back's fee cap (2.3) |
+| `GZ_SG_E_FEE` | Above the ceiling, or above the spend-back's fee cap (2.3); for `host_sweep`, above the sweep ceiling, above 5% of the value swept, or an output below 330 sat |
+| `GZ_SG_E_SWEEP_TREE` | `host_sweep`: an input outside the tree this signer holds for the scope |
+| `GZ_SG_E_SWEEP_PROFILE` | `host_sweep`: the profile derived from the held tree is not INTERIM |
+| `GZ_SG_E_SWEEP_LEAF` | `host_sweep`: an input not spendable by the host-only timeout leaf or the spare's CSV leaf |
+| `GZ_SG_E_SWEEP_SEQ`, `GZ_SG_E_SWEEP_LOCK` | `host_sweep`: a sequence or the lock time breaks checks 5 or 6 |
+| `GZ_SG_E_SWEEP_DEST` | `host_sweep`: the index is not below the receive mark (or above the fallback cap of D38), or differs from the index pinned for the scope |
+| `GZ_SG_E_NOT_YET` | The signer stage the operation needs is not built yet |
 | `GZ_SG_E_INTERNAL` | A self-check failed |
 
 ## 3. Keys and what each may sign
@@ -271,10 +297,10 @@ Later typed wallet operations (sends the person confirmed, exits, timeout sweeps
 | Key | Path (`docs/notes/keys.md`, PR #53; no specification yet) | May sign | May do | Never |
 |---|---|---|---|---|
 | Host long-term | `m/254315617'/net'/1'/k'` | BIP 340 over `gazpacho/msg` for the host kinds of 3.2; `gazpacho/terms/outer`; `gazpacho/terms/current`; `gazpacho/bind` (as the host's contribution key); `gazpacho/nonce` (the host is a signer of every item). Later, by its own typed operations: `gazpacho/listing`, `gazpacho/withdrawal`, `gazpacho/index`, `gazpacho/anchor`, `gazpacho/beacon` | BOLT 8 ECDH | Any TapSighash; any untagged value |
-| Host factory, per lobby | `m/254315617'/net'/2'/epoch'/(i+1)'`, i the lobby's pair index on the host's own branch 2' (`program/keys.h`, PR #53: "its own pairs"); the host's contribution role is taken by its long-term key | MuSig2 partial signatures over the signer's own TapSighash for tree items, `SIGHASH_DEFAULT`, key path. Before PR #59's code: also `gazpacho/bind` (`bind_by_factory`) | — | Any BIP 340 single-key signature after PR #59; any script-path sighash until a typed timeout-sweep operation exists (O2) |
+| Host factory, per lobby | `m/254315617'/net'/2'/epoch'/(i+1)'`, i the lobby's pair index on the host's own branch 2' (`program/keys.h`, PR #53: "its own pairs"); the host's contribution role is taken by its long-term key | MuSig2 partial signatures over the signer's own TapSighash for tree items, `SIGHASH_DEFAULT`, key path. No tagged message (S6: `gazpacho/bind` removed with PR #59's code) | — | Any BIP 340 single-key signature after PR #59, except `host_sweep`'s script-path signatures (2.3; INTERIM, Slice 1.5): `SIGHASH_DEFAULT`, over a transaction the signer built, spending only its own held tree's host-only timeout leaves or spare CSV leaves to the wallet's own receive script; any other script-path sighash |
 | Member contribution, per lobby | `m/254315617'/net'/0'/epoch'/i'` | BIP 340 over `gazpacho/msg` for the member kinds of 3.2; `gazpacho/bind`; `gazpacho/nonce` | BOLT 8 ECDH (one link per lobby) | Any TapSighash; any untagged value |
-| Member factory, per lobby | `m/254315617'/net'/0'/epoch'/(i+1)'` | MuSig2 partial signatures as for the host. Before PR #59's code: also `gazpacho/bind` | — | Anything else |
-| Wallet BIP 86 | `m/86'/coin'/0'/{0,1}/j` | BIP 341 key-path `SIGHASH_DEFAULT` signatures of a held funding plan (`fund_sign`) and its spend-backs (`fund_spend_back`) | — | NONE, SINGLE or ANYONECANPAY; any transaction not built or adopted by the signer |
+| Member factory, per lobby | `m/254315617'/net'/0'/epoch'/(i+1)'` | MuSig2 partial signatures as for the host. No tagged message (S6) | — | Anything else |
+| Wallet BIP 86 | `m/86'/coin'/0'/{0,1}/j` | BIP 341 key-path `SIGHASH_DEFAULT` signatures of a held funding plan (`fund_sign`) and its spend-backs (`fund_spend_back`). Receive-chain public keys only, as `host_sweep`'s destination (no signature) | — | NONE, SINGLE or ANYONECANPAY; any transaction not built or adopted by the signer |
 
 Rows 2 and 4 assume `exit.md` 3.4 (`docs/DECISIONS-WITHOUT-OWNER.md` K10, pending owner) and `exit.md` CH-OP-1 (proposed). The import still pays distribution and penalty outputs to the factory key (`signing-round.md` 2). Row 2's script-path exception is the typed timeout sweep of O2.
 
@@ -526,6 +552,18 @@ These are in the style of `tests/*/mutants.txt` and `tools/mutate-*.py`. Each mu
 | `fund-adopt-inputs` | `adopt` checks every input is ours | `signer_adopt_refuses_foreign_input` |
 | `sighash-default` | Only `SIGHASH_DEFAULT` | `signer_never_other_sighash` (scans every signature the suite makes: 64 bytes, never 65) |
 | `refusal-zeroes` | Outputs zeroed and state unchanged on refusal | `signer_refusal_zeroes_outputs` (run after every refusal test) |
+| `sweep-tree` | `host_sweep` check 1: inputs, amounts and scripts from the signer's own tree | `signer_sweep_refuses_foreign_input`; `signer_sweep_amounts_from_own_tree` (a vector whose program-side amounts differ: the signature verifies only with the tree's) |
+| `sweep-profile` | Check 2: INTERIM derived here | `signer_sweep_refuses_design2_tree` |
+| `sweep-leaf` | Check 3: the host's leaf | `signer_sweep_refuses_other_leaf` |
+| `sweep-dup` | Check 4: no outpoint twice, at most 32 | `signer_sweep_refuses_duplicate`, `signer_sweep_refuses_33` |
+| `sweep-seq` | Check 5 | `signer_sweep_seq_vectors` (`0xfffffffd` accepted; `0x7ffffffd`, `0xffffffff` and a spare delay off by one refused) |
+| `sweep-lock` | Check 6 | `signer_sweep_refuses_lock_low`, `..._lock_high`, `..._lock_time_based` |
+| `sweep-version` | Check 7 | `signer_sweep_is_version_3` |
+| `sweep-one-output` | Check 8: one output, the wallet's own script | `signer_sweep_pays_own_script` (no second output, no OP_RETURN) |
+| `sweep-index-bound` | Check 8: below the mark read from storage | `signer_sweep_refuses_index_at_mark` |
+| `sweep-index-pin` | Check 8: one index per scope, kept across a restart | `signer_sweep_refuses_second_index`, `signer_sweep_pin_survives_restart` |
+| `sweep-sighash` | Check 9 | `signer_never_other_sighash` covers `host_sweep` |
+| `sweep-fee` | Check 10: ceiling, 5%, dust | `signer_sweep_refuses_rate_above_ceiling`, `..._fee_above_5pct`, `..._output_below_dust` |
 
 Two more tests, which are not mutants:
 
@@ -576,7 +614,7 @@ The library of section 2 runs inside its own process, started by the program, in
 - **Checks that move in.**
   - The member's C1 rebuild and compare (core/tree's builder and import), so the signer refuses a tree the member did not build, whatever the node says.
   - Record decoding for the kinds that commit a party: `join`, `ready`, `round_nonces`, `round_partial_sigs`, `round_ack`, `terms_offer`, `start`, `round_propose`, `round_complete`.
-  - A typed timeout-sweep operation and, with exits, the exit and penalty operations, each with a destination allowlist (the wallet's own scripts) and a fee range, as VLS's `policy-sweep-destination-allowlisted` and `policy-sweep-fee-range` do.
+  - The typed timeout sweep (`host_sweep`, 2.3) is built in Slice 1.5 in the library; with exits, the exit and penalty operations, each with a destination allowlist (the wallet's own scripts) and a fee range, as VLS's `policy-sweep-destination-allowlisted` and `policy-sweep-fee-range` do.
 
 The operations do not change between Slice 1 and 1.0.0. The process step changes the transport and adds the checks above, nothing in the meaning.
 
@@ -607,3 +645,4 @@ The question is whether the host should use one key for its MuSig2 partials and 
 - Draft 1, review fixes (2026-11-18, review of #59 to #63): kind table matches the specification's signed kinds (M1); the tag check skips `#include` paths and an allow list, and accepts states beginning "Specified" or "Reserved" (M2); BD1 is the host engine extended to every seat ever held (M3); the factory key's "Never" rests on K10 and CH-OP-1 and excepts O2's timeout sweep (M4); D9, the C1 rebuild at 1.0.0, pending the owner (M5); `sign_binding` once per seat, its bytes saved in `seat_key` field 10 (#59 H1); the parity check dropped (L1); key paths cited from `docs/notes/keys.md` (L2); `GZ_SG_E_SEAT_KEY` at a ready (L3); no local file cited (L4); `gazpacho/test-funding` from #52 (L5); the penalty operation's epoch exception (L6). The binding rules are named BD1 to BD6 (formerly K1-1 to K1-6), as in #59.
 - Draft 1, decision K20 (2026-11-18): no deterministic signing. `sign_envelope` always draws fresh `aux_rand`; the host's rebuilt `round_tier_result` and `round_abort` are saved once signed and resent (2.3, 3.2, 8, 9 S4).
 - Draft 1, review A of #71 (2026-11-24): the spend-back cap fails closed and its ceiling is the signer's own `max_feerate`, never a request's (2.3).
+- Slice 1.5, P5 (2026-12-06): the typed operation `host_sweep` with its ten checks, the per-scope index pin and the fallback D38 (2.3); refusal codes (2.4); the host factory key's script-path exception (3.1); one mutant per check (8). INTERIM: removed or re-decided at the #508 re-import. Not itself reviewed.

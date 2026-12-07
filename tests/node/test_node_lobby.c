@@ -11,7 +11,11 @@
 #include "node_test.h"
 #include "../lobby/lobby_test.h"
 #include "internal.h"
+#include "gazpacho/funding.h"
+#include "../../program/view.h"   /* the program's view: GET /status's attention list from the node's notices */
 #include <secp256k1.h>
+#include <secp256k1_extrakeys.h>
+#include <secp256k1_schnorrsig.h>
 
 #define NN 7                    /* node 0 is the host; 1 to 5 members; 6 a scratch node */
 #define SCRATCH 6
@@ -29,6 +33,7 @@ typedef struct {
 typedef struct { uint64_t id, at; } wtimer_t;
 typedef struct {
     int used, up, wanted, node;
+    int closer;                 /* up -1: the node whose DISCONNECT is closing it */
     gz_link_t mlink;            /* the member's side: (its key, the host's) */
     uint32_t epoch, index;
 } wconn_t;
@@ -36,6 +41,7 @@ typedef struct { int node; uint16_t kind; uint8_t to[33], scope[32]; uint8_t rec
 
 static h_t N[NN];
 static int IDENT[NN], ALIVE[NN], PUB_FAIL[NN], SIGN_FAIL[NN], FORGETS[NN];
+static uint32_t BAD_INDEX[NN];  /* an index whose key the port cannot give (an invalid child) */
 static wmsg_t Q[8192];
 static size_t NQ;
 static wtimer_t T[NN][64];
@@ -46,6 +52,133 @@ static size_t NSENT;
 static uint64_t NOW;
 static int ERRORS;
 static int UNSEATS[NN];         /* SET_SEATED 0 actions of each node */
+
+/* ---- the view (P6a): the newest object of each (kind, id), as the program
+ * keeps it; a restart forgets it, and what the next start emits must be no
+ * older than what was released before (contract-v2.md 11). */
+typedef struct {
+    int used, stale, gone;
+    uint16_t kind;
+    char id[65];
+    uint8_t b[6144];
+    size_t len;
+    uint64_t version, old;
+} wview_t;
+#define NV 320
+static wview_t VW[NN][NV];
+static int VIEW_ERRORS;
+/* Node 1's notices also go to the program's own view (program/view.c), cleared at each of its starts as the program
+ * clears it: GET /status's attention list as the program builds it (re-reviews of #137, round 5, review A's L7). */
+static gzp_view_t PV1;
+/* The last command-result notice of each node, as the program gets it. */
+static uint8_t RES[NN][2600];
+static size_t RES_LEN[NN];
+
+static void view_keep(int n, uint16_t kind, gz_bytes_t b)
+{
+    gz_bytes_t v;
+    wview_t *w = NULL;
+    char id[65];
+    uint64_t ver;
+    if (gz_rec_find(b, GZ_VIEW_REC_ID, &v) != 1 || v.len < 1 || v.len > 64 || b.len > sizeof VW[0][0].b) {
+        VIEW_ERRORS++;
+        return;
+    }
+    memcpy(id, v.data, v.len);
+    id[v.len] = 0;
+    for (int k = 0; k < NV && !w; k++)
+        if (VW[n][k].used && VW[n][k].kind == kind && !strcmp(VW[n][k].id, id)) w = &VW[n][k];
+    for (int k = 0; k < NV && !w; k++)
+        if (!VW[n][k].used) w = &VW[n][k];
+    if (!w || gz_rec_find(b, GZ_VIEW_REC_VERSION, &v) != 1 || v.len != 8) {
+        VIEW_ERRORS++;
+        return;
+    }
+    ver = gz_get_u64(v.data);
+    if (w->used && ver <= (w->stale ? w->old : w->version)) {
+        printf("view %d kind %u %s: version %llu not above %llu\n", n, (unsigned)kind, id, (unsigned long long)ver,
+               (unsigned long long)(w->stale ? w->old : w->version));
+        VIEW_ERRORS++;
+    }
+    w->used = 1;
+    w->kind = kind;
+    memcpy(w->id, id, sizeof id);
+    w->stale = 0;
+    w->version = ver;
+    w->gone = gz_rec_find(b, GZ_VIEW_REC_GONE, &v) == 1;
+    memcpy(w->b, b.data, b.len);
+    w->len = b.len;
+    if (n == 1) {
+        char pid[GZP_VIEW_ID_MAX + 1];
+        (void)gzp_view_apply(&PV1, kind, b.data, b.len, pid);
+    }
+}
+
+static void view_restart(int n)
+{
+    if (n == 1) gzp_view_clear(&PV1);
+    for (int k = 0; k < NV; k++)
+        if (VW[n][k].used) {
+            VW[n][k].stale = 1;
+            VW[n][k].old = VW[n][k].version;
+        }
+}
+
+static wview_t *view_of(int n, uint16_t kind, const char *id)
+{
+    for (int k = 0; k < NV; k++)
+        if (VW[n][k].used && !VW[n][k].stale && VW[n][k].kind == kind && !strcmp(VW[n][k].id, id)) return &VW[n][k];
+    return NULL;
+}
+
+static int vf(const wview_t *w, uint64_t type, gz_bytes_t *v)
+{
+    gz_bytes_t b;
+    if (!w) return 0;
+    b.data = w->b;
+    b.len = w->len;
+    return gz_rec_find(b, type, v) == 1;
+}
+
+static int vf8(const wview_t *w, uint64_t type)
+{
+    gz_bytes_t v;
+    return vf(w, type, &v) && v.len >= 1 ? v.data[0] : -1;
+}
+
+/* GET /status's attention item `id` as the program builds it from node 1's notices (program/view.c), or NULL. */
+static const gz_api_attention *pv_att(const char *id)
+{
+    static gzp_attention_t a;
+    gzp_view_attention(&PV1, &a);
+    for (int i = 0; i < a.n; i++)
+        if (!strcmp(a.item[i].id, id)) return &a.item[i];
+    return NULL;
+}
+
+/* 1 if the program's item `id` is up with this code and says what node 1's notice says: the lobby's local id (and
+ * `joined`) when the notice names one, none when it does not, and the host key in its params when it gives one. */
+static int pv_agrees(const char *id, const char *code)
+{
+    static const char HX[] = "0123456789abcdef";
+    const wview_t *w = view_of(1, GZ_VIEW_ATTENTION, id);
+    const gz_api_attention *a = pv_att(id);
+    gz_bytes_t v;
+    char hx[67];
+    if (!w || w->gone || !a || !a->code || strcmp(a->code, code) != 0) return 0;
+    if (vf(w, GZ_VAT_LOBBY, &v)) {
+        if (!a->lobby_id || strlen(a->lobby_id) != v.len || memcmp(a->lobby_id, v.data, v.len) != 0 || !a->lobby_role ||
+            strcmp(a->lobby_role, "joined") != 0)
+            return 0;
+    } else if (a->lobby_id) return 0;
+    if (vf(w, GZ_VAT_HOST_KEY, &v)) {
+        if (v.len != 33) return 0;
+        for (int i = 0; i < 33; i++) { hx[2 * i] = HX[v.data[i] >> 4]; hx[2 * i + 1] = HX[v.data[i] & 15]; }
+        hx[66] = 0;
+        if (!a->params_json || !strstr(a->params_json, hx)) return 0;
+    }
+    return 1;
+}
 
 /* ---- keys ------------------------------------------------------------------ */
 
@@ -60,11 +193,16 @@ static void wkey(int ident, uint32_t epoch, uint32_t index, lt_key_t *k)
 
 static void whost(lt_key_t *k) { lt_key(k, "node 0 host key"); }
 
+/* Every public key the key port gave, per node (K1 stage 3: when a factory key is derived). */
+static struct { uint32_t epoch, index; } PUB_LOG[NN][256];
+static int NPUB[NN];
+
 static int w_pub(void *ctx, uint32_t epoch, uint32_t index, uint8_t pub[33])
 {
     lt_key_t k;
     int n = node_of(ctx);
-    if (PUB_FAIL[n]) return 0;
+    if (PUB_FAIL[n] || (BAD_INDEX[n] && index == BAD_INDEX[n])) return 0;
+    if (NPUB[n] < 256) { PUB_LOG[n][NPUB[n]].epoch = epoch; PUB_LOG[n][NPUB[n]].index = index; NPUB[n]++; }
     wkey(IDENT[n], epoch, index, &k);
     memcpy(pub, k.pub, 33);
     return 1;
@@ -87,12 +225,22 @@ static int w_verify(void *ctx, const uint8_t pub[33], const uint8_t msg[32], con
 
 static int w_point(void *ctx, const uint8_t pub[33]) { return lt_point_ok(ctx, pub); }
 
+static int SIGNS[NN];          /* member signatures of each node (w_sign) */
+/* The wallet port's dry run of a host's funding (cfg.funds.can_plan), per node: 0 enough,
+ * 1 short, 2 cannot tell; W_NO_WALLET: the next w_node has no port at all. */
+static int FUNDS[NN], W_NO_WALLET;
+static uint64_t FUNDS_ASKED[NN];
+static gz_wallet_port_t WWALLET[NN];
+
+static int w_can_plan(void *ctx, uint64_t amount, uint64_t feerate, uint64_t *have_sat, size_t *n_coins);
+
 static int w_sign(void *ctx, int host, uint32_t epoch, uint32_t index, const uint8_t msg[32], uint8_t sig[64])
 {
     static const uint8_t aux[32];
     lt_key_t k;
     int n = node_of(ctx);
     if (SIGN_FAIL[n]) return 0;
+    if (!host) SIGNS[n]++;
     if (host) {
         if (IDENT[n] != 0) return 0;
         whost(&k);
@@ -100,6 +248,17 @@ static int w_sign(void *ctx, int host, uint32_t epoch, uint32_t index, const uin
         wkey(IDENT[n], epoch, index, &k);
     }
     return secp256k1_schnorrsig_sign32(lt_ctx(), sig, msg, &k.kp, aux);
+}
+
+static int w_can_plan(void *ctx, uint64_t amount, uint64_t feerate, uint64_t *have_sat, size_t *n_coins)
+{
+    int n = node_of(ctx);
+    (void)feerate;
+    FUNDS_ASKED[n] = amount;
+    if (FUNDS[n] == 2) return -1;
+    *n_coins = 1;
+    *have_sat = FUNDS[n] == 1 ? amount / 2 : amount + 100000;
+    return FUNDS[n] == 1 ? 0 : 1;
 }
 
 static void w_forget(void *ctx, const uint8_t scope[32])
@@ -144,7 +303,7 @@ static void post(int n, size_t from)
                 s->len = a->u.send.records.len;
                 if (s->len) memcpy(s->rec, a->u.send.records.data, s->len);
             }
-            if (!c || !c->up || NQ == 8192) continue; /* no connection: the program drops it */
+            if (!c || c->up != 1 || NQ == 8192) continue; /* no connection, or closing: the program drops it */
             wmsg_t *m = &Q[NQ++];
             m->to = n == 0 ? c->node : 0;
             if (n == 0) m->link = c->mlink;
@@ -175,7 +334,15 @@ static void post(int n, size_t from)
             wconn_t *c = conn_of_member_key(n == 0 ? a->u.disconnect.link.remote.key : a->u.disconnect.link.local.key);
             if (!c) continue;
             if (n != 0) c->wanted = 0; /* the member's CONNECT stands no longer */
-            if (c->up) c->up = -1;     /* reported down to both sides at the next turn */
+            if (c->up == 1) {          /* reported down to both sides at the next turn */
+                c->up = -1;
+                c->closer = n;
+            }
+        } else if (a->kind == GZ_ACTION_NOTIFY && a->u.notify.code == GZ_NOTIFY_COMMAND_RESULT) {
+            RES_LEN[n] = a->u.notify.bytes.len <= sizeof RES[0] ? a->u.notify.bytes.len : 0;
+            if (RES_LEN[n]) memcpy(RES[n], a->u.notify.bytes.data, RES_LEN[n]);
+        } else if (a->kind == GZ_ACTION_NOTIFY && (a->u.notify.code >> 16) == 1) {
+            view_keep(n, (uint16_t)(a->u.notify.code & 0xffff), a->u.notify.bytes);
         } else if (a->kind == GZ_ACTION_SET_SEATED) {
             if (!a->u.set_seated.seated) UNSEATS[n]++;
         } else if (a->kind == GZ_ACTION_SET_TIMER) {
@@ -258,9 +425,11 @@ static void w_peer(int n, const gz_link_t *l, int up, int outbound, uint32_t epo
     w_event(n, &ev);
 }
 
+static unsigned long DELIVERED[NN];
 static void w_msg(int n, const gz_link_t *l, uint16_t kind, const uint8_t scope[32], const uint8_t *rec, size_t len)
 {
     gz_event_t ev;
+    DELIVERED[n]++;
     memset(&ev, 0, sizeof ev);
     ev.kind = GZ_EVENT_MESSAGE_RECEIVED;
     ev.u.message.link = *l;
@@ -283,10 +452,17 @@ static void w_turn(void)
         hl = h_link(hk.pub, c->mlink.local.key);
         if (c->up == -1) {
             c->up = 0;
-            for (size_t k = 0; k < NQ; k++) /* a connection's messages die with it */
+            /* A DISCONNECT is ordered (action.h): what its side queued on the
+             * link is sent first, then it is closed; what the other side had
+             * queued to it is lost (the program reads nothing more on a closing
+             * link, program/net.c), and nothing sent after it goes. */
+            for (size_t k = 0; k < NQ; k++)
                 if (Q[k].rec && (!memcmp(&Q[k].link, &hl, sizeof hl) || !memcmp(&Q[k].link, &c->mlink, sizeof hl))) {
-                    free(Q[k].rec);
+                    wmsg_t m = Q[k];
                     Q[k].rec = NULL;
+                    if ((m.to == 0 ? c->node : 0) == c->closer && ALIVE[m.to])
+                        w_msg(m.to, &m.link, m.kind, m.scope, m.rec, m.len);
+                    free(m.rec);
                 }
             w_peer(0, &hl, 0, 0, 0, 0);
             w_peer(c->node, &c->mlink, 0, 1, c->epoch, c->index);
@@ -303,7 +479,9 @@ static void w_turn(void)
         if (!m.rec) continue;
         Q[k].rec = NULL;
         c = conn_of_member_key(m.to == 0 ? m.link.remote.key : m.link.local.key);
-        if (c && c->up == 1 && ALIVE[m.to]) w_msg(m.to, &m.link, m.kind, m.scope, m.rec, m.len);
+        /* Closing (a DISCONNECT, up -1): what the closing side queued before it still goes. */
+        if (c && (c->up == 1 || (c->up == -1 && (m.to == 0 ? c->node : 0) == c->closer)) && ALIVE[m.to])
+            w_msg(m.to, &m.link, m.kind, m.scope, m.rec, m.len);
         free(m.rec);
     }
     NQ = 0;
@@ -339,6 +517,7 @@ static gz_status_t w_start(int n)
     rd.rewind = h_rewind;
     rd.ctx = h;
     rd.incarnation = h->incarnation;
+    rd.restored = h->restored;
     h->clock = NOW;
     ALIVE[n] = 1;
     while (more && steps++ < 1000) {
@@ -358,10 +537,13 @@ static gz_status_t w_start(int n)
     return more ? GZ_ERR_BUG : GZ_OK;
 }
 
+static uint32_t W_TEST_ENGINES; /* test engines in the next w_node (test_index_unique) */
+
 static void w_node(int n, int ident, gz_member_signing_t signing, uint32_t outcome)
 {
     h_t *h = &N[n];
-    h_init(h, ident == 0, 0);
+    memset(VW[n], 0, sizeof VW[n]); /* a new program: its view starts empty */
+    h_init(h, ident == 0, W_TEST_ENGINES);
     IDENT[n] = ident;
     h->confirm_auto = 0;
     h->clock = NOW;
@@ -377,6 +559,9 @@ static void w_node(int n, int ident, gz_member_signing_t signing, uint32_t outco
     h->cfg.member_signing = signing;
     h->cfg.test_sign_outcome = outcome;
     h->cfg.test_sign_delay_ms = 50;
+    WWALLET[n].can_plan = w_can_plan;
+    WWALLET[n].ctx = h;
+    h->cfg.wallet = W_NO_WALLET ? NULL : &WWALLET[n];
     h_new_node(h);
 }
 
@@ -385,10 +570,33 @@ static void w_node(int n, int ident, gz_member_signing_t signing, uint32_t outco
  * engine's here. */
 static secp256k1_context *TCTX;
 static void *TMEM[NN];          /* one engine memory per node, the scratch node included */
+/* The secret behind w_pub's key at (epoch, index), so that a key the engine derives is the one the lobby
+ * saved (BD5); SECRET_SKEW[n]: another seed or passphrase than at the first ready (a different key). */
+static int SECRET_SKEW[NN];
+static int W_SECRET_FAIL;       /* the key port gives no secret (a signer away) */
+/* Every secret the key port gave, per node: its epoch (review A of #98, M1). */
+static uint32_t SEC_EPOCH[NN][256];
+static int NSEC[NN];
+static int secrets_at(int n, int from, uint32_t epoch)
+{
+    int c = 0;
+    for (int k = from; k < NSEC[n] && k < 256; k++) c += SEC_EPOCH[n][k] == epoch;
+    return c;
+}
 static int w_secret(void *ctx, uint32_t epoch, uint32_t index, uint8_t sec[32])
 {
-    (void)ctx; (void)epoch;
-    memset(sec, (int)(index % 200u) + 1, 32);
+    tr_sha256_t h;
+    char l[80];
+    const char *pre = "gazpacho test key: ";
+    int n = node_of(ctx);
+    if (W_SECRET_FAIL) return 0;
+    if (NSEC[n] < 256) SEC_EPOCH[n][NSEC[n]++] = epoch;
+    snprintf(l, sizeof l, "node %d epoch %u index %u%s", IDENT[n], (unsigned)epoch, (unsigned)index,
+             SECRET_SKEW[n] ? " skewed" : "");
+    tr_sha256_init(&h);
+    tr_sha256_write(&h, (const uint8_t *)pre, strlen(pre));
+    tr_sha256_write(&h, (const uint8_t *)l, strlen(l));
+    tr_sha256_done(&h, sec);
     return 1;
 }
 
@@ -417,6 +625,9 @@ static void w_node_engine(int n, int ident, gz_member_signing_t signing, uint32_
     h->cfg.secp = TCTX;
     h->cfg.sign_mem = TMEM[n];
     h->cfg.sign_mem_size = gz_node_sign_size();
+    WWALLET[n].can_plan = w_can_plan;
+    WWALLET[n].ctx = h;
+    h->cfg.wallet = W_NO_WALLET ? NULL : &WWALLET[n];
     h_new_node(h);
 }
 
@@ -425,14 +636,23 @@ static void w_reset(void)
     for (size_t k = 0; k < NQ; k++) free(Q[k].rec);
     NQ = 0;
     NSENT = 0;
+    memset(NPUB, 0, sizeof NPUB);
+    memset(NSEC, 0, sizeof NSEC);
     memset(C, 0, sizeof C);
     memset(NT, 0, sizeof NT);
     memset(ALIVE, 0, sizeof ALIVE);
     memset(PUB_FAIL, 0, sizeof PUB_FAIL);
+    memset(BAD_INDEX, 0, sizeof BAD_INDEX);
     memset(SIGN_FAIL, 0, sizeof SIGN_FAIL);
     memset(FORGETS, 0, sizeof FORGETS);
     memset(UNSEATS, 0, sizeof UNSEATS);
     NOW = W_NOW0;
+    memset(FUNDS, 0, sizeof FUNDS);
+    memset(FUNDS_ASKED, 0, sizeof FUNDS_ASKED);
+    W_NO_WALLET = 0;
+    memset(VW, 0, sizeof VW);
+    VIEW_ERRORS = 0;
+    gzp_view_clear(&PV1);
 }
 
 /* A world of a host and `members` members, each started on empty storage. */
@@ -476,6 +696,7 @@ static gz_status_t w_restart(int n)
     }
     NQ = 0;
     NT[n] = 0;
+    view_restart(n);
     h_new_node(&N[n]);
     return w_start(n);
 }
@@ -530,11 +751,21 @@ static int member_join(int n, const terms_t *t)
     return w_cmd(n, GZ_CMD_LOBBY_JOIN, a, 3);
 }
 
+static slot_t *slot(int n, const terms_t *t);
+
+/* With `unlock`: the ready given with the passphrase, for the values the
+ * member holds (16, the seen_current_digest; review of #79, M1), or the
+ * terms' own before it has any. */
 static int scope_cmd(int n, uint16_t code, const terms_t *t, int unlock)
 {
-    uint8_t u = 1;
-    h_arg_t a[2] = {{12, t->scope, 32}, {14, &u, 1}};
-    return w_cmd(n, code, a, unlock ? 2 : 1);
+    uint8_t u = 1, d[32];
+    const slot_t *s = slot(n, t);
+    if (s && !s->host && s->lobby.m.have_terms)
+        memcpy(d, s->lobby.m.frozen ? s->lobby.m.frozen_digest : s->lobby.m.current_digest, 32);
+    else
+        gz_terms_current_digest(t->current, t->cn, d);
+    h_arg_t a[3] = {{12, t->scope, 32}, {14, &u, 1}, {16, d, 32}};
+    return w_cmd(n, code, a, unlock ? 3 : 1);
 }
 
 static slot_t *slot(int n, const terms_t *t)
@@ -595,7 +826,7 @@ static int batch_with(int n, const uint32_t *types, size_t nt)
 
 static void no_errors(int upto)
 {
-    CHECK(ERRORS == 0);
+    CHECK(ERRORS == 0 && VIEW_ERRORS == 0);
     for (int n = 0; n <= upto; n++)
         if (ALIVE[n]) CHECK_NO_NODE_ERROR(&N[n]);
 }
@@ -657,27 +888,20 @@ static void stranger(int who, int hello, gz_link_t *l)
 /* An outsider `who` joins lobby `t` on fresh keys of its own: the connection, then the join. */
 static void outsider_join(int who, const terms_t *t, gz_link_t *l)
 {
-    lt_key_t hk, ck, fk;
+    lt_key_t hk, ck;
     char name[48];
-    uint8_t b[32], sf[64], sc[64], aux[32], buf[400];
+    uint8_t buf[400];
     gz_lobby_enc_t e;
     size_t n;
     whost(&hk);
     snprintf(name, sizeof name, "outsider %d contribution", who);
     lt_key(&ck, name);
-    snprintf(name, sizeof name, "outsider %d factory", who);
-    lt_key(&fk, name);
     *l = h_link(hk.pub, ck.pub);
-    memset(aux, 0, sizeof aux);
-    gz_lobby_binding(t->scope, fk.pub, ck.pub, b);
-    CHECK(secp256k1_schnorrsig_sign32(lt_ctx(), sf, b, &fk.kp, aux) == 1);
-    CHECK(secp256k1_schnorrsig_sign32(lt_ctx(), sc, b, &ck.kp, aux) == 1);
+    /* K1: a join is the envelope alone, no factory key and no binding (the link proves the contribution
+     * key; the factory key and its binding come with the first ready) */
     gz_lobby_enc_start(&e, buf, sizeof buf, GZ_KIND_JOIN, t->scope);
-    gz_lobby_enc_record(&e, 2, fk.pub, 33);
-    gz_lobby_enc_record(&e, 4, sf, 64);
-    gz_lobby_enc_record(&e, 6, sc, 64);
     n = gz_lobby_enc_done(&e);
-    CHECK(n > 38);
+    CHECK(n == 38);
     w_peer(0, l, 1, 0, 0, 0);
     w_msg(0, l, GZ_KIND_JOIN, t->scope, buf + 38, n - 38);
 }
@@ -701,16 +925,18 @@ static void two_lobbies(gz_member_signing_t signing, uint32_t outcome)
 static void test_two_lobbies(void)
 {
     static const uint32_t first[] = {GZ_RECORD_KEY_EPOCH, GZ_RECORD_KEY_INDEX, GZ_RECORD_GUARD, GZ_RECORD_SLOT_OPENED,
-                                     GZ_REC_LOBBY_OPENED};
-    static const uint32_t next[] = {GZ_RECORD_KEY_INDEX, GZ_RECORD_GUARD, GZ_RECORD_SLOT_OPENED, GZ_REC_LOBBY_OPENED};
-    static const uint32_t mfirst[] = {GZ_RECORD_KEY_EPOCH, GZ_RECORD_KEY_INDEX, GZ_RECORD_GUARD, GZ_RECORD_SLOT_OPENED};
+                                     GZ_RECORD_LOCAL_IDS, GZ_REC_LOBBY_OPENED};
+    static const uint32_t next[] = {GZ_RECORD_KEY_INDEX, GZ_RECORD_GUARD, GZ_RECORD_SLOT_OPENED, GZ_RECORD_LOCAL_IDS,
+                                    GZ_REC_LOBBY_OPENED};
+    static const uint32_t mfirst[] = {GZ_RECORD_KEY_EPOCH, GZ_RECORD_KEY_INDEX, GZ_RECORD_GUARD, GZ_RECORD_SLOT_OPENED,
+                                      GZ_RECORD_LOCAL_IDS};
     size_t batches[5], marks[5];
     two_lobbies(GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_FUNDING);
     /* The slot's first batch: the key's index and the guard before the key
      * is used, the slot and its lobby together (7.4). Exactly two batches on
      * the host so far, one per lobby. */
-    CHECK(N[0].n_batches == 2 && N[0].batches[0].n == 5 && N[0].batches[1].n == 4);
-    CHECK(batch_with(0, first, 5) && batch_with(0, next, 4) && batch_with(1, mfirst, 4));
+    CHECK(N[0].n_batches == 2 && N[0].batches[0].n == 6 && N[0].batches[1].n == 5);
+    CHECK(batch_with(0, first, 6) && batch_with(0, next, 5) && batch_with(1, mfirst, 5));
     /* The guard rides with every key_index, its counter one higher each time (journal.md 8.3). */
     CHECK(N[0].batches[0].recs[2].type == GZ_RECORD_GUARD && N[0].batches[1].recs[1].type == GZ_RECORD_GUARD &&
           gz_get_u64(N[0].batches[1].recs[1].bytes.data + 40) == gz_get_u64(N[0].batches[0].recs[2].bytes.data + 40) + 1 &&
@@ -965,11 +1191,14 @@ static void test_refusals(void)
         CHECK(N[1].n_batches == 0 && gz_route_slot_by_scope(N[1].n, t[0].scope) < 0);
         CHECK(w_restart(1) == GZ_OK && N[1].n_batches == 0);
     }
-    /* A key the port will not sign with: the join is not made, nothing breaks. */
+    /* A key the port will not sign with (K1: a join carries no signature, so it is made; the first ready,
+     * which the contribution key signs and which carries the binding, is not): nothing breaks. */
     SIGN_FAIL[1] = 1;
     CHECK(member_join(1, &t[0]) == 200);
     w_run(2000, 100);
-    CHECK(slot(1, &t[0]) && !slot(1, &t[0])->lobby.m.joined && h_records_of(&N[1], GZ_REC_JOINED) == 0);
+    CHECK(slot(1, &t[0]) && slot(1, &t[0])->lobby.m.joined && h_records_of(&N[1], GZ_REC_JOINED) == 1);
+    CHECK(!slot(1, &t[0])->lobby.m.ready && h_records_of(&N[1], GZ_REC_READY_SENT) == 0 &&
+          h_records_of(&N[1], GZ_REC_SEAT_KEY) == 0);
     SIGN_FAIL[1] = 0;
     /* A second join for the same lobby, and a ninth lobby: refused. */
     CHECK(member_join(1, &t[0]) == 409);
@@ -1017,7 +1246,7 @@ static void test_refusals(void)
         memset(x, 0, sizeof *x);
     }
     /* Unknown commands in the lobby's and the node's ranges. */
-    CHECK(w_cmd(1, 0x01ff, NULL, 0) == 404 && w_cmd(1, 0x04ff, NULL, 0) == 404 && w_cmd(0, 0x0109, NULL, 0) == 404);
+    CHECK(w_cmd(1, 0x01ff, NULL, 0) == 404 && w_cmd(1, 0x04ff, NULL, 0) == 404 && w_cmd(0, 0x010b, NULL, 0) == 404);
     /* The test commands for the stand-in's slots do not reach a slot that
      * holds a lobby: it is closed by its lobby alone, with its records. */
     {
@@ -1193,6 +1422,113 @@ static int ready_seen(int n, const terms_t *t, const uint8_t digest[32])
  * values than the lobby's is refused and opens nothing; a lock closes the gate and the key is gone. The
  * contribution key (no factory asked) is the lobby's in any case. Kills sg-at-join-any-digest and the
  * reviewer's a-atjoin-bypass. */
+/* A join ready under AT_JOIN (field 24, bound by 26) with the signing engine: the lobby's
+ * factory key is derived at the join, as a ready's is (#52), so the key hook gives it for
+ * the digest joined for, and not for another (review of #79's join-secret routing). */
+static void test_join_ready_key_hook(void)
+{
+    terms_t t;
+    lt_key_t hk;
+    uint8_t d[32], other[32], one = 1;
+    secp256k1_keypair f, kc;
+    whost(&hk);
+    w_reset();
+    w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    w_node_engine(1, 1, GZ_MEMBER_SIGNING_AT_JOIN, GZ_TEST_SIGN_UNFINISHED);
+    w_node_engine(2, 2, GZ_MEMBER_SIGNING_AT_JOIN, GZ_TEST_SIGN_UNFINISHED);
+    for (int n = 0; n <= 2; n++) CHECK(w_start(n) == GZ_OK);
+    make_terms(&t, 4, 4, 3010);
+    CHECK(host_open(&t, 0) == 200);
+    gz_terms_current_digest(t.current, t.cn, d);
+    memcpy(other, d, 32);
+    other[0] ^= 1;
+    {
+        h_arg_t j[5] = {{12, t.scope, 32}, {14, hk.pub, 33}, {16, ADDR, sizeof ADDR - 1}, {24, &one, 1}, {26, d, 32}};
+        CHECK(w_cmd(1, GZ_CMD_LOBBY_JOIN, j, 5) == 200);
+        /* no key before the terms are here (L-4): the join holds none */
+        CHECK(slot(1, &t) && !memcmp(slot(1, &t)->gate_secret, (const uint8_t[32]){0}, 32));
+        /* member 2 joined ready for values the host does not have: no key at all, ever */
+        h_arg_t j2[5] = {{12, t.scope, 32}, {14, hk.pub, 33}, {16, ADDR, sizeof ADDR - 1}, {24, &one, 1}, {26, other, 32}};
+        CHECK(w_cmd(2, GZ_CMD_LOBBY_JOIN, j2, 5) == 200);
+    }
+    w_run(4000, 100);
+    CHECK(slot(2, &t) && slot(2, &t)->lobby.m.have_terms && !memcmp(slot(2, &t)->gate_secret, (const uint8_t[32]){0}, 32));
+    /* and its gate is closed, not open with a key it does not have (boundary review of #55, Low) */
+    CHECK(slot(2, &t) && !slot(2, &t)->gate_open && !slot(2, &t)->gate_have && member_ready(2, &t) == 0);
+    slot_t *s = slot(1, &t);
+    CHECK(s && N[1].n->sign_on && s->gate_open && s->gate_have && !memcmp(s->gate_digest, d, 32));
+    CHECK(gz_sg_keys(N[1].n, t.scope, d, &f, &kc) == 1);          /* the factory key, for the values joined for */
+    CHECK(gz_sg_keys(N[1].n, t.scope, other, &f, &kc) == 0);      /* and for no other */
+    /* a lock closes the gate: the secret is wiped, every byte, and the key is gone */
+    CHECK(w_cmd(1, GZ_CMD_SIGNING_LOCK, NULL, 0) == 200);
+    w_run(1000, 100);
+    if (s) {
+        uint8_t zero[32] = {0};
+        CHECK(!s->gate_have && !memcmp(s->gate_secret, zero, 32));
+    }
+    CHECK(gz_sg_keys(N[1].n, t.scope, d, &f, &kc) == 0);
+    w_free(2);
+}
+
+/* The boundary review of #55, Low: a join ready whose factory key cannot be derived (the key
+ * port gives no secret) leaves the gate closed, never open with gate_have and a zero secret;
+ * the seat is not counted Ready and the person readies again. */
+static void test_join_ready_derive_fails(void)
+{
+    terms_t t;
+    lt_key_t hk;
+    uint8_t d[32], one = 1;
+    secp256k1_keypair f, kc;
+    whost(&hk);
+    w_reset();
+    w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    w_node_engine(1, 1, GZ_MEMBER_SIGNING_AT_JOIN, GZ_TEST_SIGN_UNFINISHED);
+    for (int n = 0; n <= 1; n++) CHECK(w_start(n) == GZ_OK);
+    make_terms(&t, 4, 4, 3011);
+    CHECK(host_open(&t, 0) == 200);
+    gz_terms_current_digest(t.current, t.cn, d);
+    W_SECRET_FAIL = 1;
+    {
+        h_arg_t j[5] = {{12, t.scope, 32}, {14, hk.pub, 33}, {16, ADDR, sizeof ADDR - 1}, {24, &one, 1}, {26, d, 32}};
+        CHECK(w_cmd(1, GZ_CMD_LOBBY_JOIN, j, 5) == 200);
+    }
+    w_run(4000, 100);
+    W_SECRET_FAIL = 0;
+    slot_t *s = slot(1, &t);
+    CHECK(s && s->lobby.m.have_terms && !s->gate_open && !s->gate_have && !s->gate_derive);
+    CHECK(member_ready(1, &t) == 0);
+    CHECK(gz_sg_keys(N[1].n, t.scope, d, &f, &kc) == 0);
+    w_free(1);
+}
+
+/* Review A of #55 (refused-ready-keeps-gate): a ready with the passphrase that opens the gate
+ * and is then refused by the lobby closes the gate again. The member answered a ready check;
+ * a lock closes its gate but keeps it Ready (rule 4, the check in flight); a ready with the
+ * passphrase then opens the gate, and the lobby refuses it (already Ready at these values). */
+static void test_refused_ready_closes_gate(void)
+{
+    terms_t t;
+    w_reset();
+    w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_FUNDING);
+    w_node(1, 1, GZ_MEMBER_SIGNING_AT_JOIN, GZ_TEST_SIGN_FUNDING);
+    w_node(2, 2, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_FUNDING);
+    w_node(3, 3, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_FUNDING);
+    for (int n = 0; n <= 3; n++) CHECK(w_start(n) == GZ_OK);
+    make_terms(&t, 3, 3, 3012);
+    CHECK(host_open(&t, 0) == 200);
+    for (int n = 1; n <= 3; n++) CHECK(member_join(n, &t) == 200);
+    w_run(4000, 100);
+    CHECK(scope_cmd(1, GZ_CMD_LOBBY_READY, &t, 1) == 200);
+    w_run(1000, 100);
+    slot_t *s = slot(1, &t);
+    CHECK(host_state(&t) == GZ_LOBBY_READY_CHECK && s && gz_lobby_member_check_in_flight(&s->lobby.m));
+    CHECK(w_cmd(1, GZ_CMD_SIGNING_LOCK, NULL, 0) == 200);
+    CHECK(s && !s->gate_open && member_ready(1, &t) == 1);
+    CHECK(scope_cmd(1, GZ_CMD_LOBBY_READY, &t, 1) == 409);
+    CHECK(s && !s->gate_open && !s->gate_have);
+    w_free(3);
+}
+
 static void test_at_join_key_hook(void)
 {
     terms_t t;
@@ -1218,8 +1554,12 @@ static void test_at_join_key_hook(void)
     CHECK(gz_sg_keys(N[1].n, t.scope, d, &f, &kc) == 0 && gz_sg_keys(N[1].n, t.scope, NULL, NULL, &kc) == 1);
     /* a ready for values the lobby does not have: refused, the gate untouched (L5) */
     CHECK(ready_seen(1, &t, other) == 409 && !s->gate_have && !s->gate_open);
-    /* a passphrase ready without the digest: a bad request */
-    CHECK(scope_cmd(1, GZ_CMD_LOBBY_READY, &t, 1) == 400 && !s->gate_have);
+    /* a passphrase ready without the digest: a bad request (scope_cmd sends one since W12) */
+    {
+        uint8_t u1 = 1;
+        h_arg_t r[2] = {{12, t.scope, 32}, {14, &u1, 1}};
+        CHECK(w_cmd(1, GZ_CMD_LOBBY_READY, r, 2) == 400 && !s->gate_have);
+    }
     /* the ready for the values shown: the gate opens, bound to them */
     CHECK(ready_seen(1, &t, d) == 200 && s->gate_have && memcmp(s->gate_digest, d, 32) == 0);
     w_run(1000, 100);
@@ -1316,7 +1656,8 @@ static void test_hostile(unsigned long events, uint64_t seed)
 {
     static const uint16_t kinds[] = {16, 18, 20, 22, 24, 26, 28, 30, 32, 34, 36, 63, 64, 70, 78, 80, 81, 130,
                                      32767, 0, 2, 0xffff, 15, 17};
-    static const uint16_t codes[] = {GZ_CMD_LOBBY_OPEN, GZ_CMD_LOBBY_JOIN, GZ_CMD_LOBBY_READY, GZ_CMD_LOBBY_UNREADY,
+    static const uint16_t codes[] = {GZ_CMD_API_PAUSE, GZ_CMD_API_SET_SIGNING, GZ_CMD_API_SET_CONDITIONS, 0x0d7f, 0x010a,
+                                     GZ_CMD_LOBBY_OPEN, GZ_CMD_LOBBY_JOIN, GZ_CMD_LOBBY_READY, GZ_CMD_LOBBY_UNREADY,
                                      GZ_CMD_LOBBY_LEAVE, GZ_CMD_LOBBY_SET_VALUES, GZ_CMD_LOBBY_REMOVE,
                                      GZ_CMD_LOBBY_CANCEL, GZ_CMD_SIGNING_UNLOCK, GZ_CMD_SIGNING_LOCK, 0x7e86, 0x0109,
                                      0x0400, 0x7e80, 0x7e81};
@@ -1519,6 +1860,86 @@ static void test_gate_refused_ready(void)
     w_free(1);
 }
 
+/* The host sets the lobby's values again (the same values, a new version):
+ * every member's current digest changes. */
+static int host_set_same_values(const terms_t *t)
+{
+    slot_t *s = slot(0, t);
+    uint8_t vals[8 * GZ_TERMS_MAX_ADJ];
+    size_t n;
+    if (!s) return -1;
+    n = s->lobby.h.values.n_values;
+    for (size_t k = 0; k < n; k++) gz_put_u64(vals + 8 * k, s->lobby.h.values.val[k].value);
+    h_arg_t a[2] = {{12, t->scope, 32}, {14, vals, 8 * n}};
+    return w_cmd(0, GZ_CMD_LOBBY_SET_VALUES, a, 2);
+}
+
+/* The AT_JOIN gate is bound to the terms the person saw (RULE-NODE:GATE_DIGEST;
+ * kills sg-gate-digest-off and sg-refused-ready-rebinds, which no test reached
+ * before #89's CI ran these mutants).
+ *
+ * Why the existing tests missed them. test_at_join_key_hook readies for the
+ * shown values and then for other values, but the second ready is refused at
+ * its own digest check (RULE-NODE:READY_SEEN_DIGEST), before the gate is
+ * touched; and the lobby's current terms never change behind an open gate,
+ * so the gate's own compare in ls_may_answer is never asked a question it
+ * could answer wrongly. A refused ready that had rebound the gate (the only
+ * way to reach the restore) needs a ready for the current values that the
+ * lobby itself refuses; no test made one.
+ *
+ * 1. The member readies for the values shown: the gate opens for that digest.
+ * 2. The host sets new values (a new version): the gate does not answer for
+ *    them. The member is not ready, and no factory key exists for them.
+ * 3. A ready for the new values that the lobby refuses (it is made to refuse
+ *    by marking the member not joined, a state the lobby refuses a ready in):
+ *    the gate keeps the digest it had, not the refused ready's.
+ * 4. The person readies for the new values: the gate opens for them. */
+static void test_gate_bound_to_terms(void)
+{
+    terms_t t;
+    uint8_t d[32], d2[32];
+    secp256k1_keypair f, kc;
+    w_reset();
+    w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    w_node_engine(1, 1, GZ_MEMBER_SIGNING_AT_JOIN, GZ_TEST_SIGN_UNFINISHED);
+    w_node(2, 2, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    w_node(3, 3, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    for (int n = 0; n <= 3; n++) CHECK(w_start(n) == GZ_OK);
+    make_terms(&t, 4, 4, 5000);
+    CHECK(host_open(&t, 0) == 200);
+    for (int n = 1; n <= 3; n++) CHECK(member_join(n, &t) == 200);
+    w_run(4000, 100);
+    slot_t *s = slot(1, &t);
+    CHECK(s && N[1].n->sign_on && s->lobby.m.have_terms);
+    if (!s) { w_free(3); return; }
+    memcpy(d, s->lobby.m.current_digest, 32);
+    /* 1 */
+    CHECK(ready_seen(1, &t, d) == 200 && s->gate_open && s->gate_have && memcmp(s->gate_digest, d, 32) == 0);
+    w_run(1000, 100);
+    CHECK(member_ready(1, &t) == 1 && host_ready(&t) == 3);
+    /* 2 */
+    CHECK(host_set_same_values(&t) == 200);
+    w_run(2000, 100);
+    memcpy(d2, s->lobby.m.current_digest, 32);
+    CHECK(memcmp(d2, d, 32) != 0);                          /* the member has the new values */
+    CHECK(host_ready(&t) == 2);                             /* the gate does not answer for them: the other two re-ready, not this one */
+    CHECK(memcmp(s->gate_digest, d, 32) == 0);              /* still bound to what the person saw */
+    CHECK(gz_sg_keys(N[1].n, t.scope, d2, &f, &kc) == 0);   /* no factory key for the new values */
+    /* 3 */
+    s->lobby.m.joined = 0;
+    CHECK(ready_seen(1, &t, d2) == 409);
+    s->lobby.m.joined = 1;
+    CHECK(s->gate_have && memcmp(s->gate_digest, d, 32) == 0);   /* the refused ready did not rebind */
+    CHECK(gz_sg_keys(N[1].n, t.scope, d2, &f, &kc) == 0);
+    /* 4 */
+    CHECK(ready_seen(1, &t, d2) == 200 && memcmp(s->gate_digest, d2, 32) == 0);
+    w_run(1000, 100);
+    CHECK(member_ready(1, &t) == 1 && gz_sg_keys(N[1].n, t.scope, d2, &f, &kc) == 1);
+    CHECK(gz_sg_keys(N[1].n, t.scope, d, &f, &kc) == 0);    /* and none for the old values */
+    no_errors(3);
+    w_free(3);
+}
+
 /* ---- 7. a slot left out at a start keeps its place (review B of PR 44, H1) ---------- */
 
 /* The key port cannot give a slot's keys at a start, and gives them again
@@ -1544,6 +1965,12 @@ static void test_left_out(void)
     CHECK(w_restart(1) == GZ_OK && slot(1, &t[0]) == NULL && N[1].n->np.skipped_slots == 1);
     PUB_FAIL[1] = 0;
     CHECK(said(1, mark, "attention lobby-left-out scope=") == 1);
+    {   /* and its attention item, emitted at the start (P6a) */
+        char aid[80];
+        const char *id = gz_api_local_id(N[1].n, t[0].scope);
+        snprintf(aid, sizeof aid, "att_%s", id ? id + 4 : "");
+        CHECK(id && vf8(view_of(1, GZ_VIEW_ATTENTION, aid), GZ_VAT_CODE) == GZ_ATT_LOBBY_LEFT_OUT);
+    }
     CHECK(member_join(1, &t[0]) == 503 && scope_cmd(1, GZ_CMD_LOBBY_READY, &t[0], 0) == 503);
     CHECK(w_restart(1) == GZ_OK && slot(1, &t[0]) != NULL && N[1].n->np.skipped_slots == 0);
     w_run(3000, 100);
@@ -1612,7 +2039,8 @@ static void test_node_record_fields(void)
         gz_rec_put(rec, sizeof rec, &at, 14, v, 4);
         v[0] = 1;
         gz_rec_put(rec, sizeof rec, &at, 22, v, 1);
-        if (k == 2) gz_rec_put(rec, sizeof rec, &at, 24, v, 1); /* unknown, even */
+        if (k == 2) gz_rec_put(rec, sizeof rec, &at, 26, v, 1); /* unknown, even (24 is the conditions' version now) */
+        if (k == 4) gz_rec_put(rec, sizeof rec, &at, 24, v, 1); /* the conditions' version, not 4 bytes */
         if (k == 3) gz_rec_put(rec, sizeof rec, &at, 25, v, 1); /* unknown, odd */
         h_add_batch(x, 1, 1, GZ_RECORD_SLOT_OPENED, rec, at);
         x->incarnation = 1;
@@ -1656,6 +2084,378 @@ static void test_timer_of_ended_lobby(void)
     w_free(1);
 }
 
+/* ---- 10. the view and the API engine (P6a) ------------------------------------------ */
+
+static const char *lid(int n, const terms_t *t)
+{
+    slot_t *s = slot(n, t);
+    return s ? s->view.local_id : "";
+}
+
+/* An API request, as the API server sends it: an id, a method, a path, a
+ * digest (here 32 bytes of `dig`), the command and its arguments. */
+static int w_req(int n, uint16_t code, const char *rid, const char *path, uint8_t dig, const h_arg_t *args, size_t na)
+{
+    static uint8_t buf[8192];
+    uint8_t c2[2], d[32];
+    size_t at = 0, mark;
+    if (N[n].n_log > H_MAX_LOG - 2000) N[n].n_log = 0; /* the log is a window, as in w_event */
+    mark = N[n].n_log;
+    int status = 0;
+    gz_event_t ev;
+    memset(d, dig, 32);
+    gz_put_u16(c2, code);
+    gz_rec_put(buf, sizeof buf, &at, GZ_CMD_REC_REQUEST_ID, (const uint8_t *)rid, strlen(rid));
+    gz_rec_put(buf, sizeof buf, &at, GZ_CMD_REC_METHOD, (const uint8_t *)"POST", 4);
+    gz_rec_put(buf, sizeof buf, &at, GZ_CMD_REC_PATH, (const uint8_t *)path, strlen(path));
+    gz_rec_put(buf, sizeof buf, &at, GZ_CMD_REC_DIGEST, d, 32);
+    gz_rec_put(buf, sizeof buf, &at, GZ_CMD_REC_COMMAND, c2, 2);
+    for (size_t i = 0; i < na; i++) gz_rec_put(buf, sizeof buf, &at, args[i].type, args[i].v, args[i].len);
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_USER_COMMAND;
+    ev.u.user.bytes.data = buf;
+    ev.u.user.bytes.len = at;
+    if (w_event(n, &ev) != GZ_OK) return -1;
+    for (size_t i = mark; i < N[n].n_log; i++)
+        if (N[n].log[i].a.kind == GZ_ACTION_NOTIFY && !strncmp(N[n].log[i].text, "result ", 7)) status = atoi(N[n].log[i].text + 7);
+    return status;
+}
+
+/* Kinds 2, 3 and 1: a member's lobby, a hosted lobby, the status; through
+ * Funding; then every node restarted, and every object emitted again, no
+ * older than before (rule 7). */
+static void test_views(void)
+{
+    wview_t *w;
+    gz_bytes_t v;
+    two_lobbies(GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_FUNDING);
+    w_run(3000, 100);
+    /* Every lobby has a local id, saved in its slot's first batch (7.3, 7.5). */
+    CHECK(strncmp(lid(0, &TA), "lob_", 4) == 0 && strlen(lid(0, &TA)) == 20 && strcmp(lid(0, &TA), lid(0, &TB)) != 0);
+    CHECK(strncmp(lid(1, &TA), "lob_", 4) == 0 && h_records_of(&N[1], GZ_RECORD_LOCAL_IDS) == 2);
+    /* The member's lobby. */
+    w = view_of(1, GZ_VIEW_LOBBY, lid(1, &TA));
+    CHECK(w && vf(w, GZ_VLB_FINGERPRINT, &v) && v.len == 32 && !memcmp(v.data, TA.scope, 32));
+    CHECK(vf(w, GZ_VLB_HOST_KEY, &v) && v.len == 33 && vf(w, GZ_VLB_HOST_ADDRESS, &v) && v.len == sizeof ADDR - 1);
+    CHECK(vf8(w, GZ_VLB_SEAT) == GZ_VSEAT_READY && vf(w, GZ_VLB_READY_VERSION, &v) && v.len == 4);
+    CHECK(vf(w, GZ_VLB_GATE, &v) && v.len == 10 && v.data[0] == GZ_GATE_NONE && v.data[1] == 1);
+    CHECK(vf(w, GZ_VLB_OUTER, &v) && v.len == TA.on && !memcmp(v.data, TA.outer, TA.on));
+    CHECK(vf(w, GZ_VLB_FIT, &v) && v.len == 18 && v.data[0] == GZ_VFIT_FITS && v.data[1] == 0);
+    CHECK(!vf(w, GZ_VLB_OUTCOME, &v) && !vf(w, GZ_VLB_LOCKED_SINCE, &v) && vf(w, GZ_VLB_SINCE, &v));
+    CHECK(vf8(w, GZ_VLB_DOING) == GZ_DOING_READY_CHECK || vf8(w, GZ_VLB_DOING) == GZ_DOING_IN_LOBBY_WAITING);
+    /* The hosted lobby: three seats, each Ready, in order of joining. */
+    w = view_of(0, GZ_VIEW_HOST_LOBBY, lid(0, &TA));
+    CHECK(w && vf(w, GZ_VHL_COUNTS, &v) && v.len == 8 && gz_get_u16(v.data) == 3 && gz_get_u16(v.data + 2) == 3 &&
+          gz_get_u16(v.data + 4) == 0 && gz_get_u16(v.data + 6) == 0);
+    CHECK(vf(w, GZ_VHL_SEATS, &v) && v.len == 3 * GZ_VHL_SEAT_LEN);
+    for (int k = 0; k < 3 && v.len == 3 * GZ_VHL_SEAT_LEN; k++) {
+        lt_key_t mk;
+        wkey(k + 1, 0, slot(k + 1, &TA)->key_index, &mk);
+        CHECK(!memcmp(v.data + k * GZ_VHL_SEAT_LEN, mk.pub, 33) && v.data[k * GZ_VHL_SEAT_LEN + 33] == GZ_VSEAT_READY &&
+              (v.data[k * GZ_VHL_SEAT_LEN + 34] & GZ_VHL_F_CONNECTED));
+    }
+    CHECK(vf8(w, GZ_VHL_LISTED) == 1 && vf8(view_of(0, GZ_VIEW_HOST_LOBBY, lid(0, &TB)), GZ_VHL_LISTED) == 0);
+    /* The status: the role, both lobbies, the signing setting in force. */
+    w = view_of(1, GZ_VIEW_STATUS, GZ_VIEW_STATUS_ID);
+    CHECK(w && vf8(w, GZ_VST_ROLE) == 0 && vf(w, GZ_VST_SIGNING, &v) && v.len == 7 && v.data[0] == GZ_MEMBER_SIGNING_AUTO &&
+          v.data[1] == 0xff && vf(w, GZ_VST_PAUSE, &v) && v.data[0] == GZ_PAUSE_OFF);
+    CHECK(vf(w, GZ_VST_LOBBIES, &v) && v.len == 2 * (12 + 20) && vf(w, GZ_VST_DOING, &v) && v.len == 30);
+    CHECK(vf8(view_of(0, GZ_VIEW_STATUS, GZ_VIEW_STATUS_ID), GZ_VST_ROLE) == 1);
+    /* Funding: the round and the outcome. */
+    w_run(32000, 500);
+    w = view_of(1, GZ_VIEW_LOBBY, lid(1, &TA));
+    CHECK(vf8(w, GZ_VLB_ROUND) == GZ_LOBBY_FUNDING && vf(w, GZ_VLB_OUTCOME, &v) && v.data[0] == GZ_OUTCOME_STARTED &&
+          vf8(w, GZ_VLB_DOING) == GZ_DOING_AWAITING_FUNDING);
+    w = view_of(0, GZ_VIEW_HOST_LOBBY, lid(0, &TB));
+    CHECK(vf8(w, GZ_VHL_STAGE) == GZ_LOBBY_FUNDING && vf(w, GZ_VHL_ROUND, &v) && v.len == 9 && v.data[0] == 1);
+    no_errors(4);
+    /* A crash of every node (kill -9): the program forgets the view; each
+     * start emits every object again, newer than before (rule 7). */
+    for (int n = 0; n <= 4; n++) CHECK(w_restart(n) == GZ_OK);
+    CHECK(view_of(0, GZ_VIEW_HOST_LOBBY, lid(0, &TA)) && view_of(0, GZ_VIEW_HOST_LOBBY, lid(0, &TB)));
+    CHECK(view_of(1, GZ_VIEW_LOBBY, lid(1, &TA)) && view_of(1, GZ_VIEW_LOBBY, lid(1, &TB)) &&
+          view_of(4, GZ_VIEW_LOBBY, lid(4, &TB)) && view_of(1, GZ_VIEW_STATUS, GZ_VIEW_STATUS_ID));
+    CHECK(vf8(view_of(1, GZ_VIEW_LOBBY, lid(1, &TA)), GZ_VLB_ROUND) == GZ_LOBBY_FUNDING);
+    no_errors(4);
+    w_free(4);
+}
+
+/* A member whose conditions refuse the terms: its lobby's last object says
+ * so, with the failing condition and both values (14.1, refused_at_check). */
+static void test_view_refusal(void)
+{
+    terms_t t;
+    uint8_t cond[27];
+    lt_key_t hk;
+    gz_bytes_t v;
+    const char *id;
+    wview_t *w;
+    whost(&hk);
+    w_world(1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_FUNDING);
+    make_terms(&t, 3, 3, 900);
+    CHECK(host_open(&t, 0) == 200);
+    memset(cond, 0, sizeof cond);
+    gz_put_u16(cond + 23, 50);   /* the terms' minimum must be at least 50 */
+    h_arg_t a[4] = {{12, t.scope, 32}, {14, hk.pub, 33}, {16, ADDR, sizeof ADDR - 1}, {18, cond, sizeof cond}};
+    CHECK(w_cmd(1, GZ_CMD_LOBBY_JOIN, a, 4) == 200);
+    id = gz_api_local_id(N[1].n, t.scope);
+    CHECK(id != NULL);
+    w_run(3000, 100);
+    /* It does not join terms its conditions refuse; the object says which term, with both values. */
+    w = view_of(1, GZ_VIEW_LOBBY, id ? id : "");
+    CHECK(w && vf8(w, GZ_VLB_SEAT) != GZ_VSEAT_JOINED && vf8(w, GZ_VLB_SEAT) != GZ_VSEAT_READY);
+    CHECK(vf(w, GZ_VLB_FIT, &v) && v.len == 18 && v.data[0] == GZ_VFIT_DOES_NOT_FIT && v.data[1] == GZ_TT_MINIMUM &&
+          gz_get_u64(v.data + 2) == 50 && gz_get_u64(v.data + 10) == 3);
+    no_errors(1);
+    w_free(1);
+}
+
+/* The host's side: a seat that refused (unready reason 1, 15.3), counted and
+ * raised as attention; the member's side behind a closed gate: locked, with
+ * its attention item, which goes once the person readies with the passphrase. */
+static void test_view_seats(void)
+{
+    terms_t t;
+    lt_key_t hk, m1;
+    gz_link_t l1;
+    gz_bytes_t v;
+    wview_t *w;
+    char aid[80];
+    uint8_t rec[4] = {0x01, 0x02, 0x00, 0x01};
+    whost(&hk);
+    w_reset();
+    w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_FUNDING);
+    w_node(1, 1, GZ_MEMBER_SIGNING_AT_JOIN, GZ_TEST_SIGN_FUNDING);
+    w_node(2, 2, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_FUNDING);
+    for (int n = 0; n <= 2; n++) CHECK(w_start(n) == GZ_OK);
+    make_terms(&t, 3, 3, 950);
+    CHECK(host_open(&t, 0) == 200 && member_join(1, &t) == 200 && member_join(2, &t) == 200);
+    w_run(3000, 100);
+    /* Member 1 is locked (AT_JOIN, no passphrase yet). */
+    w = view_of(1, GZ_VIEW_LOBBY, lid(1, &t));
+    CHECK(w && vf8(w, GZ_VLB_SEAT) == GZ_VSEAT_JOINED && vf(w, GZ_VLB_LOCKED_SINCE, &v) && vf(w, GZ_VLB_GATE, &v) &&
+          v.data[0] == GZ_GATE_PER_LOBBY && v.data[1] == 0 && vf8(w, GZ_VLB_DOING) == GZ_DOING_IN_LOBBY_NOT_COUNTED);
+    snprintf(aid, sizeof aid, "att_%s", lid(1, &t) + 4);
+    w = view_of(1, GZ_VIEW_ATTENTION, aid);
+    CHECK(w && !w->gone && vf8(w, GZ_VAT_CODE) == GZ_ATT_UNLOCK_TO_TAKE_PART);
+    w = view_of(0, GZ_VIEW_HOST_LOBBY, lid(0, &t));
+    CHECK(w && vf(w, GZ_VHL_COUNTS, &v) && gz_get_u16(v.data) == 2 && gz_get_u16(v.data + 2) == 1);
+    /* The passphrase: the gate opens for the readied values; the item goes. */
+    CHECK(scope_cmd(1, GZ_CMD_LOBBY_READY, &t, 1) == 200);
+    w_run(1000, 100);
+    w = view_of(1, GZ_VIEW_LOBBY, lid(1, &t));
+    CHECK(w && vf8(w, GZ_VLB_SEAT) == GZ_VSEAT_READY && vf(w, GZ_VLB_GATE, &v) && v.len == 42 && v.data[1] == 1 &&
+          !vf(w, GZ_VLB_LOCKED_SINCE, &v));
+    w = view_of(1, GZ_VIEW_ATTENTION, aid);
+    CHECK(w && w->gone);
+    /* Member 2 refuses at Open (unready reason 1): the host shows it. */
+    wkey(2, 0, slot(2, &t)->key_index, &m1);
+    l1 = h_link(hk.pub, m1.pub);
+    w_msg(0, &l1, GZ_KIND_UNREADY, t.scope, rec, sizeof rec);
+    w = view_of(0, GZ_VIEW_HOST_LOBBY, lid(0, &t));
+    CHECK(w && vf(w, GZ_VHL_COUNTS, &v) && gz_get_u16(v.data + 6) == 1 && vf(w, GZ_VHL_SEATS, &v) && v.len == 2 * GZ_VHL_SEAT_LEN);
+    CHECK(v.len == 2 * GZ_VHL_SEAT_LEN && v.data[GZ_VHL_SEAT_LEN + 33] == GZ_VSEAT_REFUSED &&
+          (v.data[GZ_VHL_SEAT_LEN + 34] & GZ_VHL_F_REFUSED) && gz_get_u16(v.data + GZ_VHL_SEAT_LEN + 35) == 1 &&
+          v.data[GZ_VHL_SEAT_LEN + 37] == GZ_STAGE_OPEN);
+    snprintf(aid, sizeof aid, "att_%s", lid(0, &t) + 4);
+    w = view_of(0, GZ_VIEW_ATTENTION, aid);
+    CHECK(w && !w->gone && vf8(w, GZ_VAT_CODE) == GZ_ATT_MEMBER_REFUSED);
+    no_errors(2);
+    w_free(2);
+}
+
+/* Request ids (7.4): saved in the batch of the action's first save, before
+ * the result; a replay answers the saved status and does nothing; the same
+ * id for another request is refused; a restart keeps them. */
+static void test_api_requests(void)
+{
+    terms_t t;
+    size_t nb;
+    uint8_t l = 0;
+    static const uint32_t with[] = {GZ_RECORD_SLOT_OPENED, GZ_RECORD_REQUEST_ID, GZ_RECORD_LOCAL_IDS};
+    w_world(1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_FUNDING);
+    make_terms(&t, 3, 3, 1000);
+    h_arg_t a[3] = {{12, t.outer, t.on}, {14, t.current, t.cn}, {16, &l, 1}};
+    CHECK(w_req(0, GZ_CMD_LOBBY_OPEN, "Jq4mT9cV2xE7nR0aW5zK", "/api/v1/host/lobbies", 1, a, 3) == 200);
+    CHECK(h_records_of(&N[0], GZ_RECORD_REQUEST_ID) == 1 && batch_with(0, with, 3));
+    nb = N[0].n_batches;
+    CHECK(w_req(0, GZ_CMD_LOBBY_OPEN, "Jq4mT9cV2xE7nR0aW5zK", "/api/v1/host/lobbies", 1, a, 3) == 200 && N[0].n_batches == nb);
+    CHECK(w_req(0, GZ_CMD_LOBBY_OPEN, "Jq4mT9cV2xE7nR0aW5zK", "/api/v1/host/lobbies", 2, a, 3) == 409 && N[0].n_batches == nb);
+    CHECK(w_req(0, GZ_CMD_LOBBY_OPEN, "short", "/api/v1/host/lobbies", 1, a, 3) == 400 && N[0].n_batches == nb);
+    CHECK(w_restart(0) == GZ_OK);
+    nb = N[0].n_batches;
+    CHECK(w_req(0, GZ_CMD_LOBBY_OPEN, "Jq4mT9cV2xE7nR0aW5zK", "/api/v1/host/lobbies", 1, a, 3) == 200 && N[0].n_batches == nb);
+    CHECK(w_req(0, GZ_CMD_LOBBY_OPEN, "Jq4mT9cV2xE7nR0aW5zK", "/api/v1/host/lobbies", 3, a, 3) == 409);
+    /* A refused call saves nothing, so it keeps no id: the same id acts later. */
+    CHECK(w_req(0, GZ_CMD_LOBBY_CANCEL, "Kq4mT9cV2xE7nR0aW5zK", "/api/v1/host/lobbies/x/cancel", 1, a, 1) == 404 &&
+          N[0].n_batches == nb);
+    {
+        h_arg_t c1[1] = {{12, t.scope, 32}};
+        CHECK(w_req(0, GZ_CMD_LOBBY_CANCEL, "Kq4mT9cV2xE7nR0aW5zK", "/api/v1/host/lobbies/x/cancel", 1, c1, 1) == 200 &&
+              N[0].n_batches > nb && h_records_of(&N[0], GZ_RECORD_REQUEST_ID) == 2);
+    }
+    no_errors(1);
+    w_free(1);
+}
+
+/* Pause (11.3) and the signing setting (14.3). */
+static void test_api_pause_and_signing(void)
+{
+    terms_t t, u, d;
+    uint8_t on = 1, off = 0, sv[4], ms = GZ_MEMBER_SIGNING_AT_JOIN;
+    gz_bytes_t v;
+    wview_t *w;
+    const char *did;
+    w_world(3, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_FUNDING);
+    make_terms(&t, 3, 3, 1100);
+    make_terms(&u, 3, 3, 1200);
+    make_terms(&d, 3, 3, 0);    /* its deadline is ten minutes away */
+    CHECK(host_open(&t, 0) == 200 && host_open(&u, 0) == 200 && host_open(&d, 0) == 200);
+    CHECK(member_join(1, &t) == 200);
+    w_run(2000, 100);
+    CHECK(slot(1, &t) && slot(1, &t)->lobby.m.joined);
+    /* The member pauses: saved first, then its lobby is left; joins refused. */
+    {
+        h_arg_t p1[1] = {{12, &on, 1}};
+        CHECK(w_req(1, GZ_CMD_API_PAUSE, "Pq4mT9cV2xE7nR0aW5zK", "/api/v1/pause", 1, p1, 1) == 200);
+    }
+    w_run(2000, 100);
+    CHECK(slot(1, &t) == NULL && h_records_of(&N[1], GZ_RECORD_PAUSE) == 1 && h_records_of(&N[1], GZ_RECORD_REQUEST_ID) == 1);
+    CHECK(member_join(1, &u) == 409 && slot(1, &u) == NULL);
+    w = view_of(1, GZ_VIEW_STATUS, GZ_VIEW_STATUS_ID);
+    CHECK(vf(w, GZ_VST_PAUSE, &v) && v.data[0] == GZ_PAUSE_ON);
+    /* It survives a restart. */
+    CHECK(w_restart(1) == GZ_OK && member_join(1, &u) == 409);
+    CHECK(vf(view_of(1, GZ_VIEW_STATUS, GZ_VIEW_STATUS_ID), GZ_VST_PAUSE, &v) && v.data[0] == GZ_PAUSE_ON);
+    {
+        uint8_t pv[4];
+        h_arg_t p0[1] = {{12, &off, 1}};
+        /* A resume names the pause's version (review of PR 75, M1): without it, 409. */
+        CHECK(w_req(1, GZ_CMD_API_PAUSE, "Rq4mT9cV2xE7nR0aW5zJ", "/api/v1/pause", 1, p0, 1) == 409);
+        gz_put_u32(pv, N[1].n->api.pause_version);
+        h_arg_t p0v[2] = {{12, &off, 1}, {14, pv, 4}};
+        CHECK(w_req(1, GZ_CMD_API_PAUSE, "Rq4mT9cV2xE7nR0aW5zK", "/api/v1/pause", 1, p0v, 2) == 200);
+    }
+    CHECK(member_join(1, &u) == 200);
+    /* A paused host runs no ready check, even with its target ready. */
+    {
+        h_arg_t p1[1] = {{12, &on, 1}};
+        CHECK(w_req(0, GZ_CMD_API_PAUSE, "Sq4mT9cV2xE7nR0aW5zK", "/api/v1/pause", 1, p1, 1) == 200);
+    }
+    CHECK(member_join(2, &u) == 200 && member_join(3, &u) == 200);
+    w_run(5000, 100);
+    CHECK(host_ready(&u) == 3 && host_state(&u) == GZ_LOBBY_OPEN);
+    CHECK(vf8(view_of(0, GZ_VIEW_HOST_LOBBY, lid(0, &u)), GZ_VHL_PAUSED) == 1);
+    /* Its deadline comes while paused: cancelled, the host's choice (reason 2). */
+    did = lid(0, &d);
+    {
+        char id[GZ_LOCAL_ID_MAX + 1];
+        snprintf(id, sizeof id, "%s", did);
+        w_run(610000, 5000);
+        CHECK(host_state(&d) == -1);
+        w = view_of(0, GZ_VIEW_HOST_LOBBY, id);
+        CHECK(vf8(w, GZ_VHL_STAGE) == GZ_LOBBY_CANCELLED && vf(w, GZ_VHL_END_REASON, &v) && gz_get_u16(v.data) == 2);
+    }
+    {
+        uint8_t pv[4];
+        gz_put_u32(pv, N[0].n->api.pause_version);
+        h_arg_t p0[2] = {{12, &off, 1}, {14, pv, 4}};
+        CHECK(w_req(0, GZ_CMD_API_PAUSE, "Tq4mT9cV2xE7nR0aW5zK", "/api/v1/pause", 1, p0, 2) == 200);
+    }
+    w_run(3000, 100);
+    CHECK(host_state(&u) >= GZ_LOBBY_READY_CHECK || host_state(&u) == -1);
+    /* The signing setting: saved, pending until the next start. */
+    gz_put_u32(sv, 0);
+    {
+        h_arg_t s1[2] = {{12, &ms, 1}, {14, sv, 4}};
+        CHECK(w_req(1, GZ_CMD_API_SET_SIGNING, "Uq4mT9cV2xE7nR0aW5zK", "/api/v1/signing", 1, s1, 2) == 200);
+        CHECK(w_req(1, GZ_CMD_API_SET_SIGNING, "Vq4mT9cV2xE7nR0aW5zK", "/api/v1/signing", 1, s1, 2) == 409);
+    }
+    w = view_of(1, GZ_VIEW_STATUS, GZ_VIEW_STATUS_ID);
+    CHECK(vf(w, GZ_VST_SIGNING, &v) && v.data[0] == GZ_MEMBER_SIGNING_AUTO && v.data[1] == GZ_MEMBER_SIGNING_AT_JOIN &&
+          gz_get_u32(v.data + 2) == 1 && N[1].n->cfg.member_signing == GZ_MEMBER_SIGNING_AUTO);
+    CHECK(w_restart(1) == GZ_OK && N[1].n->cfg.member_signing == GZ_MEMBER_SIGNING_AT_JOIN);
+    w = view_of(1, GZ_VIEW_STATUS, GZ_VIEW_STATUS_ID);
+    CHECK(vf(w, GZ_VST_SIGNING, &v) && v.data[0] == GZ_MEMBER_SIGNING_AT_JOIN && v.data[1] == 0xff);
+    no_errors(3);
+    w_free(3);
+}
+
+/* A pair with an invalid child (the key port gives no key at one index):
+ * the next pair is used, never the same index twice, for a host and a
+ * member, at either key of the pair. */
+static void test_key_skip(void)
+{
+    terms_t t, u;
+    uint32_t h0, h1;
+    w_world(1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_FUNDING);
+    make_terms(&t, 3, 3, 1300);
+    make_terms(&u, 3, 3, 1310);
+    h0 = N[0].n->np.highest_index;
+    BAD_INDEX[0] = h0 + 1;               /* the contribution key */
+    CHECK(host_open(&t, 0) == 200 && slot(0, &t) && slot(0, &t)->key_index == h0 + 3);
+    h1 = N[1].n->np.highest_index;
+    BAD_INDEX[1] = h1 + 2;               /* the member's factory key */
+    /* K1 stage 3: a member derives its factory key at its first ready, not at the join, so the join takes
+     * the pair (its contribution key is good); at the first ready the factory key cannot be had: no ready,
+     * no seat_key, nothing signed (a 2^-127 case; the person leaves and joins again on a new pair). */
+    CHECK(member_join(1, &t) == 200 && slot(1, &t) && slot(1, &t)->key_index == h1 + 1);
+    w_run(2000, 100);
+    CHECK(slot(1, &t) && slot(1, &t)->lobby.m.joined && !slot(1, &t)->lobby.m.ready &&
+          h_records_of(&N[1], GZ_REC_SEAT_KEY) == 0 && host_state(&t) == GZ_LOBBY_OPEN);
+    BAD_INDEX[1] = 0;
+    /* The skipped indexes are never used later. */
+    BAD_INDEX[0] = 0;
+    CHECK(host_open(&u, 0) == 200 && slot(0, &u)->key_index > slot(0, &t)->key_index + 1);
+    no_errors(1);
+    w_free(1);
+}
+
+/* A restore draws its new epoch until the key port says the wallet can
+ * derive it, before key_epoch is saved (review R2-8): here the first draw
+ * is refused. */
+static uint32_t EPOCH_SEEN[4];
+static int EPOCH_CALLS;
+static int w_epoch_ok(void *ctx, uint32_t epoch)
+{
+    (void)ctx;
+    if (EPOCH_CALLS < 4) EPOCH_SEEN[EPOCH_CALLS] = epoch;
+    return EPOCH_CALLS++ > 0;
+}
+
+static void test_epoch_ok(void)
+{
+    w_reset();
+    w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_FUNDING);
+    N[0].cfg.keys.epoch_ok = w_epoch_ok;
+    h_new_node(&N[0]);
+    N[0].restored = 1;
+    EPOCH_CALLS = 0;
+    CHECK(w_start(0) == GZ_OK && h_records_of(&N[0], GZ_RECORD_KEY_EPOCH) == 1);
+    CHECK(EPOCH_CALLS == 2 && N[0].n->np.epoch == EPOCH_SEEN[1] && N[0].n->np.epoch != EPOCH_SEEN[0]);
+    no_errors(0);
+    w_free(0);
+}
+
+/* A record of the API's area that this program does not know: even, a newer
+ * program's, stops the start; odd is skipped (journal.md 9.1). */
+static void test_api_unknown_record(void)
+{
+    for (int k = 0; k < 2; k++) {
+        h_t *x = &N[SCRATCH];
+        w_node(SCRATCH, 5, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_FUNDING);
+        static const uint8_t tlv[3] = {0x02, 0x01, 'x'}; /* a TLV stream: type 2, one byte (L6: no raw control bytes in a literal) */
+        h_add_batch(x, 1, 1, k ? 0x000d0041u : 0x000d0040u, tlv, sizeof tlv);
+        x->incarnation = 1;
+        h_new_node(x);
+        CHECK(w_start(SCRATCH) == (k ? GZ_OK : GZ_ERR_CORRUPT));
+        ALIVE[SCRATCH] = 0;
+        NT[SCRATCH] = 0;
+        h_free(x);
+        memset(x, 0, sizeof *x);
+    }
+}
+
 /* Review B of PR 52, M1 and L4: the member's ack-time check judges the round's own leaf depth, also after
  * a start, which restores nothing a builder left in the slot; and with no tip it says not yet, never no.
  * Member 1 restarts on its storage; the hook is then asked about a round in its lobby, at the last tip its
@@ -1667,7 +2467,7 @@ static void test_may_ack_depth(void)
     gz_tree_conditions_t cond;
     static gz_sign_round_t r;
     uint32_t tip = 0, good = 0, bad = 0;
-    uint8_t me = 0;
+    uint8_t me = 0, depth = GZ_SIGN_DEPTH_UNKNOWN;
     w_reset();
     w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
     w_node_engine(1, 1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
@@ -1700,14 +2500,113 @@ static void test_may_ack_depth(void)
     }
     CHECK(good && bad == good + 1 && gz_tree_may_ack(r.def.end_height, 0, bad, &cond));
     N[1].n->tip = good;
-    CHECK(gz_sg_may_ack(N[1].n, &r, &tip) == 1 && tip == good);
+    CHECK(gz_sg_may_ack(N[1].n, &r, &tip, &depth) == 1 && tip == good);
+    CHECK(depth == prm.depth[me - 1]);                              /* the depth judged with, saved with the ack */
+    {   /* re-reviews of #137, round 4, ruling 2: the ack is never refused for room (round 3's gate is gone): with
+         * the funding engine's table full the ack is made, and room is made at the ack (fundslot.c). The place is
+         * checked at the proposal instead (gz_sg_may_take): free, or an Abandoned factory of another lobby none of
+         * whose creations is in progress, beyond the rounds of other lobbies in flight; else refused (reason 129)
+         * and the person told (watch_budget_full, `all`) */
+        static gz_fund_factory_t keep[GZ_FUND_MAX_FACTORIES];
+        gz_fund_t *fu = N[1].n->fund;
+        gz_node_t *c = N[1].n;
+        int si = gz_route_slot_by_scope(c, t.scope);
+        CHECK(c->fund_on && fu && si >= 0);
+        if (fu && si >= 0) {
+            gz_sign_round_t *o = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 1];
+            static gz_sign_round_t keep_o;
+            gz_action_list_t al;
+            size_t m0 = N[1].n_log;
+            memcpy(keep, fu->fac, sizeof keep);
+            keep_o = *o;
+            for (size_t k = 0; k < GZ_FUND_MAX_FACTORIES; k++) {
+                memset(&fu->fac[k], 0, sizeof fu->fac[k]);
+                fu->fac[k].used = 1; fu->fac[k].state = GZ_FUND_ST_ACKED; fu->fac[k].seq = 10 + k;
+                memset(fu->fac[k].scope, 0x90 + (int)k, 32); memset(fu->fac[k].funding.txid, (int)(0xa0 + k), 32);
+            }
+            depth = GZ_SIGN_DEPTH_UNKNOWN;
+            CHECK(gz_sg_may_ack(c, &r, &tip, &depth) == 1 && depth == prm.depth[me - 1]);   /* never refused for room */
+            c->sg_out = NULL;
+            CHECK(gz_sg_may_take(c, &r) == 0 && c->slots[si].budget_full);                  /* no place: refused */
+            fu->fac[5].state = GZ_FUND_ST_ABANDONED;                                          /* one to drop */
+            CHECK(gz_sg_may_take(c, &r) == 1 && !c->slots[si].budget_full);
+            memset(o, 0, sizeof *o);                                                          /* another lobby's round in flight */
+            o->state = GZ_SIGN_ROUND_ACTIVE; o->def.purpose = 1; memset(o->def.outer_digest, 0x44, 32);
+            CHECK(gz_sg_may_take(c, &r) == 0 && c->slots[si].budget_full);                  /* its place is taken */
+            memcpy(o->def.outer_digest, t.scope, 32);                                         /* this lobby's, superseded */
+            CHECK(gz_sg_may_take(c, &r) == 1);
+            o->ever_partial = 1;                                                              /* ... its partials out: it counts */
+            CHECK(gz_sg_may_take(c, &r) == 0);
+            /* re-reviews of #137, round 5, ruling 2: a round of another lobby Unfinished (a bad result, the step timeout)
+             * can come back with a valid late result and be acked: its place stays held, also once it is back (Active);
+             * once it has ended (Abandoned) the place is free again */
+            memset(o, 0, sizeof *o);
+            o->state = GZ_SIGN_ROUND_UNFINISHED; o->def.purpose = 1; o->ever_partial = 1; memset(o->def.outer_digest, 0x44, 32);
+            CHECK(gz_sg_may_take(c, &r) == 0 && c->slots[si].budget_full);                  /* its place held */
+            o->state = GZ_SIGN_ROUND_ACTIVE;                                                  /* it came back */
+            CHECK(gz_sg_may_take(c, &r) == 0);
+            o->state = GZ_SIGN_ROUND_ABANDONED;
+            CHECK(gz_sg_may_take(c, &r) == 1 && !c->slots[si].budget_full);
+            /* ruling 1: the Abandoned factory of a lobby with a creation in progress in the signing engine (here acked,
+             * Complete, its partial signatures out) is no place: that lobby is never dropped */
+            memset(o->def.outer_digest, 0x95, 32);                                            /* fac[5]'s lobby */
+            o->state = GZ_SIGN_ROUND_COMPLETE;
+            CHECK(gz_sg_may_take(c, &r) == 0);
+            o->ever_partial = 0;
+            CHECK(gz_sg_may_take(c, &r) == 1);
+            *o = keep_o;
+            memcpy(fu->fac[5].scope, t.scope, 32);                                            /* this lobby's own: never dropped for it */
+            CHECK(gz_sg_may_take(c, &r) == 0 && c->slots[si].budget_full);
+            /* the person is told: the slot's item, watch_budget_full with `all` and the host key */
+            gz_action_list_init(&al, N[1].slots, GZ_NODE_LIST_ACTIONS, N[1].bytes, GZ_NODE_LIST_BYTES);
+            CHECK(gz_view_slot(c, si, 1, &al) == GZ_OK);
+            {
+                int seen = 0;
+                for (size_t k = 0; k < al.count; k++) {
+                    gz_bytes_t b, v;
+                    if (al.slots[k].kind != GZ_ACTION_NOTIFY || al.slots[k].u.notify.code != GZ_NOTIFY_VIEW(GZ_VIEW_ATTENTION)) continue;
+                    b = al.slots[k].u.notify.bytes;
+                    if (gz_rec_find(b, GZ_VAT_CODE, &v) == 1 && v.len == 1 && v.data[0] == GZ_ATT_WATCH_BUDGET_FULL &&
+                        gz_rec_find(b, GZ_VAT_WHICH, &v) == 1 && v.len == 1 && v.data[0] == GZ_WHICH_ALL &&
+                        gz_rec_find(b, GZ_VAT_HOST_KEY, &v) == 1 && v.len == 33 && !memcmp(v.data, c->slots[si].host_key.key, 33) &&
+                        gz_rec_find(b, GZ_VAT_LOBBY, &v) == 1)
+                        seen = 1;
+                }
+                CHECK(seen);
+            }
+            (void)m0;
+            /* "no attempt after an abandonment": an attempt of this lobby Abandoned; the item says why, and the
+             * lobby's ready checks are answered unready (its budget question says blocked) */
+            CHECK(!c->slots[si].lobby.m.budget.blocked(c->slots[si].lobby.m.budget.ctx, t.scope));
+            memset(o, 0, sizeof *o);
+            o->state = GZ_SIGN_ROUND_ABANDONED; memcpy(o->def.outer_digest, t.scope, 32); memset(o->id, 0x3a, 32);
+            CHECK(c->slots[si].lobby.m.budget.blocked(c->slots[si].lobby.m.budget.ctx, t.scope) == 1);
+            gz_action_list_init(&al, N[1].slots, GZ_NODE_LIST_ACTIONS, N[1].bytes, GZ_NODE_LIST_BYTES);
+            CHECK(gz_view_slot(c, si, 1, &al) == GZ_OK);
+            {
+                int seen = 0;
+                for (size_t k = 0; k < al.count; k++) {
+                    gz_bytes_t b, v;
+                    if (al.slots[k].kind != GZ_ACTION_NOTIFY || al.slots[k].u.notify.code != GZ_NOTIFY_VIEW(GZ_VIEW_ATTENTION)) continue;
+                    b = al.slots[k].u.notify.bytes;
+                    if (gz_rec_find(b, GZ_VAT_CODE, &v) == 1 && v.len == 1 && v.data[0] == GZ_ATT_WATCH_BUDGET_FULL &&
+                        gz_rec_find(b, GZ_VAT_WHICH, &v) == 1 && v.len == 1 && v.data[0] == GZ_WHICH_ABANDONED)
+                        seen = 1;
+                }
+                CHECK(seen);
+            }
+            *o = keep_o;
+            memcpy(fu->fac, keep, sizeof keep);
+            CHECK(gz_sg_may_take(c, &r) == 1 && !c->slots[si].budget_full);                 /* a place again: the item goes */
+        }
+    }
     N[1].n->tip = bad;
-    CHECK(gz_sg_may_ack(N[1].n, &r, &tip) == 0);
+    CHECK(gz_sg_may_ack(N[1].n, &r, &tip, &depth) == 0);
     N[1].n->tip = 0;
-    CHECK(gz_sg_may_ack(N[1].n, &r, &tip) == -1);
+    CHECK(gz_sg_may_ack(N[1].n, &r, &tip, &depth) == -1);
     r.def.outer_digest[0] ^= 1;                                     /* no lobby for it: no */
     N[1].n->tip = good;
-    CHECK(gz_sg_may_ack(N[1].n, &r, &tip) == 0);
+    CHECK(gz_sg_may_ack(N[1].n, &r, &tip, &depth) == 0);
     no_errors(3);
     w_free(3);
 }
@@ -1769,6 +2668,1694 @@ static void test_route_held(void)
     no_errors(3);
     w_free(3);
 }
+
+/* ---- review A of PR 55 ------------------------------------------------------------ */
+
+/* A field of node n's last command result, as text. */
+static int res_text(int n, uint64_t type, char *out, size_t cap)
+{
+    gz_bytes_t b = {RES[n], RES_LEN[n]}, v;
+    out[0] = 0;
+    if (gz_rec_find(b, type, &v) != 1 || v.len >= cap) return 0;
+    memcpy(out, v.data, v.len);
+    out[v.len] = 0;
+    return 1;
+}
+
+/* A pause or resume as the interface sends it: with the version it read. */
+static int w_pause(int n, int on, const char *rid)
+{
+    uint8_t v = (uint8_t)on, pv[4];
+    gz_put_u32(pv, N[n].n->api.pause_version);
+    h_arg_t a[2] = {{12, &v, 1}, {14, pv, 4}};
+    return w_req(n, GZ_CMD_API_PAUSE, rid, "/api/v1/pause", 1, a, 2);
+}
+
+/* The member's running stand-in round in lobby t, or NULL. */
+static ss_round_t *ss_of(int n, const terms_t *t)
+{
+    for (int k = 0; k < SS_MAX; k++) {
+        ss_round_t *r = &N[n].n->ss.r[k];
+        if (r->used && !r->ended && !memcmp(r->scope, t->scope, 32)) return r;
+    }
+    return NULL;
+}
+
+/* A host and `members` AUTO members in lobby t (target 3); member 1's
+ * stand-in reports `m1` after `delay` ms; the host's never reports, so that
+ * no Funding of the host's reaches member 1 before its own outcome. */
+static void pause_world(terms_t *t, int members, uint32_t plus, uint32_t m1, uint32_t delay)
+{
+    w_world(members, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_FUNDING);
+    N[0].n->cfg.test_sign_outcome = GZ_TEST_SIGN_UNFINISHED;
+    N[1].n->cfg.test_sign_outcome = m1;
+    N[1].n->cfg.test_sign_delay_ms = delay;
+    make_terms(t, 3, 3, plus);
+    CHECK(host_open(t, 0) == 200);
+    for (int n = 1; n <= members; n++) CHECK(member_join(n, t) == 200);
+}
+
+/* Until member 1's lobby t has a round in the stand-in (it was chosen and
+ * the round was handed over), one turn at a time: T1's ready window is 30 s. */
+static int until_round(const terms_t *t)
+{
+    for (int k = 0; k < 2400 && !ss_of(1, t); k++) {
+        NOW += 25;
+        w_turn();
+    }
+    return ss_of(1, t) != NULL;
+}
+
+/* Each row of local-api.md 11.3's table (H1, H2). */
+static void test_pause_rows(void)
+{
+    terms_t t, u;
+    char p[2048], id[GZ_LOCAL_ID_MAX + 1];
+    size_t mark;
+    gz_bytes_t v;
+    wview_t *w;
+    /* Ready, lobby Open (two of three seats): left, reason 2; 200. */
+    pause_world(&t, 2, 1400, GZ_TEST_SIGN_FUNDING, 50);
+    w_run(2000, 100);
+    CHECK(member_ready(1, &t) == 1 && host_state(&t) == GZ_LOBBY_OPEN);
+    snprintf(id, sizeof id, "%s", lid(1, &t));
+    mark = NSENT;
+    CHECK(w_pause(1, 1, "PauseOpenReady0001") == 200 && slot(1, &t) == NULL && sent_count(1, mark, GZ_KIND_LEAVE) == 1);
+    snprintf(p, sizeof p, "{\"left_lobbies\":[\"%s\"],\"aborted_lobbies\":[],\"held_lobbies\":[]}", id);
+    {
+        char q[2048];
+        CHECK(res_text(1, GZ_RESULT_REC_PARAMS, q, sizeof q) && !strcmp(q, p));
+    }
+    CHECK(N[1].n->api.pause == GZ_PAUSE_ON && N[1].n->api.n_held == 0);
+    /* While on, a ready is refused as a join is (rv-paused-ready-allowed). */
+    {
+        terms_t r2;
+        make_terms(&r2, 3, 3, 1401);
+        CHECK(host_open(&r2, 0) == 200);
+        CHECK(member_join(2, &r2) == 200 && scope_cmd(1, GZ_CMD_LOBBY_READY, &r2, 0) == 409);
+    }
+    no_errors(2);
+    w_free(2);
+
+    /* In a ready check, answered, no start yet (RV2): it leaves, 200, held
+     * for nothing; the host never starts a round with it. */
+    pause_world(&t, 3, 1410, GZ_TEST_SIGN_FUNDING, 50);
+    for (int k = 0; k < 400; k++) {
+        slot_t *s = slot(1, &t);
+        if (s && s->lobby.m.has_answered && !s->lobby.m.start_len) break;
+        NOW += 25;
+        w_turn();
+    }
+    CHECK(slot(1, &t) && slot(1, &t)->lobby.m.has_answered && !slot(1, &t)->lobby.m.start_len && slot(1, &t)->round_ok);
+    mark = N[1].n_log;
+    CHECK(w_pause(1, 1, "PauseAnswered00001") == 200 && slot(1, &t) == NULL && N[1].n->api.pause == GZ_PAUSE_ON);
+    w_run(5000, 100);
+    CHECK(said(1, mark, "sign-begin") == 0 && slot(1, &t) == NULL && host_state(&t) != GZ_LOBBY_SIGNING);
+    no_errors(3);
+    w_free(3);
+
+    /* Chosen, the round begun, no partial signature: round_abort, then the
+     * leave; 200, the lobby in aborted_lobbies. */
+    pause_world(&t, 3, 1420, GZ_TEST_SIGN_FUNDING, 100000);
+    CHECK(until_round(&t));
+    snprintf(id, sizeof id, "%s", lid(1, &t));
+    mark = N[1].n_log;
+    {
+        size_t ms = NSENT;
+        CHECK(w_pause(1, 1, "PauseRoundBegun001") == 200 && slot(1, &t) == NULL && ss_of(1, &t) == NULL);
+        CHECK(said(1, mark, "sign-abort") == 1 && sent_count(1, ms, GZ_KIND_LEAVE) == 1);
+    }
+    snprintf(p, sizeof p, "{\"left_lobbies\":[],\"aborted_lobbies\":[\"%s\"],\"held_lobbies\":[]}", id);
+    {
+        char q[2048];
+        CHECK(res_text(1, GZ_RESULT_REC_PARAMS, q, sizeof q) && !strcmp(q, p));
+    }
+    no_errors(3);
+    w_free(3);
+
+    /* Partial signatures out: held (202, held_for_signing, the lobby named),
+     * until its round ends; then the pause is on, saved again. */
+    pause_world(&t, 3, 1430, GZ_TEST_SIGN_FUNDING | GZ_TEST_SIGN_PARTIALS, 3000);
+    CHECK(until_round(&t));
+    snprintf(id, sizeof id, "%s", lid(1, &t));
+    CHECK(w_pause(1, 1, "PauseHeldRound0001") == 202 && slot(1, &t) != NULL && ss_of(1, &t) != NULL);
+    CHECK(N[1].n->api.pause == GZ_PAUSE_HELD && N[1].n->api.n_held == 1 && h_records_of(&N[1], GZ_RECORD_PAUSE) == 1);
+    snprintf(p, sizeof p, "{\"left_lobbies\":[],\"aborted_lobbies\":[],\"held_lobbies\":[\"%s\"]}", id);
+    {
+        char q[2048];
+        CHECK(res_text(1, GZ_RESULT_REC_PARAMS, q, sizeof q) && !strcmp(q, p));
+    }
+    w = view_of(1, GZ_VIEW_STATUS, GZ_VIEW_STATUS_ID);
+    CHECK(vf(w, GZ_VST_PAUSE, &v) && v.data[0] == GZ_PAUSE_HELD && vf(w, GZ_VST_PAUSE_LOBBIES, &v) &&
+          v.len == strlen(id) && !memcmp(v.data, id, v.len));
+    CHECK(vf8(view_of(1, GZ_VIEW_LOBBY, id), GZ_VLB_PAUSED) == 1);
+    /* Its replay gives the first answer's status, 202, flagged (7.4). */
+    {
+        char q[64];
+        size_t nb = N[1].n_batches;
+        CHECK(w_pause(1, 1, "PauseHeldRound0001") == 202 && N[1].n_batches == nb);
+        CHECK(res_text(1, GZ_RESULT_REC_PARAMS, q, sizeof q) && !strcmp(q, "{\"replayed\":true}"));
+    }
+    make_terms(&u, 3, 3, 1431);
+    CHECK(host_open(&u, 0) == 200 && member_join(1, &u) == 409);
+    w_run(5000, 100);
+    CHECK(member_round(1, &t) == GZ_LOBBY_FUNDING && slot(1, &t) != NULL);
+    CHECK(N[1].n->api.pause == GZ_PAUSE_ON && N[1].n->api.n_held == 0 && h_records_of(&N[1], GZ_RECORD_PAUSE) == 2);
+    w = view_of(1, GZ_VIEW_STATUS, GZ_VIEW_STATUS_ID);
+    CHECK(vf(w, GZ_VST_PAUSE, &v) && v.data[0] == GZ_PAUSE_ON && !vf(w, GZ_VST_PAUSE_LOBBIES, &v));
+    CHECK(vf8(view_of(1, GZ_VIEW_LOBBY, id), GZ_VLB_PAUSED) == -1);
+    /* A restart keeps it on, from the same moment (rv-pause-since-zero). */
+    {
+        uint64_t since = N[1].n->api.pause_since;
+        CHECK(since != 0 && w_restart(1) == GZ_OK);
+        w = view_of(1, GZ_VIEW_STATUS, GZ_VIEW_STATUS_ID);
+        CHECK(vf(w, GZ_VST_PAUSE, &v) && v.len == 13 && v.data[0] == GZ_PAUSE_ON && gz_get_u64(v.data + 1) == since &&
+              gz_get_u32(v.data + 9) == N[1].n->api.pause_version && N[1].n->api.pause_version == 1);
+        CHECK(slot(1, &t) != NULL && member_round(1, &t) == GZ_LOBBY_FUNDING); /* Awaiting funding: unchanged */
+    }
+    no_errors(3);
+    w_free(3);
+
+    /* Held, and its round ends in a Retry: the lobby is back before Signing,
+     * and the pause, now in effect, leaves it. */
+    pause_world(&t, 3, 1440, GZ_TEST_SIGN_RETRY | GZ_TEST_SIGN_PARTIALS, 3000);
+    CHECK(until_round(&t));
+    CHECK(w_pause(1, 1, "PauseHeldRetry0001") == 202);
+    w_run(5000, 100);
+    CHECK(slot(1, &t) == NULL && N[1].n->api.pause == GZ_PAUSE_ON && N[1].n->api.n_held == 0);
+    no_errors(3);
+    w_free(3);
+
+    /* Awaiting funding: unchanged, 200, listed nowhere. */
+    pause_world(&t, 3, 1450, GZ_TEST_SIGN_FUNDING, 50);
+    w_run(40000, 250);
+    CHECK(member_round(1, &t) == GZ_LOBBY_FUNDING);
+    CHECK(w_pause(1, 1, "PauseFunding000001") == 200 && slot(1, &t) != NULL && N[1].n->api.pause == GZ_PAUSE_ON);
+    {
+        char q[2048];
+        CHECK(res_text(1, GZ_RESULT_REC_PARAMS, q, sizeof q) &&
+              !strcmp(q, "{\"left_lobbies\":[],\"aborted_lobbies\":[],\"held_lobbies\":[]}"));
+    }
+    no_errors(3);
+    w_free(3);
+
+    /* A join in flight (RV1): the member has sent nothing the host answered
+     * yet; it leaves all the same and never joins. */
+    w_world(1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_FUNDING);
+    make_terms(&t, 3, 3, 1460);
+    CHECK(host_open(&t, 0) == 200 && member_join(1, &t) == 200 && slot(1, &t) && !slot(1, &t)->lobby.m.joined);
+    mark = N[1].n_log;
+    CHECK(w_pause(1, 1, "PauseJoining000001") == 200 && slot(1, &t) == NULL);
+    w_run(3000, 100);
+    CHECK(slot(1, &t) == NULL && said(1, mark, "joined=1") == 0 && host_ready(&t) == 0);
+    no_errors(1);
+    w_free(1);
+
+    /* A restart whose journal holds `pause on` and a joined, ready lobby with
+     * no leave (RV1's second half): the start leaves it, after its CONNECT. */
+    w_world(1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_FUNDING);
+    make_terms(&t, 3, 3, 1470);
+    CHECK(host_open(&t, 0) == 200 && member_join(1, &t) == 200);
+    w_run(2000, 100);
+    CHECK(member_ready(1, &t) == 1 && host_ready(&t) == 1);
+    {
+        uint8_t rec[24];
+        size_t at = 0;
+        uint8_t on = GZ_PAUSE_ON, since[8], ver[4];
+        gz_put_u64(since, NOW);
+        gz_put_u32(ver, 1);
+        gz_rec_put(rec, sizeof rec, &at, 2, &on, 1);
+        gz_rec_put(rec, sizeof rec, &at, 4, since, 8);
+        gz_rec_put(rec, sizeof rec, &at, 8, ver, 4);
+        h_add_batch(&N[1], N[1].incarnation, ++N[1].seq, GZ_RECORD_PAUSE, rec, at);
+    }
+    mark = NSENT;
+    CHECK(w_restart(1) == GZ_OK);
+    w_run(2000, 100);
+    CHECK(slot(1, &t) == NULL);
+    /* The leave, reason 2, sent to the host once the link was up (a lobby
+     * sends only on a live link). The DISCONNECT that follows it in the same
+     * list is ordered after it (action.h); this harness drops what is queued
+     * on a link it takes down, so the host's side is not checked here. */
+    {
+        lt_key_t hk;
+        gz_lobby_msg_t g;
+        whost(&hk);
+        CHECK(sent_count(1, mark, GZ_KIND_LEAVE) == 1 && last_sent(1, mark, GZ_KIND_LEAVE, hk.pub, &g) &&
+              g.has_reason && g.reason == 2);
+    }
+    CHECK(N[1].n->api.pause == GZ_PAUSE_ON && member_join(1, &t) == 409);
+    no_errors(1);
+    w_free(1);
+}
+
+/* Request ids are kept by 7.4 without ever blocking the wallet (review A of
+ * PR 55, M1 and N1):
+ * - the reviewer's RV4, 600 API requests in a row: none is refused, and
+ *   the ring keeps the newest of the ids with no object;
+ * - a lobby whose share is full refuses only its own next call; a leave, which
+ *   protects the member's funds, still goes, and other lobbies are untouched;
+ * - a live lobby's id is never dropped, and stays a replay;
+ * - the 30 days run on a clock that a wall clock set back cannot stretch. */
+static void test_api_request_keep(void)
+{
+    terms_t t, u, v;
+    char rid[40], q[64];
+    size_t nb;
+    uint8_t l = 0;
+    lt_key_t hk;
+    whost(&hk);
+    w_world(1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_FUNDING);
+    make_terms(&t, 3, 3, 1500);
+    make_terms(&u, 3, 3, 1501);
+    make_terms(&v, 3, 3, 1502);
+    h_arg_t a[3] = {{12, t.outer, t.on}, {14, t.current, t.cn}, {16, &l, 1}};
+    char oid[GZ_LOCAL_ID_MAX + 1];
+    CHECK(w_req(0, GZ_CMD_LOBBY_OPEN, "OpenKeptLobby00001", "/api/v1/host/lobbies", 1, a, 3) == 200);
+    CHECK(host_open(&u, 0) == 200);
+    snprintf(oid, sizeof oid, "%s", lid(0, &t));
+    /* RV4: 600 requests with a digest, none refused. */
+    for (int k = 0; k < 600; k++) {
+        snprintf(rid, sizeof rid, "KeepFill%010d", k);
+        CHECK(w_pause(0, (k & 1) == 0, rid) == 200);
+    }
+    CHECK(N[0].n->api.pause == GZ_PAUSE_OFF);
+    nb = N[0].n_batches;
+    CHECK(w_pause(0, 0, "KeepFill0000000599") == 200 && N[0].n_batches == nb);   /* the newest: a replay */
+    CHECK(res_text(0, GZ_RESULT_REC_PARAMS, q, sizeof q) && !strcmp(q, "{\"replayed\":true}"));
+    CHECK(gz_api_req_kept(N[0].n, "KeepFill0000000000") == 0);                   /* the ring's oldest went */
+    CHECK(gz_api_req_kept(N[0].n, "KeepFill0000000590") == 1 && gz_api_req_kept(N[0].n, "KeepFill0000000568") == 1 &&
+          gz_api_req_kept(N[0].n, "KeepFill0000000567") == 0); /* the newest GZ_API_RING (32) of them, no more */
+    /* The open of the live lobby is still kept, and a replay. */
+    CHECK(w_req(0, GZ_CMD_LOBBY_OPEN, "OpenKeptLobby00001", "/api/v1/host/lobbies", 1, a, 3) == 200 && N[0].n_batches == nb);
+    CHECK(res_text(0, GZ_RESULT_REC_OBJECT, q, sizeof q) && !strcmp(q, oid));
+    /* The member's share of lobby t: its join and 63 calls that save. */
+    {
+        h_arg_t j[3] = {{12, t.scope, 32}, {14, hk.pub, 33}, {16, ADDR, sizeof ADDR - 1}};
+        h_arg_t s1[1] = {{12, t.scope, 32}};
+        CHECK(w_req(1, GZ_CMD_LOBBY_JOIN, "JoinShareLobby0001", "/api/v1/lobbies/join", 1, j, 3) == 200);
+        w_run(2000, 100);
+        CHECK(member_ready(1, &t) == 1);
+        for (int k = 0; k < GZ_API_LOBBY_SHARE - 1; k++) {
+            snprintf(rid, sizeof rid, "ShareToggle%07d", k);
+            CHECK(w_req(1, (k & 1) == 0 ? GZ_CMD_LOBBY_UNREADY : GZ_CMD_LOBBY_READY, rid, "/api/v1/lobbies/x/ready", 1,
+                        s1, 1) == 200);
+        }
+        CHECK(member_ready(1, &t) == 0);
+        nb = N[1].n_batches;
+        CHECK(w_req(1, GZ_CMD_LOBBY_READY, "ShareOneTooMany001", "/api/v1/lobbies/x/ready", 1, s1, 1) == 503 &&
+              N[1].n_batches == nb && member_ready(1, &t) == 0);
+        CHECK(res_text(1, GZ_RESULT_REC_ERROR, q, sizeof q) && !strcmp(q, "node_busy"));
+        /* Another lobby's join is not touched; nor is a pause. */
+        h_arg_t j2[3] = {{12, u.scope, 32}, {14, hk.pub, 33}, {16, ADDR, sizeof ADDR - 1}};
+        CHECK(w_req(1, GZ_CMD_LOBBY_JOIN, "JoinOtherLobby0001", "/api/v1/lobbies/join", 1, j2, 3) == 200 && slot(1, &u));
+        CHECK(w_pause(1, 0, "PauseOffWhileFull1") == 200);
+        /* The leave protects the member: it has the reserve. */
+        CHECK(w_req(1, GZ_CMD_LOBBY_LEAVE, "LeaveWhileFull0001", "/api/v1/lobbies/x/leave", 1, s1, 1) == 200 &&
+              slot(1, &t) == NULL);
+    }
+    /* A wall clock set back a year does not stretch the 30 days: they run on. */
+    {
+        h_arg_t o[3] = {{12, v.outer, v.on}, {14, v.current, v.cn}, {16, &l, 1}};
+        CHECK(w_req(0, GZ_CMD_LOBBY_OPEN, "OpenClockBack00001", "/api/v1/host/lobbies", 1, o, 3) == 200);
+        CHECK(scope_cmd(0, GZ_CMD_LOBBY_CANCEL, &v, 0) == 200 && slot(0, &v) == NULL);
+        CHECK(gz_api_req_kept(N[0].n, "OpenClockBack00001") == 1);
+        NOW -= 365ull * 24 * 3600 * 1000;
+        N[0].clock = NOW;
+        CHECK(gz_api_req_kept(N[0].n, "OpenClockBack00001") == 1);
+        NOW += 29ull * 24 * 3600 * 1000;
+        N[0].clock = NOW;
+        CHECK(gz_api_req_kept(N[0].n, "OpenClockBack00001") == 1);
+        NOW += 2ull * 24 * 3600 * 1000;
+        N[0].clock = NOW;
+        CHECK(gz_api_req_kept(N[0].n, "OpenClockBack00001") == 2);
+        NOW += 365ull * 24 * 3600 * 1000;
+    }
+    /* 31 days on, the live lobby's open is still kept, and a replay (M2). */
+    NOW += 31ull * 24 * 3600 * 1000;
+    N[0].clock = NOW;
+    CHECK(slot(0, &t) != NULL && gz_api_req_kept(N[0].n, "OpenKeptLobby00001") == 1);
+    nb = N[0].n_batches;
+    CHECK(w_req(0, GZ_CMD_LOBBY_OPEN, "OpenKeptLobby00001", "/api/v1/host/lobbies", 1, a, 3) == 200 && N[0].n_batches == nb);
+    CHECK(res_text(0, GZ_RESULT_REC_PARAMS, q, sizeof q) && !strcmp(q, "{\"replayed\":true}"));
+    no_errors(1);
+    w_free(1);
+}
+
+/* A request_id record as an earlier run saved it: `object` may be "". */
+static void add_req_record(int n, const char *rid, const char *object, uint64_t created)
+{
+    uint8_t r[200], st[2], cr[8], d[32];
+    size_t at = 0;
+    memset(d, 9, 32);
+    gz_put_u16(st, 200);
+    gz_put_u64(cr, created);
+    gz_rec_put(r, sizeof r, &at, 2, (const uint8_t *)rid, strlen(rid));
+    gz_rec_put(r, sizeof r, &at, 4, (const uint8_t *)"POST", 4);
+    gz_rec_put(r, sizeof r, &at, 6, (const uint8_t *)"/api/v1/x", 9);
+    gz_rec_put(r, sizeof r, &at, 8, d, 32);
+    gz_rec_put(r, sizeof r, &at, 10, st, 2);
+    if (object[0]) gz_rec_put(r, sizeof r, &at, 12, (const uint8_t *)object, strlen(object));
+    gz_rec_put(r, sizeof r, &at, 14, cr, 8);
+    h_add_batch(&N[n], N[n].incarnation, ++N[n].seq, GZ_RECORD_REQUEST_ID, r, at);
+}
+
+/* The review of PR 75: M1, a stale resume never turns a later pause off, and
+ * M2, the guarantees N1 rests on, each tested. */
+static void test_api_request_keep_more(void)
+{
+    terms_t t;
+    char rid[40], q[64];
+    size_t nb;
+    lt_key_t hk;
+    whost(&hk);
+    w_world(1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_FUNDING);
+    /* M1: pause (A), resume (B), 40 more no-object calls, pause again (C);
+     * then B, pushed out of the ring, arrives again: 409, the pause stays on. */
+    {
+        uint8_t off = 0, pvb[4];
+        CHECK(w_pause(1, 1, "StalePauseA0000001") == 200);
+        gz_put_u32(pvb, N[1].n->api.pause_version);
+        h_arg_t b[2] = {{12, &off, 1}, {14, pvb, 4}};
+        CHECK(w_req(1, GZ_CMD_API_PAUSE, "StaleResumeB000001", "/api/v1/pause", 1, b, 2) == 200);
+        for (int k = 0; k < 40; k++) {
+            snprintf(rid, sizeof rid, "StaleToggle%07d", k);
+            CHECK(w_pause(1, (k & 1) == 0, rid) == 200);
+        }
+        CHECK(w_pause(1, 1, "StalePauseC0000001") == 200 && N[1].n->api.pause == GZ_PAUSE_ON);
+        CHECK(gz_api_req_kept(N[1].n, "StaleResumeB000001") == 0);
+        nb = N[1].n_batches;
+        CHECK(w_req(1, GZ_CMD_API_PAUSE, "StaleResumeB000001", "/api/v1/pause", 1, b, 2) == 409 &&
+              N[1].n->api.pause == GZ_PAUSE_ON && N[1].n_batches == nb);
+        CHECK(res_text(1, GZ_RESULT_REC_ERROR, q, sizeof q) && !strcmp(q, "changed_elsewhere"));
+        CHECK(w_pause(1, 0, "ResumeAgain0000001") == 200 && N[1].n->api.pause == GZ_PAUSE_OFF);
+        /* A stale pause on is not refused: it only tightens. */
+        uint8_t on = 1, pv0[4];
+        gz_put_u32(pv0, 0);
+        h_arg_t s[2] = {{12, &on, 1}, {14, pv0, 4}};
+        CHECK(w_req(1, GZ_CMD_API_PAUSE, "StalePauseOn000001", "/api/v1/pause", 1, s, 2) == 200 &&
+              N[1].n->api.pause == GZ_PAUSE_ON);
+        CHECK(w_pause(1, 0, "ResumeAgain0000002") == 200 && N[1].n->api.pause == GZ_PAUSE_OFF);
+    }
+    /* The ring after a restart: the newest 32 ids with no object come back,
+     * no more (p75-ring-not-loaded). */
+    {
+        for (int k = 0; k < 40; k++) {
+            snprintf(rid, sizeof rid, "RingRestart%07d", k);
+            CHECK(w_pause(1, (k & 1) == 0, rid) == 200);
+        }
+        CHECK(w_restart(1) == GZ_OK);
+        CHECK(gz_api_req_kept(N[1].n, "RingRestart0000039") == 1 && gz_api_req_kept(N[1].n, "RingRestart0000008") == 1 &&
+              gz_api_req_kept(N[1].n, "RingRestart0000007") == 0);
+        nb = N[1].n_batches;
+        CHECK(w_pause(1, 0, "RingRestart0000039") == 200 && N[1].n_batches == nb);
+        CHECK(res_text(1, GZ_RESULT_REC_PARAMS, q, sizeof q) && !strcmp(q, "{\"replayed\":true}"));
+    }
+    /* The ended-lobby fallback (p75-ended-fallback-off): the table full of ids
+     * of lobbies ended within 30 days, a new join and its leave still go. */
+    {
+        int k = 0, refused = 0;
+        for (; k < GZ_API_MAX_REQUESTS / 2 + 1; k++) {
+            make_terms(&t, 3, 3, 20000 + (uint32_t)k);
+            h_arg_t j[3] = {{12, t.scope, 32}, {14, hk.pub, 33}, {16, ADDR, sizeof ADDR - 1}};
+            h_arg_t s1[1] = {{12, t.scope, 32}};
+            snprintf(rid, sizeof rid, "FillJoin%010d", k);
+            refused += w_req(1, GZ_CMD_LOBBY_JOIN, rid, "/api/v1/lobbies/join", 1, j, 3) != 200;
+            snprintf(rid, sizeof rid, "FillLeave%09d", k);
+            refused += w_req(1, GZ_CMD_LOBBY_LEAVE, rid, "/api/v1/lobbies/x/leave", 1, s1, 1) != 200;
+        }
+        CHECK(refused == 0);
+        make_terms(&t, 3, 3, 29999);
+        h_arg_t j[3] = {{12, t.scope, 32}, {14, hk.pub, 33}, {16, ADDR, sizeof ADDR - 1}};
+        h_arg_t s1[1] = {{12, t.scope, 32}};
+        CHECK(w_req(1, GZ_CMD_LOBBY_JOIN, "FillJoinTheLast001", "/api/v1/lobbies/join", 1, j, 3) == 200 && slot(1, &t));
+        CHECK(w_req(1, GZ_CMD_LOBBY_LEAVE, "FillLeaveTheLast01", "/api/v1/lobbies/x/leave", 1, s1, 1) == 200 &&
+              slot(1, &t) == NULL);
+    }
+    /* The reserve's upper bound (p75-reserve-unbounded): a live lobby with its
+     * share and reserve all kept (as an earlier run saved them) refuses its
+     * leave too; a lobby is never given more than its place in the table. */
+    {
+        char id[GZ_LOCAL_ID_MAX + 1];
+        make_terms(&t, 3, 3, 30001);
+        CHECK(member_join(1, &t) == 200 && slot(1, &t));
+        snprintf(id, sizeof id, "%s", lid(1, &t));
+        for (int k = 0; k < GZ_API_LOBBY_SHARE + GZ_API_LOBBY_RESERVE; k++) {
+            snprintf(rid, sizeof rid, "Bound%013d", k);
+            add_req_record(1, rid, id, NOW);
+        }
+        CHECK(w_restart(1) == GZ_OK && slot(1, &t));
+        h_arg_t s1[1] = {{12, t.scope, 32}};
+        nb = N[1].n_batches;
+        CHECK(w_req(1, GZ_CMD_LOBBY_LEAVE, "BoundLeave00000001", "/api/v1/lobbies/x/leave", 1, s1, 1) == 503 &&
+              slot(1, &t) && N[1].n_batches == nb);
+    }
+    /* A host's cancel protects its set-aside funds: it has the reserve too
+     * (review of PR 75, L1); another call of the full lobby is refused. */
+    {
+        char id[GZ_LOCAL_ID_MAX + 1];
+        uint8_t vals[24];
+        make_terms(&t, 3, 3, 30002);
+        CHECK(host_open(&t, 0) == 200 && slot(0, &t));
+        snprintf(id, sizeof id, "%s", lid(0, &t));
+        for (int k = 0; k < GZ_API_LOBBY_SHARE; k++) {
+            snprintf(rid, sizeof rid, "HostShare%09d", k);
+            add_req_record(0, rid, id, NOW);
+        }
+        CHECK(w_restart(0) == GZ_OK && slot(0, &t));
+        gz_put_u64(vals, 600);
+        gz_put_u64(vals + 8, 1000);
+        gz_put_u64(vals + 16, 1000);
+        h_arg_t sv[2] = {{12, t.scope, 32}, {14, vals, 24}};
+        h_arg_t s1[1] = {{12, t.scope, 32}};
+        CHECK(w_req(0, GZ_CMD_LOBBY_SET_VALUES, "HostShareFull00001", "/api/v1/host/lobbies/x", 1, sv, 2) == 503);
+        CHECK(w_req(0, GZ_CMD_LOBBY_CANCEL, "HostCancelFull0001", "/api/v1/host/lobbies/x/cancel", 1, s1, 1) == 200 &&
+              slot(0, &t) == NULL);
+    }
+    /* The keep clock across a restart (p75-keep-load-ignored): the clock set
+     * back a year, then a restart; the ids still age on from their making. */
+    {
+        uint64_t made = NOW;
+        add_req_record(1, "KeepAcross00000001", "", made);
+        CHECK(w_restart(1) == GZ_OK);
+        NOW -= 365ull * 24 * 3600 * 1000;
+        N[1].clock = NOW;
+        CHECK(w_restart(1) == GZ_OK);
+        NOW += 31ull * 24 * 3600 * 1000;
+        N[1].clock = NOW;
+        CHECK(gz_api_req_kept(N[1].n, "KeepAcross00000001") == 2);
+        NOW += 365ull * 24 * 3600 * 1000;
+    }
+    no_errors(1);
+    w_free(1);
+}
+
+/* An attention item's id is whole for the longest local id (N2): two lobbies
+ * whose 64-character ids share their first 63 get two items. */
+static void test_attention_long_ids(void)
+{
+    terms_t t, u;
+    char a1[80], a2[80], x[GZ_LOCAL_ID_MAX + 1];
+    w_world(1, GZ_MEMBER_SIGNING_AT_JOIN, GZ_TEST_SIGN_FUNDING);
+    make_terms(&t, 3, 3, 1510);
+    make_terms(&u, 3, 3, 1511);
+    CHECK(host_open(&t, 0) == 200 && host_open(&u, 0) == 200 && member_join(1, &t) == 200 && member_join(1, &u) == 200);
+    w_run(2000, 100);
+    for (int k = 0; k < 2; k++) {
+        uint8_t r[120];
+        size_t at = 0;
+        memcpy(x, "lob_", 4);
+        memset(x + 4, 'q', 59);
+        x[63] = k ? 'b' : 'a';
+        x[64] = 0;
+        gz_rec_put(r, sizeof r, &at, 2, (k ? u : t).scope, 32);
+        gz_rec_put(r, sizeof r, &at, 4, (const uint8_t *)x, 64);
+        h_add_batch(&N[1], N[1].incarnation, ++N[1].seq, GZ_RECORD_LOCAL_IDS, r, at);
+    }
+    CHECK(w_restart(1) == GZ_OK);
+    CHECK(strlen(lid(1, &t)) == 64 && strlen(lid(1, &u)) == 64 && strcmp(lid(1, &t), lid(1, &u)) != 0);
+    snprintf(a1, sizeof a1, "att_%s", lid(1, &t) + 4);
+    snprintf(a2, sizeof a2, "att_%s", lid(1, &u) + 4);
+    CHECK(strlen(a1) == 64 && strcmp(a1, a2) != 0);
+    CHECK(vf8(view_of(1, GZ_VIEW_ATTENTION, a1), GZ_VAT_CODE) == GZ_ATT_UNLOCK_TO_TAKE_PART &&
+          vf8(view_of(1, GZ_VIEW_ATTENTION, a2), GZ_VAT_CODE) == GZ_ATT_UNLOCK_TO_TAKE_PART);
+    no_errors(1);
+    w_free(1);
+}
+
+/* Replays and reuse in detail (7.4; M2, L1, L3, the review's mutants). */
+static void test_api_replay_detail(void)
+{
+    terms_t t;
+    char q[400], id[GZ_LOCAL_ID_MAX + 1], longid[80];
+    uint8_t l = 0;
+    size_t nb;
+    w_world(1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_FUNDING);
+    make_terms(&t, 3, 3, 1600);
+    h_arg_t a[3] = {{12, t.outer, t.on}, {14, t.current, t.cn}, {16, &l, 1}};
+    CHECK(w_req(0, GZ_CMD_LOBBY_OPEN, "ReplayDetail000001", "/api/v1/host/lobbies", 1, a, 3) == 200);
+    snprintf(id, sizeof id, "%s", lid(0, &t));
+    /* The first answer names the object it opened, as a replay does (review of #79: the
+     * program answers a call with that object; without it the answer was empty). */
+    CHECK(id[0] && res_text(0, GZ_RESULT_REC_OBJECT, q, sizeof q) && !strcmp(q, id));
+    nb = N[0].n_batches;
+    /* Another path, or another method, with the same id and digest: 409, with the first call named. */
+    CHECK(w_req(0, GZ_CMD_LOBBY_OPEN, "ReplayDetail000001", "/api/v1/host/lobbiez", 1, a, 3) == 409 && N[0].n_batches == nb);
+    CHECK(res_text(0, GZ_RESULT_REC_PARAMS, q, sizeof q) &&
+          !strcmp(q, "{\"first\":{\"method\":\"POST\",\"path\":\"/api/v1/host/lobbies\"}}"));
+    for (int mi = 0; mi < 2; mi++) { /* another method, and one that is a prefix of the first call's */
+        static uint8_t buf[2048];
+        uint8_t c2[2], d[32];
+        size_t at = 0;
+        gz_event_t ev;
+        memset(d, 1, 32);
+        gz_put_u16(c2, GZ_CMD_LOBBY_OPEN);
+        gz_rec_put(buf, sizeof buf, &at, GZ_CMD_REC_REQUEST_ID, (const uint8_t *)"ReplayDetail000001", 18);
+        gz_rec_put(buf, sizeof buf, &at, GZ_CMD_REC_METHOD, (const uint8_t *)(mi ? "POS" : "PUT"), 3);
+        gz_rec_put(buf, sizeof buf, &at, GZ_CMD_REC_PATH, (const uint8_t *)"/api/v1/host/lobbies", 20);
+        gz_rec_put(buf, sizeof buf, &at, GZ_CMD_REC_DIGEST, d, 32);
+        gz_rec_put(buf, sizeof buf, &at, GZ_CMD_REC_COMMAND, c2, 2);
+        for (int i = 0; i < 3; i++) gz_rec_put(buf, sizeof buf, &at, a[i].type, a[i].v, a[i].len);
+        memset(&ev, 0, sizeof ev);
+        ev.kind = GZ_EVENT_USER_COMMAND;
+        ev.u.user.bytes.data = buf;
+        ev.u.user.bytes.len = at;
+        CHECK(w_event(0, &ev) == GZ_OK);
+        CHECK(res_text(0, GZ_RESULT_REC_ERROR, q, sizeof q) && !strcmp(q, "request_id_reused") && N[0].n_batches == nb);
+    }
+    /* A path with a quote, and a 65-character id: 400, nothing done. */
+    CHECK(w_req(0, GZ_CMD_LOBBY_OPEN, "ReplayDetail000002", "/api/v1/\"x", 1, a, 3) == 400 && N[0].n_batches == nb);
+    memset(longid, 'A', 65);
+    longid[65] = 0;
+    CHECK(w_req(0, GZ_CMD_LOBBY_OPEN, longid, "/api/v1/host/lobbies", 1, a, 3) == 400 && N[0].n_batches == nb);
+    /* After a restart the replay still names the lobby it opened (M2). */
+    CHECK(w_restart(0) == GZ_OK);
+    nb = N[0].n_batches;
+    CHECK(w_req(0, GZ_CMD_LOBBY_OPEN, "ReplayDetail000001", "/api/v1/host/lobbies", 1, a, 3) == 200 && N[0].n_batches == nb);
+    CHECK(res_text(0, GZ_RESULT_REC_OBJECT, q, sizeof q) && !strcmp(q, id));
+    CHECK(res_text(0, GZ_RESULT_REC_PARAMS, q, sizeof q) && !strcmp(q, "{\"replayed\":true}"));
+    /* The ready count follows the values version (rv-host-ready-any-version). */
+    CHECK(member_join(1, &t) == 200);
+    CHECK(res_text(1, GZ_RESULT_REC_OBJECT, q, sizeof q) && !strcmp(q, lid(1, &t)));   /* a join names its lobby */
+    w_run(2000, 100);
+    CHECK(host_ready(&t) == 1);
+    {
+        uint8_t vals[24];
+        gz_put_u64(vals, 600);
+        gz_put_u64(vals + 8, 1000);
+        gz_put_u64(vals + 16, 1000);
+        h_arg_t s[2] = {{12, t.scope, 32}, {14, vals, 24}};
+        gz_bytes_t v;
+        CHECK(w_cmd(0, GZ_CMD_LOBBY_SET_VALUES, s, 2) == 200);
+        CHECK(vf(view_of(0, GZ_VIEW_HOST_LOBBY, id), GZ_VHL_COUNTS, &v) && v.len == 8 && gz_get_u16(v.data) == 1 &&
+              gz_get_u16(v.data + 2) == 0);
+    }
+    no_errors(1);
+    w_free(1);
+}
+
+/* The signing setting's authority in the core (M4), and its value in force
+ * for the program after a restart (H3). */
+static void test_api_signing_authority(void)
+{
+    uint8_t sv[4], au = GZ_MEMBER_SIGNING_AUTO, wu = GZ_MEMBER_SIGNING_WHEN_UNLOCKED, bad = 3, aj = GZ_MEMBER_SIGNING_AT_JOIN;
+    uint8_t two = 2;
+    char q[64];
+    size_t nb;
+    w_world(1, GZ_MEMBER_SIGNING_AT_JOIN, GZ_TEST_SIGN_FUNDING);
+    gz_put_u32(sv, 0);
+    nb = N[1].n_batches;
+    {
+        h_arg_t s[2] = {{12, &wu, 1}, {14, sv, 4}};
+        CHECK(w_req(1, GZ_CMD_API_SET_SIGNING, "SigningWhenUnlock1", "/api/v1/signing", 1, s, 2) == 501);
+        CHECK(res_text(1, GZ_RESULT_REC_ERROR, q, sizeof q) && !strcmp(q, "not_in_this_release"));
+    }
+    {
+        h_arg_t s[2] = {{12, &bad, 1}, {14, sv, 4}};
+        CHECK(w_req(1, GZ_CMD_API_SET_SIGNING, "SigningBadValue001", "/api/v1/signing", 1, s, 2) == 400);
+    }
+    {
+        h_arg_t p[1] = {{12, &two, 1}};
+        CHECK(w_req(1, GZ_CMD_API_PAUSE, "PauseBadValue00001", "/api/v1/pause", 1, p, 1) == 400);
+    }
+    {
+        h_arg_t s[3] = {{12, &au, 1}, {14, sv, 4}, {16, &au, 1}};
+        CHECK(w_cmd(1, GZ_CMD_API_SET_SIGNING, s, 3) == 403); /* no digest: not the API's PUT /signing */
+        CHECK(w_req(1, GZ_CMD_API_SET_SIGNING, "SigningNoEcho00001", "/api/v1/signing", 1, s, 2) == 409);
+        CHECK(res_text(1, GZ_RESULT_REC_ERROR, q, sizeof q) && !strcmp(q, "confirm_mismatch"));
+        h_arg_t s2[3] = {{12, &au, 1}, {14, sv, 4}, {16, &aj, 1}};
+        CHECK(w_req(1, GZ_CMD_API_SET_SIGNING, "SigningWrongEcho01", "/api/v1/signing", 1, s2, 3) == 409);
+    }
+    CHECK(N[1].n_batches == nb && h_records_of(&N[1], GZ_RECORD_SIGNING_SETTING) == 0);
+    {
+        h_arg_t s[3] = {{12, &au, 1}, {14, sv, 4}, {16, &au, 1}};
+        CHECK(w_req(1, GZ_CMD_API_SET_SIGNING, "SigningToAuto00001", "/api/v1/signing", 1, s, 3) == 200);
+    }
+    CHECK(gz_node_member_signing(N[1].n) == GZ_MEMBER_SIGNING_AT_JOIN); /* until the next start */
+    CHECK(w_restart(1) == GZ_OK && gz_node_member_signing(N[1].n) == GZ_MEMBER_SIGNING_AUTO);
+    /* Narrowing needs no echo, and may come from any command source. */
+    gz_put_u32(sv, 1);
+    {
+        h_arg_t s[2] = {{12, &aj, 1}, {14, sv, 4}};
+        CHECK(w_cmd(1, GZ_CMD_API_SET_SIGNING, s, 2) == 200);
+    }
+    CHECK(w_restart(1) == GZ_OK && gz_node_member_signing(N[1].n) == GZ_MEMBER_SIGNING_AT_JOIN);
+    no_errors(1);
+    w_free(1);
+}
+
+/* One start of the scratch node on one raw record; its status. */
+static gz_status_t start_on(uint32_t type, const uint8_t *b, size_t n)
+{
+    h_t *x = &N[SCRATCH];
+    gz_status_t st;
+    w_node(SCRATCH, 5, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_FUNDING);
+    h_add_batch(x, 1, 1, type, b, n);
+    x->incarnation = 1;
+    h_new_node(x);
+    st = w_start(SCRATCH);
+    return st;
+}
+
+static void scratch_free(void)
+{
+    ALIVE[SCRATCH] = 0;
+    NT[SCRATCH] = 0;
+    h_free(&N[SCRATCH]);
+    memset(&N[SCRATCH], 0, sizeof N[SCRATCH]);
+}
+
+/* The API records at load (M3, L3, L4; the review's unknown-field and bound
+ * mutants): each refuses an even field it does not know, and what the live
+ * path refuses. */
+static void test_api_records(void)
+{
+    uint8_t r[400], scope[32], x8[8], d[32];
+    size_t at;
+    memset(scope, 7, 32);
+    memset(x8, 0, 8);
+    memset(d, 3, 32);
+    /* pause: 9 held scopes refused, 8 taken; an unknown even field refused; held with none refused */
+    for (int n = 8; n <= 9; n++) {
+        uint8_t held[9 * 32], st = GZ_PAUSE_HELD;
+        for (int k = 0; k < n; k++) memset(held + 32 * k, k + 1, 32);
+        at = 0;
+        gz_rec_put(r, sizeof r, &at, 2, &st, 1);
+        gz_rec_put(r, sizeof r, &at, 4, x8, 8);
+        gz_rec_put(r, sizeof r, &at, 6, held, 32 * (size_t)n);
+        gz_rec_put(r, sizeof r, &at, 8, x8, 4);
+        CHECK(start_on(GZ_RECORD_PAUSE, r, at) == (n == 8 ? GZ_OK : GZ_ERR_CORRUPT));
+        if (n == 8) /* none of them holds a slot: released at the start, saved on */
+            CHECK(N[SCRATCH].n->api.pause == GZ_PAUSE_ON && N[SCRATCH].n->api.n_held == 0 &&
+                  h_records_of(&N[SCRATCH], GZ_RECORD_PAUSE) == 1 + 8);
+        scratch_free();
+    }
+    {
+        uint8_t st = GZ_PAUSE_HELD;
+        at = 0;
+        gz_rec_put(r, sizeof r, &at, 2, &st, 1);
+        gz_rec_put(r, sizeof r, &at, 4, x8, 8);
+        gz_rec_put(r, sizeof r, &at, 8, x8, 4);
+        CHECK(start_on(GZ_RECORD_PAUSE, r, at) == GZ_ERR_CORRUPT);   /* held, with no lobby */
+        scratch_free();
+        st = GZ_PAUSE_ON;
+        at = 0;
+        gz_rec_put(r, sizeof r, &at, 2, &st, 1);
+        gz_rec_put(r, sizeof r, &at, 4, x8, 8);
+        gz_rec_put(r, sizeof r, &at, 8, x8, 4);
+        CHECK(start_on(GZ_RECORD_PAUSE, r, at) == GZ_OK);            /* the control: a good record */
+        scratch_free();
+        at = 0;
+        gz_rec_put(r, sizeof r, &at, 2, &st, 1);
+        gz_rec_put(r, sizeof r, &at, 4, x8, 8);
+        gz_rec_put(r, sizeof r, &at, 8, x8, 4);
+        gz_rec_put(r, sizeof r, &at, 10, &st, 1);
+        CHECK(start_on(GZ_RECORD_PAUSE, r, at) == GZ_ERR_CORRUPT);   /* an unknown even field */
+        scratch_free();
+        at = 0;
+        gz_rec_put(r, sizeof r, &at, 2, &st, 1);
+        gz_rec_put(r, sizeof r, &at, 4, x8, 8);
+        CHECK(start_on(GZ_RECORD_PAUSE, r, at) == GZ_ERR_CORRUPT);   /* no version */
+        scratch_free();
+    }
+    /* local_ids: no "lob_", or an unknown even field */
+    for (int k = 0; k < 3; k++) {
+        at = 0;
+        gz_rec_put(r, sizeof r, &at, 2, scope, 32);
+        gz_rec_put(r, sizeof r, &at, 4, (const uint8_t *)(k == 1 ? "abc_7k2q" : "lob_7k2q"), 8);
+        if (k == 2) gz_rec_put(r, sizeof r, &at, 6, x8, 1);
+        CHECK(start_on(GZ_RECORD_LOCAL_IDS, r, at) == (k == 0 ? GZ_OK : GZ_ERR_CORRUPT));
+        scratch_free();
+    }
+    /* local_ids: the same id for two scopes */
+    {
+        h_t *x = &N[SCRATCH];
+        uint8_t r2[80], s2[32];
+        size_t a2 = 0;
+        memset(s2, 8, 32);
+        at = 0;
+        gz_rec_put(r, sizeof r, &at, 2, scope, 32);
+        gz_rec_put(r, sizeof r, &at, 4, (const uint8_t *)"lob_same", 8);
+        gz_rec_put(r2, sizeof r2, &a2, 2, s2, 32);
+        gz_rec_put(r2, sizeof r2, &a2, 4, (const uint8_t *)"lob_same", 8);
+        w_node(SCRATCH, 5, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_FUNDING);
+        h_add_batch(x, 1, 1, GZ_RECORD_LOCAL_IDS, r, at);
+        h_add_batch(x, 1, 2, GZ_RECORD_LOCAL_IDS, r2, a2);
+        x->incarnation = 1;
+        h_new_node(x);
+        CHECK(w_start(SCRATCH) == GZ_ERR_CORRUPT);
+        scratch_free();
+    }
+    /* signing_setting: an unknown even field; host_funding applied (rv-host-funding-not-applied) */
+    for (int k = 0; k < 2; k++) {
+        uint8_t ms = GZ_MEMBER_SIGNING_AT_JOIN, hf = GZ_HOST_FUNDING_CONFIRM, ver[4];
+        gz_put_u32(ver, 4);
+        at = 0;
+        gz_rec_put(r, sizeof r, &at, 2, &ms, 1);
+        gz_rec_put(r, sizeof r, &at, 4, &hf, 1);
+        gz_rec_put(r, sizeof r, &at, 6, ver, 4);
+        if (k) gz_rec_put(r, sizeof r, &at, 8, &ms, 1);
+        CHECK(start_on(GZ_RECORD_SIGNING_SETTING, r, at) == (k ? GZ_ERR_CORRUPT : GZ_OK));
+        if (!k) CHECK(N[SCRATCH].n->cfg.host_funding == GZ_HOST_FUNDING_CONFIRM &&
+                      gz_node_member_signing(N[SCRATCH].n) == GZ_MEMBER_SIGNING_AT_JOIN);
+        scratch_free();
+    }
+    /* request_id: unknown even field 16 (M3, RV6.0); a short id, a method with a
+     * quote, an object with a space (L3); and a saved error code replayed (L1). */
+    for (int k = 0; k < 5; k++) {
+        uint8_t s2[2];
+        char q[64];
+        gz_put_u16(s2, 409);
+        at = 0;
+        gz_rec_put(r, sizeof r, &at, 2, (const uint8_t *)(k == 1 ? "ShortId" : "SavedErrorReplay01"), k == 1 ? 7 : 18);
+        gz_rec_put(r, sizeof r, &at, 4, (const uint8_t *)(k == 2 ? "PO\"ST" : "POST"), k == 2 ? 5 : 4);
+        gz_rec_put(r, sizeof r, &at, 6, (const uint8_t *)"/api/v1/host/lobbies", 20);
+        gz_rec_put(r, sizeof r, &at, 8, d, 32);
+        gz_rec_put(r, sizeof r, &at, 10, s2, 2);
+        gz_rec_put(r, sizeof r, &at, 12, (const uint8_t *)(k == 3 ? "lob x" : "lob_x"), 5);
+        gz_rec_put(r, sizeof r, &at, 14, x8, 8);
+        gz_rec_put(r, sizeof r, &at, 15, (const uint8_t *)"lobby_exists", 12);
+        if (k == 4) gz_rec_put(r, sizeof r, &at, 16, x8, 1);
+        CHECK(start_on(GZ_RECORD_REQUEST_ID, r, at) == (k == 0 ? GZ_OK : GZ_ERR_CORRUPT));
+        if (k == 0) {
+            uint8_t l = 0;
+            terms_t t;
+            make_terms(&t, 3, 3, 1700);
+            h_arg_t a[3] = {{12, t.outer, t.on}, {14, t.current, t.cn}, {16, &l, 1}};
+            CHECK(w_req(SCRATCH, GZ_CMD_LOBBY_OPEN, "SavedErrorReplay01", "/api/v1/host/lobbies", 3, a, 3) == 409);
+            CHECK(res_text(SCRATCH, GZ_RESULT_REC_ERROR, q, sizeof q) && !strcmp(q, "lobby_exists"));
+            CHECK(res_text(SCRATCH, GZ_RESULT_REC_OBJECT, q, sizeof q) && !strcmp(q, "lob_x"));
+        }
+        scratch_free();
+    }
+}
+
+/* The index of local ids is full of ended lobbies: an open slot's id is never
+ * the one that goes (rv-lid-evicts-open), and no attention item or id is made
+ * of the fingerprint (M5). */
+static void test_api_ids_kept(void)
+{
+    terms_t t;
+    const char *id;
+    w_world(1, GZ_MEMBER_SIGNING_AT_JOIN, GZ_TEST_SIGN_FUNDING);
+    make_terms(&t, 3, 3, 1800);
+    CHECK(host_open(&t, 0) == 200 && member_join(1, &t) == 200);
+    w_run(2000, 100);
+    id = lid(1, &t);
+    CHECK(id[0] != 0);
+    for (int k = 0; k < API_MAX_IDS + 4; k++) {
+        uint8_t r[80], s[32];
+        char x[24];
+        size_t at = 0;
+        memset(s, 0, 32);
+        gz_put_u32(s, (uint32_t)k + 1);
+        snprintf(x, sizeof x, "lob_e%07d", k);
+        gz_rec_put(r, sizeof r, &at, 2, s, 32);
+        gz_rec_put(r, sizeof r, &at, 4, (const uint8_t *)x, strlen(x));
+        h_add_batch(&N[1], N[1].incarnation, ++N[1].seq, GZ_RECORD_LOCAL_IDS, r, at);
+    }
+    CHECK(w_restart(1) == GZ_OK);
+    CHECK(gz_api_local_id(N[1].n, t.scope) && !strcmp(gz_api_local_id(N[1].n, t.scope), lid(1, &t)));
+    /* The member's attention item (its gate is closed): named by the local id only. */
+    for (int k = 0; k < NV; k++) {
+        const wview_t *w = &VW[1][k];
+        gz_bytes_t v;
+        if (!w->used || w->kind != GZ_VIEW_ATTENTION) continue;
+        CHECK(!strncmp(w->id, "att_", 4) && strlen(w->id) == 20 && !vf(w, 12, &v)); /* "att_" and the 16 hex of the id */
+    }
+    CHECK(view_of(1, GZ_VIEW_ATTENTION, "att_x") == NULL);
+    no_errors(1);
+    w_free(1);
+}
+
+
+/* ---- the person's conditions (0x0d03) and the early start (0x0109) ------------ */
+
+static int set_cond(int n, const char *rid, const gz_lobby_conditions_t *cd, uint32_t version, const uint8_t *echo,
+                    size_t ne)
+{
+    static uint8_t b[COND_MAX];
+    uint8_t v[4];
+    size_t bl = gz_ls_cond_encode(cd, b, sizeof b), na = 2;
+    h_arg_t a[3] = {{12, b, bl}, {14, v, 4}, {16, echo, ne}};
+    gz_put_u32(v, version);
+    if (echo) na = 3;
+    return rid ? w_req(n, GZ_CMD_API_SET_CONDITIONS, rid, "/api/v1/conditions", 3, a, na)
+               : w_cmd(n, GZ_CMD_API_SET_CONDITIONS, a, na);
+}
+
+static int host_refused(const terms_t *t)
+{
+    slot_t *s = slot(0, t);
+    int r = 0;
+    if (!s) return -1;
+    for (uint16_t k = 0; k < s->lobby.h.n_seats; k++)
+        r += s->lobby.h.seats[k].refused == 1 && s->lobby.h.seats[k].refused_stage == GZ_STAGE_OPEN &&
+             s->lobby.h.seats[k].state == GZ_SEAT_LEFT;
+    return r;
+}
+
+/* Member n's link to the host goes down and stays down: its CONNECT is
+ * forgotten, as a program whose transport lost it would. */
+static void link_down(int n)
+{
+    lt_key_t hk;
+    whost(&hk);
+    for (int i = 0; i < 64; i++)
+        if (C[i].used && C[i].node == n && C[i].up == 1) {
+            gz_link_t hl = h_link(hk.pub, C[i].mlink.local.key);
+            for (size_t k = 0; k < NQ; k++) /* lost, not flushed: the link broke */
+                if (Q[k].rec && (!memcmp(&Q[k].link, &hl, sizeof hl) || !memcmp(&Q[k].link, &C[i].mlink, sizeof hl))) {
+                    free(Q[k].rec);
+                    Q[k].rec = NULL;
+                }
+            C[i].up = -1;
+            C[i].closer = -1; /* a break: neither side's messages go */
+            C[i].wanted = 0;
+        }
+    w_turn();
+}
+
+/* local-api.md 13.2: PUT /conditions's core. Saved with a version and read
+ * back at a start; a lobby the new conditions refuse is left (reason 1, in
+ * the batch of the save), seen by the host as a refusal; a loosening needs
+ * the fresh sign-in and its exact echo, and changes no lobby's copy; a link
+ * that is down is left once it is up again, also across a restart. */
+static void test_api_conditions(void)
+{
+    terms_t t, u;
+    gz_lobby_conditions_t none, tight;
+    uint8_t ch = GZ_TT_CHANNEL, bad[1] = {9};
+    char q[600], p[600], id1[GZ_LOCAL_ID_MAX + 1], id2[GZ_LOCAL_ID_MAX + 1];
+    size_t mark;
+    gz_lobby_msg_t m;
+    gz_bytes_t v;
+    wview_t *w;
+    const uint32_t one_batch[3] = {GZ_RECORD_CONDITIONS, GZ_REC_LOBBY_ENDED, GZ_RECORD_SLOT_CLOSED};
+    memset(&none, 0, sizeof none);
+    tight = none;
+    tight.limits.min_channel_sat = 200000; /* T1's channel is 100,000 */
+    w_world(2, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_FUNDING);
+    make_terms(&t, 4, 3, 1900);
+    make_terms(&u, 4, 3, 1901);
+    CHECK(host_open(&t, 0) == 200 && host_open(&u, 0) == 200);
+    CHECK(member_join(1, &t) == 200 && member_join(2, &t) == 200);
+    w_run(2000, 100);
+    CHECK(member_ready(1, &t) == 1 && member_ready(2, &t) == 1 && host_state(&t) == GZ_LOBBY_OPEN && host_ready(&t) == 2);
+    snprintf(id1, sizeof id1, "%s", lid(1, &t));
+    snprintf(id2, sizeof id2, "%s", lid(2, &t));
+    /* The form. */
+    {
+        uint8_t v4[4] = {0, 0, 0, 0};
+        h_arg_t a[2] = {{12, bad, 1}, {14, v4, 4}};
+        CHECK(w_cmd(1, GZ_CMD_API_SET_CONDITIONS, a, 2) == 400 && w_cmd(1, GZ_CMD_API_SET_CONDITIONS, a + 1, 1) == 400);
+    }
+    CHECK(h_records_of(&N[1], GZ_RECORD_CONDITIONS) == 0);
+    /* A tightening needs no fresh sign-in. Member 1's lobby no longer fits:
+     * it leaves, reason 1, in the batch of the save, and says which. */
+    mark = NSENT;
+    CHECK(set_cond(1, NULL, &tight, 0, NULL, 0) == 200);
+    snprintf(p, sizeof p, "{\"version\":1,\"left_lobbies\":[\"%s\"]}", id1);
+    CHECK(res_text(1, GZ_RESULT_REC_PARAMS, q, sizeof q) && !strcmp(q, p));
+    CHECK(slot(1, &t) == NULL && sent_count(1, mark, GZ_KIND_LEAVE) == 1 &&
+          last_sent(1, mark, GZ_KIND_LEAVE, NULL, &m) && m.has_reason && m.reason == 1);
+    CHECK(h_records_of(&N[1], GZ_RECORD_CONDITIONS) == 1 && batch_with(1, one_batch, 3));
+    w_run(1000, 100);
+    CHECK(host_refused(&t) == 1 && host_ready(&t) == 1 && member_ready(2, &t) == 1);
+    w = view_of(0, GZ_VIEW_HOST_LOBBY, lid(0, &t));
+    CHECK(w && vf(w, GZ_VHL_COUNTS, &v) && v.len == 8 && gz_get_u16(v.data + 6) == 1);
+    w = view_of(1, GZ_VIEW_STATUS, GZ_VIEW_STATUS_ID);
+    CHECK(w && vf(w, GZ_VST_CONDITIONS, &v) && v.len == 4 + COND_HEAD && gz_get_u32(v.data) == 1 &&
+          gz_get_u64(v.data + 4 + 3) == 200000 && !vf(w, GZ_VST_PRESET, &v));
+    /* An older version: changed elsewhere, nothing saved. */
+    CHECK(set_cond(1, NULL, &tight, 0, NULL, 0) == 409 && res_text(1, GZ_RESULT_REC_ERROR, q, sizeof q) &&
+          !strcmp(q, "changed_elsewhere") && h_records_of(&N[1], GZ_RECORD_CONDITIONS) == 1);
+    /* A loosening: not as a plain command (403); as an API request only with
+     * the exact list of what it loosens (409 with the list, then 200). */
+    CHECK(set_cond(1, NULL, &none, 1, NULL, 0) == 403);
+    CHECK(set_cond(1, "CondLoosenNoEcho01", &none, 1, NULL, 0) == 409 && res_text(1, GZ_RESULT_REC_ERROR, q, sizeof q) &&
+          !strcmp(q, "confirm_mismatch") && res_text(1, GZ_RESULT_REC_PARAMS, q, sizeof q) && !strcmp(q, "{\"loosens\":[30]}"));
+    CHECK(set_cond(1, "CondLoosenBadEcho1", &none, 1, bad, 1) == 409 && h_records_of(&N[1], GZ_RECORD_CONDITIONS) == 1);
+    CHECK(set_cond(1, "CondLoosenEcho0001", &none, 1, &ch, 1) == 200 && res_text(1, GZ_RESULT_REC_PARAMS, q, sizeof q) &&
+          !strcmp(q, "{\"version\":2,\"left_lobbies\":[]}"));
+    CHECK(h_records_of(&N[1], GZ_RECORD_CONDITIONS) == 2 && h_records_of(&N[1], GZ_RECORD_REQUEST_ID) == 1);
+    /* Nothing loosens with an echo: also a mismatch (a stale preview). */
+    CHECK(set_cond(1, "CondTightenEcho001", &tight, 2, &ch, 1) == 409);
+    /* A preset is saved with the conditions. */
+    {
+        static uint8_t b[COND_MAX];
+        uint8_t v4[4], pre[] = "everyday", badp[] = "Every";
+        size_t bl = gz_ls_cond_encode(&none, b, sizeof b);
+        h_arg_t a[3] = {{12, b, bl}, {14, v4, 4}, {18, badp, 5}};
+        gz_put_u32(v4, 2);
+        CHECK(w_cmd(1, GZ_CMD_API_SET_CONDITIONS, a, 3) == 400);
+        a[2].v = pre;
+        a[2].len = 8;
+        CHECK(w_cmd(1, GZ_CMD_API_SET_CONDITIONS, a, 3) == 200);
+        w = view_of(1, GZ_VIEW_STATUS, GZ_VIEW_STATUS_ID);
+        CHECK(w && vf(w, GZ_VST_PRESET, &v) && v.len == 8 && !memcmp(v.data, "everyday", 8) &&
+              vf(w, GZ_VST_CONDITIONS, &v) && gz_get_u32(v.data) == 3);
+    }
+    /* Read back at a start: version, conditions and preset. */
+    CHECK(w_restart(1) == GZ_OK);
+    CHECK(N[1].n->api.have_cond && N[1].n->api.cond_version == 3 && !strcmp(N[1].n->api.preset, "everyday") &&
+          N[1].n->api.cond.limits.min_channel_sat == 0);
+    w = view_of(1, GZ_VIEW_STATUS, GZ_VIEW_STATUS_ID);
+    CHECK(w && vf(w, GZ_VST_CONDITIONS, &v) && gz_get_u32(v.data) == 3);
+    /* A join that names no conditions copies the saved ones (here: none, so
+     * the lobby fits and member 1 joins it). */
+    CHECK(member_join(1, &u) == 200);
+    w_run(2000, 100);
+    CHECK(member_ready(1, &u) == 1 && slot(1, &u)->cond.limits.min_channel_sat == 0);
+
+    /* Member 2's link is down when its conditions tighten: its lobby is left
+     * only once the leave can reach the host. It is not up again before a
+     * restart: the saved conditions do it at the start. */
+    link_down(2);
+    CHECK(slot(2, &t) && !slot(2, &t)->lobby.m.connected);
+    mark = NSENT;
+    CHECK(set_cond(2, NULL, &tight, 0, NULL, 0) == 200 && res_text(2, GZ_RESULT_REC_PARAMS, q, sizeof q) &&
+          !strcmp(q, "{\"version\":1,\"left_lobbies\":[]}"));
+    CHECK(slot(2, &t) && !slot(2, &t)->lobby.m.ended && sent_count(2, mark, GZ_KIND_LEAVE) == 0 &&
+          gz_lobby_member_misfits(&slot(2, &t)->lobby.m, &tight));
+    CHECK(w_restart(2) == GZ_OK);
+    CHECK(N[2].n->api.have_cond && N[2].n->api.cond_version == 1 && N[2].n->api.cond.limits.min_channel_sat == 200000);
+    mark = NSENT;
+    w_run(3000, 100);
+    CHECK(slot(2, &t) == NULL && sent_count(2, mark, GZ_KIND_LEAVE) == 1 &&
+          last_sent(2, mark, GZ_KIND_LEAVE, NULL, &m) && m.reason == 1);
+    CHECK(host_refused(&t) == 2 && host_ready(&t) == 0);
+    /* Its next join copies the saved conditions, which T1 does not fit: it
+     * never joins. */
+    CHECK(member_join(2, &u) == 200);
+    w_run(2000, 100);
+    CHECK(slot(2, &u) && slot(2, &u)->cond.limits.min_channel_sat == 200000 && !slot(2, &u)->lobby.m.joined);
+    (void)id2;
+    no_errors(2);
+    w_free(2);
+}
+
+/* local-api.md 15.2: POST /host/lobbies/{id}/start's core, the early start;
+ * and 13.2's signing_now: no conditions change leaves a lobby whose round
+ * is on. */
+static void test_api_start(void)
+{
+    terms_t t;
+    uint8_t e8[8];
+    uint64_t aside;
+    char q[600], p[600], id[GZ_LOCAL_ID_MAX + 1];
+    gz_bytes_t v;
+    wview_t *w;
+    gz_lobby_conditions_t tight, fits;
+    const uint32_t freeze_batch[2] = {GZ_REC_FREEZE, GZ_RECORD_REQUEST_ID};
+    w_world(3, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    make_terms(&t, 4, 3, 2000);
+    CHECK(host_open(&t, 0) == 200 && member_join(1, &t) == 200 && member_join(2, &t) == 200);
+    w_run(2000, 100);
+    CHECK(host_state(&t) == GZ_LOBBY_OPEN && host_ready(&t) == 2);
+    aside = gz_fund_set_aside_sat(&slot(0, &t)->lobby.h.terms);
+    CHECK(aside == 802811); /* terms.md T7: T1's tree for 3 or 4 members at 100 sat/kvB */
+    w = view_of(0, GZ_VIEW_HOST_LOBBY, lid(0, &t));
+    CHECK(w && vf(w, GZ_VHL_SET_ASIDE, &v) && v.len == 8 && gz_get_u64(v.data) == aside);
+    h_arg_t a[2] = {{12, t.scope, 32}, {14, e8, 8}};
+    gz_put_u64(e8, aside);
+    /* The person's, freshly: never a plain command. */
+    CHECK(w_cmd(0, GZ_CMD_LOBBY_START, a, 2) == 403 && w_cmd(0, GZ_CMD_LOBBY_START, a, 1) == 400);
+    /* The echo must be the funding engine's set-aside amount. */
+    gz_put_u64(e8, aside - 1);
+    snprintf(p, sizeof p, "{\"set_aside_sat\":%llu}", (unsigned long long)aside);
+    CHECK(w_req(0, GZ_CMD_LOBBY_START, "StartWrongEcho0001", "/api/v1/host/lobbies/x/start", 1, a, 2) == 409 &&
+          res_text(0, GZ_RESULT_REC_ERROR, q, sizeof q) && !strcmp(q, "confirm_mismatch") &&
+          res_text(0, GZ_RESULT_REC_PARAMS, q, sizeof q) && !strcmp(q, p));
+    gz_put_u64(e8, aside + 1);
+    CHECK(w_req(0, GZ_CMD_LOBBY_START, "StartWrongEcho0002", "/api/v1/host/lobbies/x/start", 1, a, 2) == 409);
+    gz_put_u64(e8, aside);
+    /* Two of the minimum's three. */
+    CHECK(w_req(0, GZ_CMD_LOBBY_START, "StartBelowMinimum1", "/api/v1/host/lobbies/x/start", 1, a, 2) == 409 &&
+          res_text(0, GZ_RESULT_REC_ERROR, q, sizeof q) && !strcmp(q, "below_minimum") &&
+          res_text(0, GZ_RESULT_REC_PARAMS, q, sizeof q) && !strcmp(q, "{\"ready\":2,\"minimum\":3}"));
+    CHECK(h_records_of(&N[0], GZ_REC_FREEZE) == 0 && h_records_of(&N[0], GZ_RECORD_REQUEST_ID) == 0);
+    CHECK(member_join(3, &t) == 200);
+    w_run(3000, 100);
+    CHECK(host_state(&t) == GZ_LOBBY_OPEN && host_ready(&t) == 3); /* the rule waits: target 4 */
+    /* Paused: no ready check, by the rule or by start (11.3). */
+    CHECK(w_pause(0, 1, "StartPausedOn00001") == 200);
+    CHECK(w_req(0, GZ_CMD_LOBBY_START, "StartWhilePaused01", "/api/v1/host/lobbies/x/start", 1, a, 2) == 409 &&
+          res_text(0, GZ_RESULT_REC_ERROR, q, sizeof q) && !strcmp(q, "paused"));
+    CHECK(w_pause(0, 0, "StartPausedOff0001") == 200 && host_state(&t) == GZ_LOBBY_OPEN);
+    /* Start now: the ready check, its freeze in the batch of the request id. */
+    CHECK(w_req(0, GZ_CMD_LOBBY_START, "StartNowAtMinimum1", "/api/v1/host/lobbies/x/start", 1, a, 2) == 202 &&
+          res_text(0, GZ_RESULT_REC_PARAMS, q, sizeof q) && !strcmp(q, "{\"stage\":\"ready_check\"}"));
+    CHECK(host_state(&t) == GZ_LOBBY_READY_CHECK && h_records_of(&N[0], GZ_REC_FREEZE) == 1 && batch_with(0, freeze_batch, 2));
+    /* Its replay does nothing again; a new start is not_open. */
+    CHECK(w_req(0, GZ_CMD_LOBBY_START, "StartNowAtMinimum1", "/api/v1/host/lobbies/x/start", 1, a, 2) == 202 &&
+          res_text(0, GZ_RESULT_REC_PARAMS, q, sizeof q) && !strcmp(q, "{\"replayed\":true}"));
+    CHECK(w_req(0, GZ_CMD_LOBBY_START, "StartNowAgain00001", "/api/v1/host/lobbies/x/start", 1, a, 2) == 409 &&
+          res_text(0, GZ_RESULT_REC_ERROR, q, sizeof q) && !strcmp(q, "not_open"));
+    for (int k = 0; k < 2400 && !(ss_of(1, &t) && ss_of(2, &t) && ss_of(3, &t)); k++) {
+        NOW += 25;
+        w_turn();
+    }
+    CHECK(host_state(&t) == GZ_LOBBY_SIGNING && ss_of(1, &t) && ss_of(2, &t) && ss_of(3, &t));
+    /* signing_now: conditions that would leave a lobby whose round is on are
+     * refused, with nothing saved; ones it still fits are taken. */
+    memset(&tight, 0, sizeof tight);
+    tight.limits.min_channel_sat = 200000;
+    fits = tight;
+    fits.limits.min_channel_sat = 50000;
+    snprintf(id, sizeof id, "%s", lid(1, &t));
+    snprintf(p, sizeof p, "{\"lobby_ids\":[\"%s\"]}", id);
+    CHECK(set_cond(1, NULL, &tight, 0, NULL, 0) == 409 && res_text(1, GZ_RESULT_REC_ERROR, q, sizeof q) &&
+          !strcmp(q, "signing_now") && res_text(1, GZ_RESULT_REC_PARAMS, q, sizeof q) && !strcmp(q, p));
+    CHECK(h_records_of(&N[1], GZ_RECORD_CONDITIONS) == 0 && slot(1, &t) && !slot(1, &t)->lobby.m.ended);
+    CHECK(set_cond(1, NULL, &fits, 0, NULL, 0) == 200 && h_records_of(&N[1], GZ_RECORD_CONDITIONS) == 1);
+    w_run(2000, 100);
+    CHECK(slot(1, &t) && !slot(1, &t)->lobby.m.ended && ss_of(1, &t));
+    no_errors(3);
+    w_free(3);
+}
+
+
+/* Review of #77. L1: after a ready check that ended without a start, an
+ * early start with the same seats is refused (refused_now) until a seat
+ * changes. L2: the set-aside amount the start echoes is the funding at the
+ * target, the amount the opening's preview showed, for every target the
+ * tests use. */
+static void test_api_start_guard(void)
+{
+    terms_t t;
+    uint8_t e8[8], cb[COND_MAX];
+    char q[200];
+    gz_lobby_conditions_t hint;
+    gz_tree_params_t tp;
+    gz_terms_outer_t o;
+    lt_key_t hk;
+    /* L2 */
+    for (uint16_t target = 3; target <= 8; target++) {
+        terms_t x;
+        make_terms(&x, target, 3, 2100 + target);
+        CHECK(lt_outer(x.outer, x.on, &o) && gz_tree_params(&o, target, &tp) == GZ_TREE_P_OK &&
+              gz_fund_set_aside_sat(&o) == tp.funding_amount);
+    }
+    /* L1: three members whose ready hint is four, in a lobby of four (minimum three). */
+    memset(&hint, 0, sizeof hint);
+    hint.min_members = 4;
+    size_t cn = gz_ls_cond_encode(&hint, cb, sizeof cb);
+    w_world(3, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    make_terms(&t, 4, 3, 2200);
+    CHECK(host_open(&t, 0) == 200);
+    whost(&hk);
+    for (int n = 1; n <= 3; n++) {
+        h_arg_t j[4] = {{12, t.scope, 32}, {14, hk.pub, 33}, {16, ADDR, sizeof ADDR - 1}, {18, cb, cn}};
+        CHECK(w_cmd(n, GZ_CMD_LOBBY_JOIN, j, 4) == 200);
+    }
+    w_run(3000, 100);
+    CHECK(host_state(&t) == GZ_LOBBY_OPEN && host_ready(&t) == 3);
+    h_arg_t a[2] = {{12, t.scope, 32}, {14, e8, 8}};
+    gz_put_u64(e8, gz_fund_set_aside_sat(&slot(0, &t)->lobby.h.terms));
+    CHECK(w_req(0, GZ_CMD_LOBBY_START, "GuardStartFirst001", "/api/v1/host/lobbies/x/start", 1, a, 2) == 202);
+    w_run(40000, 100); /* T1's ready window is 30 s: the check ends, no start (each wants four) */
+    CHECK(host_state(&t) == GZ_LOBBY_OPEN && host_ready(&t) == 3 && slot(0, &t)->lobby.h.check_failed);
+    CHECK(w_req(0, GZ_CMD_LOBBY_START, "GuardStartAgain001", "/api/v1/host/lobbies/x/start", 1, a, 2) == 409 &&
+          res_text(0, GZ_RESULT_REC_ERROR, q, sizeof q) && !strcmp(q, "refused_now") &&
+          host_state(&t) == GZ_LOBBY_OPEN);
+    /* A seat event: member 1 unreadies and readies again. */
+    CHECK(scope_cmd(1, GZ_CMD_LOBBY_UNREADY, &t, 0) == 200);
+    w_run(500, 100);
+    CHECK(scope_cmd(1, GZ_CMD_LOBBY_READY, &t, 0) == 200);
+    w_run(1000, 100);
+    CHECK(host_ready(&t) == 3);
+    CHECK(w_req(0, GZ_CMD_LOBBY_START, "GuardStartAfter001", "/api/v1/host/lobbies/x/start", 1, a, 2) == 202 &&
+          host_state(&t) == GZ_LOBBY_READY_CHECK);
+    no_errors(3);
+    w_free(3);
+}
+
+/* Review of #77, L3: with saved conditions, a join that names its own
+ * conditions looser than them needs the fresh sign-in and the echo of what
+ * it loosens (field 22), as PUT /conditions does; a confirmed one keeps its
+ * looser copy until the person's conditions next change. */
+static void test_api_join_looser(void)
+{
+    terms_t t;
+    gz_lobby_conditions_t none, tight;
+    uint8_t cb[COND_MAX], tb[COND_MAX], ch = GZ_TT_CHANNEL, bad = 9;
+    char q[200];
+    lt_key_t hk;
+    memset(&none, 0, sizeof none);
+    tight = none;
+    tight.limits.min_channel_sat = 200000;
+    size_t cn = gz_ls_cond_encode(&none, cb, sizeof cb), tn = gz_ls_cond_encode(&tight, tb, sizeof tb);
+    w_world(1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_FUNDING);
+    make_terms(&t, 4, 3, 2300);
+    CHECK(host_open(&t, 0) == 200);
+    CHECK(set_cond(1, NULL, &tight, 0, NULL, 0) == 200);
+    whost(&hk);
+    h_arg_t j[5] = {{12, t.scope, 32}, {14, hk.pub, 33}, {16, ADDR, sizeof ADDR - 1}, {18, cb, cn}, {22, &ch, 1}};
+    /* Looser than the saved ones, as a plain command: refused, no slot. */
+    CHECK(w_cmd(1, GZ_CMD_LOBBY_JOIN, j, 4) == 403 && slot(1, &t) == NULL);
+    /* As an API request: the echo must be exactly what it loosens. */
+    CHECK(w_req(1, GZ_CMD_LOBBY_JOIN, "JoinLooserNoEcho01", "/api/v1/lobbies/x/join", 4, j, 4) == 409 &&
+          res_text(1, GZ_RESULT_REC_ERROR, q, sizeof q) && !strcmp(q, "confirm_mismatch") &&
+          res_text(1, GZ_RESULT_REC_PARAMS, q, sizeof q) && !strcmp(q, "{\"loosens\":[30]}") && slot(1, &t) == NULL);
+    j[4].v = &bad;
+    CHECK(w_req(1, GZ_CMD_LOBBY_JOIN, "JoinLooserBadEcho1", "/api/v1/lobbies/x/join", 4, j, 5) == 409 && slot(1, &t) == NULL);
+    /* Its own conditions no looser than the saved ones: a plain join. */
+    {
+        h_arg_t k[4] = {{12, t.scope, 32}, {14, hk.pub, 33}, {16, ADDR, sizeof ADDR - 1}, {18, tb, tn}};
+        terms_t u;
+        make_terms(&u, 4, 3, 2301);
+        CHECK(host_open(&u, 0) == 200);
+        k[0].v = u.scope;
+        CHECK(w_cmd(1, GZ_CMD_LOBBY_JOIN, k, 4) == 200 && slot(1, &u) != NULL);
+    }
+    /* With the echo: it joins under its looser copy and stays, also across a restart. */
+    j[4].v = &ch;
+    CHECK(w_req(1, GZ_CMD_LOBBY_JOIN, "JoinLooserEcho0001", "/api/v1/lobbies/x/join", 4, j, 5) == 200);
+    w_run(2000, 100);
+    CHECK(slot(1, &t) && member_ready(1, &t) == 1 && slot(1, &t)->cond.limits.min_channel_sat == 0);
+    CHECK(w_restart(1) == GZ_OK);
+    w_run(2000, 100);
+    CHECK(slot(1, &t) && member_ready(1, &t) == 1);
+    /* Confirmation of #77, N2: the same conditions saved anew, and a
+     * loosening, tighten nothing: the confirmed looser copy stays. */
+    CHECK(set_cond(1, NULL, &tight, 1, NULL, 0) == 200);
+    w_run(1000, 100);
+    CHECK(slot(1, &t) && member_ready(1, &t) == 1 && !slot(1, &t)->lobby.m.ended);
+    {
+        gz_lobby_conditions_t looser = tight;
+        looser.limits.min_channel_sat = 150000;
+        CHECK(set_cond(1, "CondLoosenAfterJn1", &looser, 2, &ch, 1) == 200);
+        w_run(1000, 100);
+        CHECK(slot(1, &t) && member_ready(1, &t) == 1);
+        /* A change that tightens something reaches it: it is left. */
+        looser.limits.min_channel_sat = 250000;
+        CHECK(set_cond(1, NULL, &looser, 3, NULL, 0) == 200);
+        w_run(1000, 100);
+        CHECK(slot(1, &t) == NULL && host_refused(&t) == 1);
+    }
+    no_errors(1);
+    w_free(1);
+}
+
+/* Review of #77, L5: a DISCONNECT sends what its own side had queued on the
+ * link first (action.h); what the other side had queued to it is lost, as
+ * the program reads nothing more on a closing link (program/net.c). */
+static void test_harness_flush(void)
+{
+    terms_t t;
+    wconn_t *c = NULL;
+    lt_key_t hk;
+    w_world(1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_FUNDING);
+    make_terms(&t, 4, 3, 2400);
+    CHECK(host_open(&t, 0) == 200 && member_join(1, &t) == 200);
+    w_run(2000, 100);
+    for (int i = 0; i < 64; i++)
+        if (C[i].used && C[i].node == 1 && C[i].up == 1) c = &C[i];
+    CHECK(c != NULL);
+    if (!c) return;
+    whost(&hk);
+    /* One hello each way, then member 1 closes the link. */
+    for (int dir = 0; dir < 2 && NQ < 8190; dir++) {
+        wmsg_t *m = &Q[NQ++];
+        m->to = dir == 0 ? 0 : 1;
+        m->link = dir == 0 ? h_link(hk.pub, c->mlink.local.key) : c->mlink;
+        m->kind = GZ_KIND_HELLO;
+        memcpy(m->scope, t.scope, 32);
+        m->len = 0;
+        m->rec = malloc(1);
+    }
+    c->up = -1;
+    c->closer = 1;
+    c->wanted = 0; /* and it stays down */
+    unsigned long d0 = DELIVERED[0], d1 = DELIVERED[1];
+    w_turn();
+    CHECK(DELIVERED[0] > d0 && DELIVERED[1] == d1);
+    no_errors(1);
+    w_free(1);
+}
+
+
+/* Confirmation of #77, N1: a slot's field 24 (the saved conditions' version
+ * when it joined) above the loaded conditions' version, or a conditions
+ * record whose field 8 (the last tightening) is above its own version, is a
+ * corrupt journal; checked once the walk is over, whatever the order. */
+static void test_cond_seen_load(void)
+{
+    lt_key_t hk;
+    terms_t t;
+    whost(&hk);
+    w_reset();
+    make_terms(&t, 3, 3, 710);
+    for (int k = 0; k < 5; k++) {
+        h_t *x = &N[SCRATCH];
+        uint8_t rec[300], v[4], cr[64];
+        size_t at = 0, cat = 0;
+        gz_status_t st;
+        w_node(SCRATCH, 5, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_FUNDING);
+        gz_put_u32(v, 1);
+        gz_rec_put(rec, sizeof rec, &at, 2, v, 4);
+        gz_rec_put(rec, sizeof rec, &at, 4, t.scope, 32);
+        v[0] = 0;
+        gz_rec_put(rec, sizeof rec, &at, 6, v, 1);
+        gz_rec_put(rec, sizeof rec, &at, 8, hk.pub, 33);
+        gz_rec_put(rec, sizeof rec, &at, 10, (const uint8_t *)ADDR, sizeof ADDR - 1);
+        gz_put_u32(v, 0);
+        gz_rec_put(rec, sizeof rec, &at, 12, v, 4);
+        gz_put_u32(v, 1);
+        gz_rec_put(rec, sizeof rec, &at, 14, v, 4);
+        v[0] = 1;
+        gz_rec_put(rec, sizeof rec, &at, 22, v, 1);
+        gz_put_u32(v, 5);
+        gz_rec_put(rec, sizeof rec, &at, 24, v, 4);      /* joined under conditions version 5 */
+        /* k 0: no conditions saved; 1: version 4; 2: version 5; 3: version 5,
+         * last tightening 6; 4: version 5, last tightening 5. */
+        gz_rec_put(cr, sizeof cr, &cat, 2, v, 0);
+        gz_put_u32(v, k == 1 ? 4 : 5);
+        gz_rec_put(cr, sizeof cr, &cat, 4, v, 4);
+        if (k >= 3) {
+            gz_put_u32(v, k == 3 ? 6 : 5);
+            gz_rec_put(cr, sizeof cr, &cat, 8, v, 4);
+        }
+        h_add_batch(x, 1, 1, GZ_RECORD_SLOT_OPENED, rec, at);
+        if (k) h_add_batch(x, 1, 2, GZ_RECORD_CONDITIONS, cr, cat);
+        x->incarnation = 1;
+        h_new_node(x);
+        st = w_start(SCRATCH);
+        CHECK(k == 2 || k == 4 ? st == GZ_OK : st == GZ_ERR_CORRUPT);
+        if (k == 2) {
+            int i = gz_route_slot_by_scope(x->n, t.scope);
+            CHECK(i >= 0 && x->n->slots[i].cond_seen == 5);
+        }
+        ALIVE[SCRATCH] = 0;
+        NT[SCRATCH] = 0;
+        for (int i = 0; i < 64; i++)
+            if (C[i].used && C[i].node == SCRATCH) C[i].used = 0;
+        h_free(x);
+        memset(x, 0, sizeof *x);
+    }
+    CHECK(ERRORS == 0);
+}
+
+/* A member asks a host for its lobbies (W12: LOBBY_QUERY; messages.md 6.1):
+ * the listed lobby is seen, checked and shown (kind 2 with no seat, its fit,
+ * its signed terms), the unlisted one is not; the query is answered (kind
+ * 10); a join of the seen lobby keeps its local id. A host key that is not
+ * the host's gets nothing (failed, no_answer); a host that is down,
+ * unreachable. The query's key pair is saved before its CONNECT. */
+static void test_discovery(void)
+{
+    terms_t t, u;
+    lt_key_t hk;
+    char qid[32], lob[GZ_LOCAL_ID_MAX + 1];
+    gz_bytes_t v;
+    wview_t *w;
+    size_t nb;
+    whost(&hk);
+    w_world(1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_FUNDING);
+    make_terms(&t, 3, 3, 3100);
+    make_terms(&u, 3, 3, 3101);
+    CHECK(host_open(&t, 1) == 200 && host_open(&u, 0) == 200);
+    {
+        h_arg_t q[2] = {{12, hk.pub, 33}, {14, ADDR, sizeof ADDR - 1}};
+        nb = N[1].n_batches;
+        CHECK(w_req(1, GZ_CMD_LOBBY_QUERY, "QueryHostLobbies01", "/api/v1/discovery/query", 1, q, 2) == 202);
+        CHECK(N[1].n_batches == nb + 1 && h_records_of(&N[1], GZ_RECORD_KEY_INDEX) >= 1);
+        CHECK(res_text(1, GZ_RESULT_REC_OBJECT, qid, sizeof qid) && !strncmp(qid, "q_", 2));
+        CHECK(w_req(1, GZ_CMD_LOBBY_QUERY, "QueryHostLobbies02", "/api/v1/discovery/query", 1, q, 2) == 409);
+    }
+    w = view_of(1, GZ_VIEW_DISCOVERY, qid);
+    CHECK(w && vf8(w, GZ_VDQ_STATE) == 1);
+    w_run(4000, 100);
+    w = view_of(1, GZ_VIEW_DISCOVERY, qid);
+    CHECK(w && vf8(w, GZ_VDQ_STATE) == 2 && vf(w, GZ_VDQ_LOBBIES, &v) && v.len == 20 && !vf(w, GZ_VDQ_FAILED, &v));
+    lob[0] = 0;
+    if (vf(w, GZ_VDQ_LOBBIES, &v) && v.len < sizeof lob) {
+        memcpy(lob, v.data, v.len);
+        lob[v.len] = 0;
+    }
+    CHECK(gz_api_local_id(N[1].n, t.scope) && !strcmp(gz_api_local_id(N[1].n, t.scope), lob));
+    CHECK(gz_api_local_id(N[1].n, u.scope) == NULL);           /* unlisted: not seen */
+    w = view_of(1, GZ_VIEW_LOBBY, lob);
+    CHECK(w && vf8(w, GZ_VLB_SEAT) == GZ_VSEAT_NONE && vf(w, GZ_VLB_FINGERPRINT, &v) && !memcmp(v.data, t.scope, 32));
+    CHECK(vf(w, GZ_VLB_OUTER, &v) && v.len == t.on && !memcmp(v.data, t.outer, t.on));
+    CHECK(vf(w, GZ_VLB_FIT, &v) && v.len == 18 && v.data[0] == GZ_VFIT_FITS && vf(w, GZ_VLB_SEEN, &v));
+    CHECK(vf(w, GZ_VLB_HOST_KEY, &v) && !memcmp(v.data, hk.pub, 33));
+    /* The link is closed once answered; a join of the seen lobby keeps its id. */
+    CHECK(slot(1, &t) == NULL && member_join(1, &t) == 200 && !strcmp(lid(1, &t), lob));
+    w_run(2000, 100);
+    CHECK(member_ready(1, &t) == 1 && view_of(1, GZ_VIEW_LOBBY, lob) && vf8(view_of(1, GZ_VIEW_LOBBY, lob), GZ_VLB_SEAT) == GZ_VSEAT_READY);
+    /* A restart keeps the joined lobby's id (saved with its slot). */
+    CHECK(w_restart(1) == GZ_OK && !strcmp(lid(1, &t), lob));
+    /* Another host key: the offers do not check out against it; nothing seen. */
+    {
+        lt_key_t other;
+        wkey(5, 0, 900, &other);
+        h_arg_t q[2] = {{12, other.pub, 33}, {14, ADDR, sizeof ADDR - 1}};
+        CHECK(w_req(1, GZ_CMD_LOBBY_QUERY, "QueryOtherKey00001", "/api/v1/discovery/query", 1, q, 2) == 202);
+        CHECK(res_text(1, GZ_RESULT_REC_OBJECT, qid, sizeof qid));
+        w_run(12000, 250);
+        w = view_of(1, GZ_VIEW_DISCOVERY, qid);
+        CHECK(w && vf8(w, GZ_VDQ_STATE) == 3 && !vf(w, GZ_VDQ_LOBBIES, &v) && vf(w, GZ_VDQ_FAILED, &v) && v.len == 9 &&
+              !memcmp(v.data, "no_answer", 9));
+    }
+    /* The host down: unreachable. */
+    {
+        h_arg_t q[2] = {{12, hk.pub, 33}, {14, ADDR, sizeof ADDR - 1}};
+        ALIVE[0] = 0;
+        CHECK(w_req(1, GZ_CMD_LOBBY_QUERY, "QueryHostDown00001", "/api/v1/discovery/query", 1, q, 2) == 202);
+        CHECK(res_text(1, GZ_RESULT_REC_OBJECT, qid, sizeof qid));
+        w_run(12000, 250);
+        w = view_of(1, GZ_VIEW_DISCOVERY, qid);
+        CHECK(w && vf8(w, GZ_VDQ_STATE) == 3 && vf(w, GZ_VDQ_FAILED, &v) && v.len == 11 && !memcmp(v.data, "unreachable", 11));
+        ALIVE[0] = 1;
+    }
+    /* A host asks nobody: not a member. */
+    {
+        h_arg_t q[2] = {{12, hk.pub, 33}, {14, ADDR, sizeof ADDR - 1}};
+        CHECK(w_req(0, GZ_CMD_LOBBY_QUERY, "QueryFromHost00001", "/api/v1/discovery/query", 1, q, 2) == 409);
+    }
+    no_errors(1);
+    w_free(1);
+}
+
+/* Decision K21 (local-api.md 15.3): a seat that refused stays shown as
+ * refused while the member, back as a new seat with a new key, readies; the
+ * lobby's next attempt (its ready check) ends the showing. */
+static void test_refusal_until_next_attempt(void)
+{
+    terms_t t;
+    lt_key_t hk, m3;
+    gz_link_t l3;
+    gz_bytes_t v;
+    wview_t *w;
+    uint8_t rec[4] = {0x01, 0x02, 0x00, 0x01}, e8[8];
+    whost(&hk);
+    w_world(4, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    make_terms(&t, 4, 3, 2100);
+    CHECK(host_open(&t, 0) == 200 && member_join(1, &t) == 200 && member_join(2, &t) == 200 && member_join(3, &t) == 200);
+    w_run(2000, 100);
+    CHECK(host_ready(&t) == 3);
+    /* Member 3 refuses at Open (leave reason 1): its seat is refused, never left. */
+    wkey(3, 0, slot(3, &t)->key_index, &m3);
+    l3 = h_link(hk.pub, m3.pub);
+    w_msg(0, &l3, GZ_KIND_LEAVE, t.scope, rec, sizeof rec);
+    w = view_of(0, GZ_VIEW_HOST_LOBBY, lid(0, &t));
+    CHECK(w && vf(w, GZ_VHL_COUNTS, &v) && gz_get_u16(v.data + 6) == 1);
+    /* Member 4 comes (as a rejoin does, a new key): ready, and the refused seat is still shown. */
+    CHECK(member_join(4, &t) == 200);
+    w_run(2000, 100);
+    w = view_of(0, GZ_VIEW_HOST_LOBBY, lid(0, &t));
+    CHECK(host_ready(&t) == 3 && w && vf(w, GZ_VHL_COUNTS, &v) && gz_get_u16(v.data + 6) == 1 && host_state(&t) == GZ_LOBBY_OPEN);
+    /* The early start begins the next attempt: the refusal is no longer shown. */
+    gz_put_u64(e8, gz_fund_set_aside_sat(&slot(0, &t)->lobby.h.terms));
+    h_arg_t a[2] = {{12, t.scope, 32}, {14, e8, 8}};
+    CHECK(w_req(0, GZ_CMD_LOBBY_START, "K21StartAttempt001", "/api/v1/host/lobbies/x/start", 1, a, 2) == 202);
+    w = view_of(0, GZ_VIEW_HOST_LOBBY, lid(0, &t));
+    CHECK(host_state(&t) == GZ_LOBBY_READY_CHECK && w && vf(w, GZ_VHL_COUNTS, &v) && gz_get_u16(v.data + 6) == 0);
+    CHECK(vf(w, GZ_VHL_SEATS, &v));
+    for (size_t k = 0; k + GZ_VHL_SEAT_LEN <= v.len; k += GZ_VHL_SEAT_LEN)
+        CHECK(v.data[k + 33] != GZ_VSEAT_REFUSED && !(v.data[k + 34] & GZ_VHL_F_REFUSED));
+    no_errors(4);
+    w_free(4);
+}
+
+/* AT_JOIN, joined ready with the passphrase (LOBBY_JOIN 24, W12): the gate is
+ * open from the join, so the member readies by itself and is counted; without
+ * it, the member joins, locked, and is not. */
+static void test_join_unlocked(void)
+{
+    terms_t t;
+    lt_key_t hk;
+    uint8_t one = 1;
+    whost(&hk);
+    w_world(2, GZ_MEMBER_SIGNING_AT_JOIN, GZ_TEST_SIGN_UNFINISHED);
+    make_terms(&t, 3, 3, 3200);
+    CHECK(host_open(&t, 0) == 200);
+    uint8_t d[32];
+    gz_terms_current_digest(t.current, t.cn, d);
+    h_arg_t j[5] = {{12, t.scope, 32}, {14, hk.pub, 33}, {16, ADDR, sizeof ADDR - 1}, {24, &one, 1}, {26, d, 32}};
+    CHECK(w_cmd(1, GZ_CMD_LOBBY_JOIN, j, 5) == 200 && member_join(2, &t) == 200);
+    w_run(3000, 100);
+    CHECK(member_ready(1, &t) == 1 && slot(1, &t)->gate_open && host_ready(&t) == 1);
+    CHECK(member_ready(2, &t) != 1 && !slot(2, &t)->gate_open);
+    no_errors(2);
+    w_free(2);
+}
+
+/* Review of #79, M1: the gate opened by a join or a ready under AT_JOIN is
+ * bound to the values the person reviewed (local-api.md 14.3 rule 2). The
+ * host changes its values between the query and the join: the member does
+ * not ready under values it never saw, and the person must ready again. */
+static void test_gate_bound_to_seen(void)
+{
+    terms_t t;
+    lt_key_t hk;
+    uint8_t one = 1, d0[32], d1[32], vals[24];
+    gz_bytes_t v;
+    wview_t *w;
+    slot_t *s;
+    whost(&hk);
+    w_world(1, GZ_MEMBER_SIGNING_AT_JOIN, GZ_TEST_SIGN_UNFINISHED);
+    make_terms(&t, 3, 3, 3300);
+    CHECK(host_open(&t, 0) == 200);
+    gz_terms_current_digest(t.current, t.cn, d0);            /* what the person reviewed */
+    {
+        h_arg_t j[4] = {{12, t.scope, 32}, {14, hk.pub, 33}, {16, ADDR, sizeof ADDR - 1}, {24, &one, 1}};
+        CHECK(w_cmd(1, GZ_CMD_LOBBY_JOIN, j, 4) == 400 && slot(1, &t) == NULL);   /* no digest: refused */
+    }
+    gz_put_u64(vals, 600);
+    gz_put_u64(vals + 8, 1000);
+    gz_put_u64(vals + 16, 1000);
+    {
+        h_arg_t sv[2] = {{12, t.scope, 32}, {14, vals, 24}};
+        CHECK(w_cmd(0, GZ_CMD_LOBBY_SET_VALUES, sv, 2) == 200);
+    }
+    {
+        h_arg_t j[5] = {{12, t.scope, 32}, {14, hk.pub, 33}, {16, ADDR, sizeof ADDR - 1}, {24, &one, 1}, {26, d0, 32}};
+        CHECK(w_cmd(1, GZ_CMD_LOBBY_JOIN, j, 5) == 200);
+    }
+    w_run(3000, 100);
+    s = slot(1, &t);
+    CHECK(s && s->gate_open && s->lobby.m.have_terms && memcmp(s->lobby.m.current_digest, d0, 32) != 0);
+    CHECK(member_ready(1, &t) != 1 && host_ready(&t) == 0);  /* not under values the person never saw */
+    w = view_of(1, GZ_VIEW_LOBBY, lid(1, &t));
+    CHECK(w && vf(w, GZ_VLB_GATE, &v) && v.len == 42 && !memcmp(v.data + 10, d0, 32));   /* opened for d0 */
+    if (s) {
+        h_arg_t r0[2] = {{12, t.scope, 32}, {14, &one, 1}};
+        h_arg_t r1[3] = {{12, t.scope, 32}, {14, &one, 1}, {16, d0, 32}};
+        CHECK(w_cmd(1, GZ_CMD_LOBBY_READY, r0, 2) == 400);   /* a ready names what it was for */
+        CHECK(w_cmd(1, GZ_CMD_LOBBY_READY, r1, 3) == 409);   /* terms_changed */
+        w_run(1000, 100);
+        CHECK(member_ready(1, &t) != 1 && host_ready(&t) == 0);
+        memcpy(d1, s->lobby.m.current_digest, 32);
+        h_arg_t r2[3] = {{12, t.scope, 32}, {14, &one, 1}, {16, d1, 32}};
+        CHECK(w_cmd(1, GZ_CMD_LOBBY_READY, r2, 3) == 200);   /* the person readies again, for the new values */
+        w_run(2000, 100);
+        CHECK(member_ready(1, &t) == 1 && host_ready(&t) == 1);
+        w = view_of(1, GZ_VIEW_LOBBY, lid(1, &t));
+        CHECK(w && vf(w, GZ_VLB_GATE, &v) && v.len == 42 && !memcmp(v.data + 10, d1, 32));
+    }
+    no_errors(1);
+    w_free(1);
+}
+
+/* Review of #79, M3 (local-api.md 7.4): a ready replayed without the
+ * passphrase is looked up first and answered from the first answer; a new
+ * request without it (28) is refused, keeps no id, and does nothing. */
+static void test_ready_replay_without_passphrase(void)
+{
+    terms_t t;
+    uint8_t one = 1, d[32];
+    char e[64];
+    const char *path = "/api/v1/lobbies/lob_x/ready";
+    w_world(1, GZ_MEMBER_SIGNING_AT_JOIN, GZ_TEST_SIGN_UNFINISHED);
+    make_terms(&t, 3, 3, 3400);
+    CHECK(host_open(&t, 0) == 200 && member_join(1, &t) == 200);
+    w_run(3000, 100);
+    CHECK(slot(1, &t) && slot(1, &t)->lobby.m.have_terms && member_ready(1, &t) != 1);
+    memset(d, 0, sizeof d);
+    if (slot(1, &t)) memcpy(d, slot(1, &t)->lobby.m.current_digest, 32);
+    h_arg_t with[3] = {{12, t.scope, 32}, {14, &one, 1}, {16, d, 32}};
+    h_arg_t without[3] = {{12, t.scope, 32}, {16, d, 32}, {28, &one, 1}};
+    CHECK(w_req(1, GZ_CMD_LOBBY_READY, "ReadyNoPassNew0001", path, 8, without, 3) == 400);
+    CHECK(res_text(1, GZ_RESULT_REC_ERROR, e, sizeof e) && !strcmp(e, "missing_field"));
+    w_run(1000, 100);
+    CHECK(member_ready(1, &t) != 1 && slot(1, &t) && !slot(1, &t)->gate_open);    /* nothing done */
+    CHECK(w_req(1, GZ_CMD_LOBBY_READY, "ReadyWithPass00001", path, 7, with, 3) == 200);
+    w_run(2000, 100);
+    CHECK(member_ready(1, &t) == 1);
+    CHECK(w_req(1, GZ_CMD_LOBBY_READY, "ReadyWithPass00001", path, 7, without, 3) == 200);
+    CHECK(res_text(1, GZ_RESULT_REC_PARAMS, e, sizeof e) && !strcmp(e, "{\"replayed\":true}"));
+    no_errors(1);
+    w_free(1);
+}
+
+/* Review of #79, M2: a query's seen lobbies live in a table of their own
+ * and end at the next query, so repeated queries neither fill the
+ * program's view table nor churn the saved ids (an ended lobby's id stays). */
+static void test_discovery_repeat(void)
+{
+    terms_t t, x;
+    lt_key_t hk;
+    char xid[GZ_LOCAL_ID_MAX + 1], tid[GZ_LOCAL_ID_MAX + 1], rid[40];
+    int used = 0, live = 0, now = 0;
+    whost(&hk);
+    w_world(1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_FUNDING);
+    make_terms(&t, 3, 3, 3500);
+    make_terms(&x, 3, 3, 3501);
+    CHECK(host_open(&t, 1) == 200 && host_open(&x, 0) == 200 && member_join(1, &x) == 200);
+    w_run(2000, 100);
+    snprintf(xid, sizeof xid, "%s", lid(1, &x));
+    CHECK(xid[0] && scope_cmd(1, GZ_CMD_LOBBY_LEAVE, &x, 0) == 200);
+    w_run(5000, 100);
+    CHECK(slot(1, &x) == NULL && gz_api_local_id(N[1].n, x.scope) && !strcmp(gz_api_local_id(N[1].n, x.scope), xid));
+    for (int k = 0; k < API_MAX_IDS; k++) used += N[1].n->api.ids[k].used;
+    tid[0] = 0;
+    for (int i = 0; i < 40; i++) {
+        h_arg_t q[2] = {{12, hk.pub, 33}, {14, ADDR, sizeof ADDR - 1}};
+        const char *id;
+        snprintf(rid, sizeof rid, "QueryRepeat%08d", i);
+        CHECK(w_req(1, GZ_CMD_LOBBY_QUERY, rid, "/api/v1/discovery/query", (uint8_t)(i + 1), q, 2) == 202);
+        w_run(4000, 100);
+        id = gz_api_local_id(N[1].n, t.scope);
+        CHECK(id != NULL);
+        if (id && !tid[0]) snprintf(tid, sizeof tid, "%s", id);
+        CHECK(id && !strcmp(id, tid));                           /* seen again: the same id for the run */
+    }
+    for (int k = 0; k < NV; k++)
+        live += VW[1][k].used && !VW[1][k].stale && !VW[1][k].gone && VW[1][k].kind == GZ_VIEW_DISCOVERY;
+    CHECK(live == 1);                                            /* only the last query */
+    for (int k = 0; k < API_MAX_IDS; k++) now += N[1].n->api.ids[k].used;
+    CHECK(now == used);                                          /* the seen lobby is not among the saved ids */
+    CHECK(gz_api_local_id(N[1].n, x.scope) && !strcmp(gz_api_local_id(N[1].n, x.scope), xid));
+    no_errors(1);
+    w_free(1);
+}
+
+/* Review of #79: no two links get the same key index (a query's fresh pair
+ * must not tie it to the member's other links). A member with a test engine
+ * target (the program's --connect, which picks its own index), then queries,
+ * a join, a restart, more of each: every pair is apart from every other. */
+static uint32_t PAIRS[32];
+static int NPAIRS;
+
+static void pair_note(uint32_t first)
+{
+    if (NPAIRS < 32) PAIRS[NPAIRS++] = first;
+}
+
+static void test_index_unique(void)
+{
+    terms_t t, u;
+    lt_key_t hk;
+    char rid[40];
+    int ok = 1;
+    whost(&hk);
+    w_reset();
+    w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_FUNDING);
+    W_TEST_ENGINES = 1;                                        /* the member has the program's --connect engine */
+    w_node(1, 1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_FUNDING);
+    W_TEST_ENGINES = 0;
+    for (int n = 0; n <= 1; n++) CHECK(w_start(n) == GZ_OK);
+    NPAIRS = 0;
+    {
+        h_arg_t a[2] = {{12, hk.pub, 33}, {14, ADDR, sizeof ADDR - 1}};
+        /* the test engine answers no result notice; its saved target is the check */
+        CHECK(w_cmd(1, GZ_TE_CMD_CONNECT, a, 2) >= 0 && N[1].n->n_test == 1 && N[1].n->test[0].n_targets == 1);
+        if (N[1].n->test[0].n_targets) pair_note(N[1].n->test[0].targets[0].index);
+    }
+    make_terms(&t, 3, 3, 3600);
+    make_terms(&u, 3, 3, 3601);
+    CHECK(host_open(&t, 1) == 200 && host_open(&u, 1) == 200);
+    for (int round = 0; round < 2; round++) {
+        h_arg_t q[2] = {{12, hk.pub, 33}, {14, ADDR, sizeof ADDR - 1}};
+        snprintf(rid, sizeof rid, "QueryIndexUnique%02d", round);
+        CHECK(w_req(1, GZ_CMD_LOBBY_QUERY, rid, "/api/v1/discovery/query", (uint8_t)(40 + round), q, 2) == 202);
+        pair_note(N[1].n->dq.key_index);
+        w_run(4000, 100);
+        CHECK(member_join(1, round ? &u : &t) == 200 && slot(1, round ? &u : &t));
+        if (slot(1, round ? &u : &t)) pair_note(slot(1, round ? &u : &t)->key_index);
+        w_run(2000, 100);
+        if (!round) {
+            /* The test engine's own view object (test builds only, id "test-...") starts at
+             * version 0 at every start; it alone is forgotten here, so the version rule still
+             * holds for every other object the member emits across this restart. */
+            for (int k = 0; k < NV; k++)
+                if (VW[1][k].used && !strncmp(VW[1][k].id, "test-", 5)) memset(&VW[1][k], 0, sizeof VW[1][k]);
+            CHECK(w_restart(1) == GZ_OK);                     /* the allocator comes back from the journal */
+        }
+    }
+    CHECK(NPAIRS == 5);
+    for (int i = 0; i < NPAIRS; i++)
+        for (int j = i + 1; j < NPAIRS; j++)
+            if (PAIRS[i] == PAIRS[j] || PAIRS[i] == PAIRS[j] + 1 || PAIRS[i] + 1 == PAIRS[j]) ok = 0;
+    if (!ok)
+        for (int i = 0; i < NPAIRS; i++) printf("  pair %d: %u\n", i, (unsigned)PAIRS[i]);
+    CHECK(ok);
+    no_errors(1);
+    w_free(1);
+}
+
+/* Review of #79 (local-api.md 14.3 rule 1): the per-lobby gate closes when the
+ * seat ends, not only when the slot closes. A member that joined ready with the
+ * passphrase and then leaves, and one whose tightened conditions make it refuse:
+ * each gate is closed at once, its scoped secret wiped, the view says closed,
+ * and nothing more is signed for it. */
+static void test_gate_closes_with_seat(void)
+{
+    terms_t t;
+    lt_key_t hk;
+    gz_bytes_t v;
+    wview_t *w;
+    int forgets, signs;
+    char l1[GZ_LOCAL_ID_MAX + 1], l2[GZ_LOCAL_ID_MAX + 1];
+    whost(&hk);
+    w_world(2, GZ_MEMBER_SIGNING_AT_JOIN, GZ_TEST_SIGN_UNFINISHED);
+    make_terms(&t, 4, 3, 3700);
+    CHECK(host_open(&t, 0) == 200 && member_join(1, &t) == 200 && member_join(2, &t) == 200);
+    w_run(3000, 100);
+    CHECK(scope_cmd(1, GZ_CMD_LOBBY_READY, &t, 1) == 200 && scope_cmd(2, GZ_CMD_LOBBY_READY, &t, 1) == 200);
+    w_run(2000, 100);
+    CHECK(slot(1, &t) && slot(1, &t)->gate_open && slot(2, &t) && slot(2, &t)->gate_open);
+    snprintf(l1, sizeof l1, "%s", lid(1, &t));
+    snprintf(l2, sizeof l2, "%s", lid(2, &t));
+    /* 1 leaves */
+    forgets = FORGETS[1];
+    CHECK(scope_cmd(1, GZ_CMD_LOBBY_LEAVE, &t, 0) == 200);
+    w_run(500, 100);
+    if (slot(1, &t)) CHECK(slot(1, &t)->lobby.m.left && !slot(1, &t)->gate_open && !slot(1, &t)->gate_have);
+    /* the lobby object as the program last holds it, whether the slot is still there or not */
+    w = view_of(1, GZ_VIEW_LOBBY, l1);
+    CHECK(w && (!vf(w, GZ_VLB_GATE, &v) || (v.len == 10 && v.data[1] == 0)));  /* closed, opened for nothing */
+    CHECK(FORGETS[1] == forgets + 1);                                          /* the scoped secret wiped */
+    /* 2's conditions tighten past the lobby's minimum: it refuses (leaves, reason 1) */
+    forgets = FORGETS[2];
+    signs = SIGNS[2];
+    {
+        uint8_t cb[64];
+        size_t n = 27;
+        memset(cb, 0, sizeof cb);
+        gz_put_u16(cb + 1, 4);                      /* min_members, the ready hint */
+        gz_put_u16(cb + 23, 4);                     /* limits.min_members */
+        h_arg_t a[2] = {{12, cb, n}, {14, (const uint8_t *)"\0\0\0\0", 4}};
+        CHECK(w_req(2, GZ_CMD_API_SET_CONDITIONS, "GateClosesRefused01", "/api/v1/conditions", 3, a, 2) == 200);
+    }
+    w_run(2000, 100);
+    if (slot(2, &t))
+        CHECK((slot(2, &t)->lobby.m.left || slot(2, &t)->lobby.m.ended) && !slot(2, &t)->gate_open && !slot(2, &t)->gate_have);
+    w = view_of(2, GZ_VIEW_LOBBY, l2);
+    CHECK(w && (!vf(w, GZ_VLB_GATE, &v) || (v.len == 10 && v.data[1] == 0)));
+    CHECK(FORGETS[2] == forgets + 1);
+    w_run(20000, 500);
+    CHECK(SIGNS[2] == signs + 1 || SIGNS[2] == signs);   /* its leave at most; nothing after */
+    signs = SIGNS[2];
+    w_run(20000, 500);
+    CHECK(SIGNS[2] == signs && SIGNS[1] >= 0);
+    no_errors(2);
+    w_free(2);
+}
+
 
 /* Slice 1 blocker C1 (local-api.md, leave: too_late): once a partial signature of the member's has left,
  * the person's leave is refused while that round is not resolved, so that the lobby, and with it the
@@ -1899,6 +4486,9 @@ static void test_leave_after_funding_deadline(void)
     r->ack_tip = 1000;
     r->id[0] = 0xc5;
     memcpy(r->def.outer_digest, t.scope, 32);
+    /* its lobby in Funding for that factory (re-review B of #137, (d)): the leave waits for the factory's
+     * end, as before, and is then taken */
+    s->lobby.m.round_state = s->lobby.m.lobby_state = GZ_LOBBY_FUNDING;
     gz_event_t ev;
     memset(&ev, 0, sizeof ev);
     ev.kind = GZ_EVENT_CHAIN;
@@ -1948,6 +4538,355 @@ static void test_index_ceiling(void)
     CHECK(w_restart(1) == GZ_OK && slot(1, &t[3]) && slot(1, &t[3])->key_index == GZ_LS_KEY_INDEX_MAX);
     w_free(1);
 }
+/* Local-api.md 15.2's funds check (#80) at LOBBY_OPEN and the early start: the wallet's dry
+ * run is asked; short gives funds_short (with need and have), a port that cannot tell
+ * coins_unknown, no port no_wallet; nothing is opened or started on a refusal. The interim
+ * rule for several lobbies: one dry run over this lobby's set-aside and the others'
+ * (unfunded) set-asides, each other with a fee bound and a change's dust. */
+static void test_funds_check(void)
+{
+    terms_t t, u;
+    char e[64], q[200];
+    uint64_t one;
+    gz_fund_config_t fc;
+    w_world(3, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    make_terms(&t, 4, 3, 3800);
+    make_terms(&u, 4, 3, 3801);
+    FUNDS[0] = 1;
+    CHECK(host_open(&t, 0) == 409 && slot(0, &t) == NULL);
+    CHECK(res_text(0, GZ_RESULT_REC_ERROR, e, sizeof e) && !strcmp(e, "funds_short"));
+    CHECK(res_text(0, GZ_RESULT_REC_PARAMS, q, sizeof q) && strstr(q, "\"need_sat\":") && strstr(q, "\"have_sat\":"));
+    FUNDS[0] = 2;
+    CHECK(host_open(&t, 0) == 409 && slot(0, &t) == NULL);
+    CHECK(res_text(0, GZ_RESULT_REC_ERROR, e, sizeof e) && !strcmp(e, "coins_unknown"));
+    FUNDS[0] = 0;
+    CHECK(host_open(&t, 0) == 200 && slot(0, &t) != NULL);
+    one = FUNDS_ASKED[0];
+    CHECK(one == gz_fund_set_aside_sat(&slot(0, &t)->lobby.h.terms));      /* one lobby: its own set-aside */
+    /* a second lobby: one dry run over both, the first with a fee bound and dust on top */
+    CHECK(host_open(&u, 0) == 200 && slot(0, &u) != NULL);
+    memset(&fc, 0, sizeof fc);
+    fc.feerate = 100;
+    CHECK(FUNDS_ASKED[0] == gz_fund_set_aside_sat(&slot(0, &u)->lobby.h.terms) + one +
+                            gz_fund_funding_fee_bound(&fc, GZ_FUND_MAX_INPUTS) + GZ_FUND_CHANGE_DUST);
+    /* the early start asks again */
+    for (int n = 1; n <= 3; n++) CHECK(member_join(n, &t) == 200);
+    w_run(3000, 100);
+    {
+        uint8_t ech[8];
+        gz_put_u64(ech, gz_ls_set_aside(slot(0, &t)));
+        h_arg_t a[2] = {{12, t.scope, 32}, {14, ech, 8}};
+        FUNDS[0] = 1;
+        CHECK(w_req(0, GZ_CMD_LOBBY_START, "StartFundsShort001", "/api/v1/host/lobbies/x/start", 1, a, 2) == 409);
+        CHECK(res_text(0, GZ_RESULT_REC_ERROR, e, sizeof e) && !strcmp(e, "funds_short"));
+        FUNDS[0] = 2;
+        CHECK(w_req(0, GZ_CMD_LOBBY_START, "StartFundsUnknown1", "/api/v1/host/lobbies/x/start", 1, a, 2) == 409);
+        CHECK(res_text(0, GZ_RESULT_REC_ERROR, e, sizeof e) && !strcmp(e, "coins_unknown"));
+        CHECK(host_state(&t) == GZ_LOBBY_OPEN);                            /* nothing started */
+    }
+    no_errors(3);
+    w_free(3);
+    /* no wallet port at all: open refused, no_wallet (fail closed; a release build until integration) */
+    w_reset();
+    W_NO_WALLET = 1;
+    w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    W_NO_WALLET = 0;
+    CHECK(w_start(0) == GZ_OK);
+    CHECK(host_open(&t, 0) == 409 && slot(0, &t) == NULL);
+    CHECK(res_text(0, GZ_RESULT_REC_ERROR, e, sizeof e) && !strcmp(e, "no_wallet"));
+    no_errors(0);
+    w_free(0);
+}
+
+/* The early start with no wallet port: no_wallet, nothing started. */
+/* Review A of #55, confirmation of L2: terms whose set-aside would be 0 (a target above 256,
+ * past the fundability check's reach) are refused, 400 bad_terms, with no slot and no batch
+ * kept, also on the stand-in node (no signing engine, so no max_tree_nodes). They are refused
+ * before the set-aside guard: the host engine takes at most GZ_LOBBY_MAX_SEATS (32) seats,
+ * target and standbys, so the guard itself is unreachable (mutant set-aside-zero-taken,
+ * triaged equivalent in tests/node/mutants.txt). */
+static void test_set_aside_zero(void)
+{
+    terms_t t;
+    char e[64];
+    w_world(1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_FUNDING);
+    CHECK(!N[0].n->sign_on);
+    make_terms(&t, 300, 3, 3806);                                  /* the last shape stretched to 300 */
+    size_t hb = N[0].n_batches;
+    CHECK(host_open(&t, 0) == 400 && slot(0, &t) == NULL && N[0].n_batches == hb);
+    CHECK(res_text(0, GZ_RESULT_REC_ERROR, e, sizeof e) && !strcmp(e, "bad_terms"));
+    no_errors(1);
+    w_free(1);
+}
+
+static void test_funds_no_wallet_start(void)
+{
+    terms_t t;
+    char e[64];
+    w_reset();
+    for (int n = 0; n <= 3; n++) {
+        w_node(n, n, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+        CHECK(w_start(n) == GZ_OK);
+    }
+    make_terms(&t, 4, 3, 3802);
+    CHECK(host_open(&t, 0) == 200);
+    for (int n = 1; n <= 3; n++) CHECK(member_join(n, &t) == 200);
+    w_run(3000, 100);
+    /* the host restarts without a port (the wallet went away): its start is refused */
+    N[0].cfg.wallet = NULL;
+    CHECK(w_restart(0) == GZ_OK);
+    w_run(3000, 100);
+    {
+        uint8_t ech[8];
+        gz_put_u64(ech, gz_ls_set_aside(slot(0, &t)));
+        h_arg_t a[2] = {{12, t.scope, 32}, {14, ech, 8}};
+        CHECK(w_req(0, GZ_CMD_LOBBY_START, "StartNoWallet00001", "/api/v1/host/lobbies/x/start", 1, a, 2) == 409);
+        CHECK(res_text(0, GZ_RESULT_REC_ERROR, e, sizeof e) && !strcmp(e, "no_wallet"));
+        CHECK(host_state(&t) == GZ_LOBBY_OPEN);
+    }
+    no_errors(3);
+    w_free(3);
+}
+
+/* K1: a ready too large for its buffer is a bug, and the node error that stops the run is its outcome (a
+ * restart recovers from the journal): with the test hook shrinking member 1's ready buffer, its first ready
+ * fails with the lobby's area, and nothing of that ready was saved or sent. */
+static void test_ready_over_limit(void)
+{
+    terms_t t;
+    w_reset();
+    w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    w_node(1, 1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    N[1].cfg.test_ready_cap = 200;                              /* the largest K1 ready is 317 */
+    h_new_node(&N[1]);
+    for (int n = 0; n <= 1; n++) CHECK(w_start(n) == GZ_OK);
+    make_terms(&t, 4, 3, 3000);
+    CHECK(host_open(&t, 0) == 200);
+    int before = ERRORS;
+    size_t sent = NSENT;
+    (void)member_join(1, &t);
+    w_run(2000, 100);
+    CHECK(ERRORS > before && gz_node_error_area(N[1].n) == GZ_AREA_LOBBY);
+    CHECK(h_records_of(&N[1], GZ_REC_READY_SENT) == 0 && h_records_of(&N[1], GZ_REC_SEAT_KEY) == 0);
+    int readies = 0;
+    for (size_t k = sent; k < NSENT; k++) readies += SENT[k].node == 1 && SENT[k].kind == GZ_KIND_READY;
+    CHECK(readies == 0);
+    ERRORS = before;                                            /* this one was the test's */
+    w_free(1);
+}
+
+/* ---- K1 stage 3 (docs/notes/k1-join-binding-check.md 6 items 1 and 4; spec/messages.md 6.4 BD2, BD3) ---- */
+
+/* Public keys node `n` was given at (epoch, index), from PUB_LOG entry `from` on. */
+static int pubs_at(int n, int from, uint32_t epoch, uint32_t index)
+{
+    int c = 0;
+    for (int k = from; k < NPUB[n] && k < 256; k++) c += PUB_LOG[n][k].epoch == epoch && PUB_LOG[n][k].index == index;
+    return c;
+}
+
+/* The bytes of the last saved record of `type` at node `n`; NULL if none. */
+static const gz_record_t *last_rec(int n, uint32_t type)
+{
+    const gz_record_t *r = NULL;
+    for (size_t i = 0; i < N[n].n_batches; i++)
+        for (size_t k = 0; k < N[n].batches[i].n; k++)
+            if (N[n].batches[i].recs[k].type == type) r = &N[n].batches[i].recs[k];
+    return r;
+}
+
+/* Stage 3: the member derives its factory key at the seat's first ready, never at the slot's start or at
+ * the join. An AT_JOIN member joins locked: its contribution key is derived, its factory key is not, and
+ * the lobby holds none. Its ready with the passphrase derives it, and seat_key saves exactly that key. */
+static void test_k1_factory_at_first_ready(void)
+{
+    terms_t t;
+    uint8_t zero[33] = {0};
+    lt_key_t f;
+    w_reset();
+    w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_FUNDING);
+    w_node(1, 1, GZ_MEMBER_SIGNING_AT_JOIN, GZ_TEST_SIGN_FUNDING);
+    w_node(2, 2, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_FUNDING);
+    for (int n = 0; n <= 2; n++) CHECK(w_start(n) == GZ_OK);
+    make_terms(&t, 4, 4, 3100);
+    CHECK(host_open(&t, 0) == 200);
+    int from = NPUB[1];
+    CHECK(member_join(1, &t) == 200 && member_join(2, &t) == 200);
+    w_run(4000, 100);
+    slot_t *s = slot(1, &t);
+    CHECK(s && s->lobby.m.joined && member_ready(1, &t) == 0);
+    if (!s) { w_free(2); return; }
+    uint32_t e = s->key_epoch, i = s->key_index;
+    CHECK(pubs_at(1, from, e, i) >= 1);                              /* the contribution key, for the join */
+    CHECK(pubs_at(1, from, e, i + 1) == 0);                          /* no factory key before the first ready */
+    CHECK(memcmp(s->lobby.m.factory_key, zero, 33) == 0 && h_records_of(&N[1], GZ_REC_SEAT_KEY) == 0);
+    CHECK(scope_cmd(1, GZ_CMD_LOBBY_READY, &t, 1) == 200);
+    w_run(2000, 100);
+    s = slot(1, &t);
+    CHECK(s && member_ready(1, &t) == 1 && pubs_at(1, from, e, i + 1) >= 1);
+    wkey(IDENT[1], e, i + 1, &f);
+    {
+        const gz_record_t *r = last_rec(1, GZ_REC_SEAT_KEY);
+        const uint8_t *v;
+        size_t vn;
+        CHECK(r && lt_rec_field(r->bytes.data, r->bytes.len, 4, &v, &vn) == 1 && vn == 33 && memcmp(v, f.pub, 33) == 0);
+        CHECK(s && memcmp(s->lobby.m.factory_key, f.pub, 33) == 0);
+    }
+    /* the host fixed the same key for the seat */
+    {
+        slot_t *h = slot(0, &t);
+        int found = 0;
+        for (uint16_t k = 0; h && k < h->lobby.h.n_seats; k++) found += memcmp(h->lobby.h.seats[k].fkey, f.pub, 33) == 0;
+        CHECK(found == 1);
+    }
+    no_errors(2);
+    w_free(2);
+}
+
+/* Stage 3, review B of PR 95 L-4: the lobby's signing hook cannot sign with the factory key at all, on the
+ * member's slot or the host's: the call is refused and the key port is never asked. */
+static void test_k1_ls_sign_no_factory(void)
+{
+    terms_t t;
+    uint8_t msg[32], sig[64];
+    w_reset();
+    w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_FUNDING);
+    w_node(1, 1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_FUNDING);
+    for (int n = 0; n <= 1; n++) CHECK(w_start(n) == GZ_OK);
+    make_terms(&t, 4, 3, 3110);
+    CHECK(host_open(&t, 0) == 200 && member_join(1, &t) == 200);
+    w_run(3000, 100);
+    slot_t *m = slot(1, &t), *h = slot(0, &t);
+    CHECK(m && h);
+    if (!m || !h) { w_free(1); return; }
+    memset(msg, 0x42, sizeof msg);
+    int before = SIGNS[1];
+    CHECK(m->lobby.m.crypto.sign(m->lobby.m.crypto.ctx, GZ_LOBBY_KEY_FACTORY, msg, sig) == 0 && SIGNS[1] == before);
+    CHECK(h->lobby.h.crypto.sign(h->lobby.h.crypto.ctx, GZ_LOBBY_KEY_FACTORY, msg, sig) == 0);
+    /* the contribution key still signs (the ready) */
+    CHECK(m->lobby.m.crypto.sign(m->lobby.m.crypto.ctx, GZ_LOBBY_KEY_CONTRIBUTION, msg, sig) == 1 && SIGNS[1] == before + 1);
+    no_errors(1);
+    w_free(1);
+}
+
+/* The left-out slot of node `n` for `t`'s scope (stale or keys away); NULL if none. */
+static slot_t *left_out(int n, const terms_t *t)
+{
+    for (int i = 0; i < GZ_NODE_MAX_SLOTS; i++)
+        if (N[n].n->slots[i].state == SLOT_LEFT_OUT && memcmp(N[n].n->slots[i].scope, t->scope, 32) == 0)
+            return &N[n].n->slots[i];
+    return NULL;
+}
+
+/* BD2 and review A of PR 95, M1 (messages.md test 64): after a restore from the words the node has a new
+ * epoch, and a seat of the old one is stale. It is never resumed: nothing is connected, derived or sent
+ * for it, leave included; the person is told. Joining again is a new slot with a new pair of the current
+ * epoch (a new contribution key, so BD1 at the host sees a new seat), and the old slot is closed in that
+ * batch, so a later start loads both. */
+static void test_k1_stale_epoch(void)
+{
+    terms_t t;
+    uint8_t oldc[33];
+    w_reset();
+    w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_FUNDING);
+    w_node(1, 1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_FUNDING);
+    w_node(2, 2, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_FUNDING);
+    for (int n = 0; n <= 2; n++) CHECK(w_start(n) == GZ_OK);
+    make_terms(&t, 4, 4, 3120);
+    CHECK(host_open(&t, 0) == 200 && member_join(1, &t) == 200 && member_join(2, &t) == 200);
+    w_run(4000, 100);
+    slot_t *s = slot(1, &t);
+    CHECK(s && member_ready(1, &t) == 1 && h_records_of(&N[1], GZ_REC_SEAT_KEY) == 1 && host_ready(&t) == 2);
+    if (!s) { w_free(2); return; }
+    uint32_t e0 = s->key_epoch;
+    memcpy(oldc, s->lobby.m.ckey, 33);
+    /* a restore from the words: a new epoch */
+    N[1].restored = 1;
+    size_t log0 = N[1].n_log, sent0 = NSENT;
+    int pub0 = NPUB[1], signs0 = SIGNS[1];
+    CHECK(w_restart(1) == GZ_OK);
+    N[1].restored = 0;
+    CHECK(N[1].n->np.epoch != e0);
+    w_run(4000, 100);
+    CHECK(slot(1, &t) == NULL && left_out(1, &t) != NULL);           /* never resumed */
+    CHECK(said(1, log0, "why=stale_epoch") >= 1);                    /* the person is told */
+    CHECK(sent_count(1, sent0, GZ_KIND_JOIN) == 0 && sent_count(1, sent0, GZ_KIND_READY) == 0 &&
+          sent_count(1, sent0, GZ_KIND_LEAVE) == 0 && sent_count(1, sent0, GZ_KIND_HELLO) == 0);
+    {
+        int connects = 0;
+        for (size_t k = log0; k < N[1].n_log; k++) connects += N[1].log[k].a.kind == GZ_ACTION_CONNECT;
+        CHECK(connects == 0);
+    }
+    /* no factory key under e0, and nothing signed (the contribution key's public key is still read back at
+     * load, to check seat_key's binding, before the epoch is known to be old) */
+    CHECK(left_out(1, &t) && pubs_at(1, pub0, e0, left_out(1, &t)->key_index + 1) == 0 && SIGNS[1] == signs0);
+    /* not even its contribution public key: a member slot of a restored journal is stale before its engine
+     * is made (review A of #115, H1) */
+    CHECK(left_out(1, &t) && pubs_at(1, pub0, e0, left_out(1, &t)->key_index) == 0);
+    /* leave: nothing is sent for the stale seat */
+    sent0 = NSENT;
+    CHECK(scope_cmd(1, GZ_CMD_LOBBY_LEAVE, &t, 0) != 200);
+    w_run(1000, 100);
+    CHECK(sent_count(1, sent0, GZ_KIND_LEAVE) == 0);
+    /* joining again: a new slot, a new pair of the current epoch; the old slot closes only now, as given up
+     * (state 6, reason stale epoch), and no longer counts as left out (review A of #98, L1 and L2) */
+    uint32_t skipped = N[1].n->np.skipped_slots;
+    CHECK(member_join(1, &t) == 200);
+    {
+        const gz_record_t *r = last_rec(1, GZ_RECORD_SLOT_CLOSED);
+        gz_bytes_t b, v;
+        CHECK(r != NULL);
+        if (r) {
+            b.data = r->bytes.data; b.len = r->bytes.len;
+            CHECK(gz_rec_find(b, 4, &v) == 1 && v.len == 1 && v.data[0] == GZ_LOBBY_CANCELLED);
+            CHECK(gz_rec_find(b, 6, &v) == 1 && v.len == 2 && gz_get_u16(v.data) == 0x0bd2);   /* stale epoch */
+        }
+        CHECK(N[1].n->np.skipped_slots + 1 == skipped);
+    }
+    w_run(4000, 100);
+    s = slot(1, &t);
+    CHECK(s && left_out(1, &t) == NULL && s->key_epoch == N[1].n->np.epoch && memcmp(s->lobby.m.ckey, oldc, 33) != 0);
+    /* the host sees a new seat, Ready; the old one stays Ready there, since the stale member sends nothing
+     * for it, not even a leave (BD2) */
+    CHECK(member_ready(1, &t) == 1 && host_ready(&t) == 3);
+    /* a later start loads the closed old slot and the new one */
+    CHECK(w_restart(1) == GZ_OK);
+    w_run(3000, 100);
+    s = slot(1, &t);
+    CHECK(s && left_out(1, &t) == NULL && s->key_epoch == N[1].n->np.epoch && memcmp(s->lobby.m.ckey, oldc, 33) != 0);
+    no_errors(2);
+    w_free(2);
+}
+
+/* BD5 (messages.md 6.4, test 61; review B of PR 95): the factory key the signing engine is given is compared
+ * with seat_key. With another seed or passphrase than at the first ready the hook gives no factory key (the
+ * engine then aborts with reason 12 before any nonce, and the lobby keeps the seat); with the right one, it
+ * does. The contribution key alone is unaffected. */
+static void test_k1_bd5_mismatch(void)
+{
+    terms_t t;
+    uint8_t d[32];
+    secp256k1_keypair f, kc;
+    w_reset();
+    w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    w_node_engine(1, 1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    for (int n = 0; n <= 1; n++) CHECK(w_start(n) == GZ_OK);
+    make_terms(&t, 4, 3, 3130);
+    CHECK(host_open(&t, 0) == 200 && member_join(1, &t) == 200);
+    w_run(3000, 100);
+    slot_t *s = slot(1, &t);
+    CHECK(s && N[1].n->sign_on && s->lobby.m.seat_key_saved && member_ready(1, &t) == 1);
+    if (!s) { w_free(1); return; }
+    gz_terms_current_digest(t.current, t.cn, d);
+    CHECK(gz_sg_keys(N[1].n, t.scope, d, &f, &kc) == 1);             /* the seat's own key */
+    SECRET_SKEW[1] = 1;
+    CHECK(gz_sg_keys(N[1].n, t.scope, d, &f, &kc) == 0);             /* another key: refused */
+    CHECK(gz_sg_keys(N[1].n, t.scope, d, NULL, &kc) == 1);           /* the contribution key alone: given */
+    SECRET_SKEW[1] = 0;
+    CHECK(gz_sg_keys(N[1].n, t.scope, d, &f, &kc) == 1 && slot(1, &t) == s && s->lobby.m.joined);
+    no_errors(1);
+    w_free(1);
+}
 
 /* The signing engine runs only with a secp256k1 context (node.h): a node
  * given the engine's memory but no context starts without it, and never
@@ -1968,23 +4907,2584 @@ static void test_sign_needs_secp(void)
     h_free(x);
     memset(x, 0, sizeof *x);
 }
+/* Review B of #55, M-1: the automatic start (the target reached) asks the host's funds as
+ * the early start does. Coins drop after the open: the target is reached, no ready check
+ * is sent, the lobby stays Open and host_funds_short is up (11.4, with need and have);
+ * the coins come back and the next tip starts it, the item gone. */
+static void test_funds_auto_start(void)
+{
+    terms_t t;
+    char aid[GZ_LOCAL_ID_MAX + 8];
+    wview_t *w;
+    gz_bytes_t v;
+    w_world(3, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    make_terms(&t, 3, 3, 3803);
+    CHECK(host_open(&t, 0) == 200 && slot(0, &t));
+    if (!slot(0, &t)) { w_free(3); return; }
+    snprintf(aid, sizeof aid, "att_%s", lid(0, &t) + 4);
+    FUNDS[0] = 1;                                                  /* the coins dropped since the open */
+    for (int n = 1; n <= 3; n++) CHECK(member_join(n, &t) == 200);
+    w_run(4000, 100);
+    CHECK(host_ready(&t) == 3);                                    /* the target is reached */
+    CHECK(host_state(&t) == GZ_LOBBY_OPEN && h_records_of(&N[0], GZ_REC_FREEZE) == 0 && slot(0, &t)->funds_blocked);
+    w = view_of(0, GZ_VIEW_ATTENTION, aid);
+    CHECK(w && !w->gone && vf8(w, GZ_VAT_ROLE) == GZ_ROLE_HOSTED);   /* 11.4: the item names its lobby's role */
+    CHECK(w && !w->gone && vf8(w, GZ_VAT_CODE) == GZ_ATT_HOST_FUNDS_SHORT && vf(w, GZ_VAT_NEED, &v) && v.len == 8 &&
+          vf(w, GZ_VAT_HAVE, &v) && v.len == 8);
+    FUNDS[0] = 2;                                                  /* nor when the wallet cannot tell */
+    {
+        gz_event_t ev;
+        memset(&ev, 0, sizeof ev);
+        ev.kind = GZ_EVENT_CHAIN;
+        ev.u.chain.kind = GZ_CHAIN_NEW_TIP;
+        ev.u.chain.height = 1001;
+        CHECK(w_event(0, &ev) == GZ_OK);
+        w_run(500, 100);
+        CHECK(host_state(&t) == GZ_LOBBY_OPEN && slot(0, &t)->funds_blocked);
+        FUNDS[0] = 0;                                              /* the coins are back: the next tip starts it */
+        ev.u.chain.height = 1002;
+        CHECK(w_event(0, &ev) == GZ_OK);
+    }
+    w_run(1000, 100);
+    CHECK(host_state(&t) == GZ_LOBBY_READY_CHECK && !slot(0, &t)->funds_blocked);
+    w = view_of(0, GZ_VIEW_ATTENTION, aid);
+    CHECK(w && w->gone);
+    no_errors(3);
+    w_free(3);
+}
+
+/* A tip event to node n at this height: the funds recheck's trigger. */
+static void w_tip(int n, uint32_t height)
+{
+    gz_event_t ev;
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_CHAIN;
+    ev.u.chain.kind = GZ_CHAIN_NEW_TIP;
+    ev.u.chain.height = height;
+    CHECK(w_event(n, &ev) == GZ_OK);
+}
+
+/* Review B of #55, second pass, M-2: a lobby that waits for the host's funds when its
+ * deadline comes ends there, cancel reason 5, the host could not fund it by the deadline
+ * (messages.md 6.10; review B of #106, L-1). It ends in the deadline second itself, not a
+ * second later (L-2, mutant funds-deadline-strict). No ready check starts later when the
+ * coins come back: a factory never starts after the date its members agreed it would start by. */
+static void test_funds_blocked_past_deadline(void)
+{
+    terms_t t;
+    char id[GZ_LOCAL_ID_MAX + 1], aid[GZ_LOCAL_ID_MAX + 8];
+    wview_t *w;
+    gz_bytes_t v;
+    w_world(3, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    make_terms(&t, 3, 3, 0);                                       /* its deadline is ten minutes away */
+    CHECK(host_open(&t, 0) == 200 && slot(0, &t));
+    if (!slot(0, &t)) { w_free(3); return; }
+    snprintf(id, sizeof id, "%s", lid(0, &t));
+    snprintf(aid, sizeof aid, "att_%s", id + 4);
+    FUNDS[0] = 1;                                                  /* the coins dropped since the open */
+    for (int n = 1; n <= 3; n++) CHECK(member_join(n, &t) == 200);
+    w_run(4000, 100);
+    CHECK(host_ready(&t) == 3 && host_state(&t) == GZ_LOBBY_OPEN && slot(0, &t)->funds_blocked);   /* before its deadline */
+    {
+        uint64_t dl_ms = (uint64_t)slot(0, &t)->lobby.h.terms.deadline * 1000;
+        uint64_t to = dl_ms - 1000;                                /* a second before the deadline */
+        CHECK(dl_ms > NOW + 2000 && (to - NOW) % 100 == 0);
+        w_run((to - NOW) / 1000 * 1000, 1000);
+        w_run(to - NOW, 100);                                      /* exactly there, no step past it */
+        CHECK(NOW == to);
+        CHECK(host_state(&t) == GZ_LOBBY_OPEN && slot(0, &t)->funds_blocked);
+        w_run(1500, 100);                                          /* the deadline second itself, still short: it ends */
+    }
+    CHECK(host_state(&t) == -1 && h_records_of(&N[0], GZ_REC_FREEZE) == 0);
+    w = view_of(0, GZ_VIEW_HOST_LOBBY, id);
+    CHECK(w && vf8(w, GZ_VHL_STAGE) == GZ_LOBBY_CANCELLED && vf(w, GZ_VHL_END_REASON, &v) && gz_get_u16(v.data) == 5);
+    w = view_of(0, GZ_VIEW_ATTENTION, aid);
+    CHECK(!w || w->gone);
+    FUNDS[0] = 0;                                                  /* the coins come back: nothing starts */
+    w_tip(0, 1001);
+    w_run(2000, 100);
+    CHECK(host_state(&t) == -1 && h_records_of(&N[0], GZ_REC_FREEZE) == 0);
+    no_errors(3);
+    w_free(3);
+}
+
+/* ... and its Low: the wait for funds ends when the rule stops asking for a start. A pause,
+ * then a member leaving below the target: each time funds_blocked and host_funds_short
+ * clear, and a tip asks the wallet nothing. */
+static void test_funds_blocked_clears(void)
+{
+    terms_t t;
+    char aid[GZ_LOCAL_ID_MAX + 8];
+    wview_t *w;
+    w_world(3, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    make_terms(&t, 3, 3, 3805);
+    CHECK(host_open(&t, 0) == 200 && slot(0, &t));
+    if (!slot(0, &t)) { w_free(3); return; }
+    snprintf(aid, sizeof aid, "att_%s", lid(0, &t) + 4);
+    FUNDS[0] = 1;
+    for (int n = 1; n <= 3; n++) CHECK(member_join(n, &t) == 200);
+    w_run(4000, 100);
+    CHECK(host_ready(&t) == 3 && host_state(&t) == GZ_LOBBY_OPEN && slot(0, &t)->funds_blocked);
+    w = view_of(0, GZ_VIEW_ATTENTION, aid);
+    CHECK(w && !w->gone && vf8(w, GZ_VAT_CODE) == GZ_ATT_HOST_FUNDS_SHORT);
+    /* the host pauses: no start is asked for, so nothing waits for funds */
+    CHECK(w_pause(0, 1, "FundsBlockPauseOn1") == 200);
+    w_run(1000, 100);
+    CHECK(host_state(&t) == GZ_LOBBY_OPEN && !slot(0, &t)->funds_blocked);
+    w = view_of(0, GZ_VIEW_ATTENTION, aid);
+    CHECK(w && w->gone);
+    FUNDS_ASKED[0] = 0;
+    w_tip(0, 1001);
+    w_run(500, 100);
+    CHECK(FUNDS_ASKED[0] == 0);
+    /* resumed, the target asks again and waits again */
+    CHECK(w_pause(0, 0, "FundsBlockPauseOff") == 200);
+    w_run(1000, 100);
+    CHECK(host_state(&t) == GZ_LOBBY_OPEN && slot(0, &t)->funds_blocked && FUNDS_ASKED[0] != 0);
+    w = view_of(0, GZ_VIEW_ATTENTION, aid);
+    CHECK(w && !w->gone && vf8(w, GZ_VAT_CODE) == GZ_ATT_HOST_FUNDS_SHORT);
+    /* a member leaves: below the target before the deadline, the rule waits */
+    {
+        h_arg_t s3[1] = {{12, t.scope, 32}};
+        CHECK(w_req(3, GZ_CMD_LOBBY_LEAVE, "FundsBlockLeave001", "/api/v1/lobbies/x/leave", 1, s3, 1) == 200);
+    }
+    w_run(2000, 100);
+    CHECK(host_state(&t) == GZ_LOBBY_OPEN && host_ready(&t) == 2 && !slot(0, &t)->funds_blocked);
+    w = view_of(0, GZ_VIEW_ATTENTION, aid);
+    CHECK(w && w->gone);
+    FUNDS_ASKED[0] = 0;
+    w_tip(0, 1002);
+    w_run(500, 100);
+    CHECK(FUNDS_ASKED[0] == 0 && host_state(&t) == GZ_LOBBY_OPEN);
+    no_errors(3);
+    w_free(3);
+}
+
+/* The wait for funds also ends when the funds come back but no ready check can start: the host's
+ * key will not sign the check, so the lobby stays Open with a start still due. Only the funds
+ * answer itself clears the wait then (ls_funds_ok; mutant funds-blocked-never-cleared): the
+ * attention item host_funds_short goes, and the lobby waits for its key, not for coins. */
+static void test_funds_ok_without_start(void)
+{
+    terms_t t;
+    char aid[GZ_LOCAL_ID_MAX + 8];
+    wview_t *w;
+    w_world(3, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    make_terms(&t, 3, 3, 3807);
+    CHECK(host_open(&t, 0) == 200 && slot(0, &t));
+    if (!slot(0, &t)) { w_free(3); return; }
+    snprintf(aid, sizeof aid, "att_%s", lid(0, &t) + 4);
+    FUNDS[0] = 1;
+    for (int n = 1; n <= 3; n++) CHECK(member_join(n, &t) == 200);
+    w_run(4000, 100);
+    CHECK(host_ready(&t) == 3 && host_state(&t) == GZ_LOBBY_OPEN && slot(0, &t)->funds_blocked);
+    w = view_of(0, GZ_VIEW_ATTENTION, aid);
+    CHECK(w && !w->gone && vf8(w, GZ_VAT_CODE) == GZ_ATT_HOST_FUNDS_SHORT);
+    FUNDS[0] = 0;                                                  /* the coins are back ... */
+    SIGN_FAIL[0] = 1;                                              /* ... but the host's key will not sign */
+    w_tip(0, 1001);
+    w_run(1000, 100);
+    SIGN_FAIL[0] = 0;
+    CHECK(host_state(&t) == GZ_LOBBY_OPEN && h_records_of(&N[0], GZ_REC_FREEZE) == 0);   /* no check started */
+    CHECK(slot(0, &t) && !slot(0, &t)->funds_blocked);
+    w = view_of(0, GZ_VIEW_ATTENTION, aid);
+    CHECK(w && w->gone);
+    w_free(3);
+}
+
+/* Review B of #98: the host's factory key is the pair's second key (key_index + 1), never the first, which
+ * is its contribution role's index (mutant ls-factory-key-is-contribution). */
+static void test_k1_host_factory_index(void)
+{
+    terms_t t;
+    lt_key_t f, c0;
+    w_reset();
+    w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_FUNDING);
+    CHECK(w_start(0) == GZ_OK);
+    make_terms(&t, 4, 3, 3140);
+    CHECK(host_open(&t, 0) == 200);
+    slot_t *h = slot(0, &t);
+    CHECK(h != NULL);
+    if (!h) { w_free(0); return; }
+    wkey(IDENT[0], h->key_epoch, h->key_index + 1, &f);
+    wkey(IDENT[0], h->key_epoch, h->key_index, &c0);
+    CHECK(memcmp(h->lobby.h.cfg.factory_key, f.pub, 33) == 0 && memcmp(h->lobby.h.cfg.factory_key, c0.pub, 33) != 0);
+    no_errors(0);
+    w_free(0);
+}
+
+/* Review B of #98, L-2: after a BD5 mismatch the seat is unreadied, as by the person, so that it is not
+ * chosen and aborted again at every check; the person readies again once the passphrase is right. */
+static void test_k1_bd5_unready(void)
+{
+    terms_t t;
+    uint8_t d[32];
+    secp256k1_keypair f, kc;
+    w_reset();
+    w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    w_node_engine(1, 1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    w_node(2, 2, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    for (int n = 0; n <= 2; n++) CHECK(w_start(n) == GZ_OK);
+    make_terms(&t, 4, 3, 3150);
+    CHECK(host_open(&t, 0) == 200 && member_join(1, &t) == 200);
+    w_run(3000, 100);
+    slot_t *s = slot(1, &t);
+    CHECK(s && member_ready(1, &t) == 1 && host_ready(&t) == 1);
+    if (!s) { w_free(2); return; }
+    gz_terms_current_digest(t.current, t.cn, d);
+    SECRET_SKEW[1] = 1;
+    size_t sent0 = NSENT;
+    CHECK(gz_sg_keys(N[1].n, t.scope, d, &f, &kc) == 0 && s->bd5_mismatch);
+    /* the slot's next step (here: the host's status as member 2 joins) unreadies it */
+    CHECK(member_join(2, &t) == 200);
+    w_run(3000, 100);
+    CHECK(member_ready(1, &t) == 0 && s->lobby.m.user_unready && !s->bd5_mismatch);
+    CHECK(sent_count(1, sent0, GZ_KIND_UNREADY) >= 1 && host_ready(&t) == 1);         /* member 2's alone */
+    SECRET_SKEW[1] = 0;
+    CHECK(scope_cmd(1, GZ_CMD_LOBBY_READY, &t, 0) == 200);                   /* the person readies again */
+    w_run(2000, 100);
+    CHECK(member_ready(1, &t) == 1 && host_ready(&t) == 2 && slot(1, &t) == s);
+    no_errors(2);
+    w_free(2);
+}
+
+/* Review A of #98, M1 (BD2 at the signing resume): after a restore from the words, the signing engine gives
+ * no key of the old epoch for the stale seat's scope, and holds no round of it; nothing is derived under
+ * the old epoch. */
+static void test_k1_stale_keys(void)
+{
+    terms_t t, u;
+    uint8_t d[32];
+    secp256k1_keypair f, kc;
+    w_reset();
+    w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    w_node_engine(1, 1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    for (int n = 0; n <= 1; n++) CHECK(w_start(n) == GZ_OK);
+    make_terms(&t, 4, 3, 3160);
+    make_terms(&u, 4, 3, 3161);
+    CHECK(host_open(&t, 0) == 200 && member_join(1, &t) == 200);
+    CHECK(host_open(&u, 0) == 200 && member_join(1, &u) == 200);
+    w_run(3000, 100);
+    /* lobby u ends for the member (its leave): an ended lobby's keys are kept for its rounds */
+    CHECK(scope_cmd(1, GZ_CMD_LOBBY_LEAVE, &u, 0) == 200);
+    w_run(2000, 100);
+    CHECK(slot(1, &u) == NULL && gz_sg_keys(N[1].n, u.scope, NULL, NULL, &kc) == 1);
+    slot_t *s = slot(1, &t);
+    CHECK(s && member_ready(1, &t) == 1);
+    if (!s) { w_free(1); return; }
+    gz_terms_current_digest(t.current, t.cn, d);
+    uint32_t e0 = s->key_epoch;
+    CHECK(gz_sg_keys(N[1].n, t.scope, d, &f, &kc) == 1);             /* the control: the current epoch's */
+    N[1].restored = 1;
+    CHECK(w_restart(1) == GZ_OK);
+    N[1].restored = 0;
+    CHECK(N[1].n->np.epoch != e0 && left_out(1, &t) != NULL);
+    int sec0 = NSEC[1];
+    CHECK(gz_sg_keys(N[1].n, t.scope, d, &f, &kc) == 0 && gz_sg_keys(N[1].n, t.scope, NULL, NULL, &kc) == 0);
+    CHECK(gz_sg_keys(N[1].n, u.scope, NULL, NULL, &kc) == 0);         /* the ended lobby's entry: old epoch, none */
+    CHECK(secrets_at(1, sec0, e0) == 0);                              /* nothing derived under the old epoch */
+    CHECK(!gz_sign_holds_scope(N[1].n->sign, t.scope));
+    /* The rule while a journal loads (review B of #115, 1: an ended lobby's entry is not a slot, so it is not
+     * left out at load; only the key rule refuses it). The hook is asked as during the load: for a restored
+     * journal, no member key at all, not even of the journal's final epoch (e0 here). */
+    N[1].n->loaded = 0;
+    CHECK(gz_sg_keys(N[1].n, u.scope, NULL, NULL, &kc) == 0);
+    N[1].n->loaded = 1;
+    /* in the same restored run, once the restore batch has run, the person's new slot (a rejoin, the new
+     * epoch) is given its keys: the rule refuses the old epoch, not the run (review B of #115) */
+    CHECK(member_join(1, &t) == 200);
+    w_run(3000, 100);
+    CHECK(slot(1, &t) && slot(1, &t)->key_epoch == N[1].n->np.epoch && member_ready(1, &t) == 1);
+    CHECK(gz_sg_keys(N[1].n, t.scope, d, &f, &kc) == 1);
+    /* An ordinary start after the restore (review A of #115, H1): while the journal loads, its walk replays
+     * the old records before the restore batch's key_epoch, so the node's epoch is still e0 for them; only
+     * the journal's final epoch counts. The ended lobby's entry (e0) gets none; the new slot (the final
+     * epoch) gets its keys. */
+    uint32_t e1 = N[1].n->np.epoch;
+    CHECK(w_restart(1) == GZ_OK && N[1].n->np.epoch == e1 && N[1].n->load_epoch == e1);
+    N[1].n->loaded = 0;
+    CHECK(gz_sg_keys(N[1].n, u.scope, NULL, NULL, &kc) == 0);
+    CHECK(gz_sg_keys(N[1].n, t.scope, NULL, NULL, &kc) == 1);
+    N[1].n->loaded = 1;
+    CHECK(secrets_at(1, sec0, e0) == 0);
+    no_errors(1);
+    w_free(1);
+}
+
+/* Review B of #98, Low, and reviews A and B of #115 (M2, L1): dropping a stale seat's scope
+ * (gz_sign_drop_scope, before the signing resume).
+ * - A round of the scope held in memory is freed. Its exposure becomes Abandoned if the round was
+ *   unresolved and running (Active or Unfinished); otherwise it keeps the round's own state (Complete,
+ *   Live, Dead), as any round leaving memory does.
+ * - An exposure of the scope whose round had already left memory becomes Abandoned if it was Active or
+ *   Unfinished. A Complete one stays Complete, so C11's funding deadline still watches it.
+ * - Every exposure made Abandoned starts its ticks again. One with no scope known is untouched (fail
+ *   closed), and so is another scope's round. */
+static void test_k1_drop_scope(void)
+{
+    terms_t t;
+    uint8_t other[32];
+    static const uint8_t held_state[5] = {GZ_SIGN_ROUND_ACTIVE, GZ_SIGN_ROUND_UNFINISHED, GZ_SIGN_ROUND_COMPLETE,
+                                          GZ_SIGN_ROUND_LIVE, GZ_SIGN_ROUND_DEAD};
+    static const uint8_t held_want[5] = {GZ_SIGN_ROUND_ABANDONED, GZ_SIGN_ROUND_ABANDONED, GZ_SIGN_ROUND_COMPLETE,
+                                         GZ_SIGN_ROUND_LIVE, GZ_SIGN_ROUND_DEAD};
+    static const uint8_t gone_state[4] = {GZ_SIGN_ROUND_UNFINISHED, GZ_SIGN_ROUND_ACTIVE, GZ_SIGN_ROUND_COMPLETE,
+                                          GZ_SIGN_ROUND_UNFINISHED};
+    static const uint8_t gone_want[4] = {GZ_SIGN_ROUND_ABANDONED, GZ_SIGN_ROUND_ABANDONED, GZ_SIGN_ROUND_COMPLETE,
+                                         GZ_SIGN_ROUND_UNFINISHED};
+    w_reset();
+    w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    w_node_engine(1, 1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    for (int n = 0; n <= 1; n++) CHECK(w_start(n) == GZ_OK);
+    make_terms(&t, 4, 3, 3170);
+    CHECK(host_open(&t, 0) == 200 && member_join(1, &t) == 200);
+    w_run(3000, 100);
+    gz_node_t *c = N[1].n;
+    CHECK(c->sign_on && c->sign && slot(1, &t));
+    if (!c->sign) { w_free(1); return; }
+    memset(other, 0x6c, 32);
+    size_t n0 = c->sign->n_exposures;
+    CHECK(n0 + 9 < GZ_SIGN_MAX_EXPOSURES && GZ_SIGN_MAX_ROUNDS >= 6);
+    if (n0 + 9 >= GZ_SIGN_MAX_EXPOSURES || GZ_SIGN_MAX_ROUNDS < 6) { w_free(1); return; }
+    gz_sign_exposed_t *x = &c->sign->exposed[n0];
+    memset(&c->sign->exposures[n0], 0, 9 * sizeof c->sign->exposures[n0]);
+    memset(x, 0, 9 * sizeof *x);
+    /* five rounds of the scope in memory, one of another scope; each with its exposure entry (held) */
+    for (int k = 0; k < 5; k++) {
+        gz_sign_round_t *r = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 1 - k];
+        CHECK(r->state == GZ_SIGN_ROUND_FREE);
+        memset(r, 0, sizeof *r);
+        r->state = held_state[k]; r->ever_partial = 1; r->id[0] = (uint8_t)(0xd0 + k);
+        memcpy(r->def.outer_digest, t.scope, 32);
+        x[k].round_id[0] = (uint8_t)(0xd0 + k); x[k].state = GZ_SIGN_ROUND_FREE; x[k].ticks = 7;
+        /* The held Active and Unfinished rounds' exposures have no scope known: the round itself names its
+         * scope, so the first loop abandons them; the second loop (by the exposure's scope) never would
+         * (kills drop-held-not-active and drop-held-not-unfinished, which keep them Unfinished). */
+        x[k].has_scope = k >= 2; memcpy(x[k].scope, t.scope, 32);
+    }
+    gz_sign_round_t *o = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 6];
+    memset(o, 0, sizeof *o);
+    o->state = GZ_SIGN_ROUND_ACTIVE; o->ever_partial = 1; o->id[0] = 0xdf;
+    memcpy(o->def.outer_digest, other, 32);
+    /* four exposures of rounds that had left memory: Unfinished, Active, Complete, and one with no scope known */
+    for (int k = 0; k < 4; k++) {
+        gz_sign_exposed_t *y = &x[5 + k];
+        y->round_id[0] = (uint8_t)(0xe0 + k); y->state = gone_state[k]; y->ticks = 7;
+        y->has_scope = k < 3; memcpy(y->scope, t.scope, 32);
+    }
+    c->sign->n_exposures = n0 + 9;
+    CHECK(gz_ls_partials_out(c, t.scope) != GZ_SIGN_OUT_NONE);
+    gz_sign_drop_scope(c->sign, t.scope);
+    for (int k = 0; k < 5; k++) {
+        CHECK(c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 1 - k].state == GZ_SIGN_ROUND_FREE);
+        CHECK(x[k].state == held_want[k]);
+        if (x[k].state != held_want[k]) printf("  drop_scope: held round %d: exposure state %d\n", k, (int)x[k].state);
+    }
+    for (int k = 0; k < 4; k++) {
+        CHECK(x[5 + k].state == gone_want[k]);
+        if (x[5 + k].state != gone_want[k]) printf("  drop_scope: gone round %d: exposure state %d\n", k, (int)x[5 + k].state);
+    }
+    for (int k = 0; k < 9; k++)
+        if (x[k].state == GZ_SIGN_ROUND_ABANDONED) CHECK(x[k].ticks == 0);   /* its deadline counts from now */
+    CHECK(o->state == GZ_SIGN_ROUND_ACTIVE);                                  /* the other scope's stays */
+    CHECK(!gz_sign_holds_scope(c->sign, t.scope));
+    /* the Complete ones stay unresolved (C11 watches them); with them gone too, nothing of the scope is out */
+    CHECK(gz_ls_partials_out(c, t.scope) != GZ_SIGN_OUT_NONE);
+    x[2].state = GZ_SIGN_ROUND_ABANDONED; x[7].state = GZ_SIGN_ROUND_ABANDONED; x[8].state = GZ_SIGN_ROUND_ABANDONED;
+    CHECK(gz_ls_partials_out(c, t.scope) == GZ_SIGN_OUT_NONE);
+    memset(o, 0, sizeof *o);
+    memset(x, 0, 9 * sizeof *x);
+    c->sign->n_exposures = n0;
+    no_errors(1);
+    w_free(1);
+}
+
+/* Review B of #115: a host's keys are not of the member's epoch rule. Restored from its words, a host's open
+ * lobby still has its factory key (the rule is the member's: its seat is the one a restore loses). */
+static void test_k1_host_keys_after_restore(void)
+{
+    terms_t t;
+    uint8_t d[32];
+    secp256k1_keypair f;
+    w_reset();
+    w_node_engine(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    CHECK(w_start(0) == GZ_OK);
+    make_terms(&t, 4, 3, 3180);
+    CHECK(host_open(&t, 0) == 200 && slot(0, &t));
+    gz_terms_current_digest(t.current, t.cn, d);
+    CHECK(gz_sg_keys(N[0].n, t.scope, d, &f, NULL) == 1);            /* the control */
+    uint32_t e0 = N[0].n->np.epoch;
+    N[0].restored = 1;
+    CHECK(w_restart(0) == GZ_OK);
+    N[0].restored = 0;
+    CHECK(N[0].n->np.epoch != e0 && slot(0, &t) != NULL);
+    CHECK(gz_sg_keys(N[0].n, t.scope, d, &f, NULL) == 1);
+    w_free(0);
+}
+
+
+/* The real engine's begin at the host refuses with no chain tip (review of
+ * #89, L1; kills sg-begin-no-tip). The host runs the signing engine itself
+ * (outcome 0: no stand-in); the members need none, since the host stops
+ * before any proposal. Nothing in this world gives the host a tip. */
+static void test_begin_needs_tip(void)
+{
+    terms_t t;
+    w_reset();
+    w_node_engine(0, 0, GZ_MEMBER_SIGNING_AUTO, 0);
+    for (int n = 1; n <= 3; n++) w_node(n, n, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    for (int n = 0; n <= 3; n++) CHECK(w_start(n) == GZ_OK);
+    CHECK(N[0].n->sign_on && N[0].n->tip == 0);
+    make_terms(&t, 3, 3, 11);   /* three members fill it (target and minimum count members); the deadline within the run */
+    CHECK(host_open(&t, 0) == 200);
+    for (int n = 1; n <= 3; n++) CHECK(member_join(n, &t) == 200);
+    w_run(4000, 100);
+    CHECK(host_ready(&t) == 3);
+    w_run(60000, 500);   /* to the deadline: the ready window, the start, the hand-off to the engine */
+    CHECK(said(0, 0, "sign-begin-refused-no-tip") >= 1);
+    if (!said(0, 0, "sign-begin-refused-no-tip")) {   /* what the host said instead, to see why */
+        printf("  host state %d; its sign- lines:\n", host_state(&t));
+        for (size_t i = 0; i < N[0].n_log; i++)
+            if (N[0].log[i].a.kind == GZ_ACTION_NOTIFY && strstr(N[0].log[i].text, "sign")) printf("    %s\n", N[0].log[i].text);
+    }
+    w_free(3);
+}
+
+
+/* A key port that hands out a host key to anyone who asks: a member's node
+ * must still never take one (test_keys_own_role_only). */
+static int w_any_host_secret(void *ctx, uint8_t sec[32])
+{
+    (void)ctx;
+    memset(sec, 0x42, 32);
+    return 1;
+}
+
+
+/* gz_sg_keys answers only for a scope of this node's own role (review of #89,
+ * L1; kills sg-keys-any-role). Load never keys a lobby of the other role (a
+ * slot_opened of the other role is left out and wiped before its slot_closed
+ * could key it), so the check is a second guard: the test forges the keyed
+ * entry of an ended lobby with the other role directly. */
+static void test_keys_own_role_only(void)
+{
+    terms_t t;
+    secp256k1_keypair f, kc;
+    np_keyed_t *e;
+    w_reset();
+    w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    w_node_engine(1, 1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    for (int n = 0; n <= 1; n++) CHECK(w_start(n) == GZ_OK);
+    make_terms(&t, 3, 3, 5200);
+    e = &N[1].n->np.keyed[0];
+    memset(e, 0, sizeof *e);
+    e->used = 1;
+    e->seq = ++N[1].n->np.keyed_seq;
+    memcpy(e->scope, t.scope, 32);
+    e->epoch = 0;
+    e->index = 1;
+    e->host = 0;   /* the member's own role: the keys are given (the control) */
+    CHECK(gz_sg_keys(N[1].n, t.scope, NULL, NULL, &kc) == 1);
+    /* a host's ended lobby on a member: none, even though this port would hand
+     * out a host key (without the role check, gz_sg_keys would take it) */
+    N[1].n->cfg.keys.host_secret = w_any_host_secret;
+    e->host = 1;
+    CHECK(gz_sg_keys(N[1].n, t.scope, NULL, NULL, &kc) == 0);
+    CHECK(gz_sg_keys(N[1].n, t.scope, NULL, &f, &kc) == 0);
+    N[1].n->cfg.keys.host_secret = NULL;
+    memset(e, 0, sizeof *e);
+    w_free(1);
+}
+
+/* Review of #122, H1: a member's lobby can hold two acked attempts (the host gave the first up),
+ * so a funding report finds its round by the funding outpoint, never by the scope alone: the
+ * report for attempt 2's funding resolves attempt 2, attempt 1's resolves attempt 1, whatever
+ * order the rounds are held in; an outpoint of no round of the scope finds none. */
+static void test_report_round_by_outpoint(void)
+{
+    terms_t t;
+    gz_outpoint_t o1, o2, o3;
+    uint8_t other[32];
+    w_reset();
+    w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    w_node_engine(1, 1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    for (int n = 0; n <= 1; n++) CHECK(w_start(n) == GZ_OK);
+    make_terms(&t, 3, 3, 5201);
+    memcpy(other, t.scope, 32);
+    other[0] ^= 1;
+    memset(&o1, 0x11, sizeof o1); o1.vout = 0;
+    memset(&o2, 0x22, sizeof o2); o2.vout = 0;
+    o3 = o2; o3.vout = 1;
+    for (int order = 0; order < 2; order++) {
+        gz_sign_round_t *a = &N[1].n->sign->rounds[order ? 1 : 0], *b2 = &N[1].n->sign->rounds[order ? 0 : 1];
+        memset(a, 0, sizeof *a); memset(b2, 0, sizeof *b2);
+        a->state = GZ_SIGN_ROUND_COMPLETE; a->host_gave_up = 1;              /* attempt 1, given up */
+        memcpy(a->def.outer_digest, t.scope, 32); memcpy(a->def.funding_txid, o1.txid, 32); a->def.funding_vout = o1.vout;
+        b2->state = GZ_SIGN_ROUND_COMPLETE;                                   /* attempt 2 */
+        memcpy(b2->def.outer_digest, t.scope, 32); memcpy(b2->def.funding_txid, o2.txid, 32); b2->def.funding_vout = o2.vout;
+        CHECK(gz_fd_round_of_funding(N[1].n, t.scope, &o2) == b2);
+        CHECK(gz_fd_round_of_funding(N[1].n, t.scope, &o1) == a);
+        CHECK(gz_fd_round_of_funding(N[1].n, t.scope, &o3) == NULL);          /* same txid, other vout */
+        CHECK(gz_fd_round_of_funding(N[1].n, other, &o2) == NULL);            /* another scope */
+        {   /* fd_report's own choice, from real reports of each outpoint (M1) */
+            gz_fund_report_t rep;
+            uint8_t got[32];
+            memset(&rep, 0, sizeof rep);
+            rep.kind = GZ_FUND_R_LIVE;
+            memcpy(rep.scope, t.scope, 32);
+            memset(a->id, 0xa1, 32); memset(b2->id, 0xb2, 32);
+            rep.funding = o2;
+            CHECK(gz_fd_report_round(N[1].n, &rep, got) == 1 && !memcmp(got, b2->id, 32));   /* attempt 2's burial: attempt 2 */
+            rep.kind = GZ_FUND_R_DEAD; rep.funding = o1;
+            CHECK(gz_fd_report_round(N[1].n, &rep, got) == 1 && !memcmp(got, a->id, 32));    /* attempt 1 Dead: attempt 1 only */
+            rep.funding = o3;
+            CHECK(gz_fd_report_round(N[1].n, &rep, got) == 0);
+        }
+        memset(a, 0, sizeof *a); memset(b2, 0, sizeof *b2);
+    }
+    /* Reviews of #124, M1: attempt 1 Aborted before any partial signature, on the outpoint attempt 2
+     * reuses (funding.c allows it), never takes attempt 2's report, in either slot order. */
+    for (int order = 0; order < 2; order++) {
+        gz_sign_round_t *a = &N[1].n->sign->rounds[order ? 1 : 0], *b2 = &N[1].n->sign->rounds[order ? 0 : 1];
+        gz_fund_report_t rep;
+        uint8_t got[32];
+        memset(a, 0, sizeof *a); memset(b2, 0, sizeof *b2);
+        a->state = GZ_SIGN_ROUND_ABORTED;                                      /* attempt 1 */
+        b2->state = GZ_SIGN_ROUND_COMPLETE;                                   /* attempt 2, acked, same outpoint */
+        memcpy(a->def.outer_digest, t.scope, 32); memcpy(a->def.funding_txid, o2.txid, 32); a->def.funding_vout = o2.vout;
+        memcpy(b2->def.outer_digest, t.scope, 32); memcpy(b2->def.funding_txid, o2.txid, 32); b2->def.funding_vout = o2.vout;
+        memset(a->id, 0xa1, 32); memset(b2->id, 0xb2, 32);
+        CHECK(gz_fd_round_of_funding(N[1].n, t.scope, &o2) == b2);
+        memset(&rep, 0, sizeof rep);
+        rep.kind = GZ_FUND_R_LIVE; memcpy(rep.scope, t.scope, 32); rep.funding = o2;
+        CHECK(gz_fd_report_round(N[1].n, &rep, got) == 1 && !memcmp(got, b2->id, 32));
+        b2->state = GZ_SIGN_ROUND_LIVE;                                       /* ended rounds take no report either */
+        CHECK(gz_fd_round_of_funding(N[1].n, t.scope, &o2) == NULL);
+        memset(a, 0, sizeof *a); memset(b2, 0, sizeof *b2);
+    }
+    /* Reviews of #124 (L2, and M1 for entries): a report of a round that left memory is resolved
+     * through its exposure entry, by fd_report itself; of two entries on one outpoint (two attempts of
+     * one tree), the one already ended does not take it, in either order. */
+    for (int order = 0; order < 2; order++) {
+        gz_node_t *c = N[1].n;
+        size_t n0 = c->sign->n_exposures;
+        gz_sign_exposed_t *x = &c->sign->exposed[n0 + (order ? 1 : 0)], *y = &c->sign->exposed[n0 + (order ? 0 : 1)];
+        gz_fund_report_t rep;
+        gz_action_list_t l;
+        CHECK(c->fund_on && n0 + 2 <= GZ_SIGN_MAX_EXPOSURES);
+        memset(x, 0, sizeof *x); memset(y, 0, sizeof *y);
+        for (int k = 0; k < 2; k++) {
+            c->sign->exposures[n0 + k].funding.vout = o2.vout;
+            memcpy(c->sign->exposures[n0 + k].funding.txid, o2.txid, 32);
+        }
+        memset(x->round_id, 0xc1, 32); x->state = GZ_SIGN_ROUND_LIVE;          /* attempt 1: ended */
+        memset(y->round_id, 0xc2, 32); y->state = GZ_SIGN_ROUND_UNFINISHED;    /* attempt 2: left memory, unresolved */
+        x->has_scope = y->has_scope = 1; memcpy(x->scope, t.scope, 32); memcpy(y->scope, t.scope, 32);
+        c->sign->n_exposures = n0 + 2;
+        CHECK(gz_fd_exposed_of_funding(c, t.scope, &o2) == y->round_id);
+        memset(&rep, 0, sizeof rep);
+        rep.kind = GZ_FUND_R_DEAD; memcpy(rep.scope, t.scope, 32); rep.funding = o2;
+        gz_action_list_init(&l, N[1].slots, GZ_NODE_LIST_ACTIONS, N[1].bytes, GZ_NODE_LIST_BYTES);
+        CHECK(c->fund->cfg.hooks.report(c->fund->cfg.hooks.ctx, &rep, &l) == GZ_OK);
+        /* attempt 2 resolved Dead: its entry leaves the set (C4(d)); attempt 1's stays Live */
+        CHECK(c->sign->n_exposures == n0 + 1 && c->sign->exposed[n0].state == GZ_SIGN_ROUND_LIVE &&
+              c->sign->exposed[n0].round_id[0] == 0xc1);
+        memset(&c->sign->exposed[n0], 0, 2 * sizeof c->sign->exposed[0]);
+        memset(&c->sign->exposures[n0], 0, 2 * sizeof c->sign->exposures[0]);
+        c->sign->n_exposures = n0;
+    }
+    w_free(1);
+}
+
+/* A forged exposure entry of the signing engine at index i: left memory in `state`, round id
+ * bytes `id`, funding txid bytes `ftx` (output 0), its inputs in[0..n). */
+static void ex_forge(gz_node_t *c, size_t i, uint8_t state, uint8_t id, uint8_t ftx, const uint8_t (*in)[36], uint8_t n)
+{
+    gz_sign_exposed_t *x = &c->sign->exposed[i];
+    memset(x, 0, sizeof *x);
+    memset(&c->sign->exposures[i], 0, sizeof c->sign->exposures[0]);
+    memset(x->round_id, id, 32);
+    x->state = state;
+    x->n_fin = n;
+    for (uint8_t k = 0; k < n; k++) memcpy(x->fin[k], in[k], 36);
+    memset(c->sign->exposures[i].funding.txid, ftx, 32);
+}
+
+/* An acked factory of funding txid bytes `ftx` (vout 0, the all-zero tree digest) in the funding engine's table,
+ * as a member's ack gives it (gz_fd_member_acked): a Complete round's exposure entry is then not followed (fd_exposure_open), since
+ * its factory follows its funding (re-review B of #137: a Complete round without one is). 0 to remove it. */
+static void ex_factory(gz_node_t *c, uint8_t ftx, int on)
+{
+    for (size_t k = 0; k < GZ_FUND_MAX_FACTORIES; k++) {
+        gz_fund_factory_t *x = &c->fund->fac[k];
+        if (!on && x->used && x->funding.txid[0] == ftx && x->funding.txid[31] == ftx && x->deadline == 900000) {
+            memset(x, 0, sizeof *x);
+            return;
+        }
+        if (on && !x->used) {
+            memset(x, 0, sizeof *x);
+            x->used = 1; x->state = GZ_FUND_ST_ACKED;
+            memset(x->scope, 0x97, 32); memset(x->funding.txid, ftx, 32);
+            x->deadline = 900000;
+            /* round 4: an ack saves the round's tree digest, and only the outpoint with that tree is followed;
+             * the forged rounds and exposure entries carry the all-zero digest */
+            x->has_tree = 1; memset(x->tree_digest, 0, 32);
+            return;
+        }
+    }
+    CHECK(0);
+}
+
+/* Is funding txid bytes `ftx` followed by the funding engine as an exposure? */
+static int ex_followed(const gz_node_t *c, uint8_t ftx)
+{
+    for (size_t i = 0; i < GZ_FUND_MAX_EXPOSED; i++)
+        if (c->fund->exposed[i].used && c->fund->exposed[i].funding.txid[0] == ftx) return 1;
+    return 0;
+}
+
+static void ex_tip(uint32_t h)
+{
+    gz_event_t ev;
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_CHAIN;
+    ev.u.chain.kind = GZ_CHAIN_NEW_TIP;
+    ev.u.chain.height = h;
+    CHECK(w_event(1, &ev) == GZ_OK);
+}
+
+static void ex_spent(const uint8_t op[36], uint32_t vout, uint8_t spender, uint32_t conf)
+{
+    gz_event_t ev;
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_CHAIN;
+    ev.u.chain.kind = GZ_CHAIN_OUTPOINT_SPENT;
+    memcpy(ev.u.chain.outpoint.txid, op, 32);
+    ev.u.chain.outpoint.vout = vout;
+    memset(ev.u.chain.txid, spender, 32);
+    ev.u.chain.confirmations = conf;
+    CHECK(w_event(1, &ev) == GZ_OK);
+    w_run(500, 100);
+}
+
+/* A batch of two records put straight into node n's storage (a proposal and its round_started), as h_add_batch. */
+static void j_batch2(int n, uint32_t t1, const uint8_t *b1, size_t l1, uint32_t t2, const uint8_t *b2, size_t l2)
+{
+    h_t *h = &N[n];
+    h_add_batch(h, h->incarnation, ++h->seq, t1, b1, l1);
+    h_batch_t *b = &h->batches[h->n_batches - 1];
+    gz_record_t *r = realloc(b->recs, 2 * sizeof *r);
+    uint8_t *c = malloc(l2 + 1);
+    CHECK(r != NULL && c != NULL);
+    if (r) b->recs = r;
+    if (!r || !c) { free(c); return; }
+    memcpy(c, b2, l2);
+    r[1].type = t2; r[1].bytes.data = c; r[1].bytes.len = l2;
+    b->n = 2;
+}
+
+/* The records an attempt of lobby `scope` of an earlier seat leaves in node n's journal, as a start reads them
+ * (#141, round 3): its proposal and round_started in one batch, under a key that is not the seat's now (refused at a
+ * start, S5: never resumed, never given keys), its exposure (funding outpoint txid bytes `ftx`, vout 0, its funding
+ * spending `in0`; the lobby read from its round_partial_sigs' scope), and, with `end`, its round_ended. */
+static void j_old_attempt(int n, const uint8_t scope[32], uint8_t id, uint8_t ftx, const uint8_t in0[36], uint8_t end)
+{
+    static uint8_t prop[GZ_RMSG_HEADER + 34], msg[GZ_RMSG_HEADER], b1[256], b2[256], b3[512], b4[128], tx[94];
+    uint8_t rid[32], op[36], key[33], zero[72], at[8] = {0, 0, 0, 0, 0, 0, 0, 1}, one = 1, none = 0, att[2] = {0, 1};
+    uint8_t item[4] = {0, 0, 0, 0}, reason[2] = {0, 0}, *p = tx;
+    static const uint8_t ver[4] = {2, 0, 0, 0}, seq[4] = {0xff, 0xff, 0xff, 0xff};
+    gz_rmsg_wr_t w1, w2, w3, w4;
+    memset(rid, id, 32);
+    memset(op, ftx, 32); op[32] = op[33] = op[34] = op[35] = 0;
+    memset(key, 0x3c, 33); key[0] = 2;
+    memset(zero, 0, sizeof zero);
+    CHECK(gz_rmsg_header(prop, sizeof prop, GZ_SIGN_MSG_PROPOSE, scope) == GZ_RMSG_HEADER);
+    prop[GZ_RMSG_HEADER] = 2; prop[GZ_RMSG_HEADER + 1] = 32; memcpy(prop + GZ_RMSG_HEADER + 2, rid, 32);
+    CHECK(gz_rmsg_header(msg, sizeof msg, GZ_SIGN_MSG_PARTIALS, scope) == GZ_RMSG_HEADER);
+    memcpy(p, ver, 4); p += 4;
+    *p++ = 1; memcpy(p, in0, 36); p += 36; *p++ = 0; memcpy(p, seq, 4); p += 4;
+    *p++ = 1; for (int k = 0; k < 8; k++) *p++ = (uint8_t)((uint64_t)100000u >> (8 * k));
+    *p++ = 34; *p++ = 0x51; *p++ = 0x20; memset(p, 0x7e, 32); p += 32;
+    memset(p, 0, 4); p += 4;
+    CHECK((size_t)(p - tx) == sizeof tx);
+    gz_rmsg_wr_init(&w1, b1, sizeof b1);
+    gz_rmsg_put(&w1, 2, rid, 32); gz_rmsg_put(&w1, 4, prop, sizeof prop);
+    gz_rmsg_wr_init(&w2, b2, sizeof b2);
+    gz_rmsg_put(&w2, 2, rid, 32); gz_rmsg_put(&w2, 4, op, 36); gz_rmsg_put(&w2, 6, &one, 1); gz_rmsg_put(&w2, 8, att, 2);
+    gz_rmsg_put(&w2, 10, &none, 1); gz_rmsg_put(&w2, 12, item, 4); gz_rmsg_put(&w2, 14, key, 33);
+    gz_rmsg_wr_init(&w3, b3, sizeof b3);
+    gz_rmsg_put(&w3, 2, rid, 32); gz_rmsg_put(&w3, 4, &none, 1); gz_rmsg_put(&w3, 6, op, 36); gz_rmsg_put(&w3, 8, tx, sizeof tx);
+    gz_rmsg_put(&w3, 10, zero, 32); gz_rmsg_put(&w3, 12, zero, 72); gz_rmsg_put(&w3, 14, at, 8); gz_rmsg_put(&w3, 16, msg, sizeof msg);
+    gz_rmsg_wr_init(&w4, b4, sizeof b4);
+    gz_rmsg_put(&w4, 2, rid, 32); gz_rmsg_put(&w4, 4, &end, 1); gz_rmsg_put(&w4, 6, reason, 2); gz_rmsg_put(&w4, 10, &none, 1);
+    CHECK(gz_rmsg_wr_ok(&w1) && gz_rmsg_wr_ok(&w2) && gz_rmsg_wr_ok(&w3) && gz_rmsg_wr_ok(&w4));
+    j_batch2(n, GZ_SIGN_REC_ROUND_PROPOSAL, b1, w1.n, GZ_SIGN_REC_ROUND_STARTED, b2, w2.n);
+    h_add_batch(&N[n], N[n].incarnation, ++N[n].seq, GZ_SIGN_REC_EXPOSURE, b3, w3.n);
+    if (end) h_add_batch(&N[n], N[n].incarnation, ++N[n].seq, GZ_SIGN_REC_ROUND_ENDED, b4, w4.n);
+}
+
+/* Reviews A and B of #141, M1 (safety-rule.md C7 "Closed seat", exit.md 3.4, messages.md 6.4 BD2): a member
+ * restored from its words while an attempt of its old seat is unresolved does not join the lobby again while that
+ * attempt is followed. The join is refused at once with closed_seat_followed, rather than taken and then left
+ * unready under the watch budget: nothing is saved or sent, the stale seat stays left out, and the old attempt is
+ * still followed. First a Complete attempt the restore's drop keeps (partial signatures out, unresolved), then an
+ * Active one the drop makes Abandoned (reason 12). Once that one is Dead (input 0's spender buried), the join is
+ * taken: a new seat of the current epoch, and the stale one closed (BD2). */
+static void test_k1_rejoin_while_followed(void)
+{
+    terms_t t;
+    uint8_t in[2][36];
+    w_reset();
+    w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    w_node_engine(1, 1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    for (int n = 0; n <= 1; n++) CHECK(w_start(n) == GZ_OK);
+    make_terms(&t, 4, 3, 3175);
+    CHECK(host_open(&t, 0) == 200 && member_join(1, &t) == 200);
+    w_run(3000, 100);
+    slot_t *s = slot(1, &t);
+    CHECK(s && member_ready(1, &t) == 1);
+    if (!s) { w_free(1); return; }
+    uint32_t e0 = s->key_epoch;
+    /* a restore from the words: a new epoch, the seat stale and left out */
+    N[1].restored = 1;
+    CHECK(w_restart(1) == GZ_OK);
+    N[1].restored = 0;
+    gz_node_t *c = N[1].n;
+    CHECK(c->np.epoch != e0 && slot(1, &t) == NULL && left_out(1, &t) != NULL && c->sign_on && c->fund_on);
+    if (!c->sign_on || !c->fund_on || !left_out(1, &t)) { w_free(1); return; }
+    size_t n0 = c->sign->n_exposures;
+    CHECK(n0 + 1 < GZ_SIGN_MAX_EXPOSURES);
+    if (n0 + 1 >= GZ_SIGN_MAX_EXPOSURES) { w_free(1); return; }
+    for (int i = 0; i < 2; i++) { memset(in[i], 0x60 + i, 36); in[i][32] = in[i][33] = in[i][34] = in[i][35] = 0; }
+    gz_sign_round_t *r = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 1];
+    CHECK(r->state == GZ_SIGN_ROUND_FREE);
+    size_t opened = h_records_of(&N[1], GZ_RECORD_SLOT_OPENED), closed = h_records_of(&N[1], GZ_RECORD_SLOT_CLOSED);
+    uint32_t skipped = c->np.skipped_slots;
+    size_t mark, sent0;
+
+    /* 1. A Complete attempt of the old seat, as the restored start's drop keeps it (its ack is out) */
+    memset(r, 0, sizeof *r);
+    r->state = GZ_SIGN_ROUND_COMPLETE; r->ever_partial = 1; r->ack_tip = 1000;
+    memset(r->id, 0xc1, 32);
+    memcpy(r->def.outer_digest, t.scope, 32);
+    memset(r->def.funding_txid, 0xe1, 32);
+    r->n_fin = 1; memcpy(r->fin[0], in[1], 36);
+    ex_forge(c, n0, GZ_SIGN_ROUND_FREE, 0xc1, 0xe1, (const uint8_t (*)[36])&in[1], 1);
+    c->sign->exposed[n0].has_scope = 1; memcpy(c->sign->exposed[n0].scope, t.scope, 32);
+    c->sign->n_exposures = n0 + 1;
+    gz_sign_drop_scope(c->sign, t.scope);
+    CHECK(c->sign->exposed[n0].state == GZ_SIGN_ROUND_COMPLETE && !gz_sign_lobby_abandoned(c->sign, t.scope) &&
+          gz_ls_partials_out(c, t.scope) == GZ_SIGN_OUT_THIS);
+    mark = N[1].n_log; sent0 = NSENT;
+    CHECK(member_join(1, &t) == 409 && said(1, mark, "closed_seat_followed") >= 1);   /* the person is told why */
+    w_run(1000, 100);
+    CHECK(slot(1, &t) == NULL && left_out(1, &t) != NULL && c->np.skipped_slots == skipped);
+    CHECK(h_records_of(&N[1], GZ_RECORD_SLOT_OPENED) == opened && h_records_of(&N[1], GZ_RECORD_SLOT_CLOSED) == closed);
+    CHECK(sent_count(1, sent0, GZ_KIND_JOIN) == 0 && sent_count(1, sent0, GZ_KIND_READY) == 0);
+    memset(&c->sign->exposed[n0], 0, sizeof c->sign->exposed[n0]);   /* set aside: its resolution is not this test's */
+    c->sign->n_exposures = n0;
+
+    /* 2. An Active attempt of the old seat: the drop makes it Abandoned (reason 12), and it is followed */
+    memset(r, 0, sizeof *r);
+    r->state = GZ_SIGN_ROUND_ACTIVE; r->ever_partial = 1;
+    memset(r->id, 0xc2, 32);
+    memcpy(r->def.outer_digest, t.scope, 32);
+    memset(r->def.funding_txid, 0xe2, 32);
+    r->n_fin = 1; memcpy(r->fin[0], in[0], 36);
+    ex_forge(c, n0, GZ_SIGN_ROUND_FREE, 0xc2, 0xe2, (const uint8_t (*)[36])in, 1);
+    j_old_attempt(1, t.scope, 0xc2, 0xe2, in[0], 0);   /* its records, as a real round's: read back at the start below */
+    c->sign->exposed[n0].has_scope = 1; memcpy(c->sign->exposed[n0].scope, t.scope, 32);
+    c->sign->n_exposures = n0 + 1;
+    gz_sign_drop_scope(c->sign, t.scope);
+    CHECK(c->sign->exposed[n0].state == GZ_SIGN_ROUND_ABANDONED && gz_sign_lobby_abandoned(c->sign, t.scope) &&
+          gz_ls_partials_out(c, t.scope) == GZ_SIGN_OUT_NONE);
+    ex_tip(1001);
+    CHECK(ex_followed(c, 0xe2));                                      /* who is followed: the old attempt (C4(d)) */
+    mark = N[1].n_log; sent0 = NSENT;
+    CHECK(member_join(1, &t) == 409 && said(1, mark, "closed_seat_followed") >= 1);
+    w_run(1000, 100);
+    CHECK(slot(1, &t) == NULL && left_out(1, &t) != NULL && c->np.skipped_slots == skipped && ex_followed(c, 0xe2));
+    CHECK(h_records_of(&N[1], GZ_RECORD_SLOT_OPENED) == opened && h_records_of(&N[1], GZ_RECORD_SLOT_CLOSED) == closed);
+    CHECK(sent_count(1, sent0, GZ_KIND_JOIN) == 0 && sent_count(1, sent0, GZ_KIND_READY) == 0);
+    /* input 0 spent by another transaction, not yet buried: still followed, still refused */
+    ex_spent(in[0], 0, 0x77, 2);
+    mark = N[1].n_log;
+    CHECK(ex_followed(c, 0xe2) && member_join(1, &t) == 409 && said(1, mark, "closed_seat_followed") >= 1);
+    CHECK(slot(1, &t) == NULL && left_out(1, &t) != NULL);
+    /* buried: the old attempt is Dead, no longer followed, and the join is taken */
+    ex_spent(in[0], 0, 0x77, 3);
+    CHECK(!gz_sign_lobby_abandoned(c->sign, t.scope) && !ex_followed(c, 0xe2));
+    for (size_t i = 0; i < c->sign->n_exposures; i++) CHECK(c->sign->exposed[i].round_id[0] != 0xc2);
+    mark = N[1].n_log;
+    CHECK(member_join(1, &t) == 200 && said(1, mark, "closed_seat_followed") == 0);
+    {
+        const gz_record_t *rc = last_rec(1, GZ_RECORD_SLOT_CLOSED);
+        gz_bytes_t b, v;
+        CHECK(rc != NULL && h_records_of(&N[1], GZ_RECORD_SLOT_CLOSED) == closed + 1);
+        if (rc) {
+            b.data = rc->bytes.data; b.len = rc->bytes.len;
+            CHECK(gz_rec_find(b, 6, &v) == 1 && v.len == 2 && gz_get_u16(v.data) == 0x0bd2);   /* the stale seat given up */
+        }
+    }
+    w_run(3000, 100);
+    s = slot(1, &t);
+    CHECK(s && left_out(1, &t) == NULL && s->key_epoch == c->np.epoch && c->np.skipped_slots + 1 == skipped);
+    CHECK(member_ready(1, &t) == 1);                                  /* the new seat takes part */
+    /* Review B of #141, R2-3: a start after the taken rejoin, the old seat's attempt in the journal (its proposal and
+     * round_started under the old seat's key, its exposure, its end Dead): the old attempt is neither held, nor given
+     * keys, nor followed or counted again; the new seat keeps its keys and its ready; the stale seat stays closed */
+    {
+        uint8_t d[32];
+        secp256k1_keypair f, kc;
+        uint32_t e1 = c->np.epoch;
+        uint64_t k1 = s ? (uint64_t)s->key_index : 0;
+        size_t closed1 = h_records_of(&N[1], GZ_RECORD_SLOT_CLOSED);
+        int sec0 = NSEC[1];
+        gz_terms_current_digest(t.current, t.cn, d);
+        CHECK(w_restart(1) == GZ_OK);
+        c = N[1].n;
+        s = slot(1, &t);
+        CHECK(c->np.epoch == e1 && s != NULL && left_out(1, &t) == NULL && c->sign_on);
+        CHECK(s && s->key_epoch == e1 && (uint64_t)s->key_index == k1);
+        CHECK(h_records_of(&N[1], GZ_RECORD_SLOT_CLOSED) == closed1);           /* nothing closed again at the start */
+        for (int i = 0; c->sign_on && i < GZ_SIGN_MAX_ROUNDS; i++)
+            CHECK(c->sign->rounds[i].state == GZ_SIGN_ROUND_FREE || c->sign->rounds[i].id[0] != 0xc2);   /* not resumed */
+        for (size_t i = 0; c->sign_on && i < c->sign->n_exposures; i++) CHECK(c->sign->exposed[i].round_id[0] != 0xc2);
+        CHECK(c->sign_on && !gz_sign_lobby_abandoned(c->sign, t.scope) && gz_ls_partials_out(c, t.scope) == GZ_SIGN_OUT_NONE);
+        CHECK(c->fund_on && !ex_followed(c, 0xe2));
+        CHECK(gz_sg_keys(c, t.scope, d, &f, &kc) == 1);                         /* the new seat's keys */
+        CHECK(secrets_at(1, sec0, e0) == 0);                                     /* none under the old epoch */
+        w_run(3000, 100);
+        CHECK(slot(1, &t) != NULL && member_ready(1, &t) == 1);
+    }
+    no_errors(1);
+    w_free(1);
+}
+
+/* #123's S9: a member that released partial signatures for attempt 1 and never acked it (the host
+ * gave it up: Unfinished, later Abandoned) follows that exposure's funding inputs. When the next
+ * attempt's funding, which spends attempt 1's input 0 (H11), is buried, attempt 1 is resolved
+ * Dead (C4(d)), and its exposure entry and watches go. Taken at a new tip only, one per tip, held
+ * or left memory; never an exposure of a Complete round (its acked factory's) or one without
+ * inputs; one spent by its own funding is settled and never taken again, so a later one is
+ * (reviews of #128, M1); one whose round is taken up again is let go; those waiting for room are
+ * counted once; after a restart the funding engine takes them afresh. */
+static void test_exposure_dead_by_spend(void)
+{
+    terms_t t;
+    w_reset();
+    w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    w_node_engine(1, 1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    for (int n = 0; n <= 1; n++) CHECK(w_start(n) == GZ_OK);
+    make_terms(&t, 3, 3, 5203);
+    gz_node_t *c = N[1].n;
+    CHECK(c->sign_on && c->fund_on);
+    if (!c->sign_on || !c->fund_on) { w_free(1); return; }
+    size_t n0 = c->sign->n_exposures, w0 = c->fund->n_watches;
+    gz_sign_round_t *r = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 1], *k = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 2];
+    uint8_t in[8][36];
+    for (int i = 0; i < 8; i++) { memset(in[i], 0x50 + i, 36); in[i][32] = (uint8_t)(i & 1); in[i][33] = in[i][34] = in[i][35] = 0; }
+    memset(r, 0, sizeof *r); memset(k, 0, sizeof *k);
+    /* attempt 1: partial signatures out, given up by the host: Unfinished, held */
+    r->state = GZ_SIGN_ROUND_UNFINISHED; r->ever_partial = 1;
+    memset(r->id, 0xd1, 32);
+    memcpy(r->def.outer_digest, t.scope, 32);
+    memset(r->def.funding_txid, 0xf1, 32); r->def.funding_vout = 0;
+    r->n_fin = 1; memcpy(r->fin[0], in[0], 36);
+    /* another lobby's acked attempt, Complete: its acked factory's, never followed here */
+    k->state = GZ_SIGN_ROUND_COMPLETE; k->ever_partial = 1; k->ack_tip = 1000;
+    memset(k->id, 0xd2, 32);
+    memset(k->def.outer_digest, 0x33, 32);
+    memset(k->def.funding_txid, 0xf2, 32); k->def.funding_vout = 0;
+    k->n_fin = 1; memcpy(k->fin[0], in[0], 36);
+    ex_forge(c, n0, GZ_SIGN_ROUND_FREE, 0xd1, 0xf1, (const uint8_t (*)[36])in, 1);
+    c->sign->exposed[n0].has_scope = 1; memcpy(c->sign->exposed[n0].scope, t.scope, 32);
+    ex_forge(c, n0 + 1, GZ_SIGN_ROUND_FREE, 0xd2, 0xf2, (const uint8_t (*)[36])in, 1);
+    ex_factory(c, 0xf2, 1);                                                                      /* its acked factory */
+    ex_forge(c, n0 + 2, GZ_SIGN_ROUND_ABANDONED, 0xd3, 0xf3, (const uint8_t (*)[36])&in[1], 1);   /* left memory, no lobby known */
+    ex_forge(c, n0 + 3, GZ_SIGN_ROUND_ABANDONED, 0xd6, 0xf6, NULL, 0);                            /* no inputs kept */
+    c->sign->n_exposures = n0 + 4;
+    /* not before a new tip: another chain event takes nothing */
+    {
+        gz_event_t ev;
+        memset(&ev, 0, sizeof ev);
+        ev.kind = GZ_EVENT_CHAIN;
+        ev.u.chain.kind = GZ_CHAIN_TIP_SYNCED;
+        ev.u.chain.height = 1000;
+        CHECK(w_event(1, &ev) == GZ_OK);
+        CHECK(!ex_followed(c, 0xf1) && c->fund->n_watches == w0);
+    }
+    ex_tip(1001);                                                      /* one per tip: attempt 1's */
+    CHECK(ex_followed(c, 0xf1) && !ex_followed(c, 0xf3) && c->fund->n_watches == w0 + 1);
+    CHECK(c->fund->exposed[0].depth == gz_exit_signet().B);
+    ex_tip(1002);                                                      /* then the one that left memory */
+    CHECK(ex_followed(c, 0xf3) && c->fund->n_watches == w0 + 2);
+    ex_tip(1003);                                                      /* never the Complete round's, nor one without inputs */
+    CHECK(!ex_followed(c, 0xf2) && !ex_followed(c, 0xf6) && c->fd_exposed_waiting == 0);
+    /* attempt 2's funding spends input 0: shallow first, then buried */
+    ex_spent(in[0], 0, 0x77, 2);
+    CHECK(r->state == GZ_SIGN_ROUND_UNFINISHED);
+    ex_spent(in[0], 0, 0x77, 3);
+    CHECK(r->state == GZ_SIGN_ROUND_DEAD);                             /* C4(d) */
+    for (size_t i = 0; i < c->sign->n_exposures; i++) CHECK(c->sign->exposed[i].round_id[0] != 0xd1);   /* its C7 record left */
+    CHECK(!ex_followed(c, 0xf1) && c->fund->n_watches == w0 + 1);
+    /* the one that left memory: spent by its own funding, buried: not Dead, settled */
+    ex_spent(in[1], 1, 0xf3, 3);
+    CHECK(!ex_followed(c, 0xf3) && c->fund->n_watches == w0);
+    int still = 0;
+    for (size_t i = 0; i < c->sign->n_exposures; i++)
+        still |= c->sign->exposed[i].round_id[0] == 0xd3 && c->sign->exposed[i].state == GZ_SIGN_ROUND_ABANDONED;
+    CHECK(still);
+    /* M1: two more tips; the settled one is not taken again, and a later one is */
+    size_t m = c->sign->n_exposures;
+    ex_forge(c, m, GZ_SIGN_ROUND_ABANDONED, 0xd4, 0xf4, (const uint8_t (*)[36])&in[2], 1);
+    c->sign->n_exposures = m + 1;
+    ex_tip(1004);
+    CHECK(!ex_followed(c, 0xf3) && ex_followed(c, 0xf4));
+    ex_tip(1005);
+    CHECK(!ex_followed(c, 0xf3) && ex_followed(c, 0xf4) && c->fund->n_watches == w0 + 1);
+    /* a held round followed, then taken up again (Active): let go at the next tip */
+    gz_sign_round_t *g = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 3];
+    memset(g, 0, sizeof *g);
+    g->state = GZ_SIGN_ROUND_UNFINISHED; g->ever_partial = 1;
+    memset(g->id, 0xd7, 32);
+    memset(g->def.outer_digest, 0x44, 32);
+    memset(g->def.funding_txid, 0xf7, 32);
+    g->n_fin = 1; memcpy(g->fin[0], in[3], 36);
+    m = c->sign->n_exposures;
+    ex_forge(c, m, GZ_SIGN_ROUND_FREE, 0xd7, 0xf7, (const uint8_t (*)[36])&in[3], 1);
+    c->sign->n_exposures = m + 1;
+    ex_tip(1006);
+    CHECK(ex_followed(c, 0xf7));
+    g->state = GZ_SIGN_ROUND_ACTIVE;
+    ex_tip(1007);
+    CHECK(!ex_followed(c, 0xf7) && ex_followed(c, 0xf4) && c->fund->n_watches == w0 + 1);
+    memset(g, 0, sizeof *g);
+    c->sign->n_exposures = m;
+    /* more open exposures than room: those waiting are counted once each, and the count does not grow */
+    m = c->sign->n_exposures;
+    for (size_t i = 0; i < GZ_FUND_MAX_EXPOSED + 2; i++) {
+        uint8_t op[1][36];
+        memset(op[0], (uint8_t)(0x90 + i), 36); op[0][32] = op[0][33] = op[0][34] = op[0][35] = 0;
+        ex_forge(c, m + i, GZ_SIGN_ROUND_ABANDONED, (uint8_t)(0xa0 + i), (uint8_t)(0xb0 + i), (const uint8_t (*)[36])op, 1);
+    }
+    c->sign->n_exposures = m + GZ_FUND_MAX_EXPOSED + 2;
+    for (uint32_t h = 1008; h < 1008 + GZ_FUND_MAX_EXPOSED + 2; h++) ex_tip(h);
+    size_t open = 0, followed = 0;
+    for (size_t i = 0; i < GZ_FUND_MAX_EXPOSED; i++) followed += c->fund->exposed[i].used;
+    for (size_t i = 0; i < GZ_FUND_MAX_EXPOSED + 2; i++) open += !ex_followed(c, (uint8_t)(0xb0 + i));
+    uint64_t full0 = c->fund->exposed_full;
+    CHECK(followed == GZ_FUND_MAX_EXPOSED && gz_fund_exposed_room(c->fund) == 0 && c->fd_exposed_waiting == open && open == 3);
+    ex_tip(1100);
+    CHECK(c->fd_exposed_waiting == open && c->fund->exposed_full == full0);   /* counted once; not asked while full */
+    memset(r, 0, sizeof *r); memset(k, 0, sizeof *k);
+    w_free(1);
+}
+
+/* After a restart (review A of #128): the funding engine follows nothing (memory only), and takes
+ * the exposures the signing engine restored from its journal afresh, at the first tip. (The forged
+ * entry stands for one restored from its record; the records themselves are the signing tests'.) */
+static void test_exposure_after_restart(void)
+{
+    w_reset();
+    w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    w_node_engine(1, 1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    for (int n = 0; n <= 1; n++) CHECK(w_start(n) == GZ_OK);
+    CHECK(w_restart(1) == GZ_OK);
+    gz_node_t *c = N[1].n;
+    CHECK(c->sign_on && c->fund_on);
+    if (!c->sign_on || !c->fund_on) { w_free(1); return; }
+    CHECK(gz_fund_exposed_room(c->fund) == GZ_FUND_MAX_EXPOSED);
+    uint8_t in[1][36];
+    memset(in[0], 0x58, 36); in[0][32] = in[0][33] = in[0][34] = in[0][35] = 0;
+    size_t m = c->sign->n_exposures;
+    ex_forge(c, m, GZ_SIGN_ROUND_ABANDONED, 0xd8, 0xf8, (const uint8_t (*)[36])in, 1);
+    c->sign->n_exposures = m + 1;
+    ex_tip(1200);
+    CHECK(ex_followed(c, 0xf8));
+    memset(&c->sign->exposed[m], 0, sizeof c->sign->exposed[0]);
+    memset(&c->sign->exposures[m], 0, sizeof c->sign->exposures[0]);
+    c->sign->n_exposures = m;
+    w_free(1);
+}
+
+/* Follow-up to #128: the scan for the next exposure to follow starts after the one given last, so
+ * an exposure early in the table that comes back at every tip (a settled one forgotten past the
+ * ring) cannot starve the later ones; and one exposure is let go per tip. */
+static void test_exposure_rotation_letgo(void)
+{
+    w_reset();
+    w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    w_node_engine(1, 1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    for (int n = 0; n <= 1; n++) CHECK(w_start(n) == GZ_OK);
+    gz_node_t *c = N[1].n;
+    CHECK(c->sign_on && c->fund_on);
+    if (!c->sign_on || !c->fund_on) { w_free(1); return; }
+    size_t n0 = c->sign->n_exposures;
+    uint8_t in[4][36];
+    for (int i = 0; i < 4; i++) { memset(in[i], 0x60 + i, 36); in[i][32] = in[i][33] = in[i][34] = in[i][35] = 0; }
+    gz_sign_round_t *g0 = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 1], *g1 = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 2];
+    memset(g0, 0, sizeof *g0); memset(g1, 0, sizeof *g1);
+    g0->state = GZ_SIGN_ROUND_COMPLETE; g0->ack_tip = 2000; g0->ever_partial = 1; memset(g0->id, 0xe0, 32); memset(g0->def.outer_digest, 0x44, 32);
+    g1->state = GZ_SIGN_ROUND_UNFINISHED; g1->ever_partial = 1; memset(g1->id, 0xe1, 32); memset(g1->def.outer_digest, 0x44, 32);
+    ex_forge(c, n0, GZ_SIGN_ROUND_FREE, 0xe0, 0xc0, (const uint8_t (*)[36])&in[0], 1);   /* held, acked: not open */
+    ex_factory(c, 0xc0, 1);                                                                /* (its acked factory follows it) */
+    ex_forge(c, n0 + 1, GZ_SIGN_ROUND_FREE, 0xe1, 0xc1, (const uint8_t (*)[36])&in[1], 1);
+    c->sign->n_exposures = n0 + 2;
+    ex_tip(2001);
+    CHECK(ex_followed(c, 0xc1) && !ex_followed(c, 0xc0));
+    ex_factory(c, 0xc0, 0);
+    g0->state = GZ_SIGN_ROUND_UNFINISHED;                                                  /* now open, earlier in the table */
+    ex_forge(c, n0 + 2, GZ_SIGN_ROUND_ABANDONED, 0xe2, 0xc2, (const uint8_t (*)[36])&in[2], 1);   /* and one later */
+    c->sign->n_exposures = n0 + 3;
+    ex_tip(2002);
+    CHECK(ex_followed(c, 0xc2) && !ex_followed(c, 0xc0));                                  /* after the last given */
+    ex_tip(2003);
+    CHECK(ex_followed(c, 0xc0));                                                           /* then round again */
+    /* two rounds that leave the states followed at once: one let go per tip */
+    g0->state = GZ_SIGN_ROUND_COMPLETE; g0->ack_tip = 2000;   /* (acked: no deadline before 2036) */
+    g1->state = GZ_SIGN_ROUND_COMPLETE; g1->ack_tip = 2000;
+    ex_factory(c, 0xc0, 1); ex_factory(c, 0xc1, 1);           /* their acked factories follow them */
+    ex_tip(2004);
+    CHECK(ex_followed(c, 0xc0) + ex_followed(c, 0xc1) == 1 && ex_followed(c, 0xc2));
+    ex_tip(2005);
+    CHECK(!ex_followed(c, 0xc0) && !ex_followed(c, 0xc1) && ex_followed(c, 0xc2));
+    ex_factory(c, 0xc0, 0); ex_factory(c, 0xc1, 0);
+    memset(g0, 0, sizeof *g0); memset(g1, 0, sizeof *g1);
+    memset(&c->sign->exposed[n0], 0, 3 * sizeof c->sign->exposed[0]);
+    memset(&c->sign->exposures[n0], 0, 3 * sizeof c->sign->exposures[0]);
+    c->sign->n_exposures = n0;
+    w_free(1);
+}
+
+/* A round_abort for round `id` under `scope` (reason 4: the attempt ended), signed with `kp` (NULL: no
+ * signature), as received by node n's signing engine on the link (local, remote); its actions in *l. */
+/* A round message's signature by `kp` over digest `d`: the one place these tests sign one. 1 on success. */
+static int rmsg_sign(const secp256k1_keypair *kp, const uint8_t d[32], uint8_t sig[64])
+{
+    return secp256k1_schnorrsig_sign32(TCTX, sig, d, kp, NULL) == 1;
+}
+
+static gz_status_t ha_deliver(int n, const uint8_t id[32], const uint8_t scope[32], const secp256k1_keypair *kp,
+                              const uint8_t local[33], const uint8_t remote[33], gz_action_list_t *l)
+{
+    static uint8_t rec[256];
+    uint8_t d[32], sig[64], why[2] = {0, 4};
+    gz_rmsg_wr_t w;
+    gz_event_t ev;
+    gz_rmsg_wr_init(&w, rec, sizeof rec);
+    gz_rmsg_put(&w, 2, id, 32);
+    gz_rmsg_put(&w, 4, why, 2);
+    if (kp) {
+        gz_rmsg_hash(GZ_SIGN_MSG_ABORT, scope, w.p, w.n, d);
+        if (!rmsg_sign(kp, d, sig)) return GZ_ERR_BUG;
+        gz_rmsg_put(&w, GZ_RMSG_SIG_TYPE, sig, 64);
+    }
+    if (!gz_rmsg_wr_ok(&w)) return GZ_ERR_BUG;
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_MESSAGE_RECEIVED;
+    memcpy(ev.u.message.link.local.key, local, 33);
+    memcpy(ev.u.message.link.remote.key, remote, 33);
+    ev.u.message.kind = GZ_SIGN_MSG_ABORT;
+    memcpy(ev.u.message.scope, scope, 32);
+    ev.u.message.records.data = rec;
+    ev.u.message.records.len = w.n;
+    gz_action_list_init(l, N[n].slots, GZ_NODE_LIST_ACTIONS, N[n].bytes, GZ_NODE_LIST_BYTES);
+    return gz_sign_handle(N[n].n->sign, &ev, l);
+}
+
+/* The round_abort messages among the actions. */
+static size_t ha_aborts(const gz_action_list_t *l)
+{
+    size_t k = 0;
+    for (size_t i = 0; i < l->count; i++) k += l->slots[i].kind == GZ_ACTION_SEND && l->slots[i].u.send.kind == GZ_SIGN_MSG_ABORT;
+    return k;
+}
+
+/* A held member round of node c's engine in slot `slot`: round id bytes `id`, participant 0's key `hpub`,
+ * the member's `mpub`, in `state`, its one tier in `tier_state`, partial signatures out, why `why`. */
+static gz_sign_round_t *ha_round(gz_node_t *c, int slot, uint8_t id, const uint8_t hpub[33], const uint8_t mpub[33],
+                                 const uint8_t scope[32], uint8_t state, uint8_t tier_state, uint8_t why)
+{
+    gz_sign_round_t *r = &c->sign->rounds[slot];
+    memset(r, 0, sizeof *r);
+    r->state = state; r->ever_partial = 1; r->why = why;
+    r->def.n_tiers = 1; r->tier = 0; r->tier_state[0] = tier_state;
+    r->def.n_participants = 2; r->me = 1;
+    memcpy(r->def.participants[0].contribution_key, hpub, 33);
+    memcpy(r->def.participants[1].contribution_key, mpub, 33);
+    memset(r->id, id, 32);
+    memcpy(r->def.outer_digest, scope, 32);
+    memset(r->def.funding_txid, (uint8_t)(id + 0x20), 32);
+    return r;
+}
+
+/* #123's S9 on regtest: the host cancels attempt 1 at its last partial signatures and sends each
+ * member its signed round_abort. A member holding the round Signed (its partial signatures for the
+ * last tier out, the result not come) makes it Unfinished then (signing-round.md section 7;
+ * messages.md 7.9), with no abort sent back and one Retry to its lobby, so that the funding engine
+ * follows its funding inputs from the next tip, and the burial of attempt 2's funding, which spends
+ * attempt 1's input 0, makes attempt 1 Dead (C4(d)). Before, the abort changed nothing in Signed:
+ * the round stayed Active until the step timeout, past the burial, and no exposure of an Active
+ * round is followed, so attempt 1 never became Dead. An abort without the host's signature, with
+ * another key's, or on another link changes nothing; nor does one to a round already Unfinished
+ * (its reason stays). One to a member that holds the last tier's result, round_complete not come,
+ * is the same as in Signed (review A of #133, L4). */
+static void test_exposure_host_abort_signed(void)
+{
+    w_reset();
+    w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    w_node_engine(1, 1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    for (int n = 0; n <= 1; n++) CHECK(w_start(n) == GZ_OK);
+    gz_node_t *c = N[1].n;
+    CHECK(c->sign_on && c->fund_on);
+    if (!c->sign_on || !c->fund_on) { w_free(1); return; }
+    /* the host's contribution key (participant 0), which signs its round_abort; another key */
+    secp256k1_keypair kp, kx;
+    secp256k1_xonly_pubkey xk;
+    uint8_t hsec[32], xsec[32], hpub[33], mpub[33], opub[33], scope[32], in[1][36];
+    memset(hsec, 0x4b, 32);
+    memset(xsec, 0x4c, 32);
+    CHECK(secp256k1_keypair_create(TCTX, &kp, hsec) == 1 && secp256k1_keypair_xonly_pub(TCTX, &xk, NULL, &kp) == 1);
+    CHECK(secp256k1_keypair_create(TCTX, &kx, xsec) == 1);
+    hpub[0] = 2;
+    CHECK(secp256k1_xonly_pubkey_serialize(TCTX, hpub + 1, &xk) == 1);
+    memset(mpub, 0x5c, 33); mpub[0] = 3;
+    memset(opub, 0x5d, 33); opub[0] = 2;
+    memset(scope, 0x3d, 32);
+    memset(in[0], 0x5e, 36); in[0][32] = in[0][33] = in[0][34] = in[0][35] = 0;
+    size_t n0 = c->sign->n_exposures;
+    gz_action_list_t l;
+    uint64_t lost = c->sg_lost;   /* the lobby's outcomes: no lobby holds this scope, so each is counted here */
+    /* attempt 1, held: Signed in its last tier, the exposure saved with its funding's input 0 */
+    gz_sign_round_t *r = ha_round(c, GZ_SIGN_MAX_ROUNDS - 1, 0xd9, hpub, mpub, scope, GZ_SIGN_ROUND_ACTIVE, GZ_SIGN_TIER_SIGNED, 0);
+    r->n_fin = 1; memcpy(r->fin[0], in[0], 36);
+    ex_forge(c, n0, GZ_SIGN_ROUND_FREE, 0xd9, 0xf9, (const uint8_t (*)[36])in, 1);
+    c->sign->exposed[n0].has_scope = 1; memcpy(c->sign->exposed[n0].scope, scope, 32);
+    c->sign->n_exposures = n0 + 1;
+    ex_tip(1300);
+    CHECK(!ex_followed(c, 0xf9));                                      /* Active: its result may still come */
+    /* not the host's: no signature, another key's signature, or the host's on another link */
+    CHECK(ha_deliver(1, r->id, scope, NULL, mpub, hpub, &l) == GZ_OK);
+    CHECK(r->state == GZ_SIGN_ROUND_ACTIVE && r->why == 0 && ha_aborts(&l) == 0 && c->sg_lost == lost);
+    CHECK(ha_deliver(1, r->id, scope, &kx, mpub, hpub, &l) == GZ_OK);
+    CHECK(r->state == GZ_SIGN_ROUND_ACTIVE && r->why == 0 && ha_aborts(&l) == 0 && c->sg_lost == lost);
+    CHECK(ha_deliver(1, r->id, scope, &kp, mpub, opub, &l) == GZ_OK);
+    CHECK(r->state == GZ_SIGN_ROUND_ACTIVE && r->why == 0 && ha_aborts(&l) == 0 && c->sg_lost == lost);
+    /* the host's signed round_abort on the round's own link: Unfinished, nothing sent back, one Retry */
+    CHECK(ha_deliver(1, r->id, scope, &kp, mpub, hpub, &l) == GZ_OK);
+    CHECK(r->state == GZ_SIGN_ROUND_UNFINISHED && r->why == GZ_SIGN_WHY_HOST_ABORT);   /* never Aborted */
+    CHECK(ha_aborts(&l) == 0 && c->sg_lost == lost + 1);
+    /* again: nothing more */
+    CHECK(ha_deliver(1, r->id, scope, &kp, mpub, hpub, &l) == GZ_OK);
+    CHECK(r->state == GZ_SIGN_ROUND_UNFINISHED && r->why == GZ_SIGN_WHY_HOST_ABORT && ha_aborts(&l) == 0 && c->sg_lost == lost + 1);
+    /* a round already Unfinished (the step timeout): its reason stays, nothing sent, no Retry */
+    gz_sign_round_t *u = ha_round(c, GZ_SIGN_MAX_ROUNDS - 2, 0xda, hpub, mpub, scope, GZ_SIGN_ROUND_UNFINISHED, GZ_SIGN_TIER_SIGNED,
+                                  GZ_SIGN_WHY_DEADLINE);
+    CHECK(ha_deliver(1, u->id, scope, &kp, mpub, hpub, &l) == GZ_OK);
+    CHECK(u->state == GZ_SIGN_ROUND_UNFINISHED && u->why == GZ_SIGN_WHY_DEADLINE && ha_aborts(&l) == 0 && c->sg_lost == lost + 1);
+    /* the last tier's result held, round_complete not come: as in Signed */
+    gz_sign_round_t *h = ha_round(c, GZ_SIGN_MAX_ROUNDS - 3, 0xdb, hpub, mpub, scope, GZ_SIGN_ROUND_ACTIVE, GZ_SIGN_TIER_DONE, 0);
+    CHECK(ha_deliver(1, h->id, scope, &kp, mpub, hpub, &l) == GZ_OK);
+    CHECK(h->state == GZ_SIGN_ROUND_UNFINISHED && h->why == GZ_SIGN_WHY_HOST_ABORT && ha_aborts(&l) == 0 && c->sg_lost == lost + 2);
+    memset(u, 0, sizeof *u);
+    memset(h, 0, sizeof *h);
+    ex_tip(1301);                                                      /* followed from the next tip */
+    CHECK(ex_followed(c, 0xf9));
+    /* attempt 2's funding spends input 0: buried, attempt 1 is reported Dead */
+    ex_spent(in[0], 0, 0x79, 3);
+    CHECK(r->state == GZ_SIGN_ROUND_DEAD);                             /* C4(d) */
+    for (size_t i = 0; i < c->sign->n_exposures; i++) CHECK(c->sign->exposed[i].round_id[0] != 0xd9);   /* its C7 record left */
+    CHECK(!ex_followed(c, 0xf9));
+    memset(r, 0, sizeof *r);
+    c->sign->n_exposures = n0;
+    w_free(1);
+}
+
+/* A host's signed round message under `scope` (records: the round id, then `why` if given), as the
+ * member's node takes it on its lobby's link `l`. */
+static void rv_host_msg(const lt_key_t *hk, const gz_link_t *l, uint16_t kind, const uint8_t scope[32], const uint8_t id[32],
+                        const uint8_t *why)
+{
+    uint8_t rec[256], d[32], sig[64];
+    gz_rmsg_wr_t w;
+    gz_event_t ev;
+    gz_rmsg_wr_init(&w, rec, sizeof rec);
+    gz_rmsg_put(&w, 2, id, 32);
+    if (why) gz_rmsg_put(&w, 4, why, 2);
+    gz_rmsg_hash((uint8_t)kind, scope, w.p, w.n, d);
+    CHECK(rmsg_sign(&hk->kp, d, sig));
+    gz_rmsg_put(&w, GZ_RMSG_SIG_TYPE, sig, 64);
+    CHECK(gz_rmsg_wr_ok(&w));
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_MESSAGE_RECEIVED;
+    ev.u.message.link = *l;
+    ev.u.message.kind = kind;
+    memcpy(ev.u.message.scope, scope, 32);
+    ev.u.message.records.data = rec;
+    ev.u.message.records.len = w.n;
+    CHECK(w_event(1, &ev) == GZ_OK);
+}
+
+/* The stored batch of node n holding a record of `type` whose bytes start with field 2 = `id`; -1 if none. */
+static long rv_batch_of(int n, uint32_t type, const uint8_t id[32])
+{
+    for (size_t b = 0; b < N[n].n_batches; b++)
+        for (size_t k = 0; k < N[n].batches[b].n; k++) {
+            const gz_record_t *r = &N[n].batches[b].recs[k];
+            if (r->type == type && r->bytes.len >= 34 && r->bytes.data[0] == 2 && r->bytes.data[1] == 32 &&
+                !memcmp(r->bytes.data + 2, id, 32))
+                return (long)b;
+        }
+    return -1;
+}
+
+static int rv_batch_has(int n, long b, uint32_t type)
+{
+    for (size_t k = 0; b >= 0 && k < N[n].batches[b].n; k++)
+        if (N[n].batches[b].recs[k].type == type) return 1;
+    return 0;
+}
+
+/* The member's acked factory of this funding txid in its funding engine, or NULL. */
+static const gz_fund_factory_t *rv_factory(const gz_node_t *c, const uint8_t txid[32])
+{
+    for (size_t i = 0; i < GZ_FUND_MAX_FACTORIES; i++)
+        if (c->fund->fac[i].used && !memcmp(c->fund->fac[i].funding.txid, txid, 32)) return &c->fund->fac[i];
+    return NULL;
+}
+
+/* The id of a round's funding_unwatched item: "att_fu_" and its identifier's first 8 bytes in hex (fundslot.c;
+ * re-reviews of #137, round 4: one item per round, never made from the lobby's fingerprint). */
+static void fu_id(char aid[24], const uint8_t rid[32])
+{
+    static const char HX[] = "0123456789abcdef";
+    memcpy(aid, "att_fu_", 7);
+    for (int k = 0; k < 8; k++) { aid[7 + 2 * k] = HX[rid[k] >> 4]; aid[8 + 2 * k] = HX[rid[k] & 15]; }
+    aid[23] = 0;
+}
+
+/* The person's attention item for an acked factory not followed (funding_unwatched, fundslot.c) of a round of this
+ * lobby, held or with an exposure entry, as node n last showed it (one still up first), or NULL. att_clear forgets
+ * what was shown, so that a later NULL means "not raised since" (the next one must still come with a higher
+ * version). The item is the program's /status entry (code funding_unwatched; its lobby while the slot is open). */
+static wview_t *unwatched_view(int n, const uint8_t scope[32])
+{
+    const gz_node_t *c = N[n].n;
+    wview_t *w, *any = NULL;
+    char aid[24];
+    for (size_t i = 0; c->sign && i < GZ_SIGN_MAX_ROUNDS; i++) {
+        const gz_sign_round_t *r = &c->sign->rounds[i];
+        if (r->state == GZ_SIGN_ROUND_FREE || memcmp(r->def.outer_digest, scope, 32) != 0) continue;
+        fu_id(aid, r->id);
+        if ((w = view_of(n, GZ_VIEW_ATTENTION, aid)) != NULL) {
+            if (!w->gone) return w;
+            any = w;
+        }
+    }
+    for (size_t i = 0; c->sign && i < c->sign->n_exposures; i++) {
+        const gz_sign_exposed_t *x = &c->sign->exposed[i];
+        if (x->has_scope && memcmp(x->scope, scope, 32) != 0) continue;
+        fu_id(aid, x->round_id);
+        if ((w = view_of(n, GZ_VIEW_ATTENTION, aid)) != NULL) {
+            if (!w->gone) return w;
+            any = w;
+        }
+    }
+    return any;
+}
+
+static void att_clear(int n, const uint8_t scope[32])
+{
+    wview_t *w;
+    while ((w = unwatched_view(n, scope)) != NULL) { w->stale = 1; w->old = w->version; }
+}
+
+/* Is this funding txid followed by the funding engine as an exposure? */
+static int rv_exposed(const gz_node_t *c, const uint8_t txid[32])
+{
+    for (size_t i = 0; i < GZ_FUND_MAX_EXPOSED; i++)
+        if (c->fund->exposed[i].used && !memcmp(c->fund->exposed[i].funding.txid, txid, 32)) return 1;
+    return 0;
+}
+
+/* Re-reviews of #137, round 5, ruling 48: once a lobby is dropped under the watch budget, none of its Abandoned attempts
+ * is followed again through the exposure path, and the places they held are freed for lobbies still followed: lobby D's
+ * attempts fill every exposure place, a third lobby's attempt waits for room; D dropped, D's are let go, one a tip, never
+ * followed again, and the third lobby's is followed. Before, the drop changed nothing here. */
+static void test_exposure_dropped_lobby(void)
+{
+    w_reset();
+    w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    w_node_engine(1, 1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    for (int n = 0; n <= 1; n++) CHECK(w_start(n) == GZ_OK);
+    gz_node_t *c = N[1].n;
+    CHECK(c->sign_on && c->fund_on);
+    if (!c->sign_on || !c->fund_on) { w_free(1); return; }
+    size_t n0 = c->sign->n_exposures, nd0 = c->fund->n_drops, still = 0;
+    uint8_t dsc[32], esc[32], in[GZ_FUND_MAX_EXPOSED + 1][36];
+    uint32_t h = 3000;
+    memset(dsc, 0x5b, 32);
+    memset(esc, 0x5c, 32);
+    for (size_t i = 0; i <= GZ_FUND_MAX_EXPOSED; i++) {
+        memset(in[i], (int)(0x70 + i), 36); in[i][32] = in[i][33] = in[i][34] = in[i][35] = 0;
+        ex_forge(c, n0 + i, GZ_SIGN_ROUND_ABANDONED, (uint8_t)(0x80 + i), (uint8_t)(0x90 + i), (const uint8_t (*)[36])&in[i], 1);
+        c->sign->exposed[n0 + i].has_scope = 1;
+        memcpy(c->sign->exposed[n0 + i].scope, i < GZ_FUND_MAX_EXPOSED ? dsc : esc, 32);
+    }
+    c->sign->n_exposures = n0 + GZ_FUND_MAX_EXPOSED + 1;
+    for (int k = 0; k < 20; k++) ex_tip(h++);
+    for (size_t i = 0; i < GZ_FUND_MAX_EXPOSED; i++) CHECK(ex_followed(c, (uint8_t)(0x90 + i)));
+    CHECK(!ex_followed(c, (uint8_t)(0x90 + GZ_FUND_MAX_EXPOSED)) && c->fd_exposed_waiting == 1);   /* the third lobby's waits */
+    /* lobby D dropped: the funding engine remembers it (its drops), and the signing engine archives its Abandoned
+     * attempts in the drop's step (gz_sign_archive_scope, as fd_make_room has it done; #141, round 3) */
+    memcpy(c->fund->drops[c->fund->n_drops].scope, dsc, 32);
+    c->fund->drops[c->fund->n_drops].seq = ++c->fund->drop_seq;
+    c->fund->n_drops++;
+    {
+        gz_action_list_t al;
+        gz_action_list_init(&al, N[1].slots, GZ_NODE_LIST_ACTIONS, N[1].bytes, GZ_NODE_LIST_BYTES);
+        CHECK(gz_sign_archive_scope(c->sign, dsc, &al) == GZ_OK && al.count == 1 && al.slots[0].kind == GZ_ACTION_SAVE);
+        for (size_t i = 0; i < GZ_FUND_MAX_EXPOSED; i++) CHECK(c->sign->exposed[n0 + i].archived);
+        CHECK(!c->sign->exposed[n0 + GZ_FUND_MAX_EXPOSED].archived);   /* another lobby's: not */
+    }
+    for (int k = 0; k < 20; k++) ex_tip(h++);
+    for (size_t i = 0; i < GZ_FUND_MAX_EXPOSED; i++) still += (size_t)ex_followed(c, (uint8_t)(0x90 + i));
+    CHECK(still == 0 && ex_followed(c, (uint8_t)(0x90 + GZ_FUND_MAX_EXPOSED)) && c->fd_exposed_waiting == 0);
+    CHECK(gz_fund_exposed_room(c->fund) == GZ_FUND_MAX_EXPOSED - 1);                           /* the places freed */
+    {   /* round 6, ruling 49: the drops cache full of lobbies nothing is left of, one more lobby dropped: lobby D, whose
+         * attempts the signing engine still holds, stays (the oldest one not needed is let go), and is still not followed */
+        uint8_t other[32], s5f[32];
+        size_t got = 0, freej = GZ_FUND_MAX_FACTORIES;
+        gz_action_list_t al;
+        memset(other, 0x5e, 32);
+        memset(s5f, 0x5f, 32);
+        CHECK(gz_fd_drop_needed(c, dsc) == 1 && gz_fd_drop_needed(c, esc) == 1 && gz_fd_drop_needed(c, other) == 0);
+        {   /* a lobby of which the signing engine holds a round, and no exposure entry, is needed too (RULE-NODE:DROP_NEEDED_HELD) */
+            uint8_t hsc[32];
+            unsigned char keep[sizeof c->sign->rounds[0]];
+            size_t r = GZ_SIGN_MAX_ROUNDS;
+            memset(hsc, 0x5d, 32);
+            for (size_t i = 0; i < GZ_SIGN_MAX_ROUNDS && r == GZ_SIGN_MAX_ROUNDS; i++)
+                if (c->sign->rounds[i].state == GZ_SIGN_ROUND_FREE) r = i;
+            CHECK(r < GZ_SIGN_MAX_ROUNDS && gz_fd_drop_needed(c, hsc) == 0);
+            if (r < GZ_SIGN_MAX_ROUNDS) {
+                memcpy(keep, &c->sign->rounds[r], sizeof keep);
+                memcpy(c->sign->rounds[r].def.outer_digest, hsc, 32);
+                c->sign->rounds[r].state = GZ_SIGN_ROUND_ABANDONED;
+                CHECK(gz_fd_drop_needed(c, hsc) == 1);
+                memcpy(&c->sign->rounds[r], keep, sizeof keep);
+                CHECK(gz_fd_drop_needed(c, hsc) == 0);
+            }
+        }
+        for (size_t k = c->fund->n_drops; k < GZ_FUND_MAX_DROPS; k++) {
+            memset(c->fund->drops[k].scope, (int)(0x20 + k), 32);
+            c->fund->drops[k].seq = ++c->fund->drop_seq;
+        }
+        c->fund->n_drops = GZ_FUND_MAX_DROPS;
+        for (size_t j = 0; j < GZ_FUND_MAX_FACTORIES && freej == GZ_FUND_MAX_FACTORIES; j++)
+            if (!c->fund->fac[j].used) freej = j;
+        CHECK(freej < GZ_FUND_MAX_FACTORIES);
+        if (freej < GZ_FUND_MAX_FACTORIES) {
+            gz_fund_factory_t *x = &c->fund->fac[freej];
+            memset(x, 0, sizeof *x);
+            x->used = 1; x->state = GZ_FUND_ST_ABANDONED; x->seq = 999;
+            memcpy(x->scope, s5f, 32); memset(x->funding.txid, 0x5f, 32);
+            gz_action_list_init(&al, N[1].slots, GZ_NODE_LIST_ACTIONS, N[1].bytes, GZ_NODE_LIST_BYTES);
+            CHECK(gz_fund_member_drop_lobby(c->fund, s5f, &al, &got) == GZ_OK && got == 1);
+        }
+        CHECK(gz_fund_scope_dropped(c->fund, dsc) && gz_fund_scope_dropped(c->fund, s5f) && c->fund->drops_lost == 0 &&
+              c->fund->n_drops == GZ_FUND_MAX_DROPS);
+        for (int k = 0; k < 4; k++) ex_tip(h++);
+        still = 0;
+        for (size_t i = 0; i < GZ_FUND_MAX_EXPOSED; i++) still += (size_t)ex_followed(c, (uint8_t)(0x90 + i));
+        CHECK(still == 0);
+    }
+    {   /* #141, round 3: the drops cache alone decides nothing. Lobby E put in it (a dropped lobby whose attempt here is
+         * not archived: a later seat's) is still followed; lobby D, out of it, is still not (its attempts archived) */
+        size_t k0 = GZ_FUND_MAX_DROPS;
+        for (size_t k = 0; k < c->fund->n_drops; k++)
+            if (!memcmp(c->fund->drops[k].scope, dsc, 32)) k0 = k;
+        CHECK(k0 < GZ_FUND_MAX_DROPS);
+        if (k0 < GZ_FUND_MAX_DROPS) memcpy(c->fund->drops[k0].scope, esc, 32);
+        for (int k = 0; k < 4; k++) ex_tip(h++);
+        still = 0;
+        for (size_t i = 0; i < GZ_FUND_MAX_EXPOSED; i++) still += (size_t)ex_followed(c, (uint8_t)(0x90 + i));
+        CHECK(still == 0 && !gz_fund_scope_dropped(c->fund, dsc) && gz_fund_scope_dropped(c->fund, esc));
+        CHECK(ex_followed(c, (uint8_t)(0x90 + GZ_FUND_MAX_EXPOSED)));
+    }
+    memset(&c->sign->exposed[n0], 0, (GZ_FUND_MAX_EXPOSED + 1) * sizeof c->sign->exposed[0]);
+    memset(&c->sign->exposures[n0], 0, (GZ_FUND_MAX_EXPOSED + 1) * sizeof c->sign->exposures[0]);
+    c->sign->n_exposures = n0;
+    c->fund->n_drops = nd0;
+    w_free(1);
+}
+
+/* Re-reviews of #137, round 5 (the list of funding_unwatched items to withdraw, past its size): with
+ * GZ_NODE_FD_ATTENTION items remembered, a new one is still raised, not remembered, and counted; none remembered is
+ * overwritten, so each is still withdrawn once its round no longer needs it (here the first, whose round is gone). */
+static void test_attention_list_full(void)
+{
+    w_reset();
+    w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    w_node_engine(1, 1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    for (int n = 0; n <= 1; n++) CHECK(w_start(n) == GZ_OK);
+    gz_node_t *c = N[1].n;
+    CHECK(c->sign_on && c->fund_on);
+    if (!c->sign_on || !c->fund_on) { w_free(1); return; }
+    gz_sign_round_t *q = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 1];
+    char aid[24];
+    for (int k = 4; k-- > 0;) ex_tip((uint32_t)(4000 - k));   /* the start's pass over */
+    CHECK(c->fd_acked_scan == 0 && c->fd_att_n == 0);
+    for (size_t k = 0; k < GZ_NODE_FD_ATTENTION; k++) {   /* rounds of items raised before, none held now */
+        memset(c->fd_att_round[k], 0x31, 32);
+        c->fd_att_round[k][0] = (uint8_t)k;
+    }
+    c->fd_att_n = GZ_NODE_FD_ATTENTION;
+    memset(q, 0, sizeof *q);
+    q->state = GZ_SIGN_ROUND_ABANDONED; q->ack_tip = 1000;   /* acked, Abandoned, no factory followed */
+    memset(q->id, 0xc5, 32); memset(q->def.outer_digest, 0x5d, 32); memset(q->def.funding_txid, 0xd5, 32);
+    fu_id(aid, q->id);
+    gz_fd_acked_arm(c);
+    ex_tip(4001);
+    CHECK(view_of(1, GZ_VIEW_ATTENTION, aid) != NULL && !view_of(1, GZ_VIEW_ATTENTION, aid)->gone);   /* raised */
+    CHECK(pv_agrees(aid, "funding_unwatched"));
+    CHECK(c->fd_att_lost == 1 && c->fd_att_n == GZ_NODE_FD_ATTENTION - 1);
+    for (size_t k = 0; k + 1 < GZ_NODE_FD_ATTENTION; k++) CHECK((size_t)c->fd_att_round[k][0] == k + 1 && c->fd_att_round[k][1] == 0x31);
+    memset(q, 0, sizeof *q);
+    c->fd_att_n = 0;
+    w_free(1);
+}
+
+/* Review of #133: a member's round given up and taken up again, the node's half (the signing tests take
+ * each trigger: a bad result, the step timeout, the host's abort). Member 1 holds attempt 1 Signed; the
+ * host's signed round_abort makes it Unfinished and its lobby hears Retry for the check it holds. The
+ * host then completes the attempt after all (the round Active again with every tier done, as a valid
+ * round_tier_result leaves it; set here) and sends round_complete: member 1 acks, and its lobby is told
+ * Funding in the same batch as the saved ack, and the funding engine takes the acked factory (C11 from
+ * the member's own ack). Its funding buried, the factory is reported Live: the round is Live, the lobby
+ * Active, and the journal says Live. Before the fix the lobby stayed Open, no factory was followed, and
+ * the burial changed nothing. Between the ack and the burial: (1) a restart: the lobby comes back
+ * Funding and the factory is followed from the journal, so the burial still gives Live (the forged
+ * round has no records before its ack, so its round_completed record is replaced in the journal by the
+ * end of this world's signing stand-in round for the check, to which the lobby's hand-off went; the
+ * signing engine's own restart is test_revived_round_funding's, and a round loaded from the journal
+ * cannot be had in this world: see the PR); (2) the node stopped
+ * between the ack's batch and the funding engine's (the factory lost; set here): after the start the
+ * held Complete round gives the factory again at a tip, with its deadline from the ack, and the burial
+ * still gives Live. A round not acked is never given so. (3) The host gives the acked attempt up after
+ * all: the lobby leaves Funding on the Retry for the check its Funding came from (review A of #137, H1).
+ * (4) The pass's limits (reviews of #137). And a Funding that does not reach its slot arms the pass.
+ * Re-reviews of #137: (5) the lobby cancelled after the revived ack (its slot gone) and the factory lost:
+ * given again with the member's B; (6) the lobby's end reaching the signing engine with nothing told, then
+ * the ack (its Funding swallowed): the pass armed all the same; (7) a Complete round of the seat's earlier keys
+ * keeps its exposure entry followed, one the funding engine refuses raises the person's attention, and an
+ * arm while the pass runs does not begin it again. Re-reviews of #137, round 5: (12) to (15) a second lobby whose
+ * factories are all Abandoned (attempt 1 acked, then given up) is not dropped while a creation of it is in progress:
+ * attempt 2 held Unfinished with partial signatures out (12), Active before any partial signature (13: its result
+ * may still come and be acked, whatever the signing engine's partial-signature fact says), an exposure entry of no known lobby with
+ * partial signatures out (14, fail closed), or a factory of it waiting past the table (15); our factory waits past the
+ * table and the person is told, as with nothing to drop; once that creation is over, the lobby is droppable again.
+ * (16) Our factory waiting past the table, the second lobby then settled: the pass after a start drops it from inside
+ * the funding engine's own step, its slot open: left (reason 1), one batch, told, and our factory given the place in
+ * the same step. (17) As (10), then a start, and another: the watch_dropped notice is raised again each time, naming
+ * the lobby and its host. (18) As (10) with our outpoint followed under another tree: the funding engine would refuse
+ * our factory, so no lobby is dropped for it, at the ack or in the pass. #141, round 3: in (10) the acked round of the
+ * dropped lobby exists before the drop, which archives it; (19) as (10), the second lobby with an Abandoned attempt
+ * that left memory too, and a third lobby (never dropped) with a closed seat's Abandoned attempt: the drop archives the
+ * second lobby's two attempts in its own batch (exposure_archived) and nothing else; the second lobby's join is then
+ * taken and the new seat readies, while the third lobby's is still refused (closed_seat_followed); an attempt of the
+ * second lobby made after the rejoin, Abandoned, is followed, and refuses a further join once its seat is closed, until
+ * it is Dead. (20) As (19), then a start: the archive is read back from the journal and the join is taken. Every item
+ * is also checked in the program's GET /status list, built from node 1's own notices. */
+static void test_revived_round_live(void)
+{
+    for (int restart = 0; restart < 21; restart++) {
+        terms_t t, t2, t3;
+        gz_tree_params_t prm;
+        gz_tree_conditions_t cond;
+        gz_link_t l;
+        lt_key_t hk;
+        gz_lobby_msg_t g;
+        uint8_t me = 0, id[32], ftx[94], ftxid[32], script[34], in0[36], why[2] = {0, 4};
+        static uint8_t prop[GZ_SIGN_MAX_PROPOSAL];
+        static gz_tree_participant_t parts[4];
+        const uint32_t ack_tip = 1000, end_height = 100000;
+        const uint64_t amount = 200000;
+        memset(&t3, 0, sizeof t3);
+        w_reset();
+        w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+        w_node_engine(1, 1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+        w_node(2, 2, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+        w_node(3, 3, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+        for (int n = 0; n <= 3; n++) CHECK(w_start(n) == GZ_OK);
+        make_terms(&t, 3, 3, 11);   /* three members fill it; the deadline within the run */
+        CHECK(host_open(&t, 0) == 200);
+        for (int n = 1; n <= 3; n++) CHECK(member_join(n, &t) == 200);
+        if (restart == 10 || restart >= 12) {   /* a second lobby, member 1 alone in it: the one the watch budget drops */
+            make_terms(&t2, 3, 3, 4000);
+            if (restart >= 19) make_terms(&t3, 3, 3, 4100);   /* (19): a third lobby's scope, never joined here */
+            CHECK(host_open(&t2, 0) == 200 && member_join(1, &t2) == 200);
+        }
+        w_run(60000, 500);   /* the ready window, the start, the hand-off to the engine */
+        gz_node_t *c = N[1].n;
+        int si = gz_route_slot_by_scope(c, t.scope);
+        slot_t *s = slot(1, &t);
+        whost(&hk);
+        CHECK(s && si >= 0 && c->sign_on && c->fund_on && s->lobby.m.have_terms && s->lobby.m.start_len > 0);
+        if (!s || si < 0 || !c->fund_on || !s->lobby.m.start_len || !gz_route_slot_link(c, si, &l) ||
+            gz_lobby_decode_env(s->lobby.m.start_msg, s->lobby.m.start_len, &g) != GZ_DEC_OK ||
+            gz_tree_params(&s->lobby.m.terms, 3, &prm) != GZ_TREE_P_OK) {
+            CHECK(0);
+            printf("  member 1: slot %d fund %d round %d host %d; its lines:\n", si, c->fund_on, member_round(1, &t), host_state(&t));
+            for (size_t i = 0; i < N[1].n_log; i++)
+                if (N[1].log[i].a.kind == GZ_ACTION_NOTIFY && (strstr(N[1].log[i].text, "sign") || strstr(N[1].log[i].text, "lobby") ||
+                                                               strstr(N[1].log[i].text, "error") || strstr(N[1].log[i].text, "seat")))
+                    printf("    %s\n", N[1].log[i].text);
+            w_free(3);
+            return;
+        }
+        CHECK(!memcmp(l.remote.key, hk.pub, 33));                    /* the host's key signs its round messages */
+        for (uint8_t j = 1; j <= 3; j++) if (!me || prm.depth[j - 1] > prm.depth[me - 1]) me = j;
+        memset(&cond, 0, sizeof cond);
+        cond.exit = gz_exit_signet();
+        cond.funding_deadline_blocks = 36;
+        CHECK(gz_tree_may_ack(end_height, prm.depth[me - 1], ack_tip, &cond));
+        /* the funding transaction: one input, the factory's output 0 */
+        memset(in0, 0x6a, 36); in0[32] = in0[33] = in0[34] = in0[35] = 0;
+        script[0] = 0x51; script[1] = 0x20; memset(script + 2, 0x7d, 32);
+        {
+            uint8_t *p = ftx;
+            static const uint8_t ver[4] = {2, 0, 0, 0}, seq[4] = {0xff, 0xff, 0xff, 0xff}, lock[4] = {0};
+            memcpy(p, ver, 4); p += 4;
+            *p++ = 1; memcpy(p, in0, 36); p += 36; *p++ = 0; memcpy(p, seq, 4); p += 4;
+            *p++ = 1; for (int k = 0; k < 8; k++) *p++ = (uint8_t)(amount >> (8 * k));
+            *p++ = 34; memcpy(p, script, 34); p += 34;
+            memcpy(p, lock, 4); p += 4;
+            CHECK((size_t)(p - ftx) == sizeof ftx);
+        }
+        gz_tx_txid(ftx, sizeof ftx, ftxid);
+        /* its saved round_propose: what the acked factory is read from (fd_proposed_tx) */
+        size_t plen;
+        {
+            gz_tree_proposal_t p;
+            gz_rmsg_propose_in_t pin;
+            gz_rmsg_wr_t w;
+            uint8_t rid[32], hr[32], sig[64];
+            memset(&p, 0, sizeof p); memset(&pin, 0, sizeof pin); memset(parts, 0, sizeof parts);
+            memset(rid, 0xe5, 32); memset(hr, 0x13, 32); memset(sig, 0x99, 64);
+            for (int k = 0; k < 4; k++) {
+                memset(parts[k].factory_key, 0x21 + k, 33); parts[k].factory_key[0] = 2;
+                memset(parts[k].contribution_key, 0x41 + k, 33); parts[k].contribution_key[0] = 2;
+                memset(parts[k].bind_by_contribution, 0x61 + k, 64);
+            }
+            p.purpose = 1; p.terms_version = 1; memset(p.terms_digest, 0x14, 32);
+            memcpy(p.funding_txid, ftxid, 32); p.funding_vout = 0; p.funding_amount = amount;
+            memcpy(p.funding_script, script, 34); p.funding_script_len = 34;
+            p.funding_tx = ftx; p.funding_tx_len = sizeof ftx;
+            p.participants = parts; p.n_participants = 4;
+            p.n_tiers = 1; p.tier_sizes[0] = 1;
+            p.end_height = end_height; p.tree_anchors = 1; p.tree_feerate = 100; p.lstock_delay = 144;
+            p.fixed_levels = 3; p.k = 1; p.layer_step = 144; p.layer_states = 4;
+            p.nonces_due_ms = 60000; p.sigs_due_ms = 59999;
+            pin.round_id = rid; pin.check_id = g.check_id; pin.host_random = hr; pin.p = &p;
+            plen = gz_rmsg_propose_encode(&pin, prop, sizeof prop);
+            CHECK(plen > 0);
+            gz_rmsg_wr_init(&w, prop + plen, sizeof prop - plen);
+            gz_rmsg_put(&w, GZ_RMSG_SIG_TYPE, sig, 64);
+            CHECK(gz_rmsg_wr_ok(&w));
+            plen += w.n;
+        }
+        /* attempt 1, held: Signed, its last partial signatures out, for the check the lobby holds */
+        gz_sign_round_t *r = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 1];
+        memset(r, 0, sizeof *r);
+        memset(id, 0xe5, 32);
+        memcpy(r->id, id, 32);
+        r->state = GZ_SIGN_ROUND_ACTIVE; r->ever_partial = 1; r->attempt = 1;
+        r->def.n_tiers = 1; r->tier = 0; r->tier_state[0] = GZ_SIGN_TIER_SIGNED;
+        r->def.n_participants = 4; r->me = me;
+        memcpy(r->def.participants[0].contribution_key, l.remote.key, 33);
+        memcpy(r->def.participants[me].contribution_key, l.local.key, 33);
+        r->def.n_items = 1; r->have_final[0] = 1;
+        memcpy(r->def.outer_digest, t.scope, 32);
+        memcpy(r->check_id, g.check_id, 32);
+        memcpy(r->def.funding_txid, ftxid, 32); r->def.funding_vout = 0; r->def.funding_amount = amount;
+        memcpy(r->def.funding_script, script, 34);
+        r->def.end_height = end_height;
+        r->n_fin = 1; memcpy(r->fin[0], in0, 36);
+        memcpy(r->proposal, prop, plen); r->proposal_len = (uint32_t)plen; r->proposal_saved = 1;
+        size_t xn0 = c->sign->n_exposures;
+        if (restart == 5) {   /* its exposure record, as its partial signatures out left it */
+            gz_sign_exposed_t *x = &c->sign->exposed[xn0];
+            memset(x, 0, sizeof *x);
+            memset(&c->sign->exposures[xn0], 0, sizeof c->sign->exposures[0]);
+            memcpy(x->round_id, id, 32);
+            x->n_fin = 1; memcpy(x->fin[0], in0, 36);
+            x->has_scope = 1; memcpy(x->scope, t.scope, 32);
+            memcpy(c->sign->exposures[xn0].funding.txid, ftxid, 32);
+            c->sign->n_exposures = xn0 + 1;
+        }
+        ex_tip(ack_tip);
+        if (restart == 6) {
+            /* review A of #137, L5: the lobby's end reaches the signing engine (gz_sign_cancel: REPORT_ONCE set,
+             * no Retry told) while the slot still holds it, and the host then completes attempt 1: the ack's
+             * Funding is swallowed, nothing is told, and the node's pass is armed all the same and follows
+             * the acked factory from the round */
+            gz_action_list_t al;
+            gz_action_list_init(&al, N[1].slots, GZ_NODE_LIST_ACTIONS, N[1].bytes, GZ_NODE_LIST_BYTES);
+            CHECK(gz_sign_cancel(c->sign, t.scope, &al) == GZ_OK && r->reported && !r->retry_told);
+            r->tier_state[0] = GZ_SIGN_TIER_DONE;                     /* a valid result */
+            c->fd_acked_scan = 0;
+            rv_host_msg(&hk, &l, GZ_SIGN_MSG_COMPLETE, t.scope, id, NULL);
+            CHECK(r->state == GZ_SIGN_ROUND_COMPLETE && r->tail_len > 0 && r->ack_tip == ack_tip);   /* acked */
+            CHECK(member_round(1, &t) != GZ_LOBBY_FUNDING && !rv_factory(c, ftxid));                 /* nothing told */
+            CHECK(c->fd_acked_scan == 1);                             /* the pass armed */
+            ex_tip(ack_tip + 1);
+            const gz_fund_factory_t *f6 = rv_factory(c, ftxid);
+            CHECK(f6 && f6->state == GZ_FUND_ST_ACKED && f6->ack_tip == ack_tip && f6->whole_tree);
+            memset(r, 0, sizeof *r);
+            no_errors(3);
+            w_free(3);
+            continue;
+        }
+        /* the host's signed round_abort: Unfinished, and the lobby hears Retry for its check */
+        rv_host_msg(&hk, &l, GZ_SIGN_MSG_ABORT, t.scope, id, why);
+        CHECK(r->state == GZ_SIGN_ROUND_UNFINISHED && r->why == GZ_SIGN_WHY_HOST_ABORT);
+        CHECK(member_round(1, &t) != GZ_LOBBY_FUNDING && s->lobby.m.start_len == 0);   /* the check is spent */
+        gz_fd_acked_arm(c);                                           /* as at a start: never a round not acked */
+        ex_tip(ack_tip);
+        CHECK(!rv_factory(c, ftxid) && c->fd_acked_scan == 0);
+        if (restart == 5) CHECK(rv_exposed(c, ftxid));               /* Unfinished: followed as an exposure */
+        if (restart >= 8) {
+            /* re-reviews of #137, round 3. (8) Medium 3: another output of the same funding transaction is
+             * followed already (a damaged journal), so the funding engine does not follow the acked factory
+             * after all: the person is told at once, in the ack's own step, not at the next start. Round 4,
+             * ruling 2: the ack is never refused for room. (9) The table full of acked factories of other lobbies
+             * (none to drop; the proposal's check keeps this from happening): the ack is made, the factory waits
+             * past the table, and the person is told (funding_unwatched). (10) The table full, the second lobby's
+             * factories all Abandoned: its oldest is dropped, in the ack's step, never silently: its status
+             * "dropped" saved in one batch with the lobby's watch_dropped, its leave's lobby_ended and the slot's
+             * slot_closed; `leave` reason 1 sent; the person told (watch_dropped); and our factory followed. An
+             * acked round of the dropped lobby Abandoned is not alerted any more (ruling 4), and the pass makes room
+             * the same way, one tip, then gives the round at the next. (11) Review B's Blocker: a factory already
+             * followed on our outpoint with another tree (an earlier attempt's ack): never a silent match; the ack's
+             * factory is refused, the round not counted followed, and the person told, the item kept up */
+            gz_fund_t *fu = c->fund;
+            static gz_fund_factory_t keep8[GZ_FUND_MAX_FACTORIES];
+            size_t m8 = N[1].n_log, ms8 = NSENT, nb8 = N[1].n_batches;
+            memcpy(keep8, fu->fac, sizeof keep8);
+            if (restart == 8 || restart == 11) {
+                gz_fund_factory_t *x8 = &fu->fac[GZ_FUND_MAX_FACTORIES - 1];
+                memset(x8, 0, sizeof *x8);
+                x8->used = 1; x8->state = GZ_FUND_ST_ACKED; memcpy(x8->scope, t.scope, 32);
+                memcpy(x8->funding.txid, ftxid, 32); x8->funding.vout = restart == 8 ? 1 : 0; x8->deadline = 900000;
+                x8->has_tree = 1; memset(x8->tree_digest, 0x77, 32); x8->ack_tip = ack_tip - 40;   /* another ack's */
+            } else
+                for (size_t k = 0; k < GZ_FUND_MAX_FACTORIES; k++) {
+                    memset(&fu->fac[k], 0, sizeof fu->fac[k]);
+                    fu->fac[k].used = 1; fu->fac[k].state = GZ_FUND_ST_ACKED; fu->fac[k].seq = 100 + k;
+                    memset(fu->fac[k].scope, 0x99, 32); memset(fu->fac[k].funding.txid, (int)(0xa0 + k), 32);
+                    fu->fac[k].deadline = 900000;
+                }
+            if (restart == 10 || restart >= 12) {   /* the second lobby's two attempts, both Abandoned: fac[6] the older */
+                fu->fac[2].state = fu->fac[6].state = GZ_FUND_ST_ABANDONED;
+                memcpy(fu->fac[2].scope, t2.scope, 32); memcpy(fu->fac[6].scope, t2.scope, 32);
+                fu->fac[2].seq = 50; fu->fac[6].seq = 40;
+                CHECK(slot(1, &t2) != NULL);
+            }
+            gz_sign_round_t *q2 = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 5];   /* (12), (13): the second lobby's attempt 2 */
+            size_t xq = c->sign->n_exposures;
+            if (restart == 12 || restart == 13) {
+                memset(q2, 0, sizeof *q2);
+                q2->state = restart == 12 ? GZ_SIGN_ROUND_UNFINISHED : GZ_SIGN_ROUND_ACTIVE;
+                q2->ever_partial = restart == 12; q2->def.purpose = 1;   /* (13): before any partial signature */
+                memset(q2->id, 0xee, 32); memcpy(q2->def.outer_digest, t2.scope, 32);
+                memset(q2->def.funding_txid, 0xfe, 32);
+            }
+            if (restart == 14) {   /* an exposure entry of no known lobby, partial signatures out */
+                uint8_t xin[1][36];
+                memset(xin[0], 0x6b, 36); xin[0][32] = xin[0][33] = xin[0][34] = xin[0][35] = 0;
+                ex_forge(c, xq, GZ_SIGN_ROUND_UNFINISHED, 0xef, 0xff, (const uint8_t (*)[36])xin, 1);
+                c->sign->n_exposures = xq + 1;
+            }
+            if (restart == 15) {   /* one of the second lobby's waiting past the table */
+                memset(&fu->pending[0], 0, sizeof fu->pending[0]);
+                fu->pending[0].used = 1; memcpy(fu->pending[0].scope, t2.scope, 32);
+                memset(fu->pending[0].funding.txid, 0xfd, 32); fu->pending[0].deadline = 900000;
+            }
+            if (restart == 16) fu->fac[2].state = fu->fac[6].state = GZ_FUND_ST_ACKED;   /* at the ack: nothing to drop */
+            if (restart == 18) {   /* our outpoint followed already, under another tree (another ack's) */
+                gz_fund_factory_t *x18 = &fu->fac[GZ_FUND_MAX_FACTORIES - 1];
+                memset(x18, 0, sizeof *x18);
+                x18->used = 1; x18->state = GZ_FUND_ST_ACKED; memcpy(x18->scope, t.scope, 32); x18->seq = 115;
+                memcpy(x18->funding.txid, ftxid, 32); x18->deadline = 900000;
+                x18->has_tree = 1; memset(x18->tree_digest, 0x77, 32); x18->ack_tip = ack_tip - 40;
+            }
+            /* (10), (19), (20): an acked attempt of the second lobby, Abandoned with no factory, held (q) with its exposure
+             * entry; (19), (20): an earlier attempt of it that left memory Abandoned, and a third lobby's (a closed seat's,
+             * never dropped); (20): that earlier attempt's records in the journal, as a start reads them (#141, round 3) */
+            gz_sign_round_t *q = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 4];
+            uint8_t qid[32], qin[3][36];
+            memset(qid, 0xec, 32);
+            for (int k = 0; k < 3; k++) { memset(qin[k], 0x6c + k, 36); qin[k][32] = qin[k][33] = qin[k][34] = qin[k][35] = 0; }
+            if (restart == 10 || restart >= 19) {
+                size_t xn = c->sign->n_exposures;
+                memset(q, 0, sizeof *q);
+                q->state = GZ_SIGN_ROUND_ABANDONED; q->ack_tip = ack_tip;
+                memcpy(q->id, qid, 32); memcpy(q->def.outer_digest, t2.scope, 32);
+                memset(q->def.funding_txid, 0xfc, 32);
+                ex_forge(c, xn, GZ_SIGN_ROUND_FREE, 0xec, 0xfc, (const uint8_t (*)[36])&qin[0], 1);
+                c->sign->exposed[xn].has_scope = 1; memcpy(c->sign->exposed[xn].scope, t2.scope, 32);
+                c->sign->n_exposures = ++xn;
+                if (restart >= 19) {
+                    ex_forge(c, xn, GZ_SIGN_ROUND_ABANDONED, 0xe7, 0xf7, (const uint8_t (*)[36])&qin[1], 1);
+                    c->sign->exposed[xn].has_scope = 1; memcpy(c->sign->exposed[xn].scope, t2.scope, 32);
+                    c->sign->n_exposures = ++xn;
+                    if (restart == 20) j_old_attempt(1, t2.scope, 0xe7, 0xf7, qin[1], GZ_SIGN_END_ABANDONED);
+                    ex_forge(c, xn, GZ_SIGN_ROUND_ABANDONED, 0xe8, 0xf8, (const uint8_t (*)[36])&qin[2], 1);
+                    c->sign->exposed[xn].has_scope = 1; memcpy(c->sign->exposed[xn].scope, t3.scope, 32);
+                    c->sign->n_exposures = ++xn;
+                }
+            }
+            att_clear(1, t.scope);
+            r->state = GZ_SIGN_ROUND_ACTIVE; r->tier_state[0] = GZ_SIGN_TIER_DONE;
+            rv_host_msg(&hk, &l, GZ_SIGN_MSG_COMPLETE, t.scope, id, NULL);
+            CHECK(r->state == GZ_SIGN_ROUND_COMPLETE && r->tail_len > 0 && r->has_ack_depth && r->ack_depth == prm.depth[me - 1]);
+            if (restart == 8) {
+                CHECK(said(1, m8, "fund-acked-not-followed") == 1 && unwatched_view(1, t.scope) != NULL);
+            } else if (restart == 11) {
+                CHECK(said(1, m8, "fund-acked-refused") == 1 && fu->other_ack == 1);
+                CHECK(unwatched_view(1, t.scope) != NULL && !unwatched_view(1, t.scope)->gone);
+                CHECK(fu->fac[GZ_FUND_MAX_FACTORIES - 1].ack_tip == ack_tip - 40);       /* its own ack kept */
+                ex_tip(ack_tip + 1);
+                ex_tip(ack_tip + 2);
+                CHECK(unwatched_view(1, t.scope) != NULL && !unwatched_view(1, t.scope)->gone);   /* still up */
+            } else if (restart == 9) {
+                CHECK(member_round(1, &t) == GZ_LOBBY_FUNDING);                       /* acked: the lobby in Funding */
+                CHECK(!rv_factory(c, ftxid) && said(1, m8, "fund-acked-not-followed") == 1);
+                CHECK(unwatched_view(1, t.scope) != NULL && !unwatched_view(1, t.scope)->gone);   /* told */
+                CHECK(said(1, m8, "watch-dropped") == 0);                              /* nothing to drop */
+                {   /* round 5 (review A's L7): GET /status says it, as the program builds it from the node's notice */
+                    char a9[24];
+                    fu_id(a9, id);
+                    CHECK(pv_agrees(a9, "funding_unwatched") && pv_att(a9) && pv_att(a9)->lobby_id);
+                }
+            } else if (restart >= 12 && restart <= 15) {
+                /* round 5, ruling 1: the second lobby has a creation in progress, so it is not dropped (no leave, no
+                 * notice, its factories still followed); our factory waits past the table and the person is told */
+                uint8_t vs[32];
+                gz_outpoint_t vo;
+                char a12[24];
+                CHECK(member_round(1, &t) == GZ_LOBBY_FUNDING);                       /* acked */
+                CHECK(slot(1, &t2) != NULL && sent_count(1, ms8, GZ_KIND_LEAVE) == 0 && said(1, m8, "watch-dropped") == 0);
+                CHECK(fu->fac[2].used && fu->fac[2].state == GZ_FUND_ST_ABANDONED && !memcmp(fu->fac[2].scope, t2.scope, 32));
+                CHECK(fu->fac[6].used && fu->fac[6].state == GZ_FUND_ST_ABANDONED && !memcmp(fu->fac[6].scope, t2.scope, 32));
+                CHECK(!gz_fund_scope_dropped(fu, t2.scope));
+                CHECK(!rv_factory(c, ftxid) && said(1, m8, "fund-acked-not-followed") == 1);   /* past the table */
+                CHECK(unwatched_view(1, t.scope) != NULL && !unwatched_view(1, t.scope)->gone);   /* told */
+                fu_id(a12, id);
+                CHECK(pv_agrees(a12, "funding_unwatched"));
+                CHECK(!gz_fund_member_victim_if(fu, t.scope, gz_fd_scope_busy, c, vs, &vo));
+                CHECK(gz_fund_member_victim(fu, t.scope, vs, &vo) == (restart != 15));   /* the table alone would have */
+                /* that creation over: the lobby is droppable again */
+                if (restart == 12 || restart == 13) q2->state = GZ_SIGN_ROUND_ABANDONED;
+                if (restart == 14) c->sign->exposed[xq].state = GZ_SIGN_ROUND_ABANDONED;
+                if (restart == 15) memset(&fu->pending[0], 0, sizeof fu->pending[0]);
+                CHECK(gz_fund_member_victim_if(fu, t.scope, gz_fd_scope_busy, c, vs, &vo) && !memcmp(vs, t2.scope, 32));
+                memset(fu->pending, 0, sizeof fu->pending);
+            } else if (restart == 16) {
+                /* round 5, ruling 47, and review B's L6: our factory waits past the table; the second lobby then
+                 * settled, the pass after a start drops it from inside the funding engine's own step, its slot open: the
+                 * slot left with `leave` reason 1, its watch_dropped, lobby_ended and slot_closed and the funding engine's
+                 * "dropped" in one batch, the person told; and our factory takes the place freed in the same step, its
+                 * first status saved again in that batch; its funding_unwatched item is withdrawn */
+                size_t m16, ms16, nb16, pend = 0;
+                int one = 0;
+                char w16[24], a16[24];
+                gz_lobby_msg_t g16;
+                uint8_t vtx16[32], vtx16b[32];
+                memset(vtx16, 0xa6, 32);
+                memset(vtx16b, 0xa2, 32);
+                memcpy(w16, GZ_NODE_FD_WD_ID, sizeof GZ_NODE_FD_WD_ID);   /* round 6, ruling 50: one item for every drop */
+                fu_id(a16, id);
+                CHECK(!rv_factory(c, ftxid) && said(1, m8, "fund-acked-not-followed") == 1 && said(1, m8, "watch-dropped") == 0);
+                for (size_t k = 0; k < GZ_FUND_MAX_ENDED; k++) pend += fu->pending[k].used && !memcmp(fu->pending[k].funding.txid, ftxid, 32);
+                CHECK(pend == 1 && pv_agrees(a16, "funding_unwatched"));
+                fu->fac[2].state = fu->fac[6].state = GZ_FUND_ST_ABANDONED;            /* both attempts given up */
+                m16 = N[1].n_log; ms16 = NSENT; nb16 = N[1].n_batches;
+                gz_fd_acked_arm(c);                                                     /* as at a start */
+                ex_tip(ack_tip + 1);
+                CHECK(said(1, m16, "watch-dropped") == 1 && slot(1, &t2) == NULL && sent_count(1, ms16, GZ_KIND_LEAVE) == 1);
+                CHECK(last_sent(1, ms16, GZ_KIND_LEAVE, hk.pub, &g16) && g16.has_reason && g16.reason == 1);
+                /* round 6, ruling 49 (round 5 dropped the older factory only): the lobby dropped whole */
+                CHECK(gz_fund_scope_dropped(fu, t2.scope) && !rv_factory(c, vtx16) && !rv_factory(c, vtx16b) && fu->drop_count == 1);
+                CHECK(rv_factory(c, ftxid) != NULL && rv_factory(c, ftxid)->state == GZ_FUND_ST_ACKED);   /* in the same step */
+                pend = 0;
+                for (size_t k = 0; k < GZ_FUND_MAX_ENDED; k++) pend += fu->pending[k].used && !memcmp(fu->pending[k].funding.txid, ftxid, 32);
+                CHECK(pend == 0);
+                for (size_t b16 = nb16; b16 < N[1].n_batches; b16++) {
+                    size_t st16 = 0;
+                    for (size_t k = 0; k < N[1].batches[b16].n; k++) st16 += N[1].batches[b16].recs[k].type == GZ_FUND_REC_STATUS;
+                    one |= rv_batch_has(1, (long)b16, GZ_REC_WATCH_DROPPED) && rv_batch_has(1, (long)b16, GZ_REC_LOBBY_ENDED) &&
+                           rv_batch_has(1, (long)b16, GZ_RECORD_SLOT_CLOSED) && st16 >= 2;
+                }
+                CHECK(one);                                                              /* one batch */
+                CHECK(pv_agrees(w16, "watch_dropped") && vf8(view_of(1, GZ_VIEW_ATTENTION, w16), GZ_VAT_CODE) == GZ_ATT_WATCH_DROPPED);
+                ex_tip(ack_tip + 2);
+                CHECK(unwatched_view(1, t.scope) != NULL && unwatched_view(1, t.scope)->gone && !pv_att(a16));   /* withdrawn */
+                CHECK(said(1, m16, "watch-dropped") == 1 && slot(1, &t) != NULL);       /* nothing more dropped */
+            } else if (restart == 18) {
+                /* round 5, ruling 47: the funding engine would refuse our factory (another ack of its outpoint): no lobby
+                 * is dropped for it, at the ack or in the pass; it is refused and the person told, as before */
+                char a18[24];
+                fu_id(a18, id);
+                CHECK(said(1, m8, "fund-acked-refused") == 1 && fu->other_ack == 1 && pv_agrees(a18, "funding_unwatched"));
+                CHECK(slot(1, &t2) != NULL && sent_count(1, ms8, GZ_KIND_LEAVE) == 0 && said(1, m8, "watch-dropped") == 0);
+                CHECK(fu->fac[6].used && !memcmp(fu->fac[6].scope, t2.scope, 32) && !gz_fund_scope_dropped(fu, t2.scope));
+                gz_fd_acked_arm(c);
+                for (uint32_t k = 1; k <= 4; k++) ex_tip(ack_tip + k);
+                CHECK(said(1, m8, "fund-acked-refused") >= 2 && said(1, m8, "watch-dropped") == 0 && slot(1, &t2) != NULL);
+                CHECK(fu->fac[6].used && !memcmp(fu->fac[6].scope, t2.scope, 32));
+            } else {
+                char wid[24];
+                uint8_t vtx[32], vtx2[32];
+                gz_bytes_t v10;
+                wview_t *wv;
+                gz_bytes_t v;
+                int one = 0;
+                memset(vtx, 0xa6, 32);
+                memset(vtx2, 0xa2, 32);
+                CHECK(member_round(1, &t) == GZ_LOBBY_FUNDING);
+                const gz_fund_factory_t *f10 = rv_factory(c, ftxid);
+                CHECK(f10 && f10->state == GZ_FUND_ST_ACKED && f10->has_tree);           /* ours followed */
+                /* round 6, ruling 49 (round 5 dropped the older factory only): the lobby dropped whole */
+                CHECK(!rv_factory(c, vtx) && !rv_factory(c, vtx2) && fu->drop_count == 1);
+                CHECK(said(1, m8, "watch-dropped") == 1 && said(1, m8, "fund-acked-not-followed") == 0);
+                CHECK(unwatched_view(1, t.scope) == NULL);                              /* followed: no alert */
+                memcpy(wid, GZ_NODE_FD_WD_ID, sizeof GZ_NODE_FD_WD_ID);   /* round 6, ruling 50: one item for every drop */
+                CHECK(vf(view_of(1, GZ_VIEW_ATTENTION, wid), GZ_VAT_DROPS, &v10) && v10.len == 4 && gz_get_u32(v10.data) == 1);
+                CHECK(vf(view_of(1, GZ_VIEW_ATTENTION, wid), GZ_VAT_HOST_KEY, &v10) && v10.len == 33 && !memcmp(v10.data, hk.pub, 33));
+                wv = view_of(1, GZ_VIEW_ATTENTION, wid);
+                CHECK(wv && !wv->gone && vf8(wv, GZ_VAT_CODE) == GZ_ATT_WATCH_DROPPED && vf(wv, GZ_VAT_LOBBY, &v));
+                CHECK(slot(1, &t2) == NULL && sent_count(1, ms8, GZ_KIND_LEAVE) == 1);   /* left */
+                for (size_t b8 = nb8; b8 < N[1].n_batches; b8++)
+                    one |= rv_batch_has(1, (long)b8, GZ_REC_WATCH_DROPPED) && rv_batch_has(1, (long)b8, GZ_REC_LOBBY_ENDED) &&
+                           rv_batch_has(1, (long)b8, GZ_RECORD_SLOT_CLOSED) && rv_batch_has(1, (long)b8, GZ_FUND_REC_STATUS);
+                CHECK(one);                                                              /* one batch */
+                CHECK(gz_fund_scope_dropped(fu, t2.scope));
+                CHECK(pv_agrees(wid, "watch_dropped"));   /* round 5: GET /status, as the program builds it */
+                if (restart == 19 || restart == 20) {
+                    /* #141, round 3 (safety-rule.md C7 "Watch budget", exit.md 3.4): the drop archived the second lobby's
+                     * Abandoned attempts, held (q) or left memory (0xe7), in its own batch, and no other lobby's */
+                    uint8_t oid[32], tid[32];
+                    size_t m19;
+                    long ba = -1;
+                    memset(oid, 0xe7, 32);
+                    memset(tid, 0xe8, 32);
+                    for (size_t b19 = nb8; b19 < N[1].n_batches; b19++)
+                        if (rv_batch_has(1, (long)b19, GZ_REC_WATCH_DROPPED) && rv_batch_has(1, (long)b19, GZ_SIGN_REC_EXPOSURE_ARCHIVED))
+                            ba = (long)b19;
+                    CHECK(ba >= 0);
+                    for (size_t k = 0; ba >= 0 && k < N[1].batches[ba].n; k++) {
+                        const gz_record_t *ar = &N[1].batches[ba].recs[k];
+                        gz_bytes_t ab, av;
+                        if (ar->type != GZ_SIGN_REC_EXPOSURE_ARCHIVED) continue;
+                        ab.data = ar->bytes.data; ab.len = ar->bytes.len;
+                        CHECK(gz_rec_find(ab, 2, &av) == 1 && av.len == 32 && !memcmp(av.data, t2.scope, 32));
+                        CHECK(gz_rec_find(ab, 4, &av) == 1 && av.len == 64);
+                        if (av.len == 64)
+                            CHECK((!memcmp(av.data, qid, 32) && !memcmp(av.data + 32, oid, 32)) ||
+                                  (!memcmp(av.data, oid, 32) && !memcmp(av.data + 32, qid, 32)));
+                    }
+                    CHECK(gz_sign_archived(c->sign, qid) && gz_sign_archived(c->sign, oid) && !gz_sign_lobby_abandoned(c->sign, t2.scope));
+                    CHECK(!gz_sign_archived(c->sign, tid) && gz_sign_lobby_abandoned(c->sign, t3.scope));
+                    if (restart == 20) {
+                        /* a start: the archive is read back from the journal (the old attempt's records, then the drop's
+                         * batch); the round's round_completed is replaced as in (1) */
+                        long b20 = rv_batch_of(1, GZ_SIGN_REC_ROUND_COMPLETED, id);
+                        CHECK(b20 >= 0);
+                        for (size_t k = 0; b20 >= 0 && k < N[1].batches[b20].n; k++) {
+                            h_batch_t *hb = &N[1].batches[b20];
+                            if (hb->recs[k].type != GZ_SIGN_REC_ROUND_COMPLETED) continue;
+                            uint8_t *e2 = malloc(64);
+                            CHECK(e2 != NULL);
+                            if (!e2) break;
+                            free((void *)hb->recs[k].bytes.data);
+                            memcpy(e2, t.scope, 32); memcpy(e2 + 32, r->check_id, 32);
+                            hb->recs[k].type = 0x7e5a0004u;   /* the stand-in's SS_REC_ENDED (lobbyslot.c) */
+                            hb->recs[k].bytes.data = e2;
+                            hb->recs[k].bytes.len = 64;
+                            break;
+                        }
+                        memset(r, 0, sizeof *r);
+                        memset(q, 0, sizeof *q);
+                        CHECK(w_restart(1) == GZ_OK);
+                        c = N[1].n;
+                        CHECK(c->sign_on && gz_sign_archived(c->sign, oid) && !gz_sign_lobby_abandoned(c->sign, t2.scope));
+                        CHECK(gz_ls_partials_out(c, t2.scope) == GZ_SIGN_OUT_NONE && slot(1, &t2) == NULL);
+                    } else {
+                        /* (d) a lobby not dropped: its closed seat's Abandoned attempt still refuses the join */
+                        m19 = N[1].n_log;
+                        CHECK(member_join(1, &t3) == 409 && said(1, m19, "closed_seat_followed") >= 1 && slot(1, &t3) == NULL);
+                    }
+                    /* (a), (b) the dropped lobby joined again: taken, and the new seat readies */
+                    m19 = N[1].n_log;
+                    CHECK(member_join(1, &t2) == 200 && said(1, m19, "closed_seat_followed") == 0);
+                    w_run(3000, 100);
+                    CHECK(slot(1, &t2) != NULL && member_ready(1, &t2) == 1);
+                    if (restart == 19 && slot(1, &t2) != NULL) {
+                        /* (c) an attempt made after the drop is a new exposure: Abandoned, it is followed, and once its
+                         * seat is closed it refuses a further join until it is Dead */
+                        uint8_t nid[32], nin[1][36];
+                        uint32_t h19 = ack_tip + 1;
+                        size_t xn = c->sign->n_exposures;
+                        memset(nid, 0xe9, 32);
+                        memset(nin[0], 0x6f, 36); nin[0][32] = nin[0][33] = nin[0][34] = nin[0][35] = 0;
+                        ex_forge(c, xn, GZ_SIGN_ROUND_ABANDONED, 0xe9, 0xf9, (const uint8_t (*)[36])nin, 1);
+                        c->sign->exposed[xn].has_scope = 1; memcpy(c->sign->exposed[xn].scope, t2.scope, 32);
+                        c->sign->n_exposures = xn + 1;
+                        CHECK(!gz_sign_archived(c->sign, nid) && gz_sign_lobby_abandoned(c->sign, t2.scope));
+                        for (int k = 0; k < 8; k++) ex_tip(h19++);
+                        CHECK(ex_followed(c, 0xf9));
+                        CHECK(scope_cmd(1, GZ_CMD_LOBBY_LEAVE, &t2, 0) == 200);
+                        w_run(2000, 100);
+                        m19 = N[1].n_log;
+                        CHECK(slot(1, &t2) == NULL && member_join(1, &t2) == 409 && said(1, m19, "closed_seat_followed") >= 1);
+                        ex_spent(nin[0], 0, 0x7a, 3);   /* input 0's spender buried: Dead */
+                        CHECK(!gz_sign_lobby_abandoned(c->sign, t2.scope) && !ex_followed(c, 0xf9));
+                        m19 = N[1].n_log;
+                        CHECK(member_join(1, &t2) == 200 && said(1, m19, "closed_seat_followed") == 0);
+                    }
+                    no_errors(3);
+                    w_free(3);
+                    continue;
+                }
+                if (restart == 17) {
+                    /* round 5, ruling 46: a start, and another: the notice is raised again each time, with the lobby's
+                     * local id and its host key, from the journal (the funding engine's "dropped" and the lobby's
+                     * watch_dropped record); nothing withdraws it. The round's round_completed is replaced as in (1). */
+                    uint8_t lob17[GZ_LOCAL_ID_MAX + 1];
+                    size_t lob17n = v.len < sizeof lob17 ? v.len : 0;
+                    long b17 = rv_batch_of(1, GZ_SIGN_REC_ROUND_COMPLETED, id);
+                    memcpy(lob17, v.data, lob17n);
+                    CHECK(b17 >= 0 && lob17n > 0);
+                    for (size_t k = 0; b17 >= 0 && k < N[1].batches[b17].n; k++) {
+                        h_batch_t *hb = &N[1].batches[b17];
+                        if (hb->recs[k].type != GZ_SIGN_REC_ROUND_COMPLETED) continue;
+                        uint8_t *e2 = malloc(64);
+                        CHECK(e2 != NULL);
+                        if (!e2) break;
+                        free((void *)hb->recs[k].bytes.data);
+                        memcpy(e2, t.scope, 32); memcpy(e2 + 32, r->check_id, 32);
+                        hb->recs[k].type = 0x7e5a0004u;   /* the stand-in's SS_REC_ENDED (lobbyslot.c) */
+                        hb->recs[k].bytes.data = e2;
+                        hb->recs[k].bytes.len = 64;
+                        break;
+                    }
+                    memset(r, 0, sizeof *r);
+                    for (int st17 = 0; st17 < 2; st17++) {
+                        wview_t *w17;
+                        gz_bytes_t v17;
+                        CHECK(w_restart(1) == GZ_OK);
+                        c = N[1].n;
+                        w17 = view_of(1, GZ_VIEW_ATTENTION, wid);
+                        CHECK(w17 && !w17->gone && vf8(w17, GZ_VAT_CODE) == GZ_ATT_WATCH_DROPPED);
+                        CHECK(vf(w17, GZ_VAT_LOBBY, &v17) && v17.len == lob17n && !memcmp(v17.data, lob17, lob17n));
+                        CHECK(vf(w17, GZ_VAT_HOST_KEY, &v17) && v17.len == 33 && !memcmp(v17.data, hk.pub, 33));
+                        CHECK(pv_agrees(wid, "watch_dropped"));
+                        CHECK(c->fund_on && gz_fund_scope_dropped(c->fund, t2.scope) && slot(1, &t2) == NULL);
+                        CHECK(rv_factory(c, ftxid) != NULL && rv_factory(c, ftxid)->state == GZ_FUND_ST_ACKED);   /* from the journal */
+                    }
+                    no_errors(3);
+                    w_free(3);
+                    continue;
+                }
+                {   /* an acked round of the dropped lobby, Abandoned with no factory, archived by the drop (forged before
+                     * it): no alert (the person was told
+                     * watch_dropped); and the pass, the table full again with a settled lobby's factories and our
+                     * factory lost: room made, and the round given the place, at one tip (round 5, ruling 47) */
+                    size_t m10 = N[1].n_log;
+                    uint32_t h10 = ack_tip + 1;
+                    CHECK(q->state == GZ_SIGN_ROUND_ABANDONED && gz_sign_archived(c->sign, qid));
+                    memset((void *)rv_factory(c, ftxid), 0, sizeof fu->fac[0]);       /* ours lost */
+                    for (size_t k = 0; k < GZ_FUND_MAX_FACTORIES; k++)
+                        if (!fu->fac[k].used) {
+                            fu->fac[k].used = 1; fu->fac[k].state = GZ_FUND_ST_ABANDONED; fu->fac[k].seq = 30;
+                            memset(fu->fac[k].scope, 0x97, 32); memset(fu->fac[k].funding.txid, 0xb7, 32);
+                        }
+                    CHECK(!gz_fund_member_room(fu));
+                    gz_fd_acked_arm(c);
+                    ex_tip(h10++);
+                    /* round 5, ruling 47 (before: room made at one tip, the round given at the next): in one step */
+                    CHECK(said(1, m10, "fund-acked-abandoned") == 0 && said(1, m10, "watch-dropped") == 1);
+                    CHECK(rv_factory(c, ftxid) != NULL && rv_factory(c, ftxid)->state == GZ_FUND_ST_ACKED);   /* given */
+                    ex_tip(h10++);
+                    CHECK(rv_factory(c, ftxid) != NULL && said(1, m10, "watch-dropped") == 1);   /* nothing more dropped */
+                    for (int k = 0; k < 4; k++) ex_tip(h10++);
+                    CHECK(said(1, m10, "fund-acked-abandoned") == 0 && c->fd_acked_scan == 0);
+                    {   /* round 6, rulings 49 and 50: forty more lobbies dropped, one at each pass, more than the drops cache
+                         * holds (32): each drop made and the round given; the notice one item, its count every lobby dropped;
+                         * the second lobby, whose acked round the signing engine still holds, kept in the cache (no alert
+                         * for it); a later proposal still finds a place; and a new important item is shown in GET /status */
+                        wview_t *w6;
+                        gz_bytes_t v6;
+                        gz_sign_round_t *q6 = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 6];
+                        char a6[24];
+                        for (int k = 0; k < 40; k++) {
+                            for (int z = 0; z < 4 && c->fd_acked_scan; z++) ex_tip(h10++);   /* the last pass over: an arm starts a new one */
+                            size_t nw = fu->n_watches;   /* ours taken out by hand below, its watches still counted */
+                            if (rv_factory(c, ftxid)) memset((void *)rv_factory(c, ftxid), 0, sizeof fu->fac[0]);   /* ours lost again */
+                            r->ack_tip = h10;   /* given again with a deadline ahead of this loop's tips (a test shortcut) */
+                            for (size_t j = 0; j < GZ_FUND_MAX_FACTORIES; j++)
+                                if (!fu->fac[j].used) {
+                                    memset(&fu->fac[j], 0, sizeof fu->fac[j]);
+                                    fu->fac[j].used = 1; fu->fac[j].state = GZ_FUND_ST_ABANDONED; fu->fac[j].seq = (uint64_t)(200 + k);
+                                    memset(fu->fac[j].scope, 0x10 + k, 32); fu->fac[j].scope[0] = 0x6e;
+                                    memset(fu->fac[j].funding.txid, 0x10 + k, 32); fu->fac[j].funding.txid[0] = 0x6f;
+                                }
+                            size_t nb0 = N[1].n_batches, x0 = c->sign->n_exposures;
+                            if (k == 0) {   /* #141, round 3: a drop with no seat open archives too, in the drop's batch */
+                                uint8_t in0k[1][36];
+                                memset(in0k[0], 0x5d, 36); in0k[0][32] = in0k[0][33] = in0k[0][34] = in0k[0][35] = 0;
+                                ex_forge(c, x0, GZ_SIGN_ROUND_ABANDONED, 0xd0, 0xd1, (const uint8_t (*)[36])in0k, 1);
+                                c->sign->exposed[x0].has_scope = 1;
+                                memset(c->sign->exposed[x0].scope, 0x10, 32); c->sign->exposed[x0].scope[0] = 0x6e;
+                                c->sign->n_exposures = x0 + 1;
+                            }
+                            gz_fd_acked_arm(c);
+                            ex_tip(h10++);
+                            CHECK(rv_factory(c, ftxid) != NULL);                               /* a lobby dropped, ours given */
+                            if (k == 0) {
+                                uint8_t dk0[32];
+                                int one0 = 0;
+                                memset(dk0, 0xd0, 32);
+                                for (size_t b0 = nb0; b0 < N[1].n_batches; b0++)
+                                    one0 |= rv_batch_has(1, (long)b0, GZ_FUND_REC_STATUS) && rv_batch_has(1, (long)b0, GZ_SIGN_REC_EXPOSURE_ARCHIVED);
+                                CHECK(one0 && gz_sign_archived(c->sign, dk0));   /* with the funding engine's "dropped" */
+                            }
+                            fu->n_watches = nw;          /* given again: its watches counted once */
+                        }
+                        CHECK(said(1, m10, "watch-dropped") == 41 && fu->drop_count == 42 && fu->n_drops == GZ_FUND_MAX_DROPS);
+                        CHECK(gz_fund_scope_dropped(fu, t2.scope) && said(1, m10, "fund-acked-abandoned") == 0);
+                        w6 = view_of(1, GZ_VIEW_ATTENTION, wid);
+                        CHECK(w6 && !w6->gone && vf(w6, GZ_VAT_DROPS, &v6) && v6.len == 4 && gz_get_u32(v6.data) == 42);
+                        CHECK(!vf(w6, GZ_VAT_LOBBY, &v6));                                   /* the newest dropped: no lobby id kept */
+                        CHECK(pv_agrees(wid, "watch_dropped") && pv_att(wid) && strstr(pv_att(wid)->params_json, "\"count\":42"));
+                        for (size_t j = 0; j < GZ_FUND_MAX_FACTORIES; j++)
+                            if (fu->fac[j].used && fu->fac[j].scope[0] == 0x99) {
+                                fu->fac[j].state = GZ_FUND_ST_ABANDONED;
+                                memset(fu->fac[j].scope, 0x6d, 32);
+                                break;
+                            }
+                        {
+                            size_t fr = 0;
+                            for (size_t j = 0; j < GZ_FUND_MAX_FACTORIES; j++) fr += !fu->fac[j].used;
+                            CHECK(gz_fund_member_places_if(fu, t.scope, gz_fd_scope_busy, c) == fr + 1);   /* the free ones and the settled lobby's */
+                        }
+                        memset(q6, 0, sizeof *q6);
+                        q6->state = GZ_SIGN_ROUND_ABANDONED; q6->ack_tip = ack_tip;
+                        memset(q6->id, 0xc6, 32); memset(q6->def.outer_digest, 0x6c, 32); memset(q6->def.funding_txid, 0xd6, 32);
+                        fu_id(a6, q6->id);
+                        gz_fd_acked_arm(c);
+                        ex_tip(h10++);
+                        ex_tip(h10++);
+                        CHECK(pv_agrees(a6, "funding_unwatched") && pv_agrees(wid, "watch_dropped"));
+                        memset(q6, 0, sizeof *q6);
+                    }
+                    memset(q, 0, sizeof *q);
+                }
+            }
+            memcpy(fu->fac, keep8, sizeof keep8);
+            memset(r, 0, sizeof *r);
+            memset(q2, 0, sizeof *q2);
+            if (restart == 14) {
+                memset(&c->sign->exposed[xq], 0, sizeof c->sign->exposed[0]);
+                memset(&c->sign->exposures[xq], 0, sizeof c->sign->exposures[0]);
+                c->sign->n_exposures = xq;
+            }
+            no_errors(3);
+            w_free(3);
+            continue;
+        }
+        /* the attempt completed after all: every tier done (a valid result), then round_complete */
+        r->state = GZ_SIGN_ROUND_ACTIVE; r->tier_state[0] = GZ_SIGN_TIER_DONE;
+        size_t mark = N[1].n_log;
+        rv_host_msg(&hk, &l, GZ_SIGN_MSG_COMPLETE, t.scope, id, NULL);
+        CHECK(r->state == GZ_SIGN_ROUND_COMPLETE && r->tail_len > 0 && r->ack_tip == ack_tip);
+        CHECK(member_round(1, &t) == GZ_LOBBY_FUNDING);              /* the lobby agrees: Funding */
+        const gz_fund_factory_t *f = rv_factory(c, ftxid);
+        CHECK(f && f->state == GZ_FUND_ST_ACKED && f->whole_tree && f->ack_tip == ack_tip);
+        /* the ack (round_completed) and the lobby's Funding in one batch; the funding engine's
+         * funding_status in its own, the next */
+        long b = rv_batch_of(1, GZ_SIGN_REC_ROUND_COMPLETED, id);
+        CHECK(b >= 0 && rv_batch_has(1, b, GZ_REC_LOBBY_STATE) && rv_batch_has(1, b + 1, GZ_FUND_REC_STATUS));
+        if (restart == 2 && f) {
+            /* the node stopped between those two batches: the round Complete and its lobby Funding, but no
+             * acked factory in the funding engine (its funding_status lost) */
+            memset((void *)f, 0, sizeof *f);
+            CHECK(!rv_factory(c, ftxid));
+            gz_fd_acked_arm(c);                                       /* as at a start */
+            ex_tip(ack_tip + 1);                                      /* given again, from the round */
+            f = rv_factory(c, ftxid);
+            CHECK(f && f->state == GZ_FUND_ST_ACKED && f->ack_tip == ack_tip && f->whole_tree);   /* its deadline from the ack */
+            ex_tip(ack_tip + 2);
+            CHECK(c->fd_acked_scan == 0);                             /* none left */
+        }
+        if (restart == 3) {
+            /* review A of #137, H1: the host then gives the acked attempt up (another member withheld its
+             * ack): its signed round_abort, the round stays Complete, and the lobby hears Retry for the
+             * check its Funding came from, which takes it out of Funding (the check was spent by the
+             * first Retry); the factory is still followed (its exits are section 7's) */
+            rv_host_msg(&hk, &l, GZ_SIGN_MSG_ABORT, t.scope, id, why);
+            CHECK(r->state == GZ_SIGN_ROUND_COMPLETE && r->host_gave_up);
+            CHECK(member_round(1, &t) != GZ_LOBBY_FUNDING && s->lobby.m.lobby_state != GZ_LOBBY_FUNDING);
+            CHECK(rv_factory(c, ftxid) != NULL);
+        }
+        if (restart == 5 && f) {
+            /* re-review B of #137, Blocker 1: the host cancels the lobby after the revived ack (the slot gone),
+             * and the node stops before the funding engine's batch (the factory lost, as (2)): after the start
+             * the pass gives the factory again, its depth the member's B (the lobby's terms are gone), its
+             * deadline from the ack, and the round's exposure entry is let go only then. Before, the pass found
+             * no depth and the Complete round's exposure entry was let go, so nothing watched the funding. */
+            size_t m5 = N[1].n_log;
+            CHECK(scope_cmd(0, GZ_CMD_LOBBY_CANCEL, &t, 0) == 200);
+            w_run(1000, 100);
+            CHECK(slot(1, &t) == NULL && r->state == GZ_SIGN_ROUND_COMPLETE && rv_factory(c, ftxid));
+            if (rv_factory(c, ftxid)) memset((void *)rv_factory(c, ftxid), 0, sizeof *f);
+            CHECK(!rv_factory(c, ftxid));
+            gz_fd_acked_arm(c);                                       /* as at a start */
+            ex_tip(ack_tip + 1);
+            f = rv_factory(c, ftxid);
+            /* re-reviews of #137, round 3, High 1: its depth is the member's own leaf depth saved with the ack
+             * (round_completed), never the burial count B, which C11's leave-by would misread */
+            CHECK(f && f->state == GZ_FUND_ST_ACKED && f->ack_tip == ack_tip && f->whole_tree && f->own_depth == prm.depth[me - 1]);
+            CHECK(r->has_ack_depth && r->ack_depth == prm.depth[me - 1]);
+            CHECK(said(1, m5, "fund-acked-no-depth") == 0);
+            ex_tip(ack_tip + 2);
+            CHECK(!rv_exposed(c, ftxid) && rv_factory(c, ftxid));      /* the acked factory follows it */
+            {   /* a deep tree and a shallow one (the host shapes the tree): a saved depth below B and above it is
+                 * given as it is; with none saved, nothing is guessed: no factory, a line, the person's
+                 * attention, and the round's exposure entry stays followed */
+                static const uint8_t DEP[2] = {1, 6};
+                uint32_t h5 = ack_tip + 3;
+                for (int k = 0; k < 3; k++) {
+                    size_t m5b = N[1].n_log;
+                    if (rv_factory(c, ftxid)) memset((void *)rv_factory(c, ftxid), 0, sizeof *f);
+                    r->has_ack_depth = (uint8_t)(k < 2);
+                    r->ack_depth = k < 2 ? DEP[k] : 0;
+                    att_clear(1, t.scope);
+                    gz_fd_acked_arm(c);
+                    ex_tip(h5++);
+                    f = rv_factory(c, ftxid);
+                    if (k < 2) CHECK(f && f->state == GZ_FUND_ST_ACKED && f->ack_tip == ack_tip && f->own_depth == DEP[k]);
+                    else {
+                        CHECK(!f && said(1, m5b, "fund-acked-no-depth") == 1);
+                        CHECK(unwatched_view(1, t.scope) != NULL && !unwatched_view(1, t.scope)->gone);
+                        ex_tip(h5++);
+                        ex_tip(h5++);
+                        CHECK(rv_exposed(c, ftxid));                   /* still followed for a spend of its inputs */
+                    }
+                    ex_tip(h5++);
+                    CHECK(c->fd_acked_scan == 0);
+                }
+                r->has_ack_depth = 1;                                  /* its depth as saved: followed again */
+                r->ack_depth = prm.depth[me - 1];
+                gz_fd_acked_arm(c);
+                ex_tip(h5++);
+                f = rv_factory(c, ftxid);
+                CHECK(f && f->own_depth == prm.depth[me - 1]);
+                ex_tip(h5++);
+                CHECK(!rv_exposed(c, ftxid));
+                ex_tip(h5++);   /* followed again: its alert withdrawn at a tip (round 4, ruling 4) */
+                CHECK(unwatched_view(1, t.scope) != NULL && unwatched_view(1, t.scope)->gone);
+            }
+        }
+        if (restart == 7 && f) {
+            /* re-review B of #137, M1, and review A, L6: a Complete round of the seat's earlier keys (#115),
+             * passed over, keeps its exposure entry followed (a buried spend of its inputs is still seen);
+             * one whose funding the funding engine refuses (its funding transaction is not the one named)
+             * raises the person's attention; and an arm while the pass runs keeps the rounds it took */
+            gz_sign_round_t *o = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 3], *u = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 2];
+            uint8_t ein[1][36];
+            size_t n0 = c->sign->n_exposures, m7 = N[1].n_log;
+            uint32_t h7 = ack_tip + 1, d7;
+            char aid[24];
+            uint8_t uid[32];
+            memset(uid, 0xe6, 32);
+            fu_id(aid, uid);                                                               /* round u's item */
+            memset(ein[0], 0x6d, 36); ein[0][32] = ein[0][33] = ein[0][34] = ein[0][35] = 0;
+            memset(o, 0, sizeof *o); memset(u, 0, sizeof *u);
+            o->state = u->state = GZ_SIGN_ROUND_COMPLETE;
+            memset(o->id, 0xe8, 32); memset(u->id, 0xe6, 32);
+            memcpy(o->def.outer_digest, t.scope, 32); memcpy(u->def.outer_digest, t.scope, 32);
+            o->def.n_participants = u->def.n_participants = 4; o->me = u->me = me;
+            memset(o->def.participants[me].contribution_key, 0x55, 33);                  /* a pair of earlier keys */
+            memcpy(o->def.participants[me].contribution_key, l.local.key, 1);
+            memcpy(u->def.participants[me].contribution_key, l.local.key, 33);
+            memcpy(o->proposal, prop, plen); o->proposal_len = (uint32_t)plen;
+            memcpy(u->proposal, prop, plen); u->proposal_len = (uint32_t)plen;
+            memset(o->def.funding_txid, 0xf5, 32); memset(u->def.funding_txid, 0xf6, 32);
+            u->def.funding_amount = amount; memcpy(u->def.funding_script, script, 34);
+            u->def.n_items = 1; u->have_final[0] = 1;
+            ex_forge(c, n0, GZ_SIGN_ROUND_FREE, 0xe8, 0xf5, (const uint8_t (*)[36])ein, 1);
+            c->sign->n_exposures = n0 + 1;
+            att_clear(1, t.scope);
+            gz_fd_acked_arm(c);
+            ex_tip(h7++);
+            CHECK(said(1, m7, "fund-acked-other-seat") == 1 && ex_followed(c, 0xf5));   /* passed over, still watched */
+            CHECK(unwatched_view(1, t.scope) != NULL);   /* and the person told (re-reviews of #137, round 3, M1) */
+            att_clear(1, t.scope);
+            d7 = c->fd_acked_done;
+            gz_fd_acked_arm(c);                                                            /* while the pass runs */
+            CHECK(d7 != 0 && c->fd_acked_done == d7 && c->fd_acked_scan == 1);
+            ex_tip(h7++);
+            CHECK(said(1, m7, "fund-acked-refused") == 1 && said(1, m7, "fund-acked-other-seat") == 1);
+            CHECK(view_of(1, GZ_VIEW_ATTENTION, aid) != NULL);                          /* the person is told */
+            for (int k = 0; k < 4; k++) ex_tip(h7++);                                     /* the pass, then one more */
+            CHECK(c->fd_acked_scan == 0 && said(1, m7, "fund-acked-other-seat") == 2 && said(1, m7, "fund-acked-refused") == 2);
+            CHECK(ex_followed(c, 0xf5) && rv_factory(c, ftxid) && rv_factory(c, ftxid)->state == GZ_FUND_ST_ACKED);
+            memset(o, 0, sizeof *o); memset(u, 0, sizeof *u);
+            memset(&c->sign->exposed[n0], 0, sizeof c->sign->exposed[0]);
+            memset(&c->sign->exposures[n0], 0, sizeof c->sign->exposures[0]);
+            c->sign->n_exposures = n0;
+            ex_tip(h7++);                                                                  /* let go */
+            CHECK(!ex_followed(c, 0xf5));
+            {   /* with the lobby held, a round with no depth of its own (its place outside the round) is still
+                 * passed over (fail closed), never given with the member's B: B is only for a lobby gone */
+                gz_sign_round_t *q = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 4];
+                size_t m7b = N[1].n_log;
+                memset(q, 0, sizeof *q);
+                q->state = GZ_SIGN_ROUND_COMPLETE;
+                memset(q->id, 0xe9, 32);
+                memcpy(q->def.outer_digest, t.scope, 32);
+                q->def.n_participants = 4; q->me = 9;
+                memcpy(q->proposal, prop, plen); q->proposal_len = (uint32_t)plen;
+                memcpy(q->def.funding_txid, ftxid, 32); q->def.funding_vout = 1;   /* not followed: no factory of its outpoint */
+                q->def.funding_amount = amount; memcpy(q->def.funding_script, script, 34);
+                att_clear(1, t.scope);
+                gz_fd_acked_arm(c);
+                ex_tip(h7++);
+                CHECK(said(1, m7b, "fund-acked-no-depth") == 1 && said(1, m7b, "fund-acked-not-followed") == 0);
+                CHECK(unwatched_view(1, t.scope) != NULL);   /* the person told, not a line alone (round 3, M1, L6) */
+                memset(q, 0, sizeof *q);
+                ex_tip(h7++);
+            }
+            {   /* round 3, M2: a round acked and then Abandoned with no factory followed, held, and one acked that
+                 * left memory (its exposure entry alone, nothing to give again from): each told, once a pass */
+                gz_sign_round_t *q = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 4];
+                size_t m7c = N[1].n_log, n0c = c->sign->n_exposures;
+                uint8_t ein2[1][36];
+                memset(ein2[0], 0x6e, 36); ein2[0][32] = ein2[0][33] = ein2[0][34] = ein2[0][35] = 0;
+                memset(q, 0, sizeof *q);
+                q->state = GZ_SIGN_ROUND_ABANDONED; q->ack_tip = ack_tip;
+                memset(q->id, 0xea, 32); memcpy(q->def.outer_digest, t.scope, 32);
+                memset(q->def.funding_txid, 0xfa, 32);
+                ex_forge(c, n0c, GZ_SIGN_ROUND_COMPLETE, 0xeb, 0xfb, (const uint8_t (*)[36])ein2, 1);
+                c->sign->exposed[n0c].ack_tip = ack_tip;
+                c->sign->exposed[n0c].has_scope = 1; memcpy(c->sign->exposed[n0c].scope, t.scope, 32);
+                c->sign->n_exposures = n0c + 1;
+                att_clear(1, t.scope);
+                gz_fd_acked_arm(c);
+                ex_tip(h7++);
+                CHECK(said(1, m7c, "fund-acked-abandoned") == 1 && unwatched_view(1, t.scope) != NULL);
+                att_clear(1, t.scope);
+                for (int k = 0; k < 4 && !said(1, m7c, "fund-acked-evicted"); k++) ex_tip(h7++);
+                CHECK(said(1, m7c, "fund-acked-evicted") == 1 && unwatched_view(1, t.scope) != NULL);
+                for (int k = 0; k < 6 && c->fd_acked_scan; k++) ex_tip(h7++);
+                CHECK(c->fd_acked_scan == 0 && said(1, m7c, "fund-acked-evicted") == 1 && said(1, m7c, "fund-acked-abandoned") == 1);
+                memset(q, 0, sizeof *q);
+                memset(&c->sign->exposed[n0c], 0, sizeof c->sign->exposed[0]);
+                memset(&c->sign->exposures[n0c], 0, sizeof c->sign->exposures[0]);
+                c->sign->n_exposures = n0c;
+                ex_tip(h7++);
+            }
+            {   /* RULE-NODE:AGAIN_EVICTED_TOO: the pass after an arm that came while a pass ran walks the exposure
+                 * entries from the first again, not only the held rounds. An entry the running pass went past while
+                 * it needed nothing (its round held, followed) and that needs the person's attention before that pass
+                 * ends (its round left memory, acked, with no factory of its outpoint followed: as for a round acked
+                 * while the pass ran whose Funding missed its slot, which arms, and then evicted) is told by the
+                 * next pass, not left until the next start */
+                gz_sign_round_t *q = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 4];
+                size_t m7d = N[1].n_log, n0d = c->sign->n_exposures;
+                uint8_t ein3[1][36], ein4[1][36], rid3[32];
+                char aid3[24];
+                memset(ein3[0], 0x6f, 36); ein3[0][32] = ein3[0][33] = ein3[0][34] = ein3[0][35] = 0;
+                memset(ein4[0], 0x70, 36); ein4[0][32] = ein4[0][33] = ein4[0][34] = ein4[0][35] = 0;
+                memset(rid3, 0xec, 32);
+                fu_id(aid3, rid3);                                                         /* round 0xec's item */
+                memset(q, 0, sizeof *q);
+                q->state = GZ_SIGN_ROUND_COMPLETE; q->ack_tip = ack_tip;
+                memset(q->id, 0xec, 32); memcpy(q->def.outer_digest, t.scope, 32);
+                memset(q->def.funding_txid, 0xfc, 32);
+                q->def.n_participants = 4; q->me = me;
+                memcpy(q->def.participants[me].contribution_key, l.local.key, 33);
+                ex_factory(c, 0xfc, 1);                                                    /* held and followed */
+                ex_forge(c, n0d, GZ_SIGN_ROUND_FREE, 0xec, 0xfc, (const uint8_t (*)[36])ein3, 1);
+                ex_forge(c, n0d + 1, GZ_SIGN_ROUND_COMPLETE, 0xed, 0xfd, (const uint8_t (*)[36])ein4, 1);   /* acked, left memory */
+                c->sign->exposed[n0d + 1].ack_tip = ack_tip;
+                c->sign->exposed[n0d + 1].has_scope = 1; memcpy(c->sign->exposed[n0d + 1].scope, t.scope, 32);
+                c->sign->n_exposures = n0d + 2;
+                att_clear(1, t.scope);
+                gz_fd_acked_arm(c);
+                for (int k = 0; k < 4 && !said(1, m7d, "fund-acked-evicted"); k++) ex_tip(h7++);
+                CHECK(said(1, m7d, "fund-acked-evicted") == 1 && c->fd_acked_scan == 1);   /* the second entry told; the pass runs */
+                CHECK(view_of(1, GZ_VIEW_ATTENTION, aid3) == NULL);                        /* round 0xec needed nothing */
+                memset(q, 0, sizeof *q);                                                   /* round 0xec leaves memory, acked */
+                c->sign->exposed[n0d].state = GZ_SIGN_ROUND_COMPLETE;
+                c->sign->exposed[n0d].ack_tip = ack_tip;
+                c->sign->exposed[n0d].has_scope = 1; memcpy(c->sign->exposed[n0d].scope, t.scope, 32);
+                ex_factory(c, 0xfc, 0);                                                    /* no factory of its outpoint followed */
+                gz_fd_acked_arm(c);                                                        /* while the pass runs */
+                CHECK(c->fd_acked_again == 1 && c->fd_acked_scan == 1);
+                for (int k = 0; k < 8 && c->fd_acked_scan; k++) ex_tip(h7++);
+                CHECK(c->fd_acked_scan == 0 && view_of(1, GZ_VIEW_ATTENTION, aid3) != NULL);   /* the person is told */
+                CHECK(said(1, m7d, "fund-acked-evicted") == 3);                            /* both entries, by the next pass */
+                memset(&c->sign->exposed[n0d], 0, 2 * sizeof c->sign->exposed[0]);
+                memset(&c->sign->exposures[n0d], 0, 2 * sizeof c->sign->exposures[0]);
+                c->sign->n_exposures = n0d;
+                ex_tip(h7++);
+            }
+            f = rv_factory(c, ftxid);
+        }
+        if (restart == 4 && f) {
+            /* the pass's limits (reviews of #137): each round once a pass; one of the seat's earlier keys,
+             * one the funding engine cannot take, passed over with a line, and the next one given; one
+             * followed past the table (pending) not given again; one not followed after all (no room)
+             * not given again; and no exposure followed at a tip a factory was given at */
+            gz_fund_t *fu = c->fund;
+            gz_sign_round_t *o = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 3], *u = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 2];
+            static gz_fund_factory_t keep_fac[GZ_FUND_MAX_FACTORIES];
+            size_t m4 = N[1].n_log, pend = 0;
+            uint32_t h4 = ack_tip + 1;
+            memcpy(keep_fac, fu->fac, sizeof keep_fac);
+            memset(o, 0, sizeof *o); memset(u, 0, sizeof *u);
+            o->state = u->state = GZ_SIGN_ROUND_COMPLETE;
+            memset(o->id, 0xe8, 32); memset(u->id, 0xe6, 32);
+            memcpy(o->def.outer_digest, t.scope, 32); memcpy(u->def.outer_digest, t.scope, 32);
+            o->def.n_participants = u->def.n_participants = 4; o->me = u->me = me;
+            memset(o->def.participants[me].contribution_key, 0x55, 33);                  /* a pair of earlier keys */
+            memcpy(o->def.participants[me].contribution_key, l.local.key, 1);
+            memcpy(u->def.participants[me].contribution_key, l.local.key, 33);
+            memcpy(o->proposal, prop, plen); o->proposal_len = (uint32_t)plen;            /* usable but for its seat */
+            memset(o->def.funding_txid, 0xf5, 32); memset(u->def.funding_txid, 0xf6, 32);
+            for (size_t k = 0; k < GZ_FUND_MAX_FACTORIES; k++) {                          /* the table full */
+                memset(&fu->fac[k], 0, sizeof fu->fac[k]);
+                fu->fac[k].used = 1; fu->fac[k].state = GZ_FUND_ST_ACKED;
+                memset(fu->fac[k].scope, 0x99, 32); memset(fu->fac[k].funding.txid, (int)(0xa0 + k), 32);
+                fu->fac[k].deadline = 900000;
+            }
+            /* re-reviews of #137, round 3 (two attempts of one lobby): one of them is an earlier attempt of this
+             * lobby, Abandoned, whose funding can still be buried late: it is never given up for room */
+            fu->fac[0].state = GZ_FUND_ST_ABANDONED; memcpy(fu->fac[0].scope, t.scope, 32); fu->fac[0].seq = 0;
+            att_clear(1, t.scope);
+            gz_fd_acked_arm(c);
+            ex_tip(h4++);
+            CHECK(said(1, m4, "fund-acked-other-seat") == 1);
+            CHECK(unwatched_view(1, t.scope) != NULL);                                     /* told (round 3, M1) */
+            att_clear(1, t.scope);
+            ex_tip(h4++);
+            CHECK(said(1, m4, "fund-acked-no-round") == 1);
+            CHECK(unwatched_view(1, t.scope) != NULL);                                     /* told (round 3, M1) */
+            att_clear(1, t.scope);
+            ex_tip(h4++);
+            for (size_t k = 0; k < GZ_FUND_MAX_ENDED; k++) pend += fu->pending[k].used && !memcmp(fu->pending[k].funding.txid, ftxid, 32);
+            CHECK(pend == 1);                                                              /* ours, past the table */
+            /* round 3, High 2: past the table is followed to its deadline only, never Live: not followed, and the
+             * person is told; the earlier attempt Abandoned keeps its place and its watches */
+            CHECK(said(1, m4, "fund-acked-not-followed") == 1 && unwatched_view(1, t.scope) != NULL);
+            CHECK(fu->fac[0].used && fu->fac[0].state == GZ_FUND_ST_ABANDONED && fu->fac[0].funding.txid[0] == 0xa0);
+            ex_tip(h4++);
+            CHECK(c->fd_acked_scan == 0);
+            gz_fd_acked_arm(c);                                                            /* a new pass: given again, not added twice */
+            for (int k = 0; k < 4; k++) ex_tip(h4++);
+            pend = 0;
+            for (size_t k = 0; k < GZ_FUND_MAX_ENDED; k++) pend += fu->pending[k].used && !memcmp(fu->pending[k].funding.txid, ftxid, 32);
+            CHECK(pend == 1 && c->fd_acked_scan == 0 && said(1, m4, "fund-acked-other-seat") == 2);
+            CHECK(said(1, m4, "fund-acked-not-followed") == 2);
+            for (size_t k = 0; k < GZ_FUND_MAX_ENDED; k++) {                               /* past the table full too */
+                memset(&fu->pending[k], 0, sizeof fu->pending[k]);
+                fu->pending[k].used = 1; memset(fu->pending[k].scope, 0x98, 32);
+                memset(fu->pending[k].funding.txid, (int)(0x30 + k), 32); fu->pending[k].deadline = 900000;
+            }
+            uint64_t d0 = fu->dropped;
+            gz_fd_acked_arm(c);
+            for (int k = 0; k < 5; k++) ex_tip(h4++);
+            CHECK(said(1, m4, "fund-acked-not-followed") == 3 && fu->dropped == d0 + 1 && c->fd_acked_scan == 0);
+            {   /* not followed after all: the person is told (re-review B of #137, M1), our round's item */
+                char aid4[24];
+                fu_id(aid4, id);
+                CHECK(view_of(1, GZ_VIEW_ATTENTION, aid4) != NULL);
+            }
+            /* back to ours alone, the factory lost, and an exposure open: the tip the factory is given at
+             * follows no exposure; the next does */
+            memset(o, 0, sizeof *o); memset(u, 0, sizeof *u);
+            memset(fu->pending, 0, sizeof fu->pending);
+            memcpy(fu->fac, keep_fac, sizeof keep_fac);
+            memset((void *)rv_factory(c, ftxid), 0, sizeof *f);
+            {
+                gz_sign_round_t *gx = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 4];
+                uint8_t ein[1][36];
+                size_t n0 = c->sign->n_exposures;
+                memset(ein[0], 0x6c, 36); ein[0][32] = ein[0][33] = ein[0][34] = ein[0][35] = 0;
+                memset(gx, 0, sizeof *gx);
+                gx->state = GZ_SIGN_ROUND_UNFINISHED; gx->ever_partial = 1;
+                memset(gx->id, 0xe7, 32); memset(gx->def.outer_digest, 0x46, 32);
+                memset(gx->def.funding_txid, 0xf7, 32);
+                gx->n_fin = 1; memcpy(gx->fin[0], ein[0], 36);
+                ex_forge(c, n0, GZ_SIGN_ROUND_FREE, 0xe7, 0xf7, (const uint8_t (*)[36])ein, 1);
+                c->sign->n_exposures = n0 + 1;
+                gz_fd_acked_arm(c);
+                ex_tip(h4++);
+                CHECK(rv_factory(c, ftxid) && !ex_followed(c, 0xf7));
+                ex_tip(h4++);
+                CHECK(ex_followed(c, 0xf7));
+                memset(gx, 0, sizeof *gx);
+                memset(&c->sign->exposed[n0], 0, sizeof c->sign->exposed[0]);
+                memset(&c->sign->exposures[n0], 0, sizeof c->sign->exposures[0]);
+                c->sign->n_exposures = n0;
+                ex_tip(h4++);                                                              /* let go */
+            }
+            f = rv_factory(c, ftxid);
+            CHECK(f && f->state == GZ_FUND_ST_ACKED && f->ack_tip == ack_tip);
+        }
+        if (restart == 0) {
+            /* review A of #137, M1: a member's Funding that does not reach its slot now (its lobby gone, or
+             * queued for a busy slot) arms the pass */
+            gz_sign_outcome_t oc;
+            gz_action_list_t al;
+            uint8_t other[32];
+            size_t nq = c->n_sq;
+            memset(&oc, 0, sizeof oc); memset(other, 0x5d, 32);
+            oc.kind = GZ_SIGN_OUTCOME_FUNDING; oc.scope = other; oc.check_id = r->check_id; oc.round_id = id; oc.released = 1;
+            gz_action_list_init(&al, N[1].slots, GZ_NODE_LIST_ACTIONS, N[1].bytes, GZ_NODE_LIST_BYTES);
+            c->fd_acked_scan = 0;
+            CHECK(c->sign->cfg.outcome(c->sign->cfg.hook_ctx, &oc, &al) == GZ_OK && c->fd_acked_scan == 1);
+            c->fd_acked_scan = 0;
+            c->sg_defer = 1;
+            oc.scope = t.scope;
+            CHECK(c->sign->cfg.outcome(c->sign->cfg.hook_ctx, &oc, &al) == GZ_OK && c->fd_acked_scan == 1 && c->n_sq == nq + 1);
+            c->sg_defer = 0;
+            c->n_sq = nq;
+            ex_tip(ack_tip + 1);                                                           /* ours is followed: none to give */
+            CHECK(c->fd_acked_scan == 0);
+        }
+        if (restart == 1 && b >= 0) {
+            h_batch_t *hb = &N[1].batches[b];
+            for (size_t k = 0; k < hb->n; k++)
+                if (hb->recs[k].type == GZ_SIGN_REC_ROUND_COMPLETED) {
+                    /* in its place, the end of this world's signing stand-in's round for the check (the
+                     * lobby's hand-off went to it), as the real engine's round is over: else its start
+                     * would end it with a Retry */
+                    uint8_t *e2 = malloc(64);
+                    free((void *)hb->recs[k].bytes.data);
+                    CHECK(e2 != NULL);
+                    if (!e2) break;
+                    memcpy(e2, t.scope, 32); memcpy(e2 + 32, r->check_id, 32);
+                    hb->recs[k].type = 0x7e5a0004u;   /* the stand-in's SS_REC_ENDED (lobbyslot.c) */
+                    hb->recs[k].bytes.data = e2;
+                    hb->recs[k].bytes.len = 64;
+                    break;
+                }
+            memset(r, 0, sizeof *r);
+            CHECK(w_restart(1) == GZ_OK);
+            c = N[1].n;
+            CHECK(c->fd_acked_scan == 1);                             /* each start: the acked rounds are checked */
+            CHECK(member_round(1, &t) == GZ_LOBBY_FUNDING);          /* Funding, from the journal */
+            f = rv_factory(c, ftxid);
+            CHECK(f && f->state == GZ_FUND_ST_ACKED);                /* followed, from the journal */
+            r = NULL;
+        }
+        /* the funding is buried: Live */
+        size_t ended0 = 0, ended1 = 0;
+        for (size_t bb = 0; bb < N[1].n_batches; bb++)
+            for (size_t k = 0; k < N[1].batches[bb].n; k++) ended0 += N[1].batches[bb].recs[k].type == GZ_SIGN_REC_ROUND_ENDED;
+        {
+            gz_event_t ev;
+            memset(&ev, 0, sizeof ev);
+            ev.kind = GZ_EVENT_CHAIN;
+            ev.u.chain.kind = GZ_CHAIN_TX_CONFIRMED;
+            memcpy(ev.u.chain.txid, ftxid, 32);
+            ev.u.chain.confirmations = gz_exit_signet().B;
+            ev.u.chain.height = ack_tip + 25;   /* past every tip the variants gave */
+            CHECK(w_event(1, &ev) == GZ_OK);
+        }
+        ex_tip(ack_tip + 24 + gz_exit_signet().B);
+        w_run(2000, 100);
+        CHECK(said(1, mark, "fund-report") >= 1);
+        if (restart != 5) CHECK(member_round(1, &t) == GZ_LOBBY_ACTIVE);   /* the lobby agrees: Live (in (5) it is gone) */
+        CHECK(!rv_factory(N[1].n, ftxid) || rv_factory(N[1].n, ftxid)->state == GZ_FUND_ST_LIVE);
+        for (size_t bb = 0; bb < N[1].n_batches; bb++)
+            for (size_t k = 0; k < N[1].batches[bb].n; k++) ended1 += N[1].batches[bb].recs[k].type == GZ_SIGN_REC_ROUND_ENDED;
+        if (r) CHECK(r->state == GZ_SIGN_ROUND_LIVE && ended1 == ended0 + 1);   /* the journal agrees: Live */
+        if (restart == 5) CHECK(unwatched_view(1, t.scope) != NULL && unwatched_view(1, t.scope)->gone);   /* round 3, L2: withdrawn */
+        if (r) memset(r, 0, sizeof *r);
+        if (restart == 5) {
+            memset(&N[1].n->sign->exposed[xn0], 0, sizeof N[1].n->sign->exposed[0]);
+            memset(&N[1].n->sign->exposures[xn0], 0, sizeof N[1].n->sign->exposures[0]);
+            N[1].n->sign->n_exposures = xn0;
+        }
+        no_errors(3);
+        w_free(3);
+    }
+}
+
 int main(int argc, char **argv)
 {
     unsigned long events = argc > 1 ? strtoul(argv[1], NULL, 10) : 20000;
     uint64_t seed = argc > 2 ? strtoull(argv[2], NULL, 10) : 1;
     setvbuf(stdout, NULL, _IONBF, 0);
+    test_discovery();
+    test_refusal_until_next_attempt();
+    test_join_unlocked();
+    test_gate_bound_to_seen();
+    test_ready_replay_without_passphrase();
+    test_discovery_repeat();
+    test_index_unique();
+    test_gate_closes_with_seat();
+    test_funds_check();
+    test_set_aside_zero();
+    test_funds_no_wallet_start();
+    test_funds_auto_start();
+    test_funds_blocked_past_deadline();
+    test_funds_blocked_clears();
+    test_funds_ok_without_start();
     test_two_lobbies();
     test_cancel_and_tombstone();
     test_refusals();
     test_gates();
     test_signing_set();
     test_at_join_key_hook();
+    test_join_ready_key_hook();
+    test_join_ready_derive_fails();
+    test_refused_ready_closes_gate();
     test_tree_cap();
     test_may_ack_depth();
     test_route_held();
     test_leave_partials_out();
     test_leave_after_funding_deadline();
     test_index();
+    test_key_skip();
+    test_epoch_ok();
+    test_api_unknown_record();
+    test_views();
+    test_view_refusal();
+    test_view_seats();
+    test_api_requests();
+    test_api_pause_and_signing();
+    test_pause_rows();
+    test_api_request_keep();
+    test_api_request_keep_more();
+    test_attention_long_ids();
+    test_api_replay_detail();
+    test_api_signing_authority();
+    test_api_conditions();
+    test_api_start();
+    test_api_start_guard();
+    test_api_join_looser();
+    test_harness_flush();
+    test_cond_seen_load();
+    test_api_records();
+    test_api_ids_kept();
     test_seat_capacity();
     test_left_out();
     test_node_record_fields();
@@ -1992,6 +7492,28 @@ int main(int argc, char **argv)
     test_sign_needs_secp();
     test_timer_of_ended_lobby();
     test_gate_refused_ready();
+    test_gate_bound_to_terms();
+    test_begin_needs_tip();
+    test_keys_own_role_only();
+    test_report_round_by_outpoint();
+    test_exposure_dead_by_spend();
+    test_exposure_after_restart();
+    test_exposure_rotation_letgo();
+    test_exposure_host_abort_signed();
+    test_exposure_dropped_lobby();
+    test_attention_list_full();
+    test_revived_round_live();
     test_hostile(events, seed);
+    test_ready_over_limit();
+    test_k1_factory_at_first_ready();
+    test_k1_ls_sign_no_factory();
+    test_k1_stale_epoch();
+    test_k1_bd5_mismatch();
+    test_k1_host_factory_index();
+    test_k1_bd5_unready();
+    test_k1_stale_keys();
+    test_k1_drop_scope();
+    test_k1_rejoin_while_followed();
+    test_k1_host_keys_after_restore();
     return check_done();
 }

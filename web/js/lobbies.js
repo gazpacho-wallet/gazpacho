@@ -22,7 +22,7 @@
       return r;
     }, function (e) {
       gz.app.busy = Math.max(0, gz.app.busy - 1);
-      if (e.code !== "node_busy" && e.code !== "unreachable" && e.code !== "node_stopped" && e.code !== "cancelled") delete rids[key];
+      if (e.code !== "node_busy" && e.code !== "view_pending" && e.code !== "request_in_progress" && e.code !== "unreachable" && e.code !== "node_stopped" && e.code !== "cancelled") delete rids[key];
       throw e;
     });
   }
@@ -227,7 +227,7 @@
       return h("div", {}, ui.notice("bad", "Signing did not finish.", "Your app sent its signatures and no result came back. It treats both outcomes as possible and keeps watching until this is settled. Not live. Keep the app running." +
         (o.cancel_received ? " The host sent a cancel, which does not undo signatures already sent." : "")),
         r && r.unfinished_deadline ? ui.dates([r.unfinished_deadline]) : null);
-    case "abandoned": return ui.notice("warn", "Start abandoned.", "Signatures went out, but the factory was not funded in time. You owe nothing and are owed nothing." + (o.still_watched ? " Gazpacho still watches in case the funding appears." : ""));
+    case "abandoned": return ui.notice("warn", "Start abandoned.", "Signatures went out, but this start will not go ahead. The factory was not funded in time, signing did not finish in time, or your seat closed. A seat closes when you leave, when the host removes you, when the lobby ends, or when it is lost at a restore. You owe nothing and are owed nothing." + (o.still_watched ? " Gazpacho still watches in case the funding appears." : ""));
     case "dead": return ui.notice("warn", "This start can never be funded.", "The tree you signed can never be used. Nothing was owed.");
     case "started": return ui.notice("ok", "Signed and complete.", l.stage === "active" ? "The factory is live." : "Waiting for the host's funding. Not live yet.");
     default: return ui.notice("warn", "Unknown state (" + String(o.code) + ").", "This page does not know this outcome. See Activity.");
@@ -295,7 +295,7 @@
       ]),
       ask ? ui.notice("", "Joining is your consent.", "When the lobby starts, the app signs for the terms you readied for, without asking again. If anything then differs from what you see here, it refuses before sending anything.")
         : ui.notice("", "Joining is your consent.", "When the lobby starts, the app signs by itself, without asking again. If anything then differs from what you see here, it refuses before sending anything."),
-      ask ? h("p", { class: "small", id: "join-gate-words" }, "Joining ready asks for your passphrase. " + W.signing.at_join) : null,
+      ask ? h("p", { class: "small", id: "join-gate-words" }, "Joining ready asks for your password. " + W.signing.at_join) : null,
       cls === "does_not_fit" ? ui.notice("bad", "Join is off: this lobby does not fit your conditions.", why.join(" ")) : null,
       cls === "fits_only_now" ? ui.notice("warn", "Join is off: this lobby fits only now.", "The host may move a value outside your limits before the start. " + why.join(" ")) : null,
       l.stage !== "open" ? ui.notice("warn", "This lobby is not open for joining any more.") : null,
