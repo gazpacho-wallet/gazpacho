@@ -160,7 +160,7 @@ Members of active rungs, not yet dying, are not offered a seat by default. That 
 
 - **Its start is the window's close.** A target reached early does not start it, so that a member who comes late in the window is not left out. The minimum still applies.
 - **Seats for the host's own dying members are reserved** up to the cap, as standing invitations [V: `MULTI-FACTORY.md` 6.1 item 2]. The listing shows `successor_of` [V: `MULTI-FACTORY.md` 3.4].
-- **Below the minimum**, the host funds no rung that day. The closing rung still closes if every signer came: its funding then goes to the host's change and to departing outputs only. Members who came to move are told "no factory today, try tomorrow". On the closing day they are carried to the next day's rung only if the host funds one; otherwise section 7 applies.
+- **Below the minimum**, the host funds no rung that day. Members who came to move are told "no factory today, try tomorrow". On a closing day with no rung, nobody can be carried: the closing rung closes only if every member still holding a balance in it chose to leave to the chain (departing outputs) or has a zero balance; otherwise it is left as it is, and its members are left behind (7.1).
 
 ### 5.3 The combined close-and-fund transaction
 
