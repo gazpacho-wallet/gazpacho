@@ -50,11 +50,23 @@ static void print_hex(const uint8_t *b, size_t n)
     for (size_t i = 0; i < n; i++) printf("%02x", b[i]);
 }
 
+static gz_signer_t *g_sg;   /* wiped and freed at exit, on every path */
+static void signer_free(void)
+{
+    if (g_sg) {
+        gz_signer_wipe(g_sg);
+        free(g_sg);
+        g_sg = NULL;
+    }
+}
+
 static gz_signer_t *signer(const gz_sg_slot_t *sl, uint8_t factory[33])
 {
     gz_sg_config_t c;
     uint8_t contribution[33];
     gz_signer_t *sg = malloc(gz_signer_size());
+    g_sg = sg;
+    if (atexit(signer_free) != 0) exit(1);
     memset(&c, 0, sizeof c);
     c.secp = test_ctx();
     c.role = GZ_SG_ROLE_HOST;
@@ -158,7 +170,12 @@ int main(int argc, char **argv)
                                        w.in.funding_script, 34) &&
              factory_build_tree(f) && factory_sign_all(f) && factory_verify_all(f);
         gzw_wipe(kps, sizeof kps);
-        if (!ok || f->n_nodes != T.n_nodes) { fprintf(stderr, "the import refuses or differs\n"); return 1; }
+        if (!ok || f->n_nodes != T.n_nodes) {
+            fprintf(stderr, "the import refuses or differs\n");
+            factory_free(f);
+            free(f);
+            return 1;
+        }
         for (uint32_t i = 0; i < T.n_nodes; i++) {
             const factory_node_t *nd = &f->nodes[i];
             const gz_tree_node_t *m = &T.node[i];
@@ -221,8 +238,6 @@ int main(int argc, char **argv)
         printf(" tx ");
         print_hex(buf, len);
         printf("\n");
-        gz_signer_wipe(sg);
-        free(sg);
         return 0;
     }
     return 2;
