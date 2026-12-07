@@ -173,3 +173,5 @@ Privacy roadmap (owner decision 16g): Slice 1 sends a generic user agent, uses a
 - Whether the restore rules survive an independent review.
 - The burial depth, the funding and unfinished deadlines, and the confirmation allowance per transaction.
 - Whether the libsecp256k1 session functions, given an unset structure, fail an argument check (and so abort) in the pinned build. Expected, not tested.
+
+Second threat model, with deadlines, a threat-to-test matrix and the hostile-host test suite: [`docs/design-2026-12/THREAT-MODEL-2.md`](design-2026-12/THREAT-MODEL-2.md).
