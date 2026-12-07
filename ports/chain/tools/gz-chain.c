@@ -9,6 +9,12 @@
  * every check passed; for `broadcast` and `package`: a server took it; for
  * `package --probe`: every server said whether it has a package endpoint);
  * 1 no such answer; 2 bad usage or a refused request.
+ *
+ * Built a second time as gz-chain-test (GZ_CHAIN_TOOL_TEST, tests only, never
+ * installed), it also takes --test-regtest: the local test chain, for the
+ * regtest half of plan S12. It needs --server; regtest has no public
+ * servers. The program's own rule is the same (gazpacho-test --test-regtest,
+ * P4.6): regtest is allowed only in a test build.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -78,6 +84,12 @@ static void usage(FILE *to) {
           "                         sending a body that is not a package: 400 means yes,\n"
           "                         404 no. Nothing is broadcast\n"
           "\n"
+#ifdef GZ_CHAIN_TOOL_TEST
+          "test build: --test-regtest uses the local test chain (Bitcoin Core regtest)\n"
+          "and needs --server.\n"
+          "\n"
+#endif
+
           "The network defaults to signet. Without --server, the servers listed in\n"
           "docs/CHAIN-SERVERS.md for the network are used, each with its operator named.\n"
           "Addresses must be https, except http for a server on this machine (localhost,\n"
@@ -618,6 +630,11 @@ int main(int argc, char **argv) {
       a.operators[a.n - 1] = argv[i];
     } else if (strcmp(argv[i], "--probe") == 0) {
       a.probe = true;
+#ifdef GZ_CHAIN_TOOL_TEST
+    } else if (strcmp(argv[i], "--test-regtest") == 0) {
+      gz_network_allow_regtest(true);
+      a.network = GZ_NET_REGTEST;
+#endif
     } else if (argv[i][0] == '-' && argv[i][1] == '-') {
       fprintf(stderr, "gz-chain: unknown option %s\n", argv[i]);
       return 2;
@@ -653,6 +670,11 @@ int main(int argc, char **argv) {
     return 2;
   }
 
+  /* No public servers for regtest: default_servers would give signet's. */
+  if (a.n == 0 && a.network == GZ_NET_REGTEST) {
+    fprintf(stderr, "gz-chain: the local test chain needs --server\n");
+    return 2;
+  }
   if (a.n == 0) {
     const server_entry *d = default_servers(a.network);
     while (d[a.n].url != NULL && a.n < GZ_MULTI_MAX_SERVERS) {
