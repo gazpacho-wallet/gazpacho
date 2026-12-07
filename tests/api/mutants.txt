@@ -32,7 +32,7 @@ events-keep-session-awake	ports/api/route.c	if (strcmp(r->user, "1") == 0) s->la
 ninth-ends-newest	ports/api/session.c	if (!oldest || srv->sess[i].last_used < oldest->last_used)	if (!oldest || srv->sess[i].last_used > oldest->last_used)
 fresh-window-ignored	ports/api/route.c	if ((r->route->flags & F_FRESH) && !r->fresh && !r->bearer) {	if (0) {
 fresh-forever	ports/api/session.c	return s && gz_now_ms(srv) < s->fresh_until;	return s != NULL;
-resume-without-fresh	ports/api/route.c	if (!r->fresh && !r->bearer) { gz_respond_error(srv, c, 403, "fresh_sign_in_needed", NULL, NULL); break; }	
+resume-without-fresh	ports/api/route.c	if (!r->fresh && !r->bearer) { gz_respond_error(srv, c, 403, "fresh_sign_in_needed", NULL, NULL); break; }		2
 attempts-gate-off	ports/api/route.c	        gz_attempts_gate(srv, now_ms, &retry)) {	        0) {
 wrong-not-counted	ports/api/route.c	        gz_attempts_wrong(srv, now_ms);	
 delay-never-doubles	ports/api/session.c	delay = k >= 10 ? 900 : ((int64_t)1 << k);	delay = 1;
@@ -82,7 +82,7 @@ no-store-missing	ports/api/http.c	%s%s%sCache-Control: no-store	%s%s%sX-Mutant: 
 421-with-body	ports/api/route.c	gz_respond(srv, c, 421, BK_EMPTY, NULL, NULL, 0);	gz_respond_error(srv, c, 421, "bad_host", NULL, NULL);
 unknown-field-accepted	ports/api/route.c	        if (!known) {	        if (0) {
 unknown-query-accepted	ports/api/route.c	if (!ok) { gz_respond_error(srv, c, 400, "unknown_field", fieldname, NULL); return 1; }	
-kind-a-skips-check	ports/api/route.c	        call_backend(srv, c, 1, &answered);\n        if (answered) break;	        answered = 0;
+kind-a-skips-check	ports/api/route.c	        call_backend(srv, c, 1, &answered);\n        if (answered) break;	        answered = 0;	1
 two-session-headers	ports/api/route.c	    if (r->session_count > 1) return answer(srv, c, 401, "not_signed_in", NULL);	
 # Review A of PR 26: the mutants of its section 4 that no test killed, now each with a test.
 two-authorization	ports/api/route.c	if (r->auth_count > 1) return answer(srv, c, 400, "two_credentials", NULL);	
