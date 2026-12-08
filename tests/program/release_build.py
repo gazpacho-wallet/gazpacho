@@ -54,6 +54,9 @@ TEST_STRINGS = (b"--test-pings", b"--test-ready-cap", b"--test-log-sends", b"key
                 b"--test-funding-rate", b"test-funding-rate plan", b"--test-funding-child", b"test-funding-child package",
                 b"--test-withhold-ack", b"test-withhold-ack dropped",
                 b"--test-replay-propose", b"test-replay-propose sent", b"test-replay-propose answer",
+                b"--test-abort-after-partials", b"test-abort-after-partials cancel", b"--test-unfinished-ms",
+                b"test-abort-after-partials retry", b"in0=%s:%u must=%s txid=%s",
+                b"--test-abort-reuse-outpoint",
                 # Slice 1.5 P0: every other --test-* name the test build knows (program/options.c)
                 b"--test-ping-ms", b"--test-crash-at-ping", b"--test-crash-after-save", b"--test-crash-after-record",
                 b"--test-crash-after-counter", b"--test-crash-before-confirm", b"--test-exit-after-send",
@@ -71,7 +74,8 @@ TEST_STRINGS = (b"--test-pings", b"--test-ready-cap", b"--test-log-sends", b"key
 # Each fault switch (Slice 1.5 P6), by name, with its value if it takes one: the release build refuses it.
 FAULT_SWITCHES = (("--test-never-fund",), ("--test-fund-after-blocks", "40"), ("--test-replace-funding", "300"),
                   ("--test-funding-rate", "50"), ("--test-funding-child", "200"), ("--test-withhold-ack",),
-                  ("--test-replay-propose",))
+                  ("--test-replay-propose",), ("--test-abort-after-partials",), ("--test-abort-reuse-outpoint",),
+                  ("--test-unfinished-ms", "20000"))
 # In both builds: the key port's command gate runs on every USER_COMMAND (review of PR 53, H1).
 BOTH_STRINGS = (b"key-scope-open scope=", b"key-join-armed scope=", b"key-scope-closed scope=",
                 b"key-join-granted scope=", b"key-join-grant-used ok=")

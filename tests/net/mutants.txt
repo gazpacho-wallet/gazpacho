@@ -312,8 +312,8 @@ p2-seat-not-found	ports/net/peers.c	if (memcmp(p->seats[i], c->node_id, 33) == 0
 p2-unseat-ignored	ports/net/peers.c	memcpy(p->seats[i], p->seats[--p->n_seats], 33);	
 p2-close-after-send-no-flush	ports/net/peers.c	c->close_by = now_ms() + (queued(c) ? p->cfg.send_ms : 0);\n    return GZ_PEERS_OK;	c->close_by = now_ms();\n    return GZ_PEERS_OK;
 p2-close-after-send-wrong-why	ports/net/peers.c	c->close_why = GZ_PEER_WHY_CLOSED_LOCAL;	c->close_why = GZ_PEER_WHY_LOCAL;
-p2-network-any	ports/net/peers.c	if (memcmp(config->chain, GZ_LN_CHAIN_SIGNET, 32) != 0 && memcmp(config->chain, GZ_LN_CHAIN_TESTNET4, 32) != 0) {	if (0) {
-p2-network-mainnet-only	ports/net/peers.c	if (memcmp(config->chain, GZ_LN_CHAIN_SIGNET, 32) != 0 && memcmp(config->chain, GZ_LN_CHAIN_TESTNET4, 32) != 0) {	if (memcmp(config->chain, GZ_LN_CHAIN_MAINNET, 32) == 0) {
+p2-network-any	ports/net/peers.c	memcmp(config->chain, GZ_LN_CHAIN_SIGNET, 32) != 0 && memcmp(config->chain, GZ_LN_CHAIN_TESTNET4, 32) != 0	0
+p2-network-mainnet-only	ports/net/peers.c	memcmp(config->chain, GZ_LN_CHAIN_SIGNET, 32) != 0 && memcmp(config->chain, GZ_LN_CHAIN_TESTNET4, 32) != 0	memcmp(config->chain, GZ_LN_CHAIN_MAINNET, 32) == 0
 p2-network-no-testnet4	ports/net/peers.c	memcmp(config->chain, GZ_LN_CHAIN_SIGNET, 32) != 0 && memcmp(config->chain, GZ_LN_CHAIN_TESTNET4, 32) != 0	memcmp(config->chain, GZ_LN_CHAIN_SIGNET, 32) != 0
 p2-dispatch-no-timers	ports/net/peers.c	    p->pf_n = 0;\n    run_timers(p);	    p->pf_n = 0;
 p2-pollfds-events-not-urgent	ports/net/peers.c	if (p->head) *timeout_ms = 0;\n    else 	

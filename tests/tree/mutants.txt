@@ -275,7 +275,7 @@ c5-path-length	core/tree/checks.c	if (idx >= 0 || n != d + 2)	if (idx >= 0)
 c5-timeout-direction	core/tree/checks.c	(int64_t)nd->cltv != want)	(int64_t)nd->cltv > want)
 c7-found-once	core/tree/checks.c	if (found != 1)	if (found < 1)
 own-leaf-position	core/tree/checks.c	 || t->node[t->leaf_state[own]].first != own)	)
-leaf-tx-outputs-1	core/tree/shape.c	if (tr_level(levels, nl, d) == GZ_TERMS_LEAF_PS && m == 1) return 2;	if (tr_level(levels, nl, d) == GZ_TERMS_LEAF_PS && m == 1) return 1;
+leaf-tx-outputs-1	core/tree/shape.c	if (tr_level(levels, nl, d) == GZ_TERMS_LEAF_PS && m == 1) return 2;	if (tr_level(levels, nl, d) == GZ_TERMS_LEAF_PS && m == 1) return 1;	1
 split-leaves-count	core/tree/terms.c	 || leaves != m)	)
 # equivalent leaf-signers-2: check_import already requires n_signers == 1 + count on every node, and a rebuilt leaf has count 1
 # equivalent c5-path-length: the rebuilt tree's leaf is at depth d with d + 1 ancestors
