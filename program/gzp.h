@@ -129,6 +129,17 @@ typedef struct {
     int test_sign_delay_ms;        /* ... reported this long after the hand-off */
     int test_ready_cap;            /* a member's ready built in this many bytes (an over-limit ready: K1) */
     int test_sign_tick_ms;         /* the signing engine's tick (0: its own, 1 s) */
+    /* Slice 2's test switches (docs/SLICE-2-PLAN.md, SL2-E4; switches2.h). The
+     * payment ones are kept for the channel and payment engines, which read
+     * them once they exist; until then each is announced as not acting. */
+    int test_final_cltv_short;     /* payer: the final expiry N blocks short of L8 */
+    int test_host_accept_short_delta; /* host: accept an incoming payment N blocks short of its delta (S2-D9) */
+    int test_host_no_remove;       /* host: a fulfilled payment is kept, never removed */
+    int test_host_publish_revoked; /* host: publish its revoked commitment number N (0: none; set: N + 1) */
+    int test_payee_hold;           /* payee: the secret is withheld */
+    int test_payer_claim_timeout;  /* payer: the host's fulfil refused, the payment claimed by timeout */
+    int test_kill_after_send_kind; /* exit once the M-th message of this kind is sent, before any later write */
+    int test_kill_after_send_n;    /* M (0: off) */
     int tip;                       /* --tip: the tip to start from until the chain reports one (0: none) */
     /* a setting, both builds */
     int member_signing;            /* 0 at-join (the default), 1 auto, 2 when-unlocked (composite-node.md 12.2) */
