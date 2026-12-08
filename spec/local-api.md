@@ -51,6 +51,18 @@ Added in draft 5 (checked 2026-11-16 against the document itself):
 |---|---|---|
 | HTML workers | HTML Living Standard, "Shared workers and the `SharedWorker` interface", https://html.spec.whatwg.org/multipage/workers.html | The constructor is `constructor((TrustedScriptURL or USVString) scriptURL, …)`, and its first step gets a Trusted Type compliant string for `TrustedScriptURL` with the sink name "SharedWorker constructor". Under the pages' `require-trusted-types-for 'script'; trusted-types 'none'` (5.4) no policy can make a `TrustedScriptURL`, so a page cannot create a shared worker; hence 10.3 has none |
 
+## Changes, 2026-12-08: diagnostic mode (a dated addition under the proto-spec freeze)
+
+Not reviewed. Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers. Owner decisions of 2026-12-08 (`spec/diagnostics.md` 1, DG-O1 to DG-O4). Privacy-relevant: two independent reviews before any code. Release mark **1.0.0**, built early (phase 2 of `spec/diagnostics.md`).
+
+| Change | Where |
+|---|---|
+| A fifth settings scope, Diagnostics, with its calls: the mode, reading entries, following a chain, export, erase | 20.5 |
+| `status.diagnostics` (the banner), also while locked | 11.1, 20.5 |
+| Event topic `diagnostics` | 10.2 |
+| `settings_changed` activity entries for the mode (its `params.scope = "diagnostics"`) | 19 (no new kind) |
+| `GET /api/v1/about` gains `diagnostics_default` (`on`, `off`) | 20.4 |
+
 ## Changes, 2026-12-06: the host's recovery (Slice 1.5, P5, INTERIM)
 
 Not itself reviewed. From the P5 design; the engine's rules are `spec/exit.md` 6.8's. Every value below is INTERIM and goes at the re-import of #508.
@@ -288,7 +300,7 @@ Every finding (F1 to F24) and every Slice 1 gap (G1 to G14, the numbered list of
 17. Payments
 18. On-chain wallet
 19. Activity record
-20. Settings by scope
+20. Settings by scope (20.5 Diagnostics, 2026-12-08)
 21. Discovery
 22. Status values the safety wording needs
 23. Tests
@@ -1138,6 +1150,7 @@ data: {"topic":"lobby","id":"lob_7k2q","seq":1532}
 | `activity` | | A new activity entry |
 | `discovery` | query | The lobby list, the host list, or the state of a discovery query (21) |
 | `settings` | | Any settings scope, backup times, server checks |
+| `diagnostics` | | Diagnostic mode turned on or off, its writer's state, an export ready (20.5; 2026-12-08) |
 | `hosting` | | Hosting overview, ladder, earnings, setup |
 | `reset` | | Everything: draw again from nothing (after a restore, after the core was rebuilt from storage, or when the client is too far behind) |
 
@@ -1210,6 +1223,7 @@ One call gives everything that is on every screen: the strip, the attention list
   "pause": { "state": "off", "since_at": null, "lobby_ids": [] },
   "lock": null,
   "interface": { "peer_check": "same_user_only", "memory_locked": true },
+  "diagnostics": { "on": true, "source": "build_default", "until": null, "state": "writing" },
   "doing": { "code": "in_lobby_waiting", "lobby_id": "lob_7k2q", "role": "joined", "params": { "ready": 38, "target": 50, "minimum": 30 }, "since_at": 1794434000 },
   "lobbies": [ { "lobby_id": "lob_7k2q", "role": "joined", "stage": "open", "code": "in_lobby_waiting", "since_at": 1794434000 }, { "lobby_id": "lob_4c08", "role": "hosted", "stage": "open", "code": null, "since_at": 1794431000 } ],
   "connection": {
@@ -2597,7 +2611,7 @@ Entries and their saved copies are saved in the journal as section 7.5 says, in 
 
 ## 20. Settings by scope
 
-Four scopes, as concept H's Settings: Wallet, Watching, Connections, Application. Conditions and lobby terms are **not** settings (options map, "never a setting"). Each scope is one `GET` and one `PATCH`; a `PATCH` names only the fields it changes and carries `based_on_version`.
+Four scopes, as concept H's Settings: Wallet, Watching, Connections, Application; and since 2026-12-08 a fifth, Diagnostics (20.5, `spec/diagnostics.md`). Conditions and lobby terms are **not** settings (options map, "never a setting"). Each scope is one `GET` and one `PATCH`; a `PATCH` names only the fields it changes and carries `based_on_version`.
 
 Nothing in any scope switches off a safety check, the two-server rule, saving before sending, answering an old state, leaving before the end, or the refusal of mainnet. A request that tries answers `400`, code `not_a_setting`.
 
@@ -2669,9 +2683,65 @@ Server `state`: `ok`, `catching_up`, `lagging`, `disagrees`, `unreachable`.
 
 | Call | Release | Notes |
 |---|---|---|
-| `GET /api/v1/about` | 1.0.0 | `{ "version", "dedication": "…", "credits": [ … ], "licences": [ { "name", "text" } ] }` (decision 7) |
+| `GET /api/v1/about` | 1.0.0 | `{ "version", "dedication": "…", "credits": [ … ], "licences": [ { "name", "text" } ], "diagnostics_default": "on"\|"off" }` (decision 7; `diagnostics_default` 2026-12-08, `spec/diagnostics.md` 3.2) |
 | `GET /api/v1/logs` | 1.0.0 | `?cursor&level=info\|warn\|error`. The program's own log lines, which hold no secrets (5.5) |
 | `GET /api/v1/glossary` | later reserved | The interface holds the words in 1.0.0 |
+
+### 20.5 Diagnostics (1.0.0, built early; 2026-12-08)
+
+Diagnostic mode and the diagnostic trace are `spec/diagnostics.md`'s. Every call here follows that document's rules; in short: nothing is recorded while the mode is off (DG-R2); the trace never holds a secret (DG-R4); reading needs an unlocked wallet; an export is made only when the person asks, and the program never sends it anywhere (DG-R9).
+
+**`GET`/`PATCH /api/v1/settings/diagnostics`**
+
+```json
+{
+  "version": 5,
+  "on": true,
+  "source": "person",
+  "until": 1794438000,
+  "build_default": "on",
+  "state": "writing",
+  "cap_bytes": 524288000,
+  "keep_days": 30,
+  "used_bytes": 81264640,
+  "oldest_at": 1794100000,
+  "dropped_this_run": 0
+}
+```
+
+| Field | Values | Notes |
+|---|---|---|
+| `on` | `true`, `false` | Read-only; set by `mode` |
+| `mode` (write only) | `off`, `1h`, `24h`, `until_restart` | Ordinary session, no fresh sign-in: nothing leaves the device. Where the build default is on, `off` lasts until the next start (`spec/diagnostics.md` 3.1, DG-D8). Each change makes a `settings_changed` activity entry |
+| `source` | `build_default`, `person`, `command_line`, `null` when off | |
+| `until` | A time (seconds) or `null` (until restart, or off) | The earlier of this and the chosen duration of monotonic time ends it (`spec/diagnostics.md` 3.1) |
+| `build_default` | `on`, `off` | `GZ_DIAG_DEFAULT_ON`, read-only |
+| `state` | `off`, `writing`, `holding_until_unlock` (no trusted key yet, `spec/diagnostics.md` 7.4), `failed` (the writer stopped for this run, 8.2) | Read-only |
+| `cap_bytes` | 67,108,864 to 4,294,967,296 | Default 524,288,000 (proposed) |
+| `keep_days` | 1 to 365 | Default 30 (proposed) |
+| Read-only: `used_bytes`, `oldest_at`, `dropped_this_run` | | |
+
+`status.diagnostics` (11.1) is `{ "on", "source", "until", "state" }`; `null` when the mode is off and `state` is not `failed`. It is served while locked too, with or without a session: it holds no amount, date of a factory or identifier (storage 8.6 item 3). The interface shows the banner of `spec/diagnostics.md` 3.4 whenever `on` is `true` or `state` is `failed`.
+
+**Reading** (unlocked only; `423 wallet_locked` while locked)
+
+| Call | Request | Answer |
+|---|---|---|
+| `GET /api/v1/diagnostics/entries` | `?factory&lobby&channel&component&type&txid&outpoint&from&to&cursor&limit` (9's paging; `limit` at most 500) | `{ "entries": [ … ], "next_cursor" }`, newest first. Each entry is the JSON object of `spec/diagnostics.md` 4, as recorded |
+| `GET /api/v1/diagnostics/chains/{corr}` | `?run` (default: this run) | `{ "run", "corr", "entries": [ … ] }` in order of `seq`; the interface draws the tree by `cause`. At most 5,000 entries, then `truncated: true` |
+
+**Export and erase**
+
+| Call | Request | Answer | Errors |
+|---|---|---|---|
+| `POST /api/v1/diagnostics/exports` | `{ "request_id", "level": "redacted"\|"full", "from", "to", "filters": { "factory", "lobby", "channel", "component" }, "confirm_level" }`. `full` needs a fresh sign-in (4.8) and `confirm_level: "full"` | `202 { "export_id", "state": "making" }`; a `diagnostics` event when ready | `fresh_sign_in_needed`, `confirm_mismatch`, `wallet_locked`, `diagnostics_empty` (nothing in the range) |
+| `GET /api/v1/diagnostics/exports/{id}` | | `{ "export_id", "state": "making"\|"ready"\|"failed", "level", "entries", "bytes" }` | `not_found` |
+| `GET /api/v1/diagnostics/exports/{id}/file` | | The file of `spec/diagnostics.md` 10.3, `application/gzip`, `Content-Disposition: attachment`, `Cache-Control: no-store`. Kept for 10 minutes after it is ready or until downloaded once, whichever is first, then deleted | `not_found` |
+| `POST /api/v1/diagnostics/erase` | `{ "request_id", "confirm": "erase_diagnostics" }`, fresh sign-in | `{ "segments_deleted", "bytes_freed" }`. Deletes every closed segment and starts a new one if the mode is on | `fresh_sign_in_needed`, `confirm_mismatch` |
+
+- The command line has the same calls (`gazpacho diag …`, `spec/diagnostics.md` 3.3).
+- No call sends a trace or an export anywhere; there is no upload call, now or reserved.
+- The API server's own request entries (`api.request`) never hold a body, a header value or a query value (`spec/diagnostics.md` 5.7).
 
 ---
 

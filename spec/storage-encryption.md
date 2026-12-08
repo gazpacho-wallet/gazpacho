@@ -4,6 +4,17 @@ Specification draft 4, 2026-12-03. **Draft 4 adds `payout_high` to the guard's c
 
 **Why it exists.** The owner decided on 2026-11-12 that every file the wallet keeps is encrypted from the start, on test networks too, and that the person signs in by typing the **wallet passphrase**, which unlocks the storage key, as in desktop wallets such as Sparrow (owner decisions 13 and 14, `docs/ux/decisions.md`; `spec/local-api.md`). The bar is "elite cryptography quality". This document is the cryptography: how a passphrase becomes a key, how the journal and the other files are sealed, what a thief with a copy of the files learns, what a locked wallet can still do, and what cannot be defended without state kept elsewhere.
 
+## Changes, 2026-12-08: the diagnostic trace (a dated addition under the proto-spec freeze)
+
+Not reviewed. Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers. Owner decisions of 2026-12-08: diagnostic mode, encrypted at rest, written while locked (`spec/diagnostics.md` 1, DG-O1 to DG-O4). Privacy-relevant: two independent reviews before any code.
+
+| Change | Where |
+|---|---|
+| Three labels: `diagnostics key` (from MSK, the X25519 secret key of the trace), `diagnostics segment` (from an X25519 shared secret, each segment's sealing key), `diagnostics public key` (from KB, the tag of `diag/diag.gzk`) | 4.4 |
+| While locked the program may also hold the open trace segment's keys and the trace's public key; neither opens anything but the open segment | 8.1 |
+| The trace (`diag/`) is in no export, and never in the host's copy | 11 |
+| The trace is a file of its own, not the log of 12.1; 12.1's "Nothing is written before unlock" stays true of `log.gzl` | 12.4 |
+
 ## Changes, 2026-12-07: per-output penalty ladders (option C)
 
 Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers. Not itself reviewed.
@@ -324,6 +335,9 @@ Implemented with libsodium's `crypto_kdf_hkdf_sha256_extract` and `_expand` (13)
 | KWP | KB | `watch penalties` | chain, file_id of `watch.gzp` | Penalty file header and entries |
 | KWL | KB | `watch log` | chain, file_id of `watch.gzl` | The watcher's log |
 | KA | KB | `attempts` | chain | The attempts file's tag (12.3; HMAC key, not a sealing key) |
+| dsk | MSK | `diagnostics key` | chain, vault_id | Not a sealing key: the X25519 secret key of the diagnostic trace (`spec/diagnostics.md` 7.2; 2026-12-08) |
+| KT | X25519(e, dpk) ‖ E ‖ dpk | `diagnostics segment` | chain, segment_id | One trace segment's frames (`spec/diagnostics.md` 7.2, 7.5) |
+| KDG | KB | `diagnostics public key` | chain | The tag of `diag/diag.gzk` (HMAC key, not a sealing key; `spec/diagnostics.md` 7.4) |
 
 "seed" is the 64-byte BIP 39 seed (empty BIP 39 passphrase). PKx is Argon2id over the export slot's own salt and parameters. No storage key is ever a signing key; BIP 32's master derivation is HMAC-SHA512 keyed with "Bitcoin seed", a different function and key.
 
@@ -535,7 +549,7 @@ Encryption is a step inside `journal.md` 4's step 1; its order rules hold.
 | State | Keys in memory | What runs |
 |---|---|---|
 | **No wallet** | None | First-run calls only |
-| **Locked** (after every start; after "lock the wallet"; after an unlock that did not start the node, 8.2) | Only KWB, KWP, KWL and KA, opened from KB in the OS store (Slice 1: none, since it makes no KB). Not the passphrase, PK, MSK, the seed or the words | **The watcher** (8.7), never the node: it cannot read or write the journal and signs nothing. **Slice 1 builds no watcher**: a locked Slice 1 wallet watches nothing and says so (`local-api.md` 4.7, reason `no_bundle`) |
+| **Locked** (after every start; after "lock the wallet"; after an unlock that did not start the node, 8.2) | Only KWB, KWP, KWL and KA, opened from KB in the OS store (Slice 1: none, since it makes no KB); and, while diagnostic mode is on, the open trace segment's KT and its nonce key and the trace's public key `dpk` (2026-12-08, `spec/diagnostics.md` 7.2: they open only the segment being written). Not the passphrase, PK, MSK, the seed, the words or `dsk` | **The watcher** (8.7), never the node: it cannot read or write the journal and signs nothing. **Slice 1 builds no watcher**: a locked Slice 1 wallet watches nothing and says so (`local-api.md` 4.7, reason `no_bundle`) |
 | **Unlocked** | MSK; KJ, KL, KG, KH; the storage layer's copy of the seed; the KB subkeys | The node; the watcher is stopped (`spec/exit.md` W1). Signing out of the browser does not lock |
 
 "Lock the wallet" follows `spec/exit.md` 5.6 and W1: **held** (not refused) while an incoming payment's secret is released and unsettled, after new payments are stopped; held too while partial signatures are out in a round (`local-api.md` 4.7); otherwise the node stops, the bundle and the penalty file are checked current (8.7.4 rule 3), the journal, mark file and log are closed, every key except the KB subkeys is wiped, and the watcher starts.
@@ -831,6 +845,8 @@ KC = keys(seed, `start counter`, chain) (4.4), so a restore from the words can r
 | Restores | Factories, once the words restored the keys; everything from the file and the passphrase if the words were included | Factories, once the words restored the keys |
 | Against a thief of the file | The passphrase at 1 GiB, 4 passes (4.2); with the words included, the file is a passphrase-protected seed backup and the interface says so | 256 bits |
 
+**The diagnostic trace is in neither profile** (2026-12-08, `spec/diagnostics.md` 7.7): `diag/` is never exported, never offered to the host's copy and never restored.
+
 **Why the host's copy must not open with the passphrase.** The host keeps every member's copy and is the adversary of `safety-rule.md` 2; a passphrase-opened copy would let it guess passphrases offline and, for a weak one, take the money.
 
 **Format** (big-endian):
@@ -873,6 +889,10 @@ The program creates the folder owner-only (POSIX 0700; on Windows an owner-only 
 `attempts.gza`, for `local-api.md`'s passphrase limit across restarts. 85 bytes: `magic` ASCII `GZTRIES1` (8); `chain` (32); `counter` (`u64`, raised at every write); `wrong_in_a_row` (`u32`); `last_wrong_s` (`u64`); `blocked_until_s` (`u64`); `mode` (`u8`: 1 checksum, 2 keyed); `check` (16): in mode 2, HMAC-SHA256(KA, the 69 bytes before) truncated; in mode 1, SHA-256 of them truncated. Mode 2 whenever KB is available, which the locked 1.0.0 program has once a bundle exists (review F20): a folder-only writer (a sync conflict, a malicious sync peer) cannot forge the count. **Slice 1 uses mode 1**: it makes no KB (8.7.3), so a Slice 1 attempts file is the plain-checksum one, and the limit across restarts holds against a crash or a restart but not against a folder-only writer. **Replay** (review R2-9): each write also stores its `counter` as `attempts_counter` in the store record (8.7.3), and a file whose counter is below it is read as the strictest state, so an older valid file put back does not reset the count either. A missing or damaged file, a mode 1 file where KB exists, or an older one, is read as the strictest state (`blocked_until_s` = now + 15 minutes). Nothing of a file that fails its check is used, its `counter` included (storage-crypto review B, L2): unauthenticated bytes could otherwise pin the counter at 2^64 − 1, after which no older file would ever be "below" the store record. Mode 1 then continues the counter from 0; mode 2 from the store record's `attempts_counter`. Without a key store (mode 1) replay is not caught; online guessing stays bounded by Argon2id's cost per guess. Vector E14.
 
 **Threat model of the delays.** They defend against an attacker who can reach the local API but cannot change the system clock: the block is an absolute end time on the wall clock, and a file whose block ends more than 15 minutes from now is cut to 15 minutes, so a clock set back can lengthen a delay but never shorten it. Setting the clock forward skips a delay, but needs the administrator's rights (CAP_SYS_TIME or the like), and an administrator can copy `keys.gzk` and guess offline with no delay at all. **Planned hardening** (a follow-up of PR 54): measure the delays on the boot-time clock (CLOCK_BOOTTIME and the boot id kept in the file) within one boot, the wall clock only across a reboot.
+
+### 12.4 The diagnostic trace
+
+`diag/` (2026-12-08): `spec/diagnostics.md` 7. A file of its own, sealed to a public key whose secret key comes from MSK, so the locked program and the watcher can write it and only the unlocked wallet can read it. It is not 12.1's log, and 12.1's rule that nothing is written before unlock stays true of `log.gzl`.
 
 ## 13. The library
 
