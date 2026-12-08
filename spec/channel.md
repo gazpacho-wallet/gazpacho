@@ -22,6 +22,15 @@ Companion documents: `exit.md` (sections 3 to 7 and 10.1: CH-1 to CH-25, CH-OP-1
 
 **Requirement words.** MUST, MUST NOT, SHOULD, SHOULD NOT and MAY as in BOLT 0 (RFC 2119). "The member" is the member's wallet; "the host" is the host's program. Where a rule binds only one side it says "the member (reader)" or "the host (writer)" as `exit.md` does. Every section ends with its **rationale**.
 
+## Changes, 2026-12-08: one key on two outputs, and the host reserve (DESIGN-2-BUILD S4)
+
+**A marked, dated exception to the frozen proto specs (2026-12-08):** the owner keeps `spec/` as the proto specs while a new set is written; whether design 2's edits go here or only into the new set is open (`docs/design-2026-12/DESIGN-2-BUILD.md` D2B-19), and this pass follows the note's recommendation to edit `spec/` and carry each edit into the new set. Built on tentative owner decisions (2026-12-07). Not itself reviewed.
+
+| Change | Where | DESIGN-2-BUILD |
+|---|---|---|
+| CN-3a: under design 2 the channel output and the leaf kickoff's output into the leaf transaction share one key; the channel engine takes the outpoint only from the held tree and signs no other spend under that key (D2B-18) | 2 | CH-1 |
+| The member-imposed host reserve: balance + pending incoming ≤ `channel_sat` − `host_reserve`, `host_reserve` ≥ C_E; proposed (D2B-21, owner question 6) | 7.2, 7.3 L2a | CH-2 |
+
 ## Contents
 
 0. The design in brief
@@ -99,6 +108,8 @@ Out, and where it lives:
 **CN-2. The script under design 2.** `OP_1 <Q>`, where `P = KeyAgg(host factory key, member factory key)` in the tree's signer order (MuSig2, BIP 327 v1.0.0) and `Q = P + TapTweak(x(P))·G` (BIP 86 form: the key commits to no script). There is no script path: the INTERIM host timeout leaf is gone under design 2 (`exit.md` 3.1, CH-3). The member (reader) MUST rebuild the script from the two keys and MUST refuse a tree whose channel output differs from it (`safety-rule.md` C8).
 
 **CN-3. INTERIM.** Under the current import the channel output also commits to the host-alone timeout leaf [C: upstream `src/factory.c` `add_node`; groundwork 1.10], so a commitment must sign under that tweak. That factory never passes the zero-balance gate (14), so its channel is opened at zero balance and never updated except by `update_fee`, which moves only the host's side (8.4, CN-17; rev152a L-3).
+
+**CN-3a. One key on two outputs (design 2)** (S4, 2026-12-08; `docs/design-2026-12/DESIGN-2-BUILD.md` CH-1, D2B-18). Under design 2 the channel output is CN-2's BIP 86 key with no tweak (the pin built with end height 0 gives exactly that, DESIGN-2-BUILD 2.3), and the leaf kickoff's output into the leaf transaction carries **the same key** (`exit.md` 3.1). The commitments sign under that key. The member's channel engine (reader) MUST take the channel outpoint only from CN-1, from its held tree, and MUST NOT sign any spend of any other outpoint under that key; the signing round signs the leaf transaction and the channel's payout under it (CN-4), and nothing else does. A signature commits to its outpoint (BIP 341), so the only risk is a member signing what it did not build, which `safety-rule.md` C1 forbids.
 
 **CN-4. Signing with it.** Every commitment spends the funding output on its key path, with a MuSig2 signature of both sides (3.4). The same key also signs the leaf's payout at E (`exit.md` 3.3) through the signing round, which keeps its own nonces (`signing-round.md` 8); the channel engine never shares a nonce with the round, and the round never signs a commitment (`safety-rule.md` 4.3).
 
@@ -308,6 +319,8 @@ The exit-fees design note (`docs/design-2026-12/EXIT-FEES.md` draft 2, merged wi
 
 The member's wallet MUST NOT let its balance plus its pending incoming payments exceed its capacity `channel_sat`. The reserve P(r) stays on the host's side and is never paid to the member over the channel.
 
+**The member-imposed host reserve** (S4, 2026-12-08; **proposed**, `docs/design-2026-12/DESIGN-2-BUILD.md` CH-2, D2B-21, owner question 6 unanswered). The designer's incentive rests on "the clients do impose a minimum reserve on the LSP" (Delving topic 1242 post 1 [S]), and his nodes carry "any channel reserve imposed by clients on the LSP" (topic 1143 post 26 [S]). The member (reader) MUST NOT accept an update that leaves its balance plus its pending incoming payments above `channel_sat − host_reserve`, with `host_reserve` at least C_E at its `planning_feerate` (`exit.md` 5.10; 5,100 sat in T1-4 at 10 sat/vB), or the owner's floor if one is set. So a host that publishes the member's path to the leaf kickoff and leaves (`exit.md` 5.10's C_E case) still stands to lose `host_reserve` at E, and the fees above R it leaves to the member are bounded by what the member receives above its balance. It costs the member `host_reserve` of receiving room. Check L2a below.
+
 ### 7.3 The in-flight cap
 
 Before it **commits** an incoming payment (signs a commitment that contains it) and again before it **releases its secret**, the member checks, in this order:
@@ -316,6 +329,7 @@ Before it **commits** an incoming payment (signs a commitment that contains it) 
 |---|---|---|---|
 | L1 | The factory is a design-2 factory (the zero-balance gate) | 14 | **Refuse** at commit (CN-17: no incoming payment is ever committed in a non-design-2 factory); fail back at release, when the gate failed after the commit (CN-18) (rev152a M3) |
 | L2 | Balance + pending incoming ≤ `channel_sat` | CH-14 | Refuse |
+| L2a | Balance + pending incoming ≤ `channel_sat` − `host_reserve` (7.2; proposed, S4, 2026-12-08) | CH-14, D2B-21 | Refuse |
 | L3 | Number of payment outputs on either commitment ≤ `max_accepted_htlcs` (7.5) | BOLT 2 | Refuse |
 | L4 | Value of pending incoming ≤ the member's `max_htlc_value_in_flight` toward the host; default the capacity (CH-OP-4) | BOLT 2 | Refuse |
 | L5 | Until a counting copy has acknowledged a write for this channel, balance + pending incoming ≤ `UNPROTECTED_MAX` | CH-20 (a) | Fail back |

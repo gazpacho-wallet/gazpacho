@@ -6,6 +6,14 @@ This document defines the check a member's software runs before it contributes t
 
 Companion documents: `signing-round.md` (draft 5), `messages.md` (draft 3), `terms.md` (draft 3) and `journal.md` (draft 4), all brought in line with this draft; `exit.md` (draft 4; draft 3 replaced draft 2's "no end-date payout in 1.0.0" with design 2's payouts on every shared output; draft 2 rules this document still cites are INTERIM there), `storage-encryption.md` (draft 3) and `local-api.md` (draft 6), which the alignment section below uses; `THREAT-MODEL.md` (`docs/`).
 
+## Changes, 2026-12-08: a restored host (DESIGN-2-BUILD S4)
+
+**Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** Not itself reviewed. A marked, dated exception to the frozen proto specs, as S1's below (D2B-19).
+
+| Change | Where | DESIGN-2-BUILD |
+|---|---|---|
+| New host rule H22: a restored host publishes no commitment it cannot show to be its latest co-signed one; members never depend on it (D2B-16) | 10, H22 | SR-10 |
+
 ## Changes, 2026-12-08: the payout rules and the builder's end height (DESIGN-2-BUILD S2)
 
 **Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** Not itself reviewed. A marked, dated exception to the frozen proto specs, as S1's below (D2B-19). Each edit is marked "(S2, 2026-12-08)".
@@ -534,6 +542,8 @@ The host's software runs the same module with the roles exchanged, plus:
 - **H18.** The host's expiry delta toward a factory member, and its go-on-chain height for each payment it offers that member, cover that member's whole path, its own commitment and its HTLC-timeout transaction: (n + 1)·A + (B − 1) + M_host with n = d + 3.
 
 **H21. A failed lobby is spent back.** When a lobby ends (cancelled, or out of its signing budget) with no attempt Live and no funding broadcast, and the host sent `round_all_nonces` for any attempt of it, the host SHOULD spend funding input 0, which H11 makes common to every such attempt, back to its own wallet as the spend-back of H16 does: at once, and no later than the latest unfinished deadline of those attempts. Once it is buried, every member's records of every attempt of that lobby end under C4(d) and the lobby leaves the member's watch budget (C7). Without it the members' wallets stop following the lobby only when their budget is full, leave it and tell their people; nothing is lost either way, so this rule is hygiene. Once input 0 is spent and buried, by this rule or otherwise, every earlier attempt of the lobby is Dead, and the host's next attempt uses a new input 0. A funding already broadcast keeps the deadline spend-back of H16. The trigger is the host's own act (`round_all_nonces`), so it is one the host knows; a partial signature may have been sent without reaching it.
+
+**H22. A restored host** (S4, 2026-12-08; proposed, a host rule; `docs/design-2026-12/DESIGN-2-BUILD.md` D2B-16, path audit gap 6). A host that restores from a backup, or lost its journal, MUST NOT publish any commitment it cannot show to be its latest co-signed one, from its journal or from a copy it keeps in its own tower (`watchtower.md` 7.3); a revoked one is penalised by the member (`exit.md` O-1). It recovers by a close the member signs, by forcing the member out with a commitment shown to be latest (H6), or it loses that member's capacity at E (H20). **A member's safety does not depend on H22.**
 
 ## 11. What this rule does not protect against
 
