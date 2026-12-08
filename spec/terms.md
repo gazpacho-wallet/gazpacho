@@ -53,6 +53,21 @@ Not itself reviewed. From `docs/reviews/review-pr48.md` (accept after fixes).
 | F28 protocol id | No change here: the terms records carry no protocol field; the tags carry the domain | Section 6 |
 | Slice 1 values | Short factory life in T1 (144 blocks plus 36 of wind-down), so the host recovers its signet coins by its timeouts (**proposed, owner to confirm**) | Section 11 |
 
+## Changes, 2026-12-08: payment limits, invitation-only, the join check and the commitment's cost (SL2-A5f)
+
+**Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** Not itself reviewed. SAFE lane (it decides whether a member joins). **A marked, dated exception to the frozen proto specs (2026-12-08):** the owner keeps `spec/` as the proto specs while a new set is written; whether new rules go here or only into the new set is open (`docs/design-2026-12/DESIGN-2-BUILD.md` D2B-19, register row 227), and this pass follows D2B-19's recommendation to edit `spec/`, which governs the code, and to carry each edit into the new set. Source: `docs/SLICE-2-PLAN.md` piece SL2-A5f. The exit-fee rate R, the member's floor on it, `planning_feerate`, `max_exit_cost` and `max(C_E, C_leave)` are DESIGN-2-BUILD S3's (TM-1 to TM-4, pull request #167) and are not redefined here.
+
+| Change | Where | Source |
+|---|---|---|
+| Payment limits as adjustable host terms (74 `payment_min_sat`, 76 `payment_max_sat`, 78 `max_in_flight_sat`), compared with three new member conditions | 3, 4.6, 9 | Register row 171 |
+| Type 38 `invitation_only` made valid | 3 | Owner decision 10; register rows 7, 160, 173; `messages.md` 6.3, 6.11 |
+| Row 186's join check: refuse a new lobby when the wallet's coins cannot fund the worst-case concurrent claims of all its coin-backed factories; a wallet with no coin is not refused (owner decision 6) and runs every factory under the coinless cap | 9 | Register row 186; piece SL2-F3 |
+| The commitment's own cost in `C_leave`: `C_commit(r, 0) + C_sweep(r)` of `channel.md` 6.4 | 9 | `channel.md` 6.4 (#176); DESIGN-2-BUILD TM-3 |
+| No new terms vector for Slice 2: T1's bytes are unchanged | 4.6, 11 | Decision S2-D10, option (a) |
+
+- `[UNCLEAR] Row 186's join check against owner decision 6 — row 186 (proposed): "refuse a new join when the wallet cannot fund the worst-case concurrent claims of all its factories"; owner decision 6 (2026-12-03): no reserve, a member holds no coins for fees (exit.md 5.1); the designer: "move some funds onchain and reserve it for paying for unilateral close fees", and "This reserve is not locked" (1242/1) — read literally, row 186 refuses every join of a wallet with no coin, which decision 6 allows — options: (a) refuse only wallets that hold coins but too few, and let a wallet with none join with every factory under P-1's coinless cap; (b) a factory the coins do not cover runs under the coinless cap instead of being refused; (c) row 186 literally — (a): it keeps decision 6 for the coinless member, keeps row 186's refusal for the case it was written for (coins counted on that are not there), and fails closed: a wallet with coins never treats an uncovered factory as covered; (b) would let one wallet mix capped and uncapped channels by accident of coin order — revisit at the owner's answer on row 186, or with MULTI-FACTORY G1.`
+- `[OPTIONS] Payment limits: fixed or adjustable terms — row 171 (a): "host terms with ranges, checked against the member's conditions" — options: fixed terms (1 to 63); adjustable ranges (64 to 127) — adjustable, as row 171 says: a host can tune limits during the lobby inside a range the member has judged as a whole (decision 1's default, 9) — revisit if channel.md fixes them as protocol constants (row 171's own revisit).`
+
 ## 1. What the record is
 
 A host's terms for one lobby are two signed records.
@@ -112,11 +127,15 @@ Required unless marked. "Slice 1" says which values a Slice 1 app accepts; other
 | 30 | `channel_sat` | `u64` | 546 to 2,100,000,000,000,000 | | **The smallest channel a member gets**: every member's leaf pays at least this to its channel output (section 4.2). The leaf holds the same again as spare liquidity, plus fees. 546 is the import's dust limit [C: `channel.h:14`]; the maximum is the supply in satoshis. Draft 1 called this `leaf_amount_sat` and gave it two meanings (review 3, F4) |
 | 32 | `tree_feerate` | `u32` | 100 to 1,000,000 satoshis per 1,000 vbytes | | Fee rate of the tree transactions and payouts (section 4.2), **chosen and paid by the host** from the funding (section 4.4); each tree transaction pays it for its own signed size, and `round_propose` carries it in record 30. The import also allows 0 (no fee and a zero-value anchor); these terms do not. Thousandths of a satoshi per vbyte are needed: the owner's test rate is 0.1 sat/vB, which is 100 here and the floor (Bitcoin Core's relay floor from 29.1). The ceiling, 1,000 sat/vB, is far above any fee seen |
 | 34 | `switches` | `u8` | Bit 0 names, bit 1 chat, bit 2 rule-change requests; other bits 0 | 0 | `LOBBY.md`: three host switches. A set unknown bit is refused, since this is an even record |
+| 38 | `invitation_only` | `u8` | 1 | Optional; refused by Slice 1 apps | Seats only with the host's invitation or approval (`messages.md` 6.3, 6.11; owner decision 10; SL2-A5f, 2026-12-08). Absent: open to anyone. 0 is refused (absent says it) |
 | 64 | `joining_fee_sat` | 16 | Range, `min` ≤ `max` ≤ 2,100,000,000,000,000 | | A flat joining fee, taken from the first payment the member receives (decision 2). Not collected in Slice 1 |
 | 66 | `fee_base_msat` | 16 | Range, `max` ≤ 4,294,967,295 | | The per-payment base fee. The ceiling is BOLT 7's `fee_base_msat` width (`u32`) |
 | 68 | `fee_proportional_millionths` | 16 | Range, `max` ≤ 4,294,967,295 | | The per-payment proportional fee, in BOLT 7's unit and width |
+| 74 | `payment_min_sat` | 16 | Range, `max` ≤ `channel_sat` | Optional; refused by Slice 1 apps | The smallest payment the host forwards to or from a member (4.6; register row 171). Absent: no limit beyond the channel's |
+| 76 | `payment_max_sat` | 16 | Range, `min` at least 74's `max` when 74 is present, `max` ≤ `channel_sat` | Optional; refused by Slice 1 apps | The largest single payment (4.6) |
+| 78 | `max_in_flight_sat` | 16 | Range, `max` ≤ `channel_sat` | Optional; refused by Slice 1 apps | The most a member's channel carries in pending payments toward the member (4.6) |
 
-Reserved even types, not valid in draft 2: 70 a joining fee as a share of the chain cost with a ceiling (decision 2, proposed for 1.0.0, **(open)**); 72 the fee for extra receiving room (1.1.0, decision 3); 36 the share of seats for members who bring nothing; 38 invitation-only. An app that sees one refuses the lobby, which is the right default for a term it cannot judge.
+Reserved even types, not valid in draft 2: 70 a joining fee as a share of the chain cost with a ceiling (decision 2, proposed for 1.0.0, **(open)**); 72 the fee for extra receiving room (1.1.0, decision 3); 36 the share of seats for members who bring nothing. Type 38, invitation-only, is valid from Slice 2 (SL2-A5f, 2026-12-08), and so are 74, 76 and 78. An app that sees one refuses the lobby, which is the right default for a term it cannot judge.
 
 Not in the record: anything about channels (revocation window, reserve, dust limit), timed layers, end-date payouts and deposits. They arrive with the slices that use them, as new even types. The tree settings that are the same for every attempt (spare-liquidity delay, layer step and states) stay proposal fields, as `signing-round.md` draft 4 section 4.1 decides; a member judges them at signing (C8).
 
@@ -236,6 +255,16 @@ E − E_wd ≥ (B − 1) + S_spare + (D + 3) × A + M_host          E_wd: fundin
 
 With the signet constants (B 3, A 6, M_host 8) and S_spare = 144 that is 178, 184 and 190 blocks at D = 1, 2, 3 (the + 3 counts the spare sweep's own allowance). **Decision taken 2026-11-17, pending the owner's confirmation** (`exit.md` 4.4, open point 22). The host checks it (H6), taking E_wd as tip + F + lifetime + wind-down at proposal time and again at funding with the real confirmation height. A member does not refuse a proposal for it; it checks only `messages.md` record 24's design-2 bounds: the lower bound, and an upper bound from the frozen `lifetime_blocks` and `winddown_blocks` with its funding deadline F and this placement at its own constants (review of #138). The INTERIM slices (1, 1.5, 2) keep T1's E = tip + lifetime + wind-down.
 
+### 4.6 Payment limits (Slice 2; SL2-A5f, 2026-12-08)
+
+Register row 171: "host terms with ranges, checked against the member's conditions", so that a member can bound the host's channel behaviour before signing. Built on tentative owner decisions (2026-12-07).
+
+- **What they bind.** The host (writer) MUST NOT forward a payment to or from a member below `payment_min_sat` or above `payment_max_sat`, and MUST NOT offer a member a payment that would put its pending incoming value above `max_in_flight_sat` (`payment.md` PM-10 step 5). They are the host's rules. A member does not rely on them for safety, which rests on `channel.md` 7.3 (L4 is the member's own in-flight limit), but it uses them to judge a lobby (9) and its wallet refuses to pay outside them (`payment.md` PM-4).
+- **With the channel's limits.** `max_in_flight_sat` is at most `channel_sat`. A member's own `max_htlc_value_in_flight` (L4) can be lower, and then L4 binds. `payment_min_sat` below the channel's `htlc_min` is allowed: such payments are trimmed and count toward L6's budget (`channel.md` 4.6).
+- **Values are adjustable terms** (types 74, 76, 78), so a member compares the whole range (9). Fees taken later are checked at the moment they are taken; so are these, against the frozen values.
+- **Absent** means no limit beyond the channel's own. Every type is even, so a Slice 1 app refuses a lobby that carries one, which is the right default for a term it cannot judge.
+- **Vectors.** T1 to T7 carry none of 38, 74, 76, 78, so their bytes and digests are unchanged and Slice 2 needs no new vector to run on T1 (decision S2-D10, option (a)). Owed: one vector, T1-PL, T1 with types 38, 74, 76 and 78 added, for the encoder and the comparison of 9.
+
 ## 5. The current values
 
 | Type | Field | Size | Rule |
@@ -303,6 +332,25 @@ Each lobby is shown in one of three classes:
 At the freeze, a "fits only now" lobby whose frozen values fit becomes, in effect, "fits": the values can no longer move.
 
 **At signing** the member's app checks the real tree it built from the outer rules, the frozen values and the proposal's parameters against its conditions and the safe-to-sign rule (`safety-rule.md` C8). Fees taken later (joining fee, per-payment fees) are checked at the moment they are taken against the frozen values. Nothing said in the lobby replaces those checks (`LOBBY.md`, "What protects a member", point 2).
+
+**Payment limits** (SL2-A5f, 2026-12-08; register row 171). Three member conditions, each the member's own, never sent:
+
+| Condition | Unit | Default | Fits when |
+|---|---|---|---|
+| `min_payment_max_sat` | sat | none | The range of `payment_max_sat` (76) lies wholly at or above it |
+| `max_payment_min_sat` | sat | none | The range of `payment_min_sat` (74) lies wholly at or below it |
+| `min_in_flight_sat` | sat | none | The range of `max_in_flight_sat` (78) lies wholly at or above it |
+
+An absent term fits each condition. A present term whose range fails one does not fit, or fits only now, as the class table above says.
+
+**The commitment's cost in the exit cost** (SL2-A5f; `channel.md` 6.4, #176; DESIGN-2-BUILD TM-3). The worst-case exit cost the member compares with `max_exit_cost` (DESIGN-2-BUILD S3, #167) is `max(C_E, C_leave)` where `C_leave` includes the member's commitment: `C_commit(r, 0) + C_sweep(r)`, at `planning_feerate` r. Payments are bounded separately by L6 and L7. In T1-4 at R = 0.1 and r = 10 sat/vB that is 10,626 + 3,310 + 1,370 = **15,306 sat** [R; `channel.md` 6.4, vector V-CH-14 owed]. This rule takes effect with both documents; until they merge, the join screen shows `C_leave` without the commitment, which understates the cost.
+
+**Fee cover across factories** (SL2-A5f, 2026-12-08; register row 186; piece SL2-F3). Before it readies in a new lobby, the member's wallet checks that its coins can fund, in `exit.md` 5.1's order, the worst-case concurrent claims of every factory it counts on coins for:
+- **Coin-backed factories.** A wallet holding at least one confirmed coin counts every factory it is in, and the new one, as coin-backed: its channels' payment claims are not capped as a coinless member's are (`channel.md` 7.3 L7 (a)). A wallet holding **no** confirmed coin is coinless. It is **not refused** a join (owner decision 6: no reserve), and every one of its factories keeps P-1's coinless cap (`exit.md` 7.6).
+- **Per factory f**, at `planning_feerate` r: `need(f)` = the largest single wallet-funded child of f's worst case (the costliest step of `C_E` or of `C_leave`, the commitment included, above the anchor-only rate), and `total(f)` = `max(C_E, C_leave)` with the commitment.
+- **The check** [R]: sort the coin-backed factories' `need(f)` and the wallet's confirmed coins (less the change output's dust) from largest to smallest. There must be at least as many coins as factories, the i-th coin at least the i-th `need`, and the coins' sum at least `Σ total(f)`. One coin per concurrent child (`exit.md` 5.1): a mass exit can need a child in every factory at once.
+- **Refused** when it fails: the lobby **does not fit**, with the reason "your coins cannot cover leaving every factory at once" and the shortfall shown in coins and satoshis. The member can add a coin and try again. A coin spent after joining changes nothing already joined. The wallet raises `exit_needs_fee_coin` (`exit.md` 5.5) while the check fails for the factories it is in.
+- **Designer** (1242/1): "move some funds onchain and reserve it for paying for unilateral close fees", "This reserve is *not* locked". The check counts coins; it locks none.
 
 ## 10. How the digests enter the signing round
 
