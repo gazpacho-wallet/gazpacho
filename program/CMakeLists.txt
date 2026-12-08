@@ -10,7 +10,7 @@
 # The release binary's symbols are checked (program_release_build, T12).
 
 set(GZP_SOURCES options.c datadir.c store_journal.c store_unlock.c keys.c net.c pchain.c notify.c executor.c testping.c
-                view.c api.c api_lobby.c api_calls.c wport.c sweep.c faults.c)
+                view.c api.c api_lobby.c api_calls.c wport.c sweep.c faults.c diag.c diag_types.c)
 
 foreach(variant release test)
   if(variant STREQUAL "release")
@@ -39,6 +39,11 @@ foreach(variant release test)
   if(variant STREQUAL "test")
     target_compile_definitions(${lib} PUBLIC GZP_TEST_BUILD=1)
   endif()
+  if(GZ_DIAG_DEFAULT_ON)
+    target_compile_definitions(${lib} PRIVATE GZ_DIAG_DEFAULT_ON=1)
+  else()
+    target_compile_definitions(${lib} PRIVATE GZ_DIAG_DEFAULT_ON=0)
+  endif()
   # The chain servers are reached over HTTPS through libcurl. Without it (the
   # MemorySanitizer job builds without curl) the program still builds and
   # runs with --no-chain only.
@@ -63,6 +68,14 @@ target_link_libraries(gzp_silent_peer PRIVATE gazpacho_net)
 target_compile_options(gzp_silent_peer PRIVATE ${GZ_NEW_CODE_WARNINGS})
 
 # --- tests ---------------------------------------------------------------------
+# The diagnostic trace's writer and reader (spec/diagnostics.md DG-1): crash
+# safety, never blocking, writer failure, held entries, forged segments,
+# rotation, the build default.
+gz_add_test(program_diag ${CMAKE_SOURCE_DIR}/tests/program/test_diag.c gazpacho_program_test)
+# DG-T11: every CI run prints the build default.
+add_executable(diag_default_report ${CMAKE_SOURCE_DIR}/tests/program/diag_default_report.c)
+target_link_libraries(diag_default_report PRIVATE gazpacho_program)
+add_test(NAME diag_default_report COMMAND diag_default_report)
 gz_add_test(program_store ${CMAKE_SOURCE_DIR}/tests/program/test_store.c gazpacho_program_test)
 gz_add_test(program_options ${CMAKE_SOURCE_DIR}/tests/program/test_options.c gazpacho_program_test)
 gz_add_test(program_net ${CMAKE_SOURCE_DIR}/tests/program/test_net.c gazpacho_program_test)

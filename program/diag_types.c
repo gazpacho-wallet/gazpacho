@@ -1,0 +1,197 @@
+/* SPDX-License-Identifier: MIT */
+/* The diagnostic trace's table (spec/diagnostics.md 8.2, appendix A). */
+#include "diag_types.h"
+
+#include <string.h>
+
+const char *const gzd_component_names[GZD_C__COUNT + 1] = {
+    "engine", "runner", "port", "signer", "wallet", "chain", "net",
+    "journal", "file", "timer", "program", "api", "watcher", "diag", NULL,
+};
+
+const char *const GZD_E_MODE[] = {"off", "on", NULL};
+const char *const GZD_E_SOURCE[] = {"build_default", "person", "command_line", NULL};
+const char *const GZD_E_MODE_WHY[] = {"start", "person", "command_line", "time_limit", "unlock", "writer_failed",
+                                      NULL};
+const char *const GZD_E_OUTCOME[] = {"ok", "failed", "refused", "wrong_passphrase", "locked_out", NULL};
+const char *const GZD_E_NETWORK[] = {"signet", "testnet4", "regtest", "mainnet", NULL};
+const char *const GZD_E_EVENT[] = {"start", "message_received", "timer_fired", "chain", "user_command",
+                                   "storage_confirmed", "peer_connected", "peer_disconnected", NULL};
+const char *const GZD_E_ACTION[] = {"none", "save", "send", "broadcast", "watch_script", "set_timer", "cancel_timer",
+                                    "notify", "watch_tx", "watch_outpoint", "connect", "disconnect", "set_seated",
+                                    "unwatch", "broadcast_package", NULL};
+const char *const GZD_E_STATUS[] = {"ok", "argument", "no_space", "refused", "failed", "reentrant", "stale_batch",
+                                    "unknown_batch", "out_of_order", "corrupt", "waiting", "bug", NULL};
+const char *const GZD_E_CHAIN_KIND[] = {"none", "script_spent", "tx_confirmed", "new_tip", "tx_unconfirmed",
+                                        "outpoint_spent", "broadcast_result", "watch_synced", "tip_synced",
+                                        "watch_failed", "watch_pending", NULL};
+const char *const GZD_E_SUBMIT[] = {"ok", "refused", "failed", "storage_broken", NULL};
+const char *const GZD_E_CARRY[] = {"ok", "failed", "backlog_full", "fifo_mismatch", NULL};
+const char *const GZD_E_DROP[] = {"storage_broken", "fatal", "unknown_action", "start_resend_counted",
+                                  "test_fault", "test_drop_view", NULL};
+const char *const GZD_E_GATE[] = {"none", "ready", "join", NULL};
+const char *const GZD_E_KEY_OP[] = {"pub", "secret", "host_pub", "host_secret", "epoch_ok", NULL};
+const char *const GZD_E_WALLET_OP[] = {"plan", "sign_plan", "adopt", "release", "spend_back", "can_plan",
+                                       "note_tx", "adopt_plan", "forget", NULL};
+static const char *const E_OUTCOME_GIVEN[] = {"given", "none", NULL};
+static const char *const E_PURPOSE[] = {"ordinary", "secret", NULL};
+static const char *const E_CRYPTO_OP[] = {"sign", "forget", "verify", "point_ok", NULL};
+static const char *const E_KEY_ROLE[] = {"host", "lobby", "member", NULL};
+static const char *const E_REPLAY[] = {"rewind", "batch", "end", NULL};
+static const char *const E_BATCH_OUTCOME[] = {"stored", "failed", NULL};
+static const char *const E_KEY_WHAT[] = {"trusted", "foreign_segment_deleted", NULL};
+static const char *const E_LEVEL[] = {"redacted", "full", NULL};
+static const char *const E_BUILD[] = {"release", "debug", "other", NULL};
+static const char *const E_PREV[] = {"clean", "no_stop_entry", "never_unlocked_unwritten", NULL};
+static const char *const E_STOP_WHY[] = {"signal", "fatal", "storage", "command", "other", NULL};
+static const char *const E_SETTINGS_SCOPE[] = {"diagnostics", "wallet", "chain", "network", "other", NULL};
+static const char *const E_SETTINGS_FIELD[] = {"mode", "until", "cap_bytes", "keep_days", "other", NULL};
+
+#define N(a) (uint8_t)(sizeof(a) / sizeof((a)[0]))
+#define F(name, kind) {name, kind, 0, NULL}
+#define FO(name, kind) {name, kind, 1, NULL}
+#define FE(name, list) {name, GZD_K_ENUM, 0, list}
+#define FEO(name, list) {name, GZD_K_ENUM, 1, list}
+
+static const gzd_field_t F_DIAG_MODE[] = {
+    FE("mode", GZD_E_MODE), FEO("source", GZD_E_SOURCE), FE("why", GZD_E_MODE_WHY), FO("until_ms", GZD_K_WALL_MS),
+};
+static const gzd_field_t F_DIAG_DROPPED[] = {
+    F("count", GZD_K_U64), F("first", GZD_K_U64), F("last", GZD_K_U64), F("held_lost", GZD_K_U64),
+};
+static const gzd_field_t F_DIAG_KEY[] = {FE("what", E_KEY_WHAT), F("count", GZD_K_U64)};
+static const gzd_field_t F_DIAG_EXPORT[] = {
+    FE("level", E_LEVEL), F("entries", GZD_K_U64), F("from_ms", GZD_K_WALL_MS), F("to_ms", GZD_K_WALL_MS),
+};
+static const gzd_field_t F_PROGRAM_START[] = {
+    FE("build_type", E_BUILD), F("test_build", GZD_K_BOOL), F("sanitizer", GZD_K_BOOL),
+    F("diag_default_on", GZD_K_BOOL), FE("network", GZD_E_NETWORK), F("role", GZD_K_U64),
+    F("data_folder_id", GZD_K_DIGEST8),
+};
+static const gzd_field_t F_PROGRAM_PREVIOUS_RUN[] = {FE("ended", E_PREV), F("run_id", GZD_K_DIGEST8)};
+static const gzd_field_t F_PROGRAM_STOP[] = {FE("why", E_STOP_WHY), F("uptime_ms", GZD_K_MS)};
+static const gzd_field_t F_PROGRAM_LOCK[] = {FE("outcome", GZD_E_OUTCOME), FO("derive_ms", GZD_K_MS)};
+static const gzd_field_t F_PROGRAM_SETTINGS[] = {
+    FE("scope", E_SETTINGS_SCOPE), FE("field", E_SETTINGS_FIELD), FO("old", GZD_K_U64), FO("new", GZD_K_U64),
+    FO("changed", GZD_K_BOOL),
+};
+static const gzd_field_t F_PROGRAM_COUNTERS[] = {
+    F("random_draws", GZD_K_U64), F("clock_reads", GZD_K_U64), F("ring_dropped", GZD_K_U64),
+};
+static const gzd_field_t F_ENGINE_STEP_BEGIN[] = {
+    FE("event", GZD_E_EVENT), FO("sub", GZD_K_U64), FEO("chain_kind", GZD_E_CHAIN_KIND), FO("peer", GZD_K_PEER_ID),
+};
+static const gzd_field_t F_ENGINE_STEP_END[] = {
+    F("step", GZD_K_U64), FE("status", GZD_E_STATUS), F("actions", GZD_K_U64), F("step_us", GZD_K_US),
+    FE("gate", GZD_E_GATE),
+};
+static const gzd_field_t F_ENGINE_ACTION[] = {
+    F("index", GZD_K_U64), FE("action", GZD_E_ACTION),
+    /* by kind */
+    FO("batch_incarnation", GZD_K_U64), FO("batch_sequence", GZD_K_U64), FO("records", GZD_K_U64),
+    FO("record_types", GZD_K_LIST_U32), FO("peer", GZD_K_PEER_ID), FO("kind", GZD_K_U64), FO("size", GZD_K_SIZE),
+    FO("txid", GZD_K_TXID), FO("parent_size", GZD_K_SIZE), FO("timer", GZD_K_U64), FO("delay_ms", GZD_K_MS),
+    FO("outpoint", GZD_K_OUTPOINT), FO("depth", GZD_K_U64), FO("gen", GZD_K_U64), FO("is_tx", GZD_K_BOOL),
+    FO("code", GZD_K_U64), FO("key_epoch", GZD_K_U64), FO("key_index", GZD_K_U64), FO("seated", GZD_K_BOOL),
+};
+static const gzd_field_t F_ENGINE_ERROR[] = {F("area", GZD_K_U64), FE("status", GZD_E_STATUS), F("fatal", GZD_K_BOOL)};
+static const gzd_field_t F_RUNNER_SUBMIT[] = {
+    F("step", GZD_K_U64), FE("outcome", GZD_E_SUBMIT), F("passed", GZD_K_U64), F("held", GZD_K_U64),
+};
+static const gzd_field_t F_RUNNER_CARRY[] = {
+    F("action", GZD_K_U64), FE("kind", GZD_E_ACTION), FO("after", GZD_K_U64), FE("outcome", GZD_E_CARRY),
+};
+static const gzd_field_t F_RUNNER_DROP[] = {F("action", GZD_K_U64), FE("kind", GZD_E_ACTION), FE("why", GZD_E_DROP)};
+static const gzd_field_t F_JOURNAL_BATCH[] = {
+    F("batch_incarnation", GZD_K_U64), F("batch_sequence", GZD_K_U64), F("records", GZD_K_U64),
+    F("record_types", GZD_K_LIST_U32), F("bytes", GZD_K_SIZE), FE("outcome", E_BATCH_OUTCOME), F("append_us", GZD_K_US),
+};
+static const gzd_field_t F_JOURNAL_CONFIRM[] = {
+    F("batch_incarnation", GZD_K_U64), F("batch_sequence", GZD_K_U64), F("released", GZD_K_U64),
+};
+static const gzd_field_t F_JOURNAL_REPLAY[] = {
+    F("pass", GZD_K_U64), FE("event", E_REPLAY), FO("batch_incarnation", GZD_K_U64), FO("batch_sequence", GZD_K_U64),
+    FO("records", GZD_K_U64), FO("record_types", GZD_K_LIST_U32), FO("batches", GZD_K_U64),
+};
+static const gzd_field_t F_TIMER[] = {
+    F("timer", GZD_K_U64), FO("delay_ms", GZD_K_MS), FO("due_mono_ms", GZD_K_MS), FO("late_ms", GZD_K_MS),
+    FO("replaced", GZD_K_BOOL),
+};
+static const gzd_field_t F_PORT_RANDOM[] = {FE("purpose", E_PURPOSE), F("len", GZD_K_U64)};
+static const gzd_field_t F_PORT_CLOCK[] = {
+    F("now_calls", GZD_K_U64), F("mono_calls", GZD_K_U64), FO("now_first_ms", GZD_K_WALL_MS),
+    FO("now_last_ms", GZD_K_WALL_MS), FO("mono_first_ms", GZD_K_MS), FO("mono_last_ms", GZD_K_MS),
+};
+static const gzd_field_t F_SIGNER_KEY[] = {
+    FE("op", GZD_E_KEY_OP), FO("epoch", GZD_K_U64), FO("index", GZD_K_U64), FE("outcome", E_OUTCOME_GIVEN),
+};
+static const gzd_field_t F_SIGNER_CRYPTO[] = {
+    FE("op", E_CRYPTO_OP), FEO("key_role", E_KEY_ROLE), FO("epoch", GZD_K_U64), FO("index", GZD_K_U64),
+    FE("outcome", GZD_E_OUTCOME),
+};
+static const gzd_field_t F_SIGNER_VERIFY[] = {
+    F("verify_ok", GZD_K_U64), F("verify_failed", GZD_K_U64), F("point_ok", GZD_K_U64), F("point_bad", GZD_K_U64),
+};
+static const gzd_field_t F_SIGNER_TREE_IMPORT[] = {FE("outcome", GZD_E_OUTCOME)};
+static const gzd_field_t F_WALLET_CALL[] = {
+    FE("op", GZD_E_WALLET_OP), FO("amount_sat", GZD_K_SAT), FO("feerate_sat_per_kvb", GZD_K_FEE),
+    F("outcome", GZD_K_I64), FO("have_sat", GZD_K_SAT), FO("n_coins", GZD_K_U64), F("us", GZD_K_US),
+};
+#ifdef GZP_TEST_BUILD
+static const gzd_field_t F_TEST_PLANTED[] = {F("hex", GZD_K_TXID), F("number", GZD_K_U64)};
+static const gzd_field_t F_TEST_KINDS[] = {
+    F("u", GZD_K_U64), F("i", GZD_K_I64), F("b", GZD_K_BOOL), FE("e", GZD_E_MODE), F("sat", GZD_K_SAT),
+    F("msat", GZD_K_MSAT), F("height", GZD_K_HEIGHT), F("wall_ms", GZD_K_WALL_MS), F("ms", GZD_K_MS),
+    F("us", GZD_K_US), F("size", GZD_K_SIZE), F("fee_sat", GZD_K_FEE), F("factory_id", GZD_K_LOCAL_ID),
+    F("txid", GZD_K_TXID), F("outpoint", GZD_K_OUTPOINT), F("hash", GZD_K_BLOCK_HASH), FO("script", GZD_K_SCRIPT),
+    F("peer", GZD_K_PEER_ID), F("digest", GZD_K_DIGEST8), F("digests", GZD_K_LIST_DIGEST8),
+    F("types", GZD_K_LIST_U32),
+};
+#endif
+
+const gzd_type_info_t gzd_types[GZD_T__COUNT] = {
+    [GZD_T_DIAG_MODE] = {"diag.mode", GZD_C_DIAG, N(F_DIAG_MODE), F_DIAG_MODE},
+    [GZD_T_DIAG_DROPPED] = {"diag.dropped", GZD_C_DIAG, N(F_DIAG_DROPPED), F_DIAG_DROPPED},
+    [GZD_T_DIAG_KEY] = {"diag.key", GZD_C_DIAG, N(F_DIAG_KEY), F_DIAG_KEY},
+    [GZD_T_DIAG_EXPORT] = {"diag.export", GZD_C_DIAG, N(F_DIAG_EXPORT), F_DIAG_EXPORT},
+    [GZD_T_PROGRAM_START] = {"program.start", GZD_C_PROGRAM, N(F_PROGRAM_START), F_PROGRAM_START},
+    [GZD_T_PROGRAM_PREVIOUS_RUN] = {"program.previous_run", GZD_C_PROGRAM, N(F_PROGRAM_PREVIOUS_RUN),
+                                    F_PROGRAM_PREVIOUS_RUN},
+    [GZD_T_PROGRAM_STOP] = {"program.stop", GZD_C_PROGRAM, N(F_PROGRAM_STOP), F_PROGRAM_STOP},
+    [GZD_T_PROGRAM_LOCK] = {"program.lock", GZD_C_PROGRAM, N(F_PROGRAM_LOCK), F_PROGRAM_LOCK},
+    [GZD_T_PROGRAM_UNLOCK] = {"program.unlock", GZD_C_PROGRAM, N(F_PROGRAM_LOCK), F_PROGRAM_LOCK},
+    [GZD_T_PROGRAM_SETTINGS] = {"program.settings", GZD_C_PROGRAM, N(F_PROGRAM_SETTINGS), F_PROGRAM_SETTINGS},
+    [GZD_T_PROGRAM_COUNTERS] = {"program.counters", GZD_C_PROGRAM, N(F_PROGRAM_COUNTERS), F_PROGRAM_COUNTERS},
+    [GZD_T_ENGINE_STEP_BEGIN] = {"engine.step_begin", GZD_C_ENGINE, N(F_ENGINE_STEP_BEGIN), F_ENGINE_STEP_BEGIN},
+    [GZD_T_ENGINE_STEP_END] = {"engine.step_end", GZD_C_ENGINE, N(F_ENGINE_STEP_END), F_ENGINE_STEP_END},
+    [GZD_T_ENGINE_ACTION] = {"engine.action", GZD_C_ENGINE, N(F_ENGINE_ACTION), F_ENGINE_ACTION},
+    [GZD_T_ENGINE_ERROR] = {"engine.error", GZD_C_ENGINE, N(F_ENGINE_ERROR), F_ENGINE_ERROR},
+    [GZD_T_RUNNER_SUBMIT] = {"runner.submit", GZD_C_RUNNER, N(F_RUNNER_SUBMIT), F_RUNNER_SUBMIT},
+    [GZD_T_RUNNER_CARRY] = {"runner.carry", GZD_C_RUNNER, N(F_RUNNER_CARRY), F_RUNNER_CARRY},
+    [GZD_T_RUNNER_DROP] = {"runner.drop", GZD_C_RUNNER, N(F_RUNNER_DROP), F_RUNNER_DROP},
+    [GZD_T_JOURNAL_BATCH] = {"journal.batch", GZD_C_JOURNAL, N(F_JOURNAL_BATCH), F_JOURNAL_BATCH},
+    [GZD_T_JOURNAL_CONFIRM] = {"journal.confirm", GZD_C_JOURNAL, N(F_JOURNAL_CONFIRM), F_JOURNAL_CONFIRM},
+    [GZD_T_JOURNAL_REPLAY] = {"journal.replay", GZD_C_JOURNAL, N(F_JOURNAL_REPLAY), F_JOURNAL_REPLAY},
+    [GZD_T_TIMER_SET] = {"timer.set", GZD_C_TIMER, N(F_TIMER), F_TIMER},
+    [GZD_T_TIMER_CANCEL] = {"timer.cancel", GZD_C_TIMER, N(F_TIMER), F_TIMER},
+    [GZD_T_TIMER_FIRE] = {"timer.fire", GZD_C_TIMER, N(F_TIMER), F_TIMER},
+    [GZD_T_PORT_RANDOM] = {"port.random", GZD_C_PORT, N(F_PORT_RANDOM), F_PORT_RANDOM},
+    [GZD_T_PORT_CLOCK] = {"port.clock", GZD_C_PORT, N(F_PORT_CLOCK), F_PORT_CLOCK},
+    [GZD_T_SIGNER_KEY] = {"signer.key", GZD_C_SIGNER, N(F_SIGNER_KEY), F_SIGNER_KEY},
+    [GZD_T_SIGNER_CRYPTO] = {"signer.crypto", GZD_C_SIGNER, N(F_SIGNER_CRYPTO), F_SIGNER_CRYPTO},
+    [GZD_T_SIGNER_VERIFY] = {"signer.verify", GZD_C_SIGNER, N(F_SIGNER_VERIFY), F_SIGNER_VERIFY},
+    [GZD_T_SIGNER_TREE_IMPORT] = {"signer.tree_import", GZD_C_SIGNER, N(F_SIGNER_TREE_IMPORT), F_SIGNER_TREE_IMPORT},
+    [GZD_T_WALLET_CALL] = {"wallet.call", GZD_C_WALLET, N(F_WALLET_CALL), F_WALLET_CALL},
+#ifdef GZP_TEST_BUILD
+    [GZD_T_TEST_PLANTED] = {"test.planted", GZD_C_DIAG, N(F_TEST_PLANTED), F_TEST_PLANTED},
+    [GZD_T_TEST_KINDS] = {"test.kinds", GZD_C_DIAG, N(F_TEST_KINDS), F_TEST_KINDS},
+#endif
+};
+
+int gzd_enum_index(const char *const *names, const char *name, size_t len)
+{
+    for (int i = 0; names && names[i]; i++)
+        if (strlen(names[i]) == len && memcmp(names[i], name, len) == 0)
+            return i;
+    return -1;
+}

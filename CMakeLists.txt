@@ -76,6 +76,13 @@ target_compile_options(tree_shapes PRIVATE -Wall -Wextra -Werror)
 set(GZ_NEW_CODE_WARNINGS -Wall -Wextra -Werror)
 # A mutation run (tools/mutate-node.py) builds deliberate faults: a variable
 # a fault leaves unused must not stop the build.
+# The diagnostic trace's build default (spec/diagnostics.md 3.2, DG-O2).
+# LAUNCH NOTE: ON during development, in every build type and on every
+# network, so every run is fully traced. At launch this flips to OFF for
+# mainnet release builds. Mainnet is never on by default whatever this says
+# (gzp_diag_default_on; DG-T20). The diag_default_report test prints it.
+option(GZ_DIAG_DEFAULT_ON "Diagnostic mode on by default (development; LAUNCH NOTE: off for mainnet release)" ON)
+message(STATUS "GZ_DIAG_DEFAULT_ON=${GZ_DIAG_DEFAULT_ON}")
 option(GZ_MUTATION_BUILD "Warnings do not stop the build (mutation runs only)" OFF)
 if(GZ_MUTATION_BUILD)
   list(APPEND GZ_NEW_CODE_WARNINGS -Wno-error)
