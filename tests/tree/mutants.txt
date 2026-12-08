@@ -415,7 +415,7 @@ d2c2-anchor-amount	core/tree/checks.c	|| amount != gz_tree_anchor(ps->tree_feera
 d2c2-spare-optional	core/tree/checks.c	if (payouts_on(ps, GZ_PAYOUT_SPARE, path[0], sp, &p) != want_spare)	if (payouts_on(ps, GZ_PAYOUT_SPARE, path[0], sp, &p) > want_spare)
 d2c2-tree-fee-upper	core/tree/checks.c	(sp_amount - sum < base || sp_amount - sum >= base + count)	(sp_amount - sum < base)
 d2c2-members-not-compared	core/tree/checks.c	|| !tr_eq(p->spent_script, sp_script, 34) || p->first != first || p->count != count)	|| !tr_eq(p->spent_script, sp_script, 34))
-d2c2-record44-ignored	core/tree/checks.c	    if (p->has_distribution) {\n        rl =	    if (0) {\n        rl =
+d2c2-record44-ignored	core/tree/checks.c	    if (p->has_distribution) {\n        im->rec44_len =	    if (0) {\n        im->rec44_len =
 d2c2-import-dist-bytes	core/tree/checks.c	if (im->dist_len != len || !tr_eq(im->dist_tx, im->rules_tx, len) || !tr_eq(im->dist_sighash, im->rules_sighash, 32))	if (im->dist_len != len)
 d2c2-payout-locktime	core/tree/payout.c	tr_le32(buf + i, ps->end_height); i += 4;	tr_le32(buf + i, ps->end_height - 1); i += 4;
 d2c3-floor-leq	core/tree/checks.c	p->tree_feerate < cond->min_tree_feerate)	p->tree_feerate <= cond->min_tree_feerate)
