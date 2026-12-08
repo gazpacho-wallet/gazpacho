@@ -479,9 +479,49 @@ static void show_notify(uint32_t code, gz_bytes_t b)
 }
 #endif
 
+#ifdef GZP_TEST_BUILD
+/* --test-kill-after-send KIND:M (SL2-E4, switches2.h): once the M-th message
+ * of KIND has been handed to the transport, nothing more is carried out; the
+ * program exits once that connection has sent its queue and closed, or its
+ * send time has passed. Process-wide: the first incarnation only. */
+static int kas_sent;               /* messages of KIND handed over so far */
+static int kas_armed;              /* the M-th has gone: hold everything, exit soon */
+static uint64_t kas_due;           /* the latest exit (the send time) */
+static uint8_t kas_peer[33];       /* the peer the M-th went to */
+
+static void kas_exit(const char *why)
+{
+    gzp_log("test-kill-after-send exit why=%s", why);
+    fflush(stdout);
+    _exit(GZP_EXIT_TEST);
+}
+
+static void kas_after_send(gzp_exec_t *ex, const gz_action_t *a)
+{
+    if (ex->number != 1 || !ex->opt->test_kill_after_send_n || kas_armed ||
+        a->u.send.kind != (uint16_t)ex->opt->test_kill_after_send_kind ||
+        ++kas_sent != ex->opt->test_kill_after_send_n)
+        return;
+    kas_armed = 1;
+    kas_due = gzp_mono_ms() + (uint64_t)ex->opt->send_ms;
+    memcpy(kas_peer, a->u.send.link.remote.key, 33);
+    gzp_log("test-kill-after-send sent kind=%u n=%d peer=%016llx", (unsigned)a->u.send.kind, kas_sent,
+            (unsigned long long)gzp_peer_id(kas_peer));
+    /* What is queued on that connection goes out, then it closes (gz_peers_close_after_send). */
+    gzp_net_disconnect(ex->net, &a->u.send.link, 0);
+}
+#endif
+
 static void execute(void *ctx, const gz_action_t *a)
 {
     gzp_exec_t *ex = ctx;
+#ifdef GZP_TEST_BUILD
+    if (kas_armed) {
+        /* After the kill point: no save, send or anything else (switches2.h). */
+        gzp_log("test-kill-after-send held action=%u", (unsigned)a->kind);
+        return;
+    }
+#endif
     switch (a->kind) {
     case GZ_ACTION_SAVE:
         do_save(ex, a);
@@ -519,6 +559,9 @@ static void execute(void *ctx, const gz_action_t *a)
         free(padded);
         if (r == -2) fail(ex, "send-reserved-kind"); /* an engine bug (action.h): never on the wire */
         else if (r < 0) fail(ex, "message-too-big"); /* an engine bug (contract-v2.md section 1) */
+#ifdef GZP_TEST_BUILD
+        else if (r == 0) kas_after_send(ex, a);
+#endif
         break;
     }
     case GZ_ACTION_CONNECT:
@@ -828,6 +871,8 @@ static void on_disconnected(void *ctx, const gz_link_t *link, const char *why)
     uint64_t peer_id = gzp_peer_id(link->remote.key);
     gzp_log("disconnected peer=%016llx why=%s", (unsigned long long)peer_id, why ? why : "-");
 #ifdef GZP_TEST_BUILD
+    /* --test-kill-after-send: its connection has sent its queue and closed. */
+    if (kas_armed && !memcmp(link->remote.key, kas_peer, 33)) kas_exit("closed");
     {
         int *n = seen_count(peer_id, 0);
         if (n) (*n)--;
@@ -1205,6 +1250,9 @@ static int turn(gzp_exec_t *ex, struct pollfd *fds, size_t cap, uint64_t until_m
 #endif
         timeout = min_timeout(timeout, gzp_chain_timeout(ex->chain, now));
     }
+#ifdef GZP_TEST_BUILD
+    if (kas_armed) timeout = min_timeout(timeout, kas_due > now ? (int)(kas_due - now) : 0);
+#endif
     if (poll(fds, (nfds_t)nfds, timeout) < 0 && errno != EINTR) {
         gzp_log("poll-failed errno=%d", errno);
         return GZP_RUN_RESTART;
@@ -1212,6 +1260,9 @@ static int turn(gzp_exec_t *ex, struct pollfd *fds, size_t cap, uint64_t until_m
     if (fds[0].revents || *ex->stop) return GZP_RUN_STOP;
     now = gzp_mono_ms();
     gzp_net_dispatch(ex->net, fds + 2, n_net, now);
+#ifdef GZP_TEST_BUILD
+    if (kas_armed && now >= kas_due) kas_exit("send-time");
+#endif
     if (ex->api) gzp_api_dispatch(ex->api, fds + api_at, n_api);
     /* A lock stops the node (unlock.h; local-api.md 4.7): this incarnation ends. */
     if (ex->api && gzp_api_lock_pending(ex->api)) return GZP_RUN_LOCKED;

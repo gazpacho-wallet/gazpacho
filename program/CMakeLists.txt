@@ -10,7 +10,7 @@
 # The release binary's symbols are checked (program_release_build, T12).
 
 set(GZP_SOURCES options.c datadir.c store_journal.c store_unlock.c keys.c net.c pchain.c notify.c executor.c testping.c
-                view.c api.c api_lobby.c api_calls.c wport.c sweep.c faults.c)
+                view.c api.c api_lobby.c api_calls.c wport.c sweep.c faults.c switches2.c)
 
 foreach(variant release test)
   if(variant STREQUAL "release")
@@ -348,6 +348,17 @@ if(Python3_Interpreter_FOUND)
               $<TARGET_FILE:gz-chain-test>)
     set_tests_properties(program_packages PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
   endif()
+  # Slice 2 plan, SL2-E5: the payments harness (tests/program/slice2.py). Its self-tests (start,
+  # kill at a named step, restart, the off-chain ledger on a hand-built state) run now, on regtest
+  # with GZ_BITCOIN_BIN and without a chain otherwise; its scenarios are skipped, each with its
+  # reason, until the channel and payment engines act.
+  add_test(NAME program_slice2
+    COMMAND ${GZP_PY} ${GZP_T}/slice2.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/slice2)
+  # SL2-E4: Slice 2's test switches act (--test-kill-after-send) or say they do not yet (the payment
+  # ones), each in its role only. The release build's refusal is in program_release_build.
+  add_test(NAME program_slice2_switches
+    COMMAND ${GZP_PY} ${GZP_T}/slice2_switches.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/slice2_switches)
+  set_tests_properties(program_slice2 program_slice2_switches PROPERTIES TIMEOUT 600)
   # F13 (H3): the key routing follows the signing setting in force, not --member-signing; real signing.
   add_test(NAME program_keys_setting
     COMMAND ${GZP_PY} ${GZP_T}/keys_setting.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/keys_setting)
@@ -403,6 +414,7 @@ if(Python3_Interpreter_FOUND)
   set_tests_properties(program_envelope program_links program_loop_liveness program_lobby program_queue_peers
                        program_refusals program_resend_on_connect program_restart_slots program_start_queue
                        program_two_process program_api program_api_limits program_conditions_start
+                       program_slice2 program_slice2_switches
                        PROPERTIES RESOURCE_LOCK gzp_free_port)
   if(GZ_LIVE_TESTS AND TARGET gazpacho_chain_curl)
     # Read-only: the public signet servers' block 0 and tip, the wallet's

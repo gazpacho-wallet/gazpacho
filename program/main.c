@@ -39,6 +39,7 @@
 #include "api.h"
 #include "pchain.h"
 #include "store_unlock.h"
+#include "switches2.h"
 #include "testping.h"
 #include "wport.h"
 #ifdef GZP_TEST_BUILD
@@ -914,6 +915,7 @@ int main(int argc, char **argv)
     gzp_testping_init(&tp, opt.test_pings, opt.test_ping_ms, opt.name, opt.test_engines);
     gzp_testping_burst(&tp, opt.test_burst_n, opt.test_burst_bytes);
     tp.exit_after_send = opt.test_exit_after_send;
+    gzp_switches2_announce(&opt);   /* SL2-E4: which Slice 2 switches act (switches2.h) */
     net.drop_kind = (unsigned)opt.test_drop_kind;
     net.log_keys = opt.test_log_sends;
     net.single_key = opt.test_engines > 0;

@@ -54,12 +54,21 @@ TEST_STRINGS = (b"--test-pings", b"--test-ready-cap", b"--test-log-sends", b"key
                 b"--test-replay-propose", b"test-replay-propose sent", b"test-replay-propose answer",
                 b"--test-abort-after-partials", b"test-abort-after-partials cancel", b"--test-unfinished-ms",
                 b"test-abort-after-partials retry", b"in0=%s:%u must=%s txid=%s",
-                b"--test-abort-reuse-outpoint")
-# Each fault switch (Slice 1.5 P6), by name, with its value if it takes one: the release build refuses it.
+                b"--test-abort-reuse-outpoint",
+                # Slice 2's switches (SL2-E4; program/switches2.c, executor.c)
+                b"--test-kill-after-send", b"test-kill-after-send sent", b"test-kill-after-send exit",
+                b"--test-final-cltv-short", b"--test-host-accept-short-delta", b"--test-host-no-remove",
+                b"--test-host-publish-revoked", b"--test-payee-hold", b"--test-payer-claim-timeout",
+                b"test-switch name=%s")
+# Each fault switch (Slice 1.5 P6, Slice 2 SL2-E4), by name, with its value if it takes one: the release build refuses it.
 FAULT_SWITCHES = (("--test-never-fund",), ("--test-fund-after-blocks", "40"), ("--test-replace-funding", "300"),
                   ("--test-funding-rate", "50"), ("--test-funding-child", "200"), ("--test-withhold-ack",),
                   ("--test-replay-propose",), ("--test-abort-after-partials",), ("--test-abort-reuse-outpoint",),
-                  ("--test-unfinished-ms", "20000"))
+                  ("--test-unfinished-ms", "20000"),
+                  # Slice 2 (SL2-E4)
+                  ("--test-kill-after-send", "32767:1"), ("--test-final-cltv-short", "1"),
+                  ("--test-host-accept-short-delta", "5"), ("--test-host-no-remove",),
+                  ("--test-host-publish-revoked", "3"), ("--test-payee-hold",), ("--test-payer-claim-timeout",))
 # In both builds: the key port's command gate runs on every USER_COMMAND (review of PR 53, H1).
 BOTH_STRINGS = (b"key-scope-open scope=", b"key-join-armed scope=", b"key-scope-closed scope=",
                 b"key-join-granted scope=", b"key-join-grant-used ok=")

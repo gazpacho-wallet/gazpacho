@@ -195,7 +195,15 @@ void gzp_usage(void)
         "  --test-crash-before-confirm K exit just before the K-th confirmation\n"
         "  --test-exit-after-send        exit once the first test ping has left\n"
         "  --test-drop-view KIND         view objects of this kind never reach the API\n"
-        "  --test-idle-ms MS             the local API signs the browser out after MS without input\n");
+        "  --test-idle-ms MS             the local API signs the browser out after MS without input\n"
+        "  --test-kill-after-send KIND:M exit once the M-th message of KIND has been sent, before any later write\n"
+        "  Slice 2 payments (SL2-E4; kept for the payment engine, announced at the start):\n"
+        "  --test-final-cltv-short N     member (payer): the final expiry N blocks short of L8\n"
+        "  --test-host-accept-short-delta N  host: accept an incoming payment N blocks short of its delta\n"
+        "  --test-host-no-remove         host: keep a fulfilled payment, never remove it\n"
+        "  --test-host-publish-revoked N host: publish its revoked commitment number N\n"
+        "  --test-payee-hold             member (payee): withhold the secret\n"
+        "  --test-payer-claim-timeout    member (payer): refuse the host's fulfil, claim by timeout at expiry\n");
 #endif
 }
 
@@ -299,6 +307,9 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         else if (!strcmp(a, "--test-replay-propose")) { o->test_replay_propose = 1; takes = 0; }
         else if (!strcmp(a, "--test-abort-after-partials")) { o->test_abort_after_partials = 1; takes = 0; }
         else if (!strcmp(a, "--test-abort-reuse-outpoint")) { o->test_abort_after_partials = 2; takes = 0; }
+        else if (!strcmp(a, "--test-host-no-remove")) { o->test_host_no_remove = 1; takes = 0; }
+        else if (!strcmp(a, "--test-payee-hold")) { o->test_payee_hold = 1; takes = 0; }
+        else if (!strcmp(a, "--test-payer-claim-timeout")) { o->test_payer_claim_timeout = 1; takes = 0; }
 #endif
         else if (!val) ok = 0;
         else if (!strcmp(a, "--data-dir")) o->data_dir = val;
@@ -420,6 +431,30 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         else if (!strcmp(a, "--test-funding-child")) { ok = num(val, 1, 100000000, &v); o->test_funding_child = (int)v; }
         else if (!strcmp(a, "--test-unfinished-ms")) { ok = num(val, 1000, 3600000, &v); o->test_unfinished_ms = (int)v; }
         else if (!strcmp(a, "--test-crash-before-confirm")) { ok = num(val, 1, 1000000, &v); o->test_crash_before_confirm = (int)v; }
+        else if (!strcmp(a, "--test-final-cltv-short")) { ok = num(val, 1, 10000, &v); o->test_final_cltv_short = (int)v; }
+        else if (!strcmp(a, "--test-host-accept-short-delta")) {
+            ok = num(val, 1, 10000, &v);
+            o->test_host_accept_short_delta = (int)v;
+        }
+        else if (!strcmp(a, "--test-host-publish-revoked")) {
+            ok = num(val, 0, 1000000, &v);
+            o->test_host_publish_revoked = (int)v + 1;
+        }
+        else if (!strcmp(a, "--test-kill-after-send")) {
+            /* KIND:M, both decimal: the kind as the envelope carries it, M from 1. */
+            const char *colon = strchr(val, ':');
+            char kbuf[8];
+            long k = 0;
+            size_t l = colon ? (size_t)(colon - val) : 0;
+            ok = colon && l > 0 && l < sizeof kbuf;
+            if (ok) {
+                memcpy(kbuf, val, l);
+                kbuf[l] = 0;
+                ok = num(kbuf, 1, 65534, &k) && num(colon + 1, 1, 1000000, &v);
+            }
+            o->test_kill_after_send_kind = (int)k;
+            o->test_kill_after_send_n = ok ? (int)v : 0;
+        }
 #endif
         else ok = 0;
         if (!ok) {
@@ -472,6 +507,18 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
     }
     if (o->role == GZP_ROLE_MEMBER && o->test_abort_after_partials) {
         fprintf(stderr, "gazpacho: --test-abort-after-partials and --test-abort-reuse-outpoint are for a host\n");
+        return GZP_EXIT_USAGE;
+    }
+    /* The Slice 2 switches likewise (SL2-E4): the host's on a host, the payer's and payee's on a member. */
+    if (o->role == GZP_ROLE_MEMBER &&
+        (o->test_host_accept_short_delta || o->test_host_no_remove || o->test_host_publish_revoked)) {
+        fprintf(stderr, "gazpacho: --test-host-accept-short-delta, --test-host-no-remove and "
+                        "--test-host-publish-revoked are for a host\n");
+        return GZP_EXIT_USAGE;
+    }
+    if (o->role == GZP_ROLE_HOST && (o->test_final_cltv_short || o->test_payee_hold || o->test_payer_claim_timeout)) {
+        fprintf(stderr, "gazpacho: --test-final-cltv-short, --test-payee-hold and --test-payer-claim-timeout "
+                        "are for a member\n");
         return GZP_EXIT_USAGE;
     }
 #endif
