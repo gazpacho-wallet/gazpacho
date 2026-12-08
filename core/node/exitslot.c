@@ -529,6 +529,52 @@ static gz_status_t xs_resume(void *e, gz_action_list_t *out, int *more)
     return GZ_OK;
 }
 
+/* The preview's id (local-api.md 16.3; reviews of P4, M2): the first 16
+ * bytes of a tagged hash of what the confirm would publish, the plan's
+ * funding outpoint and each step's txid in order. Any other plan (another
+ * attempt's, a remade one) gives another id, so a confirm of what the
+ * person was not shown answers 410 preview_expired. */
+static void xs_preview_id(const gz_xe_t *x, uint8_t id[16])
+{
+    gz_sign_sha256_t h;
+    uint8_t d[32], v[4];
+    gz_sign_tagged_init(&h, "gazpacho/leave-alone-preview");
+    gz_sign_sha256_write(&h, x->plan.funding.txid, 32);
+    gz_put_u32(v, x->plan.funding.vout);
+    gz_sign_sha256_write(&h, v, 4);
+    for (size_t k = 0; k < x->plan.n_steps; k++) gz_sign_sha256_write(&h, x->plan.node[x->plan.step[k].node].txid, 32);
+    gz_sign_sha256_done(&h, d);
+    memcpy(id, d, 16);
+}
+
+/* The preview's answer (16.3) as the result's params: its id, and in the
+ * tree half nothing of the member's to take out and no fee of its own
+ * (the anchors are pre-paid), over at least one block a step. */
+static gz_status_t xs_preview_answer(gz_node_t *c, const gz_xe_t *x, gz_bytes_t cmd, gz_action_list_t *out)
+{
+    static const char hx[] = "0123456789abcdef";
+    static const char a[] = "{\"preview_id\":\"", b[] = "\",\"amount_sat_estimate\":0,\"fee_sat_estimate\":0,\"blocks\":";
+    char p[160];
+    uint8_t id[16];
+    size_t n = 0, k;
+    unsigned blocks = x->plan.n_steps;
+    char num[8];
+    size_t nn = 0;
+    (void)c;
+    xs_preview_id(x, id);
+    for (k = 0; a[k]; k++) p[n++] = a[k];
+    for (k = 0; k < 16; k++) {
+        p[n++] = hx[id[k] >> 4];
+        p[n++] = hx[id[k] & 15];
+    }
+    for (k = 0; b[k]; k++) p[n++] = b[k];
+    do num[nn++] = (char)('0' + blocks % 10); while ((blocks /= 10) != 0 && nn < sizeof num);
+    while (nn) p[n++] = num[--nn];
+    p[n++] = '}';
+    p[n] = 0;
+    return np_command_result_p(out, cmd, 200, NULL, p);
+}
+
 static gz_status_t leave(gz_node_t *c, uint16_t code, gz_bytes_t cmd, gz_action_list_t *out)
 {
     gz_bytes_t scope;
@@ -561,7 +607,19 @@ static gz_status_t leave(gz_node_t *c, uint16_t code, gz_bytes_t cmd, gz_action_
         if (n >= GZ_NODE_MAX_EXITS) return np_command_result(out, cmd, 409, "too_many_exits");
     }
     if (xs_live_find(c, scope.data) < 0) return np_command_result(out, cmd, 409, "not_live");   /* planned at the ack */
-    if (code == GZ_CMD_LEAVE_ALONE_PREVIEW) return np_command_result(out, cmd, 200, NULL);
+    if (code == GZ_CMD_LEAVE_ALONE_PREVIEW) return xs_preview_answer(c, x, cmd, out);
+    {
+        /* The confirm echoes the preview (16.3; reviews of P4, M2): its id,
+         * which must name the plan held now (410 preview_expired), and the
+         * amount it showed (422 confirm_mismatch). Both are required. */
+        gz_bytes_t pid, amt;
+        uint8_t id[16];
+        xs_preview_id(x, id);
+        if (gz_rec_find(cmd, GZ_CMD_REC_ARGS + 4, &pid) != 1 || pid.len != 16 || memcmp(pid.data, id, 16) != 0)
+            return np_command_result(out, cmd, 410, "preview_expired");
+        if (gz_rec_find(cmd, GZ_CMD_REC_ARGS + 6, &amt) != 1 || amt.len != 8 || gz_get_u64(amt.data) != 0)
+            return np_command_result(out, cmd, 422, "confirm_mismatch");
+    }
     if ((st = gz_xe_begin(x, NULL, GZ_XE_WHY_USER, out, &refused)) != GZ_OK) return st;
     switch (refused) {
     case 0: return np_command_result(out, cmd, 202, NULL);

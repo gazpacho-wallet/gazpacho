@@ -82,10 +82,15 @@
 #define GZ_CMD_RANGE_EXIT    0x07
 
 /* Leaving alone (local-api.md 16.3; the exit engine, P4). Argument 12: the
- * factory's scope (32). Preview: 200 and the plan's steps, or the refusal
- * the confirm would give. Confirm: 202 and the exit begins. Refusals: 404
- * no_such_factory; 409 already_exiting, host_factory, not_tree_half; 503
- * exit_unavailable (no exit memory), chain_in_doubt (no tip yet). */
+ * factory's scope (32). Preview: 200, its params {"preview_id" (32 hex),
+ * "amount_sat_estimate", "fee_sat_estimate", "blocks"}, or the refusal the
+ * confirm would give. Confirm: argument 14 the preview's id (16 bytes, from
+ * its hex), argument 16 confirm_amount_sat_estimate (u64), both required;
+ * 202 and the exit begins. Refusals: 404 no_such_factory; 409
+ * already_exiting, host_factory, not_tree_half, no_exit_plan; 410
+ * preview_expired (no id, or not the plan held now); 422 confirm_mismatch
+ * (no amount, or not the preview's); 503 exit_unavailable (no exit memory),
+ * chain_in_doubt (no tip yet). */
 #define GZ_CMD_LEAVE_ALONE_PREVIEW 0x0701u
 #define GZ_CMD_LEAVE_ALONE         0x0702u
 #define GZ_CMD_RANGE_API     0x0d

@@ -298,8 +298,11 @@ static inline void h_execute(h_t *h, const gz_action_list_t *l)
                 char err[64];
                 unsigned st = 0;
                 if (gz_rec_find(a->u.notify.bytes, 2, &v) == 1 && v.len == 2) st = gz_get_u16(v.data);
+                char prm[160];
                 h_text(a->u.notify.bytes, 4, err, sizeof err);
-                snprintf(g->text, sizeof g->text, "result %u %s", st, err);
+                h_text(a->u.notify.bytes, 8, prm, sizeof prm);   /* the answer's params (JSON), when any */
+                if (prm[0]) snprintf(g->text, sizeof g->text, "result %u %s %s", st, err, prm);
+                else snprintf(g->text, sizeof g->text, "result %u %s", st, err);
             } else if ((a->u.notify.code >> 16) == 1) {
                 gz_bytes_t v;
                 unsigned long long ver = 0;

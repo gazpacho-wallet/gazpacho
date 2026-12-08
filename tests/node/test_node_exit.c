@@ -112,10 +112,52 @@ static void go_live(h_t *h, uint32_t member)
     h_cmd(h, GZ_TE_CMD_EXIT_LIVE, NULL, 0);
 }
 
+/* The preview's id from its answer (16.3): the last "preview_id" the log
+ * holds since `from`, as 16 bytes; 0 if none. */
+static int said_preview_id(const h_t *h, size_t from, uint8_t id[16])
+{
+    int got = 0;
+    for (size_t i = from; i < h->n_log; i++) {
+        const char *p;
+        if (h->log[i].a.kind != GZ_ACTION_NOTIFY || (p = strstr(h->log[i].text, "\"preview_id\":\"")) == NULL) continue;
+        p += 14;
+        got = 1;
+        for (int k = 0; k < 32 && got; k++) {
+            int v = (p[k] >= '0' && p[k] <= '9') ? p[k] - '0' : (p[k] >= 'a' && p[k] <= 'f') ? p[k] - 'a' + 10 : -1;
+            if (v < 0) got = 0;
+            else if (k & 1) id[k / 2] |= (uint8_t)v;
+            else id[k / 2] = (uint8_t)(v << 4);
+        }
+        if (got && p[32] != '"') got = 0;
+    }
+    return got;
+}
+
+/* A confirm with the given preview id (NULL: none) and amount (< 0: none). */
+static gz_status_t leave_with(h_t *h, const uint8_t *id, int64_t amount)
+{
+    uint8_t a8[8];
+    h_arg_t a[3] = {{12, SCOPE, 32}};
+    size_t n = 1;
+    if (id) a[n++] = (h_arg_t){14, id, 16};
+    if (amount >= 0) {
+        gz_put_u64(a8, (uint64_t)amount);
+        a[n++] = (h_arg_t){16, a8, 8};
+    }
+    return h_cmd(h, GZ_CMD_LEAVE_ALONE, a, n);
+}
+
+/* Leave-alone as the program sends it: the confirm echoes the preview's id
+ * and its amount (0 in the tree half), when the preview gave one. */
 static gz_status_t leave(h_t *h, uint16_t code)
 {
     h_arg_t a[1] = {{12, SCOPE, 32}};
-    return h_cmd(h, code, a, 1);
+    uint8_t id[16];
+    size_t m;
+    if (code != GZ_CMD_LEAVE_ALONE) return h_cmd(h, code, a, 1);
+    m = h_mark(h);
+    h_cmd(h, GZ_CMD_LEAVE_ALONE_PREVIEW, a, 1);
+    return leave_with(h, said_preview_id(h, m, id) ? id : NULL, 0);
 }
 
 /* ---- 1. sizes and budgets ------------------------------------------------ */
@@ -1252,6 +1294,22 @@ static gz_status_t leave_rid(h_t *h, const char *rid, uint8_t digest_fill)
     gz_rec_put(buf, sizeof buf, &at, GZ_CMD_REC_DIGEST, dg, 32);
     gz_rec_put(buf, sizeof buf, &at, GZ_CMD_REC_COMMAND, c2, 2);
     gz_rec_put(buf, sizeof buf, &at, GZ_CMD_REC_ARGS + 2, SCOPE, 32);
+    {
+        /* The preview, once (a preview after the start answers
+         * already_exiting, which the replay check must not see). */
+        static uint8_t id[16];
+        static int have;
+        uint8_t a8[8];
+        if (!have) {
+            size_t m = h_mark(h);
+            h_arg_t a[1] = {{12, SCOPE, 32}};
+            h_cmd(h, GZ_CMD_LEAVE_ALONE_PREVIEW, a, 1);
+            have = said_preview_id(h, m, id);
+        }
+        if (have) gz_rec_put(buf, sizeof buf, &at, GZ_CMD_REC_ARGS + 4, id, 16);
+        gz_put_u64(a8, 0);
+        gz_rec_put(buf, sizeof buf, &at, GZ_CMD_REC_ARGS + 6, a8, 8);
+    }
     memset(&ev, 0, sizeof ev);
     ev.kind = GZ_EVENT_USER_COMMAND;
     ev.u.user.bytes.data = buf;
@@ -1284,6 +1342,55 @@ static void test_leave_request_ids(void)
     h_free(&h);
 }
 
+/* M2 (reviews of P4): the preview answers its id, the amount (0), the fee
+ * (0) and the blocks; the confirm must echo the id of the plan held now
+ * (410 preview_expired) and the amount (422 confirm_mismatch); neither
+ * refusal starts anything or publishes anything. */
+static void test_leave_preview_id(void)
+{
+    h_t h;
+    uint8_t id[16], id2[16], bad[16];
+    size_t m, m0;
+    build(4);
+    node_with_exits(&h, 0, 1);
+    go_live(&h, 0);
+    chain_ev(&h, GZ_CHAIN_NEW_TIP, 290000);
+    m0 = h_mark(&h);
+    m = h_mark(&h);
+    leave(&h, GZ_CMD_LEAVE_ALONE_PREVIEW);
+    CHECK(h_said(&h, m, "result 200"));
+    CHECK(said_preview_id(&h, m, id));
+    CHECK(h_said(&h, m, "\"amount_sat_estimate\":0,\"fee_sat_estimate\":0,\"blocks\":"));
+    CHECK(!h_said(&h, m, "\"blocks\":0}"));
+    m = h_mark(&h);
+    leave(&h, GZ_CMD_LEAVE_ALONE_PREVIEW);                    /* the same plan: the same id */
+    CHECK(said_preview_id(&h, m, id2) && memcmp(id, id2, 16) == 0);
+    m = h_mark(&h);
+    leave_with(&h, NULL, 0);                                  /* no id */
+    CHECK(h_said(&h, m, "result 410 preview_expired"));
+    memcpy(bad, id, 16);
+    bad[15] ^= 1;
+    m = h_mark(&h);
+    leave_with(&h, bad, 0);                                   /* another plan's id */
+    CHECK(h_said(&h, m, "result 410 preview_expired"));
+    m = h_mark(&h);
+    leave_with(&h, id, -1);                                   /* no amount */
+    CHECK(h_said(&h, m, "result 422 confirm_mismatch"));
+    m = h_mark(&h);
+    leave_with(&h, id, 1);                                    /* not the preview's amount */
+    CHECK(h_said(&h, m, "result 422 confirm_mismatch"));
+    CHECK(h_records_of(&h, GZ_XE_REC_STARTED) == 0);          /* nothing started */
+    CHECK(h_count(&h, m0, GZ_ACTION_BROADCAST) == 0);
+    CHECK(h_count(&h, m0, GZ_ACTION_BROADCAST_PACKAGE) == 0);
+    m = h_mark(&h);
+    leave_with(&h, id, 0);                                    /* the preview, echoed */
+    CHECK(h_said(&h, m, "result 202"));
+    CHECK(h_records_of(&h, GZ_XE_REC_STARTED) == 1);
+    CHECK(h_count(&h, m, GZ_ACTION_WATCH_OUTPOINT) >= 2);    /* the path is watched: the exit runs */
+    CHECK_NO_NODE_ERROR(&h);
+    h_free(&h);
+}
+
 int main(void)
 {
     test_sizes();
@@ -1307,6 +1414,7 @@ int main(void)
     test_live_picks_its_round();
     test_live_stale_plan_refused();
     test_leave_request_ids();
+    test_leave_preview_id();
     free(EXIT_MEM);
     return check_done();
 }
