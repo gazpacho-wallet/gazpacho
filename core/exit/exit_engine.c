@@ -1970,6 +1970,10 @@ gz_status_t gz_xe_handle(void *e, const gz_event_t *ev, gz_action_list_t *out)
     c = &ev->u.chain;
     switch (c->kind) {
     case GZ_CHAIN_NEW_TIP:
+        /* Another block at a height already seen, or below it: a reorganisation. A live sweep is sent again at
+         * this block, though it was sent at this height before (5.4, every block; program_slice15_s1 step 6). */
+        if (x->tip_known && c->height <= x->tip && memcmp(c->block_hash, x->tip_hash, 32) != 0)
+            for (size_t k = 0; k < GZ_XE_MAX_SWEEPS; k++) x->sweep[k].bcast_known = 0;
         x->tip = c->height;
         x->tip_known = 1;
         x->tip_synced = 0;

@@ -126,3 +126,7 @@ profile-tx-parse ## exit_engine.c ## if (!gz_tx_parse(n->tx, n->tx_len, &info) |
 profile-out-bytes ## exit_engine.c ## || memcmp(sc, n->out_script[o], sl) != 0) ## )
 profile-out-bytes-skipped ## exit_engine.c ## if (n->out_kind[o] == GZ_OUT_CHILD || n->out_kind[o] == GZ_OUT_STATE) { ## if (0) {
 plan-host-partial ## exit_engine.c ## if (e != GZ_XE_PLAN_OK && out) memset(out, 0, sizeof *out); ## (void)e;
+# Slice 1.5 S1 step 6 (program_slice15_s1): a live sweep sent again at a reorganisation's block (test_sweep_reorg).
+sweep-reorg-gone ## exit_engine.c ## for (size_t k = 0; k < GZ_XE_MAX_SWEEPS; k++) x->sweep[k].bcast_known = 0; ## (void)0;
+sweep-reorg-lower-only ## exit_engine.c ## if (x->tip_known && c->height <= x->tip && memcmp ## if (x->tip_known && c->height < x->tip && memcmp
+sweep-reorg-same-hash ## exit_engine.c ## c->height <= x->tip && memcmp(c->block_hash, x->tip_hash, 32) != 0) ## c->height <= x->tip && memcmp(c->block_hash, x->tip_hash, 32) == 0)

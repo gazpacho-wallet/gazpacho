@@ -2028,6 +2028,32 @@ static void test_sweep_evicted(void)
     CHECK(ended(&how) && how == GZ_XE_END_HOST_RECOVERED);
 }
 
+/* S1 step 6 (program_slice15_s1 on regtest): a reorganisation takes the
+ * block holding a sent sweep away, and the sweep with it, and gives another
+ * block at the same height. The sweep is sent again at that block, the same
+ * bytes and not signed again; before, it was sent once a height, so the new
+ * block at the height it was last sent at passed without it. */
+static void test_sweep_reorg(void)
+{
+    uint8_t how = 0, sw[32];
+    host_plan(4, NULL);
+    begin(GZ_XE_WHY_HOST_RECOVER);
+    while (TIP < END - 5) block();
+    CHECK(NCALL == 1);
+    memcpy(sw, BC[NBC - 1], 32);
+    block();                                                        /* mined at E - 4, sent again there */
+    CHECK(tx_find(sw) >= 0 && T[tx_find(sw)].height == END - 4);
+    chain_unconfirm(sw);                                            /* its block taken away */
+    chain_vanish(sw);                                               /* and the sweep out of the mempool */
+    size_t mark = NBC;
+    tip_events();                                                   /* another block at E - 4 */
+    CHECK(count_bcast_after(sw, mark) == 1);                        /* sent again at once */
+    CHECK(NCALL == 1);                                              /* the same sweep, not signed again */
+    run_until_end(30);
+    CHECK(ended(&how) && how == GZ_XE_END_HOST_RECOVERED);
+    CHECK(NCALL == 1 && journal_done(GZ_XE_SWEEP_SETTLED) == 1);
+}
+
 /* L-1, N2: a sweep the host made and retired is still the host's. Seen in
  * a mempool it is not a stranger to race; confirmed, its spends are S2. */
 static void test_old_sweep(void)
@@ -3310,6 +3336,7 @@ int main(void)
     test_host_restart();
     test_floor();
     test_sweep_evicted();
+    test_sweep_reorg();
     test_old_sweep();
     test_sweep_version(3);
     test_sweep_version(2);
