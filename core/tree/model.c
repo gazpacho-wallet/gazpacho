@@ -229,6 +229,7 @@ static int subtree(bld_t *b, uint32_t first, uint32_t count, int parent, uint32_
         }
         p2tr(lscript, lkey);
         s->lstock_csv = csv;
+        memcpy(s->lstock_merkle, lmerkle, 32);
         add_output(s, GZ_OUT_CHANNEL, per, s->spent_script, 34);
         add_output(s, GZ_OUT_LSTOCK, per + (total - per * 2), lscript, 34);
         add_output(s, GZ_OUT_ANCHOR, anchor, P2A, 4);

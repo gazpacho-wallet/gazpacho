@@ -189,6 +189,7 @@ typedef struct {
     uint8_t out_script_len[GZ_TREE_MAX_OUTPUTS];
     uint8_t out_script[GZ_TREE_MAX_OUTPUTS][34];
     uint32_t lstock_csv;        /* leaf state: the spare-liquidity delay in its script */
+    uint8_t lstock_merkle[32];  /* leaf state: that script's one leaf, <csv> CSV DROP <host> CHECKSIG */
     uint16_t tx_len;
     uint8_t tx[GZ_TREE_MAX_TX]; /* unsigned, no witness */
     uint8_t txid[32];           /* internal order */
@@ -698,6 +699,13 @@ typedef struct {
                                    CHANNEL, SPARE: the amount paid */
     uint64_t fee;               /* what the payout leaves to miners: spent - anchor - every output */
     uint64_t anchor;            /* the P2A's value */
+    /* For the signers (host, then members [first, first + count)): the
+     * untweaked aggregate of the spent output, its one leaf if any (the
+     * spare's CSV leaf), and the BIP 341 tweak of the key path. */
+    uint8_t internal[32];
+    uint8_t has_merkle;
+    uint8_t merkle[32];
+    uint8_t tweak[32];
 } gz_payout_t;
 
 /* Large (about 100 kB): allocate it, do not put it on the stack. */
@@ -716,7 +724,9 @@ typedef enum {
     GZ_PAYOUT_NOT_D2,           /* a tree transaction with a timeout leaf or an nSequence other than 1 */
     GZ_PAYOUT_TOO_MANY,         /* more than 230 members under one output (the funding included) */
     GZ_PAYOUT_SHORT,            /* an output below its members' payout capacities + fee + anchor */
-    GZ_PAYOUT_DUST              /* a channel payout below 546 */
+    GZ_PAYOUT_DUST,             /* a channel payout below 546 */
+    GZ_PAYOUT_SCRIPT,           /* a payout script that is not exactly OP_1 0x20 <32 bytes> (SR-6) */
+    GZ_PAYOUT_BUFFER            /* the caller's buffer is too small */
 } gz_payout_err_t;
 
 /* P(r) of terms.md 4.4: ceil(r x 125 / 1000) + the anchor, the reserve the
@@ -731,5 +741,16 @@ gz_payout_err_t gz_tree_payouts(const gz_tree_t *t, uint32_t E, uint64_t feerate
 
 /* What payout `p` pays member `m` (0 if m is not among its members). */
 uint64_t gz_payout_amount(const gz_payouts_t *ps, const gz_payout_t *p, uint32_t m);
+
+/* Piece B4: the unsigned bytes of payout `p`, its txid and its BIP 341
+ * sighash (key path, SIGHASH_DEFAULT, input 0 spending p->spent_amount
+ * under p->spent_script). Version 3; one input, the spent output, empty
+ * scriptSig, nSequence 1 (the distribution 0xFFFFFFFE); one output per member
+ * in member order, to scripts[m] (member m's payout script, exactly a 34-byte
+ * P2TR, else GZ_PAYOUT_SCRIPT), with gz_payout_amount; the P2A last; lock
+ * time E. gz_payout_tx_len(p) bytes, at most 64 + 43 x 230. */
+size_t gz_payout_tx_len(const gz_payout_t *p);
+gz_payout_err_t gz_payout_tx(const gz_payouts_t *ps, const gz_payout_t *p, const uint8_t (*scripts)[34], uint8_t *buf,
+                             size_t cap, size_t *len, uint8_t txid[32], uint8_t sighash[32]);
 
 #endif

@@ -380,3 +380,15 @@ d2-payout-not-d2-merkle	core/tree/payout.c	if (t->node[i].has_merkle || t->node[
 d2-payout-leaf-kickoff	core/tree/payout.c	            case GZ_OUT_STATE:      /* the leaf kickoff's output into the leaf transaction: none (D2-13R) */\n	
 d2-payout-e-unix	core/tree/payout.c	E == 0 || E >= 500000000	E == 0 || E > 500000000
 d2-payout-reserve-floor	core/tree/payout.c	return (feerate * 125 + 999) / 1000 + gz_tree_anchor(feerate);	return (feerate * 125) / 1000 + gz_tree_anchor(feerate);
+# --- design 2 (DESIGN-2-BUILD.md 4.4), piece B4: the payouts' bytes
+d2-payout-nsequence	core/tree/payout.c	? GZ_PAYOUT_DIST_NSEQUENCE : GZ_TREE_D2_NSEQUENCE); i += 4;	? GZ_PAYOUT_DIST_NSEQUENCE : GZ_PAYOUT_DIST_NSEQUENCE); i += 4;
+d2-payout-dist-nsequence	core/tree/payout.c	? GZ_PAYOUT_DIST_NSEQUENCE : GZ_TREE_D2_NSEQUENCE); i += 4;	? GZ_TREE_D2_NSEQUENCE : GZ_TREE_D2_NSEQUENCE); i += 4;
+d2-payout-lock-e-1	core/tree/payout.c	tr_le32(buf + i, ps->end_height); i += 4;	tr_le32(buf + i, ps->end_height - 1); i += 4;
+d2-payout-script-unchecked	core/tree/payout.c	        if (scripts[m][0] != 0x51 || scripts[m][1] != 0x20) return GZ_PAYOUT_SCRIPT;\n	
+d2-payout-anchor-dropped	core/tree/payout.c	tr_le64(buf + i, p->anchor); i += 8;	tr_le64(buf + i, 0); i += 8;
+d2-payout-spare-no-leaf	core/tree/payout.c	kind == GZ_PAYOUT_SPARE ? t->node[node].lstock_merkle : NULL	NULL
+d2-payout-tree-signers	core/tree/payout.c	signers_key(p, t->node[j].internal, NULL);	signers_key(p, t->node[i].internal, NULL);
+d2-import-dist-script	core/tree/import/tree_import.c	        memcpy(outs[i].script_pubkey, scripts[i], 34);\n	
+d2-import-dist-lock	core/tree/import/tree_import.c	factory_build_distribution_tx_unsigned(f, outs, n, E)	factory_build_distribution_tx_unsigned(f, outs, n, E - 1)
+d2-import-dist-profile	core/tree/import/tree_import.c	 || !in || in->profile != GZ_TREE_PROFILE_D2) return GZ_TREE_I_ARGUMENT;	 || !in) return GZ_TREE_I_ARGUMENT;
+d2-model-spare-leaf	core/tree/model.c	        memcpy(s->lstock_merkle, lmerkle, 32);\n	

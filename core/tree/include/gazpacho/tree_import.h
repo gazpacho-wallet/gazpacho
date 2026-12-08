@@ -51,6 +51,20 @@ typedef enum {
 /* Build through the import with exactly the inputs gz_tree_build takes. */
 gz_tree_i_err_t gz_tree_import_build(secp256k1_context *ctx, const gz_tree_build_in_t *in, gz_tree_import_t *out);
 
+/* Design 2's distribution transaction through the imported builder
+ * (DESIGN-2-BUILD.md 2.4 (c), piece B4): the factory built from `in` (profile
+ * D2 only), then the import's own amounts, factory_compute_distribution_
+ * outputs_balanced with no member capacities and no client amounts, which
+ * reads each member's capacity from its leaf (the channel output) and takes
+ * the client-amounts branch: each capacity + an equal share of what the
+ * fee and anchor leave, the remainder to the first member (SR-7 names this
+ * branch); each output's script replaced by scripts[i] (member i's payout
+ * script, a 34-byte P2TR); then factory_build_distribution_tx_unsigned with
+ * lock time E. Writes the unsigned bytes and the import's own sighash. */
+gz_tree_i_err_t gz_tree_import_distribution(secp256k1_context *ctx, const gz_tree_build_in_t *in,
+                                            const uint8_t (*scripts)[34], uint32_t E, uint8_t *tx, size_t cap,
+                                            size_t *len, uint8_t sighash[32]);
+
 /* gz_tree_member_check with the imported builder plugged in: `in`'s
  * import_build, import_ctx and import_out are set here (`in` is modified).
  * The import runs only once the rules have accepted the proposal and rebuilt

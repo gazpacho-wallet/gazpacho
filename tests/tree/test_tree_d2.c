@@ -37,9 +37,24 @@
  * pays 253 below channel_sat; a 231-member distribution is above TRUC's
  * 10,000 vB; a 545-sat spare payout is below the dust limit.
  *
+ * B4, the payouts' bytes (2.5, SR-6, SR-7): every payout of every T1 shape 3
+ * to 16 at 100, 1,000 and 10,000 sat/kvB read back from its bytes: version
+ * 3, one input spending exactly the payout's output, nSequence 1 (the
+ * distribution 0xFFFFFFFE), the members' payout scripts in member order at
+ * their amounts, the 240-sat P2A last, lock time E, the size gz_tree_vsize
+ * gives; the sighash is BIP 341's over those bytes; the distribution
+ * transaction built through the import is the same bytes and sighash. Each
+ * payout signed by its signers (MuSig2 of the host and the members under the
+ * output, the import's musig_sign_taproot) verifies under the spent output's
+ * key, and under no other payout's sighash. A payout script that is not a
+ * 34-byte P2TR is refused by both builds. Rule off, the lock time: a
+ * distribution for E - 1 has another sighash, so no signature made for E
+ * spends earlier. Regtest: tests/regtest/payout_regtest.py.
+ *
  * THE KEYS ARE TEST KEYS (terms.md section 11). */
 #include "tree_test.h"
 #include "gazpacho/tree_import.h"
+#include "superscalar/musig.h"
 
 #include <secp256k1_extrakeys.h>
 
@@ -695,6 +710,150 @@ static void b3_refusals(void)
     }
 }
 
+static uint8_t SCRIPTS[GZ_TREE_MAX_MEMBERS][34];
+static uint8_t TXBUF[64 + 43 * GZ_PAYOUT_MAX_MEMBERS], ITX[64 + 43 * GZ_PAYOUT_MAX_MEMBERS];
+
+static void payout_scripts(uint32_t n)
+{
+    uint32_t i;
+    char label[64];
+    for (i = 0; i < n; i++) {
+        uint8_t pub[33];
+        snprintf(label, sizeof label, "member %u payout", i + 1);
+        test_pub(label, pub);
+        SCRIPTS[i][0] = 0x51; SCRIPTS[i][1] = 0x20;
+        memcpy(SCRIPTS[i] + 2, pub + 1, 32);
+    }
+}
+
+/* Payout p's bytes, read back field by field. */
+static void check_bytes(const gz_payout_t *p, const uint8_t *tx, size_t len, const uint8_t txid[32], const uint8_t sighash[32])
+{
+    gz_tx_info_t info;
+    const uint8_t *op, *sc;
+    size_t sl, o;
+    uint32_t seq;
+    uint64_t a;
+    uint8_t h[32];
+    CHECK(len == gz_payout_tx_len(p) && len == 64 + 43 * (size_t)p->count);
+    CHECK(gz_tx_parse(tx, len, &info));
+    CHECK(info.version == 3 && info.locktime == PAY.end_height && info.n_in == 1 && info.n_out == (size_t)p->count + 1);
+    CHECK(gz_tx_input(tx, len, &info, 0, &op, &sl, &seq));
+    CHECK(memcmp(op, p->spent_txid, 32) == 0 && op[32] == (uint8_t)p->spent_vout && op[33] == 0 && sl == 0);
+    CHECK(seq == (p->kind == GZ_PAYOUT_DISTRIBUTION ? 0xfffffffeu : 1u));
+    for (o = 0; o < p->count; o++) {
+        CHECK(gz_tx_output(tx, len, &info, o, &a, &sc, &sl));
+        CHECK(sl == 34 && memcmp(sc, SCRIPTS[p->first + o], 34) == 0);
+        CHECK(a == gz_payout_amount(&PAY, p, p->first + (uint32_t)o));
+    }
+    CHECK(gz_tx_output(tx, len, &info, p->count, &a, &sc, &sl));
+    CHECK(a == 240 && sl == 4 && memcmp(sc, P2A, 4) == 0);
+    CHECK((4 * len + 2 + 66 + 3) / 4 == gz_tree_vsize(p->count));
+    gz_tx_txid(tx, len, h);
+    CHECK(memcmp(h, txid, 32) == 0);
+    CHECK(gz_tx_sighash1(tx, len, p->spent_amount, p->spent_script, 34, h) && memcmp(h, sighash, 32) == 0);
+}
+
+/* MuSig2 of the host and members [first, first + count) over `msg`, the
+ * aggregate tweaked with `merkle`; 1 if it verifies under `script`'s key. */
+static int signs(uint32_t first, uint32_t count, const uint8_t *merkle, const uint8_t msg[32], const uint8_t script[34],
+                 const uint8_t other[32])
+{
+    static secp256k1_keypair kps[GZ_TREE_MAX_MEMBERS + 1];
+    static secp256k1_pubkey pks[GZ_TREE_MAX_MEMBERS + 1];
+    musig_keyagg_t ka;
+    secp256k1_xonly_pubkey x;
+    uint8_t sk[32], sig[64];
+    char label[64];
+    uint32_t i;
+    for (i = 0; i <= count; i++) {
+        if (i == 0) snprintf(label, sizeof label, "host");
+        else snprintf(label, sizeof label, "member %u factory", first + i);
+        test_secret(label, sk);
+        if (!secp256k1_keypair_create(test_ctx(), &kps[i], sk) || !secp256k1_keypair_pub(test_ctx(), &pks[i], &kps[i])) return 0;
+    }
+    if (!musig_aggregate_keys(test_ctx(), &ka, pks, (size_t)count + 1)
+        || !musig_sign_taproot(test_ctx(), sig, msg, kps, (size_t)count + 1, &ka, merkle)
+        || !secp256k1_xonly_pubkey_parse(test_ctx(), &x, script + 2))
+        return 0;
+    if (other && secp256k1_schnorrsig_verify(test_ctx(), sig, other, 32, &x)) return 0;
+    return secp256k1_schnorrsig_verify(test_ctx(), sig, msg, 32, &x);
+}
+
+static void b4_bytes(void)
+{
+    static const uint64_t RATES[3] = {100, 1000, 10000};
+    uint32_t n, i;
+    size_t r;
+    for (r = 0; r < 3; r++)
+        for (n = 3; n <= 16; n++) {
+            gz_tree_build_in_t in;
+            uint8_t txid[32], sighash[32], isig[32], prev[32] = {0};
+            size_t len, ilen;
+            d2_funded(n, RATES[r], 100000, &in);
+            payout_scripts(n);
+            CHECK(gz_tree_payouts(&TREE, END, RATES[r], &PAY) == GZ_PAYOUT_OK);
+            for (i = 0; i < PAY.n; i++) {
+                const gz_payout_t *p = &PAY.p[i];
+                CHECK(gz_payout_tx(&PAY, p, (const uint8_t(*)[34])SCRIPTS, TXBUF, sizeof TXBUF, &len, txid, sighash) == GZ_PAYOUT_OK);
+                check_bytes(p, TXBUF, len, txid, sighash);
+                /* who can spend: the host and the members under the output, together */
+                if (r == 0 && (n == 4 || n == 9)) CHECK(signs(p->first, p->count, p->has_merkle ? p->merkle : NULL, sighash, p->spent_script, i ? prev : NULL));
+                CHECK(p->has_merkle == (p->kind == GZ_PAYOUT_SPARE));
+                memcpy(prev, sighash, 32);
+            }
+            /* The distribution through the import: the same bytes and sighash. */
+            CHECK(gz_payout_tx(&PAY, &PAY.p[0], (const uint8_t(*)[34])SCRIPTS, TXBUF, sizeof TXBUF, &len, txid, sighash) == GZ_PAYOUT_OK);
+            CHECK(gz_tree_import_distribution(test_ctx(), &in, (const uint8_t(*)[34])SCRIPTS, END, ITX, sizeof ITX, &ilen, isig) == GZ_TREE_I_OK);
+            CHECK(ilen == len && memcmp(ITX, TXBUF, len) == 0 && memcmp(isig, sighash, 32) == 0);
+        }
+}
+
+static void b4_refusals_and_rules_off(void)
+{
+    gz_tree_build_in_t in;
+    uint8_t txid[32], sighash[32], isig[32], s0[32];
+    size_t len, ilen;
+    d2_funded(4, 100, 100000, &in);
+    payout_scripts(4);
+    CHECK(gz_tree_payouts(&TREE, END, 100, &PAY) == GZ_PAYOUT_OK);
+    /* The T1-4 distribution at E: 253 vB, fee 26, bytes 236. */
+    CHECK(gz_payout_tx(&PAY, &PAY.p[0], (const uint8_t(*)[34])SCRIPTS, TXBUF, sizeof TXBUF, &len, txid, s0) == GZ_PAYOUT_OK);
+    CHECK(len == 236 && gz_tree_vsize(4) == 253);
+    /* A payout script that is not a 34-byte P2TR (a P2WSH): refused by both. */
+    SCRIPTS[2][0] = 0x00;
+    CHECK(gz_payout_tx(&PAY, &PAY.p[0], (const uint8_t(*)[34])SCRIPTS, TXBUF, sizeof TXBUF, &len, txid, sighash) == GZ_PAYOUT_SCRIPT);
+    CHECK(gz_tree_import_distribution(test_ctx(), &in, (const uint8_t(*)[34])SCRIPTS, END, ITX, sizeof ITX, &ilen, isig) == GZ_TREE_I_ARGUMENT);
+    SCRIPTS[2][0] = 0x51; SCRIPTS[2][1] = 0x21;
+    CHECK(gz_payout_tx(&PAY, &PAY.p[0], (const uint8_t(*)[34])SCRIPTS, TXBUF, sizeof TXBUF, &len, txid, sighash) == GZ_PAYOUT_SCRIPT);
+    payout_scripts(4);
+    /* Only the scripts of the payout's own members are read. */
+    SCRIPTS[0][0] = 0x00;
+    {
+        const gz_payout_t *p = NULL;
+        uint32_t i;
+        for (i = 0; i < PAY.n; i++) if (PAY.p[i].first == 3) { p = &PAY.p[i]; break; }
+        CHECK(p && gz_payout_tx(&PAY, p, (const uint8_t(*)[34])SCRIPTS, TXBUF, sizeof TXBUF, &len, txid, sighash) == GZ_PAYOUT_OK);
+    }
+    payout_scripts(4);
+    /* A buffer one byte short; NULL arguments. */
+    CHECK(gz_payout_tx(&PAY, &PAY.p[0], (const uint8_t(*)[34])SCRIPTS, TXBUF, 235, &len, txid, sighash) == GZ_PAYOUT_BUFFER);
+    CHECK(gz_payout_tx(&PAY, &PAY.p[0], NULL, TXBUF, sizeof TXBUF, &len, txid, sighash) == GZ_PAYOUT_ARGUMENT);
+    CHECK(gz_payout_tx(NULL, &PAY.p[0], (const uint8_t(*)[34])SCRIPTS, TXBUF, sizeof TXBUF, &len, txid, sighash) == GZ_PAYOUT_ARGUMENT);
+    /* The import refuses the distribution of an INTERIM build. */
+    in.profile = GZ_TREE_PROFILE_INTERIM;
+    CHECK(gz_tree_import_distribution(test_ctx(), &in, (const uint8_t(*)[34])SCRIPTS, END, ITX, sizeof ITX, &ilen, isig) == GZ_TREE_I_ARGUMENT);
+    in.profile = GZ_TREE_PROFILE_D2;
+    /* Rule off, the lock time: a distribution for E - 1 is another
+     * transaction; a signature for it does not spend at E's sighash. */
+    PAY.end_height = END - 1;
+    CHECK(gz_payout_tx(&PAY, &PAY.p[0], (const uint8_t(*)[34])SCRIPTS, TXBUF, sizeof TXBUF, &len, txid, sighash) == GZ_PAYOUT_OK);
+    CHECK(memcmp(sighash, s0, 32) != 0);
+    CHECK(gz_tree_import_distribution(test_ctx(), &in, (const uint8_t(*)[34])SCRIPTS, END, ITX, sizeof ITX, &ilen, isig) == GZ_TREE_I_OK);
+    CHECK(memcmp(isig, s0, 32) == 0 && memcmp(isig, sighash, 32) != 0);
+    PAY.end_height = END;
+}
+
 int main(void)
 {
     gz_tree_secp_crypto(test_ctx(), &CR);
@@ -705,5 +864,7 @@ int main(void)
     b3_t1_4_table();
     b3_every_shape();
     b3_refusals();
+    b4_bytes();
+    b4_refusals_and_rules_off();
     return check_done();
 }

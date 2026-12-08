@@ -78,17 +78,20 @@ void gz_tree_secp_crypto(secp256k1_context *ctx, gz_tree_crypto_t *out)
 
 /* ------------------------------------------------------------- the build */
 
-gz_tree_i_err_t gz_tree_import_build(secp256k1_context *ctx, const gz_tree_build_in_t *in, gz_tree_import_t *out)
+/* The imported builder on `in`, in signing-round.md section 13's order, up to
+ * and including its own fee audit. On GZ_TREE_I_OK *fp holds the built
+ * factory (free it with free_factory). */
+static gz_tree_i_err_t build_factory(secp256k1_context *ctx, const gz_tree_build_in_t *in, factory_t **fp)
 {
     size_t n, i;
     secp256k1_pubkey *pks = NULL;
     factory_t *f = NULL;
     gz_tree_i_err_t err = GZ_TREE_I_ARGUMENT;
-    if (!ctx || !in || !out || !in->levels || !in->host_key || !in->member_keys || in->n_levels < 1
+    *fp = NULL;
+    if (!ctx || !in || !in->levels || !in->host_key || !in->member_keys || in->n_levels < 1
         || in->n_levels > GZ_TREE_MAX_LEVELS || in->n_members < 1 || in->n_members > GZ_TREE_MAX_MEMBERS
         || (in->profile != 0 && in->profile != GZ_TREE_PROFILE_INTERIM && in->profile != GZ_TREE_PROFILE_D2))
         return GZ_TREE_I_ARGUMENT;
-    memset(out, 0, sizeof *out);
     n = (size_t)in->n_members + 1;
     pks = calloc(n, sizeof *pks);
     f = calloc(1, sizeof *f);
@@ -130,7 +133,35 @@ gz_tree_i_err_t gz_tree_import_build(secp256k1_context *ctx, const gz_tree_build
     /* The import's own audit, from the bytes: version 3, one anchor, last,
      * and exactly the agreed rate for each transaction's signed size. */
     if (!factory_check_tree_fees(f, NULL, 0)) { err = GZ_TREE_I_REFUSED; goto done; }
+    err = GZ_TREE_I_OK;
+done:
+    free(pks);                       /* factory_init_from_pubkeys copied the keys */
+    if (err != GZ_TREE_I_OK && f) {
+        factory_free(f);             /* frees whatever was allocated */
+        free(f);
+        f = NULL;
+    }
+    *fp = f;
+    return err;
+}
 
+static void free_factory(factory_t *f)
+{
+    if (f) {
+        factory_free(f);
+        free(f);
+    }
+}
+
+gz_tree_i_err_t gz_tree_import_build(secp256k1_context *ctx, const gz_tree_build_in_t *in, gz_tree_import_t *out)
+{
+    size_t i;
+    factory_t *f = NULL;
+    gz_tree_i_err_t err;
+    if (!out) return GZ_TREE_I_ARGUMENT;
+    memset(out, 0, sizeof *out);
+    if ((err = build_factory(ctx, in, &f)) != GZ_TREE_I_OK) goto done;
+    err = GZ_TREE_I_ARGUMENT;
     if (f->n_nodes > GZ_TREE_MAX_NODES) { err = GZ_TREE_I_TOO_BIG; goto done; }
     out->n_nodes = (uint16_t)f->n_nodes;
     for (i = 0; i < f->n_nodes; i++) {
@@ -157,11 +188,52 @@ gz_tree_i_err_t gz_tree_import_build(secp256k1_context *ctx, const gz_tree_build
     err = GZ_TREE_I_OK;
 done:
     if (err != GZ_TREE_I_OK) out->n_nodes = 0;
-    if (f) {
-        factory_free(f);                                           /* frees whatever was allocated */
-        free(f);
+    free_factory(f);
+    return err;
+}
+
+gz_tree_i_err_t gz_tree_import_distribution(secp256k1_context *ctx, const gz_tree_build_in_t *in,
+                                            const uint8_t (*scripts)[34], uint32_t E, uint8_t *tx, size_t cap,
+                                            size_t *len, uint8_t sighash[32])
+{
+    factory_t *f = NULL;
+    tx_output_t *outs = NULL;
+    gz_tree_i_err_t err;
+    size_t n, i;
+    if (!scripts || !tx || !len || !sighash || !in || in->profile != GZ_TREE_PROFILE_D2) return GZ_TREE_I_ARGUMENT;
+    *len = 0;
+    if ((err = build_factory(ctx, in, &f)) != GZ_TREE_I_OK) return err;
+    err = GZ_TREE_I_REFUSED;
+    n = in->n_members;
+    outs = calloc(n, sizeof *outs);
+    if (!outs) { err = GZ_TREE_I_NO_MEMORY; goto done; }
+    /* The amounts: no member capacities are set (f->member_capacity NULL)
+     * and no client amounts are given, so the import reads each member's
+     * capacity from its leaf (dist_client_capacity: the channel output) and
+     * takes the client-amounts branch of
+     * factory_compute_distribution_outputs_balanced: each capacity + an equal
+     * share of the rest, the remainder and the anchor on output 0
+     * (factory.c:5368-5389, 5540-5602; safety-rule.md SR-7, rev158b L1). */
+    if (f->member_capacity) goto done;
+    if (factory_compute_distribution_outputs_balanced(f, outs, n, factory_distribution_fee(f, n), NULL, 0) != n)
+        goto done;
+    /* The member's payout script in place of the import's factory-key script. */
+    for (i = 0; i < n; i++) {
+        if (scripts[i][0] != 0x51 || scripts[i][1] != 0x20) { err = GZ_TREE_I_ARGUMENT; goto done; }
+        memcpy(outs[i].script_pubkey, scripts[i], 34);
+        outs[i].script_pubkey_len = 34;
     }
-    free(pks);
+    /* Lock time E, nSequence 0xFFFFFFFE, the anchor taken from output 0 and
+     * appended last when output 0 exceeds it (factory.c:5224-5262). */
+    if (!factory_build_distribution_tx_unsigned(f, outs, n, E)) goto done;
+    if (f->dist_unsigned_tx.len > cap) { err = GZ_TREE_I_TOO_BIG; goto done; }
+    memcpy(tx, f->dist_unsigned_tx.data, f->dist_unsigned_tx.len);
+    *len = f->dist_unsigned_tx.len;
+    memcpy(sighash, f->dist_sighash, 32);
+    err = GZ_TREE_I_OK;
+done:
+    free(outs);
+    free_factory(f);
     return err;
 }
 

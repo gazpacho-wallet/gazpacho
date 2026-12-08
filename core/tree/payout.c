@@ -26,6 +26,25 @@ uint64_t gz_tree_payout_reserve(uint64_t feerate)
     return (feerate * 125 + 999) / 1000 + gz_tree_anchor(feerate);
 }
 
+static void taptweak(const uint8_t internal[32], const uint8_t *merkle, uint8_t out[32])
+{
+    tr_sha256_t s;
+    tr_tagged_init(&s, "TapTweak");
+    tr_sha256_write(&s, internal, 32);
+    if (merkle) tr_sha256_write(&s, merkle, 32);
+    tr_sha256_done(&s, out);
+}
+
+/* The key the payout's signers sign under: `internal`, tweaked with `merkle`
+ * (NULL: BIP 86). */
+static void signers_key(gz_payout_t *p, const uint8_t internal[32], const uint8_t *merkle)
+{
+    memcpy(p->internal, internal, 32);
+    p->has_merkle = merkle != NULL;
+    if (merkle) memcpy(p->merkle, merkle, 32);
+    taptweak(internal, merkle, p->tweak);
+}
+
 static gz_payout_t *next(gz_payouts_t *ps)
 {
     gz_payout_t *p;
@@ -94,6 +113,9 @@ static gz_payout_err_t single(gz_payouts_t *ps, const gz_tree_t *t, int node, ui
     if (!(p = next(ps))) return GZ_PAYOUT_ARGUMENT;
     p->kind = kind;
     spends(p, t, node, vout);
+    /* The channel is the leaf transaction's own key (BIP 86 under D2); the
+     * spare is that aggregate with its one CSV leaf. */
+    signers_key(p, t->node[node].internal, kind == GZ_PAYOUT_SPARE ? t->node[node].lstock_merkle : NULL);
     p->first = t->node[node].first;
     p->count = 1;
     p->share = value - fee - anchor;
@@ -129,6 +151,7 @@ gz_payout_err_t gz_tree_payouts(const gz_tree_t *t, uint32_t E, uint64_t feerate
     p = next(out);
     p->kind = GZ_PAYOUT_DISTRIBUTION;
     spends(p, t, -1, 0);
+    signers_key(p, t->funding_internal, NULL);
     if ((e = split(out, p, 0, t->n_members, 1)) != GZ_PAYOUT_OK) return e;
     /* Every other shared output, by node and output index. */
     for (i = 0; i < t->n_nodes; i++) {
@@ -142,6 +165,7 @@ gz_payout_err_t gz_tree_payouts(const gz_tree_t *t, uint32_t E, uint64_t feerate
                 if (!(p = next(out))) return GZ_PAYOUT_ARGUMENT;
                 p->kind = GZ_PAYOUT_TREE;
                 spends(p, t, (int)i, o);
+                signers_key(p, t->node[j].internal, NULL);
                 if ((e = split(out, p, t->node[j].first, t->node[j].count, 0)) != GZ_PAYOUT_OK) return e;
                 break;
             case GZ_OUT_CHANNEL:
@@ -180,4 +204,48 @@ uint64_t gz_payout_amount(const gz_payouts_t *ps, const gz_payout_t *p, uint32_t
         return ps->capacity[m] + p->share + rem;
     }
     return 0;
+}
+
+/* ------------------------------------------------- piece B4: the bytes */
+
+static const uint8_t P2A[4] = {0x51, 0x02, 0x4e, 0x73};
+
+size_t gz_payout_tx_len(const gz_payout_t *p)
+{
+    return p ? 64 + 43 * (size_t)p->count : 0;
+}
+
+gz_payout_err_t gz_payout_tx(const gz_payouts_t *ps, const gz_payout_t *p, const uint8_t (*scripts)[34], uint8_t *buf,
+                             size_t cap, size_t *len, uint8_t txid[32], uint8_t sighash[32])
+{
+    size_t i = 0, need;
+    uint32_t m;
+    if (!ps || !p || !scripts || !buf || !len || !txid || !sighash || p->count == 0
+        || p->count > GZ_PAYOUT_MAX_MEMBERS || (uint32_t)p->first + p->count > ps->n_members
+        || ps->end_height == 0 || ps->end_height >= 500000000)
+        return GZ_PAYOUT_ARGUMENT;
+    need = gz_payout_tx_len(p);
+    if (cap < need) return GZ_PAYOUT_BUFFER;
+    for (m = p->first; m < (uint32_t)p->first + p->count; m++)
+        if (scripts[m][0] != 0x51 || scripts[m][1] != 0x20) return GZ_PAYOUT_SCRIPT;
+    tr_le32(buf, GZ_TREE_TX_VERSION); i = 4;                      /* version 3: TRUC */
+    buf[i++] = 1;
+    memcpy(buf + i, p->spent_txid, 32); i += 32;
+    tr_le32(buf + i, p->spent_vout); i += 4;
+    buf[i++] = 0;                                                  /* empty scriptSig */
+    tr_le32(buf + i, p->kind == GZ_PAYOUT_DISTRIBUTION ? GZ_PAYOUT_DIST_NSEQUENCE : GZ_TREE_D2_NSEQUENCE); i += 4;
+    buf[i++] = (uint8_t)(p->count + 1);                            /* at most 231: one byte */
+    for (m = p->first; m < (uint32_t)p->first + p->count; m++) {
+        tr_le64(buf + i, gz_payout_amount(ps, p, m)); i += 8;
+        buf[i++] = 34;
+        memcpy(buf + i, scripts[m], 34); i += 34;
+    }
+    tr_le64(buf + i, p->anchor); i += 8;                           /* the P2A, last */
+    buf[i++] = 4;
+    memcpy(buf + i, P2A, 4); i += 4;
+    tr_le32(buf + i, ps->end_height); i += 4;                      /* lock time E */
+    *len = i;
+    tr_sha256d(buf, i, txid);
+    if (!gz_tx_sighash1(buf, i, p->spent_amount, p->spent_script, 34, sighash)) return GZ_PAYOUT_ARGUMENT;
+    return GZ_PAYOUT_OK;
 }
