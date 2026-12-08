@@ -173,7 +173,7 @@ c8-k	core/tree/checks.c	if (p->k != 1) { fail(v, GZ_CHK_C8_K, -1); return; }
 c8-step	core/tree/checks.c	if (p->layer_step != GZ_TREE_SLICE1_STEP) { fail(v, GZ_CHK_C8_LAYER_STEP, -1); return; }	
 c8-states	core/tree/checks.c	if (p->layer_states != GZ_TREE_SLICE1_STATES) { fail(v, GZ_CHK_C8_LAYER_STATES, -1); return; }	
 c8-hashes	core/tree/checks.c	if (p->n_lstock_hashes != 0) { fail(v, GZ_CHK_C8_HASHES, -1); return; }	
-c8-distribution	core/tree/checks.c	if (p->has_distribution) { fail(v, GZ_CHK_C8_DISTRIBUTION, -1); return; }	
+c8-distribution	core/tree/checks.c	if (!d2 && (p->has_distribution || p->payout_scripts || p->n_payout_scripts)) {	if (0) {
 c8-members-minimum	core/tree/checks.c	if (n < o->minimum || n > o->target)	if (n + 1 < o->minimum || n > o->target)
 c8-members-target	core/tree/checks.c	if (n < o->minimum || n > o->target)	if (n < o->minimum || n > (uint32_t)o->target + 1u)
 c8-members-own-min	core/tree/checks.c	if (n < cond->min_members || n > cond->max_members)	if (n + 1 < cond->min_members || n > cond->max_members)
@@ -393,7 +393,7 @@ d2-import-dist-script	core/tree/import/tree_import.c	        memcpy(outs[i].scri
 d2-import-dist-lock	core/tree/import/tree_import.c	factory_build_distribution_tx_unsigned(f, outs, n, E)	factory_build_distribution_tx_unsigned(f, outs, n, E - 1)
 d2-import-dist-profile	core/tree/import/tree_import.c	 || !in || in->profile != GZ_TREE_PROFILE_D2) return GZ_TREE_I_ARGUMENT;	 || !in) return GZ_TREE_I_ARGUMENT;
 d2-model-spare-leaf	core/tree/model.c	        memcpy(s->lstock_merkle, lmerkle, 32);\n	
-# --- design 2, piece C1 (checks.c)
+# --- design 2, pieces C1 and C2 (checks.c, shape.c, payout.c)
 d2c1-cltv-ignored	core/tree/checks.c	if (nd->cltv != 0 || nd->has_merkle) return GZ_CHK_C8_SCRIPT_PATH;	if (nd->has_merkle) return GZ_CHK_C8_SCRIPT_PATH;
 d2c1-merkle-ignored	core/tree/checks.c	if (nd->cltv != 0 || nd->has_merkle) return GZ_CHK_C8_SCRIPT_PATH;	if (nd->cltv != 0) return GZ_CHK_C8_SCRIPT_PATH;
 d2c1-key-not-compared	core/tree/checks.c	if (!is_p2tr_of(nd->spent_script, 34, key)) return GZ_CHK_C8_SCRIPT_PATH;	
@@ -402,3 +402,20 @@ d2c1-channel-script	core/tree/checks.c	if (nd->kind != GZ_NODE_LEAF_STATE || len
 d2c1-spare-script	core/tree/checks.c	if (!is_p2tr_of(sc, len, key)) return GZ_CHK_C5_UNKNOWN_PATH;	
 d2c1-anchor-amount	core/tree/checks.c	if (nd->out_amount[o] != GZ_TREE_ANCHOR_SAT || len != 4	if (len != 4
 d2c1-child-script	core/tree/checks.c	if (j < 0 || len != 34 || !tr_eq(sc, t->node[j].spent_script, 34)	if (j < 0 || len != 34
+d2c2-own-script	core/tree/checks.c	if (!tr_eq(scripts[own], own_script, 34)) return GZ_CHK_C2_OWN_SCRIPT;	
+d2c2-duplicates	core/tree/checks.c	if (tr_eq(scripts[i], scripts[j], 34)) {	if (0) {
+d2c2-script-form	core/tree/checks.c	if (scripts[i][0] != 0x51 || scripts[i][1] != 0x20) {	if (scripts[i][0] != 0x51) {
+d2c2-script-count	core/tree/checks.c	if (n_scripts != n_members) return GZ_CHK_C2_PAYOUT_SCRIPT;	
+d2c2-interim-payouts	core/tree/checks.c	if (!d2 && (p->has_distribution || p->payout_scripts || p->n_payout_scripts)) {	if (!d2 && (p->has_distribution)) {
+d2c2-channel-floor-geq	core/tree/checks.c	|| amount < s->out_amount[0] - reserve)	|| amount <= s->out_amount[0] - reserve)
+d2c2-floor-geq	core/tree/checks.c	} else if (p->kind != GZ_PAYOUT_SPARE && amount < s->out_amount[0]) {	} else if (p->kind != GZ_PAYOUT_SPARE && amount <= s->out_amount[0]) {
+d2c2-floor-off	core/tree/checks.c	} else if (p->kind != GZ_PAYOUT_SPARE && amount < s->out_amount[0]) {	} else if (0) {
+d2c2-anchor-amount	core/tree/checks.c	|| amount != gz_tree_anchor(ps->tree_feerate)))	))
+d2c2-spare-optional	core/tree/checks.c	if (payouts_on(ps, GZ_PAYOUT_SPARE, path[0], sp, &p) != want_spare)	if (payouts_on(ps, GZ_PAYOUT_SPARE, path[0], sp, &p) > want_spare)
+d2c2-tree-fee-upper	core/tree/checks.c	(sp_amount - sum < base || sp_amount - sum >= base + count)	(sp_amount - sum < base)
+d2c2-members-not-compared	core/tree/checks.c	|| !tr_eq(p->spent_script, sp_script, 34) || p->first != first || p->count != count)	|| !tr_eq(p->spent_script, sp_script, 34))
+d2c2-record44-ignored	core/tree/checks.c	    if (p->has_distribution) {\n        rl =	    if (0) {\n        rl =
+d2c2-import-dist-bytes	core/tree/checks.c	if (im->dist_len != len || !tr_eq(im->dist_tx, im->rules_tx, len) || !tr_eq(im->dist_sighash, sh, 32))	if (im->dist_len != len)
+d2c2-payout-locktime	core/tree/payout.c	tr_le32(buf + i, ps->end_height); i += 4;	tr_le32(buf + i, ps->end_height - 1); i += 4;
+d2c2-funding-no-reserve	core/tree/shape.c	        channel += reserve;\n	\n
+d2c2-params-interim	core/tree/checks.c	gz_tree_params_profile(o, n, d2 ? GZ_TREE_PROFILE_D2 : GZ_TREE_PROFILE_INTERIM, &prm)	gz_tree_params_profile(o, n, GZ_TREE_PROFILE_INTERIM, &prm)

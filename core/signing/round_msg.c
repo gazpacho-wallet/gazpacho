@@ -230,6 +230,7 @@ gz_rmsg_err_t gz_rmsg_propose_decode(const uint8_t *records, size_t len, gz_rmsg
     p->layer_states = be16(g[P_STATES].v);
     p->has_distribution = (uint8_t)g[P_DIST].present;
     m->distribution = g[P_DIST].v; m->distribution_len = g[P_DIST].len;
+    p->distribution = m->distribution; p->distribution_len = m->distribution_len;
     p->placement = 0;                     /* never sent: signing-round.md 4.1 fixes it */
     p->nonces_due_ms = be32(g[P_NONCES_DUE].v);
     p->sigs_due_ms = be32(g[P_SIGS_DUE].v);

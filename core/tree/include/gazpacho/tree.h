@@ -112,6 +112,12 @@ typedef enum {
     GZ_TREE_P_OVERFLOW          /* R(root) does not fit 64 bits */
 } gz_tree_p_err_t;
 gz_tree_p_err_t gz_tree_params(const gz_terms_outer_t *t, uint32_t n_members, gz_tree_params_t *p);
+/* The same under a tree profile (GZ_TREE_PROFILE_*, 0 = INTERIM). Under D2
+ * every member's capacity passed to the builder is channel_sat + P(R)
+ * (terms.md 4.2's design-2 R(leaf), 4.4), so R(root) grows by it;
+ * gz_tree_params is this with INTERIM. */
+gz_tree_p_err_t gz_tree_params_profile(const gz_terms_outer_t *t, uint32_t n_members, uint8_t profile,
+                                       gz_tree_params_t *p);
 /* The number of tree transactions the rules build for the parameters' members (gz_tree_build's n_nodes). */
 uint32_t gz_tree_node_count(const gz_tree_params_t *p);
 /* R(root) for given levels, member count, channel and fee rate in satoshis
@@ -338,8 +344,14 @@ typedef struct {
     uint8_t k;                          /* 38 */
     uint16_t layer_step, layer_states;  /* 40, 42 */
     uint8_t has_distribution;           /* 44 present */
+    const uint8_t *distribution;        /* 44: its bytes (lock time, then outputs), when present */
+    size_t distribution_len;
     uint8_t placement;                  /* not on the wire: what the engine writes (0) */
     uint32_t nonces_due_ms, sigs_due_ms;  /* 48, 50: each at most the terms' step timeout */
+    /* 64, design 2: one payout script per member in participant order, the
+     * host excluded; NULL when absent. */
+    const uint8_t (*payout_scripts)[34];
+    size_t n_payout_scripts;
 } gz_tree_proposal_t;
 
 /* -------------------------------------------- refusals (messages.md 7.9) */
@@ -351,7 +363,9 @@ enum {
     GZ_REASON_BUSY = 6,            /* another round touches the same output (C10) */
     GZ_REASON_CONDITIONS = 9,      /* the tree does not meet the member's conditions (C8, C8a) */
     GZ_REASON_OTHER_TREE = 11,     /* C7: another tree on this outpoint */
-    GZ_REASON_NOT_MY_KEY = 12      /* C7: the list lacks this member's current key */
+    GZ_REASON_NOT_MY_KEY = 12,     /* C7: the list lacks this member's current key */
+    GZ_REASON_PAYOUT_SCRIPT = 128, /* C2: the member's payout script is not the one it sent in ready */
+    GZ_REASON_DUPLICATE_SCRIPT = 130   /* C2: two members share a payout script (the host's fault) */
 };
 
 /* Every reason a check can give, one per rule. gz_tree_reason maps each to
@@ -410,9 +424,18 @@ typedef enum {
     GZ_CHK_C8_CHANNEL_TERMS,      /* some channel below the terms' channel_sat */
     GZ_CHK_C8_CHANNEL_OWN,        /* the member's channel below its own minimum */
     GZ_CHK_C6_TIERS,              /* not one tier holding every tree transaction */
-    /* Design 2 (DESIGN-2-BUILD.md 4.1 C1; exit.md 3.3) */
+    /* Design 2 (DESIGN-2-BUILD.md 4.1 C1 and C2; exit.md 3.3; terms.md 4.4) */
     GZ_CHK_C8_SCRIPT_PATH,        /* a shared output with a timeout or other script path, or a key that is
                                      not BIP 86 of its signers' aggregate (D2-13R; reason 9) */
+    GZ_CHK_C2_PAYOUTS_MISSING,    /* a design-2 member got no payout scripts (record 64; reason 1) */
+    GZ_CHK_C2_PAYOUT_SCRIPT,      /* record 64: not one per member, or not OP_1 0x20 <32> (reason 128) */
+    GZ_CHK_C2_OWN_SCRIPT,         /* the script at the member's position is not its ready's (reason 128) */
+    GZ_CHK_C2_DUPLICATE_SCRIPT,   /* two equal payout scripts (reason 130) */
+    GZ_CHK_C2_PAYOUT_PATH,        /* a shared output on the member's path without its payout (reason 1) */
+    GZ_CHK_C2_PAYOUT_DIFFERS,     /* a payout not the rules' rebuild: spent output, members, lock time,
+                                     amounts, the import's distribution or record 44 (reason 1) */
+    GZ_CHK_C2_HOST_OUTPUT,        /* a payout output that is neither a member's script nor the 240-sat P2A (reason 1) */
+    GZ_CHK_C2_CAPACITY,           /* the member paid below its capacity floor (reason 1) */
     GZ_CHK_C5_UNKNOWN_PATH,       /* an output on the path with a way to spend it the module does not know (reason 1) */
     GZ_CHK_CRYPTO,                /* the provider failed (reason 1) */
     GZ_CHK_ARGUMENT               /* a NULL input (reason 1) */
@@ -442,6 +465,10 @@ typedef struct { uint8_t txid[32]; uint32_t vout; } gz_tree_outpoint_t;
 /* C7: an exposure record (journal.md `exposure`) still in the exposed set. */
 typedef struct { gz_tree_outpoint_t funding; uint8_t tree_digest[32]; } gz_tree_exposure_t;
 
+/* The largest payout: 64 + 43 bytes per member, 230 members. */
+#define GZ_PAYOUT_TX_MAX (64 + 43 * 230)
+typedef struct gz_payouts gz_payouts_t;
+
 /* The imported builder's result, for the C1 comparison: per node, its
  * unsigned bytes and what the import says about it. Filled by
  * gz_tree_import_build (core/tree/import). */
@@ -467,6 +494,12 @@ typedef struct {
         uint8_t txid[32];
         uint8_t sighash[32];
     } node[GZ_TREE_MAX_NODES];
+    /* Design 2: the import's distribution transaction (import_distribution)
+     * and our rebuild of it, for the comparison. */
+    size_t dist_len;
+    uint8_t dist_tx[GZ_PAYOUT_TX_MAX];
+    uint8_t dist_sighash[32];
+    uint8_t rules_tx[GZ_PAYOUT_TX_MAX];
 } gz_tree_import_t;
 
 /* C1's comparison of the import with the rules' tree `t`, built from `bi`.
@@ -539,8 +572,18 @@ typedef struct {
     gz_tree_import_t *import_out;         /* its work space (large: heap) */
     const gz_tree_crypto_t *crypto;
     /* Design 2. `profile` is what the member's own software signs (0 or
-     * INTERIM: today's trees; D2: design 2), never read from the proposal. */
+     * INTERIM: today's trees; D2: design 2), never read from the proposal.
+     * Under D2 these are required: the payout script of the member's own
+     * ready (34 bytes), the payouts' work space (large: heap), and the
+     * import's distribution builder (gz_tree_import_member_check sets it),
+     * called once, after the rules accepted the tree, with the rebuild's
+     * inputs, the proposal's payout scripts and E; it writes the import's
+     * unsigned bytes and its sighash, or returns 0 (a refusal). */
     uint8_t profile;
+    const uint8_t *own_payout_script;
+    gz_payouts_t *payouts_out;
+    int (*import_distribution)(void *ctx, const gz_tree_build_in_t *in, const uint8_t (*scripts)[34], uint32_t E,
+                               uint8_t *tx, size_t cap, size_t *len, uint8_t sighash[32]);
 } gz_tree_member_in_t;
 
 typedef struct {
@@ -718,14 +761,14 @@ typedef struct {
 } gz_payout_t;
 
 /* Large (about 100 kB): allocate it, do not put it on the stack. */
-typedef struct {
+struct gz_payouts {
     uint32_t n_members;
     uint32_t end_height;        /* E: every payout's lock time */
     uint64_t tree_feerate;      /* R, satoshis per 1,000 vbytes */
     uint64_t capacity[GZ_TREE_MAX_MEMBERS];   /* each member's payout capacity: its channel output */
     uint16_t n;                 /* payouts; p[0] is the distribution transaction */
     gz_payout_t p[GZ_PAYOUT_MAX];
-} gz_payouts_t;
+};
 
 typedef enum {
     GZ_PAYOUT_OK = 0,
@@ -783,5 +826,35 @@ gz_payout_err_t gz_payout_tx(const gz_payouts_t *ps, const gz_payout_t *p, const
  * bi->lstock_csv, or the 240-sat P2A (else GZ_CHK_C5_UNKNOWN_PATH, reason 1). */
 gz_chk_t gz_tree_d2_tree_check(const gz_tree_t *t, const gz_tree_build_in_t *bi, const gz_tree_crypto_t *cr,
                                int32_t *at);
+
+/* C2 on record 64: exactly n_members scripts (GZ_CHK_C2_PAYOUTS_MISSING
+ * when none), each OP_1 0x20 <32 bytes> (GZ_CHK_C2_PAYOUT_SCRIPT, reason
+ * 128), the one at `own` equal to own_script (GZ_CHK_C2_OWN_SCRIPT, reason
+ * 128), pairwise distinct (GZ_CHK_C2_DUPLICATE_SCRIPT, reason 130). */
+gz_chk_t gz_tree_d2_scripts(const uint8_t (*scripts)[34], size_t n_scripts, uint32_t n_members, uint32_t own,
+                            const uint8_t *own_script, int32_t *at);
+
+/* C2 on the payouts of member `own`'s payout path (exit.md 3.3), `ps` the
+ * rules' rebuild of `t` (gz_tree_payouts): the distribution, the tree payout
+ * of every fixed kickoff's output on the path, the channel payout, and the
+ * spare payout exactly when the spare pays 546 after its fee and anchor:
+ * each present once (GZ_CHK_C2_PAYOUT_PATH). For each, its bytes
+ * (gz_payout_tx into `buf`): the spent output is the tree's (txid, index,
+ * amount, script), its members are the members under that output, the lock
+ * time is E and nSequence 1 (the distribution 0xFFFFFFFE)
+ * (GZ_CHK_C2_PAYOUT_DIFFERS); its outputs are exactly the members' scripts
+ * in order and a 240-sat P2A last (GZ_CHK_C2_HOST_OUTPUT); the member gets
+ * at least its own channel output from the distribution and every tree
+ * payout, and its channel output less P(R) from its channel payout
+ * (GZ_CHK_C2_CAPACITY); every satoshi spent is paid out, the fee exactly
+ * the rate's for the size, plus the division's remainder on a tree payout
+ * (GZ_CHK_C2_PAYOUT_DIFFERS). */
+gz_chk_t gz_tree_d2_payout_check(const gz_tree_t *t, const gz_payouts_t *ps, const uint8_t (*scripts)[34],
+                                 uint32_t own, uint8_t *buf, size_t cap, int32_t *at);
+
+/* messages.md 7.2 record 44 from a transaction's bytes: its lock time (u32),
+ * then each output, amount (u64), script length (u8), script, big-endian.
+ * Returns the length, or 0 if `tx` does not parse or `cap` is too small. */
+size_t gz_tree_record44(const uint8_t *tx, size_t len, uint8_t *out, size_t cap);
 
 #endif

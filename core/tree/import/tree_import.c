@@ -242,11 +242,18 @@ static int import_cb(void *ctx, const gz_tree_build_in_t *in, gz_tree_import_t *
     return gz_tree_import_build(ctx, in, out) == GZ_TREE_I_OK;
 }
 
+static int distribution_cb(void *ctx, const gz_tree_build_in_t *in, const uint8_t (*scripts)[34], uint32_t E,
+                           uint8_t *tx, size_t cap, size_t *len, uint8_t sighash[32])
+{
+    return gz_tree_import_distribution(ctx, in, scripts, E, tx, cap, len, sighash) == GZ_TREE_I_OK;
+}
+
 void gz_tree_import_member_check(secp256k1_context *ctx, gz_tree_member_in_t *in, const gz_tree_proposal_t *p,
                                  gz_tree_t *t, gz_tree_import_t *scratch, gz_tree_verdict_t *v)
 {
     if (in) {
         in->import_build = import_cb;
+        in->import_distribution = distribution_cb;
         in->import_ctx = ctx;
         in->import_out = scratch;
     }
