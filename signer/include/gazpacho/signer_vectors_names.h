@@ -37,4 +37,7 @@
 #define gz_sg_fund_adopt gz_sgv_fund_adopt
 #define gz_sg_fund_release gz_sgv_fund_release
 #define gz_sg_spend_back_fee_cap gz_sgv_spend_back_fee_cap
+#define gz_sg_sweep_hold gz_sgv_sweep_hold
+#define gz_sg_sweep_pin gz_sgv_sweep_pin
+#define gz_sg_host_sweep gz_sgv_host_sweep
 #endif
