@@ -26,12 +26,14 @@ Every fee is 0.1 sat/vB. Exits 77 (skipped) without bitcoind.
   B1 (audit A of P3; P4, leaving alone): the factory goes Live, every
       member saving its exit plan from its signing engine's records; the
       host is killed; a member at depth 2, then (a second factory) one at
-      depth 3, leaves alone through the node's command. Only that member's
+      depth 3, leaves alone through the node's commands (the preview, a confirm with a
+      stale id refused 410, the confirm with its id). Only that member's
       path appears on chain, its txids are the held tree's, the path and its
       anchor children balance to the satoshi, and every step ends buried.
 """
 import json
 import os
+import struct
 import sys
 import time
 
@@ -210,9 +212,25 @@ def b1(exe, work, rt, depth, n_members):
         kill_all([h])
         rt.mine(1)                                   # a tip after the host is gone
         time.sleep(2)
+        # The preview (16.3): its id, the amount 0 and one block a step.
         mark = m1.mark()
-        m1.send(cmd(0x0702, (12, t.scope)))
+        m1.send(cmd(0x0701, (12, t.scope)))
+        pre = m1.wait_for(r'command-result id=\S* status=200 error=\S* params=\{"preview_id":"([0-9a-f]{32})",'
+                          r'"amount_sat_estimate":0,"fee_sat_estimate":0,"blocks":(\d+)\}', timeout=30, start=mark)
+        if not check(pre is not None and int(pre.group(2)) == len(path),
+                     "%s: %s's preview gives its id, amount 0 and one block a step" % (name, m1n)):
+            return
+        pid = bytes.fromhex(pre.group(1))
+        # A confirm with another preview's id is refused, and starts nothing.
+        mark = m1.mark()
+        m1.send(cmd(0x0702, (12, t.scope), (14, bytes(16)), (16, struct.pack(">Q", 0))))
+        res = m1.wait_for(r"command-result id=\S* status=(\d+) error=(\S+)", timeout=30, start=mark)
+        check(res is not None and res.group(1) == "410" and res.group(2) == "preview_expired",
+              "%s: a stale preview id answers 410 preview_expired (got %s)" % (name, res.group(0) if res else "nothing"))
+        mark = m1.mark()
+        m1.send(cmd(0x0702, (12, t.scope), (14, pid), (16, struct.pack(">Q", 0))))
         res = m1.wait_for(r"command-result id=\S* status=(\d+)", timeout=30, start=mark)
+        # 202, not 409 already_exiting: the refused confirm started nothing.
         check(res is not None and res.group(1) == "202", "%s: %s leaves alone (202; got %s)"
               % (name, m1n, res.group(0) if res else "nothing"))
         # One block at a time until its exit ends with its path buried.

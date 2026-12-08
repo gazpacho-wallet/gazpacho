@@ -75,8 +75,8 @@ static const field S_SIGNING[] = {{"based_on_version", T_INT, 1}, {"member_signi
                                   {"confirm_member_signing", T_STR, 0}, {"host_funding", T_STR, 0}, {NULL, 0, 0}};
 static const field S_RID[] = {{"request_id", T_STR, 1}, {NULL, 0, 0}};
 /* Leaving alone (16.3): the person confirms the words and the amount it showed. */
-static const field S_LEAVE[] = {{"request_id", T_STR, 1}, {"preview_id", T_STR, 0}, {"confirm", T_STR, 1},
-                                {"confirm_amount_sat_estimate", T_INT, 0}, {"passphrase", T_STR, 1}, {NULL, 0, 0}};
+static const field S_LEAVE[] = {{"request_id", T_STR, 1}, {"preview_id", T_STR, 1}, {"confirm", T_STR, 1},
+                                {"confirm_amount_sat_estimate", T_INT, 1}, {"passphrase", T_STR, 1}, {NULL, 0, 0}};
 static const field S_DRAFT[] = {
     {"name", T_STR, 0}, {"description", T_STR, 0}, {"profile", T_STR, 0}, {"target", T_INT, 0},
     {"minimum", T_INT, 0}, {"deadline_at", T_INT, 0}, {"on_shortfall", T_STR, 0}, {"ready_window_ms", T_INT, 0},

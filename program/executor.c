@@ -452,7 +452,7 @@ static void show_notify(uint32_t code, gz_bytes_t b)
         text[n] = 0;
         gzp_log("node-log %s", text);
     } else if (code == GZ_NOTIFY_COMMAND_RESULT && gz_rec_find(b, GZ_RESULT_REC_STATUS, &v) == 1 && v.len == 2) {
-        char id[70] = "-", err[70] = "-";
+        char id[70] = "-", err[70] = "-", prm[161];
         if (gz_rec_find(b, GZ_RESULT_REC_REQUEST_ID, &w) == 1 && w.len < sizeof id) {
             for (i = 0; i < w.len; i++) id[i] = w.data[i] > 32 && w.data[i] < 127 ? (char)w.data[i] : '?';
             id[w.len] = 0;
@@ -461,7 +461,13 @@ static void show_notify(uint32_t code, gz_bytes_t b)
             for (i = 0; i < w.len; i++) err[i] = w.data[i] > 32 && w.data[i] < 127 ? (char)w.data[i] : '?';
             err[w.len] = 0;
         }
-        gzp_log("command-result id=%s status=%u error=%s", id, (unsigned)gz_get_u16(v.data), err);
+        if (gz_rec_find(b, GZ_RESULT_REC_PARAMS, &w) == 1 && w.len > 0 && w.len < sizeof prm) {
+            /* The answer's params: ids and amounts (a preview's id, 16.3), never a secret. */
+            for (i = 0; i < w.len; i++) prm[i] = w.data[i] > 32 && w.data[i] < 127 ? (char)w.data[i] : '?';
+            prm[w.len] = 0;
+            gzp_log("command-result id=%s status=%u error=%s params=%s", id, (unsigned)gz_get_u16(v.data), err, prm);
+        } else
+            gzp_log("command-result id=%s status=%u error=%s", id, (unsigned)gz_get_u16(v.data), err);
 #ifdef GZP_TEST_BUILD
         if (gz_get_u16(v.data) == 200) test_ok_results++;
 #endif
