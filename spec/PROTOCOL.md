@@ -434,8 +434,8 @@ Reserved even types not valid in draft 2: 36 (share of seats for members who bri
 | 0x0002 | Round | Specified |
 | 0x0003 | Funding | Specified |
 | 0x0004 | Node (key epochs, restore) | Specified |
-| 0x0005 | Channel | Reserved |
-| 0x0006 | Payment | Reserved |
+| 0x0005 | Channel | Specified (`journal.md` 9.2; SL2-A5d, 2026-12-08, not reviewed) |
+| 0x0006 | Payment | Specified (`journal.md` 9.2; SL2-A5d, 2026-12-08, not reviewed) |
 | 0x0007 | Exit | Specified (`journal.md` 9.1) |
 | 0x0008 | Watch | Specified (`journal.md` 9.1) |
 | 0x0009 | Payout | Reserved |
