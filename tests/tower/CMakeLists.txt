@@ -10,3 +10,15 @@ add_executable(test_tower_store test_tower_store.c)
 target_link_libraries(test_tower_store PRIVATE gazpacho_tower_store)
 target_compile_options(test_tower_store PRIVATE ${GZ_NEW_CODE_WARNINGS})
 add_test(NAME tower_store COMMAND test_tower_store)
+
+# The tower on regtest (TB-T0, TB-T1): a member offline, the host publishes a
+# revoked state, the tower answers, amounts to the satoshi; the second
+# stage, bad records, the climb under relative locks, a restart, a reorg,
+# the network and root refusals. Needs GZ_BITCOIN_BIN (skipped without it).
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_FOUND)
+  add_test(NAME tower_regtest
+    COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/regtest_tower.py
+            $<TARGET_FILE:gazpacho-tower-test> $<TARGET_FILE:gz-tower-client> ${CMAKE_CURRENT_BINARY_DIR}/regtest_tower)
+  set_tests_properties(tower_regtest PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+endif()
