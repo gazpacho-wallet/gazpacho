@@ -414,6 +414,7 @@ void gz_tree_member_check(const gz_tree_member_in_t *in, const gz_tree_proposal_
     if (!check_funding(in, p, keys, v)) return;
 
     /* C1: rebuilt here, from the rules, then compared with the import. */
+    bi.profile = GZ_TREE_PROFILE_INTERIM;       /* a D2 proposal is not checked here yet (pieces C1, C2) */
     bi.levels = prm.levels;
     bi.n_levels = prm.n_levels;
     bi.fixed_levels = p->fixed_levels;

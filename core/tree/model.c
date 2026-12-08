@@ -267,6 +267,9 @@ gz_tree_b_err_t gz_tree_build(const gz_tree_build_in_t *in, const gz_tree_crypto
         || in->n_levels < 1 || in->n_levels > GZ_TREE_MAX_LEVELS || in->n_members < 1
         || in->n_members > GZ_TREE_MAX_MEMBERS)
         return GZ_TREE_B_ARGUMENT;
+    /* Design 2 is not built by the rules yet (DESIGN-2-BUILD.md piece B2):
+     * refused, so no comparison can pass on a D2 tree. */
+    if (in->profile != 0 && in->profile != GZ_TREE_PROFILE_INTERIM) return GZ_TREE_B_ARGUMENT;
     memset(t, 0, sizeof *t);
     t->n_members = in->n_members;
     if (!gz_tree_split(in->levels, in->n_levels, in->n_members, depths)) return GZ_TREE_B_SPLIT;

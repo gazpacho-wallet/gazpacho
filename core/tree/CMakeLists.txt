@@ -44,6 +44,7 @@ gz_tree_test(terms)
 gz_tree_test(exit)
 gz_tree_test(build ${PROJECT_SOURCE_DIR}/tests/reference/tree-from-terms-txids.txt)
 gz_tree_test(checks)
+gz_tree_test(d2)
 
 # The randomized model test: tools/spec-vectors.py's own functions against the
 # library, through a driver that uses the pure library only.

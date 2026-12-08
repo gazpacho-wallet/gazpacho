@@ -204,14 +204,30 @@ typedef struct {
     gz_tree_node_t node[GZ_TREE_MAX_NODES];
 } gz_tree_t;
 
+/* The tree profiles (journal.md `tree_profile`; DESIGN-2-BUILD.md 2.4 (c)).
+ *   INTERIM  today's trees: the host-only timeout leaf on every tree output
+ *            below the root, the import's nSequence values.
+ *   D2       design 2 (members paid at the end date): the builder's end
+ *            height is 0, so no output carries a timeout leaf (the spare
+ *            liquidity keeps its CSV leaf); E enters only the payouts, the
+ *            distribution transaction and the dates (safety-rule.md SR-8).
+ * 0 in gz_tree_build_in_t.profile is read as INTERIM, so a caller that zeroes
+ * the struct and sets nothing builds exactly what it built before; any other
+ * value is refused. */
+#define GZ_TREE_PROFILE_INTERIM 1
+#define GZ_TREE_PROFILE_D2      2
+/* Design 2's nSequence on every tree transaction and payout (owner decision 3). */
+#define GZ_TREE_D2_NSEQUENCE    1u
+
 /* What gz_tree_build needs. Every field is one row of signing-round.md 4.1. */
 typedef struct {
+    uint8_t profile;                            /* GZ_TREE_PROFILE_*; 0 = INTERIM */
     const uint8_t *levels; size_t n_levels;   /* interior || 3 */
     uint8_t fixed_levels;                       /* must be D */
     uint32_t n_members;
     const uint8_t *host_key;                    /* participant 0's factory key, 33 bytes */
     const uint8_t (*member_keys)[33];           /* members in tree order */
-    uint32_t end_height;                        /* cltv_timeout */
+    uint32_t end_height;                        /* E; the builder's cltv_timeout under INTERIM, 0 under D2 */
     uint64_t tree_feerate;                      /* tree_fee_rate: satoshis per 1,000 vbytes */
     uint32_t lstock_csv;                        /* 0 means the import's default, 144 */
     uint8_t funding_txid[32];                   /* internal order */

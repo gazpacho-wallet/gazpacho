@@ -11,7 +11,8 @@
  *   factory_set_ps_subfactory_arity(1)
  *   factory_set_l_stock_csv(delay)
  *   factory_set_placement_mode(PLACEMENT_SEQUENTIAL), use_tree_anchor = 1,
- *   use_hashlock_poison = 0, tree_fee_rate, build_quiet = 1, cltv_timeout;
+ *   use_hashlock_poison = 0, tree_fee_rate, build_quiet = 1, cltv_timeout
+ *   (the end height under INTERIM, 0 under the D2 profile);
  *   no mirror hashes; no member capacities; no channel scripts
  *   factory_set_funding (a 34-byte P2TR, or it refuses)
  *   factory_build_tree (the funding script must be the root's aggregate)

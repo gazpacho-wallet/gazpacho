@@ -85,7 +85,8 @@ gz_tree_i_err_t gz_tree_import_build(secp256k1_context *ctx, const gz_tree_build
     factory_t *f = NULL;
     gz_tree_i_err_t err = GZ_TREE_I_ARGUMENT;
     if (!ctx || !in || !out || !in->levels || !in->host_key || !in->member_keys || in->n_levels < 1
-        || in->n_levels > GZ_TREE_MAX_LEVELS || in->n_members < 1 || in->n_members > GZ_TREE_MAX_MEMBERS)
+        || in->n_levels > GZ_TREE_MAX_LEVELS || in->n_members < 1 || in->n_members > GZ_TREE_MAX_MEMBERS
+        || (in->profile != 0 && in->profile != GZ_TREE_PROFILE_INTERIM && in->profile != GZ_TREE_PROFILE_D2))
         return GZ_TREE_I_ARGUMENT;
     memset(out, 0, sizeof *out);
     n = (size_t)in->n_members + 1;
@@ -114,7 +115,11 @@ gz_tree_i_err_t gz_tree_import_build(secp256k1_context *ctx, const gz_tree_build
     f->use_hashlock_poison = 0;
     f->tree_fee_rate = in->tree_feerate;
     f->build_quiet = 1;                                            /* no printing; changes no byte */
-    f->cltv_timeout = in->end_height;
+    /* Design 2 (DESIGN-2-BUILD.md 2.3, D2B-2): the builder's end height 0,
+     * so the pin adds no timeout leaf to any tree output (factory.c:266) or
+     * to the channel (:709, :1541, :1889); the spare liquidity's CSV leaf
+     * does not depend on it (:1638). E never reaches the builder. */
+    f->cltv_timeout = in->profile == GZ_TREE_PROFILE_D2 ? 0 : in->end_height;
     /* A script that is not a 34-byte P2TR is refused here, and one that is
      * not the root's aggregate by factory_build_tree. */
     if (!factory_set_funding(f, in->funding_txid, in->funding_vout, in->funding_amount, in->funding_script, 34)) {
