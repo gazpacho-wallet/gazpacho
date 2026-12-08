@@ -2,6 +2,16 @@
 
 Specification draft 3, 2026-12-03. **Draft 3 applies the signing checks (section "Changes in draft 3") and is not itself reviewed.** Draft 2, 2026-11-12, amended 2026-11-17 (BD: the binding moves to `ready`; the amendment is not itself reviewed). Status of draft 2: draft 1 brought fully in line with `signing-round.md` and `safety-rule.md` draft 4 after the third, joint review (`docs/reviews/spec-review-3.md`). Draft 2 has not itself been reviewed. Written for slice 1 (form a factory on signet). It gives the exact encoding of every message of `signing-round.md` section 4 for the creation round, and the lobby's messages. Items marked **(open)** are listed at the end. Draft 1's "(prov.)" marks are gone: every one is now settled by `signing-round.md` draft 4. Values marked **proposed, owner to confirm** are Slice 1 choices the owner has not objected to and has not yet confirmed.
 
+## Changes, 2026-12-08: payouts in the creation round (DESIGN-2-BUILD S2)
+
+**Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** Not itself reviewed. A marked, dated exception to the frozen proto specs (`docs/design-2026-12/DESIGN-2-BUILD.md` D2B-19: the note recommends editing `spec/`, which governs the code, and carrying each edit into the new set).
+
+| Change | Where | DESIGN-2-BUILD |
+|---|---|---|
+| Record 44 `distribution`: required in a design-2 proposal (absent: reason 1), equal to the member's rebuild; refused in an INTERIM one. It had said the record is removed under design 2 | 7.2 | SG-2 |
+| Record 64 `payout_scripts`: the member that refuses it for not understanding it is an INTERIM-only member; from Slice 2 every member signs payouts (D2B-14) | 7.2 | SG-4 |
+| `round_tier_result` of the creation tier carries the aggregated payout signatures, only after every commitment 0 is stored | 7.6 | SG-3 |
+
 ## Changes in draft 3 (2026-12-03): the signing checks
 
 Not itself reviewed.
@@ -590,11 +600,11 @@ The proposal carries every parameter the member rebuilds the tree from, as `sign
 | 38 | `k` | `u8` | Yes | Members per sub-factory. 1 (owner decision 5) |
 | 40 | `layer_step` | `u16` | Yes | Blocks per state step of a timed layer. Slice 1: **144** (changes no byte while every level is fixed; fixed so that one tree has one encoding) |
 | 42 | `layer_states` | `u16` | Yes | States per timed layer. Slice 1: **4**, as above |
-| 44 | `distribution` | | No | The funding-level distribution transaction: lock time (`u32`), then outputs, each amount (`u64`), script length (`u8`, at most 34), script. **Not in Slice 1** (**proposed, owner to confirm**): a Slice 1 member refuses a proposal that carries it. Under design 2 the record is removed: the member rebuilds the distribution from the proposal (C1). While a host still sends it, its lock time and outputs MUST equal the member's rebuild byte for byte, else the member refuses (reason 1). Even: a member that does not understand it refuses |
+| 44 | `distribution` | | Design 2: yes. INTERIM: no | The funding-level distribution transaction: lock time (`u32`), then outputs, each amount (`u64`), script length (`u8`, at most 34), script. "Present" means the distribution transaction is in the proposal (S2, 2026-12-08; it said "Under design 2 the record is removed"). **In a design-2 proposal** it MUST be present, else the member refuses (reason 1, the payouts are missing, as record 64); every script is exactly 34 bytes (`safety-rule.md` C8 payouts row); and its lock time and outputs MUST equal the member's own rebuild (C1) byte for byte, else the member refuses (reason 1). The member signs its own rebuild, never these bytes. **In an INTERIM proposal** its presence is refused (`safety-rule.md` 12 value 1). Even: a member that does not understand it refuses |
 | 46 | `host_random` | 32 | Yes | Fresh per attempt |
 | 48 | `nonces_due_ms` | `u32` | Yes | At most the terms' step timeout |
 | 50 | `sigs_due_ms` | `u32` | Yes | At most the terms' step timeout |
-| 64 | `payout_scripts` | 34 each, 1 to 230 | Present exactly when the host proposes a design-2 tree; otherwise absent. A member whose software signs design-2 factories refuses a proposal without it (reason 1: the payouts are missing) | One script per member, in participant order (participant 1 first), the host excluded: exactly participants − 1 of them, each `OP_1 0x20 <32 bytes>`. The one at the member's own position equals the `payout_script` of its `ready` (else reason 128); the scripts are pairwise distinct (else reason 130, the fault the host's). Bound into `round_id` through the payout items' signature digests (7.1). Even: a member that does not understand it refuses (a Slice 1 or 2 member, which signs no payouts) |
+| 64 | `payout_scripts` | 34 each, 1 to 230 | Present exactly when the host proposes a design-2 tree; otherwise absent. A member whose software signs design-2 factories refuses a proposal without it (reason 1: the payouts are missing) | One script per member, in participant order (participant 1 first), the host excluded: exactly participants − 1 of them, each `OP_1 0x20 <32 bytes>`. The one at the member's own position equals the `payout_script` of its `ready` (else reason 128); the scripts are pairwise distinct (else reason 130, the fault the host's). Bound into `round_id` through the payout items' signature digests (7.1). Even: a member that does not understand it refuses (an INTERIM-only member, which signs no payouts; from Slice 2 every member signs them; S2, 2026-12-08, it said "a Slice 1 or 2 member") |
 | 240 | `sig` | 64 | Yes | Host's long-term key |
 
 Record 26 (`placement` in draft 1) is not used: placement is fixed by `signing-round.md` section 4.1 at the import's `PLACEMENT_SEQUENTIAL` (value 0) and written by the engine; it is never sent (review 3, F5). A proposal carrying record 26 is refused as an unknown even record.
@@ -697,6 +707,8 @@ Host: verifies each partial signature as it arrives (`musig_verify_partial_sig`,
 | 6 | `finals` | 68 each, 1 to 256 | Yes. Per member item: `index` (`u32`), final signature (64) |
 | 7 | `all_partials` | | No. Every signer's partial signatures for the last tier of a layer update (`signing-round.md` section 5). **Not in slice 1**; encoding **(open)** |
 | 240 | `sig` | 64 | Yes. Host's long-term key |
+
+**The creation tier under design 2** (S2, 2026-12-08). `finals` carries the aggregated signature of every item the member signs, the payouts and the distribution transaction included. The host sends it only after the channel engine reports commitment 0 stored for every member's channel (`exit.md` 3.3; `signing-round.md` 5); before that it releases no final signature of the tier. A member that receives a creation `round_tier_result` without a final for any payout of its payout path or for the distribution transaction treats it as invalid (below): it does not ack (`exit.md` 3.3).
 
 The host saves these bytes for each member and keeps them until the factory's funding output is spent or the creation is Dead (`safety-rule.md` H12), so it can answer `round_status_request`.
 
