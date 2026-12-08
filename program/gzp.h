@@ -81,6 +81,8 @@ typedef struct {
     int test_stop_at_restart;      /* SIGTERM to itself as an incarnation ends (a stop during a restart) */
     int test_engines;              /* test engines in the node, 0 to 2 (default 1) */
     int test_dump_journal;         /* print the journal and stop */
+    int test_diag_dump;            /* print the diagnostic trace (decrypted, validated) and stop */
+    int diagnostics;               /* --diagnostics=off|on|1h|24h (diag_prog.h); -1: not given */
     long test_sweep;               /* host: print the timeout sweep at this height and stop (sweep.h); 0: none */
     int test_sweep_force;          /* build the spends below their heights too (the node must refuse them) */
     int test_owed;                 /* the sweep counts this member (1-based, tree order) as owed */

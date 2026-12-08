@@ -256,6 +256,7 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
     o->max_per_address = -1;
     o->test_ping_ms = 100;
     o->test_engines = 1;
+    o->diagnostics = -1;
     for (i = 1; i < argc; i++) {
         const char *a = argv[i], *val = i + 1 < argc ? argv[i + 1] : NULL;
         int takes = 1, ok = 1;
@@ -268,7 +269,14 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
             return GZP_EXIT_USAGE;
         }
 #endif
-        if (!strcmp(a, "--no-interface")) { o->no_interface = 1; takes = 0; }
+        if (!strncmp(a, "--diagnostics=", 14)) {
+            /* spec/diagnostics.md 3.3: decides for this run, off included */
+            const char *m = a + 14;
+            takes = 0;
+            o->diagnostics = !strcmp(m, "off") ? 0 : !strcmp(m, "on") ? 1 : !strcmp(m, "1h") ? 2 : !strcmp(m, "24h") ? 3 : -2;
+            ok = o->diagnostics >= 0;
+        }
+        else if (!strcmp(a, "--no-interface")) { o->no_interface = 1; takes = 0; }
         else if (!strcmp(a, "--no-chain")) { o->no_chain = 1; takes = 0; }
         else if (!strcmp(a, "--check-chain")) { o->check_chain = 1; takes = 0; }
 #ifdef GZP_TEST_BUILD
@@ -281,6 +289,7 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         else if (!strcmp(a, "--test-chain-backlog")) { ok = num(val, 1, 1024, &v); o->test_chain_backlog = (int)v; }
         else if (!strcmp(a, "--test-stop-at-restart")) { o->test_stop_at_restart = 1; takes = 0; }
         else if (!strcmp(a, "--test-dump-journal")) { o->test_dump_journal = 1; takes = 0; }
+        else if (!strcmp(a, "--test-diag-dump")) { o->test_diag_dump = 1; takes = 0; }
         else if (!strcmp(a, "--test-sweep-force")) { o->test_sweep_force = 1; takes = 0; }
         else if (!strcmp(a, "--test-kdf-floor")) { o->test_kdf_floor = 1; takes = 0; }
         else if (!strcmp(a, "--test-regtest")) { o->test_regtest = 1; o->network = "regtest"; takes = 0; }
@@ -456,7 +465,8 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         if (getenv("GZP_TEST_KDF_FLOOR")) o->test_kdf_floor = 1;
     }
 #endif
-    if (o->role == GZP_ROLE_MEMBER && !o->have_connect && !o->test_dump_journal && !o->test_append_batch) {
+    if (o->role == GZP_ROLE_MEMBER && !o->have_connect && !o->test_dump_journal && !o->test_diag_dump &&
+        !o->test_append_batch) {
         fprintf(stderr, "gazpacho: a member needs --connect KEY@ADDR:PORT\n");
         return GZP_EXIT_USAGE;
     }

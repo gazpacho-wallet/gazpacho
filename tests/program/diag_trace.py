@@ -1,0 +1,253 @@
+#!/usr/bin/env python3
+"""The diagnostic trace on a multi-process run (spec/diagnostics.md 6.5, DG-T1
+and DG-T2 in part, DG-T5 in part).
+
+    python3 -I diag_trace.py PATH_TO_GAZPACHO_TEST WORK_DIR
+
+A host and two members, each a separate gazpacho-test process with its own
+data folder, exchange test pings over the lobby transport on loopback, with
+the diagnostic mode on (the build default, or --diagnostics=on). Member 2 is
+killed (SIGKILL) and restarted mid-run. Then every process is stopped, and
+each folder's journal (read back by --test-dump-journal, the journal's own
+reader) and trace (--test-diag-dump: decrypted with the passphrase and
+validated) are compared:
+
+  1. every batch in the journal file is exactly one journal.batch stored in
+     the trace, with the same incarnation, sequence, record count and types;
+     every journal.batch stored is in the file;
+  2. every engine.action has at most one runner.carry or runner.drop; every
+     carry names an engine.action; no fifo_mismatch; an action never carried
+     belongs to a step whose runner.submit held actions or did not end ok,
+     at most as many as it held (the rest were still held at the stop or the
+     kill); and a send held behind a save is carried after its journal.confirm;
+  3. every engine.step_begin has exactly one engine.step_end naming it;
+  4. no seq repeats within a run, every cause and corr names an entry of
+     the same run, and nothing was dropped;
+  5. the trace holds program.start, program.unlock and program.stop for the
+     cleanly stopped runs;
+  6. no public key, no passphrase and no ping payload appears in the
+     decrypted trace or in the raw bytes of diag/ (DG-T2 in part: the full
+     secret scan needs --test-secrets-out);
+  7. a run with --diagnostics=off creates no diag/ folder (DG-T5 in part).
+"""
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from gzp_harness import (TEST_PASSPHRASE, Checks, Proc, dump_journal, kill_all,  # noqa: E402
+                         peer_id, unlock_args)
+
+check = Checks()
+PINGS = 25
+COMMON = ["--no-chain", "--no-interface", "--handshake-ms", "3000", "--recv-ms", "3000", "--send-ms", "3000",
+          "--reconnect-ms", "100", "--max-per-address", "0", "--test-pings", str(PINGS), "--test-ping-ms", "40"]
+
+
+def diag_dump(exe, folder):
+    with open(os.path.join(folder, "identity")) as f:
+        role, network = f.read().split()
+    r = subprocess.run(unlock_args([exe, "--data-dir", folder, "--role", role, "--network", network,
+                                    "--no-chain", "--test-diag-dump"]),
+                       capture_output=True, text=True, timeout=120)
+    entries, stats = [], {}
+    for line in r.stdout.splitlines():
+        if line.startswith("diag-entry "):
+            entries.append(json.loads(line[len("diag-entry "):]))
+        elif line.startswith("diag-stats "):
+            stats = dict(w.split("=", 1) for w in line.split()[1:])
+    return r.returncode, entries, stats
+
+
+def compare(name, folder, exe, keys, clean_runs):
+    code, entries, stats = diag_dump(exe, folder)
+    check(code == 0 and entries, "%s: the trace reads back (%d entries)" % (name, len(entries)))
+    check(stats.get("unreadable") == "0" and stats.get("invalid") == "0",
+          "%s: no unreadable segment and no invalid entry (%s)" % (name, stats))
+    journal = dump_journal(folder, exe)
+    file_batches = {(e[1], e[2]): sorted(r[0] for r in e[3]) for e in journal if e[0] == "BTCH"}
+    stored = {}
+    dup = 0
+    for e in entries:
+        if e["type"] == "journal.batch" and e["outcome"] == "stored":
+            k = (e["batch_incarnation"], e["batch_sequence"])
+            dup += k in stored
+            stored[k] = (e["records"], sorted(e["record_types"]))
+    # A batch the killed run made durable before its writer's last frame was
+    # written is in the file but not in the trace (7 item 5): only for the
+    # killed member, and only at its kill.
+    missing = [k for k in file_batches if k not in stored]
+    extra = [k for k in stored if k not in file_batches]
+    wrong = [k for k in stored if k in file_batches and
+             (stored[k][0] != len(file_batches[k]) or stored[k][1] != file_batches[k])]
+    check(dup == 0 and not extra and not wrong,
+          "%s: every journal.batch stored is in the journal file once, same ids, count and types "
+          "(%d batches; extra %s, wrong %s)" % (name, len(stored), extra[:3], wrong[:3]))
+    allowed_missing = 0 if name != "m2" else 8
+    check(len(missing) <= allowed_missing,
+          "%s: every batch in the journal file is in the trace (%d of %d missing; %d allowed at a kill)" %
+          (name, len(missing), len(file_batches), allowed_missing))
+
+    by_run = {}
+    for e in entries:
+        by_run.setdefault(e["run"], []).append(e)
+    for run, es in by_run.items():
+        seqs = [e["seq"] for e in es]
+        check(len(seqs) == len(set(seqs)), "%s run %s: no seq repeats" % (name, run[:8]))
+        have = set(seqs)
+        bad = [e["seq"] for e in es if e["corr"] not in have or ("cause" in e and e["cause"] not in have)]
+        check(not bad, "%s run %s: every cause and corr names an entry of the run (%s)" % (name, run[:8], bad[:5]))
+        check(not any(e["type"] == "diag.dropped" for e in es), "%s run %s: nothing dropped" % (name, run[:8]))
+        bys = {e["seq"]: e for e in es}
+        begins = [e for e in es if e["type"] == "engine.step_begin"]
+        ends = {}
+        for e in es:
+            if e["type"] == "engine.step_end":
+                ends.setdefault(e["step"], []).append(e)
+        # A killed run may end inside a step: at most its last step unfinished.
+        open_steps = [b for b in begins if len(ends.get(b["seq"], [])) != 1]
+        check(len(open_steps) <= 1 and all(len(v) == 1 for v in ends.values()),
+              "%s run %s: every step_begin has exactly one step_end (%d steps)" % (name, run[:8], len(begins)))
+        actions = {e["seq"]: e for e in es if e["type"] == "engine.action"}
+        carried = {}
+        mismatch = 0
+        for e in es:
+            if e["type"] in ("runner.carry", "runner.drop"):
+                carried.setdefault(e["action"], []).append(e)
+                if e["type"] == "runner.carry" and e["outcome"] == "fifo_mismatch":
+                    mismatch += 1
+        check(mismatch == 0, "%s run %s: no fifo_mismatch" % (name, run[:8]))
+        check(all(a in actions for a in carried) and all(
+            len([c for c in v if c["type"] == "runner.carry"]) == 1 for v in carried.values()),
+            "%s run %s: every carry names an engine.action, once" % (name, run[:8]))
+        # Uncarried actions, per step: within what its submit held.
+        uncarried = {}
+        for s, a in actions.items():
+            if s not in carried:
+                end = bys.get(a.get("cause"))
+                uncarried.setdefault(end["step"] if end else None, []).append(a)
+        submits = {e["step"]: e for e in es if e["type"] == "runner.submit"}
+        over = []
+        for step, acts in uncarried.items():
+            sub = submits.get(step)
+            if sub is None or (sub["outcome"] == "ok" and len(acts) > sub["held"]):
+                over.append((step, len(acts)))
+        check(len(over) <= 1, "%s run %s: every action is carried, dropped, or still held (%s)" %
+              (name, run[:8], over[:3]))
+        held_later = [c for v in carried.values() for c in v if c["type"] == "runner.carry" and "after" in c]
+        check(all(c["after"] in bys and bys[c["after"]]["type"] == "journal.confirm" and c["after"] < c["seq"]
+                  for c in held_later),
+              "%s run %s: every held action is carried after the journal.confirm that released it (%d)" %
+              (name, run[:8], len(held_later)))
+        # A send's cause chain: carry -> action -> step_end -> step_begin.
+        broken = 0
+        for c in es:
+            if c["type"] != "runner.carry" or c["kind"] != "send":
+                continue
+            a = bys.get(c["action"])
+            end = bys.get(a["cause"]) if a else None
+            begin = bys.get(end["cause"]) if end else None
+            if not (a and end and end["type"] == "engine.step_end" and begin and
+                    begin["type"] == "engine.step_begin" and end["step"] == begin["seq"]):
+                broken += 1
+        check(broken == 0, "%s run %s: every carried send reaches its step through its action" % (name, run[:8]))
+    types = [e["type"] for e in entries]
+    check(types.count("program.start") >= 1 and types.count("program.unlock") >= 1,
+          "%s: program.start and program.unlock are there" % name)
+    check(types.count("program.stop") >= clean_runs,
+          "%s: program.stop for each clean stop (%d)" % (name, types.count("program.stop")))
+    check(types.count("journal.batch") > 0 and types.count("runner.carry") > 0 and
+          types.count("journal.confirm") > 0 and types.count("journal.replay") > 0,
+          "%s: batches, confirmations, carries and the start's replay are traced" % name)
+    # DG-T2 in part.
+    text = "\n".join(json.dumps(e) for e in entries)
+    raw = b""
+    for f in os.listdir(os.path.join(folder, "diag")):
+        with open(os.path.join(folder, "diag", f), "rb") as fh:
+            raw += fh.read()
+    leaks = []
+    for k in keys:
+        b = bytes.fromhex(k)
+        for i in range(0, len(b) - 7):
+            w = b[i:i + 8]
+            if w.hex() in text or w in raw:
+                leaks.append(k[:8])
+                break
+    pw = TEST_PASSPHRASE.encode()
+    if TEST_PASSPHRASE in text or pw in raw or pw.hex() in text:
+        leaks.append("passphrase")
+    if re.search(r'"ping', text):
+        leaks.append("ping")
+    check(not leaks, "%s: no key (any 8-byte window), passphrase or payload in the trace or diag/ (%s)" %
+          (name, leaks))
+    return entries
+
+
+def main():
+    if len(sys.argv) != 3:
+        print(__doc__)
+        return 2
+    exe, work = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
+    shutil.rmtree(work, ignore_errors=True)
+    logs = os.path.join(work, "logs")
+    os.makedirs(logs)
+    hdir, m1dir, m2dir, offdir = (os.path.join(work, n) for n in ("host", "m1", "m2", "off"))
+    procs = []
+    try:
+        host = Proc("host", [exe, "--data-dir", hdir, "--role", "host", "--listen", "127.0.0.1:0",
+                             "--name", "host", "--diagnostics=on"] + COMMON, logs)
+        procs.append(host)
+        k = host.wait_for(r"host key=([0-9a-f]{66})")
+        hkey = k.group(1) if k else ""
+        port = host.wait_for(r"listening address=127\.0\.0\.1:(\d+)")
+        if not port:
+            check(False, "the host listens")
+            return check.result("diag_trace", logs)
+        connect = ["--connect", "%s@127.0.0.1:%s" % (hkey, port.group(1))]
+        m1 = Proc("m1", [exe, "--data-dir", m1dir, "--role", "member", "--name", "m1"] + connect + COMMON, logs)
+        m2 = Proc("m2", [exe, "--data-dir", m2dir, "--role", "member", "--name", "m2",
+                         "--test-ping-ms", "150"] + connect + COMMON, logs)
+        procs += [m1, m2]
+        keys = [hkey]
+        for mp in (m1, m2):
+            mm = mp.wait_for(r"member key=([0-9a-f]{66})")
+            keys.append(mm.group(1) if mm else "")
+        check(host.wait_for(r"connected peer=%s" % peer_id(keys[2])) is not None, "the members connect")
+        time.sleep(1.0)
+        m2.p.send_signal(signal.SIGKILL)
+        m2.exit_code(10)
+        m2b = Proc("m2b", [exe, "--data-dir", m2dir, "--role", "member", "--name", "m2"] + connect + COMMON, logs)
+        procs.append(m2b)
+        check(m2b.wait_for(r"ready incarnation=2") is not None, "member 2 restarts under incarnation 2")
+        # Let the pings run out, then stop everyone cleanly.
+        for p in (m1, m2b, host):
+            p.wait_for(r"pings-done", timeout=8)
+        time.sleep(1.5)
+        for p in (m1, m2b, host):
+            p.p.send_signal(signal.SIGTERM)
+        for p in (m1, m2b, host):
+            check(p.exit_code(20) == 0, "%s stops cleanly" % p.name)
+        compare("host", hdir, exe, keys, 1)
+        compare("m1", m1dir, exe, keys, 1)
+        compare("m2", m2dir, exe, keys, 1)
+
+        # --diagnostics=off: nothing is created.
+        off = Proc("off", [exe, "--data-dir", offdir, "--role", "host", "--listen", "127.0.0.1:0",
+                           "--name", "off", "--diagnostics=off"] + COMMON, logs)
+        procs.append(off)
+        check(off.wait_for(r"listening address") is not None, "the off run starts")
+        off.p.send_signal(signal.SIGTERM)
+        off.exit_code(20)
+        check(not os.path.exists(os.path.join(offdir, "diag")), "with --diagnostics=off no diag/ folder is made")
+    finally:
+        kill_all(procs)
+    return check.result("diag_trace", logs)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

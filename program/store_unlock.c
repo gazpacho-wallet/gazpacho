@@ -23,6 +23,7 @@
 #include "datadir.h"
 #include "gzp.h"
 #include "store_unlock.h"
+#include "diag_prog.h"
 #include "unlock_impl.h"
 #ifdef GZP_TEST_BUILD
 #include "gz_storage_crypto_test.h"
@@ -234,6 +235,7 @@ static void drop_opened(gzp_wallet_t *w)
 
 void gzp_wallet_lock(gzp_wallet_t *w)
 {
+    if (w->unlocked) gzpd_program_locked();
     drop_opened(w);
     gz_sc_unlocked_clear(&w->u); /* wipes MSK, the seed copy and every subkey */
     w->unlocked = 0;
@@ -810,6 +812,7 @@ void gzp_wallet_finish(gzp_wallet_t *w, gzp_unlock_job_t *job, int64_t now_ms)
             w->u = k->u;
             memset(&k->u, 0, sizeof k->u);
             w->unlocked = 1;
+        gzpd_program_unlocked(w->u.vault, 1); /* the trace's key (diagnostics 9.4) */
             goto out;
         }
 #endif
@@ -831,7 +834,8 @@ void gzp_wallet_finish(gzp_wallet_t *w, gzp_unlock_job_t *job, int64_t now_ms)
             goto out;
         }
         w->change_wide = w->u.restore || k->op == GZP_UNLOCK_OP_START_AS_RESTORE;
-        w->unlocked = 1; /* the keys are in place: the journal store may use them */
+        w->unlocked = 1;
+        gzpd_program_unlocked(w->u.vault, 1); /* the trace's key (diagnostics 9.4) */ /* the keys are in place: the journal store may use them */
         if (k->op == GZP_UNLOCK_OP_START_AS_RESTORE && !w->u.restore) {
             uint64_t floor = 0;
             char err[200] = "";
@@ -844,6 +848,7 @@ void gzp_wallet_finish(gzp_wallet_t *w, gzp_unlock_job_t *job, int64_t now_ms)
             }
         }
         w->unlocked = 1;
+        gzpd_program_unlocked(w->u.vault, 1); /* the trace's key (diagnostics 9.4) */
         if (open_storage(w, r) != GZP_UNLOCK_OK) gzp_wallet_lock(w);
         goto out;
     case GZP_UNLOCK_OP_REVEAL:
@@ -885,6 +890,7 @@ void gzp_wallet_finish(gzp_wallet_t *w, gzp_unlock_job_t *job, int64_t now_ms)
             goto out;
         }
         w->unlocked = 1;
+        gzpd_program_unlocked(w->u.vault, 1); /* the trace's key (diagnostics 9.4) */
         /* A new wallet has handed out no change: its mark, 0, is kept, so
          * only a missing file (lost, or a restore into a new folder) reads
          * the change chain wide. A restore from the words reads it wide. If

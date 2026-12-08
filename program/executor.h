@@ -29,6 +29,7 @@
 #include "pchain.h"
 #include "store.h"
 #include "testping.h"
+#include "diag_exec.h"
 
 #define GZP_RUN_STOP    0
 #define GZP_RUN_RESTART 1
@@ -103,6 +104,7 @@ typedef struct {
      * (local-api.md 14.3). The key routing follows it (AT_JOIN: scoped only;
      * docs/notes/view-objects.md section 6). -1 before the walk. */
     int member_signing;
+    gzpd_exec_t dg;          /* the diagnostic trace at this boundary (diag_exec.h) */
 } gzp_exec_t;
 
 int gzp_exec_incarnation(gzp_exec_t *ex, int number);

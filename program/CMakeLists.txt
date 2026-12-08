@@ -10,7 +10,7 @@
 # The release binary's symbols are checked (program_release_build, T12).
 
 set(GZP_SOURCES options.c datadir.c store_journal.c store_unlock.c keys.c net.c pchain.c notify.c executor.c testping.c
-                view.c api.c api_lobby.c api_calls.c wport.c sweep.c faults.c diag.c diag_types.c)
+                view.c api.c api_lobby.c api_calls.c wport.c sweep.c faults.c diag.c diag_types.c diag_exec.c diag_prog.c)
 
 foreach(variant release test)
   if(variant STREQUAL "release")
@@ -66,6 +66,11 @@ target_compile_options(gazpacho-test PRIVATE ${GZ_NEW_CODE_WARNINGS})
 add_executable(gzp_silent_peer ${CMAKE_SOURCE_DIR}/tests/program/silent_peer.c)
 target_link_libraries(gzp_silent_peer PRIVATE gazpacho_net)
 target_compile_options(gzp_silent_peer PRIVATE ${GZ_NEW_CODE_WARNINGS})
+
+# The trace's mapping of the core's enumerations: every switch lists every
+# value, so a new event, action, chain kind or status fails the build until
+# it is mapped (spec/diagnostics.md 6.4, DG-R13).
+set_source_files_properties(diag_exec.c PROPERTIES COMPILE_OPTIONS "-Wswitch-enum;-Werror=switch-enum")
 
 # --- tests ---------------------------------------------------------------------
 # The diagnostic trace's writer and reader (spec/diagnostics.md DG-1): crash
@@ -140,6 +145,11 @@ if(Python3_Interpreter_FOUND)
     COMMAND ${GZP_PY} ${GZP_T}/api_limits.py ${CMAKE_BINARY_DIR})
   add_test(NAME program_two_process
     COMMAND ${GZP_PY} ${GZP_T}/two_process.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/two_process)
+  # The diagnostic trace on a multi-process run (spec/diagnostics.md DG-T1
+  # and DG-T2 in part): every journal batch, carried action, held action and
+  # step against the journal file; no key, passphrase or payload in it.
+  add_test(NAME program_diag_trace
+    COMMAND ${GZP_PY} ${GZP_T}/diag_trace.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/diag_trace)
   # T6: slow and silent clients hold only their own slots.
   add_test(NAME program_slow_peers
     COMMAND ${GZP_PY} ${GZP_T}/slow_peers.py $<TARGET_FILE:gazpacho-test> $<TARGET_FILE:gzp_silent_peer>

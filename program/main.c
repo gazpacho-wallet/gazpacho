@@ -31,6 +31,7 @@
 
 #include "datadir.h"
 #include "executor.h"
+#include "diag_prog.h"
 #include "gzp.h"
 #include "sweep.h"
 #include "keys.h"
@@ -693,6 +694,12 @@ int main(int argc, char **argv)
         return rc;
     }
     have_dir = 1;
+    /* The diagnostic trace (spec/diagnostics.md 3): its mode is decided now,
+     * the writer started if on; it never stops the program. Not for the
+     * read-only dumps. */
+    if (!opt.test_dump_journal && !opt.test_diag_dump)
+        (void)gzpd_program_start(opt.diagnostics, opt.network, dir.dir, chain_hash, opt.role, gzp_wall_ms(),
+                                 gzp_mono_ms());
 
     /* The folder lock is held; come up locked (storage 8.1). Nothing of the
      * journal is read, and nothing listens or connects, before the unlock. */
@@ -746,6 +753,11 @@ int main(int argc, char **argv)
 #ifdef GZP_TEST_BUILD
     if (opt.test_dump_journal) {
         rc = dump_journal(&dir, &opt);
+        goto out;
+    }
+    if (opt.test_diag_dump) {
+        gz_sc_unlocked_t *u = gzp_wallet_sc_unlocked(wallet);
+        rc = u && gzpd_test_dump(u->vault, dir.dir) == 0 ? 0 : GZP_EXIT_DATA;
         goto out;
     }
     if (opt.test_append_batch) {
@@ -1079,6 +1091,7 @@ out:
                          ex.store_open, dir.lock_fd >= 0);
     gzp_wport_close(&wport);
     if (secp) secp256k1_context_destroy(secp);
+    gzpd_program_stop(rc == GZP_EXIT_STORAGE ? 2 : rc ? 1 : 0, gzp_mono_ms());
     if (have_dir) gzp_datadir_close(&dir);
     if (stopped) gzp_log("shutdown lock-released transport=%d storage=%d lock=%d", net.peers != NULL,
                          ex.store_open, dir.lock_fd >= 0);
