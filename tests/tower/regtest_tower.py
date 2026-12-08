@@ -407,6 +407,8 @@ def run(node):
           "TWR-6: the good record's penalty pays exactly %d sat" % (100000 - 300))
     check(spender_of(node, T, 1, c)[0] is None and spender_of(node, T, 2, c)[0] is None,
           "TWR-6: nothing is sent from the bad records")
+    # the stop lines are written by the tower's loop, not before the penalty reaches the node
+    wait(lambda: tower.text().count("state=bad_record") >= 2, "TWR-6: both bad records logged")
     check(tower.text().count("state=bad_record") >= 2, "TWR-6: both bad records logged")
 
     # ---- the climb under relative locks: rung 0 below the relay floor, rung 1 at lock_1

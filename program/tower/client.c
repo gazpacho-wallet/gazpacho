@@ -20,6 +20,7 @@
 #include <sys/random.h>
 #include <unistd.h>
 #include <secp256k1.h>
+#include <sodium.h>
 
 #include "gazpacho/tower.h"
 #include "twrpc.h"
@@ -72,10 +73,9 @@ static int load_secret(const char *p, uint8_t sk[32])
     return 0;
 }
 
-int main(int argc, char **argv)
+static int run(secp256k1_context *ctx, int argc, char **argv, uint8_t sk[32])
 {
-    secp256k1_context *ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
-    uint8_t sk[32], pk[32], tk[33], d[32], sig[64];
+    uint8_t pk[32], tk[33], d[32], sig[64];
     if (argc == 3 && !strcmp(argv[1], "keygen")) {
         int fd;
         do {
@@ -110,6 +110,10 @@ int main(int argc, char **argv)
         uint32_t retain = (uint32_t)strtoul(argv[5], NULL, 10);
         if (gz_tw_unhex_rev(argv[3], strlen(argv[3]), T) || read_file(argv[4], &pt, &n)) return 2;
         q = malloc(1 + 32 + 1 + 16 + 4 + 64 + 4 + n + 16);
+        if (!q) {
+            free(pt);
+            return 1;
+        }
         gz_tw_state_locator(T, loc);
         gz_tw_state_seal(T, pt, n, q + 122);
         gz_tw_sha256(q + 122, n + 16, h);
@@ -122,13 +126,22 @@ int main(int argc, char **argv)
         put32(q + 50, retain);
         memcpy(q + 54, sig, 64);
         put32(q + 118, (uint32_t)(n + 16));
-        return write_file(argv[6], q, 122 + n + 16) ? 1 : 0;
+        {
+            int r = write_file(argv[6], q, 122 + n + 16) ? 1 : 0;
+            free(pt);
+            free(q);
+            return r;
+        }
     }
     if (argc == 5 && !strcmp(argv[1], "ack")) {
         uint8_t *a;
         size_t n;
         unsigned reason;
-        if (strlen(argv[3]) != 66 || gz_tw_unhex(argv[3], 66, tk) || read_file(argv[4], &a, &n) || n < 2) return 2;
+        if (strlen(argv[3]) != 66 || gz_tw_unhex(argv[3], 66, tk) || read_file(argv[4], &a, &n)) return 2;
+        if (n < 2) {
+            free(a);
+            return 2;
+        }
         reason = (unsigned)(a[0] << 8 | a[1]);
         printf("reason=%u", reason);
         if (reason == 0 && n == 2 + 121) {
@@ -138,8 +151,19 @@ int main(int argc, char **argv)
                    gz_tw_verify_tower(ctx, tk, d, k + 57) == 0 ? "ok" : "bad");
         }
         printf("\n");
+        free(a);
         return 0;
     }
     fprintf(stderr, "usage: see the head of program/tower/client.c\n");
     return 2;
+}
+
+int main(int argc, char **argv)
+{
+    secp256k1_context *ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
+    uint8_t sk[32];
+    int r = run(ctx, argc, argv, sk);
+    sodium_memzero(sk, sizeof sk);
+    secp256k1_context_destroy(ctx);
+    return r;
 }
