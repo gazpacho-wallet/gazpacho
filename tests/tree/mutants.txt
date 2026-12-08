@@ -365,3 +365,18 @@ d2-checks-profile	core/tree/checks.c	bi.profile = GZ_TREE_PROFILE_INTERIM;	bi.pr
 # equivalent d2-rebuild-outpoints-excluded: the sighash comparison covers the outpoint (sha_prevouts), so the bytes are compared twice; kept because the design names both
 # equivalent c1-import-bytes: since B2 the sighash comparison covers every byte of a one-input transaction with an empty scriptSig (the rebuild refuses any other); kept as defence in depth
 # equivalent d2-rebuild-order: a parent at or after its child has no import_txid yet (zero, from the import's memset), or is the child itself (a txid cannot be in its own outpoint), so the link check refuses it at the same node
+# --- design 2 (DESIGN-2-BUILD.md 4.4), piece B3: the payouts' amounts
+d2-payout-rem-to-first	core/tree/payout.c	if ((e = split(out, p, t->node[j].first, t->node[j].count, 0)) != GZ_PAYOUT_OK) return e;	if ((e = split(out, p, t->node[j].first, t->node[j].count, 1)) != GZ_PAYOUT_OK) return e;
+d2-payout-rem-lost	core/tree/payout.c	p->fee = rem_to_first ? fee : fee + rem;	p->fee = fee;
+d2-payout-dist-rem	core/tree/payout.c	return ps->capacity[m] + p->share + rem;	return ps->capacity[m] + p->share;
+d2-payout-spare-545	core/tree/payout.c	value - fee - anchor < GZ_TREE_DUST_SAT)	value - fee - anchor < GZ_TREE_DUST_SAT - 1)
+d2-payout-spare-leq	core/tree/payout.c	value - fee - anchor < GZ_TREE_DUST_SAT)	value - fee - anchor <= GZ_TREE_DUST_SAT)
+d2-payout-channel-skipped	core/tree/payout.c	return kind == GZ_PAYOUT_SPARE ? GZ_PAYOUT_OK : GZ_PAYOUT_DUST;	return GZ_PAYOUT_OK;
+d2-payout-231	core/tree/payout.c	if (count > GZ_PAYOUT_MAX_MEMBERS) return GZ_PAYOUT_TOO_MANY;	if (count > GZ_PAYOUT_MAX_MEMBERS + 1) return GZ_PAYOUT_TOO_MANY;
+d2-payout-short-boundary	core/tree/payout.c	p->spent_amount - caps < fee + anchor) return GZ_PAYOUT_SHORT;	p->spent_amount - caps <= fee + anchor) return GZ_PAYOUT_SHORT;
+d2-payout-caps-ignored	core/tree/payout.c	caps += ps->capacity[m];	caps += 0;
+d2-payout-not-d2-nsequence	core/tree/payout.c	 || t->node[i].nsequence != GZ_TREE_D2_NSEQUENCE)	)
+d2-payout-not-d2-merkle	core/tree/payout.c	if (t->node[i].has_merkle || t->node[i].cltv != 0 ||	if (t->node[i].cltv != 0 ||
+d2-payout-leaf-kickoff	core/tree/payout.c	            case GZ_OUT_STATE:      /* the leaf kickoff's output into the leaf transaction: none (D2-13R) */\n	
+d2-payout-e-unix	core/tree/payout.c	E == 0 || E >= 500000000	E == 0 || E > 500000000
+d2-payout-reserve-floor	core/tree/payout.c	return (feerate * 125 + 999) / 1000 + gz_tree_anchor(feerate);	return (feerate * 125) / 1000 + gz_tree_anchor(feerate);

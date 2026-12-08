@@ -655,4 +655,81 @@ typedef enum {
  * NULL) names the member, node or input that failed. */
 gz_h1_t gz_tree_h1(const gz_tree_h1_in_t *in, size_t *at);
 
+/* ------------------------------------------- design 2: the payouts (payout.c)
+ *
+ * docs/design-2026-12/DESIGN-2-BUILD.md 1.2 to 1.4 and 2.5; safety-rule.md
+ * SR-6, SR-7 (proposed). Built on tentative owner decisions (2026-12-07).
+ * Every shared output of a D2 tree gets one payout with lock time E that pays
+ * the members under it and nothing to the host, except the leaf kickoff's
+ * output into the leaf transaction (owner Q1, D2-13R) and the anchors:
+ *   DISTRIBUTION  the funding output: one output per member, in member order;
+ *                 each its payout capacity + an equal share of what is left
+ *                 after the fee and anchor, the remainder of that division
+ *                 to the first member (the import's
+ *                 factory_compute_distribution_outputs_balanced, the branch
+ *                 that reads each capacity from the member's leaf); nSequence
+ *                 0xFFFFFFFE (C8 distribution row)
+ *   TREE          a fixed kickoff's output into a child kickoff: one output
+ *                 per member under it, each its payout capacity + an equal
+ *                 share of the rest, the remainder to the fee (#508's rule)
+ *   CHANNEL       the channel output: value - fee - anchor to the member
+ *   SPARE         the spare liquidity: value - fee - anchor to the member,
+ *                 only when that is at least 546; otherwise no payout
+ * The PAYOUT CAPACITY of a member is its channel output (SR-6). Each payout
+ * pays the tree rate for its own size, ceil(R x gz_tree_vsize(k) / 1000)
+ * with k its member outputs, and a 240-sat P2A last; nSequence 1 except the
+ * distribution. Amounts here (piece B3); bytes and sighashes in piece B4. */
+#define GZ_PAYOUT_MAX_MEMBERS 230      /* FACTORY_MAX_DIST_CLIENTS: one TRUC transaction of at most 10,000 vB */
+#define GZ_PAYOUT_MAX         (GZ_TREE_MAX_NODES + GZ_TREE_MAX_MEMBERS + 1)
+#define GZ_PAYOUT_DIST_NSEQUENCE 0xfffffffeu
+enum { GZ_PAYOUT_DISTRIBUTION = 1, GZ_PAYOUT_TREE = 2, GZ_PAYOUT_CHANNEL = 3, GZ_PAYOUT_SPARE = 4 };
+
+typedef struct {
+    uint8_t kind;               /* GZ_PAYOUT_* */
+    int16_t node;               /* the tree transaction whose output it spends; -1: the funding output */
+    uint8_t vout;               /* that output's index (the funding's: spent_vout) */
+    uint16_t first, count;      /* members paid, [first, first + count), in member order */
+    uint8_t spent_txid[32];     /* internal order */
+    uint32_t spent_vout;
+    uint64_t spent_amount;
+    uint8_t spent_script[34];
+    uint64_t share;             /* TREE, DISTRIBUTION: each member's amount above its payout capacity
+                                   (DISTRIBUTION: the first member also gets the remainder);
+                                   CHANNEL, SPARE: the amount paid */
+    uint64_t fee;               /* what the payout leaves to miners: spent - anchor - every output */
+    uint64_t anchor;            /* the P2A's value */
+} gz_payout_t;
+
+/* Large (about 100 kB): allocate it, do not put it on the stack. */
+typedef struct {
+    uint32_t n_members;
+    uint32_t end_height;        /* E: every payout's lock time */
+    uint64_t tree_feerate;      /* R, satoshis per 1,000 vbytes */
+    uint64_t capacity[GZ_TREE_MAX_MEMBERS];   /* each member's payout capacity: its channel output */
+    uint16_t n;                 /* payouts; p[0] is the distribution transaction */
+    gz_payout_t p[GZ_PAYOUT_MAX];
+} gz_payouts_t;
+
+typedef enum {
+    GZ_PAYOUT_OK = 0,
+    GZ_PAYOUT_ARGUMENT,         /* NULL, member count, E 0 or a Unix time, a rate with no payable fee */
+    GZ_PAYOUT_NOT_D2,           /* a tree transaction with a timeout leaf or an nSequence other than 1 */
+    GZ_PAYOUT_TOO_MANY,         /* more than 230 members under one output (the funding included) */
+    GZ_PAYOUT_SHORT,            /* an output below its members' payout capacities + fee + anchor */
+    GZ_PAYOUT_DUST              /* a channel payout below 546 */
+} gz_payout_err_t;
+
+/* P(r) of terms.md 4.4: ceil(r x 125 / 1000) + the anchor, the reserve the
+ * writer adds to every channel so that the channel payout pays at least
+ * channel_sat. 253 at 100 sat/kvB. GZ_TREE_FEE_INVALID if r has no payable fee. */
+uint64_t gz_tree_payout_reserve(uint64_t feerate);
+
+/* Every payout of the D2 tree `t` at end height E and rate R, in this order:
+ * the distribution transaction, then by node and output index the tree,
+ * channel and spare payouts. Stops at the first refusal. */
+gz_payout_err_t gz_tree_payouts(const gz_tree_t *t, uint32_t E, uint64_t feerate, gz_payouts_t *out);
+
+/* What payout `p` pays member `m` (0 if m is not among its members). */
+uint64_t gz_payout_amount(const gz_payouts_t *ps, const gz_payout_t *p, uint32_t m);
+
 #endif
