@@ -777,6 +777,10 @@ typedef struct {
     gz_xe_t x;
     struct gz_node *c;              /* the node (the port wrappers' context) */
     int have_hold;                  /* exit_hold saved or loaded */
+    /* The tree's build inputs (exit_hold's contents). Before live, kept from the check before funding
+     * (hold_kept, memory: rev162 M1), so the plan at live is rebuilt even after the lobby has closed; from
+     * live on, saved as exit_hold and loaded at every start. */
+    int hold_kept;
     xs_hold_t hold;
     int held;                       /* the signer holds the tree (memory: this incarnation) */
     int hold_tried;                 /* asked of the signer this incarnation */
@@ -1008,6 +1012,7 @@ const gz_engine_ops_t *gz_fd_ops(void);
 gz_status_t gz_fd_plan(gz_node_t *c, const gz_fund_plan_in_t *in, gz_action_list_t *out, gz_fund_plan_out_t *res);
 int gz_fd_h1(gz_node_t *c, const gz_sign_outcome_t *o);
 gz_status_t gz_fd_apply(gz_node_t *c, const uint8_t scope[32], gz_action_list_t *out);
+gz_status_t gz_fd_host_drop(gz_node_t *c, const uint8_t scope[32], gz_action_list_t *out);
 /* The proposal a round saved, decoded into c->fd_prop: 1 and *p, or 0. */
 int gz_fd_proposal(gz_node_t *c, const gz_sign_round_t *r, const gz_tree_proposal_t **p);
 gz_status_t gz_fd_member_acked(gz_node_t *c, const gz_sign_outcome_t *o, gz_action_list_t *out);

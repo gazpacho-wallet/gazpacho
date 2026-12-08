@@ -61,7 +61,7 @@ timer-big-allowed	core/node/handoff.c	                if (eng != ENG_NODE) retur
 timer-not-packed	core/node/handoff.c	                *id = gz_timer_pack(gz_c_area(c, eng), gen_of(c, eng), (uint32_t)*id);	                *id = gz_timer_pack(gz_c_area(c, eng), 0, (uint32_t)*id);
 timer-no-area	core/node/handoff.c	                *id = gz_timer_pack(gz_c_area(c, eng), gen_of(c, eng), (uint32_t)*id);	                *id = gz_timer_pack(0, gen_of(c, eng), (uint32_t)*id);
 timer-untracked	core/node/handoff.c	                if (!gz_timer_note(c, eng, *id,\n                                                         a->kind == GZ_ACTION_SET_TIMER))\n                    return gz_c_bug(c, eng); /* over its timer budget (7.1) */\n	
-broadcast-any-engine	core/node/handoff.c	            if (gz_c_area(c, eng) != GZ_AREA_FUNDING) return gz_c_bug(c, eng); /* 14.2, A11 */	
+broadcast-any-engine	core/node/handoff.c	            if (gz_c_area(c, eng) != GZ_AREA_FUNDING && gz_c_area(c, eng) != GZ_AREA_EXIT) return gz_c_bug(c, eng);   /* RULE-NODE:BROADCAST_ENGINES */	
 watch-depth-lowered	core/node/watches.c	        set_depth(a, c->watches[i].depth);   /* never lower than another engine asked */\n	
 seat-not-noted	core/node/handoff.c	        } else if (a->kind == GZ_ACTION_SET_SEATED && eng >= ENG_SLOT0) {	        } else if (a->kind == GZ_ACTION_SET_SEATED && eng > ENG_N) {
 adjacency-unchecked	core/node/handoff.c	            if (gz_action_is_outward(&out->slots[i])) return gz_c_bug(c, c->owner[i - c->base]);	            if (0) return gz_c_bug(c, c->owner[i - c->base]);
@@ -143,7 +143,7 @@ listing-past-4-slots	core/node/nodepart.c	for (int s = 0; s < GZ_NODE_MAX_SLOTS 
 unknown-hello-state-1	core/node/nodepart.c	uint8_t rec[32], z4[4] = {0, 0, 0, 0};	uint8_t rec[32], z4[4] = {1, 0, 0, 0};
 unknown-hello-under-scope-zero	core/node/nodepart.c	    memcpy(a.u.send.scope, scope, 32);\n    a.u.send.records.data = rec;	    memset(a.u.send.scope, 0, 32);\n    a.u.send.records.data = rec;
 # --- watches, seats and slots (A F2, F8, F15; B 5, 8)
-watch-budget-off	core/node/watches.c	    if ((i < 0 || !(c->watches[i].mask & (1u << eng))) && held_by(c, eng) >= budget(eng)) return -1;\n	
+watch-budget-off	core/node/watches.c	    if ((i < 0 || !(c->watches[i].mask & (1u << eng))) && held_by(c, eng) >= budget(c, eng)) return -1;\n	
 watch-not-forgotten	core/node/handoff.c	    gz_watch_forget(c, eng);\n	
 watch-entry-kept-when-unasked	core/node/watches.c	        if (!c->watches[i].mask) c->watches[i].used = 0;\n	
 watch-outpoint-vout-ignored	core/node/watches.c	        gz_put_u32(key + 32, a->u.watch_outpoint.outpoint.vout);\n	
@@ -442,7 +442,7 @@ exposure-let-go-all	core/node/fundslot.c	/* RULE-NODE:EXPOSURE_LET_GO */\n      
 revived-funding-gone	core/signing/signing.c	    if (r->retry_told)	    if (0)
 revived-funding-as-retry	core/signing/signing.c	report_of(e, GZ_SIGN_OUTCOME_FUNDING, r->def.outer_digest, r->check_id, r->attempt, r, 1, em);	report_of(e, GZ_SIGN_OUTCOME_RETRY, r->def.outer_digest, r->check_id, r->attempt, r, 1, em);
 revived-retry-not-told	core/signing/signing.c	if (kind == GZ_SIGN_OUTCOME_RETRY) r->retry_told = 1;	(void)kind;
-member-acked-not-followed	core/node/signslot.c	: gz_fd_member_acked(c, o, out);	: GZ_OK;
+member-acked-not-followed	core/node/signslot.c	return gz_fd_member_acked(c, o, out);	return GZ_OK;
 acked-after-start-gone	core/node/fundslot.c	        if ((st = fd_acked_after_start(c, out, &given)) != GZ_OK) return st;	        (void)given;
 acked-after-start-any-state	core/node/fundslot.c	if (!fd_needs_alert(c, &a)) continue;                                              /* RULE-NODE:ACKED_AFTER_START */	if (r->state == GZ_SIGN_ROUND_FREE || fd_acked_followed(c, r)) continue;   /* RULE-NODE:ACKED_AFTER_START */
 acked-after-start-never-cleared	core/node/fundslot.c	    c->fd_acked_scan = 0;   /* none left: until the next start */	    (void)0;
@@ -587,7 +587,9 @@ exit-verify-any	core/node/exitslot.c	return secp256k1_schnorrsig_verify((const s
 exit-same-tree-count	core/node/exitslot.c	if (m->tree.n_nodes != r->def.n_items || m->tree.n_nodes > GZ_SIGN_MAX_ITEMS)	if (m->tree.n_nodes > GZ_SIGN_MAX_ITEMS)
 exit-same-tree-bytes	core/node/exitslot.c	memcmp(m->tree.node[k].tx, r->def.items[k].tx, r->def.items[k].tx_len) != 0)	0)
 exit-same-tree-final	core/node/exitslot.c	if (!r->have_final[k] || m->tree.node[k].tx_len	if (m->tree.node[k].tx_len
-exit-no-lobby	core/node/exitslot.c	if (i < 0 || !c->slots[i].host || c->slots[i].kind != SLOT_KIND_LOBBY) return "exit-plan-refused-no-lobby";	if (i < 0) return "exit-plan-refused-no-lobby";
+exit-no-lobby	core/node/exitslot.c	    if (i < 0 || !c->slots[i].host || c->slots[i].kind != SLOT_KIND_LOBBY) return -1;	    if (i < 0) return -1;
+exit-terms-kept-gone	core/node/exitslot.c	i >= 0 && c->xs->slot[i].hold_kept ? &c->xs->slot[i].hold : NULL)	NULL)
+exit-terms-not-saved	core/node/exitslot.c	    c->xs->slot[i].hold_kept = 1;	    (void)0;
 exit-needed	core/node/exitslot.c	    if (!c->exit_on) return "exit-plan-refused-no-engine";	    ;
 exit-room-at-funding	core/node/exitslot.c	    if (!gz_xs_room(c, scope)) return "exit-plan-refused-slots";	    ;
 exit-planned-twice	core/node/exitslot.c	c->xs->slot[i].x.have_plan) return "exit-plan-refused-planned";	c->xs->slot[i].x.have_plan) (void)0;
@@ -603,7 +605,8 @@ exit-broadcast-refused	core/node/handoff.c	if (gz_c_area(c, eng) != GZ_AREA_FUND
 exit-slot-at-open-gone	core/node/lobbyslot.c	if (c->fund_on && !gz_xs_room(c, NULL)) {	if (0) {
 exit-slot-at-open-any-host	core/node/lobbyslot.c	if (c->fund_on && !gz_xs_room(c, NULL)) {	if (!gz_xs_room(c, NULL)) {
 exit-plan-before-funding-gone	core/node/signslot.c	        const char *why = gz_xs_check(c, o->scope, gz_fd_round(c, o->round_id, o->scope));	        const char *why = NULL;
-# untested exit-plan-before-funding-gone: the host's own signing round must reach a Funding outcome that passes H1, which only a whole round gives; program_slice1 (every factory logs exit-planned before its funding) runs that path
+exit-refused-drops-gone	core/node/signslot.c	return plan_refused ? gz_fd_host_drop(c, o->scope, out) : gz_fd_apply(c, o->scope, out);	return gz_fd_apply(c, o->scope, out);
+exit-refused-not-marked	core/node/signslot.c	plan_refused = 1;	(void)0;
 # --- exitslot.c: P5 step 5, the signer's tree (exit_hold), the destination, the sweep (TENTATIVE)
 exit-sweep-unheld	core/node/exitslot.c	    if (!s->held) return 0;	    if (0) return 0;
 exit-dest-unsaved	core/node/exitslot.c	if ((st = xs_save_dest(c->xs_out, s->scope, index)) != GZ_OK) {	if ((st = GZ_OK) != GZ_OK && xs_save_dest(c->xs_out, s->scope, index)) {
