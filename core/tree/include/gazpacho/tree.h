@@ -424,7 +424,13 @@ typedef enum {
     GZ_CHK_C8_CHANNEL_TERMS,      /* some channel below the terms' channel_sat */
     GZ_CHK_C8_CHANNEL_OWN,        /* the member's channel below its own minimum */
     GZ_CHK_C6_TIERS,              /* not one tier holding every tree transaction */
-    /* Design 2 (DESIGN-2-BUILD.md 4.1 C1 and C2; exit.md 3.3; terms.md 4.4) */
+    /* Design 2 (DESIGN-2-BUILD.md 4.1 C1 to C3; exit.md 3.3; terms.md 4.4) */
+    GZ_CHK_C8_FEE_FLOOR,          /* R below max(100, the member's floor) (reason 9) */
+    GZ_CHK_C8_PAYOUT_MEMBERS,     /* more than 230 members under one payout (reason 9) */
+    GZ_CHK_C8_END_LOW,            /* E not above T + X + 6, or no counted tip (record 24; reason 9) */
+    GZ_CHK_C8_END_HIGH,           /* E above record 24's upper bound (reason 9) */
+    GZ_CHK_C8_CHANNEL_RESERVE,    /* a channel below max(channel_sat, the minimum) + P(R) (reason 9) */
+    GZ_CHK_C8_SPARE_DUST,         /* a spare-liquidity output below 546 (reason 9) */
     GZ_CHK_C8_SCRIPT_PATH,        /* a shared output with a timeout or other script path, or a key that is
                                      not BIP 86 of its signers' aggregate (D2-13R; reason 9) */
     GZ_CHK_C2_PAYOUTS_MISSING,    /* a design-2 member got no payout scripts (record 64; reason 1) */
@@ -459,6 +465,8 @@ typedef struct {
     gz_exit_consts_t exit;              /* A, B, M (exit.md 4.3) */
     uint32_t funding_deadline_blocks;   /* 36 in Slice 1 (safety-rule.md 12 value 4) */
     uint32_t end_window;                /* 6 (messages.md 7.2 record 24) */
+    uint64_t min_tree_feerate;          /* the member's floor on R, satoshis per 1,000 vbytes; below 100
+                                           the relay floor of 100 applies (terms.md 4.4, row 193) */
 } gz_tree_conditions_t;
 
 typedef struct { uint8_t txid[32]; uint32_t vout; } gz_tree_outpoint_t;
@@ -609,6 +617,14 @@ typedef struct {
  *   the rebuild (gz_tree_build) and C1's comparison with the import; C8 leaf
  *   kind, own leaf, channels; C5 every output on the path recognised; C6
  *   tiers; C7 tree digest against the exposure records (reason 11).
+ * A member whose own profile is D2 (design 2) also checks record 64's
+ * payout scripts (C2), its floor on R, at most 230 members, E against
+ * record 24's design-2 bounds in place of the INTERIM window and exit
+ * time, and the funding rule with P(R); after the rebuild, the reserve on
+ * every channel and 546 on every spare (gz_tree_d2_amounts), the tree with
+ * no script path (gz_tree_d2_tree_check, in place of C5's path check), and
+ * its payouts (gz_tree_d2_payout_check; the distribution against the
+ * import's and against record 44).
  * `t` is work space and, on success, the tree the member will sign.
  * Stops at the first failure. C2 is the own-leaf row (found from the
  * member's own key, never from a position in the request); C3 and C4 are
@@ -826,6 +842,23 @@ gz_payout_err_t gz_payout_tx(const gz_payouts_t *ps, const gz_payout_t *p, const
  * bi->lstock_csv, or the 240-sat P2A (else GZ_CHK_C5_UNKNOWN_PATH, reason 1). */
 gz_chk_t gz_tree_d2_tree_check(const gz_tree_t *t, const gz_tree_build_in_t *bi, const gz_tree_crypto_t *cr,
                                int32_t *at);
+
+/* C3's amount rows (terms.md 4.4): every channel output at least
+ * channel_sat + P(R) (GZ_CHK_C8_CHANNEL_RESERVE, *at the member), the member
+ * `own`'s at least max(channel_sat, own_min) + P(R) (GZ_CHK_C8_CHANNEL_OWN),
+ * every spare-liquidity output at least 546 (GZ_CHK_C8_SPARE_DUST). */
+gz_chk_t gz_tree_d2_amounts(const gz_tree_t *t, uint64_t channel_sat, uint64_t own_min, uint32_t own,
+                            uint64_t feerate, int32_t *at);
+
+/* C3, messages.md 7.2 record 24's design-2 bounds on E for a member with
+ * counted tip T (0: none, refused), deepest leaf depth D, the proposal's
+ * spare delay S and the member's constants (A, B, M; F its funding
+ * deadline): E > T + X + 6 with X = (B - 1) + (D + 3) A + M, else
+ * GZ_CHK_C8_END_LOW; E <= T + F + lifetime + wind-down + (B - 1) + S +
+ * (D + 3) A + M + 6, else GZ_CHK_C8_END_HIGH. E 0 and Unix times are
+ * refused before (GZ_CHK_C8_END_ZERO, GZ_CHK_C8_END_LOCKTIME). */
+gz_chk_t gz_tree_d2_end_height(uint32_t E, uint32_t tip, uint8_t D, uint32_t lstock_delay,
+                               const gz_terms_outer_t *o, const gz_tree_conditions_t *cond);
 
 /* C2 on record 64: exactly n_members scripts (GZ_CHK_C2_PAYOUTS_MISSING
  * when none), each OP_1 0x20 <32 bytes> (GZ_CHK_C2_PAYOUT_SCRIPT, reason

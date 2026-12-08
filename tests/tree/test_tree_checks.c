@@ -1033,10 +1033,19 @@ static void terms_rechecked(void)
 
 /* Built on tentative owner decisions (2026-12-07). DESIGN-2-BUILD.md 4.1
  * pieces C1 to C3: the same T1 lobby, signed by a member whose own profile
- * is D2. Its proposal carries a payout script per member (record 64). */
+ * is D2. Its proposal carries a payout script per member (record 64) and
+ * E placed as exit.md 4.4 does for the host (H6): the latest end of the
+ * wind-down after a funding within F, + (B - 1) + S + (D + 3) A + M_host. */
 static gz_payouts_t PAY;
 static uint8_t PSCR[MAXP][34], OWN_SCRIPT[34];
 static uint8_t TX[GZ_PAYOUT_TX_MAX];
+
+static uint32_t d2_x(uint8_t D) { return (SIG.B - 1) + (D + 3u) * SIG.A + SIG.M; }
+/* record 24's upper bound at the member's own constants (F = 36) */
+static uint32_t d2_upper(uint8_t D)
+{
+    return TIP + 36 + S.outer.lifetime_blocks + S.outer.winddown_blocks + d2_x(D) + S.p.lstock_delay + 6;
+}
 
 static void payout_script(uint32_t i, uint8_t out[34])
 {
@@ -1049,6 +1058,12 @@ static void scenario_d2(uint32_t n, uint32_t me)
 {
     uint32_t i;
     scenario(n, me);
+    if (n > 8) {   /* a larger lobby: binary to 256 members */
+        S.outer.target = 256;
+        S.outer.shapes[1].max_members = 256; S.outer.shapes[1].n_interior = 0;
+        S.cond.max_members = 256;
+        reseal();
+    }
     if (gz_tree_params_profile(&S.outer, n, GZ_TREE_PROFILE_D2, &S.prm) != GZ_TREE_P_OK) abort();
     S.p.funding_amount = S.prm.funding_amount;
     S.p.fixed_levels = S.prm.D;
@@ -1057,6 +1072,7 @@ static void scenario_d2(uint32_t n, uint32_t me)
     for (i = 0; i < n; i++) payout_script(i + 1, PSCR[i]);
     S.p.payout_scripts = (const uint8_t(*)[34])PSCR;
     S.p.n_payout_scripts = n;
+    S.p.end_height = d2_upper(S.prm.D) - (SIG.M - SIG.M_host) - 6;   /* the host's placement */
     S.in.profile = GZ_TREE_PROFILE_D2;
     memcpy(OWN_SCRIPT, PSCR[me - 1], 34);      /* the member's own copy, from its ready */
     S.in.own_payout_script = OWN_SCRIPT;
@@ -1374,6 +1390,106 @@ static void d2_c2(void)
         }
 }
 
+/* C3: the C8 rows (DESIGN-2-BUILD.md 4.1 C3; terms.md 4.4; record 24). */
+static void d2_c3(void)
+{
+    gz_tree_verdict_t v;
+    gz_tree_build_in_t bi;
+    static uint8_t keys[GZ_TREE_MAX_MEMBERS][33];
+    static gz_tree_t T2;
+    uint32_t lo, hi, st;
+    uint64_t ch, P = gz_tree_payout_reserve(100);
+    int32_t at;
+    CHECK(P == 253);
+    /* R's floor: one sat/kvB below refused, at the floor accepted; the rule off (0) accepted. */
+    scenario_d2(4, 2);
+    S.cond.min_tree_feerate = 101; EXPECT(GZ_CHK_C8_FEE_FLOOR, 9);
+    S.cond.min_tree_feerate = 100; OK();
+    S.cond.min_tree_feerate = 0; OK();
+    S.cond.max_tree_feerate = 0; OK();
+    scenario(4, 2);                                     /* the INTERIM member has the same floor */
+    S.cond.min_tree_feerate = 101; EXPECT(GZ_CHK_C8_FEE_FLOOR, 9);
+    S.cond.min_tree_feerate = 100; OK();
+    /* The funding rule with P(R) on every channel: R(root) = 804,835 for
+     * T1-4. The INTERIM funding (channels of 100,000) is refused under D2;
+     * the rule switched off, its channel payout pays 253 below channel_sat. */
+    scenario_d2(4, 2);
+    {
+        gz_tree_params_t ip;
+        CHECK(gz_tree_params(&S.outer, 4, &ip) == GZ_TREE_P_OK && ip.funding_amount < S.p.funding_amount);
+        S.p.funding_amount = ip.funding_amount; refund(); EXPECT(GZ_CHK_C8_FUNDING_RULE, 9);
+        S.p.funding_amount = S.prm.funding_amount; refund(); OK();
+        d2_bi(&bi, keys, GZ_TREE_PROFILE_D2);
+        bi.funding_amount = ip.funding_amount;
+        CHECK(gz_tree_build(&bi, &CR, &T2) == GZ_TREE_B_OK);
+        CHECK(gz_tree_d2_amounts(&T2, S.outer.channel_sat, 0, 1, 100, &at) == GZ_CHK_C8_CHANNEL_RESERVE && at == 0);
+        CHECK(gz_tree_payouts(&T2, S.p.end_height, 100, &PAY) == GZ_PAYOUT_OK);
+        CHECK(gz_payout_amount(&PAY, pay_on(GZ_PAYOUT_CHANNEL, T2.leaf_state[1], 0), 1) == S.outer.channel_sat - 253);
+    }
+    /* Every channel at least channel_sat + P(R): at the boundary and one above. */
+    scenario_d2(4, 2);
+    OK();
+    st = TREE.leaf_state[1];
+    ch = TREE.node[st].out_amount[0];
+    CHECK(ch == 100253);
+    CHECK(gz_tree_d2_amounts(&TREE, ch - P, 0, 1, 100, &at) == GZ_CHK_OK && at == -1);
+    CHECK(gz_tree_d2_amounts(&TREE, ch - P + 1, 0, 1, 100, &at) == GZ_CHK_C8_CHANNEL_RESERVE && at == 0);
+    /* The member's own: max(channel_sat, its minimum) + P(R). */
+    CHECK(gz_tree_d2_amounts(&TREE, 0, ch - P, 1, 100, &at) == GZ_CHK_OK);
+    CHECK(gz_tree_d2_amounts(&TREE, 0, ch - P + 1, 1, 100, &at) == GZ_CHK_C8_CHANNEL_OWN && at == 1);
+    S.cond.min_own_channel_sat = ch - P; OK();
+    S.cond.min_own_channel_sat = ch - P + 1; EXPECT(GZ_CHK_C8_CHANNEL_OWN, 9);
+    /* The rule switched off (an INTERIM member, which adds no P(R)): that
+     * minimum passes, and the channel payout would pay below it. */
+    CHECK(ch >= S.cond.min_own_channel_sat && ch - P < S.cond.min_own_channel_sat);
+    S.cond.min_own_channel_sat = 100000;
+    /* Every spare at least 546. */
+    T2 = TREE; T2.node[TREE.leaf_state[3]].out_amount[1] = 546;
+    CHECK(gz_tree_d2_amounts(&T2, 0, 0, 1, 100, &at) == GZ_CHK_OK);
+    T2.node[TREE.leaf_state[3]].out_amount[1] = 545;
+    CHECK(gz_tree_d2_amounts(&T2, 0, 0, 1, 100, &at) == GZ_CHK_C8_SPARE_DUST && at == 3);
+    CHECK(gz_tree_reason(GZ_CHK_C8_SPARE_DUST) == 9 && gz_tree_reason(GZ_CHK_C8_CHANNEL_RESERVE) == 9);
+    /* E: record 24's design-2 bounds, one block outside each refused. */
+    scenario_d2(4, 2);
+    lo = TIP + d2_x(S.prm.D) + 6;
+    hi = d2_upper(S.prm.D);
+    CHECK(S.prm.D == 2 && lo == TIP + 6 + 2 + 30 + 14 && hi == TIP + 36 + 180 + 46 + 144 + 6);
+    S.p.end_height = lo; EXPECT(GZ_CHK_C8_END_LOW, 9);
+    S.p.end_height = lo + 1; OK();
+    S.p.end_height = hi; OK();
+    S.p.end_height = hi + 1; EXPECT(GZ_CHK_C8_END_HIGH, 9);
+    S.p.end_height = 0; EXPECT(GZ_CHK_C8_END_ZERO, 9);
+    S.p.end_height = 500000000u; EXPECT(GZ_CHK_C8_END_LOCKTIME, 9);
+    /* The upper bound moves with the member's F and the proposal's S. */
+    S.p.end_height = hi + 1; S.cond.funding_deadline_blocks = 37; OK(); S.cond.funding_deadline_blocks = 36;
+    S.p.lstock_delay = 145; OK(); S.p.lstock_delay = 144;
+    /* No counted tip: refused. */
+    S.p.end_height = hi; S.in.tip = 0; EXPECT(GZ_CHK_C8_END_LOW, 9); S.in.tip = TIP;
+    /* The rule switched off: the INTERIM window would refuse the D2 placement
+     * and accept an E with no time to leave before the payouts. */
+    CHECK(gz_tree_d2_end_height(TIP + 180, TIP, 2, 144, &S.outer, &S.cond) == GZ_CHK_OK);
+    CHECK(gz_tree_d2_end_height(lo, TIP, 2, 144, &S.outer, &S.cond) == GZ_CHK_C8_END_LOW);
+    {
+        gz_tree_conditions_t off = S.cond;
+        off.exit.A = off.exit.M = 0; off.exit.B = 1;
+        CHECK(gz_tree_d2_end_height(lo, TIP, 2, 144, &S.outer, &off) == GZ_CHK_OK);
+    }
+    /* At most 230 members under one payout (the distribution, one TRUC
+     * transaction of at most 10,000 vB): a lobby of 231 refused, of 230
+     * accepted, its distribution paying all 230 and nothing to the host.
+     * The rule switched off: 231 outputs and the P2A are 10,047 vB. */
+    scenario_d2(231, 7); EXPECT(GZ_CHK_C8_PAYOUT_MEMBERS, 9);
+    v = run(); CHECK(v.at == 231);                     /* the row, before any payout is built */
+    CHECK(gz_tree_reason(GZ_CHK_C8_PAYOUT_MEMBERS) == 9);
+    CHECK(gz_tree_vsize(231) > 10000 && gz_tree_vsize(230) <= 10000);
+    scenario_d2(230, 7);
+    v = run();
+    if (v.check != GZ_CHK_OK) printf("230 members: %s at %d\n", gz_chk_name(v.check), (int)v.at);
+    CHECK(v.check == GZ_CHK_OK && v.own_member == 6);
+    CHECK(PAY.p[0].kind == GZ_PAYOUT_DISTRIBUTION && PAY.p[0].count == 230);
+    CHECK(own_pays(6).dist >= TREE.node[TREE.leaf_state[6]].out_amount[0]);
+}
+
 /* Every check's name, against its enum value (the names are a list in enum order). */
 static void names(void)
 {
@@ -1433,6 +1549,12 @@ static void names(void)
         {GZ_CHK_C8_CHANNEL_TERMS, "c8_channel_terms"},
         {GZ_CHK_C8_CHANNEL_OWN, "c8_channel_own"},
         {GZ_CHK_C6_TIERS, "c6_tiers"},
+        {GZ_CHK_C8_FEE_FLOOR, "c8_fee_floor"},
+        {GZ_CHK_C8_PAYOUT_MEMBERS, "c8_payout_members"},
+        {GZ_CHK_C8_END_LOW, "c8_end_low"},
+        {GZ_CHK_C8_END_HIGH, "c8_end_high"},
+        {GZ_CHK_C8_CHANNEL_RESERVE, "c8_channel_reserve"},
+        {GZ_CHK_C8_SPARE_DUST, "c8_spare_dust"},
         {GZ_CHK_C8_SCRIPT_PATH, "c8_script_path"},
         {GZ_CHK_C2_PAYOUTS_MISSING, "c2_payouts_missing"},
         {GZ_CHK_C2_PAYOUT_SCRIPT, "c2_payout_script"},
@@ -1470,6 +1592,7 @@ int main(void)
     c4d_c10_c11_h1();
     d2_c1();
     d2_c2();
+    d2_c3();
     names();
     return check_done();
 }
