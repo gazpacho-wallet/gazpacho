@@ -301,8 +301,10 @@ static inline void h_execute(h_t *h, const gz_action_list_t *l)
                 char prm[160];
                 h_text(a->u.notify.bytes, 4, err, sizeof err);
                 h_text(a->u.notify.bytes, 8, prm, sizeof prm);   /* the answer's params (JSON), when any */
-                if (prm[0]) snprintf(g->text, sizeof g->text, "result %u %s %s", st, err, prm);
-                else snprintf(g->text, sizeof g->text, "result %u %s", st, err);
+                /* Bounded to the log's 160: an error code is at most 22 characters, a
+                 * preview's params 106 (format-truncation at -O0 sees the buffers). */
+                if (prm[0]) snprintf(g->text, sizeof g->text, "result %hu %.32s %.112s", (unsigned short)st, err, prm);
+                else snprintf(g->text, sizeof g->text, "result %hu %.32s", (unsigned short)st, err);
             } else if ((a->u.notify.code >> 16) == 1) {
                 gz_bytes_t v;
                 unsigned long long ver = 0;
