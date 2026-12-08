@@ -338,7 +338,7 @@ A tower is a public service that stores data for strangers and runs a trial decr
 - **The public tower's terms on signet:** `max_blob` 131,072 bytes (at least 68,608, `channel.md` 11.2), `max_blobs_per_session` 20,000, `max_retention` 52,560 blocks. A self-hosted tower MAY state others within 2.5's floor.
 - **A total storage budget, with a reserve.** The tower counts the bytes of every blob it holds. It MUST refuse `session_open` (`quota_full`) when the free part of its budget is below a reserve kept for existing sessions' growth, and MUST keep accepting existing sessions' stores until the whole budget is used.
 - **Live sessions per network address and per prefix** (/24 for IPv4, /48 for IPv6) are capped; `session_open` beyond either cap is refused `quota_full`.
-- **Empty sessions expire:** a session that holds no live blob 144 blocks after it was opened is forgotten.
+- **Empty sessions expire:** a session that has never held a blob 144 blocks after it was opened is forgotten. A session whose blobs have all expired is kept, so a member's `check` is answered "none" rather than `unknown_session`.
 - A store whose `retain_until` is not above the tip is refused `retention_lowered`. A request the tower cannot use (an unknown `kind`, a malformed field) is refused with reason 12 `bad_request`; an `extend`, `delete` or `check` of a locator the session does not hold is answered `checked` "none" for `check` and refused with reason 13 `not_found` otherwise (this PR's addition, not the plan's).
 
 **The work after a match** (the build plan's E8, WTB-24). 4.2 bounds trial decryption; this bounds what follows it.

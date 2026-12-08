@@ -603,6 +603,10 @@ add_subdirectory(core/exit)
 # --- storage encryption (ports/storage/crypto): libsodium, outside the core ---
 add_subdirectory(ports/storage/crypto)
 
+# --- the key-less watchtower (core/tower, its tests and program/tower) ---
+add_subdirectory(core/tower)
+add_subdirectory(tests/tower)
+
 # --- Signing engine: white-box tests of the guards no public input reaches ---
 # (tests/signing/test_signing_wb.c compiles core/signing/signing.c into itself),
 # and the engine's outcome into the lobby host, built only with the lobby engine.
