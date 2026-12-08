@@ -2,6 +2,14 @@
 
 Specification draft 4, 2026-12-03. **Draft 4 adds the record `payout_index` and notes a snapshot rollback for the signing checks (section "Changes in draft 4"); it is not itself reviewed.** Draft 3, 2026-11-12. Draft 3 folds in `spec/storage-encryption.md` draft 3: from the first build every file is encrypted (owner decision 13), so the header, the entry framing, the limits and the guard file below are storage's, and a mark file holds the journal's high-water mark. The write, sync, mark and confirm rules, the order rules, the torn-tail rule and the restore rules are unchanged. Draft 2 corrected draft 1 after the third, joint review of the five Slice 1 specifications (`docs/reviews/spec-review-3.md`), which found its torn-tail rule and its restore section wrong. Neither draft 2 nor draft 3 has itself been reviewed. The file-based journal that slice 1 needs (`docs/SLICES.md`: "A file-based journal"). It implements the storage side of the runner contract in `core/gazpacho/include/gazpacho/runner.h`. Items marked **(open)** are listed at the end. Draft 1's "(prov.)" marks are gone: `safety-rule.md` and `signing-round.md` draft 4 settle them.
 
+## Changes, 2026-12-08: the activity ledger (ledger edit)
+
+**Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** Not itself reviewed.
+
+| Change | Where |
+|---|---|
+| The field numbers of `activity_entry` (`0x000d0012`), saved in the same save as the act it describes; one entry per act, by its key | 9.1 |
+
 ## Changes, 2026-12-06: the host's recovery (Slice 1.5, P5)
 
 Not itself reviewed. From the P5 design and `spec/exit.md` 6.8 ("The host's recovery in the program").
@@ -436,6 +444,7 @@ The fields of the records the API engine writes in P6a (`core/gazpacho/include/g
 | `local_ids` | 2 scope (32), 4 local id (`lob_` and 1 to 60 of `[A-Za-z0-9_-]`; one scope per id); saved with the slot's `slot_opened`, in one batch, or alone at the start that finds a slot without one |
 | `request_id` | 2 request id (16 to 64 of `[A-Za-z0-9_-]`), 4 method, 6 path (printable ASCII without `"` or `\`), 8 body digest (32), 10 answer status (`u16`), 12 the acted-on lobby's local id, 14 created (`u64` ms), 15 the answer's error code (odd: optional); saved right after the action's first save, in one batch |
 | `signing_setting` | 2 `member_signing` (`u8`: 0 at_join, 1 auto, 2 when_unlocked), 4 `host_funding` (`u8`), 6 version (`u32`); in force from the next start |
+| `activity_entry` (ledger edit 2026-12-08; built on tentative owner decisions of 2026-12-07) | 2 number (`u64`, from 1, never reused: the id is `act_` and the number), 4 at (`u64` ms), 6 kind (`u8`, `GZ_ACT_*`), 8 who decided (`u8`: 1 you, 2 the app, 3 the host, 4 the chain), 10 rule (`u8`, `GZ_RULE_*`; absent: none), 12 the lobby's local id (absent: none), 14 key (8 bytes: a digest of the kind, the scope and what tells one act from another; a second entry with a key already saved is never written), 16 facts (records of their own, types increasing: 2 txid (32, internal order), 4 amount, 6 fee, 8 fee rate per kvB (`u64` each), 10 the spent outpoint (36), 12 the replaced txid (32), 14 level (`u8`), 16 fit (18: class, term, yours `u64`, offered `u64`), 18 reason (`u8`), 20 conditions version (`u32`), 22 `member_signing` (`u8`), 24 height (`u32`), 26 fault (`u8`), 28 how (`u8`)), 18 and 20 the terms as saved (the outer and current terms records' bytes), 22 the conditions as saved (`conditions`' encoding). Fields 16 to 22 are the saved copy: written once, never rewritten. Saved **in the same save as the record of the act it describes**; if it cannot be made, that save fails and the act is not done |
 
 **Lobby (0x0001)** (the lobby engine, `core/lobby/`; layouts in `docs/notes/lobby.md` section 1. The other Lobby records are in section 9; the host's new current versions use `terms_version` there)
 
