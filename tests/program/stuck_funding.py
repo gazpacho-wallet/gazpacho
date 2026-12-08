@@ -132,7 +132,7 @@ def run_b(exe, work, rt, shim):
         if r is None:
             return None
         h, ms, t = r
-        plan = h.wait_for(r"wallet-plan inputs=1 fee=\d+ handle=(\S+) speed-up=(\S+)", timeout=30)
+        plan = h.wait_for(r"wallet-plan inputs=1 fee=\d+ .*\bhandle=(\S+) speed-up=(\S+)", timeout=30)
         check(plan is not None and plan.group(1) == "change" and plan.group(2) == "auto",
               "%s: the plan carries a speed-up handle, under the default setting auto (%s)"
               % (name, plan.group(0) if plan else None))
@@ -207,7 +207,7 @@ def run_c(exe, work, rt, amount):
         if r is None:
             return
         h, ms, t = r
-        plan = h.wait_for(r"wallet-plan inputs=1 fee=(\d+) handle=(\S+) speed-up=(\S+)", timeout=30)
+        plan = h.wait_for(r"wallet-plan inputs=1 fee=(\d+) .*\bhandle=(\S+) speed-up=(\S+)", timeout=30)
         check(plan is not None and plan.group(2) == "none" and plan.group(3) == "never" and int(plan.group(1)) == 100,
               "%s: the plan has no handle, under never, and pays the 100 sat left as its fee (%s)"
               % (name, plan.group(0) if plan else None))

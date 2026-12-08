@@ -141,6 +141,16 @@ static gzt_fee_policy policy(uint64_t feerate)
     return p;
 }
 
+#ifdef GZP_TEST_BUILD
+/* 32 bytes in internal order, as hex in the order explorers show (reversed). */
+static void gzp_hex_rev(const uint8_t in[32], char out[65])
+{
+    uint8_t r[32];
+    for (int i = 0; i < 32; i++) r[i] = in[31 - i];
+    gzp_hex(r, 32, out);
+}
+#endif
+
 static int plan_locked(void *ctx, uint64_t amount, const uint8_t script[34], uint64_t feerate, const gz_outpoint_t *must,
                   uint8_t *tx, size_t cap, size_t *tx_len, gz_fund_prevout_t *prev, size_t max_prev, size_t *n_prev)
 {
@@ -216,11 +226,32 @@ planned:
          * funding's ceiling (review B of PR 156, M-1): change below that is no handle */
         const gzt_funding_info *fi = &w->plans[k].info;
         uint64_t least = gzt_funding_handle_min(req.fee.ceiling, fi->vsize, fi->fee);
+        const char *speed = gz_fund_speedup_name((gz_fund_speedup_t)w->speedup);
         w->last_handle = fi->has_change && least != UINT64_MAX && fi->change >= least;
-        gzp_log("wallet-plan inputs=%zu fee=%llu handle=%s speed-up=%s change=%llu handle-min=%llu", *n_prev,
-                (unsigned long long)fi->fee, w->last_handle ? "change" : "none",
-                gz_fund_speedup_name((gz_fund_speedup_t)w->speedup), (unsigned long long)fi->change,
-                (unsigned long long)least);
+#ifdef GZP_TEST_BUILD
+        {   /* tests only: input 0 names a coin not yet broadcast; the release output names none. As explorers
+             * show them: input 0, the input the funding engine required (H11; none for a first plan) and the
+             * txid, so S9 can tell H11's requirement from plain coin selection (review B of #123, M1) and
+             * follow the ledger */
+            char in0[65], need[76] = "none", id[65];
+            gzp_hex_rev(w->plans[k].priv_tx.in[0].prev_txid, in0);
+            gzp_hex_rev(fi->txid, id);
+            if (must) {
+                gzp_hex_rev(must->txid, need);
+                snprintf(need + 64, sizeof need - 64, ":%u", (unsigned)must->vout);
+            }
+            gzp_log("wallet-plan inputs=%zu fee=%llu in0=%s:%u must=%s txid=%s amount=%llu vsize=%llu change=%llu "
+                    "handle=%s speed-up=%s handle-min=%llu",
+                    *n_prev, (unsigned long long)fi->fee, in0, (unsigned)w->plans[k].priv_tx.in[0].prev_vout, need, id,
+                    (unsigned long long)fi->amount, (unsigned long long)fi->vsize,
+                    (unsigned long long)(fi->has_change ? fi->change : 0), w->last_handle ? "change" : "none", speed,
+                    (unsigned long long)least);
+        }
+#else
+        gzp_log("wallet-plan inputs=%zu fee=%llu change=%llu handle=%s speed-up=%s handle-min=%llu", *n_prev,
+                (unsigned long long)fi->fee, (unsigned long long)(fi->has_change ? fi->change : 0),
+                w->last_handle ? "change" : "none", speed, (unsigned long long)least);
+#endif
     }
     return 1;
 }
