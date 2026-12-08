@@ -293,6 +293,8 @@ Kind ranges are in section 10.1. "Acceptance rules" names the checks a receiver 
 | `gazpacho/tower-delete` | Digest a member's session signature on `delete` covers | tower | `watchtower.md` 3.2 | Specified (draft 2, not reviewed; built on tentative owner decisions of 2026-12-07); no vector yet |
 | `gazpacho/tower-backup-locator` | Locator of a member's backup blob, from its `backup_root` and counter | tower | `watchtower.md` 2.4 | Specified (draft 1, not reviewed; built on tentative owner decisions of 2026-12-07); no vector yet |
 | `gazpacho/tower-backup-key` | Encryption key of a member's backup blob, from its `backup_root` and counter | tower | `watchtower.md` 2.4 | Specified (draft 1, not reviewed; built on tentative owner decisions of 2026-12-07); no vector yet |
+| `gazpacho/tower-factory-backup-locator` | Locator of a member's factory backup blob, from its `backup_root`, the tower key and the wallet-wide counter j | tower | `watchtower.md` 2.4.1 | Specified (draft 2.1, the tower build plan's E3; built on tentative owner decisions of 2026-12-07); no vector yet |
+| `gazpacho/tower-factory-backup-key` | Encryption key (XChaCha20-Poly1305, random nonce) of a member's factory backup blob, from its `backup_root`, the tower key and j | tower | `watchtower.md` 2.4.1 | Specified (draft 2.1, the tower build plan's E3; built on tentative owner decisions of 2026-12-07); no vector yet |
 | `gazpacho/test` | A tagged hash in a unit test (`wallet/tests/test_wallet_keys.c`). Never for coins, never on the wire | — | The test that uses it | Reserved (tests only) |
 
 Other fixed strings, which are plain SHA-256 inputs, not tags:
