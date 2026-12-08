@@ -2591,15 +2591,17 @@ static void test_h11_shared_input_settled(void)
  * the result, the host gives it up, and it is Abandoned at its unfinished deadline (partial signatures out). The
  * node then drops the lobby under the watch budget, which archives it (gz_sign_archive_scope); the host spends
  * input 0 back, which member 2 never learns (an archived attempt is not followed), while members 1 and 3, which
- * still follow attempt 1, see it Dead; the person joins again. Then
- * attempt 2 of the lobby reaches member 2:
+ * still follow attempt 1, see it Dead; the person joins again. In modes 1 to 4 attempt 2 spends input 0 again (in
+ * 1 and 2 as attempt 1's own funding transaction), so input 0 was not spent back: members 1 and 3 keep attempt 1
+ * Complete (reviews of #141, round 4, B R4-3; review B of #149, L1), and in modes 1 and 2 they refuse attempt 2
+ * too, reason 6 (H11_SAME_TX, attempt 1 not archived for them). Then attempt 2 of the lobby reaches member 2:
  *  (0) on a new input 0 (inputs of its own, none of attempt 1's): signed, no abort, nonces and partial signatures
  *      sent (before: refused, reason 6, at every later attempt, for good);
  *  (1) on the other output of attempt 1's funding transaction: still refused, reason 6 (H11_SAME_TX), no nonce;
  *  (2) as (1), attempt 1 out of memory, its exposure entry alone (H11_SAME_TX_EXPOSED);
  *  (3) spending attempt 1's input 0 again: H11 passes it as for an attempt not archived (a shared input), and
  *      the archived attempt no longer counts for "No attempt after an abandonment" either: signed;
- *  (4) as (3) without the archive: refused by "No attempt after an abandonment" (C7), no nonce;
+ *  (4) as (3) without the archive: refused by "No attempt after an abandonment" (C7), reason 129, no nonce;
  *  (5) as (0), attempt 1 out of memory, its exposure entry alone (the entry loop alone). */
 static void test_h11_archived(void)
 {
@@ -2631,8 +2633,10 @@ static void test_h11_archived(void)
         CHECK(o && o->ever_partial && o->state == GZ_SIGN_ROUND_ABANDONED);
         if (!o) { h_free(&h); continue; }
         memcpy(scope, o->def.outer_digest, 32);
-        for (uint32_t g = 1; g <= 3; g += 2) {   /* members 1 and 3, which still follow attempt 1, see the host's
-                                                   * spend-back of input 0 buried: Dead */
+        for (uint32_t g = 1; g <= 3 && f2 == WF_FRESH_INPUTS; g += 2) {    /* members 1 and 3, which still follow
+                                                                            * attempt 1, see the host's spend-back
+                                                                            * of input 0 buried: Dead (only when
+                                                                            * attempt 2 has inputs of its own) */
             gz_action_list_init(&al, as, 8, asb, sizeof asb);
             CHECK(gz_sign_resolve(h.p[g].e, id, GZ_SIGN_END_DEAD, &al) == GZ_OK);
             h_apply(&h, g, &al);
@@ -2666,8 +2670,14 @@ static void test_h11_archived(void)
         if (same_tx) {     /* the archived attempt's funding transaction: refused, reason 6 (H11) */
             CHECK(sent_abort_for(&h, 2, id2) == 6 && h_find(&h, 2, id2) == NULL);
             CHECK(h_count_kind(&h, 2, GZ_SIGN_MSG_NONCES) == nonces);
-        } else if (!archive) {
-            CHECK(sent_abort_for(&h, 2, id2) > 0 && h_find(&h, 2, id2) == NULL);
+            for (uint32_t g = 1; g <= 3; g += 2) {   /* members 1 and 3 still follow attempt 1: also reason 6 */
+                long kg = q_find(&h, 0, g, GZ_SIGN_MSG_PROPOSE);
+                CHECK(kg >= 0);
+                if (kg >= 0) h_deliver(&h, (size_t)kg, 0);
+                CHECK(sent_abort_for(&h, g, id2) == 6 && h_find(&h, g, id2) == NULL);
+            }
+        } else if (!archive) {     /* C7 "No attempt after an abandonment": reason 129 (A R4-N1, B R4-3) */
+            CHECK(sent_abort_for(&h, 2, id2) == 129 && h_find(&h, 2, id2) == NULL);
             CHECK(h_count_kind(&h, 2, GZ_SIGN_MSG_NONCES) == nonces);
         } else {           /* taken, and the round proceeds: member 2 releases its partial signatures */
             CHECK(sent_abort_for(&h, 2, id2) == -1 && h_find(&h, 2, id2) != NULL);
@@ -2708,7 +2718,7 @@ static void test_archive_past_max(void)
             memcpy(x->scope, k < m ? scope : other, 32);
         }
         e->n_exposures = n0 + m + 1;
-        const __typeof__(e->counters[0]) ign = e->counters[GZ_SIGN_COUNT_IGNORED];
+        const uint64_t ign = e->counters[GZ_SIGN_COUNT_IGNORED];
         gz_action_list_init(&l, s, 8, sb, sizeof sb);
         CHECK(gz_sign_archive_scope(e, scope, &l) == GZ_OK && !e->failed);
         for (size_t k = 0; k <= m; k++) {
@@ -2864,6 +2874,81 @@ static void test_bad_ack_rate(void)
     s0 = h.n_sent;
     for (int i = 0; i < 100; i++) h_inject(&h, 1, 0, ack, alen);
     CHECK(h.n_sent == s0 + 2 && h_newest(&h, 0)->acked == 0);          /* the next tick: once more */
+    h_free(&h);
+}
+
+/* Slice 1.5 P6e: gz_sign_partials_missing, the read-only query a host's node
+ * in a test build uses to cancel a round right before it would combine. A
+ * host round of two tiers, three members; member 2's partial signatures are
+ * held back at each tier in turn. While held, the host's engine names exactly
+ * one participant missing and says whether the tier is the last; a member's
+ * engine, another scope, the nonce step and a finished round answer 0. */
+static int bits_set(uint32_t v)
+{
+    int n = 0;
+    for (; v; v &= v - 1) n++;
+    return n;
+}
+
+static void test_partials_missing(void)
+{
+    harness_t h;
+    uint32_t miss = 0;
+    int last = -1, stalls = 0, stalls_last = 0, stalls_early = 0;
+    uint8_t other[32];
+    h_init(&h, 3);
+    CHECK(h_begin(&h, 2, 3, 0) == GZ_OK);
+    const gz_sign_round_t *r = h_newest(&h, 0);
+    const uint8_t *scope = r->def.outer_digest;
+    memcpy(other, scope, 32);
+    other[0] ^= 1;
+    /* the nonce step: no partial signature is awaited yet */
+    CHECK(r->tier_state[r->tier] != GZ_SIGN_TIER_SIGNED && gz_sign_partials_missing(h.p[0].e, scope, &miss, &last) == 0);
+    CHECK(gz_sign_partials_missing(NULL, scope, &miss, &last) == 0 && gz_sign_partials_missing(h.p[0].e, NULL, &miss, &last) == 0);
+    for (size_t guard = 0; guard < 400000 && r->state == GZ_SIGN_ROUND_ACTIVE; guard++) {
+        size_t i;
+        for (i = 0; i < h.nq; i++)
+            if (!(h.q[i].from == 2 && h_kind_of(h.q[i].b, h.q[i].len) == GZ_SIGN_MSG_PARTIALS)) break;
+        if (i < h.nq) { h_deliver(&h, i, 0); continue; }
+        if (!h.nq) break;
+        /* only member 2's partial signatures are left: the host waits for them */
+        stalls++;
+        CHECK(gz_sign_partials_missing(h.p[0].e, scope, &miss, &last) == 1);
+        CHECK(bits_set(miss) == 1 && miss == (uint32_t)1u << 2);
+        CHECK(last == (r->tier + 1 == r->def.n_tiers));
+        if (last) stalls_last++; else stalls_early++;
+        CHECK(gz_sign_partials_missing(h.p[0].e, other, &miss, &last) == 0);
+        CHECK(gz_sign_partials_missing(h.p[1].e, scope, &miss, &last) == 0);   /* a member's engine */
+        CHECK(gz_sign_partials_missing(h.p[2].e, scope, &miss, &last) == 0);
+        h_deliver(&h, 0, 0);
+    }
+    CHECK(stalls_last == 1 && stalls_early >= 1 && stalls == stalls_last + stalls_early);
+    h_flush(&h, 100000);
+    CHECK(r->state == GZ_SIGN_ROUND_DONE || r->state == GZ_SIGN_ROUND_COMPLETE);
+    CHECK(gz_sign_partials_missing(h.p[0].e, scope, &miss, &last) == 0);   /* finished: nothing is awaited */
+    h_free(&h);
+
+    /* A round cancelled while it waits for the last partial signatures (what the node's test hook
+     * does): it is no longer collecting, though its tier stays signed out. */
+    h_init(&h, 3);
+    CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
+    r = h_newest(&h, 0);
+    scope = r->def.outer_digest;
+    for (size_t guard = 0; guard < 400000; guard++) {
+        size_t i;
+        for (i = 0; i < h.nq; i++)
+            if (!(h.q[i].from == 2 && h_kind_of(h.q[i].b, h.q[i].len) == GZ_SIGN_MSG_PARTIALS)) break;
+        if (i >= h.nq) break;
+        h_deliver(&h, i, 0);
+    }
+    CHECK(h.nq > 0 && gz_sign_partials_missing(h.p[0].e, scope, &miss, &last) == 1 && last == 1);
+    {
+        gz_action_list_t l;
+        gz_action_list_init(&l, h_slots, 512, h_bytes, sizeof h_bytes);
+        CHECK(gz_sign_cancel(h.p[0].e, scope, &l) == GZ_OK);
+    }
+    CHECK(r->state != GZ_SIGN_ROUND_ACTIVE && r->tier_state[r->tier] == GZ_SIGN_TIER_SIGNED);
+    CHECK(gz_sign_partials_missing(h.p[0].e, scope, &miss, &last) == 0);
     h_free(&h);
 }
 
@@ -3143,7 +3228,7 @@ int main(int argc, char **argv)
     SECTION("restores", test_restores());
     SECTION("errors", (test_errors(), test_eviction_order(), test_restart_keeps_unfinished(), test_handoff_calls(), test_key_gone_mid_round(), test_abort_blame(), test_result_foreign_item(), test_proposal_scope(),
                        test_blame_across_attempts(), test_deadline_abort(), test_proposal_too_long(), test_ack_signature(), test_acked_attempt_abandoned(), test_h11_member(), test_h11_unfinished(), test_h11_unparsable_inputs(), test_other_tree_on_unresolved(), test_released(), test_host_abort_after_partials(),
-                       test_message_scope(), test_early_partials(), test_bad_ack_rate(), test_revived_round_funding(), test_h11_same_tx(), test_h11_same_tx_unresolved(), test_h11_at_signing(), test_ack_depth_saved(), test_h11_shared_input_settled(), test_archive_past_max(), test_h11_archived(), test_drop_scope_keeps_state(), test_funding_inputs_cap(), test_no_attempt_after_abandoned(), test_watch_budget_place(), test_ack_depth_field(), test_many_rounds(g_quick ? 60 : 1000)));
+                       test_message_scope(), test_early_partials(), test_bad_ack_rate(), test_revived_round_funding(), test_h11_same_tx(), test_h11_same_tx_unresolved(), test_h11_at_signing(), test_ack_depth_saved(), test_h11_shared_input_settled(), test_archive_past_max(), test_h11_archived(), test_drop_scope_keeps_state(), test_funding_inputs_cap(), test_no_attempt_after_abandoned(), test_watch_budget_place(), test_ack_depth_field(), test_partials_missing(), test_many_rounds(g_quick ? 60 : 1000)));
     printf("  illegal-argument callbacks: %d\n", g_illegal);
     CHECK(g_illegal == 0);
     if (g_ctx) secp256k1_context_destroy(g_ctx);

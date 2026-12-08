@@ -41,6 +41,8 @@ static uint32_t NMEM;
 static gz_outpoint_t FUND;
 static uint64_t FUND_AMT;
 static int VERIFY_OK = 1;
+static const uint8_t NO_OWED[GZ_TREE_MAX_MEMBERS / 8];   /* the snapshot of "no channels" */
+#define RATE 100u                                         /* the host's sweep rate, sat/kvB */
 static unsigned VERIFY_CALLS;
 
 static int fake_verify(void *ctx, const uint8_t *tx, size_t len, uint64_t amount, const uint8_t script[34])
@@ -119,6 +121,7 @@ static gz_xe_tree_in_t tin(void)
     r.tree = &TREE;
     r.sigs = (const uint8_t(*)[64])SIGS;
     r.member_keys = (const uint8_t(*)[33])MEM;
+    r.host_key = HOSTK;
     r.n_members = NMEM;
     r.end_height = END;
     r.c = gz_exit_signet();
@@ -150,7 +153,12 @@ static ctx_t T[1024];
 static size_t NT;
 static uint32_t TIP, HASHSEQ, FORCED;
 static uint64_t FLOOR;                       /* relay floor, sat/kvB; 0 none */
-static int REJECT_V2;                        /* refuse every version-2 transaction (the sweeps) */
+static int REJECT_SWEEPS;                    /* refuse every sweep the port made (by txid) */
+static uint8_t SWEEP_TXID[256][32];          /* the txids of the sweeps the port made */
+static size_t N_SWEEP_TXID;
+static uint32_t SWEEP_V = 3;                 /* the port's sweep version: 3 (6.8), or 2 (still recognised) */
+static uint8_t REJECT_CLASS = GZ_REFUSAL_OTHER;   /* the class REJECT_SWEEPS refuses with */
+static uint8_t LAST_CLASS;                   /* the class of chain_try's last refusal */
 static uint8_t HOLD[32];                     /* a transaction no block takes */
 static int HOLD_ON;
 
@@ -245,7 +253,10 @@ static int chain_try(const uint8_t *raw, size_t len, int ignore_floor, uint64_t 
     if (!gz_tx_parse(bare, bl, &info) || info.n_in > GZ_XE_MAX_SWEEP_IN + 1) return 0;
     gz_tx_txid(bare, bl, txid);
     if (tx_find(txid) >= 0) return 1;
-    if (REJECT_V2 && info.version == 2) return 0;
+    LAST_CLASS = GZ_REFUSAL_OTHER;
+    if (REJECT_SWEEPS)
+        for (size_t k = 0; k < N_SWEEP_TXID; k++)
+            if (memcmp(SWEEP_TXID[k], txid, 32) == 0) { LAST_CLASS = REJECT_CLASS; return 0; }
     if (NT + 1 >= sizeof T / sizeof T[0]) abort();
     ctx_t *t = &T[NT];
     memset(t, 0, sizeof *t);
@@ -255,7 +266,7 @@ static int chain_try(const uint8_t *raw, size_t len, int ignore_floor, uint64_t 
         const uint8_t *op;
         size_t sl;
         if (!gz_tx_input(bare, bl, &info, k, &op, &sl, &t->seq[k])) return 0;
-        if (out_height(op) < 0 || spender(op) >= 0) return 0;
+        if (out_height(op) < 0 || spender(op) >= 0) { LAST_CLASS = GZ_REFUSAL_MISSING_INPUTS; return 0; }
         memcpy(t->in[k], op, 36);
         in_sum += out_value(op);
     }
@@ -269,7 +280,7 @@ static int chain_try(const uint8_t *raw, size_t len, int ignore_floor, uint64_t 
         if (k < 16) t->outv[k] = v;
         out_sum += v;
     }
-    if (!locks_met(t, TIP + 1)) return 0;
+    if (!locks_met(t, TIP + 1)) { LAST_CLASS = GZ_REFUSAL_NON_FINAL; return 0; }
     *fee = in_sum > out_sum ? in_sum - out_sum : 0;
     *vs = (3 * bl + len + 3) / 4;
     if (!ignore_floor && FLOOR && *fee * 1000 < FLOOR * *vs) return 2;
@@ -344,7 +355,7 @@ static uint8_t LBYTES[1u << 20];
 static gz_action_list_t L;
 static uint64_t INC;
 
-typedef struct { uint32_t type; size_t off, len; } jrec_t;
+typedef struct { uint32_t type; size_t off, len; gz_batch_id_t batch; } jrec_t;
 static uint8_t JPOOL[8u << 20];
 static size_t JUSED, NJ;
 static jrec_t J[8192];
@@ -361,7 +372,7 @@ static size_t NLOG;
 static uint64_t DIGEST;
 
 /* Broadcast results, delivered after each step. */
-static struct { uint8_t txid[32]; int outcome; } RES[256];
+static struct { uint8_t txid[32]; int outcome; uint8_t cls; } RES[256];
 static size_t NRES;
 /* A parent refused below the floor alone, waiting for its child. */
 static uint8_t PPAR[GZ_XE_MAX_SIGNED];
@@ -416,9 +427,15 @@ static size_t n_watches(void)
     return n;
 }
 
+static void result_c(const uint8_t txid[32], int outcome, uint8_t cls)
+{
+    if (NRES < 256) { memcpy(RES[NRES].txid, txid, 32); RES[NRES].outcome = outcome; RES[NRES].cls = cls; NRES++; }
+}
+
+/* Accepted, or refused below the floor (class fee). */
 static void result(const uint8_t txid[32], int outcome)
 {
-    if (NRES < 256) { memcpy(RES[NRES].txid, txid, 32); RES[NRES].outcome = outcome; NRES++; }
+    result_c(txid, outcome, outcome == GZ_BROADCAST_REFUSED ? GZ_REFUSAL_FEE : 0);
 }
 
 static void txid_of(const uint8_t *raw, size_t len, uint8_t txid[32])
@@ -463,7 +480,7 @@ static void chain_broadcast(const uint8_t *raw, size_t len)
         memcpy(PPAR_TXID, txid, 32);
         return;
     }
-    result(txid, r == 1 ? GZ_BROADCAST_ACCEPTED : GZ_BROADCAST_REFUSED);
+    result_c(txid, r == 1 ? GZ_BROADCAST_ACCEPTED : GZ_BROADCAST_REFUSED, r == 1 ? 0 : LAST_CLASS);
 }
 
 static void exec(void *ctx, const gz_action_t *a)
@@ -476,7 +493,7 @@ static void exec(void *ctx, const gz_action_t *a)
             const gz_record_t *r = &a->u.save.records[i];
             if (JUSED + r->bytes.len > sizeof JPOOL || NJ == sizeof J / sizeof J[0]) abort();
             memcpy(JPOOL + JUSED, r->bytes.data, r->bytes.len);
-            J[NJ].type = r->type; J[NJ].off = JUSED; J[NJ].len = r->bytes.len;
+            J[NJ].type = r->type; J[NJ].off = JUSED; J[NJ].len = r->bytes.len; J[NJ].batch = a->u.save.batch;
             JUSED += r->bytes.len;
             NJ++;
             mix(&r->type, 4);
@@ -581,6 +598,7 @@ static void deliver_results(void)
         if (RES[i].outcome == GZ_BROADCAST_REFUSED) {
             ev.u.chain.reason.data = (const uint8_t *)"min relay fee not met";
             ev.u.chain.reason.len = 21;
+            ev.u.chain.refusal = RES[i].cls;
         }
         gz_action_list_reset(&L);
         CHECK(gz_xe_handle(&X, &ev, &L) == GZ_OK);
@@ -740,7 +758,7 @@ static void run_until_end(unsigned limit)
 /* ---- the sweep port ------------------------------------------------------ */
 
 typedef struct {
-    uint32_t tip, locktime;
+    uint32_t tip, locktime, rate;
     size_t n;
     gz_xe_sweep_in_t in[GZ_XE_MAX_SWEEP_IN];
 } call_t;
@@ -751,13 +769,16 @@ static size_t NCALL;
  * missing; 7 the first two swapped; 8 the last input's witness empty; 9
  * version 1; 10 a scriptSig on input 0; 11 no witness at all; 12 the last
  * input's txid altered; 13 every CSV sequence one short; 14 every non-CSV
- * sequence with bit 31 clear (a relative lock of one block). */
+ * sequence with bit 31 clear (a relative lock of one block). Version and
+ * non-CSV sequence: SWEEP_V 3 with 0xfffffffd (6.8), or 2 with 0xfffffffe. */
 static int MODE;
+static uint32_t WALLET_RATE;                  /* what the port's fee_rate answers; 0 none */
+static uint32_t port_rate(void *ctx) { (void)ctx; return WALLET_RATE; }
 
 static void le32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24); }
 
 static int fake_sweep(void *ctx, const uint8_t scope[32], const gz_xe_sweep_in_t *in, size_t n, uint32_t locktime,
-                      uint8_t *tx, size_t cap, size_t *tx_len)
+                      uint32_t rate, uint8_t *tx, size_t cap, size_t *tx_len)
 {
     gz_xe_sweep_in_t ins[GZ_XE_MAX_SWEEP_IN + 1];
     size_t at = 0, ni = n;
@@ -766,6 +787,7 @@ static int fake_sweep(void *ctx, const uint8_t scope[32], const gz_xe_sweep_in_t
     if (memcmp(scope, SCOPE, 32) != 0 || n == 0 || n > GZ_XE_MAX_SWEEP_IN || NCALL >= 256) return 0;
     CALLS[NCALL].tip = TIP;
     CALLS[NCALL].locktime = locktime;
+    CALLS[NCALL].rate = rate;
     CALLS[NCALL].n = n;
     memcpy(CALLS[NCALL].in, in, n * sizeof *in);
     NCALL++;
@@ -777,11 +799,11 @@ static int fake_sweep(void *ctx, const uint8_t scope[32], const gz_xe_sweep_in_t
     if (MODE == 5) { memset(&ins[ni], 0, sizeof ins[ni]); ins[ni].outpoint = FUND; ni++; }
     if (MODE == 6 && ni > 1) ni--;
     if (MODE == 7 && ni > 1) { gz_xe_sweep_in_t t = ins[0]; ins[0] = ins[1]; ins[1] = t; }
-    le32(tx + at, MODE == 9 ? 1 : 2); at += 4;
+    le32(tx + at, MODE == 9 ? 1 : SWEEP_V); at += 4;
     if (MODE != 11) { tx[at++] = 0; tx[at++] = 1; }
     tx[at++] = (uint8_t)ni;
     for (size_t i = 0; i < ni; i++) {
-        uint32_t seq = ins[i].csv ? (MODE == 13 ? ins[i].csv - 1 : ins[i].csv) : (MODE == 4 ? 0xffffffffu : MODE == 14 ? 0x00000001u : 0xfffffffeu);
+        uint32_t seq = ins[i].csv ? (MODE == 13 ? ins[i].csv - 1 : ins[i].csv) : (MODE == 4 ? 0xffffffffu : MODE == 14 ? 0x00000001u : SWEEP_V == 3 ? 0xfffffffdu : 0xfffffffeu);
         op36(&ins[i].outpoint, tx + at); at += 36;
         if (MODE == 10 && i == 0) { tx[at++] = 1; tx[at++] = 0x51; }
         else tx[at++] = 0;
@@ -799,6 +821,13 @@ static int fake_sweep(void *ctx, const uint8_t scope[32], const gz_xe_sweep_in_t
         }
     le32(tx + at, MODE == 3 ? locktime + 1 : locktime); at += 4;
     *tx_len = at;
+    {
+        static uint8_t bare[1u << 16];
+        size_t bl;
+        int w;
+        if (N_SWEEP_TXID < 256 && gz_xe_strip_witness(tx, at, bare, sizeof bare, &bl, &w))
+            gz_tx_txid(bare, bl, SWEEP_TXID[N_SWEEP_TXID++]);
+    }
     return 1;
 }
 
@@ -811,7 +840,8 @@ static void reset_chain(void)
     HASHSEQ = 1;
     FORCED = 0;
     FLOOR = 0;
-    REJECT_V2 = 0;
+    REJECT_SWEEPS = 0;
+    REJECT_CLASS = GZ_REFUSAL_OTHER;
     HOLD_ON = 0;
     N_FAIL_OP = 0;
     N_FAIL_TX = 0;
@@ -822,10 +852,10 @@ static void reset_chain(void)
 
 static void reset_engine(void)
 {
-    gz_xe_port_t port = { fake_sweep, NULL };
+    gz_xe_port_t port = { fake_sweep, port_rate, NULL };
     NJ = 0; JUSED = 0; NPEND = 0; NBC = 0; NLOG = 0; NW = 0; NCALL = 0; NRES = 0; NPKG = 0; NPLAIN = 0;
     DIGEST = 14695981039346656037ull;
-    DROP_BCAST = 0; MODE = 0; VERIFY_OK = 1;
+    DROP_BCAST = 0; MODE = 0; VERIFY_OK = 1; WALLET_RATE = 0; SWEEP_V = 3; N_SWEEP_TXID = 0;
     CHECK(gz_xe_init(&X, SCOPE, &port) == GZ_OK);
     CHECK(gz_runner_init(&RUN, RSLOTS, sizeof RSLOTS / sizeof RSLOTS[0], RBYTES, sizeof RBYTES, ++INC, exec, NULL) == GZ_OK);
     gz_action_list_init(&L, LSLOTS, sizeof LSLOTS / sizeof LSLOTS[0], LBYTES, sizeof LBYTES);
@@ -835,7 +865,7 @@ static void begin(uint8_t why)
 {
     int refused = -1;
     gz_action_list_reset(&L);
-    CHECK(gz_xe_begin(&X, &PLAN, why, &L, &refused) == GZ_OK);
+    CHECK(gz_xe_begin(&X, &PLAN, why, PLAN.host ? RATE : 0, &L, &refused) == GZ_OK);
     CHECK(refused == 0);
     submit();
     deliver_results();
@@ -849,7 +879,7 @@ static void begin(uint8_t why)
 static uint8_t FIRST_TXID[32];
 static void restart(gz_action_kind_t first[2])
 {
-    gz_xe_port_t port = { fake_sweep, NULL };
+    gz_xe_port_t port = { fake_sweep, port_rate, NULL };
     int more = 1;
     DROP_BCAST = 0;
     NW = 0;
@@ -858,7 +888,7 @@ static void restart(gz_action_kind_t first[2])
     CHECK(gz_runner_init(&RUN, RSLOTS, sizeof RSLOTS / sizeof RSLOTS[0], RBYTES, sizeof RBYTES, ++INC, exec, NULL) == GZ_OK);
     for (size_t i = 0; i < NJ; i++) {
         gz_record_t r;
-        gz_batch_id_t at = { INC - 1, i + 1 };
+        gz_batch_id_t at = J[i].batch;                 /* the batch it was saved in */
         r.type = J[i].type;
         r.bytes.data = JPOOL + J[i].off;
         r.bytes.len = J[i].len;
@@ -1000,7 +1030,7 @@ static void host_plan(uint32_t n, const uint8_t *owed)
     gz_xe_tree_in_t in;
     build(n);
     in = tin();
-    CHECK(gz_xe_plan_host(&in, owed, &PLAN) == GZ_XE_PLAN_OK);
+    CHECK(gz_xe_plan_host(&in, owed ? owed : NO_OWED, &PLAN) == GZ_XE_PLAN_OK);
     reset_chain();
     reset_engine();
     tip_events();
@@ -1047,7 +1077,7 @@ static void test_plans(void)
     memcpy(own, HOSTK, 33);
     CHECK(gz_xe_plan_member(&in, 0, own, &PLAN) == GZ_XE_PLAN_NOT_OURS);     /* the host's key */
     CHECK(gz_xe_plan_member(NULL, 0, own, &PLAN) == GZ_XE_PLAN_ARGUMENT);
-    CHECK(gz_xe_plan_host(&in, NULL, &PLAN) == GZ_XE_PLAN_OK);
+    CHECK(gz_xe_plan_host(&in, NO_OWED, &PLAN) == GZ_XE_PLAN_OK);
     CHECK(PLAN.host && PLAN.n_steps == 1 && PLAN.n_nodes == TREE.n_nodes);
 
     /* The verifier: required, and asked about every step (M7). */
@@ -1056,7 +1086,9 @@ static void test_plans(void)
     CHECK(gz_xe_plan_member(&in, 1, own, &PLAN) == GZ_XE_PLAN_OK && VERIFY_CALLS == PLAN.n_steps);
     VERIFY_OK = 0;
     CHECK(gz_xe_plan_member(&in, 1, own, &PLAN) == GZ_XE_PLAN_BAD_SIGNATURE);
-    CHECK(gz_xe_plan_host(&in, NULL, &PLAN) == GZ_XE_PLAN_BAD_SIGNATURE);
+    memset(&PLAN, 0x5a, sizeof PLAN);
+    CHECK(gz_xe_plan_host(&in, NO_OWED, &PLAN) == GZ_XE_PLAN_BAD_SIGNATURE);
+    CHECK(PLAN.n_nodes == 0 && PLAN.host == 0 && PLAN.profile == 0);       /* no partial plan claims INTERIM */
     VERIFY_OK = 1;
     in.verify = NULL;
     CHECK(gz_xe_plan_member(&in, 1, own, &PLAN) == GZ_XE_PLAN_ARGUMENT);
@@ -1087,7 +1119,9 @@ static void test_plans(void)
         memcpy(&TREE, &SAVED, sizeof TREE);
         TREE.node[0].tx[0] = 2;                                /* the root, for the host */
         gz_tx_txid(TREE.node[0].tx, TREE.node[0].tx_len, TREE.node[0].txid);
-        CHECK(gz_xe_plan_host(&in, NULL, &PLAN) == GZ_XE_PLAN_BAD_TREE);
+        memset(&PLAN, 0x5a, sizeof PLAN);
+        CHECK(gz_xe_plan_host(&in, NO_OWED, &PLAN) == GZ_XE_PLAN_BAD_TREE);
+        CHECK(PLAN.n_nodes == 0 && PLAN.host == 0 && PLAN.profile == 0);
     }
     memcpy(&TREE, &SAVED, sizeof TREE);
     CHECK(gz_xe_plan_member(&in, 1, own, &PLAN) == GZ_XE_PLAN_OK);
@@ -1096,17 +1130,17 @@ static void test_plans(void)
     reset_chain();
     reset_engine();
     gz_action_list_reset(&L);
-    CHECK(gz_xe_begin(&X, &PLAN, GZ_XE_WHY_USER, &L, &refused) == GZ_OK && refused == GZ_XE_REFUSED_NO_TIP && L.count == 0);
+    CHECK(gz_xe_begin(&X, &PLAN, GZ_XE_WHY_USER, 0, &L, &refused) == GZ_OK && refused == GZ_XE_REFUSED_NO_TIP && L.count == 0);
     tip_events();
     gz_action_list_reset(&L);
-    CHECK(gz_xe_begin(&X, NULL, GZ_XE_WHY_USER, &L, &refused) == GZ_OK && refused == GZ_XE_REFUSED_NO_PLAN && L.count == 0);
+    CHECK(gz_xe_begin(&X, NULL, GZ_XE_WHY_USER, 0, &L, &refused) == GZ_OK && refused == GZ_XE_REFUSED_NO_PLAN && L.count == 0);
     memcpy(PLAN.scope, OTHER_SCOPE, 32);
     gz_action_list_reset(&L);
-    CHECK(gz_xe_begin(&X, &PLAN, GZ_XE_WHY_USER, &L, &refused) == GZ_OK && refused == GZ_XE_REFUSED_SCOPE && L.count == 0);
+    CHECK(gz_xe_begin(&X, &PLAN, GZ_XE_WHY_USER, 0, &L, &refused) == GZ_OK && refused == GZ_XE_REFUSED_SCOPE && L.count == 0);
     memcpy(PLAN.scope, SCOPE, 32);
     begin(GZ_XE_WHY_USER);
     gz_action_list_reset(&L);
-    CHECK(gz_xe_begin(&X, &PLAN, GZ_XE_WHY_USER, &L, &refused) == GZ_OK && refused == GZ_XE_REFUSED_STARTED && L.count == 0);
+    CHECK(gz_xe_begin(&X, &PLAN, GZ_XE_WHY_USER, 0, &L, &refused) == GZ_OK && refused == GZ_XE_REFUSED_STARTED && L.count == 0);
     gz_action_list_reset(&L);
     CHECK(gz_xe_set_plan(&X, &PLAN, &L, &refused) == GZ_OK && refused == GZ_XE_REFUSED_STARTED && L.count == 0);
 
@@ -1118,7 +1152,7 @@ static void test_plans(void)
         uint8_t owed[GZ_TREE_MAX_MEMBERS / 8];
         memset(owed, 0, sizeof owed);
         owed[0] = 2;                                           /* member 1 owed */
-        CHECK(gz_xe_plan_host(&hin, NULL, &FIRST) == GZ_XE_PLAN_OK);
+        CHECK(gz_xe_plan_host(&hin, NO_OWED, &FIRST) == GZ_XE_PLAN_OK);
         CHECK(gz_xe_plan_host(&hin, owed, &PLAN) == GZ_XE_PLAN_OK);
         reset_chain();
         reset_engine();
@@ -1130,11 +1164,13 @@ static void test_plans(void)
         CHECK(gz_xe_set_plan(&X, &PLAN, &L, &refused) == GZ_OK && refused == 0);   /* the owed list changed */
         submit();
         CHECK(journal_count(GZ_XE_REC_PLAN) == 2 && journal_count(GZ_XE_REC_STARTED) == 0);
-        CHECK(NW == 0 && NBC == 0);                                                 /* not started: nothing */
+        /* Not started: nothing sent, and the planned engine's one watch, on
+         * the funding outpoint (6.8, "The automatic start"). */
+        CHECK(n_watches() == 1 && watch_find(0, &FUND) != NULL && NBC == 0 && NPKG == 0);
         restart(first);                                                             /* both plans load */
-        CHECK(n_watches() == 0);
+        CHECK(n_watches() == 1 && watch_find(0, &FUND) != NULL && !X.started);
         gz_action_list_reset(&L);
-        CHECK(gz_xe_begin(&X, NULL, GZ_XE_WHY_HOST_RECOVER, &L, &refused) == GZ_OK && refused == 0);
+        CHECK(gz_xe_begin(&X, NULL, GZ_XE_WHY_HOST_RECOVER, RATE, &L, &refused) == GZ_OK && refused == 0);
         submit();
         settle();
         CHECK(journal_count(GZ_XE_REC_PLAN) == 2 && journal_count(GZ_XE_REC_STARTED) == 1);
@@ -1145,7 +1181,7 @@ static void test_plans(void)
         /* A plan after the start is a corrupt journal; so is a host plan
          * without its owed list (M3). */
         {
-            gz_xe_port_t port = { fake_sweep, NULL };
+            gz_xe_port_t port = { fake_sweep, port_rate, NULL };
             gz_record_t r;
             gz_batch_id_t at = { 1, 1 };
             size_t plan_at = 0;
@@ -1157,16 +1193,34 @@ static void test_plans(void)
             }
             r.type = GZ_XE_REC_PLAN; r.bytes.data = JPOOL + J[plan_at].off; r.bytes.len = J[plan_at].len;
             CHECK(gz_xe_load(&X, &r, at) == GZ_ERR_CORRUPT);
-            CHECK(gz_xe_init(&X, SCOPE, &port) == GZ_OK);
-            r.bytes.len = J[plan_at].len - 34;                    /* field 16 (32 bytes) cut off */
-            CHECK(gz_xe_load(&X, &r, at) == GZ_ERR_CORRUPT);
+            /* Field 16 (the owed list), 18 (the profile) or 20 (the channel
+             * heights) left out of a host plan: corrupt; the record whole: fine. */
+            {
+                static const uint64_t drop[] = { 16, 18, 20, 99 };
+                static uint8_t cut[GZ_XE_MAX_STEP_BYTES];
+                for (size_t d = 0; d < 4; d++) {
+                    size_t at2 = 0, n2 = 0;
+                    gz_bytes_t src = { JPOOL + J[plan_at].off, J[plan_at].len };
+                    while (at2 < src.len) {
+                        uint64_t type, len;
+                        size_t k1 = gz_bigsize_get(src.data + at2, src.len - at2, &type), k2;
+                        k2 = gz_bigsize_get(src.data + at2 + k1, src.len - at2 - k1, &len);
+                        if (type != drop[d]) { memcpy(cut + n2, src.data + at2, k1 + k2 + (size_t)len); n2 += k1 + k2 + (size_t)len; }
+                        at2 += k1 + k2 + (size_t)len;
+                    }
+                    CHECK(gz_xe_init(&X, SCOPE, &port) == GZ_OK);
+                    r.bytes.data = cut;
+                    r.bytes.len = n2;
+                    CHECK(gz_xe_load(&X, &r, at) == (d < 3 ? GZ_ERR_CORRUPT : GZ_OK));
+                }
+            }
         }
     }
 
     /* Records that are not ones: a corrupt journal; a spend_seen the plan
      * does not name: ignored (L3). */
     {
-        gz_xe_port_t port = { fake_sweep, NULL };
+        gz_xe_port_t port = { fake_sweep, port_rate, NULL };
         static const uint8_t junk[] = { 0x00, 0x20, 0x01 };
         gz_record_t r = { GZ_XE_REC_PLAN, { junk, sizeof junk } };
         gz_batch_id_t at = { 1, 1 };
@@ -1634,7 +1688,7 @@ static void test_unsynced(void)
     reset_engine();
     chain_ev(GZ_CHAIN_NEW_TIP, TIP, NULL, NULL, 0);                 /* no TIP_SYNCED yet */
     gz_action_list_reset(&L);
-    CHECK(gz_xe_begin(&X, &PLAN, GZ_XE_WHY_USER, &L, &refused) == GZ_OK && refused == 0);
+    CHECK(gz_xe_begin(&X, &PLAN, GZ_XE_WHY_USER, 0, &L, &refused) == GZ_OK && refused == 0);
     submit();
     CHECK(NBC == 0);
     settle();                                                       /* every watch synced */
@@ -1673,7 +1727,7 @@ static void test_unsynced(void)
     reset_engine();
     chain_ev(GZ_CHAIN_NEW_TIP, TIP, NULL, NULL, 0);
     gz_action_list_reset(&L);
-    CHECK(gz_xe_begin(&X, &PLAN, GZ_XE_WHY_HOST_RECOVER, &L, &refused) == GZ_OK && refused == 0);
+    CHECK(gz_xe_begin(&X, &PLAN, GZ_XE_WHY_HOST_RECOVER, RATE, &L, &refused) == GZ_OK && refused == 0);
     submit();
     settle();
     CHECK(NBC == 0);
@@ -1821,9 +1875,11 @@ static void test_failed(void)
 static void test_port(void)
 {
     uint8_t how = 0;
+    for (int vi = 0; vi < 2; vi++)                                  /* each fault in both recognised shapes */
     for (int mode = 1; mode <= 14; mode++) {
         if (mode == 13) continue;                                   /* a spare's delay: below */
         host_plan(4, NULL);
+        SWEEP_V = vi == 0 ? 3u : 2u;
         begin(GZ_XE_WHY_HOST_RECOVER);
         MODE = mode;
         while (TIP < END - 5) block();
@@ -1874,7 +1930,7 @@ static void test_port(void)
      * inputs offered again (M2, item 3). */
     host_plan(4, NULL);
     begin(GZ_XE_WHY_HOST_RECOVER);
-    REJECT_V2 = 1;
+    REJECT_SWEEPS = 1;
     while (TIP < END - 5) block();
     CHECK(NCALL == 1 && journal_count(GZ_XE_REC_SWEEP) == 1);
     while (TIP < END - 5 + GZ_XE_SWEEP_LIFE - 1) block();
@@ -1883,7 +1939,7 @@ static void test_port(void)
     CHECK(journal_done(GZ_XE_SWEEP_RETIRED) == 1 && has_log("host_sweep_retired"));
     CHECK(has_log("host_sweep_refused"));
     CHECK(NCALL == 2);                                              /* offered again at once */
-    REJECT_V2 = 0;
+    REJECT_SWEEPS = 0;
     run_until_end(20);
     CHECK(ended(&how) && how == GZ_XE_END_HOST_RECOVERED);
 }
@@ -2018,13 +2074,13 @@ static void test_sweep_evicted(void)
     block();                                                        /* seen in the mempool at E - 4 */
     block();
     chain_vanish(sw);                                               /* evicted, unreported */
-    REJECT_V2 = 1;
+    REJECT_SWEEPS = 1;
     while (TIP < END + 1) block();
     CHECK(journal_done(GZ_XE_SWEEP_RETIRED) == 0 && NCALL == 1);    /* not before E - 4 + 6 */
     block();                                                        /* E + 2 */
     CHECK(journal_done(GZ_XE_SWEEP_RETIRED) == 1);
     CHECK(NCALL == 2);                                              /* its inputs offered again */
-    REJECT_V2 = 0;
+    REJECT_SWEEPS = 0;
     HOLD_ON = 0;
     run_until_end(30);
     CHECK(ended(&how) && how == GZ_XE_END_HOST_RECOVERED);
@@ -2061,6 +2117,78 @@ static void test_old_sweep(void)
     CHECK(ended(&how) && how == GZ_XE_END_HOST_RECOVERED);
     CHECK(journal_class(&CALLS[0].in[0].outpoint, GZ_XE_S2));
     CHECK(!journal_class(&CALLS[0].in[0].outpoint, GZ_XE_S8));
+}
+
+/* Owner row 105: the engine recognises its own version-3 sweep (6.8: version
+ * 3, 0xfffffffd on every CLTV-leaf input), and a version-2 one with
+ * 0xfffffffe still. The sweep as broadcast, its settlement, its spends
+ * classed as the host's own across a restart at one confirmation, and the
+ * old-sweep ring across a restart. The faults (lock time, 0xffffffff, bit 31
+ * clear, a missing witness, an extra or a missing input) are test_port's,
+ * run in both shapes. */
+static void test_sweep_version(uint32_t v)
+{
+    uint8_t how = 0, old[GZ_XE_MAX_SWEEP], oid[32], sw[32], b[36];
+    size_t olen;
+    uint64_t fee, vs;
+    gz_action_kind_t first[2];
+    int i;
+    host_plan(4, NULL);
+    SWEEP_V = v;
+    begin(GZ_XE_WHY_HOST_RECOVER);
+    while (TIP < END - 5) block();                                  /* the sweep, at E - 5 */
+    CHECK(NCALL == 1 && N_SWEEP_TXID == 1);
+    if (NCALL != 1 || N_SWEEP_TXID != 1) return;
+    memcpy(sw, SWEEP_TXID[0], 32);
+    i = tx_find(sw);
+    CHECK(i >= 0 && T[i].height == 0);                              /* broadcast, in the mempool */
+    if (i < 0) return;
+    CHECK(T[i].version == v && T[i].locktime == END - 5 && T[i].n_in == CALLS[0].n);
+    for (size_t k = 0; k < T[i].n_in; k++) {
+        CHECK(CALLS[0].in[k].csv == 0);
+        CHECK(T[i].seq[k] == (v == 3 ? 0xfffffffdu : 0xfffffffeu));
+    }
+    block();                                                        /* mined: one confirmation */
+    CHECK(T[i].height == TIP);
+    restart(first);                                                 /* recognised from the journal */
+    run_until_end(20);
+    CHECK(ended(&how) && how == GZ_XE_END_HOST_RECOVERED);
+    CHECK(NCALL == 1 && journal_done(GZ_XE_SWEEP_SETTLED) == 1 && journal_done(GZ_XE_SWEEP_RETIRED) == 0);
+    for (size_t k = 0; k < CALLS[0].n; k++) {
+        const gz_outpoint_t *o = &CALLS[0].in[k].outpoint;
+        op36(o, b);
+        CHECK(spender(b) == i && T[i].height != 0);                 /* spent by that sweep, buried */
+        CHECK(journal_class(o, GZ_XE_S2) && !journal_class(o, GZ_XE_S8));
+    }
+
+    /* The old-sweep ring: a retired sweep of this shape turns up after a
+     * restart and is still the host's own. */
+    host_plan(4, NULL);
+    SWEEP_V = v;
+    begin(GZ_XE_WHY_HOST_RECOVER);
+    while (TIP < END - 6) block();
+    DROP_BCAST = 1;
+    block();
+    CHECK(NCALL == 1);
+    while (TIP < END + 1) block();
+    CHECK(journal_done(GZ_XE_SWEEP_RETIRED) == 1 && NCALL == 2);
+    olen = journal_sweep(0, old, sizeof old);
+    CHECK(olen > 0);
+    if (!olen) return;
+    CHECK(old[0] == v && old[1] == 0 && old[2] == 0 && old[3] == 0);   /* the journal keeps the shape */
+    CHECK(chain_try(old, olen, 1, &fee, &vs) == 1);                 /* the retired one turns up after all */
+    txid_of(old, olen, oid);
+    memcpy(HOLD, oid, 32);
+    HOLD_ON = 1;
+    restart(first);                                                 /* and the ring comes back from the journal */
+    while (TIP < END + 12) block();
+    CHECK(journal_done(GZ_XE_SWEEP_RETIRED) == 2 && NCALL == 2);
+    HOLD_ON = 0;
+    run_until_end(20);
+    CHECK(ended(&how) && how == GZ_XE_END_HOST_RECOVERED);
+    op36(&CALLS[0].in[0].outpoint, b);
+    CHECK(spender(b) >= 0 && memcmp(T[spender(b)].txid, oid, 32) == 0 && T[spender(b)].height != 0);
+    CHECK(journal_class(&CALLS[0].in[0].outpoint, GZ_XE_S2) && !journal_class(&CALLS[0].in[0].outpoint, GZ_XE_S8));
 }
 
 /* L-2: an anchor's watch told pending does not hold the path. */
@@ -2111,12 +2239,12 @@ static void test_host_restart(void)
     /* More than 16 sweeps over a life, every one retired but the last. */
     host_plan(4, NULL);
     begin(GZ_XE_WHY_HOST_RECOVER);
-    REJECT_V2 = 1;
+    REJECT_SWEEPS = 1;
     while (NCALL < 18 && TIP < END + 200) block();
     CHECK(NCALL >= 18 && journal_count(GZ_XE_REC_SWEEP) >= 17);
     restart(first);                                                 /* loads, no slot short */
     CHECK(first[0] == GZ_ACTION_BROADCAST);
-    REJECT_V2 = 0;
+    REJECT_SWEEPS = 0;
     run_until_end(30);
     CHECK(ended(&how) && how == GZ_XE_END_HOST_RECOVERED);
 }
@@ -2194,7 +2322,7 @@ static void test_256(void)
     gz_action_kind_t first[2];
     build(256);
     in = tin();
-    CHECK(gz_xe_plan_host(&in, NULL, &PLAN) == GZ_XE_PLAN_OK);
+    CHECK(gz_xe_plan_host(&in, NO_OWED, &PLAN) == GZ_XE_PLAN_OK);
     CHECK(PLAN.n_nodes == TREE.n_nodes);
     reset_chain();
     reset_engine();
@@ -2211,6 +2339,992 @@ static void test_256(void)
     begin(GZ_XE_WHY_USER);
     run_until_end(4u * PLAN.n_steps + 10u);
     CHECK(ended(&how) && how == GZ_XE_END_TREE_PATH_DONE);
+}
+
+/* ---- 19. P5: helpers ---------------------------------------------------------- */
+
+/* Hold the plan without starting (the batch that makes the factory live). */
+static void set_plan_only(void)
+{
+    int refused = -1;
+    gz_action_list_reset(&L);
+    CHECK(gz_xe_set_plan(&X, &PLAN, &L, &refused) == GZ_OK && refused == 0);
+    submit();
+    deliver_results();
+    settle();
+}
+
+static void planned_host(uint32_t n, const uint8_t *owed)
+{
+    host_plan(n, owed);
+    set_plan_only();
+}
+
+/* The first journal record of `type` from `from` on, or -1. */
+static int rec_at(uint32_t type, size_t from)
+{
+    for (size_t k = from; k < NJ; k++)
+        if (J[k].type == type) return (int)k;
+    return -1;
+}
+
+static int rec_u(size_t k, uint64_t field, uint32_t *v)
+{
+    gz_bytes_t s = { JPOOL + J[k].off, J[k].len }, f;
+    if (gz_rec_find(s, field, &f) != 1) return 0;
+    if (f.len == 1) *v = f.data[0];
+    else if (f.len == 4) *v = gz_get_u32(f.data);
+    else return 0;
+    return 1;
+}
+
+static int same_batch(size_t a, size_t b)
+{
+    return J[a].batch.incarnation == J[b].batch.incarnation && J[a].batch.sequence == J[b].batch.sequence;
+}
+
+/* Load records into a fresh engine, as a start does: the first failure. */
+typedef struct { uint32_t type; const uint8_t *data; size_t len; gz_batch_id_t at; } lrec_t;
+static gz_status_t load_recs(const lrec_t *r, size_t n)
+{
+    gz_xe_port_t port = { fake_sweep, port_rate, NULL };
+    CHECK(gz_xe_init(&X, SCOPE, &port) == GZ_OK);
+    for (size_t i = 0; i < n; i++) {
+        gz_record_t rec;
+        gz_status_t st;
+        rec.type = r[i].type;
+        rec.bytes.data = r[i].data;
+        rec.bytes.len = r[i].len;
+        if ((st = gz_xe_load(&X, &rec, r[i].at)) != GZ_OK) return st;
+    }
+    return GZ_OK;
+}
+
+static lrec_t jrec(size_t k)
+{
+    lrec_t r;
+    r.type = J[k].type; r.data = JPOOL + J[k].off; r.len = J[k].len; r.at = J[k].batch;
+    return r;
+}
+
+static size_t count_offered(const gz_outpoint_t *o)
+{
+    size_t n = 0;
+    for (size_t c = 0; c < NCALL; c++)
+        for (size_t i = 0; i < CALLS[c].n; i++) n += same_op(&CALLS[c].in[i].outpoint, o);
+    return n;
+}
+
+static int call_has(size_t c, const gz_outpoint_t *o)
+{
+    for (size_t i = 0; i < CALLS[c].n; i++)
+        if (same_op(&CALLS[c].in[i].outpoint, o)) return 1;
+    return 0;
+}
+
+static void leaf_out(uint16_t leaf, uint32_t vout, gz_outpoint_t *o)
+{
+    memcpy(o->txid, PLAN.node[leaf].txid, 32);
+    o->vout = vout;
+}
+
+/* ---- 20. P5: the host's profile check (D32) and the channel leaf (D35) -------- */
+
+static gz_tree_t TREE2;
+
+static void test_profile(void)
+{
+    gz_xe_tree_in_t in;
+    uint8_t other[33], leaf_hash[32];
+    build(4);
+    in = tin();
+    CHECK(gz_xe_profile_host(&TREE, HOSTK) == GZ_XE_PROFILE_INTERIM);
+    CHECK(gz_xe_profile_host(NULL, HOSTK) == 0 && gz_xe_profile_host(&TREE, NULL) == 0);
+    CHECK(gz_xe_plan_host(&in, NO_OWED, &PLAN) == GZ_XE_PLAN_OK && PLAN.profile == GZ_XE_PROFILE_INTERIM);
+    /* The pseudo-Spilman leaf's channel output copies the leaf's script: its
+     * own host leaf is the leaf's height (D35); nothing else has one. */
+    for (uint16_t n = 0; n < PLAN.n_nodes; n++) {
+        if (PLAN.node[n].kind == GZ_NODE_LEAF_STATE)
+            CHECK(PLAN.node[n].chan_cltv != 0 && PLAN.node[n].chan_cltv == PLAN.node[n].cltv);
+        else
+            CHECK(PLAN.node[n].chan_cltv == 0);
+        if (n > 0) {                                                    /* the leaf rebuilt from the height */
+            gz_tree_timeout_leaf(TREE.node[n].cltv, HOSTK, leaf_hash);
+            CHECK(memcmp(leaf_hash, TREE.node[n].merkle, 32) == 0);
+        }
+    }
+    /* The owed snapshot is required: NULL is never "nobody owed" (D2). */
+    CHECK(gz_xe_plan_host(&in, NULL, &PLAN) == GZ_XE_PLAN_ARGUMENT);
+    in.host_key = NULL;
+    CHECK(gz_xe_plan_host(&in, NO_OWED, &PLAN) == GZ_XE_PLAN_ARGUMENT);
+    /* Another key's leaf is not the host's. */
+    test_pub("not the host", other);
+    in.host_key = other;
+    memset(&PLAN, 0x5a, sizeof PLAN);
+    CHECK(gz_xe_plan_host(&in, NO_OWED, &PLAN) == GZ_XE_PLAN_PAYOUT_TREE && PLAN.n_nodes == 0 && PLAN.profile == 0);
+    in.host_key = HOSTK;
+    /* Trees that are not INTERIM: refused, and no plan is made. */
+    for (int c = 0; c < 11; c++) {
+        uint16_t leaf = TREE.leaf_state[0], last = (uint16_t)(TREE.n_nodes - 1u);
+        uint8_t pv = TREE.node[1].parent_vout;
+        memcpy(&TREE2, &TREE, sizeof TREE);
+        switch (c) {
+        case 0: TREE2.node[1].cltv = 0; TREE2.node[1].has_merkle = 0; break;      /* an input without the host leaf */
+        case 1: TREE2.node[1].merkle[0] ^= 1; break;                              /* its Merkle root is another leaf's */
+        case 2: TREE2.node[1].cltv += 1; break;                                   /* a height the leaf does not carry */
+        case 3: TREE2.node[leaf].out_kind[1] = 9; break;                          /* an output an INTERIM tree has not */
+        case 4:                                                                   /* the root spending with a host leaf */
+            TREE2.node[0].cltv = END;
+            TREE2.node[0].has_merkle = 1;
+            gz_tree_timeout_leaf(END, HOSTK, TREE2.node[0].merkle);
+            break;
+        case 5: TREE2.node[last].has_merkle = 0; break;                           /* the leaf's input, height kept */
+        case 6: TREE2.node[last].cltv = 0; break;                                 /* the leaf's input, no height */
+        case 7: TREE2.node[1].spent_script[5] ^= 1; break;                        /* not the script its parent pays */
+        case 8:                                                                   /* both fields moved, the bytes not */
+            TREE2.node[0].out_script[pv][5] ^= 1;
+            TREE2.node[1].spent_script[5] ^= 1;
+            break;
+        case 9: TREE2.node[1].parent = (int16_t)TREE.n_nodes; break;              /* no such parent */
+        default: TREE2.node[leaf].n_out--; break;                                 /* an output count the bytes have not */
+        }
+        in.tree = &TREE2;
+        CHECK(gz_xe_profile_host(&TREE2, HOSTK) == 0);
+        memset(&PLAN, 0x5a, sizeof PLAN);
+        CHECK(gz_xe_plan_host(&in, NO_OWED, &PLAN) == GZ_XE_PLAN_PAYOUT_TREE);
+        CHECK(PLAN.n_nodes == 0 && PLAN.n_steps == 0 && PLAN.profile == 0 && PLAN.host == 0);
+    }
+}
+
+/* The owed snapshot fails closed (D2): no hook, or any answer but NO, owes. */
+static int owed_hook(void *ctx, uint32_t m)
+{
+    (void)ctx;
+    return m == 2 ? GZ_XE_OWED_UNKNOWN : m == 3 ? GZ_XE_OWED_YES : m == 5 ? 77 : GZ_XE_OWED_NO;
+}
+
+static void test_owed_snapshot(void)
+{
+    uint8_t o[GZ_TREE_MAX_MEMBERS / 8];
+    memset(o, 0xff, sizeof o);
+    gz_xe_owed_snapshot(owed_hook, NULL, 8, o);
+    CHECK(o[0] == ((1u << 2) | (1u << 3) | (1u << 5)));
+    for (size_t i = 1; i < sizeof o; i++) CHECK(o[i] == 0);                     /* members past n clear */
+    gz_xe_owed_snapshot(NULL, NULL, 10, o);                                     /* no hook: everyone owed */
+    CHECK(o[0] == 0xff && o[1] == 0x03 && o[2] == 0);
+    gz_xe_owed_snapshot(gz_xe_owed_no_channels, NULL, 256, o);                  /* Slice 1.5: nobody */
+    for (size_t i = 0; i < sizeof o; i++) CHECK(o[i] == 0);
+    /* Outcome: a snapshot with member 0 unknown holds its root output for good. */
+    {
+        uint8_t ow[GZ_TREE_MAX_MEMBERS / 8];
+        gz_outpoint_t held;
+        build(4);
+        gz_xe_owed_snapshot(owed_hook, NULL, 4, ow);                            /* members 2 and 3 */
+        host_plan(4, ow);
+        begin(GZ_XE_WHY_HOST_RECOVER);
+        while (TIP < END + 30) block();
+        for (uint16_t c = 1; c < PLAN.n_nodes; c++) {
+            if (!is_child_of(c, 0)) continue;
+            input_op(&PLAN, c, &held);
+            if (PLAN.node[c].first + PLAN.node[c].count > 2) CHECK(!offered(&held));
+            else CHECK(offered(&held));
+        }
+        CHECK(!ended(NULL));                                                    /* the owed output stays */
+    }
+}
+
+/* D35: a leaf whose channel output carries a caller's script has no host
+ * leaf; the engine never offers it, and still sweeps the spare. */
+static void test_chan_leaf(void)
+{
+    static gz_xe_plan_t MPLAN;
+    gz_xe_tree_in_t in;
+    uint8_t own[33];
+    gz_outpoint_t chan, spare;
+    int m;
+    build(4);
+    m = member_at(2);
+    CHECK(m >= 0);
+    if (m < 0) return;
+    in = tin();
+    memcpy(own, MEM[m], 33);
+    CHECK(gz_xe_plan_member(&in, (uint32_t)m, own, &MPLAN) == GZ_XE_PLAN_OK);
+    memcpy(&TREE2, &TREE, sizeof TREE);
+    uint16_t leaf = TREE.leaf_state[m];
+    TREE2.node[leaf].out_script[0][5] ^= 1;                                     /* a channel script set by a caller */
+    in.tree = &TREE2;
+    CHECK(gz_xe_plan_host(&in, NO_OWED, &PLAN) == GZ_XE_PLAN_OK);
+    CHECK(PLAN.node[leaf].chan_cltv == 0 && PLAN.node[leaf].cltv != 0);
+    for (uint16_t n = 0; n < PLAN.n_nodes; n++)
+        if (n != leaf && PLAN.node[n].kind == GZ_NODE_LEAF_STATE) CHECK(PLAN.node[n].chan_cltv == PLAN.node[n].cltv);
+    reset_chain();
+    reset_engine();
+    tip_events();
+    confirm_steps(&MPLAN, MPLAN.n_steps);
+    tip_events();
+    begin(GZ_XE_WHY_HOST_RECOVER);
+    while (TIP < END + 200) block();
+    leaf_out(leaf, 0, &chan);
+    leaf_out(leaf, 1, &spare);
+    CHECK(!offered(&chan));                                                     /* never, even past E + 200 */
+    CHECK(count_offered(&spare) == 1);
+    {
+        uint8_t b[36];
+        op36(&chan, b);
+        CHECK(spender(b) < 0);                                                  /* still unspent on chain */
+        op36(&spare, b);
+        CHECK(spender(b) >= 0 && T[spender(b)].height != 0);
+    }
+    /* A plan record with such a channel height loads back with it. */
+    {
+        gz_action_kind_t first[2];
+        restart(first);
+        CHECK(X.plan.node[leaf].chan_cltv == 0 && X.have_plan);
+    }
+}
+
+/* ---- 21. P5: the automatic start (D1, D23) ------------------------------------ */
+
+static void started_fields(uint32_t *why, uint32_t *tip, uint32_t *rate)
+{
+    int k = rec_at(GZ_XE_REC_STARTED, 0);
+    *why = *tip = *rate = 0;
+    CHECK(k >= 0);
+    if (k < 0) return;
+    CHECK(rec_u((size_t)k, 2, why) && rec_u((size_t)k, 4, tip) && rec_u((size_t)k, 8, rate));
+}
+
+static void test_auto_first(void)
+{
+    for (int v = 0; v < 2; v++) {
+        uint32_t why, tip, rate, ab;
+        uint8_t how = 0;
+        int i;
+        planned_host(4, NULL);
+        WALLET_RATE = v ? 123u : 0u;                                            /* the wallet's setting, or none */
+        ab = gz_xe_auto_begin(&PLAN);
+        CHECK(ab == END - 5u - PLAN.c.A && ab == END - 11u);
+        CHECK(watch_find(0, &FUND) != NULL);                                    /* the planned engine's one watch */
+        CHECK(n_watches() == 1);
+        while (TIP < ab - 1u) block();
+        CHECK(rec_at(GZ_XE_REC_STARTED, 0) < 0 && NBC == 0 && NPKG == 0);       /* not at E - 12 */
+        block();                                                                /* tip E - 11 */
+        started_fields(&why, &tip, &rate);
+        CHECK(why == GZ_XE_WHY_HOST_AUTO && tip == ab && rate == (v ? 123u : GZ_XE_RATE_DEFAULT));
+        i = first_bcast(PLAN.node[0].txid);
+        CHECK(i >= 0 && BC_TIP[i] == ab);                                       /* the kickoff at once */
+        if (v) {                                                                /* the rate comes back from exit_started */
+            gz_action_kind_t first[2];
+            WALLET_RATE = 0;
+            restart(first);
+        }
+        run_until_end(40);
+        CHECK(ended(&how) && how == GZ_XE_END_HOST_RECOVERED);
+        CHECK(NCALL == 1 && CALLS[0].tip == END - 5 && CALLS[0].rate == rate);
+        CHECK(T[tx_find(PLAN.node[0].txid)].height == ab + 1);
+        CHECK(journal_count(GZ_XE_REC_STARTED) == 1);
+    }
+}
+
+/* The second rule: a member's publication starts the engine at the first
+ * synced tip at which the root kickoff is counted confirmed, so a published
+ * branch's H_leaf sweep is not delayed to E - 11. */
+static void test_auto_second(void)
+{
+    static gz_xe_plan_t MPLAN;
+    gz_xe_tree_in_t in;
+    uint8_t own[33], how = 0;
+    uint32_t why, tip, rate;
+    uint64_t fee, vs;
+    int m;
+    build(4);
+    m = member_at(2);
+    CHECK(m >= 0);
+    if (m < 0) return;
+    in = tin();
+    memcpy(own, MEM[m], 33);
+    CHECK(gz_xe_plan_member(&in, (uint32_t)m, own, &MPLAN) == GZ_XE_PLAN_OK);
+    planned_host(4, NULL);
+    for (int i = 0; i < 7; i++) block();
+    CHECK(chain_try(MPLAN.step[0].tx, MPLAN.step[0].len, 1, &fee, &vs) == 1);
+    tip_events();                                                               /* in the mempool only */
+    CHECK(rec_at(GZ_XE_REC_STARTED, 0) < 0);
+    block();                                                                    /* one confirmation */
+    started_fields(&why, &tip, &rate);
+    CHECK(why == GZ_XE_WHY_HOST_AUTO && tip == TIP && tip == TIP0 + 8 && rate == GZ_XE_RATE_DEFAULT);
+    CHECK(journal_class(&FUND, GZ_XE_S1));                                      /* classified before acting */
+    for (size_t i = 1; i < MPLAN.n_steps; i++) {
+        CHECK(chain_try(MPLAN.step[i].tx, MPLAN.step[i].len, 1, &fee, &vs) == 1);
+        block();
+    }
+    run_until_end(400);
+    CHECK(ended(&how) && how == GZ_XE_END_HOST_RECOVERED);
+    CHECK(first_bcast(PLAN.node[0].txid) < 0);                                  /* the member's kickoff, not ours */
+    {
+        uint16_t leaf = MPLAN.step[MPLAN.n_steps - 1].node;
+        gz_outpoint_t chan;
+        int hl = host_index(MPLAN.node[leaf].txid);
+        CHECK(hl >= 0);
+        if (hl < 0) return;
+        leaf_out((uint16_t)hl, 0, &chan);
+        for (size_t c = 0; c < NCALL; c++)
+            if (call_has(c, &chan)) CHECK(CALLS[c].tip == (uint32_t)gz_exit_h_leaf(END, 2) && CALLS[c].tip < END - 11);
+        CHECK(count_offered(&chan) == 1);
+    }
+}
+
+/* The profile first: a plan whose profile is not INTERIM is never saved or
+ * started, and never starts or sweeps by itself (a field reused at #508). */
+static void test_auto_profile(void)
+{
+    int refused = -1;
+    uint64_t fee, vs;
+    planned_host(4, NULL);
+    PLAN.profile = 0;
+    gz_action_list_reset(&L);
+    CHECK(gz_xe_set_plan(&X, &PLAN, &L, &refused) == GZ_OK && refused == GZ_XE_REFUSED_PROFILE && L.count == 0);
+    CHECK(gz_xe_begin(&X, &PLAN, GZ_XE_WHY_HOST_RECOVER, RATE, &L, &refused) == GZ_OK
+          && refused == GZ_XE_REFUSED_PROFILE && L.count == 0);
+    CHECK(gz_xe_begin(&X, NULL, GZ_XE_WHY_HOST_RECOVER, 0, &L, &refused) == GZ_ERR_ARGUMENT);   /* no rate */
+    X.plan.profile = 0;                                                         /* the held plan's field reused */
+    CHECK(gz_xe_begin(&X, NULL, GZ_XE_WHY_HOST_RECOVER, RATE, &L, &refused) == GZ_OK
+          && refused == GZ_XE_REFUSED_PROFILE && L.count == 0);
+    CHECK(chain_try(PLAN.step[0].tx, PLAN.step[0].len, 1, &fee, &vs) == 1);  /* a member publishes the root */
+    while (TIP < END + 20) block();
+    CHECK(rec_at(GZ_XE_REC_STARTED, 0) < 0 && NBC == 0 && NCALL == 0 && !ended(NULL));
+    CHECK(journal_count(GZ_XE_REC_PLAN) == 1);
+
+    /* Started, then the field reused: no output is offered, the spare included. */
+    {
+        static gz_xe_plan_t MPLAN;
+        gz_xe_tree_in_t in;
+        uint8_t own[33];
+        int m;
+        build(4);
+        m = member_at(2);
+        in = tin();
+        memcpy(own, MEM[m], 33);
+        CHECK(gz_xe_plan_member(&in, (uint32_t)m, own, &MPLAN) == GZ_XE_PLAN_OK);
+        host_plan(4, NULL);
+        confirm_steps(&MPLAN, MPLAN.n_steps);
+        tip_events();
+        begin(GZ_XE_WHY_HOST_RECOVER);
+        X.plan.profile = 0;
+        while (TIP < END + 200) block();
+        CHECK(NCALL == 0);
+    }
+}
+
+/* A planned engine restarted keeps its one watch and still starts by itself. */
+static void test_auto_restart(void)
+{
+    gz_action_kind_t first[2];
+    uint32_t why, tip, rate;
+    planned_host(4, NULL);
+    for (int i = 0; i < 5; i++) block();
+    restart(first);
+    CHECK(first[0] == GZ_ACTION_WATCH_OUTPOINT && X.have_plan && !X.started);
+    CHECK(watch_find(0, &FUND) != NULL);
+    while (TIP < gz_xe_auto_begin(&PLAN)) block();
+    started_fields(&why, &tip, &rate);
+    CHECK(why == GZ_XE_WHY_HOST_AUTO && tip == gz_xe_auto_begin(&PLAN));
+    CHECK(first_bcast(PLAN.node[0].txid) >= 0);
+}
+
+/* Loaded but not resumed: no funding watch yet, so no start on absence,
+ * even past E - 11; resumed, the watch answers and it starts. */
+static void test_auto_unwatched(void)
+{
+    int kp;
+    lrec_t r[1];
+    uint32_t why, tip, rate;
+    planned_host(4, NULL);
+    kp = rec_at(GZ_XE_REC_PLAN, 0);
+    CHECK(kp >= 0);
+    if (kp < 0) return;
+    r[0] = jrec((size_t)kp);
+    CHECK(load_recs(r, 1) == GZ_OK && X.have_plan && !X.started);
+    while (TIP < gz_xe_auto_begin(&PLAN) + 2u) chain_mine();
+    NW = 0;
+    chain_ev(GZ_CHAIN_NEW_TIP, TIP, NULL, NULL, 0);
+    chain_ev(GZ_CHAIN_TIP_SYNCED, TIP, NULL, NULL, 0);
+    CHECK(rec_at(GZ_XE_REC_STARTED, 0) < 0 && NBC == 0 && NW == 0);
+    {
+        int more = 1;
+        gz_action_list_reset(&L);
+        CHECK(gz_xe_resume(&X, &L, &more) == GZ_OK && more == 0);
+        submit();
+        settle();
+    }
+    started_fields(&why, &tip, &rate);
+    CHECK(why == GZ_XE_WHY_HOST_AUTO && tip == TIP);
+}
+
+/* ---- 22. P5: the planned engine's funding watch (D36), a plan that never
+ *          started (D37) ---------------------------------------------------- */
+
+/* The end without a start: exit_started (host_auto) and exit_ended
+ * (funding_spent_elsewhere) in one batch, nothing sent, every watch dropped. */
+static void check_planned_end(uint32_t at_tip)
+{
+    int ks = rec_at(GZ_XE_REC_STARTED, 0), ke = rec_at(GZ_XE_REC_ENDED, 0);
+    uint32_t why = 0, how = 0, h = 0, rate = 0;
+    uint8_t eh = 0;
+    CHECK(ks >= 0 && ke == ks + 1);
+    if (ks < 0 || ke != ks + 1) return;
+    CHECK(same_batch((size_t)ks, (size_t)ke));
+    CHECK(rec_u((size_t)ks, 2, &why) && why == GZ_XE_WHY_HOST_AUTO && rec_u((size_t)ks, 8, &rate) && rate != 0);
+    CHECK(rec_u((size_t)ke, 2, &how) && how == GZ_XE_END_FUNDING_SPENT && rec_u((size_t)ke, 4, &h) && h == at_tip);
+    CHECK(ended(&eh) && eh == GZ_XE_END_FUNDING_SPENT);
+    CHECK(NBC == 0 && NPKG == 0 && NPLAIN == 0 && NCALL == 0);                  /* nothing ever sent */
+    CHECK(n_watches() == 0);
+    CHECK(journal_count(GZ_XE_REC_STARTED) == 1 && journal_count(GZ_XE_REC_ENDED) == 1);
+}
+
+static void test_funding_elsewhere(void)
+{
+    gz_action_kind_t first[2];
+    uint32_t ab;
+    planned_host(4, NULL);
+    ab = gz_xe_auto_begin(&PLAN);
+    while (TIP < ab - 2u) block();
+    chain_force(&FUND);                                                         /* a stranger's spend */
+    block();                                                                    /* 1 confirmation, tip E - 12 */
+    CHECK(journal_class(&FUND, GZ_XE_S8));                                      /* classified at once */
+    for (uint32_t c = 1; c < PLAN.c.B; c++) {
+        CHECK(rec_at(GZ_XE_REC_ENDED, 0) < 0 && rec_at(GZ_XE_REC_STARTED, 0) < 0);   /* not before B */
+        CHECK(NBC == 0);                                                        /* no start at E - 11 either */
+        if (c + 1 < PLAN.c.B) block();
+    }
+    block();                                                                    /* B confirmations */
+    check_planned_end(TIP);
+    /* The pair loads back (6.8, "A start"), and the start sends nothing. */
+    restart(first);
+    CHECK(first[0] == 0);
+    CHECK(ended(NULL) && X.started);
+    for (int i = 0; i < 10; i++) block();
+    CHECK(NBC == 0 && NCALL == 0);
+}
+
+/* A failed funding watch is never unspent (D36): the root kickoff's txid says. */
+static void test_funding_failed(void)
+{
+    for (int c = 0; c < 3; c++) {
+        uint64_t fee, vs;
+        uint32_t why, tip, rate;
+        uint8_t how = 0;
+        host_plan(4, NULL);
+        if (c == 1) chain_force(&FUND);                                         /* another spender, long ago */
+        else CHECK(chain_try(PLAN.step[0].tx, PLAN.step[0].len, 1, &fee, &vs) == 1);   /* the kickoff, long ago */
+        for (int i = 0; i < 20; i++) chain_mine();
+        tip_events();
+        FAIL_OP[0] = FUND;
+        N_FAIL_OP = 1;
+        if (c == 2) { memcpy(FAIL_TX[0], PLAN.node[0].txid, 32); N_FAIL_TX = 1; }   /* deeper still */
+        gz_action_list_reset(&L);
+        {
+            int refused = -1;
+            CHECK(gz_xe_set_plan(&X, &PLAN, &L, &refused) == GZ_OK && refused == 0);
+        }
+        submit();
+        deliver_results();
+        /* Answer the funding watch alone first: FAILED, then the txid watch is set. */
+        for (size_t i = 0; i < NW; i++)
+            if (W[i].used && W[i].fresh && !W[i].is_tx) { W[i].fresh = 0; W[i].failed = 1; synced_ev(&W[i], GZ_CHAIN_WATCH_FAILED); }
+        {
+            gz_outpoint_t k;
+            memset(&k, 0, sizeof k);
+            memcpy(k.txid, PLAN.node[0].txid, 32);
+            CHECK(watch_find(1, &k) != NULL);                                   /* asked by txid */
+        }
+        CHECK(rec_at(GZ_XE_REC_STARTED, 0) < 0 && rec_at(GZ_XE_REC_ENDED, 0) < 0);   /* waits for the answer */
+        settle();
+        if (c == 1) {
+            check_planned_end(TIP);                                             /* at once: B deep at least */
+            CHECK(has_log("exit_watch_failed"));
+            for (int i = 0; i < 40; i++) block();                               /* past E - 11 */
+            CHECK(NBC == 0 && NCALL == 0);
+            continue;
+        }
+        started_fields(&why, &tip, &rate);
+        CHECK(why == GZ_XE_WHY_HOST_AUTO && tip == TIP && rec_at(GZ_XE_REC_ENDED, 0) < 0);
+        run_until_end(400);
+        CHECK(ended(&how) && how == GZ_XE_END_HOST_RECOVERED);
+        CHECK(first_bcast(PLAN.node[0].txid) < 0 && NCALL == 1);
+    }
+}
+
+/* The loader: never an end without a start; one batch only for this pair. */
+static void test_end_load(void)
+{
+    static uint8_t buf[4][256];
+    lrec_t r[3];
+    int kp, ks, ke;
+    planned_host(4, NULL);
+    chain_force(&FUND);
+    for (uint32_t i = 0; i < PLAN.c.B; i++) block();
+    kp = rec_at(GZ_XE_REC_PLAN, 0);
+    ks = rec_at(GZ_XE_REC_STARTED, 0);
+    ke = rec_at(GZ_XE_REC_ENDED, 0);
+    CHECK(kp >= 0 && ks >= 0 && ke >= 0);
+    if (kp < 0 || ks < 0 || ke < 0) return;
+    r[0] = jrec((size_t)kp); r[1] = jrec((size_t)ks); r[2] = jrec((size_t)ke);
+    CHECK(load_recs(r, 3) == GZ_OK && ended(NULL));
+    CHECK(load_recs((lrec_t[]){ r[0], r[2] }, 2) == GZ_ERR_CORRUPT);            /* an end without a start */
+    /* The same batch with another end: corrupt; in a later batch: a started engine's end. */
+    memcpy(buf[0], r[2].data, r[2].len);
+    {
+        gz_bytes_t s = { buf[0], r[2].len }, v;
+        CHECK(gz_rec_find(s, 2, &v) == 1 && v.len == 1);
+        buf[0][v.data - buf[0]] = GZ_XE_END_HOST_RECOVERED;
+    }
+    {
+        lrec_t q[3] = { r[0], r[1], r[2] };
+        q[2].data = buf[0];
+        CHECK(load_recs(q, 3) == GZ_ERR_CORRUPT);
+        q[2].at.sequence++;
+        CHECK(load_recs(q, 3) == GZ_OK);
+    }
+    /* A host's exit_started without its rate, or with 0: corrupt. */
+    {
+        size_t at = 0;
+        uint8_t b4[4];
+        lrec_t q[2] = { r[0], r[1] };
+        CHECK(gz_rec_put(buf[1], sizeof buf[1], &at, 0, SCOPE, 32) == GZ_OK);
+        CHECK(gz_rec_put(buf[1], sizeof buf[1], &at, 2, (const uint8_t *)"\x04", 1) == GZ_OK);
+        gz_put_u32(b4, TIP);
+        CHECK(gz_rec_put(buf[1], sizeof buf[1], &at, 4, b4, 4) == GZ_OK);
+        q[1].data = buf[1];
+        q[1].len = at;
+        CHECK(load_recs(q, 2) == GZ_ERR_CORRUPT);
+        memset(b4, 0, 4);
+        CHECK(gz_rec_put(buf[1], sizeof buf[1], &at, 8, b4, 4) == GZ_OK);
+        q[1].len = at;
+        CHECK(load_recs(q, 2) == GZ_ERR_CORRUPT);
+    }
+    /* A host plan whose profile field says anything but INTERIM, or lacks it. */
+    {
+        lrec_t q[1] = { r[0] };
+        gz_bytes_t s;
+        gz_bytes_t v;
+        CHECK(r[0].len <= sizeof JPOOL - JUSED);
+        uint8_t *copy = JPOOL + JUSED;                                          /* scratch past the journal */
+        memcpy(copy, r[0].data, r[0].len);
+        s.data = copy; s.len = r[0].len;
+        CHECK(gz_rec_find(s, 18, &v) == 1 && v.len == 1 && v.data[0] == GZ_XE_PROFILE_INTERIM);
+        copy[v.data - copy] = 2;
+        q[0].data = copy;
+        CHECK(load_recs(q, 1) == GZ_ERR_CORRUPT);
+        copy[v.data - copy] = GZ_XE_PROFILE_INTERIM;
+        CHECK(load_recs(q, 1) == GZ_OK && X.plan.profile == GZ_XE_PROFILE_INTERIM);
+        /* A channel height that is not its leaf's own, or on another node. */
+        CHECK(gz_rec_find(s, 20, &v) == 1 && v.len == (size_t)PLAN.n_nodes * 4u);
+        {
+            uint16_t lf = TREE.leaf_state[0];
+            uint8_t *c4 = copy + (v.data - copy) + 4u * lf;
+            CHECK(gz_get_u32(c4) == PLAN.node[lf].cltv);
+            gz_put_u32(c4, PLAN.node[lf].cltv + 1u);
+            CHECK(load_recs(q, 1) == GZ_ERR_CORRUPT);
+            gz_put_u32(c4, PLAN.node[lf].cltv);
+            gz_put_u32(copy + (v.data - copy), PLAN.node[0].cltv + 7u);         /* the root has no channel */
+            CHECK(load_recs(q, 1) == GZ_ERR_CORRUPT);
+            gz_put_u32(copy + (v.data - copy), 0);
+            {                                                                   /* an inner node's own cltv: no channel either */
+                uint16_t in_n = 0;
+                for (uint16_t n = 1; n < PLAN.n_nodes && !in_n; n++)
+                    if (PLAN.node[n].kind != GZ_NODE_LEAF_STATE && PLAN.node[n].cltv != 0) in_n = n;
+                CHECK(in_n != 0);
+                uint8_t *ci = copy + (v.data - copy) + 4u * in_n;
+                CHECK(gz_get_u32(ci) == 0);
+                gz_put_u32(ci, PLAN.node[in_n].cltv);
+                CHECK(load_recs(q, 1) == GZ_ERR_CORRUPT);
+                gz_put_u32(ci, 0);
+            }
+            CHECK(load_recs(q, 1) == GZ_OK && X.plan.node[lf].chan_cltv == PLAN.node[lf].cltv);
+        }
+    }
+}
+
+/* ---- 23. P5: the fee hold and its release (D10) -------------------------------- */
+
+static size_t done_with_fee(uint32_t fee)
+{
+    size_t n = 0;
+    for (size_t k = 0; k < NJ; k++) {
+        uint32_t v;
+        if (J[k].type == GZ_XE_REC_SWEEP_DONE && rec_u(k, 8, &v) && v == fee) n++;
+    }
+    return n;
+}
+
+static void test_fee_hold(void)
+{
+    static gz_xe_plan_t MPLAN;
+    static gz_xe_schedule_t PV;
+    gz_xe_tree_in_t in;
+    gz_action_kind_t first[2];
+    uint8_t own[33], how = 0;
+    gz_outpoint_t chan, spare;
+    int m, refused = -1;
+    uint32_t hl = (uint32_t)gz_exit_h_leaf(END, 2);
+    build(4);
+    m = member_at(2);
+    CHECK(m >= 0);
+    if (m < 0) return;
+    in = tin();
+    memcpy(own, MEM[m], 33);
+    CHECK(gz_xe_plan_member(&in, (uint32_t)m, own, &MPLAN) == GZ_XE_PLAN_OK);
+    host_plan(4, NULL);
+    /* The leaf is mined so that its spare falls due (144 confirmations) at
+     * the tip its channel output's first sweep retires: H_leaf + 6. */
+    while (TIP < hl - 137u - (uint32_t)MPLAN.n_steps) block();
+    confirm_steps(&MPLAN, MPLAN.n_steps);
+    tip_events();
+    begin(GZ_XE_WHY_HOST_RECOVER);
+    uint16_t leaf = (uint16_t)host_index(MPLAN.node[MPLAN.step[MPLAN.n_steps - 1].node].txid);
+    leaf_out(leaf, 0, &chan);
+    leaf_out(leaf, 1, &spare);
+    CHECK(T[tx_find(PLAN.node[leaf].txid)].height == hl - 137u);
+    FLOOR = 1000000;                                                            /* every server's floor above the sweeps */
+    while (TIP < hl + 7u) block();                                              /* the first fee retirement */
+    CHECK(count_offered(&chan) == 2 && count_offered(&spare) == 1);
+    restart(first);                                                             /* the counts come back from the journal */
+    while (TIP < END + 60) block();
+    /* The channel output: two fee-retired sweeps, the second with another
+     * input set ({chan}, then {chan, spare}): held, never offered again. */
+    CHECK(count_offered(&chan) == 2);
+    for (size_t c = 0, seen = 0; c < NCALL; c++) {
+        if (!call_has(c, &chan)) continue;
+        if (seen++ == 0) CHECK(CALLS[c].tip == hl && !call_has(c, &spare));
+        else CHECK(CALLS[c].tip == hl + 6u && call_has(c, &spare));
+    }
+    /* The spare: then once more without it, and held too. */
+    CHECK(count_offered(&spare) == 2);
+    for (size_t c = 0; c < NCALL; c++)
+        if (call_has(c, &spare) && !call_has(c, &chan)) CHECK(CALLS[c].tip == hl + 12u);
+    CHECK(journal_done(GZ_XE_SWEEP_HELD) >= 2 && has_log("host_sweep_below_floor"));
+    CHECK(done_with_fee(0) == 0);                                               /* every retirement was a fee one */
+    {
+        uint8_t b[36];
+        op36(&chan, b);
+        CHECK(spender(b) < 0);                                                  /* nothing on chain */
+    }
+    /* The preview lists both as held below the floor. */
+    CHECK(gz_xe_preview_host(&X, TIP, 0, &PV) == GZ_XE_PV_OK);
+    {
+        int fc = 0, fs = 0;
+        for (size_t i = 0; i < PV.n_held; i++) {
+            if (same_op(&PV.held[i].outpoint, &chan)) fc = PV.held[i].why == GZ_XE_HELD_FLOOR;
+            if (same_op(&PV.held[i].outpoint, &spare)) fs = PV.held[i].why == GZ_XE_HELD_FLOOR;
+        }
+        CHECK(fc && fs);
+    }
+    /* Refused releases save nothing. */
+    {
+        gz_outpoint_t bad[2];
+        size_t nj = NJ;
+        bad[0] = chan; bad[1] = chan;
+        gz_action_list_reset(&L);
+        CHECK(gz_xe_release(&X, bad, 2, 5000, &L, &refused) == GZ_OK && refused == GZ_XE_REFUSED_NOT_HELD);
+        CHECK(gz_xe_release(&X, &FUND, 1, 5000, &L, &refused) == GZ_OK && refused == GZ_XE_REFUSED_NOT_HELD);
+        input_op(&PLAN, 1, &bad[0]);
+        CHECK(gz_xe_release(&X, bad, 1, 5000, &L, &refused) == GZ_OK && refused == GZ_XE_REFUSED_NOT_HELD);
+        CHECK(gz_xe_release(&X, &chan, 1, 0, &L, &refused) == GZ_ERR_ARGUMENT);
+        CHECK(L.count == 0 && NJ == nj);
+    }
+    /* Release the channel output at a typed rate and every other held
+     * outpoint (the spare among them) at another; a restart before their
+     * sweeps are made rebuilds each at its own release rate, never the
+     * start's, and never two rates in one sweep. */
+    FLOOR = 0;
+    gz_action_list_reset(&L);
+    CHECK(gz_xe_release(&X, &chan, 1, 5000, &L, &refused) == GZ_OK && refused == 0);
+    submit();
+    {
+        int k = rec_at(GZ_XE_REC_RELEASE, 0);
+        uint32_t r = 0;
+        CHECK(k >= 0 && rec_u((size_t)k, 2, &r) && r == 5000);
+    }
+    {
+        static gz_outpoint_t rel[GZ_XE_PV_MAX_IN];
+        size_t nr = 0;
+        for (size_t i = 0; i < PV.n_held; i++)
+            if (PV.held[i].why == GZ_XE_HELD_FLOOR && !same_op(&PV.held[i].outpoint, &chan)) rel[nr++] = PV.held[i].outpoint;
+        CHECK(nr >= 2);
+        gz_action_list_reset(&L);
+        CHECK(gz_xe_release(&X, rel, nr, 200, &L, &refused) == GZ_OK && refused == 0);
+        submit();
+    }
+    size_t nc = NCALL;
+    restart(first);                                                             /* the tree inputs first, at 200 */
+    CHECK(NCALL == nc + 1 && !call_has(nc, &chan) && call_has(nc, &spare) && CALLS[nc].rate == 200);
+    block();                                                                    /* then the channel output, at 5000 */
+    CHECK(NCALL == nc + 2 && CALLS[nc + 1].n == 1 && call_has(nc + 1, &chan) && CALLS[nc + 1].rate == 5000);
+    run_until_end(40);
+    CHECK(ended(&how) && how == GZ_XE_END_HOST_RECOVERED);
+    {
+        uint8_t b[36];
+        op36(&chan, b);
+        CHECK(spender(b) >= 0 && T[spender(b)].height != 0);
+        op36(&spare, b);
+        CHECK(spender(b) >= 0 && T[spender(b)].height != 0);
+    }
+}
+
+/* A sweep refused for its fee, then accepted, then gone (each rebroadcast
+ * accepted and evicted before the next tip): its retirement is judged by
+ * its last broadcast, so the old fee refusal counts nothing. And a release seen
+ * at once, with no restart, resets the count and takes the rate. */
+static void test_fee_then_accepted(void)
+{
+    gz_outpoint_t o;
+    int refused = -1;
+    host_plan(4, NULL);
+    begin(GZ_XE_WHY_HOST_RECOVER);
+    while (TIP < END - 6) block();
+    FLOOR = 1000000;
+    block();                                                                    /* E - 5: made, refused */
+    block();
+    CHECK(NCALL == 1);
+    FLOOR = 0;
+    for (size_t k = 0; k < GZ_XE_MAX_SWEEPS; k++)
+        if (X.sweep[k].used) { memcpy(HOLD, X.sweep[k].txid, 32); HOLD_ON = 1; }
+    block();                                                                    /* accepted, never mined */
+    chain_vanish(HOLD);                                                         /* and gone from every mempool */
+    while (NCALL == 1 && TIP < END + 20) {                                      /* each rebroadcast accepted, then gone */
+        for (size_t k = 0; k < GZ_XE_MAX_SWEEPS; k++)                           /* at the retiring tip, the sweeps made */
+            if (X.sweep[k].used && TIP + 1 >= X.sweep[k].last_seen + GZ_XE_SWEEP_LIFE)   /* again meet the floor */
+                FLOOR = 1000000;
+        block();
+        chain_vanish(HOLD);
+    }
+    CHECK(NCALL == 2 && journal_done(GZ_XE_SWEEP_RETIRED) == 1 && done_with_fee(1) == 0);
+    {
+        size_t live = 0, fee = 0;                                               /* the new sweep refused for its fee */
+        for (size_t k = 0; k < GZ_XE_MAX_SWEEPS; k++)
+            if (X.sweep[k].used) { live++; fee += X.sweep[k].fee_refused != 0; }
+        CHECK(live == 1 && fee == 1);
+    }
+    HOLD_ON = 0;
+    /* Two fee retirements hold the root's outputs; a release with no restart. */
+    while (journal_done(GZ_XE_SWEEP_HELD) == 0 && TIP < END + 60) block();
+    CHECK(journal_done(GZ_XE_SWEEP_HELD) == 1);
+    input_op(&PLAN, 1, &o);
+    size_t n1 = count_offered(&o), nc;
+    for (int i = 0; i < 8; i++) block();
+    CHECK(count_offered(&o) == n1);                                             /* held */
+    FLOOR = 0;
+    gz_action_list_reset(&L);
+    CHECK(gz_xe_release(&X, &o, 1, 300, &L, &refused) == GZ_OK && refused == 0);
+    submit();
+    nc = NCALL;
+    block();
+    CHECK(NCALL == nc + 1 && call_has(nc, &o) && CALLS[nc].rate == 300 && CALLS[nc].n == 1);
+}
+
+/* Only fee refusals count: non_final, missing inputs, any other class and
+ * none given never hold an outpoint. */
+static void test_fee_classes(void)
+{
+    static const uint8_t cls[] = { GZ_REFUSAL_NON_FINAL, GZ_REFUSAL_MISSING_INPUTS, GZ_REFUSAL_OTHER, GZ_REFUSAL_UNKNOWN };
+    for (size_t c = 0; c < sizeof cls; c++) {
+        uint8_t how = 0;
+        gz_outpoint_t o;
+        host_plan(4, NULL);
+        begin(GZ_XE_WHY_HOST_RECOVER);
+        REJECT_SWEEPS = 1;
+        REJECT_CLASS = cls[c];
+        while (TIP < END + 40) block();
+        input_op(&PLAN, 1, &o);
+        CHECK(count_offered(&o) >= 7);                                          /* retired and made again, every 6 tips */
+        CHECK(journal_done(GZ_XE_SWEEP_HELD) == 0 && !has_log("host_sweep_below_floor"));
+        CHECK(journal_done(GZ_XE_SWEEP_RETIRED) >= 6 && done_with_fee(1) == 0);
+        REJECT_SWEEPS = 0;
+        run_until_end(30);
+        CHECK(ended(&how) && how == GZ_XE_END_HOST_RECOVERED);
+    }
+}
+
+/* ---- 24. P5: the preview (D6) ---------------------------------------------------- */
+
+static gz_xe_schedule_t PV;
+static gz_xe_t XCOPY;
+
+static gz_xe_pv_err_t preview(int start_now)
+{
+    gz_xe_pv_err_t e;
+    memcpy(&XCOPY, &X, sizeof X);
+    e = gz_xe_preview_host(&X, TIP, start_now, &PV);
+    CHECK(memcmp(&XCOPY, &X, sizeof X) == 0);                                  /* pure: the engine is untouched */
+    return e;
+}
+
+/* The engine's port calls from `from` on are exactly the preview's sweeps,
+ * in order: the tip, the inputs and their order, the lock time, the rate. */
+static void same_as_preview(size_t from)
+{
+    size_t k = 0;
+    for (size_t t = 0; t < PV.n_tx; t++) {
+        const gz_xe_pv_tx_t *e = &PV.tx[t];
+        const call_t *c;
+        if (e->kind != GZ_XE_PV_SWEEP) continue;
+        CHECK(from + k < NCALL);
+        if (from + k >= NCALL) return;
+        c = &CALLS[from + k++];
+        CHECK(c->tip == e->tip && c->locktime == e->locktime && c->rate == e->rate && c->n == e->n_in);
+        if (c->n != e->n_in) continue;
+        uint64_t sum = 0;
+        for (size_t i = 0; i < c->n; i++) {
+            const gz_xe_sweep_in_t *a = &c->in[i], *b = &PV.in[e->first_in + i];
+            CHECK(same_op(&a->outpoint, &b->outpoint) && a->what == b->what && a->lock == b->lock && a->csv == b->csv
+                  && a->amount == b->amount && a->node == b->node);
+            sum += a->amount;
+        }
+        CHECK(sum == e->amount_in);
+    }
+    CHECK(from + k == NCALL);                                                   /* nothing the preview did not show */
+    for (size_t h = 0; h < PV.n_held; h++) CHECK(!offered(&PV.held[h].outpoint) || PV.held[h].why == GZ_XE_HELD_FLOOR);
+}
+
+static void test_preview_basic(void)
+{
+    uint32_t ab;
+    gz_xe_pv_err_t e;
+    uint8_t how = 0;
+    for (int now = 0; now < 2; now++) {
+        size_t kids = 0;
+        uint64_t outs = 0;
+        planned_host(4, NULL);
+        ab = gz_xe_auto_begin(&PLAN);
+        CHECK(preview(now) == GZ_XE_PV_OK);
+        CHECK(!PV.started && PV.tip == TIP && PV.n_tx == 2 && PV.n_held == 0);
+        CHECK(PV.tx[0].kind == GZ_XE_PV_TREE && PV.tx[0].tip == (now ? TIP : ab) && PV.first_valid == PV.tx[0].tip);
+        CHECK(PV.tx[0].amount_in == FUND_AMT);
+        for (uint16_t c = 0; c < PLAN.n_nodes; c++)
+            if (is_child_of(c, 0)) { kids++; outs += PLAN.node[c].in_amount; }
+        CHECK(PV.tx[1].kind == GZ_XE_PV_SWEEP && PV.tx[1].tip == END - 5 && PV.tx[1].locktime == END - 5);
+        CHECK(PV.tx[1].n_in == kids && PV.tx[1].amount_in == outs && PV.tx[1].rate == GZ_XE_RATE_DEFAULT);
+        if (now) begin(GZ_XE_WHY_HOST_RECOVER);
+        run_until_end(400);
+        CHECK(ended(&how) && how == GZ_XE_END_HOST_RECOVERED);
+        CHECK(BC_TIP[first_bcast(PLAN.node[0].txid)] == PV.tx[0].tip);
+        same_as_preview(0);
+    }
+    /* Owed: the output above the owed member is held, and never swept. */
+    {
+        uint8_t ow[GZ_TREE_MAX_MEMBERS / 8];
+        memset(ow, 0, sizeof ow);
+        ow[0] = 1;                                                              /* member 0 */
+        build(4);
+        planned_host(4, ow);
+        CHECK(preview(1) == GZ_XE_PV_OK && PV.n_held == 1 && PV.held[0].why == GZ_XE_HELD_OWED);
+        CHECK(PV.held[0].what == GZ_XE_OUT_INPUT && PLAN.node[PV.held[0].node].first == 0);
+        begin(GZ_XE_WHY_HOST_RECOVER);
+        while (TIP < END + 20) block();
+        same_as_preview(0);
+        CHECK(!offered(&PV.held[0].outpoint));
+    }
+    /* The kickoff not mined until past E - 5: the root's outputs go at the
+     * tip after the kickoff's block. */
+    host_plan(4, NULL);
+    begin(GZ_XE_WHY_HOST_RECOVER);
+    memcpy(HOLD, PLAN.node[0].txid, 32);
+    HOLD_ON = 1;
+    while (TIP < END - 3) block();
+    HOLD_ON = 0;
+    CHECK(NCALL == 0);
+    CHECK(preview(0) == GZ_XE_PV_OK && PV.started && PV.n_tx == 2 && PV.tx[0].kind == GZ_XE_PV_TREE);
+    CHECK(PV.tx[0].tip == TIP && PV.tx[1].tip == TIP + 1 && PV.tx[1].locktime == END - 5);
+    run_until_end(40);
+    same_as_preview(0);
+    /* The port already asked at this tip (it failed): the next sweep is at the next tip. */
+    host_plan(4, NULL);
+    begin(GZ_XE_WHY_HOST_RECOVER);
+    while (TIP < END - 6) block();
+    MODE = 1;
+    block();                                                                    /* E - 5: asked, failed */
+    CHECK(NCALL == 1);
+    MODE = 0;
+    CHECK(preview(0) == GZ_XE_PV_OK && PV.started && PV.n_tx == 1 && PV.tx[0].tip == END - 4);
+    block();
+    same_as_preview(1);
+
+    /* The error states. */
+    build(4);
+    host_plan(4, NULL);
+    CHECK(preview(1) == GZ_XE_PV_NO_PLAN);                                      /* no_recovery_plan */
+    set_plan_only();
+    CHECK(gz_xe_preview_host(&X, TIP + 1, 1, &PV) == GZ_XE_PV_IN_DOUBT);       /* not the engine's tip */
+    TIP++;
+    chain_ev(GZ_CHAIN_NEW_TIP, TIP, NULL, NULL, 0);
+    CHECK(preview(1) == GZ_XE_PV_IN_DOUBT);                                     /* not synced yet */
+    chain_ev(GZ_CHAIN_TIP_SYNCED, TIP, NULL, NULL, 0);
+    CHECK(preview(1) == GZ_XE_PV_OK);
+    X.plan.profile = 0;
+    CHECK(preview(1) == GZ_XE_PV_PAYOUT);                                       /* payout_tree */
+    X.plan.profile = GZ_XE_PROFILE_INTERIM;
+    chain_force(&FUND);
+    block();                                                                    /* its end is due at B */
+    CHECK(preview(1) == GZ_XE_PV_IN_DOUBT);
+    for (uint32_t i = 1; i < PLAN.c.B; i++) block();
+    e = preview(1);
+    CHECK(e == GZ_XE_PV_ENDED);                                                 /* nothing_to_recover */
+    CHECK(gz_xe_preview_host(NULL, TIP, 1, &PV) == GZ_XE_PV_ARGUMENT);
+}
+
+/* The preview against the engine over random trees and random member
+ * publications (D6): the schedule is exactly what the engine does when the
+ * chain does what it assumed. */
+static uint64_t RNG = 0x9e3779b97f4a7c15ull;
+static uint32_t rnd(uint32_t n)
+{
+    RNG ^= RNG << 13; RNG ^= RNG >> 7; RNG ^= RNG << 17;
+    return n ? (uint32_t)(RNG % n) : 0;
+}
+
+static void test_preview_random(uint32_t n, unsigned trials)
+{
+    static gz_xe_plan_t MP[GZ_TREE_MAX_MEMBERS];
+    build(n);
+    gz_xe_tree_in_t in = tin();
+    for (uint32_t m = 0; m < n; m++) CHECK(gz_xe_plan_member(&in, m, MEM[m], &MP[m]) == GZ_XE_PLAN_OK);
+    for (unsigned t = 0; t < trials; t++) {
+        uint8_t ow[GZ_TREE_MAX_MEMBERS / 8];
+        unsigned pubs = rnd(4);
+        int mode = pubs ? 0 : (int)rnd(3);                                      /* 0 begin, then preview; 1 preview, begin; 2 automatic */
+        size_t from = 0;
+        memset(ow, 0, sizeof ow);
+        for (uint32_t m = 0; m < n; m++)
+            if (rnd(6) == 0) ow[m / 8] |= (uint8_t)(1u << (m % 8));
+        host_plan(n, ow);
+        for (uint32_t i = rnd(40); i > 0; i--) block();
+        for (unsigned k = 0; k < pubs; k++) {                                   /* members publish part of their paths */
+            uint32_t m = rnd(n);
+            confirm_steps(&MP[m], 1 + rnd(MP[m].n_steps));
+            for (uint32_t i = rnd(30); i > 0; i--) chain_mine();
+        }
+        tip_events();
+        if (mode == 0) {
+            begin(GZ_XE_WHY_HOST_RECOVER);
+            from = NCALL;
+            CHECK(preview(0) == GZ_XE_PV_OK && PV.started);
+        } else {
+            set_plan_only();
+            CHECK(preview(mode == 1) == GZ_XE_PV_OK && !PV.started);
+            if (mode == 1) begin(GZ_XE_WHY_HOST_RECOVER);
+        }
+        {
+            size_t kick = PV.n_tx && PV.tx[0].kind == GZ_XE_PV_TREE;
+            uint32_t pv_kick_tip = kick ? PV.tx[0].tip : 0;
+            while (!ended(NULL) && TIP < END + 300) block();
+            same_as_preview(from);
+            if (kick) {
+                int i = tx_find(PLAN.node[0].txid);
+                CHECK(i >= 0 && T[i].height == pv_kick_tip + 1);                /* mined when the preview said */
+                if (mode) CHECK(BC_TIP[first_bcast(PLAN.node[0].txid)] == pv_kick_tip);
+            }
+        }
+    }
 }
 
 /* ---- 18. the same events, the same actions -------------------------------- */
@@ -2255,10 +3369,30 @@ int main(void)
     test_floor();
     test_sweep_evicted();
     test_old_sweep();
+    test_sweep_version(3);
+    test_sweep_version(2);
     test_pending_anchor();
     test_late();
     test_child_held_back();
     test_256();
+    test_profile();
+    test_owed_snapshot();
+    test_chan_leaf();
+    test_auto_first();
+    test_auto_second();
+    test_auto_profile();
+    test_auto_restart();
+    test_auto_unwatched();
+    test_funding_elsewhere();
+    test_funding_failed();
+    test_end_load();
+    test_fee_hold();
+    test_fee_then_accepted();
+    test_fee_classes();
+    test_preview_basic();
+    test_preview_random(3, 40);
+    test_preview_random(4, 40);
+    test_preview_random(16, 30);
     {
         uint64_t a = one_run(), b = one_run();
         CHECK(a == b);

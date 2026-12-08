@@ -11,6 +11,7 @@ gz_put_u64
 gz_rec_find
 gz_rec_put
 gz_rec_valid
+gz_tree_timeout_leaf
 gz_tx_input
 gz_tx_output
 gz_tx_parse

@@ -302,6 +302,12 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_replay_propose
     COMMAND ${GZP_PY} ${GZP_T}/replay_propose.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/replay_propose)
   set_tests_properties(program_replay_propose PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+  # Slice 1.5 P6e, S9's program half: every member has sent its partial signatures; the host's node
+  # cancels the round before combining (--test-abort-after-partials) and reports Retry; the members are
+  # Unfinished, then Abandoned; attempt 2 spends the old input 0 (H11) and goes Live.
+  add_test(NAME program_abort_partials
+    COMMAND ${GZP_PY} ${GZP_T}/abort_partials.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/abort_partials)
+  set_tests_properties(program_abort_partials PROPERTIES TIMEOUT 1200 SKIP_RETURN_CODE 77)
   # B16 (review B of PR 52, M1): a member restarted between its partial signatures and
   # round_complete judges its ack at its real depth in the tree.
   add_test(NAME program_ack_depth
@@ -333,6 +339,15 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_slice15
     COMMAND ${GZP_PY} ${GZP_T}/slice15.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/slice15)
   set_tests_properties(program_slice15 PROPERTIES TIMEOUT 2400 SKIP_RETURN_CODE 77)
+  # Slice 1.5 plan S12 on regtest (X-2): the package-endpoint probe; a zero-fee version-3 parent
+  # refused alone and accepted with its anchor-only child; the host's signed root kickoff sent
+  # with its anchor-only child as one package to a 1 sat/vB node. Through gz-chain-test.
+  if(TARGET gz-chain-test)
+    add_test(NAME program_packages
+      COMMAND ${GZP_PY} ${GZP_T}/packages.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/packages
+              $<TARGET_FILE:gz-chain-test>)
+    set_tests_properties(program_packages PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+  endif()
   # F13 (H3): the key routing follows the signing setting in force, not --member-signing; real signing.
   add_test(NAME program_keys_setting
     COMMAND ${GZP_PY} ${GZP_T}/keys_setting.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/keys_setting)

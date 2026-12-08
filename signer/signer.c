@@ -51,8 +51,12 @@ gz_sg_err_t gz_signer_init(gz_signer_t *sg, size_t size, const gz_sg_config_t *c
         cfg->epoch >= GZ_SG_INDEX_LIMIT || (cfg->frozen != 0 && cfg->frozen != 1) ||
         cfg->max_feerate == 0 || cfg->max_feerate > GZ_SG_FEERATE_HARD_MAX)
         return GZ_SG_E_ARG;
+    if (cfg->sweep_ceiling > GZ_SG_FEERATE_HARD_MAX) return GZ_SG_E_ARG;   /* host_sweep's ceiling, 0: the default */
+    if (cfg->sweep_index_cap > GZ_SG_INDEX_LIMIT) return GZ_SG_E_ARG;     /* host_sweep's index cap, 0: the default */
     gzw_wipe(sg, sizeof *sg);
     sg->cfg = *cfg;
+    if (sg->cfg.sweep_ceiling == 0) sg->cfg.sweep_ceiling = GZ_SG_SWEEP_CEILING_DEFAULT;
+    if (sg->cfg.sweep_index_cap == 0) sg->cfg.sweep_index_cap = GZ_SG_SWEEP_INDEX_CAP_DEFAULT;
     sg->net_level = level;
     sg->magic = SG_MAGIC;
     return GZ_SG_OK;
@@ -298,6 +302,7 @@ void gz_sg_slot_drop(gz_signer_t *sg, const uint8_t scope[32])
     if (!live(sg) || !scope) return;
     s = find(sg, scope);
     if (s) gzw_wipe(s, sizeof *s);
+    sg_sweep_forget(sg, scope);   /* the held tree and its pin go with the slot */
 }
 
 /* ---- message signatures ---- */
@@ -400,6 +405,25 @@ gz_sg_err_t gz_sg_sign_envelope(gz_signer_t *sg, gz_sg_key_t key, const uint8_t 
         e = sign32(sg, &s->contribution_kp, s->contribution_xonly, h, sig);
     }
     return e;
+}
+
+/* ---- helpers for sweep.c (internal.h) ---- */
+
+int sg_live(const gz_signer_t *sg) { return live(sg); }
+sg_slot_t *sg_find(gz_signer_t *sg, const uint8_t scope[32]) { return find(sg, scope); }
+gz_sg_err_t sg_master(const gz_signer_t *sg, gzw_xprv *m) { return master(sg, m); }
+
+/* The host's factory key of `slot`: m/P'/net'/2'/epoch'/(key_index + 1)'. */
+gz_sg_err_t sg_host_factory(const gz_signer_t *sg, const gz_sg_slot_t *slot, secp256k1_keypair *kp, uint8_t pub[33],
+                            uint8_t xonly[32])
+{
+    return derive_lobby(sg, SG_BRANCH_HOST_LOBBY, slot->epoch, 1u + slot->key_index, kp, pub, xonly);
+}
+
+gz_sg_err_t sg_sign32(const gz_signer_t *sg, const secp256k1_keypair *kp, const uint8_t xonly[32],
+                      const uint8_t msg[32], uint8_t sig[64])
+{
+    return sign32(sg, kp, xonly, msg, sig);
 }
 
 /* ---- the fee cap of the spend-back ---- */

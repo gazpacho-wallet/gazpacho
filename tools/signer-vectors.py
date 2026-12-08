@@ -4,7 +4,8 @@
     python3 -I tools/signer-vectors.py            print the vectors
     python3 -I tools/signer-vectors.py --check F  exit 1 unless F holds exactly them
 
-Pure Python (hashlib and hmac only): BIP 32 hardened derivation, BIP 340
+Pure Python (hashlib and hmac only): BIP 32 derivation, BIP 86 key-path
+scripts and host_sweep's timelock leaves (signer.md 2.3), BIP 340
 signing with the all-zero aux_rand, the envelope hash of messages.md 4.3 and
 the spend-back's fee cap of docs/notes/signer.md 2.3, and the kinds that
 spec/messages.md gives a signature (record 240), by sender: the C test takes
@@ -84,6 +85,52 @@ def bip32_hardened(path, seed):
     return k
 
 
+def bip32_path(path, seed):
+    """BIP 32 private derivation along `path` (indexes with HARD set are hardened)."""
+    k, c = bip32_master(seed)
+    for step in path:
+        if step & HARD:
+            data = b"\0" + k.to_bytes(32, "big")
+        else:
+            data = compressed(mul(k))
+        i = hmac.new(c, data + step.to_bytes(4, "big"), hashlib.sha512).digest()
+        il = int.from_bytes(i[:32], "big")
+        assert il < N
+        k, c = (il + k) % N, i[32:]
+        assert k
+    return k
+
+
+def xonly_even(pt):
+    return pt if pt[1] % 2 == 0 else (pt[0], P - pt[1])
+
+
+def bip86_script(seed, coin, index):
+    """The BIP 86 key-path script of m/86'/coin'/0'/0/index (BIP 341 tweak, no script tree)."""
+    k = bip32_path([86 | HARD, coin | HARD, 0 | HARD, 0, index], seed)
+    p = xonly_even(mul(k))
+    t = int.from_bytes(tagged("TapTweak", p[0].to_bytes(32, "big")), "big")
+    assert t < N
+    q = add(p, mul(t))
+    return bytes([0x51, 0x20]) + q[0].to_bytes(32, "big")
+
+
+def scriptnum(v):
+    if v == 0:
+        return b"\0"
+    if v <= 16:
+        return bytes([0x50 + v])
+    b = v.to_bytes((v.bit_length() + 7) // 8, "little")
+    if b[-1] & 0x80:
+        b += b"\0"
+    return bytes([len(b)]) + b
+
+
+def timelock_leaf(v, op, key33):
+    """host_sweep's leaf: <v> OP_CLTV (0xb1) or OP_CSV (0xb2), OP_DROP, <x-only key>, OP_CHECKSIG."""
+    return scriptnum(v) + bytes([op, 0x75, 0x20]) + key33[1:] + b"\xac"
+
+
 def schnorr_sign(msg, d0, aux):
     pt = mul(d0)
     d = d0 if pt[1] % 2 == 0 else N - d0
@@ -159,6 +206,11 @@ def self_check():
                         bytes(31) + b"\x01").hex().upper() == (
         "6896BD60EEAE296DB48A229FF71DFE071BDE413E6D43F917DC8DCF8C78DE3341"
         "8906D11AC976ABCCB20B091292BFF4EA897EFCB639EA871CFA95F6DE339E4B0A")
+    # BIP 86's own vector: m/86'/0'/0'/0/0 of "abandon ... about" (no passphrase)
+    bip86_seed = bytes.fromhex("5eb00bbddcf069084889a8ab9155568165f5c453ccb85e70811aaed6f6da5fc1"
+                               "9a5ac40b389cd370d086206dec8aa6c43daea6690f20ad3d8d48b2d2ce9e38e4")
+    assert bip86_script(bip86_seed, 0, 0).hex() == (
+        "5120a60869f0dbcf1dc659c9cecbaf8050135ea9e8cdc487053f1dc6880949dc684c")
 
 
 def vectors():
@@ -206,6 +258,15 @@ def vectors():
                  (154, 154, 111, 1000), (155, 154, 111, 1000), (500, 100, 300, 5000),
                  (3, 2, 301, 1001)):
         out.append(("fee_cap_%d_%d_%d_%d" % case, str(fee_cap(*case))))
+    # host_sweep (signer.md 2.3): the destination at m/86'/1'/0'/0/i (signet and regtest's coin type 1),
+    # and the host factory key's two leaves, with their BIP 341 leaf hashes
+    for i in (0, 3, 22):
+        out.append(("sweep_dest_signet_%d" % i, bip86_script(seed, 1, i).hex()))
+    hf = compressed(mul(host_factory))
+    for name, v, op in (("cltv_995", 995, 0xb1), ("cltv_970", 970, 0xb1), ("csv_144", 144, 0xb2)):
+        leaf = timelock_leaf(v, op, hf)
+        out.append(("sweep_leaf_" + name, leaf.hex()))
+        out.append(("sweep_leafhash_" + name, tagged("TapLeaf", bytes([0xc0, len(leaf)]) + leaf).hex()))
     return out
 
 

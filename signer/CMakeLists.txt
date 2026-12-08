@@ -7,24 +7,27 @@
 set(GZ_SIGNER_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 set(GZ_ROOT_DIR ${CMAKE_CURRENT_SOURCE_DIR}/..)
 
-add_library(gazpacho_signer STATIC signer.c policy.c)
+add_library(gazpacho_signer STATIC signer.c policy.c sweep.c)
 set_target_properties(gazpacho_signer PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 target_include_directories(gazpacho_signer PUBLIC ${GZ_SIGNER_DIR}/include
   PRIVATE ${GZ_ROOT_DIR}/core/lobby/include)
 # gz_rmsg_hash (core/signing/round_msg.c), BIP 32 (wallet), the wallet's
-# transaction types (wallet/tx), secp256k1-zkp.
-target_link_libraries(gazpacho_signer PUBLIC gazpacho_signing gazpacho_wallet_keys gazpacho_wallet_tx secp256k1)
+# transaction types (wallet/tx), core/tree's rules (gz_tree_build: host_sweep
+# rebuilds the tree it holds), secp256k1-zkp.
+target_link_libraries(gazpacho_signer PUBLIC gazpacho_signing gazpacho_wallet_keys gazpacho_wallet_tx gazpacho_tree
+                      secp256k1)
 target_compile_options(gazpacho_signer PRIVATE ${GZ_NEW_CODE_WARNINGS} -pedantic -Wvla)
 
 # The vectors build: the same sources with GZ_SG_VECTORS (other entry-point
 # names) plus vectors_aux.c, the only source with a fixed-aux path, so that
 # test vectors compare byte for byte. Linked by tests only (review B of #71, M2).
-add_library(gazpacho_signer_vectors STATIC signer.c policy.c vectors_aux.c)
+add_library(gazpacho_signer_vectors STATIC signer.c policy.c sweep.c vectors_aux.c)
 set_target_properties(gazpacho_signer_vectors PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 target_include_directories(gazpacho_signer_vectors PUBLIC ${GZ_SIGNER_DIR}/include
   PRIVATE ${GZ_ROOT_DIR}/core/lobby/include)
 target_compile_definitions(gazpacho_signer_vectors PRIVATE GZ_SG_VECTORS GZ_SG_VECTORS_BUILD_TARGET)
-target_link_libraries(gazpacho_signer_vectors PUBLIC gazpacho_signing gazpacho_wallet_keys gazpacho_wallet_tx secp256k1)
+target_link_libraries(gazpacho_signer_vectors PUBLIC gazpacho_signing gazpacho_wallet_keys gazpacho_wallet_tx
+                      gazpacho_tree secp256k1)
 target_compile_options(gazpacho_signer_vectors PRIVATE ${GZ_NEW_CODE_WARNINGS} -pedantic -Wvla)
 
 # test_signer: the production library (fresh aux_rand always).
@@ -41,6 +44,36 @@ target_compile_definitions(test_signer_vectors PRIVATE GZ_SG_VECTORS GZ_SG_VECTO
   GZ_SIGNER_VECTORS="${GZ_SIGNER_DIR}/tests/vectors.txt")
 add_test(NAME signer_vectors COMMAND test_signer_vectors ${GZ_SIGNER_DIR}/tests/vectors.txt)
 
+# The host's timeout sweep (signer.md 2.3, Slice 1.5 P5, INTERIM): its outcome
+# and refusal tests over T1's tree rebuilt by core/tree (gazpacho_tree_import
+# for the test's MuSig2 key aggregation only), the production library.
+add_executable(test_signer_sweep tests/test_signer_sweep.c)
+target_link_libraries(test_signer_sweep PRIVATE gazpacho_signer gazpacho_tree_import)
+target_compile_options(test_signer_sweep PRIVATE ${GZ_NEW_CODE_WARNINGS})
+target_compile_definitions(test_signer_sweep PRIVATE GZ_SIGNER_VECTORS="${GZ_SIGNER_DIR}/tests/vectors.txt")
+add_test(NAME signer_sweep COMMAND test_signer_sweep ${GZ_SIGNER_DIR}/tests/vectors.txt)
+
+# The checks behind the hold's rebuild (the profile, the 5% share and the
+# dust limit on a changed tree, the tree's shape, the key's self-check),
+# white box: the signer's sources compiled in, as test_signer_ctime does.
+add_executable(test_signer_sweep_raw tests/test_signer_sweep_raw.c policy.c)
+set_target_properties(test_signer_sweep_raw PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+target_include_directories(test_signer_sweep_raw PRIVATE ${GZ_SIGNER_DIR}/include ${GZ_ROOT_DIR}/core/lobby/include
+                           ${GZ_ROOT_DIR}/wallet/include)
+target_link_libraries(test_signer_sweep_raw PRIVATE gazpacho_signing gazpacho_wallet_keys gazpacho_wallet_tx
+                      gazpacho_tree_import secp256k1)
+target_compile_options(test_signer_sweep_raw PRIVATE ${GZ_NEW_CODE_WARNINGS} -Wno-unused-function)
+add_test(NAME signer_sweep_raw COMMAND test_signer_sweep_raw)
+
+# The same sweeps on a real Bitcoin Core regtest node (GZ_BITCOIN_BIN: the
+# folder holding bitcoind and bitcoin-cli; skipped without it): the tree,
+# with the signer's factory key as the host's, signed by the test keys and the
+# test seed's own derivation of that key, published and mined; each sweep
+# refused as non-final before its height and mined from it.
+add_executable(signer_sweep_regtest tests/sweep_regtest.c)
+target_link_libraries(signer_sweep_regtest PRIVATE gazpacho_signer gazpacho_tree_import)
+target_compile_options(signer_sweep_regtest PRIVATE ${GZ_NEW_CODE_WARNINGS})
+
 # The vectors the test reads, recomputed by an independent pure-Python
 # implementation (tools/signer-vectors.py).
 find_package(Python3 COMPONENTS Interpreter)
@@ -55,6 +88,7 @@ endif()
 if(GZ_VALGRIND AND GZ_VALGRIND_TESTS AND NOT GZ_SANITIZE)
   add_test(NAME valgrind_signer COMMAND ${GZ_MEMCHECK} $<TARGET_FILE:test_signer> ${GZ_SIGNER_DIR}/tests/vectors.txt)
   add_test(NAME valgrind_signer_vectors COMMAND ${GZ_MEMCHECK} $<TARGET_FILE:test_signer_vectors> ${GZ_SIGNER_DIR}/tests/vectors.txt)
+  add_test(NAME valgrind_signer_sweep COMMAND ${GZ_MEMCHECK} $<TARGET_FILE:test_signer_sweep> ${GZ_SIGNER_DIR}/tests/vectors.txt)
 endif()
 include(CheckIncludeFile)
 check_include_file(valgrind/memcheck.h GZ_SIGNER_HAVE_MEMCHECK_H)
@@ -63,7 +97,8 @@ if(GZ_SIGNER_HAVE_MEMCHECK_H)
   set_target_properties(test_signer_ctime PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS ON)
   target_include_directories(test_signer_ctime PRIVATE ${GZ_SIGNER_DIR}/include ${GZ_ROOT_DIR}/core/lobby/include
                              ${GZ_ROOT_DIR}/wallet/include)
-  target_link_libraries(test_signer_ctime PRIVATE gazpacho_signing gazpacho_wallet_keys gazpacho_wallet_tx secp256k1)
+  target_link_libraries(test_signer_ctime PRIVATE gazpacho_signing gazpacho_wallet_keys gazpacho_wallet_tx secp256k1
+                        gazpacho_tree_import)
   target_compile_options(test_signer_ctime PRIVATE ${GZ_NEW_CODE_WARNINGS} -Wno-unused-function)
   if(GZ_VALGRIND AND NOT GZ_SANITIZE AND NOT CMAKE_C_FLAGS MATCHES "-fsanitize")
     add_test(NAME signer_ctime COMMAND ${GZ_VALGRIND} --quiet --error-exitcode=9 --track-origins=yes
@@ -73,6 +108,10 @@ endif()
 
 # The CI checks of signer.md 7 and their own tests (tools/, report mode in S1).
 if(Python3_Interpreter_FOUND)
+  add_test(NAME signer_sweep_regtest
+    COMMAND ${Python3_EXECUTABLE} -I ${GZ_SIGNER_DIR}/tests/sweep_regtest.py $<TARGET_FILE:signer_sweep_regtest>
+            ${CMAKE_CURRENT_BINARY_DIR}/sweep_regtest)
+  set_tests_properties(signer_sweep_regtest PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
   add_test(NAME signer_check_tags_selftest
     COMMAND ${Python3_EXECUTABLE} -I ${GZ_ROOT_DIR}/tests/tools/test_check_tags.py)
   add_test(NAME signer_boundary_selftest
