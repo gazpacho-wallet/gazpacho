@@ -21,6 +21,7 @@ static secp256k1_context *ctx;
 /* ---- an OS table that crashes at the n-th write or sync */
 static long crash_at = -1, ops;
 static int crashed;
+static off_t synced_size = -1;   /* the log's size at its last successful sync */
 
 static ssize_t c_write(int fd, const void *b, size_t n)
 {
@@ -48,7 +49,12 @@ static int c_fsync(int fd)
         errno = EIO;
         return -1;
     }
-    return fsync(fd);
+    if (fsync(fd) != 0) return -1;
+    {
+        struct stat st;
+        if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode)) synced_size = st.st_size;
+    }
+    return 0;
 }
 
 static gz_tws_os crash_os;
@@ -197,6 +203,7 @@ static void test_crashes(void)
         crashed = 0;
         ops = 0;
         crash_at = -1;
+        synced_size = -1;
         CHECK_EQ(gz_tws_open(&crash_os, dir, 3, &s, sk2), GZ_TWS_OK);
         CHECK(memcmp(sk, sk2, 32) == 0);
         e = gz_tw_engine_new(sk, &t, gz_tws_persist, s);
@@ -221,6 +228,12 @@ static void test_crashes(void)
         }
         gz_tw_engine_free(e);
         gz_tws_close(s);
+        /* a power cut: whatever was written after the last sync is lost */
+        if (!finished) {
+            char lp[128];
+            snprintf(lp, sizeof lp, "%s/tower.log", dir);
+            CHECK(synced_size > 0 && truncate(lp, synced_size) == 0);
+        }
         /* restart */
         CHECK_EQ(gz_tws_open(&GZ_TWS_POSIX, dir, 3, &s, sk2), GZ_TWS_OK);
         e = gz_tw_engine_new(sk2, &t, gz_tws_persist, s);
