@@ -33,16 +33,18 @@ name: Deep checks
 # regtest). A stage holds at most 3 runners in the nightly run, 2 in a
 # dispatched run and 1 in a pull request's smoke set.
 #
-# The nightly run starts at 05:17 UTC (00:17 in New York in winter) and ends
-# by 12:00 UTC. It runs one share of the suites a night, in turn by the day
-# number (days since 1970-01-01, modulo 3):
+# The nightly run is due at 05:17 UTC (00:17 in New York in winter), but
+# GitHub often starts scheduled runs hours late. It runs one share of the
+# suites, chosen by the day it was due (days since 1970-01-01 of the start
+# time less 05:17, modulo 3), whenever it starts:
 #   0: mutation, the signing tool (its 16 long shards);
 #   1: mutation, every other tool (signing-rules, node, net, ...);
 #   2: sanitizers and tsan, valgrind, msan, fuzz and regtest.
-# A nightly run whose plan starts at 08:00 UTC or later (GitHub delays
-# scheduled runs when it is busy) runs nothing. Every job of a nightly run
-# stops at 11:45 UTC: a job that would start later fails at once, saying so,
-# and a running check's time budget ends there (its result says timeout).
+# It first waits, up to an hour, while merge-queue runs wait for a runner.
+# Every job of it stops 6 h 30 min after the plan: a job with under 30
+# minutes left fails at once, saying so, and a running check's time budget
+# ends there (its result says timeout). The mutation shards' order turns by
+# one place every three nights, so no shard is always the one cut short.
 on:
   workflow_dispatch:
     inputs:
@@ -89,7 +91,7 @@ on:
         default: "600"
         type: string
   schedule:
-    - cron: "17 5 * * *"   # 05:17 UTC; see "Runners" above
+    - cron: "17 5 * * *"   # due 05:17 UTC; often started hours late (see "Runners" above)
   pull_request:
     paths:
       - .github/workflows/deep-checks.yml
@@ -104,8 +106,8 @@ permissions:
 # dispatch never waits behind a nightly run. GitHub keeps only one waiting run
 # per group, so a dispatch made while another dispatch waits replaces it (the
 # one replaced shows as cancelled). A nightly run holds at most 3 runners, a
-# dispatched run 2 and a smoke set 2, so the deep checks never hold more than
-# 7 of the 20, and in the day (no nightly run) at most 4.
+# dispatched run 2 and a smoke set 1, so the deep checks never hold more than
+# 6 of the 20, and CI and the merge queue always have 14.
 concurrency:
   group: >-
     ${{ github.event_name == 'pull_request' && 'deep-checks-smoke'
@@ -118,7 +120,11 @@ jobs:
   plan:
     name: plan
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 75
+    # actions: read, for the nightly run to see whether merge-queue runs wait
+    permissions:
+      contents: read
+      actions: read
     outputs:
       sha: ${{ steps.sha.outputs.sha }}
       suite: ${{ steps.inputs.outputs.suite }}
@@ -134,6 +140,20 @@ jobs:
       mutation: ${{ steps.plan.outputs.mutation }}
       mutation_count: ${{ steps.plan.outputs.mutation_count }}
     steps:
+      - name: Let a waiting merge queue go first (nightly run, 60 min at most)
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A nightly run that GitHub starts late lands in the working day. While
+          # merge-queue runs wait for runners it waits (on this one runner), up
+          # to an hour; then it runs anyway, so no night is lost.
+          for i in $(seq 1 30); do
+            n=$(gh run list -R "$GITHUB_REPOSITORY" --event merge_group --status queued --limit 50 --json databaseId --jq length 2>/dev/null) || n=0
+            [ "$n" -gt 0 ] || { echo "no merge-queue run waits"; exit 0; }
+            echo "$n merge-queue runs wait; checking again in 2 minutes"; sleep 120
+          done
+          echo "::notice::merge-queue runs still waited after an hour; the nightly run starts anyway (3 runners)"
       - name: Check the inputs
         id: inputs
         env:
@@ -147,30 +167,29 @@ jobs:
           BASE: ${{ inputs.base || 'main' }}
           NAMES: ${{ inputs.names || '' }}
         run: |
-          # The smoke set: a short fuzz run, one small mutation tool, regtest; 2 runners at most.
+          # The smoke set: a short fuzz run, one small mutation tool, regtest; 1 runner at a time.
           DEADLINE=
           if [ "$EVENT" = pull_request ]; then SUITE=smoke; TOOLS=exit; SHARDS=2; FUZZ_SECONDS=30; SELECT=all; NAMES=; PAR=1
           elif [ "$EVENT" = schedule ]; then
-            # The nightly run: 3 runners, one share of the suites a night, done by 11:45 UTC.
+            # The nightly run: 3 runners, one share of the suites, 6 h 30 min at most.
+            # GitHub often starts it hours late (8 to 11 h, once 22 h), so the
+            # share is that of the day the run was due: the day of (now - 05:17),
+            # and the deadline counts from the start, not from the clock.
             PAR=3; SHARDS=0; FUZZ_SECONDS=600; SELECT=all; NAMES=
-            now=$(date -u +%s); hour=$(date -u +%H)
-            DEADLINE=$(date -u -d "$(date -u +%F) 11:45" +%s)
-            night=$(( now / 86400 % 3 ))
+            now=$(date -u +%s)
+            due=$(( now - (5 * 3600 + 17 * 60) ))
+            night=$(( due / 86400 % 3 ))
+            DEADLINE=$(( now + 390 * 60 ))
             case $night in
               0) SUITE=mutation; TOOLS=signing ;;
               1) SUITE=mutation; TOOLS=except-signing ;;   # the helper's table less signing; see Mutation shards
-              2) SUITE=checks; TOOLS=all ;;
+              *) SUITE=checks; TOOLS=all ;;
             esac
-            if [ "$hour" -lt 5 ] || [ "$hour" -ge 8 ]; then
-              echo "::warning::the nightly run started at $(date -u +%H:%M) UTC, outside 05:00 to 08:00: nothing runs (it could not end by 12:00 UTC)"
-              echo "Nightly run started at $(date -u +%H:%M) UTC, too late: nothing runs" >> "$GITHUB_STEP_SUMMARY"
-              SUITE=none
-            else
-              echo "Nightly run, night $night of 3: suite $SUITE, tools $TOOLS; every job stops at 11:45 UTC" >> "$GITHUB_STEP_SUMMARY"
-            fi
+            echo "NIGHT=$night" >> "$GITHUB_ENV"; echo "CYCLE=$(( due / 86400 / 3 ))" >> "$GITHUB_ENV"
+            echo "Nightly run due $(date -u -d "@$due" +%F), started $(date -u +%H:%M) UTC: night $night of 3, suite $SUITE, tools $TOOLS; every job stops at $(date -u -d "@$DEADLINE" +%H:%M) UTC" >> "$GITHUB_STEP_SUMMARY"
           else PAR=2; fi
           echo "$REF" | grep -Eqx '[A-Za-z0-9][A-Za-z0-9._/-]{0,199}' || { echo "::error::bad ref: $REF"; exit 1; }
-          echo "$SUITE" | grep -Eqx 'all|smoke|checks|none|fuzz|mutation|valgrind|msan|sanitizers|regtest' || { echo "::error::bad suite: $SUITE"; exit 1; }
+          echo "$SUITE" | grep -Eqx 'all|smoke|checks|fuzz|mutation|valgrind|msan|sanitizers|regtest' || { echo "::error::bad suite: $SUITE"; exit 1; }
           echo "$TOOLS" | grep -Eqx '[a-z0-9,-]{1,200}' || { echo "::error::bad tools: $TOOLS"; exit 1; }
           echo "$SHARDS" | grep -Eqx '[0-9]{1,2}' && [ "$SHARDS" -le 16 ] || { echo "::error::shards must be 0 to 16"; exit 1; }
           echo "$FUZZ_SECONDS" | grep -Eqx '[0-9]{1,5}' && [ "$FUZZ_SECONDS" -ge 10 ] && [ "$FUZZ_SECONDS" -le 18000 ] \
@@ -260,7 +279,22 @@ jobs:
               a+=(--base "$mb")
             fi
             if [ "$SELECT" = names ]; then a+=(--names "$NAMES"); fi
-            python3 -I ci/tools/deep-checks.py plan src "${a[@]}"
+            if [ -n "${CYCLE:-}" ]; then
+              # Nightly: the matrix order turns by one place per cycle of three
+              # nights, so the shards that run last (with the least time left) are
+              # not always the same ones. The list check stays first.
+              GITHUB_OUTPUT="$RUNNER_TEMP/plan-out" python3 -I ci/tools/deep-checks.py plan src "${a[@]}"
+              python3 -I -c 'import json, sys
+          out, cycle = sys.argv[1], int(sys.argv[2])
+          kv = dict(l.rstrip("\n").split("=", 1) for l in open(out) if "=" in l)
+          inc = json.loads(kv["mutation"])["include"]
+          head, rest = [m for m in inc if m["tool"] == "lists"], [m for m in inc if m["tool"] != "lists"]
+          k = cycle % len(rest) if rest else 0
+          kv["mutation"] = json.dumps({"include": head + rest[k:] + rest[:k]}, separators=(",", ":"))
+          sys.stdout.write("".join("%s=%s\n" % i for i in kv.items()))' "$RUNNER_TEMP/plan-out" "$CYCLE" >> "$GITHUB_OUTPUT"
+            else
+              python3 -I ci/tools/deep-checks.py plan src "${a[@]}"
+            fi
           else
             echo 'mutation={"include":[]}' >> "$GITHUB_OUTPUT"
             echo "mutation_count=0" >> "$GITHUB_OUTPUT"
@@ -286,7 +320,7 @@ jobs:
       targets: ${{ steps.list.outputs.targets }}
       count: ${{ steps.list.outputs.count }}
     steps:
-      - name: The nightly run's deadline (11:45 UTC)
+      - name: The nightly run's deadline (6 h 30 min from its start)
         env:
           DEADLINE: ${{ needs.plan.outputs.deadline }}
         run: |
@@ -295,7 +329,7 @@ jobs:
           [ -n "$DEADLINE" ] || exit 0
           left=$(( (DEADLINE - $(date -u +%s)) / 60 ))
           echo "$left minutes left before the nightly run's deadline"
-          [ "$left" -ge 30 ] || { echo "::error::the nightly run stops at 11:45 UTC: this job does not start"; exit 1; }
+          [ "$left" -ge 30 ] || { echo "::error::the nightly run's deadline is near ($left min left): this job does not start"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.plan.outputs.sha }}
@@ -338,7 +372,7 @@ jobs:
       matrix:
         target: ${{ fromJSON(needs.fuzz-build.outputs.targets) }}
     steps:
-      - name: The nightly run's deadline (11:45 UTC)
+      - name: The nightly run's deadline (6 h 30 min from its start)
         env:
           DEADLINE: ${{ needs.plan.outputs.deadline }}
         run: |
@@ -347,7 +381,7 @@ jobs:
           [ -n "$DEADLINE" ] || exit 0
           left=$(( (DEADLINE - $(date -u +%s)) / 60 ))
           echo "$left minutes left before the nightly run's deadline"
-          [ "$left" -ge 30 ] || { echo "::error::the nightly run stops at 11:45 UTC: this job does not start"; exit 1; }
+          [ "$left" -ge 30 ] || { echo "::error::the nightly run's deadline is near ($left min left): this job does not start"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.plan.outputs.sha }}
@@ -399,7 +433,7 @@ jobs:
       max-parallel: ${{ fromJSON(needs.plan.outputs.par) }}   # the run's runner budget (see concurrency)
       matrix: ${{ fromJSON(needs.plan.outputs.mutation) }}
     steps:
-      - name: The nightly run's deadline (11:45 UTC)
+      - name: The nightly run's deadline (6 h 30 min from its start)
         env:
           DEADLINE: ${{ needs.plan.outputs.deadline }}
         run: |
@@ -408,7 +442,7 @@ jobs:
           [ -n "$DEADLINE" ] || exit 0
           left=$(( (DEADLINE - $(date -u +%s)) / 60 ))
           echo "$left minutes left before the nightly run's deadline"
-          [ "$left" -ge 30 ] || { echo "::error::the nightly run stops at 11:45 UTC: this job does not start"; exit 1; }
+          [ "$left" -ge 30 ] || { echo "::error::the nightly run's deadline is near ($left min left): this job does not start"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.plan.outputs.sha }}
@@ -473,7 +507,7 @@ jobs:
     env:
       OF: 6
     steps:
-      - name: The nightly run's deadline (11:45 UTC)
+      - name: The nightly run's deadline (6 h 30 min from its start)
         env:
           DEADLINE: ${{ needs.plan.outputs.deadline }}
         run: |
@@ -482,7 +516,7 @@ jobs:
           [ -n "$DEADLINE" ] || exit 0
           left=$(( (DEADLINE - $(date -u +%s)) / 60 ))
           echo "$left minutes left before the nightly run's deadline"
-          [ "$left" -ge 30 ] || { echo "::error::the nightly run stops at 11:45 UTC: this job does not start"; exit 1; }
+          [ "$left" -ge 30 ] || { echo "::error::the nightly run's deadline is near ($left min left): this job does not start"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.plan.outputs.sha }}
@@ -527,7 +561,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 200
     steps:
-      - name: The nightly run's deadline (11:45 UTC)
+      - name: The nightly run's deadline (6 h 30 min from its start)
         env:
           DEADLINE: ${{ needs.plan.outputs.deadline }}
         run: |
@@ -536,7 +570,7 @@ jobs:
           [ -n "$DEADLINE" ] || exit 0
           left=$(( (DEADLINE - $(date -u +%s)) / 60 ))
           echo "$left minutes left before the nightly run's deadline"
-          [ "$left" -ge 30 ] || { echo "::error::the nightly run stops at 11:45 UTC: this job does not start"; exit 1; }
+          [ "$left" -ge 30 ] || { echo "::error::the nightly run's deadline is near ($left min left): this job does not start"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.plan.outputs.sha }}
@@ -587,7 +621,7 @@ jobs:
       OPENSSL_VERSION: 3.0.22
       OPENSSL_SHA256: 67ebca7e50d17383028045486653492195b83db95f8558709701bb47b5c1ef81
     steps:
-      - name: The nightly run's deadline (11:45 UTC)
+      - name: The nightly run's deadline (6 h 30 min from its start)
         env:
           DEADLINE: ${{ needs.plan.outputs.deadline }}
         run: |
@@ -596,7 +630,7 @@ jobs:
           [ -n "$DEADLINE" ] || exit 0
           left=$(( (DEADLINE - $(date -u +%s)) / 60 ))
           echo "$left minutes left before the nightly run's deadline"
-          [ "$left" -ge 30 ] || { echo "::error::the nightly run stops at 11:45 UTC: this job does not start"; exit 1; }
+          [ "$left" -ge 30 ] || { echo "::error::the nightly run's deadline is near ($left min left): this job does not start"; exit 1; }
       - name: Install dependencies
         run: sudo apt-get update && sudo apt-get install -y clang-18 libclang-rt-18-dev
       - name: Build OpenSSL with MemorySanitizer
@@ -640,7 +674,7 @@ jobs:
       CC: clang-18
       OF: 5
     steps:
-      - name: The nightly run's deadline (11:45 UTC)
+      - name: The nightly run's deadline (6 h 30 min from its start)
         env:
           DEADLINE: ${{ needs.plan.outputs.deadline }}
         run: |
@@ -649,7 +683,7 @@ jobs:
           [ -n "$DEADLINE" ] || exit 0
           left=$(( (DEADLINE - $(date -u +%s)) / 60 ))
           echo "$left minutes left before the nightly run's deadline"
-          [ "$left" -ge 30 ] || { echo "::error::the nightly run stops at 11:45 UTC: this job does not start"; exit 1; }
+          [ "$left" -ge 30 ] || { echo "::error::the nightly run's deadline is near ($left min left): this job does not start"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.plan.outputs.sha }}
@@ -719,7 +753,7 @@ jobs:
     env:
       OF: 3
     steps:
-      - name: The nightly run's deadline (11:45 UTC)
+      - name: The nightly run's deadline (6 h 30 min from its start)
         env:
           DEADLINE: ${{ needs.plan.outputs.deadline }}
         run: |
@@ -728,7 +762,7 @@ jobs:
           [ -n "$DEADLINE" ] || exit 0
           left=$(( (DEADLINE - $(date -u +%s)) / 60 ))
           echo "$left minutes left before the nightly run's deadline"
-          [ "$left" -ge 30 ] || { echo "::error::the nightly run stops at 11:45 UTC: this job does not start"; exit 1; }
+          [ "$left" -ge 30 ] || { echo "::error::the nightly run's deadline is near ($left min left): this job does not start"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.plan.outputs.sha }}
@@ -781,7 +815,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - name: The nightly run's deadline (11:45 UTC)
+      - name: The nightly run's deadline (6 h 30 min from its start)
         env:
           DEADLINE: ${{ needs.plan.outputs.deadline }}
         run: |
@@ -790,7 +824,7 @@ jobs:
           [ -n "$DEADLINE" ] || exit 0
           left=$(( (DEADLINE - $(date -u +%s)) / 60 ))
           echo "$left minutes left before the nightly run's deadline"
-          [ "$left" -ge 30 ] || { echo "::error::the nightly run stops at 11:45 UTC: this job does not start"; exit 1; }
+          [ "$left" -ge 30 ] || { echo "::error::the nightly run's deadline is near ($left min left): this job does not start"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.plan.outputs.sha }}
@@ -819,7 +853,7 @@ jobs:
       # Signatures from at least this many distinct builder keys of guix.sigs.
       CORE_MIN_SIGNERS: 3
     steps:
-      - name: The nightly run's deadline (11:45 UTC)
+      - name: The nightly run's deadline (6 h 30 min from its start)
         env:
           DEADLINE: ${{ needs.plan.outputs.deadline }}
         run: |
@@ -828,7 +862,7 @@ jobs:
           [ -n "$DEADLINE" ] || exit 0
           left=$(( (DEADLINE - $(date -u +%s)) / 60 ))
           echo "$left minutes left before the nightly run's deadline"
-          [ "$left" -ge 30 ] || { echo "::error::the nightly run stops at 11:45 UTC: this job does not start"; exit 1; }
+          [ "$left" -ge 30 ] || { echo "::error::the nightly run's deadline is near ($left min left): this job does not start"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.plan.outputs.sha }}
