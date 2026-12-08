@@ -10,7 +10,7 @@
 # The release binary's symbols are checked (program_release_build, T12).
 
 set(GZP_SOURCES options.c datadir.c store_journal.c store_unlock.c keys.c net.c pchain.c notify.c executor.c testping.c
-                view.c api.c api_lobby.c api_calls.c wport.c sweep.c faults.c)
+                view.c api.c api_lobby.c api_calls.c activity.c wport.c sweep.c faults.c)
 
 foreach(variant release test)
   if(variant STREQUAL "release")
@@ -102,6 +102,7 @@ if(GZ_MEMCHECK)
   endif()
 endif()
 gz_add_test(program_view ${CMAKE_SOURCE_DIR}/tests/program/test_view.c gazpacho_program_test)
+gz_add_test(program_activity ${CMAKE_SOURCE_DIR}/tests/program/test_activity.c gazpacho_program_test)
 # Kind 0xffff (the signing engine's SEND bridge until P4.3) never reaches a
 # program, and the lobby's bridge, deleted in P4.2, stays deleted
 # (composite-node.md, tasks T-P42-1, T-P43-1).

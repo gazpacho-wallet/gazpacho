@@ -18,6 +18,7 @@
 #include "gazpacho/node.h"
 #include "gazpacho/terms.h"
 #include "gazpacho/view.h"
+#include "activity.h"
 #include "api.h"
 #include "api_lobby.h"
 
@@ -199,6 +200,17 @@ static void conditions_json(gz_jw *w, const gz_lobby_conditions_t *c)
     gz_jw_knull(w, "min_confirmations");
     gz_jw_kstr(w, "compare_with", c->current_only ? "current_value" : "whole_range");
     gz_jw_end_obj(w);
+}
+
+/* The saved copy's conditions (activity.c), from their encoding; none saved: no limits. */
+void gzp_api_conditions_bytes_json(gz_jw *w, const uint8_t *p, size_t n)
+{
+    gz_lobby_conditions_t c;
+    if (!cond_decode(p, n, &c)) {
+        gz_jw_null(w);
+        return;
+    }
+    conditions_json(w, &c);
 }
 
 /* The JSON conditions into the core's; 0 and *field on a bad value. */

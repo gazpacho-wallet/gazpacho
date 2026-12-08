@@ -18,6 +18,7 @@
 #include "gazpacho/node.h"
 #include "gazpacho/terms.h"
 #include "gazpacho/view.h"
+#include "activity.h"
 #include "api.h"
 #include "api_lobby.h"
 
@@ -284,6 +285,8 @@ static const char *term_name(uint8_t t)
     }
 }
 
+static void fit_rows(gz_jw *w, int cls, uint8_t term, uint64_t yours, uint64_t offered, const terms_t *t);
+
 /* fit (13.4), from GZ_VLB_FIT: the class, and the deciding term with both values. */
 static void fit_json(gz_jw *w, const gzp_view_obj_t *o, const terms_t *t)
 {
@@ -297,6 +300,11 @@ static void fit_json(gz_jw *w, const gzp_view_obj_t *o, const terms_t *t)
         yours = gz_get_u64(v.data + 2);
         offered = gz_get_u64(v.data + 10);
     }
+    fit_rows(w, cls, term, yours, offered, t);
+}
+
+static void fit_rows(gz_jw *w, int cls, uint8_t term, uint64_t yours, uint64_t offered, const terms_t *t)
+{
     gz_jw_obj(w);
     gz_jw_kstr(w, "class", fit_name(cls));
     gz_jw_kstr(w, "compared_with", "whole_range");
@@ -313,6 +321,46 @@ static void fit_json(gz_jw *w, const gzp_view_obj_t *o, const terms_t *t)
     gz_jw_end_arr(w);
     gz_jw_kint(w, "counted_from", t->ok ? t->o.minimum : 0);
     gz_jw_end_obj(w);
+}
+
+/* The saved copy's terms (activity.c): from the outer and current records as the entry holds them; the
+ * current record alone (values moved) is shown against no outer rules, as its raw values. */
+void gzp_api_terms_bytes_json(gz_jw *w, const uint8_t *outer, size_t outer_len, const uint8_t *current,
+                              size_t current_len)
+{
+    terms_t t;
+    memset(&t, 0, sizeof t);
+    if (outer_len && gz_terms_decode_outer(outer, outer_len, policy(), &t.o) == GZ_TERMS_OK) {
+        gz_terms_outer_digest(outer, outer_len, t.od);
+        if (current_len && gz_terms_decode_current(current, current_len, &t.o, &t.c) == GZ_TERMS_OK) {
+            gz_terms_current_digest(current, current_len, t.cd);
+            t.ok = 1;
+        }
+    }
+    if (t.ok) {
+        terms_json(w, &t);
+        return;
+    }
+    gz_jw_obj(w);                     /* not readable as terms now: the bytes, kept as they were */
+    char *hx = malloc(2 * (outer_len + current_len) + 1);
+    if (hx && outer_len) {
+        hex(outer, outer_len, hx);
+        gz_jw_kstr(w, "outer_hex", hx);
+    }
+    if (hx && current_len) {
+        hex(current, current_len, hx);
+        gz_jw_kstr(w, "current_hex", hx);
+    }
+    free(hx);
+    gz_jw_end_obj(w);
+}
+
+void gzp_api_fit18_json(gz_jw *w, const uint8_t f[18], const uint8_t *outer, size_t outer_len)
+{
+    terms_t t;
+    memset(&t, 0, sizeof t);
+    if (outer_len && gz_terms_decode_outer(outer, outer_len, policy(), &t.o) == GZ_TERMS_OK) t.ok = 1;
+    fit_rows(w, f[0], f[1], gz_get_u64(f + 2), gz_get_u64(f + 10), &t);
 }
 
 static void lobby_name(gz_jw *w, const terms_t *t)
