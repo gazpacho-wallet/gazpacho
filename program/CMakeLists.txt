@@ -339,6 +339,10 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_slice15
     COMMAND ${GZP_PY} ${GZP_T}/slice15.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/slice15)
   set_tests_properties(program_slice15 PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+  # S13's check of its checks: no member reads the lying servers, so no member read is counted there.
+  add_test(NAME program_slice15_blind
+    COMMAND ${GZP_PY} ${GZP_T}/slice15.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/slice15_blind "" --blind)
+  set_tests_properties(program_slice15_blind PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
   # Slice 1.5 plan S12 on regtest (X-2): the package-endpoint probe; a zero-fee version-3 parent
   # refused alone and accepted with its anchor-only child; the host's signed root kickoff sent
   # with its anchor-only child as one package to a 1 sat/vB node. Through gz-chain-test.

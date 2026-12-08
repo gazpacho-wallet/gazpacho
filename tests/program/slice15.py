@@ -87,8 +87,20 @@ def asked(log, op, path):
         return 0
 
 
-def s13(exe, work, rt):
-    name = "S13"
+def filler_block(rt):
+    """One block holding one unrelated transaction (the miner pays itself at 0.1 sat/vB) and
+    not the funding: two transactions, so a forged branch into it has depth 1 and position 1
+    and fails at the Merkle root, not at the coinbase check."""
+    t = rt.cli("-rpcwallet=miner", "-named", "sendtoaddress", "address=" + rt.node.address(),
+               "amount=0.001", "fee_rate=0.1")
+    rt.node.rpc("generateblock", rt.node.address(), [t.strip() if isinstance(t, str) else t])
+
+
+def s13(exe, work, rt, blind=False):
+    """blind: the check of the checks. m1 and m2 read only the honest server, so they never
+    see the lying ones: every count of member reads from the liars must then be 0, and the
+    test stops after step 0."""
+    name = "S13 blind" if blind else "S13"
     gets = os.path.join(work, "esplora-gets.log")   # one line per GET, every look-alike started below
     if os.path.exists(gets):
         os.remove(gets)
@@ -100,13 +112,17 @@ def s13(exe, work, rt):
     liars = [rk.Shim(rt.node, name="liar%d" % k, host=hn, log=os.path.join(work, "esplora-liar%d.log" % k))
              for k, hn in ((1, "127.0.0.1"), (2, "localhost"))]
     del os.environ["GZ_ESPLORA_LOG"]
-    w = TwoServerWorld(exe, work, "s13", rt, honest, {"m1": [hider]}, only={"m2": liars})
+    if blind:
+        w = TwoServerWorld(exe, work, "s13blind", rt, honest, {})
+    else:
+        w = TwoServerWorld(exe, work, "s13", rt, honest, {"m1": [hider]}, only={"m2": liars})
     tick = ("--test-sign-tick-ms", "100")
     try:
         addr = w.host_address()
         if not check(addr is not None, "%s: the host's first receive address" % name):
             return
-        rt.pay(addr, slice1.FUNDED_SAT)
+        paid = rt.pay(addr, slice1.FUNDED_SAT)
+        paid = paid.strip() if isinstance(paid, str) else paid
         h = w.host(*tick)
         if not check(started(h) and w.hkey is not None, "%s: the host starts on regtest" % name):
             return
@@ -136,32 +152,46 @@ def s13(exe, work, rt):
         # 0. a lie: the funding, only in the mempool, claimed six deep with a forged proof,
         # by m1's hider (m1's honest server disagrees) and by both of m2's servers (they agree)
         status_path, proof_path = "/tx/%s/status" % ftx, "/tx/%s/merkle-proof" % ftx
+        # six blocks of two transactions first, so every block a lie points into has two
+        for _ in range(6):
+            filler_block(rt)
         start_tip = rt.node.tip()
         lie_from = asked(gets, "hider", status_path)
         proof_from = sum(asked(gets, s.operator, proof_path) for s in liars)
         for s in [hider] + liars:
             s.lie(ftx, 6)
             st = s.get_json(status_path)
-            check(st.get("confirmed") and st.get("block_height") == start_tip - 5,
-                  "%s 0: %s claims the funding confirmed six deep (%s)" % (name, s.operator, st))
+            n_tx = rt.node.rpc("getblock", st["block_hash"], 1)["nTx"] if st.get("confirmed") else 0
+            check(st.get("confirmed") and st.get("block_height") == start_tip - 5 and n_tx >= 2,
+                  "%s 0: %s claims the funding confirmed six deep, in a block of %d transactions (%s)"
+                  % (name, s.operator, n_tx, st))
         check(honest.get_json("/tx/%s/status" % ftx) == {"confirmed": False}, "%s 0: the honest server: unconfirmed" % name)
-        # The chain moves on without the funding (empty blocks), so the lie stays six deep at
-        # every tip: at least three blocks, and on until m1 has read the lie and m2 has asked
-        # for the forged proof (when m2 asks depends on when its watch passes meet the tips).
+        # The chain moves on without the funding (blocks of one other transaction), so the lie
+        # stays six deep at every tip: at least three blocks, and on until m1 has read the lie
+        # and m2 has asked for the forged proof (when m2 asks depends on when its watch passes
+        # meet the tips).
         empty = 0
         while empty < 10:
-            rt.node.rpc("generateblock", rt.node.address(), [])
+            filler_block(rt)
             empty += 1
             time.sleep(3)
             reads = asked(gets, "hider", status_path) - lie_from
             proofs = sum(asked(gets, s.operator, proof_path) for s in liars) - proof_from
             if empty >= 3 and reads >= 1 and proofs >= 1:
                 break
+        if blind:
+            lied = {op: asked(gets, op, status_path) for op in ("hider", "liar1", "liar2")}
+            check(reads == 0 and proofs == 0 and not any(lied.values()),
+                  "%s: with no member pointed at the lying servers, no member read is counted there "
+                  "(m1 status %d, m2 proofs %d, all status %s)" % (name, reads, proofs, lied))
+            w.clean(name)
+            return
         check(reads >= 1, "%s 0: m1 read the hider's lie (%d status reads)" % (name, reads))
-        check(proofs >= 1, "%s 0: m2's two servers agreed, so m2 asked for the proof (%d times, %d empty blocks)"
+        check(proofs >= 1, "%s 0: m2's two servers agreed, so m2 asked for the proof (%d times, %d blocks)"
               % (name, proofs, empty))
         check(rt.node.tip() == start_tip + empty and rt.node.in_mempool(ftx),
-              "%s 0: %d empty blocks later the funding is still only in the mempool" % (name, empty))
+              "%s 0: %d blocks later the funding is still only in the mempool" % (name, empty))
+        time.sleep(5)   # a few more watch passes: a Live judged just after the proof would show by now
         check(not slice1.has(ms["m1"], r"fund-report scope=%s kind=1" % t.tag),
               "%s 0: m1 does not go Live on one server's forged burial" % name)
         check(not slice1.has(ms["m2"], r"fund-report scope=%s kind=1" % t.tag),
@@ -200,9 +230,12 @@ def s13(exe, work, rt):
               "%s: each party judged the factory Live exactly once" % name)
         # what everyone went Live on, and that nothing was lost
         tx = slice1.chain_tx(rt, txid)
-        check(tx.get("txid") in (txid, bytes.fromhex(txid)[::-1].hex()) and tx.get("confirmations", 0) >= 6,
-              "%s: the funding on chain is the txid the host logged at its broadcast, %d deep"
-              % (name, tx.get("confirmations", 0)))
+        block_txs = rt.cli("getblock", tx["blockhash"])["tx"] if tx.get("blockhash") else []
+        check(ftx in block_txs and tx.get("confirmations", 0) >= 6,
+              "%s: the funding is confirmed, %d deep, in a block that holds it" % (name, tx.get("confirmations", 0)))
+        check(len(tx["vin"]) == 1 and tx["vin"][0]["txid"] == paid
+              and not rt.cli("gettxout", paid, str(tx["vin"][0]["vout"])),
+              "%s: it spends the host's one paid coin, and nothing else does" % name)
         # the program logs no txid with a member's Live; what it watched is in the look-alikes' logs
         check(all(asked(gets, op, status_path) > 0 for op in ("honest", "hider", "liar1", "liar2")),
               "%s: m1 (honest, hider) and m2 (liar1, liar2) followed exactly that txid on each server" % name)
@@ -215,7 +248,8 @@ def s13(exe, work, rt):
               "%s: the factory output, %d sat, is unspent: nobody took it" % (name, round(out0["value"] * 1e8)))
         fee = round(sum(rt.cli("getrawtransaction", i["txid"], "1")["vout"][i["vout"]]["value"] for i in tx["vin"]) * 1e8
                     - sum(o["value"] for o in tx["vout"]) * 1e8)
-        check(fee >= tx["vsize"] * 0.1 and fee < tx["vsize"] * 0.2 + 2,
+        need = -(-tx["vsize"] // 10)   # 0.1 sat/vB, rounded up
+        check(need <= fee <= need + 1,
               "%s: its fee is %d sat for %d vB: 0.1 sat/vB" % (name, fee, tx["vsize"]))
         change = round(tx["vout"][1]["value"] * 1e8)
         check(round(out0["value"] * 1e8) + change + fee == slice1.FUNDED_SAT,
@@ -237,14 +271,15 @@ def s13(exe, work, rt):
 
 def main():
     exe, work = sys.argv[1], sys.argv[2]
-    bindir = sys.argv[3] if len(sys.argv) > 3 and sys.argv[3] else os.environ.get("GZ_BITCOIN_BIN", "")
+    pos = [a for a in sys.argv[3:] if a != "--blind"]
+    bindir = pos[0] if pos and pos[0] else os.environ.get("GZ_BITCOIN_BIN", "")
     if not bindir or not os.path.exists(os.path.join(bindir, "bitcoind")):
         print("SKIP: no bitcoind (give BITCOIN_BIN_DIR or GZ_BITCOIN_BIN)")
         return 77
     os.makedirs(work, exist_ok=True)
     rt = slice1.Regtest(bindir, work)
     try:
-        s13(exe, work, rt)
+        s13(exe, work, rt, blind="--blind" in sys.argv[3:])
     finally:
         rt.stop()
     return check.result("program_slice15", work)

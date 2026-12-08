@@ -259,7 +259,7 @@ def case_hide_freeze(net, hider, honest, coins):
         pair = (node + bytes.fromhex(sib)[::-1]) if pos % 2 == 0 else (bytes.fromhex(sib)[::-1] + node)
         node, pos = hashlib.sha256(hashlib.sha256(pair).digest()).digest(), pos // 2
     blk = net.nodes[0].rpc("getblock", st["block_hash"], 1)
-    check(mp.get("block_height") == tip - 2 and len(mp["merkle"]) == (blk["nTx"] - 1).bit_length()
+    check(mp.get("block_height") == tip - 2 and blk["nTx"] >= 2 and len(mp["merkle"]) == (blk["nTx"] - 1).bit_length()
           and mp["pos"] < blk["nTx"] and node[::-1].hex() != blk["merkleroot"],
           "D: lying: its Merkle branch has the block's depth and a position in it, and does not reach its root")
     hider.unlie()
