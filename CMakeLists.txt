@@ -605,6 +605,7 @@ add_subdirectory(ports/storage/crypto)
 
 # --- the key-less watchtower (core/tower, its tests and program/tower) ---
 add_subdirectory(core/tower)
+add_subdirectory(program/tower)
 add_subdirectory(tests/tower)
 
 # --- Signing engine: white-box tests of the guards no public input reaches ---
