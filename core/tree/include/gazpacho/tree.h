@@ -465,8 +465,8 @@ typedef struct {
     gz_exit_consts_t exit;              /* A, B, M (exit.md 4.3) */
     uint32_t funding_deadline_blocks;   /* 36 in Slice 1 (safety-rule.md 12 value 4) */
     uint32_t end_window;                /* 6 (messages.md 7.2 record 24) */
-    uint64_t min_tree_feerate;          /* the member's floor on R, satoshis per 1,000 vbytes; below 100
-                                           the relay floor of 100 applies (terms.md 4.4, row 193) */
+    uint64_t min_tree_feerate;          /* the member's floor on R, satoshis per 1,000 vbytes (row 193);
+                                           a design-2 member never accepts below 100 (terms.md 4.4) */
 } gz_tree_conditions_t;
 
 typedef struct { uint8_t txid[32]; uint32_t vout; } gz_tree_outpoint_t;

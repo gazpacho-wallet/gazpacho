@@ -1407,9 +1407,22 @@ static void d2_c3(void)
     S.cond.min_tree_feerate = 100; OK();
     S.cond.min_tree_feerate = 0; OK();
     S.cond.max_tree_feerate = 0; OK();
-    scenario(4, 2);                                     /* the INTERIM member has the same floor */
+    scenario(4, 2);                                     /* the INTERIM member has the same own floor */
     S.cond.min_tree_feerate = 101; EXPECT(GZ_CHK_C8_FEE_FLOOR, 9);
     S.cond.min_tree_feerate = 100; OK();
+    /* The relay floor of 100 (terms.md 4.4): terms at 99 sat/kvB, which the
+     * terms code accepts today, refused by a D2 member with no floor of its
+     * own; the rule off (an INTERIM member) accepts them. */
+    scenario_d2(4, 2);
+    S.outer.tree_feerate = 99; reseal();
+    if (gz_tree_params_profile(&S.outer, 4, GZ_TREE_PROFILE_D2, &S.prm) != GZ_TREE_P_OK) abort();
+    S.p.tree_feerate = 99; S.p.funding_amount = S.prm.funding_amount; refund();
+    S.cond.min_tree_feerate = 0; EXPECT(GZ_CHK_C8_FEE_FLOOR, 9);
+    scenario(4, 2);
+    S.outer.tree_feerate = 99; reseal();
+    if (gz_tree_params(&S.outer, 4, &S.prm) != GZ_TREE_P_OK) abort();
+    S.p.tree_feerate = 99; S.p.funding_amount = S.prm.funding_amount; refund();
+    S.cond.min_tree_feerate = 0; OK();
     /* The funding rule with P(R) on every channel: R(root) = 804,835 for
      * T1-4. The INTERIM funding (channels of 100,000) is refused under D2;
      * the rule switched off, its channel payout pays 253 below channel_sat. */
