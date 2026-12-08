@@ -1,7 +1,8 @@
 name: CI
 on:
-  push:
-    branches: [main]
+  # No push trigger: every merge to main comes through the merge queue, which
+  # already ran every check below on the exact merge commit, and the nightly
+  # run covers main again.
   pull_request:
   # The merge queue: every required check runs on the queue's merge commit,
   # heavy tier included.
@@ -46,8 +47,57 @@ concurrency:
 # Every third-party action is pinned to a full commit SHA; the comment names
 # the release. Update both together. What each job guards: docs/notes/ci.md.
 jobs:
+  # Does this pull request change documents only? Then the compiling and
+  # testing jobs below skip, and the document checks (no-addresses,
+  # specification vectors, handbook, check-tags in signer boundary, the import
+  # check) still run. Only a pull_request run without the full-ci label can be
+  # docs-only; the merge queue, the nightly run and a dispatch never are, so the
+  # queue still runs everything on the merge commit. Fails closed: anything
+  # unexpected (no merge commit, a failed diff, an empty diff) is "not
+  # docs-only", and the jobs that read this output also run when it failed.
+  changes:
+    name: docs-only change?
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.scope.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci')
+        with:
+          persist-credentials: false
+          # the pull request's merge commit and its first parent, the base
+          fetch-depth: 2
+      - name: Classify the changed files
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+        shell: bash
+        run: |
+          set -u -o pipefail
+          verdict=false
+          if [ "$EVENT" = pull_request ] && [ "$FULL_CI" != true ]; then
+            # HEAD is refs/pull/N/merge: HEAD^1 is the base, HEAD^2 the head.
+            # --no-renames: a file moved out of code into docs/ counts as a
+            # code deletion.
+            if git rev-parse --verify --quiet 'HEAD^2' > /dev/null &&
+               changed=$(git diff --no-renames --name-only 'HEAD^1' HEAD) &&
+               [ -n "$changed" ]; then
+              echo "changed files:"; printf '%s\n' "$changed"
+              # docs/ (the handbook included), spec/, specs/, and any *.md
+              if ! grep -Evq '^(docs/|spec/|specs/)|\.md$' <<< "$changed"; then verdict=true; fi
+            else
+              echo "::warning::could not list the pull request's changes: running every job"
+            fi
+          fi
+          echo "docs_only=$verdict" | tee -a "$GITHUB_OUTPUT"
+
   build-off-shard:
     name: build (OFF, shard ${{ matrix.shard }})
+    needs: changes
+    # !cancelled(): the build runs even if "changes" failed (fail closed).
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && needs.changes.outputs.docs_only == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -132,7 +182,7 @@ jobs:
   # The required check "build (OFF)": passes only if every shard passed.
   build-off:
     name: build (OFF)
-    needs: [build-off-shard, build-shard-lists]
+    needs: [changes, build-off-shard, build-shard-lists]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -141,13 +191,24 @@ jobs:
         env:
           RESULT: ${{ needs.build-off-shard.result }}
           LISTS: ${{ needs.build-shard-lists.result }}
+          EVENT: ${{ github.event_name }}
+          CHANGES: ${{ needs.changes.result }}
+          DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
         run: |
           echo "build (OFF) shards: $RESULT; shard lists: $LISTS"
+          # A docs-only pull request skips the shards; nothing else may.
+          if [ "$EVENT" = pull_request ] && [ "$CHANGES" = success ] && [ "$DOCS_ONLY" = true ] &&
+             [ "$RESULT" = skipped ] && [ "$LISTS" = skipped ]; then
+            echo "docs-only pull request: no build or test to run"; exit 0
+          fi
           [ "$RESULT" = success ] || { echo "::error::a build (OFF) shard failed or was cancelled ($RESULT)"; exit 1; }
           [ "$LISTS" = success ] || { echo "::error::the shards do not cover every test exactly once ($LISTS)"; exit 1; }
 
   build-on-shard:
     name: build (ON, shard ${{ matrix.shard }})
+    needs: changes
+    # As build (OFF)'s shards: skipped on a docs-only pull request only.
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && needs.changes.outputs.docs_only == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -216,7 +277,7 @@ jobs:
   # The required check "build (ON)": passes only if every shard passed.
   build-on:
     name: build (ON)
-    needs: [build-on-shard, build-shard-lists]
+    needs: [changes, build-on-shard, build-shard-lists]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -225,8 +286,16 @@ jobs:
         env:
           RESULT: ${{ needs.build-on-shard.result }}
           LISTS: ${{ needs.build-shard-lists.result }}
+          EVENT: ${{ github.event_name }}
+          CHANGES: ${{ needs.changes.result }}
+          DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
         run: |
           echo "build (ON) shards: $RESULT; shard lists: $LISTS"
+          # A docs-only pull request skips the shards; nothing else may.
+          if [ "$EVENT" = pull_request ] && [ "$CHANGES" = success ] && [ "$DOCS_ONLY" = true ] &&
+             [ "$RESULT" = skipped ] && [ "$LISTS" = skipped ]; then
+            echo "docs-only pull request: no build or test to run"; exit 0
+          fi
           [ "$RESULT" = success ] || { echo "::error::a build (ON) shard failed or was cancelled ($RESULT)"; exit 1; }
           [ "$LISTS" = success ] || { echo "::error::the shards do not cover every test exactly once ($LISTS)"; exit 1; }
 
@@ -234,8 +303,9 @@ jobs:
   # twice and none missing.
   build-shard-lists:
     name: build shards cover every test once
-    needs: [build-off-shard, build-on-shard]
-    if: always()
+    needs: [changes, build-off-shard, build-on-shard]
+    # Skipped with the shards on a docs-only pull request, and only then.
+    if: ${{ always() && !(github.event_name == 'pull_request' && needs.changes.result == 'success' && needs.changes.outputs.docs_only == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -326,6 +396,14 @@ jobs:
 
   clang:
     name: clang (${{ matrix.name }})
+    needs: changes
+    # Required checks from a matrix: a job skipped by its own if: reports one
+    # check with the name unexpanded ("clang (${{ matrix.name }})"), and the
+    # required "clang (plain)" would wait forever. So the job always runs, and
+    # on a docs-only pull request its steps skip and it passes in seconds.
+    if: ${{ !cancelled() }}
+    env:
+      DOCS_ONLY: ${{ github.event_name == 'pull_request' && needs.changes.outputs.docs_only == 'true' }}
     runs-on: ubuntu-24.04
     # ASan+UBSan took 18 to 19.5 minutes, then was cancelled at 20 (#66)
     timeout-minutes: 35
@@ -338,16 +416,22 @@ jobs:
           - name: ASan+UBSan
             config: clang-asan
     steps:
+      - name: Docs-only pull request
+        if: env.DOCS_ONLY == 'true'
+        run: echo 'docs-only pull request, no build or test to run'
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.DOCS_ONLY != 'true'
         with:
           persist-credentials: false
       - name: Install, configure and build (clang 18, Release, GZ_SANITIZE OFF or ON)
         # .github/actions/gz-build/configs.sh: clang-plain, clang-asan (CC=clang-18).
+        if: env.DOCS_ONLY != 'true'
         uses: ./.github/actions/gz-build
         with:
           config: ${{ matrix.config }}
       - name: Test
         # The slow wallet break-checks run in the gcc build only.
+        if: env.DOCS_ONLY != 'true'
         run: ctest --test-dir build --output-on-failure --timeout 600 -LE slow -j "$(nproc)"
       - name: Keep the program tests' logs when a test fails
         # Each process of a tests/program run writes NAME.log in its folder
@@ -550,6 +634,9 @@ jobs:
 
   interface:
     name: interface in a browser
+    needs: changes
+    # Not a required check: skipped on a docs-only pull request only.
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && needs.changes.outputs.docs_only == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
