@@ -1725,10 +1725,11 @@ static void test_failed(void)
         CHECK(count_bcast_after(step_txid(0), mark) >= 1);
     }
 
-    /* M1: step 1's input spent long ago by something other than step 1 (its
-     * input watch and step 1's txid watch both say so, with no height): the
-     * only other spend the member signed for is the host's timeout leaf, so
-     * this is the host's lawful sweep (S2), the end, and no alarm. */
+    /* M1, at or below the timeout (reviews of P4, M1): step 1's input spent
+     * long ago by something other than step 1 (its input watch and step 1's
+     * txid watch both say so, with no height) while the host's timeout leaf
+     * cannot yet have been mined: not the host's sweep. At risk, not ended,
+     * and step 1 is still sent, every tip (it wins if the view was wrong). */
     fresh_member(4, 2, &m);
     confirm_prefix(1);
     {
@@ -1736,6 +1737,29 @@ static void test_failed(void)
         input_op(&PLAN, 1, &o);
         chain_force(&o);
         for (int i = 0; i < 3; i++) chain_mine();
+        FAIL_OP[N_FAIL_OP++] = o;
+        tip_events();
+        CHECK(PLAN.node[PLAN.step[1].node].cltv != 0 && TIP <= PLAN.node[PLAN.step[1].node].cltv);
+        begin(GZ_XE_WHY_USER);
+        CHECK(!ended(&how));
+        CHECK(has_log("exit_watch_failed") && count_log("unexplained_spend") == 1);
+        size_t mark = NBC;
+        block();
+        block();
+        CHECK(!ended(&how) && count_bcast_after(step_txid(1), mark) >= 2);
+    }
+
+    /* M1, above the timeout: the same answers once the tip has passed step
+     * 1's input's timeout height. The only other spend the member signed for
+     * is the host's timeout leaf, now valid: the host's lawful sweep (S2), the
+     * end, and no alarm. */
+    fresh_member(4, 2, &m);
+    confirm_prefix(1);
+    {
+        gz_outpoint_t o;
+        input_op(&PLAN, 1, &o);
+        chain_force(&o);
+        while (TIP <= PLAN.node[PLAN.step[1].node].cltv + 3) chain_mine();
         FAIL_OP[N_FAIL_OP++] = o;
         tip_events();
         begin(GZ_XE_WHY_USER);

@@ -1170,6 +1170,70 @@ static void test_live_picks_its_round(void)
     FUND_LABEL = "gazpacho test funding";
 }
 
+/* Reviews of P4 (revp4a H1, revp4b L1): K1 planned at its ack; K2 goes Live
+ * while only K1's round is held, so no plan of K2 can be made. K1's plan
+ * spends a funding output that never went Live: leave-alone refuses it
+ * (409 no_exit_plan), nothing is broadcast, the view says the plan is
+ * missing, and so after a restart; once K2's round is held, the plan is made
+ * from K2 at the next tip and leave-alone publishes K2's path. */
+static void test_live_stale_plan_refused(void)
+{
+    h_t h;
+    int m0 = -1;
+    uint8_t k2_leaf[32];
+    gz_bytes_t v;
+    t1_terms(&TERMS);
+    TERMS.target = 16;
+    FUND_LABEL = "gazpacho test funding K2";
+    build(4);
+    for (uint32_t i = 0; i < NMEM && m0 < 0; i++)
+        if (P.depth[i] == 2) m0 = (int)i;
+    if (m0 < 0) { CHECK(0); FUND_LABEL = "gazpacho test funding"; return; }
+    memcpy(k2_leaf, leaf_txid((uint32_t)m0), 32);
+    gz_outpoint_t k2 = fund_op();
+    FUND_LABEL = "gazpacho test funding K1";
+    build(4);
+    node_with_signing(&h);
+    h.on_view = tap;
+    gz_c_test_exit_verify((gz_node_t *)h.n, yes_verify);
+    INJ_ROUND = 0;
+    inject(&h, (uint32_t)m0, GZ_SIGN_ROUND_COMPLETE, 1, 1);   /* K1 alone */
+    gz_xs_want_plan((gz_node_t *)h.n, SCOPE);                 /* K1's ack */
+    chain_ev(&h, GZ_CHAIN_NEW_TIP, 290000);
+    CHECK(h_records_of(&h, GZ_XE_REC_PLAN) == 1);
+    gz_c_test_exit_arm_scope((gz_node_t *)h.n, SCOPE, &k2);   /* K2 goes Live, its round not held */
+    h_cmd(&h, GZ_TE_CMD_EXIT_LIVE, NULL, 0);
+    CHECK(h_records_of(&h, GZ_XE_REC_PLAN) == 1);             /* no plan of K2 */
+    CHECK(vf_u8(GZ_VFA_EXIT) == GZ_VFA_EXIT_MISSING);
+    size_t m = h_mark(&h);
+    leave(&h, GZ_CMD_LEAVE_ALONE);
+    CHECK(h_said(&h, m, "result 409 no_exit_plan"));
+    CHECK(h_count(&h, m, GZ_ACTION_BROADCAST) == 0 && h_count(&h, m, GZ_ACTION_BROADCAST_PACKAGE) == 0);
+    CHECK(h_restart(&h) == GZ_OK);                            /* the same after a start */
+    gz_c_test_exit_verify((gz_node_t *)h.n, yes_verify);      /* the new node's stand-in verifier */
+    CHECK(vf_u8(GZ_VFA_EXIT) == GZ_VFA_EXIT_MISSING);
+    m = h_mark(&h);
+    leave(&h, GZ_CMD_LEAVE_ALONE);
+    CHECK(h_said(&h, m, "result 409 no_exit_plan"));
+    CHECK(h_count(&h, m, GZ_ACTION_BROADCAST) == 0 && h_count(&h, m, GZ_ACTION_BROADCAST_PACKAGE) == 0);
+    FUND_LABEL = "gazpacho test funding K2";                  /* K2's round comes */
+    build(4);
+    INJ_ROUND = 1;
+    inject(&h, (uint32_t)m0, GZ_SIGN_ROUND_COMPLETE, 1, 1);
+    chain_ev(&h, GZ_CHAIN_NEW_TIP, 290001);                   /* tried again at the tip */
+    CHECK(h_records_of(&h, GZ_XE_REC_PLAN) == 2);
+    CHECK(vf_u8(GZ_VFA_EXIT) == GZ_VFA_EXIT_READY);
+    CHECK(vf_field(GZ_VFA_EXIT_STEPS, &v) && v.len == 4 * 34 && memcmp(v.data + 3 * 34 + 2, k2_leaf, 32) == 0);
+    chain_ev(&h, GZ_CHAIN_NEW_TIP, 290002);
+    m = h_mark(&h);
+    leave(&h, GZ_CMD_LEAVE_ALONE);
+    CHECK(h_said(&h, m, "result 202"));
+    CHECK_NO_NODE_ERROR(&h);
+    h_free(&h);
+    INJ_ROUND = 0;
+    FUND_LABEL = "gazpacho test funding";
+}
+
 /* M4 (engineering review of #135): leave-alone goes through the API's
  * request check: a request id sent again with the same request answers the
  * first answer again (replayed, nothing done twice); with another request,
@@ -1241,6 +1305,7 @@ int main(void)
     test_plan_before_live();
     test_live_without_plan();
     test_live_picks_its_round();
+    test_live_stale_plan_refused();
     test_leave_request_ids();
     free(EXIT_MEM);
     return check_done();

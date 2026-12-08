@@ -929,10 +929,12 @@ static gz_status_t decide_member(gz_xe_t *x, gz_action_list_t *out)
             if ((st = failed_input(x, node, &wait, out)) != GZ_OK || wait) return st;
             /* Its txid is not on chain: something else spent it, long ago, at
              * a height nobody can say. Below the funding output the only other
-             * spend the member signed for is the host's timeout leaf: the
-             * host's lawful sweep (S2), the end (audit A, M1). The funding has
-             * no host path: unexplained, at risk, and the step is still sent. */
-            if (p->node[node].cltv != 0) return end_exit(x, GZ_XE_END_HOST_TIMEOUT, out);
+             * spend the member signed for is the host's timeout leaf, valid
+             * only in a block above its height: once the tip has passed it,
+             * the host's lawful sweep (S2), the end (audit A, M1). At or below
+             * it, and for the funding (no host path): unexplained, at risk,
+             * and the step is still sent (reviews of P4, M1). */
+            if (p->node[node].cltv != 0 && x->tip > p->node[node].cltv) return end_exit(x, GZ_XE_END_HOST_TIMEOUT, out);
             if ((st = at_risk(x, i, out)) != GZ_OK) return st;
         } else if (f->known && f->conf >= 1 && memcmp(f->spender, p->node[node].txid, 32) != 0) {
             /* Taken by something else, buried: the host's sweep (S2) ends the
