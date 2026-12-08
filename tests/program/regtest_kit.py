@@ -304,6 +304,7 @@ class Shim:
         """(status, text, headers) of one GET, or POST when body is given."""
         data = None if body is None else (body if isinstance(body, bytes) else body.encode())
         req = urllib.request.Request(self.url + path, data=data, method="GET" if body is None else "POST")
+        req.add_header("X-Gz-Probe", "test")   # logged as by=test: not a program's request
         if body is not None:
             req.add_header("Content-Type", ctype)
         try:

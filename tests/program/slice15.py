@@ -77,12 +77,13 @@ def mine_watch(rt, n, procs, t, pause=2):
 
 
 def asked(log, op, path):
-    """How many GETs of `path` the look-alike of operator `op` answered, from the
-    GZ_ESPLORA_LOG file every look-alike of this run writes."""
+    """How many GETs of `path` the member programs sent the look-alike of operator `op`,
+    from the GZ_ESPLORA_LOG file every look-alike of this run writes. The test's own
+    requests (Shim.request, logged by=test) are not counted."""
     rx = re.compile(r" op=%s .* %s$" % (re.escape(op), re.escape(path)))
     try:
         with open(log) as f:
-            return sum(1 for line in f if rx.search(line.rstrip()))
+            return sum(1 for line in f if rx.search(line.rstrip()) and " by=test " not in line)
     except OSError:
         return 0
 
@@ -238,7 +239,7 @@ def s13(exe, work, rt, blind=False):
               "%s: it spends the host's one paid coin, and nothing else does" % name)
         # the program logs no txid with a member's Live; what it watched is in the look-alikes' logs
         check(all(asked(gets, op, status_path) > 0 for op in ("honest", "hider", "liar1", "liar2")),
-              "%s: m1 (honest, hider) and m2 (liar1, liar2) followed exactly that txid on each server" % name)
+              "%s: m1 (honest, hider) and m2 (liar1, liar2) themselves asked each server about that txid" % name)
         if not check(len(tx.get("vout", [])) == 2 and tx["vout"][0]["scriptPubKey"]["type"] == "witness_v1_taproot",
                      "%s: it pays the factory (output 0, taproot) and the host's change, nothing else" % name):
             return

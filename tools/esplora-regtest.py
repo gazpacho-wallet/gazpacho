@@ -12,8 +12,9 @@ its watches, its broadcasts and the wallet's coins then meet a real chain.
 Listens on 127.0.0.1 only, on a port the system picks, written to
 LISTEN_PORT_FILE. Reads the RPC cookie of the regtest node in BITCOIN_DATADIR.
 With GZ_ESPLORA_LOG set to a file name, one line per GET is appended to it:
-the time, the client's port, the wait for the lock, the time taken, the
-status and the path (what a chain worker asked, and when).
+the time, the client's port, the operator, "by=test" for a request the test
+itself sent (header X-Gz-Probe: test), the wait for the lock, the time taken,
+the status and the path (what a chain worker asked, and when).
 With GZ_ESPLORA_THROTTLE set to N:W, it throttles as a public server does:
 a GET beyond N in the last W seconds, from any client, is answered 429 Too
 Many Requests (program_chain_throttle; signet run 2's preparation).
@@ -471,9 +472,10 @@ class H(BaseHTTPRequestHandler):
         log = os.environ.get("GZ_ESPLORA_LOG")
         if log:
             with open(log, "a") as f:
-                f.write("%.3f port=%d%s wait=%.3f took=%.3f code=%d %s%s" % (
-                    t0, self.client_address[1], " op=" + NAME if NAME else "", t1 - t0, time.time() - t1,
-                    r[0], self.path, chr(10)))
+                f.write("%.3f port=%d%s%s wait=%.3f took=%.3f code=%d %s%s" % (
+                    t0, self.client_address[1], " op=" + NAME if NAME else "",
+                    " by=test" if self.headers.get("X-Gz-Probe") == "test" else "",
+                    t1 - t0, time.time() - t1, r[0], self.path, chr(10)))
 
     def do_POST(self):
         n = int(self.headers.get("Content-Length", "0"))
