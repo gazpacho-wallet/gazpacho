@@ -86,6 +86,11 @@ void gz_tree_timeout_leaf(uint32_t cltv, const uint8_t host_key[33], uint8_t lea
     timelock_leaf(cltv, 0xb1, host_key, leaf_hash);
 }
 
+void gz_tree_csv_leaf(uint32_t csv, const uint8_t host_key[33], uint8_t leaf_hash[32])
+{
+    timelock_leaf(csv, 0xb2, host_key, leaf_hash);
+}
+
 static void taptweak(const uint8_t internal[32], const uint8_t *merkle, uint8_t out[32])
 {
     tr_sha256_t s;

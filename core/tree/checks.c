@@ -24,6 +24,7 @@ uint16_t gz_tree_reason(gz_chk_t c)
     case GZ_CHK_C8_END_WINDOW: case GZ_CHK_C8_END_LOCKTIME: case GZ_CHK_C8_EXIT_TIME: case GZ_CHK_C8_UNDERFUNDED: case GZ_CHK_C8_DUST:
     case GZ_CHK_C8_IMPORT_MINIMUM: case GZ_CHK_C8_LEAF_KIND: case GZ_CHK_C8_OWN_LEAF:
     case GZ_CHK_C8_CHANNEL_TERMS: case GZ_CHK_C8_CHANNEL_OWN: case GZ_CHK_C6_TIERS:
+    case GZ_CHK_C8_SCRIPT_PATH:
         return GZ_REASON_CONDITIONS;
     case GZ_CHK_C8A_TERMS_RECORD: case GZ_CHK_C8A_TERMS_DIFFER:
     case GZ_CHK_C1_PARTICIPANTS: case GZ_CHK_C1_DUPLICATE_KEY: case GZ_CHK_C1_BAD_KEY: case GZ_CHK_C1_HOST_KEY:
@@ -95,6 +96,7 @@ static const char CHK_NAMES[] =
     "c8_channel_terms\0"
     "c8_channel_own\0"
     "c6_tiers\0"
+    "c8_script_path\0"
     "c5_unknown_path\0"
     "crypto\0"
     "argument\0"
@@ -325,6 +327,96 @@ static int check_path(const gz_tree_t *t, uint32_t member, uint32_t E, gz_tree_v
     return 1;
 }
 
+/* ------------------------------------------------- design 2 (C1 to C3) */
+
+static const uint8_t D2_P2A[4] = {0x51, 0x02, 0x4e, 0x73};
+
+static int is_p2tr_of(const uint8_t *script, size_t len, const uint8_t key[32])
+{
+    return len == 34 && script[0] == 0x51 && script[1] == 0x20 && tr_eq(script + 2, key, 32);
+}
+
+/* The node that spends output `o` of node `i`, or -1. */
+static int spender_of(const gz_tree_t *t, uint32_t i, uint32_t o)
+{
+    uint32_t j;
+    for (j = i + 1; j < t->n_nodes; j++)
+        if (t->node[j].parent == (int16_t)i && t->node[j].parent_vout == o) return (int)j;
+    return -1;
+}
+
+gz_chk_t gz_tree_d2_tree_check(const gz_tree_t *t, const gz_tree_build_in_t *bi, const gz_tree_crypto_t *cr,
+                               int32_t *at)
+{
+    uint32_t i, o, csv;
+    int32_t dummy;
+    uint8_t internal[32], key[32], leaf[32];
+    if (!at) at = &dummy;
+    *at = -1;
+    if (!t || !bi || !cr || !cr->agg_tweak || !bi->host_key || !bi->member_keys || t->n_nodes == 0
+        || t->n_nodes > GZ_TREE_MAX_NODES || t->n_members != bi->n_members)
+        return GZ_CHK_ARGUMENT;
+    csv = bi->lstock_csv ? bi->lstock_csv : GZ_TREE_LSTOCK_DEFAULT;
+    /* First, every node: no timeout and no Merkle root, the spent output
+     * exactly the BIP 86 key of its signers' aggregate, so only all of them
+     * together can spend it (D2-13R for the leaf kickoff's output). A tree
+     * with a script path is refused for it (reason 9) wherever it is. */
+    for (i = 0; i < t->n_nodes; i++) {
+        const gz_tree_node_t *nd = &t->node[i];
+        *at = (int32_t)i;
+        if (nd->count == 0 || (uint32_t)nd->first + nd->count > bi->n_members) return GZ_CHK_C5_UNKNOWN_PATH;
+        if (nd->cltv != 0 || nd->has_merkle) return GZ_CHK_C8_SCRIPT_PATH;
+        if (!cr->agg_tweak(cr->ctx, bi->host_key, bi->member_keys + nd->first, nd->count, NULL, internal, key))
+            return GZ_CHK_CRYPTO;
+        if (!is_p2tr_of(nd->spent_script, 34, key)) return GZ_CHK_C8_SCRIPT_PATH;
+    }
+    /* Then every input and output. */
+    for (i = 0; i < t->n_nodes; i++) {
+        const gz_tree_node_t *nd = &t->node[i];
+        *at = (int32_t)i;
+        /* nSequence 1, read from the bytes signed. */
+        if (nd->tx_len < TX_SEQUENCE_AT + 4 || tr_rd_le32(nd->tx + TX_SEQUENCE_AT) != GZ_TREE_D2_NSEQUENCE)
+            return GZ_CHK_C5_UNKNOWN_PATH;
+        for (o = 0; o < nd->n_out; o++) {
+            const uint8_t *sc = nd->out_script[o];
+            uint8_t len = nd->out_script_len[o];
+            int j;
+            switch (nd->out_kind[o]) {
+            case GZ_OUT_ANCHOR:
+                if (nd->out_amount[o] != GZ_TREE_ANCHOR_SAT || len != 4 || !tr_eq(sc, D2_P2A, 4))
+                    return GZ_CHK_C5_UNKNOWN_PATH;
+                break;
+            case GZ_OUT_CHILD:
+            case GZ_OUT_STATE:
+                j = spender_of(t, i, o);
+                if (j < 0 || len != 34 || !tr_eq(sc, t->node[j].spent_script, 34)
+                    || (nd->out_kind[o] == GZ_OUT_CHILD) != (nd->kind == GZ_NODE_FIXED)
+                    || (nd->out_kind[o] == GZ_OUT_STATE) != (t->node[j].kind == GZ_NODE_LEAF_STATE))
+                    return GZ_CHK_C5_UNKNOWN_PATH;
+                break;
+            case GZ_OUT_CHANNEL:
+                /* The leaf transaction's own BIP 86 script. */
+                if (nd->kind != GZ_NODE_LEAF_STATE || len != 34 || !tr_eq(sc, nd->spent_script, 34))
+                    return GZ_CHK_C5_UNKNOWN_PATH;
+                break;
+            case GZ_OUT_LSTOCK:
+                /* Exactly the aggregate with its one CSV leaf, at the proposal's delay. */
+                if (nd->kind != GZ_NODE_LEAF_STATE || nd->count != 1 || nd->lstock_csv != csv)
+                    return GZ_CHK_C5_UNKNOWN_PATH;
+                gz_tree_csv_leaf(csv, bi->host_key, leaf);
+                if (!cr->agg_tweak(cr->ctx, bi->host_key, bi->member_keys + nd->first, 1, leaf, internal, key))
+                    return GZ_CHK_CRYPTO;
+                if (!is_p2tr_of(sc, len, key)) return GZ_CHK_C5_UNKNOWN_PATH;
+                break;
+            default:
+                return GZ_CHK_C5_UNKNOWN_PATH;
+            }
+        }
+    }
+    *at = -1;
+    return GZ_CHK_OK;
+}
+
 /* The stored terms again (review B, B1). The tree's amounts, fee, depth, end
  * height and timeouts are derived from the outer rules, so their bounds are
  * re-checked here rather than trusted to whoever filled the struct: terms.md
@@ -366,6 +458,9 @@ void gz_tree_member_check(const gz_tree_member_in_t *in, const gz_tree_proposal_
     gz_terms_current_t rc;
     uint32_t n, own = 0, i, found = 0, leaves_of_mine = 0;
     int64_t expect, E;
+    int d2;
+    gz_chk_t c;
+    int32_t at;
     if (!v) return;
     memset(v, 0, sizeof *v);
     v->at = -1;
@@ -374,12 +469,14 @@ void gz_tree_member_check(const gz_tree_member_in_t *in, const gz_tree_proposal_
         || !in->outer_rec || !in->outer_sig || !in->frozen_rec || !in->frozen_sig || !in->host_pinned_key || !in->policy
         || !in->crypto->point_valid || !in->crypto->verify || !in->crypto->agg_tweak
         || !in->import_build || !in->import_out
-        || (in->n_exposures && !in->exposures) || (in->n_unresolved && !in->unresolved)) {
+        || (in->n_exposures && !in->exposures) || (in->n_unresolved && !in->unresolved)
+        || (in->profile != 0 && in->profile != GZ_TREE_PROFILE_INTERIM && in->profile != GZ_TREE_PROFILE_D2)) {
         fail(v, GZ_CHK_ARGUMENT, -1);
         return;
     }
     o = in->outer;
     cond = in->cond;
+    d2 = in->profile == GZ_TREE_PROFILE_D2;
 
     /* C8a: the frozen terms, as named in the member's own ready. */
     if (p->purpose != 1) { fail(v, GZ_CHK_C8A_PURPOSE, -1); return; }
@@ -468,7 +565,7 @@ void gz_tree_member_check(const gz_tree_member_in_t *in, const gz_tree_proposal_
     if (!check_funding(in, p, keys, v)) return;
 
     /* C1: rebuilt here, from the rules, then compared with the import. */
-    bi.profile = GZ_TREE_PROFILE_INTERIM;       /* a D2 proposal is not checked here yet (pieces C1, C2) */
+    bi.profile = d2 ? GZ_TREE_PROFILE_D2 : GZ_TREE_PROFILE_INTERIM;   /* the member's own, never the proposal's */
     bi.levels = prm.levels;
     bi.n_levels = prm.n_levels;
     bi.fixed_levels = p->fixed_levels;
@@ -508,8 +605,15 @@ void gz_tree_member_check(const gz_tree_member_in_t *in, const gz_tree_proposal_
         fail(v, GZ_CHK_C8_CHANNEL_OWN, (int32_t)own);
         return;
     }
-    /* C5. */
-    if (!check_path(t, own, p->end_height, v)) return;
+    if (d2) {
+        /* C1 and C5, design 2: no script path the host could use on any
+         * shared output, on the bytes (exit.md 3.3, D2-13R). The payouts
+         * follow in piece C2. */
+        if ((c = gz_tree_d2_tree_check(t, &bi, in->crypto, &at)) != GZ_CHK_OK) { fail(v, c, at); return; }
+    } else {
+        /* C5. */
+        if (!check_path(t, own, p->end_height, v)) return;
+    }
     /* C6: one tier, every tree transaction in it. */
     if (p->n_tiers != 1 || p->tier_sizes[0] != t->n_nodes) { fail(v, GZ_CHK_C6_TIERS, -1); return; }
     /* C7: one tree per funding output. */

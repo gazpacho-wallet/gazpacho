@@ -360,7 +360,8 @@ d2-rebuild-order	core/tree/checks.c	|| par < -1 || par >= (int32_t)i)	|| par < -
 d2-rebuild-no-sighash	core/tree/checks.c	            || !tr_eq(im->node[i].sighash, n->sighash, 32))	            )
 d2-rebuild-outpoints-excluded	core/tree/checks.c	if (im->node[i].tx_len != n->tx_len || !tr_eq(im->node[i].tx, n->tx, n->tx_len)	if (im->node[i].tx_len != n->tx_len || !tr_eq(im->node[i].tx, n->tx, 5) || !tr_eq(im->node[i].tx + 41, n->tx + 41, n->tx_len - 41U)
 d2-rebuild-interim	core/tree/checks.c	d2 = bi->profile == GZ_TREE_PROFILE_D2;	d2 = 0;
-d2-checks-profile	core/tree/checks.c	bi.profile = GZ_TREE_PROFILE_INTERIM;	bi.profile = GZ_TREE_PROFILE_D2;
+d2-checks-profile	core/tree/checks.c	bi.profile = d2 ? GZ_TREE_PROFILE_D2 : GZ_TREE_PROFILE_INTERIM;	bi.profile = GZ_TREE_PROFILE_D2;
+d2c1-checks-interim	core/tree/checks.c	bi.profile = d2 ? GZ_TREE_PROFILE_D2 : GZ_TREE_PROFILE_INTERIM;	bi.profile = GZ_TREE_PROFILE_INTERIM;
 # equivalent d2-rebuild-link-vout: the index bytes are not rewritten, so a wrong index stays in the bytes and the comparison with the rules refuses it at the same node (test b2_tampered); kept as the design's link check (2.4 (c) step 1)
 # equivalent d2-rebuild-outpoints-excluded: the sighash comparison covers the outpoint (sha_prevouts), so the bytes are compared twice; kept because the design names both
 # equivalent c1-import-bytes: since B2 the sighash comparison covers every byte of a one-input transaction with an empty scriptSig (the rebuild refuses any other); kept as defence in depth
@@ -392,3 +393,12 @@ d2-import-dist-script	core/tree/import/tree_import.c	        memcpy(outs[i].scri
 d2-import-dist-lock	core/tree/import/tree_import.c	factory_build_distribution_tx_unsigned(f, outs, n, E)	factory_build_distribution_tx_unsigned(f, outs, n, E - 1)
 d2-import-dist-profile	core/tree/import/tree_import.c	 || !in || in->profile != GZ_TREE_PROFILE_D2) return GZ_TREE_I_ARGUMENT;	 || !in) return GZ_TREE_I_ARGUMENT;
 d2-model-spare-leaf	core/tree/model.c	        memcpy(s->lstock_merkle, lmerkle, 32);\n	
+# --- design 2, piece C1 (checks.c)
+d2c1-cltv-ignored	core/tree/checks.c	if (nd->cltv != 0 || nd->has_merkle) return GZ_CHK_C8_SCRIPT_PATH;	if (nd->has_merkle) return GZ_CHK_C8_SCRIPT_PATH;
+d2c1-merkle-ignored	core/tree/checks.c	if (nd->cltv != 0 || nd->has_merkle) return GZ_CHK_C8_SCRIPT_PATH;	if (nd->cltv != 0) return GZ_CHK_C8_SCRIPT_PATH;
+d2c1-key-not-compared	core/tree/checks.c	if (!is_p2tr_of(nd->spent_script, 34, key)) return GZ_CHK_C8_SCRIPT_PATH;	
+d2c1-nsequence-ignored	core/tree/checks.c	|| tr_rd_le32(nd->tx + TX_SEQUENCE_AT) != GZ_TREE_D2_NSEQUENCE)	)
+d2c1-channel-script	core/tree/checks.c	if (nd->kind != GZ_NODE_LEAF_STATE || len != 34 || !tr_eq(sc, nd->spent_script, 34))	if (nd->kind != GZ_NODE_LEAF_STATE || len != 34)
+d2c1-spare-script	core/tree/checks.c	if (!is_p2tr_of(sc, len, key)) return GZ_CHK_C5_UNKNOWN_PATH;	
+d2c1-anchor-amount	core/tree/checks.c	if (nd->out_amount[o] != GZ_TREE_ANCHOR_SAT || len != 4	if (len != 4
+d2c1-child-script	core/tree/checks.c	if (j < 0 || len != 34 || !tr_eq(sc, t->node[j].spent_script, 34)	if (j < 0 || len != 34

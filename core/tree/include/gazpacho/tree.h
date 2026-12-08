@@ -262,6 +262,9 @@ gz_tree_b_err_t gz_tree_build(const gz_tree_build_in_t *in, const gz_tree_crypto
  * no curve code: the exit engine's host-side profile check (exit.md 6.8,
  * "The host's profile check") rebuilds it from `cltv` and the host's key. */
 void gz_tree_timeout_leaf(uint32_t cltv, const uint8_t host_key[33], uint8_t leaf_hash[32]);
+/* The spare liquidity's one leaf, <csv> OP_CSV OP_DROP <host> OP_CHECKSIG:
+ * its BIP 341 leaf hash (node.lstock_merkle). */
+void gz_tree_csv_leaf(uint32_t csv, const uint8_t host_key[33], uint8_t leaf_hash[32]);
 
 /* Transaction helpers (exposed for the tests). */
 /* 1 if `tx` is exactly one transaction without witness; fills the counts and
@@ -407,6 +410,9 @@ typedef enum {
     GZ_CHK_C8_CHANNEL_TERMS,      /* some channel below the terms' channel_sat */
     GZ_CHK_C8_CHANNEL_OWN,        /* the member's channel below its own minimum */
     GZ_CHK_C6_TIERS,              /* not one tier holding every tree transaction */
+    /* Design 2 (DESIGN-2-BUILD.md 4.1 C1; exit.md 3.3) */
+    GZ_CHK_C8_SCRIPT_PATH,        /* a shared output with a timeout or other script path, or a key that is
+                                     not BIP 86 of its signers' aggregate (D2-13R; reason 9) */
     GZ_CHK_C5_UNKNOWN_PATH,       /* an output on the path with a way to spend it the module does not know (reason 1) */
     GZ_CHK_CRYPTO,                /* the provider failed (reason 1) */
     GZ_CHK_ARGUMENT               /* a NULL input (reason 1) */
@@ -532,6 +538,9 @@ typedef struct {
     void *import_ctx;
     gz_tree_import_t *import_out;         /* its work space (large: heap) */
     const gz_tree_crypto_t *crypto;
+    /* Design 2. `profile` is what the member's own software signs (0 or
+     * INTERIM: today's trees; D2: design 2), never read from the proposal. */
+    uint8_t profile;
 } gz_tree_member_in_t;
 
 typedef struct {
@@ -752,5 +761,27 @@ uint64_t gz_payout_amount(const gz_payouts_t *ps, const gz_payout_t *p, uint32_t
 size_t gz_payout_tx_len(const gz_payout_t *p);
 gz_payout_err_t gz_payout_tx(const gz_payouts_t *ps, const gz_payout_t *p, const uint8_t (*scripts)[34], uint8_t *buf,
                              size_t cap, size_t *len, uint8_t txid[32], uint8_t sighash[32]);
+
+/* ------------------------------ design 2: the member's checks (C1 to C3) */
+
+/* Built on tentative owner decisions (2026-12-07); DESIGN-2-BUILD.md 4.1
+ * pieces C1 to C3. gz_tree_member_check runs these when the member's own
+ * profile is D2; each is exposed so a held tree can be checked again (C4)
+ * and so the tests can reach every row. Each returns GZ_CHK_OK or the first
+ * row that failed, with *at the node, member or payout it concerns (-1 if
+ * none). */
+
+/* C1 under D2, on every node of `t` (built from `bi`), not only the member's
+ * path: no node has a timeout (CLTV 0) or a Merkle root; every spent output,
+ * the leaf kickoff's output into the leaf transaction included (D2-13R), is
+ * exactly the BIP 86 key of the MuSig2 aggregate of its signers (the host,
+ * then its members), recomputed here (GZ_CHK_C8_SCRIPT_PATH, reason 9: the
+ * INTERIM timeout leaf is refused here); every input's nSequence, in the
+ * bytes, is 1; every output is a child or state output equal to the script
+ * its spender spends, the channel equal to the leaf transaction's own
+ * script, the spare exactly that aggregate with its one CSV leaf of
+ * bi->lstock_csv, or the 240-sat P2A (else GZ_CHK_C5_UNKNOWN_PATH, reason 1). */
+gz_chk_t gz_tree_d2_tree_check(const gz_tree_t *t, const gz_tree_build_in_t *bi, const gz_tree_crypto_t *cr,
+                               int32_t *at);
 
 #endif

@@ -1029,6 +1029,116 @@ static void terms_rechecked(void)
     S.cur.n_values = 200; v = run(); CHECK(v.check == GZ_CHK_C8A_FROZEN_VALUES && v.at == GZ_TERMS_E_ADJ_SET);
 }
 
+/* ------------------------------------------------ design 2 (C1 to C3) */
+
+/* Built on tentative owner decisions (2026-12-07). DESIGN-2-BUILD.md 4.1
+ * pieces C1 to C3: the same T1 lobby, signed by a member whose own profile
+ * is D2. */
+static void scenario_d2(uint32_t n, uint32_t me)
+{
+    scenario(n, me);
+    S.in.profile = GZ_TREE_PROFILE_D2;
+}
+
+/* The rebuild's inputs, as the member check sets them. */
+static void d2_bi(gz_tree_build_in_t *bi, uint8_t keys[][33], uint8_t profile)
+{
+    uint32_t i;
+    memset(bi, 0, sizeof *bi);
+    for (i = 0; i < S.n; i++) memcpy(keys[i], S.parts[i + 1].factory_key, 33);
+    bi->profile = profile;
+    bi->levels = S.prm.levels; bi->n_levels = S.prm.n_levels; bi->fixed_levels = S.prm.D; bi->n_members = S.n;
+    bi->host_key = S.parts[0].factory_key; bi->member_keys = (const uint8_t(*)[33])keys;
+    bi->end_height = S.p.end_height; bi->tree_feerate = S.p.tree_feerate; bi->lstock_csv = S.p.lstock_delay;
+    memcpy(bi->funding_txid, S.p.funding_txid, 32);
+    bi->funding_vout = S.p.funding_vout;
+    bi->funding_amount = S.p.funding_amount;
+}
+
+/* C1: the D2 branch of the path check (DESIGN-2-BUILD.md 4.1 C1; exit.md 3.3). */
+static void d2_c1(void)
+{
+    gz_tree_build_in_t bi;
+    static uint8_t keys[GZ_TREE_MAX_MEMBERS][33];
+    static gz_tree_t T2;
+    gz_tree_verdict_t v;
+    uint32_t n, me, i, st, ko;
+    int32_t at;
+    uint8_t leaf[32];
+    /* Every T1 lobby size, every position: accepted under D2, its tree has
+     * no timeout anywhere and nSequence 1 on every input. */
+    for (n = 3; n <= 8; n++)
+        for (me = 1; me <= n; me++) {
+            scenario_d2(n, me);
+            v = run();
+            CHECK(v.check == GZ_CHK_OK && v.own_member == me - 1);
+            for (i = 0; i < TREE.n_nodes; i++)
+                CHECK(TREE.node[i].cltv == 0 && !TREE.node[i].has_merkle && tr_rd_le32(TREE.node[i].tx + 42) == 1);
+        }
+    scenario_d2(4, 2);
+    OK();
+    d2_bi(&bi, keys, GZ_TREE_PROFILE_D2);
+    CHECK(gz_tree_d2_tree_check(&TREE, &bi, &CR, &at) == GZ_CHK_OK && at == -1);
+    st = TREE.leaf_state[1];
+    ko = (uint32_t)TREE.node[st].parent;
+    /* A tree with the INTERIM timeout leaf under D2: refused, reason 9, at
+     * the first node whose spent output carries it (the root's child). The
+     * rule switched off: the INTERIM tree is what an INTERIM member signs,
+     * and there the leaf kickoff's output into the leaf transaction is the
+     * host's alone from its timeout (its one leaf is the host's CLTV leaf). */
+    d2_bi(&bi, keys, GZ_TREE_PROFILE_INTERIM);
+    CHECK(gz_tree_build(&bi, &CR, &T2) == GZ_TREE_B_OK);
+    CHECK(gz_tree_d2_tree_check(&T2, &bi, &CR, &at) == GZ_CHK_C8_SCRIPT_PATH && at == 1);
+    CHECK(gz_tree_reason(GZ_CHK_C8_SCRIPT_PATH) == 9);
+    gz_tree_timeout_leaf(T2.node[st].cltv, bi.host_key, leaf);
+    CHECK(T2.node[st].has_merkle && T2.node[st].cltv > 0 && tr_eq(T2.node[st].merkle, leaf, 32));
+    d2_bi(&bi, keys, GZ_TREE_PROFILE_D2);
+    /* Each row, one change at a time on the accepted tree. */
+    T2 = TREE; T2.node[ko].cltv = 1;
+    CHECK(gz_tree_d2_tree_check(&T2, &bi, &CR, &at) == GZ_CHK_C8_SCRIPT_PATH && at == (int32_t)ko);
+    T2 = TREE; T2.node[0].has_merkle = 1;
+    CHECK(gz_tree_d2_tree_check(&T2, &bi, &CR, &at) == GZ_CHK_C8_SCRIPT_PATH && at == 0);
+    /* D2-13R: the leaf kickoff's output into the leaf transaction with a
+     * script path (the host's CSV leaf as its tree), both ends consistent. */
+    {
+        uint8_t internal[32], q[32];
+        gz_tree_csv_leaf(10, bi.host_key, leaf);
+        CHECK(CR.agg_tweak(CR.ctx, bi.host_key, bi.member_keys + 1, 1, leaf, internal, q));
+        T2 = TREE;
+        memcpy(T2.node[st].spent_script + 2, q, 32);
+        memcpy(T2.node[ko].out_script[0] + 2, q, 32);
+        CHECK(gz_tree_d2_tree_check(&T2, &bi, &CR, &at) == GZ_CHK_C8_SCRIPT_PATH && at == (int32_t)st);
+    }
+    /* The spent output under another key (here member 3's leaf for member 2). */
+    T2 = TREE; memcpy(T2.node[st].spent_script, TREE.node[TREE.leaf_state[2]].spent_script, 34);
+    CHECK(gz_tree_d2_tree_check(&T2, &bi, &CR, &at) == GZ_CHK_C8_SCRIPT_PATH && at == (int32_t)st);
+    /* nSequence other than 1 in the bytes: reason 1 (an input the module does not know). */
+    T2 = TREE; tr_le32(T2.node[st].tx + 42, 0xfffffffeu);
+    CHECK(gz_tree_d2_tree_check(&T2, &bi, &CR, &at) == GZ_CHK_C5_UNKNOWN_PATH && at == (int32_t)st);
+    CHECK(gz_tree_reason(GZ_CHK_C5_UNKNOWN_PATH) == 1);
+    T2 = TREE; tr_le32(T2.node[0].tx + 42, 0);
+    CHECK(gz_tree_d2_tree_check(&T2, &bi, &CR, &at) == GZ_CHK_C5_UNKNOWN_PATH && at == 0);
+    /* The channel output not the leaf transaction's own script. */
+    T2 = TREE; T2.node[st].out_script[0][33] ^= 1;
+    CHECK(gz_tree_d2_tree_check(&T2, &bi, &CR, &at) == GZ_CHK_C5_UNKNOWN_PATH && at == (int32_t)st);
+    /* The spare not exactly its CSV leaf: another delay, another key. */
+    bi.lstock_csv = 145;
+    CHECK(gz_tree_d2_tree_check(&TREE, &bi, &CR, &at) == GZ_CHK_C5_UNKNOWN_PATH && at == (int32_t)TREE.leaf_state[0]);
+    bi.lstock_csv = S.p.lstock_delay;
+    T2 = TREE; T2.node[st].out_script[1][2] ^= 1;
+    CHECK(gz_tree_d2_tree_check(&T2, &bi, &CR, &at) == GZ_CHK_C5_UNKNOWN_PATH && at == (int32_t)st);
+    /* A child output that is not its spender's script; an unknown kind; a 241-sat anchor. */
+    T2 = TREE; T2.node[0].out_script[0][5] ^= 1;
+    CHECK(gz_tree_d2_tree_check(&T2, &bi, &CR, &at) == GZ_CHK_C5_UNKNOWN_PATH && at == 0);
+    T2 = TREE; T2.node[st].out_kind[1] = GZ_OUT_KINDS;
+    CHECK(gz_tree_d2_tree_check(&T2, &bi, &CR, &at) == GZ_CHK_C5_UNKNOWN_PATH && at == (int32_t)st);
+    T2 = TREE; T2.node[ko].out_amount[1] = 241;
+    CHECK(gz_tree_d2_tree_check(&T2, &bi, &CR, &at) == GZ_CHK_C5_UNKNOWN_PATH && at == (int32_t)ko);
+    /* The member's own profile decides, never the proposal; an unknown one is refused. */
+    S.in.profile = 3; EXPECT(GZ_CHK_ARGUMENT, 1);
+    S.in.profile = GZ_TREE_PROFILE_D2; OK();
+}
+
 /* Every check's name, against its enum value (the names are a list in enum order). */
 static void names(void)
 {
@@ -1088,6 +1198,7 @@ static void names(void)
         {GZ_CHK_C8_CHANNEL_TERMS, "c8_channel_terms"},
         {GZ_CHK_C8_CHANNEL_OWN, "c8_channel_own"},
         {GZ_CHK_C6_TIERS, "c6_tiers"},
+        {GZ_CHK_C8_SCRIPT_PATH, "c8_script_path"},
         {GZ_CHK_C5_UNKNOWN_PATH, "c5_unknown_path"},
         {GZ_CHK_CRYPTO, "crypto"},
         {GZ_CHK_ARGUMENT, "argument"},
@@ -1114,6 +1225,7 @@ int main(void)
     crypto_and_arguments();
     identities();
     c4d_c10_c11_h1();
+    d2_c1();
     names();
     return check_done();
 }
