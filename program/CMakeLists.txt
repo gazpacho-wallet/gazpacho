@@ -313,6 +313,15 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_ack_depth
     COMMAND ${GZP_PY} ${GZP_T}/ack_depth.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/ack_depth)
   set_tests_properties(program_ack_depth PROPERTIES TIMEOUT 600)
+  # The hostile-host suite, first cut (docs/design-2026-12/THREAT-MODEL-2.md section 5; tests/hostile/hh.py):
+  # a misbehaving host against three honest members on regtest, each case asserting the members' outcome
+  # from the chain alone (tests/hostile/oracle.py) and their journals.
+  foreach(c never_fund replace_funding fund_late withhold_tier withhold_complete crash reorg_unburied reorg_buried)
+    add_test(NAME hostile_${c}
+      COMMAND ${GZP_PY} ${CMAKE_SOURCE_DIR}/tests/hostile/hh.py $<TARGET_FILE:gazpacho-test>
+              ${CMAKE_CURRENT_BINARY_DIR}/hostile_${c} ${c})
+    set_tests_properties(hostile_${c} PROPERTIES TIMEOUT 1500 SKIP_RETURN_CODE 77 LABELS "hostile")
+  endforeach()
   # B17, Slice 1 blocker C1: with partial signatures out, a leave is refused and a pause holds;
   # the host can still fund the factory.
   add_test(NAME program_partials_hold
