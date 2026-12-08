@@ -10,7 +10,8 @@ Not reviewed. Built on tentative owner decisions (2026-12-07); to be compared wi
 
 | Change | Where |
 |---|---|
-| Three labels: `diagnostics key` (from MSK, the X25519 secret key of the trace), `diagnostics segment` (from an X25519 shared secret, each segment's sealing key), `diagnostics public key` (from KB, the tag of `diag/diag.gzk`) | 4.4 |
+| Four labels: `diagnostics key` (from MSK, the X25519 secret key of the trace), `diagnostics segment` (from an X25519 shared secret, each segment's sealing key), `diagnostics public key` (from KB, the tag of `diag/diag.gzk`), `diagnostics segment tag` (from KB, the writer's tag on a segment header; fix round 1) | 4.4 |
+| The store record gains `diag_counter_seen` (fix round 1: an older `diag.gzk` put back is refused) | 8.7.3 |
 | While locked the program may also hold the open trace segment's keys and the trace's public key; neither opens anything but the open segment | 8.1 |
 | The trace (`diag/`) is in no export, and never in the host's copy | 11 |
 | The trace is a file of its own, not the log of 12.1; 12.1's "Nothing is written before unlock" stays true of `log.gzl` | 12.4 |
@@ -335,9 +336,10 @@ Implemented with libsodium's `crypto_kdf_hkdf_sha256_extract` and `_expand` (13)
 | KWP | KB | `watch penalties` | chain, file_id of `watch.gzp` | Penalty file header and entries |
 | KWL | KB | `watch log` | chain, file_id of `watch.gzl` | The watcher's log |
 | KA | KB | `attempts` | chain | The attempts file's tag (12.3; HMAC key, not a sealing key) |
-| dsk | MSK | `diagnostics key` | chain, vault_id | Not a sealing key: the X25519 secret key of the diagnostic trace (`spec/diagnostics.md` 7.2; 2026-12-08) |
-| KT | X25519(e, dpk) ‖ E ‖ dpk | `diagnostics segment` | chain, segment_id | One trace segment's frames (`spec/diagnostics.md` 7.2, 7.5) |
-| KDG | KB | `diagnostics public key` | chain | The tag of `diag/diag.gzk` (HMAC key, not a sealing key; `spec/diagnostics.md` 7.4) |
+| dsk | MSK | `diagnostics key` | chain, vault_id | Not a sealing key: the X25519 secret key of the diagnostic trace (`spec/diagnostics.md` 9.2; 2026-12-08) |
+| KT | X25519(e, dpk) ‖ E ‖ dpk | `diagnostics segment` | chain, segment_id | One trace segment's frames (`spec/diagnostics.md` 9.2, 9.5) |
+| KDG | KB | `diagnostics public key` | chain | The tag of `diag/diag.gzk` (HMAC key, not a sealing key; `spec/diagnostics.md` 9.4) |
+| KDS | KB | `diagnostics segment tag` | chain | The writer's tag on a trace segment header where KB exists (HMAC key, not a sealing key; `spec/diagnostics.md` 9.3) |
 
 "seed" is the 64-byte BIP 39 seed (empty BIP 39 passphrase). PKx is Argon2id over the export slot's own salt and parameters. No storage key is ever a signing key; BIP 32's master derivation is HMAC-SHA512 keyed with "Bitcoin seed", a different function and key.
 
@@ -549,7 +551,7 @@ Encryption is a step inside `journal.md` 4's step 1; its order rules hold.
 | State | Keys in memory | What runs |
 |---|---|---|
 | **No wallet** | None | First-run calls only |
-| **Locked** (after every start; after "lock the wallet"; after an unlock that did not start the node, 8.2) | Only KWB, KWP, KWL and KA, opened from KB in the OS store (Slice 1: none, since it makes no KB); and, while diagnostic mode is on, the open trace segment's KT and its nonce key and the trace's public key `dpk` (2026-12-08, `spec/diagnostics.md` 7.2: they open only the segment being written). Not the passphrase, PK, MSK, the seed, the words or `dsk` | **The watcher** (8.7), never the node: it cannot read or write the journal and signs nothing. **Slice 1 builds no watcher**: a locked Slice 1 wallet watches nothing and says so (`local-api.md` 4.7, reason `no_bundle`) |
+| **Locked** (after every start; after "lock the wallet"; after an unlock that did not start the node, 8.2) | Only KWB, KWP, KWL and KA, opened from KB in the OS store (Slice 1: none, since it makes no KB); and, while diagnostic mode is on, the open trace segment's KT and its nonce key, the trace's public key `dpk`, and KDS where KB exists (2026-12-08, `spec/diagnostics.md` 9.2, 9.3: they open only the segment being written). Not the passphrase, PK, MSK, the seed, the words or `dsk` | **The watcher** (8.7), never the node: it cannot read or write the journal and signs nothing. **Slice 1 builds no watcher**: a locked Slice 1 wallet watches nothing and says so (`local-api.md` 4.7, reason `no_bundle`) |
 | **Unlocked** | MSK; KJ, KL, KG, KH; the storage layer's copy of the seed; the KB subkeys | The node; the watcher is stopped (`spec/exit.md` W1). Signing out of the browser does not lock |
 
 "Lock the wallet" follows `spec/exit.md` 5.6 and W1: **held** (not refused) while an incoming payment's secret is released and unsettled, after new payments are stopped; held too while partial signatures are out in a round (`local-api.md` 4.7); otherwise the node stops, the bundle and the penalty file are checked current (8.7.4 rule 3), the journal, mark file and log are closed, every key except the KB subkeys is wiped, and the watcher starts.
@@ -677,6 +679,7 @@ KB is 32 random bytes, made with the wallet, independent of the passphrase and o
 | `penalty_file_id`, `penalty_count` | The node, after each penalty append and sync, before the batch is confirmed; and at compaction (8.7.6) | The watcher and the node | 8.7.4 rule 7 |
 | `attempts_counter` | Whoever writes the attempts file (12.3) | Whoever reads it | 12.3 |
 | `pending` | A rekey (4.8): the new KB, its store record and the new `vault_id` | The start | 4.8 |
+| `diag_counter_seen` | The unlocked program, at each write of `diag/diag.gzk` (2026-12-08) | The program at start and the watcher | A `diag.gzk` whose counter is below it is refused (`spec/diagnostics.md` 9.4) |
 
 | Platform | Store | Unattended at boot |
 |---|---|---|
@@ -845,7 +848,7 @@ KC = keys(seed, `start counter`, chain) (4.4), so a restore from the words can r
 | Restores | Factories, once the words restored the keys; everything from the file and the passphrase if the words were included | Factories, once the words restored the keys |
 | Against a thief of the file | The passphrase at 1 GiB, 4 passes (4.2); with the words included, the file is a passphrase-protected seed backup and the interface says so | 256 bits |
 
-**The diagnostic trace is in neither profile** (2026-12-08, `spec/diagnostics.md` 7.7): `diag/` is never exported, never offered to the host's copy and never restored.
+**The diagnostic trace is in neither profile** (2026-12-08, `spec/diagnostics.md` 9.8): `diag/` is never exported, never offered to the host's copy and never restored.
 
 **Why the host's copy must not open with the passphrase.** The host keeps every member's copy and is the adversary of `safety-rule.md` 2; a passphrase-opened copy would let it guess passphrases offline and, for a weak one, take the money.
 
@@ -892,7 +895,7 @@ The program creates the folder owner-only (POSIX 0700; on Windows an owner-only 
 
 ### 12.4 The diagnostic trace
 
-`diag/` (2026-12-08): `spec/diagnostics.md` 7. A file of its own, sealed to a public key whose secret key comes from MSK, so the locked program and the watcher can write it and only the unlocked wallet can read it. It is not 12.1's log, and 12.1's rule that nothing is written before unlock stays true of `log.gzl`.
+`diag/` (2026-12-08): `spec/diagnostics.md` 9. A file of its own, sealed to a public key whose secret key comes from MSK, so the locked program and the watcher can write it and only the unlocked wallet can read it. It is not 12.1's log, and 12.1's rule that nothing is written before unlock stays true of `log.gzl`.
 
 ## 13. The library
 

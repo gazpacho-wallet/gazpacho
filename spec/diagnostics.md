@@ -1,14 +1,51 @@
 # Diagnostics: the diagnostic trace and diagnostic mode
 
-Specification draft 1, 2026-12-08. **Status: not reviewed.** Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers. The owner approved this plan on 2026-12-08; it is privacy-relevant, so **two independent reviews come before any code** (phase 2 builds it, section 13).
+Specification draft 2, 2026-12-08 (fix round 1). **Status: draft 1 was reviewed twice, both NACK (rev183a, rev183b); this draft answers every High and Medium of both, and the Lows listed in "Changes in draft 2". It is not itself reviewed.** Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers. The owner approved this plan on 2026-12-08; it is privacy-relevant, so **two independent reviews come before any code** (phase 2 builds it, section 15).
 
 **A dated addition under the proto-spec freeze.** `spec/` is kept as the proto specs while a new set is written (owner, 2026-12-07); edits follow D2B-19's recommendation (`docs/design-2026-12/DESIGN-2-BUILD.md`): `spec/` governs today's code, and each edit is carried into the new set. This document and its companions (`local-api.md` 20.5, `storage-encryption.md` "Changes, 2026-12-08") are such an addition, dated 2026-12-08.
 
-**Not part of the shared protocol.** Nothing here changes a message, a number or a byte on the wire. The trace is Gazpacho's local record, like the journal (`PROTOCOL.md`, documents table, `journal.md` "Not part of the shared protocol").
+**Not part of the shared protocol.** Nothing here changes a message, a number or a byte on the wire. The trace is Gazpacho's local record, like the journal.
 
-**Lane:** SAFE (storage, keys, the signer's and journal's boundaries).
+**Lane:** SAFE (storage, keys, the key and wallet ports, the journal's boundary).
 
-> **LAUNCH NOTE (read before any mainnet release build).** During development diagnostic mode is **on by default in every build, on every network** (owner, 2026-12-08). The default is ONE build setting, **`GZ_DIAG_DEFAULT_ON`** (section 3.2). **At launch it flips to OFF for mainnet release builds.** The test `diag_default_report` prints the current default in every CI run, and the release check DG-T12 fails any build that would accept mainnet with the default on. Do not ship until this note is answered and removed.
+**Code references** name functions, not line numbers (line numbers drift), at `main` `927dde6`.
+
+> **LAUNCH NOTE (read before any mainnet release build).**
+> 1. During development diagnostic mode is **on by default in every build, on every network** (owner, 2026-12-08). The default is ONE build setting, **`GZ_DIAG_DEFAULT_ON`** (3.2). **At launch it flips to OFF for mainnet release builds.** `diag_default_report` (DG-T11) prints the default in every CI run; DG-T12 fails a configure that accepts mainnet with the default on.
+> 2. Independently of the build setting, **the build default never applies on mainnet** at run time (3.2, DG-T20, built now).
+> 3. **Redacted exports on mainnet** (DG-D6): amounts and heights, even bucketed and relative, narrow down transactions on a public chain. Re-decide the redacted level before launch.
+> Do not ship until this note is answered and removed.
+
+## Changes in draft 2 (fix round 1)
+
+Every finding of `rev183a` (A) and `rev183b` (B), and where it is answered.
+
+| Finding | What changed | Section |
+|---|---|---|
+| A-H1, B-M1 (every port wrapped; the port model was wrong) | The program's I/O is described as built: the core calls **eight synchronous port tables inside a step** (random, clock, keys, crypto, tree crypto, tree import, wallet, storage reader); the runner releases actions to the executor's `execute()`; the adapters (transport, chain HTTP, journal, other files, API server, KDF helper) do the asynchronous I/O. Every one is a numbered boundary B1 to B20 with its wrapper and entry types. The "signer" group is now the **key, crypto and tree ports** plus `gz_sg_*` | 5 |
+| A-H2, B-M2 (no bypass) | `tools/check-diag-io.sh`: undefined raw-I/O symbols per object file, against an allow-list naming each object's boundary; required CI job with a planted-violation self-test (DG-T15). The raw calls that sit outside any wrapper today are listed, with the phase 2 change for each | 6.3, 15 |
+| A-H3, B-M3 (no silent new types) | `tools/check-diag-coverage.py`: generates every enumerator and port function from the headers and fails on any without a trace mapping, both ways; the mapping switches are `-Wswitch-enum` with no `default`, under WERROR. The open "…" lists are closed: the generated lists are the lists | 6.4 |
+| A-H4, B-M4 (proved on real runs) | DG-T1 rewritten: ground truth from outside the program (the journal file read by `tools/gz-journal`, bitcoind's RPC, the peer's socket-level frame log below the traced boundary), exact-once both ways, the correlation chain checked from root to effect, over every multi-process regtest scenario and the hostile cases, with a planted-bypass mutant | 6.5, 16 |
+| A-M1 (actions recorded when returned, not when carried out) | `runner.submit`, `runner.carry` (made in `execute()`), `runner.drop` (every place the executor does not carry out an action) | 5.3 |
+| A-M2 (port calls before their step's entry exists) | `engine.step_begin` reserves the step's `seq` before `keys_command_gate` and `gz_node_handle`; every port entry inside the step has it as `cause` | 4.3, 5.2 |
+| A-M3, B-M5 (limits) | Section 7, "What the trace cannot see" | 7 |
+| A-M4 (partial and numeric encodings) | The scan also checks every 8-byte window as hex, big- and little-endian decimal and reversed, as the simulator's own check does (`ports.h`, GZ_RANDOM_SECRET); the planted control includes a decimal case | 8.3 |
+| A-M5, B-M7 (runtime text and public keys) | `net.link.address` removed (the host is named by its peer id); `program.settings` writes values only for number, enumeration and boolean fields, otherwise `changed: true`; `chain.call.subject` split into three typed fields | 5, 8.2 |
+| B-M6 (forgery by whoever knows `dpk`) | Sections 2 and 13 corrected; **the reader validates every entry** against the table before serving it (DG-R11, DG-T17); where KB exists, segment headers carry a KB tag | 2, 9.3, 9.7, 13 |
+| B-M8 (redaction reversible) | Redacted exports drop sizes, fees and rates, bucket amounts, make heights and times relative; the remaining linkability is said on the screen and in section 13; DG-D6 is in the LAUNCH NOTE | 12.2, 13 |
+| B-M9 (`--test-secrets-out` on signet) | Test build only, **regtest only**, refused before anything is derived on any other network; release break-check and a signet refusal test (DG-T18) | 8.3 |
+| B-M10 (export staging, unbounded exports) | Exports are built in memory only, bounded, one in progress and one ready per session; never staged on disk (DG-T19) | 12.4 |
+| A-L1 | "Never waits on, and never orders before" the journal; DG-T6 also measures `journal.batch.sync_us` | 10.2, 16 |
+| A-L2 | `record_types` cite `journal.md` 9; `journal.batch` carries the runner's batch id | 5.4 |
+| B-L1 | Entries are served redacted by default; full detail needs a fresh sign-in | 11.2; `local-api.md` 20.5 |
+| B-L2 | The stored mode fails toward off; the highest `diag.gzk` counter is kept in the KB store record; DG-D8's rule is in one place (3.1) | 3.1, 9.4 |
+| B-L3 | The KB row of the threat table corrected; at unlock, segments written under another `dpk` are deleted | 9.4, 13 |
+| B-L4 | The Erase screen says copies elsewhere stay readable; `dsk` stays derived (DG-D15) | 11.1, 17 |
+| B-L5 | A segment is never reopened; the reader stops at the first bad frame | 9.5 |
+| B-L6 | `data_folder_id` is keyed | 5.9 |
+| B-L7 | The scan also reads the raw bytes of the data folder and runtime folder | 8.3 |
+| B-L8 | The build default never applies on mainnet, built now (DG-T20) | 3.2 |
+| N (both) | "Five boundaries" gone; function names instead of line numbers; the t/1242 quote put in its context; frame padding against size patterns | throughout; 2; 9.5 |
 
 ## Contents
 
@@ -16,18 +53,20 @@ Specification draft 1, 2026-12-08. **Status: not reviewed.** Built on tentative 
 2. What the trace is, and what it is not
 3. Diagnostic mode
 4. Entries: the schema
-5. What is recorded, by group
-6. Secrets cannot leak: the allow-list
-7. Storage: sealed segments, written while locked
-8. The writer: never blocks, never stops the wallet
-9. Reading it: the screen, the API, the command line
-10. Export
-11. Threat analysis
-12. Comparison with the designer, the docs and our specifications
-13. Build plan (phase 2)
-14. Tests
-15. Decisions
-16. Open points
+5. Where every action is captured: the program's I/O as built
+6. Completeness: the six requirements
+7. What the trace cannot see
+8. Secrets cannot leak: the allow-list
+9. Storage: sealed segments, written while locked
+10. The writer: never blocks, never stops the wallet
+11. Reading it: the screen, the API, the command line
+12. Export
+13. Threat analysis
+14. Comparison with the designer, the docs and our specifications
+15. Build plan (phase 2)
+16. Tests
+17. Decisions
+18. Open points
 
 ---
 
@@ -39,83 +78,89 @@ Specification draft 1, 2026-12-08. **Status: not reviewed.** Built on tentative 
 | DG-O2 | During development the mode is **on by default in every build and on every network**, so every run is fully traced; one named build setting; a prominent launch note; a test that reports the default; at launch the default flips to off for mainnet release builds | 2026-12-08 |
 | DG-O3 | **Encrypted at rest**: written while the wallet is locked (the watcher keeps running), read only when it is unlocked | 2026-12-08 |
 | DG-O4 | Full detail when on, amounts, txids, message fields and timings included; bounded and rotating (for example 500 MB); on the device only; exported only by the person's choice, never sent automatically | 2026-12-08 (plan) |
+| DG-O5 | **Completeness** (`diag-completeness.md`, "can we ensure it catches everything?"): one choke point; every port wrapped; no bypass, enforced in CI; no silent new types, enforced at build time; proved on real runs against ground truth; known limits stated | 2026-12-08 |
 
 | # | Rule | Section |
 |---|---|---|
-| DG-R1 | **Write-only for the wallet.** No engine, rule, start or recovery ever reads the trace. Its loss, damage or forgery changes no decision. The journal and the activity record (`local-api.md` 19) stay the only records the wallet decides from | 2 |
-| DG-R2 | **Off means off.** With the mode off, no entry is made, buffered or written; only the ordinary log lines (`local-api.md` 20.4, `GET /api/v1/logs`) are | 3 |
-| DG-R3 | **An allow-list per entry type.** Each type declares exactly the fields it may write and each field's kind from a closed set (6.2). Undeclared means never written. There is no byte-string kind and no free-text kind | 6 |
-| DG-R4 | **Never, at any level:** private keys, public keys, seed, words, passphrase, storage keys, nonces (secret or public), preimages, payment secrets, revocation and per-commitment secrets, partial or final signatures, raw transactions, message payload bytes, request or response bodies, session or socket tokens, journal record contents | 6.1 |
-| DG-R5 | **Sealed to a key only the unlocked wallet can derive**, by a public-key construction, so the locked program and the watcher write without being able to read (7.2) | 7 |
-| DG-R6 | **A public key is trusted only if authenticated**: derived in this run after an unlock, or read from a file tagged under a KB subkey. Never from an unauthenticated file. Without one, entries wait in memory (7.4) | 7.4 |
-| DG-R7 | **Never blocks and never fails the wallet.** A full buffer drops entries and counts them; a writer failure turns tracing off for the run and says so; neither ever stops an engine, the journal, the watcher or a signature | 8 |
-| DG-R8 | **Each action is captured once, in one place**: at the five boundaries of 13.1, never inside an engine | 5, 13 |
-| DG-R9 | **Never leaves the device by itself.** No upload, no crash reporter, no host's copy, no peer storage; not in any export of `storage-encryption.md` 11 | 10 |
-| DG-R10 | **Nothing on the wire.** No trace or correlation id is ever added to a message | 4.3 |
+| DG-R1 | **Write-only for the wallet.** No engine, rule, start or recovery ever reads the trace. Its loss, damage or forgery changes no decision | 2 |
+| DG-R2 | **Off means off.** With the mode off, no entry is made, buffered or written; only the ordinary log lines are | 3 |
+| DG-R3 | **An allow-list per entry type**, with closed field kinds; undeclared means never written; no byte-string kind and no free-text kind | 8 |
+| DG-R4 | **Never, at any level:** private keys, public keys, seed, words, passphrase, storage keys, nonces (secret or public), preimages, payment hashes and secrets, revocation and per-commitment secrets, partial or final signatures, raw transactions, message payload bytes, request or response bodies, session or socket tokens, journal record contents, file paths | 8.1 |
+| DG-R5 | **Sealed to a key only the unlocked wallet can derive**, by a public-key construction | 9 |
+| DG-R6 | **A public key is trusted only if authenticated** (derived in this run after an unlock, or KB-tagged); otherwise entries wait in memory | 9.4 |
+| DG-R7 | **Never blocks and never fails the wallet**; never waits on the journal and never orders before it | 10 |
+| DG-R8 | **Each action is captured once, at its boundary** (5, B1 to B20), never inside an engine | 5 |
+| DG-R9 | **Never leaves the device by itself**; not in any export of `storage-encryption.md` 11 | 12 |
+| DG-R10 | **Nothing on the wire** | 4.3 |
+| DG-R11 | **The reader trusts no entry.** Every entry is validated against the table before it is shown, served or exported; one that fails is dropped and counted | 9.7 |
+| DG-R12 | **No raw I/O outside a traced boundary**, enforced in CI | 6.3 |
+| DG-R13 | **No event, action, port function, record type or message kind without a trace mapping**, enforced at build time | 6.4 |
 
 ---
 
 ## 2. What the trace is, and what it is not
 
-The trace is one entry per internal action of one program: what came in, what the engines decided and by which rule, what went out, what the chain servers, the peers, the signer and the journal answered, and how long each took. It exists so that a developer, or a person reporting a problem, can see why the program did what it did, after the fact, across processes.
+The trace is one entry per internal action of one program: what came in, what the engines decided and by which rule, what they asked of the ports and what the ports answered, what the runner released and what the executor carried out, what the chain servers, the peers, the journal and the files answered, and how long each took.
 
 | It is | It is not |
 |---|---|
-| A diagnostic record on the person's device, sealed under a key from the storage key | The journal (`journal.md`): the journal is the wallet's state, backed up and restored. The trace is never backed up, restored or read by the wallet (DG-R1) |
-| Full detail while diagnostic mode is on | The activity record (`local-api.md` 19): that is the person's durable account of what happened, with saved copies, always kept. The trace rotates and can be erased |
-| Write-only for the program | Evidence for anyone else. Proof of fault is `signing-round.md`'s, from signed messages. A trace proves nothing to a third party: its writer could write anything |
-| Bounded, rotating, erasable | The ordinary log (`local-api.md` 20.4 `GET /api/v1/logs`; the program's log lines today), which is unchanged and stays as it is when the mode is off |
+| A diagnostic record on the person's device | The journal: never backed up, restored or read by the wallet (DG-R1) |
+| Full detail while diagnostic mode is on | The activity record (`local-api.md` 19), the person's durable account, always kept |
+| Write-only for the program | Evidence for anyone else. **Anyone who can read and write the data folder can forge whole segments**, because sealing is to a public key (9.2): `dpk` is not secret, and before KB exists nothing authenticates a segment's writer. A trace is therefore not evidence even to its owner, and the reader treats every entry as untrusted input (DG-R11) |
+| Bounded, rotating, erasable | The ordinary log (the program's log lines today), unchanged and kept when the mode is off |
 
-**Why the trace must never be an input** (DG-R1). Anyone with folder write access can delete or roll back the trace files; anyone who also holds the storage key could forge entries. The designer warns that key handling is at risk from "attempts to recover from old backups" (Delving t/1242 post 1). The wallet's decisions rest on its own journal, its anchored batches and the chain (`storage-encryption.md` 6). A rule that read the trace would make a rotating, droppable, erasable file part of the money path. So the program has no read path from the trace into the core: the only reader is the diagnostics API (9), which answers the person.
+**Why the trace must never be an input** (DG-R1). It can be deleted, rolled back or forged by anyone with folder access. The designer, discussing the client's per-state signing secrets, warns that their safe handling is at risk from "attempts to recover from old backups" (Delving t/1242 post 1, on reusing a nonce after a restore). Our records are kept the other way round: the wallet decides from its journal, its anchored batches and the chain (`storage-encryption.md` 6); the trace has no read path into the core. Its only reader is the diagnostics API (11).
 
 ---
 
 ## 3. Diagnostic mode
 
-### 3.1 States
+### 3.1 States, and the one rule for what is in force
 
 | State | Recorded | Banner |
 |---|---|---|
-| `off` | Nothing beyond the ordinary log lines (DG-R2) | None |
-| `on` | Every entry of section 5, full detail | Shown on every screen while on (3.4) |
+| `off` | Nothing beyond the ordinary log lines (DG-R2) | None, unless the writer failed |
+| `on` | Every entry of section 5 | Shown on every screen while on (3.4) |
 
-`on` always has a **source** and an **end**:
-
-| Source | How | Ends |
+| Source of `on` | How | Ends |
 |---|---|---|
-| `build_default` | The build's default is on (`GZ_DIAG_DEFAULT_ON`, 3.2) and nothing turned it off | At stop. Every start turns it on again |
-| `person` | The person turned it on in Settings or by the command line (`gazpacho diag on`) | At `until` (1 h or 24 h after it was turned on), or at stop for "until restart" |
-| `command_line` | The start flag `--diagnostics=on\|1h\|24h` (headless hosts) | As `person`; `on` means until restart |
+| `build_default` | `GZ_DIAG_DEFAULT_ON` and nothing below turned it off; **never on mainnet** (3.2) | At stop |
+| `person` | Settings, or `gazpacho diag on` | At `until` (1 h or 24 h), or at stop for "until restart" |
+| `command_line` | `--diagnostics=on\|1h\|24h` at start | As `person`; `on` means until restart |
 
-**Turning off.** The person can turn the mode off at any time (Settings, `gazpacho diag off`, `--diagnostics=off`). Where the build default is on, "off" lasts **until the next start** (DG-O2: every run is traced during development); where it is off, "off" is simply the state. Turning off closes the open segment (7.3) and writes nothing more. It deletes nothing: erasing is its own action (9.2).
+**What is in force, in one place** (answers B-L2 and settles DG-D8):
 
-**The time limit, fail toward off.** A timed `on` ends at the earlier of `until` on the wall clock and the chosen duration of monotonic time since it was turned on in this run. The program checks at least every 60 s. A clock set back cannot lengthen the window within a run, and a clock set forward ends it early. At the end: the entry `diag.mode` (to `off`, reason `time_limit`) is the last entry, the segment is closed, the banner goes, an activity entry `settings_changed` is made (`local-api.md` 19).
+1. A command-line flag given at start decides for its run, `off` included.
+2. Otherwise, a **timed** choice (`1h` or `24h`) whose `until` has not passed, from the journal (once unlocked) or from a valid `diag.gzk` (before unlock), decides.
+3. Otherwise the build default decides: on if `GZ_DIAG_DEFAULT_ON` and the network is not mainnet, else off.
 
-**Where the choice is kept.** The person's choice (`off`, or `on` with `until`) is a setting saved in the journal (`local-api.md` 7.5, scope `diagnostics`) and, where KB exists, copied into the tagged key file `diag.gzk` (7.4) so the locked program and the watcher know it. At a start the program uses, in order: the command-line flag; the tagged `diag.gzk`; the build default. At unlock the journal's setting is authoritative and replaces the file's and the build default's (never a command-line flag's, which holds for its run). If the result is `off`, entries held in memory since the start are discarded unwritten (7.4).
+So **every off lasts until the next start**, and so does "on until restart"; only a timed on survives a restart, and only until its `until`. A `diag.gzk` that says "on until restart" (an older file put back) means nothing at start: it is never a source of `on` (fail toward off). With the build default on, turning off therefore lasts until restart (DG-O2: every run is traced); with it off, the next start is off anyway.
+
+**The time limit, fail toward off.** A timed `on` ends at the earlier of `until` on the wall clock and the chosen duration of monotonic time since it was turned on in this run; checked at least every 60 s. At the end: `diag.mode` (to `off`, `time_limit`) is the last entry, the segment is closed, the banner goes, a `settings_changed` activity entry is made.
+
+**Where the choice is kept.** The journal (`local-api.md` 7.5, scope `diagnostics`), and, where KB exists, `diag.gzk` (9.4) for the locked program and the watcher. At unlock the journal's choice replaces the file's under the rule above; if the result is `off`, entries held in memory are discarded unwritten.
 
 ### 3.2 The build setting `GZ_DIAG_DEFAULT_ON`
 
-- One CMake option, `GZ_DIAG_DEFAULT_ON`, **`ON` during development** for every build type (Release, Debug, sanitizer, test builds) and every network.
-- It sets one compile-time constant read by one function, `gzp_diag_default_on()`; nothing else in the code reads the option.
-- `gazpacho --version` and `GET /api/v1/about` say `diagnostics_default: on|off`; `program.start` records it (5.7).
-- **Launch** (see the LAUNCH NOTE): for a mainnet release build the option is `OFF`. The programs refuse mainnet today; when a build first can accept mainnet, the check DG-T12 makes `GZ_DIAG_DEFAULT_ON=ON` together with mainnet acceptance a configure error.
-- `diag_default_report` (DG-T11) prints the value in every CI run, so the default is visible in every build log.
+- One CMake option, **`ON` during development** for every build type and every network. It sets one constant read by one function, `gzp_diag_default_on(network)`, which **returns 0 for mainnet whatever the option** (B-L8; DG-T20 is a unit test built now, before mainnet exists).
+- `gazpacho --version` and `GET /api/v1/about` say `diagnostics_default`; `program.start` records it.
+- DG-T11 prints the value in every CI run; DG-T12 fails a configure that accepts mainnet with the option on, once mainnet acceptance exists.
 
 ### 3.3 The command line
 
 | Use | Form |
 |---|---|
-| At start (headless hosts, services) | `--diagnostics=off\|on\|1h\|24h` (`on` = until restart). Overrides the saved choice for this run only |
-| While running, on the local socket (`local-api.md` 3.2) | `gazpacho diag status`, `gazpacho diag on 1h\|24h\|restart`, `gazpacho diag off` |
-| Reading (unlocked only) | `gazpacho diag show [--factory ID] [--lobby ID] [--channel ID] [--component C] [--type T] [--since SEQ] [--follow]`, `gazpacho diag chain <corr>` |
-| Export | `gazpacho diag export --level redacted\|full [--from T] [--to T] [filters] --out FILE` (`full` asks for the passphrase on the terminal with echo off or from `--passphrase-fd`, never an argument) |
-| Erase | `gazpacho diag erase` (asks for the passphrase as above) |
+| At start | `--diagnostics=off\|on\|1h\|24h` |
+| While running (local socket) | `gazpacho diag status`, `gazpacho diag on 1h\|24h\|restart`, `gazpacho diag off` |
+| Reading (unlocked) | `gazpacho diag show [--level full] [filters] [--follow]`, `gazpacho diag chain <corr>`; `full` asks for the passphrase (echo off or `--passphrase-fd`) |
+| Export | `gazpacho diag export --level redacted\|full [filters] --out FILE`; streamed to the file by the command-line process (12.4) |
+| Erase | `gazpacho diag erase` (passphrase as above) |
 
-These are the calls of `local-api.md` 20.5 over the local socket; nothing reads the trace files directly.
+These are the calls of `local-api.md` 20.5; nothing reads the trace files directly.
 
 ### 3.4 The banner
 
-While the mode is on, `GET /api/v1/status` carries `diagnostics: { "on": true, "source", "until" }` (`local-api.md` 20.5), and the interface shows, on every screen, above the strip: "Diagnostic mode is on. Gazpacho is keeping a detailed record on this device, until {time | it restarts}. [Turn off]" (wording proposed). The banner is not hidden by any setting. A locked program shows it too (status while locked may carry it: it holds no amount, date of a factory, or identifier, `storage-encryption.md` 8.6 item 3). The terminal prints one fixed line at start when the mode is on: `gazpacho: diagnostic mode is on (source)`.
+While on, `GET /api/v1/status` carries `diagnostics: { "on", "source", "until", "state" }`, and every screen shows above the strip: "Diagnostic mode is on. Gazpacho is keeping a detailed record on this device, until {time | it restarts}. [Turn off]" (proposed wording). Not hideable; shown while locked too (it holds no amount, factory date or identifier, `storage-encryption.md` 8.6 item 3). The terminal prints one fixed line at start when on.
 
 ---
 
@@ -123,212 +168,341 @@ While the mode is on, `GET /api/v1/status` carries `diagnostics: { "on": true, "
 
 ### 4.1 Encoding
 
-- **One JSON object per line** (UTF-8, I-JSON, RFC 8259), no line breaks inside. In the sealed file each frame holds one or more lines (7.5); exports are JSON Lines.
-- **Schema version** `"v": 1` in every entry. A reader refuses an entry of a version it does not know, and shows it as "from a newer version".
-- **Fields in a fixed order**: the common fields (4.2), then the type's fields in the order of its declaration (5). Absent optional fields are omitted, never `null`, except the three scope ids, which are `null` when not set.
-- **Values**: integers as JSON numbers (all fit in 2^53; a 64-bit counter that could exceed it is a decimal string); amounts in satoshis (`_sat`) or millisatoshis (`_msat`); times in milliseconds since 1970 UTC (`_ms`) or durations in milliseconds; txids and block hashes as 64 lowercase hex digits in display order (reversed from the order the core keeps, `action.h`); outpoints as `txid:index`; enumerations as the lowercase names the schema lists; reason codes from the program's registered code tables (6.2).
+- One JSON object per line (UTF-8, I-JSON), no line breaks inside. Exports are JSON Lines.
+- `"v": 1` in every entry; a reader refuses an unknown version.
+- Fields in a fixed order: the common fields, then the type's fields in their declared order. Absent optional fields are omitted, except the scope ids, which are `null` when unset.
+- Values: integers as JSON numbers (a 64-bit value that may pass 2^53 is a decimal string); amounts `_sat` or `_msat`; times `_ms` since 1970 UTC; durations `_ms` or `_us`; txids and block hashes as 64 lowercase hex digits in display order (reversed from the order the core keeps, `action.h`); outpoints `txid:index`; enumerations as the names the generated lists give (6.4).
 
 ### 4.2 Common fields
 
 | Field | Kind | Meaning |
 |---|---|---|
-| `v` | u8 | Schema version, 1 |
-| `run` | hex | This run's random id, the same as the event stream's `run_id` (`local-api.md` 10.3) |
-| `seq` | u64 | Rises by one for every entry made in this run, **assigned when the entry is made**, before it is buffered; a gap means dropped entries (8.2) |
-| `t_ms` | u64 | Wall clock at the moment the entry was made |
-| `mono_ms` | u64 | Monotonic milliseconds since the run started; orders entries when the wall clock jumps |
-| `c` | enum | Component: `engine`, `chain`, `net`, `signer`, `journal`, `timer`, `program`, `api`, `watcher`, `diag` |
-| `type` | enum | The entry type, `<component>.<name>` (section 5) |
-| `corr` | u64 | Correlation id: the `seq` of the root entry of this chain of cause and effect (4.3) |
-| `cause` | u64 | The `seq` of the entry that directly caused this one; omitted on a root |
-| `factory`, `lobby`, `channel` | local id or `null` | The scope, as the local ids of `local-api.md` 7.3 (`fac_…`, `lob_…`, `chn_…`). Never a rules fingerprint, funding outpoint or key in these fields |
-| `why` | code | A short registered reason code; omitted when the type has none |
+| `v` | u8 | 1 |
+| `run` | hex | The run id, as the event stream's (`local-api.md` 10.3) |
+| `seq` | u64 | Rises by one per entry in this run, assigned when the entry is made (a gap means a drop, 10.2) |
+| `t_ms`, `mono_ms` | u64 | Wall clock; monotonic since the run started |
+| `c` | enum | `engine`, `runner`, `port`, `signer`, `wallet`, `chain`, `net`, `journal`, `file`, `timer`, `program`, `api`, `watcher`, `diag` |
+| `type` | enum | `<component>.<name>` |
+| `corr` | u64 | The `seq` of the root of this chain of cause and effect |
+| `cause` | u64 | The `seq` of the direct cause; omitted on a root |
+| `factory`, `lobby`, `channel` | local id or `null` | `local-api.md` 7.3's local ids, never a fingerprint, outpoint or key |
+| `why` | code | A registered reason code, when the type has one |
 
 ### 4.3 Correlation
 
-- **Roots.** An entry is a root, with `corr` equal to its own `seq`, when it records something from outside the program's own chain of decisions: a message received (`net.recv`), a chain answer or a new tip (`chain.answer`, `chain.tip`), a timer firing (`timer.fire`), an API request or command (`api.request`), a start, a lock or unlock (`program.*`), a watcher check (`watcher.check`).
-- **Children.** Every other entry names its `cause` and inherits its `corr`. The node's step (`engine.event`) is caused by the root that delivered the event; each `engine.action` by that `engine.event`; the `net.send`, `chain.call`, `journal.batch`, `timer.set` or `signer.request` that carries out an action by that action; their answers by the call. So "follow this chain" (9.1) is every entry with one `corr`, drawn as a tree by `cause`.
-- **Across a save.** An action that waits for its batch (`action.h`: a send waits for the saves before it) keeps its own `cause`; the `journal.confirm` that released it is named in its `after` field.
-- **Across processes.** Correlation ids never cross the wire (DG-R10): adding one would change the protocol and tell peers about the trace. Entries of two processes are joined after the fact by `msg_digest` (5.3), the first 8 bytes of SHA-256 over the whole message as handed to the transport, which the sender's `net.send` and the receiver's `net.recv` both carry. The tool of DG-T1 joins them this way. [OPTIONS DG-D5]
+- **Roots** (`corr` = own `seq`): a message received (`net.recv`), a link event (`net.link`), a chain report taken for the node (`chain.report`), a timer firing (`timer.fire`), an API request (`api.request`), a start, lock or unlock (`program.*`), a watcher check, a periodic summary (`program.counters`).
+- **The step.** For every event the executor delivers, `engine.step_begin` is made **before** `keys_command_gate` and `gz_node_handle` (or before each `gz_node_start` call), with `cause` = the root that brought the event. Every port entry made while the step runs (B5 to B12) has `cause` = that `step_begin`. `engine.step_end`, after the node returns, has the same `cause` and carries the outcome; each `engine.action` has `cause` = `step_end`.
+- **Carrying out.** `runner.carry` has `cause` = its `engine.action` (the executor knows it: the action list is the step's, and the runner hands actions over in list order, `runner.h`); the adapter's own entries (`net.send`, `chain.broadcast`, `journal.batch`, `timer.set`, …) have `cause` = the `runner.carry`. An action held behind a save names, in `runner.carry.after`, the `journal.confirm` that released it.
+- **Answers.** An adapter's later answer (a chain HTTP answer, a send's completion) has `cause` = the call's entry.
+- **Across processes**, never on the wire (DG-R10): joined after the fact by `msg_digest` (5.6), and in tests by the socket-level frame log (6.5). [OPTIONS DG-D5]
 
 ---
 
-## 5. What is recorded, by group
+## 5. Where every action is captured: the program's I/O as built
 
-Every type below is an allow-list: these fields and no others (DG-R3). Kinds are those of 6.2. "ids" means the scope fields of 4.2. Appendix A (section 5.9) is the field registry the code's table is checked against (DG-T10).
+### 5.1 The model
 
-### 5.1 Engines (`engine`): at the node's step
+The core (`core/`) is pure: `tools/check-core-isolation.sh` proves the compiled core calls nothing outside itself but four memory routines and keeps no mutable state. **But it is not free of calls out.** Inside a step (`gz_node_handle`, `gz_node_start`) it calls, synchronously, the function tables the program hands it in `gz_ports_t` and `gz_node_config_t` (`ports.h`, `node.h`, `funding.h`, `tree.h`). Everything else, saving, sending, broadcasting, watching, timers and notices, the core asks for as **actions**, which the runner (`runner.h`) releases in order, holding outward ones behind earlier saves, to the executor's callback `execute()` (`program/executor.c`), which hands them to the program's adapters. Events come back through the executor's one delivery function, `deliver()`.
 
-The boundary is the program's single delivery of an event to the node, `deliver()` in `program/executor.c:687`, which calls `gz_node_handle` (`program/executor.c:695`) and gets the action list back; and the start, `gz_node_start`. The core does no I/O (`tools/check-core-isolation.sh`), so it does not write entries: it returns, with the action list, a **step explanation** (13.1, piece DG-2) that the boundary turns into entries.
+So there are three layers of boundary, and every one is traced:
+
+| Layer | What crosses | Boundaries |
+|---|---|---|
+| The step | Events in; actions out; the outcome | B1 to B4 |
+| The synchronous ports | Every call the core makes during a step | B5 to B12 |
+| The adapters | Every action carried out, and every answer from the outside world | B13 to B20 |
+
+### 5.2 The boundary table
+
+Each row is one wrapper in one place. "Wrapper" is where the phase 2 hook goes; the entry types are in 5.3 to 5.9.
+
+| # | Boundary | Where, today | Wrapper | Entries |
+|---|---|---|---|---|
+| B1 | Event delivery | `deliver()`: the only caller of `gz_node_handle`; every event source reaches it (`on_message`, `on_connected`, `on_disconnected`, the chain adapter's `gzp_chain_take`, timers fired in `turn()`, `deliver_command` from the API, `confirm_one`) | In `deliver()` | `engine.step_begin`, `engine.step_end`, `engine.state`, `engine.action`, `engine.refused`, `engine.error` |
+| B2 | Start | `start_node()`: the only caller of `gz_node_start`, step by step | In `start_node()` | The same, with `event = start` |
+| B3 | Submission | `submit()` → `gz_runner_submit` | In `submit()` | `runner.submit` |
+| B4 | Confirmation | `confirm_one()` → `gz_runner_confirm`, then a STORAGE_CONFIRMED event to `deliver()` | In `confirm_one()` | `journal.confirm` |
+| B5 | Random port | `gz_random_port_t.fill` = `port_random` | Wrapping `port_random` | `port.random` |
+| B6 | Clock port | `gz_clock_port_t.now_ms`, `.mono_ms` = `port_clock`, `port_mono` | Wrapping both | `port.clock` (per step, 5.5) |
+| B7 | Key port | `gz_key_port_t.pub`, `.secret`, `.host_pub`, `.host_secret`, `.epoch_ok` = `port_pub`, `port_secret`, `port_host_pub`, `port_host_secret` (`epoch_ok` NULL today) | Wrapping each | `signer.key` |
+| B8 | Crypto port | `gz_node_crypto_t.verify`, `.point_ok`, `.sign`, `.forget` = `port_verify`, `port_point_ok`, `port_sign`, `port_forget` | Wrapping each | `signer.crypto`, `signer.verify` (per step) |
+| B9 | Tree crypto | `gz_tree_crypto_t.point_valid`, `.verify`, `.agg_tweak` (the program's provider, `cfg.tree_crypto`) | Wrapping the provider | `signer.tree` (per step) |
+| B10 | Tree import | `cfg.tree_import` = `port_tree_import` | Wrapping it | `signer.tree_import` |
+| B11 | Wallet port | `gz_wallet_port_t.plan`, `.sign_plan`, `.adopt`, `.release`, `.spend_back`, `.can_plan`, `.note_tx`, `.adopt_plan`, `.forget` (`program/wport.c`, `gzp_wport_*`; under `gzp_fault_port` in test builds) | A tracing `gz_wallet_port_t` around the program's | `wallet.call` |
+| B12 | Storage reader | `gz_storage_reader_t.next`, `.rewind` = `rd_next`, `rd_rewind` | Wrapping both | `journal.replay` |
+| B13 | Carrying out | The runner's callback `execute()`: every action the runner hands over, of every kind | At the top of `execute()`, and at each place it does not carry one out | `runner.carry`, `runner.drop` |
+| B14 | Journal append | `do_save()` → `ex->store.ops->append` (`store_journal.c` over `ports/storage/journal.c` and its `gz_journal_os_t`) | In `do_save()` | `journal.batch`, `journal.failure` |
+| B15 | Transport | `program/net.c`: `gzp_net_send`, `gzp_net_connect`, `gzp_net_disconnect`, `gzp_net_set_seated`, and the callbacks `on_message`, `on_connected`, `on_disconnected`; below it `ports/net` (`conn.c`, `peers.c`) | In those functions | `net.send`, `net.recv`, `net.link` |
+| B16 | Chain HTTP | The one HTTP interface `gz_http` (`chain_http.h`: `request`, `now_ms`, `sleep_ms`), made by `gz_http_curl_create` in exactly two program places: `pchain.c` (the chain adapter) and `wport.c` (the wallet's own chain view) | A tracing `gz_http` around the curl one, at both | `chain.http` |
+| B17 | Chain adapter | `pchain.c`: `gzp_chain_watch_tx`, `_watch_outpoint`, `_unwatch`, `_broadcast`, `_broadcast_package`, `gzp_chain_take` | In those functions | `chain.watch`, `chain.broadcast`, `chain.report`, `chain.tip`, `chain.reorg` |
+| B18 | Other files | The storage layer's OS table `gz_sc_os_t` (`gz_storage_files.h`; `gz_sc_os_posix`, also used by `store_unlock.c`) and the journal's `gz_journal_os_t`, at the logical operations `gz_sc_fs_read`, `gz_sc_fs_replace`, `gz_sc_fs_append` and unlink | At the logical operations | `file.op` |
+| B19 | API server | `ports/api`: every response goes out through `gz_respond` (`http.c`), with the route from `gz_route_pattern` | In `gz_respond` | `api.request` |
+| B20 | Program | `main.c` start and stop; the unlock and lock paths (`store_unlock.c`); the KDF helper (`sc_kdf.c`: `fork`, `execl`); the timer table (`timer_set`, `timer_cancel`, firing in `turn()`); `gzp_os_random` and the clock helpers (`options.c`) for the program's own draws and reads; the signer library `gz_sg_*` (today only `program/sweep.c`) | In each | `program.*`, `timer.*`, `signer.request`, `signer.answer`, `program.counters`, `clock.jump` |
+
+**Not boundaries, by decision:** the ordinary log (`gzp_log`, stdout) is the log itself; `poll()` in `turn()` waits and moves nothing; the diagnostic writer is the trace itself. Test-only code (`journal_standin.c`, `store_powercut.c`, `faults.c`, the test passphrase file in `main.c`) is listed in the no-bypass allow-list as test-only (6.3) and traced only where it acts for the program.
+
+**Where signing happens today** (A-H1). The MuSig2 signing engine runs **inside the core**, with libsecp256k1 on the context the program gives (`cfg.secp`); it gets secret keys through the key port (B7) and envelope and terms signatures through the crypto port's `sign` (B8). The signer library (`gz_sg_*`) is called only by the sweep (`program/sweep.c`). So the "signer" group is B7 to B10 plus `gz_sg_*` (B20), and the outcome test (DG-T1 item 6) asserts that a signing round produces `signer.key op=secret` entries, more than zero, equal in number to the key port's own count. When the signer migration replaces the key port with `gz_sg_*`, the same entry types cover it.
+
+### 5.3 Engine and runner (B1 to B4, B13)
 
 | Type | Fields |
 |---|---|
-| `engine.event` | ids; `event` (enum: `message`, `timer`, `chain`, `user_command`, `storage_confirmed`, `peer_connected`, and the rest of `GZ_EVENT_*`, `event.h:16`); `area` (the engine the composite routed it to: `lobby`, `sign`, `fund`, `exit`, `channel`, `discovery`, `node`); `sub` (the event's own kind: message kind name, chain report kind, command kind); `actions` (u16, how many actions the step returned); `status` (the step's `gz_status_t` name); `step_us` (u32, time in the core) |
-| `engine.state` | ids; `area`; `before`, `after` (state names from the engine's declared state enumeration); `counters` (an object of the engine's **declared public counters** only: for example `seats`, `ready`, `round`, `attempt`, `height_seen`). Written only when `before` differs from `after` or a declared counter changed |
-| `engine.action` | ids; `area`; `action` (enum, `GZ_ACTION_*`, `action.h:35`); `rule` (the rule id that chose it, from the engines' rule registry, for example `safety-rule C4d`, `exit W3`, `signing-round S2`, `composite R5`); `why`; then by action: SEND `peer`, `kind`, `size`; BROADCAST and BROADCAST_PACKAGE `txid` (and `child_txid`); SET_TIMER `timer`, `delay_ms`; CANCEL_TIMER `timer`; WATCH_TX `txid`, `depth`; WATCH_OUTPOINT `outpoint`, `depth`; UNWATCH `txid` or `outpoint`; SAVE `batch`, `records` (u16), `record_types` (list of u32); NOTIFY `code`; CONNECT, DISCONNECT `peer`; SET_SEATED `peer`, `seated` (bool) |
-| `engine.refused` | ids; `area`; `what` (enum: `message`, `command`, `chain_report`); `kind`; `rule`; `why` (the refusal's code, for example a `round_abort` reason or a `safety-rule.md` check). One entry per refusal the step made, so "refuse the bad message" is always visible (12, point D1) |
-| `engine.error` | ids; `area` (`gz_node_error_area`, `node.h:81`); `status`; `fatal` (bool) |
+| `engine.step_begin` | ids; `event` (the `GZ_EVENT_*` name, or `start`); `sub` (the event's own kind: message kind, chain report kind, command code, timer id) |
+| `engine.step_end` | `step` (the `step_begin`'s `seq`); `status` (`gz_status_t` name); `actions` (u16); `step_us`; `gate` (`none`, `ready`, `join`: what `keys_command_gate` opened) |
+| `engine.state` | ids; `area` (the engine); `before`, `after` (names from the engine's declared state enumeration); `counters` (declared public counters only) |
+| `engine.action` | ids; `index` (its place in the list); `area`; `action` (`GZ_ACTION_*` name); `rule` (rule id, 18 item 3); `why`; and by kind: SAVE `batch_incarnation`, `batch_sequence`, `records`, `record_types`; SEND `peer`, `kind`, `size`; BROADCAST `txid`; BROADCAST_PACKAGE `txid`, `child_txid`, `parent_size`, `child_size`; SET_TIMER `timer`, `delay_ms`; CANCEL_TIMER `timer`; WATCH_TX `txid`, `depth`, `gen`; WATCH_OUTPOINT `outpoint`, `depth`, `gen`; UNWATCH `is_tx`, `txid` or `outpoint`; NOTIFY `code` (never its bytes); CONNECT `peer`, `key_epoch`, `key_index`; DISCONNECT `peer`, `why`; SET_SEATED `peer`, `seated` |
+| `engine.refused` | ids; `area`; `what` (`message`, `command`, `chain_report`); `kind`; `rule`; `why` |
+| `engine.error` | `area` (`gz_node_error_area`); `status`; `fatal` |
+| `runner.submit` | `step`; `outcome` (`ok`, `refused`, `failed`, `storage_broken`); `passed` (handed to `execute()` at once); `held` (waiting for saves) |
+| `runner.carry` | `action` (the `engine.action`'s `seq`); `kind`; `after` (the `journal.confirm`'s `seq`, when it was held); `outcome` (the adapter's immediate result: `ok`, `failed`, `backlog_full`, …, from the generated list) |
+| `runner.drop` | `action`; `kind`; `why`: `storage_broken` (`do_save` skips after a failure), `fatal` (nothing reaches a failed incarnation), `unknown_action`, `start_resend_counted` (a send during a start, counted not sent), `test_fault` (a test build's fault switch took it), `test_drop_view` |
 
-The step explanation is data the engines already hold (state names, the rule a branch implements). An engine that holds a secret in its state (the signing engine holds secret nonces) declares only public counters; the explanation type has no field that can hold bytes (6.2).
+**Reading it.** An `engine.action` with a `runner.carry` was carried out; with a `runner.drop`, it was not, and why; with neither, it was never handed over (the list was refused, or the incarnation ended first), which `runner.submit` and `engine.error` say.
 
-### 5.2 Chain (`chain`): at the chain view
-
-The boundary is the program's chain client (`program/pchain.c`: `ask`, `submit`, `refused`, `taken`, lines 103 to 181) and the chain view's reports to the node.
-
-| Type | Fields |
-|---|---|
-| `chain.call` | `server` (the server's id of `local-api.md` 20.3, never its address); `op` (enum: `tip`, `header`, `block`, `tx_status`, `outspend`, `broadcast`, `package`, `fee_estimate`, …); `subject` (a `txid`, `outpoint` or `height`, by `op`); `call` (u64, this call's number) |
-| `chain.answer` | `server`; `op`; `call`; `outcome` (enum: `ok`, `not_found`, `http_error`, `timeout`, `refused`, `malformed`, `too_large`); `http` (u16, when HTTP); `latency_ms`; `size` (bytes received); by `op`: `height`, `hash`, `confirmations`, `spent_by` (txid), `fee_rate_sat_per_kvb` |
-| `chain.tip` | `height`; `hash`; `servers_agreeing`; `operators`; `state` (`local-api.md` 11.2's chain states) |
-| `chain.reorg` | `from_height`, `from_hash`, `to_height`, `to_hash`, `depth`, `server` |
-| `chain.report` | What the chain view told the node: `report` (enum: `tx_confirmed`, `tx_unconfirmed`, `outpoint_spent`, `watch_synced`, `tip_synced`, `watch_failed`, `watch_pending`, `new_tip`, `broadcast_outcome`; `action.h` WATCHES); `txid` or `outpoint`; `confirmations`; `spent_by`; `height` |
-| `chain.broadcast` | `txid`, `child_txid`; `vsize`; `fee_sat`; `rate_sat_per_kvb`; `outcome` (`gz_broadcast_outcome_t` names); `why`; `server`. Never the transaction's bytes (DG-R4: they hold signatures) |
-
-### 5.3 Network (`net`): at the transport
-
-The boundary is `program/net.c` (`gzp_net_send`, line 205; the receive path) and the link events.
+### 5.4 Journal (B4, B12, B14)
 
 | Type | Fields |
 |---|---|
-| `net.send` | ids; `peer`; `kind` (u16) and `kind_name`; `size`; `outcome` (enum: `queued`, `sent`, `no_link`, `too_large`, `failed`); `msg_digest`; then the message's **declared fields** (5.3.1) |
-| `net.recv` | ids; `peer`; `kind`, `kind_name`; `size`; `outcome` (enum: `delivered`, `refused`, `duplicate`, `unknown_kind`, `too_large`, `bad_envelope`); `why`; `msg_digest`; the message's declared fields |
-| `net.link` | `peer`; `event` (enum: `connecting`, `handshake_ok`, `handshake_failed`, `init_ok`, `init_refused`, `ping_late`, `closed`); `why`; `latency_ms`; on `connecting` only, `address` (the host's network address as configured; a documentation example is `tomato.example:9735`) |
+| `journal.replay` | `pass` (u32, per start); `event` (`rewind`, `batch`, `end`); on `batch`: `batch_incarnation`, `batch_sequence`, `records`, `record_types`; on `end`: `batches`, `records` |
+| `journal.batch` | `batch_incarnation`, `batch_sequence` (the runner's id, `runner.h`); `records`; `record_types` (u32 types, `journal.md` 9); `bytes`; `anchored`; `outcome` (`stored`, `failed`); `append_us`, `sync_us`, `mark_us`; `random_draws` (the storage layer's nonce draws for it) |
+| `journal.confirm` | `batch_incarnation`, `batch_sequence`; `released` |
+| `journal.start` | `incarnation`; `torn_tail_cut_bytes`; `restore_marker`; `start_rule` |
+| `journal.failure` | `stage` (`append`, `sync`, `mark`, `guard`, `bundle`, `penalty`, `cut`); `why`; `poisoned` |
 
-`peer` is the program's peer id: the first 8 bytes of SHA-256 over the peer's 33-byte key, as 16 hex digits (`gzp_peer_id`, `program/net.c:18`), the same id today's log lines print. The key itself is never written (DG-R4).
+`journal.replay` makes one entry per batch read: a start reads every batch at least once, so a long journal makes many entries; they are cheap and the cap rotates them (DG-D12).
 
-#### 5.3.1 Declared message fields
+### 5.5 Synchronous ports (B5 to B12): per call, or per step
 
-Each message kind declares the fields its entries may carry, from `messages.md`'s definitions. The rule: **counts, numbers, stages, reasons, amounts, heights, txids and outpoints may be declared; keys, nonces, signatures, digests that are signed, and free text may not.** Examples (the full table is appendix A, built with phase 2 from `messages.md` 6 to 8 and `channel.md`):
+Ports the core calls many times a step are **summarised per step**: every call passes the wrapper, which counts, and one entry is made at `step_end` (DG-D12). The rest are one entry per call.
+
+| Type | Per | Fields |
+|---|---|---|
+| `port.random` | call | `purpose` (`ordinary`, `secret`); `len`. **Never the bytes** |
+| `port.clock` | step | `now_calls`, `mono_calls`; `now_first_ms`, `now_last_ms`; `mono_first_ms`, `mono_last_ms` |
+| `signer.key` | call | ids; `op` (`pub`, `secret`, `host_pub`, `host_secret`, `epoch_ok`); `epoch`; `index`; `path` (`scoped`, `derived`, `host`: which branch of `port_secret` answered); `outcome` (`given`, `none`). **Never the key** |
+| `signer.crypto` | call | ids; `op` (`sign`, `forget`); `key_role` (`host`, `lobby`); `epoch`; `index`; `outcome` |
+| `signer.verify` | step | `verify_ok`, `verify_failed`, `point_ok`, `point_bad`; and **one `signer.crypto` entry per failure** (`op` `verify` or `point_ok`, `outcome` `failed`) |
+| `signer.tree` | step | `point_valid_calls`, `verify_ok`, `verify_failed`, `agg_tweak_calls`, `agg_tweak_failed` |
+| `signer.tree_import` | call | `outcome` (`ok`, `refused`, with the import's code) |
+| `wallet.call` | call | `op` (the nine `gz_wallet_port_t` functions); `amount_sat`; `feerate_sat_per_kvb`; `txid` (for `sign_plan`, `spend_back`); `index`; `fee_sat`; `must_spend` (outpoint); `n_inputs`; `outcome` (`1`, `0`, `-1`); `have_sat`, `n_coins` (for `can_plan`); `us`. **Never transaction bytes**, never the script (it is the factory's or the wallet's own) |
+
+The wallet port's own chain traffic goes through B16 and its files through B18, each with `cause` = the `wallet.call` when made inside one.
+
+### 5.6 Network (B15)
+
+| Type | Fields |
+|---|---|
+| `net.send` | ids; `peer`; `kind`, `kind_name`; `size`; `outcome` (`queued`, `sent`, `no_link`, `too_large`, `reserved_kind`, `failed`); `msg_digest`; the declared fields (5.6.1) |
+| `net.recv` | ids; `peer`; `kind`, `kind_name`; `size`; `outcome` (`delivered`, `refused`, `duplicate`, `unknown_kind`, `too_large`, `bad_envelope`); `why`; `msg_digest`; the declared fields |
+| `net.link` | `peer`; `event` (`connect_asked`, `connecting`, `handshake_ok`, `handshake_failed`, `init_ok`, `init_refused`, `ping_late`, `closed`, `seated`, `unseated`); `outbound`; `key_epoch`, `key_index`; `why`; `latency_ms`. **No address**: the host is named by `peer` (A-M5, B-M7) |
+
+`peer` is `gzp_peer_id`: the first 8 bytes of SHA-256 over the peer's 33-byte key, as today's log prints. `msg_digest` is the first 8 bytes of SHA-256 over the message as handed to the transport.
+
+#### 5.6.1 Declared message fields
+
+Counts, numbers, stages, reasons, amounts, heights, txids and outpoints may be declared; keys, nonces, signatures, signed digests, payment hashes and free text may not. The full table is appendix A (5.10), one row per kind of `messages.md` and `channel.md`, generated against the kind list (6.4). Examples:
 
 | Message | Declared | Never |
 |---|---|---|
 | `lobby_status` | `stage`, `seats`, `ready`, `terms_version`, `reason` | — |
-| `join`, `leave`, `unready` | `seat`, `reason` | — |
-| `ready` | `seat`, `terms_version`, `payout_script` (kind `script`) | the factory key, the contribution key, the binding signature |
-| `round_propose` | `round`, `attempt`, `items` (count), `payout_scripts` (count only) | every digest and key in it |
-| nonce and partial-signature messages | `round`, `attempt`, `items` (count) | every nonce and partial signature |
-| `round_abort` | `round`, `attempt`, `reason` | `detail` (free text from the peer; `messages.md` says "for logs only", and here it is not logged either: it could carry anything) |
-| channel updates (Slice 2) | `commitment_number`, `htlc_id`, `amount_msat`, `cltv_expiry`, `fee_sat` | `payment_hash`, `payment_preimage`, `per_commitment_secret`, `per_commitment_point`, every signature and nonce |
+| `ready` | `seat`, `terms_version`, `payout_script` (kind `script`) | factory key, contribution key, binding signature |
+| `round_propose` | `round`, `attempt`, `items`, `payout_scripts` (count) | every digest and key |
+| nonce and partial-signature messages | `round`, `attempt`, `items` | every nonce and partial signature |
+| `round_abort` | `round`, `attempt`, `reason` | `detail` (peer's free text) |
+| channel updates (Slice 2) | `commitment_number`, `htlc_id`, `amount_msat`, `cltv_expiry`, `fee_sat` | `payment_hash`, preimage, per-commitment secret and point, signatures, nonces |
 
-`payment_hash` is never written although it is not a secret: it identifies a payment across nodes, and the preimage scan (DG-T2) is simpler and stronger if no 32-byte payment value appears at all. [UNCLEAR DG-D9]
-
-### 5.4 Signer (`signer`): at the signer's call boundary
-
-The boundary is every call into `signer/include/gazpacho/signer.h` (`gz_sg_*`, lines 200 to 260 and the rest), wrapped once in the program.
+### 5.7 Chain (B16, B17)
 
 | Type | Fields |
 |---|---|
-| `signer.request` | ids; `call` (u64); `op` (enum by function: `host_pub`, `slot_add`, `slot_drop`, `gate_open`, `gate_close`, `seat_key`, `sign_envelope`, `sign_terms`, `sign_binding`, `round_open`, `nonce`, `partial`, `sweep`, …); `key_role` (`gz_sg_key_t` name, never the key); `kind` (the message kind for envelope signatures); `tag` (the registered tag name, `PROTOCOL.md` 8.2, for tagged signatures); `round`, `item` |
-| `signer.answer` | `call`; `outcome` (`approved`, `refused`); `why` (the `gz_sg_err_t` name, for example the policy refusal); `duration_us` |
+| `chain.http` | `server` (the server's id, `local-api.md` 20.3; for the wallet's view, `wallet`); `call` (u64); `op` (the request's endpoint **template** from the Esplora adapter's closed list: `tip_height`, `tip_hash`, `block_header`, `block_txids`, `tx_status`, `tx_hex`, `outspend`, `post_tx`, `post_package`, `fee_estimates`, `address_utxo`, `scripthash_txs`; generated from `esplora.c`, 6.4); `subject_txid`, `subject_outpoint`, `subject_height` (at most one); `result` (`gz_http_result` name); `http` (status); `latency_ms`; `size` |
+| `chain.watch` | `op` (`watch_tx`, `watch_outpoint`, `unwatch`); `txid` or `outpoint`; `depth`; `gen`; `outcome` |
+| `chain.broadcast` | `txid`, `child_txid`; `vsize`; `fee_sat`; `rate_sat_per_kvb`; `outcome` (`gz_broadcast_outcome_t` name); `why`; `server`. Never the bytes |
+| `chain.report` | The event the node gets: `report` (the chain event kinds, generated); `txid` or `outpoint`; `confirmations`; `spent_by`; `height`; `hash` |
+| `chain.tip` | `height`; `hash`; `servers_agreeing`; `operators`; `state` |
+| `chain.reorg` | `from_height`, `from_hash`, `to_height`, `to_hash`, `depth` |
 
-**Never the signature, the nonce, the message digest signed, or any key, public or private** (DG-R4). The kind, role and tag say what was asked; the outcome says what the signer decided.
-
-### 5.5 Journal (`journal`): at the storage port
-
-The boundary is the program's store (`program/store_journal.c`) and the runner's confirmation (`gz_runner_confirm`, `runner.h:189`).
-
-| Type | Fields |
-|---|---|
-| `journal.batch` | `batch`; `seq_first`, `seq_last` (the journal's sequence numbers); `records` (count); `record_types` (list of u32 record types, `journal.md` 9.1); `bytes`; `anchored` (bool); `outcome` (`stored`, `failed`); `append_us`, `sync_us`, `mark_us` |
-| `journal.confirm` | `batch`; `released` (how many held actions the confirmation released) |
-| `journal.start` | `incarnation`; `entries`; `torn_tail_cut_bytes`; `restore_marker` (bool); `start_rule` (the outcome of `storage-encryption.md` 6.3, by name) |
-| `journal.failure` | `stage` (enum: `append`, `sync`, `mark`, `guard`, `bundle`, `penalty`); `why` |
-
-Never a record's contents (DG-R4): the types and numbers say what was saved, the activity record says why it mattered to the person.
-
-### 5.6 Timers (`timer`)
+### 5.8 Files (B18)
 
 | Type | Fields |
 |---|---|
-| `timer.set` | ids; `timer` (u64); `area`; `delay_ms`; `due_ms` |
-| `timer.cancel` | ids; `timer`; `area` |
-| `timer.fire` | ids; `timer`; `area`; `late_ms` (how late it fired) |
+| `file.op` | `file` (the file's **class** from a closed table: `key_file`, `journal`, `mark`, `guard`, `starts`, `attempts`, `setup_marker`, `change_mark`, `receive_mark`, `watch_bundle`, `watch_penalties`, `watch_log`, `socket_token`, `folder_lock`, `diag_key`, `diag_run`, `other`); `op` (`read`, `replace`, `append`, `cut`, `unlink`, `sync_folder`); `bytes`; `outcome`; `errno_name`; `us`. **Never a path** (DG-R4) |
 
-### 5.7 Program, API and watcher (`program`, `api`, `watcher`)
+The journal file's own appends are `journal.batch` (one action, one entry; DG-R8); only its other operations (header, cut, folder sync) are `file.op`.
 
-| Type | Fields |
-|---|---|
-| `program.start` | `version`; `commit` (build-time constant); `build_type`; `test_build` (bool); `sanitizer` (enum); `diag_default_on` (bool); `network`; `options` (the **names** of the command-line options given, never their values); `data_folder_id` (first 8 bytes of SHA-256 over the data folder's absolute path, as the socket folder's name, `storage-encryption.md` 12.2; never the path) |
-| `program.previous_run` | `ended` (enum: `clean`, `no_stop_entry`, `never_unlocked_unwritten`), `run` (that run's id) (7.6) |
-| `program.stop` | `why` (enum: `signal`, `api`, `fatal`, `storage_failed`, `node_stopped`); `uptime_ms` |
-| `program.lock` | `outcome` (`locked`, `held`, `refused`); `why` (`local-api.md` 4.7's reasons) |
-| `program.unlock` | `outcome` (`unlocked`, `wrong_passphrase`, `passphrase_not_checked`, `files_behind`, `node_stopped`); `step` (the unlock order's step, `storage-encryption.md` 8.2); `derive_ms`. Never the passphrase or anything derived from it |
-| `program.settings` | `scope`; `field`; `old`, `new` (only for fields declared with a kind; every settings field of `local-api.md` 20 is declared, none is secret); `source` (`api`, `command_line`) |
-| `program.recovery` | `found` (enum: `torn_tail`, `restore_marker`, `bundle_newer`, `penalty_file_short`, `setup_marker`, `node_rebuilt`); `why` |
-| `api.request` | `method`; `route` (the route **template**, for example `/api/v1/lobbies/{id}/ready`, and the local ids of the path as `lobby`, `factory`); `status` (HTTP); `code` (`local-api.md` 8); `duration_ms`; `session` (the session's local number in this run, never the token or its digest); `fresh_sign_in` (bool); `via` (`http`, `socket`). Never a body, a header value or a query value |
-| `watcher.check` | `height`; `watched` (count); `due` (the next action's kind); `why` |
-| `watcher.publish` | `kind` (enum: `tree_step`, `anchor_child`, `fee_rung`, `penalty`); `txid`; `outcome` |
-
-### 5.8 The trace itself (`diag`)
+### 5.9 Program, timers, API, watcher (B19, B20)
 
 | Type | Fields |
 |---|---|
-| `diag.mode` | `on` (bool); `source`; `until_ms`; `why` (`person`, `time_limit`, `restart`, `writer_failed`) |
-| `diag.segment` | `segment` (u64); `event` (`opened`, `closed`, `deleted`); `why` (`size`, `lock`, `unlock`, `stop`, `cap`, `age`, `erase`) |
-| `diag.dropped` | `count`; `seq_first`; `seq_last` |
-| `diag.key` | `event` (`derived`, `file_written`, `file_refused`, `file_replaced`); `why` |
-| `diag.export` | `level`; `entries`; `from_ms`, `to_ms`; `filters` (names and local ids only) |
+| `program.start` | `version`; `commit`; `build_type`; `test_build`; `sanitizer`; `diag_default_on`; `network`; `options` (names only); `data_folder_id` (keyed, below; B-L6) |
+| `program.previous_run` | `ended` (`clean`, `no_stop_entry`, `never_unlocked_unwritten`); `run` |
+| `program.stop` | `why`; `uptime_ms` |
+| `program.lock` / `program.unlock` | `outcome`; `step`; `derive_ms`; `why`. Never the passphrase |
+| `program.kdf` | `outcome` (`ok`, `crashed`, `no_memory`, `no_answer`); `ms`. The helper process (`sc_kdf.c`) |
+| `program.settings` | `scope`; `field`; `old`, `new` **only for fields whose kind is a number, an enumeration or a boolean**; for every other field (server lists, relay URLs, host entries, keys) only `changed: true` and, for lists, `count_before`, `count_after` |
+| `program.recovery` | `found` (`torn_tail`, `restore_marker`, `bundle_newer`, `penalty_file_short`, `setup_marker`, `node_rebuilt`); `why` |
+| `program.counters` | Every 60 s and at stop: draws of the program's own random source by purpose (`session_token`, `socket_token`, `run_id`, `storage_nonce`, `other`) and count; clock reads outside the core by caller; ring drops so far |
+| `clock.jump` | `wall_delta_ms` against the monotonic clock, when the two disagree by more than 2 s between two reads in `gzp_wall_ms` |
+| `timer.set`, `timer.cancel`, `timer.fire` | ids; `timer`; `area`; `delay_ms`; `due_mono_ms`; `late_ms` (fire); `replaced` (set) |
+| `signer.request` / `signer.answer` | The `gz_sg_*` call (`op`, from the generated prototype list), `key_role`, `kind`, `tag`, `round`, `item`; `outcome`, `why` (`gz_sg_err_t` name), `duration_us`. Never a signature, nonce, digest or key |
+| `api.request` | `method`; `route` (the template, `gz_route_pattern`); the path's local ids; `status`; `code`; `duration_ms`; `session` (local number); `fresh_sign_in`; `via` (`http`, `socket`). Never a body, header value or query value |
+| `watcher.check`, `watcher.publish` | 1.0.0, as draft 1 |
 
-### 5.9 Appendix A: the field registry
+`data_folder_id`: the first 8 bytes of HMAC-SHA256(`folder_key`, absolute path), where `folder_key` is 32 random bytes made once and kept in `diag/run.key` (owner-only, plain). It tells two data folders apart within one person's exports and reveals nothing about the path or the account name.
 
-Phase 2 adds the full registry (every type, every field, its kind, and every enumeration's values) as a machine-readable table in this section. It is written by hand here first, and the code's table is then checked against it both ways (DG-T10); neither is generated from the other. Until then sections 5.1 to 5.8 are the registry. A new field or type is a change to this document, reviewed like any rule change, and raises `v` only when an existing field changes meaning.
+### 5.10 Appendix A: the field registry
+
+Written with phase 2 (DG-2, DG-3) and reviewed with it: every type, every field, its kind, and every enumeration. The enumerations that mirror code (`GZ_EVENT_*`, `GZ_ACTION_*`, record types, message kinds, chain report kinds, `gz_status_t`, `gz_sg_err_t`, `gz_broadcast_outcome_t`, `gz_http_result`, the Esplora endpoints, the port functions, the file classes) are **generated from the headers**, and the check of 6.4 compares the hand-written registry with them both ways.
 
 ---
 
-## 6. Secrets cannot leak: the allow-list
+## 6. Completeness: the six requirements
 
-### 6.1 Never, at any level (DG-R4)
+### 6.1 The requirements and where each is met
 
-| Never written | Why it is listed even where harmless |
-|---|---|
-| Private keys of every kind; BIP 32 extended keys; the seed; the 24 words or any three of them in order; the passphrase; every storage key and subkey (`storage-encryption.md` 4.4), KB, the diagnostic key `dsk` | Secrets |
-| Secret nonces, **and public nonces** | Owner's list says "nonces"; fail closed |
-| Partial signatures **and final signatures**, of every kind (MuSig2, envelope, terms, binding, transport) | The owner's "never the signature" |
-| Payment preimages, payment secrets, revocation secrets, per-commitment secrets and points, the shachain seed, the "scalars" the designer says a client retains (Delving t/1242 post 1) | Secrets, or one step from them |
-| **Public keys** (host key, member keys, factory keys) | The owner's "keys"; peers are named by `peer` (5.3) |
-| Raw transactions, PSBTs, message payload bytes | They carry signatures and nonces |
-| Journal record contents, bundle and penalty file contents | "Journal contents", owner's list |
-| Request and response bodies, header values, query values, session and socket tokens and their digests | `local-api.md` 1, 5.5 |
-| Free text from peers (`round_abort.detail`, error strings, names in listings) | Cannot be allow-listed |
+| # | Requirement (`diag-completeness.md`) | How | Enforced by |
+|---|---|---|---|
+| C1 | One choke point at the runner/executor boundary | Events at `deliver()` and `start_node()`, the only callers of `gz_node_handle` and `gz_node_start`; actions at their return (`engine.action`), their submission (`runner.submit`) and their carrying out or not (`runner.carry`, `runner.drop`, at `execute()`) | `check-diag-hooks.sh` (6.2); DG-T1 |
+| C2 | Every port wrapped | B1 to B20, one wrapper each (5.2) | `check-diag-coverage.py` lists every port function and fails on one with no wrapper (6.4); `check-diag-io.sh` (6.3) |
+| C3 | No bypass | No raw-I/O symbol in any object but the boundary objects allowed for it | `check-diag-io.sh`, required CI; DG-T15 |
+| C4 | No silent new types | Every enumerator and port function has a mapping | `check-diag-coverage.py`, `-Wswitch-enum` under WERROR; DG-T16 |
+| C5 | Proved on real runs | DG-T1 against the journal file, bitcoind and the peer's frame log, exact-once both ways, with the cause chain | DG-T1, DG-T2 on every multi-process scenario and hostile case (6.5) |
+| C6 | Limits stated | Section 7 | Review |
 
-### 6.2 The mechanism
+### 6.2 `tools/check-diag-hooks.sh`: one place per boundary
 
-- **One table in the code** (`program/diag_types.h`, phase 2) declares every entry type and, for each, its fields in order with one **kind** each. The writer formats an entry only through that table; a field not in it cannot be written because there is no call that takes a field name at run time.
-- **The kinds are closed**: `u8` to `u64`, `i64`, `bool`, `enum` (a named enumeration of the table), `code` (a registered reason-code table), `sat`, `msat`, `height`, `ms`, `us`, `txid`, `outpoint`, `block_hash`, `script` (at most 80 bytes, written as hex), `local_id`, `peer_id` (u64), `digest8` (8 bytes), `list_u32` (at most 64), `counters` (a declared set of named u64s), `const_str` (a string from a compile-time table: versions, names). **There is no kind for arbitrary bytes or arbitrary text.** A string in an entry is always from a compile-time table.
-- **Size**: an entry is at most 4 KiB; a longer one is cut at a field boundary and marked `"cut": true`.
-- **What the mechanism does not stop**: code passing a secret into a field of a 32-byte kind (a secret nonce handed over as a `txid`). That is a bug the table cannot see. It is what the secret scan (DG-T2) catches, on every PR that touches a boundary, and the reason the scan is a required CI check.
+Fails if `gz_node_handle` is called anywhere but `deliver()`, `gz_node_start` anywhere but `start_node()`, `gz_runner_submit` anywhere but `submit()`, `gz_runner_confirm` anywhere but `confirm_one()`; if a port table field of `gz_ports_t`, `gz_node_config_t` (`keys`, `crypto`, `tree_crypto`, `tree_import`, `wallet`) or `gz_storage_reader_t` is assigned anything but its tracing wrapper; if `gz_http_curl_create`'s result reaches `gz_esplora_create` without the tracing `gz_http`; if `gzp_diag_emit` is called outside the boundary files. Source-level, comments and strings blanked first (as `check-signer-boundary.sh` does).
 
-### 6.3 The secret scan
+### 6.3 `tools/check-diag-io.sh`: no raw I/O outside a boundary (DG-R12)
 
-DG-T2, required in CI. A full regtest scenario of the program (host and three members, as `tools/slice1-run.py`: create, fund, sign, live factory; from Slice 2 a payment, a revocation and a force close) runs with diagnostic mode on. The test build's `--test-secrets-out FD` (test build only, like `--test-log-sends`) writes every secret the run handled: the seed, the words, the passphrase, MSK and every subkey, KB, `dsk`, every private key derived, every secret and public nonce, every partial and final signature, every preimage, payment secret and per-commitment secret, the session and socket tokens. The scan then reads, for **each** process:
-- the decrypted trace (through the API, as a person would), every segment;
-- both export levels (10);
-- the ordinary log (stdout and stderr);
-- every API answer of section 9.
+Modelled on `check-signer-boundary.sh`, on **object files** (`nm -u`), so a macro cannot hide a call:
 
-It looks for each secret as raw bytes, lowercase and uppercase hex, byte-reversed hex, standard and URL-safe base64, and, for the words, every window of three consecutive words. **Any hit fails the test** and prints the entry's `type` and field, never the secret. A **planted control** (one entry written with a known fake secret in a test-only type) must be found, so a scan that finds nothing because it read nothing fails too.
+- **Symbols:** `socket`, `connect`, `accept`, `accept4`, `bind`, `listen`, `send`, `sendto`, `sendmsg`, `recv`, `recvfrom`, `recvmsg`, `read`, `pread`, `write`, `pwrite`, `writev`, `open`, `open64`, `openat`, `creat`, `fopen`, `fdopen`, `rename`, `renameat`, `unlink`, `unlinkat`, `mkdir`, `ftruncate`, `fsync`, `fdatasync`, `sync_file_range`, `fork`, `vfork`, `execve`, `execv`, `execl`, `execvp`, `posix_spawn`, `posix_spawnp`, `popen`, `system`, `syscall`, `getrandom`, `getentropy`, `clock_gettime`, `time`, `gettimeofday`, and every `curl_*` entry point.
+- **Objects scanned:** every object of the program's own libraries and executables (`program/`, `ports/`, `wallet/`, `signer/`). `core/` is already held to more by `check-core-isolation.sh`. Third-party libraries (libcurl, libsodium, OpenSSL, libsecp256k1, llhttp) are not scanned: they are reached only through boundaries (7).
+- **The allow-list** `tools/diag-io-allowed.txt`: `OBJECT<TAB>SYMBOL<TAB>BOUNDARY`, each line naming the boundary of 5.2 that wraps it, or `test-only` (an object linked only into `gazpacho-test`, which the release break-check `release_build.py` already separates), or `log` (`options.c`'s stdout), or `diag` (the writer). A use not on the list fails (growth); a line with no use fails (stale).
+- **Required in CI**, with a self-test (DG-T15) that links a planted object calling `send` and expects failure.
+
+**Raw I/O today that sits outside the wrappers of 5.2** (from `main`, read 2026-12-08), and the phase 2 change for each:
+
+| Where | Calls | Phase 2 |
+|---|---|---|
+| `program/datadir.c` (folder lock, role and network marker, folder sync) | `open`, `write`, `fsync`, `mkdir`, `unlink` | Moved onto `gz_sc_os_t` (B18), file classes `folder_lock`, `other` |
+| `ports/api/session.c` (the socket token file) | `open`, `write`, `fsync`, `rename`, `unlink` | Moved onto `gz_sc_os_t` (B18), class `socket_token` |
+| `ports/storage/journal.c` (its default OS table, and a read of `/dev/urandom`) | `open`, `fsync`, `read` | The OS table is B18's; the `/dev/urandom` read goes through the storage random source (`sc_core.c`), counted in `program.counters` |
+| `program/api_calls.c` (`time(NULL)` for a deadline) | `time` | `gzp_wall_ms()` (B20) |
+| `program/main.c` (the test passphrase file) | `open` | `test-only` |
+| `ports/net/conn.c`, `peers.c`; `ports/chain/http_curl.c`; `ports/api/server.c`; `sc_files.c`, `sc_core.c`, `sc_kdf.c`; `options.c`; `executor.c` (`poll`) | as their role | Allowed, as B15, B16, B19, B18, B20; `poll` as "not a boundary" |
+| `journal_standin.c`, `store_powercut.c` | file calls | `test-only` |
+
+### 6.4 `tools/check-diag-coverage.py`: no silent new types (DG-R13)
+
+Generates, from the headers on every build:
+- every `GZ_EVENT_*` (`event.h`), `GZ_ACTION_*` (`action.h`), chain event kind (`event.h`), `gz_status_t`, `gz_broadcast_outcome_t`, `gz_http_result`;
+- every record type (`journal.md` 9 and the record headers) for `record_types` names;
+- every message kind of `messages.md` and `channel.md` (from the code's kind table);
+- every function-pointer field of `gz_random_port_t`, `gz_clock_port_t`, `gz_key_port_t`, `gz_node_crypto_t`, `gz_tree_crypto_t`, `gz_wallet_port_t`, `gz_storage_reader_t`, `gz_http`, `gz_sc_os_t`, `gz_journal_os_t`, the `cfg.tree_import` hook, and every `gz_sg_*` prototype of `signer.h`;
+- the Esplora endpoint list (`esplora.c`).
+
+It fails if any generated value has no entry in the code's mapping table (`program/diag_types.h`) or in appendix A, if either names a value that no longer exists, or if a port function has no wrapper (with 6.2). In the C mapping, every `switch` over these enumerations lists every value and has no `default`, built with `-Wswitch-enum` under `GZ_WERROR`, so the compiler fails first. DG-T16 adds a planted enumerator and expects failure.
+
+### 6.5 Proved on real runs
+
+DG-T1 (16) is the proof. Its ground truth comes from **outside the traced path**:
+
+| What | Ground truth | Join |
+|---|---|---|
+| Journal batches | The journal file, read back after the run by `tools/gz-journal dump` (its own reader, not the program's store code; phase 2 lets it open the sealed format with the test passphrase on a file descriptor) | Every kept batch appears exactly once as `journal.batch` (`stored`), with the same (incarnation, sequence), record count and types; every `journal.batch stored` is in the file |
+| Broadcasts | bitcoind's RPC (`getrawmempool`, `getblock` verbosity 1 over the run's blocks), filtered to transactions spending the run's coins or paying its scripts | Every such txid appears as `chain.broadcast` (or `watcher.publish`) in some process's trace, or is accounted for as a third party's (the hostile cases' "anyone" script, which logs its own); every `chain.broadcast accepted` is in the mempool or a block |
+| Messages | Each peer's **socket-level frame log**: a test-build log written in `ports/net/conn.c` at the encrypted socket write and read (below `gzp_net_send` and `on_message`), giving direction, peer, length and the plaintext's digest | Every frame sent is one `net.send` in the sender's trace and one `net.recv` in the receiver's (or a `net.link closed` before delivery), by `msg_digest`; a frame with no `net.send` means a send that bypassed B15 |
+| Cause chains | The entries themselves | Each `chain.broadcast` and `net.send` reaches, by `cause`, an `engine.action`, its `engine.step_end`, its `engine.step_begin` and a root |
+
+A **planted-bypass mutant** (a test-build switch that sends one message by calling the transport below `gzp_net_send`, and one that appends a batch without `do_save`) must fail DG-T1. Because the frame log and the journal file are below the hooks, a bypass shows as a frame or a batch with no entry: the test can fail for the failure it exists to find.
+
+**Where it runs:** every multi-process regtest scenario (`tests/program/slice1.py`, `two_process.py`, `slice15.py` with S1 to S13 as they land, the cases of `docs/design-2026-12/THREAT-MODEL-2.md` 5 on `main` today: `never_fund.py`, `fund_late.py`, `funding_package.py`, `replace_funding.py`, `withhold_ack.py`, `replay_propose.py`, `abort_partials.py`, and the hostile suite `tests/hostile/` when it exists). Long scenarios run nightly on GitHub (`deep-checks.yml`); each PR that touches a boundary runs `two_process.py` and `slice1.py` (labelled, not `slow`).
 
 ---
 
-## 7. Storage: sealed segments, written while locked
+## 7. What the trace cannot see
 
-### 7.1 Files
+1. **Inside third-party code**: libsecp256k1 (MuSig2 and BIP 340 inside the core's signing engine and the ports), libsodium, OpenSSL, libcurl, llhttp. Only their calls and answers at our boundaries.
+2. **Inside bitcoind and the chain servers**: only their HTTP answers (B16) and, in tests, bitcoind's RPC.
+3. **The browser side of the interface**: what the person clicked is seen only as the `api.request` it caused; a click that sends no request is not seen.
+4. **The kernel and the OS**: scheduling, the page cache, a process of the same account.
+5. **A crash mid-write**: the last complete frame stands (9.5); what was in the ring and not yet written is lost.
+6. **A power cut**: up to the last `fdatasync`, at most about 1 s (9.5).
+7. **Ring drops**: counted (`diag.dropped`), not recovered (10.2).
+8. **Before the first unlock with no KB**: held in memory, lost if the run stops locked (9.4, DG-D1).
+9. **The core's internal computation**: only what the step explanation reports (state names, rule ids, counters), not the engine's full state.
+10. **Summarised calls** (DG-D12): individual clock reads, verifications and the program's own random draws are counted, not listed.
+11. **Test-only code** listed `test-only` in 6.3.
+12. **A writer that has failed** (10.2): nothing after the failure, said in status.
 
-In the data folder, a folder `diag/`, owner-only:
+---
+
+## 8. Secrets cannot leak: the allow-list
+
+### 8.1 Never, at any level (DG-R4)
+
+| Never written | Note |
+|---|---|
+| Private keys of every kind; BIP 32 extended keys; the seed; the 24 words or any three in order; the passphrase; every storage key and subkey, KB, `dsk`, `folder_key` | Secrets |
+| Secret **and public** nonces | Owner's list; fail closed |
+| Partial **and final** signatures, every kind | Owner's "never the signature" |
+| Preimages, payment secrets, **payment hashes**, revocation and per-commitment secrets and points, the shachain seed | Secrets or one step from them; the hash identifies a payment across nodes |
+| **Public keys** | Peers by `peer` id |
+| Raw transactions, PSBTs, message payload bytes, random bytes | They carry signatures, nonces or secrets |
+| Journal record contents; bundle, penalty and key file contents | Owner's "journal contents" |
+| Request and response bodies, header and query values, session and socket tokens and their digests | `local-api.md` 1, 5.5 |
+| **Free text**: peers' text, error strings, names, server URLs and addresses, host addresses, **file paths** | Cannot be allow-listed |
+
+### 8.2 The mechanism
+
+- **One table in the code** (`program/diag_types.h`): every entry type, its fields in order, one kind each. The writer formats only through it; there is no call that takes a field name at run time.
+- **Closed kinds**: `u8` to `u64`, `i64`, `bool`, `enum` (generated or declared), `code`, `sat`, `msat`, `height`, `ms`, `us`, `txid`, `outpoint`, `block_hash`, `script` (at most 80 bytes, hex), `local_id`, `peer_id`, `digest8`, `list_u32` (at most 64), `counters`, `const_str` (compile-time table). **No kind for arbitrary bytes or text; no `endpoint` kind** (addresses are not written at all).
+- **Size**: at most 4 KiB per entry; longer is cut at a field boundary with `"cut": true`.
+- **What it does not stop**: a secret passed into a field of a 32- or 8-byte kind by a coding error. The secret scan catches that (8.3).
+
+### 8.3 The secret scan (DG-T2)
+
+Required in CI, on the scenarios of 6.5. The test build's `--test-secrets-out FD` writes every secret the run handled (the seed, the words, the passphrase, MSK and every subkey, KB, `dsk`, `folder_key`, every private key derived, every secret draw of the random port, every secret and public nonce, every partial and final signature, every preimage and payment secret, the session and socket tokens).
+
+**The flag is guarded** (B-M9):
+- compiled only into `gazpacho-test`; `release_build.py` checks the release binary has neither the option string nor its code, as for the other test switches (DG-T18);
+- accepted **only on regtest**: on any other network the program refuses to start, with an error, **before** reading a key file, deriving anything or opening the data folder (DG-T18 runs it on signet and expects the refusal and no output on the descriptor);
+- the descriptor must be a pipe or a file the test made in its own work folder; the test deletes it after the scan.
+
+**What is scanned**, per process:
+- the decrypted trace through the API, every segment, both levels;
+- every export (both levels) and every API answer of section 11;
+- the ordinary log (stdout, stderr);
+- **the raw bytes** of the whole data folder, the runtime folder and the work folder (B-L7): a bug that writes plaintext anywhere is seen.
+
+**How:** for each secret, as raw bytes, lowercase and uppercase hex, byte-reversed hex, standard and URL-safe base64; and **every 8-byte window of each secret** (A-M4) as raw bytes, hex, reversed, XORed with one repeated byte, and as a big-endian and a little-endian unsigned 64-bit **decimal** number, as the simulator's own check does for secret draws (`ports.h`, GZ_RANDOM_SECRET); for the words, every window of three consecutive words. Any hit fails, printing the entry's `type` and field, never the secret. **Planted controls**: one test-only entry type writes a known fake secret as hex and one writes 8 bytes of it as a decimal `u64`; both must be found.
+
+### 8.4 Validation by the reader
+
+See 9.7: the reader applies the same table, so a forged segment cannot make the screen, the API or an export carry anything the table does not allow.
+
+---
+
+## 9. Storage: sealed segments, written while locked
+
+### 9.1 Files
+
+In the data folder, `diag/`, owner-only:
 
 | File | What |
 |---|---|
-| `diag/NNNNNNNNNNNNNNNN.gzt` | Segments: append-only, sealed (7.2, 7.5). The name is the segment number, 16 hex digits, rising |
-| `diag/diag.gzk` | The tagged public key and the mode (7.4). 1.0.0, only where KB exists |
-| `diag/run` | The run marker (7.6): plain, owner-only, holds the run id and start time, nothing else |
+| `diag/NNNNNNNNNNNNNNNN.gzt` | Segments, append-only, sealed; name = segment number |
+| `diag/diag.gzk` | The KB-tagged public key and the mode (9.4). 1.0.0, only where KB exists |
+| `diag/run` | The run marker (9.6) |
+| `diag/run.key` | `folder_key` (5.9), 32 random bytes, plain |
 
-### 7.2 The construction
-
-The reader must be the unlocked wallet; the writer must also be the locked program and the watcher, which hold no storage key (`storage-encryption.md` 8.1). A symmetric key from MSK cannot be used while locked. So each segment is sealed to a **public key** whose secret key is derived from MSK, with the primitives `storage-encryption.md` already uses (4.4 `derive` and `keys`, 5.1 XChaCha20-Poly1305, 5.2 `seal`) and X25519 (RFC 7748) from the same library (libsodium `crypto_scalarmult`, `crypto_scalarmult_base`; `storage-encryption.md` 13).
+### 9.2 The construction
 
 ```
 dsk  = derive(MSK, "diagnostics key", chain || vault_id)                 X25519 secret (clamped by X25519)
-dpk  = X25519(dsk, 9)                                                    its public key
+dpk  = X25519(dsk, 9)
 
 per segment, by the writer:
   e    = 32 bytes from the storage random source (storage 5.2)
@@ -341,236 +515,237 @@ by the reader (unlocked):
   ss   = X25519(dsk, E); the same keys(...)
 ```
 
-This is ECIES with X25519 and HKDF-SHA256, as libsodium's `crypto_box_seal` is in spirit, but with the storage layer's own key derivation, AEAD and hedged nonces, so one set of reviewed primitives covers every file. The labels `diagnostics key` and `diagnostics segment` are added to `storage-encryption.md` 4.4's table, with `diagnostics public key` (7.4).
+ECIES with X25519 and HKDF-SHA256 over the storage layer's own `derive`, `keys`, XChaCha20-Poly1305 and hedged `seal` (`storage-encryption.md` 4.4, 5.1, 5.2). **It gives confidentiality, not authenticity**: whoever knows `dpk` can make a segment that opens (B-M6); 9.3 and 9.7 answer that.
 
-**Properties.**
-- Whoever holds MSK (the passphrase, or the 24 words through the journal header's recovery wrap) reads every segment; nobody else does.
-- The writer cannot read what earlier segments hold: it never has `dsk`, and each segment's `e` is wiped at once. A process that is taken over while locked learns at most the entries of the **open** segment, which it is writing anyway.
-- **The segment is closed at every lock and every unlock** (7.3), so the `KT` that sits in memory while locked covers only entries written while locked.
-- `ss || E || dpk` binds the key to both public values, so a segment cannot be re-targeted to another key without failing.
+- Whoever holds MSK (the passphrase, or the words through the journal's recovery wrap) reads every segment.
+- The writer cannot read earlier segments; a process taken over while locked learns at most the open segment.
+- The segment is closed at every lock and unlock, so the `KT` held while locked covers only entries written while locked.
 
-### 7.3 Segments
+### 9.3 Segments
 
-- **Header** (big-endian), 171 bytes: `magic` ASCII `GZDIAGT1` (8); `format` 1 (1); `chain` (32); `vault_id` (16, the key file's); `segment_id` (16, random); `segment_number` (`u64`); `run` (16); `schema` (`u16`, 1); `E` (32); then `seal((KT, KTN), empty, ad = these 131 bytes)` (24 + 16). The reader checks magic, format, chain and `vault_id` before deriving, then the header tag.
-- **A new segment** at: the program's start (or the mode turned on); every lock and every unlock; the watcher's start and stop; a segment reaching **16 MiB** (proposed).
-- **Rotation.** The total size of `diag/` is held under `cap_bytes`, default **500 MiB** (DG-O4; settable from 64 MiB to 4 GiB in `local-api.md` 20.5), and segments older than `keep_days`, default **30** (proposed), are deleted. The oldest segment goes first; the open segment is never deleted. Each deletion is a `diag.segment` entry.
-- Deletion is an ordinary unlink. The contents were sealed; a copy kept elsewhere (a file backup of the whole disk) stays readable by whoever holds MSK, exactly like a copy of the journal.
+- **Header**, big-endian: `magic` `GZDIAGT1` (8); `format` 1 (1); `chain` (32); `vault_id` (16); `segment_id` (16); `segment_number` (`u64`); `run` (16); `schema` (`u16`); `E` (32): 131 bytes; then `seal((KT, KTN), empty, ad = those 131 bytes)` (40); then, **where KB exists**, `writer_tag` (32) = HMAC-SHA256(`KDS`, the 171 bytes before), `KDS = derive(KB, "diagnostics segment tag", chain)`, with `format` 2 for a tagged header. 171 bytes, or 203 tagged.
+- The reader checks magic, format, chain and `vault_id`, then the header seal; where KB exists it **requires** format 2 and the tag, and counts an untagged or badly tagged segment as unreadable (`segments_unreadable`). Without KB (Slices 1 and 2), segments are untagged and the reader's validation (9.7) is the defence.
+- **A new segment** at: start (or the mode turned on), every lock and unlock, the watcher's start and stop, 16 MiB (proposed).
+- **Rotation**: total under `cap_bytes` (default 500 MiB, 64 MiB to 4 GiB), segments older than `keep_days` (default 30) deleted; oldest first; never the open one.
+- Deletion is an unlink; a copy elsewhere stays readable with MSK (11.1 says so on the Erase screen; DG-D15).
 
-### 7.4 Which public key the writer trusts (DG-R6)
+### 9.4 Which public key the writer trusts (DG-R6)
 
-`dpk` is not secret, but a writer that took it from an unauthenticated file would seal to whoever planted that file: anyone with write access to the folder (a sync service, a restored "previous version") could then read the trace. So the writer uses `dpk` only from:
+The writer seals only to `dpk` from:
+1. **Memory, from an unlock in this run** (derived from MSK; kept, public, for the rest of the run).
+2. **`diag/diag.gzk`, KB-tagged** (1.0.0): `magic` `GZDIAGK1` (8); `format` 1 (1); `chain` (32); `vault_id` (16); `counter` (`u64`); `dpk` (32); `mode` (`u8`: 0 off, 1 timed on); `until_ms` (`u64`); `HMAC-SHA256(KDG, the 106 bytes before)`, `KDG = derive(KB, "diagnostics public key", chain)`. Refused if the tag fails, the `vault_id` differs, or **`counter` is below `diag_counter_seen` in the KB store record** (`storage-encryption.md` 8.7.3; B-L2), which the program raises at each write. A `mode` of on with `until_ms` passed is off (3.1).
+3. **Otherwise nothing**: entries wait in memory (at most 4 MiB) and are written at the first unlock with their original `seq`; lost if the run stops locked (DG-D1).
 
-1. **Memory, from an unlock in this run.** At every unlock the program derives `dsk` and `dpk`, keeps `dpk` (public) for the rest of the run, and wipes `dsk` with MSK at lock. A program that has been unlocked once in this run writes while locked from then on.
-2. **`diag.gzk`, tagged under KB** (1.0.0, where KB exists, `storage-encryption.md` 8.7.3): `magic` ASCII `GZDIAGK1` (8); `format` 1 (1); `chain` (32); `vault_id` (16); `counter` (`u64`); `dpk` (32); `mode` (`u8`: 0 off, 1 on); `until_ms` (`u64`); then `HMAC-SHA256(KDG, the 106 bytes before)`, with `KDG = derive(KB, "diagnostics public key", chain)`. Written by the unlocked program by atomic replace (`storage-encryption.md` 7.3) whenever `dpk` or the mode changes; read by the program at start and by the watcher. A file whose tag fails, whose `vault_id` differs or whose `counter` is below the highest the program has seen in this run is refused (`diag.key`, `file_refused`) and treated as absent.
-3. **Otherwise, nothing.** Before the first unlock of a run with no trusted `dpk` (Slice 1 and Slice 2, which make no KB; any system with no key store), entries are held **in memory**, at most 4 MiB (proposed), and written as the first segment at the first unlock, with their original `seq` and times. If the buffer fills, later entries are counted as dropped (8.2). If the run stops without an unlock, they are lost; the next run says so (7.6).
+**At each unlock** (B-L3) the program derives `dpk`, compares it with `diag.gzk`'s and rewrites the file if they differ; and every segment written in this run or since the last unlock whose header `E` does not open under `dsk` (sealed to another key: a planted `diag.gzk` with a stolen KB) is **deleted**, with `diag.key` (`foreign_segment_deleted`, count). It cannot be re-sealed, since the program cannot read it.
 
-At each unlock the program compares the derived `dpk` with `diag.gzk`'s, and rewrites the file if they differ (`diag.key`, `file_replaced`).
+### 9.5 Frames
 
-[CONFLICT, internal, DG-D1: "every run fully traced" and "encrypted at rest" with rule DG-R6 cannot both hold for a run that is never unlocked and has no KB.]
+`storage-encryption.md` 5.4's framing under `seal((KT, KTN), …)`: `length`, `kind` 2, `incarnation` 0, `sequence` (frame number from 1), nonce, ciphertext, tag; associated data `segment_id ‖ u64 offset ‖ bytes 0 to 20`. A frame's plaintext is one or more entry lines, **padded with spaces to a multiple of 1 KiB** (N3: sizes show activity, not entry sizes), at most 64 KiB.
 
-### 7.5 Entries in a segment
+**Crash safety** (B-L5). A frame is sealed whole in memory and written with one `write` at the end of the open segment. **A segment is never reopened for writing**: after any stop or crash the next writer starts a new segment. The reader takes every frame whose tag verifies and stops at the first that does not (a torn tail); the rest of that segment is ignored, and rotation removes it. The last complete frame always stands. A process crash loses nothing written; a power cut loses at most what came after the last `fdatasync` (at most once a second, and at every segment close, lock, unlock and stop).
 
-`storage-encryption.md` 5.4's framing, sealed with `seal((KT, KTN), …)` of 5.2: `length`, `kind` 2 (a frame), `incarnation` 0, `sequence` (the frame's number in the segment, from 1), nonce, ciphertext, tag; associated data `segment_id ‖ u64 offset ‖ bytes 0 to 20 of the frame`. A frame's plaintext is one or more entry lines, each ending in a line feed, at most 64 KiB. Kind 3 (sync marks) is not used: there is no reader that must stop at a confirmed point, only the rule "every whole frame is good".
+### 9.6 The run marker
 
-**Crash safety.** A frame is sealed whole in memory and written with one `write`, appended at the end; a reader takes every frame whose tag verifies and stops at the first that does not, which can only be a torn tail (cut on the next open for writing, as the journal's appends, `storage-encryption.md` 7.3). So **the last complete frame is always valid**. A process crash loses nothing that was written (the data is in the kernel); a power cut loses at most what was written since the last sync. The writer calls `fdatasync` at most once a second, and at every segment close, lock, unlock and stop. The trace is never synced in the journal's order and never delays it (DG-R7).
+`diag/run` (atomic replace at start, removed at a clean stop) holds the run id, its start time and one byte "unlocked with a trusted key in this run". A start that finds it writes `program.previous_run` (`no_stop_entry`, or `never_unlocked_unwritten`). It holds no secret.
 
-### 7.6 The run marker
+### 9.7 The reader validates every entry (DG-R11, B-M6)
 
-At start the program writes `diag/run` (atomic replace) with this run's id and start time; at a clean stop it removes it. A start that finds one writes `program.previous_run` with `ended = no_stop_entry`, or `never_unlocked_unwritten` when the previous run's marker says it was never unlocked and had no trusted `dpk` (a byte in the marker, set at first unlock). The marker holds no secret and nothing a copy of the folder's timestamps does not already show.
+Before an entry is shown, served or exported, the reader checks it against the same table as the writer: a known `v` and `type`; exactly the declared fields, in order, no others; each value of its kind (lengths, hex form, ranges, enumeration and code values from the tables, `const_str` from the compile-time table); at most 4 KiB; `seq` rising within a segment. An entry that fails is **dropped and counted** (`entries_invalid` in `GET /api/v1/settings/diagnostics` and in an export's manifest); a frame of invalid JSON counts every line in it. So a forged segment can carry false values of allowed kinds, never text, keys or fields the table does not allow, and the interface escapes everything it shows (`local-api.md` 5.6) in any case.
 
-### 7.7 Not in any backup or export of the wallet
+### 9.8 Not in any backup or export of the wallet
 
-`diag/` is never part of a profile 1 or profile 2 export (`storage-encryption.md` 11), never offered to the host's copy, never sent in peer storage, and a restore never brings a trace back (DG-R9). `storage-encryption.md` 11 says so (its change of 2026-12-08).
-
----
-
-## 8. The writer: never blocks, never stops the wallet
-
-### 8.1 Shape
-
-- Boundaries **make** entries: each hook copies its fields into a fixed-size binary record (type number, scope ids, `cause`, up to 24 typed values) and puts it in a **bounded ring** with a single atomic reservation. No formatting, allocation, lock wait, or I/O on the boundary's thread. `seq` and `t_ms` are taken here.
-- **One writer thread** takes records from the ring, formats them as JSON through the table (6.2), packs frames, seals and writes them. It is the only thread that touches `diag/`.
-- **The ring**: 65,536 records, about 16 MiB (proposed).
-
-### 8.2 Behind, and failing
-
-- **Ring full**: the record is not stored; an atomic counter of dropped entries rises. The writer, when it next has room, writes `diag.dropped` with the count and the first and last `seq` lost. The boundary never waits (DG-R7).
-- **Writer failure** (a write or sync error, a full disk, the random source failing, a sealing error): the writer turns tracing **off for the rest of the run**, makes one ordinary log line (`gazpacho: diagnostic trace stopped: <code>`), shows `diagnostics.state = failed` in status (`local-api.md` 20.5) and the banner says so. It never retries in a loop, and it is never a storage failure of the wallet (`storage-encryption.md` 7.5 is the journal's, not this file's).
-- **Overhead budget**: with the mode on, the engines' time per step (`engine.event.step_us` plus the hooks) is within **5 %** of the same run with the mode off (DG-T6).
-
-### 8.3 In the watcher
-
-The locked watcher (`storage-encryption.md` 8.7, 1.0.0) runs the same writer with its own segments, sealed to `dpk` from `diag.gzk`. At unlock it closes its segment before the node starts (`storage-encryption.md` 8.2 step 2); the node's next segment continues the numbering. The watcher's trace is never input, the same as `watch.gzl` is only a hint (`storage-encryption.md` 8.7.4 rule 6) and more so: it is not even merged.
+`diag/` is never in a profile 1 or 2 export, never offered to the host's copy, never in peer storage, never restored (DG-R9; `storage-encryption.md` 11).
 
 ---
 
-## 9. Reading it: the screen, the API, the command line
+## 10. The writer: never blocks, never stops the wallet
 
-### 9.1 The Diagnostics screen (Settings, Application)
+### 10.1 Shape
 
-- **On or off**, with the source and the end: "On until 15:40", "On until Gazpacho restarts", "On: this is a development build" (build default), "Off". Turn on for 1 hour, 24 hours or until restart; turn off.
-- **Space**: used of the cap, oldest entry, entries dropped in this run, the writer's state.
-- **View**: newest first, a page at a time; filters by factory, lobby, channel, component, type, time; a search by txid or outpoint. Each entry shows its time, component, type, `why` and fields, and links to its chain.
-- **Follow a chain**: from any entry, every entry of its `corr`, as a tree by `cause`, in order of `seq`: for example a `net.recv` of `round_propose`, the `engine.event`, the `engine.state` change, the `signer.request` and `signer.answer`, the `journal.batch`, its `journal.confirm` and the `net.send` it released.
-- **Export** (10) and **Erase** (fresh sign-in).
-- Only while unlocked. Locked, the screen says "Unlock to read the diagnostic record"; the on/off switch and the banner still work.
+- Boundaries **make** entries: each hook copies its fields into a fixed-size binary record (type, scope ids, `cause`, up to 24 typed values) in a bounded ring with one atomic reservation; `seq` and `t_ms` are taken there. No formatting, allocation, lock wait or I/O on the boundary's thread.
+- One writer thread formats, frames, seals and writes. It is the only thread touching `diag/`.
+- The ring: 65,536 records, about 16 MiB (proposed).
 
-### 9.2 The API
+### 10.2 Behind, failing, and the journal
 
-`local-api.md` 20.5 specifies the calls: `GET`/`PATCH /api/v1/settings/diagnostics`; `GET /api/v1/diagnostics/entries`; `GET /api/v1/diagnostics/chains/{corr}`; `POST /api/v1/diagnostics/exports` and `GET` its download; `POST /api/v1/diagnostics/erase`. Reading answers `423 wallet_locked` while locked.
+- **Ring full**: the record is dropped and counted; the writer later writes `diag.dropped` (count, first and last `seq`).
+- **Writer failure** (write or sync error, full disk, random source failure, sealing error): tracing stops for the run, one log line, `state = failed` in status, banner says so; never retried in a loop; never a storage failure of the wallet.
+- **The journal** (A-L1): the writer **never waits on, and never orders before**, the journal; the two share a disk, so the trace's syncs can lengthen the journal's at the device. DG-T6 measures `journal.batch.sync_us` with the mode on and off, within the same 5 % budget.
+- **Overhead**: the engines' time per step within 5 % of the mode off (DG-T6).
 
-### 9.3 The command line
+### 10.3 In the watcher
 
-Section 3.3. Same calls, over the local socket.
+The locked watcher (1.0.0) writes its own segments to `dpk` from `diag.gzk`, closes them at unlock before the node starts; its trace is never input.
 
 ---
 
-## 10. Export
+## 11. Reading it: the screen, the API, the command line
 
-### 10.1 Only by the person's choice
+### 11.1 The Diagnostics screen (Settings)
 
-An export is made only when the person asks (the screen, the API, the command line), is handed to the person's browser as a download or written to the file the command line names, and is **never sent anywhere by the program** (DG-R9). There is no upload, no "send to developers" button, no crash reporter. The screen says what the file contains before it is made.
+- On or off with source and end; turn on for 1 h, 24 h or until restart; turn off.
+- Space used, oldest entry, drops, unreadable segments and invalid entries, the writer's state.
+- **View**, newest first, filters by factory, lobby, channel, component, type, time; **redacted by default** (12.2's rules); "Show full detail" asks for a fresh sign-in (B-L1).
+- **Follow a chain**: every entry of a `corr` as a tree by `cause`.
+- **Export** (12) and **Erase** (fresh sign-in). The Erase screen says: "This deletes the record on this device. Copies of this device's files made elsewhere, such as a disk backup, can still be read with your passphrase or your 24 words." (B-L4)
+- Only while unlocked; locked, the switch and banner work and reading says "Unlock to read".
 
-### 10.2 Two levels
+### 11.2 The API
+
+`local-api.md` 20.5: `GET`/`PATCH /api/v1/settings/diagnostics`; `GET /api/v1/diagnostics/entries` (`?level=redacted` by default; `level=full` needs a fresh sign-in, B-L1); `GET /api/v1/diagnostics/chains/{corr}` (the same); exports; erase. Reading answers `423 wallet_locked` while locked. Every entry served has passed 9.7.
+
+---
+
+## 12. Export
+
+### 12.1 Only by the person's choice
+
+Made only when asked; handed to the browser as a download or streamed to the command line's file; **never sent anywhere by the program** (DG-R9). No upload, no crash reporter.
+
+### 12.2 Two levels
 
 | | `redacted` (default) | `full` |
 |---|---|---|
-| For | Sharing with a developer or in an issue | The person's own records |
-| Needs | A signed-in session | A **fresh sign-in** (`local-api.md` 4.8) and `confirm_level: "full"` |
-| Identifiers that can be looked up on the chain or the network (`txid`, `outpoint`, `block_hash`, `script`, `spent_by`, `child_txid`, `address`, `peer`, `msg_digest`, `data_folder_id`) | Replaced by **pseudonyms**: `kind:` and 16 hex digits of HMAC-SHA256(an export key of 32 random bytes, kind ‖ value), the same value always giving the same pseudonym within one export; the export key is wiped when the export is made | As recorded |
-| Amounts, heights, times, counts, codes, rules, states | Kept [OPTIONS DG-D6] | Kept |
-| Local ids (`fac_…`, `lob_…`, `chn_…`) | Kept: random and local (`local-api.md` 7.3) | Kept |
+| Needs | A signed-in session | A fresh sign-in and `confirm_level: "full"` |
+| `txid`, `outpoint`, `block_hash`, `script`, `spent_by`, `child_txid`, `subject_*`, `peer`, `msg_digest`, `data_folder_id`, `server` | Pseudonyms: `kind:` and 16 hex digits of HMAC-SHA256(a 32-byte export key, kind ‖ value), consistent within one export; the key wiped when the export is made | As recorded |
+| `vsize`, `size`, `bytes`, `fee_sat`, `rate_sat_per_kvb`, `feerate_sat_per_kvb`, `fee_estimate` values | **Dropped** (B-M8: with heights they recover txids) | Kept |
+| Amounts (`_sat`, `_msat`, `have_sat`) | **Bucketed** to two significant digits, rounded down (182,400 → 180,000) | Kept |
+| Heights | **Relative** to the first height in the export (`h+0`, `h+3`) | Kept |
+| Times (`t_ms`) | **Relative** to the first entry, rounded to 1 s; `mono_ms` kept | Kept |
+| Counts, codes, rules, states, local ids, durations | Kept | Kept |
 
-### 10.3 The file
+**The remaining linkability, said** (B-M8). Even redacted, the pattern of a run (how many transactions, roughly how large the amounts, how many blocks apart) can narrow down transactions on a public chain, signet included. The export screen says: "Identifiers are replaced, but someone who studies the chain may still link this record to your transactions." On mainnet this is re-decided before launch (LAUNCH NOTE item 3, DG-D6).
 
-`gazpacho-diagnostics-<UTC time>-<level>.jsonl.gz`: gzip of JSON Lines. **The first line is the manifest**:
+### 12.3 The file
 
-```json
-{"manifest":1,"schema":1,"level":"redacted","made_ms":1794434400000,"program":{"version":"0.5.0","commit":"927dde6","build_type":"Release","test_build":false,"diag_default_on":true},"os":"linux","network":"signet","from_ms":1794430000000,"to_ms":1794434400000,"filters":{"factory":"fac_7k2q"},"entries":18234,"dropped":0,"segments_unreadable":0,"settings":{"wallet":{"fee_rate":{"mode":"fixed","sat_per_kvb":100}},"watching":{"who_watches":"this_app"},"connections":{"chain_mode":"public","servers":2,"operators":2,"hosts":1,"nostr":false},"application":{"units":"sat"},"diagnostics":{"cap_bytes":524288000,"keep_days":30}}}
-```
+`gazpacho-diagnostics-<UTC time>-<level>.jsonl.gz`, gzip of JSON Lines; first line the manifest (schema, level, program version and commit, build type, `diag_default_on`, OS family, network, range, filters, entry count, dropped, `segments_unreadable`, `entries_invalid`, a settings summary of counts and modes only, never addresses or keys). Not encrypted; the screen says "Anyone who gets this file can read it" (DG-D7).
 
-The settings summary carries counts and modes, never server addresses or host keys; `full` adds nothing to it. The file is **not encrypted**: it is for the person to hand on, and the screen says so ("Anyone who gets this file can read it"). [OPTIONS DG-D7]
+### 12.4 Building it: in memory, bounded (B-M10)
+
+- An export is built **in memory only**, never staged on disk: in `sodium_malloc` memory (locked where allowed), at most **64 MiB compressed** (proposed); a range that would exceed it is refused with `export_too_large` before work starts, by an estimate from segment sizes, or stopped when it passes the cap.
+- At most **one export being made and one ready per session**, and at most two in the program; another is refused `429 export_busy`.
+- A ready export is kept for 10 minutes or until downloaded once, then wiped (`sodium_memzero`) and freed. A stop or a lock wipes it.
+- The command line streams the export over the local socket and writes it to the named file itself; the program holds no copy beyond the streaming buffer.
+- Nothing about an export touches `diag/` or the data folder; DG-T19 checks that no file appears during an export and DG-T2 scans the folders after one.
 
 ---
 
-## 11. Threat analysis
+## 13. Threat analysis
 
-| Who | Gains from the trace | Cannot |
+| Who | Gains | Cannot |
 |---|---|---|
-| A copy of the data folder, any age, without the passphrase or words | Segment sizes and times: when the program ran and roughly how busy it was. `diag/run` shows the last run's start | Read any entry |
-| The same plus KB (the OS key store) | Nothing more: KB tags `diag.gzk`, it opens nothing | Read any entry |
-| Write access to the folder | Delete or roll back segments (lost diagnostics; DG-R1 means no decision changes); plant a `diag.gzk` (refused without KB, 7.4); fill the disk only up to the cap the program itself enforces | Redirect the trace to its own key (DG-R6); change what the wallet does |
-| Whoever holds the passphrase or the words | Everything in the trace: amounts, txids, factories, peers' ids, timings, who did what when. More detail than the journal shows at a glance, but nothing that moves money (DG-R4) | Sign or spend from it: no key, nonce or signature is in it |
-| The host | Nothing it does not already see. The trace never crosses the wire (DG-R10), is never in its copy (7.7), and the designer already notes "The LSP can monitor the uptime of clients" (Delving t/1143 post 1) | Ask for it, or learn that it exists |
-| A recipient of a redacted export | The shape of the run: amounts, heights, times, rules, states; pseudonyms it cannot reverse without the wiped export key. On a test network that is close to nothing; **on mainnet amounts and heights can identify transactions**: revisit at launch (DG-D6) | Find the txids, addresses or peers |
-| A process on the same OS account while unlocked | Already everything (`storage-encryption.md` 8.3, not defended) | — |
+| A copy of the data folder, without passphrase or words | Segment count, sizes in 1 KiB steps and times: when the program ran and how busy it was in 1 KiB steps (N3) | Read an entry |
+| The same plus KB | Nothing more to read. Can make a validly tagged `diag.gzk` with its own `dpk` if it can also write the folder (next row) | Read an entry |
+| **Read and write access to the folder** (a sync service, a malicious sync peer) | **Forge whole segments** that open and verify, untagged before KB exists (B-M6); fill the trace with false values of allowed kinds; delete or roll back segments | Make the reader show text, keys or fields outside the table (9.7); change any decision (DG-R1); forge a **tagged** segment without KB |
+| **That plus KB** (B-L3) | Plant a tagged `diag.gzk` with its own `dpk`: **the locked watcher's segments, and pre-unlock entries of 1.0.0 runs, are sealed to the attacker until the next unlock**, and readable by it | Keep it past the next unlock (9.4: rewritten, its segments deleted); read anything written while unlocked |
+| Whoever holds the passphrase or words | Everything in the trace (amounts, txids, timings, peers' ids) | Sign or spend from it: no key, nonce or signature is in it |
+| The host | Nothing (DG-R9, DG-R10) | Ask for it or learn that it exists |
+| A recipient of a **redacted** export (B-M8) | Relative heights, relative times, bucketed amounts, counts, rules, states; **enough to narrow down the run's transactions on a public chain with effort** | Read the identifiers directly |
+| A recipient of a **full** export | Everything the person had | Keys, nonces, signatures (never in it) |
+| A process on the same OS account while unlocked | Everything (`storage-encryption.md` 8.3) | — |
 
 ---
 
-## 12. Comparison with the designer, the docs and our specifications
+## 14. Comparison with the designer, the docs and our specifications
 
-Sources read first-hand on 2026-12-08: Delving t/1143 posts 1, 16, 26 and t/1242 post 1 (`delvingbitcoin.org/raw/…`); superscalar.win (a copy taken on 2026-12-06); our `spec/` and code on `main` at `927dde6`.
+Sources read first-hand on 2026-12-08: Delving t/1143 posts 1, 16, 26 and t/1242 post 1; superscalar.win (a copy taken on 2026-12-06); our `spec/` and code on `main` at `927dde6`. **The designer's posts say nothing about logging, diagnostics, debugging or record keeping.**
 
-**The designer's posts say nothing about logging, diagnostics, debugging or record keeping**, in any of the four. Neither does superscalar.win, except the two pages below. The points below are where the trace touches something they do say.
-
-| # | Source and position (route or post, quote ≤ 15 words) | Ours | Class |
+| # | Source and position (≤ 15 words) | Ours | Class |
 |---|---|---|---|
-| D1 | superscalar.win `#deep-dives/lsp-misbehavior`: on forgery, "Log loudly, refuse the bad message, keep the channel open" (mode `continue`) | Every refusal is an `engine.refused` entry with its rule (5.1), when the mode is on. The person-facing record of a host fault is the activity record (`host_fault_evidence`, `local-api.md` 19), always kept. The trace adds detail, never replaces it | MATCH |
-| D2 | Same page: a "persistent 'poisoned' marker for that LSP" survives a restart | Out of this spec's scope. DG-R1 forbids using the trace as that marker: a rotating, erasable file cannot carry a safety state | MATCH (by DG-R1); the marker itself is a GAP for the exit and lobby specs, not this one |
-| D3 | superscalar.win `#extensions/cooperative-factories`: "Members can audit routing through their own channel activity" | The member's own records decide (`local-api.md` 1); the audit source is the activity record and the journal. The trace helps a developer, never stands as the audit | MATCH |
-| D4 | superscalar.win `#deep-dives/watchtower`: the tower "holds no spending keys and no secrets" | The trace never goes to a tower or a host (DG-R9, 7.7); the locked watcher writes but cannot read it (7.2) | MATCH |
-| D5 | Delving t/1242 post 1: key handling at risk from "attempts to recover from old backups" | The trace is never restored and never read by recovery (DG-R1, 7.7) | MATCH |
-| D6 | Delving t/1242 post 1: "the client has to persistently retain the scalars" | Those scalars are on DG-R4's never list (6.1) | MATCH |
-| D7 | Delving t/1143 post 1: "The LSP can monitor the uptime of clients" | The trace gives the host nothing more (DG-R10, 11) | MATCH |
-| D8 | superscalar.win `#deep-dives/offchain-and-scale`: off-chain figures "come from the LSP's own logs, not from Bitcoin" | Our trace is likewise no proof to anyone (2); we never present it as evidence | MATCH |
-| S1 | `storage-encryption.md` 12.1, the log: "Nothing is written before unlock" | The trace is written while locked (DG-O3), under a separate public-key construction (7.2), so 12.1's rule stays true of `log.gzl` and does not bind the trace | DEVIATION, deliberate (DG-O3; DG-D2) |
-| S2 | `storage-encryption.md` 8.1: keys in memory while locked are "Only KWB, KWP, KWL and KA" | Adds the open segment's `KT`, `KTN` and the public `dpk` (7.2). Neither opens anything but the open segment | DEVIATION, deliberate (DG-D2); `storage-encryption.md` 8.1 amended |
-| S3 | `storage-encryption.md` 12.1 and `local-api.md` 20.4: the program's log is `log.gzl`, sealed under KL, "one entry per line", served by `GET /api/v1/logs` | The code prints log lines to standard output (`gzp_log`, `program/options.c:26`), with peer ids and message kinds; there is no `log.gzl` in the code. Not caused by this spec; DG-O1's "today's ordinary program log lines" are these | DEVIATION, by accident (pre-existing; DG-D3) |
-| S4 | `local-api.md` 1: "No private key, seed, nonce, channel state, signed transaction or journal record crosses this API" | The trace's view shows state **names**, counters, amounts and txids, which the API already shows elsewhere (16, 17, 19); no signed transaction, nonce or record crosses (DG-R4) | MATCH, with the reading recorded (DG-D4) |
-| S5 | `local-api.md` 20: "Nothing in any scope switches off a safety check" | Diagnostic mode changes no rule | MATCH |
-| S6 | `storage-encryption.md` 8.7.1: the watcher answers "no API call but status and sign-in" | Reading the trace answers `423` while locked; status carries only the banner fields | MATCH |
-| S7 | `storage-encryption.md` 11: what exports hold | `diag/` is in neither profile (7.7) | MATCH, made explicit |
-| S8 | `executor.c:311` `log_hex_payload`: the test build prints up to 64 payload bytes; `--test-log-sends` prints key indexes (`executor.c:161`) | Test build only, never in a release build ("Output lines never carry message bytes in the release build", `executor.c:305`). The trace writes no payload in any build (DG-R4). The secret scan (DG-T2) scans the ordinary log of a test build with these flags **off** | MATCH (test-only; noted) |
-| O1 | Owner DG-O2 "every run is fully traced" with DG-O3 "encrypted at rest" | A run never unlocked, with no KB, cannot write durably without trusting an unauthenticated key (7.4) | CONFLICT, internal (DG-D1) |
+| D1 | superscalar.win `#deep-dives/lsp-misbehavior`: "Log loudly, refuse the bad message, keep the channel open" | Every refusal is an `engine.refused` with its rule; the person's record is the activity record | MATCH |
+| D2 | Same page: a "persistent 'poisoned' marker for that LSP" | Not this spec's; DG-R1 forbids the trace as that marker | MATCH (DG-R1); the marker is a GAP for other specs |
+| D3 | `#extensions/cooperative-factories`: "Members can audit routing through their own channel activity" | The audit source is the activity record and journal | MATCH |
+| D4 | `#deep-dives/watchtower`: the tower "holds no spending keys and no secrets" | The trace never goes to a tower or host | MATCH |
+| D5 | Delving t/1242 post 1: nonce safety at risk from "attempts to recover from old backups" | The trace is never restored or read (DG-R1) | MATCH |
+| D6 | t/1242 post 1: "the client has to persistently retain the scalars" | Never written (8.1) | MATCH |
+| D7 | t/1143 post 1: "The LSP can monitor the uptime of clients" | The trace gives the host nothing more | MATCH |
+| D8 | `#deep-dives/offchain-and-scale`: off-chain figures "come from the LSP's own logs, not from Bitcoin" | The trace is no proof to anyone; now said more strongly (2) | MATCH |
+| S1 | `storage-encryption.md` 12.1: "Nothing is written before unlock" | The trace is written while locked, separately sealed | DEVIATION, deliberate (DG-D2) |
+| S2 | `storage-encryption.md` 8.1: keys held while locked | Adds `KT`, `KTN`, `dpk`, and `KDS` where KB exists | DEVIATION, deliberate (DG-D2) |
+| S3 | `storage-encryption.md` 12.1, `local-api.md` 20.4: the log is `log.gzl` | The code prints to stdout (`gzp_log`) | DEVIATION, by accident (pre-existing; DG-D3) |
+| S4 | `local-api.md` 1: no "channel state" crosses the API | Names, counters, amounts, txids; redacted by default | MATCH (DG-D4) |
+| S5 | `local-api.md` 20: nothing switches off a safety check | Changes no rule | MATCH |
+| S6 | `storage-encryption.md` 8.7.1: the watcher answers only status and sign-in | Reading answers 423 while locked | MATCH |
+| S7 | `storage-encryption.md` 11: exports | `diag/` in neither | MATCH |
+| S8 | `executor.c` `log_hex_payload`, `--test-log-sends`: test build only | The trace writes no payload in any build | MATCH |
+| S9 | `ports.h` header: "Only what the core has to call synchronously is here" | Draft 1 said the core does no I/O; draft 2 traces every synchronous port (B5 to B12) | MATCH (corrected) |
+| O1 | DG-O2 "every run fully traced" with DG-O3 "encrypted at rest" | A run never unlocked, with no KB, cannot write durably | CONFLICT, internal (DG-D1) |
 
-Counts: MATCH 13 (D1 to D8, S4 to S8), DEVIATION 3 (S1, S2 deliberate; S3 by accident), GAP 1 (the poisoned marker, D2, for other specs), CONFLICT 1 (O1, internal between owner choices). No CONFLICT with the designer or the docs.
-
-**Trustlessness.** Nothing here makes a member rely on the host: the host never receives, requests or learns of the trace (DG-R9, DG-R10), and no decision reads it (DG-R1). The one new trust is in the person's own OS account, which already holds everything (11).
+Counts: MATCH 14, DEVIATION 3 (two deliberate, one by accident), GAP 1, CONFLICT 1 (internal). None with the designer or the docs. **Trustlessness**: the host never receives, requests or learns of the trace, and no decision reads it.
 
 ---
 
-## 13. Build plan (phase 2)
+## 15. Build plan (phase 2)
 
-Delivered as one PR with one commit per piece (owner, 2026-12-08), SAFE lane. Every piece's tests assert outcomes (counts, fields, what a reader can open), not only that a hook ran.
-
-### 13.1 The five boundaries (each action captured once, in one place)
-
-| Boundary | Where | Types |
-|---|---|---|
-| The node's step | `program/executor.c` `deliver()` (line 687) and the start; the core's step explanation | `engine.*`, `timer.*` (from SET_TIMER, CANCEL_TIMER and TIMER_FIRED) |
-| The chain client | `program/pchain.c` `ask`, `submit`, `refused`, `taken`; the chain view's reports | `chain.*` |
-| The transport | `program/net.c` send and receive paths, link events | `net.*` |
-| The signer | One wrapper around every `gz_sg_*` call the program makes | `signer.*` |
-| The store | `program/store_journal.c` and `gz_runner_confirm` | `journal.*` |
-| (Program and API) | `program/main.c` start and stop, the unlock and lock paths, the API server's request completion | `program.*`, `api.*` |
-
-`tools/check-diag-hooks.sh` (phase 2) fails if `gzp_diag_emit` is called outside these files, so a second capture point cannot creep in.
-
-### 13.2 Pieces
+One PR, one commit per piece, SAFE lane. Every piece's tests assert outcomes.
 
 | Piece | What | Tests |
 |---|---|---|
-| DG-1 | The writer: ring, thread, table, JSON formatting, frames, segments, X25519 construction, rotation, drops, failure; the reader; `diag.gzk`; the run marker; `GZ_DIAG_DEFAULT_ON` | DG-T3, DG-T4, DG-T5, DG-T7, DG-T8, DG-T9, DG-T11; vectors DG-V1 to DG-V3 |
-| DG-2 | The core's step explanation: per step, per engine, state before and after, the rule id of each action and refusal. Pure data in the action list's arena; no I/O; rule ids registered | Unit tests per engine: a known event gives the known rule ids; `check-core-isolation.sh` unchanged |
-| DG-3 | The hooks at the five boundaries, with correlation | DG-T1, DG-T2 |
-| DG-4 | Diagnostic mode: settings, time limit, command-line flag, status and banner fields, activity entries | DG-T5 |
-| DG-5 | API, command line, screen, export | DG-T2 (exports), DG-T13 |
-| DG-6 | `tools/check-diag-schema.py` (code table against appendix A), `tools/check-diag-hooks.sh`, `tools/diag-join.py` (joins processes by `msg_digest`) | DG-T10 |
+| DG-1 | Writer: ring, thread, table, JSON, frames with padding, segments, the X25519 construction, the KB tag where KB exists, rotation, drops, failure; the reader with validation; `diag.gzk`; the run marker and `run.key`; `GZ_DIAG_DEFAULT_ON` and `gzp_diag_default_on(network)` | DG-T3, T4, T5, T7, T8, T9, T11, T17, T20, T21; vectors DG-V1 to V3 |
+| DG-2 | The core's step explanation: per step, state before and after, rule ids of actions and refusals, as data in the action list's arena; no I/O; rule ids registered | Per-engine unit tests; `check-core-isolation.sh` unchanged |
+| DG-3 | The wrappers B1 to B20 with correlation; the step reservation; `runner.carry` and `runner.drop` in `execute()`; the tracing `gz_http`, `gz_wallet_port_t`, key, crypto, tree and reader wrappers; `file.op` at the OS tables; and the moves of 6.3's table (`datadir.c`, `session.c`, `journal.c`'s random read, `api_calls.c`'s `time`) | DG-T1, DG-T2 |
+| DG-4 | Mode: settings, the one rule of 3.1, time limit, command-line flag, status and banner, activity entries | DG-T5, DG-T20 |
+| DG-5 | API, command line, screen, export in memory with its limits, redaction | DG-T13, DG-T19 |
+| DG-6 | `check-diag-hooks.sh`, `check-diag-io.sh` with `diag-io-allowed.txt`, `check-diag-coverage.py` with the generated lists, `-Wswitch-enum`; the test-build socket frame log in `ports/net/conn.c`; `tools/diag-join.py`; `gz-journal` opening the sealed format; `--test-secrets-out` with its guards | DG-T10, T15, T16, T18 |
 
 ---
 
-## 14. Tests
+## 16. Tests
 
 | # | Test | Asserts |
 |---|---|---|
-| DG-T1 | **Completeness**, regtest, multi-process (host and three members, as `tools/slice1-run.py`) | The test build's audit counters (one per boundary, counted at the call site independently of the trace) equal the trace's counts per type **exactly**, per process; no `seq` repeats; every `cause` names an entry of the same run; every `corr` names a root; every `net.send` matches exactly one `net.recv` in the peer's trace by `msg_digest`, or a `net.link closed` before it; zero `diag.dropped` |
-| DG-T2 | **Secret scan** (6.3), regtest, required in CI | No secret found in any trace, export, log or API answer, in any encoding; the planted control is found |
-| DG-T3 | **Crash safety** | A writer killed (SIGKILL) at 200 random points, and a file cut at every byte of its last two frames: the reader returns every complete frame and nothing else; the next open cuts the torn tail and appends after it |
-| DG-T4 | **Sealing** | A segment opens with `dsk` from the right MSK, and fails with another MSK, another `chain`, another `vault_id`, a moved or swapped frame, a changed header byte; the locked writer, given only `dpk`, cannot open the segment it just closed |
-| DG-T5 | **Time limit and mode** | On for 1 h: on at 59 min, off at 60 min with `diag.mode why=time_limit` the last entry; wall clock set back 2 h does not extend it; set forward ends it; off means zero entries written (file sizes unchanged) during a full lobby run; with the build default on, off lasts until restart |
-| DG-T6 | **Overhead** (labelled slow, nightly on GitHub) | The simulator's engine time per step with the mode on is within 5 % of off |
-| DG-T7 | **Never blocks** | With the writer stalled, a lobby round completes with the same journal and messages as with tracing off; `diag.dropped` counts exactly the records the ring refused |
-| DG-T8 | **Writer failure** | A full disk (a size-limited folder) turns tracing off for the run, status `failed`, one log line; the wallet's own run is identical to one with the mode off |
-| DG-T9 | **Key trust** | A planted `diag.gzk` (wrong tag, older counter, other `vault_id`) is refused; before the first unlock without KB, nothing reaches `diag/`; after the unlock, the held entries are written with their original `seq` |
-| DG-T10 | **Schema** | `check-diag-schema.py`: the code's table and appendix A agree both ways; no type has a field of a kind outside 6.2's list |
-| DG-T11 | **`diag_default_report`** | Prints `GZ_DIAG_DEFAULT_ON=<value>` and passes; the value appears in every CI log |
-| DG-T12 | **Launch check** | Configuring a build that accepts mainnet with `GZ_DIAG_DEFAULT_ON=ON` fails. Added when mainnet acceptance first exists |
-| DG-T13 | **Export redaction** | In a redacted export no txid, outpoint, script, block hash, peer id or address of the run appears (scanned like DG-T2); the same txid gives the same pseudonym throughout; two exports give different pseudonyms |
-| DG-T14 | **Not input** | Deleting, truncating or replacing `diag/` between two runs gives the same journal, messages and actions on the second run |
+| DG-T1 | **Completeness against ground truth**, on 6.5's scenarios | (1) every journal batch in the file appears exactly once as `journal.batch stored`, and back; (2) every chain transaction of the run is a `chain.broadcast` or `watcher.publish`, or a logged third party's, and every accepted broadcast is on chain; (3) every frame in each socket frame log is exactly one `net.send` and one `net.recv`, by `msg_digest`; (4) every `chain.broadcast` and `net.send` has an unbroken `cause` chain to a root through `runner.carry`, `engine.action`, `step_end`, `step_begin`; (5) every `engine.action` has exactly one `runner.carry` or `runner.drop`, or its step's `runner.submit` says it was never handed over; (6) in a signing round, `signer.key op=secret` entries are more than zero and equal the key port's own count (a test-build counter inside `gzp_keys_*`, below the wrapper); (7) no `seq` repeats, every `cause` and `corr` resolves; zero drops. **The planted-bypass mutants** (a send below `gzp_net_send`, a batch appended without `do_save`) must make it fail |
+| DG-T2 | **Secret scan** (8.3) on the same scenarios | No secret in any encoding or 8-byte window, in traces, exports, API answers, logs or raw folders; both planted controls found |
+| DG-T3 | **Crash safety** | SIGKILL at 200 random points and a cut at every byte of the last two frames: the reader returns every complete frame and nothing else; the next run writes a new segment and never reopens the old |
+| DG-T4 | **Sealing** | Opens with the right MSK; fails with another MSK, chain, `vault_id`, a moved frame, a changed header; the locked writer cannot open what it closed |
+| DG-T5 | **Mode and time limit** | 3.1's rule in every combination: flag, timed choice, build default; a timed on ends at 60 min whatever the wall clock does; off writes nothing (file sizes unchanged) through a lobby run; an older `diag.gzk` with "on" is not a source of on |
+| DG-T6 | **Overhead** (slow, nightly) | Engine time per step, and `journal.batch.sync_us`, each within 5 % with the mode on |
+| DG-T7 | **Never blocks** | With the writer stalled, a lobby round gives the same journal and messages as with the mode off; `diag.dropped` counts exactly the refused records |
+| DG-T8 | **Writer failure** | A full, size-limited folder: tracing off for the run, `failed`, one log line; the wallet's run identical to mode off |
+| DG-T9 | **Key trust** | A `diag.gzk` with a bad tag, another `vault_id`, or a counter below the store record's is refused; before the first unlock without KB nothing reaches `diag/`; after it, held entries keep their `seq` |
+| DG-T10 | **Schema** | The code's table and appendix A agree both ways; no field of a kind outside 8.2 |
+| DG-T11 | **`diag_default_report`** | Prints `GZ_DIAG_DEFAULT_ON=<value>` in every CI run |
+| DG-T12 | **Launch check** | A configure accepting mainnet with the option on fails (when mainnet acceptance exists) |
+| DG-T13 | **Export redaction** | No identifier, size, fee or rate of the run in a redacted export; amounts bucketed; heights and times relative; one value one pseudonym within an export, different across two |
+| DG-T14 | **Not input** | Deleting, cutting or replacing `diag/` between two runs gives the same journal, messages and actions |
+| DG-T15 | **No bypass** | `check-diag-io.sh` passes on the tree and fails on a planted object calling `send` and one calling `fsync`; a stale allow-list line fails |
+| DG-T16 | **No silent new types** | `check-diag-coverage.py` and the build fail on a planted `GZ_ACTION_*`, a planted port function and a planted message kind with no mapping |
+| DG-T17 | **Forged segments** | A segment sealed to `dpk` with an unknown type, an extra field, a string outside its table, a 5 KiB entry, and bad JSON: every bad entry dropped and counted, the good ones served; with KB, an untagged segment is unreadable |
+| DG-T18 | **The secrets flag** | The release binary has no `--test-secrets-out`; the test build on signet and testnet4 refuses to start with it and writes nothing to the descriptor |
+| DG-T19 | **Export limits** | A second export in a session is `429 export_busy`; an oversize range is `export_too_large`; no file appears anywhere during an export; a lock wipes a ready export |
+| DG-T20 | **Mainnet never default** | `gzp_diag_default_on(mainnet)` is 0 with the option on (built now) |
+| DG-T21 | **Foreign segments** | A `diag.gzk` planted with another key (with KB): at unlock the file is rewritten and every segment sealed to the other key is deleted and counted |
 
-Vectors (phase 2, in `spec-vectors.py`'s style): DG-V1 the key derivation (`dsk`, `dpk` from a fixed MSK); DG-V2 a segment header and one frame from fixed `e`, `r` and plaintext; DG-V3 `diag.gzk` with a fixed KB.
-
----
-
-## 15. Decisions
-
-- `[CONFLICT] Every run traced vs encrypted at rest (DG-D1) — owner: "every run is fully traced" (DG-O2) and "encrypted at rest" (DG-O3) — ours: a run with no KB and no unlock has no authenticated key to seal to (7.4) — options: (a) hold entries in memory, write them at the first unlock, lose them if the run stops locked (said at the next start); (b) trust a plain dpk file before the first unlock, which a folder writer could replace to read the pre-unlock entries; (c) write pre-unlock entries in the clear — choice (a): fail closed; before the first unlock Slices 1 and 2 run nothing but the start and sign-in, so little is lost, and 1.0.0's KB closes the gap — revisit if a headless host must be traced before its unattended unlock, or when KB exists everywhere.`
-- `[DEVIATION] The trace is written while locked, unlike the log (DG-D2) — storage-encryption.md 12.1: the log writes "Nothing … before unlock"; 8.1 lists the keys held while locked — ours: a separate file with a public-key construction (7.2); 8.1 and 4.4 amended (2026-12-08) — options: reuse KL (cannot write while locked); a KB-derived symmetric key (KB holders, the OS store, could read it, and Slice 1 has no KB) — choice: X25519 to a key from MSK, so only the unlocked wallet reads — revisit if the storage reviewers want libsodium's crypto_box_seal byte for byte instead of the storage primitives.`
-- `[DEVIATION] The ordinary log is not yet log.gzl (DG-D3) — storage-encryption.md 12.1 and local-api.md 20.4 specify a sealed log — ours: the code prints to standard output (program/options.c:26) — options: fix now; leave it — choice: leave it in this spec (the owner's "today's ordinary program log lines"); record it for the storage track — revisit when GET /api/v1/logs is built (1.0.0). Code: later, not in this job.`
-- `[UNCLEAR] "Channel state never enters the browser" and the trace view (DG-D4) — local-api.md 1 — ours: state names, counters, amounts and txids cross; no signed transaction, nonce or record does — options: read "channel state" as signing material (ours); keep the trace off the browser and show it only on the command line — choice: the browser, under DG-R4; the API already shows balances and states — revisit if a reviewer reads the rule more widely.`
-- `[OPTIONS] Joining processes by a message digest (DG-D5) — no designer position — ours: msg_digest, 8 bytes of SHA-256 over the message — options: a digest (links one message across two people's traces, pseudonymised in redacted exports); no digest (the multi-process test joins by kind, size and time, ambiguous under load); a keyed digest (cannot join across processes) — choice: the plain truncated digest — revisit if a reviewer finds a low-entropy message whose digest reveals more than its declared fields.`
-- `[OPTIONS] What a redacted export keeps (DG-D6) — no designer position — ours: identifiers pseudonymised, amounts, heights and times kept — options: also bucket amounts and make heights relative; a third level — choice: keep them on test networks, where they reveal next to nothing and a developer needs them — revisit at launch with the LAUNCH NOTE: on mainnet amounts plus heights identify transactions.`
-- `[OPTIONS] The export file is plain (DG-D7) — ours: gzip JSON Lines, not encrypted — options: encrypt to a recipient key the person enters; a passphrase — choice: plain, said on the screen; the person chooses the recipient and the channel — revisit if exports are attached to public issues by habit.`
-- `[OPTIONS] Off with the build default on lasts until restart (DG-D8) — owner: every run traced during development — options: a persistent off; off until restart — choice: until restart, so the owner's rule holds per run while the person can still stop it now — revisit at launch, when the default is off and the question disappears.`
-- `[UNCLEAR] payment_hash not recorded (DG-D9) — not a secret — choice: never written, so no 32-byte payment value appears and the scan for preimages stays simple — revisit if Slice 2 debugging needs it; a pseudonym (HMAC under a per-run key) would serve.`
-- `[OPTIONS] Proposed sizes (DG-D10) — owner: "e.g. 500 MB" — ours: cap 500 MiB (64 MiB to 4 GiB), segments 16 MiB, keep 30 days, ring 65,536 records, pre-unlock buffer 4 MiB — revisit for phones, and after DG-T6's measurements.`
+Vectors: DG-V1 `dsk`, `dpk` from a fixed MSK; DG-V2 a header (untagged and tagged) and one frame from fixed inputs; DG-V3 `diag.gzk`.
 
 ---
 
-## 16. Open points
+## 17. Decisions
 
-1. **Two independent reviews of this draft**, before any code (privacy-relevant). Points for them: 7.2's construction; 7.4's trust rule; 6.1's never-list against every message of `messages.md` and `channel.md`; 10.2's redaction.
-2. **Appendix A** (5.9), with the full per-message field table (5.3.1), is written with DG-2 and DG-3 and reviewed with them.
-3. **The engines' rule registry** (5.1 `rule`): one table of rule ids, shared by the step explanation and the documents (`safety-rule.md`, `exit.md`, `signing-round.md`, the composite). Its form is DG-2's.
-4. **Phones** (later): the cap, the writer thread and the sync policy on a phone.
-5. **The poisoned-host marker** (12, D2) belongs to the lobby and exit specs; listed here so it is not lost.
+- `[CONFLICT] Every run traced vs encrypted at rest (DG-D1) — owner: "every run is fully traced" and "encrypted at rest" — ours: a run with no KB and no unlock has no authenticated key — options: (a) hold in memory, write at first unlock, report loss; (b) trust a plain dpk file; (c) write in the clear — choice (a), fail closed; little runs before unlock in Slices 1 and 2; KB closes it in 1.0.0 — revisit if a headless host must be traced before its unattended unlock.`
+- `[DEVIATION] Written while locked, unlike the log (DG-D2) — storage-encryption.md 12.1, 8.1 — ours: a separate public-key construction; 4.4, 8.1 amended — options: KL (cannot write while locked); a KB-derived symmetric key (KB holders read it; no KB in Slice 1) — choice: X25519 to a key from MSK — revisit if the storage reviewers prefer crypto_box_seal byte for byte.`
+- `[DEVIATION] The log is not yet log.gzl (DG-D3) — storage 12.1, local-api 20.4 — ours: stdout (gzp_log) — choice: leave it, record for the storage track — revisit when GET /api/v1/logs is built. Code: later.`
+- `[UNCLEAR] "Channel state never enters the browser" (DG-D4) — local-api.md 1 — ours: names, counters, amounts, txids cross; entries redacted by default — revisit if a reviewer reads the rule wider.`
+- `[OPTIONS] Joining processes by a message digest (DG-D5) — ours: 8 bytes of SHA-256, pseudonymised in redacted exports; the tests join by the socket frame log too — revisit if a low-entropy message's digest reveals more than its declared fields.`
+- `[OPTIONS] What a redacted export keeps (DG-D6, revised in fix round 1) — ours: identifiers pseudonymised, sizes and fees dropped, amounts bucketed, heights and times relative; the remaining linkability said on the screen — options: drop amounts too; a third level — choice: as above for test networks — revisit before launch (LAUNCH NOTE item 3).`
+- `[OPTIONS] The export file is plain (DG-D7) — revisit if exports are attached to public issues by habit.`
+- `[OPTIONS] Every off lasts until restart; only a timed on survives one (DG-D8, settled in fix round 1, 3.1) — owner: every run traced during development — choice: fail toward off for stored state, the build default at each start — revisit at launch.`
+- `[UNCLEAR] payment_hash never written (DG-D9) — revisit if Slice 2 debugging needs it; a per-run pseudonym would serve.`
+- `[OPTIONS] Proposed sizes (DG-D10) — cap 500 MiB, segments 16 MiB, 30 days, ring 65,536, pre-unlock 4 MiB, export 64 MiB compressed — revisit for phones and after DG-T6.`
+- `[OPTIONS] Where the port tracing sits (DG-D11; rev183a's report) — ports.h makes the core call its ports synchronously — options: (a) wrap each port in the program, entries caused by the open step; (b) the core reports port use in its step explanation — choice (a): the core stays unchanged and isolated, and the generated port list checks it — revisit when the signer migration replaces the key port (then gz_sg_* through the same wrapper).`
+- `[OPTIONS] Summarising high-volume calls per step (DG-D12) — options: one entry per clock read, verification and random draw; counts per step — choice: counts per step (and per 60 s outside the core), every failure listed singly, every secret-key and signing call listed singly — revisit if a diagnosis needs the order of verifications within a step.`
+- `[OPTIONS] A KB tag on segment headers (DG-D13) — options: none (reader validation only); a KB tag where KB exists — choice: the tag where KB exists, required by the reader there — revisit if a signature by a key only the unlocked wallet holds is wanted for segments written unlocked.`
+- `[OPTIONS] Exports in memory only (DG-D14) — options: staged on disk sealed; in memory, bounded — choice: in memory, 64 MiB compressed, one per session — revisit if large exports are needed (then sealed on disk under a per-export key, deleted at start).`
+- `[OPTIONS] dsk stays derived from MSK (DG-D15; rev183b L4) — options: a random dsk kept in the journal and replaced at erase, so an erase destroys old copies' key — choice: derived, with the Erase screen saying copies stay readable; a random key would need the journal to be read to write, and a journal backup would carry it anyway — revisit if erasing must defeat disk backups.`
+- `[OPTIONS] Frame padding to 1 KiB (DG-D16) — options: none; 1 KiB; 4 KiB — choice: 1 KiB — revisit with DG-T6's measurements.`
+
+---
+
+## 18. Open points
+
+1. **Two independent reviews of draft 2**, before any code.
+2. **Appendix A** (5.10) with the per-message table, written and reviewed with DG-2 and DG-3.
+3. **The engines' rule registry** for `engine.action.rule`, shared by the step explanation and the documents; its form is DG-2's.
+4. **`gz-journal` and the sealed format** (6.5): whether the tool opens it today; if not, DG-6 adds it.
+5. **Phones** (later): cap, writer thread, sync policy.
+6. **The poisoned-host marker** belongs to the lobby and exit specs.

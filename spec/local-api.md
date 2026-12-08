@@ -58,6 +58,7 @@ Not reviewed. Built on tentative owner decisions (2026-12-07); to be compared wi
 | Change | Where |
 |---|---|
 | A fifth settings scope, Diagnostics, with its calls: the mode, reading entries, following a chain, export, erase | 20.5 |
+| Fix round 1 (reviews rev183a, rev183b): entries served redacted unless `level=full` with a fresh sign-in; `entries_invalid` and `segments_unreadable`; exports built in memory, bounded, `export_busy` and `export_too_large`; `mode` rule as `spec/diagnostics.md` 3.1 | 20.5 |
 | `status.diagnostics` (the banner), also while locked | 11.1, 20.5 |
 | Event topic `diagnostics` | 10.2 |
 | `settings_changed` activity entries for the mode (its `params.scope = "diagnostics"`) | 19 (no new kind) |
@@ -2712,14 +2713,14 @@ Diagnostic mode and the diagnostic trace are `spec/diagnostics.md`'s. Every call
 | Field | Values | Notes |
 |---|---|---|
 | `on` | `true`, `false` | Read-only; set by `mode` |
-| `mode` (write only) | `off`, `1h`, `24h`, `until_restart` | Ordinary session, no fresh sign-in: nothing leaves the device. Where the build default is on, `off` lasts until the next start (`spec/diagnostics.md` 3.1, DG-D8). Each change makes a `settings_changed` activity entry |
+| `mode` (write only) | `off`, `1h`, `24h`, `until_restart` | Ordinary session, no fresh sign-in: nothing leaves the device. `off` and `until_restart` last until the next start; only a timed on survives a restart, until its `until` (`spec/diagnostics.md` 3.1). The build default never applies on mainnet. Each change makes a `settings_changed` activity entry |
 | `source` | `build_default`, `person`, `command_line`, `null` when off | |
 | `until` | A time (seconds) or `null` (until restart, or off) | The earlier of this and the chosen duration of monotonic time ends it (`spec/diagnostics.md` 3.1) |
 | `build_default` | `on`, `off` | `GZ_DIAG_DEFAULT_ON`, read-only |
-| `state` | `off`, `writing`, `holding_until_unlock` (no trusted key yet, `spec/diagnostics.md` 7.4), `failed` (the writer stopped for this run, 8.2) | Read-only |
+| `state` | `off`, `writing`, `holding_until_unlock` (no trusted key yet, `spec/diagnostics.md` 9.4), `failed` (the writer stopped for this run, 10.2) | Read-only |
 | `cap_bytes` | 67,108,864 to 4,294,967,296 | Default 524,288,000 (proposed) |
 | `keep_days` | 1 to 365 | Default 30 (proposed) |
-| Read-only: `used_bytes`, `oldest_at`, `dropped_this_run` | | |
+| Read-only: `used_bytes`, `oldest_at`, `dropped_this_run`, `segments_unreadable`, `entries_invalid` | | `entries_invalid`: entries the reader refused (`spec/diagnostics.md` 9.7) |
 
 `status.diagnostics` (11.1) is `{ "on", "source", "until", "state" }`; `null` when the mode is off and `state` is not `failed`. It is served while locked too, with or without a session: it holds no amount, date of a factory or identifier (storage 8.6 item 3). The interface shows the banner of `spec/diagnostics.md` 3.4 whenever `on` is `true` or `state` is `failed`.
 
@@ -2727,21 +2728,21 @@ Diagnostic mode and the diagnostic trace are `spec/diagnostics.md`'s. Every call
 
 | Call | Request | Answer |
 |---|---|---|
-| `GET /api/v1/diagnostics/entries` | `?factory&lobby&channel&component&type&txid&outpoint&from&to&cursor&limit` (9's paging; `limit` at most 500) | `{ "entries": [ … ], "next_cursor" }`, newest first. Each entry is the JSON object of `spec/diagnostics.md` 4, as recorded |
-| `GET /api/v1/diagnostics/chains/{corr}` | `?run` (default: this run) | `{ "run", "corr", "entries": [ … ] }` in order of `seq`; the interface draws the tree by `cause`. At most 5,000 entries, then `truncated: true` |
+| `GET /api/v1/diagnostics/entries` | `?level=redacted\|full&factory&lobby&channel&component&type&from&to&cursor&limit` (9's paging; `limit` at most 500). `level` defaults to `redacted`; `full` needs a fresh sign-in (4.8). A search by txid or outpoint is `full` only | `{ "level", "entries": [ … ], "next_cursor" }`, newest first. Each entry is `spec/diagnostics.md` 4's object after the reader's validation (9.7), in the redaction of 12.2 at `redacted` |
+| `GET /api/v1/diagnostics/chains/{corr}` | `?run&level` (as above) | `{ "run", "corr", "level", "entries": [ … ] }` in order of `seq`; the interface draws the tree by `cause`. At most 5,000 entries, then `truncated: true` |
 
 **Export and erase**
 
 | Call | Request | Answer | Errors |
 |---|---|---|---|
-| `POST /api/v1/diagnostics/exports` | `{ "request_id", "level": "redacted"\|"full", "from", "to", "filters": { "factory", "lobby", "channel", "component" }, "confirm_level" }`. `full` needs a fresh sign-in (4.8) and `confirm_level: "full"` | `202 { "export_id", "state": "making" }`; a `diagnostics` event when ready | `fresh_sign_in_needed`, `confirm_mismatch`, `wallet_locked`, `diagnostics_empty` (nothing in the range) |
+| `POST /api/v1/diagnostics/exports` | `{ "request_id", "level": "redacted"\|"full", "from", "to", "filters": { "factory", "lobby", "channel", "component" }, "confirm_level" }`. `full` needs a fresh sign-in (4.8) and `confirm_level: "full"` | `202 { "export_id", "state": "making" }`; a `diagnostics` event when ready | `fresh_sign_in_needed`, `confirm_mismatch`, `wallet_locked`, `diagnostics_empty` (nothing in the range), `429 export_busy` (one export being made and one ready per session, two in the program), `413 export_too_large` (over 64 MiB compressed, proposed: narrow the range) |
 | `GET /api/v1/diagnostics/exports/{id}` | | `{ "export_id", "state": "making"\|"ready"\|"failed", "level", "entries", "bytes" }` | `not_found` |
-| `GET /api/v1/diagnostics/exports/{id}/file` | | The file of `spec/diagnostics.md` 10.3, `application/gzip`, `Content-Disposition: attachment`, `Cache-Control: no-store`. Kept for 10 minutes after it is ready or until downloaded once, whichever is first, then deleted | `not_found` |
-| `POST /api/v1/diagnostics/erase` | `{ "request_id", "confirm": "erase_diagnostics" }`, fresh sign-in | `{ "segments_deleted", "bytes_freed" }`. Deletes every closed segment and starts a new one if the mode is on | `fresh_sign_in_needed`, `confirm_mismatch` |
+| `GET /api/v1/diagnostics/exports/{id}/file` | | The file of `spec/diagnostics.md` 12.3, `application/gzip`, `Content-Disposition: attachment`, `Cache-Control: no-store`. Built and kept **in memory only**, never on disk (`spec/diagnostics.md` 12.4); kept for 10 minutes after it is ready or until downloaded once, whichever is first, then wiped; a lock or stop wipes it | `not_found` |
+| `POST /api/v1/diagnostics/erase` | `{ "request_id", "confirm": "erase_diagnostics" }`, fresh sign-in | `{ "segments_deleted", "bytes_freed" }`. Deletes every closed segment and starts a new one if the mode is on. The interface says that copies of the device's files made elsewhere stay readable with the passphrase or the words | `fresh_sign_in_needed`, `confirm_mismatch` |
 
 - The command line has the same calls (`gazpacho diag …`, `spec/diagnostics.md` 3.3).
 - No call sends a trace or an export anywhere; there is no upload call, now or reserved.
-- The API server's own request entries (`api.request`) never hold a body, a header value or a query value (`spec/diagnostics.md` 5.7).
+- The API server's own request entries (`api.request`) never hold a body, a header value or a query value (`spec/diagnostics.md` 5.9).
 
 ---
 
