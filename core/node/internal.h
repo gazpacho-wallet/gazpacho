@@ -379,6 +379,34 @@ typedef struct {
     uint32_t seen_seq;
 } dq_t;
 
+/* ---- the activity ledger (activity.c; local-api.md 19) --------------------- */
+/* The keys of the newest entries, read back at a start: one entry per act, even when the act's record is
+ * saved again (a resume, a status written twice). Far more than the acts that can repeat in a run. */
+#define ACT_KEYS 2048
+/* Entries one bracket may write: every lobby's end and its drop, a ready and a status per factory, and the
+ * rest. Past it the bracket fails (GZ_ERR_BUG): an act is never done without its entry. */
+#define ACT_MAX_BRACKET (4u * GZ_NODE_MAX_SLOTS + 2u * GZ_FUND_MAX_FACTORIES + 16u)
+#define ACT_FACTS_MAX 160
+#define ACT_REC_MAX (GZ_TERMS_OUTER_MAX + GZ_TERMS_CURRENT_MAX + COND_MAX + ACT_FACTS_MAX + 2u * GZ_LOCAL_ID_MAX + 128u)
+/* The entries of one save, built here and then appended to it in one go (gz_action_list_save_append): far more
+ * than a bracket's acts with their saved copies need; past it the bracket fails too. */
+#define ACT_BUF (256u * 1024u)
+_Static_assert(ACT_BUF >= 8u * ACT_REC_MAX, "every lobby's entry with its saved copy fits one save's build space");
+_Static_assert(SG_MAX_STEP_BYTES + ACT_BUF + (size_t)(GZ_NODE_LIST_ACTIONS + ACT_MAX_BRACKET) * 32u * 4u <= GZ_NODE_LIST_BYTES,
+               "the signing engine's worst step and the ledger's entries fit the node's list");
+typedef struct {
+    uint64_t next;                  /* the next entry's number (1 + the highest read or written) */
+    uint64_t keys[ACT_KEYS];        /* a ring of the newest entries' keys */
+    size_t n_keys, key_at;
+    uint16_t cmd;                   /* the person's command being carried out (on_command), 0: none */
+    uint64_t written;               /* entries written in this run (tests) */
+    size_t n_bracket;               /* entries written in the bracket under way */
+    gz_record_t recs[ACT_MAX_BRACKET];
+    size_t n_recs, used;
+    uint8_t buf[ACT_BUF];
+    uint8_t facts[ACT_FACTS_MAX];
+} act_t;
+
 #define VIEW_BODY 12288
 typedef struct {
     uint8_t head[VIEW_BODY + 128];
@@ -662,6 +690,7 @@ struct gz_node {
     size_t n_nw_timers[ENG_SLOT0];
     int unlocked;                   /* the node-wide signing gate (12.2): memory only, closed at a start */
     api_t api;                      /* the local-API engine (P6a) */
+    act_t act;                      /* the activity ledger (activity.c) */
     dq_t dq;                        /* a query to a host for its lobbies (discovery.c, W12) */
     view_t view;                    /* the view objects (P6a) */
     struct {                        /* a lobby command being carried out */
@@ -872,6 +901,11 @@ gz_status_t gz_view_attention_item(gz_node_t *c, const char *id, uint8_t code, c
 gz_status_t gz_view_attention_dropped(gz_node_t *c, const char *id, uint64_t count, const char *const *lobby,
                                       const uint8_t *const *host_key, size_t n, uint64_t since, gz_action_list_t *out);
 gz_status_t gz_view_start(gz_node_t *c, gz_action_list_t *out, int *done);
+
+/* activity.c: after a bracket's merges, one entry per act its saves record, in that act's own save. */
+gz_status_t gz_act_bracket(gz_node_t *c, size_t from, gz_action_list_t *out);
+gz_status_t gz_act_load(gz_node_t *c, const gz_record_t *rec);
+int gz_view_fit18(const gz_lobby_member_t *m, const gz_lobby_conditions_t *cond, uint8_t f[18]);
 
 /* api.c */
 gz_status_t gz_api_load(gz_node_t *c, const gz_record_t *rec);

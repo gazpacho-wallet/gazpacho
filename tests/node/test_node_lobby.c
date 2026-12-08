@@ -282,6 +282,199 @@ static void fail_node(int n, const char *what, gz_status_t st)
     printf("node %d: %s returned %d (error area 0x%04x)\n", n, what, (int)st, (unsigned)gz_node_error_area(N[n].n));
 }
 
+/* ---- the activity ledger's oracle (local-api.md 19; core/node/activity.c) ----
+ * Read independently of the node from what storage holds: in every batch, each
+ * act record has its entry IN THAT BATCH, of an allowed kind and naming the
+ * act's lobby (or the act had its entry already: one entry per act), and each
+ * entry is an act's (no orphan). Entry numbers run 1, 2, 3, ... across the
+ * node's whole storage, restarts included: replay rebuilds the count. */
+typedef struct {
+    uint64_t num, at;
+    uint8_t kind, who, rule;
+    char lobby[GZ_LOCAL_ID_MAX + 1];
+    gz_bytes_t facts, outer, current, cond;
+} went_t;
+static size_t LG_AT[NN];
+static uint64_t LG_NUM[NN];
+static int LG_ERRORS;
+static struct { uint8_t scope[32]; char id[GZ_LOCAL_ID_MAX + 1]; } LG_LID[NN][96];
+static int LG_NLID[NN];
+static struct { uint8_t kind; char lobby[GZ_LOCAL_ID_MAX + 1]; } LG_ONCE[NN][1024];
+static int LG_NONCE[NN];
+
+static int went_read(const gz_record_t *r, went_t *e)
+{
+    gz_bytes_t b = r->bytes, v;
+    memset(e, 0, sizeof *e);
+    if (r->type != GZ_RECORD_ACTIVITY || !gz_rec_valid(b)) return 0;
+    if (gz_rec_find(b, GZ_ACTF_NUMBER, &v) != 1 || v.len != 8) return 0;
+    e->num = gz_get_u64(v.data);
+    if (gz_rec_find(b, GZ_ACTF_AT, &v) != 1 || v.len != 8) return 0;
+    e->at = gz_get_u64(v.data);
+    if (gz_rec_find(b, GZ_ACTF_KIND, &v) != 1 || v.len != 1) return 0;
+    e->kind = v.data[0];
+    if (gz_rec_find(b, GZ_ACTF_WHO, &v) != 1 || v.len != 1) return 0;
+    e->who = v.data[0];
+    if (gz_rec_find(b, GZ_ACTF_RULE, &v) == 1) e->rule = v.len == 1 ? v.data[0] : 0xff;
+    if (gz_rec_find(b, GZ_ACTF_LOBBY, &v) == 1 && v.len <= GZ_LOCAL_ID_MAX) memcpy(e->lobby, v.data, v.len);
+    if (gz_rec_find(b, GZ_ACTF_FACTS, &e->facts) == 1 && !gz_rec_valid(e->facts)) return 0;
+    (void)gz_rec_find(b, GZ_ACTF_OUTER, &e->outer);
+    (void)gz_rec_find(b, GZ_ACTF_CURRENT, &e->current);
+    (void)gz_rec_find(b, GZ_ACTF_CONDITIONS, &e->cond);
+    return 1;
+}
+
+static const char *lg_lid(int n, const uint8_t *scope)
+{
+    for (int k = LG_NLID[n] - 1; scope && k >= 0; k--)
+        if (!memcmp(LG_LID[n][k].scope, scope, 32)) return LG_LID[n][k].id;
+    return NULL;
+}
+
+static int lg_once(int n, uint8_t kind, const char *lobby)
+{
+    for (int k = 0; k < LG_NONCE[n]; k++)
+        if (LG_ONCE[n][k].kind == kind && !strcmp(LG_ONCE[n][k].lobby, lobby ? lobby : "")) return 1;
+    return 0;
+}
+
+static void lg_fail(int n, size_t b, const char *what, unsigned x)
+{
+    if (LG_ERRORS++ < 10) printf("ledger: node %d batch %zu: %s (%u)\n", n, b, what, x);
+}
+
+/* The kinds an act record allows (0: not an act); *scope its lobby, NULL if the record names none. */
+static int lg_allowed(int n, const h_batch_t *bt, const gz_record_t *r, uint8_t ks[4], const uint8_t **scope)
+{
+    gz_bytes_t v, s;
+    int host = N[n].n->cfg.host;
+    *scope = gz_rec_find(r->bytes, 2, &s) == 1 && s.len == 32 ? s.data : NULL;
+    switch (r->type) {
+    case GZ_REC_LOBBY_OPENED: ks[0] = GZ_ACT_LOBBY_OPENED; return 1;
+    case GZ_REC_JOINED: ks[0] = GZ_ACT_JOINED; return 1;
+    case GZ_REC_START_SENT: ks[0] = GZ_ACT_READY_CHECK_RUN; return 1;
+    case GZ_REC_WATCH_DROPPED: ks[0] = GZ_ACT_DROPPED_FOR_ROOM; return 1;
+    case GZ_REC_HOST_FAULT: ks[0] = GZ_ACT_HOST_FAULT_EVIDENCE; return 1;
+    case GZ_REC_TERMS_VERSION: ks[0] = GZ_ACT_VALUES_MOVED; return 1;
+    case GZ_REC_READY_SENT:
+        if (gz_rec_find(r->bytes, 4, &v) == 1) ks[0] = GZ_ACT_READIED;
+        else if (gz_rec_find(r->bytes, 6, &v) == 1 && v.len == 2) ks[0] = gz_get_u16(v.data) == 1 ? GZ_ACT_REFUSED : GZ_ACT_UNREADIED;
+        else return 0;
+        return 1;
+    case GZ_REC_LOBBY_ENDED:
+        for (size_t k = 0; k < bt->n; k++)   /* a drop's leave: the drop's entry tells it */
+            if (bt->recs[k].type == GZ_REC_WATCH_DROPPED && gz_rec_find(bt->recs[k].bytes, 2, &v) == 1 && *scope &&
+                v.len == 32 && !memcmp(v.data, *scope, 32))
+                return 0;
+        ks[0] = GZ_ACT_LEFT; ks[1] = GZ_ACT_REFUSED; ks[2] = GZ_ACT_REMOVED_BY_HOST; ks[3] = GZ_ACT_LOBBY_CANCELLED;
+        return 4;
+    case GZ_SIGN_REC_EXPOSURE:
+        if (host) return 0;
+        *scope = NULL;
+        ks[0] = GZ_ACT_SIGNED;
+        return 1;
+    case GZ_FUND_REC_STATUS:
+        if (gz_rec_find(r->bytes, 6, &v) != 1 || v.len != 1) return 0;
+        switch (v.data[0]) {
+        case GZ_FUND_ST_BROADCAST: ks[0] = GZ_ACT_FUNDED; return 1;
+        case GZ_FUND_ST_LIVE: case GZ_FUND_ST_LIVE_LATE: ks[0] = GZ_ACT_FACTORY_LIVE; return 1;
+        case GZ_FUND_ST_DEAD: ks[0] = GZ_ACT_CREATION_DEAD; return 1;
+        case GZ_FUND_ST_ABANDONED: ks[0] = GZ_ACT_FUNDING_SPENT_BACK; ks[1] = GZ_ACT_CREATION_ABANDONED; return 2;
+        case GZ_FUND_ST_FAILED: ks[0] = GZ_ACT_CREATION_ABANDONED; return 1;
+        default: return 0;
+        }
+    default: return 0;
+    }
+}
+
+static void ledger_oracle(int n)
+{
+    h_t *h = &N[n];
+    if (!h->n) return;
+    if (h->n_batches < LG_AT[n]) {   /* a new node on empty storage */
+        LG_AT[n] = 0;
+        LG_NUM[n] = 0;
+        LG_NLID[n] = 0;
+        LG_NONCE[n] = 0;
+    }
+    for (size_t b = LG_AT[n]; b < h->n_batches; b++) {
+        const h_batch_t *bt = &h->batches[b];
+        went_t e[64];
+        if (bt->injected) continue;   /* the test's own: as another program left it */
+        int ne = 0, used[64] = {0}, pause = 0;
+        for (size_t k = 0; k < bt->n; k++) {
+            gz_bytes_t s, id;
+            const gz_record_t *r = &bt->recs[k];
+            if (r->type == GZ_RECORD_LOCAL_IDS && gz_rec_find(r->bytes, 2, &s) == 1 && s.len == 32 &&
+                gz_rec_find(r->bytes, 4, &id) == 1 && id.len <= GZ_LOCAL_ID_MAX && LG_NLID[n] < 96) {
+                memcpy(LG_LID[n][LG_NLID[n]].scope, s.data, 32);
+                memset(LG_LID[n][LG_NLID[n]].id, 0, sizeof LG_LID[n][0].id);
+                memcpy(LG_LID[n][LG_NLID[n]].id, id.data, id.len);
+                LG_NLID[n]++;
+            }
+            if (r->type == GZ_RECORD_PAUSE) pause++;
+            if (r->type != GZ_RECORD_ACTIVITY) continue;
+            if (ne == 64 || !went_read(r, &e[ne])) {
+                lg_fail(n, b, "an entry that does not read", (unsigned)k);
+                continue;
+            }
+            if (e[ne].num != LG_NUM[n] + 1) lg_fail(n, b, "entry numbers not consecutive", (unsigned)e[ne].num);
+            LG_NUM[n] = e[ne].num;
+            if (!e[ne].who || e[ne].who > GZ_WHO_THE_CHAIN || !e[ne].kind || e[ne].kind > GZ_ACT_MAX ||
+                e[ne].rule > GZ_RULE_MAX)
+                lg_fail(n, b, "an entry's codes", e[ne].kind);
+            ne++;
+        }
+        for (size_t k = 0; k < bt->n; k++) {
+            uint8_t ks[4] = {0, 0, 0, 0};
+            const uint8_t *scope;
+            int na = lg_allowed(n, bt, &bt->recs[k], ks, &scope), hit = -1;
+            const char *lob = lg_lid(n, scope);
+            if (!na) continue;
+            for (int j = 0; j < ne && hit < 0; j++) {
+                if (used[j]) continue;
+                for (int q = 0; q < na; q++)
+                    if (e[j].kind == ks[q] && (!lob || !strcmp(e[j].lobby, lob))) hit = j;
+            }
+            if (hit >= 0) {
+                used[hit] = 1;
+                if (LG_NONCE[n] < 1024) {
+                    LG_ONCE[n][LG_NONCE[n]].kind = ks[0];
+                    snprintf(LG_ONCE[n][LG_NONCE[n]].lobby, sizeof LG_ONCE[n][0].lobby, "%s", lob ? lob : "");
+                    LG_NONCE[n]++;
+                }
+            } else if (!lg_once(n, ks[0], lob)) {
+                lg_fail(n, b, "an act without its entry in its batch", bt->recs[k].type);
+            }
+        }
+        for (int j = 0; j < ne; j++) {
+            if (used[j]) continue;
+            if ((e[j].kind == GZ_ACT_PAUSED || e[j].kind == GZ_ACT_RESUMED) && pause) {
+                pause--;
+                continue;
+            }
+            lg_fail(n, b, "an entry with no act in its batch", e[j].kind);
+        }
+    }
+    LG_AT[n] = h->n_batches;
+}
+
+/* Node n's entries of `kind` in storage (0: any), the newest into *last. */
+static int lg_count(int n, uint8_t kind, went_t *last)
+{
+    int c = 0;
+    for (size_t b = 0; b < N[n].n_batches; b++)
+        for (size_t k = 0; k < N[n].batches[b].n; k++) {
+            went_t e;
+            if (!went_read(&N[n].batches[b].recs[k], &e) || (kind && e.kind != kind)) continue;
+            c++;
+            if (last) *last = e;
+        }
+    return c;
+}
+
+static int lg_fact(const went_t *e, uint64_t t, gz_bytes_t *v) { return gz_rec_find(e->facts, t, v) == 1; }
+
 /* What node `n` did since log entry `from`: its sends go on their way, its
  * CONNECTs and DISCONNECTs change the connections, its timers are kept. The
  * payloads are still in the node's list here. */
@@ -358,6 +551,7 @@ static void post(int n, size_t from)
                 if (T[n][k].id == a->u.cancel_timer.timer_id) T[n][k--] = T[n][--NT[n]];
         }
     }
+    ledger_oracle(n);
 }
 
 /* Storage is fast here: every batch is confirmed at once, in order. */
@@ -826,7 +1020,7 @@ static int batch_with(int n, const uint32_t *types, size_t nt)
 
 static void no_errors(int upto)
 {
-    CHECK(ERRORS == 0 && VIEW_ERRORS == 0);
+    CHECK(ERRORS == 0 && VIEW_ERRORS == 0 && LG_ERRORS == 0);
     for (int n = 0; n <= upto; n++)
         if (ALIVE[n]) CHECK_NO_NODE_ERROR(&N[n]);
 }
@@ -925,18 +1119,19 @@ static void two_lobbies(gz_member_signing_t signing, uint32_t outcome)
 static void test_two_lobbies(void)
 {
     static const uint32_t first[] = {GZ_RECORD_KEY_EPOCH, GZ_RECORD_KEY_INDEX, GZ_RECORD_GUARD, GZ_RECORD_SLOT_OPENED,
-                                     GZ_RECORD_LOCAL_IDS, GZ_REC_LOBBY_OPENED};
+                                     GZ_RECORD_LOCAL_IDS, GZ_REC_LOBBY_OPENED, GZ_RECORD_ACTIVITY};
     static const uint32_t next[] = {GZ_RECORD_KEY_INDEX, GZ_RECORD_GUARD, GZ_RECORD_SLOT_OPENED, GZ_RECORD_LOCAL_IDS,
-                                    GZ_REC_LOBBY_OPENED};
+                                    GZ_REC_LOBBY_OPENED, GZ_RECORD_ACTIVITY};
     static const uint32_t mfirst[] = {GZ_RECORD_KEY_EPOCH, GZ_RECORD_KEY_INDEX, GZ_RECORD_GUARD, GZ_RECORD_SLOT_OPENED,
                                       GZ_RECORD_LOCAL_IDS};
     size_t batches[5], marks[5];
     two_lobbies(GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_FUNDING);
     /* The slot's first batch: the key's index and the guard before the key
-     * is used, the slot and its lobby together (7.4). Exactly two batches on
-     * the host so far, one per lobby. */
-    CHECK(N[0].n_batches == 2 && N[0].batches[0].n == 6 && N[0].batches[1].n == 5);
-    CHECK(batch_with(0, first, 6) && batch_with(0, next, 5) && batch_with(1, mfirst, 5));
+     * is used, the slot and its lobby together (7.4), with the lobby_opened
+     * activity entry (local-api.md 19). Exactly two batches on the host so
+     * far, one per lobby. */
+    CHECK(N[0].n_batches == 2 && N[0].batches[0].n == 7 && N[0].batches[1].n == 6);
+    CHECK(batch_with(0, first, 7) && batch_with(0, next, 6) && batch_with(1, mfirst, 5));
     /* The guard rides with every key_index, its counter one higher each time (journal.md 8.3). */
     CHECK(N[0].batches[0].recs[2].type == GZ_RECORD_GUARD && N[0].batches[1].recs[1].type == GZ_RECORD_GUARD &&
           gz_get_u64(N[0].batches[1].recs[1].bytes.data + 40) == gz_get_u64(N[0].batches[0].recs[2].bytes.data + 40) + 1 &&
@@ -7471,6 +7666,206 @@ static void test_revived_round_live(void)
     }
 }
 
+/* ---- the activity ledger (local-api.md 19): each act's entry, with its fields ---- */
+
+static int same_bytes(gz_bytes_t a, const uint8_t *b, size_t n) { return a.len == n && (!n || !memcmp(a.data, b, n)); }
+
+static void test_ledger_acts(void)
+{
+    terms_t t, u, v;
+    went_t e;
+    gz_bytes_t f;
+    gz_lobby_conditions_t tight;
+    char id[GZ_LOCAL_ID_MAX + 1];
+    int all1;
+    memset(&tight, 0, sizeof tight);
+    tight.limits.min_channel_sat = 200000;   /* T1's channel is 100,000 */
+    w_world(5, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_FUNDING);
+    make_terms(&t, 4, 3, 2900);              /* stays open: two members */
+    make_terms(&u, 3, 3, 2901);              /* starts by its rule: three members */
+    make_terms(&v, 4, 3, 2902);
+    /* The host opens: lobby_opened, by you, the terms byte for byte as opened. */
+    CHECK(host_open(&t, 0) == 200);
+    CHECK(lg_count(0, GZ_ACT_LOBBY_OPENED, &e) == 1 && e.who == GZ_WHO_YOU && !e.rule && !strcmp(e.lobby, lid(0, &t)) &&
+          same_bytes(e.outer, t.outer, t.on) && same_bytes(e.current, t.current, t.cn) && e.at == NOW);
+    /* A member joins: joined, by you, its saved copy the terms it joined; then the app readies under that consent. */
+    CHECK(member_join(1, &t) == 200 && member_join(2, &t) == 200);
+    w_run(2000, 100);
+    CHECK(member_ready(1, &t) == 1);
+    CHECK(lg_count(1, GZ_ACT_JOINED, &e) == 1 && e.who == GZ_WHO_YOU && !strcmp(e.lobby, lid(1, &t)) &&
+          same_bytes(e.outer, t.outer, t.on) && same_bytes(e.current, t.current, t.cn) && lg_fact(&e, GZ_ACTX_FIT, &f) &&
+          f.len == 18 && f.data[0] == GZ_VFIT_FITS);
+    CHECK(lg_count(1, GZ_ACT_READIED, &e) == 1 && e.who == GZ_WHO_THE_APP && e.rule == GZ_RULE_JOINING_WAS_CONSENT &&
+          lg_fact(&e, GZ_ACTX_SIGNING, &f) && f.len == 1 && f.data[0] == GZ_MEMBER_SIGNING_AUTO);
+    /* A crash and a start: the entries are read back, none is written again, and the numbers go on. */
+    all1 = lg_count(1, 0, NULL);
+    CHECK(w_restart(1) == GZ_OK);
+    w_run(2000, 100);
+    CHECK(lg_count(1, GZ_ACT_JOINED, NULL) == 1 && N[1].n->act.next == (uint64_t)lg_count(1, 0, NULL) + 1 &&
+          lg_count(1, 0, NULL) >= all1);
+    /* Tightened conditions: member 1's lobby no longer fits. Refused by the app under the person's conditions,
+     * with both numbers, the terms and the conditions as saved. */
+    CHECK(set_cond(1, NULL, &tight, 0, NULL, 0) == 200 && slot(1, &t) == NULL);
+    CHECK(lg_count(1, GZ_ACT_REFUSED, &e) == 1 && e.who == GZ_WHO_THE_APP && e.rule == GZ_RULE_MY_CONDITIONS &&
+          lg_fact(&e, GZ_ACTX_FIT, &f) && f.len == 18 && f.data[0] == GZ_VFIT_DOES_NOT_FIT && f.data[1] == GZ_TT_CHANNEL &&
+          gz_get_u64(f.data + 2) == 200000 && gz_get_u64(f.data + 10) == 100000 && same_bytes(e.outer, t.outer, t.on) &&
+          e.cond.len == COND_HEAD && gz_get_u64(e.cond.data + 3) == 200000 && lg_fact(&e, GZ_ACTX_COND_VERSION, &f) &&
+          f.len == 4 && gz_get_u32(f.data) == 1);
+    CHECK(lg_count(1, GZ_ACT_LEFT, NULL) == 0);
+    /* Member 2 leaves: left, by you. */
+    snprintf(id, sizeof id, "%s", lid(2, &t));
+    CHECK(scope_cmd(2, GZ_CMD_LOBBY_LEAVE, &t, 0) == 200);
+    CHECK(lg_count(2, GZ_ACT_LEFT, &e) == 1 && e.who == GZ_WHO_YOU && !e.rule && id[0] && !strcmp(e.lobby, id));
+    /* Pause and resume: by you, one entry each; the same pause asked again writes nothing. */
+    CHECK(w_pause(3, 1, "LedgerPause0000001") == 200 && w_pause(3, 1, "LedgerPause0000002") == 200 &&
+          w_pause(3, 0, "LedgerResume000001") == 200);
+    CHECK(lg_count(3, GZ_ACT_PAUSED, &e) == 1 && e.who == GZ_WHO_YOU && !e.lobby[0] && lg_count(3, GZ_ACT_RESUMED, NULL) == 1);
+    /* A lobby full by its rule: the host's ready check, run by the app under the start rule. */
+    CHECK(host_open(&u, 0) == 200 && member_join(3, &u) == 200 && member_join(4, &u) == 200 &&
+          member_join(5, &u) == 200);
+    w_run(3000, 100);
+    w_run(32000, 500);   /* the ready window, then the start */
+    CHECK(h_records_of(&N[0], GZ_REC_START_SENT) >= 1);
+    CHECK(lg_count(0, GZ_ACT_READY_CHECK_RUN, &e) == 1 && e.who == GZ_WHO_THE_APP && e.rule == GZ_RULE_START_RULE &&
+          !strcmp(e.lobby, lid(0, &u)));
+    /* The host cancels a lobby: by you on the host, by the host on its member. */
+    CHECK(host_open(&v, 0) == 200 && member_join(2, &v) == 200);
+    w_run(2000, 100);
+    snprintf(id, sizeof id, "%s", lid(0, &v));
+    CHECK(slot(2, &v) && slot(2, &v)->lobby.m.joined);
+    CHECK(scope_cmd(0, GZ_CMD_LOBBY_CANCEL, &v, 0) == 200);
+    w_run(2000, 100);
+    CHECK(lg_count(0, GZ_ACT_LOBBY_CANCELLED, &e) == 1 && e.who == GZ_WHO_YOU && id[0] && !strcmp(e.lobby, id));
+    CHECK(lg_count(2, GZ_ACT_LOBBY_CANCELLED, &e) == 1 && e.who == GZ_WHO_THE_HOST && !e.rule);
+    /* Every act of every node had its entry in its own batch (the oracle, over all of the above). */
+    for (int n = 0; n <= 5; n++) ledger_oracle(n);
+    no_errors(5);
+    w_free(5);
+}
+
+/* The funding engine's acts, read by the ledger from the very save they are in: a funding broadcast by AUTO or
+ * by the person's confirm, the spend-back with its amount, fee and the funding it gives up, a factory gone live;
+ * a status saved again writes nothing; an entry that cannot be written fails the bracket and leaves the save as it
+ * was (an act is never done without its entry). */
+static void ledger_one(gz_node_t *c, const uint8_t *rec, size_t len, gz_action_list_t *l, gz_status_t *st)
+{
+    gz_record_t r = {GZ_FUND_REC_STATUS, {rec, len}};
+    gz_action_t a = {.kind = GZ_ACTION_SAVE};
+    a.u.save.records = &r;
+    a.u.save.n_records = 1;
+    gz_action_list_reset(l);
+    *st = gz_action_list_add(l, &a);
+    if (*st == GZ_OK) *st = gz_act_bracket(c, 0, l);
+}
+
+static size_t status_rec(uint8_t *b, size_t cap, const uint8_t scope[32], const uint8_t txid[32], uint8_t state,
+                         const uint8_t *sb, size_t sbn)
+{
+    size_t at = 0;
+    uint8_t h[4], fee[8], lvl = 1;
+    gz_put_u32(h, 812);
+    gz_put_u64(fee, 222);
+    (void)gz_rec_put(b, cap, &at, 2, scope, 32);
+    (void)gz_rec_put(b, cap, &at, 4, txid, 32);
+    (void)gz_rec_put(b, cap, &at, 6, &state, 1);
+    (void)gz_rec_put(b, cap, &at, 8, h, 4);
+    if (sb) {
+        (void)gz_rec_put(b, cap, &at, 32, sb, sbn);
+        (void)gz_rec_put(b, cap, &at, 34, fee, 8);
+        (void)gz_rec_put(b, cap, &at, 36, &lvl, 1);
+    }
+    return at;
+}
+
+static void test_ledger_funding(void)
+{
+    static gz_action_t slots[8];
+    static uint8_t bytes[64 * 1024];
+    gz_action_list_t l;
+    gz_status_t st;
+    went_t e;
+    gz_bytes_t f;
+    uint8_t scope[32], fund[32], fund2[32], rec[512];
+    /* A spend-back: version, segwit marker, one input, one output of 4,321 sat, no witness items, lock time. */
+    uint8_t sb[4 + 2 + 1 + 36 + 1 + 4 + 1 + 8 + 1 + 34 + 1 + 4];
+    size_t at = 0, n;
+    memset(sb, 0, sizeof sb);
+    sb[0] = 2;
+    at = 4;
+    sb[at++] = 0;
+    sb[at++] = 1;
+    sb[at++] = 1;                      /* one input */
+    memset(sb + at, 0xab, 36);
+    at += 36;
+    sb[at++] = 0;                      /* empty script */
+    at += 4;                           /* sequence */
+    sb[at++] = 1;                      /* one output */
+    sb[at++] = 0xe1;                   /* 4,321 = 0x10e1, little-endian */
+    sb[at++] = 0x10;
+    at += 6;
+    sb[at++] = 34;
+    sb[at] = 0x51;
+    at += 34;
+    sb[at++] = 0;                      /* the input's witness: no items */
+    at += 4;
+    memset(scope, 0x5c, 32);
+    memset(fund, 0xf1, 32);
+    memset(fund2, 0xf2, 32);
+    w_reset();
+    w_node_engine(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    CHECK(w_start(0) == GZ_OK);
+    gz_node_t *c = N[0].n;
+    gz_action_list_init(&l, slots, 8, bytes, sizeof bytes);
+    uint64_t before = c->act.next;
+    /* AUTO's broadcast: funded, by the app, under automatic host funding, with its txid. */
+    n = status_rec(rec, sizeof rec, scope, fund, GZ_FUND_ST_BROADCAST, NULL, 0);
+    ledger_one(c, rec, n, &l, &st);
+    CHECK(st == GZ_OK && l.count == 1 && l.slots[0].u.save.n_records == 2 && went_read(&l.slots[0].u.save.records[1], &e) &&
+          e.kind == GZ_ACT_FUNDED && e.who == GZ_WHO_THE_APP && e.rule == GZ_RULE_HOST_FUNDING_AUTO &&
+          lg_fact(&e, GZ_ACTX_TXID, &f) && f.len == 32 && !memcmp(f.data, fund, 32) && lg_fact(&e, GZ_ACTX_HEIGHT, &f) &&
+          gz_get_u32(f.data) == 812 && e.num == (before ? before : 1));
+    /* The same status saved again: no second entry. */
+    ledger_one(c, rec, n, &l, &st);
+    CHECK(st == GZ_OK && l.slots[0].u.save.n_records == 1);
+    /* The person's confirm (CONFIRM mode): by you, no rule. */
+    n = status_rec(rec, sizeof rec, scope, fund2, GZ_FUND_ST_BROADCAST, NULL, 0);
+    c->act.cmd = GZ_CMD_FUNDING_CONFIRM;
+    ledger_one(c, rec, n, &l, &st);
+    c->act.cmd = 0;
+    CHECK(st == GZ_OK && l.slots[0].u.save.n_records == 2 && went_read(&l.slots[0].u.save.records[1], &e) &&
+          e.kind == GZ_ACT_FUNDED && e.who == GZ_WHO_YOU && !e.rule);
+    /* The deadline's spend-back: what it pays back, its fee, its level and the funding it gives up. */
+    n = status_rec(rec, sizeof rec, scope, fund, GZ_FUND_ST_ABANDONED, sb, at);
+    ledger_one(c, rec, n, &l, &st);
+    CHECK(st == GZ_OK && l.slots[0].u.save.n_records == 2 && went_read(&l.slots[0].u.save.records[1], &e) &&
+          e.kind == GZ_ACT_FUNDING_SPENT_BACK && e.who == GZ_WHO_THE_APP && e.rule == GZ_RULE_FUNDING_DEADLINE &&
+          lg_fact(&e, GZ_ACTX_AMOUNT, &f) && gz_get_u64(f.data) == 4321 && lg_fact(&e, GZ_ACTX_FEE, &f) &&
+          gz_get_u64(f.data) == 222 && lg_fact(&e, GZ_ACTX_REPLACES, &f) && f.len == 32 && !memcmp(f.data, fund, 32) &&
+          lg_fact(&e, GZ_ACTX_LEVEL, &f) && f.data[0] == 1);
+    /* A replacement at another fee is a spend of its own: a second entry. */
+    sb[4 + 2 + 1 + 36 + 1 + 4 + 1] = 0xe0;
+    n = status_rec(rec, sizeof rec, scope, fund, GZ_FUND_ST_ABANDONED, sb, at);
+    ledger_one(c, rec, n, &l, &st);
+    CHECK(st == GZ_OK && l.slots[0].u.save.n_records == 2 && went_read(&l.slots[0].u.save.records[1], &e) &&
+          lg_fact(&e, GZ_ACTX_AMOUNT, &f) && gz_get_u64(f.data) == 4320);
+    /* Live: by the chain, under the confirmations required. */
+    n = status_rec(rec, sizeof rec, scope, fund2, GZ_FUND_ST_LIVE, NULL, 0);
+    ledger_one(c, rec, n, &l, &st);
+    CHECK(st == GZ_OK && l.slots[0].u.save.n_records == 2 && went_read(&l.slots[0].u.save.records[1], &e) &&
+          e.kind == GZ_ACT_FACTORY_LIVE && e.who == GZ_WHO_THE_CHAIN && e.rule == GZ_RULE_CONFIRMATIONS);
+    /* No room for the entry in the list: the bracket fails, and the save holds its act alone, as it was. */
+    {
+        static uint8_t small[160];
+        gz_action_list_t s;
+        n = status_rec(rec, sizeof rec, scope, fund2, GZ_FUND_ST_DEAD, NULL, 0);
+        gz_action_list_init(&s, slots, 8, small, sizeof small);
+        ledger_one(c, rec, n, &s, &st);
+        CHECK(st == GZ_ERR_BUG && s.count == 1 && s.slots[0].u.save.n_records == 1 &&
+              s.slots[0].u.save.records[0].type == GZ_FUND_REC_STATUS);
+    }
+    w_free(0);
+}
+
 int main(int argc, char **argv)
 {
     unsigned long events = argc > 1 ? strtoul(argv[1], NULL, 10) : 20000;
@@ -7558,5 +7953,8 @@ int main(int argc, char **argv)
     test_k1_drop_scope();
     test_k1_rejoin_while_followed();
     test_k1_host_keys_after_restore();
+    test_ledger_acts();
+    test_ledger_funding();
+    CHECK(LG_ERRORS == 0);   /* the ledger's oracle, over every case above */
     return check_done();
 }

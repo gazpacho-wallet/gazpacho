@@ -319,6 +319,15 @@ gz_status_t gz_action_list_merge_saves(gz_action_list_t *list, size_t from, size
  * retries with its backoff and never treats as an error. */
 int gz_connect_address_ok(gz_bytes_t address);
 
+/* Append records to the SAVE at slots[at], in their order after the records
+ * it holds: one batch still (the activity ledger, core/node/activity.c,
+ * writes each entry into the very save of the act it describes). The new
+ * record array and every new record's bytes are copied into the list's byte
+ * block. Returns GZ_OK; GZ_ERR_ARGUMENT if slots[at] is not a SAVE or a
+ * record has no bytes where it says it has some; GZ_ERR_NO_SPACE if the copies
+ * do not fit. On any error the list is exactly as it was. */
+gz_status_t gz_action_list_save_append(gz_action_list_t *list, size_t at, const gz_record_t *records, size_t n);
+
 /* The most bytes gz_action_list_merge_saves needs for `n` records in all. */
 #define GZ_ACTION_MERGE_BYTES(n) ((size_t)(n) * sizeof(gz_record_t) + _Alignof(gz_record_t))
 
