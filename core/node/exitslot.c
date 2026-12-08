@@ -283,10 +283,28 @@ static gz_status_t xs_save_mark(gz_node_t *c, const uint8_t scope[32], int why, 
     return gz_action_list_add(out, &a);
 }
 
+/* Plan i is the one to publish (reviews of P4, H1): held, and either begun
+ * (its own path, whatever comes), or made for the funding output that went
+ * Live, or Live's funding not known yet. A plan of another attempt's funding
+ * is never offered: leave-alone answers 409 no_exit_plan, the view says the
+ * plan is missing, and it is made again at every tip until it can be. */
+static int xs_plan_current(const gz_node_t *c, int i)
+{
+    const gz_xe_t *x;
+    int lv;
+    if (i < 0 || !c->xs_used[i]) return 0;
+    x = xs_at((gz_node_t *)c, (size_t)i);
+    if (!x->have_plan) return 0;
+    if (x->started || x->ended) return 1;
+    if ((lv = xs_live_find(c, x->scope)) < 0 || !c->xs_live[lv].has_funding) return 1;
+    return memcmp(x->plan.funding.txid, c->xs_live[lv].funding.txid, 32) == 0 &&
+           x->plan.funding.vout == c->xs_live[lv].funding.vout;
+}
+
 void gz_xs_want_plan(gz_node_t *c, const uint8_t scope[32])
 {
     if (!gz_xs_on(c) || c->cfg.host) return;
-    if (xs_find(c, scope) >= 0 && xs_at(c, (size_t)xs_find(c, scope))->have_plan) return;
+    if (xs_plan_current(c, xs_find(c, scope))) return;
     xs_pend_add(c, scope);
 }
 
@@ -295,14 +313,9 @@ static gz_status_t xs_plan_scope(gz_node_t *c, const uint8_t scope[32], gz_actio
 {
     int lv = xs_live_find(c, scope), i = xs_find(c, scope);
     const gz_outpoint_t *funding = lv >= 0 && c->xs_live[lv].has_funding ? &c->xs_live[lv].funding : NULL;
-    if (i >= 0 && xs_at(c, (size_t)i)->have_plan) {
-        const gz_xe_t *x = xs_at(c, (size_t)i);
-        /* A plan of another attempt's tree (made at an older ack), not started:
-         * made again from the round whose funding went Live (review of #137, H2). */
-        if (!funding || x->started || x->ended || (memcmp(x->plan.funding.txid, funding->txid, 32) == 0 &&
-                                                    x->plan.funding.vout == funding->vout))
-            return xs_pend_drop(c, scope), GZ_OK;
-    }
+    /* A plan of another attempt's tree (made at an older ack), not started:
+     * made again from the round whose funding went Live (review of #137, H2). */
+    if (xs_plan_current(c, i)) return xs_pend_drop(c, scope), GZ_OK;
     xs_pend_add(c, scope);                        /* until a plan is saved, tried at every tip (H3) */
     int why = gz_sg_exit_input(c, scope, funding, &c->xs_tin, &c->xs_member, c->xs_key);
     if (why == 0) return gz_c_exit_live(c, &c->xs_tin, c->xs_member, c->xs_key, out);
@@ -528,7 +541,7 @@ static gz_status_t leave(gz_node_t *c, uint16_t code, gz_bytes_t cmd, gz_action_
     if (c->cfg.host || why == XS_HOST) return np_command_result(out, cmd, 409, "host_factory");
     if (why == XS_NOT_TREE_HALF) return np_command_result(out, cmd, 409, "not_tree_half");
     if (xs_is_ended(c, scope.data)) return np_command_result(out, cmd, 409, "already_exiting");
-    if ((i = xs_find(c, scope.data)) < 0 || !xs_at(c, (size_t)i)->have_plan)
+    if (!xs_plan_current(c, (i = xs_find(c, scope.data))))   /* none, or another attempt's (H1) */
         return xs_live_find(c, scope.data) >= 0 ? np_command_result(out, cmd, 409, "no_exit_plan")
                                                 : np_command_result(out, cmd, 404, "no_such_factory");
     x = xs_at(c, (size_t)i);
@@ -722,7 +735,7 @@ gz_status_t gz_xs_views(gz_node_t *c, int force, gz_action_list_t *out)
     for (size_t k = 0; k < XS_LIVE; k++) {
         int j;
         if (!c->xs_live[k].used || xs_mark_of(c, c->xs_live[k].scope) != XS_NONE) continue;   /* no exit offered */
-        if ((j = xs_find(c, c->xs_live[k].scope)) >= 0 && xs_at(c, (size_t)j)->have_plan) {
+        if (xs_plan_current(c, (j = xs_find(c, c->xs_live[k].scope)))) {
             /* its plan's object goes under the same id */
             if (c->xs_live[k].id[0] && !c->xs_id[j][0]) memcpy(c->xs_id[j], c->xs_live[k].id, sizeof c->xs_id[j]);
             continue;
@@ -733,7 +746,7 @@ gz_status_t gz_xs_views(gz_node_t *c, int force, gz_action_list_t *out)
         gz_xe_t *x = xs_at(c, i);
         const char *id;
         size_t n;
-        if (!c->xs_used[i] || !x->have_plan) continue;
+        if (!xs_plan_current(c, (int)i)) continue;   /* another attempt's plan: shown missing above (H1) */
         if (!(id = gz_api_local_id(c, x->scope))) id = run_id(c, i);
         if (c->xs_last_id[i][0] && !xs_same_id(c->xs_last_id[i], id)) {
             /* The object's id changed (its lobby's id no longer kept): the old one gone. */

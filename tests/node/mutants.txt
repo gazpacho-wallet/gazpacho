@@ -604,3 +604,4 @@ exit-live-not-kept	core/node/exitslot.c	        if (c->xs_live[k].used) gz_xs_wa
 exit-request-id-not-kept	core/node/composite.c	        if (st == GZ_OK) st = gz_api_after(c, cmd, from, out);\n        if (st != GZ_OK) {\n            c->bracket_on = 0;	        (void)from;\n        if (st != GZ_OK) {\n            c->bracket_on = 0;
 exit-stride-unset	core/node/exitslot.c	        c->xs_stride = sizeof(gz_xe_t);	        c->xs_stride = 0;
 broadcast-result-no-engine-silent	core/node/composite.c	        if (!c->fund_on && !gz_xs_on(c)) break;	        (void)0;
+exit-stale-plan-offered	core/node/exitslot.c	    return memcmp(x->plan.funding.txid, c->xs_live[lv].funding.txid, 32) == 0 &&\n           x->plan.funding.vout == c->xs_live[lv].funding.vout;	    return 1;
