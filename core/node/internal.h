@@ -22,6 +22,7 @@
 #include "gazpacho/funding.h"
 #include "gazpacho/tree.h"
 #include "gazpacho/exit_engine.h"
+#include "gazpacho/node_exit.h"
 
 #ifdef GZ_TEST_KINDS
 #define GZ_NODE_CHECKS 1        /* the test-build checks of 7.4 and 8.3 */
@@ -706,6 +707,8 @@ struct gz_node {
     uint32_t n_exit;                /* its slots */
     int xs_resume_at;               /* the stepped resume: the next slot */
     uint64_t xs_unplanned;          /* counted: factories gone live whose plan was refused (should never be) */
+    gz_action_list_t *xs_out;       /* the list of the exit engine call under way (the sweep port's saves) */
+    gz_status_t xs_out_st;          /* the first failure appending to it there */
     uint32_t sg_touched;            /* slots an outcome reached in the signing call under way */
     int sg_defer;                   /* a lobby called the engine: its outcomes wait (U1) */
     uint64_t sg_lost, sg_refused;   /* outcomes for a lobby that has ended; proposals the checks refused */
@@ -747,16 +750,40 @@ struct gz_node {
  * lines (test builds check every step against it, handoff.c); and its
  * bytes: a plan record of 64 nodes, a sweep saved and sent, every live sweep sent again
  * (at most 3 x 64 inputs between them), the root kickoff and its child, lines. */
-#define XS_STEP_ACTIONS (4u * GZ_SIGN_MAX_ITEMS + 4u * 1u + 16u + 4u)
+#define XS_STEP_ACTIONS (4u * GZ_SIGN_MAX_ITEMS + 4u * 1u + 16u + 4u + 4u)   /* + exit_hold, exit_destination, lines */
 #define XS_STEP_BYTES (64u * 1024u)
 _Static_assert(GZ_SIGN_MAX_ITEMS * 3u <= GZ_TREE_MAX_NODES, "a signed tree fits the exit engine");
 _Static_assert(2u * GZ_SIGN_MAX_ITEMS + 2u * GZ_SIGN_MAX_PARTICIPANTS - 1u <= GZ_NODE_EXIT_WATCHES,
                "an exit engine's watches fit its budget (node.h)");
 
+/* A factory's tree build inputs, as exit_hold saves them (exit.md 6.8, "The signer's tree after a start"). */
+typedef struct {
+    uint32_t epoch, key_index;      /* the signer slot */
+    uint8_t levels[GZ_TREE_MAX_LEVELS];
+    uint8_t n_levels, fixed_levels;
+    uint32_t n_members;
+    uint8_t host_key[33];
+    uint8_t member_keys[GZ_SIGN_MAX_PARTICIPANTS - 1][33];
+    uint32_t end_height, lstock_csv;
+    uint64_t tree_feerate;
+    gz_outpoint_t funding;
+    uint64_t funding_amount;
+    uint8_t funding_script[34];
+} xs_hold_t;
+
 typedef struct {
     int used;
     uint8_t scope[32];
     gz_xe_t x;
+    struct gz_node *c;              /* the node (the port wrappers' context) */
+    int have_hold;                  /* exit_hold saved or loaded */
+    xs_hold_t hold;
+    int held;                       /* the signer holds the tree (memory: this incarnation) */
+    int hold_tried;                 /* asked of the signer this incarnation */
+    int have_dest;                  /* exit_destination saved or loaded */
+    uint32_t dest;
+    int dest_new;                   /* taken in the call under way: its line is due */
+    int unheld_said;                /* host_recovery_unheld logged this incarnation */
 } xs_slot_t;
 
 struct xs_mem {
@@ -766,6 +793,7 @@ struct xs_mem {
     uint8_t sigs[GZ_SIGN_MAX_ITEMS][64];
     uint8_t owed[GZ_TREE_MAX_MEMBERS / 8];
     uint8_t work[GZ_XE_MAX_SIGNED];
+    xs_hold_t hold;                 /* the build inputs of the plan's tree (xs_build) */
     xs_slot_t slot[];
 };
 

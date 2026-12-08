@@ -231,6 +231,13 @@ int gzp_wport_set_receive_marks(gzp_wport_t *w, const gzp_wport_rmarks_t *m);
  * GZP_ADDR_NO_WALLET. The index is logged, not the address. The save runs under
  * the port's mutex: plans wait for its folder sync (accepted: one per click). */
 int gzp_wport_new_address(gzp_wport_t *w, char *out, size_t cap);
+/* The same, for any caller that needs a receive index of its own (the host's
+ * timeout sweep, exit.md 6.8): the index taken in *index, the address in `out`
+ * when not NULL, the log line named `what`. The mark is kept before the index is
+ * given; the same refusals. */
+int gzp_wport_take_receive(gzp_wport_t *w, uint32_t *index, char *out, size_t cap, const char *what);
+/* The receive mark now: the lowest index never handed out. */
+uint32_t gzp_wport_receive_mark(gzp_wport_t *w);
 /* Ask the scan thread to read the coins again (POST /wallet/refresh): 1 a read
  * starts now; -1 a funding plan is live, the request is kept and served once
  * none is; 0 no scan thread runs (no chain). */

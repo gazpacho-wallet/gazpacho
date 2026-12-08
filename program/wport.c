@@ -1309,9 +1309,31 @@ int gzp_wport_set_receive_marks(gzp_wport_t *w, const gzp_wport_rmarks_t *m)
 
 int gzp_wport_new_address(gzp_wport_t *w, char *out, size_t cap)
 {
+    uint32_t i;
+    return gzp_wport_take_receive(w, &i, out, cap, "wallet-address");
+}
+
+uint32_t gzp_wport_receive_mark(gzp_wport_t *w)
+{
+    uint32_t m;
+    pthread_mutex_lock(&w->mu);
+    m = w->rmark;
+    pthread_mutex_unlock(&w->mu);
+    return m;
+}
+
+int gzp_wport_take_receive(gzp_wport_t *w, uint32_t *index, char *out, size_t cap, const char *what)
+{
     gzw_bip86_output o;
     uint32_t i, gap;
     int r = GZP_ADDR_OK;
+    char tmp[128];
+    *index = 0;
+    if (!out) {
+        out = tmp;
+        cap = sizeof tmp;
+    }
+    memset(&o, 0, sizeof o);
     if (!w->have_master) return GZP_ADDR_NO_WALLET;
     pthread_mutex_lock(&w->mu);
     gap = w->gap ? w->gap : GZP_WPORT_RECEIVE_GAP;
@@ -1340,10 +1362,11 @@ int gzp_wport_new_address(gzp_wport_t *w, char *out, size_t cap)
         w->rmark = i + 1;
         w->rmark_missing = 0;
         memcpy(out, o.address, strlen(o.address) + 1);
+        *index = i;
     }
     pthread_mutex_unlock(&w->mu);
-    if (r == GZP_ADDR_OK) gzp_log("wallet-address index=%u (the mark kept first)", (unsigned)i);
-    else gzp_log("wallet-address-refused index=%u why=%d", (unsigned)i, r);
+    if (r == GZP_ADDR_OK) gzp_log("%s index=%u (the mark kept first)", what, (unsigned)i);
+    else gzp_log("%s-refused index=%u why=%d", what, (unsigned)i, r);
     OPENSSL_cleanse(&o, sizeof o);
     return r;
 }

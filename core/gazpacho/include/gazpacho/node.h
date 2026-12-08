@@ -327,8 +327,8 @@ typedef struct {
     /* The host's exit engines (core/exit, exit.md 6.8; P5): one per hosted factory, in
      * `exit_slots` slots (1 to GZ_NODE_EXIT_SLOTS) in the caller's memory, at least
      * gz_node_exit_size(exit_slots) bytes, suitably aligned, for the node's whole life.
-     * `exit_port` is the program's sweep port (a gz_xe_port_t, exit_engine.h; its
-     * `sweep` required). A host with a funding engine and no exit engine opens no
+     * `exit_port` is the program's exit port (a gz_node_exit_port_t, node_exit.h; its
+     * hold, take_dest and sweep required). A host with a funding engine and no exit engine opens no
      * hosted lobby (409 exit_slots_full) and funds nothing: a factory never goes live
      * without a recovery plan (D33). `exit_owed` (optional) is the owed hook of the
      * snapshot (gz_xe_owed_fn); NULL: gz_xe_owed_no_channels, Slice 1.5's (no

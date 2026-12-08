@@ -8,6 +8,7 @@
  * Every case asserts outcomes: the states the lobbies reach, what storage
  * holds, what a peer is sent. And in every case no call of any node returns
  * an error (the engine rule). */
+#include <gazpacho/node_exit.h>
 #include "node_test.h"
 #include "../lobby/lobby_test.h"
 #include "internal.h"
@@ -5339,14 +5340,17 @@ static int x_point(void *c, const uint8_t p[33]) { (void)c; (void)p; return 0; }
 static int x_verify(void *c, const uint8_t m[32], const uint8_t p[33], const uint8_t g[64]) { (void)c; (void)m; (void)p; (void)g; return 0; }
 static int x_agg(void *c, const uint8_t f[33], const uint8_t (*r)[33], size_t n, const uint8_t *m, uint8_t i[32], uint8_t o[32])
 { (void)c; (void)f; (void)r; (void)n; (void)m; (void)i; (void)o; return 0; }
-static int x_sweep(void *c, const uint8_t sc[32], const gz_xe_sweep_in_t *in, size_t n, uint32_t lt, uint32_t r, uint8_t *tx,
-                   size_t cap, size_t *tl)
-{ (void)c; (void)sc; (void)in; (void)n; (void)lt; (void)r; (void)tx; (void)cap; (void)tl; return 0; }
+static int x_sweep(void *c, const gz_node_exit_key_t *k, uint32_t d, const gz_xe_sweep_in_t *in, size_t n, uint32_t lt,
+                   uint32_t r, uint8_t *tx, size_t cap, size_t *tl)
+{ (void)c; (void)k; (void)d; (void)in; (void)n; (void)lt; (void)r; (void)tx; (void)cap; (void)tl; return 0; }
+static int x_hold(void *c, const gz_node_exit_key_t *k, const gz_tree_build_in_t *in, const gz_tree_t *t, uint32_t pin)
+{ (void)c; (void)k; (void)in; (void)t; (void)pin; return 0; }
+static int x_take(void *c, const uint8_t sc[32], uint32_t *ix) { (void)c; (void)sc; (void)ix; return 0; }
 
 static void test_exit_slots_at_open(void)
 {
     static gz_tree_crypto_t cr = {NULL, x_point, x_verify, x_agg};
-    static gz_xe_port_t port = {x_sweep, NULL, NULL};
+    static gz_node_exit_port_t port = {x_hold, x_take, x_sweep, NULL, NULL};
     void *xm = malloc(gz_node_exit_size(2));
     terms_t t[3];
     size_t m;

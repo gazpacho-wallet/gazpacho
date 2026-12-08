@@ -2,6 +2,14 @@
 
 Specification draft 4, 2026-12-03. **Draft 4 adds the record `payout_index` and notes a snapshot rollback for the signing checks (section "Changes in draft 4"); it is not itself reviewed.** Draft 3, 2026-11-12. Draft 3 folds in `spec/storage-encryption.md` draft 3: from the first build every file is encrypted (owner decision 13), so the header, the entry framing, the limits and the guard file below are storage's, and a mark file holds the journal's high-water mark. The write, sync, mark and confirm rules, the order rules, the torn-tail rule and the restore rules are unchanged. Draft 2 corrected draft 1 after the third, joint review of the five Slice 1 specifications (`docs/reviews/spec-review-3.md`), which found its torn-tail rule and its restore section wrong. Neither draft 2 nor draft 3 has itself been reviewed. The file-based journal that slice 1 needs (`docs/SLICES.md`: "A file-based journal"). It implements the storage side of the runner contract in `core/gazpacho/include/gazpacho/runner.h`. Items marked **(open)** are listed at the end. Draft 1's "(prov.)" marks are gone: `safety-rule.md` and `signing-round.md` draft 4 settle them.
 
+## Changes, 2026-12-08: the signer's tree inputs (Slice 1.5, P5 build step 5; TENTATIVE)
+
+**Tentative**: the coordinator's decision of 2026-12-08, pending the owner's answer. Not reviewed.
+
+| Change | Where |
+|---|---|
+| New Exit record `exit_hold` (`0x0007001a`), host only: the build inputs of the factory's tree, from which the signer rebuilds and holds it again at every start (`spec/exit.md` 6.8, "The signer's tree after a start") | 9.1 |
+
 ## Changes, 2026-12-06: the host's recovery (Slice 1.5, P5)
 
 Not itself reviewed. From the P5 design and `spec/exit.md` 6.8 ("The host's recovery in the program").
@@ -393,6 +401,7 @@ Numbered after cross-spec review 1, under the same rules: `u32`, the high 16 bit
 | `0x00070014` | `exit_destination` | Host only: the factory's sweep destination, a receive index of the wallet's BIP 86 receive chain (`spec/exit.md` 6.8) | The factory's first sweep is signed; in its own batch, after the receive mark is raised past the index and kept (`storage-encryption.md` 10.5) | Slice 1.5 (INTERIM) |
 | `0x00070016` | `exit_release` | Host only: outpoints released from the fee hold and the rate they are released at (`spec/exit.md` 6.8) | The released outpoints are offered again; in one batch with the spent preview id (`review_id_spent`) and the confirm's `request_id` | Slice 1.5 (INTERIM) |
 | `0x00070018` | `exit_dest_returned` | Host only: a sweep destination handed back unpaid, to be reused only by a later sweep destination, lowest first (`spec/exit.md` 6.8) | Nothing; in the `exit_ended` batch | Slice 1.5 (INTERIM) |
+| `0x0007001a` | `exit_hold` | Host only: the tree's build inputs (the signer slot, the terms' tree parameters, every participant's factory key, the funding outpoint, amount and script; `spec/exit.md` 6.8). TENTATIVE | Nothing; in the batch of `exit_plan` that makes the factory live. Kept for the factory's life: compaction never drops it while the factory's `exit_plan` is kept | Slice 1.5 (INTERIM) |
 
 **Watch (0x0008)**
 

@@ -1372,16 +1372,6 @@ void gzp_exec_close_storage(gzp_exec_t *ex)
     ex->store_open = 0;
 }
 
-/* The exit engines' sweep port (exit_engine.h). P5 step 4: none yet, so no sweep is built and every sweep the
- * engine asks for is refused (the engine retries at the next tip); the root kickoff, which the engine broadcasts
- * from the round's own signatures, needs none. Step 5 builds and signs each sweep through the signer. */
-static int port_exit_sweep(void *ctx, const uint8_t scope[32], const gz_xe_sweep_in_t *in, size_t n, uint32_t locktime,
-                           uint32_t rate, uint8_t *tx, size_t cap, size_t *tx_len)
-{
-    (void)ctx; (void)scope; (void)in; (void)n; (void)locktime; (void)rate; (void)tx; (void)cap; (void)tx_len;
-    return 0;
-}
-static const gz_xe_port_t EXIT_PORT = {port_exit_sweep, NULL, NULL};
 
 int gzp_exec_incarnation(gzp_exec_t *ex, int number)
 {
@@ -1529,7 +1519,10 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
         cfg.exit_mem = ex->exit_mem;
         cfg.exit_mem_size = gz_node_exit_size(GZ_NODE_EXIT_SLOTS);
         cfg.exit_slots = GZ_NODE_EXIT_SLOTS;
-        cfg.exit_port = &EXIT_PORT;
+        /* The exit port (P5 step 5): the signer holds each live factory's tree again at every start, from the
+         * journal's exit_hold, and signs the sweeps; the wallet gives the destination (exitport.h). */
+        gzp_exitport_start(&ex->exitport, ex->net->secp, ex->keys, ex->wport);
+        cfg.exit_port = &ex->exitport.port;
     }
     cfg.funding_burial = ex->funding_burial; /* the wallet port was opened with the same B */
     cfg.member_signing = (gz_member_signing_t)ex->opt->member_signing; /* until the load: gz_node_member_signing */
@@ -1643,5 +1636,6 @@ wipe:
     if (ex->node) OPENSSL_cleanse(ex->node, gz_node_size());
     if (ex->sign_mem) OPENSSL_cleanse(ex->sign_mem, gz_node_sign_size());
     if (ex->exit_mem) OPENSSL_cleanse(ex->exit_mem, gz_node_exit_size(GZ_NODE_EXIT_SLOTS));
+    gzp_exitport_end(&ex->exitport);
     return rc;
 }

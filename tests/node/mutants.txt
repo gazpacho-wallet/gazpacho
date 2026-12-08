@@ -604,3 +604,15 @@ exit-slot-at-open-gone	core/node/lobbyslot.c	if (c->fund_on && !gz_xs_room(c, NU
 exit-slot-at-open-any-host	core/node/lobbyslot.c	if (c->fund_on && !gz_xs_room(c, NULL)) {	if (!gz_xs_room(c, NULL)) {
 exit-plan-before-funding-gone	core/node/signslot.c	        const char *why = gz_xs_check(c, o->scope, gz_fd_round(c, o->round_id, o->scope));	        const char *why = NULL;
 # untested exit-plan-before-funding-gone: the host's own signing round must reach a Funding outcome that passes H1, which only a whole round gives; program_slice1 (every factory logs exit-planned before its funding) runs that path
+# --- exitslot.c: P5 step 5, the signer's tree (exit_hold), the destination, the sweep (TENTATIVE)
+exit-sweep-unheld	core/node/exitslot.c	    if (!s->held) return 0;	    if (0) return 0;
+exit-dest-unsaved	core/node/exitslot.c	if ((st = xs_save_dest(c->xs_out, s->scope, index)) != GZ_OK) {	if ((st = GZ_OK) != GZ_OK && xs_save_dest(c->xs_out, s->scope, index)) {
+exit-dest-every-sweep	core/node/exitslot.c	    if (!s->have_dest) {\n        uint32_t index = 0;	    if (1) {\n        uint32_t index = 0;
+exit-hold-txids-unchecked	core/node/exitslot.c	        if (memcmp(c->xs->tree.node[j].txid, s->x.plan.node[j].txid, 32) != 0) return;	        (void)0;
+exit-hold-unsaved	core/node/exitslot.c	if ((st = xs_save1(out, GZ_XS_REC_HOLD, buf, n)) != GZ_OK) return st;	(void)buf;
+exit-hold-own-batch	core/node/exitslot.c	if ((st = gz_action_list_merge_saves(out, from, out->count)) != GZ_OK)	if ((st = gz_action_list_merge_saves(out, out->count + 0 * from, out->count)) != GZ_OK)
+exit-hold-no-pin	core/node/exitslot.c	s->have_dest ? s->dest : GZ_NODE_EXIT_NO_PIN) == 1;	GZ_NODE_EXIT_NO_PIN) == 1;
+exit-hold-not-at-start	core/node/exitslot.c	if (!s->hold_tried) xs_hold_now(c, c->xs_resume_at);	(void)0;
+exit-hold-twice-loads	core/node/exitslot.c	if (s->have_hold || !s->x.have_plan || !xs_hold_dec(	if (!s->x.have_plan || !xs_hold_dec(
+exit-dest-twice-loads	core/node/exitslot.c	if (s->have_dest || !xs_field(rec->bytes, 2, 4, &v)) return GZ_ERR_CORRUPT;	if (!xs_field(rec->bytes, 2, 4, &v)) return GZ_ERR_CORRUPT;
+exit-hold-refusal-ignored	core/node/exitslot.c	s->held = port->hold(port->ctx, &k, &in, &c->xs->tree,	s->held = 1 || port->hold(port->ctx, &k, &in, &c->xs->tree,

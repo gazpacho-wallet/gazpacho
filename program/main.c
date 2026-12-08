@@ -852,6 +852,7 @@ int main(int argc, char **argv)
         else gzp_wport_invent(&wport);
 #endif
         ex.wallet_port = &wport.port;
+        ex.wport = &wport;
     }
 #ifdef GZP_TEST_BUILD
     /* --test-plan-once SAT: one plan paying the first address, its change

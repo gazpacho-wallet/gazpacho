@@ -103,16 +103,91 @@ static void fk_sign(const uint8_t script[34], const uint8_t msg[32], uint8_t sig
 
 /* ---- the ports ------------------------------------------------------------------ */
 
-static unsigned SWEEP_CALLS;
-static int port_sweep(void *ctx, const uint8_t scope[32], const gz_xe_sweep_in_t *in, size_t n, uint32_t locktime,
-                      uint32_t rate, uint8_t *tx, size_t cap, size_t *tx_len)
-{
-    (void)ctx; (void)scope; (void)in; (void)n; (void)locktime; (void)rate; (void)tx; (void)cap; (void)tx_len;
-    SWEEP_CALLS++;
-    return 0;   /* the program's port is step 5's: none here */
-}
-static gz_xe_port_t PORT = {port_sweep, NULL, NULL};
+/* The program's exit port (node_exit.h), recorded. The sweep it builds is a stand-in with the shape the engine
+ * checks (version 3, the inputs in order, their sequences, the lock time, one witness item each), paying
+ * everything less 200 sat to one output. */
+static unsigned SWEEP_CALLS, HOLD_CALLS, TAKE_CALLS;
+static int HOLD_OK = 1, TAKE_OK = 1, SWEEP_FAILS = 0;   /* SWEEP_FAILS: the next sweeps refused */
+static uint32_t NEXT_DEST = 7;
+static gz_node_exit_key_t HOLD_KEY, SWEEP_KEY;
+static gz_tree_build_in_t HOLD_IN;
+static uint8_t HOLD_HOST[33], HOLD_ROOT[32];
+static uint16_t HOLD_NODES;
+static uint32_t HOLD_PIN, SWEEP_DEST, SWEEP_LOCK, SWEEP_RATE;
+static size_t SWEEP_N;
+static gz_xe_sweep_in_t SWEEP_IN[64];
 
+static int port_hold(void *ctx, const gz_node_exit_key_t *k, const gz_tree_build_in_t *in, const gz_tree_t *tree,
+                     uint32_t pin)
+{
+    (void)ctx;
+    HOLD_CALLS++;
+    HOLD_KEY = *k;
+    HOLD_IN = *in;
+    memcpy(HOLD_HOST, in->host_key, 33);
+    memcpy(HOLD_ROOT, tree->node[0].txid, 32);
+    HOLD_NODES = tree->n_nodes;
+    HOLD_PIN = pin;
+    return HOLD_OK;
+}
+
+static int port_take(void *ctx, const uint8_t scope[32], uint32_t *index)
+{
+    (void)ctx; (void)scope;
+    TAKE_CALLS++;
+    if (!TAKE_OK) return 0;
+    *index = NEXT_DEST;
+    return 1;
+}
+
+static void put32le(uint8_t *p, uint32_t v) { for (int b = 0; b < 4; b++) p[b] = (uint8_t)(v >> (8 * b)); }
+
+static int port_sweep(void *ctx, const gz_node_exit_key_t *k, uint32_t dest, const gz_xe_sweep_in_t *in, size_t n,
+                      uint32_t locktime, uint32_t rate, uint8_t *tx, size_t cap, size_t *tx_len)
+{
+    size_t at = 0;
+    uint64_t sum = 0;
+    (void)ctx;
+    SWEEP_CALLS++;
+    SWEEP_KEY = *k;
+    SWEEP_DEST = dest;
+    SWEEP_LOCK = locktime;
+    SWEEP_RATE = rate;
+    SWEEP_N = n;
+    for (size_t i = 0; i < n && i < 64; i++) SWEEP_IN[i] = in[i];
+    if (SWEEP_FAILS > 0) {
+        SWEEP_FAILS--;
+        *tx_len = 0;
+        return 0;
+    }
+    if (n > 64 || cap < 16 + n * (41 + 66) + 50) return 0;
+    put32le(tx, 3); at = 4;
+    tx[at++] = 0; tx[at++] = 1;                              /* segwit marker and flag */
+    tx[at++] = (uint8_t)n;
+    for (size_t i = 0; i < n; i++) {
+        memcpy(tx + at, in[i].outpoint.txid, 32); at += 32;
+        put32le(tx + at, in[i].outpoint.vout); at += 4;
+        tx[at++] = 0;
+        put32le(tx + at, in[i].csv ? in[i].csv : 0xfffffffdu); at += 4;
+        sum += in[i].amount;
+    }
+    tx[at++] = 1;
+    for (int b = 0; b < 8; b++) tx[at + b] = (uint8_t)((sum - 200) >> (8 * b));
+    at += 8;
+    tx[at++] = 34; tx[at++] = 0x51; tx[at++] = 0x20;
+    memset(tx + at, (int)(dest & 0xff), 32); at += 32;
+    for (size_t i = 0; i < n; i++) {
+        tx[at++] = 1; tx[at++] = 64;
+        memset(tx + at, 0x5a, 64); at += 64;
+    }
+    put32le(tx + at, locktime); at += 4;
+    *tx_len = at;
+    return 1;
+}
+static gz_node_exit_port_t PORT = {port_hold, port_take, port_sweep, NULL, NULL};
+
+static struct { uint8_t txid[32]; uint32_t height; int spends; gz_outpoint_t spent; } MINED[16];
+static size_t N_MINED;
 static int OWED_MEMBER = -1;
 static int owed_hook(void *ctx, uint32_t member)
 {
@@ -160,6 +235,10 @@ static int is(const char *got, const char *want)
 
 static void new_host(uint32_t exit_slots)
 {
+    N_MINED = 0;
+    SWEEP_CALLS = HOLD_CALLS = TAKE_CALLS = 0;
+    HOLD_OK = TAKE_OK = 1;
+    SWEEP_FAILS = 0;
     if (!SIGN_MEM) SIGN_MEM = malloc(gz_node_sign_size());
     if (!EXIT_MEM) EXIT_MEM = malloc(gz_node_exit_size(GZ_NODE_EXIT_SLOTS));
     h_free(&H);
@@ -279,6 +358,8 @@ static void put_lobby(int i)
     s->node = node();
     memcpy(s->scope, SCOPE, 32);
     s->lobby.h.terms = TERMS;
+    s->key_epoch = 3;
+    s->key_index = 2 * (uint32_t)i + 5;
 }
 
 /* The host's Complete round of the tree, every transaction finally signed. */
@@ -349,7 +430,22 @@ static void pump(void)
     }
 }
 
-/* A tip, synced, with every watch's answer (none spent). */
+/* Transactions the test's chain holds: confirmed in a block at `height`. */
+static void mine(const uint8_t txid[32], uint32_t height)
+{
+    memset(&MINED[N_MINED], 0, sizeof MINED[0]);
+    memcpy(MINED[N_MINED].txid, txid, 32);
+    MINED[N_MINED].height = height;
+    for (uint16_t k = 0; k < TREE.n_nodes; k++)          /* a tree transaction: the outpoint it spends */
+        if (memcmp(TREE.node[k].txid, txid, 32) == 0) {
+            MINED[N_MINED].spends = 1;
+            memcpy(MINED[N_MINED].spent.txid, TREE.node[k].spent_txid, 32);
+            MINED[N_MINED].spent.vout = TREE.node[k].spent_vout;
+        }
+    N_MINED++;
+}
+
+/* A tip, synced, with every watch's answer: a mined watched transaction confirmed, every outpoint unspent. */
 static void tip(uint32_t height)
 {
     chain_ev(GZ_CHAIN_NEW_TIP, height);
@@ -357,6 +453,29 @@ static void tip(uint32_t height)
         const watch_t *w = &node()->watches[i];
         gz_event_t ev;
         if (!w->used || !(w->mask & (1u << ENG_EXIT))) continue;
+        for (size_t k = 0; w->is_tx && k < N_MINED; k++) {
+            if (memcmp(MINED[k].txid, w->key, 32) != 0 || MINED[k].height > height) continue;
+            memset(&ev, 0, sizeof ev);
+            ev.kind = GZ_EVENT_CHAIN;
+            ev.u.chain.kind = GZ_CHAIN_TX_CONFIRMED;
+            memcpy(ev.u.chain.txid, w->key, 32);
+            ev.u.chain.height = MINED[k].height;
+            ev.u.chain.confirmations = height - MINED[k].height + 1;
+            CHECK(h_event(&H, &ev) == GZ_OK);
+        }
+        for (size_t k = 0; !w->is_tx && k < N_MINED; k++) {
+            if (!MINED[k].spends || MINED[k].height > height || memcmp(MINED[k].spent.txid, w->key, 32) != 0 ||
+                MINED[k].spent.vout != gz_get_u32(w->key + 32))
+                continue;
+            memset(&ev, 0, sizeof ev);
+            ev.kind = GZ_EVENT_CHAIN;
+            ev.u.chain.kind = GZ_CHAIN_OUTPOINT_SPENT;
+            ev.u.chain.outpoint = MINED[k].spent;
+            memcpy(ev.u.chain.txid, MINED[k].txid, 32);
+            ev.u.chain.height = MINED[k].height;
+            ev.u.chain.confirmations = height - MINED[k].height + 1;
+            CHECK(h_event(&H, &ev) == GZ_OK);
+        }
         memset(&ev, 0, sizeof ev);
         ev.kind = GZ_EVENT_CHAIN;
         ev.u.chain.kind = GZ_CHAIN_WATCH_SYNCED;
@@ -822,6 +941,297 @@ static void test_load_orphan(void)
     CHECK(st == GZ_ERR_CORRUPT);
 }
 
+/* ---- P5 step 5: the signer's tree, the destination, the sweep ------------------------------------------ */
+
+/* A factory planned before funding and live at TIP0 + B; returns its round. *auto_at: E - 11. */
+static gz_sign_round_t *go_live(uint8_t tag, uint32_t *auto_at)
+{
+    gz_sign_round_t *r;
+    new_host(2);
+    make_factory(tag);
+    put_lobby(0);
+    r = put_round(0);
+    CHECK(gz_xs_check(node(), SCOPE, r) == NULL);
+    put_funding(0, GZ_FUND_ST_BROADCAST);
+    node()->fund->fac[0].conf = node()->fund->cfg.burial;
+    node()->fund->fac[0].conf_height = TIP0 + 1;
+    tip(TIP0 + node()->fund->cfg.burial);
+    CHECK(gz_xs_find(node(), SCOPE) && gz_xs_find(node(), SCOPE)->have_plan);
+    *auto_at = gz_xs_find(node(), SCOPE) ? gz_xe_auto_begin(&gz_xs_find(node(), SCOPE)->plan) : 0;
+    return r;
+}
+
+/* The funding engine's records go before a restart: they name a plan only this test's memory had. */
+static gz_status_t restart_exit_only(void)
+{
+    for (size_t b = 0; b < H.n_batches; b++)
+        for (size_t k = 0; k < H.batches[b].n; k++)
+            if ((H.batches[b].recs[k].type >> 16) == 0x0003u) H.batches[b].recs[k].type = (uint32_t)GZ_AREA_TEST_SLOT << 16;
+    return h_restart(&H);
+}
+
+/* The root kickoff's outputs that lead to a member (the sweep's inputs at E - 5): count, value, largest timeout;
+ * `skip_member` >= 0 leaves out the one above that member. */
+static size_t root_kids(int skip_member, uint64_t *value, uint32_t *cltv_max)
+{
+    size_t n = 0;
+    *value = 0;
+    *cltv_max = 0;
+    for (uint16_t k = 1; k < TREE.n_nodes; k++) {
+        const gz_tree_node_t *nd = &TREE.node[k];
+        if (nd->parent != 0) continue;
+        if (skip_member >= 0 && (uint32_t)skip_member >= nd->first && (uint32_t)skip_member < nd->first + nd->count) continue;
+        n++;
+        *value += nd->spent_amount;
+        if (nd->cltv > *cltv_max) *cltv_max = nd->cltv;
+    }
+    return n;
+}
+
+/* The record of `type` (the last one saved), and its field `f`. */
+static int rec_field(uint32_t type, uint64_t f, gz_bytes_t *v)
+{
+    for (size_t b = H.n_batches; b-- > 0;)
+        for (size_t k = 0; k < H.batches[b].n; k++)
+            if (H.batches[b].recs[k].type == type) return gz_rec_find(H.batches[b].recs[k].bytes, f, v) == 1;
+    return 0;
+}
+
+/* Live: exit_hold in the live batch with the factory's own build inputs; the signer given the tree once. */
+static void test_hold_at_live(void)
+{
+    uint32_t auto_at;
+    gz_bytes_t v;
+    int b;
+    go_live(10, &auto_at);
+    b = batch_of(GZ_XS_REC_HOLD);
+    CHECK(b >= 0 && in_batch((size_t)b, GZ_XS_REC_HOLD) == 1);
+    CHECK(b >= 0 && in_batch((size_t)b, GZ_XE_REC_PLAN) == 1);
+    CHECK(b >= 0 && in_batch((size_t)b, GZ_FUND_REC_STATUS) == 1);
+    CHECK(h_records_of(&H, GZ_XS_REC_HOLD) == 1);
+    CHECK(rec_field(GZ_XS_REC_HOLD, 0, &v) && v.len == 32 && memcmp(v.data, SCOPE, 32) == 0);
+    CHECK(rec_field(GZ_XS_REC_HOLD, 2, &v) && v.len == 4 && gz_get_u32(v.data) == 3);
+    CHECK(rec_field(GZ_XS_REC_HOLD, 4, &v) && v.len == 4 && gz_get_u32(v.data) == 5);
+    CHECK(rec_field(GZ_XS_REC_HOLD, 10, &v) && v.len == 33 && memcmp(v.data, PARTS[0].factory_key, 33) == 0);
+    CHECK(rec_field(GZ_XS_REC_HOLD, 12, &v) && v.len == 33 * NMEMBERS && memcmp(v.data, PARTS[1].factory_key, 33) == 0 &&
+          memcmp(v.data + 66, PARTS[3].factory_key, 33) == 0);
+    CHECK(rec_field(GZ_XS_REC_HOLD, 14, &v) && v.len == 4 && gz_get_u32(v.data) == END_HEIGHT);
+    CHECK(rec_field(GZ_XS_REC_HOLD, 20, &v) && v.len == 36 && memcmp(v.data, FUNDING.txid, 32) == 0 &&
+          gz_get_u32(v.data + 32) == FUNDING.vout);
+    CHECK(rec_field(GZ_XS_REC_HOLD, 22, &v) && v.len == 8 && gz_get_u64(v.data) == PRM.funding_amount);
+    /* the signer was given exactly this tree, under the lobby's own slot, with no destination yet */
+    CHECK(HOLD_CALLS == 1 && memcmp(HOLD_KEY.scope, SCOPE, 32) == 0 && HOLD_KEY.epoch == 3 && HOLD_KEY.key_index == 5);
+    CHECK(HOLD_NODES == TREE.n_nodes && memcmp(HOLD_ROOT, TREE.node[0].txid, 32) == 0 && HOLD_PIN == GZ_NODE_EXIT_NO_PIN);
+    CHECK(memcmp(HOLD_HOST, PARTS[0].factory_key, 33) == 0 && HOLD_IN.end_height == END_HEIGHT &&
+          HOLD_IN.funding_amount == PRM.funding_amount && HOLD_IN.n_members == NMEMBERS);
+    CHECK(h_said(&H, 0, "exit-held") && !h_said(&H, 0, "host_recovery_unheld"));
+    CHECK(TAKE_CALLS == 0);                                         /* nothing taken before a sweep */
+    CHECK_NO_NODE_ERROR(&H);
+}
+
+/* The recovery through two restarts: after the kickoff is mined, and after the sweep. The destination is taken
+ * once, at the first sweep, saved before it, and every later hold and sweep pays it. */
+static void test_sweep_dest_restarts(void)
+{
+    uint32_t auto_at, lock, k_at;
+    uint64_t value, in_sum = 0;
+    size_t kids, m0;
+    int bd, bs;
+    gz_bytes_t v;
+    go_live(11, &auto_at);
+    kids = root_kids(-1, &value, &lock);
+    CHECK(kids == 2 && lock > auto_at);  /* the root's two outputs */
+    tip(auto_at);
+    CHECK(gz_xs_find(node(), SCOPE)->started && TAKE_CALLS == 0);   /* an automatic start takes nothing */
+    k_at = auto_at + 1;
+    mine(TREE.node[0].txid, k_at);
+    for (uint32_t t = k_at; t < k_at + 3; t++) tip(t);
+    CHECK(SWEEP_CALLS == 0 && TAKE_CALLS == 0);
+    /* restart 1: kickoff mined, nothing swept: the tree held again, no pin */
+    CHECK(restart_exit_only() == GZ_OK);
+    CHECK(HOLD_CALLS == 2 && HOLD_PIN == GZ_NODE_EXIT_NO_PIN && memcmp(HOLD_ROOT, TREE.node[0].txid, 32) == 0);
+    CHECK(gz_xs_find(node(), SCOPE) && gz_xs_find(node(), SCOPE)->started);
+    for (uint32_t t = k_at + 3; t < lock; t++) tip(t);
+    CHECK(SWEEP_CALLS == 0 && TAKE_CALLS == 0);                     /* before the lock time: nothing */
+    m0 = h_mark(&H);
+    tip(lock);
+    CHECK(TAKE_CALLS == 1 && SWEEP_CALLS == 1);
+    CHECK(SWEEP_DEST == NEXT_DEST && SWEEP_KEY.epoch == 3 && SWEEP_KEY.key_index == 5 && SWEEP_RATE == GZ_XE_RATE_DEFAULT);
+    CHECK(SWEEP_N == kids && SWEEP_LOCK == lock);
+    for (size_t i = 0; i < SWEEP_N; i++) {
+        in_sum += SWEEP_IN[i].amount;
+        CHECK(memcmp(SWEEP_IN[i].outpoint.txid, TREE.node[0].txid, 32) == 0);
+    }
+    CHECK(in_sum == value);                                         /* every root output to a member, whole */
+    CHECK(h_records_of(&H, GZ_XS_REC_DEST) == 1 && rec_field(GZ_XS_REC_DEST, 2, &v) && v.len == 4 &&
+          gz_get_u32(v.data) == NEXT_DEST);
+    bd = batch_of(GZ_XS_REC_DEST);
+    bs = batch_of(GZ_XE_REC_SWEEP);
+    CHECK(bd >= 0 && bs >= 0 && bd <= bs);                          /* saved no later than the sweep */
+    CHECK(h_said(&H, m0, "exit-destination") && h_count(&H, m0, GZ_ACTION_BROADCAST) >= 1);
+    /* restart 2: the sweep made: held with the pin, the sweep sent again, nothing taken again */
+    m0 = h_mark(&H);
+    CHECK(restart_exit_only() == GZ_OK);
+    CHECK(HOLD_CALLS == 3 && HOLD_PIN == NEXT_DEST && TAKE_CALLS == 1);
+    CHECK(h_count(&H, m0, GZ_ACTION_BROADCAST) >= 1);
+    tip(lock + 1);
+    CHECK(TAKE_CALLS == 1 && (SWEEP_CALLS == 1 || SWEEP_DEST == NEXT_DEST));
+    CHECK(h_records_of(&H, GZ_XS_REC_DEST) == 1);
+    CHECK_NO_NODE_ERROR(&H);
+}
+
+/* A tree the signer refuses: logged, the kickoff still sent, never a sweep or a destination. */
+static void test_unheld_never_sweeps(void)
+{
+    uint32_t auto_at, lock;
+    uint64_t value;
+    size_t m0;
+    HOLD_OK = 0;
+    new_host(2);
+    HOLD_OK = 0;
+    {
+        gz_sign_round_t *r;
+        make_factory(12);
+        put_lobby(0);
+        r = put_round(0);
+        CHECK(gz_xs_check(node(), SCOPE, r) == NULL);
+        put_funding(0, GZ_FUND_ST_BROADCAST);
+        node()->fund->fac[0].conf = node()->fund->cfg.burial;
+        node()->fund->fac[0].conf_height = TIP0 + 1;
+        m0 = h_mark(&H);
+        tip(TIP0 + node()->fund->cfg.burial);
+        auto_at = gz_xe_auto_begin(&gz_xs_find(node(), SCOPE)->plan);
+    }
+    CHECK(HOLD_CALLS == 1 && h_said(&H, m0, "host_recovery_unheld") && !h_said(&H, m0, "exit-held"));
+    root_kids(-1, &value, &lock);
+    m0 = h_mark(&H);
+    tip(auto_at);
+    CHECK(h_count(&H, m0, GZ_ACTION_BROADCAST_PACKAGE) >= 1);      /* the kickoff: signed already, sent */
+    mine(TREE.node[0].txid, auto_at + 1);
+    for (uint32_t t = auto_at + 1; t <= lock + 2; t++) tip(t);
+    CHECK(SWEEP_CALLS == 0 && TAKE_CALLS == 0 && h_records_of(&H, GZ_XS_REC_DEST) == 0 &&
+          h_records_of(&H, GZ_XE_REC_SWEEP) == 0);
+    CHECK_NO_NODE_ERROR(&H);
+}
+
+/* A changed exit_hold: the rebuilt tree is not the plan's, the signer is not asked, nothing is swept. */
+static void test_hold_tampered(void)
+{
+    uint32_t auto_at, lock;
+    uint64_t value;
+    size_t m0;
+    gz_bytes_t v;
+    go_live(13, &auto_at);
+    CHECK(HOLD_CALLS == 1);
+    CHECK(rec_field(GZ_XS_REC_HOLD, 14, &v) && v.len == 4);
+    if (v.len == 4) ((uint8_t *)(uintptr_t)v.data)[3] ^= 1;         /* the end height, one block off */
+    m0 = h_mark(&H);
+    CHECK(restart_exit_only() == GZ_OK);
+    CHECK(HOLD_CALLS == 1 && h_said(&H, m0, "host_recovery_unheld"));
+    root_kids(-1, &value, &lock);
+    tip(auto_at);
+    mine(TREE.node[0].txid, auto_at + 1);
+    for (uint32_t t = auto_at + 1; t <= lock + 2; t++) tip(t);
+    CHECK(SWEEP_CALLS == 0 && TAKE_CALLS == 0);
+    CHECK_NO_NODE_ERROR(&H);
+}
+
+/* H15: the root output above an owed member is never swept; the others are. */
+static void test_owed_not_swept(void)
+{
+    uint32_t auto_at, lock, lock_all;
+    uint64_t value, value_all;
+    size_t kids;
+    OWED_MEMBER = 1;
+    go_live(14, &auto_at);
+    OWED_MEMBER = -1;
+    kids = root_kids(1, &value, &lock);
+    root_kids(-1, &value_all, &lock_all);
+    CHECK(kids == 1 && value < value_all);     /* the root output above members 1 and 2 is held back */
+    tip(auto_at);
+    mine(TREE.node[0].txid, auto_at + 1);
+    for (uint32_t t = auto_at + 1; t <= lock_all + 2; t++) tip(t);
+    CHECK(SWEEP_CALLS >= 1 && SWEEP_N == kids);
+    {
+        uint64_t sum = 0;
+        for (size_t i = 0; i < SWEEP_N; i++) {
+            const gz_tree_node_t *held = NULL;
+            for (uint16_t k = 1; k < TREE.n_nodes; k++)
+                if (TREE.node[k].parent == 0 && TREE.node[k].first <= 1 && 1 < TREE.node[k].first + TREE.node[k].count)
+                    held = &TREE.node[k];
+            CHECK(held && SWEEP_IN[i].outpoint.vout != held->parent_vout);
+            sum += SWEEP_IN[i].amount;
+        }
+        CHECK(sum == value);
+    }
+    CHECK_NO_NODE_ERROR(&H);
+}
+
+/* The last record of `type`, copied into buf. */
+static size_t rec_copy(uint32_t type, uint8_t *buf, size_t cap)
+{
+    for (size_t b = H.n_batches; b-- > 0;)
+        for (size_t k = 0; k < H.batches[b].n; k++)
+            if (H.batches[b].recs[k].type == type && H.batches[b].recs[k].bytes.len <= cap) {
+                memcpy(buf, H.batches[b].recs[k].bytes.data, H.batches[b].recs[k].bytes.len);
+                return H.batches[b].recs[k].bytes.len;
+            }
+    return 0;
+}
+
+/* Damage at load: exit_hold twice, exit_hold with no plan, exit_destination twice. */
+static void test_load_hold_damage(void)
+{
+    static uint8_t hold[2048];
+    uint8_t dest[64];
+    size_t nh, nd = 0;
+    uint32_t auto_at;
+    go_live(15, &auto_at);
+    nh = rec_copy(GZ_XS_REC_HOLD, hold, sizeof hold);
+    CHECK(nh > 0);
+    h_add_batch(&H, H.incarnation, ++H.seq, GZ_XS_REC_HOLD, hold, nh);
+    CHECK(restart_exit_only() == GZ_ERR_CORRUPT);                   /* twice */
+    new_host(2);
+    make_factory(15);
+    h_add_batch(&H, H.incarnation, ++H.seq, GZ_XS_REC_HOLD, hold, nh);
+    CHECK(h_restart(&H) == GZ_ERR_CORRUPT);                          /* no plan before it */
+    go_live(15, &auto_at);
+    CHECK(gz_rec_put(dest, sizeof dest, &nd, 0, SCOPE, 32) == GZ_OK);
+    {
+        uint8_t u[4];
+        gz_put_u32(u, 9);
+        CHECK(gz_rec_put(dest, sizeof dest, &nd, 2, u, 4) == GZ_OK);
+    }
+    h_add_batch(&H, H.incarnation, ++H.seq, GZ_XS_REC_DEST, dest, nd);
+    CHECK(restart_exit_only() == GZ_OK && HOLD_PIN == 9);            /* once: the pin it names */
+    h_add_batch(&H, H.incarnation, ++H.seq, GZ_XS_REC_DEST, dest, nd);
+    CHECK(restart_exit_only() == GZ_ERR_CORRUPT);                   /* twice */
+}
+
+/* The signer refuses the first sweep: the destination taken then is kept, the next tip's sweep pays it, and
+ * nothing more is taken or saved. */
+static void test_sweep_retry_same_dest(void)
+{
+    uint32_t auto_at, lock;
+    uint64_t value;
+    go_live(16, &auto_at);
+    root_kids(-1, &value, &lock);
+    tip(auto_at);
+    mine(TREE.node[0].txid, auto_at + 1);
+    for (uint32_t t = auto_at + 1; t < lock; t++) tip(t);
+    SWEEP_FAILS = 1;
+    tip(lock);
+    CHECK(SWEEP_CALLS == 1 && TAKE_CALLS == 1 && h_records_of(&H, GZ_XE_REC_SWEEP) == 0);
+    CHECK(h_records_of(&H, GZ_XS_REC_DEST) == 1);
+    NEXT_DEST = 8;                                                    /* a second take would give another index */
+    tip(lock + 1);
+    CHECK(SWEEP_CALLS == 2 && TAKE_CALLS == 1 && SWEEP_DEST == 7 && h_records_of(&H, GZ_XS_REC_DEST) == 1);
+    CHECK(h_records_of(&H, GZ_XE_REC_SWEEP) >= 1);
+    NEXT_DEST = 7;
+    CHECK(restart_exit_only() == GZ_OK && HOLD_PIN == 7);
+    CHECK_NO_NODE_ERROR(&H);
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -834,6 +1244,13 @@ int main(void)
     test_check_no_room();
     test_late_default_rate_ended();
     test_load_orphan();
+    test_hold_at_live();
+    test_sweep_dest_restarts();
+    test_unheld_never_sweeps();
+    test_hold_tampered();
+    test_owed_not_swept();
+    test_load_hold_damage();
+    test_sweep_retry_same_dest();
     h_free(&H);
     free(SIGN_MEM);
     free(EXIT_MEM);
