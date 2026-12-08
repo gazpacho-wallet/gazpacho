@@ -630,8 +630,9 @@ static void bounds(void)
     const uint32_t E = 100000u;
     gz_tree_profile_in_t in;
     uint32_t k;
-    /* a chain of GZ_TREE_MAX_NODES + 1 valid INTERIM links: the whole array is a tree, and one node more
-     * (right after the array) is refused before it is read */
+    /* a chain of GZ_TREE_MAX_NODES + 1 valid INTERIM links: the whole array is INTERIM, and the tree one node
+     * longer is UNKNOWN (were the length not checked, the loop, bounded by the array, would stop after the
+     * array's INTERIM links and answer INTERIM; and the node right after the array is valid too) */
     CHECK(build(4, E_T1, &TREE));            /* the keys */
     memset(&BIG, 0, sizeof BIG);
     BIG.t.n_members = 1;

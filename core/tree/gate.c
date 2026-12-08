@@ -110,7 +110,9 @@ gz_tree_profile_t gz_tree_profile(const gz_tree_profile_in_t *in)
         || in->n_participants != (size_t)t->n_members + 1)
         return GZ_PROFILE_UNKNOWN;
     for (m = 0; m < t->n_members; m++) memcpy(keys[m], in->participants[1 + m].factory_key, 33);
-    for (i = 0; i < t->n_nodes; i++) {
+    /* the loop never indexes past node[], depth[] or spent[] on its own; the
+     * check above is what refuses a longer tree */
+    for (i = 0; i < t->n_nodes && i < GZ_TREE_MAX_NODES; i++) {
         const gz_tree_node_t *n = &t->node[i];
         const gz_tree_node_t *p;
         spent[i] = 0;

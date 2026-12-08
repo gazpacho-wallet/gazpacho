@@ -380,6 +380,7 @@ gate-arg-crypto	core/tree/gate.c	|| !in->crypto || !in->crypto->agg_tweak)	|| !i
 gate-arg-agg	core/tree/gate.c	|| !in->crypto || !in->crypto->agg_tweak)	|| !in->crypto)
 gate-nodes-min	core/tree/gate.c	if (t->n_nodes < 2 ||	if (t->n_nodes < 1 ||
 gate-nodes-max	core/tree/gate.c	|| t->n_nodes > GZ_TREE_MAX_NODES ||	||
+gate-nodes-loop	core/tree/gate.c	for (i = 0; i < t->n_nodes && i < GZ_TREE_MAX_NODES; i++) {	for (i = 0; i < t->n_nodes; i++) {
 gate-members-min	core/tree/gate.c	|| t->n_members < 1 ||	||
 gate-members-max	core/tree/gate.c	|| t->n_members > GZ_TREE_MAX_MEMBERS\n	\n
 gate-participants	core/tree/gate.c	\n        || in->n_participants != (size_t)t->n_members + 1)	)
@@ -427,5 +428,6 @@ zb-name	core/tree/checks.c	"zb_balance\\0"	"zb_balanc\\0"
 # equivalent gate-leaves-output: o is below info.n_out of the same parse: gz_tx_output cannot fail here
 # equivalent gate-members-min: no node's signer run fits in 0 members (first >= n_members), so the profile is UNKNOWN both ways
 # equivalent gate-txlen: a memory-safety bound: gz_tx_parse refuses every length but the transaction's exact one, and a tree transaction is at most GZ_TREE_MAX_TX bytes
-# equivalent gate-first-max: in the Release mutation build a run past the members reads key slots no output carries (uninitialised, or past keys[]), so the profile is UNKNOWN both ways; test_tree_gate bounds() puts first at 256, just past keys[], so the ASan build of tree_zero_balance_gate reports the read if the bound goes
+# equivalent gate-first-max: in the Release mutation build a run past the members reads key slots no output carries (uninitialised, or past keys[]), so the profile is UNKNOWN both ways; test_tree_gate bounds() asserts UNKNOWN for first 5 and first 256 (just past keys[], a read sanitizer builds would flag)
+# equivalent gate-nodes-loop: a second guard: the check before the loop already returns UNKNOWN for n_nodes > GZ_TREE_MAX_NODES (gate-nodes-max is killed), so the loop bound never stops it
 # equivalent gate-count-max: as gate-first-max
