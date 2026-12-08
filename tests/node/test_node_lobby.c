@@ -4898,14 +4898,13 @@ static void test_k1_bd5_mismatch(void)
  * payouts before #508, so nothing is design 2 yet (fail closed). */
 static void zb_keys(uint32_t n, gz_tree_participant_t *parts, uint8_t (*keys)[33])
 {
+    /* public keys only, from the tests' labelled keys (no secret is used here) */
     for (uint32_t i = 0; i <= n; i++) {
-        uint8_t sk[32] = {0};
-        secp256k1_pubkey pk;
-        size_t len = 33;
-        sk[31] = (uint8_t)(i + 1);
-        sk[0] = 0x5a;
-        if (!secp256k1_ec_pubkey_create(TCTX, &pk, sk)) abort();
-        secp256k1_ec_pubkey_serialize(TCTX, parts[i].factory_key, &len, &pk, SECP256K1_EC_COMPRESSED);
+        lt_key_t k;
+        char label[48];
+        snprintf(label, sizeof label, "zero-balance gate participant %u", i);
+        lt_key(&k, label);
+        memcpy(parts[i].factory_key, k.pub, 33);
         if (i) memcpy(keys[i - 1], parts[i].factory_key, 33);
     }
 }
