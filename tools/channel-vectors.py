@@ -17,6 +17,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import channel_ref as R  # noqa: E402
+import keys_ref as K  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXT = os.path.join(ROOT, "tests", "channel", "simple-taproot-vectors.json")
@@ -171,6 +172,89 @@ def lines():
                 vc = R.vsize(ch)
                 L.append("child %s %s %s %d %d" % (name, R.tx_ser(ch, False).hex(), R.txid(ch)[::-1].hex(), vc,
                                                      R.ANCHOR_MEMBER * 1000 // (cm["vsize"] + vc)))
+    L += key_lines()
+    return L
+
+
+# ---- SL2-B2: the channel keys (docs/notes/keys.md 12), V-CH-2, V-CH-3 ----
+
+APPENDIX_E = {   # BOLT 3 appendix E, reused unchanged (V-CH-2)
+    "base_secret": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "per_commitment_secret": "1f1e1d1c1b1a191817161514131211100f0e0d0c0b0a09080706050403020100",
+    "base_point": "036d6caac248af96f6afa7f904f550253a0f3ef3f5aa2fe6838a95b216691468e2",
+    "per_commitment_point": "025f7117a78150fe2ef97db7cfc83bd57b2e2c0d0dd25eaf467a4a1c2a45ce1486",
+    "localpubkey": "0235f2dbfaa89b57ec7b055afe29849ef7ddfeb1cefdb9ebdc43f5494984db29e5",
+    "localprivkey": "cbced912d3b21bf196a766651e436aff192362621ce317704ea2f75d87e7be0f",
+    "revocationpubkey": "02916e326636d19c33f13e8c0c3a03dd157f332f3e99c317c141dd865eb01f8ff0",
+    "revocationprivkey": "d09ffff62ddb2297ab000cc85bcb4283fdeb6aa052affbc9dddcf33b61078110",
+}
+APPENDIX_D = [   # BOLT 3 appendix D, generation tests (V-CH-3)
+    ("00" * 32, 281474976710655, "02a40c85b6f28da08dfdbe0926c53fab2de6d28c10301f8f7c4073d5e42e3148"),
+    ("ff" * 32, 281474976710655, "7cc854b54e3e0dcdb010d7a3fee464a9687be6e8db3be6854c475621e007a5dc"),
+    ("ff" * 32, 0xaaaaaaaaaaa, "56f4008fb007ca9acf0e15b054d5c9fd12ee06cea347914ddbaed70d1c13a528"),
+    ("ff" * 32, 0x555555555555, "9015daaeb06dba4ccc05b91b2f73bd54405f2be9f217fbacd3c5ac2e62327d31"),
+    ("01" * 32, 1, "915c75942a26bb3a433a8ce2cb0427c29ec6c1775cfc78328b57f6ba7bfeaa9c"),
+]
+H = K.HARD
+MEMBER_KEYS = (("revocation", None), ("delayed", 0), ("htlc", 1), ("anchor", 2))
+HOST_KEYS = (("revocation", None), ("delayed", 0), ("htlc", 1), ("anchor", 2), ("payment", 3))
+
+
+def chan_secret(seed, net, role, epoch, c, k):
+    """keys.md 12.1: member 4'/epoch'/c'/k' and 5'/epoch'/c'; host 6' and 7'."""
+    fam, rev = (4, 5) if role == "member" else (6, 7)
+    pre = [K.PURPOSE | H, K.NET_LEVEL[net] | H]
+    if k is None:
+        return K.derive(seed, pre + [rev | H, epoch | H, c | H])
+    return K.derive(seed, pre + [fam | H, epoch | H, c | H, k | H])
+
+
+def pcs_seed(seed, net, epoch, c, txid, vout):
+    """keys.md 12.3: TH("gazpacho/chan-pcs", s3 || funding_txid || u32le(vout))."""
+    s3 = chan_secret(seed, net, "member", epoch, c, 3).to_bytes(32, "big")
+    return R.tagged("gazpacho/chan-pcs", s3 + txid + vout.to_bytes(4, "little"))
+
+
+def key_lines():
+    L = []
+    for k, v in APPENDIX_E.items():
+        L.append("v2 %s %s" % (k, v))
+    b, p = int(APPENDIX_E["base_secret"], 16), int(APPENDIX_E["per_commitment_secret"], 16)
+    bp, pcp = R.ser(R.pub(b)), R.ser(R.pub(p))
+    assert bp.hex() == APPENDIX_E["base_point"] and pcp.hex() == APPENDIX_E["per_commitment_point"]
+    assert R.derive_pub(bp, pcp).hex() == APPENDIX_E["localpubkey"]
+    assert "%064x" % R.derive_priv(b, pcp) == APPENDIX_E["localprivkey"]
+    assert R.revocation_pub(bp, pcp).hex() == APPENDIX_E["revocationpubkey"]
+    assert "%064x" % R.revocation_priv(b, p) == APPENDIX_E["revocationprivkey"]
+    for sd, i, out in APPENDIX_D:
+        assert R.shachain(bytes.fromhex(sd), i).hex() == out
+        L.append("v3 shachain %s %d %s" % (sd, i, out))
+    # the host's flat secrets against their points (CH-OP-3, CH-23)
+    for i in range(3):
+        sec = sk("host-flat-%d" % i)
+        L.append("v3 host_secret %064x %s ok" % (sec, R.ser(R.pub(sec)).hex()))
+    L.append("v3 host_secret %064x %s bad" % (sk("host-flat-0"), R.ser(R.pub(sk("host-flat-1"))).hex()))
+    L.append("v3 host_secret %064x %s bad" % (0, R.ser(R.pub(1)).hex()))
+    L.append("v3 host_secret %064x %s bad" % (R.N, R.ser(R.pub(1)).hex()))
+    # keys.md 12.5: every channel key from the test words
+    seed = K.bip39_seed(K.ART)
+    L.append("kseed %s" % seed.hex())
+    for net in ("signet", "regtest"):
+        for epoch in (0, 1):
+            for c in (1, 2, 2**31 - 1):
+                for role, keys in (("member", MEMBER_KEYS), ("host", HOST_KEYS)):
+                    for name, k in keys:
+                        L.append("ckey %s %s %d %d %s %s" % (net, role, epoch, c, name,
+                                                             R.ser(R.pub(chan_secret(seed, net, role, epoch, c, k))).hex()))
+    # the member's per-commitment points: two funding outpoints under one c, n = 0, 1, 2
+    ftxid = R.sha256(b"gazpacho/ch-test/leaf-txid")
+    for net in ("signet", "regtest"):
+        for vout in (0, 1):
+            ps = pcs_seed(seed, net, 0, 1, ftxid, vout)
+            for n in range(3):
+                sec = R.shachain(ps, 2**48 - 1 - n)
+                L.append("pcp %s 0 1 %s %d %d %s %s" % (net, ftxid.hex(), vout, n, sec.hex(),
+                                                        R.ser(R.pub(int.from_bytes(sec, "big"))).hex()))
     return L
 
 

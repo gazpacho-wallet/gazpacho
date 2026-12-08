@@ -83,6 +83,7 @@ typedef enum {
     GZ_SG_E_SWEEP_SEQ,      /* a sequence breaks check 5 */
     GZ_SG_E_SWEEP_LOCK,     /* the lock time breaks check 6 */
     GZ_SG_E_SWEEP_DEST,     /* the index is not below the cap (D38), or differs from the scope's pin */
+    GZ_SG_E_SECRET,         /* a per-commitment secret that is not a scalar, or not of its point (channel.md 3.3) */
     GZ_SG_E_NOT_YET = 100   /* stage 1 only: the operation lands in step S4 */
 } gz_sg_err_t;
 

@@ -67,4 +67,13 @@ gz_sg_err_t sg_sign32(const gz_signer_t *sg, const secp256k1_keypair *kp, const 
 /* sweep.c's, for gz_sg_slot_drop: forget and wipe the scope's held tree */
 void sg_sweep_forget(gz_signer_t *sg, const uint8_t scope[32]);
 
+/* channel.c's, for its white-box test (V-CH-2, V-CH-3) and the penalties
+ * that use them later: BOLT 3's per-commitment private key, revocation
+ * private key and shachain. Each returns 1, or 0 with `out` wiped. */
+int sg_ch_derive_priv(const secp256k1_context *ctx, const uint8_t base_secret[32], const uint8_t pcp[33],
+                      uint8_t out[32]);
+int sg_ch_revocation_priv(const secp256k1_context *ctx, const uint8_t rb_secret[32], const uint8_t pc_secret[32],
+                          uint8_t out[32]);
+void sg_ch_shachain(const uint8_t seed[32], uint64_t index, uint8_t out[32]);
+
 #endif
