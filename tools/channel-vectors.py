@@ -124,6 +124,48 @@ def lines():
             anchor = R.ANCHOR_HOST if side == "host" else R.ANCHOR_MEMBER
             L.append("v9 floor %s %s %d" % (name, side, max(500, R.DUST) + cm["fee_commit"] + anchor
                                              + R.HTLC_ANCHOR * n_h + cm["topup"]))
+            # V-CH-5: the HTLC transactions of this commitment, both signatures
+            # under SIGHASH_ALL (aux 0 here; the C side checks, never compares,
+            # its own), the signed form and the anchor-only child
+            X, Y = ("host", "member") if side == "host" else ("member", "host")
+            pcp = c["pcp_" + side]
+            xk = R.derive_priv(sk(X + "-htlc"), pcp)
+            yk = R.derive_priv(sk(Y + "-htlc"), pcp)
+            assert R.ser(R.pub(xk)) == cm["keys"]["lh"] and R.ser(R.pub(yk)) == cm["keys"]["rh"]
+            for j, h in enumerate(R.build_htlc_txs(c, side, cm)):
+                ysig = R.schnorr_sign(h["sighash"], yk, bytes(32))
+                xsig = R.schnorr_sign(h["sighash"], xk, bytes(32))
+                L.append("htlc %s %s %d %d %s %s %s %s %s" % (
+                    name, side, j, h["vout"], R.tx_ser(h["tx"], False).hex(), R.txid(h["tx"])[::-1].hex(),
+                    h["sighash"].hex(), ysig.hex(), xsig.hex()))
+                pre = c["htlcs"][h["htlc"]]["preimage"]
+                lh_ = R.tapleaf(h["leaf"])
+                other = R.tapleaf(h["other"])
+                root = R.tapbranch(lh_, other)
+                _, par = R.taproot(cm["keys"]["rev"][1:], root)
+                ctrl = bytes([0xc0 | par]) + cm["keys"]["rev"][1:] + other
+                wit = [ysig + b"\x01", xsig + b"\x01"] + ([pre] if h["kind"] == "success" else []) + [h["leaf"], ctrl]
+                signed = dict(h["tx"])
+                signed["ins"] = [h["tx"]["ins"][0][:3] + (wit,)]
+                L.append("htlcsigned %s %s %d %s %d" % (name, side, j, R.tx_ser(signed, True).hex(), R.vsize(signed)))
+                ch = {"version": 3, "ins": [(R.txid(h["tx"]), 1, 0xFFFFFFFD, R.SIG_WITNESS)],
+                      "outs": [(0, bytes.fromhex("6a03000000"))], "locktime": 0}
+                L.append("htlcchild %s %s %d %s %d" % (name, side, j, R.tx_ser(ch, False).hex(), R.vsize(ch)))
+                if name == "h2" and side == "member" and j == 0:
+                    # SIM-CH-19: the host's signature on the member's HTLC
+                    # transaction under the other types, and one that fails
+                    for t in (0x00, 0x03, 0x83):
+                        m = R.sighash(h["tx"], h["spent"], 0, t, R.tapleaf(h["leaf"]))
+                        L.append("badsig %s %s %d %02x %s" % (name, side, j, t, R.schnorr_sign(m, yk, bytes(32)).hex()))
+                    bad = bytearray(ysig)
+                    bad[63] ^= 1
+                    L.append("badsig %s %s %d 01 %s" % (name, side, j, bytes(bad).hex()))
+                    # what 0x83 would allow: another input and output, the
+                    # signature still valid, the txid another (CN-12)
+                    v = {"version": 3, "locktime": h["tx"]["locktime"],
+                         "ins": h["tx"]["ins"] + [(b"\x11" * 32, 0, 0xFFFFFFFF, [])],
+                         "outs": h["tx"]["outs"] + [(1000, b"\x51\x20" + b"\x22" * 32)]}
+                    L.append("variant %s %s %d %s" % (name, side, j, R.txid(v)[::-1].hex()))
             if side == "member":
                 ch = R.anchor_child(cm, side, c)
                 vc = R.vsize(ch)

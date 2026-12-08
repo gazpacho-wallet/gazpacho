@@ -1,14 +1,16 @@
 # The channel's transactions (spec/channel.md 4 and 5; docs/SLICE-2-PLAN.md
-# SL2-B1a). Built on tentative owner decisions (2026-12-07).
+# SL2-B1a and SL2-B1b). Built on tentative owner decisions (2026-12-07).
 #
-#   gazpacho_channel   public data only: builds the commitments and the
-#                      member's anchor-only child. No secret key, no
-#                      signature made (those are the signer's). secp256k1-zkp for public-key
+#   gazpacho_channel   public data only: builds the commitments, the HTLC
+#                      transactions and their children, their signature
+#                      hashes, and verifies the other side's signatures. No
+#                      secret key, no signature made (the signer's,
+#                      signer/channel.c). secp256k1-zkp for public-key
 #                      arithmetic, core/signing for SHA-256.
 
 set(GZ_CH_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 set(GZ_CH_TESTS ${PROJECT_SOURCE_DIR}/tests/channel)
-set(GZ_CH_SOURCES ${GZ_CH_DIR}/chan_tx.c ${GZ_CH_DIR}/chan_script.c ${GZ_CH_DIR}/chan_commit.c)
+set(GZ_CH_SOURCES ${GZ_CH_DIR}/chan_tx.c ${GZ_CH_DIR}/chan_script.c ${GZ_CH_DIR}/chan_commit.c ${GZ_CH_DIR}/chan_htlc.c)
 
 add_library(gazpacho_channel STATIC ${GZ_CH_SOURCES})
 set_target_properties(gazpacho_channel PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
@@ -21,6 +23,10 @@ add_executable(test_channel ${GZ_CH_TESTS}/test_channel.c)
 target_link_libraries(test_channel PRIVATE gazpacho_channel)
 target_compile_options(test_channel PRIVATE ${GZ_NEW_CODE_WARNINGS})
 add_test(NAME channel COMMAND test_channel ${GZ_CH_TESTS}/vectors.txt)
+add_executable(test_channel_htlc ${GZ_CH_TESTS}/test_channel_htlc.c)
+target_link_libraries(test_channel_htlc PRIVATE gazpacho_channel)
+target_compile_options(test_channel_htlc PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_test(NAME channel_htlc COMMAND test_channel_htlc ${GZ_CH_TESTS}/vectors.txt)
 
 # Each rule switched off (gazpacho/channel_rules.h): the library's sources
 # compiled again into a test executable of its own, which asserts the loss
@@ -29,7 +35,8 @@ set(GZ_CH_OFF_TEST_1 test_channel.c)
 set(GZ_CH_OFF_TEST_2 test_channel.c)
 set(GZ_CH_OFF_TEST_3 test_channel.c)
 set(GZ_CH_OFF_TEST_4 test_channel.c)
-foreach(rule 1 2 3 4)
+set(GZ_CH_OFF_TEST_5 test_channel_htlc.c)
+foreach(rule 1 2 3 4 5)
   add_executable(test_channel_off${rule} ${GZ_CH_TESTS}/${GZ_CH_OFF_TEST_${rule}} ${GZ_CH_SOURCES})
   set_target_properties(test_channel_off${rule} PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
   target_include_directories(test_channel_off${rule} PRIVATE ${GZ_CH_DIR}/include)

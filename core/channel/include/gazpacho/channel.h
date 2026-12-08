@@ -1,5 +1,6 @@
-/* The channel's transactions (spec/channel.md 4): the commitments and the
- * member's anchor-only child, built from public data only. Built on tentative owner decisions (2026-12-07); to be compared with
+/* The channel's transactions (spec/channel.md 4 and 5): the commitments, the
+ * HTLC transactions and their anchor-only children, built from public data
+ * only. Built on tentative owner decisions (2026-12-07); to be compared with
  * the owner's final answers.
  *
  * This library holds no secret and makes no signature: it builds the bytes
@@ -214,6 +215,56 @@ gz_ch_err_t gz_ch_check_floor(const secp256k1_context *ctx, const gz_ch_state_t 
  * OP_RETURN output of three zero bytes. GZ_CH_E_ARG for a host commitment. */
 gz_ch_err_t gz_ch_anchor_child(const gz_ch_commit_t *c, gz_ch_tx_t *child, uint64_t *vsize);
 
+/* ---- the HTLC transactions (5) ---- */
+
+typedef struct {
+    gz_ch_tx_t tx;                   /* unsigned */
+    uint8_t txid[32];
+    uint32_t vout;                   /* the payment output of the commitment it spends */
+    uint8_t htlc;                    /* the payment's index in the state */
+    uint8_t is_success;              /* 1: HTLC-success (X received it); 0: HTLC-timeout (X offered it) */
+    gz_ch_out_t spent;               /* that output */
+    gz_ch_script_t leaf;             /* the 2-of-2 leaf it spends by */
+    uint8_t leaf_hash[32];
+    uint8_t control[65];             /* (0xc0 | parity) || revocation x-only key || the other leaf's hash */
+    uint8_t sighash[32];             /* BIP 341 script path, SIGHASH_ALL (CN-12) */
+} gz_ch_htlc_tx_t;
+
+/* 5.1: exactly one HTLC transaction per untrimmed payment output of `c`
+ * (CH-24), in the commitment's output order (the order of `htlc_signatures`,
+ * 9.1): v3, the payment output with nSequence 1, lock time 0 (success) or
+ * cltv_expiry (timeout), output 0 the payment's amount to the second-stage
+ * script, output 1 the broadcaster's 330-sat keyed anchor, zero fee. `c` must
+ * be the commitment gz_ch_build_commitment built from `st`. */
+gz_ch_err_t gz_ch_build_htlc_txs(const secp256k1_context *ctx, const gz_ch_state_t *st, const gz_ch_commit_t *c,
+                                 gz_ch_htlc_tx_t *out, uint32_t cap, uint32_t *n);
+
+/* CN-12: 1 signature over `h` by `pubkey` (33 bytes) under SIGHASH_ALL only.
+ * `len` 64 is the wire form (0x01 implied, as simple taproot channels do);
+ * `len` 65 must end in 0x01. Any other type, a signature that does not
+ * verify, or another length is GZ_CH_E_SIG. */
+gz_ch_err_t gz_ch_htlc_sig_check(const secp256k1_context *ctx, const gz_ch_htlc_tx_t *h, const uint8_t pubkey[33],
+                                 const uint8_t *sig, size_t len);
+
+/* CN-14: the other side's signatures on every HTLC transaction of `c`, one
+ * per transaction in output order, each by Y's per-commitment HTLC key
+ * (c->remote_htlc). All or nothing: GZ_CH_E_SIG at the first that fails, and
+ * GZ_CH_E_ARG for a count other than c->n_untrimmed. */
+gz_ch_err_t gz_ch_check_htlc_sigs(const secp256k1_context *ctx, const gz_ch_commit_t *c, const gz_ch_htlc_tx_t *h,
+                                  uint32_t n, const uint8_t (*sigs)[64], uint32_t n_sigs);
+
+/* The signed HTLC transaction (5.1's witness): <Y's sig||01> <X's sig||01>
+ * [<preimage>] <leaf> <control block>. `preimage` is required for a success
+ * transaction and must hash to the payment's hash in the leaf; NULL for a
+ * timeout. Both signatures are checked under SIGHASH_ALL first (Y's by
+ * c->remote_htlc, X's by c->local_htlc). */
+gz_ch_err_t gz_ch_htlc_finalize(const secp256k1_context *ctx, const gz_ch_commit_t *c, const gz_ch_htlc_tx_t *h,
+                                const uint8_t remote_sig[64], const uint8_t local_sig[64], const uint8_t *preimage,
+                                gz_ch_tx_t *signed_tx);
+
+/* 5.3: the anchor-only child of an HTLC transaction, as 4.4's (unsigned,
+ * one 64-byte signature counted in the size). */
+gz_ch_err_t gz_ch_htlc_anchor_child(const gz_ch_htlc_tx_t *h, gz_ch_tx_t *child, uint64_t *vsize);
 
 #ifdef __cplusplus
 }

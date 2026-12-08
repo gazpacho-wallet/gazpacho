@@ -21,7 +21,8 @@ enum {
     GZ_CH_RULE_TOPUP = 1,      /* 4.5: a member balance below 330 is raised to 330 at the host's cost */
     GZ_CH_RULE_FLOOR = 2,      /* 7.1, L10: the host's output keeps max(P(r), 330) */
     GZ_CH_RULE_HOST_SEQ = 3,   /* 4.1, C8: the host's commitment's input nSequence is 1 */
-    GZ_CH_RULE_TRIM = 4        /* 4.6, 10.3a: payments below htlc_min have no output */
+    GZ_CH_RULE_TRIM = 4,       /* 4.6, 10.3a: payments below htlc_min have no output */
+    GZ_CH_RULE_SIGHASH = 5     /* CN-12: HTLC signatures verify under SIGHASH_ALL only */
 };
 
 #endif
