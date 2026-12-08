@@ -40,7 +40,11 @@ Cases (one ctest each, label "hostile"):
                     accepted the funding) and started again: every member
                     ends Live on the one funding that confirms, or nobody
                     does; after the funding is out, the members go Live from
-                    their own chain view with the host down.
+                    their own chain view with the host down. When nobody is
+                    Live: past every deadline, each member's journal ends
+                    every round it signed Abandoned or Dead, no planned
+                    funding confirms, and the host's coin is unspent or went
+                    to a known spend. CASE crash:POINT runs one point.
   reorg_unburied    C-8: the funding confirms once, a miner working with the
                     host reorganises it out and mines a conflicting spend of
                     its input: members Dead, nobody Live.
@@ -351,10 +355,30 @@ def kill9(p):
         pass
 
 
-def crash(exe, work, rt):
-    for point, pattern in (("nonces", r"test-send kind=68 "), ("complete", r"test-send kind=74 "),
-                           ("broadcast", r"chain-broadcast-result txid=[0-9a-f]{64} outcome=accepted")):
-        c = Case(exe, work, rt, "crash_" + point, host_extra=("--test-log-sends", "1"))
+CRASH_POINTS = (("nonces", r"test-send kind=68 "), ("complete", r"test-send kind=74 "),
+                ("broadcast", r"chain-broadcast-result txid=[0-9a-f]{64} outcome=accepted"))
+
+
+def queued_txids(procs):
+    return {m.group(1) for p in procs for line in p.lines
+            for m in [re.search(r"broadcast-queued id=\d+ txid=([0-9a-f]{64})", line)] if m}
+
+
+def planned_fundings(procs):
+    return {m.group(1) for p in procs for line in p.lines
+            for m in [re.search(r"wallet-plan inputs=\d+ .*txid=([0-9a-f]{64})", line)] if m}
+
+
+def either(txid, pool):
+    return txid in pool or bytes.fromhex(txid)[::-1].hex() in pool
+
+
+def crash(exe, work, rt, only=None):
+    for point, pattern in CRASH_POINTS:
+        if only and point != only:
+            continue
+        c = Case(exe, work, rt, "crash_" + point, host_extra=("--test-log-sends", "1"),
+                 member_extra=("--test-unfinished-ms", str(UNFINISHED_MS)))
         name = c.name
         try:
             if not c.setup():
@@ -370,32 +394,54 @@ def crash(exe, work, rt):
             time.sleep(2)
             h2 = c.w.host(*(c.host_extra + list(TICK)))
             check(started(h2), "%s: the host starts again on its folder" % name)
-            ok = slice1.bury(rt, c.members + [h2], t, timeout=180)
-            pending = [p for p in c.members if not slice1.live(p, t)]
-            if not ok:
-                # Not Live: then the attempt must end for every member, never half.
-                rt.mine(40)
-                time.sleep(5)
+            slice1.bury(rt, c.members + [h2], t, timeout=180)
+            lives = [n for n, m in c.ms.items() if slice1.live(m, t)]
+            if lives:
+                confirmed, spends, _ = c.oracle.ledger()
+                f = spends.get(c.host_coin)
+                check(len(lives) == 3 and f in confirmed,
+                      "%s: every member Live on the one confirmed funding (live=%s funding=%s)" % (name, lives, f))
+                # The one funding that confirmed is one the host queued (its first run or its second).
+                queued = queued_txids((c.h, h2))
+                check(f is not None and either(f, queued),
+                      "%s: the confirmed funding %s is one the host queued (%s)" % (name, f, sorted(queued)))
+                c.w.clean(name)
+                # Killed after all nonces, the host may die before any member's partial signatures were taken.
+                c.outcome(rounds_at_most=2, rounds_at_least=0 if point == "nonces" else 1)
+                continue
+            print("note %s: no member Live; host verdicts after its restart: %s"
+                  % (name, [l for l in h2.lines if "sign-outcome" in l][:2]))
+            # Nobody Live: the attempt must end for every member, never half. Past the step timeout, the
+            # unfinished deadline and the funding deadline (36 blocks after the ack), with blocks.
+            rt.mine(40)
+            end = time.time() + (STEP_TIMEOUT_MS + UNFINISHED_MS) / 1000 + 20
+            while time.time() < end:
+                rt.mine(1)
+                time.sleep(3)
+            # Then the host's coin spent elsewhere, unless the host spent it back already.
+            try:
+                rt.cli("sendrawtransaction", c.double_spend)
+            except RuntimeError:
+                pass
+            rt.mine(6)
+            time.sleep(8)
             confirmed, spends, _ = c.oracle.ledger()
             f = spends.get(c.host_coin)
-            lives = [n for n, m in c.ms.items() if slice1.live(m, t)]
-            if not lives:
-                print("note %s: no member Live; host verdicts after its restart: %s; members' funding reports: %s"
-                      % (name, [l for l in h2.lines if "sign-outcome" in l][:2],
-                         {n: [k for k in "1234" if has(m, r"fund-report scope=%s kind=%s" % (t.tag, k))]
-                          for n, m in c.ms.items()}))
-            check(lives == [] or (len(lives) == 3 and f in confirmed),
-                  "%s: every member Live on the one confirmed funding, or none (live=%s funding=%s pending=%d)"
-                  % (name, lives, f, len(pending)))
-            if lives:
-                # The one funding that confirmed is one the host queued (its first run or its second).
-                queued = {m.group(1) for p in (c.h, h2) for line in p.lines
-                          for m in [re.search(r"broadcast-queued id=\d+ txid=([0-9a-f]{64})", line)] if m}
-                check(f in queued or bytes.fromhex(f)[::-1].hex() in queued,
-                      "%s: the confirmed funding %s is one the host queued (%s)" % (name, f, sorted(queued)))
+            fundings = planned_fundings((c.h, h2))
+            known = (queued_txids((c.h, h2)) - fundings) | {c.double_txid}
+            check(not any(either(x, confirmed) for x in fundings),
+                  "%s: oracle: no funding the host planned is confirmed (%s)" % (name, sorted(fundings)))
+            check(f is None or either(f, known),
+                  "%s: oracle: the host's coin is unspent or went to a known spend, not a funding (%s)" % (name, f))
+            check(not any(has(m, r"fund-report scope=%s kind=[14]" % t.tag) for m in c.members),
+                  "%s: no member judged it Live" % name)
             c.w.clean(name)
-            # Killed after all nonces, the host may die before any member's partial signatures were taken.
-            c.outcome(rounds_at_most=2, rounds_at_least=0 if point == "nonces" else 1)
+            js = c.outcome(rounds_at_most=2, rounds_at_least=0 if point == "nonces" else 1)
+            for n, recs in js.items():
+                x, e = abort_partials.exposures(recs), abort_partials.ended(recs)
+                check(all(r in e and e[r][-1] in (END_ABANDONED, END_DEAD) for r in x),
+                      "%s: %s's journal ends every round it signed Abandoned or Dead (signed %s, ended %s)"
+                      % (name, n, sorted(x), e))
         finally:
             c.stop()
 
@@ -467,6 +513,9 @@ CASES = {
     "withhold_tier": lambda e, w, r: withhold(e, w, r, "tier"),
     "withhold_complete": lambda e, w, r: withhold(e, w, r, "complete"),
     "crash": crash,
+    "crash:nonces": lambda e, w, r: crash(e, w, r, "nonces"),
+    "crash:complete": lambda e, w, r: crash(e, w, r, "complete"),
+    "crash:broadcast": lambda e, w, r: crash(e, w, r, "broadcast"),
     "reorg_unburied": lambda e, w, r: reorg(e, w, r, False),
     "reorg_buried": lambda e, w, r: reorg(e, w, r, True),
 }
@@ -490,7 +539,7 @@ def main():
         rt.stop()
     for c, line in XFAILS:
         print("XFAIL finding %s: %s" % (c, line))
-    return check.result("hostile_" + case, work)
+    return check.result("hostile_" + case.replace(":", "_"), work)
 
 
 if __name__ == "__main__":
