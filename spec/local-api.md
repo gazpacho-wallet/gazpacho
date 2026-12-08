@@ -51,6 +51,15 @@ Added in draft 5 (checked 2026-11-16 against the document itself):
 |---|---|---|
 | HTML workers | HTML Living Standard, "Shared workers and the `SharedWorker` interface", https://html.spec.whatwg.org/multipage/workers.html | The constructor is `constructor((TrustedScriptURL or USVString) scriptURL, …)`, and its first step gets a Trusted Type compliant string for `TrustedScriptURL` with the sink name "SharedWorker constructor". Under the pages' `require-trusted-types-for 'script'; trusted-types 'none'` (5.4) no policy can make a `TrustedScriptURL`, so a page cannot create a shared worker; hence 10.3 has none |
 
+## Changes, 2026-12-08: the exit-fee rate and the worst-case exit cost (DESIGN-2-BUILD S3)
+
+**Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** Not itself reviewed. A marked, dated exception to the frozen proto specs (`docs/design-2026-12/DESIGN-2-BUILD.md` D2B-19: the note recommends editing `spec/`, which governs the code, and carrying each edit into the new set).
+
+| Change | Where | DESIGN-2-BUILD |
+|---|---|---|
+| Conditions `min_tree_feerate`, `planning_feerate`, `max_exit_cost_sat` (`terms.md` 9) | 13.1 | TM-2, TM-4 |
+| Lobby field `exit_cost`: capacity, R, the host's prepaid fees and the worst-case exit costs C_E and C_leave, shown before joining (`spec/exit.md` 5.10) | 14.1 | TM-3 |
+
 ## Changes, 2026-12-06: the host's recovery (Slice 1.5, P5, INTERIM)
 
 Not itself reviewed. From the P5 design; the engine's rules are `spec/exit.md` 6.8's. Every value below is INTERIM and goes at the re-import of #508.
@@ -1737,6 +1746,9 @@ Two sides of one comparison (options map, scopes 1 and 2). They are never editab
     "min_life_blocks": 1008,
     "max_life_blocks": 6480,
     "max_exit_blocks": 1008,
+    "min_tree_feerate": 100,
+    "planning_feerate": 10000,
+    "max_exit_cost_sat": null,
     "min_confirmations": 3,
     "payment_sizes_sat": { "min": 100, "max": 200000 },
     "max_move_fee_sat": null,
@@ -1762,6 +1774,7 @@ Two sides of one comparison (options map, scopes 1 and 2). They are never editab
 - `compare_with`: `whole_range` (default, decision 1) or `current_value` (the looser choice: ready while the current value fits; un-ready when it moves outside).
 - `editable` is `true` in S1. A change is refused with `signing_now` only when it would leave a lobby whose round is on (its start held, or its partial signatures out), and the answer names those lobbies; every other change, also while some lobby signs, is saved at once (review of #77). So the interface never greys the form out; it shows the refusal and the lobbies when one comes.
 - Fields marked 1.1.0 (`max_receiving_room_fee_ppm`) or open (`max_move_fee_sat`, `seat_cost`, `host_proof_required`) are present and `null` or default. S1 compares `profiles`, `min_members`, `min_channel_sat`, `max_joining_fee_sat`, `max_fee_base_msat`, `max_fee_ppm`, `min_life_blocks`, `max_life_blocks`, `max_exit_blocks` and `min_confirmations`: the terms Slice 1's record carries (`terms.md` section 3).
+- `min_tree_feerate` (sat/kvB, default 100), `planning_feerate` (sat/kvB, default 10,000) and `max_exit_cost_sat` (default `null`, none) are `terms.md` section 9's `min_tree_feerate`, `planning_feerate` and `max_exit_cost` (S3, 2026-12-08; register row 193): a lobby whose R (term 32) is below `max(100, min_tree_feerate)`, or whose worst-case exit cost without a pin at `planning_feerate` exceeds `max_exit_cost_sat`, is `does_not_fit`, with that condition named in its `fit.rows`. Slice 2.
 - `people_blocked`, `hosts_trusted`, `hosts_avoided`, `appear_as`: 1.0.0. `appear_as`: `temporary_name`, `nostr_key` (later reserved), `free_text` (later reserved).
 - The routing limit is **not** here; it is in Settings, Wallet (critique question 12).
 
@@ -1905,6 +1918,7 @@ Returned with every lobby and every saved copy.
 | `funding` | `null`, or `{ "txid", "state", "confirmations", "needed", "deadline": { a date, kind funding_deadline }, "amount_sat" }` |
 | `members` | `null` when the host shows no names (always in Slice 1); otherwise `[ { "seat", "name": { text }, "ready", "you", "blocked" } ]` (1.0.0) |
 | `terms_change` | `null`, or `{ "from_version", "to_version", "at", "changes": [ { "term", "from", "to" } ], "effect": "still_fits"\|"unreadied"\|"left" }` |
+| `exit_cost` | (S3, 2026-12-08; `spec/exit.md` 5.10; Slice 2.) `null` for a lobby whose terms build no design-2 tree; otherwise `{ "capacity_sat", "exit_fee_rate", "host_prepaid_sat", "planning_feerate", "depth", "at_end_date_sat", "at_end_date_pinned_sat", "leave_alone_sat", "leave_alone_pinned_sat", "commitment_included": false }`: the capacity, R in sat/kvB, what the host prepays on the deepest path, r, the deepest d, then C_E and C_leave without and with the worst pin. Shown on the join screen before the person joins, with the sentence of `spec/exit.md` 5.10. T1-4 at R = 100 and r = 10,000 sat/kvB: 5,100, 23,100, 10,626 and 46,626 sat |
 
 **`you.outcome`**: what happened to this member in this lobby. Each value is distinct because the wording differs (section 22).
 

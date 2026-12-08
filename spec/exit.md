@@ -14,6 +14,14 @@ Companion documents: `safety-rule.md`, `watchtower.md` (the tower, 2026-12-07), 
 
 **Requirement words.** MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are used as in BOLT 0 (RFC 2119). "The writer" is the party that builds, signs or sends something; "the reader" is the party that receives, checks or watches it. Each section ends with its **rationale**.
 
+## Changes, 2026-12-08: the member's worst-case exit cost (DESIGN-2-BUILD S3)
+
+**Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** Not itself reviewed as specification text. A marked, dated exception to the frozen proto specs, as S1's below (D2B-19).
+
+| Change | Where | DESIGN-2-BUILD |
+|---|---|---|
+| New 5.10: C_E (paid at E when the host left after publishing the path to the leaf kickoff) and C_leave (leaving alone), their formula, the T1-4 figures, and the wallet's duty to show them before joining and to refuse a lobby above `max_exit_cost` or below its floor on R | 5.10 | EX-4, TM-3, TM-4 |
+
 ## Changes, 2026-12-08: the payout rules and the builder's end height (DESIGN-2-BUILD S2)
 
 **Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** Not itself reviewed as specification text. A marked, dated exception to the frozen proto specs, as S1's below (D2B-19). Each edit is marked "(S2, 2026-12-08)".
@@ -594,6 +602,38 @@ The reader (the member's wallet, at signing):
 **Not in 1.0.0.** A fee ladder (several pre-signed copies of each tree transaction at rising rates) is left for after 1.0.0; it multiplies signatures and stored transactions.
 
 **Rationale.** The import already makes the host pay every tree fee from the funding, so letting the host choose a higher rate changes no member output and no check's shape, only the value checked. The one place a fee would fall on a member is the channel payout; funding its fee and anchor above the capacity, from the host, is what lets C8's "at least its capacity" hold on every payout, and closes open point 4. Prepaying at or above the servers' floor removes the dependence on package relay (5.8, open point 14) in calm conditions; it removes neither the anchor nor the need for Core 28.
+
+### 5.10 The member's worst-case exit cost
+
+(S3, 2026-12-08; owner, register row 193: R is a lobby term, a member may require a floor, and the wallet shows the worst-case exit cost before joining. `docs/design-2026-12/DESIGN-2-BUILD.md` TM-3, TM-4. Built on tentative owner decisions (2026-12-07). Not itself reviewed.)
+
+**What it measures.** What the member itself may have to pay above the pre-signed fees, at a planning rate r, to get what it is owed. Two cases bound it:
+- **C_E, paid at E when the host is gone** (path D2-5 of DESIGN-2-BUILD 1.5): the host published the member's path down to the leaf kickoff and left, so the member must publish its leaf transaction, then its channel payout. This is the most a member that never leaves pays.
+- **C_leave, leaving alone before E** (U-1): every tree step of its path missing, d fixed kickoffs, the leaf kickoff and the leaf transaction. The commitment's own cost is `channel.md`'s and is added once that is fixed.
+
+**The formula.** For a transaction t of signed size V_t vbytes with its pre-signed fee f_t = ⌈R × V_t / 1000⌉ (R in sat/kvB), confirmed by a keyed child of V_c = 111 vbytes (EXIT-FEES 1.2's V_h) at a rate r in sat/kvB:
+
+```
+c_t(r)     = max(0, ⌈r × (V_t + V_c) / 1000⌉ − f_t)
+C_E(r)     = c_leaf(r) + c_channel_payout(r)            leaf transaction 167 vB, channel payout 124 vB
+C_leave(r) = Σ c_t(r) over the d + 2 tree steps of the path
+```
+
+d is the depth of the deepest leaf the terms' shape table allows for the lobby's member counts (`terms.md` 4.1): the member's own depth is known only at the proposal. A pin raises each c_t to the evicting child of EXIT-FEES 1.2's "worst pin" column; the wallet shows that figure too.
+
+**Worked, T1-4 (d = 2) at R = 100 and r = 10,000 sat/kvB** [R; agrees with EXIT-FEES 1.2's "No pin" column; vector owed with X11]:
+
+| Case | Steps | No pin | Worst pin |
+|---|---|---|---|
+| C_E | leaf transaction 2,763 + channel payout 2,337 | **5,100 sat** | 11,763 + 11,337 = 23,100 sat |
+| C_leave, without the commitment | root 2,763 + depth-1 kickoff 2,763 + leaf kickoff 2,337 + leaf transaction 2,763 | **10,626 sat** | 46,626 sat |
+
+**Requirements.** The member's wallet (reader):
+- MUST, before the person joins a lobby, show the member's capacity (`channel_sat`; "at least `channel_sat`" at E), R, what the host prepays on the deepest path (5.9's table), and C_E and C_leave at its `planning_feerate`, with and without the worst pin, and say: "If the host does its duty (moves you, or closes your channel itself before the end date), this costs you nothing." (`local-api.md` 14.1, `exit_cost`).
+- MUST treat terms whose R is below its floor `max(100, min_tree_feerate)` as not fitting, and refuse at signing a proposal below it (`terms.md` 9; `safety-rule.md` C8).
+- MUST treat terms whose `max(C_E, C_leave)` without a pin, at `planning_feerate`, exceeds its `max_exit_cost` as not fitting, and never ready in such a lobby (`terms.md` 9).
+
+**Rationale.** R is the one fee every pre-signed transaction carries, chosen by the host and paid from its funding; above R the member pays only on the paths it starts itself or where the host left it to (D2-5). A member cannot check at joining what a host will do, but it can bound what that costs it, and decide before it joins. The figures use the no-pin column for the refusal because a pin costs its maker and ends at the first block that clears the pinned rate (EXIT-FEES 1.2); the worst-pin column is shown so that the person sees the bound. `DESIGN-2-BUILD.md` D2B-21 proposes, as `channel.md` CH-14's host reserve (S4), that the host carry C_E instead of the member.
 
 ## 6. The member's wallet: automatic actions
 
