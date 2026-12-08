@@ -35,7 +35,7 @@ m33e-per-session-quota ## core/tower/engine.c ## if (e->s[si].n_blobs >= e->term
 m11-outpoint ## core/tower/blob.c ## if (memcmp(tx.in[0].prev_txid, l->spent_txid, 32) != 0 || tx.in[0].prev_vout != l->spent_vout) { ## if (tx.in[0].prev_vout != l->spent_vout) {
 m11b-lock-decreasing ## core/tower/blob.c ## || lock < prev_lock) return GZ_TW_CHECK_LOCK; ## ) return GZ_TW_CHECK_LOCK;
 m11c-fee-rate-rule ## core/tower/blob.c ## if (fee < prev_fee + min_step || fee * prev_vsize <= prev_fee * vs) return GZ_TW_CHECK_FEE; ## if (fee <= prev_fee) return GZ_TW_CHECK_FEE;
-# the ladder (4.3, E5, E8)
+# the ladder (4.3, E5, E8); m25b is caught by test_flood_rest_after_rung0
 m06-rung-before-lock ## core/tower/sched.c ## if ((uint64_t)trig + x->lock[k] <= (uint64_t)tip + 1) want = k; ## if ((uint64_t)trig + x->lock[k] <= (uint64_t)tip + 2) want = k;
 m12-lock-strict ## core/tower/sched.c ## if ((uint64_t)trig + x->lock[k] <= (uint64_t)tip + 1) want = k; ## if ((uint64_t)trig + x->lock[k] < (uint64_t)tip + 1) want = k;
 m07-first-rung-only ## core/tower/sched.c ## for (k = 0; k < x->l.n_rungs; k++)\n        if ((uint64_t)trig ## for (k = 0; k < 1; k++)\n        if ((uint64_t)trig

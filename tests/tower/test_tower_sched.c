@@ -158,6 +158,7 @@ static void make_T(uint8_t salt)
 /* A ladder of n rungs on txid:vout of `value`, locks of 2.2, fees 200 + 300k. */
 static uint8_t store_[256][256];
 static size_t used_;
+static int small_locks_;   /* lock_k = k instead of 2.2's schedule: a host's ladder that climbs at once */
 static void ladder(gz_tw_ladder *l, uint8_t target, const uint8_t txid[32], uint32_t vout, uint64_t value, unsigned n,
                    uint8_t spk_tag)
 {
@@ -173,7 +174,7 @@ static void ladder(gz_tw_ladder *l, uint8_t target, const uint8_t txid[32], uint
         uint8_t *b = store_[used_++ % 256];
         memcpy(in.txid, txid, 32);
         in.vout = vout;
-        in.seq = k == 0 ? 0xfffffffd : gz_tw_lock(k, n, 121, 6);
+        in.seq = k == 0 ? 0xfffffffd : small_locks_ ? (uint32_t)k : gz_tw_lock(k, n, 121, 6);
         l->rung_len[k] = (uint32_t)tw_tx(3, &in, 1, &out, 1, spk_tag, b);
         l->rung[k] = b;
     }
@@ -506,6 +507,99 @@ static void test_flood_order(void)
     gz_tw_engine_free(e);
 }
 
+/* E8, the other half (qr184 F1, mutant 25b): rung 0 of every target-0 and
+ * target-1 ladder goes out before everything else. 200 host sessions each
+ * hold a blob whose ladders climb at once (lock_k = k, so at c + 3 their top
+ * rung is due) and a target-2 ladder on the host's own HTLC transaction, in
+ * the mempool; 50 honest members and the member hold ladders of 2.2's
+ * schedule, still at rung 0. In each of 100 seeded orders, every rung-0
+ * send of target 0 or 1 comes before every other send, the member's two
+ * among them, and the rung-0 sends are themselves in a random order. */
+static void test_flood_rest_after_rung0(void)
+{
+    enum { HOSTS = 200, HONEST = 50, SIZE = 8192 };
+    gz_tw_engine *e = new_engine();
+    gz_tw_sched *s = gz_tw_sched_new(6, 0);
+    gz_tw_header h = {1, 121, 6};
+    gz_tw_record_in rec[3];
+    static uint8_t pt[SIZE], htlc[512];
+    size_t htlc_len, n, i;
+    uint8_t htlc_id[32];
+    chain ch;
+    member m;
+    const gz_tw_send *sends;
+    unsigned seed, moved = 0, last_member_pos = 0;
+    const size_t first_n = 2 * (HONEST + 1), total = 2 * (HONEST + 1) + 3 * HOSTS;
+    memset(&ch, 0, sizeof ch);
+    make_T(0xa1);
+    {
+        tw_in in;
+        uint64_t v = 19000;
+        memcpy(in.txid, T_id, 32);
+        in.vout = 1;
+        in.seq = 0xfffffffd;
+        htlc_len = tw_tx(3, &in, 1, &v, 1, 0x48, htlc);
+        tw_txid(htlc, htlc_len, htlc_id);
+    }
+    rec[0].kind = rec[1].kind = rec[2].kind = GZ_TW_KIND_LADDER;
+    small_locks_ = 1;
+    ladder(&rec[0].ladder, 0, T_id, 0, 100000, 4, 0x48);
+    ladder(&rec[1].ladder, 1, T_id, 1, 20000, 4, 0x48);
+    ladder(&rec[2].ladder, 2, htlc_id, 0, 19000, 1, 0x48);
+    small_locks_ = 0;
+    CHECK(gz_tw_blob_build(&h, rec, 3, SIZE, pt) == 0);
+    for (i = 0; i < HOSTS; i++) {
+        member x;
+        member_of(30000 + (unsigned)i, &x);
+        upload(e, &x, T_id, pt, SIZE);
+    }
+    ladder(&rec[0].ladder, 0, T_id, 0, 100000, 8, 0x77);
+    ladder(&rec[1].ladder, 1, T_id, 1, 20000, 8, 0x77);
+    CHECK(gz_tw_blob_build(&h, rec, 2, SIZE, pt) == 0);
+    for (i = 0; i < HONEST; i++) {
+        member x;
+        member_of(40000 + (unsigned)i, &x);
+        upload(e, &x, T_id, pt, SIZE);
+    }
+    member_of(1, &m);
+    upload(e, &m, T_id, pt, SIZE);
+    CHECK_EQ(gz_tw_sched_arm(s, e, T_raw, T_len), total);
+    put_tx(&ch, T_raw, T_len, 800);
+    put_tx(&ch, htlc, htlc_len, GZ_TW_HEIGHT_MEMPOOL);
+    for (seed = 0; seed < 100; seed++) {
+        size_t last_first = 0, first_other = total, n_first = 0, n_top = 0, n_t2 = 0, member_seen = 0;
+        n = sends_of(s, 803, &ch, seed, &sends);
+        CHECK_EQ(n, total);
+        for (i = 0; i < n; i++) {
+            int is_first = sends[i].rung == 0 && sends[i].target != 2;
+            if (is_first) {
+                last_first = i;
+                n_first++;
+            } else if (first_other == total) {
+                first_other = i;
+            }
+            if (sends[i].target != 2 && sends[i].rung == 3) n_top++;
+            if (sends[i].target == 2) n_t2++;
+            if (memcmp(sends[i].session, m.pk, 32) == 0) {
+                CHECK_EQ(sends[i].rung, 0);
+                CHECK(i < first_n);
+                if (member_seen == 0 && i != last_member_pos) moved++;
+                if (member_seen == 0) last_member_pos = (unsigned)i;
+                member_seen++;
+            }
+        }
+        /* the schedule is what the test means: hosts at their top rung, members at rung 0 */
+        CHECK_EQ(n_first, first_n);
+        CHECK_EQ(n_top, 2 * HOSTS);
+        CHECK_EQ(n_t2, HOSTS);
+        CHECK_EQ(member_seen, 2);
+        CHECK(last_first < first_other);
+    }
+    CHECK(moved > 50);   /* the rung-0 sends in a random order, not session order */
+    gz_tw_sched_free(s);
+    gz_tw_engine_free(e);
+}
+
 /* A blob under the locator that does not decrypt under SHA256(T), and a
  * blob with 50 ladders: neither sends anything; the member's still does. */
 static void test_bad_blobs(void)
@@ -561,6 +655,7 @@ int main(void)
     test_targets_and_stops();
     test_target2_fee();
     test_flood_order();
+    test_flood_rest_after_rung0();
     test_bad_blobs();
     secp256k1_context_destroy(ctx);
     return tw_done("tower_sched");

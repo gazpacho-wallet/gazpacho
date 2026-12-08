@@ -10,7 +10,9 @@ says which occurrence (1-based). "\\n" in OLD or NEW is a newline. Each mutant
 is applied to a scratch copy of the tower's sources (never to the source
 tree); the library, the store and the four unit tests are compiled there with
 the C compiler alone and run. A mutant no test notices is a survivor; one that
-does not compile is reported apart, since it tests nothing.
+does not compile is reported apart, since it tests nothing. Mutants are
+compiled with warnings off (-w): a mutant that leaves a parameter unused, for
+example, builds here although the project's GZ_WERROR build would refuse it.
 
 The tower links libsecp256k1 and libsodium: point GZ_BUILD at a configured
 build directory (--build DIR, or GZ_BUILD; else build-rel next to the
