@@ -108,6 +108,8 @@ Related: `terms.md` (the host terms record carried by `terms_offer`), `signing-r
 - `[OPTIONS] Channel messages inside Gazpacho's message type, not as BOLT 2 message types — channel.md D20: "BOLT 2 messages inside Gazpacho's own type"; the designer (1242/1, through channel.md D20) extends BOLT 2's own messages with a factory TLV — options: (a) BOLT 2 types 32 to 136 with TLV extensions; (b) kinds 1024 and up in type 52791, records named after BOLT 2's fields — (b): the range is reserved for exactly this (PROTOCOL.md 10.1), one program sits on both sides, and a node that sees type 52791 and does not know it ignores it, where an unknown even BOLT 2 field fails the connection — revisit when the host's channels must interoperate with another implementation (bLIP-56, section 10).`
 - `[UNCLEAR] The member's payment_basepoint — BOLT 2 has every side send one; channel.md 3.1 gives the member none (its output on the host's commitment is the CH-16 key K, not a basepoint) — options: (a) send K as payment_basepoint; (b) no payment_basepoint from the member, K in a record of its own — (b): K is a receive-chain key, not a basepoint, and naming it one would invite a code path that tweaks it — revisit with channel.md's further review round (SL2-A5g, #176).`
 - `[OPTIONS] What an invitation is — LOBBY.md: invitations are links and QR codes; local-api.md 15: their form and expiry (open); the designer: the LSP "can invite the clients on that mechanism into a new mechanism" (1143/1) — options: (a) the lobby identifier alone (a capability: unlisted lobbies are reached only with it, 6.1); (b) a host-signed token per invitation, single use, with an expiry; (c) admission by approval only — (b), with (c) as the fallback for a join without a token: a token can be revoked by expiry and counted, an identifier cannot; approval lets a host admit someone it knows without a link — revisit when identities (Nostr keys) are specified.`
+- `[OPTIONS] The host's penalty rungs under the Slice 2 profile (fix round 1, review rev178a M-3) — channel.md 10.3a: "Neither side sends or accepts more rungs"; owner decision 3: no multiple pre-signed fee rates — options: (a) one rung on both sides until the owner answers Q2; (b) one rung for the member only, the host free — (a): decision 3 holds under any reading of Q2, and the member (reader) refuses a host ladder it would otherwise co-sign — revisit at the owner's answer to Q2 (register rows 209, 218).`
+- Fix round 1 (2026-12-08) also bounds `cltv_expiry` below 500,000,000 and sets `reason`'s minimum to 292 bytes (14.4; review rev178b L5, N2).
 
 ## 1. Conventions
 
@@ -1168,7 +1170,7 @@ BOLT 2's `shutdown`, `closing_complete`, `closing_sig`, `tx_*` and splicing mess
 | 22 | `commit_feerate` | `u32` | Yes. sat/kvB, at least R (CN-15) |
 | 24 | `max_accepted_htlcs` | `u16` | Yes. At most 12 (7.5) |
 | 26 | `max_htlc_value_in_flight_msat` | `u64` | Yes. The host's limit on payments the member offers |
-| 30 | `penalty_terms` | 5 to 41 | Yes. The host's own ladder for its penalties against the member's commitments: `R_rungs` (`u8`, 1 to 8), then one rate (`u32`, sat/kvB) per rung, rising |
+| 30 | `penalty_terms` | 5 to 41 | Yes. The host's own ladder for its penalties against the member's commitments: `R_rungs` (`u8`), then one rate (`u32`, sat/kvB) per rung, rising. Under `channel.md` 10.3a's Slice 2 profile exactly 5 bytes: `R_rungs` = 1 (owner decision 3; fix round 1). The member (reader) refuses any other length while the owner's question Q2 is open (register rows 209, 218). The encoding allows up to 8 rungs for a later profile |
 | 32 | `fwd_delta` | `u16` | Yes. The host's forwarding delta (`payment.md` PM-7), at least H18's largest value |
 | 34 | `channel_reserve_satoshis` | `u64` | Yes. **0**: the host imposes no reserve on the member (7.1) |
 
@@ -1219,12 +1221,12 @@ Sent when `channel.md` 8.2 allows. Payments start after both sides have sent it.
 | | 4 | `id` | `u64` | Yes. BOLT 2's HTLC id, counted per sender from 0 |
 | | 6 | `amount_msat` | `u64` | Yes |
 | | 8 | `payment_hash` | 32 | Yes |
-| | 10 | `cltv_expiry` | `u32` | Yes |
+| | 10 | `cltv_expiry` | `u32` | Yes. Below 500,000,000 (a block height); a receiver treats a larger value as a protocol violation and fails the channel (`channel.md` 13.3), as BOLT 2 requires [U] |
 | | 12 | `onion_routing_packet` | 1,366 | Yes. BOLT 4 (`payment.md` PM-6) |
 | `update_fulfill_htlc` (1036) | 2, 4 | `channel_id`, `id` | 32, `u64` | Yes |
 | | 6 | `payment_preimage` | 32 | Yes |
 | `update_fail_htlc` (1038) | 2, 4 | `channel_id`, `id` | 32, `u64` | Yes |
-| | 6 | `reason` | 32 to 4,096 | Yes. BOLT 4's encrypted failure |
+| | 6 | `reason` | 292 to 4,096 | Yes. BOLT 4's encrypted failure: a 32-byte HMAC, then the failure message padded to at least 256 bytes with its length and padding-length fields [U: BOLT 4, "Returning Errors"; SL2-C4a] |
 | `update_fail_malformed_htlc` (1040) | 2, 4 | `channel_id`, `id` | 32, `u64` | Yes |
 | | 6 | `sha256_of_onion` | 32 | Yes |
 | | 8 | `failure_code` | `u16` | Yes. With BOLT 4's `BADONION` bit set |
@@ -1284,5 +1286,5 @@ Nothing else, by design: CH-21 forbids any commitment or revocation number in it
 
 ### 14.10 Test vectors and tests owed
 
-- Vectors (`tools/spec-vectors.py`, section CH-MSG): one envelope of every kind with every record, its bytes and length, including `commitment_signed` with 0 and 24 HTLC signatures and an `open_channel` with `penalty_terms` of 1 and 8 rungs.
-- Tests: an unknown even record, a wrong direction, a `channel_id` of another scope, an `htlc_signatures` count off by one, an `accept_channel` with record 6, and one under the Slice 2 profile with `penalty_terms` of 2 rungs. Each is refused and changes no state. A `close_request` with any extra even record is refused, and one with an extra odd record is accepted with the record ignored.
+- Vectors (`tools/spec-vectors.py`, section CH-MSG): one envelope of every kind with every record, its bytes and length, including `commitment_signed` with 0 and 24 HTLC signatures and an `open_channel` with `penalty_terms` of 1 rung. One `open_channel` with 8 rungs is kept as an encoding vector, marked "not valid under the Slice 2 profile".
+- Tests: an unknown even record, a wrong direction, a `channel_id` of another scope, an `htlc_signatures` count off by one, an `accept_channel` with record 6, one under the Slice 2 profile with `penalty_terms` of 2 rungs, an `open_channel` with `penalty_terms` of 2 rungs, an `update_add_htlc` with `cltv_expiry` 500,000,000, and an `update_fail_htlc` with a 291-byte `reason`. Each is refused and changes no state. A `close_request` with any extra even record is refused, and one with an extra odd record is accepted with the record ignored.
