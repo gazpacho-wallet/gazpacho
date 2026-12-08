@@ -9,7 +9,7 @@ Not itself reviewed. From the P5 design and `spec/exit.md` 6.8 ("The host's reco
 | Change | Where |
 |---|---|
 | New Exit records, numbered in order: `exit_destination` (`0x00070014`), `exit_release` (`0x00070016`), `exit_dest_returned` (`0x00070018`), host only | 9.1 |
-| New fields: `exit_plan` 18 (the derived profile), `exit_started` 8 (the sweeps' rate), `exit_sweep_done` 8 (`fee_refused`), all host only; values `exit_started` reason 4 `host_auto` and `exit_sweep_done` how 4 `held_below_floor` | 9.1, `spec/exit.md` 6.8 |
+| New fields: `exit_plan` 18 (the derived profile) and 20 (the channel outputs' host-leaf heights), `exit_started` 8 (the sweeps' rate), `exit_sweep_done` 8 (`fee_refused`), all host only; values `exit_started` reason 4 `host_auto` and `exit_sweep_done` how 4 `held_below_floor` | 9.1, `spec/exit.md` 6.8 |
 | The one-batch `exit_started` + `exit_ended` of a plan that never started; never an end without a start | 9.1 |
 | `review_id_spent` written from Slice 1.5, for the host's recover preview | 9.1 |
 

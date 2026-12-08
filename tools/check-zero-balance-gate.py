@@ -83,6 +83,8 @@ REVIEWED_FILES = {
 }
 REVIEWED_FUNCS = {
     ("core/exit/exit_engine.c", "owed_below"): "the exit plan's arithmetic: reads what the plan owes, credits nothing",
+    ("core/exit/exit_engine.c", "gz_xe_owed_snapshot"): "the host's exit plan reads who is owed (fails closed); credits nothing",
+    ("core/exit/exit_engine.c", "gz_xe_owed_no_channels"): "the snapshot's hook until a channel engine exists; answers, credits nothing",
     ("ports/storage/crypto/sc_core.c", "sc_commitment"): "a storage key commitment, not a Lightning one",
     ("ports/storage/crypto/sc_core.c", "sc_commitment_ok"): "as sc_commitment",
     ("ports/storage/crypto/sc_internal.h", "sc_commitment"): "as sc_commitment",

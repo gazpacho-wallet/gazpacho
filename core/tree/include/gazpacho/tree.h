@@ -160,7 +160,9 @@ int gz_exit_signing_check(int64_t E, uint32_t d, int64_t funding_deadline, const
 /* ------------------------------------------------------------- the tree */
 
 enum { GZ_NODE_FIXED = 1, GZ_NODE_LEAF_KICKOFF = 2, GZ_NODE_LEAF_STATE = 3 };
-enum { GZ_OUT_CHILD = 1, GZ_OUT_CHANNEL = 2, GZ_OUT_LSTOCK = 3, GZ_OUT_ANCHOR = 4, GZ_OUT_STATE = 5 };
+/* GZ_OUT_KINDS stays last: a new kind goes before it, and the exit engine's
+ * profile check fails to build until the kind is classified (#508). */
+enum { GZ_OUT_CHILD = 1, GZ_OUT_CHANNEL = 2, GZ_OUT_LSTOCK = 3, GZ_OUT_ANCHOR = 4, GZ_OUT_STATE = 5, GZ_OUT_KINDS };
 
 /* One tree transaction, as gz_tree_build rebuilt it. Node order is the
  * import's (depth first: a fixed kickoff, then its children in order; a leaf
@@ -235,6 +237,14 @@ typedef enum {
  * (dust, underfunded nodes, its minimum funding), so the two agree also on
  * what is refused. */
 gz_tree_b_err_t gz_tree_build(const gz_tree_build_in_t *in, const gz_tree_crypto_t *cr, gz_tree_t *t);
+
+/* The BIP 341 leaf hash of the host-only timeout leaf of exit.md 3.2,
+ * `<cltv> OP_CHECKLOCKTIMEVERIFY OP_DROP <host x-only key> OP_CHECKSIG`
+ * (leaf version 0xc0), the one leaf of every tree input below the root: the
+ * Merkle root gz_tree_build gives such an output (node.merkle). Hashing only,
+ * no curve code: the exit engine's host-side profile check (exit.md 6.8,
+ * "The host's profile check") rebuilds it from `cltv` and the host's key. */
+void gz_tree_timeout_leaf(uint32_t cltv, const uint8_t host_key[33], uint8_t leaf_hash[32]);
 
 /* Transaction helpers (exposed for the tests). */
 /* 1 if `tx` is exactly one transaction without witness; fills the counts and
