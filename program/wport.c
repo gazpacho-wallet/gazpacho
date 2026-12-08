@@ -162,11 +162,15 @@ static int plan_locked(void *ctx, uint64_t amount, const uint8_t script[34], uin
     req.funding_script_len = 34;
     req.amount = amount;
     if (take_change(w, &req.change_index) != 0) return 0;
-    /* H16: change for a child, the speed-up handle; required by the host's setting at this
-     * rate, and preferred always (owner decision 17c) */
-    req.require_change = gz_fund_handle_required((gz_fund_speedup_t)w->speedup, feerate);
-    req.prefer_change = 1;
+    /* H16: change for a child, the speed-up handle. Change is preferred always; when the
+     * host's setting wants a handle at this rate, change that can pay a child at the
+     * funding's ceiling first (gzt_funding_handle_min). Never required: a funding with
+     * no handle is warned about, never refused (owner decision 17c) */
     req.fee = policy(feerate);
+    req.require_change = 0;
+    req.prefer_change = 1;
+    req.handle_rate.sat_per_kvb =
+        gz_fund_handle_wanted((gz_fund_speedup_t)w->speedup, feerate) ? req.fee.ceiling.sat_per_kvb : 0;
     if (must) {                          /* H11: the previous plan's input 0 */
         req.must_spend = 1;
         memcpy(req.must_txid, must->txid, 32);
@@ -207,9 +211,17 @@ planned:
     *n_prev = w->plans[k].info.selection.n_selected;
     w->used[k] = 1;
     w->plan_feerate[k] = feerate;
-    w->last_handle = w->plans[k].info.has_change;
-    gzp_log("wallet-plan inputs=%zu fee=%llu handle=%s speed-up=%s", *n_prev, (unsigned long long)w->plans[k].info.fee,
-            w->last_handle ? "change" : "none", gz_fund_speedup_name((gz_fund_speedup_t)w->speedup));
+    {
+        /* a handle only when a child can spend it whole and lift the package to the
+         * funding's ceiling (review B of PR 156, M-1): change below that is no handle */
+        const gzt_funding_info *fi = &w->plans[k].info;
+        uint64_t least = gzt_funding_handle_min(req.fee.ceiling, fi->vsize, fi->fee);
+        w->last_handle = fi->has_change && least != UINT64_MAX && fi->change >= least;
+        gzp_log("wallet-plan inputs=%zu fee=%llu handle=%s speed-up=%s change=%llu handle-min=%llu", *n_prev,
+                (unsigned long long)fi->fee, w->last_handle ? "change" : "none",
+                gz_fund_speedup_name((gz_fund_speedup_t)w->speedup), (unsigned long long)fi->change,
+                (unsigned long long)least);
+    }
     return 1;
 }
 
@@ -486,10 +498,13 @@ static void stuck_warning(gzp_wport_t *w, uint64_t feerate)
     if (w->last_handle) return;
     if (w->mempool_min) answered = w->mempool_min(w->mempool_ctx, &mm);
     if (answered <= 0) mm = 0;
-    w->last_warning = gz_fund_stuck_warning(0, feerate, GZ_FUND_RELAY_FLOOR, mm);
-    gzp_log("funding-speed-up handle=none rate=%llu floor=%u mempool-min=%llu servers=%d warning=%s",
-            (unsigned long long)feerate, (unsigned)GZ_FUND_RELAY_FLOOR, (unsigned long long)mm, answered,
-            w->last_warning ? "yes" : "no");
+    {
+        int wanted = gz_fund_handle_wanted((gz_fund_speedup_t)w->speedup, feerate);
+        w->last_warning = gz_fund_stuck_warning(wanted, 0, feerate, GZ_FUND_RELAY_FLOOR, mm);
+        gzp_log("funding-speed-up handle=none rate=%llu floor=%u mempool-min=%llu servers=%d warning=%s wanted=%s",
+                (unsigned long long)feerate, (unsigned)GZ_FUND_RELAY_FLOOR, (unsigned long long)mm, answered,
+                w->last_warning ? "yes" : "no", wanted ? "yes" : "no");
+    }
     if (w->last_warning)
         gzp_log("funding-warning code=no_speed_up_handle blocks=%u text=\"This funding can't be sped up if it gets "
                 "stuck. If it doesn't confirm within %u blocks, the lobby ends and the members are released. The "
@@ -616,9 +631,18 @@ static int w_can_plan(void *ctx, uint64_t amount, uint64_t feerate, uint64_t *ha
     }
     for (size_t k = 0; k < nt; k++) *have_sat += top[k];
     *n_coins = nt;
-    e = gzt_funding_can_plan_handle(offer, n, amount, policy(feerate),
-                                    gz_fund_handle_required((gz_fund_speedup_t)w->speedup, feerate), &sel);
-    r = e == GZT_OK ? 1 : (e == GZT_ERR_FUNDS || e == GZT_ERR_LIMIT || e == GZT_ERR_DUST) ? 0 : -1;
+    {
+        /* as the plan: change preferred, never required (17c), so the answer is whether the
+         * coins pay at all; the handle only changes which coins */
+        gzt_fee_policy p = policy(feerate);
+        gzt_feerate hr = {gz_fund_handle_wanted((gz_fund_speedup_t)w->speedup, feerate) ? p.ceiling.sat_per_kvb : 0};
+        e = gzt_funding_can_plan_handle(offer, n, amount, p, 0, hr, &sel);
+    }
+    /* FEE_CEILING: the coins pay this amount only by leaving too much as fee, and no
+     * selection leaves change: short, as the plan refuses it (L-1, review B of PR 156) */
+    r = e == GZT_OK ? 1
+        : (e == GZT_ERR_FUNDS || e == GZT_ERR_LIMIT || e == GZT_ERR_DUST || e == GZT_ERR_FEE_CEILING) ? 0
+                                                                                                   : -1;
     /* the coins left out of an incomplete list might cover what these do not:
      * "not enough" is not known, so the open answers coins_unknown, with the
      * list's state, rather than a funds_short that does not explain itself

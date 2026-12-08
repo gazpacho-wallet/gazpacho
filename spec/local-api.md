@@ -2427,17 +2427,23 @@ POST /api/v1/host/factories/fac_2d91/recover
 
 **Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** Owner decision 17c; `spec/safety-rule.md` H16; `docs/notes/stuck-funding.md`. The funding stays version 2 and is never replaced by fee (its txid is fixed by the signed tree); a stuck funding is helped only by a child (CPFP) on its **speed-up handle**: a host-keyed P2TR output that only the host's wallet can spend, so nobody else can attach a child to it. On a version-2 funding that output is the change: a separate output could be no smaller than the change's dust floor (330 sat), so it fits exactly when change does.
 
+**A handle is change that can pay a child** (review B of #156, M-1). The child spends the change whole, one input to one P2TR output by the key path (111 vB), and must lift the funding and itself together to the funding's **fee ceiling** (ten times the funding's rate, the most the host's wallet accepts paying for this funding), keeping an output of at least 330 sat. So the change is a handle only from
+
+    least = 330 + max(0, ⌈ceiling × (funding vsize + 111) / 1000⌉ − funding fee)
+
+(`gzt_funding_handle_min`; at 0.1 sat/vB with one input: 330 + 265 − 16 = 579 sat). Change below it is still the host's change, but it is no handle: `speed_up.handle` is `"none"` and the warning applies.
+
 **The setting.** `speed_up_output`, host only, never in the terms and never sent to members:
 
 | Value | Meaning |
 |---|---|
-| `auto` (default) | A handle is required at a funding rate up to 1 sat/vB (1,000 sat/kvB); above it, a funding without change is allowed when the coins leave none |
-| `always` | A handle is required at every rate |
-| `never` | No handle is required |
+| `auto` (default) | A handle is wanted at a funding rate up to 1 sat/vB (1,000 sat/kvB) |
+| `always` | A handle is wanted at every rate |
+| `never` | No handle is wanted |
 
-Every plan prefers change (another coin is taken for it when one can). When a handle is required and the coins cannot leave one, the plan is refused: the funds check answers `funds_short`, as with too few coins. An unknown value is read as `always` (fail closed). It is shown in `GET /api/v1/host/setup` as `speed_up_output` and set with `PUT /api/v1/host/setup` (`{ "based_on_version", "speed_up_output" }`; no fresh sign-in: it moves no coin, and a funding without a handle is the host's own risk). It takes effect at the next plan.
+Every plan prefers change (another coin is taken for it when one can). When a handle is wanted, the plan first looks for change of at least `least` (taking another coin for it when one can); when the coins cannot leave one, the plan is made without a handle and **warned about, never refused**, under every value (owner decision 17c: "warns", never blocks; review B of #156, M-2). The funds check answers `funds_short` only when the coins cannot pay the funding at all. An unknown value is read as `always` (fail closed: a handle wanted, and so the warning). It is shown in `GET /api/v1/host/setup` as `speed_up_output` and set with `PUT /api/v1/host/setup` (`{ "based_on_version", "speed_up_output" }`; no fresh sign-in: it moves no coin, and a funding without a handle is the host's own risk). It takes effect at the next plan.
 
-**The funding's `speed_up`** in the host's lobby object (15.3), once a plan exists: `{ "handle": "change" | "none", "warning": null | { "code": "no_speed_up_handle", "blocks": M, "text" } }`. The warning is given when the funding has no handle and its rate is at most twice the higher of the relay floor (0.1 sat/vB) and the chain servers' current minimum fee (`/v1/fees/recommended`, `minimumFee`; the higher of the servers' answers; a server without the route is not counted). Its text: "This funding can't be sped up if it gets stuck. If it doesn't confirm within M blocks, the lobby ends and the members are released. The coins stay yours." M is the funding deadline's length (36 blocks). **It never blocks.**
+**The funding's `speed_up`** in the host's lobby object (15.3), once a plan exists: `{ "handle": "change" | "none", "warning": null | { "code": "no_speed_up_handle", "blocks": M, "text" } }`. The warning is given when the funding has no handle and either one was wanted (the setting above) or its rate is at most twice the higher of the relay floor (0.1 sat/vB) and the chain servers' current minimum fee (`/v1/fees/recommended`, `minimumFee`; the higher of the servers' answers; a server without the route is not counted). Its text: "This funding can't be sped up if it gets stuck. If it doesn't confirm within M blocks, the lobby ends and the members are released. The coins stay yours." M is the funding deadline's length (36 blocks). **It never blocks.**
 
 **Speed up.** CPFP only; the funding is never replaced.
 
@@ -2446,11 +2452,11 @@ Every plan prefers change (another coin is taken for it when one can). When a ha
 | `POST /api/v1/host/lobbies/{id}/speed-up/preview` | S1.5 | `{ "fee_rate_sat_per_kvb" }`: the child's rate | `{ "preview_id", "spends": "change", "child_vsize", "child_fee_sat", "package_rate_sat_per_kvb", "expires_at" }` | `not_waiting` (no funding broadcast and unconfirmed), `no_speed_up_handle`, `chain_in_doubt`, `bad_value` |
 | `POST /api/v1/host/lobbies/{id}/speed-up` | S1.5 | `{ "request_id", "preview_id", "confirm_fee_sat" }` (kind B: it pays a fee) | `202`; the child is sent with the funding as one package (`POST /txs/package`), else alone | `preview_expired`, `confirm_mismatch`, `not_waiting`, `no_speed_up_handle` |
 
-The child spends the handle whole back to the wallet's own change chain.
+The child spends the handle whole back to the wallet's own change chain. While a child on the handle is waiting, the funding deadline's spend-back (`exit.md` 5.7) still spends funding input 0 and does not count the child: the child falls out with the funding it spent (open, `docs/notes/stuck-funding.md` 7).
 
 **The waiting status** (`waiting`), in the host's and every member's lobby object while the funding is broadcast and not buried: `{ "waited_blocks": N, "ends_in_blocks": M, "level": "normal" | "amber" | "red" }`. N counts from the tip at the acknowledgement, M to the funding deadline (that tip plus 36). Red when M is 6 or fewer; else amber when N is more than 6; else normal. The host reads "Funding not confirmed: waited N blocks; the lobby ends in M blocks if it doesn't confirm"; a member reads "The host's funding is waiting; you are released automatically in M blocks", with no button. A member's checks never read the funding's other outputs (`safety-rule.md` C1).
 
-**In this release** the setting is the program's option `--speed-up-output`; the handle, the preference for change, the warning (written to the log as `funding-warning`) and the servers' minimum fee are built, and the waiting rule is the funding engine's (`gz_fund_wait_level`). The calls and fields of this section are not wired yet: they answer `not_in_this_release` (`params.release = "1.5"`) until they are.
+**In this release** the setting is the program's option `--speed-up-output`; the handle and its least change, the preference for change, the warning (written to the log as `funding-warning`) and the servers' minimum fee are built, and the waiting rule is the funding engine's (`gz_fund_wait_level`). The calls and fields of this section are not wired yet: they answer `not_in_this_release` (`params.release = "1.5"`) until they are.
 
 ---
 

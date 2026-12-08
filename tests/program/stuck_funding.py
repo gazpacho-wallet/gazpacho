@@ -12,7 +12,12 @@ alone and as a package) is program_funding_package's negative half; f (the
 waiting status's N, M and colour) is the funding engine's unit test
 (test_speedup_rules), the views not being wired yet.
 
-  b, b2 (Auto, the default, at the floor; with a+): the funding carries the
+  a (with b): the node mines nothing below 0.2 sat/vB (-blockmintxfee), so
+      the funding at 0.1 sat/vB is stuck on its own: with the child's fee
+      taken out of the node's count (prioritisetransaction) it stays in the
+      mempool for 3 blocks; counted again, the funding and the host's child
+      are mined together in the next block, the funding's txid unchanged.
+  b, b2 (Auto, the default, at the floor): the funding carries the
       host's speed-up handle, its change: a P2TR output on the host's change
       chain, and no keyless anchor. A stranger cannot spend either of the
       funding's outputs (a child with a witness not made by the host's key is
@@ -44,6 +49,12 @@ from lobby import started  # noqa: E402
 check = slice1.check
 TICK = ("--test-sign-tick-ms", "100")
 P2A = "51024e73"
+# The node mines nothing below 0.2 sat/vB (BLOCK_FLOOR, -blockmintxfee), so a funding at the
+# 0.1 sat/vB floor is stuck on its own (review A of PR 156, M-1); the miner's payments to the
+# host go at 1 sat/vB, so they are mined (regtest coins; the funding keeps 0.1)
+BLOCK_FLOOR = 200          # sat/kvB
+PAY_RATE = 1               # sat/vB
+CHILD_RATE = "1000"        # sat/kvB, the host's child's own rate (--test-funding-child)
 PKG = r"test-funding-child package parent=([0-9a-f]{64}) child=([0-9a-f]{64}) outcome=(\S+)"
 
 
@@ -71,7 +82,7 @@ def to_funding(w, rt, name, coin_sat, *host_args):
     addr = w.host_address()
     if not check(addr is not None, "%s: the host's first receive address" % name):
         return None
-    rt.pay(addr, coin_sat)
+    rt.pay(addr, coin_sat, fee_rate=PAY_RATE)
     h = w.host(*(list(host_args) + list(TICK)))
     if not check(started(h) and w.hkey is not None, "%s: the host starts on regtest" % name):
         return None
@@ -117,7 +128,7 @@ def run_b(exe, work, rt, shim):
     w = HostServers(exe, work, "s7b", rt, [shim])
     amount = None
     try:
-        r = to_funding(w, rt, name, slice1.FUNDED_SAT, "--test-funding-child", "200")
+        r = to_funding(w, rt, name, slice1.FUNDED_SAT, "--test-funding-child", CHILD_RATE)
         if r is None:
             return None
         h, ms, t = r
@@ -146,6 +157,28 @@ def run_b(exe, work, rt, shim):
             v = stranger_child(rt, ftx, vout)
             check(not v.get("allowed") and "script-verify" in v.get("reject-reason", ""),
                   "%s b2: a stranger's child on output %d is refused by the node (%s)" % (name, vout, v.get("reject-reason")))
+        # a: stuck on its own, confirmed because of the host's child (review A of PR 156, M-1)
+        fe, ce = rt.cli("getmempoolentry", ftx["txid"]), rt.cli("getmempoolentry", ctx["txid"])
+        f_fee, f_vs = int(round(fe["fees"]["base"] * 1e8)), fe["vsize"]
+        c_fee, c_vs = int(round(ce["fees"]["base"] * 1e8)), ce["vsize"]
+        check(f_fee * 1000 < BLOCK_FLOOR * f_vs,
+              "%s a: the funding alone pays %d sat for %d vB, below the node's block floor of %d sat/kvB"
+              % (name, f_fee, f_vs, BLOCK_FLOOR))
+        check((f_fee + c_fee) * 1000 >= BLOCK_FLOOR * (f_vs + c_vs),
+              "%s a: with the child (%d sat, %d vB) the two pay at least the floor" % (name, c_fee, c_vs))
+        # the child's fee taken out of the node's count: the funding is not mined
+        rt.node.rpc("prioritisetransaction", ctx["txid"], 0, -c_fee)
+        rt.mine(3)
+        stuck = slice1.chain_tx(rt, f)
+        check(stuck.get("confirmations", 0) == 0 and bool(rt.cli("getmempoolentry", ftx["txid"])),
+              "%s a: without the child's fee the funding stays unconfirmed in the mempool for 3 blocks" % name)
+        # the child's fee counted again: both are mined in the next block
+        rt.node.rpc("prioritisetransaction", ctx["txid"], 0, c_fee)
+        rt.mine(1)
+        fm, cm = slice1.chain_tx(rt, f), slice1.chain_tx(rt, c)
+        check(fm.get("confirmations", 0) == 1 and cm.get("confirmations", 0) == 1 and
+              fm.get("blockhash") == cm.get("blockhash") and fm.get("txid") == ftx["txid"],
+              "%s a: with the child, the same funding txid and the child confirm in the next block" % name)
         check(all(m.count(r"watch-tx txid=%s" % either(f)) for m in ms),
               "%s: every member watched this funding txid" % name)
         check(slice1.bury(rt, ms + [h], t, timeout=90), "%s: the same txid confirms; everyone goes Live" % name)
@@ -215,7 +248,7 @@ def main():
         print("SKIP: no bitcoind (give BITCOIN_BIN_DIR or GZ_BITCOIN_BIN)")
         return 77
     os.makedirs(work, exist_ok=True)
-    rt = slice1.Regtest(bindir, work)
+    rt = slice1.Regtest(bindir, work, extra=("-blockmintxfee=%.8f" % (BLOCK_FLOOR / 1e8),))
     try:
         amount = run_b(exe, work, rt, rt.shim)
         if check(amount is not None, "S7b gives the factory amount for run c"):

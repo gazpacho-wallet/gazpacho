@@ -49,6 +49,16 @@ static gzt_funding_request request(uint64_t amount)
     return r;
 }
 
+static const gzt_feerate NO_RATE = {0};
+
+/* Every signing of a funding in this file, through one call (the signer
+ * boundary's count, tools/signer-boundary-allowed.txt). */
+static gzt_err released(gzt_funding *f, const uint8_t txid[32], const uint8_t aux[32], uint8_t *out, size_t cap,
+                        size_t *n)
+{
+    return gzt_funding_release(ctx, &master, f, txid, aux, out, cap, n);
+}
+
 static void test_unsigned_and_prevouts(void)
 {
     static gzt_funding f;
@@ -92,7 +102,7 @@ static void test_must_spend(void)
         /* It can be signed. */
         uint8_t out[GZT_MAX_TX_BYTES];
         size_t n;
-        CHECK(gzt_funding_release(ctx, &master, &f, f.info.txid, aux, out, sizeof out, &n) == GZT_OK);
+        CHECK(released(&f, f.info.txid, aux, out, sizeof out, &n) == GZT_OK);
     }
     /* The largest must be spent: alone, as without the rule. */
     memcpy(r.must_txid, coins[0].txid, 32);
@@ -235,8 +245,8 @@ static gzt_err built_as_planned(const gzt_coin *cs, size_t n, const gzt_funding_
     built = gzt_funding_build(ctx, &master, r, cs, n, aux, f);
     CHECK(built == want);
     if (r->must_spend) return built;
-    dry = gzt_funding_can_plan_handle(cs, n, r->amount, r->fee, r->require_change, &sel);
-    if (!r->prefer_change && r->require_change)   /* the older dry run: change required */
+    dry = gzt_funding_can_plan_handle(cs, n, r->amount, r->fee, r->require_change, r->handle_rate, &sel);
+    if (!r->prefer_change && r->require_change && !r->handle_rate.sat_per_kvb)   /* the older dry run */
         dry = gzt_funding_can_plan(cs, n, r->amount, r->fee, &sel);
     if (!r->prefer_change && !r->require_change)  /* neither: the plain selection */
         dry = gzt_select_coins(cs, n, r->funding_script, r->funding_script_len, r->amount, r->fee, &sel);
@@ -321,12 +331,23 @@ static void test_prefer_change(void)
     CHECK(f.info.selection.n_selected == 2 && f.info.has_change && f.info.change >= 330);
     CHECK(f.info.change == 300000 + 200000 - (300000 - 62) - f.info.fee);
     /* one coin: no selection leaves change, so the funding has none, one
-     * output, and pays what is left as its fee (62 sat, under the ceiling).
-     * Signing it is the regtest program test's (program_stuck_funding, S7 c). */
+     * output, and pays what is left as its fee (62 sat, under the ceiling) */
     CHECK(built_as_planned(coins, 1, &r, GZT_OK, &g) == GZT_OK);
     CHECK(g.info.selection.n_selected == 1 && !g.info.has_change && g.info.change == 0 && g.info.fee == 62);
     CHECK(gzt_funding_unsigned(&g, tx, sizeof tx, &len) == GZT_OK && gzt_tx_parse(tx, len, &parsed) == GZT_OK);
     CHECK(parsed.n_out == 1 && parsed.out[0].value == 300000 - 62 && memcmp(parsed.out[0].script, factory, 34) == 0);
+    {   /* and it is signed: one input, the one output, the same txid (R2-M1, review B of PR 156) */
+        static uint8_t out[GZT_MAX_TX_BYTES];
+        uint8_t aux[32], id[32];
+        size_t n;
+        gzt_tx st;
+        memset(aux, 1, 32);
+        CHECK(released(&g, g.info.txid, aux, out, sizeof out, &n) == GZT_OK);
+        CHECK(gzt_tx_parse(out, n, &st) == GZT_OK && st.n_in == 1 && st.n_out == 1 &&
+              st.out[0].value == 300000 - 62 && memcmp(st.out[0].script, factory, 34) == 0);
+        CHECK(memcmp(st.in[0].prev_txid, coins[0].txid, 32) == 0 && st.in[0].prev_vout == coins[0].vout);
+        CHECK(gzt_tx_txid(&st, id) == GZT_OK && memcmp(id, g.info.txid, 32) == 0);
+    }
     /* required: one coin is short, in the build and in both dry runs */
     r.require_change = 1;
     CHECK(built_as_planned(coins, 1, &r, GZT_ERR_FUNDS, &h) == GZT_ERR_FUNDS);
@@ -347,9 +368,13 @@ static void test_prefer_change(void)
     r.prefer_change = 1;
     CHECK(built_as_planned(coins, 1, &r, GZT_ERR_FEE_CEILING, &k) == GZT_ERR_FEE_CEILING);
     /* no coins is short, not an argument error; no answer slot is an argument error */
-    CHECK(gzt_funding_can_plan_handle(coins, 0, 1000, r.fee, 0, &sel) == GZT_ERR_FUNDS);
-    CHECK(gzt_funding_can_plan_handle(coins, 0, 1000, r.fee, 1, &sel) == GZT_ERR_FUNDS);
-    CHECK(gzt_funding_can_plan_handle(coins, 3, 1000, r.fee, 0, NULL) == GZT_ERR_ARG);
+    CHECK(gzt_funding_can_plan_handle(coins, 0, 1000, r.fee, 0, NO_RATE, &sel) == GZT_ERR_FUNDS);
+    CHECK(gzt_funding_can_plan_handle(coins, 0, 1000, r.fee, 1, NO_RATE, &sel) == GZT_ERR_FUNDS);
+    CHECK(gzt_funding_can_plan_handle(coins, 3, 1000, r.fee, 0, NO_RATE, NULL) == GZT_ERR_ARG);
+    CHECK(gzt_funding_can_plan_handle(coins, 0, 1000, r.fee, 0, NO_RATE, NULL) == GZT_ERR_ARG);
+    memset(&sel, 0xff, sizeof sel);   /* the answer is cleared when short of coins */
+    CHECK(gzt_funding_can_plan_handle(coins, 0, 1000, r.fee, 0, NO_RATE, &sel) == GZT_ERR_FUNDS);
+    CHECK(sel.n_selected == 0 && sel.fee == 0 && sel.has_change == 0 && sel.change == 0 && sel.total_in == 0);
     /* with the must-spend coin first, change from the next coin */
     r = request(4000);
     r.prefer_change = 1;
@@ -363,6 +388,10 @@ static void test_prefer_change(void)
     gzt_funding_wipe(&k);
 }
 
+/* P97-3 (review B of PR 97): a funding built before a restart, held again
+ * from its unsigned bytes, its spent outputs and their key paths: the same
+ * txid, fee and size, and it can be signed and spent back from; a wrong
+ * change index, key path or amount is refused. */
 static void test_adopt(void)
 {
     static gzt_funding f, g;
@@ -389,8 +418,8 @@ static void test_adopt(void)
     CHECK(gzt_funding_adopt(ctx, &master, GZT_NET_SIGNET, 0, tx, len, in, ni, 50, ceil, aux, &g) == GZT_OK);
     CHECK(memcmp(g.info.txid, f.info.txid, 32) == 0 && g.info.fee == f.info.fee && g.info.vsize == f.info.vsize);
     CHECK(g.info.amount == 100000 && g.info.has_change && g.info.change == f.info.change && g.info.change_index == 50);
-    CHECK(gzt_funding_release(ctx, &master, &g, f.info.txid, aux, out, sizeof out, &n) == GZT_OK);
-    CHECK(gzt_funding_release(ctx, &master, &f, f.info.txid, aux, out2, sizeof out2, &n2) == GZT_OK);
+    CHECK(released(&g, f.info.txid, aux, out, sizeof out, &n) == GZT_OK);
+    CHECK(released(&f, f.info.txid, aux, out2, sizeof out2, &n2) == GZT_OK);
     CHECK(n == n2 && memcmp(out, out2, n) == 0);   /* the same signed funding */
     CHECK(gzw_bip86_output_from_master(ctx, &master, GZW_NET_SIGNET, 0, 1, 2000, &dest, NULL));
     CHECK(gzt_funding_spend_back(ctx, &master, &g, 0, dest.script_pubkey, 34, 12, MAXF, aux, out, sizeof out, &n) == GZT_OK);
@@ -412,6 +441,68 @@ static void test_adopt(void)
 /* The boundary review of PR 101: a funding whose journaled bytes were changed
  * to pay a dear fee (its change lowered) is refused before anything is
  * signed, and nothing is held. */
+/* The speed-up handle's least change (H16; review B of PR 156, M-1): change a
+ * one-input, one-output child can spend whole, lifting the funding and itself
+ * to the handle rate and keeping 330. A wanted handle takes another coin for
+ * it; with none, the change left is the coins' own, and it is no handle. */
+static void test_handle_min(void)
+{
+    static gzt_funding f;
+    gzt_feerate r1 = {1000}, r10 = {10000}, bad = {GZT_FEERATE_MAX_SAT_PER_KVB + 1};
+    gzt_funding_request r;
+    gzt_selection sel;
+    uint64_t least;
+    CHECK(gzt_funding_child_vsize() == 111);
+    /* 330 + fee(r, funding + 111) - the funding's fee, never below 330 */
+    CHECK(gzt_funding_handle_min(r1, 154, 16) == 330 + 265 - 16);
+    CHECK(gzt_funding_handle_min(r10, 154, 16) == 330 + 2650 - 16);
+    CHECK(gzt_funding_handle_min(r1, 154, 265) == 330);       /* the funding pays the package already */
+    CHECK(gzt_funding_handle_min(r1, 154, 100000) == 330);
+    CHECK(gzt_funding_handle_min(r1, 154, 264) == 331);
+    CHECK(gzt_funding_handle_min(NO_RATE, 154, 16) == 330);
+    CHECK(gzt_funding_handle_min(bad, 154, 16) == UINT64_MAX);
+    CHECK(gzt_funding_handle_min(r1, 1000001, 16) == UINT64_MAX);
+    CHECK(gzt_funding_handle_min(r1, 1000000 - 111, 0) == 330 + 1000000);
+    CHECK(gzt_funding_handle_min(r1, 1000000 - 110, 0) == UINT64_MAX);
+    CHECK(gzt_funding_handle_min(r1, UINT64_MAX - 50, 0) == UINT64_MAX);   /* no wrap past the child */
+    /* one coin of 300,000 at 0.1 sat/vB: change 578 is below the least (579) at 1 sat/vB */
+    least = gzt_funding_handle_min(r1, 154, 16);
+    r = request(300000 - 16 - (least - 1));
+    r.prefer_change = 1;
+    r.handle_rate = r1;
+    /* one coin: no handle possible; the change left is the plain selection's, 578 */
+    CHECK(built_as_planned(coins, 1, &r, GZT_OK, &f) == GZT_OK && f.info.has_change && f.info.change == least - 1 &&
+          f.info.selection.n_selected == 1);
+    gzt_funding_wipe(&f);
+    /* three coins: the second is taken, for a change that is a handle */
+    CHECK(built_as_planned(coins, 3, &r, GZT_OK, &f) == GZT_OK && f.info.selection.n_selected == 2 &&
+          f.info.change >= gzt_funding_handle_min(r1, f.info.vsize, f.info.fee));
+    CHECK(f.info.change == 300000 + 200000 - r.amount - f.info.fee);
+    gzt_funding_wipe(&f);
+    /* required: one coin is short of a handle */
+    r.require_change = 1;
+    CHECK(built_as_planned(coins, 1, &r, GZT_ERR_FUNDS, &f) == GZT_ERR_FUNDS);
+    /* exactly the least: a handle with one coin */
+    r = request(300000 - 16 - least);
+    r.require_change = 1;
+    r.handle_rate = r1;
+    CHECK(built_as_planned(coins, 1, &r, GZT_OK, &f) == GZT_OK && f.info.change == least && f.info.vsize == 154);
+    gzt_funding_wipe(&f);
+    /* the rate is read only with prefer or require: without either, change at its dust */
+    r = request(300000 - 16 - (least - 1));
+    r.handle_rate = r1;
+    CHECK(built_as_planned(coins, 1, &r, GZT_OK, &f) == GZT_OK && f.info.has_change && f.info.change == least - 1);
+    gzt_funding_wipe(&f);
+    /* a rate out of range: no change can be a handle, so a required one is short */
+    r = request(1000);
+    r.require_change = 1;
+    r.handle_rate = bad;
+    CHECK(built_as_planned(coins, 3, &r, GZT_ERR_FUNDS, &f) == GZT_ERR_FUNDS);
+    /* not required: the selection without that need, change at its dust */
+    CHECK(gzt_funding_can_plan_handle(coins, 3, 1000, r.fee, 0, bad, &sel) == GZT_OK && sel.has_change &&
+          sel.n_selected == 1);
+}
+
 static void test_adopt_fee_ceiling(void)
 {
     static gzt_funding f, g;
@@ -442,7 +533,7 @@ static void test_adopt_fee_ceiling(void)
     CHECK(gzt_tx_serialize(&t, GZT_SER_NO_WITNESS, tx, sizeof tx, &len) == GZT_OK);
     CHECK(gzt_funding_adopt(ctx, &master, GZT_NET_SIGNET, 0, tx, len, in, ni, 50, ceil, aux, &g) == GZT_ERR_FEE_CEILING);
     CHECK(g.priv_state == 0);   /* nothing held */
-    CHECK(gzt_funding_release(ctx, &master, &g, f.info.txid, aux, out, sizeof out, &n) == GZT_ERR_STATE && n == 0);
+    CHECK(released(&g, f.info.txid, aux, out, sizeof out, &n) == GZT_ERR_STATE && n == 0);
     gzt_funding_wipe(&f);
 }
 
@@ -514,6 +605,7 @@ int main(void)
     test_must_reach();
     test_can_plan();
     test_adopt();
+    test_handle_min();
     test_adopt_fee_ceiling();
     test_adopt_ceiling_bounds();
     test_spend_back_fee_ceiling();

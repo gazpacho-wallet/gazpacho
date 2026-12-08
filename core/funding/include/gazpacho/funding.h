@@ -698,20 +698,23 @@ typedef enum {
 #define GZ_FUND_WAIT_NORMAL 6u
 #define GZ_FUND_WAIT_RED_LEFT 6u
 
-/* 1 when a funding planned at `feerate` (sat/kvB) must carry a speed-up
- * handle under setting `s`, else 0. An unknown setting answers 1 (fail
- * closed: the plan is refused rather than made without a handle). */
-int gz_fund_handle_required(gz_fund_speedup_t s, uint64_t feerate);
+/* 1 when a funding planned at `feerate` (sat/kvB) is to carry a speed-up
+ * handle under setting `s`, else 0: the wallet then looks for change that
+ * can pay a child (gzt_funding_handle_min), and the preview warns when none
+ * can be left. It never refuses a plan (owner decision 17c: warn, never
+ * block). An unknown setting answers 1 (fail closed: the more cautious). */
+int gz_fund_handle_wanted(gz_fund_speedup_t s, uint64_t feerate);
 /* The setting from its name ("auto", "always", "never"), or -1. */
 gz_fund_speedup_t gz_fund_speedup_parse(const char *name);
 /* The name of a setting, or "unknown". */
 const char *gz_fund_speedup_name(gz_fund_speedup_t s);
 
 /* 1 when the funding preview warns: the funding has no speed-up handle and
- * its rate is at most GZ_FUND_WARN_MARGIN times the higher of `floor` and
- * `mempool_min` (the higher of the chain servers' answers; 0 when none
- * answered), all in sat/kvB. Never a refusal. */
-int gz_fund_stuck_warning(int has_handle, uint64_t feerate, uint64_t floor, uint64_t mempool_min);
+ * either one was wanted (`wanted`, gz_fund_handle_wanted) or its rate is at
+ * most GZ_FUND_WARN_MARGIN times the higher of `floor` and `mempool_min`
+ * (the higher of the chain servers' answers; 0 when none answered), all in
+ * sat/kvB. Never a refusal. */
+int gz_fund_stuck_warning(int wanted, int has_handle, uint64_t feerate, uint64_t floor, uint64_t mempool_min);
 
 typedef enum { GZ_FUND_WAIT_OK = 0, GZ_FUND_WAIT_AMBER = 1, GZ_FUND_WAIT_RED = 2 } gz_fund_wait_t;
 /* The waiting status of an unconfirmed funding, for the host and members:

@@ -208,7 +208,7 @@ It computes BOLT 8's `ecdh(k, point)` (SHA-256 of the compressed shared point, l
 2. `req->funding_script` is `OP_1 <32 bytes>`.
 3. The fee rate is at most the request's ceiling, and at most the signer's own `max_feerate` (set by the program in the signer's configuration, at most 5,000 sat/kvB, never by a request; review A of #71, M3).
 4. The change index is not among the used ones.
-5. `req->require_change` and `req->prefer_change` come from the program's speed-up setting (`gz_fund_handle_required`; `docs/notes/stuck-funding.md`): a plan without change is allowed when the setting does not require one.
+5. `req->prefer_change` is always set and `req->require_change` never, by the program; `req->handle_rate` (the funding's fee ceiling, when the speed-up setting wants a handle: `gz_fund_handle_wanted`; `docs/notes/stuck-funding.md`) makes the first selection look for change that can pay a child. A plan without change is always allowed, and warned about.
 
 It runs `gzt_funding_build` with the master key, derived and wiped inside the call, and holds the plan under its txid. It returns the plan's public parts: `gzt_funding_unsigned` and `gzt_funding_prevout`.
 

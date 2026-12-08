@@ -238,6 +238,8 @@ speedup-parse-prefix ## speedup.c ## return *a == *b; ## return *b == 0;
 speedup-parse-null ## speedup.c ## if (!name) return (gz_fund_speedup_t)-1; ## if (!name) return GZ_FUND_SPEEDUP_NEVER;
 speedup-parse-swap ## speedup.c ## if (same(name, "never")) return GZ_FUND_SPEEDUP_NEVER; ## if (same(name, "never")) return GZ_FUND_SPEEDUP_AUTO;
 warn-with-handle ## speedup.c ## if (has_handle) return 0; ## (void)has_handle;
+warn-wanted-ignored ## speedup.c ## if (wanted) return 1;   /* wanted and none could be left: warned, never refused (17c) */ ## (void)wanted;
+warn-wanted-before-handle ## speedup.c ## if (has_handle) return 0;\n    if (wanted) return 1; ## if (wanted) return 1;\n    if (has_handle) return 0;
 warn-lower-ref ## speedup.c ## uint64_t ref = floor > mempool_min ? floor : mempool_min; ## uint64_t ref = floor < mempool_min ? floor : mempool_min;
 warn-floor-only ## speedup.c ## uint64_t ref = floor > mempool_min ? floor : mempool_min; ## uint64_t ref = floor; (void)mempool_min;
 warn-servers-only ## speedup.c ## uint64_t ref = floor > mempool_min ? floor : mempool_min; ## uint64_t ref = mempool_min; (void)floor;

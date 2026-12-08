@@ -689,18 +689,18 @@ static void test_member_shapes(void)
 static void test_speedup_rules(void)
 {
     uint32_t n = 99, m = 99;
-    /* Always and Never at any rate; Auto up to 1 sat/vB inclusive */
-    CHECK(gz_fund_handle_required(GZ_FUND_SPEEDUP_ALWAYS, 100) == 1);
-    CHECK(gz_fund_handle_required(GZ_FUND_SPEEDUP_ALWAYS, 50000) == 1);
-    CHECK(gz_fund_handle_required(GZ_FUND_SPEEDUP_NEVER, 100) == 0);
-    CHECK(gz_fund_handle_required(GZ_FUND_SPEEDUP_NEVER, 1) == 0);
-    CHECK(gz_fund_handle_required(GZ_FUND_SPEEDUP_AUTO, 100) == 1);
-    CHECK(gz_fund_handle_required(GZ_FUND_SPEEDUP_AUTO, 1000) == 1);
-    CHECK(gz_fund_handle_required(GZ_FUND_SPEEDUP_AUTO, 1001) == 0);
-    CHECK(gz_fund_handle_required(GZ_FUND_SPEEDUP_AUTO, 1) == 1);
-    /* an unknown setting fails closed: a handle */
-    CHECK(gz_fund_handle_required((gz_fund_speedup_t)3, 50000) == 1);
-    CHECK(gz_fund_handle_required((gz_fund_speedup_t)-1, 50000) == 1);
+    /* a handle wanted: Always and Never at any rate; Auto up to 1 sat/vB inclusive */
+    CHECK(gz_fund_handle_wanted(GZ_FUND_SPEEDUP_ALWAYS, 100) == 1);
+    CHECK(gz_fund_handle_wanted(GZ_FUND_SPEEDUP_ALWAYS, 50000) == 1);
+    CHECK(gz_fund_handle_wanted(GZ_FUND_SPEEDUP_NEVER, 100) == 0);
+    CHECK(gz_fund_handle_wanted(GZ_FUND_SPEEDUP_NEVER, 1) == 0);
+    CHECK(gz_fund_handle_wanted(GZ_FUND_SPEEDUP_AUTO, 100) == 1);
+    CHECK(gz_fund_handle_wanted(GZ_FUND_SPEEDUP_AUTO, 1000) == 1);
+    CHECK(gz_fund_handle_wanted(GZ_FUND_SPEEDUP_AUTO, 1001) == 0);
+    CHECK(gz_fund_handle_wanted(GZ_FUND_SPEEDUP_AUTO, 1) == 1);
+    /* an unknown setting fails closed: a handle wanted */
+    CHECK(gz_fund_handle_wanted((gz_fund_speedup_t)3, 50000) == 1);
+    CHECK(gz_fund_handle_wanted((gz_fund_speedup_t)-1, 50000) == 1);
     /* names, both ways */
     CHECK(gz_fund_speedup_parse("auto") == GZ_FUND_SPEEDUP_AUTO && gz_fund_speedup_parse("always") == GZ_FUND_SPEEDUP_ALWAYS &&
           gz_fund_speedup_parse("never") == GZ_FUND_SPEEDUP_NEVER);
@@ -712,19 +712,24 @@ static void test_speedup_rules(void)
           strcmp(gz_fund_speedup_name((gz_fund_speedup_t)5), "unknown") == 0);
     /* the warning: no handle, and the rate at most twice the higher of the
      * floor and the servers' minimum */
-    CHECK(gz_fund_stuck_warning(0, 100, 100, 0) == 1);
-    CHECK(gz_fund_stuck_warning(0, 200, 100, 0) == 1);
-    CHECK(gz_fund_stuck_warning(0, 201, 100, 0) == 0);
-    CHECK(gz_fund_stuck_warning(0, 201, 100, 101) == 1);    /* the servers' minimum is the higher */
-    CHECK(gz_fund_stuck_warning(0, 2000, 100, 1000) == 1);
-    CHECK(gz_fund_stuck_warning(0, 2001, 1000, 100) == 0);  /* the floor is the higher */
-    CHECK(gz_fund_stuck_warning(0, 2000, 1000, 100) == 1);
-    CHECK(gz_fund_stuck_warning(1, 100, 100, 1000) == 0);   /* a handle: never */
-    CHECK(gz_fund_stuck_warning(0, 50, 100, 0) == 1);       /* below the floor too */
-    CHECK(gz_fund_stuck_warning(0, UINT64_MAX, 100, UINT64_MAX) == 1);   /* no wrap */
-    CHECK(gz_fund_stuck_warning(0, UINT64_MAX - 1, 100, UINT64_MAX / 2) == 1);   /* exactly twice */
-    CHECK(gz_fund_stuck_warning(0, UINT64_MAX, 100, UINT64_MAX / 2) == 0);       /* one above */
-    CHECK(gz_fund_stuck_warning(0, 201, 0, 0) == 0 && gz_fund_stuck_warning(0, 0, 0, 0) == 1);
+    CHECK(gz_fund_stuck_warning(0, 0, 100, 100, 0) == 1);
+    CHECK(gz_fund_stuck_warning(0, 0, 200, 100, 0) == 1);
+    CHECK(gz_fund_stuck_warning(0, 0, 201, 100, 0) == 0);
+    CHECK(gz_fund_stuck_warning(0, 0, 201, 100, 101) == 1);    /* the servers' minimum is the higher */
+    CHECK(gz_fund_stuck_warning(0, 0, 2000, 100, 1000) == 1);
+    CHECK(gz_fund_stuck_warning(0, 0, 2001, 1000, 100) == 0);  /* the floor is the higher */
+    CHECK(gz_fund_stuck_warning(0, 0, 2000, 1000, 100) == 1);
+    CHECK(gz_fund_stuck_warning(0, 1, 100, 100, 1000) == 0);   /* a handle: never */
+    /* a handle wanted and none left: warned at any rate, the servers aside (review B of PR 156, M-2) */
+    CHECK(gz_fund_stuck_warning(1, 0, 50000, 100, 0) == 1);
+    CHECK(gz_fund_stuck_warning(1, 0, 201, 100, 0) == 1);
+    CHECK(gz_fund_stuck_warning(1, 1, 50000, 100, 0) == 0);   /* wanted, and there: never */
+    CHECK(gz_fund_stuck_warning(1, 1, 100, 100, 1000) == 0);
+    CHECK(gz_fund_stuck_warning(0, 0, 50, 100, 0) == 1);       /* below the floor too */
+    CHECK(gz_fund_stuck_warning(0, 0, UINT64_MAX, 100, UINT64_MAX) == 1);   /* no wrap */
+    CHECK(gz_fund_stuck_warning(0, 0, UINT64_MAX - 1, 100, UINT64_MAX / 2) == 1);   /* exactly twice */
+    CHECK(gz_fund_stuck_warning(0, 0, UINT64_MAX, 100, UINT64_MAX / 2) == 0);       /* one above */
+    CHECK(gz_fund_stuck_warning(0, 0, 201, 0, 0) == 0 && gz_fund_stuck_warning(0, 0, 0, 0, 0) == 1);
     /* the waiting status: N from the ack's tip, M to the deadline (ack tip + 36) */
     CHECK(gz_fund_wait_level(1000, 1000, 1036, &n, &m) == GZ_FUND_WAIT_OK && n == 0 && m == 36);
     CHECK(gz_fund_wait_level(1006, 1000, 1036, &n, &m) == GZ_FUND_WAIT_OK && n == 6 && m == 30);
