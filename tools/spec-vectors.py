@@ -3399,7 +3399,7 @@ assert {n["input"] for n in n4 if n["kind"] == "leaf_tx"} == {200_763}
 
 # --- AC2: every payout of T1-4 and T1-16
 print("\n== AC2: every design-2 payout (lock time E, nSequence 1 except the distribution's 0xFFFFFFFE, P2A last, no host output)")
-for m in (4, 16):
+for m in (3, 4, 16):
     for rate in (100, 1000, 10000):
         funding, nodes, _ = ac_build(AC_SHAPES[m], m, 100_000, rate)
         leaf = ac_leaf_outputs(nodes)
@@ -3426,6 +3426,10 @@ assert {tuple(a.values()) for k, s, v, f, a in p4 if k == "tree" and s == 201_01
 assert {tuple(a.values()) for k, s, v, f, a in p4 if k in ("channel", "spare")} == {(100_000,)}
 assert len([p for p in p4 if p[0] == "tree"]) == 6     # 2 root outputs, 4 depth-1 outputs; none on a leaf kickoff's output
 # Agrees with PR #175 (tests/tree/test_tree_d2.c): 201143 then 201142 x 3; 201016; 200763; 100000 and 100000.
+# T1-3, the unbalanced shape (02-paths.md 3.3): member 1's channel output 200889 pays 200636 (c - 253); the others 100000.
+f3, n3, _ = ac_build([LEAF_PS], 3, 100_000, 100)
+assert {i: ch for i, (ch, sp) in ac_leaf_outputs(n3).items()} == {0: 200_889, 1: 100_253, 2: 100_253}
+assert sorted(a[i] for k, s, v, f, a in ac_payouts(f3, n3, 3, 100) if k == "channel" for i in a) == [100_000, 100_000, 200_636]
 
 # --- AC3: the host's and the member's commitment (spec/channel.md 4.1 to 4.5) at R = 100 sat/kvB
 print("\n== AC3: commitment values on the T1-4 channel output (100253), member balance b, commit_feerate 100 sat/kvB")
@@ -3514,7 +3518,7 @@ assert AC4["PA-HOST4 host forces every member"]["host"] == 771_008
 
 # O-1 on m1's channel alone: the host publishes revoked commitment n (m1 had 10000 then), the member answers
 # with rung 0 of the to_local penalty: one script-path input (the revoke leaf, 68-byte script, 65-byte control
-# block, 64-byte signature), one P2TR output: 94 non-witness bytes and 202 witness bytes, 145 vB.
+# block, 64-byte signature), one P2TR output: 94 non-witness bytes and 203 witness bytes, 145 vB.
 rev = ac_commitment("host", CH, 10_000, [], 100)
 pen_v = -(-(94 * 4 + 2 + 1 + 65 + 69 + 66) // 4)
 assert pen_v == 145

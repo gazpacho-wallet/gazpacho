@@ -35,7 +35,7 @@ A 1.0.0 design-2 factory is a tree of version-3 (TRUC) transactions, each spendi
 | TX-D5 | Decker-Wattenhofer states with decrementing nSequence (1242/1 line 98) | advanceless tree, nSequence 1 everywhere a pre-signed transaction spends a tree output | DEVIATION, deliberate (owner decisions 3 and 9) | rows 116, 213 |
 | TX-D6 | "With 0-fee commitment transactions" (1242/1 line 989) | commitments pay `commit_feerate` ≥ R from the host's side (CN-15, CN-16) | DEVIATION, proposed ("owner to confirm", `channel.md` CN-D5) | CN-D5 |
 | TX-D7 | Client commitment at "multiple versions with various feerates" (1143/21 line 27) | one rate per transaction | CONFLICT (counted in `02-paths.md` PA-D14, not again) | rows 209, 218; OPEN |
-| TX-D8 | HTLC transactions at "the same feerate as the commitment transactions" (1143/21 line 20) | zero-fee HTLC transactions with a 330-sat anchor keyed to the broadcaster, host-funded (CH-25) | DEVIATION, tentative (row 10, option C) | `channel.md` D8 |
+| TX-D8 | HTLC transactions at "the same feerate as the commitment transactions" (1143/21 line 21) | zero-fee HTLC transactions with a 330-sat anchor keyed to the broadcaster, host-funded (CH-25) | DEVIATION, tentative (row 10, option C) | `channel.md` D8 |
 | TX-D9 | The payout "sends the funds to the clients" (1143/26 line 11), the key unspecified | each member's payout script, `51 20 <32-byte key>` from its own BIP 86 receive chain (`exit.md` 3.4) | MATCH (the designer is silent on the key; #508's factory key departs) | row 214 (D2B-4, proposed) |
 | TX-D10 | Penalties: Poon-Dryja (1242/1 line 442) | no anchor on a penalty; fee from the swept value; one rung until Q1/Q2 | MATCH; the rung count OPEN | P2 (tentative), rows 209, 218 |
 | TX-W1 | superscalar.win: "Distribution tx 2 0xFFFFFFFE nLockTime (inverted)" (`#deep-dives/transaction-structure`, copy line 2674) | distribution version 3, nSequence 0xFFFFFFFE, lock time E | DEVIATION from the docs on the version, deliberate (TRUC, `exit.md` 5.5 and 5.9, on which owner decision 3's nSequence 1 rests); MATCH on nSequence | — |
@@ -43,7 +43,7 @@ A 1.0.0 design-2 factory is a tree of version-3 (TRUC) transactions, each spendi
 | TX-W3 | superscalar.win, two pages: tree nodes "do not carry a P2A output" (`#how-it-works/force-close`, copy line 2443) against "P2A anchors appear on the tree node transactions" (`#deep-dives/transaction-structure`, line 2679) | P2A on every tree transaction | UNCLEAR in the docs; ours follows the second (P2) | T3-10 |
 | TX-W4 | superscalar.win: "allows P2A anchors to carry 0 sats via the ephemeral dust exemption" (line 2681) | 240-sat anchors; term 32's floor of 100 sat/kvB rules out a zero-fee tree without a new term version | DEVIATION from the docs, deliberate (`exit.md` 5.9, L6) | — |
 
-Counts (14 points, TX-D7 not counted again): MATCH 4 (TX-D1, D3, D9, D10), DEVIATION 7 (TX-D2, D4, D5, D6, D8, W1, W4), CONFLICT 1 (TX-W2), UNCLEAR 1 (TX-W3). Totals of the part in 11.1.
+Counts (13 points, TX-D7 not counted again): MATCH 4 (TX-D1, D3, D9, D10), DEVIATION 7 (TX-D2, D4, D5, D6, D8, W1, W4), CONFLICT 1 (TX-W2), UNCLEAR 1 (TX-W3). Totals of the part in 11.1.
 
 ## 3. States
 
@@ -145,7 +145,7 @@ Each requirement below is the profile this part draws from the proto specs; none
 2. **X4-M2.** MUST rebuild TX-2 to TX-8 from the proposal and its own keys and refuse unless every byte, amount, lock time, nSequence and script equals 4.2 (version 3; lock time 0 or E; nSequence 1, the distribution's 0xFFFFFFFE; P2A last; no host output in a payout; no script path but the spare's). Sources: [D] "signed at the same setup stage that creates the tree nodes" (1242/1 line 384) · [P] `exit.md` 3.3; `safety-rule.md` C1, C5, C8 · [O] owner decisions 1, 3; Q1 · [C] `core/tree/checks.c` (INTERIM today; the D2 branch in #175) · Class: MATCH.
 3. **X4-M3.** MUST refuse a payout script that is not exactly `51 20 <32 bytes>`, and any proposal whose script for itself differs from the one it sent. Sources: [D] silent (the key unspecified, 1143/26 line 11) · [P] `exit.md` 3.4 · [O] row 214 (proposed) · [C] PR #175 (`core/tree/checks.c`, open) · Class: MATCH.
 4. **X4-M4.** MUST co-sign a TX-10 only if its own fee rate is at least R and its P2A is present (CN-15a). Sources: [D] silent · [P] `channel.md` CN-15a; EXIT-FEES C1 · [O] row 193 · [C] not coded (channel engine) · Class: MATCH with row 193.
-5. **X4-M5.** MUST sign TX-12 only under `SIGHASH_ALL` and journal its txid before revoking (CN-12, CN-13). Sources: [D] "the same feerate as the commitment transactions" (1143/21 line 20) · [P] `channel.md` 5.2; `exit.md` CH-24 · [O] row 10 (tentative) · [C] not coded · Class: DEVIATION (TX-D8).
+5. **X4-M5.** MUST sign TX-12 only under `SIGHASH_ALL` and journal its txid before revoking (CN-12, CN-13). Sources: [D] "the same feerate as the commitment transactions" (1143/21 line 21) · [P] `channel.md` 5.2; `exit.md` CH-24 · [O] row 10 (tentative) · [C] not coded · Class: DEVIATION (TX-D8).
 6. **X4-M6.** MUST NOT sign a penalty with an anchor or any output it does not own, and signs rung 0 at least; further rungs only on the owner's answer. Sources: [D] Poon-Dryja (1242/1 line 442); "use multiple versions with various feerates" (1143/21 line 27) · [P] `exit.md` 5.4, CH-17, P2; `channel.md` 10.3 · [O] rows 209, 218 (owner's call, OPEN); P2 tentative · [C] not coded (SL2-B6b) · Class: CONFLICT (PA-D14), OPEN.
 
 **The host (writer):**
@@ -186,9 +186,9 @@ Section 4.5 lists the vectors. Tests: the reader's refusals per field (RD2-10; `
 | GAP | 4 | 0 | 4 |
 | CONFLICT | 3 | 1 | 4 |
 | UNCLEAR | 1 | 1 | 2 |
-| **Points** | 19 | 14 | **33** |
+| **Points** | 19 | 13 | **32** |
 
-Of the DEVIATIONs, 6 are deliberate with an owner decision (TX-D2, TX-D4, TX-D5, TX-W1, TX-W4, PA-W1), 2 proposed (PA-D15, TX-D6) and 1 tentative (TX-D8); none by accident. The CONFLICTs: PA-D6 (T3-2, internal, by accident), PA-D14 (rows 209, 218, OPEN), PA-W2 and TX-W2 (superscalar.win against our decisions). Decision rows of the part: T3-1 to T3-7 (`02-paths.md` 11.3) and T3-8 to T3-10 below.
+Of the DEVIATIONs, 6 are deliberate with an owner decision (TX-D2, TX-D4, TX-D5, TX-W1, TX-W4, PA-W1), 2 proposed (PA-D15, TX-D6) and 1 tentative (TX-D8); none by accident. The CONFLICTs: PA-D6 (T3-2, internal, by accident), PA-D14 (rows 209, 218, OPEN), PA-W2 and TX-W2 (superscalar.win against our decisions). Decision rows of the part: T3-1 to T3-7 and T3-11 (`02-paths.md` 11.3) and T3-8 to T3-10 below.
 
 ### 11.2 Open items
 
