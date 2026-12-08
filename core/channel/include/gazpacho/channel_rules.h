@@ -1,0 +1,27 @@
+/* Rules that a test switches off to show the loss each one prevents
+ * (spec/channel.md 19: "Each rule's test is also run with the rule switched
+ * off and must then show the loss").
+ *
+ * GZ_CH_RULE(id) is the constant 1 in every build but the rule-off test
+ * builds, which compile the sources again with -DGZ_CH_RULE_OFF=<id> and
+ * -DGZ_CH_TEST_RULE_OFF_BUILD into a test executable of their own. Nothing
+ * else may define either: a production object never has a rule off. */
+#ifndef GAZPACHO_CHANNEL_RULES_H
+#define GAZPACHO_CHANNEL_RULES_H
+
+#ifndef GZ_CH_RULE_OFF
+#define GZ_CH_RULE_OFF 0
+#elif !defined(GZ_CH_TEST_RULE_OFF_BUILD)
+#error "GZ_CH_RULE_OFF outside a rule-off test build"
+#endif
+
+#define GZ_CH_RULE(id) (GZ_CH_RULE_OFF != (id))
+
+enum {
+    GZ_CH_RULE_TOPUP = 1,      /* 4.5: a member balance below 330 is raised to 330 at the host's cost */
+    GZ_CH_RULE_FLOOR = 2,      /* 7.1, L10: the host's output keeps max(P(r), 330) */
+    GZ_CH_RULE_HOST_SEQ = 3,   /* 4.1, C8: the host's commitment's input nSequence is 1 */
+    GZ_CH_RULE_TRIM = 4        /* 4.6, 10.3a: payments below htlc_min have no output */
+};
+
+#endif
