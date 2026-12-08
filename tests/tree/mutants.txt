@@ -109,10 +109,10 @@ deepest-leaf	core/tree/shape.c	if (p->depth[i] > p->D) p->D = p->depth[i];	if (p
 leaf-tx-outputs	core/tree/shape.c	if (tr_level(levels, nl, d) == GZ_TERMS_LEAF_PS && m == 1) return 2;   /* the leaf transaction */	if (tr_level(levels, nl, d) == GZ_TERMS_LEAF_PS && m == 1) return 3;   /* the leaf transaction */
 path-wrong-member	core/tree/shape.c	        if (offset != member) return 0;	
 # --- model.c (the rebuild)
-kickoff-height	core/tree/model.c	height_less(in->end_height, (2 * depth - 1) * GZ_TREE_TIMEOUT_STEP)	height_less(in->end_height, 2 * depth * GZ_TREE_TIMEOUT_STEP)
-state-height	core/tree/model.c	height_less(in->end_height, 2 * depth * GZ_TREE_TIMEOUT_STEP)	height_less(in->end_height, (2 * depth + 1) * GZ_TREE_TIMEOUT_STEP)
+kickoff-height	core/tree/model.c	height_less(E, (2 * depth - 1) * GZ_TREE_TIMEOUT_STEP)	height_less(E, 2 * depth * GZ_TREE_TIMEOUT_STEP)
+state-height	core/tree/model.c	height_less(E, 2 * depth * GZ_TREE_TIMEOUT_STEP)	height_less(E, (2 * depth + 1) * GZ_TREE_TIMEOUT_STEP)
 height-wraps	core/tree/model.c	static uint32_t height_less(uint32_t E, uint32_t off) { return E > off ? E - off : 0; }	static uint32_t height_less(uint32_t E, uint32_t off) { return E - off; }
-root-state-height	core/tree/model.c	uint32_t st = depth == 0 ? in->end_height :	uint32_t st = depth == 0 ? 0 :
+root-state-height	core/tree/model.c	uint32_t st = depth == 0 ? E :	uint32_t st = depth == 0 ? 0 :
 sequence-swapped	core/tree/model.c	kind == GZ_NODE_LEAF_KICKOFF ? 0xffffffffu : 0xfffffffeu	kind == GZ_NODE_LEAF_KICKOFF ? 0xfffffffeu : 0xffffffffu
 remainder-first-child	core/tree/model.c	if (!subtree(b, off, sizes[j], ko_idx, j, depth + 1, per + (j == k - 1 ? rem : 0))) return 0;	if (!subtree(b, off, sizes[j], ko_idx, j, depth + 1, per + (j == 0 ? rem : 0))) return 0;
 remainder-lost	core/tree/model.c	            add_output(&t->node[ko_idx], GZ_OUT_CHILD, per + (j == k - 1 ? rem : 0),	            add_output(&t->node[ko_idx], GZ_OUT_CHILD, per,
@@ -199,8 +199,8 @@ c1-funding-script-len	core/tree/checks.c	if (p->funding_script_len != 34) return
 c1-funding-script	core/tree/checks.c	if (script_len != 34 || !tr_eq(script, p->funding_script, 34)) return fail(v, GZ_CHK_C1_FUNDING_SCRIPT, -1);	
 c1-not-aggregate	core/tree/checks.c	 || !tr_eq(p->funding_script + 2, out_key, 32))\n	)\n
 c1-import-bytes	core/tree/checks.c	 || !tr_eq(im->node[i].tx, n->tx, n->tx_len)\n	\n
-c1-import-count	core/tree/checks.c	if (im->n_nodes != t->n_nodes) return fail(v, GZ_CHK_C1_IMPORT_DIFFERS, -1);	
-c1-import-signers	core/tree/checks.c	 || im->node[i].n_signers != 1 + n->count)	)
+c1-import-count	core/tree/checks.c	if (im->n_nodes != t->n_nodes) return GZ_CHK_C1_IMPORT_DIFFERS;	
+c1-import-signers	core/tree/checks.c	 || im->node[i].n_signers != 1 + n->count\n	\n
 c1-import-parent	core/tree/checks.c	|| im->node[i].parent != n->parent ||	||
 c1-import-built	core/tree/checks.c	if (!in->import_build(in->import_ctx, bi, in->import_out)) return fail(v, GZ_CHK_C1_IMPORT_FAILED, -1);	(void)in->import_build(in->import_ctx, bi, in->import_out);
 c8-leaf-kind	core/tree/checks.c	if (im->node[i].is_ps_leaf != leaf || (leaf && im->node[i].n_signers != 2))	if (0)
@@ -345,3 +345,23 @@ leaf-input-boundary	core/tree/model.c	if (input <= cost) { b->err = GZ_TREE_B_UN
 fixed-input-boundary	core/tree/model.c	if (input <= cost) { b->err = GZ_TREE_B_UNDERFUNDED; return 0; }	if (input < cost) { b->err = GZ_TREE_B_UNDERFUNDED; return 0; }	1
 fee-bound-geq	core/tree/shape.c	if (feerate > GZ_TREE_FEE_MAX_SAT * 1000 / v) return GZ_TREE_FEE_INVALID;	if (feerate >= GZ_TREE_FEE_MAX_SAT * 1000 / v) return GZ_TREE_FEE_INVALID;
 # equivalent fixed-input-boundary: a fixed node whose input is exactly its cost then pays 0 to every child, and the first child (a fixed node or a leaf kickoff) gets an input of 0, at most its own cost at any rate, and refuses with the same UNDERFUNDED; the outcome cannot differ
+# --- design 2 (DESIGN-2-BUILD.md 4.4), pieces B1 and B2
+d2-import-end-height	core/tree/import/tree_import.c	f->cltv_timeout = in->profile == GZ_TREE_PROFILE_D2 ? 0 : in->end_height;	f->cltv_timeout = in->end_height;
+d2-import-profile-unknown	core/tree/import/tree_import.c	 || (in->profile != 0 && in->profile != GZ_TREE_PROFILE_INTERIM && in->profile != GZ_TREE_PROFILE_D2))	)
+d2-model-nsequence	core/tree/model.c	b->in->profile == GZ_TREE_PROFILE_D2 ? GZ_TREE_D2_NSEQUENCE	b->in->profile == GZ_TREE_PROFILE_D2 ? 0xfffffffeu
+d2-model-cltv	core/tree/model.c	uint32_t E = in->profile == GZ_TREE_PROFILE_D2 ? 0 : in->end_height;	uint32_t E = in->end_height;
+d2-model-profile-unknown	core/tree/model.c	&& in->profile != GZ_TREE_PROFILE_D2)\n        return GZ_TREE_B_ARGUMENT;	)\n        return GZ_TREE_B_ARGUMENT;
+d2-rebuild-offset-41	core/tree/checks.c	tr_le32(tx + TX_SEQUENCE_AT, GZ_TREE_D2_NSEQUENCE);	tr_le32(tx + TX_SEQUENCE_AT - 1, GZ_TREE_D2_NSEQUENCE);
+d2-rebuild-no-rewrite	core/tree/checks.c	                memcpy(tx + TX_OUTPOINT_AT, im->node[par].txid, 32);\n	
+d2-rebuild-rewrite-unpatched	core/tree/checks.c	memcpy(tx + TX_OUTPOINT_AT, im->node[par].txid, 32);	memcpy(tx + TX_OUTPOINT_AT, im->node[par].import_txid, 32);
+d2-rebuild-no-link	core/tree/checks.c	if (!tr_eq(tx + TX_OUTPOINT_AT, im->node[par].import_txid, 32)	if (0 && !tr_eq(tx + TX_OUTPOINT_AT, im->node[par].import_txid, 32)
+d2-rebuild-link-vout	core/tree/checks.c	                    || tr_rd_le32(tx + TX_VOUT_AT) != im->node[i].parent_vout)	                    )
+d2-rebuild-order	core/tree/checks.c	|| par < -1 || par >= (int32_t)i)	|| par < -1)
+d2-rebuild-no-sighash	core/tree/checks.c	            || !tr_eq(im->node[i].sighash, n->sighash, 32))	            )
+d2-rebuild-outpoints-excluded	core/tree/checks.c	if (im->node[i].tx_len != n->tx_len || !tr_eq(im->node[i].tx, n->tx, n->tx_len)	if (im->node[i].tx_len != n->tx_len || !tr_eq(im->node[i].tx, n->tx, 5) || !tr_eq(im->node[i].tx + 41, n->tx + 41, n->tx_len - 41U)
+d2-rebuild-interim	core/tree/checks.c	d2 = bi->profile == GZ_TREE_PROFILE_D2;	d2 = 0;
+d2-checks-profile	core/tree/checks.c	bi.profile = GZ_TREE_PROFILE_INTERIM;	bi.profile = GZ_TREE_PROFILE_D2;
+# equivalent d2-rebuild-link-vout: the index bytes are not rewritten, so a wrong index stays in the bytes and the comparison with the rules refuses it at the same node (test b2_tampered); kept as the design's link check (2.4 (c) step 1)
+# equivalent d2-rebuild-outpoints-excluded: the sighash comparison covers the outpoint (sha_prevouts), so the bytes are compared twice; kept because the design names both
+# equivalent c1-import-bytes: since B2 the sighash comparison covers every byte of a one-input transaction with an empty scriptSig (the rebuild refuses any other); kept as defence in depth
+# equivalent d2-rebuild-order: a parent at or after its child has no import_txid yet (zero, from the import's memset), or is the child itself (a txid cannot be in its own outpoint), so the link check refuses it at the same node

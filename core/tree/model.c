@@ -30,6 +30,12 @@
  *                            scriptSig, lock time 0
  *   factory_build_tree :2323 its minimum funding check (:2388-2404); the
  *                            funding script must be the root's (:2415-2425)
+ *
+ * The D2 profile (DESIGN-2-BUILD.md 2.4 (c)): the same tree with no timeout
+ * leaf anywhere (every node's CLTV 0, as the import built with end height 0)
+ * and nSequence 1 on every tree transaction (owner decision 3), which the
+ * import does not write: check_import rebuilds the import's bytes top-down
+ * before comparing (gz_tree_import_compare, checks.c).
  */
 #include "gazpacho/tree.h"
 #include "internal.h"
@@ -131,7 +137,8 @@ static int add_node(bld_t *b, uint8_t kind, uint32_t depth, uint32_t first, uint
     n->count = (uint16_t)count;
     n->cltv = cltv;
     n->spent_amount = input;
-    n->nsequence = kind == GZ_NODE_LEAF_KICKOFF ? 0xffffffffu : 0xfffffffeu;
+    n->nsequence = b->in->profile == GZ_TREE_PROFILE_D2 ? GZ_TREE_D2_NSEQUENCE
+                 : kind == GZ_NODE_LEAF_KICKOFF ? 0xffffffffu : 0xfffffffeu;
     if (cltv > 0) {
         timelock_leaf(cltv, 0xb1, b->in->host_key, n->merkle);
         n->has_merkle = 1;
@@ -162,8 +169,10 @@ static int subtree(bld_t *b, uint32_t first, uint32_t count, int parent, uint32_
     gz_tree_t *t = b->t;
     uint64_t rate = in->tree_feerate, anchor = gz_tree_anchor(rate), cost;
     uint32_t a = tr_level(in->levels, in->n_levels, depth);
-    uint32_t ko = depth == 0 ? 0 : height_less(in->end_height, (2 * depth - 1) * GZ_TREE_TIMEOUT_STEP);
-    uint32_t st = depth == 0 ? in->end_height : height_less(in->end_height, 2 * depth * GZ_TREE_TIMEOUT_STEP);
+    /* D2: the builder's end height is 0, so no node has a timeout (SR-8). */
+    uint32_t E = in->profile == GZ_TREE_PROFILE_D2 ? 0 : in->end_height;
+    uint32_t ko = depth == 0 ? 0 : height_less(E, (2 * depth - 1) * GZ_TREE_TIMEOUT_STEP);
+    uint32_t st = depth == 0 ? E : height_less(E, 2 * depth * GZ_TREE_TIMEOUT_STEP);
     int leaf = a == GZ_TERMS_LEAF_PS && count == 1;
     if (depth >= GZ_TREE_MAX_DEPTH) { b->err = GZ_TREE_B_ARGUMENT; return 0; }
     if (!leaf) {
@@ -267,9 +276,8 @@ gz_tree_b_err_t gz_tree_build(const gz_tree_build_in_t *in, const gz_tree_crypto
         || in->n_levels < 1 || in->n_levels > GZ_TREE_MAX_LEVELS || in->n_members < 1
         || in->n_members > GZ_TREE_MAX_MEMBERS)
         return GZ_TREE_B_ARGUMENT;
-    /* Design 2 is not built by the rules yet (DESIGN-2-BUILD.md piece B2):
-     * refused, so no comparison can pass on a D2 tree. */
-    if (in->profile != 0 && in->profile != GZ_TREE_PROFILE_INTERIM) return GZ_TREE_B_ARGUMENT;
+    if (in->profile != 0 && in->profile != GZ_TREE_PROFILE_INTERIM && in->profile != GZ_TREE_PROFILE_D2)
+        return GZ_TREE_B_ARGUMENT;
     memset(t, 0, sizeof *t);
     t->n_members = in->n_members;
     if (!gz_tree_split(in->levels, in->n_levels, in->n_members, depths)) return GZ_TREE_B_SPLIT;

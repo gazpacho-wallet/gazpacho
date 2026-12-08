@@ -137,6 +137,7 @@ gz_tree_i_err_t gz_tree_import_build(secp256k1_context *ctx, const gz_tree_build
         const factory_node_t *nd = &f->nodes[i];
         size_t k;
         if (nd->unsigned_tx.len > GZ_TREE_MAX_TX || nd->parent_vout > 255) { err = GZ_TREE_I_TOO_BIG; goto done; }
+        if (nd->spending_spk_len != 34) { err = GZ_TREE_I_REFUSED; goto done; }
         /* Signers: the host, then members in tree order, consecutive. */
         if (nd->n_signers < 2 || nd->signer_indices[0] != 0) { err = GZ_TREE_I_SIGNERS; goto done; }
         for (k = 2; k < nd->n_signers; k++)
@@ -150,6 +151,8 @@ gz_tree_i_err_t gz_tree_import_build(secp256k1_context *ctx, const gz_tree_build
         out->node[i].parent_vout = (uint8_t)nd->parent_vout;
         out->node[i].tx_len = (uint16_t)nd->unsigned_tx.len;
         memcpy(out->node[i].tx, nd->unsigned_tx.data, nd->unsigned_tx.len);
+        out->node[i].spent_amount = nd->input_amount;
+        memcpy(out->node[i].spent_script, nd->spending_spk, 34);
     }
     err = GZ_TREE_I_OK;
 done:

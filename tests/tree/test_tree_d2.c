@@ -12,6 +12,17 @@
  * could take them alone from that height, which is the loss design 2
  * removes.
  *
+ * B2, the rules under D2 and check_import's top-down rebuild (2.4 (c)): the
+ * model builds every node with CLTV 0 and nSequence 1; after the rebuild
+ * (link check, nSequence 1, outpoints rewritten, txids recomputed) the
+ * import equals the model in every byte, outpoints included, and every
+ * sighash, for every T1 shape from 3 to 16 at 100, 1,000 and 10,000 sat/kvB;
+ * each fee is the INTERIM tree's. An import child whose outpoint is not its
+ * unpatched parent's txid and index, a changed funding outpoint, a changed
+ * spent amount or script, or a parent after its child: refused. Without the
+ * rebuild an honest D2 import never matches the rules (nothing could be
+ * signed). INTERIM trees are unchanged (test_tree_build's pinned txids).
+ *
  * THE KEYS ARE TEST KEYS (terms.md section 11). */
 #include "tree_test.h"
 #include "gazpacho/tree_import.h"
@@ -268,10 +279,187 @@ static void b1_end_height_ignored(void)
     CHECK(gz_tree_build(&in, &CR, &TREE) == GZ_TREE_B_ARGUMENT);
 }
 
+static gz_tree_t INTERIM_TREE;
+static gz_tree_import_t FRESH;
+
+/* A D2 tree of n members at `rate` from both builders; the import in IMPORT. */
+static void d2_pair(uint32_t n, uint64_t rate, gz_tree_build_in_t *in)
+{
+    static gz_tree_params_t p;           /* in->levels points into it */
+    t1_inputs(n, GZ_TREE_PROFILE_D2, &p, in);
+    in->tree_feerate = rate;
+    if (!gz_tree_requirement(p.levels, p.n_levels, n, 100000, rate, &in->funding_amount)) abort();
+    CHECK(gz_tree_build(in, &CR, &TREE) == GZ_TREE_B_OK);
+    CHECK(gz_tree_import_build(test_ctx(), in, &IMPORT) == GZ_TREE_I_OK);
+}
+
+static void b2_model_equals_import(void)
+{
+    static const uint64_t RATES[3] = {100, 1000, 10000};
+    uint32_t n, i;
+    size_t r;
+    for (r = 0; r < 3; r++)
+        for (n = 3; n <= 16; n++) {
+            gz_tree_build_in_t in;
+            int32_t at = 99;
+            d2_pair(n, RATES[r], &in);
+            /* The rules' D2 tree: no timeout, nSequence 1 in the bytes. */
+            for (i = 0; i < TREE.n_nodes; i++) {
+                const gz_tree_node_t *nd = &TREE.node[i];
+                CHECK(nd->cltv == 0 && nd->has_merkle == 0 && nd->nsequence == 1);
+                CHECK(nd->tx[42] == 1 && nd->tx[43] == 0 && nd->tx[44] == 0 && nd->tx[45] == 0);
+            }
+            /* The import as built has the pin's nSequence values, not 1. */
+            for (i = 0; i < IMPORT.n_nodes; i++)
+                CHECK(IMPORT.node[i].tx[42] == 0xfe || IMPORT.node[i].tx[42] == 0xff);
+            CHECK(gz_tree_import_compare(&in, &TREE, &IMPORT, &at) == GZ_CHK_OK && at == -1);
+            for (i = 0; i < TREE.n_nodes; i++) {
+                CHECK(memcmp(IMPORT.node[i].txid, TREE.node[i].txid, 32) == 0);
+                CHECK(memcmp(IMPORT.node[i].sighash, TREE.node[i].sighash, 32) == 0);
+                CHECK(IMPORT.node[i].tx_len == TREE.node[i].tx_len
+                      && memcmp(IMPORT.node[i].tx, TREE.node[i].tx, TREE.node[i].tx_len) == 0);
+                /* the outpoint: the funding for the root, the parent's D2 txid below */
+                if (TREE.node[i].parent < 0) CHECK(memcmp(TREE.node[i].tx + 5, in.funding_txid, 32) == 0);
+                else CHECK(memcmp(TREE.node[i].tx + 5, TREE.node[TREE.node[i].parent].txid, 32) == 0);
+            }
+            /* Each fee and amount is the INTERIM tree's (same sizes). */
+            in.profile = GZ_TREE_PROFILE_INTERIM;
+            CHECK(gz_tree_build(&in, &CR, &INTERIM_TREE) == GZ_TREE_B_OK);
+            CHECK(INTERIM_TREE.n_nodes == TREE.n_nodes);
+            for (i = 0; i < TREE.n_nodes; i++) {
+                const gz_tree_node_t *a = &TREE.node[i], *b = &INTERIM_TREE.node[i];
+                uint64_t fa = a->spent_amount, fb = b->spent_amount;
+                size_t o;
+                CHECK(a->tx_len == b->tx_len && a->n_out == b->n_out && a->spent_amount == b->spent_amount);
+                for (o = 0; o < a->n_out; o++) {
+                    CHECK(a->out_amount[o] == b->out_amount[o]);
+                    fa -= a->out_amount[o];
+                    fb -= b->out_amount[o];
+                }
+                CHECK(fa == fb && fa == gz_tree_fee(RATES[r], (uint32_t)a->n_out - 1));
+                CHECK(memcmp(a->txid, b->txid, 32) != 0);
+            }
+            /* The rule switched off: without the rebuild (the comparison
+             * run as INTERIM), an honest D2 import never equals the rules. */
+            CHECK(gz_tree_import_build(test_ctx(), &in, &IMPORT) == GZ_TREE_I_OK);   /* INTERIM bytes */
+            CHECK(gz_tree_import_compare(&in, &TREE, &IMPORT, &at) == GZ_CHK_C1_IMPORT_DIFFERS && at == 0);
+            in.profile = GZ_TREE_PROFILE_D2;
+            CHECK(gz_tree_import_build(test_ctx(), &in, &IMPORT) == GZ_TREE_I_OK);
+            in.profile = GZ_TREE_PROFILE_INTERIM;
+            CHECK(gz_tree_import_compare(&in, &TREE, &IMPORT, &at) == GZ_CHK_C1_IMPORT_DIFFERS && at == 0);
+            /* and the D2 output scripts of the rules are the B1 ones */
+            {
+                tally_t c = tally(&TREE, &IMPORT);
+                CHECK(c.spare == n && c.timeout == 0 && c.other == 0);
+            }
+        }
+    /* INTERIM: the comparison as before, sighashes included. */
+    {
+        gz_tree_build_in_t in;
+        gz_tree_params_t p;
+        int32_t at;
+        t1_inputs(8, GZ_TREE_PROFILE_INTERIM, &p, &in);
+        CHECK(gz_tree_build(&in, &CR, &TREE) == GZ_TREE_B_OK);
+        CHECK(gz_tree_import_build(test_ctx(), &in, &IMPORT) == GZ_TREE_I_OK);
+        CHECK(gz_tree_import_compare(&in, &TREE, &IMPORT, &at) == GZ_CHK_OK);
+        for (i = 0; i < TREE.n_nodes; i++) CHECK(TREE.node[i].nsequence != 1 && TREE.node[i].has_merkle == (i != 0));
+    }
+}
+
+/* Tampered imports: each refused, and where it is refused. */
+static void b2_tampered(void)
+{
+    gz_tree_build_in_t in;
+    int32_t at;
+    uint32_t i, child = 0;
+    d2_pair(8, 100, &in);
+    FRESH = IMPORT;
+    CHECK(gz_tree_import_compare(&in, &TREE, &IMPORT, &at) == GZ_CHK_OK);
+    for (i = 1; i < TREE.n_nodes; i++)
+        if (TREE.node[i].parent > 0) { child = i; break; }
+    CHECK(child > 1);
+    /* A child whose outpoint is not its unpatched parent's txid: refused at
+     * the link, though the rewrite would have replaced exactly those bytes. */
+    IMPORT = FRESH;
+    IMPORT.node[child].tx[5 + 7] ^= 1;
+    CHECK(gz_tree_import_compare(&in, &TREE, &IMPORT, &at) == GZ_CHK_C1_IMPORT_DIFFERS && at == (int32_t)child);
+    /* ... nor its parent's index. */
+    IMPORT = FRESH;
+    IMPORT.node[child].tx[37] ^= 1;
+    CHECK(gz_tree_import_compare(&in, &TREE, &IMPORT, &at) == GZ_CHK_C1_IMPORT_DIFFERS && at == (int32_t)child);
+    /* The import's index field agreeing with the changed byte: still refused
+     * (the child's own txid changed, so its children's links fail, and the
+     * links are compared with the rules' too). */
+    IMPORT = FRESH;
+    IMPORT.node[child].tx[37] ^= 1;
+    IMPORT.node[child].parent_vout ^= 1;
+    CHECK(gz_tree_import_compare(&in, &TREE, &IMPORT, &at) == GZ_CHK_C1_IMPORT_DIFFERS && at >= (int32_t)child);
+    /* The root's outpoint changed alone: its children no longer link to it. */
+    IMPORT = FRESH;
+    IMPORT.node[0].tx[5] ^= 1;
+    CHECK(gz_tree_import_compare(&in, &TREE, &IMPORT, &at) == GZ_CHK_C1_IMPORT_DIFFERS && at == 1);
+    /* A whole import built on another funding outpoint: every link of its own
+     * holds, so only the comparison of the root's outpoint bytes refuses it. */
+    {
+        gz_tree_build_in_t other = in;
+        other.funding_txid[0] ^= 1;
+        CHECK(gz_tree_import_build(test_ctx(), &other, &IMPORT) == GZ_TREE_I_OK);
+        CHECK(gz_tree_import_compare(&in, &TREE, &IMPORT, &at) == GZ_CHK_C1_IMPORT_DIFFERS && at == 0);
+        other = in;
+        other.funding_vout = 1;
+        CHECK(gz_tree_import_build(test_ctx(), &other, &IMPORT) == GZ_TREE_I_OK);
+        CHECK(gz_tree_import_compare(&in, &TREE, &IMPORT, &at) == GZ_CHK_C1_IMPORT_DIFFERS && at == 0);
+    }
+    /* Same bytes, but the import says it spends another amount or script:
+     * the sighash differs. */
+    IMPORT = FRESH;
+    IMPORT.node[3].spent_amount += 1;
+    CHECK(gz_tree_import_compare(&in, &TREE, &IMPORT, &at) == GZ_CHK_C1_IMPORT_DIFFERS && at == 3);
+    IMPORT = FRESH;
+    IMPORT.node[3].spent_script[9] ^= 1;
+    CHECK(gz_tree_import_compare(&in, &TREE, &IMPORT, &at) == GZ_CHK_C1_IMPORT_DIFFERS && at == 3);
+    /* One satoshi moved from an output to the fee of a node with children:
+     * refused (its txid changes, so its child's link fails first). */
+    IMPORT = FRESH;
+    IMPORT.node[TREE.node[child].parent].tx[47] ^= 1;
+    CHECK(gz_tree_import_compare(&in, &TREE, &IMPORT, &at) == GZ_CHK_C1_IMPORT_DIFFERS && at >= TREE.node[child].parent);
+    /* A parent listed after its child. */
+    IMPORT = FRESH;
+    IMPORT.node[1].parent = 5;
+    CHECK(gz_tree_import_compare(&in, &TREE, &IMPORT, &at) == GZ_CHK_C1_IMPORT_DIFFERS && at == 1);
+    IMPORT = FRESH;
+    IMPORT.node[1].parent = -2;
+    CHECK(gz_tree_import_compare(&in, &TREE, &IMPORT, &at) == GZ_CHK_C1_IMPORT_DIFFERS && at == 1);
+    /* A scriptSig byte, a second input: not a tree transaction. */
+    IMPORT = FRESH;
+    IMPORT.node[2].tx[41] = 1;
+    CHECK(gz_tree_import_compare(&in, &TREE, &IMPORT, &at) == GZ_CHK_C1_IMPORT_DIFFERS && at == 2);
+    /* The nSequence of a transaction no other spends (a leaf transaction) is
+     * replaced by 1 whatever the import wrote: the rebuild's own step. On a
+     * transaction with children it is covered by their links. */
+    IMPORT = FRESH;
+    IMPORT.node[TREE.leaf_state[0]].tx[43] = 0x12;
+    CHECK(gz_tree_import_compare(&in, &TREE, &IMPORT, &at) == GZ_CHK_OK);
+    IMPORT = FRESH;
+    IMPORT.node[1].tx[43] = 0x12;
+    CHECK(gz_tree_import_compare(&in, &TREE, &IMPORT, &at) == GZ_CHK_C1_IMPORT_DIFFERS && at > 1);
+    /* A node count that differs; NULL arguments. */
+    IMPORT = FRESH;
+    IMPORT.n_nodes--;
+    CHECK(gz_tree_import_compare(&in, &TREE, &IMPORT, &at) == GZ_CHK_C1_IMPORT_DIFFERS && at == -1);
+    CHECK(gz_tree_import_compare(NULL, &TREE, &FRESH, &at) == GZ_CHK_ARGUMENT);
+    CHECK(gz_tree_import_compare(&in, NULL, &FRESH, &at) == GZ_CHK_ARGUMENT);
+    CHECK(gz_tree_import_compare(&in, &TREE, NULL, &at) == GZ_CHK_ARGUMENT);
+    IMPORT = FRESH;
+    CHECK(gz_tree_import_compare(&in, &TREE, &IMPORT, NULL) == GZ_CHK_OK);
+}
+
 int main(void)
 {
     gz_tree_secp_crypto(test_ctx(), &CR);
     b1_no_merkle_root();
     b1_end_height_ignored();
+    b2_model_equals_import();
+    b2_tampered();
     return check_done();
 }

@@ -448,8 +448,43 @@ typedef struct {
         uint8_t parent_vout;
         uint16_t tx_len;
         uint8_t tx[GZ_TREE_MAX_TX];
+        /* What the import says this node spends (input_amount, spending_spk):
+         * the sighash is computed over the import's bytes with these and
+         * compared with the rules' (gz_tree_import_compare). */
+        uint64_t spent_amount;
+        uint8_t spent_script[34];
+        /* Work space of gz_tree_import_compare: the import's own txid of its
+         * bytes as built (before the D2 rebuild), then the txid and sighash of
+         * the bytes compared. */
+        uint8_t import_txid[32];
+        uint8_t txid[32];
+        uint8_t sighash[32];
     } node[GZ_TREE_MAX_NODES];
 } gz_tree_import_t;
+
+/* C1's comparison of the import with the rules' tree `t`, built from `bi`.
+ * Under the D2 profile it first rebuilds the import's transactions top-down
+ * (DESIGN-2-BUILD.md 2.4 (c), fix round 1 M1), because the pinned builder
+ * writes its own nSequence values and every child's outpoint covers its
+ * parent's nSequence. In node order (a parent before its children), for each
+ * import transaction below the root:
+ *   1. its outpoint must be the txid of the import's own UNPATCHED parent
+ *      and the import's parent_vout (the import's links, proven before
+ *      anything is changed);
+ *   2. its nSequence is set to 1 (4 bytes at offset 42 of the unsigned,
+ *      non-witness serialization: version 4, input count 1, outpoint 36,
+ *      empty scriptSig 1);
+ *   3. its outpoint txid is rewritten to the REBUILT parent's txid;
+ *   4. its txid is recomputed for its children.
+ * The root gets step 2 only: its outpoint, the funding output, is compared
+ * with the rules' like every other byte. Then, in both profiles, every byte
+ * of every transaction, outpoints included, the parent links, kinds and
+ * signer counts, and the BIP 341 sighash of each (the import's bytes with
+ * the import's spent amount and script) must equal the rules'. Each
+ * transaction keeps its size, so its fee is unchanged.
+ * `im` is modified (its bytes become the rebuilt ones). Returns GZ_CHK_OK,
+ * or GZ_CHK_C1_IMPORT_DIFFERS with *at the node (-1 for the count). */
+gz_chk_t gz_tree_import_compare(const gz_tree_build_in_t *bi, const gz_tree_t *t, gz_tree_import_t *im, int32_t *at);
 
 typedef struct {
     /* The lobby, as the member stored it. */

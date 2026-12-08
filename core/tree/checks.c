@@ -207,22 +207,76 @@ static int check_funding(const gz_tree_member_in_t *in, const gz_tree_proposal_t
     return 1;
 }
 
+/* Offsets in the unsigned, non-witness serialization of a one-input tree
+ * transaction (model.c serialise): version 4, input count 1, then the
+ * outpoint (txid 32, index 4), the scriptSig length 1 (empty), nSequence 4. */
+#define TX_OUTPOINT_AT 5
+#define TX_VOUT_AT     37
+#define TX_SCRIPTSIG_AT 41
+#define TX_SEQUENCE_AT 42
+
+gz_chk_t gz_tree_import_compare(const gz_tree_build_in_t *bi, const gz_tree_t *t, gz_tree_import_t *im, int32_t *at)
+{
+    uint32_t i;
+    int32_t dummy;
+    int d2;
+    if (!at) at = &dummy;
+    *at = -1;
+    if (!bi || !t || !im) return GZ_CHK_ARGUMENT;
+    d2 = bi->profile == GZ_TREE_PROFILE_D2;
+    if (im->n_nodes != t->n_nodes) return GZ_CHK_C1_IMPORT_DIFFERS;
+    /* The rebuild, top-down (tree.h): node order puts a parent before its
+     * children, which is required here, not assumed. */
+    for (i = 0; i < im->n_nodes; i++) {
+        uint8_t *tx = im->node[i].tx;
+        size_t len = im->node[i].tx_len;
+        int32_t par = im->node[i].parent;
+        gz_tx_info_t info;
+        *at = (int32_t)i;
+        if (len > GZ_TREE_MAX_TX || !gz_tx_parse(tx, len, &info) || info.n_in != 1 || info.in_at != TX_OUTPOINT_AT
+            || tx[TX_SCRIPTSIG_AT] != 0 || par < -1 || par >= (int32_t)i)
+            return GZ_CHK_C1_IMPORT_DIFFERS;
+        gz_tx_txid(tx, len, im->node[i].import_txid);
+        if (d2) {
+            if (par >= 0) {
+                /* 1. The import's own link: its unpatched parent's txid and index. */
+                if (!tr_eq(tx + TX_OUTPOINT_AT, im->node[par].import_txid, 32)
+                    || tr_rd_le32(tx + TX_VOUT_AT) != im->node[i].parent_vout)
+                    return GZ_CHK_C1_IMPORT_DIFFERS;
+                /* 3. The rebuilt parent's txid. */
+                memcpy(tx + TX_OUTPOINT_AT, im->node[par].txid, 32);
+            }
+            tr_le32(tx + TX_SEQUENCE_AT, GZ_TREE_D2_NSEQUENCE);     /* 2. */
+        }
+        gz_tx_txid(tx, len, im->node[i].txid);                     /* 4. */
+        if (!gz_tx_sighash1(tx, len, im->node[i].spent_amount, im->node[i].spent_script, 34, im->node[i].sighash))
+            return GZ_CHK_C1_IMPORT_DIFFERS;
+    }
+    /* Every byte (outpoints included), the links, kinds, signers, and the sighash. */
+    for (i = 0; i < t->n_nodes; i++) {
+        const gz_tree_node_t *n = &t->node[i];
+        *at = (int32_t)i;
+        if (im->node[i].tx_len != n->tx_len || !tr_eq(im->node[i].tx, n->tx, n->tx_len)
+            || im->node[i].parent != n->parent || im->node[i].parent_vout != n->parent_vout
+            || im->node[i].kind != n->kind || im->node[i].n_signers != 1 + n->count
+            || !tr_eq(im->node[i].sighash, n->sighash, 32))
+            return GZ_CHK_C1_IMPORT_DIFFERS;
+    }
+    *at = -1;
+    return GZ_CHK_OK;
+}
+
 /* C1's comparison with the import, and C8's leaf-kind row on the import's own
  * labels (is_ps_leaf and the signer count). */
 static int check_import(const gz_tree_member_in_t *in, const gz_tree_build_in_t *bi, const gz_tree_t *t,
                         gz_tree_verdict_t *v)
 {
-    const gz_tree_import_t *im = in->import_out;
+    gz_tree_import_t *im = in->import_out;
     uint32_t i, leaves = 0;
+    int32_t at;
+    gz_chk_t c;
     if (!in->import_build(in->import_ctx, bi, in->import_out)) return fail(v, GZ_CHK_C1_IMPORT_FAILED, -1);
-    if (im->n_nodes != t->n_nodes) return fail(v, GZ_CHK_C1_IMPORT_DIFFERS, -1);
-    for (i = 0; i < t->n_nodes; i++) {
-        const gz_tree_node_t *n = &t->node[i];
-        if (im->node[i].tx_len != n->tx_len || !tr_eq(im->node[i].tx, n->tx, n->tx_len)
-            || im->node[i].parent != n->parent || im->node[i].parent_vout != n->parent_vout
-            || im->node[i].kind != n->kind || im->node[i].n_signers != 1 + n->count)
-            return fail(v, GZ_CHK_C1_IMPORT_DIFFERS, (int32_t)i);
-    }
+    if ((c = gz_tree_import_compare(bi, t, im, &at)) != GZ_CHK_OK) return fail(v, c, at);
     for (i = 0; i < t->n_nodes; i++) {
         int leaf = t->node[i].kind == GZ_NODE_LEAF_STATE;
         if (im->node[i].is_ps_leaf != leaf || (leaf && im->node[i].n_signers != 2))
