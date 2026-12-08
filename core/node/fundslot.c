@@ -228,6 +228,18 @@ gz_status_t gz_fd_apply(gz_node_t *c, const uint8_t scope[32], gz_action_list_t 
     return fd_nested(c, ENG_FUNDING, fd_apply_call, (void *)scope, out);
 }
 
+static gz_status_t fd_host_drop_call(gz_node_t *c, void *a, gz_action_list_t *out)
+{
+    return gz_fund_host_drop(c->fund, (const uint8_t *)a, out);
+}
+
+/* The host's funding whose exit plan was refused (D33, rev162 H1): its plan released and Failed, never signed. */
+gz_status_t gz_fd_host_drop(gz_node_t *c, const uint8_t scope[32], gz_action_list_t *out)
+{
+    if (!c->fund_on) return GZ_OK;
+    return fd_nested(c, ENG_FUNDING, fd_host_drop_call, (void *)scope, out);
+}
+
 /* ---- the member's Complete outcome --------------------------------------------- */
 
 static gz_status_t fd_acked_call(gz_node_t *c, void *a, gz_action_list_t *out)
