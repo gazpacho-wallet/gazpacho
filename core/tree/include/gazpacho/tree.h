@@ -503,11 +503,15 @@ typedef struct {
         uint8_t sighash[32];
     } node[GZ_TREE_MAX_NODES];
     /* Design 2: the import's distribution transaction (import_distribution)
-     * and our rebuild of it, for the comparison. */
-    size_t dist_len;
+     * and our rebuild of it, for the comparison, and the rebuild as record
+     * 44. Work space here rather than on the stack (no scope poisoning in a
+     * sanitizer build of the isolated core). */
+    size_t dist_len, rules_len, rec44_len;
     uint8_t dist_tx[GZ_PAYOUT_TX_MAX];
     uint8_t dist_sighash[32];
     uint8_t rules_tx[GZ_PAYOUT_TX_MAX];
+    uint8_t rules_txid[32], rules_sighash[32];
+    uint8_t rec44[GZ_PAYOUT_TX_MAX];
 } gz_tree_import_t;
 
 /* C1's comparison of the import with the rules' tree `t`, built from `bi`.

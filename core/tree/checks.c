@@ -692,21 +692,22 @@ static int check_distribution(const gz_tree_member_in_t *in, const gz_tree_propo
 {
     gz_tree_import_t *im = in->import_out;
     const gz_payout_t *d = &in->payouts_out->p[0];
-    uint8_t txid[32], sh[32], rec[GZ_PAYOUT_TX_MAX];
-    size_t len, rl;
+    size_t len;
     if (in->payouts_out->n < 1 || d->kind != GZ_PAYOUT_DISTRIBUTION
-        || gz_payout_tx(in->payouts_out, d, p->payout_scripts, im->rules_tx, sizeof im->rules_tx, &len, txid, sh)
-               != GZ_PAYOUT_OK)
+        || gz_payout_tx(in->payouts_out, d, p->payout_scripts, im->rules_tx, sizeof im->rules_tx, &im->rules_len,
+                        im->rules_txid, im->rules_sighash) != GZ_PAYOUT_OK)
         return fail(v, GZ_CHK_C2_PAYOUT_DIFFERS, -1);
+    len = im->rules_len;
     im->dist_len = 0;
     if (!in->import_distribution(in->import_ctx, bi, p->payout_scripts, E, im->dist_tx, sizeof im->dist_tx,
                                  &im->dist_len, im->dist_sighash))
         return fail(v, GZ_CHK_C1_IMPORT_FAILED, -1);
-    if (im->dist_len != len || !tr_eq(im->dist_tx, im->rules_tx, len) || !tr_eq(im->dist_sighash, sh, 32))
+    if (im->dist_len != len || !tr_eq(im->dist_tx, im->rules_tx, len) || !tr_eq(im->dist_sighash, im->rules_sighash, 32))
         return fail(v, GZ_CHK_C1_IMPORT_DIFFERS, -1);
     if (p->has_distribution) {
-        rl = gz_tree_record44(im->rules_tx, len, rec, sizeof rec);
-        if (rl == 0 || p->distribution_len != rl || !tr_eq(p->distribution, rec, rl))
+        im->rec44_len = gz_tree_record44(im->rules_tx, len, im->rec44, sizeof im->rec44);
+        if (im->rec44_len == 0 || p->distribution_len != im->rec44_len
+            || !tr_eq(p->distribution, im->rec44, im->rec44_len))
             return fail(v, GZ_CHK_C2_PAYOUT_DIFFERS, -1);
     }
     return 1;
