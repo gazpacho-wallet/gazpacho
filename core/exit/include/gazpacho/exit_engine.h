@@ -63,6 +63,7 @@
 #define GZ_XE_REC_ENDED   0x0007000cu
 #define GZ_XE_REC_SWEEP   0x00070010u
 #define GZ_XE_REC_SWEEP_DONE 0x00070012u
+#define GZ_XE_REC_RELEASE 0x00070016u          /* host: outpoints released from the fee hold (P5) */
 #define GZ_XE_REC_SEEN    0x00080002u
 /* The node's (core/node/exitslot.c): the member's factory is Live (field 0, the scope). */
 #define GZ_XS_REC_LIVE    0x00070020u
@@ -79,6 +80,7 @@
 #define GZ_XE_WHY_USER         1
 #define GZ_XE_WHY_DEADLINE     2
 #define GZ_XE_WHY_HOST_RECOVER 3
+#define GZ_XE_WHY_HOST_AUTO    4   /* the host's engine started by itself (6.8, "The automatic start") */
 
 /* ended_how. */
 #define GZ_XE_END_TREE_PATH_DONE   1
@@ -91,6 +93,15 @@
 #define GZ_XE_SWEEP_SETTLED 1
 #define GZ_XE_SWEEP_DEAD    2
 #define GZ_XE_SWEEP_RETIRED 3
+#define GZ_XE_SWEEP_HELD    4   /* retired after fee refusals, and an input is now held (6.8) */
+
+/* The fee hold (exit.md 6.8, "A sweep below every server's floor"). */
+#define GZ_XE_FEE_HOLD      2u  /* fee retirements that hold an outpoint */
+
+/* The tree profile the host derives from the held tree's bytes (exit.md 6.8,
+ * "The host's profile check"; safety-rule.md 12). A plan is made only for
+ * an INTERIM tree; 0 is never valid in a plan. */
+#define GZ_XE_PROFILE_INTERIM 1
 
 /* spend_seen classes (exit.md 8). */
 #define GZ_XE_S1   1
@@ -112,6 +123,11 @@ typedef struct {
     uint64_t in_amount;
     uint64_t chan_amount, spare_amount;        /* leaf transactions only */
     uint32_t spare_csv;
+    /* Host, leaf transactions: the channel output's own host-leaf height
+     * (exit.md 6.8, "The host's profile check"): the node's cltv when the
+     * output's script carries the host-only leaf at that height, else 0
+     * (never offered). Saved in exit_plan field 20. */
+    uint32_t chan_cltv;
 } gz_xe_node_t;
 
 typedef struct {
@@ -134,6 +150,7 @@ typedef struct {
     gz_xe_node_t node[GZ_XE_MAX_NODES];
     gz_xe_step_t step[GZ_XE_MAX_STEPS];
     uint8_t owed[GZ_TREE_MAX_MEMBERS / 8];     /* host: members owed something (H15) */
+    uint8_t profile;                           /* host: GZ_XE_PROFILE_INTERIM; member 0 */
 } gz_xe_plan_t;
 
 /* The held, signed tree (exit.md 6.8, "The plan"). `sigs[i]` is node i's
@@ -144,6 +161,7 @@ typedef struct {
     const gz_tree_t *tree;
     const uint8_t (*sigs)[64];
     const uint8_t (*member_keys)[33];          /* tree order */
+    const uint8_t *host_key;                   /* host: its factory key (33), for the profile check */
     uint32_t n_members;
     uint32_t end_height;
     gz_exit_consts_t c;
@@ -161,16 +179,44 @@ typedef enum {
     GZ_XE_PLAN_NOT_OURS,       /* not the member's own key, or not its own one-member leaf */
     GZ_XE_PLAN_BAD_TREE,       /* the transactions do not chain, or are not TRUC with a P2A last */
     GZ_XE_PLAN_BAD_SIGNATURE,  /* the verifier refused a step */
-    GZ_XE_PLAN_NOT_TREE_HALF   /* the member holds a channel or a balance */
+    GZ_XE_PLAN_NOT_TREE_HALF,  /* the member holds a channel or a balance */
+    GZ_XE_PLAN_PAYOUT_TREE     /* host: the tree's derived profile is not INTERIM (`payout_tree`) */
 } gz_xe_plan_err_t;
 
 /* The member's plan: its own path, root first. */
 gz_xe_plan_err_t gz_xe_plan_member(const gz_xe_tree_in_t *in, uint32_t member, const uint8_t own_key[33],
                                    gz_xe_plan_t *out);
 /* The host's plan: every tree transaction, the root kickoff its one step.
- * `owed` is a bitmap of members owed something (member i: bit i % 8 of byte
- * i / 8), or NULL for none. */
+ * `owed` is the owed snapshot (gz_xe_owed_snapshot), a bitmap of members owed
+ * something (member i: bit i % 8 of byte i / 8). Required: NULL is refused
+ * (`GZ_XE_PLAN_ARGUMENT`), never read as "nobody owed" (fails closed, D2).
+ * The profile is derived from the held tree's bytes first; anything but
+ * INTERIM is refused (`GZ_XE_PLAN_PAYOUT_TREE`) and no plan is made. */
 gz_xe_plan_err_t gz_xe_plan_host(const gz_xe_tree_in_t *in, const uint8_t *owed, gz_xe_plan_t *out);
+
+/* The host-side profile check alone (exit.md 6.8; safety-rule.md 12):
+ * GZ_XE_PROFILE_INTERIM when every tree input below the root carries the
+ * host-only timeout leaf (cltv != 0, its Merkle root the leaf rebuilt from
+ * cltv and `host_key`), the root spends with none, and every output is one
+ * an INTERIM tree has (no payout); 0 otherwise, or for bad arguments. */
+int gz_xe_profile_host(const gz_tree_t *t, const uint8_t host_key[33]);
+
+/* ---- the owed snapshot (host, H15; exit.md 6.8 "The owed snapshot") ------ */
+
+#define GZ_XE_OWED_NO      0   /* the channel side knows the member is owed nothing */
+#define GZ_XE_OWED_YES     1
+#define GZ_XE_OWED_UNKNOWN 2   /* any answer but NO counts as owed */
+
+/* The composite's hook on the channel side: member i's state. */
+typedef int (*gz_xe_owed_fn)(void *ctx, uint32_t member);
+
+/* Build the snapshot for `n_members`, failing closed: a NULL hook, or any
+ * answer but GZ_XE_OWED_NO, sets the member's bit. Members from n_members
+ * up are left clear. */
+void gz_xe_owed_snapshot(gz_xe_owed_fn fn, void *ctx, uint32_t n_members, uint8_t out[GZ_TREE_MAX_MEMBERS / 8]);
+
+/* The hook until a channel engine exists: no channels, so nobody owed. */
+int gz_xe_owed_no_channels(void *ctx, uint32_t member);
 
 /* ---- the sweep port (host) ---------------------------------------------- */
 
@@ -190,13 +236,20 @@ typedef struct {
 /* Program-supplied, over the host's signer and wallet. `sweep` builds and
  * signs ONE transaction spending exactly in[0..n) in that order through
  * the host-only leaf, input i's sequence in[i].csv when it is not 0, lock
- * time `locktime`, paying the host's wallet. Returns 1 and the signed bytes,
- * or 0 (an outcome: retried at the next tip). */
+ * time `locktime`, paying the host's wallet at `rate` sat/kvB (the rate of
+ * exit_started, or of the inputs' exit_release). Returns 1 and the signed
+ * bytes, or 0 (an outcome: retried at the next tip).
+ *
+ * `fee_rate` (optional) is the wallet's on-chain fee setting in sat/kvB, read
+ * at an automatic start; NULL or 0 means GZ_XE_RATE_DEFAULT. */
 typedef struct {
     int (*sweep)(void *ctx, const uint8_t scope[32], const gz_xe_sweep_in_t *in, size_t n, uint32_t locktime,
-                 uint8_t *tx, size_t cap, size_t *tx_len);
+                 uint32_t rate, uint8_t *tx, size_t cap, size_t *tx_len);
+    uint32_t (*fee_rate)(void *ctx);
     void *ctx;
 } gz_xe_port_t;
+
+#define GZ_XE_RATE_DEFAULT 100u   /* sat/kvB: 0.1 sat/vB, the wallet's Slice 1 setting (local-api.md 18) */
 
 /* ---- the engine's state -------------------------------------------------- */
 
@@ -226,7 +279,15 @@ typedef struct {
     int bcast_known;
     uint32_t last_seen;        /* the last tip it was seen spending an input, in a block or a
                                   mempool; born_tip until then (review B of #104, M-1) */
+    uint8_t fee_refused;       /* its last broadcast was refused with class `fee` (6.8) */
 } gz_xe_sweep_t;
+
+/* One sweepable outpoint's fee hold (6.8): its fee retirements (memory,
+ * rebuilt from exit_sweep_done and exit_release) and its release rate. */
+typedef struct {
+    uint8_t fee_count;         /* fee retirements since its last release; held at GZ_XE_FEE_HOLD */
+    uint32_t rate;             /* the rate of its latest exit_release; 0 none (the start's rate) */
+} gz_xe_hold_t;
 
 typedef struct {
     uint8_t scope[32];
@@ -234,6 +295,8 @@ typedef struct {
     int have_plan, started, ended;
     uint8_t reason, ended_how;
     uint32_t started_tip;                      /* exit_started's tip; 0 before */
+    uint32_t rate;                             /* host: the sweeps' rate from exit_started */
+    gz_batch_id_t started_at;                  /* the batch exit_started was loaded from; 0 none */
     gz_xe_plan_t plan;
     uint32_t tip;
     int tip_known, tip_synced;
@@ -244,6 +307,9 @@ typedef struct {
     gz_xe_fact_t spare[GZ_XE_MAX_NODES];       /* and output 1 */
     gz_xe_fact_t anchor[GZ_XE_MAX_STEPS];      /* step i's anchor */
     gz_xe_fact_t txw[GZ_XE_MAX_NODES];         /* node i's txid, watched once its input's watch failed */
+    /* The fee hold of each sweepable outpoint: node i's input, its channel
+     * output and its spare (a leaf node has three). */
+    gz_xe_hold_t hold_in[GZ_XE_MAX_NODES], hold_chan[GZ_XE_MAX_NODES], hold_spare[GZ_XE_MAX_NODES];
     struct {
         uint8_t state;                         /* journaled: 0, SENT, CONFIRMED or BURIED */
         uint8_t late;                          /* exit_step_late noted this incarnation */
@@ -277,18 +343,100 @@ gz_status_t gz_xe_init(gz_xe_t *x, const uint8_t scope[32], const gz_xe_port_t *
 #define GZ_XE_REFUSED_SCOPE     2   /* the plan is for another factory */
 #define GZ_XE_REFUSED_NO_TIP    3   /* no tip known yet (`chain_in_doubt`) */
 #define GZ_XE_REFUSED_NO_PLAN   4   /* begin with no plan given or held */
+#define GZ_XE_REFUSED_PROFILE   5   /* a host plan whose profile is not INTERIM (`payout_tree`) */
+#define GZ_XE_REFUSED_NOT_HELD  6   /* release: not started, ended, or an outpoint not held */
 
 /* Save the plan when the factory goes live, and again whenever it changes
  * before the exit starts (journal.md 9.1): appends the save of exit_plan;
- * a later plan replaces the earlier. *refused: 0 saved, or a refusal. */
+ * a later plan replaces the earlier. *refused: 0 saved, or a refusal. A host
+ * plan also gets the planned engine's one watch, on the funding outpoint:
+ * from then on the engine starts by itself (6.8, "The automatic start"). */
 gz_status_t gz_xe_set_plan(gz_xe_t *x, const gz_xe_plan_t *plan, gz_action_list_t *out, int *refused);
 
 /* Start the exit (exit.md 6.3 steps 0 to 2, the tree half; the host's
  * recovery) with `plan`, or with the plan held when it is NULL. Appends the
  * save of exit_plan (when given) and exit_started, and the watches; the
- * plan is fixed from then on. *refused: 0 started, or a refusal. */
-gz_status_t gz_xe_begin(gz_xe_t *x, const gz_xe_plan_t *plan, uint8_t reason, gz_action_list_t *out,
+ * plan is fixed from then on. `rate`: the host's sweep rate in sat/kvB,
+ * saved in exit_started (required, not 0, for a host plan; ignored for a
+ * member's). *refused: 0 started, or a refusal. */
+gz_status_t gz_xe_begin(gz_xe_t *x, const gz_xe_plan_t *plan, uint8_t reason, uint32_t rate, gz_action_list_t *out,
                         int *refused);
+
+/* Release held outpoints (6.8, "Release"): after a start, every one of
+ * ops[0..n) held below the floor. Appends the save of exit_release (the
+ * composite puts it in the batch with the spent preview id); their counts
+ * reset and their sweeps are made at `rate` from the next synced tip, and
+ * again after a restart. *refused: 0, or GZ_XE_REFUSED_NOT_HELD. */
+gz_status_t gz_xe_release(gz_xe_t *x, const gz_outpoint_t *ops, size_t n, uint32_t rate, gz_action_list_t *out,
+                          int *refused);
+
+/* ---- the preview (host; exit.md 6.8 "The preview"; D6) ------------------- */
+
+#define GZ_XE_PV_MAX_TX  (3u * GZ_XE_MAX_NODES + 1u)   /* every sweepable outpoint alone, and the kickoff */
+#define GZ_XE_PV_MAX_IN  (3u * GZ_XE_MAX_NODES)
+
+#define GZ_XE_PV_TREE  1   /* the root kickoff (its bytes are the plan's step 0) */
+#define GZ_XE_PV_SWEEP 2
+
+/* Why an outpoint is held (local-api.md 15.6 `held[].why`). */
+#define GZ_XE_HELD_OWED        1   /* member_owed */
+#define GZ_XE_HELD_WATCH       2   /* watch_failed */
+#define GZ_XE_HELD_ELSEWHERE   3   /* spent_elsewhere */
+#define GZ_XE_HELD_FLOOR       4   /* below_floor */
+#define GZ_XE_HELD_NO_LEAF     5   /* a channel output without the host leaf: never the host's */
+
+typedef struct {
+    uint8_t kind;                  /* GZ_XE_PV_* */
+    uint32_t tip;                  /* the tip it is sent at (valid_from_tip); mined from tip + 1 */
+    uint32_t locktime, rate;       /* a sweep's */
+    uint32_t first_in, n_in;       /* a sweep's inputs: in[first_in .. first_in + n_in) */
+    uint64_t amount_in;
+} gz_xe_pv_tx_t;
+
+typedef struct {
+    gz_outpoint_t outpoint;
+    uint16_t node;
+    uint8_t what;                  /* GZ_XE_OUT_* */
+    uint8_t why;                   /* GZ_XE_HELD_* */
+} gz_xe_pv_held_t;
+
+/* Large (about 300 KB): allocate it. */
+typedef struct {
+    uint32_t tip;                  /* the tip it was computed at */
+    uint32_t start_tip;            /* the tip the engine starts (or started) at */
+    int started;                   /* the engine had started already */
+    uint32_t first_valid;          /* the first tip at which a transaction is listed; 0 none */
+    size_t n_tx, n_in, n_held;
+    gz_xe_pv_tx_t tx[GZ_XE_PV_MAX_TX];
+    gz_xe_sweep_in_t in[GZ_XE_PV_MAX_IN];
+    gz_xe_pv_held_t held[GZ_XE_PV_MAX_IN];
+    /* Work space of the walk (the core allocates nothing). */
+    uint32_t w_height[GZ_XE_MAX_NODES];        /* the block node i's transaction is (assumed) mined in; 0 none */
+    uint8_t w_state[3][GZ_XE_MAX_NODES];       /* each sweepable outpoint's state in the walk */
+    uint32_t w_slot[GZ_XE_MAX_SWEEPS];         /* the tip each busy sweep slot frees at; 0 free */
+} gz_xe_schedule_t;
+
+typedef enum {
+    GZ_XE_PV_OK = 0,
+    GZ_XE_PV_ARGUMENT,             /* NULL, or not a host engine */
+    GZ_XE_PV_NO_PLAN,              /* `no_recovery_plan` */
+    GZ_XE_PV_PAYOUT,               /* `payout_tree` */
+    GZ_XE_PV_IN_DOUBT,             /* `chain_in_doubt`: no synced tip, a watch not answered, or a
+                                      planned engine whose funding is spent (its start or end is due) */
+    GZ_XE_PV_ENDED                 /* `nothing_to_recover`: the recovery has ended */
+} gz_xe_pv_err_t;
+
+/* The schedule the engine follows from `x`'s state if nothing else happens
+ * on chain: no new spends, every transaction it sends mined in the next
+ * block, the program unlocked at every tip. `start_now`: for an engine not
+ * started, 1 starts it at the tip (the recover call), 0 at the automatic
+ * start. Shares the due test with the engine (one function). Pure: `x` is
+ * not changed. `tip` must be the engine's synced tip. */
+gz_xe_pv_err_t gz_xe_preview_host(const gz_xe_t *x, uint32_t tip, int start_now, gz_xe_schedule_t *out);
+
+/* The automatic start's first rule: (the smallest cltv among the root
+ * kickoff's outputs) - A; 0 when the plan has none. */
+uint32_t gz_xe_auto_begin(const gz_xe_plan_t *p);
 
 /* The composite's engine interface (core/node/engine.h): load, resume and
  * handle. Load takes the engine's own records for its scope and ignores

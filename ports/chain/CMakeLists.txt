@@ -111,6 +111,22 @@ if(CURL_FOUND)
   add_test(NAME chain_tool_usage COMMAND gz-chain --help)
   set_tests_properties(chain_tool_usage PROPERTIES PASS_REGULAR_EXPRESSION "usage: gz-chain")
 
+  # gz-chain-test: the same tool with --test-regtest (the local test chain, for
+  # the regtest half of plan S12: program_packages). Tests only, never installed.
+  add_executable(gz-chain-test tools/gz-chain.c)
+  target_link_libraries(gz-chain-test PRIVATE gazpacho_chain_curl)
+  target_compile_options(gz-chain-test PRIVATE ${GZ_CHAIN_WARNINGS})
+  target_compile_definitions(gz-chain-test PRIVATE GZ_CHAIN_TOOL_TEST)
+  add_test(NAME chain_tool_regtest_needs_server
+    COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/expect-exit.sh 2 "the local test chain needs --server"
+            $<TARGET_FILE:gz-chain-test> --test-regtest tip)
+  add_test(NAME chain_tool_release_has_no_regtest
+    COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/expect-exit.sh 2 "unknown option --test-regtest"
+            $<TARGET_FILE:gz-chain> --test-regtest --server http://127.0.0.1:1 tip)
+  # ...and its bytes do not hold the option at all (as release_build.py checks gazpacho).
+  add_test(NAME chain_tool_release_has_no_regtest_bytes
+    COMMAND sh -c "! grep -q -a -- --test-regtest \"$1\"" sh $<TARGET_FILE:gz-chain>)
+
   # The real transport and the tool against servers started on this machine
   # only (127.0.0.1): a hostile HTTP server, HTTPS servers with bad
   # certificates, and two small Esplora look-alikes. Needs python3 and the

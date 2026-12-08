@@ -59,6 +59,19 @@ typedef enum {
     GZ_BROADCAST_UNREACHABLE    /* no server answered */
 } gz_broadcast_outcome_t;
 
+/* The program's class of a refusal (spec/exit.md 6.8, "A sweep below every
+ * server's floor"): each answering server's reject reason mapped to one class;
+ * FEE only when every server that answered refused for a fee reason (Core's
+ * `min relay fee not met`, `mempool min fee not met`, `insufficient fee`).
+ * 0, not given, never counts as FEE. */
+typedef enum {
+    GZ_REFUSAL_UNKNOWN = 0,
+    GZ_REFUSAL_FEE,
+    GZ_REFUSAL_NON_FINAL,
+    GZ_REFUSAL_MISSING_INPUTS,
+    GZ_REFUSAL_OTHER
+} gz_refusal_class_t;
+
 typedef struct {
     gz_chain_kind_t kind;
     gz_outpoint_t outpoint;  /* OUTPOINT_SPENT: the watched outpoint */
@@ -77,6 +90,7 @@ typedef struct {
     gz_broadcast_outcome_t outcome; /* BROADCAST_RESULT */
     gz_bytes_t reason;       /* BROADCAST_RESULT, REFUSED: printable ASCII, at most 127
                                 bytes, the first refusing server's words */
+    uint8_t refusal;         /* BROADCAST_RESULT, REFUSED: a gz_refusal_class_t; 0 not given */
     uint32_t gen;            /* WATCH_SYNCED, WATCH_FAILED, WATCH_PENDING: the generation of
                                 the watch's setting this answers (action.h, GENERATIONS);
                                 0: not given */
