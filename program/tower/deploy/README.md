@@ -1,0 +1,39 @@
+# Running a Gazpacho tower
+
+**Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.**
+
+The tower (`spec/watchtower.md`) holds members' encrypted, pre-signed penalties and broadcasts them when a revoked state appears. It holds no key of anyone's coins. This folder packages it as a systemd template unit, one instance per network (`docs/design-2026-12/TOWER-BUILD.md` TB-P5, decisions register row 176).
+
+**Not yet:** the listener members connect to (TB-S1, TB-P3). Until it lands, this program follows the chain and answers breaches for the blobs in its store, and the test build (`gazpacho-tower-test`) takes requests from a spool folder. Do not deploy a public tower before TB-P3.
+
+## Files
+
+| File | Where it goes |
+|---|---|
+| `gazpacho-tower@.service` | `/etc/systemd/system/` |
+| `signet.conf.example`, `testnet4.conf.example`, `regtest.conf.example` | `/etc/gazpacho-tower/<network>.conf`, edited |
+| the `gazpacho-tower` binary (the release build, not `gazpacho-tower-test`) | `/usr/local/bin/` |
+
+## Setting up an instance
+
+1. Create the user: `useradd --system --no-create-home --shell /usr/sbin/nologin gazpacho-tower`.
+2. Run a Bitcoin Core node for the network (signet, testnet4 or regtest), on a machine whose uptime is not tied to any host's (`watchtower.md` 4.1). The tower reads every block, so the node needs no `-txindex`.
+3. Let the `gazpacho-tower` user read the node's cookie file, for example through the node's group, and name it in `rpc_cookie`. The tower refuses `rpc_user` and `rpc_password`: no secret goes in its configuration, on its command line or in its environment.
+4. Copy the example for the network to `/etc/gazpacho-tower/<network>.conf` and check it: `gazpacho-tower --config /etc/gazpacho-tower/signet.conf --check` (as the `gazpacho-tower` user; the program refuses to run as root).
+5. `systemctl enable --now gazpacho-tower@signet`. Instances for other networks run beside it, each with its own configuration and its own state folder (`StateDirectory=gazpacho-tower/%i`).
+
+## What it refuses
+
+- **Mainnet**, in the configuration and at the node: a configuration naming `main`, or a node whose chain is not the configured network, stops the program with exit status 2, and the unit does not restart it.
+- **Root.**
+- **A store without its key, or a key without its store** (WTB-26). The tower's static key is created once, in its state folder (`tower.key`, mode 0600), together with an empty store, and the store records the key's hash. Every member's backup locators include that key, so a new key would orphan every backup blob the tower holds: the program never writes a new key beside an existing store.
+
+## The key file
+
+- **Back it up offline once**, after the first start: copy `tower.key` from the instance's state folder to offline media. Never print it, paste it or send it anywhere.
+- Restoring a tower means restoring the key file and the store (`tower.log`) together.
+- The public key, which members pin as `pubkey@host:port`, is in `tower.pub` beside it and in the log's `tower key` line.
+
+## Terms
+
+The examples carry the public tower's signet terms of `watchtower.md` 11 (the build plan's E6): `max_blob` 131,072 bytes, 20,000 blobs per session, a year's retention (52,560 blocks), an 8 GiB storage budget with 512 MiB kept for existing sessions, and caps on live sessions per address and per /24 or /48. A `max_retention` below 52,560 blocks is accepted on regtest only.

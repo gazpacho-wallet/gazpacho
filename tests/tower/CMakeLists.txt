@@ -22,3 +22,9 @@ if(Python3_FOUND)
             $<TARGET_FILE:gazpacho-tower-test> $<TARGET_FILE:gz-tower-client> ${CMAKE_CURRENT_BINARY_DIR}/regtest_tower)
   set_tests_properties(tower_regtest PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
 endif()
+
+# Packaging (TB-P5): the template unit, the example configurations, the refusals.
+add_test(NAME tower_packaging
+  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/packaging.sh $<TARGET_FILE:gazpacho-tower>
+          ${CMAKE_SOURCE_DIR}/program/tower/deploy ${CMAKE_CURRENT_BINARY_DIR}/packaging)
+set_tests_properties(tower_packaging PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)

@@ -68,7 +68,7 @@ static int load_config(const char *path, config *c, char *why, size_t whylen)
     char line[4400];
     unsigned ln = 0;
     memset(c, 0, sizeof *c);
-    strcpy(c->rpc.host, "127.0.0.1");
+    strcpy(c->rpc.host, "localhost");
     c->rpc.timeout_s = 30;
     c->poll_ms = 1000;
     c->rescan_depth = 2016;
@@ -132,8 +132,10 @@ static int load_config(const char *path, config *c, char *why, size_t whylen)
         return -1;
     }
     c->terms.network = c->net_id;
+    if (!c->state_dir[0] && getenv("STATE_DIRECTORY") && !strchr(getenv("STATE_DIRECTORY"), ':'))
+        snprintf(c->state_dir, sizeof c->state_dir, "%s", getenv("STATE_DIRECTORY"));   /* systemd's StateDirectory */
     if (!c->state_dir[0] || c->state_dir[0] != '/') {
-        snprintf(why, whylen, "state_dir must be an absolute path");
+        snprintf(why, whylen, "state_dir must be an absolute path (or STATE_DIRECTORY set by the unit)");
         return -1;
     }
     if (!c->rpc.cookie_path[0] || !c->rpc.port) {
