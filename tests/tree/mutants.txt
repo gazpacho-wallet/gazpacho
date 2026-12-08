@@ -257,7 +257,6 @@ c8-deadline-sigs	core/tree/checks.c	|| p->sigs_due_ms > o->step_timeout_ms) {	||
 #
 # Survivors, triaged (tools/mutate-tree.py reads these lines: a survivor named
 # here is reported as triaged, not as a failure). Format: "# equivalent NAME: why".
-# equivalent n-interior-7: gz_terms_check_shapes refuses n_interior 7 with the same code; the parse-time bound only keeps memcpy inside interior[6], and the 7th byte lands in leaf_kind, inside the struct, before it is overwritten
 # equivalent max-members-2: prev starts at 2, so "max_members <= prev" already refuses 2 with the same code
 # equivalent vsize-floor: 4 (64 + 43 k) + 68 is a multiple of 4; the ceiling and the floor agree
 # equivalent path-wrong-member: the walk descends only into the child holding the member, so the leaf it reaches is always the member's
