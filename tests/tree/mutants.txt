@@ -207,8 +207,8 @@ c8-leaf-kind	core/tree/checks.c	if (im->node[i].is_ps_leaf != leaf || (leaf && i
 c8-leaf-count	core/tree/checks.c	if (leaves != t->n_members) return fail(v, GZ_CHK_C8_LEAF_KIND, -1);	
 c8-own-channel	core/tree/checks.c	if (t->node[t->leaf_state[own]].out_amount[0] < cond->min_own_channel_sat) {	if (t->node[t->leaf_state[own]].out_amount[0] + 1 < cond->min_own_channel_sat) {
 c8-channel-terms	core/tree/checks.c	if (t->node[t->leaf_state[i]].out_amount[0] < o->channel_sat)	if (t->node[t->leaf_state[i]].out_amount[0] + 1 < o->channel_sat)
-c6-tiers-count	core/tree/checks.c	if (p->n_tiers != 1 || p->tier_sizes[0] != t->n_nodes)	if (p->tier_sizes[0] != t->n_nodes)
-c6-tier-size	core/tree/checks.c	if (p->n_tiers != 1 || p->tier_sizes[0] != t->n_nodes)	if (p->n_tiers != 1 || p->tier_sizes[0] > t->n_nodes)
+c6-tiers-count	core/tree/checks.c	if (p->n_tiers != 1 || p->tier_sizes[0] != (uint32_t)t->n_nodes + (d2 ? in->payouts_out->n : 0u))	if (p->tier_sizes[0] != (uint32_t)t->n_nodes + (d2 ? in->payouts_out->n : 0u))
+c6-tier-size	core/tree/checks.c	if (p->n_tiers != 1 || p->tier_sizes[0] != (uint32_t)t->n_nodes + (d2 ? in->payouts_out->n : 0u))	if (p->n_tiers != 1 || p->tier_sizes[0] > (uint32_t)t->n_nodes + (d2 ? in->payouts_out->n : 0u))
 c7-other-tree	core/tree/checks.c	            && !tr_eq(in->exposures[i].tree_digest, v->tree_digest, 32)) {	            && 0) {
 c7-same-tree-refused	core/tree/checks.c	            && !tr_eq(in->exposures[i].tree_digest, v->tree_digest, 32)) {	            ) {
 c5-path	core/tree/checks.c	    if (!check_path(t, own, p->end_height, v)) return;	    if (!check_path(t, own, p->end_height, v) && 0) return;
@@ -433,3 +433,15 @@ d2c3-no-tip	core/tree/checks.c	if (tip == 0) return GZ_CHK_C8_END_LOW;
 d2c2-funding-no-reserve	core/tree/shape.c	        channel += reserve;\n	\n
 d2c2-params-interim	core/tree/checks.c	gz_tree_params_profile(o, n, d2 ? GZ_TREE_PROFILE_D2 : GZ_TREE_PROFILE_INTERIM, &prm)	gz_tree_params_profile(o, n, GZ_TREE_PROFILE_INTERIM, &prm)
 d2c3-interim-window	core/tree/checks.c	    if (d2) {\n        /* Design 2: E is the payouts' lock time	    if (0) {\n        /* Design 2: E is the payouts' lock time
+# --- G1 (DESIGN-2-BUILD.md 4.1): the design-2 tier and digest
+g1-c6-nodes-only	core/tree/checks.c	p->tier_sizes[0] != (uint32_t)t->n_nodes + (d2 ? in->payouts_out->n : 0u)	p->tier_sizes[0] != (uint32_t)t->n_nodes
+g1-c7-nodes-only	core/tree/checks.c	    if (!d2)\n        gz_tree_digest(t, o->chain	    if (1)\n        gz_tree_digest(t, o->chain
+g1-digest-no-payouts	core/tree/model.c	for (j = 0; j < ps->n; j++) {	for (j = 0; j < 0; j++) {
+g1-digest-count	core/tree/model.c	w_u32(&s, (uint32_t)t->n_nodes + ps->n);	w_u32(&s, (uint32_t)t->n_nodes);
+g1-digest-index	core/tree/model.c	w_u32(&s, (uint32_t)t->n_nodes + j);	w_u32(&s, j);
+g1-digest-signer-count	core/tree/model.c	w_u16(&s, 1 + (uint32_t)p->count);	w_u16(&s, (uint32_t)p->count);
+g1-digest-no-host	core/tree/model.c	        w_u16(&s, 0);                           /* the host */\n        for (k = 0; k < p->count; k++)	        for (k = 0; k < p->count; k++)
+g1-digest-tweak	core/tree/model.c	tr_sha256_write(&s, p->tweak, 32);	tr_sha256_write(&s, p->internal, 32);
+g1-digest-tx-ignored	core/tree/model.c	if (gz_payout_tx(ps, p, scripts, buf, cap, &len, txid, sighash) != GZ_PAYOUT_OK) return 0;	(void)gz_payout_tx(ps, p, scripts, buf, cap, &len, txid, sighash);
+g1-digest-members-unchecked	core/tree/model.c	ps->n > GZ_PAYOUT_MAX || ps->n_members != t->n_members) return 0;	ps->n > GZ_PAYOUT_MAX) return 0;
+# untested g1-c7-digest-fail-closed: checks.c's refusal when gz_tree_d2_digest fails is reached only if a payout's bytes cannot be made after C2 rebuilt and checked them with the same scripts; kept fail-closed

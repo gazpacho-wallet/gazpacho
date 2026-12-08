@@ -466,10 +466,10 @@ static void w_outpoint(tr_sha256_t *s, const uint8_t txid[32], uint32_t vout)
     w_u32(s, vout);                             /* big-endian here (messages.md section 1) */
 }
 
-static void w_items(tr_sha256_t *s, const gz_tree_t *t)
+/* Every node as one key-path item, indices 0 .. n_nodes - 1 (the count is the caller's). */
+static void w_node_items(tr_sha256_t *s, const gz_tree_t *t)
 {
     uint32_t i, k;
-    w_u32(s, t->n_nodes);
     for (i = 0; i < t->n_nodes; i++) {
         const gz_tree_node_t *n = &t->node[i];
         w_u32(s, i);
@@ -483,19 +483,59 @@ static void w_items(tr_sha256_t *s, const gz_tree_t *t)
     }
 }
 
+static void w_items(tr_sha256_t *s, const gz_tree_t *t)
+{
+    w_u32(s, t->n_nodes);
+    w_node_items(s, t);
+}
+
+static void w_tree_head(tr_sha256_t *s, const uint8_t chain[32], const uint8_t funding_txid[32], uint32_t funding_vout,
+                        uint64_t funding_amount, const gz_tree_participant_t *ps, size_t np)
+{
+    size_t i;
+    tr_tagged_init(s, "gazpacho/tree");
+    tr_sha256_write(s, chain, 32);
+    w_outpoint(s, funding_txid, funding_vout);
+    w_u64(s, funding_amount);
+    w_u16(s, (uint32_t)np);
+    for (i = 0; i < np; i++) tr_sha256_write(s, ps[i].factory_key, 33);
+}
+
 void gz_tree_digest(const gz_tree_t *t, const uint8_t chain[32], const uint8_t funding_txid[32], uint32_t funding_vout,
                     uint64_t funding_amount, const gz_tree_participant_t *ps, size_t np, uint8_t out[32])
 {
     tr_sha256_t s;
-    size_t i;
-    tr_tagged_init(&s, "gazpacho/tree");
-    tr_sha256_write(&s, chain, 32);
-    w_outpoint(&s, funding_txid, funding_vout);
-    w_u64(&s, funding_amount);
-    w_u16(&s, (uint32_t)np);
-    for (i = 0; i < np; i++) tr_sha256_write(&s, ps[i].factory_key, 33);
+    w_tree_head(&s, chain, funding_txid, funding_vout, funding_amount, ps, np);
     w_items(&s, t);
     tr_sha256_done(&s, out);
+}
+
+int gz_tree_d2_digest(const gz_tree_t *t, const gz_payouts_t *ps, const uint8_t (*scripts)[34], const uint8_t chain[32],
+                      const uint8_t funding_txid[32], uint32_t funding_vout, uint64_t funding_amount,
+                      const gz_tree_participant_t *parts, size_t np, uint8_t *buf, size_t cap, uint8_t out[32])
+{
+    tr_sha256_t s;
+    uint8_t txid[32], sighash[32];
+    size_t len;
+    uint32_t j, k;
+    if (!t || !ps || !scripts || !buf || ps->n > GZ_PAYOUT_MAX || ps->n_members != t->n_members) return 0;
+    w_tree_head(&s, chain, funding_txid, funding_vout, funding_amount, parts, np);
+    w_u32(&s, (uint32_t)t->n_nodes + ps->n);
+    w_node_items(&s, t);
+    for (j = 0; j < ps->n; j++) {               /* then each payout, in gz_tree_payouts' order */
+        const gz_payout_t *p = &ps->p[j];
+        if (gz_payout_tx(ps, p, scripts, buf, cap, &len, txid, sighash) != GZ_PAYOUT_OK) return 0;
+        w_u32(&s, (uint32_t)t->n_nodes + j);
+        w_outpoint(&s, p->spent_txid, p->spent_vout);
+        tr_sha256_write(&s, sighash, 32);
+        w_u8(&s, 0);                            /* key path (the spare's: its one leaf in the tweak) */
+        tr_sha256_write(&s, p->tweak, 32);
+        w_u16(&s, 1 + (uint32_t)p->count);
+        w_u16(&s, 0);                           /* the host */
+        for (k = 0; k < p->count; k++) w_u16(&s, 1 + (uint32_t)p->first + k);
+    }
+    tr_sha256_done(&s, out);
+    return 1;
 }
 
 void gz_tree_round_id(const gz_tree_t *t, const uint8_t chain[32], const uint8_t host_key[33],

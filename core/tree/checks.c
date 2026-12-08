@@ -937,11 +937,23 @@ void gz_tree_member_check(const gz_tree_member_in_t *in, const gz_tree_proposal_
         /* C5. */
         if (!check_path(t, own, p->end_height, v)) return;
     }
-    /* C6: one tier, every tree transaction in it. */
-    if (p->n_tiers != 1 || p->tier_sizes[0] != t->n_nodes) { fail(v, GZ_CHK_C6_TIERS, -1); return; }
-    /* C7: one tree per funding output. */
-    gz_tree_digest(t, o->chain, p->funding_txid, p->funding_vout, p->funding_amount, p->participants,
-                   p->n_participants, v->tree_digest);
+    /* C6: one tier, every tree transaction in it; under design 2 every
+     * payout too (G1, signing-round.md 5: signed with the tree). */
+    if (p->n_tiers != 1 || p->tier_sizes[0] != (uint32_t)t->n_nodes + (d2 ? in->payouts_out->n : 0u)) {
+        fail(v, GZ_CHK_C6_TIERS, -1);
+        return;
+    }
+    /* C7: one tree per funding output; under design 2 the digest covers the
+     * payouts, as the engine's does over the items it signs. */
+    if (!d2)
+        gz_tree_digest(t, o->chain, p->funding_txid, p->funding_vout, p->funding_amount, p->participants,
+                       p->n_participants, v->tree_digest);
+    else if (!gz_tree_d2_digest(t, in->payouts_out, p->payout_scripts, o->chain, p->funding_txid, p->funding_vout,
+                                p->funding_amount, p->participants, p->n_participants, in->import_out->rules_tx,
+                                sizeof in->import_out->rules_tx, v->tree_digest)) {
+        fail(v, GZ_CHK_C2_PAYOUT_DIFFERS, -1);
+        return;
+    }
     for (i = 0; i < in->n_exposures; i++)
         if (same_outpoint(&in->exposures[i].funding, p->funding_txid, p->funding_vout)
             && !tr_eq(in->exposures[i].tree_digest, v->tree_digest, 32)) {

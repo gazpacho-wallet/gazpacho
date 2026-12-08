@@ -160,7 +160,7 @@ gz_rmsg_err_t gz_rmsg_fields(const uint8_t *records, size_t len, const gz_rmsg_f
 enum {
     P_ROUND_ID, P_CHECK_ID, P_PURPOSE, P_ATTEMPT, P_TERMS_VERSION, P_TERMS_DIGEST, P_FUNDING, P_AMOUNT,
     P_SCRIPT, P_FUNDING_TX, P_PARTICIPANTS, P_TIERS, P_END, P_ANCHORS, P_FEE, P_DELAY, P_HASHES,
-    P_FIXED, P_K, P_STEP, P_STATES, P_DIST, P_RANDOM, P_NONCES_DUE, P_SIGS_DUE, P_SIG, P_N
+    P_FIXED, P_K, P_STEP, P_STATES, P_DIST, P_RANDOM, P_NONCES_DUE, P_SIGS_DUE, P_SCRIPTS, P_SIG, P_N
 };
 static const fld_t PROPOSE[P_N] = {
     {2, REQ, F_FIX, 32, 0, 0}, {4, REQ, F_FIX, 32, 0, 0}, {6, REQ, F_FIX, 1, 0, 0}, {7, OPT, F_FIX, 2, 0, 0},
@@ -169,7 +169,8 @@ static const fld_t PROPOSE[P_N] = {
     {22, REQ, F_LIST, 4, 1, 8}, {24, REQ, F_FIX, 4, 0, 0}, {28, REQ, F_FIX, 1, 0, 0}, {30, REQ, F_FIX, 8, 0, 0},
     {32, REQ, F_FIX, 4, 0, 0}, {34, REQ, F_LIST, 36, 0, 4096}, {36, REQ, F_FIX, 1, 0, 0}, {38, REQ, F_FIX, 1, 0, 0},
     {40, REQ, F_FIX, 2, 0, 0}, {42, REQ, F_FIX, 2, 0, 0}, {44, OPT, F_VAR, 0, 4 + 9, 4 + 255 * 43},
-    {46, REQ, F_FIX, 32, 0, 0}, {48, REQ, F_FIX, 4, 0, 0}, {50, REQ, F_FIX, 4, 0, 0}, {240, REQ, F_FIX, 64, 0, 0},
+    {46, REQ, F_FIX, 32, 0, 0}, {48, REQ, F_FIX, 4, 0, 0}, {50, REQ, F_FIX, 4, 0, 0},
+    {64, OPT, F_LIST, 34, 1, GZ_RMSG_MAX_PAYOUT_SCRIPTS}, {240, REQ, F_FIX, 64, 0, 0},
 };
 
 /* distribution (record 44): lock time, then outputs (u64 amount, u8 length <= 34, script), at least one. */
@@ -234,6 +235,10 @@ gz_rmsg_err_t gz_rmsg_propose_decode(const uint8_t *records, size_t len, gz_rmsg
     p->placement = 0;                     /* never sent: signing-round.md 4.1 fixes it */
     p->nonces_due_ms = be32(g[P_NONCES_DUE].v);
     p->sigs_due_ms = be32(g[P_SIGS_DUE].v);
+    /* record 64 (design 2): one payout script per member, in participant order; what each must be
+     * is the member's check (gz_tree_d2_scripts), not the decoder's */
+    p->payout_scripts = g[P_SCRIPTS].present ? (const uint8_t (*)[34])g[P_SCRIPTS].v : NULL;
+    p->n_payout_scripts = g[P_SCRIPTS].present ? g[P_SCRIPTS].len / 34 : 0;
     m->signed_len = signed_len;
     return GZ_RMSG_OK;
 }
@@ -246,6 +251,7 @@ size_t gz_rmsg_propose_encode(const gz_rmsg_propose_in_t *in, uint8_t *out, size
     if (!p->participants || p->n_participants < 2 || p->n_participants > 1001) return 0;
     if (p->n_tiers < 1 || p->n_tiers > 8 || p->n_lstock_hashes > 4096 || (p->n_lstock_hashes && !in->lstock_hashes)) return 0;
     if (in->distribution && !distribution_ok(in->distribution, in->distribution_len)) return 0;
+    if (p->n_payout_scripts && (!p->payout_scripts || p->n_payout_scripts > GZ_RMSG_MAX_PAYOUT_SCRIPTS)) return 0;
     gz_rmsg_wr_t w;
     uint8_t b[36], tiers[32], *q;
     gz_rmsg_wr_init(&w, out, cap);
@@ -282,6 +288,7 @@ size_t gz_rmsg_propose_encode(const gz_rmsg_propose_in_t *in, uint8_t *out, size
     gz_rmsg_put(&w, 46, in->host_random, 32);
     wr32(b, p->nonces_due_ms); gz_rmsg_put(&w, 48, b, 4);
     wr32(b, p->sigs_due_ms); gz_rmsg_put(&w, 50, b, 4);
+    if (p->n_payout_scripts) gz_rmsg_put(&w, 64, p->payout_scripts[0], 34 * p->n_payout_scripts);
     return w.bad ? 0 : w.n;
 }
 

@@ -894,4 +894,17 @@ gz_chk_t gz_tree_d2_payout_check(const gz_tree_t *t, const gz_payouts_t *ps, con
  * Returns the length, or 0 if `tx` does not parse or `cap` is too small. */
 size_t gz_tree_record44(const uint8_t *tx, size_t len, uint8_t *out, size_t cap);
 
+/* G1 (signing-round.md 5, S2): the tree digest of messages.md 7.12 for a
+ * design-2 creation round, whose one tier holds every node of `t` and then
+ * every payout of `ps` (gz_tree_payouts' order, the distribution first) as
+ * items n_nodes, n_nodes + 1, ...: each its spent output, its sighash
+ * (gz_payout_tx with `scripts`, the bytes into `buf`), key path, its tweak
+ * (the spare payout's with the CSV leaf) and its signers, the host then
+ * participants 1 + first .. first + count. It equals the signing engine's
+ * gz_sign_tree_digest of that definition, so C7 compares what the engine
+ * records. 1, or 0 if a payout's bytes cannot be made (fail closed). */
+int gz_tree_d2_digest(const gz_tree_t *t, const gz_payouts_t *ps, const uint8_t (*scripts)[34], const uint8_t chain[32],
+                      const uint8_t funding_txid[32], uint32_t funding_vout, uint64_t funding_amount,
+                      const gz_tree_participant_t *parts, size_t np, uint8_t *buf, size_t cap, uint8_t out[32]);
+
 #endif

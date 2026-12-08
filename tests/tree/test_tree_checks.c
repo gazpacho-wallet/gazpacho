@@ -1088,7 +1088,11 @@ static void scenario_d2(uint32_t n, uint32_t me)
         bi.levels = S.prm.levels; bi.n_levels = S.prm.n_levels; bi.fixed_levels = S.prm.D; bi.n_members = n;
         bi.host_key = S.parts[0].factory_key; bi.member_keys = (const uint8_t(*)[33])keys;
         bi.tree_feerate = S.p.tree_feerate; bi.lstock_csv = 144; bi.funding_amount = S.p.funding_amount;
-        if (gz_tree_build(&bi, &CR, &T) == GZ_TREE_B_OK) S.p.tier_sizes[0] = T.n_nodes;
+        if (gz_tree_build(&bi, &CR, &T) == GZ_TREE_B_OK) {
+            S.p.tier_sizes[0] = T.n_nodes;
+            /* G1: and every payout, signed with the tree in the one tier */
+            if (gz_tree_payouts(&T, S.p.end_height, S.p.tree_feerate, &PAY) == GZ_PAYOUT_OK) S.p.tier_sizes[0] += PAY.n;
+        }
     }
 }
 
@@ -1585,6 +1589,122 @@ static void names(void)
     for (i = 0; i < sizeof NAMES / sizeof NAMES[0]; i++) CHECK(strcmp(gz_chk_name(NAMES[i].c), NAMES[i].n) == 0);
 }
 
+/* messages.md 7.12 written out here, apart from the library: the tree digest
+ * of a creation round whose items are the nodes of TREE, then the payouts of
+ * PAY, as the signing engine hashes its definition's items. */
+static void ref_item(tr_sha256_t *h, uint32_t index, const uint8_t txid[32], uint32_t vout, const uint8_t sighash[32],
+                     const uint8_t tweak[32], uint32_t first, uint32_t count)
+{
+    uint8_t b[8];
+    tr_be32(b, index); tr_sha256_write(h, b, 4);
+    tr_sha256_write(h, txid, 32);
+    tr_be32(b, vout); tr_sha256_write(h, b, 4);
+    tr_sha256_write(h, sighash, 32);
+    b[0] = 0; tr_sha256_write(h, b, 1);                 /* key path */
+    tr_sha256_write(h, tweak, 32);
+    tr_be16(b, 1 + count); tr_sha256_write(h, b, 2);
+    tr_be16(b, 0); tr_sha256_write(h, b, 2);              /* the host */
+    for (uint32_t k = 0; k < count; k++) { tr_be16(b, 1 + first + k); tr_sha256_write(h, b, 2); }
+}
+
+static void ref_d2_digest(uint8_t out[32])
+{
+    static uint8_t buf[GZ_PAYOUT_TX_MAX];
+    uint8_t b[8], txid[32], sh[32];
+    size_t len;
+    tr_sha256_t h;
+    tr_tagged_init(&h, "gazpacho/tree");
+    tr_sha256_write(&h, S.outer.chain, 32);
+    tr_sha256_write(&h, S.p.funding_txid, 32);
+    tr_be32(b, S.p.funding_vout); tr_sha256_write(&h, b, 4);
+    tr_be64(b, S.p.funding_amount); tr_sha256_write(&h, b, 8);
+    tr_be16(b, (uint32_t)S.p.n_participants); tr_sha256_write(&h, b, 2);
+    for (size_t i = 0; i < S.p.n_participants; i++) tr_sha256_write(&h, S.parts[i].factory_key, 33);
+    tr_be32(b, (uint32_t)TREE.n_nodes + PAY.n); tr_sha256_write(&h, b, 4);
+    for (uint32_t i = 0; i < TREE.n_nodes; i++)
+        ref_item(&h, i, TREE.node[i].spent_txid, TREE.node[i].spent_vout, TREE.node[i].sighash, TREE.node[i].tweak,
+                 TREE.node[i].first, TREE.node[i].count);
+    for (uint32_t j = 0; j < PAY.n; j++) {
+        if (gz_payout_tx(&PAY, &PAY.p[j], (const uint8_t(*)[34])PSCR, buf, sizeof buf, &len, txid, sh) != GZ_PAYOUT_OK) abort();
+        ref_item(&h, TREE.n_nodes + j, PAY.p[j].spent_txid, PAY.p[j].spent_vout, sh, PAY.p[j].tweak, PAY.p[j].first,
+                 PAY.p[j].count);
+    }
+    tr_sha256_done(&h, out);
+}
+
+/* G1 (signing-round.md 5): under design 2 the one tier holds every node and
+ * then every payout, and the C7 digest covers the payouts, so that it is the
+ * digest the engine records for the items it signs. */
+static void d2_g1(void)
+{
+    static gz_tree_exposure_t x[1];
+    static gz_payouts_t P2;
+    static uint8_t buf[GZ_PAYOUT_TX_MAX];
+    uint8_t nodes_only[32], d2[32], other[32];
+    uint32_t kinds[5] = {0}, k, me;
+    gz_tree_verdict_t v;
+    for (me = 1; me <= 4; me++) {
+        scenario_d2(4, me);
+        v = run();
+        CHECK(v.check == GZ_CHK_OK);
+        /* the tier: the 7 nodes of T1-4, then its payouts: 1 distribution, 2 + 4 tree, 4 channel, 4 spare */
+        memset(kinds, 0, sizeof kinds);
+        for (k = 0; k < PAY.n; k++) kinds[PAY.p[k].kind]++;
+        CHECK(PAY.p[0].kind == GZ_PAYOUT_DISTRIBUTION && kinds[GZ_PAYOUT_DISTRIBUTION] == 1 && kinds[GZ_PAYOUT_CHANNEL] == 4 &&
+              kinds[GZ_PAYOUT_SPARE] == 4 && kinds[GZ_PAYOUT_TREE] == PAY.n - 9u && PAY.n > 9);
+        CHECK(S.p.tier_sizes[0] == (uint32_t)TREE.n_nodes + PAY.n);
+        /* the digest: nodes and payouts, not the nodes alone */
+        CHECK(gz_tree_d2_digest(&TREE, &PAY, (const uint8_t(*)[34])PSCR, S.outer.chain, S.p.funding_txid, S.p.funding_vout,
+                                S.p.funding_amount, S.parts, S.p.n_participants, buf, sizeof buf, d2));
+        gz_tree_digest(&TREE, S.outer.chain, S.p.funding_txid, S.p.funding_vout, S.p.funding_amount, S.parts,
+                       S.p.n_participants, nodes_only);
+        CHECK(memcmp(v.tree_digest, d2, 32) == 0 && memcmp(v.tree_digest, nodes_only, 32) != 0);
+        ref_d2_digest(d2);                                 /* and 7.12 as written, apart from the library */
+        CHECK(memcmp(v.tree_digest, d2, 32) == 0);
+    }
+    /* C6 (reason 9): the tier must count the payouts; switched off (the nodes only) it is refused. */
+    scenario_d2(4, 2);
+    S.p.tier_sizes[0] = TREE.n_nodes; EXPECT(GZ_CHK_C6_TIERS, 9);
+    S.p.tier_sizes[0] = (uint32_t)TREE.n_nodes + PAY.n - 1; EXPECT(GZ_CHK_C6_TIERS, 9);   /* one payout fewer */
+    S.p.tier_sizes[0] += 2; EXPECT(GZ_CHK_C6_TIERS, 9);                                    /* one more */
+    S.p.tier_sizes[0]--; OK();
+    /* C7 (reason 11): an exposure of the nodes-only digest on this outpoint is another tree. */
+    v = run();
+    gz_tree_digest(&TREE, S.outer.chain, S.p.funding_txid, S.p.funding_vout, S.p.funding_amount, S.parts,
+                   S.p.n_participants, nodes_only);
+    memcpy(x[0].funding.txid, S.p.funding_txid, 32); x[0].funding.vout = S.p.funding_vout;
+    memcpy(x[0].tree_digest, v.tree_digest, 32);
+    S.in.exposures = x; S.in.n_exposures = 1; OK();
+    memcpy(x[0].tree_digest, nodes_only, 32); EXPECT(GZ_CHK_C7_OTHER_TREE, 11);
+    /* Another member's payout script changes no row of this member's checks but changes the
+     * digest: the same tree with other payouts is another tree on this outpoint. */
+    memcpy(x[0].tree_digest, v.tree_digest, 32);
+    payout_script(40, PSCR[3]); EXPECT(GZ_CHK_C7_OTHER_TREE, 11);
+    S.in.n_exposures = 0; OK();
+    payout_script(4, PSCR[3]); S.in.n_exposures = 1; OK();
+    S.in.n_exposures = 0;
+    /* Every payout counts, not only those on the member's path: member 4's channel payout,
+     * which member 2 does not sign, with another tweak, gives another digest. */
+    P2 = PAY;
+    for (k = 0; k < P2.n; k++)
+        if (P2.p[k].kind == GZ_PAYOUT_CHANNEL && P2.p[k].first == 3) P2.p[k].tweak[0] ^= 1;
+    CHECK(gz_tree_d2_digest(&TREE, &P2, (const uint8_t(*)[34])PSCR, S.outer.chain, S.p.funding_txid, S.p.funding_vout,
+                            S.p.funding_amount, S.parts, S.p.n_participants, buf, sizeof buf, other));
+    CHECK(memcmp(other, v.tree_digest, 32) != 0);
+    /* Fail closed: a buffer too small for a payout's bytes, or no payouts. */
+    CHECK(!gz_tree_d2_digest(&TREE, &PAY, (const uint8_t(*)[34])PSCR, S.outer.chain, S.p.funding_txid, S.p.funding_vout,
+                             S.p.funding_amount, S.parts, S.p.n_participants, buf, 100, other));
+    CHECK(!gz_tree_d2_digest(&TREE, NULL, (const uint8_t(*)[34])PSCR, S.outer.chain, S.p.funding_txid, S.p.funding_vout,
+                             S.p.funding_amount, S.parts, S.p.n_participants, buf, sizeof buf, other));
+    /* INTERIM is unchanged: the nodes alone, in the tier and in the digest. */
+    scenario(4, 2);
+    v = run();
+    CHECK(v.check == GZ_CHK_OK && S.p.tier_sizes[0] == TREE.n_nodes);
+    gz_tree_digest(&TREE, S.outer.chain, S.p.funding_txid, S.p.funding_vout, S.p.funding_amount, S.parts,
+                   S.p.n_participants, nodes_only);
+    CHECK(memcmp(v.tree_digest, nodes_only, 32) == 0);
+}
+
 int main(void)
 {
     gz_tree_secp_crypto(test_ctx(), &CR);
@@ -1606,6 +1726,7 @@ int main(void)
     d2_c1();
     d2_c2();
     d2_c3();
+    d2_g1();
     names();
     return check_done();
 }
