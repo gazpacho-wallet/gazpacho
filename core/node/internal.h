@@ -757,6 +757,11 @@ typedef struct {
     int used;
     uint8_t scope[32];
     gz_xe_t x;
+    /* A plan waiting for its funding (exitslot.c, gz_xs_check): the lobby's terms it was checked with, so the
+     * plan at live is rebuilt even after the lobby has closed (D33, rev162 M1). Memory only: after a restart
+     * with the lobby closed the plan at live is refused and logged (fail closed) until P5 step 5's record. */
+    int have_terms;
+    gz_terms_outer_t terms;
 } xs_slot_t;
 
 struct xs_mem {
@@ -980,6 +985,7 @@ const gz_engine_ops_t *gz_fd_ops(void);
 gz_status_t gz_fd_plan(gz_node_t *c, const gz_fund_plan_in_t *in, gz_action_list_t *out, gz_fund_plan_out_t *res);
 int gz_fd_h1(gz_node_t *c, const gz_sign_outcome_t *o);
 gz_status_t gz_fd_apply(gz_node_t *c, const uint8_t scope[32], gz_action_list_t *out);
+gz_status_t gz_fd_host_drop(gz_node_t *c, const uint8_t scope[32], gz_action_list_t *out);
 /* The proposal a round saved, decoded into c->fd_prop: 1 and *p, or 0. */
 int gz_fd_proposal(gz_node_t *c, const gz_sign_round_t *r, const gz_tree_proposal_t **p);
 gz_status_t gz_fd_member_acked(gz_node_t *c, const gz_sign_outcome_t *o, gz_action_list_t *out);

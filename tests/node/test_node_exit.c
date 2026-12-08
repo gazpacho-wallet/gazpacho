@@ -124,10 +124,13 @@ static int owed_hook(void *ctx, uint32_t member)
 static int w_plan(void *c, uint64_t a, const uint8_t sc[34], uint64_t fr, const gz_outpoint_t *ms, uint8_t *tx, size_t cap,
                   size_t *tl, gz_fund_prevout_t *pv, size_t mp, size_t *np)
 { (void)c; (void)a; (void)sc; (void)fr; (void)ms; (void)tx; (void)cap; (void)tl; (void)pv; (void)mp; (void)np; return 0; }
+static uint8_t SIGNED_FUND[256];
+static size_t SIGNED_FUND_LEN;
 static int w_sign_plan(void *c, const uint8_t t[32], uint8_t *o, size_t cap, size_t *ol)
-{ (void)c; (void)t; (void)o; (void)cap; (void)ol; return 0; }
+{ (void)c; (void)t; if (!SIGNED_FUND_LEN || cap < SIGNED_FUND_LEN) return 0; memcpy(o, SIGNED_FUND, SIGNED_FUND_LEN); *ol = SIGNED_FUND_LEN; return 1; }
 static int w_adopt(void *c, const uint8_t *t, size_t l, const uint8_t s[34], uint64_t a) { (void)c; (void)t; (void)l; (void)s; (void)a; return 1; }
-static void w_release(void *c, const uint8_t *t, size_t l) { (void)c; (void)t; (void)l; }
+static int RELEASES;
+static void w_release(void *c, const uint8_t *t, size_t l) { (void)c; (void)t; (void)l; RELEASES++; }
 static int w_sb(void *c, const uint8_t t[32], uint32_t i, uint64_t f, uint8_t *o, size_t cap, size_t *ol)
 { (void)c; (void)t; (void)i; (void)f; (void)o; (void)cap; (void)ol; return 0; }
 static int w_can_plan(void *c, uint64_t a, uint64_t f, uint64_t *h, size_t *n) { (void)c; (void)a; (void)f; *h = 1u << 30; *n = 1; return 1; }
@@ -822,6 +825,163 @@ static void test_load_orphan(void)
     CHECK(st == GZ_ERR_CORRUPT);
 }
 
+/* rev162 H1: a Funding outcome that passes H1 but whose exit plan is refused must not sign, save or broadcast
+ * the funding (D33: no factory funded without a recovery plan). Driven through the signing engine's real
+ * outcome hook (sg_outcome), so the refusal's effect on the funding engine is what is tested. */
+static void test_refusal_stops_funding(void)
+{
+    gz_sign_round_t *r;
+    gz_fund_factory_t *f;
+    gz_sign_outcome_t o;
+    uint8_t check[32];
+    size_t at = 0;
+    int broadcasts = 0;
+    new_host(2);
+    make_factory(11);
+    put_lobby(0);
+    r = put_round(0);
+    memset(r->id, 0xa1, 32);
+    r->acked = 0xffffffffu;
+    put_funding(0, 0);
+    f = &node()->fund->fac[0];
+    f->mode = GZ_HOST_FUNDING_AUTO;
+    f->prev[0].script_len = 34; f->prev[0].script[0] = 0x51; f->prev[0].script[1] = 0x20;
+    /* the wallet's signed funding: FUND_TX with one 64-byte witness item */
+    memcpy(SIGNED_FUND, FUND_TX, 4); at = 4; SIGNED_FUND[at++] = 0; SIGNED_FUND[at++] = 1;
+    memcpy(SIGNED_FUND + at, FUND_TX + 4, FUND_TX_LEN - 8); at += FUND_TX_LEN - 8;
+    SIGNED_FUND[at++] = 1; SIGNED_FUND[at++] = 64; memset(SIGNED_FUND + at, 0x77, 64); at += 64;
+    memcpy(SIGNED_FUND + at, FUND_TX + FUND_TX_LEN - 4, 4); at += 4;
+    SIGNED_FUND_LEN = at;
+    /* the exit engine refuses the tree (a final signature that does not verify); H1 sees every item signed */
+    r->final_sig[0][5] ^= 1;
+    memset(check, 0xa2, 32);
+    memset(&o, 0, sizeof o);
+    o.kind = GZ_SIGN_OUTCOME_FUNDING;
+    o.scope = SCOPE;
+    o.check_id = check;
+    o.attempt = 1;
+    o.round_id = r->id;
+    gz_action_list_reset(&H.list);
+    node()->base = 0;
+    RELEASES = 0;
+    CHECK(node()->sign->cfg.outcome(node()->sign->cfg.hook_ctx, &o, &H.list) == GZ_OK);
+    for (size_t i = 0; i < H.list.count; i++)
+        broadcasts += H.list.slots[i].kind == GZ_ACTION_BROADCAST || H.list.slots[i].kind == GZ_ACTION_BROADCAST_PACKAGE;
+    printf("  rev162: funding state after refused plan = %d, broadcasts = %d\n", f->used ? (int)f->state : -1, broadcasts);
+    CHECK(broadcasts == 0);                                       /* nothing sent */
+    CHECK(!f->used || f->state == GZ_FUND_ST_FAILED);             /* the plan released, not signed and broadcast */
+    CHECK(gz_xs_find(node(), SCOPE) == NULL);
+    CHECK(RELEASES == 1);                                         /* the wallet has its coins back */
+    {
+        size_t m0 = h_mark(&H);
+        h_execute(&H, &H.list);                                   /* the hook's actions into the harness's journal */
+        CHECK(h_said(&H, m0, "exit-plan-refused-signature"));
+        CHECK(h_records_of(&H, GZ_FUND_REC_SIGNED) == 0);         /* no funding_signed saved */
+        CHECK(h_records_of(&H, GZ_FUND_REC_STATUS) >= 1);         /* its Failed status saved */
+    }
+    SIGNED_FUND_LEN = 0;
+}
+
+/* The funding engine's state whatever it is (here an H1 verdict and a signed funding left over), a refused
+ * plan drops the funding: released, Failed, nothing signed saved or sent. The refusal here is D33's own: the
+ * slots are full (another hosted lobby holds the only one). */
+static void test_refusal_drops_whatever_signed(void)
+{
+    gz_sign_round_t *r;
+    gz_fund_factory_t *f;
+    gz_sign_outcome_t o;
+    uint8_t check[32];
+    size_t mark;
+    int broadcasts = 0;
+    new_host(1);
+    make_factory(13);
+    put_lobby(0);
+    put_lobby(1);
+    node()->slots[1].scope[0] ^= 0xff;                            /* another lobby of the host's */
+    r = put_round(0);
+    memset(r->id, 0xb1, 32);
+    r->acked = 0xffffffffu;
+    put_funding(0, 0);
+    f = &node()->fund->fac[0];
+    f->mode = GZ_HOST_FUNDING_AUTO;
+    memcpy(f->signed_tx, FUND_TX, FUND_TX_LEN);                    /* left over: as if H1 had signed it */
+    f->signed_len = FUND_TX_LEN;
+    f->h1_ok = 1;
+    memset(check, 0xb2, 32);
+    memset(&o, 0, sizeof o);
+    o.kind = GZ_SIGN_OUTCOME_FUNDING;
+    o.scope = SCOPE;
+    o.check_id = check;
+    o.attempt = 1;
+    o.round_id = r->id;
+    gz_action_list_reset(&H.list);
+    node()->base = 0;
+    RELEASES = 0;
+    mark = h_mark(&H);
+    CHECK(node()->sign->cfg.outcome(node()->sign->cfg.hook_ctx, &o, &H.list) == GZ_OK);
+    for (size_t i = 0; i < H.list.count; i++)
+        broadcasts += H.list.slots[i].kind == GZ_ACTION_BROADCAST || H.list.slots[i].kind == GZ_ACTION_BROADCAST_PACKAGE;
+    h_execute(&H, &H.list);
+    CHECK(h_said(&H, mark, "exit-plan-refused-slots"));
+    CHECK(broadcasts == 0);
+    CHECK(!f->used || f->state == GZ_FUND_ST_FAILED);
+    CHECK(RELEASES == 1);
+    CHECK(h_records_of(&H, GZ_FUND_REC_SIGNED) == 0);
+    CHECK(gz_xs_find(node(), SCOPE) == NULL);
+}
+
+/* rev162 M1: D33 keeps a slot for a lobby cancelled or out of budget after its funding was broadcast, because
+ * that funding can still go live. When it does, the plan must be saved (exit.md 6.8). */
+static void test_live_after_lobby_closed(void)
+{
+    gz_sign_round_t *r;
+    size_t mark;
+    new_host(2);
+    make_factory(12);
+    put_lobby(0);
+    r = put_round(0);
+    CHECK(gz_xs_check(node(), SCOPE, r) == NULL);
+    put_funding(0, GZ_FUND_ST_ABANDONED);
+    node()->slots[0].state = SLOT_FREE;                            /* the lobby ended; its funding still counted */
+    CHECK(gz_xs_room(node(), NULL) == 1);                          /* its slot is held: one of two left */
+    node()->fund->fac[0].conf = node()->fund->cfg.burial;
+    node()->fund->fac[0].conf_height = TIP0 + 1;
+    mark = h_mark(&H);
+    tip(TIP0 + node()->fund->cfg.burial);
+    if (!h_said(&H, mark, "exit-planned")) printf("  rev162 M1: live with the lobby closed: unplanned=%llu\n", (unsigned long long)node()->xs_unplanned);
+    CHECK(h_said(&H, mark, "exit-planned") && h_records_of(&H, GZ_XE_REC_PLAN) == 1);
+    CHECK(gz_xs_find(node(), SCOPE) && gz_xs_find(node(), SCOPE)->have_plan);
+    CHECK(node()->xs_unplanned == 0);
+}
+
+/* M1, the other way to live: a lobby cancelled with its funding broadcast, then buried in time (Live). The plan
+ * is the one the check made, from the terms it saw. */
+static void test_live_broadcast_lobby_closed(void)
+{
+    gz_sign_round_t *r;
+    size_t mark;
+    int b;
+    new_host(2);
+    make_factory(14);
+    put_lobby(0);
+    r = put_round(0);
+    CHECK(gz_xs_check(node(), SCOPE, r) == NULL);
+    put_funding(0, GZ_FUND_ST_BROADCAST);
+    node()->slots[0].state = SLOT_FREE;
+    memset(&node()->slots[0].lobby.h.terms, 0, sizeof node()->slots[0].lobby.h.terms);   /* nothing left of it */
+    node()->fund->fac[0].conf = node()->fund->cfg.burial;
+    node()->fund->fac[0].conf_height = TIP0 + 1;
+    mark = h_mark(&H);
+    tip(TIP0 + node()->fund->cfg.burial);
+    CHECK(h_said(&H, mark, "exit-planned") && !h_said(&H, mark, "host_recovery_unplanned"));
+    b = batch_of(GZ_XE_REC_PLAN);
+    CHECK(b >= 0 && in_batch((size_t)b, GZ_FUND_REC_STATUS) == 1 && h_records_of(&H, GZ_XE_REC_PLAN) == 1);
+    CHECK(gz_xs_find(node(), SCOPE) && gz_xs_find(node(), SCOPE)->have_plan);
+    CHECK(memcmp(gz_xs_find(node(), SCOPE)->plan.funding.txid, FUNDING.txid, 32) == 0);
+    CHECK(gz_xe_auto_begin(&gz_xs_find(node(), SCOPE)->plan) > 0);
+    CHECK_NO_NODE_ERROR(&H);
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -834,6 +994,10 @@ int main(void)
     test_check_no_room();
     test_late_default_rate_ended();
     test_load_orphan();
+    test_refusal_stops_funding();
+    test_live_after_lobby_closed();
+    test_refusal_drops_whatever_signed();
+    test_live_broadcast_lobby_closed();
     h_free(&H);
     free(SIGN_MEM);
     free(EXIT_MEM);
