@@ -94,6 +94,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <a class="sec" href="#c3-16-milestones" title="16. Milestones">16. Milestones</a>
 <a class="sec" href="#c3-17-not-designed-yet" title="17. Not designed yet">17. Not designed yet</a>
 <a class="ch" href="#c4">Safe-to-sign rule</a>
+<a class="sec" href="#c4-changes-2026-12-08-design-2-from-slice-2" title="Changes, 2026-12-08: design 2 from Slice 2 (DESIGN-2-BUILD S1)">Changes, 2026-12-08: design 2 from Slice 2 (DESIGN-2-BUILD S1)</a>
 <a class="sec" href="#c4-changes-2026-12-07-option-c-for-p7-and-t" title="Changes, 2026-12-07: option C for P7 and the second stage">Changes, 2026-12-07: option C for P7 and the second stage</a>
 <a class="sec" href="#c4-changes-2026-12-06-the-interim-gate-on-t" title="Changes, 2026-12-06: the INTERIM gate on the host&#x27;s sweeps (Slice 1.5, P5)">Changes, 2026-12-06: the INTERIM gate on the host&#x27;s sweeps (Slice 1.5, P5)</a>
 <a class="sec" href="#c4-changes-in-draft-5-2026-12-03-the-signin" title="Changes in draft 5 (2026-12-03): the signing checks">Changes in draft 5 (2026-12-03): the signing checks</a>
@@ -376,7 +377,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <a class="sec" href="#c28-rough-totals" title="Rough totals">Rough totals</a>
 <a class="sec" href="#c28-biggest-unknowns" title="Biggest unknowns">Biggest unknowns</a></nav>
 <main>
-<p class="lead">Every project document in one file. Closed, it is a list of contents; open a line to read that part, or use "Open all" for the complete text. Built on 2026-12-07 from the repository's documents. The illustrated summary with diagrams is <a href="design.html">design.html</a>.</p>
+<p class="lead">Every project document in one file. Closed, it is a list of contents; open a line to read that part, or use "Open all" for the complete text. Built on 2026-12-08 from the repository's documents. The illustrated summary with diagrams is <a href="design.html">design.html</a>.</p>
 <section class="chapter" id="c1"><h2>Start here</h2><p class="desc">Terms, facts, decisions in force, and how sure we are of each claim.</p><p class="file">Gazpacho knowledge base · <code>docs/KNOWLEDGE-BASE.md</code></p>
 <div class="intro"><p>The single place to start. It gathers what has been learned and decided, says how sure we are of each thing, and points to the document that holds the detail. Updated 2026-11-12. Update it whenever a decision is made or a fact is checked.</p></div>
 <details id="c1-1-where-everything-is"><summary>1. Where everything is</summary><div class="body"><div class="tw"><table>
@@ -1425,6 +1426,44 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <div class="intro"><p>Specification draft 5, 2026-12-03. <strong>Draft 5 applies the signing checks (section "Changes in draft 5") and is not itself reviewed.</strong> Draft 4, 2026-11-12, amended 2026-11-17 (BD, C7 and C12; the amendment is not itself reviewed). Status of draft 4: draft 3 brought in line with the four companion specifications after a third, joint review (<code>docs/reviews/spec-review-3.md</code>, findings F1 to F28), which judged draft 3 "ready after listed changes" and found that no finding needs a different cryptographic design. Draft 4 has not itself been reviewed. Nothing here has been reviewed outside this project. Values marked <strong>proposed, owner to confirm</strong> are Slice 1 choices the owner has not objected to and has not yet confirmed.</p>
 <p>This document defines the check a member's software runs before it contributes to any signature, the matching rules for the host, and what the rule cannot protect against. The code that implements it is one module, the only place where "is this safe to sign?" is decided.</p>
 <p>Companion documents: <code>signing-round.md</code> (draft 5), <code>messages.md</code> (draft 3), <code>terms.md</code> (draft 3) and <code>journal.md</code> (draft 4), all brought in line with this draft; <code>exit.md</code> (draft 4; draft 3 replaced draft 2's "no end-date payout in 1.0.0" with design 2's payouts on every shared output; draft 2 rules this document still cites are INTERIM there), <code>storage-encryption.md</code> (draft 3) and <code>local-api.md</code> (draft 6), which the alignment section below uses; <code>THREAT-MODEL.md</code> (<code>docs/</code>).</p></div>
+<details id="c4-changes-2026-12-08-design-2-from-slice-2"><summary>Changes, 2026-12-08: design 2 from Slice 2 (DESIGN-2-BUILD S1)</summary><div class="body"><p><strong>Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.</strong> Not itself reviewed.</p>
+<p><strong>A marked, dated exception to the frozen proto specs (2026-12-08).</strong> The owner keeps <code>spec/</code> as the proto specs while a new set is written (owner, 2026-12-07). Whether design 2's edits go into <code>spec/</code> or only into the new set is still open (<code>docs/design-2026-12/DESIGN-2-BUILD.md</code> decision D2B-19). This change follows that note's recommendation: it edits <code>spec/</code>, because <code>spec/</code> governs the code that design 2 changes, and each edit is to be carried into the new set. Every edit of this pass is marked "(S1, 2026-12-08)" where it stands.</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>Change</th>
+<th>Where</th>
+<th>DESIGN-2-BUILD</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Slice 1 value 1 is the INTERIM profile's rule only; from Slice 2 a design-2 proposal without the distribution transaction or any payout of the payout path is refused. This removes the "from Slice 3" that contradicted <code>exit.md</code> 1.2 (D2B-14)</td>
+<td>12, value 1</td>
+<td>SR-1</td>
+</tr>
+<tr>
+<td>H6 applies to every design-2 factory from Slice 2</td>
+<td>10, H6</td>
+<td>SR-2</td>
+</tr>
+<tr>
+<td>H17 is for INTERIM factories only, which hold no balance in any slice</td>
+<td>10, H17</td>
+<td>SR-3</td>
+</tr>
+<tr>
+<td>C5's competing claims under design 2: the payouts' lock time E (harmless while the balance is at most the capacity) and any revoked host commitment (answered only by the penalty); the two old bullets are INTERIM</td>
+<td>3, C5</td>
+<td>SR-4</td>
+</tr>
+<tr>
+<td>The zero-balance gate stays for design-2 factories as the re-run of <code>exit.md</code> 3.3's checks at C11, at every start and after a restore; only its INTERIM branch retires, later (D2B-15)</td>
+<td>12</td>
+<td>SR-9</td>
+</tr>
+</tbody>
+</table></div></div></details>
 <details id="c4-changes-2026-12-07-option-c-for-p7-and-t"><summary>Changes, 2026-12-07: option C for P7 and the second stage</summary><div class="body"><p>Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers. Not itself reviewed.</p>
 <div class="tw"><table>
 <thead>
@@ -2138,6 +2177,12 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <li>each host-only timeout on the path. In the import every tree transaction below the root kickoff spends an output that carries one, and the root kickoff has none [C: <code>src/factory.c:1475</code>, <code>:1632-1644</code>]. A fixed kickoff (and a leaf's kickoff) at depth j ≥ 1 spends an output timing out at E − 5·(2j − 1); a leaf transaction at depth d spends one timing out at E − 10·d, and the leaf's channel output copies that script, so it carries the same height [C: <code>src/factory.c:1312-1316</code>, <code>:1635-1644</code>, <code>:1749-1754</code>]. Deeper outputs expire <strong>earlier</strong>, by 10 blocks per level of depth (the import's step of 5 was written for kickoff-and-state pairs; with fixed levels each level is one transaction but still steps by 10). So the binding one is the leaf's, <strong>H_leaf = E − 10·d</strong>, where d is the depth of the member's leaf (<code>spec/exit.md</code> 4.1, vectors X1). An end height of 0 builds no timeouts at all [C: <code>src/factory.c:185</code>, <code>:541</code>, <code>:1636-1644</code>];</li>
 <li>the lock time of <strong>every pre-signed transaction in the exposed set</strong> that spends an output on the path or above it, whenever the member's balance exceeds what that transaction pays the member. Today that is the <strong>distribution transaction</strong>, which already exists in the import: a key-path spend of the funding output, locked to a chosen height, co-signed by every participant at creation [C: <code>factory.h:471-486</code>, <code>:1237-1256</code>; <code>src/factory.c:4430-4624</code>]. Once its lock time passes, anyone holding it can publish it and void the whole tree, unless the root kickoff is already buried, in which case it is dead under C4(d).</li>
 </ul>
+<p>The two bullets above are <strong>INTERIM</strong> (S1, 2026-12-08). Under design 2 the competing claims on a member's path are:</p>
+<ul>
+<li><strong>the payouts' lock time E.</strong> From block E + 1 every shared output still unspent on the path can be spent by its payout (<code>exit.md</code> 3.1, 4.1). A payout pays the member at least its capacity, so it is harmless (C4(a)) while the member's balance is at most its capacity: <code>channel.md</code> CH-14 and owner decision 2a (2026-12-03) keep it there;</li>
+<li><strong>any revoked host commitment,</strong> before or after E. Only the penalty answers it, within W (<code>exit.md</code> O-1, 4.4's watch interval).</li>
+</ul>
+<p>There is no host-only timeout on any shared output of a design-2 tree (the table above), so neither bullet above applies to one.</p>
 <p>Former open point 4 (which way the timeouts are staggered) is settled by the first bullet.</p>
 <p><strong>C6. Children before parents.</strong> A round is divided into ordered tiers (<code>signing-round.md</code> section 5). The member releases its partial signatures for a tier only after it holds and has verified the final signatures of the tier below. So the member never helps create an output without already holding its own signed exit from it. Creation may use one tier, because of C11. Under design 2 that tier holds the tree transactions, every payout and the distribution transaction (<code>exit.md</code> 3.3); C11 requires the payouts held before the factory is live. For tree transactions, "holds" means holds the fully signed transaction. What "holds" means for a channel commitment is not specified yet (section 4.3).</p>
 <p><strong>C7. Exposure is recorded before it happens.</strong>
@@ -2394,7 +2439,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <p><strong>H3. No credit before it is covered.</strong> The host does not act on an operation for a member until the transactions protecting the host in the new state are fully signed. It gives no channel credit before funding is buried.</p>
 <p><strong>H4. The host always holds its own signed channel state</strong> for every channel on every live anchor, kept current through every update.</p>
 <p><strong>H5. Secrets after, not before.</strong> The host does not reveal an old state's liquidity secret, or revoke its own old channel state, until it holds the new state fully signed.</p>
-<p><strong>H6. A deadline for forcing out.</strong> For every member, the host knows the date by which it must start publishing that member's path so that it resolves by real balances before any pre-signed payout becomes valid: under design 2, from <code>host_spare_by</code> and at the latest <code>host_force_by</code> (<code>exit.md</code> 4.4, section 9). It stops extending credit to a non-cooperating member before that date. H6 applies once the end-date payouts exist, which 1.0.0 requires from Slice 3 (<code>exit.md</code> draft 3); while the INTERIM import has none, H17 below takes its place. Under design 2 the host also places E at least <code>host_spare_by</code> after the wind-down (<code>terms.md</code> 4.5), with E_wd taken from tip + F at proposal and re-checked at funding. Members do not enforce this (owner notice, 2026-12-03: 2b's enforcement moved to the host).</p>
+<p><strong>H6. A deadline for forcing out.</strong> For every member, the host knows the date by which it must start publishing that member's path so that it resolves by real balances before any pre-signed payout becomes valid: under design 2, from <code>host_spare_by</code> and at the latest <code>host_force_by</code> (<code>exit.md</code> 4.4, section 9). It stops extending credit to a non-cooperating member before that date. H6 applies to every design-2 factory, from Slice 2 (S1, 2026-12-08; it said "from Slice 3", which contradicted <code>exit.md</code> 1.2). In an INTERIM factory, which holds no balance (section 12), H17 below takes its place. Under design 2 the host also places E at least <code>host_spare_by</code> after the wind-down (<code>terms.md</code> 4.5), with E_wd taken from tip + F at proposal and re-checked at funding. Members do not enforce this (owner notice, 2026-12-03: 2b's enforcement moved to the host).</p>
 <p><strong>H7. A fee reserve.</strong> The host holds on-chain coins sufficient to add fees to every path it may have to publish.</p>
 <p><strong>H8. Rounds one at a time per subtree.</strong></p>
 <p><strong>H9. A member who never completes the first channel exchange</strong> makes the opening abort: the host releases no result of the creation tier (4.3); a new attempt without that member follows H11.</p>
@@ -2420,7 +2465,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
   - a warning that never blocks, when such a funding's rate is near what may not get through.</p>
 <p>None of these will change a member's checks.</p>
 <p><strong>The one exception to "never replaces" is abandoning</strong> (<code>docs/notes/composite-node.md</code> 14.3; <code>exit.md</code> C-5): at the host's funding deadline, a funding not yet buried is replaced on purpose by the <strong>spend-back</strong>, which spends funding input 0 back to the host's own wallet, with other host coins added for its fee when needed (C4(d)), pays nothing to the factory, and pays the smallest fee that replaces the funding and any child of it (the evicted package's fee plus the incremental relay fee on its own size). Once it is buried every member's records for the factory end under C4(d).
-- <strong>H17.</strong> <strong>INTERIM</strong> (while the import has host-only timeouts and no payouts: Slices 1 and 1.5, and Slice 2 before the #508 re-import; replaced by H6 under design 2). The host's software never takes a member's balance through a timeout: it forces a silent owed member out with its own latest commitment by <code>host_force_by</code> (<code>exit.md</code> 4.5). A policy of honest host software, not a protection. Under the zero-balance gate (section 12) no member of an INTERIM factory is owed anything, so H17 has nothing to act on there.
+- <strong>H17.</strong> <strong>INTERIM factories only.</strong> No INTERIM factory holds a balance (section 12), in any slice (S1, 2026-12-08). Replaced by H6 under design 2. The host's software never takes a member's balance through a timeout: it forces a silent owed member out with its own latest commitment by <code>host_force_by</code> (<code>exit.md</code> 4.5). A policy of honest host software, not a protection. Under the zero-balance gate (section 12) no member of an INTERIM factory is owed anything, so H17 has nothing to act on there.
 - <strong>H18.</strong> The host's expiry delta toward a factory member, and its go-on-chain height for each payment it offers that member, cover that member's whole path, its own commitment and its HTLC-timeout transaction: (n + 1)·A + (B − 1) + M_host with n = d + 3.</p>
 <p><strong>H21. A failed lobby is spent back.</strong> When a lobby ends (cancelled, or out of its signing budget) with no attempt Live and no funding broadcast, and the host sent <code>round_all_nonces</code> for any attempt of it, the host SHOULD spend funding input 0, which H11 makes common to every such attempt, back to its own wallet as the spend-back of H16 does: at once, and no later than the latest unfinished deadline of those attempts. Once it is buried, every member's records of every attempt of that lobby end under C4(d) and the lobby leaves the member's watch budget (C7). Without it the members' wallets stop following the lobby only when their budget is full, leave it and tell their people; nothing is lost either way, so this rule is hygiene. Once input 0 is spent and buried, by this rule or otherwise, every earlier attempt of the lobby is Dead, and the host's next attempt uses a new input 0. A funding already broadcast keeps the deadline spend-back of H16. The trigger is the host's own act (<code>round_all_nonces</code>), so it is one the host knows; a partial signature may have been sent without reaching it.</p></div></details>
 <details id="c4-11-what-this-rule-does-not-protect-again"><summary>11. What this rule does not protect against</summary><div class="body"><ul>
@@ -2548,6 +2593,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </tbody>
 </table></div>
 <p><strong>The zero-balance gate</strong> (every slice, not only Slice 1; owner decision 1, 2026-12-03: design 2 before any member holds a balance). A member's wallet credits nothing to a factory, on any path (the opening split, an HTLC added, a fee credit, a rotation, a splice or swap-in, a close paying more than 0), unless the tree and payouts it holds pass every design-2 check of <code>exit.md</code> 3.3 again: scripts (the key-path-only output of 3.1 included), nSequence, amounts, lock time, and byte equality to the rebuild. The profile is derived from the held set, never from a slice flag or from the presence of payouts alone. It is derived at C11 and saved, with the builder pin it was derived under, in record <code>tree_profile</code> (<code>journal.md</code> 9) in the batch that makes the factory live; it is derived again after every start or restore, with the byte comparison under the builder pin of that record, and only the semantic checks under a later builder. An INTERIM tree has no payouts and never passes, so <strong>no INTERIM factory holds a balance, in any slice</strong> (Slice 2 included: a payment needs a design-2 factory, <code>exit.md</code> 1.2).</p>
+<p><strong>For a design-2 factory the gate is the re-run of <code>exit.md</code> 3.3's checks on the held set</strong> (S1, 2026-12-08): at C11, at every start and after a restore. It never retires while the factory holds a balance: it is what makes a builder change, a damaged or wrongly compacted record, or a restore fail closed. Its INTERIM branch (an INTERIM profile never passes) is removed only by a later spec pass, once no supported build can hold an INTERIM factory open. Until then INTERIM factories run as in Slice 1.5 (<code>docs/design-2026-12/DESIGN-2-BUILD.md</code> D2B-15).</p>
 <p><strong>When the gate fails on a factory that already holds a balance</strong> (a builder change, a damaged or wrongly compacted record, a restore), the member fails closed:
 - it credits nothing more in that factory and stops payments on it;
 - it never lowers the owed amount that C3 and C4 use, so it signs no close, rotation or other request that pays it less than that amount;
@@ -2555,7 +2601,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 - it treats the factory as one it must leave by the safe path: it starts leaving alone at once by its held path (<code>exit.md</code> 6.3), and a cooperative close the host offers that pays at least the owed amount, buried before that path completes, ends the exit.</p>
 <p><strong>Slice 1 values</strong> (each <strong>proposed, owner to confirm</strong>; the owner has not objected to any):</p>
 <ol>
-<li><strong>INTERIM. No distribution transaction in Slice 1</strong> (and Slices 1.5 and 2; from Slice 3 a member refuses a proposal that <strong>lacks</strong> the payouts, <code>exit.md</code> 1.2). The creation round signs tree transactions only. A Slice 1 member refuses a proposal that carries one (<code>messages.md</code> record 44). So nothing pre-signed can overtake the host's timeout recovery (point 2), and C2 and C5 have no payout to cover.</li>
+<li><strong>INTERIM profile only: a member refuses a proposal that carries a payout</strong> (<code>messages.md</code> record 44). An INTERIM creation round signs tree transactions only. <strong>From the first design-2 build (Slice 2), a member refuses a design-2 proposal that lacks the distribution transaction or any payout of its payout path</strong> (<code>exit.md</code> 1.2, 3.3) (S1, 2026-12-08; it said "from Slice 3", which contradicted <code>exit.md</code> 1.2's Slice 2 row). So nothing pre-signed can overtake the host's timeout recovery (point 2), and C2 and C5 have no payout to cover.</li>
 <li><strong>INTERIM. The host recovers its signet coins through a short factory life and the existing host timeout</strong> (replaced under design 2 by closes all members sign and forced exits, <code>exit.md</code> E-5). The terms give a short life (T1: 144 blocks plus 36 of wind-down, about a day and a half on signet), so the end height is near. Every tree output carries the host-only timeout leaf [C: <code>src/factory.c:1632-1644</code>, <code>:199-214</code>]: an output feeding a kickoff at depth j times out at E − 5·(2j − 1), and a leaf transaction's input and channel output at E − 10·d (C5); the root kickoff, which spends the funding output on its key path, has none. The root's own outputs feed depth 1, so they time out at E − 5. After a factory, the host publishes the root kickoff from its held tree and, once the end height less 5 blocks has passed, sweeps each of the root's outputs alone through its timeout leaf: for up to 4 members that is the root plus one sweep of two outputs, a few hundred vbytes at 0.1 sat/vB. Members, owed zero, lose nothing. No cooperative close is added to Slice 1. An end height of 0 is still not an option: the import then builds no timeouts (C5).</li>
 <li><strong>Burial depth: 3 blocks on signet</strong> for C11, as seen by both chain servers of the chain view (<code>docs/CHAIN-SERVERS.md</code>). Signet is mined by a fixed signer set, so a reorganisation deeper than a block or two is not expected, and 3 keeps a Slice 1 run to about half an hour after broadcast.</li>
 <li><strong>Funding deadline: 36 blocks</strong> after the block that was the member's chain tip when it sent <code>round_ack</code>. The host broadcasts as soon as it holds every ack; at 0.1 sat/vB, on signet, the funding may wait several blocks, and 36 (about six hours) leaves room for that and for a host restart and rebroadcast, while staying far inside T1's life: funding buried at the deadline still leaves over 100 blocks before the leaves' timeouts, so the C11 re-check passes.</li>
@@ -11948,7 +11994,7 @@ docs/      plan, assessment, user guides
 {
  "about": "Not displayed. Sources and conventions for readers working from this file alone. The full text of every document is in the page itself, inside the collapsed sections.",
  "repository": "https://github.com/gazpacho-wallet/gazpacho",
- "built": "2026-12-07",
+ "built": "2026-12-08",
  "wording": "Say host (the papers say LSP) and member (client). Never say staking; say hosting, providing liquidity, fees.",
  "authoritative": "The Markdown files in the repository. This page is generated from them by tools/build-handbook.py.",
  "chapters": [
