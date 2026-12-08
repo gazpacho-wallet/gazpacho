@@ -60,6 +60,7 @@ Added in draft 5 (checked 2026-11-16 against the document itself):
 | Step kinds `payout` and `distribution` (required by `spec/exit.md` 10.2, missing here) | 16.3 | JR-3 |
 | `ended_how` gains `paid_at_end_date`, `distribution_paid`, `host_commitment_after_end`, `penalty_taken`, `mixed` | 16.1 | JR-4 |
 | Attention codes `payout_due`, `paid_at_end_date`, `forced_by_host` | 11.4 | JR (3.4) |
+| Fix round 1 (revd2sb L6, made in S4): `exit_cost.coin_for_end_date` | 14.1 | TM-3 |
 
 ## Changes, 2026-12-08: the exit-fee rate and the worst-case exit cost (DESIGN-2-BUILD S3)
 
@@ -1931,7 +1932,7 @@ Returned with every lobby and every saved copy.
 | `funding` | `null`, or `{ "txid", "state", "confirmations", "needed", "deadline": { a date, kind funding_deadline }, "amount_sat" }` |
 | `members` | `null` when the host shows no names (always in Slice 1); otherwise `[ { "seat", "name": { text }, "ready", "you", "blocked" } ]` (1.0.0) |
 | `terms_change` | `null`, or `{ "from_version", "to_version", "at", "changes": [ { "term", "from", "to" } ], "effect": "still_fits"\|"unreadied"\|"left" }` |
-| `exit_cost` | (S3, 2026-12-08; `spec/exit.md` 5.10; Slice 2.) `null` for a lobby whose terms build no design-2 tree; otherwise `{ "capacity_sat", "exit_fee_rate", "host_prepaid_sat", "planning_feerate", "depth", "at_end_date_sat", "at_end_date_pinned_sat", "leave_alone_sat", "leave_alone_pinned_sat", "commitment_included": false }`: the capacity, R in sat/kvB, what the host prepays on the deepest path, r, the deepest d, then C_E and C_leave without and with the worst pin. Shown on the join screen before the person joins, with the sentence of `spec/exit.md` 5.10. T1-4 at R = 100 and r = 10,000 sat/kvB: 5,100, 23,100, 10,626 and 46,626 sat |
+| `exit_cost` | (S3, 2026-12-08; `spec/exit.md` 5.10; Slice 2.) `null` for a lobby whose terms build no design-2 tree; otherwise `{ "capacity_sat", "exit_fee_rate", "host_prepaid_sat", "planning_feerate", "depth", "at_end_date_sat", "at_end_date_pinned_sat", "leave_alone_sat", "leave_alone_pinned_sat", "commitment_included": false, "coin_for_end_date": "enough"\|"short"\|"none" }`: the capacity, R in sat/kvB, what the host prepays on the deepest path, r, the deepest d, then C_E and C_leave without and with the worst pin. Shown on the join screen before the person joins, with the sentence of `spec/exit.md` 5.10. `coin_for_end_date` says whether the wallet holds a coin of at least C_E, as `fee_cover` (16.3) does: without one, C_E's case waits for calm fees (fix round 1, revd2sb L6). T1-4 at R = 100 and r = 10,000 sat/kvB: 5,100, 23,100, 10,626 and 46,626 sat |
 
 **`you.outcome`**: what happened to this member in this lobby. Each value is distinct because the wording differs (section 22).
 
