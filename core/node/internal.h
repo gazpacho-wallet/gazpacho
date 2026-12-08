@@ -21,6 +21,7 @@
 #include "gazpacho/signing.h"
 #include "gazpacho/funding.h"
 #include "gazpacho/tree.h"
+#include "gazpacho/exit_engine.h"
 
 #ifdef GZ_TEST_KINDS
 #define GZ_NODE_CHECKS 1        /* the test-build checks of 7.4 and 8.3 */
@@ -203,7 +204,8 @@ enum {
     ENG_TEST1 = 2,
     ENG_SIGN = 3,        /* the signing engine (signslot.c), node-wide */
     ENG_FUNDING = 4,     /* the funding engine (fundslot.c), node-wide */
-    ENG_SLOT0 = 5,
+    ENG_EXIT = 5,        /* the host's exit engines (exitslot.c), node-wide: one instance per factory */
+    ENG_SLOT0 = 6,
     ENG_N = ENG_SLOT0 + GZ_NODE_MAX_SLOTS
 };
 
@@ -612,7 +614,8 @@ typedef struct {
 /* Each engine's budget of distinct watches (7.2), as for timers: an engine
  * that asks for more broke its own cap (GZ_ERR_BUG), so the registry can
  * never be full. A slot's watches are forgotten when it closes. */
-_Static_assert(2 * TE_MAX_WATCHES + GZ_NODE_MAX_SLOTS * TS_MAX_WATCHES + GZ_NODE_FUNDING_WATCHES <= MAX_WATCHES,
+_Static_assert(2 * TE_MAX_WATCHES + GZ_NODE_MAX_SLOTS * TS_MAX_WATCHES + GZ_NODE_FUNDING_WATCHES +
+                   GZ_NODE_EXIT_SLOTS * GZ_NODE_EXIT_WATCHES <= MAX_WATCHES,
                "the engines' watch budgets must fit the registry (7.2)");
 
 /* ---- hand-offs ---------------------------------------------------------- */
@@ -697,6 +700,12 @@ struct gz_node {
     size_t fd_arch_n;
     int fd_released[GZ_NODE_MAX_SLOTS]; /* host: the slot's last attempt released a partial signature (H11) */
     gz_rmsg_propose_t fd_prop;      /* a saved proposal read again (record 18) */
+    /* the host's exit engines (exitslot.c) */
+    int exit_on;                    /* a host with exit memory, a sweep port and a signing engine */
+    struct xs_mem *xs;              /* in the caller's memory (node.h exit_mem), or NULL */
+    uint32_t n_exit;                /* its slots */
+    int xs_resume_at;               /* the stepped resume: the next slot */
+    uint64_t xs_unplanned;          /* counted: factories gone live whose plan was refused (should never be) */
     uint32_t sg_touched;            /* slots an outcome reached in the signing call under way */
     int sg_defer;                   /* a lobby called the engine: its outcomes wait (U1) */
     uint64_t sg_lost, sg_refused;   /* outcomes for a lobby that has ended; proposals the checks refused */
@@ -730,6 +739,50 @@ struct gz_node {
     uint16_t cq[CQ_MAX];
     size_t cq_head, cq_n;
 };
+
+/* ---- the host's exit engines (exitslot.c) --------------------------------- */
+
+/* One engine's worst step in the composite: the engine's own bound (exit_engine.h, GZ_XE_MAX_STEP_ACTIONS) for a
+ * tree of GZ_SIGN_MAX_ITEMS transactions and a host plan's one step (the root kickoff), with the composite's
+ * lines (test builds check every step against it, handoff.c); and its
+ * bytes: a plan record of 64 nodes, a sweep saved and sent, every live sweep sent again
+ * (at most 3 x 64 inputs between them), the root kickoff and its child, lines. */
+#define XS_STEP_ACTIONS (4u * GZ_SIGN_MAX_ITEMS + 4u * 1u + 16u + 4u)
+#define XS_STEP_BYTES (64u * 1024u)
+_Static_assert(GZ_SIGN_MAX_ITEMS * 3u <= GZ_TREE_MAX_NODES, "a signed tree fits the exit engine");
+_Static_assert(2u * GZ_SIGN_MAX_ITEMS + 2u * GZ_SIGN_MAX_PARTICIPANTS - 1u <= GZ_NODE_EXIT_WATCHES,
+               "an exit engine's watches fit its budget (node.h)");
+
+typedef struct {
+    int used;
+    uint8_t scope[32];
+    gz_xe_t x;
+} xs_slot_t;
+
+struct xs_mem {
+    gz_tree_t tree;                 /* a plan's tree, rebuilt from the round (exitslot.c, xs_build) */
+    gz_xe_plan_t plan;
+    uint8_t keys[GZ_SIGN_MAX_PARTICIPANTS][33];
+    uint8_t sigs[GZ_SIGN_MAX_ITEMS][64];
+    uint8_t owed[GZ_TREE_MAX_MEMBERS / 8];
+    uint8_t work[GZ_XE_MAX_SIGNED];
+    xs_slot_t slot[];
+};
+
+gz_status_t gz_xs_init(gz_node_t *c);
+const gz_engine_ops_t *gz_xs_ops(void);
+gz_status_t gz_xs_load(gz_node_t *c, const gz_record_t *rec, gz_batch_id_t at);
+/* D33: 1 when the host may take on the lobby `scope` (NULL: a new one), with
+ * every other open hosted lobby, funded factory not yet live and exit engine not
+ * ended counted once by scope; 0 when the slots would be full. */
+int gz_xs_room(const gz_node_t *c, const uint8_t *scope);
+/* Before a host's funding is signed (D33): 0 to go on, else why not (a log word). */
+const char *gz_xs_check(gz_node_t *c, const uint8_t scope[32], const gz_sign_round_t *r);
+/* The host's factory has gone live (in the funding engine's bracket): its plan saved. */
+gz_status_t gz_xs_live(gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *funding, gz_action_list_t *out);
+gz_status_t gz_xs_command(gz_node_t *c, uint16_t code, gz_bytes_t cmd, gz_action_list_t *out);
+/* The exit slot of `scope`, or NULL (tests, views). */
+gz_xe_t *gz_xs_find(gz_node_t *c, const uint8_t scope[32]);
 
 /* handoff.c */
 uint16_t gz_c_area(const gz_node_t *c, int eng);
@@ -915,6 +968,8 @@ int gz_sg_may_take(void *ctx, const gz_sign_round_t *r);   /* the watch budget a
  * (local-api.md 11.3, PR 55) and a conditions change (PR 77) must ask the same. */
 int gz_ls_partials_out(const gz_node_t *c, const uint8_t scope[32]);
 const gz_engine_ops_t *gz_sg_ops(void);
+/* The tree a proposal names, from the lobby's terms (signslot.c): 1, or 0. */
+int gz_sg_tree(gz_node_t *c, const gz_terms_outer_t *o, const gz_tree_proposal_t *p, gz_tree_t *t);
 gz_status_t gz_sg_after(gz_node_t *c, gz_action_list_t *out);
 gz_status_t gz_sg_drain(gz_node_t *c, gz_action_list_t *out);
 void gz_sg_keyed_add(gz_node_t *c, const slot_t *s);
@@ -925,6 +980,8 @@ const gz_engine_ops_t *gz_fd_ops(void);
 gz_status_t gz_fd_plan(gz_node_t *c, const gz_fund_plan_in_t *in, gz_action_list_t *out, gz_fund_plan_out_t *res);
 int gz_fd_h1(gz_node_t *c, const gz_sign_outcome_t *o);
 gz_status_t gz_fd_apply(gz_node_t *c, const uint8_t scope[32], gz_action_list_t *out);
+/* The proposal a round saved, decoded into c->fd_prop: 1 and *p, or 0. */
+int gz_fd_proposal(gz_node_t *c, const gz_sign_round_t *r, const gz_tree_proposal_t **p);
 gz_status_t gz_fd_member_acked(gz_node_t *c, const gz_sign_outcome_t *o, gz_action_list_t *out);
 void gz_fd_acked_arm(gz_node_t *c);
 /* 1 if lobby `scope` has a creation in progress the funding engine's table does not show: never dropped for room. */

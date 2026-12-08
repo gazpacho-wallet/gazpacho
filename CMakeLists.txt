@@ -126,7 +126,7 @@ gz_add_test(runner    tests/core/test_runner.c    gazpacho_core)
 # sizing, poisoning, and a hostile peer that never causes a node error. The
 # tests see the composite's internals (core/node/internal.h), so they are
 # built with the test library's GZ_TEST_KINDS.
-foreach(name node node_route node_conns node_timers node_handoff node_sizing node_hostile node_lobby)
+foreach(name node node_route node_conns node_timers node_handoff node_sizing node_hostile node_lobby node_exit)
   gz_add_test(${name} tests/node/test_${name}.c gazpacho_node_test)
   target_include_directories(test_${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node)
   target_compile_definitions(test_${name} PRIVATE GZ_TEST_KINDS)
@@ -144,6 +144,9 @@ target_sources(test_node_lobby PRIVATE program/view.c)
 target_link_libraries(test_node_lobby PRIVATE gazpacho_api)   # gz_attention_tier: the list's order by tier (round 6)
 target_include_directories(test_node_lobby PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/ports/api/include)
 target_include_directories(test_node_release PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node)
+# The host's exit engines in the composite (P5 step 4): real BIP 340 signatures on the round's tree.
+target_link_libraries(test_node_exit PRIVATE secp256k1 gazpacho_tree)
+target_include_directories(test_node_exit PRIVATE ${secp256k1-zkp_SOURCE_DIR}/include)
 # Hostile peer events in a fuzz target: never an error from the node.
 if(GZ_LIBFUZZER)
   add_executable(fuzz_node tests/node/fuzz_node.c)
@@ -214,7 +217,7 @@ add_test(NAME core_isolation
 string(JOIN " " GZ_NODE_SCAN_FLAGS ${GZ_CORE_SCAN_FLAGS} -I${CMAKE_CURRENT_SOURCE_DIR}/core/node/include
        -I${CMAKE_CURRENT_SOURCE_DIR}/core/node -I${CMAKE_CURRENT_SOURCE_DIR}/core/lobby/include
        -I${CMAKE_CURRENT_SOURCE_DIR}/core/tree/include -I${CMAKE_CURRENT_SOURCE_DIR}/core/signing/include
-       -I${CMAKE_CURRENT_SOURCE_DIR}/core/funding/include
+       -I${CMAKE_CURRENT_SOURCE_DIR}/core/funding/include -I${CMAKE_CURRENT_SOURCE_DIR}/core/exit/include
        -I${secp256k1-zkp_SOURCE_DIR}/include)
 # With the signing engine (P4.3) the node calls into secp256k1-zkp: the
 # signing engine's exact list of calls, and nothing else.

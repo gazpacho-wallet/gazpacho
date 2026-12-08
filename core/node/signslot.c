@@ -386,6 +386,15 @@ static gz_status_t sg_outcome(void *ctx, const gz_sign_outcome_t *o, gz_action_l
                 return st;
         }
     }
+    /* D33: the host's own exit engine plans the signed tree before the funding is signed; a refusal (no
+     * slot, a tree it refuses) fails the lobby instead, so no factory goes live without a recovery plan. */
+    if (c->cfg.host && c->fund_on && kind == GZ_SIGN_OUTCOME_FUNDING) {
+        const char *why = gz_xs_check(c, o->scope, gz_fd_round(c, o->round_id, o->scope));   /* RULE-NODE:EXIT_PLAN_BEFORE_FUNDING */
+        if (why) {
+            kind = GZ_SIGN_OUTCOME_FAILED;
+            if ((st = sg_line(c, out, why, o->scope, o->check_id, NULL, 0, NULL, 0)) != GZ_OK) return st;
+        }
+    }
     if (c->cfg.host && kind != GZ_SIGN_OUTCOME_FUNDING && o->released) c->fd_released[i] = 1;   /* H11 */
     c->busy[eng] = 1;
     st = sg_deliver(c, i, kind, o->check_id, c->sg_blamed, o->n_blamed, out);
@@ -476,6 +485,11 @@ static int sg_tree(gz_node_t *c, const gz_terms_outer_t *o, const gz_tree_propos
     bi.funding_amount = p->funding_amount;
     memcpy(bi.funding_script, p->funding_script, 34);
     return gz_tree_build(&bi, sg_crypto(c), t) == GZ_TREE_B_OK;
+}
+
+int gz_sg_tree(gz_node_t *c, const gz_terms_outer_t *o, const gz_tree_proposal_t *p, gz_tree_t *t)
+{
+    return sg_tree(c, o, p, t);
 }
 
 /* The items to sign, one per tree transaction (tree_import.h): index i, tier 0, key path; the merkle

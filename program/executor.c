@@ -34,6 +34,7 @@
 
 #include "gazpacho/command.h"
 #include "gazpacho/envelope.h"
+#include "gazpacho/exit_engine.h"
 #include "gazpacho/funding.h"
 #include "gazpacho/tree_import.h"
 #include "executor.h"
@@ -1371,6 +1372,17 @@ void gzp_exec_close_storage(gzp_exec_t *ex)
     ex->store_open = 0;
 }
 
+/* The exit engines' sweep port (exit_engine.h). P5 step 4: none yet, so no sweep is built and every sweep the
+ * engine asks for is refused (the engine retries at the next tip); the root kickoff, which the engine broadcasts
+ * from the round's own signatures, needs none. Step 5 builds and signs each sweep through the signer. */
+static int port_exit_sweep(void *ctx, const uint8_t scope[32], const gz_xe_sweep_in_t *in, size_t n, uint32_t locktime,
+                           uint32_t rate, uint8_t *tx, size_t cap, size_t *tx_len)
+{
+    (void)ctx; (void)scope; (void)in; (void)n; (void)locktime; (void)rate; (void)tx; (void)cap; (void)tx_len;
+    return 0;
+}
+static const gz_xe_port_t EXIT_PORT = {port_exit_sweep, NULL, NULL};
+
 int gzp_exec_incarnation(gzp_exec_t *ex, int number)
 {
     char err[200] = "";
@@ -1510,6 +1522,15 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     cfg.tip = (uint32_t)ex->opt->tip;
     cfg.host_funding = GZ_HOST_FUNDING_AUTO;
     cfg.wallet = ex->wallet_port; /* the host's coins (wport.h; P4.6) */
+    /* The host's exit engines (spec/exit.md 6.8; P5 step 4): a host that funds plans each factory's recovery
+     * before it signs the funding (D33), so every funding host has them. */
+    if (cfg.host && ex->wallet_port) {
+        if (!ex->exit_mem && !(ex->exit_mem = malloc(gz_node_exit_size(GZ_NODE_EXIT_SLOTS)))) abort();
+        cfg.exit_mem = ex->exit_mem;
+        cfg.exit_mem_size = gz_node_exit_size(GZ_NODE_EXIT_SLOTS);
+        cfg.exit_slots = GZ_NODE_EXIT_SLOTS;
+        cfg.exit_port = &EXIT_PORT;
+    }
     cfg.funding_burial = ex->funding_burial; /* the wallet port was opened with the same B */
     cfg.member_signing = (gz_member_signing_t)ex->opt->member_signing; /* until the load: gz_node_member_signing */
     ex->member_signing = -1;
@@ -1621,5 +1642,6 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
 wipe:
     if (ex->node) OPENSSL_cleanse(ex->node, gz_node_size());
     if (ex->sign_mem) OPENSSL_cleanse(ex->sign_mem, gz_node_sign_size());
+    if (ex->exit_mem) OPENSSL_cleanse(ex->exit_mem, gz_node_exit_size(GZ_NODE_EXIT_SLOTS));
     return rc;
 }

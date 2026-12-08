@@ -568,3 +568,39 @@ drop-archive-not-loaded	core/signing/signing.c	same(x->scope, g[0].v, 32)) x->ar
 drop-archive-held-consulted	core/signing/signing.c	o->state != GZ_SIGN_ROUND_ABANDONED || archived_id(e, o->id)) continue;	o->state != GZ_SIGN_ROUND_ABANDONED) continue;
 drop-archive-exposed-consulted	core/signing/signing.c	x->state != GZ_SIGN_ROUND_ABANDONED || x->archived || (skip	x->state != GZ_SIGN_ROUND_ABANDONED || (skip
 drop-archive-any-lobby	core/signing/signing.c	if (x->archived || !x->has_scope || !same(x->scope, scope, 32) ||	if (x->archived || !x->has_scope ||
+# --- exitslot.c and its hooks: the host's exit engines (P5 step 4, D33)
+exit-plan-at-live-gone	core/node/fundslot.c	if (c->cfg.host && (rep->kind == GZ_FUND_R_LIVE || rep->kind == GZ_FUND_R_FUNDED_LATE)) {	if (0) {
+exit-plan-at-live-not-late	core/node/fundslot.c	if (c->cfg.host && (rep->kind == GZ_FUND_R_LIVE || rep->kind == GZ_FUND_R_FUNDED_LATE)) {	if (c->cfg.host && (rep->kind == GZ_FUND_R_LIVE)) {
+exit-plan-after-line	core/node/fundslot.c	        if ((st = fd_nested(c, ENG_EXIT, fd_live_call, &la, out)) != GZ_OK) return st;\n    }\n    st = fd_line(c, out, "fund-report", rep->scope, " kind=", (uint64_t)rep->kind);\n    if (st != GZ_OK) return st;	    }\n    st = fd_line(c, out, "fund-report", rep->scope, " kind=", (uint64_t)rep->kind);\n    if (st != GZ_OK) return st;\n    if (c->cfg.host && (rep->kind == GZ_FUND_R_LIVE || rep->kind == GZ_FUND_R_FUNDED_LATE)) {\n        fd_live_arg_t la = {rep->scope, &rep->funding};\n        if ((st = fd_nested(c, ENG_EXIT, fd_live_call, &la, out)) != GZ_OK) return st;\n    }
+exit-count-lobby-gone	core/node/exitslot.c	if (s->state == SLOT_OPEN && s->kind == SLOT_KIND_LOBBY && s->host) XS_ADD(s->scope);	if (0) XS_ADD(s->scope);
+exit-count-lobby-any-role	core/node/exitslot.c	if (s->state == SLOT_OPEN && s->kind == SLOT_KIND_LOBBY && s->host) XS_ADD(s->scope);	if (s->state == SLOT_OPEN && s->kind == SLOT_KIND_LOBBY) XS_ADD(s->scope);
+exit-count-funded-gone	core/node/exitslot.c	            XS_ADD(f->scope);	            (void)f;
+exit-count-funded-live	core/node/exitslot.c	if (!f->used || f->state == GZ_FUND_ST_LIVE || 	if (!f->used || 
+exit-count-funded-late	core/node/exitslot.c	f->state == GZ_FUND_ST_LIVE_LATE ||\n	\n
+exit-count-funded-dead	core/node/exitslot.c	                f->state == GZ_FUND_ST_DEAD || f->state == GZ_FUND_ST_FAILED)	                f->state == GZ_FUND_ST_FAILED)
+exit-count-funded-failed	core/node/exitslot.c	                f->state == GZ_FUND_ST_DEAD || f->state == GZ_FUND_ST_FAILED)	                f->state == GZ_FUND_ST_DEAD)
+exit-count-running-gone	core/node/exitslot.c	if (xs_running(&c->xs->slot[i])) XS_ADD(c->xs->slot[i].scope);	if (0) XS_ADD(c->xs->slot[i].scope);
+exit-running-ended	core/node/exitslot.c	return s->used && s->x.have_plan && !s->x.ended;	return s->used && s->x.have_plan;
+exit-room-off-by-one	core/node/exitslot.c	return n + 1 <= c->n_exit;	return n <= c->n_exit;
+exit-room-counted-off-by-one	core/node/exitslot.c	if (same32(*set[k], scope)) return n <= c->n_exit;	if (same32(*set[k], scope)) return n < c->n_exit;
+exit-verify-any	core/node/exitslot.c	return secp256k1_schnorrsig_verify((const secp256k1_context *)c->cfg.secp, w + 2, msg, 32, &pk);	return 1;
+exit-same-tree-count	core/node/exitslot.c	if (m->tree.n_nodes != r->def.n_items || m->tree.n_nodes > GZ_SIGN_MAX_ITEMS)	if (m->tree.n_nodes > GZ_SIGN_MAX_ITEMS)
+exit-same-tree-bytes	core/node/exitslot.c	memcmp(m->tree.node[k].tx, r->def.items[k].tx, r->def.items[k].tx_len) != 0)	0)
+exit-same-tree-final	core/node/exitslot.c	if (!r->have_final[k] || m->tree.node[k].tx_len	if (m->tree.node[k].tx_len
+exit-no-lobby	core/node/exitslot.c	if (i < 0 || !c->slots[i].host || c->slots[i].kind != SLOT_KIND_LOBBY) return "exit-plan-refused-no-lobby";	if (i < 0) return "exit-plan-refused-no-lobby";
+exit-needed	core/node/exitslot.c	    if (!c->exit_on) return "exit-plan-refused-no-engine";	    ;
+exit-room-at-funding	core/node/exitslot.c	    if (!gz_xs_room(c, scope)) return "exit-plan-refused-slots";	    ;
+exit-planned-twice	core/node/exitslot.c	c->xs->slot[i].x.have_plan) return "exit-plan-refused-planned";	c->xs->slot[i].x.have_plan) (void)0;
+exit-load-orphan	core/node/exitslot.c	        if (rec->type != GZ_XE_REC_PLAN) return GZ_ERR_CORRUPT;\n	\n
+exit-recover-ended	core/node/exitslot.c	    if (x->ended) return np_command_result(out, cmd, 409, "nothing_to_recover");	    ;
+exit-recover-rate-default	core/node/exitslot.c	    if (!rate) rate = GZ_XE_RATE_DEFAULT;	    ;
+exit-recover-rate-typed	core/node/exitslot.c	    if (fr == 1) rate = gz_get_u32(rv.data);	    ;
+exit-recover-bad-rate	core/node/exitslot.c	(fr == 1 && rv.len != 4)	(0)
+exit-recover-no-tip	core/node/exitslot.c	    case GZ_XE_REFUSED_NO_TIP: err = "chain_in_doubt"; break;\n	
+exit-command-no-engine	core/node/exitslot.c	    if (!c->exit_on) {\n        if ((st = gz_c_node_bracket_begin(c, out)) != GZ_OK) return st;	    if (0) {\n        if ((st = gz_c_node_bracket_begin(c, out)) != GZ_OK) return st;
+exit-tip-gone	core/node/composite.c	if (st == GZ_OK && c->exit_on) st = gz_c_bracket(c, ENG_EXIT, ev, out);	(void)0;
+exit-broadcast-refused	core/node/handoff.c	if (gz_c_area(c, eng) != GZ_AREA_FUNDING && gz_c_area(c, eng) != GZ_AREA_EXIT) return gz_c_bug(c, eng);	if (gz_c_area(c, eng) != GZ_AREA_FUNDING) return gz_c_bug(c, eng);
+exit-slot-at-open-gone	core/node/lobbyslot.c	if (c->fund_on && !gz_xs_room(c, NULL)) {	if (0) {
+exit-slot-at-open-any-host	core/node/lobbyslot.c	if (c->fund_on && !gz_xs_room(c, NULL)) {	if (!gz_xs_room(c, NULL)) {
+exit-plan-before-funding-gone	core/node/signslot.c	        const char *why = gz_xs_check(c, o->scope, gz_fd_round(c, o->round_id, o->scope));	        const char *why = NULL;
+# untested exit-plan-before-funding-gone: the host's own signing round must reach a Funding outcome that passes H1, which only a whole round gives; program_slice1 (every factory logs exit-planned before its funding) runs that path
