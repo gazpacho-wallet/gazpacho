@@ -377,6 +377,7 @@ Numbered after cross-spec review 1, under the same rules: `u32`, the high 16 bit
 | `0x0007000e` | `bundle_written` | The bundle counter (storage 8.7.4 rule 4) | Nothing; in the batch that rewrites the bundle | Slice 3 |
 | `0x00070010` | `exit_sweep` | The host's INTERIM timeout sweep as built: its txid, the signed bytes, the tip (`spec/exit.md` 6.8) | Its first broadcast | Slice 1.5 |
 | `0x00070012` | `exit_sweep_done` | A sweep settled, dead or retired: its txid, how, the tip (`spec/exit.md` 6.8) | Its inputs are offered again | Slice 1.5 |
+| `0x00070020` | `exit_live` | The node's own (`core/node/exitslot.c`): a member's factory Live. Field 0 the scope (32 bytes); field 2 the funding outpoint that went Live (txid, u32 vout), when known; field 4 why no exit is offered (1 host's factory, 2 not tree half), when so. A plan whose funding is not field 2's is never offered (reviews of P4, H1) | Nothing; in the batch that makes the factory Live, again for a new funding outpoint, and with field 4 when the plan is refused at the M5 gate | Slice 1.5 |
 
 **Watch (0x0008)**
 
