@@ -147,7 +147,7 @@ void gzp_usage(void)
         "  --test-dump-journal           print the journal's batches and records, then stop\n"
         "  --test-sweep HEIGHT           host: print the factory's timeout sweep at HEIGHT, then stop\n"
         "  --test-sweep-force            with --test-sweep: build the spends below their heights too\n"
-        "  --test-owed N                 with --test-sweep: member N (tree order) is owed: its outputs are refused\n"
+        "  --test-owed N                 member N (tree order) is owed: the sweep tool refuses and the host holds its outputs\n"
         "  --test-sweep-to HEX           with --test-sweep: the destination script (default: the first address)\n"
         "  --test-spend-coin T:V:A:S     host: one coin of this wallet spent to the first address, printed, then stop\n"
         "  --test-passphrase-file PATH   unlock with the passphrase in PATH (set up a wallet if none)\n"

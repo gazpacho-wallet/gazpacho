@@ -128,6 +128,19 @@ static int port_can_plan(void *ctx, uint64_t amount, uint64_t feerate, uint64_t 
     *have_sat = amount / 2;
     return 0;
 }
+
+/* --test-owed N on a running host (test build; Slice 1.5 S4): the owed hook
+ * of the host's exit engines answers that member N (1-based, tree order, as
+ * the --test-sweep tool counts) is owed and every other member is not. The
+ * snapshot is taken at the plan (exit.md 6.8) and kept with it, so the
+ * outputs above that member are held (H15) for the plan's whole life. */
+static int TEST_OWED;
+
+static int port_test_owed(void *ctx, uint32_t member)
+{
+    (void)ctx;
+    return (int)member + 1 == TEST_OWED ? 1 : 0;   /* GZ_XE_OWED_YES : GZ_XE_OWED_NO */
+}
 #endif
 
 /* A lobby's signing gate closed (AT_JOIN): its scoped secrets are wiped
@@ -1540,6 +1553,10 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     cfg.test_unfinished_ms = (uint32_t)ex->opt->test_unfinished_ms;
     cfg.sign_tick_ms = (uint32_t)ex->opt->test_sign_tick_ms;
     cfg.test_engines = (uint32_t)ex->opt->test_engines;
+    if (ex->opt->test_owed && cfg.exit_mem) {   /* --test-owed N: member N owed (S4's H15 run) */
+        TEST_OWED = ex->opt->test_owed;
+        cfg.exit_owed = port_test_owed;
+    }
     /* The fault switches that must know the fundings (faults.h) see what sign_plan returns. */
     if (ex->wallet_port) cfg.wallet = gzp_fault_port(ex->opt, (const gz_wallet_port_t *)ex->wallet_port);
     if (ex->opt->test_funds && ex->wallet_port) {   /* --test-funds short|unknown */
