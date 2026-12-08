@@ -620,7 +620,7 @@ static gz_status_t leave(gz_node_t *c, uint16_t code, gz_bytes_t cmd, gz_action_
         if (gz_rec_find(cmd, GZ_CMD_REC_ARGS + 6, &amt) != 1 || amt.len != 8 || gz_get_u64(amt.data) != 0)
             return np_command_result(out, cmd, 422, "confirm_mismatch");
     }
-    if ((st = gz_xe_begin(x, NULL, GZ_XE_WHY_USER, out, &refused)) != GZ_OK) return st;
+    if ((st = gz_xe_begin(x, NULL, GZ_XE_WHY_USER, 0, out, &refused)) != GZ_OK) return st;
     switch (refused) {
     case 0: return np_command_result(out, cmd, 202, NULL);
     case GZ_XE_REFUSED_STARTED: return np_command_result(out, cmd, 409, "already_exiting");

@@ -301,8 +301,10 @@ static inline void h_execute(h_t *h, const gz_action_list_t *l)
                 char prm[160];
                 h_text(a->u.notify.bytes, 4, err, sizeof err);
                 h_text(a->u.notify.bytes, 8, prm, sizeof prm);   /* the answer's params (JSON), when any */
-                if (prm[0]) snprintf(g->text, sizeof g->text, "result %u %s %s", st, err, prm);
-                else snprintf(g->text, sizeof g->text, "result %u %s", st, err);
+                /* A long answer is cut to the log's line (its result checked, so gcc sees it is meant). */
+                int nw = prm[0] ? snprintf(g->text, sizeof g->text, "result %u %s %s", st, err, prm)
+                                : snprintf(g->text, sizeof g->text, "result %u %s", st, err);
+                if (nw < 0) g->text[0] = 0;
             } else if ((a->u.notify.code >> 16) == 1) {
                 gz_bytes_t v;
                 unsigned long long ver = 0;
