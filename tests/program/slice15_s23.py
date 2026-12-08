@@ -21,8 +21,17 @@ host's part; host + 9 (depth 3: five steps) with S2 and the host's part.
         are printed (the measurement of A, exit.md 4.3).
      5. The host starts again and stops (no node error). Its watch's
         classing of the path (S1) waits for P5 step 4 [PENDING P5].
-     6. m1's exit ends (tree path done), never at risk; no other member's
-        log shows at_risk or an unexplained spend.
+     6. m1's exit ends (tree path done), never at risk. From the chain, for
+        every member: each output its own path spends is unspent or spent by
+        its own planned step (shared steps are the same txids), so nothing
+        else took any member's way out; after the host's sweep the same check
+        names exactly the untouched branch's members, spent by the sweep, so
+        it can fail. The members that stayed broadcast nothing and started no
+        exit. Their own at_risk display is U-2's, not in P4 [PENDING U-2]:
+        a member that has not left runs no exit engine.
+        GZ_S23_BREAK=late-check runs the "nothing else took it" check after
+        the sweep instead: it must fail (the deliberately broken variant).
+        GZ_S23_SHAPES=2 runs the depth-2 shape only.
   S3 (host + 4) m2, m1's sibling under the same depth-1 kickoff, leaves
      alone after S2 step 3: it broadcasts only its own leaf kickoff and leaf
      transaction (never the root or the shared kickoff), each tree txid is
@@ -126,10 +135,29 @@ def height_of(rt, txid):
 
 
 def spender(rt, txid, vout):
-    sp = rt.cli("gettxspendingprevout", json.dumps([{"txid": txid, "vout": vout}]))
-    if sp and sp[0].get("spendingtxid"):
-        return sp[0]["spendingtxid"]
-    return None
+    """The confirmed or unconfirmed spender of txid:vout, from the look-alike's
+    /outspend (gettxspendingprevout sees the mempool only), or None."""
+    sp = json.loads(rt.esplora("/tx/%s/outspend/%d" % (txid, vout)))
+    return sp.get("txid") if sp.get("spent") else None
+
+
+def foreign_spends(rt, plans, tree, by_txid, ftxid, fvout):
+    """Each member's own path, input by input, from the chain: every output a
+    planned step spends (the funding output, then each step's parent's
+    output) is either unspent or spent by that very step. Anything else (a
+    spend no step of the member's own plan made) is listed as (member, step
+    index, outpoint, spender): what would put the member at risk."""
+    bad = []
+    for n, path in sorted(plans.items()):
+        for k, x in enumerate(path):
+            if k == 0:
+                op = (ftxid, int(fvout))
+            else:
+                op = (path[k - 1], int(tree[by_txid[x]]["vout"]))
+            sp = spender(rt, *op)
+            if sp is not None and sp != x:
+                bad.append((n, k, op, sp))
+    return bad
 
 
 def mine_to(rt, h):
@@ -217,8 +245,9 @@ def leave(rt, m, mn, t, path, name, steps_left):
     for _, parent, _c in queued(m, mark):
         for x in both_orders(parent):
             sent_at.setdefault(x, rt.node.tip())
-    check(slice1.has(m, r"exit_ended") and not slice1.has(m, r"unexplained_spend|at_risk"),
-          "%s: %s's exit ends, never at risk" % (name, mn))
+    # The end is the tree path's: exit_ended alone, never with another end's words.
+    check(slice1.has(m, r"exit_ended") and not slice1.has(m, r"unexplained_spend|at_risk|funding_spent_elsewhere"),
+          "%s: %s's exit ends with its tree path done, never at risk" % (name, mn))
     return mark, sent_at
 
 
@@ -298,7 +327,8 @@ def shape(exe, work, rt, second, depth, n_members, with_s3):
         check(all(a is not None and 1 <= a <= 6 for a in a_meas),
               "%s 4: every step mined within A = 6 blocks of its broadcast (%s)" % (name, a_meas))
         q1 = [p for _, p, _c in queued(ms[m1n], mark1)]
-        check(all(x in path1 for x in q1), "%s 3: m1 broadcast only its own path's steps" % name)
+        check(q1 and all(x in path1 for x in q1), "%s 3: m1 broadcast only its own path's steps (%d sent)"
+              % (name, len(q1)))
 
         on_chain = set(path1)
         anchors_spent = {p for _, p, c in queued(ms[m1n], mark1) if c}
@@ -306,8 +336,10 @@ def shape(exe, work, rt, second, depth, n_members, with_s3):
             # S3: the sibling after S2 step 3: only its own two steps.
             m2n = sib[0]
             path2 = plans[m2n]
-            check(not slice1.has(ms[m2n], r"at_risk|unexplained_spend"),
-                  "%s: %s, m1's sibling, is never at risk while m1's path publishes" % (name, m2n))
+            # m2's own path, from the chain: its shared steps spent by its own planned txids, nothing else.
+            bad = foreign_spends(rt, {m2n: path2}, tree, by_txid, ftxid, fvout)
+            check(not bad, "%s: %s, m1's sibling, has every input of its path unspent or spent by its own step "
+                  "while m1's path publishes (%s)" % (name, m2n, bad[:2]))
             r = leave(rt, ms[m2n], m2n, t, path2, "S3", len(path2) - depth)
             if r is None:
                 return
@@ -324,10 +356,19 @@ def shape(exe, work, rt, second, depth, n_members, with_s3):
         confirmed = {x["txid"] for x in tree.values() if confs(rt, x["txid"]) > 0}
         check(confirmed == on_chain,
               "%s: on chain exactly the published paths (%d tree transactions)" % (name, len(on_chain)))
-        others = [m for n, m in ms.items() if n != m1n and not (with_s3 and n == sib[0])]
-        check(not any(slice1.has(m, r"at_risk|unexplained_spend") for m in others),
-              "%s 6: no other member at risk or with an unexplained spend" % name)
-        # [PENDING: branch_partly_on_chain / important on the other members' views (U-2), not in P4.]
+        leavers = {m1n} | ({sib[0]} if with_s3 else set())
+        # S2 6, from the chain: for every member, each output its own path spends is unspent or spent
+        # by its own planned step (the published paths are shared steps, the same txids), so no
+        # member's way out was taken by anything else. (The members' own at_risk display is U-2's,
+        # not in P4: a member that has not left runs no exit engine [PENDING U-2].)
+        bad = foreign_spends(rt, plans, tree, by_txid, ftxid, fvout)
+        if os.environ.get("GZ_S23_BREAK") != "late-check":
+            check(not bad, "%s 6: every member's path inputs are unspent or spent by its own steps (%d members; %s)"
+                  % (name, len(plans), bad[:2]))
+        stayers = [n for n in ms if n not in leavers]
+        check(stayers and not any(queued(ms[n]) for n in stayers)
+              and not any(slice1.has(ms[n], r"exit_ended|exit_step|unexplained_spend") for n in stayers),
+              "%s 6: the %d members that stayed broadcast nothing and started no exit" % (name, len(stayers)))
 
         # S2 5: the host starts again (its classing of the path is P5 step 4's).
         h2 = w.host(*TICK)
@@ -351,10 +392,17 @@ def shape(exe, work, rt, second, depth, n_members, with_s3):
         of = tool(w, wdir, 2, E - 6, "--test-sweep-force")
         check(len(of["refused"]) == len(rk_ids) and all(x["why"] == "not-yet" for x in of["refused"]),
               "%s: at E - 6 the tool refuses every root output: not yet" % name)
+        check(of["rc"] == 0 and not of["error"] and len(of["spend"]) == len(rk_ids),
+              "%s: forced at E - 6, the tool builds every root output's spend for the node to judge" % name)
         for x in of["spend"]:
             a = accept(rt, x["tx"])
-            check(not a.get("allowed"), "%s: at E - 6 the node refuses the host's spend of root output %s (%s)"
-                  % (name, x["vout"], a.get("reject-reason")))
+            if int(x["node"]) in taken:
+                check(not a.get("allowed"), "%s: at E - 6 the node refuses the host's spend of the taken root output "
+                      "%s (%s)" % (name, x["vout"], a.get("reject-reason")))
+            else:
+                check(not a.get("allowed") and a.get("reject-reason") == "non-final",
+                      "%s: at E - 6 the node refuses the host's spend of root output %s: non-final (%s)"
+                      % (name, x["vout"], a.get("reject-reason")))
         owed_member = int(tree[free[0]]["first"]) + 1
         ow = tool(w, wdir, 3, E - 5, "--test-owed", str(owed_member))
         check([int(x["node"]) for x in ow["refused"] if x["why"] == "owed"] == [free[0]],
@@ -364,7 +412,7 @@ def shape(exe, work, rt, second, depth, n_members, with_s3):
         spends = {int(x["node"]): x for x in oa["spend"]}
         check(set(spends) == set(rk_ids) and not oa["refused"], "%s: at E - 5 the tool builds every root output's spend"
               % name)
-        sweeps = []
+        sweeps, swept = [], {}
         for i in rk_ids:
             x = spends.get(i)
             if not x:
@@ -381,9 +429,33 @@ def shape(exe, work, rt, second, depth, n_members, with_s3):
             check(len(d["vout"]) == 1 and d["vout"][0]["scriptPubKey"]["hex"] == host_spk
                   and sat(d["vout"][0]["value"]) == int(x["out"]) and d["locktime"] == E - 5,
                   "%s: the spend pays %s sat to the host's own address, lock time E - 5" % (name, x["out"]))
+            # The leaf the spend reveals (Bitcoin Core checks it against the output's key) is
+            # <E - 5> OP_CLTV OP_DROP <32-byte key> OP_CHECKSIG: the timeout is in the script, so a
+            # spend with an earlier lock time fails by consensus, not by the tool's choice.
+            wit = d["vin"][0].get("txinwitness", [])
+            leaf = bytes.fromhex(wit[1]) if len(wit) == 3 else b""
+            n_ = E - 5
+            num = n_.to_bytes((n_.bit_length() + 8) // 8, "little")
+            check(leaf[:1 + len(num)] == bytes([len(num)]) + num and leaf[1 + len(num):3 + len(num)] == b"\xb1\x75"
+                  and leaf[3 + len(num):4 + len(num)] == b"\x20" and leaf[-1:] == b"\xac"
+                  and len(leaf) == len(num) + 37,
+                  "%s: the host's spend reveals the leaf <E - 5> OP_CLTV OP_DROP <key> OP_CHECKSIG (%s)"
+                  % (name, leaf.hex()))
             sweeps.append((rt.cli("sendrawtransaction", x["tx"]), int(x["out"]), int(x["fee"])))
+            swept[i] = sweeps[-1][0]
         rt.mine(1)
         check(all(height_of(rt, s) == E - 4 for s, _o, _f in sweeps), "%s: the host's sweep is mined in block E - 4" % name)
+        # The path check sees a spend that is not a member's own step: after the sweep it names
+        # exactly the untouched branch's members, at their root step, spent by the host's sweep.
+        bad = foreign_spends(rt, plans, tree, by_txid, ftxid, fvout)
+        want = {(n, 1, (tree[0]["txid"], int(tree[f]["vout"])), swept.get(f))
+                for f in free for n, p in plans.items() if p[1] == tree[f]["txid"]}
+        if os.environ.get("GZ_S23_BREAK") == "late-check":
+            check(not bad, "%s 6 (broken variant, the check after the sweep): no member's path input spent elsewhere (%s)"
+                  % (name, bad[:2]))
+        check(want and set(bad) == want,
+              "%s: the path check names the host's sweep: %d members' root input spent by it (%s)"
+              % (name, len(want), sorted(bad)[:1]))
         # [PENDING P5: the deeper outputs (E - 15, E - 25), the channels at
         # H_leaf, the spares after 144 blocks.] Past H_leaf, nothing took them.
         mine_to(rt, E + 3)
@@ -456,8 +528,11 @@ def main():
     try:
         # A second look-alike for the ledger, on another spelling of the host.
         second = rk.Shim(rt.node, name="second", host="localhost", log=os.path.join(work, "esplora-second.log"))
-        shape(exe, work, rt, second, 2, 4, True)
-        shape(exe, work, rt, second, 3, 9, False)
+        only = os.environ.get("GZ_S23_SHAPES", "2,3").split(",")
+        if "2" in only:
+            shape(exe, work, rt, second, 2, 4, True)
+        if "3" in only:
+            shape(exe, work, rt, second, 3, 9, False)
     finally:
         if second:
             second.stop()

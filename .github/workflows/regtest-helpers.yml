@@ -21,6 +21,7 @@ on:
       - tests/program/regtest_helpers.py
       - tests/program/slice1.py
       - tests/program/slice15.py
+      - tests/program/slice15_s23.py
       - tests/program/never_fund.py
       - tests/program/fund_late.py
       - tests/program/replace_funding.py
@@ -118,7 +119,7 @@ jobs:
           [ -x "$GZ_BITCOIN_BIN/bitcoind" ] && [ -x "$GZ_BITCOIN_BIN/bitcoin-cli" ] || { echo "::error::no bitcoind in $GZ_BITCOIN_BIN"; exit 1; }
           # program_packages exists only where gz-chain-test is built (libcurl): it must be there
           ctest --test-dir build -N -R '^program_packages$' | grep -q 'Total Tests: 1' || { echo "::error::program_packages is not registered"; exit 1; }
-          ctest --test-dir build -R '^program_(slice1|slice1_nopackage|slice15|sweep|host_funds|chain_throttle|never_fund|fund_late|replace_funding|funding_package|withhold_ack|replay_propose|packages)$' \
+          ctest --test-dir build -R '^program_(slice1|slice1_nopackage|slice15|slice15_s23|sweep|host_funds|chain_throttle|never_fund|fund_late|replace_funding|funding_package|withhold_ack|replay_propose|packages)$' \
             --output-on-failure --no-tests=error -j 2 2>&1 | tee look-alike.log
           [ "${PIPESTATUS[0]}" -eq 0 ] || exit 1
           if grep -q 'Skipped' look-alike.log; then echo "::error::a regtest test skipped"; exit 1; fi
