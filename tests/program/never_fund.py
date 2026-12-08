@@ -109,8 +109,24 @@ def never_fund(exe, work, rt, name="S5 never funded"):
         rt.mine(36)
         check(mine_until(rt, members, r"fund-report scope=%s kind=3" % t.tag),
               "%s: past the deadline every member reports the creation abandoned" % name)
-        check(h.wait_for(r"test-never-fund held-spend-back txid=[0-9a-f]{64} funding=%s" % f, timeout=60) is not None,
-              "%s: the host's own spend-back of the funding's input is held as well" % name)
+        sb = h.wait_for(r"test-never-fund held-spend-back txid=([0-9a-f]{64}) funding=%s" % f, timeout=60)
+        check(sb is not None, "%s: the host's own spend-back of the funding's input is held as well" % name)
+        # The activity ledger (local-api.md 19): the app's own acts, once each, with the spend's values.
+        check(h.count(r"activity saved .* kind=funded who=the_app rule=host_funding_auto .* txid=%s " % f) == 1 and
+              h.count(r"activity saved .* kind=funded ") == 1,
+              "%s: the host's funding has one entry: by the app, under host_funding_auto, with its txid" % name)
+        if sb:
+            e = h.wait_for(r"activity saved .* kind=funding_spent_back who=the_app rule=funding_deadline lobby=\S+ copy=0 "
+                           r"txid=%s amount=(\d+) fee=(\d+) replaces=%s$" % (sb.group(1), f), timeout=10)
+            check(e is not None and h.count(r"activity saved .* kind=funding_spent_back ") == 1,
+                  "%s: the spend-back has one entry: by the app, under funding_deadline, its txid, replacing F" % name)
+            check(e is not None and int(e.group(1)) + int(e.group(2)) == FUNDED_SAT and 0 < int(e.group(2)) < 1000,
+                  "%s: the spend-back entry's amount and fee add up to the coin it spends back" % name)
+        for n, mp in ms.items():
+            check(mp.count(r"activity saved .* kind=signed who=the_app rule=joining_was_consent lobby=") == 1 and
+                  mp.count(r"activity saved .* kind=creation_abandoned who=the_app ") == 1 and
+                  mp.count(r"activity saved .* kind=joined who=you ") == 1,
+                  "%s: %s has one entry each for its join, its signature and the abandoned creation" % (name, n))
         out = rt.esplora("/tx/%s/outspend/%d" % (coin_txid, vout[0]))
         check('"spent":false' in out.replace(" ", ""), "%s: the funding's input is still unspent (%s)" % (name, out[:80]))
         check(not slice1.chain_tx(rt, f), "%s: the funding never reached the node" % name)
