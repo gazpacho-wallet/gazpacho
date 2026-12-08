@@ -2,7 +2,7 @@
 
 **Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.**
 
-Draft 1 (part T2), 2026-12-08. Status: **proposed, for review. Nothing here is in force yet.** Until a part of this set is approved, the code follows the frozen proto specs in `spec/` (owner, 2026-12-07: "keep the current spec docs as the gazpacho proto specs and lets build some new ones").
+Draft 1 (part T2), 2026-12-08; fix round 1 the same day (reviews rev161a and rev161b). Status: **proposed, for review. Nothing here is in force yet.** Until a part of this set is approved, the code follows the frozen proto specs in `spec/` (owner, 2026-12-07: "keep the current spec docs as the gazpacho proto specs and lets build some new ones").
 
 This file says how the new set is laid out, how every part is written, which source wins when sources disagree, what the conformance words mean, and how every requirement is traced to its sources.
 
@@ -57,7 +57,7 @@ Every layer file (L1 to L5) has exactly these sections, in this order, with thes
 | 2 | **Designer's position** | What the designer says about this layer, quoted (15 words at most per quote) with the post and line; every point classified (section 6 below); every non-MATCH with its decision row. | the docstyle report 2.2 |
 | 3 | **States** | Table: state, meaning, who holds which signed transactions, next states and the events that lead there. A cross-reference to `state-machines.md` (later X3). | `spec/signing-round.md` 7 |
 | 4 | **Transactions** | For each transaction: version, lock time, inputs and nSequence, outputs in order, scripts, signers, valid from, **fee source and fee rate**, and vectors. | BOLT 3; `docs/design-2026-12/DESIGN-2-BUILD.md` 1.2 |
-| 5 | **Requirements, by actor** | "The host:", "The member:", "The tower:", each a numbered list of MUST, MUST NOT, SHOULD, MAY. Each requirement has an ID and its sources (section 5 below). | BOLT 2 |
+| 5 | **Requirements, by actor** | "The host:", "The member:", "The watcher:", "The tower:", each a numbered list of MUST, MUST NOT, SHOULD, MAY. Each requirement has an ID and its sources (section 5 below). | BOLT 2 |
 | 6 | **Rationale** | Why, kept apart from the requirements. Nothing normative here. | BOLT 2 |
 | 7 | **Paths** | Each path: ID, status (S specified, G gaps, N not specified), numbered steps (who acts, which transaction, deadline, who pays), "Watches", "If a step fails → path ID", "Ends with", and a **sat-exact accounting line for every party**. | `spec/exit.md` 7 |
 | 8 | **Enforced versus assumed** | What script, signatures and lock times enforce; what is assumed; who bears it if the assumption fails; the bound. | `spec/exit.md` 5.8 |
@@ -72,12 +72,13 @@ Section 11 is an addition to the docstyle report's ten sections: the job rules r
 When sources disagree, the higher one wins, and the disagreement is recorded as a decision row. A lower source never silently overrides a higher one.
 
 1. **The designer's own posts** (ZmnSCPxj): Delving Bitcoin topic 1143 and topic 1242, read first-hand as raw Markdown (`delvingbitcoin.org/raw/<topic>/<post>`). The owner, 2026-12-06: "the original design as proposed by the original designer and refined in blogposts is best". Within the designer's posts, **the later refinement wins over the earlier**: 1143/26 ("Inversion of Timelock Default") and 1242/1 ("we should use the 'inversion of timeout default' technique in actual implementations", 1242/1 line 615) replace the host-favoured timeout of 1143/1.
-2. **The owner's decisions**, as recorded in the register (rows 1 to 228 at the time of writing) and the owner-decisions notes. An owner decision that departs from the designer is a DEVIATION or a CONFLICT with its row; it is followed, and the departure is stated at the requirement.
-3. **This new spec set**, once a part is approved.
-4. **The proto specs** in `spec/`, for anything the new set does not yet cover. They govern today's code.
-5. **Evidence only, never authority:** upstream SuperScalar code and pull requests, superscalar.win, other wallets (Soup and others), the BOLTs where this set does not profile them.
+2. **The owner's decisions**: only register rows whose status is **OWNER** (or ACCEPTED, the owner's acceptance of 2026-12-03), and the owner-decisions notes. An owner decision that departs from the designer is a DEVIATION or a CONFLICT with its row; it is followed, and the departure is stated at the requirement. Rows the owner approved **tentatively** on 2026-12-07 (TENTATIVE-OWNER-YES: rows 10, 56 to 105 (row 102 among them), 137, 144, 153) rank here too, but every citation marks them "tentative", and they are compared with the owner's final answers.
+3. **Proposals**: register rows with any other status (PROPOSED, TAKEN by the coordinator, builder or plan recommendations, OWNER'S CALL not yet answered, OPEN). They rank **no higher than this spec set**: a part may adopt one, and must then say so, but a proposal is never cited as an owner decision, and a departure resting on one is "proposed", never "deliberate".
+4. **This new spec set**, once a part is approved.
+5. **The proto specs** in `spec/`, for anything the new set does not yet cover. They govern today's code.
+6. **Evidence only, never authority:** upstream SuperScalar code and pull requests, superscalar.win, other wallets (Soup and others), the BOLTs where this set does not profile them.
 
-**A tie** between two owner decisions, or a reading the designer leaves open, is taken the safer way (fail closed) and recorded as [UNCLEAR]. When reviewers disagree on a severity, the stricter rating wins (`CLAUDE.md`).
+**A tie** between two owner decisions, or a reading the designer leaves open, is taken the safer way (fail closed) and recorded as [UNCLEAR]. When reviewers disagree on a severity, the stricter rating wins (project rule).
 
 **The trust principle** stands above every choice of option: the owner, 2026-12-07, "in superscalar you should not be trusting the host or lsp, that's the whole point". It restates the designer's constraint, "We must ensure that the LSP cannot steal funds" (1143/1 line 12). A requirement that would make a member's money depend on the host's honesty, its availability or its data is a [CRITICAL] row, whichever source proposes it.
 
@@ -87,12 +88,12 @@ As BOLT 1 and RFC 2119 / RFC 8174, and only when written in capitals:
 
 | Word | Meaning |
 |---|---|
-| **MUST**, **MUST NOT** | An absolute requirement. A party that breaks it does not conform. For a member, every MUST that protects its money is enforced by its own checks before it signs, or by its own watcher; never by the host's code. |
+| **MUST**, **MUST NOT** | An absolute requirement. A party that breaks it does not conform. For a member, every MUST that protects its money is enforced by its own checks before it signs, by its own watcher, or by a tower it chose holding transactions it pre-signed; never by the host's code or the host's data. |
 | **SHOULD**, **SHOULD NOT** | Recommended. A party may depart for a stated reason, and the departure must not cost another party money. |
 | **MAY** | Optional. |
 | **refuses** | The party sends no signature, no ack and no secret for the message, records why, and, where a reason code exists, sends it. A refusal never releases anything already promised. |
 
-Requirements are grouped by actor, BOLT 2 style: "The host:", "The member:", "The tower:", and, where the code needs it, "The signer:" (the key-holding half, `signer/`). Every requirement says which party it binds; a requirement on the host is **never** cited as a protection of a member (register row 102: "Host-side guards are never member protection").
+Requirements are grouped by actor, BOLT 2 style: "The host:", "The member:", "The tower:", "The watcher:" (the member's locked watcher, `spec/exit.md` 6.6, which runs with no keys), and, where the code needs it, "The signer:" (the key-holding half, `signer/`). Every requirement says which party it binds; a requirement on the host is **never** cited as a protection of a member (register row 102: "Host-side guards are never member protection").
 
 ## 5. Traceability
 
@@ -100,7 +101,7 @@ Requirements are grouped by actor, BOLT 2 style: "The host:", "The member:", "Th
 
 `<part>-<actor><n>`: for example `L3-M7` (layer 3, member, requirement 7), `F3-H2`, `F4-T4`. IDs are never reused; a withdrawn requirement keeps its ID with "Withdrawn" and the reason. Every requirement carries, after its text:
 
-> Sources: **[D]** the designer's post and line, or "silent" · **[P]** the proto spec section it replaces or matches (`spec/<file>` §n), or "new" · **[O]** the owner decision or register row, or "none" · **[C]** where code enforces it today (`file:line`), or "not coded" · **Class:** MATCH, DEVIATION, GAP or CONFLICT (section 6).
+> Sources: **[D]** the designer's post and line, or "silent" · **[P]** the proto spec section it replaces or matches (`spec/<file>` §n), or "new" · **[O]** the owner decision or register row **with its status** (owner, tentative, or proposed), or "none" · **[C]** where code enforces it today (`file:line`), or "not coded" · **Class:** MATCH, DEVIATION, GAP or CONFLICT (section 6).
 
 A requirement with "silent", "new", "none" and "not coded" in all four is allowed, but it must be classified and, unless it is plainly MATCH, carry a decision row.
 
@@ -114,18 +115,18 @@ Every deviation, gap, conflict, ambiguity or choice between options is recorded 
 
 `[DEVIATION|UNCLEAR|OPTIONS|CRITICAL] title — designer or docs position (route, quote) — our position (spec or code ref) — options — choice and reasoning — what would make us revisit it — code: now / later (which slice) / none`
 
-GAP and CONFLICT are classes (section 6), not tags; a GAP takes [OPTIONS] or [CRITICAL], a CONFLICT takes [DEVIATION] or [CRITICAL]. New rows are numbered within the part (`T2-…`) until the coordinator gives them register numbers.
+GAP and CONFLICT are classes (section 6), not tags; a GAP takes [OPTIONS] or [CRITICAL], a CONFLICT takes [DEVIATION] or [CRITICAL]. New rows are numbered within the part (`T2-…`) until the coordinator gives them register numbers. The register is kept by the project coordinator and is not yet public; rows are cited by number and status, and a public index of the cited rows is owed (a blank to fill).
 
 ### 5.4 State machines and paths
 
-Every state, event and path has a stable ID (`state-machines.md` 1). A requirement that changes what a party does in a state cites the state and event IDs; a path cites the states it passes through. The X3 generator, once built, checks that every cell marked defined is backed by a requirement ID.
+States and event classes have stable IDs now (`state-machines.md` 1.1); single events and paths get theirs in X3 and X2, which this part defers. IDs are prefixed so they never collide with the proto specs' path IDs (`exit.md`'s C-1, E-1, P-1 and S1 to S13): event classes are `EC1` to `EC13`, the overview's points `OV-n`, the state machines' points `SM-n`. A requirement that changes what a party does in a state cites the state and event IDs; a path cites the states it passes through. The X3 generator, once built, checks that every cell marked defined is backed by a requirement ID.
 
 ## 6. Classification marks
 
 | Class | Meaning | Needs |
 |---|---|---|
 | **MATCH** | We do what the designer says. | the quote |
-| **DEVIATION** | We do otherwise. Say whether deliberately (with the owner decision or register row) or by accident. | a decision row |
+| **DEVIATION** | We do otherwise. "Deliberate" only with an owner decision (section 3, item 2); "proposed" when it rests on a proposal row (item 3); "by accident" otherwise. | a decision row |
 | **GAP** | The designer or the docs describe something we have no plan for. | a decision row and an open item |
 | **CONFLICT** | One of our decisions contradicts the designer or another of our decisions. | a decision row; [CRITICAL] if money or trust is at stake |
 
