@@ -80,6 +80,27 @@ int main(void)
         const char *a[] = {"--data-dir", "d", "--role", "watcher", "--no-chain", NULL};
         CHECK(parse(&o, a) == GZP_EXIT_USAGE);
     }
+#ifdef GZP_TEST_BUILD
+    /* Slice 1.5 P6e (review B of #123, N2): each S9 switch only in the role it acts in. */
+    {
+        const char *a[] = {"--data-dir", "d", "--role", "host", "--no-chain", "--test-unfinished-ms", "20000", NULL};
+        CHECK(parse(&o, a) == GZP_EXIT_USAGE);   /* a member's deadline: refused on a host */
+    }
+    {
+        const char *a[] = {"--data-dir", "d", "--role", "member", "--no-chain", "--connect", KEY "@127.0.0.1:9735",
+                           "--test-unfinished-ms", "20000", NULL};
+        CHECK(parse(&o, a) == 0 && o.test_unfinished_ms == 20000);
+    }
+    {
+        const char *a[] = {"--data-dir", "d", "--role", "member", "--no-chain", "--connect", KEY "@127.0.0.1:9735",
+                           "--test-abort-after-partials", NULL};
+        CHECK(parse(&o, a) == GZP_EXIT_USAGE);   /* the host's hook: refused on a member */
+    }
+    {
+        const char *a[] = {"--data-dir", "d", "--role", "host", "--no-chain", "--test-abort-after-partials", NULL};
+        CHECK(parse(&o, a) == 0 && o.test_abort_after_partials == 1);
+    }
+#endif
     if (failures) {
         fprintf(stderr, "%d check(s) failed\n", failures);
         return 1;

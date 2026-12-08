@@ -321,7 +321,12 @@ static void test_tables(void)
         } else {
             CHECK(strncmp(p[i].path, "m/254315617'/net'/", 18) == 0);
         }
-        if (p[i].key == GZ_SG_KEY_FACTORY) CHECK(p[i].sighash == GZ_SG_SIGHASH_TREE_MUSIG && !p[i].ecdh && !p[i].stage1);
+        /* the host's factory key alone also signs host_sweep's script-path spends (2.3, 3.1; INTERIM) */
+        if (p[i].key == GZ_SG_KEY_FACTORY && p[i].role == GZ_SG_ROLE_MEMBER)
+            CHECK(p[i].sighash == GZ_SG_SIGHASH_TREE_MUSIG && !p[i].ecdh && !p[i].stage1);
+        if (p[i].key == GZ_SG_KEY_FACTORY && p[i].role == GZ_SG_ROLE_HOST)
+            CHECK(p[i].sighash == (GZ_SG_SIGHASH_TREE_MUSIG | GZ_SG_SIGHASH_HOST_SWEEP) && !p[i].ecdh && p[i].stage1);
+        if (p[i].key != GZ_SG_KEY_FACTORY) CHECK(!(p[i].sighash & GZ_SG_SIGHASH_HOST_SWEEP));
         if (p[i].key == GZ_SG_KEY_HOST) CHECK(p[i].branch == 1 && p[i].ecdh && p[i].stage1 && p[i].role == GZ_SG_ROLE_HOST);
         if (p[i].key == GZ_SG_KEY_CONTRIBUTION)
             CHECK(p[i].branch == 0 && p[i].ecdh && p[i].stage1 && p[i].role == GZ_SG_ROLE_MEMBER);

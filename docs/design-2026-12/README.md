@@ -1,0 +1,58 @@
+# Design close-out, December 2026
+
+Written 2026-12-07, from what was learned on 2026-12-06. **Proposed, for review. Nothing here is built yet.** `BACKUPS.md` was approved by the owner on 2026-12-07.
+
+These documents close out the design before review. Code will be built from them later. They add to the older plans; they do not edit them. Where they differ from an older plan, the older plan is marked below as superseded or extended, and the older file is left as it was.
+
+## What is in this folder
+
+| File | What it says | Status |
+|---|---|---|
+| [ROADMAP.md](ROADMAP.md) | Where the slices stand, what must exist before Slice 2, when laddering lands, and the path to mainnet | Proposed |
+| [WATCHTOWER.md](WATCHTOWER.md) | The key-less watchtower: what it holds, what it can and cannot do | Owner-approved 2026-12-06 (the product decision), and set on 2026-12-07 to ship before Slice 2; the protocol is in `spec/watchtower.md` of PR #145, which governs |
+| [BACKUPS.md](BACKUPS.md) | Where a member's channel records are copied, and how a restore is treated. Resolves CH-20 as option C | **Owner-approved 2026-12-07**; the details are not built |
+| [SIGNING-CEREMONIES.md](SIGNING-CEREMONIES.md) | How signing sessions could need fewer meetings without weakening the nonce rules | Proposed |
+| [LADDERING.md](LADDERING.md) | A review of `MULTI-FACTORY.md` against the designer's posts, and the user experience of moving between factories | Proposed |
+| [EXIT-FEES.md](EXIT-FEES.md) | Who pays exit and payout fees for a member with no on-chain coins: pinning and its bound, the options and their trust, the host-paid rate R left to the owner, and the tests | Proposed; built on tentative owner decisions (2026-12-07) |
+| [SOURCES.md](SOURCES.md) | Which sources count, in which order, and every source read, with its date | Owner-approved order 2026-12-06 |
+
+## What changed on 2026-12-06 and 2026-12-07, and why
+
+1. **The owner approved a key-less watchtower as part of the wallet product.** In the owner's view, a place to keep signed transactions in a mempool-watching tower is part of launching a wallet product. It holds only pre-signed transactions and triggers on chain or mempool conditions. We run a public one; others may host their own public towers. A member may run their own always-on node with its own keys; a third party never holds a member's keys. Why: superscalar.win's security model says a client that comes online once a month is safe, but our own spec needs something holding the penalty data to run far more often than that (`spec/exit.md` 4.4, X-4). A tower closes that gap. See `WATCHTOWER.md`.
+2. **The owner set the order of authority for sources.** The designer's own posts and refinements come first. superscalar.win, the upstream repository, soup wallet and other implementations are "good but incomplete". See `SOURCES.md`.
+3. **Laddering was found to be planned already, not missing.** It is core SuperScalar (Delving topic 1143 post 1, topic 1242 post 1) and is planned for Gazpacho 1.1.0 in `docs/MULTI-FACTORY.md` (draft 1, not reviewed) and `docs/DESIGN.md` line 85. An earlier note that day said it was missing; that note had searched only `docs/SLICES.md`. The open question is timing. See `LADDERING.md` and `ROADMAP.md`.
+4. **Member backups got a design, approved by the owner on 2026-12-07.** CH-19 and CH-20 of `spec/exit.md` left the owner a choice between option A (require an independent copy), B (warn) and C (a softened rule) as owner decision P7. `BACKUPS.md` takes option C, built from how other Lightning wallets handle backups. With it the owner restated the trust principle: never trust the host; each member's wallet and the watchtower verify everything.
+5. **The member-side zero-balance gate was named a must-have before Slice 2.** Today's trees (called INTERIM) still give the host the money at the timeout. Every guard on the host's side can be bypassed by a hostile host. So the member's own wallet must refuse any balance on an INTERIM tree. The rule is written (`spec/safety-rule.md` section 12, "The zero-balance gate") but not yet in code. See `ROADMAP.md`.
+6. **Signing ceremonies were checked against BIP 327 and simple taproot channels.** BIP 327 allows sending nonces early, with extra care. The merged simple taproot channel text was read first-hand and turned out to differ from its author's original "100% ephemeral" stance. See `SIGNING-CEREMONIES.md`.
+7. **Trust and release hygiene are kept apart (owner, 2026-12-07).** Trustlessness is a property of the protocol and the code: members never trust the host, and their wallet and the tower verify. The software supply chain (accounts, reviews, signing, reproducible builds, the audit) is release hygiene before public release and mainnet. It has its own section, `ROADMAP.md` §6, separate from the protocol's trust model.
+
+## Older documents this set supersedes or extends
+
+No older file is edited. Read the older file together with the row below.
+
+| Older document | Relation | What changes |
+|---|---|---|
+| [`docs/SLICES.md`](../SLICES.md) | **Extends** | `ROADMAP.md` adds Slice 1's completion, Slice 1.5's state, and the must-haves before Slice 2 (zero-balance gate, tower, backups, safety actions without an unlock). The slice definitions stand |
+| [`docs/DESIGN.md`](../DESIGN.md) | **Extends**; **supersedes** one line of section 9 (owner-approved 2026-12-07) | Section 9 says the backup is "one copy with the host, one the user can export". `BACKUPS.md` has four copies, with the host's copy never the only one. Line 85 (rotation at wind-down) stands; `LADDERING.md` covers how |
+| [`docs/MULTI-FACTORY.md`](../MULTI-FACTORY.md) | **Extends** (a review of draft 1) | `LADDERING.md` checks it against the designer's posts (its 30 + 3 days and 33 factories are the designer's own suggestion, correctly cited), and adds the user-experience choices and the timing question. Draft 1 stays the plan until it is reviewed |
+| [`docs/AWAY.md`](../AWAY.md) | **Supersedes** its "Acting without the person" table, rows 2 and 3 | The "watcher holding pre-signed responses" row becomes the product's watchtower (`WATCHTOWER.md`). The "watcher holding keys" row becomes: only the member's own always-on node may hold keys; never a third party. The rest of `AWAY.md` stands |
+| [`spec/exit.md`](../../spec/exit.md) CH-19 | **Extends** | `WATCHTOWER.md` and `BACKUPS.md` say where the penalty record's copies live. The record's contents stand |
+| [`spec/exit.md`](../../spec/exit.md) CH-20 | **Resolves**, as its option C (owner decision P7, approved 2026-12-07; the spec text on main still says pending and is to be updated separately) | `BACKUPS.md` |
+| [`spec/exit.md`](../../spec/exit.md) CH-OP-5 | **Resolved by PR #145** (`spec/watchtower.md`, not yet merged) | A tower independent of the host, offered at joining. `WATCHTOWER.md` explains it in plain words |
+| [`spec/signing-round.md`](../../spec/signing-round.md) section 8 and 11 | **Extends** (proposals only) | `SIGNING-CEREMONIES.md`. The rules S1, S2 and "no recreation" stand unchanged |
+
+## How claims are marked
+
+- **[V]**: verified first-hand: the source was read, and the quote copied from it. The date read is in `SOURCES.md`.
+- **[U]**: unverified. Not read first-hand, or no exact quote was found.
+- **[I]**: our own inference or estimate.
+- **[P]**: proposed here, for the owner or a reviewer to accept.
+
+Words used across this folder:
+
+- **Host**: the SuperScalar LSP (Lightning service provider). **Member**: its client.
+- **Factory**: one on-chain coin shared by a host and many members, each with a Lightning channel inside a tree of pre-signed transactions.
+- **INTERIM tree**: the tree shape Gazpacho imports today, where the host alone can take outputs after a timeout. It is allowed only while no member holds a balance.
+- **Design 2**: the owner's choice of 2026-12-03, the designer's "inversion of timeout default": at the end date, pre-signed payouts pay the members, and the host gets nothing (upstream PR #508, open draft).
+- **Revoked state**: an old channel state that both sides have agreed to replace. Publishing it is cheating, and the other side can take the whole channel as a penalty.
+- **Penalty record**: what a member needs to punish the host for publishing a revoked state (`spec/exit.md` CH-19).

@@ -2,17 +2,20 @@
 #include "gazpacho/exit_engine.h"
 #include "gazpacho/command.h"
 #include "gazpacho/envelope.h"
+#include <stddef.h>
 #include <string.h>
 
 #define CLEAR(p) memset((p), 0, sizeof *(p))
 
 /* Record fields (exit.md 6.8; every required type even). */
 enum { F_SCOPE = 0 };
-enum { PL_ROLE = 2, PL_FUND = 4, PL_E = 6, PL_MEMBER = 8, PL_CONSTS = 10, PL_NODES = 12, PL_STEPS = 14, PL_OWED = 16 };
-enum { SR_WHY = 2, SR_TIP = 4 };
+enum { PL_ROLE = 2, PL_FUND = 4, PL_E = 6, PL_MEMBER = 8, PL_CONSTS = 10, PL_NODES = 12, PL_STEPS = 14, PL_OWED = 16,
+       PL_PROFILE = 18, PL_CHAN = 20 };
+enum { SR_WHY = 2, SR_TIP = 4, SR_RATE = 8 };
+enum { RL_RATE = 2, RL_OUTPOINTS = 4 };
 enum { SP_INDEX = 2, SP_TXID = 4, SP_STATE = 6, SP_HEIGHT = 8 };
 enum { SW_TXID = 2, SW_TX = 4, SW_TIP = 6 };
-enum { SD_TXID = 2, SD_HOW = 4, SD_TIP = 6 };
+enum { SD_TXID = 2, SD_HOW = 4, SD_TIP = 6, SD_FEE = 8 };
 enum { EN_HOW = 2, EN_HEIGHT = 4 };
 enum { SE_OUTPOINT = 2, SE_SPENDER = 4, SE_CLASS = 6, SE_HEIGHT = 8 };
 
@@ -281,15 +284,93 @@ gz_xe_plan_err_t gz_xe_plan_member(const gz_xe_tree_in_t *in, uint32_t member, c
     return GZ_XE_PLAN_OK;
 }
 
-gz_xe_plan_err_t gz_xe_plan_host(const gz_xe_tree_in_t *in, const uint8_t *owed, gz_xe_plan_t *out)
+/* Every output kind an INTERIM tree has (tree.h); anything else, a payout
+ * among them, is not INTERIM. Every kind tree.h defines today is one, so
+ * this refuses only a kind tree.h does not define; a design-2 tree is
+ * refused by the leaf check (review A of #154, L-2). A new kind breaks the
+ * build here until it is classified. */
+_Static_assert(GZ_OUT_KINDS == 6, "classify the new tree output kind in interim_output");
+static int interim_output(uint8_t kind)
+{
+    return kind == GZ_OUT_CHILD || kind == GZ_OUT_CHANNEL || kind == GZ_OUT_LSTOCK || kind == GZ_OUT_ANCHOR
+        || kind == GZ_OUT_STATE;
+}
+
+/* The profile rests on the tree's derived fields; the ones a tree input's
+ * script comes from are tied here to bytes a txid covers (review A of #154,
+ * L-1): each node's spent script is its parent's output script, and every
+ * output a tree child spends is the script in the node's own transaction.
+ * A channel output's script stays untied: a false one either holds the
+ * output (fails closed) or makes a sweep the chain refuses (6.8, D35). The
+ * tweak (internal key and Merkle root to the output key) is C1's. */
+int gz_xe_profile_host(const gz_tree_t *t, const uint8_t host_key[33])
+{
+    uint8_t leaf[32];
+    if (!t || !host_key || t->n_nodes == 0 || t->n_nodes > GZ_XE_MAX_NODES) return 0;
+    for (size_t i = 0; i < t->n_nodes; i++) {
+        const gz_tree_node_t *n = &t->node[i];
+        gz_tx_info_t info;
+        if (n->n_out > GZ_TREE_MAX_OUTPUTS) return 0;
+        if (!gz_tx_parse(n->tx, n->tx_len, &info) || info.n_out != n->n_out) return 0;
+        if (i == 0) {
+            if (n->cltv != 0 || n->has_merkle) return 0;           /* the root spends the funding: no host leaf */
+        } else {
+            const gz_tree_node_t *up;
+            if (n->parent < 0 || (size_t)n->parent >= t->n_nodes || (size_t)n->parent == i) return 0;
+            up = &t->node[n->parent];
+            if (n->parent_vout >= up->n_out || up->out_script_len[n->parent_vout] != 34
+                || memcmp(up->out_script[n->parent_vout], n->spent_script, 34) != 0)
+                return 0;                                           /* the script it spends is its parent's */
+            if (n->cltv == 0 || !n->has_merkle) return 0;          /* every input below carries the host leaf */
+            gz_tree_timeout_leaf(n->cltv, host_key, leaf);
+            if (memcmp(leaf, n->merkle, 32) != 0) return 0;         /* at that height, for that key */
+        }
+        for (size_t o = 0; o < n->n_out; o++) {
+            if (!interim_output(n->out_kind[o])) return 0;
+            if (n->out_kind[o] == GZ_OUT_CHILD || n->out_kind[o] == GZ_OUT_STATE) {
+                uint64_t v;
+                const uint8_t *sc;
+                size_t sl;
+                if (!gz_tx_output(n->tx, n->tx_len, &info, o, &v, &sc, &sl) || sl != n->out_script_len[o]
+                    || memcmp(sc, n->out_script[o], sl) != 0)
+                    return 0;                                       /* as the txid covers it */
+            }
+        }
+    }
+    return GZ_XE_PROFILE_INTERIM;
+}
+
+void gz_xe_owed_snapshot(gz_xe_owed_fn fn, void *ctx, uint32_t n_members, uint8_t out[GZ_TREE_MAX_MEMBERS / 8])
+{
+    if (!out) return;
+    memset(out, 0, GZ_TREE_MAX_MEMBERS / 8);
+    for (uint32_t m = 0; m < n_members && m < GZ_TREE_MAX_MEMBERS; m++)
+        if (!fn || fn(ctx, m) != GZ_XE_OWED_NO) out[m / 8] |= (uint8_t)(1u << (m % 8));   /* fails closed (D2) */
+}
+
+int gz_xe_owed_no_channels(void *ctx, uint32_t member)
+{
+    (void)ctx; (void)member;
+    return GZ_XE_OWED_NO;
+}
+
+static gz_xe_plan_err_t plan_host_fill(const gz_xe_tree_in_t *in, const uint8_t *owed, gz_xe_plan_t *out)
 {
     uint16_t root[1];
     gz_xe_plan_err_t e;
     gz_outpoint_t inp;
     root[0] = 0;
+    if (!owed || !in || !in->host_key) return GZ_XE_PLAN_ARGUMENT;     /* no snapshot is never "nobody owed" */
     if ((e = plan_args(in, out)) != GZ_XE_PLAN_OK) return e;
     const gz_tree_t *t = in->tree;
+    /* The profile first, from the held tree's bytes (6.8): nothing is
+     * planned for a tree that is not INTERIM. */
+    if (gz_xe_profile_host(t, in->host_key) != GZ_XE_PROFILE_INTERIM) {
+        memset(out, 0, sizeof *out);
+        return GZ_XE_PLAN_PAYOUT_TREE;
+    }
     out->host = 1;
+    out->profile = GZ_XE_PROFILE_INTERIM;
     out->n_nodes = t->n_nodes;
     for (size_t i = 0; i < t->n_nodes; i++) {
         const gz_tree_node_t *s = &t->node[i];
@@ -297,19 +378,31 @@ gz_xe_plan_err_t gz_xe_plan_host(const gz_xe_tree_in_t *in, const uint8_t *owed,
         if (i == 0) { if (s->parent >= 0) return GZ_XE_PLAN_BAD_TREE; parent = GZ_XE_FUNDING; }
         else { if (s->parent < 0 || (size_t)s->parent >= i) return GZ_XE_PLAN_BAD_TREE; parent = (uint16_t)s->parent; }
         if (!copy_node(s, parent, &out->node[i])) return GZ_XE_PLAN_BAD_TREE;
+        /* The channel output's host leaf is its own script's (D35): the
+         * leaf transaction's spending script, whose one leaf the profile
+         * check rebuilt at the node's cltv; any other script has none. */
+        if (s->kind == GZ_NODE_LEAF_STATE && s->out_script_len[0] == 34 && memcmp(s->out_script[0], s->spent_script, 34) == 0)
+            out->node[i].chan_cltv = s->cltv;
         input_of(out, i, &inp);
         if (!check_unsigned(s->tx, s->tx_len, &inp, s->txid, s->n_out)) return GZ_XE_PLAN_BAD_TREE;
     }
     out->n_steps = 1;
     out->step[0].node = 0;
     if (!make_signed(&t->node[0], in->sigs[0], &out->step[0])) return GZ_XE_PLAN_BAD_TREE;
-    if (owed)
-        for (size_t m = 0; m < t->n_members; m++)
-            if (owed[m / 8] & (1u << (m % 8))) out->owed[m / 8] |= (uint8_t)(1u << (m % 8));
+    for (size_t m = 0; m < t->n_members; m++)
+        if (owed[m / 8] & (1u << (m % 8))) out->owed[m / 8] |= (uint8_t)(1u << (m % 8));
     if (!plan_check(out)) return GZ_XE_PLAN_BAD_TREE;
     if (!steps_verified(in, out, root)) return GZ_XE_PLAN_BAD_SIGNATURE;
     derive_children(out);
     return GZ_XE_PLAN_OK;
+}
+
+/* No partial plan on any refusal (review A of #154, N-1). */
+gz_xe_plan_err_t gz_xe_plan_host(const gz_xe_tree_in_t *in, const uint8_t *owed, gz_xe_plan_t *out)
+{
+    gz_xe_plan_err_t e = plan_host_fill(in, owed, out);
+    if (e != GZ_XE_PLAN_OK && out) memset(out, 0, sizeof *out);
+    return e;
 }
 
 /* ---- actions ---------------------------------------------------------------- */
@@ -393,24 +486,41 @@ static void outpoint_of(const gz_xe_t *x, int kind, size_t i, gz_outpoint_t *o)
     o->vout = kind == K_SPARE ? 1 : 0;            /* K_TX: the txid alone */
 }
 
-/* The outpoint watch of `o`, or NULL. */
-static gz_xe_fact_t *find_fact(gz_xe_t *x, const gz_outpoint_t *o, int *kind, size_t *idx)
+/* Which watched outpoint `o` is: 1 and (*kind, *idx), or 0. */
+static int locate(const gz_xe_t *x, const gz_outpoint_t *o, int *kind, size_t *idx)
 {
     const gz_xe_plan_t *p = &x->plan;
     gz_outpoint_t c;
     for (size_t i = 0; i < p->n_nodes; i++) {
         input_of(p, i, &c);
-        if (same_op(&c, o)) { *kind = K_IN; *idx = i; return &x->in[i]; }
+        if (same_op(&c, o)) { *kind = K_IN; *idx = i; return 1; }
         if (p->node[i].kind == GZ_NODE_LEAF_STATE && memcmp(p->node[i].txid, o->txid, 32) == 0) {
-            if (o->vout == 0) { *kind = K_CHAN; *idx = i; return &x->chan[i]; }
-            if (o->vout == 1) { *kind = K_SPARE; *idx = i; return &x->spare[i]; }
+            if (o->vout == 0) { *kind = K_CHAN; *idx = i; return 1; }
+            if (o->vout == 1) { *kind = K_SPARE; *idx = i; return 1; }
         }
     }
     for (size_t k = 0; k < p->n_steps; k++) {
         outpoint_of(x, K_ANCHOR, k, &c);
-        if (same_op(&c, o)) { *kind = K_ANCHOR; *idx = k; return &x->anchor[k]; }
+        if (same_op(&c, o)) { *kind = K_ANCHOR; *idx = k; return 1; }
     }
-    return NULL;
+    return 0;
+}
+
+static const gz_xe_fact_t *cfact(const gz_xe_t *x, int kind, size_t i)
+{
+    switch (kind) {
+    case K_IN: return &x->in[i];
+    case K_CHAN: return &x->chan[i];
+    case K_SPARE: return &x->spare[i];
+    case K_TX: return &x->txw[i];
+    default: return &x->anchor[i];
+    }
+}
+
+/* The outpoint watch of `o`, or NULL. */
+static gz_xe_fact_t *find_fact(gz_xe_t *x, const gz_outpoint_t *o, int *kind, size_t *idx)
+{
+    return locate(x, o, kind, idx) ? fact_of(x, *kind, *idx) : NULL;
 }
 
 /* The txid watch of `txid`, or NULL. */
@@ -583,7 +693,12 @@ static size_t enc_plan(const gz_xe_plan_t *p, uint8_t *buf, size_t cap, gz_statu
             v += 4u + p->step[k].len;
         }
     }
-    if (p->host) put(&e, PL_OWED, p->owed, sizeof p->owed);
+    if (p->host) {
+        put(&e, PL_OWED, p->owed, sizeof p->owed);
+        put_u8(&e, PL_PROFILE, p->profile);
+        if ((v = put_hdr(&e, PL_CHAN, (size_t)p->n_nodes * 4u)) != NULL)
+            for (size_t i = 0; i < p->n_nodes; i++) gz_put_u32(v + 4 * i, p->node[i].chan_cltv);
+    }
     *st = e.st;
     return e.at;
 }
@@ -618,7 +733,8 @@ static int field(gz_bytes_t s, uint64_t type, size_t len, gz_bytes_t *v)
 
 static int dec_plan(gz_bytes_t s, gz_xe_plan_t *p)
 {
-    static const uint8_t allowed[] = { F_SCOPE, PL_ROLE, PL_FUND, PL_E, PL_MEMBER, PL_CONSTS, PL_NODES, PL_STEPS, PL_OWED };
+    static const uint8_t allowed[] = { F_SCOPE, PL_ROLE, PL_FUND, PL_E, PL_MEMBER, PL_CONSTS, PL_NODES, PL_STEPS, PL_OWED,
+                                       PL_PROFILE, PL_CHAN };
     gz_bytes_t v;
     int r;
     if (!fields_ok(s, allowed, sizeof allowed)) return 0;
@@ -673,6 +789,26 @@ static int dec_plan(gz_bytes_t s, gz_xe_plan_t *p)
     } else if (r == 1) {
         return 0;
     }
+    /* The profile and the channel outputs' heights: host only. A plan is
+     * made only for an INTERIM tree, so any other profile is refused. */
+    if ((r = gz_rec_find(s, PL_PROFILE, &v)) < 0) return 0;
+    if (p->host) {
+        if (r != 1 || v.len != 1 || v.data[0] != GZ_XE_PROFILE_INTERIM) return 0;
+        p->profile = v.data[0];
+    } else if (r == 1) {
+        return 0;
+    }
+    if ((r = gz_rec_find(s, PL_CHAN, &v)) < 0) return 0;
+    if (p->host) {
+        if (r != 1 || v.len != (size_t)p->n_nodes * 4u) return 0;
+        for (size_t i = 0; i < p->n_nodes; i++) {
+            uint32_t c = gz_get_u32(v.data + 4 * i);
+            if (c != 0 && (c != p->node[i].cltv || p->node[i].kind != GZ_NODE_LEAF_STATE)) return 0;
+            p->node[i].chan_cltv = c;
+        }
+    } else if (r == 1) {
+        return 0;
+    }
     return plan_check(p);
 }
 
@@ -722,17 +858,23 @@ gz_status_t gz_xe_init(gz_xe_t *x, const uint8_t scope[32], const gz_xe_port_t *
     return GZ_OK;
 }
 
-static gz_xe_sweep_t *live_sweep(gz_xe_t *x, const uint8_t txid[32])
+static int live_index(const gz_xe_t *x, const uint8_t txid[32])
 {
     for (size_t k = 0; k < GZ_XE_MAX_SWEEPS; k++)
-        if (x->sweep[k].used && memcmp(x->sweep[k].txid, txid, 32) == 0) return &x->sweep[k];
-    return NULL;
+        if (x->sweep[k].used && memcmp(x->sweep[k].txid, txid, 32) == 0) return (int)k;
+    return -1;
+}
+
+static gz_xe_sweep_t *live_sweep(gz_xe_t *x, const uint8_t txid[32])
+{
+    int k = live_index(x, txid);
+    return k < 0 ? NULL : &x->sweep[k];
 }
 
 /* A sweep the host made: live, or among the last done (review A N2, B L-1). */
-static int our_sweep(gz_xe_t *x, const uint8_t txid[32])
+static int our_sweep(const gz_xe_t *x, const uint8_t txid[32])
 {
-    if (live_sweep(x, txid)) return 1;
+    if (live_index(x, txid) >= 0) return 1;
     for (size_t k = 0; k < x->n_old; k++)
         if (memcmp(x->old_sweep[k], txid, 32) == 0) return 1;
     return 0;
@@ -747,7 +889,7 @@ static void remember_old(gz_xe_t *x, const uint8_t txid[32])
 
 /* exit.md 8, without the spender's bytes (6.8, "Classes"). A spend is
  * classified at its first confirmation, while the sweep it may be is live. */
-static uint8_t classify(gz_xe_t *x, int kind, size_t i, const gz_xe_fact_t *f)
+static uint8_t classify(const gz_xe_t *x, int kind, size_t i, const gz_xe_fact_t *f)
 {
     const gz_xe_plan_t *p = &x->plan;
     switch (kind) {
@@ -795,21 +937,69 @@ static gz_status_t note_failed(gz_xe_t *x, gz_xe_fact_t *f, gz_action_list_t *ou
     return log_note(x, out, "exit_watch_failed");
 }
 
-static gz_status_t end_exit(gz_xe_t *x, uint8_t how, gz_action_list_t *out)
+/* exit_started: the reason, the tip, and on the host the sweeps' rate. */
+static gz_status_t started_rec(const gz_xe_t *x, uint8_t reason, uint32_t rate, uint8_t *buf, size_t cap, gz_record_t *r)
 {
-    uint8_t buf[96];
-    enc_t e = { buf, sizeof buf, 0, GZ_OK };
-    gz_record_t r;
-    gz_status_t st;
-    const char *note;
+    enc_t e = { buf, cap, 0, GZ_OK };
+    put(&e, F_SCOPE, x->scope, 32);
+    put_u8(&e, SR_WHY, reason);
+    put_u32(&e, SR_TIP, x->tip);
+    if (x->plan.host) put_u32(&e, SR_RATE, rate);
+    if (e.st != GZ_OK) return e.st;
+    r->type = GZ_XE_REC_STARTED;
+    r->bytes.data = buf;
+    r->bytes.len = e.at;
+    return GZ_OK;
+}
+
+static gz_status_t ended_rec(const gz_xe_t *x, uint8_t how, uint8_t *buf, size_t cap, gz_record_t *r)
+{
+    enc_t e = { buf, cap, 0, GZ_OK };
     put(&e, F_SCOPE, x->scope, 32);
     put_u8(&e, EN_HOW, how);
     put_u32(&e, EN_HEIGHT, x->tip);
     if (e.st != GZ_OK) return e.st;
-    r.type = GZ_XE_REC_ENDED;
-    r.bytes.data = buf;
-    r.bytes.len = e.at;
-    if ((st = save(out, &r, 1)) != GZ_OK) return st;
+    r->type = GZ_XE_REC_ENDED;
+    r->bytes.data = buf;
+    r->bytes.len = e.at;
+    return GZ_OK;
+}
+
+static gz_status_t finish(gz_xe_t *x, uint8_t how, gz_action_list_t *out);
+
+static gz_status_t end_exit(gz_xe_t *x, uint8_t how, gz_action_list_t *out)
+{
+    uint8_t buf[96];
+    gz_record_t r;
+    gz_status_t st;
+    if ((st = ended_rec(x, how, buf, sizeof buf, &r)) != GZ_OK || (st = save(out, &r, 1)) != GZ_OK) return st;
+    return finish(x, how, out);
+}
+
+/* A host plan that never started ends `funding_spent_elsewhere` (6.8,
+ * "Ending a plan that never started"): exit_started (host_auto) and
+ * exit_ended in ONE batch, so the journal never holds an end without a
+ * start. No destination index is taken. */
+static gz_status_t end_planned(gz_xe_t *x, uint32_t rate, gz_action_list_t *out)
+{
+    uint8_t b1[96], b2[96];
+    gz_record_t r[2];
+    gz_status_t st;
+    if ((st = started_rec(x, GZ_XE_WHY_HOST_AUTO, rate, b1, sizeof b1, &r[0])) != GZ_OK
+        || (st = ended_rec(x, GZ_XE_END_FUNDING_SPENT, b2, sizeof b2, &r[1])) != GZ_OK
+        || (st = save(out, r, 2)) != GZ_OK)
+        return st;
+    x->started = 1;
+    x->reason = GZ_XE_WHY_HOST_AUTO;
+    x->rate = rate;
+    return finish(x, GZ_XE_END_FUNDING_SPENT, out);
+}
+
+/* The end saved: drop every watch, one notice. */
+static gz_status_t finish(gz_xe_t *x, uint8_t how, gz_action_list_t *out)
+{
+    gz_status_t st;
+    const char *note;
     x->ended = 1;
     x->ended_how = how;
     for (size_t i = 0; i < x->plan.n_nodes; i++) {
@@ -980,7 +1170,7 @@ static int in_sweep(const gz_xe_t *x, const gz_outpoint_t *o)
 /* Free of any spender that counts: unspent, or spent only in a mempool by
  * something that is neither the output's own tree transaction nor a live
  * sweep of ours. A failed watch is spent (6.8). */
-static int sweepable(gz_xe_t *x, const gz_xe_fact_t *f, const uint8_t *own_txid)
+static int sweepable(const gz_xe_t *x, const gz_xe_fact_t *f, const uint8_t *own_txid)
 {
     if (!f->watched || !f->synced || f->failed) return 0;
     if (!f->known) return 1;
@@ -1050,6 +1240,35 @@ static gz_xe_sweep_t *sweep_slot(gz_xe_t *x)
     return NULL;
 }
 
+/* The fee hold of a sweepable outpoint (a tree input, a channel output or a
+ * spare), or NULL (an anchor, the funding's own fact is node 0's input). */
+static gz_xe_hold_t *hold_of(gz_xe_t *x, const gz_outpoint_t *o)
+{
+    int kind;
+    size_t idx;
+    if (!find_fact(x, o, &kind, &idx)) return NULL;
+    switch (kind) {
+    case K_IN: return idx == 0 ? NULL : &x->hold_in[idx];
+    case K_CHAN: return &x->hold_chan[idx];
+    case K_SPARE: return &x->hold_spare[idx];
+    default: return NULL;
+    }
+}
+
+/* A fee retirement (6.8): one more for every input of `s`, counted per
+ * outpoint, not per input set. 1 when one of them is now held. */
+static int count_fee(gz_xe_t *x, const gz_xe_sweep_t *s)
+{
+    int held = 0;
+    for (size_t j = 0; j < s->n_in; j++) {
+        gz_xe_hold_t *h = hold_of(x, &s->in[j]);
+        if (!h) continue;
+        if (h->fee_count < GZ_XE_FEE_HOLD) h->fee_count++;
+        if (h->fee_count >= GZ_XE_FEE_HOLD) held = 1;
+    }
+    return held;
+}
+
 /* A sweep settled, dead or retired: saved, then its slot and inputs free. */
 static gz_status_t sweep_done(gz_xe_t *x, gz_xe_sweep_t *s, uint8_t how, gz_action_list_t *out)
 {
@@ -1061,6 +1280,7 @@ static gz_status_t sweep_done(gz_xe_t *x, gz_xe_sweep_t *s, uint8_t how, gz_acti
     put(&e, SD_TXID, s->txid, 32);
     put_u8(&e, SD_HOW, how);
     put_u32(&e, SD_TIP, x->tip);
+    put_u8(&e, SD_FEE, s->fee_refused ? 1 : 0);
     if (e.st != GZ_OK) return e.st;
     r.type = GZ_XE_REC_SWEEP_DONE;
     r.bytes.data = buf;
@@ -1069,11 +1289,22 @@ static gz_status_t sweep_done(gz_xe_t *x, gz_xe_sweep_t *s, uint8_t how, gz_acti
     remember_old(x, s->txid);
     memset(s, 0, sizeof *s);
     if (how == GZ_XE_SWEEP_DEAD) return log_note(x, out, "host_sweep_dead");
-    if (how == GZ_XE_SWEEP_RETIRED) return log_note(x, out, "host_sweep_retired");
+    if (how == GZ_XE_SWEEP_RETIRED || how == GZ_XE_SWEEP_HELD) return log_note(x, out, "host_sweep_retired");
     return GZ_OK;
 }
 
-static gz_status_t new_sweep(gz_xe_t *x, gz_xe_sweep_t *s, const gz_xe_sweep_in_t *c, size_t n, gz_action_list_t *out)
+/* Unseen for SWEEP_LIFE tips: retired. After fee refusals its inputs count
+ * one more fee retirement each, and one that reaches the hold is held. */
+static gz_status_t retire(gz_xe_t *x, gz_xe_sweep_t *s, gz_action_list_t *out)
+{
+    int held = s->fee_refused ? count_fee(x, s) : 0;
+    gz_status_t st;
+    if ((st = sweep_done(x, s, held ? GZ_XE_SWEEP_HELD : GZ_XE_SWEEP_RETIRED, out)) != GZ_OK) return st;
+    return held ? log_note(x, out, "host_sweep_below_floor") : GZ_OK;
+}
+
+static gz_status_t new_sweep(gz_xe_t *x, gz_xe_sweep_t *s, const gz_xe_sweep_in_t *c, size_t n, uint32_t rate,
+                             gz_action_list_t *out)
 {
     uint32_t lock = 0;
     size_t len = 0;
@@ -1086,7 +1317,7 @@ static gz_status_t new_sweep(gz_xe_t *x, gz_xe_sweep_t *s, const gz_xe_sweep_in_
     for (size_t k = 0; k < n; k++)
         if (c[k].lock > lock) lock = c[k].lock;
     memset(s, 0, sizeof *s);
-    if (!x->port.sweep(x->port.ctx, x->scope, c, n, lock, x->work, sizeof x->work, &len) || len > sizeof x->work) {
+    if (!x->port.sweep(x->port.ctx, x->scope, c, n, lock, rate, x->work, sizeof x->work, &len) || len > sizeof x->work) {
         x->port_refused++;
         return GZ_OK;
     }
@@ -1110,6 +1341,7 @@ static gz_status_t new_sweep(gz_xe_t *x, gz_xe_sweep_t *s, const gz_xe_sweep_in_
     if ((st = broadcast(out, s->tx, s->len)) != GZ_OK) return st;
     s->last_bcast = x->tip;
     s->bcast_known = 1;
+    s->fee_refused = 0;                            /* judged by its last broadcast's result */
     return GZ_OK;
 }
 
@@ -1137,66 +1369,154 @@ static gz_status_t tend_sweeps(gz_xe_t *x, gz_action_list_t *out)
         if (dead) { if ((st = sweep_done(x, s, GZ_XE_SWEEP_DEAD, out)) != GZ_OK) return st; continue; }
         if (settled) { if ((st = sweep_done(x, s, GZ_XE_SWEEP_SETTLED, out)) != GZ_OK) return st; continue; }
         if (x->tip >= s->last_seen + GZ_XE_SWEEP_LIFE) {
-            if ((st = sweep_done(x, s, GZ_XE_SWEEP_RETIRED, out)) != GZ_OK) return st;
+            if ((st = retire(x, s, out)) != GZ_OK) return st;
             continue;
         }
         if (!s->bcast_known || s->last_bcast != x->tip) {
             if ((st = broadcast(out, s->tx, s->len)) != GZ_OK) return st;
             s->last_bcast = x->tip;
             s->bcast_known = 1;
+            s->fee_refused = 0;
         }
     }
     return GZ_OK;
 }
 
-/* What is due now (6.8, H15). Each parent's children are found by scanning
- * every node: O(N^2) in N <= 800 per decision, bounded. */
+/* ---- the due test: one function, the engine's and the preview's (D6) ---- */
+
+/* What a decision sees of the chain: the engine's facts, or the preview's
+ * model of a later tip. `conf`: confirmations of node n's own transaction at
+ * `tip`; `free`: output (kind, n) is spendable by a sweep and in no live (or
+ * scheduled) sweep. */
+typedef struct due_view {
+    const gz_xe_plan_t *p;
+    const gz_xe_hold_t *hold[3];               /* K_IN, K_CHAN, K_SPARE */
+    uint32_t tip, rate;
+    uint32_t (*conf)(const struct due_view *v, size_t n);
+    int (*free)(const struct due_view *v, int kind, size_t n, const gz_outpoint_t *o);
+    const void *ctx;
+} due_view_t;
+
+static const gz_xe_hold_t *hold_at(const due_view_t *v, int kind, size_t n)
+{
+    return &v->hold[kind - K_IN][n];
+}
+
+/* Output (kind, n) is due for the sweep at v->tip (6.8; H15): its timeout
+ * has passed (a tree input from tip cltv once its parent is confirmed, a
+ * confirmed leaf's channel output from its own host-leaf height, its spare
+ * at spare_csv confirmations), nobody below it is owed (the spare has no
+ * owed check, INTERIM), it is not held below the floor, and it is free. */
+static int due_out(const due_view_t *v, int kind, size_t n, gz_outpoint_t *o)
+{
+    const gz_xe_plan_t *p = v->p;
+    const gz_xe_node_t *nd = &p->node[n];
+    uint32_t c;
+    if (kind == K_IN) {
+        if (nd->parent == GZ_XE_FUNDING || v->conf(v, nd->parent) == 0) return 0;
+        if (nd->cltv == 0 || v->tip < nd->cltv || owed_below(p, nd->first, nd->count)) return 0;
+        input_of(p, n, o);
+    } else {
+        if (nd->kind != GZ_NODE_LEAF_STATE || (c = v->conf(v, n)) == 0) return 0;
+        if (kind == K_CHAN) {
+            if (nd->chan_cltv == 0 || v->tip < nd->chan_cltv || owed_below(p, nd->first, 1)) return 0;
+        } else if (nd->spare_csv == 0 || c < nd->spare_csv) {
+            return 0;
+        }
+        memcpy(o->txid, nd->txid, 32);
+        o->vout = kind == K_SPARE ? 1 : 0;
+    }
+    if (hold_at(v, kind, n)->fee_count >= GZ_XE_FEE_HOLD) return 0;
+    return v->free(v, kind, n, o);
+}
+
+static uint32_t rate_of(const due_view_t *v, int kind, size_t n)
+{
+    uint32_t r = hold_at(v, kind, n)->rate;
+    return r ? r : v->rate;
+}
+
+static void add_due(const due_view_t *v, int kind, size_t n, gz_xe_sweep_in_t *cand, size_t *n_c, uint32_t *rate)
+{
+    const gz_xe_node_t *nd = &v->p->node[n];
+    gz_xe_sweep_in_t *c = &cand[*n_c];
+    gz_outpoint_t o;
+    uint32_t r;
+    if (!due_out(v, kind, n, &o)) return;
+    r = rate_of(v, kind, n);
+    if (*n_c && r != *rate) return;                /* another rate: the next tip */
+    *rate = r;
+    memset(c, 0, sizeof *c);
+    c->outpoint = o;
+    c->node = (uint16_t)n;
+    c->what = kind == K_IN ? GZ_XE_OUT_INPUT : kind == K_CHAN ? GZ_XE_OUT_CHANNEL : GZ_XE_OUT_SPARE;
+    c->amount = kind == K_IN ? nd->in_amount : kind == K_CHAN ? nd->chan_amount : nd->spare_amount;
+    c->lock = kind == K_IN ? nd->cltv : kind == K_CHAN ? nd->chan_cltv : 0;
+    c->csv = kind == K_SPARE ? nd->spare_csv : 0;
+    (*n_c)++;
+}
+
+/* Every output due at v->tip, in the engine's order (tree inputs, then each
+ * leaf's channel output and spare), at most 32, all at one rate (the
+ * first's; an output due at another rate waits for the next tip). None
+ * unless the profile is INTERIM, tested before any cltv (6.8). Each
+ * parent's children are found by scanning every node: O(N) per tip. */
+static size_t due_set(const due_view_t *v, gz_xe_sweep_in_t *cand, uint32_t *rate)
+{
+    const gz_xe_plan_t *p = v->p;
+    size_t n_c = 0;
+    *rate = 0;
+    if (p->profile != GZ_XE_PROFILE_INTERIM) return 0;
+    for (size_t n = 1; n < p->n_nodes && n_c < GZ_XE_MAX_SWEEP_IN; n++) add_due(v, K_IN, n, cand, &n_c, rate);
+    for (size_t n = 0; n < p->n_nodes && n_c < GZ_XE_MAX_SWEEP_IN; n++) {
+        add_due(v, K_CHAN, n, cand, &n_c, rate);
+        if (n_c < GZ_XE_MAX_SWEEP_IN) add_due(v, K_SPARE, n, cand, &n_c, rate);
+    }
+    return n_c;
+}
+
+static uint32_t eng_conf(const due_view_t *v, size_t n)
+{
+    return node_conf((const gz_xe_t *)v->ctx, n);
+}
+
+static int eng_free(const due_view_t *v, int kind, size_t n, const gz_outpoint_t *o)
+{
+    const gz_xe_t *x = v->ctx;
+    const gz_xe_fact_t *f = kind == K_IN ? &x->in[n] : kind == K_CHAN ? &x->chan[n] : &x->spare[n];
+    return sweepable(x, f, kind == K_IN ? x->plan.node[n].txid : NULL) && !in_sweep(x, o);
+}
+
+static void view_init(const gz_xe_t *x, due_view_t *v)
+{
+    v->p = &x->plan;
+    v->hold[0] = x->hold_in;
+    v->hold[1] = x->hold_chan;
+    v->hold[2] = x->hold_spare;
+    v->tip = x->tip;
+    v->rate = x->rate;
+    v->conf = eng_conf;
+    v->free = eng_free;
+    v->ctx = x;
+}
+
+/* What is due now: one sweep, once per tip. */
 static gz_status_t offer(gz_xe_t *x, gz_action_list_t *out)
 {
-    const gz_xe_plan_t *p = &x->plan;
-    gz_xe_sweep_in_t *cand = x->cand;
+    due_view_t v;
     gz_xe_sweep_t *s;
-    gz_outpoint_t o;
-    size_t n_c = 0;
-    uint32_t lc;
+    size_t n_c;
+    uint32_t rate;
     if (x->port_tip_known && x->port_tip == x->tip) return GZ_OK;
-    for (size_t n = 1; n < p->n_nodes && n_c < GZ_XE_MAX_SWEEP_IN; n++) {
-        const gz_xe_node_t *nd = &p->node[n];
-        if (nd->parent == GZ_XE_FUNDING || node_conf(x, nd->parent) == 0) continue;
-        if (nd->cltv == 0 || x->tip < nd->cltv || owed_below(p, nd->first, nd->count)) continue;
-        input_of(p, n, &o);
-        if (!sweepable(x, &x->in[n], nd->txid) || in_sweep(x, &o)) continue;
-        cand[n_c].outpoint = o; cand[n_c].amount = nd->in_amount; cand[n_c].lock = nd->cltv; cand[n_c].csv = 0;
-        cand[n_c].node = (uint16_t)n; cand[n_c].what = GZ_XE_OUT_INPUT;
-        n_c++;
-    }
-    for (size_t n = 0; n < p->n_nodes; n++) {
-        const gz_xe_node_t *nd = &p->node[n];
-        if (nd->kind != GZ_NODE_LEAF_STATE || (lc = node_conf(x, n)) == 0) continue;
-        memcpy(o.txid, nd->txid, 32);
-        o.vout = 0;
-        if (n_c < GZ_XE_MAX_SWEEP_IN && nd->cltv != 0 && x->tip >= nd->cltv && !owed_below(p, nd->first, 1)
-            && sweepable(x, &x->chan[n], NULL) && !in_sweep(x, &o)) {
-            cand[n_c].outpoint = o; cand[n_c].amount = nd->chan_amount; cand[n_c].lock = nd->cltv; cand[n_c].csv = 0;
-            cand[n_c].node = (uint16_t)n; cand[n_c].what = GZ_XE_OUT_CHANNEL;
-            n_c++;
-        }
-        o.vout = 1;
-        if (n_c < GZ_XE_MAX_SWEEP_IN && nd->spare_csv != 0 && lc >= nd->spare_csv
-            && sweepable(x, &x->spare[n], NULL) && !in_sweep(x, &o)) {
-            cand[n_c].outpoint = o; cand[n_c].amount = nd->spare_amount; cand[n_c].lock = 0; cand[n_c].csv = nd->spare_csv;
-            cand[n_c].node = (uint16_t)n; cand[n_c].what = GZ_XE_OUT_SPARE;
-            n_c++;
-        }
-    }
-    if (!n_c) return GZ_OK;
+    view_init(x, &v);
+    if (!(n_c = due_set(&v, x->cand, &rate))) return GZ_OK;
     if (!(s = sweep_slot(x))) {
         if (x->slot_tip_known && x->slot_tip == x->tip) return GZ_OK;
         x->slot_tip = x->tip;
         x->slot_tip_known = 1;
         return log_note(x, out, "host_sweep_no_slot");
     }
-    return new_sweep(x, s, cand, n_c, out);
+    return new_sweep(x, s, x->cand, n_c, rate, out);
 }
 
 static gz_status_t decide_host(gz_xe_t *x, gz_action_list_t *out)
@@ -1282,13 +1602,65 @@ static gz_status_t refresh_stale(gz_xe_t *x, int *again, gz_action_list_t *out)
     return GZ_OK;
 }
 
+static gz_status_t start(gz_xe_t *x, const gz_xe_plan_t *plan, uint8_t reason, uint32_t rate, gz_action_list_t *out);
+
+static uint32_t auto_rate(const gz_xe_t *x)
+{
+    uint32_t r = x->port.fee_rate ? x->port.fee_rate(x->port.ctx) : 0;
+    return r ? r : GZ_XE_RATE_DEFAULT;
+}
+
+uint32_t gz_xe_auto_begin(const gz_xe_plan_t *p)
+{
+    uint32_t m = 0;
+    if (!p || !p->host) return 0;
+    for (size_t n = 1; n < p->n_nodes && n < GZ_XE_MAX_NODES; n++)
+        if (p->node[n].parent == 0 && p->node[n].cltv != 0 && (m == 0 || p->node[n].cltv < m)) m = p->node[n].cltv;
+    if (m == 0) return 0;
+    return m > p->c.A ? m - p->c.A : 1;
+}
+
+/* A host plan held, not started (6.8, "The automatic start"), on a synced
+ * tip with its funding watch answered. The profile first, then the chain. */
+static gz_status_t decide_planned(gz_xe_t *x, gz_action_list_t *out)
+{
+    const gz_xe_plan_t *p = &x->plan;
+    gz_xe_fact_t *f = &x->in[0], *t = &x->txw[0];
+    uint32_t ab;
+    gz_status_t st;
+    if (p->profile != GZ_XE_PROFILE_INTERIM) return GZ_OK;              /* never starts */
+    if (!f->watched || !f->synced) return GZ_OK;                        /* nothing on absence alone */
+    if (f->failed) {
+        /* Spent deeper than the view follows: never read as unspent. The
+         * root kickoff's own txid says by what (D36). */
+        if (!t->watched) {
+            if ((st = note_failed(x, f, out)) != GZ_OK) return st;
+            return watch(x, K_TX, 0, out);
+        }
+        if (t->failed || (t->known && confs(x, t) >= 1)) return start(x, NULL, GZ_XE_WHY_HOST_AUTO, auto_rate(x), out);
+        /* Synced with no confirmation: another spender, at least B deep. */
+        return end_planned(x, auto_rate(x), out);
+    }
+    if (f->known && f->conf >= 1) {
+        if (memcmp(f->spender, p->node[0].txid, 32) == 0)              /* the second rule */
+            return start(x, NULL, GZ_XE_WHY_HOST_AUTO, auto_rate(x), out);
+        if (confs(x, f) >= p->c.B) return end_planned(x, auto_rate(x), out);
+        return GZ_OK;                                                   /* another spender, not yet B deep */
+    }
+    ab = gz_xe_auto_begin(p);
+    if (ab != 0 && x->tip >= ab) return start(x, NULL, GZ_XE_WHY_HOST_AUTO, auto_rate(x), out);   /* the first rule */
+    return GZ_OK;
+}
+
 static gz_status_t decide(gz_xe_t *x, gz_action_list_t *out)
 {
     gz_status_t st;
     int again;
-    if (!x->started || x->ended || !x->tip_known || !x->tip_synced || x->n_unsynced) return GZ_OK;
+    if (!x->have_plan || x->ended || !x->tip_known || !x->tip_synced || x->n_unsynced) return GZ_OK;
+    if (!x->started && !x->plan.host) return GZ_OK;
     if ((st = refresh_stale(x, &again, out)) != GZ_OK || again) return st;
     if ((st = classify_all(x, out)) != GZ_OK) return st;
+    if (!x->started) return decide_planned(x, out);
     return x->plan.host ? decide_host(x, out) : decide_member(x, out);
 }
 
@@ -1348,45 +1720,93 @@ gz_status_t gz_xe_set_plan(gz_xe_t *x, const gz_xe_plan_t *plan, gz_action_list_
     if (!x || !plan || !out || !refused) return GZ_ERR_ARGUMENT;
     if ((*refused = plan_refusal(x, plan)) != 0) return GZ_OK;
     if (!plan_check(plan)) return GZ_ERR_ARGUMENT;              /* not a plan from gz_xe_plan_* */
+    if (plan->host && plan->profile != GZ_XE_PROFILE_INTERIM) { *refused = GZ_XE_REFUSED_PROFILE; return GZ_OK; }
     if ((st = hold_plan(x, plan, &r, &n)) != GZ_OK) return st;
-    return save(out, &r, 1);
+    if ((st = save(out, &r, 1)) != GZ_OK) return st;
+    /* The planned host engine's one watch: the funding outpoint (D1, D36). */
+    return plan->host ? watch(x, K_IN, 0, out) : GZ_OK;
 }
 
-gz_status_t gz_xe_begin(gz_xe_t *x, const gz_xe_plan_t *plan, uint8_t reason, gz_action_list_t *out, int *refused)
+/* Save exit_started (with the plan, when given), then watch and decide. */
+static gz_status_t start(gz_xe_t *x, const gz_xe_plan_t *plan, uint8_t reason, uint32_t rate, gz_action_list_t *out)
 {
     gz_record_t r[2];
     gz_status_t st;
     size_t n1 = 0, k = 0;
-    enc_t e;
-    if (!x || !out || !refused) return GZ_ERR_ARGUMENT;
-    if ((*refused = plan_refusal(x, plan)) != 0) return GZ_OK;
-    if (!x->tip_known) { *refused = GZ_XE_REFUSED_NO_TIP; return GZ_OK; }
-    if (!plan && !x->have_plan) { *refused = GZ_XE_REFUSED_NO_PLAN; return GZ_OK; }
-    if (plan) {
-        if (!plan_check(plan)) return GZ_ERR_ARGUMENT;
-        if ((st = hold_plan(x, plan, &r[k++], &n1)) != GZ_OK) return st;
-    }
-    e.buf = x->scratch + n1; e.cap = sizeof x->scratch - n1; e.at = 0; e.st = GZ_OK;
-    put(&e, F_SCOPE, x->scope, 32);
-    put_u8(&e, SR_WHY, reason);
-    put_u32(&e, SR_TIP, x->tip);
-    if (e.st != GZ_OK) return e.st;
-    r[k].type = GZ_XE_REC_STARTED; r[k].bytes.data = x->scratch + n1; r[k].bytes.len = e.at;
-    k++;
+    if (plan && (st = hold_plan(x, plan, &r[k++], &n1)) != GZ_OK) return st;
+    if ((st = started_rec(x, reason, rate, x->scratch + n1, sizeof x->scratch - n1, &r[k++])) != GZ_OK) return st;
     if ((st = save(out, r, k)) != GZ_OK) return st;
     x->started = 1;
     x->started_tip = x->tip;
     x->reason = reason;
+    x->rate = x->plan.host ? rate : 0;
     if ((st = set_watches(x, out)) != GZ_OK) return st;
     return decide(x, out);
 }
 
+gz_status_t gz_xe_begin(gz_xe_t *x, const gz_xe_plan_t *plan, uint8_t reason, uint32_t rate, gz_action_list_t *out,
+                        int *refused)
+{
+    const gz_xe_plan_t *use;
+    if (!x || !out || !refused) return GZ_ERR_ARGUMENT;
+    if ((*refused = plan_refusal(x, plan)) != 0) return GZ_OK;
+    if (!x->tip_known) { *refused = GZ_XE_REFUSED_NO_TIP; return GZ_OK; }
+    if (!plan && !x->have_plan) { *refused = GZ_XE_REFUSED_NO_PLAN; return GZ_OK; }
+    if (plan && !plan_check(plan)) return GZ_ERR_ARGUMENT;
+    use = plan ? plan : &x->plan;
+    if (use->host) {
+        if (use->profile != GZ_XE_PROFILE_INTERIM) { *refused = GZ_XE_REFUSED_PROFILE; return GZ_OK; }
+        if (rate == 0) return GZ_ERR_ARGUMENT;          /* any other rate: its bound (the fee share) is the program's */
+    }
+    return start(x, plan, reason, rate, out);
+}
+
+gz_status_t gz_xe_release(gz_xe_t *x, const gz_outpoint_t *ops, size_t n, uint32_t rate, gz_action_list_t *out,
+                          int *refused)
+{
+    enc_t e;
+    uint8_t *v;
+    gz_record_t r;
+    gz_status_t st;
+    /* Any nonzero rate: its bound (the fee share and the 330-sat output) is the program's (15.6). */
+    if (!x || !ops || !out || !refused || n == 0 || n > GZ_XE_PV_MAX_IN || rate == 0) return GZ_ERR_ARGUMENT;
+    *refused = GZ_XE_REFUSED_NOT_HELD;
+    if (!x->have_plan || !x->plan.host || !x->started || x->ended) return GZ_OK;
+    for (size_t i = 0; i < n; i++) {
+        const gz_xe_hold_t *h = hold_of(x, &ops[i]);
+        if (!h || h->fee_count < GZ_XE_FEE_HOLD) return GZ_OK;
+        for (size_t j = 0; j < i; j++)
+            if (same_op(&ops[i], &ops[j])) return GZ_OK;
+    }
+    e.buf = x->scratch; e.cap = sizeof x->scratch; e.at = 0; e.st = GZ_OK;
+    put(&e, F_SCOPE, x->scope, 32);
+    put_u32(&e, RL_RATE, rate);
+    if ((v = put_hdr(&e, RL_OUTPOINTS, n * 36u)) != NULL)
+        for (size_t i = 0; i < n; i++) {
+            memcpy(v + 36 * i, ops[i].txid, 32);
+            gz_put_u32(v + 36 * i + 32, ops[i].vout);
+        }
+    if (e.st != GZ_OK) return e.st;
+    r.type = GZ_XE_REC_RELEASE;
+    r.bytes.data = x->scratch;
+    r.bytes.len = e.at;
+    if ((st = save(out, &r, 1)) != GZ_OK) return st;
+    for (size_t i = 0; i < n; i++) {
+        gz_xe_hold_t *h = hold_of(x, &ops[i]);
+        h->fee_count = 0;
+        h->rate = rate;
+    }
+    *refused = 0;
+    return GZ_OK;
+}
+
 gz_status_t gz_xe_load(void *e, const gz_record_t *rec, gz_batch_id_t at)
 {
-    static const uint8_t f_started[] = { F_SCOPE, SR_WHY, SR_TIP };
+    static const uint8_t f_started[] = { F_SCOPE, SR_WHY, SR_TIP, SR_RATE };
     static const uint8_t f_step[] = { F_SCOPE, SP_INDEX, SP_TXID, SP_STATE, SP_HEIGHT };
     static const uint8_t f_sweep[] = { F_SCOPE, SW_TXID, SW_TX, SW_TIP };
-    static const uint8_t f_done[] = { F_SCOPE, SD_TXID, SD_HOW, SD_TIP };
+    static const uint8_t f_done[] = { F_SCOPE, SD_TXID, SD_HOW, SD_TIP, SD_FEE };
+    static const uint8_t f_release[] = { F_SCOPE, RL_RATE, RL_OUTPOINTS };
     static const uint8_t f_ended[] = { F_SCOPE, EN_HOW, EN_HEIGHT };
     static const uint8_t f_seen[] = { F_SCOPE, SE_OUTPOINT, SE_SPENDER, SE_CLASS, SE_HEIGHT };
     gz_xe_t *x = e;
@@ -1396,11 +1816,11 @@ gz_status_t gz_xe_load(void *e, const gz_record_t *rec, gz_batch_id_t at)
     int kind;
     size_t idx;
     gz_xe_fact_t *f;
-    (void)at;
+    int r;
     if (!x || !rec) return GZ_ERR_ARGUMENT;
     switch (rec->type) {
     case GZ_XE_REC_PLAN: case GZ_XE_REC_STARTED: case GZ_XE_REC_STEP: case GZ_XE_REC_SWEEP:
-    case GZ_XE_REC_SWEEP_DONE: case GZ_XE_REC_ENDED: case GZ_XE_REC_SEEN:
+    case GZ_XE_REC_SWEEP_DONE: case GZ_XE_REC_ENDED: case GZ_XE_REC_SEEN: case GZ_XE_REC_RELEASE:
         break;
     default:
         return GZ_OK;                                            /* not this engine's */
@@ -1418,9 +1838,18 @@ gz_status_t gz_xe_load(void *e, const gz_record_t *rec, gz_batch_id_t at)
     switch (rec->type) {
     case GZ_XE_REC_STARTED:
         if (x->started || !fields_ok(s, f_started, sizeof f_started) || !field(s, SR_WHY, 1, &v)) return GZ_ERR_CORRUPT;
-        x->started = 1;
         x->reason = v.data[0];
         if (field(s, SR_TIP, 4, &v)) x->started_tip = gz_get_u32(v.data);
+        /* The sweeps' rate: required for the host, absent for a member. */
+        if ((r = gz_rec_find(s, SR_RATE, &v)) < 0) return GZ_ERR_CORRUPT;
+        if (x->plan.host) {
+            if (r != 1 || v.len != 4 || gz_get_u32(v.data) == 0) return GZ_ERR_CORRUPT;
+            x->rate = gz_get_u32(v.data);
+        } else if (r == 1) {
+            return GZ_ERR_CORRUPT;
+        }
+        x->started = 1;
+        x->started_at = at;
         return GZ_OK;
     case GZ_XE_REC_STEP: {
         uint16_t i;
@@ -1447,14 +1876,43 @@ gz_status_t gz_xe_load(void *e, const gz_record_t *rec, gz_batch_id_t at)
         slot->born_tip = gz_get_u32(tp.data);
         slot->last_seen = slot->born_tip;
         return GZ_OK;
-    case GZ_XE_REC_SWEEP_DONE:
-        if (!fields_ok(s, f_done, sizeof f_done) || !field(s, SD_TXID, 32, &id) || !(slot = live_sweep(x, id.data)))
+    case GZ_XE_REC_SWEEP_DONE: {
+        uint8_t how;
+        if (!fields_ok(s, f_done, sizeof f_done) || !field(s, SD_TXID, 32, &id) || !(slot = live_sweep(x, id.data))
+            || !field(s, SD_HOW, 1, &v) || !field(s, SD_FEE, 1, &tp) || tp.data[0] > 1)
             return GZ_ERR_CORRUPT;
+        how = v.data[0];
+        if (how < GZ_XE_SWEEP_SETTLED || how > GZ_XE_SWEEP_HELD || (how == GZ_XE_SWEEP_HELD && tp.data[0] != 1))
+            return GZ_ERR_CORRUPT;
+        /* The fee counts come back from the fee retirements (6.8, "A start"). */
+        if (tp.data[0] && (how == GZ_XE_SWEEP_RETIRED || how == GZ_XE_SWEEP_HELD)) (void)count_fee(x, slot);
         remember_old(x, slot->txid);
         memset(slot, 0, sizeof *slot);
         return GZ_OK;
+    }
+    case GZ_XE_REC_RELEASE: {
+        uint32_t rate;
+        if (!x->plan.host || !x->started || x->ended || !fields_ok(s, f_release, sizeof f_release)
+            || !field(s, RL_RATE, 4, &v) || !field(s, RL_OUTPOINTS, 0, &sp) || sp.len == 0 || sp.len % 36 != 0)
+            return GZ_ERR_CORRUPT;
+        if ((rate = gz_get_u32(v.data)) == 0) return GZ_ERR_CORRUPT;
+        for (size_t i = 0; i < sp.len / 36; i++) {
+            gz_xe_hold_t *h;
+            get_outpoint(sp.data + 36 * i, &o);
+            if (!(h = hold_of(x, &o))) return GZ_ERR_CORRUPT;
+            h->fee_count = 0;                                    /* released: its count starts again */
+            h->rate = rate;                                      /* and its sweeps pay this rate */
+        }
+        return GZ_OK;
+    }
     case GZ_XE_REC_ENDED:
         if (!fields_ok(s, f_ended, sizeof f_ended) || !field(s, EN_HOW, 1, &v)) return GZ_ERR_CORRUPT;
+        /* Never an end without a start; in the start's own batch only for a
+         * host plan that never started (6.8, "Ending a plan that never started"). */
+        if (!x->started) return GZ_ERR_CORRUPT;
+        if (at.incarnation == x->started_at.incarnation && at.sequence == x->started_at.sequence
+            && !(x->plan.host && v.data[0] == GZ_XE_END_FUNDING_SPENT && x->reason == GZ_XE_WHY_HOST_AUTO))
+            return GZ_ERR_CORRUPT;
         x->ended = 1;
         x->ended_how = v.data[0];
         return GZ_OK;
@@ -1475,7 +1933,8 @@ gz_status_t gz_xe_resume(void *e, gz_action_list_t *out, int *more)
     gz_status_t st;
     if (!x || !out || !more) return GZ_ERR_ARGUMENT;
     *more = 0;
-    if (!x->have_plan || !x->started || x->ended) return GZ_OK;
+    if (!x->have_plan || x->ended) return GZ_OK;
+    if (!x->started) return x->plan.host ? watch(x, K_IN, 0, out) : GZ_OK;   /* planned: the funding (D1) */
     /* Every step journaled sent, and every live sweep, before anything else (6.3). */
     for (size_t i = 0; i < x->plan.n_steps; i++)
         if (x->st[i].state == GZ_XE_ST_SENT) {
@@ -1508,8 +1967,14 @@ static gz_status_t on_refused(gz_xe_t *x, const gz_chain_event_t *c, gz_action_l
         }
         return GZ_OK;
     }
-    if (live_sweep(x, c->txid)) return log_note(x, out, "host_sweep_refused");
-    return GZ_OK;
+    {
+        gz_xe_sweep_t *s = live_sweep(x, c->txid);
+        if (!s) return GZ_OK;
+        /* Only a fee class counts toward the hold: non_final, missing
+         * inputs, any other class and none given never do (6.8). */
+        s->fee_refused = c->refusal == GZ_REFUSAL_FEE;
+        return log_note(x, out, "host_sweep_refused");
+    }
 }
 
 gz_status_t gz_xe_handle(void *e, const gz_event_t *ev, gz_action_list_t *out)
@@ -1605,4 +2070,220 @@ int gz_xe_has_ended(const gz_xe_t *x, uint8_t *how)
     if (!x || !x->ended) return 0;
     if (how) *how = x->ended_how;
     return 1;
+}
+
+/* ---- the preview (host; 6.8 "The preview"; D6) ------------------------------ */
+
+/* Each sweepable outpoint's state in the walk. */
+enum { W_FREE = 0, W_TAKEN, W_OWN, W_ELSEWHERE, W_FAILED };
+
+typedef struct {
+    const gz_xe_t *x;
+    const gz_xe_schedule_t *s;
+} pv_ctx_t;
+
+static uint32_t pv_conf(const due_view_t *v, size_t n)
+{
+    const gz_xe_schedule_t *s = ((const pv_ctx_t *)v->ctx)->s;
+    uint32_t h = s->w_height[n];
+    return h && v->tip >= h ? v->tip - h + 1 : 0;
+}
+
+static int pv_free(const due_view_t *v, int kind, size_t n, const gz_outpoint_t *o)
+{
+    (void)o;
+    return ((const pv_ctx_t *)v->ctx)->s->w_state[kind - K_IN][n] == W_FREE;
+}
+
+/* What the engine knows of output (kind, n) now. An output not watched yet
+ * is assumed unspent: the walk assumes no new spends. */
+static uint8_t pv_initial(const gz_xe_t *x, int kind, size_t n)
+{
+    const gz_xe_fact_t *f = cfact(x, kind, n);
+    const uint8_t *own = kind == K_IN ? x->plan.node[n].txid : NULL;
+    gz_outpoint_t o;
+    outpoint_of(x, kind, n, &o);
+    if (in_sweep(x, &o)) return W_TAKEN;
+    if (kind == K_IN && node_conf(x, n) > 0) return W_OWN;
+    if (!f->watched) return W_FREE;
+    if (f->failed) return W_FAILED;
+    if (!f->known) return W_FREE;
+    if (own && memcmp(f->spender, own, 32) == 0) return W_OWN;     /* its own tree transaction */
+    if (our_sweep(x, f->spender)) return W_TAKEN;
+    return f->conf == 0 ? W_FREE : W_ELSEWHERE;                    /* a stranger's mempool spend is raced */
+}
+
+/* The earliest tip after h at which anything can change; 0 when nothing can. */
+static uint32_t pv_next(const due_view_t *v, const gz_xe_schedule_t *s, uint32_t h, int started, uint32_t s0)
+{
+    const gz_xe_plan_t *p = v->p;
+    uint32_t next = 0, t;
+#define PV_CAND(c) do { uint32_t c_ = (c); if (c_ > h && (next == 0 || c_ < next)) next = c_; } while (0)
+    if (!started) PV_CAND(s0);
+    for (size_t k = 0; k < GZ_XE_MAX_SWEEPS; k++)
+        if (s->w_slot[k]) PV_CAND(s->w_slot[k]);
+    if (!started) return next;
+    for (size_t n = 0; n < p->n_nodes; n++) {
+        const gz_xe_node_t *nd = &p->node[n];
+        uint32_t ph = nd->parent == GZ_XE_FUNDING ? 0 : s->w_height[nd->parent], H = s->w_height[n];
+        if (n > 0 && ph && nd->cltv && s->w_state[0][n] == W_FREE && !owed_below(p, nd->first, nd->count)
+            && v->hold[0][n].fee_count < GZ_XE_FEE_HOLD) {
+            t = nd->cltv > ph ? nd->cltv : ph;
+            PV_CAND(t > h ? t : h + 1);
+        }
+        if (nd->kind != GZ_NODE_LEAF_STATE || !H) continue;
+        if (nd->chan_cltv && s->w_state[1][n] == W_FREE && !owed_below(p, nd->first, 1)
+            && v->hold[1][n].fee_count < GZ_XE_FEE_HOLD) {
+            t = nd->chan_cltv > H ? nd->chan_cltv : H;
+            PV_CAND(t > h ? t : h + 1);
+        }
+        if (nd->spare_csv && s->w_state[2][n] == W_FREE && v->hold[2][n].fee_count < GZ_XE_FEE_HOLD) {
+            t = H + nd->spare_csv - 1;
+            PV_CAND(t > h ? t : h + 1);
+        }
+    }
+#undef PV_CAND
+    return next;
+}
+
+static void pv_held(const gz_xe_t *x, gz_xe_schedule_t *s)
+{
+    const gz_xe_plan_t *p = &x->plan;
+    for (size_t n = 0; n < p->n_nodes; n++) {
+        const gz_xe_node_t *nd = &p->node[n];
+        for (int kind = K_IN; kind <= K_SPARE; kind++) {
+            uint8_t st = s->w_state[kind - K_IN][n], why = 0;
+            const gz_xe_hold_t *h = kind == K_IN ? &x->hold_in[n] : kind == K_CHAN ? &x->hold_chan[n] : &x->hold_spare[n];
+            gz_xe_pv_held_t *e;
+            if (kind == K_IN ? (n == 0 || !s->w_height[nd->parent]) : (nd->kind != GZ_NODE_LEAF_STATE || !s->w_height[n]))
+                continue;                                          /* not reachable without new spends */
+            if (st == W_TAKEN || st == W_OWN) continue;
+            if (st == W_FAILED) why = GZ_XE_HELD_WATCH;
+            else if (st == W_ELSEWHERE) why = GZ_XE_HELD_ELSEWHERE;
+            else if (kind != K_SPARE && owed_below(p, nd->first, kind == K_IN ? nd->count : 1u)) why = GZ_XE_HELD_OWED;
+            else if (h->fee_count >= GZ_XE_FEE_HOLD) why = GZ_XE_HELD_FLOOR;
+            else if (kind == K_CHAN && nd->chan_cltv == 0) why = GZ_XE_HELD_NO_LEAF;
+            if (!why || s->n_held >= GZ_XE_PV_MAX_IN) continue;
+            e = &s->held[s->n_held++];
+            memset(e, 0, sizeof *e);
+            outpoint_of(x, kind, n, &e->outpoint);
+            e->node = (uint16_t)n;
+            e->what = kind == K_IN ? GZ_XE_OUT_INPUT : kind == K_CHAN ? GZ_XE_OUT_CHANNEL : GZ_XE_OUT_SPARE;
+            e->why = why;
+        }
+    }
+}
+
+gz_xe_pv_err_t gz_xe_preview_host(const gz_xe_t *x, uint32_t tip, int start_now, gz_xe_schedule_t *out)
+{
+    const gz_xe_plan_t *p;
+    pv_ctx_t c;
+    due_view_t v;
+    gz_xe_sweep_in_t cand[GZ_XE_MAX_SWEEP_IN];
+    uint32_t h, s0 = 0, B, rate;
+    int started, need_kick, no_offer;
+    uint32_t guard = 0;
+    if (!x || !out) return GZ_XE_PV_ARGUMENT;
+    if (!x->have_plan) return GZ_XE_PV_NO_PLAN;
+    p = &x->plan;
+    if (!p->host) return GZ_XE_PV_ARGUMENT;
+    if (p->profile != GZ_XE_PROFILE_INTERIM) return GZ_XE_PV_PAYOUT;
+    if (x->ended) return GZ_XE_PV_ENDED;
+    if (!x->tip_known || !x->tip_synced || x->n_unsynced || tip != x->tip) return GZ_XE_PV_IN_DOUBT;
+    memset(out, 0, offsetof(gz_xe_schedule_t, tx));
+    memset(out->w_height, 0, sizeof out->w_height);
+    memset(out->w_state, 0, sizeof out->w_state);
+    memset(out->w_slot, 0, sizeof out->w_slot);
+    out->tip = tip;
+    out->started = x->started;
+    B = p->c.B;
+    started = x->started;
+    if (!started) {
+        /* A planned engine decides at every synced tip: its funding is
+         * unspent, or its start or end is due at this very tip. */
+        const gz_xe_fact_t *f = &x->in[0];
+        uint32_t ab = gz_xe_auto_begin(p);
+        if (!f->watched || f->failed || (f->known && f->conf)) return GZ_XE_PV_IN_DOUBT;
+        if (start_now) s0 = tip;
+        else if (ab == 0) s0 = 0;
+        else s0 = ab > tip ? ab : tip;
+        need_kick = s0 != 0;
+        out->start_tip = s0;
+    } else {
+        const gz_xe_fact_t *f = &x->in[0];
+        need_kick = node_conf(x, 0) == 0 && !f->failed && !(f->known && f->conf);
+    }
+    for (size_t n = 0; n < p->n_nodes; n++) {
+        uint32_t k = node_conf(x, n);
+        out->w_height[n] = k == 0 ? 0 : k >= tip ? 1 : tip - k + 1;
+        out->w_state[0][n] = pv_initial(x, K_IN, n);
+        if (p->node[n].kind == GZ_NODE_LEAF_STATE) {
+            out->w_state[1][n] = pv_initial(x, K_CHAN, n);
+            out->w_state[2][n] = pv_initial(x, K_SPARE, n);
+        }
+    }
+    for (size_t k = 0; k < GZ_XE_MAX_SWEEPS; k++) {
+        const gz_xe_sweep_t *sw = &x->sweep[k];
+        const gz_xe_fact_t *f;
+        int kind;
+        size_t idx;
+        if (!sw->used) continue;
+        out->w_slot[k] = tip + B;                                   /* mined in the next block */
+        f = locate(x, &sw->in[0], &kind, &idx) ? cfact(x, kind, idx) : NULL;
+        if (f && f->known && f->conf && f->height && memcmp(f->spender, sw->txid, 32) == 0)
+            out->w_slot[k] = f->height + B - 1;
+        if (out->w_slot[k] <= tip) out->w_slot[k] = tip + 1;
+    }
+    c.x = x;
+    c.s = out;
+    view_init(x, &v);
+    if (!x->started) v.rate = auto_rate(x);                         /* the rate its start will save */
+    v.conf = pv_conf;
+    v.free = pv_free;
+    v.ctx = &c;
+    no_offer = started && x->port_tip_known && x->port_tip == tip;
+    for (h = tip; guard < 4u * GZ_XE_PV_MAX_IN * (B + 2u); guard++) {
+        size_t n_c;
+        if (!started && s0 && h >= s0) started = 1;
+        if (started && need_kick) {                                 /* sent (again) at h, mined at h + 1 */
+            gz_xe_pv_tx_t *t = &out->tx[out->n_tx++];
+            memset(t, 0, sizeof *t);
+            t->kind = GZ_XE_PV_TREE;
+            t->tip = h;
+            t->amount_in = p->node[0].in_amount;
+            out->w_height[0] = h + 1;
+            need_kick = 0;
+        }
+        if (started) {
+            for (size_t k = 0; k < GZ_XE_MAX_SWEEPS; k++)
+                if (out->w_slot[k] && out->w_slot[k] <= h) out->w_slot[k] = 0;
+            v.tip = h;
+            if (!(h == tip && no_offer) && (n_c = due_set(&v, cand, &rate)) != 0) {
+                size_t k;
+                for (k = 0; k < GZ_XE_MAX_SWEEPS && out->w_slot[k]; k++) {}
+                if (k < GZ_XE_MAX_SWEEPS && out->n_tx < GZ_XE_PV_MAX_TX && out->n_in + n_c <= GZ_XE_PV_MAX_IN) {
+                    gz_xe_pv_tx_t *t = &out->tx[out->n_tx++];
+                    memset(t, 0, sizeof *t);
+                    t->kind = GZ_XE_PV_SWEEP;
+                    t->tip = h;
+                    t->rate = rate;
+                    t->first_in = (uint32_t)out->n_in;
+                    t->n_in = (uint32_t)n_c;
+                    for (size_t i = 0; i < n_c; i++) {
+                        const gz_xe_sweep_in_t *ci = &cand[i];
+                        int kind = ci->what == GZ_XE_OUT_INPUT ? K_IN : ci->what == GZ_XE_OUT_CHANNEL ? K_CHAN : K_SPARE;
+                        out->in[out->n_in++] = *ci;
+                        out->w_state[kind - K_IN][ci->node] = W_TAKEN;
+                        t->amount_in += ci->amount;
+                        if (ci->lock > t->locktime) t->locktime = ci->lock;
+                    }
+                    out->w_slot[k] = h + B;                         /* mined at h + 1, B deep at h + B */
+                }
+            }
+        }
+        if ((h = pv_next(&v, out, h, started, s0)) == 0) break;
+    }
+    out->first_valid = out->n_tx ? out->tx[0].tip : 0;
+    pv_held(x, out);
+    return GZ_XE_PV_OK;
 }

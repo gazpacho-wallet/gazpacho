@@ -26,7 +26,8 @@ guard_read_none	program/store_journal.c	    *rec = out;\n    *len = REC_HEAD + c
 append_no_flush	program/store_journal.c	    if (gz_journal_flush(s->j) != GZ_JOURNAL_OK) return -1;	
 behind_flag	program/store_journal.c	st == GZ_JOURNAL_ERR_POSSIBLY_OLD ? 2 : 0;	st == GZ_JOURNAL_ERR_POSSIBLY_OLD ? 1 : 0;
 # --- program/store_unlock.c
-wrong_not_counted	program/store_unlock.c	        if (count_attempt(w, 1, now_ms, r) != 0) set_result(r, GZP_UNLOCK_STORAGE_FAILED, "attempts");\n        else r->status = GZP_UNLOCK_WRONG;	        r->status = GZP_UNLOCK_WRONG;
+wrong_not_counted	program/store_unlock.c	r->status = GZP_UNLOCK_WRONG;\n        } else if (count_attempt(w, 1, now_ms, r) != 0) {	r->status = GZP_UNLOCK_WRONG;\n        } else if (0) {
+wrong_not_counted_check	program/store_unlock.c	r->status = GZP_UNLOCK_WRONG;\n            } else if (count_attempt(w, 1, now_ms, r) != 0) {	r->status = GZP_UNLOCK_WRONG;\n            } else if (0) {
 attempts_wait	program/store_unlock.c	    if (gz_sc_attempts_wait(&a, now_s) > 0) {	    if (0) {
 free_wrong	program/store_unlock.c	#define FREE_WRONG 5u	#define FREE_WRONG 4u
 right_not_counted	program/store_unlock.c	        (void)count_attempt(w, 0, now_ms, NULL); /* the passphrase was right, whatever follows */	
