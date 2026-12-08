@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Compute the test vectors printed in spec/terms.md, spec/messages.md,
 spec/journal.md, spec/discovery.md, (section E) spec/storage-encryption.md and
-(section X, deadline arithmetic) spec/exit.md.
+(section X, deadline arithmetic) spec/exit.md, and (section AC, design-2
+amounts and the ledgers of the paths) specs/02-paths.md and specs/03-transactions.md.
 Factory messages use the native type 52791; vector M3 shows the same bytes
 through the bLIP-56 adapter (open PR lightning/blips#56).
 
@@ -3225,3 +3226,333 @@ print("  round_id (host_random 07 00..00) =", round_id.hex())
 assert tree_digest.hex() == "3c5302b30ce340eb97edd0029aa56e07bacc81b9c4f28a26ec163736e3397cbd"
 assert round_id.hex() == "56816d059a569223e59a859c9281c1bc9fbdb91d5d0cf3efda45a9799cebd9b1"
 print("\n== terms.md: T8 done")
+
+
+# ================================================================ section AC ===
+# specs/02-paths.md and specs/03-transactions.md (part T3, 2026-12-08): the
+# design-2 amounts of every tree transaction and every payout, the sat-exact
+# ledgers of the paths, and the member's exit cost. AMOUNTS AND SIZES ONLY: the
+# bytes and txids of the design-2 tree and its payouts are vectors X10 to X14
+# (docs/design-2026-12/DESIGN-2-BUILD.md piece B6), still owed; they must agree
+# with the amounts here. Sizes are serialization arithmetic for the stated
+# shapes (one key-path input with a 64-byte signature unless said), not built
+# transactions, except where an assertion below ties them to a measured value.
+
+print("\n== specs/ part T3: section AC, design-2 accounting (amounts and sizes; bytes and txids are X10 to X14, owed)")
+
+
+def ac_fee(rate, vsize):
+    """The one fee rule (terms.md 4.2): ceil(rate x vsize / 1000), rate in sat/kvB."""
+    return -(-rate * vsize // 1000)
+
+
+def ac_vsize_tx(k):
+    """A version-3 transaction, one key-path input (64-byte signature), k P2TR
+    outputs and one P2A last: 81 + 43 k vbytes (terms.md 4.2). Tree transactions,
+    payouts, the distribution transaction, the host's commitment."""
+    return 81 + 43 * k
+
+
+def ac_P(rate):
+    """The payout reserve P(r) (terms.md 4.4): a one-member payout sized at 125 vB."""
+    return ac_fee(rate, 125) + 240
+
+
+ANCHOR = 240          # P2A, ANCHOR_OUTPUT_AMOUNT
+DUST = 546            # #508's payout dust bound (exit.md 3.1)
+
+
+def ac_build(levels, m, channel_sat, rate):
+    """The design-2 tree of terms.md 4.2 with P(r) on the channel and the spare:
+    bottom-up requirements, then the import's top-down equal split (remainder
+    to the last child; a leaf transaction's remainder to the spare). Returns
+    (funding, nodes, members); each node is a dict with its kind, depth, input,
+    fee, the member indexes under it, and its outputs."""
+    c = channel_sat + ac_P(rate)
+    nodes = []
+    counter = [0]
+
+    def shape(mm, d):
+        a = levels[d] if d < len(levels) else levels[-1]
+        if a == LEAF_PS and mm == 1:
+            idx = counter[0]
+            counter[0] += 1
+            return {"kind": "leaf", "depth": d, "members": [idx], "kids": []}
+        if a == LEAF_PS:
+            sizes = [mm // 2, mm - mm // 2]
+        else:
+            sizes, rem = [], mm
+            for j in range(a):
+                if rem == 0:
+                    break
+                cc = min(rem, -(-rem // (a - j)))
+                sizes.append(cc)
+                rem -= cc
+        kids = [shape(s, d + 1) for s in sizes]
+        return {"kind": "fixed", "depth": d, "members": sum((k["members"] for k in kids), []), "kids": kids}
+
+    def req(n):
+        if n["kind"] == "leaf":
+            return 2 * c + ac_fee(rate, ac_vsize_tx(1)) + ac_fee(rate, ac_vsize_tx(2)) + 2 * ANCHOR
+        return len(n["kids"]) * max(req(k) for k in n["kids"]) + ac_fee(rate, ac_vsize_tx(len(n["kids"]))) + ANCHOR
+
+    def assign(n, amount):
+        if n["kind"] == "leaf":
+            f1, f2 = ac_fee(rate, ac_vsize_tx(1)), ac_fee(rate, ac_vsize_tx(2))
+            lk_out = amount - f1 - ANCHOR
+            avail = lk_out - f2 - ANCHOR
+            chan = avail // 2
+            nodes.append({"kind": "leaf_kickoff", "depth": n["depth"], "input": amount, "fee": f1,
+                          "members": n["members"], "outs": [lk_out]})
+            nodes.append({"kind": "leaf_tx", "depth": n["depth"], "input": lk_out, "fee": f2,
+                          "members": n["members"], "outs": [chan, avail - chan]})
+            return
+        k = len(n["kids"])
+        f = ac_fee(rate, ac_vsize_tx(k))
+        avail = amount - f - ANCHOR
+        shares = [avail // k] * k
+        shares[-1] += avail - sum(shares)
+        nodes.append({"kind": "fixed", "depth": n["depth"], "input": amount, "fee": f,
+                      "members": n["members"], "outs": shares,
+                      "out_members": [kid["members"] for kid in n["kids"]]})
+        for kid, s in zip(n["kids"], shares):
+            assign(kid, s)
+
+    root = shape(m, 0)
+    funding = req(root)
+    assign(root, funding)
+    return funding, nodes, m
+
+
+def ac_leaf_outputs(nodes):
+    """(channel output, spare output) per member index."""
+    out = {}
+    for n in nodes:
+        if n["kind"] == "leaf_tx":
+            out[n["members"][0]] = (n["outs"][0], n["outs"][1])
+    return out
+
+
+def ac_payouts(funding, nodes, m, rate):
+    """Every design-2 payout (exit.md 3.1, safety-rule.md C8 as amended by #167):
+    the distribution transaction, a tree payout on every fixed kickoff's output,
+    none on the leaf kickoff's output (D2-13R), the channel payout and the spare
+    payout. Each entry: (kind, spent amount, vsize, fee, {member: amount})."""
+    leaf = ac_leaf_outputs(nodes)
+    pays = []
+    # distribution: payout capacity (channel output) + leaf stock share (spare) + equal rest, remainder to the first
+    v = ac_vsize_tx(m)
+    f = ac_fee(rate, v)
+    avail = funding - f - ANCHOR
+    base = {i: leaf[i][0] + leaf[i][1] for i in range(m)}
+    rest = avail - sum(base.values())
+    amts = {i: base[i] + rest // m for i in range(m)}
+    amts[0] += rest - (rest // m) * m
+    pays.append(("distribution", funding, v, f, amts))
+    for n in nodes:
+        if n["kind"] == "fixed":
+            for out, mem in zip(n["outs"], n["out_members"]):
+                v = ac_vsize_tx(len(mem))
+                f = ac_fee(rate, v)
+                avail = out - f - ANCHOR
+                rest = avail - sum(leaf[i][0] for i in mem)
+                share = rest // len(mem)          # the remainder of the division goes to the fee (#508)
+                amts = {i: leaf[i][0] + share for i in mem}
+                f += avail - sum(amts.values())
+                pays.append(("tree", out, v, f, amts))
+        elif n["kind"] == "leaf_tx":
+            i = n["members"][0]
+            for kind, out in (("channel", n["outs"][0]), ("spare", n["outs"][1])):
+                v = ac_vsize_tx(1)
+                f = ac_fee(rate, v)
+                amt = out - f - ANCHOR
+                if kind == "spare" and amt < DUST:
+                    continue
+                pays.append((kind, out, v, f, {i: amt}))
+    return pays
+
+
+# --- AC1: the design-2 tree, every amount, and its conservation
+print("\n== AC1: design-2 tree amounts (T1 shapes, channel_sat 100000; P(r) on the channel and the spare)")
+AC_SHAPES = {3: [LEAF_PS], 4: [LEAF_PS], 16: [4, LEAF_PS]}
+for m in (3, 4, 16):
+    for rate in (100, 1000, 10000):
+        funding, nodes, _ = ac_build(AC_SHAPES[m], m, 100_000, rate)
+        assert funding == funding_requirement(AC_SHAPES[m], m, 100_000 + ac_P(rate), rate)
+        for n in nodes:                      # every transaction: input = outputs + fee + anchor
+            assert n["input"] == sum(n["outs"]) + n["fee"] + ANCHOR
+        leaf = ac_leaf_outputs(nodes)
+        fees = sum(n["fee"] for n in nodes)
+        anchors = ANCHOR * len(nodes)
+        outs = sum(a + b for a, b in leaf.values())
+        assert funding == outs + fees + anchors
+        assert all(ch >= 100_000 + ac_P(rate) and sp >= DUST for ch, sp in leaf.values())
+        print(f"  {m:2d} members at {rate:5d} sat/kvB: P(r) = {ac_P(rate)}, funding {funding} = channels and spares {outs}"
+              f" + {len(nodes)} tree fees {fees} + anchors {anchors}; channel outputs {sorted(set(ch for ch, _ in leaf.values()))}")
+f4, n4, _ = ac_build([LEAF_PS], 4, 100_000, 100)
+assert f4 == 804_835 and ac_P(100) == 253 and (ac_P(1000), ac_P(10000)) == (365, 1490)
+assert [n["input"] for n in n4 if n["kind"] == "fixed"] == [804_835, 402_289, 402_289]
+assert {n["input"] for n in n4 if n["kind"] == "leaf_kickoff"} == {201_016}
+assert {n["input"] for n in n4 if n["kind"] == "leaf_tx"} == {200_763}
+# Agrees with the design-2 builder of PR #175 (tests/tree/test_tree_d2.c, T1-4 at 100 sat/kvB) and with
+# DESIGN-2-BUILD 1.4: funding 804835, depth-1 inputs 402289, leaf kickoffs 201016, leaf transactions 200763.
+
+# --- AC2: every payout of T1-4 and T1-16
+print("\n== AC2: every design-2 payout (lock time E, nSequence 1 except the distribution's 0xFFFFFFFE, P2A last, no host output)")
+for m in (4, 16):
+    for rate in (100, 1000, 10000):
+        funding, nodes, _ = ac_build(AC_SHAPES[m], m, 100_000, rate)
+        leaf = ac_leaf_outputs(nodes)
+        pays = ac_payouts(funding, nodes, m, rate)
+        seen = {}
+        for kind, spent, v, f, amts in pays:
+            assert spent == sum(amts.values()) + f + ANCHOR        # conservation
+            assert v <= 10_000 and all(a >= DUST for a in amts.values())
+            if kind in ("distribution", "tree"):
+                assert all(amts[i] >= leaf[i][0] for i in amts)   # at least the payout capacity (channel output)
+            if kind == "channel":
+                assert all(a >= 100_000 for a in amts.values())   # at least channel_sat, the capacity
+            key = (kind, len(amts), spent)
+            if key not in seen:
+                seen[key] = (v, f, sorted(set(amts.values())))
+        print(f"  {m:2d} members at {rate:5d} sat/kvB:")
+        for (kind, k, spent), (v, f, a) in seen.items():
+            print(f"    {kind:12s} {k:2d} member(s), spends {spent:8d}: {v:4d} vB, fee {f:5d}, anchor 240, each member {a}")
+p4 = ac_payouts(f4, n4, 4, 100)
+dist = p4[0][4]
+assert dist == {0: 201_143, 1: 201_142, 2: 201_142, 3: 201_142} and p4[0][3] == 26
+assert {tuple(sorted(a.values())) for k, s, v, f, a in p4 if k == "tree" and s == 402_289} == {(201_016, 201_016)}
+assert {tuple(a.values()) for k, s, v, f, a in p4 if k == "tree" and s == 201_016} == {(200_763,)}
+assert {tuple(a.values()) for k, s, v, f, a in p4 if k in ("channel", "spare")} == {(100_000,)}
+assert len([p for p in p4 if p[0] == "tree"]) == 6     # 2 root outputs, 4 depth-1 outputs; none on a leaf kickoff's output
+# Agrees with PR #175 (tests/tree/test_tree_d2.c): 201143 then 201142 x 3; 201016; 200763; 100000 and 100000.
+
+# --- AC3: the host's and the member's commitment (spec/channel.md 4.1 to 4.5) at R = 100 sat/kvB
+print("\n== AC3: commitment values on the T1-4 channel output (100253), member balance b, commit_feerate 100 sat/kvB")
+
+
+def ac_commitment(side, chan, b, htlcs, rate):
+    """channel.md 4.5: returns (vsize, fee, member output, host output, payment outputs, anchor).
+    The host's commitment: P2A 240 last, 81 + 43 k vB; the member's: a member-keyed
+    P2TR anchor of 330 sat, 111 + 43 k vB (its anchor is a 43-byte P2TR output)."""
+    k = 1 + (1 if b > 0 else 0) + len(htlcs)
+    v = ac_vsize_tx(k) if side == "host" else 111 + 43 * k
+    anchor = 240 if side == "host" else 330
+    fee = ac_fee(rate, v)
+    member = 0 if b == 0 else max(b, 330)
+    topup = 330 - b if 0 < b < 330 else 0
+    b_h = chan - b - sum(htlcs)
+    host = b_h - fee - anchor - 330 * len(htlcs) - topup
+    pay = [h + 330 for h in htlcs]
+    assert member + host + sum(pay) + anchor + fee == chan
+    return v, fee, member, host, pay, anchor
+
+
+for side in ("host", "member"):
+    for b, htlcs in ((0, []), (30_000, []), (30_000, [5_000])):
+        v, fee, mem, host, pay, anc = ac_commitment(side, 100_253, b, htlcs, 100)
+        print(f"  {side:6s}'s commitment, b = {b:5d}, incoming pending {htlcs}: {v} vB, fee {fee}, member {mem}, host {host},"
+              f" payment outputs {pay}, anchor {anc}")
+assert ac_commitment("host", 100_253, 30_000, [], 100) == (167, 17, 30_000, 69_996, [], 240)
+assert ac_commitment("member", 100_253, 30_000, [], 100) == (197, 20, 30_000, 69_903, [], 330)
+assert ac_commitment("host", 100_253, 30_000, [5_000], 100) == (210, 21, 30_000, 64_662, [5_330], 240)
+
+# --- AC4: the sat-exact ledger of each path, T1-4 at R = 100 sat/kvB, member m1 (index 0) with b = 30000
+print("\n== AC4: path ledgers, T1-4 at 100 sat/kvB, funding 804835, m1's balance 30000; every satoshi of the funding")
+# Who ends with what. "fees" are pre-signed fees (the host's, inside the funding); "anchors" are the
+# 240-sat P2A outputs (and the member commitment's 330-sat keyed anchor), each spent by a child
+# into fees or left on chain (HX-3). Fees above R, paid by children from outside coins, are not
+# part of the funding and are listed in 02-paths.md per path. Sweeps of the host's own outputs
+# (the spare by its CSV leaf, its to_local) are counted at full value to the host before its sweep fee.
+F = f4
+CH = SP = 100_253
+PAY1 = 13 + 240          # one-member payout: fee + anchor
+PAY2 = 17 + 240          # two-member payout
+TX2 = 17 + 240           # two-output tree transaction
+LK = 13 + 240            # leaf kickoff
+host_c = ac_commitment("host", CH, 30_000, [], 100)
+mem_c = ac_commitment("member", CH, 30_000, [], 100)
+AC4 = {
+    # D2-3 / E-7: host gone, nothing published: the distribution transaction
+    "PA-END1 distribution": {"m1": 201_143, "m2": 201_142, "m3": 201_142, "m4": 201_142, "host": 0, "fees": 26, "anchors": 240},
+    # D2-4: the root kickoff only, then the two root outputs' tree payouts
+    "PA-END2 root published, tree payouts": {"m1": 201_016, "m2": 201_016, "m3": 201_016, "m4": 201_016, "host": 0,
+                                              "fees": 17 + 2 * 17, "anchors": 3 * 240},
+    # D2-5: m1's path to the leaf kickoff, host gone; m1 publishes its leaf transaction, then channel and spare payouts;
+    # m2 gets its depth-1 output's payout; m3, m4 the other root output's payout
+    "PA-END3 host left after m1's leaf kickoff": {"m1": 100_000 + 100_000, "m2": 200_763, "m3": 201_016, "m4": 201_016,
+                                                   "host": 0, "fees": 17 + 17 + 13 + 17 + 13 + 13 + 13 + 17,
+                                                   "anchors": 8 * 240},
+    # H-1: the host forces m1 out on time (path + its latest co-signed commitment), sweeps m1's spare by its CSV leaf;
+    # the host forces nobody else and the others are paid at E
+    "PA-HOST1 host forces m1 only": {"m1": 30_000, "m2": 200_763, "m3": 201_016, "m4": 201_016,
+                                     "host": host_c[3] + SP, "fees": 17 + 17 + 13 + 17 + host_c[1] + 13 + 17,
+                                     "anchors": 7 * 240},
+    # U-1: m1 leaves alone (path + its own commitment); the host sweeps the spare; the others are paid at E
+    "PA-LEAVE1 m1 leaves alone": {"m1": 30_000, "m2": 200_763, "m3": 201_016, "m4": 201_016,
+                                  "host": mem_c[3] + SP, "fees": 17 + 17 + 13 + 17 + mem_c[1] + 13 + 17,
+                                  "anchors": 6 * 240 + 330},
+    # The host's recovery by forcing every member (H6): the whole tree, four host commitments (m1 at 30000,
+    # m2 to m4 at zero, so no member output), every spare swept by its CSV leaf
+    "PA-HOST4 host forces every member": {"m1": 30_000, "m2": 0, "m3": 0, "m4": 0,
+                                          "host": host_c[3] + 3 * ac_commitment("host", CH, 0, [], 100)[3] + 4 * SP,
+                                          "fees": 171 + host_c[1] + 3 * ac_commitment("host", CH, 0, [], 100)[1],
+                                          "anchors": 11 * 240 + 4 * 240},
+    # E-1: friendly close, one transaction: m1's balance, the host the rest (members at zero get no output)
+    "PA-END4 friendly close": {"m1": 30_000, "m2": 0, "m3": 0, "m4": 0,
+                               "host": F - 30_000 - ac_fee(100, ac_vsize_tx(2)) - 240, "fees": ac_fee(100, ac_vsize_tx(2)),
+                               "anchors": 240},
+}
+for name, led in AC4.items():
+    total = sum(led.values())
+    assert total == F, (name, total)
+    print(f"  {name:44s} " + ", ".join(f"{k} {v}" for k, v in led.items()) + f"; sum {total}")
+assert AC4["PA-HOST1 host forces m1 only"]["host"] == 170_249
+assert AC4["PA-LEAVE1 m1 leaves alone"]["host"] == 170_156
+assert AC4["PA-END4 friendly close"]["host"] == 774_578
+assert AC4["PA-HOST4 host forces every member"]["host"] == 771_008
+
+# O-1 on m1's channel alone: the host publishes revoked commitment n (m1 had 10000 then), the member answers
+# with rung 0 of the to_local penalty: one script-path input (the revoke leaf, 68-byte script, 65-byte control
+# block, 64-byte signature), one P2TR output: 94 non-witness bytes and 202 witness bytes, 145 vB.
+rev = ac_commitment("host", CH, 10_000, [], 100)
+pen_v = -(-(94 * 4 + 2 + 1 + 65 + 69 + 66) // 4)
+assert pen_v == 145
+pen_fee0 = ac_fee(100, pen_v)        # rung 0 at the channel's minimum rate (the further rungs: owner questions Q1/Q2, open)
+answered = {"m1": rev[2] + rev[3] - pen_fee0, "host": 0, "fees": rev[1] + pen_fee0, "anchors": 240}
+unanswered = {"m1": rev[2], "host": rev[3], "fees": rev[1], "anchors": 240}
+for name, led in (("PA-OLD1 revoked host commitment, penalty rung 0", answered),
+                  ("PA-OLD1 unanswered within W", unanswered)):
+    assert sum(led.values()) == CH
+    print(f"  {name:44s} " + ", ".join(f"{k} {v}" for k, v in led.items()) + f"; sum {CH} (the channel output)")
+assert answered["m1"] == 99_981 and unanswered["m1"] == 10_000 and unanswered["host"] == 89_996
+
+# --- AC5: the member's exit cost above R (exit.md 5.10 as #167 and #176 write it), and the child sizes
+print("\n== AC5: the member's worst-case exit cost at r = 10 sat/vB, T1-4 (d = 2), R = 0.1 sat/vB")
+V_OWN = 111      # a child spending the member's own P2TR payout output, one P2TR output (key path both)
+V_P2A = 153      # vector X7: P2A input + one P2TR coin + P2TR change
+V_WC = 169       # a child spending the member-keyed 330-sat anchor + one P2TR coin + change (channel.md, #176)
+assert V_OWN == -(-((4 + 1 + 41 + 1 + 43 + 4) * 4 + 2 + 66) // 4)
+assert V_P2A == -(-((4 + 1 + 82 + 1 + 43 + 4) * 4 + 2 + 1 + 66) // 4)
+assert V_WC == -(-((4 + 1 + 82 + 1 + 43 + 4) * 4 + 2 + 66 + 66) // 4)
+
+
+def ac_c(r, v_t, v_c, R=100, extra=0):
+    return max(0, ac_fee(r, v_t + v_c) - ac_fee(R, v_t) - extra)
+
+
+r = 10_000
+ce_111 = ac_c(r, 167, V_OWN) + ac_c(r, 124, V_OWN)
+cl_111 = ac_c(r, 167, V_OWN) * 3 + ac_c(r, 124, V_OWN)
+# A P2A child also spends the 240-sat anchor, which the host funded: the member's own coin pays the rest
+ce_ok = ac_c(r, 167, V_P2A, extra=ANCHOR) + ac_c(r, 124, V_OWN)
+cl_ok = ac_c(r, 167, V_P2A, extra=ANCHOR) * 3 + ac_c(r, 124, V_P2A, extra=ANCHOR)
+c_commit = ac_c(r, 197, V_WC, extra=330)
+print(f"  with a 111 vB child on every step (exit.md 5.10 in #167/#176): C_E {ce_111}, C_leave {cl_111}")
+print(f"  with the child each step can have (tree steps: P2A + coin, {V_P2A} vB, X7, less the 240-sat anchor it spends;"
+      f" the payout: its own output, {V_OWN} vB): C_E {ce_ok}, C_leave {cl_ok};"
+      f" the member's commitment {c_commit} (V_wc {V_WC}, less its 330-sat anchor); with C_sweep 1370: {cl_ok + c_commit + 1370}")
+assert (ce_111, cl_111) == (5_100, 10_626)
+assert (ce_ok, cl_ok, c_commit) == (5_280, 11_346, 3_310)
+assert ac_c(r, 167, V_P2A) == 3_183 and ac_c(r, 124, V_P2A) == 2_757    # X7's rung fees at 10 sat/vB: the child's whole fee
+print("\n== specs/ part T3: section AC done")
