@@ -1322,11 +1322,35 @@ uint32_t gzp_wport_receive_mark(gzp_wport_t *w)
     return m;
 }
 
+/* The next receive index under the rules (the mark, what the chain shows used, the payout floor, never 0) and
+ * whether it may be given now. Under the mutex. */
+static int next_receive_locked(const gzp_wport_t *w, uint32_t *index)
+{
+    uint32_t i, gap = w->gap ? w->gap : GZP_WPORT_RECEIVE_GAP;
+    uint32_t used = w->recv_used > w->payout_floor ? w->recv_used : w->payout_floor;
+    int r = GZP_ADDR_OK;
+    i = w->rmark > used ? w->rmark : used;
+    if (i < GZP_WPORT_RECEIVE_FIRST) i = GZP_WPORT_RECEIVE_FIRST;
+    if (!w->rmarks.save) {
+        r = GZP_ADDR_NOT_KEPT;   /* nowhere to keep it: a restart could give it again */
+    } else if (!w->recv_read || w->recv_left_out) {
+        /* at every load, not only a lost mark: an older copy of the file is
+         * corrected by what the chain shows used (reviews of #139, B M-2, M-3) */
+        r = GZP_ADDR_BUSY;
+    } else if (i + gap >= GZP_WPORT_GAP_MAX) {
+        r = GZP_ADDR_FULL;       /* past what a scan reads, its coins would be out of sight */
+    } else if (i >= (used > GZP_WPORT_RECEIVE_FIRST ? used : GZP_WPORT_RECEIVE_FIRST) + gap) {
+        r = GZP_ADDR_UNPAID;     /* a gap-limited read after a restore would stop before it (B H-2) */
+    }
+    *index = i;
+    return r;
+}
+
 int gzp_wport_take_receive(gzp_wport_t *w, uint32_t *index, char *out, size_t cap, const char *what)
 {
     gzw_bip86_output o;
-    uint32_t i, gap;
-    int r = GZP_ADDR_OK;
+    uint32_t i;
+    int r;
     char tmp[128];
     *index = 0;
     if (!out) {
@@ -1336,23 +1360,7 @@ int gzp_wport_take_receive(gzp_wport_t *w, uint32_t *index, char *out, size_t ca
     memset(&o, 0, sizeof o);
     if (!w->have_master) return GZP_ADDR_NO_WALLET;
     pthread_mutex_lock(&w->mu);
-    gap = w->gap ? w->gap : GZP_WPORT_RECEIVE_GAP;
-    {
-        uint32_t used = w->recv_used > w->payout_floor ? w->recv_used : w->payout_floor;
-        i = w->rmark > used ? w->rmark : used;
-        if (i < GZP_WPORT_RECEIVE_FIRST) i = GZP_WPORT_RECEIVE_FIRST;
-        if (!w->rmarks.save) {
-            r = GZP_ADDR_NOT_KEPT;   /* nowhere to keep it: a restart could give it again */
-        } else if (!w->recv_read || w->recv_left_out) {
-            /* at every load, not only a lost mark: an older copy of the file is
-             * corrected by what the chain shows used (reviews of #139, B M-2, M-3) */
-            r = GZP_ADDR_BUSY;
-        } else if (i + gap >= GZP_WPORT_GAP_MAX) {
-            r = GZP_ADDR_FULL;       /* past what a scan reads, its coins would be out of sight */
-        } else if (i >= (used > GZP_WPORT_RECEIVE_FIRST ? used : GZP_WPORT_RECEIVE_FIRST) + gap) {
-            r = GZP_ADDR_UNPAID;     /* a gap-limited read after a restore would stop before it (B H-2) */
-        }
-    }
+    r = next_receive_locked(w, &i);
     if (r != GZP_ADDR_OK) {
     } else if (!out_of(w, 0, i, &o) || strlen(o.address) + 1 > cap) {
         r = GZP_ADDR_NOT_KEPT;
@@ -1369,6 +1377,36 @@ int gzp_wport_take_receive(gzp_wport_t *w, uint32_t *index, char *out, size_t ca
     else gzp_log("%s-refused index=%u why=%d", what, (unsigned)i, r);
     OPENSSL_cleanse(&o, sizeof o);
     return r;
+}
+
+int gzp_wport_peek_receive(gzp_wport_t *w, uint32_t *index, uint32_t *mark, char *out, size_t cap)
+{
+    gzw_bip86_output o;
+    int r;
+    *index = 0;
+    *mark = 0;
+    memset(&o, 0, sizeof o);
+    if (!w->have_master) return GZP_ADDR_NO_WALLET;
+    pthread_mutex_lock(&w->mu);
+    r = next_receive_locked(w, index);
+    *mark = w->rmark;
+    pthread_mutex_unlock(&w->mu);
+    if (r == GZP_ADDR_OK && (!out || !out_of(w, 0, *index, &o) || strlen(o.address) + 1 > cap)) r = GZP_ADDR_NOT_KEPT;
+    if (r == GZP_ADDR_OK) memcpy(out, o.address, strlen(o.address) + 1);
+    OPENSSL_cleanse(&o, sizeof o);
+    return r;
+}
+
+int gzp_wport_receive_address(gzp_wport_t *w, uint32_t index, char *out, size_t cap)
+{
+    gzw_bip86_output o;
+    int ok;
+    memset(&o, 0, sizeof o);
+    if (!w->have_master) return 0;
+    ok = out_of(w, 0, index, &o) && strlen(o.address) + 1 <= cap;
+    if (ok) memcpy(out, o.address, strlen(o.address) + 1);
+    OPENSSL_cleanse(&o, sizeof o);
+    return ok;
 }
 
 static int plan_live_locked(const gzp_wport_t *w)

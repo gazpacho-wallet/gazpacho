@@ -74,6 +74,9 @@ static const field S_LOBBIES_READY[] = {{"request_id", T_STR, 1}, {"passphrase",
 static const field S_SIGNING[] = {{"based_on_version", T_INT, 1}, {"member_signing", T_STR, 1},
                                   {"confirm_member_signing", T_STR, 0}, {"host_funding", T_STR, 0}, {NULL, 0, 0}};
 static const field S_RID[] = {{"request_id", T_STR, 1}, {NULL, 0, 0}};
+static const field S_RECOVER_PREVIEW[] = {{"fee_rate_sat_per_kvb", T_INT, 0}, {NULL, 0, 0}};
+static const field S_RECOVER[] = {{"request_id", T_STR, 1}, {"preview_id", T_STR, 1}, {"confirm", T_STR, 1},
+                                  {"confirm_back_sat", T_INT, 1}, {"passphrase", T_STR, 1}, {NULL, 0, 0}};
 static const field S_DRAFT[] = {
     {"name", T_STR, 0}, {"description", T_STR, 0}, {"profile", T_STR, 0}, {"target", T_INT, 0},
     {"minimum", T_INT, 0}, {"deadline_at", T_INT, 0}, {"on_shortfall", T_STR, 0}, {"ready_window_ms", T_INT, 0},
@@ -151,6 +154,10 @@ static const gz_route ROUTES[] = {
     S1(M_GET, "/api/v1/factories", H_CALL, GZ_API_C_FACTORIES, 0, NULL, "cursor,limit"),
     S1(M_GET, "/api/v1/factories/{fac}", H_CALL, GZ_API_C_FACTORY, 0, NULL, NULL),
     S1(M_GET, "/api/v1/factories/{fac}/dates", H_CALL, GZ_API_C_FACTORY_DATES, 0, NULL, NULL),
+    /* the host's recovery (15.6; S1.5, INTERIM): {fac} is the hosted lobby's id until factories have their own */
+    S1(M_POST, "/api/v1/host/factories/{fac}/recover/preview", H_CALL, GZ_API_C_RECOVER_PREVIEW, 0, S_RECOVER_PREVIEW, NULL),
+    S1(M_POST, "/api/v1/host/factories/{fac}/recover", H_HOST_OPEN, GZ_API_C_RECOVER, F_RID | F_KINDA | F_ACT, S_RECOVER, NULL),
+    S1(M_GET, "/api/v1/host/factories/{fac}/recover", H_CALL, GZ_API_C_RECOVER_GET, 0, NULL, NULL),
     /* funding (18) */
     S1(M_GET, "/api/v1/wallet", H_CALL, GZ_API_C_WALLET, 0, NULL, NULL),
     S1(M_POST, "/api/v1/wallet/address", H_CALL, GZ_API_C_WALLET_ADDRESS, 0, S_NONE, NULL),

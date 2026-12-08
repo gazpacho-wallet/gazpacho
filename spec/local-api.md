@@ -51,6 +51,19 @@ Added in draft 5 (checked 2026-11-16 against the document itself):
 |---|---|---|
 | HTML workers | HTML Living Standard, "Shared workers and the `SharedWorker` interface", https://html.spec.whatwg.org/multipage/workers.html | The constructor is `constructor((TrustedScriptURL or USVString) scriptURL, …)`, and its first step gets a Trusted Type compliant string for `TrustedScriptURL` with the sink name "SharedWorker constructor". Under the pages' `require-trusted-types-for 'script'; trusted-types 'none'` (5.4) no policy can make a `TrustedScriptURL`, so a page cannot create a shared worker; hence 10.3 has none |
 
+## Changes, 2026-12-08: the recover calls as built (P5 build step 6; TENTATIVE)
+
+Built on tentative owner decisions (2026-12-07) and the coordinator's of 2026-12-08; not reviewed. Where this build departs from 15.6:
+
+| Change | Where |
+|---|---|
+| `{id}` of the recover calls is `fac_` and the hosted lobby's id after its `lob_` (factories have no id of their own before 1.0.0) | 15.6 |
+| The preview is bound to the exact tip as well: any new tip answers `preview_expired` (stricter than "a new tip changes the schedule's first transaction") | 15.6 |
+| Preview ids live in the program's memory only: single-use and 10 minutes as in 7.4, but not saved as spent (7.5); a restart forgets them, so a confirm after a restart answers `preview_expired` | 15.6, 7.5 |
+| Each sweep's `txid`, `vsize` and `fee_sat` come from the signer's own build (`gz_sg_host_sweep_preview`: every check of `host_sweep`, no signature, no pin), at the index the take would use now | 15.6 |
+| The release path (`fee_rate_sat_per_kvb`, `releases`) is not built: a rate answers `bad_value`, a preview after the start `not_yet`. The answer adds `held_sat`; `recover_progress` has no `*_so_far` amounts and `wait` yet | 15.6 |
+| A tree the signer does not hold this start answers `no_recovery_plan` with `params.reason = recovery_unheld` (fail closed) | 15.6 |
+
 ## Changes, 2026-12-06: the host's recovery (Slice 1.5, P5, INTERIM)
 
 Not itself reviewed. From the P5 design; the engine's rules are `spec/exit.md` 6.8's. Every value below is INTERIM and goes at the re-import of #508.

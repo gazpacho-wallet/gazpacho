@@ -1610,6 +1610,9 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
             ev.kind = GZ_EVENT_CHAIN;
             ev.u.chain.kind = GZ_CHAIN_NEW_TIP;
             ev.u.chain.height = ex->chain->tip.height;
+            /* with its hash: the tip-synced that follows names it, and an engine that compares the two (the
+             * exit engine) would drop the sync and wait for the next block (P5 step 6) */
+            memcpy(ev.u.chain.block_hash, ex->chain->tip.hash, 32);
             gzp_log("chain-tip told height=%u", ex->chain->tip.height);
             deliver(ex, &ev);
             drain(ex);

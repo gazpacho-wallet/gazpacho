@@ -9,7 +9,7 @@
 #                  the placeholder's bytes until P4), and the --test-* hooks
 # The release binary's symbols are checked (program_release_build, T12).
 
-set(GZP_SOURCES options.c datadir.c store_journal.c store_unlock.c keys.c net.c pchain.c notify.c executor.c exitport.c testping.c
+set(GZP_SOURCES options.c datadir.c store_journal.c store_unlock.c keys.c net.c pchain.c notify.c executor.c exitport.c api_recover.c testping.c
                 view.c api.c api_lobby.c api_calls.c wport.c sweep.c faults.c)
 
 foreach(variant release test)
@@ -275,6 +275,9 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_recovery
     COMMAND ${GZP_PY} ${GZP_T}/recovery.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/recovery)
   set_tests_properties(program_recovery PROPERTIES TIMEOUT 1200 SKIP_RETURN_CODE 77)
+  add_test(NAME program_recover_api
+    COMMAND ${GZP_PY} ${GZP_T}/recover_api.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/recover_api)
+  set_tests_properties(program_recover_api PROPERTIES TIMEOUT 1200 SKIP_RETURN_CODE 77)
   # Slice 1.5 P6a, S5's program half: --test-never-fund holds the funding and its spend-backs;
   # members are abandoned at their deadline, and dead once the test's spend of the input is buried.
   add_test(NAME program_never_fund

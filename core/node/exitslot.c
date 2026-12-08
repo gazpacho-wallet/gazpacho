@@ -107,6 +107,25 @@ static int xs_slot_of(const gz_node_t *c, const uint8_t scope[32])
     return -1;
 }
 
+static void xs_key(const xs_slot_t *s, gz_node_exit_key_t *k);
+
+const gz_xe_t *gz_node_exit_engine(const struct gz_node *c, const uint8_t scope[32], gz_node_exit_key_t *key,
+                                uint32_t *dest, int *held)
+{
+    int i;
+    const xs_slot_t *s;
+    if (key) memset(key, 0, sizeof *key);
+    if (dest) *dest = GZ_NODE_EXIT_NO_PIN;
+    if (held) *held = 0;
+    if (!c || !scope || !c->exit_on || (i = xs_slot_of(c, scope)) < 0) return NULL;
+    s = &c->xs->slot[i];
+    if (!s->x.have_plan) return NULL;
+    if (key) xs_key(s, key);
+    if (dest && s->have_dest) *dest = s->dest;
+    if (held) *held = s->held;
+    return &s->x;
+}
+
 gz_xe_t *gz_xs_find(gz_node_t *c, const uint8_t scope[32])
 {
     int i = c && c->exit_on ? xs_slot_of(c, scope) : -1;

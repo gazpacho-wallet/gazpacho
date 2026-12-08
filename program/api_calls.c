@@ -20,6 +20,7 @@
 #include "gazpacho/view.h"
 #include "api.h"
 #include "api_lobby.h"
+#include "api_recover.h"
 
 static const char *jstr(const gz_json *b, const char *k)
 {
@@ -556,6 +557,9 @@ static void answer(gzp_api_t *a, int call, const char *object, const char *param
     case GZ_API_C_CONDITIONS_PUT:
         conditions_get(a, w);
         return;
+    case GZ_API_C_RECOVER:
+        gzp_recover_answer(a, a->answer_rid, w);
+        return;
     default:
         break;
     }
@@ -692,6 +696,10 @@ int gzp_api_lobby_call(gzp_api_t *a, const gz_api_call *c, gz_jw *w, gz_api_erro
         return send(a, c, GZ_CMD_LOBBY_LEAVE, &x, 1, err);
     case GZ_API_C_HOST_PREVIEW:
         return host_preview(a, c->body, w, err);
+    case GZ_API_C_RECOVER_PREVIEW:
+    case GZ_API_C_RECOVER:
+    case GZ_API_C_RECOVER_GET:
+        return gzp_recover_call(a, c, w, err);
     case GZ_API_C_HOST_OPEN: {
         gz_terms_outer_t ot;
         gz_terms_current_t ct;

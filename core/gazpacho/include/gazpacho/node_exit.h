@@ -49,4 +49,13 @@ typedef struct {
     void *ctx;
 } gz_node_exit_port_t;
 
+/* The host's recovery engine of `scope`, for the local API's reads (spec/local-api.md 15.6; P5 build step 6,
+ * TENTATIVE 2026-12-08), on the executor's thread between node calls, never kept: NULL when the node has no
+ * exit engine for it. `key` (optional) gets the signer slot; `dest` (optional) the saved destination index, or
+ * GZ_NODE_EXIT_NO_PIN; `held` (optional) 1 when the signer holds the tree this start. The engine is opaque to
+ * the caller's writes: a preview (gz_xe_preview_host) reads it, nothing more. */
+struct gz_node;
+const gz_xe_t *gz_node_exit_engine(const struct gz_node *c, const uint8_t scope[32], gz_node_exit_key_t *key,
+                                uint32_t *dest, int *held);
+
 #endif

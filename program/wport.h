@@ -236,6 +236,12 @@ int gzp_wport_new_address(gzp_wport_t *w, char *out, size_t cap);
  * when not NULL, the log line named `what`. The mark is kept before the index is
  * given; the same refusals. */
 int gzp_wport_take_receive(gzp_wport_t *w, uint32_t *index, char *out, size_t cap, const char *what);
+/* The index gzp_wport_take_receive would take now, its address and the mark,
+ * WITHOUT taking it (a preview takes nothing: local-api.md 15.6). The same
+ * refusals. */
+int gzp_wport_peek_receive(gzp_wport_t *w, uint32_t *index, uint32_t *mark, char *out, size_t cap);
+/* The address of receive index `index` (no rule, no mark): 1, or 0. */
+int gzp_wport_receive_address(gzp_wport_t *w, uint32_t index, char *out, size_t cap);
 /* The receive mark now: the lowest index never handed out. */
 uint32_t gzp_wport_receive_mark(gzp_wport_t *w);
 /* Ask the scan thread to read the coins again (POST /wallet/refresh): 1 a read
