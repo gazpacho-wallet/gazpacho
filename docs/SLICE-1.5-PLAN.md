@@ -557,6 +557,8 @@ At each major milestone (Slice 1.5 done; after the re-import of #508, when S1, S
 
 Its record, with every txid, is the public proof the audit proposed (a page of signet txids, one per path).
 
+The run itself (order, wallets by role, checks, schedule, failures, recovery and the funds record) is `docs/runbooks/slice-1.5-signet.md`; its driver is `tools/signet-milestones.py`, dry-run on regtest by `program_signet_dryrun`.
+
 ---
 
 ### 6.4 On the roadmap (owner, 2026-11-26)

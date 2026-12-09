@@ -16,6 +16,7 @@
 #include <unistd.h>
 
 #include "gzp.h"
+#include "gazpacho/funding.h"
 
 static const char *log_name = "gazpacho";
 
@@ -121,6 +122,7 @@ void gzp_usage(void)
         "  --max-per-address N           host: accepted connections per address (0: no cap)\n"
         "  --max-queue BYTES             bytes queued for sending per connection (default 4 MiB)\n"
         "  --member-signing at-join|auto|when-unlocked   member: when it may sign (default at-join)\n"
+        "  --speed-up-output auto|always|never   host: a speed-up handle on fundings (default auto)\n"
         "  --tip N                    the chain tip to judge rounds from until the chain reports one\n");
 #ifdef GZP_TEST_BUILD
     fprintf(stderr,
@@ -189,6 +191,8 @@ void gzp_usage(void)
         "                                round is cancelled (round_abort) before the host combines them\n"
         "  --test-abort-reuse-outpoint   host: as --test-abort-after-partials, then the next attempt on the same\n"
         "                                funding outpoint (a host that breaks H11)\n"
+        "  --test-withhold-result tier|complete   host: every round_tier_result and round_complete it would send\n"
+        "                                is dropped (tier), or round_complete only (complete)\n"
         "  --test-unfinished-ms MS       member: an Unfinished round is Abandoned after MS, not an hour\n"
         "  --test-sign-outcome funding|retry|failed|unfinished   what the signing stand-in reports\n"
         "  --test-sign-delay-ms MS       ... this long after the hand-off\n"
@@ -352,6 +356,11 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
             else if (!strcmp(val, "when-unlocked")) o->member_signing = 2;
             else ok = 0;
         }
+        else if (!strcmp(a, "--speed-up-output")) {
+            int s = (int)gz_fund_speedup_parse(val);
+            if (s < 0) ok = 0;
+            else o->speed_up_output = s;
+        }
         /* The tip to judge rounds from until the chain reports one (the builders' end height, may_ack). */
         else if (!strcmp(a, "--tip")) { ok = num(val, 1, 499999999, &v); o->tip = (int)v; }
 #ifdef GZP_TEST_BUILD
@@ -412,6 +421,11 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         }
         else if (!strcmp(a, "--test-lock-after-drop")) { o->test_lock_after_drop = 1; takes = 0; }
         else if (!strcmp(a, "--test-lock-after-command")) { ok = num(val, 1, 1000, &v); o->test_lock_after_command = (int)v; }
+        else if (!strcmp(a, "--test-withhold-result")) {
+            if (!strcmp(val, "tier")) o->test_withhold_result = 1;
+            else if (!strcmp(val, "complete")) o->test_withhold_result = 2;
+            else ok = 0;
+        }
         else if (!strcmp(a, "--test-sign-outcome")) {
             if (!strcmp(val, "funding")) o->test_sign_outcome = 1;
             else if (!strcmp(val, "retry")) o->test_sign_outcome = 2;

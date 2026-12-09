@@ -3,11 +3,10 @@ name: Wallet break-checks
 # require a wallet test to fail. It runs on every pull request, but does the
 # work only when the request changes the wallet, its tools, the root build
 # file or this workflow, so it can be a required check without costing every
-# other request anything; on every push to main; nightly; and on the merge
-# queue's merge commit, by the same rule against the queue's base.
+# other request anything; nightly; and on the merge queue's merge commit, by
+# the same rule against the queue's base. No push trigger: the queue already
+# ran this on the exact commit that reaches main.
 on:
-  push:
-    branches: [main]
   pull_request:
   merge_group:
   schedule:

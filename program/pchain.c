@@ -817,6 +817,25 @@ int gzp_chain_show_outputs(gzp_chain_t *c, const uint8_t *script, size_t len)
     return 0;
 }
 
+int gzp_chain_mempool_min(void *ctx, uint64_t *sat_per_kvb)
+{
+    gzp_chain_t *c = ctx;
+    int answered = 0;
+    *sat_per_kvb = 0;
+    if (!c || !c->active) return 0;
+    /* the loop's own client, each server on its own: the higher answer counts */
+    for (size_t i = 0; i < c->lookup.n_servers; i++) {
+        uint64_t m = 0;
+        gz_chain_result r = gz_chain_mempool_min(&c->lookup.servers[i], &m);
+        gzp_log("chain-mempool-min server=%zu result=%s sat_per_kvb=%llu", i, gz_chain_result_name(r),
+                (unsigned long long)m);
+        if (r != GZ_CHAIN_OK) continue;
+        answered++;
+        if (m > *sat_per_kvb) *sat_per_kvb = m;
+    }
+    return answered;
+}
+
 void gzp_chain_restart(gzp_chain_t *c)
 {
     size_t i;

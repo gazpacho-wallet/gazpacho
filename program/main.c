@@ -917,6 +917,11 @@ int main(int argc, char **argv)
             }
         }
         gzp_wport_require_marks(&wport);
+        wport.speedup = opt.speed_up_output;   /* host only (owner decision 17c) */
+        if (chain.active) {
+            wport.mempool_min = gzp_chain_mempool_min;
+            wport.mempool_ctx = &chain;
+        }
         if (chain.active) gzp_wport_scan_start(&wport, opt.chain_urls[0], 20);
 #ifdef GZP_TEST_BUILD
         else gzp_wport_invent(&wport);
