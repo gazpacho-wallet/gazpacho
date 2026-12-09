@@ -145,6 +145,90 @@ static void make_ladder(gz_tw_ladder *l, uint8_t target, const uint8_t txid[32],
     }
 }
 
+/* Review rev2nd184 H1: a transaction from the chain parses within consensus
+ * bounds only (any size, any number of outputs the bytes hold), so no valid
+ * transaction stops the tower reading a block; a rung keeps the tower's
+ * limits. */
+static void test_tx_bounds(void)
+{
+    enum { OUTS = 5000 };
+    uint8_t *raw = malloc(400000), *p;
+    size_t n, off;
+    unsigned i;
+    gz_tw_tx t;
+    gz_tw_ladder l;
+    uint8_t spent[32];
+    /* one input, 5,000 outputs */
+    p = raw;
+    memcpy(p, "\x02\x00\x00\x00\x01", 5);
+    p += 5;
+    memset(p, 7, 32);
+    memcpy(spent, p, 32);
+    p += 32;
+    memcpy(p, "\x00\x00\x00\x00\x00\xfd\xff\xff\xff", 9);   /* vout 0, empty script, sequence */
+    p += 9;
+    *p++ = 0xfd;
+    *p++ = (uint8_t)(OUTS & 0xff);
+    *p++ = (uint8_t)(OUTS >> 8);
+    for (i = 0; i < OUTS; i++) {
+        memcpy(p, "\x4a\x01\x00\x00\x00\x00\x00\x00\x16\x00\x14", 11);   /* 330 sat, P2WPKH */
+        memset(p + 11, 0xbb, 20);
+        p += 31;
+    }
+    memset(p, 0, 4);
+    p += 4;
+    n = (size_t)(p - raw);
+    CHECK(gz_tw_tx_parse(raw, n, &t) == 0);
+    CHECK_EQ(t.n_out, OUTS);
+    CHECK_EQ(t.out[OUTS - 1].value, 330);
+    gz_tw_tx_free(&t);
+    off = 0;
+    CHECK(gz_tw_tx_parse_at(raw, n, &off, &t) == 0 && off == n);
+    gz_tw_tx_free(&t);
+    CHECK(gz_tw_tx_parse_rung(raw, n, &t) == -1);   /* the tower's limit: 4,096 outputs */
+    /* as a rung, the ladder is refused for the parse, not for its shape */
+    memset(&l, 0, sizeof l);
+    memcpy(l.spent_txid, spent, 32);
+    l.n_rungs = 1;
+    l.rung[0] = raw;
+    l.rung_len[0] = (uint32_t)n;
+    CHECK(gz_tw_check_structure(&l, spent) == GZ_TW_CHECK_RUNG_PARSE);
+    /* one input whose witness holds one 120,000-byte item, one output: over 100,000 bytes */
+    p = raw;
+    memcpy(p, "\x02\x00\x00\x00\x00\x01\x01", 7);
+    p += 7;
+    memset(p, 7, 32);
+    p += 32;
+    memcpy(p, "\x00\x00\x00\x00\x00\xfd\xff\xff\xff\x01", 10);
+    p += 10;
+    memcpy(p, "\x4a\x01\x00\x00\x00\x00\x00\x00\x16\x00\x14", 11);
+    memset(p + 11, 0xbb, 20);
+    p += 31;
+    *p++ = 1;   /* one witness item */
+    *p++ = 0xfe;
+    *p++ = (uint8_t)(120000 & 0xff);
+    *p++ = (uint8_t)((120000 >> 8) & 0xff);
+    *p++ = (uint8_t)(120000 >> 16);
+    *p++ = 0;
+    memset(p, 0x5a, 120000);
+    p += 120000;
+    memset(p, 0, 4);
+    p += 4;
+    n = (size_t)(p - raw);
+    CHECK(n > 100000);
+    CHECK(gz_tw_tx_parse(raw, n, &t) == 0);
+    CHECK_EQ(t.weight, (uint64_t)(n - 2 - 1 - 5 - 120000) * 4 + 2 + 1 + 5 + 120000);
+    gz_tw_tx_free(&t);
+    CHECK(gz_tw_tx_parse_rung(raw, n, &t) == -1);   /* the tower's limit: 100,000 bytes */
+    /* a count the bytes cannot hold is refused at once, both ways */
+    p = raw;
+    memcpy(p, "\x02\x00\x00\x00\xfe\xff\xff\xff\x7f", 9);
+    memset(p + 9, 0, 100);
+    CHECK(gz_tw_tx_parse(raw, 109, &t) == -1);
+    CHECK(gz_tw_tx_parse_rung(raw, 109, &t) == -1);
+    free(raw);
+}
+
 static void test_locks(void)
 {
     /* E5: lock_0 = 0 and R = 1 is rung 0 alone */
@@ -271,7 +355,7 @@ static void test_checks(void)
     size_t tl;
     gz_tw_tx T;
     gz_tw_ladder l;
-    uint8_t r0[256], r1[256];
+    uint8_t r0[256], r1[256], r2[256];
     memset(in.txid, 0x99, 32);
     in.vout = 0;
     in.seq = 0xffffffff;
@@ -294,13 +378,23 @@ static void test_checks(void)
     l.rung[1] = r1;
     CHECK(gz_tw_check_ladder(&l, &T, 1000) == GZ_TW_CHECK_OUTPOINT);
     /* locks: equal is allowed, decreasing is not (mutant 12's boundary) */
-    l.rung_len[0] = (uint32_t)tw_rung(T_txid, 1, 50, 19800, r0);
+    l.n_rungs = 3;
+    l.rung_len[0] = (uint32_t)tw_rung(T_txid, 1, 0xfffffffd, 19800, r0);
     l.rung[0] = r0;
     l.rung_len[1] = (uint32_t)tw_rung(T_txid, 1, 50, 19400, r1);
     l.rung[1] = r1;
+    l.rung_len[2] = (uint32_t)tw_rung(T_txid, 1, 50, 19000, r2);
+    l.rung[2] = r2;
     CHECK(gz_tw_check_ladder(&l, &T, 1000) == GZ_TW_CHECK_OK);
-    l.rung_len[1] = (uint32_t)tw_rung(T_txid, 1, 49, 19400, r1);
+    l.rung_len[2] = (uint32_t)tw_rung(T_txid, 1, 49, 19000, r2);
     CHECK(gz_tw_check_ladder(&l, &T, 1000) == GZ_TW_CHECK_LOCK);
+    /* a relative lock on rung 0: lock_0 = 0 (2.2; review rev2nd184 nit) */
+    l.n_rungs = 2;
+    l.rung_len[0] = (uint32_t)tw_rung(T_txid, 1, 5, 19800, r0);
+    l.rung_len[1] = (uint32_t)tw_rung(T_txid, 1, 50, 19400, r1);
+    CHECK(gz_tw_check_ladder(&l, &T, 1000) == GZ_TW_CHECK_LOCK);
+    l.rung_len[0] = (uint32_t)tw_rung(T_txid, 1, 0, 19800, r0);   /* sequence 0: a lock of 0 blocks */
+    CHECK(gz_tw_check_ladder(&l, &T, 1000) == GZ_TW_CHECK_OK);
     /* a rung after rung 0 with no lock, or a time-based lock */
     l.rung_len[0] = (uint32_t)tw_rung(T_txid, 1, 0xfffffffd, 19800, r0);
     l.rung_len[1] = (uint32_t)tw_rung(T_txid, 1, 0xfffffffd, 19400, r1);
@@ -357,6 +451,7 @@ int main(void)
     test_backup_crypto();
     test_factory_crypto();
     test_tx();
+    test_tx_bounds();
     test_locks();
     test_blob_codec();
     test_blob_bounds();

@@ -398,6 +398,64 @@ int gz_twrpc_rawtx(gz_twrpc *r, const uint8_t txid[32], uint8_t **raw, size_t *l
     return rc;
 }
 
+int gz_twrpc_rawtx_in(gz_twrpc *r, const uint8_t txid[32], const uint8_t block[32], uint8_t **raw, size_t *len)
+{
+    char p[160], h[65], b[65], *res;
+    int rc;
+    gz_tw_hex_rev(txid, h);
+    gz_tw_hex_rev(block, b);
+    snprintf(p, sizeof p, "[\"%s\",false,\"%s\"]", h, b);
+    if (gz_twrpc_call(r, "getrawtransaction", p, &res)) return -1;
+    rc = hex_result(res, raw, len);
+    free(res);
+    return rc;
+}
+
+int gz_twrpc_block_txids(gz_twrpc *r, const uint8_t hash[32], uint8_t (**txids)[32], size_t *n)
+{
+    char p[80], h[65], *res;
+    size_t len, cap, ntok, i, k = 0;
+    gz_json_tok *toks;
+    *txids = NULL;
+    *n = 0;
+    gz_tw_hex_rev(hash, h);
+    snprintf(p, sizeof p, "[\"%s\",1]", h);
+    if (gz_twrpc_call(r, "getblock", p, &res)) return -1;
+    len = strlen(res);
+    cap = len / 8 + 64;
+    toks = malloc(cap * sizeof *toks);
+    if (!toks || !gz_chain_json_parse(res, len, toks, cap, &ntok) || toks[0].type != GZ_JSON_OBJECT) {
+        free(toks);
+        free(res);
+        return -1;
+    }
+    /* the object's members: key, value; the value of "tx" is an array of txids */
+    for (i = 1; i + 1 < ntok; i = toks[i + 1].next) {
+        const gz_json_tok *key = &toks[i], *val = &toks[i + 1];
+        size_t j;
+        if (key->end - key->start != 2 || memcmp(res + key->start, "tx", 2) != 0) continue;
+        if (val->type != GZ_JSON_ARRAY) break;
+        *txids = malloc((val->size + 1) * sizeof **txids);
+        if (!*txids) break;
+        for (j = i + 2; j < val->next; j++)
+            if (toks[j].type == GZ_JSON_STRING &&
+                gz_tw_unhex_rev(res + toks[j].start, toks[j].end - toks[j].start, (*txids)[k]) == 0)
+                k++;
+        {
+            int ok = k == val->size;
+            *n = k;
+            free(toks);
+            free(res);
+            return ok ? 0 : -1;
+        }
+    }
+    free(*txids);
+    *txids = NULL;
+    free(toks);
+    free(res);
+    return -1;
+}
+
 int gz_twrpc_mempool(gz_twrpc *r, uint8_t (**txids)[32], size_t *n)
 {
     char *res;

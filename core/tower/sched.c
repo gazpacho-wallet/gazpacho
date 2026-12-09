@@ -16,6 +16,7 @@ typedef struct armed {
     uint8_t trigger[32];
     uint8_t *pt;           /* the decrypted plaintext; ladders point into it */
     size_t len;
+    uint8_t pinned;        /* held by the engine past retain_until until its ladders stop (E5) */
 } armed;
 
 typedef struct rt {
@@ -92,7 +93,7 @@ static void index_rungs(rt *x)
     unsigned k;
     for (k = 0; k < x->l.n_rungs; k++) {
         gz_tw_tx tx;
-        if (gz_tw_tx_parse(x->l.rung[k], x->l.rung_len[k], &tx)) abort();   /* checked before */
+        if (gz_tw_tx_parse_rung(x->l.rung[k], x->l.rung_len[k], &tx)) abort();   /* checked before */
         memcpy(x->rung_txid[k], tx.txid, 32);
         x->lock[k] = (uint32_t)gz_tw_seq_blocks(tx.in[0].sequence, tx.version);
         if (k == 0 && tx.out[0].spk_len <= sizeof x->payout_spk) {
@@ -105,6 +106,7 @@ static void index_rungs(rt *x)
 
 typedef struct arm_ctx {
     gz_tw_sched *s;
+    gz_tw_engine *e;
     const gz_tw_tx *T;
     size_t added;
 } arm_ctx;
@@ -126,6 +128,7 @@ static void arm_one(void *vctx, const uint8_t session[32], uint64_t blob_id, con
     gz_tw_parse_status ps;
     size_t ai, i;
     uint8_t *pt;
+    int running = 0;
     if (len < GZ_TW_TAG_LEN || already(s, session, blob_id)) return;
     pt = malloc(len - GZ_TW_TAG_LEN + 1);
     if (!pt) abort();
@@ -145,6 +148,7 @@ static void arm_one(void *vctx, const uint8_t session[32], uint64_t blob_id, con
     a = &s->a[ai];
     memcpy(a->session, session, 32);
     a->blob_id = blob_id;
+    a->pinned = 0;
     memcpy(a->trigger, c->T->txid, 32);
     a->pt = pt;
     a->len = len - GZ_TW_TAG_LEN;
@@ -182,16 +186,20 @@ static void arm_one(void *vctx, const uint8_t session[32], uint64_t blob_id, con
         x->fee_checked = x->l.target != GZ_TW_TARGET_SECOND;
         index_rungs(x);
         c->added++;
+        running = 1;
     }
     free(p);
+    /* E5: held, across restarts, until every ladder of it stops */
+    if (running && gz_tw_engine_pin(c->e, blob_id, 1) == 0) s->a[ai].pinned = 1;
 }
 
-size_t gz_tw_sched_arm(gz_tw_sched *s, const gz_tw_engine *e, const uint8_t *trigger_raw, size_t trigger_len)
+size_t gz_tw_sched_arm(gz_tw_sched *s, gz_tw_engine *e, const uint8_t *trigger_raw, size_t trigger_len)
 {
     gz_tw_tx T;
     arm_ctx c;
     if (gz_tw_tx_parse(trigger_raw, trigger_len, &T)) return 0;
     c.s = s;
+    c.e = e;
     c.T = &T;
     c.added = 0;
     gz_tw_engine_match(e, T.txid, arm_one, &c);
@@ -380,6 +388,24 @@ int gz_tw_sched_get(const gz_tw_sched *s, size_t i, gz_tw_ladder_state *o)
     o->stop = x->stop;
     o->check = x->check;
     return 0;
+}
+
+size_t gz_tw_sched_release(gz_tw_sched *s, gz_tw_engine *e)
+{
+    size_t i, n = 0;
+    uint8_t *running;
+    if (!s->na) return 0;
+    running = calloc(s->na, 1);
+    if (!running) abort();
+    for (i = 0; i < s->nr; i++)
+        if (s->r[i].stop == GZ_TW_RUNNING) running[s->r[i].armed] = 1;
+    for (i = 0; i < s->na; i++)
+        if (s->a[i].pinned && !running[i] && gz_tw_engine_pin(e, s->a[i].blob_id, 0) == 0) {
+            s->a[i].pinned = 0;
+            n++;
+        }
+    free(running);
+    return n;
 }
 
 int gz_tw_sched_busy(const gz_tw_sched *s)

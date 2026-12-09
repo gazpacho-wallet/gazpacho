@@ -36,6 +36,7 @@ struct gz_tws {
     uint64_t size;
     uint8_t keyhash[32];
     uint8_t network;
+    size_t damaged;     /* bad entries skipped at the last load, with checked entries after them */
 };
 
 static void path_of(const gz_tws *s, const char *name, char *out, size_t cap)
@@ -255,10 +256,12 @@ static uint32_t get32(const uint8_t *p)
 static size_t body_len(const gz_tw_persist_rec *r)
 {
     switch (r->kind) {
-    case GZ_TW_P_SESSION: return 1 + 32 + 4 + 4 + 16 + 16;
+    case GZ_TW_P_SESSION: return 1 + 32 + 4 + 4 + 16 + 16 + 1;
     case GZ_TW_P_STORE: return 1 + 32 + 16 + 1 + 4 + 4 + 4 + r->blob_len;
     case GZ_TW_P_EXTEND: return 1 + 32 + 16 + 4;
-    case GZ_TW_P_DELETE: return 1 + 32 + 16;
+    case GZ_TW_P_DELETE:
+    case GZ_TW_P_ARM:
+    case GZ_TW_P_DISARM: return 1 + 32 + 16;
     default: return 0;
     }
 }
@@ -278,7 +281,8 @@ static size_t encode(const gz_tw_persist_rec *r, uint8_t *e)
         put32(e + o + 4, r->opened_height);
         memcpy(e + o + 8, r->addr, 16);
         memcpy(e + o + 24, r->prefix, 16);
-        o += 40;
+        e[o + 40] = r->used ? 1 : 0;
+        o += 41;
         break;
     case GZ_TW_P_STORE:
         memcpy(e + o, r->locator, 16);
@@ -314,11 +318,12 @@ static int decode(const uint8_t *b, size_t n, gz_tw_persist_rec *r)
     n -= 33;
     switch (r->kind) {
     case GZ_TW_P_SESSION:
-        if (n != 40) return -1;
+        if (n != 41 || b[40] > 1) return -1;
         r->state_blob_size = get32(b);
         r->opened_height = get32(b + 4);
         memcpy(r->addr, b + 8, 16);
         memcpy(r->prefix, b + 24, 16);
+        r->used = b[40];
         return 0;
     case GZ_TW_P_STORE:
         if (n < 29) return -1;
@@ -336,6 +341,8 @@ static int decode(const uint8_t *b, size_t n, gz_tw_persist_rec *r)
         r->retain_until = get32(b + 16);
         return 0;
     case GZ_TW_P_DELETE:
+    case GZ_TW_P_ARM:
+    case GZ_TW_P_DISARM:
         if (n != 16) return -1;
         memcpy(r->locator, b, 16);
         return 0;
@@ -377,49 +384,124 @@ int gz_tws_persist(void *store, const gz_tw_persist_rec *rec)
     return 0;
 }
 
+/* The entry at pos: 1 when its magic, length and hash check out (*buf gets
+ * the whole entry, malloc'd, *n its length), 0 when not, -1 on an error. */
+static int entry_at(gz_tws *s, uint64_t pos, uint8_t **buf, size_t *n)
+{
+    uint8_t hd[8], h[32], *b;
+    uint32_t bl;
+    int r;
+    *buf = NULL;
+    if (s->os->lseek(s->fd, (off_t)pos, SEEK_SET) != (off_t)pos) return -1;
+    r = read_all(s->os, s->fd, hd, 8);
+    if (r <= 0) return r;
+    if (get32(hd) != ENTRY_MAGIC) return 0;
+    bl = get32(hd + 4);
+    if (bl == 0 || bl > MAX_BODY) return 0;
+    b = malloc(8 + (size_t)bl + 32);
+    if (!b) return -1;
+    memcpy(b, hd, 8);
+    r = read_all(s->os, s->fd, b + 8, (size_t)bl + 32);
+    if (r <= 0) {
+        free(b);
+        return r;
+    }
+    gz_tw_sha256(b, 8 + (size_t)bl, h);
+    if (memcmp(h, b + 8 + bl, 32) != 0) {
+        free(b);
+        return 0;
+    }
+    *buf = b;
+    *n = 8 + (size_t)bl + 32;
+    return 1;
+}
+
+/* The first position after `from` holding a whole, checked entry: 1 and *at,
+ * 0 when there is none, -1 on an error. */
+static int next_entry(gz_tws *s, uint64_t from, uint64_t end, uint64_t *at)
+{
+    static const uint8_t magic[4] = {0x47, 0x54, 0x57, 0x52};
+    enum { CHUNK = 1 << 20 };
+    uint8_t *c = malloc(CHUNK + 3);
+    uint64_t pos = from + 1;
+    if (!c) return -1;
+    while (pos + 8 <= end) {
+        size_t want = (size_t)(end - pos < CHUNK + 3 ? end - pos : CHUNK + 3), i;
+        if (s->os->lseek(s->fd, (off_t)pos, SEEK_SET) != (off_t)pos || read_all(s->os, s->fd, c, want) != 1) {
+            free(c);
+            return -1;
+        }
+        for (i = 0; i + 4 <= want; i++) {
+            uint8_t *b;
+            size_t n;
+            int r;
+            if (memcmp(c + i, magic, 4) != 0) continue;
+            r = entry_at(s, pos + i, &b, &n);
+            free(b);
+            if (r < 0) {
+                free(c);
+                return -1;
+            }
+            if (r == 1) {
+                *at = pos + i;
+                free(c);
+                return 1;
+            }
+        }
+        if (want < CHUNK + 3) break;
+        pos += CHUNK;
+    }
+    free(c);
+    return 0;
+}
+
 gz_tws_status gz_tws_load(gz_tws *s, gz_tw_engine *e, size_t *entries)
 {
-    uint64_t good = HDR_LEN;
+    uint64_t pos = HDR_LEN, end;
     size_t n = 0;
-    if (s->os->lseek(s->fd, HDR_LEN, SEEK_SET) != (off_t)HDR_LEN) return GZ_TWS_IO;
+    off_t fend = s->os->lseek(s->fd, 0, SEEK_END);
+    if (fend < (off_t)HDR_LEN) return GZ_TWS_IO;
+    end = (uint64_t)fend;
+    s->damaged = 0;
     for (;;) {
-        uint8_t hd[8], h[32], *buf;
-        uint32_t bl;
-        int r = read_all(s->os, s->fd, hd, 8);
+        uint8_t *buf;
+        size_t len;
         gz_tw_persist_rec rec;
+        int r = entry_at(s, pos, &buf, &len);
         if (r < 0) return GZ_TWS_IO;
-        if (r == 0 || get32(hd) != ENTRY_MAGIC) break;
-        bl = get32(hd + 4);
-        if (bl == 0 || bl > MAX_BODY) break;
-        buf = malloc(8 + (size_t)bl + 32);
-        if (!buf) return GZ_TWS_IO;
-        memcpy(buf, hd, 8);
-        r = read_all(s->os, s->fd, buf + 8, (size_t)bl + 32);
-        if (r < 0) {
+        if (r == 1 && decode(buf + 8, len - 40, &rec) != 0) {
             free(buf);
-            return GZ_TWS_IO;
+            r = 0;
         }
         if (r == 0) {
-            free(buf);
-            break;
-        }
-        gz_tw_sha256(buf, 8 + (size_t)bl, h);
-        if (memcmp(h, buf + 8 + bl, 32) != 0 || decode(buf + 8, bl, &rec) != 0) {
-            free(buf);
-            break;
+            /* a bad entry: a torn tail when nothing checked follows it, which
+             * is cut; damage when an entry follows, which is skipped and
+             * counted, and nothing after it is lost (review rev2nd184 M2) */
+            uint64_t at;
+            int f = next_entry(s, pos, end, &at);
+            if (f < 0) return GZ_TWS_IO;
+            if (f == 0) break;
+            s->damaged++;
+            pos = at;
+            continue;
         }
         gz_tw_engine_replay(e, &rec);
         free(buf);
-        good += 8 + (uint64_t)bl + 32;
+        pos += len;
         n++;
     }
-    /* cut a torn tail so the next entry starts on a boundary */
-    if (s->os->ftruncate(s->fd, (off_t)good) || s->os->fsync(s->fd) ||
-        s->os->lseek(s->fd, (off_t)good, SEEK_SET) != (off_t)good)
-        return GZ_TWS_IO;
-    s->size = good;
+    /* cut a torn tail so the next entry starts on a boundary; only bytes
+     * after the last checked entry are ever cut */
+    if (pos < end && (s->os->ftruncate(s->fd, (off_t)pos) || s->os->fsync(s->fd))) return GZ_TWS_IO;
+    if (s->os->lseek(s->fd, (off_t)pos, SEEK_SET) != (off_t)pos) return GZ_TWS_IO;
+    s->size = pos;
     if (entries) *entries = n;
     return GZ_TWS_OK;
+}
+
+size_t gz_tws_damaged(const gz_tws *s)
+{
+    return s->damaged;
 }
 
 typedef struct compact_ctx {

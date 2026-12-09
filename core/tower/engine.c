@@ -111,6 +111,7 @@ typedef struct blob {
     uint32_t sess;
     uint8_t kind;
     uint8_t alive;
+    uint8_t pinned;        /* armed: held past retain_until until its ladders stop (E5) */
     uint8_t locator[16];
     uint32_t retain_until;
     uint32_t start_height;
@@ -382,7 +383,8 @@ static int64_t find_blob(const gz_tw_engine *e, uint32_t si, const uint8_t loc[1
 
 static int live(const gz_tw_engine *e, const blob *b)
 {
-    return b->alive && b->retain_until >= e->tip;   /* kept until the tip passes retain_until (2.5) */
+    /* kept until the tip passes retain_until (2.5), or while armed (E5) */
+    return b->alive && (b->pinned || b->retain_until >= e->tip);
 }
 
 static void count_adj(map *m, const uint8_t k[16], int d)
@@ -712,7 +714,9 @@ int gz_tw_engine_replay(gz_tw_engine *e, const gz_tw_persist_rec *r)
     switch (r->kind) {
     case GZ_TW_P_SESSION:
         if (find_sess(e, r->session) >= 0) return -1;
-        return add_session(e, r->session, r->state_blob_size, r->opened_height, r->addr, r->prefix);
+        if (add_session(e, r->session, r->state_blob_size, r->opened_height, r->addr, r->prefix)) return -1;
+        if (r->used) e->s[find_sess(e, r->session)].used = 1;
+        return 0;
     case GZ_TW_P_STORE:
         si = find_sess(e, r->session);
         if (si < 0 || find_blob(e, (uint32_t)si, r->locator) >= 0) return -1;
@@ -730,16 +734,39 @@ int gz_tw_engine_replay(gz_tw_engine *e, const gz_tw_persist_rec *r)
         if (si < 0 || (bi = find_blob(e, (uint32_t)si, r->locator)) < 0) return -1;
         drop_blob(e, bi);
         return 0;
+    case GZ_TW_P_ARM:
+    case GZ_TW_P_DISARM:
+        si = find_sess(e, r->session);
+        if (si < 0 || (bi = find_blob(e, (uint32_t)si, r->locator)) < 0) return -1;
+        e->b[bi].pinned = r->kind == GZ_TW_P_ARM;
+        return 0;
     default:
         return -1;
     }
+}
+
+int gz_tw_engine_pin(gz_tw_engine *e, uint64_t blob_id, int on)
+{
+    gz_tw_persist_rec r;
+    blob *b;
+    if (blob_id >= e->nb) return -1;
+    b = &e->b[blob_id];
+    if (!b->alive || b->kind != GZ_TW_BLOB_STATE) return -1;
+    if (b->pinned == (on ? 1 : 0)) return 0;
+    memset(&r, 0, sizeof r);
+    r.kind = on ? GZ_TW_P_ARM : GZ_TW_P_DISARM;
+    memcpy(r.session, e->s[b->sess].pk, 32);
+    memcpy(r.locator, b->locator, 16);
+    if (do_persist(e, &r)) return -1;
+    b->pinned = on ? 1 : 0;
+    return 0;
 }
 
 size_t gz_tw_engine_expire(gz_tw_engine *e)
 {
     size_t i, n = 0;
     for (i = 0; i < e->nb; i++)
-        if (e->b[i].alive && e->b[i].retain_until < e->tip) {
+        if (e->b[i].alive && !e->b[i].pinned && e->b[i].retain_until < e->tip) {
             drop_blob(e, (int64_t)i);
             n++;
         }
@@ -793,6 +820,7 @@ int gz_tw_engine_export(const gz_tw_engine *e, int (*fn)(void *ctx, const gz_tw_
         rec.opened_height = s->opened;
         memcpy(rec.addr, s->addr, 16);
         memcpy(rec.prefix, s->prefix, 16);
+        rec.used = s->used;
         if ((r = fn(ctx, &rec)) != 0) return r;
     }
     for (i = 0; i < e->nb; i++) {
@@ -808,6 +836,13 @@ int gz_tw_engine_export(const gz_tw_engine *e, int (*fn)(void *ctx, const gz_tw_
         rec.blob = b->data;
         rec.blob_len = b->len;
         if ((r = fn(ctx, &rec)) != 0) return r;
+        if (b->pinned) {
+            memset(&rec, 0, sizeof rec);
+            rec.kind = GZ_TW_P_ARM;
+            memcpy(rec.session, e->s[b->sess].pk, 32);
+            memcpy(rec.locator, b->locator, 16);
+            if ((r = fn(ctx, &rec)) != 0) return r;
+        }
     }
     return 0;
 }

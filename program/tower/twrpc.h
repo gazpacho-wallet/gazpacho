@@ -38,6 +38,10 @@ int gz_twrpc_block(gz_twrpc *r, const uint8_t hash[32], uint8_t **raw, size_t *l
 int gz_twrpc_mempool(gz_twrpc *r, uint8_t (**txids)[32], size_t *n);
 /* getrawtransaction of a mempool transaction (or with -txindex). */
 int gz_twrpc_rawtx(gz_twrpc *r, const uint8_t txid[32], uint8_t **raw, size_t *len);
+/* getrawtransaction of a transaction in the given block (no -txindex needed). */
+int gz_twrpc_rawtx_in(gz_twrpc *r, const uint8_t txid[32], const uint8_t block[32], uint8_t **raw, size_t *len);
+/* getblock verbosity 1: the block's txids in order (internal order), malloc'd. */
+int gz_twrpc_block_txids(gz_twrpc *r, const uint8_t hash[32], uint8_t (**txids)[32], size_t *n);
 /* sendrawtransaction. 0 accepted (or already known); -1 refused, with
  * the node's reason in last_error. */
 int gz_twrpc_send(gz_twrpc *r, const uint8_t *raw, size_t len);

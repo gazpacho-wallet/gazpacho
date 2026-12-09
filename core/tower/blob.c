@@ -157,7 +157,7 @@ gz_tw_check gz_tw_check_structure(const gz_tw_ladder *l, const uint8_t trigger_t
     for (k = 0; k < l->n_rungs; k++) {
         gz_tw_tx tx;
         long lock;
-        if (gz_tw_tx_parse(l->rung[k], l->rung_len[k], &tx)) return GZ_TW_CHECK_RUNG_PARSE;
+        if (gz_tw_tx_parse_rung(l->rung[k], l->rung_len[k], &tx)) return GZ_TW_CHECK_RUNG_PARSE;
         if (tx.n_in != 1 || tx.n_out != 1) {
             gz_tw_tx_free(&tx);
             return GZ_TW_CHECK_SHAPE;
@@ -168,8 +168,8 @@ gz_tw_check gz_tw_check_structure(const gz_tw_ladder *l, const uint8_t trigger_t
         }
         lock = gz_tw_seq_blocks(tx.in[0].sequence, tx.version);
         gz_tw_tx_free(&tx);
-        /* locks present after rung 0, block-based, and not decreasing */
-        if (lock < 0 || (k > 0 && lock == 0) || lock < prev_lock) return GZ_TW_CHECK_LOCK;
+        /* none on rung 0 (lock_0 = 0, 2.2), present after it, block-based, not decreasing */
+        if (lock < 0 || (k == 0 && lock != 0) || (k > 0 && lock == 0) || lock < prev_lock) return GZ_TW_CHECK_LOCK;
         prev_lock = lock;
     }
     return GZ_TW_CHECK_OK;
@@ -182,7 +182,7 @@ gz_tw_check gz_tw_check_fees(const gz_tw_ladder *l, uint64_t spent_value, uint64
     for (k = 0; k < l->n_rungs; k++) {
         gz_tw_tx tx;
         uint64_t fee, vs;
-        if (gz_tw_tx_parse(l->rung[k], l->rung_len[k], &tx) || tx.n_out != 1) {
+        if (gz_tw_tx_parse_rung(l->rung[k], l->rung_len[k], &tx) || tx.n_out != 1) {
             if (tx.out) gz_tw_tx_free(&tx);
             return GZ_TW_CHECK_RUNG_PARSE;
         }

@@ -1,5 +1,9 @@
-/* A strict parser of Bitcoin transactions: the rungs a ladder holds, and the
- * triggers and block transactions the watch loop reads (TB-L3, TB-P4). */
+/* Bitcoin transactions, two ways (TB-L3, TB-P4). A rung a member gave is
+ * parsed strictly: the tower's own limits on size, inputs, outputs and
+ * scripts. A transaction from the chain (a block's, the mempool's, a trigger,
+ * a spender, an HTLC transaction) is parsed within consensus bounds only, so
+ * no valid transaction, however large, makes the tower stop reading a block
+ * (review rev2nd184 H1). */
 #include "gazpacho/tower.h"
 
 #include <stdlib.h>
@@ -98,7 +102,13 @@ static void txid_of(const uint8_t *raw, size_t start, size_t io_start, size_t io
     free(buf);
 }
 
-int gz_tw_tx_parse_at(const uint8_t *raw, size_t len, size_t *off, gz_tw_tx *tx)
+/* The least bytes an input (outpoint, empty script, sequence) and an output
+ * (value, empty script) take: a count larger than the bytes left can hold is
+ * refused before anything is allocated. */
+#define MIN_IN 41u
+#define MIN_OUT 9u
+
+static int parse(const uint8_t *raw, size_t len, size_t *off, gz_tw_tx *tx, int strict)
 {
     rd r;
     uint64_t n_in, n_out, i;
@@ -116,7 +126,8 @@ int gz_tw_tx_parse_at(const uint8_t *raw, size_t len, size_t *off, gz_tw_tx *tx)
         r.off += 2;
     }
     io_start = r.off;
-    if (varint(&r, &n_in) || n_in == 0 || n_in > GZ_TW_TX_MAX_IO) goto bad;
+    if (varint(&r, &n_in) || n_in == 0 || n_in > (r.len - r.off) / MIN_IN) goto bad;
+    if (strict && n_in > GZ_TW_TX_MAX_IO) goto bad;
     tx->in = calloc((size_t)n_in, sizeof *tx->in);
     if (!tx->in) goto bad;
     tx->n_in = (size_t)n_in;
@@ -129,7 +140,8 @@ int gz_tw_tx_parse_at(const uint8_t *raw, size_t len, size_t *off, gz_tw_tx *tx)
         if (varint(&r, &sl) || skip(&r, sl)) goto bad;
         if (u32le(&r, &tx->in[i].sequence)) goto bad;
     }
-    if (varint(&r, &n_out) || n_out == 0 || n_out > GZ_TW_TX_MAX_IO) goto bad;
+    if (varint(&r, &n_out) || n_out == 0 || n_out > (r.len - r.off) / MIN_OUT) goto bad;
+    if (strict && n_out > GZ_TW_TX_MAX_IO) goto bad;
     tx->out = calloc((size_t)n_out, sizeof *tx->out);
     if (!tx->out) goto bad;
     tx->n_out = (size_t)n_out;
@@ -137,7 +149,7 @@ int gz_tw_tx_parse_at(const uint8_t *raw, size_t len, size_t *off, gz_tw_tx *tx)
         uint64_t sl;
         if (u64le(&r, &tx->out[i].value)) goto bad;
         if (tx->out[i].value > 2100000000000000ull) goto bad;
-        if (varint(&r, &sl) || sl > 10000) goto bad;
+        if (varint(&r, &sl) || (strict && sl > 10000)) goto bad;
         tx->out[i].spk = r.p + r.off;
         tx->out[i].spk_len = (size_t)sl;
         if (skip(&r, sl)) goto bad;
@@ -148,7 +160,7 @@ int gz_tw_tx_parse_at(const uint8_t *raw, size_t len, size_t *off, gz_tw_tx *tx)
         int any = 0;
         for (i = 0; i < n_in; i++) {
             uint64_t items, k;
-            if (varint(&r, &items)) goto bad;
+            if (varint(&r, &items) || items > r.len - r.off) goto bad;
             if (items) any = 1;
             for (k = 0; k < items; k++) {
                 uint64_t il;
@@ -161,7 +173,7 @@ int gz_tw_tx_parse_at(const uint8_t *raw, size_t len, size_t *off, gz_tw_tx *tx)
     lock_off = r.off;
     if (u32le(&r, &tx->locktime)) goto bad;
     base_bytes = (r.off - start) - wit_bytes;
-    if (r.off - start > GZ_TW_TX_MAX) goto bad;
+    if (strict && r.off - start > GZ_TW_TX_MAX) goto bad;
     tx->weight = (uint64_t)base_bytes * 4 + wit_bytes;
     tx->vsize = (tx->weight + 3) / 4;
     txid_of(raw, start, io_start, io_end, lock_off, tx->txid);
@@ -172,15 +184,30 @@ bad:
     return -1;
 }
 
-int gz_tw_tx_parse(const uint8_t *raw, size_t len, gz_tw_tx *tx)
+int gz_tw_tx_parse_at(const uint8_t *raw, size_t len, size_t *off, gz_tw_tx *tx)
+{
+    return parse(raw, len, off, tx, 0);
+}
+
+static int whole(const uint8_t *raw, size_t len, gz_tw_tx *tx, int strict)
 {
     size_t off = 0;
-    if (gz_tw_tx_parse_at(raw, len, &off, tx)) return -1;
+    if (parse(raw, len, &off, tx, strict)) return -1;
     if (off != len) {
         gz_tw_tx_free(tx);
         return -1;
     }
     return 0;
+}
+
+int gz_tw_tx_parse(const uint8_t *raw, size_t len, gz_tw_tx *tx)
+{
+    return whole(raw, len, tx, 0);
+}
+
+int gz_tw_tx_parse_rung(const uint8_t *raw, size_t len, gz_tw_tx *tx)
+{
+    return whole(raw, len, tx, 1);
 }
 
 long gz_tw_seq_blocks(uint32_t sequence, uint32_t tx_version)

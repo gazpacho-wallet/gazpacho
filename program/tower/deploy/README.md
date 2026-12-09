@@ -34,6 +34,10 @@ The tower (`spec/watchtower.md`) holds members' encrypted, pre-signed penalties 
 - Restoring a tower means restoring the key file and the store (`tower.log`) together.
 - The public key, which members pin as `pubkey@host:port`, is in `tower.pub` beside it and in the log's `tower key` line.
 
+## A damaged store
+
+If the program's log shows `WARNING: the store had N damaged entries`, part of `tower.log` failed its checks, for example after a disk error or a partial restore. The program skipped only the damaged entries and read every checked entry after them, and it keeps watching. It does not compact the log while the damage is there, so the file stays as found. Copy it aside for inspection; the tower keeps working with the log as it is.
+
 ## Terms
 
 The examples carry the public tower's signet terms of `watchtower.md` 11 (the build plan's E6): `max_blob` 131,072 bytes, 20,000 blobs per session, a year's retention (52,560 blocks), an 8 GiB storage budget with 512 MiB kept for existing sessions, and caps on live sessions per address and per /24 or /48. A `max_retention` below 52,560 blocks is accepted on regtest only.

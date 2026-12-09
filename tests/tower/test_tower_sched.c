@@ -600,6 +600,65 @@ static void test_flood_rest_after_rung0(void)
     gz_tw_engine_free(e);
 }
 
+/* E5, review rev2nd184 M1: an armed blob is held past its retain_until
+ * while a ladder of it runs (it is still matched, and expire leaves it), and
+ * once every ladder has stopped it is released and expires as any other;
+ * a blob armed with no running ladder is never pinned. */
+static void test_pin(void)
+{
+    gz_tw_engine *e = new_engine();
+    gz_tw_sched *s = gz_tw_sched_new(6, 0);
+    gz_tw_header h = {1, 121, 6};
+    gz_tw_record_in rec;
+    static uint8_t pt[4096];
+    chain ch;
+    member m;
+    const gz_tw_send *sends;
+    memset(&ch, 0, sizeof ch);
+    make_T(0xb1);
+    member_of(1, &m);
+    rec.kind = GZ_TW_KIND_LADDER;
+    ladder(&rec.ladder, 0, T_id, 0, 100000, 8, 0x77);
+    CHECK(gz_tw_blob_build(&h, &rec, 1, 4096, pt) == 0);
+    upload(e, &m, T_id, pt, 4096);   /* retain_until 5000 */
+    gz_tw_engine_set_tip(e, 4990, NULL);
+    CHECK_EQ(gz_tw_sched_arm(s, e, T_raw, T_len), 1);
+    put_tx(&ch, T_raw, T_len, 4990);
+    /* past retain_until, the ladder still running: held, and matched again */
+    gz_tw_engine_set_tip(e, 5010, NULL);
+    CHECK_EQ(gz_tw_engine_expire(e), 0);
+    CHECK_EQ(gz_tw_engine_blobs(e), 1);
+    CHECK_EQ(gz_tw_engine_match(e, T_id, NULL, NULL), 1);
+    CHECK_EQ(sends_of(s, 5010, &ch, 1, &sends), 1);
+    CHECK_EQ(gz_tw_sched_release(s, e), 0);   /* still running */
+    /* the member's rung confirms and is buried: the ladder stops, the blob is released and expires */
+    put_spend(&ch, T_id, 0, rec.ladder.rung[1], rec.ladder.rung_len[1], 5011);
+    sends_of(s, 5017, &ch, 1, &sends);
+    CHECK_EQ(st(s, 0).stop, GZ_TW_STOP_DONE);
+    CHECK_EQ(gz_tw_engine_expire(e), 0);      /* not before it is released */
+    CHECK_EQ(gz_tw_sched_release(s, e), 1);
+    CHECK_EQ(gz_tw_sched_release(s, e), 0);   /* once */
+    CHECK_EQ(gz_tw_engine_expire(e), 1);
+    CHECK_EQ(gz_tw_engine_blobs(e), 0);
+    CHECK_EQ(gz_tw_engine_match(e, T_id, NULL, NULL), 0);
+    gz_tw_sched_free(s);
+    gz_tw_engine_free(e);
+    /* a blob whose only ladder is a bad record: not pinned, expires on time */
+    e = new_engine();
+    s = gz_tw_sched_new(6, 0);
+    make_T(0xb2);
+    ladder(&rec.ladder, 1, T_id, 0, 100000, 1, 0x77);   /* names T:0 as a payment output: still well formed */
+    rec.ladder.spent_vout = 5;                         /* an output T does not have */
+    CHECK(gz_tw_blob_build(&h, &rec, 1, 4096, pt) == 0);
+    upload(e, &m, T_id, pt, 4096);
+    gz_tw_engine_set_tip(e, 4990, NULL);
+    CHECK_EQ(gz_tw_sched_arm(s, e, T_raw, T_len), 0);
+    gz_tw_engine_set_tip(e, 5001, NULL);
+    CHECK_EQ(gz_tw_engine_expire(e), 1);
+    gz_tw_sched_free(s);
+    gz_tw_engine_free(e);
+}
+
 /* A blob under the locator that does not decrypt under SHA256(T), and a
  * blob with 50 ladders: neither sends anything; the member's still does. */
 static void test_bad_blobs(void)
@@ -656,6 +715,7 @@ int main(void)
     test_target2_fee();
     test_flood_order();
     test_flood_rest_after_rung0();
+    test_pin();
     test_bad_blobs();
     secp256k1_context_destroy(ctx);
     return tw_done("tower_sched");

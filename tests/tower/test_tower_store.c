@@ -209,6 +209,14 @@ static void test_crashes(void)
         e = gz_tw_engine_new(sk, &t, gz_tws_persist, s);
         gz_tw_engine_set_tip(e, 100, NULL);
         CHECK_EQ(gz_tws_load(s, e, &entries), GZ_TWS_OK);
+        {
+            /* what is on disk before the workload was synced when the store was made */
+            char lp[128];
+            struct stat lst;
+            snprintf(lp, sizeof lp, "%s/tower.log", dir);
+            CHECK(stat(lp, &lst) == 0);
+            synced_size = lst.st_size;
+        }
         ops = 0;
         crash_at = n;
         r = workload(e, h, &inflight);
@@ -326,6 +334,86 @@ static void test_compaction(void)
     rm_dir(dir);
 }
 
+static off_t file_size(const char *p)
+{
+    struct stat st;
+    return stat(p, &st) == 0 ? st.st_size : -1;
+}
+
+/* Flips one bit at the given offset of the file. */
+static void flip(const char *p, off_t at)
+{
+    int fd = open(p, O_RDWR);
+    uint8_t b = 0;
+    CHECK(fd >= 0 && pread(fd, &b, 1, at) == 1);
+    b ^= 0x10;
+    CHECK(pwrite(fd, &b, 1, at) == 1);
+    close(fd);
+}
+
+static off_t find_in(const char *p, const uint8_t *what, size_t n)
+{
+    int fd = open(p, O_RDONLY);
+    uint8_t *all = malloc(1 << 20);
+    ssize_t got = fd >= 0 ? read(fd, all, 1 << 20) : -1;
+    uint8_t *hit = got > 0 ? memmem(all, (size_t)got, what, n) : NULL;
+    off_t at = hit ? (off_t)(hit - all) : -1;
+    free(all);
+    if (fd >= 0) close(fd);
+    return at;
+}
+
+/* Review rev2nd184 M2: a damaged entry with checked entries after it is
+ * skipped and counted, nothing after it is lost and nothing is cut; a bad
+ * last entry is a torn tail and is cut, as before (mutant 32). */
+static void test_damage(void)
+{
+    char dir[64], lp[128];
+    uint8_t sk[32];
+    gz_tws *s;
+    gz_tw_engine *e;
+    gz_tw_terms t = terms();
+    held h[8];
+    int inflight, i, tail;
+    size_t entries;
+    for (tail = 0; tail < 2; tail++) {
+        off_t size, at;
+        fresh_dir(dir);
+        snprintf(lp, sizeof lp, "%s/tower.log", dir);
+        make_blobs(h);
+        CHECK_EQ(gz_tws_open(&GZ_TWS_POSIX, dir, 3, &s, sk), GZ_TWS_OK);
+        e = gz_tw_engine_new(sk, &t, gz_tws_persist, s);
+        gz_tw_engine_set_tip(e, 100, NULL);
+        gz_tws_load(s, e, &entries);
+        CHECK_EQ(workload(e, h, &inflight), GZ_TW_OK);
+        gz_tw_engine_free(e);
+        gz_tws_close(s);
+        size = file_size(lp);
+        /* the middle: blob 3's entry; the tail: the last entry (the delete of blob 5) */
+        at = tail ? size - 40 : find_in(lp, h[3].blob, h[3].len) + 100;
+        CHECK(at > 0);
+        flip(lp, at);
+        CHECK_EQ(gz_tws_open(&GZ_TWS_POSIX, dir, 3, &s, sk), GZ_TWS_OK);
+        e = gz_tw_engine_new(sk, &t, gz_tws_persist, s);
+        gz_tw_engine_set_tip(e, 100, NULL);
+        CHECK_EQ(gz_tws_load(s, e, &entries), GZ_TWS_OK);
+        if (!tail) {
+            CHECK_EQ(gz_tws_damaged(s), 1);
+            CHECK_EQ(entries, 10);               /* all but the damaged one */
+            CHECK_EQ(file_size(lp), size);       /* nothing cut */
+            for (i = 0; i < 8; i++) CHECK_EQ(returned(e, &h[i]), i != 3 && !h[i].deleted);
+        } else {
+            CHECK_EQ(gz_tws_damaged(s), 0);
+            CHECK_EQ(entries, 10);
+            CHECK(file_size(lp) < size);         /* the torn tail is cut */
+            for (i = 0; i < 8; i++) CHECK_EQ(returned(e, &h[i]), 1);   /* the delete was the tail */
+        }
+        gz_tw_engine_free(e);
+        gz_tws_close(s);
+        rm_dir(dir);
+    }
+}
+
 static void test_key_rules(void)
 {
     char dir[64], kp[128], lp[128];
@@ -376,6 +464,7 @@ int main(void)
     gz_tw_pubkeys(ctx, msk, mpk, NULL);
     test_crashes();
     test_compaction();
+    test_damage();
     test_key_rules();
     secp256k1_context_destroy(ctx);
     return tw_done("tower_store");

@@ -213,6 +213,9 @@ typedef struct watch {
     int dirty;
     uint8_t *last_stop;
     size_t n_last_stop;
+    uint32_t start_tip;       /* the node's tip at start: the engine stays there during the rescan */
+    int caught_up;
+    uint32_t warned_block;    /* the last block whose trouble was logged, so it is logged once */
 } watch;
 
 static volatile sig_atomic_t stop_flag;
@@ -360,12 +363,15 @@ static int above_fork(const watch *w, uint32_t h, const uint8_t txid[32])
     return confirmed(h) && h > fork_height;
 }
 
+static int cmp32(const void *a, const void *b)
+{
+    return memcmp(a, b, 32);
+}
+
+/* w->mp is kept sorted, so a lookup is a binary search (review rev2nd184 L4). */
 static int in_mempool(const watch *w, const uint8_t txid[32])
 {
-    size_t i;
-    for (i = 0; i < w->nmp; i++)
-        if (memcmp(w->mp[i], txid, 32) == 0) return 1;
-    return 0;
+    return w->nmp && bsearch(txid, w->mp, w->nmp, 32, cmp32) != NULL;
 }
 
 static int left_mempool(const watch *w, uint32_t h, const uint8_t txid[32])
@@ -420,24 +426,123 @@ static int rd_varint(const uint8_t *p, size_t len, size_t *off, uint64_t *v)
     return -1;
 }
 
-static int process_block(watch *w, const uint8_t *blk, size_t len, uint32_t h)
+typedef struct btx {
+    const uint8_t *raw;
+    size_t len;
+    uint8_t *own;             /* fetched alone: freed with the list */
+} btx;
+
+/* The block's transactions. Split from its bytes, within consensus bounds;
+ * when the bytes do not split (a node serving something odd), each is
+ * fetched alone and one that does not parse is skipped, never the block
+ * (review rev2nd184 H1). -1 only when the node cannot be asked: the block
+ * is tried again, and the mempool and every ladder keep running meanwhile. */
+static int block_txs(watch *w, const uint8_t *blk, size_t len, uint32_t h, const uint8_t hash[32], btx **out,
+                     size_t *nout)
 {
-    size_t off = 80, start, i, pass;
+    size_t off = 80, i, k = 0;
     uint64_t n;
-    if (len < 81 || rd_varint(blk, len, &off, &n)) return -1;
-    start = off;
-    for (pass = 0; pass < 2; pass++) {
-        off = start;
+    uint8_t (*ids)[32];
+    btx *v;
+    *out = NULL;
+    *nout = 0;
+    if (len >= 81 && rd_varint(blk, len, &off, &n) == 0 && n > 0 && n <= len - off) {
+        v = calloc((size_t)n, sizeof *v);
+        if (!v) abort();
         for (i = 0; i < n; i++) {
             gz_tw_tx tx;
             size_t at = off;
-            if (gz_tw_tx_parse_at(blk, len, &off, &tx)) return -1;
-            if (pass == 0) arm_pass(w, blk + at, off - at, &tx);
-            else watch_pass(w, blk + at, off - at, &tx, h);
+            if (gz_tw_tx_parse_at(blk, len, &off, &tx)) break;
+            gz_tw_tx_free(&tx);
+            v[i].raw = blk + at;
+            v[i].len = off - at;
+        }
+        if (i == n && off == len) {
+            *out = v;
+            *nout = (size_t)n;
+            return 0;
+        }
+        free(v);
+    }
+    if (w->warned_block != h) logf_("block %u does not parse as a whole: reading its transactions one by one", h);
+    w->warned_block = h;
+    if (gz_twrpc_block_txids(&w->cfg->rpc, hash, &ids, &n)) return -1;
+    v = calloc(n ? (size_t)n : 1, sizeof *v);
+    if (!v) abort();
+    for (i = 0; i < n; i++) {
+        uint8_t *raw;
+        size_t rl;
+        gz_tw_tx tx;
+        char id[65];
+        if (gz_twrpc_rawtx_in(&w->cfg->rpc, ids[i], hash, &raw, &rl)) {
+            for (; k > 0; k--) free(v[k - 1].own);
+            free(v);
+            free(ids);
+            return -1;
+        }
+        if (gz_tw_tx_parse(raw, rl, &tx)) {
+            gz_tw_hex_rev(ids[i], id);
+            logf_("skipped: transaction %s of block %u does not parse", id, h);
+            free(raw);
+            continue;
+        }
+        gz_tw_tx_free(&tx);
+        v[k].raw = raw;
+        v[k].len = rl;
+        v[k].own = raw;
+        k++;
+    }
+    free(ids);
+    *out = v;
+    *nout = k;
+    return 0;
+}
+
+static int process_block(watch *w, const uint8_t *blk, size_t len, uint32_t h, const uint8_t hash[32])
+{
+    btx *v;
+    size_t n, i, pass;
+    if (block_txs(w, blk, len, h, hash, &v, &n)) return -1;
+    for (pass = 0; pass < 2; pass++)
+        for (i = 0; i < n; i++) {
+            gz_tw_tx tx;
+            if (gz_tw_tx_parse(v[i].raw, v[i].len, &tx)) continue;   /* parsed once already */
+            if (pass == 0) arm_pass(w, v[i].raw, v[i].len, &tx);
+            else watch_pass(w, v[i].raw, v[i].len, &tx, h);
             gz_tw_tx_free(&tx);
         }
-    }
+    for (i = 0; i < n; i++) free(v[i].own);
+    free(v);
     return 0;
+}
+
+/* The engine signs, stores and expires against the node's tip; during the
+ * start's rescan of older blocks it stays at the tip it started from, so a
+ * status is never signed behind it (review rev2nd184 L3). */
+static void engine_tip(watch *w, uint32_t h, const uint8_t hash[32])
+{
+    if (!w->caught_up && h < w->start_tip) return;
+    w->caught_up = 1;
+    gz_tw_engine_set_tip(w->e, h, hash);
+}
+
+/* The node's chain no longer meets the window (a reorganisation deeper than
+ * it, or a node behind its start): forget every confirmed sighting and read
+ * again from the window's base, lowered to the node's height if needed
+ * (review rev2nd184 L2). */
+static void reset_window(watch *w, uint32_t height)
+{
+    logf_("reorg: the node's chain leaves the window at %u; reading again from %u", w->base,
+          height < w->base ? height : w->base);
+    fork_height = 0;
+    forget(w, above_fork);
+    if (height < w->base) w->base = height;
+    w->nh = 0;
+    w->tip = w->base ? w->base - 1 : 0;
+    free(w->mp);
+    w->mp = NULL;
+    w->nmp = 0;
+    w->dirty = 1;
 }
 
 static void set_hash(watch *w, uint32_t h, const uint8_t hash[32])
@@ -469,45 +574,53 @@ static int follow(watch *w)
     if (w->nh && w->tip == height && memcmp(w->hashes[w->tip - w->base], best, 32) == 0) return 0;
     /* the fork point: the highest height whose hash we hold and the node agrees with */
     h = w->nh ? w->tip : w->base;
-    if (w->nh) {
+    if (w->nh && height < w->base) {
+        reset_window(w, height);
+        h = w->base;
+    } else if (w->nh) {
+        int whole = 0;
         if (h > height) h = height;
         for (;;) {
             if (gz_twrpc_block_hash(&w->cfg->rpc, h, hash)) return -1;
             if (memcmp(hash, w->hashes[h - w->base], 32) == 0) break;
             if (h == w->base) {
-                h = w->base - 1;   /* the whole window was replaced */
+                whole = 1;   /* the whole window was replaced */
                 break;
             }
             h--;
         }
-        if (h < w->tip) {
-            logf_("reorg: back to height %u from %u", h, w->tip);
-            fork_height = h;
-            forget(w, above_fork);
-            w->nh = h + 1 - w->base;
-            w->tip = h;
-            gz_tw_engine_set_tip(w->e, h, w->hashes[h - w->base]);
-            /* what the reorg returned to the mempool is read again at the next poll */
-            free(w->mp);
-            w->mp = NULL;
-            w->nmp = 0;
-            w->dirty = 1;
+        if (whole) {
+            reset_window(w, height);
+            h = w->base;
+        } else {
+            if (h < w->tip) {
+                logf_("reorg: back to height %u from %u", h, w->tip);
+                fork_height = h;
+                forget(w, above_fork);
+                w->nh = h + 1 - w->base;
+                w->tip = h;
+                engine_tip(w, h, w->hashes[h - w->base]);
+                /* what the reorg returned to the mempool is read again at the next poll */
+                free(w->mp);
+                w->mp = NULL;
+                w->nmp = 0;
+                w->dirty = 1;
+            }
+            h++;
         }
-        h++;
     }
     for (; h <= height && !stop_flag; h++) {
         uint8_t *blk;
         size_t blen;
         if (gz_twrpc_block_hash(&w->cfg->rpc, h, hash) || gz_twrpc_block(&w->cfg->rpc, hash, &blk, &blen)) return -1;
-        if (process_block(w, blk, blen, h)) {
+        if (process_block(w, blk, blen, h, hash)) {
             free(blk);
-            logf_("refused: block %u does not parse", h);
-            return -1;
+            return -1;   /* the node could not be asked; tried again at the next pass */
         }
         free(blk);
         set_hash(w, h, hash);
         w->tip = h;
-        gz_tw_engine_set_tip(w->e, h, hash);
+        engine_tip(w, h, hash);
         gz_tw_engine_expire(w->e);
         w->dirty = 1;
     }
@@ -519,18 +632,18 @@ static int poll_mempool(watch *w)
     uint8_t (*ids)[32];
     size_t n, i;
     if (gz_twrpc_mempool(&w->cfg->rpc, &ids, &n)) return -1;
+    if (n > 1) qsort(ids, n, 32, cmp32);
     {
         uint8_t (*old)[32] = w->mp;
         size_t nold = w->nmp;
         w->mp = ids;
         w->nmp = n;
         for (i = 0; i < n; i++) {
-            size_t k;
-            int known = 0;
+            int known;
             uint8_t *raw;
             size_t len;
             gz_tw_tx tx;
-            for (k = 0; k < nold && !known; k++) known = memcmp(old[k], ids[i], 32) == 0;
+            known = nold && bsearch(ids[i], old, nold, 32, cmp32) != NULL;
             if (known) continue;
             if (gz_twrpc_rawtx(&w->cfg->rpc, ids[i], &raw, &len)) continue;   /* left meanwhile */
             if (gz_tw_tx_parse(raw, len, &tx) == 0) {
@@ -600,7 +713,7 @@ static void tick(watch *w)
         gz_tw_tx tx;
         char id[65], sess[17];
         int ok = gz_twrpc_send(&w->cfg->rpc, sends[i].tx, sends[i].tx_len);
-        if (gz_tw_tx_parse(sends[i].tx, sends[i].tx_len, &tx)) continue;
+        if (gz_tw_tx_parse_rung(sends[i].tx, sends[i].tx_len, &tx)) continue;
         gz_tw_hex_rev(tx.txid, id);
         gz_tw_hex(sends[i].session, 8, sess);
         logf_("send session=%s record=%u target=%u rung=%u tip=%u txid=%s result=%s", sess, sends[i].record,
@@ -626,6 +739,11 @@ static void tick(watch *w)
                       stop_name(x.stop), x.check);
             w->last_stop[i] = x.stop;
         }
+    }
+    /* an armed blob whose ladders all stopped may expire again (E5) */
+    {
+        size_t r = gz_tw_sched_release(w->s, w->e);
+        if (r) logf_("released %zu armed blob(s): every ladder stopped", r);
     }
 }
 
@@ -821,7 +939,13 @@ int main(int argc, char **argv)
         return 3;
     }
     gz_tw_engine_expire(w.e);
-    if (gz_tws_compact(store, w.e) != GZ_TWS_OK) logf_("compaction failed; the old log is kept");
+    if (gz_tws_damaged(store)) {
+        /* kept as found for the operator: the damaged entries were skipped, every checked entry was read */
+        logf_("WARNING: the store had %zu damaged entr%s, skipped; the log is not compacted until it is looked at",
+              gz_tws_damaged(store), gz_tws_damaged(store) == 1 ? "y" : "ies");
+    } else if (gz_tws_compact(store, w.e) != GZ_TWS_OK) {
+        logf_("compaction failed; the old log is kept");
+    }
     if (gz_twrpc_incremental_fee(&cfg.rpc, &w.incr)) w.incr = 1000;
     w.s = gz_tw_sched_new(cfg.bury_depth, w.incr);
     write_pub(&cfg, w.e);
@@ -832,8 +956,10 @@ int main(int argc, char **argv)
         mkdir(inbox, 0700);
     }
 #endif
-    /* a restart continues from the chain: the last rescan_depth blocks are read again (TB-P4) */
+    /* a restart continues from the chain: the last rescan_depth blocks are read again, and every
+     * blob armed before the restart is still held (pinned in the store) to be armed again (TB-P4, E5) */
     w.base = height > cfg.rescan_depth ? height - cfg.rescan_depth : 0;
+    w.start_tip = height;
     logf_("started network=%s tip=%u entries=%zu sessions=%zu blobs=%zu incrementalfee=%llu rescan_from=%u",
           cfg.network, height, entries, gz_tw_engine_sessions(w.e), gz_tw_engine_blobs(w.e),
           (unsigned long long)w.incr, w.base);
@@ -847,7 +973,8 @@ int main(int argc, char **argv)
             rc = 2;
             break;
         }
-        if (f == 0) poll_mempool(&w);
+        /* the mempool and the ladders run whatever happened to the blocks */
+        poll_mempool(&w);
         if (w.dirty) {
             tick(&w);
             w.dirty = 0;

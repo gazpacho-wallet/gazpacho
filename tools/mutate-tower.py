@@ -8,7 +8,7 @@ Each line of tests/tower/tower_mutants.txt is a deliberate small fault:
 OLD must occur exactly once in FILE (a path under the repository root), or N
 says which occurrence (1-based). "\\n" in OLD or NEW is a newline. Each mutant
 is applied to a scratch copy of the tower's sources (never to the source
-tree); the library, the store and the four unit tests are compiled there with
+tree); the library, the store and the five unit tests are compiled there with
 the C compiler alone and run. A mutant no test notices is a survivor; one that
 does not compile is reported apart, since it tests nothing. Mutants are
 compiled with warnings off (-w): a mutant that leaves a parameter unused, for
@@ -37,7 +37,8 @@ LIST = os.path.join(ROOT, "tests", "tower", "tower_mutants.txt")
 TREES = ["core/tower", "program/tower", "tests/tower"]
 LIB = ["core/tower/" + f for f in ("crypto.c", "tx.c", "blob.c", "engine.c", "sched.c", "fbackup.c")]
 TESTS = [("lib", "tests/tower/test_tower_lib.c", False), ("engine", "tests/tower/test_tower_engine.c", False),
-         ("sched", "tests/tower/test_tower_sched.c", False), ("store", "tests/tower/test_tower_store.c", True)]
+         ("sched", "tests/tower/test_tower_sched.c", False), ("store", "tests/tower/test_tower_store.c", True),
+         ("rev2nd184", "tests/tower/test_rev2nd184.c", True)]
 LIMIT = 300
 CC = os.environ.get("CC", "cc")
 NL_MARK = chr(92) + "n"

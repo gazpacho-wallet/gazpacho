@@ -11,9 +11,12 @@
  *   tower.key   the static secret, 32 bytes, mode 0600, created only when
  *               no store exists
  * Every entry is synced before the engine acknowledges anything. At start the
- * log is read in order; the first entry that is short or fails its check
- * ends it (a torn write), and the file is cut there. Expired blobs are left
- * out when the log is rewritten (compaction).
+ * log is read in order. A bad entry (short, or failing its check) with no
+ * checked entry after it is a torn write, and the file is cut there. A bad
+ * entry with a checked entry after it is damage: it is skipped and counted,
+ * and reading goes on from the next checked entry, so no acknowledged blob
+ * after it is lost. Expired blobs are left out when the log is rewritten
+ * (compaction); an armed blob is kept while it is armed.
  *
  * Every system call goes through a table, so a test can fail any write or
  * sync and check what survives. */
@@ -57,9 +60,12 @@ typedef enum gz_tws_status {
  * static key. */
 gz_tws_status gz_tws_open(const gz_tws_os *os, const char *dir, uint8_t network, gz_tws **out, uint8_t secret[32]);
 
-/* Replays every entry into the engine (sessions, stores, extends, deletes),
- * cutting a torn tail. *entries gets the count replayed. */
+/* Replays every entry into the engine (sessions, stores, extends, deletes,
+ * arms), skipping damaged entries and cutting a torn tail. *entries gets the
+ * count replayed. */
 gz_tws_status gz_tws_load(gz_tws *s, gz_tw_engine *e, size_t *entries);
+/* The damaged entries the last load skipped (0 for a clean log). */
+size_t gz_tws_damaged(const gz_tws *s);
 
 /* The engine's persist callback: appends the record and syncs. 0 only when
  * the entry is on disk. */

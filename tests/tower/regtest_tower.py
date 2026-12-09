@@ -343,6 +343,31 @@ def run(node):
     tower.stop()
     tower.start()
     check("entries=2" in tower.text().split("started")[-1], "the store is read back after a restart")
+
+    # ---- review rev2nd184 H1: blocks the tower's rung limits would refuse, just before the breach.
+    # A standard transaction over 100,000 bytes (13 P2WSH inputs, each with 99 witness items of 80
+    # bytes, the most policy relays), sent through the mempool; and a consensus-valid transaction
+    # with 5,000 outputs, mined directly. The tower must read both blocks and answer the breach.
+    drop99 = b"\x6d" * 49 + b"\x75\x51"            # 2DROP x49, DROP, TRUE: leaves one true item
+    true_s = b"\x51"
+    ftxid, fvout, fvalue, fspk = coins.take()
+    fouts = [(10000, p2wsh(drop99))] * 13 + [(10000, p2wsh(true_s))]
+    fund = coins.sign(ser_tx(2, [(ftxid, fvout, 0xFFFFFFFD)], fouts + [(fvalue - 14 * 10000 - 1000, fspk)]))
+    fund_id = node.rpc("sendrawtransaction", fund)
+    net.mine(1)
+    big = seg_tx(2, [(fund_id, i, 0xFFFFFFFD, [b"\x5a" * 80] * 99 + [drop99]) for i in range(13)],
+                 [(13 * 10000 - 3000, host_spk)])
+    check(len(big) > 100000, "H1: the standard transaction is %d bytes, over the rung limit of 100,000" % len(big))
+    ok, why = node.accept(big.hex())
+    check(ok, "H1: it is standard: the node relays it (%s)" % why)
+    node.rpc("sendrawtransaction", big.hex())
+    net.mine(1)
+    check(height_of(node, txid_of(big)) == tip(), "H1: the over-100,000-byte transaction is in block %d" % tip())
+    wide = seg_tx(2, [(fund_id, 13, 0xFFFFFFFD, [true_s])], [(1, "51")] * 5000)
+    wide_block = net.mine_only([wide.hex()])
+    check(len(node.rpc("getblock", wide_block, 1)["tx"]) == 2,
+          "H1: a 5,000-output transaction is in block %d" % tip())
+    net.mine(1)
     # the member is gone; the host publishes T
     node.rpc("sendrawtransaction", raw.hex())
     ids = [txid_of(p_local), txid_of(p_pay1), txid_of(p_pay2)]
@@ -351,6 +376,8 @@ def run(node):
     c = tip()
     check(all(height_of(node, i) == c for i in ids) and height_of(node, T) == c,
           "TWR-3: rung 0 of every target-0 and target-1 ladder is in the block that confirms T")
+    check("does not parse" not in tower.text() and "reading again" not in tower.text(),
+          "H1: the tower read the blocks with the large transactions whole, block by block")
     net.mine(BURY + 1)
     for i, (vout, value, fee) in enumerate([(0, 100000, fees[0]), (1, 20000, fees[1]), (2, 15000, fees[2])]):
         tx, h = spender_of(node, T, vout, c)
@@ -437,6 +464,49 @@ def run(node):
     sent = [ln for ln in tower.text().splitlines() if "rung=1" in ln and txid_of(r1) in ln]
     check(sent and all(int(ln.split("tip=")[1].split()[0]) + 1 >= c + 10 for ln in sent),
           "climb: the tower never sent rung 1 before its lock (%d sends)" % len(sent))
+
+    # ---- review rev2nd184 M1 (E5, TWR-8): a restart mid-ladder after the blob's retain_until.
+    # The blob is held until T + 2; T confirms at c; the tower restarts at c + 5, past it; rung 1
+    # (lock 10) must still go out at c + 9 and confirm at c + 10.
+    raw, T, R, H = revoked_state([100000])
+    r0 = rung(T, 0, s_local(H), R, 100000, 1)          # below the relay floor: never confirms
+    r1 = rung(T, 0, s_local(H), R, 100000, 450, seq=10)
+    r2 = rung(T, 0, s_local(H), R, 100000, 800, seq=20)
+    m6 = Member(tower)
+    retain = tip() + 3
+    ack = m6.store(T, plaintext([(0, T, 0, [r0, r1, r2])], send_by_delta=21, rush=1), retain)
+    check(ack.startswith("reason=0") and "retain_until=%d" % retain in ack, "restart: blob acknowledged (%s)" % ack)
+    node.rpc("sendrawtransaction", raw.hex())
+    net.mine(1)
+    c = tip()
+    check(c < retain, "restart: T confirms at %d, inside the retention (until %d)" % (c, retain))
+    for _ in range(5):
+        net.mine(1)
+    check(tip() > retain, "restart: the tip %d is past retain_until %d" % (tip(), retain))
+    tower.stop()
+    tower.start()
+    wait(lambda: "armed trigger=%s" % T in tower.text().split("started")[-1],
+         "restart: the rescan arms T again")
+    check("armed trigger=%s" % T in tower.text().split("started")[-1],
+          "restart: the blob, past its retain_until, is armed again by the rescan")
+    for _ in range(3):
+        net.mine(1)
+        time.sleep(0.4)
+    check(height_of(node, txid_of(r1)) is None, "restart: rung 1 not before its lock")
+    net.mine(1)                                        # tip = c + 9
+    wait(lambda: node.in_mempool(txid_of(r1)), "restart: rung 1 sent after the restart, past retain_until")
+    net.mine(1)
+    check(height_of(node, txid_of(r1)) == c + 10, "restart: rung 1 confirms at c + lock_1 exactly")
+    tx, _ = spender_of(node, T, 0, c)
+    check(tx is not None and round(tx["vout"][0]["value"] * 1e8) == 100000 - 450,
+          "restart: the member receives the swept value less rung 1's fee, %d sat" % (100000 - 450))
+    net.mine(BURY)
+
+    def released_after_done():
+        t = tower.text().split("started")[-1]
+        return "state=done" in t and t.rfind("released ") > t.rfind("state=done")
+    wait(released_after_done, "restart: once its ladder stops, the blob is released")
+    check(released_after_done(), "restart: once its ladder stops, the blob is released to expire")
 
     # ---- E5: a reorg moves c by one block, and the climb with it
     raw, T, R, H = revoked_state([100000])

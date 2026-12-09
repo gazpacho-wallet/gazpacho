@@ -71,7 +71,7 @@ void gz_tw_tagged(const char *tag, const uint8_t *in, size_t len, uint8_t out[32
 
 /* ---------------------------------------------------------- transactions */
 
-#define GZ_TW_TX_MAX 100000u     /* a rung or trigger larger than this is refused */
+#define GZ_TW_TX_MAX 100000u     /* a rung larger than this is refused */
 #define GZ_TW_TX_MAX_IO 4096u
 
 typedef struct gz_tw_txin {
@@ -97,11 +97,17 @@ typedef struct gz_tw_tx {
     uint64_t vsize;       /* ceil(weight / 4) */
 } gz_tw_tx;
 
-/* Parses exactly len bytes as one transaction. 0, or -1 for anything
- * malformed, trailing bytes, more than GZ_TW_TX_MAX_IO inputs or outputs. */
+/* Parses exactly len bytes as one transaction from the chain, within
+ * consensus bounds only: any size, any number of inputs and outputs the bytes
+ * hold. 0, or -1 for anything malformed or trailing bytes. */
 int gz_tw_tx_parse(const uint8_t *raw, size_t len, gz_tw_tx *tx);
+/* The same, for a rung a member gave: also refuses more than GZ_TW_TX_MAX
+ * bytes, more than GZ_TW_TX_MAX_IO inputs or outputs, an output script over
+ * 10,000 bytes. */
+int gz_tw_tx_parse_rung(const uint8_t *raw, size_t len, gz_tw_tx *tx);
 void gz_tw_tx_free(gz_tw_tx *tx);
-/* Parses the transaction at raw[*off] and advances *off (a block's list). */
+/* Parses the chain transaction at raw[*off] and advances *off (a block's
+ * list), within consensus bounds only. */
 int gz_tw_tx_parse_at(const uint8_t *raw, size_t len, size_t *off, gz_tw_tx *tx);
 
 /* BIP 68 relative lock in blocks of an input's sequence: the lock, or 0 for
@@ -239,7 +245,9 @@ typedef enum gz_tw_persist_kind {
     GZ_TW_P_SESSION = 1,
     GZ_TW_P_STORE = 2,
     GZ_TW_P_EXTEND = 3,
-    GZ_TW_P_DELETE = 4
+    GZ_TW_P_DELETE = 4,
+    GZ_TW_P_ARM = 5,      /* a state blob armed: held past retain_until until its ladders stop (E5) */
+    GZ_TW_P_DISARM = 6    /* every ladder of that blob stopped */
 } gz_tw_persist_kind;
 
 typedef struct gz_tw_persist_rec {
@@ -250,7 +258,8 @@ typedef struct gz_tw_persist_rec {
     uint32_t opened_height;
     uint8_t addr[16];                /* the network address the session was opened from */
     uint8_t prefix[16];              /* its /24 or /48 */
-    /* store, extend, delete */
+    uint8_t used;                    /* has held a blob (11): never expired as empty */
+    /* store, extend, delete, arm, disarm */
     uint8_t locator[GZ_TW_LOCATOR_LEN];
     uint8_t blob_kind;
     uint32_t retain_until;
@@ -313,9 +322,17 @@ int gz_tw_engine_replay(gz_tw_engine *e, const gz_tw_persist_rec *rec);
  * first non-zero value fn returns, or 0. */
 int gz_tw_engine_export(const gz_tw_engine *e, int (*fn)(void *ctx, const gz_tw_persist_rec *rec), void *ctx);
 
-/* Forgets blobs whose retain_until the tip has passed and sessions still
- * empty empty_session_expiry blocks after opening. Returns blobs dropped. */
+/* Forgets blobs whose retain_until the tip has passed, unless armed, and
+ * sessions still empty empty_session_expiry blocks after opening. Returns
+ * blobs dropped. */
 size_t gz_tw_engine_expire(gz_tw_engine *e);
+
+/* E5: an armed state blob stays held, past its retain_until, until every
+ * ladder of it has stopped, across restarts. on = 1 when the scheduler arms
+ * the blob, 0 when its ladders have all stopped; persisted (ARM, DISARM)
+ * only when the state changes. 0, or -1 when the store refused the record
+ * (the scheduler keeps its own copy meanwhile). */
+int gz_tw_engine_pin(gz_tw_engine *e, uint64_t blob_id, int on);
 
 /* A match (4.1, 4.2): every live state blob held under the trigger's
  * locator, from every session. fn gets the session, the blob and an index
@@ -402,8 +419,14 @@ void gz_tw_sched_free(gz_tw_sched *s);
 /* Arms every state blob under the trigger's locator that decrypts under T
  * and passes the cheap checks (E8): its ladders join the scheduler, each
  * keyed by (session, blob, record). A blob already armed is not armed twice.
- * trigger_raw: T's bytes. Returns the ladders added. */
-size_t gz_tw_sched_arm(gz_tw_sched *s, const gz_tw_engine *e, const uint8_t *trigger_raw, size_t trigger_len);
+ * A blob with a running ladder is pinned in the engine (gz_tw_engine_pin),
+ * so it outlives its retain_until and a restart (E5). trigger_raw: T's
+ * bytes. Returns the ladders added. */
+size_t gz_tw_sched_arm(gz_tw_sched *s, gz_tw_engine *e, const uint8_t *trigger_raw, size_t trigger_len);
+
+/* Unpins every armed blob whose ladders have all stopped, so the engine may
+ * expire it. Call after each tick. Returns the blobs released. */
+size_t gz_tw_sched_release(gz_tw_sched *s, gz_tw_engine *e);
 
 /* One pass at a new tip or a new mempool transaction: re-reads every
  * height from ops (E5), moves each ladder and lists its sends: first rung 0
