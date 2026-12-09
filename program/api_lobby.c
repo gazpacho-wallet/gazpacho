@@ -11,9 +11,11 @@
 
 #include <openssl/sha.h>
 
+#include "gazpacho/api_exit.h"
 #include "gazpacho/api_json.h"
 #include "gazpacho/command.h"
 #include "gazpacho/envelope.h"
+#include "gazpacho/exit_engine.h"
 #include "gazpacho/lobby.h"
 #include "gazpacho/node.h"
 #include "gazpacho/terms.h"
@@ -586,12 +588,21 @@ static const gzp_view_obj_t *factory_of(gzp_api_t *a, const char *id)
     return o;
 }
 
+/* The names come from the API's list (api_exit.h), indexed by the engine's
+ * numbers; these say the numbers still agree, so neither list can drift. */
+_Static_assert(GZ_VFA_KIND_TREE == GZ_API_XK_TREE && GZ_VFA_KIND_LEAF_KICKOFF == GZ_API_XK_LEAF_KICKOFF &&
+               GZ_VFA_KIND_LEAF == GZ_API_XK_LEAF && GZ_VFA_KIND_CHANNEL == GZ_API_XK_CHANNEL &&
+               GZ_VFA_KIND_SWEEP == GZ_API_XK_SWEEP, "step kinds: view.h and api_exit.h differ");
+_Static_assert(GZ_XE_ST_PENDING == GZ_API_XS_PENDING && GZ_XE_ST_WAITING == GZ_API_XS_WAITING &&
+               GZ_XE_ST_DUE == GZ_API_XS_DUE && GZ_XE_ST_SENT == GZ_API_XS_SENT &&
+               GZ_XE_ST_CONFIRMED == GZ_API_XS_CONFIRMED && GZ_XE_ST_BURIED == GZ_API_XS_BURIED,
+               "step states: exit_engine.h and api_exit.h differ");
+_Static_assert(GZ_XE_END_TREE_PATH_DONE == GZ_API_XE_TREE_PATH_DONE && GZ_XE_END_HOST_TIMEOUT == GZ_API_XE_HOST_TIMEOUT &&
+               GZ_XE_END_UNEXPLAINED == GZ_API_XE_UNEXPLAINED && GZ_XE_END_HOST_RECOVERED == GZ_API_XE_HOST_RECOVERED &&
+               GZ_XE_END_FUNDING_SPENT == GZ_API_XE_FUNDING_SPENT, "ended_how: exit_engine.h and api_exit.h differ");
+
 int gzp_api_exit_progress_json(gzp_api_t *a, gz_jw *w, const char *id)
 {
-    static const char *kinds[] = {"tree", "tree", "leaf_kickoff", "leaf", "channel", "sweep"};
-    static const char *states[] = {"pending", "pending", "waiting", "due", "sent", "confirmed", "buried"};
-    static const char *hows[] = {"unknown", "tree_path_done", "host_timeout", "unexplained_spend",
-                                 "host_timeout_recovered", "funding_spent_elsewhere"};
     const gzp_view_obj_t *o = factory_of(a, id);
     gz_bytes_t v, st;
     int state;
@@ -621,15 +632,15 @@ int gzp_api_exit_progress_json(gzp_api_t *a, gz_jw *w, const char *id)
             for (int k = 0; k < 32; k++) disp[k] = s[2 + 31 - k];   /* txids are shown reversed (display order) */
             hex(disp, 32, tx);
             gz_jw_obj(w);
-            gz_jw_kstr(w, "kind", s[0] < 6 ? kinds[s[0]] : "tree");
-            gz_jw_kstr(w, "state", s[1] < 7 ? states[s[1]] : "pending");
+            gz_jw_kstr(w, "kind", gz_api_exit_name(gz_api_exit_kind, GZ_API_XK_N, s[0], "tree"));
+            gz_jw_kstr(w, "state", gz_api_exit_name(gz_api_exit_state, GZ_API_XS_N, s[1], "pending"));
             gz_jw_kstr(w, "txid", tx);
             gz_jw_end_obj(w);
         }
     }
     gz_jw_end_arr(w);
     gz_jw_kbool(w, "done", state == GZ_VFA_EXIT_ENDED);
-    if (field(o, GZ_VFA_EXIT_ENDED_HOW, &v) && v.len == 1) gz_jw_kstr(w, "ended_how", v.data[0] < 6 ? hows[v.data[0]] : "unknown");
+    if (field(o, GZ_VFA_EXIT_ENDED_HOW, &v) && v.len == 1) gz_jw_kstr(w, "ended_how", gz_api_exit_name(gz_api_exit_ended, GZ_API_XE_N, v.data[0], "unknown"));
     gz_jw_kbool(w, "at_risk", field(o, GZ_VFA_EXIT_AT_RISK, &v) && v.len == 1 && v.data[0]);
     gz_jw_end_obj(w);
     gz_jw_end_obj(w);

@@ -88,6 +88,7 @@ static const char *const ATTENTION[][2] = {
     {"host_sweep_below_floor", "important"},  /* 15.6 (S1.5, INTERIM) */
     {"host_recovery_held", "important"},    /* 15.6 (S1.5, INTERIM) */
     {"host_recovery_unplanned", "at_risk"}, /* 15.6 (S1.5, INTERIM) */
+    {"host_recovery_unheld", "at_risk"},    /* 15.6 (S1.5, INTERIM): the signer refused the take-back; UX-D9 */
 };
 
 const char *gz_attention_tier(const char *code, int at_risk_override)

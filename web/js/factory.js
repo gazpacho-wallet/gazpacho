@@ -26,10 +26,10 @@
   /* SC-2, SC-11: how a factory ended, or why it never started (16.1). */
   function ended(f) {
     var on = typeof f.ended_at === "number" ? " " + u.day(f.ended_at, true) : "", how = f.ended_how;
-    if (how === "host_timeout") return ui.notice("", "Ended" + on + ":", "your host took back the factory's coins at its end date. You were owed nothing, and nothing was lost.");
-    if (how === "left_alone") return ui.notice("", "Ended" + on + ":", "you left alone. Your branch is on chain.");
-    if (how === "host_timeout_recovered") return ui.notice("ok", "Ended" + on + ":", "the factory's coins came back to this wallet.");
-    if (how === "funding_spent_elsewhere") return ui.notice("warn", "Ended" + on + ":", "the factory's funding was spent by something other than its tree.");
+    var text = W.lookup(W.exitEnded, how) ? W.exitEnded[how] : null;
+    var cls = how === "host_timeout_recovered" || how === "tree_path_done" ? "ok"
+      : how === "unexplained_spend" ? "bad" : how === "funding_spent_elsewhere" ? "warn" : "";
+    if (text) return ui.notice(cls, "Ended" + on + ":", text);
     return ui.notice("", "Ended" + on + ".", how ? "unknown state (" + String(how) + ")" : "");
   }
 

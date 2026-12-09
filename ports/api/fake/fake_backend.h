@@ -124,6 +124,9 @@ typedef struct gz_fake {
     int lv_state;                     /* leaving alone: 0 live, 1 leaving, 2 ended */
     int lv_step;
     int lv_late, lv_outbid, lv_neighbour;
+    int lv_how;                       /* ended: the exit engine's ended_how (api_exit.h GZ_API_XE_*) */
+    int lv_risk;
+    int lv_fee;                       /* the leave preview's fee_sat_estimate (0: paid by the anchors) */                      /* exit_progress.at_risk: an unexplained spend of the path seen */
     char lv_next[24];                 /* the next leave-alone preview answers this */
     int lv_previews;
     int fw_level;                     /* the stuck funding: 0 none, 1 normal, 2 amber, 3 red, 4 spend-back sent, 5 spent back */
@@ -145,7 +148,7 @@ void gz_fake_release(gz_fake *f);
  * restart, host-locked N, member-removed, host-moves-fee, join-second,
  * host-counts-unsigned, host-counts-signed; and Slice 1.5's: s15, recover-next
  * CODE, recover-step, recover-auto, recover-none, leave-next CODE, leave-step,
- * leave-late, leave-outbid, neighbour-left, host-funding, member-funding,
+ * leave-late, leave-outbid, leave-at-risk, leave-end ENDED_HOW, leave-fee N, leave-expire, neighbour-left, host-funding, member-funding,
  * funding-wait normal|amber|red|spend-back|spent-back, speed-up-handle
  * change|none, attention CODE, member-joined, schedule-empty, schedule-off.
  * Any thread. 0, or -1 for a line it does not know. */

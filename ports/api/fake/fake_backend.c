@@ -13,6 +13,7 @@
 #include <openssl/sha.h>
 
 #include "fake_backend.h"
+#include "gazpacho/api_exit.h"
 
 #define LOBBY_ID "lob_7k2q"
 #define LOBBY2_ID "lob_b19d"
@@ -1571,40 +1572,50 @@ static void s15_recover_progress(gz_jw *w, gz_fake *f)
     if (s < 3) gz_jw_kint(w, "first_valid_height", RC_AUTO);
     else gz_jw_knull(w, "first_valid_height");
     gz_jw_kbool(w, "done", s >= 6);
-    gz_jw_kstr(w, "ended_how", s >= 6 ? "host_timeout_recovered" : NULL);
+    gz_jw_kstr(w, "ended_how", s >= 6 ? gz_api_exit_ended[GZ_API_XE_HOST_RECOVERED] : NULL);
     gz_jw_end_obj(w);
 }
 
-/* exit_progress (16.3): four steps; lv_step moves each through sent, confirmed, buried */
+/* exit_progress (16.3), in the shape program/api_lobby.c writes it and with
+ * only the exit engine's values (api_exit.h, the program's own list): four
+ * steps, each with its txid (the tree is signed before Live); lv_step moves
+ * step i through waiting, sent, confirmed and buried, one stride behind the
+ * step before. blocks_left counts the steps not yet confirmed, as the engine
+ * does; ended_how only once ended; at_risk always. */
+#define LV_BURIED_AT 6       /* the last step (3) is buried at lv_step 3 + 3 */
+static int s15_leave_state(const gz_fake *f, int i)
+{
+    int t = f->lv_step - i;
+    return t >= 3 ? GZ_API_XS_BURIED : t >= 1 ? GZ_API_XS_CONFIRMED : t == 0 ? GZ_API_XS_SENT
+         : t == -1 ? GZ_API_XS_WAITING : GZ_API_XS_PENDING;
+}
 static void s15_leave_progress(gz_jw *w, gz_fake *f)
 {
-    static const char *const KIND[] = {"tree", "tree", "leaf_kickoff", "leaf"};
-    int i;
+    static const int KIND[] = {GZ_API_XK_TREE, GZ_API_XK_TREE, GZ_API_XK_LEAF_KICKOFF, GZ_API_XK_LEAF};
+    int i, left = 0;
     gz_jw_obj(w);
     gz_jw_kint(w, "started_height", TIP);
-    gz_jw_kstr(w, "started_by", "you");                 /* UX-S10, proposed */
     gz_jw_knull(w, "amount_sat");                       /* nothing of the member's inside (Slice 1.5) */
     gz_jw_kint(w, "fee_sat_so_far", 0);
-    gz_jw_kint(w, "blocks_left", f->lv_step >= 8 ? 0 : 4 - f->lv_step / 2);
+    for (i = 0; i < 4; i++)
+        if (s15_leave_state(f, i) != GZ_API_XS_CONFIRMED && s15_leave_state(f, i) != GZ_API_XS_BURIED) left++;
+    gz_jw_kint(w, "blocks_left", f->lv_state == 2 ? 0 : left);
     gz_jw_key(w, "steps");
     gz_jw_arr(w);
     for (i = 0; i < 4; i++) {
-        int s = f->lv_step - 2 * i;
         char tx[65];
         memcpy(tx, LV_TXID, 65);
         tx[0] = (char)('0' + i);
         gz_jw_obj(w);
-        gz_jw_kstr(w, "kind", KIND[i]);
-        gz_jw_kstr(w, "state", s >= 2 ? "buried" : s == 1 ? "confirmed" : s == 0 ? "sent" : s >= -2 ? "waiting" : "pending");
-        gz_jw_kstr(w, "txid", s >= 0 ? tx : NULL);
-        gz_jw_key(w, "wait");
-        if (s == -1 || s == -2) s15_date(w, "leave_step_due", TIP + i + 1, "next_date_takes_over");
-        else gz_jw_null(w);
+        gz_jw_kstr(w, "kind", gz_api_exit_kind[KIND[i]]);
+        gz_jw_kstr(w, "state", gz_api_exit_state[s15_leave_state(f, i)]);
+        gz_jw_kstr(w, "txid", tx);
         gz_jw_end_obj(w);
     }
     gz_jw_end_arr(w);
-    gz_jw_kbool(w, "done", f->lv_step >= 8);
-    gz_jw_kstr(w, "ended_how", f->lv_step >= 8 ? "left_alone" : NULL);
+    gz_jw_kbool(w, "done", f->lv_state == 2);
+    if (f->lv_state == 2) gz_jw_kstr(w, "ended_how", gz_api_exit_name(gz_api_exit_ended, GZ_API_XE_N, f->lv_how, "unknown"));
+    gz_jw_kbool(w, "at_risk", f->lv_risk);
     gz_jw_end_obj(w);
 }
 
@@ -1629,7 +1640,9 @@ static void s15_factory(gz_jw *w, gz_fake *f, const char *id, int row)
     gz_jw_kstr(w, "state", state);
     gz_jw_kint(w, "members", host ? 4 : 30);
     if (ended) {
-        gz_jw_kstr(w, "ended_how", host ? "host_timeout_recovered" : mine ? "left_alone" : "host_timeout");
+        gz_jw_kstr(w, "ended_how", host ? gz_api_exit_ended[GZ_API_XE_HOST_RECOVERED]
+                                   : mine ? gz_api_exit_name(gz_api_exit_ended, GZ_API_XE_N, f->lv_how, "unknown")
+                                   : gz_api_exit_ended[GZ_API_XE_HOST_TIMEOUT]);
         gz_jw_kint(w, "ended_at", host || mine ? T0 : T0 - 30 * 86400);   /* UX plan SC-2, proposed */
     }
     if (strcmp(state, "abandoned") == 0) gz_jw_kbool(w, "still_watched", strcmp(id, AW15) == 0);
@@ -1809,7 +1822,7 @@ static void s15_leave_preview(gz_jw *w, gz_fake *f)
     gz_jw_obj(w);
     gz_jw_kstr(w, "preview_id", id);
     gz_jw_kint(w, "amount_sat_estimate", 0);
-    gz_jw_kint(w, "fee_sat_estimate", 0);
+    gz_jw_kint(w, "fee_sat_estimate", f->lv_fee);
     gz_jw_kint(w, "blocks", 4);
     gz_jw_kint(w, "transactions", 4);
     gz_jw_key(w, "done_by");
@@ -1819,7 +1832,7 @@ static void s15_leave_preview(gz_jw *w, gz_fake *f)
     gz_jw_kraw(w, "needs", "[\"app_running\"]");
     gz_jw_kint(w, "fee_coins_sat", 0);
     gz_jw_kstr(w, "fee_cover", "enough");
-    gz_jw_kstr(w, "fee_paid_from", "anchors");
+    gz_jw_kstr(w, "fee_paid_from", f->lv_fee ? "wallet" : "anchors");
     gz_jw_kraw(w, "cheaper_ways", "[\"wait_for_end\"]");
     gz_jw_kbool(w, "nothing_inside", 1);                 /* UX-S10, proposed */
     gz_jw_kint(w, "affects_members", 3);                 /* UX-S10, proposed */
@@ -2251,7 +2264,26 @@ static int s15_cmd(gz_fake *f, const char *line, int *n_factory, int *n_host, in
     } else if (strncmp(line, "leave-next ", 11) == 0) {
         snprintf(f->lv_next, sizeof f->lv_next, "%s", line + 11);
     } else if (strcmp(line, "leave-step") == 0) {
-        if (f->lv_state == 1 && ++f->lv_step >= 8) { f->lv_state = 2; f->lv_late = f->lv_outbid = 0; }
+        if (f->lv_state == 1 && ++f->lv_step >= LV_BURIED_AT) {
+            f->lv_state = 2;
+            f->lv_how = GZ_API_XE_TREE_PATH_DONE;
+            f->lv_late = f->lv_outbid = 0;
+        }
+    } else if (strncmp(line, "leave-end ", 10) == 0) {
+        /* the exit ends another way the engine knows (exit.md 6.8): by its name in the program's list */
+        int k, how = 0;
+        for (k = 1; k < GZ_API_XE_N; k++)
+            if (strcmp(line + 10, gz_api_exit_ended[k]) == 0) how = k;
+        if (!how || f->lv_state != 1) return -1;
+        f->lv_state = 2;
+        f->lv_how = how;
+        f->lv_late = f->lv_outbid = 0;
+    } else if (strncmp(line, "leave-fee ", 10) == 0) {
+        f->lv_fee = atoi(line + 10);
+    } else if (strcmp(line, "leave-expire") == 0) {
+        f->lv_previews++;                               /* a new block: the preview on screen is not the plan now */
+    } else if (strcmp(line, "leave-at-risk") == 0) {
+        f->lv_risk = 1;
     } else if (strcmp(line, "leave-late") == 0) {
         f->lv_late = 1;
     } else if (strcmp(line, "leave-outbid") == 0) {
@@ -2324,6 +2356,7 @@ static void s15_status(gz_fake *f, gz_api_status_facts *s)
     if (!f->s15 || f->wallet != GZ_API_WALLET_UNLOCKED) return;
     if (f->lv_state == 1 && f->lv_late) ATT15("att_15h", "exit_step_late", MF15, "{\"step\":3}");
     if (f->lv_state == 1 && f->lv_outbid) ATT15("att_15i", "exit_step_held_back", MF15, "{\"step\":2}");
+    if (f->lv_risk) ATT15("att_15k", "unexplained_spend", MF15, "{}");   /* the engine's S8 note (exit.md 6.8) */
     if (f->lv_neighbour && f->lv_state == 0) ATT15("att_15j", "branch_partly_on_chain", MF15, "{}");
 #undef ATT15
 }

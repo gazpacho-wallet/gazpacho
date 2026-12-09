@@ -215,6 +215,35 @@
     abandoned: "Start abandoned", dead: "Can never be funded", ended: "Ended",
     exiting: "Leaving alone"
   };
+  /* The exit engine's values (spec/local-api.md 16.3; ports/api/exit_names.c is
+     the list, and tests/web/check_static.py fails if one has no words here).
+     Each says only what the chain shows (owner decision Q10). */
+  var exitKinds = {
+    tree: "Opens the tree", leaf_kickoff: "Opens your leaf", leaf: "Your leaf", channel: "Your channel",
+    sweep: "Takes back the coins", distribution: "The payout"
+  };
+  var exitSteps = {
+    pending: "not reached yet", waiting: "waits until the step before is confirmed", due: "due now",
+    sent: "sent, not confirmed yet", confirmed: "confirmed", buried: "buried"
+  };
+  /* a factory's end, on its screen */
+  var exitEnded = {
+    unknown: null,
+    tree_path_done: "you left alone. Your branch is on chain: every step of it is buried.",
+    host_timeout: "your host took back the factory's coins at its end date. You were owed nothing, and nothing was lost.",
+    unexplained_spend: "a transaction Gazpacho did not make spent part of the factory's tree. Ask for help.",
+    host_timeout_recovered: "the factory's coins came back to this wallet.",
+    funding_spent_elsewhere: "the factory's funding was spent by something other than its tree."
+  };
+  /* a member's leaving, ended: [class, headline, text] */
+  var leaveEnded = {
+    unknown: ["warn", "Ended.", "Gazpacho cannot say how. See Activity."],
+    tree_path_done: ["ok", "Done.", "Your branch is on chain: every step of it is buried. This factory shows as Ended."],
+    host_timeout: ["", "Ended before your branch went on chain.", "Your host's take-back of the factory's coins confirmed first, so the rest of your branch never will. Nothing of yours was inside, so nothing was lost."],
+    unexplained_spend: ["bad", "Stopped.", "A transaction Gazpacho did not make spent part of your branch, so leaving cannot go on. Ask for help."],
+    host_timeout_recovered: ["", "Ended.", "The factory's coins went back to its host."],
+    funding_spent_elsewhere: ["bad", "Stopped.", "The factory's funding was spent by something other than its tree, so your branch cannot go on chain."]
+  };
   var chain = {
     agree: "servers agree", lagging: "servers agree; one is behind", catching_up: "still loading",
     one_source: "only one server answers", disagree: "servers disagree", unreachable: "no server answers",
@@ -285,6 +314,7 @@
     host_recovery_held: "Some outputs of a factory you host are not taken back, because a member below them is owed.",
     host_recovery_unplanned: "A factory you host went live without a recovery plan. Gazpacho cannot take back its coins by itself. Ask for help before the end date.",
     host_recovery_unheld: "Gazpacho's signer refused to sign a factory's take-back. Nothing was sent. Ask for help.",
+    unexplained_spend: "A transaction Gazpacho did not make spent part of a factory you are leaving. Keep the app running and ask for help.",
     exit_step_late: "Leaving a factory is behind: a step is not confirmed by its date. Keep the app running; Gazpacho sends it again each block.",
     exit_step_held_back: "Someone else attached a higher fee to a step of your leaving. Gazpacho cannot outbid it; the step confirms when they pay.",
     branch_partly_on_chain: "Part of your branch is on chain because another member left alone. Nothing of yours is at risk."
@@ -437,7 +467,8 @@
     errorText: errorText, waitText: waitText, failuresText: failuresText, known: known, lookup: lookup,
     conditionNames: conditionNames, conditionUnits: conditionUnits, fitTerms: fitTerms, fitResults: fitResults,
     fitClass: fitClass, refusedWhich: refusedWhich, stages: stages, seats: seats, rounds: rounds, hostRounds: hostRounds, checks: checks,
-    funding: funding, factoryStates: factoryStates, chain: chain, watching: watching, dateKinds: dateKinds,
+    funding: funding, factoryStates: factoryStates, exitKinds: exitKinds, exitSteps: exitSteps, exitEnded: exitEnded,
+    leaveEnded: leaveEnded, chain: chain, watching: watching, dateKinds: dateKinds,
     atZero: atZero, provenance: provenance, attention: attention, tiers: tiers, activityKinds: activityKinds,
     who: who, byItself: byItself, rules: rules, problems: problems, cannotOpen: cannotOpen, headline: headline, dateText: dateText,
     when: when, dueAt: dueAt,

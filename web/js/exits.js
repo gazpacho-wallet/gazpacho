@@ -12,10 +12,6 @@
   "use strict";
   var gz = window.gz, u = gz.util, h = u.h, W = gz.words, ui = gz.ui, api = gz.api;
 
-  var STEP = { pending: "not reached yet", waiting: "waits until the step before is confirmed", due: "due now",
-    sent: "sent", confirmed: "confirmed", buried: "buried" };
-  var KIND = { tree: "Opens the tree", leaf_kickoff: "Opens your leaf", leaf: "Your leaf", channel: "Your channel", sweep: "Takes back the coins", payout: "The payout" };
-
   /* A date object or a height, as the screens say it: date first. */
   function whenOf(d, height) {
     if (d && typeof d === "object") return W.when(d);
@@ -26,7 +22,7 @@
     var ol = h("ol", { class: "steps", id: id });
     (list || []).forEach(function (s) {
       ol.appendChild(h("li", { "data-state": s.state, "data-kind": s.kind },
-        W.known(KIND, s.kind), " · ", W.known(STEP, s.state),
+        W.known(W.exitKinds, s.kind), " · ", W.known(W.exitSteps, s.state),
         s.wait && (s.state === "waiting" || s.state === "pending") ? " · next: " + W.when(s.wait) : "",
         s.txid ? h("span", { class: "mute" }, " · " + u.shortHex(s.txid)) : null));
     });
@@ -143,18 +139,29 @@
   }
 
   /* ---- leaving alone (SC-7, SC-8) ---- */
+  /* SC-8, from exit_progress as the program reports it (16.3): how it ended
+     (ended_how), and at_risk while a transaction Gazpacho did not make has spent
+     part of the branch. Only what the chain shows (Q10). */
   function leaveCard(id, p) {
-    return h("section", { class: "card", id: "leaving", "data-done": p.done ? "true" : "false" }, h("h2", {}, "Leaving alone"),
-      p.done ? ui.notice("ok", "Done.", "Your branch is on chain. This factory shows as Ended.")
-        : h("p", {}, p.started_by === "you" || !p.started_by ? "You started this." : "It started by itself."),
+    var risk = p.at_risk === true, end = p.done ? W.lookup(W.leaveEnded, p.ended_how) || W.leaveEnded.unknown : null;
+    return h("section", { class: "card", id: "leaving", "data-done": p.done ? "true" : "false",
+      "data-ended": p.done ? String(p.ended_how || "unknown") : null, "data-at-risk": risk ? "true" : "false" }, h("h2", {}, "Leaving alone"),
+      end ? ui.notice(end[0], end[1], end[2]) : null,
+      !p.done && risk ? h("div", { class: "notice bad", role: "alert", id: "leave-at-risk" }, h("b", {}, "At risk:"),
+        " a transaction Gazpacho did not make spent part of your branch. Keep the app running and ask for help.") : null,
+      !p.done && p.started_by ? h("p", {}, p.started_by === "you" ? "You started this." : "It started by itself.") : null,
       steps(p.steps, "leave-steps"),
-      p.done ? null : h("p", { class: "mute" }, "Nothing to do. Keep the app running; the next step goes out by itself."));
+      !p.done && typeof p.blocks_left === "number" && p.blocks_left > 0
+        ? h("p", { id: "leave-left" }, u.count(p.blocks_left, "step", "steps") + " not confirmed yet; at least " + u.plural(p.blocks_left, "block") + " to go.") : null,
+      p.done || risk ? null : h("p", { class: "mute" }, "Nothing to do. Keep the app running; the next step goes out by itself."));
   }
 
   function leaveScreen(params) {
-    var id = params[0], box = h("div", { id: "leave-msg" });
+    var id = params[0], box = h("div", { id: "leave-msg" }), note = expired["leave " + id] ? "The plan changed. Here is the new one." : null;
+    delete expired["leave " + id];
     function draw(f, pv) {
       var rid = u.requestId(), nothing = pv.nothing_inside === true || pv.amount_sat_estimate === 0;
+      var fee = typeof pv.fee_sat_estimate === "number" ? pv.fee_sat_estimate : null;
       var n = typeof pv.transactions === "number" ? pv.transactions : pv.blocks;
       var go = ui.button("Leave this factory alone", function () {
         ui.run(go, box, function () {
@@ -169,19 +176,28 @@
           }).then(function () {
             ui.toast("Leaving started. Each step goes out by itself.");
             gz.app.go("/factory/" + id);
+          }, function (e) {
+            if (e && e.code === "preview_expired") {
+              /* never sent again: a new preview, said so */
+              expired["leave " + id] = true;
+              gz.app.redraw();
+              return null;
+            }
+            throw e;
           });
         });
       }, "danger");
       return h("div", { id: "leave", "data-preview": pv.preview_id },
         h("p", { class: "crumb" }, h("a", { href: "#/factory/" + id }, u.quoted(f.name))),
         h("h1", {}, "Leave this factory alone"),
-        nothing ? h("p", { class: "lead" }, h("b", {}, "Leaving gets you nothing back: nothing of yours is inside."))
-          : h("p", { class: "lead" }, "You get, on chain: about " + u.sats(pv.amount_sat_estimate) + ". It costs about " + u.sats(pv.fee_sat_estimate) + "."),
+        note ? ui.notice("warn", note, null) : null,
+        h("p", { class: "lead" }, nothing ? h("b", {}, "Leaving gets you nothing back: nothing of yours is inside.")
+          : "You get, on chain: about " + u.sats(pv.amount_sat_estimate) + ".", fee > 0 ? " It costs about " + u.sats(pv.fee_sat_estimate) + " in fees." : null),
         nothing || (pv.cheaper_ways || []).length ? ui.notice("ok", "Cheaper: wait.", "At the end your host takes back its coins and you need do nothing.") : null,
-        h("p", { id: "leave-what" }, "You can leave without the host and without the other members. It puts your branch of the tree on chain: " +
+        h("p", { id: "leave-what" }, "You can leave without the host and without the other members. It puts your part of the factory on chain: " +
           (typeof n === "number" ? u.count(n, "transaction", "transactions") + ", one per block" : "one transaction per block") +
           (pv.done_by ? ", done by " + W.when(pv.done_by) : typeof pv.blocks === "number" ? ", done in about " + u.plural(pv.blocks, "block") : "") + ". " +
-          (pv.fee_paid_from === "anchors" || nothing ? "Fees are paid from the tree's own anchors; you pay nothing." : "") +
+          (fee === 0 ? (pv.fee_paid_from === "anchors" ? "The fees come from small outputs the tree keeps for them; you pay nothing." : "Its fee estimate is 0 sats.") : "") +
           (typeof pv.affects_members === "number" && pv.affects_members > 0
             ? " Other members under your branch (" + u.number(pv.affects_members) + ") can then no longer move with the group." : "")),
         pv.fee_cover === "short" || pv.fee_cover === "none"

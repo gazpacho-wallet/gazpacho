@@ -2973,7 +2973,8 @@ static void test_s15_leave_alone_kind_a(void)
     snprintf(body, sizeof body, "{\"request_id\":\"req_leave_00000002\",\"preview_id\":\"%s\",\"confirm\":\"leave_alone\","
                                 "\"confirm_amount_sat_estimate\":0,\"passphrase\":\"" GZ_FAKE_PASSPHRASE "\"}", pv);
     api(&x, &r, "POST", "/api/v1/factories/fac_m015/leave-alone", body, NULL);
-    CHECK(r.status == 202 && strstr(r.body, "\"started_by\":\"you\""));
+    CHECK(r.status == 202 && strstr(r.body, "\"done\":false") && strstr(r.body, "\"at_risk\":false") &&
+          strstr(r.body, "\"state\":\"sent\""));                  /* exit_progress, in the program's shape: step 0 sent */
     resp_free(&r);
     CHECK(FAKE_READ(&x, x.fake.lv_state) == 1);
     fx_stop(&x);

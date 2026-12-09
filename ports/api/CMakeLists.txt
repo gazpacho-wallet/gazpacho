@@ -34,7 +34,7 @@ add_custom_command(
   VERBATIM)
 
 add_library(gazpacho_api STATIC
-  json.c util.c http.c route.c session.c derive.c events.c status.c peer.c static.c server.c
+  json.c util.c http.c route.c session.c derive.c events.c status.c peer.c static.c server.c exit_names.c
   ${CMAKE_CURRENT_BINARY_DIR}/static_files.c)
 set_target_properties(gazpacho_api PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 target_include_directories(gazpacho_api
