@@ -13,6 +13,9 @@
  * composite's own actions and a merge's record array (static assertions
  * below), so a list is never too small in the middle of a step. */
 #include "internal.h"
+#ifdef GZ_TEST_KINDS
+#include "gazpacho/test_engine.h"
+#endif
 #include <string.h>
 
 gz_status_t gz_c_resume(gz_node_t *c, int eng, gz_action_list_t *out, int *more);
@@ -27,14 +30,14 @@ gz_status_t gz_c_release_held(gz_node_t *c, int eng, gz_action_list_t *out);
 #define LIST_ACTIONS_NEEDED (NP_MAX_STEP_ACTIONS + GZ_NODE_N_TEST * TE_MAX_STEP_ACTIONS + \
                              GZ_NODE_MAX_SLOTS * TS_MAX_STEP_ACTIONS + SLOT_MAX_TIMERS + LS_MAX_STEP_ACTIONS + \
                              GZ_NODE_MAX_SLOTS * 4 + SG_MAX_STEP_ACTIONS + \
-                             GZ_NODE_FD_STEP_ACTIONS + GZ_NODE_FD_ARCH)
+                             GZ_NODE_FD_STEP_ACTIONS + GZ_NODE_FD_ARCH + XS_MAX_STEP_ACTIONS)
 /* With the signing engine's worst step: an event reaches it and at most one
  * lobby (a message, a tick, an outcome; or a lobby's start and its begin). */
 #define LIST_BYTES_NEEDED (NP_MAX_STEP_BYTES + GZ_NODE_N_TEST * TE_MAX_STEP_BYTES + \
                            GZ_NODE_MAX_SLOTS * TS_MAX_STEP_BYTES + GZ_ACTION_MERGE_BYTES(GZ_NODE_LIST_ACTIONS) + \
                            LS_MAX_STEP_BYTES + GZ_NODE_MAX_SLOTS * 8192u + SG_MAX_STEP_BYTES + \
                            GZ_NODE_FD_STEP_BYTES + GZ_NODE_FD_ARCH * (GZ_SIGN_REC_ARCHIVED_MAX + 64u) + \
-                           GZ_ACTION_MERGE_BYTES(GZ_NODE_LIST_ACTIONS))
+                           GZ_ACTION_MERGE_BYTES(GZ_NODE_LIST_ACTIONS) + XS_MAX_STEP_BYTES)
 _Static_assert(NP_MAX_LISTED <= GZ_NODE_MAX_SLOTS, "a listing reaches no more engines than there are slots");
 _Static_assert(LIST_ACTIONS_NEEDED <= GZ_NODE_LIST_ACTIONS, "GZ_NODE_LIST_ACTIONS below the engines' worst steps");
 _Static_assert(LIST_BYTES_NEEDED <= GZ_NODE_LIST_BYTES, "GZ_NODE_LIST_BYTES below the engines' worst steps");
@@ -64,6 +67,7 @@ gz_status_t gz_node_init(gz_node_t *c, const gz_ports_t *ports, const gz_node_co
     c->err_status = GZ_OK;
     c->tip = cfg->tip;
     for (int i = 0; i < NP_MAX_CONNS; i++) c->np.conns[i].slot = -1;
+    gz_xs_init(c);                     /* the exit engines, with the caller's memory (P4) */
     gz_status_t sst = gz_sg_init(c);   /* the signing engine, with a secp256k1 context */
     if (sst != GZ_OK) return sst;
     if ((sst = gz_fd_init(c)) != GZ_OK) return sst;   /* the funding engine, beside it (P4.6) */
@@ -147,6 +151,8 @@ static gz_status_t load_record(gz_node_t *c, const gz_record_t *rec, gz_batch_id
     /* A Round record to the signing engine, which finds its lobby by scope. */
     if (area == GZ_AREA_ROUND && c->sign_on) return gz_sign_load(c->sign, rec, at);
     if (area == GZ_AREA_FUNDING && c->fund_on) return gz_fund_load(c->fund, rec, at);
+    /* Exit and Watch records to the exit engines (P4); a node without them stops. */
+    if (area == GZ_AREA_EXIT || area == GZ_AREA_WATCH) return gz_xs_load(c, rec, at);
 #ifdef GZ_TEST_KINDS
     if (area == 0x7e5au) return gz_ss_load(c, rec); /* the signing stand-in's */
 #endif
@@ -278,6 +284,13 @@ static gz_status_t resume_step(gz_node_t *c, gz_action_list_t *out, int *finishe
             gz_sg_started(c);
             if ((st = gz_c_release_held(c, ENG_SIGN, out)) != GZ_OK) return st;
         }
+        /* The exit engines (P4): every step journaled sent, again, first. */
+        if (gz_xs_on(c) && !c->resumed[ENG_EXIT]) {
+            if ((st = gz_c_resume(c, ENG_EXIT, out, &more)) != GZ_OK) return st;
+            if (more) return GZ_OK;
+            c->resumed[ENG_EXIT] = 1;
+            if ((st = gz_c_release_held(c, ENG_EXIT, out)) != GZ_OK) return st;
+        }
         c->resume_at = R_SLOT0;
         return GZ_OK;
     case R_FUND:
@@ -376,6 +389,8 @@ static gz_status_t on_chain(gz_node_t *c, const gz_event_t *ev, gz_action_list_t
         if (st == GZ_OK && c->fund_on) st = gz_c_bracket(c, ENG_FUNDING, ev, out);
         /* A member's signing engine: C11's funding deadline of its Complete rounds (review B of PR 81, B-1). */
         if (st == GZ_OK && c->sign_on && !c->cfg.host) st = gz_c_bracket(c, ENG_SIGN, ev, out);   /* RULE-NODE:TIP_TO_SIGNING */
+        /* The exit engines judge their dates and decide at a synced tip (P4). */
+        if (st == GZ_OK && gz_xs_on(c)) st = gz_c_bracket(c, ENG_EXIT, ev, out);
         /* A host lobby whose automatic start waits for funds is asked again (review B of #55, M-1). */
         if (st == GZ_OK && c->cfg.host) st = gz_ls_funds_recheck(c, out);
         return st;
@@ -393,9 +408,15 @@ static gz_status_t on_chain(gz_node_t *c, const gz_event_t *ev, gz_action_list_t
             if (mask & (1u << e)) st = gz_c_bracket(c, e, ev, out);
         }
         return st;
-    case GZ_CHAIN_BROADCAST_RESULT: /* the funding engine's (P4.5) */
-        if (c->fund_on) return gz_c_bracket(c, ENG_FUNDING, ev, out);
-        break;
+    case GZ_CHAIN_BROADCAST_RESULT:
+        /* To every engine that broadcasts, each taking only its own txids: the
+         * funding engine's (P4.5) and the exit engines' (P4); no early return,
+         * so no engine starves another (review of #135, L2). With neither,
+         * it is dropped and counted, as on main. */
+        if (!c->fund_on && !gz_xs_on(c)) break;
+        if (c->fund_on) st = gz_c_bracket(c, ENG_FUNDING, ev, out);
+        if (st == GZ_OK && gz_xs_on(c)) st = gz_c_bracket(c, ENG_EXIT, ev, out);
+        return st;
     case GZ_CHAIN_SCRIPT_SPENT:     /* retired */
         break;
     }
@@ -440,12 +461,36 @@ static gz_status_t on_command_in(gz_node_t *c, const gz_event_t *ev, gz_action_l
     if (gz_rec_find(cmd, GZ_CMD_REC_COMMAND, &v) == 1 && v.len == 2) code = gz_get_u16(v.data);
     /* An API request's id, and the pause, first (api.c); then the API's own. */
     if (code && (GZ_CMD_RANGE(code) == GZ_CMD_RANGE_LOBBY || GZ_CMD_RANGE(code) == GZ_CMD_RANGE_NODE ||
-                 GZ_CMD_RANGE(code) == GZ_CMD_RANGE_API)) {
+                 GZ_CMD_RANGE(code) == GZ_CMD_RANGE_API || GZ_CMD_RANGE(code) == GZ_CMD_RANGE_EXIT)) {   /* M4 */
         int done = 0;
         gz_status_t st = gz_api_precheck(c, code, cmd, out, &done);
         if (st != GZ_OK || done) return st;
     }
     if (code && GZ_CMD_RANGE(code) == GZ_CMD_RANGE_API) return gz_api_command(c, code, cmd, out);
+    /* Leaving alone (P4): the exit engines', or 503 without their memory. */
+    if (code && GZ_CMD_RANGE(code) == GZ_CMD_RANGE_EXIT) {
+        /* In the node's bracket, the exit engines' step inline, so that the
+         * request id is kept after the result (api.c, as a lobby's command;
+         * M4): a retry is answered again, never acted twice. */
+        gz_status_t st = gz_c_node_bracket_begin(c, out);
+        size_t from = out->count;
+        if (st == GZ_OK && gz_xs_on(c)) {
+            c->xs_cmd = cmd;
+            st = gz_c_slot_inline(c, ENG_EXIT, gz_xs_command_inline, out);
+            if (st == GZ_OK) st = gz_xs_views(c, 0, out);
+        } else if (st == GZ_OK) {
+            st = np_command_result(out, cmd, 503, "exit_unavailable");
+        }
+        if (st == GZ_OK) st = gz_api_after(c, cmd, from, out);
+        if (st != GZ_OK) {
+            c->bracket_on = 0;
+            return st;
+        }
+        return gz_c_node_bracket_end(c, out);
+    }
+#ifdef GZ_TEST_KINDS
+    if (code == GZ_TE_CMD_EXIT_LIVE && gz_xs_on(c)) return gz_c_bracket(c, ENG_EXIT, ev, out);
+#endif
     /* The funding engine's (0x03xx: the person's confirm). */
     if (code && (code >> 8) == 0x03u && c->fund_on) return gz_c_bracket(c, ENG_FUNDING, ev, out);
     /* The lobby's commands and the signing gate's (lobbyslot.c). */
