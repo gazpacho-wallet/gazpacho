@@ -12,11 +12,35 @@
  * ever sent a partial signature is never Aborted; and, unless a test says
  * otherwise, no party sends two different contributions under one
  * (round, item). */
+/* DG-2: the simulated world's engine calls carry a side list too, checked
+ * like the harness's (h_xcheck, harness.h). */
+struct gz_action_list;
+static void w_x_begin(struct gz_action_list *out);
+static void w_x_end(const struct gz_action_list *out);
+#define W_STEP_BEGIN(out) w_x_begin(out)
+#define W_STEP_END(out) w_x_end(out)
 #include "world.h"
 #include "../check.h"
 #include "scenarios.h"
 #include "model.h"
 #include "decoders.h"
+
+static gz_explain_t w_xrecs[8192];
+static gz_x_visit_t w_xvis[2048];
+static gz_explain_list_t w_xl;
+
+static void w_x_begin(struct gz_action_list *out)
+{
+    if (h_explain_mode < 0) h_explain_mode = getenv("GZ_TEST_EXPLAIN") != NULL;
+    if (!h_explain_mode || out->explain) return;
+    gz_explain_list_init(&w_xl, w_xrecs, sizeof w_xrecs / sizeof w_xrecs[0], w_xvis, sizeof w_xvis / sizeof w_xvis[0]);
+    out->explain = &w_xl;
+}
+
+static void w_x_end(const struct gz_action_list *out)
+{
+    if (out->explain == &w_xl) h_xcheck(out);
+}
 
 static int g_quick;
 /* The digest of fixed-generator outputs (test_definitions). After an intended

@@ -970,9 +970,19 @@ static void w_destroy(void *ops_ctx, void *node)
     free(n);
 }
 
+/* Optional hooks around each engine call of the world (test_signing.c's DG-2
+ * checks): W_STEP_BEGIN on the fresh list, W_STEP_END once the call is done. */
+#ifndef W_STEP_BEGIN
+#define W_STEP_BEGIN(out) ((void)0)
+#endif
+#ifndef W_STEP_END
+#define W_STEP_END(out) ((void)0)
+#endif
+
 static gz_status_t w_start(void *node, gz_action_list_t *out, int *more)
 {
     w_node_t *n = node;
+    W_STEP_BEGIN(out);
     int restored = sim_storage_restored(n->storage);
     gz_storage_reader_t r = {w_next, w_rewind, n, sim_storage_incarnation(n->storage), restored, {NULL, 0}};
     if (restored) {
@@ -993,6 +1003,7 @@ static gz_status_t w_start(void *node, gz_action_list_t *out, int *more)
     gz_status_t st = gz_sign_start(&n->eng, &r, out, more);
     w_keys_wiped(&n->eng);
     if (st == GZ_OK) w_after(n, out, from);
+    W_STEP_END(out);
     return st;
 }
 
@@ -1024,6 +1035,7 @@ static gz_status_t w_begin_params(gz_sign_t *e, w_builder_t *b, const uint8_t *p
 static gz_status_t w_handle(void *node, const gz_event_t *ev, gz_action_list_t *out)
 {
     w_node_t *n = node;
+    W_STEP_BEGIN(out);
     gz_status_t st;
     size_t from = out->count;
     gz_event_t own;
@@ -1046,6 +1058,7 @@ static gz_status_t w_handle(void *node, const gz_event_t *ev, gz_action_list_t *
     }
     w_keys_wiped(&n->eng);
     if (st == GZ_OK) w_after(n, out, from);
+    W_STEP_END(out);
     return st;
 }
 
