@@ -1297,6 +1297,24 @@ static void d2_c2(void)
     S.p.n_payout_scripts = 4; OK();
     PSCR[3][0] = 0x00; EXPECT(GZ_CHK_C2_PAYOUT_SCRIPT, 128); PSCR[3][0] = 0x51;      /* a v0 program */
     PSCR[3][1] = 0x14; EXPECT(GZ_CHK_C2_PAYOUT_SCRIPT, 128); PSCR[3][1] = 0x20;
+    /* The member's own C2 row, apart from the payout builder's check: 0x51 then a wrong
+     * push length is no v1 witness program, and the row names that script's index. */
+    {
+        static const uint8_t wrong_len[] = {0x00, 0x14, 0x1f, 0x21, 0x51, 0xff};
+        size_t w;
+        for (w = 0; w < sizeof wrong_len; w++) {
+            PSCR[3][1] = wrong_len[w];
+            at = 99;
+            CHECK(gz_tree_d2_scripts((const uint8_t(*)[34])PSCR, 4, 4, 1, PSCR[1], &at) == GZ_CHK_C2_PAYOUT_SCRIPT && at == 3);
+            PSCR[3][1] = 0x20;
+            PSCR[0][1] = wrong_len[w];
+            at = 99;
+            CHECK(gz_tree_d2_scripts((const uint8_t(*)[34])PSCR, 4, 4, 1, PSCR[1], &at) == GZ_CHK_C2_PAYOUT_SCRIPT && at == 0);
+            PSCR[0][1] = 0x20;
+        }
+        at = 99;
+        CHECK(gz_tree_d2_scripts((const uint8_t(*)[34])PSCR, 4, 4, 1, PSCR[1], &at) == GZ_CHK_OK && at == -1);
+    }
     PSCR[1][33] ^= 1; EXPECT(GZ_CHK_C2_OWN_SCRIPT, 128); PSCR[1][33] ^= 1;         /* its own, changed */
     OWN_SCRIPT[33] ^= 1; EXPECT(GZ_CHK_C2_OWN_SCRIPT, 128); OWN_SCRIPT[33] ^= 1;     /* or another index readied */
     memcpy(keep, PSCR[3], 34);
@@ -1704,8 +1722,9 @@ static void d2_g1(void)
     static gz_tree_exposure_t x[1];
     static gz_payouts_t P2;
     static uint8_t buf[GZ_PAYOUT_TX_MAX];
-    uint8_t nodes_only[32], d2[32], other[32];
+    uint8_t nodes_only[32], d2[32], other[32], txid[32], sh[32];
     uint32_t kinds[5] = {0}, k, me;
+    size_t len;
     gz_tree_verdict_t v;
     for (me = 1; me <= 4; me++) {
         scenario_d2(4, me);
@@ -1755,6 +1774,20 @@ static void d2_g1(void)
     CHECK(gz_tree_d2_digest(&TREE, &P2, (const uint8_t(*)[34])PSCR, S.outer.chain, S.p.funding_txid, S.p.funding_vout,
                             S.p.funding_amount, S.parts, S.p.n_participants, buf, sizeof buf, other));
     CHECK(memcmp(other, v.tree_digest, 32) != 0);
+    /* A payout set built for another member count is not this tree's: refused whether it
+     * counts more members (every payout still builds) or fewer, and no digest is written. */
+    P2 = PAY;
+    CHECK(P2.n_members == TREE.n_members);
+    P2.n_members = TREE.n_members + 1;
+    memset(other, 0xa5, sizeof other);
+    CHECK(!gz_tree_d2_digest(&TREE, &P2, (const uint8_t(*)[34])PSCR, S.outer.chain, S.p.funding_txid, S.p.funding_vout,
+                             S.p.funding_amount, S.parts, S.p.n_participants, buf, sizeof buf, other));
+    for (k = 0; k < 32; k++) CHECK(other[k] == 0xa5);
+    for (k = 0; k < P2.n; k++)                        /* the refusal is the digest's own: each payout builds */
+        CHECK(gz_payout_tx(&P2, &P2.p[k], (const uint8_t(*)[34])PSCR, buf, sizeof buf, &len, txid, sh) == GZ_PAYOUT_OK);
+    P2.n_members = TREE.n_members - 1;
+    CHECK(!gz_tree_d2_digest(&TREE, &P2, (const uint8_t(*)[34])PSCR, S.outer.chain, S.p.funding_txid, S.p.funding_vout,
+                             S.p.funding_amount, S.parts, S.p.n_participants, buf, sizeof buf, other));
     /* Fail closed: a buffer too small for a payout's bytes, or no payouts. */
     CHECK(!gz_tree_d2_digest(&TREE, &PAY, (const uint8_t(*)[34])PSCR, S.outer.chain, S.p.funding_txid, S.p.funding_vout,
                              S.p.funding_amount, S.parts, S.p.n_participants, buf, 100, other));
