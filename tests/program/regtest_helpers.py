@@ -114,7 +114,7 @@ def case_shims(shims, specs):
     check(len(mins) > 1, "B: the look-alikes' mempool minimums differ (%s)" % sorted(mins))
     shims[0].set_mempool_min(3.5)
     check(shims[0].mempool_min() == 3.5, "B: the mempool_min control makes %s report 3.5" % shims[0].operator)
-    for bad in ("[1, 2]", '"text"', '{"freeze_at": "x"}', '{"hide": "abc"}', "{not json"):
+    for bad in ("[1, 2]", '"text"', '{"freeze_at": "x"}', '{"hide": "abc"}', '{"refuse": "abc"}', "{not json"):
         with open(shims[0].control_file, "w") as f:
             f.write(bad)
         code, text, _ = shims[0].get("/blocks/tip/height")
@@ -175,7 +175,19 @@ def case_packages(net, shims, specs, coins, work):
 
 
 def case_hide_freeze(net, hider, honest, coins):
-    print("-- D. hide and freeze (S13)", flush=True)
+    print("-- D. refuse, hide and freeze (S1 step 6, S13)", flush=True)
+    raw, t, _, _ = pay(coins, 2)
+    hider.refuse(t)
+    code, text, _ = hider.broadcast(raw)
+    check(code == 400 and "refused" in text and not hider.node.in_mempool(t),
+          "D: refused: a post of T is refused (%d) and never reaches the node" % code)
+    code, _, _ = hider.package([raw, raw])
+    check(code == 400 and not hider.node.in_mempool(t), "D: refused: so is a package holding T (%d)" % code)
+    hider.unrefuse(t)
+    code, text, _ = hider.broadcast(raw)
+    check(code == 200 and text.strip() == t and hider.node.in_mempool(t), "D: no longer refused: T is taken (%d)" % code)
+    net.send_everywhere(raw)
+    net.mine(1)
     raw, t, spk, prev = pay(coins, 2)
     net.send_everywhere(raw)
     blk = net.mine(1)[0]

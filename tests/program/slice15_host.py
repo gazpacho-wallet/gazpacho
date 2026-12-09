@@ -24,11 +24,15 @@ word. Exits 77 (skipped) without bitcoind.
      5. At tip E - 5 the host sends the previewed sweep: its txid, size, fee,
         amount and address the preview's. Killed again before it is mined:
         held again with its destination pinned, nothing taken again.
-     6. The sweep is mined; a reorganisation takes its block and the one
-        before away (tip E - 6: the sweep, no longer final, leaves the
-        mempool). The host does not end; at E - 5 again it sends the same
-        sweep (the same txid, the same destination); it is buried and the
-        recovery ends host_timeout_recovered.
+     6. The sweep is mined and the host sees it confirmed. A reorganisation
+        takes its block and the one before away (tip E - 6: the sweep, no
+        longer final, leaves the mempool), and the look-alike refuses it
+        from then on. The host is told each root output is unspent again;
+        at E - 5 again it sends the same sweep (refused); B + 3 blocks later
+        it still has not ended and the outputs are unspent (review rev2nd191
+        F1, F2). Once the server takes it, the same transaction (txid) is
+        sent and confirms, and the recovery ends host_timeout_recovered once
+        buried.
      7. P1: funding = root fee + anchor (+ its child) + sweep fee + the host's
         amount; the host's amount is the preview's back_sat, at the preview's
         address; each root output spent once, by the sweep. The same ledger
@@ -379,11 +383,18 @@ def s1(exe, work, rt):
         time.sleep(3)
         check(h.count(r"exit-destination-take ") == 0, "%s 5: and no other destination taken" % name)
 
-        # 6. The reorganisation of the sweep.
+        # 6. The reorganisation of the sweep. First the host sees it confirmed (review rev2nd191 F2).
         rt.mine(1)
         check(confirmations(rt, sw["txid"]) == 1, "%s 6: the sweep is mined at %d" % (name, lock + 1))
-        time.sleep(3)
+        check(wait_tip(h, lock + 1), "%s 6: the host has a synced view at tip %d" % (name, lock + 1))
+        check(all(h.wait_for(r"chain-spent outpoint=%s:%d by=%s vin=\d+ conf=1" % (root["txid"], v, sw["txid"]),
+                             timeout=60) is not None for v in root_outs),
+              "%s 6: the host has seen each root output spent by the sweep, 1 confirmation" % name)
+        time.sleep(2)
         check(h.count(r"host_recovery_done") == 0, "%s 6: one confirmation does not end the recovery" % name)
+        # No server takes the sweep again for more than B blocks (review rev2nd191 F1 and F2): the look-alike, the
+        # host's only server, refuses it.
+        rt.shim.refuse(sw["txid"])
         mark = h.mark()
         old = rt.cli("getblockhash", str(lock))
         rt.cli("invalidateblock", old)
@@ -398,11 +409,37 @@ def s1(exe, work, rt):
         check(rt.cli("getblockhash", str(lock)) != old, "%s 6: a new block %d on the other branch" % (name, lock))
         check(h.wait_for(r"chain-reorg from=%d " % lock, timeout=120, start=mark) is not None,
               "%s 6: the host's chain worker sees the reorganisation" % name)
-        check(wait(lambda: in_mempool(rt, sw["txid"]), 120),
-              "%s 6: at tip %d again the host sends the same sweep (%s)" % (name, lock, sw["txid"]))
-        if in_mempool(rt, sw["txid"]):
-            check(rt.cli("getrawtransaction", sw["txid"]) == sweep_hex, "%s 6: byte for byte the first sweep" % name)
+        check(all(h.wait_for(r"chain-unspent outpoint=%s:%d was=%s" % (root["txid"], v, sw["txid"]), timeout=120,
+                             start=mark) is not None for v in root_outs),
+              "%s 6: and tells the node each root output is unspent again (was the sweep)" % name)
+        check(h.wait_for(r"chain-broadcast-result txid=%s outcome=refused" % sw["txid"], timeout=120, start=mark)
+              is not None, "%s 6: at tip %d again the host sends the same sweep; the server refuses it" % (name, lock))
+        # B + 3 blocks with the sweep refused: before the fix the engine counted the gone block's confirmations
+        # and ended host_timeout_recovered here, the root outputs unspent.
+        for _ in range(6):
+            rt.mine(1)
+            wait_tip(h, tip(rt), 60)
+        time.sleep(3)
+        g = progress()
+        check(h.count(r"host_recovery_done") == 0 and g.get("done") is False,
+              "%s 6: %d blocks on, the sweep refused, the recovery has not ended (%s)" % (name, tip(rt) - lock, g.get("done")))
+        check(all(spender(rt, root["txid"], v) is None for v in root_outs),
+              "%s 6: and the root outputs are unspent" % name)
         check(h.count(r"exit-destination-take ") == 0, "%s 6: no new destination taken" % name)
+        # The server takes it again: the same transaction is sent and confirms. Unseen for its life, the sweep was
+        # retired and signed again (exit.md 6.8): the same txid, every field but the witness the same (a Schnorr
+        # signature is made afresh).
+        rt.shim.unrefuse(sw["txid"])
+        rt.mine(1)
+        check(wait(lambda: in_mempool(rt, sw["txid"]), 120),
+              "%s 6: once a server takes it again the host sends the same sweep (%s)" % (name, sw["txid"]))
+        if in_mempool(rt, sw["txid"]):
+            def body(raw):
+                d = rt.cli("decoderawtransaction", raw)
+                return (d["version"], d["locktime"], [(v["txid"], v["vout"], v["sequence"]) for v in d["vin"]],
+                        [(v["value"], v["scriptPubKey"]["hex"]) for v in d["vout"]])
+            check(body(rt.cli("getrawtransaction", sw["txid"])) == body(sweep_hex),
+                  "%s 6: the first sweep's transaction: inputs, sequences, lock time, outputs" % name)
         rt.mine(1)
 
         def done():
