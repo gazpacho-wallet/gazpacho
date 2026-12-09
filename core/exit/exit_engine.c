@@ -558,6 +558,7 @@ static gz_status_t set_watch(gz_xe_t *x, int kind, size_t i, int again, gz_actio
     f->known = 0;
     f->failed = 0;
     f->zero_known = 0;
+    f->left = 0;
     f->conf = 0;
     f->height = 0;
     return GZ_OK;
@@ -1036,11 +1037,13 @@ static gz_status_t send_step(gz_xe_t *x, size_t i, gz_action_list_t *out)
 }
 
 /* A step's own transaction reported with 0 confirmations after a
- * confirmation: a reorganisation, the only way back to missing. */
+ * confirmation, or reported gone from the chain and the mempools: a
+ * reorganisation, the only way back to missing. */
 static int own_reorged(const gz_xe_t *x, size_t node)
 {
     const gz_xe_fact_t *f = &x->in[node], *t = &x->txw[node];
     if (f->known && f->conf == 0 && memcmp(f->spender, x->plan.node[node].txid, 32) == 0) return 1;
+    if (!f->known && f->left) return 1;
     return f->failed && t->watched && t->known && t->conf == 0;
 }
 
@@ -1993,11 +1996,27 @@ gz_status_t gz_xe_handle(void *e, const gz_event_t *ev, gz_action_list_t *out)
         f = x->have_plan ? find_fact(x, &c->outpoint, &kind, &idx) : NULL;
         if (!f || !f->watched) { x->dropped++; return GZ_OK; }
         f->known = 1;
+        f->left = 0;
         memcpy(f->spender, c->txid, 32);
         f->conf = c->confirmations;
         f->height = c->confirmations ? c->height : 0;
         f->zero_known = c->confirmations == 0 && x->tip_known;
         f->zero_tip = x->tip;
+        break;
+    case GZ_CHAIN_OUTPOINT_UNSPENT:
+        /* The spender reported has left the chain and the mempools (review rev2nd191 F1): the outpoint is
+         * unspent again, and its old block's confirmations are no longer counted. A live sweep that held it is
+         * neither settled nor seen (sent again, retired once unseen, its inputs then offered again). When the
+         * spender was the node's own tree transaction, `left` makes own_reorged reopen its step (a report, not
+         * absence). A report about another spender than the one held is stale: dropped. */
+        f = x->have_plan ? find_fact(x, &c->outpoint, &kind, &idx) : NULL;
+        if (!f || !f->watched || !f->known || memcmp(f->spender, c->txid, 32) != 0) { x->dropped++; return GZ_OK; }
+        f->left = kind == K_IN && memcmp(c->txid, x->plan.node[idx].txid, 32) == 0;
+        f->known = 0;
+        memset(f->spender, 0, 32);
+        f->conf = 0;
+        f->height = 0;
+        f->zero_known = 0;
         break;
     case GZ_CHAIN_TX_CONFIRMED:
     case GZ_CHAIN_TX_UNCONFIRMED:

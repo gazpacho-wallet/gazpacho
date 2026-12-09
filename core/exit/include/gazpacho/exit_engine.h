@@ -259,6 +259,8 @@ typedef struct {
     uint8_t failed;            /* WATCH_FAILED: spent (confirmed) deeper than the view follows */
     uint8_t noted;             /* its exit_watch_failed notice given */
     uint8_t zero_known;        /* zero_tip holds */
+    uint8_t left;              /* the node's own transaction, reported spending it, has left the chain and the
+                                  mempools (GZ_CHAIN_OUTPOINT_UNSPENT; review rev2nd191 F1) */
     uint8_t gate;              /* its answer holds decisions (every watch but an anchor's) */
     uint8_t spender[32];
     uint32_t conf, height;

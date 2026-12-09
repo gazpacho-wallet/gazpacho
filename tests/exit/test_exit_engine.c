@@ -666,7 +666,17 @@ static void report(watch_t *w, int first)
     uint8_t b[36];
     op36(&w->op, b);
     int s = spender(b);
-    if (s < 0) return;   /* a vanished spender is not reported */
+    if (s < 0) {   /* a spender told before that vanished: reported, as the program does (review rev2nd191 F1) */
+        if (w->known) {
+            gz_outpoint_t o = w->op;
+            uint8_t was[32];
+            memcpy(was, w->last, 32);
+            w->known = 0;
+            w->last_conf = 0;
+            chain_ev(GZ_CHAIN_OUTPOINT_UNSPENT, 0, &o, was, 0);
+        }
+        return;
+    }
     uint32_t conf = T[s].height ? TIP - T[s].height + 1 : 0;
     int same = w->known && memcmp(w->last, T[s].txid, 32) == 0;
     int tell = first || !same || (conf != w->last_conf && (conf == 0 || conf <= w->depth));
@@ -1651,6 +1661,22 @@ static void test_reorg(void)
     run_until_end(40);
     CHECK(ended(&how) && how == GZ_XE_END_TREE_PATH_DONE);
 
+    /* A confirmed step taken out and gone from every mempool too (review
+     * rev2nd191 F1): reported unspent, it is missing again all the same. */
+    fresh_member(4, 2, &m);
+    begin(GZ_XE_WHY_USER);
+    block();
+    block();
+    CHECK(journal_step(1) == GZ_XE_ST_CONFIRMED);
+    mark = NBC;
+    chain_unconfirm(step_txid(1));
+    chain_vanish(step_txid(1));
+    tip_events();
+    CHECK(journal_step(1) == GZ_XE_ST_SENT);
+    CHECK(count_bcast_after(step_txid(1), mark) >= 1);              /* sent again at that block */
+    run_until_end(40);
+    CHECK(ended(&how) && how == GZ_XE_END_TREE_PATH_DONE);
+
     /* A buried step taken out. */
     fresh_member(4, 2, &m);
     begin(GZ_XE_WHY_USER);
@@ -2052,6 +2078,31 @@ static void test_sweep_reorg(void)
     run_until_end(30);
     CHECK(ended(&how) && how == GZ_XE_END_HOST_RECOVERED);
     CHECK(NCALL == 1 && journal_done(GZ_XE_SWEEP_SETTLED) == 1);
+}
+
+/* Review rev2nd191 F1: a reorganisation takes the sweep's block away and the
+ * sweep with it, and no server takes it again (refused, unreachable). The
+ * chain view reports nothing for a spender that left (the program only logs
+ * chain-unspent), so the engine must not count the old block's
+ * confirmations: no output is spent, the sweep must not be settled and the
+ * recovery must not end. */
+static void test_sweep_reorg_not_back(void)
+{
+    uint8_t how = 0, sw[32];
+    host_plan(4, NULL);
+    begin(GZ_XE_WHY_HOST_RECOVER);
+    while (TIP < END - 5) block();
+    memcpy(sw, BC[NBC - 1], 32);
+    block();                                                        /* mined at E - 4 */
+    CHECK(tx_find(sw) >= 0 && T[tx_find(sw)].height == END - 4);
+    chain_unconfirm(sw);
+    chain_vanish(sw);
+    REJECT_SWEEPS = 1;                                              /* nobody takes it again */
+    for (int k = 0; k < 8; k++) block();
+    CHECK(tx_find(sw) < 0 || T[tx_find(sw)].height == 0 || !T[tx_find(sw)].live);   /* not on chain */
+    CHECK(journal_done(GZ_XE_SWEEP_SETTLED) == 0);                  /* so not settled */
+    CHECK(!(ended(&how) && how == GZ_XE_END_HOST_RECOVERED));       /* and not recovered */
+    REJECT_SWEEPS = 0;
 }
 
 /* L-1, N2: a sweep the host made and retired is still the host's. Seen in
@@ -3337,6 +3388,7 @@ int main(void)
     test_floor();
     test_sweep_evicted();
     test_sweep_reorg();
+    test_sweep_reorg_not_back();
     test_old_sweep();
     test_sweep_version(3);
     test_sweep_version(2);
