@@ -18,6 +18,16 @@
 /* Large: one set per process, the locked watcher's. */
 static gz_chw_file_t FILES[GZP_LW_MAX_CH];
 
+/* The penalties sent and not yet seen confirmed (M-2): each is sent again
+ * at every new tip until the outpoint it spends is spent. */
+#define LW_MAX_PENDING (GZP_LW_MAX_CH * 2u * GZ_CH_MAX_PENALTY)
+static struct {
+    uint32_t ch, pen;
+    uint8_t txid[32], prev_txid[32];
+    uint32_t prev_vout;
+    int done;
+} PENDING[LW_MAX_PENDING];
+
 static void hex_rev(const uint8_t txid[32], char out[65])
 {
     uint8_t r[32];
@@ -66,11 +76,26 @@ int gzp_lwatch_start(gzp_lwatch_t *w, gzp_pfile_t *pf, gzp_chain_t *chain, int t
         gzp_log("lwatch state=nobody_locked reason=bundle_key_unavailable");
         return 0;
     }
+    /* rev2nd203 M-1: no chain port, nobody watches. A test build with test
+     * commands still reads the file and takes injected reports (the penalty
+     * bytes are checked), and reports every broadcast not sent. */
+    if (!chain || !chain->active) {
+        w->no_chain = 1;
+        w->reason = "no_chain";
+        if (!test_commands) {
+            gzp_log("lwatch state=nobody_locked reason=no_chain");
+            return 0;
+        }
+    }
     /* rule 7: a short file is used for what it holds, and said */
-    if (pf->state == GZP_PF_SHORT) w->reason = "penalty_file_short";
+    if (w->no_chain) {
+    } else if (pf->state == GZP_PF_SHORT) w->reason = "penalty_file_short";
+    /* rule 4 (rev2nd203 H-1): a file was found newer than the journal; it
+     * was kept and merged, and the journal is behind until the person acts */
+    else if (pf->newer_kept) w->reason = "bundle_kept_as_newer";
     (void)gzp_pfile_each(pf, load_one, w);
     w->running = 1;
-    for (i = 0; i < w->n_ch; i++) {
+    for (i = 0; i < w->n_ch && !w->no_chain; i++) {
         char hex[65];
         gzp_hex(FILES[i].funding_txid, 32, hex);
         gzp_log("lwatch-watch-outpoint txid=%s vout=%u", hex, (unsigned)FILES[i].funding_vout); /* internal order, as watch-outpoint */
@@ -81,24 +106,108 @@ int gzp_lwatch_start(gzp_lwatch_t *w, gzp_pfile_t *pf, gzp_chain_t *chain, int t
             return -1;
         }
     }
-    gzp_log("lwatch state=watcher_locked reason=%s channels=%u entries=%llu file_count=%llu record_count=%llu",
-            w->reason ? w->reason : "null", (unsigned)w->n_ch, (unsigned long long)w->entries,
-            (unsigned long long)pf->count, (unsigned long long)pf->rec_count);
+    gzp_log("lwatch state=%s reason=%s channels=%u entries=%llu file_count=%llu record_count=%llu file=%s newer=%d",
+            w->no_chain ? "nobody_locked" : "watcher_locked", w->reason ? w->reason : "null", (unsigned)w->n_ch,
+            (unsigned long long)w->entries, (unsigned long long)pf->count, (unsigned long long)pf->rec_count,
+            gzp_pfile_state_name(pf->state), pf->newer_kept);
     return 0;
 }
 
 void gzp_lwatch_stop(gzp_lwatch_t *w)
 {
-    if (w->running) gzp_log("lwatch stopped channels=%u", (unsigned)w->n_ch);
+    if (w->running)
+        gzp_log("lwatch stopped channels=%u pending=%u rebroadcasts=%llu", (unsigned)w->n_ch, (unsigned)w->n_pending,
+                (unsigned long long)w->rebroadcasts);
     memset(FILES, 0, sizeof FILES);
+    memset(PENDING, 0, sizeof PENDING);
     w->running = 0;
     w->n_ch = 0;
+    w->n_pending = 0;
+}
+
+/* ---- sending, and sending again (exit.md 5.4) ------------------------------ */
+
+/* 1 when the bytes went to a chain port that takes them (not "no chain"). */
+static int send_pen(gzp_lwatch_t *w, const gz_ch_penalty_signed_t *p)
+{
+#ifdef GZP_TEST_BUILD
+    {
+        char *hex = malloc(2u * p->len + 1);
+        if (!hex) abort();
+        gzp_hex(p->raw, p->len, hex);
+        gzp_log("test-broadcast-raw len=%u hex=%s", (unsigned)p->len, hex);
+        free(hex);
+    }
+#endif
+    if (w->no_chain) return 0;
+    return gzp_chain_broadcast(w->chain, p->raw, p->len, NULL) == 0;
+}
+
+static void pend(gzp_lwatch_t *w, uint32_t ch, uint32_t pen, const gz_ch_penalty_signed_t *p)
+{
+    uint32_t i;
+    char a[65];
+    for (i = 0; i < w->n_pending; i++)
+        if (!memcmp(PENDING[i].txid, p->txid, 32)) return;   /* already pending */
+    if (w->n_pending == LW_MAX_PENDING) {
+        gzp_log("lwatch-pending-full");
+        return;
+    }
+    PENDING[w->n_pending].ch = ch;
+    PENDING[w->n_pending].pen = pen;
+    memcpy(PENDING[w->n_pending].txid, p->txid, 32);
+    memcpy(PENDING[w->n_pending].prev_txid, p->prev_txid, 32);
+    PENDING[w->n_pending].prev_vout = p->prev_vout;
+    PENDING[w->n_pending].done = 0;
+    w->n_pending++;
+    if (w->no_chain) return;
+    gzp_hex(p->prev_txid, 32, a);
+    gzp_log("lwatch-watch-outpoint txid=%s vout=%u", a, (unsigned)p->prev_vout);
+    if (gzp_chain_watch_outpoint(w->chain, p->prev_txid, p->prev_vout, 1, 0) != 0)
+        gzp_log("lwatch-watch-refused txid=%s vout=%u", a, (unsigned)p->prev_vout);
+}
+
+/* A new tip: every pending penalty again. */
+static void resend_all(gzp_lwatch_t *w)
+{
+    uint32_t i;
+    for (i = 0; i < w->n_pending; i++) {
+        const gz_ch_penalty_signed_t *p;
+        char a[65];
+        int sent;
+        if (PENDING[i].done) continue;
+        p = &FILES[PENDING[i].ch].pen[PENDING[i].pen];
+        sent = send_pen(w, p);
+        w->rebroadcasts++;
+        hex_rev(p->txid, a);
+        gzp_log("lwatch-penalty-rebroadcast txid=%s tip=%u sent=%d", a, (unsigned)w->tip, sent);
+    }
+}
+
+/* The outpoint a pending penalty spends is spent: by it (confirmed), or
+ * by something else (nothing left to send). */
+static void pending_spent(gzp_lwatch_t *w, const gz_chain_event_t *ce)
+{
+    uint32_t i;
+    for (i = 0; i < w->n_pending; i++) {
+        char a[65], b[65];
+        if (PENDING[i].done || memcmp(PENDING[i].prev_txid, ce->outpoint.txid, 32) != 0 ||
+            PENDING[i].prev_vout != ce->outpoint.vout)
+            continue;
+        PENDING[i].done = 1;
+        hex_rev(PENDING[i].txid, a);
+        hex_rev(ce->txid, b);
+        gzp_log("lwatch-penalty-%s txid=%s spender=%s confirmations=%u",
+                memcmp(PENDING[i].txid, ce->txid, 32) == 0 ? "confirmed" : "outpoint-taken", a, b,
+                (unsigned)ce->confirmations);
+    }
 }
 
 /* ---- a spend --------------------------------------------------------------- */
 
-static void act_on(gzp_lwatch_t *w, gz_chw_file_t *f, const gz_chain_event_t *ce)
+static void act_on(gzp_lwatch_t *w, uint32_t fi, const gz_chain_event_t *ce)
 {
+    gz_chw_file_t *f = &FILES[fi];
     static gz_chw_out_t o;
     uint32_t j;
     char a[65], b[65];
@@ -115,22 +224,13 @@ static void act_on(gzp_lwatch_t *w, gz_chw_file_t *f, const gz_chain_event_t *ce
         if (x->kind == GZ_CHW_ACT_BROADCAST) {
             const gz_ch_penalty_signed_t *p = &f->pen[x->pen];
             gz_chpf_claim_t c;
-            int r;
-#ifdef GZP_TEST_BUILD
-            {
-                char *hex = malloc(2u * p->len + 1);
-                if (!hex) abort();
-                gzp_hex(p->raw, p->len, hex);
-                gzp_log("test-broadcast-raw len=%u hex=%s", (unsigned)p->len, hex);
-                free(hex);
-            }
-#endif
-            r = gzp_chain_broadcast(w->chain, p->raw, p->len, NULL);
+            int sent = send_pen(w, p);
             hex_rev(p->txid, a);
             hex_rev(p->prev_txid, b);
             gzp_log("lwatch-penalty target=%u txid=%s spends=%s:%u in=%llu out=%llu fee=%llu sent=%d", p->target, a, b,
                     (unsigned)p->prev_vout, (unsigned long long)p->in_value, (unsigned long long)p->out_value,
-                    (unsigned long long)p->fee, r == 0);
+                    (unsigned long long)p->fee, sent);
+            pend(w, fi, x->pen, p);
             memset(&c, 0, sizeof c);
             c.kind = o.what == GZ_CHW_SECOND_STAGE ? GZ_CHPF_CLAIM_SECOND : GZ_CHPF_CLAIM_BREACH;
             memcpy(c.funding_txid, f->funding_txid, 32);
@@ -140,7 +240,7 @@ static void act_on(gzp_lwatch_t *w, gz_chw_file_t *f, const gz_chain_event_t *ce
             memcpy(c.penalty_txid, p->txid, 32);
             c.height = w->tip;
             c.written_while_locked = 1;
-            gzp_log("lwatch-claim written=%d txid=%s", gzp_pfile_log_append(w->pf, &c) == 0, a);
+            gzp_log("lwatch-claim written=%d txid=%s sent=%d", gzp_pfile_log_append(w->pf, &c) == 0, a, sent);
         } else if (x->kind == GZ_CHW_ACT_WATCH) {
             gzp_hex(x->txid, 32, a);
             gzp_log("lwatch-watch-outpoint txid=%s vout=%u", a, (unsigned)x->vout);
@@ -155,11 +255,14 @@ static void on_event(gzp_lwatch_t *w, const gz_event_t *ev)
     uint32_t i;
     if (ev->kind != GZ_EVENT_CHAIN) return;
     if (ev->u.chain.kind == GZ_CHAIN_NEW_TIP) {
+        int newer = ev->u.chain.height > w->tip;
         w->tip = ev->u.chain.height;
+        if (newer) resend_all(w);   /* exit.md 5.4: every block until it confirms */
         return;
     }
     if (ev->u.chain.kind != GZ_CHAIN_OUTPOINT_SPENT) return;
-    for (i = 0; i < w->n_ch; i++) act_on(w, &FILES[i], &ev->u.chain);
+    pending_spent(w, &ev->u.chain);
+    for (i = 0; i < w->n_ch; i++) act_on(w, i, &ev->u.chain);
 }
 
 size_t gzp_lwatch_pollfds(gzp_lwatch_t *w, struct pollfd *fds, size_t cap, int *timeout)
@@ -285,12 +388,10 @@ int gzp_lwatch_entry_of(const gz_record_t *r, gz_chpf_entry_t *e)
     return 1;
 }
 
-/* The claims of the last locked run, until each is proven. */
+/* The claims of the last locked run, read at unlock and given to the node
+ * (rev2nd203 M-6), which records and checks them. */
 #define MAX_CLAIMS 64u
-static struct {
-    gz_chpf_claim_t c;
-    int fact;
-} CLAIMS[MAX_CLAIMS];
+static gz_chpf_claim_t CLAIMS[MAX_CLAIMS];
 static uint32_t N_CLAIMS;
 
 static void claim_one(void *ctx, const gz_chpf_claim_t *c)
@@ -301,11 +402,8 @@ static void claim_one(void *ctx, const gz_chpf_claim_t *c)
     gzp_log("lwatch-claim-loaded kind=%u n=%llu penalty=%s written_while_locked=%u chain_checked=0 "
             "shown=reported_while_locked_not_checked",
             c->kind, (unsigned long long)c->n, a, (unsigned)c->written_while_locked);
-    if (N_CLAIMS < MAX_CLAIMS) {
-        CLAIMS[N_CLAIMS].c = *c;
-        CLAIMS[N_CLAIMS].fact = 0;
-        N_CLAIMS++;
-    }
+    if (N_CLAIMS < MAX_CLAIMS) CLAIMS[N_CLAIMS++] = *c;
+    else gzp_log("lwatch-claims-full");
 }
 
 uint64_t gzp_lwatch_claims_load(gzp_pfile_t *pf)
@@ -315,45 +413,12 @@ uint64_t gzp_lwatch_claims_load(gzp_pfile_t *pf)
     return gzp_pfile_log_each(pf, claim_one, NULL);
 }
 
-typedef struct {
-    const gz_chpf_claim_t *c;
-    const gz_chpf_seen_t *seen;
-    int fact;
-} check_t;
-
-static void check_one(void *ctx, const gz_chpf_entry_t *e)
+uint32_t gzp_lwatch_claims_n(void)
 {
-    check_t *k = ctx;
-    if (memcmp(e->funding_txid, k->c->funding_txid, 32) != 0 || e->n != k->c->n) return;
-    if (gz_chpf_claim_fact(k->c, e, k->seen)) k->fact = 1;
+    return N_CLAIMS;
 }
 
-void gzp_lwatch_claims_seen(gzp_pfile_t *pf, const gz_chain_event_t *ce)
+const gz_chpf_claim_t *gzp_lwatch_claim(uint32_t i)
 {
-    uint32_t i;
-    gz_chpf_seen_t seen;
-    if (!pf || ce->kind != GZ_CHAIN_OUTPOINT_SPENT) return;
-    memcpy(seen.txid, ce->txid, 32);
-    memcpy(seen.prev_txid, ce->outpoint.txid, 32);
-    seen.prev_vout = ce->outpoint.vout;
-    seen.confirmations = ce->confirmations;
-    for (i = 0; i < N_CLAIMS; i++) {
-        check_t k;
-        char a[65];
-        if (CLAIMS[i].fact || memcmp(CLAIMS[i].c.penalty_txid, ce->txid, 32) != 0) continue;
-        k.c = &CLAIMS[i].c;
-        k.seen = &seen;
-        k.fact = 0;
-        /* the entries the unlocked node rebuilt from its journal, never the claim's */
-        (void)gzp_pfile_each(pf, check_one, &k);
-        hex_rev(CLAIMS[i].c.penalty_txid, a);
-        if (k.fact) {
-            CLAIMS[i].fact = 1;
-            gzp_log("lwatch-claim-checked n=%llu penalty=%s written_while_locked=1 chain_checked=1 shown=fact",
-                    (unsigned long long)CLAIMS[i].c.n, a);
-        } else {
-            gzp_log("lwatch-claim-unproven n=%llu penalty=%s confirmations=%u shown=reported_while_locked_not_checked",
-                    (unsigned long long)CLAIMS[i].c.n, a, (unsigned)ce->confirmations);
-        }
-    }
+    return i < N_CLAIMS ? &CLAIMS[i] : NULL;
 }

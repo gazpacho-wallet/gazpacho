@@ -39,14 +39,26 @@ typedef struct {
     uint32_t n_ch;
     uint64_t entries;
     uint32_t tip;
+    int no_chain;                  /* no chain port: nobody can watch (reason no_chain); a test build still
+                                    * takes its injected reports, and sends nothing */
+    uint32_t n_pending;            /* penalties sent and not yet seen spending their outpoint (M-2) */
+    uint64_t rebroadcasts;
     char in[8192];
     size_t in_len;
 } gzp_lwatch_t;
 
 /* Starts watching from the penalty file, when there is one to read. Sets
- * running and reason (nobody watches: no_key_store, bundle_key_unavailable;
- * watcher_locked: NULL or penalty_file_short). 0, or -1 on a chain action
- * that failed (the watcher then reports itself off). */
+ * running and reason (nobody watches: no_key_store, bundle_key_unavailable,
+ * no_chain; watcher_locked: NULL, penalty_file_short or
+ * bundle_kept_as_newer). 0, or -1 on a chain action that failed (the
+ * watcher then reports itself off).
+ *
+ * exit.md 5.4 (rev2nd203 M-2): every penalty sent is kept pending and the
+ * outpoint it spends is watched; at every new tip each pending penalty is
+ * sent again, until the chain shows that outpoint spent (by the penalty: it
+ * confirmed; by anything else: nothing more to send). A chain server down
+ * at the breach, or a broadcast the worker gave up on, is sent again at the
+ * next block. */
 int gzp_lwatch_start(gzp_lwatch_t *w, gzp_pfile_t *pf, gzp_chain_t *chain, int test_commands);
 /* Its descriptors for the locked wait's poll (the chain's, and standard
  * input in a test build with test commands), and how soon to come back. */
@@ -61,12 +73,14 @@ void gzp_lwatch_stop(gzp_lwatch_t *w);
  * it does not read. */
 int gzp_lwatch_entry_of(const gz_record_t *r, gz_chpf_entry_t *e);
 
-/* At unlock: every claim of the watcher's log is reported "written while
- * locked, not yet checked", and kept until the chain shows its penalty
- * (gzp_lwatch_claims_seen). Returns how many. */
+/* At unlock: every claim of the watcher's log is read and reported
+ * "written while locked, not yet checked" (storage 8.7.4 rule 6). The
+ * executor gives each to the node (gzp_lwatch_claim), which records it in
+ * the journal as written_while_locked and shows it as fact only once the
+ * chain shows its penalty (chanpart.c, rev2nd203 M-6); then the log starts
+ * again (gzp_pfile_log_reset). Returns how many. */
 uint64_t gzp_lwatch_claims_load(gzp_pfile_t *pf);
-/* A chain report of an outpoint spent: the claims it proves, by the
- * penalty file's own entries (never the claim's), become facts. */
-void gzp_lwatch_claims_seen(gzp_pfile_t *pf, const gz_chain_event_t *ce);
+uint32_t gzp_lwatch_claims_n(void);
+const gz_chpf_claim_t *gzp_lwatch_claim(uint32_t i);
 
 #endif

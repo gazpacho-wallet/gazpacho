@@ -23,6 +23,7 @@
 #include "gazpacho/tree.h"
 #include "gazpacho/channel_engine.h"
 #include "gazpacho/channel_watch.h"
+#include "gazpacho/channel_pfile.h"
 #include "gazpacho/chan_port.h"
 
 #ifdef GZ_TEST_KINDS
@@ -260,6 +261,7 @@ _Static_assert(GZ_SIGN_MAX_ROUNDS >= GZ_NODE_MAX_SLOTS, "one Active round for ea
 #define CHP_MAX_STEP_BYTES (2u * CHP_REC_MAX + 2u * GZ_CHE_MAX_ACT * 2048u + \
                             GZ_CHW_MAX_ACT * (GZ_CH_PENALTY_RAW + 512u) + 16384u)
 #define CHP_OPEN_MAX 1024u          /* the channel_open record */
+#define CHP_LWC_MAX 16u             /* locked-watcher claims kept per channel */
 
 typedef struct {
     int used;
@@ -288,6 +290,16 @@ typedef struct {
     uint64_t dropped;               /* messages not taken */
     uint8_t watched[1u + GZ_CH_MAX_HTLC][36];   /* the outpoints it watches: its budget (7.2) */
     uint32_t n_watched;
+    /* the member's locked watcher's claims, recorded at an unlocked start
+     * (storage 8.7.4 rule 6; rev2nd203 M-6): a fact only once the chain shows
+     * the penalty spending the outpoint its own penalty spends */
+    struct {
+        gz_chpf_claim_t c;
+        uint8_t prev_txid[32];
+        uint32_t prev_vout;
+        uint8_t checked;
+    } lwc[CHP_LWC_MAX];
+    uint32_t n_lwc;
 } chp_chan_t;
 
 typedef struct {
@@ -300,6 +312,7 @@ typedef struct {
     gz_ch_penalty_signed_t pen[GZ_CH_MAX_PENALTY];   /* scratch: a loaded entry */
     uint8_t rec[CHP_REC_MAX];       /* scratch: one record */
     uint8_t send[8192];             /* scratch: one message's records */
+    gz_chpf_entry_t lwe;            /* scratch: a penalty-file entry, for a claim's chain check */
 } chp_t;
 
 const gz_engine_ops_t *gz_chp_ops(void);

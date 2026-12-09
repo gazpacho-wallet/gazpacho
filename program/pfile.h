@@ -21,8 +21,11 @@
  * Every write is appended, synced, and only then is the count raised in
  * the store record (8.7.6). A start that finds the file short (fewer
  * entries than the count, another file_id, damaged) uses what it holds and
- * says `penalty_file_short`; the unlocked start rebuilds it from the
- * journal at once. */
+ * says `penalty_file_short`; the unlocked start appends the journal's
+ * missing entries at once. A file holding entries the journal lacks is
+ * newer than the journal: it is kept (a copy as watch.gzp.newer), merged,
+ * never shrunk (8.7.4 rule 4), and the locked status says
+ * `bundle_kept_as_newer`. */
 #ifndef GZP_PFILE_H
 #define GZP_PFILE_H
 
@@ -54,6 +57,7 @@ typedef struct {
     struct gz_sc_framekey *kwp, *kwl;
     uint64_t log_end, log_count;
     uint8_t log_id[16];
+    int newer_kept;                /* watch.gzp.newer exists: a file found newer than the journal (8.7.4 rule 4) */
 } gzp_pfile_t;
 
 /* Opens the key store and the penalty file. `create` (the unlocked node):
@@ -72,6 +76,17 @@ int gzp_pfile_has(gzp_pfile_t *pf, const uint8_t funding_txid[32], uint32_t fund
 /* Appends one entry and its sync mark, syncs, then raises the store
  * record's count (8.7.6). 0, or -1: nothing may depend on it. */
 int gzp_pfile_append(gzp_pfile_t *pf, const gz_chpf_entry_t *e);
+/* storage 8.7.4 rule 4 (rev2nd203 H-1): a penalty file holding an entry
+ * the journal lacks is rollback evidence. A copy is kept as
+ * watch.gzp.newer (an existing copy is never replaced), and the file is
+ * never shrunk or rewritten from the journal: the journal's missing
+ * entries are appended to it (the union). 0, or -1 on an I/O error. */
+int gzp_pfile_keep_newer(gzp_pfile_t *pf);
+/* After the unlocked start's merge: the store record names this file with
+ * its count, never lower than a count it already had for the same file
+ * (rule 7). The state is OK when the file holds at least that many
+ * entries, SHORT otherwise. 0, or -1 on an I/O error. */
+int gzp_pfile_settle(gzp_pfile_t *pf);
 /* A new file (new file_id) under a temporary name, every entry `fill`
  * gives through gzp_pfile_append, renamed over watch.gzp, then the store
  * record names it (8.7.6's compaction order). */
@@ -81,6 +96,9 @@ int gzp_pfile_rewrite(gzp_pfile_t *pf, int (*fill)(void *ctx, gzp_pfile_t *pf), 
  * and start a new log once they are taken into the journal's view. */
 int gzp_pfile_log_append(gzp_pfile_t *pf, const gz_chpf_claim_t *c);
 uint64_t gzp_pfile_log_each(gzp_pfile_t *pf, void (*fn)(void *ctx, const gz_chpf_claim_t *c), void *ctx);
+/* A new, empty log, once every claim read is in the journal (the node
+ * recorded it; rev2nd203 M-6). 0, or -1. */
+int gzp_pfile_log_reset(gzp_pfile_t *pf);
 
 const char *gzp_pfile_state_name(gzp_pf_state_t s);
 

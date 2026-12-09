@@ -382,6 +382,11 @@ int gzp_pfile_open(gzp_pfile_t *pf, const char *data_dir, const char *store_dir,
         }
     }
     free(b);
+    {
+        char nb[4200];
+        struct stat st;
+        if (snprintf(nb, sizeof nb, "%s.newer", pf->path) < (int)sizeof nb && stat(nb, &st) == 0) pf->newer_kept = 1;
+    }
     if (!create) return 0;
     /* The unlocked node: a file it cannot use is started again (the journal
      * rebuilds it, gzp_pfile_rewrite); a missing record is written. */
@@ -452,9 +457,43 @@ int gzp_pfile_append(gzp_pfile_t *pf, const gz_chpf_entry_t *e)
     if (pf->state == GZP_PF_OFF || pf->state == GZP_PF_KEY_UNAVAILABLE || !pf->kwp) return -1;
     if (REWRITING) return append_to(pf, REWRITE_PATH, e);
     if (append_to(pf, pf->path, e) != 0) return -1;
-    /* the count only after the entry is synced (8.7.6) */
-    if (pf->state == GZP_PF_OK || memcmp(pf->rec_file_id, pf->file_id, 16) == 0)
-        return record_write(pf, pf->file_id, pf->count);
+    /* the count only after the entry is synced (8.7.6); never lowered for
+     * the same file (rule 7: a short file stays short until it holds as
+     * many as the record says) */
+    if (pf->state == GZP_PF_OK || memcmp(pf->rec_file_id, pf->file_id, 16) == 0) {
+        uint64_t c = pf->count;
+        if (memcmp(pf->rec_file_id, pf->file_id, 16) == 0 && pf->rec_count > c) c = pf->rec_count;
+        return record_write(pf, pf->file_id, c);
+    }
+    return 0;
+}
+
+int gzp_pfile_keep_newer(gzp_pfile_t *pf)
+{
+    char nb[4200];
+    struct stat st;
+    uint8_t *b;
+    size_t len;
+    int err, r;
+    if (snprintf(nb, sizeof nb, "%s.newer", pf->path) >= (int)sizeof nb) return -1;
+    pf->newer_kept = 1;
+    if (stat(nb, &st) == 0) return 0;   /* the first evidence kept is never replaced */
+    b = slurp(pf->path, &len, &err);
+    if (!b) return err ? -1 : 0;
+    r = replace_file(nb, b, len);
+    free(b);
+    return r;
+}
+
+int gzp_pfile_settle(gzp_pfile_t *pf)
+{
+    uint64_t want = pf->count;
+    if (pf->state == GZP_PF_OFF || pf->state == GZP_PF_KEY_UNAVAILABLE || !pf->kwp) return -1;
+    if (memcmp(pf->rec_file_id, pf->file_id, 16) == 0 && pf->rec_count > want) want = pf->rec_count;
+    if ((memcmp(pf->rec_file_id, pf->file_id, 16) != 0 || pf->rec_count != want) &&
+        record_write(pf, pf->file_id, want) != 0)
+        return -1;
+    pf->state = pf->count >= want ? GZP_PF_OK : GZP_PF_SHORT;
     return 0;
 }
 
@@ -478,9 +517,11 @@ int gzp_pfile_rewrite(gzp_pfile_t *pf, int (*fill)(void *ctx, gzp_pfile_t *pf), 
 
 /* ---- the watcher's log --------------------------------------------------- */
 
+static int log_new(gzp_pfile_t *pf);
+
 static int log_open(gzp_pfile_t *pf, int create)
 {
-    uint8_t *b, h[HDR_LEN + MARK_LEN];
+    uint8_t *b;
     size_t len;
     int err;
     long long n;
@@ -502,6 +543,15 @@ static int log_open(gzp_pfile_t *pf, int create)
     }
     free(b);
     if (!create) return -1;
+    return log_new(pf);
+}
+
+/* A new, empty log (a new log_id), replacing any. */
+static int log_new(gzp_pfile_t *pf)
+{
+    uint8_t h[HDR_LEN + MARK_LEN];
+    gz_sc_framekey_free(pf->kwl);
+    pf->kwl = NULL;
     if (gz_sc_random(pf->log_id, 16) != GZ_SC_OK || key_for(pf, "gazpacho watcher log", pf->log_id, &pf->kwl) != 0 ||
         header(LOG_MAGIC, 1, pf->chain, pf->log_id, pf->kwl, h) != 0 || replace_file(pf->log_path, h, sizeof h) != 0)
         return -1;
@@ -557,4 +607,10 @@ uint64_t gzp_pfile_log_each(gzp_pfile_t *pf, void (*fn)(void *ctx, const gz_chpf
     n = walk(b, len, LOG_MAGIC, 1, pf->chain, pf->kwl, &end, each_claim, &x);
     free(b);
     return n > 0 ? (uint64_t)n : 0;
+}
+
+int gzp_pfile_log_reset(gzp_pfile_t *pf)
+{
+    if (!pf->kb) return -1;
+    return log_new(pf);
 }

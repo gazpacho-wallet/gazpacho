@@ -449,6 +449,8 @@ static gz_status_t on_command(gz_node_t *c, const gz_event_t *ev, gz_action_list
     if (code && GZ_CMD_RANGE(code) == GZ_CMD_RANGE_API) return gz_api_command(c, code, cmd, out);
     /* The funding engine's (0x03xx: the person's confirm). */
     if (code && (code >> 8) == 0x03u && c->fund_on) return gz_c_bracket(c, ENG_FUNDING, ev, out);
+    /* The channel part's (0x05xx): the program's, at an unlocked start (rev2nd203 M-6). */
+    if (code && GZ_CMD_RANGE(code) == GZ_CMD_RANGE_CHANNEL && c->chp_on) return gz_c_bracket(c, ENG_CHAN, ev, out);
     /* The lobby's commands and the signing gate's (lobbyslot.c). */
     if (code && (GZ_CMD_RANGE(code) == GZ_CMD_RANGE_LOBBY || GZ_CMD_RANGE(code) == GZ_CMD_RANGE_NODE))
         return np_command(c, code, cmd, out);

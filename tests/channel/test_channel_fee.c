@@ -38,7 +38,10 @@ static void fs1_order(void)
     gz_chfs_coin_t coin[1] = {{5000, 0}};
     gz_chfs_pick_t pk[2];
     int coinless = -1;
-    CHECK(gz_chfs_assign(ch, 2, coin, 1, ADD, pk, &coinless) == 0 && coinless == 0);
+    CHECK(gz_chfs_assign(ch, 2, coin, 1, ADD, pk, &coinless) == 0);
+    /* rev2nd203 M-3: the claim left at the anchor rate keeps P-1's cap
+     * (coinless 1); with either rule off every claim got the coin (0) */
+    CHECK(coinless == (GZ_CH_RULE_OFF == 29 || GZ_CH_RULE_OFF == 30 ? 0 : 1));
 #if GZ_CH_RULE_OFF != 29
     CHECK(pk[1].src == GZ_CHFS_SRC_COIN && pk[1].coin == 0);
 #if GZ_CH_RULE_OFF == 30
@@ -61,7 +64,9 @@ static void fs2_one_coin(void)
     gz_chfs_coin_t coin[2] = {{10000, 0}, {50000, 1}};
     gz_chfs_pick_t pk[2];
     int coinless = -1;
-    CHECK(gz_chfs_assign(ch, 2, coin, 2, ADD, pk, &coinless) == 0 && coinless == 0);
+    CHECK(gz_chfs_assign(ch, 2, coin, 2, ADD, pk, &coinless) == 0);
+    /* M-3: the second claim, left capped, keeps P-1's cap */
+    CHECK(coinless == (GZ_CH_RULE_OFF == 30 ? 0 : 1));
     CHECK(pk[0].src == GZ_CHFS_SRC_COIN && pk[0].coin == 0);
 #if GZ_CH_RULE_OFF != 30
     CHECK(pk[1].src == GZ_CHFS_SRC_CAPPED);
@@ -126,6 +131,25 @@ static void fs4_fit_and_args(void)
 }
 #endif
 
+/* rev2nd203 M-2: a wallet whose only free coin cannot fund any claim is,
+ * for P-1 and CH-25 (iv) (c), a coinless member: its claim stays at the
+ * anchor-only rate, so its released payments must count toward
+ * UNPROTECTED_MAX. A 600-sat coin against a claim 1,300 short (plus 1,100
+ * to add the coin) funds nothing, yet coinless comes back 0: the caller
+ * drops P-1's cap. */
+#if GZ_CH_RULE_OFF == 0
+static void fs5_dust_coin_is_coinless(void)
+{
+    gz_chfs_child_t ch[1] = {{GZ_CHFS_CLAIM, 1540, 240}};
+    gz_chfs_coin_t coin[1] = {{600, 0}};
+    gz_chfs_pick_t pk[1];
+    int coinless = -1;
+    CHECK(gz_chfs_assign(ch, 1, coin, 1, ADD, pk, &coinless) == 0);
+    CHECK(pk[0].src == GZ_CHFS_SRC_CAPPED && coin[0].in_use == 0);   /* nothing funded the claim */
+    CHECK(coinless == 1);   /* was 0: P-1's cap lifted for a claim no coin can pay */
+}
+#endif
+
 int main(void)
 {
     fs1_order();
@@ -133,6 +157,7 @@ int main(void)
 #if GZ_CH_RULE_OFF == 0
     fs3_anchor_first();
     fs4_fit_and_args();
+    fs5_dust_coin_is_coinless();
 #endif
     return check_done();
 }

@@ -85,8 +85,9 @@ typedef struct {
 /* Builds the package from the engine's saved state (S2: own_state,
  * own_sig, own_txid, own_htlc_sig) and the released preimages in its log.
  * `path_buried`: P4's tree path is done (the leaf transaction has its
- * burial). Each claim is put in only when both signatures and the preimage
- * are there and verify. `sc` is work space (no static storage). */
+ * burial). Every released payment with an output on the commitment is
+ * claimed: a missing or failing signature for one refuses the whole package
+ * (GZ_CHCL_E_SIG), never an OK without that claim. `sc` is work space (no static storage). */
 typedef struct {
     gz_ch_commit_t c;
     gz_ch_htlc_tx_t h[GZ_CH_MAX_HTLC];

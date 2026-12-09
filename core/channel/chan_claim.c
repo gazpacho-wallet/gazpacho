@@ -109,10 +109,15 @@ gz_chcl_err_t gz_chcl_package(const gz_che_t *e, int path_buried, const gz_chcl_
     for (i = 0; i < nh; i++) {
         const gz_ch_htlc_tx_t *h = &sc->h[i];
         gz_chcl_claim_t *cl;
-        if (!h->is_success || !sigs->has_sig[i]) continue;
+        if (!h->is_success) continue;
         for (k = 0; k < nr; k++)
             if (rel[k].htlc == h->htlc) break;
         if (k == nr) continue;   /* no secret released for it: nothing to claim */
+        /* rev2nd203 M-4: a released payment on this commitment is claimed or
+         * the package is refused; never OK without it (the host would take it
+         * by its timeout at h). A trimmed one has no output and no HTLC
+         * transaction, so it never reaches here. */
+        if (!sigs->has_sig[i]) goto fail;
         cl = &out->claim[out->n_claim];
         if (gz_ch_htlc_finalize(ctx, &sc->c, h, p->own_htlc_sig[i], sigs->htlc_sig[i], rel[k].preimage, &cl->tx) !=
                 GZ_CH_OK ||

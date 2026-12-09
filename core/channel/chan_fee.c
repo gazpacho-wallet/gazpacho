@@ -45,5 +45,11 @@ int gz_chfs_assign(const gz_chfs_child_t *child, uint32_t n, gz_chfs_coin_t *coi
             pick[i].coin = best;
         }
     }
+    /* 3. P-1 (exit.md 5.1 item 3, CH-25 (iv) (c)): a claim that no coin
+     * could fund goes at the anchor-only rate, exactly as for a wallet with
+     * no coin at all, so its member counts as coinless (rev2nd203 M-3; a
+     * free coin too small for any claim never lifts the cap) */
+    for (i = 0; i < n; i++)
+        if (child[i].kind == GZ_CHFS_CLAIM && pick[i].src == GZ_CHFS_SRC_CAPPED) *coinless = 1;
     return 0;
 }

@@ -209,6 +209,27 @@ static void budget(void)
         CHECK(S.member.e->p.own_state.member_balance == 0 && S.member.e->p.own_state.n_htlcs == 1);
     }
     sim_free(&S);
+    /* rev2nd203 M-5: a released payment still on the host's commitment.
+     * The direct claim on the host's commitment is not built (SL2-D3b's
+     * blank), so if the host publishes that commitment the member cannot
+     * take the 9,000 it released: it counts in the budget until the host
+     * removes it, whatever coins the member holds. */
+    start(0, 0);
+    CHECK(offer(9000, 900, &id) == 0);   /* untrimmed, protected: not counted */
+    {
+        uint8_t pre[32], hs[32], pre2[32], hs2[32];
+        hash_of(pre, hs, seq);
+        env()->copy_through = S.member.e->p.other_revoked;
+        CHECK(sim_call_fulfill(&S, &S.member, id, pre) == GZ_CHE_OK);   /* sent, not yet delivered */
+        CHECK(has_payment(&S.member.e->p.other_state, 9000));             /* still on the host's latest */
+        hash_of(pre2, hs2, 998);
+        /* 9,000 released and exposed + 2,219 trimmed = 11,219 > 10,000 */
+        CHECK(sim_call_add(&S, &S.member, 2219, hs2, 900) == GZ_CHE_E_REFUSED);
+        CHECK(sim_sync(&S) == 0);   /* the host removes it: it is the member's balance */
+        CHECK(!has_payment(&S.member.e->p.other_state, 9000) && S.member.e->p.own_state.member_balance == 9000);
+        CHECK(sim_call_add(&S, &S.member, 2219, hs2, 900) == GZ_CHE_OK);   /* nothing exposed now */
+    }
+    sim_free(&S);
 }
 
 /* ---- SIM-CH-9 (L8): one block short is failed back (rule 18, EXPIRY) ---- */

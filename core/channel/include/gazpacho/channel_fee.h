@@ -12,7 +12,8 @@
  *      unconfirmed child is never offered to another, since TRUC lets each
  *      parent have one child and a coin spent twice makes one child
  *      invalid;
- *   3. a member with no coin keeps P-1's cap: the caller counts its
+ *   3. a member with no coin, or none that can fund a claim, keeps P-1's
+ *      cap: the caller counts its
  *      released-but-unremoved payments toward UNPROTECTED_MAX (channel.md
  *      7.3 L6, L7 (a)); a child no coin can fund goes at the anchor-only
  *      rate.
@@ -69,7 +70,8 @@ typedef struct {
  * coin costs at the target rate (its input and the change output); a coin
  * funds a child when value >= need - anchor_fee + add_fee. Marks each coin
  * it assigns in_use. *coinless: 1 when the wallet holds no coin free at
- * the start, so the caller keeps P-1's cap. Returns 0, or -1 on bad
+ * the start, or when any payment claim is left CAPPED (no free coin could
+ * fund it), so the caller keeps P-1's cap. Returns 0, or -1 on bad
  * arguments (n or n_coin above GZ_CHFS_MAX, a kind out of range, NULL
  * pointers with a count). */
 int gz_chfs_assign(const gz_chfs_child_t *child, uint32_t n, gz_chfs_coin_t *coin, uint32_t n_coin, uint64_t add_fee,
