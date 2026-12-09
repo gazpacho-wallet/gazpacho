@@ -40,7 +40,11 @@ enum {
     GZ_CH_RULE_RATE = 20,       /* 6.2 CN-15a: no commitment co-signed or completed below R or without anchor */
     GZ_CH_RULE_GUARD = 21,      /* 9.4 S3, R6: the guard's revoked_high is written with every revocation */
     GZ_CH_RULE_PENALTY_RATE = 22, /* 10.3a: every penalty's one rung at penalty_rate, never below */
-    GZ_CH_RULE_HOLD = 23          /* 7.4: the host keeps a refused payment it signed until that commitment is revoked */
+    GZ_CH_RULE_HOLD = 23,         /* 7.4: the host keeps a refused payment it signed until that commitment is revoked */
+    GZ_CH_RULE_WATCH_BREACH = 24, /* 10.1, SL2-E1b: the funding output spent by a revoked host commitment
+                                     is answered with every penalty of that commitment */
+    GZ_CH_RULE_WATCH_SECOND = 25  /* 10.3, SL2-E1b: a revoked commitment's payment output spent by its HTLC
+                                     transaction is answered with that output's second-stage penalty */
 };
 
 #endif

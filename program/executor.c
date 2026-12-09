@@ -43,6 +43,7 @@ static unsigned test_ok_results; /* commands answered 200 (--test-lock-after-com
 #include "store_unlock.h"
 #ifdef GZP_TEST_BUILD
 #include "gazpacho/test_engine.h"
+#include "chan_signer.h"
 #include "faults.h"
 #endif
 
@@ -444,7 +445,7 @@ static void do_save(gzp_exec_t *ex, const gz_action_t *a)
 static void show_notify(uint32_t code, gz_bytes_t b)
 {
     gz_bytes_t v, w;
-    char text[200];
+    char text[1000];   /* the channel part's lines: keys and txids (SL2-E1a, E1b) */
     size_t i, n;
     if (code == GZ_NOTIFY_LOG && gz_rec_find(b, 0, &v) == 1) {
         n = v.len < sizeof text - 1 ? v.len : sizeof text - 1;
@@ -539,6 +540,15 @@ static void execute(void *ctx, const gz_action_t *a)
         break;
     case GZ_ACTION_BROADCAST:
 #ifdef GZP_TEST_BUILD
+        {
+            /* Tests read what a broadcast pays and to whom (the channel part's penalties, SL2-E1b). */
+            size_t n = a->u.broadcast.tx.len;
+            char *hex = malloc(2 * n + 1);
+            if (!hex) abort();
+            gzp_hex(a->u.broadcast.tx.data, n, hex);
+            gzp_log("test-broadcast-raw len=%zu hex=%s", n, hex);
+            free(hex);
+        }
         /* The host's funding fault switches (faults.h): a broadcast they hold is not sent. */
         if (gzp_fault_broadcast(ex->chain, ex->opt, a->u.broadcast.tx.data, a->u.broadcast.tx.len)) break;
 #endif
@@ -934,7 +944,7 @@ static void deliver_command(gzp_exec_t *ex, uint16_t code, const uint8_t *args, 
  * and the other lines wait. */
 static void test_line(gzp_exec_t *ex, char *line)
 {
-    char *w = strtok(line, " "), *a1 = strtok(NULL, " "), *a2 = strtok(NULL, " "), *api = NULL;
+    char *w = strtok(line, " "), *a1 = strtok(NULL, " "), *a2 = strtok(NULL, " "), *a3, *api = NULL;
     gz_event_t ev;
     if (!w) return;
     if (!strcmp(w, "api") && a1 && a2) {
@@ -956,12 +966,23 @@ static void test_line(gzp_exec_t *ex, char *line)
         free(args);
         return;
     }
+    a3 = strtok(NULL, " ");
     memset(&ev, 0, sizeof ev);
     ev.kind = GZ_EVENT_CHAIN;
     if (!strcmp(w, "chain-tx") && a1 && a2 && strlen(a1) == 64 && gzp_unhex(a1, 64, ev.u.chain.txid, 32)) {
         ev.u.chain.kind = GZ_CHAIN_TX_CONFIRMED;
         ev.u.chain.confirmations = (uint32_t)strtoul(a2, NULL, 10);
         gzp_log("test-chain-report confirmations=%u", ev.u.chain.confirmations);
+        deliver(ex, &ev);
+        drain(ex);
+    } else if (!strcmp(w, "chain-spend") && a1 && a2 && a3 && strlen(a1) == 64 && strlen(a3) == 64 &&
+               gzp_unhex(a1, 64, ev.u.chain.outpoint.txid, 32) && gzp_unhex(a3, 64, ev.u.chain.txid, 32)) {
+        /* chain-spend OUTPOINT_TXID VOUT SPENDER_TXID [CONFIRMATIONS]: a watched outpoint spent (SL2-E1b) */
+        char *a4 = strtok(NULL, " ");
+        ev.u.chain.kind = GZ_CHAIN_OUTPOINT_SPENT;
+        ev.u.chain.outpoint.vout = (uint32_t)strtoul(a2, NULL, 10);
+        ev.u.chain.confirmations = a4 ? (uint32_t)strtoul(a4, NULL, 10) : 1;
+        gzp_log("test-chain-spend vout=%u confirmations=%u", ev.u.chain.outpoint.vout, ev.u.chain.confirmations);
         deliver(ex, &ev);
         drain(ex);
     } else if (!strcmp(w, "tip") && a1) {
@@ -1510,6 +1531,20 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     cfg.tip = (uint32_t)ex->opt->tip;
     cfg.host_funding = GZ_HOST_FUNDING_AUTO;
     cfg.wallet = ex->wallet_port; /* the host's coins (wport.h; P4.6) */
+#ifdef GZP_TEST_BUILD
+    {
+        /* The channel part's signer (SL2-E1a): channels open only through the test command until SL2-B9. */
+        gzp_chan_cfg_t cc;
+        memset(&cc, 0, sizeof cc);
+        cc.secp = ex->net->secp;
+        cc.host = ex->opt->role == GZP_ROLE_HOST;
+        cc.keys = ex->keys;
+        cc.random.fill = port_random;
+        cc.incarnation = ex->incarnation;
+        if (!ex->chan && !(ex->chan = gzp_chan_new())) abort();
+        cfg.chan = gzp_chan_start((gzp_chan_t *)ex->chan, &cc);
+    }
+#endif
     cfg.funding_burial = ex->funding_burial; /* the wallet port was opened with the same B */
     cfg.member_signing = (gz_member_signing_t)ex->opt->member_signing; /* until the load: gz_node_member_signing */
     ex->member_signing = -1;
@@ -1621,5 +1656,8 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
 wipe:
     if (ex->node) OPENSSL_cleanse(ex->node, gz_node_size());
     if (ex->sign_mem) OPENSSL_cleanse(ex->sign_mem, gz_node_sign_size());
+#ifdef GZP_TEST_BUILD
+    gzp_chan_wipe((gzp_chan_t *)ex->chan);
+#endif
     return rc;
 }

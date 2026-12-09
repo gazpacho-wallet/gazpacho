@@ -135,7 +135,7 @@ static inline int chw_path(chw_t *w, const uint8_t spk_kick[34], const uint8_t s
     k.in[0].sequence = 0xFFFFFFFFu;
     k.n_out = 2;
     chw_out(&k.out[0], CHW_KICK, spk_kick, 34);
-    chw_out(&k.out[1], 240, gz_ch_p2a, sizeof gz_ch_p2a);
+    chw_out(&k.out[1], 240, gz_ch_p2a(), GZ_CH_P2A_LEN);
     if (gz_ch_tx_serialize(&k, 0, w->kickoff, sizeof w->kickoff, &w->klen) != GZ_CH_OK ||
         gz_ch_tx_txid(&k, w->kick_txid) != GZ_CH_OK)
         return 0;
@@ -145,7 +145,7 @@ static inline int chw_path(chw_t *w, const uint8_t spk_kick[34], const uint8_t s
     l.in[0].sequence = 0xFFFFFFFFu;
     l.n_out = 2;
     chw_out(&l.out[0], CHW_FUNDING, spk_leaf, 34);
-    chw_out(&l.out[1], 240, gz_ch_p2a, sizeof gz_ch_p2a);
+    chw_out(&l.out[1], 240, gz_ch_p2a(), GZ_CH_P2A_LEN);
     return gz_ch_tx_serialize(&l, 0, w->leaf, sizeof w->leaf, &w->llen) == GZ_CH_OK &&
            gz_ch_tx_txid(&l, w->funding_txid) == GZ_CH_OK;
 }
