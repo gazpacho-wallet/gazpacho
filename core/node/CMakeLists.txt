@@ -19,10 +19,11 @@ set(GZ_NODE_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/signslot.c
   ${CMAKE_CURRENT_SOURCE_DIR}/fundslot.c
   ${CMAKE_CURRENT_SOURCE_DIR}/view.c ${CMAKE_CURRENT_SOURCE_DIR}/api.c
+  ${CMAKE_CURRENT_SOURCE_DIR}/zbgate.c
   PARENT_SCOPE)
 set(GZ_NODE_SOURCES_HERE
   composite.c handoff.c route.c timers.c watches.c nodepart.c test_engine.c test_slot.c lobbyslot.c signslot.c fundslot.c view.c
-  api.c discovery.c)
+  api.c discovery.c zbgate.c)
 
 foreach(variant release test)
   if(variant STREQUAL "release")
@@ -55,6 +56,7 @@ foreach(variant release test)
               ${CMAKE_SOURCE_DIR}/core/tree/shape.c ${CMAKE_SOURCE_DIR}/core/tree/model.c
               ${CMAKE_SOURCE_DIR}/core/tree/checks.c ${CMAKE_SOURCE_DIR}/core/tree/exit.c
               ${CMAKE_SOURCE_DIR}/core/tree/payout.c
+              ${CMAKE_SOURCE_DIR}/core/tree/gate.c
               ${CMAKE_SOURCE_DIR}/core/funding/setaside.c ${CMAKE_SOURCE_DIR}/core/funding/txsize.c
               ${CMAKE_SOURCE_DIR}/core/funding/funding.c
               ${CMAKE_SOURCE_DIR}/core/signing/signing.c ${CMAKE_SOURCE_DIR}/core/signing/sign_tx.c
