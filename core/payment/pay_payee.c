@@ -29,6 +29,18 @@ static void receivable(const gz_che_t *e, uint64_t *bal, uint64_t *pin)
     *bal = e->p.member_base + plus >= minus ? e->p.member_base + plus - minus : 0;
 }
 
+/* PM-3's room: what the member can still receive on the channel (L2, L2a,
+ * L5), as an invoice is checked against it. */
+uint64_t pay_can_receive(const gz_pay_chan_t *c)
+{
+    uint64_t bal, pin, room;
+    receivable(c->e, &bal, &pin);
+    room = channel_sat(c->e);
+    if (c->e->cfg.host_reserve) room = room > c->e->cfg.host_reserve ? room - c->e->cfg.host_reserve : 0;
+    if (!c->e->env.copy_any && room > gz_che_unprotected_max(c->e)) room = gz_che_unprotected_max(c->e);
+    return room > bal + pin ? room - bal - pin : 0;
+}
+
 gz_pay_err_t gz_pay_invoice(gz_pay_t *p, uint32_t ch, uint64_t amount_msat, uint64_t expires_in_s,
                             gz_pay_invoice_t *inv, uint8_t *why, gz_pay_out_t *out)
 {

@@ -46,6 +46,8 @@ gz_pay_test(test_payment_forward test_payment_forward.c 6 7 10)
 gz_pay_test(test_payment_back test_payment_back.c 8)
 gz_pay_test(test_payment_guard test_payment_guard.c 11)
 gz_pay_test(test_payment_states test_payment_states.c 12)
+# SL2-E2a: every channel batch through the engine reaches the node's batch port
+gz_pay_test(test_payment_batch test_payment_batch.c)
 # the kill matrix (SIM-PM-10's payment cells): each node, paid and failed
 foreach(node 0 1 2)
   foreach(outcome 0 1)

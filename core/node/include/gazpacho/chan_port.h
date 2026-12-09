@@ -15,6 +15,7 @@
 #include <stdint.h>
 
 #include "gazpacho/channel_engine.h"
+#include "gazpacho/payment.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -52,6 +53,18 @@ typedef struct {
                 uint64_t *amount);
     /* Forget a binding (its secret nonces erased). */
     void (*unbind)(void *ctx, gz_che_signer_t *signer);
+    /* The node key (SL2-E2b; docs/notes/keys.md 12.1): the member's per
+     * channel index c, or the host's long-term key. All three NULL: no
+     * payments run over the channels (the payment part stays off). 0 on
+     * success.
+     *   node_id     its public key, the one invoices and onions name;
+     *   onion_ecdh  BOLT 4's shared secret with an onion's ephemeral key;
+     *   invoice     the member's invoice for `inv` on channel c, signed (the
+     *               signer refuses one outside the key's row), as a
+     *               NUL-terminated string. */
+    int (*node_id)(void *ctx, uint32_t c, uint8_t id[33]);
+    int (*onion_ecdh)(void *ctx, uint32_t c, const uint8_t point[33], uint8_t ss[32]);
+    int (*invoice)(void *ctx, uint32_t c, const gz_pay_invoice_t *inv, char *out, size_t cap);
 } gz_chan_port_t;
 
 #ifdef __cplusplus

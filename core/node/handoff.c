@@ -203,6 +203,10 @@ gz_status_t gz_c_bracket(gz_node_t *c, int eng, const gz_event_t *ev, gz_action_
      * after the signing engine's, the same for each lobby an outcome reached. */
     if (st == GZ_OK && eng >= ENG_SLOT0) st = gz_ls_after(c, eng - ENG_SLOT0, out);
     if (st == GZ_OK && (eng == ENG_SIGN || eng == ENG_FUNDING)) st = gz_sg_after(c, out);
+    /* A payment call's request id, in its first save (api.c, local-api.md 7.4). */
+    if (st == GZ_OK && eng == ENG_CHAN && ev->kind == GZ_EVENT_USER_COMMAND)
+        st = gz_api_after(c, ev->u.user.bytes, c->bracket_from, out);
+    if (eng == ENG_CHAN) c->api.object[0] = 0;
     if (st != GZ_OK) {
         c->bracket_on = 0;
         return st;

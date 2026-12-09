@@ -51,6 +51,9 @@
 #define GZ_VIEW_DOING       8
 #define GZ_VIEW_CONNECTION  9
 #define GZ_VIEW_DISCOVERY   10  /* a query to a host for its lobbies (view.h) */
+#define GZ_VIEW_PAYMENT     11  /* a payment sent (view.h, SL2-E2b) */
+#define GZ_VIEW_INVOICE     12  /* an invoice and its payment received */
+#define GZ_VIEW_CHANNEL     13  /* a channel: what it can send and receive (row 234) */
 
 /* Records of a view object. */
 #define GZ_VIEW_REC_ID      0
@@ -79,6 +82,7 @@
 #define GZ_CMD_RANGE_LOBBY   0x01
 #define GZ_CMD_RANGE_FUNDING 0x03
 #define GZ_CMD_RANGE_NODE    0x04
+#define GZ_CMD_RANGE_PAYMENT 0x06   /* the payment part (chanpart.c, SL2-E2b) */
 #define GZ_CMD_RANGE_API     0x0d
 #define GZ_CMD_RANGE_TEST    0x7e
 

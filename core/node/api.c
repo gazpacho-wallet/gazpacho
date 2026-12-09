@@ -744,6 +744,7 @@ gz_status_t gz_api_after(gz_node_t *c, gz_bytes_t cmd, size_t from, gz_action_li
     api_req_t *r;
     /* The object acted on: the lobby the command names, or the one it opened. */
     if (c->api.opened) object = c->slots[c->api.opened - 1].view.local_id;
+    else if (c->api.object[0]) object = c->api.object;
     else if (arg(cmd, 12, 32, &scope) && gz_api_local_id(c, scope.data)) object = gz_api_local_id(c, scope.data);
     c->api.opened = 0;
     first = out->count;

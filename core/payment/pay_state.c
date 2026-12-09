@@ -89,3 +89,15 @@ gz_pay_err_t gz_pay_view_received(const gz_pay_t *p, const uint8_t hash[32], gz_
     }
     return GZ_PAY_E_STATE;
 }
+
+void gz_pay_amounts(const gz_pay_t *p, uint32_t ch, uint64_t *can_send_sat, uint64_t *can_receive_sat)
+{
+    const gz_pay_chan_t *c;
+    if (can_send_sat) *can_send_sat = 0;
+    if (can_receive_sat) *can_receive_sat = 0;
+    if (!p || ch >= p->cfg.n_ch || !p->cfg.ch[ch].e || p->cfg.role != GZ_CH_SIDE_MEMBER) return;
+    c = &p->cfg.ch[ch];
+    if (!c->design2 || !c->e->cfg.gate_passed) return;   /* L1: nothing to send or receive */
+    if (can_send_sat) *can_send_sat = pay_can_send(c->e);
+    if (can_receive_sat) *can_receive_sat = pay_can_receive(c);
+}

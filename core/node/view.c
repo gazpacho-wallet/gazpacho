@@ -65,6 +65,14 @@ static gz_status_t emit(gz_node_t *c, uint8_t kind, const char *id, const uint8_
     return gz_action_list_add(out, &a);
 }
 
+/* Another part's object (the channel part's payments, invoices and
+ * channels, SL2-E2b): its fields, from type 6. */
+gz_status_t gz_view_emit(gz_node_t *c, uint8_t kind, const char *id, const uint8_t *fields, size_t n, int gone,
+                         uint64_t *last, int force, gz_action_list_t *out)
+{
+    return emit(c, kind, id, fields, n, gone, last, force, out);
+}
+
 /* ---- a member's lobby (kind 2) ---------------------------------------------- */
 
 static int gate_state(const gz_node_t *c, const slot_t *s);

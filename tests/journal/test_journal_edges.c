@@ -85,8 +85,17 @@ static void test_constants(void)
         CHECK(gz_journal_type_known(known[i]) == 1 && gz_journal_type_known(known[i] + 1) == 0);
     CHECK(gz_journal_type_known(0x00040008) == 0 && gz_journal_type_known(0x0001001a) == 0 &&
           gz_journal_type_known(0x00040010) == 0);
-    CHECK(gz_journal_type_known(0x00050000) == 0 && gz_journal_type_known(0x00050016) == 0 &&
-          gz_journal_type_known(0x00060002) == 0);
+    CHECK(gz_journal_type_known(0x00050000) == 0 && gz_journal_type_known(0x00050018) == 0 &&
+          gz_journal_type_known(0x00060000) == 0 && gz_journal_type_known(0x00060012) == 0 &&
+          gz_journal_type_known(0x00060003) == 0);
+    /* SL2-E2b: chan_spend and the payment records */
+    CHECK(gz_journal_type_known(0x00050016) == 1);
+    for (uint32_t t = 0x00060002; t <= 0x00060010; t += 2) CHECK(gz_journal_type_known(t) == 1);
+    CHECK(gz_journal_type_anchored(0x00050016) == 1 && gz_journal_type_anchored(0x00060002) == 1 &&
+          gz_journal_type_anchored(0x00060004) == 1 && gz_journal_type_anchored(0x00060008) == 1 &&
+          gz_journal_type_anchored(0x0006000a) == 1);
+    CHECK(gz_journal_type_anchored(0x00060006) == 0 && gz_journal_type_anchored(0x0006000c) == 0 &&
+          gz_journal_type_anchored(0x0006000e) == 0 && gz_journal_type_anchored(0x00060010) == 0);
     /* journal.md 9.2's Anchored column: channel_open, penalty_record, S5, S1, S2, S3, S4 yes;
      * local_secret, refused, channel_status no. */
     {

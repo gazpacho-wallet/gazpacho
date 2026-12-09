@@ -45,8 +45,10 @@ enum {
                                      is answered with every penalty of that commitment */
     GZ_CH_RULE_WATCH_SECOND = 25, /* 10.3, SL2-E1b: a revoked commitment's payment output spent by its HTLC
                                      transaction is answered with that output's second-stage penalty */
-    GZ_CH_RULE_INVOICE = 26       /* keys.md 12.1, payment.md PM-2, SL2-E2a: the node key signs only its own
+    GZ_CH_RULE_INVOICE = 26,      /* keys.md 12.1, payment.md PM-2, SL2-E2a: the node key signs only its own
                                      invoices: its own key as payee, the wallet's network, an amount, a secret */
+    GZ_CH_RULE_BALANCE = 27       /* row 234, SL2-E2b: no balance shown before every automatic spend of the
+                                     channel is recorded (chan_spend saved before the broadcast) */
 };
 
 #endif

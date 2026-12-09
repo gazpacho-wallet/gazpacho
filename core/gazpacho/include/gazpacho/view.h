@@ -196,6 +196,62 @@
 #define GZ_WHICH_ALL               1   /* no place to follow another factory (local-api.md 11.4 `all`) */
 #define GZ_WHICH_ABANDONED         2   /* an earlier attempt of the lobby is Abandoned (`abandoned`) */
 
+/* ---- kinds 11 to 13: payments (local-api.md 17; SL2-E2b) -------------------
+ * Built on tentative owner decisions (2026-12-07). Each from the payment
+ * engine's records and the tip alone (payment.md 10, gz_pay_view_*), emitted
+ * after the save of what it shows.
+ *
+ * kind 11, payment: a payment sent, id "pay_" and 16 hex digits of SHA256 of
+ * the API request id. */
+#define GZ_VPY_STATE               6   /* u8: GZ_PAY_ST_* (1 pending, 2 done, 3 failed, 4 stuck) */
+#define GZ_VPY_AMOUNT              8   /* u64 sat: what the payee receives */
+#define GZ_VPY_TAKEN               10  /* u64 sat: what it takes from the channel, the fee with it */
+#define GZ_VPY_BACK_BY             12  /* u32: the block by which it is back or done; absent: none shown */
+#define GZ_VPY_MAY_NEED_CHAIN      14  /* u8 1: stuck, and the chain may be needed */
+#define GZ_VPY_WHY                 16  /* u8: failed, GZ_PAY_WHY_* */
+#define GZ_VPY_FAIL_CODE           18  /* u16: failed, the BOLT 4 code */
+#define GZ_VPY_HASH                20  /* 32: the payment hash */
+#define GZ_VPY_CHANNEL             22  /* ASCII: the channel's view id */
+/* kind 12, invoice: an invoice and its payment, id "inv_" and 16 hex digits
+ * of the payment hash. */
+#define GZ_VIN_STATE               6   /* u8: 0 open, else the payment's GZ_PAY_ST_* */
+#define GZ_VIN_AMOUNT              8   /* u64 sat */
+#define GZ_VIN_EXPIRES             10  /* u64 s: the wall time it expires */
+#define GZ_VIN_INVOICE             12  /* ASCII: the invoice string (signed again at each emission) */
+#define GZ_VIN_BACK_BY             14  /* u32, as GZ_VPY_BACK_BY */
+#define GZ_VIN_MAY_NEED_CHAIN      16  /* u8 */
+#define GZ_VIN_FAIL_CODE           18  /* u16 */
+#define GZ_VIN_HASH                20  /* 32 */
+#define GZ_VIN_CHANNEL             22  /* ASCII */
+/* kind 13, channel: one channel, id "ch_" and 16 hex digits of its id. Row
+ * 234: GZ_VCH_CAN_SEND and GZ_VCH_CAN_RECEIVE are absent until every
+ * automatic spend of the channel is recorded, and once it is on chain. */
+#define GZ_VCH_ROLE                6   /* u8: 0 member, 1 host */
+#define GZ_VCH_ACTIVE              8   /* u8 1: bound, its engine running */
+#define GZ_VCH_CAN_SEND            10  /* u64 sat (row 234) */
+#define GZ_VCH_CAN_RECEIVE         12  /* u64 sat (row 234) */
+#define GZ_VCH_PEER_ONLINE         14  /* u8 1: the peer is connected */
+#define GZ_VCH_ON_CHAIN            16  /* u8 1: its funding output is spent */
+#define GZ_VCH_SPENDS              18  /* u32: its automatic spends recorded */
+#define GZ_VCH_LIVE                20  /* u8 1: past L1 (a design-2 factory past the gate): it can pay */
+#define GZ_VCH_HOST_RESTORE        22  /* u8 1: H22, the host's records not proved current */
+
+/* The payment commands (range 0x06, the channel part; arguments from type
+ * 12). A refusal is 409 "refused" with params {"reason": local-api.md 17's}. */
+#define GZ_CMD_PAY_INVOICE         0x0601  /* POST /invoices: 12 amount_sat (u64), 14 expires_in_s (u64: 3600,
+                                            * 86400 or 604800). 201, object the invoice's view id */
+#define GZ_CMD_PAY_SEND            0x0602  /* POST /payments, after the passphrase: 12 the decoded invoice
+                                            * (GZ_PAY_CMD_INVOICE_LEN), 14 routing_limit_msat (u64), 16 the
+                                            * amount confirmed (u64 sat), 18 the total confirmed (u64 sat).
+                                            * 202, object the payment's view id */
+#define GZ_CMD_PAY_CHECK           0x0603  /* POST /payments/decode's can_pay: 12, 14 as above. 200 with
+                                            * params {"can_pay":true,"total_sat":N}, or a refusal; nothing saved */
+/* The decoded invoice the program hands over (BOLT 11 checked by the
+ * program's codec, PM-4): hash 32, secret 32, has_secret 1, amount_msat 8,
+ * c 4, expires_at 8, payee 33, host 33, scid 8, fee_base_msat 4, fee_ppm 4,
+ * cltv_expiry_delta 4; integers big-endian. */
+#define GZ_PAY_CMD_INVOICE_LEN     171
+
 /* ---- the local-API engine (area 0x000d) --------------------------------- */
 /* Commands (command.h; arguments from type 10). */
 #define GZ_CMD_API_PAUSE           0x0d01  /* 12 on (u8 1 on, 0 off), 14 based_on_version (u32; required

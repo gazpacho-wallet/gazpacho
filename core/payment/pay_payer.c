@@ -101,15 +101,76 @@ static int add(gz_pay_t *p, gz_pay_outp_t *o, gz_pay_out_t *out, gz_che_err_t *c
     return 1;
 }
 
+uint64_t pay_can_send(const gz_che_t *e) { return can_send(e); }
+
+/* PM-4's checks of a decoded invoice on channel slot `ch`, in order: the
+ * reason it cannot be paid, or GZ_PAY_WHY_NONE with its amount in and its
+ * incoming delta. One code for gz_pay_send and gz_pay_check. */
+static uint8_t checks(const gz_pay_t *p, const gz_pay_chan_t *c, const gz_pay_invoice_t *inv,
+                      uint64_t routing_limit_msat, uint64_t *amt_in_out, uint32_t *in_delta_out)
+{
+    uint64_t fee, amt_in_msat, amt_in;
+    uint32_t in_delta;
+    uint8_t w = GZ_PAY_WHY_NONE;
+    if (!c->design2 || !c->e->cfg.gate_passed) w = GZ_PAY_WHY_NO_CHANNEL;
+    /* an amount, a payment_secret; whole satoshis (the channel's unit) */
+    else if (!inv->has_secret || inv->amount_msat == 0 || inv->amount_msat % 1000u != 0) w = GZ_PAY_WHY_NOT_AN_INVOICE;
+    else if (p->now >= inv->expires_at) w = GZ_PAY_WHY_EXPIRED;
+    /* the route hint names the payer's own host (PM-OP-1: no_channel) */
+    else if (memcmp(inv->host_id, c->host_id, 33) != 0) w = GZ_PAY_WHY_NO_CHANNEL;
+    *amt_in_out = 0;
+    *in_delta_out = 0;
+    if (w) return w;
+    fee = gz_pay_fee_msat(inv->amount_msat, inv->fee_base_msat, inv->fee_ppm);
+    amt_in_msat = inv->amount_msat + fee;
+    amt_in = amt_in_msat / 1000u + (amt_in_msat % 1000u ? 1u : 0u);   /* rounded up to the satoshi */
+    in_delta = gz_pay_in_delta(c->n, c->A, c->B, c->M_host);
+    if (inv->cltv_expiry_delta > in_delta) in_delta = inv->cltv_expiry_delta;
+    if (GZ_PAY_RULE(GZ_PAY_RULE_ROUTING) && fee > routing_limit_msat) w = GZ_PAY_WHY_OVER_ROUTING_LIMIT;
+    else if (inv->amount_msat < 1000u * c->payment_min_sat) w = GZ_PAY_WHY_BELOW_PAYMENT_MIN;
+    else if (inv->amount_msat > 1000u * c->payment_max_sat) w = GZ_PAY_WHY_ABOVE_PAYMENT_MAX;
+    else if (amt_in > can_send(c->e)) w = GZ_PAY_WHY_NOT_ENOUGH_BALANCE;
+    /* h_in ≤ tip + CLTV_MAX */
+    else if ((uint64_t)in_delta + GZ_PAY_PAD >= GZ_PAY_CLTV_MAX || inv->c > GZ_PAY_CLTV_MAX - in_delta - GZ_PAY_PAD)
+        w = GZ_PAY_WHY_NOT_AN_INVOICE;
+    else if (too_close(p, c, p->tip + inv->c + GZ_PAY_PAD)) w = GZ_PAY_WHY_TOO_CLOSE_TO_END;
+    *amt_in_out = amt_in;
+    *in_delta_out = in_delta;
+    return w;
+}
+
+gz_pay_err_t gz_pay_check(const gz_pay_t *p, uint32_t ch, const gz_pay_invoice_t *inv, uint64_t routing_limit_msat,
+                          uint8_t *why, uint64_t *amt_in_sat)
+{
+    uint64_t amt_in = 0;
+    uint32_t in_delta = 0, i;
+    uint8_t w;
+    if (why) *why = GZ_PAY_WHY_NONE;
+    if (amt_in_sat) *amt_in_sat = 0;
+    if (!p || !inv || p->cfg.role != GZ_CH_SIDE_MEMBER || ch >= p->cfg.n_ch) return GZ_PAY_E_ARG;
+    for (i = 0; i < GZ_PAY_MAX_OUTP; i++) {
+        const gz_pay_outp_t *x = &p->p.outp[i];
+        if (x->used && x->state != GZ_PAY_OUT_FAILED && memcmp(x->hash, inv->hash, 32) == 0) {
+            if (why) *why = GZ_PAY_WHY_ALREADY_PAID;
+            return GZ_PAY_E_REFUSED;
+        }
+    }
+    w = checks(p, &p->cfg.ch[ch], inv, routing_limit_msat, &amt_in, &in_delta);
+    if (why) *why = w;
+    if (w) return GZ_PAY_E_REFUSED;
+    if (amt_in_sat) *amt_in_sat = amt_in;
+    return GZ_PAY_OK;
+}
+
 gz_pay_err_t gz_pay_send(gz_pay_t *p, uint32_t ch, const uint8_t request_id[GZ_PAY_REQ_LEN],
                          const gz_pay_invoice_t *inv, uint64_t routing_limit_msat, uint8_t *why, gz_pay_out_t *out)
 {
     const gz_pay_chan_t *c;
     gz_pay_outp_t *o = NULL;
-    uint64_t fee, amt_in_msat, amt_in;
-    uint32_t in_delta, i;
+    uint64_t amt_in = 0;
+    uint32_t in_delta = 0, i;
     gz_che_err_t ce;
-    uint8_t w = GZ_PAY_WHY_NONE;
+    uint8_t w;
     if (why) *why = GZ_PAY_WHY_NONE;
     if (!p || !request_id || !inv || !out || p->cfg.role != GZ_CH_SIDE_MEMBER || ch >= p->cfg.n_ch)
         return GZ_PAY_E_ARG;
@@ -125,29 +186,7 @@ gz_pay_err_t gz_pay_send(gz_pay_t *p, uint32_t ch, const uint8_t request_id[GZ_P
             return GZ_PAY_OK;
         }
     }
-    if (!c->design2 || !c->e->cfg.gate_passed) w = GZ_PAY_WHY_NO_CHANNEL;
-    /* an amount, a payment_secret; whole satoshis (the channel's unit) */
-    else if (!inv->has_secret || inv->amount_msat == 0 || inv->amount_msat % 1000u != 0) w = GZ_PAY_WHY_NOT_AN_INVOICE;
-    else if (p->now >= inv->expires_at) w = GZ_PAY_WHY_EXPIRED;
-    /* the route hint names the payer's own host (PM-OP-1: no_channel) */
-    else if (memcmp(inv->host_id, c->host_id, 33) != 0) w = GZ_PAY_WHY_NO_CHANNEL;
-    if (w) {
-        if (why) *why = w;
-        return GZ_PAY_E_REFUSED;
-    }
-    fee = gz_pay_fee_msat(inv->amount_msat, inv->fee_base_msat, inv->fee_ppm);
-    amt_in_msat = inv->amount_msat + fee;
-    amt_in = amt_in_msat / 1000u + (amt_in_msat % 1000u ? 1u : 0u);   /* rounded up to the satoshi */
-    in_delta = gz_pay_in_delta(c->n, c->A, c->B, c->M_host);
-    if (inv->cltv_expiry_delta > in_delta) in_delta = inv->cltv_expiry_delta;
-    if (GZ_PAY_RULE(GZ_PAY_RULE_ROUTING) && fee > routing_limit_msat) w = GZ_PAY_WHY_OVER_ROUTING_LIMIT;
-    else if (inv->amount_msat < 1000u * c->payment_min_sat) w = GZ_PAY_WHY_BELOW_PAYMENT_MIN;
-    else if (inv->amount_msat > 1000u * c->payment_max_sat) w = GZ_PAY_WHY_ABOVE_PAYMENT_MAX;
-    else if (amt_in > can_send(c->e)) w = GZ_PAY_WHY_NOT_ENOUGH_BALANCE;
-    /* h_in ≤ tip + CLTV_MAX */
-    else if ((uint64_t)in_delta + GZ_PAY_PAD >= GZ_PAY_CLTV_MAX || inv->c > GZ_PAY_CLTV_MAX - in_delta - GZ_PAY_PAD)
-        w = GZ_PAY_WHY_NOT_AN_INVOICE;
-    else if (too_close(p, c, p->tip + inv->c + GZ_PAY_PAD)) w = GZ_PAY_WHY_TOO_CLOSE_TO_END;
+    w = checks(p, c, inv, routing_limit_msat, &amt_in, &in_delta);
     if (w) {
         if (why) *why = w;
         return GZ_PAY_E_REFUSED;

@@ -27,14 +27,14 @@ gz_status_t gz_c_release_held(gz_node_t *c, int eng, gz_action_list_t *out);
 #define LIST_ACTIONS_NEEDED (NP_MAX_STEP_ACTIONS + GZ_NODE_N_TEST * TE_MAX_STEP_ACTIONS + \
                              GZ_NODE_MAX_SLOTS * TS_MAX_STEP_ACTIONS + SLOT_MAX_TIMERS + LS_MAX_STEP_ACTIONS + \
                              GZ_NODE_MAX_SLOTS * 4 + SG_MAX_STEP_ACTIONS + \
-                             GZ_NODE_FD_STEP_ACTIONS + GZ_NODE_FD_ARCH + CHP_MAX_STEP_ACTIONS)
+                             GZ_NODE_FD_STEP_ACTIONS + GZ_NODE_FD_ARCH + CHP_PART_STEP_ACTIONS)
 /* With the signing engine's worst step: an event reaches it and at most one
  * lobby (a message, a tick, an outcome; or a lobby's start and its begin). */
 #define LIST_BYTES_NEEDED (NP_MAX_STEP_BYTES + GZ_NODE_N_TEST * TE_MAX_STEP_BYTES + \
                            GZ_NODE_MAX_SLOTS * TS_MAX_STEP_BYTES + GZ_ACTION_MERGE_BYTES(GZ_NODE_LIST_ACTIONS) + \
                            LS_MAX_STEP_BYTES + GZ_NODE_MAX_SLOTS * 8192u + SG_MAX_STEP_BYTES + \
                            GZ_NODE_FD_STEP_BYTES + GZ_NODE_FD_ARCH * (GZ_SIGN_REC_ARCHIVED_MAX + 64u) + \
-                           CHP_MAX_STEP_BYTES + GZ_ACTION_MERGE_BYTES(GZ_NODE_LIST_ACTIONS))
+                           CHP_PART_STEP_BYTES + GZ_ACTION_MERGE_BYTES(GZ_NODE_LIST_ACTIONS))
 _Static_assert(NP_MAX_LISTED <= GZ_NODE_MAX_SLOTS, "a listing reaches no more engines than there are slots");
 _Static_assert(LIST_ACTIONS_NEEDED <= GZ_NODE_LIST_ACTIONS, "GZ_NODE_LIST_ACTIONS below the engines' worst steps");
 _Static_assert(LIST_BYTES_NEEDED <= GZ_NODE_LIST_BYTES, "GZ_NODE_LIST_BYTES below the engines' worst steps");
@@ -149,6 +149,8 @@ static gz_status_t load_record(gz_node_t *c, const gz_record_t *rec, gz_batch_id
     if (area == GZ_AREA_ROUND && c->sign_on) return gz_sign_load(c->sign, rec, at);
     if (area == GZ_AREA_FUNDING && c->fund_on) return gz_fund_load(c->fund, rec, at);
     if (area == GZ_AREA_CHANNEL && c->chp_on) return gz_chp_ops()->load(c, rec, at);
+    /* The payment records: the channel part's payment engine (SL2-E2b). */
+    if (area == GZ_AREA_PAYMENT && c->chp_on) return gz_chp_ops()->load(c, rec, at);
 #ifdef GZ_TEST_KINDS
     if (area == 0x7e5au) return gz_ss_load(c, rec); /* the signing stand-in's */
 #endif
@@ -391,6 +393,8 @@ static gz_status_t on_chain(gz_node_t *c, const gz_event_t *ev, gz_action_list_t
         if (st == GZ_OK && c->sign_on && !c->cfg.host) st = gz_c_bracket(c, ENG_SIGN, ev, out);   /* RULE-NODE:TIP_TO_SIGNING */
         /* A host lobby whose automatic start waits for funds is asked again (review B of #55, M-1). */
         if (st == GZ_OK && c->cfg.host) st = gz_ls_funds_recheck(c, out);
+        /* The payment engine's own steps at a new block (SL2-E2b). */
+        if (st == GZ_OK && c->chp_on) st = gz_c_bracket(c, ENG_CHAN, ev, out);
         return st;
     case GZ_CHAIN_TX_CONFIRMED:
     case GZ_CHAIN_TX_UNCONFIRMED:
@@ -441,12 +445,14 @@ static gz_status_t on_command(gz_node_t *c, const gz_event_t *ev, gz_action_list
     if (gz_rec_find(cmd, GZ_CMD_REC_COMMAND, &v) == 1 && v.len == 2) code = gz_get_u16(v.data);
     /* An API request's id, and the pause, first (api.c); then the API's own. */
     if (code && (GZ_CMD_RANGE(code) == GZ_CMD_RANGE_LOBBY || GZ_CMD_RANGE(code) == GZ_CMD_RANGE_NODE ||
-                 GZ_CMD_RANGE(code) == GZ_CMD_RANGE_API)) {
+                 GZ_CMD_RANGE(code) == GZ_CMD_RANGE_API || GZ_CMD_RANGE(code) == GZ_CMD_RANGE_PAYMENT)) {
         int done = 0;
         gz_status_t st = gz_api_precheck(c, code, cmd, out, &done);
         if (st != GZ_OK || done) return st;
     }
     if (code && GZ_CMD_RANGE(code) == GZ_CMD_RANGE_API) return gz_api_command(c, code, cmd, out);
+    /* The payment calls (the channel part's, SL2-E2b); with no channel part, unknown. */
+    if (code && GZ_CMD_RANGE(code) == GZ_CMD_RANGE_PAYMENT && c->chp_on) return gz_c_bracket(c, ENG_CHAN, ev, out);
     /* The funding engine's (0x03xx: the person's confirm). */
     if (code && (code >> 8) == 0x03u && c->fund_on) return gz_c_bracket(c, ENG_FUNDING, ev, out);
     /* The lobby's commands and the signing gate's (lobbyslot.c). */

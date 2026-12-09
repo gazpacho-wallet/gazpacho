@@ -90,6 +90,8 @@ void pay_take(gz_pay_t *p, uint32_t ch, uint16_t fail_code, gz_pay_out_t *out)
         memset(a, 0, sizeof *a);
         a->ch = ch;
         if (c->kind == GZ_CHE_ACT_SAVE) {
+            /* the whole batch to the node before its action (SL2-E2a) */
+            if (p->cfg.batch.batch) p->cfg.batch.batch(p->cfg.batch.ctx, ch, c->records, &p->scratch);
             a->kind = GZ_PAY_ACT_SAVE;
             a->records = c->records;
             p->p.seq++;

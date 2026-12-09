@@ -146,10 +146,24 @@ typedef struct {
     uint8_t host_id[33];             /* the host's long-term key */
 } gz_pay_chan_t;
 
+/* The batch port (SL2-E2a): every channel batch the engine saves, given
+ * whole (the channel engine's output of that call) before the SAVE action
+ * that carries it is appended. A gz_pay_act_t SAVE names the records only;
+ * the node keeps from this what the action does not carry: the state saved,
+ * the member's penalty-file entry and the guard's revoked_high of an S3,
+ * the payment released of an S4 (channel.md 9.4, CH-19). A node that
+ * drives channel engines through this engine must set it; NULL `batch`: not
+ * called (the simulator journals the engines' state itself). */
+typedef struct {
+    void *ctx;
+    void (*batch)(void *ctx, uint32_t ch, uint32_t records, const gz_che_out_t *o);
+} gz_pay_batch_t;
+
 typedef struct {
     gz_ch_side_t role;               /* GZ_CH_SIDE_HOST, or GZ_CH_SIDE_MEMBER */
     gz_pay_onion_t onion;
     gz_pay_random_t random;
+    gz_pay_batch_t batch;
     uint32_t n_ch;
     gz_pay_chan_t ch[GZ_PAY_MAX_CH];
 } gz_pay_config_t;
@@ -352,6 +366,11 @@ gz_pay_err_t gz_pay_view_sent(const gz_pay_t *p, const uint8_t request_id[GZ_PAY
  * the last one was failed back or refused; stuck from go_on_chain_by(h) −
  * A. GZ_PAY_E_STATE: no payment of it yet. */
 gz_pay_err_t gz_pay_view_received(const gz_pay_t *p, const uint8_t hash[32], gz_pay_view_t *v);
+/* The member's channel `ch`: what it can send now (its balance net of the
+ * payments it offered) and still receive (PM-3's room, as gz_pay_invoice
+ * checks it); both 0 on a channel that fails L1 (local-api.md 17, GET
+ * /payments `channel`). */
+void gz_pay_amounts(const gz_pay_t *p, uint32_t ch, uint64_t *can_send_sat, uint64_t *can_receive_sat);
 /* exit.md 4.4: go_on_chain_by(h) = h − (B − 1) − (n + 1)·A − M (0 if negative) */
 uint32_t gz_pay_go_on_chain_by(uint32_t h, uint32_t n, uint32_t A, uint32_t B, uint32_t M);
 
@@ -405,6 +424,13 @@ gz_pay_err_t gz_pay_invoice(gz_pay_t *p, uint32_t ch, uint64_t amount_msat, uint
  * person's fee limit. */
 gz_pay_err_t gz_pay_send(gz_pay_t *p, uint32_t ch, const uint8_t request_id[GZ_PAY_REQ_LEN],
                          const gz_pay_invoice_t *inv, uint64_t routing_limit_msat, uint8_t *why, gz_pay_out_t *out);
+/* PM-4's checks alone, as gz_pay_send runs them, with nothing saved or
+ * sent (local-api.md 17, POST /payments/decode's `can_pay` and `reason`):
+ * GZ_PAY_OK with the amount it would take from the channel (the invoice's
+ * plus the fee, rounded up to the satoshi), or GZ_PAY_E_REFUSED with `why`.
+ * An invoice already paid or pending: refused, GZ_PAY_WHY_ALREADY_PAID. */
+gz_pay_err_t gz_pay_check(const gz_pay_t *p, uint32_t ch, const gz_pay_invoice_t *inv, uint64_t routing_limit_msat,
+                          uint8_t *why, uint64_t *amt_in_sat);
 /* The payment of `request_id`, or NULL. */
 const gz_pay_outp_t *gz_pay_payment(const gz_pay_t *p, const uint8_t request_id[GZ_PAY_REQ_LEN]);
 
