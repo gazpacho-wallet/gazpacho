@@ -12,7 +12,9 @@ for member 1 (the others have moved). When it says FORCE, the host publishes
 member 1's path one step per block, then its latest co-signed commitment
 (member 1's balance b = 30,000), then sweeps the spare liquidity by its CSV
 leaf once it is valid. Asserted:
-  - the notice comes at notice_at, forcing starts exactly at host_spare_by;
+  - the notice comes at notice_at = host_spare_by - FORCE_NOTICE_LEAD (144),
+    and forcing starts exactly FORCE_NOTICE_LEAD blocks after it, at
+    host_spare_by, never in the notice's block (owner row 240);
   - path and commitment confirmed by E - (B - 1); member 1's output on the
     commitment holds exactly 30,000 to its key;
   - the spare sweep is refused (non-BIP68-final) one block before the leaf
@@ -21,7 +23,8 @@ leaf once it is valid. Asserted:
   - the host's ended_how is forced_by_host (9); no end_loss is due;
   - a ledger: every satoshi of the funding is in an output or a fee.
 Then the schedule switched off (mutant 20 of DESIGN-2-BUILD.md 4.4: forcing
-starts at host_force_by): end_loss is due at host_force_by, the spare sweep is
+starts at host_force_by): end_loss is due at host_force_by with the capacity,
+member 1's balance (30,000) and the spare, the spare sweep is
 still not valid at tip E, and member 1's spare payout (100,000) is accepted at
 tip E: the host loses the spare. The test passes only if both hold.
 
@@ -47,6 +50,7 @@ S_SPARE = 144
 RATE = 100   # sat/kvB: the owner's 0.1 sat/vB
 BAL = 30000
 CAPACITY = 100000
+LEAD = 144   # FORCE_NOTICE_LEAD, the lobby term's default
 
 
 def free_port():
@@ -137,7 +141,7 @@ def scenario(node, tool, off):
     ftx = node.rpc("getrawtransaction", ftxid, True)
     vout = next(o["n"] for o in ftx["vout"] if o["scriptPubKey"]["hex"] == script)
     tip0 = node.rpc("getblockcount")
-    ewd = tip0 + 40                                             # the wind-down ends here (notice after tip0)
+    ewd = tip0 + 150                                            # the wind-down ends here (notice after tip0)
     E = ewd + 190                                               # placement: E - E_wd = 190 >= 184 at d = 2
     nodes, payouts, depths, commit, sweep = [], [], {}, None, None
     for line in run([tool, "build", ftxid, str(vout), str(amount), str(E)]).splitlines():
@@ -175,7 +179,8 @@ def scenario(node, tool, off):
     print(f"[{tag}] T1-4 design 2: funding {ftxid}:{vout}, {amount} sat; E_wd {ewd}, E {E}; member 1 depth {d1}")
 
     dep = [str(depths[m][0]) for m in sorted(depths)]
-    flags = {"n": 0, "f": 0, "o": 0, "l": 0}
+    flags = {"f": 0, "o": 0, "l": 0}
+    told = "-"
     seen = {}
     queue = [(nodes[i]["txid"], nodes[i]["tx"]) for i in path] + [(commit["txid"], commit["tx"])]
     sent = []
@@ -184,17 +189,19 @@ def scenario(node, tool, off):
         tip = node.rpc("getblockcount")
         if tip >= E:
             break
-        out = run([tool, "due", str(E), str(ewd), str(tip), f"{flags['n']}{flags['f']}{flags['o']}{flags['l']}",
-                   str(CAPACITY), str(spare_value), tag] + dep).splitlines()
+        out = run([tool, "due", str(E), str(ewd), str(tip), told, f"{flags['f']}{flags['o']}{flags['l']}",
+                   str(CAPACITY), str(BAL), str(spare_value), tag] + dep).splitlines()
         p = kv(out[0].split()[1:])
         plan = {k: int(v) for k, v in p.items()}
+        acts = [line.split()[1] for line in out[1:]]
+        assert not ("NOTICE" in acts and "FORCE" in acts), (tip, acts)   # never told and forced in one block
         for line in out[1:]:
             w = line.split()
             act = w[1]
             assert act not in seen, (act, tip)
             seen[act] = (tip, line)
             if act == "NOTICE":
-                flags["n"] = 1
+                told = str(tip)                                 # saved in force_plan before it is sent
             elif act == "FORCE":
                 flags["f"] = 1
             elif act == "END_LOSS":
@@ -229,7 +236,7 @@ def scenario(node, tool, off):
     print(f"[{tag}] plan: notice {plan['notice']}, spare_by {plan['spare_by']}, force_by {plan['force_by']}, "
           f"stop_credit {plan['stop_credit']}")
     assert plan["spare_by"] == E - 184 and plan["force_by"] == E - 40 and plan["stop_credit"] == E - 46
-    assert plan["notice"] == plan["spare_by"] - 36
+    assert plan["lead"] == LEAD and plan["notice"] == plan["spare_by"] - LEAD
     assert seen["NOTICE"][0] == plan["notice"], seen
     chan_r = accept(node, chan["tx"])
     spare_r = accept(node, spare["tx"])
@@ -239,7 +246,8 @@ def scenario(node, tool, off):
     sv = node.rpc("decoderawtransaction", sweep["tx"])["vsize"]
     assert int(sweep["fee"]) == (sv * RATE + 999) // 1000, (sweep["fee"], sv)
     if not off:
-        assert seen["FORCE"][0] == plan["spare_by"] and "late 0" in seen["FORCE"][1], seen
+        assert seen["FORCE"][0] == plan["spare_by"] and "late 0 short 0" in seen["FORCE"][1], seen
+        assert seen["FORCE"][0] - seen["NOTICE"][0] == LEAD, seen
         for t in sent:
             assert conf_height(node, t) is not None, t
         assert ch is not None and ch <= E - (B - 1), (ch, E)
@@ -268,7 +276,8 @@ def scenario(node, tool, off):
                 if node.rpc("gettxout", t["txid"], o["n"], False) is not None:
                     unspent += sats(o["value"])
         assert fees + unspent == amount, (fees, unspent, amount)
-        print(f"[on] notice at {seen['NOTICE'][0]}, forcing from {seen['FORCE'][0]} (= host_spare_by)")
+        print(f"[on] notice at {seen['NOTICE'][0]}, forcing from {seen['FORCE'][0]} (= host_spare_by, "
+              f"notice + {LEAD})")
         print(f"[on] path of {len(path)} confirmed, leaf transaction at {lh}; commitment at {ch} <= E - (B - 1) = {E - B + 1}; "
               f"member 1's output {BAL} to its key")
         print(f"[on] spare sweep refused at tip {seen['sweep_refused']} (non-BIP68-final), confirmed at {sh} = leaf + {S_SPARE}, "
@@ -278,17 +287,18 @@ def scenario(node, tool, off):
         print(f"[on] ledger: {unspent} in unspent outputs + {fees} in fees = {amount}")
         return True
     # switched off: forcing starts at host_force_by
-    assert seen["FORCE"][0] == plan["force_by"], seen
+    assert seen["FORCE"][0] == plan["force_by"] and "short 0" in seen["FORCE"][1], seen
+    assert seen["NOTICE"][0] == plan["notice"] and seen["FORCE"][0] - seen["NOTICE"][0] >= LEAD, seen
     loss = seen.get("END_LOSS")
     assert loss and loss[0] == plan["force_by"], seen
-    assert f"capacity {CAPACITY} spare {spare_value}" in loss[1], loss
+    assert f"capacity {CAPACITY} balance {BAL} spare {spare_value}" in loss[1], loss
     assert ch is not None and ch <= E - (B - 1)                 # the balance itself was still recovered
     sw = accept(node, sweep["tx"])
     assert not sw["allowed"] and sw.get("reject-reason") == "non-BIP68-final", sw
     assert spare_r["allowed"], spare_r                           # member 1 takes the spare at E: the host's loss
     assert [a for _, a, _ in spare["pays"]] == [CAPACITY]
     print(f"[off] forcing from {seen['FORCE'][0]} (= host_force_by); end_loss at {loss[0]}: capacity {CAPACITY}, "
-          f"spare {spare_value}")
+          f"balance {BAL}, spare {spare_value}: the host stands to lose {CAPACITY - BAL} + {spare_value}")
     print(f"[off] leaf transaction at {lh}: sweep not valid before {lh + S_SPARE} > E = {E}; at tip E member 1's spare "
           f"payout of {CAPACITY} is accepted: the host lost the spare")
     return True

@@ -7,7 +7,7 @@
 void gz_xf_consts_signet(gz_xf_consts_t *k, uint32_t s_spare)
 {
     if (!k) return;
-    k->B = 3; k->A = 6; k->M_host = 8; k->S_spare = s_spare; k->pay_stop = 6; k->notice_lead = 36;
+    k->B = 3; k->A = 6; k->M_host = 8; k->S_spare = s_spare; k->pay_stop = 6; k->notice_lead = GZ_XF_FORCE_NOTICE_LEAD;
 }
 
 /* a - b, or 0 and *bad set when it would wrap */
@@ -21,7 +21,8 @@ gz_xf_err_t gz_xf_dates(uint32_t end_height, uint8_t n_tree, const gz_xf_consts_
                         uint32_t *spare_by, uint32_t *force_by, uint32_t *stop_credit)
 {
     int bad = 0;
-    if (!k || !notice_at || !spare_by || !force_by || !stop_credit || k->B == 0) return GZ_XF_ARGUMENT;
+    if (!k || !notice_at || !spare_by || !force_by || !stop_credit || k->B == 0 || k->notice_lead == 0)
+        return GZ_XF_ARGUMENT;                                                              /* RULE:H6_NOTICE_LEAD_POSITIVE */
     uint32_t last_safe = sub(end_height, (uint64_t)k->B - 1u, &bad);                       /* E - (B - 1) */
     uint64_t n_host = (uint64_t)n_tree + 1u;                                                /* the tree steps, then the commitment */
     /* the leaf transaction S_spare deep, plus the spare sweep's own allowance (the + 1), before E + 1 */
@@ -88,6 +89,20 @@ size_t gz_xf_plan_encode(const gz_xf_plan_t *p, uint8_t *buf, size_t cap)
         gz_put_u32(q + 6, m->notice_at); gz_put_u32(q + 10, m->spare_by);
         gz_put_u32(q + 14, m->force_by); gz_put_u32(q + 18, m->stop_credit);
     }
+    at += h + len;
+    /* field 10: the notices, only once one went out */
+    size_t told = 0;
+    for (uint32_t i = 0; i < p->n; i++) told += p->m[i].notified != 0;
+    if (!told) return at;
+    len = told * GZ_XF_NOTICE_LEN;
+    h = 1;
+    hdr[0] = 10;
+    h += gz_bigsize_put(len, hdr + 1);
+    if (cap - at < h + len || at > cap) return 0;
+    memcpy(buf + at, hdr, h);
+    q = buf + at + h;
+    for (uint32_t i = 0; i < p->n; i++)
+        if (p->m[i].notified) { gz_put_u32(q, p->m[i].member); gz_put_u32(q + 4, p->m[i].notified_at); q += GZ_XF_NOTICE_LEN; }
     return at + h + len;
 }
 
@@ -107,7 +122,7 @@ int gz_xf_plan_decode(const uint8_t *bytes, size_t len, gz_xf_plan_t *out)
     /* only the known fields */
     while (at < len) {
         size_t a = gz_bigsize_get(bytes + at, len - at, &type), b;
-        if (!a || type > 8 || (type & 1u)) return 0;
+        if (!a || type > 10 || (type & 1u)) return 0;
         b = gz_bigsize_get(bytes + at + a, len - at - a, &l);
         if (!b) return 0;
         at += a + b + (size_t)l;
@@ -140,6 +155,20 @@ int gz_xf_plan_decode(const uint8_t *bytes, size_t len, gz_xf_plan_t *out)
         if (gz_xf_dates(out->end_height, m->n_tree, &out->k, &na, &sb, &fb, &sc) != GZ_XF_OK ||
             na != m->notice_at || sb != m->spare_by || fb != m->force_by || sc != m->stop_credit) return 0;   /* RULE:H6_PLAN_RECHECKED */
     }
+    /* the notices: each for a member of the plan, in member order, once each */
+    int r = gz_rec_find(s, 10, &v);
+    if (r < 0) return 0;
+    if (r == 1) {
+        if (v.len == 0 || v.len % GZ_XF_NOTICE_LEN) return 0;
+        size_t j = 0;
+        for (size_t at2 = 0; at2 < v.len; at2 += GZ_XF_NOTICE_LEN) {
+            uint32_t who = gz_get_u32(v.data + at2);
+            while (j < n && out->m[j].member < who) j++;                                      /* RULE:H6_NOTICE_ORDER */
+            if (j == n || out->m[j].member != who || out->m[j].notified) return 0;
+            out->m[j].notified = 1;
+            out->m[j].notified_at = gz_get_u32(v.data + at2 + 4);
+        }
+    }
     return 1;
 }
 
@@ -151,28 +180,41 @@ size_t gz_xf_due(const gz_xf_plan_t *p, const gz_xf_state_t *st, uint32_t tip, g
 {
     size_t k = 0;
     if (!p || !st || !out || p->n == 0 || p->n > GZ_TREE_MAX_MEMBERS) return 0;
+    if (cap < 3u * (size_t)p->n) return 0;                                                  /* never a member cut short */
     for (uint32_t i = 0; i < p->n; i++) {
         const gz_xf_member_t *m = &p->m[i];
         const gz_xf_state_t *s = &st[i];
         if (!in(s) || s->forced_out) continue;
-        /* the advance notice, once, before forcing */
-        if (!s->notified && !s->forcing && tip >= m->notice_at) {                           /* RULE:H6_NOTICE */
-            if (k == cap) return k;
-            out[k].kind = GZ_XF_ACT_NOTICE; out[k].late = 0; out[k].member = m->member; k++;
+        /* the advance notice, once, before forcing (owner row 240); none for a member that asked to leave */
+        if (!m->notified && !s->forcing && !s->asked_leave && (tip >= m->notice_at || s->chan_failed)) {  /* RULE:H6_NOTICE */
+            out[k].kind = GZ_XF_ACT_NOTICE; out[k].late = 0; out[k].short_notice = 0; out[k].member = m->member; k++;
         }
         /* from host_spare_by, never before the wind-down ends unless m asked to leave or its channel failed */
         int early_ok = s->asked_leave || s->chan_failed;
         if (!s->forcing && (early_ok || (tip >= m->spare_by && tip >= p->wind_down))) {    /* RULE:H6_FORCE_FROM_SPARE_BY */
-            if (k == cap) return k;
-            out[k].kind = GZ_XF_ACT_FORCE; out[k].late = tip > m->force_by; out[k].member = m->member; k++;
+            /* told in an earlier block, FORCE_NOTICE_LEAD ago, or host_force_by come: the host's deadline wins */
+            uint64_t ready = (uint64_t)m->notified_at + p->k.notice_lead;
+            int told = m->notified && tip > m->notified_at;                                    /* RULE:H6_NOTICE_BEFORE_FORCE */
+            int lead = told && (tip >= ready || tip >= m->force_by);                           /* RULE:H6_NOTICE_LEAD */
+            if (s->asked_leave || lead) {                                                       /* RULE:H6_ASKED_NO_NOTICE */
+                out[k].kind = GZ_XF_ACT_FORCE; out[k].late = tip > m->force_by;
+                out[k].short_notice = !s->asked_leave && tip < ready; out[k].member = m->member; k++;
+            }
         }
         /* still in at host_force_by: what it stands to lose at E (H20) */
         if (!s->loss_recorded && tip >= m->force_by) {                                     /* RULE:H20_END_LOSS */
-            if (k == cap) return k;
-            out[k].kind = GZ_XF_ACT_END_LOSS; out[k].late = 0; out[k].member = m->member; k++;
+            out[k].kind = GZ_XF_ACT_END_LOSS; out[k].late = 0; out[k].short_notice = 0; out[k].member = m->member; k++;
         }
     }
     return k;
+}
+
+gz_xf_err_t gz_xf_noticed(gz_xf_plan_t *p, uint32_t i, uint32_t tip)
+{
+    if (!p || i >= p->n || p->m[i].notified) return GZ_XF_ARGUMENT;                         /* RULE:H6_NOTICE_ONCE */
+    p->m[i].notified = 1;
+    p->m[i].notified_at = tip;
+    return GZ_XF_OK;
 }
 
 int gz_xf_may_credit(const gz_xf_plan_t *p, const gz_xf_state_t *st, size_t i, uint32_t tip)
@@ -184,29 +226,31 @@ int gz_xf_may_credit(const gz_xf_plan_t *p, const gz_xf_state_t *st, size_t i, u
 
 /* ---- end_loss ---- */
 
-size_t gz_xf_end_loss_encode(const uint8_t scope[32], uint32_t member, uint64_t capacity, uint64_t spare, uint32_t height,
-                             uint8_t *buf, size_t cap)
+size_t gz_xf_end_loss_encode(const uint8_t scope[32], uint32_t member, uint64_t capacity, uint64_t balance,
+                             uint64_t spare, uint32_t height, uint8_t *buf, size_t cap)
 {
     uint8_t v[8];
     size_t at = 0;
-    if (!scope || !buf) return 0;
+    if (!scope || !buf || balance > capacity) return 0;                                     /* RULE:H20_BALANCE_IN_CAPACITY */
     if (!put(buf, cap, &at, 0, scope, 32)) return 0;
     gz_put_u32(v, member);
     if (!put(buf, cap, &at, 2, v, 4)) return 0;
     gz_put_u64(v, capacity);
     if (!put(buf, cap, &at, 4, v, 8)) return 0;
-    gz_put_u64(v, spare);
+    gz_put_u64(v, balance);
     if (!put(buf, cap, &at, 6, v, 8)) return 0;
+    gz_put_u64(v, spare);
+    if (!put(buf, cap, &at, 8, v, 8)) return 0;
     gz_put_u32(v, height);
-    if (!put(buf, cap, &at, 8, v, 4)) return 0;
+    if (!put(buf, cap, &at, 10, v, 4)) return 0;
     return at;
 }
 
 int gz_xf_end_loss_decode(const uint8_t *bytes, size_t len, uint8_t scope[32], uint32_t *member, uint64_t *capacity,
-                          uint64_t *spare, uint32_t *height)
+                          uint64_t *balance, uint64_t *spare, uint32_t *height)
 {
     gz_bytes_t s, v;
-    if (!bytes || !scope || !member || !capacity || !spare || !height || len != GZ_XF_END_LOSS_LEN) return 0;
+    if (!bytes || !scope || !member || !capacity || !balance || !spare || !height || len != GZ_XF_END_LOSS_LEN) return 0;
     s.data = bytes; s.len = len;
     if (!gz_rec_valid(s)) return 0;
     if (!field(s, 0, 32, &v)) return 0;
@@ -216,8 +260,11 @@ int gz_xf_end_loss_decode(const uint8_t *bytes, size_t len, uint8_t scope[32], u
     if (!field(s, 4, 8, &v)) return 0;
     *capacity = gz_get_u64(v.data);
     if (!field(s, 6, 8, &v)) return 0;
+    *balance = gz_get_u64(v.data);
+    if (*balance > *capacity) return 0;                                                     /* RULE:H20_BALANCE_IN_CAPACITY */
+    if (!field(s, 8, 8, &v)) return 0;
     *spare = gz_get_u64(v.data);
-    if (!field(s, 8, 4, &v)) return 0;
+    if (!field(s, 10, 4, &v)) return 0;
     *height = gz_get_u32(v.data);
     return 1;
 }

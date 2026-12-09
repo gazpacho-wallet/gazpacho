@@ -16,15 +16,17 @@
  *         "member M depth D path N"           (N: its tree transactions)
  *         "commit txid T tx HEX member_vout V member_value X member_script S fee F"
  *         "sweep txid T tx HEX csv S value X script S"
- *   force_regtest due E EWD TIP FLAGS CAPACITY SPARE MODE D1 .. Dn
+ *   force_regtest due E EWD TIP NOTIFIED FLAGS CAPACITY BALANCE SPARE MODE D1 .. Dn
  *       The host's forcing scheduler (core/exit/exit_force.h) for members of
- *       depths D1 .. Dn; member 1 is in with FLAGS (four digits: notified,
- *       forcing, forced out, end_loss saved), the others moved. MODE "on",
- *       or "off": forcing starts at host_force_by instead of host_spare_by
- *       (mutant 20 of DESIGN-2-BUILD.md 4.4). Prints
- *         "plan notice N spare_by S force_by F stop_credit C"
+ *       depths D1 .. Dn; member 1 is in, told at height NOTIFIED ("-": not
+ *       yet; saved in the plan as force_plan saves it), with FLAGS (three
+ *       digits: forcing, forced out, end_loss saved), the others moved. MODE
+ *       "on", or "off": forcing starts at host_force_by instead of
+ *       host_spare_by (mutant 20 of DESIGN-2-BUILD.md 4.4). Prints
+ *         "plan notice N spare_by S force_by F stop_credit C lead L"
  *         then one line per action due for member 1:
- *         "act NOTICE|FORCE|END_LOSS late L" (END_LOSS with "record HEX").
+ *         "act NOTICE|FORCE|END_LOSS late L short S" (END_LOSS with
+ *         "capacity C balance B spare S record HEX").
  *   force_regtest how COMMIT_HEIGHT E
  *       The host's ended_how for member 1 whose host commitment confirmed at
  *       COMMIT_HEIGHT: forced_by_host (9) when it is buried (B = 3) by tip
@@ -309,38 +311,44 @@ static int due(int argc, char **argv)
     gz_xf_consts_t k;
     gz_xf_act_t acts[3 * GZ_TREE_MAX_MEMBERS];
     uint8_t depth[GZ_TREE_MAX_MEMBERS], scope[32], rec[128];
-    if (argc < 11 || strlen(argv[5]) != 4) return 2;
+    if (argc < 13 || strlen(argv[6]) != 3) return 2;
     uint32_t E = (uint32_t)strtoul(argv[2], NULL, 10), ewd = (uint32_t)strtoul(argv[3], NULL, 10);
     uint32_t tip = (uint32_t)strtoul(argv[4], NULL, 10);
-    uint64_t capacity = strtoull(argv[6], NULL, 10), spare = strtoull(argv[7], NULL, 10);
-    int off = strcmp(argv[8], "off") == 0;
-    uint32_t n = (uint32_t)(argc - 9);
+    int told = strcmp(argv[5], "-") != 0;
+    uint32_t told_at = told ? (uint32_t)strtoul(argv[5], NULL, 10) : 0;
+    uint64_t capacity = strtoull(argv[7], NULL, 10), balance = strtoull(argv[8], NULL, 10);
+    uint64_t spare = strtoull(argv[9], NULL, 10);
+    int off = strcmp(argv[10], "off") == 0;
+    uint32_t n = (uint32_t)(argc - 11);
     if (n > GZ_TREE_MAX_MEMBERS) return 2;
-    for (uint32_t i = 0; i < n; i++) depth[i] = (uint8_t)strtoul(argv[9 + i], NULL, 10);
+    for (uint32_t i = 0; i < n; i++) depth[i] = (uint8_t)strtoul(argv[11 + i], NULL, 10);
     memset(scope, 0x5a, 32);
     gz_xf_consts_signet(&k, CSV);
     if (gz_xf_plan(scope, E, ewd, &k, n, depth, NULL, &plan) != GZ_XF_OK) { fprintf(stderr, "no plan\n"); return 1; }
-    printf("plan notice %u spare_by %u force_by %u stop_credit %u\n", plan.m[0].notice_at, plan.m[0].spare_by,
-           plan.m[0].force_by, plan.m[0].stop_credit);
+    printf("plan notice %u spare_by %u force_by %u stop_credit %u lead %u\n", plan.m[0].notice_at, plan.m[0].spare_by,
+           plan.m[0].force_by, plan.m[0].stop_credit, plan.k.notice_lead);
+    if (told && gz_xf_noticed(&plan, 0, told_at) != GZ_XF_OK) return 1;
     if (off) plan.m[0].spare_by = plan.m[0].force_by;   /* mutant 20: forcing starts at host_force_by */
     memset(st, 0, sizeof st);
     for (uint32_t i = 1; i < n; i++) st[i].status = GZ_XF_MOVED;
     st[0].status = GZ_XF_IN;
-    st[0].notified = argv[5][0] == '1'; st[0].forcing = argv[5][1] == '1';
-    st[0].forced_out = argv[5][2] == '1'; st[0].loss_recorded = argv[5][3] == '1';
-    st[0].capacity = capacity; st[0].spare = spare;
+    st[0].forcing = argv[6][0] == '1'; st[0].forced_out = argv[6][1] == '1'; st[0].loss_recorded = argv[6][2] == '1';
+    st[0].capacity = capacity; st[0].balance = balance; st[0].spare = spare;
     size_t na = gz_xf_due(&plan, st, tip, acts, sizeof acts / sizeof acts[0]);
     for (size_t i = 0; i < na; i++) {
         if (acts[i].member != 0) { fprintf(stderr, "an action for a moved member\n"); return 1; }
         static const char *names[] = {"", "NOTICE", "FORCE", "END_LOSS"};
-        printf("act %s late %u", names[acts[i].kind], acts[i].late);
+        printf("act %s late %u short %u", names[acts[i].kind], acts[i].late, acts[i].short_notice);
         if (acts[i].kind == GZ_XF_ACT_END_LOSS) {
-            size_t len = gz_xf_end_loss_encode(scope, 0, capacity, spare, tip, rec, sizeof rec);
+            size_t len = gz_xf_end_loss_encode(scope, 0, capacity, balance, spare, tip, rec, sizeof rec);
             uint8_t sc[32];
             uint32_t mm, h;
-            uint64_t c2, s2;
-            if (!len || !gz_xf_end_loss_decode(rec, len, sc, &mm, &c2, &s2, &h) || c2 != capacity || s2 != spare || h != tip) return 1;
-            printf(" capacity %llu spare %llu record ", (unsigned long long)c2, (unsigned long long)s2);
+            uint64_t c2, b2, s2;
+            if (!len || !gz_xf_end_loss_decode(rec, len, sc, &mm, &c2, &b2, &s2, &h) || c2 != capacity || b2 != balance ||
+                s2 != spare || h != tip)
+                return 1;
+            printf(" capacity %llu balance %llu spare %llu record ", (unsigned long long)c2, (unsigned long long)b2,
+                   (unsigned long long)s2);
             print_hex(rec, len);
         }
         printf("\n");

@@ -9,18 +9,24 @@
  *   host_spare_by(m)    = E - (B - 1) - S_spare - (n_tree(m) + 1)*A - M_host
  *   host_force_by(m)    = E - (B - 1) - n_host(m)*A - M_host,  n_host = n_tree + 1
  *   host_stop_credit(m) = host_force_by(m) - PAY_STOP
- *   notice_at(m)        = host_spare_by(m) - notice_lead
+ *   notice_at(m)        = host_spare_by(m) - FORCE_NOTICE_LEAD
  *
  * and then, block by block:
- *   - from notice_at(m), m still in: tell m once that it will be forced out
- *     at host_spare_by(m) unless it moves, leaves or closes first (the
- *     advance notice; see the PR's decisions);
- *   - from host_spare_by(m), never before E_wd unless m asked to leave or
- *     its channel failed: force m out (its path, then the host's latest
- *     co-signed commitment, H6/H19);
+ *   - from notice_at(m) (at once if its channel failed), m still in and not
+ *     asking to leave: tell m once that it will be forced out unless it
+ *     moves, leaves or closes first (the advance notice, owner row 240).
+ *     The notice's height is saved in force_plan before the notice is sent;
+ *   - forcing m out (its path, then the host's latest co-signed commitment,
+ *     H6/H19) needs, unless m asked to leave (CH-21):
+ *       the notice saved at a block before this one, and
+ *       FORCE_NOTICE_LEAD blocks since it, or host_force_by(m) reached
+ *       (the host's own deadline wins: forcing on short notice), and
+ *       host_spare_by(m) and E_wd reached, unless its channel failed;
+ *     so a member is never told and forced in the same block;
  *   - at host_force_by(m), m not yet forced out: record end_loss, the
- *     capacity and the spare the host stands to lose to m at E (H20); a
- *     forcing that has not started is still started (late);
+ *     capacity, m's balance and the spare (the host stands to lose capacity
+ *     minus balance and the spare to m at E, H20); a forcing that has not
+ *     started is still started (late);
  *   - no new credit toward m from host_stop_credit(m) on.
  *
  * Pure core: strict C11, no allocation, no I/O, no writable data. The host
@@ -39,15 +45,19 @@ typedef struct {
     uint32_t M_host;       /* M_safe + M_lag, signet 8 */
     uint32_t S_spare;      /* the proposal's spare-liquidity delay (l_stock_csv) */
     uint32_t pay_stop;     /* PAY_STOP, signet 6 (= A) */
-    uint32_t notice_lead;  /* blocks of notice before host_spare_by (WARN_LEAD, signet 36) */
+    uint32_t notice_lead;  /* FORCE_NOTICE_LEAD: blocks from the notice to forcing, at least 1; a lobby
+                            * term, default 144 (about a day; coordinator 2026-12-09, owner row 240) */
 } gz_xf_consts_t;
 
-/* The signet values of exit.md 4.3 with the proposal's S_spare. */
+#define GZ_XF_FORCE_NOTICE_LEAD 144u
+
+/* The signet values of exit.md 4.3 with the proposal's S_spare, and the
+ * default FORCE_NOTICE_LEAD. */
 void gz_xf_consts_signet(gz_xf_consts_t *k, uint32_t s_spare);
 
 typedef enum {
     GZ_XF_OK = 0,
-    GZ_XF_ARGUMENT,        /* NULL, no member, too many, a depth of 0 or past the tree's limit */
+    GZ_XF_ARGUMENT,        /* NULL, no member, too many, a depth of 0 or past the tree's limit, a notice lead of 0 */
     GZ_XF_STEPS,           /* n_tree above d + 2 */
     GZ_XF_TOO_EARLY        /* E too close to zero for the dates: no date may wrap */
 } gz_xf_err_t;
@@ -61,6 +71,8 @@ typedef struct {
     uint8_t depth;         /* d */
     uint8_t n_tree;        /* its missing tree steps, at most d + 2 */
     uint32_t notice_at, spare_by, force_by, stop_credit;
+    uint8_t notified;      /* the notice was saved (gz_xf_noticed), at notified_at */
+    uint32_t notified_at;
 } gz_xf_member_t;
 
 /* force_plan (journal.md 9.1, 0x0007001c). Large: allocate it. */
@@ -81,12 +93,16 @@ gz_xf_err_t gz_xf_plan(const uint8_t scope[32], uint32_t end_height, uint32_t wi
 /* Fields (TLV, big-endian): 0 scope (32); 2 E (u32); 4 E_wd (u32); 6 the
  * constants B, A, M_host, S_spare, PAY_STOP, notice lead (6 x u32); 8 the
  * members, each: member (u32), d (u8), n_tree (u8), notice_at, spare_by,
- * force_by, stop_credit (u32 each). The length, or 0 if cap is short. */
+ * force_by, stop_credit (u32 each); 10, only once a notice went out: the
+ * notices, each: member (u32), the height it was saved at (u32). The
+ * length, or 0 if cap is short. */
+#define GZ_XF_NOTICE_LEN 8u
 #define GZ_XF_MEMBER_LEN 22u
 size_t gz_xf_plan_encode(const gz_xf_plan_t *p, uint8_t *buf, size_t cap);
 /* 1, or 0 for a corrupt record: a field missing, short or unknown, no
- * member, members out of order or repeated, an n_tree above d + 2, or a date
- * other than gz_xf_dates gives from the record's own constants. */
+ * member, members out of order or repeated, an n_tree above d + 2, a date
+ * other than gz_xf_dates gives from the record's own constants, or a notice
+ * for no member of the plan, out of order or repeated. */
 int gz_xf_plan_decode(const uint8_t *bytes, size_t len, gz_xf_plan_t *out);
 
 /* What the host knows of member m now (from its other engines). */
@@ -99,12 +115,12 @@ enum {
 typedef struct {
     uint8_t status;        /* GZ_XF_IN, ... */
     uint8_t asked_leave;   /* m asked to be closed (CH-21): forcing may start before E_wd */
-    uint8_t chan_failed;   /* its channel failed (13.3): likewise */
-    uint8_t notified;      /* the notice went out */
+    uint8_t chan_failed;   /* its channel failed (13.3): likewise, and its notice is due at once */
     uint8_t forcing;       /* forcing started */
     uint8_t forced_out;    /* its path and the host's commitment are buried */
     uint8_t loss_recorded; /* end_loss saved */
     uint64_t capacity;     /* its channel capacity (channel_sat) */
+    uint64_t balance;      /* its balance on the host's latest co-signed commitment */
     uint64_t spare;        /* its leaf's spare liquidity */
 } gz_xf_state_t;
 
@@ -116,25 +132,35 @@ enum {
 typedef struct {
     uint8_t kind;
     uint8_t late;          /* FORCE: started after host_force_by (the spare is lost to m at E) */
+    uint8_t short_notice;  /* FORCE: fewer than FORCE_NOTICE_LEAD blocks after the notice (host_force_by reached) */
     uint32_t member;
 } gz_xf_act_t;
 
 /* The actions due at tip for every member of the plan, given st[i] for
- * member p->m[i]; at most cap, in member order, each member's NOTICE before
- * its FORCE before its END_LOSS. Returns how many (0 for bad arguments).
- * The caller marks each act done in st once it is saved. */
+ * member p->m[i]; in member order, each member's NOTICE before its FORCE
+ * before its END_LOSS (never a NOTICE and a FORCE for one member at once).
+ * cap must be at least 3 * p->n. Returns how many (0 for bad arguments).
+ * The caller marks a NOTICE done with gz_xf_noticed and saves force_plan
+ * before it sends the notice; it marks the others done in st once saved. */
 size_t gz_xf_due(const gz_xf_plan_t *p, const gz_xf_state_t *st, uint32_t tip, gz_xf_act_t *out, size_t cap);
+
+/* Mark the notice to p->m[i] saved at tip. GZ_XF_ARGUMENT if i is past the
+ * plan or m was already told (the first notice's height stands). */
+gz_xf_err_t gz_xf_noticed(gz_xf_plan_t *p, uint32_t i, uint32_t tip);
 
 /* May the host offer member p->m[i] new credit at tip? 0 from
  * host_stop_credit on (H6), and for any member not GZ_XF_IN or being forced. */
 int gz_xf_may_credit(const gz_xf_plan_t *p, const gz_xf_state_t *st, size_t i, uint32_t tip);
 
 /* end_loss (journal.md 9.1, 0x0007001e; H20). Fields: 0 scope (32); 2
- * member (u32); 4 capacity (u64); 6 spare (u64); 8 height (u32). */
-#define GZ_XF_END_LOSS_LEN 66u
-size_t gz_xf_end_loss_encode(const uint8_t scope[32], uint32_t member, uint64_t capacity, uint64_t spare, uint32_t height,
-                             uint8_t *buf, size_t cap);
+ * member (u32); 4 capacity (u64); 6 balance (u64), m's on the host's latest
+ * commitment, at most the capacity; 8 spare (u64); 10 height (u32). The
+ * host stands to lose capacity - balance + spare (exit.md 7.2 item 1). */
+#define GZ_XF_END_LOSS_LEN 76u
+size_t gz_xf_end_loss_encode(const uint8_t scope[32], uint32_t member, uint64_t capacity, uint64_t balance,
+                             uint64_t spare, uint32_t height, uint8_t *buf, size_t cap);
+/* 1, or 0 for a corrupt record (also a balance above the capacity). */
 int gz_xf_end_loss_decode(const uint8_t *bytes, size_t len, uint8_t scope[32], uint32_t *member, uint64_t *capacity,
-                          uint64_t *spare, uint32_t *height);
+                          uint64_t *balance, uint64_t *spare, uint32_t *height);
 
 #endif

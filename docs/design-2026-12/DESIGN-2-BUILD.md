@@ -288,7 +288,7 @@ In T1-4 at R = 0.1 and r = 10 sat/vB [R, agreeing with EXIT-FEES 1.2's "No pin" 
 | JR-3 | `exit_step` | Changed: kind `payout`, `distribution` | As today, plus which payout | As today |
 | JR-4 | `exit_ended.ended_how` | Changed: an enumeration | 1 `closed_coop`, 2 `rotated`, 3 `left_alone`, 4 `forced_by_host` (host's current commitment before E), 5 `paid_at_end_date` (payouts), 6 `distribution_paid`, 7 `host_commitment_after_end` (the current commitment won the race after E), 8 `penalty_taken`, 9 `funding_void` (C4(d)), 10 `mixed` (several outputs, each with its own row) and per output the amount the member received, from the confirmed transactions | As today |
 | JR-5 | `force_plan` | New, host | m, d, `host_spare_by`, `host_force_by`, `host_stop_credit`, the constants | With the factory going live; replaced on change |
-| JR-6 | `end_loss` | New, host (H20) | m, the capacity and spare it stands to lose at E if m is still in at `host_force_by` | At `host_force_by` |
+| JR-6 | `end_loss` | New, host (H20) | m, the capacity, m's balance on the host's latest commitment and the spare (it stands to lose capacity minus balance, and the spare, at E) if m is still in at `host_force_by` | At `host_force_by` |
 
 `local-api.md` 16.3 gains step kinds `payout` and `distribution` (already required by `exit.md` 10.2, missing from `local-api.md` per the path audit) and attention codes `payout_due` (E reached and the wallet locked with no bundle), `paid_at_end_date`, `forced_by_host`.
 

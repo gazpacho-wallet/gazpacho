@@ -169,9 +169,6 @@ h2-spare-by-no-margin ## exit_force.c ## (uint64_t)k->S_spare + n_host * k->A + 
 h2-force-by-one-step-short ## exit_force.c ## uint32_t fb = sub(last_safe, n_host * k->A + k->M_host, &bad); ## uint32_t fb = sub(last_safe, (uint64_t)n_tree * k->A + k->M_host, &bad);
 h2-last-safe-at-e ## exit_force.c ## uint32_t last_safe = sub(end_height, (uint64_t)k->B - 1u, &bad); ## uint32_t last_safe = end_height;
 h2-stop-credit-at-force-by ## exit_force.c ## uint32_t sc = sub(fb, k->pay_stop, &bad); ## uint32_t sc = fb;
-h2-notice-never ## exit_force.c ## if (!s->notified && !s->forcing && tip >= m->notice_at) { ## if (0) {
-h2-notice-at-spare-by ## exit_force.c ## if (!s->notified && !s->forcing && tip >= m->notice_at) { ## if (!s->notified && !s->forcing && tip >= m->spare_by) {
-h2-notice-repeated ## exit_force.c ## if (!s->notified && !s->forcing && tip >= m->notice_at) { ## if (!s->forcing && tip >= m->notice_at) {
 h2-force-repeated ## exit_force.c ## if (!s->forcing && (early_ok ## if ((early_ok
 h2-end-loss-never ## exit_force.c ## if (!s->loss_recorded && tip >= m->force_by) { ## if (0) {
 h2-end-loss-early ## exit_force.c ## if (!s->loss_recorded && tip >= m->force_by) { ## if (!s->loss_recorded && tip >= m->spare_by) {
@@ -185,5 +182,32 @@ h2-plan-steps-unchecked ## exit_force.c ## if (steps > depth[i] + 2u) return GZ_
 h2-decode-dates-trusted ## exit_force.c ## na != m->notice_at || sb != m->spare_by || fb != m->force_by || sc != m->stop_credit) return 0; ## 0) return 0;
 h2-decode-order ## exit_force.c ## if (i && m->member <= out->m[i - 1].member) return 0; ## (void)0;
 h2-decode-steps ## exit_force.c ## if (m->depth == 0 || m->depth >= GZ_TREE_MAX_DEPTH || m->n_tree > m->depth + 2u) return 0; ## if (m->depth == 0 || m->depth >= GZ_TREE_MAX_DEPTH) return 0;
-h2-decode-unknown-field ## exit_force.c ## if (!a || type > 8 || (type & 1u)) return 0; ## if (!a) return 0;
 h2-wrap-unchecked ## exit_force.c ##     if (b > a) { *bad = 1; return 0; } ##     (void)bad;
+h2-notice-never ## exit_force.c ## if (!m->notified && !s->forcing && !s->asked_leave && (tip >= m->notice_at || s->chan_failed)) { ## if (0) {
+h2-notice-at-spare-by ## exit_force.c ## (tip >= m->notice_at || s->chan_failed)) { ## (tip >= m->spare_by || s->chan_failed)) {
+h2-notice-repeated ## exit_force.c ## if (!m->notified && !s->forcing && !s->asked_leave && ## if (!s->forcing && !s->asked_leave &&
+h2-notice-to-leaver ## exit_force.c ## if (!m->notified && !s->forcing && !s->asked_leave && ## if (!m->notified && !s->forcing &&
+h2-notice-chan-failed-waits ## exit_force.c ## (tip >= m->notice_at || s->chan_failed)) { ## (tip >= m->notice_at)) {
+h2-force-without-notice ## exit_force.c ## int told = m->notified && tip > m->notified_at; ## int told = 1;
+h2-force-in-notice-block ## exit_force.c ## int told = m->notified && tip > m->notified_at; ## int told = m->notified && tip >= m->notified_at;
+h2-lead-ignored ## exit_force.c ## int lead = told && (tip >= ready || tip >= m->force_by); ## int lead = told;
+h2-lead-one-short ## exit_force.c ## int lead = told && (tip >= ready || tip >= m->force_by); ## int lead = told && (tip + 1 >= ready || tip >= m->force_by);
+h2-deadline-waits-lead ## exit_force.c ## int lead = told && (tip >= ready || tip >= m->force_by); ## int lead = told && (tip >= ready);
+h2-leaver-needs-notice ## exit_force.c ## if (s->asked_leave || lead) { ## if (lead) {
+h2-short-never ## exit_force.c ## out[k].short_notice = !s->asked_leave && tip < ready; ## out[k].short_notice = 0;
+h2-short-leaver ## exit_force.c ## out[k].short_notice = !s->asked_leave && tip < ready; ## out[k].short_notice = tip < ready;
+h2-cap-unchecked ## exit_force.c ## if (cap < 3u * (size_t)p->n) return 0; ## if (cap < (size_t)p->n) return 0;
+h2-lead-zero ## exit_force.c ## || k->B == 0 || k->notice_lead == 0) ## || k->B == 0)
+h2-noticed-twice ## exit_force.c ## if (!p || i >= p->n || p->m[i].notified) return GZ_XF_ARGUMENT; ## if (!p || i >= p->n) return GZ_XF_ARGUMENT;
+h2-noticed-height ## exit_force.c ## p->m[i].notified_at = tip; ## p->m[i].notified_at = tip + 1;
+h2-encode-no-notices ## exit_force.c ## if (!told) return at; ## return at;
+h2-decode-notices-ignored ## exit_force.c ## if (r == 1) { ## if (0) {
+h2-decode-notice-member ## exit_force.c ## if (j == n || out->m[j].member != who || out->m[j].notified) return 0; ## if (j == n || out->m[j].notified) return 0;
+h2-decode-notice-repeat ## exit_force.c ## if (j == n || out->m[j].member != who || out->m[j].notified) return 0; ## if (j == n || out->m[j].member != who) return 0;
+h2-decode-notice-empty ## exit_force.c ## if (v.len == 0 || v.len % GZ_XF_NOTICE_LEN) return 0; ## if (v.len % GZ_XF_NOTICE_LEN) return 0;
+h2-decode-notice-ragged ## exit_force.c ## if (v.len == 0 || v.len % GZ_XF_NOTICE_LEN) return 0; ## if (v.len == 0) return 0;
+h2-decode-unknown-field ## exit_force.c ## if (!a || type > 10 || (type & 1u)) return 0; ## if (!a) return 0;
+h2-decode-field-12 ## exit_force.c ## if (!a || type > 10 || (type & 1u)) return 0; ## if (!a || type > 12 || (type & 1u)) return 0;
+h2-end-loss-balance-enc ## exit_force.c ## if (!scope || !buf || balance > capacity) return 0; ## if (!scope || !buf) return 0;
+h2-end-loss-balance-dec ## exit_force.c ## if (*balance > *capacity) return 0; ## (void)0;
+h2-end-loss-no-balance ## exit_force.c ##     gz_put_u64(v, balance);\n    if (!put(buf, cap, &at, 6, v, 8)) return 0;\n ##     gz_put_u64(v, capacity);\n    if (!put(buf, cap, &at, 6, v, 8)) return 0;\n
