@@ -124,6 +124,15 @@ tests/regtest/tree_regtest.c	secp256k1_keypair_create	1
 # a regtest node only. Nothing leaves the process but the signed test tree.
 tests/regtest/tree_massexit.c	factory_sign_all	1
 tests/regtest/tree_massexit.c	secp256k1_keypair_create	1
+# Design-2 payouts (#180, B4; second review of #189, L2): the payout tests
+# sign every payout with every test key (MuSig2 through the import's
+# musig_sign_taproot) to show each signature verifies under the spent output's
+# key and the sighash the rules give. Test only, never shipped; it goes to
+# signer/ test helpers at S3 with the other test signing.
+tests/regtest/payout_regtest.c	musig_sign_taproot	1
+tests/regtest/payout_regtest.c	secp256k1_keypair_create	1
+tests/tree/test_tree_d2.c	musig_sign_taproot	1
+tests/tree/test_tree_d2.c	secp256k1_keypair_create	1
 tests/scale/tree_shapes.c	factory_sign_all	1
 tests/scale/tree_shapes.c	secp256k1_keypair_create	1
 tests/signing/decoders.h	secp256k1_keypair_create	1

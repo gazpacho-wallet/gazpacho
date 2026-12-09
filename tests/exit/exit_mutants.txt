@@ -95,7 +95,7 @@ planned-txid-failed-ends ## exit_engine.c ## if (t->failed || (t->known && confs
 planned-end-two-batches ## exit_engine.c ## || (st = save(out, r, 2)) != GZ_OK) ## || (st = save(out, r, 1)) != GZ_OK || (st = save(out, r + 1, 1)) != GZ_OK)
 setplan-no-watch ## exit_engine.c ## return plan->host ? watch(x, K_IN, 0, out) : GZ_OK; ## return GZ_OK;
 resume-planned-no-watch ## exit_engine.c ## if (!x->started) return x->plan.host ? watch(x, K_IN, 0, out) : GZ_OK; ## if (!x->started) return GZ_OK;
-load-end-without-start ## exit_engine.c ## if (!x->started) return GZ_ERR_CORRUPT;\n        if (at.incarnation ## (void)0;\n        if (at.incarnation
+load-end-without-start ## exit_engine.c ## if (!x->started) return GZ_ERR_CORRUPT;\n            if (at.incarnation ## (void)0;\n            if (at.incarnation
 load-pair-any-end ## exit_engine.c ## && !(x->plan.host && v.data[0] == GZ_XE_END_FUNDING_SPENT && x->reason == GZ_XE_WHY_HOST_AUTO)) ## && 0)
 load-rate-optional ## exit_engine.c ## if (r != 1 || v.len != 4 || gz_get_u32(v.data) == 0) return GZ_ERR_CORRUPT; ## if (r == 1 && (v.len != 4 || gz_get_u32(v.data) == 0)) return GZ_ERR_CORRUPT;
 load-rate-zero ## exit_engine.c ## if (r != 1 || v.len != 4 || gz_get_u32(v.data) == 0) return GZ_ERR_CORRUPT; ## if (r != 1 || v.len != 4) return GZ_ERR_CORRUPT;
@@ -132,3 +132,35 @@ profile-tx-parse ## exit_engine.c ## if (!gz_tx_parse(n->tx, n->tx_len, &info) |
 profile-out-bytes ## exit_engine.c ## || memcmp(sc, n->out_script[o], sl) != 0) ## )
 profile-out-bytes-skipped ## exit_engine.c ## if (n->out_kind[o] == GZ_OUT_CHILD || n->out_kind[o] == GZ_OUT_STATE) { ## if (0) {
 plan-host-partial ## exit_engine.c ## if (e != GZ_XE_PLAN_OK && out) memset(out, 0, sizeof *out); ## (void)e;
+# J1 (DESIGN-2-BUILD.md 4.1): ended_how 1 to 15, exit_step kinds, payouts_held, the bundle's payout entries, the keep rule.
+j1-ended-zero ## exit_engine.c ## if (v.data[0] < GZ_XE_END_TREE_PATH_DONE || v.data[0] > GZ_XE_END_MAX) return GZ_ERR_CORRUPT; ## if (v.data[0] > GZ_XE_END_MAX) return GZ_ERR_CORRUPT;
+j1-ended-16 ## exit_engine.c ## if (v.data[0] < GZ_XE_END_TREE_PATH_DONE || v.data[0] > GZ_XE_END_MAX) return GZ_ERR_CORRUPT; ## if (v.data[0] < GZ_XE_END_TREE_PATH_DONE || v.data[0] > GZ_XE_END_MAX + 1) return GZ_ERR_CORRUPT;
+j1-outputs-on-interim ## exit_engine.c ## if (v.data[0] < GZ_XE_END_ALL_SIGNED_CLOSE || sp.len % 45 != 0) return GZ_ERR_CORRUPT; ## if (sp.len % 45 != 0) return GZ_ERR_CORRUPT;
+j1-outputs-partial ## exit_engine.c ## if (v.data[0] < GZ_XE_END_ALL_SIGNED_CLOSE || sp.len % 45 != 0) return GZ_ERR_CORRUPT; ## if (v.data[0] < GZ_XE_END_ALL_SIGNED_CLOSE) return GZ_ERR_CORRUPT;
+j1-output-mixed ## exit_engine.c ## sp.data[45 * k + 44] > GZ_XE_END_VOID_FUNDING) ## sp.data[45 * k + 44] > GZ_XE_END_MIXED)
+j1-output-interim ## exit_engine.c ## if (sp.data[45 * k + 44] < GZ_XE_END_ALL_SIGNED_CLOSE || ## if (sp.data[45 * k + 44] < GZ_XE_END_TREE_PATH_DONE ||
+j1-step-other-kind ## exit_engine.c ## if (r == 1 && (sp.data[0] >= GZ_XE_KIND_PAYOUT || sp.data[0] != x->plan.node[x->plan.step[i].node].kind)) ## if (r == 1 && (sp.data[0] >= GZ_XE_KIND_PAYOUT))
+j1-step-payout-kind ## exit_engine.c ## if (r == 1 && (sp.data[0] >= GZ_XE_KIND_PAYOUT || sp.data[0] != x->plan.node[x->plan.step[i].node].kind)) ## if (r == 1 && (sp.data[0] < GZ_XE_KIND_PAYOUT && sp.data[0] != x->plan.node[x->plan.step[i].node].kind))
+j1-step-spent-ignored ## exit_engine.c ## if ((r = gz_rec_find(s, SP_SPENT, &sp)) != 0) return GZ_ERR_CORRUPT; ## (void)0;
+j1-held-whole-tree ## exit_engine.c ## if (own < p->first || own >= (uint32_t)p->first + p->count) continue; ## if (own < p->first) continue;
+j1-held-unverified ## exit_engine.c ## if (verify(verify_ctx, h->tx, h->len, p->spent_amount, p->spent_script) != 1) return GZ_XE_HELD_BAD_SIGNATURE; ## (void)verify_ctx;
+j1-held-leaf-unverified ## exit_engine.c ## if (verify(verify_ctx, out->leaf, out->leaf_len, leaf->spent_amount, leaf->spent_script) != 1)\n        return GZ_XE_HELD_BAD_SIGNATURE; ## (void)leaf;
+j1-held-own-amount ## exit_engine.c ## h->own_amount = gz_payout_amount(ps, p, own); ## h->own_amount = gz_payout_amount(ps, p, own) + 1;
+j1-dec-locktime ## exit_engine.c ## info.n_out < 2 ||\n        info.locktime != h->end_height) ## info.n_out < 2)
+j1-dec-txid ## exit_engine.c ##     if (memcmp(got, p->txid, 32) != 0) return 0;\n ## \n
+j1-dec-child ## exit_engine.c ## return memcmp(child, p->child, GZ_XE_CHILD_LEN) == 0; ## return 1;
+j1-dec-amount ## exit_engine.c ##         amount != p->own_amount)\n        return 0; ##         0)\n        return 0;
+j1-dec-own-anchor ## exit_engine.c ## (size_t)p->own_index + 1u >= info.n_out ## (size_t)p->own_index >= info.n_out
+j1-dec-spent ## exit_engine.c ##     op_bytes(&p->spent, want);\n    if (memcmp(op, want, 36) != 0) return 0;\n    if (seq ##     if (seq
+j1-dec-no-dist ## exit_engine.c ## if (n_kind[GZ_PAYOUT_DISTRIBUTION] != 1 || n_kind[GZ_PAYOUT_CHANNEL] != 1 ## if (n_kind[GZ_PAYOUT_CHANNEL] != 1
+j1-dec-two-channels ## exit_engine.c ## n_kind[GZ_PAYOUT_CHANNEL] != 1 || n_kind[GZ_PAYOUT_SPARE] > 1 ## n_kind[GZ_PAYOUT_CHANNEL] < 1 || n_kind[GZ_PAYOUT_SPARE] > 1
+j1-dec-leaf-unsigned ## exit_engine.c ## if (!gz_xe_strip_witness(v.data, v.len, out->work, sizeof out->work, &bl, &wit) || !wit) return 0; ## if (!gz_xe_strip_witness(v.data, v.len, out->work, sizeof out->work, &bl, &wit)) return 0;
+j1-dec-unknown-field ## exit_engine.c ## static const uint8_t allowed[] = { F_SCOPE, PH_FUND, PH_E, PH_MEMBER, PH_PAYOUTS, PH_LEAF };\n    gz_bytes_t s, v;\n    size_t at = 0, bl;\n    unsigned n_kind[GZ_PAYOUT_SPARE + 1] = { 0 };\n    int wit;\n    if (!bytes || !out) return 0;\n    s.data = bytes; s.len = len;\n    memset(out, 0, offsetof(gz_xe_held_t, work));\n    if (!fields_ok(s, allowed, sizeof allowed) || ## static const uint8_t allowed[] = { F_SCOPE, PH_FUND, PH_E, PH_MEMBER, PH_PAYOUTS, PH_LEAF };\n    gz_bytes_t s, v;\n    size_t at = 0, bl;\n    unsigned n_kind[GZ_PAYOUT_SPARE + 1] = { 0 };\n    int wit;\n    if (!bytes || !out) return 0;\n    s.data = bytes; s.len = len;\n    memset(out, 0, offsetof(gz_xe_held_t, work));\n    (void)allowed;\n    if (
+j1-bundle-write-any-E ## exit_engine.c ## !gz_tx_parse(h->work, bl, &info) || info.locktime != h->end_height || info.n_out < 2) ## !gz_tx_parse(h->work, bl, &info) || info.n_out < 2)
+j1-bundle-read-any-E ## exit_engine.c ## !gz_tx_parse(work, bl, &info) || info.n_in != 1 || info.locktime != end_height || ## !gz_tx_parse(work, bl, &info) || info.n_in != 1 ||
+j1-bundle-spent-unchecked ## exit_engine.c ##         op_bytes(&o, want);\n        if (memcmp(op, want, 36) != 0) return 0;\n ##         op_bytes(&o, want);\n
+j1-bundle-dist-spent ## exit_engine.c ##     } else if (r == 1) {\n        return 0;\n    }\n    gz_tx_txid(work ##     }\n    gz_tx_txid(work
+j1-bundle-child ## exit_engine.c ## return memcmp(c, child.data, GZ_XE_CHILD_LEN) == 0; ## return 1;
+j1-bundle-kind ## exit_engine.c ## if (kind.data[0] != GZ_XE_KIND_PAYOUT && kind.data[0] != GZ_XE_KIND_DISTRIBUTION) return 0; ## (void)0;
+j1-keep-held ## exit_engine.c ## case GZ_XE_REC_PAYOUTS_HELD: case GZ_XE_REC_FORCE_PLAN: ## case GZ_XE_REC_FORCE_PLAN:
+j1-keep-dead ## exit_engine.c ##         return !factory_ended_or_dead; ##         return 1;
