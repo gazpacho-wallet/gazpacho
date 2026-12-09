@@ -24,7 +24,7 @@
  *         commitment FEE                        prints "commitment HEX": the host and the
  *                                               member's spend of the channel output,
  *                                               paying the host (the host's commitment)
- *       Actions: "save TYPE", "broadcast HEX", "package PARENT CHILD",
+ *       Actions: "save TYPE BATCH HEX", "broadcast HEX", "package PARENT CHILD",
  *       "watch TXID V", "watchtx TXID", "unwatch TXID V", "log TEXT",
  *       "bump FEE", "ended HOW". TXIDs in display order throughout. The bump
  *       port signs the child with the member's payout key (key path), paying
@@ -200,13 +200,20 @@ static int bump(void *ctx, const uint8_t scope[32], const uint8_t txid[32], uint
     return 1;
 }
 
+static unsigned SAVES;
 static void put_actions(void)
 {
     for (size_t i = 0; i < OUT.count; i++) {
         const gz_action_t *a = &OUT.slots[i];
         switch (a->kind) {
         case GZ_ACTION_SAVE:
-            for (size_t k = 0; k < a->u.save.n_records; k++) printf("save %08x\n", (unsigned)a->u.save.records[k].type);
+            /* "save TYPE BATCH HEX": the record as saved, BATCH counting the engine's saves */
+            for (size_t k = 0; k < a->u.save.n_records; k++) {
+                printf("save %08x %u ", (unsigned)a->u.save.records[k].type, SAVES);
+                print_hex(a->u.save.records[k].bytes.data, a->u.save.records[k].bytes.len);
+                printf("\n");
+            }
+            SAVES++;
             break;
         case GZ_ACTION_BROADCAST:
             printf("broadcast ");

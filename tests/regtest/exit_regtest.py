@@ -49,7 +49,9 @@ RD2-4, RD2-5 and RD2-7 need the channel engine or the host's H2 (not built).
 It starts its own regtest bitcoind (own datadir, a free RPC port on
 127.0.0.1, listen=0, no peers), runs, and stops it.
 
-usage: exit_regtest.py EXIT_REGTEST WORKDIR [EXIT_REGTEST_OFF1]
+usage: exit_regtest.py EXIT_REGTEST WORKDIR [EXIT_REGTEST_OFF1 [GAZPACHO_TEST]]
+With GAZPACHO_TEST, W3's bundle is the member program's own, written from
+its journal at an unlocked start (quick read of #207, M1).
 Exit 77 (skipped) without GZ_BITCOIN_BIN.
 """
 import base64
@@ -58,6 +60,7 @@ import json
 import os
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import time
@@ -397,23 +400,71 @@ def facts_of(out):
 
 
 class LockedRun(Run):
-    """W3: the unlocked node writes the bundle; the locked watcher runs from it alone."""
+    """W3: the unlocked node writes the bundle; the locked watcher runs from it alone.
 
-    def __init__(self, node, addr, tool, own, work, locked_tool, lead=15):
+    With the program (gazpacho-test, the fourth argument) the bundle is the
+    program's own (quick read of #207, M1): the factory's exit_plan and
+    payouts_held, as the member's engine saved them, go into a member
+    wallet's journal (--test-append-batch); its unlocked start writes
+    watch.gzw from the journal (W4), and the locked watcher reads that file.
+    Without it the driver writes the bundle as the program would."""
+
+    def __init__(self, node, addr, tool, own, work, locked_tool, program=None, lead=15):
         self.node, self.addr = node, addr
         ftxid, vout, amount = self.fund(tool, lead)
         self.own = own
         self.args = [N, RATE, ftxid, vout, amount, self.E, own]
         d = os.path.join(work, f"member-{own}-{self.E}")
         store = d + "-keystore"
-        os.makedirs(d)
-        os.makedirs(store)
-        chain = node.rpc("getblockhash", 0)
-        out = run([tool, "bundle"] + [str(a) for a in self.args] + [d, store, chain])
-        assert any(l.startswith("bundle ") for l in out.splitlines()), out
-        self.unlocked = facts_of(out)
+        os.makedirs(d, mode=0o700)
+        os.makedirs(store, mode=0o700)
+        os.chmod(d, 0o700)   # the program's folders are closed to others
+        os.chmod(store, 0o700)
+        if program:
+            chain = bytes.fromhex(node.rpc("getblockhash", 0))[::-1].hex()   # as storage names it
+            self.unlocked, self.bundle_log = program_bundle(program, tool, self.args, d, store, work)
+        else:
+            chain = node.rpc("getblockhash", 0)
+            out = run([tool, "bundle"] + [str(a) for a in self.args] + [d, store, chain])
+            assert any(l.startswith("bundle ") for l in out.splitlines()), out
+            self.unlocked = facts_of(out)
         self.eng = Engine(locked_tool, [d, store, chain], mode="locked")
         self.view = View(node, self.eng, print)
+
+
+def program_bundle(program, tool, args, d, store, work):
+    """The member program writes the bundle itself: its engine's saved exit_plan
+    and payouts_held into the wallet's journal, then an unlocked start. The
+    facts the unlocked engine held, and the program's bundle-written line."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "program"))
+    from gzp_harness import Proc   # noqa: E402
+    eng = Engine(tool, args)
+    saves = [(int(w[1], 16), bytes.fromhex(w[3])) for w in eng.first_actions if w[0] == "save"]
+    unlocked = (eng.B, eng.nodes, eng.held)
+    eng.quit()
+    assert sorted(t for t, _ in saves) == [0x00070002, 0x0007001a], saves
+    logs = os.path.join(work, "program-logs")
+    os.makedirs(logs, exist_ok=True)
+    base = [program, "--data-dir", d, "--role", "member", "--name", "m%d" % args[6], "--no-chain", "--no-interface",
+            "--test-regtest", "--test-key-store", store]
+    # a host nobody answers for: the unlocked start needs one to name
+    host = ["--connect", "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798@127.0.0.1:%d" % free_port()]
+
+    def start(name, extra, until):
+        p = Proc(name, base + extra, logs)
+        m = p.wait_for(until, timeout=60)
+        p.stop()
+        return m
+
+    name = os.path.basename(d)
+    assert start(name + "-new", host, r"wallet state=unlocked"), "the member wallet did not start"
+    recs = b"".join(struct.pack(">II", t, len(b)) + b for t, b in saves)
+    m = start(name + "-append", ["--test-append-batch", recs.hex()], r"test-append-batch records=(\d+) status=(\d+)")
+    assert m and m.groups() == ("2", "0"), "the journal did not take the factory's records"
+    m = start(name + "-unlocked", host, r"bundle-written factories=(\d+) counter=(\d+)")
+    assert m and m.group(1) == "1", "the program did not write the bundle"
+    assert os.path.exists(os.path.join(d, "watch.gzw"))
+    return unlocked, m.group(0)
 
 
 def main():
@@ -423,6 +474,7 @@ def main():
         return 77
     tool, work = sys.argv[1], sys.argv[2]
     off1 = sys.argv[3] if len(sys.argv) > 3 else None
+    program = sys.argv[4] if len(sys.argv) > 4 else None
     if os.path.exists(work):
         shutil.rmtree(work)
     node = Node(bindir, os.path.join(work, "node"))
@@ -455,7 +507,9 @@ def main():
         r.eng.quit()
 
         print("W3: RD2-1 with the wallet locked; member 2's watcher from the bundle alone")
-        r = LockedRun(node, addr, tool, 1, work, tool)
+        r = LockedRun(node, addr, tool, 1, work, tool, program)
+        if program:
+            print(f"   the unlocked program wrote the bundle from its journal: {r.bundle_log}")
         # the watcher holds what the unlocked node built, from the bundle alone
         assert (r.eng.B, r.eng.nodes, r.eng.held) == r.unlocked, "the bundle does not carry the node's payouts"
         r.view.at_tip()
@@ -499,7 +553,7 @@ def main():
 
         if off1:
             print("W3 with rule 1 off: the bundle's payouts kept from the locked engine; member 3's watcher")
-            r = LockedRun(node, addr, tool, 2, work, off1)
+            r = LockedRun(node, addr, tool, 2, work, off1, program)
             r.view.at_tip()
             assert not r.eng.held, "rule 1 off still loaded the payouts"
             dist = next(h for h in r.unlocked[2] if h["kind"] == 1)   # what the unlocked node built

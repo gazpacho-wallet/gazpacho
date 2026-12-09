@@ -79,6 +79,7 @@ target_compile_options(exit_regtest_off1 PRIVATE ${GZ_NEW_CODE_WARNINGS})
 if(GZ_PYTHON3)
   add_test(NAME exit_payout_regtest
     COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tests/regtest/exit_regtest.py $<TARGET_FILE:exit_regtest>
-            ${CMAKE_CURRENT_BINARY_DIR}/exit_regtest_work $<TARGET_FILE:exit_regtest_off1>)
+            ${CMAKE_CURRENT_BINARY_DIR}/exit_regtest_work $<TARGET_FILE:exit_regtest_off1>
+            $<TARGET_FILE:gazpacho-test>)
   set_tests_properties(exit_payout_regtest PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
 endif()

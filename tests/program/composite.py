@@ -70,6 +70,13 @@ Channels (SL2-E1a, SL2-E1b), over the stand-in leaf of the test command:
      output and paying 201,143 + 3 x 201,142 (member 2: 201,142), anchor
      240, fee 26; never a tree transaction; its step saved as the watcher's
      own. (Run when the third argument names exit_regtest.)
+ 17. Many factories (quick read of #207, H1 and M1): the member's journal
+     holds the exit records of 17 design-2 factories, as the engine saved
+     them: 16 whose exits ended (paid by the distribution) and one live with
+     its payouts held. The unlocked start runs (no fatal; the penalty file
+     ok), the program writes the bundle itself with the live factory alone,
+     and the revoked commitment still gets its penalty. Then locked, the
+     program pays the live factory at E from the bundle it wrote, as in 16.
 Every process asserts that no node-error line appears, except where the case
 is about one.
 """
@@ -384,6 +391,7 @@ def channel_cases(exe, work, logs, procs):
     locked_cases(exe, work, start_member, chan, funding, revoked, latest, mk, first)
     if EXIT_REGTEST:
         bundle_cases(work, start_member, key_store)
+        many_factories_cases(exe, work, logs, start_member, key_store, breach, first)
     hc.stop()
 
 
@@ -486,31 +494,24 @@ SIGNET_CHAIN = "f61eee3b63a380a477a063af32b2bbc97c9ff9f01f2c4225e973988108000000
 EXIT_REGTEST = None   # the driver that builds a design-2 factory's records (third argument)
 
 
-def bundle_cases(work, start_member, key_store):
-    """Case 16 (DESIGN-2-BUILD W3): the locked program runs W1's payout procedure from the bundle alone."""
-    E, own, ftxid = 1000, 1, "ab" * 32
-    data = os.path.join(work, "member-ch")
-    out = subprocess.run([EXIT_REGTEST, "bundle", "4", "100", ftxid, "0", "804835", str(E), str(own), data, key_store,
-                          SIGNET_CHAIN], capture_output=True, text=True)
-    check(out.returncode == 0 and "bundle " in out.stdout,
-          "16: a design-2 factory's exit_plan and payouts_held written to watch.gzw under the member's KB (%s)" %
-          out.stderr.strip())
-    if out.returncode != 0:
-        return
-    held = [l.split() for l in out.stdout.splitlines() if l.startswith("held ")]
-    nodes = [l.split() for l in out.stdout.splitlines() if l.startswith("node ")]
+def driver_facts(stdout):
+    """The held payouts and tree nodes exit_regtest printed; the distribution's (txid, own index, amount)."""
+    held = [l.split() for l in stdout.splitlines() if l.startswith("held ")]
+    nodes = [l.split() for l in stdout.splitlines() if l.startswith("node ")]
     dist = next(h for h in held if h[3] == "1")   # kind 1: the distribution
-    dist_txid, dist_own, dist_amount = dist[5], int(dist[10]), int(dist[12])
-    check(dist_amount == 201142, "16: member 2's share of the distribution is 201,142")
+    return held, nodes, (dist[5], int(dist[10]), int(dist[12]))
 
-    lk = start_member("member-ch-locked-w3", locked=True)
+
+def locked_pays_at_e(lk, case, E, own, ftxid, held, nodes, dist):
+    """The locked program's watcher loads the bundle's factory and pays the member at E (and not before)."""
+    dist_txid, dist_own, dist_amount = dist
     ent = lk.wait_for(r"lwatch-bundle-entry index=0 member=(\d+) end_height=(\d+) payouts=(\d+)", timeout=20)
     st = lk.wait_for(r"lwatch state=watcher_locked .* exits=(\d+) bundle=(\S+)", timeout=20)
     check(ent is not None and ent.groups() == (str(own), str(E), str(len(held))) and st is not None and
           st.groups() == ("1", "ok"),
-          "16: locked, the watcher loads the bundle's factory: member %d, E %d, its %d held payouts (%s %s)" %
-          (own, E, len(held), ent.groups() if ent else None, st.groups() if st else None))
-    check(lk.count(r"wallet state=unlocked") == 0, "16: the wallet stays locked")
+          "%s: locked, the watcher loads the bundle's one factory: member %d, E %d, its %d held payouts (%s %s)" %
+          (case, own, E, len(held), ent.groups() if ent else None, st.groups() if st else None))
+    check(lk.count(r"wallet state=unlocked") == 0, "%s: the wallet stays locked" % case)
     watched = set()
 
     def answer_watches():
@@ -533,11 +534,11 @@ def bundle_cases(work, start_member, key_store):
 
     mark = tip(E - 1)
     check(lk.count(r"lwatch-exit-(broadcast|package)", start=mark) == 0 and lk.count(r"test-broadcast-raw", start=mark) == 0,
-          "16: one block before E: nothing sent")
+          "%s: one block before E: nothing sent" % case)
     mark = tip(E)
     # the engine starts at E: it watches the funding output (and the tree), and acts once those are answered
     check(lk.wait_for(r"lwatch-exit-watch-outpoint txid=%s vout=0" % internal(ftxid), start=mark, timeout=10) is not None,
-          "16: at E the watcher's engine watches the funding output")
+          "%s: at E the watcher's engine watches the funding output" % case)
     for _ in range(20):   # each answer may add the next watches of the tree: answer until none are new
         time.sleep(0.3)
         before = len(watched)
@@ -547,19 +548,214 @@ def bundle_cases(work, start_member, key_store):
     lk.send("synced %d %s" % (E, "%064x" % (0x1000 + E)))
     par = lk.wait_for(r"lwatch-exit-package-parent txid=(\w+)", start=mark, timeout=10)
     raw = lk.wait_for(r"test-broadcast-raw len=\d+ hex=([0-9a-f]+)", start=mark, timeout=10)
-    check(par is not None and par.group(1) == dist_txid, "16: at E the distribution is sent, with its anchor-only child")
+    check(par is not None and par.group(1) == dist_txid,
+          "%s: at E the distribution is sent, with its anchor-only child" % case)
+    check(raw is not None, "%s: the distribution's bytes are broadcast" % case)
     if raw:
         txid, ins, outs, _ = parse_tx(bytes.fromhex(raw.group(1)))
         values = [v for v, _ in outs]
         check(txid == dist_txid and ins == [(ftxid, 0)] and values == [201143, 201142, 201142, 201142, 240] and
-              values[dist_own] == 201142 and 804835 - sum(values) == 26,
-              "16: it spends the funding output and pays the four members 201,143 + 3 x 201,142, anchor 240, "
-              "fee 26 (%s)" % values)
+              values[dist_own] == 201142 == dist_amount and 804835 - sum(values) == 26,
+              "%s: it spends the funding output and pays the four members 201,143 + 3 x 201,142, anchor 240, "
+              "fee 26; member %d's output holds 201,142 (%s)" % (case, own, values))
     check(all(lk.count(r"lwatch-exit-(broadcast|package-parent) txid=%s" % n[3]) == 0 for n in nodes),
-          "16: never a tree transaction: no root kickoff")
+          "%s: never a tree transaction: no root kickoff" % case)
     check(lk.wait_for(r"lwatch-exit-step txid=%s state=4 written_while_locked=1" % dist_txid, start=mark,
                       timeout=10) is not None,
-          "16: its step is saved, as the watcher's own (sent, written while locked)")
+          "%s: its step is saved, as the watcher's own (sent, written while locked)" % case)
+
+
+def bundle_cases(work, start_member, key_store):
+    """Case 16 (DESIGN-2-BUILD W3): the locked program runs W1's payout procedure from the bundle alone."""
+    E, own, ftxid = 1000, 1, "ab" * 32
+    data = os.path.join(work, "member-ch")
+    out = subprocess.run([EXIT_REGTEST, "bundle", "4", "100", ftxid, "0", "804835", str(E), str(own), data, key_store,
+                          SIGNET_CHAIN], capture_output=True, text=True)
+    check(out.returncode == 0 and "bundle " in out.stdout,
+          "16: a design-2 factory's exit_plan and payouts_held written to watch.gzw under the member's KB (%s)" %
+          out.stderr.strip())
+    if out.returncode != 0:
+        return
+    held, nodes, dist = driver_facts(out.stdout)
+    check(dist[2] == 201142, "16: member 2's share of the distribution is 201,142")
+    lk = start_member("member-ch-locked-w3", locked=True)
+    locked_pays_at_e(lk, "16", E, own, ftxid, held, nodes, dist)
+    lk.stop()
+
+
+class FakeChainExit:
+    """One design-2 factory's member engine (exit_regtest run), its plan and
+    payouts set as the node sets them, driven on a chain kept here: what it
+    broadcasts is mined at the next height. Collects every record the engine
+    saved, by save ("save TYPE BATCH HEX")."""
+
+    def __init__(self, ftxid, E, own):
+        self.p = subprocess.Popen([EXIT_REGTEST, "run", "4", "100", ftxid, "0", "804835", str(E), str(own)],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.saves, self.facts = {}, ""
+        self.watch_out, self.watch_tx = set(), set()
+        self.mined, self.spends, self.pool = {}, {}, []
+        self.ended, self.tip = None, 0
+        self.handle(self.read(facts=True))
+
+    def read(self, facts=False):
+        acts = []
+        while True:
+            line = self.p.stdout.readline()
+            if not line:
+                raise RuntimeError("exit_regtest stopped")
+            w = line.split()
+            if w == ["end"]:
+                return acts
+            if w[0] in ("B", "node", "held", "funding"):
+                self.facts += line
+            else:
+                acts.append(w)
+
+    def cmd(self, line):
+        self.p.stdin.write(line + "\n")
+        self.p.stdin.flush()
+        return self.read()
+
+    def handle(self, acts):
+        queue = []
+        for w in acts:
+            if w[0] == "save":
+                self.saves.setdefault(int(w[2]), []).append((int(w[1], 16), w[3]))
+            elif w[0] == "ended":
+                self.ended = int(w[1])
+            elif w[0] == "watch":
+                self.watch_out.add((w[1], int(w[2])))
+                queue += self.report_out(w[1], int(w[2])) + ["wsynced %s %s" % (w[1], w[2])]
+            elif w[0] == "watchtx":
+                self.watch_tx.add(w[1])
+                queue += self.report_tx(w[1]) + ["wsyncedtx %s" % w[1]]
+            elif w[0] == "unwatch":
+                self.watch_out.discard((w[1], int(w[2])))
+                self.watch_tx.discard(w[1])
+            elif w[0] in ("broadcast", "package"):
+                for raw in w[1:]:
+                    txid, ins, _, _ = parse_tx(bytes.fromhex(raw))
+                    if txid not in self.mined and all(t != txid for t, _ in self.pool):
+                        self.pool.append((txid, ins))
+                    queue.append("result %s ok" % txid)
+        for q in queue:
+            self.handle(self.cmd(q))
+
+    def report_out(self, txid, vout):
+        s = self.spends.get((txid, vout))
+        return ["spent %s %d %s %d %d" % (txid, vout, s[0], s[1], self.tip - s[1] + 1)] if s else []
+
+    def report_tx(self, txid):
+        h = self.mined.get(txid)
+        return ["txconf %s %d %d" % (txid, h, self.tip - h + 1)] if h else []
+
+    def block(self, h):
+        for txid, ins in self.pool:
+            self.mined[txid] = h
+            for op in ins:
+                self.spends[op] = (txid, h)
+        self.pool, self.tip = [], h
+        bh = "%064x" % (0x2000 + h)
+        self.handle(self.cmd("tip %d %s" % (h, bh)))
+        for op in sorted(self.watch_out):
+            for q in self.report_out(*op):
+                self.handle(self.cmd(q))
+        for t in sorted(self.watch_tx):
+            for q in self.report_tx(t):
+                self.handle(self.cmd(q))
+        self.handle(self.cmd("synced %d %s" % (h, bh)))
+
+    def run_to_end(self, E, blocks=80):
+        for h in range(E, E + blocks):
+            self.block(h)
+            if self.ended is not None:
+                break
+        return self.ended
+
+    def quit(self):
+        self.p.stdin.write("quit\n")
+        self.p.stdin.flush()
+        self.p.wait(timeout=30)
+
+
+def append_batches(exe, work, logs, key_store, waves):
+    """The factories' saved records into the stopped member's journal through
+    --test-append-batch, as the node would have saved them: wave after wave
+    (a wave's exits end before the next wave's plans, so the node never holds
+    more live plans than it can), in a wave one batch per save index (each
+    factory's k-th save in batch k)."""
+    ok = True
+    for w, factories in enumerate(waves):
+        ok = append_wave(exe, work, logs, key_store, factories, w) and ok
+    return ok
+
+
+def append_wave(exe, work, logs, key_store, factories, w):
+    n = max(len(f.saves) for f in factories)
+    ok = True
+    for k in range(n):
+        recs = b""
+        count = 0
+        for f in factories:
+            for t, hx in f.saves.get(k, []):
+                b = bytes.fromhex(hx)
+                recs += struct.pack(">II", t, len(b)) + b
+                count += 1
+        if not count:
+            continue
+        p = Proc("member-ch-append-%d-%d" % (w, k), [exe, "--data-dir", os.path.join(work, "member-ch"), "--role", "member",
+                                             "--name", "memberch", "--no-chain", "--no-interface",
+                                             "--test-key-store", key_store, "--test-append-batch", recs.hex()], logs)
+        m = p.wait_for(r"test-append-batch records=(\d+) status=(\d+)", timeout=60)
+        ok = ok and m is not None and m.groups() == (str(count), "0")
+        p.p.wait(timeout=30)
+    return ok
+
+
+def many_factories_cases(exe, work, logs, start_member, key_store, breach, first):
+    """Case 17 (quick read of #207, H1 and M1). The member's journal holds the
+    exit records of 17 design-2 factories: 16 whose exits ended (paid by the
+    distribution, as the engine saved them) and one live, with its payouts
+    held. An unlocked start must still run (penalties, exits): the bundle
+    holds the live factory alone, written by the program from its journal.
+    Locked, the program pays that factory at E from the bundle it wrote."""
+    E_DONE, E, own, ftxid = 700, 1000, 1, "cd" * 32
+    done = []
+    for k in range(16):
+        f = FakeChainExit(("%02x" % (0x40 + k)) * 32, E_DONE, own)
+        how = f.run_to_end(E_DONE)
+        f.quit()
+        done.append((f, how))
+    check(all(how == 11 for _, how in done),
+          "17: 16 factories' exits end paid by the distribution (ended 11), as the engine saved them (%s)" %
+          sorted(set(how for _, how in done)))
+    live = FakeChainExit(ftxid, E, own)
+    live.quit()
+    held, nodes, dist = driver_facts(live.facts)
+    check(sorted(t for recs in live.saves.values() for t, _ in recs) == [0x00070002, 0x0007001a],
+          "17: the live factory: its exit_plan and payouts_held, nothing started")
+    bundle = os.path.join(work, "member-ch", "watch.gzw")
+    if os.path.exists(bundle):
+        os.remove(bundle)   # case 16's, written by the driver: this one the program must write
+    check(append_batches(exe, work, logs, key_store, [[f for f, _ in done[:8]], [f for f, _ in done[8:]], [live]]),
+          "17: the 17 factories' records saved into the member's journal")
+
+    un = start_member("member-ch-17")
+    bw = un.wait_for(r"bundle-written factories=(\d+) counter=(\d+)", timeout=20)
+    check(un.count(r"fatal") == 0 and un.count(r"penalty-file-failed") == 0 and
+          un.wait_for(r"pfile state=ok", timeout=20) is not None,
+          "17: with 17 factories in the journal the unlocked start runs (no fatal, the penalty file ok)")
+    check(bw is not None and bw.group(1) == "1",
+          "17: the program writes the bundle itself, with the live factory alone (ended ones left out) (%s)" %
+          (bw.groups() if bw else None,))
+    again = breach(un, "17 factories")
+    check(first is not None and again == first, "17: the unlocked member still sends the penalty")
+    no_node_error(un, "member with 17 factories")
+    un.stop()
+
+    lk = start_member("member-ch-locked-17", locked=True)
+    locked_pays_at_e(lk, "17", E, own, ftxid, held, nodes, dist)
     lk.stop()
 
 
