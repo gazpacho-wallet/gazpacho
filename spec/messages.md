@@ -2,6 +2,16 @@
 
 Specification draft 3, 2026-12-03. **Draft 3 applies the signing checks (section "Changes in draft 3") and is not itself reviewed.** Draft 2, 2026-11-12, amended 2026-11-17 (BD: the binding moves to `ready`; the amendment is not itself reviewed). Status of draft 2: draft 1 brought fully in line with `signing-round.md` and `safety-rule.md` draft 4 after the third, joint review (`docs/reviews/spec-review-3.md`). Draft 2 has not itself been reviewed. Written for slice 1 (form a factory on signet). It gives the exact encoding of every message of `signing-round.md` section 4 for the creation round, and the lobby's messages. Items marked **(open)** are listed at the end. Draft 1's "(prov.)" marks are gone: every one is now settled by `signing-round.md` draft 4. Values marked **proposed, owner to confirm** are Slice 1 choices the owner has not objected to and has not yet confirmed.
 
+## Changes, 2026-12-09: the cooperative close (`close.md`)
+
+**Built on tentative owner decisions (2026-12-07) and decision register row 252; not itself reviewed.** A marked, dated exception to the frozen proto specs (D2B-19).
+
+| Change | Where |
+|---|---|
+| Kinds 512 `close_check` (host → member), 514 `close_answer` (member → host), 516 `close_cancel` (host → member), in `PROTOCOL.md` 10.1's cooperative-close range; their records in `close.md` 6.1, 6.2, 6.6 | 4.1 |
+| `round_propose` with purpose 4: the close profile, records 66 `close_amounts`, 68 `close_host_script`, 70 `close_feerate`; records 18 and 24 to 64 absent (`close.md` 6.3) | 7.2 |
+| `round_abort` reasons 131 to 134 for the close; 135 and 136 reserved (`close.md` 6.7) | 7.9 |
+
 ## Changes, 2026-12-08: payouts in the creation round (DESIGN-2-BUILD S2)
 
 **Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** Not itself reviewed. A marked, dated exception to the frozen proto specs (`docs/design-2026-12/DESIGN-2-BUILD.md` D2B-19: the note recommends editing `spec/`, which governs the code, and carrying each edit into the new set).
@@ -214,6 +224,9 @@ Why a `protocol` field when Lightning uses no version numbers: it is not a versi
 | 78 | `round_abort` | either | 7.9 | Yes |
 | 80 | `round_status_request` | member → host | 7.10 | Yes |
 | 81 | `factory_funded` | host → member | 7.11 | Optional hint |
+| 512 | `close_check` | host → member | `close.md` 6.1 | No (the cooperative close, 2026-12-09) |
+| 514 | `close_answer` | member → host | `close.md` 6.2 | No |
+| 516 | `close_cancel` | host → member | `close.md` 6.6 | No |
 | 1024 to 1052, even | the channel messages | as 14.1 | 14 | No (Slice 2) |
 | 32767 | `test` | either | below | Test builds only |
 
@@ -626,7 +639,7 @@ The proposal carries every parameter the member rebuilds the tree from, as `sign
 |---|---|---|---|---|
 | 2 | `round_id` | 32 | Yes | Equals its own computation |
 | 4 | `check_id` | 32 | Yes | A check it answered, for which it holds no saved `start` with role 2 (6.9) |
-| 6 | `purpose` | `u8` | Yes | 1 |
+| 6 | `purpose` | `u8` | Yes | 1; or 4, a cooperative close of a factory the member is Live in, whose records are `close.md` 6.3's close profile (2026-12-09) |
 | 7 | `attempt` | `u16` | No | Display only |
 | 8 | `terms_version` | `u32` | Yes | Its frozen version |
 | 10 | `terms_digest` | 32 | Yes | Its frozen current digest, the one named in its own `ready` (N11's check C8a) |
@@ -818,9 +831,13 @@ Reasons:
 | 19 | The host refused the join request |
 | 128 | The payout script carried for this member differs from the one it sent in `ready` |
 | 130 | A payout script is used by two seats: the host's answer (`lobby_status`) to a `ready` whose script another seat sent first, or a member's refusal of a proposal carrying two equal scripts. The member retires that index and takes a fresh one (`exit.md` 3.4) |
+| 131 | Cooperative close: the close's shape, amounts or fee fail `safety-rule.md` C14 (`close.md` CC-6 to CC-11) |
+| 132 | Cooperative close: the channel is not quiet (an HTLC pending, an update or revocation outstanding; CC-4) |
+| 133 | Cooperative close: not approved by the person before E_life, or the signing gate is closed (CC-3, CC-13) |
+| 134 | Cooperative close: too late (T_dl ≥ E), or the funding output is spent or a tree transaction is seen (CC-3) |
 | 129 | Watch budget full: the member already follows 6 unresolved lobbies of this host, or 24 in all, none of which it can stop following yet; or this lobby already has 16 creations with partial signatures out that are not Dead; or an earlier attempt of this lobby is Abandoned, or its 17th was refused, so the member takes part in no further attempt of it (`safety-rule.md` C7) |
 
-Codes 13 to 127 are kept for generic (layer 2) reasons and 128 to 255 for reasons of one operation (`PROTOCOL.md` 10.6); 128 to 130 are the creation round's. An unknown code is read as "other". Codes are listed, not open-ended, so that a history can count them. Sent to a `round_id` the receiver does not know, a `round_abort` is ignored.
+Codes 13 to 127 are kept for generic (layer 2) reasons and 128 to 255 for reasons of one operation (`PROTOCOL.md` 10.6); 128 to 130 are the creation round's; 131 to 134 the cooperative close's, 135 and 136 reserved for it (`close.md` 6.7). An unknown code is read as "other". Codes are listed, not open-ended, so that a history can count them. Sent to a `round_id` the receiver does not know, a `round_abort` is ignored.
 
 | Member's state | On a host's `round_abort` |
 |---|---|
