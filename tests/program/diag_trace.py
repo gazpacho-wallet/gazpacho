@@ -166,6 +166,18 @@ def socket_call(folder, runtime, method, path, body=None):
         return 0, {"error": str(e)}
 
 
+def diag_cli(exe, folder, runtime, *args):
+    """`gazpacho diag --data-dir FOLDER ...` (diagnostics 3.3): exit code and the JSON answer."""
+    env = dict(os.environ, XDG_RUNTIME_DIR=runtime)
+    r = subprocess.run([exe, "diag", "--data-dir", folder] + list(args), capture_output=True, text=True,
+                       timeout=30, env=env)
+    try:
+        body = json.loads(r.stdout) if r.stdout.strip() else {}
+    except ValueError:
+        body = {"unparsed": r.stdout}
+    return r.returncode, body
+
+
 def runs_in_order(entries):
     order = []
     for e in entries:
@@ -713,7 +725,28 @@ def main():
         check(cx == 409 and ex.get("code") == "confirm_mismatch", "erase: the wrong echo is refused (%s %s)" % (cx, ex))
         check(sorted(f for f in os.listdir(os.path.join(sdir, "diag")) if f.endswith(".gzt")) == sorted(before),
               "erase: nothing deleted by a refused call")
-        cy, ey = socket_call(sdir, runtime, "POST", "/diagnostics/erase", {"confirm": "erase_diagnostics"})
+        # The command line (3.3) is a client of the same calls.
+        rs, js = diag_cli(exe, sdir, runtime, "status")
+        check(rs == 0 and js.get("on") is True and js.get("state") == "writing",
+              "diag status: on and writing (%s %s)" % (rs, js))
+        rw, jw = diag_cli(exe, sdir, runtime, "show", "--type", "program.start", "--level", "full")
+        check(rw == 0 and jw.get("level") == "full" and len(jw.get("entries") or []) >= 1 and
+              all(e["type"] == "program.start" for e in jw["entries"]),
+              "diag show: the run's program.start, filtered, level full (%s %s)" % (rw, jw.get("entries")))
+        rr, jr = diag_cli(exe, sdir, runtime, "show", "--limit", "3")
+        check(rr == 0 and jr.get("level") == "redacted" and 1 <= len(jr.get("entries") or []) <= 3,
+              "diag show: redacted by default, limited (%s %d)" % (rr, len(jr.get("entries") or [])))
+        rb, _ = diag_cli(exe, sdir, runtime, "on", "forever")
+        rq, _ = diag_cli(exe, sdir, runtime, "show", "--type", "a&level=full")
+        check(rb == 2 and rq == 2, "diag: an unknown duration and an odd filter are refused as usage (%s %s)" % (rb, rq))
+        other = os.path.join(work, "cli-other")
+        os.makedirs(other, exist_ok=True)
+        rn, _ = diag_cli(exe, other, runtime, "status")
+        check(rn == 1, "diag: a folder no program runs on has no token, a failure (%s)" % rn)
+        check(sorted(f for f in os.listdir(os.path.join(sdir, "diag")) if f.endswith(".gzt")) == sorted(before),
+              "diag: reading through the command line deleted nothing")
+        cy, ey = diag_cli(exe, sdir, runtime, "erase")
+        cy = 200 if cy == 0 else cy
         check(cy == 200 and ey.get("segments_deleted") == len(before) and len(before) >= 2 and
               ey.get("bytes_freed", 0) > 0,
               "erase: every segment deleted, the open one too (%s %s, %d before)" % (cy, ey, len(before)))
@@ -722,12 +755,24 @@ def main():
         check(ce2 == 200 and not any(e["type"] in ("program.start", "program.unlock") for e in er2.get("entries", [])),
               "erase: nothing from before the erase is read back (%s)" %
               sorted({e["type"] for e in er2.get("entries", [])}))
+        r1, j1 = diag_cli(exe, sdir, runtime, "on", "1h")
+        check(r1 == 0 and j1.get("on") is True and j1.get("source") == "person" and abs((j1.get("until") or 0) - (time.time() + 3600)) <= 60,
+              "diag on 1h: on for an hour (%s %s)" % (r1, j1))
+        r0, j0 = diag_cli(exe, sdir, runtime, "off")
+        check(r0 == 0 and j0.get("on") is False and j0.get("state") == "off", "diag off: off now (%s %s)" % (r0, j0))
+        rt_, jt = diag_cli(exe, sdir, runtime, "on", "restart")
+        check(rt_ == 0 and jt.get("on") is True and jt.get("until") is None, "diag on restart: on (%s %s)" % (rt_, jt))
         ep.p.send_signal(signal.SIGTERM)
         check(ep.exit_code(20) == 0, "erase: stops cleanly")
         code, xentries, _ = diag_dump(exe, sdir)
         xruns = runs_in_order(xentries)
+        # The only program.start left is the one `diag on restart` wrote after
+        # `diag off` (turning on writes one, as in the switch run above).
+        xstarts = [i for i, e in enumerate(xentries) if e["type"] == "program.start"]
+        xoff = [i for i, e in enumerate(xentries) if e["type"] == "diag.mode" and e.get("mode") == "off"]
         check(code == 0 and sruns and sruns[0] not in xruns and
-              not any(e["type"] in ("program.start", "program.unlock") for e in xentries) and
+              not any(e["type"] == "program.unlock" for e in xentries) and
+              len(xstarts) == 1 and len(xoff) == 1 and xstarts[0] > xoff[0] and
               any(e["type"] == "program.stop" for e in xentries),
               "erase: after the stop, the trace holds only what came after the erase (runs %d, types %s)" %
               (len(xruns), sorted({e["type"] for e in xentries})))

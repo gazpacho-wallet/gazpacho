@@ -648,6 +648,8 @@ int main(int argc, char **argv)
         gzp_usage();
         return 0;
     }
+    if (argc >= 2 && !strcmp(argv[1], "diag"))
+        return gzp_diag_cli(argc, argv); /* the command line of diagnostics 3.3: a client of the local socket */
     if (argc == 2 && !strcmp(argv[1], "--version")) {
         /* diagnostics.md 3.2: the build default is said here; never on
          * mainnet whatever it is (gzp_diag_default_on). */

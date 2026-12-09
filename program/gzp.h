@@ -181,4 +181,7 @@ void gzp_secret_note_str(const char *what, const char *s);
 #define GZP_SECRET_STR(what, s) ((void)0)
 #endif
 
+/* `gazpacho diag ...` (diagnostics 3.3; diag_cli.c): one call on the local socket. */
+int gzp_diag_cli(int argc, char **argv);
+
 #endif
