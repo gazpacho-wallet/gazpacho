@@ -39,7 +39,7 @@ LIB = ["core/tower/" + f for f in ("crypto.c", "tx.c", "blob.c", "engine.c", "sc
 TESTS = [("lib", "tests/tower/test_tower_lib.c", False), ("engine", "tests/tower/test_tower_engine.c", False),
          ("sched", "tests/tower/test_tower_sched.c", False), ("store", "tests/tower/test_tower_store.c", True),
          ("rev2nd184", "tests/tower/test_rev2nd184.c", True),
-         ("wire", "tests/tower/test_tower_wire.c", False)]
+         ("wire", "tests/tower/test_tower_wire.c", False), ("vectors", "tests/tower/test_tower_vectors.c", False)]
 LIMIT = 300
 CC = os.environ.get("CC", "cc")
 NL_MARK = chr(92) + "n"
