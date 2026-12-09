@@ -126,14 +126,18 @@ static gz_tws_status create_new(gz_tws *s, uint8_t secret[32])
     char kp[4200], lp[4200], np[4200];
     uint8_t h[HDR_LEN];
     int kfd, lfd;
+    uint8_t fresh[32];   /* drawn here, then copied out: gcc's -Wnonnull cannot see secret is never NULL */
     secp256k1_context *ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
     do {
-        if (getrandom(secret, 32, 0) != 32) {
+        if (getrandom(fresh, sizeof fresh, 0) != (ssize_t)sizeof fresh) {
+            explicit_bzero(fresh, sizeof fresh);
             secp256k1_context_destroy(ctx);
             return GZ_TWS_IO;
         }
-    } while (!secp256k1_ec_seckey_verify(ctx, secret));
+    } while (!secp256k1_ec_seckey_verify(ctx, fresh));
     secp256k1_context_destroy(ctx);
+    memcpy(secret, fresh, 32);
+    explicit_bzero(fresh, sizeof fresh);
     key_hash(secret, s->keyhash);
     path_of(s, "tower.key", kp, sizeof kp);
     path_of(s, "tower.log", lp, sizeof lp);
