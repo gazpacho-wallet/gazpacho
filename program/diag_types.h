@@ -95,6 +95,10 @@ typedef enum {
     GZD_T_WALLET_CALL,
     GZD_T_FILE_OP,
     GZD_T_FILE_SUMMARY,
+    GZD_T_NET_SEND,
+    GZD_T_NET_RECV,
+    GZD_T_NET_FRAME_OWN,
+    GZD_T_NET_LINK,
 #ifdef GZP_TEST_BUILD
     GZD_T_TEST_PLANTED, /* the secret scan's planted controls (8.3); test build only */
     GZD_T_TEST_KINDS,   /* one field of every kind: the format and parse tests */
@@ -124,6 +128,7 @@ extern const char *const GZD_E_CARRY[];      /* the adapters' immediate outcomes
 extern const char *const GZD_E_DROP[];       /* why an action was not carried out */
 extern const char *const GZD_E_GATE[];       /* none, ready, join */
 extern const char *const GZD_E_KEY_OP[];     /* pub, secret, host_pub, host_secret, epoch_ok */
+extern const char *const GZD_E_PEER_WHY[];   /* gz_peer_why_t, by value */
 extern const char *const GZD_E_WALLET_OP[];  /* the nine gz_wallet_port_t functions */
 enum { GZD_SUBMIT_OK, GZD_SUBMIT_REFUSED, GZD_SUBMIT_FAILED, GZD_SUBMIT_STORAGE_BROKEN };
 enum { GZD_CARRY_OK, GZD_CARRY_FAILED, GZD_CARRY_BACKLOG_FULL, GZD_CARRY_FIFO_MISMATCH };

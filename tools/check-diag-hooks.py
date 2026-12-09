@@ -33,11 +33,16 @@ check-signer-boundary.sh does. Fails if:
   H6  a function of the ports/net public API (gz_peers_*, gz_conn_* as
       declared in ports/net/peers.h and conn.h) is called outside ports/net,
       program/net.c, tools/gz-net and tests; gz_peers_send_raw anywhere but
-      gzp_net_test_raw().
+      gzp_net_test_raw();
+  H7  in ports/net/peers.c (B15b), q_msg( is called anywhere but q_own(),
+      gz_peers_send() and gz_peers_send_raw(); q_own( anywhere but the five
+      named sending sites (start_open, send_ping, on_message's pong,
+      refuse, on_envelope's warning); or a case of on_message() makes no
+      net.frame_own (OWN_IN) and does not pass the message to on_envelope.
 
 Not yet checked here (6.2 asks for them; see the report of DG-6): the
-port-table assignment rule, the gz_http_curl_create -> gz_esplora_create
-rule, and the net.frame_own sites in peers.c.
+port-table assignment rule and the gz_http_curl_create -> gz_esplora_create
+rule.
 
 --self-test plants one violation per rule in a copy of the files concerned
 and expects each to be reported.
@@ -285,6 +290,31 @@ def check(root):
                     errors.append("H6 %s:%d: gz_peers_send_raw in %s(); only gzp_net_test_raw() may" % (rel, ln, fn))
                 elif not match_any(rel, NET_OK):
                     errors.append("H6 %s:%d: %s called outside ports/net and program/net.c" % (rel, ln, m.group(1)))
+        # H7
+        if rel == "ports/net/peers.c":
+            for name, allowed in (("q_msg", ("q_own", "gz_peers_send", "gz_peers_send_raw")),
+                                  ("q_own", ("start_open", "send_ping", "on_message", "refuse", "on_envelope"))):
+                for m in re.finditer(r"\b%s\s*\(" % name, text):
+                    fn = enclosing(funcs, m.start())
+                    if fn is None or fn == name:
+                        continue  # its definition
+                    if fn not in allowed:
+                        errors.append("H7 %s:%d: %s in %s(); only %s may queue a message" %
+                                      (rel, line_of(text, m.start()), name, fn, ", ".join(allowed)))
+            om = [(n, a, b) for n, a, b in funcs if n == "on_message"]
+            if not om:
+                errors.append("H7 %s: no on_message()" % rel)
+            for _, a, b in om:
+                body = text[a:b]
+                sw = body.find("switch")
+                cases = list(re.finditer(r"\bcase\b[^:]*:|\bdefault\s*:", body[sw:])) if sw >= 0 else []
+                if not cases:
+                    errors.append("H7 %s: on_message() has no cases" % rel)
+                for i, c in enumerate(cases):
+                    seg = body[sw + c.start():sw + (cases[i + 1].start() if i + 1 < len(cases) else len(body) - sw)]
+                    if "OWN_IN(" not in seg and "on_envelope(" not in seg:
+                        errors.append("H7 %s:%d: on_message() case %r makes no net.frame_own" %
+                                      (rel, line_of(text, a + sw + c.start()), c.group(0).strip()))
     return errors
 
 
@@ -292,7 +322,8 @@ def self_test(root):
     ok = True
     base = check(root)
     files = ["program/executor.c", "program/net.c", "program/store_journal.c", "program/options.c",
-             "ports/storage/journal.c", "ports/net/peers.h", "ports/net/conn.h", "ports/chain/chainw.c"]
+             "ports/storage/journal.c", "ports/net/peers.h", "ports/net/conn.h", "ports/chain/chainw.c",
+             "ports/net/peers.c"]
     cases = [
         ("program/executor.c", "\nstatic void submit(", "\nstatic void planted_h1(void *n) { gz_node_handle(n, 0, 0); }\n"
          "static void submit(", "H1 program/executor.c", "planted_h1"),
@@ -309,6 +340,12 @@ def self_test(root):
          "H5 ports/storage/journal.c", "POSIX_OS"),
         ("ports/chain/chainw.c", None, "\nvoid planted_h6(void) { gz_peers_send_raw(0, 0, 0, 0); }\n",
          "H6 ports/chain/chainw.c", "gz_peers_send_raw"),
+        ("ports/net/peers.c", None, "\nstatic void planted_h7(gz_peers_t *p, conn_t *c) { q_msg(p, c, 0, 0, 0); }\n",
+         "H7 ports/net/peers.c", "planted_h7"),
+        ("ports/net/peers.c", None, "\nstatic void planted_h7b(gz_peers_t *p, conn_t *c) { q_own(p, c, 0, 0, 0); }\n",
+         "H7 ports/net/peers.c", "planted_h7b"),
+        ("ports/net/peers.c", "        OWN_IN(GZ_PEER_OWN_REFUSED, GZ_PEER_WHY_PROTOCOL);\n        refuse(p, c, GZ_PEER_WHY_PROTOCOL, \"second init\");",
+         "        refuse(p, c, GZ_PEER_WHY_PROTOCOL, \"second init\");", "H7 ports/net/peers.c", "makes no net.frame_own"),
         ("program/options.c", None, "\nvoid planted_c(void) { /* gz_node_handle(n, 0, 0); */ (void)\"gzd_begin(\"; }\n",
          None, None),
     ]

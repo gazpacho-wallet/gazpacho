@@ -127,6 +127,8 @@ typedef struct {
     uint8_t scope[32];
     uint8_t *bytes;
     size_t len;
+    size_t n_digests; /* the msg_digests it came in (diag_net.h) */
+    uint8_t digests[GZ_PEER_DIGESTS_MAX][GZ_PEER_DIGEST_LEN];
 } gzp_qev_t;
 
 typedef struct {

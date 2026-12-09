@@ -18,6 +18,7 @@
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <openssl/crypto.h>
+#include <openssl/evp.h>
 
 #include "frame.h"
 #include "lnmsg.h"
@@ -75,6 +76,10 @@ typedef struct {
     int64_t close_by;
     char close_text[160];
     gz_env_reasm_t reasm;
+    /* the diagnostic trace's msg_digest (spec/diagnostics.md 5.6) */
+    uint8_t rx_dg[GZ_PEER_DIGEST_LEN];               /* of the message being handled */
+    size_t n_part_dg;                                /* parts held for the transfer in progress */
+    uint8_t part_dg[GZ_PEER_DIGESTS_MAX][GZ_PEER_DIGEST_LEN];
 } conn_t;
 
 typedef struct evnode {
@@ -99,6 +104,8 @@ struct gz_peers {
     gz_peers_stats_t stats;
     uint8_t plain[GZ_NOISE_MAX_MSG]; /* a decrypted message, handled at once */
     uint8_t out[GZ_NOISE_MAX_MSG];   /* a message being built */
+    size_t n_sent;                   /* digests of what the last send queued */
+    uint8_t sent_dg[GZ_PEER_DIGESTS_MAX][GZ_PEER_DIGEST_LEN];
 };
 
 static void free_event(evnode_t *n);
@@ -233,15 +240,69 @@ static int q_raw(conn_t *c, const uint8_t *b, size_t n)
     return 1;
 }
 
-/* Encrypts one message onto the queue. 0 on failure (the state is then dead). */
-static int q_msg(conn_t *c, const uint8_t *msg, size_t len)
+/* ---- the diagnostic trace (spec/diagnostics.md B15b) -------------------- */
+
+/* msg_digest: the first 8 bytes of SHA-256 over one plaintext message. */
+static void msg_digest(const uint8_t *m, size_t len, uint8_t out[GZ_PEER_DIGEST_LEN])
+{
+    uint8_t h[32];
+    unsigned hl = 0;
+    if (EVP_Digest(m, len, h, &hl, EVP_sha256(), NULL) != 1 || hl != 32) memset(h, 0, sizeof h);
+    memcpy(out, h, GZ_PEER_DIGEST_LEN);
+}
+
+static void frame_of(const conn_t *c, int dir, const uint8_t *m, size_t len, const uint8_t dg[GZ_PEER_DIGEST_LEN],
+                     gz_peer_frame_t *f)
+{
+    memset(f, 0, sizeof *f);
+    f->dir = dir;
+    f->conn = c->id;
+    f->have_node_id = c->have_id;
+    if (c->have_id) memcpy(f->node_id, c->node_id, 33);
+    f->type = len >= 2 ? get16(m) : 0;
+    f->size = len;
+    memcpy(f->digest, dg, GZ_PEER_DIGEST_LEN);
+}
+
+/* An own frame: f is made before any call that may free the connection. */
+static void own_emit(gz_peers_t *p, gz_peer_frame_t *f, int outcome, gz_peer_why_t why)
+{
+    f->outcome = outcome;
+    f->why = why;
+    if (p->cfg.on_own) p->cfg.on_own(p->cfg.frame_ctx, f);
+}
+
+/* Encrypts one message onto the queue. 0 on failure (the state is then
+ * dead). Its msg_digest goes to dg (may be NULL); a message queued is given
+ * to on_wire, the frame log's sending point (B15b). */
+static int q_msg(gz_peers_t *p, conn_t *c, const uint8_t *msg, size_t len, uint8_t dg[GZ_PEER_DIGEST_LEN])
 {
     size_t n;
+    uint8_t d[GZ_PEER_DIGEST_LEN];
+    msg_digest(msg, len, d);
+    if (dg) memcpy(dg, d, sizeof d);
     if (!tx_room(c, len + GZ_NOISE_HDR_LEN + GZ_NOISE_MAC_LEN)) return 0;
     if (!queued(c)) c->t_tx = now_ms();
     if (gz_noise_encrypt(&c->noise, msg, len, c->tx + c->tx_len, c->tx_cap - c->tx_len, &n)) return 0;
     c->tx_len += n;
+    if (p->cfg.on_wire) {
+        gz_peer_frame_t f;
+        frame_of(c, GZ_PEER_FRAME_OUT, msg, len, d, &f);
+        p->cfg.on_wire(p->cfg.frame_ctx, &f);
+    }
     return 1;
+}
+
+/* One of the transport's own messages out, at its named site (B15b):
+ * net.frame_own, queued (1) or not (0). */
+static int q_own(gz_peers_t *p, conn_t *c, const uint8_t *msg, size_t len, gz_peer_why_t why)
+{
+    uint8_t d[GZ_PEER_DIGEST_LEN];
+    gz_peer_frame_t f;
+    int ok = q_msg(p, c, msg, len, d);
+    frame_of(c, GZ_PEER_FRAME_OUT, msg, len, d, &f);
+    own_emit(p, &f, ok ? GZ_PEER_OWN_QUEUED : GZ_PEER_OWN_QUEUE_FULL, why);
+    return ok;
 }
 
 /* Refuse: a warning, then close once it is sent. */
@@ -255,7 +316,7 @@ static void refuse(gz_peers_t *p, conn_t *c, gz_peer_why_t why, const char *reas
     /* BOLT 1: nothing but init before the peer's init has arrived, so no
      * warning then (review of PR 23, F3). */
     if (c->phase == PH_OPEN && c->peer_init && !gz_ln_alert_write(GZ_LN_WARNING, reason, p->out, sizeof p->out, &n))
-        q_msg(c, p->out, n);
+        q_own(p, c, p->out, n, why);
     /* With nothing to send, the next round of timers closes it. */
     c->close_by = now_ms() + (queued(c) ? p->cfg.send_ms : 0);
 }
@@ -273,7 +334,7 @@ static int start_open(gz_peers_t *p, conn_t *c)
     c->rx_need = GZ_NOISE_HDR_LEN;
     c->rx_have = 0;
     c->rx_body = 0;
-    if (gz_ln_init_write(p->cfg.chain, p->out, sizeof p->out, &n) || !q_msg(c, p->out, n)) {
+    if (gz_ln_init_write(p->cfg.chain, p->out, sizeof p->out, &n) || !q_own(p, c, p->out, n, GZ_PEER_WHY_NONE)) {
         fail(p, c, GZ_PEER_WHY_SOCKET, ENOMEM, "cannot queue init");
         return 0;
     }
@@ -288,7 +349,7 @@ static void send_ping(gz_peers_t *p, conn_t *c)
     /* A different length each time, 1 to 16, so a late pong cannot pass for
      * the current one. */
     uint16_t want = (uint16_t)(1 + c->ping_seq++ % 16);
-    if (gz_ln_ping_write(want, 0, p->out, sizeof p->out, &n) || !q_msg(c, p->out, n)) {
+    if (gz_ln_ping_write(want, 0, p->out, sizeof p->out, &n) || !q_own(p, c, p->out, n, GZ_PEER_WHY_NONE)) {
         fail(p, c, GZ_PEER_WHY_SOCKET, ENOMEM, "cannot queue ping");
         return;
     }
@@ -298,9 +359,17 @@ static void send_ping(gz_peers_t *p, conn_t *c)
     p->stats.pings_sent++;
 }
 
-static void deliver(gz_peers_t *p, conn_t *c, const gz_env_msg_t *m)
+static void deliver(gz_peers_t *p, conn_t *c, const gz_env_msg_t *m, int from_parts)
 {
     evnode_t *n = push_event(p, c, GZ_PEER_EV_MESSAGE);
+    size_t k = 0;
+    /* The digests it came in (B15b): the parts held before, then this message. */
+    if (from_parts)
+        for (; k < c->n_part_dg && k < GZ_PEER_DIGESTS_MAX - 1; k++)
+            memcpy(n->ev.digests[k], c->part_dg[k], GZ_PEER_DIGEST_LEN);
+    memcpy(n->ev.digests[k++], c->rx_dg, GZ_PEER_DIGEST_LEN);
+    n->ev.n_digests = k;
+    if (from_parts) c->n_part_dg = 0;
     n->ev.kind = m->kind;
     memcpy(n->ev.scope, m->scope, 32);
     if (m->records_len) {
@@ -357,29 +426,41 @@ static void on_envelope(gz_peers_t *p, conn_t *c, const uint8_t *m, size_t len)
     const char *reason = NULL;
     gz_env_verdict_t v = gz_env_read(m, len, at, &env, &reason);
     size_t n;
+    int part = 0;
+    gz_peer_frame_t f; /* a factory message not delivered: an own entry (B15b) */
+    frame_of(c, GZ_PEER_FRAME_IN, m, len, c->rx_dg, &f);
+    f.envelope = 1;
     if (v == GZ_ENV_DELIVER && env.kind == GZ_ENV_KIND_PART) {
+        part = 1;
         v = gz_env_reasm_add(&c->reasm, &env, at, p->cfg.secp, &whole, &reason);
         if (v == GZ_ENV_DELIVER) env = whole;
     }
     switch (v) {
     case GZ_ENV_DELIVER:
-        deliver(p, c, &env);
+        deliver(p, c, &env, part);
         /* The event holds its own copy: release the transfer now. */
         gz_env_reasm_reset(&c->reasm);
         break;
     case GZ_ENV_HELD:
+        if (c->n_part_dg < GZ_PEER_DIGESTS_MAX) memcpy(c->part_dg[c->n_part_dg++], c->rx_dg, GZ_PEER_DIGEST_LEN);
         break;
     case GZ_ENV_IGNORE:
-        count_ignored(p, c);
+        own_emit(p, &f, count_ignored(p, c) ? GZ_PEER_OWN_IGNORED : GZ_PEER_OWN_REFUSED, GZ_PEER_WHY_NONE);
         break;
     case GZ_ENV_IGNORE_WARN:
-        if (!count_ignored(p, c)) break;
+        if (!count_ignored(p, c)) {
+            own_emit(p, &f, GZ_PEER_OWN_REFUSED, GZ_PEER_WHY_PROTOCOL);
+            break;
+        }
+        own_emit(p, &f, GZ_PEER_OWN_IGNORED, GZ_PEER_WHY_NONE);
         if (!c->warned && !gz_ln_alert_write(GZ_LN_WARNING, reason, p->out, sizeof p->out, &n)) {
             c->warned = 1;
-            if (!q_msg(c, p->out, n)) fail(p, c, GZ_PEER_WHY_SOCKET, ENOMEM, "cannot queue warning");
+            if (!q_own(p, c, p->out, n, GZ_PEER_WHY_PROTOCOL))
+                fail(p, c, GZ_PEER_WHY_SOCKET, ENOMEM, "cannot queue warning");
         }
         break;
     case GZ_ENV_REFUSE:
+        own_emit(p, &f, GZ_PEER_OWN_REFUSED, GZ_PEER_WHY_PROTOCOL);
         refuse(p, c, GZ_PEER_WHY_PROTOCOL, reason ? reason : "refused");
         break;
     }
@@ -394,81 +475,141 @@ static void on_message(gz_peers_t *p, conn_t *c, const uint8_t *m, size_t len)
     int64_t now = now_ms();
     char text[160];
     gz_ln_err_t le;
+    gz_peer_frame_t f; /* net.frame_own (dir in), made before c may be freed */
+    frame_of(c, GZ_PEER_FRAME_IN, m, len, c->rx_dg, &f);
+#define OWN_IN(outcome, why) own_emit(p, &f, outcome, why)
     c->t_rx = now;
-    if (len < 2) { refuse(p, c, GZ_PEER_WHY_PROTOCOL, "message shorter than its type"); return; }
+    if (len < 2) {
+        OWN_IN(GZ_PEER_OWN_REFUSED, GZ_PEER_WHY_PROTOCOL);
+        refuse(p, c, GZ_PEER_WHY_PROTOCOL, "message shorter than its type");
+        return;
+    }
     type = get16(m);
     if (!c->init_got) {
         /* BOLT 1: init is the first message, and nothing else comes before it. */
-        if (type != GZ_LN_INIT) { refuse(p, c, GZ_PEER_WHY_INIT, "first message is not init"); return; }
+        if (type != GZ_LN_INIT) {
+            OWN_IN(GZ_PEER_OWN_REFUSED, GZ_PEER_WHY_INIT);
+            refuse(p, c, GZ_PEER_WHY_INIT, "first message is not init");
+            return;
+        }
         le = gz_ln_init_check(m, len, p->cfg.chain);
-        if (le == GZ_LN_REQUIRED_FEATURE) { refuse(p, c, GZ_PEER_WHY_INIT, "init requires an unknown feature"); return; }
-        if (le == GZ_LN_NETWORK) { refuse(p, c, GZ_PEER_WHY_INIT, "init networks is not exactly our chain"); return; }
-        if (le) { refuse(p, c, GZ_PEER_WHY_INIT, "malformed init"); return; }
+        if (le) {
+            OWN_IN(GZ_PEER_OWN_REFUSED, GZ_PEER_WHY_INIT);
+            if (le == GZ_LN_REQUIRED_FEATURE) refuse(p, c, GZ_PEER_WHY_INIT, "init requires an unknown feature");
+            else if (le == GZ_LN_NETWORK) refuse(p, c, GZ_PEER_WHY_INIT, "init networks is not exactly our chain");
+            else refuse(p, c, GZ_PEER_WHY_INIT, "malformed init");
+            return;
+        }
         c->peer_init = 1;
         if (!c->outbound) {
             replace_older(p, c);
-            if (!admit(p, c)) return;
+            if (!admit(p, c)) {
+                OWN_IN(GZ_PEER_OWN_REFUSED, GZ_PEER_WHY_FULL);
+                return;
+            }
         }
         c->init_got = 1;
+        OWN_IN(GZ_PEER_OWN_ACCEPTED, GZ_PEER_WHY_NONE);
         push_event(p, c, GZ_PEER_EV_CONNECTED);
         return;
     }
     switch (type) {
     case GZ_LN_INIT:
+        OWN_IN(GZ_PEER_OWN_REFUSED, GZ_PEER_WHY_PROTOCOL);
         refuse(p, c, GZ_PEER_WHY_PROTOCOL, "second init");
         return;
     case GZ_LN_PING:
-        if (gz_ln_ping_read(m, len, &v)) { refuse(p, c, GZ_PEER_WHY_PROTOCOL, "malformed ping"); return; }
+        if (gz_ln_ping_read(m, len, &v)) {
+            OWN_IN(GZ_PEER_OWN_REFUSED, GZ_PEER_WHY_PROTOCOL);
+            refuse(p, c, GZ_PEER_WHY_PROTOCOL, "malformed ping");
+            return;
+        }
         p->stats.pings_received++;
         if (now - c->window_start >= p->cfg.pong_ms) {
             c->window_start = now;
             c->pings_in_window = 0;
         }
-        if (++c->pings_in_window > p->cfg.max_pings) { refuse(p, c, GZ_PEER_WHY_PROTOCOL, "too many pings"); return; }
-        if (v >= GZ_LN_PONG_IGNORE_FROM) return; /* BOLT 1: ignore */
+        if (++c->pings_in_window > p->cfg.max_pings) {
+            OWN_IN(GZ_PEER_OWN_REFUSED, GZ_PEER_WHY_PROTOCOL);
+            refuse(p, c, GZ_PEER_WHY_PROTOCOL, "too many pings");
+            return;
+        }
+        if (v >= GZ_LN_PONG_IGNORE_FROM) { /* BOLT 1: ignore */
+            OWN_IN(GZ_PEER_OWN_IGNORED, GZ_PEER_WHY_NONE);
+            return;
+        }
         if (queued(c) + v + 4 > p->cfg.max_queue) {
             /* BOLT 1 says MUST answer; a pong that cannot be queued means
              * the peer is not reading, so close rather than stay silent
              * (review of PR 23, B4). */
+            OWN_IN(GZ_PEER_OWN_REFUSED, GZ_PEER_WHY_TIMEOUT_SEND);
             fail(p, c, GZ_PEER_WHY_TIMEOUT_SEND, 0, "cannot answer ping: peer not reading");
             return;
         }
-        if (gz_ln_pong_write(v, p->out, sizeof p->out, &n) || !q_msg(c, p->out, n)) {
+        OWN_IN(GZ_PEER_OWN_ACCEPTED, GZ_PEER_WHY_NONE);
+        if (gz_ln_pong_write(v, p->out, sizeof p->out, &n) || !q_own(p, c, p->out, n, GZ_PEER_WHY_NONE)) {
             fail(p, c, GZ_PEER_WHY_SOCKET, ENOMEM, "cannot queue pong");
             return;
         }
         p->stats.pongs_sent++;
         return;
     case GZ_LN_PONG:
-        if (gz_ln_pong_read(m, len, &v)) { refuse(p, c, GZ_PEER_WHY_PROTOCOL, "malformed pong"); return; }
-        if (!c->ping_out) return; /* not asked for: harmless */
-        if (v != c->ping_expect) { refuse(p, c, GZ_PEER_WHY_PROTOCOL, "pong of the wrong length"); return; }
+        if (gz_ln_pong_read(m, len, &v)) {
+            OWN_IN(GZ_PEER_OWN_REFUSED, GZ_PEER_WHY_PROTOCOL);
+            refuse(p, c, GZ_PEER_WHY_PROTOCOL, "malformed pong");
+            return;
+        }
+        if (!c->ping_out) { /* not asked for: harmless */
+            OWN_IN(GZ_PEER_OWN_IGNORED, GZ_PEER_WHY_NONE);
+            return;
+        }
+        if (v != c->ping_expect) {
+            OWN_IN(GZ_PEER_OWN_REFUSED, GZ_PEER_WHY_PROTOCOL);
+            refuse(p, c, GZ_PEER_WHY_PROTOCOL, "pong of the wrong length");
+            return;
+        }
         c->ping_out = 0;
         p->stats.pongs_received++;
+        OWN_IN(GZ_PEER_OWN_ACCEPTED, GZ_PEER_WHY_NONE);
         return;
     case GZ_LN_WARNING:
-        if (gz_ln_alert_read(m, len, text, sizeof text)) { refuse(p, c, GZ_PEER_WHY_PROTOCOL, "malformed warning"); return; }
-        if (!count_ignored(p, c)) return;
+        if (gz_ln_alert_read(m, len, text, sizeof text)) {
+            OWN_IN(GZ_PEER_OWN_REFUSED, GZ_PEER_WHY_PROTOCOL);
+            refuse(p, c, GZ_PEER_WHY_PROTOCOL, "malformed warning");
+            return;
+        }
+        if (!count_ignored(p, c)) {
+            OWN_IN(GZ_PEER_OWN_REFUSED, GZ_PEER_WHY_PROTOCOL);
+            return;
+        }
         /* The first few become events; the rest are only counted (F7). */
         if (c->warnings >= p->cfg.max_warning_events) {
             p->stats.warnings_dropped++;
+            OWN_IN(GZ_PEER_OWN_COUNTED_ONLY, GZ_PEER_WHY_NONE);
             return;
         }
         c->warnings++;
+        OWN_IN(GZ_PEER_OWN_ACCEPTED, GZ_PEER_WHY_NONE);
         set_text(push_event(p, c, GZ_PEER_EV_WARNING)->ev.text, text);
         return;
     case GZ_LN_ERROR:
         if (gz_ln_alert_read(m, len, text, sizeof text)) set_text(text, "malformed error");
+        OWN_IN(GZ_PEER_OWN_ACCEPTED, GZ_PEER_WHY_PEER_ERROR);
         fail(p, c, GZ_PEER_WHY_PEER_ERROR, 0, text);
         return;
     case GZ_ENV_TYPE:
         on_envelope(p, c, m, len);
         return;
     default:
-        if (gz_msg_unknown_action(type) == GZ_MSG_CLOSE) refuse(p, c, GZ_PEER_WHY_PROTOCOL, "unknown even message");
-        else count_ignored(p, c);
+        if (gz_msg_unknown_action(type) == GZ_MSG_CLOSE) {
+            OWN_IN(GZ_PEER_OWN_REFUSED, GZ_PEER_WHY_PROTOCOL);
+            refuse(p, c, GZ_PEER_WHY_PROTOCOL, "unknown even message");
+        } else {
+            OWN_IN(count_ignored(p, c) ? GZ_PEER_OWN_IGNORED : GZ_PEER_OWN_REFUSED, GZ_PEER_WHY_NONE);
+        }
         return;
     }
+#undef OWN_IN
 }
 
 /* rx holds rx_need bytes. Returns 0 if the connection was freed. */
@@ -533,6 +674,13 @@ static int unit_done(gz_peers_t *p, conn_t *c)
     c->rx_need = GZ_NOISE_HDR_LEN;
     c->rx_have = 0;
     c->t_msg = 0;
+    /* The frame log's receiving point and the message's msg_digest (B15b). */
+    msg_digest(p->plain, body, c->rx_dg);
+    if (p->cfg.on_wire) {
+        gz_peer_frame_t f;
+        frame_of(c, GZ_PEER_FRAME_IN, p->plain, body, c->rx_dg, &f);
+        p->cfg.on_wire(p->cfg.frame_ctx, &f);
+    }
     on_message(p, c, p->plain, body);
     gz_net_wipe(p->plain, body);
     return find(p, id) != NULL;
@@ -987,13 +1135,19 @@ gz_peers_err_t gz_peers_send(gz_peers_t *p, uint64_t conn, uint16_t kind, const 
     size_t n;
     unsigned count, i;
     uint8_t tid[32];
-    gz_peers_err_t e = ready_conn(p, conn, &c);
+    gz_peers_err_t e;
+    p->n_sent = 0;
+    e = ready_conn(p, conn, &c);
     if (e) return e;
     if (kind == GZ_ENV_KIND_PART) return send_refused(p, c, GZ_PEERS_ERR_ARGS); /* parts are made here */
     if (records_len <= GZ_ENV_MAX_RECORDS) {
         if (queued(c) + records_len + 2 + GZ_ENV_HDR_LEN + 34 > p->cfg.max_queue) return send_refused(p, c, GZ_PEERS_ERR_FULL);
         if (gz_env_write(kind, scope, records, records_len, p->out, sizeof p->out, &n)) return send_refused(p, c, GZ_PEERS_ERR_ARGS);
-        if (!q_msg(c, p->out, n)) { fail(p, c, GZ_PEER_WHY_SOCKET, ENOMEM, "cannot queue"); return GZ_PEERS_ERR_MEMORY; }
+        if (!q_msg(p, c, p->out, n, p->sent_dg[0])) {
+            fail(p, c, GZ_PEER_WHY_SOCKET, ENOMEM, "cannot queue");
+            return GZ_PEERS_ERR_MEMORY;
+        }
+        p->n_sent = 1;
         gz_net_wipe(p->out, n);
         return GZ_PEERS_OK;
     }
@@ -1008,7 +1162,14 @@ gz_peers_err_t gz_peers_send(gz_peers_t *p, uint64_t conn, uint16_t kind, const 
     for (i = 0; i < count; i++) {
         if (gz_env_write_part(tid, kind, scope, records, records_len, i, p->out, sizeof p->out, &n))
             return send_refused(p, c, GZ_PEERS_ERR_ARGS); /* only before the first part */
-        if (!q_msg(c, p->out, n)) { fail(p, c, GZ_PEER_WHY_SOCKET, ENOMEM, "cannot queue"); return GZ_PEERS_ERR_MEMORY; }
+        {
+            uint8_t d[GZ_PEER_DIGEST_LEN];
+            if (!q_msg(p, c, p->out, n, d)) {
+                fail(p, c, GZ_PEER_WHY_SOCKET, ENOMEM, "cannot queue");
+                return GZ_PEERS_ERR_MEMORY;
+            }
+            if (p->n_sent < GZ_PEER_DIGESTS_MAX) memcpy(p->sent_dg[p->n_sent++], d, sizeof d);
+        }
         gz_net_wipe(p->out, n);
     }
     return GZ_PEERS_OK;
@@ -1017,12 +1178,25 @@ gz_peers_err_t gz_peers_send(gz_peers_t *p, uint64_t conn, uint16_t kind, const 
 gz_peers_err_t gz_peers_send_raw(gz_peers_t *p, uint64_t conn, const uint8_t *msg, size_t len)
 {
     conn_t *c;
-    gz_peers_err_t e = ready_conn(p, conn, &c);
+    gz_peers_err_t e;
+    p->n_sent = 0;
+    e = ready_conn(p, conn, &c);
     if (e) return e;
     if (len < 2 || len > GZ_NOISE_MAX_MSG) return send_refused(p, c, GZ_PEERS_ERR_TOO_BIG);
     if (queued(c) + len + 34 > p->cfg.max_queue) return send_refused(p, c, GZ_PEERS_ERR_FULL);
-    if (!q_msg(c, msg, len)) { fail(p, c, GZ_PEER_WHY_SOCKET, ENOMEM, "cannot queue"); return GZ_PEERS_ERR_MEMORY; }
+    if (!q_msg(p, c, msg, len, p->sent_dg[0])) {
+        fail(p, c, GZ_PEER_WHY_SOCKET, ENOMEM, "cannot queue");
+        return GZ_PEERS_ERR_MEMORY;
+    }
+    p->n_sent = 1;
     return GZ_PEERS_OK;
+}
+
+size_t gz_peers_sent_digests(const gz_peers_t *p, uint8_t (*out)[GZ_PEER_DIGEST_LEN], size_t max)
+{
+    size_t n = p->n_sent < max ? p->n_sent : max;
+    if (n) memcpy(out, p->sent_dg, n * GZ_PEER_DIGEST_LEN);
+    return n;
 }
 
 gz_peers_err_t gz_peers_refuse(gz_peers_t *p, uint64_t conn, const char *reason)

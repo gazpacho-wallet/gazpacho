@@ -57,6 +57,22 @@ static const char *const E_FILE_OUTCOME[] = {"ok", "failed", NULL};
 static const char *const E_ERRNO[] = {"EIO", "ENOSPC", "ENOENT", "EEXIST", "EACCES", "EPERM", "EAGAIN", "EINTR",
                                       "EBADF", "EROFS", "EDQUOT", "EINVAL", "ENOTEMPTY", "other", NULL};
 static const char *const E_WITHIN[] = {"batch", "start", NULL};
+static const char *const E_NET_SEND[] = {"queued", "sent", "no_link", "too_large", "reserved_kind", "failed", NULL};
+static const char *const E_NET_RECV[] = {"delivered", "refused", "duplicate", "unknown_kind", "too_large",
+                                         "bad_envelope", NULL};
+static const char *const E_NET_RECV_WHY[] = {"closing", "test_drop", "start_queue_full", "closed_during_start",
+                                             "envelope_refused", "envelope_ignored", NULL};
+static const char *const E_FRAME_DIR[] = {"out", "in", NULL};
+static const char *const E_FRAME_OUTCOME[] = {"queued", "queue_full", "accepted", "refused", "ignored",
+                                              "counted_only", NULL};
+/* gz_peer_why_t, by value (ports/net/peers.h; diag_net.c asserts the count). */
+const char *const GZD_E_PEER_WHY[] = {"none", "lost", "refused", "timeout_connect", "timeout_handshake",
+                                      "timeout_pong", "timeout_message", "timeout_send", "handshake", "not_member",
+                                      "init", "protocol", "peer_error", "crypto", "socket", "address", "local",
+                                      "evicted", "full", "replaced", "send_refused", "closed_local", NULL};
+static const char *const E_LINK_EVENT[] = {"connect_asked", "connecting", "handshake_ok", "handshake_failed",
+                                           "init_ok", "init_refused", "ping_late", "closed", "seated",
+                                           "unseated", NULL};
 static const char *const E_SETTINGS_FIELD[] = {"mode", "until", "cap_bytes", "keep_days", "other", NULL};
 
 #define N(a) (uint8_t)(sizeof(a) / sizeof((a)[0]))
@@ -165,6 +181,22 @@ static const gzd_field_t F_FILE_OP[] = {
     FE("table", E_FILE_TABLE), FE("call", E_FILE_CALL), FE("file", E_FILE_CLASS), FO("bytes", GZD_K_SIZE),
     FE("outcome", E_FILE_OUTCOME), FEO("errno_name", E_ERRNO), F("us", GZD_K_US),
 };
+static const gzd_field_t F_NET_SEND[] = {
+    FO("peer", GZD_K_PEER_ID), F("kind", GZD_K_U64), F("size", GZD_K_SIZE), FE("outcome", E_NET_SEND),
+    FO("raw", GZD_K_BOOL), FO("frame_digests", GZD_K_LIST_DIGEST8),
+};
+static const gzd_field_t F_NET_RECV[] = {
+    FO("peer", GZD_K_PEER_ID), FO("kind", GZD_K_U64), F("size", GZD_K_SIZE), FE("outcome", E_NET_RECV),
+    FEO("why", E_NET_RECV_WHY), FO("frame_digests", GZD_K_LIST_DIGEST8),
+};
+static const gzd_field_t F_NET_FRAME_OWN[] = {
+    FO("peer", GZD_K_PEER_ID), FE("dir", E_FRAME_DIR), F("msg_type", GZD_K_U64), F("size", GZD_K_SIZE),
+    F("msg_digest", GZD_K_DIGEST8), FE("outcome", E_FRAME_OUTCOME), FEO("why", GZD_E_PEER_WHY),
+};
+static const gzd_field_t F_NET_LINK[] = {
+    FO("peer", GZD_K_PEER_ID), FE("event", E_LINK_EVENT), FO("outbound", GZD_K_BOOL), FO("key_epoch", GZD_K_U64),
+    FO("key_index", GZD_K_U64), FEO("why", GZD_E_PEER_WHY), FO("latency_ms", GZD_K_MS),
+};
 /* calls, counts and us are parallel lists, one item per call made. */
 static const gzd_field_t F_FILE_SUMMARY[] = {
     FE("within_kind", E_WITHIN), F("within", GZD_K_U64), F("calls", GZD_K_LIST_U32), F("counts", GZD_K_LIST_U32),
@@ -206,6 +238,10 @@ const gzd_type_info_t gzd_types[GZD_T__COUNT] = {
     [GZD_T_WALLET_CALL] = {"wallet.call", GZD_C_WALLET, N(F_WALLET_CALL), F_WALLET_CALL},
     [GZD_T_FILE_OP] = {"file.op", GZD_C_FILE, N(F_FILE_OP), F_FILE_OP},
     [GZD_T_FILE_SUMMARY] = {"file.summary", GZD_C_FILE, N(F_FILE_SUMMARY), F_FILE_SUMMARY},
+    [GZD_T_NET_SEND] = {"net.send", GZD_C_NET, N(F_NET_SEND), F_NET_SEND},
+    [GZD_T_NET_RECV] = {"net.recv", GZD_C_NET, N(F_NET_RECV), F_NET_RECV},
+    [GZD_T_NET_FRAME_OWN] = {"net.frame_own", GZD_C_NET, N(F_NET_FRAME_OWN), F_NET_FRAME_OWN},
+    [GZD_T_NET_LINK] = {"net.link", GZD_C_NET, N(F_NET_LINK), F_NET_LINK},
 #ifdef GZP_TEST_BUILD
     [GZD_T_TEST_PLANTED] = {"test.planted", GZD_C_DIAG, N(F_TEST_PLANTED), F_TEST_PLANTED},
     [GZD_T_TEST_KINDS] = {"test.kinds", GZD_C_DIAG, N(F_TEST_KINDS), F_TEST_KINDS},

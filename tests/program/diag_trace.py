@@ -53,8 +53,19 @@ validated) are compared:
      ran (counted inside them, printed as "diag-posix") equals the file.op
      entries plus the counts in file.summary, per table and call; no file.op
      carries a path; the restore's calls are file.op entries of their own
-     (the backup, the staged copy, the restore marker).
+     (the backup, the staged copy, the restore marker);
+  9. DG-T1 for messages (B15): each process's transport frame log (the
+     test build's "frame" lines, written at the transport's queue and
+     decrypt points, below the hooks) against its trace: every frame out is
+     exactly one digest of a net.send or one net.frame_own (out), every
+     frame in exactly one digest of a net.recv or one net.frame_own (in),
+     and back (multisets, per run; only the killed run may miss the entries
+     its writer had not written); and between peers, every frame a process
+     received from a peer is a frame that peer sent to it. Every delivered
+     net.recv is the cause of the step it brought, and every net.send made
+     by the engine reaches its runner.carry.
 """
+import collections
 import http.client
 import json
 import os
@@ -169,6 +180,102 @@ def posix_counts(proc):
         return None
     return (dict(zip(JCALLS, map(int, m.group(1).split(",")))),
             dict(zip(SCALLS, map(int, m.group(2).split(",")))))
+
+
+FRAME_RX = re.compile(r"frame dir=(out|in) peer=([0-9a-f]{16}) type=(\d+) len=(\d+) digest=([0-9a-f]{16})")
+
+
+def frame_log(proc):
+    """(dir, peer, type, digest) per frame the process's transport logged."""
+    out = []
+    for line in list(proc.lines):
+        m = FRAME_RX.search(line)
+        if m:
+            out.append((m.group(1), m.group(2), int(m.group(3)), m.group(5)))
+    return out
+
+
+def trace_frames(entries, run):
+    """(dir, peer, digest) per message the run's trace names."""
+    out = []
+    for e in entries:
+        if e["run"] != run:
+            continue
+        if e["type"] == "net.send":
+            out += [("out", e.get("peer"), d) for d in e.get("frame_digests", [])]
+        elif e["type"] == "net.recv":
+            out += [("in", e.get("peer"), d) for d in e.get("frame_digests", [])]
+        elif e["type"] == "net.frame_own":
+            out.append((e["dir"], e.get("peer"), e["msg_digest"]))
+    return out
+
+
+def check_frames(name, entries, run, proc, killed=False):
+    """B15: the frame log against the trace, both ways, for one run."""
+    log = collections.Counter((d, g) for d, _, _, g in frame_log(proc))
+    tr = collections.Counter((d, g) for d, _, g in trace_frames(entries, run))
+    check(sum(log.values()) > 0, "%s: the transport logged frames (%d)" % (name, sum(log.values())))
+    extra = tr - log
+    missing = log - tr
+    check(not extra, "%s: every message in the trace is a frame of the transport's log (%s)" %
+          (name, list(extra.items())[:3]))
+    if killed:
+        # Only the tail its writer had not written: per direction, in the
+        # log's order (the order the entries are made in: a frame out is
+        # traced as it is queued, a frame in when its event is taken, both in
+        # log order), once a frame has no entry, no later frame has one.
+        for want in ("out", "in"):
+            left = collections.Counter(tr)
+            gap, late = False, 0
+            for d, _, _, g in frame_log(proc):
+                if d != want:
+                    continue
+                if left[(d, g)] > 0:
+                    left[(d, g)] -= 1
+                    late += gap
+                else:
+                    gap = True
+            check(late == 0, "%s: the frames %s without an entry are the run's tail at the kill (%d missing in all, "
+                  "%d after a gap)" % (name, want, sum(missing.values()), late))
+    else:
+        check(not missing, "%s: every frame of the transport's log is exactly one trace entry (%d missing; %s)" %
+              (name, sum(missing.values()), sorted({(d, t) for d, _, t, g in frame_log(proc) if (d, g) in missing})[:6]))
+    es = [e for e in entries if e["run"] == run]
+    bys = {e["seq"]: e for e in es}
+    own_types = collections.Counter(e["type"] for e in es if e["type"].startswith("net."))
+    # A killed run may have written next to nothing: its frames are checked
+    # above against the log; the counts below are for the runs that stopped.
+    check(killed or (own_types["net.send"] > 0 and own_types["net.recv"] > 0 and own_types["net.frame_own"] > 0 and
+                     own_types["net.link"] > 0),
+          "%s: sends, receives, own frames and link events are traced (%s)" % (name, dict(own_types)))
+    # A delivered message is a root, and the cause of the step it brought.
+    delivered = {e["seq"] for e in es if e["type"] == "net.recv" and e["outcome"] == "delivered"}
+    stepped = {e["cause"] for e in es if e["type"] == "engine.step_begin" and e.get("cause") in delivered}
+    check((killed or len(delivered) > 0) and
+          (len(stepped) == len(delivered) or (killed and len(delivered) - len(stepped) <= 1)),
+          "%s: every delivered net.recv causes the step it brought (%d of %d)" % (name, len(stepped), len(delivered)))
+    msg_steps = [e for e in es if e["type"] == "engine.step_begin" and e["event"] == "message_received"]
+    check(all(bys.get(e.get("cause"), {}).get("type") == "net.recv" for e in msg_steps),
+          "%s: every message step is caused by its net.recv (%d)" % (name, len(msg_steps)))
+    # An engine send: net.send caused by the runner.carry of a send action.
+    eng = [e for e in es if e["type"] == "net.send" and "cause" in e]
+    check(all(bys.get(e["cause"], {}).get("type") == "runner.carry" and bys[e["cause"]]["kind"] == "send"
+              for e in eng), "%s: every net.send with a cause is caused by a send's runner.carry (%d)" %
+          (name, len(eng)))
+    no_peer = [e["seq"] for e in es if e["type"] in ("net.send", "net.recv", "net.frame_own") and "peer" not in e]
+    check(not no_peer, "%s: every message entry names its peer (%s)" % (name, no_peer[:3]))
+
+
+def check_between(a_name, a_proc_list, a_id, b_name, b_proc_list, b_id, slack):
+    """Every frame b received from a is a frame a sent to b."""
+    sent = collections.Counter(g for p in a_proc_list for d, peer, _, g in frame_log(p) if d == "out" and peer == b_id)
+    got = collections.Counter(g for p in b_proc_list for d, peer, _, g in frame_log(p) if d == "in" and peer == a_id)
+    check(sum(got.values()) > 0 and not (got - sent),
+          "%s -> %s: every frame received is a frame sent (%d received, %s not sent)" %
+          (a_name, b_name, sum(got.values()), list((got - sent).items())[:3]))
+    check(sum((sent - got).values()) <= slack,
+          "%s -> %s: every frame sent was received but those in flight at a stop or kill (%d, %d allowed)" %
+          (a_name, b_name, sum((sent - got).values()), slack))
 
 
 def check_files(name, entries, run, proc):
@@ -384,6 +491,24 @@ def main():
         shutil.copyfile(os.path.join(hdir, "journal.gzj"), backup)
         hentries = compare("host", hdir, exe, keys, 1)
         hrun = runs_in_order(hentries)
+        # B15: messages against the transport's frame logs, and between peers.
+        if hrun:
+            check_frames("host", hentries, hrun[0], host)
+        m1entries = diag_dump(exe, m1dir)[1]
+        m1run = runs_in_order(m1entries)
+        if m1run:
+            check_frames("m1", m1entries, m1run[0], m1)
+        m2entries = diag_dump(exe, m2dir)[1]
+        m2runs = runs_in_order(m2entries)
+        check(len(m2runs) == 2, "m2: the killed run and the restarted one (%d)" % len(m2runs))
+        if len(m2runs) == 2:
+            check_frames("m2 killed", m2entries, m2runs[0], m2, killed=True)
+            check_frames("m2 restarted", m2entries, m2runs[1], m2b)
+        hid, m1id, m2id = peer_id(keys[0]), peer_id(keys[1]), peer_id(keys[2])
+        check_between("host", [host], hid, "m1", [m1], m1id, 6)
+        check_between("m1", [m1], m1id, "host", [host], hid, 6)
+        check_between("host", [host], hid, "m2", [m2, m2b], m2id, 40)
+        check_between("m2", [m2, m2b], m2id, "host", [host], hid, 40)
         check(len(hrun) == 1, "host: one run so far")
         if hrun:
             check_files("host", hentries, hrun[0], host)

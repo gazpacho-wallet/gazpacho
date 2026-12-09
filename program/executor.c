@@ -538,7 +538,7 @@ static void show_notify(uint32_t code, gz_bytes_t b)
 }
 #endif
 
-static void execute(void *ctx, const gz_action_t *a)
+static void execute_one(void *ctx, const gz_action_t *a)
 {
     gzp_exec_t *ex = ctx;
     gzpd_carry(&ex->dg, &ex->list, a); /* B13: every action handed over */
@@ -674,6 +674,16 @@ static void execute(void *ctx, const gz_action_t *a)
         fail(ex, "unknown-action");
         break;
     }
+}
+
+/* The runner's execute: one action handed over. Its runner.carry causes the
+ * adapters' entries only while it is carried out (net.send, B13); a send made
+ * outside (the test build's traffic) has no carry as its cause. */
+static void execute(void *ctx, const gz_action_t *a)
+{
+    gzp_exec_t *ex = ctx;
+    execute_one(ctx, a);
+    ex->dg.carry = (gzd_ref_t){0, 0};
 }
 
 /* ---- steps -------------------------------------------------------------- */

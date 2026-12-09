@@ -111,7 +111,9 @@ void gzpd_step_begin(gzpd_exec_t *d, const gz_event_t *ev)
     d->step = (gzd_ref_t){0, 0};
     d->now_calls = d->mono_calls = d->verify_ok = d->verify_failed = d->point_ok = d->point_bad = 0;
     d->t0_us = gzpd_us();
-    if (!gzd_begin(&e, GZD_T_ENGINE_STEP_BEGIN, d->root))
+    gzd_ref_t root = d->root;
+    d->root = (gzd_ref_t){0, 0}; /* a root causes the one step it brought */
+    if (!gzd_begin(&e, GZD_T_ENGINE_STEP_BEGIN, root))
         return;
     uint8_t p[8];
     if (!ev) {

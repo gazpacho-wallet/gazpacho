@@ -654,6 +654,27 @@ static void test_rotate(void)
     CHECK(count_files(dir, ".gzt") <= 1);
 }
 
+/* No field of any type is named like a header key or twice in its type: a
+ * reader keyed by name would take the wrong value (net.frame_own's message
+ * type was once a field "type", which hid the entry's own type). */
+static void test_field_names(void)
+{
+    static const char *const header[] = {"v", "run", "seq", "t_ms", "mono_ms", "c", "type", "corr", "cause",
+                                         "factory", "lobby", "channel"};
+    int clash = 0;
+    for (int t = 0; t < GZD_T__COUNT; t++)
+        for (unsigned f = 0; f < gzd_types[t].n; f++) {
+            for (size_t h = 0; h < sizeof header / sizeof header[0]; h++)
+                if (strcmp(gzd_types[t].fields[f].name, header[h]) == 0) {
+                    fprintf(stderr, "%s: field %s is a header key\n", gzd_types[t].name, header[h]);
+                    clash++;
+                }
+            for (unsigned g = 0; g < f; g++)
+                if (strcmp(gzd_types[t].fields[f].name, gzd_types[t].fields[g].name) == 0) clash++;
+        }
+    CHECK(clash == 0);
+}
+
 int main(void)
 {
     if (gz_sc_init() != GZ_SC_OK)
@@ -677,6 +698,7 @@ int main(void)
         return 1;
     gz_sc_vault_free(v);
 
+    test_field_names();
     test_off();
     test_kinds();
     test_held();
