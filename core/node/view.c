@@ -142,8 +142,8 @@ static void fit_of(const gz_terms_limits_t *l, const gz_terms_outer_t *o, const 
     case GZ_TT_FEERATE:
         *offered = o->tree_feerate;
         /* the member's floor, max(100, min_tree_feerate), when R is below it; else its ceiling */
-        if (l->min_tree_feerate && o->tree_feerate < (l->min_tree_feerate > 100 ? l->min_tree_feerate : 100u))
-            *yours = l->min_tree_feerate > 100 ? l->min_tree_feerate : 100u;
+        if (o->tree_feerate < gz_terms_floor(l))
+            *yours = gz_terms_floor(l);
         else
             *yours = l->max_tree_feerate;
         return;

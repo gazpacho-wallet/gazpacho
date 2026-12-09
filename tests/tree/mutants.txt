@@ -413,6 +413,7 @@ d2c2-interim-payouts	core/tree/checks.c	if (!d2 && (p->has_distribution || p->pa
 d2c2-channel-floor-geq	core/tree/checks.c	|| amount < s->out_amount[0] - reserve)	|| amount <= s->out_amount[0] - reserve)
 d2c2-floor-geq	core/tree/checks.c	} else if (p->kind != GZ_PAYOUT_SPARE && amount < s->out_amount[0]) {	} else if (p->kind != GZ_PAYOUT_SPARE && amount <= s->out_amount[0]) {
 d2c2-floor-off	core/tree/checks.c	} else if (p->kind != GZ_PAYOUT_SPARE && amount < s->out_amount[0]) {	} else if (0) {
+d2c2-floor-tree-off	core/tree/checks.c	} else if (p->kind != GZ_PAYOUT_SPARE && amount < s->out_amount[0]) {	} else if (p->kind == GZ_PAYOUT_DISTRIBUTION && amount < s->out_amount[0]) {
 d2c2-anchor-amount	core/tree/checks.c	|| amount != gz_tree_anchor(ps->tree_feerate)))	))
 d2c2-spare-optional	core/tree/checks.c	if (payouts_on(ps, GZ_PAYOUT_SPARE, path[0], sp, &p) != want_spare)	if (payouts_on(ps, GZ_PAYOUT_SPARE, path[0], sp, &p) > want_spare)
 d2c2-tree-fee-upper	core/tree/checks.c	(sp_amount - sum < base || sp_amount - sum >= base + count)	(sp_amount - sum < base)
@@ -475,9 +476,9 @@ f1-cost-end-leaf-outputs	core/tree/exit.c	out->at_end_date_sat = gz_exit_step_co
 f1-worst-end-ignored	core/tree/exit.c	return c->at_end_date_sat > c->leave_alone_sat ? c->at_end_date_sat : c->leave_alone_sat;	return c->leave_alone_sat;
 f1-worst-null-open	core/tree/exit.c	if (!c) return UINT64_MAX;	if (!c) return 0;
 # --- terms.c: the member's floor on R and its exit-cost limit (F1)
-f1-floor-off	core/tree/terms.c	    if (l->min_tree_feerate && o->tree_feerate < (l->min_tree_feerate > 100 ? l->min_tree_feerate : 100u))\n        return GZ_TERMS_DOES_NOT_FIT;\n	
-f1-floor-100	core/tree/terms.c	(l->min_tree_feerate > 100 ? l->min_tree_feerate : 100u)	l->min_tree_feerate
-f1-floor-equal	core/tree/terms.c	o->tree_feerate < (l->min_tree_feerate	o->tree_feerate <= (l->min_tree_feerate
+f1-floor-off	core/tree/terms.c	    if (o->tree_feerate < gz_terms_floor(l))\n        return GZ_TERMS_DOES_NOT_FIT;\n	
+f1-floor-100	core/tree/include/gazpacho/terms.h	return l->min_tree_feerate > 100 ? l->min_tree_feerate : 100u;	return l->min_tree_feerate;
+f1-floor-equal	core/tree/terms.c	if (o->tree_feerate < gz_terms_floor(l))	if (o->tree_feerate <= gz_terms_floor(l))
 f1-cost-limit-off	core/tree/terms.c	gz_exit_cost_worst(&ec) > l->max_exit_cost	gz_exit_cost_worst(&ec) > l->max_exit_cost + 1
 f1-cost-uncomputable-fits	core/tree/terms.c	if (!gz_exit_cost(o, l->planning_feerate, &ec) || gz_exit_cost_worst(&ec) > l->max_exit_cost)	if (gz_exit_cost(o, l->planning_feerate, &ec) && gz_exit_cost_worst(&ec) > l->max_exit_cost)
 

@@ -105,3 +105,9 @@ gz_d2h_err_t gz_tree_d2_propose(const gz_tree_d2_host_in_t *in, gz_tree_proposal
     p->tier_sizes[0] = (uint32_t)in->tree->n_nodes + in->payouts->n;
     return GZ_D2H_OK;
 }
+
+uint8_t gz_tree_member_profile(const gz_terms_outer_t *o)
+{
+    (void)o;
+    return GZ_TREE_PROFILE_INTERIM;
+}

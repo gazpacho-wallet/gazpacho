@@ -151,6 +151,8 @@ static int cond_decode(const uint8_t *p, size_t n, gz_lobby_conditions_t *c)
         c->limits.min_tree_feerate = gz_get_u32(p + base);
         c->limits.planning_feerate = gz_get_u32(p + base + 4);
         c->limits.max_exit_cost = gz_get_u64(p + base + 8);
+        /* as the node's decoder: a tail of zeros is never written, so it is not canonical */
+        if (!c->limits.min_tree_feerate && !c->limits.planning_feerate && !c->limits.max_exit_cost) return 0;
     }
     c->current_only = p[0];
     c->min_members = gz_get_u16(p + 1);
@@ -280,12 +282,6 @@ static int conditions_from(const gz_json *j, gz_lobby_conditions_t *c, const cha
     return 1;
 }
 
-/* The floor on R a limit gives: max(100, min_tree_feerate), none at 0 (terms.c). */
-static uint32_t floor_of(const gz_terms_limits_t *l)
-{
-    return !l->min_tree_feerate ? 0 : l->min_tree_feerate > 100 ? l->min_tree_feerate : 100;
-}
-
 /* The exit-cost limit loosened: raised or removed, or r lowered under a limit (core api.c). */
 static int cost_looser(const gz_terms_limits_t *a, const gz_terms_limits_t *b)
 {
@@ -313,7 +309,7 @@ static size_t loosens(const gz_lobby_conditions_t *from, const gz_lobby_conditio
     if (a->max_tree_feerate && (!b->max_tree_feerate || b->max_tree_feerate > a->max_tree_feerate)) {
         names[n] = "max_tree_feerate";
         l[n++] = GZ_TT_FEERATE;
-    } else if (floor_of(b) < floor_of(a)) {
+    } else if (gz_terms_floor(b) < gz_terms_floor(a)) {
         names[n] = "min_tree_feerate";
         l[n++] = GZ_TT_FEERATE;
     }

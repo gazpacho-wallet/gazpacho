@@ -569,7 +569,7 @@ drop-archive-held-consulted	core/signing/signing.c	o->state != GZ_SIGN_ROUND_ABA
 drop-archive-exposed-consulted	core/signing/signing.c	x->state != GZ_SIGN_ROUND_ABANDONED || x->archived || (skip	x->state != GZ_SIGN_ROUND_ABANDONED || (skip
 drop-archive-any-lobby	core/signing/signing.c	if (x->archived || !x->has_scope || !same(x->scope, scope, 32) ||	if (x->archived || !x->has_scope ||
 # --- api.c and lobbyslot.c: the design-2 conditions (F1)
-f1-loosen-floor	core/node/api.c	        floor_of(b) < floor_of(a))	        0)
+f1-loosen-floor	core/node/api.c	        gz_terms_floor(b) < gz_terms_floor(a))	        0)
 f1-loosen-cost-raised	core/node/api.c	(!b->max_exit_cost || b->max_exit_cost > a->max_exit_cost || rate_of(b) < rate_of(a))	(!b->max_exit_cost || rate_of(b) < rate_of(a))
 f1-loosen-cost-rate	core/node/api.c	b->max_exit_cost > a->max_exit_cost || rate_of(b) < rate_of(a))	b->max_exit_cost > a->max_exit_cost)
 f1-cond-tail-zeros	core/node/lobbyslot.c	        if (!c->limits.min_tree_feerate && !c->limits.planning_feerate && !c->limits.max_exit_cost) return 0;\n	
@@ -649,3 +649,7 @@ exit-stale-plan-offered	core/node/exitslot.c	    return memcmp(x->plan.funding.t
 exit-preview-id-unchecked	core/node/exitslot.c	pid.len != 16 || memcmp(pid.data, id, 16) != 0)	pid.len != 16)
 exit-preview-id-optional	core/node/exitslot.c	if (gz_rec_find(cmd, GZ_CMD_REC_ARGS + 4, &pid) != 1 || pid.len	if (gz_rec_find(cmd, GZ_CMD_REC_ARGS + 4, &pid) != 1 ? 0 : pid.len
 exit-confirm-amount-unchecked	core/node/exitslot.c	amt.len != 8 || gz_get_u64(amt.data) != 0)	amt.len != 8)
+# --- signslot.c: the member's floor at signing (rev2nd194 M2)
+m2-sign-floor-dropped	core/node/signslot.c	    cond->min_tree_feerate = gz_terms_floor(h->limits);\n	
+m2-floor-none-at-zero	core/tree/include/gazpacho/terms.h	if (!l || !l->min_tree_feerate) return 0;	if (!l) return 0;
+m2-floor-no-limits	core/node/signslot.c	cond->min_tree_feerate = gz_terms_floor(h->limits);	cond->min_tree_feerate = h->limits ? h->limits->min_tree_feerate : 0;

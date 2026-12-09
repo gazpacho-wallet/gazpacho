@@ -948,12 +948,6 @@ static gz_status_t cmd_signing(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *o
     return result(c, cmd, 200, NULL, NULL, "{\"takes_effect\":\"next_start\"}", out);
 }
 
-/* The floor on R a limit gives (terms.c): max(100, min_tree_feerate), none at 0. */
-static uint32_t floor_of(const gz_terms_limits_t *l)
-{
-    return !l->min_tree_feerate ? 0 : l->min_tree_feerate > 100 ? l->min_tree_feerate : 100;
-}
-
 static uint32_t rate_of(const gz_terms_limits_t *l)
 {
     return l->planning_feerate ? l->planning_feerate : GZ_EXIT_PLANNING_DEFAULT;
@@ -976,7 +970,7 @@ size_t gz_api_loosens(const gz_lobby_conditions_t *from, const gz_lobby_conditio
     if (b->min_channel_sat < a->min_channel_sat) l[n++] = GZ_TT_CHANNEL;
     /* Term 32: its ceiling raised or removed, or the floor max(100, min_tree_feerate) lowered (S3). */
     if ((a->max_tree_feerate && (!b->max_tree_feerate || b->max_tree_feerate > a->max_tree_feerate)) ||
-        floor_of(b) < floor_of(a))
+        gz_terms_floor(b) < gz_terms_floor(a))
         l[n++] = GZ_TT_FEERATE;
     /* An adjustable maximum raised, or no longer named (no limit). A type
      * named twice compares as its strictest (gz_terms_classify). */

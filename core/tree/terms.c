@@ -577,7 +577,7 @@ gz_terms_class_t gz_terms_classify(const gz_terms_outer_t *o, const gz_terms_cur
     if (!o || !c || !l) return GZ_TERMS_DOES_NOT_FIT;
     if (l->min_channel_sat && o->channel_sat < l->min_channel_sat) return GZ_TERMS_DOES_NOT_FIT;
     if (l->max_tree_feerate && o->tree_feerate > l->max_tree_feerate) return GZ_TERMS_DOES_NOT_FIT;
-    if (l->min_tree_feerate && o->tree_feerate < (l->min_tree_feerate > 100 ? l->min_tree_feerate : 100u))
+    if (o->tree_feerate < gz_terms_floor(l))
         return GZ_TERMS_DOES_NOT_FIT;
     if (l->min_lifetime && o->lifetime_blocks < l->min_lifetime) return GZ_TERMS_DOES_NOT_FIT;
     if (l->max_lifetime && o->lifetime_blocks > l->max_lifetime) return GZ_TERMS_DOES_NOT_FIT;
