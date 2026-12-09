@@ -33,6 +33,14 @@ typedef struct {
     gz_node_exit_port_t port;
 } gzp_exitport_t;
 
+/* A sweep input's sequence (exit.md 6.8): the spare's CSV delay exactly; a timeout leaf, the lock time enforced
+ * and no relative delay. The port signs with it and the recover preview builds with it: ONE rule, so the
+ * preview's txid is the signed sweep's (rev2nd181 N1). */
+static inline uint32_t gzp_exit_sweep_sequence(uint32_t csv)
+{
+    return csv ? csv : 0xfffffffdu;
+}
+
 /* Ready the port for an incarnation (the signer is made at the first hold). */
 void gzp_exitport_start(gzp_exitport_t *p, const secp256k1_context *secp, gzp_keys_t *keys, gzp_wport_t *wport);
 /* The incarnation ends: the signer's keys and trees wiped. */

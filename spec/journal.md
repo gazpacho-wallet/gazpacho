@@ -8,7 +8,7 @@ Specification draft 4, 2026-12-03. **Draft 4 adds the record `payout_index` and 
 
 | Change | Where |
 |---|---|
-| New Exit record `exit_hold` (`0x0007001a`), host only: the build inputs of the factory's tree, from which the signer rebuilds and holds it again at every start (`spec/exit.md` 6.8, "The signer's tree after a start") | 9.1 |
+| New Exit record `exit_hold` (`0x0007001a`), host only: the build inputs of the factory's tree, from which the signer rebuilds and holds it again at every start (`spec/exit.md` 6.8, "The signer's tree after a start"); saved when the check before funding passes, ahead of the funding's signature (second review of #181, M1) | 9.1 |
 
 ## Changes, 2026-12-06: the host's recovery (Slice 1.5, P5)
 
@@ -401,7 +401,7 @@ Numbered after cross-spec review 1, under the same rules: `u32`, the high 16 bit
 | `0x00070014` | `exit_destination` | Host only: the factory's sweep destination, a receive index of the wallet's BIP 86 receive chain (`spec/exit.md` 6.8) | The factory's first sweep is signed; in its own batch, after the receive mark is raised past the index and kept (`storage-encryption.md` 10.5) | Slice 1.5 (INTERIM) |
 | `0x00070016` | `exit_release` | Host only: outpoints released from the fee hold and the rate they are released at (`spec/exit.md` 6.8) | The released outpoints are offered again; in one batch with the spent preview id (`review_id_spent`) and the confirm's `request_id` | Slice 1.5 (INTERIM) |
 | `0x00070018` | `exit_dest_returned` | Host only: a sweep destination handed back unpaid, to be reused only by a later sweep destination, lowest first (`spec/exit.md` 6.8) | Nothing; in the `exit_ended` batch | Slice 1.5 (INTERIM) |
-| `0x0007001a` | `exit_hold` | Host only: the tree's build inputs (the signer slot, the terms' tree parameters, every participant's factory key, the funding outpoint, amount and script; `spec/exit.md` 6.8). TENTATIVE | Nothing; in the batch of `exit_plan` that makes the factory live. Kept for the factory's life: compaction never drops it while the factory's `exit_plan` is kept | Slice 1.5 (INTERIM) |
+| `0x0007001a` | `exit_hold` | Host only: the tree's build inputs (the signer slot, the terms' tree parameters, every participant's factory key, the funding outpoint, amount and script; `spec/exit.md` 6.8). TENTATIVE | The funding's signature and broadcast: saved when the check before funding passes, ahead of them (a factory checked by an older build: in the batch of `exit_plan` that makes it live). Kept for the factory's life: compaction never drops it while the factory's `exit_plan` is kept, or, before a plan, while its funding can still go live | Slice 1.5 (INTERIM) |
 
 **Watch (0x0008)**
 

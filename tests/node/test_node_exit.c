@@ -117,6 +117,8 @@ static uint32_t HOLD_PIN, SWEEP_DEST, SWEEP_LOCK, SWEEP_RATE;
 static size_t SWEEP_N;
 static gz_xe_sweep_in_t SWEEP_IN[64];
 
+static struct { int used; uint8_t scope[32]; } HELD[8];
+static unsigned RELEASE_CALLS;
 static int port_hold(void *ctx, const gz_node_exit_key_t *k, const gz_tree_build_in_t *in, const gz_tree_t *tree,
                      uint32_t pin)
 {
@@ -128,7 +130,43 @@ static int port_hold(void *ctx, const gz_node_exit_key_t *k, const gz_tree_build
     memcpy(HOLD_ROOT, tree->node[0].txid, 32);
     HOLD_NODES = tree->n_nodes;
     HOLD_PIN = pin;
-    return HOLD_OK;
+    if (!HOLD_OK) return 0;
+    {
+        int free_at = -1;
+        for (int j = 0; j < 8; j++) {
+            if (HELD[j].used && memcmp(HELD[j].scope, k->scope, 32) == 0) return 1;   /* held again (a restart's) */
+            if (!HELD[j].used && free_at < 0) free_at = j;
+        }
+        if (free_at < 0) return 0;                                /* the signer's room (GZ_SG_SWEEP_MAX_TREES) */
+        HELD[free_at].used = 1;
+        memcpy(HELD[free_at].scope, k->scope, 32);
+    }
+    return 1;
+}
+
+/* The trees the fake signer holds, at most 8 as the real one (signer.h GZ_SG_SWEEP_MAX_TREES). */
+static void port_release(void *ctx, const uint8_t scope[32])
+{
+    (void)ctx;
+    RELEASE_CALLS++;
+    for (int k = 0; k < 8; k++)
+        if (HELD[k].used && memcmp(HELD[k].scope, scope, 32) == 0) HELD[k].used = 0;
+}
+
+static uint32_t FLOOR_NEXT;
+static unsigned FLOOR_CALLS;
+static void port_floor(void *ctx, uint32_t next)
+{
+    (void)ctx;
+    FLOOR_CALLS++;
+    FLOOR_NEXT = next;
+}
+
+static int held_n(void)
+{
+    int n = 0;
+    for (int k = 0; k < 8; k++) n += HELD[k].used;
+    return n;
 }
 
 static int port_take(void *ctx, const uint8_t scope[32], uint32_t *index)
@@ -184,7 +222,7 @@ static int port_sweep(void *ctx, const gz_node_exit_key_t *k, uint32_t dest, con
     *tx_len = at;
     return 1;
 }
-static gz_node_exit_port_t PORT = {port_hold, port_take, port_sweep, NULL, NULL};
+static gz_node_exit_port_t PORT = {port_hold, port_take, port_sweep, NULL, NULL, port_release, port_floor};
 
 static struct { uint8_t txid[32]; uint32_t height; int spends; gz_outpoint_t spent; } MINED[16];
 static size_t N_MINED;
@@ -199,10 +237,13 @@ static int owed_hook(void *ctx, uint32_t member)
 static int w_plan(void *c, uint64_t a, const uint8_t sc[34], uint64_t fr, const gz_outpoint_t *ms, uint8_t *tx, size_t cap,
                   size_t *tl, gz_fund_prevout_t *pv, size_t mp, size_t *np)
 { (void)c; (void)a; (void)sc; (void)fr; (void)ms; (void)tx; (void)cap; (void)tl; (void)pv; (void)mp; (void)np; return 0; }
+static uint8_t SIGNED_FUND[256];
+static size_t SIGNED_FUND_LEN;
 static int w_sign_plan(void *c, const uint8_t t[32], uint8_t *o, size_t cap, size_t *ol)
-{ (void)c; (void)t; (void)o; (void)cap; (void)ol; return 0; }
+{ (void)c; (void)t; if (!SIGNED_FUND_LEN || cap < SIGNED_FUND_LEN) return 0; memcpy(o, SIGNED_FUND, SIGNED_FUND_LEN); *ol = SIGNED_FUND_LEN; return 1; }
 static int w_adopt(void *c, const uint8_t *t, size_t l, const uint8_t s[34], uint64_t a) { (void)c; (void)t; (void)l; (void)s; (void)a; return 1; }
-static void w_release(void *c, const uint8_t *t, size_t l) { (void)c; (void)t; (void)l; }
+static int RELEASES;
+static void w_release(void *c, const uint8_t *t, size_t l) { (void)c; (void)t; (void)l; RELEASES++; }
 static int w_sb(void *c, const uint8_t t[32], uint32_t i, uint64_t f, uint8_t *o, size_t cap, size_t *ol)
 { (void)c; (void)t; (void)i; (void)f; (void)o; (void)cap; (void)ol; return 0; }
 static int w_can_plan(void *c, uint64_t a, uint64_t f, uint64_t *h, size_t *n) { (void)c; (void)a; (void)f; *h = 1u << 30; *n = 1; return 1; }
@@ -233,10 +274,33 @@ static int is(const char *got, const char *want)
     return 0;
 }
 
+/* The check before funding (D33), as the signing outcome makes it: its actions executed into the harness's
+ * journal. A pass appends exactly one save, exit_hold, with the tree's build inputs (rev2nd181 M1); a refusal
+ * appends nothing. */
+static const char *check_saving(const gz_sign_round_t *r)
+{
+    const char *why;
+    gz_status_t st = GZ_ERR_CORRUPT;
+    size_t holds = h_records_of(&H, GZ_XS_REC_HOLD);
+    gz_action_list_reset(&H.list);
+    node()->base = 0;
+    why = gz_xs_check(node(), SCOPE, r, &H.list, &st);
+    CHECK(st == GZ_OK);
+    CHECK(why ? H.list.count == 0
+              : H.list.count == 1 && H.list.slots[0].kind == GZ_ACTION_SAVE && H.list.slots[0].u.save.n_records == 1 &&
+                    H.list.slots[0].u.save.records[0].type == GZ_XS_REC_HOLD);
+    h_execute(&H, &H.list);
+    CHECK(h_records_of(&H, GZ_XS_REC_HOLD) == holds + (why ? 0u : 1u));
+    return why;
+}
+
+
 static void new_host(uint32_t exit_slots)
 {
     N_MINED = 0;
-    SWEEP_CALLS = HOLD_CALLS = TAKE_CALLS = 0;
+    SWEEP_CALLS = HOLD_CALLS = TAKE_CALLS = RELEASE_CALLS = 0;
+    memset(HELD, 0, sizeof HELD);
+    FLOOR_NEXT = FLOOR_CALLS = 0;
     HOLD_OK = TAKE_OK = 1;
     SWEEP_FAILS = 0;
     if (!SIGN_MEM) SIGN_MEM = malloc(gz_node_sign_size());
@@ -601,36 +665,40 @@ static void test_check_before_funding(void)
     r = put_round(0);
     /* a signature the test did not make: refused, no slot taken */
     r->final_sig[0][5] ^= 1;
-    CHECK(is(gz_xs_check(node(), SCOPE, r), "exit-plan-refused-signature"));
+    CHECK(is(check_saving(r), "exit-plan-refused-signature"));
     CHECK(gz_xs_find(node(), SCOPE) == NULL);
     r->final_sig[0][5] ^= 1;
     /* a transaction that is not the tree the lobby's terms give */
     r->def.items[2].tx[10] ^= 1;
-    CHECK(is(gz_xs_check(node(), SCOPE, r), "exit-plan-refused-tree"));
+    CHECK(is(check_saving(r), "exit-plan-refused-tree"));
     r->def.items[2].tx[10] ^= 1;
     /* a transaction with no final signature */
     r->have_final[0] = 0;
-    CHECK(is(gz_xs_check(node(), SCOPE, r), "exit-plan-refused-tree"));
+    CHECK(is(check_saving(r), "exit-plan-refused-tree"));
     r->have_final[0] = 1;
     /* one transaction fewer */
     r->def.n_items--;
-    CHECK(is(gz_xs_check(node(), SCOPE, r), "exit-plan-refused-tree"));
+    CHECK(is(check_saving(r), "exit-plan-refused-tree"));
     r->def.n_items++;
     /* one transaction more than the tree (every one the tree has still the same) */
     memcpy(&r->def.items[r->def.n_items], &r->def.items[0], sizeof r->def.items[0]);
     r->have_final[r->def.n_items] = 1;
     r->def.n_items++;
-    CHECK(is(gz_xs_check(node(), SCOPE, r), "exit-plan-refused-tree"));
+    CHECK(is(check_saving(r), "exit-plan-refused-tree"));
     r->def.n_items--;
     memset(&r->def.items[r->def.n_items], 0, sizeof r->def.items[0]);
     r->have_final[r->def.n_items] = 0;
-    CHECK(is(gz_xs_check(node(), SCOPE, NULL), "exit-plan-refused-no-round"));
+    CHECK(is(check_saving(NULL), "exit-plan-refused-no-round"));
     /* the lobby gone: no terms to rebuild from */
     node()->slots[0].state = SLOT_FREE;
-    CHECK(is(gz_xs_check(node(), SCOPE, r), "exit-plan-refused-no-lobby"));
+    CHECK(is(check_saving(r), "exit-plan-refused-no-lobby"));
     node()->slots[0].state = SLOT_OPEN;
+    /* a lobby we only joined: its terms are not ours to build the host's tree from */
+    node()->slots[0].host = 0;
+    CHECK(is(check_saving(r), "exit-plan-refused-no-lobby"));
+    node()->slots[0].host = 1;
     /* the real tree: planned, its slot held, the engine holding no plan yet (nothing saved) */
-    CHECK(gz_xs_check(node(), SCOPE, r) == NULL);
+    CHECK(check_saving(r) == NULL);
     CHECK(gz_xs_find(node(), SCOPE) != NULL && !gz_xs_find(node(), SCOPE)->have_plan);
     CHECK(h_records_of(&H, GZ_XE_REC_PLAN) == 0);
     /* the plan it made: this funding, this tree, the host's profile; then an owed bit from the hook */
@@ -639,7 +707,7 @@ static void test_check_before_funding(void)
     CHECK(node()->xs->plan.profile == GZ_XE_PROFILE_INTERIM);
     CHECK(node()->xs->plan.owed[0] == 0);
     OWED_MEMBER = 1;
-    CHECK(gz_xs_check(node(), SCOPE, r) == NULL);
+    CHECK(check_saving(r) == NULL);
     CHECK(node()->xs->plan.owed[0] == 0x02);                    /* member 1's bit, nobody else's */
     OWED_MEMBER = -1;
     CHECK_NO_NODE_ERROR(&H);
@@ -658,10 +726,10 @@ static void test_check_no_room(void)
     memcpy(SCOPE, mine, 32);
     put_lobby(0);                                                  /* three hosted lobbies over two slots */
     r = put_round(0);
-    CHECK(is(gz_xs_check(node(), SCOPE, r), "exit-plan-refused-slots"));
+    CHECK(is(check_saving(r), "exit-plan-refused-slots"));
     CHECK(gz_xs_find(node(), SCOPE) == NULL);
     node()->slots[2].state = SLOT_FREE;                            /* one ends: room */
-    CHECK(gz_xs_check(node(), SCOPE, r) == NULL && gz_xs_find(node(), SCOPE) != NULL);
+    CHECK(check_saving(r) == NULL && gz_xs_find(node(), SCOPE) != NULL);
     CHECK_NO_NODE_ERROR(&H);
 }
 
@@ -672,7 +740,7 @@ static void test_no_engine(void)
     new_host(0);
     make_factory(2);
     put_lobby(0);
-    CHECK(is(gz_xs_check(node(), SCOPE, put_round(0)), "exit-plan-refused-no-engine"));
+    CHECK(is(check_saving(put_round(0)), "exit-plan-refused-no-engine"));
     CHECK(gz_xs_room(node(), NULL) == 0 && gz_xs_room(node(), SCOPE) == 0);
     CHECK(recover(SCOPE, 0, 0, err) == 503 && strcmp(err, "exit_unavailable") == 0);
     CHECK_NO_NODE_ERROR(&H);
@@ -746,7 +814,7 @@ static void test_live_auto_start_restart(void)
     make_factory(4);
     put_lobby(0);
     r = put_round(0);
-    CHECK(gz_xs_check(node(), SCOPE, r) == NULL);
+    CHECK(check_saving(r) == NULL);
     put_funding(0, GZ_FUND_ST_BROADCAST);
     node()->fund->fac[0].conf = node()->fund->cfg.burial;
     node()->fund->fac[0].conf_height = TIP0 + 1;
@@ -828,7 +896,7 @@ static void test_recover_command(void)
     make_factory(5);
     put_lobby(0);
     r = put_round(0);
-    CHECK(gz_xs_check(node(), SCOPE, r) == NULL);
+    CHECK(check_saving(r) == NULL);
     /* not live yet: no plan in the engine */
     CHECK(recover(SCOPE, 0, 0, err) == 404 && strcmp(err, "no_recovery_plan") == 0);
     put_funding(0, GZ_FUND_ST_BROADCAST);
@@ -879,7 +947,7 @@ static void test_unplanned(void)
     make_factory(6);
     put_lobby(0);
     r = put_round(0);
-    CHECK(gz_xs_check(node(), SCOPE, r) == NULL);
+    CHECK(check_saving(r) == NULL);
     r->final_sig[0][0] ^= 1;                                       /* damage after the check */
     put_funding(0, GZ_FUND_ST_BROADCAST);
     node()->fund->fac[0].conf = node()->fund->cfg.burial;
@@ -906,7 +974,7 @@ static void test_late_default_rate_ended(void)
     make_factory(8);
     put_lobby(0);
     r = put_round(0);
-    CHECK(gz_xs_check(node(), SCOPE, r) == NULL);
+    CHECK(check_saving(r) == NULL);
     put_funding(0, GZ_FUND_ST_ABANDONED);
     node()->fund->fac[0].conf = node()->fund->cfg.burial;
     node()->fund->fac[0].conf_height = TIP0 + 1;
@@ -916,7 +984,7 @@ static void test_late_default_rate_ended(void)
     b = batch_of(GZ_XE_REC_PLAN);
     CHECK(b >= 0 && in_batch((size_t)b, GZ_FUND_REC_STATUS) == 1 && h_records_of(&H, GZ_XE_REC_PLAN) == 1);
     /* planned: a second check refuses, nothing more saved */
-    CHECK(is(gz_xs_check(node(), SCOPE, r), "exit-plan-refused-planned"));
+    CHECK(is(check_saving(r), "exit-plan-refused-planned"));
     CHECK(h_records_of(&H, GZ_XE_REC_PLAN) == 1);
     tip(TIP0 + node()->fund->cfg.burial + 1);
     CHECK(recover(SCOPE, 0, 0, err) == 202);
@@ -939,6 +1007,19 @@ static void test_load_orphan(void)
     h_add_batch(&H, H.incarnation, ++H.seq, GZ_XE_REC_STARTED, rec, at);
     st = h_restart(&H);
     CHECK(st == GZ_ERR_CORRUPT);
+    /* An exit_destination with no plan before it: damage too, not a factory with a wallet index and nothing to
+     * sweep (the started record above is refused further down even without the first-record rule). */
+    new_host(2);
+    make_factory(9);
+    at = 0;
+    CHECK(gz_rec_put(rec, sizeof rec, &at, 0, SCOPE, 32) == GZ_OK);
+    {
+        uint8_t ix[4] = {0, 0, 0, 7};
+        CHECK(gz_rec_put(rec, sizeof rec, &at, 2, ix, 4) == GZ_OK);
+    }
+    h_add_batch(&H, H.incarnation, ++H.seq, GZ_XS_REC_DEST, rec, at);
+    st = h_restart(&H);
+    CHECK(st == GZ_ERR_CORRUPT);
 }
 
 /* ---- P5 step 5: the signer's tree, the destination, the sweep ------------------------------------------ */
@@ -951,7 +1032,7 @@ static gz_sign_round_t *go_live(uint8_t tag, uint32_t *auto_at)
     make_factory(tag);
     put_lobby(0);
     r = put_round(0);
-    CHECK(gz_xs_check(node(), SCOPE, r) == NULL);
+    CHECK(check_saving(r) == NULL);
     put_funding(0, GZ_FUND_ST_BROADCAST);
     node()->fund->fac[0].conf = node()->fund->cfg.burial;
     node()->fund->fac[0].conf_height = TIP0 + 1;
@@ -997,17 +1078,18 @@ static int rec_field(uint32_t type, uint64_t f, gz_bytes_t *v)
     return 0;
 }
 
-/* Live: exit_hold in the live batch with the factory's own build inputs; the signer given the tree once. */
+/* exit_hold journaled by the check before funding, with the factory's own build inputs, and not again at Live
+ * (the plan's batch holds the plan and the funding's live record); the signer given the tree once. */
 static void test_hold_at_live(void)
 {
     uint32_t auto_at;
     gz_bytes_t v;
-    int b;
+    int b, bp;
     go_live(10, &auto_at);
     b = batch_of(GZ_XS_REC_HOLD);
-    CHECK(b >= 0 && in_batch((size_t)b, GZ_XS_REC_HOLD) == 1);
-    CHECK(b >= 0 && in_batch((size_t)b, GZ_XE_REC_PLAN) == 1);
-    CHECK(b >= 0 && in_batch((size_t)b, GZ_FUND_REC_STATUS) == 1);
+    bp = batch_of(GZ_XE_REC_PLAN);
+    CHECK(b >= 0 && bp > b && in_batch((size_t)b, GZ_XS_REC_HOLD) == 1);       /* saved before the plan */
+    CHECK(bp >= 0 && in_batch((size_t)bp, GZ_FUND_REC_STATUS) == 1 && in_batch((size_t)bp, GZ_XS_REC_HOLD) == 0);
     CHECK(h_records_of(&H, GZ_XS_REC_HOLD) == 1);
     CHECK(rec_field(GZ_XS_REC_HOLD, 0, &v) && v.len == 32 && memcmp(v.data, SCOPE, 32) == 0);
     CHECK(rec_field(GZ_XS_REC_HOLD, 2, &v) && v.len == 4 && gz_get_u32(v.data) == 3);
@@ -1051,6 +1133,7 @@ static void test_sweep_dest_restarts(void)
     CHECK(restart_exit_only() == GZ_OK);
     CHECK(HOLD_CALLS == 2 && HOLD_PIN == GZ_NODE_EXIT_NO_PIN && memcmp(HOLD_ROOT, TREE.node[0].txid, 32) == 0);
     CHECK(gz_xs_find(node(), SCOPE) && gz_xs_find(node(), SCOPE)->started);
+    CHECK(FLOOR_CALLS == 0);                                        /* no destination saved: no floor to give */
     for (uint32_t t = k_at + 3; t < lock; t++) tip(t);
     CHECK(SWEEP_CALLS == 0 && TAKE_CALLS == 0);                     /* before the lock time: nothing */
     m0 = h_mark(&H);
@@ -1074,6 +1157,8 @@ static void test_sweep_dest_restarts(void)
     CHECK(restart_exit_only() == GZ_OK);
     CHECK(HOLD_CALLS == 3 && HOLD_PIN == NEXT_DEST && TAKE_CALLS == 1);
     CHECK(h_count(&H, m0, GZ_ACTION_BROADCAST) >= 1);
+    /* the wallet's receive floor past the saved destination, before any sweep (rev2nd181 L1) */
+    CHECK(FLOOR_CALLS == 1 && FLOOR_NEXT == NEXT_DEST + 1);
     tip(lock + 1);
     CHECK(TAKE_CALLS == 1 && (SWEEP_CALLS == 1 || SWEEP_DEST == NEXT_DEST));
     CHECK(h_records_of(&H, GZ_XS_REC_DEST) == 1);
@@ -1094,7 +1179,7 @@ static void test_unheld_never_sweeps(void)
         make_factory(12);
         put_lobby(0);
         r = put_round(0);
-        CHECK(gz_xs_check(node(), SCOPE, r) == NULL);
+        CHECK(check_saving(r) == NULL);
         put_funding(0, GZ_FUND_ST_BROADCAST);
         node()->fund->fac[0].conf = node()->fund->cfg.burial;
         node()->fund->fac[0].conf_height = TIP0 + 1;
@@ -1194,7 +1279,8 @@ static void test_load_hold_damage(void)
     new_host(2);
     make_factory(15);
     h_add_batch(&H, H.incarnation, ++H.seq, GZ_XS_REC_HOLD, hold, nh);
-    CHECK(h_restart(&H) == GZ_ERR_CORRUPT);                          /* no plan before it */
+    CHECK(h_restart(&H) == GZ_OK);                                   /* no plan before it: a factory waiting for Live */
+    CHECK(gz_xs_find(node(), SCOPE) != NULL && !gz_xs_find(node(), SCOPE)->have_plan && HOLD_CALLS == 0);
     go_live(15, &auto_at);
     CHECK(gz_rec_put(dest, sizeof dest, &nd, 0, SCOPE, 32) == GZ_OK);
     {
@@ -1232,6 +1318,332 @@ static void test_sweep_retry_same_dest(void)
     CHECK_NO_NODE_ERROR(&H);
 }
 
+/* rev162 H1: a Funding outcome that passes H1 but whose exit plan is refused must not sign, save or broadcast
+ * the funding (D33: no factory funded without a recovery plan). Driven through the signing engine's real
+ * outcome hook (sg_outcome), so the refusal's effect on the funding engine is what is tested. */
+static void test_refusal_stops_funding(void)
+{
+    gz_sign_round_t *r;
+    gz_fund_factory_t *f;
+    gz_sign_outcome_t o;
+    uint8_t check[32];
+    size_t at = 0;
+    int broadcasts = 0;
+    new_host(2);
+    make_factory(11);
+    put_lobby(0);
+    r = put_round(0);
+    memset(r->id, 0xa1, 32);
+    r->acked = 0xffffffffu;
+    put_funding(0, 0);
+    f = &node()->fund->fac[0];
+    f->mode = GZ_HOST_FUNDING_AUTO;
+    f->prev[0].script_len = 34; f->prev[0].script[0] = 0x51; f->prev[0].script[1] = 0x20;
+    /* the wallet's signed funding: FUND_TX with one 64-byte witness item */
+    memcpy(SIGNED_FUND, FUND_TX, 4); at = 4; SIGNED_FUND[at++] = 0; SIGNED_FUND[at++] = 1;
+    memcpy(SIGNED_FUND + at, FUND_TX + 4, FUND_TX_LEN - 8); at += FUND_TX_LEN - 8;
+    SIGNED_FUND[at++] = 1; SIGNED_FUND[at++] = 64; memset(SIGNED_FUND + at, 0x77, 64); at += 64;
+    memcpy(SIGNED_FUND + at, FUND_TX + FUND_TX_LEN - 4, 4); at += 4;
+    SIGNED_FUND_LEN = at;
+    /* the exit engine refuses the tree (a final signature that does not verify); H1 sees every item signed */
+    r->final_sig[0][5] ^= 1;
+    memset(check, 0xa2, 32);
+    memset(&o, 0, sizeof o);
+    o.kind = GZ_SIGN_OUTCOME_FUNDING;
+    o.scope = SCOPE;
+    o.check_id = check;
+    o.attempt = 1;
+    o.round_id = r->id;
+    gz_action_list_reset(&H.list);
+    node()->base = 0;
+    RELEASES = 0;
+    CHECK(node()->sign->cfg.outcome(node()->sign->cfg.hook_ctx, &o, &H.list) == GZ_OK);
+    for (size_t i = 0; i < H.list.count; i++)
+        broadcasts += H.list.slots[i].kind == GZ_ACTION_BROADCAST || H.list.slots[i].kind == GZ_ACTION_BROADCAST_PACKAGE;
+    printf("  rev162: funding state after refused plan = %d, broadcasts = %d\n", f->used ? (int)f->state : -1, broadcasts);
+    CHECK(broadcasts == 0);                                       /* nothing sent */
+    CHECK(!f->used || f->state == GZ_FUND_ST_FAILED);             /* the plan released, not signed and broadcast */
+    CHECK(gz_xs_find(node(), SCOPE) == NULL);
+    CHECK(RELEASES == 1);                                         /* the wallet has its coins back */
+    {
+        size_t m0 = h_mark(&H);
+        h_execute(&H, &H.list);                                   /* the hook's actions into the harness's journal */
+        CHECK(h_said(&H, m0, "exit-plan-refused-signature"));
+        CHECK(h_records_of(&H, GZ_FUND_REC_SIGNED) == 0);         /* no funding_signed saved */
+        CHECK(h_records_of(&H, GZ_FUND_REC_STATUS) >= 1);         /* its Failed status saved */
+    }
+    SIGNED_FUND_LEN = 0;
+}
+
+/* The funding engine's state whatever it is (here an H1 verdict and a signed funding left over), a refused
+ * plan drops the funding: released, Failed, nothing signed saved or sent. The refusal here is D33's own: the
+ * slots are full (another hosted lobby holds the only one). */
+static void test_refusal_drops_whatever_signed(void)
+{
+    gz_sign_round_t *r;
+    gz_fund_factory_t *f;
+    gz_sign_outcome_t o;
+    uint8_t check[32];
+    size_t mark;
+    int broadcasts = 0;
+    new_host(1);
+    make_factory(13);
+    put_lobby(0);
+    put_lobby(1);
+    node()->slots[1].scope[0] ^= 0xff;                            /* another lobby of the host's */
+    r = put_round(0);
+    memset(r->id, 0xb1, 32);
+    r->acked = 0xffffffffu;
+    put_funding(0, 0);
+    f = &node()->fund->fac[0];
+    f->mode = GZ_HOST_FUNDING_AUTO;
+    memcpy(f->signed_tx, FUND_TX, FUND_TX_LEN);                    /* left over: as if H1 had signed it */
+    f->signed_len = FUND_TX_LEN;
+    f->h1_ok = 1;
+    memset(check, 0xb2, 32);
+    memset(&o, 0, sizeof o);
+    o.kind = GZ_SIGN_OUTCOME_FUNDING;
+    o.scope = SCOPE;
+    o.check_id = check;
+    o.attempt = 1;
+    o.round_id = r->id;
+    gz_action_list_reset(&H.list);
+    node()->base = 0;
+    RELEASES = 0;
+    mark = h_mark(&H);
+    CHECK(node()->sign->cfg.outcome(node()->sign->cfg.hook_ctx, &o, &H.list) == GZ_OK);
+    for (size_t i = 0; i < H.list.count; i++)
+        broadcasts += H.list.slots[i].kind == GZ_ACTION_BROADCAST || H.list.slots[i].kind == GZ_ACTION_BROADCAST_PACKAGE;
+    h_execute(&H, &H.list);
+    CHECK(h_said(&H, mark, "exit-plan-refused-slots"));
+    CHECK(broadcasts == 0);
+    CHECK(!f->used || f->state == GZ_FUND_ST_FAILED);
+    CHECK(RELEASES == 1);
+    CHECK(h_records_of(&H, GZ_FUND_REC_SIGNED) == 0);
+    CHECK(gz_xs_find(node(), SCOPE) == NULL);
+}
+
+/* rev162 M1: D33 keeps a slot for a lobby cancelled or out of budget after its funding was broadcast, because
+ * that funding can still go live. When it does, the plan must be saved (exit.md 6.8). */
+static void test_live_after_lobby_closed(void)
+{
+    gz_sign_round_t *r;
+    size_t mark;
+    new_host(2);
+    make_factory(12);
+    put_lobby(0);
+    r = put_round(0);
+    CHECK(check_saving(r) == NULL);
+    put_funding(0, GZ_FUND_ST_ABANDONED);
+    node()->slots[0].state = SLOT_FREE;                            /* the lobby ended; its funding still counted */
+    CHECK(gz_xs_room(node(), NULL) == 1);                          /* its slot is held: one of two left */
+    node()->fund->fac[0].conf = node()->fund->cfg.burial;
+    node()->fund->fac[0].conf_height = TIP0 + 1;
+    mark = h_mark(&H);
+    tip(TIP0 + node()->fund->cfg.burial);
+    if (!h_said(&H, mark, "exit-planned")) printf("  rev162 M1: live with the lobby closed: unplanned=%llu\n", (unsigned long long)node()->xs_unplanned);
+    CHECK(h_said(&H, mark, "exit-planned") && h_records_of(&H, GZ_XE_REC_PLAN) == 1);
+    CHECK(gz_xs_find(node(), SCOPE) && gz_xs_find(node(), SCOPE)->have_plan);
+    CHECK(node()->xs_unplanned == 0);
+}
+
+/* M1, the other way to live: a lobby cancelled with its funding broadcast, then buried in time (Live). The plan
+ * is the one the check made, from the terms it saw. */
+static void test_live_broadcast_lobby_closed(void)
+{
+    gz_sign_round_t *r;
+    size_t mark;
+    int b;
+    new_host(2);
+    make_factory(14);
+    put_lobby(0);
+    r = put_round(0);
+    CHECK(check_saving(r) == NULL);
+    put_funding(0, GZ_FUND_ST_BROADCAST);
+    node()->slots[0].state = SLOT_FREE;
+    memset(&node()->slots[0].lobby.h.terms, 0, sizeof node()->slots[0].lobby.h.terms);   /* nothing left of it */
+    node()->fund->fac[0].conf = node()->fund->cfg.burial;
+    node()->fund->fac[0].conf_height = TIP0 + 1;
+    mark = h_mark(&H);
+    tip(TIP0 + node()->fund->cfg.burial);
+    CHECK(h_said(&H, mark, "exit-planned") && !h_said(&H, mark, "host_recovery_unplanned"));
+    b = batch_of(GZ_XE_REC_PLAN);
+    CHECK(b >= 0 && in_batch((size_t)b, GZ_FUND_REC_STATUS) == 1 && h_records_of(&H, GZ_XE_REC_PLAN) == 1);
+    CHECK(gz_xs_find(node(), SCOPE) && gz_xs_find(node(), SCOPE)->have_plan);
+    CHECK(memcmp(gz_xs_find(node(), SCOPE)->plan.funding.txid, FUNDING.txid, 32) == 0);
+    CHECK(gz_xe_auto_begin(&gz_xs_find(node(), SCOPE)->plan) > 0);
+    /* One mechanism: the inputs the check kept are what exit_hold saves, in the plan's batch, so the signer gets
+     * the tree back after a restart with the lobby long gone. */
+    {
+        gz_bytes_t v;
+        unsigned holds;
+        CHECK(in_batch((size_t)b, GZ_XS_REC_HOLD) == 0 && h_records_of(&H, GZ_XS_REC_HOLD) == 1);   /* the check's */
+        CHECK(rec_field(GZ_XS_REC_HOLD, 14, &v) && v.len == 4 && gz_get_u32(v.data) == END_HEIGHT);
+        CHECK(rec_field(GZ_XS_REC_HOLD, 20, &v) && v.len == 36 && memcmp(v.data, FUNDING.txid, 32) == 0);
+        CHECK(HOLD_CALLS == 1 && memcmp(HOLD_ROOT, TREE.node[0].txid, 32) == 0);
+        holds = HOLD_CALLS;
+        CHECK(restart_exit_only() == GZ_OK);
+        CHECK(gz_xs_find(node(), SCOPE) && gz_xs_find(node(), SCOPE)->have_plan);
+        CHECK(HOLD_CALLS == holds + 1 && memcmp(HOLD_ROOT, TREE.node[0].txid, 32) == 0 && HOLD_NODES == TREE.n_nodes);
+    }
+    CHECK_NO_NODE_ERROR(&H);
+}
+
+static void reload_exit(void);
+
+/* A factory checked by an older build (no exit_hold before live), its lobby still open after a restart: the plan
+ * at live is built from the lobby, and exit_hold is saved then, in the plan's batch. */
+static void test_older_build_hold_at_live(void)
+{
+    gz_sign_round_t *r;
+    int b;
+    new_host(2);
+    make_factory(18);
+    put_lobby(0);
+    r = put_round(0);
+    CHECK(check_saving(r) == NULL);
+    put_funding(0, GZ_FUND_ST_BROADCAST);
+    for (size_t k = 0; k < H.n_batches; k++)                       /* the older build saved nothing at the check */
+        for (size_t j = 0; j < H.batches[k].n; j++)
+            if (H.batches[k].recs[j].type == GZ_XS_REC_HOLD) H.batches[k].recs[j].type = (uint32_t)GZ_AREA_TEST_SLOT << 16;
+    reload_exit();
+    CHECK(gz_xs_find(node(), SCOPE) == NULL);                      /* nothing waits */
+    node()->fund->fac[0].conf = node()->fund->cfg.burial;
+    node()->fund->fac[0].conf_height = TIP0 + 1;
+    tip(TIP0 + node()->fund->cfg.burial);
+    CHECK(gz_xs_find(node(), SCOPE) && gz_xs_find(node(), SCOPE)->have_plan);
+    b = batch_of(GZ_XE_REC_PLAN);
+    CHECK(b >= 0 && in_batch((size_t)b, GZ_XS_REC_HOLD) == 1 && h_records_of(&H, GZ_XS_REC_HOLD) == 1);
+    CHECK(HOLD_CALLS == 1 && memcmp(HOLD_ROOT, TREE.node[0].txid, 32) == 0);
+    CHECK_NO_NODE_ERROR(&H);
+}
+
+/* rev2nd181 L3: a start resumes the engines one slot a step; a slot not yet tried is not "unheld". Two live
+ * factories, the exit composite restarted: both held again, and no host_recovery_unheld line at all. */
+static void test_two_live_restart(void)
+{
+    size_t mark;
+    uint32_t at = TIP0;
+    new_host(2);
+    for (int f = 0; f < 2; f++) {
+        gz_sign_round_t *r;
+        make_factory((uint8_t)(0x50 + f));
+        put_lobby(f);
+        r = put_round(f);
+        CHECK(check_saving(r) == NULL);
+        put_funding(f, GZ_FUND_ST_BROADCAST);
+        node()->fund->fac[f].conf = node()->fund->cfg.burial;
+        node()->fund->fac[f].conf_height = at + 1;
+        at += node()->fund->cfg.burial;
+        tip(at);
+    }
+    CHECK(h_records_of(&H, GZ_XE_REC_PLAN) == 2 && HOLD_CALLS == 2);
+    mark = h_mark(&H);
+    CHECK(restart_exit_only() == GZ_OK);
+    CHECK(HOLD_CALLS == 4 && held_n() == 2);
+    CHECK(!h_said(&H, mark, "host_recovery_unheld"));
+    CHECK_NO_NODE_ERROR(&H);
+}
+
+/* rev2nd181 M2: the signer holds at most 8 trees, and the exit port is one signer per run. Nine factories that
+ * go live and end, one after the other, in ONE run: every one held, so every one can be swept, because an ended
+ * engine gives its tree back. */
+static void test_nine_in_one_run(void)
+{
+    uint32_t at = TIP0;
+    new_host(2);
+    for (uint8_t f = 0; f < 9; f++) {
+        gz_sign_round_t *r;
+        size_t mark;
+        make_factory((uint8_t)(0x30 + f));
+        put_lobby(0);
+        r = put_round(0);
+        CHECK(check_saving(r) == NULL);
+        put_funding(0, GZ_FUND_ST_BROADCAST);
+        node()->fund->fac[0].conf = node()->fund->cfg.burial;
+        node()->fund->fac[0].conf_height = at + 1;
+        mark = h_mark(&H);
+        at += node()->fund->cfg.burial;
+        tip(at);
+        if (!h_said(&H, mark, "exit-held")) printf("  rev2nd181 M2: factory %u not held (held=%d)\n", (unsigned)f, held_n());
+        CHECK(h_said(&H, mark, "exit-planned") && h_said(&H, mark, "exit-held") && !h_said(&H, mark, "host_recovery_unheld"));
+        CHECK(held_n() == 1);                                      /* only the running factory's tree */
+        /* the funding spent by something else (a cooperative close): the plan ends, never started */
+        memset(&MINED[N_MINED], 0, sizeof MINED[0]);
+        memset(MINED[N_MINED].txid, 0xe0 + f, 32);
+        MINED[N_MINED].height = ++at;
+        MINED[N_MINED].spends = 1;
+        MINED[N_MINED].spent = FUNDING;
+        N_MINED++;
+        mark = h_mark(&H);
+        for (uint32_t t = 0; t < 30 && !h_said(&H, mark, "host_recovery_done"); t++) tip(at + t);   /* B deep */
+        at += 30;
+        CHECK(h_said(&H, mark, "host_recovery_done"));
+        CHECK(gz_xs_find(node(), SCOPE) && gz_xs_find(node(), SCOPE)->ended);
+        CHECK(held_n() == 0 && RELEASE_CALLS == (unsigned)f + 1u);  /* its tree given back */
+        node()->slots[0].state = SLOT_FREE;
+        memset(&node()->fund->fac[0], 0, sizeof node()->fund->fac[0]);
+    }
+    CHECK(HOLD_CALLS == 9);
+    CHECK_NO_NODE_ERROR(&H);
+}
+
+/* The exit composite restarted: its memory wiped, then every exit-area record of the journal loaded again, in
+ * order, as a start does (the other engines keep their memory: the round and the funding the test made). */
+static void reload_exit(void)
+{
+    for (uint32_t k = 0; k < node()->n_exit; k++) memset(&node()->xs->slot[k], 0, sizeof node()->xs->slot[k]);
+    for (size_t b = 0; b < H.n_batches; b++)
+        for (size_t k = 0; k < H.batches[b].n; k++)
+            if ((H.batches[b].recs[k].type >> 16) == GZ_AREA_EXIT)
+                CHECK(gz_xs_load(node(), &H.batches[b].recs[k], H.batches[b].id) == GZ_OK);
+}
+
+/* rev2nd181 M1: the check before funding journals the tree's build inputs, so a restart between the funding's
+ * broadcast and Live, with the lobby closed meanwhile, still plans the factory at Live, from those inputs: the
+ * plan's tree is the round's, and the signer is handed that tree. */
+static void test_restart_before_live_lobby_closed(void)
+{
+    gz_sign_round_t *r;
+    size_t mark;
+    int b;
+    new_host(2);
+    make_factory(16);
+    put_lobby(0);
+    r = put_round(0);
+    CHECK(check_saving(r) == NULL);
+    put_funding(0, GZ_FUND_ST_BROADCAST);
+    node()->slots[0].state = SLOT_FREE;                            /* the lobby cancelled after the broadcast */
+    memset(&node()->slots[0].lobby.h.terms, 0, sizeof node()->slots[0].lobby.h.terms);
+    reload_exit();
+    CHECK(gz_xs_find(node(), SCOPE) != NULL && !gz_xs_find(node(), SCOPE)->have_plan);   /* waiting again */
+    CHECK(gz_xs_room(node(), NULL) == 1);                          /* its slot still counted: one of two left */
+    node()->fund->fac[0].conf = node()->fund->cfg.burial;
+    node()->fund->fac[0].conf_height = TIP0 + 1;
+    mark = h_mark(&H);
+    tip(TIP0 + node()->fund->cfg.burial);
+    CHECK(!h_said(&H, mark, "host_recovery_unplanned"));
+    CHECK(h_said(&H, mark, "exit-planned") && h_records_of(&H, GZ_XE_REC_PLAN) == 1);
+    b = batch_of(GZ_XE_REC_PLAN);
+    CHECK(b >= 0 && in_batch((size_t)b, GZ_FUND_REC_STATUS) == 1);
+    CHECK(h_records_of(&H, GZ_XS_REC_HOLD) == 1);                  /* the one from the check, not saved twice */
+    CHECK(gz_xs_find(node(), SCOPE) && gz_xs_find(node(), SCOPE)->have_plan);
+    if (gz_xs_find(node(), SCOPE)) {
+        const gz_xe_plan_t *pl = &gz_xs_find(node(), SCOPE)->plan;
+        CHECK(pl->n_nodes == TREE.n_nodes && memcmp(pl->node[0].txid, TREE.node[0].txid, 32) == 0);
+        CHECK(memcmp(pl->funding.txid, FUNDING.txid, 32) == 0);
+    }
+    CHECK(HOLD_CALLS >= 1 && memcmp(HOLD_ROOT, TREE.node[0].txid, 32) == 0 && HOLD_NODES == TREE.n_nodes);
+    /* and a full restart after Live holds the tree again from the same record */
+    {
+        unsigned holds = HOLD_CALLS;
+        CHECK(restart_exit_only() == GZ_OK);
+        CHECK(gz_xs_find(node(), SCOPE) && gz_xs_find(node(), SCOPE)->have_plan);
+        CHECK(HOLD_CALLS == holds + 1 && memcmp(HOLD_ROOT, TREE.node[0].txid, 32) == 0);
+    }
+    CHECK_NO_NODE_ERROR(&H);
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -1251,6 +1663,14 @@ int main(void)
     test_owed_not_swept();
     test_load_hold_damage();
     test_sweep_retry_same_dest();
+    test_refusal_stops_funding();
+    test_live_after_lobby_closed();
+    test_refusal_drops_whatever_signed();
+    test_live_broadcast_lobby_closed();
+    test_restart_before_live_lobby_closed();
+    test_nine_in_one_run();
+    test_two_live_restart();
+    test_older_build_hold_at_live();
     h_free(&H);
     free(SIGN_MEM);
     free(EXIT_MEM);

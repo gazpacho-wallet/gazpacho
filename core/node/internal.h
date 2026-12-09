@@ -706,6 +706,8 @@ struct gz_node {
     struct xs_mem *xs;              /* in the caller's memory (node.h exit_mem), or NULL */
     uint32_t n_exit;                /* its slots */
     int xs_resume_at;               /* the stepped resume: the next slot */
+    uint32_t xs_dest_next;          /* one past the highest exit_destination index loaded or taken (0: none) */
+    int xs_floor_told;              /* the port has been told xs_dest_next this incarnation */
     uint64_t xs_unplanned;          /* counted: factories gone live whose plan was refused (should never be) */
     gz_action_list_t *xs_out;       /* the list of the exit engine call under way (the sweep port's saves) */
     gz_status_t xs_out_st;          /* the first failure appending to it there */
@@ -777,6 +779,10 @@ typedef struct {
     gz_xe_t x;
     struct gz_node *c;              /* the node (the port wrappers' context) */
     int have_hold;                  /* exit_hold saved or loaded */
+    /* The tree's build inputs (exit_hold's contents). Before live, kept from the check before funding
+     * (hold_kept, memory: rev162 M1), so the plan at live is rebuilt even after the lobby has closed; from
+     * live on, saved as exit_hold and loaded at every start. */
+    int hold_kept;
     xs_hold_t hold;
     int held;                       /* the signer holds the tree (memory: this incarnation) */
     int hold_tried;                 /* asked of the signer this incarnation */
@@ -804,8 +810,11 @@ gz_status_t gz_xs_load(gz_node_t *c, const gz_record_t *rec, gz_batch_id_t at);
  * every other open hosted lobby, funded factory not yet live and exit engine not
  * ended counted once by scope; 0 when the slots would be full. */
 int gz_xs_room(const gz_node_t *c, const uint8_t *scope);
-/* Before a host's funding is signed (D33): 0 to go on, else why not (a log word). */
-const char *gz_xs_check(gz_node_t *c, const uint8_t scope[32], const gz_sign_round_t *r);
+/* Before a host's funding is signed (D33): 0 to go on, else why not (a log word). On 0 the tree's build
+ * inputs (exit_hold) are appended to out as one save, to be journaled ahead of the funding's signature and
+ * broadcast; *st is a failure to append (the bracket's error). */
+const char *gz_xs_check(gz_node_t *c, const uint8_t scope[32], const gz_sign_round_t *r, gz_action_list_t *out,
+                        gz_status_t *st);
 /* The host's factory has gone live (in the funding engine's bracket): its plan saved. */
 gz_status_t gz_xs_live(gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *funding, gz_action_list_t *out);
 gz_status_t gz_xs_command(gz_node_t *c, uint16_t code, gz_bytes_t cmd, gz_action_list_t *out);
@@ -1008,6 +1017,7 @@ const gz_engine_ops_t *gz_fd_ops(void);
 gz_status_t gz_fd_plan(gz_node_t *c, const gz_fund_plan_in_t *in, gz_action_list_t *out, gz_fund_plan_out_t *res);
 int gz_fd_h1(gz_node_t *c, const gz_sign_outcome_t *o);
 gz_status_t gz_fd_apply(gz_node_t *c, const uint8_t scope[32], gz_action_list_t *out);
+gz_status_t gz_fd_host_drop(gz_node_t *c, const uint8_t scope[32], gz_action_list_t *out);
 /* The proposal a round saved, decoded into c->fd_prop: 1 and *p, or 0. */
 int gz_fd_proposal(gz_node_t *c, const gz_sign_round_t *r, const gz_tree_proposal_t **p);
 gz_status_t gz_fd_member_acked(gz_node_t *c, const gz_sign_outcome_t *o, gz_action_list_t *out);

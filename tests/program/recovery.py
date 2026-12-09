@@ -54,6 +54,46 @@ def tool(w, folder, height):
     }
 
 
+def tx_outputs(hexstr):
+    """The output values of a serialized transaction (with or without witnesses), read here from its bytes."""
+    b = bytes.fromhex(hexstr)
+    at = 4
+
+    def varint():
+        nonlocal at
+        v = b[at]
+        at += 1
+        if v < 0xfd:
+            return v
+        n = {0xfd: 2, 0xfe: 4, 0xff: 8}[v]
+        v = int.from_bytes(b[at:at + n], "little")
+        at += n
+        return v
+    if b[at] == 0 and b[at + 1] == 1:
+        at += 2
+    for _ in range(varint()):
+        at += 36
+        n = varint()   # read first: `at += varint()` would add to the value of `at` from before the call
+        at += n + 4
+    outs = []
+    for _ in range(varint()):
+        outs.append(int.from_bytes(b[at:at + 8], "little"))
+        at += 8
+        n = varint()
+        at += n
+    return outs
+
+
+def wallet_total(h, start=0):
+    """The host wallet's total from its latest complete coin list since `start`, or None."""
+    m = None
+    for l in h.lines[start:]:
+        x = re.search(r"wallet-coins count=\d+ total_sat=(\d+) lookups-failed=0\s*$", l)
+        if x:
+            m = int(x.group(1))
+    return m
+
+
 def in_mempool(rt, txid):
     for t in (txid, bytes.fromhex(txid)[::-1].hex()):
         try:
@@ -197,6 +237,12 @@ def main():
               "restart 2: the tree held again with the destination pinned")
         time.sleep(3)
         check(h.count(r"exit-destination-take ") == 0, "and no second destination is taken")
+        end = time.time() + 30
+        before = wallet_total(h)
+        while before is None and time.time() < end:
+            time.sleep(0.5)
+            before = wallet_total(h)
+        mk = len(h.lines)
         rt.mine(1)
         if not check(sweep_txid and slice1.chain_tx(rt, sweep_txid).get("confirmations", 0) >= 1, "the sweep is mined"):
             return check.result("program_recovery", work)
@@ -216,6 +262,21 @@ def main():
         check(amount == root_fee + anchors + sweep_fee + paid,
               "every satoshi: %d = root fee %d + anchor %d + sweep fee %d + to the host %d"
               % (amount, root_fee, anchors, sweep_fee, paid))
+        # What the host is owed, independently (rev2nd181 L2): the root's outputs to members as the tool's own
+        # signed root bytes give them, less the fee at 0.1 sat/vB of the sweep's size, rounded up.
+        tool_outs = tx_outputs(root["tx"])
+        owed = sum(tool_outs[i] for i in kid_vouts)
+        want = owed - (100 * sw["vsize"] + 999) // 1000
+        check(paid == want, "the sweep pays the host %d = the members' root outputs %d (the tool's tree) - fee at "
+              "0.1 sat/vB (%d)" % (paid, owed, want))
+        # And the host's wallet owns it: its coin list grows by exactly that much once the sweep is mined.
+        end = time.time() + 60
+        after = None
+        while time.time() < end and (after is None or before is None or after != before + paid):
+            time.sleep(0.5)
+            after = wallet_total(h, mk)
+        check(before is not None and after == before + paid,
+              "the host's wallet lists the sweep's output as its own (%s -> %s sat)" % (before, after))
         check(sweep_fee == int(sm.group(2)), "the sweep's fee is the one signed (%d)" % sweep_fee)
         vs = sw["vsize"]
         check(sweep_fee >= vs * 0.1 and sweep_fee < vs * 0.1 + 1, "the sweep pays 0.1 sat/vB (%d sat, %d vB)" % (sweep_fee, vs))
