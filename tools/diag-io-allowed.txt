@@ -121,6 +121,7 @@ program/diag_cli.c	fwrite	diag
 program/diag_cli.c	open	diag
 program/diag_cli.c	read	diag
 program/diag_cli.c	socket	diag
+program/diag_cli.c	unlink	diag
 program/diag_cli.c	write	diag
 program/diag_exec.c	clock_gettime	diag
 program/executor.c	fwrite	log

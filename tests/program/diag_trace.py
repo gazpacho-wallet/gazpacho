@@ -926,6 +926,71 @@ def main():
         check(rn == 1, "diag: a folder no program runs on has no token, a failure (%s)" % rn)
         check(sorted(f for f in os.listdir(os.path.join(sdir, "diag")) if f.endswith(".gzt")) == sorted(before),
               "diag: reading through the command line deleted nothing")
+        # 3.3's filters, chain, export and --follow.
+        rf, jf = diag_cli(exe, sdir, runtime, "show", "--level", "full", "--factory", "999999")
+        rt2, jt2 = diag_cli(exe, sdir, runtime, "show", "--level", "full", "--from", str(int(time.time()) + 3600))
+        rf2, jf2 = diag_cli(exe, sdir, runtime, "show", "--factory", "lob_1")
+        rf3, _ = diag_cli(exe, sdir, runtime, "show", "--from", "1h")
+        check(rf == 0 and jf.get("entries") == [] and rt2 == 0 and jt2.get("entries") == [] and
+              rf2 == 1 and jf2.get("code") == "bad_value" and rf3 == 2,
+              "diag show: the id and time filters reach the server; a bad id is its 400, a bad time a usage error "
+              "(%s %s %s %s %s)" % (rf, rt2, rf2, jf2.get("code"), rf3))
+        rc_, jc = diag_cli(exe, sdir, runtime, "chain", str(ccorr), "--run", crun, "--level", "full")
+        check(rc_ == 0 and [e["seq"] for e in jc.get("entries", [])] == want,
+              "diag chain: the same entries as the socket's chain lookup (%s, %d)" % (rc_, len(jc.get("entries", []))))
+        rcb, _ = diag_cli(exe, sdir, runtime, "chain", "12x")
+        check(rcb == 2, "diag chain: a corr that is not a number is a usage error (%s)" % rcb)
+        outp = os.path.join(work, "cli-export.jsonl.gz")
+        rx, jx = diag_cli(exe, sdir, runtime, "export", "--level", "redacted", "--out", outp)
+        xl = []
+        if os.path.exists(outp):
+            with open(outp, "rb") as f:
+                xraw = f.read()
+            xl = export_lines(xraw)
+        check(rx == 0 and jx.get("out") == "saved" and len(xl) > 1 and xl[0].get("level") == "redacted" and
+              xl[0].get("entries") == len(xl) - 1 and (os.stat(outp).st_mode & 0o077) == 0,
+              "diag export: the file written, gzip JSON lines, its manifest counting its entries, closed to others "
+              "(%s %s, %d lines)" % (rx, jx, len(xl)))
+        rx2, _ = diag_cli(exe, sdir, runtime, "export", "--level", "redacted", "--out", outp)
+        with open(outp, "rb") as f:
+            same = f.read() == xraw if xl else False
+        rx3, jx3 = diag_cli(exe, sdir, runtime, "export", "--level", "redacted", "--out", outp + ".2")
+        check(rx2 == 1 and same and rx3 == 0 and os.path.exists(outp + ".2"),
+              "diag export: never over an existing file (it is unchanged), and no export left waiting by that "
+              "refusal: the next one is made (%s %s %s)" % (rx2, rx3, jx3))
+        outq = os.path.join(work, "cli-export-empty.gz")
+        rx4, _ = diag_cli(exe, sdir, runtime, "export", "--level", "redacted", "--factory", "999999", "--out", outq)
+        rx5, _ = diag_cli(exe, sdir, runtime, "export", "--level", "redacted", "--type", "x", "--out", outq)
+        check(rx4 == 1 and rx5 == 2 and not os.path.exists(outq),
+              "diag export: an empty export fails and leaves no file; --type is a usage error (%s %s)" % (rx4, rx5))
+        fp = subprocess.Popen([exe, "diag", "--data-dir", sdir, "show", "--follow", "--level", "full", "--type",
+                               "api.request"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                              env=dict(os.environ, XDG_RUNTIME_DIR=runtime))
+        time.sleep(1.5)
+        for _ in range(3):
+            socket_call(sdir, runtime, "GET", "/settings/diagnostics")
+        time.sleep(2.5)
+        fp.send_signal(signal.SIGINT)
+        try:
+            fout, ferr = fp.communicate(timeout=10)
+        except subprocess.TimeoutExpired:
+            fp.kill()
+            fout, ferr = fp.communicate()
+        fe = []
+        for line in fout.splitlines():
+            try:
+                fe.append(json.loads(line))
+            except ValueError:
+                fe = None
+                break
+        fseq = [(e["run"], e["seq"]) for e in fe or []]
+        gets = [e for e in fe or [] if e.get("method") == "GET" and e.get("route") == "/api/v1/settings/diagnostics"]
+        check(fp.returncode == 0 and fe and len(fseq) == len(set(fseq)) and
+              all(a[1] < b[1] for a, b in zip(fseq, fseq[1:]) if a[0] == b[0]) and
+              all(e["type"] == "api.request" for e in fe) and len(gets) >= 3,
+              "diag show --follow: each entry once, oldest first, the three reads made while it ran among them, "
+              "until interrupted (%s, %d entries, %d reads; %s)" % (fp.returncode, len(fe or []), len(gets),
+                                                                  ferr.strip()[:200]))
         cy, ey = diag_cli(exe, sdir, runtime, "erase")
         cy = 200 if cy == 0 else cy
         check(cy == 200 and ey.get("segments_deleted") == len(before) and len(before) >= 2 and
