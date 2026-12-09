@@ -1983,6 +1983,9 @@ static void s15_activity(gz_jw *w, gz_fake *f)
      * (UX-S3, UX-S4), an entry the locked watcher wrote, not yet checked on chain. */
     E("act_1532", "old_state_answered", "null", "\"" MF15 "\"", "the_watcher", "{\"code\":\"old_state\",\"params\":{}}",
       "{\"result\":\"sent\"}", "false", ",\"written_while_locked\":true,\"chain_checked_at\":null");
+    /* ... and one that claims coins came back, with a saved copy: not fact until checked (Q10, UX-D3 (a)) */
+    E("act_1533", "host_recovery_swept", "null", "\"" HF15 "\"", "the_watcher", "{\"code\":\"interim_timeout\",\"params\":{}}",
+      "{\"txid\":\"" RC_SWEEP_TXID "\",\"amount_sat\":77777}", "true", ",\"written_while_locked\":true,\"chain_checked_at\":null");
     E("act_1531", "lobby_dropped_for_room", "\"lob_b015\"", "\"" AD15 "\"", "the_app", "{\"code\":\"watch_budget\",\"params\":{}}",
       "{}", "false", "");
 #undef E
@@ -1997,6 +2000,11 @@ static int s15_activity_one(gz_jw *w, gz_fake *f, const char *id)
         rule = "{\"code\":\"interim_timeout\",\"params\":{\"auto_from_height\":334175}}";
         params = "{\"txid\":\"" RC_SWEEP_TXID "\",\"amount_sat\":82528}";
         spend = S15_SPEND(RC_SWEEP_TXID, 82554, 82528, 26, 100, 7);
+    } else if (strcmp(id, "act_1533") == 0 && f->s15) {
+        kind = "host_recovery_swept"; who = "the_watcher"; fac = HF15;
+        rule = "{\"code\":\"interim_timeout\",\"params\":{}}";
+        params = "{\"txid\":\"" RC_SWEEP_TXID "\",\"amount_sat\":77777}";
+        spend = S15_SPEND(RC_SWEEP_TXID, 77803, 77777, 26, 100, 9);
     } else if (strcmp(id, "act_1521") == 0 && f->fw_sped) {
         kind = "funding_speed_up"; who = "you"; lob = HOST_LOBBY_ID; rule = "null";
         params = "{\"txid\":\"" CHILD_TXID "\"}";
@@ -2019,6 +2027,10 @@ static int s15_activity_one(gz_jw *w, gz_fake *f, const char *id)
     gz_jw_kraw(w, "rule", rule);
     gz_jw_kraw(w, "params", params);
     gz_jw_kbool(w, "has_saved_copy", 1);
+    if (strcmp(id, "act_1533") == 0) {                  /* the watcher's report, written while locked */
+        gz_jw_kbool(w, "written_while_locked", 1);
+        gz_jw_knull(w, "chain_checked_at");
+    }
     gz_jw_key(w, "saved_copy");
     gz_jw_obj(w);
     gz_jw_kint(w, "saved_at", T0);

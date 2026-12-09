@@ -232,9 +232,14 @@
 
   /* An entry's own words for its params (19; Slice 1.5 kinds, UX-S1). */
   var STARTED = { host: "You started it.", you: "You started it.", automatic: "It started by itself at the factory's timeout." };
-  var ENDED = { host_timeout_recovered: "The factory's coins are back in this wallet.", left_alone: "Your branch is on chain." };
+  var ENDED = { host_timeout_recovered: "The factory's coins are back in this wallet.", tree_path_done: "Your branch is on chain." };
+  /* Reported while locked and not yet found on chain (UX-D3 (a), owner Q10):
+     only the mark is shown; its params and saved copy are not facts yet. */
+  function unchecked(a) {
+    return a.written_while_locked === true && typeof a.chain_checked_at !== "number";
+  }
   function entry(a) {
-    var p = a.params || {}, more = [];
+    var p = unchecked(a) ? {} : a.params || {}, more = [];
     if (Array.isArray(p.failures)) more.push(W.failuresText(p.failures));
     if (p.nothing_signed === true) more.push("Nothing was signed. Nothing moved.");
     if (p.started_by && W.lookup(STARTED, p.started_by)) more.push(STARTED[p.started_by]);
@@ -247,7 +252,7 @@
         ? "Reported while locked · checked on chain " + u.day(a.chain_checked_at, true) + "."
         : "Reported while locked, not yet checked on chain. Not shown as fact until Gazpacho finds the transaction.") : null,
       more.length ? h("div", {}, more.join(" ")) : null,
-      a.has_saved_copy === true ? h("div", {}, h("a", { href: "#/activity/" + a.id }, "The saved copy")) : null);
+      a.has_saved_copy === true && !unchecked(a) ? h("div", {}, h("a", { href: "#/activity/" + a.id }, "The saved copy")) : null);
   }
 
   /* The saved copy of a spend: the ledger's shape (#186: txid, amount_sat, ...)
@@ -297,7 +302,8 @@
           h("p", { class: "crumb" }, h("a", { href: "#/activity" }, "Activity")),
           h("h1", {}, W.known(W.activityKinds, a.kind)),
           h("ul", { class: "log" }, entry(a)),
-          sc ? h("div", {},
+          sc && unchecked(a) ? h("p", { class: "mute", id: "saved-unchecked" }, "Its saved copy is shown once Gazpacho finds the transaction on chain.")
+          : sc ? h("div", {},
             ui.notice("", "A saved copy.", "Stored on " + u.dateTime(sc.saved_at) + ", when this happened. It never changes, whatever the lobby or your conditions are today."),
             sc.terms ? ui.terms(sc.terms, "The terms, as they were") : null,
             sc.fit ? h("div", {}, h("h2", {}, "The fit check, as it was"), ui.fitTable(sc.fit)) : null,

@@ -217,7 +217,7 @@
     if (su.handle !== "change") {
       parts.push(h("p", { id: "no-handle" }, "This funding has no output Gazpacho can use to speed it up. Wait, or let the deadline release everyone."));
     } else if (su.sent) {
-      parts.push(h("p", { id: "sped-up" }, "A child paying more was sent with it. The funding itself did not change."));
+      parts.push(h("p", { id: "sped-up" }, "An extra transaction paying more was sent with it. The funding itself did not change."));
     } else if (!st.open) {
       parts.push(ui.actions(ui.button("Speed up", function () {
         st.open = true;
@@ -246,12 +246,12 @@
             return api.act("POST", "/host/lobbies/" + l.id + "/speed-up", { request_id: st.rid, preview_id: pv.preview_id, confirm_fee_sat: pv.child_fee_sat },
               { why: "Speeding up pays a fee from this wallet, so Gazpacho asks for your password again." }).then(function () {
               speed[l.id] = null;
-              ui.toast("Sped up: the child was sent with the funding.");
+              ui.toast("Sped up: an extra transaction paying more was sent with the funding.");
               gz.app.redraw();
             });
           });
         }, "primary");
-        parts.push(h("div", { class: "notice", id: "speed-preview" }, "Adds a child that pays " + u.sats(pv.child_fee_sat) + " so both transactions together pay " +
+        parts.push(h("div", { class: "notice", id: "speed-preview" }, "Adds an extra transaction that pays " + u.sats(pv.child_fee_sat) + " so both transactions together pay " +
           String(pv.package_rate_sat_per_kvb / 1000) + " sat/vB. It spends this wallet's change" + (typeof pv.change_sat === "number" ? " of " + u.sats(pv.change_sat) : "") +
           ". The funding itself does not change."), ui.actions(go));
       }

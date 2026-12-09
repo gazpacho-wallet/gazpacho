@@ -79,7 +79,7 @@ test('planned, then Recover now: the preview, the password with the echo, progre
   await page.goto(fake.url + '#/activity');
   await expect(page.locator('#activity li[data-kind="host_recovery_started"]')).toContainText('decided by you');
   await expect(page.locator('#activity li[data-kind="host_recovery_started"]')).toContainText('You started it.');
-  const swept = page.locator('#activity li[data-kind="host_recovery_swept"]');
+  const swept = page.locator('#activity li[data-kind="host_recovery_swept"][data-who="the_app"]');
   await expect(swept).toContainText('decided by the app, by itself, under the factory\'s timeout');
   await expect(swept).toContainText('82,528 sats back in this wallet.');
   await swept.getByRole('link', { name: 'The saved copy' }).click();

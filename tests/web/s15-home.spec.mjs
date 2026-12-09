@@ -96,10 +96,14 @@ test('a notification while the page is in the background says only "Gazpacho nee
   await fake.cmd('attention host_recovery_unplanned');
   await expect.poll(() => page.evaluate(() => window.__notes.length)).toBe(1);
   expect(await page.evaluate(() => window.__notes)).toEqual([{ title: 'Gazpacho needs you: open it', opts: null }]);
-  // the same item again is not a new one
-  await fake.cmd('neighbour-left');
+  // the same at-risk item again is not a new one
+  await fake.cmd('attention host_recovery_unplanned');
   await page.waitForTimeout(800);
   expect(await page.evaluate(() => window.__notes.length)).toBe(1);
+  // a second, different at-risk item is: one more notification, the same text
+  await fake.cmd('leave-at-risk');
+  await expect.poll(() => page.evaluate(() => window.__notes.length)).toBe(2);
+  expect(await page.evaluate(() => window.__notes[1])).toEqual({ title: 'Gazpacho needs you: open it', opts: null });
 });
 
 test('Activity: who decided, "Done by the app alone" keeps the watcher and a tower, and a locked report is marked unchecked', async ({ page }, info) => {
@@ -115,4 +119,21 @@ test('Activity: who decided, "Done by the app alone" keeps the watcher and a tow
   await expect(page.locator('#activity li[data-kind="host_recovery_started"]')).toContainText('It started by itself at the factory\'s timeout.');
   await expect(page.locator('#activity li[data-who="you"]')).toHaveCount(0);
   await expect(page.locator('#activity li[data-kind="wallet_created"]')).toHaveCount(0);
+});
+
+test('Q10: a report written while locked and not yet checked on chain shows no amount and no saved copy as fact', async ({ page }, info) => {
+  await start(page, info, ['s15']);
+  await page.goto(fake.url + '#/activity');
+  const e = page.locator('#activity li[data-kind="host_recovery_swept"][data-who="the_watcher"]');
+  await expect(e.locator('[data-mark="locked"]')).toHaveText('Reported while locked, not yet checked on chain. Not shown as fact until Gazpacho finds the transaction.');
+  await expect(e).not.toContainText('77,777');
+  await expect(e).not.toContainText('back in this wallet');
+  await expect(e.getByRole('link', { name: 'The saved copy' })).toHaveCount(0);
+  // even at its own address: the mark, and no transaction, amount or "it never changes"
+  await page.goto(fake.url + '#/activity/act_1533');
+  await expect(page.locator('#saved-unchecked')).toHaveText('Its saved copy is shown once Gazpacho finds the transaction on chain.');
+  await expect(page.locator('#saved-spend')).toHaveCount(0);
+  await expect(page.locator('main')).not.toContainText('77,777');
+  await expect(page.locator('main')).not.toContainText('It never changes');
+  await expect(page.locator('main [data-mark="locked"]')).toBeVisible();
 });

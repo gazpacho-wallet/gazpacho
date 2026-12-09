@@ -41,10 +41,10 @@ test('host: normal, amber, red, each with the deadline date first; speed up by a
   await w.getByRole('button', { name: 'Speed up' }).click();
   await expect(page.getByLabel('Rate for both transactions together, sat/vB')).toHaveValue('1');
   await page.getByRole('button', { name: 'Preview' }).click();
-  await expect(page.locator('#speed-preview')).toHaveText('Adds a child that pays 381 sats so both transactions together pay 1 sat/vB. It spends this wallet\'s change of 17,173 sats. The funding itself does not change.');
+  await expect(page.locator('#speed-preview')).toHaveText('Adds an extra transaction that pays 381 sats so both transactions together pay 1 sat/vB. It spends this wallet\'s change of 17,173 sats. The funding itself does not change.');
   expect(posts).toHaveLength(0);                         // nothing sent by the preview
   await page.locator('#waiting').getByRole('button', { name: 'Speed up' }).click();
-  await expect(page.locator('#sped-up')).toContainText('A child paying more was sent with it. The funding itself did not change.');
+  await expect(page.locator('#sped-up')).toContainText('An extra transaction paying more was sent with it. The funding itself did not change.');
   expect(posts).toHaveLength(1);
   expect(posts[0]).toMatchObject({ preview_id: 'pv_s15_1000', confirm_fee_sat: 381 });
   // recorded, with its saved copy
