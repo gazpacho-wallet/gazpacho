@@ -626,3 +626,125 @@ done:
     if (e != GZ_SG_OK) memset(out, 0, sizeof *out * GZ_CH_MAX_PENALTY);
     return e;
 }
+
+/* BIP 86's TapTweak of x-only `x`: no script tree. */
+static void ch_bip86_tweak(const uint8_t x[32], uint8_t t[32])
+{
+    gz_sign_sha256_t s;
+    gz_sign_tagged_init(&s, "TapTweak");
+    gz_sign_sha256_write(&s, x, 32);
+    gz_sign_sha256_done(&s, t);
+}
+
+gz_sg_err_t gz_sg_ch_sign_own(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_state_t *st, uint64_t n,
+                              const uint8_t (*pre)[32], uint32_t n_pre, gz_sg_ch_own_t *out)
+{
+    const secp256k1_context *ctx;
+    sg_ch_t *ch = ch_get(sg, handle);
+    gz_ch_commit_t *c = &sg->ch_commit;
+    gz_ch_htlc_tx_t *ht = sg->ch_htlc;
+    gz_ch_tx_t child;
+    secp256k1_keypair akp, hkp;
+    secp256k1_xonly_pubkey ax, hx;
+    uint8_t base[32], hsk[32], hpub[33], ask[32], apub[33], tw[32], aux[32], msg[32], hh[32];
+    uint64_t vsize = 0;
+    uint32_t nh = 0, i, k, last;
+    gz_sg_err_t e;
+    int ok;
+    if (out) memset(out, 0, sizeof *out);
+    if (!ch || !st || !out || (n_pre && !pre) || n > GZ_SG_CH_MAX_N) return GZ_SG_E_ARG;
+    ctx = sg->cfg.secp;
+    if (sg->cfg.role != GZ_SG_ROLE_MEMBER) return GZ_SG_E_KIND;
+    if (sg->cfg.frozen) return GZ_SG_E_EPOCH;
+    e = ch_state_ok(sg, ch, st);
+    if (e != GZ_SG_OK) return e;
+    if (ch->own_done == GZ_SG_CH_NONE || n != ch->own_done) return GZ_SG_E_NUMBER;
+    {   /* its own point for n: the commitment it completed, never another */
+        uint8_t sec[32], pt[33];
+        e = sg_ch_member_pcs(sg, ch->c, ch->funding_txid, 0, n, sec);
+        if (e == GZ_SG_OK) e = sg_ch_point_of(sg, sec, pt);
+        gzw_wipe(sec, sizeof sec);
+        if (e != GZ_SG_OK) return e;
+        if (memcmp(pt, st->pcp_member, 33) != 0) return GZ_SG_E_SECRET;
+    }
+    memset(&akp, 0, sizeof akp);
+    memset(&hkp, 0, sizeof hkp);
+    memset(base, 0, sizeof base);
+    memset(hsk, 0, sizeof hsk);
+    memset(ask, 0, sizeof ask);
+    e = GZ_SG_E_ARG;
+    if (gz_ch_build_commitment(ctx, st, GZ_CH_SIDE_MEMBER, c) != GZ_CH_OK ||
+        gz_ch_build_htlc_txs(ctx, st, c, ht, GZ_CH_MAX_HTLC, &nh) != GZ_CH_OK ||
+        gz_ch_anchor_child(c, &child, &vsize) != GZ_CH_OK)
+        goto done;
+    last = (uint32_t)c->tx.n_out - 1;
+    /* 4.4: the anchor-only child, by the anchor basepoint's key under BIP 86 */
+    e = sg_ch_secret(sg, ch->c, 2, ask);
+    if (e != GZ_SG_OK) goto done;
+    e = GZ_SG_E_INTERNAL;
+    ok = sg_ch_point_of(sg, ask, apub) == GZ_SG_OK && memcmp(apub, st->member.anchor, 33) == 0 &&
+         secp256k1_keypair_create(ctx, &akp, ask);
+    GZ_SG_DECLASSIFY(&ok, sizeof ok);
+    if (!ok) goto done;
+    ch_bip86_tweak(apub + 1, tw);
+    if (!secp256k1_keypair_xonly_tweak_add(ctx, &akp, tw) || !secp256k1_keypair_xonly_pub(ctx, &ax, NULL, &akp))
+        goto done;
+    {
+        uint8_t axb[32];
+        if (!secp256k1_xonly_pubkey_serialize(ctx, axb, &ax) || c->tx.out[last].len != 34 ||
+            memcmp(c->tx.out[last].script + 2, axb, 32) != 0)
+            goto done;
+    }
+    if (gz_ch_sighash(&child, &c->tx.out[last], 0, 0x00, NULL, msg) != GZ_CH_OK) goto done;
+    sg->cfg.random.fill(sg->cfg.random.ctx, GZ_RANDOM_SECRET, aux, sizeof aux);
+    if (!secp256k1_schnorrsig_sign32(ctx, out->child_sig, msg, &akp, aux) ||
+        !secp256k1_schnorrsig_verify(ctx, out->child_sig, msg, 32, &ax))
+        goto done;
+    /* 5.1: the member's HTLC-success signatures, by its HTLC key at its own
+     * point for n, for the payments the host offered whose preimage it has */
+    out->n_htlc = nh;
+    e = sg_ch_secret(sg, ch->c, 1, base);
+    if (e != GZ_SG_OK) goto done;
+    e = GZ_SG_E_INTERNAL;
+    ok = sg_ch_derive_priv(ctx, base, st->pcp_member, hsk) && sg_ch_point_of(sg, hsk, hpub) == GZ_SG_OK &&
+         memcmp(hpub, c->local_htlc, 33) == 0 && secp256k1_keypair_create(ctx, &hkp, hsk) &&
+         secp256k1_keypair_xonly_pub(ctx, &hx, NULL, &hkp);
+    GZ_SG_DECLASSIFY(&ok, sizeof ok);
+    if (!ok) goto done;
+    for (i = 0; i < nh; i++) {
+        const gz_ch_htlc_t *h;
+        if (!ht[i].is_success || ht[i].htlc >= st->n_htlcs) continue;
+        h = &st->htlcs[ht[i].htlc];
+        if (!h->offered_by_host) continue;
+        for (k = 0; k < n_pre; k++) {
+            gz_ch_sha256(pre[k], 32, hh);
+            if (memcmp(hh, h->payment_hash, 32) == 0) break;
+        }
+        if (k == n_pre) continue;
+        sg->cfg.random.fill(sg->cfg.random.ctx, GZ_RANDOM_SECRET, aux, sizeof aux);
+        if (!secp256k1_schnorrsig_sign32(ctx, out->htlc_sig[i], ht[i].sighash, &hkp, aux) ||
+            !secp256k1_schnorrsig_verify(ctx, out->htlc_sig[i], ht[i].sighash, 32, &hx))
+            goto done;
+        /* 5.3: its anchor-only child, by A_m as the commitment's */
+        if (gz_ch_htlc_anchor_child(&ht[i], &child, &vsize) != GZ_CH_OK ||
+            gz_ch_sighash(&child, &ht[i].tx.out[1], 0, 0x00, NULL, msg) != GZ_CH_OK)
+            goto done;
+        sg->cfg.random.fill(sg->cfg.random.ctx, GZ_RANDOM_SECRET, aux, sizeof aux);
+        if (!secp256k1_schnorrsig_sign32(ctx, out->htlc_child_sig[i], msg, &akp, aux) ||
+            !secp256k1_schnorrsig_verify(ctx, out->htlc_child_sig[i], msg, 32, &ax))
+            goto done;
+        out->has_sig[i] = 1;
+    }
+    e = GZ_SG_OK;
+done:
+    gzw_wipe(&akp, sizeof akp);
+    gzw_wipe(&hkp, sizeof hkp);
+    gzw_wipe(base, sizeof base);
+    gzw_wipe(hsk, sizeof hsk);
+    gzw_wipe(ask, sizeof ask);
+    gzw_wipe(aux, sizeof aux);
+    memset(c, 0, sizeof *c);
+    memset(ht, 0, sizeof sg->ch_htlc);
+    if (e != GZ_SG_OK) memset(out, 0, sizeof *out);
+    return e;
+}

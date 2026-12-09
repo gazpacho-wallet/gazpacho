@@ -47,8 +47,10 @@ enum {
                                      transaction is answered with that output's second-stage penalty */
     GZ_CH_RULE_LOCKED_FACT = 26,  /* SL2-D1, UX-D3: a claim the locked watcher wrote is a fact only once the
                                      chain shows the penalty it names confirmed */
-    GZ_CH_RULE_COPY_FULL = 27     /* SL2-D2, JR-1, 4.1: a design-2 copy missing the payouts or the leaf
+    GZ_CH_RULE_COPY_FULL = 27,    /* SL2-D2, JR-1, 4.1: a design-2 copy missing the payouts or the leaf
                                      transaction does not count */
+    GZ_CH_RULE_ON_CHAIN_BY = 28   /* SL2-D3b, P-1: a released payment not removed starts leaving alone at
+                                     go_on_chain_by(h) = h - min_expiry_delta, not at h */
 };
 
 #endif

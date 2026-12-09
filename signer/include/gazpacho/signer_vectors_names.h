@@ -55,4 +55,5 @@
 #define gz_sg_ch_point gz_sgv_ch_point
 #define gz_sg_ch_rollback gz_sgv_ch_rollback
 #define gz_sg_ch_penalties gz_sgv_ch_penalties
+#define gz_sg_ch_sign_own gz_sgv_ch_sign_own
 #endif
