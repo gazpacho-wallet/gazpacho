@@ -468,9 +468,29 @@ void gzpc_api_response(const gz_api_response_info *ri)
         gzd_skip(&e);
     gzd_bool(&e, ri->fresh);
     gzd_u64(&e, ri->via_socket ? 1 : 0);
-    gzd_u64(&e, ri->peer_check ? 1 : 0);
+    gzd_u64(&e, (uint64_t)(ri->peer_check >= 0 && ri->peer_check <= 2 ? ri->peer_check : 0));
     if (step.seq)
         gzd_u64(&e, step.seq);
+    else
+        gzd_skip(&e);
+    if (ri->code) {
+        const char *const *codes = gzd_api_code_names();
+        int c = 0; /* "other": a code not in the API's table is never written as text */
+        for (int i = 1; codes[i]; i++)
+            if (!strcmp(codes[i], ri->code)) {
+                c = i;
+                break;
+            }
+        gzd_u64(&e, (uint64_t)c);
+    } else {
+        gzd_skip(&e);
+    }
+    if (ri->have_id1)
+        gzd_u64(&e, ri->id1);
+    else
+        gzd_skip(&e);
+    if (ri->have_id2)
+        gzd_u64(&e, ri->id2);
     else
         gzd_skip(&e);
     gzd_end(&e);

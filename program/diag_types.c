@@ -219,7 +219,7 @@ const char *const GZD_E_CHAIN_STATE[] = {"ok", "not_found", "rejected", "unreach
 static const char *const E_BROADCAST_OUTCOME[] = {"none", "accepted", "refused", "unreachable", NULL};
 static const char *const E_HTTP_METHOD[] = {"other", "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", NULL};
 static const char *const E_VIA[] = {"http", "socket", NULL};
-static const char *const E_PEER_CHECK[] = {"unavailable", "same_user", NULL};
+static const char *const E_PEER_CHECK[] = {"unavailable", "same_user", "other_user", NULL};
 /* The API's route templates, filled from the server's own table at load
  * (gz_api_route_info), with "static" and "-": generated, never hand-kept. */
 #define GZD_ROUTES_MAX 512
@@ -245,6 +245,21 @@ __attribute__((constructor)) static void routes_init(void)
     E_ROUTE[n] = NULL;
 }
 const char *const *gzd_route_names(void) { return E_ROUTE; }
+/* The API's error codes, from its own table (gz_api_error_code), with "other" at 0. */
+#define GZD_CODES_MAX 256
+static const char *E_API_CODE[GZD_CODES_MAX + 2];
+int gz_api_error_count(void);
+const char *gz_api_error_code(int i);
+__attribute__((constructor)) static void codes_init(void)
+{
+    size_t n = 0;
+    E_API_CODE[n++] = "other";
+    for (int i = 0; i < gz_api_error_count() && n < GZD_CODES_MAX + 1; i++)
+        if (gz_api_error_code(i))
+            E_API_CODE[n++] = gz_api_error_code(i);
+    E_API_CODE[n] = NULL;
+}
+const char *const *gzd_api_code_names(void) { return E_API_CODE; }
 static const gzd_field_t F_CHAIN_HTTP[] = {
     FE("client", GZD_E_HTTP_CLIENT), FE("op", GZD_E_HTTP_OP), FE("result", E_HTTP_RESULT), FO("http", GZD_K_U64),
     F("latency_ms", GZD_K_MS), FO("size", GZD_K_SIZE),
@@ -273,7 +288,8 @@ static const gzd_field_t F_CHAIN_REORG[] = {
 static const gzd_field_t F_API_REQUEST[] = {
     FE("method", E_HTTP_METHOD), {"route", GZD_K_ENUM, 0, E_ROUTE}, F("status", GZD_K_U64),
     F("duration_ms", GZD_K_MS), FO("session", GZD_K_U64), F("fresh_sign_in", GZD_K_BOOL), FE("via", E_VIA),
-    FE("peer_check", E_PEER_CHECK), FO("step", GZD_K_U64),
+    FE("peer_check", E_PEER_CHECK), FO("step", GZD_K_U64), {"code", GZD_K_ENUM, 1, E_API_CODE},
+    FO("id", GZD_K_U64), FO("id2", GZD_K_U64),
 };
 /* calls, counts and us are parallel lists, one item per call made. */
 static const gzd_field_t F_FILE_SUMMARY[] = {

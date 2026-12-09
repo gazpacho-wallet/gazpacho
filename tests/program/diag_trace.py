@@ -377,6 +377,10 @@ def check_api_requests(es, cp1, cp2):
     bad_mode = [e for e in reqs if e["route"] == "/api/v1/settings/diagnostics" and e["method"] == "PATCH" and
                 e["status"] == 400]
     bad_comp = [e for e in reqs if e["route"] == "/api/v1/diagnostics/entries" and e["status"] == 400]
+    check(all(e.get("code") not in (None, "other") for e in reqs if e["status"] >= 400) and
+          all("code" not in e for e in reqs if e["status"] < 400),
+          "api.request: every refusal has its code from the API's list, no success has one (%s)" %
+          sorted({(e["status"], e.get("code")) for e in reqs}))
     check(len(bad_mode) == 1 and len(bad_comp) == 1,
           "api.request: the refused PATCH and the refused filter are one entry each, status 400 (%d, %d)" %
           (len(bad_mode), len(bad_comp)))

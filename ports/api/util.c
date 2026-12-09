@@ -184,9 +184,7 @@ void gz_api_err_set(gz_api_error *err, const char *code, const char *field, cons
 }
 
 /* Fixed English text per code (8): never a quote of the request. */
-const char *gz_error_message(const char *code)
-{
-    static const char *const t[][2] = {
+static const char *const ERRORS[][2] = {
         {"bad_json", "The request body is not valid JSON for this API."},
         {"bad_value", "A field's value is outside its rules."},
         {"unknown_field", "The request has a field this version does not know."},
@@ -241,11 +239,23 @@ const char *gz_error_message(const char *code)
         {"signing_now", "This cannot change during signing."},
         {"chain_in_doubt", "The chain view is in doubt."},
         {"wallet_restoring", "The wallet is waiting for current data after a restore."},
-    };
+};
+
+const char *gz_error_message(const char *code)
+{
     size_t i;
-    for (i = 0; i < sizeof t / sizeof t[0]; i++)
-        if (strcmp(t[i][0], code) == 0) return t[i][1];
+    for (i = 0; i < sizeof ERRORS / sizeof ERRORS[0]; i++)
+        if (strcmp(ERRORS[i][0], code) == 0) return ERRORS[i][1];
     return "The request was refused.";
+}
+
+/* The fixed codes, for the diagnostic trace's list (B19): generated, never hand-kept. */
+int gz_api_error_count(void);
+int gz_api_error_count(void) { return (int)(sizeof ERRORS / sizeof ERRORS[0]); }
+const char *gz_api_error_code(int i);
+const char *gz_api_error_code(int i)
+{
+    return i >= 0 && i < gz_api_error_count() ? ERRORS[i][0] : NULL;
 }
 
 const char *gz_http_reason(int status)

@@ -145,6 +145,7 @@ extern const char *const GZD_E_WATCH_OP[];    /* watch_tx, watch_outpoint, unwat
 extern const char *const GZD_E_REQ_OUTCOME[]; /* queued, no_chain, refused, failed */
 /* api.request's route names: "static", "-", then the API's own templates. */
 const char *const *gzd_route_names(void);
+const char *const *gzd_api_code_names(void);
 enum { GZD_SUBMIT_OK, GZD_SUBMIT_REFUSED, GZD_SUBMIT_FAILED, GZD_SUBMIT_STORAGE_BROKEN };
 enum { GZD_CARRY_OK, GZD_CARRY_FAILED, GZD_CARRY_BACKLOG_FULL, GZD_CARRY_FIFO_MISMATCH };
 enum { GZD_DROP_STORAGE_BROKEN, GZD_DROP_FATAL, GZD_DROP_UNKNOWN_ACTION, GZD_DROP_START_RESEND_COUNTED,

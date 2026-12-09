@@ -128,6 +128,8 @@ typedef struct gz_conn {
     uint64_t held;
     /* the held call being answered now, for on_response only; 0 none */
     uint64_t answering;
+    /* the error code being answered now, for on_response only; NULL none */
+    const char *resp_code;
     struct gz_conn *next;
 } gz_conn;
 

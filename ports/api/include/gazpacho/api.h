@@ -93,8 +93,13 @@ typedef struct gz_api_response_info {
     uint64_t session;          /* the session's local number, 0 none */
     int fresh;                 /* a fresh sign-in held, or a bearer on the socket */
     int via_socket;            /* the local socket, else HTTP */
-    int peer_check;            /* 1 same_user available, 0 unavailable */
+    int peer_check;            /* 1 same_user available, 0 unavailable, 2 refused as another account's */
     uint64_t call;             /* the held call's handle this answers (gz_api_call_done); 0: none */
+    const char *code;          /* the error code answered (one of the fixed codes), NULL on a success */
+    /* the path's local ids ({fac}, {lob}, ...), only when they are decimal
+     * numbers of at most 19 digits; anything else is never given */
+    int have_id1, have_id2;
+    uint64_t id1, id2;
 } gz_api_response_info;
 
 /* Threads (review B5). The loop thread is the one thread that calls
