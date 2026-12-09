@@ -315,7 +315,16 @@ void gz_pay_set_env(gz_pay_t *p, uint32_t tip, uint64_t now);
  * Fail closed (rev2nd202 M-2): every gz_pay_restore of a host, whatever it
  * was restored from, starts blocked, and only gz_pay_restored with a guard
  * of this same host clears the block. A normal restart from the host's
- * own journal shows its guard the same way. */
+ * own journal shows its guard the same way. gz_pay_init of a host over
+ * channel engines that already hold a commitment of its own starts
+ * blocked too, for good: its new instance matches no guard (R2-2).
+ *
+ * While blocked the host signs and revokes nothing (R2-1): gz_pay_recv
+ * and gz_pay_commit return GZ_PAY_E_STATE and touch no channel (the
+ * message is dropped), so the frozen guard copy is never below a
+ * commitment the host revoked. gz_pay_reconnect still works: it only sends
+ * channel_reestablish, which shows the member where the host stands. Once
+ * gz_pay_restored lifts the block, the caller reconnects every channel. */
 typedef struct {
     uint8_t instance[32];            /* the host's records (gz_pay_persist_t.instance) */
     uint8_t host_id[33];             /* the host's long-term key */

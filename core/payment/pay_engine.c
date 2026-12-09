@@ -162,8 +162,18 @@ static uint8_t h22_all(const gz_pay_t *p)
     return all;
 }
 
+/* H22: a host not proved current signs and revokes nothing (rev2nd202
+ * R2-1). Its guard copy is frozen while it is blocked, so any commitment it
+ * revoked meanwhile would be below the guard, and a later restore with that
+ * guard would pass a revoked commitment as its latest. */
+static int h22_blocked(const gz_pay_t *p)
+{
+    return p->cfg.role == GZ_CH_SIDE_HOST && p->p.h22_stale != 0;
+}
+
 gz_pay_err_t gz_pay_init(gz_pay_t *p, const gz_pay_config_t *cfg)
 {
+    uint32_t k;
     gz_pay_err_t r = init_cfg(p, cfg);
     if (r != GZ_PAY_OK) return r;
     /* the host's instance: what binds its guard to these records (H22) */
@@ -173,6 +183,12 @@ gz_pay_err_t gz_pay_init(gz_pay_t *p, const gz_pay_config_t *cfg)
         memset(p, 0, sizeof *p);
         return GZ_PAY_E_STATE;
     }
+    /* a host over channels that already hold a co-signed commitment of its
+     * own has lost its payment records (or restored only its channels): its
+     * new instance matches no guard, so it is blocked for good (R2-2) */
+    if (cfg->role == GZ_CH_SIDE_HOST && GZ_PAY_RULE(GZ_PAY_RULE_H22))
+        for (k = 0; k < cfg->n_ch; k++)
+            if (cfg->ch[k].e->p.own_n != GZ_CHE_NONE) p->p.h22_stale = h22_all(p);
     return GZ_PAY_OK;
 }
 
@@ -266,6 +282,7 @@ gz_pay_err_t gz_pay_recv(gz_pay_t *p, uint32_t ch, const gz_pay_wire_t *w, gz_ch
     if (che) *che = GZ_CHE_OK;
     if (!p || !w || !out || ch >= p->cfg.n_ch) return GZ_PAY_E_ARG;
     out_reset(out);
+    if (h22_blocked(p)) return GZ_PAY_E_STATE;   /* H22: nothing signed or revoked (R2-1) */
     pay_back_late(p, out);
     r = gz_che_recv(p->cfg.ch[ch].e, &w->m, &p->scratch);
     if (r != GZ_CHE_OK) {
@@ -299,6 +316,7 @@ gz_pay_err_t gz_pay_commit(gz_pay_t *p, uint32_t ch, gz_pay_out_t *out)
     gz_che_err_t r;
     if (!p || !out || ch >= p->cfg.n_ch) return GZ_PAY_E_ARG;
     out_reset(out);
+    if (h22_blocked(p)) return GZ_PAY_E_STATE;   /* H22: nothing signed or revoked (R2-1) */
     pay_back_late(p, out);
     r = gz_che_commit(p->cfg.ch[ch].e, &p->scratch);
     if (r != GZ_CHE_OK) {
@@ -315,6 +333,9 @@ gz_pay_err_t gz_pay_reconnect(gz_pay_t *p, uint32_t ch, gz_pay_out_t *out)
     gz_che_err_t r;
     if (!p || !out || ch >= p->cfg.n_ch) return GZ_PAY_E_ARG;
     out_reset(out);
+    /* allowed while blocked (H22): it sends channel_reestablish only,
+     * signs and revokes nothing; the peer's answer is refused by
+     * gz_pay_recv, so nothing is retransmitted */
     r = gz_che_reconnect(p->cfg.ch[ch].e, &p->scratch);
     if (r != GZ_CHE_OK) {
         memset(&p->scratch, 0, sizeof p->scratch);

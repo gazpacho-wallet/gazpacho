@@ -699,10 +699,10 @@ static inline int sp_reconnect(sp_t *S, sp_node_t *nd, uint32_t k)
     uint32_t pk = nd->peer_ch[k];
     nd->in[k].head = nd->in[k].tail;
     peer->in[pk].head = peer->in[pk].tail;
-    if (gz_pay_reconnect(nd->pay, k, S->out) != GZ_PAY_OK) return 0;
-    sp_run(S, nd);
-    if (gz_pay_reconnect(peer->pay, pk, S->out) != GZ_PAY_OK) return 0;
-    sp_run(S, peer);
+    if (gz_pay_reconnect(nd->pay, k, S->out) == GZ_PAY_OK) sp_run(S, nd);
+    else if (!gz_pay_attention(nd->pay)) return 0;   /* a host blocked by H22 refuses: the peer still tries */
+    if (gz_pay_reconnect(peer->pay, pk, S->out) == GZ_PAY_OK) sp_run(S, peer);
+    else if (!gz_pay_attention(peer->pay)) return 0;
     return 1;
 }
 

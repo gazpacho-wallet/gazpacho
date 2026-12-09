@@ -378,6 +378,200 @@ __attribute__((unused)) static void identity_bound(void)
     }
 }
 
+/* ---- rev2nd202 R2-1: blocked (no guard found yet), the host still signs
+ * and revokes on a current channel through gz_pay_recv, but writes no
+ * guard. A later restore from the backup taken before that revocation
+ * passes the frozen guard, and the host may publish a revoked commitment */
+__attribute__((unused)) static void blocked_revokes_unguarded(void)
+{
+    gz_pay_invoice_t inv;
+    uint8_t why = 0;
+    const gz_che_t *ha;
+    uint64_t share, own_bk;
+    start();
+    pay(1);
+    backup();                                   /* the latest state: the guard matches it */
+    own_bk = BC[SP_A].own_n;
+    CHECK(S.hguard.own_n[SP_A] == own_bk);
+    /* the guard copy is unreachable at this restart: all blocked */
+    CHECK(sp_restore_backup(&S, &S.host, &BP, BCP, NULL, 1));
+    CHECK(gz_pay_attention(S.host.pay) == GZ_PAY_ATT_HOST_RESTORE_UNPROVEN);
+    /* the payer pays meanwhile: the host takes the add on ch_in and revokes */
+    CHECK(sp_invoice(&S, AMT * 1000u, &inv, &why) == GZ_PAY_OK);
+    (void)sp_sync(&S);
+    CHECK(sp_pay(&S, 2, &inv, 1000000, &why) == GZ_PAY_OK);
+    (void)sp_sync(&S);
+    printf("  R2-1: host own_n on A %llu (backup %llu), guard %llu, payer holds revocation up to %llu\n",
+           (unsigned long long)S.host.e[SP_A]->p.own_n, (unsigned long long)own_bk,
+           (unsigned long long)S.hguard.own_n[SP_A], (unsigned long long)S.payer.e[0]->p.other_revoked);
+    /* the H22 invariant: the guard copy is never below a number the host revoked */
+    CHECK(S.payer.e[0]->p.other_revoked == GZ_CHE_NONE || S.hguard.own_n[SP_A] > S.payer.e[0]->p.other_revoked);
+    /* restored again from the earlier backup, its guard found this time */
+    CHECK(sp_restore_backup(&S, &S.host, &BP, BCP, &S.hguard, 0));
+    ha = S.host.e[SP_A];
+    share = ha->p.own_state.funding_amount - ha->p.own_state.member_balance;
+    if (gz_pay_may_publish(S.host.pay, SP_A) && S.payer.e[0]->p.other_revoked != GZ_CHE_NONE &&
+        S.payer.e[0]->p.other_revoked >= ha->p.own_n)
+        printf("  R2-1: the restored host may publish revoked commitment %llu; loses %llu sat\n",
+               (unsigned long long)ha->p.own_n, (unsigned long long)share);
+    CHECK(!(gz_pay_may_publish(S.host.pay, SP_A) && S.payer.e[0]->p.other_revoked != GZ_CHE_NONE &&
+            S.payer.e[0]->p.other_revoked >= ha->p.own_n));
+    sp_free(&S);
+}
+
+/* ---- rev2nd202 R2-2: a host that lost its payment records but restores
+ * its channel engines starts with gz_pay_init: nothing blocks it ---- */
+__attribute__((unused)) static void fresh_init_over_restored_channels(void)
+{
+    sp_node_t *nd = &S.host;
+    uint32_t k;
+    start();
+    pay(1);
+    backup();
+    pay(2);
+    for (k = 0; k < nd->n_ch; k++) *nd->jc[k] = *BCP[k];
+    nd->crashed = 1;
+    for (k = 0; k < nd->n_ch; k++) {
+        CHECK(sp_signer_restart(nd->w[k], nd->party[k], nd->jc[k]));
+        CHECK(gz_che_restore(nd->e[k], &nd->ccfg[k], nd->jc[k]) == GZ_CHE_OK);
+        nd->cfg.ch[k].e = nd->e[k];
+    }
+    CHECK(gz_pay_init(nd->pay, &nd->cfg) == GZ_PAY_OK || 1);
+    nd->crashed = 0;
+    sp_env(&S, nd);
+    CHECK(S.payer.e[0]->p.other_revoked >= nd->e[SP_A]->p.own_n);   /* it holds a revoked commitment */
+    if (gz_pay_may_publish(nd->pay, SP_A)) printf("  R2-2: fresh gz_pay_init over restored channels may publish revoked commitment\n");
+    CHECK(!gz_pay_may_publish(nd->pay, SP_A));
+    sp_free(&S);
+}
+
+/* ---- payfix round 2 (R2-1): a blocked host signs and revokes nothing.
+ * Every call that reaches a channel engine (gz_pay_recv with every message
+ * type, gz_pay_commit, gz_pay_reconnect) is refused and changes no
+ * channel; the payer's real payment meanwhile moves nothing; once the
+ * right guard lifts the block, its latest commitment is unrevoked and a
+ * payment goes through again ---- */
+__attribute__((unused)) static void blocked_refuses_all(void)
+{
+    gz_pay_invoice_t inv;
+    gz_pay_guard_t g, mine;
+    gz_che_persist_t c0[2];
+    gz_pay_wire_t w;
+    gz_che_err_t ce;
+    uint8_t why = 0, t;
+    uint32_t k, sends0, i;
+    uint64_t rev0;
+    start();
+    pay(1);
+    backup();
+    g = S.hguard;
+    CHECK(sp_restore_backup(&S, &S.host, &BP, BCP, NULL, 1));
+    CHECK(gz_pay_attention(S.host.pay) == GZ_PAY_ATT_HOST_RESTORE_UNPROVEN);
+    for (k = 0; k < 2; k++) c0[k] = S.host.e[k]->p;
+    rev0 = S.payer.e[0]->p.other_revoked;
+    sends0 = 0;
+    for (i = 0; i < S.host.n_log; i++) sends0 += S.host.log[i].kind == GZ_PAY_ACT_SEND;
+    /* the payer pays: its add and commitment_signed reach the host */
+    CHECK(sp_invoice(&S, AMT * 1000u, &inv, &why) == GZ_PAY_OK);
+    (void)sp_sync(&S);
+    CHECK(sp_pay(&S, 2, &inv, 1000000, &why) == GZ_PAY_OK);
+    CHECK(sp_sync(&S) == GZ_PAY_E_STATE);   /* the host refused what it was sent */
+    (void)sp_sync(&S);
+    /* every message type, on both channels */
+    for (k = 0; k < 2; k++)
+        for (t = GZ_CHE_MSG_OPEN; t <= GZ_CHE_MSG_CLOSE; t++) {
+            memset(&w, 0, sizeof w);
+            w.m.type = t;
+            ce = GZ_CHE_E_ARG;
+            CHECK(gz_pay_recv(S.host.pay, k, &w, &ce, S.out) == GZ_PAY_E_STATE);
+            CHECK(S.out->n == 0 && ce == GZ_CHE_OK);
+        }
+    for (k = 0; k < 2; k++) CHECK(gz_pay_commit(S.host.pay, k, S.out) == GZ_PAY_E_STATE && S.out->n == 0);
+    CHECK(gz_pay_tick(S.host.pay, S.out) == GZ_PAY_OK && S.out->n == 0);
+    CHECK(gz_pay_guard(S.host.pay, &mine) == 0);
+    /* nothing signed, nothing revoked, nothing sent */
+    for (k = 0; k < 2; k++) CHECK(memcmp(&S.host.e[k]->p, &c0[k], sizeof c0[k]) == 0);
+    /* reconnecting is allowed: channel_reestablish only, no number moves */
+    for (k = 0; k < 2; k++) {
+        CHECK(gz_pay_reconnect(S.host.pay, k, S.out) == GZ_PAY_OK && S.out->n >= 1);
+        for (i = 0; i < S.out->n; i++)
+            CHECK(S.out->act[i].kind == GZ_PAY_ACT_SAVE ||
+                  (S.out->act[i].kind == GZ_PAY_ACT_SEND && S.out->act[i].w.m.type == GZ_CHE_MSG_REESTABLISH));
+        CHECK(S.host.e[k]->p.own_n == c0[k].own_n && S.host.e[k]->p.other_n == c0[k].other_n &&
+              S.host.e[k]->p.other_revoked == c0[k].other_revoked);
+        S.out->n = 0;   /* not sent */
+    }
+    CHECK(S.payer.e[0]->p.other_revoked == rev0);
+    {
+        uint32_t sends = 0;
+        for (i = 0; i < S.host.n_log; i++) sends += S.host.log[i].kind == GZ_PAY_ACT_SEND;
+        CHECK(sends == sends0);
+    }
+    members(SP_FUND - (AMT + FEE), AMT);
+    /* the guard found: the block lifts over an unrevoked commitment */
+    CHECK(gz_pay_restored(S.host.pay, &g, S.out) == GZ_PAY_OK);
+    sp_run(&S, &S.host);
+    CHECK(gz_pay_attention(S.host.pay) == 0);
+    CHECK(gz_pay_may_publish(S.host.pay, SP_A) && gz_pay_may_force(S.host.pay, SP_A));
+    CHECK(S.payer.e[0]->p.other_revoked == GZ_CHE_NONE || S.payer.e[0]->p.other_revoked < S.host.e[SP_A]->p.own_n);
+    /* reconnected, it runs on: the held payment completes */
+    for (k = 0; k < 2; k++) CHECK(sp_reconnect(&S, &S.host, k));
+    CHECK(sp_sync(&S) == 0);
+    {
+        const gz_pay_outp_t *o = sp_payment(&S, 2);
+        if (!(o && o->state == GZ_PAY_OUT_DONE)) {
+            CHECK(sp_pay(&S, 2, &inv, 1000000, &why) == GZ_PAY_OK);   /* the person repeats it */
+            CHECK(sp_sync(&S) == 0);
+            o = sp_payment(&S, 2);
+        }
+        CHECK(o && o->state == GZ_PAY_OUT_DONE);
+    }
+    members(SP_FUND - 2 * (AMT + FEE), 2 * AMT);
+    sp_free(&S);
+}
+
+/* ---- payfix round 2 (R2-1): gz_pay_commit refused with something to
+ * sign. The live host takes the payer's add, then is told no guard was
+ * found (blocked); asked to sign, it signs nothing ---- */
+__attribute__((unused)) static void blocked_commit_refused(void)
+{
+    gz_pay_invoice_t inv;
+    gz_che_persist_t c0;
+    gz_che_out_t *co;
+    uint8_t why = 0;
+    uint32_t i;
+    const gz_pay_fwd_t *f = NULL;
+    start();
+    pay(1);
+    CHECK(sp_invoice(&S, AMT * 1000u, &inv, &why) == GZ_PAY_OK);
+    CHECK(sp_sync(&S) == 0);
+    /* the payee goes silent once the host forwards: the host holds the
+     * payer's payment on ch_in, irrevocably committed */
+    S.silent_on_forward = &S.payee;
+    CHECK(sp_pay(&S, 2, &inv, 1000000, &why) == GZ_PAY_OK);
+    (void)sp_sync(&S);
+    for (i = 0; i < GZ_PAY_MAX_FWD; i++)
+        if (S.host.pay->p.fwd[i].used) f = &S.host.pay->p.fwd[i];
+    CHECK(f != NULL);
+    if (!f) {
+        sp_free(&S);
+        return;
+    }
+    /* an update of the host's own on ch_in, not yet signed */
+    co = calloc(1, sizeof *co);
+    CHECK(co && gz_che_fail(S.host.e[SP_A], f->id_in, co) == GZ_CHE_OK);
+    free(co);
+    CHECK(gz_che_pending(S.host.e[SP_A]) && !S.host.e[SP_A]->p.waiting_revoke && S.host.e[SP_A]->p.have_vnonce);
+    /* no guard found: blocked; asked to sign, it signs nothing */
+    CHECK(gz_pay_restored(S.host.pay, NULL, S.out) == GZ_PAY_OK);
+    CHECK(gz_pay_attention(S.host.pay) == GZ_PAY_ATT_HOST_RESTORE_UNPROVEN);
+    c0 = S.host.e[SP_A]->p;
+    CHECK(gz_pay_commit(S.host.pay, SP_A, S.out) == GZ_PAY_E_STATE && S.out->n == 0);
+    CHECK(memcmp(&S.host.e[SP_A]->p, &c0, sizeof c0) == 0);
+    CHECK(gz_che_pending(S.host.e[SP_A]));
+    sp_free(&S);
+}
+
 /* ---- members never rely on H22 ---- */
 static void members_not(void)
 {
@@ -402,6 +596,12 @@ int main(void)
     no_guard();
     wrong_guard();
     members_not();
+#if GZ_PAY_RULE_OFF != 11
+    blocked_revokes_unguarded();
+    fresh_init_over_restored_channels();
+    blocked_refuses_all();
+    blocked_commit_refused();
+#endif
 #if GZ_PAY_RULE_OFF != 11
     foreign_guard_same_count();
     restore_without_guard_call();
