@@ -3,6 +3,8 @@
 #define _POSIX_C_SOURCE 200809L
 #include <stdio.h>
 #include <stdlib.h>
+#include <errno.h>
+#include <stdint.h>
 #include <string.h>
 
 #include <openssl/crypto.h>
@@ -571,16 +573,44 @@ static int call(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *err, int
         return 200;
     }
     case GZ_API_C_DIAG_ENTRIES: {
+#define qfield(qn) (!strcmp(qn, "factory") ? "?factory" : !strcmp(qn, "lobby") ? "?lobby" : \
+                    !strcmp(qn, "channel") ? "?channel" : !strcmp(qn, "from") ? "?from" : "?to")
         /* 20.5: unlocked only (the server answers 423 while locked); redacted
          * unless level=full, which needs a fresh sign-in. The cursor is how
          * many newer entries to skip. */
-        const char *level = "redacted", *comp = NULL, *type = NULL;
+        const char *level = "redacted";
         size_t skip = 0, limit = 50;
+        gzpd_filter_t flt;
+        gzpd_filter_any(&flt);
         for (int i = 0; i < c->nquery; i++) {
             const char *qn = c->query_name[i], *qv = c->query_value[i];
             if (!strcmp(qn, "level")) level = qv;
-            else if (!strcmp(qn, "component")) comp = qv;
-            else if (!strcmp(qn, "type")) type = qv;
+            else if (!strcmp(qn, "component")) flt.component = qv;
+            else if (!strcmp(qn, "type")) flt.type = qv;
+            else if (!strcmp(qn, "factory") || !strcmp(qn, "lobby") || !strcmp(qn, "channel")) {
+                /* the trace's local number, alone or after its own prefix (fac_, lob_) */
+                const char *p = qv;
+                if ((qn[0] == 'f' && !strncmp(p, "fac_", 4)) || (qn[0] == 'l' && !strncmp(p, "lob_", 4))) p += 4;
+                char *end;
+                errno = 0;
+                unsigned long long k = strtoull(p, &end, 10);
+                if (!*p || *end || errno || k > INT64_MAX || *p < '0' || *p > '9') {
+                    gz_api_err_set(err, "bad_value", qfield(qn), NULL);
+                    return 400;
+                }
+                *(qn[0] == 'f' ? &flt.factory : qn[0] == 'l' ? &flt.lobby : &flt.channel) = (int64_t)k;
+            } else if (!strcmp(qn, "from") || !strcmp(qn, "to")) {
+                /* seconds since 1970 (UTC); to includes its whole second, as for exports */
+                char *end;
+                errno = 0;
+                unsigned long long s = strtoull(qv, &end, 10);
+                if (!*qv || *end || errno || *qv < '0' || *qv > '9' || s > 4102444800ull) {
+                    gz_api_err_set(err, "bad_value", qfield(qn), NULL);
+                    return 400;
+                }
+                if (qn[0] == 'f') flt.from_ms = s * 1000u;
+                else flt.to_ms = s * 1000u + 999u;
+            }
             else if (!strcmp(qn, "limit")) limit = (size_t)strtoul(qv, NULL, 10);
             else if (!strcmp(qn, "cursor")) {
                 char *end;
@@ -607,7 +637,11 @@ static int call(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *err, int
         int more = 0;
         gzd_read_stats_t st;
         memset(&st, 0, sizeof st);
-        if (gzpd_read_lines(v, full, comp, type, skip, limit, &lines, &n, &more, &st) != 0) {
+        if (flt.from_ms && flt.to_ms && flt.from_ms > flt.to_ms) {
+            gz_api_err_set(err, "bad_value", "?to", NULL);
+            return 400;
+        }
+        if (gzpd_read_lines(v, full, &flt, skip, limit, &lines, &n, &more, &st) != 0) {
             gz_api_err_set(err, "diagnostics_unreadable", NULL, NULL);
             return 500;
         }

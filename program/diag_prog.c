@@ -300,8 +300,16 @@ void gzpd_settings(gzpd_settings_t *o)
     o->dropped = gzd_dropped();
 }
 
+void gzpd_filter_any(gzpd_filter_t *f)
+{
+    memset(f, 0, sizeof *f);
+    f->factory = f->lobby = f->channel = -1;
+}
+
 typedef struct {
     int comp, type;       /* -1: any */
+    int64_t ids[3];       /* -1: any */
+    uint64_t from_ms, to_ms;
     size_t keep, n, head; /* a ring of the newest `keep` matching entries */
     gzd_entry_t *ring;
     uint64_t matched;
@@ -314,6 +322,11 @@ static int collect_cb(void *ctx, const gzd_entry_t *e)
         return 0;
     if (c->comp >= 0 && (e->type >= GZD_T__COUNT || gzd_types[e->type].component != c->comp))
         return 0;
+    for (int i = 0; i < 3; i++)
+        if (c->ids[i] >= 0 && e->ids[i] != c->ids[i])
+            return 0;
+    if ((c->from_ms && e->t_ms < c->from_ms) || (c->to_ms && e->t_ms > c->to_ms))
+        return 0;
     c->matched++;
     c->ring[c->head] = *e;
     c->head = (c->head + 1) % c->keep;
@@ -322,11 +335,22 @@ static int collect_cb(void *ctx, const gzd_entry_t *e)
     return 0;
 }
 
-int gzpd_read_lines(const gz_sc_vault_t *v, int full, const char *component, const char *type, size_t skip,
-                    size_t limit, char ***lines, size_t *n, int *more, gzd_read_stats_t *st)
+int gzpd_read_lines(const gz_sc_vault_t *v, int full, const gzpd_filter_t *f, size_t skip, size_t limit,
+                    char ***lines, size_t *n, int *more, gzd_read_stats_t *st)
 {
     collect_t c;
+    gzpd_filter_t any;
+    if (!f) {
+        gzpd_filter_any(&any);
+        f = &any;
+    }
+    const char *component = f->component, *type = f->type;
     memset(&c, 0, sizeof c);
+    c.ids[0] = f->factory;
+    c.ids[1] = f->lobby;
+    c.ids[2] = f->channel;
+    c.from_ms = f->from_ms;
+    c.to_ms = f->to_ms;
     *lines = NULL;
     *n = 0;
     *more = 0;

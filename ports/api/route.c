@@ -136,7 +136,7 @@ static const gz_route ROUTES[] = {
     S1(M_GET, "/api/v1/settings/diagnostics", H_CALL, GZ_API_C_DIAG_SETTINGS_GET, 0, NULL, NULL),
     S1(M_PATCH, "/api/v1/settings/diagnostics", H_CALL, GZ_API_C_DIAG_SETTINGS_PATCH, 0, S_DIAG_PATCH, NULL),
     /* reading (unlocked only): redacted unless level=full with a fresh sign-in */
-    S1(M_GET, "/api/v1/diagnostics/entries", H_CALL, GZ_API_C_DIAG_ENTRIES, 0, NULL, "level,component,type,cursor,limit"),
+    S1(M_GET, "/api/v1/diagnostics/entries", H_CALL, GZ_API_C_DIAG_ENTRIES, 0, NULL, "level,factory,lobby,channel,component,type,from,to,cursor,limit"),
     S1(M_POST, "/api/v1/diagnostics/erase", H_CALL, GZ_API_C_DIAG_ERASE, F_FRESH, S_DIAG_ERASE, NULL),
     S1(M_GET, "/api/v1/diagnostics/chains/{x}", H_CALL, GZ_API_C_DIAG_CHAIN, 0, NULL, "run,level"),
     S1(M_POST, "/api/v1/diagnostics/exports", H_CALL, GZ_API_C_DIAG_EXPORT, 0, S_DIAG_EXPORT, NULL),
@@ -507,6 +507,15 @@ static int check_query(gz_api_server *srv, gz_conn *c)
             size_t k, vl = strlen(v);
             int okc = vl == 32;
             for (k = 0; okc && k < vl; k++) okc = (v[k] >= '0' && v[k] <= '9') || (v[k] >= 'a' && v[k] <= 'f');
+            if (!okc) { gz_respond_error(srv, c, 400, "bad_value", fieldname, NULL); return 1; }
+        } else if (strcmp(n, "factory") == 0 || strcmp(n, "lobby") == 0 || strcmp(n, "channel") == 0) {
+            /* a local id; its form is the handler's to check (20.5) */
+            if (!gz_valid_id(v, 1, 64)) { gz_respond_error(srv, c, 400, "bad_value", fieldname, NULL); return 1; }
+        } else if (strcmp(n, "from") == 0 || strcmp(n, "to") == 0) {
+            /* seconds since 1970: digits only; the range is the handler's to check (20.5) */
+            size_t k, vl = strlen(v);
+            int okc = vl >= 1 && vl <= 12;
+            for (k = 0; okc && k < vl; k++) okc = v[k] >= '0' && v[k] <= '9';
             if (!okc) { gz_respond_error(srv, c, 400, "bad_value", fieldname, NULL); return 1; }
         } else if (strcmp(n, "type") == 0) {
             /* a diagnostic entry type: lowercase, digits, '.' and '_' (spec/diagnostics.md 8.2) */

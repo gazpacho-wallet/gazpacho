@@ -381,7 +381,7 @@ def check_api_requests(es, cp1, cp2):
           all("code" not in e for e in reqs if e["status"] < 400),
           "api.request: every refusal has its code from the API's list, no success has one (%s)" %
           sorted({(e["status"], e.get("code")) for e in reqs}))
-    check(len(bad_mode) == 1 and len(bad_comp) == 1,
+    check(len(bad_mode) == 1 and len(bad_comp) == 4,
           "api.request: the refused PATCH and the refused filter are one entry each, status 400 (%d, %d)" %
           (len(bad_mode), len(bad_comp)))
     pauses = [e for e in reqs if e["route"] == "/api/v1/pause"]
@@ -760,6 +760,20 @@ def main():
               "entries: filtered by component")
         cu, _ = socket_call(sdir, runtime, "GET", "/diagnostics/entries?component=nothing")
         check(cu == 400, "entries: an unknown component is refused (%s)" % cu)
+        # 20.5's other filters: the ids (the trace's number, alone or after its own prefix) and the time range
+        bad = [socket_call(sdir, runtime, "GET", "/diagnostics/entries?" + q) for q in
+               ("factory=x", "lobby=fac_3", "from=200&to=100")]
+        check([c for c, _ in bad] == [400, 400, 400] and
+              [b.get("error", {}).get("field", b.get("field")) for _, b in bad] == ["?factory", "?lobby", "?to"],
+              "entries: a bad id, an id with another kind's prefix and from after to are refused, each named (%s)"
+              % [(c, b) for c, b in bad])
+        cfa, efa = socket_call(sdir, runtime, "GET", "/diagnostics/entries?factory=fac_99999&limit=200")
+        cfu, efu = socket_call(sdir, runtime, "GET", "/diagnostics/entries?from=4000000000&limit=200")
+        cto, eto = socket_call(sdir, runtime, "GET", "/diagnostics/entries?from=0&to=%d&limit=200" % int(time.time() + 60))
+        check(cfa == 200 and efa.get("entries") == [] and cfu == 200 and efu.get("entries") == [] and
+              cto == 200 and len(eto.get("entries") or []) >= min(200, len(ents)),
+              "entries: an unknown factory and a future range match nothing; a range to now matches as many as no "
+              "range (%s %s %s)" % (cfa, cfu, len(eto.get("entries") or [])))
 
         codeb, gb = socket_call(sdir, runtime, "PATCH", "/settings/diagnostics", {"mode": "sometimes"})
         check(codeb == 400 and gb.get("error", {}).get("code", gb.get("code")) == "bad_value",

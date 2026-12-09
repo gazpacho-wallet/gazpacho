@@ -53,8 +53,14 @@ void gzpd_settings(gzpd_settings_t *o);
  * export key per call), filtered by component and type names (NULL: any).
  * v: the unlocked vault (dsk derived and wiped here). *lines is malloc'd,
  * each line too; *more is 1 when older entries match beyond them. 0 or -1. */
-int gzpd_read_lines(const gz_sc_vault_t *v, int full, const char *component, const char *type, size_t skip,
-                    size_t limit, char ***lines, size_t *n, int *more, gzd_read_stats_t *st);
+typedef struct {
+    const char *component, *type; /* names; NULL: any */
+    int64_t factory, lobby, channel; /* the trace's local numbers; -1: any */
+    uint64_t from_ms, to_ms;      /* wall time, inclusive; 0: open */
+} gzpd_filter_t;
+void gzpd_filter_any(gzpd_filter_t *f);
+int gzpd_read_lines(const gz_sc_vault_t *v, int full, const gzpd_filter_t *f, size_t skip, size_t limit,
+                    char ***lines, size_t *n, int *more, gzd_read_stats_t *st);
 void gzpd_free_lines(char **lines, size_t n);
 /* 20.5's erase: every segment deleted, the open one too; a new one starts
  * if the mode is on. 0 or -1; the counts of what went. */

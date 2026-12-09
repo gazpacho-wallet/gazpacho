@@ -35,6 +35,48 @@ static gzd_ref_t counters(uint64_t v, gzd_ref_t cause)
     return gzd_end(&e);
 }
 
+/* A program.counters entry about a factory, lobby and channel (-1: none). */
+static void ided(uint64_t v, int64_t f, int64_t l, int64_t ch)
+{
+    gzd_entry_t e;
+    if (!gzd_begin(&e, GZD_T_PROGRAM_COUNTERS, (gzd_ref_t){0, 0}))
+        return;
+    gzd_ids(&e, f, l, ch);
+    gzd_u64(&e, v);
+    gzd_u64(&e, v + 1);
+    gzd_u64(&e, v + 2);
+    gzd_end(&e);
+}
+
+/* 20.5's filters: how many program.counters entries match, each line checked for `want` (NULL: none). */
+static size_t filtered(const gz_sc_vault_t *v, int64_t f, int64_t l, int64_t ch, uint64_t from_ms, uint64_t to_ms,
+                       const char *want)
+{
+    gzpd_filter_t flt;
+    gzpd_filter_any(&flt);
+    flt.type = "program.counters";
+    flt.factory = f;
+    flt.lobby = l;
+    flt.channel = ch;
+    flt.from_ms = from_ms;
+    flt.to_ms = to_ms;
+    char **lines = NULL;
+    size_t n = 0;
+    int more = 0;
+    gzd_read_stats_t st;
+    memset(&st, 0, sizeof st);
+    if (gzpd_read_lines(v, 1, &flt, 0, 500, &lines, &n, &more, &st) != 0)
+        return (size_t)-1;
+    for (size_t i = 0; want && i < n; i++)
+        if (!strstr(lines[i], want)) {
+            printf("  %s not in %s\n", want, lines[i]);
+            n = (size_t)-2;
+            break;
+        }
+    gzpd_free_lines(lines, n == (size_t)-2 ? 0 : n);
+    return n;
+}
+
 static void wallet_call(uint64_t amount, uint64_t fee)
 {
     gzd_entry_t e;
@@ -173,6 +215,35 @@ int main(void)
         CHECK(strstr(man, "\"settings\":{\"diagnostics\":\"on\",\"source\":\"command_line\",\"timed\":false,"
                           "\"chain_servers\":2,\"interface\":false}") != NULL);
         CHECK(strstr(man, "127.0.0.1") == NULL && strstr(man, "http") == NULL && strstr(man, ROOT) == NULL);
+    }
+
+    /* 20.5's filters: factory, lobby, channel and the wall-time range, each alone and together */
+    {
+        ided(1, 7, -1, -1);
+        ided(2, 7, -1, -1);
+        ided(3, 7, 3, -1);
+        ided(4, -1, 3, 9);
+        gzd_test_flush();
+        /* the next whole second, so that from/to in seconds split the two groups exactly */
+        uint64_t now = gzp_wall_ms();
+        uint64_t next = (now / 1000u + 1u) * 1000u;
+        while (gzp_wall_ms() < next)
+            ;
+        ided(5, 8, -1, -1);
+        ided(6, 8, -1, -1);
+        gzd_test_flush();
+        CHECK(filtered(v, 7, -1, -1, 0, 0, "\"factory\":7,") == 3);
+        CHECK(filtered(v, -1, 3, -1, 0, 0, "\"lobby\":3,") == 2);
+        CHECK(filtered(v, -1, -1, 9, 0, 0, "\"channel\":9") == 1);
+        CHECK(filtered(v, 7, 3, -1, 0, 0, "\"factory\":7,\"lobby\":3,") == 1);
+        CHECK(filtered(v, 8, -1, -1, 0, 0, NULL) == 2);
+        CHECK(filtered(v, 99, -1, -1, 0, 0, NULL) == 0);
+        /* from the split second: only the later two of the six; to the second before it: none of them */
+        size_t all = filtered(v, -1, -1, -1, 0, 0, NULL);
+        CHECK(filtered(v, -1, -1, -1, next, 0, "\"factory\":8,") == 2);
+        CHECK(filtered(v, 8, -1, -1, 0, next - 1, NULL) == 0);
+        CHECK(filtered(v, -1, -1, -1, 0, next - 1, NULL) == all - 2);
+        CHECK(filtered(v, -1, -1, -1, next, next + 999, NULL) == 2);
     }
 
     /* lock: the kept export wiped; a stop too (at the end) */
