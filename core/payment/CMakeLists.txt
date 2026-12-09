@@ -3,17 +3,18 @@
 #
 #   gazpacho_payment   the payee, the payer and the host's forwarding, on
 #                      the channel engines (core/channel). No key, no I/O;
-#                      the onion (SL2-C4b) and the randomness are ports.
+#                      the onion and the randomness are ports, the onion's
+#                      bound to core/onion by pay_onion.c (SL2-C4b).
 
 set(GZ_PAY_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 set(GZ_PAY_TESTS ${PROJECT_SOURCE_DIR}/tests/payment)
 set(GZ_PAY_SOURCES ${GZ_PAY_DIR}/pay_engine.c ${GZ_PAY_DIR}/pay_payee.c ${GZ_PAY_DIR}/pay_payer.c
-    ${GZ_PAY_DIR}/pay_forward.c ${GZ_PAY_DIR}/pay_back.c)
+    ${GZ_PAY_DIR}/pay_forward.c ${GZ_PAY_DIR}/pay_back.c ${GZ_PAY_DIR}/pay_onion.c)
 
 add_library(gazpacho_payment STATIC ${GZ_PAY_SOURCES})
 set_target_properties(gazpacho_payment PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 target_include_directories(gazpacho_payment PUBLIC ${GZ_PAY_DIR}/include)
-target_link_libraries(gazpacho_payment PUBLIC gazpacho_channel)
+target_link_libraries(gazpacho_payment PUBLIC gazpacho_channel gazpacho_onion)
 target_compile_options(gazpacho_payment PRIVATE ${GZ_NEW_CODE_WARNINGS} -pedantic -Wvla)
 
 # The three-node simulator (payer, host, payee; tests/payment/sim_pay.h):
@@ -32,7 +33,7 @@ function(gz_pay_test name src)
     set_target_properties(${name}_off${rule} PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
     target_include_directories(${name}_off${rule} PRIVATE ${GZ_PAY_DIR}/include ${GZ_PAY_TESTS}
                                ${PROJECT_SOURCE_DIR}/tests/channel)
-    target_link_libraries(${name}_off${rule} PRIVATE gazpacho_channel gazpacho_signer)
+    target_link_libraries(${name}_off${rule} PRIVATE gazpacho_channel gazpacho_onion gazpacho_signer)
     target_compile_definitions(${name}_off${rule} PRIVATE GZ_PAY_RULE_OFF=${rule} GZ_PAY_TEST_RULE_OFF_BUILD)
     target_compile_options(${name}_off${rule} PRIVATE ${GZ_NEW_CODE_WARNINGS})
     add_test(NAME ${name}_off${rule} COMMAND ${name}_off${rule})
@@ -50,3 +51,5 @@ foreach(node 0 1 2)
     add_test(NAME test_payment_back_matrix_${node}_${outcome} COMMAND test_payment_back matrix ${node} ${outcome})
   endforeach()
 endforeach()
+# SL2-C4b: payments through the BOLT 4 onion (core/onion), end to end
+gz_pay_test(test_payment_onion test_payment_onion.c)
