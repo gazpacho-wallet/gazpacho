@@ -164,3 +164,14 @@ j1-bundle-child ## exit_engine.c ## return memcmp(c, child.data, GZ_XE_CHILD_LEN
 j1-bundle-kind ## exit_engine.c ## if (kind.data[0] != GZ_XE_KIND_PAYOUT && kind.data[0] != GZ_XE_KIND_DISTRIBUTION) return 0; ## (void)0;
 j1-keep-held ## exit_engine.c ## case GZ_XE_REC_PAYOUTS_HELD: case GZ_XE_REC_FORCE_PLAN: ## case GZ_XE_REC_FORCE_PLAN:
 j1-keep-dead ## exit_engine.c ##         return !factory_ended_or_dead; ##         return 1;
+# W1, W2 (DESIGN-2-BUILD.md 4.1): the payout procedure and its conflict package
+w1-auto-start-off ## exit_engine.c ## if (x->have_held && x->tip >= x->plan.end_height) return start(x, NULL, GZ_XE_WHY_PAYOUT, 0, out); ## if (0) return start(x, NULL, GZ_XE_WHY_PAYOUT, 0, out);
+w1-auto-start-early ## exit_engine.c ## if (x->have_held && x->tip >= x->plan.end_height) return start( ## if (x->have_held && x->tip + 1u >= x->plan.end_height) return start(
+w1-distribution-skipped ## exit_engine.c ##     for (k = 0; k < L; k++) {\n        if (node_conf(x, k) >= 1) continue; ##     for (k = 1; k < L; k++) {\n        if (node_conf(x, k) >= 1) continue;
+w1-no-rebroadcast ## exit_engine.c ##     if (!x->pst[j].bcast_known || x->pst[j].last_bcast != x->tip) return send_pay(x, j, NULL, 0, out);\n    return GZ_OK; ##     return GZ_OK;
+w1-buried-early ## exit_engine.c ## if (c >= x->plan.c.B && now < GZ_XE_ST_BURIED) ## if (c >= 1 && now < GZ_XE_ST_BURIED)
+w1-ended-no-outputs ## exit_engine.c ## if (n && (v = put_hdr(&e, EN_OUTPUTS, 45u * n)) != NULL) ## if (0 && (v = put_hdr(&e, EN_OUTPUTS, 45u * n)) != NULL)
+w1-leaf-skip ## exit_engine.c ##     if (node_conf(x, L) == 0) return step_due(x, L, out); ##     if (node_conf(x, L) == 0) return GZ_OK;
+w1-load-held-twice ## exit_engine.c ## if (x->have_held || x->started || !gz_xe_held_decode(s.data, s.len, &x->held)) return GZ_ERR_CORRUPT; ## if (!gz_xe_held_decode(s.data, s.len, &x->held)) return GZ_ERR_CORRUPT;
+w1-resume-pay ## exit_engine.c ##             if ((st = send_pay(x, j, NULL, 0, out)) != GZ_OK) return st;\n            x->pst[j].bcast_known = 0; ##             x->pst[j].bcast_known = 0;
+# survivor: w1-held-fits-member (not listed) held_fits compares the held leaf transaction with the plan's own, which is the member's: another member's set fails there first
