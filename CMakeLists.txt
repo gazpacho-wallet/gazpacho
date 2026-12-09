@@ -548,6 +548,9 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME journal_crosscheck
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/journal/crosscheck.py
             $<TARGET_FILE:gz-journal> 10000 1)
+  # Every journal record type number is used once (spec/journal.md 9 and the code's constants).
+  add_test(NAME journal_codes_unique
+    COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-journal-codes.py ${CMAKE_CURRENT_SOURCE_DIR})
   # The tool's verdicts and exit codes; its dump never prints record bytes.
   add_test(NAME journal_tool
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/journal/test_tool.py
