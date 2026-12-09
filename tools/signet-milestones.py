@@ -114,13 +114,16 @@ UA = {"User-Agent": "gazpacho-test"}
 # ---------------------------------------------------------------- milestones
 
 class Milestone:
-    def __init__(self, name, members, fund_sat, signet_ready, why, about):
+    def __init__(self, name, members, fund_sat, signet_ready, why, about, built=True):
         self.name, self.members, self.fund_sat = name, members, fund_sat
         self.signet_ready, self.why, self.about = signet_ready, why, about
+        self.built = built          # False: a placeholder; refused on signet, skipped (exit 77) on regtest
 
 
 NEEDS_P5 = ("the host's deeper sweeps (E-15, E-25, H_leaf) and the spare liquidity after 144 blocks need P5's "
             "recover call (#181): without it those coins stay in the tree")
+
+NOT_BUILT_CLOSE = "the cooperative close (S14, spec/close.md #210) is not built yet"
 
 MILESTONES = {
     "s12": Milestone("s12", 0, 0, True, "", "S12 probe (regtest: and steps 2-3)"),
@@ -131,6 +134,7 @@ MILESTONES = {
     "s6": Milestone("s6", 4, 100000, True, "", "F7 S6 funded too late, host + 4"),
     "s9": Milestone("s9", 4, 100000, True, "", "F8 S9 abort after partials, host + 4"),
     "s10": Milestone("s10", 4, 100000, True, "", "F9 S10 an ack withheld, host + 4"),
+    "close": Milestone("close", 4, 100000, False, NOT_BUILT_CLOSE, "F10 S14 cooperative close, host + 4", built=False),
 }
 
 
@@ -931,6 +935,7 @@ def member_ledger(ctx):
     root = parse_tx(bytes.fromhex(tr[0]["tx"]))
     sweeps = {s["node"]: s for s in rec.get("sweeps", [])}
     roles = rec.get("roles", {})
+    remainder = rec.get("tree_left", [])
     out = {}
     for name in sorted(rec["plans"], key=num):
         k = idx[name]
@@ -946,7 +951,18 @@ def member_ledger(ctx):
             on = chain.confirmations(tr[path[-1]]["txid"]) >= 1
             row.update(ended="tree", leaf=tr[path[-1]]["txid"], leaf_on_chain=on,
                        leaf_outputs=[o["value"] for o in leaf["outputs"]])
-            ok = True
+            # What is left for this member, to the satoshi: its leaf's channel and spare outputs if its leaf
+            # is on chain; else the output of the last confirmed step of its path that leads to it.
+            if on:
+                mine = [(tr[path[-1]]["txid"], v) for v, o in enumerate(leaf["outputs"]) if o["script"] != P2A]
+                ok = [leaf["outputs"][v]["value"] for _, v in mine] == [CHANNEL_SAT, CHANNEL_SAT]
+            else:
+                j = max(n for n, i in enumerate(path) if chain.confirmations(tr[i]["txid"]) >= 1)
+                mine = [(tr[path[j]]["txid"], int(tr[path[j + 1]]["vout"]))]
+                ok = True
+            rem = {(o["txid"], o["vout"]): o["value"] for o in remainder}
+            ok = ok and all(m in rem for m in mine)
+            row.update(left=[{"outpoint": "%s:%d" % m, "sat": rem.get(m)} for m in mine])
         elif c in sweeps:
             s = sweeps[c]
             row.update(ended="host_sweep", sweep=s["txid"], back=s["out"], fee=s["fee"])
@@ -956,9 +972,9 @@ def member_ledger(ctx):
             ok = False
         rec.check(ok, "member %s (%s, tree member %d, depth %d): root output %d of %d sat %s" % (
             name, row["role"] or "-", k, row["depth"], vout, value,
-            "spent by its branch's kickoff %s; its leaf %s %s, outputs %s sat" % (
+            "spent by its branch's kickoff %s; its leaf %s %s; left for it in the tree (P5): %s" % (
                 (row.get("spent_by") or "")[:16], (row.get("leaf") or "")[:16],
-                "on chain" if row.get("leaf_on_chain") else "not on chain", row.get("leaf_outputs"))
+                "on chain" if row.get("leaf_on_chain") else "not on chain", row.get("left"))
             if row["ended"] == "tree" else
             "swept by the host's %s: %s back + %s fee = %s" % ((row.get("sweep") or "")[:16], row.get("back"), row.get("fee"),
                                                              (row.get("back") or 0) + (row.get("fee") or 0))
@@ -1028,6 +1044,8 @@ def host_root_sweep(ctx, w, owed_check=None):
         for x in f["spend"]:
             if not unspent(int(x["node"])):
                 continue
+            if not rec.check(chain.tip() == L - 1, "the tip is still L - 1 before sending node %s's spend early" % x["node"]):
+                break       # a block came in: these spends would be final now; send nothing early
             res = chain.broadcast(x["tx"])
             rec.check(not any(ok for _, ok, _ in res) and all("non-final" in a for _, _, a in res),
                       "at tip L - 1 every server refuses the host's spend of node %s as non-final (%s)"
@@ -1040,11 +1058,16 @@ def host_root_sweep(ctx, w, owed_check=None):
         sent = []
         for x in o["spend"]:
             i = int(x["node"])
+            txid = parse_tx(bytes.fromhex(x["tx"]))["txid"]
             if not unspent(i):
-                rec.log("host", "root output %s (node %d) already spent by a member's path: not swept" % (x["vout"], i))
+                by = (chain.outspend(root, int(tr[i]["vout"])) or {}).get("txid")
+                if by == txid:   # the host's own spend, already sent (a resume): it is the sweep
+                    sent.append({"node": i, "txid": txid, "out": int(x["out"]), "fee": int(x["fee"]), "locktime": int(x["locktime"])})
+                    rec.log("host", "timeout spend of root output %s already on chain: %s" % (x["vout"], txid))
+                else:
+                    rec.log("host", "root output %s (node %d) already spent by %s (a member's path): not swept" % (x["vout"], i, by))
                 continue
             res = chain.broadcast(x["tx"])
-            txid = parse_tx(bytes.fromhex(x["tx"]))["txid"]
             rec.check(any(ok for _, ok, _ in res), "the host's spend of node %d is taken (%s)" % (i, txid))
             sent.append({"node": i, "txid": txid, "out": int(x["out"]), "fee": int(x["fee"]), "locktime": int(x["locktime"])})
             rec.log("host", "timeout spend of root output %s: %s, %s sat back, fee %s, lock time %s"
@@ -1084,14 +1107,43 @@ def run_ledger(ctx, standin):
     if change:
         a += ["--expect", "change=%d" % sum(o["value"] for o in change)]
     rec.state["values"]["change_sat"] = sum(o["value"] for o in change)
-    if standin:
-        # Stand-in only (regtest): the deeper outputs wait for P5's sweeps; they are listed, not lost.
-        a.append("--allow-unnamed")
+    left = tree_left(ctx)
+    if left:
+        # What the host cannot sweep yet (regtest only: P5's deeper and spare sweeps): every unspent
+        # non-anchor output of a confirmed tree transaction, named and pinned to the satoshi; anything else
+        # left (a stranger's script) fails the ledger.
+        if not rec.check(standin, "nothing is left in the tree of a factory the run recovers whole"):
+            raise RuntimeError("tree outputs left")
+        for o in left:
+            a += ["--group", "tree=" + o["script"]]
+        a += ["--expect", "tree=%d" % sum(o["value"] for o in left)]
     rc, out = ledger(ctx, a, ctx.m.name)
-    left = re.findall(r"^\s*(\S+)\s+left\s+(\d+)", out, re.M)
-    rec.check(rc == 0, "ledger: funding output %d sat = tree fees + anchors + the host's spends' fees + %d sat back, "
-              "from both servers' confirmed transactions alone (%s)" % (rec["amount"], back, out.strip().splitlines()[-1][:160] if out.strip() else ""))
-    rec.finish("ledger", ledger_left=left)
+    groups = {g: int(v) for g, v in re.findall(r"^group (\S+) (\d+)$", out, re.M)}
+    rec.check(rc == 0, "ledger: funding output %d sat = tree fees + anchors + the host's spends' fees + %d sat back%s, "
+              "from both servers' confirmed transactions alone (%s)" % (
+                  rec["amount"], back, " + %d sat left in the tree (P5)" % sum(o["value"] for o in left) if left else "",
+                  out.strip().splitlines()[-1][:160] if out.strip() else ""))
+    rec.check(groups.get("tree", 0) == sum(o["value"] for o in left) and groups.get("host") == back,
+              "ledger groups: host %s = %d, tree %s = %d" % (groups.get("host"), back, groups.get("tree", 0), sum(o["value"] for o in left)))
+    rec.finish("ledger", ledger_groups=groups, tree_left=left, tree_left_sat=sum(o["value"] for o in left))
+
+
+def tree_left(ctx):
+    """Every unspent output of a confirmed transaction of the held tree, anchors (P2A) and OP_RETURN aside:
+    [{txid, vout, value, script, node}]. Read from the held tree and the chain's spends."""
+    rec, chain = ctx.rec, ctx.chain
+    out = []
+    for i, x in sorted(tree(rec).items()):
+        if chain.confirmations(x["txid"]) < 1:
+            continue
+        tx = parse_tx(bytes.fromhex(x["tx"]))
+        for v, o in enumerate(tx["outputs"]):
+            if o["script"] == P2A or o["script"].startswith("6a"):
+                continue
+            if (chain.outspend(x["txid"], v) or {}).get("spent"):
+                continue
+            out.append({"txid": x["txid"], "vout": v, "value": o["value"], "script": o["script"], "node": i})
+    return out
 
 
 def run_s1(ctx):
@@ -1291,15 +1343,24 @@ def leave_alone_crash(ctx, ww, ps, s2, crash):
         p2.wait_for(r"command-result id=\S* status=202", timeout=ctx.slow(60, 600))
         p.p.kill()
         p.exit_code(10)
-        rec.log(crash, "CRASH: killed (SIGKILL) while %s's exit runs" % s2, chain.tip())
         out["killed_tip"] = chain.tip()
+        rec.log(crash, "CRASH: killed (SIGKILL) while %s's exit runs" % s2, out["killed_tip"])
+        end = time.time() + ctx.slow(120, 3600)
+        while time.time() < end and chain.tip() < out["killed_tip"] + 1:   # a block later (leave_alone mines)
+            time.sleep(1)
+        out["p"] = ww.member(crash, *member_args(chain))
+        out["started_tip"] = chain.tip()
+        rec.log(crash, "CRASH: started again", out["started_tip"])
 
     th = threading.Thread(target=crash_it, daemon=True)
     th.start()
     leave_alone(ctx, ps[s2], s2, "S2")
-    th.join(60)
-    rec.check("killed_tip" in out, "CRASH %s: killed during %s's exit" % (crash, s2))
-    p = ww.member(crash, *member_args(chain))
+    th.join(ctx.slow(180, 3700))
+    s2_end = max(x["block"] or 0 for x in rec["leave-S2"])
+    rec.check("p" in out and out["started_tip"] < s2_end,
+              "CRASH %s: killed during %s's exit (tip %s) and started again a block later (tip %s), before that exit "
+              "ended (block %d)" % (crash, s2, out.get("killed_tip"), out.get("started_tip"), s2_end))
+    p = out.get("p") or ww.member(crash, *member_args(chain))
     ok = chain.wait_until(lambda: slice1.has(p, r"lobby scope=%s role=member state=%d\b" % (rec["tag"], ACTIVE)),
                           "restarted", timeout=ctx.slow(60, 1800), step=2)
     rec.check(lobby.started(p) and ok, "CRASH %s: started again, it shows the factory Active from its journal" % crash)
@@ -1556,7 +1617,7 @@ class Ctx:
 
 def listing(chain):
     for k, m in MILESTONES.items():
-        ready = m.signet_ready or chain != "signet"
+        ready = m.built and (m.signet_ready or chain != "signet")
         print("%-5s %-45s %s" % (k, m.about, "ready" if ready else "NOT on %s: %s" % (chain, m.why)))
 
 
@@ -1595,6 +1656,14 @@ def main():
             ap.error("%s does not run on signet yet: %s" % (m.name, m.why))
         if os.path.basename(args.chain_tool) == "gz-chain-test":
             ap.error("signet uses gz-chain, not gz-chain-test")
+    if not m.built:
+        # A placeholder (F10): nothing starts, no chain, no coin; the reason is recorded and the run skipped.
+        os.makedirs(args.out, exist_ok=True)
+        res = {"milestone": m.name, "chain": args.chain, "result": "skipped", "why": m.why, "failures": [], "values": {}}
+        with open(os.path.join(args.out, "results.json"), "w") as f:
+            json.dump(res, f, indent=2, sort_keys=True)
+        Record(args.out).log("driver", "%s skipped: %s (nothing started, no coin moved)" % (m.name, m.why))
+        return 77
     resumed = os.path.exists(os.path.join(args.out, "state.json"))
     if args.chain == "regtest" and resumed:
         ap.error("a regtest run does not resume (its chain is gone): give a new --out")
