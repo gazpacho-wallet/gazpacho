@@ -1,0 +1,506 @@
+/* The channel engine (spec/channel.md 9; SL2-B4a1, SL2-B4a2): see
+ * gazpacho/channel_engine.h. Built on tentative owner decisions
+ * (2026-12-07); to be compared with the owner's final answers. */
+#include "gazpacho/channel_engine.h"
+#include "gazpacho/channel_rules.h"
+
+#include <string.h>
+
+#define CHE_MAGIC 0x63686531u   /* "che1" */
+
+static gz_ch_side_t me(const gz_che_t *e) { return e->cfg.role; }
+static gz_ch_side_t them(const gz_che_t *e) { return e->cfg.role == GZ_CH_SIDE_HOST ? GZ_CH_SIDE_MEMBER : GZ_CH_SIDE_HOST; }
+
+/* ---- the output list ---- */
+
+static void out_reset(gz_che_out_t *out)
+{
+    memset(out, 0, sizeof *out);
+}
+
+static void out_save(gz_che_out_t *out, uint32_t records)
+{
+    gz_che_act_t *a = &out->act[out->n++];
+    a->kind = GZ_CHE_ACT_SAVE;
+    a->records = records;
+}
+
+static gz_che_msg_t *out_send(gz_che_out_t *out, uint8_t type)
+{
+    gz_che_act_t *a = &out->act[out->n++];
+    a->kind = GZ_CHE_ACT_SEND;
+    a->msg.type = type;
+    return &a->msg;
+}
+
+/* The saved state goes with the batch: what this call leaves. Rule 11
+ * (SAVE_FIRST) off: the batch is written after the sends. */
+static void out_done(gz_che_t *e, gz_che_out_t *out)
+{
+    out->snap = e->p;
+    if (!GZ_CH_RULE(GZ_CH_RULE_SAVE_FIRST) && out->n > 1 && out->act[0].kind == GZ_CHE_ACT_SAVE) {
+        gz_che_act_t save = out->act[0];
+        uint32_t i;
+        for (i = 1; i < out->n; i++) out->act[i - 1] = out->act[i];
+        out->act[out->n - 1] = save;
+    }
+}
+
+static void scratch_clear(gz_che_t *e)
+{
+    memset(&e->st, 0, sizeof e->st);
+    memset(&e->commit, 0, sizeof e->commit);
+    memset(e->htlc, 0, sizeof e->htlc);
+}
+
+/* ---- points by number ---- */
+
+static gz_che_pt_t *pt_find(gz_che_pt_t *t, uint64_t n)
+{
+    size_t i;
+    for (i = 0; i < 4; i++)
+        if (t[i].used && t[i].n == n) return &t[i];
+    return NULL;
+}
+
+/* Keep `n`'s entry, replacing the lowest number when full. */
+static gz_che_pt_t *pt_put(gz_che_pt_t *t, uint64_t n)
+{
+    gz_che_pt_t *s = pt_find(t, n);
+    size_t i;
+    for (i = 0; i < 4 && !s; i++)
+        if (!t[i].used) s = &t[i];
+    for (i = 0; i < 4 && !s; i++)
+        if (!s || t[i].n < s->n) s = &t[i];
+    if (!s) s = &t[0];
+    memset(s, 0, sizeof *s);
+    s->used = 1;
+    s->n = n;
+    return s;
+}
+
+/* The point of `side`'s commitment n. */
+static int point_of(gz_che_t *e, gz_ch_side_t side, uint64_t n, uint8_t point[33])
+{
+    gz_che_pt_t *t;
+    if (side == them(e)) {
+        t = pt_find(e->p.their_pt, n);
+        if (!t) return 0;
+        memcpy(point, t->point, 33);
+        return 1;
+    }
+    if (me(e) == GZ_CH_SIDE_MEMBER) return e->cfg.signer.point(e->cfg.signer.ctx, n, point) == 0;
+    t = pt_find(e->p.my_pt, n);
+    if (!t) return 0;
+    memcpy(point, t->point, 33);
+    return 1;
+}
+
+/* The host draws its random secret for n (CH-OP-3); journaled (local_secret)
+ * in the batch before the message that carries its point. */
+static int host_draw(gz_che_t *e, uint64_t n)
+{
+    gz_che_pt_t *t = pt_find(e->p.my_pt, n);
+    if (t) return 1;
+    t = pt_put(e->p.my_pt, n);
+    if (e->cfg.signer.host_secret(e->cfg.signer.ctx, t->secret, t->point) != 0) {
+        memset(t, 0, sizeof *t);
+        return 0;
+    }
+    return 1;
+}
+
+/* ---- the update log and BOLT 2's accounting (9.1) ---- */
+
+/* Whether update `u` belongs in the next commitment of `side`: the
+ * broadcaster's own updates once the other side has acknowledged them, the
+ * other side's as soon as they are received (they precede the signature
+ * that covers them). Seen from this side: in our next, theirs all and ours
+ * acknowledged (o_ack); in theirs, ours all and theirs we acknowledged
+ * (m_ack). */
+static int incl(const gz_che_t *e, const gz_che_upd_t *u, gz_ch_side_t side)
+{
+    if (side == me(e)) return u->from != me(e) ? 1 : u->o_ack;
+    return u->from == me(e) ? 1 : u->m_ack;
+}
+
+/* used from SL2-B4a2 on (fulfil) */
+static inline gz_che_upd_t *find_add(gz_che_t *e, gz_ch_side_t from, uint64_t id)
+{
+    uint32_t i;
+    for (i = 0; i < e->p.n_upd; i++)
+        if (e->p.upd[i].kind == GZ_CHE_ADD && e->p.upd[i].from == from && e->p.upd[i].id == id) return &e->p.upd[i];
+    return NULL;
+}
+
+static const gz_che_upd_t *find_removal(const gz_che_t *e, const gz_che_upd_t *add)
+{
+    uint32_t i;
+    for (i = 0; i < e->p.n_upd; i++) {
+        const gz_che_upd_t *u = &e->p.upd[i];
+        if (u->kind != GZ_CHE_ADD && u->from != add->from && u->id == add->id) return u;
+    }
+    return NULL;
+}
+
+/* The state of `side`'s next commitment n from the log; 0 when it does not
+ * hold (a balance below zero, too many payments, a point missing). */
+static int build_state(gz_che_t *e, gz_ch_side_t side, uint64_t n, gz_ch_state_t *st)
+{
+    uint64_t plus = 0, minus = 0;
+    uint32_t i, k, j;
+    uint8_t pt[33];
+    *st = e->cfg.base;
+    st->n_htlcs = 0;
+    memset(st->htlcs, 0, sizeof st->htlcs);
+    for (i = 0; i < e->p.n_upd; i++) {
+        const gz_che_upd_t *u = &e->p.upd[i], *r;
+        if (u->kind != GZ_CHE_ADD || !incl(e, u, side)) continue;
+        r = find_removal(e, u);
+        if (r && incl(e, r, side)) {   /* resolved: a fulfil moves the amount to the receiver */
+            if (u->from == GZ_CH_SIDE_MEMBER) minus += u->amount;
+            else plus += u->amount;
+            continue;
+        }
+        if (u->from == GZ_CH_SIDE_MEMBER) minus += u->amount;
+        if (st->n_htlcs == GZ_CH_MAX_HTLC) return 0;
+        st->htlcs[st->n_htlcs].amount = u->amount;
+        st->htlcs[st->n_htlcs].cltv_expiry = u->cltv;
+        memcpy(st->htlcs[st->n_htlcs].payment_hash, u->hash, 32);
+        st->htlcs[st->n_htlcs].offered_by_host = u->from == GZ_CH_SIDE_HOST;
+        st->n_htlcs++;
+    }
+    /* a fixed order, the same on both sides: the host's offers first, by id */
+    for (k = 1; k < st->n_htlcs; k++)
+        for (j = k; j > 0; j--) {
+            gz_ch_htlc_t *a = &st->htlcs[j - 1], *b = &st->htlcs[j], t;
+            int swap = a->offered_by_host < b->offered_by_host ||
+                       (a->offered_by_host == b->offered_by_host &&
+                        (a->amount > b->amount || (a->amount == b->amount && memcmp(a->payment_hash, b->payment_hash, 32) > 0)));
+            if (!swap) break;
+            t = *a;
+            *a = *b;
+            *b = t;
+        }
+    if (e->p.member_base + plus < minus) return 0;
+    st->member_balance = e->p.member_base + plus - minus;
+    if (!point_of(e, side, n, pt)) return 0;
+    memcpy(st->pcp_host, pt, 33);
+    memcpy(st->pcp_member, pt, 33);
+    return 1;
+}
+
+static uint32_t count_way(const gz_che_t *e, gz_ch_side_t from)
+{
+    uint32_t i, c = 0;
+    for (i = 0; i < e->p.n_upd; i++) {
+        const gz_che_upd_t *u = &e->p.upd[i];
+        if (u->kind == GZ_CHE_ADD && u->from == from && !find_removal(e, u)) c++;
+    }
+    return c;
+}
+
+int gz_che_pending(const gz_che_t *e)
+{
+    uint32_t i;
+    for (i = 0; i < e->p.n_upd; i++)
+        if (incl(e, &e->p.upd[i], them(e)) && !e->p.upd[i].o_sig) return 1;
+    return 0;
+}
+
+uint64_t gz_che_member_balance(const gz_che_t *e) { return e->p.own_state.member_balance; }
+
+/* ---- the engine ---- */
+
+static gz_che_err_t fail(gz_che_t *e, gz_che_out_t *out)
+{
+    e->p.failed = 1;
+    scratch_clear(e);
+    out_reset(out);
+    out_done(e, out);
+    return GZ_CHE_E_FAILED;
+}
+
+gz_che_err_t gz_che_init(gz_che_t *e, const gz_che_config_t *cfg)
+{
+    if (!e || !cfg || !cfg->ctx || (cfg->role != GZ_CH_SIDE_HOST && cfg->role != GZ_CH_SIDE_MEMBER) ||
+        !cfg->signer.vnonce || !cfg->signer.sign_other || !cfg->signer.complete || !cfg->signer.check_secret ||
+        (cfg->role == GZ_CH_SIDE_MEMBER && (!cfg->signer.point || !cfg->signer.member_secret)) ||
+        (cfg->role == GZ_CH_SIDE_HOST && !cfg->signer.host_secret))
+        return GZ_CHE_E_ARG;
+    memset(e, 0, sizeof *e);
+    e->cfg = *cfg;
+    e->p.magic = CHE_MAGIC;
+    e->p.role = (uint8_t)cfg->role;
+    e->p.own_n = e->p.other_n = e->p.other_revoked = GZ_CHE_NONE;
+    return GZ_CHE_OK;
+}
+
+gz_che_err_t gz_che_restore(gz_che_t *e, const gz_che_config_t *cfg, const gz_che_persist_t *saved)
+{
+    gz_che_err_t r;
+    if (!saved || saved->magic != CHE_MAGIC || saved->role != (uint8_t)(cfg ? cfg->role : 0)) return GZ_CHE_E_ARG;
+    r = gz_che_init(e, cfg);
+    if (r != GZ_CHE_OK) return r;
+    e->p = *saved;
+    return GZ_CHE_OK;
+}
+
+/* The stand-in opening: points 0 and 1 (the host draws and journals its
+ * secrets first), the verification nonce for commitment 0. */
+gz_che_err_t gz_che_start(gz_che_t *e, gz_che_out_t *out)
+{
+    gz_che_msg_t *m;
+    uint8_t vn[66];
+    if (!e || !out) return GZ_CHE_E_ARG;
+    out_reset(out);
+    if (e->p.failed || (e->p.open_flags & 1)) return GZ_CHE_E_STATE;
+    if (me(e) == GZ_CH_SIDE_HOST) {
+        if (!host_draw(e, 0) || !host_draw(e, 1)) return GZ_CHE_E_SIGNER;
+        out_save(out, GZ_CHE_REC_LOCAL);
+    }
+    if (e->cfg.signer.vnonce(e->cfg.signer.ctx, 0, vn) != 0) return GZ_CHE_E_SIGNER;
+    m = out_send(out, GZ_CHE_MSG_OPEN);
+    if (!point_of(e, me(e), 0, m->point) || !point_of(e, me(e), 1, m->point1)) return GZ_CHE_E_SIGNER;
+    memcpy(m->vnonce, vn, 66);
+    e->p.open_flags |= 1;
+    out_done(e, out);
+    return GZ_CHE_OK;
+}
+
+/* Sign the other side's next commitment (CN-10, CN-12, CN-13): S1, then the
+ * message. Appends to `out`; the caller has placed nothing after it. */
+static gz_che_err_t sign_theirs(gz_che_t *e, gz_che_out_t *out, uint32_t *records)
+{
+    gz_che_signed_t s;
+    gz_che_msg_t *m;
+    uint64_t n = e->p.other_n == GZ_CHE_NONE ? 0 : e->p.other_n + 1;
+    uint32_t i;
+    if (!e->p.have_vnonce) return GZ_CHE_E_STATE;
+    if (!build_state(e, them(e), n, &e->st)) return GZ_CHE_E_REFUSED;
+    if (gz_ch_check_floor(e->cfg.ctx, &e->st) != GZ_CH_OK) return GZ_CHE_E_REFUSED;
+    if (e->cfg.signer.sign_other(e->cfg.signer.ctx, &e->st, n, e->p.their_vnonce, &s) != 0) return GZ_CHE_E_SIGNER;
+    for (i = 0; i < e->p.n_upd; i++)
+        if (incl(e, &e->p.upd[i], them(e))) e->p.upd[i].o_sig = 1;
+    e->p.other_state = e->st;
+    memcpy(e->p.other_txid, s.txid, 32);
+    e->p.other_n_htlc = s.n_htlc;
+    memcpy(e->p.other_htlc_txid, s.htlc_txid, sizeof s.htlc_txid);
+    e->p.other_n = n;
+    e->p.have_vnonce = 0;
+    if (n > 0) e->p.waiting_revoke = 1;
+    *records |= GZ_CHE_REC_S1;
+    m = out_send(out, GZ_CHE_MSG_COMMIT);
+    memcpy(m->psig, s.psig, GZ_CHE_PSIG_LEN);
+    m->n_htlc = s.n_htlc;
+    memcpy(m->htlc_sig, s.htlc_sig, sizeof s.htlc_sig);
+    return GZ_CHE_OK;
+}
+
+gz_che_err_t gz_che_commit(gz_che_t *e, gz_che_out_t *out)
+{
+    uint32_t records = 0;
+    gz_che_err_t r;
+    if (!e || !out) return GZ_CHE_E_ARG;
+    out_reset(out);
+    if (e->p.failed || e->p.own_n == GZ_CHE_NONE || e->p.other_n == GZ_CHE_NONE || e->p.waiting_revoke ||
+        !gz_che_pending(e))
+        return GZ_CHE_E_STATE;
+    out_save(out, 0);
+    r = sign_theirs(e, out, &records);
+    scratch_clear(e);
+    if (r != GZ_CHE_OK) {
+        out_reset(out);
+        return r;
+    }
+    out->act[0].records = records;
+    out_done(e, out);
+    return GZ_CHE_OK;
+}
+
+gz_che_err_t gz_che_add(gz_che_t *e, uint64_t amount, const uint8_t hash[32], uint32_t cltv, gz_che_out_t *out)
+{
+    gz_che_upd_t *u;
+    gz_che_msg_t *m;
+    if (!e || !hash || !out) return GZ_CHE_E_ARG;
+    out_reset(out);
+    if (e->p.failed || e->p.own_n == GZ_CHE_NONE) return GZ_CHE_E_STATE;
+    if (amount == 0 || amount > GZ_CH_MAX_AMOUNT || cltv == 0 || cltv >= 500000000u) return GZ_CHE_E_ARG;
+    /* the zero-balance gate: the host offers a member nothing before it */
+    if (me(e) == GZ_CH_SIDE_HOST && !e->cfg.gate_passed) return GZ_CHE_E_REFUSED;
+    if (count_way(e, me(e)) >= GZ_CHE_MAX_EACH_WAY) return GZ_CHE_E_REFUSED;
+    if (e->p.n_upd == GZ_CHE_MAX_UPD) return GZ_CHE_E_FULL;
+    u = &e->p.upd[e->p.n_upd];
+    memset(u, 0, sizeof *u);
+    u->kind = GZ_CHE_ADD;
+    u->from = (uint8_t)me(e);
+    u->id = e->p.next_id;
+    u->amount = amount;
+    u->cltv = cltv;
+    memcpy(u->hash, hash, 32);
+    e->p.n_upd++;
+    /* what the other side's next commitment would be must hold: the
+     * offerer's balance and the host's floor (7.1); its point does not
+     * matter here, the latest one stands in */
+    if (!build_state(e, them(e), e->p.other_n, &e->st) || gz_ch_check_floor(e->cfg.ctx, &e->st) != GZ_CH_OK) {
+        e->p.n_upd--;
+        memset(u, 0, sizeof *u);
+        scratch_clear(e);
+        return GZ_CHE_E_REFUSED;
+    }
+    scratch_clear(e);
+    e->p.next_id++;
+    m = out_send(out, GZ_CHE_MSG_ADD);
+    m->id = u->id;
+    m->amount = amount;
+    m->cltv = cltv;
+    memcpy(m->hash, hash, 32);
+    out_done(e, out);
+    return GZ_CHE_OK;
+}
+
+static gz_che_err_t recv_open(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t *out)
+{
+    uint32_t records = 0;
+    gz_che_err_t r;
+    if (!(e->p.open_flags & 1) || (e->p.open_flags & 2)) return GZ_CHE_E_STATE;
+    memcpy(pt_put(e->p.their_pt, 0)->point, m->point, 33);
+    memcpy(pt_put(e->p.their_pt, 1)->point, m->point1, 33);
+    memcpy(e->p.their_vnonce, m->vnonce, 66);
+    e->p.have_vnonce = 1;
+    e->p.open_flags |= 2;
+    out_save(out, 0);
+    r = sign_theirs(e, out, &records);   /* their commitment 0 */
+    scratch_clear(e);
+    if (r != GZ_CHE_OK) return fail(e, out);
+    out->act[0].records = records;
+    out_done(e, out);
+    return GZ_CHE_OK;
+}
+
+static gz_che_err_t recv_add(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t *out)
+{
+    gz_che_upd_t *u;
+    (void)out;
+    if (e->p.own_n == GZ_CHE_NONE) return GZ_CHE_E_STATE;
+    if (m->id != e->p.their_next_id || m->amount == 0 || m->amount > GZ_CH_MAX_AMOUNT || m->cltv == 0 ||
+        m->cltv >= 500000000u)
+        return fail(e, out);
+    /* L1 and the zero-balance gate (14): before it the member accepts no
+     * payment; the host's offer is a protocol breach, and fails the channel */
+    if (me(e) == GZ_CH_SIDE_MEMBER && !e->cfg.gate_passed) return fail(e, out);
+    if (count_way(e, them(e)) >= GZ_CHE_MAX_EACH_WAY || e->p.n_upd == GZ_CHE_MAX_UPD) return fail(e, out);
+    u = &e->p.upd[e->p.n_upd++];
+    memset(u, 0, sizeof *u);
+    u->kind = GZ_CHE_ADD;
+    u->from = (uint8_t)them(e);
+    u->id = m->id;
+    u->amount = m->amount;
+    u->cltv = m->cltv;
+    memcpy(u->hash, m->hash, 32);
+    e->p.their_next_id++;
+    out_done(e, out);
+    return GZ_CHE_OK;
+}
+
+/* A commitment_signed for our next commitment (CN-8, CN-14, 9.3 step 2):
+ * build it, check the other side's HTLC signatures against our own HTLC
+ * transactions, complete it in the signer, then one batch (S2, and S1 when
+ * we sign the other side's next too) before revoke_and_ack and then, in
+ * BOLT 2's order, our commitment_signed. */
+static gz_che_err_t recv_commit(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t *out)
+{
+    uint64_t n = e->p.own_n == GZ_CHE_NONE ? 0 : e->p.own_n + 1, prev = e->p.own_n;
+    uint32_t nh = 0, i, records;
+    uint8_t sig[64], txid[32];
+    gz_che_msg_t *rv;
+    gz_che_err_t r;
+    if (!(e->p.open_flags & 2) || (n == 0 && e->p.other_n == GZ_CHE_NONE)) return GZ_CHE_E_STATE;
+    if (!build_state(e, me(e), n, &e->st) || gz_ch_check_floor(e->cfg.ctx, &e->st) != GZ_CH_OK ||
+        gz_ch_build_commitment(e->cfg.ctx, &e->st, me(e), &e->commit) != GZ_CH_OK ||
+        gz_ch_build_htlc_txs(e->cfg.ctx, &e->st, &e->commit, e->htlc, GZ_CH_MAX_HTLC, &nh) != GZ_CH_OK)
+        return fail(e, out);
+    if (m->n_htlc != nh ||
+        gz_ch_check_htlc_sigs(e->cfg.ctx, &e->commit, e->htlc, nh, (const uint8_t(*)[64])m->htlc_sig, m->n_htlc) !=
+            GZ_CH_OK)
+        return fail(e, out);
+    if (e->cfg.signer.complete(e->cfg.signer.ctx, &e->st, n, m->psig, sig, txid) != 0) return fail(e, out);
+
+    /* complete: our commitment n replaces n - 1 */
+    for (i = 0; i < e->p.n_upd; i++)
+        if (incl(e, &e->p.upd[i], me(e))) e->p.upd[i].m_sig = 1;
+    if (prev != GZ_CHE_NONE) memcpy(e->p.own_revoked_txid, e->p.own_txid, 32);
+    e->p.own_state = e->st;
+    memcpy(e->p.own_sig, sig, 64);
+    memcpy(e->p.own_txid, txid, 32);
+    e->p.own_n_htlc = m->n_htlc;
+    memcpy(e->p.own_htlc_sig, m->htlc_sig, sizeof m->htlc_sig);
+    e->p.own_n = n;
+    scratch_clear(e);
+
+    if (n == 0) {   /* the opening's commitment 0 (S5), then the nonce for 1 */
+        gz_che_msg_t *rd;
+        uint8_t vn[66];
+        if (e->cfg.signer.vnonce(e->cfg.signer.ctx, 1, vn) != 0) return fail(e, out);
+        out_save(out, GZ_CHE_REC_COMMIT0);
+        rd = out_send(out, GZ_CHE_MSG_READY);
+        memcpy(rd->vnonce, vn, 66);
+        out_done(e, out);
+        return GZ_CHE_OK;
+    }
+
+    /* revoke_and_ack for prev: its secret, the point and the verification
+     * nonce for our next commitment n + 1 */
+    records = GZ_CHE_REC_S2;
+    out_save(out, 0);
+    rv = out_send(out, GZ_CHE_MSG_REVOKE);
+    if (me(e) == GZ_CH_SIDE_HOST) {
+        gz_che_pt_t *t = pt_find(e->p.my_pt, prev);
+        if (!t || !host_draw(e, n + 1)) return fail(e, out);
+        memcpy(rv->secret, t->secret, 32);
+        records |= GZ_CHE_REC_LOCAL;
+    } else if (e->cfg.signer.member_secret(e->cfg.signer.ctx, prev, rv->secret) != 0) {
+        return fail(e, out);
+    }
+    if (!point_of(e, me(e), n + 1, rv->point) || e->cfg.signer.vnonce(e->cfg.signer.ctx, n + 1, rv->vnonce) != 0)
+        return fail(e, out);
+    for (i = 0; i < e->p.n_upd; i++)
+        if (e->p.upd[i].m_sig) e->p.upd[i].m_ack = 1;
+
+    /* 9.3 step 2: the other side's next commitment, with the updates just
+     * acknowledged, signed in the same batch and sent after the revocation */
+    if (e->p.have_vnonce && !e->p.waiting_revoke && gz_che_pending(e)) {
+        r = sign_theirs(e, out, &records);
+        scratch_clear(e);
+        if (r != GZ_CHE_OK) return fail(e, out);
+    }
+    out->act[0].records = records;
+    out_done(e, out);
+    return GZ_CHE_OK;
+}
+
+static gz_che_err_t recv_ready(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t *out)
+{
+    if (e->p.other_n != 0 || e->p.have_vnonce) return GZ_CHE_E_STATE;
+    memcpy(e->p.their_vnonce, m->vnonce, 66);
+    e->p.have_vnonce = 1;
+    out_done(e, out);
+    return GZ_CHE_OK;
+}
+
+gz_che_err_t gz_che_recv(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t *out)
+{
+    gz_che_err_t r;
+    if (!e || !m || !out) return GZ_CHE_E_ARG;
+    out_reset(out);
+    if (e->p.failed) return GZ_CHE_E_STATE;
+    switch (m->type) {
+    case GZ_CHE_MSG_OPEN: r = recv_open(e, m, out); break;
+    case GZ_CHE_MSG_READY: r = recv_ready(e, m, out); break;
+    case GZ_CHE_MSG_ADD: r = recv_add(e, m, out); break;
+    case GZ_CHE_MSG_COMMIT: r = recv_commit(e, m, out); break;
+    default: r = GZ_CHE_E_ARG; break;
+    }
+    scratch_clear(e);
+    return r;
+}
