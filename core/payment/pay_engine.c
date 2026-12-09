@@ -188,7 +188,10 @@ static void step(gz_pay_t *p, gz_pay_out_t *out)
         pay_payee_step(p, out);
         pay_payer_step(p, out);
     } else {
+        pay_back_late(p, out);
+        pay_back_step(p, out);
         pay_forward_step(p, out);
+        pay_back_step(p, out);
     }
 }
 
@@ -223,6 +226,7 @@ gz_pay_err_t gz_pay_recv(gz_pay_t *p, uint32_t ch, const gz_pay_wire_t *w, gz_ch
     if (che) *che = GZ_CHE_OK;
     if (!p || !w || !out || ch >= p->cfg.n_ch) return GZ_PAY_E_ARG;
     out_reset(out);
+    pay_back_late(p, out);
     r = gz_che_recv(p->cfg.ch[ch].e, &w->m, &p->scratch);
     if (r != GZ_CHE_OK) {
         if (che) *che = r;
@@ -235,9 +239,14 @@ gz_pay_err_t gz_pay_recv(gz_pay_t *p, uint32_t ch, const gz_pay_wire_t *w, gz_ch
     case GZ_CHE_MSG_ADD: on_add(p, ch, w); break;
     case GZ_CHE_MSG_FULFILL:
         if (p->cfg.role == GZ_CH_SIDE_MEMBER) pay_payer_on_fulfill(p, ch, w);
+        else pay_back_on_fulfill(p, ch, w, out);
         break;
     case GZ_CHE_MSG_FAIL:
         if (p->cfg.role == GZ_CH_SIDE_MEMBER) pay_payer_on_fail(p, ch, w);
+        else pay_back_on_fail(p, ch, w);
+        break;
+    case GZ_CHE_MSG_REFUSED:
+        if (p->cfg.role == GZ_CH_SIDE_HOST) pay_back_on_refused(p, ch, w);
         break;
     default: break;
     }
@@ -250,6 +259,7 @@ gz_pay_err_t gz_pay_commit(gz_pay_t *p, uint32_t ch, gz_pay_out_t *out)
     gz_che_err_t r;
     if (!p || !out || ch >= p->cfg.n_ch) return GZ_PAY_E_ARG;
     out_reset(out);
+    pay_back_late(p, out);
     r = gz_che_commit(p->cfg.ch[ch].e, &p->scratch);
     if (r != GZ_CHE_OK) {
         memset(&p->scratch, 0, sizeof p->scratch);
@@ -278,6 +288,7 @@ gz_pay_err_t gz_pay_tick(gz_pay_t *p, gz_pay_out_t *out)
 {
     if (!p || !out) return GZ_PAY_E_ARG;
     out_reset(out);
+    pay_back_late(p, out);
     step(p, out);
     return GZ_PAY_OK;
 }
