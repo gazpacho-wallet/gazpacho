@@ -7,8 +7,8 @@
  * asserts what is broadcast: which penalties, the outpoint each spends, the
  * amounts, and that each pays the member's payout script.
  *
- * Built again as test_channel_watch_off23 and _off24 with a rule off
- * (gazpacho/channel_rules.h: 23 WATCH_BREACH, 24 WATCH_SECOND), where it runs
+ * Built again as test_channel_watch_off25 and _off26 with a rule off
+ * (gazpacho/channel_rules.h: 25 WATCH_BREACH, 26 WATCH_SECOND), where it runs
  * that rule's scenario only and asserts the loss: the revoked commitment's
  * outputs left to the host.
  *
@@ -338,8 +338,8 @@ static void w2_file(void)
 }
 #endif
 
-#if GZ_CH_RULE_OFF == 23
-/* Rule 23 off: the breach is seen, and nothing is sent: the revoked
+#if GZ_CH_RULE_OFF == 25
+/* Rule 25 off: the breach is seen, and nothing is sent: the revoked
  * commitment's outputs are left to the host. */
 static void off_breach(void)
 {
@@ -350,13 +350,13 @@ static void off_breach(void)
     load_file();
     gz_chw_on_spend(&F, NULL, 0, S.w.funding_txid, 0, pf->txid, &o);
     CHECK(o.what == GZ_CHW_BREACH && o.n_act == 0);
-    printf("rule 23 off: the host's revoked commitment %llu stands, nothing broadcast\n", (unsigned long long)n);
+    printf("rule 25 off: the host's revoked commitment %llu stands, nothing broadcast\n", (unsigned long long)n);
     sim_free(&S);
 }
 #endif
 
-#if GZ_CH_RULE_OFF == 24
-/* Rule 24 off: the host's HTLC transaction stands; its output's penalty is
+#if GZ_CH_RULE_OFF == 26
+/* Rule 26 off: the host's HTLC transaction stands; its output's penalty is
  * never sent. */
 static void off_second(void)
 {
@@ -381,7 +381,7 @@ static void off_second(void)
         }
     }
     CHECK(hits == 2);
-    printf("rule 24 off: the host's HTLC transactions stand, nothing broadcast\n");
+    printf("rule 26 off: the host's HTLC transactions stand, nothing broadcast\n");
     sim_free(&S);
 }
 #endif
@@ -393,9 +393,9 @@ int main(void)
     w0_zero_balance();
     w1_breach_and_second_stage();
     w2_file();
-#elif GZ_CH_RULE_OFF == 23
+#elif GZ_CH_RULE_OFF == 25
     off_breach();
-#elif GZ_CH_RULE_OFF == 24
+#elif GZ_CH_RULE_OFF == 26
     off_second();
 #endif
     secp256k1_context_destroy(ctx);

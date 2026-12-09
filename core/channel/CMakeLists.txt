@@ -131,13 +131,13 @@ foreach(rule 22)
 endforeach()
 
 # The member's watch on the channel's outputs (SL2-E1b): the penalty file
-# and what a spend asks for; rules 23 and 24 off show the loss.
+# and what a spend asks for; rules 25 and 26 off show the loss.
 add_executable(test_channel_watch ${GZ_CH_TESTS}/test_channel_watch.c)
 target_link_libraries(test_channel_watch PRIVATE gazpacho_channel gazpacho_signer)
 target_include_directories(test_channel_watch PRIVATE ${GZ_CH_TESTS})
 target_compile_options(test_channel_watch PRIVATE ${GZ_NEW_CODE_WARNINGS})
 add_test(NAME channel_watch COMMAND test_channel_watch)
-foreach(rule 23 24)
+foreach(rule 25 26)
   add_executable(test_channel_watch_off${rule} ${GZ_CH_TESTS}/test_channel_watch.c ${GZ_CH_DIR}/chan_watch.c)
   target_link_libraries(test_channel_watch_off${rule} PRIVATE gazpacho_channel gazpacho_signer)
   target_include_directories(test_channel_watch_off${rule} PRIVATE ${GZ_CH_TESTS})
@@ -150,6 +150,12 @@ find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
   add_test(NAME channel_vectors_py
     COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/tools/channel-vectors.py --check ${GZ_CH_TESTS}/vectors.txt)
+  # C365, C430: no two channel rules share a number, and every rule-off
+  # build names a rule that exists; the selftest shows a shared id fails.
+  add_test(NAME channel_rules_unique
+    COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/tools/check-channel-rules.py ${PROJECT_SOURCE_DIR})
+  add_test(NAME channel_rules_unique_selftest
+    COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/tests/tools/test_check_channel_rules.py)
 endif()
 add_executable(test_rev2nd200 ${GZ_CH_TESTS}/test_rev2nd200.c)
 target_link_libraries(test_rev2nd200 PRIVATE gazpacho_channel)
