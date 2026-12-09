@@ -20,7 +20,10 @@
  * update_fail_htlc, update_fee (the host's only, CN-15) and update_refused
  * with its rollback (7.4) are SL2-B4b's.
  *
- * Not here yet: channel_reestablish (SL2-B4c), the limits L1 to L10 beyond
+ * channel_reestablish, BOLT 2's retransmission and the one-side-behind
+ * cases (12.1, 12.2) are SL2-B4c's.
+ *
+ * Not here yet: the limits L1 to L10 beyond
  * the few basic checks below (SL2-B5), the penalty ladders, record and tower
  * blobs of S3 (SL2-B6, SL2-B7), and the anchor-only children's signatures
  * in S2.
@@ -84,6 +87,8 @@ typedef struct {
     /* the host's: forget its signature of the member's commitment n, which
      * the member refused (7.4); `prev_txid` is n - 1's (gz_sg_ch_rollback) */
     int (*rollback)(void *ctx, uint64_t n, const uint8_t prev_txid[32]);
+    /* CN-9: erase every secret nonce held for the channel (a reconnection) */
+    int (*drop_nonces)(void *ctx);
 } gz_che_signer_t;
 
 /* ---- messages (9.1) ---- */
@@ -97,7 +102,9 @@ enum {
     GZ_CHE_MSG_REVOKE,        /* revoke_and_ack */
     GZ_CHE_MSG_FAIL,          /* update_fail_htlc */
     GZ_CHE_MSG_FEE,           /* update_fee: the host's only (CN-15) */
-    GZ_CHE_MSG_REFUSED        /* update_refused (7.4, CN-OP-1): the member's */
+    GZ_CHE_MSG_REFUSED,       /* update_refused (7.4, CN-OP-1): the member's */
+    GZ_CHE_MSG_REESTABLISH,   /* channel_reestablish (12.1) */
+    GZ_CHE_MSG_CLOSE          /* close_request (CH-21): the channel stops; the host publishes */
 };
 
 /* update_refused's reasons (7.3's checks) */
@@ -109,18 +116,22 @@ enum {
 
 typedef struct {
     uint8_t type;
-    uint64_t id;                       /* ADD, FULFILL, FAIL, REFUSED: the payment's id (the offerer's counter) */
-    uint64_t amount;                   /* ADD; FEE: the rate (sat/kvB); REFUSED: the reason */
+    uint64_t id;                       /* ADD, FULFILL, FAIL, REFUSED: the payment's id (the offerer's counter);
+                                          REESTABLISH: next_commitment_number */
+    uint64_t amount;                   /* ADD; FEE: the rate (sat/kvB); REFUSED: the reason;
+                                          REESTABLISH: next_revocation_number */
     uint32_t cltv;                     /* ADD */
     uint8_t hash[32];                  /* ADD */
     uint8_t preimage[32];              /* FULFILL */
     uint8_t psig[GZ_CHE_PSIG_LEN];     /* COMMIT */
     uint32_t n_htlc;                   /* COMMIT */
     uint8_t htlc_sig[GZ_CH_MAX_HTLC][64];
-    uint8_t secret[32];                /* REVOKE: the revoked commitment's per-commitment secret */
+    uint8_t secret[32];                /* REVOKE: the revoked commitment's per-commitment secret;
+                                          REESTABLISH: your_last_per_commitment_secret */
     uint8_t point[33];                 /* REVOKE: the point for the sender's next commitment; OPEN: point 0 */
     uint8_t point1[33];                /* OPEN: point 1 */
-    uint8_t vnonce[66];                /* REVOKE, OPEN, READY: a verification nonce for the sender's next commitment */
+    uint8_t vnonce[66];                /* REVOKE, OPEN, READY, REESTABLISH: a verification nonce for the
+                                          sender's next commitment (REESTABLISH: freshly drawn, CN-9) */
 } gz_che_msg_t;
 
 /* ---- the journal records (journal.md 9.2), as flags of one batch ---- */
@@ -168,6 +179,12 @@ typedef struct {
     uint64_t member_base;            /* the member's balance net of payments resolved and pruned */
     uint64_t feerate;                /* commit_feerate net of update_fee resolved and pruned */
     uint8_t crossed;                 /* member: commitment_signed messages that may cross a refusal */
+    uint8_t stopped;                 /* close_request sent or received (12.2, 13.3): nothing more is signed */
+    uint8_t behind;                  /* proven behind (12.2): no commitment completed or broadcast */
+    uint8_t reest;                   /* our channel_reestablish sent, theirs not yet handled */
+    uint8_t reest_vnonce[66];        /* the verification nonce it carried (public) */
+    uint8_t their_last_secret[32];   /* the secret of their latest revoked commitment */
+    uint64_t seq, rev_seq, commit_seq;   /* the order of our latest revoke_and_ack and commitment_signed */
     uint64_t own_n, other_n;         /* latest completed own commitment; latest other one signed */
     uint64_t other_revoked;          /* highest other commitment revoked to us */
     uint64_t next_id;                /* our next payment id */
@@ -199,6 +216,7 @@ typedef struct {
 /* ---- what to do, in order ---- */
 
 enum { GZ_CHE_ACT_SAVE = 1, GZ_CHE_ACT_SEND = 2 };
+#define GZ_CHE_MAX_ACT 40u   /* a retransmission: a batch, a revocation, the updates and a signature */
 
 typedef struct {
     uint8_t kind;
@@ -208,7 +226,7 @@ typedef struct {
 
 typedef struct {
     uint32_t n;
-    gz_che_act_t act[4];
+    gz_che_act_t act[GZ_CHE_MAX_ACT];
     /* the batch a SAVE writes: the saved state after this call, and the
      * entries a record adds that the state does not keep */
     gz_che_persist_t snap;
@@ -264,6 +282,22 @@ gz_che_err_t gz_che_fail(gz_che_t *e, uint64_t id, gz_che_out_t *out);
 /* update_fee (CN-15): the host's only, at least R, and only when the host's
  * output still holds its floor on both sides' next commitments (7.1). */
 gz_che_err_t gz_che_update_fee(gz_che_t *e, uint64_t rate, gz_che_out_t *out);
+
+/* A new connection (12.1, BOLT 2 "Message Retransmission"): every secret
+ * nonce is erased first (CN-9), the updates no commitment_signed covered
+ * are forgotten on both sides, and channel_reestablish carries a freshly
+ * drawn verification nonce. On the other side's channel_reestablish the
+ * engine retransmits, in their original order, the revoke_and_ack and the
+ * commitment_signed (re-signed under the new nonce, the same commitment,
+ * CN-13) the other side lacks. A side proven behind (a valid secret for a
+ * commitment it has not revoked) stops, completes nothing more and sends
+ * close_request; a side that finds the other behind stops and sends
+ * close_request, its penalty record ready (12.2). Any other mismatch fails
+ * the channel. Not during the opening. */
+gz_che_err_t gz_che_reconnect(gz_che_t *e, gz_che_out_t *out);
+/* Whether this side may broadcast its latest complete commitment: not once
+ * it has been proven behind (12.2: it may hold a revoked state). */
+int gz_che_may_close(const gz_che_t *e);
 
 /* Whether payment `id` offered by `from` is irrevocably committed (9.1). */
 int gz_che_irrevocable(const gz_che_t *e, gz_ch_side_t from, uint64_t id);

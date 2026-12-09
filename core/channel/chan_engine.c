@@ -1,4 +1,4 @@
-/* The channel engine (spec/channel.md 9; SL2-B4a1, SL2-B4a2, SL2-B4b): see
+/* The channel engine (spec/channel.md 9, 12; SL2-B4a1 to SL2-B4c): see
  * gazpacho/channel_engine.h. Built on tentative owner decisions
  * (2026-12-07); to be compared with the owner's final answers. */
 #include "gazpacho/channel_engine.h"
@@ -406,6 +406,7 @@ static gz_che_err_t sign_theirs(gz_che_t *e, gz_che_out_t *out, uint32_t *record
     e->p.have_vnonce = 0;
     if (n > 0) e->p.waiting_revoke = 1;
     *records |= GZ_CHE_REC_S1;
+    e->p.commit_seq = ++e->p.seq;
     m = out_send(out, GZ_CHE_MSG_COMMIT);
     memcpy(m->psig, s.psig, GZ_CHE_PSIG_LEN);
     m->n_htlc = s.n_htlc;
@@ -419,8 +420,8 @@ gz_che_err_t gz_che_commit(gz_che_t *e, gz_che_out_t *out)
     gz_che_err_t r;
     if (!e || !out) return GZ_CHE_E_ARG;
     out_reset(out);
-    if (e->p.failed || e->p.own_n == GZ_CHE_NONE || e->p.other_n == GZ_CHE_NONE || e->p.waiting_revoke ||
-        !gz_che_pending(e))
+    if (e->p.failed || e->p.stopped || e->p.reest || e->p.own_n == GZ_CHE_NONE || e->p.other_n == GZ_CHE_NONE ||
+        e->p.waiting_revoke || !gz_che_pending(e))
         return GZ_CHE_E_STATE;
     out_save(out, 0);
     r = sign_theirs(e, out, &records);
@@ -440,7 +441,7 @@ gz_che_err_t gz_che_add(gz_che_t *e, uint64_t amount, const uint8_t hash[32], ui
     gz_che_msg_t *m;
     if (!e || !hash || !out) return GZ_CHE_E_ARG;
     out_reset(out);
-    if (e->p.failed || e->p.own_n == GZ_CHE_NONE) return GZ_CHE_E_STATE;
+    if (e->p.failed || e->p.stopped || e->p.reest || e->p.own_n == GZ_CHE_NONE) return GZ_CHE_E_STATE;
     if (amount == 0 || amount > GZ_CH_MAX_AMOUNT || cltv == 0 || cltv >= 500000000u) return GZ_CHE_E_ARG;
     /* the zero-balance gate: the host offers a member nothing before it */
     if (me(e) == GZ_CH_SIDE_HOST && !e->cfg.gate_passed) return GZ_CHE_E_REFUSED;
@@ -617,6 +618,7 @@ static gz_che_err_t recv_commit(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t
     records = GZ_CHE_REC_S2;
     out_save(out, 0);
     rv = out_send(out, GZ_CHE_MSG_REVOKE);
+    e->p.rev_seq = ++e->p.seq;
     if (me(e) == GZ_CH_SIDE_HOST) {
         gz_che_pt_t *t = pt_find(e->p.my_pt, prev);
         if (!t || !host_draw(e, n + 1)) return fail(e, out);
@@ -664,6 +666,7 @@ static gz_che_err_t recv_revoke(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t
     e->p.have_vnonce = 1;
     e->p.waiting_revoke = 0;
     e->p.other_revoked = r;
+    memcpy(e->p.their_last_secret, m->secret, 32);
     prune(e);
     out_save(out, GZ_CHE_REC_S3);
     out->s3_n = r;
@@ -686,7 +689,7 @@ gz_che_err_t gz_che_fulfill(gz_che_t *e, uint64_t id, const uint8_t preimage[32]
     int ok;
     if (!e || !preimage || !out) return GZ_CHE_E_ARG;
     out_reset(out);
-    if (e->p.failed) return GZ_CHE_E_STATE;
+    if (e->p.failed || e->p.stopped || e->p.reest) return GZ_CHE_E_STATE;   /* 13.3: nothing more released */
     a = find_add(e, them(e), id);
     if (!a || find_removal(e, a) || !hash_ok(preimage, a->hash)) return GZ_CHE_E_ARG;
     /* CH-12: irrevocably committed, and no earlier commitment of the other
@@ -775,7 +778,7 @@ gz_che_err_t gz_che_fail(gz_che_t *e, uint64_t id, gz_che_out_t *out)
     gz_che_msg_t *m;
     if (!e || !out) return GZ_CHE_E_ARG;
     out_reset(out);
-    if (e->p.failed) return GZ_CHE_E_STATE;
+    if (e->p.failed || e->p.stopped || e->p.reest) return GZ_CHE_E_STATE;
     a = find_add(e, them(e), id);
     if (!a || refused(a) || find_removal(e, a)) return GZ_CHE_E_ARG;
     if (!committed(a)) return GZ_CHE_E_REFUSED;   /* BOLT 2: not before it is irrevocably committed */
@@ -829,7 +832,7 @@ gz_che_err_t gz_che_update_fee(gz_che_t *e, uint64_t rate, gz_che_out_t *out)
     gz_che_msg_t *m;
     if (!e || !out) return GZ_CHE_E_ARG;
     out_reset(out);
-    if (e->p.failed || e->p.own_n == GZ_CHE_NONE) return GZ_CHE_E_STATE;
+    if (e->p.failed || e->p.stopped || e->p.reest || e->p.own_n == GZ_CHE_NONE) return GZ_CHE_E_STATE;
     if (me(e) != GZ_CH_SIDE_HOST) return GZ_CHE_E_REFUSED;   /* BOLT 2: the opener's only */
     if (rate < e->cfg.tree_rate || rate > GZ_CH_FEERATE_MAX) return GZ_CHE_E_REFUSED;   /* CN-15 */
     if (e->p.n_upd == GZ_CHE_MAX_UPD) return GZ_CHE_E_FULL;
@@ -864,6 +867,201 @@ static gz_che_err_t recv_fee(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t *o
     return GZ_CHE_OK;
 }
 
+/* ---- reconnection (12.1, 12.2; SL2-B4c) ---- */
+
+static void drop_upd(gz_che_t *e, uint32_t i)
+{
+    memmove(&e->p.upd[i], &e->p.upd[i + 1], (e->p.n_upd - i - 1) * sizeof e->p.upd[0]);
+    e->p.n_upd--;
+    memset(&e->p.upd[e->p.n_upd], 0, sizeof e->p.upd[0]);
+}
+
+gz_che_err_t gz_che_reconnect(gz_che_t *e, gz_che_out_t *out)
+{
+    gz_che_msg_t *m;
+    uint64_t mine = GZ_CHE_NONE, theirs = GZ_CHE_NONE;
+    uint32_t i = 0;
+    if (!e || !out) return GZ_CHE_E_ARG;
+    out_reset(out);
+    if (e->p.failed || e->p.stopped || e->p.own_n == GZ_CHE_NONE || e->p.other_n == GZ_CHE_NONE ||
+        !e->cfg.signer.drop_nonces)
+        return GZ_CHE_E_STATE;
+    /* CN-9: every secret nonce erased before anything else */
+    if (e->cfg.signer.drop_nonces(e->cfg.signer.ctx) != 0) return GZ_CHE_E_SIGNER;
+    /* BOLT 2: the updates no commitment_signed covered are forgotten, theirs
+     * (none of our commitments holds them) and ours (none of theirs) */
+    while (i < e->p.n_upd) {
+        const gz_che_upd_t *u = &e->p.upd[i];
+        int forget = u->from == (uint8_t)them(e) ? !u->m_sig : !u->o_sig;
+        if (!forget) {
+            i++;
+            continue;
+        }
+        if (u->kind == GZ_CHE_ADD) {
+            uint64_t *lo = u->from == (uint8_t)me(e) ? &mine : &theirs;
+            if (u->id < *lo) *lo = u->id;
+        }
+        drop_upd(e, i);
+    }
+    if (mine != GZ_CHE_NONE) e->p.next_id = mine;
+    if (theirs != GZ_CHE_NONE) e->p.their_next_id = theirs;
+    e->p.crossed = 0;
+    e->p.have_vnonce = 0;
+    m = out_send(out, GZ_CHE_MSG_REESTABLISH);
+    if (e->cfg.signer.vnonce(e->cfg.signer.ctx, e->p.own_n + 1, m->vnonce) != 0) {
+        out_reset(out);
+        return GZ_CHE_E_SIGNER;
+    }
+    memcpy(e->p.reest_vnonce, m->vnonce, 66);
+    m->id = e->p.own_n + 1;
+    m->amount = e->p.other_revoked == GZ_CHE_NONE ? 0 : e->p.other_revoked + 1;
+    memcpy(m->secret, e->p.their_last_secret, 32);
+    e->p.reest = 1;
+    out_done(e, out);
+    return GZ_CHE_OK;
+}
+
+int gz_che_may_close(const gz_che_t *e)
+{
+    if (!e) return 0;
+    return !e->p.behind || !GZ_CH_RULE(GZ_CH_RULE_BEHIND);
+}
+
+/* Our own per-commitment secret n, if we can say it. */
+static int own_secret(gz_che_t *e, uint64_t n, uint8_t secret[32])
+{
+    if (me(e) == GZ_CH_SIDE_MEMBER) return e->cfg.signer.member_secret(e->cfg.signer.ctx, n, secret) == 0;
+    {
+        gz_che_pt_t *t = pt_find(e->p.my_pt, n);
+        if (!t) return 0;
+        memcpy(secret, t->secret, 32);
+        return 1;
+    }
+}
+
+/* 12.2: stop, with close_request; saved first, so a restart stays stopped. */
+static gz_che_err_t stop(gz_che_t *e, gz_che_out_t *out, int behind)
+{
+    out_reset(out);
+    e->p.stopped = 1;
+    e->p.reest = 0;
+    if (behind) e->p.behind = 1;
+    scratch_clear(e);
+    out_save(out, 0);
+    out_send(out, GZ_CHE_MSG_CLOSE);
+    out_done(e, out);
+    return GZ_CHE_OK;
+}
+
+static gz_che_err_t resend_revoke(gz_che_t *e, gz_che_out_t *out)
+{
+    gz_che_msg_t *rv = out_send(out, GZ_CHE_MSG_REVOKE);
+    if (!own_secret(e, e->p.own_n - 1, rv->secret) || !point_of(e, me(e), e->p.own_n + 1, rv->point)) return GZ_CHE_E_SIGNER;
+    memcpy(rv->vnonce, e->p.reest_vnonce, 66);
+    return GZ_CHE_OK;
+}
+
+/* The commitment_signed they lack: the updates it first held, then the
+ * same commitment (S1's txids, CN-13) signed under their new nonce. */
+static gz_che_err_t resend_commit(gz_che_t *e, const uint8_t vnonce[66], gz_che_out_t *out)
+{
+    gz_che_signed_t sg;
+    gz_che_msg_t *m;
+    if (e->cfg.signer.sign_other(e->cfg.signer.ctx, &e->p.other_state, e->p.other_n, vnonce, &sg) != 0)
+        return GZ_CHE_E_SIGNER;
+    if (memcmp(sg.txid, e->p.other_txid, 32) != 0) return GZ_CHE_E_SIGNER;   /* CN-13: the same commitment */
+    m = out_send(out, GZ_CHE_MSG_COMMIT);
+    memcpy(m->psig, sg.psig, GZ_CHE_PSIG_LEN);
+    m->n_htlc = sg.n_htlc;
+    memcpy(m->htlc_sig, sg.htlc_sig, sizeof sg.htlc_sig);
+    return GZ_CHE_OK;
+}
+
+static gz_che_err_t recv_reestablish(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t *out)
+{
+    uint64_t nc = m->id, nr = m->amount;
+    int need_rev = 0, need_commit = 0;
+    gz_che_err_t r;
+    if (!e->p.reest) return GZ_CHE_E_STATE;
+    /* their next revocation: of our own commitment */
+    if (nr > e->p.own_n) {
+        /* they hold our secret for nr - 1, above anything we revoked: if it
+         * is ours, we are behind (12.2) */
+        uint8_t pt[33];
+        if (!point_of(e, me(e), nr - 1, pt) || e->cfg.signer.check_secret(e->cfg.signer.ctx, pt, m->secret) != 0)
+            return fail(e, out);
+        if (GZ_CH_RULE(GZ_CH_RULE_BEHIND)) return stop(e, out, 1);
+        e->p.behind = 1;   /* rule off: noted, and ignored */
+    } else if (nr == e->p.own_n) {
+        if (nr > 0) {
+            uint8_t sec[32];
+            if (own_secret(e, nr - 1, sec) && memcmp(sec, m->secret, 32) != 0) return fail(e, out);
+        }
+    } else if (nr + 1 == e->p.own_n) {
+        need_rev = 1;
+    } else {
+        return stop(e, out, 0);   /* they lack revocations they had: they are behind */
+    }
+    /* their next commitment: the one we signed */
+    if (e->p.other_revoked != GZ_CHE_NONE && nc < e->p.other_revoked + 2) return stop(e, out, 0);
+    if (nc == e->p.other_n + 1) {
+        memcpy(e->p.their_vnonce, m->vnonce, 66);
+        e->p.have_vnonce = !e->p.waiting_revoke;
+        if (e->p.waiting_revoke && !need_rev) {
+            /* our commitment_signed arrived and they revoked nothing yet:
+             * their revoke_and_ack is on its way after their own resend */
+        }
+    } else if (nc == e->p.other_n && e->p.other_n > 0) {
+        need_commit = 1;
+    } else {
+        return fail(e, out);
+    }
+    out_save(out, 0);
+    if (need_rev && (!need_commit || e->p.rev_seq < e->p.commit_seq)) {
+        r = resend_revoke(e, out);
+        if (r != GZ_CHE_OK) return fail(e, out);
+        need_rev = 0;
+    }
+    if (need_commit) {
+        uint32_t i;
+        for (i = 0; i < e->p.n_upd; i++) {   /* the updates it first held, in order */
+            const gz_che_upd_t *u = &e->p.upd[i];
+            gz_che_msg_t *x;
+            if (u->from != (uint8_t)me(e) || !u->o_sig || u->o_sig_n != e->p.other_n) continue;
+            if (out->n + 2 >= GZ_CHE_MAX_ACT) return fail(e, out);
+            x = out_send(out, u->kind == GZ_CHE_ADD       ? GZ_CHE_MSG_ADD
+                              : u->kind == GZ_CHE_FULFILL ? GZ_CHE_MSG_FULFILL
+                              : u->kind == GZ_CHE_FAIL    ? GZ_CHE_MSG_FAIL
+                                                          : GZ_CHE_MSG_FEE);
+            x->id = u->id;
+            x->amount = u->amount;
+            x->cltv = u->cltv;
+            memcpy(x->hash, u->hash, 32);
+            memcpy(x->preimage, u->preimage, 32);
+        }
+        if (out->n + 2 >= GZ_CHE_MAX_ACT) return fail(e, out);
+        r = resend_commit(e, m->vnonce, out);
+        if (r != GZ_CHE_OK) return fail(e, out);
+        e->p.have_vnonce = 0;
+    }
+    if (need_rev) {
+        r = resend_revoke(e, out);
+        if (r != GZ_CHE_OK) return fail(e, out);
+    }
+    e->p.reest = 0;
+    if (out->n == 1) out_reset(out);   /* nothing to resend: no batch */
+    out_done(e, out);
+    return GZ_CHE_OK;
+}
+
+static gz_che_err_t recv_close(gz_che_t *e, gz_che_out_t *out)
+{
+    e->p.stopped = 1;
+    out_save(out, 0);
+    out_done(e, out);
+    return GZ_CHE_OK;
+}
+
 static gz_che_err_t recv_ready(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t *out)
 {
     if (e->p.other_n != 0 || e->p.have_vnonce) return GZ_CHE_E_STATE;
@@ -878,7 +1076,13 @@ gz_che_err_t gz_che_recv(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t *out)
     gz_che_err_t r;
     if (!e || !m || !out) return GZ_CHE_E_ARG;
     out_reset(out);
-    if (e->p.failed) return GZ_CHE_E_STATE;
+    if (e->p.stopped && !e->p.failed && m->type == GZ_CHE_MSG_CLOSE) {   /* both sides stopped: nothing more */
+        out_done(e, out);
+        return GZ_CHE_OK;
+    }
+    if (e->p.failed || e->p.stopped) return GZ_CHE_E_STATE;
+    /* between our channel_reestablish and theirs, only theirs */
+    if (e->p.reest && m->type != GZ_CHE_MSG_REESTABLISH) return GZ_CHE_E_STATE;
     switch (m->type) {
     case GZ_CHE_MSG_OPEN: r = recv_open(e, m, out); break;
     case GZ_CHE_MSG_READY: r = recv_ready(e, m, out); break;
@@ -889,6 +1093,8 @@ gz_che_err_t gz_che_recv(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t *out)
     case GZ_CHE_MSG_FAIL: r = recv_fail(e, m, out); break;
     case GZ_CHE_MSG_FEE: r = recv_fee(e, m, out); break;
     case GZ_CHE_MSG_REFUSED: r = recv_refused(e, m, out); break;
+    case GZ_CHE_MSG_REESTABLISH: r = recv_reestablish(e, m, out); break;
+    case GZ_CHE_MSG_CLOSE: r = recv_close(e, out); break;
     default: r = GZ_CHE_E_ARG; break;
     }
     scratch_clear(e);

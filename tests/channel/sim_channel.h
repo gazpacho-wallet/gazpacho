@@ -105,6 +105,12 @@ static inline int simp_rollback(void *c, uint64_t n, const uint8_t prev[32])
     return (int)gz_sg_ch_rollback(p->sg, p->h, n, prev);
 }
 
+static inline int simp_drop(void *c)
+{
+    chw_party_t *p = c;
+    return (int)gz_sg_ch_drop_nonces(p->sg, p->h);
+}
+
 static inline void sim_cfg(sim_t *s, sim_node_t *nd, gz_ch_side_t role, int gate)
 {
     memset(&nd->cfg, 0, sizeof nd->cfg);
@@ -121,6 +127,7 @@ static inline void sim_cfg(sim_t *s, sim_node_t *nd, gz_ch_side_t role, int gate
     nd->cfg.signer.member_secret = simp_msecret;
     nd->cfg.signer.host_pcs = simp_hsecret;
     nd->cfg.signer.rollback = simp_rollback;
+    nd->cfg.signer.drop_nonces = simp_drop;
     nd->cfg.tree_rate = 100;   /* R: 0.1 sat/vB */
 }
 
@@ -313,6 +320,38 @@ static inline int sim_restart(sim_t *s, sim_node_t *nd)
     nd->restarts++;
     if (!last) return gz_che_init(nd->e, &nd->cfg) == GZ_CHE_OK;
     return gz_che_restore(nd->e, &nd->cfg, last) == GZ_CHE_OK;
+}
+
+/* A new connection: what was in flight is lost; both sides send
+ * channel_reestablish (12.1). */
+static inline int sim_reconnect_send(sim_t *s)
+{
+    gz_che_err_t r;
+    s->host.in.head = s->host.in.tail;
+    s->member.in.head = s->member.in.tail;
+    r = gz_che_reconnect(s->host.e, &s->out);
+    if (r != GZ_CHE_OK) return (int)r;
+    sim_run(s, &s->host);
+    r = gz_che_reconnect(s->member.e, &s->out);
+    if (r != GZ_CHE_OK) return (int)r;
+    sim_run(s, &s->member);
+    return 0;
+}
+
+/* ... and everything delivered. */
+static inline int sim_reconnect(sim_t *s)
+{
+    int r = sim_reconnect_send(s);
+    return r ? r : sim_settle(s);
+}
+
+/* A side comes back from its journal as of `keep` batches: a rolled-back
+ * journal, not a restore (SIM-CH-16). */
+static inline int sim_rollback(sim_t *s, sim_node_t *nd, uint32_t keep)
+{
+    if (keep == 0 || keep > nd->n_saves) return 0;
+    nd->n_saves = keep;
+    return sim_restart(s, nd);
 }
 
 #endif
