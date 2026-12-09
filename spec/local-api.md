@@ -53,7 +53,7 @@ Added in draft 5 (checked 2026-11-16 against the document itself):
 
 ## Changes, 2026-12-09: towers (the tower build plan's E4)
 
-Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers. Attention codes `no_live_tower`, `tower_behind` and `tower_lost_data` (11.4); the tower setting and its list with the last-heard light (20.2.1); the strip's `watching.towers`. Answers `watchtower.md` open point WT-5.
+Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers. Attention codes `no_live_tower`, `tower_behind` and `tower_lost_data` (11.4); the tower setting and its list with the last-heard light (20.2.1; `last_heard_light` worked out by the program, and both instants as Unix seconds, added with the build's TB-M6); the strip's `watching.towers`. Answers `watchtower.md` open point WT-5.
 
 ## Changes, 2026-12-06: the host's recovery (Slice 1.5, P5, INTERIM)
 
@@ -2635,12 +2635,12 @@ Added 2026-12-09 (the tower build plan's E4, TB-S3; built on tentative owner dec
 ```json
 { "towers": [ { "id": "twr_1", "key": "02…", "address": "203.0.113.5:9911", "source": "built_in"|"added",
                 "hosts": false, "counts": true, "state": "live"|"behind"|"not_answering"|"lost_data"|"unchecked",
-                "last_live_at": { "...": "a date" }, "last_heard_at": { "...": "a date" },
+                "last_live_at": 1794434400, "last_heard_at": 1794434400, "last_heard_light": "green"|"amber"|"red"|"grey",
                 "tip_height": 330437, "acked": 12, "pending": 0, "retain_until_min": 383000 } ],
   "watch_by_height": 382856 }
 ```
 
-- `state` is `watchtower.md` 6's: `live` when the last status check verified over a fresh challenge, the tip is on the wallet's chain and at most 2 blocks behind, `blob_count` is at least `acked` and the random `check` matched; `behind`, `not_answering` (no answer, a refused or bad signature), `lost_data` (a `check` or the count did not match); `unchecked` before the first check. `last_live_at` is when it was last `live`, `last_heard_at` when it last answered at all (the **last-heard light**: green within one status interval, amber within a day, red beyond, grey when never).
+- `state` is `watchtower.md` 6's: `live` when the last status check verified over a fresh challenge, the tip is on the wallet's chain and at most 2 blocks behind, `blob_count` is at least `acked` and the random `check` matched; `behind`, `not_answering` (no answer, a refused or bad signature), `lost_data` (a `check` or the count did not match); `unchecked` before the first check. `last_live_at` is when it was last `live`, `last_heard_at` when it last answered at all (Unix seconds, or null when never; past instants, not 7.2 dates, which count toward a deadline). `last_heard_light` is the **last-heard light**, worked out by the program: green within one status interval (`watchtower.md` 6) of the last answer, amber within a day, red beyond, grey when never.
 - `hosts`: marked as the host's tower (by the person, or because its key is a host's node key or one the host announced). Such a tower is kept but **never counts** (`counts` false, `watchtower.md` 7.2).
 - `watch_by_height` is `exit.md` 10.2's `watch_by` as `watchtower.md` 2.5 caps it: never later than the earliest `retain_until_min` of a counting tower less 144 blocks. When a channel's only counting copy is a folder, the strip shows the watch interval as the longest the device may stay off.
 

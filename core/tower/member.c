@@ -671,3 +671,13 @@ uint32_t gz_twm_watch_by(uint32_t watch_by, const uint32_t *retain, size_t n)
     }
     return w;
 }
+
+gz_twm_light gz_twm_last_heard(uint64_t last_heard, uint64_t now, uint64_t interval)
+{
+    uint64_t age;
+    if (last_heard == 0) return GZ_TWM_GREY;
+    if (last_heard >= now) return GZ_TWM_GREEN;
+    age = now - last_heard;
+    if (age <= interval && age <= 86400u) return GZ_TWM_GREEN;
+    return age <= 86400u ? GZ_TWM_AMBER : GZ_TWM_RED;
+}

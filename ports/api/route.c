@@ -208,6 +208,12 @@ static const gz_route ROUTES[] = {
     RES(M_GET, "/api/v1/settings/watching", R_100),
     RES(M_PATCH, "/api/v1/settings/watching", R_100),
     RES(M_POST, "/api/v1/settings/watching/offline", R_100),
+    /* the towers (20.2.1, the tower build's TB-M6) */
+    RES(M_GET, "/api/v1/settings/watching/towers", R_100),
+    RES(M_POST, "/api/v1/settings/watching/towers", R_100),
+    RES(M_POST, "/api/v1/settings/watching/towers/check", R_100),
+    RES(M_PATCH, "/api/v1/settings/watching/towers/{x}", R_100),
+    RES(M_DELETE, "/api/v1/settings/watching/towers/{x}", R_100),
     RES(M_PATCH, "/api/v1/settings/connections", R_100),
     RES(M_POST, "/api/v1/settings/connections/servers", R_100),
     RES(M_DELETE, "/api/v1/settings/connections/servers/{x}", R_100),

@@ -487,6 +487,20 @@ static int hash_at(void *c, uint32_t h, uint8_t out[32])
     return 0;
 }
 
+static void test_light(void)
+{
+    /* local-api.md 20.2.1: green within one interval, amber within a day, red beyond, grey never */
+    CHECK_EQ(gz_twm_last_heard(0, 100000, 3600), GZ_TWM_GREY);
+    CHECK_EQ(gz_twm_last_heard(100000, 100000, 3600), GZ_TWM_GREEN);
+    CHECK_EQ(gz_twm_last_heard(100000 - 3600, 100000, 3600), GZ_TWM_GREEN);
+    CHECK_EQ(gz_twm_last_heard(100000 - 3601, 100000, 3600), GZ_TWM_AMBER);
+    CHECK_EQ(gz_twm_last_heard(100000 - 86400, 100000, 3600), GZ_TWM_AMBER);
+    CHECK_EQ(gz_twm_last_heard(100000 - 86401, 100000, 3600), GZ_TWM_RED);
+    CHECK_EQ(gz_twm_last_heard(100500, 100000, 3600), GZ_TWM_GREEN);   /* a clock step back */
+    CHECK_EQ(gz_twm_last_heard(1000, 100000, 200000), GZ_TWM_RED);     /* an interval above a day: beyond a day is red */
+    CHECK_EQ(gz_twm_last_heard(50000, 100000, 200000), GZ_TWM_GREEN);
+}
+
 static void test_liveness(void)
 {
     uint8_t other[32], hosts[2][33], k[33];
@@ -752,6 +766,7 @@ int main(void)
     test_plaintexts();
     test_store_and_ack();
     test_liveness();
+    test_light();
     test_factory_blobs();
     test_serve_refusals();
     secp256k1_context_destroy(ctx);

@@ -126,3 +126,8 @@ k20-watch-by-no-margin ## core/tower/member.c ## uint32_t c = retain[i] > 144 ? 
 k21-watch-by-max ## core/tower/member.c ## if (w == 0 || c < w) w = c; ## if (w == 0 || c > w) w = c;
 k22-replay-ack-other-bytes ## core/tower/member.c ## if (!it || !r->ack || !ack_fits(it, r->ack)) return -1; ## if (!it || !r->ack) return -1;
 k24-bk-ref-mismatch-accepted ## core/tower/member.c ## gz_twm_bk_decode(*pt, len - GZ_TW_TAG_LEN, out, entries, cap) ||\n        memcmp(out->ref, ref, 8)) { ## gz_twm_bk_decode(*pt, len - GZ_TW_TAG_LEN, out, entries, cap)) {
+k25-light-never-grey ## core/tower/member.c ## if (last_heard == 0) return GZ_TWM_GREY; ## (void)0;
+k26-light-interval-ignored ## core/tower/member.c ## if (age <= interval && age <= 86400u) return GZ_TWM_GREEN; ## if ((age <= interval || 1) && age <= 86400u) return GZ_TWM_GREEN;
+k27-light-day-cap-ignored ## core/tower/member.c ## if (age <= interval && age <= 86400u) return GZ_TWM_GREEN; ## if (age <= interval) return GZ_TWM_GREEN;
+k28-light-never-red ## core/tower/member.c ## return age <= 86400u ? GZ_TWM_AMBER : GZ_TWM_RED; ## return GZ_TWM_AMBER;
+k29-light-clock-step ## core/tower/member.c ## if (last_heard >= now) return GZ_TWM_GREEN; ## (void)0;

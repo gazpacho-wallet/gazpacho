@@ -257,4 +257,11 @@ int gz_twm_counts(gz_twm_state st, int marked_host, const uint8_t tower_key[33],
  * blobs of unspent channels) less 144, capped by `watch_by`; 0 if none. */
 uint32_t gz_twm_watch_by(uint32_t watch_by, const uint32_t *retain, size_t n);
 
+/* The tower list's last-heard light (local-api.md 20.2.1): green within one
+ * status interval of the last answer, amber within a day, red beyond, grey
+ * when never heard (last_heard 0). Times in seconds; a last answer dated
+ * after now (a clock step) is green. */
+typedef enum gz_twm_light { GZ_TWM_GREY = 0, GZ_TWM_GREEN = 1, GZ_TWM_AMBER = 2, GZ_TWM_RED = 3 } gz_twm_light;
+gz_twm_light gz_twm_last_heard(uint64_t last_heard, uint64_t now, uint64_t interval);
+
 #endif

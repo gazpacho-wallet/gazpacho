@@ -3,7 +3,8 @@
    sign-out), Activity with its saved copies, and About.
    Calls: GET /backup, GET /wallet, POST /wallet/address, POST /wallet/refresh, GET /settings/connections,
    POST /wallet/phrase/reveal, …/check-start, …/check, DELETE /session,
-   POST /wallet/lock, POST /session/revoke-all, GET /activity, GET /activity/{id}. */
+   POST /wallet/lock, POST /session/revoke-all, GET /activity, GET /activity/{id},
+   GET /settings/watching/towers (1.0.0; nothing is shown while it answers 501). */
 (function () {
   "use strict";
   var gz = window.gz, u = gz.util, h = u.h, W = gz.words, ui = gz.ui, api = gz.api;
@@ -13,6 +14,28 @@
   function showAddress(box, a) {
     u.clear(box);
     u.add(box, [h("pre", { class: "addr" }, a), h("p", { class: "small mute" }, "A new address each time you ask. Send only Signet test coins to it.")]);
+  }
+
+  /* The towers (20.2.1): each with its last-heard light, which the program works out
+     (green within one status interval, amber within a day, red beyond, grey never). */
+  var TOWER_STATE = { live: "live", behind: "behind the chain", not_answering: "not answering",
+    lost_data: "has lost data", unchecked: "not checked yet" };
+  var LIGHT = { green: "", amber: "warn", red: "bad", grey: "grey" };
+  var LIGHT_WORDS = { green: "heard from lately", amber: "not heard from for a while", red: "not heard from for over a day",
+    grey: "never heard from" };
+  function towersBox(t) {
+    if (!t || !Array.isArray(t.towers)) return null;
+    var ul = h("ul", { class: "log", id: "towers" });
+    t.towers.forEach(function (w) {
+      var light = Object.prototype.hasOwnProperty.call(LIGHT, w.last_heard_light) ? w.last_heard_light : "grey";
+      ul.appendChild(h("li", { class: "tower" },
+        h("span", { class: "dot " + LIGHT[light], title: LIGHT_WORDS[light], "aria-label": LIGHT_WORDS[light] }), " ",
+        h("b", {}, u.shortHex(String(w.key))), " ", h("span", { class: "mute" }, String(w.address)), ": ",
+        (TOWER_STATE[w.state] || "unknown") + ", " + LIGHT_WORDS[light] + (typeof w.last_heard_at === "number" ? " (" + u.dateTime(w.last_heard_at) + ")" : "") + ". ",
+        w.hosts ? "The host's tower: kept, never counted." : w.counts ? "Counts as a copy." : "Does not count now."));
+    });
+    if (!t.towers.length) ul.appendChild(h("li", {}, "No tower holds your copies."));
+    return h("div", {}, h("h3", {}, "Towers"), ul);
   }
 
   function lockBox(status) {
@@ -138,7 +161,8 @@
     title: "Settings", nav: "settings", topics: ["status", "chain", "settings", "wallet"],
     render: function () {
       return Promise.all([api.get("/backup"), api.get("/wallet"), api.get("/settings/connections"),
-        api.get("/signing").catch(function () { return null; })]).then(function (r) {
+        api.get("/signing").catch(function () { return null; }),
+        api.get("/settings/watching/towers").catch(function () { return null; })]).then(function (r) {
         var b = r[0].words || {}, s = gz.app.status || {}, wt = s.watching || {};
         return h("div", {},
           h("h1", {}, "Settings"),
@@ -148,7 +172,8 @@
           chainCoins(r[1]),
           h("section", { class: "card", id: "watching" }, h("h2", {}, "Watching"),
             h("p", {}, h("b", {}, "Who watches: "), W.known(W.watching, wt.state) + "."),
-            h("p", { class: "small mute" }, "Watching runs only while the app runs, unlocked. In this build nothing of yours is inside a factory, so there is nothing to take out.")),
+            h("p", { class: "small mute" }, "Watching runs only while the app runs, unlocked. In this build nothing of yours is inside a factory, so there is nothing to take out."),
+            towersBox(r[4])),
           signingBox(r[3]),
           chainBox(r[2]),
           lockBox(s),
