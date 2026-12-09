@@ -481,6 +481,46 @@ static void rule_reveal(void)
     }
 }
 
+/* Rule 10, REVEAL, its binding (rev2nd192 M-1): the member completes its
+ * own commitment n only on its own point for n, so that a secret it
+ * releases never revokes its latest commitment, whatever state the program
+ * passes. Off: commitment 1 is completed on point 0, then secret 0 is
+ * released, and it revokes commitment 1, the latest: the host can take the
+ * member's to_local by the revoke leaf. */
+static void rule_reveal_point(void)
+{
+    static gz_ch_commit_t c;
+    gz_ch_state_t st;
+    gz_sg_ch_signed_t s;
+    uint8_t vn[66], sig[64], sec[32], rb[32], rev[32], pub[33], txid[32];
+    gz_sg_err_t e;
+    fresh_world();
+    chw_state(&W, &st, 300000);
+    points(&st, 0, 0);
+    CHECK(member_commit(&st, 0, sig, vn) == GZ_SG_OK);
+    /* commitment 1 on the member's point 0 (the host's point 1) */
+    points(&st, 0, 1);
+    CHECK(gz_sg_ch_vnonce(W.member.sg, W.member.h, 1, vn) == GZ_SG_OK);
+    CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &st, 1, vn, &s) == GZ_SG_OK);
+    e = gz_sg_ch_complete(W.member.sg, W.member.h, &st, 1, s.psig, sig, txid);
+    CHECK(gz_ch_build_commitment(ctx, &st, GZ_CH_SIDE_MEMBER, &c) == GZ_CH_OK);
+    CHECK(sg_ch_secret(W.host.sg, CHW_C, SG_CH_KEY_REV, rb) == GZ_SG_OK);
+    if (GZ_CH_RULE(GZ_CH_RULE_REVEAL)) {
+        CHECK(e == GZ_SG_E_SECRET);
+        CHECK(!chw_spends(&W, &st, GZ_CH_SIDE_MEMBER, sig, CHW_FUNDING));   /* no signature came out */
+        /* nothing completed and no nonce used: the same call is refused the
+         * same way (not GZ_SG_E_NONCE), and secret 0 stays */
+        CHECK(gz_sg_ch_complete(W.member.sg, W.member.h, &st, 1, s.psig, sig, txid) == GZ_SG_E_SECRET);
+        CHECK(gz_sg_ch_member_secret(W.member.sg, W.member.h, 0, sec) == GZ_SG_E_NUMBER);
+    } else {
+        CHECK(e == GZ_SG_OK);
+        CHECK(chw_spends(&W, &st, GZ_CH_SIDE_MEMBER, sig, CHW_FUNDING));   /* commitment 1, valid */
+        CHECK(gz_sg_ch_member_secret(W.member.sg, W.member.h, 0, sec) == GZ_SG_OK);
+        CHECK(sg_ch_revocation_priv(ctx, rb, sec, rev) && sg_ch_point_of(W.host.sg, rev, pub) == GZ_SG_OK);
+        CHECK(memcmp(pub, c.revocation, 33) == 0);   /* the loss: the latest commitment is revocable */
+    }
+}
+
 int main(void)
 {
     ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
@@ -496,11 +536,15 @@ int main(void)
     rule_ch1();
     rule_nonce_once();
     rule_reveal();
+    rule_reveal_point();
 #else
     switch (GZ_CH_RULE_OFF) {
     case GZ_CH_RULE_CH1: rule_ch1(); break;
     case GZ_CH_RULE_NONCE_ONCE: rule_nonce_once(); break;
-    case GZ_CH_RULE_REVEAL: rule_reveal(); break;
+    case GZ_CH_RULE_REVEAL:
+        rule_reveal();
+        rule_reveal_point();
+        break;
     default: CHECK(0);
     }
 #endif

@@ -338,8 +338,8 @@ static void w2_file(void)
 }
 #endif
 
-#if GZ_CH_RULE_OFF == 23
-/* Rule 23 off: the breach is seen, and nothing is sent: the revoked
+#if GZ_CH_RULE_OFF == 24
+/* Rule 24 off: the breach is seen, and nothing is sent: the revoked
  * commitment's outputs are left to the host. */
 static void off_breach(void)
 {
@@ -355,8 +355,8 @@ static void off_breach(void)
 }
 #endif
 
-#if GZ_CH_RULE_OFF == 24
-/* Rule 24 off: the host's HTLC transaction stands; its output's penalty is
+#if GZ_CH_RULE_OFF == 25
+/* Rule 25 off: the host's HTLC transaction stands; its output's penalty is
  * never sent. */
 static void off_second(void)
 {
@@ -393,9 +393,9 @@ int main(void)
     w0_zero_balance();
     w1_breach_and_second_stage();
     w2_file();
-#elif GZ_CH_RULE_OFF == 23
-    off_breach();
 #elif GZ_CH_RULE_OFF == 24
+    off_breach();
+#elif GZ_CH_RULE_OFF == 25
     off_second();
 #endif
     secp256k1_context_destroy(ctx);

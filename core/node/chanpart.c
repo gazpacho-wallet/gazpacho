@@ -61,6 +61,9 @@
 #define CHP_DELAY 144u
 #define CHP_RATE 100u          /* 0.1 sat/vB: R and commit_feerate */
 #define CHP_PENALTY_RATE GZ_CH_PROTECT_RATE
+/* L8's (n + 1)·A + (B - 1) + M (exit.md 4.4), as the simulator's stand-in
+ * terms (sim_channel.h): the engine refuses a member without it (qr197 M1) */
+#define CHP_MIN_EXPIRY_DELTA 40u
 
 /* Test-build commands (0x7e90 to 0x7e9f) */
 #define CHP_CMD_KEYS 0x7e90u
@@ -245,6 +248,7 @@ static void config(gz_node_t *c, const chp_chan_t *k, const gz_ch_basepoints_t *
     st->penalty_rate = CHP_PENALTY_RATE;
     cfg->tree_rate = CHP_RATE;
     cfg->host_stop_credit = 0xFFFFFFFFu;
+    cfg->min_expiry_delta = CHP_MIN_EXPIRY_DELTA;
     cfg->chan_index = k->c;
     cfg->epoch = k->key_epoch;
     memcpy(cfg->payout_script, k->payout, 34);

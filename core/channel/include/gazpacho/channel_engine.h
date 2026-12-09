@@ -132,7 +132,8 @@ enum {
     GZ_CHE_WHY_RESERVE,       /* L2a: above channel_sat - host_reserve (CH-2, proposed) */
     GZ_CHE_WHY_COPY,          /* L5: above UNPROTECTED_MAX before a counting copy acknowledged */
     GZ_CHE_WHY_BUDGET,        /* L6, L7: CH-25's one budget for unprotected value */
-    GZ_CHE_WHY_EXPIRY         /* L8 (failed back, never refused) */
+    GZ_CHE_WHY_EXPIRY,        /* L8 (failed back, never refused) */
+    GZ_CHE_WHY_ENV            /* L8, L7 (b): the wallet has not set the chain environment yet (qr197 M1) */
 };
 
 typedef struct {
@@ -182,6 +183,7 @@ typedef struct {
     uint64_t o_sig_n;                /* the other side's commitment that first held it (o_sig) */
     uint8_t refused;                 /* the member refused it (7.4): in no commitment, removed at the next */
     uint8_t fail_back;               /* the member fails it back once committed (7.4: L8, L1, L7) */
+    uint8_t held_var;                /* the host's: in the member commitment held_n it signed and took back (7.4) */
 } gz_che_upd_t;
 
 typedef struct {
@@ -233,6 +235,13 @@ typedef struct {
     uint8_t prev_txid[32];
     uint32_t prev_n_htlc;
     uint8_t prev_htlc_txid[GZ_CH_MAX_HTLC][32];
+    /* the host's (7.4, qr197 H1): the member's commitment it signed and took
+     * back after a refusal, still valid for the member until it revokes
+     * held_n; the refused payments in it stay in the log until then.
+     * GZ_CHE_NONE none */
+    uint64_t held_n;
+    gz_ch_state_t held_state;
+    uint8_t held_txid[32];
 } gz_che_persist_t;
 
 /* ---- what to do, in order ---- */
@@ -296,6 +305,7 @@ typedef struct {
 typedef struct {
     gz_che_config_t cfg;
     gz_che_env_t env;
+    int env_set;                     /* gz_che_set_env called since init or restore (qr197 M1) */
     gz_che_persist_t p;
     /* scratch, zero between calls */
     gz_ch_state_t st;
@@ -371,6 +381,11 @@ void gz_che_set_env(gz_che_t *e, const gz_che_env_t *env);
 uint64_t gz_che_unprotected_max(const gz_che_t *e);
 /* Whether the member must fail payment `id` back (7.4: L8, L1, L7). */
 int gz_che_must_fail_back(const gz_che_t *e, uint64_t id);
+/* The host's: payment `id` was refused after the host signed a member
+ * commitment holding it (7.4). It is in no new commitment, but the member
+ * may still publish that commitment: the payment is not failed upstream
+ * until it leaves the log, once the member revokes that commitment. */
+int gz_che_held(const gz_che_t *e, uint64_t id);
 
 /* Whether payment `id` offered by `from` is irrevocably committed (9.1). */
 int gz_che_irrevocable(const gz_che_t *e, gz_ch_side_t from, uint64_t id);
