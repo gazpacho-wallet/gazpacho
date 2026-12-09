@@ -59,6 +59,7 @@ typedef enum {
 
 /* What this engine holds at most (the messages allow more). */
 #define GZ_RMSG_MAX_PARTICIPANTS 32     /* GZ_SIGN_MAX_PARTICIPANTS */
+#define GZ_RMSG_MAX_PAYOUT_SCRIPTS 230  /* round_propose record 64: 1 to 230 scripts of 34 bytes (7.2) */
 #define GZ_RMSG_MAX_ENTRIES      256    /* nonces, partials, finals, items: messages.md bound */
 
 /* ---- the envelope and the message hash ---- */
