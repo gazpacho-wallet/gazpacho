@@ -51,6 +51,18 @@ Added in draft 5 (checked 2026-11-16 against the document itself):
 |---|---|---|
 | HTML workers | HTML Living Standard, "Shared workers and the `SharedWorker` interface", https://html.spec.whatwg.org/multipage/workers.html | The constructor is `constructor((TrustedScriptURL or USVString) scriptURL, …)`, and its first step gets a Trusted Type compliant string for `TrustedScriptURL` with the sink name "SharedWorker constructor". Under the pages' `require-trusted-types-for 'script'; trusted-types 'none'` (5.4) no policy can make a `TrustedScriptURL`, so a page cannot create a shared worker; hence 10.3 has none |
 
+## Changes, 2026-12-08: the activity ledger built (local-api 19)
+
+**Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** Not itself reviewed. Each change is marked "(ledger edit 2026-12-08)" where it is made.
+
+| Change | Where |
+|---|---|
+| Kinds `funding_spent_back` (host) and `lobby_dropped_for_room` (member); `funding_speed_up` reserved for the funding speed-up | 19 |
+| Rule codes `host_funding_auto`, `funding_deadline`, `watch_budget` | 19 |
+| A list row carries `has_saved_copy`; the saved copy of a spend is `saved_copy.spend` (txid, amount, fee, fee rate, the txid it replaces, destination) | 19 |
+| `params` fields of the entries the core writes in Slice 1, and what each entry's saved copy holds | 19 |
+| The field numbers of `activity_entry` (`0x000d0012`) | `journal.md` 9.1 |
+
 ## Changes, 2026-12-08: diagnostic mode (a dated addition under the proto-spec freeze)
 
 Not reviewed. Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers. Owner decisions of 2026-12-08 (`spec/diagnostics.md` 1, DG-O1 to DG-O4). Privacy-relevant: two independent reviews before any code. Release mark **1.0.0**, built early (phase 2 of `spec/diagnostics.md`).
@@ -2669,7 +2681,29 @@ What happened, newest first: payments, and everything the app did by itself, wit
 
 - **A saved copy never changes.** It is stored when the entry is made, not rebuilt from today's lobby or today's conditions (critique rule 19).
 - `who_decided`: `you`, `the_app`, `the_host`, `the_sender`, `the_chain`, `all_members`.
-- `rule.code`: `my_conditions`, `my_standing_instruction` (automatic joining, with the instruction's id), `joining_was_consent`, `fixed_safety_check`, `routing_limit`, `room_to_receive`, `confirmations_required`, `factory_terms`, `start_rule`, `pause`.
+- `rule.code`: `my_conditions`, `my_standing_instruction` (automatic joining, with the instruction's id), `joining_was_consent`, `fixed_safety_check`, `routing_limit`, `room_to_receive`, `confirmations_required`, `factory_terms`, `start_rule`, `pause`; and (ledger edit 2026-12-08) `host_funding_auto` (the host's app funds a lobby that started, by itself, under the host's standing choice), `funding_deadline` (the funding did not confirm by its deadline, `exit.md` C-5) and `watch_budget` (a lobby left to free watch room, `safety-rule.md` C7).
+- **(ledger edit 2026-12-08)** A list row (`GET /api/v1/activity`) carries `has_saved_copy` in place of `saved_copy`; `GET /api/v1/activity/{id}` gives the saved copy, or `null` for an entry that has none. `factory_id` is `null` until factories have local ids.
+- **(ledger edit 2026-12-08)** A spend the app makes by itself has `saved_copy.spend`: `{ "txid", "amount_sat", "fee_sat", "feerate_sat_per_kvb", "replaces_txid" (or `null`), "destination": "factory"\|"own_wallet" }`. The same values are in `params`. **Fail closed:** no spend the app makes by itself, and no automatic act listed below, is saved without its entry in the same batch; if the entry cannot be made, the act is not done (an internal error, the step is not saved).
+
+**What the core writes in Slice 1 (ledger edit 2026-12-08).** One entry per act: the same act done again (a second "locked" unready, a refusal after joining the same lobby again) is a second entry; a record saved again for an act already told (a funding status saved again, the same spend-back) and a restart never make one.
+
+| Act | `kind` | `who_decided` | `rule.code` | `params`, and the saved copy |
+|---|---|---|---|---|
+| A member joins | `joined` | `you` | | `conditions_version`; copy: terms as joined, fit, conditions |
+| The app sends ready | `readied` | `you` after the person's ready, else `the_app` | `joining_was_consent` when the app | |
+| Ready withdrawn | `unreadied` | `you` (reason 2) or `the_app` | | `reason` |
+| Values or conditions no longer fit | `refused` | `the_app` | `my_conditions` (with `conditions_version`) or `fixed_safety_check` | `failures`, `nothing_signed`; copy: terms, fit, conditions. A leave by the person's tighter conditions is this row whenever it is applied: in the conditions call, or later at a reconnect or a start (second review of #186, M1) |
+| A member leaves | `left` | `you`, or `the_app` (`pause`, `fixed_safety_check` after host fault evidence) | | `how` |
+| Removed or ended by the host | `removed_by_host`, `lobby_cancelled` | `the_host` | | `how` |
+| The host's own lobby ends by itself (ledger edit, second review of #186, N4) | `lobby_cancelled` | `the_app` (`you` for the person's cancel) | `start_rule` at the deadline (cancel reason 1, and 5: not funded by it), `pause` (reason 2: the deadline came while paused), `fixed_safety_check` (reason 3: the budget spent or the round failed) | `reason` |
+| A lobby left for watch room | `lobby_dropped_for_room` | `the_app` | `watch_budget` | |
+| Host fault seen | `host_fault_evidence` | `the_app` | `fixed_safety_check` | `fault` |
+| The member signs at start | `signed` | `the_app` | `joining_was_consent` | `txid`, `member_signing` |
+| The host opens, moves values, runs the check | `lobby_opened`, `values_moved`, `ready_check_run` | `you`, or `the_app` under `start_rule` | | copy: terms |
+| The host's funding | `funded` | `you` (confirmed) or `the_app` | `host_funding_auto` when the app | `txid`, `amount_sat`, `fee_sat`, `feerate_sat_per_kvb`; copy: `spend`, destination `factory` |
+| The funding-deadline spend-back | `funding_spent_back` | `the_app` | `funding_deadline` | `txid`, `amount_sat`, `fee_sat`, `replaces_txid`, `level`; copy: `spend`, destination `own_wallet`. A replacement at a higher fee is a second entry |
+| Creation ends | `creation_abandoned`, `creation_dead`, `factory_live` | `the_app`, or `the_chain` for `factory_live` | `fixed_safety_check` when it failed | `height` |
+| Pause, resume | `paused`, `resumed` | `you` | | |
 
 **`kind`**
 
@@ -2678,9 +2712,11 @@ What happened, newest first: payments, and everything the app did by itself, wit
 | `wallet_created`, `words_checked`, `lobby_found`, `joined`, `readied`, `unreadied`, `left`, `removed_by_host`, `refused`, `aborted_before_signatures`, `not_chosen`, `lobby_cancelled`, `signed`, `signing_unfinished`, `creation_abandoned`, `creation_dead`, `factory_live`, `funding_reorganised`, `host_fault_evidence`, `paused`, `resumed`, `lobby_opened` (host), `values_moved` (host), `ready_check_run` (host), `funded` (host), `host_recovered` (host), `received_coins`, `sent_coins` | S1 |
 | `host_recovery_started` (host; `params.started_by`: `host` or `automatic`), `host_recovery_swept` (host; `txid`, `amount_sat`), `host_recovery_done` (host; `ended_how`); INTERIM | S1.5 |
 | `paid`, `received`, `payment_failed`, `invoice_made`, `moved`, `move_tried`, `move_unfinished`, `left_behind`, `leave_alone_started`, `leave_alone_step`, `leave_alone_done`, `old_state_answered`, `factory_ended`, `while_closed`, `restored`, `backup_exported`, `auto_join_told`, `auto_join_joined`, `auto_join_refused`, `settings_changed`, `offline`, `online`, `signed_in`, `revoked_all` | 1.0.0 |
+| `funding_spent_back` (host), `lobby_dropped_for_room` (member) (ledger edit 2026-12-08) | S1 |
+| `funding_speed_up` (host; the funding's fee raised) (ledger edit 2026-12-08) | reserved, with the funding speed-up |
 | `room_bought` | 1.1.0 reserved |
 
-Entries and their saved copies are saved in the journal as section 7.5 says, in the same batch as the record of the event they describe; `journal.md` lists them under its open point "API needs" until their record types are numbered (Slice 1 input W3). `nothing_signed` in `params` is computed by the rule of 14.1, from the member's own round records.
+Entries and their saved copies are saved in the journal as section 7.5 says, in the same batch as the record of the event they describe; `journal.md` lists them under its open point "API needs" until their record types are numbered (Slice 1 input W3). `nothing_signed` in `params` is computed by the rule of 14.1, from the member's own round records: the core decides it at the refusal and saves it in the entry; when it cannot be known it is `null`, never `true` (second review of #186, L1).
 
 ---
 

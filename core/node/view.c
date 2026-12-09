@@ -157,6 +157,23 @@ static void fit_values(const gz_lobby_member_t *m, uint8_t term, int cls, uint64
     fit_of(&m->cond.limits, &m->terms, &m->values, term, cls, yours, offered);
 }
 
+/* A member lobby's fit as GZ_VLB_FIT and the ledger's GZ_ACTX_FIT give it: u8 class, u8 term, u64 yours,
+ * u64 offered, against `cond` (NULL: the lobby's own copy). 0 when the lobby has no terms yet. */
+int gz_view_fit18(const gz_lobby_member_t *m, const gz_lobby_conditions_t *cond, uint8_t f[18])
+{
+    uint8_t term = 0;
+    uint64_t yours, offered;
+    if (!m->have_terms) return 0;
+    if (!cond) cond = &m->cond;
+    int cls = gz_lobby_classify(&m->terms, &m->values, cond, &term);
+    fit_of(&cond->limits, &m->terms, &m->values, term, cls, &yours, &offered);
+    f[0] = cls == GZ_FIT_YES ? GZ_VFIT_FITS : cls == GZ_FIT_NOW ? GZ_VFIT_FITS_NOW_ONLY : GZ_VFIT_DOES_NOT_FIT;
+    f[1] = term;
+    gz_put_u64(f + 2, yours);
+    gz_put_u64(f + 10, offered);
+    return 1;
+}
+
 static uint8_t gate_kind(const gz_node_t *c)
 {
     switch (c->cfg.member_signing) {
