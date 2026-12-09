@@ -1672,6 +1672,14 @@ static int call_inner(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *er
         gz_jw_end_obj(w);
         break;
     }
+    case GZ_API_C_DIAG_EXPORT:
+        /* the fake keeps no trace */
+        gz_api_err_set(err, "diagnostics_empty", NULL, NULL);
+        return 409;
+    case GZ_API_C_DIAG_EXPORT_GET:
+    case GZ_API_C_DIAG_CHAIN:
+        gz_api_err_set(err, "not_found", NULL, NULL);
+        return 404;
     case GZ_API_C_DIAG_ERASE:
         gz_jw_obj(w);
         gz_jw_kint(w, "segments_deleted", 0);
@@ -2773,5 +2781,5 @@ static int status(void *be, gz_api_status_facts *s)
 }
 
 const gz_api_backend gz_fake_backend = {
-    "0.1.0-fake", "signet", wallet_state, pp_op, pp_done, status, call, NULL, words_checks_left, NULL,
+    "0.1.0-fake", "signet", wallet_state, pp_op, pp_done, status, call, NULL, words_checks_left, NULL, NULL,
 };

@@ -179,7 +179,10 @@ void gzpd_program_locked(void)
         gzd_end(&e);
     }
     gzd_new_segment(); /* 9.2: the key held while locked covers only what is written locked */
+    gzpd_export_wipe_all(); /* 12.4: a lock wipes every export */
 }
+
+const char *gzpd_data_dir(void) { return P.data_dir; }
 
 int gzpd_program_tick(uint64_t now_mono, uint64_t now_wall)
 {
@@ -393,6 +396,7 @@ int gzpd_status(int *on, const char **source, uint64_t *until_wall, const char *
 
 void gzpd_program_stop(int why, uint64_t now_mono)
 {
+    gzpd_export_wipe_all(); /* 12.4: a stop wipes every export */
     if (!P.on)
         return;
 #ifdef GZP_TEST_BUILD

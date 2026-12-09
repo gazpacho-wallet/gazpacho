@@ -46,7 +46,13 @@ validated) are compared:
      (no dates), full on the socket, paged by its cursor and filtered by type
      and component; POST /api/v1/diagnostics/erase refuses a wrong echo and
      deletes nothing, then deletes every segment, the open one included, and
-     only what came after it is read back;
+     only what came after it is read back; exports (DG-T13, DG-T19 in
+     part): a redacted export is made in memory (no file appears in the data
+     folder, the runtime folder or /tmp), a second one while one is ready is
+     429 export_busy, the file is a gzip attachment served once, its manifest
+     has a UTC date only, its entries no absolute time, raw identifier or
+     size, one value one pseudonym within it and another across two; the
+     chain lookup gives exactly the entries of a corr in seq order;
  10. DG-T22 in part: for the host's run, and for a further host run that
      restores from a backup (--test-restore-from: staging, the import and the
      restore mark), every call the two posix tables received while the trace
@@ -176,6 +182,41 @@ def diag_cli(exe, folder, runtime, *args):
     except ValueError:
         body = {"unparsed": r.stdout}
     return r.returncode, body
+
+
+def socket_raw(folder, runtime, path):
+    """A GET on the local socket: (status, headers, raw body)."""
+    import glob
+    toks = glob.glob(os.path.join(runtime, "gazpacho-*", "socket.token"))
+    if len(toks) != 1:
+        return 0, {}, b""
+    with open(toks[0]) as f:
+        tok = f.read().strip()
+    try:
+        c = UnixHTTP(os.path.join(folder, "interface.sock"))
+        c.request("GET", "/api/v1" + path, None, {"Host": "localhost", "Authorization": "Bearer " + tok})
+        r = c.getresponse()
+        b = r.read()
+        hd = {k.lower(): v for k, v in r.getheaders()}
+        c.close()
+        return r.status, hd, b
+    except OSError:
+        return 0, {}, b""
+
+
+def tree_files(*roots):
+    out = set()
+    for root in roots:
+        for d, _, ns in os.walk(root):
+            for n in ns:
+                out.add(os.path.join(d, n))
+    return out
+
+
+def export_lines(raw):
+    import gzip
+    text = gzip.decompress(raw).decode()
+    return [json.loads(x) for x in text.splitlines() if x]
 
 
 def runs_in_order(entries):
@@ -720,6 +761,66 @@ def main():
         procs.append(ep)
         check(ep.wait_for(r"listening address") is not None, "erase: the run starts")
         time.sleep(1.0)
+        # 20.5 / 12 exports (DG-T13, DG-T19) and the chain lookup, on a folder
+        # that holds two runs: one value, one pseudonym within an export.
+        tmp_before = {f for f in os.listdir("/tmp") if "diagnostics" in f or f.startswith("exp_")}
+        files_before = tree_files(sdir, runtime)
+        cx1, x1 = socket_call(sdir, runtime, "POST", "/diagnostics/exports", {"level": "redacted"})
+        check(cx1 == 202 and str(x1.get("export_id", "")).startswith("exp_") and x1.get("state") == "ready",
+              "export: a redacted export is made (%s %s)" % (cx1, x1))
+        cb, xb = socket_call(sdir, runtime, "POST", "/diagnostics/exports", {"level": "redacted"})
+        check(cb == 429 and xb.get("code") == "export_busy", "export: a second one while one is ready is "
+              "429 export_busy (%s %s)" % (cb, xb))
+        cfl, xfl = socket_call(sdir, runtime, "POST", "/diagnostics/exports", {"level": "full"})
+        check(cfl in (409, 429), "export: full without confirm_level is refused (%s %s)" % (cfl, xfl))
+        cg, xg = socket_call(sdir, runtime, "GET", "/diagnostics/exports/%s" % x1.get("export_id"))
+        check(cg == 200 and xg.get("state") == "ready" and xg.get("level") == "redacted" and xg.get("entries", 0) >= 2,
+              "export: its state is ready, with its entries (%s %s)" % (cg, xg))
+        cr, hr, raw1 = socket_raw(sdir, runtime, "/diagnostics/exports/%s/file" % x1.get("export_id"))
+        check(cr == 200 and hr.get("content-type") == "application/gzip" and
+              "attachment" in hr.get("content-disposition", "") and hr.get("cache-control") == "no-store",
+              "export: the file is served as a gzip attachment, no-store (%s %s)" % (cr, hr.get("content-type")))
+        cr2, _, _ = socket_raw(sdir, runtime, "/diagnostics/exports/%s/file" % x1.get("export_id"))
+        check(cr2 == 404, "export: downloaded once, then gone (%s)" % cr2)
+        check(tree_files(sdir, runtime) == files_before and
+              {f for f in os.listdir("/tmp") if "diagnostics" in f or f.startswith("exp_")} == tmp_before,
+              "export: no file appeared in the data folder, the runtime folder or /tmp")
+        lines1 = export_lines(raw1) if cr == 200 else []
+        man, ents1 = (lines1[0], lines1[1:]) if lines1 else ({}, [])
+        check(man.get("manifest") == 1 and man.get("level") == "redacted" and
+              re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(man.get("date", ""))) and "from_ms" not in man and
+              "to_ms" not in man and man.get("entries") == len(ents1),
+              "export: the manifest has the UTC date only and the entry count (%s)" % man)
+        text1 = "\n".join(json.dumps(e) for e in ents1)
+        absolute = [e["seq"] for e in ents1 if e.get("t_ms", 0) >= 10 ** 10]
+        check(ents1 and not absolute and not re.search(r"[0-9a-f]{64}", text1) and
+              not any("bytes" in e and e["type"] == "file.op" for e in ents1) and
+              all(not str(e.get("data_folder_id", "digest:")).isalnum() for e in ents1),
+              "export: no absolute time, no raw identifier, no size (%d entries; absolute %s)" %
+              (len(ents1), absolute[:3]))
+        p1 = {e["data_folder_id"] for e in ents1 if e["type"] == "program.start"}
+        starts1 = [e for e in ents1 if e["type"] == "program.start"]
+        check(len(starts1) >= 2 and len(p1) == 1 and next(iter(p1)).startswith("digest:"),
+              "export: one value, one pseudonym within an export (%d starts, %s)" % (len(starts1), p1))
+        cx2, x2 = socket_call(sdir, runtime, "POST", "/diagnostics/exports", {"level": "redacted"})
+        cr3, _, raw2 = socket_raw(sdir, runtime, "/diagnostics/exports/%s/file" % x2.get("export_id"))
+        p2 = {e["data_folder_id"] for e in export_lines(raw2)[1:] if e["type"] == "program.start"} \
+            if cr3 == 200 else set()
+        check(cx2 == 202 and len(p2) == 1 and p2 != p1,
+              "export: another export gives the same value another pseudonym (%s %s)" % (p1, p2))
+        # The chain lookup: exactly the entries with that corr, in seq order.
+        cf3, ef3 = socket_call(sdir, runtime, "GET", "/diagnostics/entries?level=full&limit=200")
+        fe = ef3.get("entries") or []
+        corr_counts = collections.Counter((e["run"], e["corr"]) for e in fe)
+        (crun, ccorr), cn = corr_counts.most_common(1)[0] if corr_counts else (("", 0), 0)
+        cc, ch = socket_call(sdir, runtime, "GET", "/diagnostics/chains/%d?level=full&run=%s" % (ccorr, crun))
+        want = sorted(e["seq"] for e in fe if e["run"] == crun and e["corr"] == ccorr)
+        got = [e["seq"] for e in ch.get("entries", [])]
+        check(cc == 200 and ch.get("run") == crun and ch.get("corr") == ccorr and got == want and
+              all(e["corr"] == ccorr for e in ch.get("entries", [])) and "truncated" not in ch,
+              "chain: exactly the entries of corr %s, in seq order (%d, want %d)" % (ccorr, len(got), len(want)))
+        cn404, _ = socket_call(sdir, runtime, "GET", "/diagnostics/chains/999999999")
+        check(cn404 == 404, "chain: an unknown corr is not_found (%s)" % cn404)
         before = [f for f in os.listdir(os.path.join(sdir, "diag")) if f.endswith(".gzt")]
         cx, ex = socket_call(sdir, runtime, "POST", "/diagnostics/erase", {"confirm": "erase"})
         check(cx == 409 and ex.get("code") == "confirm_mismatch", "erase: the wrong echo is refused (%s %s)" % (cx, ex))

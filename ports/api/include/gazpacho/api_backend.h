@@ -221,6 +221,9 @@ enum gz_api_call_id {
     GZ_API_C_DIAG_SETTINGS_PATCH,  /* PATCH /settings/diagnostics: the mode, now (20.5) */
     GZ_API_C_DIAG_ENTRIES,         /* GET /diagnostics/entries (20.5) */
     GZ_API_C_DIAG_ERASE,           /* POST /diagnostics/erase (20.5) */
+    GZ_API_C_DIAG_EXPORT,          /* POST /diagnostics/exports (20.5) */
+    GZ_API_C_DIAG_EXPORT_GET,      /* GET /diagnostics/exports/{id} */
+    GZ_API_C_DIAG_CHAIN,           /* GET /diagnostics/chains/{corr} */
     GZ_API_C_COUNT
 };
 
@@ -291,6 +294,11 @@ typedef struct gz_api_backend {
     /* Loop thread, instead of passphrase_done for a job of an older generation:
      * wipe job->out; install nothing. May be NULL. */
     void (*passphrase_discard)(void *be, gz_api_pp_job *job);
+    /* GET /diagnostics/exports/{id}/file (20.5): calls emit once with the
+     * file and its name, then wipes it (one download); nonzero when there
+     * is no such export. May be NULL (not_found). */
+    int (*export_file)(void *be, const char *id,
+                       void (*emit)(void *ctx, const uint8_t *data, size_t len, const char *name), void *ctx);
 } gz_api_backend;
 
 /* Fill err's params with a printf-style JSON object body ("{...}"). */

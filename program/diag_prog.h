@@ -53,6 +53,27 @@ void gzpd_free_lines(char **lines, size_t n);
 /* 20.5's erase: every segment deleted, the open one too; a new one starts
  * if the mode is on. 0 or -1; the counts of what went. */
 int gzpd_erase(uint64_t *segments_deleted, uint64_t *bytes_freed);
+/* The data folder the trace was started for (NULL before the start). */
+const char *gzpd_data_dir(void);
+
+/* ---- exports and the chain lookup (12, local-api 20.5; diag_export.c) ---- */
+enum { GZPD_EXPORT_OK, GZPD_EXPORT_BUSY, GZPD_EXPORT_TOO_LARGE, GZPD_EXPORT_EMPTY, GZPD_EXPORT_FAILED };
+#define GZPD_EXPORT_CAP (64u * 1024u * 1024u) /* bytes of the file, at most (12.4) */
+#define GZPD_EXPORT_KEEP_MS (10u * 60u * 1000u)
+/* Builds an export in memory now. from_ms/to_ms 0: no bound. component NULL:
+ * any. id_out gets its id ("exp_" and 16 hex). Returns GZPD_EXPORT_*. */
+int gzpd_export_make(const gz_sc_vault_t *v, int full, const char *component, uint64_t from_ms, uint64_t to_ms,
+                     uint64_t now_mono, char id_out[24]);
+/* 0 and the facts of a kept export, or -1 (none, or expired and wiped). */
+int gzpd_export_info(const char *id, uint64_t now_mono, int *full, uint64_t *entries, uint64_t *bytes);
+/* Hands the file to emit once, then wipes and frees it (downloaded once). */
+int gzpd_export_take(const char *id, uint64_t now_mono,
+                     void (*emit)(void *ctx, const uint8_t *data, size_t len, const char *name), void *ctx);
+void gzpd_export_wipe_all(void);
+/* The entries of one correlation in seq order, of `run` (32 hex) or, with
+ * run NULL, of the newest run that has it; at most max, *truncated when more. */
+int gzpd_read_chain(const gz_sc_vault_t *v, uint64_t corr, const char *run, int full, size_t max, char ***lines,
+                    size_t *n, int *truncated, char run_out[33]);
 int gzpd_status(int *on, const char **source, uint64_t *until_wall, const char **state);
 #ifdef GZP_TEST_BUILD
 /* Tests: a timed on's duration in ms instead of 1 h or 24 h (DG-T5). */

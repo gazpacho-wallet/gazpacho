@@ -151,6 +151,12 @@ static int words_checks_left(void *be, int64_t now, int64_t *retry)
     return 3;
 }
 
+static const char *jstr0(const gz_json *b, const char *k)
+{
+    const gz_json *v = b ? gz_json_get(b, k) : NULL;
+    return v && v->type == GZ_JSON_STR ? v->s : NULL;
+}
+
 /* ---- status (local-api.md 11) --------------------------------------------- */
 
 static int status(void *be, gz_api_status_facts *f)
@@ -428,6 +434,123 @@ static int call(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *err, int
         gz_jw_end_obj(w);
         return 200;
     }
+    case GZ_API_C_DIAG_EXPORT: {
+        /* 20.5: redacted with an ordinary session; full with a fresh
+         * sign-in and confirm_level "full". Built now, in memory (12.4). */
+        const char *level = jstr0(c->body, "level"), *cl = jstr0(c->body, "confirm_level");
+        const gz_json *flt = c->body ? gz_json_get(c->body, "filters") : NULL;
+        const char *comp = flt && flt->type == GZ_JSON_OBJ ? jstr0(flt, "component") : NULL;
+        const gz_json *fr = c->body ? gz_json_get(c->body, "from") : NULL, *to = c->body ? gz_json_get(c->body, "to") : NULL;
+        int full;
+        if (!level || (strcmp(level, "redacted") && strcmp(level, "full"))) {
+            gz_api_err_set(err, "bad_value", "/level", NULL);
+            return 400;
+        }
+        full = !strcmp(level, "full");
+        if (full && !c->fresh) {
+            gz_api_err_set(err, "fresh_sign_in_needed", NULL, NULL);
+            return 403;
+        }
+        if (full && (!cl || strcmp(cl, "full"))) {
+            gz_api_err_set(err, "confirm_mismatch", "/confirm_level", "{\"expected\":\"full\"}");
+            return 409;
+        }
+        const gz_sc_vault_t *v = gzp_wallet_vault_now();
+        if (!v) {
+            gz_api_err_set(err, "wallet_locked", NULL, NULL);
+            return 423;
+        }
+        /* from and to are seconds (20.5) */
+        uint64_t from_ms = fr && fr->type == GZ_JSON_INT && fr->i > 0 ? (uint64_t)fr->i * 1000u : 0;
+        uint64_t to_ms = to && to->type == GZ_JSON_INT && to->i > 0 ? (uint64_t)to->i * 1000u + 999u : 0;
+        char id[24];
+        int rc = gzpd_export_make(v, full, comp, from_ms, to_ms, gzp_mono_ms(), id);
+        if (rc == GZPD_EXPORT_BUSY) {
+            gz_api_err_set(err, "export_busy", NULL, NULL);
+            return 429;
+        }
+        if (rc == GZPD_EXPORT_TOO_LARGE) {
+            gz_api_err_set(err, "export_too_large", NULL, NULL);
+            return 413;
+        }
+        if (rc == GZPD_EXPORT_EMPTY) {
+            gz_api_err_set(err, "diagnostics_empty", NULL, NULL);
+            return 409;
+        }
+        if (rc != GZPD_EXPORT_OK) {
+            gz_api_err_set(err, "diagnostics_unreadable", NULL, NULL);
+            return 500;
+        }
+        if (a->srv) gz_api_notify(a->srv, "diagnostics", id);
+        gz_jw_obj(w);
+        gz_jw_kstr(w, "export_id", id);
+        gz_jw_kstr(w, "state", "ready");
+        gz_jw_end_obj(w);
+        return 202;
+    }
+    case GZ_API_C_DIAG_EXPORT_GET: {
+        int full = 0;
+        uint64_t entries = 0, bytes = 0;
+        if (!c->path_id || gzpd_export_info(c->path_id, gzp_mono_ms(), &full, &entries, &bytes) != 0) {
+            gz_api_err_set(err, "not_found", NULL, NULL);
+            return 404;
+        }
+        gz_jw_obj(w);
+        gz_jw_kstr(w, "export_id", c->path_id);
+        gz_jw_kstr(w, "state", "ready");
+        gz_jw_kstr(w, "level", full ? "full" : "redacted");
+        gz_jw_kint(w, "entries", (int64_t)entries);
+        gz_jw_kint(w, "bytes", (int64_t)bytes);
+        gz_jw_end_obj(w);
+        return 200;
+    }
+    case GZ_API_C_DIAG_CHAIN: {
+        const char *level = "redacted", *run = NULL;
+        char *end;
+        for (int i = 0; i < c->nquery; i++) {
+            if (!strcmp(c->query_name[i], "level")) level = c->query_value[i];
+            else if (!strcmp(c->query_name[i], "run")) run = c->query_value[i];
+        }
+        unsigned long long corr = c->path_id ? strtoull(c->path_id, &end, 10) : 0;
+        if (!c->path_id || *end || !corr) {
+            gz_api_err_set(err, "not_found", NULL, NULL);
+            return 404;
+        }
+        int full = !strcmp(level, "full");
+        if (full && !c->fresh) {
+            gz_api_err_set(err, "fresh_sign_in_needed", NULL, NULL);
+            return 403;
+        }
+        const gz_sc_vault_t *v = gzp_wallet_vault_now();
+        if (!v) {
+            gz_api_err_set(err, "wallet_locked", NULL, NULL);
+            return 423;
+        }
+        char **lines = NULL, run_out[33];
+        size_t n = 0;
+        int truncated = 0;
+        if (gzpd_read_chain(v, (uint64_t)corr, run, full, 5000, &lines, &n, &truncated, run_out) != 0) {
+            gz_api_err_set(err, "diagnostics_unreadable", NULL, NULL);
+            return 500;
+        }
+        if (!n) {
+            gzpd_free_lines(lines, n);
+            gz_api_err_set(err, "not_found", NULL, NULL);
+            return 404;
+        }
+        gz_jw_obj(w);
+        gz_jw_kstr(w, "run", run_out);
+        gz_jw_kint(w, "corr", (int64_t)corr);
+        gz_jw_kstr(w, "level", full ? "full" : "redacted");
+        gz_jw_key(w, "entries");
+        gz_jw_arr(w);
+        for (size_t i = 0; i < n; i++) gz_jw_raw(w, lines[i]);
+        gz_jw_end_arr(w);
+        if (truncated) gz_jw_kbool(w, "truncated", 1);
+        gz_jw_end_obj(w);
+        gzpd_free_lines(lines, n);
+        return 200;
+    }
     case GZ_API_C_DIAG_ERASE: {
         /* 20.5: a fresh sign-in (the server checked it) and the echo. */
         const gz_json *cf = c->body ? gz_json_get(c->body, "confirm") : NULL;
@@ -616,8 +739,15 @@ static int call(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *err, int
 }
 
 /* One backend per process; its network is set when the server is made. */
+static int export_file(void *be, const char *id,
+                       void (*emit)(void *ctx, const uint8_t *data, size_t len, const char *name), void *ctx)
+{
+    (void)be;
+    return gzpd_export_take(id, gzp_mono_ms(), emit, ctx);
+}
+
 static gz_api_backend gzp_backend = {
-    "0.1.0", "signet", wallet_state, pp_op, pp_done, status, call, NULL, words_checks_left, pp_discard,
+    "0.1.0", "signet", wallet_state, pp_op, pp_done, status, call, NULL, words_checks_left, pp_discard, export_file,
 };
 
 /* ---- held calls and the node's notices ---------------------------------------- */
