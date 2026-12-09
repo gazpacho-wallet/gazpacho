@@ -618,7 +618,8 @@ static void b3_every_shape(void)
                 for (m = p->first; m < (uint32_t)p->first + p->count; m++) {
                     uint64_t a = gz_payout_amount(&PAY, p, m);
                     if (p->kind == GZ_PAYOUT_TREE || p->kind == GZ_PAYOUT_DISTRIBUTION) CHECK(a >= PAY.capacity[m]);
-                    if (p->kind == GZ_PAYOUT_CHANNEL) CHECK(a >= 100000 && a + gz_tree_payout_reserve(RATES[r]) >= PAY.capacity[m]);
+                    if (p->kind == GZ_PAYOUT_CHANNEL)
+                        CHECK(a >= 100000 && a == PAY.capacity[m] - gz_tree_fee(RATES[r], 1) - 240);
                 }
                 n_tree += p->kind == GZ_PAYOUT_TREE;
                 n_chan += p->kind == GZ_PAYOUT_CHANNEL;
@@ -854,6 +855,89 @@ static void b4_refusals_and_rules_off(void)
     PAY.end_height = END;
 }
 
+/* DESIGN-2-BUILD 1.2 and 1.3: the key each payout is signed under.
+ * Its signers come from the tree, not from the payout: everyone for the
+ * distribution; the members under the child kickoff a tree payout's output
+ * feeds; the leaf's member for its channel and spare payouts; the host first
+ * in every case. Its internal key is BIP 327's KeyAgg of the host then those
+ * members in tree order (secp256k1's musig module, here); the tweak is BIP 86
+ * (no script tree) except the spare's, whose script tree is the one leaf
+ * <S_spare> CSV DROP <host> CHECKSIG; and that key tweaked is the key of the
+ * output the payout spends, so these signers, and only they, can spend it. */
+static void signer_keys(void)
+{
+    static const uint64_t RATES[2] = {100, 10000};
+    static secp256k1_pubkey pks[GZ_TREE_MAX_MEMBERS + 1];
+    const secp256k1_pubkey *ptrs[GZ_TREE_MAX_MEMBERS + 1];
+    uint32_t n, i, j, k, first, count;
+    size_t r;
+    for (r = 0; r < 2; r++)
+        for (n = 3; n <= 16; n++) {
+            gz_tree_build_in_t in;
+            uint32_t seen[5] = {0, 0, 0, 0, 0};
+            d2_funded(n, RATES[r], 100000, &in);
+            CHECK(gz_tree_payouts(&TREE, END, RATES[r], &PAY) == GZ_PAYOUT_OK);
+            for (i = 0; i < PAY.n; i++) {
+                const gz_payout_t *p = &PAY.p[i];
+                secp256k1_xonly_pubkey agg, ik;
+                secp256k1_pubkey tweaked;
+                uint8_t want_internal[32], merkle[32], tw_in[64], want_tweak[32], q[32], script[34];
+                int has_merkle = 0, parity;
+                if (p->kind == GZ_PAYOUT_DISTRIBUTION) {
+                    first = 0; count = n;
+                } else if (p->kind == GZ_PAYOUT_TREE) {
+                    for (j = 0; j < TREE.n_nodes; j++)
+                        if (TREE.node[j].parent == p->node && TREE.node[j].parent_vout == p->vout) break;
+                    CHECK(j < TREE.n_nodes);
+                    if (j >= TREE.n_nodes) continue;
+                    CHECK(TREE.node[j].kind == GZ_NODE_FIXED || TREE.node[j].kind == GZ_NODE_LEAF_KICKOFF);
+                    first = TREE.node[j].first; count = TREE.node[j].count;
+                } else {
+                    CHECK(TREE.node[p->node].kind == GZ_NODE_LEAF_STATE && TREE.node[p->node].count == 1);
+                    first = TREE.node[p->node].first; count = 1;
+                    if (p->kind == GZ_PAYOUT_SPARE) { csv_leaf(144, merkle); has_merkle = 1; }
+                }
+                seen[p->kind <= 4 ? p->kind : 0]++;
+                /* who signs */
+                CHECK(p->first == first && p->count == count);
+                if (!secp256k1_ec_pubkey_parse(test_ctx(), &pks[0], HOST, 33)) abort();
+                for (k = 0; k < count; k++)
+                    if (!secp256k1_ec_pubkey_parse(test_ctx(), &pks[k + 1], MEMBERS[first + k], 33)) abort();
+                for (k = 0; k <= count; k++) ptrs[k] = &pks[k];
+                if (!secp256k1_musig_pubkey_agg(test_ctx(), NULL, &agg, NULL, ptrs, (size_t)count + 1)
+                    || !secp256k1_xonly_pubkey_serialize(test_ctx(), want_internal, &agg))
+                    abort();
+                /* under which key */
+                CHECK(memcmp(p->internal, want_internal, 32) == 0);
+                CHECK(p->has_merkle == has_merkle);
+                if (has_merkle) CHECK(memcmp(p->merkle, merkle, 32) == 0);
+                memcpy(tw_in, want_internal, 32);
+                memcpy(tw_in + 32, merkle, 32);
+                if (!secp256k1_tagged_sha256(test_ctx(), want_tweak, (const unsigned char *)"TapTweak", 8, tw_in,
+                                             has_merkle ? 64 : 32))
+                    abort();
+                CHECK(memcmp(p->tweak, want_tweak, 32) == 0);
+                /* the key of the output it spends, and the script 1.2 gives that output */
+                if (!secp256k1_xonly_pubkey_parse(test_ctx(), &ik, want_internal)
+                    || !secp256k1_xonly_pubkey_tweak_add(test_ctx(), &tweaked, &ik, want_tweak)
+                    || !secp256k1_xonly_pubkey_from_pubkey(test_ctx(), &agg, &parity, &tweaked)
+                    || !secp256k1_xonly_pubkey_serialize(test_ctx(), q, &agg))
+                    abort();
+                CHECK(p->spent_script[0] == 0x51 && p->spent_script[1] == 0x20 && memcmp(p->spent_script + 2, q, 32) == 0);
+                agg_script(first, count, has_merkle ? merkle : NULL, script);
+                CHECK(memcmp(p->spent_script, script, 34) == 0);
+                /* control: one signer fewer is another key */
+                if (count > 1) {
+                    if (!secp256k1_musig_pubkey_agg(test_ctx(), NULL, &agg, NULL, ptrs, (size_t)count)
+                        || !secp256k1_xonly_pubkey_serialize(test_ctx(), q, &agg))
+                        abort();
+                    CHECK(memcmp(q, want_internal, 32) != 0);
+                }
+            }
+            CHECK(seen[GZ_PAYOUT_DISTRIBUTION] == 1 && seen[GZ_PAYOUT_CHANNEL] == n && seen[GZ_PAYOUT_SPARE] == n);
+        }
+}
+
 int main(void)
 {
     gz_tree_secp_crypto(test_ctx(), &CR);
@@ -866,5 +950,6 @@ int main(void)
     b3_refusals();
     b4_bytes();
     b4_refusals_and_rules_off();
+    signer_keys();
     return check_done();
 }
