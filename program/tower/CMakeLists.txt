@@ -33,5 +33,5 @@ endforeach()
 
 add_executable(gz-tower-client client.c twrpc.c)
 target_include_directories(gz-tower-client PRIVATE ${CMAKE_SOURCE_DIR}/ports/chain)
-target_link_libraries(gz-tower-client PRIVATE gazpacho_tower gazpacho_chain)
+target_link_libraries(gz-tower-client PRIVATE gazpacho_tower gazpacho_tower_link gazpacho_chain)
 target_compile_options(gz-tower-client PRIVATE ${GZ_NEW_CODE_WARNINGS})

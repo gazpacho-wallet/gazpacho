@@ -31,6 +31,15 @@ Every amount is asserted to the satoshi: what the member's payout script
 receives from each penalty is the swept value less that rung's fee, and the
 host's path gets nothing. The first case is the control: with no tower the
 host's delayed path takes to_local.
+
+The last part runs over the wire (watchtower.md 3.4, TB-P3, TB-M1 to M5): the
+member's client registers over BOLT 8, uploads a state blob and its factory
+blobs (each carrying the payouts_held record with its leaf transaction), and
+goes offline; the host publishes a revoked state and the tower answers. Then a
+seed-only restore: a fresh session that knows only the seed reads the factory
+blobs back (j from 0 until 8 in a row are missing), the recovered leaf
+transaction pays the member exactly, and the blob is stored again at a second
+tower, where another read finds it.
 """
 import hashlib
 import os
@@ -42,7 +51,9 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "program"))
+sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
 from regtest_kit import Coins, Net, Node, core_bins, ser_tx  # noqa: E402
+import keys_ref  # noqa: E402
 
 TOWER, CLIENT, WORK = sys.argv[1], sys.argv[2], sys.argv[3]
 D = 20                 # the host's delay on to_local and on the HTLC output (blocks)
@@ -150,7 +161,8 @@ def plaintext(ladders, size=4096, send_by_delta=121, rush=6):
 class Tower:
     running = []
 
-    def __init__(self, node, name, network="regtest"):
+    def __init__(self, node, name, network="regtest", listen=False):
+        self.listen = listen
         self.dir = os.path.join(WORK, name)
         os.makedirs(self.dir, exist_ok=True)
         self.conf = os.path.join(WORK, name + ".conf")
@@ -161,6 +173,8 @@ class Tower:
                                             os.path.join(node.dir, "regtest", ".cookie"), BURY))
             if os.geteuid() == 0:
                 f.write("test_allow_root=1\n")
+            if listen:
+                f.write("listen=127.0.0.1:0\n")
         self.proc = None
 
     def start(self):
@@ -170,9 +184,14 @@ class Tower:
         Tower.running.append(self)
         deadline = time.time() + 30
         while time.time() < deadline:
-            if os.path.exists(os.path.join(self.dir, "tower.pub")) and self.text().count("started") > before:
+            port_file = os.path.join(self.dir, "tower.port")
+            if (os.path.exists(os.path.join(self.dir, "tower.pub")) and self.text().count("started") > before and
+                    (not self.listen or os.path.exists(port_file))):
                 with open(os.path.join(self.dir, "tower.pub")) as f:
                     self.key = f.read().strip()
+                if self.listen:
+                    with open(port_file) as f:
+                        self.addr = "127.0.0.1:%d" % int(f.read())
                 return
             if self.proc.poll() is not None:
                 raise SystemExit("the tower exited at start:\n" + self.text())
@@ -224,6 +243,31 @@ class Member:
                                  ["store", self.key, trigger_txid, path, str(retain)])
         return subprocess.run([CLIENT, "ack", self.key, self.tower.key, rep], capture_output=True,
                               text=True).stdout.strip()
+
+
+class WireMember:
+    """A member's session over the wire (BOLT 8, type 47999) through gz-tower-client w."""
+    count = 0
+
+    def __init__(self, tower, size=4096):
+        WireMember.count += 1
+        self.tower, self.size = tower, size
+        self.key = os.path.join(WORK, "wire%d.key" % WireMember.count)
+        subprocess.run([CLIENT, "keygen", self.key], check=True)
+
+    def w(self, *args):
+        r = subprocess.run([CLIENT, "w", self.key, self.tower.addr, self.tower.key, "3", str(self.size)] +
+                           [str(a) for a in args], capture_output=True, text=True, timeout=120)
+        return r.stdout.strip()
+
+
+def secret_file(name, data):
+    """A secret for the client, in a file only we can read (never an argument)."""
+    path = os.path.join(WORK, name)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+    return path
 
 
 def wait(cond, what, timeout=60):
@@ -279,7 +323,7 @@ def run(node):
     net = Net([node])
     net.mine(101)
     coins = Coins(net)
-    coins.split(12, 200000)
+    coins.split(14, 200000)
     payout = node.script_of(node.address("member"))
     host_spk = node.script_of(node.address("host"))
 
@@ -534,6 +578,99 @@ def run(node):
     net.mine(1)
     check(height_of(node, txid_of(r1)) == c2 + 10, "reorg: rung 1 confirms at the new c + lock_1")
 
+
+    # ---- over the wire: register, upload, go offline; the tower answers
+    wt = Tower(node, "wired", listen=True)
+    wt.start()
+    seed = os.urandom(64)                      # a regtest test seed, kept in this process and its files only
+    root_path = secret_file("root.bin", keys_ref.tower_root(seed, "regtest"))
+    raw, T, R, H = revoked_state([100000, 25000])
+    p_local = rung(T, 0, s_local(H), R, 100000, 310)
+    p_pay = rung(T, 1, s_pay(H), R, 25000, 240)
+    pt_path = os.path.join(WORK, "wire-pt")
+    with open(pt_path, "wb") as f:
+        f.write(plaintext([(0, T, 0, [p_local]), (1, T, 1, [p_pay])]))
+    wm = WireMember(wt)
+    out = wm.w("store", T, pt_path, tip() + 5000)
+    check(out.startswith("reason=0 signature=ok"), "wire: the state blob is acknowledged, signature checked (%s)" % out)
+    # the factory blobs: j=0 and j=1 live, each with its payouts_held record and leaf transaction; j=2 a tombstone
+    leaves, helds = [], []
+    for j in range(2):
+        ltxid, lvout, lvalue, lspk = coins.take()
+        leaf = bytes.fromhex(coins.sign(ser_tx(2, [(ltxid, lvout, 0xFFFFFFFD)], [(lvalue - 700, payout)])))
+        # stands in for JR-1's record 0x0007001a (PR #189), carried verbatim: its field 10 is the leaf tx
+        held = bytes.fromhex("0007001a") + struct.pack(">I", len(leaf)) + leaf
+        hp = os.path.join(WORK, "held-%d" % j)
+        with open(hp, "wb") as f:
+            f.write(held)
+        leaves.append((leaf, lvalue - 700))
+        helds.append(held)
+        fid = hashlib.sha256(b"factory %d" % j).hexdigest()
+        out = wm.w("factory", root_path, j, fid, hp, tip() + 1000)
+        check(out.startswith("reason=0 signature=ok"), "wire: factory blob j=%d acknowledged (%s)" % (j, out))
+    out = wm.w("ended", root_path, 2, tip() + 1000)
+    check(out.startswith("reason=0"), "wire: the tombstone j=2 acknowledged (%s)" % out)
+    out = wm.w("check", T, pt_path)
+    check(out == "check=ok", "wire: the tower still holds our exact state blob (%s)" % out)
+    out = wm.w("status")
+    check(out == "tip=%d blobs=4" % tip(), "wire: status is signed, at our tip, with our 4 blobs (%s)" % out)
+    # the member is gone; the host publishes T
+    node.rpc("sendrawtransaction", raw.hex())
+    ids = [txid_of(p_local), txid_of(p_pay)]
+    wait(lambda: all(node.in_mempool(i) or height_of(node, i) for i in ids), "wire: both penalties sent")
+    net.mine(1)
+    c = tip()
+    net.mine(BURY + 1)
+    for vout, value, fee in [(0, 100000, 310), (1, 25000, 240)]:
+        tx, h = spender_of(node, T, vout, c - 1)
+        got = tx and [(round(o["value"] * 1e8), o["scriptPubKey"]["hex"]) for o in tx["vout"]]
+        check(tx is not None and got == [(value - fee, payout)],
+              "wire: output %d's penalty pays the member's payout script exactly %d sat" % (vout, value - fee))
+    net.mine(D)
+    ok, why = node.accept(seg_tx(2, [(T, 0, D, [b"", s_local(H)])], [(99000, host_spk)]).hex())
+    check(not ok and ("missingorspent" in why or "missing-inputs" in why),
+          "wire: the host's to_local gets nothing, even after D (%s)" % why)
+
+    # ---- the seed-only restore: a new session that knows only the seed
+    root2 = secret_file("root-again.bin", keys_ref.tower_root(seed, "regtest"))
+    rdir = os.path.join(WORK, "restored")
+    os.makedirs(rdir, exist_ok=True)
+    fresh = WireMember(wt)
+    out = fresh.w("scan", root2, rdir).splitlines()
+    check(out[-1:] == ["found=3 next=3"] and [ln.split()[1] for ln in out[:-1]] == ["status=1", "status=1", "status=2"],
+          "restore: the scan finds j=0, 1 (live) and 2 (the tombstone) and stops after 8 missing (%s)" % out)
+    for j in range(2):
+        with open(os.path.join(rdir, "held.%d" % j), "rb") as f:
+            back = f.read()
+        check(back == helds[j], "restore: j=%d's payouts_held record comes back byte for byte" % j)
+    wrong = secret_file("root-wrong.bin", keys_ref.tower_root(os.urandom(64), "regtest"))
+    out = fresh.w("scan", wrong, rdir)
+    check(out == "found=0 next=0", "restore: another seed reads nothing (%s)" % out)
+    # the recovered leaf transaction is valid and pays the member exactly
+    with open(os.path.join(rdir, "held.0"), "rb") as f:
+        rec = f.read()
+    leaf = rec[8:8 + struct.unpack(">I", rec[4:8])[0]]
+    lid = node.rpc("sendrawtransaction", leaf.hex())
+    net.mine(1)
+    lt = node.rpc("getrawtransaction", lid, True)
+    check(height_of(node, lid) == tip() and
+          [(round(o["value"] * 1e8), o["scriptPubKey"]["hex"]) for o in lt["vout"]] == [(leaves[0][1], payout)],
+          "restore: the recovered leaf transaction confirms and pays the member exactly %d sat" % leaves[0][1])
+    # re-store: the restored wallet stores the record again at a second tower, where a later read finds it
+    second = Tower(node, "second", listen=True)
+    second.start()
+    again = WireMember(second)
+    out = again.w("factory", root2, 0, hashlib.sha256(b"factory 0").hexdigest(),
+                  os.path.join(rdir, "held.0"), tip() + 1000)
+    check(out.startswith("reason=0 signature=ok"), "re-store: acknowledged by the second tower (%s)" % out)
+    rdir2 = os.path.join(WORK, "restored2")
+    os.makedirs(rdir2, exist_ok=True)
+    out = WireMember(second).w("scan", root_path, rdir2).splitlines()
+    check(out[-1:] == ["found=1 next=1"], "re-store: a later seed-only read at the second tower finds j=0 (%s)" % out)
+    with open(os.path.join(rdir2, "held.0"), "rb") as f:
+        check(f.read() == helds[0], "re-store: the second tower returns the same record")
+    second.stop()
+    wt.stop()
     tower.stop()
     if os.geteuid() == 0:
         rel = TOWER.replace("gazpacho-tower-test", "gazpacho-tower")
