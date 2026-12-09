@@ -26,7 +26,10 @@ version a failure, not a narrower run. Exits 77 (skipped) with no bitcoind.
      404 and absent on the hiding server, its spend and the spend of its
      output invisible there, while another server shows it all; unhidden, it
      is back. A frozen server keeps its tip while the chain grows, and what
-     confirmed above it is unconfirmed there; unfrozen, it catches up.
+     confirmed above it is unconfirmed there; unfrozen, it catches up. A
+     lying server claims a transaction still in the mempool confirmed 3
+     deep in a real block, with a Merkle branch that does not reach that
+     block's root; about a transaction really confirmed it tells the truth.
   E. Reorganisations (R1): at depth 1 and at depth 2 the invalidated blocks
      really remove the txid from every node's chain (back in each mempool,
      the look-alike says unconfirmed), and a new, longer branch mines the
@@ -43,6 +46,7 @@ version a failure, not a narrower run. Exits 77 (skipped) with no bitcoind.
      gazpacho-test --check-chain; unnamed they are one operator
      (this-machine), so the comparing backend has no quorum: refused.
 """
+import hashlib
 import json
 import math
 import os
@@ -114,7 +118,7 @@ def case_shims(shims, specs):
     check(len(mins) > 1, "B: the look-alikes' mempool minimums differ (%s)" % sorted(mins))
     shims[0].set_mempool_min(3.5)
     check(shims[0].mempool_min() == 3.5, "B: the mempool_min control makes %s report 3.5" % shims[0].operator)
-    for bad in ("[1, 2]", '"text"', '{"freeze_at": "x"}', '{"hide": "abc"}', "{not json"):
+    for bad in ("[1, 2]", '"text"', '{"freeze_at": "x"}', '{"hide": "abc"}', "{not json", '{"lie": {"ab": 0}}', '{"lie": ["ab"]}'):
         with open(shims[0].control_file, "w") as f:
             f.write(bad)
         code, text, _ = shims[0].get("/blocks/tip/height")
@@ -239,6 +243,33 @@ def case_hide_freeze(net, hider, honest, coins):
     hider.unfreeze()
     check(int(hider.get("/blocks/tip/height")[1]) == h + 2 and hider.get_json("/tx/%s/status" % s_txid).get("confirmed"),
           "D: unfrozen, the server catches up")
+    # A server that lies: a transaction only in the mempool, claimed confirmed 3 deep
+    raw, t, _spk, _p = pay(coins, 2)
+    net.send_everywhere(raw)
+    tip = net.tip()
+    hider.lie(t, 3)
+    st = hider.get_json("/tx/%s/status" % t)
+    check(st.get("confirmed") and st.get("block_height") == tip - 2
+          and st.get("block_hash") == net.nodes[0].rpc("getblockhash", tip - 2),
+          "D: lying: /tx/T/status claims T confirmed 3 deep, in the real block at %d (%s)" % (tip - 2, st))
+    check(honest.get_json("/tx/%s/status" % t) == {"confirmed": False}, "D: the honest server says unconfirmed")
+    mp = hider.get_json("/tx/%s/merkle-proof" % t)
+    node, pos = bytes.fromhex(t)[::-1], mp["pos"]
+    for sib in mp["merkle"]:
+        pair = (node + bytes.fromhex(sib)[::-1]) if pos % 2 == 0 else (bytes.fromhex(sib)[::-1] + node)
+        node, pos = hashlib.sha256(hashlib.sha256(pair).digest()).digest(), pos // 2
+    blk = net.nodes[0].rpc("getblock", st["block_hash"], 1)
+    check(mp.get("block_height") == tip - 2 and blk["nTx"] >= 2 and len(mp["merkle"]) == (blk["nTx"] - 1).bit_length()
+          and mp["pos"] < blk["nTx"] and node[::-1].hex() != blk["merkleroot"],
+          "D: lying: its Merkle branch has the block's depth and a position in it, and does not reach its root")
+    hider.unlie()
+    check(hider.get_json("/tx/%s/status" % t) == {"confirmed": False} and hider.get("/tx/%s/merkle-proof" % t)[0] == 404,
+          "D: the lie stopped: unconfirmed, no proof")
+    hider.lie(t, 3)
+    net.mine(1)
+    st = hider.get_json("/tx/%s/status" % t)
+    check(st.get("block_height") == tip + 1, "D: a lie about a transaction really confirmed is not told: the truth (%s)" % st)
+    hider.unlie()
 
 
 def case_reorg(net, shim, coins):
