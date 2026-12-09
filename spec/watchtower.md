@@ -19,6 +19,14 @@ Companion documents: `exit.md` (O-1, 4.4, 5.4, 6.6, 6.7, CH-5, CH-17 to CH-21, C
 
 **Requirement words.** MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are used as in BOLT 0 (RFC 2119). "The member" is the client wallet that hires a tower: a member, or a host using a tower for its own penalties (section 7.3). "The tower" is the service. Each section ends with its **rationale**.
 
+## Changes, 2026-12-08: payouts under design 2 (DESIGN-2-BUILD S4)
+
+**A marked, dated exception to the frozen proto specs (2026-12-08):** the owner keeps `spec/` as the proto specs while a new set is written; whether design 2's edits go here or only into the new set is open (`docs/design-2026-12/DESIGN-2-BUILD.md` D2B-19), and this pass follows the note's recommendation to edit `spec/` and carry each edit into the new set. Built on tentative owner decisions (2026-12-07). Not itself reviewed.
+
+| Change | Where | DESIGN-2-BUILD |
+|---|---|---|
+| A counting tower holds the member's payouts and leaf transaction encrypted, as its payout backup (row 151's independent copy); publishing them from E is a proposed member opt-in, off by default until the owner answers question 3 | 2, 2.6, 12, 14 | WT-1 |
+
 ## Contents
 
 1. The model
@@ -55,7 +63,7 @@ A tower is **key-less**. It holds no key that can spend, sign for, or move any c
 
 ## 2. What a tower stores
 
-A tower stores two kinds of item for each session (3): **state blobs** (2.1 to 2.3), one per revoked state, which it may act on; and **backup blobs** (2.4), which it only keeps and returns.
+A tower stores two kinds of item for each session (3): **state blobs** (2.1 to 2.3), one per revoked state, which it may act on; and **backup blobs** (2.4, and under design 2 the payout backup of 2.6), which it only keeps and returns. A third kind, the **payout blob** of 2.6, which it publishes from E, is proposed and off by default (S4, 2026-12-08).
 
 ### 2.1 State blobs: locator and encryption
 
@@ -135,6 +143,16 @@ blob_i          = ChaCha20-Poly1305(key_i, nonce = 12 zero bytes, no associated 
 Every stored blob carries `retain_until` (a block height). A tower MUST keep a blob it acknowledged until the tip passes `retain_until`, and MAY delete it after. A member sets `retain_until` for a state blob to the tip plus the tower's `max_retention`; where that falls before the channel's factory end height E plus 2,016 blocks, the `watch_by` cap below covers the gap until it can extend (review of #145, A-L5). It MUST extend it (3.2, `extend`) whenever it runs and the channel output is still unspent by a payout or a current commitment within 2,016 blocks of the old value; for a backup blob, the same for the channel it names. A tower states its longest retention in its terms (3.2; at least 52,560 blocks, about a year) and refuses longer (`retention_too_long`). A tower MUST refuse an `extend` that lowers a blob's `retain_until`. **The member's `watch_by` date** (`exit.md` 10.2) MUST NOT be later than the earliest `retain_until`, less 144 blocks, among the state blobs its counting towers hold for a channel whose output is unspent: past that date nothing guarantees an answer, and the wallet must run.
 
 **Rationale.** A revoked state can be published at any time until the channel output is spent by a payout or the current commitment (`exit.md` 4.4, O-1). Under design 2 the payouts at E spend it, but only once someone publishes them, and a tower does not (12); a host planning to cheat will not. So a tower's cover ends at `retain_until`, and the person is told that date as the latest the wallet must next run. Expiry rather than deletion is the default, since a deletion names the member's blobs together (9).
+
+### 2.6 Payouts under design 2 (proposed)
+
+(S4, 2026-12-08; `docs/design-2026-12/DESIGN-2-BUILD.md` WT-1, D2B-12, its fix round 1 M-2; register row 151. Built on tentative owner decisions (2026-12-07). Not itself reviewed.)
+
+**The payout backup: held, always.** A counting tower (7.2) SHALL hold the member's `payouts_held` (`journal.md` 9.1: every payout of its payout path, the distribution transaction, their anchor-only children and its leaf transaction) as a backup blob of its own: one per acked design-2 attempt, written once, from `payouts_held` as the member saved it before its `round_ack` (`exit.md` 3.3; fix round 1, revd2sa M1); its acknowledgement is what row 151 waits for before any credit above `UNPROTECTED_MAX`. It is encrypted, read by locator and treated on reading exactly as 2.4's backup blobs are (untrusted; merged with every other copy, folder or tower), and kept until `retain_until`, extended while any shared output of the factory on the member's path is unspent. Its locator and key are derived from `backup_root` in a domain of their own, never from a channel's backup counter, so no key ever encrypts two plaintexts; the derivation and its tags (registered in `PROTOCOL.md` 8.2) are fixed with piece TW1 of DESIGN-2-BUILD, and **until they are, no tower counts for this copy**: the member's folder copy (`exit.md` CH-20) is the only one, and without it the wallet credits nothing above `UNPROTECTED_MAX` in that factory (row 151). The tower learns nothing from it: it holds ciphertext under a locator nobody else can compute.
+
+**Payout blobs: published from E, only if the member opts in** (proposed; DESIGN-2-BUILD question 3 is unanswered, and section 14's decision not to publish payouts stands until it is; off by default). A member MAY give a tower, for each payout of its payout path and for the distribution transaction, a payout blob: the signed payout and its pre-built anchor-only child, in plaintext (its message in 3.2 is added with TW1). The tower MUST check, before it stores one, that it is a complete transaction with lock time E, whose every output pays a 34-byte P2TR script or a P2A, and whose child is keyless; and, from the tip E, MUST broadcast it while the outpoint it spends is unspent, rebroadcast every block, and keep it until that outpoint's spend is buried. It adds no trust: the payout pays only the members' payout scripts and the anchor, every one of them pre-signed by the members, and the anchor-only child costs the tower nothing. It costs privacy: the tower learns the member's path, amounts and payout script before any breach (9; 14).
+
+**Rationale.** Without the payout backup, a member whose device is lost before E while the host is gone, after publishing its path to the leaf kickoff, cannot spend its channel or spare output: only its device held those payouts and its leaf transaction (DESIGN-2-BUILD RD2-13). Holding them encrypted costs nothing in trust or privacy. Publishing them would also end the revoked-state window for an absent member by spending the channel output at E (2.5), which is why it is proposed; whether that is worth the privacy cost is the owner's call.
 
 ## 3. Messages
 
@@ -319,7 +337,7 @@ A tower holds no keys, so it cannot:
 - **claim an incoming payment** whose secret was released, or sign anything that needs the member's key;
 - **sweep the member's outputs** after a penalty or payout, or **bump by a child**;
 - **publish or complete the member's own commitment** (`exit.md` W2) or leave a factory for the member;
-- **publish the payouts at E.** They are not stored in 1.0.0; the member's watcher publishes them (`exit.md` 6.4, 6.6; 14, OPTIONS);
+- **publish the payouts at E,** unless the member gave it payout blobs (2.6, proposed, off by default). It holds them otherwise only as the member's encrypted payout backup (2.6), which it cannot read; the member's watcher publishes them (`exit.md` 6.4, 6.6; 14, OPTIONS) (S4, 2026-12-08);
 - **answer a revoked state whose blob it never acknowledged**, or a breach of a state revoked after its last acknowledgement;
 - **change where anything pays.**
 
@@ -349,7 +367,7 @@ Each is recorded for the coordinator. All rest on tentative owner decisions of 2
 - [CRITICAL] No cap per locator — a cross-session cap lets the host, which knows its own txids, crowd out a member's blob — chosen: no such cap; per-session quotas bound the work — revisit if trial decryption load becomes a real cost.
 - [OPTIONS] What counts as independent — `exit.md` CH-20 option C — options: every tower, towers not keyed by the host, only the person's choice — chosen: any tower not keyed or marked as the host's, one acknowledgement enough — revisit if hosts are seen running towers under other keys.
 - [OPTIONS] Hiding tower use from the host — `exit.md` CH-OP-5 recommends that the host cannot tell — options: always wait for acknowledgements, never wait, wait only above the cap — chosen: above the cap only (option C), accepting a timing signal there — revisit if timing becomes a real concern.
-- [OPTIONS] Payouts at E on the tower — the payouts are pre-signed and key-less to publish with an anchor-only child; until someone publishes them, a revoked state can still appear, so a tower's cover ends at `retain_until` — options: store them (the tower publishes from E and the channel output is closed for good, but it learns the member's path, amounts and `payout_script` before any breach), do not — chosen: not in 1.0.0, with long retention and `watch_by` capped by it (2.5) — revisit if members stay off past `retain_until` in practice.
+- [OPTIONS] Payouts at E on the tower — the payouts are pre-signed and key-less to publish with an anchor-only child; until someone publishes them, a revoked state can still appear, so a tower's cover ends at `retain_until` — options: store them (the tower publishes from E and the channel output is closed for good, but it learns the member's path, amounts and `payout_script` before any breach), do not — chosen: not in 1.0.0, with long retention and `watch_by` capped by it (2.5) — revisit if members stay off past `retain_until` in practice. **Amended (S4, 2026-12-08; DESIGN-2-BUILD WT-1, D2B-12):** a counting tower now holds the payouts encrypted, as the member's payout backup (2.6, row 151), which costs no privacy; publishing them from plaintext payout blobs is proposed as a member opt-in, off by default, until the owner answers DESIGN-2-BUILD question 3.
 - [OPTIONS] Paying for a tower — BOLT 13's draft has paid slots — options: free with quotas, paid — chosen: free with quotas in 1.0.0 — revisit when the public tower's load is known.
 - [DEVIATION] P2A on what a tower publishes — owner decision 16h item 6 asks for "P2A anchors on everything a tower might publish" — chosen: no anchor on penalties, as `exit.md` P2 decides under option C, so a tower cannot bump; its fee is inside the time-locked ladder — revisit with `exit.md` P2.
 
