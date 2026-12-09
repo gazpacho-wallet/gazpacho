@@ -108,6 +108,13 @@ typedef struct {
     int pend_outcome;
     char pend_reason[128];
     char reason[128];   /* the reason bytes of the event last taken */
+    /* For chain.tip and chain.reorg: the servers' state last told, and a
+     * reorganisation waiting for the tip that follows it (the tip held
+     * before it, and the lowest height whose block changed). */
+    int dg_state;
+    int dg_reorg;
+    uint32_t dg_from_height, dg_low;
+    uint8_t dg_from_hash[32];
 } gzp_chain_t;
 
 /* No chain (--no-chain): every action is written to the output and dropped. */

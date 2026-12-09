@@ -104,6 +104,8 @@ typedef enum {
     GZD_T_CHAIN_WATCH,
     GZD_T_CHAIN_BROADCAST,
     GZD_T_CHAIN_REPORT,
+    GZD_T_CHAIN_TIP,
+    GZD_T_CHAIN_REORG,
     GZD_T_API_REQUEST,
 #ifdef GZP_TEST_BUILD
     GZD_T_TEST_PLANTED, /* the secret scan's planted controls (8.3); test build only */
@@ -129,6 +131,7 @@ extern const char *const GZD_E_EVENT[];      /* GZ_EVENT_*, and "start" at 0 */
 extern const char *const GZD_E_ACTION[];     /* GZ_ACTION_*; 0 unused */
 extern const char *const GZD_E_STATUS[];     /* gz_status_t */
 extern const char *const GZD_E_CHAIN_KIND[]; /* gz_chain_kind_t; 0 unused */
+extern const char *const GZD_E_CHAIN_STATE[]; /* gz_chain_result, dense: gzpc_state_index */
 extern const char *const GZD_E_SUBMIT[];     /* ok, refused, failed, storage_broken */
 extern const char *const GZD_E_CARRY[];      /* the adapters' immediate outcomes */
 extern const char *const GZD_E_DROP[];       /* why an action was not carried out */

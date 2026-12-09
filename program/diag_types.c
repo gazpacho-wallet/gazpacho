@@ -211,6 +211,11 @@ const char *const GZD_E_HTTP_OP[] = {"tip_height", "tip_hash", "block_header", "
 static const char *const E_HTTP_RESULT[] = {"ok", "connect", "timeout", "too_large", "failed", NULL};
 const char *const GZD_E_WATCH_OP[] = {"watch_tx", "watch_outpoint", "unwatch", NULL};
 const char *const GZD_E_REQ_OUTCOME[] = {"queued", "no_chain", "refused", "failed", NULL};
+/* gz_chain_result by gzpc_state_index (diag_chain.c), gz_chain_result_name's words with "_". */
+const char *const GZD_E_CHAIN_STATE[] = {"ok", "not_found", "rejected", "unreachable", "malformed", "too_large",
+                                         "bad_proof", "wrong_network", "unsupported", "servers_disagree",
+                                         "no_quorum", "server_lagging", "invalid_argument", "no_memory",
+                                         "unknown", NULL};
 static const char *const E_BROADCAST_OUTCOME[] = {"none", "accepted", "refused", "unreachable", NULL};
 static const char *const E_HTTP_METHOD[] = {"other", "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", NULL};
 static const char *const E_VIA[] = {"http", "socket", NULL};
@@ -255,6 +260,14 @@ static const gzd_field_t F_CHAIN_REPORT[] = {
     FE("report", GZD_E_CHAIN_KIND), FO("txid", GZD_K_TXID), FO("outpoint", GZD_K_OUTPOINT),
     FO("confirmations", GZD_K_U64), FO("height", GZD_K_HEIGHT), FO("hash", GZD_K_BLOCK_HASH),
     FO("gen", GZD_K_U64), FEO("broadcast", E_BROADCAST_OUTCOME),
+};
+static const gzd_field_t F_CHAIN_TIP[] = {
+    F("height", GZD_K_HEIGHT), FO("hash", GZD_K_BLOCK_HASH), FO("servers_agreeing", GZD_K_U64),
+    FO("operators", GZD_K_U64), FE("state", GZD_E_CHAIN_STATE),
+};
+static const gzd_field_t F_CHAIN_REORG[] = {
+    F("from_height", GZD_K_HEIGHT), F("from_hash", GZD_K_BLOCK_HASH), F("to_height", GZD_K_HEIGHT),
+    F("to_hash", GZD_K_BLOCK_HASH), F("depth", GZD_K_U64),
 };
 static const gzd_field_t F_API_REQUEST[] = {
     FE("method", E_HTTP_METHOD), {"route", GZD_K_ENUM, 0, E_ROUTE}, F("status", GZD_K_U64),
@@ -311,6 +324,8 @@ const gzd_type_info_t gzd_types[GZD_T__COUNT] = {
     [GZD_T_CHAIN_WATCH] = {"chain.watch", GZD_C_CHAIN, N(F_CHAIN_WATCH), F_CHAIN_WATCH},
     [GZD_T_CHAIN_BROADCAST] = {"chain.broadcast", GZD_C_CHAIN, N(F_CHAIN_BROADCAST), F_CHAIN_BROADCAST},
     [GZD_T_CHAIN_REPORT] = {"chain.report", GZD_C_CHAIN, N(F_CHAIN_REPORT), F_CHAIN_REPORT},
+    [GZD_T_CHAIN_TIP] = {"chain.tip", GZD_C_CHAIN, N(F_CHAIN_TIP), F_CHAIN_TIP},
+    [GZD_T_CHAIN_REORG] = {"chain.reorg", GZD_C_CHAIN, N(F_CHAIN_REORG), F_CHAIN_REORG},
     [GZD_T_API_REQUEST] = {"api.request", GZD_C_API, N(F_API_REQUEST), F_API_REQUEST},
 #ifdef GZP_TEST_BUILD
     [GZD_T_TEST_PLANTED] = {"test.planted", GZD_C_DIAG, N(F_TEST_PLANTED), F_TEST_PLANTED},

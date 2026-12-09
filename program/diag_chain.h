@@ -10,6 +10,7 @@
 #include <stdint.h>
 
 #include "gazpacho/api.h"
+#include "gazpacho/chain.h"
 #include "gazpacho/chain_http.h"
 #include "gazpacho/event.h"
 
@@ -41,6 +42,14 @@ int gzpc_http_op(const char *url, int post);
 void gzpc_watch(int op, const uint8_t txid[32], int is_outpoint, uint32_t vout, int have_depth, uint32_t depth,
                 uint32_t gen, int outcome);
 void gzpc_broadcast(const uint8_t *txid, const uint8_t *child_txid, size_t size, int outcome);
+/* chain.tip: the best block the chain view holds and what its servers are
+ * worth (state); written at the start, at each new tip and at each change of
+ * state. chain.reorg: blocks left the best chain; from the tip held before
+ * to the new one, depth blocks removed. Both roots. */
+int gzpc_state_index(gz_chain_result r);
+void gzpc_tip(uint32_t height, const uint8_t hash[32], gz_chain_result state);
+void gzpc_reorg(uint32_t from_height, const uint8_t from_hash[32], uint32_t to_height, const uint8_t to_hash[32],
+                uint32_t depth);
 /* A chain event the node gets: a root, the cause of the step it brings. */
 gzd_ref_t gzpc_report(const gz_chain_event_t *ev);
 

@@ -5,7 +5,8 @@ B16, B17), checked against what the stub served.
 A host with the mode on and a chain worker against one local Esplora stub that
 serves the recorded signet blocks 329437 to 329439 (ports/chain/tests/data, as
 program_chain_watch; no node, no coins). The test engine watches a transaction
-and its output 0; the tip moves from 329438 to 329439. Then the stub holds
+and its output 0; the tip moves from 329438 to 329439; the stub fails for a
+while. Then the stub holds
 every new request unanswered, and the host is stopped. In the host's trace:
 
   1. every request the stub answered is exactly one chain.http entry with that
@@ -18,7 +19,10 @@ every new request unanswered, and the host is stopped. In the host's trace:
      every chain step is caused by a chain.report;
   3. the two watch commands are one chain.watch each (watch_tx with depth 2,
      watch_outpoint), outcome queued, caused by a runner.carry;
-  4. no URL, host, port or request path is in any chain.http entry.
+  4. no URL, host, port or request path is in any chain.http entry;
+  5. chain.tip is the tip the open read, then each new tip and each change of
+     the servers' state (the stub fails for a while), in the order logged,
+     roots; no chain.reorg (program_diag_chain_reorg has one, on regtest).
 
 usage: diag_chain.py GAZPACHO_TEST WORKDIR
 """
@@ -59,7 +63,7 @@ def data(name):
 
 
 HASH = {h: data("block_hash_%d.txt" % h).decode() for h in (329437, 329438, 329439)}
-state = {"tip": 329438, "hold": False, "answered": [], "held": 0}
+state = {"tip": 329438, "hold": False, "fail": False, "answered": [], "held": 0}
 lock = threading.Lock()
 release = threading.Event()
 
@@ -67,6 +71,8 @@ release = threading.Event()
 def answer(path):
     """(status, body) for GET `path` at state["tip"] (as program_chain_watch's stub)."""
     tip = state["tip"]
+    if state["fail"]:
+        return 503, b"unavailable"
     if path == "/blocks/tip/height":
         return 200, str(tip).encode()
     if path.startswith("/scripthash/") and path.endswith("/utxo"):
@@ -209,6 +215,13 @@ def main():
         state["tip"] = 329439
         check(h.wait_for(r"node-log test-chain area=0x7e57 kind=5 conf=1 height=329439", timeout=30, start=mk)
               is not None, "output 0 spent at the next block")
+        # The servers fail for a while, then answer again.
+        mk = h.mark()
+        state["fail"] = True
+        check(h.wait_for(r"chain-sources (?!ok)", timeout=30, start=mk) is not None, "the servers fail")
+        mk = h.mark()
+        state["fail"] = False
+        check(h.wait_for(r"chain-sources ok", timeout=30, start=mk) is not None, "the servers answer again")
         time.sleep(1.0)
         with lock:
             state["hold"] = True
@@ -232,6 +245,13 @@ def main():
     served = collections.Counter(answered)
     # The chain open's requests come before the writer starts; they are kept
     # and written when it does, so none is missing.
+    # A body larger than the request's buffer is too_large: the transport stops
+    # reading, so no status is known; each such answer is one too_large entry.
+    big = collections.Counter(e["op"] for e in http_e if e["result"] == "too_large")
+    missing = served - with_status
+    check(collections.Counter(op for op, _ in missing.elements()) == big,
+          "1: every answer with no status is one too_large entry of its endpoint (%s; %s)" % (dict(missing), dict(big)))
+    with_status.update(missing)
     check(served and with_status == served,
           "1: every answered request is one chain.http with its endpoint and status, the chain open's "
           "included (%d served; extra %s; missing %s)"
@@ -265,6 +285,22 @@ def main():
           [(e["op"], e["outcome"], e.get("depth")) for e in watches])
     check(all(bys.get(e.get("cause"), {}).get("type") == "runner.carry" for e in watches),
           "3: each watch is caused by the runner.carry of its action")
+
+    # 5. chain.tip: the tip the open read, then each tip and each change of the servers' state, as logged
+    want, st, cur = [(329438, HASH[329438], "ok")], "ok", 329438
+    for m in re.finditer(r"chain-tip height=(\d+)|chain-sources (\S+)", "\n".join(h.lines)):
+        if m.group(1):
+            cur = int(m.group(1))
+            want.append((cur, HASH[cur], st))
+        elif m.group(2).replace("-", "_") != st:
+            st = m.group(2).replace("-", "_")
+            want.append((cur, HASH[cur], st))
+    got = [(e["height"], e.get("hash"), e["state"]) for e in entries if e["type"] == "chain.tip"]
+    check(got == want and len(want) >= 4 and any(x[2] != "ok" for x in want),
+          "5: chain.tip is the open's tip, each new tip and each change of state, in order (%s; want %s)"
+          % (got, want))
+    check(all("cause" not in e for e in entries if e["type"] == "chain.tip"), "5: every chain.tip is a root")
+    check(not [e for e in entries if e["type"] == "chain.reorg"], "5: no chain.reorg where the chain did not reorganise")
 
     # 4. no address or path
     text = "\n".join(json.dumps(e) for e in http_e)

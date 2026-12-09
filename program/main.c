@@ -750,6 +750,8 @@ int main(int argc, char **argv)
         /* The chain open's requests, made before the writer could start. */
         uint64_t lost = gzpc_early_end();
         if (lost) gzp_log("diag chain-open requests-not-kept=%llu", (unsigned long long)lost);
+        /* The tip the chain open read, the first chain.tip. */
+        if (chain.active && chain.have_tip) gzpc_tip(chain.tip.height, chain.tip.hash, GZ_CHAIN_OK);
     }
 #ifdef GZP_TEST_BUILD
     if (opt.test_diag_plant && !opt.test_dump_journal && !opt.test_diag_dump) gzpd_test_plant();

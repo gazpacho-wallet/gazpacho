@@ -174,6 +174,67 @@ void gzpc_http_wrap(gzpc_http_t *t, const gz_http *inner, int client, gz_http *o
     out->sleep_ms = t_sleep;
 }
 
+/* ---- chain.tip, chain.reorg -------------------------------------------- */
+
+int gzpc_state_index(gz_chain_result r)
+{
+    switch (r) {
+    case GZ_CHAIN_OK: return 0;
+    case GZ_CHAIN_NOT_FOUND: return 1;
+    case GZ_CHAIN_REJECTED: return 2;
+    case GZ_CHAIN_UNREACHABLE: return 3;
+    case GZ_CHAIN_MALFORMED: return 4;
+    case GZ_CHAIN_TOO_LARGE: return 5;
+    case GZ_CHAIN_BAD_PROOF: return 6;
+    case GZ_CHAIN_WRONG_NETWORK: return 7;
+    case GZ_CHAIN_UNSUPPORTED: return 8;
+    case GZ_CHAIN_DISAGREE: return 9;
+    case GZ_CHAIN_NO_QUORUM: return 10;
+    case GZ_CHAIN_LAG: return 11;
+    case GZ_CHAIN_INVALID_ARG: return 12;
+    case GZ_CHAIN_NO_MEMORY: return 13;
+    }
+    return 14;
+}
+
+static int zero32h(const uint8_t *h)
+{
+    uint8_t z = 0;
+    for (int i = 0; i < 32; i++)
+        z |= h[i];
+    return z == 0;
+}
+
+void gzpc_tip(uint32_t height, const uint8_t hash[32], gz_chain_result state)
+{
+    gzd_entry_t e;
+    if (gzd_begin(&e, GZD_T_CHAIN_TIP, (gzd_ref_t){0, 0})) {
+        gzd_u64(&e, height);
+        if (hash && !zero32h(hash))
+            gzd_hash(&e, hash);
+        else
+            gzd_skip(&e);
+        gzd_skip(&e); /* servers_agreeing: not told by the worker's events */
+        gzd_skip(&e); /* operators: likewise */
+        gzd_u64(&e, (uint64_t)gzpc_state_index(state));
+        gzd_end(&e);
+    }
+}
+
+void gzpc_reorg(uint32_t from_height, const uint8_t from_hash[32], uint32_t to_height, const uint8_t to_hash[32],
+                uint32_t depth)
+{
+    gzd_entry_t e;
+    if (gzd_begin(&e, GZD_T_CHAIN_REORG, (gzd_ref_t){0, 0})) {
+        gzd_u64(&e, from_height);
+        gzd_hash(&e, from_hash);
+        gzd_u64(&e, to_height);
+        gzd_hash(&e, to_hash);
+        gzd_u64(&e, depth);
+        gzd_end(&e);
+    }
+}
+
 /* ---- B17 ------------------------------------------------------------------- */
 
 static gzd_ref_t carry(void) { return gzpd_current ? gzpd_current->carry : (gzd_ref_t){0, 0}; }

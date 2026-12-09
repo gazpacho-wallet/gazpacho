@@ -454,9 +454,15 @@ int gzp_chain_take(gzp_chain_t *c, gz_event_t *ev)
         switch (w.kind) {
         case GZ_CHAINW_TIP:
             if (c->have_tip && w.height == c->tip.height && !memcmp(w.block_hash, c->tip.hash, 32)) continue;
+            if (c->dg_reorg) {   /* the tip after a reorganisation: from the one held before */
+                c->dg_reorg = 0;
+                gzpc_reorg(c->dg_from_height, c->dg_from_hash, w.height, w.block_hash,
+                           c->dg_from_height >= c->dg_low ? c->dg_from_height - c->dg_low + 1 : 0);
+            }
             c->have_tip = 1;
             c->tip.height = w.height;
             memcpy(c->tip.hash, w.block_hash, 32);
+            gzpc_tip(w.height, w.block_hash, (gz_chain_result)c->dg_state);
             gzp_log("chain-tip height=%u", w.height);
             ev->u.chain.kind = GZ_CHAIN_NEW_TIP;
             ev->u.chain.height = w.height;
@@ -542,10 +548,22 @@ int gzp_chain_take(gzp_chain_t *c, gz_event_t *ev)
             return 1;
         case GZ_CHAINW_SOURCES:
             gzp_log("chain-sources %s", gz_chain_result_name(w.sources));
+            if ((int)w.sources != c->dg_state) {
+                c->dg_state = (int)w.sources;
+                gzpc_tip(c->tip.height, c->have_tip ? c->tip.hash : NULL, w.sources);
+            }
             continue;
         case GZ_CHAINW_REORG:
             /* No core event yet (spec/exit.md 3.2 asks for one): logged. */
             gzp_log("chain-reorg from=%u gone=%u", w.height, w.disconnected);
+            if (!c->dg_reorg) {
+                c->dg_reorg = 1;
+                c->dg_from_height = c->tip.height;
+                memcpy(c->dg_from_hash, c->tip.hash, 32);
+                c->dg_low = w.height;
+            } else if (w.height < c->dg_low) {
+                c->dg_low = w.height;
+            }
             continue;
         case GZ_CHAINW_TX_MEMPOOL:
             gzp_log("chain-tx-mempool txid=%s", hex);
