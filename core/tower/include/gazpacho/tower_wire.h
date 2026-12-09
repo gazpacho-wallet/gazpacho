@@ -177,4 +177,17 @@ int gz_tww_reasm_add(gz_tww_reasm *r, const uint8_t *msg, size_t len, const uint
  * fn is called per blob. */
 int gz_tww_blobs_each(const uint8_t *rec, size_t len, void (*fn)(void *ctx, const uint8_t *b, size_t n), void *ctx);
 
+/* -------------------------------------------------------------- serving */
+
+/* The tower's answer to one decoded request (3.2): the engine's call and
+ * its answer message. addr and prefix are the connection's network address
+ * and its /24 or /48 (11). buf (cap bytes, at least 2) holds a backup_blob's
+ * `blobs` record, which ans->blobs then points into. An answer kind the
+ * member may not send, or any request the engine refuses, is answered
+ * tower_reject with the reason. Returns 0 (ans is always set). */
+int gz_tw_serve(gz_tw_engine *e, const gz_tww_msg *req, const uint8_t addr[16], const uint8_t prefix[16],
+                gz_tww_msg *ans, uint8_t *buf, size_t cap);
+/* A tower_reject for a request kind and reason (no locator, no text). */
+void gz_tw_reject(uint16_t request_kind, uint16_t reason, gz_tww_msg *ans);
+
 #endif

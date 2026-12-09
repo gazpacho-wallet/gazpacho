@@ -89,3 +89,34 @@ w12-part-count-not-checked ## core/tower/wire.c ## p.count != (p.total + GZ_TWW_
 w13-part-inner-kind-2 ## core/tower/wire.c ## if (p.inner_kind == GZ_TWW_K_PART || p.total ## if (p.total
 w14-blobs-cap ## core/tower/wire.c ## if (count > GZ_TWW_BLOBS_MAX_COUNT) return -1; ## (void)0;
 w15-blobs-trailing ## core/tower/wire.c ## if (off != len) return -1;\n    off = 2; ## off = 2;
+# the listener (3.4 "Limits at the tower", 11; TB-P3)
+s06-wrong-network-session ## core/tower/serve.c ## if (q->network != t->network) { ## if (0) {
+s08-answer-kind-served ## core/tower/serve.c ## r = GZ_TW_R_BAD_REQUEST;   /* an answer kind, or one the tower does not take */ ## r = 0;
+#
+# the member's side (TB-M1, M3, M4, M5): watchtower.md 2.4, 2.4.1, 5, 6. Not listed, being
+# equivalent: the stored answer's blob_hash compare (the signature covers our own hash), the
+# replayed extend clearing acked (both counters compare ack.retain_until), and the backup
+# blob's entry-count bound (an out-of-bounds read the sanitizer build catches; the result is
+# refused by the padding check either way).
+k01-padding-not-checked ## core/tower/member.c ## if (len != gz_twm_pad_size(used)) return 0; ## (void)0;
+k02-padding-bytes-not-checked ## core/tower/member.c ## if (pt[i]) return 0; ## if (pt[i] && 0) return 0;
+k03-fb-j-mismatch-accepted ## core/tower/member.c ## gz_twm_fb_decode(*pt, pl, out) || out->j != j) { ## gz_twm_fb_decode(*pt, pl, out)) {
+k05-stored-sig-not-checked ## core/tower/member.c ## if (gz_tw_verify_tower(ctx, s->tower_key, d, ans->tower_sig)) return GZ_TWM_BAD;\n    memcpy(ack->locator ## if (0 && gz_tw_verify_tower(ctx, s->tower_key, d, ans->tower_sig)) return GZ_TWM_BAD;\n    memcpy(ack->locator
+k06-checked-answer-not-compared ## core/tower/member.c ## return memcmp(want, ans->answer, 32) ? GZ_TWM_LOST : GZ_TWM_OK; ## return GZ_TWM_OK;
+k07-status-sig-not-checked ## core/tower/member.c ## if (gz_tw_verify_tower(ctx, s->tower_key, d, ans->tower_sig)) return GZ_TWM_BAD;\n    *tip_height ## if (0 && gz_tw_verify_tower(ctx, s->tower_key, d, ans->tower_sig)) return GZ_TWM_BAD;\n    *tip_height
+k08-send-before-journal ## core/tower/member.c ## if (journal(l, &r)) return -1;          /* journaled before it can be sent (2.4, A-L1) */ ## (void)journal(l, &r);
+k09-ack-counted-unjournaled ## core/tower/member.c ## if (journal(l, &r)) return -1;          /* counted only once journaled (5) */ ## (void)journal(l, &r);
+k10-ack-for-other-bytes ## core/tower/member.c ## a->retain_until == it->retain_until && !memcmp(a->blob_hash, h, 32); ## a->retain_until == it->retain_until;
+k11-retention-lowered ## core/tower/member.c ## if (!it || retain_until < it->retain_until) return -1;\n    if (retain_until == it->retain_until) return 0; ## if (!it) return -1;\n    if (retain_until == it->retain_until) return 0;
+k12-no-backoff ## core/tower/member.c ## it->next_ms = now_ms + wait; ## it->next_ms = now_ms + 0 * wait;
+k13-old-ack-counts-after-extend ## core/tower/member.c ## int acked = it->acked && it->ack.retain_until == it->retain_until; ## int acked = it->acked;
+k14-expired-counted-live ## core/tower/member.c ## it->ack.retain_until == it->retain_until && it->ack.retain_until >= tip; ## it->ack.retain_until == it->retain_until && (it->ack.retain_until >= tip || 1);
+k15-behind-threshold ## core/tower/member.c ## our_tip - tip_height > 2) return GZ_TWM_BEHIND; ## our_tip - tip_height > 20) return GZ_TWM_BEHIND;
+k16-tip-hash-not-compared ## core/tower/member.c ## if (!our_hash_at || our_hash_at(chain_ctx, tip_height, ours) || memcmp(ours, tip_hash, 32)) return GZ_TWM_BEHIND; ## if (0 && (!our_hash_at || our_hash_at(chain_ctx, tip_height, ours) || memcmp(ours, tip_hash, 32))) return GZ_TWM_BEHIND;
+k17-lost-count-ignored ## core/tower/member.c ## if (blob_count < acked_live) return GZ_TWM_LOST_DATA; ## if (0 && blob_count < acked_live) return GZ_TWM_LOST_DATA;
+k18-host-key-counts ## core/tower/member.c ## if (!memcmp(host_keys[i] + 1, tower_key + 1, 32)) return 0; ## if (!memcmp(host_keys[i], tower_key, 33)) return 0;
+k19-marked-host-counts ## core/tower/member.c ## if (st != GZ_TWM_LIVE || marked_host) return 0; ## if (st != GZ_TWM_LIVE || (marked_host && 0)) return 0;
+k20-watch-by-no-margin ## core/tower/member.c ## uint32_t c = retain[i] > 144 ? retain[i] - 144 : 0; ## uint32_t c = retain[i];
+k21-watch-by-max ## core/tower/member.c ## if (w == 0 || c < w) w = c; ## if (w == 0 || c > w) w = c;
+k22-replay-ack-other-bytes ## core/tower/member.c ## if (!it || !r->ack || !ack_fits(it, r->ack)) return -1; ## if (!it || !r->ack) return -1;
+k24-bk-ref-mismatch-accepted ## core/tower/member.c ## gz_twm_bk_decode(*pt, len - GZ_TW_TAG_LEN, out, entries, cap) ||\n        memcmp(out->ref, ref, 8)) { ## gz_twm_bk_decode(*pt, len - GZ_TW_TAG_LEN, out, entries, cap)) {
