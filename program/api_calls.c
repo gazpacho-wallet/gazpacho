@@ -187,6 +187,14 @@ static uint32_t saved_conditions(gzp_api_t *a, gz_lobby_conditions_t *c, char *p
     return gz_get_u32(v.data);
 }
 
+/* The member's planning rate r (terms.md 9), sat/kvB: its saved conditions', else 10,000. */
+uint32_t gzp_api_planning_feerate(gzp_api_t *a)
+{
+    gz_lobby_conditions_t c;
+    (void)saved_conditions(a, &c, NULL, 0);
+    return c.limits.planning_feerate ? c.limits.planning_feerate : GZ_EXIT_PLANNING_DEFAULT;
+}
+
 static uint64_t adj_max(const gz_lobby_conditions_t *c, uint8_t type)
 {
     for (uint8_t i = 0; i < c->limits.n_max; i++)

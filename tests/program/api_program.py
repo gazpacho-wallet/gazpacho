@@ -291,6 +291,12 @@ def gate_after_seat_ends(exe):
             lids.append(lid)
             st, lo = m.call("GET", "/lobbies/" + lid)
             digest = ((lo or {}).get("terms") or {}).get("current", {}).get("digest")
+            # F2: the join screen's worst-case exit cost, at the member's planning rate.
+            xc = (lo or {}).get("exit_cost") or {}
+            check(xc.get("planning_feerate") == 10000 and xc.get("commitment_included") is False and
+                  xc.get("at_end_date_sat", 0) > 0 and xc.get("leave_alone_sat", 0) > 0 and
+                  xc.get("worst_sat") == max(xc.get("at_end_date_sat", 0), xc.get("leave_alone_sat", 0)),
+                  "gate: member %d sees the worst-case exit cost" % (n + 1), xc)
             st, j = m.pcall("POST", "/lobbies/%s/join" % lid, {"request_id": "GateSeatEndsJoin%03d" % n, "seen_current_digest": digest,
                                                                "ready": True, "passphrase": PASS})
             you = {}

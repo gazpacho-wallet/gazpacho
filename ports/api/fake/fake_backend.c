@@ -421,9 +421,10 @@ static const char *digest_of(const char *seed, char out[65])
 }
 
 /* 13.4 against the fake's conditions */
+#define FAKE_EXIT_COST 10626   /* exit_cost's worst_sat: exit.md 5.10's T1-4 C_leave at 10 sat/vB */
 static int fits(gz_fake *f, int64_t fee_hi)
 {
-    return fee_hi <= f->cond_max_joining_fee_sat;
+    return fee_hi <= f->cond_max_joining_fee_sat && (!f->cond_max_exit_cost || FAKE_EXIT_COST <= f->cond_max_exit_cost);
 }
 
 static void fit(gz_jw *w, gz_fake *f, int64_t fee_lo, int64_t fee_now, int64_t fee_hi)
@@ -456,8 +457,16 @@ static void fit(gz_jw *w, gz_fake *f, int64_t fee_lo, int64_t fee_now, int64_t f
     gz_jw_kint(w, "now", fee_now);
     gz_jw_end_obj(w);
     gz_jw_kint(w, "yours", f->cond_max_joining_fee_sat);
-    gz_jw_kstr(w, "result", ok ? "fits" : "fails");
+    gz_jw_kstr(w, "result", fee_hi <= f->cond_max_joining_fee_sat ? "fits" : "fails");
     gz_jw_end_obj(w);
+    if (f->cond_max_exit_cost) {
+        gz_jw_obj(w);
+        gz_jw_kstr(w, "term", "max_exit_cost_sat");
+        gz_jw_kint(w, "offered", FAKE_EXIT_COST);
+        gz_jw_kint(w, "yours", f->cond_max_exit_cost);
+        gz_jw_kstr(w, "result", FAKE_EXIT_COST <= f->cond_max_exit_cost ? "fits" : "fails");
+        gz_jw_end_obj(w);
+    }
     gz_jw_end_arr(w);
     gz_jw_kint(w, "counted_from", f->cond_min_members > 30 ? f->cond_min_members : 30);
     gz_jw_end_obj(w);
@@ -483,6 +492,17 @@ static void terms_change(gz_jw *w, gz_fake *f, const char *id)
     if (!(f->story && f->m_terms_bump && strcmp(id, LOBBY_ID) == 0)) { gz_jw_knull(w, "terms_change"); return; }
     gz_jw_kraw(w, "terms_change", "{\"from_version\":3,\"to_version\":4,\"at\":1794434500,"
                                   "\"changes\":[{\"term\":\"joining_fee_sat\",\"from\":1000,\"to\":1400}],\"effect\":\"unreadied\"}");
+}
+
+/* 14.1 exit_cost (exit.md 5.10, S3): the worst-case exit cost the program
+ * computes from the terms (core/tree gz_exit_cost). The fake shows exit.md
+ * 5.10's T1-4 figures at R = 100 and r = 10,000 sat/kvB. */
+static void exit_cost(gz_jw *w)
+{
+    gz_jw_kraw(w, "exit_cost", "{\"capacity_sat\":500000,\"exit_fee_rate\":100,\"host_prepaid_sat\":64,"
+                               "\"planning_feerate\":10000,\"depth\":2,\"at_end_date_sat\":5100,"
+                               "\"at_end_date_pinned_sat\":23100,\"leave_alone_sat\":10626,"
+                               "\"leave_alone_pinned_sat\":46626,\"worst_sat\":10626,\"commitment_included\":false}");
 }
 
 /* 14.1 you.gate: the gate this seat uses (14.3) */
@@ -715,6 +735,7 @@ static void story_lobby(gz_jw *w, gz_fake *f, const char *id, int row)
         }
         gz_jw_knull(w, "members");
         terms_change(w, f, id);
+        exit_cost(w);
         accountability(w, f, id);
     } else {
         gz_jw_kint(w, "channel_sat", 500000);
@@ -1106,6 +1127,7 @@ static void lobby(gz_jw *w, gz_fake *f, const char *id, int row)
         gz_jw_knull(w, "factory_id");
         gz_jw_knull(w, "members");
         terms_change(w, f, id);
+        exit_cost(w);
         accountability(w, f, id);
     } else {
         gz_jw_kint(w, "channel_sat", 500000);
@@ -1228,6 +1250,11 @@ static void conditions(gz_jw *w, gz_fake *f)
     gz_jw_kint(w, "max_life_blocks", 6480);
     gz_jw_kint(w, "max_exit_blocks", 1008);
     gz_jw_kint(w, "min_confirmations", f->cond_min_confirmations);
+    /* terms.md 9 (S3): the floor on R, the planning rate, the exit-cost limit (none) */
+    gz_jw_kint(w, "min_tree_feerate", 100);
+    gz_jw_kint(w, "planning_feerate", 10000);
+    if (f->cond_max_exit_cost) gz_jw_kint(w, "max_exit_cost_sat", f->cond_max_exit_cost);
+    else gz_jw_knull(w, "max_exit_cost_sat");
     gz_jw_kraw(w, "payment_sizes_sat", "{\"min\":100,\"max\":200000}");
     gz_jw_knull(w, "max_move_fee_sat");
     gz_jw_kstr(w, "seat_cost", "none");
@@ -1276,7 +1303,8 @@ static const char *const KNOWN_COND[] = {
     "profiles", "min_members", "min_channel_sat", "max_joining_fee_sat", "max_fee_base_msat", "max_fee_ppm",
     "max_receiving_room_fee_ppm", "min_life_blocks", "max_life_blocks", "max_exit_blocks", "min_confirmations",
     "payment_sizes_sat", "max_move_fee_sat", "seat_cost", "compare_with", "host_min_factories_funded",
-    "host_proof_required", "hosts_trusted", "hosts_avoided", "people_blocked", "appear_as", "move_to_next"};
+    "host_proof_required", "hosts_trusted", "hosts_avoided", "people_blocked", "appear_as", "move_to_next",
+    "min_tree_feerate", "planning_feerate", "max_exit_cost_sat"};
 
 static int64_t current_cond(gz_fake *f, const char *k)
 {
@@ -1330,6 +1358,9 @@ static int examine(gz_fake *f, const gz_json *cond, const char *names[12], gz_ap
     }
     m = gz_json_get(cond, "compare_with");
     if (m && m->type == GZ_JSON_STR && strcmp(m->s, "current_value") == 0) names[n++] = "compare_with";
+    /* the exit-cost limit raised or removed (the program's core: gz_api_loosens) */
+    m = gz_json_get(cond, "max_exit_cost_sat");
+    if (f->cond_max_exit_cost && (!m || m->type != GZ_JSON_INT || m->i > f->cond_max_exit_cost)) names[n++] = "max_exit_cost_sat";
     return n;
 }
 
@@ -1340,6 +1371,7 @@ static void apply_cond(gz_fake *f, const gz_json *cond)
     if ((v = gz_json_get(cond, "min_members")) && v->type == GZ_JSON_INT) f->cond_min_members = v->i;
     if ((v = gz_json_get(cond, "min_confirmations")) && v->type == GZ_JSON_INT) f->cond_min_confirmations = v->i;
     if ((v = gz_json_get(cond, "max_fee_ppm")) && v->type == GZ_JSON_INT) f->cond_max_fee_ppm = v->i;
+    if ((v = gz_json_get(cond, "max_exit_cost_sat"))) f->cond_max_exit_cost = v->type == GZ_JSON_INT && v->i > 0 ? v->i : 0;
 }
 
 /* ---- the host's draft (15.1) ------------------------------------------------------------- */
