@@ -566,6 +566,8 @@ gz_status_t gz_api_load(gz_node_t *c, const gz_record_t *rec)
         c->api.host_funding_saved = w.data[0];
         c->api.signing_version = gz_get_u32(x.data);
         return GZ_OK;
+    case GZ_RECORD_ACTIVITY:
+        return gz_act_load(c, rec);
     default:
         return rec->type & 1 ? GZ_OK : GZ_ERR_CORRUPT; /* an even type a newer program wrote */
     }
