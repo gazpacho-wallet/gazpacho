@@ -226,6 +226,11 @@
 #define GZ_VAT_DROPS               26  /* u32: watch_dropped, the lobbies dropped (re-reviews of #137, round 6) */
 #define GZ_VAT_RECENT              28  /* watch_dropped: the newest lobbies dropped, each u8 n, n bytes of its local id (0:
                                           none), then u8 1 and its host key (33), or u8 0 */
+/* funded_not_live (local-api.md 11.4; safety-rule.md section 2, C11): the node's own item ("att_nl_" and 16 hex
+ * digits of the funding txid), naming its lobby while its slot is open. */
+#define GZ_ATT_FUNDED_NOT_LIVE     8   /* an attempt funded, but not live for this member; nothing credited in it */
+#define GZ_VAT_FUNDING_TXID        30  /* 32: funded_not_live, the funding txid (the byte order the chain hashes) */
+#define GZ_VAT_WHY                 32  /* u8: funded_not_live, why: 1 not_held, 2 left, 3 late (GZ_FUND_NL_*) */
 #define GZ_WHICH_ALL               1   /* no place to follow another factory (local-api.md 11.4 `all`) */
 #define GZ_WHICH_ABANDONED         2   /* an earlier attempt of the lobby is Abandoned (`abandoned`) */
 

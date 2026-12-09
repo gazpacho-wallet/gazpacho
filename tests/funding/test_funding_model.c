@@ -10,9 +10,11 @@
  *      confirmed; every funding broadcast is the signed plan;
  *  I4  a spend-back is broadcast only at or after its factory's deadline, and
  *      pays at least the minimum it claims;
- *  I5  each factory ends at most once: LIVE, DEAD, ABANDONED and FUNDED_LATE
- *      reports follow the allowed orders (ABANDONED then LIVE, FUNDED_LATE or
- *      DEAD; nothing after LIVE or DEAD);
+ *  I5  each factory ends at most once: LIVE, DEAD, ABANDONED, FUNDED_LATE and
+ *      NOT_LIVE reports follow the allowed orders (ABANDONED then LIVE,
+ *      FUNDED_LATE, NOT_LIVE or DEAD; nothing after LIVE, DEAD or NOT_LIVE); a
+ *      member's FUNDED_LATE only with its seat open, NOT_LIVE always with a why
+ *      (left whenever the seat is closed);
  *  I6  the held watches never pass the budget, and every release matches a set;
  *  I7  a restart from the journal gives the same scope states and the same
  *      factory states. */
@@ -43,6 +45,13 @@ static void check_reports(ft_t *t, size_t from, model_t *m)
         CHECK(!m[k].live && !m[k].dead);   /* I5: nothing after LIVE or DEAD */
         if (r->kind == GZ_FUND_R_LIVE || r->kind == GZ_FUND_R_FUNDED_LATE) m[k].live = 1;
         if (r->kind == GZ_FUND_R_DEAD) m[k].dead = 1;
+        if (r->kind == GZ_FUND_R_NOT_LIVE) {   /* funded, not live: terminal, counted as Dead (safety-rule.md section 2) */
+            CHECK(!r->host && r->cancel_reason == 0 && r->why >= GZ_FUND_NL_NOT_HELD && r->why <= GZ_FUND_NL_LATE);
+            CHECK(!t->h.seat_closed || r->why == GZ_FUND_NL_LEFT);
+            m[k].dead = 1;
+        }
+        if (r->kind == GZ_FUND_R_FUNDED_LATE && !r->host) CHECK(!t->h.seat_closed);   /* C11: never live late with it closed */
+        if (r->kind != GZ_FUND_R_NOT_LIVE) CHECK(r->why == 0);
         if (r->kind == GZ_FUND_R_ABANDONED) {
             CHECK(!m[k].abandoned);
             m[k].abandoned = 1;
@@ -315,6 +324,7 @@ static ft_t *run_member(ft_t *t, model_t *m, uint32_t *tip, int steps)
         } else if (r < 35) {
             *tip += (uint32_t)(rnd() % 8);
             chain_tip = *tip;
+            t->h.seat_closed = rnd() % 4 == 0;   /* the member's seat, as the node answers it at this tip */
             e = ev_tip(*tip);
             step(t, &e, m);
         } else if (r < 50 && x) {

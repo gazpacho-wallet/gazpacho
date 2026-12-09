@@ -24,6 +24,7 @@ static const kind_row_t KINDS[] = {
     {GZ_KIND_READY_CHECK, 1, 0},
     {GZ_KIND_START, 1, 0},
     {GZ_KIND_CANCEL, 1, 0},
+    {GZ_KIND_JOIN_ANSWER, 1, 0},
     {GZ_KIND_ROUND_PROPOSE, 1, 0},
     {GZ_KIND_ROUND_PARTIAL_SIGS, 0, 1},
     {GZ_KIND_ROUND_TIER_RESULT, 1, 0},
