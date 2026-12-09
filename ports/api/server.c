@@ -320,8 +320,7 @@ static void accept_all(gz_api_server *srv, int lfd, int is_unix)
             gz_log(srv, "refused a connection from another account");
             if (is_unix) close(fd);
             else {
-                refuse_other_user(fd);
-                if (srv->cfg.on_response) {   /* B19: answered, so one api.request */
+                if (srv->cfg.on_response) {   /* B19: answered, so one api.request, recorded before the answer is sent */
                     gz_api_response_info ri;
                     memset(&ri, 0, sizeof ri);
                     ri.route = "-";
@@ -330,6 +329,7 @@ static void accept_all(gz_api_server *srv, int lfd, int is_unix)
                     ri.code = "other_user";
                     srv->cfg.on_response(srv->cfg.ctx, &ri);
                 }
+                refuse_other_user(fd);
             }
             continue;
         }

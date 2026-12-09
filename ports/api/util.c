@@ -22,6 +22,15 @@ int gz_random(void *out, size_t n)
     return RAND_bytes(out, (int)n) == 1 ? 0 : -1;
 }
 
+#ifdef GZ_API_TEST_HOOKS
+static void (*secret_hook)(const char *, const void *, size_t);
+void gz_api_test_set_secret_hook(void (*fn)(const char *kind, const void *p, size_t n)) { secret_hook = fn; }
+void gz_api_secret_note(const char *kind, const void *p, size_t n)
+{
+    if (secret_hook) secret_hook(kind, p, n);
+}
+#endif
+
 static const char B64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
 void gz_b64url(const uint8_t *in, size_t n, char *out)

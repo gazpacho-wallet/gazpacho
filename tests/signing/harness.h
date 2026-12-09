@@ -214,7 +214,7 @@ static void h_build(harness_t *h, uint32_t g)
 {
     h_party_t *p = &h->p[g];
     gz_sign_config_t c;
-    gz_ports_t ports = {{h_fill, p}, {h_now, h_now, NULL}};
+    gz_ports_t ports = {{h_fill, p}, {h_now, h_now, NULL}, {NULL, NULL}};
     memset(&c, 0, sizeof c);
     c.host = g == 0; c.ctx = w_ctx();
     c.build = w_build; c.retry = w_retry; c.build_ctx = &h->builder;

@@ -439,7 +439,9 @@ static int call(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *err, int
     }
     case GZ_API_C_DIAG_EXPORT: {
         /* 20.5: redacted with an ordinary session; full with a fresh
-         * sign-in and confirm_level "full". Built now, in memory (12.4). */
+         * sign-in and confirm_level "full". On the socket a full export is
+         * kind A: the passphrase in the request, checked by the server
+         * (diagnostics 3.3; local-api 4.6, 4.8). Built now, in memory (12.4). */
         const char *level = jstr0(c->body, "level"), *cl = jstr0(c->body, "confirm_level");
         const gz_json *flt = c->body ? gz_json_get(c->body, "filters") : NULL;
         const char *comp = flt && flt->type == GZ_JSON_OBJ ? jstr0(flt, "component") : NULL;
@@ -457,6 +459,10 @@ static int call(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *err, int
         if (full && (!cl || strcmp(cl, "full"))) {
             gz_api_err_set(err, "confirm_mismatch", "/confirm_level", "{\"expected\":\"full\"}");
             return 409;
+        }
+        if (full && c->bearer && c->phase != GZ_API_PHASE_CHECK && !c->passphrase_checked) {
+            gz_api_err_set(err, "missing_field", "/passphrase", NULL);
+            return 400;
         }
         const gz_sc_vault_t *v = gzp_wallet_vault_now();
         if (!v) {
@@ -501,6 +507,8 @@ static int call(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *err, int
                 return 400;
             }
         }
+        if (c->phase == GZ_API_PHASE_CHECK)
+            return 0;                                    /* kind A: everything checked but the passphrase */
         char id[24];
         int rc = gzpd_export_make(v, full, &ef, gzp_mono_ms(), id);
         if (rc == GZPD_EXPORT_BUSY) {
@@ -559,6 +567,12 @@ static int call(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *err, int
             gz_api_err_set(err, "fresh_sign_in_needed", NULL, NULL);
             return 403;
         }
+        if (full && c->bearer) {
+            /* the socket reads the full trace only through a full export with the passphrase
+             * (diagnostics 3.3): a GET carries none */
+            gz_api_err_set(err, "missing_field", "/passphrase", NULL);
+            return 400;
+        }
         const gz_sc_vault_t *v = gzp_wallet_vault_now();
         if (!v) {
             gz_api_err_set(err, "wallet_locked", NULL, NULL);
@@ -590,11 +604,18 @@ static int call(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *err, int
         return 200;
     }
     case GZ_API_C_DIAG_ERASE: {
-        /* 20.5: a fresh sign-in (the server checked it) and the echo. */
+        /* 20.5: a fresh sign-in (the server checked it) and the echo; on the
+         * socket, kind A: the passphrase in the request (diagnostics 3.3). */
         const gz_json *cf = c->body ? gz_json_get(c->body, "confirm") : NULL;
         if (!cf || cf->type != GZ_JSON_STR || strcmp(cf->s, "erase_diagnostics") != 0) {
             gz_api_err_set(err, "confirm_mismatch", "/confirm", "{\"expected\":\"erase_diagnostics\"}");
             return 409;
+        }
+        if (c->phase == GZ_API_PHASE_CHECK)
+            return 0;                                    /* kind A: everything checked but the passphrase */
+        if (c->bearer && !c->passphrase_checked) {
+            gz_api_err_set(err, "missing_field", "/passphrase", NULL);
+            return 400;
         }
         uint64_t segs = 0, bytes = 0;
         if (gzpd_erase(&segs, &bytes) != 0) {
@@ -661,6 +682,12 @@ static int call(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *err, int
         if (full && !c->fresh) {
             gz_api_err_set(err, "fresh_sign_in_needed", NULL, NULL);
             return 403;
+        }
+        if (full && c->bearer) {
+            /* the socket reads the full trace only through a full export with the passphrase
+             * (diagnostics 3.3): a GET carries none */
+            gz_api_err_set(err, "missing_field", "/passphrase", NULL);
+            return 400;
         }
         const gz_sc_vault_t *v = gzp_wallet_vault_now();
         if (!v) {

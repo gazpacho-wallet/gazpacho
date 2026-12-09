@@ -650,7 +650,9 @@ static int fill_entropy(gzp_wallet_t *w, uint8_t entropy[32])
 #else
     (void)w;
 #endif
-    return gz_sc_random(entropy, 32) == GZ_SC_OK ? 0 : -1;
+    if (gz_sc_random(entropy, 32) != GZ_SC_OK) return -1;
+    GZP_SECRET("wallet_entropy", entropy, 32); /* the secret scan (8.3), test build */
+    return 0;
 }
 
 void gzp_wallet_begin(gzp_wallet_t *w, gzp_unlock_job_t *job)

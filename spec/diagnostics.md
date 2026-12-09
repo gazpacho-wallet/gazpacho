@@ -175,11 +175,11 @@ So **every off lasts until the next start**, and so does "on until restart"; onl
 |---|---|
 | At start | `--diagnostics=off\|on\|1h\|24h` |
 | While running (local socket) | `gazpacho diag status`, `gazpacho diag on 1h\|24h\|restart`, `gazpacho diag off` |
-| Reading (unlocked) | `gazpacho diag show [--level full] [filters] [--follow]`, `gazpacho diag chain <corr>`; `full` asks for the passphrase (echo off or `--passphrase-fd`) |
+| Reading (unlocked) | `gazpacho diag show [--level full] [filters] [--follow]`, `gazpacho diag chain <corr>`; `full` asks for the passphrase (echo off or `--passphrase-fd`), and is read through a full export taken into the command line's memory (a read on the socket carries no passphrase); `--follow` reads redacted entries |
 | Export | `gazpacho diag export --level redacted\|full [filters] --out FILE`; streamed to the file by the command-line process (12.4) |
 | Erase | `gazpacho diag erase` (passphrase as above) |
 
-These are the calls of `local-api.md` 20.5; nothing reads the trace files directly.
+These are the calls of `local-api.md` 20.5; nothing reads the trace files directly. On the socket the server takes the passphrase as a kind A call (`local-api.md` 4.8): a full export or erase without it is refused, a wrong one counts as wrong.
 
 ### 3.4 The banner
 
@@ -504,6 +504,8 @@ A **planted-bypass mutant** (a test-build switch that queues one message by call
 
 Required in CI, on the scenarios of 6.5. The test build's `--test-secrets-out FD` writes every secret the run handled (the seed, the words, the passphrase, MSK and every subkey, KB, `dsk`, `folder_key`, every private key derived, every secret draw of the random port, every secret and public nonce, every partial and final signature, every preimage and payment secret, the session and socket tokens).
 
+**The registry** (`tools/secret-kinds.txt`) lists every kind of secret by name, with the scenario that must see it reported (the secret scan's own run, or the regtest completeness run) or, for a kind the program does not make (preimages, onion keys), a guard pattern that must not appear in the sources. `tools/check-secret-sources.py` (ctest `diag_check_secret_sources`) holds the sources to it: every call of a primitive that makes secret bytes (randomness, a key derivation, an ECDH, a MuSig nonce, a signature) reports a registered kind, or is listed in `tools/secret-sources.txt` with the reason it is not a secret or is reported elsewhere; a report of an unregistered kind fails; a registered kind nothing reports fails. Each library reports through a hook that exists only in its test build (the storage library's test build, the transport's `GZ_TEST_KINDS` build, the API's `gazpacho_api_test`); the core engines through the optional `secret` port (`ports.h`), which only the test program sets; the wallet key library, which may hold no writable state, is reported by the program where it derives keys.
+
 **The flag is guarded** (B-M9):
 - compiled only into `gazpacho-test`; `tests/program/release_build.py` checks the release binary has neither the option string nor its code, as for the other test switches (DG-T18);
 - accepted **only on regtest**: on any other network the program refuses to start, with an error, **before** reading a key file, deriving anything or opening the data folder (DG-T18 runs it on signet and expects the refusal and no output on the descriptor);
@@ -513,9 +515,9 @@ Required in CI, on the scenarios of 6.5. The test build's `--test-secrets-out FD
 - the decrypted trace through the API, every segment, both levels;
 - every export (both levels) and every API answer of section 11;
 - the ordinary log (stdout, stderr);
-- **the raw bytes** of the whole data folder, the runtime folder and the work folder (B-L7): a bug that writes plaintext anywhere is seen.
+- **the raw bytes** of the whole data folder, the runtime folder and the work folder (B-L7): a bug that writes plaintext anywhere is seen. Each file is searched as bytes and as text (its bytes read as Latin-1), so a file holding a secret's hex or base64 is found. Exempt, by exact path and for that one kind: the socket token file (the socket token), `diag/run.key` (`folder_key`), and the sign-in answer (its session token).
 
-**How:** for each secret, as raw bytes, lowercase and uppercase hex, byte-reversed hex, standard and URL-safe base64; and **every 8-byte window of each secret** (A-M4) as raw bytes, hex, reversed, XORed with one repeated byte, and as a big-endian and a little-endian unsigned 64-bit **decimal** number, as the simulator's own check does for secret draws (`ports.h`, GZ_RANDOM_SECRET); for the words, every window of three consecutive words. Any hit fails, printing the entry's `type` and field, never the secret. **Planted controls**: one test-only entry type writes a known fake secret as hex and one writes 8 bytes of it as a decimal `u64`; both must be found.
+**How:** for each secret, as raw bytes, lowercase and uppercase hex, byte-reversed hex, standard and URL-safe base64; and **every 8-byte window of each secret** (A-M4) as raw bytes, hex, reversed, XORed with one repeated byte, and as a big-endian and a little-endian unsigned 64-bit **decimal** number, as the simulator's own check does for secret draws (`ports.h`, GZ_RANDOM_SECRET); any decimal number of 13 to 20 digits whose low 6 bytes, in either byte order, are a 6-byte window of a secret (a secret made into a counter or an id with its top bits cleared or cut); base64 at each of the three alignments a secret can have inside a longer encoding, by 12-byte windows; for the words, every window of three consecutive words. Any hit fails, printing where, the kind and the form, never the secret. **Planted controls**: one test-only entry type writes a known fake secret as hex and one writes 8 bytes of it as a decimal `u64`; both must be found. A fake secret is written into files of the scanned folder, one per encoding (raw, hex, upper-case hex, base64, URL-safe base64, and the first 8 bytes as a decimal integer with the top bit cleared), and each must be found in its file; and, in memory, the first secret of every reported kind in every encoding must be found.
 
 ### 8.4 Validation by the reader
 
@@ -630,7 +632,7 @@ The locked watcher (1.0.0) writes its own segments to `dpk` from `diag.gzk`, clo
 
 ### 11.2 The API
 
-`local-api.md` 20.5: `GET`/`PATCH /api/v1/settings/diagnostics`; `GET /api/v1/diagnostics/entries` (`?level=redacted` by default; `level=full` needs a fresh sign-in, B-L1); `GET /api/v1/diagnostics/chains/{corr}` (the same); exports; erase. Reading answers `423 wallet_locked` while locked. Every entry served has passed 9.7.
+`local-api.md` 20.5: `GET`/`PATCH /api/v1/settings/diagnostics`; `GET /api/v1/diagnostics/entries` (`?level=redacted` by default; `level=full` needs a fresh sign-in, B-L1; on the local socket the passphrase, 3.3); `GET /api/v1/diagnostics/chains/{corr}` (the same); exports; erase. Reading answers `423 wallet_locked` while locked. Every entry served has passed 9.7.
 
 ---
 
@@ -644,7 +646,7 @@ Made only when asked; handed to the browser as a download or streamed to the com
 
 | | `redacted` (default) | `full` |
 |---|---|---|
-| Needs | A signed-in session | A fresh sign-in and `confirm_level: "full"` |
+| Needs | A signed-in session | A fresh sign-in and `confirm_level: "full"`; on the local socket the passphrase (3.3) |
 | `txid`, `outpoint`, `block_hash`, `script`, `spent_by`, `child_txid`, `subject_*`, `peer`, `msg_digest`, `data_folder_id`, `server` | Pseudonyms: `kind:` and 16 hex digits of HMAC-SHA256(a 32-byte export key, kind ‖ value), consistent within one export; the key wiped when the export is made | As recorded |
 | `vsize`, `size`, `bytes`, `fee_sat`, `rate_sat_per_kvb`, `feerate_sat_per_kvb`, `fee_estimate` values | **Dropped** (B-M8: with heights they recover txids) | Kept |
 | Amounts (`_sat`, `_msat`, `have_sat`) | **Bucketed** to two significant digits, rounded down (182,400 → 180,000) | Kept |

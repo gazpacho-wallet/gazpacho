@@ -224,6 +224,7 @@ int gzpd_export_make(const gz_sc_vault_t *v, int full, const gzpd_filter_t *flt,
         return GZPD_EXPORT_EMPTY;
     if (gz_sc_random(m.r.key, sizeof m.r.key) != GZ_SC_OK)
         return GZPD_EXPORT_FAILED;
+    GZP_SECRET("export_key", m.r.key, sizeof m.r.key); /* the secret scan (8.3), test build */
     m.line = malloc(GZD_ENTRY_MAX * 4 + 2);
     uint8_t *dsk = gz_sc_salloc(32), dpk[32], chain[32], vault_id[16];
     gzd_read_stats_t st;
@@ -433,6 +434,7 @@ int gzpd_read_chain(const gz_sc_vault_t *v, uint64_t corr, const char *run, int 
     if (!full) {
         memset(&r, 0, sizeof r);
         gz_sc_random(r.key, sizeof r.key);
+        GZP_SECRET("export_key", r.key, sizeof r.key);
         if (c.n) {
             r.have_time = 1;
             r.first_t_ms = c.got[0].t_ms;

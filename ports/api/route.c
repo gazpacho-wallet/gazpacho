@@ -59,10 +59,12 @@ static const field S_RESTORE[] = {{"words", T_ARR, 1}, {"passphrase", T_STR, 1},
                                   {NULL, 0, 0}};
 static const field S_DIAG_PATCH[] = {{"mode", T_STR, 0}, {"cap_bytes", T_INT, 0}, {"keep_days", T_INT, 0},
                                     {"based_on_version", T_INT, 0}, {NULL, 0, 0}};
+/* A full export and erase on the socket are kind A (diagnostics 3.3): the passphrase in the body. */
 static const field S_DIAG_EXPORT[] = {{"request_id", T_STR, 0}, {"level", T_STR, 1}, {"from", T_INT, 0},
                                      {"to", T_INT, 0}, {"filters", T_OBJ, 0}, {"confirm_level", T_STR, 0},
-                                     {NULL, 0, 0}};
-static const field S_DIAG_ERASE[] = {{"request_id", T_STR, 0}, {"confirm", T_STR, 1}, {NULL, 0, 0}};
+                                     {"passphrase", T_STR, 0}, {NULL, 0, 0}};
+static const field S_DIAG_ERASE[] = {{"request_id", T_STR, 0}, {"confirm", T_STR, 1}, {"passphrase", T_STR, 0},
+                                    {NULL, 0, 0}};
 static const field S_FINISH[] = {{"preset", T_STR, 1}, {"find", T_STR, 1}, {NULL, 0, 0}};
 static const field S_COND_PREVIEW[] = {{"conditions", T_OBJ, 1}, {NULL, 0, 0}};
 static const field S_COND_PUT[] = {{"conditions", T_OBJ, 1}, {"based_on_version", T_INT, 1}, {"preset", T_STR, 0},
@@ -137,9 +139,9 @@ static const gz_route ROUTES[] = {
     S1(M_PATCH, "/api/v1/settings/diagnostics", H_CALL, GZ_API_C_DIAG_SETTINGS_PATCH, 0, S_DIAG_PATCH, NULL),
     /* reading (unlocked only): redacted unless level=full with a fresh sign-in */
     S1(M_GET, "/api/v1/diagnostics/entries", H_CALL, GZ_API_C_DIAG_ENTRIES, 0, NULL, "level,factory,lobby,channel,component,type,from,to,cursor,limit"),
-    S1(M_POST, "/api/v1/diagnostics/erase", H_CALL, GZ_API_C_DIAG_ERASE, F_FRESH, S_DIAG_ERASE, NULL),
+    S1(M_POST, "/api/v1/diagnostics/erase", H_KINDA_OPT, GZ_API_C_DIAG_ERASE, F_FRESH, S_DIAG_ERASE, NULL),
     S1(M_GET, "/api/v1/diagnostics/chains/{x}", H_CALL, GZ_API_C_DIAG_CHAIN, 0, NULL, "run,level"),
-    S1(M_POST, "/api/v1/diagnostics/exports", H_CALL, GZ_API_C_DIAG_EXPORT, 0, S_DIAG_EXPORT, NULL),
+    S1(M_POST, "/api/v1/diagnostics/exports", H_KINDA_OPT, GZ_API_C_DIAG_EXPORT, 0, S_DIAG_EXPORT, NULL),
     S1(M_GET, "/api/v1/diagnostics/exports/{x}", H_CALL, GZ_API_C_DIAG_EXPORT_GET, 0, NULL, NULL),
     S1(M_GET, "/api/v1/diagnostics/exports/{x}/file", H_DIAG_FILE, 0, 0, NULL, NULL),
     /* lobbies (14) */
@@ -1296,6 +1298,7 @@ void gz_job_finished(gz_api_server *srv, gz_job *j)
         if (!c) break;                                   /* nobody to answer: nothing is done */
         if (pp->result == GZ_API_PPR_OK) {
             int answered = 0;
+            c->req.pass_checked = 1;                     /* the backend may rely on it (diagnostics 3.3) */
             call_backend(srv, c, 0, &answered);
         } else {
             gz_respond_error(srv, c, 500, "internal", NULL, "{\"ref\":\"kind_a\"}");
@@ -1330,6 +1333,7 @@ static void call_backend(gz_api_server *srv, gz_conn *c, int phase_check, int *a
     call.nquery = r->nq;
     call.fresh = r->fresh || r->bearer;
     call.bearer = r->bearer;
+    call.passphrase_checked = r->pass_checked && !phase_check;
     call.now = gz_now_ms(srv) / 1000;
     call.method = method_name(r->method);
     call.path = r->path;

@@ -191,6 +191,7 @@ int gzp_net_sign(const gzp_net_t *n, uint32_t epoch, uint32_t index, const uint8
     gzp_os_random(aux, sizeof aux);   /* K20: fresh aux randomness in every signature */
     ok = gzp_net_key(n, epoch, index, s, NULL) && secp256k1_keypair_create(n->secp, &kp, s) &&
          secp256k1_schnorrsig_sign32(n->secp, sig, msg, &kp, aux);
+    if (ok) GZP_SECRET("signature", sig, 64); /* the secret scan (8.3), test build */
     OPENSSL_cleanse(s, sizeof s);
     OPENSSL_cleanse(&kp, sizeof kp);
     OPENSSL_cleanse(aux, sizeof aux);

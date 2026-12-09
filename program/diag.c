@@ -989,10 +989,13 @@ static int folder_key(const char *dir, uint8_t key[32])
     char path[PATH_MAX];
     if (join(path, sizeof path, dir, "run.key"))
         return -1;
-    if (read_small(path, key, 32) == 32)
+    if (read_small(path, key, 32) == 32) {
+        GZP_SECRET("folder_key", key, 32); /* the secret scan (8.3): run.key alone may hold it */
         return 0;
+    }
     if (gz_sc_random(key, 32) != GZ_SC_OK)
         return -1;
+    GZP_SECRET("folder_key", key, 32);
     return replace_file(dir, "run.key", key, 32);
 }
 

@@ -220,4 +220,11 @@ typedef struct gz_api_counters {
 } gz_api_counters;
 void gz_api_server_counters(gz_api_server *srv, gz_api_counters *out);
 
+#ifdef GZ_API_TEST_HOOKS
+/* The secret scan's report (spec/diagnostics.md 8.3, DG-T2): fn is called
+ * with every token and sign-in code the server makes, by its registry kind
+ * (tools/secret-kinds.txt). NULL: none. The test build of the library only. */
+void gz_api_test_set_secret_hook(void (*fn)(const char *kind, const void *p, size_t n));
+#endif
+
 #endif

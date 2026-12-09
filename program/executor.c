@@ -63,6 +63,15 @@ static void port_random(void *ctx, gz_random_purpose_t purpose, uint8_t *out, si
     if (purpose == GZ_RANDOM_SECRET) GZP_SECRET("random_secret", out, len); /* the secret scan (8.3), test build */
 }
 
+#ifdef GZP_TEST_BUILD
+/* The engines' secrets (ports.h, gz_secret_port_t): to the secret scan (8.3). */
+static void port_secret_note(void *ctx, const char *kind, const uint8_t *p, size_t n)
+{
+    (void)ctx;
+    gzp_secret_note(kind, p, n);
+}
+#endif
+
 static uint64_t port_clock(void *ctx)
 {
     (void)ctx;
@@ -1651,6 +1660,9 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     ports.random.fill = port_random;
     ports.clock.now_ms = port_clock;
     ports.clock.mono_ms = port_mono;
+#ifdef GZP_TEST_BUILD
+    ports.secret.note = port_secret_note;
+#endif
     memset(&cfg, 0, sizeof cfg);
     cfg.host = ex->opt->role == GZP_ROLE_HOST;
     if (ex->chain_hash) memcpy(cfg.chain, ex->chain_hash, 32);

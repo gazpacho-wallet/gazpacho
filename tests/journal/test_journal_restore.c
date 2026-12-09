@@ -273,7 +273,7 @@ static int nd_start(nd_t *n, memfs_t *fs)
     gz_runner_init(&n->runner, n->slots, 64, n->rbytes, sizeof n->rbytes, gz_journal_incarnation(n->j),
                    nd_exec, n);
     gz_journal_attach(n->j, &n->runner, nd_confirmed, n);
-    gz_ports_t ports = {{nd_fill, n}, {nd_now, nd_now, n}};
+    gz_ports_t ports = {{nd_fill, n}, {nd_now, nd_now, n}, {NULL, NULL}};
     gz_node_config_t nc;
     memset(&nc, 0, sizeof nc);
     nc.host = 1;

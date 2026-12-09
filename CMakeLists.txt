@@ -703,6 +703,12 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME diag_check_hooks COMMAND sh ${CMAKE_SOURCE_DIR}/tools/check-diag-hooks.sh ${CMAKE_SOURCE_DIR})
   add_test(NAME diag_check_hooks_selftest
     COMMAND sh ${CMAKE_SOURCE_DIR}/tools/check-diag-hooks.sh ${CMAKE_SOURCE_DIR} --self-test)
+  # DG-T2's registry: every call that makes secret bytes reports a registered kind or says why
+  # not; every reported kind is registered; every registered kind is reported or guarded absent.
+  add_test(NAME diag_check_secret_sources
+    COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/check-secret-sources.py)
+  add_test(NAME diag_check_secret_sources_selftest
+    COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/check-secret-sources.py --self-test)
 endif()
 if(GZ_DIAG_NM)
   add_test(NAME diag_check_io COMMAND sh ${CMAKE_SOURCE_DIR}/tools/check-diag-io.sh ${CMAKE_SOURCE_DIR} ${CMAKE_BINARY_DIR})

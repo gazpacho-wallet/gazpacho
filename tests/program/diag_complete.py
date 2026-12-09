@@ -62,7 +62,8 @@ from gzp_harness import Checks, Proc, free_port, kill_all, peer_id  # noqa: E402
 # 8-byte windows are ordinary log text), set before any process or file uses it.
 gzp_harness.TEST_PASSPHRASE = "gzp-" + pysecrets.token_urlsafe(30)
 import diag_trace  # noqa: E402
-import diag_secrets  # noqa: E402
+import re  # noqa: E402
+import secret_scan  # noqa: E402
 import lobby  # noqa: E402
 import slice1  # noqa: E402
 from lobby import started, state  # noqa: E402
@@ -193,20 +194,26 @@ def main():
         check(txid is not None, "the host broadcasts the funding")
         procs = [h] + [ms[n] for n in names]
         check(slice1.bury(rt, procs, t), "the funding is buried and every party goes Live")
-        # DG-T2: what the host's local socket gives out, kept for the scan
+        # DG-T2: what the host's local socket gives out, kept for the scan. On the socket the
+        # full trace comes only through a full export with the passphrase (diagnostics 3.3).
         hdir = os.path.join(work, "case", "host")
-        ce, xe = diag_trace.socket_call(hdir, runtime, "GET", "/diagnostics/entries?level=full&limit=200")
-        check(ce == 200 and xe.get("entries"), "the host's full entries over its socket (%s)" % ce)
+        ce, xe = diag_trace.socket_call(hdir, runtime, "GET", "/diagnostics/entries?level=redacted&limit=200")
+        check(ce == 200 and xe.get("entries"), "the host's redacted entries over its socket (%s)" % ce)
         api_texts.append(("api entries", json.dumps(xe)))
-        cb, xb = diag_trace.socket_call(hdir, runtime, "GET", "/diagnostics/entries?level=full&type=chain.broadcast")
+        cb, xb = diag_trace.socket_call(hdir, runtime, "GET",
+                                        "/diagnostics/entries?level=redacted&type=chain.broadcast")
         corr = next((e["corr"] for e in xb.get("entries", [])), None)
         api_texts.append(("api broadcasts", json.dumps(xb)))
-        cc, xc = diag_trace.socket_call(hdir, runtime, "GET", "/diagnostics/chains/%s?level=full" % corr)
+        cc, xc = diag_trace.socket_call(hdir, runtime, "GET", "/diagnostics/chains/%s?level=redacted" % corr)
         check(cb == 200 and corr is not None and cc == 200 and
               any(e["type"] == "chain.broadcast" for e in xc.get("entries", [])),
               "the funding broadcast's chain over the socket (%s %s %s)" % (cb, corr, cc))
         api_texts.append(("api chain", json.dumps(xc)))
-        for level, body in (("redacted", {"level": "redacted"}), ("full", {"level": "full", "confirm_level": "full"})):
+        cf, xf = diag_trace.socket_call(hdir, runtime, "GET", "/diagnostics/entries?level=full&limit=200")
+        check(cf == 400 and xf.get("code") == "missing_field" and xf.get("field") == "/passphrase",
+              "full entries over the socket are refused: a read carries no passphrase (%s %s)" % (cf, xf.get("code")))
+        full_body = {"level": "full", "confirm_level": "full", "passphrase": gzp_harness.TEST_PASSPHRASE}
+        for level, body in (("redacted", {"level": "redacted"}), ("full", full_body)):
             cx, xx = diag_trace.socket_call(hdir, runtime, "POST", "/diagnostics/exports", body)
             cr, _, raw = diag_trace.socket_raw(hdir, runtime, "/diagnostics/exports/%s/file" % xx.get("export_id"))
             lines = diag_trace.export_lines(raw) if cr == 200 else []
@@ -294,26 +301,46 @@ def main():
     return check.result("program_diag_complete", work)
 
 
+EXEMPT = (
+    # (exact path relative to the work folder, the one kind it may hold, why)
+    (re.compile(r"^runtime/gazpacho-[0-9a-f]+/socket\.token$"), "api_token", "the socket token file (local-api 4.6)"),
+    (re.compile(r"^case/(host|m[0-9])/diag/run\.key$"), "folder_key", "the folder key's own file (diagnostics 5.9)"),
+)
+
+
+def exempt(where, kind):
+    return any(rx.match(where) and kind == k for rx, k, _ in EXEMPT)
+
+
 def scan_secrets(w, work, exe, traces, api_texts, api_raws):
-    """DG-T2 on this run (diag_secrets.py's forms and windows)."""
+    """DG-T2 on this run (secret_scan.py: every encoding, by window)."""
     for t in w.readers:
         t.join(10)
     kinds = collections.defaultdict(set)
     for who, k, _ in w.secrets:
         kinds[who].add(k)
-    check({"passphrase", "seed", "dsk", "transport_key", "host_key", "planted"} <= kinds["host"],
-          "secrets: the host reported its secrets (%s)" % sorted(kinds["host"]))
+    reg = secret_scan.registry()
+    every = set().union(*kinds.values()) if kinds else set()
+    want = {k for k, scen in reg.items() if scen == "complete"}
+    check(want <= every and every <= set(reg),
+          "secrets: every registry kind of scenario 'complete' is reported, nothing outside the registry "
+          "(missing %s; unregistered %s)" % (sorted(want - every), sorted(every - set(reg))))
+    check({"passphrase", "seed", "dsk", "transport_key", "host_key", "planted", "final_sig", "wallet_key"}
+          <= kinds["host"], "secrets: the host reported its secrets (%s)" % sorted(kinds["host"]))
     for n in ("m1", "m2", "m3"):
-        check({"passphrase", "seed", "lobby_key", "random_secret"} <= kinds[n],
+        check({"passphrase", "seed", "lobby_key", "random_secret", "musig_secnonce", "musig_pubnonce",
+               "partial_sig"} <= kinds[n],
               "secrets: %s reported its secrets, the signing round's included (%s)" % (n, sorted(kinds[n])))
     words = [(k, v.decode()) for _, k, v in w.secrets if k == "words"]
     planted = [v for _, k, v in w.secrets if k == "planted"]
     others = sorted({(k, v) for _, k, v in w.secrets if k not in ("planted", "words")})
-    others.append(("passphrase_text", gzp_harness.TEST_PASSPHRASE.encode()))
+    others.append(("passphrase", gzp_harness.TEST_PASSPHRASE.encode()))
     texts = [("%s trace" % n, "\n".join(json.dumps(e) for e in entries)) for n, (entries, _, _) in traces.items()]
     texts += [("%s output" % p.name, "\n".join(p.lines)) for p in w.procs]
     texts += api_texts
     raws = list(api_raws)
+    fake = pysecrets.token_bytes(32)
+    controls = secret_scan.write_controls(os.path.join(work, "control"), fake)
     for d, dirs, ns in os.walk(work):
         if os.path.abspath(d) == os.path.abspath(work):
             dirs[:] = [x for x in dirs if x != "bitcoind"]   # the node's own folder: not ours
@@ -324,13 +351,22 @@ def scan_secrets(w, work, exe, traces, api_texts, api_raws):
                     raws.append((os.path.relpath(pth, work), f.read()))
             except OSError:
                 pass
-    ph = diag_secrets.scan([("planted", v) for v in planted], [], texts, [])
-    check(len(planted) == 1 and ("host trace", "planted") in ph,
+    ph = secret_scan.Scanner([("planted", v) for v in planted]).scan(texts, [])
+    check(len(planted) == 1 and any(h[0] == "host trace" for h in ph),
           "secrets: the planted control is found in the host's trace (%s)" % ph)
-    hits = diag_secrets.scan(others, words, texts, raws)
-    check(not hits, "secrets: none in any form or 8-byte window, in traces, outputs, API answers, exports or raw "
-          "files (%d secrets, %d texts, %d files; hits %s)" % (len(others) + len(words), len(texts), len(raws),
-                                                            hits[:10]))
+    ch = secret_scan.Scanner([("control", fake)]).scan([], raws)
+    for name, enc in controls:
+        rel = os.path.join("control", name)
+        check(any(h[0] == rel for h in ch), "secrets: the fake secret is found as %s in a file of the run (%s)"
+              % (enc, rel))
+    sc = secret_scan.Scanner(others, words)
+    missed = [(n, k) for n, k, data in secret_scan.in_memory_controls(others)
+              if k not in {x for x, _ in sc.find(data)}]
+    check(not missed, "secrets: every reported kind is found in every encoding (%d kinds; missed %s)"
+          % (len({k for k, _ in others}), missed[:10]))
+    hits = sc.scan(texts, [(x, d) for x, d in raws if not x.startswith("control/")], exempt)
+    check(not hits, "secrets: none in any form or 8-byte window, in traces, outputs, API answers, exports or files "
+          "(%d secrets, %d texts, %d files; hits %s)" % (len(others) + len(words), len(texts), len(raws), hits[:10]))
 
 
 if __name__ == "__main__":

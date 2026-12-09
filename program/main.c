@@ -826,6 +826,7 @@ int main(int argc, char **argv)
 
     secp = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
     gzp_os_random(rseed, sizeof rseed);
+    GZP_SECRET("random_secret", rseed, sizeof rseed); /* the context's blinding seed (8.3) */
     /* The signing engine validates every value before the library sees it:
      * an illegal argument is reported, never an abort (signing.h). */
     if (secp) secp256k1_context_set_illegal_callback(secp, on_illegal, NULL);

@@ -9,29 +9,40 @@ refuses to start and writes nothing to the pipe; on regtest it refuses a
 regular file and accepts a pipe.
 
 DG-T2: a regtest host and member, each with its own data folder and the
-diagnostic mode on, exchange test pings over loopback. Each writes every
-secret it handles to its own --test-secrets-out pipe, read here into memory
-only, never to a file. The host also writes the planted controls
-(--test-diag-plant). After a clean stop, each folder's trace is decrypted and
-validated (--test-diag-dump), then the scan looks in:
+diagnostic mode on, exchange test pings over loopback. The host runs its
+local interface: a browser signs in with the passphrase, and the local
+socket (its token) reads the trace redacted and makes a redacted export.
+Each process writes every secret it handles, by its registry kind
+(tools/secret-kinds.txt), to its own --test-secrets-out pipe, read here into
+memory only, never to a file. The host also writes the planted controls
+(--test-diag-plant). Every registry kind whose scenario is "scan" must be
+reported. After a clean stop, each folder's trace is decrypted and validated
+(--test-diag-dump), then the scan (secret_scan.py) looks in:
   - the decrypted trace;
-  - every process's output;
-  - the raw bytes of every file in the work folder, which holds the data
-    folders, the runtime folder (socket tokens) and the logs.
-For each secret it tries raw bytes, lowercase and uppercase hex, byte-reversed
-hex, standard and URL-safe base64. For every 8-byte window of each secret it
-tries raw bytes, hex, reversed hex, the window XORed with any one repeated
-byte, and the big- and little-endian unsigned 64-bit decimal number. For the
-words it tries every window of three words, and it tries the passphrase
-itself. Any hit fails, naming where and the secret's kind, never the
-secret.
+  - every process's output, and every API answer and export;
+  - the bytes of every file in the work folder (the data folders, the
+    runtime folder with the socket token, the logs), as bytes and as text.
+For each secret: raw bytes, lower- and uppercase hex, byte-reversed hex,
+base64 and URL-safe base64 at every alignment, by window; for every 8-byte
+window the raw bytes XORed with any one repeated byte and the big- and
+little-endian u64 decimal; for the words every three words. Any hit fails,
+naming where, the kind and the form, never the secret. Exempt, by exact path
+and for that kind only, what holds a secret by design: the socket token file
+(api_token), each folder's diag/run.key (folder_key), and the browser's
+sign-in answer, which carries its session token (api_token).
 
-The planted controls (a fake secret as a 32-byte kind in the trace, and 8
-bytes of it as a decimal u64) must both be found in the trace.
+The controls, which must all be found:
+  - the planted secret as a 32-byte kind (reversed hex) and 8 bytes of it
+    as a decimal u64, in the host's trace;
+  - a fake secret written into files of the scanned folder, one per
+    encoding (raw, hex, HEX, base64, base64url), each found in its file;
+  - in memory, the first secret of every reported kind in every encoding.
 """
 import atexit
-import base64
+import http.client
+import json
 import os
+import re
 import secrets
 import shutil
 import signal
@@ -42,7 +53,9 @@ import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from gzp_harness import Checks, unlock_args  # noqa: E402
+import diag_trace  # noqa: E402
+import secret_scan  # noqa: E402
+from gzp_harness import Checks, free_port, unlock_args  # noqa: E402
 
 # This run's own passphrase: random, so that no 8-byte piece of it is also a
 # phrase the program prints (the shared test passphrase is plain words, and
@@ -172,64 +185,34 @@ def dump(exe, folder, role):
     return r.returncode, lines, stats
 
 
-def forms(secret):
-    """(text forms, byte forms) of a secret, whole and by 8-byte window."""
-    text, raw = set(), set()
-    h = secret.hex()
-    text |= {h, h.upper(), secret[::-1].hex(), base64.b64encode(secret).decode().rstrip("="),
-             base64.urlsafe_b64encode(secret).decode().rstrip("=")}
-    raw.add(secret)
-    for i in range(0, max(1, len(secret) - 7)):
-        w = secret[i:i + 8]
-        if len(w) < 8:
-            break
-        text |= {w.hex(), w[::-1].hex(), str(int.from_bytes(w, "big")), str(int.from_bytes(w, "little"))}
-    return text, raw
+EXEMPT = (
+    # (exact path relative to the work folder, the one kind it may hold, why)
+    (re.compile(r"^runtime/gazpacho-[0-9a-f]+/socket\.token$"), "api_token", "the socket token file (local-api 4.6)"),
+    (re.compile(r"^(host|member)/diag/run\.key$"), "folder_key", "the folder key's own file (diagnostics 5.9)"),
+    (re.compile(r"^browser sign-in answer$"), "api_token", "the sign-in answer carries its session token (local-api 4.3)"),
+)
 
 
-REP = 0x0101010101010101
+def exempt(where, kind):
+    return any(rx.match(where) and kind == k for rx, k, _ in EXEMPT)
 
 
-def norm(w):
-    """An 8-byte window XORed with its first byte repeated: equal for w and w ^ (k*8)."""
-    return int.from_bytes(w, "big") ^ (w[0] * REP)
-
-
-def scan(secrets, words, corpora_text, corpora_raw):
-    """Hits: (where, kind). Never the secret."""
-    hits = []
-    windows = {}
-    for kind, s in secrets:
-        t, r = forms(s)
-        for where, txt in corpora_text:
-            low = txt.lower()
-            if any((f.lower() in low) if not f.isdigit() else (f in txt) for f in t if len(f) >= 8):
-                hits.append((where, kind))
-        for i in range(0, len(s) - 7):
-            w = s[i:i + 8]
-            if len(set(w)) > 2:
-                windows.setdefault(norm(w), kind)
-        for where, data in corpora_raw:
-            if any(f in data for f in r):
-                hits.append((where, kind))
-    # Raw windows, any repeated-byte XOR, in one pass over each file.
-    for where, data in corpora_raw:
-        for p in range(0, len(data) - 7):
-            n = int.from_bytes(data[p:p + 8], "big") ^ (data[p] * REP)
-            if n in windows:
-                hits.append((where, windows[n] + " (8-byte window)"))
-                break
-    for kind, ws in words:
-        parts = ws.split(" ")
-        for i in range(0, len(parts) - 2):
-            tri = " ".join(parts[i:i + 3])
-            for where, txt in corpora_text:
-                if tri in txt:
-                    hits.append((where, kind + " (three words)"))
-            for where, data in corpora_raw:
-                if tri.encode() in data:
-                    hits.append((where, kind + " (three words)"))
-    return sorted(set(hits))
+def browser_sign_in(port):
+    """POST /session with the passphrase, as the browser does: a session token (api_token)."""
+    h = {"Origin": "http://127.0.0.1:%d" % port, "Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "cors",
+         "Sec-Fetch-Dest": "empty", "Content-Type": "application/json"}
+    for _ in range(10):
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
+        c.request("POST", "/api/v1/session", body=json.dumps({"passphrase": PASSPHRASE}), headers=h)
+        r = c.getresponse()
+        raw = r.read()
+        c.close()
+        j = json.loads(raw) if raw else {}
+        if r.status == 429:
+            time.sleep(j.get("params", {}).get("retry_after_s", 1) + 0.1)
+            continue
+        return r.status, raw.decode("utf-8", "replace")
+    return 0, ""
 
 
 def main():
@@ -241,12 +224,17 @@ def main():
     logs = os.path.join(work, "logs")
     os.makedirs(logs)
     guards(exe, work, logs)
+    runtime = os.path.join(work, "runtime")
+    os.makedirs(runtime, mode=0o700)
+    os.environ["XDG_RUNTIME_DIR"] = runtime   # the host's socket token goes here, inside the scanned folder
 
     hdir, mdir = os.path.join(work, "host"), os.path.join(work, "member")
-    runs = []
+    iport = free_port()
+    runs, api_texts = [], []
     try:
         host = Run("host", [exe, "--data-dir", hdir, "--role", "host", "--listen", "127.0.0.1:0", "--name", "host",
-                            "--test-diag-plant"] + COMMON, logs)
+                            "--test-diag-plant"] + [a for a in COMMON if a != "--no-interface"] +
+                   ["--interface-port", str(iport)], logs)
         runs.append(host)
         kl = host.wait_for("host key=")
         pl = host.wait_for("listening address=127.0.0.1:")
@@ -261,6 +249,21 @@ def main():
         check(host.wait_for("connected peer=") is not None, "the member connects")
         for r in runs:
             r.wait_for("pings-done", timeout=15)
+        # The interface: a browser session, and the socket's redacted reads and export.
+        bs, braw = browser_sign_in(iport)
+        check(bs == 200, "a browser signs in with the passphrase (%d)" % bs)
+        api_texts.append(("browser sign-in answer", braw))
+        ce, xe = diag_trace.socket_call(hdir, runtime, "GET", "/diagnostics/entries?level=redacted&limit=200")
+        check(ce == 200 and xe.get("entries"), "the socket reads the trace redacted (%d)" % ce)
+        api_texts.append(("socket entries", json.dumps(xe)))
+        cx, xx = diag_trace.socket_call(hdir, runtime, "POST", "/diagnostics/exports", {"level": "redacted"})
+        cr, _, raw = diag_trace.socket_raw(hdir, runtime, "/diagnostics/exports/%s/file" % xx.get("export_id"))
+        check(cx in (200, 202) and cr == 200 and raw, "the socket makes a redacted export (%d, %d)" % (cx, cr))
+        api_texts.append(("socket export answer", json.dumps(xx)))
+        try:
+            api_texts.append(("redacted export", "\n".join(json.dumps(e) for e in diag_trace.export_lines(raw))))
+        except (OSError, ValueError, EOFError):
+            check(False, "the redacted export unpacks")
         time.sleep(1.5)
         for r in runs:
             check(r.stop() == 0, "%s stops cleanly" % r.name)
@@ -269,16 +272,20 @@ def main():
             if r.p.poll() is None:
                 r.p.kill()
 
-    secrets = []
+    secrets_ = []
     for r in runs:
-        secrets += [(k, v) for k, v in r.secrets]
-    kinds = sorted({k for k, _ in secrets})
-    check({"passphrase", "seed", "dsk", "private_key", "transport_key", "planted"} <= set(kinds),
-          "every process reported its secrets (%d, kinds %s)" % (len(secrets), kinds))
-    words = [(k, v.decode()) for k, v in secrets if k == "words"]
-    planted = [v for k, v in secrets if k == "planted"]
-    others = [(k, v) for k, v in secrets if k not in ("planted", "words")]
-    others.append(("passphrase_text", PASSPHRASE.encode()))
+        secrets_ += [(k, v) for k, v in r.secrets]
+    reg = secret_scan.registry()
+    kinds = sorted({k for k, _ in secrets_})
+    want = {k for k, scen in reg.items() if scen == "scan"}
+    check(want <= set(kinds) and set(kinds) <= set(reg),
+          "every registry kind of scenario 'scan' is reported, and nothing outside the registry "
+          "(%d secrets; missing %s; unregistered %s)" % (len(secrets_), sorted(want - set(kinds)),
+                                                         sorted(set(kinds) - set(reg))))
+    words = [(k, v.decode()) for k, v in secrets_ if k == "words"]
+    planted = [v for k, v in secrets_ if k == "planted"]
+    others = [(k, v) for k, v in secrets_ if k not in ("planted", "words")]
+    others.append(("passphrase", PASSPHRASE.encode()))
 
     texts, raws = [], []
     for name, folder, role in (("host", hdir, "host"), ("member", mdir, "member")):
@@ -288,6 +295,10 @@ def main():
         texts.append(("%s trace" % name, "\n".join(lines)))
     for r in runs:
         texts.append(("%s output" % r.name, "\n".join(r.lines)))
+    texts += api_texts
+    # The on-disk controls: a fake secret in each encoding, in files of the scanned folder.
+    fake = secrets.token_bytes(32)
+    controls = secret_scan.write_controls(os.path.join(work, "control"), fake)
     for d, _, ns in os.walk(work):
         for n in ns:
             p = os.path.join(d, n)
@@ -297,19 +308,29 @@ def main():
             except OSError:
                 pass
 
-    # The controls first: the scan must see them, in the host's trace only.
-    ph = scan([("planted", v) for v in planted], [], texts, [])
-    trace_hits = [h for h in ph if h[0] == "host trace"]
-    check(len(planted) == 1 and trace_hits, "the planted secret is found in the host's trace (%s)" % ph)
+    # The controls first: the scan must see them.
+    ph = secret_scan.Scanner([("planted", v) for v in planted]).scan(texts, [])
+    check(len(planted) == 1 and any(h[0] == "host trace" for h in ph),
+          "the planted secret is found in the host's trace (%s)" % ph)
     if planted:
         pv = planted[0]
         host_trace = texts[0][1]
         check(pv[::-1].hex() in host_trace, "control 1: the planted secret found as a 32-byte kind (reversed hex)")
         check(str(int.from_bytes(pv[8:16], "big")) in host_trace,
               "control 2: 8 bytes of it found as a decimal u64")
-    hits = scan(others, words, texts, raws)
-    check(not hits, "no secret in any encoding or 8-byte window, in traces, output or raw folders "
-          "(%d secrets scanned; hits %s)" % (len(others) + len(words), hits[:10]))
+    ch = secret_scan.Scanner([("control", fake)]).scan([], raws)
+    for name, enc in controls:
+        rel = os.path.join("control", name)
+        check(any(h[0] == rel and h[1] == "control" for h in ch),
+              "control 3: the fake secret is found as %s in a file of the scanned folder (%s)" % (enc, rel))
+    sc = secret_scan.Scanner(others, words)
+    missed = [(n, k) for n, k, data in secret_scan.in_memory_controls(others)
+              if k not in {x for x, _ in sc.find(data)}]
+    check(not missed, "control 4: every reported kind is found in every encoding (%d kinds; missed %s)"
+          % (len({k for k, _ in others}), missed[:10]))
+    hits = sc.scan(texts, [(w, d) for w, d in raws if not w.startswith("control/")], exempt)
+    check(not hits, "no secret in any encoding or 8-byte window, in traces, output, API answers or files "
+          "(%d secrets, %d texts, %d files; hits %s)" % (len(others) + len(words), len(texts), len(raws), hits[:10]))
     return check.result("diag_secrets", logs)
 
 

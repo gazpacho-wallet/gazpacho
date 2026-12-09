@@ -243,6 +243,7 @@ typedef struct gz_api_call {
     int nquery;
     int fresh;                     /* a fresh sign-in holds (4.8), or a bearer on the socket */
     int bearer;                    /* local socket with the socket token */
+    int passphrase_checked;        /* kind A (4.8): the request's passphrase was checked just now */
     int64_t now;                   /* Unix seconds */
     /* acting calls (contract-v2 11): 0 for a call that only reads */
     uint64_t handle;               /* for gz_api_call_done when the backend returns GZ_API_HELD */

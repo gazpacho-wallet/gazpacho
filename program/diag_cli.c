@@ -1,7 +1,14 @@
 /* SPDX-License-Identifier: MIT */
 /* The `gazpacho diag` command line (spec/diagnostics.md 3.3): one call of
  * local-api.md 20.5 on the running program's local socket, with the socket
- * token (storage 12.2). Nothing reads the trace files directly. */
+ * token (storage 12.2). Nothing reads the trace files directly.
+ *
+ * `full` and `erase` ask for the passphrase (3.3): from --passphrase-fd N,
+ * or typed on the terminal with echo off; never from the command line or
+ * the environment. On the socket the server takes it as kind A (local-api
+ * 4.8): a full export and erase carry it; `show` and `chain` at level full
+ * are a full export taken into memory and filtered here (a read on the
+ * socket carries no passphrase). */
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -13,6 +20,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
+#include <termios.h>
 #include <unistd.h>
 
 #include <openssl/crypto.h>
@@ -24,14 +32,16 @@
 static int usage(void)
 {
     fprintf(stderr,
-            "usage: gazpacho diag --data-dir DIR status\n"
+            "usage: gazpacho diag --data-dir DIR [--passphrase-fd N] COMMAND\n"
+            "       gazpacho diag --data-dir DIR status\n"
             "       gazpacho diag --data-dir DIR on 1h|24h|restart\n"
             "       gazpacho diag --data-dir DIR off\n"
-            "       gazpacho diag --data-dir DIR show [--level full] [FILTERS] [--limit N] [--follow]\n"
+            "       gazpacho diag --data-dir DIR show [--level full] [FILTERS] [--limit N] [--follow (not full)]\n"
             "       gazpacho diag --data-dir DIR chain CORR [--run RUN] [--level full]\n"
             "       gazpacho diag --data-dir DIR export --level redacted|full [FILTERS] --out FILE\n"
             "       gazpacho diag --data-dir DIR erase\n"
-            "FILTERS: --type T --component C --factory F --lobby L --channel N --from SECONDS --to SECONDS\n");
+            "FILTERS: --type T --component C --factory F --lobby L --channel N --from SECONDS --to SECONDS\n"
+            "full and erase ask for the passphrase: on the terminal, or read from descriptor N\n");
     return GZP_EXIT_USAGE;
 }
 
@@ -72,8 +82,8 @@ static int read_token(const char *real, char *out, size_t cap)
  * body either to *body_out (NUL-terminated, the caller frees it) or, when
  * out_fd >= 0, written to out_fd as it arrives (12.4: an export streamed to
  * its file). 0, or -1 with a message printed. */
-static int request(const char *real, const char *method, const char *path, const char *body, int *status,
-                   char **body_out, int out_fd)
+static int request_n(const char *real, const char *method, const char *path, const char *body, int *status,
+                     char **body_out, size_t *body_len, int out_fd)
 {
     char token[128], sock[PATH_MAX + 32];
     struct sockaddr_un a;
@@ -187,10 +197,18 @@ static int request(const char *real, const char *method, const char *path, const
         size_t n = len - head;
         memmove(resp, resp + head, n + 1);
         *body_out = resp;
+        if (body_len)
+            *body_len = n;
     } else {
         free(resp);
     }
     return 0;
+}
+
+static int request(const char *real, const char *method, const char *path, const char *body, int *status,
+                   char **body_out, int out_fd)
+{
+    return request_n(real, method, path, body, status, body_out, NULL, out_fd);
 }
 
 /* One request; prints the answer's body; 0 for a 2xx answer. */
@@ -225,6 +243,113 @@ static int digits(const char *v)
         if (*c < '0' || *c > '9')
             return 0;
     return 1;
+}
+
+/* ---- the passphrase (3.3) ------------------------------------------------------ */
+#define PASS_MAX 1024
+static int pass_fd = -1; /* --passphrase-fd */
+
+/* The passphrase, from pass_fd (everything up to its end, one final newline
+ * dropped) or typed on the controlling terminal with echo off. 0, or -1 with
+ * a message. *n excludes the NUL. */
+static int read_passphrase(char out[PASS_MAX + 1], size_t *n)
+{
+    size_t len = 0;
+    *n = 0;
+    if (pass_fd >= 0) {
+        for (;;) {
+            if (len == PASS_MAX) {
+                char extra;
+                if (read(pass_fd, &extra, 1) > 0) {
+                    OPENSSL_cleanse(out, PASS_MAX + 1);
+                    fprintf(stderr, "gazpacho: the passphrase is longer than %d bytes\n", PASS_MAX);
+                    return -1;
+                }
+                break;
+            }
+            ssize_t r = read(pass_fd, out + len, PASS_MAX - len);
+            if (r < 0 && errno == EINTR)
+                continue;
+            if (r <= 0)
+                break;
+            len += (size_t)r;
+        }
+        close(pass_fd);
+        pass_fd = -1;
+    } else {
+        int tty = open("/dev/tty", O_RDWR | O_CLOEXEC | O_NOCTTY);
+        struct termios old, quiet;
+        if (tty < 0 || tcgetattr(tty, &old) != 0) {
+            if (tty >= 0)
+                close(tty);
+            fprintf(stderr, "gazpacho: this needs the passphrase: run it on a terminal, or give --passphrase-fd N\n");
+            return -1;
+        }
+        quiet = old;
+        quiet.c_lflag &= ~(tcflag_t)(ECHO | ECHONL);
+        quiet.c_lflag |= ICANON;
+        if (write(tty, "Passphrase: ", 12) != 12 || tcsetattr(tty, TCSAFLUSH, &quiet) != 0) {
+            close(tty);
+            return -1;
+        }
+        for (;;) {
+            char ch;
+            ssize_t r = read(tty, &ch, 1);
+            if (r < 0 && errno == EINTR)
+                continue;
+            if (r <= 0 || ch == '\n')
+                break;
+            if (len < PASS_MAX)
+                out[len++] = ch;
+        }
+        tcsetattr(tty, TCSAFLUSH, &old);
+        if (write(tty, "\n", 1) != 1) {
+            /* only the line end after the hidden input */
+        }
+        close(tty);
+    }
+    if (len && out[len - 1] == '\n')
+        len--;
+    if (len && out[len - 1] == '\r')
+        len--;
+    out[len] = 0;
+    if (!len) {
+        OPENSSL_cleanse(out, PASS_MAX + 1);
+        fprintf(stderr, "gazpacho: no passphrase given\n");
+        return -1;
+    }
+    *n = len;
+    return 0;
+}
+
+/* `,"passphrase":"..."` with JSON escapes, the passphrase read now, into out
+ * (wiped by the caller). 0, or -1 with a message. */
+static int passphrase_member(char *out, size_t cap)
+{
+    char pw[PASS_MAX + 1];
+    size_t n, at;
+    if (read_passphrase(pw, &n) != 0)
+        return -1;
+    at = (size_t)snprintf(out, cap, ",\"passphrase\":\"");
+    for (size_t k = 0; k < n && at + 8 < cap; k++) {
+        unsigned char ch = (unsigned char)pw[k];
+        if (ch == '"' || ch == '\\') {
+            out[at++] = '\\';
+            out[at++] = (char)ch;
+        } else if (ch < 0x20) {
+            at += (size_t)snprintf(out + at, cap - at, "\\u%04x", ch);
+        } else {
+            out[at++] = (char)ch;
+        }
+    }
+    OPENSSL_cleanse(pw, sizeof pw);
+    if (at + 3 >= cap) {
+        OPENSSL_cleanse(out, cap);
+        return -1;
+    }
+    out[at++] = '"';
+    out[at] = 0;
+    return 0;
 }
 
 /* The filters of 3.3, read from argv at *i (one option and its value); 1 if it
@@ -323,56 +448,79 @@ static int follow(const char *real, const char *q)
     return 0;
 }
 
+/* POST an export (12): the filters but the type, the passphrase for full.
+ * The id into id[40]: 0; EXPORT_EMPTY, nothing printed, when no entry
+ * matches (if quiet_empty); or GZP_EXIT_* with the answer printed. */
+#define EXPORT_EMPTY (-2)
+static int make_export(const char *real, int full, const filters_t *f, char id[40], int quiet_empty)
+{
+    char fl[384] = "", *body;
+    size_t at = 0, cap = 1024 + 6 * PASS_MAX;
+    int status, rc = GZP_EXIT_FAILED;
+    char *b;
+    id[0] = 0;
+    for (int k = 1; k < 5; k++)
+        if (f->v[k])
+            at += (size_t)snprintf(fl + at, sizeof fl - at, "%s\"%s\":\"%s\"", at ? "," : "", FILTER_KEY[k], f->v[k]);
+    body = malloc(cap);
+    if (!body)
+        return GZP_EXIT_FAILED;
+    int n = snprintf(body, cap, "{\"level\":\"%s\"%s%s%s%s%s%s%s%s", full ? "full" : "redacted",
+                     full ? ",\"confirm_level\":\"full\"" : "", f->v[5] ? ",\"from\":" : "", f->v[5] ? f->v[5] : "",
+                     f->v[6] ? ",\"to\":" : "", f->v[6] ? f->v[6] : "", at ? ",\"filters\":{" : "", at ? fl : "",
+                     at ? "}" : "");
+    if (n <= 0 || (size_t)n >= cap / 2 || (full && passphrase_member(body + n, cap - (size_t)n - 2) != 0)) {
+        OPENSSL_cleanse(body, cap);
+        free(body);
+        return n <= 0 || (size_t)n >= cap / 2 ? GZP_EXIT_USAGE : GZP_EXIT_FAILED;
+    }
+    strcat(body, "}");
+    int rq = request(real, "POST", "/diagnostics/exports", body, &status, &b, -1);
+    OPENSSL_cleanse(body, cap);
+    free(body);
+    if (rq != 0)
+        return GZP_EXIT_FAILED;
+    const char *idp = strstr(b, "\"export_id\":\"");
+    if (status == 202 && idp) {
+        idp += 13;
+        size_t k = 0;
+        while (k + 1 < 40 && ((idp[k] >= 'a' && idp[k] <= 'z') || (idp[k] >= '0' && idp[k] <= '9') || idp[k] == '_'))
+            id[k] = idp[k], k++;
+        id[k] = 0;
+    }
+    if (id[0])
+        rc = 0;
+    else if (quiet_empty && status == 409 && strstr(b, "\"diagnostics_empty\""))
+        rc = EXPORT_EMPTY;
+    else
+        printf("%s\n", b);
+    free(b);
+    return rc;
+}
+
 /* `export`: the new file made first (never over an existing one, so that a
  * refused path keeps no export waiting), then the export made (POST) and its
  * file taken once into it; the file removed again if either fails. */
 static int export_cmd(const char *real, const char *level, const filters_t *f, const char *out)
 {
-    char body[512], fl[384] = "";
-    size_t at = 0;
-    for (int k = 1; k < 5; k++)
-        if (f->v[k])
-            at += (size_t)snprintf(fl + at, sizeof fl - at, "%s\"%s\":\"%s\"", at ? "," : "", FILTER_KEY[k], f->v[k]);
     if (f->v[0]) {
         fprintf(stderr, "gazpacho: an export takes no --type\n");
         return GZP_EXIT_USAGE;
     }
     int full = !strcmp(level, "full");
-    int n = snprintf(body, sizeof body, "{\"level\":\"%s\"%s%s%s%s%s%s%s%s%s}", full ? "full" : "redacted",
-                     full ? ",\"confirm_level\":\"full\"" : "", f->v[5] ? ",\"from\":" : "", f->v[5] ? f->v[5] : "",
-                     f->v[6] ? ",\"to\":" : "", f->v[6] ? f->v[6] : "", at ? ",\"filters\":{" : "", at ? fl : "",
-                     at ? "}" : "", "");
-    if (n <= 0 || (size_t)n >= sizeof body)
-        return GZP_EXIT_USAGE;
     int fd = open(out, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (fd < 0) {
         fprintf(stderr, "gazpacho: cannot create %s (it must not exist yet): %s\n", out, strerror(errno));
         return GZP_EXIT_FAILED;
     }
     int status;
-    char *b;
-    if (request(real, "POST", "/diagnostics/exports", body, &status, &b, -1) != 0) {
+    char id[40];
+    int mk = make_export(real, full, f, id, 0);
+    if (mk != 0) {
         close(fd);
         unlink(out);
-        return GZP_EXIT_FAILED;
+        return mk;
     }
-    const char *idp = strstr(b, "\"export_id\":\"");
-    char id[40] = "";
-    if (status == 202 && idp) {
-        idp += 13;
-        size_t k = 0;
-        while (k + 1 < sizeof id && ((idp[k] >= 'a' && idp[k] <= 'z') || (idp[k] >= '0' && idp[k] <= '9') || idp[k] == '_'))
-            id[k] = idp[k], k++;
-        id[k] = 0;
-    }
-    if (!id[0]) {
-        printf("%s\n", b);
-        free(b);
-        close(fd);
-        unlink(out);
-        return GZP_EXIT_FAILED;
-    }
-    free(b);
     char path[96];
     snprintf(path, sizeof path, "/diagnostics/exports/%s/file", id);
     int rc = request(real, "GET", path, NULL, &status, NULL, fd);
@@ -388,12 +536,169 @@ static int export_cmd(const char *real, const char *level, const filters_t *f, c
     return 0;
 }
 
+/* The export file's text: gzip of stored deflate blocks only, as the program
+ * writes them (diag_export.c), its CRC and size checked. NULL if not. */
+static uint32_t crc32_of(const uint8_t *p, size_t n)
+{
+    uint32_t c = 0xffffffffu;
+    for (size_t i = 0; i < n; i++) {
+        c ^= p[i];
+        for (int k = 0; k < 8; k++)
+            c = (c >> 1) ^ (0xedb88320u & (0u - (c & 1u)));
+    }
+    return ~c;
+}
+
+static char *gunzip_stored(const uint8_t *in, size_t n, size_t *out_n)
+{
+    if (n < 18 || in[0] != 0x1f || in[1] != 0x8b || in[2] != 8 || in[3] != 0)
+        return NULL;
+    char *out = malloc(n + 1);
+    size_t at = 10, o = 0;
+    int last = 0;
+    while (out && !last) {
+        if (at + 5 > n - 8 || (in[at] & 0x06) != 0) /* stored blocks only */
+            goto bad;
+        last = in[at] & 1;
+        size_t len = (size_t)in[at + 1] | (size_t)in[at + 2] << 8;
+        size_t nlen = (size_t)in[at + 3] | (size_t)in[at + 4] << 8;
+        if ((len ^ 0xffffu) != nlen || at + 5 + len > n - 8)
+            goto bad;
+        memcpy(out + o, in + at + 5, len);
+        o += len;
+        at += 5 + len;
+    }
+    if (!out || at != n - 8)
+        goto bad;
+    uint32_t crc = (uint32_t)in[at] | (uint32_t)in[at + 1] << 8 | (uint32_t)in[at + 2] << 16 | (uint32_t)in[at + 3] << 24;
+    uint32_t isz = (uint32_t)in[at + 4] | (uint32_t)in[at + 5] << 8 | (uint32_t)in[at + 6] << 16 |
+                   (uint32_t)in[at + 7] << 24;
+    if (crc != crc32_of((const uint8_t *)out, o) || isz != (uint32_t)o)
+        goto bad;
+    out[o] = 0;
+    *out_n = o;
+    return out;
+bad:
+    if (out)
+        OPENSSL_cleanse(out, n + 1);
+    free(out);
+    return NULL;
+}
+
+/* `show --level full` and `chain --level full` on the socket: a full export
+ * (the passphrase asked), taken into memory only, then the entries chosen
+ * here as the server would: by type and limit, newest first (show); or by
+ * corr, in seq order, the newest run with it unless --run names one
+ * (chain). Printed in the reading's answer shape. */
+static int full_read(const char *real, const filters_t *f, size_t limit, const char *corr, const char *run)
+{
+    char id[40], path[96];
+    int status, mk = make_export(real, 1, f, id, 1);
+    if (mk == EXPORT_EMPTY && !corr) { /* nothing matches: an empty list, as a redacted show answers */
+        printf("{\"level\":\"full\",\"entries\":[]}\n");
+        return 0;
+    }
+    if (mk == EXPORT_EMPTY) {
+        printf("{\"code\":\"not_found\"}\n");
+        return GZP_EXIT_FAILED;
+    }
+    if (mk != 0)
+        return mk;
+    snprintf(path, sizeof path, "/diagnostics/exports/%s/file", id);
+    char *raw = NULL;
+    size_t rawn = 0, tn = 0;
+    if (request_n(real, "GET", path, NULL, &status, &raw, &rawn, -1) != 0)
+        return GZP_EXIT_FAILED;
+    char *text = status == 200 ? gunzip_stored((const uint8_t *)raw, rawn, &tn) : NULL;
+    OPENSSL_cleanse(raw, rawn);
+    free(raw);
+    if (!text) {
+        fprintf(stderr, "gazpacho: the full export could not be read (%d)\n", status);
+        return GZP_EXIT_FAILED;
+    }
+    /* the lines: the manifest, then the entries oldest first */
+    size_t cap = 64, k = 0;
+    char **pick = malloc(cap * sizeof *pick);
+    char want_run[40] = "";
+    int ok = pick != NULL, first = 1;
+    for (char *line = text, *nl; ok && line && *line; line = nl ? nl + 1 : NULL) {
+        nl = strchr(line, '\n');
+        if (nl)
+            *nl = 0;
+        if (first) { /* the manifest */
+            first = 0;
+            continue;
+        }
+        gz_json_doc doc;
+        memset(&doc, 0, sizeof doc);
+        if (gz_json_parse((const uint8_t *)line, strlen(line), &doc) != 0) {
+            ok = 0;
+            break;
+        }
+        const gz_json *ty = gz_json_get(doc.root, "type"), *co = gz_json_get(doc.root, "corr"),
+                      *ru = gz_json_get(doc.root, "run");
+        int keep = 1;
+        if (f->v[0])
+            keep = ty && ty->type == GZ_JSON_STR && !strcmp(ty->s, f->v[0]);
+        if (corr) {
+            keep = co && co->type == GZ_JSON_INT && co->i >= 0 && (unsigned long long)co->i == strtoull(corr, NULL, 10) &&
+                   ru && ru->type == GZ_JSON_STR;
+            if (keep && run)
+                keep = !strcmp(ru->s, run);
+            else if (keep && strcmp(ru->s, want_run)) { /* a newer run with the same corr replaces the older one */
+                snprintf(want_run, sizeof want_run, "%s", ru->s);
+                k = 0;
+            }
+        }
+        gz_json_free(&doc);
+        if (!keep)
+            continue;
+        if (k == cap) {
+            char **more = realloc(pick, cap * 2 * sizeof *pick);
+            if (!more) {
+                ok = 0;
+                break;
+            }
+            pick = more;
+            cap *= 2;
+        }
+        pick[k++] = line;
+    }
+    if (ok) {
+        if (corr) {
+            printf("{\"run\":\"%s\",\"corr\":%llu,\"level\":\"full\",\"entries\":[", run ? run : want_run,
+                   strtoull(corr, NULL, 10));
+            for (size_t j = 0; j < k; j++)
+                printf("%s%s", j ? "," : "", pick[j]);
+        } else {
+            printf("{\"level\":\"full\",\"entries\":[");
+            for (size_t j = 0; j < k && j < limit; j++)
+                printf("%s%s", j ? "," : "", pick[k - 1 - j]);
+        }
+        printf("]}\n");
+        fflush(stdout);
+    } else {
+        fprintf(stderr, "gazpacho: the full export holds a line that is not an entry\n");
+    }
+    int rc = ok && (!corr || k) ? 0 : GZP_EXIT_FAILED;
+    OPENSSL_cleanse(text, tn);
+    free(text);
+    free(pick);
+    return rc;
+}
+
 int gzp_diag_cli(int argc, char **argv)
 {
     const char *dir = NULL;
     int i = 2;
     if (i + 1 < argc && !strcmp(argv[i], "--data-dir")) {
         dir = argv[i + 1];
+        i += 2;
+    }
+    if (i + 1 < argc && !strcmp(argv[i], "--passphrase-fd")) {
+        if (!digits(argv[i + 1]) || strlen(argv[i + 1]) > 6 || atoi(argv[i + 1]) < 3)
+            return usage();
+        pass_fd = atoi(argv[i + 1]);
         i += 2;
     }
     if (!dir || i >= argc)
@@ -417,8 +722,20 @@ int gzp_diag_cli(int argc, char **argv)
         snprintf(b, sizeof b, "{\"mode\":\"%s\"}", m);
         return call(real, "PATCH", "/settings/diagnostics", b);
     }
-    if (!strcmp(cmd, "erase") && i == argc)
-        return call(real, "POST", "/diagnostics/erase", "{\"confirm\":\"erase_diagnostics\"}");
+    if (!strcmp(cmd, "erase") && i == argc) {
+        size_t cap = 128 + 6 * PASS_MAX;
+        char *body = malloc(cap);
+        int n = body ? snprintf(body, cap, "{\"confirm\":\"erase_diagnostics\"") : -1;
+        if (n <= 0 || passphrase_member(body + n, cap - (size_t)n - 2) != 0) {
+            free(body);
+            return GZP_EXIT_FAILED;
+        }
+        strcat(body, "}");
+        int rc = call(real, "POST", "/diagnostics/erase", body);
+        OPENSSL_cleanse(body, cap);
+        free(body);
+        return rc;
+    }
     if (!strcmp(cmd, "show")) {
         filters_t f;
         memset(&f, 0, sizeof f);
@@ -443,6 +760,13 @@ int gzp_diag_cli(int argc, char **argv)
                 return usage();
             }
         }
+        if (level && !strcmp(level, "full")) {
+            if (follow_on) {
+                fprintf(stderr, "gazpacho: --follow reads redacted entries only (full needs the passphrase each time)\n");
+                return GZP_EXIT_USAGE;
+            }
+            return full_read(real, &f, limit ? (size_t)strtoull(limit, NULL, 10) : 50, NULL, NULL);
+        }
         char q[512] = "/diagnostics/entries";
         size_t at = strlen(q);
         int first = 1;
@@ -459,6 +783,7 @@ int gzp_diag_cli(int argc, char **argv)
     }
     if (!strcmp(cmd, "chain") && i < argc && digits(argv[i])) {
         char q[256];
+        const char *corr = argv[i];
         size_t at = (size_t)snprintf(q, sizeof q, "/diagnostics/chains/%s", argv[i++]);
         int first = 1;
         const char *run = NULL, *level = NULL;
@@ -473,6 +798,11 @@ int gzp_diag_cli(int argc, char **argv)
         }
         if (i != argc)
             return usage();
+        if (level && !strcmp(level, "full")) {
+            filters_t none;
+            memset(&none, 0, sizeof none);
+            return full_read(real, &none, 0, corr, run);
+        }
         if (run) at += (size_t)snprintf(q + at, sizeof q - at, "%srun=%s", first ? "?" : "&", run), first = 0;
         if (level) at += (size_t)snprintf(q + at, sizeof q - at, "%slevel=%s", first ? "?" : "&", level), first = 0;
         if (at >= sizeof q)

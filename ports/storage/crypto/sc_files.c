@@ -183,6 +183,7 @@ static gz_sc_err_t derive_pk(const gz_sc_store_t *s, const uint8_t *pw, size_t p
         return GZ_SC_NOMEM;
     int l = 0;
     gz_sc_err_t e = s->kdf(s->kdf_ctx, pw, pw_len, salt, p, *pk, &l);
+    if (e == GZ_SC_OK) GZ_SC_SECRET("kdf_output", *pk, 32); /* the Argon2 output, from the helper */
     if (locked)
         *locked = l;
     if (e != GZ_SC_OK) {
@@ -291,6 +292,8 @@ gz_sc_err_t gz_sc_setup_prepare(const gz_sc_store_t *s, const uint8_t *pw_nfc, s
     if ((e = gz_sc_random(msk, 32)) != GZ_SC_OK || (e = gz_sc_random(vault_id, 16)) != GZ_SC_OK ||
         (e = gz_sc_random(salt, 16)) != GZ_SC_OK)
         goto done;
+    GZ_SC_SECRET("msk", msk, 32);
+    GZ_SC_SECRET("wallet_entropy", entropy, 32);
     if ((e = derive_pk(s, pw_nfc, pw_len, salt, params, &pk, &p->mem_locked)) != GZ_SC_OK)
         goto done;
     if ((e = gz_sc_keyfile_build(s->chain, vault_id, params, salt, pk, msk, entropy, seed, p->keyfile)) !=

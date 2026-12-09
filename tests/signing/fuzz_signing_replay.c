@@ -74,7 +74,7 @@ static uint8_t g_bytes[1u << 22];
 int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n)
 {
     gz_sign_config_t c;
-    gz_ports_t ports = {{fr_fill, NULL}, {fr_now, fr_now, NULL}};
+    gz_ports_t ports = {{fr_fill, NULL}, {fr_now, fr_now, NULL}, {NULL, NULL}};
     gz_action_list_t list;
     gz_storage_reader_t reader = {fr_next, fr_rewind, &g_store, 2, 0, {NULL, 0}};
     const uint8_t *msgs = NULL;

@@ -196,6 +196,7 @@ static int host_factory_pair(const gzp_sweep_in_t *in, const uint8_t want[33], s
             if (!gzp_keys_lobby_raw(in->keys, e, i, sec, pub, NULL)) continue;
             if (memcmp(pub, want, 33) == 0) {
                 int ok = secp256k1_keypair_create(in->secp, kp, sec);
+                if (ok) GZP_SECRET("lobby_key", sec, 32);   /* the secret scan (8.3), test build */
                 OPENSSL_cleanse(sec, sizeof sec);
                 if (ok) printf("sweep-key epoch=%u index=%u\n", e, i);
                 return ok;
@@ -432,6 +433,10 @@ int gzp_spend_make(const gzp_spend_in_t *in, uint8_t *out, size_t cap, size_t *o
     }
     int have = gzw_bip32_master(in->secp, seed, sizeof seed, &master, &why) == 1;
     OPENSSL_cleanse(seed, sizeof seed);
+    if (have) {                          /* the secret scan (8.3), test build */
+        GZP_SECRET("bip32_key", master.key, 32);
+        GZP_SECRET("bip32_key", master.chain_code, 32);
+    }
     if (!have) return GZP_EXIT_DATA;
     /* Which output of this wallet the coin is: receive and change, the first 300 of each. */
     for (uint32_t c = 0; c < 2 && !found; c++)
@@ -481,6 +486,13 @@ int gzp_spend_make(const gzp_spend_in_t *in, uint8_t *out, size_t cap, size_t *o
     int ok = gzw_bip86_tweaked_keypair(in->secp, &master, wn, 0, chg, idx, &kp, &o, &why) == 1 &&
              gzt_sign_keypath(in->secp, &tx, &sp, 0, &kp, aux) == GZT_OK &&
              gzt_tx_serialize(&tx, GZT_SER_WITNESS, raw, sizeof raw, &raw_len) == GZT_OK;
+#ifdef GZP_TEST_BUILD
+    {
+        uint8_t ks[32];
+        if (ok && secp256k1_keypair_sec(in->secp, ks, &kp)) GZP_SECRET("wallet_key", ks, 32);
+        OPENSSL_cleanse(ks, sizeof ks);
+    }
+#endif
     gzw_wipe(&kp, sizeof kp);
     gzw_wipe(&master, sizeof master);
     if (!ok) {

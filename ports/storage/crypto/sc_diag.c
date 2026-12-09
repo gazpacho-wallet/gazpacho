@@ -65,6 +65,10 @@ gz_sc_err_t gz_sc_diag_segment_new(const uint8_t chain[32], const uint8_t vault_
         err = GZ_SC_DAMAGED;
     if (err == GZ_SC_OK && crypto_scalarmult(ss, e, dpk) != 0)
         err = GZ_SC_ARG; /* a low-order dpk: the shared secret would be all zero */
+    if (err == GZ_SC_OK) {
+        GZ_SC_SECRET("segment_secret", e, 32);
+        GZ_SC_SECRET("segment_secret", ss, 32);
+    }
     uint8_t h[GZ_SC_DIAG_HEADER_LEN];
     memcpy(h, DG_MAGIC, 8);
     h[8] = 1;
@@ -112,6 +116,8 @@ gz_sc_err_t gz_sc_diag_segment_open(const uint8_t *hdr, size_t len, const uint8_
     gz_sc_err_t err = GZ_SC_OK;
     if (crypto_scalarmult_base(dpk, dsk) != 0 || crypto_scalarmult(ss, dsk, hdr + 99) != 0)
         err = GZ_SC_DAMAGED;
+    else
+        GZ_SC_SECRET("segment_secret", ss, 32);
     gz_sc_framekey_t *k = NULL;
     if (err == GZ_SC_OK)
         err = seg_key(ss, hdr + 99, dpk, chain, hdr + 57, &k);

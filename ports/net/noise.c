@@ -14,6 +14,15 @@ static const char PROLOGUE[] = "lightning";
 
 static void wipe(void *p, size_t n) { gz_net_wipe(p, n); }
 
+/* A secret made here, for the secret scan (8.3): the test build only. */
+#ifdef GZ_TEST_KINDS
+static void (*secret_hook)(const char *, const void *, size_t);
+void gz_net_test_set_secret_hook(void (*fn)(const char *kind, const void *p, size_t n)) { secret_hook = fn; }
+#define GZ_NET_SECRET(kind, p, n) do { if (secret_hook) secret_hook((kind), (p), (n)); } while (0)
+#else
+#define GZ_NET_SECRET(kind, p, n) ((void)0)
+#endif
+
 static gz_noise_err_t fail(gz_noise_t *st, gz_noise_err_t e)
 {
     gz_noise_wipe(st);
@@ -64,6 +73,8 @@ int gz_noise_hkdf(const uint8_t *salt, size_t salt_len, const uint8_t *ikm, size
     if (ok) {
         memcpy(out1, o1, 32);
         memcpy(out2, o2, 32);
+        GZ_NET_SECRET("transport_secret", o1, 32);   /* ck, temp_k; sk, rk; a rekey's ck, k */
+        GZ_NET_SECRET("transport_secret", o2, 32);
     }
     wipe(prk, sizeof prk);
     wipe(t, sizeof t);
@@ -123,6 +134,7 @@ static gz_noise_err_t ecdh(const gz_noise_t *st, uint8_t ss[32], const uint8_t p
     secp256k1_pubkey pk;
     if (!parse_pub(st, &pk, pub)) return GZ_NOISE_ERR_PUBKEY;
     if (!secp256k1_ecdh(st->secp, ss, &pk, priv, NULL, NULL)) return GZ_NOISE_ERR_CRYPTO;
+    GZ_NET_SECRET("transport_secret", ss, 32);
     return GZ_NOISE_OK;
 }
 
@@ -139,7 +151,10 @@ static gz_noise_err_t make_ephemeral(gz_noise_t *st)
     int i;
     for (i = 0; i < EPHEMERAL_TRIES; i++) {
         st->random.fill(st->random.ctx, st->e_priv, 32);   /* never saved */
-        if (pub_of(st, st->e_pub, st->e_priv)) return GZ_NOISE_OK;
+        if (pub_of(st, st->e_pub, st->e_priv)) {
+            GZ_NET_SECRET("transport_secret", st->e_priv, 32);
+            return GZ_NOISE_OK;
+        }
     }
     return GZ_NOISE_ERR_RANDOM;
 }

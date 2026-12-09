@@ -6,6 +6,10 @@
 #include "gzp.h"
 
 #ifdef GZP_TEST_BUILD
+#include "gazpacho/api.h"
+#include "gz_storage_crypto.h"
+#include "gz_storage_crypto_test.h"
+#include "noise.h"
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
@@ -14,7 +18,15 @@
 static int secrets_fd = -1;
 static pthread_mutex_t secrets_mu = PTHREAD_MUTEX_INITIALIZER;
 
-void gzp_secrets_open(int fd) { secrets_fd = fd > 2 ? fd : -1; }
+void gzp_secrets_open(int fd)
+{
+    secrets_fd = fd > 2 ? fd : -1;
+    if (secrets_fd < 0) return;
+    /* The libraries' own reports (tools/secret-kinds.txt): their test builds only. */
+    gz_sc_test_set_secret_hook(gzp_secret_note);
+    gz_net_test_set_secret_hook(gzp_secret_note);
+    gz_api_test_set_secret_hook(gzp_secret_note);
+}
 
 void gzp_secret_note(const char *what, const void *p, size_t n)
 {

@@ -387,6 +387,7 @@ int gzpd_read_lines(const gz_sc_vault_t *v, int full, const gzpd_filter_t *f, si
     if (!full) {
         memset(&r, 0, sizeof r);
         gz_sc_random(r.key, sizeof r.key); /* one export key per answer: pseudonyms differ across answers */
+        GZP_SECRET("export_key", r.key, sizeof r.key);
         if (c.n) {
             r.have_time = 1;
             r.first_t_ms = c.ring[(c.head + c.keep - c.n) % c.keep].t_ms; /* the oldest kept */
