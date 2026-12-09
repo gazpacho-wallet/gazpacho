@@ -292,6 +292,12 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_funding_package
     COMMAND ${GZP_PY} ${GZP_T}/funding_package.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/funding_package)
   set_tests_properties(program_funding_package PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+  # Slice 1.5 P9, S7 runs b, b2, c and d: the host's speed-up handle on fundings (auto at the floor:
+  # its change, which only the host's key spends; the host's child confirms the same txid), and
+  # "never" with no change: the warning reads the higher of two servers' minimum fees and never blocks.
+  add_test(NAME program_stuck_funding
+    COMMAND ${GZP_PY} ${GZP_T}/stuck_funding.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/stuck_funding)
+  set_tests_properties(program_stuck_funding PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
   # Slice 1.5 P6f, S10 part 2's program half: a member with --test-withhold-ack signs and never acks;
   # the host does not fund that attempt and starts again without it, on a new outpoint.
   add_test(NAME program_withhold_ack
