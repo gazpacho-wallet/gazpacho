@@ -895,6 +895,154 @@ static void test_unburied_change_not_ranked(void)
     gzp_wport_close(&w);
 }
 
+/* The host's speed-up setting (owner decision 17c; Slice 1.5 P9): whether a
+ * plan must have change, its speed-up handle; every plan prefers change; a
+ * plan with no handle asks the servers' minimum fee once and warns within
+ * twice the higher of it and the floor; the funds check agrees with the plan. */
+static int mm_answered, mm_calls;
+static uint64_t mm_value;
+static int fake_mm(void *ctx, uint64_t *out)
+{
+    (void)ctx;
+    mm_calls++;
+    *out = mm_answered > 0 ? mm_value : 0;
+    return mm_answered;
+}
+
+static int plan_at(gzp_wport_t *w, uint64_t amount, uint64_t feerate, uint8_t *tx, size_t *len)
+{
+    gz_fund_prevout_t prev[GZ_FUND_MAX_INPUTS];
+    size_t n_prev = 0;
+    return w->port.plan(w->port.ctx, amount, factory, feerate, NULL, tx, GZ_FUND_MAX_TX, len, prev, GZ_FUND_MAX_INPUTS,
+                        &n_prev);
+}
+
+/* one coin of 300,000, and a second of `extra` when not 0 */
+static void speedup_wallet_with(gzp_wport_t *w, int setting, uint64_t extra)
+{
+    static fake_chain f;
+    static gz_chain view;
+    gzt_coin k;
+    open_w(w);
+    w->gap = 20;
+    memset(&f, 0, sizeof f);
+    f.tip_before = f.tip_later = 110;
+    k = coin(w, 0, 0, 300000, 0xa7);
+    fk_add(&f, &k, 100);
+    if (extra) {
+        k = coin(w, 0, 1, extra, 0xa8);
+        fk_add(&f, &k, 100);
+    }
+    view.ctx = &f;
+    view.ops = &fk_ops;
+    CHECK(gzp_wport_scan_view(w, &view) == 1);
+    w->speedup = setting;
+    w->mempool_min = fake_mm;
+    mm_calls = 0;
+    mm_answered = 1;
+    mm_value = 100;
+}
+
+static void speedup_wallet(gzp_wport_t *w, int setting)
+{
+    speedup_wallet_with(w, setting, 0);
+}
+
+/* The speed-up setting (owner decision 17c; H16) and the round-2 reviews of
+ * PR 156: a handle is change that can pay a child (B M-1); the setting only
+ * says when one is wanted, and a funding without one is warned about, never
+ * refused, under every setting (B M-2). */
+static void test_speedup_setting(void)
+{
+    static gzp_wport_t w;
+    uint8_t tx[GZ_FUND_MAX_TX];
+    size_t len, nc;
+    uint64_t have, least;
+    gzt_feerate ceil1 = {1000};
+    /* one coin of 300,000; 62 sat over the amount at 0.1 sat/vB: no change possible.
+     * Every setting plans the same one-output funding; each warns */
+    for (int s = GZ_FUND_SPEEDUP_AUTO; s <= GZ_FUND_SPEEDUP_NEVER; s++) {
+        speedup_wallet(&w, s);
+        CHECK(w.port.can_plan(w.port.ctx, 300000 - 62, 100, &have, &nc) == 1 && have == 300000);
+        CHECK(plan_at(&w, 300000 - 62, 100, tx, &len) == 1 && w.used[0]);
+        CHECK(!w.plans[0].info.has_change && w.plans[0].priv_tx.n_out == 1 && w.plans[0].info.fee == 62);
+        CHECK(w.plans[0].priv_tx.out[0].value == 300000 - 62 && memcmp(w.plans[0].priv_tx.out[0].script, factory, 34) == 0);
+        CHECK(w.last_handle == 0 && w.last_warning == 1 && mm_calls == 1);   /* warned, not refused */
+        CHECK(w.port.adopt(w.port.ctx, tx, len, factory, 300000 - 62) == 1);  /* held again, without change */
+        gzp_wport_close(&w);
+    }
+    /* 200 left at 0.1 sat/vB: too little for change, too much for the fee (the ceiling pays 111):
+     * the plan refuses it, and the funds check says short, not coins_unknown (L-1, review B) */
+    speedup_wallet(&w, GZ_FUND_SPEEDUP_NEVER);
+    CHECK(w.port.can_plan(w.port.ctx, 300000 - 200, 100, &have, &nc) == 0 && have == 300000);
+    CHECK(plan_at(&w, 300000 - 200, 100, tx, &len) == 0 && !w.used[0]);
+    gzp_wport_close(&w);
+    /* auto above 1 sat/vB: no handle wanted; 400 sat left at 2 sat/vB (change needs 638) */
+    speedup_wallet(&w, GZ_FUND_SPEEDUP_AUTO);
+    mm_value = 1500;
+    CHECK(w.port.can_plan(w.port.ctx, 300000 - 400, 2000, &have, &nc) == 1);
+    CHECK(plan_at(&w, 300000 - 400, 2000, tx, &len) == 1 && !w.plans[0].info.has_change && w.plans[0].info.fee == 400);
+    CHECK(w.last_warning == 1 && mm_calls == 1);       /* 2,000 is within twice 1,500 */
+    gzp_wport_close(&w);
+    speedup_wallet(&w, GZ_FUND_SPEEDUP_AUTO);
+    mm_answered = 0;                                   /* no server answered: the floor alone */
+    CHECK(plan_at(&w, 300000 - 400, 2000, tx, &len) == 1 && !w.plans[0].info.has_change);
+    CHECK(w.last_warning == 0 && mm_calls == 1);
+    gzp_wport_close(&w);
+    /* always at that rate: a handle wanted, none possible: planned and warned, whatever the servers say */
+    speedup_wallet(&w, GZ_FUND_SPEEDUP_ALWAYS);
+    mm_answered = 0;
+    CHECK(w.port.can_plan(w.port.ctx, 300000 - 400, 2000, &have, &nc) == 1);
+    CHECK(plan_at(&w, 300000 - 400, 2000, tx, &len) == 1 && !w.plans[0].info.has_change && w.plans[0].info.fee == 400);
+    CHECK(w.last_handle == 0 && w.last_warning == 1);
+    gzp_wport_close(&w);
+    /* never, with change possible: change all the same (preferred), no warning and no server asked */
+    speedup_wallet(&w, GZ_FUND_SPEEDUP_NEVER);
+    CHECK(plan_at(&w, 100000, 100, tx, &len) == 1 && w.plans[0].info.has_change && w.plans[0].priv_tx.n_out == 2);
+    CHECK(w.last_handle == 1 && w.last_warning == 0 && mm_calls == 0);
+    gzp_wport_close(&w);
+    /* an unknown setting: a handle wanted (fail closed: the warning), never a refusal */
+    speedup_wallet(&w, 7);
+    mm_answered = 0;
+    CHECK(plan_at(&w, 300000 - 400, 2000, tx, &len) == 1 && w.last_handle == 0 && w.last_warning == 1);
+    gzp_wport_close(&w);
+
+    /* B M-1: change too small to pay a child is no handle. At 0.1 sat/vB the ceiling is
+     * 1 sat/vB; a one-input funding with change is 154 vB and pays 16, so the least
+     * handle is 330 + (154 + 111) - 16 = 579 */
+    least = gzt_funding_handle_min(ceil1, 154, 16);
+    CHECK(least == 579);
+    for (int s = GZ_FUND_SPEEDUP_AUTO; s <= GZ_FUND_SPEEDUP_NEVER; s++) {
+        /* 578 of change: change all the same (the coins' own), but no handle, and warned */
+        speedup_wallet(&w, s);
+        CHECK(plan_at(&w, 300000 - 16 - (least - 1), 100, tx, &len) == 1);
+        CHECK(w.plans[0].info.has_change && w.plans[0].info.change == least - 1 && w.plans[0].info.vsize == 154 &&
+              w.plans[0].info.fee == 16);
+        CHECK(w.last_handle == 0 && w.last_warning == 1);
+        gzp_wport_close(&w);
+        /* 579: a handle, no warning, and no server asked */
+        speedup_wallet(&w, s);
+        CHECK(plan_at(&w, 300000 - 16 - least, 100, tx, &len) == 1);
+        CHECK(w.plans[0].info.has_change && w.plans[0].info.change == least);
+        CHECK(w.last_handle == 1 && w.last_warning == 0 && mm_calls == 0);
+        gzp_wport_close(&w);
+    }
+    /* with a second coin, a wanted handle takes it: 578 alone, so auto adds the 5,000 coin */
+    speedup_wallet_with(&w, GZ_FUND_SPEEDUP_AUTO, 5000);
+    CHECK(plan_at(&w, 300000 - 16 - (least - 1), 100, tx, &len) == 1);
+    CHECK(w.plans[0].info.selection.n_selected == 2 && w.plans[0].info.has_change && w.last_handle == 1 &&
+          w.last_warning == 0);
+    CHECK(w.plans[0].info.change ==
+          300000 + 5000 - (300000 - 16 - (least - 1)) - w.plans[0].info.fee && w.plans[0].info.change >= least);
+    gzp_wport_close(&w);
+    /* never wants none: the first selection that leaves change, one coin, no handle, and warned */
+    speedup_wallet_with(&w, GZ_FUND_SPEEDUP_NEVER, 5000);
+    CHECK(plan_at(&w, 300000 - 16 - (least - 1), 100, tx, &len) == 1);
+    CHECK(w.plans[0].info.selection.n_selected == 1 && w.plans[0].info.change == least - 1 && w.last_handle == 0 &&
+          w.last_warning == 1);
+    gzp_wport_close(&w);
+}
+
 /* N-2 (review of PR 90): a plan's change, confirmed, is the wallet's own coin
  * after a restart, and the next plan takes another change index. */
 static void test_change_seen_after_restart(void)
@@ -2706,6 +2854,7 @@ int main(void)
     test_too_many_short_is_exact();
     test_unburied_change_not_ranked();
     test_change_seen_after_restart();
+    test_speedup_setting();
     test_change_gap_limit();
     test_unconfirmed_change_counts();
     test_change_after_released_plans();
