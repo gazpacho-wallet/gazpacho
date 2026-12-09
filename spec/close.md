@@ -1,12 +1,27 @@
 # The cooperative close: every signer signs one close
 
-**Specification draft 1, 2026-12-09. Not itself reviewed. No code is built from it before its review.** SAFE lane (signing, transaction building, the safety rule). Built on tentative owner decisions (2026-12-07) and on decision register row 252 (the gap: `ended_how = all_signed_close` exists, nothing else does), to be compared with the owner's final answers. A marked, dated exception to the frozen proto specs, as `exit.md`'s S1 (`docs/design-2026-12/DESIGN-2-BUILD.md` D2B-19): it adds a document to `spec/`, which governs the code, and is to be carried into the new set.
+**Specification draft 2, 2026-12-09. Not itself reviewed; two independent reviews before any code (keys, signatures, money). No code is built from it before them.** SAFE lane (signing, transaction building, the safety rule). Built on tentative owner decisions (2026-12-07) and on decision register row 252 (the gap: `ended_how = all_signed_close` exists, nothing else does), to be compared with the owner's final answers. A marked, dated exception to the frozen proto specs, as `exit.md`'s S1 (`docs/design-2026-12/DESIGN-2-BUILD.md` D2B-19): it adds a document to `spec/`, which governs the code, and is to be carried into the new set.
 
 It specifies the **cooperative close** of a 1.0.0 factory: one transaction, signed by the host and every member together, that spends the factory's funding output and pays each member exactly its channel balance on chain and the host the rest. It replaces `exit.md` 7.2 E-1 ("the friendly close"), which named the path without messages, checks, records or tests. `PROTOCOL.md` 5 lists `close.md` among the portable documents each operation needs: a format, a state machine, acceptance rules and vectors. This is that document.
 
 Companion changes in the same pull request: `exit.md` (E-1, 6.1, 8, open point 12), `safety-rule.md` (C7, C10, C13, the new C14, section 5, H23), `signing-round.md` (5, 10), `messages.md` (kinds 512 to 516, `round_propose`'s close profile, reasons 131 to 136), `journal.md` (the close records), `local-api.md` (the factory's `close`, its calls, attention codes and activity), `PROTOCOL.md` (the numbers).
 
 **Marks**, as `exit.md`: **[S]** a primary source (a design post, a BIP, Bitcoin Core), **[C]** read in the imported code at the pin `50f7fa13`, **[R]** reasoning, not checked by a source or a test, **[V]** a vector owed to `tools/spec-vectors.py` section CL (computed by hand here, 11). **Requirement words** as BOLT 0 (RFC 2119). Each section ends with its rationale.
+
+## Changes in draft 2 (2026-12-09)
+
+From the owner's decision of 2026-12-09 (the cooperative close is part of Slice 1.5, which graduates only with it) and the happy-path document's findings L-2, L-3 and L-6 (pull request #209, `docs/LIFECYCLE.md` 6). Not itself reviewed.
+
+| Change | Where |
+|---|---|
+| **One design, two forms:** the Slice 1.5 form (INTERIM trees as Slice 1.5 runs them, no channel engine, nobody owed anything, the close pays the host alone) and the design-2 form (balances), with every rule marked for the form it binds | 3.1, 5, 9 |
+| **Attested amounts:** each member's `close_answer` names the funding outpoint and its balance and is signed; the proposal carries every member's answer (record 72); every member refuses unless **every** member's amount equals that member's own signed answer (CC-14). So a close underpaying any one member by 1 sat is refused by every member, and the host's signed proposal against the member's signed answer is evidence a third party can check | 5, 6.2, 6.3, D15 |
+| The INTERIM host: no close once its recovery has started, none proposed too close to its automatic start, and its automatic start not delayed by an unresolved close | 9 H23 items 8 and 9 |
+| The journal points numbered J1 to J6 (member) and K1 to K4 (host), for the crash tests | 7.2, 7.3 |
+| **Rotation's tier 2 shares this document** (L-2); a cooperative early leave is out of scope (L-3); the imported `factory_build_cooperative_close` is not used (L-6) | 1.1, D16 to D18 |
+| S14 rewritten as the six scenarios the owner named, with satoshi-exact assertions, for the Slice 1.5 form, each with its design-2 counterpart; the signet milestone `s14` with the anchor swept back | 12.2, 12.3 |
+| Vectors V-CL-6 (an attested 1-sat underpayment) and V-CL-7 (the host's sweep of its close output and the anchor) | 11 |
+| Open point 2 closed by the owner: Slice 1.5 | 14 |
 
 ## Contents
 
@@ -37,7 +52,8 @@ Companion changes in the same pull request: `exit.md` (E-1, 6.1, 8, open point 1
 - **The member's checks.** Its own rebuild; its own output exactly its balance, to its own payout script, once; no output it cannot account for; the shape, fee and size inside fixed bounds; the channel quiet; the funding unspent; the tip before E. Section 5, `safety-rule.md` C14.
 - **The round.** A pause check (`close_check`, `close_answer`), then a one-tier, one-item signing round, purpose 4, on the messages of `messages.md` 7. From a member's first partial signature until the funding output is spent and buried, its channel takes no payment (C13).
 - **The end.** Buried at the member's depth B, the close kills everything pre-signed on the funding output: tree, payouts, distribution transaction, commitments. The wallet records `exit_ended`, `ended_how` 6 `all_signed_close`, with the amount, and drops the factory's watches only then.
-- **Under INTERIM rules** (Slice 1.5) nobody holds a balance (the zero-balance gate), so the close pays the host alone. That is the zero-balance close of Slice 1.5's S14 (section 12.2).
+- **Two forms, one design** (3.1). **Slice 1.5 form:** INTERIM trees, no channel engine, nobody owed anything (the zero-balance gate), so the close pays the host alone; Slice 1.5 graduates only with it (owner, 2026-12-09; S14, 12.2). **Design-2 form:** balances, from Slice 2. The messages, round, records and checks are the same; only what b can be differs.
+- **Every member checks every amount against its owner's word.** Each member's signed `close_answer` states its balance; the proposal carries them all; a member signs only if every member's amount equals that member's own signed answer (CC-14). One member underpaid by 1 sat: every member refuses.
 
 ## 1. Sources, and where we depart from them
 
@@ -51,6 +67,14 @@ Companion changes in the same pull request: `exit.md` (E-1, 6.1, 8, open point 1
 - **The transaction's shape follows our tree rules, not upstream's:** version 3 (TRUC), nSequence 1, lock time 0, a P2A anchor (3).
 
 **Rationale.** The designer's goal for the cooperative exit is that the LSP recovers its funds early and cheaply, and that a client never loses by cooperating. A single close paid at each member's balance meets both with one transaction and one check per member, and it is the shape every implementation already uses.
+
+### 1.1 Rotation, early leave and the imported builder (L-2, L-3, L-6)
+
+**Rotation's tier 2 shares this document (L-2).** `exit.md` E-3's tier 2 spends the old funding output into the new factory's funding output, and `docs/design-2026-12/LADDERING-DESIGN.md` 5.3 pays departing members in the same transaction: a superset of this close. The rotation specification MUST reuse, for its tier 2: section 3's transaction rules (version 3, one key-path input with nSequence 1, lock time 0, P2A last, fee from the host's share at least R, the size bound), with one more output kind, the new funding output, placed before the host's output; section 5's checks for every **departing** member (CC-7, CC-8, CC-14 as written: exactly b to its payout script, attested); 6.1, 6.2 and 6.6 for the pause; 6.5's retry rule; 7 and 8. It adds what a close does not have: tier 1 (the new tree, its payouts and the opening channel states, `signing-round.md` 14.2) before tier 2, and, for each **moving** member, a check that no output pays it and that its b is carried as its opening balance in the tier-1 tree it already holds signed. The purposes stay separate codes (4 close, 5 rotation, `PROTOCOL.md` 10.5) because the round identifier, the tier count and the moving member's check differ; a close is exactly a rotation's tier 2 with no new funding output and every member departing. Decision D16.
+
+**A cooperative early leave is not in this document (L-3).** A close needs every signer and ends the factory. A member leaving by choice while the factory goes on would need either key handover (excluded, `exit.md` 1.1), a swap-out (an owner decision, open), or a spend of a subtree's output after the tree above it is on chain (partial cooperation, open point 1). Until one is decided the member leaves alone (`exit.md` U-1) or asks the host to publish (`close_request`, CH-21), and its departing output on the next rotation day (L-3 option (a)) is a rotation's tier-2 member output under the rules above. Decision D17.
+
+**The imported builder is not used (L-6).** Gazpacho builds the close itself, as it builds its payouts (`exit.md` 3.4 rationale). The program MUST NOT call `factory_build_cooperative_close`, `factory_build_cooperative_close_unsigned` or `factory_verify_close_sig`: they build version 2 with nSequence 0xFFFFFFFE and lock time the tip, add no anchor, take outputs unchecked, and the verifier returns success unchecked when the funding has a script tree [C: `src/factory.c:2928-2943`, `:5003-5089`]. It MAY use the import's transaction primitives with every argument explicit: `build_unsigned_tx_with_locktime_v` with version 3, nSequence 1 and lock time 0 [C: `src/tx_builder.c:65-77`], and the BIP 341 sighash with the input's real nSequence, each checked byte for byte against V-CL-1 and V-CL-2. A code check (as `tools/check-signer-boundary.sh`) SHOULD list the three functions as forbidden. Decision D18.
 
 ## 2. Terms
 
@@ -89,6 +113,22 @@ Built by every party from the same inputs, never received (C1):
 
 **Rationale.** Paying the payout script keeps one destination per factory: either the close or the end-date payouts pay it, never both, since both spend from the funding output (a payout's input exists only if the root kickoff confirmed, which the close's confirmation rules out). A restored wallet finds it by its ordinary gap-limit scan (`exit.md` 3.4). The 330-sat raise is the commitment's own (`channel.md` 4.5): the member is never paid less on the close than on its commitment. TRUC and a P2A keep the fee rules of the tree (`exit.md` 5): a fee child of at most 1,000 vbytes, one package, pinning bounded.
 
+### 3.1 The two forms
+
+| | **Slice 1.5 form** (INTERIM) | **Design-2 form** |
+|---|---|---|
+| Tree | The INTERIM tree as Slice 1.5 runs it: host-only timeouts below the root (`exit.md` 3.2), no payouts, no distribution transaction; the funding output itself has none | Design 2 (`exit.md` 3.1): payouts on every shared output, no host-only path |
+| Channels | None: Slice 1.5 has no channel engine (`signing-round.md` 15) | One per member (`channel.md`) |
+| b | 0 for every member (the zero-balance gate, `safety-rule.md` 12) | The current commitment's main output (`channel.md` 4.5) |
+| Member outputs | None (every `close_amounts` entry 0; the factory has no `payout_scripts`) | One per member with b > 0, to its `payout_script` |
+| The close | Host output and anchor only: funding − 240 − fee | As section 3 |
+| CC-4 (channel quiet) | Holds vacuously: no channel | As written |
+| The competing ends | The host's INTERIM recovery (`exit.md` E-5, 6.8): its root kickoff kills the close | A member's or the host's tree step, the payouts and distribution from E |
+| An Unfinished close | Wait: nothing is owed; it ends Dead when the host's recovery publishes the root kickoff, or Closed | An offer: leave now or wait (7.1) |
+| What a member risks by signing | Nothing (owed 0, C4(a)); the checks still bind, so that one code path, checked on regtest now, carries balances later | Nothing beyond the pause (5, "Why this is safe") |
+
+A member derives the form from its held tree's bytes (the profile of `safety-rule.md` 12, recorded at C11), never from a slice flag or the proposal.
+
 ## 4. Who proposes, and when
 
 **The host proposes; a member does not.** A member that wants out alone leaves alone (`exit.md` U-1) or moves (`exit.md` E-2); it has no message asking for a close of the whole factory, which would bind every other member (13, D2).
@@ -114,7 +154,7 @@ These are `safety-rule.md` C14. The member (reader) runs them on `close_check` (
 | CC-1 | The factory is Live for it (C11), its seat's factory key is of its current restore epoch (C12), and it re-derives the factory's profile from its held set (design 2 or INTERIM, `safety-rule.md` 12) and finds the one recorded at C11 (`journal.md` `tree_profile`) | 9 |
 | CC-2 | The proposal's `purpose` is 4; its participants (factory and contribution keys, in order), funding outpoint, amount and script equal those of the factory's held tree exactly | 9 |
 | CC-3 | Its counted tip T_dl < E; the funding output is unspent in its trusted view and buried; no transaction spending the funding output is seen in any mempool except an earlier close attempt of 6.5; no tree transaction of the factory is seen; before E_life, the person's approval is recorded | 133 (approval), 134 (time or chain) |
-| CC-4 | Its channel is quiet: no HTLC pending in either direction, both commitments at the same number with every revocation exchanged, no update outstanding, the channel not failed; and it answered `close_answer` ready to this `check_id` | 132 |
+| CC-4 | (Design-2 form; in the Slice 1.5 form there is no channel and this holds.) Its channel is quiet: no HTLC pending in either direction, both commitments at the same number with every revocation exchanged, no update outstanding, the channel not failed; and it answered `close_answer` ready to this `check_id` | 132 |
 | CC-5 | It rebuilt the close itself (section 3) from the proposal's amounts, `close_host_script` and `close_feerate`, the factory's held `payout_scripts`, and its held funding data; the round identifier it computes over that one item (key path, BIP 86 tweak, every participant a signer) equals the proposal's | 2 |
 | CC-6 | Version 3; lock time 0; exactly one input, the funding outpoint, nSequence 1; outputs exactly as section 3, in that order, the P2A of 240 sat last | 131 |
 | CC-7 | **Its own amount**: the proposal's amount at its own position equals exactly **b**, the main output of its current commitment pair (`channel.md` 4.5), read from its journal; under the zero-balance gate b = 0 (in a factory that failed the gate while holding a balance, b is the owed amount it never lowers, `safety-rule.md` 12) | 131 |
@@ -124,8 +164,9 @@ These are `safety-rule.md` C14. The member (reader) runs them on `close_check` (
 | CC-11 | V ≤ 10,000 vbytes | 131 |
 | CC-12 | No other round touching the funding output is in progress for it (C10), except attempts of 6.5 whose member output (script and amount) is identical to this one's | 6 |
 | CC-13 | Its signing gate or close gate is open for this factory | 133 |
+| CC-14 | **Every amount attested.** The proposal's record 72 carries one `close_answer` per member, in participant order, each ready, naming this factory's funding outpoint and this `check_id`, signed by that member's contribution key (held since creation); its own verifies under its own contribution key and states its own b (it need not have kept the bytes: a restart loses nothing); and **every** member's `close_amounts` entry equals the `balance_sat` of that member's answer. In the Slice 1.5 form every answer's `balance_sat` is 0 | 131 |
 
-**What it does not check.** The other members' amounts: it cannot know them, and they cannot harm it, since it is paid exactly b. The host's script and fee rate within the bounds above: the host's money. The host's share being "fair": the host's business.
+**What it does not check.** Whether another member's own answer is true: only that member knows its balance, and it checks its own (CC-7). CC-14 makes the host's proposal agree with what each member said; a member that lies about its own balance in its answer is refused by the host (its records differ, H23), not by the other members. The host's script and fee rate within the bounds above: the host's money. The host's share being "fair": the host's business.
 
 **Why this is safe** (C3 to C5 with the close in the exposed set). The close pays the member exactly what it is owed, to a key only it controls: class C4(a), harmless, if it confirms. Signing it changes nothing in the held set: the tree, the payouts, the distribution transaction and the commitments stay valid while the funding output is unspent, so every exit the member had before signing, it still has (C3). While the close is unresolved the member's balance must not change, or the close would pay the old b: C13 keeps the channel paused (6.5). Once the close is buried, everything else on the funding output is dead (C4(d)). If it never confirms, the member is where it was, paused (section 7).
 
@@ -152,12 +193,14 @@ Member: verifies the signature and that `funding` is a factory it is Live in; ru
 | Type | Field | Size | Required |
 |---|---|---|---|
 | 2 | `check_id` | 32 | Yes |
+| 3 | — | | Not used |
 | 4 | `ready` | `u8` | Yes. 1 ready (paused), 0 not ready |
 | 6 | `reason` | `u16` | When not ready: 1 a payment in flight or an update outstanding; 2 locked (signing gate closed); 3 not approved before E_life, or declined by the person; 4 restored (no current-epoch key, C12); 5 a tree transaction or a spend of the funding seen; 6 too late (T_dl ≥ E); 7 another round in progress |
-| 8 | `balance_sat` | `u64` | When ready: b as the member computes it. Not binding: it lets the host see a disagreement before the round; the member's check is CC-7 |
+| 8 | `balance_sat` | `u64` | Required when ready: b as the member computes it (0 in the Slice 1.5 form). **Binding** (draft 2): the proposal must carry this answer and pay exactly this amount (CC-14); the member's own check against its journal is CC-7 |
+| 10 | `funding` | 36 | Yes. The factory's funding outpoint, so an answer cannot be replayed into another factory's close |
 | 240 | `sig` | 64 | Yes. Contribution key |
 
-Not ready ends nothing: the member stays unpaused and nothing is saved. The host learns who blocks the close.
+Not ready ends nothing: the member stays unpaused and nothing is saved. The host learns who blocks the close. The member saves nothing for its answer: CC-14 checks its own answer in record 72 by its signature and its amount against its b, so an attempt after a member's restart still passes.
 
 ### 6.3 `round_propose` (64) with purpose 4: the close profile
 
@@ -176,9 +219,10 @@ Not ready ends nothing: the member stays unpaused and nothing is saved. The host
 | 66 | `close_amounts` | Required: `u64` per member, participant order, the host excluded: exactly participants − 1 values |
 | 68 | `close_host_script` | Required: 34 bytes, `OP_1 0x20 <32 bytes>`. Present also when the host's output is omitted (then unused) |
 | 70 | `close_feerate` | Required: `u64`, sat/kvB |
+| 72 | `close_answers` | Required (draft 2): every member's ready `close_answer` for this `check_id`, as its signed record bytes, in participant order, each length-prefixed (`u16`). Every member checks each (CC-14) |
 | 240 | `sig` | Required: host's long-term key |
 
-Every other record of 7.2 (18 `funding_tx`, 24 to 44, 64 `payout_scripts`) MUST be absent under purpose 4; a member refuses a purpose-4 proposal carrying one (reason 9). The payout scripts are the factory's, held since creation; they are not sent again. Records 66, 68 and 70 are even: a member that does not understand them refuses.
+Every other record of 7.2 (18 `funding_tx`, 24 to 44, 64 `payout_scripts`) MUST be absent under purpose 4; a member refuses a purpose-4 proposal carrying one (reason 9). The payout scripts are the factory's, held since creation; they are not sent again. Records 66, 68, 70 and 72 are even: a member that does not understand them refuses.
 
 ### 6.4 The round
 
@@ -237,22 +281,23 @@ Every step's durable effect comes from the journal batch named; nothing else is 
 | Crash after | On restart |
 |---|---|
 | `close_answer` ready, before a proposal | Unpaused (the pause was in memory); answers the host's next check afresh. A proposal arriving later is checked against the then-current b: a change makes CC-7 fail, nothing is signed |
-| `round_started` saved, nonce sent or not | Secret nonce gone: the attempt is answered only with `round_abort` reason 3 (`messages.md` 7.2); Aborted; unpaused |
-| The exposure-and-partials batch confirmed, before or after the send | Signed: durably paused; resends the saved `round_partial_sigs` bytes after `hello`, then `round_status_request` (rule S3) |
+| **J1** `round_started` and `round_proposal` saved (one batch), nonce sent or not | Secret nonce gone: the attempt is answered only with `round_abort` reason 3 (`messages.md` 7.2); Aborted; unpaused |
+| **J2** The exposure-and-partials batch confirmed, before or after the send | Signed: durably paused; resends the saved `round_partial_sigs` bytes after `hello`, then `round_status_request` (rule S3) |
 | The result received, before `round_signed` confirmed | Signed or Unfinished: asks again; the host's saved result comes back |
-| `round_signed` and `close_status` held saved | Held: broadcasts the close at start, rearms the watches of section 8 |
-| A broadcast, before confirmation | Held: rebroadcasts at every tip |
-| Burial, before `exit_ended` saved | The watch engine finds the funding output spent by the held close, buried: writes `exit_ended` (8) |
+| **J3** `round_signed` and `close_status` 1 held saved (one batch) | Held: broadcasts the close at start, rearms the watches of section 8 |
+| **J4** `close_status` 2 sent (before the first broadcast), and **J5** 3 seen or 4 confirmed | Held: rebroadcasts at every tip |
+| **J6** Burial: before the batch of `close_status` 5, `exit_ended` and the bundle's removal, or after it | The watch engine finds the funding output spent by the held close, buried: writes that batch once (8); after it, nothing is left to do and the factory shows `ended` |
 
 ### 7.3 Restart and crash, host
 
 | Crash after | On restart |
 |---|---|
 | `close_check` sent, before `close_plan` | Nothing saved: sends `close_cancel` for that `check_id` to every member, or a new check |
-| `close_plan` saved, before any partial signature collected | Its own secret nonce is gone (memory only), so that attempt can never complete: a new attempt under the same `check_id`, with the same member amounts (H23) |
+| **K1** `close_plan` and `round_started` saved, before any partial signature collected | Its own secret nonce is gone (memory only), so that attempt can never complete: a new attempt under the same `check_id`, with the same member amounts (H23) |
 | Some partial signatures collected | The same: a new attempt with identical member outputs, so each member's CC-12 passes; members with partial signatures out sign it |
-| The final signature saved | Sends the saved `round_tier_result` and `round_complete` to every member again, and broadcasts the close |
-| A broadcast | Rebroadcasts at every tip; bumps by its own output or the anchor as it chooses |
+| **K2** `round_signed` (the final signature) saved | Sends the saved `round_tier_result` and `round_complete` to every member again, and broadcasts the close |
+| **K3** `close_status` 2 sent, before or after the broadcast | Rebroadcasts at every tip; bumps by its own output or the anchor as it chooses |
+| **K4** Burial, before or after the batch of `close_status` 5 and `exit_ended` | Writes that batch once; the factory `ended`, `all_signed_close`, `host_sat` recorded |
 
 **Rationale.** Secret nonces are never saved, by `signing-round.md` 8 and in answer to the designer's warning about reused `R` after a backup (1242/1 [S]). So a crash before the partial signature always ends that attempt; the identical-output rule of 6.5 lets the next attempt finish the job without any member risking two different closes.
 
@@ -283,7 +328,9 @@ The penalty records and the held tree stay in the journal, not consulted.
 4. chooses `close_feerate` ≥ R (default R, the owner's 0.1 sat/vB rule) and a fresh host script from its wallet's receive chain through the single allocator (`exit.md` 3.4, as `exit_destination`);
 5. broadcasts the close as soon as it holds the final signature, sends the result to every member, and keeps the close confirming (H7's fee reserve covers its anchor child);
 6. after a failure with partial signatures out, retries only with identical member outputs (6.5), or stops; it MUST NOT resume payments on a channel whose member has a partial signature out on an unresolved close;
-7. treats a close not buried by E as lost to the payouts (H20): it starts its close checks early enough to bury the close before E, and starts H6's forcing for any member that would not sign.
+7. (design-2 form) treats a close not buried by E as lost to the payouts (H20): it starts its close checks early enough to bury the close before E, and starts H6's forcing for any member that would not sign;
+8. (Slice 1.5 form) proposes only while its tip is below its automatic recovery start (`exit.md` 6.8, E − 5 − A) less B + 2, and never once its recovery has started (`exit_started`); its automatic start is **not** delayed by an unresolved close: the root kickoff it publishes then kills that close (members record it Dead) and the recovery runs as `exit.md` E-5;
+9. refuses its own proposal unless every member's amount equals both its own record and that member's ready answer (CC-14); a member whose answer differs from the host's records is answered `close_cancel` reason 2, and the evidence (the member's signed answer, the host's record) is kept.
 
 **Rationale.** H6 says the host forces "if m has not moved, left or co-signed a close": this is the close it means. A host that fails H23 hurts its own liveness, never a member's money: C14 is the member's protection.
 
@@ -333,6 +380,10 @@ Computed by hand [R]; owed to `tools/spec-vectors.py` section CL [V], which wins
 | Record 18 `funding_tx` present | 9 |
 | A second attempt with m1's amount changed while m1's first is Unfinished | 6 |
 
+**V-CL-6. An attested 1-sat underpayment.** V-CL-1 with m1's signed answer `balance_sat` 30,000 and `close_amounts`[m1] = 29,999 (the host's output 761,895). m1 refuses by CC-7 and CC-14; m2, m3 and m4 refuse by CC-14; every one with reason 131; no partial signature exists. The Slice 1.5 form's counterpart (no member is owed anything there, so no member can be underpaid; decision D19): m1's signed answer 0 and `close_amounts`[m1] = 1, or 330: every member refuses (131) by CC-14 and CC-9, before any rebuild (the factory has no payout script to pay it to).
+
+**V-CL-7. The host's sweep after the Slice 1.5 close** (the signet milestone, 12.3). Inputs: the close's host output 82,558 (P2TR key path) and its P2A 240 (empty witness); one P2TR output to the host's wallet. Size 135 bytes without witness, witness 69 weight units: 609 weight, V = 153; fee at 100 sat/kvB ⌈15.3⌉ = 16; output 82,782. So of the 82,811 funded, 82,782 return to the host's wallet and 29 are fees (13 + 16) [R].
+
 **V-CL-5. The raise.** m4 at B_m = 200 is paid 330; the host's output is 130 sat less than with m4 at 200, as on m4's commitment (`channel.md` 4.5's `topup`).
 
 ## 12. Tests
@@ -362,23 +413,32 @@ Every test asserts outcomes: amounts to the satoshi in each payout script and in
 
 Mutants of the changed lines once code exists: each CC check removed or off by one (amount ±1, 329 for 330, V ≤ 10,001, rate ≥ R − 1, nSequence, lock time, output order), the pause not entered or lifted early, the identical-output rule of 6.5 dropped. Each must make a test above fail.
 
-### 12.2 S14: the zero-balance close on regtest (Slice 1.5)
+### 12.2 S14 on regtest (Slice 1.5 form; each with its design-2 counterpart)
 
-Register row 252 calls it S14 and recommends it as its own piece after Slice 1.5's graduation, before Slice 2's signet (option (b); owner to choose). Host + 3 on T1, regtest, two nodes as two operators (Slice 1.5 harness), every party its own process:
-1. Lobby, round, funding buried; every party Live. Nobody is owed anything (zero-balance gate).
-2. The host's `POST …/close/preview` shows each member 0, the host F − 253, fee 13, anchor 240. Members are past E_life (short T1 life), or the person approved (`close/approve`).
-3. The host's `POST …/close`: `close_check`, every `close_answer` ready, one attempt. Check: each member's rebuilt round identifier equals the host's; the close's txid is the same at every party.
-4. The close is mined. Check: one input, the funding outpoint; outputs the host's F − 253 and the P2A 240; V = 124; fee 13.
-5. At depth B: every member shows `ended`, `ended_how = all_signed_close`, amount 0, nothing lost; the host shows the same with F − 253. The node refuses the root kickoff from any member's held tree (input spent).
-6. Ledger: F = host + 13 + 240, every satoshi; nothing else spends the funding output.
+**The owner's decision (2026-12-09): the cooperative close is part of Slice 1.5, which graduates only with S14 passing.** Common ground for every scenario: host + 3 on T1 with `channel_sat` 10,000 (`docs/SLICE-1.5-PLAN.md` 1.5), funding **F = 82,811** [M: Slice 1.5 run 1], depths 1, 2, 2, E = begin + 180, regtest with two nodes as two operators, every party its own process, the independent ledger (`tools/chain-ledger.py`) from the host's coin. The members approve the close (`close/approve`, the close is before E_life) unless a scenario says otherwise. "Exactly" means to the satoshi.
 
-Variants, each with its switch (P6-style, test builds only): **S14b** a member killed before `close_answer` (no proposal, all unpaused, no transaction); **S14c** a member killed after the others' partial signatures (`--test-close-stop-after-partials`): others Unfinished, the restarted member signs the second attempt with identical outputs, which confirms; **S14d** the host withholds the result (`--test-close-withhold`), then broadcasts after 12 blocks: members record S6 and end as step 5; **S14e** a member's `close_answer` refused for an amount off by one (`--test-close-amount-delta 1`): reason 131, nothing signed. Design-2 counterpart **RD2-14** (`DESIGN-2-BUILD.md` 4.2): T1-4 with m1 at 30,000 after one payment: m1's payout script exactly 30,000, the host's output exactly as V-CL-1's rule.
+The honest close's numbers (V-CL-2): one input (the funding outpoint, nSequence 1), version 3, lock time 0, V = 124; outputs **host 82,558** to the script in `close_plan`, **P2A 240**; **fee 13**. 82,811 = 82,558 + 240 + 13.
 
-Regtest: about 2 minutes. 
+Program switches (test builds only, P6-style): `--test-close-amount M=X` (host proposes X for member M), `--test-close-stop-after-nonces` (a member exits after sending its nonce), `--test-crash-at J1`…`J6` and `K1`…`K4` (SIGKILL just after that batch is confirmed), `--test-close-hold` (the host, and with `--test-close-no-broadcast` the members, hold the signed close unbroadcast), `--test-close-force-propose` (the host proposes past its own refusal), `--test-close-refuse` (a member refuses the proposal with `round_abort` 1, before its nonce).
+
+| # | Scenario | Steps | Passes when (every amount exact) |
+|---|---|---|---|
+| **S14a** | All sign and close | Live; the host's `close/preview`, then `close`; one check, one attempt | Preview: members 0, 0, 0; host 82,558; fee 13; anchor 240; V 124. The close's txid is the same at all four parties and equals the preview's. Mined; at depth B every member shows `ended`, `ended_how = all_signed_close`, amount 0, its bundle empty and its watches dropped; the host shows `host_sat` 82,558. Both nodes refuse the root kickoff from any member's held tree (input spent). The host never wrote `exit_started`. Ledger: F = 82,558 + 240 + 13, and the funding output is spent once, by the close |
+| **S14b** | A member refuses | (1) m2's person declines (`close/decline`); (2) again, with m2 refusing the proposal (`--test-close-refuse`: m2 answers `round_abort` 1 before its nonce) | (1) m2 answers not ready, reason 3; the host sends `close_cancel` reason 1 and no `round_propose`: no party holds a purpose-4 `round_started`. (2) The host aborts the attempt; m1 and m3 erase their nonces and are Aborted; no purpose-4 `exposure` record exists at any member, and both are free to sign the next check. In both, no close exists; the factory then ends by the host's INTERIM recovery exactly as S1: 82,811 = 17 + 240 + 26 + 82,528 |
+| **S14c** | A member goes silent mid-round | m3 with `--test-close-stop-after-nonces`; m1 and m2 send their partial signatures (J2) | m1 and m2 are Unfinished (`close.state = unfinished`, `payments_paused`); the host holds no final signature. (1) m3 restarted: it answers the attempt with `round_abort` reason 3; the host's second attempt under the same `check_id` pays the same outputs (none to members, host 82,558, fee 13), so its close has **the same txid** as attempt 1's; m1 and m2 sign it (CC-12); it confirms; every number as S14a. (2) m3 never returns: m1 and m2 stay Unfinished, record nothing owed, and when the host's automatic recovery publishes the root kickoff they record the close Dead (`close_status` 6); the factory ends as S1, with S1's exact numbers |
+| **S14d** | A crash at every journal point | One run per point: m1 at J1 to J6, the host at K1 to K4 (`--test-crash-at`), each restarted at once | J1: m1 answers `round_abort` 3; a second attempt closes. J2: m1's resent `round_partial_sigs` are byte for byte the saved ones; attempt 1 closes. J3: m1 broadcasts the held close at start. J4, J5: the same txid rebroadcast, never a second. J6: exactly one `exit_ended` record. K1: a new attempt with identical outputs closes. K2: the host resends the saved result and broadcasts. K3, K4: one broadcast txid, one `exit_ended`. In every run: S14a's ledger exactly, and no member journal names two different closes of the factory that are not Dead |
+| **S14e** | The host underpays one member and every member refuses | `--test-close-amount m1=1` (Slice 1.5 form: nobody is owed anything, so the nearest case is a member output its owner did not attest, D19), then an honest proposal | Every member refuses with 131 (m1 by CC-7, CC-9 and CC-14; m2 and m3 by CC-14); no purpose-4 `exposure` anywhere; no transaction. The honest proposal then closes exactly as S14a. **Design-2 counterpart RD2-14e** (T1-4 with V-CL-1's balances, from Slice 2): `close_amounts`[m1] = 29,999 against m1's signed 30,000; all four members refuse (131); the honest proposal pays exactly 30,000, 12,345, nothing and 330, the host 761,894, fee 26, anchor 240 |
+| **S14f** | A close racing a unilateral step already on chain | (1) m1 leaves alone (S2's command): its root kickoff is mined; then the host previews a close. (2) The close signed and held (`--test-close-hold`, members `--test-close-no-broadcast`); m1's root kickoff sent to node A and mined there; then the close broadcast. (3) The close sent to node B and m1's root kickoff to node A; node B mines first | (1) The preview fails `tree_on_chain`; with `--test-close-force-propose` every member refuses with 134. (2) Both nodes refuse the close (input spent); every party records it Dead (`close_status` 6); the factory goes on as S2 and S1, with their exact numbers. (3) The close confirms: S14a's ledger exactly; when node A receives node B's block, the root kickoff leaves its mempool as a conflict; m1's exit records its root-kickoff step dead and ends `all_signed_close`, amount 0 |
+
+Regtest: about 2 minutes per scenario, S14d about 20 minutes for its ten runs. **Design-2 counterparts RD2-14a to RD2-14f** (`DESIGN-2-BUILD.md` 4.2) run the same steps on T1-4 with V-CL-1's balances once the channel engine is in (Slice 2): each member's payout script holds exactly b and the host exactly V-CL-1's 761,894; in RD2-14c the Unfinished members refuse a payment while paused; in RD2-14f (2) the members then go on to E and the payouts (`exit.md` E-7).
 
 ### 12.3 Signet milestone `s14`
 
-For `tools/signet-milestones.py` and `docs/runbooks/slice-1.5-signet.md`: host + 3 on T1, the steps of S14, one run, after S12 has shown which servers take a 0.1 sat/vB TRUC transaction alone (else the close goes as a package with the anchor-only child, which a member sends). Cost: the funding's own fee plus 13 + 240 ≈ 270 sat, every other satoshi back to the host's wallet in the close; capital ≈ 100,000 sat for about one hour (funding buried, then the close and B). Logged in the funds record like every signet run, with every coin recovered by the close itself. Passes when the close's txid, outputs and amounts equal the preview's and every member ends `all_signed_close`.
+One case, for `tools/signet-milestones.py` (`s14`, host + 3, fund 100,000 as `s1`) and `docs/runbooks/slice-1.5-signet.md`. After S12 (which servers take a 0.1 sat/vB TRUC transaction alone; otherwise a member sends the close as a package with the anchor-only child).
+1. The host's coin of 100,000 funds F = 82,811 (change 17,173, fee 16, as run 1 [M]); every party Live at B.
+2. Every member approves; the host closes as S14a: outputs 82,558 and 240, fee 13.
+3. At depth B the host sweeps its close output **and the P2A** back to its wallet in one transaction (V-CL-7): 82,782, fee 16.
+4. Passes when the close's txid and outputs equal the preview's, every member ends `all_signed_close` with 0, and the record shows 100,000 = 17,173 + 82,782 + 16 + 13 + 16: every coin back to the host's wallet but 45 sat of fees. Each movement goes in the funds record. Capital about 82,811 sat for about an hour (burial, the close, burial).
 
 ## 13. Design decisions
 
@@ -397,12 +457,19 @@ For `tools/signet-milestones.py` and `docs/runbooks/slice-1.5-signet.md`: host +
 - `[OPTIONS] D13 The signing gate — local-api.md 14.3: under at_join the factory key is out of reach after creation — options: sign closes only under auto; a per-factory close gate opened by the person's approval with the passphrase — the close gate — revisit with the owner's signing-mode decision.`
 - `[OPTIONS] D14 A failed close keeps the member paused — signing-round.md 10: the channel stays paused until the funding output is spent or the round resolved — options: resume after the host's cancel; stay paused while the member's partial signature is out — stay paused (fail closed): the host may hold every partial signature; a retry with identical outputs (6.5) or E releases it — revisit if a proof that an attempt cannot complete is ever designed.`
 
+- `[OPTIONS] D15 Attested amounts (draft 2) — owner (2026-12-09): a close underpaying one member by 1 sat must be refused by every member; draft 1 had each member check only its own output — options: own output only; every amount against that member's signed close_answer carried in the proposal — attested: every member refuses, and the host's signed proposal against a member's signed answer is evidence a third party can check; cost about 150 bytes per member in the proposal — revisit if proposals at 230 members grow too large.`
+- `[OPTIONS] D16 Rotation's tier 2 shares this document (L-2) — LIFECYCLE L-2 and LADDERING-DESIGN 5.3: departing outputs equal E-1's — options: one purpose with an optional new funding output; two purposes sharing sections 3, 5, 6 and 7 — two purposes, shared rules (1.1): the round identifier, tiers and the moving member's check differ, the departing member's check is the same — revisit with the rotation specification.`
+- `[UNCLEAR] D17 A cooperative early leave (L-3) — designer: swap-out or key handover; Gazpacho: no key handover in 1.0.0, swap-out undecided — options: close_request plus a departing output at the next rotation; a swap-out; a subtree spend — out of this document; recommend L-3 option (a), whose departing output is a rotation tier-2 member output under 1.1 — revisit when the owner decides swap-out or rotation is built.`
+- `[DEVIATION] D18 The imported close builder is not used (L-6) — upstream: factory_build_cooperative_close and its unsigned twin and verifier exist — options: use, wrap, or build our own — our own, from explicit primitives, with the three functions forbidden: they build version 2, 0xFFFFFFFE, the tip's lock time, no anchor, unchecked outputs, and the verifier skips on a script tree — revisit if upstream's builder takes version, sequence, lock time and an anchor and is checked against V-CL-1.`
+- `[UNCLEAR] D19 The 1-sat underpayment in the Slice 1.5 form — owner: S14 includes a close underpaying one member by 1 sat — Slice 1.5 credits nothing, so no member can be underpaid — options: test only in Slice 2; test the attestation in Slice 1.5 with an unattested member output (1 sat) and the exact 1-sat underpayment as RD2-14e — both: the Slice 1.5 run proves every member checks every amount; RD2-14e proves the 1-sat case once balances exist — revisit if the coordinator wants a test-only balance in Slice 1.5 (it would weaken the zero-balance gate, so not recommended).`
+- `[OPTIONS] D20 The Slice 1.5 host's recovery against an unresolved close — exit.md 6.8: the automatic start at E − 5 − A — options: delay the recovery while a close is unresolved; let the recovery win — the recovery wins: nobody is owed anything, its root kickoff kills the close, and a delay would let a silent member push the host past its timeouts — revisit with design 2, where the payouts replace the recovery.`
+
 ## 14. Open points
 
 | # | Point | Owner | Recommendation |
 |---|---|---|---|
 | 1 | Partial cooperation: a close of a subtree's output when some members are absent (designer 1242/1's per-node cooperative signing; register row 134; `exit.md` open point 12) | Owner; M4 | Specify with rotation (M4): on our key-path subtree outputs it needs the root kickoff on chain first |
-| 2 | Which slice: S14 in Slice 1.5, its own piece after Slice 1.5, or Slice 3 (register row 252) | Owner | Its own piece after Slice 1.5, before Slice 2's signet (row 252 option (b)) |
+| 2 | **Closed (owner, 2026-12-09): Slice 1.5**, which graduates only with S14. Was: which slice (register row 252) | — | — |
 | 3 | The vectors of section 11 in `tools/spec-vectors.py` section CL, with keys, bytes, txids and sighashes | This spec | With the code |
 | 4 | Combined close-and-fund (the old funding output into a new factory's): `exit.md` E-3 | M4 | With rotation |
 | 5 | The member's own deadline for answering `close_check` while the app is closed: today a close happens only with the app running | Owner | Accept for 1.0.0; the host's fallback is H6 |

@@ -1046,7 +1046,7 @@ Each path: **status** (S specified, G specified with gaps, N not yet specified),
 
 ### 7.2 Normal ends
 
-**E-1. The cooperative close (all signers).** G · both · zero-balance version as S14 after Slice 1.5 (`close.md` 12.2; register row 252); with balances from Slice 2. **Specified in `close.md`** (2026-12-09), which replaces this entry's former text.
+**E-1. The cooperative close (all signers).** G · both · **Slice 1.5** (owner, 2026-12-09: Slice 1.5 graduates only with it), zero-balance form, S14 (`close.md` 3.1, 12.2); with balances from Slice 2. **Specified in `close.md`** (2026-12-09), which replaces this entry's former text.
 1. The host checks that every member can sign (`close_check`): every channel quiet, no HTLC in flight; each member pauses its channel (C9).
 2. One tier, one item: one transaction spending the funding output, version 3, nSequence 1, lock time 0, paying each member exactly its balance b (its current commitment's main output, `channel.md` 4.5) to its `payout_script`, the host the rest, and a P2A anchor last; fee at a rate at least R, from the host's share (`close.md` 3).
 3. Each member runs `safety-rule.md` C14, records the exposure, then signs; its channel stays paused until the funding output is spent and buried (C13). The host combines and broadcasts; every member that holds the close broadcasts it too.

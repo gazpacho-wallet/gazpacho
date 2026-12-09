@@ -9,7 +9,7 @@ Specification draft 3, 2026-12-03. **Draft 3 applies the signing checks (section
 | Change | Where |
 |---|---|
 | Kinds 512 `close_check` (host → member), 514 `close_answer` (member → host), 516 `close_cancel` (host → member), in `PROTOCOL.md` 10.1's cooperative-close range; their records in `close.md` 6.1, 6.2, 6.6 | 4.1 |
-| `round_propose` with purpose 4: the close profile, records 66 `close_amounts`, 68 `close_host_script`, 70 `close_feerate`; records 18 and 24 to 64 absent (`close.md` 6.3) | 7.2 |
+| `round_propose` with purpose 4: the close profile, records 66 `close_amounts`, 68 `close_host_script`, 70 `close_feerate`, 72 `close_answers` (every member's signed `close_answer`, draft 2); records 18 and 24 to 64 absent (`close.md` 6.3) | 7.2 |
 | `round_abort` reasons 131 to 134 for the close; 135 and 136 reserved (`close.md` 6.7) | 7.9 |
 
 ## Changes, 2026-12-08: payouts in the creation round (DESIGN-2-BUILD S2)
