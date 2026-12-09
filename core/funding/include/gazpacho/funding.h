@@ -138,9 +138,19 @@ _Static_assert(GZ_FUND_MAX_WATCHES <= GZ_NODE_FUNDING_WATCHES, "the funding engi
 #define GZ_FUND_ST_ABANDONED  5   /* member: deadline passed; host: abandoned, spend-back made */
 #define GZ_FUND_ST_DEAD       6   /* a funding input spent elsewhere and buried (C4(d)) */
 #define GZ_FUND_ST_FAILED     7   /* host: the plan released, never funded */
-#define GZ_FUND_ST_LIVE_LATE  8   /* host: abandoned, then the funding was buried first */
+#define GZ_FUND_ST_LIVE_LATE  8   /* abandoned, then the funding was buried after all: host, funded late; member,
+                                     live late (safety-rule.md C11's late branch: seat open, the whole tree
+                                     held, the time checks passing again at the burial) */
 #define GZ_FUND_ST_DROPPED    9   /* member: an Abandoned factory no longer followed, to make room for another
                                      (safety-rule.md C7, the watch budget; gz_fund_member_drop) */
+#define GZ_FUND_ST_NOT_LIVE  10   /* member: funded, not live (safety-rule.md section 2, C11): its own funding
+                                     buried, but not live for this member. Terminal; nothing is ever credited
+                                     in it; counted as Dead. Saved with field 42, why (GZ_FUND_NL_*) */
+
+/* Why a creation is funded, not live (local-api.md 11.4 `funded_not_live`, `why`). Checked in this order. */
+#define GZ_FUND_NL_NOT_HELD   1   /* `not_held`: the whole signed tree (and payouts) not held */
+#define GZ_FUND_NL_LEFT       2   /* `left`: the member's seat in the lobby was closed first (C7) */
+#define GZ_FUND_NL_LATE       3   /* `late`: C11's time checks failed again at the late burial */
 
 /* Command (0x03xx): the person confirms a funding in CONFIRM.
  *   12 scope (32). Results 200; 400 bad_request; 404 no_such_funding;
@@ -244,8 +254,12 @@ typedef enum {
     GZ_FUND_R_ABANDONED,     /* member: its funding deadline passed: resolve abandoned, Failed
                                 reason 4. Host: its deadline passed: Failed reason 4, cancel
                                 reason 4 to every seat, the spend-back follows */
-    GZ_FUND_R_FUNDED_LATE    /* abandoned, then buried after all: the factory is live; the
-                                lobby's history stays Failed, with a "funded late" notice */
+    GZ_FUND_R_FUNDED_LATE,   /* abandoned, then buried after all: the factory is live; the
+                                lobby's history stays Failed, with a "funded late" notice. Member:
+                                C11's late branch passed (live late): gz_sign_resolve live */
+    GZ_FUND_R_NOT_LIVE       /* member: its own funding buried, not live for it (funded, not live,
+                                safety-rule.md section 2): `why` says which C11 condition failed;
+                                gz_sign_resolve funded-not-live, the person told (funded_not_live) */
 } gz_fund_report_kind_t;
 
 typedef struct {
@@ -255,6 +269,7 @@ typedef struct {
     gz_outpoint_t funding;   /* the funding outpoint */
     uint16_t cancel_reason;  /* DEAD and ABANDONED: 4 */
     uint32_t height;         /* the tip at the decision */
+    uint8_t why;             /* NOT_LIVE: GZ_FUND_NL_*; else 0 */
 } gz_fund_report_t;
 
 typedef struct {
@@ -262,6 +277,11 @@ typedef struct {
     /* Called inside a step, after the engine's save and before its outward
      * actions; the composite brackets what the others append. */
     gz_status_t (*report)(void *ctx, const gz_fund_report_t *r, gz_action_list_t *out);
+    /* Member: 1 while its seat in lobby `scope` is still open (safety-rule.md C7 "Closed seat": not left, not
+     * removed, the lobby not ended, not stale). Asked only at C11's late branch, when an Abandoned creation's
+     * funding is buried: a closed seat's creation is never live (C11). NULL, or any answer but 1: closed (fail
+     * closed: funded, not live). */
+    int (*seat_open)(void *ctx, const uint8_t scope[32]);
     /* (UNWATCH is an action now: the engine appends it, step P4.5.) */
 
 } gz_fund_hooks_t;
@@ -321,6 +341,7 @@ typedef struct {
     uint8_t own_depth, whole_tree;
     gz_exit_consts_t exit;
     uint32_t deadline_blocks;
+    uint8_t nl_why;                     /* member: why it is funded, not live (GZ_FUND_NL_*), at that verdict */
     /* member: the tree digest of the round acked (safety-rule.md C7), with which the node tells this factory
      * from another ack of the same outpoint (re-review B of #137, round 4, M1) */
     uint8_t tree_digest[32];
@@ -665,5 +686,64 @@ uint64_t gz_fund_fee(uint64_t rate, uint64_t vsize);
 int gz_fund_tx_vsize(const uint8_t *tx, size_t len, uint64_t *vsize, size_t *base);
 /* The bytes without witnesses of a transaction, into out (cap): 1, or 0. */
 int gz_fund_tx_strip(const uint8_t *tx, size_t len, uint8_t *out, size_t cap, size_t *out_len);
+
+/* ---- stuck fundings (owner decision 17c; safety-rule.md H16; Slice 1.5
+ * plan, P9). Host only: none of this is in the lobby terms, sent to
+ * members, or read by a member's checks (C1 reads only the factory's
+ * output). Pure; speedup.c. ------------------------------------------------ */
+
+/* The host's setting "Speed-up output on fundings". The speed-up handle is
+ * a host-keyed P2TR output of the funding, spendable by the host's wallet
+ * alone, which a child (CPFP) spends to speed a stuck funding up: the
+ * funding's change, at least GZ_FUND_CHANGE_DUST (on a version-2 funding a
+ * separate host-keyed output could be no smaller, so it is the change;
+ * docs/notes/stuck-funding.md). */
+typedef enum {
+    GZ_FUND_SPEEDUP_AUTO = 0,     /* the default: a handle near the relay floor */
+    GZ_FUND_SPEEDUP_ALWAYS = 1,   /* a handle at every rate */
+    GZ_FUND_SPEEDUP_NEVER = 2     /* none required: change only when the coins leave it */
+} gz_fund_speedup_t;
+
+/* Auto requires a handle at rates up to this, sat/kvB (1 sat/vB; the relay
+ * floor is 0.1 to 1 sat/vB). */
+#define GZ_FUND_SPEEDUP_AUTO_MAX 1000u
+/* The static relay floor the warning starts from, sat/kvB (0.1 sat/vB, the
+ * terms' least funding rate). */
+#define GZ_FUND_RELAY_FLOOR 100u
+/* The warning's margin: a rate at most this many times the higher of the
+ * floor and the servers' mempool minimum. */
+#define GZ_FUND_WARN_MARGIN 2u
+/* The waiting status: amber once the funding has waited more than this many
+ * blocks since the acknowledgement; red when this many or fewer are left to
+ * the funding deadline. */
+#define GZ_FUND_WAIT_NORMAL 6u
+#define GZ_FUND_WAIT_RED_LEFT 6u
+
+/* 1 when a funding planned at `feerate` (sat/kvB) is to carry a speed-up
+ * handle under setting `s`, else 0: the wallet then looks for change that
+ * can pay a child (gzt_funding_handle_min), and the preview warns when none
+ * can be left. It never refuses a plan (owner decision 17c: warn, never
+ * block). An unknown setting answers 1 (fail closed: the more cautious). */
+int gz_fund_handle_wanted(gz_fund_speedup_t s, uint64_t feerate);
+/* The setting from its name ("auto", "always", "never"), or -1. */
+gz_fund_speedup_t gz_fund_speedup_parse(const char *name);
+/* The name of a setting, or "unknown". */
+const char *gz_fund_speedup_name(gz_fund_speedup_t s);
+
+/* 1 when the funding preview warns: the funding has no speed-up handle and
+ * either one was wanted (`wanted`, gz_fund_handle_wanted) or its rate is at
+ * most GZ_FUND_WARN_MARGIN times the higher of `floor` and `mempool_min`
+ * (the higher of the chain servers' answers; 0 when none answered), all in
+ * sat/kvB. Never a refusal. */
+int gz_fund_stuck_warning(int wanted, int has_handle, uint64_t feerate, uint64_t floor, uint64_t mempool_min);
+
+typedef enum { GZ_FUND_WAIT_OK = 0, GZ_FUND_WAIT_AMBER = 1, GZ_FUND_WAIT_RED = 2 } gz_fund_wait_t;
+/* The waiting status of an unconfirmed funding, for the host and members:
+ * *waited (N) the blocks since the acknowledgement's tip, *left (M) the
+ * blocks to the funding deadline (0 once passed), and its colour: red when M
+ * is GZ_FUND_WAIT_RED_LEFT or fewer, else amber when N is more than
+ * GZ_FUND_WAIT_NORMAL. Either pointer may be NULL. */
+gz_fund_wait_t gz_fund_wait_level(uint32_t tip, uint32_t ack_tip, uint32_t deadline, uint32_t *waited,
+                                  uint32_t *left);
 
 #endif

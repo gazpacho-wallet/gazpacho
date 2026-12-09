@@ -301,6 +301,12 @@ int gzp_fault_send(const gzp_options_t *o, const gz_link_t *link, uint16_t kind,
         gzp_log("test-withhold-ack dropped scope=%02x%02x%02x%02x", scope[0], scope[1], scope[2], scope[3]);
         return 1;
     }
+    if (o->test_withhold_result && (kind == 74 || (kind == 72 && o->test_withhold_result == 1))) {
+        /* GZ_KIND_ROUND_COMPLETE, GZ_KIND_ROUND_TIER_RESULT: the first sends and every resend alike */
+        gzp_log("test-withhold-result dropped kind=%u scope=%02x%02x%02x%02x to=%016llx", (unsigned)kind, scope[0],
+                scope[1], scope[2], scope[3], (unsigned long long)gzp_peer_id(link->remote.key));
+        return 1;
+    }
     if (o->test_replay_propose && kind == 64 && n_rp < RP_MAX && len <= RP_BYTES) {   /* GZ_KIND_ROUND_PROPOSE */
         for (size_t i = 0; i < n_rp; i++)
             if (memcmp(rp[i].scope, scope, 32) == 0 && memcmp(rp[i].to, link->remote.key, 33) == 0) return 0;

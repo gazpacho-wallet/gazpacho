@@ -10,7 +10,8 @@ which occurrence (1-based). "\n" in OLD or NEW is a newline. Each mutant is
 applied to a scratch copy of ports/chain (never to the source tree), the
 library and two test programs are compiled there with the C compiler alone,
 and the tests are run: chain_test_watch (the engine, exact event sequences)
-and then chain_test_chainw (the worker thread). A mutant neither notices is
+and then chain_test_chainw (the worker thread); a mutant of esplora.c or
+chain.c is run against chain_test_esplora too. A mutant none notices is
 a survivor. A mutant that does not compile is reported apart: it tests
 nothing.
 
@@ -30,6 +31,9 @@ PORT = os.path.join(ROOT, "ports", "chain")
 LIB = ["chain.c", "headers.c", "verify.c", "json.c", "esplora.c", "multi.c", "watch.c",
        "chainw.c", "tests/test_support.c", "tests/sim.c"]
 TESTS = [("watch", "tests/test_watch.c", 120), ("chainw", "tests/test_chainw.c", 300)]
+# A mutant of the Esplora backend or the interface's wrappers is run against
+# chain_test_esplora as well (the current minimum fee read, Slice 1.5 P9).
+ESPLORA_TESTS = [("esplora", "tests/test_esplora.c", 300)]
 CC = os.environ.get("CC", "cc")
 NL_MARK = chr(92) + "n"  # how a newline is written in the list
 
@@ -67,7 +71,8 @@ def run_one(mutant):
             at = text.index(old, at + 1)
         with open(target, "w") as f:
             f.write(text[:at] + new + text[at + len(old):])
-        for test, source, limit in TESTS:
+        tests = TESTS + (ESPLORA_TESTS if path in ("esplora.c", "chain.c") else [])
+        for test, source, limit in tests:
             exe = os.path.join(work, test)
             cmd = [CC, "-std=c11", "-O1", "-Wall", "-Wextra", "-I" + os.path.join(src, "include"),
                    '-DGZ_TEST_DATA_DIR="%s"' % os.path.join(src, "tests", "data")]

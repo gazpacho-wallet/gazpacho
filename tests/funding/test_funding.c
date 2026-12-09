@@ -562,18 +562,188 @@ static void test_wallet_checked(void)
         CHECK(gz_fund_host_plan(&t->f, &in, &t->out, &r) == GZ_OK && !r.ok && t->w.released == 1);
         free(t);
     }
-    /* No change for H16's child, an output nobody agreed (M2), or the
-     * factory's output twice in two outputs: refused. */
+    /* An output nobody agreed (M2), the factory's output twice in two
+     * outputs, or a second output that is not P2TR: refused. (A funding
+     * with no change is accepted since P9: test_no_change_plan.) */
     for (int k = 0; k < 3; k++) {
         ft_t *t = ft_new(1, GZ_HOST_FUNDING_AUTO);
         gz_fund_plan_in_t in = plan_in(SCOPE_A, 0);
         gz_fund_plan_out_t r;
-        t->w.no_change = k == 0;
-        t->w.third_output = k == 1;
-        t->w.factory_twice = k == 2;
+        t->w.third_output = k == 0;
+        t->w.factory_twice = k == 1;
+        t->w.p2wsh_change = k == 2;
         CHECK(gz_fund_host_plan(&t->f, &in, &t->out, &r) == GZ_OK && !r.ok && t->w.released == 1);
         free(t);
     }
+    {   /* the factory's output alone, but not output 0 cannot happen; the
+         * factory's output missing from a one-output funding: refused */
+        ft_t *t = ft_new(1, GZ_HOST_FUNDING_AUTO);
+        gz_fund_plan_in_t in = plan_in(SCOPE_A, 0);
+        gz_fund_plan_out_t r;
+        t->w.no_change = 1;
+        t->w.factory_at_1 = 1;   /* output 0 is the change, and the only output */
+        CHECK(gz_fund_host_plan(&t->f, &in, &t->out, &r) == GZ_OK && !r.ok && t->w.released == 1);
+        free(t);
+    }
+}
+
+/* Owner decision 17c (safety-rule.md H16, Slice 1.5 P9): a funding with no
+ * change, the factory's output alone, is a valid host choice. It is planned,
+ * passes H1, is broadcast, and goes live at burial for the host; its
+ * spend-back at the deadline is still input 0 back to the wallet. */
+static void test_no_change_plan(void)
+{
+    ft_t *t = ft_new(1, GZ_HOST_FUNDING_AUTO);
+    gz_event_t e = ev_tip(100);
+    gz_fund_plan_out_t p;
+    gz_tx_info_t info;
+    uint64_t amt;
+    const uint8_t *scr;
+    size_t sl;
+    uint8_t want[34];
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    t->w.no_change = 1;
+    p = host_fund(t, SCOPE_A, 0);
+    CHECK(p.ok && p.funding.vout == 0);
+    CHECK(gz_tx_parse(p.tx, p.tx_len, &info) && info.n_out == 1);
+    ft_script(want, 0x77);
+    CHECK(gz_tx_output(p.tx, p.tx_len, &info, 0, &amt, &scr, &sl) && amt == 802811 && sl == 34 &&
+          memcmp(scr, want, 34) == 0);
+    CHECK(ft_count(t, GZ_ACTION_BROADCAST) == 1 && ft_saved_state(t) == GZ_FUND_ST_BROADCAST);
+    e = ev_tip(103);
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    e = ev_conf(p.funding.txid, 3, 101);
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    drain(t);
+    CHECK(t->h.n == 1 && t->h.r[0].kind == GZ_FUND_R_LIVE && t->h.r[0].host == 1);
+    free(t);
+    /* not confirmed: abandoned at the deadline, input 0 spent back */
+    t = ft_new(1, GZ_HOST_FUNDING_AUTO);
+    e = ev_tip(900);
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    t->w.no_change = 1;
+    p = host_fund(t, SCOPE_A, 0);
+    CHECK(p.ok);
+    e = ev_tip(900 + 39);
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    e = ev_tick();
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    CHECK(ft_saved_state(t) == GZ_FUND_ST_ABANDONED && t->h.n == 1);
+    CHECK(ft_count(t, GZ_ACTION_BROADCAST) == 1 && t->f.fac[0].sb_len != 0 && t->w.last_sb_index == 0);
+    free(t);
+}
+
+/* A member's verdict is the same for every funding shape the host may
+ * choose (owner decision 17c, refinement: C1 reads only the factory's
+ * output): the factory's output alone, with change, and with a further host
+ * output. Each goes live at burial, watching the same inputs. */
+static void test_member_shapes(void)
+{
+    for (int k = 0; k < 3; k++) {
+        ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO);
+        gz_fund_acked_in_t a;
+        ft_in_t ins[2];
+        uint64_t amts[3] = { 802811, 5000, 330 };
+        uint8_t scr[3][34], tx[400];
+        size_t len;
+        gz_event_t e;
+        uint32_t until;
+        memset(&a, 0, sizeof a);
+        memcpy(a.scope, SCOPE_A, 32);
+        ft_op(ins[0].op, 0x40, 0);
+        ft_op(ins[1].op, 0x41, 1);
+        ft_script(scr[0], 0x77);
+        ft_script(scr[1], 0xcc);
+        ft_script(scr[2], 0xce);
+        len = ft_tx(tx, ins, 2, amts, (const uint8_t(*)[34])scr, (size_t)k + 1, 0);
+        a.funding_tx = tx;
+        a.funding_tx_len = len;
+        gz_tx_txid(tx, len, a.funding.txid);
+        a.amount = 802811;
+        memcpy(a.script, scr[0], 34);
+        a.ack_tip = 1000;
+        a.end_height = 1180;
+        a.own_depth = 2;
+        a.whole_tree = 1;
+        a.exit = gz_exit_signet();
+        a.deadline_blocks = 36;
+        a.has_tree = 1;
+        memset(a.tree_digest, 0x40, 32);
+        ft_reset(t);
+        CHECK(gz_fund_member_acked(&t->f, &a, &t->out) == GZ_OK);
+        ft_after(t);
+        CHECK(ft_saved_state(t) == GZ_FUND_ST_ACKED && t->f.n_watches == 3);
+        CHECK(gz_fund_scope_state(&t->f, SCOPE_A, &until) == GZ_FUND_SCOPE_OPEN && until == 1000 + 36 + 3);
+        e = ev_tip(1005);
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        e = ev_conf(a.funding.txid, 3, 1003);
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        drain(t);
+        CHECK(t->h.n == 1 && t->h.r[0].kind == GZ_FUND_R_LIVE && t->h.r[0].host == 0);
+        free(t);
+    }
+}
+
+/* The speed-up setting, the warning and the waiting status (owner decision
+ * 17c; Slice 1.5 P9): pure rules, each at its boundaries. */
+static void test_speedup_rules(void)
+{
+    uint32_t n = 99, m = 99;
+    /* a handle wanted: Always and Never at any rate; Auto up to 1 sat/vB inclusive */
+    CHECK(gz_fund_handle_wanted(GZ_FUND_SPEEDUP_ALWAYS, 100) == 1);
+    CHECK(gz_fund_handle_wanted(GZ_FUND_SPEEDUP_ALWAYS, 50000) == 1);
+    CHECK(gz_fund_handle_wanted(GZ_FUND_SPEEDUP_NEVER, 100) == 0);
+    CHECK(gz_fund_handle_wanted(GZ_FUND_SPEEDUP_NEVER, 1) == 0);
+    CHECK(gz_fund_handle_wanted(GZ_FUND_SPEEDUP_AUTO, 100) == 1);
+    CHECK(gz_fund_handle_wanted(GZ_FUND_SPEEDUP_AUTO, 1000) == 1);
+    CHECK(gz_fund_handle_wanted(GZ_FUND_SPEEDUP_AUTO, 1001) == 0);
+    CHECK(gz_fund_handle_wanted(GZ_FUND_SPEEDUP_AUTO, 1) == 1);
+    /* an unknown setting fails closed: a handle wanted */
+    CHECK(gz_fund_handle_wanted((gz_fund_speedup_t)3, 50000) == 1);
+    CHECK(gz_fund_handle_wanted((gz_fund_speedup_t)-1, 50000) == 1);
+    /* names, both ways */
+    CHECK(gz_fund_speedup_parse("auto") == GZ_FUND_SPEEDUP_AUTO && gz_fund_speedup_parse("always") == GZ_FUND_SPEEDUP_ALWAYS &&
+          gz_fund_speedup_parse("never") == GZ_FUND_SPEEDUP_NEVER);
+    CHECK((int)gz_fund_speedup_parse("Auto") == -1 && (int)gz_fund_speedup_parse("") == -1 &&
+          (int)gz_fund_speedup_parse(NULL) == -1 && (int)gz_fund_speedup_parse("neverx") == -1);
+    CHECK(strcmp(gz_fund_speedup_name(GZ_FUND_SPEEDUP_AUTO), "auto") == 0 &&
+          strcmp(gz_fund_speedup_name(GZ_FUND_SPEEDUP_ALWAYS), "always") == 0 &&
+          strcmp(gz_fund_speedup_name(GZ_FUND_SPEEDUP_NEVER), "never") == 0 &&
+          strcmp(gz_fund_speedup_name((gz_fund_speedup_t)5), "unknown") == 0);
+    /* the warning: no handle, and the rate at most twice the higher of the
+     * floor and the servers' minimum */
+    CHECK(gz_fund_stuck_warning(0, 0, 100, 100, 0) == 1);
+    CHECK(gz_fund_stuck_warning(0, 0, 200, 100, 0) == 1);
+    CHECK(gz_fund_stuck_warning(0, 0, 201, 100, 0) == 0);
+    CHECK(gz_fund_stuck_warning(0, 0, 201, 100, 101) == 1);    /* the servers' minimum is the higher */
+    CHECK(gz_fund_stuck_warning(0, 0, 2000, 100, 1000) == 1);
+    CHECK(gz_fund_stuck_warning(0, 0, 2001, 1000, 100) == 0);  /* the floor is the higher */
+    CHECK(gz_fund_stuck_warning(0, 0, 2000, 1000, 100) == 1);
+    CHECK(gz_fund_stuck_warning(0, 1, 100, 100, 1000) == 0);   /* a handle: never */
+    /* a handle wanted and none left: warned at any rate, the servers aside (review B of PR 156, M-2) */
+    CHECK(gz_fund_stuck_warning(1, 0, 50000, 100, 0) == 1);
+    CHECK(gz_fund_stuck_warning(1, 0, 201, 100, 0) == 1);
+    CHECK(gz_fund_stuck_warning(1, 1, 50000, 100, 0) == 0);   /* wanted, and there: never */
+    CHECK(gz_fund_stuck_warning(1, 1, 100, 100, 1000) == 0);
+    CHECK(gz_fund_stuck_warning(0, 0, 50, 100, 0) == 1);       /* below the floor too */
+    CHECK(gz_fund_stuck_warning(0, 0, UINT64_MAX, 100, UINT64_MAX) == 1);   /* no wrap */
+    CHECK(gz_fund_stuck_warning(0, 0, UINT64_MAX - 1, 100, UINT64_MAX / 2) == 1);   /* exactly twice */
+    CHECK(gz_fund_stuck_warning(0, 0, UINT64_MAX, 100, UINT64_MAX / 2) == 0);       /* one above */
+    CHECK(gz_fund_stuck_warning(0, 0, 201, 0, 0) == 0 && gz_fund_stuck_warning(0, 0, 0, 0, 0) == 1);
+    /* the waiting status: N from the ack's tip, M to the deadline (ack tip + 36) */
+    CHECK(gz_fund_wait_level(1000, 1000, 1036, &n, &m) == GZ_FUND_WAIT_OK && n == 0 && m == 36);
+    CHECK(gz_fund_wait_level(1006, 1000, 1036, &n, &m) == GZ_FUND_WAIT_OK && n == 6 && m == 30);
+    CHECK(gz_fund_wait_level(1007, 1000, 1036, &n, &m) == GZ_FUND_WAIT_AMBER && n == 7 && m == 29);
+    CHECK(gz_fund_wait_level(1029, 1000, 1036, &n, &m) == GZ_FUND_WAIT_AMBER && n == 29 && m == 7);
+    CHECK(gz_fund_wait_level(1030, 1000, 1036, &n, &m) == GZ_FUND_WAIT_RED && n == 30 && m == 6);
+    CHECK(gz_fund_wait_level(1036, 1000, 1036, &n, &m) == GZ_FUND_WAIT_RED && n == 36 && m == 0);
+    CHECK(gz_fund_wait_level(1040, 1000, 1036, &n, &m) == GZ_FUND_WAIT_RED && n == 40 && m == 0);
+    CHECK(gz_fund_wait_level(990, 1000, 1036, &n, &m) == GZ_FUND_WAIT_OK && n == 0 && m == 46);   /* tip behind: N is 0 */
+    /* a short deadline: red before amber */
+    CHECK(gz_fund_wait_level(100, 100, 105, &n, &m) == GZ_FUND_WAIT_RED && n == 0 && m == 5);
+    CHECK(gz_fund_wait_level(100, 100, 106, &n, &m) == GZ_FUND_WAIT_RED && m == 6);
+    CHECK(gz_fund_wait_level(100, 100, 107, &n, &m) == GZ_FUND_WAIT_OK && m == 7);
+    CHECK(gz_fund_wait_level(100, 100, 107, NULL, NULL) == GZ_FUND_WAIT_OK);
 }
 
 /* H11 across a refused plan (review A of PR 56, M1): the released plan is
@@ -1290,6 +1460,23 @@ static gz_fund_acked_in_t acked_in(ft_t *t, const uint8_t scope[32], uint8_t tag
     return a;
 }
 
+/* The member's last funding_status of `txid` in the journal, and its field 42 (why, funded-not-live) in *why
+ * (0 if none). -1 if none saved. */
+static int last_status(const ft_t *t, const uint8_t txid[32], int *why)
+{
+    int st = -1;
+    if (why) *why = 0;
+    for (size_t i = 0; i < t->jn; i++) {
+        gz_bytes_t v, id;
+        if (t->jrec[i].type != GZ_FUND_REC_STATUS || gz_rec_find(t->jrec[i].bytes, 4, &id) != 1 || id.len != 32 ||
+            memcmp(id.data, txid, 32) != 0 || gz_rec_find(t->jrec[i].bytes, 6, &v) != 1 || v.len != 1)
+            continue;
+        st = v.data[0];
+        if (why) *why = gz_rec_find(t->jrec[i].bytes, 42, &v) == 1 && v.len == 1 ? v.data[0] : 0;
+    }
+    return st;
+}
+
 static void test_member(void)
 {
     ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO), *u;
@@ -1347,11 +1534,15 @@ static void test_member(void)
     CHECK(gz_fund_scope_state(&u->f, SCOPE_A, NULL) == GZ_FUND_SCOPE_LIVE);
     CHECK(gz_fund_scope_state(&u->f, SCOPE_B, NULL) == GZ_FUND_SCOPE_ABANDONED && u->f.n_watches == 3);
     free(u);
-    /* Buried late with the whole tree and the time check passing: live. */
+    /* Buried late with its seat open, the whole tree and the time check passing: live late (safety-rule.md
+     * C11), reported funded late and saved "live late", never as an on-time Live. */
     e = ev_conf(b.funding.txid, 3, 1040);
     CHECK(ft_ev(t, &e) == GZ_OK);
     drain(t);
-    CHECK(t->h.n == 3 && t->h.r[2].kind == GZ_FUND_R_LIVE);
+    CHECK(t->h.n == 3 && t->h.r[2].kind == GZ_FUND_R_FUNDED_LATE && t->h.r[2].host == 0 &&
+          !memcmp(t->h.r[2].funding.txid, b.funding.txid, 32) && t->h.r[2].why == 0);
+    CHECK(last_status(t, b.funding.txid, NULL) == GZ_FUND_ST_LIVE_LATE);
+    CHECK(gz_fund_scope_state(&t->f, SCOPE_B, NULL) == GZ_FUND_SCOPE_LIVE);
     /* C: an input spent elsewhere and buried: dead. */
     {
         gz_fund_acked_in_t c = acked_in(t, SCOPE_A, 0x60, 1040, &tx3, &len3);
@@ -1374,26 +1565,137 @@ static void test_member(void)
     free(t);
 }
 
+/* safety-rule.md section 2 and C11 (the hostile suite's fund_late finding): a member's Abandoned creation whose own
+ * funding is buried late is Live late only with its seat open, the whole signed tree held and the late time check
+ * passing at the burial; else it is funded, not live: terminal, saved (funding_status 10, with why), reported
+ * GZ_FUND_R_NOT_LIVE with why (local-api.md 11.4 `funded_not_live`: not_held, left, late), its watches given up,
+ * counted as Dead for the slot, and never judged again: not by more blocks, not after a restart. */
 static void test_member_late_too_late(void)
 {
-    ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO);
-    uint8_t tx[400];
-    size_t len;
-    gz_fund_acked_in_t a = acked_in(t, SCOPE_A, 0x40, 1000, &tx, &len);
-    gz_event_t e;
-    a.whole_tree = 0;
-    ft_reset(t);
-    CHECK(gz_fund_member_acked(&t->f, &a, &t->out) == GZ_OK);
-    e = ev_tip(1100);
-    CHECK(ft_ev(t, &e) == GZ_OK);
-    drain(t);
-    CHECK(t->h.n == 1 && t->h.r[0].kind == GZ_FUND_R_ABANDONED);
-    /* Buried late without the whole tree: stays abandoned (C11). */
-    e = ev_conf(a.funding.txid, 3, 1098);
-    CHECK(ft_ev(t, &e) == GZ_OK);
-    drain(t);
-    CHECK(t->h.n == 1);
-    free(t);
+    /* which: 0 not held, 1 seat closed (with everything else passing), 2 late time check, 3 the time check's
+     * boundary (one block earlier: live late), 4 seat closed and not held (left wins: the seat is checked first) */
+    for (int which = 0; which <= 4; which++) {
+        ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO), *u;
+        uint8_t tx[400];
+        size_t len;
+        gz_fund_acked_in_t a = acked_in(t, SCOPE_A, 0x40, 1000, &tx, &len);
+        uint32_t B = a.exit.B > t->cfg.burial ? a.exit.B : t->cfg.burial;
+        int64_t leave_by = gz_exit_leave_by(a.end_height, a.own_depth, (uint32_t)a.own_depth + 3, &a.exit);
+        uint32_t conf_h = 1098;
+        int why = -1, want_why;
+        gz_event_t e;
+        if (which == 0 || which == 4) a.whole_tree = 0;
+        if (which == 1 || which == 4) t->h.seat_closed = 1;
+        CHECK(leave_by > 1100 + (int64_t)B);   /* the late checks below are judged past the deadline */
+        if (which == 2) conf_h = (uint32_t)(leave_by - B + 1);   /* buried at leave_by: no block of being live */
+        if (which == 3) conf_h = (uint32_t)(leave_by - B);       /* buried at leave_by - 1: one block, live */
+        want_why = which == 0 ? GZ_FUND_NL_NOT_HELD : which == 2 ? GZ_FUND_NL_LATE : which == 3 ? 0 : GZ_FUND_NL_LEFT;
+        ft_reset(t);
+        CHECK(gz_fund_member_acked(&t->f, &a, &t->out) == GZ_OK);
+        e = ev_tip(1100);
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        drain(t);
+        CHECK(t->h.n == 1 && t->h.r[0].kind == GZ_FUND_R_ABANDONED);
+        CHECK(t->h.seat_asked == 0);   /* nothing asked before a burial */
+        /* Two confirmations: not buried, no verdict yet. */
+        e = ev_tip(conf_h + 1);
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        e = ev_conf(a.funding.txid, B - 1, conf_h);
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        drain(t);
+        CHECK(t->h.n == 1 && gz_fund_scope_state(&t->f, SCOPE_A, NULL) == GZ_FUND_SCOPE_ABANDONED);
+        /* Buried. */
+        e = ev_tip(conf_h + B - 1);
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        e = ev_conf(a.funding.txid, B, conf_h);
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        drain(t);
+        CHECK(t->h.n == 2);
+        if (which == 3) {
+            CHECK(t->h.r[1].kind == GZ_FUND_R_FUNDED_LATE && t->h.r[1].why == 0);
+            CHECK(last_status(t, a.funding.txid, &why) == GZ_FUND_ST_LIVE_LATE && why == 0);
+            CHECK(gz_fund_scope_state(&t->f, SCOPE_A, NULL) == GZ_FUND_SCOPE_LIVE);
+        } else {
+            CHECK(t->h.r[1].kind == GZ_FUND_R_NOT_LIVE && t->h.r[1].why == want_why && t->h.r[1].host == 0 &&
+                  !memcmp(t->h.r[1].funding.txid, a.funding.txid, 32) && t->h.r[1].funding.vout == a.funding.vout &&
+                  t->h.r[1].cancel_reason == 0);
+            CHECK(last_status(t, a.funding.txid, &why) == GZ_FUND_ST_NOT_LIVE && why == want_why);
+            CHECK(gz_fund_scope_state(&t->f, SCOPE_A, NULL) == GZ_FUND_SCOPE_DEAD);   /* counts as Dead (section 2) */
+        }
+        CHECK(t->f.n_watches == 0 && !t->f.fac[0].used);   /* terminal: nothing followed any more */
+        /* Terminal: more blocks, a reorganisation report, a restart judge nothing again. */
+        e = ev_conf(a.funding.txid, B + 5, conf_h);
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        e = ev_tip(conf_h + B + 10);
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        drain(t);
+        CHECK(t->h.n == 2);
+        u = ft_restart(t);
+        CHECK(gz_fund_scope_state(&u->f, SCOPE_A, NULL) ==
+              (which == 3 ? GZ_FUND_SCOPE_LIVE : GZ_FUND_SCOPE_DEAD) && u->f.n_watches == 0);
+        e = ev_tip(conf_h + B + 11);
+        CHECK(ft_ev(u, &e) == GZ_OK);
+        drain(u);
+        CHECK(u->h.n == 0);
+        free(u);
+        free(t);
+    }
+    {   /* Still Acked (its abandonment not yet decided) when a burial after its deadline is seen: the late branch
+         * all the same, never an on-time Live: live late with its seat open, funded, not live (left) with it closed. */
+        for (int closed = 0; closed < 3; closed++) {   /* 2: no seat hook at all: closed (fail closed) */
+            ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO);
+            uint8_t tx[400];
+            size_t len;
+            gz_fund_acked_in_t a = acked_in(t, SCOPE_A, 0x40, 1000, &tx, &len);
+            gz_event_t e;
+            int why = -1;
+            t->h.seat_closed = closed == 1;
+            if (closed == 2) t->f.cfg.hooks.seat_open = NULL;
+            ft_reset(t);
+            CHECK(gz_fund_member_acked(&t->f, &a, &t->out) == GZ_OK);
+            e = ev_tip(1001);                       /* a tip before the deadline 1036: Acked, nothing to judge */
+            CHECK(ft_ev(t, &e) == GZ_OK);
+            drain(t);
+            CHECK(t->h.n == 0);
+            e = ev_conf(a.funding.txid, 3, 1040);   /* buried at 1042, past the deadline; no tip past it yet */
+            CHECK(ft_ev(t, &e) == GZ_OK);
+            drain(t);
+            CHECK(t->h.n == 1 && t->h.r[0].kind == (closed ? GZ_FUND_R_NOT_LIVE : GZ_FUND_R_FUNDED_LATE) &&
+                  t->h.r[0].why == (closed ? GZ_FUND_NL_LEFT : 0));
+            CHECK(last_status(t, a.funding.txid, &why) == (closed ? GZ_FUND_ST_NOT_LIVE : GZ_FUND_ST_LIVE_LATE) &&
+                  why == (closed ? GZ_FUND_NL_LEFT : 0));
+            free(t);
+        }
+    }
+    {   /* A status "funded, not live" with a why other than the three, or without one, is damage; so is one on a
+         * host, or the why on another state. */
+        ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO);
+        uint8_t tx[400], rec[256];
+        size_t len, at;
+        gz_fund_acked_in_t a = acked_in(t, SCOPE_A, 0x40, 1000, &tx, &len);
+        gz_batch_id_t bid = { 1, 1 };
+        gz_record_t r;
+        uint8_t v4[4] = { 0, 0, 4, 0x4c };
+        ft_reset(t);
+        CHECK(gz_fund_member_acked(&t->f, &a, &t->out) == GZ_OK);
+        for (int k = 0; k < 4; k++) {
+            ft_t *u = ft_restart(t);
+            uint8_t st = k == 3 ? GZ_FUND_ST_ABANDONED : GZ_FUND_ST_NOT_LIVE, w = k == 0 ? 4 : k == 1 ? 0 : 1;
+            at = 0;
+            CHECK(gz_rec_put(rec, sizeof rec, &at, 2, SCOPE_A, 32) == GZ_OK);
+            CHECK(gz_rec_put(rec, sizeof rec, &at, 4, a.funding.txid, 32) == GZ_OK);
+            CHECK(gz_rec_put(rec, sizeof rec, &at, 6, &st, 1) == GZ_OK);
+            CHECK(gz_rec_put(rec, sizeof rec, &at, 8, v4, 4) == GZ_OK);
+            CHECK(gz_rec_put(rec, sizeof rec, &at, 10, v4, 4) == GZ_OK);
+            if (k != 2) CHECK(gz_rec_put(rec, sizeof rec, &at, 42, &w, 1) == GZ_OK);
+            r.type = GZ_FUND_REC_STATUS;
+            r.bytes.data = rec;
+            r.bytes.len = at;
+            CHECK(gz_fund_load(&u->f, &r, bid) == GZ_ERR_CORRUPT);
+            free(u);
+        }
+        free(t);
+    }
 }
 
 static void test_member_shared_input(void)
@@ -1541,8 +1843,8 @@ static void test_member_two_attempts_funded(void)
         e = ev_conf(a1.funding.txid, 3, 1040);
         CHECK(ft_ev(t, &e) == GZ_OK);
         drain(t);
-        CHECK(t->h.n == n0 + 1 && t->h.r[n0].kind == GZ_FUND_R_LIVE &&
-              !memcmp(t->h.r[n0].funding.txid, a1.funding.txid, 32));   /* its late burial seen */
+        CHECK(t->h.n == n0 + 1 && t->h.r[n0].kind == GZ_FUND_R_FUNDED_LATE &&
+              !memcmp(t->h.r[n0].funding.txid, a1.funding.txid, 32));   /* its late burial seen: live late (C11) */
         e = ev_conf(a2.funding.txid, 3, 1040);
         CHECK(ft_ev(t, &e) == GZ_OK);
         drain(t);
@@ -3372,6 +3674,9 @@ int main(void)
     test_host_dead_and_reorg();
     test_wallet_checked();
     test_must_kept();
+    test_no_change_plan();
+    test_member_shapes();
+    test_speedup_rules();
     test_deadline_basis();
     test_deadline_after_restart();
     test_deadline_pending();

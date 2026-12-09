@@ -1808,6 +1808,78 @@ static void test_choose_fee_rate(test_state *T) {
   fx_close(&x);
 }
 
+static gz_chain_result writes_then_fails(void *ctx, uint64_t *sat_per_kvb) {
+  (void)ctx;
+  *sat_per_kvb = 1234;
+  return GZ_CHAIN_MALFORMED;
+}
+
+/* The current minimum fee (Slice 1.5 plan, P9; owner decision 17c): mempool.space's
+ * /v1/fees/recommended, its minimumFee in sat/vB, as sat/kvB rounded up. Blockstream's
+ * Esplora has no such route: unsupported, never a guess. */
+static void test_mempool_min(test_state *T) {
+  fixture x;
+  uint64_t m = 7;
+  fx_open(&x);
+  fake_set(&x.fake, false, BASE "/v1/fees/recommended", 200,
+           "{\"fastestFee\":3,\"halfHourFee\":2,\"hourFee\":1,\"economyFee\":1,\"minimumFee\":1}");
+  CHECK_RESULT(gz_chain_mempool_min(&x.chain, &m), GZ_CHAIN_OK);
+  CHECK(m == 1000);
+  CHECK(strcmp(x.fake.last_url, BASE "/v1/fees/recommended") == 0);
+  fake_set(&x.fake, false, BASE "/v1/fees/recommended", 200, "{\"minimumFee\":0.1,\"fastestFee\":1.0}");
+  CHECK_RESULT(gz_chain_mempool_min(&x.chain, &m), GZ_CHAIN_OK);
+  CHECK(m == 100);
+  fake_set(&x.fake, false, BASE "/v1/fees/recommended", 200, "{\"minimumFee\":0.0001}");   /* rounded up */
+  CHECK_RESULT(gz_chain_mempool_min(&x.chain, &m), GZ_CHAIN_OK);
+  CHECK(m == 1);
+  fake_set(&x.fake, false, BASE "/v1/fees/recommended", 200, "{\"minimumFee\":5000}");      /* at the limit */
+  CHECK_RESULT(gz_chain_mempool_min(&x.chain, &m), GZ_CHAIN_OK);
+  CHECK(m == GZ_FEE_MAX_SAT_PER_KVB);
+  static const char *bad[] = {
+      "", "[]", "null", "{}", "{\"fastestFee\":1}", "{\"minimumFee\":-1}", "{\"minimumFee\":\"1\"}",
+      "{\"minimumFee\":null}", "{\"minimumFee\":1e3}", "{\"minimumFee\":{}}", "{\"minimumFee\":5000.001}",
+      "{\"minimumFee\":1,\"minimumFee\":2}", "{\"minimumFee\":99999999999999999999}",
+      "[\"minimumFee\",1]", /* not an object, though its first two tokens read like a member */
+  };
+  for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+    fake_set(&x.fake, false, BASE "/v1/fees/recommended", 200, bad[i]);
+    m = 7;
+    T->checks++;
+    if (gz_chain_mempool_min(&x.chain, &m) != GZ_CHAIN_MALFORMED || m != 0) {
+      T->failed++;
+      fprintf(stderr, "  accepted malformed minimum fee answer #%zu: %s\n", i, bad[i]);
+    }
+  }
+  /* no such route (Blockstream's Esplora): unsupported */
+  fake_set(&x.fake, false, BASE "/v1/fees/recommended", 404, "Not found");
+  CHECK_RESULT(gz_chain_mempool_min(&x.chain, &m), GZ_CHAIN_UNSUPPORTED);
+  CHECK(m == 0);
+  CHECK_RESULT(gz_chain_mempool_min(&x.chain, NULL), GZ_CHAIN_INVALID_ARG);
+  CHECK_RESULT(gz_chain_mempool_min(NULL, &m), GZ_CHAIN_INVALID_ARG);
+  fx_close(&x);
+  {
+    uint64_t v = 9;
+    const char *ok = "{\"minimumFee\":2.5}";
+    CHECK(gz_es_parse_min_fee(ok, strlen(ok), &v) && v == 2500);
+    CHECK(!gz_es_parse_min_fee(NULL, 0, &v));
+  }
+  {
+    /* the contract, whatever the backend: 0 unless OK; no call: unsupported */
+    gz_chain_ops ops;
+    int ctx = 0;
+    uint64_t v = 9;
+    memset(&ops, 0, sizeof ops);
+    ops.tip = NULL;
+    gz_chain stub = {&ctx, &ops};
+    CHECK_RESULT(gz_chain_mempool_min(&stub, &v), GZ_CHAIN_UNSUPPORTED);
+    CHECK(v == 0);
+    ops.mempool_min = writes_then_fails;
+    v = 9;
+    CHECK_RESULT(gz_chain_mempool_min(&stub, &v), GZ_CHAIN_MALFORMED);
+    CHECK(v == 0);
+  }
+}
+
 static void test_fee_parser_upper_bound(test_state *T) {
   gz_fee_estimates f;
   const char *at_limit = "{\"1\":5000}";
@@ -2366,6 +2438,7 @@ int main(void) {
   RUN(test_network_check);
   RUN(test_choose_fee_rate);
   RUN(test_fee_parser_upper_bound);
+  RUN(test_mempool_min);
   RUN(test_front_checks_before_any_backend);
   RUN(test_parser_bounds_from_review);
   RUN(test_fee_status_codes);

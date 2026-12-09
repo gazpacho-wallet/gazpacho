@@ -65,6 +65,13 @@ static gz_status_t emit(gz_node_t *c, uint8_t kind, const char *id, const uint8_
     return gz_action_list_add(out, &a);
 }
 
+/* One object for another file's engine (the exit's factory object). */
+gz_status_t gz_view_object(gz_node_t *c, uint8_t kind, const char *id, const uint8_t *fields, size_t n,
+                           uint64_t *last, int force, gz_action_list_t *out)
+{
+    return emit(c, kind, id, fields, n, 0, last, force, out);
+}
+
 /* ---- a member's lobby (kind 2) ---------------------------------------------- */
 
 static int gate_state(const gz_node_t *c, const slot_t *s);
@@ -496,6 +503,23 @@ gz_status_t gz_view_attention_item(gz_node_t *c, const char *id, uint8_t code, c
     return emit(c, GZ_VIEW_ATTENTION, id, c->view.body, w.at, gone, &last, 1, out);
 }
 
+gz_status_t gz_view_attention_not_live(gz_node_t *c, const char *id, const slot_t *s, const uint8_t txid[32], uint8_t why,
+                                       gz_action_list_t *out)
+{
+    vw_t w = {c->view.body, sizeof c->view.body, 0, 0};
+    uint64_t last = 0;
+    int lobby = s && s->view.local_id[0];
+    put8(&w, GZ_VAT_CODE, GZ_ATT_FUNDED_NOT_LIVE);
+    if (lobby) put(&w, GZ_VAT_LOBBY, s->view.local_id, slen(s->view.local_id));
+    put64(&w, GZ_VAT_SINCE, wall(c));
+    if (lobby) put8(&w, GZ_VAT_ROLE, slot_role(s));
+    if (lobby && !s->host) put(&w, GZ_VAT_HOST_KEY, s->host_key.key, 33);
+    put(&w, GZ_VAT_FUNDING_TXID, txid, 32);
+    put8(&w, GZ_VAT_WHY, why);
+    if (w.bad) return gz_c_bug(c, ENG_NODE);
+    return emit(c, GZ_VIEW_ATTENTION, id, c->view.body, w.at, 0, &last, 1, out);
+}
+
 gz_status_t gz_view_attention_dropped(gz_node_t *c, const char *id, uint64_t count, const char *const *lobby,
                                       const uint8_t *const *host_key, size_t n, uint64_t since, gz_action_list_t *out)
 {
@@ -679,7 +703,8 @@ gz_status_t gz_view_start(gz_node_t *c, gz_action_list_t *out, int *done)
     } else if (step == chunks + GZ_NODE_MAX_SLOTS) {
         st = gz_fd_dropped_view(c, out);                                               /* RULE-NODE:DROPPED_NOTICE_AT_START */
     } else {
-        st = gz_view_status(c, 1, out);
+        st = gz_xs_views(c, 1, out);   /* the exits' factory objects, then the status */
+        if (st == GZ_OK) st = gz_view_status(c, 1, out);
         *done = 1;
         c->view.start_step = 0;
     }
