@@ -55,6 +55,7 @@ import exit_regtest as xr  # noqa: E402  (the driver's protocol, the chain view)
 N = 4
 RATE = 100
 FUNDING = 804835
+S_SPARE = 144            # the driver's spare delay S_spare (exit_regtest's lstock_csv)
 P2A = "51024e73"
 DIST = [201143, 201142, 201142, 201142]
 
@@ -296,7 +297,7 @@ def rd2_2(A, B, addr, tool, work):
 
 def rd2_3_and_9(A, B, addr, tool, work):
     print("RD2-3: the host gone after publishing m1's path to its leaf kickoff; RD2-9 along the way")
-    f = Factory(A, B, addr, tool, os.path.join(work, "rd2-3"), 18)
+    f = Factory(A, B, addr, tool, os.path.join(work, "rd2-3"), S_SPARE + 26)   # E - S_spare + B after the path confirms
     m1 = f.m[0]
     L = len(m1.eng.nodes) - 1
     # m1's own plan's nodes: its path; publish all but the leaf transaction
@@ -307,6 +308,15 @@ def rd2_3_and_9(A, B, addr, tool, work):
     f.tick()
     leaf = m1.eng.nodes[L]["txid"]
     chan, spare = f.held(0, 3), f.held(0, 4)
+    # rev158a L-1: nothing of m1's (the leaf transaction above all) before E - S_spare + B, which must lie
+    # after the path's last transaction confirmed, or the check cannot fail
+    bound = f.E - S_SPARE + f.Bdepth
+    path_at = A.rpc("getblockcount")
+    assert path_at < bound - 1, (path_at, bound)
+    while A.rpc("getblockcount") < bound - 1:
+        f.step()
+        early = m1.view.broadcasts + [(p[0], p[1]) for p in m1.view.packages]
+        assert not early, f"m1 sent before E - S_spare + B = {bound}: {early}"
     assert tuple(chan["spent"]) == (leaf, 0) and tuple(spare["spent"]) == (leaf, 1)
     # RD2-9: the host alone, at E - 1, E and E + 1, on every shared output still unspent
     def host_alone(extra=()):
@@ -333,7 +343,7 @@ def rd2_3_and_9(A, B, addr, tool, work):
     sent = [b[1] for b in m1.view.broadcasts] + [p[1] for p in m1.view.packages]
     assert leaf in sent, "m1 did not send its leaf transaction"
     sent_at = min(t for t, x in m1.view.broadcasts + [(p[0], p[1]) for p in m1.view.packages] if x == leaf)
-    assert sent_at >= f.E - 144 + f.Bdepth, sent_at
+    assert sent_at <= f.E, sent_at                               # sent by E
     f.mine()                                                     # E + 1: the leaf transaction mined
     assert A.rpc("getrawtransaction", leaf, True).get("confirmations", 0) == 1
     tried.append(host_alone(((leaf, 0), (leaf, 1))))             # the channel and spare outputs among them
@@ -350,7 +360,7 @@ def rd2_3_and_9(A, B, addr, tool, work):
         own = [h for h in f.m[i].eng.held
                if xr.in_chain_or_pool(A, h["txid"]) and A.rpc("getrawtransaction", h["txid"], True).get("confirmations", 0)]
         expected[i] = sum(h["amount"] for h in own)
-    assert expected[2] == expected[3] == 201016, expected
+    assert expected[1] == 200763 and expected[2] == expected[3] == 201016, expected
     f.account(expected)
     print(f"   m1: the leaf transaction at {sent_at} (>= E - S_spare + B), then 100,000 + 100,000, nothing else; "
           f"m2 {expected[1]:,}, m3 and m4 201,016; the ledger closes. RD2-9: {n9} host-alone spends refused "
@@ -398,7 +408,7 @@ def rd2_11(A, B, addr, tool, work):
         if mb is not m2:
             mb.view.ended = None
     f.until_all_end()
-    assert m2.view.ended == 11 or m2.view.ended is not None
+    assert m2.view.ended == 11, m2.view.ended                    # distribution
     f.account({i: DIST[i] for i in range(N)})
     print(f"   killed at sent (before the broadcast), confirmed and buried {kills}; each start resumed from the "
           f"journal and sent the payout again first; buried; the ledger as RD2-1")
