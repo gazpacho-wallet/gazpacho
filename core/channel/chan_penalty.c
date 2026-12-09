@@ -94,12 +94,12 @@ gz_ch_err_t gz_ch_penalties(const secp256k1_context *ctx, const gz_ch_state_t *s
         gz_ch_tapleaf(delay.b, delay.len, delay_hash);
         gz_ch_tapleaf(p->leaf.b, p->leaf.len, p->leaf_hash);
         gz_ch_tapbranch(delay_hash, p->leaf_hash, p->root);
-        e = gz_ch_taproot(ctx, gz_ch_nums_x, p->root, q, &parity);
+        e = gz_ch_taproot(ctx, gz_ch_nums_x(), p->root, q, &parity);
         if (e != GZ_CH_OK) goto fail;
         e = GZ_CH_E_INTERNAL;
         if (memcmp(q, sc->c.tx.out[i].script + 2, 32) != 0) goto fail;
         p->control[0] = (uint8_t)(0xc0 | parity);
-        memcpy(p->control + 1, gz_ch_nums_x, 32);
+        memcpy(p->control + 1, gz_ch_nums_x(), 32);
         memcpy(p->control + 33, delay_hash, 32);
         e = one(p, sc->c.txid, i, &sc->c.tx.out[i], payout, payout_len, rate, 1);
         if (e != GZ_CH_OK) goto fail;

@@ -121,8 +121,12 @@ gz_ch_err_t gz_ch_bip86_script(const secp256k1_context *ctx, const uint8_t key[3
 gz_ch_err_t gz_ch_funding_script(const secp256k1_context *ctx, const uint8_t first[33], const uint8_t second[33],
                                  uint8_t spk[34]);
 
-extern const uint8_t gz_ch_nums_x[32];   /* simple_taproot_nums, x-only (4.3) */
-extern const uint8_t gz_ch_p2a[4];       /* OP_1 <0x4e73> */
+/* Functions, not exported arrays: a sanitized build gives an exported
+ * object a writable ODR indicator, which the composite node's isolation
+ * check refuses (SL2-E1a). */
+const uint8_t *gz_ch_nums_x(void);       /* simple_taproot_nums, x-only (4.3): 32 bytes */
+#define GZ_CH_P2A_LEN 4u
+const uint8_t *gz_ch_p2a(void);          /* OP_1 <0x4e73>: GZ_CH_P2A_LEN bytes */
 
 typedef struct {
     uint8_t len;

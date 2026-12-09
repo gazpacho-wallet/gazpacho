@@ -207,8 +207,8 @@ static int standin_leaf(gz_node_t *c, chp_chan_t *k, const uint8_t host_f[33], c
     kp->out[0].len = 34;
     memcpy(kp->out[0].script, spk, 34);
     kp->out[1].value = 240;
-    kp->out[1].len = (uint8_t)sizeof gz_ch_p2a;
-    memcpy(kp->out[1].script, gz_ch_p2a, sizeof gz_ch_p2a);
+    kp->out[1].len = (uint8_t)GZ_CH_P2A_LEN;
+    memcpy(kp->out[1].script, gz_ch_p2a(), GZ_CH_P2A_LEN);
     if (gz_ch_tx_serialize(kp, 0, k->kickoff, sizeof k->kickoff, &k->kickoff_len) != GZ_CH_OK ||
         gz_ch_tx_txid(kp, kick_txid) != GZ_CH_OK)
         return 0;
