@@ -1,0 +1,72 @@
+/* The locked watcher (spec/storage-encryption.md 8.7.1; spec/local-api.md
+ * 4.7; docs/SLICE-2-PLAN.md SL2-D1). Built on tentative owner decisions
+ * (2026-12-07); to be compared with the owner's final answers.
+ *
+ * While the wallet is locked (at the start, before the unlock, and after a
+ * lock) the program cannot read the journal and holds no key that signs.
+ * The locked watcher runs from the penalty file alone (pfile.h): it
+ * watches each channel's output (the leaf transaction's output 0), answers
+ * a revoked host commitment with every penalty the file holds for it,
+ * watches that commitment's payment outputs and answers a second stage
+ * with its penalty. It signs nothing, talks to no peer, and finishes no
+ * exit. It keeps watching a channel whatever the date, past E too, until
+ * the program unlocks (D2B-13: a revoked commitment stays valid until the
+ * channel output is spent).
+ *
+ * What it does is written to the watcher's log as claims, marked
+ * written_while_locked; the unlocked node shows each as fact only after
+ * the chain check (gz_chpf_claim_fact; UX-D3). */
+#ifndef GZP_LWATCH_H
+#define GZP_LWATCH_H
+
+#include <poll.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "gazpacho/channel_watch.h"
+#include "gazpacho/ports.h"
+#include "pchain.h"
+#include "pfile.h"
+
+#define GZP_LW_MAX_CH 4u   /* the composite node's channels (GZ_NODE_MAX_CHANNELS) */
+
+typedef struct {
+    gzp_pfile_t *pf;
+    gzp_chain_t *chain;
+    int test_commands;             /* test build: chain reports from standard input */
+    int running;
+    const char *reason;            /* local-api.md 4.7's watching.reason, or NULL */
+    uint32_t n_ch;
+    uint64_t entries;
+    uint32_t tip;
+    char in[8192];
+    size_t in_len;
+} gzp_lwatch_t;
+
+/* Starts watching from the penalty file, when there is one to read. Sets
+ * running and reason (nobody watches: no_key_store, bundle_key_unavailable;
+ * watcher_locked: NULL or penalty_file_short). 0, or -1 on a chain action
+ * that failed (the watcher then reports itself off). */
+int gzp_lwatch_start(gzp_lwatch_t *w, gzp_pfile_t *pf, gzp_chain_t *chain, int test_commands);
+/* Its descriptors for the locked wait's poll (the chain's, and standard
+ * input in a test build with test commands), and how soon to come back. */
+size_t gzp_lwatch_pollfds(gzp_lwatch_t *w, struct pollfd *fds, size_t cap, int *timeout);
+void gzp_lwatch_dispatch(gzp_lwatch_t *w, const struct pollfd *fds, size_t n);
+void gzp_lwatch_stop(gzp_lwatch_t *w);
+
+/* ---- the unlocked node's side ---- */
+
+/* The penalty-file entry an S3 record of the channel part carries (area
+ * 0x0005, the member's), into *e: 1, 0 when the record holds none, -1 when
+ * it does not read. */
+int gzp_lwatch_entry_of(const gz_record_t *r, gz_chpf_entry_t *e);
+
+/* At unlock: every claim of the watcher's log is reported "written while
+ * locked, not yet checked", and kept until the chain shows its penalty
+ * (gzp_lwatch_claims_seen). Returns how many. */
+uint64_t gzp_lwatch_claims_load(gzp_pfile_t *pf);
+/* A chain report of an outpoint spent: the claims it proves, by the
+ * penalty file's own entries (never the claim's), become facts. */
+void gzp_lwatch_claims_seen(gzp_pfile_t *pf, const gz_chain_event_t *ce);
+
+#endif

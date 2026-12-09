@@ -154,6 +154,8 @@ void gzp_usage(void)
         "  --test-spend-coin T:V:A:S     host: one coin of this wallet spent to the first address, printed, then stop\n"
         "  --test-passphrase-file PATH   unlock with the passphrase in PATH (set up a wallet if none)\n"
         "  --test-kdf-floor              set up at the storage library's test floor (1 pass, 8 KiB)\n"
+        "  --test-key-store DIR          the key store stand-in: KB and the store record (the penalty file)\n"
+        "  --test-stay-locked            stay locked until stopped: the locked watcher runs\n"
         "  --test-standin-store          the journal stand-in instead of the sealed journal\n"
         "  --test-reveal-check           after the unlock: reveal and words check (statuses only)\n"
         "  --test-seed-check             seed() locked, unlocked and with a storage fault (results only)\n"
@@ -287,6 +289,7 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         else if (!strcmp(a, "--test-dump-journal")) { o->test_dump_journal = 1; takes = 0; }
         else if (!strcmp(a, "--test-sweep-force")) { o->test_sweep_force = 1; takes = 0; }
         else if (!strcmp(a, "--test-kdf-floor")) { o->test_kdf_floor = 1; takes = 0; }
+        else if (!strcmp(a, "--test-stay-locked")) { o->test_stay_locked = 1; takes = 0; }
         else if (!strcmp(a, "--test-regtest")) { o->test_regtest = 1; o->network = "regtest"; takes = 0; }
         else if (!strcmp(a, "--test-standin-store")) { o->test_standin_store = 1; takes = 0; }
         else if (!strcmp(a, "--test-reveal-check")) { o->test_reveal_check = 1; takes = 0; }
@@ -366,6 +369,7 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         else if (!strcmp(a, "--test-restore-from")) o->test_restore_from = val;
         else if (!strcmp(a, "--test-entropy-hex")) o->test_entropy_hex = val;
         else if (!strcmp(a, "--test-passphrase-file")) o->test_passphrase_file = val;
+        else if (!strcmp(a, "--test-key-store")) o->test_key_store = val;
         else if (!strcmp(a, "--test-append-batch")) o->test_append_batch = val;
         else if (!strcmp(a, "--test-sweep")) { ok = num(val, 1, 100000000, &v); o->test_sweep = v; }
         else if (!strcmp(a, "--test-owed")) { ok = num(val, 1, 256, &v); o->test_owed = (int)v; }

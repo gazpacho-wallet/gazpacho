@@ -39,6 +39,8 @@
 #include "api.h"
 #include "pchain.h"
 #include "store_unlock.h"
+#include "lwatch.h"
+#include "pfile.h"
 #include "testping.h"
 #include "wport.h"
 #ifdef GZP_TEST_BUILD
@@ -111,6 +113,57 @@ static int change_mark_save(void *ctx, uint32_t mark, int wide)
 static gzp_keys_t keys;        /* the key port's keys (keys.h) */
 static gzp_unlock_t unlock_tab; /* the unlocked storage's unlock.h table: the key port's seed source */
 static gzp_wport_t wport;     /* host: the funding engine's wallet port (wport.h) */
+static gzp_pfile_t pfile;     /* member: the penalty file and the watcher's log (pfile.h, SL2-D1) */
+static gzp_lwatch_t lwatch;   /* member: the locked watcher (lwatch.h) */
+static const uint8_t *chain_genesis;
+
+/* The key store: the test build's stand-in folder; no other build has one
+ * yet (pfile.h), so it writes no penalty file and nobody watches while
+ * locked (reason no_key_store). The host keeps no penalty file. */
+static const char *key_store(const gzp_options_t *o)
+{
+    if (o->role == GZP_ROLE_HOST) return NULL;
+#ifdef GZP_TEST_BUILD
+    return o->test_key_store;
+#else
+    return NULL;
+#endif
+}
+
+/* The locked watcher from the penalty file alone (SL2-D1), while locked. */
+static void locked_watch_begin(const gzp_options_t *o)
+{
+    gzp_pfile_close(&pfile);
+    if (gzp_pfile_open(&pfile, dir.dir, key_store(o), chain_genesis, 0) != 0) {
+        gzp_log("lwatch penalty file unreadable");
+        gzp_pfile_close(&pfile);
+    }
+    (void)gzp_lwatch_start(&lwatch, &pfile, &chain, o->test_commands);
+    api.lw_runs = lwatch.running;
+    api.lw_reason = lwatch.reason;
+    api.lw_watching = lwatch.n_ch > 0;
+}
+
+static void locked_watch_end(void)
+{
+    gzp_lwatch_stop(&lwatch);
+    gzp_pfile_close(&pfile);
+    api.lw_runs = 0;
+    api.lw_reason = NULL;
+    api.lw_watching = 0;
+}
+
+/* Unlocked: the node's penalty file, made when missing (pfile.h). */
+static int unlocked_pfile_open(const gzp_options_t *o)
+{
+    gzp_pfile_close(&pfile);
+    if (gzp_pfile_open(&pfile, dir.dir, key_store(o), chain_genesis, 1) != 0) {
+        fprintf(stderr, "gazpacho: cannot open the penalty file or its key store\n");
+        return GZP_EXIT_DATA;
+    }
+    gzp_log("pfile open state=%s count=%llu", gzp_pfile_state_name(pfile.state), (unsigned long long)pfile.count);
+    return 0;
+}
 
 #ifdef GZP_TEST_BUILD
 /* --test-dump-journal: every batch and record of the journal, read only (the
@@ -414,8 +467,9 @@ static int wait_unlocked(const gzp_options_t *o)
 #ifdef GZP_TEST_BUILD
     if (o->test_seed_check) seed_check(0);
 #endif
+    locked_watch_begin(o);
 #ifdef GZP_TEST_BUILD
-    if (o->test_passphrase_file) {
+    if (o->test_passphrase_file && !o->test_stay_locked) {
         gzp_unlock_job_t job;
         gzp_unlock_result_t pre;
         uint8_t *pw = gz_sc_salloc(GZ_SC_PASS_IN_MAX + 1); /* guarded, wiped when freed (8.4) */
@@ -472,6 +526,7 @@ static int wait_unlocked(const gzp_options_t *o)
                 gzp_unlock_status_name(job.result.status),
                 job.result.wrong_in_row, job.result.attempts_left, job.result.retry_after_s,
                 job.result.reason ? job.result.reason : "-");
+        locked_watch_end();
         if (job.result.status != GZP_UNLOCK_OK) return GZP_EXIT_LOCKED_OUT;
         gzp_log("wallet state=%s", state_name(gzp_wallet_state(wallet)));
         if (o->test_reveal_check) reveal_check(o);
@@ -537,7 +592,7 @@ static int wait_unlocked(const gzp_options_t *o)
      * or connected to meanwhile. Without the interface, until a stop. */
     gzp_log("locked: waiting for the local interface");
     if (!o->no_interface) {
-        size_t cap = 1 + gzp_api_max_fds(&api), n;
+        size_t cap = 1 + 2 + gzp_api_max_fds(&api), n, m;
         struct pollfd *fds = calloc(cap, sizeof *fds);
         int t = -1, rc = -1;
         if (!fds) return GZP_EXIT_FAILED;
@@ -551,21 +606,30 @@ static int wait_unlocked(const gzp_options_t *o)
             fds[0].fd = stop_pipe[0];
             fds[0].events = POLLIN;
             fds[0].revents = 0;
-            n = gzp_api_pollfds(&api, fds + 1, cap - 1, &t);
-            if (poll(fds, (nfds_t)(1 + n), t) < 0 && errno != EINTR) break;
+            n = gzp_api_pollfds(&api, fds + 1, cap - 1 - 2, &t);
+            m = gzp_lwatch_pollfds(&lwatch, fds + 1 + n, 2, &t);
+            if (poll(fds, (nfds_t)(1 + n + m), t) < 0 && errno != EINTR) break;
             if (fds[0].revents) break;
             gzp_api_dispatch(&api, fds + 1, n);
+            gzp_lwatch_dispatch(&lwatch, fds + 1 + n, m);
         }
         free(fds);
+        locked_watch_end();
         return rc;
     }
     while (!stop_flag) {
-        struct pollfd pf;
-        pf.fd = stop_pipe[0];
-        pf.events = POLLIN;
-        pf.revents = 0;
-        if (poll(&pf, 1, -1) < 0 && errno != EINTR) break;
+        struct pollfd pf[3];
+        int t = -1;
+        size_t m;
+        pf[0].fd = stop_pipe[0];
+        pf[0].events = POLLIN;
+        pf[0].revents = 0;
+        m = gzp_lwatch_pollfds(&lwatch, pf + 1, 2, &t);
+        if (poll(pf, (nfds_t)(1 + m), t) < 0 && errno != EINTR) break;
+        if (pf[0].revents) break;
+        gzp_lwatch_dispatch(&lwatch, pf + 1, m);
     }
+    locked_watch_end();
     return -1; /* stopped while locked */
 }
 
@@ -736,6 +800,7 @@ int main(int argc, char **argv)
      * incarnation, as the transport does (B3). */
     if ((rc = gzp_api_open(&api, &opt, &dir, network == GZ_NET_TESTNET4 ? "testnet4" : "signet", &chain)) != 0) goto out;
     have_api = 1;
+    chain_genesis = chain_hash;
     rc = wait_unlocked(&opt);
     if (rc == -1) {
         rc = 0;
@@ -936,6 +1001,9 @@ int main(int argc, char **argv)
     ex.keys = &keys;
     ex.chain_hash = chain_hash;
     ex.chain = &chain;
+    if ((rc = unlocked_pfile_open(&opt)) != 0) goto out;
+    ex.pf = &pfile;
+    ex.lw = &lwatch;
     ex.tp = &tp;
     ex.stop = &stop_flag;
     ex.stop_fd = stop_pipe[0];
@@ -982,7 +1050,7 @@ int main(int argc, char **argv)
                 gzp_exec_test_memory_zero(&ex, &nz, &sz);
                 gzp_log("locked-memory node-zero=%d sign-zero=%d", nz, sz);
                 net.drop_kind = 0;
-                if (wait_unlocked(&opt) != 0) {
+                if (wait_unlocked(&opt) != 0 || unlocked_pfile_open(&opt) != 0) {
                     rc = GZP_EXIT_LOCKED_OUT;
                     break;
                 }
@@ -1055,6 +1123,7 @@ int main(int argc, char **argv)
     }
 
 out:
+    gzp_pfile_close(&pfile);
     /* The shutdown order (contract-v2.md section 4): the node is stopped (its
      * runner and every held action are gone with the incarnation); the API
      * server and the chain worker come here with P5 to P7; then every

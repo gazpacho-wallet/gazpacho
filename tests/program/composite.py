@@ -52,6 +52,17 @@ Channels (SL2-E1a, SL2-E1b), over the stand-in leaf of the test command:
      the penalty rate's. A member restarted from storage does it again. A
      member that did not watch the funding output (a missed watch) triggers
      nothing, and this case fails.
+ 15. The locked watcher (SL2-D1), from the penalty file alone: the unlocked
+     member appends its S3 entry and only then raises the store record's
+     count. Restarted locked with its key store, it watches the channel
+     output and, past the end date, answers the revoked commitment 0 with
+     the same penalty (it pays only the member's payout script), not the
+     host's latest; its log holds the claim. Without a key store nobody
+     watches: the revoked commitment gets no penalty (the loss). A file cut
+     short is used for what it holds and said (penalty_file_short). At the
+     next unlock the file is rebuilt from the journal, and the claim is
+     "reported while locked, not yet checked" until the chain shows its
+     penalty spending what the file's penalty spends.
 Every process asserts that no node-error line appears, except where the case
 is about one.
 """
@@ -220,12 +231,23 @@ def channel_cases(exe, work, logs, procs):
     hkey = hc.wait_for(r"host key=([0-9a-f]{66})").group(1)
     port = hc.wait_for(r"listening address=127\.0\.0\.1:(\d+)").group(1)
 
-    def start_member(name):
-        p = Proc(name, [exe, "--data-dir", os.path.join(work, "member-ch"), "--role", "member", "--name", "memberch",
-                        "--no-chain", "--no-interface", "--test-commands", "--reconnect-ms", "100",
-                        "--connect", "%s@127.0.0.1:%s" % (hkey, port)], logs, stdin=True)
+    # SL2-D1: the member's key store stand-in (KB and the store record),
+    # outside its data folder, as the OS key store is
+    key_store = os.path.join(work, "member-ch-keystore")
+    os.makedirs(key_store, exist_ok=True)
+
+    def start_member(name, *extra, locked=False, store=True):
+        args = [exe, "--data-dir", os.path.join(work, "member-ch"), "--role", "member", "--name", "memberch",
+                "--no-chain", "--no-interface", "--test-commands", "--reconnect-ms", "100",
+                "--connect", "%s@127.0.0.1:%s" % (hkey, port)] + list(extra)
+        if store:
+            args += ["--test-key-store", key_store]
+        if locked:
+            args += ["--test-stay-locked"]
+        p = Proc(name, args, logs, stdin=True)
         procs.append(p)
-        check(p.wait_for(r"connected peer=%s" % peer_id(hkey), timeout=20) is not None, "13: %s connects" % name)
+        if not locked:
+            check(p.wait_for(r"connected peer=%s" % peer_id(hkey), timeout=20) is not None, "13: %s connects" % name)
         return p
 
     mc = start_member("member-ch")
@@ -335,6 +357,8 @@ def channel_cases(exe, work, logs, procs):
         return txid
 
     first = breach(mc, "running")
+    check(mc.count(r"pfile-append n=0 count=1 record_count=1") == 1,
+          "15: the member's S3 entry went to its penalty file, the store record's count raised after it")
     no_node_error(mc, "member after the channel cases")
     no_node_error(hc, "host after the channel cases")
     mc.stop()
@@ -349,7 +373,103 @@ def channel_cases(exe, work, logs, procs):
     check(rs.get("member_balance") == "0", "13: still no member balance after the restart")
     no_node_error(mr, "restarted member")
     mr.stop()
+    locked_cases(exe, work, start_member, chan, funding, revoked, latest, mk, first)
     hc.stop()
+
+
+def locked_cases(exe, work, start_member, chan, funding, revoked, latest, mk, first):
+    """Case 15 (SL2-D1): the locked watcher, from the penalty file alone."""
+    pfile = os.path.join(work, "member-ch", "watch.gzp")
+    check(os.path.exists(pfile) and os.path.getsize(pfile) > 57 + 69,
+          "15: the unlocked member wrote its penalty file (one entry for the revoked commitment 0)")
+
+    def spend(p, outpoint, vout, spender):
+        mark = p.mark()
+        p.send("chain-spend %s %d %s" % (internal(outpoint), vout, internal(spender)))
+        p.wait_for(r"lwatch-test-chain-spend vout=%d" % vout, start=mark, timeout=10)
+        time.sleep(0.3)
+        return mark
+
+    # 15a. Locked, with the key store: the breach answered from the file -----
+    lk = start_member("member-ch-locked", locked=True)
+    st = lk.wait_for(r"lwatch state=(\S+) reason=(\S+) channels=(\d+) entries=(\d+)", timeout=20)
+    check(st is not None and st.groups() == ("watcher_locked", "null", "1", "1"),
+          "15: locked, the watcher runs from the penalty file: one channel, one entry (%s)" % ((st.groups() if st else None),))
+    check(lk.count(r"wallet state=unlocked") == 0 and lk.count(r"chan-resumed") == 0,
+          "15: the wallet stays locked: no journal read, no channel engine")
+    check(lk.wait_for(r"lwatch-watch-outpoint txid=%s vout=0" % internal(funding), timeout=5) is not None,
+          "15: the locked watcher watches the channel output")
+    # long past the end date: a revoked commitment stays valid until the channel output is spent (D2B-13)
+    lk.send("tip 900000")
+    lk.wait_for(r"lwatch-test-tip height=900000", timeout=5)
+    mark = spend(lk, funding, 0, latest)
+    check(lk.count(r"lwatch-penalty", start=mark) == 0 and lk.count(r"test-broadcast-raw", start=mark) == 0,
+          "15: the host's latest commitment (not revoked): no penalty while locked")
+    mark = spend(lk, funding, 0, revoked)
+    pen = lk.wait_for(r"lwatch-penalty target=0 txid=(\w+) spends=(\w+):(\d+) in=(\d+) out=(\d+) fee=(\d+) sent=1",
+                      start=mark, timeout=10)
+    raw = lk.wait_for(r"test-broadcast-raw len=\d+ hex=([0-9a-f]+)", start=mark, timeout=10)
+    claim = lk.wait_for(r"lwatch-claim written=(\d) txid=(\w+)", start=mark, timeout=10)
+    check(pen is not None and raw is not None, "15: locked, past E, the revoked commitment 0 is answered with its penalty")
+    if pen and raw:
+        txid, ins, outs, vsize = parse_tx(bytes.fromhex(raw.group(1)))
+        vin, vout_v, fee = int(pen.group(4)), int(pen.group(5)), int(pen.group(6))
+        check(txid == pen.group(1) == first and ins == [(revoked, int(pen.group(3)))],
+              "15: it is the same penalty the unlocked member sent, spending the revoked commitment's output")
+        check(outs == [(vout_v, bytes.fromhex(mk["payout"]))] and vin == vout_v + fee and vout_v > 0 and
+              fee == -(-CH_PENALTY_RATE * vsize // 1000),
+              "15: it pays only the member's payout script: %d of %d sat, fee %d" % (vout_v, vin, fee))
+    check(claim is not None and claim.group(1) == "1" and pen is not None and claim.group(2) == pen.group(1),
+          "15: the watcher's log holds the claim, written while locked")
+    lk.stop()
+
+    # 15b. The loss with the watcher off: no key store, nobody watches -------
+    off = start_member("member-ch-locked-off", locked=True, store=False)
+    st = off.wait_for(r"lwatch state=(\S+) reason=(\S+)", timeout=20)
+    check(st is not None and st.groups() == ("nobody_locked", "no_key_store"),
+          "15: without a key store the locked status says nobody watches, no_key_store")
+    mark = off.mark()   # nothing reads the report: no watcher runs
+    off.send("chain-spend %s 0 %s" % (internal(funding), internal(revoked)))
+    time.sleep(1.0)
+    check(off.count(r"lwatch-penalty", start=mark) == 0 and off.count(r"test-broadcast-raw", start=mark) == 0,
+          "15: the loss: the revoked commitment on chain while locked gets no penalty; the host keeps "
+          "the channel's to_local after its delay")
+    off.stop()
+
+    # 15c. A short file (cut back to its header): used for what it holds, said -
+    keep = open(pfile, "rb").read()
+    with open(pfile, "wb") as f:
+        f.write(keep[:57 + 69])
+    sh = start_member("member-ch-locked-short", locked=True)
+    st = sh.wait_for(r"lwatch state=(\S+) reason=(\S+) channels=(\d+) entries=(\d+) file_count=(\d+) "
+                     r"record_count=(\d+)", timeout=20)
+    check(st is not None and st.groups() == ("watcher_locked", "penalty_file_short", "0", "0", "0", "1"),
+          "15: a file shorter than the store record's count: watcher_locked, penalty_file_short (%s)" %
+          ((st.groups() if st else None),))
+    sh.stop()
+
+    # 15d. Unlocked: the file rebuilt from the journal; the claim not a fact
+    # until the chain shows its penalty -----------------------------------------
+    un = start_member("member-ch-unlocked")
+    check(un.wait_for(r"pfile-rebuilt from=journal entries=1 ok=1", timeout=20) is not None and
+          un.wait_for(r"pfile state=ok count=1 record_count=1 journal=1", timeout=20) is not None,
+          "15: the unlocked start rebuilds the short file from the journal")
+    ld = un.wait_for(r"lwatch-claim-loaded kind=1 n=0 penalty=(\w+) written_while_locked=1 chain_checked=0 "
+                     r"shown=reported_while_locked_not_checked", timeout=20)
+    check(ld is not None and pen is not None and ld.group(1) == pen.group(1),
+          "15: at unlock the claim is shown as reported while locked, not yet checked")
+    if pen:
+        mark = un.mark()
+        # the penalty's outpoint spent by something else: still not a fact
+        un.send("chain-spend %s %s %s 1" % (internal(revoked), pen.group(3), "cd" * 32))
+        time.sleep(0.5)
+        check(un.count(r"lwatch-claim-checked", start=mark) == 0, "15: another spender proves nothing")
+        un.send("chain-spend %s %s %s 1" % (internal(revoked), pen.group(3), internal(pen.group(1))))
+        check(un.wait_for(r"lwatch-claim-checked n=0 penalty=%s written_while_locked=1 chain_checked=1 shown=fact" %
+                          pen.group(1), start=mark, timeout=10) is not None,
+              "15: the chain shows the penalty confirmed, spending what the file's penalty spends: a fact")
+    no_node_error(un, "member unlocked after the locked run")
+    un.stop()
 
 
 def main():

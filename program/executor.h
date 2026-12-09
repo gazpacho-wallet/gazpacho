@@ -24,6 +24,7 @@
 #include "datadir.h"
 #include "gzp.h"
 #include "keys.h"
+#include "lwatch.h"
 #include "net.h"
 #include "notify.h"
 #include "pchain.h"
@@ -76,6 +77,8 @@ typedef struct {
     void *sign_mem;              /* gz_node_sign_size() bytes, the signing engine's, made once per process */
     void *chan;                  /* test build: the channel port's signer (chan_signer.h), made once per process */
     int test_locked_once;        /* tests: --test-lock-after-drop has locked */
+    gzp_pfile_t *pf;             /* the member's penalty file (pfile.h), or NULL: off */
+    gzp_lwatch_t *lw;            /* the locked watcher, run while locked after a lock (lwatch.h) */
     gz_tree_crypto_t tree_crypto;  /* the signing engine's builders' provider (tree.h) */
     gz_runner_t runner;
     gz_runner_slot_t rslots[GZP_RUNNER_SLOTS];
