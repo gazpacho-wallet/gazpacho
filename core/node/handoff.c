@@ -178,6 +178,8 @@ static gz_status_t bracket_end(gz_node_t *c, gz_action_list_t *out)
         st = gz_c_bug(c, ENG_NODE);
     }
     if (st == GZ_OK) st = gz_c_postprocess(c, c->bracket_from, c->bracket_handoff, out);
+    /* The activity ledger: each act's entry into the act's own save, once the saves are final. */
+    if (st == GZ_OK) st = gz_act_bracket(c, c->bracket_from, out);
     c->bracket_on = 0;
     return st;
 }
