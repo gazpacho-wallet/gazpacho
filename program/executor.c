@@ -34,6 +34,7 @@
 
 #include "gazpacho/command.h"
 #include "gazpacho/envelope.h"
+#include "gazpacho/exit_engine.h"
 #include "gazpacho/funding.h"
 #include "gazpacho/tree_import.h"
 #include "executor.h"
@@ -1394,6 +1395,7 @@ void gzp_exec_close_storage(gzp_exec_t *ex)
     ex->store_open = 0;
 }
 
+
 int gzp_exec_incarnation(gzp_exec_t *ex, int number)
 {
     char err[200] = "";
@@ -1530,8 +1532,8 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     if (!ex->sign_mem && !(ex->sign_mem = malloc(gz_node_sign_size()))) abort();
     cfg.sign_mem = ex->sign_mem;
     cfg.sign_mem_size = gz_node_sign_size();
-    /* The exit engines' memory (P4: leaving alone), the same way; zeroed at each start, which
-     * rebuilds every exit from the journal. */
+    /* The exit engines' memory (P4: leaving alone; P5: the host's recovery), the same way; zeroed at each
+     * start, which rebuilds every exit from the journal. */
     if (!ex->exit_mem && !(ex->exit_mem = malloc(gz_node_exit_size()))) abort();
     memset(ex->exit_mem, 0, gz_node_exit_size());
     cfg.exit_mem = ex->exit_mem;
@@ -1539,6 +1541,15 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     cfg.tip = (uint32_t)ex->opt->tip;
     cfg.host_funding = GZ_HOST_FUNDING_AUTO;
     cfg.wallet = ex->wallet_port; /* the host's coins (wport.h; P4.6) */
+    /* The host's role of the same exit table (spec/exit.md 6.8; P5 step 4): a host that funds plans each
+     * factory's recovery before it signs the funding (D33), so every funding host has it. */
+    if (cfg.host && ex->wallet_port) {
+        cfg.exit_slots = GZ_NODE_EXIT_SLOTS;
+        /* The exit port (P5 step 5): the signer holds each live factory's tree again at every start, from the
+         * journal's exit_hold, and signs the sweeps; the wallet gives the destination (exitport.h). */
+        gzp_exitport_start(&ex->exitport, ex->net->secp, ex->keys, ex->wport);
+        cfg.exit_port = &ex->exitport.port;
+    }
     cfg.funding_burial = ex->funding_burial; /* the wallet port was opened with the same B */
     cfg.member_signing = (gz_member_signing_t)ex->opt->member_signing; /* until the load: gz_node_member_signing */
     ex->member_signing = -1;
@@ -1625,6 +1636,9 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
             ev.kind = GZ_EVENT_CHAIN;
             ev.u.chain.kind = GZ_CHAIN_NEW_TIP;
             ev.u.chain.height = ex->chain->tip.height;
+            /* with its hash: the tip-synced that follows names it, and an engine that compares the two (the
+             * exit engine) would drop the sync and wait for the next block (P5 step 6) */
+            memcpy(ev.u.chain.block_hash, ex->chain->tip.hash, 32);
             gzp_log("chain-tip told height=%u", ex->chain->tip.height);
             deliver(ex, &ev);
             drain(ex);
@@ -1650,5 +1664,7 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
 wipe:
     if (ex->node) OPENSSL_cleanse(ex->node, gz_node_size());
     if (ex->sign_mem) OPENSSL_cleanse(ex->sign_mem, gz_node_sign_size());
+    if (ex->exit_mem) OPENSSL_cleanse(ex->exit_mem, gz_node_exit_size());
+    gzp_exitport_end(&ex->exitport);
     return rc;
 }
