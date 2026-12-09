@@ -24,7 +24,7 @@ typedef struct {
 
 /* The composite's own exit records (journal.md 9.1; exit.md 3.4), beside core/exit's. */
 #define GZ_XS_REC_DEST 0x00070014u   /* exit_destination: 0 scope, 2 the receive index */
-#define GZ_XS_REC_HOLD 0x0007001au   /* exit_hold (TENTATIVE): the tree's build inputs (exit.md 6.8) */
+#define GZ_XS_REC_HOLD 0x00070024u   /* exit_hold (TENTATIVE): the tree's build inputs (exit.md 6.8); 0x0007001a is payouts_held */
 
 typedef struct {
     /* Hold the factory's tree in the signer (gz_sg_sweep_hold): `in` the build

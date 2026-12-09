@@ -264,7 +264,7 @@ class Shim:
         os.replace(tmp, self.control_file)
 
     def control(self, **kv):
-        """Set (or, with None, clear) control fields: package, hide, freeze_at, mempool_min, refuse."""
+        """Set (or, with None, clear) control fields: package, hide, freeze_at, mempool_min, refuse, lie."""
         for k, v in kv.items():
             if v is None:
                 self.ctl.pop(k, None)
@@ -294,6 +294,13 @@ class Shim:
         left = [] if txid is None else [t for t in self.ctl.get("refuse", []) if t != txid]
         self.control(refuse=left or None)
 
+    def lie(self, txid, depth):
+        """This server claims txid confirmed `depth` deep, with a forged Merkle branch."""
+        self.control(lie=dict(self.ctl.get("lie", {}), **{txid: depth}))
+
+    def unlie(self):
+        self.control(lie=None)
+
     def set_package(self, on):
         self.control(package=bool(on))
 
@@ -305,6 +312,7 @@ class Shim:
         """(status, text, headers) of one GET, or POST when body is given."""
         data = None if body is None else (body if isinstance(body, bytes) else body.encode())
         req = urllib.request.Request(self.url + path, data=data, method="GET" if body is None else "POST")
+        req.add_header("X-Gz-Probe", "test")   # logged as by=test: not a program's request
         if body is not None:
             req.add_header("Content-Type", ctype)
         try:

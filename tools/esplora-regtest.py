@@ -12,8 +12,9 @@ its watches, its broadcasts and the wallet's coins then meet a real chain.
 Listens on 127.0.0.1 only, on a port the system picks, written to
 LISTEN_PORT_FILE. Reads the RPC cookie of the regtest node in BITCOIN_DATADIR.
 With GZ_ESPLORA_LOG set to a file name, one line per GET is appended to it:
-the time, the client's port, the wait for the lock, the time taken, the
-status and the path (what a chain worker asked, and when).
+the time, the client's port, the operator, "by=test" for a request the test
+itself sent (header X-Gz-Probe: test), the wait for the lock, the time taken,
+the status and the path (what a chain worker asked, and when).
 With GZ_ESPLORA_THROTTLE set to N:W, it throttles as a public server does:
 a GET beyond N in the last W seconds, from any client, is answered 429 Too
 Many Requests (program_chain_throttle; signet run 2's preparation).
@@ -46,6 +47,15 @@ Options (docs/SLICE-1.5-PLAN.md, P7):
       "freeze_at": H               the tip stays at height H: no block above
                                    H is served, and what confirmed above it
                                    is unconfirmed (S13 step 2)
+      "lie": {"<txid>": D, ...}    for each txid this server does not show
+                                   confirmed: /tx/T/status claims it
+                                   confirmed D blocks deep (in the real block
+                                   at its tip - D + 1), and
+                                   /tx/T/merkle-proof gives a forged branch to
+                                   that block, of its real depth, which does
+                                   not reach its root (S13 step 0: a server
+                                   that lies). A hidden txid is hidden, not
+                                   lied about
       "mempool_min": R             the mempool minimum this server reports,
                                    in sat/vB, whatever the node's (S7 run d)
                                    at /v1/fees/recommended (minimumFee, the
@@ -95,6 +105,7 @@ class Control:
         self.stamp = None
         self.package, self.hide, self.freeze_at, self.mempool_min = PACKAGE_DEFAULT, set(), None, None
         self.refuse = set()
+        self.lie = {}
 
     def refresh(self):
         """Reads the control file again when its contents changed (compared by
@@ -130,6 +141,10 @@ class Control:
                 raise ValueError("freeze_at is not a height")
             if mempool_min is not None and (isinstance(mempool_min, bool) or not isinstance(mempool_min, (int, float))):
                 raise ValueError("mempool_min is not a number")
+            lie = c.get("lie", {})
+            if not isinstance(lie, dict) or not all(isinstance(t, str) and isinstance(d, int) and
+                                                    not isinstance(d, bool) and d >= 1 for t, d in lie.items()):
+                raise ValueError("lie is not an object of txids to depths of at least 1")
         except (UnicodeDecodeError, ValueError) as e:
             sys.stderr.write("esplora-regtest: control file refused (%s); the last good one stays%s" % (e, chr(10)))
             return
@@ -137,6 +152,7 @@ class Control:
         self.hide = {t.lower() for t in hide}
         self.refuse = {t.lower() for t in refuse}
         self.freeze_at = freeze_at
+        self.lie = {t.lower(): d for t, d in lie.items()}
         self.mempool_min = None if mempool_min is None else float(mempool_min)
 
 
@@ -255,6 +271,17 @@ def hidden(txid):
     return txid.lower() in CTL.hide
 
 
+def lied_height(txid):
+    """The height --control lie claims txid confirmed at, or None: only for a
+    transaction this server does not otherwise show confirmed."""
+    txid = txid.lower()
+    d = CTL.lie.get(txid)
+    if d is None or hidden(txid) or seen_height(IDX.tx_height.get(txid)) is not None:
+        return None
+    h = top() - d + 1
+    return h if h >= 0 else None
+
+
 def spends():
     """Every spend this server shows, chain then mempool: hidden spenders left out."""
     moutputs, mspent = IDX.mempool()
@@ -340,6 +367,8 @@ def answer(path, body=None):
             except RuntimeError:
                 return 404, "text/plain", b"Transaction not found"
         if p[2] == "status":
+            if lied_height(txid) is not None:
+                return 200, "application/json", json.dumps(status(lied_height(txid))).encode()
             if txid in IDX.tx_height and not hidden(txid):
                 return 200, "application/json", json.dumps(status(IDX.tx_height[txid])).encode()
             return 200, "application/json", b'{"confirmed":false}'
@@ -357,6 +386,16 @@ def answer(path, body=None):
             return 200, "application/json", json.dumps({"spent": True, "txid": s[0], "vin": s[1],
                                                         "status": status(s[2])}).encode()
         if p[2] == "merkle-proof":
+            lh = lied_height(txid)
+            if lh is not None:
+                # A branch of the block's real depth at a position inside it (not the
+                # coinbase's, when there is another), of made-up siblings: it passes
+                # every shape check and hashes to no block's root.
+                n = rpc("getblock", IDX.hashes[lh], 1)["nTx"]
+                depth = (n - 1).bit_length()
+                fake = [dsha(bytes.fromhex(txid) + b"lie" + bytes([k])).hex() for k in range(depth)]
+                return 200, "application/json", json.dumps({"block_height": lh, "merkle": fake,
+                                                            "pos": 1 if n > 1 else 0}).encode()
             h = seen_height(IDX.tx_height.get(txid))
             if h is None or hidden(txid):
                 return 404, "text/plain", b"Transaction not found"
@@ -454,9 +493,10 @@ class H(BaseHTTPRequestHandler):
         log = os.environ.get("GZ_ESPLORA_LOG")
         if log:
             with open(log, "a") as f:
-                f.write("%.3f port=%d%s wait=%.3f took=%.3f code=%d %s%s" % (
-                    t0, self.client_address[1], " op=" + NAME if NAME else "", t1 - t0, time.time() - t1,
-                    r[0], self.path, chr(10)))
+                f.write("%.3f port=%d%s%s wait=%.3f took=%.3f code=%d %s%s" % (
+                    t0, self.client_address[1], " op=" + NAME if NAME else "",
+                    " by=test" if self.headers.get("X-Gz-Probe") == "test" else "",
+                    t1 - t0, time.time() - t1, r[0], self.path, chr(10)))
 
     def do_POST(self):
         n = int(self.headers.get("Content-Length", "0"))

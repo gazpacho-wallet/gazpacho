@@ -77,7 +77,7 @@ static void test_constants(void)
         0x0001001c,   /* seat_key (K1, journal.md 9.1): a member's journal holds one after its first ready */
         0x00010020,   /* watch_dropped (journal.md 9.1; re-reviews of #137, round 4) */
         /* Exit and Watch (journal.md 9.1): the types the host's exit engines write (P5 step 4). */
-        0x00070002, 0x00070004, 0x00070006, 0x0007000c, 0x00070010, 0x00070012, 0x00070014, 0x00070016, 0x0007001a, 0x00080002,
+        0x00070002, 0x00070004, 0x00070006, 0x0007000c, 0x00070010, 0x00070012, 0x00070014, 0x00070016, 0x00070024, 0x00080002,
         /* Local API, area 0x000d (journal.md 9): the Slice 1 rows (F6). */
         0x000d0002, 0x000d0004, 0x000d0006, 0x000d0008, 0x000d000a, 0x000d000c, 0x000d000e, 0x000d0010, 0x000d0012, 0x000d0014, 0x000d0016, 0x000d0024};
     for (size_t i = 0; i < sizeof known / sizeof known[0]; i++)
