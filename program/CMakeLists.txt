@@ -446,6 +446,11 @@ if(Python3_Interpreter_FOUND)
   set_tests_properties(program_diag_chain_reorg PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
   # DG-T1's planted-bypass mutants: a message below gzp_net_send and a batch without do_save
   # must each fail exactly the check that exists to find it.
+  # DG-T14: diag/ left, deleted, cut or replaced between two runs gives the same journal records,
+  # factory messages and engine actions.
+  add_test(NAME program_diag_not_input
+    COMMAND ${GZP_PY} ${GZP_T}/diag_not_input.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/diag_not_input)
+  set_tests_properties(program_diag_not_input PROPERTIES TIMEOUT 300)
   add_test(NAME program_diag_bypass
     COMMAND ${GZP_PY} ${GZP_T}/diag_bypass.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/diag_bypass)
   set_tests_properties(program_diag_bypass PROPERTIES TIMEOUT 300)
