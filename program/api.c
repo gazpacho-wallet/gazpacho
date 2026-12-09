@@ -418,6 +418,10 @@ static int call(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *err, int
         if (c->path_id && gzp_activity_one(&a->activity, w, c->path_id)) return 200;
         gz_api_err_set(err, "not_found", NULL, NULL);
         return 404;
+    case GZ_API_C_LEAVE_PROGRESS:
+        if (gzp_api_exit_progress_json(a, w, c->path_id) == 200) return 200;
+        gz_api_err_set(err, "no_such_factory", NULL, NULL);
+        return 404;
     case GZ_API_C_FACTORY:
     case GZ_API_C_FACTORY_DATES:
         gz_api_err_set(err, "not_found", NULL, NULL);

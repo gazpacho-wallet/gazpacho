@@ -404,6 +404,8 @@ static gz_status_t sg_outcome(void *ctx, const gz_sign_outcome_t *o, gz_action_l
     c->sg_touched |= 1u << i;
     /* Funding, after the lobby's save and in the same bracket: the host applies H1's verdict (AUTO signs,
      * saves, broadcasts); a member starts to watch the funding from its ack (P4.6). */
+    /* A member's exit plan, from its ack: the lobby and the round are held now (crypto re-check of #135). */
+    if (!c->cfg.host && o->kind == GZ_SIGN_OUTCOME_FUNDING) gz_xs_want_plan(c, o->scope);
     if (c->fund_on && o->kind == GZ_SIGN_OUTCOME_FUNDING)
         return c->cfg.host ? gz_fd_apply(c, o->scope, out) : gz_fd_member_acked(c, o, out);
     return GZ_OK;
