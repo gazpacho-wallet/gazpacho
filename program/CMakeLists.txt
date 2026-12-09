@@ -369,6 +369,12 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_slice15_blind
     COMMAND ${GZP_PY} ${GZP_T}/slice15.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/slice15_blind "" --blind)
   set_tests_properties(program_slice15_blind PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+  # Slice 1.5 plan S2 (depths 2 and 3) and S3 on regtest: a member leaves alone with the host
+  # stopped, its sibling after it; the host's root sweep at E - 5 through the test tool until
+  # P5's recover command lands; every satoshi through tools/chain-ledger.py.
+  add_test(NAME program_slice15_s23
+    COMMAND ${GZP_PY} ${GZP_T}/slice15_s23.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/slice15_s23)
+  set_tests_properties(program_slice15_s23 PROPERTIES TIMEOUT 2400 SKIP_RETURN_CODE 77)
   # Slice 1.5 plan S12 on regtest (X-2): the package-endpoint probe; a zero-fee version-3 parent
   # refused alone and accepted with its anchor-only child; the host's signed root kickoff sent
   # with its anchor-only child as one package to a 1 sat/vB node. Through gz-chain-test.
