@@ -6642,6 +6642,109 @@ static void test_attention_list_full(void)
     w_free(1);
 }
 
+/* The hostile suite's fund_late at the node (safety-rule.md section 2 and C11's late branch). The funding engine's seat
+ * question (fd_seat_open) answers 1 only while the member's lobby slot of the scope is open and seated: 0 for another
+ * scope, and 0 once the member left. A member's Abandoned factory (whole tree held, its time checks passing) whose
+ * funding is buried late, through the node's own loop: with the seat open, Live late (fund-report kind 4), the round
+ * resolved Live in the journal and the lobby Active; with the seat closed first, funded, not live: the round resolved
+ * funded-not-live (round_ended outcome 6, out of the C7 set), a line with why 2 (left), and the person's attention item
+ * funded_not_live ("att_nl_" and the funding txid's first 8 bytes) naming the funding txid and why. */
+static void test_fund_late_node(void)
+{
+    for (int closed = 0; closed < 2; closed++) {
+        terms_t t;
+        uint8_t other[32];
+        const uint32_t ack_tip = 1000;
+        w_reset();
+        w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+        w_node_engine(1, 1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+        w_node(2, 2, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+        w_node(3, 3, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+        for (int n = 0; n <= 3; n++) CHECK(w_start(n) == GZ_OK);
+        make_terms(&t, 3, 3, 11);
+        CHECK(host_open(&t, 0) == 200);
+        for (int n = 1; n <= 3; n++) CHECK(member_join(n, &t) == 200);
+        w_run(60000, 500);
+        gz_node_t *c = N[1].n;
+        CHECK(c->sign_on && c->fund_on && slot(1, &t) != NULL);
+        if (!c->fund_on || !slot(1, &t)) { w_free(3); return; }
+        int (*seat)(void *, const uint8_t[32]) = c->fund->cfg.hooks.seat_open;
+        memset(other, 0x5e, 32);
+        CHECK(seat != NULL && seat(c, t.scope) == 1 && seat(c, other) == 0);   /* RULE-NODE:SEAT_SLOT_OPEN */
+        /* the member's round of the lobby, Abandoned after its ack, and its factory, Abandoned and still watched */
+        gz_sign_round_t *r = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 1];
+        memset(r, 0, sizeof *r);
+        memset(r->id, 0xe7, 32);
+        r->state = GZ_SIGN_ROUND_ABANDONED; r->ack_tip = ack_tip;
+        memcpy(r->def.outer_digest, t.scope, 32);
+        memset(r->def.funding_txid, 0xf7, 32); r->def.funding_vout = 0;
+        r->def.n_participants = 4; r->me = 1;
+        gz_fund_factory_t *x = NULL;
+        for (size_t k = 0; k < GZ_FUND_MAX_FACTORIES && !x; k++)
+            if (!c->fund->fac[k].used) x = &c->fund->fac[k];
+        CHECK(x != NULL);
+        if (!x) { w_free(3); return; }
+        memset(x, 0, sizeof *x);
+        x->used = 1; x->seq = 77; x->state = GZ_FUND_ST_ABANDONED; x->watching = 1;
+        memcpy(x->scope, t.scope, 32); memset(x->funding.txid, 0xf7, 32);
+        x->amount = 200000; x->script[0] = 0x51; x->script[1] = 0x20; memset(x->script + 2, 0x7d, 32);
+        x->ack_tip = ack_tip; x->deadline_blocks = 36; x->deadline = ack_tip + 36;
+        x->end_height = 100000; x->own_depth = 2; x->whole_tree = 1; x->exit = gz_exit_signet();
+        x->has_tree = 1;
+        {   /* its funding txid watched for the funding engine, as its WATCH action asks (watches.c) */
+            gz_action_t wa;
+            memset(&wa, 0, sizeof wa);
+            wa.kind = GZ_ACTION_WATCH_TX;
+            memset(wa.u.watch_tx.txid, 0xf7, 32);
+            wa.u.watch_tx.depth = gz_exit_signet().B;
+            CHECK(gz_watch_note(c, &wa, ENG_FUNDING) == 1);
+            c->fund->n_watches++;
+        }
+        if (closed) {   /* the person leaves: the seat is closed before the burial */
+            h_arg_t lv[1] = {{12, t.scope, 32}};
+            CHECK(w_cmd(1, GZ_CMD_LOBBY_LEAVE, lv, 1) == 200);
+            w_run(2000, 100);
+            CHECK(seat(c, t.scope) == 0);                                                  /* RULE-NODE:SEAT_HELD */
+        }
+        size_t mark = N[1].n_log, ended0 = 0, ended1 = 0;
+        for (size_t bb = 0; bb < N[1].n_batches; bb++)
+            for (size_t k = 0; k < N[1].batches[bb].n; k++) ended0 += N[1].batches[bb].recs[k].type == GZ_SIGN_REC_ROUND_ENDED;
+        {   /* buried at 1042, past its deadline 1036 */
+            gz_event_t ev;
+            memset(&ev, 0, sizeof ev);
+            ev.kind = GZ_EVENT_CHAIN;
+            ev.u.chain.kind = GZ_CHAIN_TX_CONFIRMED;
+            memset(ev.u.chain.txid, 0xf7, 32);
+            ev.u.chain.confirmations = gz_exit_signet().B;
+            ev.u.chain.height = ack_tip + 40;
+            CHECK(w_event(1, &ev) == GZ_OK);
+        }
+        ex_tip(ack_tip + 40 + gz_exit_signet().B);
+        w_run(2000, 100);
+        for (size_t bb = 0; bb < N[1].n_batches; bb++)
+            for (size_t k = 0; k < N[1].batches[bb].n; k++) ended1 += N[1].batches[bb].recs[k].type == GZ_SIGN_REC_ROUND_ENDED;
+        CHECK(ended1 == ended0 + 1);                                                       /* the journal agrees, once */
+        CHECK(gz_fund_scope_state(c->fund, t.scope, NULL) == (closed ? GZ_FUND_SCOPE_DEAD : GZ_FUND_SCOPE_LIVE));
+        wview_t *w = view_of(1, GZ_VIEW_ATTENTION, "att_nl_f7f7f7f7f7f7f7f7");
+        if (!closed) {
+            CHECK(said(1, mark, "fund-report") == 1 && said(1, mark, " kind=4") == 1 && said(1, mark, "funded-not-live") == 0);
+            CHECK(r->state == GZ_SIGN_ROUND_LIVE);                                         /* RULE-NODE:NOT_LIVE_RESOLVED */
+            CHECK(member_round(1, &t) == GZ_LOBBY_ACTIVE);                                 /* RULE-NODE:LATE_LIVE_ACTIVE */
+            CHECK(w == NULL);
+        } else {
+            gz_bytes_t v;
+            CHECK(said(1, mark, " kind=5") == 1 && said(1, mark, "funded-not-live scope=") == 1 && said(1, mark, " why=2") == 1);
+            CHECK(r->state == GZ_SIGN_ROUND_NOT_LIVE);                                     /* RULE-NODE:NOT_LIVE_RESOLVED */
+            CHECK(w && !w->gone && vf8(w, GZ_VAT_CODE) == GZ_ATT_FUNDED_NOT_LIVE);          /* RULE-NODE:NOT_LIVE_TOLD */
+            CHECK(vf(w, GZ_VAT_WHY, &v) && v.len == 1 && v.data[0] == GZ_FUND_NL_LEFT);
+            CHECK(vf(w, GZ_VAT_FUNDING_TXID, &v) && v.len == 32 && v.data[0] == 0xf7 && v.data[31] == 0xf7);
+        }
+        memset(r, 0, sizeof *r);
+        no_errors(3);
+        w_free(3);
+    }
+}
+
 /* Review of #133: a member's round given up and taken up again, the node's half (the signing tests take
  * each trigger: a bad result, the step timeout, the host's abort). Member 1 holds attempt 1 Signed; the
  * host's signed round_abort makes it Unfinished and its lobby hears Retry for the check it holds. The
@@ -6795,6 +6898,8 @@ static void test_revived_round_live(void)
         memcpy(r->def.participants[0].contribution_key, l.remote.key, 33);
         memcpy(r->def.participants[me].contribution_key, l.local.key, 33);
         r->def.n_items = 1; r->have_final[0] = 1;
+        /* its one item signed by the host and this member: the whole tree as a member holds it (C11; messages.md 7.6) */
+        r->def.items[0].n_signers = 2; r->def.items[0].signers[0] = 0; r->def.items[0].signers[1] = me;
         memcpy(r->def.outer_digest, t.scope, 32);
         memcpy(r->check_id, g.check_id, 32);
         memcpy(r->def.funding_txid, ftxid, 32); r->def.funding_vout = 0; r->def.funding_amount = amount;
@@ -7455,6 +7560,7 @@ static void test_revived_round_live(void)
             memset(o->def.funding_txid, 0xf5, 32); memset(u->def.funding_txid, 0xf6, 32);
             u->def.funding_amount = amount; memcpy(u->def.funding_script, script, 34);
             u->def.n_items = 1; u->have_final[0] = 1;
+            u->def.items[0].n_signers = 2; u->def.items[0].signers[0] = 0; u->def.items[0].signers[1] = me;
             ex_forge(c, n0, GZ_SIGN_ROUND_FREE, 0xe8, 0xf5, (const uint8_t (*)[36])ein, 1);
             c->sign->n_exposures = n0 + 1;
             att_clear(1, t.scope);
@@ -8155,6 +8261,7 @@ int main(int argc, char **argv)
     test_exposure_dropped_lobby();
     test_attention_list_full();
     test_revived_round_live();
+    test_fund_late_node();
     test_hostile(events, seed);
     test_ready_over_limit();
     test_k1_factory_at_first_ready();
