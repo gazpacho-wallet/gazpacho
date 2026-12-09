@@ -134,11 +134,38 @@
     addr, msg, ui.actions(btn, again));
   }
 
+  /* 15.7: the host's speed-up output for fundings. Moves no coin, so no fresh sign-in. */
+  var SPEED_UP = {
+    auto: "When the funding's rate is low (up to 1 sat/vB): keep change that can speed it up (recommended)",
+    always: "Always keep change that can speed it up", never: "Never: the funding cannot be sped up if it gets stuck"
+  };
+  function hostingBox(setup) {
+    var msg = h("div", { id: "setup-msg" }), sel;
+    if (setup === null) {
+      return h("section", { class: "card", id: "hosting-setup" }, h("h2", {}, "Hosting: speeding up a stuck funding"),
+        h("p", { class: "mute" }, "This build sets it with the program's option --speed-up-output, not on this page."));
+    }
+    sel = h("select", { id: "speed-up-output" });
+    Object.keys(SPEED_UP).forEach(function (k) { sel.appendChild(h("option", { value: k, selected: setup.speed_up_output === k ? "" : null }, SPEED_UP[k])); });
+    var save = ui.button("Save", function () {
+      ui.run(save, msg, function () {
+        return api.call("PUT", "/host/setup", { based_on_version: setup.version, speed_up_output: sel.value }).then(function () {
+          ui.toast("Saved. It applies to the next funding.");
+          gz.app.redraw();
+        });
+      });
+    });
+    return h("section", { class: "card", id: "hosting-setup" }, h("h2", {}, "Hosting: speeding up a stuck funding"),
+      h("p", {}, "A funding that gets stuck can be sped up only through change it pays back to this wallet. Without it, a stuck funding waits for its deadline, and then the lobby ends and the members are released. The coins stay yours."),
+      h("div", { class: "field" }, h("label", { for: "speed-up-output" }, "Keep change to speed up a funding"), sel), msg, ui.actions(save));
+  }
+
   gz.screens.settings = {
     title: "Settings", nav: "settings", topics: ["status", "chain", "settings", "wallet"],
     render: function () {
       return Promise.all([api.get("/backup"), api.get("/wallet"), api.get("/settings/connections"),
-        api.get("/signing").catch(function () { return null; })]).then(function (r) {
+        api.get("/signing").catch(function () { return null; }),
+        api.get("/host/setup").catch(function (e) { if (e.code === "not_in_this_release") return null; throw e; })]).then(function (r) {
         var b = r[0].words || {}, s = gz.app.status || {}, wt = s.watching || {};
         return h("div", {},
           h("h1", {}, "Settings"),
@@ -151,6 +178,7 @@
             h("p", { class: "small mute" }, "Watching runs only while the app runs, unlocked. In this build nothing of yours is inside a factory, so there is nothing to take out.")),
           signingBox(r[3]),
           chainBox(r[2]),
+          hostingBox(r[4]),
           lockBox(s),
           s.interface && s.interface.peer_check === "unavailable" ? ui.notice("warn", "Other accounts on this computer can reach Gazpacho's page;", "your password is what keeps them out.") : null,
           h("p", {}, h("a", { href: "#/about" }, "About Gazpacho")));
