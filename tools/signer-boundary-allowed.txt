@@ -295,11 +295,13 @@ tests/lobby/test_lobby.c	secp256k1_schnorrsig_sign32	1
 # ---- END integration-slice1
 # ---- BEGIN tower (#184, #196): the watchtower holds its own key, never a wallet key, and
 # a member's tower session key and BOLT 8 link key are random and per tower (watchtower.md
-# 3.1, 3.4); none is derived from the seed. Growth needs the label signer-boundary-growth.
+# 3.1, 3.4); none is derived from the seed. twserve.c keeps the tower key for the listener in
+# mlock'd memory (s->secret). Growth needs the label signer-boundary-growth.
 core/tower/engine.c	secp256k1_keypair_create	3
 core/tower/engine.c	secp256k1_schnorrsig_sign32	2
 core/tower/member.c	secp256k1_ec_seckey_verify	1
 program/tower/client.c	secp256k1_ec_seckey_verify	1
 program/tower/twlink.c	secp256k1_ec_seckey_verify	1
+program/tower/twserve.c	hook:secret	1
 program/tower/twstore.c	secp256k1_ec_seckey_verify	1
 # ---- END tower
