@@ -169,8 +169,8 @@ static void test_sizes(void)
     CHECK(gz_node_exit_size() == GZ_NODE_EXIT_PLANS * sizeof(gz_xe_t));
     CHECK(GZ_NODE_EXIT_WATCHES == 4u * 3u * (8u + 2u));
     CHECK(GZ_NODE_MAX_WATCHES >= 2 * TE_MAX_WATCHES + GZ_NODE_MAX_SLOTS * TS_MAX_WATCHES +
-                                    GZ_NODE_FUNDING_WATCHES + GZ_NODE_EXIT_WATCHES);
-    CHECK(GZ_NODE_MAX_WATCHES <= 256);          /* the program's chain worker holds 256 */
+                                    GZ_NODE_FUNDING_WATCHES + GZ_NODE_EXIT_WATCHES + CHP_MAX_WATCHES);
+    CHECK(GZ_NODE_MAX_WATCHES <= 512);          /* the program's chain worker holds 512 (program/pchain.h) */
 }
 
 /* ---- 2. no exit memory: leave-alone answers 503 -------------------------- */

@@ -37,7 +37,7 @@
 #include "gazpacho/chain_http.h"
 #endif
 
-#define GZP_MAX_WATCHES 384   /* at least GZ_NODE_MAX_WATCHES (328, with the channel part's) */
+#define GZP_MAX_WATCHES 512   /* at least GZ_NODE_MAX_WATCHES (448: the exit engines' and the channel part's) */
 #define GZP_CHAIN_SERVERS 4
 /* Requests the worker refused as BUSY (or FULL, for a broadcast), kept and
  * asked again. One more is fatal for the incarnation. */
