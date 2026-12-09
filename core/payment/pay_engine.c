@@ -1,0 +1,273 @@
+/* The payment engine's node: the channel calls, the actions, the formulas
+ * (spec/payment.md; gazpacho/payment.h). Built on tentative owner decisions
+ * (2026-12-07); to be compared with the owner's final answers. */
+#include "pay_internal.h"
+
+#define PAY_MAGIC 0x70617931u   /* "pay1" */
+
+/* ---- formulas ---- */
+
+uint32_t gz_pay_final_delta(uint32_t n, uint32_t A, uint32_t B, uint32_t M)
+{
+    return (n + 1u) * A + (B ? B - 1u : 0u) + M;
+}
+
+uint32_t gz_pay_invoice_c(uint32_t n, uint32_t A, uint32_t B, uint32_t M)
+{
+    return gz_pay_final_delta(n, A, B, M) + A;   /* FINAL_SLACK = A (PM-D9) */
+}
+
+uint32_t gz_pay_in_delta(uint32_t n_payer, uint32_t A, uint32_t B, uint32_t M_host)
+{
+    return (n_payer + 2u) * A + (B ? B - 1u : 0u) + M_host;
+}
+
+uint32_t gz_pay_fwd_delta_min(uint32_t d_max, uint32_t A, uint32_t B, uint32_t M_host)
+{
+    return (d_max + 5u) * A + (B ? B - 1u : 0u) + M_host;
+}
+
+uint64_t gz_pay_fee_msat(uint64_t amt_out_msat, uint32_t base_msat, uint32_t ppm)
+{
+    /* amounts are below 2^51 msat (21e6 BTC), ppm below 2^32: no overflow
+     * once split */
+    return (uint64_t)base_msat + (amt_out_msat / 1000000u) * ppm + ((amt_out_msat % 1000000u) * ppm) / 1000000u;
+}
+
+/* ---- helpers ---- */
+
+int pay_ct_eq(const uint8_t *a, const uint8_t *b, size_t n)
+{
+    uint8_t d = 0;
+    size_t i;
+    for (i = 0; i < n; i++) d |= (uint8_t)(a[i] ^ b[i]);
+    return d == 0;
+}
+
+static void out_reset(gz_pay_out_t *out) { out->n = 0; }
+
+void pay_save(gz_pay_out_t *out, uint32_t ch, uint32_t records)
+{
+    gz_pay_act_t *a;
+    if (out->n == GZ_PAY_MAX_ACT) return;
+    a = &out->act[out->n++];
+    memset(a, 0, sizeof *a);
+    a->kind = GZ_PAY_ACT_SAVE;
+    a->ch = ch;
+    a->records = records;
+}
+
+gz_pay_in_t *pay_in_find(gz_pay_t *p, uint32_t ch, uint64_t id)
+{
+    uint32_t i;
+    for (i = 0; i < GZ_PAY_MAX_IN; i++)
+        if (p->p.in[i].used && p->p.in[i].ch == ch && p->p.in[i].id == id) return &p->p.in[i];
+    return NULL;
+}
+
+int pay_ch_live(const gz_pay_t *p, uint32_t ch)
+{
+    const gz_che_t *e;
+    if (ch >= p->cfg.n_ch) return 0;
+    e = p->cfg.ch[ch].e;
+    return e && !e->p.failed && !e->p.stopped && !e->p.reest && e->p.own_n != GZ_CHE_NONE;
+}
+
+static int attach(gz_pay_t *p, uint32_t ch, gz_pay_wire_t *w)
+{
+    (void)p;
+    (void)ch;
+    w->has_onion = 1;
+    return 0;   /* the payer's and the host's onions: SL2-C2, SL2-C3a */
+}
+
+void pay_take(gz_pay_t *p, uint32_t ch, uint16_t fail_code, gz_pay_out_t *out)
+{
+    uint32_t i;
+    for (i = 0; i < p->scratch.n && out->n < GZ_PAY_MAX_ACT; i++) {
+        const gz_che_act_t *c = &p->scratch.act[i];
+        gz_pay_act_t *a = &out->act[out->n++];
+        memset(a, 0, sizeof *a);
+        a->ch = ch;
+        if (c->kind == GZ_CHE_ACT_SAVE) {
+            a->kind = GZ_PAY_ACT_SAVE;
+            a->records = c->records;
+            continue;
+        }
+        a->kind = GZ_PAY_ACT_SEND;
+        a->w.m = c->msg;
+        if (c->msg.type == GZ_CHE_MSG_ADD && !attach(p, ch, &a->w)) {
+            /* no onion for it: sent without one, the receiver fails it back */
+            a->w.has_onion = 0;
+            memset(a->w.onion, 0, sizeof a->w.onion);
+        }
+        if (c->msg.type == GZ_CHE_MSG_FAIL) {
+            gz_pay_in_t *r = pay_in_find(p, ch, c->msg.id);
+            a->w.fail_code = fail_code ? fail_code : (r && r->fail_code ? r->fail_code : GZ_PAY_F_TEMPORARY_CHANNEL_FAILURE);
+        }
+    }
+    memset(&p->scratch, 0, sizeof p->scratch);
+}
+
+int pay_fail_back(gz_pay_t *p, uint32_t ch, uint64_t id, uint16_t code, gz_pay_out_t *out)
+{
+    gz_pay_in_t *r;
+    if (!pay_ch_live(p, ch)) return 0;
+    if (gz_che_fail(p->cfg.ch[ch].e, id, &p->scratch) != GZ_CHE_OK) {
+        memset(&p->scratch, 0, sizeof p->scratch);
+        return 0;
+    }
+    r = pay_in_find(p, ch, id);
+    if (r) {
+        r->state = GZ_PAY_IN_FAILING;
+        r->fail_code = code;
+    }
+    pay_take(p, ch, code, out);
+    return 1;
+}
+
+/* ---- the node ---- */
+
+gz_pay_err_t gz_pay_init(gz_pay_t *p, const gz_pay_config_t *cfg)
+{
+    uint32_t i;
+    if (!p || !cfg || (cfg->role != GZ_CH_SIDE_HOST && cfg->role != GZ_CH_SIDE_MEMBER) || cfg->n_ch == 0 ||
+        cfg->n_ch > GZ_PAY_MAX_CH || !cfg->onion.build || !cfg->onion.peel || !cfg->random.secret)
+        return GZ_PAY_E_ARG;
+    for (i = 0; i < cfg->n_ch; i++) {
+        const gz_pay_chan_t *c = &cfg->ch[i];
+        if (!c->e || c->e->cfg.role != cfg->role || c->A == 0 || c->B == 0) return GZ_PAY_E_ARG;
+    }
+    memset(p, 0, sizeof *p);
+    p->cfg = *cfg;
+    p->p.magic = PAY_MAGIC;
+    p->p.role = (uint8_t)cfg->role;
+    return GZ_PAY_OK;
+}
+
+gz_pay_err_t gz_pay_restore(gz_pay_t *p, const gz_pay_config_t *cfg, const gz_pay_persist_t *saved)
+{
+    gz_pay_err_t r;
+    if (!saved || saved->magic != PAY_MAGIC || !cfg || saved->role != (uint8_t)cfg->role) return GZ_PAY_E_ARG;
+    r = gz_pay_init(p, cfg);
+    if (r != GZ_PAY_OK) return r;
+    p->p = *saved;
+    return GZ_PAY_OK;
+}
+
+void gz_pay_set_env(gz_pay_t *p, uint32_t tip, uint64_t now)
+{
+    if (!p) return;
+    p->tip = tip;
+    p->now = now;
+}
+
+/* An incoming payment irrevocably committed with no record (the table was
+ * full when it arrived): failed back, never kept (PM-13). */
+static void orphans(gz_pay_t *p, gz_pay_out_t *out)
+{
+    gz_ch_side_t them = p->cfg.role == GZ_CH_SIDE_HOST ? GZ_CH_SIDE_MEMBER : GZ_CH_SIDE_HOST;
+    uint32_t k, i;
+    for (k = 0; k < p->cfg.n_ch; k++) {
+        const gz_che_t *e = p->cfg.ch[k].e;
+        if (!pay_ch_live(p, k)) continue;
+        for (i = 0; i < e->p.n_upd; i++) {
+            const gz_che_upd_t *u = &e->p.upd[i];
+            gz_che_htlc_t info;
+            if (u->kind != GZ_CHE_ADD || u->from != (uint8_t)them || pay_in_find(p, k, u->id)) continue;
+            if (!gz_che_htlc(e, them, u->id, &info) || !info.irrevocable || info.removal || info.refused) continue;
+            pay_fail_back(p, k, u->id, GZ_PAY_F_TEMPORARY_CHANNEL_FAILURE, out);
+        }
+    }
+}
+
+/* What the node does next, after any call: each role's rules (payment.md 9). */
+static void step(gz_pay_t *p, gz_pay_out_t *out)
+{
+    orphans(p, out);
+    if (p->cfg.role == GZ_CH_SIDE_MEMBER) pay_payee_step(p, out);
+}
+
+/* An incoming update_add_htlc taken into the log: its onion kept with it
+ * (payment_in, saved in the S2 batch that commits it at the latest). */
+static void on_add(gz_pay_t *p, uint32_t ch, const gz_pay_wire_t *w)
+{
+    gz_che_htlc_t info;
+    gz_pay_in_t *r = pay_in_find(p, ch, w->m.id);
+    uint32_t i;
+    if (!gz_che_htlc(p->cfg.ch[ch].e, p->cfg.role == GZ_CH_SIDE_HOST ? GZ_CH_SIDE_MEMBER : GZ_CH_SIDE_HOST, w->m.id,
+                     &info) ||
+        info.refused)
+        return;
+    for (i = 0; !r && i < GZ_PAY_MAX_IN; i++)
+        if (!p->p.in[i].used) r = &p->p.in[i];
+    if (!r) return;   /* full: no record, so it is failed back (pay_*_step) */
+    memset(r, 0, sizeof *r);
+    r->used = 1;
+    r->state = GZ_PAY_IN_NEW;
+    r->ch = ch;
+    r->id = w->m.id;
+    memcpy(r->hash, w->m.hash, 32);
+    r->amount = w->m.amount;
+    r->cltv = w->m.cltv;
+    if (w->has_onion) memcpy(r->onion, w->onion, GZ_PAY_ONION_LEN);
+}
+
+gz_pay_err_t gz_pay_recv(gz_pay_t *p, uint32_t ch, const gz_pay_wire_t *w, gz_che_err_t *che, gz_pay_out_t *out)
+{
+    gz_che_err_t r;
+    if (che) *che = GZ_CHE_OK;
+    if (!p || !w || !out || ch >= p->cfg.n_ch) return GZ_PAY_E_ARG;
+    out_reset(out);
+    r = gz_che_recv(p->cfg.ch[ch].e, &w->m, &p->scratch);
+    if (r != GZ_CHE_OK) {
+        if (che) *che = r;
+        pay_take(p, ch, 0, out);
+        step(p, out);
+        return GZ_PAY_E_CHANNEL;
+    }
+    pay_take(p, ch, 0, out);
+    switch (w->m.type) {
+    case GZ_CHE_MSG_ADD: on_add(p, ch, w); break;
+    default: break;
+    }
+    step(p, out);
+    return GZ_PAY_OK;
+}
+
+gz_pay_err_t gz_pay_commit(gz_pay_t *p, uint32_t ch, gz_pay_out_t *out)
+{
+    gz_che_err_t r;
+    if (!p || !out || ch >= p->cfg.n_ch) return GZ_PAY_E_ARG;
+    out_reset(out);
+    r = gz_che_commit(p->cfg.ch[ch].e, &p->scratch);
+    if (r != GZ_CHE_OK) {
+        memset(&p->scratch, 0, sizeof p->scratch);
+        return r == GZ_CHE_E_STATE ? GZ_PAY_E_STATE : GZ_PAY_E_CHANNEL;
+    }
+    pay_take(p, ch, 0, out);
+    step(p, out);
+    return GZ_PAY_OK;
+}
+
+gz_pay_err_t gz_pay_reconnect(gz_pay_t *p, uint32_t ch, gz_pay_out_t *out)
+{
+    gz_che_err_t r;
+    if (!p || !out || ch >= p->cfg.n_ch) return GZ_PAY_E_ARG;
+    out_reset(out);
+    r = gz_che_reconnect(p->cfg.ch[ch].e, &p->scratch);
+    if (r != GZ_CHE_OK) {
+        memset(&p->scratch, 0, sizeof p->scratch);
+        return GZ_PAY_E_CHANNEL;
+    }
+    pay_take(p, ch, 0, out);
+    return GZ_PAY_OK;
+}
+
+gz_pay_err_t gz_pay_tick(gz_pay_t *p, gz_pay_out_t *out)
+{
+    if (!p || !out) return GZ_PAY_E_ARG;
+    out_reset(out);
+    step(p, out);
+    return GZ_PAY_OK;
+}

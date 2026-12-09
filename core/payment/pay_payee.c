@@ -1,0 +1,233 @@
+/* SL2-C1, the payee (spec/payment.md PM-2, PM-3, PM-14, PM-16, PM-17; P1,
+ * P5): the invoice, its record before it is returned, the final-hop checks,
+ * and the release record (the channel's S4) before update_fulfill_htlc.
+ * Built on tentative owner decisions (2026-12-07); to be compared with the
+ * owner's final answers. */
+#include "pay_internal.h"
+
+static uint64_t channel_sat(const gz_che_t *e) { return e->cfg.base.funding_amount - e->cfg.base.payout_reserve; }
+
+/* The member's balance with every update applied, and its pending incoming
+ * payments (as the channel engine's tally, from the public log). */
+static void receivable(const gz_che_t *e, uint64_t *bal, uint64_t *pin)
+{
+    uint64_t plus = 0, minus = 0;
+    uint32_t i, j;
+    *pin = 0;
+    for (i = 0; i < e->p.n_upd; i++) {
+        const gz_che_upd_t *u = &e->p.upd[i];
+        uint8_t rem = 0;
+        if (u->kind != GZ_CHE_ADD || u->refused) continue;
+        for (j = 0; j < e->p.n_upd; j++) {
+            const gz_che_upd_t *x = &e->p.upd[j];
+            if ((x->kind == GZ_CHE_FULFILL || x->kind == GZ_CHE_FAIL) && x->from != u->from && x->id == u->id) rem = x->kind;
+        }
+        if (u->from == GZ_CH_SIDE_MEMBER && rem != GZ_CHE_FAIL) minus += u->amount;
+        if (u->from == GZ_CH_SIDE_HOST && rem == GZ_CHE_FULFILL) plus += u->amount;
+        if (u->from == GZ_CH_SIDE_HOST && !rem) *pin += u->amount;
+    }
+    *bal = e->p.member_base + plus >= minus ? e->p.member_base + plus - minus : 0;
+}
+
+gz_pay_err_t gz_pay_invoice(gz_pay_t *p, uint32_t ch, uint64_t amount_msat, uint64_t expires_in_s,
+                            gz_pay_invoice_t *inv, uint8_t *why, gz_pay_out_t *out)
+{
+    const gz_pay_chan_t *c;
+    gz_pay_inv_t *r = NULL;
+    uint64_t bal, pin, amt, room;
+    uint32_t i;
+    if (why) *why = GZ_PAY_WHY_NONE;
+    if (!p || !inv || !out || p->cfg.role != GZ_CH_SIDE_MEMBER || ch >= p->cfg.n_ch || amount_msat == 0 ||
+        amount_msat % 1000u != 0 || expires_in_s == 0)
+        return GZ_PAY_E_ARG;
+    out->n = 0;
+    memset(inv, 0, sizeof *inv);
+    c = &p->cfg.ch[ch];
+    amt = amount_msat / 1000u;
+    /* PM-3: L1 (a design-2 factory past the gate) */
+    if (!c->design2 || !c->e->cfg.gate_passed) {
+        if (why) *why = GZ_PAY_WHY_NO_CHANNEL;
+        return GZ_PAY_E_REFUSED;
+    }
+    /* PM-2: only on a path whose transactions all carry nSequence 1 */
+    if (!c->path_seq1) {
+        if (why) *why = GZ_PAY_WHY_PATH_DELAY;
+        return GZ_PAY_E_REFUSED;
+    }
+    /* PM-3: L2, L2a, L5 at the time of issue (above_receivable) */
+    receivable(c->e, &bal, &pin);
+    room = channel_sat(c->e);
+    if (c->e->cfg.host_reserve) room = room > c->e->cfg.host_reserve ? room - c->e->cfg.host_reserve : 0;
+    if (!c->e->env.copy_any && room > gz_che_unprotected_max(c->e)) room = gz_che_unprotected_max(c->e);
+    if (bal + pin + amt > room) {
+        if (why) *why = GZ_PAY_WHY_ABOVE_RECEIVABLE;
+        return GZ_PAY_E_REFUSED;
+    }
+    for (i = 0; i < GZ_PAY_MAX_INV && !r; i++)
+        if (!p->p.inv[i].used) r = &p->p.inv[i];
+    if (!r) {   /* an expired, unpaid invoice's slot is reused */
+        for (i = 0; i < GZ_PAY_MAX_INV && !r; i++)
+            if (p->p.inv[i].state == GZ_PAY_INV_OPEN && p->now >= p->p.inv[i].expires_at) r = &p->p.inv[i];
+    }
+    if (!r) return GZ_PAY_E_FULL;
+    memset(r, 0, sizeof *r);
+    /* PM-2: the preimage and payment_secret from the secret class */
+    if (p->cfg.random.secret(p->cfg.random.ctx, r->preimage, 32) != 0 ||
+        p->cfg.random.secret(p->cfg.random.ctx, r->secret, 32) != 0) {
+        memset(r, 0, sizeof *r);
+        return GZ_PAY_E_STATE;
+    }
+    gz_ch_sha256(r->preimage, 32, r->hash);
+    r->used = 1;
+    r->state = GZ_PAY_INV_OPEN;
+    r->ch = ch;
+    r->amount_msat = amount_msat;
+    r->c = gz_pay_invoice_c(c->n, c->A, c->B, c->M);
+    r->expires_at = p->now + expires_in_s;
+    /* the encoder omits c = 18 and the decoder defaults to it (PM-1): c is
+     * always above, and never below L8's delta plus FINAL_SLACK */
+    if (r->c <= 18u || r->c < gz_pay_final_delta(c->n, c->A, c->B, c->M) + c->A) {
+        memset(r, 0, sizeof *r);
+        return GZ_PAY_E_STATE;
+    }
+    memcpy(inv->hash, r->hash, 32);
+    memcpy(inv->secret, r->secret, 32);
+    inv->has_secret = 1;
+    inv->amount_msat = amount_msat;
+    inv->c = r->c;
+    inv->expires_at = r->expires_at;
+    memcpy(inv->payee_id, c->node_id, 33);
+    memcpy(inv->host_id, c->host_id, 33);
+    inv->scid = c->alias;
+    inv->fee_base_msat = c->fee_base_msat;
+    inv->fee_ppm = c->fee_ppm;
+    inv->cltv_expiry_delta = c->fwd_delta;
+    /* P1: the record, anchored, before the invoice is returned. Rule 1 off:
+     * returned first */
+    if (GZ_PAY_RULE(GZ_PAY_RULE_P1)) pay_save(out, ch, GZ_PAY_REC_INVOICE);
+    out->act[out->n].kind = GZ_PAY_ACT_RETURN;
+    out->act[out->n].ch = ch;
+    out->act[out->n].records = 0;
+    out->n++;
+    if (!GZ_PAY_RULE(GZ_PAY_RULE_P1)) pay_save(out, ch, GZ_PAY_REC_INVOICE);
+    return GZ_PAY_OK;
+}
+
+static gz_pay_inv_t *inv_find(gz_pay_t *p, uint32_t ch, const uint8_t hash[32])
+{
+    uint32_t i;
+    for (i = 0; i < GZ_PAY_MAX_INV; i++)
+        if (p->p.inv[i].used && p->p.inv[i].ch == ch && memcmp(p->p.inv[i].hash, hash, 32) == 0) return &p->p.inv[i];
+    return NULL;
+}
+
+/* PM-14 checks 2 to 6 on a payment irrevocably committed: 0, or the code
+ * it is failed back with. */
+static uint16_t final_checks(gz_pay_t *p, const gz_pay_in_t *r, gz_pay_inv_t **match)
+{
+    const gz_pay_chan_t *c = &p->cfg.ch[r->ch];
+    gz_pay_hop_t hop;
+    uint8_t next[GZ_PAY_ONION_LEN];
+    gz_pay_inv_t *inv;
+    uint16_t code;
+    *match = NULL;
+    /* L1 at release, and PM-2's path rule: fail back */
+    if (!c->design2 || !c->e->cfg.gate_passed || !c->path_seq1) return GZ_PAY_F_INCORRECT_OR_UNKNOWN;
+    /* 2: the onion, a final payload */
+    memset(&hop, 0, sizeof hop);
+    code = p->cfg.onion.peel(p->cfg.onion.ctx, r->ch, r->onion, r->hash, &hop, next);
+    if (code) return code;
+    if (!hop.final) return GZ_PAY_F_INVALID_ONION_PAYLOAD;
+    /* 3: an invoice of this channel, not expired, not paid or held by
+     * another payment */
+    inv = inv_find(p, r->ch, r->hash);
+    if (!inv || p->now >= inv->expires_at) return GZ_PAY_F_INCORRECT_OR_UNKNOWN;
+    if (GZ_PAY_RULE(GZ_PAY_RULE_ONCE) && inv->state != GZ_PAY_INV_OPEN &&
+        !(inv->state == GZ_PAY_INV_HELD && inv->held_id == r->id))
+        return GZ_PAY_F_INCORRECT_OR_UNKNOWN;
+    /* 4: payment_secret, in constant time */
+    if (GZ_PAY_RULE(GZ_PAY_RULE_SECRET) && (!hop.has_secret || !pay_ct_eq(hop.secret, inv->secret, 32)))
+        return GZ_PAY_F_INCORRECT_OR_UNKNOWN;
+    /* 5: the amounts, msat (no basic_mpp: total = amt_to_forward) */
+    if (hop.total_msat != hop.amt_msat) return GZ_PAY_F_INCORRECT_OR_UNKNOWN;
+    if (GZ_PAY_RULE(GZ_PAY_RULE_FINAL_AMT) && hop.amt_msat < inv->amount_msat) return GZ_PAY_F_INCORRECT_OR_UNKNOWN;
+    if (hop.amt_msat / 2u > inv->amount_msat || (hop.amt_msat / 2u == inv->amount_msat && hop.amt_msat % 2u))
+        return GZ_PAY_F_INCORRECT_OR_UNKNOWN;   /* PM-D7: above twice */
+    if (r->amount > UINT64_MAX / 1000u || r->amount * 1000u < hop.amt_msat) return GZ_PAY_F_FINAL_INCORRECT_AMOUNT;
+    /* 6: the expiry, L8 at the payee's own constants */
+    if (hop.cltv > r->cltv) return GZ_PAY_F_FINAL_INCORRECT_CLTV;
+    if ((uint64_t)r->cltv > (uint64_t)p->tip + GZ_PAY_CLTV_MAX) return GZ_PAY_F_INCORRECT_OR_UNKNOWN;
+    if (p->tip >= c->host_stop_credit ||
+        (uint64_t)r->cltv < (uint64_t)p->tip + gz_pay_final_delta(c->n, c->A, c->B, c->M))
+        return GZ_PAY_F_INCORRECT_OR_UNKNOWN;
+    *match = inv;
+    return 0;
+}
+
+static void in_free(gz_pay_in_t *r) { memset(r, 0, sizeof *r); }
+
+void pay_payee_step(gz_pay_t *p, gz_pay_out_t *out)
+{
+    uint32_t i;
+    for (i = 0; i < GZ_PAY_MAX_IN; i++) {
+        gz_pay_in_t *r = &p->p.in[i];
+        gz_pay_inv_t *inv;
+        gz_che_htlc_t info;
+        gz_che_t *e;
+        uint16_t code;
+        gz_che_err_t ce;
+        if (!r->used || r->ch >= p->cfg.n_ch) continue;
+        e = p->cfg.ch[r->ch].e;
+        if (!gz_che_htlc(e, GZ_CH_SIDE_HOST, r->id, &info) || info.refused) {
+            /* gone: forgotten before any commitment, or its removal is
+             * irrevocably committed (PM-17: credited now) */
+            inv = inv_find(p, r->ch, r->hash);
+            if (inv && inv->state != GZ_PAY_INV_OPEN && inv->held_id == r->id) {
+                if (r->state == GZ_PAY_IN_RELEASED && !info.present) inv->state = GZ_PAY_INV_PAID;
+                else if (r->state != GZ_PAY_IN_RELEASED) inv->state = GZ_PAY_INV_OPEN;
+            }
+            if (r->state == GZ_PAY_IN_RELEASED || r->state == GZ_PAY_IN_FAILING) pay_save(out, r->ch, GZ_PAY_REC_PAYMENT_IN);
+            in_free(r);
+            continue;
+        }
+        if (!pay_ch_live(p, r->ch) || !info.irrevocable) continue;
+        if (r->state == GZ_PAY_IN_FAILING) {   /* a fail a reconnection forgot: sent again */
+            if (!info.removal) pay_fail_back(p, r->ch, r->id, r->fail_code, out);
+            continue;
+        }
+        if (r->state == GZ_PAY_IN_RELEASED) {
+            /* a release on record whose fulfil a reconnection forgot: sent
+             * again, S4 first as before (payment.md 9) */
+            inv = inv_find(p, r->ch, r->hash);
+            if (info.removal || !inv) continue;
+            if (gz_che_fulfill(e, r->id, inv->preimage, &p->scratch) == GZ_CHE_OK) pay_take(p, r->ch, 0, out);
+            else memset(&p->scratch, 0, sizeof p->scratch);
+            continue;
+        }
+        code = final_checks(p, r, &inv);
+        if (!code) {
+            ce = gz_che_fulfill(e, r->id, inv->preimage, &p->scratch);
+            if (ce == GZ_CHE_OK) {
+                inv->state = GZ_PAY_INV_HELD;
+                inv->held_id = r->id;
+                r->state = GZ_PAY_IN_RELEASED;
+                /* P5: the release record (S4) is the channel engine's first
+                 * action, before update_fulfill_htlc; it carries the invoice */
+                if (p->scratch.n && p->scratch.act[0].kind == GZ_CHE_ACT_SAVE)
+                    p->scratch.act[0].records |= GZ_PAY_REC_PAYMENT_IN;
+                pay_take(p, r->ch, 0, out);
+                continue;
+            }
+            memset(&p->scratch, 0, sizeof p->scratch);
+            if (ce == GZ_CHE_E_WAIT) {   /* L9: the copy's acknowledgement; held meanwhile */
+                inv->state = GZ_PAY_INV_HELD;
+                inv->held_id = r->id;
+                continue;
+            }
+            if (ce != GZ_CHE_E_REFUSED || !gz_che_must_fail_back(e, r->id)) continue;
+            code = GZ_PAY_F_INCORRECT_OR_UNKNOWN;   /* L8, L1, L7 at release (7.4) */
+            if (inv->state == GZ_PAY_INV_HELD && inv->held_id == r->id) inv->state = GZ_PAY_INV_OPEN;
+        }
+        pay_fail_back(p, r->ch, r->id, code, out);
+    }
+}

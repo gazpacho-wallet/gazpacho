@@ -411,6 +411,30 @@ int gz_che_record_complete(const uint64_t *entries, size_t count, uint64_t guard
     return 1;
 }
 
+int gz_che_htlc(const gz_che_t *e, gz_ch_side_t from, uint64_t id, gz_che_htlc_t *info)
+{
+    gz_che_upd_t *a;
+    const gz_che_upd_t *r;
+    if (!info) return 0;
+    memset(info, 0, sizeof *info);
+    if (!e) return 0;
+    a = find_add((gz_che_t *)e, from, id);
+    if (!a) return 0;
+    info->present = 1;
+    info->other_signed = a->o_sig;
+    info->own_signed = a->m_sig;
+    info->irrevocable = (uint8_t)committed(a);
+    r = find_removal(e, a);
+    info->removal = r ? r->kind : 0;
+    info->refused = a->refused;
+    info->held = (uint8_t)held(e, a);
+    info->fail_back = a->fail_back;
+    info->amount = a->amount;
+    info->cltv = a->cltv;
+    memcpy(info->hash, a->hash, 32);
+    return 1;
+}
+
 int gz_che_must_fail_back(const gz_che_t *e, uint64_t id)
 {
     uint32_t i;
