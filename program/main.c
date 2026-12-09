@@ -634,6 +634,12 @@ int main(int argc, char **argv)
         gzp_usage();
         return 0;
     }
+    if (argc == 2 && !strcmp(argv[1], "--version")) {
+        /* diagnostics.md 3.2: the build default is said here; never on
+         * mainnet whatever it is (gzp_diag_default_on). */
+        printf("gazpacho 0.1.0 diagnostics_default=%s\n", gzp_diag_build_default() ? "on" : "off");
+        return 0;
+    }
     if ((rc = gzp_options_parse(&opt, argc, argv)) != 0) return rc;
     gzp_log_set_name(opt.name);
 #ifdef GZP_TEST_BUILD

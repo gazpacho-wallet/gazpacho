@@ -493,6 +493,9 @@ def main():
         check(code0 == 200 and g0.get("on") is False and g0.get("source") is None and g0.get("state") == "off" and
               g0.get("build_default") in ("on", "off"),
               "switch: GET settings says off (%s %s)" % (code0, g0))
+        ver = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=30)
+        check(ver.returncode == 0 and ver.stdout.strip().endswith("diagnostics_default=%s" % g0.get("build_default")),
+              "--version says the same build default as the settings (%r)" % ver.stdout.strip())
         code1, g1 = socket_call(sdir, runtime, "PATCH", "/settings/diagnostics", {"mode": "until_restart"})
         check(code1 == 200 and g1.get("on") is True and g1.get("source") == "person" and g1.get("until") is None and
               g1.get("state") in ("writing", "holding_until_unlock"),
