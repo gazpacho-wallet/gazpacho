@@ -90,8 +90,14 @@ w13-part-inner-kind-2 ## core/tower/wire.c ## if (p.inner_kind == GZ_TWW_K_PART 
 w14-blobs-cap ## core/tower/wire.c ## if (count > GZ_TWW_BLOBS_MAX_COUNT) return -1; ## (void)0;
 w15-blobs-trailing ## core/tower/wire.c ## if (off != len) return -1;\n    off = 2; ## off = 2;
 # the listener (3.4 "Limits at the tower", 11; TB-P3)
+s01-no-rate-limit ## program/tower/twserve.c ## allowed = gz_twrl_allow(s->rl, c->addr, now_ms()); ## allowed = gz_twrl_allow(s->rl, c->addr, now_ms()) || 1;
+s02-window-never-full ## program/tower/twserve.c ## if (s->count >= r->per_minute) return 0; ## (void)0;
+s03-sessions-per-connection ## program/tower/twserve.c ## (q.kind == GZ_TWW_K_SESSION_OPEN && ++opens > t->max_sessions_per_connection) ## (q.kind == GZ_TWW_K_SESSION_OPEN && ++opens > t->max_sessions_per_connection + 1000u)
+s04-connections-per-address ## program/tower/twserve.c ## conns_from(s, c->addr) < s->lim.max_conns_per_addr ## conns_from(s, c->addr) < s->lim.max_conns_per_addr + 1000u
+s05-init-chain-not-checked ## program/tower/twlink.c ## if (gz_ln_init_check(l->in, got, chain) != GZ_LN_OK) { ## if (0) {
 s06-wrong-network-session ## core/tower/serve.c ## if (q->network != t->network) { ## if (0) {
 s08-answer-kind-served ## core/tower/serve.c ## r = GZ_TW_R_BAD_REQUEST;   /* an answer kind, or one the tower does not take */ ## r = 0;
+s09-limited-request-served ## program/tower/twserve.c ## gz_tw_reject(q.kind, GZ_TW_R_RATE_LIMITED, &a);\n            pthread_mutex_lock(&s->mu); ## gz_tw_serve(s->e, &q, c->addr, c->prefix, &a, blobs, 2 + GZ_TWW_BLOB_MAX);\n            pthread_mutex_lock(&s->mu);
 #
 # the member's side (TB-M1, M3, M4, M5): watchtower.md 2.4, 2.4.1, 5, 6. Not listed, being
 # equivalent: the stored answer's blob_hash compare (the signature covers our own hash), the

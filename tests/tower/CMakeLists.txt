@@ -12,6 +12,12 @@ if(Python3_FOUND)
     COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/wire_table.py
             ${CMAKE_SOURCE_DIR}/spec/watchtower.md $<TARGET_FILE:test_tower_wire>)
 endif()
+# The listener over BOLT 8 on loopback (TB-P3).
+add_executable(test_tower_serve test_tower_serve.c)
+target_link_libraries(test_tower_serve PRIVATE gazpacho_tower_link)
+target_compile_options(test_tower_serve PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_test(NAME tower_serve COMMAND test_tower_serve)
+set_tests_properties(tower_serve PROPERTIES TIMEOUT 120)
 # The durable store: a crash at every write and sync; compaction; the key file rule.
 add_executable(test_tower_store test_tower_store.c)
 target_link_libraries(test_tower_store PRIVATE gazpacho_tower_store)

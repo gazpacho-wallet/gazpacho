@@ -4,7 +4,7 @@
 
 The tower (`spec/watchtower.md`) holds members' encrypted, pre-signed penalties and broadcasts them when a revoked state appears. It holds no key of anyone's coins. This folder packages it as a systemd template unit, one instance per network (`docs/design-2026-12/TOWER-BUILD.md` TB-P5, decisions register row 176).
 
-**Not yet:** the listener members connect to (TB-S1, TB-P3). Until it lands, this program follows the chain and answers breaches for the blobs in its store, and the test build (`gazpacho-tower-test`) takes requests from a spool folder. Do not deploy a public tower before TB-P3.
+**The listener** (TB-P3): `listen` in the configuration, BOLT 8 with the tower's key (`tower.pub` in the state folder; members pin it as `<key>@<address>:<port>`), the message type 47999 of `spec/watchtower.md` 3.4, and the limits per address and per connection. Open its port in the firewall; the node's RPC port stays closed. The test build (`gazpacho-tower-test`) also takes requests from a spool folder. **Deploying the public tower (TB-P6) waits for the coordinator's go.**
 
 ## Files
 

@@ -15,10 +15,12 @@
  * file (twstore.h). It refuses mainnet, a node on another network, and to run
  * as root.
  *
- * The member-facing listener (TB-P3: BOLT 8, the message type of TB-S1) is
- * not built yet. The test build (gazpacho-tower-test) takes requests from a
- * spool folder instead: <state>/inbox/NAME.req, answered in NAME.rep. That
- * path exists only in the test build. */
+ * The member-facing listener (TB-P3, twserve.h): BOLT 8 on `listen`, the
+ * tower's message type 47999 (watchtower.md 3.4), rate limits per connection
+ * and per address. Its threads and the watch loop share the engine under one
+ * lock. The test build (gazpacho-tower-test) also takes requests from a
+ * spool folder: <state>/inbox/NAME.req, answered in NAME.rep. That path
+ * exists only in the test build. */
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <errno.h>
@@ -35,7 +37,9 @@
 
 #include "gazpacho/tower.h"
 #include "twrpc.h"
+#include "twserve.h"
 #include "twstore.h"
+#include <pthread.h>
 
 /* ------------------------------------------------------------- config */
 
@@ -49,6 +53,9 @@ typedef struct config {
     uint32_t bury_depth;
     gz_tw_terms terms;
     int test_allow_root;
+    char listen_host[64];     /* numeric; empty: no listener */
+    uint16_t listen_port;
+    gz_twsrv_limits lim;
 } config;
 
 static int parse_u64(const char *v, uint64_t *out)
@@ -82,6 +89,7 @@ static int load_config(const char *path, config *c, char *why, size_t whylen)
     c->terms.max_sessions_per_addr = 64;
     c->terms.max_sessions_per_prefix = 256;
     c->terms.empty_session_expiry = 144;
+    gz_twsrv_default_limits(&c->lim);
     if (!f) {
         snprintf(why, whylen, "cannot read the configuration file");
         return -1;
@@ -102,6 +110,21 @@ static int load_config(const char *path, config *c, char *why, size_t whylen)
         else if (!strcmp(k, "state_dir")) snprintf(c->state_dir, sizeof c->state_dir, "%s", v);
         else if (!strcmp(k, "rpc_host")) snprintf(c->rpc.host, sizeof c->rpc.host, "%s", v);
         else if (!strcmp(k, "rpc_cookie")) snprintf(c->rpc.cookie_path, sizeof c->rpc.cookie_path, "%s", v);
+        else if (!strcmp(k, "listen")) {
+            /* numeric HOST:PORT (names are not looked up); an IPv6 host in brackets */
+            char *colon = strrchr(v, ':'), *end;
+            unsigned long p;
+            if (!colon || colon == v) goto bad;
+            *colon = 0;
+            p = strtoul(colon + 1, &end, 10);
+            if (*end || p > 65535) goto bad;
+            if (v[0] == '[' && colon[-1] == ']') {
+                colon[-1] = 0;
+                v++;
+            }
+            snprintf(c->listen_host, sizeof c->listen_host, "%s", v);
+            c->listen_port = (uint16_t)p;
+        }
         else if (!strcmp(k, "rpc_password") || !strcmp(k, "rpc_user")) {
             snprintf(why, whylen, "line %u: the node is reached by its cookie file only (rpc_cookie)", ln);
             fclose(f);
@@ -118,6 +141,11 @@ static int load_config(const char *path, config *c, char *why, size_t whylen)
         else if (!strcmp(k, "storage_reserve")) c->terms.storage_reserve = n;
         else if (!strcmp(k, "max_sessions_per_addr") && n) c->terms.max_sessions_per_addr = (uint32_t)n;
         else if (!strcmp(k, "max_sessions_per_prefix") && n) c->terms.max_sessions_per_prefix = (uint32_t)n;
+        else if (!strcmp(k, "max_sessions_per_connection") && n && n < 65536) c->terms.max_sessions_per_connection = (uint16_t)n;
+        else if (!strcmp(k, "rate_per_minute") && n && n <= 100000) c->lim.per_addr_per_minute = (unsigned)n;
+        else if (!strcmp(k, "requests_per_connection") && n) c->lim.per_conn_requests = (unsigned)n;
+        else if (!strcmp(k, "max_connections") && n && n <= 4096) c->lim.max_conns = (unsigned)n;
+        else if (!strcmp(k, "max_connections_per_addr") && n && n <= 4096) c->lim.max_conns_per_addr = (unsigned)n;
 #ifdef GZ_TOWER_TEST_BUILD
         else if (!strcmp(k, "test_allow_root")) c->test_allow_root = n == 1;
 #endif
@@ -159,10 +187,12 @@ bad:
 
 /* ---------------------------------------------------------------- log */
 
+static pthread_mutex_t log_mu = PTHREAD_MUTEX_INITIALIZER;
 static void logf_(const char *fmt, ...)
 {
     va_list ap;
     struct timespec ts;
+    pthread_mutex_lock(&log_mu);
     clock_gettime(CLOCK_REALTIME, &ts);
     printf("%lld.%03ld ", (long long)ts.tv_sec, ts.tv_nsec / 1000000);
     va_start(ap, fmt);
@@ -170,6 +200,12 @@ static void logf_(const char *fmt, ...)
     va_end(ap);
     putchar('\n');
     fflush(stdout);
+    pthread_mutex_unlock(&log_mu);
+}
+
+static void log_line(const char *line)
+{
+    logf_("%s", line);
 }
 
 /* ------------------------------------------------------- the chain view */
@@ -863,6 +899,19 @@ static int write_pub(const config *c, const gz_tw_engine *e)
     return rename(t, p);
 }
 
+static int write_port(const config *c, uint16_t port)
+{
+    char p[4200], t[4300];
+    FILE *f;
+    snprintf(p, sizeof p, "%s/tower.port", c->state_dir);
+    snprintf(t, sizeof t, "%s.tmp", p);
+    f = fopen(t, "w");
+    if (!f) return -1;
+    fprintf(f, "%u\n", (unsigned)port);
+    fclose(f);
+    return rename(t, p);
+}
+
 int main(int argc, char **argv)
 {
     config cfg;
@@ -873,6 +922,8 @@ int main(int argc, char **argv)
     uint8_t secret[32];
     size_t entries = 0;
     watch w;
+    gz_twsrv *srv = NULL;
+    static pthread_mutex_t elock = PTHREAD_MUTEX_INITIALIZER;
     char chain[32];
     uint32_t height;
     uint8_t best[32];
@@ -928,13 +979,14 @@ int main(int argc, char **argv)
     memset(&w, 0, sizeof w);
     w.cfg = &cfg;
     w.e = gz_tw_engine_new(secret, &cfg.terms, gz_tws_persist, store);
-    explicit_bzero(secret, sizeof secret);
     if (!w.e) {
+        explicit_bzero(secret, sizeof secret);
         fprintf(stderr, "gazpacho-tower: refused: bad key or terms\n");
         return 2;
     }
     gz_tw_engine_set_tip(w.e, height, best);
     if (gz_tws_load(store, w.e, &entries) != GZ_TWS_OK) {
+        explicit_bzero(secret, sizeof secret);
         fprintf(stderr, "gazpacho-tower: cannot read its store\n");
         return 3;
     }
@@ -949,6 +1001,19 @@ int main(int argc, char **argv)
     if (gz_twrpc_incremental_fee(&cfg.rpc, &w.incr)) w.incr = 1000;
     w.s = gz_tw_sched_new(cfg.bury_depth, w.incr);
     write_pub(&cfg, w.e);
+    /* the member-facing listener (TB-P3): its own threads, the engine only under elock */
+    if (cfg.listen_host[0]) {
+        srv = gz_twsrv_start(cfg.listen_host, cfg.listen_port, secret, cfg.net_id, w.e, &elock, &cfg.lim, log_line);
+        if (!srv) {
+            explicit_bzero(secret, sizeof secret);
+            fprintf(stderr, "gazpacho-tower: cannot listen on %s port %u\n", cfg.listen_host, (unsigned)cfg.listen_port);
+            return 3;
+        }
+        write_port(&cfg, gz_twsrv_port(srv));
+    } else {
+        logf_("no listen address: no member can reach this tower");
+    }
+    explicit_bzero(secret, sizeof secret);
 #ifdef GZ_TOWER_TEST_BUILD
     {
         char inbox[4200];
@@ -965,11 +1030,13 @@ int main(int argc, char **argv)
           (unsigned long long)w.incr, w.base);
     while (!stop_flag) {
         int f;
+        pthread_mutex_lock(&elock);
 #ifdef GZ_TOWER_TEST_BUILD
         serve_spool(&w);
 #endif
         f = follow(&w);
         if (f == -2) {
+            pthread_mutex_unlock(&elock);
             rc = 2;
             break;
         }
@@ -979,12 +1046,19 @@ int main(int argc, char **argv)
             tick(&w);
             w.dirty = 0;
         }
+        pthread_mutex_unlock(&elock);
         {
             struct timespec ts = {(time_t)(cfg.poll_ms / 1000), (long)(cfg.poll_ms % 1000) * 1000000L};
             nanosleep(&ts, NULL);
         }
     }
     logf_("stopping");
+    if (srv) {
+        unsigned long served = 0, limited = 0, refused = 0;
+        gz_twsrv_counts(srv, &served, &limited, &refused);
+        gz_twsrv_stop(srv);
+        logf_("listener stopped served=%lu rate_limited=%lu refused_connections=%lu", served, limited, refused);
+    }
     gz_tw_sched_free(w.s);
     gz_tw_engine_free(w.e);
     gz_tws_close(store);
