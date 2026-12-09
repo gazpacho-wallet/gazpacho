@@ -12,6 +12,7 @@
 #include <string.h>
 #include "gazpacho/view.h"
 #include "gazpacho/terms.h"
+#include "gazpacho/tree.h"
 
 static uint64_t wall(gz_node_t *c) { return c->ports.clock.now_ms(c->ports.clock.ctx); }
 
@@ -131,7 +132,21 @@ static void fit_of(const gz_terms_limits_t *l, const gz_terms_outer_t *o, const 
         *yours = l->min_lifetime && o->lifetime_blocks < l->min_lifetime ? l->min_lifetime : l->max_lifetime;
         return;
     case GZ_TT_CHANNEL: *yours = l->min_channel_sat; *offered = o->channel_sat; return;
-    case GZ_TT_FEERATE: *yours = l->max_tree_feerate; *offered = o->tree_feerate; return;
+    case GZ_TT_FEERATE:
+        *offered = o->tree_feerate;
+        /* the member's floor, max(100, min_tree_feerate), when R is below it; else its ceiling */
+        if (o->tree_feerate < gz_terms_floor(l))
+            *yours = gz_terms_floor(l);
+        else
+            *yours = l->max_tree_feerate;
+        return;
+    case GZ_TT_FIT_EXIT_COST: {
+        /* exit.md 5.10: the limit, and max(C_E, C_leave) at the member's planning rate (0: none computed) */
+        gz_exit_cost_t ec;
+        *yours = l->max_exit_cost;
+        *offered = gz_exit_cost(o, l->planning_feerate, &ec) ? gz_exit_cost_worst(&ec) : 0;
+        return;
+    }
     default: break;
     }
     for (uint8_t j = 0; j < l->n_max && j < GZ_TERMS_MAX_ADJ; j++)

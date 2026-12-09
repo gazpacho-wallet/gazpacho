@@ -163,6 +163,47 @@ int64_t gz_exit_unlock_by(int64_t E, uint32_t d, uint32_t n_missing, int tree_la
  * missing is at least funding_deadline + B + 1. */
 int gz_exit_signing_check(int64_t E, uint32_t d, int64_t funding_deadline, const gz_exit_consts_t *c);
 
+/* exit.md 5.10 (S3, 2026-12-08; register row 193; DESIGN-2-BUILD.md TM-3,
+ * TM-4): the member's worst-case exit cost, what it may itself pay above
+ * the pre-signed fees at a planning rate r to get what it is owed. Built on
+ * tentative owner decisions (2026-12-07). For a step of signed size V_t vB
+ * with its pre-signed fee f_t = ceil(R V_t / 1000), confirmed by a keyed
+ * child of V_c = 111 vB:
+ *   c_t(r)         = max(0, ceil(r (V_t + V_c) / 1000) - f_t)
+ * and with the worst pin (EXIT-FEES 1.2: a pinner's child of up to 1,000 vB,
+ * evicted at the incremental relay rate of 1 sat/vB), when the step needs a
+ * bump at r (f_t / V_t below r):
+ *   pin_t(r)       = ceil(r (V_t + 1000) / 1000) - f_t - 1
+ *   c_t pinned     = max(c_t, pin_t + ceil(1000 x V_c / 1000))
+ *   C_E(r)         = c_leaf(r) + c_channel_payout(r)   (167 and 124 vB: D2-5)
+ *   C_leave(r)     = the d + 2 tree steps of the path (the commitment's own
+ *                    cost is channel.md's and is not included yet)
+ * d is that of the deepest path the terms' shape table allows for any member
+ * count from the terms' minimum to their target (terms.md 4.1); C_leave is
+ * the largest over every member of every such count. Rates in sat/kvB. */
+#define GZ_EXIT_COST_CHILD_VB     111      /* V_c: the keyed child (EXIT-FEES 1.2's V_h) */
+#define GZ_EXIT_COST_PIN_VB       1000     /* TRUC's largest child: the pinner's */
+#define GZ_EXIT_COST_INCREMENTAL  1000     /* sat/kvB: EXIT-FEES 1.2's incremental relay rate */
+#define GZ_EXIT_PLANNING_DEFAULT  10000    /* r by default: 10 sat/vB (terms.md 9) */
+#define GZ_EXIT_PLANNING_MAX      100000000u   /* r at most 100,000 sat/vB */
+typedef struct {
+    uint64_t capacity_sat;      /* channel_sat: what the member is paid at E at least */
+    uint32_t exit_fee_rate;     /* R, the terms' rate (term 32) */
+    uint64_t planning_feerate;  /* r */
+    uint8_t depth;              /* d of the deepest path */
+    uint64_t host_prepaid_sat;  /* the pre-signed tree fees on the costliest path (exit.md 5.9's last column) */
+    uint64_t at_end_date_sat, at_end_date_pinned_sat;   /* C_E */
+    uint64_t leave_alone_sat, leave_alone_pinned_sat;   /* C_leave, without the commitment */
+} gz_exit_cost_t;
+/* c_t(r) of one step of `vsize` vB at R; with `pinned`, the evicting child's. */
+uint64_t gz_exit_step_cost(uint64_t R, uint64_t r, uint32_t vsize, int pinned);
+/* The figures for terms `o` at r (0: GZ_EXIT_PLANNING_DEFAULT). 1, or 0 with
+ * *out zeroed if no member count of the terms gives a tree, R or r is out of
+ * bounds (R 0 or above 1,000,000; r above GZ_EXIT_PLANNING_MAX). */
+int gz_exit_cost(const gz_terms_outer_t *o, uint64_t r, gz_exit_cost_t *out);
+/* max(C_E, C_leave) without a pin: what terms.md 9's max_exit_cost compares. */
+uint64_t gz_exit_cost_worst(const gz_exit_cost_t *c);
+
 /* ------------------------------------------------------------- the tree */
 
 enum { GZ_NODE_FIXED = 1, GZ_NODE_LEAF_KICKOFF = 2, GZ_NODE_LEAF_STATE = 3 };
@@ -223,6 +264,14 @@ typedef struct {
  * value is refused. */
 #define GZ_TREE_PROFILE_INTERIM 1
 #define GZ_TREE_PROFILE_D2      2
+
+/* The profile a Gazpacho member signs for a lobby's outer rules: INTERIM
+ * until a design-2 lobby profile exists (DESIGN-2-BUILD 4.1, H1 wired into
+ * the signing start). The node's signing check and what the program shows
+ * before joining (local-api 14.1 exit_cost, null unless D2) both follow it,
+ * so a person is never shown a design-2 end-date payout its node would not
+ * sign for (rev2nd194 M1). */
+uint8_t gz_tree_member_profile(const gz_terms_outer_t *o);
 /* Design 2's nSequence on every tree transaction and payout (owner decision 3). */
 #define GZ_TREE_D2_NSEQUENCE    1u
 
@@ -908,5 +957,68 @@ size_t gz_tree_record44(const uint8_t *tx, size_t len, uint8_t *out, size_t cap)
 int gz_tree_d2_digest(const gz_tree_t *t, const gz_payouts_t *ps, const uint8_t (*scripts)[34], const uint8_t chain[32],
                       const uint8_t funding_txid[32], uint32_t funding_vout, uint64_t funding_amount,
                       const gz_tree_participant_t *parts, size_t np, uint8_t *buf, size_t cap, uint8_t out[32]);
+
+/* ------------------------------------- design 2: the host's proposal (H1)
+ *
+ * Built on tentative owner decisions (2026-12-07); DESIGN-2-BUILD.md 4.1
+ * piece H1, terms.md 4.4 and 4.5, exit.md 3.3 and 5.9. The host's side of
+ * what gz_tree_member_check checks under the D2 profile: the funding with
+ * P(R) on every channel (gz_tree_params_profile with GZ_TREE_PROFILE_D2
+ * gives the amount to fund), the end height E placed after the wind-down,
+ * the members' payout scripts (record 64), the distribution (record 44) and
+ * one tier holding every tree transaction and every payout. */
+
+/* terms.md 4.5: E = tip + F + lifetime + wind-down + (B - 1) + S + (D + 3) A
+ * + M_host, so that the host can force every silent member out after the
+ * wind-down and sweep each forced member's spare liquidity (S blocks after
+ * its leaf transaction) before any payout is valid. With the signet
+ * constants and S = 144 that is 178, 184 and 190 blocks after the end of
+ * the wind-down at D = 1, 2, 3. `F` is the host's funding deadline in blocks,
+ * `S` the proposal's spare delay (0: 144). Returns 0 with no tip, B = 0, or
+ * an E that would be read as a Unix time (500,000,000 or more). */
+uint32_t gz_tree_d2_place_end(uint32_t tip, uint32_t F, const gz_terms_outer_t *o, uint8_t D, uint32_t S,
+                              const gz_exit_consts_t *c);
+
+typedef enum {
+    GZ_D2H_OK = 0,
+    GZ_D2H_ARGUMENT,        /* a NULL input, a participant count outside 4..257, no funding set */
+    GZ_D2H_TERMS,           /* the terms give no tree for this many members */
+    GZ_D2H_FEERATE,         /* R below 100 sat/kvB (terms.md 4.4): no Gazpacho member signs it */
+    GZ_D2H_FUNDING,         /* funding_amount is not R(root) with P(R) on every channel */
+    GZ_D2H_END,             /* no end height can be placed (gz_tree_d2_place_end gave 0) */
+    GZ_D2H_SCRIPTS,         /* a payout script that is not OP_1 0x20 <32 bytes>, or two equal */
+    GZ_D2H_TREE,            /* the rules build no tree from these inputs */
+    GZ_D2H_PAYOUTS,         /* the payouts cannot be built (above 230 members, short, dust) */
+    GZ_D2H_SELF_CHECK,      /* a member's own check of its path would refuse (the host's fail-closed check) */
+    GZ_D2H_BUFFER           /* a work buffer too small */
+} gz_d2h_err_t;
+
+typedef struct {
+    const gz_terms_outer_t *outer;      /* the lobby's frozen outer terms */
+    uint32_t tip;                       /* the host's counted tip at proposal time */
+    gz_exit_consts_t consts;            /* the host's: B, A, M_host (terms.md 4.5) */
+    uint32_t funding_deadline_blocks;   /* F */
+    uint32_t lstock_delay;              /* S; 0: GZ_TREE_LSTOCK_DEFAULT */
+    const uint8_t (*payout_scripts)[34];   /* one per member, member order: each from its ready */
+    const gz_tree_crypto_t *crypto;
+    /* Work space and results (large: heap). */
+    gz_tree_t *tree;                    /* the D2 tree the proposal builds */
+    gz_payouts_t *payouts;              /* its payouts, gz_tree_payouts' order */
+    uint8_t *rec44; size_t rec44_cap;   /* record 44: p->distribution points here */
+    uint8_t *buf; size_t buf_cap;       /* a payout's bytes, at least GZ_PAYOUT_TX_MAX */
+} gz_tree_d2_host_in_t;
+
+/* Fill the design-2 fields of `p`, whose purpose, terms, participants (host
+ * first) and funding (outpoint, amount, script, transaction) the caller has
+ * set: end height (gz_tree_d2_place_end at the deepest leaf), the anchors,
+ * R (the terms'), S, D, k, the layer fields, record 64 (the scripts, by
+ * pointer), record 44 (the distribution's lock time and outputs, into
+ * rec44) and one tier of every tree transaction and every payout. Before it
+ * returns GZ_D2H_OK it runs, for every member, the member's own checks of
+ * its payout path (gz_tree_d2_amounts, gz_tree_d2_tree_check,
+ * gz_tree_d2_payout_check), so the host never proposes a tree a Gazpacho
+ * member must refuse on those rows. On any refusal `p` may be partly
+ * written and must not be sent. */
+gz_d2h_err_t gz_tree_d2_propose(const gz_tree_d2_host_in_t *in, gz_tree_proposal_t *p);
 
 #endif

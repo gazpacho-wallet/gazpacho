@@ -568,3 +568,13 @@ drop-archive-not-loaded	core/signing/signing.c	same(x->scope, g[0].v, 32)) x->ar
 drop-archive-held-consulted	core/signing/signing.c	o->state != GZ_SIGN_ROUND_ABANDONED || archived_id(e, o->id)) continue;	o->state != GZ_SIGN_ROUND_ABANDONED) continue;
 drop-archive-exposed-consulted	core/signing/signing.c	x->state != GZ_SIGN_ROUND_ABANDONED || x->archived || (skip	x->state != GZ_SIGN_ROUND_ABANDONED || (skip
 drop-archive-any-lobby	core/signing/signing.c	if (x->archived || !x->has_scope || !same(x->scope, scope, 32) ||	if (x->archived || !x->has_scope ||
+# --- api.c and lobbyslot.c: the design-2 conditions (F1)
+f1-loosen-floor	core/node/api.c	        gz_terms_floor(b) < gz_terms_floor(a))	        0)
+f1-loosen-cost-raised	core/node/api.c	(!b->max_exit_cost || b->max_exit_cost > a->max_exit_cost || rate_of(b) < rate_of(a))	(!b->max_exit_cost || rate_of(b) < rate_of(a))
+f1-loosen-cost-rate	core/node/api.c	b->max_exit_cost > a->max_exit_cost || rate_of(b) < rate_of(a))	b->max_exit_cost > a->max_exit_cost)
+f1-cond-tail-zeros	core/node/lobbyslot.c	        if (!c->limits.min_tree_feerate && !c->limits.planning_feerate && !c->limits.max_exit_cost) return 0;\n	
+f1-cond-tail-dropped	core/node/lobbyslot.c	if ((n = base + (tail ? COND_TAIL : 0u)) > cap) return 0;	if ((n = base) > cap) return 0;
+# --- signslot.c: the member's floor at signing (rev2nd194 M2)
+m2-sign-floor-dropped	core/node/signslot.c	    cond->min_tree_feerate = gz_terms_floor(h->limits);\n	
+m2-floor-none-at-zero	core/tree/include/gazpacho/terms.h	if (!l || !l->min_tree_feerate) return 0;	if (!l) return 0;
+m2-floor-no-limits	core/node/signslot.c	cond->min_tree_feerate = gz_terms_floor(h->limits);	cond->min_tree_feerate = h->limits ? h->limits->min_tree_feerate : 0;

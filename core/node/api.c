@@ -30,6 +30,7 @@
 #include "internal.h"
 #include <string.h>
 #include "gazpacho/view.h"
+#include "gazpacho/tree.h"
 
 #define API_KEEP_MS (30ull * 24u * 3600u * 1000u) /* 7.4: 30 days after the object ended (proposed) */
 
@@ -947,6 +948,11 @@ static gz_status_t cmd_signing(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *o
     return result(c, cmd, 200, NULL, NULL, "{\"takes_effect\":\"next_start\"}", out);
 }
 
+static uint32_t rate_of(const gz_terms_limits_t *l)
+{
+    return l->planning_feerate ? l->planning_feerate : GZ_EXIT_PLANNING_DEFAULT;
+}
+
 /* What `to` loosens against `from` (13.2 `loosens`): the codes of view.h's
  * GZ_COND_L_*, increasing, each once, into `l` (room for 8 + GZ_TERMS_MAX_ADJ).
  * A limit at its "no limit" value (terms.h) is the loosest it can be. */
@@ -962,7 +968,10 @@ size_t gz_api_loosens(const gz_lobby_conditions_t *from, const gz_lobby_conditio
     if (b->min_lifetime < a->min_lifetime || (a->max_lifetime && (!b->max_lifetime || b->max_lifetime > a->max_lifetime)))
         l[n++] = GZ_TT_LIFETIME;
     if (b->min_channel_sat < a->min_channel_sat) l[n++] = GZ_TT_CHANNEL;
-    if (a->max_tree_feerate && (!b->max_tree_feerate || b->max_tree_feerate > a->max_tree_feerate)) l[n++] = GZ_TT_FEERATE;
+    /* Term 32: its ceiling raised or removed, or the floor max(100, min_tree_feerate) lowered (S3). */
+    if ((a->max_tree_feerate && (!b->max_tree_feerate || b->max_tree_feerate > a->max_tree_feerate)) ||
+        gz_terms_floor(b) < gz_terms_floor(a))
+        l[n++] = GZ_TT_FEERATE;
     /* An adjustable maximum raised, or no longer named (no limit). A type
      * named twice compares as its strictest (gz_terms_classify). */
     memset(adj, 0, sizeof adj);
@@ -980,6 +989,11 @@ size_t gz_api_loosens(const gz_lobby_conditions_t *from, const gz_lobby_conditio
     }
     for (int t = GZ_TT_FEERATE + 1; t < 256 && n < 8 + GZ_TERMS_MAX_ADJ; t++)
         if (adj[t]) l[n++] = (uint8_t)t;
+    /* The worst-case exit cost (exit.md 5.10), after every record type: its
+     * limit raised or removed, or the planning rate lowered under a limit. */
+    if (a->max_exit_cost && n < 8 + GZ_TERMS_MAX_ADJ &&
+        (!b->max_exit_cost || b->max_exit_cost > a->max_exit_cost || rate_of(b) < rate_of(a)))
+        l[n++] = GZ_TT_FIT_EXIT_COST;
     return n;
 }
 
