@@ -1,0 +1,91 @@
+/* Payment states (local-api.md 17; payment.md 10; SL2-C5), from the
+ * records alone. Built on tentative owner decisions (2026-12-07); to be
+ * compared with the owner's final answers. */
+#include "pay_internal.h"
+
+uint32_t gz_pay_go_on_chain_by(uint32_t h, uint32_t n, uint32_t A, uint32_t B, uint32_t M)
+{
+    uint64_t sub = (uint64_t)(B ? B - 1u : 0u) + (uint64_t)(n + 1u) * A + M;
+    return (uint64_t)h > sub ? (uint32_t)(h - sub) : 0u;
+}
+
+/* from `by` − A on, past its expected time */
+static int late(const gz_pay_t *p, uint32_t by, uint32_t A)
+{
+    return by && (uint64_t)p->tip + A >= by;
+}
+
+gz_pay_err_t gz_pay_view_sent(const gz_pay_t *p, const uint8_t request_id[GZ_PAY_REQ_LEN], gz_pay_view_t *v)
+{
+    uint32_t i;
+    if (!p || !request_id || !v) return GZ_PAY_E_ARG;
+    memset(v, 0, sizeof *v);
+    for (i = 0; i < GZ_PAY_MAX_OUTP; i++) {
+        const gz_pay_outp_t *o = &p->p.outp[i];
+        if (!o->used || memcmp(o->request_id, request_id, GZ_PAY_REQ_LEN) != 0) continue;
+        v->amount_msat = o->amt_out_msat;
+        if (o->state == GZ_PAY_OUT_DONE) {
+            v->state = GZ_PAY_ST_DONE;
+        } else if (o->state == GZ_PAY_OUT_FAILED) {
+            v->state = GZ_PAY_ST_FAILED;
+            v->why = o->why;
+            v->fail_code = o->fail_code;
+        } else {
+            v->back_by = o->h_in;
+            v->state = o->ch < p->cfg.n_ch && late(p, o->h_in, p->cfg.ch[o->ch].A) ? GZ_PAY_ST_STUCK : GZ_PAY_ST_PENDING;
+            v->may_need_chain = v->state == GZ_PAY_ST_STUCK;
+        }
+        return GZ_PAY_OK;
+    }
+    return GZ_PAY_E_STATE;
+}
+
+gz_pay_err_t gz_pay_view_received(const gz_pay_t *p, const uint8_t hash[32], gz_pay_view_t *v)
+{
+    uint32_t i;
+    const gz_pay_inv_t *inv = NULL;
+    const gz_pay_in_t *r = NULL;
+    if (!p || !hash || !v) return GZ_PAY_E_ARG;
+    memset(v, 0, sizeof *v);
+    for (i = 0; i < GZ_PAY_MAX_INV && !inv; i++)
+        if (p->p.inv[i].used && memcmp(p->p.inv[i].hash, hash, 32) == 0) inv = &p->p.inv[i];
+    if (!inv) return GZ_PAY_E_STATE;
+    v->amount_msat = inv->amount_msat;
+    if (inv->state == GZ_PAY_INV_PAID) {   /* PM-17: credited, the removal irrevocably committed */
+        v->state = GZ_PAY_ST_DONE;
+        return GZ_PAY_OK;
+    }
+    /* the incoming payment committed (in the payee's own signed commitment,
+     * so in the batch that saved its record): the one it is held by, else any */
+    for (i = 0; i < GZ_PAY_MAX_IN; i++) {
+        const gz_pay_in_t *x = &p->p.in[i];
+        gz_che_htlc_t info;
+        if (!x->used || x->ch != inv->ch || x->ch >= p->cfg.n_ch || memcmp(x->hash, hash, 32) != 0 ||
+            x->state == GZ_PAY_IN_FAILING)
+            continue;
+        if (!p->cfg.ch[x->ch].e || !gz_che_htlc(p->cfg.ch[x->ch].e, GZ_CH_SIDE_HOST, x->id, &info) || !info.own_signed)
+            continue;
+        if (!r || (inv->state == GZ_PAY_INV_HELD && x->id == inv->held_id)) r = x;
+    }
+    if (r) {
+        const gz_pay_chan_t *c = r->ch < p->cfg.n_ch ? &p->cfg.ch[r->ch] : NULL;
+        if (r->state == GZ_PAY_IN_RELEASED && c) {
+            if (!GZ_PAY_RULE(GZ_PAY_RULE_CREDIT)) {   /* rule 12 off: shown done at release */
+                v->state = GZ_PAY_ST_DONE;
+                return GZ_PAY_OK;
+            }
+            v->back_by = gz_pay_go_on_chain_by(r->cltv, c->n, c->A, c->B, c->M);
+            v->state = late(p, v->back_by, c->A) ? GZ_PAY_ST_STUCK : GZ_PAY_ST_PENDING;
+            v->may_need_chain = v->state == GZ_PAY_ST_STUCK;
+        } else {
+            v->state = GZ_PAY_ST_PENDING;
+        }
+        return GZ_PAY_OK;
+    }
+    if (inv->fails) {
+        v->state = GZ_PAY_ST_FAILED;
+        v->fail_code = inv->last_fail;
+        return GZ_PAY_OK;
+    }
+    return GZ_PAY_E_STATE;
+}

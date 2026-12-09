@@ -166,6 +166,9 @@ typedef struct {                     /* 0x00060002 invoice (P1) */
     uint32_t c;                      /* min_final_cltv_expiry_delta */
     uint64_t expires_at;             /* wall time, s */
     uint64_t held_id;                /* HELD, PAID: the channel payment id that holds it */
+    uint8_t fails;                   /* payments of it failed back or refused, their removal
+                                      * irrevocably committed (SL2-C5: `failed` from the journal) */
+    uint16_t last_fail;              /* the last one's code */
 } gz_pay_inv_t;
 
 enum { GZ_PAY_OUT_PENDING = 1, GZ_PAY_OUT_DONE, GZ_PAY_OUT_FAILED };
@@ -322,6 +325,35 @@ gz_pay_err_t gz_pay_restored(gz_pay_t *p, const gz_pay_guard_t *g, gz_pay_out_t 
  * with it (H6). */
 int gz_pay_may_publish(const gz_pay_t *p, uint32_t ch);
 int gz_pay_may_force(const gz_pay_t *p, uint32_t ch);
+
+/* ---- payment states (local-api.md 17; payment.md 10; SL2-C5) ----
+ *
+ * What the person sees of a payment, derived from the records the journal
+ * holds and the tip alone: an engine restored from its last batch shows
+ * the same. */
+enum { GZ_PAY_ST_PENDING = 1, GZ_PAY_ST_DONE, GZ_PAY_ST_FAILED, GZ_PAY_ST_STUCK };
+
+typedef struct {
+    uint8_t state;
+    uint8_t may_need_chain;          /* stuck: held past its expected time; the chain may be needed */
+    uint32_t back_by;                /* the block by which it is back, or claimed; 0 none shown */
+    uint8_t why;                     /* the payer's failed: local-api.md 17's reason */
+    uint16_t fail_code;              /* failed: the BOLT 4 code, 0 none */
+    uint64_t amount_msat;
+} gz_pay_view_t;
+
+/* The payer's payment of `request_id`: pending (back_by h_in) until its
+ * removal is irrevocably committed, then done (P6, the preimage on record)
+ * or failed; stuck from h_in − A. GZ_PAY_E_STATE: no such request. */
+gz_pay_err_t gz_pay_view_sent(const gz_pay_t *p, const uint8_t request_id[GZ_PAY_REQ_LEN], gz_pay_view_t *v);
+/* The payee's payment of the invoice with `hash`: pending once an incoming
+ * payment is in the log (back_by go_on_chain_by(h) once released), done
+ * once the fulfil's removal is irrevocably committed (PM-17), failed when
+ * the last one was failed back or refused; stuck from go_on_chain_by(h) −
+ * A. GZ_PAY_E_STATE: no payment of it yet. */
+gz_pay_err_t gz_pay_view_received(const gz_pay_t *p, const uint8_t hash[32], gz_pay_view_t *v);
+/* exit.md 4.4: go_on_chain_by(h) = h − (B − 1) − (n + 1)·A − M (0 if negative) */
+uint32_t gz_pay_go_on_chain_by(uint32_t h, uint32_t n, uint32_t A, uint32_t B, uint32_t M);
 
 /* attention (local-api.md 11.4) */
 #define GZ_PAY_ATT_HOST_RESTORE_UNPROVEN 0x01u   /* the host's records are not proved current (H22) */

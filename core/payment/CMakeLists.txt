@@ -9,7 +9,7 @@
 set(GZ_PAY_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 set(GZ_PAY_TESTS ${PROJECT_SOURCE_DIR}/tests/payment)
 set(GZ_PAY_SOURCES ${GZ_PAY_DIR}/pay_engine.c ${GZ_PAY_DIR}/pay_payee.c ${GZ_PAY_DIR}/pay_payer.c
-    ${GZ_PAY_DIR}/pay_forward.c ${GZ_PAY_DIR}/pay_back.c ${GZ_PAY_DIR}/pay_onion.c)
+    ${GZ_PAY_DIR}/pay_forward.c ${GZ_PAY_DIR}/pay_back.c ${GZ_PAY_DIR}/pay_state.c ${GZ_PAY_DIR}/pay_onion.c)
 
 add_library(gazpacho_payment STATIC ${GZ_PAY_SOURCES})
 set_target_properties(gazpacho_payment PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
@@ -45,6 +45,7 @@ gz_pay_test(test_payment_payer test_payment_payer.c 5 9)
 gz_pay_test(test_payment_forward test_payment_forward.c 6 7 10)
 gz_pay_test(test_payment_back test_payment_back.c 8)
 gz_pay_test(test_payment_guard test_payment_guard.c 11)
+gz_pay_test(test_payment_states test_payment_states.c 12)
 # the kill matrix (SIM-PM-10's payment cells): each node, paid and failed
 foreach(node 0 1 2)
   foreach(outcome 0 1)

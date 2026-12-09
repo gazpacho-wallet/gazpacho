@@ -186,6 +186,11 @@ void pay_payee_step(gz_pay_t *p, gz_pay_out_t *out)
                 if (r->state == GZ_PAY_IN_RELEASED && !info.present) inv->state = GZ_PAY_INV_PAID;
                 else if (r->state != GZ_PAY_IN_RELEASED) inv->state = GZ_PAY_INV_OPEN;
             }
+            /* SL2-C5: a payment failed back is on record with its invoice */
+            if (inv && r->state == GZ_PAY_IN_FAILING) {
+                if (inv->fails < 0xffu) inv->fails++;
+                inv->last_fail = r->fail_code;
+            }
             if (r->state == GZ_PAY_IN_RELEASED || r->state == GZ_PAY_IN_FAILING) pay_save(p, out, r->ch, GZ_PAY_REC_PAYMENT_IN);
             in_free(r);
             continue;
