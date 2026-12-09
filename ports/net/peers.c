@@ -1388,6 +1388,15 @@ int gz_peers_poll(gz_peers_t *p, int timeout_ms, gz_peer_event_t *ev)
     }
 }
 
+int gz_peers_take_queued(gz_peers_t *p, gz_peer_event_t *ev)
+{
+    if (p->current) {
+        free_event(p->current);
+        p->current = NULL;
+    }
+    return pop(p, ev);
+}
+
 void gz_peers_stats(const gz_peers_t *p, gz_peers_stats_t *s)
 {
     unsigned i;

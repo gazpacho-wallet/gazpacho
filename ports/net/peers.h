@@ -242,6 +242,10 @@ void gz_peers_dispatch(gz_peers_t *p, const struct pollfd *fds, size_t n);
  * next event. 1 if *ev holds one, 0 if the time passed without one. Pings,
  * pongs, parts and timeouts are handled inside. */
 int gz_peers_poll(gz_peers_t *p, int timeout_ms, gz_peer_event_t *ev);
+/* The next event already queued, with no I/O: 1 and *ev (valid as from
+ * gz_peers_poll), or 0 when none is left. For a close, so that what was read
+ * and never taken can still be accounted for (B15) before gz_peers_free. */
+int gz_peers_take_queued(gz_peers_t *p, gz_peer_event_t *ev);
 
 /* Counters, for tests and status lines. */
 typedef struct {
