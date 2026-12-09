@@ -8,8 +8,9 @@ Specification draft 4, 2026-12-03. **Draft 4 adds the record `payout_index` and 
 
 | Change | Where |
 |---|---|
-| New Exit records `0x00070022` `close_plan` (host) and `0x00070024` `close_status` (both); new Local API record `0x000d0026` `close_approval` (member) | 9.1 |
+| New Exit records `0x00070026` `close_plan` (host) and `0x00070028` `close_status` (both); new Local API record `0x000d0028` `close_approval` (member) | 9.1 |
 | `exposure` and `round_signed` under purpose 4: the close in place of the tree and the funding transaction | 9.1, round records |
+| Numbering fix (coordinator decision C435): `close_plan` is `0x00070026` and `close_status` `0x00070028` (draft 2's `0x00070022` and `0x00070024` belong to others: #181's `exit_hold`, and main's journal test's unused type); `close_approval` is `0x000d0028` | 9.1 |
 | `exit_ended` `ended_how` 6 `all_signed_close` written at the close's burial, with the member's amount | 9.1 |
 
 ## Changes, 2026-12-08: the activity ledger (ledger edit)
@@ -445,8 +446,8 @@ Numbered after cross-spec review 1, under the same rules: `u32`, the high 16 bit
 | `0x0007001c` | `force_plan` | Host, design 2 (S4, 2026-12-08). For each member m: m, its depth d, `host_spare_by(m)`, `host_force_by(m)`, `host_stop_credit(m)`, and the constants they were computed with (B, A, M_host, S_spare) (`spec/exit.md` 4.4, H6) | Any credit offered to m; in the batch that makes the factory live, and again on every change, each replacing the last | Slice 2 |
 | `0x0007001e` | `end_loss` | Host, design 2 (S4, 2026-12-08; `spec/exit.md` H20). For each member m still in the factory at `host_force_by(m)`: m, the capacity and the spare liquidity the host stands to lose to m at E | Nothing; written at `host_force_by(m)` | Slice 2 |
 | `0x00070020` | `exit_live` | The node's own (`core/node/exitslot.c`): a member's factory Live. Field 0 the scope (32 bytes); field 2 the funding outpoint that went Live (txid, u32 vout), when known; field 4 why no exit is offered (1 host's factory, 2 not tree half), when so. A plan whose funding is not field 2's is never offered (reviews of P4, H1) | Nothing; in the batch that makes the factory Live, again for a new funding outpoint, and with field 4 when the plan is refused at the M5 gate | Slice 1.5 |
-| `0x00070022` | `close_plan` | Host (`close.md` 9, H23). The close check's `check_id`; for each member its amount b and the commitment number it was read at; the host's receive index and script; `close_feerate`; the tip. One record per close check, replaced only by a new check | The first `round_propose` of the check; in the same batch as the host's `round_started` | The cooperative close piece |
-| `0x00070024` | `close_status` | Both (`close.md` 7, 8). The funding outpoint; the close's txid; the round id; the member's amount (0 if none); state: 1 held, 2 sent, 3 seen, 4 confirmed at height h, 5 buried, 6 dead (the funding output spent otherwise and buried), with height and block hash | Member: the close's first broadcast (state 1 in the batch with `round_signed`); the host likewise. The member's burial batch also holds `exit_ended` and the bundle's removal of the factory | The cooperative close piece |
+| `0x00070026` | `close_plan` | Host (`close.md` 9, H40). The close check's `check_id`; for each member its amount b and the commitment number it was read at; the host's receive index and script; `close_feerate`; the tip. One record per close check, replaced only by a new check | The first `round_propose` of the check; in the same batch as the host's `round_started` | The cooperative close piece |
+| `0x00070028` | `close_status` | Both (`close.md` 7, 8). The funding outpoint; the close's txid; the round id; the member's amount (0 if none); state: 1 held, 2 sent, 3 seen, 4 confirmed at height h, 5 buried, 6 dead (the funding output spent otherwise and buried), with height and block hash | Member: the close's first broadcast (state 1 in the batch with `round_signed`); the host likewise. The member's burial batch also holds `exit_ended` and the bundle's removal of the factory | The cooperative close piece |
 
 **Watch (0x0008)**
 
@@ -481,7 +482,7 @@ Numbered after cross-spec review 1, under the same rules: `u32`, the high 16 bit
 | `0x000d0020` | `chain_server_added` | User-added chain servers | 1.0.0 |
 | `0x000d0022` | `while_closed_report` | While-closed reports | 1.0.0 |
 | `0x000d0024` | `signing_setting` | Signing setting (draft 5) | S1 |
-| `0x000d0026` | `close_approval` | Member: the person approved (1) or declined (2) a cooperative close of one factory, or withdrew either (0), with the time (`local-api.md` 16.5; `close.md` 4). Holds no secret: the close gate it opens is memory only | The cooperative close piece |
+| `0x000d0028` | `close_approval` | Member: the person approved (1) or declined (2) a cooperative close of one factory, or withdrew either (0), with the time (`local-api.md` 16.5; `close.md` 4). Holds no secret: the close gate it opens is memory only | The cooperative close piece |
 
 The fields of the records the API engine writes in P6a (`core/gazpacho/include/gazpacho/view.h`; `docs/notes/view-objects.md`). Each refuses an even field it does not know, as every record does:
 

@@ -20,7 +20,7 @@ Companion documents: `safety-rule.md`, `watchtower.md` (the tower, 2026-12-07), 
 
 | Change | Where | Source |
 |---|---|---|
-| E-1, the friendly close, is now specified in `close.md`: its transaction, checks (`safety-rule.md` C14), messages, records, restart rules and tests. E-1 keeps a summary | 7.2 E-1 | `close.md` |
+| E-1, the friendly close, is now specified in `close.md`: its transaction, checks (`safety-rule.md` C40), messages, records, restart rules and tests. E-1 keeps a summary | 7.2 E-1 | `close.md` |
 | `round_unfinished` for a close under design 2: an offer (leave now or wait), not an automatic exit | 6.1 | `close.md` 7.1, D9 |
 | S6 names the close and its burial | 8 | `close.md` 8 |
 | Open point 12 points to `close.md` open point 1 | 12 | `close.md` 14 |
@@ -1049,7 +1049,7 @@ Each path: **status** (S specified, G specified with gaps, N not yet specified),
 **E-1. The cooperative close (all signers).** G · both · **Slice 1.5** (owner, 2026-12-09: Slice 1.5 graduates only with it), zero-balance form, S14 (`close.md` 3.1, 12.2); with balances from Slice 2. **Specified in `close.md`** (2026-12-09), which replaces this entry's former text.
 1. The host checks that every member can sign (`close_check`): every channel quiet, no HTLC in flight; each member pauses its channel (C9).
 2. One tier, one item: one transaction spending the funding output, version 3, nSequence 1, lock time 0, paying each member exactly its balance b (its current commitment's main output, `channel.md` 4.5) to its `payout_script`, the host the rest, and a P2A anchor last; fee at a rate at least R, from the host's share (`close.md` 3).
-3. Each member runs `safety-rule.md` C14, records the exposure, then signs; its channel stays paused until the funding output is spent and buried (C13). The host combines and broadcasts; every member that holds the close broadcasts it too.
+3. Each member runs `safety-rule.md` C40, records the exposure, then signs; its channel stays paused until the funding output is spent and buried (C13). The host combines and broadcasts; every member that holds the close broadcasts it too.
 4. At burial: `ended_how = all_signed_close`, the amount recorded; every pre-signed transaction on the funding output is dead; the watches end (`close.md` 8).
 - Who and when: the host proposes, while Live and before E; a member's wallet signs on its own from E_life, before that only with the person's approval (`close.md` 4).
 - Watches: the funding output (class S6 when spent by the close); the close's txid to B; every earlier duty until then.
