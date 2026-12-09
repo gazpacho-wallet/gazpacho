@@ -20,10 +20,11 @@ set(GZ_NODE_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/fundslot.c
   ${CMAKE_CURRENT_SOURCE_DIR}/exitslot.c
   ${CMAKE_CURRENT_SOURCE_DIR}/view.c ${CMAKE_CURRENT_SOURCE_DIR}/api.c
+  ${CMAKE_CURRENT_SOURCE_DIR}/zbgate.c
   PARENT_SCOPE)
 set(GZ_NODE_SOURCES_HERE
-  composite.c handoff.c route.c timers.c watches.c nodepart.c test_engine.c test_slot.c lobbyslot.c signslot.c fundslot.c exitslot.c
-  view.c api.c discovery.c)
+  composite.c handoff.c route.c timers.c watches.c nodepart.c test_engine.c test_slot.c lobbyslot.c signslot.c fundslot.c view.c
+  api.c discovery.c exitslot.c zbgate.c)
 
 foreach(variant release test)
   if(variant STREQUAL "release")
@@ -55,11 +56,11 @@ foreach(variant release test)
               ${CMAKE_SOURCE_DIR}/core/tree/sha256.c ${CMAKE_SOURCE_DIR}/core/tree/terms.c
               ${CMAKE_SOURCE_DIR}/core/tree/shape.c ${CMAKE_SOURCE_DIR}/core/tree/model.c
               ${CMAKE_SOURCE_DIR}/core/tree/checks.c ${CMAKE_SOURCE_DIR}/core/tree/exit.c
+              ${CMAKE_SOURCE_DIR}/core/tree/gate.c
               ${CMAKE_SOURCE_DIR}/core/funding/setaside.c ${CMAKE_SOURCE_DIR}/core/funding/txsize.c
               ${CMAKE_SOURCE_DIR}/core/funding/funding.c
               ${CMAKE_SOURCE_DIR}/core/signing/signing.c ${CMAKE_SOURCE_DIR}/core/signing/sign_tx.c
               ${CMAKE_SOURCE_DIR}/core/signing/round_msg.c
-              ${CMAKE_SOURCE_DIR}/core/funding/funding.c ${CMAKE_SOURCE_DIR}/core/funding/txsize.c
               ${CMAKE_SOURCE_DIR}/core/exit/exit_engine.c)
   set_target_properties(${lib} PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
   target_include_directories(${lib} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}
@@ -68,7 +69,6 @@ foreach(variant release test)
                                             ${CMAKE_SOURCE_DIR}/core/tree/include
                                             ${CMAKE_SOURCE_DIR}/core/funding/include
                                             ${CMAKE_SOURCE_DIR}/core/signing/include
-                                            ${CMAKE_SOURCE_DIR}/core/funding/include
                                             ${CMAKE_SOURCE_DIR}/core/exit/include
                                             ${secp256k1-zkp_SOURCE_DIR}/include)
   target_compile_options(${lib} PRIVATE ${GZ_NEW_CODE_WARNINGS} ${GZ_CORE_FLAGS})

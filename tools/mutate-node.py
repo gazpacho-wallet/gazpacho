@@ -29,8 +29,8 @@ import subprocess
 import sys
 import time
 
-TESTS = ["node", "node_route", "node_conns", "node_timers", "node_handoff", "node_sizing", "node_hostile", "node_release", "action",
-         "node_lobby", "node_exit"]
+TESTS = ["node", "node_route", "node_conns", "node_timers", "node_handoff", "node_sizing", "node_hostile", "node_release", "node_exit", "node_exit_host", "action",
+         "node_lobby"]
 TARGETS = ["test_" + t for t in TESTS]
 
 

@@ -13,6 +13,7 @@
 #include "../lobby/lobby_test.h"
 #include "internal.h"
 #include "gazpacho/funding.h"
+#include "gazpacho/tree_import.h"
 #include "../../program/view.h"   /* the program's view: GET /status's attention list from the node's notices */
 #include <secp256k1.h>
 #include <secp256k1_extrakeys.h>
@@ -4889,6 +4890,216 @@ static void test_k1_bd5_mismatch(void)
     w_free(1);
 }
 
+/* The zero-balance gate on the composite's path (safety-rule.md 12; zbgate.c). REQUIRED TEST
+ * (tools/check-zero-balance-gate.py): test_zero_balance_gate_composite stays. A member's acked round holding
+ * a real INTERIM tree: every credit is refused, a balance already held fails closed, zero passes; the
+ * profile is derived from the round's held items on each call (a struct hint changes nothing); a round
+ * that is not held (another lobby, outpoint or state, the work space busy, or gone after a restart)
+ * gives UNKNOWN and is refused. A design-2-shaped tree is still refused here: the composite holds no
+ * payouts before #508, so nothing is design 2 yet (fail closed). */
+static void zb_keys(uint32_t n, gz_tree_participant_t *parts, uint8_t (*keys)[33])
+{
+    /* public keys only, from the tests' labelled keys (no secret is used here) */
+    for (uint32_t i = 0; i <= n; i++) {
+        lt_key_t k;
+        char label[48];
+        snprintf(label, sizeof label, "zero-balance gate participant %u", i);
+        lt_key(&k, label);
+        memcpy(parts[i].factory_key, k.pub, 33);
+        if (i) memcpy(keys[i - 1], parts[i].factory_key, 33);
+    }
+}
+
+/* The tree of 4 members at end height E into r's items, as signslot.c's sg_def holds them. */
+static int zb_round_of(gz_sign_round_t *r, const gz_tree_crypto_t *cr, gz_tree_t *t, const uint8_t scope[32], uint32_t E,
+                       int design2)
+{
+    static const uint8_t levels[1] = {3};
+    uint8_t keys[4][33];
+    gz_tree_build_in_t bi;
+    memset(r, 0, sizeof *r);
+    r->state = GZ_SIGN_ROUND_COMPLETE;
+    r->me = 2;
+    r->id[0] = 0x2b;
+    memcpy(r->def.outer_digest, scope, 32);
+    r->def.n_participants = 5;
+    zb_keys(4, r->def.participants, keys);
+    memset(r->def.funding_txid, 0x3c, 32);
+    r->def.funding_vout = 1;
+    r->def.end_height = E;
+    memset(&bi, 0, sizeof bi);
+    uint8_t depths[4], D = 0;
+    uint64_t need = 0;
+    if (!gz_tree_split(levels, 1, 4, depths) || !gz_tree_requirement(levels, 1, 4, 100000, 100, &need)) return 0;
+    for (int i = 0; i < 4; i++) if (depths[i] > D) D = depths[i];
+    bi.levels = levels; bi.n_levels = 1; bi.fixed_levels = D; bi.n_members = 4;
+    bi.host_key = r->def.participants[0].factory_key;
+    bi.member_keys = (const uint8_t(*)[33])keys;
+    bi.end_height = E; bi.tree_feerate = 100; bi.lstock_csv = 144;
+    memcpy(bi.funding_txid, r->def.funding_txid, 32);
+    bi.funding_vout = 1;
+    bi.funding_amount = need;
+    if (gz_tree_build(&bi, cr, t) != GZ_TREE_B_OK || t->n_nodes > GZ_SIGN_MAX_ITEMS) return 0;
+    if (design2) {   /* key path only (E = 0), nSequence 1 everywhere, relinked */
+        for (uint16_t i = 0; i < t->n_nodes; i++) {
+            gz_tree_node_t *nd = &t->node[i];
+            nd->tx[42] = 1; nd->tx[43] = nd->tx[44] = nd->tx[45] = 0;
+            if (nd->parent >= 0) memcpy(nd->tx + 5, t->node[nd->parent].txid, 32);
+            gz_tx_txid(nd->tx, nd->tx_len, nd->txid);
+        }
+    }
+    r->def.n_tiers = 1;
+    r->def.n_items = t->n_nodes;
+    for (uint16_t i = 0; i < t->n_nodes; i++) {
+        const gz_tree_node_t *nd = &t->node[i];
+        gz_sign_item_t *it = &r->def.items[i];
+        it->mode = GZ_SIGN_MODE_KEYPATH;
+        it->has_merkle_root = nd->has_merkle;
+        memcpy(it->merkle_root, nd->merkle, 32);
+        it->n_signers = (uint8_t)(1u + nd->count);
+        it->signers[0] = 0;
+        for (uint16_t k = 0; k < nd->count; k++) it->signers[1 + k] = (uint8_t)(1u + nd->first + k);
+        it->spent_amount = nd->spent_amount;
+        memcpy(it->spent_script, nd->spent_script, 34);
+        it->tx_len = nd->tx_len;
+        memcpy(it->tx, nd->tx, nd->tx_len);
+    }
+    return 1;
+}
+
+static void test_zero_balance_gate_composite(void)
+{
+    static gz_tree_t T;
+    gz_tree_crypto_t cr;
+    gz_tree_profile_t p;
+    gz_outpoint_t fo, other;
+    uint8_t scope[32], scope2[32];
+    w_reset();
+    w_node_engine(1, 1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    CHECK(w_start(1) == GZ_OK);
+    gz_node_t *c = N[1].n;
+    CHECK(c->sign_on && c->sign && c->sg_tree);
+    if (!c->sign_on || !c->sign) abort();   /* no engine: nothing below can run; a failure, loudly */
+    gz_tree_secp_crypto(TCTX, &cr);
+    c->cfg.tree_crypto = &cr;
+    memset(scope, 0x71, 32);
+    memset(scope2, 0x72, 32);
+    gz_sign_round_t *r = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 1];
+    CHECK(zb_round_of(r, &cr, &T, scope, 1180, 0));
+    memcpy(fo.txid, r->def.funding_txid, 32);
+    fo.vout = 1;
+    other = fo;
+    other.vout = 0;
+    /* INTERIM: any credit refused, a balance held fails closed, zero passes */
+    p = GZ_PROFILE_DESIGN2;
+    CHECK(gz_c_zb_credit(c, scope, &fo, 0, 1, &p) == GZ_ZB_REFUSED && p == GZ_PROFILE_INTERIM);
+    CHECK(gz_c_zb_credit(c, scope, &fo, 0, 100000, &p) == GZ_ZB_REFUSED && p == GZ_PROFILE_INTERIM);
+    CHECK(gz_c_zb_credit(c, scope, &fo, 100000, 100000, &p) == GZ_ZB_GATE_FAILED && p == GZ_PROFILE_INTERIM);
+    CHECK(gz_c_zb_credit(c, scope, &fo, 100000, 0, NULL) == GZ_ZB_GATE_FAILED);
+    CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_INTERIM);
+    r->state = GZ_SIGN_ROUND_LIVE;
+    CHECK(gz_c_zb_credit(c, scope, &fo, 0, 1, &p) == GZ_ZB_REFUSED && p == GZ_PROFILE_INTERIM);
+    /* the work space holds the derivation's tree, not a hint: the round's bytes decide */
+    T.node[1].cltv = 0;
+    CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_INTERIM);
+    /* a round not held as acked or live, another lobby, another outpoint: UNKNOWN, refused */
+    static const uint8_t not_held[] = {GZ_SIGN_ROUND_ACTIVE, GZ_SIGN_ROUND_UNFINISHED, GZ_SIGN_ROUND_ABANDONED,
+                                       GZ_SIGN_ROUND_DEAD, GZ_SIGN_ROUND_FREE};
+    for (size_t k = 0; k < sizeof not_held; k++) {
+        r->state = not_held[k];
+        CHECK(gz_c_zb_credit(c, scope, &fo, 0, 1, &p) == GZ_ZB_REFUSED && p == GZ_PROFILE_UNKNOWN);
+    }
+    r->state = GZ_SIGN_ROUND_COMPLETE;
+    CHECK(gz_c_zb_credit(c, scope2, &fo, 0, 1, &p) == GZ_ZB_REFUSED && p == GZ_PROFILE_UNKNOWN);
+    CHECK(gz_c_zb_credit(c, scope, &other, 0, 1, &p) == GZ_ZB_REFUSED && p == GZ_PROFILE_UNKNOWN);
+    other = fo; other.txid[31] ^= 1;
+    CHECK(gz_c_zb_credit(c, scope, &other, 0, 1, &p) == GZ_ZB_REFUSED && p == GZ_PROFILE_UNKNOWN);
+    CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_INTERIM);
+    CHECK(gz_c_zb_credit(NULL, scope, &fo, 0, 1, &p) == GZ_ZB_REFUSED && p == GZ_PROFILE_UNKNOWN);
+    CHECK(gz_c_zb_credit(c, NULL, &fo, 0, 1, &p) == GZ_ZB_REFUSED && p == GZ_PROFILE_UNKNOWN);
+    CHECK(gz_c_zb_credit(c, scope, NULL, 0, 1, &p) == GZ_ZB_REFUSED && p == GZ_PROFILE_UNKNOWN);
+    /* the signing engine busy (its work space in use) or no crypto: refused, the work space untouched */
+    c->busy[ENG_SIGN] = 1;
+    CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_UNKNOWN);
+    CHECK(gz_c_zb_credit(c, scope, &fo, 0, 1, &p) == GZ_ZB_REFUSED && p == GZ_PROFILE_UNKNOWN);
+    c->busy[ENG_SIGN] = 0;
+    c->cfg.tree_crypto = NULL;
+    CHECK(gz_c_zb_credit(c, scope, &fo, 0, 1, &p) == GZ_ZB_REFUSED && p == GZ_PROFILE_UNKNOWN);
+    c->cfg.tree_crypto = &cr;
+    c->sign_on = 0;
+    CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_UNKNOWN);
+    c->sign_on = 1;
+    /* a host is never credited through this gate */
+    c->cfg.host = 1;
+    CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_UNKNOWN);
+    c->cfg.host = 0;
+    /* items that are no tree: signers not the host and a run of members; a changed byte; no items */
+    r->def.items[2].signers[0] = 1;
+    CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_UNKNOWN);
+    r->def.items[2].signers[0] = 0;
+    r->def.items[0].signers[2] = (uint8_t)(r->def.items[0].signers[2] + 1);
+    CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_UNKNOWN);
+    r->def.items[0].signers[2] = (uint8_t)(r->def.items[0].signers[2] - 1);
+    r->def.items[2].signers[1] = 0;
+    CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_UNKNOWN);
+    r->def.items[2].signers[1] = 1;
+    r->def.items[2].n_signers = 1;
+    CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_UNKNOWN);
+    r->def.items[2].n_signers = 2;
+    CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_INTERIM);
+    r->def.items[2].tx_len = GZ_TREE_MAX_TX + 1;
+    CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_UNKNOWN);
+    r->def.items[2].tx_len = T.node[2].tx_len;
+    r->def.items[3].tx[10] ^= 1;   /* its outpoint names no item */
+    CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_UNKNOWN);
+    r->def.items[3].tx[10] ^= 1;
+    r->def.items[1].tx[4] = 0;   /* no input: does not parse */
+    CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_UNKNOWN);
+    r->def.items[1].tx[4] = 1;
+    r->def.n_items = 0;
+    CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_UNKNOWN);
+    r->def.n_items = T.n_nodes;
+    r->def.n_participants = 1;
+    CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_UNKNOWN);
+    r->def.n_participants = 5;
+    CHECK(gz_c_zb_credit(c, scope, &fo, 0, 1, &p) == GZ_ZB_REFUSED && p == GZ_PROFILE_INTERIM);
+    /* two held rounds on one funding output (a stale acked one and the live one): neither is taken, UNKNOWN;
+     * the other freed, this one again */
+    {
+        static gz_sign_round_t saved;
+        gz_sign_round_t *r2 = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 2];
+        saved = *r2;
+        *r2 = *r;
+        r2->state = GZ_SIGN_ROUND_LIVE;
+        CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_UNKNOWN);
+        CHECK(gz_c_zb_credit(c, scope, &fo, 100000, 100000, &p) == GZ_ZB_GATE_FAILED && p == GZ_PROFILE_UNKNOWN);
+        r2->def.funding_vout ^= 1;   /* another funding output: one round again */
+        CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_INTERIM);
+        r2->def.funding_vout ^= 1;
+        r2->def.outer_digest[0] ^= 1;   /* another lobby */
+        CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_INTERIM);
+        r2->def.outer_digest[0] ^= 1;
+        r2->state = GZ_SIGN_ROUND_ABANDONED;
+        CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_INTERIM);
+        *r2 = saved;
+    }
+    /* a design-2-shaped tree: no payouts held in the composite yet, so not design 2, refused */
+    CHECK(zb_round_of(r, &cr, &T, scope, 0, 1));
+    CHECK(gz_c_zb_credit(c, scope, &fo, 0, 1, &p) == GZ_ZB_REFUSED && p == GZ_PROFILE_UNKNOWN);
+    CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_UNKNOWN);
+    /* after a restart the gate holds only what the start rebuilt from storage: this round was never
+     * saved, so nothing is derived from memory of it, and a credit is refused */
+    CHECK(zb_round_of(r, &cr, &T, scope, 1180, 0));
+    CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_INTERIM);
+    memset(r, 0, sizeof *r);
+    CHECK(w_restart(1) == GZ_OK);
+    c = N[1].n;
+    c->cfg.tree_crypto = &cr;
+    CHECK(gz_c_zb_credit(c, scope, &fo, 0, 1, &p) == GZ_ZB_REFUSED && p == GZ_PROFILE_UNKNOWN);
+    no_errors(1);
+    w_free(1);
+}
+
 /* The signing engine runs only with a secp256k1 context (node.h): a node
  * given the engine's memory but no context starts without it, and never
  * reaches the engine with a NULL context (mutant sg-init-without-secp). */
@@ -5351,7 +5562,7 @@ static void test_exit_slots_at_open(void)
 {
     static gz_tree_crypto_t cr = {NULL, x_point, x_verify, x_agg};
     static gz_node_exit_port_t port = {x_hold, x_take, x_sweep, NULL, NULL, NULL, NULL};
-    void *xm = malloc(gz_node_exit_size(2));
+    void *xm = malloc(gz_node_exit_size());
     terms_t t[3];
     size_t m;
     for (int round = 0; round < 2; round++) {
@@ -5365,13 +5576,13 @@ static void test_exit_slots_at_open(void)
         N[0].cfg.tree_crypto = &cr;
         if (round == 1) {
             N[0].cfg.exit_mem = xm;
-            N[0].cfg.exit_mem_size = gz_node_exit_size(2);
+            N[0].cfg.exit_mem_size = gz_node_exit_size();
             N[0].cfg.exit_slots = 2;
             N[0].cfg.exit_port = &port;
         }
         h_new_node(&N[0]);
         CHECK(w_start(0) == GZ_OK);
-        CHECK(N[0].n->fund_on == 1 && N[0].n->exit_on == round);
+        CHECK(N[0].n->fund_on == 1 && gz_xs_host_on(N[0].n) == round);
         for (int i = 0; i < 3; i++) make_terms(&t[i], 3, 3, (uint32_t)(4100 + i));
         if (round == 0) {
             /* no exit engine: no hosted lobby at all, nothing saved for it */
@@ -6428,6 +6639,109 @@ static void test_attention_list_full(void)
     w_free(1);
 }
 
+/* The hostile suite's fund_late at the node (safety-rule.md section 2 and C11's late branch). The funding engine's seat
+ * question (fd_seat_open) answers 1 only while the member's lobby slot of the scope is open and seated: 0 for another
+ * scope, and 0 once the member left. A member's Abandoned factory (whole tree held, its time checks passing) whose
+ * funding is buried late, through the node's own loop: with the seat open, Live late (fund-report kind 4), the round
+ * resolved Live in the journal and the lobby Active; with the seat closed first, funded, not live: the round resolved
+ * funded-not-live (round_ended outcome 6, out of the C7 set), a line with why 2 (left), and the person's attention item
+ * funded_not_live ("att_nl_" and the funding txid's first 8 bytes) naming the funding txid and why. */
+static void test_fund_late_node(void)
+{
+    for (int closed = 0; closed < 2; closed++) {
+        terms_t t;
+        uint8_t other[32];
+        const uint32_t ack_tip = 1000;
+        w_reset();
+        w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+        w_node_engine(1, 1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+        w_node(2, 2, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+        w_node(3, 3, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+        for (int n = 0; n <= 3; n++) CHECK(w_start(n) == GZ_OK);
+        make_terms(&t, 3, 3, 11);
+        CHECK(host_open(&t, 0) == 200);
+        for (int n = 1; n <= 3; n++) CHECK(member_join(n, &t) == 200);
+        w_run(60000, 500);
+        gz_node_t *c = N[1].n;
+        CHECK(c->sign_on && c->fund_on && slot(1, &t) != NULL);
+        if (!c->fund_on || !slot(1, &t)) { w_free(3); return; }
+        int (*seat)(void *, const uint8_t[32]) = c->fund->cfg.hooks.seat_open;
+        memset(other, 0x5e, 32);
+        CHECK(seat != NULL && seat(c, t.scope) == 1 && seat(c, other) == 0);   /* RULE-NODE:SEAT_SLOT_OPEN */
+        /* the member's round of the lobby, Abandoned after its ack, and its factory, Abandoned and still watched */
+        gz_sign_round_t *r = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 1];
+        memset(r, 0, sizeof *r);
+        memset(r->id, 0xe7, 32);
+        r->state = GZ_SIGN_ROUND_ABANDONED; r->ack_tip = ack_tip;
+        memcpy(r->def.outer_digest, t.scope, 32);
+        memset(r->def.funding_txid, 0xf7, 32); r->def.funding_vout = 0;
+        r->def.n_participants = 4; r->me = 1;
+        gz_fund_factory_t *x = NULL;
+        for (size_t k = 0; k < GZ_FUND_MAX_FACTORIES && !x; k++)
+            if (!c->fund->fac[k].used) x = &c->fund->fac[k];
+        CHECK(x != NULL);
+        if (!x) { w_free(3); return; }
+        memset(x, 0, sizeof *x);
+        x->used = 1; x->seq = 77; x->state = GZ_FUND_ST_ABANDONED; x->watching = 1;
+        memcpy(x->scope, t.scope, 32); memset(x->funding.txid, 0xf7, 32);
+        x->amount = 200000; x->script[0] = 0x51; x->script[1] = 0x20; memset(x->script + 2, 0x7d, 32);
+        x->ack_tip = ack_tip; x->deadline_blocks = 36; x->deadline = ack_tip + 36;
+        x->end_height = 100000; x->own_depth = 2; x->whole_tree = 1; x->exit = gz_exit_signet();
+        x->has_tree = 1;
+        {   /* its funding txid watched for the funding engine, as its WATCH action asks (watches.c) */
+            gz_action_t wa;
+            memset(&wa, 0, sizeof wa);
+            wa.kind = GZ_ACTION_WATCH_TX;
+            memset(wa.u.watch_tx.txid, 0xf7, 32);
+            wa.u.watch_tx.depth = gz_exit_signet().B;
+            CHECK(gz_watch_note(c, &wa, ENG_FUNDING) == 1);
+            c->fund->n_watches++;
+        }
+        if (closed) {   /* the person leaves: the seat is closed before the burial */
+            h_arg_t lv[1] = {{12, t.scope, 32}};
+            CHECK(w_cmd(1, GZ_CMD_LOBBY_LEAVE, lv, 1) == 200);
+            w_run(2000, 100);
+            CHECK(seat(c, t.scope) == 0);                                                  /* RULE-NODE:SEAT_HELD */
+        }
+        size_t mark = N[1].n_log, ended0 = 0, ended1 = 0;
+        for (size_t bb = 0; bb < N[1].n_batches; bb++)
+            for (size_t k = 0; k < N[1].batches[bb].n; k++) ended0 += N[1].batches[bb].recs[k].type == GZ_SIGN_REC_ROUND_ENDED;
+        {   /* buried at 1042, past its deadline 1036 */
+            gz_event_t ev;
+            memset(&ev, 0, sizeof ev);
+            ev.kind = GZ_EVENT_CHAIN;
+            ev.u.chain.kind = GZ_CHAIN_TX_CONFIRMED;
+            memset(ev.u.chain.txid, 0xf7, 32);
+            ev.u.chain.confirmations = gz_exit_signet().B;
+            ev.u.chain.height = ack_tip + 40;
+            CHECK(w_event(1, &ev) == GZ_OK);
+        }
+        ex_tip(ack_tip + 40 + gz_exit_signet().B);
+        w_run(2000, 100);
+        for (size_t bb = 0; bb < N[1].n_batches; bb++)
+            for (size_t k = 0; k < N[1].batches[bb].n; k++) ended1 += N[1].batches[bb].recs[k].type == GZ_SIGN_REC_ROUND_ENDED;
+        CHECK(ended1 == ended0 + 1);                                                       /* the journal agrees, once */
+        CHECK(gz_fund_scope_state(c->fund, t.scope, NULL) == (closed ? GZ_FUND_SCOPE_DEAD : GZ_FUND_SCOPE_LIVE));
+        wview_t *w = view_of(1, GZ_VIEW_ATTENTION, "att_nl_f7f7f7f7f7f7f7f7");
+        if (!closed) {
+            CHECK(said(1, mark, "fund-report") == 1 && said(1, mark, " kind=4") == 1 && said(1, mark, "funded-not-live") == 0);
+            CHECK(r->state == GZ_SIGN_ROUND_LIVE);                                         /* RULE-NODE:NOT_LIVE_RESOLVED */
+            CHECK(member_round(1, &t) == GZ_LOBBY_ACTIVE);                                 /* RULE-NODE:LATE_LIVE_ACTIVE */
+            CHECK(w == NULL);
+        } else {
+            gz_bytes_t v;
+            CHECK(said(1, mark, " kind=5") == 1 && said(1, mark, "funded-not-live scope=") == 1 && said(1, mark, " why=2") == 1);
+            CHECK(r->state == GZ_SIGN_ROUND_NOT_LIVE);                                     /* RULE-NODE:NOT_LIVE_RESOLVED */
+            CHECK(w && !w->gone && vf8(w, GZ_VAT_CODE) == GZ_ATT_FUNDED_NOT_LIVE);          /* RULE-NODE:NOT_LIVE_TOLD */
+            CHECK(vf(w, GZ_VAT_WHY, &v) && v.len == 1 && v.data[0] == GZ_FUND_NL_LEFT);
+            CHECK(vf(w, GZ_VAT_FUNDING_TXID, &v) && v.len == 32 && v.data[0] == 0xf7 && v.data[31] == 0xf7);
+        }
+        memset(r, 0, sizeof *r);
+        no_errors(3);
+        w_free(3);
+    }
+}
+
 /* Review of #133: a member's round given up and taken up again, the node's half (the signing tests take
  * each trigger: a bad result, the step timeout, the host's abort). Member 1 holds attempt 1 Signed; the
  * host's signed round_abort makes it Unfinished and its lobby hears Retry for the check it holds. The
@@ -6581,6 +6895,8 @@ static void test_revived_round_live(void)
         memcpy(r->def.participants[0].contribution_key, l.remote.key, 33);
         memcpy(r->def.participants[me].contribution_key, l.local.key, 33);
         r->def.n_items = 1; r->have_final[0] = 1;
+        /* its one item signed by the host and this member: the whole tree as a member holds it (C11; messages.md 7.6) */
+        r->def.items[0].n_signers = 2; r->def.items[0].signers[0] = 0; r->def.items[0].signers[1] = me;
         memcpy(r->def.outer_digest, t.scope, 32);
         memcpy(r->check_id, g.check_id, 32);
         memcpy(r->def.funding_txid, ftxid, 32); r->def.funding_vout = 0; r->def.funding_amount = amount;
@@ -7241,6 +7557,7 @@ static void test_revived_round_live(void)
             memset(o->def.funding_txid, 0xf5, 32); memset(u->def.funding_txid, 0xf6, 32);
             u->def.funding_amount = amount; memcpy(u->def.funding_script, script, 34);
             u->def.n_items = 1; u->have_final[0] = 1;
+            u->def.items[0].n_signers = 2; u->def.items[0].signers[0] = 0; u->def.items[0].signers[1] = me;
             ex_forge(c, n0, GZ_SIGN_ROUND_FREE, 0xe8, 0xf5, (const uint8_t (*)[36])ein, 1);
             c->sign->n_exposures = n0 + 1;
             att_clear(1, t.scope);
@@ -7605,6 +7922,7 @@ int main(int argc, char **argv)
     test_node_record_fields();
     test_index_ceiling();
     test_sign_needs_secp();
+    RUN_COUNTED(test_zero_balance_gate_composite);
     test_timer_of_ended_lobby();
     test_gate_refused_ready();
     test_gate_bound_to_terms();
@@ -7619,6 +7937,7 @@ int main(int argc, char **argv)
     test_exposure_dropped_lobby();
     test_attention_list_full();
     test_revived_round_live();
+    test_fund_late_node();
     test_hostile(events, seed);
     test_ready_over_limit();
     test_k1_factory_at_first_ready();
