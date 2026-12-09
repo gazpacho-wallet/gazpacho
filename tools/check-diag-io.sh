@@ -98,9 +98,20 @@ check() {
     comm -23 "$tmp/uses" "$tmp/list" | while IFS='	' read -r o s; do
         echo "FAIL: $o uses $s, which is not on the allow-list (6.3: put it behind its boundary, or list it)"
     done > "$tmp/growth"
+    # A line whose source exists but is not built in this configuration (http_curl.c with no
+    # libcurl) cannot be judged here: it is skipped and counted. A line whose source is gone,
+    # or is built and no longer uses the symbol, is stale.
+    objects "$b" | cut -f1 | sort -u > "$tmp/built"
     comm -13 "$tmp/uses" "$tmp/list" | while IFS='	' read -r o s; do
+        if ! grep -qxF -- "$o" "$tmp/built" && [ -f "$src/$o" ]; then
+            printf '%s\n' "$o" >> "$tmp/unbuilt"
+            continue
+        fi
         echo "FAIL: allow-list names $o $s, which is no longer used (remove the line)"
     done > "$tmp/stale"
+    if [ -s "$tmp/unbuilt" ]; then
+        echo "check-diag-io: $(wc -l < "$tmp/unbuilt") line(s) of sources not built here skipped: $(sort -u "$tmp/unbuilt" | tr '\n' ' ')"
+    fi
     cat "$tmp/growth" "$tmp/stale"
     [ -s "$tmp/growth" ] && rc=1
     [ -s "$tmp/stale" ] && rc=1
@@ -150,6 +161,8 @@ long planted(int fd) { char b[8]; return read(fd, b, sizeof b); }'
     expect read '' fail 'program/planted.c uses read' 'a planted (fortified) read()'
     expect send 'program/planted.c\tsend\tB15\n' pass 'check-diag-io: 1 uses' 'a listed send()'
     expect clean 'program/planted.c\tsend\tB15\n' fail 'no longer used' 'a stale line'
+    expect clean 'ports/chain/http_curl.c\tcurl_easy_init\tB16\n' pass 'sources not built here skipped: ports/chain/http_curl.c' 'a line of a source that exists but is not built'
+    expect clean 'ports/chain/planted_gone.c\tcurl_easy_init\tB16\n' fail 'no longer used' 'a line of a source that is gone'
     expect send 'program/planted.c\tsend\tB99\n' fail 'known boundary' 'an unknown boundary'
     expect send 'program/planted.c send B15\n' fail 'known boundary' 'a line not tab-separated'
     if [ $ok = 0 ]; then echo "self-test: PASS"; else echo "self-test: FAIL"; fi
