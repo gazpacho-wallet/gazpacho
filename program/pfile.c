@@ -14,6 +14,7 @@
 #include <unistd.h>
 
 #include "gz_storage_crypto.h"
+#include "gz_storage_files.h"
 
 #define HDR_LEN 57u
 #define MARK_LEN (GZ_SC_FRAME_OVERHEAD + 8u)
@@ -341,7 +342,9 @@ int gzp_pfile_open(gzp_pfile_t *pf, const char *data_dir, const char *store_dir,
     long long n;
     memset(pf, 0, sizeof *pf);
     memcpy(pf->chain, chain, 32);
-    if (join(pf->path, data_dir, "watch.gzp") != 0 || join(pf->log_path, data_dir, "watch.gzl") != 0) return -1;
+    if (join(pf->path, data_dir, "watch.gzp") != 0 || join(pf->log_path, data_dir, "watch.gzl") != 0 ||
+        join(pf->bundle_path, data_dir, "watch.gzw") != 0)
+        return -1;
     if (!store_dir || !store_dir[0]) {
         pf->state = GZP_PF_OFF;
         return 0;
@@ -552,4 +555,66 @@ uint64_t gzp_pfile_log_each(gzp_pfile_t *pf, void (*fn)(void *ctx, const gz_chpf
     n = walk(b, len, LOG_MAGIC, 1, pf->chain, pf->kwl, &end, each_claim, &x);
     free(b);
     return n > 0 ? (uint64_t)n : 0;
+}
+
+/* ---- the bundle ------------------------------------------------------------ */
+
+uint8_t *gzp_bundle_read(gzp_pfile_t *pf, size_t *len, const char **why)
+{
+    uint8_t *b, *c;
+    size_t n, cl = 0;
+    int err;
+    uint64_t ctr = 0;
+    *len = 0;
+    *why = "no_bundle";
+    if (!pf->kb) return NULL;
+    b = slurp(pf->bundle_path, &n, &err);
+    if (!b) {
+        if (err) *why = "bundle_damaged";
+        return NULL;
+    }
+    c = malloc(n + 1);
+    if (!c) abort();
+    if (gz_sc_bundle_open(pf->kb, pf->chain, b, n, pf->bundle_id, &ctr, c, n, &cl) != GZ_SC_OK) {
+        free(b);
+        free(c);
+        *why = "bundle_damaged";
+        return NULL;
+    }
+    free(b);
+    pf->bundle_known = 1;
+    pf->bundle_counter = ctr;
+    *len = cl;
+    *why = NULL;
+    return c;
+}
+
+int gzp_bundle_write(gzp_pfile_t *pf, const uint8_t *contents, size_t len)
+{
+    uint8_t *out;
+    size_t n = 0;
+    int r = -1;
+    if (pf->state == GZP_PF_OFF || pf->state == GZP_PF_KEY_UNAVAILABLE || !pf->kb) return -1;
+    if (!pf->bundle_known) {
+        /* the file's own id and counter, when one opens; else a new bundle */
+        const char *why;
+        size_t l;
+        uint8_t *old = gzp_bundle_read(pf, &l, &why);
+        free(old);
+        if (!pf->bundle_known) {
+            if (gz_sc_random(pf->bundle_id, 16) != GZ_SC_OK) return -1;
+            pf->bundle_counter = 0;
+            pf->bundle_known = 1;
+        }
+    }
+    out = malloc(GZ_SC_BUNDLE_OVERHEAD + len);
+    if (!out) abort();
+    if (gz_sc_bundle_seal(pf->kb, pf->chain, pf->bundle_id, pf->bundle_counter + 1, contents, len, out,
+                          GZ_SC_BUNDLE_OVERHEAD + len, &n) == GZ_SC_OK &&
+        replace_file(pf->bundle_path, out, n) == 0) {
+        pf->bundle_counter++;
+        r = 0;
+    }
+    free(out);
+    return r;
 }

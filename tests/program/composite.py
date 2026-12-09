@@ -63,11 +63,19 @@ Channels (SL2-E1a, SL2-E1b), over the stand-in leaf of the test command:
      next unlock the file is rebuilt from the journal, and the claim is
      "reported while locked, not yet checked" until the chain shows its
      penalty spending what the file's penalty spends.
+ 16. Design 2 (W3): with a design-2 factory's bundle in its folder (written
+     by tests/regtest/exit_regtest under its key store), the locked member
+     loads it and runs W1's payout procedure: nothing one block before E;
+     at E the distribution, with its anchor-only child, spending the funding
+     output and paying 201,143 + 3 x 201,142 (member 2: 201,142), anchor
+     240, fee 26; never a tree transaction; its step saved as the watcher's
+     own. (Run when the third argument names exit_regtest.)
 Every process asserts that no node-error line appears, except where the case
 is about one.
 """
 import hashlib
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -374,6 +382,8 @@ def channel_cases(exe, work, logs, procs):
     no_node_error(mr, "restarted member")
     mr.stop()
     locked_cases(exe, work, start_member, chan, funding, revoked, latest, mk, first)
+    if EXIT_REGTEST:
+        bundle_cases(work, start_member, key_store)
     hc.stop()
 
 
@@ -472,8 +482,91 @@ def locked_cases(exe, work, start_member, chan, funding, revoked, latest, mk, fi
     un.stop()
 
 
+SIGNET_CHAIN = "f61eee3b63a380a477a063af32b2bbc97c9ff9f01f2c4225e973988108000000"   # as storage names it
+EXIT_REGTEST = None   # the driver that builds a design-2 factory's records (third argument)
+
+
+def bundle_cases(work, start_member, key_store):
+    """Case 16 (DESIGN-2-BUILD W3): the locked program runs W1's payout procedure from the bundle alone."""
+    E, own, ftxid = 1000, 1, "ab" * 32
+    data = os.path.join(work, "member-ch")
+    out = subprocess.run([EXIT_REGTEST, "bundle", "4", "100", ftxid, "0", "804835", str(E), str(own), data, key_store,
+                          SIGNET_CHAIN], capture_output=True, text=True)
+    check(out.returncode == 0 and "bundle " in out.stdout,
+          "16: a design-2 factory's exit_plan and payouts_held written to watch.gzw under the member's KB (%s)" %
+          out.stderr.strip())
+    if out.returncode != 0:
+        return
+    held = [l.split() for l in out.stdout.splitlines() if l.startswith("held ")]
+    nodes = [l.split() for l in out.stdout.splitlines() if l.startswith("node ")]
+    dist = next(h for h in held if h[3] == "1")   # kind 1: the distribution
+    dist_txid, dist_own, dist_amount = dist[5], int(dist[10]), int(dist[12])
+    check(dist_amount == 201142, "16: member 2's share of the distribution is 201,142")
+
+    lk = start_member("member-ch-locked-w3", locked=True)
+    ent = lk.wait_for(r"lwatch-bundle-entry index=0 member=(\d+) end_height=(\d+) payouts=(\d+)", timeout=20)
+    st = lk.wait_for(r"lwatch state=watcher_locked .* exits=(\d+) bundle=(\S+)", timeout=20)
+    check(ent is not None and ent.groups() == (str(own), str(E), str(len(held))) and st is not None and
+          st.groups() == ("1", "ok"),
+          "16: locked, the watcher loads the bundle's factory: member %d, E %d, its %d held payouts (%s %s)" %
+          (own, E, len(held), ent.groups() if ent else None, st.groups() if st else None))
+    check(lk.count(r"wallet state=unlocked") == 0, "16: the wallet stays locked")
+    watched = set()
+
+    def answer_watches():
+        for m in re.finditer(r"lwatch-exit-watch-outpoint txid=([0-9a-f]{64}) vout=(\d+)", "\n".join(list(lk.lines))):
+            key = (m.group(1), m.group(2))
+            if key not in watched:
+                watched.add(key)
+                lk.send("wsynced %s %s" % (internal(m.group(1)), m.group(2)))   # display order
+
+    def tip(h):
+        bh = "%064x" % (0x1000 + h)
+        mark = lk.mark()
+        lk.send("tip %d %s" % (h, bh))
+        lk.wait_for(r"lwatch-test-tip height=%d" % h, start=mark, timeout=5)
+        answer_watches()
+        lk.send("synced %d %s" % (h, bh))
+        lk.wait_for(r"lwatch-test-synced height=%d" % h, start=mark, timeout=5)
+        time.sleep(0.3)
+        return mark
+
+    mark = tip(E - 1)
+    check(lk.count(r"lwatch-exit-(broadcast|package)", start=mark) == 0 and lk.count(r"test-broadcast-raw", start=mark) == 0,
+          "16: one block before E: nothing sent")
+    mark = tip(E)
+    # the engine starts at E: it watches the funding output (and the tree), and acts once those are answered
+    check(lk.wait_for(r"lwatch-exit-watch-outpoint txid=%s vout=0" % internal(ftxid), start=mark, timeout=10) is not None,
+          "16: at E the watcher's engine watches the funding output")
+    for _ in range(20):   # each answer may add the next watches of the tree: answer until none are new
+        time.sleep(0.3)
+        before = len(watched)
+        answer_watches()
+        if len(watched) == before:
+            break
+    lk.send("synced %d %s" % (E, "%064x" % (0x1000 + E)))
+    par = lk.wait_for(r"lwatch-exit-package-parent txid=(\w+)", start=mark, timeout=10)
+    raw = lk.wait_for(r"test-broadcast-raw len=\d+ hex=([0-9a-f]+)", start=mark, timeout=10)
+    check(par is not None and par.group(1) == dist_txid, "16: at E the distribution is sent, with its anchor-only child")
+    if raw:
+        txid, ins, outs, _ = parse_tx(bytes.fromhex(raw.group(1)))
+        values = [v for v, _ in outs]
+        check(txid == dist_txid and ins == [(ftxid, 0)] and values == [201143, 201142, 201142, 201142, 240] and
+              values[dist_own] == 201142 and 804835 - sum(values) == 26,
+              "16: it spends the funding output and pays the four members 201,143 + 3 x 201,142, anchor 240, "
+              "fee 26 (%s)" % values)
+    check(all(lk.count(r"lwatch-exit-(broadcast|package-parent) txid=%s" % n[3]) == 0 for n in nodes),
+          "16: never a tree transaction: no root kickoff")
+    check(lk.wait_for(r"lwatch-exit-step txid=%s state=4 written_while_locked=1" % dist_txid, start=mark,
+                      timeout=10) is not None,
+          "16: its step is saved, as the watcher's own (sent, written while locked)")
+    lk.stop()
+
+
 def main():
+    global EXIT_REGTEST
     exe, work = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
+    EXIT_REGTEST = os.path.abspath(sys.argv[3]) if len(sys.argv) > 3 else None
     shutil.rmtree(work, ignore_errors=True)
     logs = os.path.join(work, "logs")
     os.makedirs(logs)

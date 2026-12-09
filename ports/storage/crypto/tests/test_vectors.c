@@ -866,6 +866,35 @@ static void e12_to_e15(void)
            "e743dbf0c8298e2a833a");
     uint8_t back[64];
     CHECK(sc_unseal(&kwb, bun + 65, 73, bun, 65, back) == 0);
+    {
+        /* the program's opening of watch.gzw (gz_sc_bundle_open) on the vector's bytes */
+        uint8_t id[16], got[64], chain2[32], kb2[32], round[200];
+        uint64_t ctr = 0;
+        size_t gl = 0, rl = 0;
+        CHECK_ERR(gz_sc_bundle_open(kb, SIGNET, bun, 138, id, &ctr, got, sizeof got, &gl), GZ_SC_OK);
+        CHECK(gl == 33 && memcmp(got, pt, 33) == 0 && ctr == 7 && memcmp(id, bid, 16) == 0);
+        CHECK_ERR(gz_sc_bundle_open(kb, SIGNET, bun, 137, id, &ctr, got, sizeof got, &gl), GZ_SC_DAMAGED);
+        CHECK_ERR(gz_sc_bundle_open(kb, SIGNET, bun, 104, id, &ctr, got, sizeof got, &gl), GZ_SC_NOT_THIS_FORMAT);
+        memcpy(kb2, kb, 32);
+        kb2[31] ^= 1;
+        CHECK_ERR(gz_sc_bundle_open(kb2, SIGNET, bun, 138, id, &ctr, got, sizeof got, &gl), GZ_SC_DAMAGED);
+        memcpy(chain2, SIGNET, 32);
+        chain2[0] ^= 1;
+        CHECK_ERR(gz_sc_bundle_open(kb, chain2, bun, 138, id, &ctr, got, sizeof got, &gl), GZ_SC_OTHER_NETWORK);
+        bun[64] ^= 1;
+        CHECK_ERR(gz_sc_bundle_open(kb, SIGNET, bun, 138, id, &ctr, got, sizeof got, &gl), GZ_SC_DAMAGED);
+        bun[64] ^= 1;
+        bun[45] ^= 1;   /* the bundle_id: another key and other associated data */
+        CHECK_ERR(gz_sc_bundle_open(kb, SIGNET, bun, 138, id, &ctr, got, sizeof got, &gl), GZ_SC_DAMAGED);
+        bun[45] ^= 1;
+        CHECK_ERR(gz_sc_bundle_open(kb, SIGNET, bun, 138, id, &ctr, got, 32, &gl), GZ_SC_BUFFER);
+        /* a seal of the same contents opens to them, with the same header */
+        CHECK_ERR(gz_sc_bundle_seal(kb, SIGNET, bid, 7, pt, 33, round, sizeof round, &rl), GZ_SC_OK);
+        CHECK(rl == 138 && memcmp(round, bun, 65) == 0);
+        CHECK_ERR(gz_sc_bundle_open(kb, SIGNET, round, rl, id, &ctr, got, sizeof got, &gl), GZ_SC_OK);
+        CHECK(gl == 33 && memcmp(got, pt, 33) == 0 && ctr == 7);
+        CHECK_ERR(gz_sc_bundle_seal(kb, SIGNET, bid, 7, pt, 33, round, 137, &rl), GZ_SC_BUFFER);
+    }
     bun[64] ^= 1; /* E13: the counter */
     CHECK(sc_unseal(&kwb, bun + 65, 73, bun, 65, back) != 0);
     bun[64] ^= 1;

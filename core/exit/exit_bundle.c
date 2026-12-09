@@ -1,0 +1,115 @@
+/* The bundle's design-2 contents and the locked watcher's engine (see
+ * gazpacho/exit_bundle.h). */
+#include "gazpacho/exit_bundle.h"
+
+#include <string.h>
+
+#include "gazpacho/envelope.h"
+
+#define E_SCOPE 0u
+#define E_PLAN  2u
+#define E_HELD  4u
+#define C_FORMAT 0u
+#define C_FIRST  10u
+
+/* Every type of a well-formed stream: 1 when each is allowed by `ok`. */
+static int types_ok(gz_bytes_t s, int (*ok)(uint64_t type))
+{
+    size_t at = 0;
+    if (!gz_rec_valid(s)) return 0;
+    while (at < s.len) {
+        uint64_t t, l;
+        size_t n = gz_bigsize_get(s.data + at, s.len - at, &t);
+        if (!n) return 0;
+        at += n;
+        n = gz_bigsize_get(s.data + at, s.len - at, &l);
+        if (!n || l > s.len - at - n) return 0;
+        at += n + (size_t)l;
+        if (!ok(t)) return 0;
+    }
+    return 1;
+}
+
+static int entry_type(uint64_t t) { return t == E_SCOPE || t == E_PLAN || t == E_HELD; }
+
+static int contents_type(uint64_t t)
+{
+    return t == C_FORMAT || (t >= C_FIRST && t < C_FIRST + 2u * GZ_XB_MAX_FACTORIES && (t & 1u) == 0);
+}
+
+gz_xb_err_t gz_xb_entry(const uint8_t scope[32], gz_bytes_t plan_rec, gz_bytes_t held_rec, uint8_t *out, size_t cap,
+                        size_t *len)
+{
+    size_t at = 0;
+    if (!scope || !plan_rec.data || !held_rec.data || !out || !len) return GZ_XB_ARGUMENT;
+    if (gz_rec_put(out, cap, &at, E_SCOPE, scope, 32) != GZ_OK ||
+        gz_rec_put(out, cap, &at, E_PLAN, plan_rec.data, plan_rec.len) != GZ_OK ||
+        gz_rec_put(out, cap, &at, E_HELD, held_rec.data, held_rec.len) != GZ_OK)
+        return GZ_XB_NO_SPACE;
+    *len = at;
+    return GZ_XB_OK;
+}
+
+gz_xb_err_t gz_xb_contents(const gz_bytes_t *entries, size_t n, uint8_t *out, size_t cap, size_t *len)
+{
+    static const uint8_t fmt = GZ_XB_FORMAT;
+    size_t at = 0;
+    if (!out || !len || (n && !entries) || n > GZ_XB_MAX_FACTORIES) return GZ_XB_ARGUMENT;
+    if (gz_rec_put(out, cap, &at, C_FORMAT, &fmt, 1) != GZ_OK) return GZ_XB_NO_SPACE;
+    for (size_t i = 0; i < n; i++) {
+        if (!entries[i].data) return GZ_XB_ARGUMENT;
+        if (gz_rec_put(out, cap, &at, C_FIRST + 2u * i, entries[i].data, entries[i].len) != GZ_OK)
+            return GZ_XB_NO_SPACE;
+    }
+    *len = at;
+    return GZ_XB_OK;
+}
+
+int gz_xb_contents_get(gz_bytes_t contents, size_t i, gz_bytes_t *entry)
+{
+    gz_bytes_t v;
+    size_t k;
+    if (!entry || !contents.data || !types_ok(contents, contents_type)) return -1;
+    if (gz_rec_find(contents, C_FORMAT, &v) != 1 || v.len != 1 || v.data[0] != GZ_XB_FORMAT) return -1;
+    /* no gap: entries 0 .. n-1 */
+    for (k = 0; k < GZ_XB_MAX_FACTORIES; k++)
+        if (gz_rec_find(contents, C_FIRST + 2u * k, &v) != 1) break;
+    for (size_t m = k + 1; m < GZ_XB_MAX_FACTORIES; m++)
+        if (gz_rec_find(contents, C_FIRST + 2u * m, &v) != 0) return -1;
+    if (i >= k) return 0;
+    if (gz_rec_find(contents, C_FIRST + 2u * i, entry) != 1) return -1;
+    return 1;
+}
+
+static int same_outpoint(const gz_outpoint_t *a, const gz_outpoint_t *b)
+{
+    return memcmp(a->txid, b->txid, 32) == 0 && a->vout == b->vout;
+}
+
+gz_xb_err_t gz_xb_load(gz_xe_t *x, const gz_xe_port_t *port, gz_bytes_t entry)
+{
+    gz_bytes_t sc, plan, held;
+    gz_record_t r;
+    gz_batch_id_t at;
+    if (!x || !entry.data) return GZ_XB_ARGUMENT;
+    if (!types_ok(entry, entry_type) || gz_rec_find(entry, E_SCOPE, &sc) != 1 || sc.len != 32 ||
+        gz_rec_find(entry, E_PLAN, &plan) != 1 || gz_rec_find(entry, E_HELD, &held) != 1)
+        return GZ_XB_CORRUPT;
+    if (gz_xe_init(x, sc.data, port) != GZ_OK) return GZ_XB_ARGUMENT;
+    memset(&at, 0, sizeof at);
+    r.type = GZ_XE_REC_PLAN;
+    r.bytes = plan;
+    /* another factory's plan is ignored by the engine: then there is none */
+    if (gz_xe_load(x, &r, at) != GZ_OK || !x->have_plan) return GZ_XB_CORRUPT;
+    if (x->plan.host) return GZ_XB_NOT_PAYOUT;
+    if (GZ_XB_RULE(GZ_XB_RULE_PAYOUTS)) {
+        r.type = GZ_XE_REC_PAYOUTS_HELD;
+        r.bytes = held;
+        /* the engine checks them against the plan's path (held_fits) */
+        if (gz_xe_load(x, &r, at) != GZ_OK || !x->have_held) return GZ_XB_CORRUPT;
+        if (x->held.end_height != x->plan.end_height || x->held.member != x->plan.member ||
+            !same_outpoint(&x->held.funding, &x->plan.funding))
+            return GZ_XB_CORRUPT;
+    }
+    return GZ_XB_OK;
+}

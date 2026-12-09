@@ -37,6 +37,7 @@
 #include "gazpacho/funding.h"
 #include "gazpacho/tree_import.h"
 #include "executor.h"
+#include "gazpacho/exit_bundle.h"
 #ifdef GZP_TEST_BUILD
 static unsigned test_ok_results; /* commands answered 200 (--test-lock-after-command) */
 #endif
@@ -1121,9 +1122,120 @@ static void keys_from_storage(gzp_exec_t *ex, int restored)
 
 static gz_chpf_entry_t pf_entry; /* large: one at a time, on the loop's thread */
 
+/* ---- the bundle, watch.gzw (design 2 W3; exit_bundle.h) -------------------
+ * Each design-2 factory's exit_plan and payouts_held records as the journal
+ * holds them, by scope; the bundle is written whole from them, at every
+ * unlocked start (exit.md W4: rebuilt from the journal) and in the save of a
+ * batch that changes them, before that save is confirmed: so before the
+ * round_ack that batch carries (exit.md 3.3). */
+static struct {
+    uint8_t scope[32];
+    uint8_t *plan, *held;
+    size_t plan_len, held_len;
+} BUN[GZ_XB_MAX_FACTORIES];
+static uint32_t BUN_N;
+static gz_xe_t *BUN_CHECK;   /* the load check's engine (large), made once */
+
+/* 1 when the record changed what the bundle holds, 0 not, -1 more factories
+ * than the bundle holds (a storage failure: never one left out). */
+static int bun_note(const gz_record_t *r)
+{
+    gz_bytes_t v;
+    uint32_t i;
+    uint8_t **dst;
+    size_t *dl;
+    if (r->type != GZ_XE_REC_PLAN && r->type != GZ_XE_REC_PAYOUTS_HELD) return 0;
+    if (gz_rec_find(r->bytes, 0, &v) != 1 || v.len != 32) return 0;   /* the engine's to refuse */
+    for (i = 0; i < BUN_N; i++)
+        if (memcmp(BUN[i].scope, v.data, 32) == 0) break;
+    if (i == BUN_N) {
+        if (BUN_N == GZ_XB_MAX_FACTORIES) return -1;
+        memset(&BUN[i], 0, sizeof BUN[i]);
+        memcpy(BUN[i].scope, v.data, 32);
+        BUN_N++;
+    }
+    dst = r->type == GZ_XE_REC_PLAN ? &BUN[i].plan : &BUN[i].held;
+    dl = r->type == GZ_XE_REC_PLAN ? &BUN[i].plan_len : &BUN[i].held_len;
+    if (*dst && *dl == r->bytes.len && memcmp(*dst, r->bytes.data, *dl) == 0) return 0;
+    free(*dst);
+    *dst = malloc(r->bytes.len ? r->bytes.len : 1);
+    if (!*dst) abort();
+    memcpy(*dst, r->bytes.data, r->bytes.len);
+    *dl = r->bytes.len;
+    return 1;
+}
+
+static void bun_clear(void)
+{
+    for (uint32_t i = 0; i < BUN_N; i++) {
+        free(BUN[i].plan);
+        free(BUN[i].held);
+    }
+    memset(BUN, 0, sizeof BUN);
+    BUN_N = 0;
+}
+
+/* The bundle from what BUN holds: every factory with both records whose entry
+ * loads as the locked watcher will load it. 0 (also when there is nothing to
+ * write), or -1. */
+static int bun_write(gzp_exec_t *ex)
+{
+    uint8_t *ent[GZ_XB_MAX_FACTORIES], *c = NULL;
+    gz_bytes_t e[GZ_XB_MAX_FACTORIES];
+    size_t n = 0, total = 64, cl = 0;
+    int r = -1;
+    for (uint32_t i = 0; i < BUN_N; i++) {
+        size_t cap, len = 0;
+        gz_xb_err_t lr;
+        if (!BUN[i].plan || !BUN[i].held) continue;
+        cap = BUN[i].plan_len + BUN[i].held_len + 64;
+        ent[n] = malloc(cap);
+        if (!ent[n]) abort();
+        e[n].data = ent[n];
+        if (gz_xb_entry(BUN[i].scope, (gz_bytes_t){ BUN[i].plan, BUN[i].plan_len },
+                        (gz_bytes_t){ BUN[i].held, BUN[i].held_len }, ent[n], cap, &len) != GZ_XB_OK) {
+            free(ent[n]);
+            goto out;
+        }
+        e[n].len = len;
+        if (!BUN_CHECK && !(BUN_CHECK = malloc(sizeof *BUN_CHECK))) abort();
+        if ((lr = gz_xb_load(BUN_CHECK, NULL, e[n])) != GZ_XB_OK) {
+            /* what the journal's engine took, the watcher refuses: a bug; fail closed */
+            gzp_log("bundle-entry-refused factory=%u why=%u", (unsigned)i, (unsigned)lr);
+            free(ent[n]);
+            goto out;
+        }
+        total += len + 16;
+        n++;
+    }
+    if (n == 0) {
+        r = 0;
+        goto out;
+    }
+    c = malloc(total);
+    if (!c) abort();
+    if (gz_xb_contents(e, n, c, total, &cl) == GZ_XB_OK && gzp_bundle_write(ex->pf, c, cl) == 0) {
+        gzp_log("bundle-written factories=%zu counter=%llu bytes=%zu", n, (unsigned long long)ex->pf->bundle_counter,
+                cl);
+        r = 0;
+    }
+out:
+    for (size_t k = 0; k < n; k++) free(ent[k]);
+    free(c);
+    if (r != 0) gzp_log("bundle-write-failed");
+    return r;
+}
+
 static int pf_on_save(gzp_exec_t *ex, const gz_action_t *a)
 {
     size_t i;
+    int changed = 0;
+    for (i = 0; i < a->u.save.n_records; i++) {
+        int b = bun_note(&a->u.save.records[i]);
+        if (b < 0) return -1;
+        changed |= b;
+    }
+    if (changed && bun_write(ex) != 0) return -1;
     for (i = 0; i < a->u.save.n_records; i++) {
         int r = gzp_lwatch_entry_of(&a->u.save.records[i], &pf_entry);
         if (r < 0) return -1;
@@ -1191,16 +1303,20 @@ static int pf_from_journal(gzp_exec_t *ex)
     if (!ex->pf || ex->pf->state == GZP_PF_OFF) return 0;
     pf_n_keys = 0;
     (void)gzp_pfile_each(ex->pf, pf_key, NULL);
+    bun_clear();
     ex->store.ops->rewind(ex->store.ctx);
     while (ex->store.ops->next(ex->store.ctx, &sb))
         for (i = 0; i < sb.n_records; i++) {
             int r = gzp_lwatch_entry_of(&sb.records[i], &pf_entry);
+            if (bun_note(&sb.records[i]) < 0) return -1;
             if (r < 0) return -1;
             if (r == 0) continue;
             journal++;
             if (!pf_held(&pf_entry)) missing = 1;
         }
     ex->store.ops->rewind(ex->store.ctx);
+    /* the bundle again from the journal, at every unlocked start (W4) */
+    if (bun_write(ex) != 0) return -1;
     if (ex->pf->state != GZP_PF_OK || missing || pf_n_keys > journal) {
         int r = gzp_pfile_rewrite(ex->pf, pf_fill, ex);
         ex->store.ops->rewind(ex->store.ctx);

@@ -10,7 +10,10 @@
 #include <unistd.h>
 
 #include "gazpacho/channel_engine.h"
+#include "gazpacho/command.h"
 #include "gazpacho/envelope.h"
+#include "gazpacho/exit_bundle.h"
+#include "gazpacho/runner.h"
 #include "gzp.h"
 
 #define S3_TYPE 0x0005000cu
@@ -23,6 +26,196 @@ static void hex_rev(const uint8_t txid[32], char out[65])
     uint8_t r[32];
     for (int i = 0; i < 32; i++) r[i] = txid[31 - i];
     gzp_hex(r, 32, out);
+}
+
+/* ---- design 2: the payout procedure from the bundle (W3) -------------------- */
+
+/* One member exit engine per bundle entry (large: allocated at the start). */
+static gz_xe_t *XS[GZ_XB_MAX_FACTORIES];
+static uint32_t N_XS;
+static gz_runner_t XRUN;
+static gz_runner_slot_t XSLOTS[2048];
+static uint8_t XRBYTES[1u << 20];
+static gz_action_t XACT[GZ_XE_MAX_STEP_ACTIONS];
+static uint8_t XABYTES[GZ_XE_MAX_STEP_BYTES + 65536u];
+static gz_action_list_t XL;
+static gz_batch_id_t XPEND[64];
+static size_t N_XPEND;
+static uint64_t X_INC;
+static gzp_lwatch_t *XW;   /* the watcher the runner's actions go through */
+
+static void x_log_tx(const char *what, const uint8_t *tx, size_t len)
+{
+    static uint8_t bare[GZ_XE_MAX_SWEEP];
+    uint8_t txid[32];
+    char a[65];
+    size_t bl = 0;
+    int wit = 0;
+    if (gz_xe_strip_witness(tx, len, bare, sizeof bare, &bl, &wit)) gz_tx_txid(bare, bl, txid);
+    else gz_tx_txid(tx, len, txid);
+    hex_rev(txid, a);
+    gzp_log("lwatch-exit-%s txid=%s len=%zu", what, a, len);
+#ifdef GZP_TEST_BUILD
+    {
+        char *hex = malloc(2 * len + 1);
+        if (!hex) abort();
+        gzp_hex(tx, len, hex);
+        gzp_log("test-broadcast-raw len=%zu hex=%s", len, hex);
+        free(hex);
+    }
+#endif
+}
+
+/* The runner's hand: what the watcher may do. Saves are its own (the log);
+ * it cannot write the journal. */
+static void x_exec(void *ctx, const gz_action_t *a)
+{
+    gzp_lwatch_t *w = XW;
+    char hex[65];
+    (void)ctx;
+    switch (a->kind) {
+    case GZ_ACTION_SAVE:
+        for (size_t i = 0; i < a->u.save.n_records; i++) {
+            const gz_record_t *r = &a->u.save.records[i];
+            gz_bytes_t v;
+            if (r->type == GZ_XE_REC_STEP && gz_rec_find(r->bytes, 4, &v) == 1 && v.len == 32) {
+                gz_bytes_t st;
+                hex_rev(v.data, hex);
+                gzp_log("lwatch-exit-step txid=%s state=%u written_while_locked=1", hex,
+                        gz_rec_find(r->bytes, 6, &st) == 1 && st.len == 1 ? (unsigned)st.data[0] : 0u);
+            } else if (r->type == GZ_XE_REC_ENDED && gz_rec_find(r->bytes, 2, &v) == 1 && v.len == 1) {
+                gzp_log("lwatch-exit-ended how=%u written_while_locked=1", (unsigned)v.data[0]);
+            } else {
+                gzp_log("lwatch-exit-save type=%08x", (unsigned)r->type);
+            }
+        }
+        if (N_XPEND < sizeof XPEND / sizeof XPEND[0]) XPEND[N_XPEND++] = a->u.save.batch;
+        break;
+    case GZ_ACTION_BROADCAST:
+        x_log_tx("broadcast", a->u.broadcast.tx.data, a->u.broadcast.tx.len);
+        if (gzp_chain_broadcast(w->chain, a->u.broadcast.tx.data, a->u.broadcast.tx.len, NULL) != 0)
+            gzp_log("lwatch-exit-broadcast-refused");
+        break;
+    case GZ_ACTION_BROADCAST_PACKAGE:
+        x_log_tx("package-parent", a->u.broadcast_package.txs.data, a->u.broadcast_package.parent_len);
+        x_log_tx("package-child", a->u.broadcast_package.txs.data + a->u.broadcast_package.parent_len,
+                 a->u.broadcast_package.txs.len - a->u.broadcast_package.parent_len);
+        if (gzp_chain_broadcast_package(w->chain, a->u.broadcast_package.txs.data, a->u.broadcast_package.txs.len,
+                                        a->u.broadcast_package.parent_len) != 0)
+            gzp_log("lwatch-exit-broadcast-refused");
+        break;
+    case GZ_ACTION_WATCH_TX:
+        gzp_hex(a->u.watch_tx.txid, 32, hex);
+        gzp_log("lwatch-exit-watch-tx txid=%s", hex);
+        if (gzp_chain_watch_tx(w->chain, a->u.watch_tx.txid, a->u.watch_tx.depth, a->u.watch_tx.gen) != 0)
+            gzp_log("lwatch-watch-refused txid=%s", hex);
+        break;
+    case GZ_ACTION_WATCH_OUTPOINT:
+        gzp_hex(a->u.watch_outpoint.outpoint.txid, 32, hex);
+        gzp_log("lwatch-exit-watch-outpoint txid=%s vout=%u", hex, (unsigned)a->u.watch_outpoint.outpoint.vout);
+        if (gzp_chain_watch_outpoint(w->chain, a->u.watch_outpoint.outpoint.txid, a->u.watch_outpoint.outpoint.vout,
+                                     a->u.watch_outpoint.depth, a->u.watch_outpoint.gen) != 0)
+            gzp_log("lwatch-watch-refused txid=%s", hex);
+        break;
+    case GZ_ACTION_UNWATCH:
+        (void)gzp_chain_unwatch(w->chain, a->u.unwatch.is_tx, a->u.unwatch.what.txid, a->u.unwatch.what.vout);
+        break;
+    case GZ_ACTION_NOTIFY: {
+        gz_bytes_t v;
+        if (a->u.notify.code == GZ_NOTIFY_LOG && gz_rec_find(a->u.notify.bytes, 0, &v) == 1)
+            gzp_log("lwatch-exit-log %.*s", (int)v.len, (const char *)v.data);
+        else
+            gzp_log("lwatch-exit-notify code=%08x", (unsigned)a->u.notify.code);
+        break;
+    }
+    default:
+        break;   /* the exit engines set no timer and talk to no peer */
+    }
+}
+
+/* Hand one call's actions to the runner; its saves are taken at once (the
+ * log is written synchronously), so what waits on them goes out after. */
+static void x_submit(void)
+{
+    if (gz_runner_submit(&XRUN, &XL) != GZ_OK) gzp_log("lwatch-exit-runner-refused");
+    for (size_t i = 0; i < N_XPEND; i++) (void)gz_runner_confirm(&XRUN, XPEND[i]);
+    N_XPEND = 0;
+}
+
+static void x_ended_note(uint32_t k)
+{
+    uint8_t how = 0;
+    if (gz_xe_has_ended(XS[k], &how)) gzp_log("lwatch-exit-done factory=%u how=%u", (unsigned)k, (unsigned)how);
+}
+
+static void x_start(gzp_lwatch_t *w)
+{
+    static const gz_xe_port_t locked = { NULL, NULL, NULL, NULL };   /* signs nothing */
+    const char *why = NULL;
+    size_t len = 0;
+    uint8_t *c = gzp_bundle_read(w->pf, &len, &why);
+    gz_bytes_t contents, e;
+    XW = w;
+    w->bundle_reason = why;
+    if (!c) {
+        gzp_log("lwatch-bundle state=none reason=%s", why ? why : "no_bundle");
+        return;
+    }
+    contents.data = c;
+    contents.len = len;
+    gz_action_list_init(&XL, XACT, sizeof XACT / sizeof XACT[0], XABYTES, sizeof XABYTES);
+    (void)gz_runner_init(&XRUN, XSLOTS, sizeof XSLOTS / sizeof XSLOTS[0], XRBYTES, sizeof XRBYTES, ++X_INC, x_exec,
+                         NULL);
+    for (size_t i = 0; i < GZ_XB_MAX_FACTORIES; i++) {
+        int g = gz_xb_contents_get(contents, i, &e);
+        gz_xb_err_t r;
+        int more = 1;
+        if (g == 0) break;
+        if (g < 0) {
+            w->bundle_reason = "bundle_damaged";
+            break;
+        }
+        if (!XS[N_XS]) {
+            XS[N_XS] = malloc(sizeof(gz_xe_t));
+            if (!XS[N_XS]) abort();
+        }
+        r = gz_xb_load(XS[N_XS], &locked, e);
+        if (r != GZ_XB_OK) {
+            /* a refused entry is said; the others still run */
+            gzp_log("lwatch-bundle-entry refused=%u index=%zu", (unsigned)r, i);
+            w->bundle_reason = "bundle_refused";
+            continue;
+        }
+        gzp_log("lwatch-bundle-entry index=%zu member=%u end_height=%u payouts=%u", i, (unsigned)XS[N_XS]->plan.member,
+                (unsigned)XS[N_XS]->plan.end_height, (unsigned)XS[N_XS]->held.n);
+        gz_action_list_reset(&XL);
+        if (gz_xe_resume(XS[N_XS], &XL, &more) != GZ_OK) {
+            gzp_log("lwatch-bundle-entry refused=resume index=%zu", i);
+            continue;
+        }
+        x_submit();
+        N_XS++;
+    }
+    w->n_exits = N_XS;
+    gzp_log("lwatch-bundle state=%s factories=%u counter=%llu", N_XS ? "running" : "none", (unsigned)N_XS,
+            (unsigned long long)w->pf->bundle_counter);
+    memset(c, 0, len);
+    free(c);
+}
+
+static void x_event(const gz_event_t *ev)
+{
+    for (uint32_t k = 0; k < N_XS; k++) {
+        uint8_t was = 0;
+        int ended_before = gz_xe_has_ended(XS[k], &was);
+        gz_action_list_reset(&XL);
+        if (gz_xe_handle(XS[k], ev, &XL) != GZ_OK) {
+            gzp_log("lwatch-exit-engine-failed factory=%u", (unsigned)k);
+            continue;
+        }
+        x_submit();
+        if (!ended_before) x_ended_note(k);
+    }
 }
 
 /* ---- loading the file ------------------------------------------------------ */
@@ -70,6 +263,7 @@ int gzp_lwatch_start(gzp_lwatch_t *w, gzp_pfile_t *pf, gzp_chain_t *chain, int t
     if (pf->state == GZP_PF_SHORT) w->reason = "penalty_file_short";
     (void)gzp_pfile_each(pf, load_one, w);
     w->running = 1;
+    x_start(w);
     for (i = 0; i < w->n_ch; i++) {
         char hex[65];
         gzp_hex(FILES[i].funding_txid, 32, hex);
@@ -81,16 +275,24 @@ int gzp_lwatch_start(gzp_lwatch_t *w, gzp_pfile_t *pf, gzp_chain_t *chain, int t
             return -1;
         }
     }
-    gzp_log("lwatch state=watcher_locked reason=%s channels=%u entries=%llu file_count=%llu record_count=%llu",
+    gzp_log("lwatch state=watcher_locked reason=%s channels=%u entries=%llu file_count=%llu record_count=%llu "
+            "exits=%u bundle=%s",
             w->reason ? w->reason : "null", (unsigned)w->n_ch, (unsigned long long)w->entries,
-            (unsigned long long)pf->count, (unsigned long long)pf->rec_count);
+            (unsigned long long)pf->count, (unsigned long long)pf->rec_count, (unsigned)w->n_exits,
+            w->bundle_reason ? w->bundle_reason : "ok");
     return 0;
 }
 
 void gzp_lwatch_stop(gzp_lwatch_t *w)
 {
-    if (w->running) gzp_log("lwatch stopped channels=%u", (unsigned)w->n_ch);
+    if (w->running) gzp_log("lwatch stopped channels=%u exits=%u", (unsigned)w->n_ch, (unsigned)N_XS);
     memset(FILES, 0, sizeof FILES);
+    for (uint32_t k = 0; k < GZ_XB_MAX_FACTORIES; k++) {
+        free(XS[k]);
+        XS[k] = NULL;
+    }
+    N_XS = 0;
+    w->n_exits = 0;
     w->running = 0;
     w->n_ch = 0;
 }
@@ -154,6 +356,7 @@ static void on_event(gzp_lwatch_t *w, const gz_event_t *ev)
 {
     uint32_t i;
     if (ev->kind != GZ_EVENT_CHAIN) return;
+    x_event(ev);   /* design 2: the payout engines see every chain report */
     if (ev->u.chain.kind == GZ_CHAIN_NEW_TIP) {
         w->tip = ev->u.chain.height;
         return;
@@ -188,8 +391,19 @@ size_t gzp_lwatch_pollfds(gzp_lwatch_t *w, struct pollfd *fds, size_t cap, int *
 }
 
 #ifdef GZP_TEST_BUILD
+/* A txid or block hash in display order, to internal. */
+static int txid_disp(const char *s, uint8_t out[32])
+{
+    uint8_t r[32];
+    if (strlen(s) != 64 || !gzp_unhex(s, 64, r, 32)) return 0;
+    for (int i = 0; i < 32; i++) out[i] = r[31 - i];
+    return 1;
+}
+
 /* Test build: "chain-spend OUTPOINT_TXID VOUT SPENDER_TXID" and "tip H", as
- * the executor's test commands give them (display order). */
+ * the executor's test commands give them (display order); and for the
+ * design-2 engines "tip H HASH", "synced H HASH", "wsynced TXID V", "txconf
+ * TXID HEIGHT CONF", "spent TXID V SPENDER HEIGHT CONF", "result TXID ok". */
 static void test_line(gzp_lwatch_t *w, char *line)
 {
     gz_event_t ev;
@@ -207,35 +421,66 @@ static void test_line(gzp_lwatch_t *w, char *line)
     } else if (word && !strcmp(word, "tip") && a1) {
         ev.u.chain.kind = GZ_CHAIN_NEW_TIP;
         ev.u.chain.height = (uint32_t)strtoul(a1, NULL, 10);
+        if (a2 && strlen(a2) == 64 && !txid_disp(a2, ev.u.chain.block_hash)) return;
         gzp_log("lwatch-test-tip height=%u", ev.u.chain.height);
+        on_event(w, &ev);
+    } else if (word && !strcmp(word, "synced") && a1 && a2 && txid_disp(a2, ev.u.chain.block_hash)) {
+        /* "synced H HASH": the view has caught up with tip H */
+        ev.u.chain.kind = GZ_CHAIN_TIP_SYNCED;
+        ev.u.chain.height = (uint32_t)strtoul(a1, NULL, 10);
+        gzp_log("lwatch-test-synced height=%u", ev.u.chain.height);
+        on_event(w, &ev);
+    } else if (word && !strcmp(word, "wsynced") && a1 && a2 && txid_disp(a1, ev.u.chain.outpoint.txid)) {
+        /* "wsynced TXID V": the watch on that outpoint is answered (unspent) */
+        ev.u.chain.kind = GZ_CHAIN_WATCH_SYNCED;
+        ev.u.chain.outpoint.vout = (uint32_t)strtoul(a2, NULL, 10);
+        gzp_log("lwatch-test-wsynced vout=%u", ev.u.chain.outpoint.vout);
+        on_event(w, &ev);
+    } else if (word && !strcmp(word, "txconf") && a1 && a2 && a3 && txid_disp(a1, ev.u.chain.txid)) {
+        /* "txconf TXID HEIGHT CONF" */
+        ev.u.chain.kind = GZ_CHAIN_TX_CONFIRMED;
+        ev.u.chain.height = (uint32_t)strtoul(a2, NULL, 10);
+        ev.u.chain.confirmations = (uint32_t)strtoul(a3, NULL, 10);
+        on_event(w, &ev);
+    } else if (word && !strcmp(word, "spent") && a1 && a2 && a3 && txid_disp(a1, ev.u.chain.outpoint.txid) &&
+               txid_disp(a3, ev.u.chain.txid)) {
+        /* "spent OUTPOINT_TXID V SPENDER HEIGHT CONF", all display order */
+        char *a4 = strtok_r(NULL, " ", &sv), *a5 = strtok_r(NULL, " ", &sv);
+        ev.u.chain.kind = GZ_CHAIN_OUTPOINT_SPENT;
+        ev.u.chain.outpoint.vout = (uint32_t)strtoul(a2, NULL, 10);
+        ev.u.chain.height = a4 ? (uint32_t)strtoul(a4, NULL, 10) : 0;
+        ev.u.chain.confirmations = a5 ? (uint32_t)strtoul(a5, NULL, 10) : 1;
+        on_event(w, &ev);
+    } else if (word && !strcmp(word, "result") && a1 && a2 && txid_disp(a1, ev.u.chain.txid)) {
+        /* "result TXID ok|nonfinal" */
+        ev.u.chain.kind = GZ_CHAIN_BROADCAST_RESULT;
+        ev.u.chain.outcome = !strcmp(a2, "ok") ? GZ_BROADCAST_ACCEPTED : GZ_BROADCAST_REFUSED;
+        if (ev.u.chain.outcome == GZ_BROADCAST_REFUSED) {
+            ev.u.chain.reason.data = (const uint8_t *)a2;
+            ev.u.chain.reason.len = strlen(a2);
+            ev.u.chain.refusal = !strcmp(a2, "nonfinal") ? GZ_REFUSAL_NON_FINAL : GZ_REFUSAL_OTHER;
+        }
         on_event(w, &ev);
     }
 }
 
 static void read_lines(gzp_lwatch_t *w)
 {
-    for (;;) {
-        char *nl;
-        ssize_t r = 0;
-        if (w->in_len < sizeof w->in - 1) {
-            r = read(0, w->in + w->in_len, sizeof w->in - 1 - w->in_len);
-            if (r > 0) w->in_len += (size_t)r;
-        }
-        w->in[w->in_len] = 0;
-        nl = memchr(w->in, '\n', w->in_len);
-        if (!nl) {
-            if (w->in_len == sizeof w->in - 1) w->in_len = 0;
-            return;
-        }
-        *nl = 0;
-        {
-            size_t n = (size_t)(nl - w->in) + 1;
-            test_line(w, w->in);
-            memmove(w->in, w->in + n, w->in_len - n);
-            w->in_len -= n;
-        }
-        if (r <= 0 && !memchr(w->in, '\n', w->in_len)) return;
+    /* One read per readiness (standard input may be blocking), then every
+     * whole line that is in. */
+    char *nl;
+    if (w->in_len < sizeof w->in - 1) {
+        ssize_t r = read(0, w->in + w->in_len, sizeof w->in - 1 - w->in_len);
+        if (r > 0) w->in_len += (size_t)r;
     }
+    while ((nl = memchr(w->in, '\n', w->in_len)) != NULL) {
+        size_t n = (size_t)(nl - w->in) + 1;
+        *nl = 0;
+        test_line(w, w->in);
+        memmove(w->in, w->in + n, w->in_len - n);
+        w->in_len -= n;
+    }
+    if (w->in_len == sizeof w->in - 1) w->in_len = 0;   /* a line too long for the buffer: dropped */
 }
 #endif
 

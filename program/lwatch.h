@@ -15,7 +15,17 @@
  *
  * What it does is written to the watcher's log as claims, marked
  * written_while_locked; the unlocked node shows each as fact only after
- * the chain check (gz_chpf_claim_fact; UX-D3). */
+ * the chain check (gz_chpf_claim_fact; UX-D3).
+ *
+ * Design 2 (DESIGN-2-BUILD.md 4.1 piece W3): from the bundle, watch.gzw,
+ * it also runs W1's payout procedure for every factory the member holds
+ * payouts in (gazpacho/exit_bundle.h): one member exit engine per entry,
+ * with a port that signs nothing. At the first synced tip at or above E it
+ * publishes the distribution (or the payout below what the host published,
+ * then the leaf transaction and the channel and spare payouts), each with
+ * its anchor-only child, again at every tip until buried. Its saves go to
+ * the program's log only; at unlock the node's own engine starts from the
+ * journal and takes its decisions from the chain (exit.md W3). */
 #ifndef GZP_LWATCH_H
 #define GZP_LWATCH_H
 
@@ -38,6 +48,8 @@ typedef struct {
     const char *reason;            /* local-api.md 4.7's watching.reason, or NULL */
     uint32_t n_ch;
     uint64_t entries;
+    uint32_t n_exits;              /* design-2 factories run from the bundle */
+    const char *bundle_reason;     /* NULL, no_bundle, bundle_damaged, bundle_refused */
     uint32_t tip;
     char in[8192];
     size_t in_len;

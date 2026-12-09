@@ -56,6 +56,11 @@ typedef struct {
     struct gz_sc_framekey *kwp, *kwl;
     uint64_t log_end, log_count;
     uint8_t log_id[16];
+    /* watch.gzw, the watch-and-exit bundle (8.7.2; SL2 design 2 W3) */
+    char bundle_path[4096];
+    uint8_t bundle_id[16];
+    uint64_t bundle_counter;       /* the last written or read; 0 none */
+    int bundle_known;              /* bundle_id holds the file's */
 } gzp_pfile_t;
 
 /* Opens the key store and the penalty file. `create` (the unlocked node):
@@ -83,6 +88,16 @@ int gzp_pfile_rewrite(gzp_pfile_t *pf, int (*fill)(void *ctx, gzp_pfile_t *pf), 
  * and start a new log once they are taken into the journal's view. */
 int gzp_pfile_log_append(gzp_pfile_t *pf, const gz_chpf_claim_t *c);
 uint64_t gzp_pfile_log_each(gzp_pfile_t *pf, void (*fn)(void *ctx, const gz_chpf_claim_t *c), void *ctx);
+
+/* The bundle, watch.gzw (storage-encryption.md 8.7, vector E12): written
+ * whole under a temporary name, synced and renamed over, the same bundle_id
+ * and the counter one higher than the last seen. Its contents are
+ * gazpacho/exit_bundle.h's. 0, or -1 (nothing may depend on it). */
+int gzp_bundle_write(gzp_pfile_t *pf, const uint8_t *contents, size_t len);
+/* Its contents, malloc'd (the caller frees), or NULL with *why: "no_bundle"
+ * (no file, or no key store) or "bundle_damaged" (it does not open under
+ * this KB and network). */
+uint8_t *gzp_bundle_read(gzp_pfile_t *pf, size_t *len, const char **why);
 
 const char *gzp_pfile_state_name(gzp_pf_state_t s);
 

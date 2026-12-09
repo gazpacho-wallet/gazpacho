@@ -31,10 +31,25 @@ submitpackage). Each scenario has its own funding output and E:
          mixed with the spare payout received.
 RD2-4, RD2-5 and RD2-7 need the channel engine or the host's H2 (not built).
 
+  W3     RD2-1 with the wallet locked (DESIGN-2-BUILD.md 4.1 piece W3): the
+         unlocked node writes the bundle (watch.gzw, sealed under the key
+         store's KB) from its exit_plan and payouts_held records; then the
+         locked watcher, holding only the bundle and KB (no tree, no key, no
+         journal), runs member 2's engine: nothing before E, at E the
+         distribution with its anchor-only child, buried at B: 201,142 to
+         member 2 (201,143, 201,142, 201,142, 201,142 to the four, the anchor
+         240, the fee 26), no child of its own (it cannot sign), never the
+         root kickoff. At the unlock the node's own engine, whose journal never
+         saw the watcher's sends, takes its decisions from the chain: it ends
+         distribution and sends nothing new. With rule 1 off (the bundle's
+         payouts kept from the locked engine; EXIT_REGTEST_OFF1, the third
+         argument) the watcher sends nothing through E + 3B: the funding output
+         stays unspent and member 3 holds 0 while locked.
+
 It starts its own regtest bitcoind (own datadir, a free RPC port on
 127.0.0.1, listen=0, no peers), runs, and stops it.
 
-usage: exit_regtest.py EXIT_REGTEST WORKDIR
+usage: exit_regtest.py EXIT_REGTEST WORKDIR [EXIT_REGTEST_OFF1]
 Exit 77 (skipped) without GZ_BITCOIN_BIN.
 """
 import base64
@@ -113,8 +128,8 @@ def sats(v):
 class Engine:
     """The driver: one command a line, the engine's actions back, then "end"."""
 
-    def __init__(self, tool, args):
-        self.p = subprocess.Popen([tool, "run"] + [str(a) for a in args], stdin=subprocess.PIPE,
+    def __init__(self, tool, args, mode="run"):
+        self.p = subprocess.Popen([tool, mode] + [str(a) for a in args], stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE, text=True, bufsize=1)
         self.nodes, self.held, self.B = [], [], None
         first = self.read()
@@ -318,6 +333,14 @@ def in_chain_or_pool(node, txid):
 class Run:
     def __init__(self, node, addr, tool, own, lead=15):
         self.node, self.addr = node, addr
+        ftxid, vout, amount = self.fund(tool, lead)
+        self.own = own
+        self.args = [N, RATE, ftxid, vout, amount, self.E, own]
+        self.eng = Engine(tool, self.args)
+        self.view = View(node, self.eng, print)
+
+    def fund(self, tool, lead):
+        node, addr = self.node, self.addr
         w = run([tool, "params", str(N), str(RATE)]).split()
         amount, script = int(w[w.index("funding") + 1]), w[w.index("script") + 1]
         assert amount == 804835, amount
@@ -328,9 +351,8 @@ class Run:
         ftx = node.rpc("getrawtransaction", ftxid, True)
         vout = next(o["n"] for o in ftx["vout"] if o["scriptPubKey"]["hex"] == script)
         self.E = node.rpc("getblockcount") + lead
-        self.own = own
-        self.eng = Engine(tool, [N, RATE, ftxid, vout, amount, self.E, own])
-        self.view = View(node, self.eng, print)
+        self.funding = (ftxid, vout)
+        return ftxid, vout, amount
 
     def held_of(self, kind, spent=None):
         for h in self.eng.held:
@@ -359,12 +381,48 @@ class Run:
         return t["vout"][vout]["scriptPubKey"]["hex"]
 
 
+def facts_of(out):
+    """The B, node and held lines a driver printed, as Engine parses them."""
+    held, nodes, B = [], [], None
+    for line in out.splitlines():
+        w = line.split()
+        if w and w[0] == "B":
+            B = int(w[1])
+        elif w and w[0] == "node":
+            nodes.append({"txid": w[3], "tx": w[5]})
+        elif w and w[0] == "held":
+            held.append({"j": int(w[1]), "kind": int(w[3]), "txid": w[5], "spent": (w[7], int(w[8])),
+                         "own": int(w[10]), "amount": int(w[12])})
+    return B, nodes, held
+
+
+class LockedRun(Run):
+    """W3: the unlocked node writes the bundle; the locked watcher runs from it alone."""
+
+    def __init__(self, node, addr, tool, own, work, locked_tool, lead=15):
+        self.node, self.addr = node, addr
+        ftxid, vout, amount = self.fund(tool, lead)
+        self.own = own
+        self.args = [N, RATE, ftxid, vout, amount, self.E, own]
+        d = os.path.join(work, f"member-{own}-{self.E}")
+        store = d + "-keystore"
+        os.makedirs(d)
+        os.makedirs(store)
+        chain = node.rpc("getblockhash", 0)
+        out = run([tool, "bundle"] + [str(a) for a in self.args] + [d, store, chain])
+        assert any(l.startswith("bundle ") for l in out.splitlines()), out
+        self.unlocked = facts_of(out)
+        self.eng = Engine(locked_tool, [d, store, chain], mode="locked")
+        self.view = View(node, self.eng, print)
+
+
 def main():
     bindir = os.environ.get("GZ_BITCOIN_BIN")
     if not bindir or not os.path.exists(os.path.join(bindir, "bitcoind")):
         print("skipped: GZ_BITCOIN_BIN is not set")
         return 77
     tool, work = sys.argv[1], sys.argv[2]
+    off1 = sys.argv[3] if len(sys.argv) > 3 else None
     if os.path.exists(work):
         shutil.rmtree(work)
     node = Node(bindir, os.path.join(work, "node"))
@@ -395,6 +453,64 @@ def main():
         print(f"   tip {r.E - 1}: nothing sent; tip {r.E}: the distribution and its anchor child; mined at {conf_h}, "
               f"buried at {conf_h + r.eng.B - 1}: exit_ended distribution, 201,143 to member 1; the root kickoff never sent")
         r.eng.quit()
+
+        print("W3: RD2-1 with the wallet locked; member 2's watcher from the bundle alone")
+        r = LockedRun(node, addr, tool, 1, work, tool)
+        # the watcher holds what the unlocked node built, from the bundle alone
+        assert (r.eng.B, r.eng.nodes, r.eng.held) == r.unlocked, "the bundle does not carry the node's payouts"
+        r.view.at_tip()
+        dist = r.held_of(1)
+        assert dist and dist["j"] == 0 and dist["amount"] == 201142, dist
+        r.to(r.E - 1)
+        assert not r.view.packages and not r.view.broadcasts, "sent before E"
+        r.step()
+        assert r.view.packages and r.view.packages[0][:2] == (r.E, dist["txid"]), r.view.packages
+        r.until_end()
+        assert r.view.ended == 11, r.view.ended
+        conf_h = r.E + 1
+        assert node.rpc("getblockcount") == conf_h + r.eng.B - 1, "not ended at burial depth B"
+        t = node.rpc("getrawtransaction", dist["txid"], True)
+        outs = [sats(o["value"]) for o in t["vout"]]
+        assert outs == [201143, 201142, 201142, 201142, 240], outs
+        assert 804835 - sum(outs) == 26, outs
+        assert outs[dist["own"]] == 201142
+        assert not r.view.bumps, "the locked watcher signed a child"
+        assert not in_chain_or_pool(node, r.eng.nodes[0]["txid"]), "the root kickoff was published"
+        assert node.rpc("gettxout", r.funding[0], r.funding[1]) is None
+        r.eng.quit()
+        # the unlock: the node's engine from its journal (the plan and the payouts, nothing of the watcher's)
+        u = Engine(tool, r.args)
+        uv = View(node, u, print)
+        before = set(node.rpc("getrawmempool"))
+        for _ in range(3):
+            if uv.ended is not None:
+                break
+            mine(node, addr, 1)
+            uv.at_tip()
+        assert uv.ended == 11, uv.ended
+        sent = {b[1] for b in uv.broadcasts} | {p[1] for p in uv.packages}
+        assert sent <= {dist["txid"]}, sent
+        assert set(node.rpc("getrawmempool")) <= before, "the unlocked node sent something new"
+        assert sats(node.rpc("getrawtransaction", dist["txid"], True)["vout"][dist["own"]]["value"]) == 201142
+        print(f"   locked: tip {r.E - 1} nothing; tip {r.E} the distribution and its anchor child; buried at "
+              f"{conf_h + r.eng.B - 1}: 201,142 to member 2 (201,143 + 3 x 201,142, anchor 240, fee 26), no "
+              f"child signed, no root kickoff; unlocked: ended distribution from the chain, nothing new sent")
+        u.quit()
+
+        if off1:
+            print("W3 with rule 1 off: the bundle's payouts kept from the locked engine; member 3's watcher")
+            r = LockedRun(node, addr, tool, 2, work, off1)
+            r.view.at_tip()
+            assert not r.eng.held, "rule 1 off still loaded the payouts"
+            dist = next(h for h in r.unlocked[2] if h["kind"] == 1)   # what the unlocked node built
+            assert dist["amount"] == 201142, dist
+            r.to(r.E + 3 * r.eng.B)
+            assert not r.view.packages and not r.view.broadcasts and r.view.ended is None
+            assert not in_chain_or_pool(node, dist["txid"])
+            assert node.rpc("gettxout", r.funding[0], r.funding[1]) is not None, "the funding output was spent"
+            print(f"   the loss: locked through E + {3 * r.eng.B}, nothing sent; the funding output unspent; "
+                  f"member 3 holds 0 of its 201,142 while locked")
+            r.eng.quit()
 
         print("RD2-2: the root kickoff published before E; member 3's engine")
         r = Run(node, addr, tool, 2)
@@ -488,7 +604,7 @@ def main():
             r.eng.quit()
     finally:
         node.stop()
-    print("PASS: the member's exit engine pays out at E on regtest (RD2-1, RD2-2, RD2-3, RD2-6)")
+    print("PASS: the member's exit engine pays out at E on regtest (RD2-1, RD2-1 locked (W3), RD2-2, RD2-3, RD2-6)")
     return 0
 
 

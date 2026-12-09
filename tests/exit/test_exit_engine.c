@@ -19,6 +19,7 @@
 #include "../tree/tree_test.h"
 #include "gazpacho/command.h"
 #include "gazpacho/envelope.h"
+#include "gazpacho/exit_bundle.h"
 #include "gazpacho/exit_engine.h"
 #include "gazpacho/runner.h"
 #include "gazpacho/tree_import.h"
@@ -4541,9 +4542,211 @@ static void fx_own_payout_s1(void)
     CHECK(n1 == 1);
 }
 
+/* ---- W3: the locked watcher runs W1 from the bundle (DESIGN-2-BUILD 4.1) ----
+ * The unlocked node holds member `own`'s plan and payouts in its journal and
+ * writes them to the bundle. Then the wallet locks: the journal, the engine's
+ * memory and every key are out of reach. The watcher loads the bundle's entry
+ * into a fresh engine whose port signs nothing, and runs RD2-1's engine half:
+ * nothing before E, the distribution at E with its anchor-only child, buried;
+ * the member's output holds exactly its payout amount. */
+static uint8_t W3E[1u << 18], W3C[1u << 19], W3H[1u << 18], W3POOL[1u << 20];
+static jrec_t W3J[64];
+static size_t W3NJ, W3USED;
+static size_t W3EL, W3CL;
+
+/* The unlocked node's side: the bundle's contents from the journal's records. */
+static void w3_bundle(uint32_t own)
+{
+    int kp, kh;
+    gz_bytes_t pr, hr, e;
+    d2_member(own, 1, 1);
+    kp = rec_at(GZ_XE_REC_PLAN, 0);
+    kh = rec_at(GZ_XE_REC_PAYOUTS_HELD, 0);
+    CHECK(kp >= 0 && kh >= 0);
+    if (kp < 0 || kh < 0) return;
+    pr.data = JPOOL + J[kp].off; pr.len = J[kp].len;
+    hr.data = JPOOL + J[kh].off; hr.len = J[kh].len;
+    CHECK(gz_xb_entry(SCOPE, pr, hr, W3E, sizeof W3E, &W3EL) == GZ_XB_OK);
+    e.data = W3E; e.len = W3EL;
+    CHECK(gz_xb_contents(&e, 1, W3C, sizeof W3C, &W3CL) == GZ_XB_OK);
+    /* the journal as the unlocked node left it */
+    CHECK(NJ <= 64 && JUSED <= sizeof W3POOL);
+    W3NJ = NJ; W3USED = JUSED;
+    memcpy(W3J, J, NJ * sizeof J[0]);
+    memcpy(W3POOL, JPOOL, JUSED);
+}
+
+/* The lock: nothing of the node's is left; the watcher's engine from the bundle alone. */
+static gz_xb_err_t w3_lock(void)
+{
+    static const gz_xe_port_t locked = { NULL, NULL, NULL, NULL };   /* signs nothing */
+    gz_bytes_t c = { W3C, W3CL }, e;
+    gz_xb_err_t r;
+    int more = 1;
+    NJ = 0; JUSED = 0; NW = 0; NPEND = 0; NBC = 0; NPKG = 0; NPLAIN = 0; NBUMP = 0; NLOG = 0;
+    memset(&X, 0xa5, sizeof X);
+    CHECK(gz_xb_contents_get(c, 0, &e) == 1 && e.len == W3EL);
+    CHECK(gz_xb_contents_get(c, 1, &e) == 0);
+    CHECK(gz_xb_contents_get(c, 0, &e) == 1);
+    r = gz_xb_load(&X, &locked, e);
+    if (r != GZ_XB_OK) return r;
+    CHECK(gz_runner_init(&RUN, RSLOTS, sizeof RSLOTS / sizeof RSLOTS[0], RBYTES, sizeof RBYTES, ++INC, exec, NULL) == GZ_OK);
+    gz_action_list_reset(&L);
+    CHECK(gz_xe_resume(&X, &L, &more) == GZ_OK && more == 0);
+    submit();
+    deliver_results();
+    tip_events();
+    return GZ_XB_OK;
+}
+
+static void test_w3_locked(void)
+{
+    for (uint32_t own = 0; own < 4; own++) {
+        uint8_t how = 0, child[32];
+        uint32_t why = 0, tip = 0;
+        int i;
+        w3_bundle(own);
+        CHECK(w3_lock() == GZ_XB_OK);
+        CHECK(X.have_plan && !X.plan.host && X.plan.member == own);
+        while (TIP < END - 1) block();
+        CHECK(NBC == 0 && NPKG == 0 && rec_at(GZ_XE_REC_STARTED, 0) < 0);   /* nothing before E */
+        block();                                                             /* E */
+#if GZ_XB_RULE_OFF == 1   /* GZ_XB_RULE_PAYOUTS */
+        (void)child; (void)why; (void)tip; (void)i;
+        for (unsigned k = 0; k < 3u * PLAN.c.B; k++) block();
+        /* the loss: locked past E + 3B, nothing sent, the member holds nothing */
+        CHECK(!X.have_held && NBC == 0 && NPKG == 0 && tx_find(J1H.p[0].txid) < 0);
+        CHECK(!ended(&how));
+        if (own == 0) printf("rule 1 off: locked past E + %u, the distribution never sent; member %u holds 0 of %llu\n",
+                             3u * PLAN.c.B, own, (unsigned long long)J1H.p[0].own_amount);
+#else
+        CHECK(started_why(&why, &tip) && why == GZ_XE_WHY_PAYOUT && tip == END);
+        i = first_bcast(J1H.p[0].txid);
+        w_child_txid(0, child);
+        CHECK(i >= 0 && BC_TIP[i] == END && first_bcast(child) == i + 1);   /* with its anchor-only child */
+        CHECK(first_bcast(PLAN.node[0].txid) < 0);                          /* never the root kickoff */
+        run_until_end(400);
+        CHECK(ended(&how) && how == GZ_XE_END_DISTRIBUTION);
+        i = tx_find(J1H.p[0].txid);
+        CHECK(i >= 0 && T[i].height == END + 1);
+        if (i >= 0) CHECK(T[i].outv[J1H.p[0].own_index] == J1H.p[0].own_amount);
+        CHECK(J1H.p[0].own_amount == gz_payout_amount(&J1PS, &J1PS.p[0], own) && J1H.p[0].own_amount > 0);
+        CHECK(tx_find(PLAN.node[0].txid) < 0 && NBUMP == 0);                /* no tree, no key used */
+        for (size_t j = 1; j < J1H.n; j++) CHECK(first_bcast(J1H.p[j].txid) < 0);
+        if (own == 0) printf("W3: locked, member %u paid %llu by the distribution at E from the bundle alone\n", own,
+                             (unsigned long long)J1H.p[0].own_amount);
+
+        /* The unlock: the node's own engine, from its journal (which never
+         * saw the watcher's steps), takes its decisions from the chain. */
+        {
+            gz_action_kind_t first[2];
+            size_t nbc = NBC;
+            uint8_t how2 = 0;
+            NJ = W3NJ; JUSED = W3USED;
+            memcpy(J, W3J, W3NJ * sizeof J[0]);
+            memcpy(JPOOL, W3POOL, W3USED);
+            restart(first);
+            for (unsigned k = 0; k < 2u * PLAN.c.B; k++) block();
+            CHECK(ended(&how2) && how2 == GZ_XE_END_DISTRIBUTION);
+            for (size_t k = nbc; k < NBC; k++) {                            /* nothing new, nothing else */
+                CHECK(memcmp(BC[k], J1H.p[0].txid, 32) == 0 || memcmp(BC[k], child, 32) == 0);
+            }
+            i = tx_find(J1H.p[0].txid);
+            CHECK(i >= 0 && T[i].height == END + 1);                        /* the same payout, once */
+            CHECK(NBUMP == 0);
+        }
+#endif
+    }
+}
+
+/* The bundle's refusals: nothing but a member's design-2 entry loads. */
+static void test_w3_refusals(void)
+{
+    gz_bytes_t c, e, pr, hr;
+    uint8_t bad[1u << 10];
+    size_t n, at;
+    int kp, kh;
+    static const gz_xe_port_t locked = { NULL, NULL, NULL, NULL };
+    w3_bundle(1);
+    c.data = W3C; c.len = W3CL;
+    /* the contents */
+    W3C[2] ^= 1;                                                        /* format 1 -> 0 */
+    CHECK(gz_xb_contents_get(c, 0, &e) == -1);
+    W3C[2] ^= 1;
+    CHECK(gz_xb_contents_get(c, 0, &e) == 1 && gz_xb_contents_get(c, 1, &e) == 0);
+    at = 0;
+    CHECK(gz_rec_put(bad, sizeof bad, &at, 0, (const uint8_t *)"\x01", 1) == GZ_OK);
+    CHECK(gz_rec_put(bad, sizeof bad, &at, 12, (const uint8_t *)"x", 1) == GZ_OK);   /* entry 1 with no entry 0 */
+    e.data = bad; e.len = at;
+    CHECK(gz_xb_contents_get(e, 0, &pr) == -1);
+    at = 0;
+    CHECK(gz_rec_put(bad, sizeof bad, &at, 0, (const uint8_t *)"\x01", 1) == GZ_OK);
+    CHECK(gz_rec_put(bad, sizeof bad, &at, 11, (const uint8_t *)"x", 1) == GZ_OK);   /* an unknown field */
+    e.data = bad; e.len = at;
+    CHECK(gz_xb_contents_get(e, 0, &pr) == -1);
+    CHECK(gz_xb_contents(&e, GZ_XB_MAX_FACTORIES + 1, W3H, sizeof W3H, &n) == GZ_XB_ARGUMENT);
+
+    kp = rec_at(GZ_XE_REC_PLAN, 0);
+    kh = rec_at(GZ_XE_REC_PAYOUTS_HELD, 0);
+    pr.data = JPOOL + J[kp].off; pr.len = J[kp].len;
+    hr.data = JPOOL + J[kh].off; hr.len = J[kh].len;
+    /* member 2's payouts with member 1's plan: not this plan's path */
+    CHECK(j1_make(2) == GZ_XE_HELD_OK);
+    n = gz_xe_held_encode(&J1H, W3H, sizeof W3H);
+    CHECK(n > 0);
+    e.data = W3H; e.len = n;
+    CHECK(gz_xb_entry(SCOPE, pr, e, W3E, sizeof W3E, &n) == GZ_XB_OK);
+    e.data = W3E; e.len = n;
+    CHECK(gz_xb_load(&X, &locked, e) == GZ_XB_CORRUPT);
+    /* another factory's scope: its plan is not this entry's */
+    {
+        uint8_t other[32];
+        memcpy(other, SCOPE, 32);
+        other[0] ^= 1;
+        CHECK(gz_xb_entry(other, pr, hr, W3E, sizeof W3E, &n) == GZ_XB_OK);
+        e.data = W3E; e.len = n;
+        CHECK(gz_xb_load(&X, &locked, e) == GZ_XB_CORRUPT);
+    }
+    /* a field missing, or one more */
+    at = 0;
+    CHECK(gz_rec_put(W3E, sizeof W3E, &at, 0, SCOPE, 32) == GZ_OK && gz_rec_put(W3E, sizeof W3E, &at, 2, pr.data, pr.len) == GZ_OK);
+    e.data = W3E; e.len = at;
+    CHECK(gz_xb_load(&X, &locked, e) == GZ_XB_CORRUPT);
+    CHECK(gz_rec_put(W3E, sizeof W3E, &at, 4, hr.data, hr.len) == GZ_OK);
+    e.len = at;
+    CHECK(gz_xb_load(&X, &locked, e) == GZ_XB_OK && X.have_held);
+    CHECK(gz_rec_put(W3E, sizeof W3E, &at, 6, (const uint8_t *)"x", 1) == GZ_OK);
+    e.len = at;
+    CHECK(gz_xb_load(&X, &locked, e) == GZ_XB_CORRUPT);
+    /* a held payout damaged: the engine's own check refuses it */
+    CHECK(j1_make(1) == GZ_XE_HELD_OK);
+    n = gz_xe_held_encode(&J1H, W3H, sizeof W3H);
+    W3H[n - 70] ^= 1;
+    e.data = W3H; e.len = n;
+    CHECK(gz_xb_entry(SCOPE, pr, e, W3E, sizeof W3E, &n) == GZ_XB_OK);
+    e.data = W3E; e.len = n;
+    CHECK(gz_xb_load(&X, &locked, e) == GZ_XB_CORRUPT);
+    /* the host's plan: nothing a locked member may run */
+    planned_host(4, NULL);
+    kp = rec_at(GZ_XE_REC_PLAN, 0);
+    CHECK(kp >= 0);
+    pr.data = JPOOL + J[kp].off; pr.len = J[kp].len;
+    CHECK(gz_xb_entry(SCOPE, pr, hr, W3E, sizeof W3E, &n) == GZ_XB_OK);
+    e.data = W3E; e.len = n;
+    CHECK(gz_xb_load(&X, &locked, e) == GZ_XB_NOT_PAYOUT);
+    CHECK(gz_xb_load(NULL, &locked, e) == GZ_XB_ARGUMENT);
+    printf("W3: the bundle's refusals: format, gap, unknown field, another member's payouts, another scope, "
+           "a missing or extra field, a damaged payout, a host plan\n");
+}
+
 int main(void)
 {
     gz_action_list_init(&L, LSLOTS, sizeof LSLOTS / sizeof LSLOTS[0], LBYTES, sizeof LBYTES);
+#if GZ_XB_RULE_OFF != 0
+    /* the rule-off build (test_exit_bundle_off1): W3's case alone, showing the loss */
+    test_w3_locked();
+    return check_done();
+#endif
     test_plans();
     test_member_path(3, 1);
     test_member_path(4, 2);
@@ -4619,6 +4822,8 @@ int main(void)
     fx_refusals_keep_state();
     fx_leaf_wait_exact();
     fx_own_payout_s1();
+    test_w3_locked();
+    test_w3_refusals();
     {
         uint64_t a = one_run(), b = one_run();
         CHECK(a == b);

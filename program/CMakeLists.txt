@@ -194,8 +194,13 @@ if(Python3_Interpreter_FOUND)
   # engines, hand-off batches, node errors, routing gates, slot generations,
   # the watch registry; contract v2's T1, T2 (steps 1 and 2) and T7.
   foreach(t composite resend_on_connect links envelope)
+    set(_extra)
+    if(t STREQUAL "composite")
+      # case 16 (design 2 W3): the driver that writes a design-2 factory's bundle
+      set(_extra $<TARGET_FILE:exit_regtest>)
+    endif()
     add_test(NAME program_${t}
-      COMMAND ${GZP_PY} ${GZP_T}/${t}.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/${t})
+      COMMAND ${GZP_PY} ${GZP_T}/${t}.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/${t} ${_extra})
     set_tests_properties(program_${t} PROPERTIES TIMEOUT 300)
   endforeach()
   # S5 and S6 in the program: the start order (locked until unlocked), the

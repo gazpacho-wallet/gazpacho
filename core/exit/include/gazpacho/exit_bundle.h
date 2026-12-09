@@ -1,0 +1,78 @@
+/* The watch-and-exit bundle's contents for design 2, and the locked
+ * watcher's engine loaded from it (spec/exit.md 6.4, 6.6 and W1 to W5;
+ * spec/storage-encryption.md 8.7; DESIGN-2-BUILD.md 4.1 piece W3). Built on
+ * tentative owner decisions (2026-12-07); to be compared with the owner's
+ * final answers.
+ *
+ * While the wallet is locked the program cannot read the journal and holds
+ * no key that signs. The member must still be paid at E (exit.md 6.4: the
+ * payout starts "without waiting for ... an unlock (when a bundle is
+ * armed)"). So every design-2 factory the member holds payouts in goes into
+ * the bundle as one entry: the factory's scope, its member exit plan (the
+ * journal's exit_plan record, the tree path) and its payouts (the journal's
+ * payouts_held record: the distribution, the payouts of its path and the
+ * leaf transaction, each fully signed). Neither holds a commitment of the
+ * member's own, or anything from which one could be completed (W2).
+ *
+ * The locked watcher loads each entry into a fresh member engine
+ * (gz_xb_load) with a port that cannot sign (no bump: exit.md 5.3's own
+ * output child needs the payout key). From then on it is W1's engine: it
+ * starts by itself at the first synced tip at or above E and publishes the
+ * distribution, or the payout below what the host published, then the leaf
+ * transaction and the channel and spare payouts, each with its anchor-only
+ * child, sent again at every tip until buried. Its saves are the watcher's
+ * own (the program writes them to the watcher's log, never the journal); at
+ * unlock the node's own engine takes its decisions from the chain (W3).
+ *
+ * Contents (a TLV stream, big-endian): 0 format (u8, 1); 10 + 2i entry i
+ * (i below GZ_XB_MAX_FACTORIES, no gap). An entry: 0 scope (32); 2 the
+ * exit_plan record's bytes; 4 the payouts_held record's bytes. Nothing else
+ * is accepted.
+ *
+ * Pure core: strict C11, no allocation, no I/O. */
+#ifndef GAZPACHO_EXIT_BUNDLE_H
+#define GAZPACHO_EXIT_BUNDLE_H
+
+#include "gazpacho/exit_engine.h"
+
+#define GZ_XB_FORMAT 1u
+#define GZ_XB_MAX_FACTORIES 16u   /* the node's exit plans (GZ_NODE_EXIT_PLANS) */
+
+/* The rule-off test builds (as core/channel's GZ_CH_RULE): GZ_XB_RULE(id) is
+ * 1 in every build but the one compiled with GZ_XB_RULE_OFF=id. */
+#ifndef GZ_XB_RULE_OFF
+#define GZ_XB_RULE_OFF 0
+#endif
+#define GZ_XB_RULE(id) (GZ_XB_RULE_OFF != (id))
+enum {
+    /* W3, exit.md 6.4: the bundle's payouts reach the locked engine, so a
+     * locked wallet is paid at E without an unlock */
+    GZ_XB_RULE_PAYOUTS = 1
+};
+
+typedef enum {
+    GZ_XB_OK = 0,
+    GZ_XB_ARGUMENT,       /* NULL, or more entries than GZ_XB_MAX_FACTORIES */
+    GZ_XB_CORRUPT,        /* not a well-formed entry, a field unknown or missing, a record the engine refuses,
+                             or payouts that are not this plan's path */
+    GZ_XB_NOT_PAYOUT,     /* a host plan, or a member plan with no payouts: nothing a locked wallet may run */
+    GZ_XB_NO_SPACE
+} gz_xb_err_t;
+
+/* One entry from the factory's journal records (their bytes as saved). */
+gz_xb_err_t gz_xb_entry(const uint8_t scope[32], gz_bytes_t plan_rec, gz_bytes_t held_rec, uint8_t *out, size_t cap,
+                        size_t *len);
+
+/* The contents of n entries. */
+gz_xb_err_t gz_xb_contents(const gz_bytes_t *entries, size_t n, uint8_t *out, size_t cap, size_t *len);
+
+/* Entry i of contents: 1 and *entry, 0 when there is no entry i, -1 for
+ * contents that do not read (another format, an unknown field, a gap). */
+int gz_xb_contents_get(gz_bytes_t contents, size_t i, gz_bytes_t *entry);
+
+/* A fresh member engine for the entry's factory (gz_xe_init with `port`),
+ * its plan and payouts loaded as the journal's records would be. The
+ * caller then calls gz_xe_resume and gives it the chain's events. */
+gz_xb_err_t gz_xb_load(gz_xe_t *x, const gz_xe_port_t *port, gz_bytes_t entry);
+
+#endif
