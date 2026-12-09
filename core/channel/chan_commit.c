@@ -205,7 +205,7 @@ gz_ch_err_t gz_ch_build_commitment(const secp256k1_context *ctx, const gz_ch_sta
     c->tx.locktime = 0;
     c->tx.n_in = 1;
     memcpy(c->tx.in[0].txid, st->funding_txid, 32);
-    c->tx.in[0].vout = 0;
+    c->tx.in[0].vout = st->funding_vout;
     c->tx.in[0].sequence = side == GZ_CH_SIDE_HOST ? GZ_CH_SEQ_HOST : GZ_CH_SEQ_MEMBER;
     if (side == GZ_CH_SIDE_HOST && !GZ_CH_RULE(GZ_CH_RULE_HOST_SEQ)) c->tx.in[0].sequence = GZ_CH_SEQ_MEMBER;
     /* outputs: to_local, to_remote, payments, anchor (4.2); values set below */

@@ -6,6 +6,9 @@
 #include "gazpacho/signer.h"
 
 #include <secp256k1_extrakeys.h>
+#include <secp256k1_musig.h>
+
+#include "gazpacho/signer_channel.h"
 
 typedef struct {
     int used;
@@ -41,6 +44,31 @@ typedef struct {
     sg_sw_out_t out[SG_SW_MAX_OUT];
 } sg_held_t;
 
+/* A bound channel (signer_channel.h, SL2-B3). */
+#define SG_CH_VN 4u                      /* verification nonces held at once */
+typedef struct {
+    int used;
+    uint64_t n;
+    uint8_t pub[66];
+    secp256k1_musig_secnonce sec;        /* SECRET, memory only (CN-7) */
+} sg_ch_vn_t;
+
+typedef struct {
+    int used;
+    gz_sg_slot_t slot;
+    uint32_t c;
+    uint64_t incarnation, counter;       /* session_id32's (signing-round.md 8) */
+    uint8_t host_f[33], member_f[33];    /* the factory keys, in signer order */
+    uint8_t spk[34];                     /* the funding script: BIP 86 of KeyAgg(host_f, member_f) */
+    uint8_t funding_txid[32];            /* derived here from the held leaf (CN-1, CH-1) */
+    uint64_t amount;
+    secp256k1_musig_keyagg_cache cache;  /* with the BIP 86 tweak */
+    uint64_t own_done;                   /* highest own commitment completed, or GZ_SG_CH_NONE */
+    uint64_t other_n;                    /* highest other-side commitment signed, or GZ_SG_CH_NONE */
+    uint8_t other_txid[32];
+    sg_ch_vn_t vn[SG_CH_VN];
+} sg_ch_t;
+
 struct gz_signer {
     uint32_t magic;
     gz_sg_config_t cfg;
@@ -54,6 +82,11 @@ struct gz_signer {
     /* gz_sg_sweep_hold's own rebuild of a tree (about 1.3 MB): all zero
      * between calls, so a refused hold leaves the signer's bytes unchanged */
     gz_tree_t work;
+    sg_ch_t chans[GZ_SG_CH_MAX];
+    gzt_tx ch_tx[2];                     /* gz_sg_ch_bind's parses, zero between calls */
+    gz_ch_commit_t ch_commit;            /* chan_sign.c's builds, zero between calls */
+    gz_ch_htlc_tx_t ch_htlc[GZ_CH_MAX_HTLC];
+    uint64_t ch_counter;                 /* session_id32's in-memory counter (signing-round.md 8) */
 };
 
 /* signer.c's helpers, for sweep.c */
@@ -64,8 +97,13 @@ gz_sg_err_t sg_host_factory(const gz_signer_t *sg, const gz_sg_slot_t *slot, sec
                             uint8_t xonly[32]);
 gz_sg_err_t sg_sign32(const gz_signer_t *sg, const secp256k1_keypair *kp, const uint8_t xonly[32],
                       const uint8_t msg[32], uint8_t sig[64]);
+/* This signer's factory key of `slot` (its role's branch, key_index + 1). */
+gz_sg_err_t sg_own_factory(const gz_signer_t *sg, const gz_sg_slot_t *slot, secp256k1_keypair *kp, uint8_t pub[33],
+                           uint8_t xonly[32]);
 /* sweep.c's, for gz_sg_slot_drop: forget and wipe the scope's held tree */
 void sg_sweep_forget(gz_signer_t *sg, const uint8_t scope[32]);
+/* chan_sign.c's: unbind every channel of the scope */
+void sg_ch_forget(gz_signer_t *sg, const uint8_t scope[32]);
 
 /* channel.c's, for its white-box test (V-CH-2, V-CH-3) and the penalties
  * that use them later: BOLT 3's per-commitment private key, revocation
@@ -75,5 +113,10 @@ int sg_ch_derive_priv(const secp256k1_context *ctx, const uint8_t base_secret[32
 int sg_ch_revocation_priv(const secp256k1_context *ctx, const uint8_t rb_secret[32], const uint8_t pc_secret[32],
                           uint8_t out[32]);
 void sg_ch_shachain(const uint8_t seed[32], uint64_t index, uint8_t out[32]);
+#define SG_CH_KEY_REV 0xFFu
+gz_sg_err_t sg_ch_secret(const gz_signer_t *sg, uint32_t c, uint32_t k, uint8_t key[32]);
+gz_sg_err_t sg_ch_member_pcs(const gz_signer_t *sg, uint32_t c, const uint8_t txid[32], uint32_t vout, uint64_t n,
+                             uint8_t secret[32]);
+gz_sg_err_t sg_ch_point_of(const gz_signer_t *sg, const uint8_t key[32], uint8_t pub[33]);
 
 #endif

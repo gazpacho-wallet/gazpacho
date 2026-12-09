@@ -1,0 +1,491 @@
+/* The commitments' MuSig2 signatures in the signer (SL2-B3): channel.md 3.4,
+ * CN-7 to CN-10, CN-13, and CH-1 (CN-3a, D2B-18). See
+ * gazpacho/signer_channel.h. Built on tentative owner decisions
+ * (2026-12-07); to be compared with the owner's final answers.
+ *
+ * Every secret nonce lives in this file's channel table, in memory only:
+ * drawn from the random port (secret tag), used for one partial signature,
+ * erased. Nothing here derives a nonce from the seed, stores one, or returns
+ * one. */
+#include "internal.h"
+#include "gazpacho/channel_rules.h"
+#include "gazpacho/signing.h"
+
+#include <secp256k1_schnorrsig.h>
+#include <string.h>
+
+#define SG_CH_SIDE_HOST 0u
+#define SG_CH_SIDE_MEMBER 1u
+
+static void put64be(uint8_t *p, uint64_t v)
+{
+    int i;
+    for (i = 7; i >= 0; i--) {
+        p[i] = (uint8_t)v;
+        v >>= 8;
+    }
+}
+
+static sg_ch_t *ch_get(gz_signer_t *sg, gz_sg_ch_t h)
+{
+    sg_ch_t *ch;
+    if (!sg_live(sg) || h == 0 || h > GZ_SG_CH_MAX) return NULL;
+    ch = &sg->chans[h - 1];
+    return ch->used ? ch : NULL;
+}
+
+static int parse33(const secp256k1_context *ctx, secp256k1_pubkey *p, const uint8_t k[33])
+{
+    return secp256k1_ec_pubkey_parse(ctx, p, k, 33);
+}
+
+/* KeyAgg(host, member) in signer order (CN-2, no KeySort), with the BIP 86
+ * tweak applied to the cache; the script OP_1 <Q>, cross-checked against
+ * core/channel's own funding script (V-CH-1). */
+static gz_sg_err_t ch_keyagg(const gz_signer_t *sg, const uint8_t host_f[33], const uint8_t member_f[33],
+                             secp256k1_musig_keyagg_cache *cache, uint8_t spk[34])
+{
+    const secp256k1_context *ctx = sg->cfg.secp;
+    secp256k1_pubkey pk[2], out;
+    const secp256k1_pubkey *pks[2];
+    secp256k1_xonly_pubkey agg, q;
+    gz_sign_sha256_t s;
+    uint8_t ax[32], t[32], want[34];
+    if (!parse33(ctx, &pk[0], host_f) || !parse33(ctx, &pk[1], member_f)) return GZ_SG_E_ARG;
+    pks[0] = &pk[0];
+    pks[1] = &pk[1];
+    if (!secp256k1_musig_pubkey_agg(ctx, NULL, &agg, cache, pks, 2) ||
+        !secp256k1_xonly_pubkey_serialize(ctx, ax, &agg))
+        return GZ_SG_E_INTERNAL;
+    gz_sign_tagged_init(&s, "TapTweak");
+    gz_sign_sha256_write(&s, ax, 32);
+    gz_sign_sha256_done(&s, t);
+    if (!secp256k1_musig_pubkey_xonly_tweak_add(ctx, &out, cache, t) ||
+        !secp256k1_xonly_pubkey_from_pubkey(ctx, &q, NULL, &out))
+        return GZ_SG_E_INTERNAL;
+    spk[0] = 0x51;
+    spk[1] = 0x20;
+    if (!secp256k1_xonly_pubkey_serialize(ctx, spk + 2, &q)) return GZ_SG_E_INTERNAL;
+    if (gz_ch_funding_script(ctx, host_f, member_f, want) != GZ_CH_OK || memcmp(want, spk, 34) != 0)
+        return GZ_SG_E_INTERNAL;
+    return GZ_SG_OK;
+}
+
+static int is_spk(const gzt_txout *o, const uint8_t spk[34])
+{
+    return o->script_len == 34 && memcmp(o->script, spk, 34) == 0;
+}
+
+gz_sg_err_t gz_sg_ch_bind(gz_signer_t *sg, const gz_sg_slot_t *slot, const gz_sg_ch_bind_t *b, gz_sg_ch_t *handle,
+                          uint8_t funding_txid[32], uint64_t *amount)
+{
+    sg_slot_t *held;
+    sg_ch_t t, *free_ch = NULL;
+    secp256k1_keypair kp;
+    secp256k1_pubkey other;
+    uint8_t own[33], oxo[32], ktxid[32];
+    gzt_tx *K, *L;
+    gz_sg_err_t e;
+    size_t i;
+    if (handle) *handle = 0;
+    if (funding_txid) memset(funding_txid, 0, 32);
+    if (amount) *amount = 0;
+    if (!sg_live(sg) || !slot || !b || !handle || !b->kickoff || !b->leaf) return GZ_SG_E_ARG;
+    if (b->c == 0 || b->c >= 0x80000000u) return GZ_SG_E_ARG;
+    if (sg->cfg.frozen || slot->epoch != sg->cfg.epoch) return GZ_SG_E_EPOCH;
+    held = sg_find(sg, slot->scope);
+    if (!held || memcmp(&held->slot, slot, sizeof *slot) != 0) return GZ_SG_E_SLOT;
+    if (!parse33(sg->cfg.secp, &other, b->other_factory)) return GZ_SG_E_ARG;
+
+    memset(&t, 0, sizeof t);
+    t.slot = *slot;
+    t.c = b->c;
+    t.incarnation = b->incarnation;
+    t.own_done = b->own_completed;
+    t.other_n = b->other_signed;
+    memcpy(t.other_txid, b->other_txid, 32);
+    e = sg_own_factory(sg, slot, &kp, own, oxo);
+    memset(&kp, 0, sizeof kp);
+    if (e != GZ_SG_OK) return e;
+    if (memcmp(own, b->other_factory, 33) == 0) return GZ_SG_E_ARG;
+    if (sg->cfg.role == GZ_SG_ROLE_HOST) {
+        memcpy(t.host_f, own, 33);
+        memcpy(t.member_f, b->other_factory, 33);
+    } else {
+        memcpy(t.host_f, b->other_factory, 33);
+        memcpy(t.member_f, own, 33);
+    }
+    e = ch_keyagg(sg, t.host_f, t.member_f, &t.cache, t.spk);
+    if (e != GZ_SG_OK) return e;
+
+    /* CN-1, CN-3a, CH-1: the funding outpoint is the leaf's output 0, the
+     * leaf spending the kickoff's output of the same key */
+    K = &sg->ch_tx[0];
+    L = &sg->ch_tx[1];
+    e = GZ_SG_E_OUTPOINT;
+    if (gzt_tx_parse(b->kickoff, b->kickoff_len, K) == GZT_OK && gzt_tx_parse(b->leaf, b->leaf_len, L) == GZT_OK &&
+        gzt_tx_txid(K, ktxid) == GZT_OK && L->n_in == 1 && memcmp(L->in[0].prev_txid, ktxid, 32) == 0 &&
+        L->in[0].prev_vout < K->n_out && is_spk(&K->out[L->in[0].prev_vout], t.spk) && L->n_out >= 1 &&
+        is_spk(&L->out[0], t.spk) && L->out[0].value > 0 && gzt_tx_txid(L, t.funding_txid) == GZT_OK) {
+        t.amount = L->out[0].value;
+        e = GZ_SG_OK;
+    }
+    memset(K, 0, sizeof *K);
+    memset(L, 0, sizeof *L);
+    if (e != GZ_SG_OK) return e;
+
+    for (i = 0; i < GZ_SG_CH_MAX; i++) {
+        if (sg->chans[i].used && memcmp(sg->chans[i].funding_txid, t.funding_txid, 32) == 0) return GZ_SG_E_SLOT;
+        if (!sg->chans[i].used && !free_ch) free_ch = &sg->chans[i];
+    }
+    if (!free_ch) return GZ_SG_E_SLOT;
+    t.used = 1;
+    *free_ch = t;
+    *handle = (gz_sg_ch_t)(free_ch - sg->chans) + 1u;
+    if (funding_txid) memcpy(funding_txid, t.funding_txid, 32);
+    if (amount) *amount = t.amount;
+    return GZ_SG_OK;
+}
+
+void gz_sg_ch_unbind(gz_signer_t *sg, gz_sg_ch_t handle)
+{
+    sg_ch_t *ch = ch_get(sg, handle);
+    if (ch) gzw_wipe(ch, sizeof *ch);
+}
+
+void sg_ch_forget(gz_signer_t *sg, const uint8_t scope[32])
+{
+    size_t i;
+    for (i = 0; i < GZ_SG_CH_MAX; i++)
+        if (sg->chans[i].used && memcmp(sg->chans[i].slot.scope, scope, 32) == 0)
+            gzw_wipe(&sg->chans[i], sizeof sg->chans[i]);
+}
+
+gz_sg_err_t gz_sg_ch_drop_nonces(gz_signer_t *sg, gz_sg_ch_t handle)
+{
+    sg_ch_t *ch = ch_get(sg, handle);
+    if (!ch) return GZ_SG_E_ARG;
+    gzw_wipe(ch->vn, sizeof ch->vn);
+    return GZ_SG_OK;
+}
+
+/* A secret nonce, as signing-round.md 8 and CN-7 form it. `msg` may be NULL
+ * (a verification nonce: the commitment is not known yet). */
+static gz_sg_err_t ch_nonce(gz_signer_t *sg, sg_ch_t *ch, uint64_t n, uint8_t side, const uint8_t *msg,
+                            secp256k1_musig_secnonce *sec, secp256k1_musig_pubnonce *pub)
+{
+    secp256k1_keypair kp;
+    secp256k1_pubkey pk;
+    gz_sign_sha256_t s;
+    uint8_t pre[48], sid[32], extra[41], x[32], own[33], sk[32];
+    gz_sg_err_t e;
+    int ok;
+    e = sg_own_factory(sg, &ch->slot, &kp, own, x);
+    if (e != GZ_SG_OK) return e;
+    memset(pre, 0, sizeof pre);
+    sg->cfg.random.fill(sg->cfg.random.ctx, GZ_RANDOM_SECRET, pre, 32);
+    put64be(pre + 32, ch->incarnation);
+    put64be(pre + 40, sg->ch_counter++);
+    gz_sign_tagged_init(&s, "gazpacho/session-id");
+    gz_sign_sha256_write(&s, pre, sizeof pre);
+    gz_sign_sha256_done(&s, sid);
+    memcpy(extra, ch->funding_txid, 32);
+    put64be(extra + 32, n);
+    extra[40] = side;
+    gz_sign_tagged_init(&s, "gazpacho/chan-nonce");
+    gz_sign_sha256_write(&s, extra, sizeof extra);
+    gz_sign_sha256_done(&s, x);
+    ok = secp256k1_keypair_sec(sg->cfg.secp, sk, &kp) && parse33(sg->cfg.secp, &pk, own) &&
+         secp256k1_musig_nonce_gen(sg->cfg.secp, sec, pub, sid, sk, &pk, msg, &ch->cache, x);
+    gzw_wipe(&kp, sizeof kp);
+    gzw_wipe(sk, sizeof sk);
+    gzw_wipe(pre, sizeof pre);
+    gzw_wipe(sid, sizeof sid);
+    if (!ok) {
+        gzw_wipe(sec, sizeof *sec);
+        return GZ_SG_E_INTERNAL;
+    }
+    return GZ_SG_OK;
+}
+
+static uint8_t own_side(const gz_signer_t *sg)
+{
+    return sg->cfg.role == GZ_SG_ROLE_HOST ? SG_CH_SIDE_HOST : SG_CH_SIDE_MEMBER;
+}
+
+gz_sg_err_t gz_sg_ch_vnonce(gz_signer_t *sg, gz_sg_ch_t handle, uint64_t n, uint8_t pubnonce[66])
+{
+    sg_ch_t *ch = ch_get(sg, handle);
+    sg_ch_vn_t *slot = NULL;
+    secp256k1_musig_pubnonce pub;
+    gz_sg_err_t e;
+    size_t i;
+    if (pubnonce) memset(pubnonce, 0, 66);
+    if (!ch || !pubnonce || n > GZ_SG_CH_MAX_N) return GZ_SG_E_ARG;
+    if (sg->cfg.frozen) return GZ_SG_E_EPOCH;
+    if (ch->own_done != GZ_SG_CH_NONE && n <= ch->own_done) return GZ_SG_E_NUMBER;
+    for (i = 0; i < SG_CH_VN && !slot; i++)
+        if (ch->vn[i].used && ch->vn[i].n == n) slot = &ch->vn[i];
+    for (i = 0; i < SG_CH_VN && !slot; i++)
+        if (!ch->vn[i].used) slot = &ch->vn[i];
+    for (i = 0; i < SG_CH_VN && !slot; i++)   /* full: the lowest number goes */
+        if (!slot || ch->vn[i].n < slot->n) slot = &ch->vn[i];
+    if (!slot) slot = &ch->vn[0];
+    gzw_wipe(slot, sizeof *slot);
+    e = ch_nonce(sg, ch, n, own_side(sg), NULL, &slot->sec, &pub);
+    if (e == GZ_SG_OK && !secp256k1_musig_pubnonce_serialize(sg->cfg.secp, slot->pub, &pub)) e = GZ_SG_E_INTERNAL;
+    if (e != GZ_SG_OK) {
+        gzw_wipe(slot, sizeof *slot);
+        return e;
+    }
+    slot->used = 1;
+    slot->n = n;
+    memcpy(pubnonce, slot->pub, 66);
+    return GZ_SG_OK;
+}
+
+/* The checks both signing operations share: CH-1's outpoint, and this
+ * signer's own basepoints in the state (B2). */
+static gz_sg_err_t ch_state_ok(gz_signer_t *sg, const sg_ch_t *ch, const gz_ch_state_t *st)
+{
+    gz_ch_basepoints_t bp;
+    const gz_ch_basepoints_t *mine;
+    gz_sg_err_t e;
+    if (GZ_CH_RULE(GZ_CH_RULE_CH1)) {
+        if (memcmp(st->funding_txid, ch->funding_txid, 32) != 0 || st->funding_vout != 0 ||
+            st->funding_amount != ch->amount)
+            return GZ_SG_E_OUTPOINT;
+    }
+    e = gz_sg_ch_basepoints(sg, ch->c, &bp);
+    if (e != GZ_SG_OK) return e;
+    mine = sg->cfg.role == GZ_SG_ROLE_HOST ? &st->host : &st->member;
+    if (memcmp(mine->revocation, bp.revocation, 33) != 0 || memcmp(mine->delayed, bp.delayed, 33) != 0 ||
+        memcmp(mine->htlc, bp.htlc, 33) != 0 || memcmp(mine->anchor, bp.anchor, 33) != 0 ||
+        (sg->cfg.role == GZ_SG_ROLE_HOST && memcmp(mine->payment, bp.payment, 33) != 0))
+        return GZ_SG_E_KIND;
+    return GZ_SG_OK;
+}
+
+/* The key-path signature hash of commitment `c` (SIGHASH_DEFAULT). The spent
+ * output is the bound one; with CH-1 switched off, whatever the state says. */
+static gz_sg_err_t ch_msg(const sg_ch_t *ch, const gz_ch_state_t *st, const gz_ch_commit_t *c, uint8_t msg[32])
+{
+    gz_ch_out_t spent;
+    memset(&spent, 0, sizeof spent);
+    spent.value = GZ_CH_RULE(GZ_CH_RULE_CH1) ? ch->amount : st->funding_amount;
+    spent.len = 34;
+    memcpy(spent.script, ch->spk, 34);
+    return gz_ch_sighash(&c->tx, &spent, 0, 0x00, NULL, msg) == GZ_CH_OK ? GZ_SG_OK : GZ_SG_E_INTERNAL;
+}
+
+gz_sg_err_t gz_sg_ch_sign_other(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_state_t *st, uint64_t n,
+                                const uint8_t their_vnonce[66], gz_sg_ch_signed_t *out)
+{
+    const secp256k1_context *ctx;
+    sg_ch_t *ch = ch_get(sg, handle);
+    gz_ch_commit_t *c = &sg->ch_commit;
+    gz_ch_htlc_tx_t *ht = sg->ch_htlc;
+    secp256k1_musig_secnonce sec;
+    secp256k1_musig_pubnonce mine, theirs;
+    const secp256k1_musig_pubnonce *pn[2];
+    secp256k1_musig_aggnonce agg;
+    secp256k1_musig_session session;
+    secp256k1_musig_partial_sig psig;
+    secp256k1_keypair kp, hkp;
+    secp256k1_pubkey own_pk;
+    secp256k1_xonly_pubkey hx;
+    uint8_t msg[32], own[33], ox[32], base[32], hsk[32], hpub[33], aux[32];
+    const uint8_t *pcp;
+    gz_ch_side_t other;
+    uint32_t nh = 0, i;
+    gz_sg_err_t e;
+    if (out) memset(out, 0, sizeof *out);
+    if (!ch || !st || !their_vnonce || !out || n > GZ_SG_CH_MAX_N) return GZ_SG_E_ARG;
+    ctx = sg->cfg.secp;
+    if (sg->cfg.frozen) return GZ_SG_E_EPOCH;
+    e = ch_state_ok(sg, ch, st);
+    if (e != GZ_SG_OK) return e;
+    other = sg->cfg.role == GZ_SG_ROLE_HOST ? GZ_CH_SIDE_MEMBER : GZ_CH_SIDE_HOST;
+    memset(&kp, 0, sizeof kp);
+    memset(&hkp, 0, sizeof hkp);
+    memset(&sec, 0, sizeof sec);
+    memset(base, 0, sizeof base);
+    memset(hsk, 0, sizeof hsk);
+    e = GZ_SG_E_ARG;
+    if (gz_ch_build_commitment(ctx, st, other, c) != GZ_CH_OK ||
+        gz_ch_build_htlc_txs(ctx, st, c, ht, GZ_CH_MAX_HTLC, &nh) != GZ_CH_OK)
+        goto done;
+    /* CN-13: one commitment per number of the other side */
+    e = GZ_SG_E_NUMBER;
+    if (ch->other_n != GZ_SG_CH_NONE &&
+        (n < ch->other_n || (n == ch->other_n && memcmp(c->txid, ch->other_txid, 32) != 0)))
+        goto done;
+    e = ch_msg(ch, st, c, msg);
+    if (e != GZ_SG_OK) goto done;
+    /* CN-10: a fresh signing nonce, one partial signature, erased */
+    e = GZ_SG_E_ARG;
+    if (!secp256k1_musig_pubnonce_parse(ctx, &theirs, their_vnonce)) goto done;
+    e = ch_nonce(sg, ch, n, other == GZ_CH_SIDE_HOST ? SG_CH_SIDE_HOST : SG_CH_SIDE_MEMBER, msg, &sec, &mine);
+    if (e != GZ_SG_OK) goto done;
+    e = sg_own_factory(sg, &ch->slot, &kp, own, ox);
+    if (e != GZ_SG_OK) goto done;
+    pn[0] = &mine;
+    pn[1] = &theirs;
+    e = GZ_SG_E_INTERNAL;
+    if (!secp256k1_musig_nonce_agg(ctx, &agg, pn, 2) ||
+        !secp256k1_musig_nonce_process(ctx, &session, &agg, msg, &ch->cache, NULL) ||
+        !secp256k1_musig_partial_sign(ctx, &psig, &sec, &kp, &ch->cache, &session) || !parse33(ctx, &own_pk, own) ||
+        !secp256k1_musig_partial_sig_verify(ctx, &psig, &mine, &own_pk, &ch->cache, &session) ||
+        !secp256k1_musig_partial_sig_serialize(ctx, out->psig, &psig) ||
+        !secp256k1_musig_pubnonce_serialize(ctx, out->psig + 32, &mine))
+        goto done;
+    /* CN-12: this signer's signature on every HTLC transaction, by its HTLC
+     * basepoint's key at the other side's per-commitment point */
+    pcp = other == GZ_CH_SIDE_HOST ? st->pcp_host : st->pcp_member;
+    e = sg_ch_secret(sg, ch->c, 1, base);
+    if (e != GZ_SG_OK) goto done;
+    e = GZ_SG_E_INTERNAL;
+    if (!sg_ch_derive_priv(ctx, base, pcp, hsk) || sg_ch_point_of(sg, hsk, hpub) != GZ_SG_OK ||
+        memcmp(hpub, c->remote_htlc, 33) != 0 || !secp256k1_keypair_create(ctx, &hkp, hsk) ||
+        !secp256k1_keypair_xonly_pub(ctx, &hx, NULL, &hkp))
+        goto done;
+    for (i = 0; i < nh; i++) {
+        sg->cfg.random.fill(sg->cfg.random.ctx, GZ_RANDOM_SECRET, aux, sizeof aux);
+        if (!secp256k1_schnorrsig_sign32(ctx, out->htlc_sig[i], ht[i].sighash, &hkp, aux) ||
+            !secp256k1_schnorrsig_verify(ctx, out->htlc_sig[i], ht[i].sighash, 32, &hx))
+            goto done;
+        memcpy(out->htlc_txid[i], ht[i].txid, 32);
+    }
+    out->n_htlc = nh;
+    memcpy(out->txid, c->txid, 32);
+    ch->other_n = n;
+    memcpy(ch->other_txid, c->txid, 32);
+    e = GZ_SG_OK;
+done:
+    gzw_wipe(&sec, sizeof sec);
+    gzw_wipe(&kp, sizeof kp);
+    gzw_wipe(&hkp, sizeof hkp);
+    gzw_wipe(base, sizeof base);
+    gzw_wipe(hsk, sizeof hsk);
+    gzw_wipe(aux, sizeof aux);
+    memset(c, 0, sizeof *c);
+    memset(ht, 0, sizeof sg->ch_htlc);
+    if (e != GZ_SG_OK) memset(out, 0, sizeof *out);
+    return e;
+}
+
+gz_sg_err_t gz_sg_ch_complete(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_state_t *st, uint64_t n,
+                              const uint8_t their_psig[GZ_SG_CH_PSIG_LEN], uint8_t sig[64], uint8_t txid[32])
+{
+    const secp256k1_context *ctx;
+    sg_ch_t *ch = ch_get(sg, handle);
+    gz_ch_commit_t *c = &sg->ch_commit;
+    sg_ch_vn_t *vn = NULL;
+    secp256k1_musig_secnonce keep;
+    secp256k1_musig_pubnonce mine, theirs;
+    const secp256k1_musig_pubnonce *pn[2];
+    secp256k1_musig_aggnonce agg;
+    secp256k1_musig_session session;
+    secp256k1_musig_partial_sig ps_theirs, ps_mine;
+    const secp256k1_musig_partial_sig *ps[2];
+    secp256k1_keypair kp;
+    secp256k1_pubkey other_pk;
+    secp256k1_xonly_pubkey q;
+    uint8_t msg[32], own[33], ox[32];
+    gz_sg_err_t e;
+    size_t i;
+    int signed_now = 0;
+    if (sig) memset(sig, 0, 64);
+    if (txid) memset(txid, 0, 32);
+    if (!ch || !st || !their_psig || !sig || !txid || n > GZ_SG_CH_MAX_N) return GZ_SG_E_ARG;
+    ctx = sg->cfg.secp;
+    if (sg->cfg.frozen) return GZ_SG_E_EPOCH;
+    e = ch_state_ok(sg, ch, st);
+    if (e != GZ_SG_OK) return e;
+    if (ch->own_done != GZ_SG_CH_NONE && n <= ch->own_done) return GZ_SG_E_NUMBER;
+    for (i = 0; i < SG_CH_VN && !vn; i++)
+        if (ch->vn[i].used && ch->vn[i].n == n) vn = &ch->vn[i];
+    if (!vn) return GZ_SG_E_NONCE;
+    memset(&kp, 0, sizeof kp);
+    memset(&keep, 0, sizeof keep);
+    e = GZ_SG_E_ARG;
+    if (gz_ch_build_commitment(ctx, st, sg->cfg.role == GZ_SG_ROLE_HOST ? GZ_CH_SIDE_HOST : GZ_CH_SIDE_MEMBER, c) !=
+        GZ_CH_OK)
+        goto done;
+    e = ch_msg(ch, st, c, msg);
+    if (e != GZ_SG_OK) goto done;
+    /* their partial signature, against the commitment built here (CN-8) */
+    e = GZ_SG_E_PSIG;
+    if (!secp256k1_musig_partial_sig_parse(ctx, &ps_theirs, their_psig) ||
+        !secp256k1_musig_pubnonce_parse(ctx, &theirs, their_psig + 32) ||
+        !secp256k1_musig_pubnonce_parse(ctx, &mine, vn->pub) ||
+        !parse33(ctx, &other_pk, sg->cfg.role == GZ_SG_ROLE_HOST ? ch->member_f : ch->host_f))
+        goto done;
+    pn[0] = &theirs;
+    pn[1] = &mine;
+    if (!secp256k1_musig_nonce_agg(ctx, &agg, pn, 2) ||
+        !secp256k1_musig_nonce_process(ctx, &session, &agg, msg, &ch->cache, NULL) ||
+        !secp256k1_musig_partial_sig_verify(ctx, &ps_theirs, &theirs, &other_pk, &ch->cache, &session))
+        goto done;
+    /* this signer's partial: the secret nonce signs once and is gone */
+    e = sg_own_factory(sg, &ch->slot, &kp, own, ox);
+    if (e != GZ_SG_OK) goto done;
+    if (!GZ_CH_RULE(GZ_CH_RULE_NONCE_ONCE)) keep = vn->sec;   /* rule off: kept for another completion */
+    e = GZ_SG_E_INTERNAL;
+    ps[0] = &ps_theirs;
+    ps[1] = &ps_mine;
+    signed_now = 1;
+    if (!secp256k1_musig_partial_sign(ctx, &ps_mine, &vn->sec, &kp, &ch->cache, &session) ||
+        !secp256k1_musig_partial_sig_agg(ctx, sig, &session, ps, 2) ||
+        !secp256k1_xonly_pubkey_parse(ctx, &q, ch->spk + 2) || !secp256k1_schnorrsig_verify(ctx, sig, msg, 32, &q))
+        goto done;
+    memcpy(txid, c->txid, 32);
+    e = GZ_SG_OK;
+done:
+    gzw_wipe(&kp, sizeof kp);
+    memset(c, 0, sizeof *c);
+    if (e == GZ_SG_OK) {
+        if (GZ_CH_RULE(GZ_CH_RULE_NONCE_ONCE)) {
+            ch->own_done = n;
+            for (i = 0; i < SG_CH_VN; i++)   /* every nonce at or below n is spent */
+                if (ch->vn[i].used && ch->vn[i].n <= n) gzw_wipe(&ch->vn[i], sizeof ch->vn[i]);
+        } else {
+            vn->sec = keep;
+        }
+    } else {
+        memset(sig, 0, 64);
+        memset(txid, 0, 32);
+        /* a failed check uses no nonce (CN-8); after signing (a library
+         * fault only) the nonce is spent: never offered again */
+        if (signed_now) gzw_wipe(vn, sizeof *vn);
+    }
+    gzw_wipe(&keep, sizeof keep);
+    return e;
+}
+
+gz_sg_err_t gz_sg_ch_member_secret(gz_signer_t *sg, gz_sg_ch_t handle, uint64_t n, uint8_t secret[32])
+{
+    sg_ch_t *ch = ch_get(sg, handle);
+    if (secret) memset(secret, 0, 32);
+    if (!ch || !secret || n > GZ_SG_CH_MAX_N) return GZ_SG_E_ARG;
+    if (sg->cfg.role != GZ_SG_ROLE_MEMBER) return GZ_SG_E_KIND;
+    if (sg->cfg.frozen) return GZ_SG_E_EPOCH;
+    /* a secret revokes; never the latest completed commitment's */
+    if (GZ_CH_RULE(GZ_CH_RULE_REVEAL) && (ch->own_done == GZ_SG_CH_NONE || n >= ch->own_done)) return GZ_SG_E_NUMBER;
+    return sg_ch_member_pcs(sg, ch->c, ch->funding_txid, 0, n, secret);
+}
+
+gz_sg_err_t gz_sg_ch_point(gz_signer_t *sg, gz_sg_ch_t handle, uint64_t n, uint8_t point[33])
+{
+    sg_ch_t *ch = ch_get(sg, handle);
+    uint8_t sec[32];
+    gz_sg_err_t e;
+    if (point) memset(point, 0, 33);
+    if (!ch || !point || n > GZ_SG_CH_MAX_N) return GZ_SG_E_ARG;
+    if (sg->cfg.role != GZ_SG_ROLE_MEMBER) return GZ_SG_E_KIND;
+    if (sg->cfg.frozen) return GZ_SG_E_EPOCH;
+    e = sg_ch_member_pcs(sg, ch->c, ch->funding_txid, 0, n, sec);
+    if (e == GZ_SG_OK) e = sg_ch_point_of(sg, sec, point);
+    gzw_wipe(sec, sizeof sec);
+    return e;
+}

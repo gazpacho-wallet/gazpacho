@@ -158,7 +158,8 @@ typedef struct {
 } gz_ch_basepoints_t;
 
 typedef struct {
-    uint8_t funding_txid[32];        /* the leaf transaction (CN-1); the output is always 0 */
+    uint8_t funding_txid[32];        /* the leaf transaction (CN-1) */
+    uint32_t funding_vout;           /* always 0 (CN-1); a field so that CH-1's refusal can be tested */
     uint64_t funding_amount;         /* channel_sat + P(r) */
     uint64_t payout_reserve;         /* P(r): the host's floor is max(P(r), 330) (7.1) */
     uint32_t W, W_host;              /* to_self_delay on the host's and on the member's commitments */

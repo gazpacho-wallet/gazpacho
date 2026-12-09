@@ -294,6 +294,7 @@ Kind ranges are in section 10.1. "Acceptance rules" names the checks a receiver 
 | `gazpacho/tower-backup-locator` | Locator of a member's backup blob, from its `backup_root` and counter | tower | `watchtower.md` 2.4 | Specified (draft 1, not reviewed; built on tentative owner decisions of 2026-12-07); no vector yet |
 | `gazpacho/tower-backup-key` | Encryption key of a member's backup blob, from its `backup_root` and counter | tower | `watchtower.md` 2.4 | Specified (draft 1, not reviewed; built on tentative owner decisions of 2026-12-07); no vector yet |
 | `gazpacho/chan-pcs` | The member's per-channel shachain seed: `TH(tag, s3 ‖ funding_txid ‖ u32le(funding_vout))`, `s3` its key at `4'/epoch'/c'/3'` (local to the member; never sent) | channel | `docs/notes/keys.md` 12.3; `spec/channel.md` 3.2 | Specified (built on tentative owner decisions of 2026-12-07); vectors in `tests/channel/vectors.txt` (`pcp` lines) |
+| `gazpacho/chan-nonce` | The extra input of every channel commitment nonce: `TH(tag, funding_txid ‖ u64(n) ‖ side)`, `side` 0 the host's commitment, 1 the member's (local; never sent). A defence in depth only: the fresh `session_id32` is the protection | channel | `spec/channel.md` CN-7, CN-10 | Specified (built on tentative owner decisions of 2026-12-07) |
 | `gazpacho/test` | A tagged hash in a unit test (`wallet/tests/test_wallet_keys.c`). Never for coins, never on the wire | — | The test that uses it | Reserved (tests only) |
 
 Other fixed strings, which are plain SHA-256 inputs, not tags:

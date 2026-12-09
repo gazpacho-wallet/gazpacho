@@ -70,6 +70,113 @@ gz_sg_err_t gz_sg_ch_host_secret(gz_signer_t *sg, uint8_t secret[32], uint8_t po
  * number); GZ_SG_E_SECRET otherwise. Either role. */
 gz_sg_err_t gz_sg_ch_check_secret(gz_signer_t *sg, const uint8_t point[33], const uint8_t secret[32]);
 
+
+/* ---- SL2-B3: the commitments' MuSig2 signatures (3.4, CN-7 to CN-10, CH-1) ----
+ *
+ * A channel is bound once per start to the signer's own copy of the leaf's
+ * end of its held tree; every later operation names it by handle. The
+ * signer derives the channel outpoint itself (CN-1, CN-3a) and signs, under
+ * the MuSig2(host factory key, member factory key) key, no spend of any
+ * other outpoint, in particular not of the leaf kickoff's output into the
+ * leaf transaction, which carries the same key (CH-1, D2B-18).
+ *
+ * Nonces (CN-7, CN-10): every secret nonce is drawn as signing-round.md 8
+ * forms one, session_id32 = TH("gazpacho/session-id", s || u64be(incarnation)
+ * || u64be(counter)) with s 32 secret-tagged bytes from the random port, and
+ * extra_input32 = TH("gazpacho/chan-nonce", funding_txid || u64be(n) || side)
+ * (side 0 the host's commitment, 1 the member's). It lives in this signer's
+ * memory only, signs once and is erased; nothing here derives, stores or
+ * returns one, so a restart or a rolled-back journal can never bring one
+ * back. */
+
+typedef uint32_t gz_sg_ch_t;                 /* a bound channel's handle; 0 is none */
+#define GZ_SG_CH_MAX 16u                     /* channels bound at once */
+#define GZ_SG_CH_NONE 0xFFFFFFFFFFFFFFFFull  /* no number yet */
+#define GZ_SG_CH_PSIG_LEN 98u                /* partial_signature_with_nonce: psig(32) || pubnonce(66) */
+
+typedef struct {
+    uint32_t c;                      /* the channel index of B2's keys (1 to 2^31 - 1) */
+    uint8_t other_factory[33];       /* the other side's factory key, from the tree */
+    /* The unsigned leaf kickoff and leaf transaction of the held tree. The
+     * leaf must spend an output of the kickoff and both that output and the
+     * leaf's output 0 must be exactly BIP 86 of KeyAgg(host, member) in
+     * signer order (CN-2, CN-3a): the funding outpoint is the leaf's output
+     * 0. An INTERIM tree, whose outputs carry the host's timeout leaf, is
+     * refused (fail closed: CN-3's zero-balance channel is not signed). */
+    const uint8_t *kickoff;
+    size_t kickoff_len;
+    const uint8_t *leaf;
+    size_t leaf_len;
+    uint64_t incarnation;            /* the node's saved count of starts (signing-round.md 8) */
+    /* From the journal, after a restart (GZ_SG_CH_NONE when nothing yet):
+     * the highest own commitment completed (S5, S2) and the highest commitment
+     * of the other side signed, with its txid (S1). */
+    uint64_t own_completed;
+    uint64_t other_signed;
+    uint8_t other_txid[32];
+} gz_sg_ch_bind_t;
+
+/* Bind a channel of the held slot `slot`.
+ *   - a live signer, the current epoch not frozen, a held slot   GZ_SG_E_ARG, GZ_SG_E_EPOCH, GZ_SG_E_SLOT
+ *   - both transactions parse, the leaf spends the kickoff, both outputs are
+ *     the 2-of-2 key built here from this slot's own factory key  GZ_SG_E_OUTPOINT
+ *   - room                                                        GZ_SG_E_SLOT
+ * `funding_txid` and `amount`, when not NULL, receive what was derived. */
+gz_sg_err_t gz_sg_ch_bind(gz_signer_t *sg, const gz_sg_slot_t *slot, const gz_sg_ch_bind_t *b, gz_sg_ch_t *handle,
+                          uint8_t funding_txid[32], uint64_t *amount);
+/* Forget a channel, erasing every secret nonce held for it. */
+void gz_sg_ch_unbind(gz_signer_t *sg, gz_sg_ch_t handle);
+
+/* CN-7: a verification nonce for this signer's own commitment n, sent in
+ * advance. Drawing one again for the same n erases the earlier secret nonce
+ * (its public nonce can then never complete anything). Refused for an n at or
+ * below the highest own commitment completed (GZ_SG_E_NUMBER). */
+gz_sg_err_t gz_sg_ch_vnonce(gz_signer_t *sg, gz_sg_ch_t handle, uint64_t n, uint8_t pubnonce[66]);
+/* CN-9: erase every secret nonce held for the channel (a reconnection, a lock). */
+gz_sg_err_t gz_sg_ch_drop_nonces(gz_signer_t *sg, gz_sg_ch_t handle);
+
+/* What signing the other side's commitment gives. */
+typedef struct {
+    uint8_t psig[GZ_SG_CH_PSIG_LEN]; /* partial_signature_with_nonce (9.1) */
+    uint8_t txid[32];                /* the commitment signed (S1, CN-13) */
+    uint32_t n_htlc;                 /* its untrimmed payments, in output order */
+    uint8_t htlc_txid[GZ_CH_MAX_HTLC][32];
+    uint8_t htlc_sig[GZ_CH_MAX_HTLC][64];   /* BIP 340 under SIGHASH_ALL, the 0x01 implied (CN-12) */
+} gz_sg_ch_signed_t;
+
+/* CN-10: sign the other side's commitment `n` of state `st`, which this
+ * signer builds itself (gz_ch_build_commitment, the other side's), under a
+ * fresh signing nonce and the other side's verification nonce `their_vnonce`,
+ * and every HTLC transaction of it with this signer's per-commitment HTLC
+ * key (CN-12, CN-13). Refused, with no signature made:
+ *   - st's funding outpoint or amount not the bound one (CH-1)  GZ_SG_E_OUTPOINT
+ *   - st's basepoints of this signer's side not its own (B2)    GZ_SG_E_KIND
+ *   - n below the highest signed, or equal with another txid    GZ_SG_E_NUMBER
+ *   - a state that does not build                               GZ_SG_E_ARG
+ * The caller journals `out` (S1) before sending it. */
+gz_sg_err_t gz_sg_ch_sign_other(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_state_t *st, uint64_t n,
+                                const uint8_t their_vnonce[66], gz_sg_ch_signed_t *out);
+
+/* CN-8: complete this signer's own commitment `n` of state `st` (built here)
+ * at once: the other side's partial signature `their_psig` verified, this
+ * signer's partial made with the verification nonce held for n, the two
+ * combined and the result verified under the funding key, the secret nonce
+ * erased, n recorded as completed. Refused (no nonce used, nothing changed):
+ *   - CH-1 as above                                             GZ_SG_E_OUTPOINT
+ *   - n at or below the highest completed                       GZ_SG_E_NUMBER
+ *   - no verification nonce held for n                          GZ_SG_E_NONCE
+ *   - their partial signature does not verify                   GZ_SG_E_PSIG
+ * `sig` is the commitment's 64-byte key-path signature; `txid` its txid. */
+gz_sg_err_t gz_sg_ch_complete(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_state_t *st, uint64_t n,
+                              const uint8_t their_psig[GZ_SG_CH_PSIG_LEN], uint8_t sig[64], uint8_t txid[32]);
+
+/* The member's per-commitment secret n for `revoke_and_ack` (B4a2): only
+ * once its commitment n + 1 or a later one is completed, so a secret never
+ * revokes the member's latest commitment (GZ_SG_E_NUMBER). Member only. */
+gz_sg_err_t gz_sg_ch_member_secret(gz_signer_t *sg, gz_sg_ch_t handle, uint64_t n, uint8_t secret[32]);
+/* The member's per-commitment point n of a bound channel. Member only. */
+gz_sg_err_t gz_sg_ch_point(gz_signer_t *sg, gz_sg_ch_t handle, uint64_t n, uint8_t point[33]);
+
 #ifdef __cplusplus
 }
 #endif

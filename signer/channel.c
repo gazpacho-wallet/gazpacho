@@ -178,6 +178,47 @@ gz_sg_err_t gz_sg_ch_member_point(gz_signer_t *sg, uint32_t c, const uint8_t fun
     return e;
 }
 
+/* internal.h: this signer's channel secret key `k` (0 delayed, 1 htlc, 2
+ * anchor, 3 the host's payment or the member's pcs base; SG_CH_KEY_REV the
+ * revocation basepoint) of channel c, current epoch. No gate here: the
+ * caller checked it. */
+gz_sg_err_t sg_ch_secret(const gz_signer_t *sg, uint32_t c, uint32_t k, uint8_t key[32])
+{
+    uint32_t tail[4];
+    int member = sg->cfg.role == GZ_SG_ROLE_MEMBER;
+    if (k == SG_CH_KEY_REV) {
+        tail[0] = member ? SG_CH_MEMBER_REV : SG_CH_HOST_REV;
+        tail[1] = sg->cfg.epoch;
+        tail[2] = c;
+        return ch_walk(sg, tail, 3, key);
+    }
+    tail[0] = member ? SG_CH_MEMBER : SG_CH_HOST;
+    tail[1] = sg->cfg.epoch;
+    tail[2] = c;
+    tail[3] = k;
+    return ch_walk(sg, tail, 4, key);
+}
+
+/* internal.h: the member's per-commitment secret n (keys.md 12.3). */
+gz_sg_err_t sg_ch_member_pcs(const gz_signer_t *sg, uint32_t c, const uint8_t txid[32], uint32_t vout, uint64_t n,
+                             uint8_t secret[32])
+{
+    uint8_t s3[32], seed[32];
+    gz_sg_err_t e;
+    if (n > GZ_SG_CH_MAX_N) return GZ_SG_E_ARG;
+    e = sg_ch_secret(sg, c, SG_CH_PCS_BASE, s3);
+    if (e == GZ_SG_OK) {
+        ch_pcs_seed(s3, txid, vout, seed);
+        sg_ch_shachain(seed, SG_CH_SHACHAIN_TOP - n, secret);
+    }
+    gzw_wipe(s3, sizeof s3);
+    gzw_wipe(seed, sizeof seed);
+    return e;
+}
+
+/* internal.h: the compressed point of a secret key. */
+gz_sg_err_t sg_ch_point_of(const gz_signer_t *sg, const uint8_t key[32], uint8_t pub[33]) { return ch_point(sg, key, pub); }
+
 gz_sg_err_t gz_sg_ch_host_secret(gz_signer_t *sg, uint8_t secret[32], uint8_t point[33])
 {
     int i, ok = 0;

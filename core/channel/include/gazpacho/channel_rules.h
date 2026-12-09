@@ -24,7 +24,10 @@ enum {
     GZ_CH_RULE_TRIM = 4,       /* 4.6, 10.3a: payments below htlc_min have no output */
     GZ_CH_RULE_SIGHASH = 5,    /* CN-12: HTLC signatures verify under SIGHASH_ALL only */
     GZ_CH_RULE_SECRET = 6,     /* 3.3, CH-23: a revealed secret is accepted only if its point matches */
-    GZ_CH_RULE_PCS_SEED = 7    /* keys.md 12.3: the member's shachain seed commits to the funding outpoint */
+    GZ_CH_RULE_PCS_SEED = 7,   /* keys.md 12.3: the member's shachain seed commits to the funding outpoint */
+    GZ_CH_RULE_CH1 = 8,        /* CN-3a, CH-1: a channel signature spends the derived funding outpoint only */
+    GZ_CH_RULE_NONCE_ONCE = 9, /* CN-8: a secret nonce completes one commitment once, then is erased */
+    GZ_CH_RULE_REVEAL = 10     /* 9.3: a per-commitment secret is released only for a superseded commitment */
 };
 
 #endif

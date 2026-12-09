@@ -303,6 +303,7 @@ void gz_sg_slot_drop(gz_signer_t *sg, const uint8_t scope[32])
     s = find(sg, scope);
     if (s) gzw_wipe(s, sizeof *s);
     sg_sweep_forget(sg, scope);   /* the held tree and its pin go with the slot */
+    sg_ch_forget(sg, scope);      /* and its channels, with every secret nonce */
 }
 
 /* ---- message signatures ---- */
@@ -412,6 +413,13 @@ gz_sg_err_t gz_sg_sign_envelope(gz_signer_t *sg, gz_sg_key_t key, const uint8_t 
 int sg_live(const gz_signer_t *sg) { return live(sg); }
 sg_slot_t *sg_find(gz_signer_t *sg, const uint8_t scope[32]) { return find(sg, scope); }
 gz_sg_err_t sg_master(const gz_signer_t *sg, gzw_xprv *m) { return master(sg, m); }
+
+gz_sg_err_t sg_own_factory(const gz_signer_t *sg, const gz_sg_slot_t *slot, secp256k1_keypair *kp, uint8_t pub[33],
+                           uint8_t xonly[32])
+{
+    return derive_lobby(sg, sg->cfg.role == GZ_SG_ROLE_HOST ? SG_BRANCH_HOST_LOBBY : SG_BRANCH_LOBBY, slot->epoch,
+                        1u + slot->key_index, kp, pub, xonly);
+}
 
 /* The host's factory key of `slot`: m/P'/net'/2'/epoch'/(key_index + 1)'. */
 gz_sg_err_t sg_host_factory(const gz_signer_t *sg, const gz_sg_slot_t *slot, secp256k1_keypair *kp, uint8_t pub[33],

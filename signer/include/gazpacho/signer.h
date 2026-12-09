@@ -84,6 +84,9 @@ typedef enum {
     GZ_SG_E_SWEEP_LOCK,     /* the lock time breaks check 6 */
     GZ_SG_E_SWEEP_DEST,     /* the index is not below the cap (D38), or differs from the scope's pin */
     GZ_SG_E_SECRET,         /* a per-commitment secret that is not a scalar, or not of its point (channel.md 3.3) */
+    GZ_SG_E_OUTPOINT,       /* CH-1: a channel signature on any outpoint but the one derived from the held leaf */
+    GZ_SG_E_NUMBER,         /* CN-8, CN-13: a commitment number at or below one completed, or a second txid for one signed */
+    GZ_SG_E_PSIG,           /* the other side's partial signature does not verify (CN-8): nothing completed, no nonce used */
     GZ_SG_E_NOT_YET = 100   /* stage 1 only: the operation lands in step S4 */
 } gz_sg_err_t;
 
