@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The member's exit engine on its design-2 payouts, on a real Bitcoin Core regtest node.
 
-DESIGN-2-BUILD.md 4.1, piece W1 (exit.md 6.4). Built on tentative
+DESIGN-2-BUILD.md 4.1, pieces W1 (exit.md 6.4) and W2. Built on tentative
 owner decisions (2026-12-07); to be compared with the owner's final
 answers. THE KEYS ARE TEST KEYS.
 
@@ -21,7 +21,14 @@ submitpackage). Each scenario has its own funding output and E:
   RD2-3  member 1's path published down to its leaf kickoff: the engine
          sends the leaf transaction, then the channel and spare payouts:
          100,000 + 100,000.
-RD2-6 (the conflict package) comes with piece W2.
+  RD2-6  member 2's leaf transaction on chain and the host's commitment of
+         its channel output in the mempool (kept out of blocks): the engine
+         sends the channel payout with a child on member 2's own output,
+         raising the child's fee a quarter a tip until the package replaces
+         the commitment; mined, both payouts received. Then with a gain of
+         50 sat (the commitment paying the member all but 50): no bid above
+         50, the commitment is never replaced, it is mined, and the exit ends
+         mixed with the spare payout received.
 RD2-4, RD2-5 and RD2-7 need the channel engine or the host's H2 (not built).
 
 It starts its own regtest bitcoind (own datadir, a free RPC port on
@@ -432,9 +439,56 @@ def main():
               f"exit_ended paid_at_end_date")
         r.eng.quit()
 
+        for capped in (False, True):
+            print("RD2-6: member 2's channel output, the host's commitment in the mempool"
+                  + (", the gain 50 sat" if capped else ", the commitment paying the member nothing"))
+            r = Run(node, addr, tool, 1)
+            r.view.at_tip()
+            for k in range(len(r.eng.nodes)):
+                publish(node, addr, r.eng.nodes[k]["tx"], r.eng.nodes[k]["txid"])
+            leaf = r.eng.nodes[-1]["txid"]
+            chan, spare = r.held_of(3), r.held_of(4)
+            assert chan["spent"] == (leaf, 0) and chan["amount"] == 100000
+            commit = r.eng.cmd("commitment 300")
+            # the driver printed "commitment HEX" before its "end"
+            commit_hex = next(w[1] for w in commit if w[0] == "commitment")
+            ctxid = node.rpc("sendrawtransaction", commit_hex)
+            gain = 50 if capped else chan["amount"]
+            r.eng.cmd(f"owed {chan['amount'] - gain}")
+            r.view.at_tip()
+            r.to(r.E - 1, without=(ctxid,))
+            assert not r.view.bumps
+            for _ in range(10):
+                r.step(1, without=(ctxid,))
+                if not capped and not in_chain_or_pool(node, ctxid):
+                    break
+            fees = [f for _, f in r.view.bumps]
+            assert fees and all(f <= gain for f in fees), fees
+            assert all(b >= a for a, b in zip(fees, fees[1:])), fees
+            if not capped:
+                assert not in_chain_or_pool(node, ctxid), "the commitment was not replaced"
+                assert fees[0] < fees[-1], "the first bid replaced it: no climb seen"
+                r.until_end()
+                assert r.view.ended == 10, r.view.ended
+                for h in (chan, spare):
+                    t = node.rpc("getrawtransaction", h["txid"], True)
+                    assert t["confirmations"] >= 1 and sats(t["vout"][h["own"]]["value"]) == 100000, (h, t)
+                print(f"   child fees {fees} sat (the first bid below what replacement needs); the commitment "
+                      f"replaced and gone; both payouts received: 100,000 + 100,000")
+            else:
+                assert fees[-1] == 50 and in_chain_or_pool(node, ctxid), fees
+                r.until_end()
+                assert r.view.ended == 15, r.view.ended
+                assert node.rpc("getrawtransaction", ctxid, True)["confirmations"] >= r.eng.B
+                assert not in_chain_or_pool(node, chan["txid"])
+                t = node.rpc("getrawtransaction", spare["txid"], True)
+                assert t["confirmations"] >= 1 and sats(t["vout"][spare["own"]]["value"]) == 100000
+                print(f"   child fees {fees} sat, never above the gain of 50; the commitment mined; exit_ended "
+                      f"mixed with the spare payout (100,000) received")
+            r.eng.quit()
     finally:
         node.stop()
-    print("PASS: the member's exit engine pays out at E on regtest (RD2-1, RD2-2, RD2-3)")
+    print("PASS: the member's exit engine pays out at E on regtest (RD2-1, RD2-2, RD2-3, RD2-6)")
     return 0
 
 

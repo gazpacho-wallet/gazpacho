@@ -2772,15 +2772,139 @@ static gz_status_t pay_records(gz_xe_t *x, size_t j, gz_action_list_t *out)
     return GZ_OK;
 }
 
-/* A shared output spent only in a mempool by another transaction: the
- * payout waits (W2 adds the conflict package). Said once. */
+/* The fee and virtual size of a signed one-input transaction spending `amount`. */
+static int tx_fee_vsize(gz_xe_t *x, const uint8_t *tx, size_t len, uint64_t amount, uint64_t *fee, uint64_t *vsize)
+{
+    gz_tx_info_t info;
+    const uint8_t *script;
+    size_t bl, sl;
+    uint64_t v, sum = 0;
+    int wit;
+    if (!gz_xe_strip_witness(tx, len, x->work2, sizeof x->work2, &bl, &wit) || !gz_tx_parse(x->work2, bl, &info))
+        return 0;
+    for (size_t o = 0; o < info.n_out; o++) {
+        if (!gz_tx_output(x->work2, bl, &info, o, &v, &script, &sl)) return 0;
+        sum += v;
+    }
+    if (sum > amount) return 0;
+    *fee = amount - sum;
+    *vsize = (3u * (uint64_t)bl + (uint64_t)len + 3u) / 4u;
+    return 1;
+}
+
+/* The value payout j spends. */
+static uint64_t pay_spent_amount(const gz_xe_t *x, size_t j)
+{
+    int kind;
+    size_t node;
+    if (!pay_place(&x->plan, &x->held.p[j], &kind, &node)) return 0;
+    if (kind == K_CHAN) return x->plan.node[node].chan_amount;
+    if (kind == K_SPARE) return x->plan.node[node].spare_amount;
+    return x->plan.node[node].in_amount;
+}
+
+/* What the member gets below path node k once node k's own transaction is
+ * on chain: the next payout down, or at the leaf its channel and spare
+ * payouts (exit.md 6.4 step 2: the competitor is the path's own transaction). */
+static uint64_t below_value(const gz_xe_t *x, size_t k)
+{
+    size_t L = (size_t)x->plan.n_nodes - 1u;
+    int j;
+    if (k + 1u < L) {
+        j = pay_on_input(x, k + 1u);
+        return j < 0 ? 0 : x->held.p[j].own_amount;
+    }
+    uint64_t v = 0;
+    if ((j = pay_of_kind(x, GZ_PAYOUT_CHANNEL)) >= 0) v += x->held.p[j].own_amount;
+    if ((j = pay_of_kind(x, GZ_PAYOUT_SPARE)) >= 0) v += x->held.p[j].own_amount;
+    return v;
+}
+
+/* W2's budget: the gain of payout j over the competitor `spender` of its
+ * output, not the whole amount (exit.md 6.4 step 2). */
+static uint64_t pay_gain(const gz_xe_t *x, size_t j, int kind, size_t node, const uint8_t spender[32])
+{
+    uint64_t mine = x->held.p[j].own_amount, theirs = 0;
+    if (kind == K_IN && node < (size_t)x->plan.n_nodes && memcmp(spender, x->plan.node[node].txid, 32) == 0)
+        theirs = below_value(x, node);
+    else if (kind == K_CHAN)
+        theirs = x->owed_sat;                     /* the host's commitment pays the balance */
+    return mine > theirs ? mine - theirs : 0;
+}
+
+/* The competitor's fee when it is the path's own transaction (its signed
+ * bytes are the plan's); 0 when it is unknown. */
+static uint64_t competitor_fee(gz_xe_t *x, int kind, size_t node, const uint8_t spender[32])
+{
+    uint64_t fee, vs;
+    if (kind != K_IN || node >= x->plan.n_steps || memcmp(spender, x->plan.node[node].txid, 32) != 0) return 0;
+    if (!tx_fee_vsize(x, x->plan.step[node].tx, x->plan.step[node].len, x->plan.node[node].in_amount, &fee, &vs))
+        return 0;
+    return fee;
+}
+
+/* W2: payout j's output is spent only in a mempool by another transaction. */
 static gz_status_t pay_conflict(gz_xe_t *x, size_t j, int kind, size_t node, const gz_xe_fact_t *f,
                                 gz_action_list_t *out)
 {
-    (void)kind; (void)node; (void)f;
-    if (x->pst[j].conflict_noted) return GZ_OK;
-    x->pst[j].conflict_noted = 1;
-    return log_note(x, out, "payout_conflict_kept");
+    const gz_xe_held_payout_t *h = &x->held.p[j];
+    uint64_t gain = pay_gain(x, j, kind, node, f->spender), pfee, pv, cfee, need, bid;
+    size_t clen = 0;
+    gz_status_t st;
+    gz_tx_info_t info;
+    const uint8_t *op, *script;
+    size_t bl, sl;
+    uint32_t seq;
+    uint64_t v, sum = 0;
+    uint8_t want[32 + 4];
+    int wit;
+    /* The spare is never bumped (6.4 step 3); a host spend of it ends it. No gain, no key: wait. */
+    if (h->kind == GZ_PAYOUT_SPARE || gain == 0 || !x->port.bump) {
+        if (x->pst[j].conflict_noted) return GZ_OK;
+        x->pst[j].conflict_noted = 1;
+        return log_note(x, out, "payout_conflict_kept");
+    }
+    if (x->pst[j].bump_fee != 0 && x->pst[j].bump_tip == x->tip) return GZ_OK;   /* one bid a tip */
+    if (!tx_fee_vsize(x, h->tx, h->len, pay_spent_amount(x, j), &pfee, &pv)) return GZ_ERR_BUG;
+    cfee = competitor_fee(x, kind, node, f->spender);
+    /* The first bid: the competitor's fee, plus the incremental relay fee on
+     * the package; each later tip a quarter more; never above the gain. */
+    need = cfee + ((pv + GZ_XE_CHILD_VSIZE) * GZ_XE_INCR_RELAY + 999u) / 1000u;
+    bid = need > pfee ? need - pfee : 1u;
+    if (x->pst[j].bump_fee != 0) {
+        uint64_t up = x->pst[j].bump_fee + x->pst[j].bump_fee / 4u;
+        bid = up > x->pst[j].bump_fee ? up : x->pst[j].bump_fee + 1u;
+    }
+    if (bid > gain) bid = gain;
+    if (h->own_amount < bid + 330u) {                       /* a child output below P2TR dust: not sent */
+        if (h->own_amount <= 330u) return GZ_OK;
+        bid = h->own_amount - 330u;
+    }
+    if (!x->port.bump(x->port.ctx, x->scope, h->txid, h->own_index, h->own_amount, bid, x->bump, sizeof x->bump, &clen)
+        || clen == 0 || clen > sizeof x->bump) {
+        x->port_refused++;
+        return GZ_OK;
+    }
+    /* The port's child: version 3, one input, the member's own output, worth amount - bid. */
+    if (!gz_xe_strip_witness(x->bump, clen, x->work2, sizeof x->work2, &bl, &wit) || !gz_tx_parse(x->work2, bl, &info)
+        || info.version != GZ_TREE_TX_VERSION || info.n_in != 1 || !gz_tx_input(x->work2, bl, &info, 0, &op, &sl, &seq)) {
+        x->port_refused++;
+        return GZ_OK;
+    }
+    memcpy(want, h->txid, 32);
+    for (int b = 0; b < 4; b++) want[32 + b] = (uint8_t)((uint32_t)h->own_index >> (8 * b));
+    for (size_t o = 0; o < info.n_out; o++) {
+        if (!gz_tx_output(x->work2, bl, &info, o, &v, &script, &sl)) { x->port_refused++; return GZ_OK; }
+        sum += v;
+    }
+    if (memcmp(op, want, 36) != 0 || sum + bid != h->own_amount) {
+        x->port_refused++;
+        return GZ_OK;
+    }
+    if (x->pst[j].state == 0 && (st = save_pay_step(x, j, GZ_XE_ST_SENT, x->tip, out)) != GZ_OK) return st;
+    x->pst[j].bump_fee = bid;
+    x->pst[j].bump_tip = x->tip;
+    return send_pay(x, j, x->bump, clen, out);
 }
 
 /* One output of the walk: payout j on the output of fact f. *done is 1 when
