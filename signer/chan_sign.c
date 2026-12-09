@@ -415,6 +415,17 @@ gz_sg_err_t gz_sg_ch_complete(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_st
     for (i = 0; i < SG_CH_VN && !vn; i++)
         if (ch->vn[i].used && ch->vn[i].n == n) vn = &ch->vn[i];
     if (!vn) return GZ_SG_E_NONCE;
+    /* rule 10 (REVEAL): the member's commitment n carries its own point for
+     * n, so a secret released after it (n' < n) never revokes it, whatever
+     * the program passes (rev2nd192 M-1). No nonce is used. */
+    if (GZ_CH_RULE(GZ_CH_RULE_REVEAL) && sg->cfg.role == GZ_SG_ROLE_MEMBER) {
+        uint8_t sec[32], pt[33];
+        e = sg_ch_member_pcs(sg, ch->c, ch->funding_txid, 0, n, sec);
+        if (e == GZ_SG_OK) e = sg_ch_point_of(sg, sec, pt);
+        gzw_wipe(sec, sizeof sec);
+        if (e != GZ_SG_OK) return e;
+        if (memcmp(pt, st->pcp_member, 33) != 0) return GZ_SG_E_SECRET;
+    }
     memset(&kp, 0, sizeof kp);
     memset(&keep, 0, sizeof keep);
     e = GZ_SG_E_ARG;
