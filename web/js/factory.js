@@ -95,6 +95,7 @@
           h("p", {}, ui.pill(W.known(W.factoryStates, f.state), live ? "green" : "gold"), " ", f.role === "host" ? ui.pill("You host", "gold") : ui.pill("Member", "grey"),
             " ", u.count(f.members, "member", "members")),
           headline(f), trouble(f),
+          f.role === "host" ? gz.exits.recoveryCard(f) : null,
           yours(f),
           h("section", { class: "card", id: "factory-dates" }, h("h2", {}, "Dates"), dates.length ? ui.dates(dates) : h("p", { class: "mute" }, "No dates."),
             doubt ? h("p", { class: "small" }, "Dates are worked out from the clock while the servers disagree, so they may come early, never late.") : null),

@@ -19,7 +19,7 @@ set(GZ_WEB_DIR ${PROJECT_SOURCE_DIR}/web)
 set(GZ_INTERFACE_FILES
   index.html app.css
   js/util.js js/words.js js/api.js js/ui.js js/access.js js/home.js js/conditions.js js/lobbies.js
-  js/host.js js/factory.js js/settings.js js/app.js js/bip39.js js/eff.js)
+  js/host.js js/factory.js js/exits.js js/settings.js js/app.js js/bip39.js js/eff.js)
 set(GZ_INTERFACE_DEPS)
 foreach(f ${GZ_INTERFACE_FILES})
   list(APPEND GZ_INTERFACE_DEPS ${GZ_WEB_DIR}/${f})

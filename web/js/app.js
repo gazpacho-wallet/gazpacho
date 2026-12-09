@@ -237,7 +237,7 @@
     [/^\/conditions$/, "conditions"], [/^\/activity$/, "activity"], [/^\/activity\/([A-Za-z0-9_-]{1,64})$/, "activityOne"],
     [/^\/host$/, "host"], [/^\/host\/new$/, "hostNew"], [/^\/host\/lobby\/([A-Za-z0-9_-]{1,64})$/, "hostLobby"],
     [/^\/factory\/([A-Za-z0-9_-]{1,64})$/, "factory"], [/^\/factories$/, "factories"],
-    [/^\/settings$/, "settings"], [/^\/settings\/words$/, "words"],
+    [/^\/factory\/([A-Za-z0-9_-]{1,64})\/recover$/, "recover"], [/^\/settings$/, "settings"], [/^\/settings\/words$/, "words"],
     [/^\/about$/, "about"]
   ];
 
