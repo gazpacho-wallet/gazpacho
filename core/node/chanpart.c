@@ -1,6 +1,8 @@
 /* The channel part: a channel engine per live seat and hosted leaf, behind
- * the composite (docs/SLICE-2-PLAN.md SL2-E1a). Built on tentative owner
- * decisions (2026-12-07); to be compared with the owner's final answers.
+ * the composite (docs/SLICE-2-PLAN.md SL2-E1a), and the member's watch on
+ * its channels' outputs through the chain port (SL2-E1b). Built on
+ * tentative owner decisions (2026-12-07); to be compared with the owner's
+ * final answers.
  *
  * AREA 0x0005 (journal.md 9.2). Its records:
  *   0x00050002 channel_open   the channel's fixed part: role, scope, peer, the
@@ -24,12 +26,14 @@
  * engine rule). Each engine call's actions are carried out in its order: a
  * save before the sends that depend on it (channel.md 9.4).
  *
- * THE PENALTY FILE (member): S3's penalties are kept in memory
- * (gazpacho/channel_watch.h) and loaded again at every start; the chain
- * port's watch on them comes with SL2-E1b. Fail closed: a member whose file
- * has no room for two more revocations takes no message that could lead it
- * to sign another host commitment (chan-watch-full), so no revocation it
- * cannot keep is ever accepted.
+ * THE WATCH (member): the funding output (the leaf's output 0) is watched
+ * from the opening and set again at every start; a spend is handed to the
+ * penalty file (gazpacho/channel_watch.h), whose penalties are BROADCAST at
+ * once; at a breach each payment output of the revoked commitment is watched
+ * too, for the second stage. Fail closed: a member whose file has no room for
+ * two more revocations takes no message that could lead it to sign another
+ * host commitment (chan-watch-full), so no revocation it cannot keep is ever
+ * accepted.
  *
  * NOT HERE YET: the opening inside the creation round (SL2-B9; until then a
  * test-build command opens a channel over a stand-in leaf, below), the
@@ -879,6 +883,152 @@ static gz_status_t on_peer(gz_node_t *c, const gz_event_t *ev, gz_action_list_t 
     return st;
 }
 
+/* A watch of channel k's: each channel keeps to its share of the part's
+ * budget (7.2), 1 + GZ_CH_MAX_HTLC distinct outpoints; one past it is
+ * logged and not asked for (a reorganised breach of another revoked
+ * commitment could ask for more). */
+static gz_status_t watch_outpoint(chp_chan_t *k, gz_action_list_t *out, const uint8_t txid[32], uint32_t vout)
+{
+    gz_action_t a = {.kind = GZ_ACTION_WATCH_OUTPOINT};
+    uint8_t op[36];
+    uint32_t i;
+    memcpy(op, txid, 32);
+    gz_put_u32(op + 32, vout);
+    for (i = 0; i < k->n_watched; i++)
+        if (memcmp(k->watched[i], op, 36) == 0) break;
+    if (i == k->n_watched) {
+        if (k->n_watched >= 1u + GZ_CH_MAX_HTLC) return log_line(out, "chan-watch-cap", k, NULL);
+        memcpy(k->watched[k->n_watched++], op, 36);
+    }
+    memcpy(a.u.watch_outpoint.outpoint.txid, txid, 32);
+    a.u.watch_outpoint.outpoint.vout = vout;
+    a.u.watch_outpoint.depth = 1;
+    return gz_action_list_add(out, &a);
+}
+
+static const char *what_name(uint8_t w)
+{
+    switch (w) {
+    case GZ_CHW_BREACH: return "breach";
+    case GZ_CHW_SECOND_STAGE: return "second-stage";
+    case GZ_CHW_PENALTY_SPENT: return "penalty-spent";
+    case GZ_CHW_CLOSE_HOST: return "close-host";
+    case GZ_CHW_CLOSE_OWN: return "close-own";
+    case GZ_CHW_UNKNOWN: return "unknown";
+    }
+    return "none";
+}
+
+/* The commitments of channel k not revoked, for the claims. */
+static uint32_t live_of(gz_node_t *c, chp_chan_t *k, gz_chw_live_t live[3])
+{
+    chp_t *p = P(c);
+    const gz_che_persist_t *s = &k->e.p;
+    uint32_t n = 0;
+    memset(live, 0, 3 * sizeof live[0]);
+    if (!k->active) return 0;
+    if (s->other_n != GZ_CHE_NONE &&
+        gz_ch_build_commitment(c->cfg.secp, &s->other_state, GZ_CH_SIDE_HOST, &p->live[n]) == GZ_CH_OK) {
+        memcpy(live[n].txid, s->other_txid, 32);
+        live[n].side = GZ_CH_SIDE_HOST;
+        live[n].n = s->other_n;
+        live[n].commit = &p->live[n];
+        live[n].state = &s->other_state;
+        n++;
+    }
+    /* the one before it, while its revocation is still owed */
+    if (s->waiting_revoke && s->other_n != GZ_CHE_NONE && s->other_n > 0 &&
+        gz_ch_build_commitment(c->cfg.secp, &s->prev_state, GZ_CH_SIDE_HOST, &p->live[n]) == GZ_CH_OK) {
+        memcpy(live[n].txid, s->prev_txid, 32);
+        live[n].side = GZ_CH_SIDE_HOST;
+        live[n].n = s->other_n - 1;
+        live[n].commit = &p->live[n];
+        live[n].state = &s->prev_state;
+        n++;
+    }
+    if (s->own_n != GZ_CHE_NONE &&
+        gz_ch_build_commitment(c->cfg.secp, &s->own_state, GZ_CH_SIDE_MEMBER, &p->live[n]) == GZ_CH_OK) {
+        memcpy(live[n].txid, s->own_txid, 32);
+        live[n].side = GZ_CH_SIDE_MEMBER;
+        live[n].n = s->own_n;
+        live[n].commit = &p->live[n];
+        live[n].state = &s->own_state;
+        n++;
+    }
+    return n;
+}
+
+static gz_status_t on_spent(gz_node_t *c, const gz_chain_event_t *ce, gz_action_list_t *out)
+{
+    chp_t *p = P(c);
+    gz_status_t st = GZ_OK;
+    for (int i = 0; i < GZ_NODE_MAX_CHANNELS && st == GZ_OK; i++) {
+        chp_chan_t *k = &p->ch[i];
+        gz_chw_live_t live[3];
+        gz_chw_out_t *w = &p->wout;
+        text_t t;
+        uint32_t n_live;
+        if (!k->used || k->role != GZ_CH_SIDE_MEMBER) continue;
+        n_live = live_of(c, k, live);
+        gz_chw_on_spend(&k->file, live, n_live, ce->outpoint.txid, ce->outpoint.vout, ce->txid, w);
+        if (w->what == GZ_CHW_NONE) continue;
+        t_head(&t, "chan-spent", k);
+        t_str(&t, " what=");
+        t_str(&t, what_name(w->what));
+        t_str(&t, " n=");
+        t_n(&t, w->n);
+        t_str(&t, " outpoint=");
+        t_txid(&t, ce->outpoint.txid);
+        t_str(&t, ":");
+        t_u64(&t, ce->outpoint.vout);
+        t_str(&t, " spender=");
+        t_txid(&t, ce->txid);
+        if ((st = log_text(out, &t)) != GZ_OK) break;
+        for (uint32_t j = 0; j < w->n_act && st == GZ_OK; j++) {
+            const gz_chw_act_t *a = &w->act[j];
+            if (a->kind == GZ_CHW_ACT_BROADCAST) {
+                const gz_ch_penalty_signed_t *pen = &k->file.pen[a->pen];
+                gz_action_t b = {.kind = GZ_ACTION_BROADCAST};
+                b.u.broadcast.tx.data = pen->raw;
+                b.u.broadcast.tx.len = pen->len;
+                if ((st = gz_action_list_add(out, &b)) != GZ_OK) break;
+                t_head(&t, "chan-penalty", k);
+                t_str(&t, " target=");
+                t_u64(&t, pen->target);
+                t_str(&t, " txid=");
+                t_txid(&t, pen->txid);
+                t_str(&t, " spends=");
+                t_txid(&t, pen->prev_txid);
+                t_str(&t, ":");
+                t_u64(&t, pen->prev_vout);
+                t_str(&t, " in=");
+                t_u64(&t, pen->in_value);
+                t_str(&t, " out=");
+                t_u64(&t, pen->out_value);
+                t_str(&t, " fee=");
+                t_u64(&t, pen->fee);
+                st = log_text(out, &t);
+            } else if (a->kind == GZ_CHW_ACT_WATCH) {
+                st = watch_outpoint(k, out, a->txid, a->vout);
+            } else if (a->kind == GZ_CHW_ACT_CLAIM) {
+                /* SL2-D3b builds the claim; until then it is reported */
+                t_head(&t, "chan-claim-due", k);
+                t_str(&t, " commitment=");
+                t_txid(&t, a->txid);
+                t_str(&t, ":");
+                t_u64(&t, a->vout);
+                t_str(&t, " amount=");
+                t_u64(&t, a->amount);
+                t_str(&t, a->offered_by_host ? " to=member" : " to=host");
+                t_str(&t, " cltv=");
+                t_u64(&t, a->cltv);
+                st = log_text(out, &t);
+            }
+        }
+    }
+    return st;
+}
+
 /* ---- test-build commands -------------------------------------------------- */
 
 #ifdef GZ_TEST_KINDS
@@ -1002,6 +1152,7 @@ static gz_status_t cmd_open(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
         return result(out, cmd, 409, "bind_refused");
     }
     if ((st = save_open(c, k, &own, out)) != GZ_OK) return st;
+    if (k->role == GZ_CH_SIDE_MEMBER && (st = watch_outpoint(k, out, k->channel_id, 0)) != GZ_OK) return st;
     t_head(&t, "chan-opened", k);
     t_str(&t, k->role == GZ_CH_SIDE_HOST ? " role=host" : " role=member");
     t_str(&t, " funding=");
@@ -1122,6 +1273,7 @@ static gz_status_t chp_resume(void *e, gz_action_list_t *out, int *more)
         chp_chan_t *k = &p->ch[i];
         text_t t;
         if (!k->used) continue;
+        if (k->role == GZ_CH_SIDE_MEMBER && (st = watch_outpoint(k, out, k->channel_id, 0)) != GZ_OK) break;
         if (!activate(c, k, NULL)) {
             st = log_line(out, "chan-bind-refused", k, NULL);
             continue;
@@ -1152,6 +1304,9 @@ static gz_status_t chp_handle(void *e, const gz_event_t *ev, gz_action_list_t *o
     case GZ_EVENT_MESSAGE_RECEIVED: return on_message(c, ev, out);
     case GZ_EVENT_PEER_CONNECTED:
     case GZ_EVENT_PEER_DISCONNECTED: return on_peer(c, ev, out);
+    case GZ_EVENT_CHAIN:
+        if (ev->u.chain.kind == GZ_CHAIN_OUTPOINT_SPENT) return on_spent(c, &ev->u.chain, out);
+        return GZ_OK;
     case GZ_EVENT_USER_COMMAND: return on_command(c, ev->u.user.bytes, out);
     default: return GZ_OK;
     }

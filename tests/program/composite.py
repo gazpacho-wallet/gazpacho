@@ -39,13 +39,19 @@ Review fixes (PR 41):
      it in one list: the member receives it whole; the close never drops it.
  12. SET_SEATED reaches the transport: with room for two connections, a
      seated member is never evicted for a newcomer; an unseated one is.
-Channels (SL2-E1a), over the stand-in leaf of the test command:
+Channels (SL2-E1a, SL2-E1b), over the stand-in leaf of the test command:
  13. Both sides open a channel; the messages cross the transport: both hold
-     commitment 0 with the same txid. The host's update_fee 150: the member
-     signs the host's commitment 1 and holds the revocation of commitment 0,
-     whose txid is the one the host completed. No member balance is
-     credited, on either side. A member restarted from storage reloads its
-     penalty file.
+     commitment 0 with the same txid, and the member watches the funding
+     outpoint. The host's update_fee 150: the member signs the host's
+     commitment 1 and holds the revocation of commitment 0, whose txid is the
+     one the host completed. No member balance is credited, on either side.
+ 14. The member's watch: the funding output spent by the host's latest
+     commitment or by a stranger triggers no penalty; spent by the revoked
+     commitment 0, the member broadcasts the penalty, which spends that
+     commitment's to_local and pays only the member's payout script, its fee
+     the penalty rate's. A member restarted from storage does it again. A
+     member that did not watch the funding output (a missed watch) triggers
+     nothing, and this case fails.
 Every process asserts that no node-error line appears, except where the case
 is about one.
 """
@@ -66,6 +72,7 @@ A, B = 0x7e57, 0x7e58
 TE_CONNECT, TE_TIMER, TE_HANDOFF, TE_FAIL, TE_WATCH, TE_SEND = 0x7e01, 0x7e02, 0x7e03, 0x7e04, 0x7e05, 0x7e06
 SLOT_OPEN, SLOT_CLOSE, SLOT_SEAT = 0x7e80, 0x7e81, 0x7e82
 CH_KEYS, CH_OPEN, CH_FEE, CH_STATUS = 0x7e90, 0x7e91, 0x7e92, 0x7e93
+CH_PENALTY_RATE = 10000   # sat/kvB, the channel part's penalty_rate (core/node/chanpart.c)
 TE_WATCH_LIMIT = 16
 
 
@@ -158,8 +165,54 @@ def fields(line):
     return dict(w.split("=", 1) for w in line.split() if "=" in w)
 
 
+def internal(display):
+    """A txid as the chain hashes it, from the display order the logs use."""
+    return bytes.fromhex(display)[::-1].hex()
+
+
+def varint(b, i):
+    v = b[i]
+    if v < 0xfd:
+        return v, i + 1
+    n = {0xfd: 2, 0xfe: 4, 0xff: 8}[v]
+    return int.from_bytes(b[i + 1:i + 1 + n], "little"), i + 1 + n
+
+
+def parse_tx(raw):
+    """(txid display, inputs [(prev display, vout)], outputs [(value, script)], vsize) of a raw transaction."""
+    i, seg = 4, raw[4] == 0 and raw[5] == 1
+    if seg:
+        i = 6
+    start_in = i
+    n_in, i = varint(raw, i)
+    ins = []
+    for _ in range(n_in):
+        prev, vout = raw[i:i + 32][::-1].hex(), struct.unpack("<I", raw[i + 32:i + 36])[0]
+        ln, i = varint(raw, i + 36)
+        i += ln + 4
+        ins.append((prev, vout))
+    n_out, i = varint(raw, i)
+    outs = []
+    for _ in range(n_out):
+        val = struct.unpack("<Q", raw[i:i + 8])[0]
+        ln, i = varint(raw, i + 8)
+        outs.append((val, raw[i:i + ln]))
+        i += ln
+    end_out = i
+    if seg:
+        for _ in range(n_in):
+            items, i = varint(raw, i)
+            for _ in range(items):
+                ln, i = varint(raw, i)
+                i += ln
+    stripped = raw[:4] + raw[start_in:end_out] + raw[i:i + 4]
+    weight = 3 * len(stripped) + len(raw)
+    txid = hashlib.sha256(hashlib.sha256(stripped).digest()).digest()[::-1].hex()
+    return txid, ins, outs, (weight + 3) // 4
+
+
 def channel_cases(exe, work, logs, procs):
-    """Case 13: a channel between a host and a member program."""
+    """Cases 13 and 14: a channel between a host and a member programs."""
     hc = Proc("host-ch", [exe, "--data-dir", os.path.join(work, "host-ch"), "--role", "host", "--listen",
                           "127.0.0.1:0", "--name", "hostch", "--no-chain", "--no-interface", "--test-commands"],
               logs, stdin=True)
@@ -209,6 +262,8 @@ def channel_cases(exe, work, logs, procs):
     chan, funding, amount = mo.group(1), mo.group(2), int(mo.group(3))
     check(ho.group(2) == funding and int(ho.group(3)) == amount == 1000500,
           "13: both sides' signers derive the same funding outpoint and amount (%s)" % amount)
+    check(mc.wait_for(r"watch-outpoint txid=%s vout=0" % internal(funding), start=mmark, timeout=5) is not None,
+          "14: the member watches the funding outpoint")
     h0 = hc.wait_for(r"node-log chan-own channel=%s n=0 txid=(\w+)" % chan, start=hmark, timeout=20)
     m0 = mc.wait_for(r"node-log chan-own channel=%s n=0 txid=(\w+)" % chan, start=mmark, timeout=20)
     s0 = mc.wait_for(r"node-log chan-signed-other channel=%s n=0 txid=(\w+)" % chan, start=mmark, timeout=20)
@@ -242,12 +297,54 @@ def channel_cases(exe, work, logs, procs):
           "13: the host's latest own commitment is 1")
     if not (rv and h1):
         return
+    latest = h1.group(1)
+
+    def spend(p, spender, what):
+        mark = p.mark()
+        p.send("chain-spend %s 0 %s 1" % (internal(funding), internal(spender)))
+        m = p.wait_for(r"node-log chan-spent channel=%s what=(\S+)" % chan, start=mark, timeout=10)
+        time.sleep(0.3)
+        return mark, (m.group(1) if m else None)
+
+    # 14. the member's watch ----------------------------------------------------
+    mark, what = spend(mc, latest, "close-host")
+    check(what == "close-host" and mc.count(r"chan-penalty", start=mark) == 0 and
+          mc.count(r"test-broadcast-raw", start=mark) == 0,
+          "14: the funding output spent by the host's latest commitment: no penalty (%s)" % what)
+    mark, what = spend(mc, "ab" * 32, "unknown")
+    check(what == "unknown" and mc.count(r"chan-penalty", start=mark) == 0,
+          "14: spent by a stranger: reported, no penalty (%s)" % what)
+
+    def breach(p, run_name):
+        mark, what = spend(p, revoked, "breach")
+        pen = p.wait_for(r"node-log chan-penalty channel=%s target=0 txid=(\w+) spends=(\w+):(\d+) in=(\d+) "
+                         r"out=(\d+) fee=(\d+)" % chan, start=mark, timeout=10)
+        raw = p.wait_for(r"test-broadcast-raw len=\d+ hex=([0-9a-f]+)", start=mark, timeout=10)
+        check(what == "breach" and pen is not None and raw is not None,
+              "14: %s: the revoked commitment 0 on chain triggers the penalty and its broadcast" % run_name)
+        if not (pen and raw):
+            return None
+        txid, ins, outs, vsize = parse_tx(bytes.fromhex(raw.group(1)))
+        vin, vout_v, fee = int(pen.group(4)), int(pen.group(5)), int(pen.group(6))
+        check(txid == pen.group(1) and ins == [(revoked, int(pen.group(3)))] and pen.group(2) == revoked,
+              "14: %s: the broadcast is the penalty, spending the revoked commitment's output" % run_name)
+        check(outs == [(vout_v, bytes.fromhex(mk["payout"]))],
+              "14: %s: it pays only the member's payout script, %d sat" % (run_name, vout_v))
+        check(vin == vout_v + fee and fee == -(-CH_PENALTY_RATE * vsize // 1000) and vout_v > 0,
+              "14: %s: in %d = out %d + fee %d, the fee the penalty rate's for %d vB" % (run_name, vin, vout_v, fee, vsize))
+        return txid
+
+    first = breach(mc, "running")
     no_node_error(mc, "member after the channel cases")
     no_node_error(hc, "host after the channel cases")
     mc.stop()
     mr = start_member("member-ch-restarted")
     check(mr.wait_for(r"node-log chan-resumed channel=%s .*entries=1" % chan, timeout=20) is not None,
-          "13: the restarted member reloads its penalty file")
+          "14: the restarted member reloads its penalty file")
+    check(mr.wait_for(r"watch-outpoint txid=%s vout=0" % internal(funding), timeout=10) is not None,
+          "14: ... and watches the funding outpoint again")
+    again = breach(mr, "restarted")
+    check(first is not None and again == first, "14: the same penalty after the restart")
     rs = status(mr)
     check(rs.get("member_balance") == "0", "13: still no member balance after the restart")
     no_node_error(mr, "restarted member")

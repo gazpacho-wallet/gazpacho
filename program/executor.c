@@ -445,7 +445,7 @@ static void do_save(gzp_exec_t *ex, const gz_action_t *a)
 static void show_notify(uint32_t code, gz_bytes_t b)
 {
     gz_bytes_t v, w;
-    char text[1000];   /* the channel part's lines: keys and txids (SL2-E1a) */
+    char text[1000];   /* the channel part's lines: keys and txids (SL2-E1a, E1b) */
     size_t i, n;
     if (code == GZ_NOTIFY_LOG && gz_rec_find(b, 0, &v) == 1) {
         n = v.len < sizeof text - 1 ? v.len : sizeof text - 1;
@@ -540,6 +540,15 @@ static void execute(void *ctx, const gz_action_t *a)
         break;
     case GZ_ACTION_BROADCAST:
 #ifdef GZP_TEST_BUILD
+        {
+            /* Tests read what a broadcast pays and to whom (the channel part's penalties, SL2-E1b). */
+            size_t n = a->u.broadcast.tx.len;
+            char *hex = malloc(2 * n + 1);
+            if (!hex) abort();
+            gzp_hex(a->u.broadcast.tx.data, n, hex);
+            gzp_log("test-broadcast-raw len=%zu hex=%s", n, hex);
+            free(hex);
+        }
         /* The host's funding fault switches (faults.h): a broadcast they hold is not sent. */
         if (gzp_fault_broadcast(ex->chain, ex->opt, a->u.broadcast.tx.data, a->u.broadcast.tx.len)) break;
 #endif
@@ -935,7 +944,7 @@ static void deliver_command(gzp_exec_t *ex, uint16_t code, const uint8_t *args, 
  * and the other lines wait. */
 static void test_line(gzp_exec_t *ex, char *line)
 {
-    char *w = strtok(line, " "), *a1 = strtok(NULL, " "), *a2 = strtok(NULL, " "), *api = NULL;
+    char *w = strtok(line, " "), *a1 = strtok(NULL, " "), *a2 = strtok(NULL, " "), *a3, *api = NULL;
     gz_event_t ev;
     if (!w) return;
     if (!strcmp(w, "api") && a1 && a2) {
@@ -957,12 +966,23 @@ static void test_line(gzp_exec_t *ex, char *line)
         free(args);
         return;
     }
+    a3 = strtok(NULL, " ");
     memset(&ev, 0, sizeof ev);
     ev.kind = GZ_EVENT_CHAIN;
     if (!strcmp(w, "chain-tx") && a1 && a2 && strlen(a1) == 64 && gzp_unhex(a1, 64, ev.u.chain.txid, 32)) {
         ev.u.chain.kind = GZ_CHAIN_TX_CONFIRMED;
         ev.u.chain.confirmations = (uint32_t)strtoul(a2, NULL, 10);
         gzp_log("test-chain-report confirmations=%u", ev.u.chain.confirmations);
+        deliver(ex, &ev);
+        drain(ex);
+    } else if (!strcmp(w, "chain-spend") && a1 && a2 && a3 && strlen(a1) == 64 && strlen(a3) == 64 &&
+               gzp_unhex(a1, 64, ev.u.chain.outpoint.txid, 32) && gzp_unhex(a3, 64, ev.u.chain.txid, 32)) {
+        /* chain-spend OUTPOINT_TXID VOUT SPENDER_TXID [CONFIRMATIONS]: a watched outpoint spent (SL2-E1b) */
+        char *a4 = strtok(NULL, " ");
+        ev.u.chain.kind = GZ_CHAIN_OUTPOINT_SPENT;
+        ev.u.chain.outpoint.vout = (uint32_t)strtoul(a2, NULL, 10);
+        ev.u.chain.confirmations = a4 ? (uint32_t)strtoul(a4, NULL, 10) : 1;
+        gzp_log("test-chain-spend vout=%u confirmations=%u", ev.u.chain.outpoint.vout, ev.u.chain.confirmations);
         deliver(ex, &ev);
         drain(ex);
     } else if (!strcmp(w, "tip") && a1) {

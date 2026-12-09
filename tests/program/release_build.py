@@ -57,8 +57,9 @@ TEST_STRINGS = (b"--test-pings", b"--test-ready-cap", b"--test-log-sends", b"key
                 b"--test-abort-after-partials", b"test-abort-after-partials cancel", b"--test-unfinished-ms",
                 b"test-abort-after-partials retry", b"in0=%s:%u must=%s txid=%s",
                 b"--test-abort-reuse-outpoint",
-                # SL2-E1a: the channel port and the test channel commands
-                b"chan-keys role=", b"chan-opened", b"chan-status",
+                # SL2-E1a, E1b: the channel port, the test channel commands and the chain-spend line
+                b"test-broadcast-raw len=", b"test-chain-spend vout=", b"chan-keys role=", b"chan-opened",
+                b"chan-status",
                 # Slice 1.5 P0: every other --test-* name the test build knows (program/options.c)
                 b"--test-ping-ms", b"--test-crash-at-ping", b"--test-crash-after-save", b"--test-crash-after-record",
                 b"--test-crash-after-counter", b"--test-crash-before-confirm", b"--test-exit-after-send",

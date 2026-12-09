@@ -1,6 +1,8 @@
-/* The member's penalty file in memory (gazpacho/channel_watch.h; SL2-E1a).
- * Built on tentative owner decisions (2026-12-07). */
+/* The member's watch on its channel's outputs: the penalty file in memory
+ * and what a spend asks for (gazpacho/channel_watch.h; SL2-E1b). Built on
+ * tentative owner decisions (2026-12-07). */
 #include "gazpacho/channel_watch.h"
+#include "gazpacho/channel_rules.h"
 
 #include <string.h>
 
@@ -60,4 +62,101 @@ gz_chw_err_t gz_chw_add(gz_chw_file_t *f, uint64_t n, const gz_ch_penalty_signed
     memcpy(&f->pen[f->n_pen], pen, count * sizeof *pen);
     f->n_pen += count;
     return GZ_CHW_OK;
+}
+
+static gz_chw_act_t *act(gz_chw_out_t *out, uint8_t kind)
+{
+    gz_chw_act_t *a;
+    if (out->n_act >= GZ_CHW_MAX_ACT) return NULL;
+    a = &out->act[out->n_act++];
+    memset(a, 0, sizeof *a);
+    a->kind = kind;
+    return a;
+}
+
+/* The funding output spent by revoked commitment `e`: its to_local and
+ * payment-output penalties, and a watch on each payment output. */
+static void breach(const gz_chw_file_t *f, const gz_chw_entry_t *e, gz_chw_out_t *out)
+{
+    uint32_t i;
+    gz_chw_act_t *a;
+    out->what = GZ_CHW_BREACH;
+    out->n = e->n;
+    if (!GZ_CH_RULE(GZ_CH_RULE_WATCH_BREACH)) return;   /* rule off: seen, and nothing sent */
+    for (i = 0; i < e->count; i++) {
+        const gz_ch_penalty_signed_t *p = &f->pen[e->first + i];
+        if (p->target == 2) continue;
+        if ((a = act(out, GZ_CHW_ACT_BROADCAST)) != NULL) a->pen = (uint16_t)(e->first + i);
+        if (p->target == 1 && (a = act(out, GZ_CHW_ACT_WATCH)) != NULL) {
+            memcpy(a->txid, p->prev_txid, 32);
+            a->vout = p->prev_vout;
+        }
+    }
+}
+
+static void claims(const gz_chw_live_t *l, gz_chw_out_t *out)
+{
+    uint32_t v;
+    out->what = l->side == GZ_CH_SIDE_HOST ? GZ_CHW_CLOSE_HOST : GZ_CHW_CLOSE_OWN;
+    out->n = l->n;
+    if (!l->commit || !l->state) return;
+    for (v = 0; v < l->commit->tx.n_out; v++) {
+        const gz_ch_htlc_t *h;
+        gz_chw_act_t *a;
+        if (l->commit->kind[v] != GZ_CH_OUT_HTLC || l->commit->htlc[v] >= l->state->n_htlcs) continue;
+        h = &l->state->htlcs[l->commit->htlc[v]];
+        if ((a = act(out, GZ_CHW_ACT_CLAIM)) == NULL) return;
+        memcpy(a->txid, l->txid, 32);
+        a->vout = v;
+        a->htlc = l->commit->htlc[v];
+        a->offered_by_host = h->offered_by_host;
+        a->amount = l->commit->tx.out[v].value;
+        a->cltv = h->cltv_expiry;
+        memcpy(a->hash, h->payment_hash, 32);
+    }
+}
+
+void gz_chw_on_spend(const gz_chw_file_t *f, const gz_chw_live_t *live, uint32_t n_live, const uint8_t op_txid[32],
+                     uint32_t op_vout, const uint8_t spender[32], gz_chw_out_t *out)
+{
+    const gz_chw_entry_t *e;
+    uint32_t i;
+    memset(out, 0, sizeof *out);
+    if (!f || !op_txid || !spender || (n_live && !live)) return;
+    if (memcmp(op_txid, f->funding_txid, 32) == 0 && op_vout == f->funding_vout) {
+        if ((e = gz_chw_find(f, spender)) != NULL) {
+            breach(f, e, out);
+            return;
+        }
+        for (i = 0; i < n_live; i++)
+            if (memcmp(live[i].txid, spender, 32) == 0) {
+                claims(&live[i], out);
+                return;
+            }
+        out->what = GZ_CHW_UNKNOWN;
+        return;
+    }
+    /* A payment output of a revoked commitment (watched at its breach). */
+    if ((e = gz_chw_find(f, op_txid)) == NULL) return;
+    for (i = 0; i < e->count; i++) {
+        const gz_ch_penalty_signed_t *p = &f->pen[e->first + i], *q;
+        uint32_t k;
+        if (p->target != 1 || p->prev_vout != op_vout) continue;
+        out->n = e->n;
+        if (memcmp(spender, p->txid, 32) == 0) {
+            out->what = GZ_CHW_PENALTY_SPENT;
+            return;
+        }
+        for (k = 0; k < e->count; k++) {
+            gz_chw_act_t *a;
+            q = &f->pen[e->first + k];
+            if (q->target != 2 || q->htlc != p->htlc || memcmp(q->prev_txid, spender, 32) != 0) continue;
+            out->what = GZ_CHW_SECOND_STAGE;
+            if (GZ_CH_RULE(GZ_CH_RULE_WATCH_SECOND) && (a = act(out, GZ_CHW_ACT_BROADCAST)) != NULL)
+                a->pen = (uint16_t)(e->first + k);
+            return;
+        }
+        out->what = GZ_CHW_UNKNOWN;
+        return;
+    }
 }

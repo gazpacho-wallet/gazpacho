@@ -247,13 +247,18 @@ _Static_assert(GZ_SIGN_MAX_ROUNDS >= GZ_NODE_MAX_SLOTS, "one Active round for ea
  * signer binds GZ_SG_CH_MAX (16); this table is smaller until the opening
  * (SL2-B9) and the penalty file's storage (SL2-B7) set the real number. */
 #define GZ_NODE_MAX_CHANNELS 4
+/* Its watches (7.2): each channel's funding output, and at a breach each
+ * payment output of the revoked commitment (gz_chw_on_spend). */
+#define CHP_MAX_WATCHES (GZ_NODE_MAX_CHANNELS * (1u + GZ_CH_MAX_HTLC))
 /* Its worst step (8.3): two engine calls (the member's start and the host's
- * open, a commitment after a message), each GZ_CHE_MAX_ACT actions, and a
- * log line per action. The bytes: a snapshot and a penalty-file entry per
- * save, the messages. */
-#define CHP_MAX_STEP_ACTIONS (4u * GZ_CHE_MAX_ACT + 16u)
+ * open, a commitment after a message), each GZ_CHE_MAX_ACT actions, a log
+ * line per action, and a breach's broadcasts, watches and lines. The bytes:
+ * a snapshot and a penalty-file entry per save, the messages, the
+ * broadcasts. */
+#define CHP_MAX_STEP_ACTIONS (4u * GZ_CHE_MAX_ACT + 3u * GZ_CHW_MAX_ACT + 16u)
 #define CHP_REC_MAX (sizeof(gz_che_persist_t) + GZ_CH_MAX_PENALTY * sizeof(gz_ch_penalty_signed_t) + 256u)
-#define CHP_MAX_STEP_BYTES (2u * CHP_REC_MAX + 2u * GZ_CHE_MAX_ACT * 2048u + 16384u)
+#define CHP_MAX_STEP_BYTES (2u * CHP_REC_MAX + 2u * GZ_CHE_MAX_ACT * 2048u + \
+                            GZ_CHW_MAX_ACT * (GZ_CH_PENALTY_RAW + 512u) + 16384u)
 #define CHP_OPEN_MAX 1024u          /* the channel_open record */
 
 typedef struct {
@@ -281,12 +286,16 @@ typedef struct {
     gz_chw_file_t file;             /* the member's penalty file */
     uint64_t revoked_high;          /* the guard's revoked_high for this channel (R6), GZ_CHE_NONE none */
     uint64_t dropped;               /* messages not taken */
+    uint8_t watched[1u + GZ_CH_MAX_HTLC][36];   /* the outpoints it watches: its budget (7.2) */
+    uint32_t n_watched;
 } chp_chan_t;
 
 typedef struct {
     chp_chan_t ch[GZ_NODE_MAX_CHANNELS];
     gz_che_out_t out;               /* scratch: one engine call's actions */
     gz_che_msg_t msg;               /* scratch: a decoded message */
+    gz_ch_commit_t live[3];         /* scratch: the commitments not revoked (gz_chw_on_spend) */
+    gz_chw_out_t wout;
     gz_ch_tx_t tx[2];               /* scratch: the stand-in leaf */
     gz_ch_penalty_signed_t pen[GZ_CH_MAX_PENALTY];   /* scratch: a loaded entry */
     uint8_t rec[CHP_REC_MAX];       /* scratch: one record */
@@ -676,7 +685,8 @@ typedef struct {
 /* Each engine's budget of distinct watches (7.2), as for timers: an engine
  * that asks for more broke its own cap (GZ_ERR_BUG), so the registry can
  * never be full. A slot's watches are forgotten when it closes. */
-_Static_assert(2 * TE_MAX_WATCHES + GZ_NODE_MAX_SLOTS * TS_MAX_WATCHES + GZ_NODE_FUNDING_WATCHES <= MAX_WATCHES,
+_Static_assert(2 * TE_MAX_WATCHES + GZ_NODE_MAX_SLOTS * TS_MAX_WATCHES + GZ_NODE_FUNDING_WATCHES + CHP_MAX_WATCHES ==
+                   MAX_WATCHES,
                "the engines' watch budgets must fit the registry (7.2)");
 
 /* ---- hand-offs ---------------------------------------------------------- */
