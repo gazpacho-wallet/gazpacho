@@ -3541,6 +3541,38 @@ static void link_down(int n)
  * the conditions' encoding and read back at a start; a tightening of either
  * leaves the lobby it no longer fits (reason 1); a loosening of either needs
  * its exact echo, 32 for the floor, GZ_TT_FIT_EXIT_COST for the cost. */
+/* rev2nd194 M2: the member's own floor on R reaches the signing check
+ * (terms.md 9: "At signing, a proposal below it is refused (reason 9, C8)"):
+ * max(100, min_tree_feerate), none when no floor is set; the ceiling as
+ * before. And the profile the member signs is INTERIM until a design-2 lobby
+ * profile exists, so nothing shows a design-2 payout before then (M1). */
+static void test_sign_conditions_floor(void)
+{
+    gz_lobby_handoff_t h;
+    gz_terms_limits_t lim;
+    gz_tree_conditions_t cond;
+    gz_terms_outer_t o;
+    uint8_t t1[512];
+    size_t n1 = lt_unhex(LT_T1, t1, sizeof t1);
+    memset(&h, 0, sizeof h);
+    memset(&lim, 0, sizeof lim);
+    h.limits = &lim;
+    lim.min_tree_feerate = 200; lim.max_tree_feerate = 500;
+    gz_node_sign_conditions(&h, &cond);
+    CHECK(cond.min_tree_feerate == 200 && cond.max_tree_feerate == 500);
+    lim.min_tree_feerate = 50;                    /* below the design-2 floor: 100 */
+    gz_node_sign_conditions(&h, &cond);
+    CHECK(cond.min_tree_feerate == 100);
+    lim.min_tree_feerate = 0;                     /* no floor set: none (INTERIM allows R under 100) */
+    gz_node_sign_conditions(&h, &cond);
+    CHECK(cond.min_tree_feerate == 0);
+    h.limits = NULL;
+    gz_node_sign_conditions(&h, &cond);
+    CHECK(cond.min_tree_feerate == 0 && cond.max_tree_feerate == 0);
+    CHECK(lt_outer(t1, n1, &o));                  /* T1, whose terms build a design-2 tree */
+    CHECK(gz_tree_member_profile(&o) == GZ_TREE_PROFILE_INTERIM && gz_tree_member_profile(NULL) == GZ_TREE_PROFILE_INTERIM);
+}
+
 static void test_api_conditions_d2(void)
 {
     terms_t t, u;
@@ -7605,6 +7637,7 @@ int main(int argc, char **argv)
     test_api_signing_authority();
     test_api_conditions();
     test_api_conditions_d2();
+    test_sign_conditions_floor();
     test_api_start();
     test_api_start_guard();
     test_api_join_looser();

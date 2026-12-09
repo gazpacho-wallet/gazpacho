@@ -264,6 +264,14 @@ typedef struct {
  * value is refused. */
 #define GZ_TREE_PROFILE_INTERIM 1
 #define GZ_TREE_PROFILE_D2      2
+
+/* The profile a Gazpacho member signs for a lobby's outer rules: INTERIM
+ * until a design-2 lobby profile exists (DESIGN-2-BUILD 4.1, H1 wired into
+ * the signing start). The node's signing check and what the program shows
+ * before joining (local-api 14.1 exit_cost, null unless D2) both follow it,
+ * so a person is never shown a design-2 end-date payout its node would not
+ * sign for (rev2nd194 M1). */
+uint8_t gz_tree_member_profile(const gz_terms_outer_t *o);
 /* Design 2's nSequence on every tree transaction and payout (owner decision 3). */
 #define GZ_TREE_D2_NSEQUENCE    1u
 

@@ -508,7 +508,7 @@ static int sg_def(const gz_terms_outer_t *o, const uint8_t scope[32], const gz_t
 }
 
 /* A member's conditions for the safe-to-sign checks, from its lobby's limits (terms.md 9). */
-static void sg_conditions(const gz_lobby_handoff_t *h, gz_tree_conditions_t *cond)
+void gz_node_sign_conditions(const gz_lobby_handoff_t *h, gz_tree_conditions_t *cond)
 {
     sg_exit_conditions(cond);
     cond->min_own_channel_sat = h->limits ? h->limits->min_channel_sat : 0;
@@ -548,7 +548,7 @@ static uint16_t sg_build(void *ctx, const gz_sign_build_in_t *in, gz_sign_def_t 
     gz_tree_verdict_t v;
     if (!gz_lobby_member_accepted(&s->lobby.m, in->msg->check_id, in->msg->attempt, &h)) return GZ_SIGN_BUILD_IGNORE;   /* RULE-NODE:ACCEPTED_ONLY */
     if (!sg_crypto(c) || !c->cfg.tree_import) return 9;
-    sg_conditions(&h, &cond);
+    gz_node_sign_conditions(&h, &cond);
     memset(&mi, 0, sizeof mi);
     mi.outer = h.terms;
     mi.outer_digest = h.scope;

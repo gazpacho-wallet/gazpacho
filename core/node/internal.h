@@ -734,6 +734,9 @@ struct gz_node {
 
 /* handoff.c */
 uint16_t gz_c_area(const gz_node_t *c, int eng);
+/* signslot.c: a member's conditions for the safe-to-sign checks, from its
+ * lobby's limits (terms.md 9); exposed for the tests. */
+void gz_node_sign_conditions(const gz_lobby_handoff_t *h, gz_tree_conditions_t *cond);
 gz_status_t gz_c_bug(gz_node_t *c, int eng);
 gz_status_t gz_c_call(gz_node_t *c, int eng, const gz_event_t *ev, gz_action_list_t *out);
 gz_status_t gz_c_bracket(gz_node_t *c, int eng, const gz_event_t *ev, gz_action_list_t *out);
