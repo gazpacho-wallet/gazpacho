@@ -197,6 +197,12 @@ RULES = {
     "HOST_ABORT_SIGNED": (" || r->tier_state[r->tier] == GZ_SIGN_TIER_SIGNED ||", " ||"),
     "HOST_ABORT_RESULT_HELD": ("r->tier_state[r->tier] == GZ_SIGN_TIER_DONE))", "0))"),
 
+    # Design 2, piece G2 (exit.md 3.3): the release order and the ack.
+    "D2_MEMBER_RELEASE_ORDER": ("if (r->def.design2 && !commit0_ok(e, r, NULL)) {", "if (0) {"),
+    "D2_ACK_AFTER_COMMIT0": ("if (!commit0_ok(e, r, NULL)) {", "if (0) {"),
+    "D2_ACK_HELD": ("if (n_held == 0 || n_held > GZ_SIGN_MAX_HELD_RECS) {", "if (0) {"),
+    "D2_HELD_IN_ACK_BATCH": ("emit_batch(em, recs, 1 + n_held);", "emit_batch(em, recs, 1);"),
+    "D2_HOST_RELEASE_ORDER": ("return !r->def.design2 || commit0_ok(e, r, NULL);", "return (void)e, (void)r, 1;"),
 }
 
 

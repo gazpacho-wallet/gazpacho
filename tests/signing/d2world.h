@@ -11,6 +11,8 @@
 #define GZ_TEST_SIGNING_D2WORLD_H
 
 #include "harness.h"
+#include "gazpacho/envelope.h"
+#include "gazpacho/exit_engine.h"
 #include "gazpacho/tree_import.h"
 
 typedef struct {
@@ -23,6 +25,19 @@ typedef struct {
     int extra_members;      /* ... and every member's definition too: the member's own rebuild switched off */
     int no_payouts;         /* every definition leaves the payouts out (the INTERIM items) */
     uint32_t host_builds, member_builds;
+    /* G2: commitment 0 and the held records (exit.md 3.3). */
+    uint32_t host_missing;  /* the host's channel engine: bit j, member j's commitment 0 not stored */
+    uint32_t c0_no;         /* bit g: member g's commitment 0 is not stored */
+    uint32_t c0_late;       /* bit g: not stored at member g's first question, stored from the second */
+    uint32_t c0_lost;       /* bit g: stored at the first question, not from the second */
+    uint32_t c0_calls[GZ_SIGN_MAX_PARTICIPANTS];
+    uint32_t held_fail;     /* bit g: member g's journal or bundle cannot take them */
+    uint32_t held_calls[GZ_SIGN_MAX_PARTICIPANTS];
+    uint64_t bundle_counter;
+    gz_xe_held_t *held;
+    uint8_t held_rec[GZ_SIGN_MAX_PARTICIPANTS][GZ_XE_MAX_HELD * (GZ_XE_HELD_MAX_TX + 220) + 2048];
+    uint8_t bundle_rec[GZ_SIGN_MAX_PARTICIPANTS][64];
+    uint8_t entry[GZ_XE_HELD_MAX_TX + 256];
 } d2w_t;
 static d2w_t *D2W;
 
@@ -164,17 +179,79 @@ static int d2w_begin(w_builder_t *b, w_begin_t *wb, int phase)
     return q->has_distribution;
 }
 
+/* The verifier gz_xe_held_make is given: BIP 341 key path, from the signed bytes. */
+static int d2w_verify(void *ctx, const uint8_t *signed_tx, size_t len, uint64_t amount, const uint8_t script[34])
+{
+    (void)ctx;
+    return gz_sign_tx_verify(w_ctx(), signed_tx, len, amount, script);
+}
+
+/* commit0 (G2): the host's channel engine, and each member's. */
+static int d2w_commit0(w_builder_t *b, uint32_t g, const gz_sign_round_t *r, uint32_t *missing)
+{
+    (void)b; (void)r;
+    if (g == 0) { *missing = D2W->host_missing; return D2W->host_missing == 0; }
+    uint32_t k = D2W->c0_calls[g]++;
+    if (D2W->c0_no >> g & 1u) return 0;
+    if (D2W->c0_late >> g & 1u) return k > 0;
+    if (D2W->c0_lost >> g & 1u) return k == 0;
+    return 1;
+}
+
+/* held (G2): what the node would journal before the ack: payouts_held from the round's own final signatures
+ * (J1's gz_xe_held_make, every signature verified), every one of its bundle entries built and checked
+ * (exit.md 6.6, lock time E), and bundle_written with the next bundle counter. */
+static size_t d2w_held(w_builder_t *b, uint32_t g, const gz_sign_round_t *r, gz_record_t *recs, size_t cap)
+{
+    uint8_t scripts[GZ_SIGN_MAX_PARTICIPANTS][34], (*sigs)[64];
+    const gz_tree_t *t = &D2W->tree;
+    const gz_payouts_t *ps = &D2W->pay;
+    size_t n, at = 0;
+    (void)b;
+    D2W->held_calls[g]++;
+    if (g == 0 || cap < 2 || (D2W->held_fail >> g & 1u)) return 0;
+    if (!D2W->held && !(D2W->held = calloc(1, sizeof *D2W->held))) abort();
+    if (!(sigs = calloc(GZ_PAYOUT_MAX, 64))) abort();
+    for (uint32_t m = 0; m < t->n_members; m++) d2w_script(m, scripts[m]);
+    for (uint16_t j = 0; j < ps->n && t->n_nodes + j < r->def.n_items; j++)
+        if (r->have_final[t->n_nodes + j]) memcpy(sigs[j], r->final_sig[t->n_nodes + j], 64);
+    uint32_t own = g - 1u;
+    gz_xe_held_err_t he = own < t->n_members && r->have_final[t->leaf_state[own]]
+        ? gz_xe_held_make(r->def.outer_digest, t, ps, (const uint8_t (*)[34])scripts, own, (const uint8_t (*)[64])sigs,
+                          r->final_sig[t->leaf_state[own]], d2w_verify, NULL, D2W->held)
+        : GZ_XE_HELD_PATH;
+    free(sigs);
+    if (he != GZ_XE_HELD_OK) return 0;
+    n = gz_xe_held_encode(D2W->held, D2W->held_rec[g], sizeof D2W->held_rec[g]);
+    if (!n) return 0;
+    for (uint16_t i = 0; i < D2W->held->n; i++) {
+        size_t e = gz_xe_bundle_payout(D2W->held, i, D2W->entry, sizeof D2W->entry);
+        if (!e || !gz_xe_bundle_payout_check(D2W->entry, e, D2W->held->end_height, D2W->held->work, sizeof D2W->held->work)) return 0;
+    }
+    recs[0].type = GZ_XE_REC_PAYOUTS_HELD; recs[0].bytes.data = D2W->held_rec[g]; recs[0].bytes.len = n;
+    uint8_t v[8];
+    gz_put_u64(v, ++D2W->bundle_counter);
+    if (gz_rec_put(D2W->bundle_rec[g], sizeof D2W->bundle_rec[g], &at, 0, r->def.outer_digest, 32) != GZ_OK ||
+        gz_rec_put(D2W->bundle_rec[g], sizeof D2W->bundle_rec[g], &at, 2, v, 8) != GZ_OK) return 0;
+    recs[1].type = GZ_XE_REC_BUNDLE_WRITTEN; recs[1].bytes.data = D2W->bundle_rec[g]; recs[1].bytes.len = at;
+    return 2;
+}
+
 /* A harness of `members` members whose parties build design-2 definitions. */
 static void d2w_init(harness_t *h, uint32_t members)
 {
     if (!D2W) { D2W = calloc(1, sizeof *D2W); if (!D2W) abort(); }
     gz_tree_crypto_t cr;
     gz_tree_secp_crypto(w_ctx(), &cr);
+    gz_xe_held_t *keep = D2W->held;
     memset(D2W, 0, sizeof *D2W);
     D2W->cr = cr;
+    D2W->held = keep;
     h_init(h, members);
     h->builder.build_hook = d2w_build;
     h->builder.begin_hook = d2w_begin;
+    h->builder.commit0_hook = d2w_commit0;
+    h->builder.held_hook = d2w_held;
 }
 
 #endif

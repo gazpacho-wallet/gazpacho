@@ -342,6 +342,10 @@ typedef struct w_builder {
      * phase 1 once the funding outpoint is known (the tiers and records 44 and 64). 0: refused. */
     uint16_t (*build_hook)(struct w_builder *b, const gz_sign_build_in_t *in, gz_sign_def_t *out);
     int (*begin_hook)(struct w_builder *b, w_begin_t *wb, int phase);
+    /* Design 2 (G2): the parties' commit0 and held hooks, called with the party; NULL: no (the engine's
+     * NULL-hook behaviour: a design-2 round is neither released nor acked). */
+    int (*commit0_hook)(struct w_builder *b, uint32_t g, const gz_sign_round_t *r, uint32_t *missing);
+    size_t (*held_hook)(struct w_builder *b, uint32_t g, const gz_sign_round_t *r, gz_record_t *recs, size_t cap);
     void *hook_data;
 } w_builder_t;
 
@@ -431,10 +435,23 @@ static gz_status_t w_outcome(void *ctx, const gz_sign_outcome_t *o, gz_action_li
     return GZ_OK;
 }
 
+/* Design 2 (G2): the builder's commit0 and held hooks, when a test set them. */
+static int w_commit0(void *ctx, const gz_sign_round_t *r, uint32_t *missing)
+{
+    w_hctx_t *h = ctx;
+    return h->b->commit0_hook ? h->b->commit0_hook(h->b, h->g, r, missing) : 0;
+}
+static size_t w_held(void *ctx, const gz_sign_round_t *r, gz_record_t *recs, size_t cap)
+{
+    w_hctx_t *h = ctx;
+    return h->b->held_hook ? h->b->held_hook(h->b, h->g, r, recs, cap) : 0;
+}
+
 /* The hooks of party h->g. `h` must outlive the engine. */
 static void w_hooks(w_hctx_t *h, gz_sign_config_t *c)
 {
     c->may_ack = w_may_ack; c->guard = w_guard; c->outcome = w_outcome; c->keys = w_key_hook; c->hook_ctx = h;
+    c->commit0 = w_commit0; c->held = w_held;
 }
 
 /* Test parameters into a proposal. 0 if they are not valid parameters. */
