@@ -51,6 +51,24 @@ static int key_seen(const act_t *a, uint64_t k)
     return 0;
 }
 
+/* The kinds whose act's record may be saved again with the act unchanged: a funding status saved again (a
+ * deadline set, a re-broadcast), a round's release, a start, a values version, a pause asked again. Their key
+ * is the act's identity (txid and status, spend-back bytes, round id, check id, version), and an entry is
+ * written once per identity. Every other kind is the lobby's or the member's own act, whose record is saved
+ * once, only for that act: one entry per record, never merged with an earlier one however alike (review
+ * qr186 H1: a second "locked" unready, a refusal after a rejoin). */
+static int kind_dedupes(uint8_t kind)
+{
+    switch (kind) {
+    case GZ_ACT_VALUES_MOVED: case GZ_ACT_READY_CHECK_RUN: case GZ_ACT_SIGNED: case GZ_ACT_PAUSED:
+    case GZ_ACT_RESUMED: case GZ_ACT_FUNDED: case GZ_ACT_FUNDING_SPENT_BACK: case GZ_ACT_CREATION_ABANDONED:
+    case GZ_ACT_CREATION_DEAD: case GZ_ACT_FACTORY_LIVE:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
 static void key_add(act_t *a, uint64_t k)
 {
     if (a->n_keys < ACT_KEYS) a->keys[a->n_keys++] = k;
@@ -134,9 +152,10 @@ static int tx_outputs(const uint8_t *p, size_t n, uint64_t *total, uint64_t *fir
 typedef struct {
     uint8_t kind, who, rule;
     const uint8_t *scope;           /* the lobby, or NULL */
-    uint64_t key;
+    uint64_t key;                   /* the act's identity, for an act whose record may be saved again */
     gz_bytes_t outer, current, cond;
     size_t facts;                   /* bytes in act.facts */
+    int own;                        /* an act of its own: its record is saved once, and only for it */
     int bad;
 } ent_t;
 
@@ -267,8 +286,13 @@ static gz_status_t emit(gz_node_t *c, ent_t *e)
     size_t at = 0;
     gz_status_t st = GZ_OK;
     const char *lid = e->scope ? gz_api_local_id(c, e->scope) : NULL;
-    if (e->bad || !facts_sorted(c, e)) return gz_c_bug(c, ENG_NODE);
-    if (key_seen(a, e->key)) return GZ_OK;
+    if (e->bad || !facts_sorted(c, e) || e->own == kind_dedupes(e->kind)) return gz_c_bug(c, ENG_NODE);
+    if (e->own) {                   /* its own act: keyed by its own number, never matched to another */
+        gz_put_u64(v, a->next ? a->next : 1);
+        e->key = key_of(e->kind, e->scope, v, 8);
+    } else if (key_seen(a, e->key)) {
+        return GZ_OK;               /* the same act's record saved again: its entry is written already */
+    }
     if (a->n_bracket >= ACT_MAX_BRACKET || a->n_recs >= ACT_MAX_BRACKET || ACT_BUF - a->used < ACT_REC_MAX)
         return gz_c_bug(c, ENG_NODE);   /* never: an act without its entry is not done */
     uint8_t *b = a->buf + a->used;
@@ -300,7 +324,7 @@ static gz_status_t emit(gz_node_t *c, ent_t *e)
     a->n_bracket++;
     a->next = (a->next ? a->next : 1) + 1;
     a->written++;
-    key_add(a, e->key);
+    if (!e->own) key_add(a, e->key);
     return GZ_OK;
 }
 
@@ -310,7 +334,7 @@ static gz_status_t lobby_act(gz_node_t *c, const gz_record_t *r, const gz_action
 {
     gz_bytes_t b = r->bytes, sc, v, w;
     ent_t e;
-    uint8_t cond[COND_MAX], d[40];
+    uint8_t cond[COND_MAX];
     slot_t *s;
     if (!fld(b, 2, 32, &sc)) return GZ_OK;
     const uint8_t *scope = sc.data;
@@ -325,24 +349,21 @@ static gz_status_t lobby_act(gz_node_t *c, const gz_record_t *r, const gz_action
         } else copy_terms(&e, s);
         copy_conditions(c, &e, s, cond, sizeof cond);
         fit(c, &e, s, NULL);
-        e.key = key_of(e.kind, scope, NULL, 0);
+        e.own = 1;
         return emit(c, &e);
     }
-    case GZ_REC_READY_SENT: {
-        uint32_t ver = s && s->lobby.m.have_terms ? s->lobby.m.values.version : 0;
+    case GZ_REC_READY_SENT: {  /* each ready or unready saved is one sent: an act each time */
         if (fld(b, 4, 0, &v)) {  /* a ready: the person's, or the app's under the join's consent */
             int you = c->act.cmd == GZ_CMD_LOBBY_READY;
             ent_init(c, &e, GZ_ACT_READIED, you ? GZ_WHO_YOU : GZ_WHO_THE_APP, you ? 0 : GZ_RULE_JOINING_WAS_CONSENT,
                      scope);
             fact32(c, &e, GZ_ACTX_COND_VERSION, s ? s->cond_seen : 0);
             fact8(c, &e, GZ_ACTX_SIGNING, (uint8_t)c->cfg.member_signing);
-            e.key = key_of(e.kind, scope, v.data, v.len);
+            e.own = 1;
             return emit(c, &e);
         }
         if (!fld(b, 6, 2, &v)) return GZ_OK;
         uint16_t why = gz_get_u16(v.data);
-        gz_put_u32(d, ver);
-        gz_put_u16(d + 4, why);
         if (why == 1) {          /* unready by the person's conditions: a refusal, its saved copy */
             ent_init(c, &e, GZ_ACT_REFUSED, GZ_WHO_THE_APP, GZ_RULE_MY_CONDITIONS, scope);
             copy_terms(&e, s);
@@ -353,7 +374,7 @@ static gz_status_t lobby_act(gz_node_t *c, const gz_record_t *r, const gz_action
             ent_init(c, &e, GZ_ACT_UNREADIED, you ? GZ_WHO_YOU : GZ_WHO_THE_APP, 0, scope);
         }
         fact16(c, &e, GZ_ACTX_REASON, why);
-        e.key = key_of(e.kind, scope, d, 6);
+        e.own = 1;
         return emit(c, &e);
     }
     case GZ_REC_LOBBY_ENDED: {
@@ -391,23 +412,23 @@ static gz_status_t lobby_act(gz_node_t *c, const gz_record_t *r, const gz_action
             copy_conditions(c, &e, s, cond, sizeof cond);
         fact16(c, &e, GZ_ACTX_REASON, reason);
         if (how >= 0) fact8(c, &e, GZ_ACTX_HOW, (uint8_t)how);
-        e.key = key_of(0x80, scope, NULL, 0);   /* one end per lobby, whatever its kind (0x80: no kind's number) */
+        e.own = 1;               /* one end per seat: a lobby joined again ends again */
         return emit(c, &e);
     }
     case GZ_REC_WATCH_DROPPED:
         ent_init(c, &e, GZ_ACT_DROPPED_FOR_ROOM, GZ_WHO_THE_APP, GZ_RULE_WATCH_BUDGET, scope);
-        e.key = key_of(e.kind, scope, NULL, 0);
+        e.own = 1;
         return emit(c, &e);
     case GZ_REC_HOST_FAULT:
         ent_init(c, &e, GZ_ACT_HOST_FAULT_EVIDENCE, GZ_WHO_THE_APP, GZ_RULE_FIXED_SAFETY_CHECK, scope);
         if (fld(b, 4, 1, &v)) fact8(c, &e, GZ_ACTX_FAULT, v.data[0]);
-        e.key = key_of(e.kind, scope, b.data, b.len);
+        e.own = 1;
         return emit(c, &e);
     case GZ_REC_LOBBY_OPENED:    /* host: the person's lobby, its terms as opened */
         ent_init(c, &e, GZ_ACT_LOBBY_OPENED, GZ_WHO_YOU, 0, scope);
         (void)fld(b, 4, 0, &e.outer);
         (void)fld(b, 8, 0, &e.current);
-        e.key = key_of(e.kind, scope, NULL, 0);
+        e.own = 1;
         return emit(c, &e);
     case GZ_REC_TERMS_VERSION:   /* host: the person moved the values */
         if (!fld(b, 4, 0, &v)) return GZ_OK;
@@ -587,6 +608,6 @@ gz_status_t gz_act_load(gz_node_t *c, const gz_record_t *rec)
     uint64_t num = gz_get_u64(n.data);
     if (!num || num == UINT64_MAX) return GZ_ERR_CORRUPT;
     if (num >= c->act.next) c->act.next = num + 1;
-    key_add(&c->act, gz_get_u64(key.data));
+    if (kind_dedupes(k.data[0])) key_add(&c->act, gz_get_u64(key.data));   /* an own act's key matches nothing */
     return GZ_OK;
 }

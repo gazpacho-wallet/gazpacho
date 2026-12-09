@@ -2596,7 +2596,7 @@ What happened, newest first: payments, and everything the app did by itself, wit
 - **(ledger edit 2026-12-08)** A list row (`GET /api/v1/activity`) carries `has_saved_copy` in place of `saved_copy`; `GET /api/v1/activity/{id}` gives the saved copy, or `null` for an entry that has none. `factory_id` is `null` until factories have local ids.
 - **(ledger edit 2026-12-08)** A spend the app makes by itself has `saved_copy.spend`: `{ "txid", "amount_sat", "fee_sat", "feerate_sat_per_kvb", "replaces_txid" (or `null`), "destination": "factory"\|"own_wallet" }`. The same values are in `params`. **Fail closed:** no spend the app makes by itself, and no automatic act listed below, is saved without its entry in the same batch; if the entry cannot be made, the act is not done (an internal error, the step is not saved).
 
-**What the core writes in Slice 1 (ledger edit 2026-12-08).** One entry per act; a restart or a repeated record never makes a second.
+**What the core writes in Slice 1 (ledger edit 2026-12-08).** One entry per act: the same act done again (a second "locked" unready, a refusal after joining the same lobby again) is a second entry; a record saved again for an act already told (a funding status saved again, the same spend-back) and a restart never make one.
 
 | Act | `kind` | `who_decided` | `rule.code` | `params`, and the saved copy |
 |---|---|---|---|---|
