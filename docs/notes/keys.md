@@ -21,8 +21,10 @@ m                                     BIP 32 master: HMAC-SHA512("Bitcoin seed",
 │       │   └── k'                    k the first valid of 0, 1, 2, ...
 │       ├── 2'                        a host's own per-lobby pairs: the same shape as 0' (K2)
 │       │   └── epoch' / i', (i + 1)'
-│       └── 3'                        a member's process key (the transport's own key; never on the wire)
-│           └── k'                    k the first valid of 0, 1, 2, ...
+│       ├── 3'                        a member's process key (the transport's own key; never on the wire)
+│       │   └── k'                    k the first valid of 0, 1, 2, ...
+│       └── 8'                        the tower backup root (section 13): never a signing key
+│           └── 0'                    backup_root = TH("gazpacho/tower-backup-root", this node's 32-byte secret)
 └── 86'                               BIP 86: the on-chain wallet
     └── coin'                         0 mainnet, 1 every test network (BIP 44 coin type)
         └── 0'                        account 0
@@ -146,3 +148,18 @@ The seed source is the storage layer while storage is unlocked (`storage-encrypt
 - The key hook and `scoped_secret` in `gz_key_port_t` (P4.3, `core/node` signing): P8 provides `gzp_keys_scope_open`, `gzp_keys_scoped` and `gzp_keys_forget` in `program/keys.h` for P4.3 to call, and wires the existing `forget` to them.
 - `keys.gzk`, the storage layer's seed and the unlock flow: S6 and P5.
 - Registering the purpose number: the owner.
+
+## 13. The tower backup root (`spec/watchtower.md` 2.4, open point WT-2)
+
+**2026-12-09, the tower build plan's E2 (TB-S2). Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers. Proposed, not reviewed.**
+
+```
+k            = the 32-byte BIP 32 secret key at m / 254315617' / net' / 8' / 0'   (every step hardened)
+backup_root  = TH("gazpacho/tower-backup-root", k)
+```
+
+- **Its own family.** `8'` sits apart from every factory and contribution branch (`0'`, `2'`), the host key (`1'`), the process key (`3'`) and the channel, revocation and node keys that Slice 2 places at `4'` to `7'` (section 12, on the channel engine's branch; numbered 13 here so the two merge). Nothing else is ever derived under `8'`. It has **no restore epoch**: a seed-only restore must find the same `backup_root` (watchtower.md 2.4.1), so the epoch that separates lobby keys after a restore (`safety-rule.md` R2) cannot be part of it.
+- **Never a signing key.** `k` is only ever an input to the tagged hash; `backup_root` is only ever an input to the locator and key tags of watchtower.md 2.4 and 2.4.1. Neither is passed to a signing, tweaking or public-key function. The hash makes the root a symmetric secret: no point on the curve is ever computed from it, so it cannot be confused with or turned into a key of any coin (`safety-rule.md` C12 untouched). A unit test checks that the derivation never calls a signing function and that the root differs from `k` and from the same path on another network.
+- **Per network.** `net'` separates signet, testnet4 and regtest, so one seed's towers see unrelated locators on each.
+- **Held.** Derived when needed (a backup blob, a factory blob, the restore scan) and wiped after; never stored, never shown, never in a log.
+- **An invalid child** at `8'` or `0'` (about 1 in 2^127 per step): no tower backups can be made from this seed; the wallet says so and counts no tower copy, so CH-20's cap holds (fail closed).

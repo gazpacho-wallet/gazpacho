@@ -109,8 +109,9 @@ In 1.0.0 leaf states never advance: one tree version per funding output (`exit.m
 A tower is also the default host-independent copy of the member's penalty record (`exit.md` CH-19, CH-20 option C). The member writes **one backup blob per revoked host state**. Each carries every entry of the penalty record that this tower has not yet acknowledged, plus the channel's fixed fields, so each blob stands alone and a lost write is repaired by the next (`exit.md` CH-19).
 
 ```
-backup_root     = a 32-byte secret derived from the seed in a hardened family of its own,
-                  outside the restore epochs, used for nothing else (path: open point WT-2)
+backup_root     = TH("gazpacho/tower-backup-root", k), k the 32-byte secret at
+                  m / 254315617' / net' / 8' / 0' (every step hardened; no restore epoch;
+                  `docs/notes/keys.md` 13, the build plan's E2): never a signing key
 ref             = u32(restore epoch) || u32(channel index)     (the channel's CH-18 pair)
 locator_i       = TH("gazpacho/tower-backup-locator", backup_root || tower_key || ref || u64(i))[0..16]
 key_i           = TH("gazpacho/tower-backup-key",     backup_root || tower_key || ref || u64(i))
@@ -118,6 +119,8 @@ blob_i          = ChaCha20-Poly1305(key_i, nonce = 12 zero bytes, no associated 
 ```
 
 `tower_key` is the tower's 33-byte static key. `i` is the channel's backup counter, one per channel, starting at 0 and raised by one per revoked host state, journaled before blob i is built. Each tower gets its own plaintext (the entries it has not acknowledged), and the tower key in the derivation gives each its own key, so no key ever encrypts two plaintexts. The plaintext holds: `version` (u8, = 1); the channel's reference (factory and channel index); the CH-19 fixed fields (restore epoch and revocation basepoint index of CH-18, the host's delayed-payment and payment basepoints, `use_revocation_leaf`, `to_self_delay`, the channel output, the `payout_script`); the entries `(commitment number, secret)` not yet acknowledged by this tower; the highest commitment number revoked; then padding to the next power of two of at least 1,024 bytes (review of #145, B-L5).
+
+**The bytes** (draft 2.2, TB-S2; big-endian; built on tentative owner decisions of 2026-12-07): `version` (u8, 1) ‖ `ref` (8) ‖ `factory_id` (32) ‖ `channel` (u32, the channel index) ‖ `fixed_len` (u16, at most 4,096) ‖ the CH-19 fixed fields as the channel engine encodes them ‖ `n` (u32, at most 4,096) ‖ n × (`commitment number` (u64) ‖ `secret` (32)) ‖ `highest` (u64) ‖ zero bytes to the padded size. A reader refuses any other version, a length past the end, a `ref` other than the one it asked for, and padding that is not zero or not to the next power of two of at least 1,024 bytes (`core/tower/member.c`).
 
 **Requirements on the member.**
 - It MUST NOT use a counter value twice with different plaintexts for one tower. It journals the counter **and the ciphertext** in one batch before sending the blob, and only ever resends the journaled bytes, so a crash between building and an acknowledgement cannot produce a second plaintext under the same key (review of #145, A-L1). It MAY drop a channel's journaled ciphertexts once the channel has left the guard table (`safety-rule.md` R6) and every one of its blobs is past `retain_until`, at every tower; the counter record stays (round 2, R2-N1).
@@ -142,6 +145,8 @@ blob_j          = nonce (24 random bytes) || XChaCha20-Poly1305(key_j, nonce, no
 ```
 
 The plaintext holds `version` (u8, = 1); `j` (u64); a `status` (u8: 1 = live, 2 = ended, the tombstone below); for a live factory, the factory's id and every payout of the payout path, the distribution transaction, each with its anchor-only child, and the member's leaf transaction (`DESIGN-2-BUILD.md` JR-1); and, per channel of the factory, its `ref` (restore epoch, channel index, 2.4) and its backup-counter range, so the blob is also the **index** a seed-only restore follows to that channel's backup blobs; then padding to the next power of two of at least 1,024 bytes. It is stored with `kind` 2, like every backup blob, and is returned by `backup_read` (3.2).
+
+**The bytes** (draft 2.2, TB-S2; big-endian): `version` (u8, 1) ‖ `j` (u64) ‖ `status` (u8); for a live factory then `factory_id` (32) ‖ `held_len` (u32) ‖ **JR-1's `payouts_held` record, byte for byte** as the journal holds it (`journal.md` 9.1, record 0x0007001a: every payout of the path and the distribution transaction, each fully signed with its txid, spent outpoint, own output and anchor-only child, and in its field 10 the member's signed leaf transaction) ‖ `n_chan` (u16, at most 64) ‖ n_chan × (`ref` (8) ‖ `lo` (u64) ‖ `hi` (u64), the backup counters written) ‖ zero bytes to the next power of two of at least 1,024. A tombstone is the first ten bytes and padding. Carrying JR-1's record unchanged means the restored wallet hands the exit engine exactly the bytes it would have journaled, and its own reader (`gz_xe_held_decode`) checks them; the tower blob adds no second encoding of a payout. A reader refuses another version, a `j` other than the one whose key decrypted it, a length past the end, and non-zero or short padding.
 
 **Requirements on the member.**
 - It MUST journal `j`, the nonce and the ciphertext in the batch that makes the factory live (`DESIGN-2-BUILD.md` J1), before sending, and MUST only ever resend those journaled bytes.
@@ -478,7 +483,7 @@ Each is recorded for the coordinator. All rest on tentative owner decisions of 2
 | # | Point | Owner |
 |---|---|---|
 | WT-1 | **Answered in draft 2.2** (3.4): type 47999, kinds and records, parts, registered in `PROTOCOL.md` and `messages.md` 3. Still open: the check against the bLIP 2 registry | Specification |
-| WT-2 | The derivation path of `backup_root` in `docs/notes/keys.md`, apart from every factory, contribution and revocation branch; a test that it signs nothing | `docs/notes/keys.md` |
+| WT-2 | **Answered in draft 2.2:** `m / 254315617' / net' / 8' / 0'`, hashed under `gazpacho/tower-backup-root` (`docs/notes/keys.md` 13); the test is `tests/program/test_keys.c` `tower_root` (only a hash leaves the derivation; no key, public key or signature is made from it) | `docs/notes/keys.md` |
 | WT-3 | `max_blob`'s default, the matching limit on pending payments per channel (`max_accepted_htlcs`), and with it the session's `state_blob_size`; `htlc_min`, `htlc_safe` and the unprotected budget are set (`exit.md` CH-25), `htlc_protect_rate` = 10 sat/vB proposed, owner to confirm | `channel.md`, owner |
 | WT-4 | Tower discovery beyond a typed address and the built-in default | Later |
 | WT-5 | The attention codes `no_live_tower`, `tower_behind`, `tower_lost_data` and the tower setting in `local-api.md` | `local-api.md` |
