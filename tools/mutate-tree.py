@@ -124,7 +124,7 @@ def main():
             os.makedirs(os.path.dirname(b), exist_ok=True)
             shutil.copy(a, b)   # a new mtime: an old build directory is rebuilt, never trusted
     if not os.path.isdir(build):
-        rc, out = run(["cmake", "-S", src, "-B", build, "-DCMAKE_BUILD_TYPE=Release"])
+        rc, out = run(["cmake", "-S", src, "-B", build, "-DCMAKE_BUILD_TYPE=Release", "-DGZ_MUTATION_BUILD=ON"])
         if rc:
             sys.exit("configure failed:\n" + out[-3000:])
 

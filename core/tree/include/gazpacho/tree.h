@@ -760,7 +760,9 @@ enum { GZ_PAYOUT_DISTRIBUTION = 1, GZ_PAYOUT_TREE = 2, GZ_PAYOUT_CHANNEL = 3, GZ
 typedef struct {
     uint8_t kind;               /* GZ_PAYOUT_* */
     int16_t node;               /* the tree transaction whose output it spends; -1: the funding output */
-    uint8_t vout;               /* that output's index (the funding's: spent_vout) */
+    uint8_t vout;               /* that output's index; meaningless for the distribution
+                                 * (node -1): its funding vout is spent_vout, which may
+                                 * exceed 255 */
     uint16_t first, count;      /* members paid, [first, first + count), in member order */
     uint8_t spent_txid[32];     /* internal order */
     uint32_t spent_vout;
