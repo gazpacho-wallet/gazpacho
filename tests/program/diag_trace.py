@@ -44,7 +44,9 @@ validated) are compared:
      with nothing after it and nothing from before it; while on, GET
      /api/v1/diagnostics/entries answers newest first, redacted by default
      (no dates), full on the socket, paged by its cursor and filtered by type
-     and component;
+     and component; POST /api/v1/diagnostics/erase refuses a wrong echo and
+     deletes nothing, then deletes every segment, the open one included, and
+     only what came after it is read back;
  10. DG-T22 in part: for the host's run, and for a further host run that
      restores from a backup (--test-restore-from: staging, the import and the
      restore mark), every call the two posix tables received while the trace
@@ -507,9 +509,14 @@ def main():
         check(sp.wait_for(r"Diagnostic mode is on") is not None and os.path.isdir(os.path.join(sdir, "diag")),
               "switch: the writer started, diag/ made")
         # 20.5 reading: newest first, paged, filtered; redacted unless level=full.
-        time.sleep(1.0)
-        ce, er = socket_call(sdir, runtime, "GET", "/diagnostics/entries?limit=200")
-        ents = er.get("entries") or []
+        # The writer writes a frame within its flush time (1 s) once it has the key.
+        ce, er, ents = 0, {}, []
+        for _ in range(50):
+            ce, er = socket_call(sdir, runtime, "GET", "/diagnostics/entries?limit=200")
+            ents = er.get("entries") or []
+            if len(ents) >= 2:
+                break
+            time.sleep(0.1)
         seqs = [e.get("seq") for e in ents]
         check(ce == 200 and er.get("level") == "redacted" and len(ents) >= 2 and seqs == sorted(seqs, reverse=True) and
               [e["type"] for e in ents][-2:] == ["diag.mode", "program.start"] and er.get("entries_invalid") == 0,
@@ -557,6 +564,45 @@ def main():
         check(not any(e["type"] == "program.unlock" for e in ses),
               "switch: nothing from before it was turned on (no program.unlock) (%s)" %
               sorted({e["type"] for e in ses}))
+
+        # 20.5 erase: a later run on the same folder, mode on, erases every
+        # segment, its own open one included, and goes on in a new one.
+        os.environ["XDG_RUNTIME_DIR"] = runtime
+        try:
+            ep = Proc("erase", [exe, "--data-dir", sdir, "--role", "host", "--listen", "127.0.0.1:0", "--name", "sw",
+                                "--diagnostics=on", "--interface-port", str(free_port())] +
+                      [c for c in COMMON if c != "--no-interface"], logs)
+        finally:
+            if saved_rt is None:
+                del os.environ["XDG_RUNTIME_DIR"]
+            else:
+                os.environ["XDG_RUNTIME_DIR"] = saved_rt
+        procs.append(ep)
+        check(ep.wait_for(r"listening address") is not None, "erase: the run starts")
+        time.sleep(1.0)
+        before = [f for f in os.listdir(os.path.join(sdir, "diag")) if f.endswith(".gzt")]
+        cx, ex = socket_call(sdir, runtime, "POST", "/diagnostics/erase", {"confirm": "erase"})
+        check(cx == 409 and ex.get("code") == "confirm_mismatch", "erase: the wrong echo is refused (%s %s)" % (cx, ex))
+        check(sorted(f for f in os.listdir(os.path.join(sdir, "diag")) if f.endswith(".gzt")) == sorted(before),
+              "erase: nothing deleted by a refused call")
+        cy, ey = socket_call(sdir, runtime, "POST", "/diagnostics/erase", {"confirm": "erase_diagnostics"})
+        check(cy == 200 and ey.get("segments_deleted") == len(before) and len(before) >= 2 and
+              ey.get("bytes_freed", 0) > 0,
+              "erase: every segment deleted, the open one too (%s %s, %d before)" % (cy, ey, len(before)))
+        time.sleep(1.0)
+        ce2, er2 = socket_call(sdir, runtime, "GET", "/diagnostics/entries?level=full&limit=200")
+        check(ce2 == 200 and not any(e["type"] in ("program.start", "program.unlock") for e in er2.get("entries", [])),
+              "erase: nothing from before the erase is read back (%s)" %
+              sorted({e["type"] for e in er2.get("entries", [])}))
+        ep.p.send_signal(signal.SIGTERM)
+        check(ep.exit_code(20) == 0, "erase: stops cleanly")
+        code, xentries, _ = diag_dump(exe, sdir)
+        xruns = runs_in_order(xentries)
+        check(code == 0 and sruns and sruns[0] not in xruns and
+              not any(e["type"] in ("program.start", "program.unlock") for e in xentries) and
+              any(e["type"] == "program.stop" for e in xentries),
+              "erase: after the stop, the trace holds only what came after the erase (runs %d, types %s)" %
+              (len(xruns), sorted({e["type"] for e in xentries})))
 
         # --diagnostics=off: nothing is created.
         off = Proc("off", [exe, "--data-dir", offdir, "--role", "host", "--listen", "127.0.0.1:0",

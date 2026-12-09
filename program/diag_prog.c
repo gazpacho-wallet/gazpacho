@@ -345,6 +345,20 @@ int gzpd_read_lines(const gz_sc_vault_t *v, int full, const char *component, con
     return 0;
 }
 
+int gzpd_erase(uint64_t *segments_deleted, uint64_t *bytes_freed)
+{
+    uint64_t seg0 = 0, seg1 = 0, b0, b1;
+    *segments_deleted = *bytes_freed = 0;
+    if (!P.data_dir)
+        return -1;
+    b0 = gzd_space_used(P.data_dir, &seg0);
+    int rc = gzd_erase(P.data_dir);
+    b1 = gzd_space_used(P.data_dir, &seg1);
+    *segments_deleted = seg0 > seg1 ? seg0 - seg1 : 0;
+    *bytes_freed = b0 > b1 ? b0 - b1 : 0;
+    return rc;
+}
+
 void gzpd_free_lines(char **lines, size_t n)
 {
     for (size_t i = 0; lines && i < n; i++)

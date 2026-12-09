@@ -1672,6 +1672,12 @@ static int call_inner(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *er
         gz_jw_end_obj(w);
         break;
     }
+    case GZ_API_C_DIAG_ERASE:
+        gz_jw_obj(w);
+        gz_jw_kint(w, "segments_deleted", 0);
+        gz_jw_kint(w, "bytes_freed", 0);
+        gz_jw_end_obj(w);
+        break;
     case GZ_API_C_DIAG_ENTRIES:
         /* the fake keeps no trace */
         gz_jw_obj(w);

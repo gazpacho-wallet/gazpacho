@@ -59,6 +59,7 @@ static const field S_RESTORE[] = {{"words", T_ARR, 1}, {"passphrase", T_STR, 1},
                                   {NULL, 0, 0}};
 static const field S_DIAG_PATCH[] = {{"mode", T_STR, 0}, {"cap_bytes", T_INT, 0}, {"keep_days", T_INT, 0},
                                     {"based_on_version", T_INT, 0}, {NULL, 0, 0}};
+static const field S_DIAG_ERASE[] = {{"request_id", T_STR, 0}, {"confirm", T_STR, 1}, {NULL, 0, 0}};
 static const field S_FINISH[] = {{"preset", T_STR, 1}, {"find", T_STR, 1}, {NULL, 0, 0}};
 static const field S_COND_PREVIEW[] = {{"conditions", T_OBJ, 1}, {NULL, 0, 0}};
 static const field S_COND_PUT[] = {{"conditions", T_OBJ, 1}, {"based_on_version", T_INT, 1}, {"preset", T_STR, 0},
@@ -133,6 +134,7 @@ static const gz_route ROUTES[] = {
     S1(M_PATCH, "/api/v1/settings/diagnostics", H_CALL, GZ_API_C_DIAG_SETTINGS_PATCH, 0, S_DIAG_PATCH, NULL),
     /* reading (unlocked only): redacted unless level=full with a fresh sign-in */
     S1(M_GET, "/api/v1/diagnostics/entries", H_CALL, GZ_API_C_DIAG_ENTRIES, 0, NULL, "level,component,type,cursor,limit"),
+    S1(M_POST, "/api/v1/diagnostics/erase", H_CALL, GZ_API_C_DIAG_ERASE, F_FRESH, S_DIAG_ERASE, NULL),
     /* lobbies (14) */
     S1(M_GET, "/api/v1/lobbies", H_CALL, GZ_API_C_LOBBIES, 0, NULL, "show,sort,cursor,limit"),
     S1(M_POST, "/api/v1/lobbies/ready", H_KINDA_OPT, GZ_API_C_LOBBIES_READY, F_RID | F_ACT, S_LOBBIES_READY, NULL),

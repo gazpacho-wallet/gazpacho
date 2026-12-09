@@ -50,6 +50,9 @@ void gzpd_settings(gzpd_settings_t *o);
 int gzpd_read_lines(const gz_sc_vault_t *v, int full, const char *component, const char *type, size_t skip,
                     size_t limit, char ***lines, size_t *n, int *more, gzd_read_stats_t *st);
 void gzpd_free_lines(char **lines, size_t n);
+/* 20.5's erase: every segment deleted, the open one too; a new one starts
+ * if the mode is on. 0 or -1; the counts of what went. */
+int gzpd_erase(uint64_t *segments_deleted, uint64_t *bytes_freed);
 int gzpd_status(int *on, const char **source, uint64_t *until_wall, const char **state);
 #ifdef GZP_TEST_BUILD
 /* Tests: a timed on's duration in ms instead of 1 h or 24 h (DG-T5). */

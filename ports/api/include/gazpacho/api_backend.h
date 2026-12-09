@@ -220,6 +220,7 @@ enum gz_api_call_id {
     GZ_API_C_DIAG_SETTINGS_GET,    /* GET /settings/diagnostics (20.5) */
     GZ_API_C_DIAG_SETTINGS_PATCH,  /* PATCH /settings/diagnostics: the mode, now (20.5) */
     GZ_API_C_DIAG_ENTRIES,         /* GET /diagnostics/entries (20.5) */
+    GZ_API_C_DIAG_ERASE,           /* POST /diagnostics/erase (20.5) */
     GZ_API_C_COUNT
 };
 

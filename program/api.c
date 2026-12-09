@@ -428,6 +428,24 @@ static int call(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *err, int
         gz_jw_end_obj(w);
         return 200;
     }
+    case GZ_API_C_DIAG_ERASE: {
+        /* 20.5: a fresh sign-in (the server checked it) and the echo. */
+        const gz_json *cf = c->body ? gz_json_get(c->body, "confirm") : NULL;
+        if (!cf || cf->type != GZ_JSON_STR || strcmp(cf->s, "erase_diagnostics") != 0) {
+            gz_api_err_set(err, "confirm_mismatch", "/confirm", "{\"expected\":\"erase_diagnostics\"}");
+            return 409;
+        }
+        uint64_t segs = 0, bytes = 0;
+        if (gzpd_erase(&segs, &bytes) != 0) {
+            gz_api_err_set(err, "diagnostics_erase_failed", NULL, NULL);
+            return 500;
+        }
+        gz_jw_obj(w);
+        gz_jw_kint(w, "segments_deleted", (int64_t)segs);
+        gz_jw_kint(w, "bytes_freed", (int64_t)bytes);
+        gz_jw_end_obj(w);
+        return 200;
+    }
     case GZ_API_C_DIAG_ENTRIES: {
         /* 20.5: unlocked only (the server answers 423 while locked); redacted
          * unless level=full, which needs a fresh sign-in. The cursor is how
