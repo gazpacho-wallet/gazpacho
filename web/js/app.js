@@ -217,10 +217,28 @@
     }
   }
 
+  /* Q11's fallback: a browser notification when a new item at risk or to act
+     on now appears while the page is in the background. Its text names
+     nothing (UX-S7): it can show on a locked screen. */
+  app.NOTE_TEXT = "Gazpacho needs you: open it";
+  var noted = null;
+  function notify(s) {
+    var N = window.Notification, ids = {}, fresh = false;
+    (s.attention || []).forEach(function (a) {
+      if (a.tier !== "at_risk" && a.tier !== "act_now") return;
+      ids[a.id] = true;
+      if (noted && !noted[a.id]) fresh = true;
+    });
+    noted = ids;
+    if (!fresh || !N || N.permission !== "granted" || document.visibilityState !== "hidden") return;
+    try { new N(app.NOTE_TEXT); } catch (e) { /* a browser that shows notifications only from a service worker */ }
+  }
+
   function refreshStatus(background) {
     return api.get("/status", { background: background }).then(function (s) {
       app.status = s;
       drawStrip();
+      notify(s);
       return s;
     }).catch(function (e) {
       if (e.code === "not_signed_in" || e.code === "wallet_locked") return null;

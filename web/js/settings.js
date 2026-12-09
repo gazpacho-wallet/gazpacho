@@ -160,6 +160,21 @@
       h("div", { class: "field" }, h("label", { for: "speed-up-output" }, "Keep change to speed up a funding"), sel), msg, ui.actions(save));
   }
 
+  /* Owner decision Q11 (row 236): notifications. The program's own desktop
+     notifications are its part; this page's fallback works only while it is
+     open in a tab. The text is always the same and names nothing (UX-S7). */
+  function notifyBox() {
+    var N = window.Notification, msg = h("div", { id: "notify-msg" }), state = N ? N.permission : "unavailable";
+    var ask = ui.button("Tell me when Gazpacho needs me", function () {
+      if (!N) return;
+      Promise.resolve(N.requestPermission()).then(function () { gz.app.redraw(); });
+    });
+    return h("section", { class: "card", id: "notify" }, h("h2", {}, "Notifications"),
+      h("p", {}, "When something needs you, this page can show a notification while it is open in a tab, even in the background. It says only \"" + gz.app.NOTE_TEXT + "\": no amount, address, factory or host, because it can show on a locked screen."),
+      h("p", { id: "notify-state" }, state === "granted" ? "On for this browser." : state === "denied" ? "Blocked in this browser's settings." : state === "unavailable" ? "This browser cannot show notifications." : "Off."),
+      state === "default" ? ui.actions(ask) : null, msg);
+  }
+
   gz.screens.settings = {
     title: "Settings", nav: "settings", topics: ["status", "chain", "settings", "wallet"],
     render: function () {
@@ -177,6 +192,7 @@
             h("p", {}, h("b", {}, "Who watches: "), W.known(W.watching, wt.state) + "."),
             h("p", { class: "small mute" }, "Watching runs only while the app runs, unlocked. In this build nothing of yours is inside a factory, so there is nothing to take out.")),
           signingBox(r[3]),
+          notifyBox(),
           chainBox(r[2]),
           hostingBox(r[4]),
           lockBox(s),

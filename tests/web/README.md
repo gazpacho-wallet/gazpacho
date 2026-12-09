@@ -13,10 +13,17 @@ TEST ONLY. These Playwright tests drive the interface (`web/`) in a real browser
 | `slice1-idle.spec.mjs` | The walkthrough's sign-in-again rules (`slice1-idle.mjs`) without a chain: only the idle line counts, the cap on sign-ins in one wait, and a password fill that fails gives an error without the value |
 | `tabs.spec.mjs` | Three tabs on one session: the third, over the stream cap, follows relayed events and takes over when a streaming tab closes, or after 30 s when the streaming tabs crash during the signing moment |
 | `quality.spec.mjs` | The headers the files are served with; no request to any other host; mainnet refused; unknown states; keyboard; labels; phone width; contrast in light and dark |
+| `s15-factories.spec.mjs` | Slice 1.5, the factories view (UX plan SC-2, SC-10, SC-11): the list with each next date first, a live member factory and its way out, ended and never-funded factories (never "over" while still watched), a neighbour's leaving (important, not at risk), the chain servers disagreeing; dates first with the earlier or later end of the estimate (UX-S9) |
+| `s15-recover.spec.mjs` | Slice 1.5, the host's recovery (15.6; SC-3 to SC-6): planned, the preview's transactions, totals and address, a wrong password, the confirm's echo sent once, progress to done, Activity with the sweep's saved copy; `preview_expired` shows the new plan and never resends; each preview error in words |
+| `s15-leave-alone.spec.mjs` | Slice 1.5, leaving alone (16.3; SC-7, SC-8): nothing inside and "Cheaper: wait", a wrong password that starts nothing (kind A), every step to buried, late and outbid at risk, the preview's refusals |
+| `s15-stuck-funding.spec.mjs` | Slice 1.5, a stuck funding (15.7; SC-9): the host's levels with the deadline date, speed up by a child (preview, then kind B), no handle, the spend-back sent and done; the member's view with no button; the host setting `speed_up_output` |
+| `s15-home.spec.mjs` | Slice 1.5 on Home and in Activity (SC-1, SC-12; owner Q10, Q11): "What the app will do by itself" (empty, not in this build, a member in a lobby, the host's acts apart, Recover now, Leave now), the attention words the audit found missing, the notification that names nothing, "Done by the app alone" with the watcher, the mark of a report written while locked |
 | `helpers.mjs` | Starts `gz-api-fake --story` and sends it the story's lines; a forwarder that plays a failing tunnel; the page fixture |
 | `check_static.py` | Not a browser test: the static rules for the files in `web/` (CTest `web_static_check`) |
 
 Every test's page is watched by the fixture in `helpers.mjs`: each request must go to the local API's own origin, no address may carry a fragment, a secret-looking query or a 64-hex segment, and the page must raise no script error and no content-security-policy report.
+
+The Slice 1.5 specs turn on the fake's Slice 1.5 scene with the line `s15` (`ports/api/fake/fake_backend.c`, "the Slice 1.5 scene"): its fields marked "proposed" are the UX plan's proposed spec edits (`docs/ux/SLICE-1.5-2-UX.md` section 4.2), not yet in `spec/local-api.md`. They pin the page's clock and time zone, so dates read the same everywhere.
 
 The fake's story is driven over its standard input (`tools/gz-api-fake/main.c`): `step` moves the lobbies on by one stage; the other lines are listed at `gz_fake_cmd` in `ports/api/fake/fake_backend.h`.
 
