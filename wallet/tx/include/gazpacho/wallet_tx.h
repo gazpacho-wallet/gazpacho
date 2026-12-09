@@ -288,6 +288,18 @@ typedef struct {
        funding only by a child on it): a selection that would leave change
        below dust takes another coin, or GZT_ERR_FUNDS.  0: as before. */
     int require_change;
+    /* 1, with require_change 0 (owner decision 17c, item 1): change when any
+       selection can leave it, at least its dust, taking another coin for it;
+       a funding without change only when none can.  The change is the host's
+       speed-up handle (safety-rule.md H16).  0: the first selection that
+       pays, with or without change. */
+    int prefer_change;
+    /* With prefer_change or require_change, a non-zero rate (Slice 1.5 P9, the
+       review of PR 156): the change counts in that first selection only from
+       gzt_funding_handle_min at this rate, so that the change can pay for a
+       child; a selection that leaves less goes on to the next coin, and then
+       to the selection without that need, as above.  0: the dust floor. */
+    gzt_feerate handle_rate;
 } gzt_funding_request;
 
 typedef struct {
@@ -333,6 +345,26 @@ gzt_err gzt_funding_build(const secp256k1_context *ctx, const gzw_xprv *master,
    or as gzt_select_coins for bad arguments. */
 gzt_err gzt_funding_can_plan(const gzt_coin *coins, size_t n_coins, uint64_t amount,
                              gzt_fee_policy fee, gzt_selection *out);
+
+/* The same dry run for a build with prefer_change 1 and the given
+   require_change: require_change 1 answers as gzt_funding_can_plan;
+   0 answers with change when a selection can leave it, else without, and
+   GZT_ERR_FEE_CEILING when the only selection that pays would leave more
+   than the ceiling as its fee. */
+gzt_err gzt_funding_can_plan_handle(const gzt_coin *coins, size_t n_coins, uint64_t amount,
+                                    gzt_fee_policy fee, int require_change, gzt_feerate handle_rate,
+                                    gzt_selection *out);
+
+/* The vsize of the child that spends a funding's change whole to one P2TR
+   output by the key path: one input, one output (111). */
+uint64_t gzt_funding_child_vsize(void);
+
+/* The least change that is a speed-up handle (safety-rule.md H16): a child of
+   gzt_funding_child_vsize() spending it whole lifts the funding and the child
+   together to `target`, and keeps an output of at least the P2TR dust limit:
+   330 + max(0, fee(target, funding_vsize + child) - funding_fee).
+   UINT64_MAX when the rate or the sizes are out of range. */
+uint64_t gzt_funding_handle_min(gzt_feerate target, uint64_t funding_vsize, uint64_t funding_fee);
 
 /* Sign and serialise the funding.  Call it after the whole tree is signed.
    Refused (GZT_ERR_STATE) unless f was built, its transaction is within the

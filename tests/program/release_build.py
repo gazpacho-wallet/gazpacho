@@ -10,7 +10,9 @@ The release `gazpacho`:
     (decision K20): not the marker gz_sg_vectors_build_never_ship by name or
     by content, and no gz_sgv_* symbol. The fourth argument, a program that
     does link that build, shows the check would see it (review B of #71, L8);
-  - it refuses every --test-* option;
+  - it refuses every --test-* option: each name found in gazpacho-test is
+    refused, and TEST_STRINGS must list each such name (Slice 1.5 P0), so the
+    release binary is searched for all of them and for any --test-* at all;
   - kind 32767 is never delivered: a test-build member's pings to a release
     host stay unanswered while the connection stays up. The release host is
     set up through its local API (B3: the encrypted storage, the API before
@@ -54,7 +56,21 @@ TEST_STRINGS = (b"--test-pings", b"--test-ready-cap", b"--test-log-sends", b"key
                 b"--test-replay-propose", b"test-replay-propose sent", b"test-replay-propose answer",
                 b"--test-abort-after-partials", b"test-abort-after-partials cancel", b"--test-unfinished-ms",
                 b"test-abort-after-partials retry", b"in0=%s:%u must=%s txid=%s",
-                b"--test-abort-reuse-outpoint")
+                b"--test-abort-reuse-outpoint",
+                # Slice 1.5 P0: every other --test-* name the test build knows (program/options.c)
+                b"--test-ping-ms", b"--test-crash-at-ping", b"--test-crash-after-save", b"--test-crash-after-record",
+                b"--test-crash-after-counter", b"--test-crash-before-confirm", b"--test-exit-after-send",
+                b"--test-kill-at", b"--test-power-cut-at", b"--test-stop-at-restart",
+                b"--test-storage-fail-at", b"--test-sync-fail-at", b"--test-cut-fail", b"--test-cut-after-derive",
+                b"--test-node-error-always", b"--test-listen-during-start", b"--test-max-conns",
+                b"--test-burst", b"--test-oversize-send", b"--test-big-reply", b"--test-drop-kind",
+                b"--test-engines", b"--test-commands", b"--test-append-batch", b"--test-dump-journal",
+                b"--test-standin-store", b"--test-restore-from", b"--test-start-as-restore",
+                b"--test-entropy-hex", b"--test-passphrase-file", b"--test-kdf-floor",
+                b"--test-seed-check", b"--test-reveal-check", b"--test-check-forged",
+                b"--test-sign-delay-ms", b"--test-sign-outcome", b"--test-sign-tick-ms",
+                b"--test-chain-small", b"--test-chain-watches", b"--test-chain-backlog", b"--test-no-block-poll",
+                b"--test-regtest")
 # Each fault switch (Slice 1.5 P6), by name, with its value if it takes one: the release build refuses it.
 FAULT_SWITCHES = (("--test-never-fund",), ("--test-fund-after-blocks", "40"), ("--test-replace-funding", "300"),
                   ("--test-funding-rate", "50"), ("--test-funding-child", "200"), ("--test-withhold-ack",),
@@ -63,6 +79,24 @@ FAULT_SWITCHES = (("--test-never-fund",), ("--test-fund-after-blocks", "40"), ("
 # In both builds: the key port's command gate runs on every USER_COMMAND (review of PR 53, H1).
 BOTH_STRINGS = (b"key-scope-open scope=", b"key-join-armed scope=", b"key-scope-closed scope=",
                 b"key-join-granted scope=", b"key-join-grant-used ok=")
+
+# Any --test-* option name, as it stands in a binary (Slice 1.5 P0): the
+# registry above must hold every one the test build has, so it cannot fall
+# behind the options again. It assumes each name is written out whole, in
+# lower case, as program/options.c does; a name put together at run time
+# ("--test-%s") would not be seen.
+OPTION_NAME = re.compile(rb"--test-[a-z0-9]+(?:-[a-z0-9]+)*")
+
+
+def option_names(blob):
+    """Every --test-* option name in a binary, sorted."""
+    return sorted(set(m.group(0).decode() for m in OPTION_NAME.finditer(blob)))
+
+
+def unregistered(blob, registry):
+    """The --test-* names in a binary that the registry does not list."""
+    return [n for n in option_names(blob) if n.encode() not in registry]
+
 
 VECTORS_NAME = re.compile(r"^(gz_sg_vectors_build_never_ship|gz_sgv_)")
 VECTORS_TEXT = b"gazpacho signer vectors build: never ship"
@@ -123,8 +157,23 @@ def main():
         leaked = [n.decode() for n in TEST_STRINGS if n in relb]
         check(not leaked, "the release binary holds no test option name, test usage line, test-timer line or "
                           "payload format %s" % leaked)
-        unseen = [n.decode() for n in TEST_STRINGS if n not in tstb]
+        names = option_names(tstb)
+        # An option name is matched whole: --test-sweep is not seen inside --test-sweep-force.
+        unseen = [n.decode() for n in TEST_STRINGS
+                  if (n.decode() not in names if n.startswith(b"--test-") else n not in tstb)]
         check(not unseen, "the check would see them: the test build has each (missing %s)" % unseen)
+        # P0: the registry holds every --test-* name the test build has, and
+        # the release binary holds none, registered or not.
+        check(len(names) > 40, "the test build's --test-* names are found (%d)" % len(names))
+        late = unregistered(tstb, TEST_STRINGS)
+        check(not late, "TEST_STRINGS lists every --test-* name of the test build (missing %s)" % late)
+        check(not option_names(relb), "the release binary holds no --test-* name at all %s" % option_names(relb))
+        # The checks would see a new, unlisted name: one written into a copy
+        # of the release binary between other strings, as a compiler keeps it.
+        planted = relb + b"\0usage:  --test-p0-unlisted-name N   a new switch\0"
+        check(unregistered(planted, TEST_STRINGS) == ["--test-p0-unlisted-name"] and
+              option_names(planted) == ["--test-p0-unlisted-name"],
+              "the checks would see an unlisted --test-* name in a binary")
         absent = [n.decode() for n in BOTH_STRINGS if n not in relb or n not in tstb]
         check(not absent, "the key port's command gate is in both builds (missing %s)" % absent)
         # The signer's vectors build, by symbol and by the marker's text, in
@@ -151,6 +200,17 @@ def main():
             check(code == 2 and ("%s exists only in the test build" % sw[0]) in out and
                   not os.path.exists(os.path.join(work, "x")),
                   "the release build refuses %s (exit %s)" % (sw[0], code))
+        # P0: every --test-* name the test build knows, each alone and with a
+        # value, is refused before the data folder is made.
+        wrong = []
+        for n in names:
+            for sw in ((n,), (n, "1")):
+                code, out = run(rel, "--data-dir", os.path.join(work, "x"), "--role", "host", "--no-chain", *sw)
+                if not (code == 2 and ("gazpacho: %s exists only in the test build" % n) in out and
+                        not os.path.exists(os.path.join(work, "x"))):
+                    wrong.append((" ".join(sw), code))
+        check(names and not wrong, "the release build refuses each of the test build's %d --test-* names %s"
+              % (len(names), wrong[:5]))
 
         # The release host: its first run through the local API (B3).
         pf = os.environ.get("GZP_TEST_PASSPHRASE_FILE")
