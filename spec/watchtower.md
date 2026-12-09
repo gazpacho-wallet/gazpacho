@@ -340,7 +340,7 @@ A tower is **live** for a member when, at the member's last status check, the si
 **Requirements on the member.**
 - **While it runs,** it MUST check every tower's status at least once per quarter of the watch interval (`exit.md` 4.4: W − B − A − M), and at least once a day, while any channel has something to answer; at start it checks at once (review of #145, A-L9).
 - At each status check it MUST also `check` one acknowledged locator chosen at random, with a fresh challenge, and compare the answer with `SHA256(challenge ‖ encrypted_blob)` computed from its own copy of the blob: the journaled ciphertext of a backup blob (2.4), or the state blob rebuilt canonically from the penalty file (2.2). A tower that kept only hashes or an index cannot answer a fresh challenge. A missing or different answer is a lost-data failure: the tower is not live, and every blob of the session is resent (review of #145, A-M2).
-- It MUST show each tower's state (live, behind, not answering, lost data) with the time it was last live, in the strip and the tower setting (`local-api.md`; codes owed, WT-5).
+- It MUST show each tower's state (live, behind, not answering, lost data) with the time it was last live, in the strip and the tower setting (`local-api.md` 11.4 and 20.2.1).
 - It MUST raise `no_live_tower` (`at_risk` while a channel's balance is above `UNPROTECTED_MAX`, `important` otherwise) when no counting copy (7.2) is live, and MUST then hold the next update of such a channel as `exit.md` CH-20 (b) says.
 - It MUST NOT treat a live tower as a reason to skip its own watching: the member's watcher (`exit.md` 6.6) runs whenever the device does.
 
@@ -486,7 +486,7 @@ Each is recorded for the coordinator. All rest on tentative owner decisions of 2
 | WT-2 | **Answered in draft 2.2:** `m / 254315617' / net' / 8' / 0'`, hashed under `gazpacho/tower-backup-root` (`docs/notes/keys.md` 13); the test is `tests/program/test_keys.c` `tower_root` (only a hash leaves the derivation; no key, public key or signature is made from it) | `docs/notes/keys.md` |
 | WT-3 | `max_blob`'s default, the matching limit on pending payments per channel (`max_accepted_htlcs`), and with it the session's `state_blob_size`; `htlc_min`, `htlc_safe` and the unprotected budget are set (`exit.md` CH-25), `htlc_protect_rate` = 10 sat/vB proposed, owner to confirm | `channel.md`, owner |
 | WT-4 | Tower discovery beyond a typed address and the built-in default | Later |
-| WT-5 | The attention codes `no_live_tower`, `tower_behind`, `tower_lost_data` and the tower setting in `local-api.md` | `local-api.md` |
+| WT-5 | **Answered in draft 2.2:** `local-api.md` 11.4 (the three codes) and 20.2.1 (the tower setting and list) | `local-api.md` |
 | WT-6 | **Closed (review of #145, A-H1):** the restore guard's format 3 lists every open channel with its `revoked_high` (`safety-rule.md` R6, `journal.md` 8.3, `storage-encryption.md` 10.1); vector E9 for format 3 owed | — |
 | WT-7 | Kind 3, the old-leaf-state response | 1.1.0, `exit.md` open point 36 |
 
