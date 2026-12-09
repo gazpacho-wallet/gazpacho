@@ -214,22 +214,37 @@
   /* ---- activity ---- */
   var show = "all";
 
+  /* An entry's own words for its params (19; Slice 1.5 kinds, UX-S1). */
+  var STARTED = { host: "You started it.", you: "You started it.", automatic: "It started by itself at the factory's timeout." };
+  var ENDED = { host_timeout_recovered: "The factory's coins are back in this wallet.", left_alone: "Your branch is on chain." };
   function entry(a) {
     var p = a.params || {}, more = [];
     if (Array.isArray(p.failures)) more.push(W.failuresText(p.failures));
     if (p.nothing_signed === true) more.push("Nothing was signed. Nothing moved.");
-    return h("li", { "data-kind": a.kind },
+    if (p.started_by && W.lookup(STARTED, p.started_by)) more.push(STARTED[p.started_by]);
+    if (typeof p.amount_sat === "number" && a.kind === "host_recovery_swept") more.push(u.sats(p.amount_sat) + " back in this wallet.");
+    if (p.ended_how && W.lookup(ENDED, p.ended_how)) more.push(ENDED[p.ended_how]);
+    return h("li", { "data-kind": a.kind, "data-who": a.who_decided },
       h("span", { class: "t" }, u.dateTime(a.at) + " · "), h("b", {}, W.known(W.activityKinds, a.kind)),
       h("span", { class: "mute" }, " · decided by " + W.known(W.who, a.who_decided) + (a.rule && a.rule.code ? ", under " + W.known(W.rules, a.rule.code) : "")),
+      a.written_while_locked === true ? h("div", { class: "cond-warn", "data-mark": "locked" }, typeof a.chain_checked_at === "number"
+        ? "Reported while locked · checked on chain " + u.day(a.chain_checked_at, true) + "."
+        : "Reported while locked, not yet checked on chain. Not shown as fact until Gazpacho finds the transaction.") : null,
       more.length ? h("div", {}, more.join(" ")) : null,
       a.has_saved_copy === true ? h("div", {}, h("a", { href: "#/activity/" + a.id }, "The saved copy")) : null);
   }
 
+  /* The saved copy of a spend: the ledger's shape (#186: txid, amount_sat, ...)
+     or the UX plan's (UX-S4: txids, in_sat, out_sat, ...). */
   function spendList(s) {
-    var rows = [["Transaction", s.txid], ["Amount", u.sats(s.amount_sat)], ["Fee", u.sats(s.fee_sat)],
-      ["Fee rate", s.feerate_sat_per_kvb == null ? null : String(s.feerate_sat_per_kvb / 1000) + " sat/vB"],
-      ["Replaces", s.replaces_txid], ["To", s.destination === "own_wallet" ? "your own wallet" : "the factory"]];
-    return h("ul", {}, rows.filter(function (r) { return r[1] != null; }).map(function (r) { return h("li", {}, r[0] + ": " + r[1]); }));
+    var rate = s.fee_rate_sat_per_kvb != null ? s.fee_rate_sat_per_kvb : s.feerate_sat_per_kvb;
+    var rows = [["Transaction", s.txid || (Array.isArray(s.txids) ? s.txids.join(", ") : null)],
+      ["In", s.in_sat == null ? null : u.sats(s.in_sat)], ["Out", s.out_sat == null ? null : u.sats(s.out_sat)],
+      ["Amount", s.amount_sat == null ? null : u.sats(s.amount_sat)], ["Fee", s.fee_sat == null ? null : u.sats(s.fee_sat)],
+      ["Fee rate", rate == null ? null : String(rate / 1000) + " sat/vB"], ["Replaces", s.replaces_txid],
+      ["To", s.destination_index != null ? "this wallet, address index " + u.number(s.destination_index)
+        : s.destination == null ? null : s.destination === "own_wallet" ? "your own wallet" : "the factory"]];
+    return h("ul", { id: "saved-spend" }, rows.filter(function (r) { return r[1] != null; }).map(function (r) { return h("li", {}, r[0] + ": " + r[1]); }));
   }
 
   gz.screens.activity = {
@@ -243,12 +258,13 @@
         (page.items || []).forEach(function (a) {
           /* the server filters by `show`; kept here too, for a backend that does not */
           if (show === "refusals" && a.kind !== "refused") return;
-          if (show === "by_app" && a.who_decided !== "the_app") return;
+          if (show === "by_app" && W.byItself.indexOf(a.who_decided) < 0) return;   /* the app, the watcher, a tower (UX-S3) */
           ul.appendChild(entry(a));
         });
         return h("div", {}, h("h1", {}, "Activity"),
           h("p", { class: "lead" }, "What happened, newest first: what you did, and everything the app did by itself, with who decided and the rule that allowed it."),
-          tabs, ul.firstChild ? ul : h("p", { class: "mute" }, "Nothing here yet."));
+          tabs, ul.firstChild ? ul : h("p", { class: "mute" }, show === "all"
+            ? "Nothing has happened yet. Everything you do, and everything the app does by itself, appears here." : "Nothing here yet."));
       });
     }
   };
