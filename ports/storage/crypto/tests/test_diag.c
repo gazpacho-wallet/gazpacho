@@ -108,7 +108,8 @@ static void refusals(void)
     tv("dg segment 2", seg2, 16);
     gz_sc_framekey_t *kt2 = NULL;
     CHECK_ERR(gz_sc_diag_segment_new(SIGNET, VID, dpk, seg2, 2, RUN, 1, hdr2, &kt2), GZ_SC_OK);
-    uint8_t pl[16] = "0123456789abcdef", fr[16 + GZ_SC_FRAME_OVERHEAD];
+    uint8_t pl[16], fr[16 + GZ_SC_FRAME_OVERHEAD];
+    memcpy(pl, "0123456789abcdef", sizeof pl); /* 16 bytes, no NUL: newer compilers refuse the string form */
     size_t fl = 0;
     CHECK_ERR(gz_sc_frame_seal(kt, 171, 2, 0, 1, pl, sizeof pl, fr, sizeof fr, &fl), GZ_SC_OK);
     CHECK_ERR(gz_sc_frame_open(kt2, fr, fl, 171, NULL, NULL, 0), GZ_SC_INVALID);
