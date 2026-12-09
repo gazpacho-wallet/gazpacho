@@ -197,6 +197,9 @@ static int port_secret(void *ctx, uint32_t epoch, uint32_t index, uint8_t sec32[
 
 static int port_secret_inner(gzp_exec_t *ex, uint32_t epoch, uint32_t index, uint8_t sec32[32])
 {
+#ifdef GZP_TEST_BUILD
+    gzpd_test_key_secret_count(); /* DG-T1 (6): the port's own count, below the trace call */
+#endif
     if (index >= 0x80000000u) { /* a lobby index only (L2) */
         memset(sec32, 0, 32);
         return 0;
@@ -1098,6 +1101,21 @@ static void test_line(gzp_exec_t *ex, char *line)
             gzp_log("test-command bad line");
         }
         free(tx);
+    } else if (!strcmp(w, "bypass-send") && a1) {
+        /* DG-T1's planted bypass: a message queued below gzp_net_send, with no net.send */
+        gzp_net_test_bypass(ex->net, (uint16_t)strtoul(a1, NULL, 10));
+    } else if (!strcmp(w, "bypass-save")) {
+        /* DG-T1's planted bypass: one batch appended without do_save, so with no journal.batch.
+         * It takes the runner's next sequence (issued moved on with it, so that the store's
+         * confirmation names a batch the runner knows); a test-only record type, never replayed
+         * because the plant is made at the end of a run. */
+        static const uint8_t b4[4] = {0x0b, 0x1a, 0x55, 0x00};
+        gz_record_t r = {.type = 0x7e57fffeu, .bytes = {b4, sizeof b4}};
+        gz_batch_id_t id = {ex->runner.incarnation, ex->runner.issued + 1};
+        int rc = ex->store.ops->append(ex->store.ctx, id, &r, 1);
+        if (rc == 0) ex->runner.issued = id.sequence;
+        gzp_log("bypass-saved incarnation=%llu sequence=%llu rc=%d", (unsigned long long)id.incarnation,
+                (unsigned long long)id.sequence, rc);
     } else if (!strcmp(w, "raw-kind") && a1) {
         gzp_net_test_raw(ex->net, (uint16_t)strtoul(a1, NULL, 10), a2 && !strcmp(a2, "zero"));
     } else if (!strcmp(w, "key-secret") && a1 && a2) {

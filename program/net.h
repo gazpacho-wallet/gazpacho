@@ -244,6 +244,9 @@ void gzp_net_free(gzp_net_t *n);
 /* Tests: send a raw factory message of any kind on every live connection
  * (unknown kinds, for the transport's refusals). */
 void gzp_net_test_raw(gzp_net_t *n, uint16_t kind, int zero_scope);
+/* Tests (DG-T1's planted bypass): the same message queued straight to the
+ * transport with no net.send entry. */
+void gzp_net_test_bypass(gzp_net_t *n, uint16_t kind);
 /* Tests: the transport again with `on_wire` as its frame log (0, or -1). */
 int gzp_net_test_wire(gzp_net_t *n, void (*on_wire)(void *ctx, const gz_peer_frame_t *f));
 /* Tests: one turn of the transport's I/O alone, waiting at most `ms`: what it

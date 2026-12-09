@@ -33,7 +33,8 @@ check-signer-boundary.sh does. Fails if:
   H6  a function of the ports/net public API (gz_peers_*, gz_conn_* as
       declared in ports/net/peers.h and conn.h) is called outside ports/net,
       program/net.c, tools/gz-net and tests; gz_peers_send_raw anywhere but
-      gzp_net_test_raw();
+      gzp_net_test_raw() and DG-T1's planted bypass gzp_net_test_bypass()
+      (program/net.c, test build only);
   H7  in ports/net/peers.c (B15b), q_msg( is called anywhere but q_own(),
       gz_peers_send() and gz_peers_send_raw(); q_own( anywhere but the five
       named sending sites (start_open, send_ping, on_message's pong,
@@ -286,7 +287,9 @@ def check(root):
                 if fn is None:
                     continue
                 ln = line_of(text, m.start())
-                if m.group(1) == "gz_peers_send_raw" and fn != "gzp_net_test_raw" and rel != "ports/net/peers.c":
+                plant = fn == "gzp_net_test_bypass" and rel == "program/net.c"
+                if m.group(1) == "gz_peers_send_raw" and fn != "gzp_net_test_raw" and not plant and \
+                        rel != "ports/net/peers.c":
                     errors.append("H6 %s:%d: gz_peers_send_raw in %s(); only gzp_net_test_raw() may" % (rel, ln, fn))
                 elif not match_any(rel, NET_OK):
                     errors.append("H6 %s:%d: %s called outside ports/net and program/net.c" % (rel, ln, m.group(1)))

@@ -13,17 +13,22 @@ enum { GZPD_FLAG_OFF = 0, GZPD_FLAG_ON = 1, GZPD_FLAG_1H = 2, GZPD_FLAG_24H = 3 
 
 /* 3.1's one rule: 1 if the mode is on at start. */
 int gzpd_mode_resolve(int flag, const char *network);
-/* At start, after the data folder is open: decides the mode and, if on,
- * starts the writer and makes program.start. 0, or -1 (tracing off, the
- * program goes on). */
 /* What the manifest says of the settings (12.3): the chain servers' count and
  * whether the interface listens; set by the program after the chain open. */
 void gzpd_program_settings(size_t n_chain_servers, int interface);
 /* The manifest's commit, build, network, role and settings summary, as JSON
  * members (no braces); the length, or -1 if it does not fit. */
 int gzpd_manifest_common(char *out, size_t cap);
+/* At start, after the data folder is open: decides the mode and, if on,
+ * starts the writer and makes program.start. 0, or -1 (tracing off, the
+ * program goes on). */
 int gzpd_program_start(int flag, const char *network, const char *data_dir, const uint8_t chain[32], int role,
                        uint64_t now_wall, uint64_t now_mono);
+#ifdef GZP_TEST_BUILD
+/* DG-T1 (6): the key port's own count of secrets given out (called in the
+ * port's body, below its trace call), printed at the stop as "diag-keyport". */
+void gzpd_test_key_secret_count(void);
+#endif
 /* Each unlock (and each failed one): the key from this unlock (9.4). */
 void gzpd_program_unlocked(const gz_sc_vault_t *v, int ok);
 /* Each lock: program.lock, and the segment closed. */

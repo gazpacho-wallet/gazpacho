@@ -380,6 +380,19 @@ void gzp_net_test_raw(gzp_net_t *n, uint16_t kind, int zero_scope)
             gzp_log("raw-sent kind=%u conn=%llu", (unsigned)kind, (unsigned long long)n->conns[i].conn);
         }
 }
+
+void gzp_net_test_bypass(gzp_net_t *n, uint16_t kind)
+{
+    uint8_t scope[32], msg[64];
+    size_t len = 0;
+    memset(scope, 0x5a, sizeof scope);
+    if (gz_env_write(kind, scope, NULL, 0, msg, sizeof msg, &len) != 0) return;
+    for (int i = 0; i < GZP_MAX_CONNS; i++)
+        if (n->conns[i].used) {
+            gz_peers_err_t e = gz_peers_send_raw(n->peers, n->conns[i].conn, msg, len);
+            gzp_log("bypass-sent kind=%u ok=%d", (unsigned)kind, e == GZ_PEERS_OK);
+        }
+}
 #endif
 
 /* ---- events --------------------------------------------------------------- */

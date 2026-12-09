@@ -95,8 +95,9 @@ COMMON = ["--no-chain", "--no-interface", "--handshake-ms", "3000", "--recv-ms",
 def diag_dump(exe, folder):
     with open(os.path.join(folder, "identity")) as f:
         role, network = f.read().split()
-    r = subprocess.run(unlock_args([exe, "--data-dir", folder, "--role", role, "--network", network,
-                                    "--no-chain", "--test-diag-dump"]),
+    net = ["--test-regtest"] if network == "regtest" else ["--network", network]
+    r = subprocess.run(unlock_args([exe, "--data-dir", folder, "--role", role] + net +
+                                   ["--no-chain", "--test-diag-dump"]),
                        capture_output=True, text=True, timeout=120)
     entries, stats = [], {}
     for line in r.stdout.splitlines():
