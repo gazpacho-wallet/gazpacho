@@ -161,6 +161,7 @@ static uint8_t REJECT_CLASS = GZ_REFUSAL_OTHER;   /* the class REJECT_SWEEPS ref
 static uint8_t LAST_CLASS;                   /* the class of chain_try's last refusal */
 static uint8_t HOLD[32];                     /* a transaction no block takes */
 static int HOLD_ON;
+static int SILENT_VANISH;                    /* a chain source that never reports a vanished spender */
 
 static void op36(const gz_outpoint_t *o, uint8_t b[36])
 {
@@ -667,7 +668,7 @@ static void report(watch_t *w, int first)
     op36(&w->op, b);
     int s = spender(b);
     if (s < 0) {   /* a spender told before that vanished: reported, as the program does (review rev2nd191 F1) */
-        if (w->known) {
+        if (w->known && !SILENT_VANISH) {
             gz_outpoint_t o = w->op;
             uint8_t was[32];
             memcpy(was, w->last, 32);
@@ -853,6 +854,7 @@ static void reset_chain(void)
     REJECT_SWEEPS = 0;
     REJECT_CLASS = GZ_REFUSAL_OTHER;
     HOLD_ON = 0;
+    SILENT_VANISH = 0;
     N_FAIL_OP = 0;
     N_FAIL_TX = 0;
     PEND_ON = 0;
@@ -2016,11 +2018,16 @@ static void test_dead_sweep(void)
         input_op(&MPLAN, 1, &k1);
         CHECK(NCALL == 1);
         CHECK(!offered(&k1));
-        /* It vanishes unreported: asked about again after its stale tips, then swept (L2). */
+        /* It vanishes unreported (a chain source that never says so): not swept on absence alone, then
+         * asked about again after its stale tips, and swept (L2). */
+        SILENT_VANISH = 1;
         chain_vanish(HOLD);
         HOLD_ON = 0;
-        for (unsigned i = 0; i < GZ_XE_STALE_TIPS + 2; i++) block();
+        block();
+        CHECK(NCALL == 1 && !offered(&k1));
+        for (unsigned i = 0; i < GZ_XE_STALE_TIPS + 1; i++) block();
         CHECK(offered(&k1));
+        SILENT_VANISH = 0;
     }
 }
 
