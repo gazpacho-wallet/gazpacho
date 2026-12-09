@@ -158,3 +158,32 @@ j1-bundle-child ## exit_engine.c ## return memcmp(c, child.data, GZ_XE_CHILD_LEN
 j1-bundle-kind ## exit_engine.c ## if (kind.data[0] != GZ_XE_KIND_PAYOUT && kind.data[0] != GZ_XE_KIND_DISTRIBUTION) return 0; ## (void)0;
 j1-keep-held ## exit_engine.c ## case GZ_XE_REC_PAYOUTS_HELD: case GZ_XE_REC_FORCE_PLAN: ## case GZ_XE_REC_FORCE_PLAN:
 j1-keep-dead ## exit_engine.c ##         return !factory_ended_or_dead; ##         return 1;
+# Design 2, piece H2: the host's forcing scheduler (exit_force.c; killed by test_exit_force, and the
+# first also by RD2-4's spare assertion on regtest, DESIGN-2-BUILD.md 4.4 mutant 20).
+h2-force-from-force-by ## exit_force.c ## (early_ok || (tip >= m->spare_by && tip >= p->wind_down)) ## (early_ok || (tip >= m->force_by && tip >= p->wind_down))
+h2-wind-down-ignored ## exit_force.c ## (early_ok || (tip >= m->spare_by && tip >= p->wind_down)) ## (early_ok || (tip >= m->spare_by))
+h2-early-never ## exit_force.c ## int early_ok = s->asked_leave || s->chan_failed; ## int early_ok = 0;
+h2-spare-by-no-s-spare ## exit_force.c ## (uint64_t)k->S_spare + n_host * k->A + k->M_host ## n_host * k->A + k->M_host ## 1
+h2-spare-by-no-sweep-allowance ## exit_force.c ## (uint64_t)k->S_spare + n_host * k->A + k->M_host ## (uint64_t)k->S_spare + (uint64_t)n_tree * k->A + k->M_host
+h2-spare-by-no-margin ## exit_force.c ## (uint64_t)k->S_spare + n_host * k->A + k->M_host ## (uint64_t)k->S_spare + n_host * k->A
+h2-force-by-one-step-short ## exit_force.c ## uint32_t fb = sub(last_safe, n_host * k->A + k->M_host, &bad); ## uint32_t fb = sub(last_safe, (uint64_t)n_tree * k->A + k->M_host, &bad);
+h2-last-safe-at-e ## exit_force.c ## uint32_t last_safe = sub(end_height, (uint64_t)k->B - 1u, &bad); ## uint32_t last_safe = end_height;
+h2-stop-credit-at-force-by ## exit_force.c ## uint32_t sc = sub(fb, k->pay_stop, &bad); ## uint32_t sc = fb;
+h2-notice-never ## exit_force.c ## if (!s->notified && !s->forcing && tip >= m->notice_at) { ## if (0) {
+h2-notice-at-spare-by ## exit_force.c ## if (!s->notified && !s->forcing && tip >= m->notice_at) { ## if (!s->notified && !s->forcing && tip >= m->spare_by) {
+h2-notice-repeated ## exit_force.c ## if (!s->notified && !s->forcing && tip >= m->notice_at) { ## if (!s->forcing && tip >= m->notice_at) {
+h2-force-repeated ## exit_force.c ## if (!s->forcing && (early_ok ## if ((early_ok
+h2-end-loss-never ## exit_force.c ## if (!s->loss_recorded && tip >= m->force_by) { ## if (0) {
+h2-end-loss-early ## exit_force.c ## if (!s->loss_recorded && tip >= m->force_by) { ## if (!s->loss_recorded && tip >= m->spare_by) {
+h2-end-loss-repeated ## exit_force.c ## if (!s->loss_recorded && tip >= m->force_by) { ## if (tip >= m->force_by) {
+h2-forced-out-counted ## exit_force.c ## if (!in(s) || s->forced_out) continue; ## if (!in(s)) continue;
+h2-moved-forced ## exit_force.c ## if (!in(s) || s->forced_out) continue; ## if (s->forced_out) continue;
+h2-late-at-force-by ## exit_force.c ## out[k].late = tip > m->force_by; ## out[k].late = tip >= m->force_by;
+h2-credit-at-stop ## exit_force.c ##     return tip < p->m[i].stop_credit; ##     return tip <= p->m[i].stop_credit;
+h2-credit-while-forcing ## exit_force.c ## if (!in(&st[i]) || st[i].forcing || st[i].forced_out) return 0; ## if (!in(&st[i]) || st[i].forced_out) return 0;
+h2-plan-steps-unchecked ## exit_force.c ## if (steps > depth[i] + 2u) return GZ_XF_STEPS; ## (void)0;
+h2-decode-dates-trusted ## exit_force.c ## na != m->notice_at || sb != m->spare_by || fb != m->force_by || sc != m->stop_credit) return 0; ## 0) return 0;
+h2-decode-order ## exit_force.c ## if (i && m->member <= out->m[i - 1].member) return 0; ## (void)0;
+h2-decode-steps ## exit_force.c ## if (m->depth == 0 || m->depth >= GZ_TREE_MAX_DEPTH || m->n_tree > m->depth + 2u) return 0; ## if (m->depth == 0 || m->depth >= GZ_TREE_MAX_DEPTH) return 0;
+h2-decode-unknown-field ## exit_force.c ## if (!a || type > 8 || (type & 1u)) return 0; ## if (!a) return 0;
+h2-wrap-unchecked ## exit_force.c ##     if (b > a) { *bad = 1; return 0; } ##     (void)bad;
