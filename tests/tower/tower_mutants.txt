@@ -131,3 +131,10 @@ k26-light-interval-ignored ## core/tower/member.c ## if (age <= interval && age 
 k27-light-day-cap-ignored ## core/tower/member.c ## if (age <= interval && age <= 86400u) return GZ_TWM_GREEN; ## if (age <= interval) return GZ_TWM_GREEN;
 k28-light-never-red ## core/tower/member.c ## return age <= 86400u ? GZ_TWM_AMBER : GZ_TWM_RED; ## return GZ_TWM_AMBER;
 k29-light-clock-step ## core/tower/member.c ## if (last_heard >= now) return GZ_TWM_GREEN; ## (void)0;
+#
+# the second review of #196 (rev2nd196)
+r01-scan-error-as-missing ## core/tower/member.c ## if (r < 0) return GZ_TWM_SCAN_RETRY;   /* not answered: never counted as missing */ ## if (r < 0) r = 0;
+r02-watch-by-zero-unset ## core/tower/member.c ## if (!have || c < w) w = c; ## if (!have || w == 0 || c < w) w = c;
+r03-part-that-fits ## core/tower/wire.c ## p.total <= GZ_TWW_LN_MAX - GZ_TWW_HDR || ## 
+r04-each-part-extends ## program/tower/twlink.c ## if (!started) deadline = mono_ms() + budget; ## if (!started || 1) deadline = mono_ms() + budget;
+r05-ping-extends-wait ## program/tower/twlink.c ## int64_t left = deadline - mono_ms(); ## int64_t left = budget + 0 * (deadline - mono_ms());

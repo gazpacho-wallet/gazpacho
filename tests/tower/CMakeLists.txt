@@ -34,6 +34,12 @@ if(Python3_FOUND)
     COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/regtest_tower.py
             $<TARGET_FILE:gazpacho-tower-test> $<TARGET_FILE:gz-tower-client> ${CMAKE_CURRENT_BINARY_DIR}/regtest_tower)
   set_tests_properties(tower_regtest PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+  # rev2nd196 F3: a state blob stored after its trigger confirmed, or while it is in the mempool,
+  # is answered at once, without a restart.
+  add_test(NAME tower_regtest_late
+    COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/regtest_rev2nd196.py
+            $<TARGET_FILE:gazpacho-tower-test> $<TARGET_FILE:gz-tower-client> ${CMAKE_CURRENT_BINARY_DIR}/regtest_late)
+  set_tests_properties(tower_regtest_late PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
 endif()
 
 # Packaging (TB-P5): the template unit, the example configurations, the refusals.
@@ -46,3 +52,11 @@ set_tests_properties(tower_packaging PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
 add_executable(test_rev2nd184 test_rev2nd184.c)
 target_link_libraries(test_rev2nd184 PRIVATE gazpacho_tower_store)
 add_test(NAME rev2nd184 COMMAND test_rev2nd184)
+
+# The second review of #196 (rev2nd196): the listener's handshake off the
+# acceptor (F1), the scan's "not answered" (F2), watch_by (F4).
+add_executable(test_rev2nd196 test_rev2nd196.c)
+target_link_libraries(test_rev2nd196 PRIVATE gazpacho_tower_link)
+target_compile_options(test_rev2nd196 PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_test(NAME rev2nd196 COMMAND test_rev2nd196)
+set_tests_properties(rev2nd196 PROPERTIES TIMEOUT 180)

@@ -447,7 +447,8 @@ int gz_tww_reasm_add(gz_tww_reasm *r, const uint8_t *msg, size_t len, const uint
         return 1;
     }
     if (read_part(msg, len, &p)) return GZ_TWW_E_RECORDS;
-    if (p.inner_kind == GZ_TWW_K_PART || p.total > GZ_TWW_WHOLE_MAX || p.count < 2 ||
+    /* a message that fits whole is never split (3.4; rev2nd196 N2) */
+    if (p.inner_kind == GZ_TWW_K_PART || p.total > GZ_TWW_WHOLE_MAX || p.total <= GZ_TWW_LN_MAX - GZ_TWW_HDR || p.count < 2 ||
         p.count != (p.total + GZ_TWW_PART_DATA - 1) / GZ_TWW_PART_DATA || p.index >= p.count)
         return GZ_TWW_E_RECORDS;
     want = p.index + 1u == p.count ? p.total - (size_t)p.index * GZ_TWW_PART_DATA : GZ_TWW_PART_DATA;

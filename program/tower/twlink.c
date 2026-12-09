@@ -1,6 +1,7 @@
 /* The tower's wire over BOLT 8. See twlink.h. */
 #define _GNU_SOURCE
 #include <stdlib.h>
+#include <time.h>
 #include <string.h>
 #include <sys/random.h>
 
@@ -75,13 +76,32 @@ int gz_twl_send(gz_twl *l, const gz_tww_msg *m)
     return 0;
 }
 
+static int64_t mono_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
 int gz_twl_recv(gz_twl *l, gz_tww_msg *m)
 {
+    const int budget = l->c.limits.recv_ms;
+    int64_t deadline = mono_ms() + budget;   /* moved once, to the first part's arrival */
+    int started = 0;
     for (;;) {
         size_t got, wl;
         const uint8_t *whole;
-        int r;
-        if (gz_conn_recv(&l->c, l->in, GZ_TWW_LN_MAX, &got) != GZ_CONN_OK || got < 2) return -1;
+        int r, ok;
+        int64_t left = deadline - mono_ms();
+        if (left <= 0) {
+            gz_conn_close(&l->c);
+            return -1;
+        }
+        l->c.limits.recv_ms = (int)left;
+        ok = gz_conn_recv(&l->c, l->in, GZ_TWW_LN_MAX, &got) == GZ_CONN_OK;
+        l->c.limits.recv_ms = budget;
+        if (!ok || got < 2) return -1;
+        if (((unsigned)l->in[0] << 8 | l->in[1]) != GZ_TWW_TYPE) l->ignored++;
         if (((unsigned)l->in[0] << 8 | l->in[1]) == GZ_LN_PING) {
             uint16_t want;
             uint8_t pong[8];
@@ -97,9 +117,16 @@ int gz_twl_recv(gz_twl *l, gz_tww_msg *m)
             gz_conn_close(&l->c);
             return -1;
         }
-        if (r == 0) continue;
+        if (r == 0) {
+            if (!started) deadline = mono_ms() + budget;   /* the whole message within budget of its first part */
+            started = 1;
+            continue;
+        }
         r = gz_tww_decode(whole, wl, m);
-        if (r == GZ_TWW_IGNORE) continue;
+        if (r == GZ_TWW_IGNORE) {
+            l->ignored++;
+            continue;
+        }
         if (r != GZ_TWW_OK) {
             gz_conn_close(&l->c);
             return -1;

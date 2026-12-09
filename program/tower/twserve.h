@@ -31,6 +31,10 @@ gz_twsrv *gz_twsrv_start(const char *host, uint16_t port, const uint8_t secret[3
                          gz_tw_engine *e, pthread_mutex_t *engine_lock, const gz_twsrv_limits *lim,
                          void (*log)(const char *line));
 uint16_t gz_twsrv_port(const gz_twsrv *s);
+/* fn(ctx, locator) is called under the engine lock each time a state blob
+ * is acknowledged, so the watch loop can look it up among transactions it
+ * has already seen (rev2nd196 F3). Set before the loop runs. */
+void gz_twsrv_on_store(gz_twsrv *s, void (*fn)(void *ctx, const uint8_t loc[16]), void *ctx);
 /* Counters for the log and the tests. */
 void gz_twsrv_counts(gz_twsrv *s, unsigned long *served, unsigned long *rate_limited, unsigned long *refused_conns);
 /* Stops accepting, closes every connection, joins every thread. */

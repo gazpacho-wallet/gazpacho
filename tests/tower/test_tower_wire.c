@@ -455,6 +455,33 @@ static void test_parts(void)
         gz_tww_reasm_free(&r);
     }
     free(whole);
+    /* a transfer whose whole message would have fitted (total_len 65,527 in two parts): refused at
+       its first part (3.4: a message that fits whole is never split; rev2nd196 N2) */
+    {
+        uint8_t t[GZ_TWW_LN_MAX];
+        size_t tl, p;
+        m.blob_len = 65600;
+        len = enc(&m);
+        whole = malloc(len);
+        memcpy(whole, buf, len);
+        CHECK_EQ(split(whole, len), 2);
+        tl = part_len[0];
+        memcpy(t, parts[0], tl);
+        for (p = GZ_TWW_HDR; p + 5 < tl; p++)
+            if (t[p] == GZ_TWW_P_TOTAL_LEN && t[p + 1] == 4) break;
+        CHECK(p + 5 < tl);
+        gz_tww_reasm_init(&r);
+        CHECK_EQ(gz_tww_reasm_add(&r, t, tl, &w, &wl), 0);   /* the real total: taken */
+        gz_tww_reasm_free(&r);
+        t[p + 2] = 0;
+        t[p + 3] = 0;
+        t[p + 4] = (uint8_t)((GZ_TWW_LN_MAX - GZ_TWW_HDR) >> 8);
+        t[p + 5] = (uint8_t)(GZ_TWW_LN_MAX - GZ_TWW_HDR);
+        gz_tww_reasm_init(&r);
+        CHECK(gz_tww_reasm_add(&r, t, tl, &w, &wl) < 0);
+        gz_tww_reasm_free(&r);
+        free(whole);
+    }
     /* the 1 MiB bound: a store of the largest blob still splits (17 parts); one byte more cannot be encoded */
     {
         static uint8_t big[GZ_TWW_HDR + GZ_TWW_WHOLE_MAX + 64];

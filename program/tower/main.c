@@ -226,6 +226,12 @@ typedef struct spend {
     size_t len;
 } spend;
 
+typedef struct btx {
+    const uint8_t *raw;
+    size_t len;
+    uint8_t *own;             /* fetched alone: freed with the list */
+} btx;
+
 typedef struct watch {
     config *cfg;
     gz_tw_engine *e;
@@ -252,6 +258,13 @@ typedef struct watch {
     uint32_t start_tip;       /* the node's tip at start: the engine stays there during the rescan */
     int caught_up;
     uint32_t warned_block;    /* the last block whose trouble was logged, so it is logged once */
+    /* every transaction of the window's blocks, as its locator and height, so that a state blob
+       stored after its trigger was seen is armed at once (rev2nd196 F3) */
+    struct winloc { uint8_t loc[16]; uint32_t height; } *wl;
+    size_t nwl, cap_wl;
+    /* state blobs acknowledged since the last pass, to look up among what was already seen */
+    uint8_t (*late)[16];
+    size_t nlate, cap_late;
 } watch;
 
 static volatile sig_atomic_t stop_flag;
@@ -431,6 +444,116 @@ static void arm_pass(watch *w, const uint8_t *raw, size_t len, const gz_tw_tx *t
     }
 }
 
+static void note_winloc(watch *w, const uint8_t txid[32], uint32_t h)
+{
+    if (w->nwl == w->cap_wl) {
+        w->cap_wl = w->cap_wl ? w->cap_wl * 2 : 4096;
+        w->wl = realloc(w->wl, w->cap_wl * sizeof *w->wl);
+        if (!w->wl) abort();
+    }
+    gz_tw_state_locator(txid, w->wl[w->nwl].loc);
+    w->wl[w->nwl].height = h;
+    w->nwl++;
+}
+
+/* Drops the window's locators above h (a reorganisation) or below the window. */
+static void trim_winloc(watch *w, uint32_t above, uint32_t below)
+{
+    size_t i, k = 0;
+    for (i = 0; i < w->nwl; i++)
+        if (w->wl[i].height <= above && w->wl[i].height >= below) w->wl[k++] = w->wl[i];
+    w->nwl = k;
+}
+
+/* Called under the engine lock when a state blob is acknowledged (the listener, the test spool). */
+static void queue_late(void *ctx, const uint8_t loc[16])
+{
+    watch *w = ctx;
+    if (w->nlate == w->cap_late) {
+        w->cap_late = w->cap_late ? w->cap_late * 2 : 64;
+        w->late = realloc(w->late, w->cap_late * 16);
+        if (!w->late) abort();
+    }
+    memcpy(w->late[w->nlate++], loc, 16);
+}
+
+static void watch_pass(watch *w, const uint8_t *raw, size_t len, const gz_tw_tx *tx, uint32_t h);
+static int block_txs(watch *w, const uint8_t *blk, size_t len, uint32_t h, const uint8_t hash[32], btx **out,
+                     size_t *nout);
+
+/* Blocks from..tip again: what spent or confirmed the newly armed trigger is noted (pass 1 only). */
+static void rewatch_from(watch *w, uint32_t from)
+{
+    uint32_t h;
+    for (h = from; h <= w->tip && h >= w->base && h - w->base < w->nh; h++) {
+        uint8_t *blk;
+        size_t blen, n, i;
+        btx *v;
+        if (gz_twrpc_block(&w->cfg->rpc, w->hashes[h - w->base], &blk, &blen)) return;
+        if (block_txs(w, blk, blen, h, w->hashes[h - w->base], &v, &n) == 0) {
+            for (i = 0; i < n; i++) {
+                gz_tw_tx tx;
+                if (gz_tw_tx_parse(v[i].raw, v[i].len, &tx)) continue;
+                watch_pass(w, v[i].raw, v[i].len, &tx, h);
+                gz_tw_tx_free(&tx);
+            }
+            for (i = 0; i < n; i++) free(v[i].own);
+            free(v);
+        }
+        free(blk);
+    }
+}
+
+/* A state blob stored after its trigger was seen (in a block of the window or in the mempool) is
+   armed now, as the start's rescan would arm it (rev2nd196 F3). */
+static void arm_late(watch *w)
+{
+    size_t q, i;
+    for (q = 0; q < w->nlate; q++) {
+        const uint8_t *loc = w->late[q];
+        uint32_t lowest = GZ_TW_HEIGHT_NONE;
+        for (i = 0; i < w->nmp; i++)
+            if (!memcmp(w->mp[i], loc, 16)) {
+                uint8_t *raw;
+                size_t len;
+                gz_tw_tx tx;
+                if (gz_twrpc_rawtx(&w->cfg->rpc, w->mp[i], &raw, &len)) continue;
+                if (gz_tw_tx_parse(raw, len, &tx) == 0) {
+                    arm_pass(w, raw, len, &tx);
+                    watch_pass(w, raw, len, &tx, GZ_TW_HEIGHT_MEMPOOL);
+                    gz_tw_tx_free(&tx);
+                }
+                free(raw);
+            }
+        for (i = 0; i < w->nwl; i++)
+            if (!memcmp(w->wl[i].loc, loc, 16) && w->wl[i].height < lowest) lowest = w->wl[i].height;
+        if (lowest != GZ_TW_HEIGHT_NONE && lowest >= w->base && lowest - w->base < w->nh) {
+            uint8_t *blk;
+            size_t blen, n;
+            btx *v;
+            if (gz_twrpc_block(&w->cfg->rpc, w->hashes[lowest - w->base], &blk, &blen)) continue;
+            if (block_txs(w, blk, blen, lowest, w->hashes[lowest - w->base], &v, &n) == 0) {
+                for (i = 0; i < n; i++) {
+                    gz_tw_tx tx;
+                    uint8_t l2[16];
+                    if (gz_tw_tx_parse(v[i].raw, v[i].len, &tx)) continue;
+                    gz_tw_state_locator(tx.txid, l2);
+                    if (!memcmp(l2, loc, 16)) {
+                        logf_("late store: its trigger is in block %u; armed now", lowest);
+                        arm_pass(w, v[i].raw, v[i].len, &tx);
+                    }
+                    gz_tw_tx_free(&tx);
+                }
+                for (i = 0; i < n; i++) free(v[i].own);
+                free(v);
+            }
+            free(blk);
+            rewatch_from(w, lowest);
+        }
+    }
+    w->nlate = 0;
+}
+
 static void watch_pass(watch *w, const uint8_t *raw, size_t len, const gz_tw_tx *tx, uint32_t h)
 {
     size_t i;
@@ -462,11 +585,6 @@ static int rd_varint(const uint8_t *p, size_t len, size_t *off, uint64_t *v)
     return -1;
 }
 
-typedef struct btx {
-    const uint8_t *raw;
-    size_t len;
-    uint8_t *own;             /* fetched alone: freed with the list */
-} btx;
 
 /* The block's transactions. Split from its bytes, within consensus bounds;
  * when the bytes do not split (a node serving something odd), each is
@@ -543,7 +661,10 @@ static int process_block(watch *w, const uint8_t *blk, size_t len, uint32_t h, c
         for (i = 0; i < n; i++) {
             gz_tw_tx tx;
             if (gz_tw_tx_parse(v[i].raw, v[i].len, &tx)) continue;   /* parsed once already */
-            if (pass == 0) arm_pass(w, v[i].raw, v[i].len, &tx);
+            if (pass == 0) {
+                arm_pass(w, v[i].raw, v[i].len, &tx);
+                note_winloc(w, tx.txid, h);
+            }
             else watch_pass(w, v[i].raw, v[i].len, &tx, h);
             gz_tw_tx_free(&tx);
         }
@@ -572,6 +693,7 @@ static void reset_window(watch *w, uint32_t height)
           height < w->base ? height : w->base);
     fork_height = 0;
     forget(w, above_fork);
+    w->nwl = 0;
     if (height < w->base) w->base = height;
     w->nh = 0;
     w->tip = w->base ? w->base - 1 : 0;
@@ -633,6 +755,7 @@ static int follow(watch *w)
                 logf_("reorg: back to height %u from %u", h, w->tip);
                 fork_height = h;
                 forget(w, above_fork);
+                trim_winloc(w, h, 0);
                 w->nh = h + 1 - w->base;
                 w->tip = h;
                 engine_tip(w, h, w->hashes[h - w->base]);
@@ -660,6 +783,9 @@ static int follow(watch *w)
         gz_tw_engine_expire(w->e);
         w->dirty = 1;
     }
+    /* the locators kept are the last rescan_depth blocks', as a restart would read again */
+    if (w->tip > w->cfg->rescan_depth && w->nwl && w->wl[0].height + w->cfg->rescan_depth < w->tip)
+        trim_winloc(w, UINT32_MAX, w->tip - w->cfg->rescan_depth);
     return 0;
 }
 
@@ -830,6 +956,7 @@ static void serve_one(watch *w, const uint8_t *q, size_t n, uint8_t *rep, size_t
     } else if (n >= 1 + 32 + 1 + 16 + 4 + 64 + 4 && q[0] == 2 && n == 1 + 32 + 1 + 16 + 4 + 64 + 4 + be32(q + 118)) {
         r = gz_tw_store(w->e, q + 1, q[33], q + 34, be32(q + 50), q + 122, be32(q + 118), q + 54, &ack);
         if (r == GZ_TW_OK) o += put_ack(rep + o, &ack);
+        if (r == GZ_TW_OK && q[33] == GZ_TW_BLOB_STATE) queue_late(w, q + 34);
     } else if (n == 1 + 32 + 16 + 4 + 64 && q[0] == 3) {
         r = gz_tw_extend(w->e, q + 1, q + 33, be32(q + 49), q + 53, &ack);
         if (r == GZ_TW_OK) o += put_ack(rep + o, &ack);
@@ -1010,6 +1137,7 @@ int main(int argc, char **argv)
             return 3;
         }
         write_port(&cfg, gz_twsrv_port(srv));
+        gz_twsrv_on_store(srv, queue_late, &w);   /* before the loop reads any block or the mempool */
     } else {
         logf_("no listen address: no member can reach this tower");
     }
@@ -1042,6 +1170,7 @@ int main(int argc, char **argv)
         }
         /* the mempool and the ladders run whatever happened to the blocks */
         poll_mempool(&w);
+        if (w.nlate) arm_late(&w);
         if (w.dirty) {
             tick(&w);
             w.dirty = 0;

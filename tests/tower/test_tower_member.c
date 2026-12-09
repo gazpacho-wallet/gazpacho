@@ -544,7 +544,21 @@ typedef struct scanctx {
     gz_tw_engine *e;
     const uint8_t *root;
     unsigned found_blobs;
+    uint64_t fail_at;   /* this j is not answered (once per fails) */
+    unsigned fails;
 } scanctx;
+
+static int present(void *c, uint64_t j);
+
+/* A whole scan that must complete: the count, *next set. */
+static size_t scan_all(scanctx *sc, uint64_t *found, uint64_t *next)
+{
+    gz_twm_scan_state st;
+    memset(&st, 0, sizeof st);
+    CHECK_EQ(gz_twm_scan(&st, present, sc, found, 64), GZ_TWM_SCAN_DONE);
+    *next = st.next;
+    return st.n;
+}
 
 static int present(void *c, uint64_t j)
 {
@@ -552,6 +566,10 @@ static int present(void *c, uint64_t j)
     gz_tww_msg q;
     const gz_tww_msg *a;
     int ok = 0;
+    if (j == s->fail_at && s->fails) {
+        s->fails--;
+        return -1;   /* refused, or the connection dropped */
+    }
     size_t off = 2;
     unsigned n, i;
     memset(&q, 0, sizeof q);
@@ -624,15 +642,40 @@ static void test_factory_blobs(void)
     sc.e = e;
     sc.root = root;
     sc.found_blobs = 0;
-    CHECK_EQ(gz_twm_scan(present, &sc, found, 64, &next), 3);
+    sc.fail_at = 0;
+    sc.fails = 0;
+    CHECK_EQ(scan_all(&sc, found, &next), 3);
     CHECK(next == 3 && found[0] == 0 && found[2] == 2 && sc.found_blobs == 3);
+    /* a j the tower does not answer stops the scan as incomplete, never as missing (rev2nd196 F2):
+       not answered at j = 2 (present) and again at j = 6 (missing); each time resumed from that j */
+    {
+        gz_twm_scan_state st;
+        memset(&st, 0, sizeof st);
+        sc.found_blobs = 0;
+        sc.fail_at = 2;
+        sc.fails = 3;
+        CHECK_EQ(gz_twm_scan(&st, present, &sc, found, 64), GZ_TWM_SCAN_RETRY);
+        CHECK(st.n == 2 && st.i == 2);
+        CHECK_EQ(gz_twm_scan(&st, present, &sc, found, 64), GZ_TWM_SCAN_RETRY);   /* still not answered */
+        CHECK_EQ(gz_twm_scan(&st, present, &sc, found, 64), GZ_TWM_SCAN_RETRY);
+        CHECK_EQ(gz_twm_scan(&st, present, &sc, found, 64), GZ_TWM_SCAN_DONE);
+        CHECK(st.n == 3 && st.next == 3 && found[2] == 2);
+        memset(&st, 0, sizeof st);
+        sc.fail_at = 6;
+        sc.fails = 1;
+        CHECK_EQ(gz_twm_scan(&st, present, &sc, found, 64), GZ_TWM_SCAN_RETRY);
+        CHECK(st.i == 6 && st.missing == 3);
+        CHECK_EQ(gz_twm_scan(&st, present, &sc, found, 64), GZ_TWM_SCAN_DONE);
+        CHECK(st.n == 3 && st.next == 3 && st.i == 11);
+        sc.fails = 0;
+    }
     /* a stale restore reused j = 1 under a new session: two blobs, both found and decrypted */
     CHECK(gz_twm_session_new(ctx, &s2, tower_key, 1024, rnd, NULL) == 0);
     gz_twm_req_open(ctx, &s2, 3, &q);
     CHECK(rt(e, &q)->kind == GZ_TWW_K_SESSION_OPENED);
     store_fb(e, &s2, root, 1, GZ_TWM_FB_LIVE, 500, NULL, NULL);
     sc.found_blobs = 0;
-    CHECK_EQ(gz_twm_scan(present, &sc, found, 64, &next), 3);
+    CHECK_EQ(scan_all(&sc, found, &next), 3);
     CHECK_EQ(sc.found_blobs, 4);
     /* the gap rule: j 0 to 2 missing then 11 present is not reached (8 consecutive missing stop it) */
     {
@@ -641,7 +684,7 @@ static void test_factory_blobs(void)
         store_fb(e, &s, root2, 11, GZ_TWM_FB_LIVE, 500, NULL, NULL);
         sc.root = root2;
         sc.found_blobs = 0;
-        CHECK_EQ(gz_twm_scan(present, &sc, found, 64, &next), 0);
+        CHECK_EQ(scan_all(&sc, found, &next), 0);
         CHECK_EQ(next, 0);
         sc.root = root;
     }

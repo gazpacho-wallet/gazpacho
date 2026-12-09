@@ -147,7 +147,7 @@ int gz_tw_serve(gz_tw_engine *e, const gz_tww_msg *q, const uint8_t addr[16], co
     }
     case GZ_TWW_K_BACKUP_READ: {
         collect c;
-        size_t lim = cap < 2 + GZ_TWW_BLOB_MAX ? cap : 2 + GZ_TWW_BLOB_MAX;
+        size_t lim = cap < GZ_TWW_BLOB_MAX ? cap : GZ_TWW_BLOB_MAX;   /* the blobs record's own maximum (rev2nd196 N1) */
         if (!buf || cap < 2) {
             r = GZ_TW_R_BAD_REQUEST;
             break;

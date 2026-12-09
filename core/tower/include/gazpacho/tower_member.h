@@ -102,9 +102,23 @@ int gz_twm_bk_open(const uint8_t root[32], const uint8_t tower_key[33], const ui
                    uint8_t **pt);
 
 /* The read after a restore (2.4, 2.4.1): i (or j) from 0 until 8 consecutive
- * are missing. present(ctx, i): 1 when the tower returned a blob that
- * decrypts. found[] gets each present i; returns the count. */
-size_t gz_twm_scan(int (*present)(void *ctx, uint64_t i), void *ctx, uint64_t *found, size_t cap, uint64_t *next);
+ * are missing. present(ctx, i) answers 1 when the tower returned a blob that
+ * decrypts, 0 when it answered that none is there (or none decrypts), and -1
+ * when it did not answer: refused (rate_limited, shutting_down), a dropped
+ * connection, an answer that does not parse. Not answered is never taken
+ * for missing (rev2nd196 F2): the scan stops and says so, and is resumed
+ * from the same i by calling it again with the same state. Start with a
+ * zeroed state. found[] gets each present i (cap of them; st->n counts all).
+ * Returns GZ_TWM_SCAN_DONE (st->next is the next free i) or
+ * GZ_TWM_SCAN_RETRY (incomplete: the restore is not finished, fail closed). */
+typedef struct gz_twm_scan_state {
+    uint64_t i;          /* the next i to ask */
+    uint64_t missing;    /* consecutive missing so far */
+    uint64_t next;       /* when done: one past the highest present i, or 0 */
+    size_t n;            /* present so far */
+} gz_twm_scan_state;
+enum { GZ_TWM_SCAN_DONE = 0, GZ_TWM_SCAN_RETRY = 1 };
+int gz_twm_scan(gz_twm_scan_state *st, int (*present)(void *ctx, uint64_t i), void *ctx, uint64_t *found, size_t cap);
 
 /* ---------------------------------------------------- sessions, requests */
 

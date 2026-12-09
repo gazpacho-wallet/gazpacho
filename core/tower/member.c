@@ -264,9 +264,22 @@ int gz_twm_bk_open(const uint8_t root[32], const uint8_t tower_key[33], const ui
     return 0;
 }
 
-size_t gz_twm_scan(int (*present)(void *ctx, uint64_t i), void *ctx, uint64_t *found, size_t cap, uint64_t *next)
+int gz_twm_scan(gz_twm_scan_state *st, int (*present)(void *ctx, uint64_t i), void *ctx, uint64_t *found, size_t cap)
 {
-    return gz_tw_fb_scan(present, ctx, found, cap, next);
+    while (st->missing < GZ_TW_FB_GAP) {
+        int r = present(ctx, st->i);
+        if (r < 0) return GZ_TWM_SCAN_RETRY;   /* not answered: never counted as missing */
+        if (r > 0) {
+            if (st->n < cap) found[st->n] = st->i;
+            st->n++;
+            st->next = st->i + 1;
+            st->missing = 0;
+        } else {
+            st->missing++;
+        }
+        st->i++;
+    }
+    return GZ_TWM_SCAN_DONE;
 }
 
 /* ---------------------------------------------------------------- sessions */
@@ -665,9 +678,11 @@ uint32_t gz_twm_watch_by(uint32_t watch_by, const uint32_t *retain, size_t n)
 {
     size_t i;
     uint32_t w = watch_by;
+    int have = watch_by != 0;   /* 0 is "none", never a date: a candidate of 0 is kept as such (rev2nd196 F4) */
     for (i = 0; i < n; i++) {
         uint32_t c = retain[i] > 144 ? retain[i] - 144 : 0;
-        if (w == 0 || c < w) w = c;
+        if (!have || c < w) w = c;
+        have = 1;
     }
     return w;
 }

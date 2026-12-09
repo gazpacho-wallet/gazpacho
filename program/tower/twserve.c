@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 #include <arpa/inet.h>
 #include <errno.h>
+#include <poll.h>
 #include <netinet/in.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -98,6 +99,8 @@ typedef struct conn_t {
     gz_twl link;
     uint8_t addr[16], prefix[16];
     pthread_t th;
+    int fd;            /* the accepted socket, the link's from the thread's start */
+    uint8_t key[16];   /* what the caps and the rate limit count: the address, or an IPv6 /64 */
     int live;          /* the thread runs */
     int done;          /* the thread finished: may be joined */
 } conn_t;
@@ -119,6 +122,8 @@ struct gz_twsrv {
     size_t nc;
     gz_twrl *rl;
     unsigned long served, limited, refused;
+    void (*on_store)(void *ctx, const uint8_t loc[16]);
+    void *on_store_ctx;
 };
 
 static void srvlog(struct gz_twsrv *s, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
@@ -133,33 +138,44 @@ static void srvlog(struct gz_twsrv *s, const char *fmt, ...)
     s->log(b);
 }
 
-static void peer_of(int fd, uint8_t addr[16], uint8_t prefix[16])
+static void peer_of(int fd, uint8_t addr[16], uint8_t prefix[16], uint8_t key[16])
 {
     struct sockaddr_storage ss;
     socklen_t sl = sizeof ss;
     memset(addr, 0, 16);
     memset(prefix, 0, 16);
+    memset(key, 0, 16);
     if (getpeername(fd, (struct sockaddr *)&ss, &sl)) return;
     if (ss.ss_family == AF_INET) {
         const struct sockaddr_in *a = (const struct sockaddr_in *)&ss;
         addr[10] = addr[11] = 0xff;
         memcpy(addr + 12, &a->sin_addr, 4);
         memcpy(prefix, addr, 15);   /* the /24 */
+        memcpy(key, addr, 16);
     } else if (ss.ss_family == AF_INET6) {
         const struct sockaddr_in6 *a = (const struct sockaddr_in6 *)&ss;
         memcpy(addr, &a->sin6_addr, 16);
         memcpy(prefix, addr, 6);    /* the /48 */
+        /* one IPv6 holder has a whole /64: the caps count it as one address (rev2nd196 F1) */
+        if (addr[0] == 0 && addr[1] == 0 && addr[2] == 0 && addr[3] == 0 && addr[4] == 0 && addr[5] == 0 &&
+            addr[6] == 0 && addr[7] == 0 && addr[8] == 0 && addr[9] == 0 && addr[10] == 0xff && addr[11] == 0xff)
+            memcpy(key, addr, 16);  /* an IPv4-mapped address: as IPv4 */
+        else
+            memcpy(key, addr, 8);
     }
 }
 
-static unsigned conns_from(struct gz_twsrv *s, const uint8_t addr[16])
+static unsigned conns_from(struct gz_twsrv *s, const uint8_t key[16])
 {
     size_t i;
     unsigned n = 0;
     for (i = 0; i < s->nc; i++)
-        if (s->c[i]->live && !memcmp(s->c[i]->addr, addr, 16)) n++;
+        if (s->c[i]->live && !memcmp(s->c[i]->key, key, 16)) n++;
     return n;
 }
+
+static int any_member(const uint8_t key[33], void *ctx);
+static void fill(void *ctx, uint8_t *out, size_t len);
 
 static void *serve_conn(void *arg)
 {
@@ -168,14 +184,28 @@ static void *serve_conn(void *arg)
     unsigned requests = 0, opens = 0;
     uint8_t *blobs = malloc(2 + GZ_TWW_BLOB_MAX);
     const gz_tw_terms *t = gz_tw_engine_terms(s->e);
+    gz_net_random_t rnd = {fill, NULL};
+    gz_conn_limits_t lim;
+    gz_conn_default_limits(&lim);
+    lim.handshake_ms = s->lim.handshake_ms;
+    lim.recv_ms = s->lim.idle_ms;
+    lim.send_ms = s->lim.idle_ms;
+    /* the handshake runs here, in the connection's own thread: a silent socket holds only its own slot */
+    if (gz_conn_accept_fd(&c->link.c, c->fd, s->secp, s->secret, rnd, &lim, any_member, NULL) != GZ_CONN_OK) {
+        pthread_mutex_lock(&s->mu);
+        c->fd = -1;   /* closed already: a stop must not shut down a descriptor reused since */
+        pthread_mutex_unlock(&s->mu);
+        goto out;
+    }
     if (!blobs || gz_twl_hello(&c->link, s->network)) goto out;
     while (!s->stop) {
         gz_tww_msg q, a;
         int allowed;
         if (gz_twl_recv(&c->link, &q)) break;
-        requests++;
+        requests += 1 + c->link.ignored;   /* pings and other types count against the connection (rev2nd196 F5) */
+        c->link.ignored = 0;
         pthread_mutex_lock(&s->mu);
-        allowed = gz_twrl_allow(s->rl, c->addr, now_ms());
+        allowed = gz_twrl_allow(s->rl, c->key, now_ms());
         pthread_mutex_unlock(&s->mu);
         if (!allowed || requests > s->lim.per_conn_requests ||
             (q.kind == GZ_TWW_K_SESSION_OPEN && ++opens > t->max_sessions_per_connection)) {
@@ -187,6 +217,9 @@ static void *serve_conn(void *arg)
         } else {
             pthread_mutex_lock(s->elock);
             gz_tw_serve(s->e, &q, c->addr, c->prefix, &a, blobs, 2 + GZ_TWW_BLOB_MAX);
+            if (q.kind == GZ_TWW_K_STORE && a.kind == GZ_TWW_K_STORED && q.blob_kind == GZ_TW_BLOB_STATE &&
+                s->on_store)
+                s->on_store(s->on_store_ctx, q.locator);   /* still under the engine lock */
             pthread_mutex_unlock(s->elock);
             pthread_mutex_lock(&s->mu);
             s->served++;
@@ -243,35 +276,31 @@ static void reap(struct gz_twsrv *s)
 static void *acceptor(void *arg)
 {
     struct gz_twsrv *s = arg;
-    gz_net_random_t rnd = {fill, NULL};
     while (!s->stop) {
-        conn_t *c = calloc(1, sizeof *c);
-        gz_conn_limits_t lim;
-        gz_conn_err_t r;
-        int ok;
-        if (!c || gz_twl_init(&c->link)) {
-            free(c);
-            sleep(1);
+        struct pollfd pf = {s->lfd, POLLIN, 0};
+        conn_t *c;
+        int fd, ok;
+        if (poll(&pf, 1, 500) <= 0) {   /* wake to see a stop */
+            pthread_mutex_lock(&s->mu);
+            reap(s);
+            pthread_mutex_unlock(&s->mu);
             continue;
         }
-        gz_conn_default_limits(&lim);
-        lim.accept_ms = 500;   /* wake to see a stop */
-        lim.handshake_ms = s->lim.handshake_ms;
-        lim.recv_ms = s->lim.idle_ms;
-        lim.send_ms = s->lim.idle_ms;
-        r = gz_conn_accept(&c->link.c, s->lfd, s->secp, s->secret, rnd, &lim, any_member, NULL);
-        pthread_mutex_lock(&s->mu);
-        reap(s);
-        pthread_mutex_unlock(&s->mu);
-        if (r != GZ_CONN_OK) {
-            gz_twl_close(&c->link);
+        fd = accept4(s->lfd, NULL, NULL, SOCK_CLOEXEC | SOCK_NONBLOCK);
+        if (fd < 0) continue;
+        c = calloc(1, sizeof *c);
+        if (!c || gz_twl_init(&c->link)) {
             free(c);
+            close(fd);
             continue;
         }
         c->srv = s;
-        peer_of(c->link.c.fd, c->addr, c->prefix);
+        c->fd = fd;
+        peer_of(fd, c->addr, c->prefix, c->key);
+        /* the caps apply to the raw socket, before any handshake (rev2nd196 F1) */
         pthread_mutex_lock(&s->mu);
-        ok = s->nc < s->lim.max_conns && conns_from(s, c->addr) < s->lim.max_conns_per_addr;
+        reap(s);
+        ok = s->nc < s->lim.max_conns && conns_from(s, c->key) < s->lim.max_conns_per_addr;
         if (ok) {
             conn_t **n = realloc(s->c, (s->nc + 1) * sizeof *n);
             ok = n != NULL;
@@ -289,6 +318,7 @@ static void *acceptor(void *arg)
         if (!ok) s->refused++;
         pthread_mutex_unlock(&s->mu);
         if (!ok) {
+            close(fd);
             gz_twl_close(&c->link);
             free(c);
         }
@@ -334,6 +364,14 @@ gz_twsrv *gz_twsrv_start(const char *host, uint16_t port, const uint8_t secret[3
     return s;
 }
 
+void gz_twsrv_on_store(gz_twsrv *s, void (*fn)(void *ctx, const uint8_t loc[16]), void *ctx)
+{
+    pthread_mutex_lock(s->elock);
+    s->on_store = fn;
+    s->on_store_ctx = ctx;
+    pthread_mutex_unlock(s->elock);
+}
+
 uint16_t gz_twsrv_port(const gz_twsrv *s)
 {
     return s->port;
@@ -356,7 +394,7 @@ void gz_twsrv_stop(gz_twsrv *s)
     pthread_join(s->acceptor, NULL);
     pthread_mutex_lock(&s->mu);
     for (i = 0; i < s->nc; i++)
-        if (s->c[i]->live) shutdown(s->c[i]->link.c.fd, SHUT_RDWR);   /* wakes the reader */
+        if (s->c[i]->live && s->c[i]->fd >= 0) shutdown(s->c[i]->fd, SHUT_RDWR);   /* wakes the reader */
     pthread_mutex_unlock(&s->mu);
     for (;;) {
         int left;

@@ -15,6 +15,7 @@ typedef struct gz_twl {
     gz_tww_reasm r;
     uint8_t *in;          /* the last message read (gz_conn's limit) */
     uint8_t *out;         /* a whole message to write */
+    unsigned ignored;     /* pings and other messages skipped by gz_twl_recv, for the caller's budget */
 } gz_twl;
 
 /* The chain hash of a tower network id (1 signet, 2 testnet4, 3 regtest); NULL otherwise. */
@@ -29,7 +30,11 @@ int gz_twl_hello(gz_twl *l, uint8_t network);
 int gz_twl_send(gz_twl *l, const gz_tww_msg *m);
 /* Read until one whole tower message arrives and decode it (pointers into
  * the link's buffers, valid until the next call). Messages of other types,
- * and pings, are skipped; ping is answered. 0, or -1 (close). */
+ * and pings, are skipped (ping is answered) and counted in l->ignored; they
+ * never extend the wait: the first part must arrive within the connection's
+ * recv_ms of the call, and the whole message within recv_ms of its first
+ * part (3.4: no keep-alive; a whole message within 30 s; rev2nd196 F5).
+ * 0, or -1 (close). */
 int gz_twl_recv(gz_twl *l, gz_tww_msg *m);
 
 /* Member side: a fresh random static key per connection (a tower learns

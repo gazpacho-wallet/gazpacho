@@ -18,7 +18,9 @@
  *                                                     a live factory blob (2.4.1)
  *   ended   ROOT_FILE J RETAIN_UNTIL                  its tombstone
  *   scan    ROOT_FILE OUT_DIR                         the seed-only read: j from 0
- *                                                     until 8 in a row are missing
+ *                                                     until 8 in a row are missing;
+ *                                                     "scan=incomplete" (exit 5) when
+ *                                                     the tower stops answering
  *   status                                            the tower's tip and count
  * NETWORK is 1 signet, 2 testnet4, 3 regtest. ROOT_FILE holds the 32-byte
  * backup_root (keys.md 13). store, factory and ended print "reason=N" and,
@@ -164,7 +166,7 @@ static int scan_one(void *c, uint64_t j)
     gz_tww_set(&q, GZ_TWW_R_LOCATOR);
     if (gz_twl_ask(&w->l, &q, &a) || a.kind != GZ_TWW_K_BACKUP_BLOB ||
         gz_tww_blobs_each(a.blobs, a.blobs_len, NULL, NULL) < 0)
-        return 0;
+        return -1;   /* not answered: refused, dropped, or malformed; never "missing" */
     n = (unsigned)(a.blobs[0] << 8 | a.blobs[1]);
     for (i = 0; i < n; i++) {
         size_t len = (size_t)get32(a.blobs + off);
@@ -172,12 +174,12 @@ static int scan_one(void *c, uint64_t j)
         uint8_t *pt;
         if (gz_twm_fb_open(w->root, w->s.tower_key, j, a.blobs + off + 4, len, &fb, &pt) == 0) {
             char path[4096];
-            ok = 1;
+            if (ok == 0) ok = 1;
             printf("j=%llu status=%u factory=", (unsigned long long)j, fb.status);
             hexout(fb.factory_id, 32);
             printf(" held_len=%zu\n", fb.held_len);
             snprintf(path, sizeof path, "%s/held.%llu", w->out_dir, (unsigned long long)j);
-            if (fb.status == GZ_TWM_FB_LIVE && write_file(path, fb.held, fb.held_len)) ok = 0;
+            if (fb.status == GZ_TWM_FB_LIVE && write_file(path, fb.held, fb.held_len)) ok = -1;
             st->printed++;
             sodium_memzero(pt, len - GZ_TW_XNONCE_LEN - GZ_TW_TAG_LEN);
             free(pt);
@@ -185,6 +187,12 @@ static int scan_one(void *c, uint64_t j)
         off += 4 + len;
     }
     return ok;
+}
+
+static int link_open(const wctx *w)
+{
+    uint8_t k[33];
+    return gz_conn_remote_static(&w->l.c, k) == GZ_CONN_OK;
 }
 
 static int w_action(wctx *w, int argc, char **argv)
@@ -246,15 +254,25 @@ static int w_action(wctx *w, int argc, char **argv)
         return r;
     }
     if (argc == 3 && !strcmp(argv[0], "scan")) {
-        uint64_t found[64], next = 0;
-        size_t n;
+        uint64_t found[64];
+        gz_twm_scan_state ss;
         scan_state st;
+        int rc, tries = 0;
         if (load32(argv[1], w->root)) return 2;
         w->out_dir = argv[2];
         st.w = w;
         st.printed = 0;
-        n = gz_twm_scan(scan_one, &st, found, 64, &next);
-        printf("found=%zu next=%llu\n", n, (unsigned long long)next);
+        memset(&ss, 0, sizeof ss);
+        /* a refusal (rate_limited) is waited out and the scan resumed at the same j; an
+           incomplete scan is reported as such, never as a short complete one (2.4.1) */
+        while ((rc = gz_twm_scan(&ss, scan_one, &st, found, 64)) == GZ_TWM_SCAN_RETRY && ++tries <= 12 &&
+               link_open(w))
+            sleep(5);
+        if (rc != GZ_TWM_SCAN_DONE) {
+            printf("scan=incomplete at=%llu found=%zu\n", (unsigned long long)ss.i, ss.n);
+            return 5;
+        }
+        printf("found=%zu next=%llu\n", ss.n, (unsigned long long)ss.next);
         return 0;
     }
     if (argc == 1 && !strcmp(argv[0], "status")) {
