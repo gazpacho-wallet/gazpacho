@@ -299,6 +299,10 @@ class Shim:
     def set_mempool_min(self, sat_vb):
         self.control(mempool_min=sat_vb)
 
+    def refuse_posts(self, on):
+        """Every POST (a broadcast, a package) answered 503 and passed to no node, while on."""
+        self.control(refuse_post=True if on else None)
+
     # -- requests ------------------------------------------------------------
     def request(self, path, body=None, ctype="text/plain"):
         """(status, text, headers) of one GET, or POST when body is given."""

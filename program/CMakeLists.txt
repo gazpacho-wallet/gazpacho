@@ -355,6 +355,12 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_regtest_helpers
     COMMAND ${GZP_PY} ${GZP_T}/regtest_helpers.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/regtest_helpers)
   set_tests_properties(program_regtest_helpers PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+  # SL2-D1 (R2-9, R2-16 without payments): the member's locked watcher against a real chain;
+  # the breach mined while the chain server refuses posts, the penalty sent again the next
+  # block, confirmed to the sat, then recorded in the journal at unlock and checked.
+  add_test(NAME program_locked_regtest
+    COMMAND ${GZP_PY} ${GZP_T}/locked_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/locked_regtest)
+  set_tests_properties(program_locked_regtest PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
   # Slice 1.5 plan, the cases on regtest that need no program switch (S13: a member's chain
   # servers lie about the funding, or one of two hides it); the others join as their pieces land.
   add_test(NAME program_slice15
