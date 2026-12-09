@@ -71,8 +71,9 @@ class Regtest:
     """Our own regtest node and the Esplora look-alike over it (regtest_kit's
     Node and Shim: one node, no peers, the version's own relay floor)."""
 
-    def __init__(self, bindir, work):
-        self.node = regtest_kit.Node(bindir, work, "bitcoind", listen=False)
+    def __init__(self, bindir, work, extra=()):
+        # extra: more bitcoind arguments (program_stuck_funding: a block floor above the funding's rate)
+        self.node = regtest_kit.Node(bindir, work, "bitcoind", listen=False, extra=extra)
         self.bin, self.dir, self.rpc_port, self.proc = bindir, self.node.dir, self.node.rpc_port, self.node.proc
         # GZ_ESPLORA_NO_PACKAGE=1: the look-alike answers 404 at the package paths
         # (program_slice1_nopackage: the program with no package endpoint at all)
@@ -93,9 +94,9 @@ class Regtest:
     def mine(self, n):
         return self.cli("generatetoaddress", str(n), self.miner)
 
-    def pay(self, address, sat):
+    def pay(self, address, sat, fee_rate=0.1):
         txid = self.cli("-rpcwallet=miner", "-named", "sendtoaddress", "address=" + address,
-                        "amount=%.8f" % (sat / 1e8), "fee_rate=0.1")
+                        "amount=%.8f" % (sat / 1e8), "fee_rate=%g" % fee_rate)
         self.mine(1)
         return txid
 

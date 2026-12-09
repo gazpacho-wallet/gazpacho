@@ -5,6 +5,7 @@
 
 #define P2TR_LEN 34
 #define P2TR_DUST 330
+static const gzt_feerate NO_HANDLE = {0};
 /* The funding engine names it GZ_FUND_CHANGE_DUST (core/funding/funding.h). */
 _Static_assert(P2TR_DUST == 330, "GZ_FUND_CHANGE_DUST in core/funding/include/gazpacho/funding.h");
 
@@ -20,7 +21,7 @@ static int coin_before(const gzt_coin *a, const gzt_coin *b) {
    -1 for none. */
 static gzt_err select_coins(const gzt_coin *coins, size_t n_coins, const uint8_t *dest,
                             size_t dest_len, uint64_t amount, gzt_fee_policy fee, long must,
-                            int need_change, gzt_selection *out) {
+                            int need_change, gzt_feerate handle, gzt_selection *out) {
     uint32_t order[GZT_MAX_INPUTS];
     if (!out) return GZT_ERR_ARG;
     memset(out, 0, sizeof *out);
@@ -75,7 +76,9 @@ static gzt_err select_coins(const gzt_coin *coins, size_t n_coins, const uint8_t
         uint64_t fee_nc = gzt_fee_for_vsize(fee.rate, vs_nc);
         uint64_t fee_c = gzt_fee_for_vsize(fee.rate, vs_c);
         if (total < amount + fee_nc) continue;
-        if (total >= amount + fee_c + P2TR_DUST) {
+        /* the change's floor: its dust, or with a handle rate the least that pays a child (H16) */
+        uint64_t least = handle.sat_per_kvb ? gzt_funding_handle_min(handle, vs_c, fee_c) : P2TR_DUST;
+        if (least != UINT64_MAX && total >= amount + fee_c + least) {
             out->has_change = 1;
             out->change = total - amount - fee_c;
             out->fee = fee_c;
@@ -105,10 +108,16 @@ static gzt_err select_coins(const gzt_coin *coins, size_t n_coins, const uint8_t
     return GZT_ERR_FUNDS;
 }
 
+/* prefer_change: a selection with change failed for want of coins (or of
+   inputs); without change is tried next, unless change is required. */
+static int prefer_retry(gzt_err e, int require_change, int prefer_change) {
+    return prefer_change && !require_change && (e == GZT_ERR_FUNDS || e == GZT_ERR_LIMIT);
+}
+
 gzt_err gzt_select_coins(const gzt_coin *coins, size_t n_coins, const uint8_t *dest,
                          size_t dest_len, uint64_t amount, gzt_fee_policy fee,
                          gzt_selection *out) {
-    return select_coins(coins, n_coins, dest, dest_len, amount, fee, -1, 0, out);
+    return select_coins(coins, n_coins, dest, dest_len, amount, fee, -1, 0, NO_HANDLE, out);
 }
 
 void gzt_funding_wipe(gzt_funding *f) {
@@ -172,7 +181,11 @@ static gzt_err build(const secp256k1_context *ctx, const gzw_xprv *master,
             if (coins[i].vout == req->must_vout && memcmp(coins[i].txid, req->must_txid, 32) == 0) must = (long)i;
         if (must < 0) return GZT_ERR_ARG;
     }
-    e = select_coins(coins, n_coins, fs, P2TR_LEN, req->amount, req->fee, must, req->require_change, sel);
+    e = select_coins(coins, n_coins, fs, P2TR_LEN, req->amount, req->fee, must,
+                     req->require_change || req->prefer_change,
+                     req->require_change || req->prefer_change ? req->handle_rate : NO_HANDLE, sel);
+    if (prefer_retry(e, req->require_change, req->prefer_change))
+        e = select_coins(coins, n_coins, fs, P2TR_LEN, req->amount, req->fee, must, 0, NO_HANDLE, sel);
     if (e) return e;
 
     f->priv_net = req->net;
@@ -233,14 +246,43 @@ static gzt_err build(const secp256k1_context *ctx, const gzw_xprv *master,
     return GZT_OK;
 }
 
+/* the factory's script is OP_1 <32 bytes>: only its length counts in a dry run */
+static const uint8_t p2tr[P2TR_LEN] = {0x51, 0x20};
+
 gzt_err gzt_funding_can_plan(const gzt_coin *coins, size_t n_coins, uint64_t amount,
                              gzt_fee_policy fee, gzt_selection *out) {
-    /* the factory's script is OP_1 <32 bytes>: only its length counts here */
-    static const uint8_t p2tr[P2TR_LEN] = {0x51, 0x20};
     if (!out) return GZT_ERR_ARG;
     memset(out, 0, sizeof *out);
     if (coins && n_coins == 0) return GZT_ERR_FUNDS; /* no coins: short, not an argument error */
-    return select_coins(coins, n_coins, p2tr, P2TR_LEN, amount, fee, -1, 1, out);
+    return select_coins(coins, n_coins, p2tr, P2TR_LEN, amount, fee, -1, 1, NO_HANDLE, out);
+}
+
+gzt_err gzt_funding_can_plan_handle(const gzt_coin *coins, size_t n_coins, uint64_t amount,
+                                    gzt_fee_policy fee, int require_change, gzt_feerate handle_rate,
+                                    gzt_selection *out) {
+    gzt_err e;
+    if (!out) return GZT_ERR_ARG;
+    if (coins && n_coins == 0) {   /* no coins: short, not an argument error */
+        memset(out, 0, sizeof *out);
+        return GZT_ERR_FUNDS;
+    }
+    /* first with change at its floor, as the build; then, unless change is required, without */
+    e = select_coins(coins, n_coins, p2tr, P2TR_LEN, amount, fee, -1, 1, handle_rate, out);
+    if (prefer_retry(e, require_change, 1)) e = select_coins(coins, n_coins, p2tr, P2TR_LEN, amount, fee, -1, 0, NO_HANDLE, out);
+    return e;
+}
+
+uint64_t gzt_funding_child_vsize(void) {
+    static const size_t one[1] = {P2TR_LEN};
+    return gzt_keypath_vsize(1, one, 1);
+}
+
+uint64_t gzt_funding_handle_min(gzt_feerate target, uint64_t funding_vsize, uint64_t funding_fee) {
+    uint64_t package;
+    if (funding_vsize > 1000000) return UINT64_MAX;
+    package = gzt_fee_for_vsize(target, funding_vsize + gzt_funding_child_vsize());
+    if (package == UINT64_MAX) return UINT64_MAX;
+    return P2TR_DUST + (package > funding_fee ? package - funding_fee : 0);
 }
 
 gzt_err gzt_funding_build(const secp256k1_context *ctx, const gzw_xprv *master,
