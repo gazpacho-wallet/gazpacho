@@ -292,6 +292,12 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_funding_package
     COMMAND ${GZP_PY} ${GZP_T}/funding_package.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/funding_package)
   set_tests_properties(program_funding_package PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+  # Slice 1.5 P9, S7 runs b, b2, c and d: the host's speed-up handle on fundings (auto at the floor:
+  # its change, which only the host's key spends; the host's child confirms the same txid), and
+  # "never" with no change: the warning reads the higher of two servers' minimum fees and never blocks.
+  add_test(NAME program_stuck_funding
+    COMMAND ${GZP_PY} ${GZP_T}/stuck_funding.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/stuck_funding)
+  set_tests_properties(program_stuck_funding PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
   # Slice 1.5 P6f, S10 part 2's program half: a member with --test-withhold-ack signs and never acks;
   # the host does not fund that attempt and starts again without it, on a new outpoint.
   add_test(NAME program_withhold_ack
@@ -334,11 +340,15 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_regtest_helpers
     COMMAND ${GZP_PY} ${GZP_T}/regtest_helpers.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/regtest_helpers)
   set_tests_properties(program_regtest_helpers PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
-  # Slice 1.5 plan, the cases on regtest that need no program switch (S13: one of a member's
-  # two chain servers hides the funding); the others join as their pieces land.
+  # Slice 1.5 plan, the cases on regtest that need no program switch (S13: a member's chain
+  # servers lie about the funding, or one of two hides it); the others join as their pieces land.
   add_test(NAME program_slice15
     COMMAND ${GZP_PY} ${GZP_T}/slice15.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/slice15)
   set_tests_properties(program_slice15 PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+  # S13's check of its checks: no member reads the lying servers, so no member read is counted there.
+  add_test(NAME program_slice15_blind
+    COMMAND ${GZP_PY} ${GZP_T}/slice15.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/slice15_blind "" --blind)
+  set_tests_properties(program_slice15_blind PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
   # Slice 1.5 plan S12 on regtest (X-2): the package-endpoint probe; a zero-fee version-3 parent
   # refused alone and accepted with its anchor-only child; the host's signed root kickoff sent
   # with its anchor-only child as one package to a 1 sat/vB node. Through gz-chain-test.
