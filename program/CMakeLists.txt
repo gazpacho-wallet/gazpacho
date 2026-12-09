@@ -345,6 +345,15 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_slice15
     COMMAND ${GZP_PY} ${GZP_T}/slice15.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/slice15)
   set_tests_properties(program_slice15 PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+  # Slice 1.5 plan S1 and S4 on regtest (P5): the host's recovery by its command and by itself at each
+  # timeout, killed in the middle, a sweep taken away by a reorganisation, an owed member's output
+  # never spent (H15); every amount from the chain by tools/chain-ledger.py.
+  foreach(case s1 s4 s4_owed)
+    add_test(NAME program_slice15_${case}
+      COMMAND ${GZP_PY} ${GZP_T}/slice15_host.py $<TARGET_FILE:gazpacho-test>
+              ${CMAKE_CURRENT_BINARY_DIR}/slice15_${case} ${case})
+    set_tests_properties(program_slice15_${case} PROPERTIES TIMEOUT 1200 SKIP_RETURN_CODE 77)
+  endforeach()
   # Slice 1.5 plan S12 on regtest (X-2): the package-endpoint probe; a zero-fee version-3 parent
   # refused alone and accepted with its anchor-only child; the host's signed root kickoff sent
   # with its anchor-only child as one package to a 1 sat/vB node. Through gz-chain-test.
