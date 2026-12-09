@@ -739,7 +739,16 @@ typedef struct {
     const uint8_t *round_id;
     uint8_t end;
     int lobby;   /* give the lobby Active */
+    const uint8_t *scope;
+    const gz_outpoint_t *funding;
 } fd_report_arg_t;
+
+/* The member's exit at Live (P4): the plan from the signing engine's records,
+ * in the exit engines' nested bracket, while the lobby still holds its terms. */
+static gz_status_t fd_exit_call(gz_node_t *c, void *a, gz_action_list_t *out)
+{
+    return gz_c_exit_live_scope(c, ((fd_report_arg_t *)a)->scope, ((fd_report_arg_t *)a)->funding, out);
+}
 
 static gz_status_t fd_resolve_call(gz_node_t *c, void *a, gz_action_list_t *out)
 {
@@ -777,6 +786,14 @@ static gz_status_t fd_report(void *ctx, const gz_fund_report_t *rep, gz_action_l
         a.end = rep->kind == GZ_FUND_R_DEAD ? GZ_SIGN_END_DEAD
               : rep->kind == GZ_FUND_R_ABANDONED ? GZ_SIGN_END_ABANDONED : GZ_SIGN_END_LIVE;
         if ((st = fd_nested(c, ENG_SIGN, fd_resolve_call, &a, out)) != GZ_OK) return st;
+    }
+    /* A member's factory Live, or funded late: Live kept with the funding outpoint that went Live, and its
+     * exit plan from the round of that funding (a plan made at an older attempt's ack is made again; review
+     * of #137, H2), before the lobby closes when it is still open (P4; RULE-NODE:EXIT_AT_LIVE). */
+    if ((rep->kind == GZ_FUND_R_LIVE || rep->kind == GZ_FUND_R_FUNDED_LATE) && !c->cfg.host && gz_xs_on(c)) {
+        a.scope = rep->scope;
+        a.funding = &rep->funding;
+        if ((st = fd_nested(c, ENG_EXIT, fd_exit_call, &a, out)) != GZ_OK) return st;
     }
     if (!c->cfg.host && c->sign_on && (st = fd_attention_sweep(c, out)) != GZ_OK) return st;   /* its alert, if it had one */
     if (rep->kind == GZ_FUND_R_LIVE && a.slot >= 0)
