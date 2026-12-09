@@ -2,9 +2,9 @@ name: Deep checks
 # The long checks that do not fit in a pull request's CI: long fuzz runs, the
 # mutation runs split into shards, valgrind and MemorySanitizer on the full
 # test sets, the sanitizer builds with the long tests, and a regtest run
-# against Bitcoin Core 29.1. Started by hand on any branch or commit, and
-# nightly on main. Never required for a merge. How to start it and read the
-# results: docs/notes/ci.md, "Deep checks".
+# against Bitcoin Core 29.1 (the hostile-host suite, ctest -L hostile, included). Started by hand on any branch or commit, and
+# nightly on main, one share of the suites a night. Never required for a
+# merge. How to start it and read the results: docs/notes/ci.md, "Deep checks".
 #
 # Mutation: every tool's mutants, split into shards (select=all, nightly), or
 # only those that act on the lines a branch changed (select=changed, from the
@@ -27,11 +27,24 @@ name: Deep checks
 # run's cache scope, so nothing here restores a cache (MSan's OpenSSL is built
 # in each run and checked by its digest).
 #
-# Runners: the repository's 20 runners are shared with CI, whose 13 required
-# jobs must always find one. One deep run at a time (the concurrency group);
-# within it the suites run one after another (sanitizers and tsan, valgrind
-# and its constant-time job, OpenSSL then msan, fuzz, mutation, regtest), each
-# stage holding at most 5 runners. A pull request's smoke set holds at most 2.
+# Runners: the repository's 20 runners are shared with CI and the merge
+# queue. Within a run the suites run one after another (sanitizers and tsan,
+# valgrind and its constant-time job, OpenSSL then msan, fuzz, mutation,
+# regtest). A stage holds at most 3 runners in the nightly run, 2 in a
+# dispatched run and 1 in a pull request's smoke set.
+#
+# The nightly run is due at 05:17 UTC (00:17 in New York in winter), but
+# GitHub often starts scheduled runs hours late. It runs one share of the
+# suites, chosen by the day it was due (days since 1970-01-01 of the start
+# time less 05:17, modulo 3), whenever it starts:
+#   0: mutation, the signing tool (its 16 long shards);
+#   1: mutation, every other tool (signing-rules, node, net, ...);
+#   2: sanitizers and tsan, valgrind, msan, fuzz and regtest.
+# It first waits, up to an hour, while merge-queue runs wait for a runner.
+# Every job of it stops 6 h 30 min after the plan: a job with under 30
+# minutes left fails at once, saying so, and a running check's time budget
+# ends there (its result says timeout). The mutation shards' order turns by
+# one place every three nights, so no shard is always the one cut short.
 on:
   workflow_dispatch:
     inputs:
@@ -78,7 +91,7 @@ on:
         default: "600"
         type: string
   schedule:
-    - cron: "41 1 * * *"
+    - cron: "17 5 * * *"   # due 05:17 UTC; often started hours late (see "Runners" above)
   pull_request:
     paths:
       - .github/workflows/deep-checks.yml
@@ -88,15 +101,17 @@ on:
 permissions:
   contents: read
 
-# One deep run at a time, across all dispatches and the nightly run: they queue
-# in one group and never cancel a running one. GitHub keeps only one waiting
-# run per group, so a dispatch made while another waits replaces it (the one
-# replaced shows as cancelled). The smoke sets of pull requests queue in a
-# group of their own. A deep run holds at most 5 runners and a smoke set at
-# most 2, so the deep checks never hold more than 7 of the 20, and CI's 13
-# required jobs always find one.
+# Three groups, each one run at a time, never cancelling a running one: the
+# nightly runs, the dispatched runs, and the smoke sets of pull requests. A
+# dispatch never waits behind a nightly run. GitHub keeps only one waiting run
+# per group, so a dispatch made while another dispatch waits replaces it (the
+# one replaced shows as cancelled). A nightly run holds at most 3 runners, a
+# dispatched run 2 and a smoke set 1, so the deep checks never hold more than
+# 6 of the 20, and CI and the merge queue always have 14.
 concurrency:
-  group: ${{ github.event_name == 'pull_request' && 'deep-checks-smoke' || 'deep-checks' }}
+  group: >-
+    ${{ github.event_name == 'pull_request' && 'deep-checks-smoke'
+    || github.event_name == 'schedule' && 'deep-checks-nightly' || 'deep-checks-dispatch' }}
   cancel-in-progress: false
 
 # Every third-party action is pinned to a full commit SHA; the comment names
@@ -105,7 +120,11 @@ jobs:
   plan:
     name: plan
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 75
+    # actions: read, for the nightly run to see whether merge-queue runs wait
+    permissions:
+      contents: read
+      actions: read
     outputs:
       sha: ${{ steps.sha.outputs.sha }}
       suite: ${{ steps.inputs.outputs.suite }}
@@ -116,9 +135,25 @@ jobs:
       run_regtest: ${{ steps.inputs.outputs.run_regtest }}
       fuzz_seconds: ${{ steps.inputs.outputs.fuzz_seconds }}
       par: ${{ steps.inputs.outputs.par }}
+      par1: ${{ steps.inputs.outputs.par1 }}
+      deadline: ${{ steps.inputs.outputs.deadline }}
       mutation: ${{ steps.plan.outputs.mutation }}
       mutation_count: ${{ steps.plan.outputs.mutation_count }}
     steps:
+      - name: Let a waiting merge queue go first (nightly run, 60 min at most)
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A nightly run that GitHub starts late lands in the working day. While
+          # merge-queue runs wait for runners it waits (on this one runner), up
+          # to an hour; then it runs anyway, so no night is lost.
+          for i in $(seq 1 30); do
+            n=$(gh run list -R "$GITHUB_REPOSITORY" --event merge_group --status queued --limit 50 --json databaseId --jq length 2>/dev/null) || n=0
+            [ "$n" -gt 0 ] || { echo "no merge-queue run waits"; exit 0; }
+            echo "$n merge-queue runs wait; checking again in 2 minutes"; sleep 120
+          done
+          echo "::notice::merge-queue runs still waited after an hour; the nightly run starts anyway (3 runners)"
       - name: Check the inputs
         id: inputs
         env:
@@ -132,10 +167,29 @@ jobs:
           BASE: ${{ inputs.base || 'main' }}
           NAMES: ${{ inputs.names || '' }}
         run: |
-          # The smoke set: a short fuzz run, one small mutation tool, regtest; 2 runners at most.
-          if [ "$EVENT" = pull_request ]; then SUITE=smoke; TOOLS=exit; SHARDS=2; FUZZ_SECONDS=30; SELECT=all; NAMES=; PAR=1; else PAR=5; fi
+          # The smoke set: a short fuzz run, one small mutation tool, regtest; 1 runner at a time.
+          DEADLINE=
+          if [ "$EVENT" = pull_request ]; then SUITE=smoke; TOOLS=exit; SHARDS=2; FUZZ_SECONDS=30; SELECT=all; NAMES=; PAR=1
+          elif [ "$EVENT" = schedule ]; then
+            # The nightly run: 3 runners, one share of the suites, 6 h 30 min at most.
+            # GitHub often starts it hours late (8 to 11 h, once 22 h), so the
+            # share is that of the day the run was due: the day of (now - 05:17),
+            # and the deadline counts from the start, not from the clock.
+            PAR=3; SHARDS=0; FUZZ_SECONDS=600; SELECT=all; NAMES=
+            now=$(date -u +%s)
+            due=$(( now - (5 * 3600 + 17 * 60) ))
+            night=$(( due / 86400 % 3 ))
+            DEADLINE=$(( now + 390 * 60 ))
+            case $night in
+              0) SUITE=mutation; TOOLS=signing ;;
+              1) SUITE=mutation; TOOLS=except-signing ;;   # the helper's table less signing; see Mutation shards
+              *) SUITE=checks; TOOLS=all ;;
+            esac
+            echo "NIGHT=$night" >> "$GITHUB_ENV"; echo "CYCLE=$(( due / 86400 / 3 ))" >> "$GITHUB_ENV"
+            echo "Nightly run due $(date -u -d "@$due" +%F), started $(date -u +%H:%M) UTC: night $night of 3, suite $SUITE, tools $TOOLS; every job stops at $(date -u -d "@$DEADLINE" +%H:%M) UTC" >> "$GITHUB_STEP_SUMMARY"
+          else PAR=2; fi
           echo "$REF" | grep -Eqx '[A-Za-z0-9][A-Za-z0-9._/-]{0,199}' || { echo "::error::bad ref: $REF"; exit 1; }
-          echo "$SUITE" | grep -Eqx 'all|smoke|fuzz|mutation|valgrind|msan|sanitizers|regtest' || { echo "::error::bad suite: $SUITE"; exit 1; }
+          echo "$SUITE" | grep -Eqx 'all|smoke|checks|fuzz|mutation|valgrind|msan|sanitizers|regtest' || { echo "::error::bad suite: $SUITE"; exit 1; }
           echo "$TOOLS" | grep -Eqx '[a-z0-9,-]{1,200}' || { echo "::error::bad tools: $TOOLS"; exit 1; }
           echo "$SHARDS" | grep -Eqx '[0-9]{1,2}' && [ "$SHARDS" -le 16 ] || { echo "::error::shards must be 0 to 16"; exit 1; }
           echo "$FUZZ_SECONDS" | grep -Eqx '[0-9]{1,5}' && [ "$FUZZ_SECONDS" -ge 10 ] && [ "$FUZZ_SECONDS" -le 18000 ] \
@@ -153,12 +207,15 @@ jobs:
           for x in fuzz mutation valgrind msan sanitizers regtest; do
             case "$SUITE:$x" in
               all:*|"$x:$x"|smoke:fuzz|smoke:mutation|smoke:regtest) echo "run_$x=true" ;;
+              checks:fuzz|checks:valgrind|checks:msan|checks:sanitizers|checks:regtest) echo "run_$x=true" ;;
               *) echo "run_$x=false" ;;
             esac
           done >> "$GITHUB_OUTPUT"
           {
             echo "ref=$REF"; echo "suite=$SUITE"; echo "tools=$TOOLS"; echo "shards=$SHARDS"; echo "fuzz_seconds=$FUZZ_SECONDS"
             echo "select=$SELECT"; echo "base=$BASE"; echo "names=$NAMES"; echo "par=$PAR"
+            # A stage that pairs a matrix with a single job gives the matrix one runner less.
+            echo "par1=$(( PAR > 1 ? PAR - 1 : 1 ))"; echo "deadline=$DEADLINE"
           } >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -203,6 +260,15 @@ jobs:
           NAMES: ${{ steps.inputs.outputs.names }}
         run: |
           mkdir -p "$RUNNER_TEMP/selection"
+          if [ "$RUN" = true ] && [ "$TOOLS" = except-signing ]; then
+            # Every mutation tool but signing, read from the helper's own table,
+            # so a tool added there is in the nightly run too.
+            TOOLS=$(python3 -I -c 'import importlib.util as u, sys
+          s = u.spec_from_file_location("deep_checks", sys.argv[1]); m = u.module_from_spec(s); s.loader.exec_module(m)
+          print(",".join(t for t in m.TOOLS if t != "signing"))' ci/tools/deep-checks.py) \
+              && echo "$TOOLS" | grep -Eqx '[a-z0-9,-]{1,200}' || { echo "::error::cannot list the mutation tools"; exit 1; }
+            echo "Mutation tools: $TOOLS" >> "$GITHUB_STEP_SUMMARY"
+          fi
           if [ "$RUN" = true ]; then
             a=(--tools "$TOOLS" --shards "$SHARDS" --select "$SELECT" --selection "$RUNNER_TEMP/selection/selection.json")
             if [ "$SELECT" = changed ]; then
@@ -213,7 +279,22 @@ jobs:
               a+=(--base "$mb")
             fi
             if [ "$SELECT" = names ]; then a+=(--names "$NAMES"); fi
-            python3 -I ci/tools/deep-checks.py plan src "${a[@]}"
+            if [ -n "${CYCLE:-}" ]; then
+              # Nightly: the matrix order turns by one place per cycle of three
+              # nights, so the shards that run last (with the least time left) are
+              # not always the same ones. The list check stays first.
+              GITHUB_OUTPUT="$RUNNER_TEMP/plan-out" python3 -I ci/tools/deep-checks.py plan src "${a[@]}"
+              python3 -I -c 'import json, sys
+          out, cycle = sys.argv[1], int(sys.argv[2])
+          kv = dict(l.rstrip("\n").split("=", 1) for l in open(out) if "=" in l)
+          inc = json.loads(kv["mutation"])["include"]
+          head, rest = [m for m in inc if m["tool"] == "lists"], [m for m in inc if m["tool"] != "lists"]
+          k = cycle % len(rest) if rest else 0
+          kv["mutation"] = json.dumps({"include": head + rest[k:] + rest[:k]}, separators=(",", ":"))
+          sys.stdout.write("".join("%s=%s\n" % i for i in kv.items()))' "$RUNNER_TEMP/plan-out" "$CYCLE" >> "$GITHUB_OUTPUT"
+            else
+              python3 -I ci/tools/deep-checks.py plan src "${a[@]}"
+            fi
           else
             echo 'mutation={"include":[]}' >> "$GITHUB_OUTPUT"
             echo "mutation_count=0" >> "$GITHUB_OUTPUT"
@@ -239,6 +320,16 @@ jobs:
       targets: ${{ steps.list.outputs.targets }}
       count: ${{ steps.list.outputs.count }}
     steps:
+      - name: The nightly run's deadline (6 h 30 min from its start)
+        env:
+          DEADLINE: ${{ needs.plan.outputs.deadline }}
+        run: |
+          echo "$DEADLINE" | grep -Eqx '[0-9]*' || { echo "::error::bad deadline: $DEADLINE"; exit 1; }
+          echo "GZ_DEADLINE=$DEADLINE" >> "$GITHUB_ENV"
+          [ -n "$DEADLINE" ] || exit 0
+          left=$(( (DEADLINE - $(date -u +%s)) / 60 ))
+          echo "$left minutes left before the nightly run's deadline"
+          [ "$left" -ge 30 ] || { echo "::error::the nightly run's deadline is near ($left min left): this job does not start"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.plan.outputs.sha }}
@@ -251,6 +342,7 @@ jobs:
           -DCMAKE_C_FLAGS="-fsanitize=fuzzer-no-link,address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer"
           -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
       - name: Build
+        timeout-minutes: 45
         run: cmake --build build -j
       - name: List the fuzz targets
         id: list
@@ -280,6 +372,16 @@ jobs:
       matrix:
         target: ${{ fromJSON(needs.fuzz-build.outputs.targets) }}
     steps:
+      - name: The nightly run's deadline (6 h 30 min from its start)
+        env:
+          DEADLINE: ${{ needs.plan.outputs.deadline }}
+        run: |
+          echo "$DEADLINE" | grep -Eqx '[0-9]*' || { echo "::error::bad deadline: $DEADLINE"; exit 1; }
+          echo "GZ_DEADLINE=$DEADLINE" >> "$GITHUB_ENV"
+          [ -n "$DEADLINE" ] || exit 0
+          left=$(( (DEADLINE - $(date -u +%s)) / 60 ))
+          echo "$left minutes left before the nightly run's deadline"
+          [ "$left" -ge 30 ] || { echo "::error::the nightly run's deadline is near ($left min left): this job does not start"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.plan.outputs.sha }}
@@ -307,7 +409,8 @@ jobs:
           if [ -d "fuzz/corpus/$name" ]; then cp -R "fuzz/corpus/$name/." "$corpus/"; fi
           [ -x /usr/lib/llvm-18/bin/llvm-symbolizer ] && export ASAN_SYMBOLIZER_PATH=/usr/lib/llvm-18/bin/llvm-symbolizer
           cd "$RUNNER_TEMP"
-          python3 -I "$GITHUB_WORKSPACE/.deep-ci/tools/deep-checks.py" run "$TARGET" "$out" --budget 320 -- \
+          b=320; d=${GZ_DEADLINE:-}; [ -z "$d" ] || { l=$(( (d - $(date -u +%s)) / 60 )); [ "$l" -ge "$b" ] || b=$(( l > 1 ? l : 1 )); }   # the nightly deadline
+          python3 -I "$GITHUB_WORKSPACE/.deep-ci/tools/deep-checks.py" run "$TARGET" "$out" --budget "$b" -- \
             "$GITHUB_WORKSPACE/$bin" -max_total_time="$SECONDS_EACH" -timeout=10 -rss_limit_mb=2048 \
             -print_final_stats=1 -artifact_prefix="$out/" "$corpus"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -330,6 +433,16 @@ jobs:
       max-parallel: ${{ fromJSON(needs.plan.outputs.par) }}   # the run's runner budget (see concurrency)
       matrix: ${{ fromJSON(needs.plan.outputs.mutation) }}
     steps:
+      - name: The nightly run's deadline (6 h 30 min from its start)
+        env:
+          DEADLINE: ${{ needs.plan.outputs.deadline }}
+        run: |
+          echo "$DEADLINE" | grep -Eqx '[0-9]*' || { echo "::error::bad deadline: $DEADLINE"; exit 1; }
+          echo "GZ_DEADLINE=$DEADLINE" >> "$GITHUB_ENV"
+          [ -n "$DEADLINE" ] || exit 0
+          left=$(( (DEADLINE - $(date -u +%s)) / 60 ))
+          echo "$left minutes left before the nightly run's deadline"
+          [ "$left" -ge 30 ] || { echo "::error::the nightly run's deadline is near ($left min left): this job does not start"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.plan.outputs.sha }}
@@ -363,7 +476,8 @@ jobs:
           OF: ${{ matrix.of }}
         run: |
           rc=0
-          python3 -I ci/tools/deep-checks.py mutate src "$TOOL" "$SHARD" "$OF" "$RUNNER_TEMP/out" --budget 335 --jobs "$(nproc)" \
+          b=335; d=${GZ_DEADLINE:-}; [ -z "$d" ] || { l=$(( (d - $(date -u +%s)) / 60 )); [ "$l" -ge "$b" ] || b=$(( l > 1 ? l : 1 )); }   # the nightly deadline
+          python3 -I ci/tools/deep-checks.py mutate src "$TOOL" "$SHARD" "$OF" "$RUNNER_TEMP/out" --budget "$b" --jobs "$(nproc)" \
             --selection "$RUNNER_TEMP/selection/selection.json" || rc=$?
           if [ "$rc" -eq 3 ] && [ "$EVENT" = pull_request ]; then
             echo "::notice::$TOOL shard $SHARD: surviving mutants only (listed in the summary)"
@@ -387,12 +501,22 @@ jobs:
     timeout-minutes: 355
     strategy:
       fail-fast: false
-      max-parallel: 4   # with valgrind-ctime, the run's budget of 5 (see concurrency)
+      max-parallel: ${{ fromJSON(needs.plan.outputs.par1) }}   # with valgrind-ctime, the run's runner budget (see concurrency)
       matrix:
         shard: [0, 1, 2, 3, 4, 5]
     env:
       OF: 6
     steps:
+      - name: The nightly run's deadline (6 h 30 min from its start)
+        env:
+          DEADLINE: ${{ needs.plan.outputs.deadline }}
+        run: |
+          echo "$DEADLINE" | grep -Eqx '[0-9]*' || { echo "::error::bad deadline: $DEADLINE"; exit 1; }
+          echo "GZ_DEADLINE=$DEADLINE" >> "$GITHUB_ENV"
+          [ -n "$DEADLINE" ] || exit 0
+          left=$(( (DEADLINE - $(date -u +%s)) / 60 ))
+          echo "$left minutes left before the nightly run's deadline"
+          [ "$left" -ge 30 ] || { echo "::error::the nightly run's deadline is near ($left min left): this job does not start"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.plan.outputs.sha }}
@@ -409,6 +533,7 @@ jobs:
       - name: Configure
         run: cmake -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DGZW_BREAK_CHECKS=OFF
       - name: Build
+        timeout-minutes: 45
         run: cmake --build build -j
       - name: This shard's tests under memcheck, full arguments (CI runs reduced ones)
         env:
@@ -416,7 +541,8 @@ jobs:
         run: |
           re=$(python3 -I .deep-ci/tools/deep-checks.py tests build "$SHARD" "$OF" --compiled)
           if [ -z "$re" ]; then echo "no compiled tests in this shard"; exit 0; fi
-          python3 -I .deep-ci/tools/deep-checks.py run "valgrind $((SHARD + 1))/$OF" "$RUNNER_TEMP/out" --budget 320 -- \
+          b=320; d=${GZ_DEADLINE:-}; [ -z "$d" ] || { l=$(( (d - $(date -u +%s)) / 60 )); [ "$l" -ge "$b" ] || b=$(( l > 1 ? l : 1 )); }   # the nightly deadline
+          python3 -I .deep-ci/tools/deep-checks.py run "valgrind $((SHARD + 1))/$OF" "$RUNNER_TEMP/out" --budget "$b" -- \
             python3 -I tools/valgrind-tests.py build --include "$re"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -435,6 +561,16 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 200
     steps:
+      - name: The nightly run's deadline (6 h 30 min from its start)
+        env:
+          DEADLINE: ${{ needs.plan.outputs.deadline }}
+        run: |
+          echo "$DEADLINE" | grep -Eqx '[0-9]*' || { echo "::error::bad deadline: $DEADLINE"; exit 1; }
+          echo "GZ_DEADLINE=$DEADLINE" >> "$GITHUB_ENV"
+          [ -n "$DEADLINE" ] || exit 0
+          left=$(( (DEADLINE - $(date -u +%s)) / 60 ))
+          echo "$left minutes left before the nightly run's deadline"
+          [ "$left" -ge 30 ] || { echo "::error::the nightly run's deadline is near ($left min left): this job does not start"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.plan.outputs.sha }}
@@ -451,10 +587,12 @@ jobs:
       - name: Configure
         run: cmake -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DGZW_BREAK_CHECKS=OFF
       - name: Build
+        timeout-minutes: 45
         run: cmake --build build -j
       - name: Storage, signing and signer constant-time checks
         run: |
-          python3 -I .deep-ci/tools/deep-checks.py run "valgrind constant time" "$RUNNER_TEMP/out" --budget 170 -- \
+          b=170; d=${GZ_DEADLINE:-}; [ -z "$d" ] || { l=$(( (d - $(date -u +%s)) / 60 )); [ "$l" -ge "$b" ] || b=$(( l > 1 ? l : 1 )); }   # the nightly deadline
+          python3 -I .deep-ci/tools/deep-checks.py run "valgrind constant time" "$RUNNER_TEMP/out" --budget "$b" -- \
             ctest --test-dir build -R '^(storage|signing|signer)_ctime$' --output-on-failure --no-tests=error --timeout 7200
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -483,6 +621,16 @@ jobs:
       OPENSSL_VERSION: 3.0.22
       OPENSSL_SHA256: 67ebca7e50d17383028045486653492195b83db95f8558709701bb47b5c1ef81
     steps:
+      - name: The nightly run's deadline (6 h 30 min from its start)
+        env:
+          DEADLINE: ${{ needs.plan.outputs.deadline }}
+        run: |
+          echo "$DEADLINE" | grep -Eqx '[0-9]*' || { echo "::error::bad deadline: $DEADLINE"; exit 1; }
+          echo "GZ_DEADLINE=$DEADLINE" >> "$GITHUB_ENV"
+          [ -n "$DEADLINE" ] || exit 0
+          left=$(( (DEADLINE - $(date -u +%s)) / 60 ))
+          echo "$left minutes left before the nightly run's deadline"
+          [ "$left" -ge 30 ] || { echo "::error::the nightly run's deadline is near ($left min left): this job does not start"; exit 1; }
       - name: Install dependencies
         run: sudo apt-get update && sudo apt-get install -y clang-18 libclang-rt-18-dev
       - name: Build OpenSSL with MemorySanitizer
@@ -519,13 +667,23 @@ jobs:
     timeout-minutes: 300
     strategy:
       fail-fast: false
-      max-parallel: 5   # the run's runner budget (see concurrency)
+      max-parallel: ${{ fromJSON(needs.plan.outputs.par) }}   # the run's runner budget (see concurrency)
       matrix:
         shard: [0, 1, 2, 3, 4]
     env:
       CC: clang-18
       OF: 5
     steps:
+      - name: The nightly run's deadline (6 h 30 min from its start)
+        env:
+          DEADLINE: ${{ needs.plan.outputs.deadline }}
+        run: |
+          echo "$DEADLINE" | grep -Eqx '[0-9]*' || { echo "::error::bad deadline: $DEADLINE"; exit 1; }
+          echo "GZ_DEADLINE=$DEADLINE" >> "$GITHUB_ENV"
+          [ -n "$DEADLINE" ] || exit 0
+          left=$(( (DEADLINE - $(date -u +%s)) / 60 ))
+          echo "$left minutes left before the nightly run's deadline"
+          [ "$left" -ge 30 ] || { echo "::error::the nightly run's deadline is near ($left min left): this job does not start"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.plan.outputs.sha }}
@@ -560,6 +718,7 @@ jobs:
           -DSECP256K1_ASM=OFF
           -DOPENSSL_ROOT_DIR="$HOME/openssl-msan" -DOPENSSL_USE_STATIC_LIBS=TRUE
       - name: Build
+        timeout-minutes: 45
         run: cmake --build build -j
       - name: This shard's tests
         env:
@@ -567,7 +726,8 @@ jobs:
         run: |
           re=$(python3 -I .deep-ci/tools/deep-checks.py tests build "$SHARD" "$OF")
           if [ -z "$re" ]; then echo "no tests in this shard"; exit 0; fi
-          python3 -I .deep-ci/tools/deep-checks.py run "msan $((SHARD + 1))/$OF" "$RUNNER_TEMP/out" --budget 260 -- \
+          b=260; d=${GZ_DEADLINE:-}; [ -z "$d" ] || { l=$(( (d - $(date -u +%s)) / 60 )); [ "$l" -ge "$b" ] || b=$(( l > 1 ? l : 1 )); }   # the nightly deadline
+          python3 -I .deep-ci/tools/deep-checks.py run "msan $((SHARD + 1))/$OF" "$RUNNER_TEMP/out" --budget "$b" -- \
             ctest --test-dir build --output-on-failure --timeout 7200 -j "$(nproc)" -R "$re"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -586,13 +746,23 @@ jobs:
     timeout-minutes: 300
     strategy:
       fail-fast: false
-      max-parallel: 4   # with tsan, the run's budget of 5 (see concurrency)
+      max-parallel: ${{ fromJSON(needs.plan.outputs.par1) }}   # with tsan, the run's runner budget (see concurrency)
       matrix:
         compiler: [gcc, clang]
         shard: [0, 1, 2]
     env:
       OF: 3
     steps:
+      - name: The nightly run's deadline (6 h 30 min from its start)
+        env:
+          DEADLINE: ${{ needs.plan.outputs.deadline }}
+        run: |
+          echo "$DEADLINE" | grep -Eqx '[0-9]*' || { echo "::error::bad deadline: $DEADLINE"; exit 1; }
+          echo "GZ_DEADLINE=$DEADLINE" >> "$GITHUB_ENV"
+          [ -n "$DEADLINE" ] || exit 0
+          left=$(( (DEADLINE - $(date -u +%s)) / 60 ))
+          echo "$left minutes left before the nightly run's deadline"
+          [ "$left" -ge 30 ] || { echo "::error::the nightly run's deadline is near ($left min left): this job does not start"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.plan.outputs.sha }}
@@ -618,6 +788,7 @@ jobs:
             cmake -B build -DCMAKE_BUILD_TYPE=Release -DGZ_SANITIZE=ON -DGZ_WERROR=ON -DGZ_INTEROP_PY=ON -DGZ_LONG_TESTS=ON
           fi
       - name: Build
+        timeout-minutes: 45
         run: cmake --build build -j
       - name: This shard's tests (slow and long ones included)
         env:
@@ -626,7 +797,8 @@ jobs:
         run: |
           re=$(python3 -I .deep-ci/tools/deep-checks.py tests build "$SHARD" "$OF")
           if [ -z "$re" ]; then echo "no tests in this shard"; exit 0; fi
-          python3 -I .deep-ci/tools/deep-checks.py run "$COMPILER ASan+UBSan $((SHARD + 1))/$OF" "$RUNNER_TEMP/out" --budget 260 -- \
+          b=260; d=${GZ_DEADLINE:-}; [ -z "$d" ] || { l=$(( (d - $(date -u +%s)) / 60 )); [ "$l" -ge "$b" ] || b=$(( l > 1 ? l : 1 )); }   # the nightly deadline
+          python3 -I .deep-ci/tools/deep-checks.py run "$COMPILER ASan+UBSan $((SHARD + 1))/$OF" "$RUNNER_TEMP/out" --budget "$b" -- \
             ctest --test-dir build --output-on-failure --timeout 7200 -j "$(nproc)" -R "$re"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -643,6 +815,16 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
+      - name: The nightly run's deadline (6 h 30 min from its start)
+        env:
+          DEADLINE: ${{ needs.plan.outputs.deadline }}
+        run: |
+          echo "$DEADLINE" | grep -Eqx '[0-9]*' || { echo "::error::bad deadline: $DEADLINE"; exit 1; }
+          echo "GZ_DEADLINE=$DEADLINE" >> "$GITHUB_ENV"
+          [ -n "$DEADLINE" ] || exit 0
+          left=$(( (DEADLINE - $(date -u +%s)) / 60 ))
+          echo "$left minutes left before the nightly run's deadline"
+          [ "$left" -ge 30 ] || { echo "::error::the nightly run's deadline is near ($left min left): this job does not start"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.plan.outputs.sha }}
@@ -662,7 +844,7 @@ jobs:
     needs: [plan, mutation]   # last, so the run never holds more than its budget
     if: ${{ !cancelled() && needs.plan.outputs.run_regtest == 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 240   # the node tests' 110-minute budget, the hostile-host suite's 75, the build and set-up
     env:
       CORE_VERSION: "29.1"
       CORE_TARBALL: bitcoin-29.1-x86_64-linux-gnu.tar.gz
@@ -671,6 +853,16 @@ jobs:
       # Signatures from at least this many distinct builder keys of guix.sigs.
       CORE_MIN_SIGNERS: 3
     steps:
+      - name: The nightly run's deadline (6 h 30 min from its start)
+        env:
+          DEADLINE: ${{ needs.plan.outputs.deadline }}
+        run: |
+          echo "$DEADLINE" | grep -Eqx '[0-9]*' || { echo "::error::bad deadline: $DEADLINE"; exit 1; }
+          echo "GZ_DEADLINE=$DEADLINE" >> "$GITHUB_ENV"
+          [ -n "$DEADLINE" ] || exit 0
+          left=$(( (DEADLINE - $(date -u +%s)) / 60 ))
+          echo "$left minutes left before the nightly run's deadline"
+          [ "$left" -ge 30 ] || { echo "::error::the nightly run's deadline is near ($left min left): this job does not start"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.plan.outputs.sha }}
@@ -728,6 +920,7 @@ jobs:
           "bitcoin-$CORE_VERSION/bin/bitcoind" -version | head -n 1
       - name: Build
         if: steps.has.outputs.run == 'true'
+        timeout-minutes: 45
         run: |
           cmake -S src -B build -DCMAKE_BUILD_TYPE=Release -DGZW_BREAK_CHECKS=OFF
           cmake --build build -j
@@ -735,7 +928,8 @@ jobs:
         if: steps.has.outputs.run == 'true'
         run: |
           tool=$(find build -type f -name tree_regtest -perm -u+x | head -n 1)
-          python3 -I ci/tools/deep-checks.py run "regtest tree (Core $CORE_VERSION)" "$RUNNER_TEMP/out/tree" --budget 40 -- \
+          b=40; d=${GZ_DEADLINE:-}; [ -z "$d" ] || { l=$(( (d - $(date -u +%s)) / 60 )); [ "$l" -ge "$b" ] || b=$(( l > 1 ? l : 1 )); }   # the nightly deadline
+          python3 -I ci/tools/deep-checks.py run "regtest tree (Core $CORE_VERSION)" "$RUNNER_TEMP/out/tree" --budget "$b" -- \
             python3 -I src/tools/regtest-tree.py "$RUNNER_TEMP/core/bitcoin-$CORE_VERSION/bin" "$RUNNER_TEMP/regtest-data" "$tool"
       - name: Every test that needs a node (those reading GZ_BITCOIN_BIN); none may skip
         if: steps.has.outputs.run == 'true'
@@ -746,11 +940,28 @@ jobs:
           if [ -z "$re" ]; then echo "::notice::no test reads GZ_BITCOIN_BIN on this ref"; exit 0; fi
           echo "$re"
           # A skipped test (exit 77: no node found) fails the run, in its result too.
-          python3 -I ci/tools/deep-checks.py run "regtest tests (Core $CORE_VERSION)" "$RUNNER_TEMP/out/tests" --budget 110 -- \
+          b=110; d=${GZ_DEADLINE:-}; [ -z "$d" ] || { l=$(( (d - $(date -u +%s)) / 60 )); [ "$l" -ge "$b" ] || b=$(( l > 1 ? l : 1 )); }   # the nightly deadline
+          python3 -I ci/tools/deep-checks.py run "regtest tests (Core $CORE_VERSION)" "$RUNNER_TEMP/out/tests" --budget "$b" -- \
             bash -c 'set -o pipefail; rc=0
-                     ctest --test-dir build -R "$1" --output-on-failure --no-tests=error --timeout 3600 -j 2 2>&1 | tee "$2" || rc=$?
+                     ctest --test-dir build -R "$1" -LE hostile --output-on-failure --no-tests=error --timeout 3600 -j 2 2>&1 | tee "$2" || rc=$?
                      if grep -q "\*\*\*Skipped" "$2"; then echo "FAIL: a regtest test was skipped"; exit 1; fi
                      exit $rc' bash "$re" "$RUNNER_TEMP/regtest-ctest.txt"
+      # The hostile-host suite (tests/hostile, THREAT-MODEL-2 section 5): every case, slow ones included, on
+      # Core 29.1. Its strict expected failures pass while their findings reproduce and fail on XPASS.
+      - name: The hostile-host suite (ctest -L hostile); none may skip
+        if: steps.has.outputs.run == 'true'
+        run: |
+          set -eu
+          export GZ_BITCOIN_BIN="$RUNNER_TEMP/core/bitcoin-$CORE_VERSION/bin"
+          if ! ctest --test-dir build -N -L hostile | grep -q 'Total Tests: [1-9]'; then
+            echo "::notice::no hostile-host test on this ref"; exit 0
+          fi
+          b=75; d=${GZ_DEADLINE:-}; [ -z "$d" ] || { l=$(( (d - $(date -u +%s)) / 60 )); [ "$l" -ge "$b" ] || b=$(( l > 1 ? l : 1 )); }   # the nightly deadline
+          python3 -I ci/tools/deep-checks.py run "hostile-host suite (Core $CORE_VERSION)" "$RUNNER_TEMP/out/hostile" --budget "$b" -- \
+            bash -c 'set -o pipefail; rc=0
+                     ctest --test-dir build -L hostile --output-on-failure --no-tests=error --timeout 3600 -j 2 2>&1 | tee "$1" || rc=$?
+                     if grep -q "\*\*\*Skipped" "$1"; then echo "FAIL: a hostile-host test was skipped"; exit 1; fi
+                     exit $rc' bash "$RUNNER_TEMP/hostile-ctest.txt"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

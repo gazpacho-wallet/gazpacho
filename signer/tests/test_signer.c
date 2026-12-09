@@ -636,7 +636,7 @@ static void test_envelope(void)
     /* production: there is no fixed-aux mode. Every signature of every
      * signable kind draws exactly one 32-byte secret aux_rand (K20) */
     {
-        static const uint16_t host_kinds[] = {30, 32, 34, 64, 72, 74, 78};
+        static const uint16_t host_kinds[] = {30, 32, 34, 36, 64, 72, 74, 78};
         int bad = 0;
         for (size_t i = 0; i < sizeof host_kinds / sizeof host_kinds[0]; i++) {
             int c0 = g_rnd.calls, s0 = g_rnd.secret;

@@ -52,6 +52,8 @@ struct sim_node {
      * this node executes), it stops; -1 never */
     long crash_at, acts;
     int crashed, restarts;
+    /* a program that restarts the engine and never tells it the chain (qr197 M1) */
+    int forget_env;
     /* the guard record's revoked_high (safety-rule.md R6), from S3 */
     uint64_t guard;
     /* the member's penalty file, from S3 */
@@ -161,6 +163,8 @@ static inline void sim_cfg(sim_t *s, sim_node_t *nd, gz_ch_side_t role, int gate
     nd->cfg.signer.penalties = simp_penalties;
     nd->cfg.tree_rate = 100;   /* R: 0.1 sat/vB */
     nd->cfg.host_stop_credit = 1000000;   /* L8: far off; the tip stays 0 */
+    nd->cfg.min_expiry_delta = 40;
+    nd->cfg.fee_ceiling = 1000000;   /* CN-15: 1,000 sat/vB */
     nd->cfg.chan_index = CHW_C;
     memcpy(nd->cfg.payout_script, s->w.payout, 34);
     nd->cfg.payout_len = 34;
@@ -187,7 +191,15 @@ static inline int sim_init(sim_t *s, const secp256k1_context *ctx, int gate_host
     s->auto_ack = 1;
     if (gz_che_init(s->host.e, &s->host.cfg) != GZ_CHE_OK || gz_che_init(s->member.e, &s->member.cfg) != GZ_CHE_OK)
         return 0;
-    s->member.e->env.copy_any = 1;
+    {
+        /* the wallet's environment: tip 0, the package check held, a copy */
+        gz_che_env_t env;
+        memset(&env, 0, sizeof env);
+        env.pkg_ok = 1;
+        env.copy_any = 1;
+        env.copy_through = GZ_CHE_NONE;
+        gz_che_set_env(s->member.e, &env);
+    }
     return 1;
 }
 
@@ -376,7 +388,7 @@ static inline int sim_restart(sim_t *s, sim_node_t *nd)
     {
         gz_che_env_t env = nd->e->env;   /* the wallet's knowledge outlives the engine */
         int ok = last ? gz_che_restore(nd->e, &nd->cfg, last) == GZ_CHE_OK : gz_che_init(nd->e, &nd->cfg) == GZ_CHE_OK;
-        gz_che_set_env(nd->e, &env);
+        if (!nd->forget_env) gz_che_set_env(nd->e, &env);
         return ok;
     }
 }

@@ -247,6 +247,65 @@ static void expiry(void)
     sim_free(&S);
 }
 
+/* ---- qr197 M1: until the wallet sets the chain environment the member
+ * takes no payment in and releases none, and zero settings for L8 are
+ * refused (rule 18, EXPIRY) ---- */
+static void no_env(void)
+{
+    gz_che_config_t cfg;
+    gz_che_t *e = calloc(1, sizeof *e);
+    gz_che_env_t real;
+    uint8_t pre[32], hs[32], pre2[32], hs2[32];
+    uint64_t id, id2, why;
+    int r;
+    start(0, 0);   /* the chain's tip is 600, L8's delta 40 */
+    /* within UNPROTECTED_MAX: L5, L7 and L9 do not apply, L8 alone */
+    CHECK(gz_che_unprotected_max(S.member.e) >= 7000);
+    real = *env();
+    if (GZ_CH_RULE(GZ_CH_RULE_EXPIRY)) {
+        cfg = S.member.cfg;
+        cfg.min_expiry_delta = 0;
+        CHECK(e && gz_che_init(e, &cfg) == GZ_CHE_E_ARG);
+        cfg = S.member.cfg;
+        cfg.host_stop_credit = 0;
+        CHECK(e && gz_che_init(e, &cfg) == GZ_CHE_E_ARG);
+    }
+    free(e);
+    /* a payment committed while the tip was known (expiry 700) */
+    CHECK(offer(4000, 700, &id) == 0);
+    hash_of(pre, hs, seq);
+    /* the program restarts the member and never sets the environment */
+    S.member.forget_env = 1;
+    CHECK(sim_restart(&S, &S.member));
+    CHECK(sim_reconnect(&S) == 0);
+    /* an expired payment: 639 < 600 + 40 */
+    why = offer(3000, 639, &id2);
+    hash_of(pre2, hs2, seq);
+    r = sim_call_fulfill(&S, &S.member, id2, pre2);
+    if (!GZ_CH_RULE(GZ_CH_RULE_EXPIRY)) {
+        /* the loss: taken in on tip 0, and its secret released for a payment
+         * the member cannot claim before its expiry */
+        CHECK(why == 0 && has_payment(&S.member.e->p.own_state, 3000));
+        CHECK(r == GZ_CHE_OK && S.member.sent[S.member.n_sent - 1].type == GZ_CHE_MSG_FULFILL &&
+              S.member.sent[S.member.n_sent - 1].id == id2);
+        sim_free(&S);
+        return;
+    }
+    CHECK(why == GZ_CHE_WHY_ENV && r != GZ_CHE_OK);
+    CHECK(S.member.e->p.own_state.n_htlcs == 1 && S.member.e->p.own_state.htlcs[0].cltv_expiry == 700);
+    /* nor is the good one released: it waits */
+    CHECK(sim_call_fulfill(&S, &S.member, id, pre) == GZ_CHE_E_WAIT);
+    CHECK(S.member.sent[S.member.n_sent - 1].type != GZ_CHE_MSG_FULFILL);
+    CHECK(S.member.e->p.own_state.member_balance == 0);
+    /* the wallet sets it: released, credited */
+    gz_che_set_env(S.member.e, &real);
+    env()->copy_through = S.member.e->p.other_revoked;
+    CHECK(sim_call_fulfill(&S, &S.member, id, pre) == GZ_CHE_OK);
+    CHECK(sim_sync(&S) == 0);
+    CHECK(S.member.e->p.own_state.member_balance == 4000 && S.member.e->p.own_state.n_htlcs == 0);
+    sim_free(&S);
+}
+
 /* ---- SIM-CH-8 (L9): above UNPROTECTED_MAX, no release until a counting
  * copy holds the record (rule 19, COPY_WAIT) ---- */
 static void sim_ch_8(void)
@@ -330,13 +389,17 @@ int main(void)
     caps();
     budget();
     expiry();
+    no_env();
     sim_ch_8();
     sim_ch_18();
 #else
     switch (GZ_CH_RULE_OFF) {
     case GZ_CH_RULE_CAPS: caps(); break;
     case GZ_CH_RULE_BUDGET: budget(); break;
-    case GZ_CH_RULE_EXPIRY: expiry(); break;
+    case GZ_CH_RULE_EXPIRY:
+        expiry();
+        no_env();
+        break;
     case GZ_CH_RULE_COPY_WAIT: sim_ch_8(); break;
     case GZ_CH_RULE_RATE: sim_ch_18(); break;
     default: CHECK(0);

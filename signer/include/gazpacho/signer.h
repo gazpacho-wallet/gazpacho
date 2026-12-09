@@ -83,7 +83,8 @@ typedef enum {
     GZ_SG_E_SWEEP_SEQ,      /* a sequence breaks check 5 */
     GZ_SG_E_SWEEP_LOCK,     /* the lock time breaks check 6 */
     GZ_SG_E_SWEEP_DEST,     /* the index is not below the cap (D38), or differs from the scope's pin */
-    GZ_SG_E_SECRET,         /* a per-commitment secret that is not a scalar, or not of its point (channel.md 3.3) */
+    GZ_SG_E_SECRET,         /* a per-commitment secret that is not a scalar, or not of its point (channel.md 3.3);
+                               a member commitment n not on the member's point for n */
     GZ_SG_E_OUTPOINT,       /* CH-1: a channel signature on any outpoint but the one derived from the held leaf */
     GZ_SG_E_NUMBER,         /* CN-8, CN-13: a commitment number at or below one completed, or a second txid for one signed */
     GZ_SG_E_PSIG,           /* the other side's partial signature does not verify (CN-8): nothing completed, no nonce used */
@@ -170,7 +171,7 @@ typedef uint32_t gz_sg_round_t;      /* a round handle (2.3, round_open) */
 /* 3.2 (as amended by its review, M1): 1 if `key` of a party with `role` may
  * sign an envelope of `kind`, which is exactly when spec/messages.md gives
  * that kind a signature (record 240) from that sender: the host 30, 32, 34,
- * 64, 72, 74 and 78; a member 22, 70, 76 and 78. 0 for every other
+ * 36, 64, 72, 74 and 78; a member 22, 70, 76 and 78. 0 for every other
  * combination. */
 int gz_sg_kind_allowed(gz_sg_role_t role, gz_sg_key_t key, uint16_t kind);
 

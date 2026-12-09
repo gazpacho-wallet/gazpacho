@@ -12,8 +12,8 @@
  * engine it targets has returned. When the bracket closes, postprocess():
  *   - rewrites the timer ids of each engine (timers.c) and refuses an id at
  *     or above 2^32 (GZ_ERR_BUG);
- *   - refuses a BROADCAST or BROADCAST_PACKAGE from any engine but funding (GZ_ERR_BUG), except a
- *     BROADCAST from the channel part: the member's penalties (SL2-E1b);
+ *   - refuses a BROADCAST or BROADCAST_PACKAGE from any engine but funding and exit (GZ_ERR_BUG), except
+ *     a BROADCAST from the channel part: the member's penalties (SL2-E1b);
  *   - keeps the watch registry and raises a repeated watch to the largest depth (watches.c);
  *   - notes the seats a slot's engine marks (SET_SEATED), and seats or
  *     unseats the key's connection (nodepart.c);
@@ -42,6 +42,7 @@ uint16_t gz_c_area(const gz_node_t *c, int eng)
     if (eng == ENG_SIGN) return (uint16_t)GZ_AREA_ROUND;
     if (eng == ENG_FUNDING) return (uint16_t)GZ_AREA_FUNDING;
     if (eng == ENG_CHAN) return (uint16_t)GZ_AREA_CHANNEL;
+    if (eng == ENG_EXIT) return (uint16_t)GZ_AREA_EXIT;
     if (eng >= ENG_SLOT0 && eng < ENG_N && c->slots[eng - ENG_SLOT0].kind == SLOT_KIND_LOBBY)
         return (uint16_t)GZ_AREA_LOBBY;
 #ifdef GZ_TEST_KINDS
@@ -77,6 +78,11 @@ static const gz_engine_ops_t *ops_of(const gz_node_t *c, int eng, void **inst)
         if (!c->chp_on) return NULL;
         *inst = (void *)c;
         return gz_chp_ops();
+    }
+    if (eng == ENG_EXIT) {
+        if (!gz_xs_on(c)) return NULL;
+        *inst = (void *)c;
+        return gz_xs_ops();
     }
     if (eng >= ENG_SLOT0 && eng < ENG_N && c->slots[eng - ENG_SLOT0].kind == SLOT_KIND_LOBBY) {
         *inst = (void *)&((gz_node_t *)c)->slots[eng - ENG_SLOT0];
@@ -179,6 +185,8 @@ static gz_status_t bracket_end(gz_node_t *c, gz_action_list_t *out)
         st = gz_c_bug(c, ENG_NODE);
     }
     if (st == GZ_OK) st = gz_c_postprocess(c, c->bracket_from, c->bracket_handoff, out);
+    /* The activity ledger: each act's entry into the act's own save, once the saves are final. */
+    if (st == GZ_OK) st = gz_act_bracket(c, c->bracket_from, out);
     c->bracket_on = 0;
     return st;
 }
@@ -203,6 +211,7 @@ gz_status_t gz_c_bracket(gz_node_t *c, int eng, const gz_event_t *ev, gz_action_
      * after the signing engine's, the same for each lobby an outcome reached. */
     if (st == GZ_OK && eng >= ENG_SLOT0) st = gz_ls_after(c, eng - ENG_SLOT0, out);
     if (st == GZ_OK && (eng == ENG_SIGN || eng == ENG_FUNDING)) st = gz_sg_after(c, out);
+    if (st == GZ_OK && (eng == ENG_EXIT || eng == ENG_FUNDING)) st = gz_xs_views(c, 0, out);   /* after its saves (rule 8); Live's plan comes in the funding engine's bracket */
     if (st != GZ_OK) {
         c->bracket_on = 0;
         return st;
@@ -224,6 +233,7 @@ gz_status_t gz_c_resume(gz_node_t *c, int eng, gz_action_list_t *out, int *more)
     gz_status_t st = call(c, eng, OP_RESUME, NULL, 0, out, more);
     if (st == GZ_OK && eng >= ENG_SLOT0) st = gz_ls_after(c, eng - ENG_SLOT0, out);
     if (st == GZ_OK && (eng == ENG_SIGN || eng == ENG_FUNDING)) st = gz_sg_after(c, out);
+    if (st == GZ_OK && (eng == ENG_EXIT || eng == ENG_FUNDING)) st = gz_xs_views(c, 0, out);
     if (st != GZ_OK) {
         c->bracket_on = 0;
         return st;
@@ -404,8 +414,9 @@ gz_status_t gz_c_postprocess(gz_node_t *c, size_t from, int merge_all, gz_action
                     return gz_c_bug(c, eng); /* over its timer budget (7.1) */
             }
         } else if (a->kind == GZ_ACTION_BROADCAST || a->kind == GZ_ACTION_BROADCAST_PACKAGE) {
-            /* 14.2, A11; and the channel part's penalties (SL2-E1b), single transactions only */
-            if (gz_c_area(c, eng) != GZ_AREA_FUNDING &&
+            /* 14.2, A11; the exit engines' steps (P4); and the channel part's penalties (SL2-E1b),
+             * single transactions only */
+            if (gz_c_area(c, eng) != GZ_AREA_FUNDING && gz_c_area(c, eng) != GZ_AREA_EXIT &&
                 !(eng == ENG_CHAN && a->kind == GZ_ACTION_BROADCAST))
                 return gz_c_bug(c, eng);
         } else if (a->kind == GZ_ACTION_WATCH_TX || a->kind == GZ_ACTION_WATCH_OUTPOINT) {
