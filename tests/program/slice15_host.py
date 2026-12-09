@@ -555,11 +555,14 @@ def s4_paths(w, rt, work, name, tree, rk, amount, funding, E, D):
           "%s 2: the host starts again, its tree held, its wallet read" % name)
     dest_spks, swept, sweeps = set(), {}, []
     for i, (H, op, what) in enumerate(due):
+        mark = h.mark()
         mine_to(rt, H - 1)
         check(wait_tip(h, H - 1), "%s 2: the host has seen tip %d" % (name, H - 1))
         time.sleep(4)
         check(spender(rt, op[0], op[1]) is None, "%s 2: at tip %d, one block below its height, %s is not spent"
               % (name, H - 1, what))
+        check(h.count(r"exit-sweep-signed ", start=mark) == 0 and h.count(r"host_sweep_refused", start=mark) == 0,
+              "%s 2: and the host signs and sends nothing for it (a spend the chain would refuse is a fault too)" % name)
         rt.mine(1)
         got = []
         check(wait(lambda: got.append(spender(rt, op[0], op[1])) or got[-1] is not None, 120),
@@ -669,7 +672,8 @@ def s4_owed(w, rt, work, name, tree, rk, auto, lob, amount, funding, E):
     mine_to(rt, lock - 1)
     check(wait_tip(h, lock - 1), "%s 2: the host has seen tip %d" % (name, lock - 1))
     time.sleep(4)
-    check(spender(rt, tree[0]["txid"], other[0]["vout"]) is None, "%s 2: at tip %d nothing is swept" % (name, lock - 1))
+    check(spender(rt, tree[0]["txid"], other[0]["vout"]) is None and h.count(r"exit-sweep-signed ") == 0,
+          "%s 2: at tip %d nothing is swept, nothing signed" % (name, lock - 1))
     rt.mine(1)
     got = []
     check(wait(lambda: got.append(spender(rt, tree[0]["txid"], other[0]["vout"])) or got[-1] is not None, 120),
@@ -683,6 +687,8 @@ def s4_owed(w, rt, work, name, tree, rk, auto, lob, amount, funding, E):
         time.sleep(0.6)
     check(wait_tip(h, E + 20), "%s 3: the host has seen tip %d" % (name, E + 20))
     time.sleep(4)
+    check(h.count(r"exit-sweep-signed ") == 1 and h.count(r"host_sweep_refused") == 0,
+          "%s 3: the host signed one sweep in all, and sent nothing the chain refused" % name)
     check(tip(rt) >= E + 20 and spender(rt, tree[0]["txid"], above[0]["vout"]) is None,
           "%s 3: up to E + 20 (tip %d) the output above m3 is never spent, nor offered" % (name, tip(rt)))
     st, j = api.call("GET", base)
