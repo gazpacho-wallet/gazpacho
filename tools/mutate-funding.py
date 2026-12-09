@@ -68,7 +68,7 @@ def run_one(m):
         for _ in range(which or 1):
             pos = text.index(old, pos + 1)
         open(target, "w").write(text[:pos] + new + text[pos + len(old):])
-        srcs = [os.path.join(src, "funding.c"), os.path.join(src, "txsize.c")] + OTHER
+        srcs = [os.path.join(src, "funding.c"), os.path.join(src, "txsize.c"), os.path.join(src, "speedup.c")] + OTHER
         inc = ["-I" + os.path.join(src, "include")] + INC
         for t, args in (("test_funding", []), ("test_funding_model", ["60"])):
             exe = os.path.join(work, t)
