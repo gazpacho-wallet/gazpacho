@@ -17,16 +17,21 @@
  *     moves, leaves or closes first (the advance notice, owner row 240).
  *     The notice's height is saved in force_plan before the notice is sent;
  *   - forcing m out (its path, then the host's latest co-signed commitment,
- *     H6/H19) needs, unless m asked to leave (CH-21):
+ *     H6/H19) starts only at a tip no later than host_force_by(m), and
+ *     needs, unless m asked to leave (CH-21):
  *       the notice saved at a block before this one, and
- *       FORCE_NOTICE_LEAD blocks since it, or host_force_by(m) reached
- *       (the host's own deadline wins: forcing on short notice), and
+ *       FORCE_NOTICE_LEAD blocks since it (never shortened), and
  *       host_spare_by(m) and E_wd reached, unless its channel failed;
- *     so a member is never told and forced in the same block;
+ *     so a member is never told and forced in the same block. A start
+ *     after host_force_by(m) could not bury the commitment before the
+ *     member's channel payout is valid at E and would race it (H6 MUST
+ *     start by host_force_by; H20): it never happens, whatever the reason
+ *     (a late notice, a host that was off, a late request to leave). The
+ *     member then keeps its own exit and its payouts;
  *   - at host_force_by(m), m not yet forced out: record end_loss, the
  *     capacity, m's balance and the spare (the host stands to lose capacity
- *     minus balance and the spare to m at E, H20); a forcing that has not
- *     started is still started (late);
+ *     minus balance and the spare to m at E, H20); from host_force_by(m) + 1
+ *     end_loss is the only act;
  *   - no new credit toward m from host_stop_credit(m) on.
  *
  * Pure core: strict C11, no allocation, no I/O, no writable data. The host
@@ -131,8 +136,6 @@ enum {
 };
 typedef struct {
     uint8_t kind;
-    uint8_t late;          /* FORCE: started after host_force_by (the spare is lost to m at E) */
-    uint8_t short_notice;  /* FORCE: fewer than FORCE_NOTICE_LEAD blocks after the notice (host_force_by reached) */
     uint32_t member;
 } gz_xf_act_t;
 
@@ -144,8 +147,11 @@ typedef struct {
  * before it sends the notice; it marks the others done in st once saved. */
 size_t gz_xf_due(const gz_xf_plan_t *p, const gz_xf_state_t *st, uint32_t tip, gz_xf_act_t *out, size_t cap);
 
-/* Mark the notice to p->m[i] saved at tip. GZ_XF_ARGUMENT if i is past the
- * plan or m was already told (the first notice's height stands). */
+/* Mark the notice to p->m[i] saved at tip. gz_xf_plan starts with no
+ * notice: a caller that rebuilds a plan (n_tree changed) carries every
+ * member's notified and notified_at over, or forcing waits for a new
+ * notice. GZ_XF_ARGUMENT if i is past the plan or m was already told (the
+ * first notice's height stands). */
 gz_xf_err_t gz_xf_noticed(gz_xf_plan_t *p, uint32_t i, uint32_t tip);
 
 /* May the host offer member p->m[i] new credit at tip? 0 from

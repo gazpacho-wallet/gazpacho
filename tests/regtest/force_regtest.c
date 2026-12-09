@@ -25,8 +25,8 @@
  *       host_spare_by (mutant 20 of DESIGN-2-BUILD.md 4.4). Prints
  *         "plan notice N spare_by S force_by F stop_credit C lead L"
  *         then one line per action due for member 1:
- *         "act NOTICE|FORCE|END_LOSS late L short S" (END_LOSS with
- *         "capacity C balance B spare S record HEX").
+ *         "act NOTICE|FORCE|END_LOSS" (END_LOSS with
+ *         " capacity C balance B spare S record HEX").
  *   force_regtest how COMMIT_HEIGHT E
  *       The host's ended_how for member 1 whose host commitment confirmed at
  *       COMMIT_HEIGHT: forced_by_host (9) when it is buried (B = 3) by tip
@@ -338,7 +338,7 @@ static int due(int argc, char **argv)
     for (size_t i = 0; i < na; i++) {
         if (acts[i].member != 0) { fprintf(stderr, "an action for a moved member\n"); return 1; }
         static const char *names[] = {"", "NOTICE", "FORCE", "END_LOSS"};
-        printf("act %s late %u short %u", names[acts[i].kind], acts[i].late, acts[i].short_notice);
+        printf("act %s", names[acts[i].kind]);
         if (acts[i].kind == GZ_XF_ACT_END_LOSS) {
             size_t len = gz_xf_end_loss_encode(scope, 0, capacity, balance, spare, tip, rec, sizeof rec);
             uint8_t sc[32];

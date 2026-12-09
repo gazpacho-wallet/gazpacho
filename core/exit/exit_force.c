@@ -187,23 +187,24 @@ size_t gz_xf_due(const gz_xf_plan_t *p, const gz_xf_state_t *st, uint32_t tip, g
         if (!in(s) || s->forced_out) continue;
         /* the advance notice, once, before forcing (owner row 240); none for a member that asked to leave */
         if (!m->notified && !s->forcing && !s->asked_leave && (tip >= m->notice_at || s->chan_failed)) {  /* RULE:H6_NOTICE */
-            out[k].kind = GZ_XF_ACT_NOTICE; out[k].late = 0; out[k].short_notice = 0; out[k].member = m->member; k++;
+            out[k].kind = GZ_XF_ACT_NOTICE; out[k].member = m->member; k++;
         }
         /* from host_spare_by, never before the wind-down ends unless m asked to leave or its channel failed */
         int early_ok = s->asked_leave || s->chan_failed;
-        if (!s->forcing && (early_ok || (tip >= m->spare_by && tip >= p->wind_down))) {    /* RULE:H6_FORCE_FROM_SPARE_BY */
-            /* told in an earlier block, FORCE_NOTICE_LEAD ago, or host_force_by come: the host's deadline wins */
+        /* never after host_force_by: the commitment could no longer be buried before the payouts are valid */
+        int in_time = tip <= m->force_by;                                                       /* RULE:H6_NO_START_AFTER_FORCE_BY */
+        if (!s->forcing && in_time && (early_ok || (tip >= m->spare_by && tip >= p->wind_down))) { /* RULE:H6_FORCE_FROM_SPARE_BY */
+            /* told in an earlier block, FORCE_NOTICE_LEAD ago; the lead is never shortened */
             uint64_t ready = (uint64_t)m->notified_at + p->k.notice_lead;
             int told = m->notified && tip > m->notified_at;                                    /* RULE:H6_NOTICE_BEFORE_FORCE */
-            int lead = told && (tip >= ready || tip >= m->force_by);                           /* RULE:H6_NOTICE_LEAD */
+            int lead = told && tip >= ready;                                                   /* RULE:H6_NOTICE_LEAD */
             if (s->asked_leave || lead) {                                                       /* RULE:H6_ASKED_NO_NOTICE */
-                out[k].kind = GZ_XF_ACT_FORCE; out[k].late = tip > m->force_by;
-                out[k].short_notice = !s->asked_leave && tip < ready; out[k].member = m->member; k++;
+                out[k].kind = GZ_XF_ACT_FORCE; out[k].member = m->member; k++;
             }
         }
         /* still in at host_force_by: what it stands to lose at E (H20) */
         if (!s->loss_recorded && tip >= m->force_by) {                                     /* RULE:H20_END_LOSS */
-            out[k].kind = GZ_XF_ACT_END_LOSS; out[k].late = 0; out[k].short_notice = 0; out[k].member = m->member; k++;
+            out[k].kind = GZ_XF_ACT_END_LOSS; out[k].member = m->member; k++;
         }
     }
     return k;

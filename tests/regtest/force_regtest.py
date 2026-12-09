@@ -26,7 +26,12 @@ Then the schedule switched off (mutant 20 of DESIGN-2-BUILD.md 4.4: forcing
 starts at host_force_by): end_loss is due at host_force_by with the capacity,
 member 1's balance (30,000) and the spare, the spare sweep is
 still not valid at tip E, and member 1's spare payout (100,000) is accepted at
-tip E: the host loses the spare. The test passes only if both hold.
+tip E: the host loses the spare. Then a host whose scheduler first runs at
+host_force_by + 1 (it was off): the notice and end_loss come, forcing never
+does, through tip E + 1 (a start that late would race the member's payout);
+member 1 publishes its own path, and at E its channel payout of 100,000
+confirms to its key while the host's commitment can no longer confirm. The
+test passes only if all three hold.
 
 It starts its own regtest bitcoind (own datadir, a free RPC port on
 127.0.0.1, listen=0, no peers), runs, and stops it.
@@ -128,8 +133,9 @@ def conf_height(node, txid):
     return node.rpc("getblockheader", t["blockhash"])["height"]
 
 
-def scenario(node, tool, off):
-    tag = "off" if off else "on"
+def scenario(node, tool, mode):
+    off, late = mode == "off", mode == "late"
+    tag = mode
     addr = node.rpc("getnewaddress", wallet=WALLET)
     w = run([tool, "params"]).split()
     amount, script = int(w[w.index("funding") + 1]), w[w.index("script") + 1]
@@ -184,13 +190,18 @@ def scenario(node, tool, off):
     seen = {}
     queue = [(nodes[i]["txid"], nodes[i]["tx"]) for i in path] + [(commit["txid"], commit["tx"])]
     sent = []
+    mpath = [(nodes[i]["txid"], nodes[i]["tx"]) for i in path]
+    msent = []
     plan = None
     while True:
         tip = node.rpc("getblockcount")
-        if tip >= E:
+        if tip >= E + (2 if late else 0):
             break
+        if late and tip <= E - 40:                              # the host is off until host_force_by + 1
+            node.rpc("generatetoaddress", 1, addr)
+            continue
         out = run([tool, "due", str(E), str(ewd), str(tip), told, f"{flags['f']}{flags['o']}{flags['l']}",
-                   str(CAPACITY), str(BAL), str(spare_value), tag] + dep).splitlines()
+                   str(CAPACITY), str(BAL), str(spare_value), "off" if off else "on"] + dep).splitlines()
         p = kv(out[0].split()[1:])
         plan = {k: int(v) for k, v in p.items()}
         acts = [line.split()[1] for line in out[1:]]
@@ -206,6 +217,20 @@ def scenario(node, tool, off):
                 flags["f"] = 1
             elif act == "END_LOSS":
                 flags["l"] = 1
+        if late:
+            assert "FORCE" not in seen, (tip, seen)
+            # member 1 publishes its own path (its exit stays open), one step per block
+            if mpath:
+                if not msent or conf_height(node, msent[-1]) is not None:
+                    txid, tx = mpath.pop(0)
+                    assert node.rpc("sendrawtransaction", tx) == txid, txid
+                    msent.append(txid)
+            # at tip E the channel payout (lock time E) is valid for block E + 1: member 1 sends it
+            if tip == E:
+                assert node.rpc("sendrawtransaction", chan["tx"]) == chan["txid"]
+                seen["payout_sent"] = tip
+            node.rpc("generatetoaddress", 1, addr)
+            continue
         # the host publishes one step per block once forcing has started, each after its parent confirmed
         if flags["f"] and queue:
             if not sent or conf_height(node, sent[-1]) is not None:
@@ -230,13 +255,35 @@ def scenario(node, tool, off):
         node.rpc("generatetoaddress", 1, addr)
 
     tip = node.rpc("getblockcount")
-    assert tip == E
+    assert tip == E + (2 if late else 0)
     lh = conf_height(node, nodes[leaf]["txid"])
     ch = conf_height(node, commit["txid"])
     print(f"[{tag}] plan: notice {plan['notice']}, spare_by {plan['spare_by']}, force_by {plan['force_by']}, "
           f"stop_credit {plan['stop_credit']}")
     assert plan["spare_by"] == E - 184 and plan["force_by"] == E - 40 and plan["stop_credit"] == E - 46
     assert plan["lead"] == LEAD and plan["notice"] == plan["spare_by"] - LEAD
+    if late:
+        fb = plan["force_by"]
+        assert "FORCE" not in seen, seen                        # never, from host_force_by + 1 through E + 1
+        assert seen["NOTICE"][0] == fb + 1 and seen["END_LOSS"][0] == fb + 1, seen
+        assert f"capacity {CAPACITY} balance {BAL} spare {spare_value}" in seen["END_LOSS"][1], seen
+        assert sent == [], sent                                 # the host broadcast nothing
+        for t in msent:
+            assert conf_height(node, t) is not None, t
+        pc = conf_height(node, chan["txid"])
+        assert seen["payout_sent"] == E and pc == E + 1, (seen, pc)
+        ptx = node.rpc("getrawtransaction", chan["txid"], True)
+        _, amt, scr = chan["pays"][0]
+        assert [(sats(o["value"]), o["scriptPubKey"]["hex"]) for o in ptx["vout"] if sats(o["value"]) == amt] == \
+            [(CAPACITY, scr)], ptx["vout"]
+        assert node.rpc("gettxout", chan["txid"], [o["n"] for o in ptx["vout"] if sats(o["value"]) == amt][0]) is not None
+        cr = accept(node, commit["tx"])
+        assert not cr["allowed"] and cr.get("reject-reason") in ("missing-inputs", "bad-txns-inputs-missingorspent"), cr
+        print(f"[late] host off until {fb + 1} = host_force_by + 1: notice and end_loss there (capacity {CAPACITY}, "
+              f"balance {BAL}), no forcing through tip {E + 1}; the host broadcast nothing")
+        print(f"[late] member 1 published its path ({len(msent)} steps); its channel payout confirmed at {pc} = E + 1 "
+              f"paying {CAPACITY} to its key; the host's commitment refused ({cr.get('reject-reason')})")
+        return True
     assert seen["NOTICE"][0] == plan["notice"], seen
     chan_r = accept(node, chan["tx"])
     spare_r = accept(node, spare["tx"])
@@ -246,7 +293,7 @@ def scenario(node, tool, off):
     sv = node.rpc("decoderawtransaction", sweep["tx"])["vsize"]
     assert int(sweep["fee"]) == (sv * RATE + 999) // 1000, (sweep["fee"], sv)
     if not off:
-        assert seen["FORCE"][0] == plan["spare_by"] and "late 0 short 0" in seen["FORCE"][1], seen
+        assert seen["FORCE"][0] == plan["spare_by"], seen
         assert seen["FORCE"][0] - seen["NOTICE"][0] == LEAD, seen
         for t in sent:
             assert conf_height(node, t) is not None, t
@@ -287,7 +334,7 @@ def scenario(node, tool, off):
         print(f"[on] ledger: {unspent} in unspent outputs + {fees} in fees = {amount}")
         return True
     # switched off: forcing starts at host_force_by
-    assert seen["FORCE"][0] == plan["force_by"] and "short 0" in seen["FORCE"][1], seen
+    assert seen["FORCE"][0] == plan["force_by"], seen
     assert seen["NOTICE"][0] == plan["notice"] and seen["FORCE"][0] - seen["NOTICE"][0] >= LEAD, seen
     loss = seen.get("END_LOSS")
     assert loss and loss[0] == plan["force_by"], seen
@@ -312,16 +359,17 @@ def main():
     tool, work = sys.argv[1], sys.argv[2]
     if os.path.exists(work):
         shutil.rmtree(work)
-    for off in (False, True):
-        node = Node(bindir, os.path.join(work, "off" if off else "on"))
+    for mode in ("on", "off", "late"):
+        node = Node(bindir, os.path.join(work, mode))
         try:
             node.rpc("createwallet", WALLET)
             addr = node.rpc("getnewaddress", wallet=WALLET)
             node.rpc("generatetoaddress", 101, addr)
-            scenario(node, tool, off)
+            scenario(node, tool, mode)
         finally:
             node.stop()
-    print("PASS: RD2-4, the host forces member 1 out from host_spare_by; switched off, it loses the spare")
+    print("PASS: RD2-4, the host forces member 1 out from host_spare_by; switched off, it loses the spare; "
+          "started late, it never forces and member 1 takes its channel payout")
     return 0
 
 

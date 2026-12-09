@@ -10,8 +10,9 @@
  * gives the notice, the forcing and end_loss at exactly their blocks and
  * never for a member that moved; a member is never forced without the
  * notice saved FORCE_NOTICE_LEAD blocks before (owner row 240), unless it
- * asked to leave or host_force_by has come, and never told and forced in
- * one block, however late the scheduler first runs; the records round-trip
+ * asked to leave, never told and forced in one block, and never forced from
+ * host_force_by + 1 on (at E the member's payouts are valid), however late
+ * the scheduler first runs: then end_loss only; the records round-trip
  * and refuse damage.
  * Every chain outcome of the same rule is RD2-4 on regtest
  * (tests/regtest/force_regtest.py). */
@@ -97,13 +98,13 @@ static void plan_one(uint32_t E, uint32_t wd, uint8_t d)
 
 /* First tip, scanning up from `from`, at which member i gets act `kind`, with st and PLAN as given (nothing marked
  * done); 0 if none to `to`. */
-static uint32_t first_act(const gz_xf_state_t *st, uint32_t i, uint8_t kind, uint32_t from, uint32_t to, int *late)
+static uint32_t first_act(const gz_xf_state_t *st, uint32_t i, uint8_t kind, uint32_t from, uint32_t to)
 {
     gz_xf_act_t a[3 * 3];
     for (uint32_t tip = from; tip <= to; tip++) {
         size_t n = gz_xf_due(&PLAN, st, tip, a, 3 * PLAN.n);
         for (size_t j = 0; j < n; j++)
-            if (a[j].member == i && a[j].kind == kind) { if (late) *late = a[j].late; return tip; }
+            if (a[j].member == i && a[j].kind == kind) return tip;
     }
     return 0;
 }
@@ -112,7 +113,7 @@ static uint32_t first_act(const gz_xf_state_t *st, uint32_t i, uint8_t kind, uin
  * would: the notice saved in the plan, forcing and end_loss in st. */
 typedef struct {
     uint32_t notice, force, loss;
-    int late, short_notice, same_block, twice;
+    int same_block, twice;
 } run_t;
 
 static run_t host_run(gz_xf_state_t *st, uint32_t i, uint32_t from, uint32_t to)
@@ -132,7 +133,7 @@ static run_t host_run(gz_xf_state_t *st, uint32_t i, uint32_t from, uint32_t to)
             } else if (a[j].kind == GZ_XF_ACT_FORCE) {
                 if (r.force) r.twice = 1;
                 if (told) r.same_block = 1;
-                r.force = tip; r.late = a[j].late; r.short_notice = a[j].short_notice;
+                r.force = tip;
                 st[i].forcing = 1;
             } else if (a[j].kind == GZ_XF_ACT_END_LOSS) {
                 if (r.loss) r.twice = 1;
@@ -155,7 +156,6 @@ static void test_schedule(void)
 {
     const uint32_t E = 3000;
     gz_xf_state_t st[3];
-    int late = -1;
     run_t r;
     for (uint8_t d = 1; d <= 3; d++) {
         plan_one(E, E - 300, d);
@@ -164,90 +164,128 @@ static void test_schedule(void)
         CHECK(sb == E - (uint32_t)(172 + 6 * d) && m->notice_at == sb - 144 && fb == sb + 144);
         /* never forced while no notice is saved, at any block */
         fresh(st);
-        CHECK(first_act(st, 0, GZ_XF_ACT_FORCE, E - 400, E + 10, NULL) == 0);
+        CHECK(first_act(st, 0, GZ_XF_ACT_FORCE, E - 400, E + 10) == 0);
         /* on time: the notice exactly at notice_at, the forcing exactly FORCE_NOTICE_LEAD later, at spare_by */
         r = host_run(st, 0, E - 400, E);
         CHECK(r.notice == sb - 144 && r.force == sb && r.force - r.notice == 144);
-        CHECK(r.late == 0 && r.short_notice == 0 && r.same_block == 0 && r.twice == 0);
+        CHECK(r.same_block == 0 && r.twice == 0);
         /* a member that moved or closed is never told, forced or counted */
         for (uint8_t kind = GZ_XF_ACT_NOTICE; kind <= GZ_XF_ACT_END_LOSS; kind++) {
-            CHECK(first_act(st, 1, kind, E - 400, E + 10, NULL) == 0);
-            CHECK(first_act(st, 2, kind, E - 400, E + 10, NULL) == 0);
+            CHECK(first_act(st, 1, kind, E - 400, E + 10) == 0);
+            CHECK(first_act(st, 2, kind, E - 400, E + 10) == 0);
         }
         /* told already: no second notice, and the first notice's height stands */
-        CHECK(first_act(st, 0, GZ_XF_ACT_NOTICE, E - 400, E, NULL) == 0);
+        CHECK(first_act(st, 0, GZ_XF_ACT_NOTICE, E - 400, E) == 0);
         CHECK(gz_xf_noticed(&PLAN, 0, sb) == GZ_XF_ARGUMENT && PLAN.m[0].notified_at == sb - 144);
         CHECK(gz_xf_noticed(&PLAN, 3, sb) == GZ_XF_ARGUMENT);
         /* forcing: no second start */
-        CHECK(first_act(st, 0, GZ_XF_ACT_FORCE, E - 400, E, NULL) == 0);
+        CHECK(first_act(st, 0, GZ_XF_ACT_FORCE, E - 400, E) == 0);
         /* forced out in time: no end_loss; still in at force_by: end_loss exactly at force_by */
         st[0].loss_recorded = 0; st[0].forced_out = 1;
-        CHECK(first_act(st, 0, GZ_XF_ACT_END_LOSS, E - 400, E + 10, NULL) == 0);
+        CHECK(first_act(st, 0, GZ_XF_ACT_END_LOSS, E - 400, E + 10) == 0);
         st[0].forced_out = 0;
-        CHECK(first_act(st, 0, GZ_XF_ACT_END_LOSS, E - 400, E + 10, NULL) == fb);
+        CHECK(first_act(st, 0, GZ_XF_ACT_END_LOSS, E - 400, E + 10) == fb);
         st[0].loss_recorded = 1;
-        CHECK(first_act(st, 0, GZ_XF_ACT_END_LOSS, E - 400, E + 10, NULL) == 0);
+        CHECK(first_act(st, 0, GZ_XF_ACT_END_LOSS, E - 400, E + 10) == 0);
 
         /* the notice saved late, 50 blocks before spare_by: forcing waits the full lead, past spare_by */
         plan_one(E, E - 300, d);
         fresh(st);
         CHECK(gz_xf_noticed(&PLAN, 0, sb - 50) == GZ_XF_OK);
-        CHECK(first_act(st, 0, GZ_XF_ACT_FORCE, E - 400, sb + 93, NULL) == 0);
-        CHECK(first_act(st, 0, GZ_XF_ACT_FORCE, E - 400, E, &late) == sb + 94 && late == 0);
+        CHECK(first_act(st, 0, GZ_XF_ACT_FORCE, E - 400, sb + 93) == 0);
+        CHECK(first_act(st, 0, GZ_XF_ACT_FORCE, E - 400, E) == sb + 94);
 
-        /* the scheduler first runs at spare_by (the host was offline): the notice only, forcing a full lead later */
+        /* the last start H6 allows: told at force_by - 144, forced at force_by itself */
         plan_one(E, E - 300, d);
         fresh(st);
-        r = host_run(st, 0, sb, E);
-        CHECK(r.notice == sb && r.force == sb + 144 && r.force == fb && r.short_notice == 0 && r.late == 0);
-        CHECK(r.same_block == 0 && r.twice == 0);
-        /* first run 10 blocks after spare_by: the host's deadline wins at force_by, on 134 blocks' notice, not before */
+        r = host_run(st, 0, sb, E + 5);                         /* first run at spare_by (the host was off) */
+        CHECK(r.notice == sb && r.force == sb + 144 && r.force == fb && r.same_block == 0 && r.twice == 0);
+        /* told one block too late for the full lead before force_by: never forced; end_loss at force_by */
         plan_one(E, E - 300, d);
         fresh(st);
-        r = host_run(st, 0, sb + 10, fb - 1);
-        CHECK(r.notice == sb + 10 && r.force == 0);
-        r = host_run(st, 0, fb, E);
-        CHECK(r.force == fb && r.short_notice == 1 && r.late == 0 && r.loss == fb);
-        /* first run at force_by: told at force_by (end_loss saved), forced one block later, late */
+        r = host_run(st, 0, sb + 1, E + 5);
+        CHECK(r.notice == sb + 1 && r.force == 0 && r.loss == fb);
         plan_one(E, E - 300, d);
         fresh(st);
-        r = host_run(st, 0, fb, E);
-        CHECK(r.notice == fb && r.loss == fb && r.force == fb + 1 && r.late == 1 && r.short_notice == 1);
-        CHECK(r.same_block == 0);
-        /* first run at E itself: told at E, forced at E + 1, never in one block */
-        plan_one(E, E - 300, d);
-        fresh(st);
-        r = host_run(st, 0, E, E + 5);
-        CHECK(r.notice == E && r.force == E + 1 && r.same_block == 0 && r.twice == 0);
+        r = host_run(st, 0, sb + 10, E + 5);
+        CHECK(r.notice == sb + 10 && r.force == 0 && r.loss == fb);
+        /* first run at force_by, force_by + 1, E - 1, E or E + 1: told and end_loss, never forced */
+        const uint32_t first[5] = {fb, fb + 1, E - 1, E, E + 1};
+        for (int f = 0; f < 5; f++) {
+            plan_one(E, E - 300, d);
+            fresh(st);
+            r = host_run(st, 0, first[f], E + 20);
+            CHECK(r.notice == first[f] && r.loss == first[f] && r.force == 0 && r.twice == 0);
+        }
+
+        /* told long ago, the lead long past, nothing started: forcing at force_by, never at force_by + 1, E - 1,
+         * E or E + 1 (the commitment could no longer be buried before the member's channel payout is valid);
+         * from force_by + 1 only end_loss. Likewise a member that asked to leave, or whose channel failed. */
+        for (int who = 0; who < 3; who++) {
+            const uint32_t probe[5] = {fb + 1, E - 1, E, E + 1, E + 100};
+            gz_xf_act_t a[9];
+            plan_one(E, E - 300, d);
+            fresh(st);
+            st[0].asked_leave = who == 1; st[0].chan_failed = who == 2;
+            CHECK(gz_xf_noticed(&PLAN, 0, E - 400) == GZ_XF_OK);
+            size_t n = gz_xf_due(&PLAN, st, fb, a, 9);
+            CHECK(n == 2 && a[0].kind == GZ_XF_ACT_FORCE && a[1].kind == GZ_XF_ACT_END_LOSS);
+            for (int t = 0; t < 5; t++) {
+                n = gz_xf_due(&PLAN, st, probe[t], a, 9);
+                CHECK(n == 1 && a[0].kind == GZ_XF_ACT_END_LOSS && a[0].member == 0);
+            }
+            st[0].loss_recorded = 1;
+            for (int t = 0; t < 5; t++) CHECK(gz_xf_due(&PLAN, st, probe[t], a, 9) == 0);
+        }
 
         /* the member asked to leave (CH-21): forced at once, before E_wd and spare_by, with no notice */
         plan_one(E, E - 300, d);
         fresh(st);
         st[0].asked_leave = 1;
         r = host_run(st, 0, E - 400, E);
-        CHECK(r.force == E - 400 && r.notice == 0 && r.short_notice == 0 && r.late == 0);
+        CHECK(r.force == E - 400 && r.notice == 0);
         st[0].forcing = 0;                                      /* never told, at any block, while asking to leave */
-        CHECK(first_act(st, 0, GZ_XF_ACT_NOTICE, E - 400, E + 10, NULL) == 0);
-        /* told, then it asks to leave the next block: forced then, and that is no short notice */
+        CHECK(first_act(st, 0, GZ_XF_ACT_NOTICE, E - 400, E + 10) == 0);
+        /* asking only after force_by: not forced (its own exit and payouts are open to it) */
+        plan_one(E, E - 300, d);
+        fresh(st);
+        st[0].asked_leave = 1;
+        r = host_run(st, 0, fb + 1, E + 5);
+        CHECK(r.force == 0 && r.notice == 0 && r.loss == fb + 1);
+        /* told, then it asks to leave the next block: forced then */
         plan_one(E, E - 300, d);
         fresh(st);
         CHECK(gz_xf_noticed(&PLAN, 0, E - 400) == GZ_XF_OK);
         st[0].asked_leave = 1;
         r = host_run(st, 0, E - 399, E);
-        CHECK(r.force == E - 399 && r.short_notice == 0);
-        /* a restart in the notice's own block, at force_by: the notice is saved, forcing waits a block */
+        CHECK(r.force == E - 399);
+        /* a restart in the notice's own block: forcing waits a block, and the lead */
         plan_one(E, E - 300, d);
         fresh(st);
-        CHECK(gz_xf_noticed(&PLAN, 0, fb) == GZ_XF_OK);
-        CHECK(first_act(st, 0, GZ_XF_ACT_FORCE, fb, fb, NULL) == 0);
-        CHECK(first_act(st, 0, GZ_XF_ACT_FORCE, fb, E, &late) == fb + 1 && late == 1);
+        CHECK(gz_xf_noticed(&PLAN, 0, sb - 144) == GZ_XF_OK);
+        CHECK(first_act(st, 0, GZ_XF_ACT_FORCE, sb - 144, sb - 1) == 0);
+        CHECK(first_act(st, 0, GZ_XF_ACT_FORCE, sb - 144, E) == sb);
+        /* a plan made in memory with a lead of 0 (gz_xf_dates and the decoder refuse it): still never told and
+         * forced in one block */
+        plan_one(E, E - 300, d);
+        fresh(st);
+        PLAN.k.notice_lead = 0;
+        CHECK(gz_xf_noticed(&PLAN, 0, sb) == GZ_XF_OK);
+        CHECK(first_act(st, 0, GZ_XF_ACT_FORCE, sb, sb) == 0);
+        CHECK(first_act(st, 0, GZ_XF_ACT_FORCE, sb, E) == sb + 1);
         /* its channel failed: the notice at once, forcing a full lead later, before E_wd and spare_by */
         plan_one(E, E - 300, d);
         fresh(st);
         st[0].chan_failed = 1;
         r = host_run(st, 0, E - 400, E);
         CHECK(r.notice == E - 400 && r.force == E - 256 && r.force < sb);
-        CHECK(r.same_block == 0 && r.short_notice == 0);
+        CHECK(r.same_block == 0);
+        /* failed too late for the lead before force_by: told, never forced */
+        plan_one(E, E - 300, d);
+        fresh(st);
+        st[0].chan_failed = 1;
+        r = host_run(st, 0, fb - 100, E + 5);
+        CHECK(r.notice == fb - 100 && r.force == 0 && r.loss == fb);
     }
     /* H6: never before E_wd, even with the notice's lead long past, unless the member asked to leave */
     plan_one(E, E - 100, 2);                                   /* a wind-down that ends after spare_by */
@@ -258,14 +296,14 @@ static void test_schedule(void)
     plan_one(E, E - 100, 2);
     fresh(st);
     st[0].asked_leave = 1;
-    CHECK(first_act(st, 0, GZ_XF_ACT_FORCE, E - 400, E, NULL) == E - 400);
+    CHECK(first_act(st, 0, GZ_XF_ACT_FORCE, E - 400, E) == E - 400);
     /* or its channel failed: then before E_wd too, but only a full lead after its notice */
     plan_one(E, E - 100, 2);
     fresh(st);
     st[0].chan_failed = 1;
     r = host_run(st, 0, E - 400, E);
     CHECK(r.notice == E - 400 && r.force == E - 256 && r.force < E - 100 && r.same_block == 0);
-    /* everyone in, nobody told, at E: a notice and end_loss each, no forcing in that block */
+    /* everyone in, nobody told, at E: a notice and end_loss each, no forcing in that block or any later one */
     plan_one(E, 0, 1);
     memset(st, 0, sizeof st);
     gz_xf_act_t a[12];
@@ -274,16 +312,12 @@ static void test_schedule(void)
     for (size_t j = 0; j < n; j++) CHECK(a[j].kind != GZ_XF_ACT_FORCE);
     CHECK(a[0].kind == GZ_XF_ACT_NOTICE && a[1].kind == GZ_XF_ACT_END_LOSS && a[0].member == 0);
     CHECK(a[2].member == 1 && a[5].member == 2);
-    /* told, all of them: the next block forces each, late and on short notice */
+    /* a list too short for every member's three acts is refused, never cut short */
+    CHECK(gz_xf_due(&PLAN, st, E, a, 8) == 0);
+    CHECK(gz_xf_due(&PLAN, st, E, a, 9) == 6);
     for (uint32_t i = 0; i < 3; i++) CHECK(gz_xf_noticed(&PLAN, i, E) == GZ_XF_OK);
     for (uint32_t i = 0; i < 3; i++) st[i].loss_recorded = 1;
-    n = gz_xf_due(&PLAN, st, E + 1, a, 12);
-    CHECK(n == 3);
-    for (size_t j = 0; j < n; j++)
-        CHECK(a[j].kind == GZ_XF_ACT_FORCE && a[j].member == j && a[j].late == 1 && a[j].short_notice == 1);
-    /* a list too short for every member's three acts is refused, never cut short */
-    CHECK(gz_xf_due(&PLAN, st, E + 1, a, 8) == 0);
-    CHECK(gz_xf_due(&PLAN, st, E + 1, a, 9) == 3);
+    CHECK(gz_xf_due(&PLAN, st, E + 1, a, 12) == 0 && gz_xf_due(&PLAN, st, E + 200, a, 12) == 0);
     CHECK(gz_xf_due(NULL, st, E, a, 12) == 0 && gz_xf_due(&PLAN, NULL, E, a, 12) == 0);
 }
 
