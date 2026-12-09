@@ -629,6 +629,18 @@ target_link_libraries(test_signing_wb PRIVATE gazpacho_core secp256k1 gazpacho_s
 target_compile_options(test_signing_wb PRIVATE ${GZ_NEW_CODE_WARNINGS} -Wno-unused-function)
 add_test(NAME signing_wb COMMAND test_signing_wb)
 
+# The cooperative close's round (purpose 4, spec/close.md 6.3 to 6.6) through the engine, white-box as
+# above, with the close library's member checks (core/close) as the builder and the at-signing hook.
+add_executable(test_close_round tests/signing/test_close_round.c core/signing/sign_tx.c core/signing/round_msg.c
+               core/close/close.c)
+set_target_properties(test_close_round PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+target_include_directories(test_close_round PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/signing/include
+                           ${CMAKE_CURRENT_SOURCE_DIR}/core/close/include
+                           ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/include ${secp256k1-zkp_SOURCE_DIR}/include)
+target_link_libraries(test_close_round PRIVATE gazpacho_core secp256k1 gazpacho_sim gazpacho_superscalar gazpacho_tree)
+target_compile_options(test_close_round PRIVATE ${GZ_NEW_CODE_WARNINGS} -Wno-unused-function)
+add_test(NAME close_round COMMAND test_close_round)
+
 # BIP 327's vectors (the pinned library's copy, src/modules/musig/vectors.h)
 # through the calls the engine makes.
 add_executable(test_bip327 tests/signing/test_bip327.c)
