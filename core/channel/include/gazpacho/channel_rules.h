@@ -29,7 +29,9 @@ enum {
     GZ_CH_RULE_NONCE_ONCE = 9, /* CN-8: a secret nonce completes one commitment once, then is erased */
     GZ_CH_RULE_REVEAL = 10,    /* 9.3: a per-commitment secret is released only for a superseded commitment */
     GZ_CH_RULE_SAVE_FIRST = 11, /* 9.4: each batch (S1 to S5) is saved before the messages that depend on it */
-    GZ_CH_RULE_RELEASE = 12     /* 9.2 CH-12: a payment secret leaves only once the payment is irrevocably committed */
+    GZ_CH_RULE_RELEASE = 12,    /* 9.2 CH-12: a payment secret leaves only once the payment is irrevocably committed */
+    GZ_CH_RULE_FEE_BOUNDS = 13, /* 6.2 CN-15: the member fails the channel on an update_fee out of bounds */
+    GZ_CH_RULE_REFUSE = 14      /* 7.4: a refused update is in no commitment the member completes */
 };
 
 #endif

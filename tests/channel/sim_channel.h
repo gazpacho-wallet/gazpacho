@@ -99,6 +99,12 @@ static inline int simp_hsecret(void *c, uint8_t s[32], uint8_t pt[33])
     return (int)gz_sg_ch_host_secret(p->sg, s, pt);
 }
 
+static inline int simp_rollback(void *c, uint64_t n, const uint8_t prev[32])
+{
+    chw_party_t *p = c;
+    return (int)gz_sg_ch_rollback(p->sg, p->h, n, prev);
+}
+
 static inline void sim_cfg(sim_t *s, sim_node_t *nd, gz_ch_side_t role, int gate)
 {
     memset(&nd->cfg, 0, sizeof nd->cfg);
@@ -114,6 +120,8 @@ static inline void sim_cfg(sim_t *s, sim_node_t *nd, gz_ch_side_t role, int gate
     nd->cfg.signer.point = simp_point;
     nd->cfg.signer.member_secret = simp_msecret;
     nd->cfg.signer.host_pcs = simp_hsecret;
+    nd->cfg.signer.rollback = simp_rollback;
+    nd->cfg.tree_rate = 100;   /* R: 0.1 sat/vB */
 }
 
 static inline int sim_init(sim_t *s, const secp256k1_context *ctx, int gate_host, int gate_member)
@@ -217,6 +225,19 @@ static inline int sim_call_add(sim_t *s, sim_node_t *nd, uint64_t amount, const 
 static inline int sim_call_commit(sim_t *s, sim_node_t *nd)
 {
     gz_che_err_t r = gz_che_commit(nd->e, &s->out);
+    if (r == GZ_CHE_OK) sim_run(s, nd);
+    return (int)r;
+}
+
+static inline int sim_call_fail(sim_t *s, sim_node_t *nd, uint64_t id)
+{
+    gz_che_err_t r = gz_che_fail(nd->e, id, &s->out);
+    if (r == GZ_CHE_OK) sim_run(s, nd);
+    return (int)r;
+}
+static inline int sim_call_fee(sim_t *s, sim_node_t *nd, uint64_t rate)
+{
+    gz_che_err_t r = gz_che_update_fee(nd->e, rate, &s->out);
     if (r == GZ_CHE_OK) sim_run(s, nd);
     return (int)r;
 }

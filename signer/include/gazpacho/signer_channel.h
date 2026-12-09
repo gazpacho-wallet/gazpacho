@@ -170,6 +170,16 @@ gz_sg_err_t gz_sg_ch_sign_other(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_
 gz_sg_err_t gz_sg_ch_complete(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_state_t *st, uint64_t n,
                               const uint8_t their_psig[GZ_SG_CH_PSIG_LEN], uint8_t sig[64], uint8_t txid[32]);
 
+/* 7.4 (SL2-B4b): the host forgets its signature of the member's commitment
+ * `n`, which the member refused, so that it may sign n again without the
+ * refused update; `prev_txid` is the member's commitment n - 1 it signed
+ * before. Signing n again draws a new signing nonce as any signature does;
+ * the member's verification nonce for n was never used (CN-8: a refused
+ * commitment uses none). Host only (the member's CN-13 has no exception)
+ *                                                              GZ_SG_E_KIND
+ *   - n the latest signed, and above 0                          GZ_SG_E_NUMBER, GZ_SG_E_ARG */
+gz_sg_err_t gz_sg_ch_rollback(gz_signer_t *sg, gz_sg_ch_t handle, uint64_t n, const uint8_t prev_txid[32]);
+
 /* The member's per-commitment secret n for `revoke_and_ack` (B4a2): only
  * once its commitment n + 1 or a later one is completed, so a secret never
  * revokes the member's latest commitment (GZ_SG_E_NUMBER). Member only. */

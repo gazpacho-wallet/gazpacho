@@ -489,3 +489,17 @@ gz_sg_err_t gz_sg_ch_point(gz_signer_t *sg, gz_sg_ch_t handle, uint64_t n, uint8
     gzw_wipe(sec, sizeof sec);
     return e;
 }
+
+gz_sg_err_t gz_sg_ch_rollback(gz_signer_t *sg, gz_sg_ch_t handle, uint64_t n, const uint8_t prev_txid[32])
+{
+    sg_ch_t *ch = ch_get(sg, handle);
+    if (!ch || !prev_txid || n == 0 || n > GZ_SG_CH_MAX_N) return GZ_SG_E_ARG;
+    /* the member's CN-13 is absolute: it never signs a second host
+     * commitment for a number (SIM-CH-26) */
+    if (sg->cfg.role != GZ_SG_ROLE_HOST) return GZ_SG_E_KIND;
+    if (sg->cfg.frozen) return GZ_SG_E_EPOCH;
+    if (ch->other_n != n) return GZ_SG_E_NUMBER;
+    ch->other_n = n - 1;
+    memcpy(ch->other_txid, prev_txid, 32);
+    return GZ_SG_OK;
+}

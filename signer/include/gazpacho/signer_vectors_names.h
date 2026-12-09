@@ -53,4 +53,5 @@
 #define gz_sg_ch_complete gz_sgv_ch_complete
 #define gz_sg_ch_member_secret gz_sgv_ch_member_secret
 #define gz_sg_ch_point gz_sgv_ch_point
+#define gz_sg_ch_rollback gz_sgv_ch_rollback
 #endif

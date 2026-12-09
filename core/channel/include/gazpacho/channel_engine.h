@@ -17,10 +17,13 @@
  * then `ready` with the verification nonce for 1); the opening proper, its
  * checks and the creation round are SL2-B9's.
  *
- * Not here yet: update_fail_htlc, update_fee and update_refused (SL2-B4b),
- * channel_reestablish (SL2-B4c), the limits L1 to L10 beyond the few basic
- * checks below (SL2-B5), the penalty ladders, record and tower blobs of S3
- * (SL2-B6, SL2-B7), and the anchor-only children's signatures in S2.
+ * update_fail_htlc, update_fee (the host's only, CN-15) and update_refused
+ * with its rollback (7.4) are SL2-B4b's.
+ *
+ * Not here yet: channel_reestablish (SL2-B4c), the limits L1 to L10 beyond
+ * the few basic checks below (SL2-B5), the penalty ladders, record and tower
+ * blobs of S3 (SL2-B6, SL2-B7), and the anchor-only children's signatures
+ * in S2.
  *
  * No member balance is credited unless the configuration says the factory
  * passed the zero-balance gate (safety-rule.md 12, channel.md 14); nothing
@@ -50,7 +53,8 @@ typedef enum {
     GZ_CHE_E_REFUSED,   /* an update this side refuses (the gate, a limit, the release rule) */
     GZ_CHE_E_FAILED,    /* the other side broke a rule: the channel fails (13.3), nothing signed */
     GZ_CHE_E_SIGNER,    /* the signer refused */
-    GZ_CHE_E_FULL       /* the update log is full */
+    GZ_CHE_E_FULL,      /* the update log is full */
+    GZ_CHE_E_WAIT       /* not yet: a condition that may still come (L9) */
 } gz_che_err_t;
 
 /* ---- the signer port (signer/: gazpacho/signer_channel.h) ---- */
@@ -77,6 +81,9 @@ typedef struct {
     int (*member_secret)(void *ctx, uint64_t n, uint8_t secret[32]);
     /* the host's: a random secret and its point (CH-OP-3) */
     int (*host_pcs)(void *ctx, uint8_t secret[32], uint8_t point[33]);
+    /* the host's: forget its signature of the member's commitment n, which
+     * the member refused (7.4); `prev_txid` is n - 1's (gz_sg_ch_rollback) */
+    int (*rollback)(void *ctx, uint64_t n, const uint8_t prev_txid[32]);
 } gz_che_signer_t;
 
 /* ---- messages (9.1) ---- */
@@ -87,13 +94,23 @@ enum {
     GZ_CHE_MSG_ADD,           /* update_add_htlc */
     GZ_CHE_MSG_FULFILL,       /* update_fulfill_htlc */
     GZ_CHE_MSG_COMMIT,        /* commitment_signed */
-    GZ_CHE_MSG_REVOKE         /* revoke_and_ack */
+    GZ_CHE_MSG_REVOKE,        /* revoke_and_ack */
+    GZ_CHE_MSG_FAIL,          /* update_fail_htlc */
+    GZ_CHE_MSG_FEE,           /* update_fee: the host's only (CN-15) */
+    GZ_CHE_MSG_REFUSED        /* update_refused (7.4, CN-OP-1): the member's */
+};
+
+/* update_refused's reasons (7.3's checks) */
+enum {
+    GZ_CHE_WHY_COUNT = 1,     /* L3: max_accepted_htlcs */
+    GZ_CHE_WHY_FLOOR,         /* L10: the host's floor on either commitment */
+    GZ_CHE_WHY_IN_FLIGHT      /* L4: max_htlc_value_in_flight */
 };
 
 typedef struct {
     uint8_t type;
-    uint64_t id;                       /* ADD, FULFILL: the payment's id (the offerer's counter) */
-    uint64_t amount;                   /* ADD */
+    uint64_t id;                       /* ADD, FULFILL, FAIL, REFUSED: the payment's id (the offerer's counter) */
+    uint64_t amount;                   /* ADD; FEE: the rate (sat/kvB); REFUSED: the reason */
     uint32_t cltv;                     /* ADD */
     uint8_t hash[32];                  /* ADD */
     uint8_t preimage[32];              /* FULFILL */
@@ -117,19 +134,21 @@ typedef struct {
 
 /* ---- the state that is saved ---- */
 
-enum { GZ_CHE_ADD = 1, GZ_CHE_FULFILL = 2 };
+enum { GZ_CHE_ADD = 1, GZ_CHE_FULFILL = 2, GZ_CHE_FAIL = 3, GZ_CHE_FEE = 4 };
 
 typedef struct {
-    uint8_t kind;                    /* GZ_CHE_ADD, GZ_CHE_FULFILL */
+    uint8_t kind;                    /* GZ_CHE_ADD, GZ_CHE_FULFILL, GZ_CHE_FAIL, GZ_CHE_FEE */
     uint8_t from;                    /* the side that sent the update (gz_ch_side_t) */
-    uint64_t id;                     /* the payment's id: ADD's own, FULFILL's the payment it removes */
-    uint64_t amount;
+    uint64_t id;                     /* the payment's id: ADD's own, FULFILL's and FAIL's the payment it removes */
+    uint64_t amount;                 /* ADD: sat; FEE: the rate, sat/kvB */
     uint32_t cltv;
     uint8_t hash[32], preimage[32];
     /* BOLT 2's accounting, from this side: in my latest commitment (m_sig)
      * and my previous one revoked (m_ack); in the other side's latest that I
      * signed (o_sig) and its previous one revoked (o_ack) */
     uint8_t m_sig, m_ack, o_sig, o_ack;
+    uint64_t o_sig_n;                /* the other side's commitment that first held it (o_sig) */
+    uint8_t refused;                 /* the member refused it (7.4): in no commitment, removed at the next */
 } gz_che_upd_t;
 
 typedef struct {
@@ -147,6 +166,8 @@ typedef struct {
     uint8_t have_vnonce;
     uint8_t open_flags;              /* 1 our open sent, 2 theirs received */
     uint64_t member_base;            /* the member's balance net of payments resolved and pruned */
+    uint64_t feerate;                /* commit_feerate net of update_fee resolved and pruned */
+    uint8_t crossed;                 /* member: commitment_signed messages that may cross a refusal */
     uint64_t own_n, other_n;         /* latest completed own commitment; latest other one signed */
     uint64_t other_revoked;          /* highest other commitment revoked to us */
     uint64_t next_id;                /* our next payment id */
@@ -167,6 +188,12 @@ typedef struct {
     uint8_t other_txid[32];
     uint32_t other_n_htlc;
     uint8_t other_htlc_txid[GZ_CH_MAX_HTLC][32];
+    /* the one before it (other_n - 1): what a revocation revokes (10.1),
+     * and what a rollback returns to (7.4) */
+    gz_ch_state_t prev_state;
+    uint8_t prev_txid[32];
+    uint32_t prev_n_htlc;
+    uint8_t prev_htlc_txid[GZ_CH_MAX_HTLC][32];
 } gz_che_persist_t;
 
 /* ---- what to do, in order ---- */
@@ -196,6 +223,9 @@ typedef struct {
 typedef struct {
     gz_ch_side_t role;
     gz_ch_state_t base;              /* funding, keys, delays, rates; balances, payments and points ignored */
+    uint64_t tree_rate;              /* R, sat/kvB: CN-15's floor for commit_feerate (at least 1) */
+    uint64_t fee_ceiling;            /* the member's ceiling for update_fee (exit.md open point 18) */
+    uint64_t max_in_flight;          /* L4: the member's max_htlc_value_in_flight; 0 the capacity */
     int gate_passed;                 /* the zero-balance gate (14): 1 only for a design-2 factory that passed */
     gz_che_signer_t signer;
     const secp256k1_context *ctx;
@@ -227,6 +257,13 @@ gz_che_err_t gz_che_commit(gz_che_t *e, gz_che_out_t *out);
  * (SL2-B5, SL2-B7). */
 gz_che_err_t gz_che_fulfill(gz_che_t *e, uint64_t id, const uint8_t preimage[32], gz_che_out_t *out);
 gz_che_err_t gz_che_recv(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t *out);
+/* update_fail_htlc for the other side's payment `id`: once it is
+ * irrevocably committed (BOLT 2); it releases nothing, and nothing is saved
+ * first. */
+gz_che_err_t gz_che_fail(gz_che_t *e, uint64_t id, gz_che_out_t *out);
+/* update_fee (CN-15): the host's only, at least R, and only when the host's
+ * output still holds its floor on both sides' next commitments (7.1). */
+gz_che_err_t gz_che_update_fee(gz_che_t *e, uint64_t rate, gz_che_out_t *out);
 
 /* Whether payment `id` offered by `from` is irrevocably committed (9.1). */
 int gz_che_irrevocable(const gz_che_t *e, gz_ch_side_t from, uint64_t id);
