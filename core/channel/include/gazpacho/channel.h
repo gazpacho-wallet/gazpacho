@@ -275,6 +275,54 @@ gz_ch_err_t gz_ch_htlc_finalize(const secp256k1_context *ctx, const gz_ch_commit
  * one 64-byte signature counted in the size). */
 gz_ch_err_t gz_ch_htlc_anchor_child(const gz_ch_htlc_tx_t *h, gz_ch_tx_t *child, uint64_t *vsize);
 
+/* ---- the member's penalties against a revoked host commitment (10.3,
+ * 10.3a; SL2-B6b) ---- */
+
+#define GZ_CH_MAX_PENALTY (1u + 2u * GZ_CH_MAX_HTLC)
+#define GZ_CH_PENALTY_RAW 400u
+
+typedef struct {
+    uint8_t target;                  /* 0 to_local, 1 a payment output, 2 its HTLC transaction's output 0 */
+    uint8_t htlc;                    /* targets 1, 2: the payment's index in the state */
+    gz_ch_tx_t tx;                   /* unsigned until gz_ch_penalty_finalize */
+    gz_ch_out_t spent;
+    uint8_t txid[32];
+    uint64_t vsize, fee;             /* of the signed form; the fee from the swept value */
+    uint8_t sighash[32];             /* BIP 341, SIGHASH_DEFAULT */
+    uint8_t revocation[33];          /* the revoked commitment's revocation key */
+    uint8_t has_root, root[32];      /* key path (targets 1, 2): the tweak's merkle root */
+    gz_ch_script_t leaf;             /* target 0: the revoke leaf ... */
+    uint8_t leaf_hash[32];
+    uint8_t control[65];             /* ... and its control block */
+} gz_ch_penalty_t;
+
+/* A signed penalty, as the penalty file and the record keep it. */
+typedef struct {
+    uint8_t target, htlc;
+    uint8_t txid[32];
+    uint8_t prev_txid[32];           /* the revoked commitment, or (target 2) its HTLC transaction */
+    uint32_t prev_vout;
+    uint64_t in_value, out_value, fee, vsize;
+    uint16_t len;
+    uint8_t raw[GZ_CH_PENALTY_RAW];  /* with its witness */
+} gz_ch_penalty_signed_t;
+
+/* 10.3, 10.3a (the Slice 2 profile): every penalty of the host's revoked
+ * commitment of state `st` (its pcp_host the revoked number's point), one
+ * rung each at st->penalty_rate, no relative lock, version 3, one output to
+ * `payout` (CH-OP-1), its fee ceil(penalty_rate x signed size) from the
+ * swept value: target 0 (to_local by its revoke leaf; never dropped: below
+ * F + 330 it pays all but 330 sat), then per untrimmed payment, in the
+ * commitment's output order, target 1 and target 2 (its HTLC transaction's
+ * fixed txid). `cap` at least 1 + 2 x the payments. */
+gz_ch_err_t gz_ch_penalties(const secp256k1_context *ctx, const gz_ch_state_t *st, const uint8_t *payout,
+                            size_t payout_len, gz_ch_penalty_t *out, uint32_t cap, uint32_t *n);
+/* Put the signature (and for target 0 the leaf and control block) in. */
+gz_ch_err_t gz_ch_penalty_finalize(gz_ch_penalty_t *p, const uint8_t sig[64]);
+/* GZ_CH_OK when the finalized penalty spends its output (its signature
+ * verifies under the key the spent output commits to). */
+gz_ch_err_t gz_ch_penalty_verify(const secp256k1_context *ctx, const gz_ch_penalty_t *p);
+
 #ifdef __cplusplus
 }
 #endif

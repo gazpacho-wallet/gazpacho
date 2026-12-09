@@ -168,6 +168,10 @@ static inline gz_sg_err_t chw_bind(chw_t *w, chw_party_t *p, uint64_t own_done, 
     b.own_completed = own_done;
     b.other_signed = other_n;
     if (other_txid) memcpy(b.other_txid, other_txid, 32);
+    if (p == &w->member) {
+        b.payout_script = w->payout;
+        b.payout_len = 34;
+    }
     e = gz_sg_ch_bind(p->sg, &p->slot, &b, &p->h, txid, &amount);
     if (e == GZ_SG_OK && (memcmp(txid, w->funding_txid, 32) != 0 || amount != CHW_FUNDING)) e = GZ_SG_E_INTERNAL;
     return e;

@@ -114,6 +114,11 @@ typedef struct {
     uint64_t own_completed;
     uint64_t other_signed;
     uint8_t other_txid[32];
+    /* The member's: the factory's payout_script (CH-OP-1), the only output
+     * a penalty pays (CH-17). Supplied by the program, as the tree's bytes
+     * are, until the signer reads it from the held set's terms. */
+    const uint8_t *payout_script;
+    size_t payout_len;
 } gz_sg_ch_bind_t;
 
 /* Bind a channel of the held slot `slot`.
@@ -169,6 +174,21 @@ gz_sg_err_t gz_sg_ch_sign_other(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_
  * `sig` is the commitment's 64-byte key-path signature; `txid` its txid. */
 gz_sg_err_t gz_sg_ch_complete(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_state_t *st, uint64_t n,
                               const uint8_t their_psig[GZ_SG_CH_PSIG_LEN], uint8_t sig[64], uint8_t txid[32]);
+
+/* 10.1, 10.3a (SL2-B6b): sign every penalty of the host's revoked
+ * commitment of state `st` (its pcp_host the revoked number's point), with
+ * the revocation private key of that number: BOLT 3's
+ *   rb_secret x SHA256(rb || pcp) + secret x SHA256(pcp || rb),
+ * rb this member's revocation basepoint (CH-18, current epoch). The signer
+ * builds the penalties itself (gz_ch_penalties: one rung each at
+ * penalty_rate, paying only the bound payout_script) and checks every
+ * signature before it returns. Member only (GZ_SG_E_KIND). Refused:
+ *   - CH-1 or the member's own basepoints, as sign_other   GZ_SG_E_OUTPOINT, GZ_SG_E_KIND
+ *   - `secret` not the secret of st->pcp_host (CH-23)       GZ_SG_E_SECRET
+ *   - no payout_script bound, a state that does not build   GZ_SG_E_ARG
+ * `out` holds GZ_CH_MAX_PENALTY entries; `n` receives the count. */
+gz_sg_err_t gz_sg_ch_penalties(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_state_t *st, const uint8_t secret[32],
+                               gz_ch_penalty_signed_t *out, uint32_t *n);
 
 /* 7.4 (SL2-B4b): the host forgets its signature of the member's commitment
  * `n`, which the member refused, so that it may sign n again without the

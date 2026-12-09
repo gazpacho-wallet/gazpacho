@@ -14,6 +14,10 @@
 #include <secp256k1_schnorrsig.h>
 #include <string.h>
 
+#ifndef GZ_SG_DECLASSIFY
+#define GZ_SG_DECLASSIFY(p, n) ((void)(p), (void)(n))
+#endif
+
 #define SG_CH_SIDE_HOST 0u
 #define SG_CH_SIDE_MEMBER 1u
 
@@ -104,6 +108,11 @@ gz_sg_err_t gz_sg_ch_bind(gz_signer_t *sg, const gz_sg_slot_t *slot, const gz_sg
     t.own_done = b->own_completed;
     t.other_n = b->other_signed;
     memcpy(t.other_txid, b->other_txid, 32);
+    if (b->payout_script) {
+        if (b->payout_len < 4 || b->payout_len > sizeof t.payout) return GZ_SG_E_ARG;
+        memcpy(t.payout, b->payout_script, b->payout_len);
+        t.payout_len = (uint8_t)b->payout_len;
+    }
     e = sg_own_factory(sg, slot, &kp, own, oxo);
     memset(&kp, 0, sizeof kp);
     if (e != GZ_SG_OK) return e;
@@ -502,4 +511,106 @@ gz_sg_err_t gz_sg_ch_rollback(gz_signer_t *sg, gz_sg_ch_t handle, uint64_t n, co
     ch->other_n = n - 1;
     memcpy(ch->other_txid, prev_txid, 32);
     return GZ_SG_OK;
+}
+
+/* BIP 341's TapTweak of x-only `x` and merkle root `root`. */
+static void ch_taptweak(const uint8_t x[32], const uint8_t root[32], uint8_t t[32])
+{
+    gz_sign_sha256_t s;
+    gz_sign_tagged_init(&s, "TapTweak");
+    gz_sign_sha256_write(&s, x, 32);
+    gz_sign_sha256_write(&s, root, 32);
+    gz_sign_sha256_done(&s, t);
+}
+
+gz_sg_err_t gz_sg_ch_penalties(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_state_t *st, const uint8_t secret[32],
+                               gz_ch_penalty_signed_t *out, uint32_t *n)
+{
+    const secp256k1_context *ctx;
+    sg_ch_t *ch = ch_get(sg, handle);
+    gz_ch_penalty_t *pen = sg->ch_pen;
+    gz_ch_basepoints_t bp;
+    secp256k1_keypair kp, tk;
+    secp256k1_xonly_pubkey xq;
+    uint8_t rb_sk[32], k2[32], h1[32], h2[32], buf[66], pt[33], tw[32], aux[32], sig[64];
+    uint32_t np = 0, i;
+    gz_sg_err_t e;
+    int ok;
+    if (n) *n = 0;
+    if (out) memset(out, 0, sizeof *out * GZ_CH_MAX_PENALTY);
+    if (!ch || !st || !secret || !out || !n) return GZ_SG_E_ARG;
+    ctx = sg->cfg.secp;
+    if (sg->cfg.role != GZ_SG_ROLE_MEMBER) return GZ_SG_E_KIND;
+    if (sg->cfg.frozen) return GZ_SG_E_EPOCH;
+    e = ch_state_ok(sg, ch, st);
+    if (e != GZ_SG_OK) return e;
+    if (ch->payout_len == 0) return GZ_SG_E_ARG;
+    memset(&kp, 0, sizeof kp);
+    memset(&tk, 0, sizeof tk);
+    memset(rb_sk, 0, sizeof rb_sk);
+    memset(k2, 0, sizeof k2);
+    /* CH-23: the secret is the revoked commitment's */
+    e = GZ_SG_E_SECRET;
+    ok = secp256k1_ec_seckey_verify(ctx, secret);
+    GZ_SG_DECLASSIFY(&ok, sizeof ok);
+    if (!ok || sg_ch_point_of(sg, secret, pt) != GZ_SG_OK || memcmp(pt, st->pcp_host, 33) != 0) goto done;
+    e = GZ_SG_E_ARG;
+    if (gz_ch_penalties(ctx, st, ch->payout, ch->payout_len, pen, GZ_CH_MAX_PENALTY, &np) != GZ_CH_OK || np == 0)
+        goto done;
+    /* BOLT 3's revocation private key */
+    e = gz_sg_ch_basepoints(sg, ch->c, &bp);
+    if (e != GZ_SG_OK) goto done;
+    e = sg_ch_secret(sg, ch->c, SG_CH_KEY_REV, rb_sk);
+    if (e != GZ_SG_OK) goto done;
+    memcpy(buf, bp.revocation, 33);
+    memcpy(buf + 33, st->pcp_host, 33);
+    gz_ch_sha256(buf, 66, h1);
+    memcpy(buf, st->pcp_host, 33);
+    memcpy(buf + 33, bp.revocation, 33);
+    gz_ch_sha256(buf, 66, h2);
+    memcpy(k2, secret, 32);
+    e = GZ_SG_E_INTERNAL;
+    ok = secp256k1_ec_seckey_tweak_mul(ctx, rb_sk, h1) && secp256k1_ec_seckey_tweak_mul(ctx, k2, h2) &&
+         secp256k1_ec_seckey_tweak_add(ctx, rb_sk, k2) && sg_ch_point_of(sg, rb_sk, pt) == GZ_SG_OK &&
+         memcmp(pt, pen[0].revocation, 33) == 0 && secp256k1_keypair_create(ctx, &kp, rb_sk);
+    GZ_SG_DECLASSIFY(&ok, sizeof ok);
+    if (!ok) goto done;
+    for (i = 0; i < np; i++) {
+        gz_ch_penalty_t *p = &pen[i];
+        gz_ch_penalty_signed_t *o = &out[i];
+        size_t len = 0;
+        tk = kp;
+        if (p->target != 0) {   /* the key path: the revocation key tweaked by the output's tree */
+            ch_taptweak(pt + 1, p->root, tw);
+            if (!secp256k1_keypair_xonly_tweak_add(ctx, &tk, tw)) goto done;
+        }
+        sg->cfg.random.fill(sg->cfg.random.ctx, GZ_RANDOM_SECRET, aux, sizeof aux);
+        if (!secp256k1_keypair_xonly_pub(ctx, &xq, NULL, &tk) ||
+            !secp256k1_schnorrsig_sign32(ctx, sig, p->sighash, &tk, aux) ||
+            !secp256k1_schnorrsig_verify(ctx, sig, p->sighash, 32, &xq) ||
+            gz_ch_penalty_finalize(p, sig) != GZ_CH_OK || gz_ch_penalty_verify(ctx, p) != GZ_CH_OK ||
+            gz_ch_tx_serialize(&p->tx, 1, o->raw, sizeof o->raw, &len) != GZ_CH_OK)
+            goto done;
+        o->target = p->target;
+        o->htlc = p->htlc;
+        memcpy(o->txid, p->txid, 32);
+        memcpy(o->prev_txid, p->tx.in[0].txid, 32);
+        o->prev_vout = p->tx.in[0].vout;
+        o->in_value = p->spent.value;
+        o->out_value = p->tx.out[0].value;
+        o->fee = p->fee;
+        o->vsize = p->vsize;
+        o->len = (uint16_t)len;
+    }
+    *n = np;
+    e = GZ_SG_OK;
+done:
+    gzw_wipe(&kp, sizeof kp);
+    gzw_wipe(&tk, sizeof tk);
+    gzw_wipe(rb_sk, sizeof rb_sk);
+    gzw_wipe(k2, sizeof k2);
+    gzw_wipe(aux, sizeof aux);
+    memset(pen, 0, sizeof sg->ch_pen);
+    if (e != GZ_SG_OK) memset(out, 0, sizeof *out * GZ_CH_MAX_PENALTY);
+    return e;
 }

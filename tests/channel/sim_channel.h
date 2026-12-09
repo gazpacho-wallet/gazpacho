@@ -20,6 +20,20 @@ typedef struct {
     uint8_t s3_secret[32], s4_preimage[32];
 } sim_save_t;
 
+/* A penalty-file entry (S3): the revoked host commitment's number, the
+ * state the member co-signed for it (S1), its txid and its HTLC
+ * transactions' txids, and every signed penalty. */
+typedef struct {
+    uint64_t n;
+    gz_ch_state_t state;
+    uint8_t txid[32];
+    uint32_t n_htlc_txid;
+    uint8_t htlc_txid[GZ_CH_MAX_HTLC][32];
+    uint32_t count;
+    gz_ch_penalty_signed_t pen[GZ_CH_MAX_PENALTY];
+} sim_pf_t;
+#define SIM_MAX_PF 64
+
 typedef struct {
     gz_che_msg_t m[SIM_QUEUE];
     uint32_t head, tail;
@@ -40,6 +54,9 @@ struct sim_node {
     int crashed, restarts;
     /* the guard record's revoked_high (safety-rule.md R6), from S3 */
     uint64_t guard;
+    /* the member's penalty file, from S3 */
+    sim_pf_t *pf;
+    uint32_t n_pf;
     /* every message this node sent, for transcript checks */
     gz_che_msg_t sent[SIM_MAX_SAVES];
     uint32_t n_sent;
@@ -111,6 +128,13 @@ static inline int simp_rollback(void *c, uint64_t n, const uint8_t prev[32])
     return (int)gz_sg_ch_rollback(p->sg, p->h, n, prev);
 }
 
+static inline int simp_penalties(void *c, const gz_ch_state_t *st, const uint8_t secret[32],
+                                 gz_ch_penalty_signed_t *out, uint32_t *n)
+{
+    chw_party_t *p = c;
+    return (int)gz_sg_ch_penalties(p->sg, p->h, st, secret, out, n);
+}
+
 static inline int simp_drop(void *c)
 {
     chw_party_t *p = c;
@@ -134,6 +158,7 @@ static inline void sim_cfg(sim_t *s, sim_node_t *nd, gz_ch_side_t role, int gate
     nd->cfg.signer.host_pcs = simp_hsecret;
     nd->cfg.signer.rollback = simp_rollback;
     nd->cfg.signer.drop_nonces = simp_drop;
+    nd->cfg.signer.penalties = simp_penalties;
     nd->cfg.tree_rate = 100;   /* R: 0.1 sat/vB */
     nd->cfg.host_stop_credit = 1000000;   /* L8: far off; the tip stays 0 */
     nd->cfg.chan_index = CHW_C;
@@ -155,7 +180,8 @@ static inline int sim_init(sim_t *s, const secp256k1_context *ctx, int gate_host
     s->member.e = calloc(1, sizeof(gz_che_t));
     s->host.saves = calloc(SIM_MAX_SAVES, sizeof(sim_save_t));
     s->member.saves = calloc(SIM_MAX_SAVES, sizeof(sim_save_t));
-    if (!s->host.e || !s->member.e || !s->host.saves || !s->member.saves) return 0;
+    s->member.pf = calloc(SIM_MAX_PF, sizeof(sim_pf_t));
+    if (!s->host.e || !s->member.e || !s->host.saves || !s->member.saves || !s->member.pf) return 0;
     sim_cfg(s, &s->host, GZ_CH_SIDE_HOST, gate_host);
     sim_cfg(s, &s->member, GZ_CH_SIDE_MEMBER, gate_member);
     s->auto_ack = 1;
@@ -171,6 +197,7 @@ static inline void sim_free(sim_t *s)
     free(s->member.e);
     free(s->host.saves);
     free(s->member.saves);
+    free(s->member.pf);
     chw_free(&s->w);
 }
 
@@ -195,6 +222,16 @@ static inline void sim_run(sim_t *s, sim_node_t *nd)
             memcpy(sv->s3_secret, s->out.s3_secret, 32);
             memcpy(sv->s4_preimage, s->out.s4_preimage, 32);
             if ((a->records & GZ_CHE_REC_S3) && s->out.revoked_high != GZ_CHE_NONE) nd->guard = s->out.revoked_high;
+            if ((a->records & GZ_CHE_REC_S3) && s->out.n_pen && nd->n_pf < SIM_MAX_PF) {
+                sim_pf_t *f = &nd->pf[nd->n_pf++];
+                f->n = s->out.s3_n;
+                f->state = s->out.snap.prev_state;
+                memcpy(f->txid, s->out.snap.prev_txid, 32);
+                f->n_htlc_txid = s->out.snap.prev_n_htlc;
+                memcpy(f->htlc_txid, s->out.snap.prev_htlc_txid, sizeof f->htlc_txid);
+                f->count = s->out.n_pen;
+                memcpy(f->pen, s->out.pen, sizeof f->pen);
+            }
         } else {
             sim_q_t *q = &nd->peer->in;
             q->m[q->tail++ % SIM_QUEUE] = a->msg;

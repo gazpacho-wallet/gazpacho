@@ -429,7 +429,7 @@ gz_che_err_t gz_che_init(gz_che_t *e, const gz_che_config_t *cfg)
 {
     if (!e || !cfg || !cfg->ctx || (cfg->role != GZ_CH_SIDE_HOST && cfg->role != GZ_CH_SIDE_MEMBER) ||
         !cfg->signer.vnonce || !cfg->signer.sign_other || !cfg->signer.complete || !cfg->signer.check_secret ||
-        (cfg->role == GZ_CH_SIDE_MEMBER && (!cfg->signer.point || !cfg->signer.member_secret)) ||
+        (cfg->role == GZ_CH_SIDE_MEMBER && (!cfg->signer.point || !cfg->signer.member_secret || !cfg->signer.penalties)) ||
         (cfg->role == GZ_CH_SIDE_HOST && (!cfg->signer.host_pcs || !cfg->signer.rollback)) || cfg->tree_rate == 0 ||
         cfg->base.commit_feerate < cfg->tree_rate)
         return GZ_CHE_E_ARG;
@@ -781,6 +781,14 @@ static gz_che_err_t recv_revoke(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t
     r = e->p.other_n - 1;
     t = pt_find(e->p.their_pt, r);
     if (!t || e->cfg.signer.check_secret(e->cfg.signer.ctx, t->point, m->secret) != 0) return fail(e, out);
+    /* 10.1: the member signs every penalty of the host's commitment r, the
+     * state it co-signed (S1, kept as prev_state), before S3 is saved */
+    if (me(e) == GZ_CH_SIDE_MEMBER) {
+        if (memcmp(e->p.prev_state.pcp_host, t->point, 33) != 0 ||
+            e->cfg.signer.penalties(e->cfg.signer.ctx, &e->p.prev_state, m->secret, out->pen, &out->n_pen) != 0 ||
+            out->n_pen == 0)
+            return fail(e, out);
+    }
     for (i = 0; i < e->p.n_upd; i++)
         if (e->p.upd[i].o_sig) e->p.upd[i].o_ack = 1;
     memcpy(pt_put(e->p.their_pt, e->p.other_n + 1)->point, m->point, 33);

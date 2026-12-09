@@ -66,6 +66,8 @@ typedef struct {
     uint64_t own_done;                   /* highest own commitment completed, or GZ_SG_CH_NONE */
     uint64_t other_n;                    /* highest other-side commitment signed, or GZ_SG_CH_NONE */
     uint8_t other_txid[32];
+    uint8_t payout[34];                  /* the member's payout_script (CH-OP-1) */
+    uint8_t payout_len;
     sg_ch_vn_t vn[SG_CH_VN];
 } sg_ch_t;
 
@@ -87,6 +89,7 @@ struct gz_signer {
     gz_ch_commit_t ch_commit;            /* chan_sign.c's builds, zero between calls */
     gz_ch_htlc_tx_t ch_htlc[GZ_CH_MAX_HTLC];
     uint64_t ch_counter;                 /* session_id32's in-memory counter (signing-round.md 8) */
+    gz_ch_penalty_t ch_pen[GZ_CH_MAX_PENALTY];   /* gz_sg_ch_penalties' builds, zero between calls */
 };
 
 /* signer.c's helpers, for sweep.c */

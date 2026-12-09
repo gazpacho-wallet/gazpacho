@@ -31,9 +31,13 @@
  * The penalty record (CH-19: one (n, secret) entry per revocation, checked
  * first, CH-23) and the guard's revoked_high in S3 are SL2-B6a's.
  *
- * Not here yet: the penalty ladders and penalty-file entry of S3 (SL2-B6b),
- * the tower blobs (SL2-B7), and the anchor-only children's signatures in
- * S2.
+ * The member's penalties in S3 (10.1, 10.3a: one rung each at penalty_rate,
+ * signed by the signer from the revoked state it signed in S1) are
+ * SL2-B6b's: the penalty-file entry of the batch.
+ *
+ * Not here yet: the further rungs (SL2-B6c, Q2), the tower blobs (SL2-B7),
+ * the host's penalties against the member (10.4), and the anchor-only
+ * children's signatures in S2.
  *
  * No member balance is credited unless the configuration says the factory
  * passed the zero-balance gate (safety-rule.md 12, channel.md 14); nothing
@@ -94,6 +98,11 @@ typedef struct {
     /* the host's: forget its signature of the member's commitment n, which
      * the member refused (7.4); `prev_txid` is n - 1's (gz_sg_ch_rollback) */
     int (*rollback)(void *ctx, uint64_t n, const uint8_t prev_txid[32]);
+    /* the member's: sign every penalty of the host's revoked commitment of
+     * state `st` with its secret (gz_sg_ch_penalties); `out` holds
+     * GZ_CH_MAX_PENALTY entries */
+    int (*penalties)(void *ctx, const gz_ch_state_t *st, const uint8_t secret[32], gz_ch_penalty_signed_t *out,
+                     uint32_t *n);
     /* CN-9: erase every secret nonce held for the channel (a reconnection) */
     int (*drop_nonces)(void *ctx);
 } gz_che_signer_t;
@@ -246,6 +255,8 @@ typedef struct {
     uint64_t s3_n;                   /* S3: the revoked number ... */
     uint8_t s3_secret[32];           /* ... and its secret (the penalty record's entry, CH-19) */
     uint64_t revoked_high;           /* S3: the guard record's revoked_high (safety-rule.md R6); GZ_CHE_NONE none */
+    uint32_t n_pen;                  /* S3, the member's: the penalty-file entry, every penalty of s3_n */
+    gz_ch_penalty_signed_t pen[GZ_CH_MAX_PENALTY];
     uint64_t s4_id;                  /* S4: the payment released ... */
     uint8_t s4_preimage[32];         /* ... and its preimage (CH-10) */
 } gz_che_out_t;
