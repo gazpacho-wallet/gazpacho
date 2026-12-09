@@ -116,6 +116,12 @@ program/diag.c	read	diag
 program/diag.c	rename	diag
 program/diag.c	unlink	diag
 program/diag.c	write	diag
+program/diag_cli.c	connect	diag
+program/diag_cli.c	fwrite	diag
+program/diag_cli.c	open	diag
+program/diag_cli.c	read	diag
+program/diag_cli.c	socket	diag
+program/diag_cli.c	write	diag
 program/diag_exec.c	clock_gettime	diag
 program/executor.c	fwrite	log
 program/executor.c	read	test-only
@@ -139,6 +145,7 @@ program/options.c	clock_gettime	B20
 program/options.c	fwrite	log
 program/options.c	getrandom	B5
 program/pchain.c	fwrite	log
+program/secrets_test.c	write	test-only
 program/store_journal.c	clock_gettime	pending-6.3
 program/store_journal.c	gz_journal_os_posix	pending-6.3
 program/store_powercut.c	open	test-only

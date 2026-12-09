@@ -23,6 +23,11 @@
 # a line with another BOUNDARY fails.
 set -eu
 
+# sort and comm must collate alike: "diag_cli.c" and "diag.c" order
+# differently under a language locale, which made comm misreport both.
+LC_ALL=C
+export LC_ALL
+
 die() { echo "check-diag-io: $*" >&2; exit 2; }
 
 SYMS='socket connect accept accept4 bind listen getaddrinfo send sendto sendmsg sendfile recv recvfrom recvmsg
