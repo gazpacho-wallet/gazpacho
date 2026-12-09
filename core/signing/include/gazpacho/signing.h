@@ -130,7 +130,10 @@
 /* Message sizes (envelope included). A record's type and length take at
  * most 8 bytes here; 240, the signature, is 67. */
 #define GZ_SIGN_REC_OVERHEAD     8
-#define GZ_SIGN_MAX_PROPOSAL     (GZ_RMSG_HEADER + 1024 + GZ_SIGN_MAX_FUNDING_TX + 130 * GZ_SIGN_MAX_PARTICIPANTS)
+/* A design-2 proposal's records 44 (the distribution: lock time, then at most one output per
+ * member and the P2A, 43 bytes each) and 64 (a payout script per member), G1. */
+#define GZ_SIGN_MAX_D2_RECORDS   (2 * GZ_SIGN_REC_OVERHEAD + 4 + 43 * GZ_SIGN_MAX_PARTICIPANTS + 34 * GZ_SIGN_MAX_PARTICIPANTS)
+#define GZ_SIGN_MAX_PROPOSAL     (GZ_RMSG_HEADER + 1024 + GZ_SIGN_MAX_FUNDING_TX + 130 * GZ_SIGN_MAX_PARTICIPANTS + GZ_SIGN_MAX_D2_RECORDS)
 #define GZ_SIGN_MAX_NONCES_MSG   (GZ_RMSG_HEADER + 64 + GZ_SIGN_MAX_ITEMS * 134)
 #define GZ_SIGN_MAX_LIST68_MSG   (GZ_RMSG_HEADER + 64 + GZ_SIGN_MAX_ITEMS * 68 + 67)
 #define GZ_SIGN_MAX_SMALL_MSG    (GZ_RMSG_HEADER + 128 + 67)

@@ -10,7 +10,7 @@
 # The release binary's symbols are checked (program_release_build, T12).
 
 set(GZP_SOURCES options.c datadir.c store_journal.c store_unlock.c keys.c net.c pchain.c notify.c executor.c testping.c
-                view.c api.c api_lobby.c api_calls.c wport.c sweep.c faults.c)
+                view.c api.c api_lobby.c api_calls.c activity.c wport.c sweep.c faults.c)
 
 foreach(variant release test)
   if(variant STREQUAL "release")
@@ -102,6 +102,7 @@ if(GZ_MEMCHECK)
   endif()
 endif()
 gz_add_test(program_view ${CMAKE_SOURCE_DIR}/tests/program/test_view.c gazpacho_program_test)
+gz_add_test(program_activity ${CMAKE_SOURCE_DIR}/tests/program/test_activity.c gazpacho_program_test)
 # Kind 0xffff (the signing engine's SEND bridge until P4.3) never reaches a
 # program, and the lobby's bridge, deleted in P4.2, stays deleted
 # (composite-node.md, tasks T-P42-1, T-P43-1).
@@ -357,6 +358,14 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_slice15
     COMMAND ${GZP_PY} ${GZP_T}/slice15.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/slice15)
   set_tests_properties(program_slice15 PROPERTIES TIMEOUT 2400 SKIP_RETURN_CODE 77)
+  # The large factory (docs/notes/big-factory.md): the program ramped 16, its ceiling, 32, 64
+  # and 127 members as separate processes (Live, two exits at the deepest leaves, the host's
+  # sweeps, the ledger; or a clean refusal where its limits say so), then 64 and 127 members
+  # in one process with the test keys. Nightly only (deep checks, regtest): label slow.
+  add_test(NAME program_big_factory
+    COMMAND ${GZP_PY} ${GZP_T}/big_factory.py $<TARGET_FILE:gazpacho-test> $<TARGET_FILE:tree_massexit>
+            ${CMAKE_CURRENT_BINARY_DIR}/big_factory)
+  set_tests_properties(program_big_factory PROPERTIES TIMEOUT 3600 SKIP_RETURN_CODE 77 LABELS "slow")
   # S13's check of its checks: no member reads the lying servers, so no member read is counted there.
   add_test(NAME program_slice15_blind
     COMMAND ${GZP_PY} ${GZP_T}/slice15.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/slice15_blind "" --blind)

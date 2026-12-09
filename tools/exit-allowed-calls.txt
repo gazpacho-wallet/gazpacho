@@ -5,6 +5,8 @@ gz_exit_step_due
 gz_get_u16
 gz_get_u32
 gz_get_u64
+gz_payout_amount
+gz_payout_tx
 gz_put_u16
 gz_put_u32
 gz_put_u64
