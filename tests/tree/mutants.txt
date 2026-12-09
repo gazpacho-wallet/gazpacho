@@ -413,6 +413,7 @@ d2c2-interim-payouts	core/tree/checks.c	if (!d2 && (p->has_distribution || p->pa
 d2c2-channel-floor-geq	core/tree/checks.c	|| amount < s->out_amount[0] - reserve)	|| amount <= s->out_amount[0] - reserve)
 d2c2-floor-geq	core/tree/checks.c	} else if (p->kind != GZ_PAYOUT_SPARE && amount < s->out_amount[0]) {	} else if (p->kind != GZ_PAYOUT_SPARE && amount <= s->out_amount[0]) {
 d2c2-floor-off	core/tree/checks.c	} else if (p->kind != GZ_PAYOUT_SPARE && amount < s->out_amount[0]) {	} else if (0) {
+d2c2-floor-tree-off	core/tree/checks.c	} else if (p->kind != GZ_PAYOUT_SPARE && amount < s->out_amount[0]) {	} else if (p->kind == GZ_PAYOUT_DISTRIBUTION && amount < s->out_amount[0]) {
 d2c2-anchor-amount	core/tree/checks.c	|| amount != gz_tree_anchor(ps->tree_feerate)))	))
 d2c2-spare-optional	core/tree/checks.c	if (payouts_on(ps, GZ_PAYOUT_SPARE, path[0], sp, &p) != want_spare)	if (payouts_on(ps, GZ_PAYOUT_SPARE, path[0], sp, &p) > want_spare)
 d2c2-tree-fee-upper	core/tree/checks.c	(sp_amount - sum < base || sp_amount - sum >= base + count)	(sp_amount - sum < base)
