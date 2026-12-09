@@ -182,3 +182,31 @@ test('a preview that expired at the confirm is shown new, said so, and the old o
   await expect(page.locator('#factory')).toHaveAttribute('data-state', 'exiting');
   expect(sent).toEqual(['pv_l15_1', 'pv_l15_3']);
 });
+
+// Design 2's endings (spec/exit.md 6.8; local-api.md 16.1's names): each has words on the card and on the
+// factory screen, never "unknown" (the words are tentative, listed for the owner in #198).
+const DESIGN2 = {
+  all_signed_close: ['Ended before your branch went on chain.', 'everyone signed one closing transaction, and it is buried.'],
+  moved: ['Ended before your branch went on chain.', 'its coins moved to a new factory, and the move is buried.'],
+  left_alone: ['Done. Your branch is on chain: every step of it is buried.', 'you left alone. Your branch is on chain: every step of it is buried.'],
+  forced_by_host: ['Your host put the whole tree on chain, and it is buried.', 'your host put the whole tree on chain without the members, and it is buried.'],
+  paid_at_end_date: ['The factory reached its end date, and its payouts are buried.', 'it reached its end date, and its payouts are buried.'],
+  distribution_paid: ['The payout transaction everyone signed is buried.', 'the payout transaction everyone signed is buried.'],
+  host_commitment_after_end: ['After the end date, your host closed a channel on its own, and that is buried.', 'after the end date, your host closed a channel on its own, and that is buried.'],
+  penalty_taken: ['An old state was put on chain and its coins were taken as a penalty; that is buried.', 'an old state was put on chain and its coins were taken as a penalty; that is buried.'],
+  void_funding: ['Stopped. A coin that funded the factory was spent elsewhere and that is buried, so the tree can never be used.', 'a coin that funded it was spent elsewhere and that is buried, so its tree can never be used.'],
+  mixed: ['The factory\'s coins were paid out in more than one way; each is buried.', 'its coins were paid out in more than one of these ways; each is buried.'],
+};
+test('every design-2 ending has words on the leave card and the factory screen', async ({ page }, info) => {
+  test.setTimeout(120000);
+  for (const [how, [card, screen]] of Object.entries(DESIGN2)) {
+    await startLeaving(page, info);
+    await fake.cmd('leave-end ' + how);
+    await expect(page.locator('#leaving')).toHaveAttribute('data-ended', how);
+    await expect(page.locator('#leaving')).toContainText(card);
+    await expect(page.locator('#factory')).toContainText('Ended Wed 11 Nov 2026: ' + screen);
+    await expect(page.locator('#factory')).not.toContainText(/unknown state|cannot say how/);
+    fake.stop();
+    fake = null;
+  }
+});
