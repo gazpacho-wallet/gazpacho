@@ -129,9 +129,10 @@ def confirmations(rt, txid):
 
 
 def wait_tip(h, height, timeout=240):
-    """The host's chain worker has told its node a tip at or above `height` (so a check that nothing was sent
-    is not made against a host still behind). True, or False at the time limit."""
-    rx = re.compile(r"chain-tip(?:-synced| told)? height=(\d+)")
+    """The host's node has a synced view at a tip at or above `height`: its chain worker's tip-synced line,
+    after which the exit engine decides at that tip (so a check that nothing was signed or sent is not made
+    against a host still behind, or one that has the tip but not yet its view). True, or False at the limit."""
+    rx = re.compile(r"chain-tip-synced height=(\d+)")
     t0 = time.time()
     while time.time() - t0 < timeout:
         if any(int(m.group(1)) >= height for m in (rx.search(l) for l in list(h.lines)) if m):
