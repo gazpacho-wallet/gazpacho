@@ -28,9 +28,12 @@
  * are SL2-B5's: the member's checks refuse (7.4), fail back (L8, and L1,
  * L7 at release) or wait (L9).
  *
- * Not here yet: the penalty ladders, record and tower
- * blobs of S3 (SL2-B6, SL2-B7), and the anchor-only children's signatures
- * in S2.
+ * The penalty record (CH-19: one (n, secret) entry per revocation, checked
+ * first, CH-23) and the guard's revoked_high in S3 are SL2-B6a's.
+ *
+ * Not here yet: the penalty ladders and penalty-file entry of S3 (SL2-B6b),
+ * the tower blobs (SL2-B7), and the anchor-only children's signatures in
+ * S2.
  *
  * No member balance is credited unless the configuration says the factory
  * passed the zero-balance gate (safety-rule.md 12, channel.md 14); nothing
@@ -242,6 +245,7 @@ typedef struct {
     gz_che_persist_t snap;
     uint64_t s3_n;                   /* S3: the revoked number ... */
     uint8_t s3_secret[32];           /* ... and its secret (the penalty record's entry, CH-19) */
+    uint64_t revoked_high;           /* S3: the guard record's revoked_high (safety-rule.md R6); GZ_CHE_NONE none */
     uint64_t s4_id;                  /* S4: the payment released ... */
     uint8_t s4_preimage[32];         /* ... and its preimage (CH-10) */
 } gz_che_out_t;
@@ -258,6 +262,10 @@ typedef struct {
     uint32_t min_expiry_delta;       /* L8: (n + 1)·A + (B - 1) + M (exit.md 4.4) */
     uint32_t host_stop_credit;       /* L8: the height from which no payment is committed (exit.md 4.4) */
     int coinless;                    /* L7 (a): the member's wallet holds no coin */
+    /* the penalty record's fixed part (CH-19, 10.2) */
+    uint32_t chan_index, epoch;      /* the revocation basepoint's index and restore epoch (CH-18) */
+    uint8_t payout_script[34];       /* the factory's payout_script (CH-OP-1) */
+    uint8_t payout_len;
     int gate_passed;                 /* the zero-balance gate (14): 1 only for a design-2 factory that passed */
     gz_che_signer_t signer;
     const secp256k1_context *ctx;
@@ -324,6 +332,27 @@ gz_che_err_t gz_che_reconnect(gz_che_t *e, gz_che_out_t *out);
 /* Whether this side may broadcast its latest complete commitment: not once
  * it has been proven behind (12.2: it may hold a revoked state). */
 int gz_che_may_close(const gz_che_t *e);
+
+/* The penalty record (CH-19, 10.2): its fixed part, from the channel's
+ * terms; its entries are the S3 batches' (n, secret), appended in order. */
+typedef struct {
+    uint32_t chan_index, epoch;
+    uint8_t host_delayed[33], host_payment[33];
+    uint32_t to_self_delay;          /* W */
+    uint8_t funding_txid[32];
+    uint32_t funding_vout;
+    uint8_t payout_script[34];
+    uint8_t payout_len;
+    uint8_t use_revocation_leaf;     /* always 1 under this draft's to_local (10.2) */
+    uint64_t revoked_high;           /* the highest number revoked, GZ_CHE_NONE none */
+} gz_che_record_t;
+
+void gz_che_record(const gz_che_t *e, gz_che_record_t *rec);
+/* 10.2, safety-rule.md R6: a record is complete when its entries are every
+ * number from 0 to the guard's revoked_high, appended in order. With no
+ * guard (GZ_CHE_NONE) a record can only be judged against its own last
+ * entry, which is the loss the guard prevents: a stale copy looks whole. */
+int gz_che_record_complete(const uint64_t *entries, size_t count, uint64_t guard_high);
 
 /* Set what the wallet knows now (7.3); kept until the next call. */
 void gz_che_set_env(gz_che_t *e, const gz_che_env_t *env);

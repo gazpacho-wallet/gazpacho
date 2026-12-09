@@ -76,6 +76,7 @@ typedef struct {
     size_t klen, llen;
     uint8_t kick_txid[32], funding_txid[32];
     uint8_t member_K[33];
+    uint8_t payout[34];               /* the member's payout_script: BIP 86 of its factory key, a stand-in */
     uint64_t incarnation;
 } chw_t;
 
@@ -181,6 +182,7 @@ static inline int chw_init(chw_t *w, const secp256k1_context *ctx)
         !chw_signer(w, &w->member, GZ_SG_ROLE_MEMBER, "member-signer"))
         return 0;
     if (gz_ch_funding_script(ctx, w->host.factory, w->member.factory, w->spk) != GZ_CH_OK) return 0;
+    if (gz_ch_bip86_script(ctx, w->member.factory, w->payout) != GZ_CH_OK) return 0;
     if (!chw_path(w, w->spk, w->spk)) return 0;
     if (chw_bind(w, &w->host, GZ_SG_CH_NONE, GZ_SG_CH_NONE, NULL) != GZ_SG_OK ||
         chw_bind(w, &w->member, GZ_SG_CH_NONE, GZ_SG_CH_NONE, NULL) != GZ_SG_OK)

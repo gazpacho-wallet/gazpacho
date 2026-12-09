@@ -38,6 +38,8 @@ struct sim_node {
      * this node executes), it stops; -1 never */
     long crash_at, acts;
     int crashed, restarts;
+    /* the guard record's revoked_high (safety-rule.md R6), from S3 */
+    uint64_t guard;
     /* every message this node sent, for transcript checks */
     gz_che_msg_t sent[SIM_MAX_SAVES];
     uint32_t n_sent;
@@ -134,6 +136,9 @@ static inline void sim_cfg(sim_t *s, sim_node_t *nd, gz_ch_side_t role, int gate
     nd->cfg.signer.drop_nonces = simp_drop;
     nd->cfg.tree_rate = 100;   /* R: 0.1 sat/vB */
     nd->cfg.host_stop_credit = 1000000;   /* L8: far off; the tip stays 0 */
+    nd->cfg.chan_index = CHW_C;
+    memcpy(nd->cfg.payout_script, s->w.payout, 34);
+    nd->cfg.payout_len = 34;
 }
 
 static inline int sim_init(sim_t *s, const secp256k1_context *ctx, int gate_host, int gate_member)
@@ -145,6 +150,7 @@ static inline int sim_init(sim_t *s, const secp256k1_context *ctx, int gate_host
     s->host.peer = &s->member;
     s->member.peer = &s->host;
     s->host.crash_at = s->member.crash_at = -1;
+    s->host.guard = s->member.guard = GZ_CHE_NONE;
     s->host.e = calloc(1, sizeof(gz_che_t));
     s->member.e = calloc(1, sizeof(gz_che_t));
     s->host.saves = calloc(SIM_MAX_SAVES, sizeof(sim_save_t));
@@ -188,6 +194,7 @@ static inline void sim_run(sim_t *s, sim_node_t *nd)
             sv->s4_id = s->out.s4_id;
             memcpy(sv->s3_secret, s->out.s3_secret, 32);
             memcpy(sv->s4_preimage, s->out.s4_preimage, 32);
+            if ((a->records & GZ_CHE_REC_S3) && s->out.revoked_high != GZ_CHE_NONE) nd->guard = s->out.revoked_high;
         } else {
             sim_q_t *q = &nd->peer->in;
             q->m[q->tail++ % SIM_QUEUE] = a->msg;

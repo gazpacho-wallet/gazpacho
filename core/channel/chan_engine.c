@@ -1,4 +1,4 @@
-/* The channel engine (spec/channel.md 7, 9, 12; SL2-B4a1 to SL2-B5): see
+/* The channel engine (spec/channel.md 7, 9, 10, 12; SL2-B4a1 to SL2-B6): see
  * gazpacho/channel_engine.h. Built on tentative owner decisions
  * (2026-12-07); to be compared with the owner's final answers. */
 #include "gazpacho/channel_engine.h"
@@ -16,6 +16,7 @@ static gz_ch_side_t them(const gz_che_t *e) { return e->cfg.role == GZ_CH_SIDE_H
 static void out_reset(gz_che_out_t *out)
 {
     memset(out, 0, sizeof *out);
+    out->revoked_high = GZ_CHE_NONE;
 }
 
 static void out_save(gz_che_out_t *out, uint32_t records)
@@ -362,6 +363,34 @@ static void prune(gz_che_t *e)
         e->p.n_upd--;
         memset(&e->p.upd[e->p.n_upd], 0, sizeof e->p.upd[0]);
     }
+}
+
+void gz_che_record(const gz_che_t *e, gz_che_record_t *rec)
+{
+    if (!rec) return;
+    memset(rec, 0, sizeof *rec);
+    if (!e) return;
+    rec->chan_index = e->cfg.chan_index;
+    rec->epoch = e->cfg.epoch;
+    memcpy(rec->host_delayed, e->cfg.base.host.delayed, 33);
+    memcpy(rec->host_payment, e->cfg.base.host.payment, 33);
+    rec->to_self_delay = e->cfg.base.W;
+    memcpy(rec->funding_txid, e->cfg.base.funding_txid, 32);
+    rec->funding_vout = e->cfg.base.funding_vout;
+    memcpy(rec->payout_script, e->cfg.payout_script, sizeof rec->payout_script);
+    rec->payout_len = e->cfg.payout_len;
+    rec->use_revocation_leaf = 1;
+    rec->revoked_high = e->p.other_revoked;
+}
+
+int gz_che_record_complete(const uint64_t *entries, size_t count, uint64_t guard_high)
+{
+    size_t i;
+    if (count > 0 && !entries) return 0;
+    if (guard_high != GZ_CHE_NONE && count != guard_high + 1) return 0;
+    for (i = 0; i < count; i++)
+        if (entries[i] != (uint64_t)i) return 0;
+    return 1;
 }
 
 int gz_che_must_fail_back(const gz_che_t *e, uint64_t id)
@@ -764,6 +793,8 @@ static gz_che_err_t recv_revoke(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t
     out_save(out, GZ_CHE_REC_S3);
     out->s3_n = r;
     memcpy(out->s3_secret, m->secret, 32);
+    /* R6: the guard's revoked_high goes with the entry (rule 21 off: not) */
+    if (GZ_CH_RULE(GZ_CH_RULE_GUARD)) out->revoked_high = r;
     out_done(e, out);
     return GZ_CHE_OK;
 }

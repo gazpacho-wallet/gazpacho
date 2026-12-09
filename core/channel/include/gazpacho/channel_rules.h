@@ -37,7 +37,8 @@ enum {
     GZ_CH_RULE_BUDGET = 17,     /* 7.3 L6, L7: one budget for unprotected value (CH-25), coinless cap (P-1) */
     GZ_CH_RULE_EXPIRY = 18,     /* 7.3 L8: an incoming payment too close to its expiry is failed back */
     GZ_CH_RULE_COPY_WAIT = 19,  /* 7.3 L9, CH-20 (b): above UNPROTECTED_MAX, no release before a copy's ack */
-    GZ_CH_RULE_RATE = 20        /* 6.2 CN-15a: no commitment co-signed or completed below R or without anchor */
+    GZ_CH_RULE_RATE = 20,       /* 6.2 CN-15a: no commitment co-signed or completed below R or without anchor */
+    GZ_CH_RULE_GUARD = 21       /* 9.4 S3, R6: the guard's revoked_high is written with every revocation */
 };
 
 #endif
