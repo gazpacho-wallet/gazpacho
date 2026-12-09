@@ -1374,6 +1374,130 @@ static void test_member(void)
     free(t);
 }
 
+/* C4 (DESIGN-2-BUILD.md 4.1; safety-rule.md 12; journal.md 9): the profile the gate derived at the ack is
+ * saved as tree_profile in the batch that makes the factory live, with the funding outpoint, the builder pin
+ * and the tip; a factory with no profile derived, or never live, writes none; a start loads it, and a record
+ * not as written is refused. */
+static long c4_find(const ft_t *t, uint32_t type, size_t from)
+{
+    for (size_t i = from; i < t->jn; i++)
+        if (t->jrec[i].type == type) return (long)i;
+    return -1;
+}
+
+static void test_tree_profile_c4(void)
+{
+    static const uint8_t pin[20] = { 0x50, 0xf7, 0xfa, 0x13, 0x8b, 0x43, 0x7a, 0xf9, 0xb7, 0xa1,
+                                     0x0a, 0xca, 0xe8, 0xcd, 0x65, 0x98, 0x63, 0x56, 0x81, 0x0f };
+    for (int prof = 0; prof <= 2; prof++) {
+        ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO), *u;
+        uint8_t tx[400];
+        size_t len, n_saves = 0;
+        gz_fund_acked_in_t a = acked_in(t, SCOPE_A, 0x40, 1000, &tx, &len);
+        gz_event_t e;
+        gz_bytes_t v;
+        long st0, pr;
+        a.profile = (uint8_t)prof;
+        ft_reset(t);
+        CHECK(gz_fund_member_acked(&t->f, &a, &t->out) == GZ_OK);
+        ft_after(t);
+        /* the first status carries the profile (field 42), and no tree_profile yet */
+        st0 = c4_find(t, GZ_FUND_REC_STATUS, 0);
+        CHECK(st0 >= 0 && c4_find(t, GZ_FUND_REC_PROFILE, 0) < 0);
+        CHECK(gz_rec_find(t->jrec[st0].bytes, 42, &v) == (prof ? 1 : 0));
+        if (prof) CHECK(v.len == 1 && v.data[0] == prof);
+        /* a restart before Live keeps the profile: Live after it still writes it */
+        u = ft_restart(t);
+        e = ev_tip(1005);
+        CHECK(ft_ev(u, &e) == GZ_OK);
+        e = ev_conf(a.funding.txid, 3, 1003);
+        CHECK(ft_ev(u, &e) == GZ_OK);
+        drain(u);
+        /* one batch: the live status and, right after it in the same SAVE, its tree_profile */
+        for (size_t i = 0; i < u->jn; i++) {
+            gz_bytes_t w;
+            if (u->jrec[i].type == GZ_FUND_REC_STATUS && gz_rec_find(u->jrec[i].bytes, 6, &w) == 1 && w.data[0] == GZ_FUND_ST_LIVE) {
+                n_saves++;
+                CHECK((i + 1 < u->jn && u->jrec[i + 1].type == GZ_FUND_REC_PROFILE) == (prof != 0));
+            }
+        }
+        CHECK(n_saves == 1 && gz_fund_scope_state(&u->f, SCOPE_A, NULL) == GZ_FUND_SCOPE_LIVE);
+        pr = c4_find(u, GZ_FUND_REC_PROFILE, 0);
+        if (!prof) CHECK(pr < 0);
+        else {
+            gz_bytes_t f2, f4, f6, f8, f10, f12;
+            CHECK(pr >= 0 && c4_find(u, GZ_FUND_REC_PROFILE, (size_t)pr + 1) < 0);   /* one, never replaced */
+            CHECK(gz_rec_find(u->jrec[pr].bytes, 2, &f2) == 1 && f2.len == 32 && memcmp(f2.data, SCOPE_A, 32) == 0);
+            CHECK(gz_rec_find(u->jrec[pr].bytes, 4, &f4) == 1 && f4.len == 36 && memcmp(f4.data, a.funding.txid, 32) == 0 &&
+                  gz_get_u32(f4.data + 32) == 0);
+            CHECK(gz_rec_find(u->jrec[pr].bytes, 6, &f6) == 1 && f6.len == 1 && f6.data[0] == prof);
+            CHECK(gz_rec_find(u->jrec[pr].bytes, 8, &f8) == 1 && f8.len == 20 && memcmp(f8.data, pin, 20) == 0);
+            CHECK(gz_rec_find(u->jrec[pr].bytes, 10, &f10) == 1 && f10.len == 4 && gz_get_u32(f10.data) == GZ_FUND_BUILDER_VERSION);
+            CHECK(gz_rec_find(u->jrec[pr].bytes, 12, &f12) == 1 && f12.len == 4 && gz_get_u32(f12.data) == 1005);
+            {   /* a start loads it; a record not as written is refused */
+                ft_t *w = ft_restart(u);
+                gz_batch_id_t b = { 1, 1 };
+                uint8_t bad[256];
+                gz_record_t r;
+                size_t L = u->jrec[pr].bytes.len;
+                CHECK(gz_fund_scope_state(&w->f, SCOPE_A, NULL) == GZ_FUND_SCOPE_LIVE);
+                CHECK(L <= sizeof bad);
+                r.type = GZ_FUND_REC_PROFILE;
+                r.bytes.data = bad;
+                r.bytes.len = L;
+                memcpy(bad, u->jrec[pr].bytes.data, L);
+                CHECK(gz_fund_load(&w->f, &r, b) == GZ_OK);
+                bad[f6.data - u->jrec[pr].bytes.data] = 3;                         /* no such profile */
+                CHECK(gz_fund_load(&w->f, &r, b) == GZ_ERR_CORRUPT);
+                bad[f6.data - u->jrec[pr].bytes.data] = 0;
+                CHECK(gz_fund_load(&w->f, &r, b) == GZ_ERR_CORRUPT);
+                memcpy(bad, u->jrec[pr].bytes.data, L);
+                bad[f8.data - u->jrec[pr].bytes.data] ^= 1;                        /* another pin */
+                CHECK(gz_fund_load(&w->f, &r, b) == GZ_ERR_CORRUPT);
+                memcpy(bad, u->jrec[pr].bytes.data, L);
+                memset(bad + (f10.data - u->jrec[pr].bytes.data), 0, 4);         /* version 0 */
+                CHECK(gz_fund_load(&w->f, &r, b) == GZ_ERR_CORRUPT);
+                r.bytes.len = L - 1;                                               /* cut short */
+                memcpy(bad, u->jrec[pr].bytes.data, L);
+                CHECK(gz_fund_load(&w->f, &r, b) == GZ_ERR_CORRUPT);
+                free(w);
+                w = ft_new(1, GZ_HOST_FUNDING_AUTO);                                /* a host has none */
+                r.bytes.len = L;
+                CHECK(gz_fund_load(&w->f, &r, b) == GZ_ERR_CORRUPT);
+                free(w);
+            }
+        }
+        free(u);
+        free(t);
+    }
+    {   /* no such profile given: refused at the ack */
+        ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO);
+        uint8_t tx[400];
+        size_t len;
+        gz_fund_acked_in_t a = acked_in(t, SCOPE_A, 0x40, 1000, &tx, &len);
+        a.profile = 3;
+        ft_reset(t);
+        CHECK(gz_fund_member_acked(&t->f, &a, &t->out) == GZ_ERR_ARGUMENT && c4_find(t, GZ_FUND_REC_STATUS, 0) < 0);
+        free(t);
+    }
+    {   /* abandoned, never live: no tree_profile */
+        ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO);
+        uint8_t tx[400];
+        size_t len;
+        gz_fund_acked_in_t a = acked_in(t, SCOPE_A, 0x40, 1000, &tx, &len);
+        gz_event_t e;
+        a.profile = 2;
+        ft_reset(t);
+        CHECK(gz_fund_member_acked(&t->f, &a, &t->out) == GZ_OK);
+        ft_after(t);
+        e = ev_tip(1037);
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        drain(t);
+        CHECK(gz_fund_scope_state(&t->f, SCOPE_A, NULL) == GZ_FUND_SCOPE_ABANDONED && c4_find(t, GZ_FUND_REC_PROFILE, 0) < 0);
+        free(t);
+    }
+}
+
 static void test_member_late_too_late(void)
 {
     ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO);
@@ -3383,6 +3507,7 @@ int main(void)
     test_adopt();
     test_restart_broadcast();
     test_member();
+    test_tree_profile_c4();
     test_member_late_too_late();
     test_member_shared_input();
     test_member_table_full();

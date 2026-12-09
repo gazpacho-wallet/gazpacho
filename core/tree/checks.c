@@ -714,6 +714,15 @@ static int check_distribution(const gz_tree_member_in_t *in, const gz_tree_propo
     return 1;
 }
 
+/* The zero-balance gate's payout verifier at signing (C4): reached only after
+ * C2 rebuilt every payout and compared it (gz_tree_d2_payout_check and the
+ * distribution against the import's), for the tree just checked. */
+static int d2_payouts_checked(void *ctx, const gz_tree_t *t)
+{
+    const gz_payouts_t *ps = ctx;
+    return ps && t && ps->n > 0 && ps->n_members == t->n_members;
+}
+
 void gz_tree_member_check(const gz_tree_member_in_t *in, const gz_tree_proposal_t *p, gz_tree_t *t,
                           gz_tree_verdict_t *v)
 {
@@ -974,6 +983,13 @@ void gz_tree_member_check(const gz_tree_member_in_t *in, const gz_tree_proposal_
     zb.end_height = p->end_height;
     zb.lstock_csv = p->lstock_delay;
     zb.crypto = in->crypto;
+    if (d2) {
+        /* C4: under the member's own design-2 profile the payouts were rebuilt
+         * and compared just above (C2), so the held set is that rebuild. */
+        zb.n_payouts = in->payouts_out->n;
+        zb.design2_payouts = d2_payouts_checked;
+        zb.design2_ctx = in->payouts_out;
+    }
     if (gz_tree_zb_check(&zb, 0, in->opening_credit_sat, &profile) != GZ_ZB_OK) {
         v->profile = (uint8_t)profile;
         fail(v, GZ_CHK_ZB_BALANCE, (int32_t)own);

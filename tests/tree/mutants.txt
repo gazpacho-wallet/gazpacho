@@ -533,3 +533,11 @@ zb-name	core/tree/checks.c	"zb_balance\\0"	"zb_balanc\\0"
 # equivalent gate-first-max: in the Release mutation build a run past the members reads key slots no output carries (uninitialised, or past keys[]), so the profile is UNKNOWN both ways; test_tree_gate bounds() asserts UNKNOWN for first 5 and first 256 (just past keys[], a read sanitizer builds would flag)
 # equivalent gate-nodes-loop: a second guard: the check before the loop already returns UNKNOWN for n_nodes > GZ_TREE_MAX_NODES (gate-nodes-max is killed), so the loop bound never stops it
 # equivalent gate-count-max: as gate-first-max
+c4-held-tree-skip	core/tree/gate.c	    for (i = 0; i < t->n_nodes; i++)\n        if (!held_equal(h, i, t->node[i].tx, t->node[i].tx_len)) return 0;\n    /* the payouts, as many as held */	    /* the payouts, as many as held */
+c4-held-count	core/tree/gate.c	if (h->n_held != (size_t)t->n_nodes + ps->n ||	if (h->n_held < (size_t)t->n_nodes + ps->n ||
+c4-held-payout-bytes	core/tree/gate.c	if (!held_equal(h, (size_t)t->n_nodes + i, h->buf, len)) return 0;	(void)0;
+c4-held-scripts	core/tree/gate.c	    if (gz_tree_d2_scripts((const uint8_t(*)[34])h->scripts,	    if (0 && gz_tree_d2_scripts((const uint8_t(*)[34])h->scripts,
+c4-held-equal-len	core/tree/gate.c	h->held_len[i] == len && tr_eq(	tr_eq(
+c4-adapter-tree	core/tree/gate.c	    for (i = 0; i < t->n_nodes; i++)\n        if (!held_equal(h, i, t->node[i].tx, t->node[i].tx_len)) return 0;\n    return gz_tree_held_d2_check(h);	    return gz_tree_held_d2_check(h);
+c4-signing-verifier	core/tree/checks.c	        zb.design2_payouts = d2_payouts_checked;	        (void)0;
+c4-signing-npayouts	core/tree/checks.c	        zb.n_payouts = in->payouts_out->n;	        zb.n_payouts = 0;

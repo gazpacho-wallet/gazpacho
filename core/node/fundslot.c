@@ -261,6 +261,12 @@ static const char *fd_acked_of(gz_node_t *c, const gz_sign_round_t *r, gz_fund_a
     in->deadline_blocks = 36;   /* Slice 1 (terms.md; safety-rule.md 12) */
     memcpy(in->tree_digest, r->def.tree_digest, 32);   /* the tree acked: one factory per outpoint and tree (round 4) */
     in->has_tree = 1;
+    {   /* C4: the zero-balance gate's profile of the held set, derived at the ack and saved at Live
+         * (tree_profile); UNKNOWN saves none. Every later credit derives it again (gz_c_zb_credit). */
+        gz_tree_profile_t p = GZ_PROFILE_UNKNOWN;
+        (void)gz_c_zb_credit(c, in->scope, &in->funding, 0, 0, &p);
+        in->profile = (p == GZ_PROFILE_INTERIM || p == GZ_PROFILE_DESIGN2) ? (uint8_t)p : 0;
+    }
     return NULL;
 }
 

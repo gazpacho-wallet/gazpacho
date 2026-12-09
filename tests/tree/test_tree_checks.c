@@ -1737,6 +1737,33 @@ static void d2_g1(void)
     CHECK(memcmp(v.tree_digest, nodes_only, 32) == 0);
 }
 
+/* C4 (DESIGN-2-BUILD.md 4.1; safety-rule.md 12): at signing, a design-2
+ * tree whose payouts C2 rebuilt is derived design 2, and the opening split
+ * may credit the member; the same lobby signed by an INTERIM member never
+ * may. The verdict's profile is what C11 writes (tree_profile). */
+static void d2_c4_signing(void)
+{
+    gz_tree_verdict_t v;
+    uint32_t me;
+    for (me = 1; me <= 4; me++) {
+        scenario_d2(4, me);
+        v = run();
+        CHECK(v.check == GZ_CHK_OK && v.profile == GZ_PROFILE_DESIGN2);
+        S.in.opening_credit_sat = 50000;
+        v = run();
+        CHECK(v.check == GZ_CHK_OK && v.profile == GZ_PROFILE_DESIGN2);
+        S.in.opening_credit_sat = 0;
+    }
+    /* INTERIM: profile 1, and any opening credit refused (zb_balance, reason 1) */
+    scenario(4, 2);
+    v = run();
+    CHECK(v.check == GZ_CHK_OK && v.profile == GZ_PROFILE_INTERIM);
+    S.in.opening_credit_sat = 1;
+    v = run();
+    CHECK(v.check == GZ_CHK_ZB_BALANCE && v.reason == GZ_REASON_UNSAFE && v.profile == GZ_PROFILE_INTERIM);
+    S.in.opening_credit_sat = 0;
+}
+
 int main(void)
 {
     gz_tree_secp_crypto(test_ctx(), &CR);
@@ -1759,6 +1786,7 @@ int main(void)
     d2_c2();
     d2_c3();
     d2_g1();
+    d2_c4_signing();
     RUN_COUNTED(zero_balance_at_signing);
     names();
     return check_done();
