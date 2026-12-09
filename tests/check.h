@@ -16,6 +16,17 @@ static int check_count;
         } \
     } while (0)
 
+/* Run test function fn and print how many checks it made and how many
+ * failed: "COUNTED fn: N checks, F failed". tools/check-zero-balance-gate.py
+ * reads these lines for the tests it requires. */
+#define RUN_COUNTED(fn) \
+    do { \
+        int counted_before_ = check_count, counted_failed_ = check_failures; \
+        fn(); \
+        printf("COUNTED %s: %d checks, %d failed\n", #fn, check_count - counted_before_, \
+               check_failures - counted_failed_); \
+    } while (0)
+
 /* Print the result line and return the process exit code. */
 static int check_done(void)
 {

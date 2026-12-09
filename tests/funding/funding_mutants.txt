@@ -45,7 +45,7 @@ resume-no-rebroadcast ## funding.c ## if (x->state == GZ_FUND_ST_BROADCAST && (s
 load-unknown-even ## funding.c ## if (i == n_allowed) return 0; ## (void)0;
 load-illegal-step ## funding.c ## if (!legal_step(f->cfg.host, x->state, state)) return GZ_ERR_CORRUPT; ## (void)0;
 load-unknown-type ## funding.c ## default: return GZ_ERR_CORRUPT;   /* every type ## default: return GZ_OK;   /* every type
-load-bad-state ## funding.c ## if (state < GZ_FUND_ST_ACKED || state > GZ_FUND_ST_DROPPED) return GZ_ERR_CORRUPT; ## (void)0;
+load-bad-state ## funding.c ## if (state < GZ_FUND_ST_ACKED || state > GZ_FUND_ST_NOT_LIVE) return GZ_ERR_CORRUPT; ## (void)0;
 cmd-not-awaiting ## funding.c ## } else if (x->state != GZ_FUND_ST_AWAITING) { ## } else if (0) {
 cmd-sign-unchecked ## funding.c ## n > sizeof x->signed_tx || !signed_ok(f, x, x->signed_tx, n)) { ## n > sizeof x->signed_tx) {
 report-reason ## funding.c ## r.cancel_reason = (kind == GZ_FUND_R_DEAD || kind == GZ_FUND_R_ABANDONED) ? GZ_FUND_CANCEL_FUNDING : 0; ## r.cancel_reason = GZ_FUND_CANCEL_SIGNING;
@@ -63,7 +63,10 @@ deadline-pending-ignored ## funding.c ## if (x->deadline_pending && f->tip_known
 load-signed-unchecked ## funding.c ## if (!signed_ok(f, x, tx.data, tx.len)) return GZ_ERR_CORRUPT; ## (void)0;
 member-depth-host ## funding.c ## return f->cfg.host ? f->cfg.burial : b > f->cfg.burial ? b : f->cfg.burial; ## (void)b; return f->cfg.burial;
 reuse-ignores-amount ## funding.c ## !old->released && old->amount == in->amount && ## !old->released &&
-plan-change-optional ## funding.c ## if (!found || info.n_out != 2) return 0; ## if (!found) return 0;
+plan-third-output ## funding.c ## if (!found || info.n_out > 2) return 0; ## if (!found) return 0;
+plan-change-required ## funding.c ## if (!found || info.n_out > 2) return 0; ## if (!found || info.n_out != 2) return 0;
+plan-change-any-script ## funding.c ## if (info.n_out == 2 && (!gz_tx_output ## if (0 && (!gz_tx_output
+plan-change-unread ## funding.c ## if (info.n_out == 2 && (!gz_tx_output ## if (info.n_out == 3 && (!gz_tx_output
 plan-must-any-input ## funding.c ## if (must && i == 0) { ## if (must) {
 must-not-kept ## funding.c ## if (old && (in->released || old->released)) { ## if (old && in->released) {
 must-forgotten ## funding.c ## if (old && released && (st = keep_released(f, old, out)) != GZ_OK) return st; ## (void)released;
@@ -157,7 +160,7 @@ fs-other-answer ## txsize.c ## if (r != 0 && r != 1) return GZ_FUND_FUNDS_UNKNOW
 fs-no-port-enough ## txsize.c ## if (cfg == NULL || cfg->wallet.can_plan == NULL) return GZ_FUND_FUNDS_UNKNOWN; ## if (cfg == NULL) return GZ_FUND_FUNDS_UNKNOWN;\n    if (cfg->wallet.can_plan == NULL) return GZ_FUND_FUNDS_OK;
 fs-other-rate ## txsize.c ## set_aside_sat, cfg->feerate, &sat, &n); ## set_aside_sat, 1000, &sat, &n);
 plan-any-prevout ## funding.c ## p->script_len != 34 || p->script[0] != 0x51 || p->script[1] != 0x20) ## p->script[1] != p->script_len - 2u)
-plan-any-change ## funding.c ## slen != 34 || scr[0] != 0x51 ||\n        scr[1] != 0x20) ## slen != 34)
+plan-any-change ## funding.c ## slen != 34 ||\n                            scr[0] != 0x51 || scr[1] != 0x20)) ## slen != 34))
 # Exposures followed for C4(d) without an ack (#123's S9)
 exposed-dead-shallow ## funding.c ## if (!x->spender_known[k] || x->spender_conf[k] < x->depth) continue; ## if (!x->spender_known[k]) continue;
 exposed-dead-own-funding ## funding.c ## if (memcmp(x->spender[k], x->funding.txid, 32) != 0) { ## if (1) {
@@ -194,7 +197,7 @@ drop-not-saved ## funding.c ## st = save_status(f, x, GZ_FUND_ST_DROPPED, 0, out
 drop-any-state ## funding.c ## || x->state != GZ_FUND_ST_ABANDONED) return GZ_ERR_ARGUMENT; ## ) return GZ_ERR_ARGUMENT;
 places-own-lobby ## funding.c ## x->state == GZ_FUND_ST_ABANDONED && memcmp(x->scope, scope, 32) != 0 && ## x->state == GZ_FUND_ST_ABANDONED &&
 tree-not-saved ## funding.c ## if (x->has_tree) put(&e, T_TREE, x->tree_digest, 32); ## (void)0;
-dropped-not-terminal ## funding.c ## ||\n           st == GZ_FUND_ST_DROPPED; ## ;
+dropped-not-terminal ## funding.c ## ||\n           st == GZ_FUND_ST_DROPPED || ## ||
 # re-reviews of #137, round 5: no lobby with a creation in progress or waiting past the table dropped; the drops kept
 # for good and bounded; the factory past the table takes the place freed (live and at a start); a new factory names
 # its tree; which factories a place is made for
@@ -225,3 +228,48 @@ drop-lobby-unsaved ## funding.c ## if ((st = save_status(f, x, GZ_FUND_ST_DROPPE
 drop-lobby-unremembered ## funding.c ## if (st == GZ_OK) note_drop(f, sc);                                               /* RULE:DROP_LOBBY_REMEMBERED */ ## (void)0;
 repeated-first-corrupt ## funding.c ## return GZ_OK;                                                            /* RULE:REPEATED_FIRST_SAME */ ## return GZ_ERR_CORRUPT;
 repeated-first-any ## funding.c ## if (x->funding.vout == gz_get_u32(vo.data) && x->has_tree && memcmp(x->tree_digest, tr.data, 32) == 0 && ## if (1 || (x->funding.vout == gz_get_u32(vo.data) && x->has_tree && memcmp(x->tree_digest, tr.data, 32) == 0) ||
+c4-profile-unsaved ## funding.c ## if (!f->cfg.host && x->profile && (state == GZ_FUND_ST_LIVE || state == GZ_FUND_ST_LIVE_LATE)) { ## if (0) {
+c4-profile-first-status ## funding.c ## if (x->profile) put_u8(&e, T_PROFILE, x->profile); ## (void)0;
+c4-profile-load-pin ## funding.c ## memcmp(pin.data, BUILDER_PIN, 20) != 0 ||  ## 
+c4-profile-load-host ## funding.c ## if (f->cfg.host || !fields_ok(s, allowed, sizeof allowed) ## if (!fields_ok(s, allowed, sizeof allowed)
+c4-profile-ack-range ## funding.c ## if (in->profile > 2) return GZ_ERR_ARGUMENT; ## (void)0;
+c4-profile-load-range ## funding.c ## if (pr.data[0] < 1 || pr.data[0] > 2 ||  ## if (
+# The hostile suite's fund_late (safety-rule.md section 2, C11's late branch): Live late or funded, not live.
+late-seat-ignored ## funding.c ## if (!f->cfg.hooks.seat_open || f->cfg.hooks.seat_open(f->cfg.hooks.ctx, x->scope) != 1) ## if (0)
+late-seat-null-open ## funding.c ## if (!f->cfg.hooks.seat_open || f->cfg.hooks.seat_open(f->cfg.hooks.ctx, x->scope) != 1) ## if (f->cfg.hooks.seat_open && f->cfg.hooks.seat_open(f->cfg.hooks.ctx, x->scope) == 0)
+late-tree-ignored ## funding.c ## else if (!x->whole_tree) ## else if (0)
+late-time-ignored ## funding.c ## else if (v != GZ_C11_LIVE) ## else if (0)
+late-live-as-on-time ## funding.c ## return end_with(f, x, GZ_FUND_ST_LIVE_LATE, GZ_FUND_R_FUNDED_LATE, out);   /* RULE:LATE_LIVE */ ## return end_with(f, x, GZ_FUND_ST_LIVE, GZ_FUND_R_LIVE, out);
+late-not-live-abandoned ## funding.c ## return end_with(f, x, GZ_FUND_ST_NOT_LIVE, GZ_FUND_R_NOT_LIVE, out);           /* RULE:LATE_NOT_LIVE */ ## *did = 0; return GZ_OK;
+late-unburied-judged ## funding.c ## if (!buried(f, x)) {\n            *did = 0; ## if (0) {\n            *did = 0;
+late-acked-on-time ## funding.c ## if (x->state == GZ_FUND_ST_ABANDONED || (buried(f, x) && c.buried_at > x->deadline)) { ## if (x->state == GZ_FUND_ST_ABANDONED) {
+not-live-why-unsaved ## funding.c ## if (state == GZ_FUND_ST_NOT_LIVE) put_u8(&e, T_WHY, x->nl_why); ## (void)0;
+not-live-why-unreported ## funding.c ## r.why = kind == GZ_FUND_R_NOT_LIVE ? x->nl_why : 0; ## r.why = 0;
+not-live-why-unchecked ## funding.c ## v.data[0] > GZ_FUND_NL_LATE) ## 0)
+not-live-why-optional ## funding.c ## } else if (state == GZ_FUND_ST_NOT_LIVE) return GZ_ERR_CORRUPT; ## }
+not-live-scope-live ## funding.c ## case GZ_FUND_ST_NOT_LIVE: return GZ_FUND_SCOPE_DEAD; ## case GZ_FUND_ST_NOT_LIVE: return GZ_FUND_SCOPE_LIVE;
+not-live-not-terminal ## funding.c ## st == GZ_FUND_ST_DROPPED || st == GZ_FUND_ST_NOT_LIVE; ## st == GZ_FUND_ST_DROPPED;
+# Stuck fundings (owner decision 17c; Slice 1.5 P9): the speed-up setting, the warning, the waiting status.
+speedup-never-requires ## speedup.c ## case GZ_FUND_SPEEDUP_NEVER:\n        return 0; ## case GZ_FUND_SPEEDUP_NEVER:\n        return 1;
+speedup-auto-always ## speedup.c ## return feerate <= GZ_FUND_SPEEDUP_AUTO_MAX; ## return 1;
+speedup-auto-never ## speedup.c ## return feerate <= GZ_FUND_SPEEDUP_AUTO_MAX; ## return 0;
+speedup-auto-strict ## speedup.c ## return feerate <= GZ_FUND_SPEEDUP_AUTO_MAX; ## return feerate < GZ_FUND_SPEEDUP_AUTO_MAX;
+speedup-unknown-open ## speedup.c ## default:                   /* unknown: fail closed */\n        return 1; ## return 1;\n    default:\n        return 0;
+speedup-parse-prefix ## speedup.c ## return *a == *b; ## return *b == 0;
+speedup-parse-null ## speedup.c ## if (!name) return (gz_fund_speedup_t)-1; ## if (!name) return GZ_FUND_SPEEDUP_NEVER;
+speedup-parse-swap ## speedup.c ## if (same(name, "never")) return GZ_FUND_SPEEDUP_NEVER; ## if (same(name, "never")) return GZ_FUND_SPEEDUP_AUTO;
+warn-with-handle ## speedup.c ## if (has_handle) return 0; ## (void)has_handle;
+warn-wanted-ignored ## speedup.c ## if (wanted) return 1;   /* wanted and none could be left: warned, never refused (17c) */ ## (void)wanted;
+warn-wanted-before-handle ## speedup.c ## if (has_handle) return 0;\n    if (wanted) return 1; ## if (wanted) return 1;\n    if (has_handle) return 0;
+warn-lower-ref ## speedup.c ## uint64_t ref = floor > mempool_min ? floor : mempool_min; ## uint64_t ref = floor < mempool_min ? floor : mempool_min;
+warn-floor-only ## speedup.c ## uint64_t ref = floor > mempool_min ? floor : mempool_min; ## uint64_t ref = floor; (void)mempool_min;
+warn-servers-only ## speedup.c ## uint64_t ref = floor > mempool_min ? floor : mempool_min; ## uint64_t ref = mempool_min; (void)floor;
+warn-not-twice ## speedup.c ## return feerate / GZ_FUND_WARN_MARGIN < ref || (feerate / GZ_FUND_WARN_MARGIN == ref && feerate % GZ_FUND_WARN_MARGIN == 0); ## return feerate / GZ_FUND_WARN_MARGIN < ref;
+warn-odd-twice ## speedup.c ## && feerate % GZ_FUND_WARN_MARGIN == 0); ## );
+warn-overflow ## speedup.c ## return feerate / GZ_FUND_WARN_MARGIN < ref || (feerate / GZ_FUND_WARN_MARGIN == ref && feerate % GZ_FUND_WARN_MARGIN == 0); ## return feerate <= ref * GZ_FUND_WARN_MARGIN;
+wait-red-strict ## speedup.c ## if (m <= GZ_FUND_WAIT_RED_LEFT) return GZ_FUND_WAIT_RED; ## if (m < GZ_FUND_WAIT_RED_LEFT) return GZ_FUND_WAIT_RED;
+wait-never-red ## speedup.c ## if (m <= GZ_FUND_WAIT_RED_LEFT) return GZ_FUND_WAIT_RED; ## (void)0;
+wait-amber-early ## speedup.c ## if (n > GZ_FUND_WAIT_NORMAL) return GZ_FUND_WAIT_AMBER; ## if (n >= GZ_FUND_WAIT_NORMAL) return GZ_FUND_WAIT_AMBER;
+wait-never-amber ## speedup.c ## if (n > GZ_FUND_WAIT_NORMAL) return GZ_FUND_WAIT_AMBER; ## (void)0;
+wait-left-wraps ## speedup.c ## uint32_t m = deadline > tip ? deadline - tip : 0; ## uint32_t m = deadline - tip;
+wait-waited-wraps ## speedup.c ## uint32_t n = tip > ack_tip ? tip - ack_tip : 0; ## uint32_t n = tip - ack_tip;

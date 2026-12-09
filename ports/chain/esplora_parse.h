@@ -50,6 +50,11 @@ bool gz_es_parse_merkle_proof(const char *s, size_t len, gz_merkle_proof *out);
  * values non-negative decimals in sat/vB, none above GZ_FEE_MAX_SAT_PER_KVB
  * once converted. Output sorted by target. */
 bool gz_es_parse_fee_estimates(const char *s, size_t len, gz_fee_estimates *out);
+/* mempool.space's /v1/fees/recommended: an object with exactly one
+ * "minimumFee", a non-negative decimal in sat/vB, at most
+ * GZ_FEE_MAX_SAT_PER_KVB once converted to sat/kvB (rounded up); other
+ * members are not read. */
+bool gz_es_parse_min_fee(const char *s, size_t len, uint64_t *sat_per_kvb);
 
 typedef struct gz_es_block {
   uint8_t id[GZ_HASH_LEN];

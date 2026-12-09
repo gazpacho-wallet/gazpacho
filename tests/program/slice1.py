@@ -71,8 +71,9 @@ class Regtest:
     """Our own regtest node and the Esplora look-alike over it (regtest_kit's
     Node and Shim: one node, no peers, the version's own relay floor)."""
 
-    def __init__(self, bindir, work):
-        self.node = regtest_kit.Node(bindir, work, "bitcoind", listen=False)
+    def __init__(self, bindir, work, extra=()):
+        # extra: more bitcoind arguments (program_stuck_funding: a block floor above the funding's rate)
+        self.node = regtest_kit.Node(bindir, work, "bitcoind", listen=False, extra=extra)
         self.bin, self.dir, self.rpc_port, self.proc = bindir, self.node.dir, self.node.rpc_port, self.node.proc
         # GZ_ESPLORA_NO_PACKAGE=1: the look-alike answers 404 at the package paths
         # (program_slice1_nopackage: the program with no package endpoint at all)
@@ -93,9 +94,9 @@ class Regtest:
     def mine(self, n):
         return self.cli("generatetoaddress", str(n), self.miner)
 
-    def pay(self, address, sat):
+    def pay(self, address, sat, fee_rate=0.1):
         txid = self.cli("-rpcwallet=miner", "-named", "sendtoaddress", "address=" + address,
-                        "amount=%.8f" % (sat / 1e8), "fee_rate=0.1")
+                        "amount=%.8f" % (sat / 1e8), "fee_rate=%g" % fee_rate)
         self.mine(1)
         return txid
 
@@ -239,6 +240,16 @@ def run_case(exe, work, rt, name, refusing):
                     - sum(o["value"] for o in tx["vout"]) * 1e8)
         check(fee >= tx["vsize"] * 0.1 and fee < tx["vsize"] * 0.2 + 2,
               "%s: its fee is %d sat for %d vB: 0.1 sat/vB" % (name, fee, tx["vsize"]))
+        # The activity ledger (local-api.md 19): the funding's entry holds the chain's own values.
+        fe = h.wait_for(r"activity saved .* kind=funded who=the_app rule=host_funding_auto .* txid=%s amount=(\d+) fee=(\d+) "
+                        r"replaces=-$" % txid, timeout=10)
+        check(fe is not None and h.count(r"activity saved .* kind=funded ") == 1 and
+              int(fe.group(1)) == round(tx["vout"][0]["value"] * 1e8) and int(fe.group(2)) == fee,
+              "%s: the funding has one entry, by the app under host_funding_auto, with the chain's amount and fee" % name)
+        for p in honest:
+            check(p.wait_for(r"activity saved .* kind=factory_live who=the_chain ", timeout=10) is not None and
+                  p.count(r"activity saved .* kind=factory_live ") == 1,
+                  "%s: Live has one entry, decided by the chain, on the host and each member" % name)
         for n in ("m1", "m2", "m3"):
             check(has(ms[n], r"fund-report scope=%s kind=1" % t.tag),
                   "%s: %s judged the factory Live from its own chain view (C11)" % (name, n))
@@ -313,6 +324,8 @@ def two_lobbies(exe, work, rt, name="3 two lobbies, restarts"):
         w.clean(name + ", first run")
         # Every process stopped and started again once on its folder.
         w.stop()
+        saved = {id(p): sorted(re.findall(r"activity saved seq=\d+ (id=\S+ kind=\S+ who=\S+ rule=\S+ lobby=\S+)", "\n".join(p.lines)))
+                 for p in procs}
         h2 = w.host(*tick)
         ms2 = {n: w.member(n, "--member-signing", "auto", *tick) for n in names}
         check(started(h2) and all(started(m) for m in ms2.values()), "%s: every process starts again" % name)
@@ -326,6 +339,14 @@ def two_lobbies(exe, work, rt, name="3 two lobbies, restarts"):
         check(not any(has(p, r"fund-report scope=\S+ kind=[234]|sign-begin|funding-adopt-refused")
                       for p in [h2] + list(ms2.values())),
               "%s: nothing judged, begun or refused again after the restart" % name)
+        # The ledger is rebuilt from the journal: each process reads back exactly the entries it saved, and
+        # writes none of them again.
+        for old, new in [(h, h2)] + [(ms[n], ms2[n]) for n in names]:
+            read = sorted(re.findall(r"activity read seq=\d+ (id=\S+ kind=\S+ who=\S+ rule=\S+ lobby=\S+)",
+                                     "\n".join(new.lines)))
+            check(len(saved[id(old)]) >= 4 and read == saved[id(old)] and new.count(r"activity saved ") == 0,
+                  "%s: after the restart the ledger is read back as saved (%d entries), nothing written twice" %
+                  (name, len(saved[id(old)])))
         # After the restart too, from the journal: m1's two Live rounds hold nothing.
         mk = ms2["m1"].mark()
         ms2["m1"].send(cmd(PAUSE, (12, bytes([1]))))

@@ -1,7 +1,8 @@
 name: CI
 on:
-  push:
-    branches: [main]
+  # No push trigger: every merge to main comes through the merge queue, which
+  # already ran every check below on the exact merge commit, and the nightly
+  # run covers main again.
   pull_request:
   # The merge queue: every required check runs on the queue's merge commit,
   # heavy tier included.
@@ -46,8 +47,122 @@ concurrency:
 # Every third-party action is pinned to a full commit SHA; the comment names
 # the release. Update both together. What each job guards: docs/notes/ci.md.
 jobs:
+  # Which checks does this pull request need? (Owner's decisions, 2026-12-08:
+  # docs-only pull requests skip the builds; other pull requests run a
+  # targeted set; the full suite runs in the merge queue.) Outputs mode:
+  #   docs      every changed file is a document: no build or test job runs;
+  #             the document checks (no-addresses, specification vectors,
+  #             handbook, check-tags in signer boundary, the import check) do.
+  #   targeted  every changed file is in an area of the table below: the
+  #             build shards, clang and (unless its area is touched) the
+  #             browser job skip, and "targeted build" runs the Release build
+  #             with -Werror and the gcc ASan+UBSan build, each with the
+  #             ctest subset of the touched areas (no valgrind_ tests).
+  #   full      anything else: every job, as before.
+  # Only a pull_request run without the full-ci label can be docs or
+  # targeted; the merge queue, the nightly run and a dispatch are always full,
+  # and every skip condition below tests the event too. Fails closed: no merge
+  # commit, a failed or empty diff, an unmapped path, or a failed job here all
+  # mean full, and the jobs that read these outputs run when it failed.
+  changes:
+    name: which checks?
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.scope.outputs.mode }}
+      tests: ${{ steps.scope.outputs.tests }}
+      interface: ${{ steps.scope.outputs.interface }}
+      tsan: ${{ steps.scope.outputs.tsan }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci')
+        with:
+          persist-credentials: false
+          # the pull request's merge commit and its first parent, the base
+          fetch-depth: 2
+      - name: Classify the changed files
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+        shell: python3 -I {0}
+        run: |
+          import os, re, subprocess
+
+          DOCS = re.compile(r"^(docs/|spec/|specs/)|\.md$")
+          # Always the full suite: build files, CI and its tools, shared
+          # headers, imported or vendored code, and the core every area uses.
+          FULL = re.compile(r"(^|/)CMakeLists\.txt$|\.cmake$|^\.github/|^tools/|(^|/)include/"
+                            r"|(^|/)third_party/|^core/(superscalar|gazpacho|tree)/")
+          # One row per area: the paths, and the ctest name families its code
+          # reaches (a test runs when its name is FAMILY or starts FAMILY_).
+          # Derived from CMake's target graph with every #include followed:
+          # a family is listed when any of its tests builds or runs a file of
+          # the area. A path in no row means full. docs/notes/ci.md, "Targeted".
+          CORE = "funding|node|lobby|sim|rng|signing|round|journal|program|signer"
+          AREAS = [
+              ("exit",    r"^(core/exit|tests/exit)/",                     "exit"),
+              ("core",    r"^(core/(funding|node|lobby|signing)|sim|tests/(funding|node|lobby|signing|sim))/", CORE),
+              ("signer",  r"^signer/",                                     "signer|program"),
+              ("wallet",  r"^wallet/",                                     "wallet|signer|program"),
+              ("chain",   r"^ports/chain/",                                "chain|wallet|signer|program"),
+              ("net",     r"^(ports/net|tests/net)/",                      "net|api|funding|fuzz_tree|node|signer|signing|round|program"),
+              ("storage", r"^(ports/storage|tests/journal)/",              "journal|storage|signer|program"),
+              ("api",     r"^(ports/api|web|tests/api|tests/web)/",        "api|web|node|signer|program"),
+              ("program", r"^(program|tests/program)/",                    "program|node|signer"),
+              ("tree tests", r"^tests/tree/",                              "tree|fuzz_tree|exit|signer"),
+          ]
+
+          def emit(mode, why, tests="", interface="true", tsan="true"):
+              print(f"mode={mode} ({why})\ntests={tests}\ninterface={interface} tsan={tsan}")
+              with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+                  f.write(f"mode={mode}\ntests={tests}\ninterface={interface}\ntsan={tsan}\n")
+
+          def git(*a):
+              return subprocess.run(["git", *a], check=True, capture_output=True, text=True).stdout
+
+          def main():
+              if os.environ["EVENT"] != "pull_request":
+                  return emit("full", "not a pull request")
+              if os.environ["FULL_CI"] == "true":
+                  return emit("full", "labelled full-ci")
+              try:
+                  # HEAD is refs/pull/N/merge: HEAD^1 the base, HEAD^2 the head.
+                  git("rev-parse", "--verify", "--quiet", "HEAD^2")
+                  # --no-renames: a file moved between areas counts in both.
+                  changed = git("diff", "--no-renames", "--name-only", "HEAD^1", "HEAD").splitlines()
+              except Exception as e:
+                  print(f"::warning::could not list the pull request's changes ({e}): running every job")
+                  return emit("full", "no change list")
+              if not changed:
+                  return emit("full", "empty change list")
+              print("changed files:\n  " + "\n  ".join(changed))
+              code = [p for p in changed if not DOCS.search(p)]
+              if not code:
+                  return emit("docs", "documents only", interface="false", tsan="false")
+              areas, families = [], set()
+              for p in code:
+                  if FULL.search(p):
+                      return emit("full", f"{p} needs the full suite")
+                  row = next((r for r in AREAS if re.search(r[1], p)), None)
+                  if row is None:
+                      return emit("full", f"{p} is in no area")
+                  if row[0] not in areas:
+                      areas.append(row[0])
+                  families.update(row[2].split("|"))
+              tests = "^(" + "|".join(sorted(families)) + ")(_|$)"
+              ui = "true" if families & {"program", "api"} else "false"
+              tsan = "true" if {"chain", "program"} & set(areas) else "false"
+              emit("targeted", "areas: " + ", ".join(areas), tests, ui, tsan)
+
+          main()
+
   build-off-shard:
     name: build (OFF, shard ${{ matrix.shard }})
+    needs: changes
+    # Skipped on a docs or targeted pull request only. !cancelled(): the
+    # build runs even if "changes" failed (fail closed).
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && (needs.changes.outputs.mode == 'docs' || needs.changes.outputs.mode == 'targeted')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -132,7 +247,7 @@ jobs:
   # The required check "build (OFF)": passes only if every shard passed.
   build-off:
     name: build (OFF)
-    needs: [build-off-shard, build-shard-lists]
+    needs: [changes, build-off-shard, build-shard-lists, targeted]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -141,13 +256,33 @@ jobs:
         env:
           RESULT: ${{ needs.build-off-shard.result }}
           LISTS: ${{ needs.build-shard-lists.result }}
+          TARGETED: ${{ needs.targeted.result }}
+          EVENT: ${{ github.event_name }}
+          CHANGES: ${{ needs.changes.result }}
+          MODE: ${{ needs.changes.outputs.mode }}
         run: |
-          echo "build (OFF) shards: $RESULT; shard lists: $LISTS"
+          echo "build (OFF) shards: $RESULT; shard lists: $LISTS; targeted build: $TARGETED; mode: $MODE"
+          # Only a pull request's docs or targeted mode skips the shards, and
+          # then the targeted build must have passed (targeted mode) or been
+          # skipped (docs mode). Everything else needs every shard.
+          if [ "$EVENT" = pull_request ] && [ "$CHANGES" = success ] &&
+             [ "$RESULT" = skipped ] && [ "$LISTS" = skipped ]; then
+            if [ "$MODE" = docs ] && [ "$TARGETED" = skipped ]; then
+              echo "docs-only pull request: no build or test to run"; exit 0
+            fi
+            if [ "$MODE" = targeted ]; then
+              [ "$TARGETED" = success ] || { echo "::error::the targeted build failed or was cancelled ($TARGETED)"; exit 1; }
+              echo "targeted pull request: the targeted build passed"; exit 0
+            fi
+          fi
           [ "$RESULT" = success ] || { echo "::error::a build (OFF) shard failed or was cancelled ($RESULT)"; exit 1; }
           [ "$LISTS" = success ] || { echo "::error::the shards do not cover every test exactly once ($LISTS)"; exit 1; }
 
   build-on-shard:
     name: build (ON, shard ${{ matrix.shard }})
+    needs: changes
+    # As build (OFF)'s shards: skipped on a docs or targeted pull request only.
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && (needs.changes.outputs.mode == 'docs' || needs.changes.outputs.mode == 'targeted')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -216,7 +351,7 @@ jobs:
   # The required check "build (ON)": passes only if every shard passed.
   build-on:
     name: build (ON)
-    needs: [build-on-shard, build-shard-lists]
+    needs: [changes, build-on-shard, build-shard-lists, targeted]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -225,17 +360,86 @@ jobs:
         env:
           RESULT: ${{ needs.build-on-shard.result }}
           LISTS: ${{ needs.build-shard-lists.result }}
+          TARGETED: ${{ needs.targeted.result }}
+          EVENT: ${{ github.event_name }}
+          CHANGES: ${{ needs.changes.result }}
+          MODE: ${{ needs.changes.outputs.mode }}
         run: |
-          echo "build (ON) shards: $RESULT; shard lists: $LISTS"
+          echo "build (ON) shards: $RESULT; shard lists: $LISTS; targeted build: $TARGETED; mode: $MODE"
+          # Only a pull request's docs or targeted mode skips the shards, and
+          # then the targeted build must have passed (targeted mode) or been
+          # skipped (docs mode). Everything else needs every shard.
+          if [ "$EVENT" = pull_request ] && [ "$CHANGES" = success ] &&
+             [ "$RESULT" = skipped ] && [ "$LISTS" = skipped ]; then
+            if [ "$MODE" = docs ] && [ "$TARGETED" = skipped ]; then
+              echo "docs-only pull request: no build or test to run"; exit 0
+            fi
+            if [ "$MODE" = targeted ]; then
+              [ "$TARGETED" = success ] || { echo "::error::the targeted build failed or was cancelled ($TARGETED)"; exit 1; }
+              echo "targeted pull request: the targeted build passed"; exit 0
+            fi
+          fi
           [ "$RESULT" = success ] || { echo "::error::a build (ON) shard failed or was cancelled ($RESULT)"; exit 1; }
           [ "$LISTS" = success ] || { echo "::error::the shards do not cover every test exactly once ($LISTS)"; exit 1; }
+
+  # A targeted pull request (see "changes"): the Release build with -Werror
+  # (gcc-off) and the gcc ASan+UBSan build (gcc-on), each running the ctest
+  # subset of the touched areas, without the slow tests and the valgrind_
+  # tests. Not a required check itself: "build (OFF)" and "build (ON)" pass
+  # in targeted mode only if this passed. Never runs outside a pull request.
+  targeted:
+    name: targeted build (${{ matrix.config }})
+    needs: changes
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.mode == 'targeted' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        config: [gcc-off, gcc-on]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install, configure and build every target (gcc, Release, -Werror)
+        # .github/actions/gz-build/configs.sh: gcc-off, gcc-on (GZ_SANITIZE=ON:
+        # ASan+UBSan). Both pass GZ_WERROR=ON.
+        uses: ./.github/actions/gz-build
+        with:
+          config: ${{ matrix.config }}
+          save-cache: "false"
+      - name: The touched areas' tests
+        env:
+          TESTS: ${{ needs.changes.outputs.tests }}
+        run: |
+          [ -n "$TESTS" ] || { echo "::error::no test pattern"; exit 1; }
+          echo "ctest -R '$TESTS' -E '^valgrind_' -LE slow:"
+          ctest --test-dir build -N -LE slow -R "$TESTS" -E '^valgrind_' | sed -n 's/^ *Test *#[0-9]*: //p' | tr '\n' ' '; echo
+          ctest --test-dir build --output-on-failure --timeout 600 -LE slow -j "$(nproc)" \
+            -R "$TESTS" -E '^valgrind_' --no-tests=error
+      - name: Chain worker and the chain adapter under ThreadSanitizer
+        # As in build (OFF) shard 1, when ports/chain or program/ is touched.
+        if: matrix.config == 'gcc-off' && needs.changes.outputs.tsan == 'true'
+        run: |
+          sudo sysctl -w vm.mmap_rnd_bits=28
+          sh tools/chain-tsan.sh "$RUNNER_TEMP/chain-tsan"
+          sh tools/pchain-tsan.sh "$RUNNER_TEMP/pchain-tsan"
+      - name: Keep the program tests' logs when a test fails
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: program-logs-targeted-${{ matrix.config }}
+          path: build/program/**/*.log
+          retention-days: 7
+          if-no-files-found: ignore
 
   # The union of each build's shard lists is its full test list, with no test
   # twice and none missing.
   build-shard-lists:
     name: build shards cover every test once
-    needs: [build-off-shard, build-on-shard]
-    if: always()
+    needs: [changes, build-off-shard, build-on-shard]
+    # Skipped with the shards on a docs or targeted pull request, and only then.
+    if: ${{ always() && !(needs.changes.result == 'success' && github.event_name == 'pull_request' && (needs.changes.outputs.mode == 'docs' || needs.changes.outputs.mode == 'targeted')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -284,6 +488,19 @@ jobs:
       - name: The check itself refuses link targets, server paths and commit messages
         run: python3 -I tests/tools/test_check_no_addresses.py
 
+  zero-balance-gate:
+    name: zero-balance gate kept and tested
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The gate's required tests are present; channel code is gated and has its INTERIM test
+        run: python3 -I tools/check-zero-balance-gate.py
+      - name: The check itself
+        run: python3 -I tests/tools/test_check_zero_balance_gate.py
+
   spec-vectors:
     name: specification vectors
     runs-on: ubuntu-24.04
@@ -326,6 +543,15 @@ jobs:
 
   clang:
     name: clang (${{ matrix.name }})
+    needs: changes
+    # Required checks from a matrix: a job skipped by its own if: reports one
+    # check with the name unexpanded ("clang (${{ matrix.name }})"), and the
+    # required "clang (plain)" would wait forever. So the job always runs, and
+    # on a docs or targeted pull request its steps skip and it passes in
+    # seconds.
+    if: ${{ !cancelled() }}
+    env:
+      SKIP: ${{ github.event_name == 'pull_request' && (needs.changes.outputs.mode == 'docs' || needs.changes.outputs.mode == 'targeted') }}
     runs-on: ubuntu-24.04
     # ASan+UBSan took 18 to 19.5 minutes, then was cancelled at 20 (#66)
     timeout-minutes: 35
@@ -338,16 +564,22 @@ jobs:
           - name: ASan+UBSan
             config: clang-asan
     steps:
+      - name: Docs or targeted pull request
+        if: env.SKIP == 'true'
+        run: echo 'docs or targeted pull request, clang does not run'
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.SKIP != 'true'
         with:
           persist-credentials: false
       - name: Install, configure and build (clang 18, Release, GZ_SANITIZE OFF or ON)
         # .github/actions/gz-build/configs.sh: clang-plain, clang-asan (CC=clang-18).
+        if: env.SKIP != 'true'
         uses: ./.github/actions/gz-build
         with:
           config: ${{ matrix.config }}
       - name: Test
         # The slow wallet break-checks run in the gcc build only.
+        if: env.SKIP != 'true'
         run: ctest --test-dir build --output-on-failure --timeout 600 -LE slow -j "$(nproc)"
       - name: Keep the program tests' logs when a test fails
         # Each process of a tests/program run writes NAME.log in its folder
@@ -550,6 +782,10 @@ jobs:
 
   interface:
     name: interface in a browser
+    needs: changes
+    # Not a required check: skipped on a docs pull request, and on a targeted
+    # one that touches neither the program nor the API (or web/).
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && (needs.changes.outputs.mode == 'docs' || (needs.changes.outputs.mode == 'targeted' && needs.changes.outputs.interface != 'true'))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:

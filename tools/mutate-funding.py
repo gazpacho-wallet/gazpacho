@@ -28,7 +28,7 @@ FUND = os.path.join(ROOT, "core", "funding")
 LIST = os.path.join(ROOT, "tests", "funding", "funding_mutants.txt")
 CC = os.environ.get("CC", "cc")
 OTHER = [os.path.join(ROOT, "core", "gazpacho", f) for f in ("action.c", "envelope.c")] + \
-        [os.path.join(ROOT, "core", "tree", f) for f in ("sha256.c", "terms.c", "shape.c", "model.c", "checks.c", "exit.c")]
+        [os.path.join(ROOT, "core", "tree", f) for f in ("sha256.c", "terms.c", "shape.c", "model.c", "checks.c", "exit.c", "gate.c")]
 INC = ["-I" + os.path.join(ROOT, p) for p in ("core/gazpacho/include", "core/tree/include", "tests/funding")]
 NL = chr(92) + "n"
 
@@ -68,7 +68,7 @@ def run_one(m):
         for _ in range(which or 1):
             pos = text.index(old, pos + 1)
         open(target, "w").write(text[:pos] + new + text[pos + len(old):])
-        srcs = [os.path.join(src, "funding.c"), os.path.join(src, "txsize.c")] + OTHER
+        srcs = [os.path.join(src, "funding.c"), os.path.join(src, "txsize.c"), os.path.join(src, "speedup.c")] + OTHER
         inc = ["-I" + os.path.join(src, "include")] + INC
         for t, args in (("test_funding", []), ("test_funding_model", ["60"])):
             exe = os.path.join(work, t)

@@ -1,0 +1,237 @@
+#!/usr/bin/env python3
+"""program_signet_dryrun (docs/runbooks/slice-1.5-signet.md): the whole Slice 1.5
+signet milestone set, the wide set of section 10 (F1 to F9 and the S12 probe),
+through tools/signet-milestones.py on regtest pairs of our own (alpha at 0.1
+sat/vB, beta at 1 sat/vB, two operators), with the terms, amounts and timelocks
+the signet run uses; the runs started together, GZ_DRYRUN_PARALLEL at a time
+(default 3), each on its own node pair.
+
+    python3 -I signet_dryrun.py PATH_TO_GAZPACHO_TEST WORK_DIR GZ_CHAIN_TEST [BITCOIN_BIN_DIR]
+
+Exits 77 (skipped) without bitcoind. Before any chain starts, the driver's
+fail-closed rules: signet without --standing-approval, a milestone that cannot
+bring its coins back on signet yet (F1 wide, F2 life: P5), a fee rate other than
+0.1 sat/vB, gz-chain-test on signet, and resuming a regtest run are each
+refused, and nothing is written. Then each run, from its results.json:
+  s12        the probe finds the package endpoint on both servers; the zero-fee
+             parent is refused alone and taken as a package, both mined.
+  f3, f4     S1: the root kickoff as a package (S12 step 4) and alone; the
+             spends refused as non-final at L - 1, mined from L + 1; 100,000 =
+             16 + 17,173 change + 82,811, and 82,528 back to the host.
+  f5, f6     S5: the funding never on chain; the coin = the spend's fee + what
+             it pays the host.
+  f7         S6 run B at host + 4: the funding held 45 blocks; the members abandon it at
+             their deadline and refuse it at the late burial (never Live); the
+             host recovers it as S1, every satoshi accounted.
+  f8         S9: aborted after the partial signatures, the host stopped: no
+             attempt 2, nothing broadcast; each member's journal: attempt 1
+             Abandoned, then Dead when the coin is spent back.
+  f9         S10: an ack withheld, minimum = target: no funding; the others
+             abandon at their deadline, then Dead.
+  f2 (life)  host + 4: S2 and S3 through the members' own leave-alone (P4),
+             S3 sending only its own steps; the owed refusal; the host's
+             sweep of the untouched root output; every member's root output
+             accounted to the satoshi.
+  f1 (wide)  host + 9 at depth 3: S2 at depth 3 and S3 by P4, CRASH killed and
+             restarted during S2's exit, RESTORE started from its backup, S4,
+             CRASH, RESTORE and STAY online at the sweep, OFF offline until
+             after it; every member's root output accounted to the satoshi.
+  f1, f2     what is left in the tree for P5 is pinned: the ledger names every
+             unspent output of a confirmed tree transaction (no --allow-
+             unnamed) and its total equals the members' remainders (f2: 40,000).
+  f10        the cooperative close (S14) is a placeholder: refused on signet,
+             skipped on regtest with its reason recorded, nothing started.
+With GZ_DRYRUN_ONLY set, the runs left out are named and the test exits 77
+(skipped): only the whole set passes.
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from gzp_harness import Checks  # noqa: E402
+
+check = Checks()
+DRIVER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tools", "signet-milestones.py")
+
+
+def drive(*a, timeout=1500):
+    r = subprocess.run([sys.executable, "-I", DRIVER] + list(a), capture_output=True, text=True, timeout=timeout)
+    return r.returncode, r.stdout + r.stderr
+
+
+def refusals(exe, gzc, work):
+    base = ["--program", exe, "--chain-tool", gzc]
+    out = os.path.join(work, "refused")
+    cases = [
+        ("signet without the standing approval", ["--chain", "signet", "--milestone", "s1"], "standing-approval"),
+        ("life on signet (its coins need P5)", ["--chain", "signet", "--standing-approval", "--milestone", "life"],
+         "does not run on signet yet"),
+        ("wide on signet (its coins need P5)", ["--chain", "signet", "--standing-approval", "--milestone", "wide"],
+         "does not run on signet yet"),
+        ("close (F10) on signet: not built", ["--chain", "signet", "--standing-approval", "--milestone", "close"],
+         "the cooperative close (S14, spec/close.md #210) is not built yet"),
+        ("a fee rate of 1 sat/vB", ["--chain", "regtest", "--milestone", "s1", "--fee-rate", "1"], "0.1 sat/vB"),
+        ("gz-chain-test on signet", ["--chain", "signet", "--standing-approval", "--milestone", "s1"], "not gz-chain-test"),
+    ]
+    for what, a, why in cases:
+        rc, o = drive(*(base + a + ["--out", out]))
+        check(rc == 2 and why in o and not os.path.exists(out), "refused: %s (%s)" % (what, why))
+    os.makedirs(out)
+    with open(os.path.join(out, "state.json"), "w") as f:
+        json.dump({"steps": {}, "values": {}, "milestone": "s1"}, f)
+    rc, o = drive(*(base + ["--chain", "regtest", "--milestone", "s1", "--out", out]))
+    check(rc == 2 and "does not resume" in o, "refused: resuming a regtest run")
+    rc, o = drive("--list", "--chain", "signet")
+    ready = sorted(ln.split()[0] for ln in o.splitlines() if ln.rstrip().endswith("ready"))
+    check(rc == 0 and ready == ["s1", "s10", "s12", "s5", "s6", "s9"] and o.count("NOT on signet") == 3
+          and "cooperative close (S14, spec/close.md #210) is not built yet" in o,
+          "--list: s12, s1, s5, s6, s9 and s10 ready on signet; life, wide and close (not built) not (%s)" % ready)
+    rc, o = drive("--list", "--chain", "regtest")
+    check(rc == 0 and "NOT on regtest: the cooperative close" in o and o.count("ready") == 8,
+          "--list on regtest: every run ready but close (not built)")
+
+
+def result(work, name):
+    p = os.path.join(work, name, "results.json")
+    if not os.path.exists(p):
+        return {"result": "missing", "values": {}, "failures": ["no results.json"]}
+    with open(p) as f:
+        return json.load(f)
+
+
+RUNS = [("s12", "s12"), ("f3", "s1", "--kickoff", "package"), ("f4", "s1", "--kickoff", "alone"), ("f5", "s5"),
+        ("f6", "s5"), ("f7", "s6"), ("f8", "s9"), ("f9", "s10"), ("f2", "life"), ("f1", "wide"), ("f10", "close")]
+
+
+NOT_BUILT = "the cooperative close (S14, spec/close.md #210) is not built yet"
+
+
+def run(exe, gzc, bindir, work, name, milestone, *extra):
+    rc, o = drive("--chain", "regtest", "--bitcoin-bin", bindir, "--program", exe, "--chain-tool", gzc,
+                  "--milestone", milestone, "--out", os.path.join(work, name), *extra, timeout=2400)
+    return rc, o
+
+
+def remainders(mem):
+    """The sum of what is left in the tree for the members, each outpoint once (members share them)."""
+    seen = {}
+    for m in mem.values():
+        for e in m.get("left", []):
+            seen[e["outpoint"]] = e["sat"] or 0
+    return sum(seen.values())
+
+
+def outcome(work, name, rc, o):
+    r = result(work, name)
+    ok = check(rc == 0 and r["result"] == "pass", "%s: the driver passes (%s)" % (name, r["failures"][:3]))
+    if not ok:
+        print(o[-3000:])
+    return r["values"]
+
+
+def main():
+    exe, work, gzc = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2]), os.path.abspath(sys.argv[3])
+    bindir = sys.argv[4] if len(sys.argv) > 4 and sys.argv[4] else os.environ.get("GZ_BITCOIN_BIN", "")
+    if not bindir or not os.path.exists(os.path.join(bindir, "bitcoind")):
+        print("SKIP: no bitcoind (give BITCOIN_BIN_DIR or GZ_BITCOIN_BIN)")
+        return 77
+    shutil.rmtree(work, ignore_errors=True)
+    os.makedirs(work)
+    refusals(exe, gzc, work)
+    only = os.environ.get("GZ_DRYRUN_ONLY", "").split(",") if os.environ.get("GZ_DRYRUN_ONLY") else None
+    runs = [r for r in RUNS if only is None or r[0] in only]
+    with ThreadPoolExecutor(max_workers=int(os.environ.get("GZ_DRYRUN_PARALLEL", "3"))) as pool:
+        futs = {r[0]: pool.submit(run, exe, gzc, bindir, work, *r) for r in runs}
+        res = {k: f.result() for k, f in futs.items()}
+    if "f10" in res:
+        rc, o = res.pop("f10")
+        r = result(work, "f10")
+        check(rc == 77 and r.get("result") == "skipped" and r.get("why") == NOT_BUILT and not os.path.exists(
+              os.path.join(work, "f10", "PRIVATE")) and not os.path.exists(os.path.join(work, "f10", "chain")),
+              "f10: the cooperative close is skipped with its reason recorded, nothing started (%s, %s)" % (rc, r.get("why")))
+    v = {k: outcome(work, k, *res[k]) for k in res}
+
+    if "s12" in v:
+        check(v["s12"].get("package_servers") == 2 and len(v["s12"].get("package_parent", "")) == 64,
+              "s12: two package endpoints; the pair mined")
+    for name in ("f5", "f6"):
+        if name in v:
+            x = v[name]
+            check(x.get("spend_out", 0) + x.get("spend_fee", 0) == x.get("coin_sat") == 100000 and 0 < x.get("spend_fee", 0) < 100,
+                  "%s: the coin (%s) = the spend's fee (%s) + what it pays the host (%s)"
+                  % (name, x.get("coin_sat"), x.get("spend_fee"), x.get("spend_out")))
+    for name, how in (("f3", "package"), ("f4", "alone"), ("f7", "alone")):
+        if name not in v:
+            continue
+        x = v[name]
+        sw = x.get("sweeps", [])
+        check(len(sw) == 2 and all(s["locktime"] == x.get("L") for s in sw) and x.get("L") == x.get("E", 0) - 5,
+              "%s: two root-output spends, each with lock time L = E - 5 = %s" % (name, x.get("L")))
+        check(x.get("root_how") == how and (bool(x.get("root_child")) == (how == "package")),
+              "%s: the root kickoff went %s" % (name, how))
+        back = sum(s["out"] for s in sw)
+        check(x.get("amount") == 82811 and back == 82528 and x.get("change_sat") == 17173,
+              "%s: coin 100000 = change %s + factory %s (+ 16 fee); %s back to the host (82811 - 17 - 240 - 26)"
+              % (name, x.get("change_sat"), x.get("amount"), back))
+    if "f3" in v:
+        check(v["f3"].get("E") == v["f3"].get("begin_tip", 0) + 180, "f3: E = the begin + 180 (T1)")
+    if "f7" in v:
+        x = v["f7"]
+        check(x.get("E") == x.get("begin_tip", 0) + 112 and x.get("held_until", 0) > x.get("begin_tip", 0) + 36,
+              "f7: E = the begin + 112 (lifetime 72, wind-down 40); the funding held past the deadline (until %s)"
+              % x.get("held_until"))
+        check(all(k == ["3", "5"] for k in x.get("member_verdicts", {}).values()) and len(x.get("member_verdicts", {})) == 4,
+              "f7: every member refused the late factory (abandoned, then funded, not live): %s" % x.get("member_verdicts"))
+    for name in ("f8", "f9"):
+        if name in v:
+            x = v[name]
+            check(x.get("spend_out", 0) + x.get("spend_fee", 0) == x.get("coin_sat") == 100000 and 0 < x.get("spend_fee", 0) < 100,
+                  "%s: no factory: the coin (%s) = the spend's fee (%s) + what it pays the host (%s)"
+                  % (name, x.get("coin_sat"), x.get("spend_fee"), x.get("spend_out")))
+    if "f2" in v:
+        x = v["f2"]
+        s2, s3 = x.get("leave-S2", []), x.get("leave-S3", [])
+        check(len(s2) == 4 and all(s["how"] in ("alone", "package") for s in s2), "f2: S2's path, four steps sent by its program")
+        check(len(s3) == 4 and [s["how"] for s in s3[:2]] == ["already", "already"]
+              and all(s["how"] in ("alone", "package") for s in s3[2:]), "f2: S3 sends only its own two steps")
+        check(len(x.get("sweeps", [])) == 1, "f2: the host sweeps the one untouched root output")
+        mem = x.get("members", {})
+        check(len(mem) == 4 and all(m["ended"] in ("tree", "host_sweep") for m in mem.values()),
+              "f2: every member's root output accounted: %s" % {k: m["ended"] for k, m in mem.items()})
+        check(x.get("tree_left_sat") == 40000 == x.get("ledger_groups", {}).get("tree") and remainders(mem) == 40000,
+              "f2: left in the tree for P5, pinned by the ledger: %s sat = S2's and S3's leaves, 4 x 10,000 (members: %s)"
+              % (x.get("tree_left_sat"), remainders(mem)))
+    if "f1" in v:
+        x = v["f1"]
+        roles = x.get("roles", {})
+        check(sorted(roles.values()) == sorted(["S2", "S3", "S4", "OFF", "CRASH", "RESTORE", "STAY", "STAY", "STAY"]),
+              "f1: nine members, nine paths: %s" % roles)
+        check(len(x.get("leave-S2", [])) == 5 and x.get("amount") == 331510,
+              "f1: S2's path at depth 3, five steps; the factory output %s sat" % x.get("amount"))
+        mem = x.get("members", {})
+        swept = [m for m in mem.values() if m["ended"] == "host_sweep"]
+        check(len(mem) == 9 and all(m["ended"] in ("tree", "host_sweep") for m in mem.values()) and
+              all(m["back"] + m["fee"] == m["root_value"] for m in swept),
+              "f1: every member's root output accounted to the satoshi: %s" % {k: m["ended"] for k, m in mem.items()})
+        check(all(mem[n]["ended"] == "host_sweep" for n, r in roles.items() if r in ("S4", "OFF")),
+              "f1: S4 and OFF swept by the host at L")
+        leaves = [m for n, m in mem.items() if roles.get(n) in ("S2", "S3")]
+        check(len(leaves) == 2 and all([e["sat"] for e in m["left"]] == [10000, 10000] for m in leaves),
+              "f1: S2's and S3's leaves each leave 10,000 + 10,000 sat (channel and spare) for P5")
+        check(x.get("tree_left_sat") == x.get("ledger_groups", {}).get("tree") == remainders(mem) > 40000,
+              "f1: left in the tree for P5, pinned by the ledger: %s sat = the members' remainders %s"
+              % (x.get("tree_left_sat"), remainders(mem)))
+    skipped = [r[0] for r in RUNS if r not in runs]
+    if skipped:
+        print("SKIP: GZ_DRYRUN_ONLY left out %s: only the whole set passes" % ", ".join(skipped))
+        check.result("program_signet_dryrun", work)
+        return 77
+    return check.result("program_signet_dryrun", work)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

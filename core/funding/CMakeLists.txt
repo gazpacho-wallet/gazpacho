@@ -10,7 +10,8 @@
 
 set(GZ_FUNDING_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 set(GZ_FUNDING_TESTS ${PROJECT_SOURCE_DIR}/tests/funding)
-set(GZ_FUNDING_SOURCES ${GZ_FUNDING_DIR}/funding.c ${GZ_FUNDING_DIR}/txsize.c ${GZ_FUNDING_DIR}/setaside.c)
+set(GZ_FUNDING_SOURCES ${GZ_FUNDING_DIR}/funding.c ${GZ_FUNDING_DIR}/txsize.c ${GZ_FUNDING_DIR}/setaside.c
+    ${GZ_FUNDING_DIR}/speedup.c)
 
 add_library(gazpacho_funding STATIC ${GZ_FUNDING_SOURCES})
 set_target_properties(gazpacho_funding PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)

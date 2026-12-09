@@ -123,6 +123,8 @@ typedef struct {
     int test_funding_child;        /* host: the funding sent first with a child on its change, at this sat/kvB */
     int test_withhold_ack;         /* member: every round_ack it would send is dropped (faults.h) */
     int test_replay_propose;       /* host: each round_propose sent again to peers that connect later (faults.h) */
+    int test_withhold_result;      /* host: 1 every round_tier_result and round_complete dropped, 2 round_complete
+                                    * only (faults.h; the hostile-host suite, HH-3) */
     int test_abort_after_partials; /* host: the node cancels the round instead of taking its last partials;
                                     * 2: and the next attempt reuses the old outpoint (breaks H11) */
     int test_unfinished_ms;        /* member: an Unfinished round is Abandoned after this long (S9) */
@@ -132,6 +134,9 @@ typedef struct {
     int tip;                       /* --tip: the tip to start from until the chain reports one (0: none) */
     /* a setting, both builds */
     int member_signing;            /* 0 at-join (the default), 1 auto, 2 when-unlocked (composite-node.md 12.2) */
+    /* host: "Speed-up output on fundings" (owner decision 17c), a gz_fund_speedup_t: 0 auto (the
+     * default), 1 always, 2 never. Host only: not in the terms, never sent to members. */
+    int speed_up_output;
 } gzp_options_t;
 
 /* Parses argv into `o` (defaults first). Returns 0, or GZP_EXIT_USAGE after

@@ -1297,6 +1297,24 @@ static void d2_c2(void)
     S.p.n_payout_scripts = 4; OK();
     PSCR[3][0] = 0x00; EXPECT(GZ_CHK_C2_PAYOUT_SCRIPT, 128); PSCR[3][0] = 0x51;      /* a v0 program */
     PSCR[3][1] = 0x14; EXPECT(GZ_CHK_C2_PAYOUT_SCRIPT, 128); PSCR[3][1] = 0x20;
+    /* The member's own C2 row, apart from the payout builder's check: 0x51 then a wrong
+     * push length is no v1 witness program, and the row names that script's index. */
+    {
+        static const uint8_t wrong_len[] = {0x00, 0x14, 0x1f, 0x21, 0x51, 0xff};
+        size_t w;
+        for (w = 0; w < sizeof wrong_len; w++) {
+            PSCR[3][1] = wrong_len[w];
+            at = 99;
+            CHECK(gz_tree_d2_scripts((const uint8_t(*)[34])PSCR, 4, 4, 1, PSCR[1], &at) == GZ_CHK_C2_PAYOUT_SCRIPT && at == 3);
+            PSCR[3][1] = 0x20;
+            PSCR[0][1] = wrong_len[w];
+            at = 99;
+            CHECK(gz_tree_d2_scripts((const uint8_t(*)[34])PSCR, 4, 4, 1, PSCR[1], &at) == GZ_CHK_C2_PAYOUT_SCRIPT && at == 0);
+            PSCR[0][1] = 0x20;
+        }
+        at = 99;
+        CHECK(gz_tree_d2_scripts((const uint8_t(*)[34])PSCR, 4, 4, 1, PSCR[1], &at) == GZ_CHK_OK && at == -1);
+    }
     PSCR[1][33] ^= 1; EXPECT(GZ_CHK_C2_OWN_SCRIPT, 128); PSCR[1][33] ^= 1;         /* its own, changed */
     OWN_SCRIPT[33] ^= 1; EXPECT(GZ_CHK_C2_OWN_SCRIPT, 128); OWN_SCRIPT[33] ^= 1;     /* or another index readied */
     memcpy(keep, PSCR[3], 34);
@@ -1540,6 +1558,37 @@ static void d2_c3(void)
 }
 
 /* Every check's name, against its enum value (the names are a list in enum order). */
+/* The zero-balance gate at signing (safety-rule.md 12): the tree every
+ * proposal builds today is INTERIM, so an opening split that credits the
+ * member anything is refused (reason 1), for every member of every size;
+ * with nothing credited the same proposal passes. */
+static void zero_balance_at_signing(void)
+{
+    uint32_t n, me;
+    gz_tree_verdict_t v;
+    scenario(4, 2);
+    v = run();
+    CHECK(v.check == GZ_CHK_OK && v.profile == GZ_PROFILE_INTERIM);
+    S.in.opening_credit_sat = 1;
+    EXPECT(GZ_CHK_ZB_BALANCE, 1);
+    v = run();
+    CHECK(v.at == 1 && v.profile == GZ_PROFILE_INTERIM && v.leave_by == 0);
+    S.in.opening_credit_sat = 100000;
+    EXPECT(GZ_CHK_ZB_BALANCE, 1);
+    S.in.opening_credit_sat = UINT64_MAX;
+    EXPECT(GZ_CHK_ZB_BALANCE, 1);
+    S.in.opening_credit_sat = 0;
+    OK();
+    for (n = 3; n <= 8; n++)
+        for (me = 1; me <= n; me++) {
+            scenario(n, me);
+            S.in.opening_credit_sat = 546;
+            v = run();
+            CHECK(v.check == GZ_CHK_ZB_BALANCE && v.reason == GZ_REASON_UNSAFE && v.at == (int32_t)(me - 1) &&
+                  v.profile == GZ_PROFILE_INTERIM);
+        }
+}
+
 static void names(void)
 {
     static const struct { gz_chk_t c; const char *n; } NAMES[] = {
@@ -1614,6 +1663,7 @@ static void names(void)
         {GZ_CHK_C2_HOST_OUTPUT, "c2_host_output"},
         {GZ_CHK_C2_CAPACITY, "c2_capacity"},
         {GZ_CHK_C5_UNKNOWN_PATH, "c5_unknown_path"},
+        {GZ_CHK_ZB_BALANCE, "zb_balance"},
         {GZ_CHK_CRYPTO, "crypto"},
         {GZ_CHK_ARGUMENT, "argument"},
     };
@@ -1913,8 +1963,9 @@ static void d2_g1(void)
     static gz_tree_exposure_t x[1];
     static gz_payouts_t P2;
     static uint8_t buf[GZ_PAYOUT_TX_MAX];
-    uint8_t nodes_only[32], d2[32], other[32];
+    uint8_t nodes_only[32], d2[32], other[32], txid[32], sh[32];
     uint32_t kinds[5] = {0}, k, me;
+    size_t len;
     gz_tree_verdict_t v;
     for (me = 1; me <= 4; me++) {
         scenario_d2(4, me);
@@ -1964,6 +2015,20 @@ static void d2_g1(void)
     CHECK(gz_tree_d2_digest(&TREE, &P2, (const uint8_t(*)[34])PSCR, S.outer.chain, S.p.funding_txid, S.p.funding_vout,
                             S.p.funding_amount, S.parts, S.p.n_participants, buf, sizeof buf, other));
     CHECK(memcmp(other, v.tree_digest, 32) != 0);
+    /* A payout set built for another member count is not this tree's: refused whether it
+     * counts more members (every payout still builds) or fewer, and no digest is written. */
+    P2 = PAY;
+    CHECK(P2.n_members == TREE.n_members);
+    P2.n_members = TREE.n_members + 1;
+    memset(other, 0xa5, sizeof other);
+    CHECK(!gz_tree_d2_digest(&TREE, &P2, (const uint8_t(*)[34])PSCR, S.outer.chain, S.p.funding_txid, S.p.funding_vout,
+                             S.p.funding_amount, S.parts, S.p.n_participants, buf, sizeof buf, other));
+    for (k = 0; k < 32; k++) CHECK(other[k] == 0xa5);
+    for (k = 0; k < P2.n; k++)                        /* the refusal is the digest's own: each payout builds */
+        CHECK(gz_payout_tx(&P2, &P2.p[k], (const uint8_t(*)[34])PSCR, buf, sizeof buf, &len, txid, sh) == GZ_PAYOUT_OK);
+    P2.n_members = TREE.n_members - 1;
+    CHECK(!gz_tree_d2_digest(&TREE, &P2, (const uint8_t(*)[34])PSCR, S.outer.chain, S.p.funding_txid, S.p.funding_vout,
+                             S.p.funding_amount, S.parts, S.p.n_participants, buf, sizeof buf, other));
     /* Fail closed: a buffer too small for a payout's bytes, or no payouts. */
     CHECK(!gz_tree_d2_digest(&TREE, &PAY, (const uint8_t(*)[34])PSCR, S.outer.chain, S.p.funding_txid, S.p.funding_vout,
                              S.p.funding_amount, S.parts, S.p.n_participants, buf, 100, other));
@@ -1976,6 +2041,33 @@ static void d2_g1(void)
     gz_tree_digest(&TREE, S.outer.chain, S.p.funding_txid, S.p.funding_vout, S.p.funding_amount, S.parts,
                    S.p.n_participants, nodes_only);
     CHECK(memcmp(v.tree_digest, nodes_only, 32) == 0);
+}
+
+/* C4 (DESIGN-2-BUILD.md 4.1; safety-rule.md 12): at signing, a design-2
+ * tree whose payouts C2 rebuilt is derived design 2, and the opening split
+ * may credit the member; the same lobby signed by an INTERIM member never
+ * may. The verdict's profile is what C11 writes (tree_profile). */
+static void d2_c4_signing(void)
+{
+    gz_tree_verdict_t v;
+    uint32_t me;
+    for (me = 1; me <= 4; me++) {
+        scenario_d2(4, me);
+        v = run();
+        CHECK(v.check == GZ_CHK_OK && v.profile == GZ_PROFILE_DESIGN2);
+        S.in.opening_credit_sat = 50000;
+        v = run();
+        CHECK(v.check == GZ_CHK_OK && v.profile == GZ_PROFILE_DESIGN2);
+        S.in.opening_credit_sat = 0;
+    }
+    /* INTERIM: profile 1, and any opening credit refused (zb_balance, reason 1) */
+    scenario(4, 2);
+    v = run();
+    CHECK(v.check == GZ_CHK_OK && v.profile == GZ_PROFILE_INTERIM);
+    S.in.opening_credit_sat = 1;
+    v = run();
+    CHECK(v.check == GZ_CHK_ZB_BALANCE && v.reason == GZ_REASON_UNSAFE && v.profile == GZ_PROFILE_INTERIM);
+    S.in.opening_credit_sat = 0;
 }
 
 int main(void)
@@ -2001,6 +2093,8 @@ int main(void)
     d2_c3();
     d2_g1();
     d2_h1();
+    d2_c4_signing();
+    RUN_COUNTED(zero_balance_at_signing);
     names();
     return check_done();
 }

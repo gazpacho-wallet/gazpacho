@@ -662,6 +662,18 @@ static void test_shapes(void)
     CHECK(shapes("0004000400100104 03") == GZ_TERMS_E_SHAPE_LEAF_KIND);       /* leaf kind 4 */
     CHECK(shapes("03e8060404040404 0403") == GZ_TERMS_E_SHAPE_SPLIT);         /* 6 interior: valid size, bad split */
     CHECK(shapes("03e8070404040404 040403") == GZ_TERMS_E_SHAPE_N_INTERIOR);  /* 7 interior */
+    /* ... refused by the parse itself, before any shape check (the parse alone takes 6) */
+    {
+        rec_t r;
+        uint8_t v[16];
+        static gz_terms_outer_t o;
+        size_t n = unhex("03e8070404040404 040403", v, sizeof v);
+        t1_with(&r, 24, v, n, 0, NULL, 0);
+        CHECK(gz_terms_parse_outer(r.b, r.n, &o) == GZ_TERMS_E_SHAPE_N_INTERIOR);
+        n = unhex("03e8060404040404 0403", v, sizeof v);
+        t1_with(&r, 24, v, n, 0, NULL, 0);
+        CHECK(gz_terms_parse_outer(r.b, r.n, &o) == GZ_TERMS_OK && o.n_shapes == 1 && o.shapes[0].n_interior == 6);
+    }
     CHECK(shapes("0004000300100104") == GZ_TERMS_E_SHAPE_ENCODING);           /* last entry cut */
     CHECK(shapes("00040003001001040300") == GZ_TERMS_E_SHAPE_ENCODING);       /* a stray byte */
     /* Test 18 and T7: draft 1's {4: width 4} and review 3's [4, 3] at 3 members. */

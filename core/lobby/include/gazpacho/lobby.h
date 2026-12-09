@@ -181,7 +181,8 @@ int gz_lobby_ready_ok(int cls, const gz_lobby_conditions_t *cond);
 enum {
     GZ_KIND_HELLO = 16, GZ_KIND_TERMS_OFFER = 18, GZ_KIND_JOIN = 20,
     GZ_KIND_READY = 22, GZ_KIND_UNREADY = 24, GZ_KIND_LEAVE = 26, GZ_KIND_LOBBY_STATUS = 28,
-    GZ_KIND_READY_CHECK = 30, GZ_KIND_START = 32, GZ_KIND_CANCEL = 34
+    GZ_KIND_READY_CHECK = 30, GZ_KIND_START = 32, GZ_KIND_CANCEL = 34,
+    GZ_KIND_JOIN_ANSWER = 36 /* messages.md 6.11 (Slice 2): host-signed; not yet sent or decoded here */
 };
 
 /* What the decoder makes of a message. */
