@@ -13,7 +13,8 @@ set(GZ_CH_TESTS ${PROJECT_SOURCE_DIR}/tests/channel)
 set(GZ_CH_SOURCES ${GZ_CH_DIR}/chan_tx.c ${GZ_CH_DIR}/chan_script.c ${GZ_CH_DIR}/chan_commit.c ${GZ_CH_DIR}/chan_htlc.c
     ${GZ_CH_DIR}/chan_engine.c ${GZ_CH_DIR}/chan_penalty.c ${GZ_CH_DIR}/chan_watch.c ${GZ_CH_DIR}/chan_pfile.c
     ${GZ_CH_DIR}/chan_copy.c
-    ${GZ_CH_DIR}/chan_claim.c)
+    ${GZ_CH_DIR}/chan_claim.c
+    ${GZ_CH_DIR}/chan_fee.c)
 
 add_library(gazpacho_channel STATIC ${GZ_CH_SOURCES})
 set_target_properties(gazpacho_channel PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
@@ -190,6 +191,19 @@ foreach(rule 28)
   target_compile_definitions(test_channel_claim_off${rule} PRIVATE GZ_CH_RULE_OFF=${rule} GZ_CH_TEST_RULE_OFF_BUILD)
   target_compile_options(test_channel_claim_off${rule} PRIVATE ${GZ_NEW_CODE_WARNINGS})
   add_test(NAME channel_claim_off${rule} COMMAND test_channel_claim_off${rule})
+endforeach()
+
+# SL2-D3c: the fee source, row 186's order, one coin per concurrent child.
+add_executable(test_channel_fee ${GZ_CH_TESTS}/test_channel_fee.c)
+target_link_libraries(test_channel_fee PRIVATE gazpacho_channel)
+target_compile_options(test_channel_fee PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_test(NAME channel_fee COMMAND test_channel_fee)
+foreach(rule 29 30)
+  add_executable(test_channel_fee_off${rule} ${GZ_CH_TESTS}/test_channel_fee.c ${GZ_CH_DIR}/chan_fee.c)
+  target_link_libraries(test_channel_fee_off${rule} PRIVATE gazpacho_channel)
+  target_compile_definitions(test_channel_fee_off${rule} PRIVATE GZ_CH_RULE_OFF=${rule} GZ_CH_TEST_RULE_OFF_BUILD)
+  target_compile_options(test_channel_fee_off${rule} PRIVATE ${GZ_NEW_CODE_WARNINGS})
+  add_test(NAME channel_fee_off${rule} COMMAND test_channel_fee_off${rule})
 endforeach()
 
 find_package(Python3 COMPONENTS Interpreter)

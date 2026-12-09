@@ -49,8 +49,11 @@ enum {
                                      chain shows the penalty it names confirmed */
     GZ_CH_RULE_COPY_FULL = 27,    /* SL2-D2, JR-1, 4.1: a design-2 copy missing the payouts or the leaf
                                      transaction does not count */
-    GZ_CH_RULE_ON_CHAIN_BY = 28   /* SL2-D3b, P-1: a released payment not removed starts leaving alone at
+    GZ_CH_RULE_ON_CHAIN_BY = 28,  /* SL2-D3b, P-1: a released payment not removed starts leaving alone at
                                      go_on_chain_by(h) = h - min_expiry_delta, not at h */
+    GZ_CH_RULE_FEE_ORDER = 29,    /* SL2-D3c, row 186: wallet coins go to children in the order penalty,
+                                     payment claim, payout, exit step */
+    GZ_CH_RULE_ONE_COIN = 30      /* SL2-D3c, exit.md 5.1: one coin per concurrent child, never offered twice */
 };
 
 #endif
