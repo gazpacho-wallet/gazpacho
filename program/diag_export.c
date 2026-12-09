@@ -33,6 +33,17 @@ typedef struct {
 
 static export_t X[SLOTS];
 
+/* The cap of 12.4, checked twice: by the segments' size before work, and by
+ * the file's size while it is built. Tests may lower each (below). */
+static uint64_t cap_estimate = GZPD_EXPORT_CAP, cap_build = GZPD_EXPORT_CAP;
+#ifdef GZP_TEST_BUILD
+void gzpd_test_export_cap(uint64_t estimate, uint64_t build)
+{
+    cap_estimate = estimate ? estimate : GZPD_EXPORT_CAP;
+    cap_build = build ? build : GZPD_EXPORT_CAP;
+}
+#endif
+
 static void wipe(export_t *x)
 {
     if (x->data)
@@ -64,7 +75,7 @@ static int gb_add(gbuf_t *b, const void *d, size_t n)
 {
     if (b->over || b->fail)
         return -1;
-    if (b->n + n > GZPD_EXPORT_CAP) {
+    if (b->n + n > cap_build) {
         b->over = 1;
         return -1;
     }
@@ -72,8 +83,8 @@ static int gb_add(gbuf_t *b, const void *d, size_t n)
         size_t nc = b->cap ? b->cap : 1u << 20;
         while (nc < b->n + n)
             nc *= 2;
-        if (nc > GZPD_EXPORT_CAP + 65536u)
-            nc = GZPD_EXPORT_CAP + 65536u;
+        if (nc > cap_build + 65536u)
+            nc = (size_t)cap_build + 65536u;
         uint8_t *q = gz_sc_salloc(nc);
         if (!q) {
             b->fail = 1;
@@ -189,7 +200,7 @@ int gzpd_export_make(const gz_sc_vault_t *v, int full, const char *component, ui
     if (!v || !dir)
         return GZPD_EXPORT_FAILED;
     /* Refused before work by an estimate from the segments' sizes (12.4). */
-    if (gzd_space_used(dir, NULL) > (uint64_t)GZPD_EXPORT_CAP)
+    if (gzd_space_used(dir, NULL) > cap_estimate)
         return GZPD_EXPORT_TOO_LARGE;
     make_t m;
     memset(&m, 0, sizeof m);

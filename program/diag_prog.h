@@ -78,6 +78,9 @@ int gzpd_status(int *on, const char **source, uint64_t *until_wall, const char *
 #ifdef GZP_TEST_BUILD
 /* Tests: a timed on's duration in ms instead of 1 h or 24 h (DG-T5). */
 void gzpd_test_limit_ms(uint64_t ms);
+/* Tests: the export cap of 12.4 lowered, before work (by the segments' size)
+ * and while building (by the file's size); 0 restores 64 MiB. */
+void gzpd_test_export_cap(uint64_t estimate, uint64_t build);
 #endif
 /* At stop: program.stop (why: GZD stop reasons), then the writer stops. */
 void gzpd_program_stop(int why, uint64_t now_mono);
