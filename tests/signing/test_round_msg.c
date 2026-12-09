@@ -178,6 +178,46 @@ static void test_propose(void)
     size_t n = prop_encode(&x, g_buf, sizeof g_buf);
     CHECK(n && gz_rmsg_propose_decode(g_buf, n, m) == GZ_RMSG_OK && prop_same(m, &x));
     CHECK(m->p.has_distribution && m->distribution_len == sizeof dist && m->lstock_hashes && m->p.n_lstock_hashes == 2);
+    CHECK(m->p.payout_scripts == NULL && m->p.n_payout_scripts == 0);               /* record 64 absent: INTERIM */
+    /* G1: record 64, the payout scripts of a design-2 proposal, one per member in participant order */
+    {
+        static uint8_t scr[GZ_RMSG_MAX_PAYOUT_SCRIPTS + 1][34];
+        for (size_t i = 0; i < GZ_RMSG_MAX_PAYOUT_SCRIPTS + 1; i++) { scr[i][0] = 0x51; scr[i][1] = 0x20; fill(scr[i] + 2, 32, (uint32_t)(40 + i)); }
+        prop_make(&x, 4);
+        x.p.payout_scripts = (const uint8_t (*)[34])scr; x.p.n_payout_scripts = 3;
+        n = prop_encode(&x, g_buf, sizeof g_buf);
+        CHECK(n && gz_rmsg_propose_decode(g_buf, n, m) == GZ_RMSG_OK && prop_same(m, &x));
+        CHECK(m->p.n_payout_scripts == 3 && m->p.payout_scripts && memcmp(m->p.payout_scripts[0], scr[0], 3 * 34) == 0);
+        size_t tot64, hdr64;
+        long at64 = find_rec(g_buf, n, 64, &tot64, &hdr64);
+        CHECK(at64 > 0 && tot64 == hdr64 + 3 * 34);
+        if (at64 > 0 && hdr64 == 2) {
+            /* one byte short of three scripts: off a whole entry */
+            static uint8_t rec[4 + 231 * 34];
+            rec[0] = 64; rec[1] = 3 * 34 - 1; memcpy(rec + 2, scr[0], 3 * 34 - 1);
+            size_t k64 = splice(n, (size_t)at64, tot64, rec, 2 + 3 * 34 - 1);
+            CHECK(gz_rmsg_propose_decode(g_buf2, k64, m) == GZ_RMSG_E_SIZE);
+            /* empty: at least one script */
+            k64 = splice(n, (size_t)at64, tot64, rec, 2), g_buf2[at64 + 1] = 0;
+            CHECK(gz_rmsg_propose_decode(g_buf2, k64, m) == GZ_RMSG_E_SIZE);
+            /* 231 scripts: past the wire's 230 */
+            rec[0] = 64; rec[1] = 0xfd; rec[2] = (uint8_t)((231 * 34) >> 8); rec[3] = (uint8_t)(231 * 34);
+            memcpy(rec + 4, scr[0], 231 * 34);
+            k64 = splice(n, (size_t)at64, tot64, rec, 4 + 231 * 34);
+            CHECK(gz_rmsg_propose_decode(g_buf2, k64, m) == GZ_RMSG_E_SIZE);
+            /* and exactly 230 taken (the control) */
+            rec[2] = (uint8_t)((230 * 34) >> 8); rec[3] = (uint8_t)(230 * 34);
+            k64 = splice(n, (size_t)at64, tot64, rec, 4 + 230 * 34);
+            CHECK(gz_rmsg_propose_decode(g_buf2, k64, m) == GZ_RMSG_OK && m->p.n_payout_scripts == 230);
+        }
+        /* the most the wire allows: 230 scripts */
+        x.p.n_payout_scripts = GZ_RMSG_MAX_PAYOUT_SCRIPTS;
+        n = prop_encode(&x, g_buf, sizeof g_buf);
+        CHECK(n && gz_rmsg_propose_decode(g_buf, n, m) == GZ_RMSG_OK && m->p.n_payout_scripts == GZ_RMSG_MAX_PAYOUT_SCRIPTS);
+        /* the encoder refuses 231, or a count with no scripts */
+        x.p.n_payout_scripts = GZ_RMSG_MAX_PAYOUT_SCRIPTS + 1; CHECK(gz_rmsg_propose_encode(&x.in, g_buf, sizeof g_buf) == 0);
+        x.p.n_payout_scripts = 1; x.p.payout_scripts = NULL; CHECK(gz_rmsg_propose_encode(&x.in, g_buf, sizeof g_buf) == 0);
+    }
     /* the encoder refuses what cannot be sent */
     prop_make(&x, 4);
     x.p.funding_script_len = 33; CHECK(gz_rmsg_propose_encode(&x.in, g_buf, sizeof g_buf) == 0);

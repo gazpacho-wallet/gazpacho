@@ -12,6 +12,7 @@ set(GZ_TREE_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 set(GZ_TREE_TESTS ${PROJECT_SOURCE_DIR}/tests/tree)
 
 set(GZ_TREE_SOURCES ${GZ_TREE_DIR}/sha256.c ${GZ_TREE_DIR}/terms.c ${GZ_TREE_DIR}/shape.c ${GZ_TREE_DIR}/model.c
+    ${GZ_TREE_DIR}/payout.c
     ${GZ_TREE_DIR}/checks.c ${GZ_TREE_DIR}/exit.c ${GZ_TREE_DIR}/gate.c)
 # The core's own flags (GZ_CORE_FLAGS, top-level CMakeLists.txt): strict C11,
 # freestanding, no VLAs, -fno-common, and no floating-point or vector
@@ -44,6 +45,7 @@ gz_tree_test(terms)
 gz_tree_test(exit)
 gz_tree_test(build ${PROJECT_SOURCE_DIR}/tests/reference/tree-from-terms-txids.txt)
 gz_tree_test(checks)
+gz_tree_test(d2)
 # The zero-balance gate (safety-rule.md 12). The test's name is required
 # (tools/check-zero-balance-gate.py): channel work keeps it.
 add_executable(test_tree_gate ${GZ_TREE_TESTS}/test_tree_gate.c)
@@ -104,3 +106,18 @@ else()
 endif()
 target_link_libraries(fuzz_tree_agree PRIVATE gazpacho_tree_import)
 target_compile_options(fuzz_tree_agree PRIVATE ${GZ_NEW_CODE_WARNINGS})
+
+# Design 2's payouts on a real Bitcoin Core regtest node (GZ_BITCOIN_BIN: the
+# folder holding bitcoind; skipped without it): the T1-4 D2 tree and every
+# payout, built by the rules and the import, signed with the test keys; the
+# distribution refused before E and accepted at E, tree, channel and spare
+# payouts accepted and mined at DESIGN-2-BUILD.md 1.4's amounts.
+add_executable(payout_regtest ${PROJECT_SOURCE_DIR}/tests/regtest/payout_regtest.c)
+target_link_libraries(payout_regtest PRIVATE gazpacho_tree_import)
+target_compile_options(payout_regtest PRIVATE ${GZ_NEW_CODE_WARNINGS})
+if(GZ_PYTHON3)
+  add_test(NAME tree_payout_regtest
+    COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tests/regtest/payout_regtest.py $<TARGET_FILE:payout_regtest>
+            ${CMAKE_CURRENT_BINARY_DIR}/payout_regtest_work)
+  set_tests_properties(tree_payout_regtest PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+endif()

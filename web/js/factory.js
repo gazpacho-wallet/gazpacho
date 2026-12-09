@@ -27,8 +27,9 @@
   function ended(f) {
     var on = typeof f.ended_at === "number" ? " " + u.day(f.ended_at, true) : "", how = f.ended_how;
     var text = W.lookup(W.exitEnded, how) ? W.exitEnded[how] : null;
-    var cls = how === "host_timeout_recovered" || how === "tree_path_done" ? "ok"
-      : how === "unexplained_spend" ? "bad" : how === "funding_spent_elsewhere" ? "warn" : "";
+    var cls = ["host_timeout_recovered", "tree_path_done", "left_alone", "all_signed_close", "moved"].indexOf(how) >= 0 ? "ok"
+      : how === "unexplained_spend" || how === "void_funding" ? "bad"
+      : ["funding_spent_elsewhere", "host_commitment_after_end", "penalty_taken"].indexOf(how) >= 0 ? "warn" : "";
     if (text) return ui.notice(cls, "Ended" + on + ":", text);
     return ui.notice("", "Ended" + on + ".", how ? "unknown state (" + String(how) + ")" : "");
   }

@@ -15,7 +15,11 @@ enum { GZ_API_XS_PENDING = 1, GZ_API_XS_WAITING, GZ_API_XS_DUE, GZ_API_XS_SENT, 
        GZ_API_XS_N };
 /* how an exit ended (GZ_XE_END_*; 0 is "unknown") */
 enum { GZ_API_XE_TREE_PATH_DONE = 1, GZ_API_XE_HOST_TIMEOUT, GZ_API_XE_UNEXPLAINED, GZ_API_XE_HOST_RECOVERED,
-       GZ_API_XE_FUNDING_SPENT, GZ_API_XE_N };
+       GZ_API_XE_FUNDING_SPENT,
+       /* design 2 (spec/exit.md 6.8; local-api.md 16.1's names) */
+       GZ_API_XE_ALL_SIGNED_CLOSE, GZ_API_XE_MOVED, GZ_API_XE_LEFT_ALONE, GZ_API_XE_FORCED_BY_HOST,
+       GZ_API_XE_PAID_AT_END_DATE, GZ_API_XE_DISTRIBUTION, GZ_API_XE_HOST_AFTER_END, GZ_API_XE_PENALTY_TAKEN,
+       GZ_API_XE_VOID_FUNDING, GZ_API_XE_MIXED, GZ_API_XE_N };
 
 extern const char *const gz_api_exit_kind[GZ_API_XK_N];
 extern const char *const gz_api_exit_state[GZ_API_XS_N];

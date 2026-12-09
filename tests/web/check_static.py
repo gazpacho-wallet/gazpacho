@@ -24,7 +24,7 @@ and if js/words.js has no words for a value the program can send: every name
 in the exit engine's lists (ports/api/exit_names.c: step kinds, step states,
 how an exit ended; the program and the test backend both write from them),
 and if the exit engine defines a value those lists do not hold (core/exit and
-view.h's GZ_XE_ST_*, GZ_XE_END_*, GZ_VFA_KIND_*, each with its *_LAST),
+view.h's GZ_XE_ST_*, GZ_XE_END_*, GZ_VFA_KIND_*, each with its *_LAST or *_MAX),
 and every attention code the program sends (program/view.c) or the exit
 engine notes (core/exit/exit_engine.c) that the tier table (ports/api/status.c)
 holds.
@@ -99,10 +99,12 @@ def program_words():
         text = open(os.path.join(ROOT, *hdr.split("/")), encoding="utf-8").read()
         defs = dict((n, int(v, 0)) for n, v in re.findall(r"#define\s+%s(\w+)\s+(\w+)" % prefix, text))
         last = defs.pop("LAST", None)
+        if last is None:
+            last = defs.pop("MAX", None)                 # exit_engine.h names ended_how's highest GZ_XE_END_MAX
         values = sorted(defs.values())
         n = len(raw.get(lst, []))
         if last is None:
-            bad.append("%s: no %sLAST" % (hdr, prefix))
+            bad.append("%s: no %sLAST (or %sMAX)" % (hdr, prefix, prefix))
         elif not values or last != max(values):
             bad.append("%s: %sLAST is %s, the highest %s* is %s" % (hdr, prefix, last, prefix, max(values) if values else None))
         if values != list(range(1, n)):

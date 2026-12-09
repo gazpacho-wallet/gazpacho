@@ -600,11 +600,17 @@ _Static_assert(GZ_XE_ST_PENDING == GZ_API_XS_PENDING && GZ_XE_ST_WAITING == GZ_A
 _Static_assert(GZ_XE_END_TREE_PATH_DONE == GZ_API_XE_TREE_PATH_DONE && GZ_XE_END_HOST_TIMEOUT == GZ_API_XE_HOST_TIMEOUT &&
                GZ_XE_END_UNEXPLAINED == GZ_API_XE_UNEXPLAINED && GZ_XE_END_HOST_RECOVERED == GZ_API_XE_HOST_RECOVERED &&
                GZ_XE_END_FUNDING_SPENT == GZ_API_XE_FUNDING_SPENT, "ended_how: exit_engine.h and api_exit.h differ");
+_Static_assert(GZ_XE_END_ALL_SIGNED_CLOSE == GZ_API_XE_ALL_SIGNED_CLOSE && GZ_XE_END_MOVED == GZ_API_XE_MOVED &&
+               GZ_XE_END_LEFT_ALONE == GZ_API_XE_LEFT_ALONE && GZ_XE_END_FORCED_BY_HOST == GZ_API_XE_FORCED_BY_HOST &&
+               GZ_XE_END_PAID_AT_END_DATE == GZ_API_XE_PAID_AT_END_DATE && GZ_XE_END_DISTRIBUTION == GZ_API_XE_DISTRIBUTION &&
+               GZ_XE_END_HOST_AFTER_END == GZ_API_XE_HOST_AFTER_END && GZ_XE_END_PENALTY_TAKEN == GZ_API_XE_PENALTY_TAKEN &&
+               GZ_XE_END_VOID_FUNDING == GZ_API_XE_VOID_FUNDING && GZ_XE_END_MIXED == GZ_API_XE_MIXED,
+               "ended_how (design 2): exit_engine.h and api_exit.h differ");
 /* ... and a value added to the engine is added to the list too (second review of #198, R2-M1); a value
- * added without moving its *_LAST is caught by tests/web/check_static.py, which reads every define. */
+ * added without moving its *_LAST (GZ_XE_END_MAX) is caught by tests/web/check_static.py, which reads every define. */
 _Static_assert(GZ_VFA_KIND_LAST + 1 == GZ_API_XK_N, "a step kind was added to view.h but not to api_exit.h");
 _Static_assert(GZ_XE_ST_LAST + 1 == GZ_API_XS_N, "a step state was added to exit_engine.h but not to api_exit.h");
-_Static_assert(GZ_XE_END_LAST + 1 == GZ_API_XE_N, "an ended_how was added to exit_engine.h but not to api_exit.h");
+_Static_assert(GZ_XE_END_MAX + 1 == GZ_API_XE_N, "an ended_how was added to exit_engine.h but not to api_exit.h");
 
 int gzp_api_exit_progress_json(gzp_api_t *a, gz_jw *w, const char *id)
 {
