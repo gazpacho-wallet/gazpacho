@@ -1214,7 +1214,9 @@ static void test_reserved(void)
         resp_free(&r);
         seen++;
     }
-    CHECK(seen > 80);
+    /* Exactly the reserved rows: Slice 1.5 routed GET /schedule and GET /host/setup
+     * (the UX plan's Home card and hosting setting), which were reserved before. */
+    CHECK(seen == 79);
     {
         gz_api_counters c;
         fx_counters(&x, &c);

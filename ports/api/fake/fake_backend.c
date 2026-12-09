@@ -58,6 +58,9 @@ void gz_fake_init(gz_fake *f, int scenario)
     f->wallet = GZ_API_WALLET_NONE;
     f->chain_state = GZ_API_CHAIN_AGREE;
     f->cond_version = 7;
+    f->fw_handle = 1;                    /* Slice 1.5: the funding has change to speed it up (15.7) */
+    snprintf(f->setup_speed_up, sizeof f->setup_speed_up, "%s", "auto");
+    f->setup_version = 1;
     f->cond_max_joining_fee_sat = 2000;
     f->cond_min_members = 20;
     f->cond_min_confirmations = 3;
@@ -620,6 +623,9 @@ static void story_funding(gz_jw *w, int conf, int64_t amount)
     gz_jw_end_obj(w);
 }
 
+static void s15_waiting(gz_jw *w, gz_fake *f);
+static void s15_speed_up(gz_jw *w, gz_fake *f);
+
 static void story_lobby(gz_jw *w, gz_fake *f, const char *id, int row)
 {
     int first = strcmp(id, LOBBY_ID) == 0;
@@ -709,6 +715,10 @@ static void story_lobby(gz_jw *w, gz_fake *f, const char *id, int row)
             gz_jw_key(w, "funding");
             story_funding(w, f->m_conf, 22500000);
             gz_jw_kstr(w, "factory_id", FACTORY_ID);
+            if (f->m_stage == MS_FUNDING && f->fw_level) {   /* 15.7: the member reads the waiting status */
+                gz_jw_key(w, "waiting");
+                s15_waiting(w, f);
+            }
         } else {
             gz_jw_knull(w, "funding");
             gz_jw_knull(w, "factory_id");
@@ -805,6 +815,12 @@ static void story_host_lobby(gz_jw *w, gz_fake *f)
         gz_jw_kint(w, "broadcast_at", 1794434410);
         gz_jw_end_obj(w);
         gz_jw_kstr(w, "factory_id", HOST_FACTORY_ID);
+        if (f->h_stage == MS_FUNDING && f->fw_level) {   /* 15.7: a stuck funding */
+            gz_jw_key(w, "waiting");
+            s15_waiting(w, f);
+            gz_jw_key(w, "speed_up");
+            s15_speed_up(w, f);
+        }
     } else {
         gz_jw_knull(w, "funding_tx");
         gz_jw_knull(w, "factory_id");
@@ -1476,12 +1492,854 @@ static void ready_apply(gz_fake *f, const char *id, int ready, int64_t now)
     if (ready) gate_open(f, id, now);
 }
 
+/* ---- the Slice 1.5 scene (gz-api-fake --story, line "s15") --------------------------------------
+ * TEST ONLY. What the Slice 1.5 screens show (docs/ux/SLICE-1.5-2-UX.md SC-1 to SC-12),
+ * in the shapes of spec/local-api.md 15.6 (recover), 15.7 (a stuck funding), 16.1
+ * (factories), 16.3 (leaving alone) and the UX plan's proposed fields, marked
+ * "(UX-Sn, proposed)" where the spec does not have them yet. The amounts are the
+ * spec's example (15.6): 82,811 = 82,528 back + 43 in fees + 240 left in an anchor. */
+#define HF15 "fac_h015"          /* hosted, INTERIM, live: recover */
+#define MF15 "fac_m015"          /* a member's, INTERIM, live: leave alone */
+#define EF15 "fac_e015"          /* a member's, ended at the host's timeout */
+#define AW15 "fac_a015"          /* abandoned, still watched */
+#define AD15 "fac_b015"          /* abandoned, no longer watched (watch_dropped) */
+#define XD15 "fac_x015"          /* can never be funded */
+#define RC_TREE_TXID "5d1e0a9c3b7f2e4d6c8a0b1f3e5d7c9a2b4f6e8d0c1a3b5f7e9d2c4a6b8f0e1d"
+#define RC_SWEEP_TXID "6e2f1b0d4c8a3f5e7d9b1c2a4f6e8d0b3c5a7f9e1d2b4c6a8f0e2d3c5b7a9f1e"
+#define LV_TXID "7f3a2c1e5d9b4a6f8e0c2d3b5a7f9e1c4d6b8a0f2e3c5d7b9a1f3e4d6c8b0a2f"
+#define SB_TXID "8a4b3d2f6e0c5b7a9f1d3e4c6b8a0f2d5e7c9b1a3f4d6e8c0b2a4f5e7d9c1b3a"
+#define CHILD_TXID "9b5c4e3a7f1d6c8b0a2e4f5d7c9b1a3e6f8d0c2b4a5e7f9d1c3b5a6f8e0d2c4b"
+#define T0 1794434400            /* the fake's clock at TIP */
+#define RC_AUTO (TIP + 3738)     /* auto_from_height: E - 5 - A */
+#define FW_RATE 100              /* the funding's rate, sat/kvB */
+
+/* A date (7.2), with the earlier and the later end of the estimate (UX-S9,
+ * proposed: one block per 5 and per 15 minutes). */
+static void s15_date(gz_jw *w, const char *kind, int64_t height, const char *at_zero)
+{
+    int64_t left = height - TIP;
+    gz_jw_obj(w);
+    gz_jw_kstr(w, "kind", kind);
+    gz_jw_kint(w, "due_height", height);
+    gz_jw_kint(w, "blocks_left", left);
+    gz_jw_kint(w, "due_at_estimate", T0 + left * 600);
+    gz_jw_kint(w, "due_at_earliest", T0 + left * 300);
+    gz_jw_kint(w, "due_at_latest", T0 + left * 900);
+    gz_jw_key(w, "at_zero");
+    gz_jw_obj(w);
+    gz_jw_kstr(w, "code", at_zero);
+    gz_jw_kraw(w, "needs", "[]");
+    gz_jw_end_obj(w);
+    gz_jw_kstr(w, "source", "worked_out");
+    gz_jw_kraw(w, "provenance", "{\"code\":\"term_start_plus_life\",\"inputs\":{}}");
+    gz_jw_kstr(w, "state", left < 0 ? "passed" : left < 144 ? "soon" : "ok");
+    gz_jw_end_obj(w);
+}
+
+static const char *const STEP_STATE[] = {"pending", "waiting", "due", "sent", "confirmed", "buried"};
+
+/* recover_progress (15.6): rc_step 0 the tree sent, 1 confirmed, 2 buried and the
+ * sweep waiting for its height, 3 the sweep due, 4 sent, 5 confirmed, 6 buried: done. */
+static void s15_recover_progress(gz_jw *w, gz_fake *f)
+{
+    int s = f->rc_step;
+    gz_jw_obj(w);
+    gz_jw_kint(w, "started_height", TIP);
+    gz_jw_kstr(w, "started_by", f->rc_auto ? "automatic" : "host");
+    gz_jw_key(w, "steps");
+    gz_jw_arr(w);
+    gz_jw_obj(w);
+    gz_jw_kstr(w, "kind", "tree");
+    gz_jw_kstr(w, "txid", RC_TREE_TXID);
+    gz_jw_kstr(w, "state", s == 0 ? "sent" : s == 1 ? "confirmed" : "buried");
+    gz_jw_knull(w, "sweep_done");
+    gz_jw_knull(w, "wait");
+    gz_jw_end_obj(w);
+    gz_jw_obj(w);
+    gz_jw_kstr(w, "kind", "sweep");
+    gz_jw_kstr(w, "txid", RC_SWEEP_TXID);
+    gz_jw_kstr(w, "state", s < 2 ? "pending" : STEP_STATE[s - 1 > 5 ? 5 : s - 1]);
+    gz_jw_kstr(w, "sweep_done", s >= 6 ? "settled" : NULL);
+    gz_jw_key(w, "wait");
+    if (s == 2) s15_date(w, "recover_step_due", RC_AUTO, "next_date_takes_over");
+    else gz_jw_null(w);
+    gz_jw_end_obj(w);
+    gz_jw_end_arr(w);
+    gz_jw_kint(w, "back_sat_so_far", s >= 5 ? 82528 : 0);
+    gz_jw_kint(w, "fees_sat_so_far", s >= 5 ? 43 : s >= 1 ? 17 : 0);
+    gz_jw_kraw(w, "held", "[]");
+    if (s < 3) gz_jw_kint(w, "first_valid_height", RC_AUTO);
+    else gz_jw_knull(w, "first_valid_height");
+    gz_jw_kbool(w, "done", s >= 6);
+    gz_jw_kstr(w, "ended_how", s >= 6 ? "host_timeout_recovered" : NULL);
+    gz_jw_end_obj(w);
+}
+
+/* exit_progress (16.3): four steps; lv_step moves each through sent, confirmed, buried */
+static void s15_leave_progress(gz_jw *w, gz_fake *f)
+{
+    static const char *const KIND[] = {"tree", "tree", "leaf_kickoff", "leaf"};
+    int i;
+    gz_jw_obj(w);
+    gz_jw_kint(w, "started_height", TIP);
+    gz_jw_kstr(w, "started_by", "you");                 /* UX-S10, proposed */
+    gz_jw_knull(w, "amount_sat");                       /* nothing of the member's inside (Slice 1.5) */
+    gz_jw_kint(w, "fee_sat_so_far", 0);
+    gz_jw_kint(w, "blocks_left", f->lv_step >= 8 ? 0 : 4 - f->lv_step / 2);
+    gz_jw_key(w, "steps");
+    gz_jw_arr(w);
+    for (i = 0; i < 4; i++) {
+        int s = f->lv_step - 2 * i;
+        char tx[65];
+        memcpy(tx, LV_TXID, 65);
+        tx[0] = (char)('0' + i);
+        gz_jw_obj(w);
+        gz_jw_kstr(w, "kind", KIND[i]);
+        gz_jw_kstr(w, "state", s >= 2 ? "buried" : s == 1 ? "confirmed" : s == 0 ? "sent" : s >= -2 ? "waiting" : "pending");
+        gz_jw_kstr(w, "txid", s >= 0 ? tx : NULL);
+        gz_jw_key(w, "wait");
+        if (s == -1 || s == -2) s15_date(w, "leave_step_due", TIP + i + 1, "next_date_takes_over");
+        else gz_jw_null(w);
+        gz_jw_end_obj(w);
+    }
+    gz_jw_end_arr(w);
+    gz_jw_kbool(w, "done", f->lv_step >= 8);
+    gz_jw_kstr(w, "ended_how", f->lv_step >= 8 ? "left_alone" : NULL);
+    gz_jw_end_obj(w);
+}
+
+/* 16.1, for the scene's factories; row: the list's short form */
+static void s15_factory(gz_jw *w, gz_fake *f, const char *id, int row)
+{
+    int host = strcmp(id, HF15) == 0, mine = strcmp(id, MF15) == 0;
+    int ended = (host && f->rc_state == 2) || (mine && f->lv_state == 2) || strcmp(id, EF15) == 0;
+    const char *state = ended ? "ended" : host || mine ? (mine && f->lv_state == 1 ? "exiting" : "live")
+                        : strcmp(id, XD15) == 0 ? "dead" : "abandoned";
+    char fp[65];
+    hex_of(id, fp);
+    gz_jw_obj(w);
+    gz_jw_kstr(w, "id", id);
+    gz_jw_kstr(w, "fingerprint", fp);
+    gz_jw_kstr(w, "lobby_id", host ? "lob_h015" : "lob_m015");
+    if (host) gz_jw_text(w, "name", "Plum Street, factory 3", "you", 120);
+    else if (mine) gz_jw_text(w, "name", "Tomato Garden, factory 14", "host", 120);
+    else if (strcmp(id, EF15) == 0) gz_jw_text(w, "name", "Tomato Garden, factory 9", "host", 120);
+    else gz_jw_text(w, "name", "Basil Corner, factory 2", "host", 120);
+    gz_jw_kstr(w, "role", host ? "host" : "member");
+    gz_jw_kstr(w, "state", state);
+    gz_jw_kint(w, "members", host ? 4 : 30);
+    if (ended) {
+        gz_jw_kstr(w, "ended_how", host ? "host_timeout_recovered" : mine ? "left_alone" : "host_timeout");
+        gz_jw_kint(w, "ended_at", host || mine ? T0 : T0 - 30 * 86400);   /* UX plan SC-2, proposed */
+    }
+    if (strcmp(state, "abandoned") == 0) gz_jw_kbool(w, "still_watched", strcmp(id, AW15) == 0);
+    gz_jw_key(w, "next_date");                          /* the list's date, first (SC-2) */
+    if (ended || strcmp(state, "abandoned") == 0 || strcmp(state, "dead") == 0) gz_jw_null(w);
+    else if (host && f->rc_state == 0) s15_date(w, "recover_from", RC_AUTO, "next_date_takes_over");
+    else s15_date(w, "factory_ends", TIP + 4752, "factory_end_rule_applies");
+    if (!row) {
+        gz_jw_key(w, "host");
+        gz_jw_obj(w);
+        gz_jw_kstr(w, "key", HOST_KEY);
+        gz_jw_text(w, "alias", host ? "Plum Street" : "Tomato Garden", host ? "you" : "host", 64);
+        gz_jw_kstr(w, "link", "connected");
+        gz_jw_kint(w, "last_heard_at", T0 - 10);
+        gz_jw_end_obj(w);
+        gz_jw_key(w, "terms");
+        terms(w, id, 1000, 1000, 1000, 1, 50, 30, 500000);
+        gz_jw_knull(w, "saved_copy_activity_id");
+        gz_jw_key(w, "funding");
+        gz_jw_obj(w);
+        gz_jw_kstr(w, "txid", FUNDING_TXID);
+        gz_jw_kint(w, "vout", 0);
+        gz_jw_kint(w, "amount_sat", host ? 82811 : 750000);
+        gz_jw_kstr(w, "state", strcmp(state, "abandoned") == 0 ? "broadcast" : strcmp(state, "dead") == 0 ? "input_spent_elsewhere" : "buried");
+        gz_jw_kint(w, "confirmations", strcmp(state, "abandoned") == 0 || strcmp(state, "dead") == 0 ? 0 : 1006);
+        gz_jw_kint(w, "needed", 3);
+        gz_jw_kint(w, "height", TIP - 1006);
+        gz_jw_end_obj(w);
+        gz_jw_kraw(w, "tree", host ? "{\"depth\":1,\"levels\":[{\"kind\":\"fixed\",\"width\":4}],\"path\":null,\"leaf\":\"one_member\"}"
+                                   : "{\"depth\":2,\"levels\":[{\"kind\":\"fixed\",\"width\":4},{\"kind\":\"fixed\",\"width\":2}],"
+                                     "\"path\":[{\"level\":1,\"index\":1,\"of\":4,\"members_below\":13},"
+                                     "{\"level\":2,\"index\":0,\"of\":2,\"members_below\":1}],\"leaf\":\"one_member\"}");
+        gz_jw_knull(w, "channel");
+        gz_jw_knull(w, "channels");
+        gz_jw_key(w, "dates");
+        gz_jw_arr(w);
+        if (!ended && (host || mine)) {
+            if (host && f->rc_state == 0) s15_date(w, "recover_from", RC_AUTO, "next_date_takes_over");
+            s15_date(w, "factory_ends", TIP + 4752, "factory_end_rule_applies");
+        }
+        gz_jw_end_arr(w);
+        gz_jw_knull(w, "exit");
+        gz_jw_key(w, "exit_progress");
+        if (mine && f->lv_state >= 1) s15_leave_progress(w, f);
+        else gz_jw_null(w);
+        gz_jw_knull(w, "move");
+        gz_jw_knull(w, "unfinished_round");
+        gz_jw_key(w, "trouble");
+        gz_jw_arr(w);
+        if (mine && f->lv_neighbour)
+            gz_jw_raw(w, "{\"code\":\"branch_partly_on_chain\",\"at\":1794434400,\"params\":{}}");
+        gz_jw_end_arr(w);
+        if (host) {
+            gz_jw_key(w, "host_view");
+            gz_jw_obj(w);
+            gz_jw_kint(w, "funded_sat", 82811);
+            gz_jw_kint(w, "members_online", 4);
+            gz_jw_kint(w, "members_moved", 0);
+            gz_jw_kint(w, "fee_funds_ready_sat", 0);
+            gz_jw_kraw(w, "deadlines", "[]");
+            gz_jw_kraw(w, "tree", "{\"depth\":1,\"levels\":[{\"kind\":\"fixed\",\"width\":4}],\"leaves\":4,\"leaf\":\"one_member\",\"members\":4}");
+            gz_jw_key(w, "recovery");
+            if (f->rc_state < 0) {
+                gz_jw_null(w);
+            } else {
+                gz_jw_obj(w);
+                gz_jw_kstr(w, "state", f->rc_state == 0 ? "planned" : f->rc_state == 1 ? "running" : "done");
+                gz_jw_kint(w, "auto_from_height", RC_AUTO);
+                gz_jw_key(w, "auto_from");                   /* UX-S9, proposed: the height as a date */
+                s15_date(w, "recover_from", RC_AUTO, "next_date_takes_over");
+                gz_jw_kint(w, "back_sat_estimate", 82528);    /* UX plan SC-3, proposed */
+                gz_jw_key(w, "progress");
+                if (f->rc_state >= 1) s15_recover_progress(w, f);
+                else gz_jw_null(w);
+                gz_jw_end_obj(w);
+            }
+            gz_jw_end_obj(w);
+        } else {
+            gz_jw_knull(w, "host_view");
+        }
+    }
+    gz_jw_end_obj(w);
+}
+
+static int s15_is_factory(const char *id)
+{
+    return strcmp(id, HF15) == 0 || strcmp(id, MF15) == 0 || strcmp(id, EF15) == 0 || strcmp(id, AW15) == 0 ||
+           strcmp(id, AD15) == 0 || strcmp(id, XD15) == 0;
+}
+
+static void s15_factories(gz_jw *w, gz_fake *f)
+{
+    static const char *const IDS[] = {HF15, MF15, AW15, AD15, XD15, EF15};
+    size_t i;
+    for (i = 0; i < sizeof IDS / sizeof IDS[0]; i++) s15_factory(w, f, IDS[i], 1);
+}
+
+/* An error the scene was told to give next, with its status and params (15.6, 16.3). */
+static int s15_error(gz_api_error *err, const char *code_in)
+{
+    /* err keeps the pointer; the caller clears its one-shot copy, so keep our own. */
+    static char code[24];
+    snprintf(code, sizeof code, "%s", code_in);
+    if (strcmp(code, "not_yet") == 0) {
+        gz_api_err_set(err, code, NULL, "{\"first_valid_height\":%d}", RC_AUTO);
+        return 409;
+    }
+    if (strcmp(code, "member_owed") == 0) {
+        gz_api_err_set(err, code, NULL, "{\"members\":[3]}");
+        return 409;
+    }
+    if (strcmp(code, "not_host_factory") == 0) {
+        gz_api_err_set(err, code, NULL, NULL);
+        return 404;
+    }
+    if (strcmp(code, "bad_value") == 0) {
+        gz_api_err_set(err, code, "/fee_rate_sat_per_kvb", NULL);
+        return 400;
+    }
+    if (strcmp(code, "preview_expired") == 0) {
+        gz_api_err_set(err, code, NULL, NULL);
+        return 410;
+    }
+    gz_api_err_set(err, code, NULL, NULL);
+    return 409;
+}
+
+static void s15_recover_preview(gz_jw *w, gz_fake *f)
+{
+    char id[32], addr[80];
+    snprintf(id, sizeof id, "pv_r15_%d", f->rc_previews);
+    snprintf(addr, sizeof addr, "tb1pfakerecover%049d", 6 + f->rc_previews);
+    gz_jw_obj(w);
+    gz_jw_kstr(w, "preview_id", id);
+    gz_jw_kint(w, "tip", TIP);
+    gz_jw_kbool(w, "ends_factory_for_members", 1);
+    gz_jw_key(w, "destination");
+    gz_jw_obj(w);
+    gz_jw_kstr(w, "address", addr);
+    gz_jw_kint(w, "wallet_index", 6 + f->rc_previews);
+    gz_jw_kbool(w, "reserved", 0);
+    gz_jw_end_obj(w);
+    gz_jw_kint(w, "fee_rate_sat_per_kvb", 100);
+    gz_jw_key(w, "transactions");
+    gz_jw_arr(w);
+    gz_jw_raw(w, "{\"kind\":\"tree\",\"txid\":\"" RC_TREE_TXID "\",\"spends\":[\"funding:0\"],\"valid_from_tip\":330437,"
+                 "\"vsize\":167,\"fee_sat\":17,\"fee_paid\":\"prepaid_in_tree\",\"anchor_sat\":240,\"anchor\":\"left_on_chain\"}");
+    gz_jw_obj(w);
+    gz_jw_kstr(w, "kind", "sweep");
+    gz_jw_kstr(w, "txid", RC_SWEEP_TXID);
+    gz_jw_kraw(w, "spends", "[\"kickoff:0\",\"kickoff:1\"]");
+    gz_jw_kint(w, "amount_in_sat", 82554);
+    gz_jw_kint(w, "valid_from_tip", RC_AUTO);
+    gz_jw_kint(w, "mined_from_block", RC_AUTO + 1);
+    gz_jw_key(w, "valid_from");                          /* UX-S9, proposed: the height as a date */
+    s15_date(w, "recover_from", RC_AUTO, "next_date_takes_over");
+    gz_jw_kint(w, "vsize", 260);
+    gz_jw_kint(w, "fee_sat", 26);
+    gz_jw_kint(w, "out_sat", 82528);
+    gz_jw_end_obj(w);
+    gz_jw_end_arr(w);
+    gz_jw_kraw(w, "held", "[]");
+    gz_jw_kraw(w, "releases", "[]");
+    gz_jw_kint(w, "factory_amount_sat", 82811);
+    gz_jw_kint(w, "back_sat", 82528);
+    gz_jw_kint(w, "fees_sat", 43);
+    gz_jw_kint(w, "left_on_chain_sat", 240);
+    gz_jw_kstr(w, "assumes", "no member publishes a path before these heights, and the program runs unlocked at each height");
+    gz_jw_kint(w, "expires_at", T0 + 600);
+    gz_jw_end_obj(w);
+}
+
+static void s15_leave_preview(gz_jw *w, gz_fake *f)
+{
+    char id[32];
+    snprintf(id, sizeof id, "pv_l15_%d", f->lv_previews);
+    gz_jw_obj(w);
+    gz_jw_kstr(w, "preview_id", id);
+    gz_jw_kint(w, "amount_sat_estimate", 0);
+    gz_jw_kint(w, "fee_sat_estimate", 0);
+    gz_jw_kint(w, "blocks", 4);
+    gz_jw_kint(w, "transactions", 4);
+    gz_jw_key(w, "done_by");
+    s15_date(w, "leave_done_by", TIP + 4, "next_date_takes_over");
+    gz_jw_kstr(w, "destination", "this_wallet");
+    gz_jw_kraw(w, "stops", "[]");
+    gz_jw_kraw(w, "needs", "[\"app_running\"]");
+    gz_jw_kint(w, "fee_coins_sat", 0);
+    gz_jw_kstr(w, "fee_cover", "enough");
+    gz_jw_kstr(w, "fee_paid_from", "anchors");
+    gz_jw_kraw(w, "cheaper_ways", "[\"wait_for_end\"]");
+    gz_jw_kbool(w, "nothing_inside", 1);                 /* UX-S10, proposed */
+    gz_jw_kint(w, "affects_members", 3);                 /* UX-S10, proposed */
+    gz_jw_kint(w, "expires_at", T0 + 600);
+    gz_jw_end_obj(w);
+}
+
+/* 15.7: the waiting status by level (1 normal, 2 amber, 3 red, 4 spend-back sent, 5 spent back) */
+static void s15_waiting(gz_jw *w, gz_fake *f)
+{
+    static const int WAITED[] = {0, 3, 12, 31, 36, 36}, ENDS[] = {0, 33, 24, 5, 0, 0};
+    int l = f->fw_level;
+    gz_jw_obj(w);
+    gz_jw_kint(w, "waited_blocks", WAITED[l]);
+    gz_jw_kint(w, "ends_in_blocks", ENDS[l]);
+    gz_jw_kstr(w, "level", l == 1 ? "normal" : l == 2 ? "amber" : "red");
+    gz_jw_kint(w, "since_at", T0 - WAITED[l] * 600);               /* UX-S11, proposed */
+    gz_jw_kint(w, "rate_sat_per_kvb", FW_RATE);                     /* UX-S11, proposed */
+    gz_jw_key(w, "deadline");                                       /* UX-S11, proposed */
+    s15_date(w, "funding_deadline", TIP + ENDS[l], "lobby_cancelled");
+    gz_jw_kstr(w, "spend_back", l == 4 ? "sent" : l == 5 ? "done" : NULL);   /* proposed */
+    gz_jw_kstr(w, "spend_back_txid", l >= 4 ? SB_TXID : NULL);
+    gz_jw_end_obj(w);
+}
+
+static void s15_speed_up(gz_jw *w, gz_fake *f)
+{
+    gz_jw_obj(w);
+    gz_jw_kstr(w, "handle", f->fw_handle ? "change" : "none");
+    if (f->fw_handle) {
+        gz_jw_knull(w, "warning");
+        gz_jw_kint(w, "change_sat", 17173);
+    } else {
+        gz_jw_kraw(w, "warning", "{\"code\":\"no_speed_up_handle\",\"blocks\":36,\"text\":\"This funding can't be sped up if it gets stuck. "
+                                 "If it doesn't confirm within 36 blocks, the lobby ends and the members are released. The coins stay yours.\"}");
+    }
+    gz_jw_kint(w, "lowest_rate_sat_per_kvb", 1000);              /* UX plan SC-9, proposed: the servers' minimum now */
+    gz_jw_kbool(w, "sent", f->fw_sped);
+    gz_jw_end_obj(w);
+}
+
+/* One item of GET /schedule (UX-S5, proposed): a date and what happens then. */
+static void s15_item(gz_jw *w, const char *kind, int64_t height, const char *act, const char *actor, int by_itself,
+                     const char *condition, int stops_locked, const char *fac, const char *lob, int64_t amount,
+                     const char *params)
+{
+    int64_t left = height - TIP;
+    gz_jw_obj(w);
+    gz_jw_kstr(w, "kind", kind);
+    gz_jw_kint(w, "due_height", height);
+    gz_jw_kint(w, "blocks_left", left);
+    gz_jw_kint(w, "due_at_estimate", T0 + left * 600);
+    gz_jw_kint(w, "due_at_earliest", T0 + left * 300);
+    gz_jw_kint(w, "due_at_latest", T0 + left * 900);
+    gz_jw_kstr(w, "act", act);
+    gz_jw_kstr(w, "actor", actor);
+    gz_jw_kbool(w, "by_itself", by_itself);
+    gz_jw_kstr(w, "condition", condition);
+    gz_jw_kbool(w, "stops_while_locked", stops_locked);
+    gz_jw_kstr(w, "factory_id", fac);
+    gz_jw_kstr(w, "lobby_id", lob);
+    if (amount >= 0) gz_jw_kint(w, "amount_sat", amount);
+    else gz_jw_knull(w, "amount_sat");
+    gz_jw_knull(w, "fee_budget_sat");
+    gz_jw_kraw(w, "params", params ? params : "{}");
+    gz_jw_end_obj(w);
+}
+
+static void s15_schedule(gz_jw *w, gz_fake *f)
+{
+    int n = 0;
+    gz_jw_obj(w);
+    gz_jw_key(w, "items");
+    gz_jw_arr(w);
+    if (!f->sched_empty) {
+        if (f->joined && f->m_outcome == MO_NONE && (f->m_stage == MS_OPEN || f->m_stage == MS_READY_CHECK)) {
+            s15_item(w, "lobby_starts_by", TIP + 12, "sign_at_start", "this_app", 1, "if_terms_fit", 1, NULL, LOBBY_ID, -1, NULL);
+            n++;
+        }
+        if (f->host_open && !f->host_cancelled && f->h_stage == MS_OPEN) {
+            char p[64];
+            snprintf(p, sizeof p, "{\"minimum\":%lld}", (long long)f->h_minimum);
+            s15_item(w, "lobby_starts_by", TIP + 12, "start_lobby", "this_app", 1, "app_running", 1, NULL, HOST_LOBBY_ID,
+                     f->h_target * f->h_channel * 3 / 2, p);
+            n++;
+        }
+        if (f->h_stage == MS_FUNDING && f->fw_level >= 1 && f->fw_level <= 3) {
+            static const int ENDS[] = {0, 33, 24, 5};
+            s15_item(w, "funding_deadline", TIP + ENDS[f->fw_level], "spend_back", "this_app", 1, "while_unlocked", 1, NULL,
+                     HOST_LOBBY_ID, -1, NULL);
+            n++;
+        }
+        if (f->s15 && f->lv_state == 1) {
+            s15_item(w, "leave_step_due", TIP + 1, "leave_alone", "this_app", 1, "app_running", 0, MF15, NULL, -1, NULL);
+            n++;
+        }
+        if (f->s15 && f->rc_state == 0) {
+            s15_item(w, "recover_from", RC_AUTO, "host_recover", "this_app", 1, "while_unlocked", 1, HF15, NULL, 82528, NULL);
+            n++;
+        }
+        if (f->s15 && f->lv_state == 0) {
+            s15_item(w, "recover_from", RC_AUTO, "host_recover", "host", 0, "none", 0, MF15, NULL, -1, NULL);
+            n++;
+        }
+    }
+    gz_jw_end_arr(w);
+    if (n) gz_jw_kint(w, "most_urgent", 0);
+    else gz_jw_knull(w, "most_urgent");
+    gz_jw_kraw(w, "as_of", "{\"height\":330437,\"at\":1794434400}");
+    gz_jw_end_obj(w);
+}
+
+/* 19: the scene's entries, newest first */
+#define S15_SPEND(txid, in, out, fee, rate, idx) \
+    "{\"txids\":[\"" txid "\"],\"in_sat\":" #in ",\"out_sat\":" #out ",\"fee_sat\":" #fee ",\"fee_rate_sat_per_kvb\":" #rate \
+    ",\"destination_index\":" #idx "}"
+static void s15_activity(gz_jw *w, gz_fake *f)
+{
+#define E(id, kind, lob, fac, who, rule, params, copy, extra) \
+    gz_jw_raw(w, "{\"id\":\"" id "\",\"at\":1794434400,\"kind\":\"" kind "\",\"lobby_id\":" lob ",\"factory_id\":" fac \
+                 ",\"who_decided\":\"" who "\",\"rule\":" rule ",\"params\":" params ",\"has_saved_copy\":" copy extra "}")
+    if (f->fw_level == 5)
+        E("act_1522", "funding_spent_back", "\"" HOST_LOBBY_ID "\"", "null", "the_app",
+          "{\"code\":\"funding_deadline\",\"params\":{\"deadline_height\":330473}}", "{\"txid\":\"" SB_TXID "\"}", "true", "");
+    if (f->fw_sped)
+        E("act_1521", "funding_speed_up", "\"" HOST_LOBBY_ID "\"", "null", "you", "null", "{\"txid\":\"" CHILD_TXID "\"}", "true", "");
+    if (!f->s15) return;   /* the funding entries above belong to the funding scene; the rest to s15 */
+    if (f->lv_state == 2)
+        E("act_1512", "leave_alone_done", "null", "\"" MF15 "\"", "the_app", "{\"code\":\"factory_terms\",\"params\":{}}",
+          "{}", "false", "");
+    if (f->lv_state >= 1)
+        E("act_1511", "leave_alone_started", "null", "\"" MF15 "\"", "you", "null", "{\"started_by\":\"you\"}", "false", "");
+    if (f->rc_state == 2)
+        E("act_1503", "host_recovery_done", "null", "\"" HF15 "\"", "the_app", "{\"code\":\"interim_timeout\",\"params\":{}}",
+          "{\"ended_how\":\"host_timeout_recovered\"}", "false", "");
+    if (f->rc_state >= 1 && f->rc_step >= 4)
+        E("act_1502", "host_recovery_swept", "null", "\"" HF15 "\"", "the_app",
+          "{\"code\":\"interim_timeout\",\"params\":{\"auto_from_height\":334175}}",
+          "{\"txid\":\"" RC_SWEEP_TXID "\",\"amount_sat\":82528}", "true", "");
+    if (f->rc_state >= 1) {
+        if (f->rc_auto)
+            E("act_1501", "host_recovery_started", "null", "\"" HF15 "\"", "the_app",
+              "{\"code\":\"interim_timeout\",\"params\":{\"auto_from_height\":334175}}", "{\"started_by\":\"automatic\"}", "false", "");
+        else
+            E("act_1501", "host_recovery_started", "null", "\"" HF15 "\"", "you", "null", "{\"started_by\":\"host\"}", "false", "");
+    }
+    /* A lobby left to free watch room (S1.5, A5); and, in the shape of Slice 2
+     * (UX-S3, UX-S4), an entry the locked watcher wrote, not yet checked on chain. */
+    E("act_1532", "old_state_answered", "null", "\"" MF15 "\"", "the_watcher", "{\"code\":\"old_state\",\"params\":{}}",
+      "{\"result\":\"sent\"}", "false", ",\"written_while_locked\":true,\"chain_checked_at\":null");
+    E("act_1531", "lobby_dropped_for_room", "\"lob_b015\"", "\"" AD15 "\"", "the_app", "{\"code\":\"watch_budget\",\"params\":{}}",
+      "{}", "false", "");
+#undef E
+}
+
+/* GET /activity/{id} for the scene's entries with a saved copy; 0 when it is not one */
+static int s15_activity_one(gz_jw *w, gz_fake *f, const char *id)
+{
+    const char *kind, *who, *rule, *params, *spend, *lob = NULL, *fac = NULL;
+    if (strcmp(id, "act_1502") == 0 && f->rc_state >= 1 && f->rc_step >= 4) {
+        kind = "host_recovery_swept"; who = "the_app"; fac = HF15;
+        rule = "{\"code\":\"interim_timeout\",\"params\":{\"auto_from_height\":334175}}";
+        params = "{\"txid\":\"" RC_SWEEP_TXID "\",\"amount_sat\":82528}";
+        spend = S15_SPEND(RC_SWEEP_TXID, 82554, 82528, 26, 100, 7);
+    } else if (strcmp(id, "act_1521") == 0 && f->fw_sped) {
+        kind = "funding_speed_up"; who = "you"; lob = HOST_LOBBY_ID; rule = "null";
+        params = "{\"txid\":\"" CHILD_TXID "\"}";
+        spend = S15_SPEND(CHILD_TXID, 17173, 16792, 381, 1000, 12);
+    } else if (strcmp(id, "act_1522") == 0 && f->fw_level == 5) {
+        kind = "funding_spent_back"; who = "the_app"; lob = HOST_LOBBY_ID;
+        rule = "{\"code\":\"funding_deadline\",\"params\":{\"deadline_height\":330473}}";
+        params = "{\"txid\":\"" SB_TXID "\"}";
+        spend = S15_SPEND(SB_TXID, 1131000, 1130950, 50, 100, 13);
+    } else {
+        return 0;
+    }
+    gz_jw_obj(w);
+    gz_jw_kstr(w, "id", id);
+    gz_jw_kint(w, "at", T0);
+    gz_jw_kstr(w, "kind", kind);
+    gz_jw_kstr(w, "lobby_id", lob);
+    gz_jw_kstr(w, "factory_id", fac);
+    gz_jw_kstr(w, "who_decided", who);
+    gz_jw_kraw(w, "rule", rule);
+    gz_jw_kraw(w, "params", params);
+    gz_jw_kbool(w, "has_saved_copy", 1);
+    gz_jw_key(w, "saved_copy");
+    gz_jw_obj(w);
+    gz_jw_kint(w, "saved_at", T0);
+    gz_jw_kraw(w, "spend", spend);
+    gz_jw_end_obj(w);
+    gz_jw_end_obj(w);
+    return 1;
+}
+
+/* The scene's calls; -1 when the call is not the scene's. Under f->mu. */
+static int s15_call(gz_fake *f, const gz_api_call *c, gz_jw *w, gz_api_error *err)
+{
+    const gz_json *b = c->body;
+    switch (c->id) {
+    case GZ_API_C_SCHEDULE:
+        if (f->sched_empty == 2) {
+            gz_api_err_set(err, "not_in_this_release", NULL, "{\"release\":\"1.5\"}");
+            return 501;
+        }
+        s15_schedule(w, f);
+        return 200;
+    case GZ_API_C_HOST_SETUP_GET:
+        gz_jw_obj(w);
+        gz_jw_kint(w, "version", f->setup_version);
+        gz_jw_kstr(w, "speed_up_output", f->setup_speed_up);
+        gz_jw_end_obj(w);
+        return 200;
+    case GZ_API_C_HOST_SETUP_PUT: {
+        const char *v = gz_json_get(b, "speed_up_output") ? gz_json_get(b, "speed_up_output")->s : NULL;
+        if (jint(b, "based_on_version", -1) != f->setup_version) {
+            gz_api_err_set(err, "changed_elsewhere", "/based_on_version", NULL);
+            return 409;
+        }
+        if (!v || (strcmp(v, "auto") && strcmp(v, "always") && strcmp(v, "never"))) {
+            gz_api_err_set(err, "bad_value", "/speed_up_output", NULL);
+            return 400;
+        }
+        snprintf(f->setup_speed_up, sizeof f->setup_speed_up, "%s", v);
+        f->setup_version++;
+        gz_jw_obj(w);
+        gz_jw_kint(w, "version", f->setup_version);
+        gz_jw_kstr(w, "speed_up_output", f->setup_speed_up);
+        gz_jw_end_obj(w);
+        return 200;
+    }
+    case GZ_API_C_SPEED_UP_PREVIEW:
+    case GZ_API_C_SPEED_UP: {
+        int64_t rate = jint(b, "fee_rate_sat_per_kvb", 0);
+        char id[32];
+        if (strcmp(c->path_id, HOST_LOBBY_ID) != 0) return not_found(err);
+        if (f->h_stage != MS_FUNDING || f->fw_level < 1 || f->fw_level > 3) {
+            gz_api_err_set(err, "not_waiting", NULL, NULL);
+            return 409;
+        }
+        if (!f->fw_handle) {
+            gz_api_err_set(err, "no_speed_up_handle", NULL, NULL);
+            return 409;
+        }
+        if (c->id == GZ_API_C_SPEED_UP_PREVIEW) {
+            /* the funding (300 vB, 30 sat) and the child (111 vB) together at the rate asked */
+            if (rate <= FW_RATE || rate > 10 * FW_RATE * 10) {
+                gz_api_err_set(err, "bad_value", "/fee_rate_sat_per_kvb", NULL);
+                return 400;
+            }
+            snprintf(id, sizeof id, "pv_s15_%lld", (long long)rate);
+            gz_jw_obj(w);
+            gz_jw_kstr(w, "preview_id", id);
+            gz_jw_kstr(w, "spends", "change");
+            gz_jw_kint(w, "change_sat", 17173);
+            gz_jw_kint(w, "child_vsize", 111);
+            gz_jw_kint(w, "child_fee_sat", (rate * 411 + 999) / 1000 - 30);
+            gz_jw_kint(w, "package_rate_sat_per_kvb", rate);
+            gz_jw_kint(w, "expires_at", T0 + 600);
+            gz_jw_end_obj(w);
+            return 200;
+        } else {
+            const gz_json *pid = gz_json_get(b, "preview_id");
+            long long r = 0;
+            if (!pid || pid->type != GZ_JSON_STR || sscanf(pid->s, "pv_s15_%lld", &r) != 1 || r <= FW_RATE) {
+                gz_api_err_set(err, "preview_expired", NULL, NULL);
+                return 410;
+            }
+            if (jint(b, "confirm_fee_sat", -1) != (r * 411 + 999) / 1000 - 30) {
+                gz_api_err_set(err, "confirm_mismatch", "/confirm_fee_sat", NULL);
+                return 409;
+            }
+            f->fw_sped = 1;
+            gz_jw_obj(w);
+            gz_jw_kstr(w, "txid", CHILD_TXID);
+            gz_jw_kint(w, "child_fee_sat", (r * 411 + 999) / 1000 - 30);
+            gz_jw_end_obj(w);
+            return 202;
+        }
+    }
+    case GZ_API_C_RECOVER_PREVIEW:
+    case GZ_API_C_RECOVER:
+    case GZ_API_C_RECOVER_GET: {
+        if (!f->s15 || strcmp(c->path_id, HF15) != 0) {
+            gz_api_err_set(err, "not_host_factory", NULL, NULL);
+            return 404;
+        }
+        if (c->id == GZ_API_C_RECOVER_GET) {
+            if (f->rc_state < 1) {
+                gz_api_err_set(err, "not_recovering", NULL, NULL);
+                return 409;
+            }
+            s15_recover_progress(w, f);
+            return 200;
+        }
+        if (c->id == GZ_API_C_RECOVER_PREVIEW) {
+            if (f->rc_next[0] && strcmp(f->rc_next, "preview_expired") != 0) {
+                int st = s15_error(err, f->rc_next);
+                f->rc_next[0] = 0;
+                return st;
+            }
+            if (f->rc_state < 0) return s15_error(err, "no_recovery_plan");
+            if (f->rc_state == 2) return s15_error(err, "nothing_to_recover");
+            if (f->rc_state == 1) return s15_error(err, "not_yet");
+            f->rc_previews++;
+            s15_recover_preview(w, f);
+            return 200;
+        } else {
+            const gz_json *pid = gz_json_get(b, "preview_id");
+            char want[32];
+            const char *cf = gz_json_get(b, "confirm") ? gz_json_get(b, "confirm")->s : NULL;
+            snprintf(want, sizeof want, "pv_r15_%d", f->rc_previews);
+            if (strcmp(f->rc_next, "preview_expired") == 0) {     /* an address was handed out since */
+                f->rc_next[0] = 0;
+                return s15_error(err, "preview_expired");
+            }
+            if (f->rc_state != 0 || !pid || pid->type != GZ_JSON_STR || strcmp(pid->s, want) != 0)
+                return s15_error(err, "preview_expired");
+            if (!cf || strcmp(cf, "recover") != 0) {
+                gz_api_err_set(err, "confirm_mismatch", "/confirm", NULL);
+                return 409;
+            }
+            if (jint(b, "confirm_back_sat", -1) != 82528) {
+                gz_api_err_set(err, "confirm_mismatch", "/confirm_back_sat", "{\"expected\":82528}");
+                return 409;
+            }
+            if (c->phase == GZ_API_PHASE_CHECK) return 0;     /* on to the passphrase */
+            f->rc_state = 1;
+            f->rc_step = 0;
+            f->rc_auto = 0;
+            s15_recover_progress(w, f);
+            return 202;
+        }
+    }
+    case GZ_API_C_LEAVE_PREVIEW:
+    case GZ_API_C_LEAVE_ALONE:
+    case GZ_API_C_LEAVE_PROGRESS: {
+        if (!f->s15 || !s15_is_factory(c->path_id)) return not_found(err);
+        if (strcmp(c->path_id, HF15) == 0) return s15_error(err, "host_factory");
+        if (strcmp(c->path_id, MF15) != 0) return s15_error(err, "already_exiting");
+        if (c->id == GZ_API_C_LEAVE_PROGRESS) {
+            gz_jw_obj(w);
+            gz_jw_key(w, "exit_progress");
+            if (f->lv_state >= 1) s15_leave_progress(w, f);
+            else gz_jw_null(w);
+            gz_jw_end_obj(w);
+            return 200;
+        }
+        if (c->id == GZ_API_C_LEAVE_PREVIEW) {
+            if (f->lv_next[0]) {
+                int st = s15_error(err, f->lv_next);
+                f->lv_next[0] = 0;
+                return st;
+            }
+            if (f->lv_state >= 1) return s15_error(err, "already_exiting");
+            f->lv_previews++;
+            s15_leave_preview(w, f);
+            return 200;
+        } else {
+            const gz_json *pid = gz_json_get(b, "preview_id");
+            char want[32];
+            const char *cf = gz_json_get(b, "confirm") ? gz_json_get(b, "confirm")->s : NULL;
+            snprintf(want, sizeof want, "pv_l15_%d", f->lv_previews);
+            if (f->lv_state >= 1) return s15_error(err, "already_exiting");
+            if (!pid || pid->type != GZ_JSON_STR || strcmp(pid->s, want) != 0) return s15_error(err, "preview_expired");
+            if (!cf || strcmp(cf, "leave_alone") != 0 || jint(b, "confirm_amount_sat_estimate", -1) != 0) {
+                gz_api_err_set(err, "confirm_mismatch", NULL, NULL);
+                return 409;
+            }
+            if (c->phase == GZ_API_PHASE_CHECK) return 0;     /* on to the passphrase */
+            f->lv_state = 1;
+            f->lv_step = 0;
+            s15_leave_progress(w, f);
+            return 202;
+        }
+    }
+    default:
+        return -1;
+    }
+}
+
+/* The scene's attention items (11.4), in f->attention_extra by the "attention" line. */
+static int s15_attention(gz_fake *f, const char *code)
+{
+    gz_api_attention *a;
+    if (f->attention_extra_n >= 8) return -1;
+    a = &f->attention_extra[f->attention_extra_n];
+    memset(a, 0, sizeof *a);
+    a->code = NULL;
+    if (strcmp(code, "lobby_starts_soon") == 0) {
+        a->id = "att_15a"; a->code = "lobby_starts_soon"; a->lobby_id = LOBBY_ID; a->lobby_role = "joined";
+        a->due_json = "{\"kind\":\"lobby_starts_by\",\"due_height\":330439,\"blocks_left\":2,\"due_at_estimate\":1794435600,"
+                      "\"due_at_earliest\":1794435000,\"due_at_latest\":1794436200,"
+                      "\"at_zero\":{\"code\":\"lobby_applies_start_rule\",\"needs\":[]},\"state\":\"soon\"}";
+        a->params_json = "{}";
+    } else if (strcmp(code, "watch_dropped") == 0) {
+        a->id = "att_15b"; a->code = "watch_dropped"; a->factory_id = AD15; a->params_json = "{\"lobby_id\":\"lob_b015\"}";
+    } else if (strcmp(code, "watch_budget_full") == 0) {
+        a->id = "att_15c"; a->code = "watch_budget_full"; a->params_json = "{}";
+    } else if (strcmp(code, "funding_unwatched") == 0) {
+        a->id = "att_15d"; a->code = "funding_unwatched"; a->factory_id = FACTORY_ID; a->params_json = "{}";
+    } else if (strcmp(code, "host_sweep_below_floor") == 0) {
+        a->id = "att_15e"; a->code = "host_sweep_below_floor"; a->factory_id = HF15; a->params_json = "{\"count\":2,\"fee_rate_sat_per_kvb\":100}";
+    } else if (strcmp(code, "host_recovery_held") == 0) {
+        a->id = "att_15f"; a->code = "host_recovery_held"; a->factory_id = HF15; a->params_json = "{\"members\":[3],\"count\":1}";
+    } else if (strcmp(code, "host_recovery_unplanned") == 0) {
+        a->id = "att_15g"; a->code = "host_recovery_unplanned"; a->factory_id = HF15; a->params_json = "{\"reason\":\"bad_tree\"}";
+    } else {
+        return -1;
+    }
+    f->attention_extra_n++;
+    return 0;
+}
+
+/* The scene's lines of the story's script; -1 when the line is not the scene's. Under f->mu. */
+static int s15_cmd(gz_fake *f, const char *line, int *n_factory, int *n_host, int *n_lobby, int *n_status)
+{
+    *n_factory = *n_status = 1;
+    if (strcmp(line, "s15") == 0) {
+        f->s15 = 1;
+    } else if (strncmp(line, "recover-next ", 13) == 0) {
+        snprintf(f->rc_next, sizeof f->rc_next, "%s", line + 13);
+    } else if (strcmp(line, "recover-step") == 0) {
+        if (f->rc_state == 1 && ++f->rc_step >= 6) f->rc_state = 2;
+    } else if (strcmp(line, "recover-auto") == 0) {
+        if (f->rc_state == 0) { f->rc_state = 1; f->rc_step = 0; f->rc_auto = 1; }
+    } else if (strcmp(line, "recover-none") == 0) {
+        f->rc_state = -1;
+    } else if (strncmp(line, "leave-next ", 11) == 0) {
+        snprintf(f->lv_next, sizeof f->lv_next, "%s", line + 11);
+    } else if (strcmp(line, "leave-step") == 0) {
+        if (f->lv_state == 1 && ++f->lv_step >= 8) { f->lv_state = 2; f->lv_late = f->lv_outbid = 0; }
+    } else if (strcmp(line, "leave-late") == 0) {
+        f->lv_late = 1;
+    } else if (strcmp(line, "leave-outbid") == 0) {
+        f->lv_outbid = 1;
+    } else if (strcmp(line, "neighbour-left") == 0) {
+        f->lv_neighbour = 1;
+    } else if (strcmp(line, "host-funding") == 0) {
+        /* a hosted lobby, opened and started, its funding broadcast (the host story's funding stage) */
+        f->host_open = 1;
+        f->host_cancelled = 0;
+        snprintf(f->h_name, sizeof f->h_name, "%s", "Plum Street, daily");
+        f->h_target = 30;
+        f->h_minimum = 20;
+        f->h_channel = 25000;
+        f->h_ready = 30;
+        f->h_stage = MS_FUNDING;
+        f->h_round = 4;
+        f->h_conf = 0;
+        f->h_funded_sat = f->h_ready * f->h_channel * 3 / 2;
+        f->set_aside_sat = 0;
+        if (!f->fw_level) f->fw_level = 1;
+        *n_host = 1;
+    } else if (strcmp(line, "member-funding") == 0) {
+        f->joined = f->ready = 1;
+        f->m_stage = MS_FUNDING;
+        f->m_round = 4;
+        f->m_conf = 0;
+        if (!f->fw_level) f->fw_level = 1;
+        *n_lobby = 1;
+    } else if (strncmp(line, "funding-wait ", 13) == 0) {
+        static const char *const L[] = {"", "normal", "amber", "red", "spend-back", "spent-back"};
+        int i, l = 0;
+        for (i = 1; i < 6; i++) if (strcmp(line + 13, L[i]) == 0) l = i;
+        if (!l) return -1;
+        f->fw_level = l;
+        *n_host = *n_lobby = 1;
+    } else if (strcmp(line, "speed-up-handle none") == 0) {
+        f->fw_handle = 0;
+        *n_host = 1;
+    } else if (strcmp(line, "speed-up-handle change") == 0) {
+        f->fw_handle = 1;
+        *n_host = 1;
+    } else if (strcmp(line, "schedule-empty") == 0) {
+        f->sched_empty = 1;
+    } else if (strcmp(line, "schedule-off") == 0) {
+        f->sched_empty = 2;                            /* answered as a program without the call does */
+    } else if (strcmp(line, "member-joined") == 0) {
+        f->joined = f->ready = 1;
+        f->m_stage = MS_OPEN;
+        *n_lobby = 1;
+    } else if (strncmp(line, "attention ", 10) == 0) {
+        return s15_attention(f, line + 10);
+    } else {
+        *n_factory = *n_status = 0;
+        return -1;
+    }
+    return 0;
+}
+
+/* The scene's status: the leaving's attention items (11.4) and its doing. Under f->mu. */
+static void s15_status(gz_fake *f, gz_api_status_facts *s)
+{
+#define ATT15(i_, c, fac, pj) do { \
+        if (s->nattention < GZ_API_MAX_ATTENTION) { \
+            gz_api_attention *a_ = &s->attention[s->nattention++]; \
+            memset(a_, 0, sizeof *a_); \
+            a_->id = (i_); a_->code = (c); a_->factory_id = (fac); a_->params_json = (pj); \
+        } \
+    } while (0)
+    if (!f->s15 || f->wallet != GZ_API_WALLET_UNLOCKED) return;
+    if (f->lv_state == 1 && f->lv_late) ATT15("att_15h", "exit_step_late", MF15, "{\"step\":3}");
+    if (f->lv_state == 1 && f->lv_outbid) ATT15("att_15i", "exit_step_held_back", MF15, "{\"step\":2}");
+    if (f->lv_neighbour && f->lv_state == 0) ATT15("att_15j", "branch_partly_on_chain", MF15, "{}");
+#undef ATT15
+}
+
 static int call_inner(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *err, int *effect)
 {
     gz_fake *f = be;
     const gz_json *b = c->body;
     int status = 200, i;
     pthread_mutex_lock(&f->mu);
+    status = s15_call(f, c, w, err);
+    if (status != -1) {
+        pthread_mutex_unlock(&f->mu);
+        return status;
+    }
+    status = 200;
     switch (c->id) {
     case GZ_API_C_SETUP_GET:
         gz_jw_obj(w);
@@ -2064,6 +2922,7 @@ static int call_inner(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *er
         } else if (f->has_factory) {
             factory(w, f, 1);
         }
+        if (f->s15) s15_factories(w, f);
         gz_jw_end_arr(w);
         gz_jw_knull(w, "next_cursor");
         gz_jw_kraw(w, "as_of", "{\"height\":330437,\"at\":1794434400}");
@@ -2071,6 +2930,21 @@ static int call_inner(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *er
         break;
     case GZ_API_C_FACTORY:
     case GZ_API_C_FACTORY_DATES: {
+        if (f->s15 && s15_is_factory(c->path_id)) {
+            if (c->id == GZ_API_C_FACTORY) {
+                s15_factory(w, f, c->path_id, 0);
+            } else {
+                gz_jw_obj(w);
+                gz_jw_key(w, "dates");
+                gz_jw_arr(w);
+                if (strcmp(c->path_id, HF15) == 0 && f->rc_state == 0) s15_date(w, "recover_from", RC_AUTO, "next_date_takes_over");
+                if ((strcmp(c->path_id, HF15) == 0 && f->rc_state < 2) || (strcmp(c->path_id, MF15) == 0 && f->lv_state < 2))
+                    s15_date(w, "factory_ends", TIP + 4752, "factory_end_rule_applies");
+                gz_jw_end_arr(w);
+                gz_jw_end_obj(w);
+            }
+            break;
+        }
         int host = f->story && strcmp(c->path_id, HOST_FACTORY_ID) == 0 && (f->h_stage == MS_FUNDING || f->h_stage == MS_ACTIVE);
         int mine = strcmp(c->path_id, FACTORY_ID) == 0 &&
                    (f->story ? f->m_stage == MS_FUNDING || f->m_stage == MS_ACTIVE : f->has_factory);
@@ -2133,6 +3007,7 @@ static int call_inner(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *er
         gz_jw_key(w, "items");
         gz_jw_arr(w);
         if (f->story) story_activity(w, f);
+        s15_activity(w, f);
         gz_jw_raw(w, "{\"id\":\"act_1182\",\"at\":1794426000,\"kind\":\"refused\",\"lobby_id\":\"lob_b19d\","
                      "\"factory_id\":null,\"who_decided\":\"the_app\","
                      "\"rule\":{\"code\":\"my_conditions\",\"params\":{\"conditions_version\":7}},"
@@ -2146,6 +3021,7 @@ static int call_inner(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *er
         gz_jw_end_obj(w);
         break;
     case GZ_API_C_ACTIVITY_ONE: {
+        if (s15_activity_one(w, f, c->path_id)) break;
         /* the story adds two entries with saved copies: the refusal at the check, and the join */
         int at_check = f->story && strcmp(c->path_id, "act_2001") == 0 && f->m_outcome == MO_REFUSED;
         int join = f->story && strcmp(c->path_id, "act_2002") == 0;
@@ -2609,6 +3485,8 @@ int gz_fake_cmd(gz_fake *f, const char *line)
             f->m_removed = 1;
             n_lobby = n_status = 1;
         }
+    } else if (s15_cmd(f, line, &n_factory, &n_host, &n_lobby, &n_status) == 0) {
+        n_host = 1;                                    /* the activity may have changed too */
     } else {
         rc = -1;
     }
@@ -2700,6 +3578,7 @@ static int status(void *be, gz_api_status_facts *s)
     s->hosting_json = f->host_open && !f->host_cancelled ? "{\"lobbies_open\":1,\"factories\":0,\"next_date\":null}" : NULL;
     if (f->story) {
         story_status(f, s);
+        s15_status(f, s);
     } else {
         if (f->has_factory && f->wallet == GZ_API_WALLET_UNLOCKED) {
             s->doing[s->ndoing].code = "awaiting_funding";
