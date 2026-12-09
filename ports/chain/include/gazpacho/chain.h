@@ -325,6 +325,8 @@ typedef struct gz_chain_ops {
   /* Optional (may be NULL): gz_chain_script_history. */
   gz_chain_result (*script_history)(void *ctx, const uint8_t *script, size_t script_len,
                                     gz_script_history *out);
+  /* Optional (may be NULL): gz_chain_mempool_min. */
+  gz_chain_result (*mempool_min)(void *ctx, uint64_t *sat_per_kvb);
   /* Optional (may be NULL): who this backend talks to. */
   bool (*describe)(void *ctx, gz_chain_info *out);
   void (*destroy)(void *ctx);
@@ -451,6 +453,11 @@ gz_chain_result gz_chain_broadcast_package(const gz_chain *c, const uint8_t *par
  * Nothing can check them and they are never an "agreed fact", even from the
  * comparing backend. Use gz_chain_choose_fee_rate to turn them into a rate. */
 gz_chain_result gz_chain_fee_estimates(const gz_chain *c, gz_fee_estimates *out);
+/* The server's current mempool minimum fee rate, sat/kvB rounded up
+ * (mempool.space's /v1/fees/recommended, "minimumFee"; Slice 1.5 plan, P9).
+ * *sat_per_kvb is 0 unless GZ_CHAIN_OK. GZ_CHAIN_UNSUPPORTED from a backend
+ * or server without it. */
+gz_chain_result gz_chain_mempool_min(const gz_chain *c, uint64_t *sat_per_kvb);
 
 /* Who the backend talks to. False if the backend cannot say (then *out is
  * all empty strings). */
