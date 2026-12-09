@@ -3525,6 +3525,40 @@ static void test_j1_payouts_held(void)
         CHECK(n && !gz_xe_held_decode(J1REC, n, &J1H2));
         J1H.p[2].own_index = keep;
     }
+    {   /* Second review of #189, M1: on payout 1 (not the distribution, whose
+         * other checks would catch it), each damage alone, the rest of the
+         * record consistent with it, so only the one check can refuse. */
+        gz_xe_held_payout_t keep = J1H.p[1];
+        uint32_t anchor = 0;
+        size_t n, len;
+        uint8_t txid[32], sh[32];
+        for (uint32_t j = 0; j < J1PS.n; j++)
+            if (gz_payout_tx(&J1PS, &J1PS.p[j], (const uint8_t(*)[34])J1SCR, J1WORK, sizeof J1WORK, &len, txid, sh) == GZ_PAYOUT_OK &&
+                memcmp(txid, keep.txid, 32) == 0)
+                anchor = J1PS.p[j].count;                                  /* the anchor's index: after the members' outputs */
+        CHECK(anchor >= 1 && J1H.p[1].kind != GZ_PAYOUT_DISTRIBUTION);
+        n = gz_xe_held_encode(&J1H, J1REC, sizeof J1REC);
+        CHECK(n && gz_xe_held_decode(J1REC, n, &J1H2));                    /* the control */
+        /* the spent outpoint: another output of the same transaction */
+        J1H.p[1].spent.vout ^= 1u;
+        n = gz_xe_held_encode(&J1H, J1REC, sizeof J1REC);
+        CHECK(n && !gz_xe_held_decode(J1REC, n, &J1H2));
+        J1H.p[1] = keep;
+        /* the txid: another, with the anchor child made for it */
+        J1H.p[1].txid[5] ^= 0x40;
+        gz_xe_anchor_child(J1H.p[1].txid, anchor, J1H.p[1].child);
+        n = gz_xe_held_encode(&J1H, J1REC, sizeof J1REC);
+        CHECK(n && !gz_xe_held_decode(J1REC, n, &J1H2));
+        J1H.p[1] = keep;
+        /* the own output: the anchor itself, with the anchor's amount */
+        J1H.p[1].own_index = (uint16_t)anchor;
+        J1H.p[1].own_amount = GZ_TREE_ANCHOR_SAT;
+        n = gz_xe_held_encode(&J1H, J1REC, sizeof J1REC);
+        CHECK(n && !gz_xe_held_decode(J1REC, n, &J1H2));
+        J1H.p[1] = keep;
+        n = gz_xe_held_encode(&J1H, J1REC, sizeof J1REC);
+        CHECK(n && gz_xe_held_decode(J1REC, n, &J1H2));                    /* restored */
+    }
     {   /* another E: every lock time differs from it */
         J1H.end_height++;
         size_t n = gz_xe_held_encode(&J1H, J1REC, sizeof J1REC);
