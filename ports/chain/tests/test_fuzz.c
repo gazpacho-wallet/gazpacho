@@ -151,6 +151,9 @@ static void run_parsers(fuzz_ctx *fz, const char *in, size_t len) {
     }
   }
 
+  uint64_t min_fee;
+  if (gz_es_parse_min_fee(in, len, &min_fee) && min_fee > GZ_FEE_MAX_SAT_PER_KVB) fz->broken++;
+
   gz_fee_estimates fe;
   if (gz_es_parse_fee_estimates(in, len, &fe)) {
     fz->accepted[5]++;
