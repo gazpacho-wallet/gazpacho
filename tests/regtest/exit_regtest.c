@@ -7,7 +7,13 @@
  *
  *   exit_regtest params N RATE
  *       -> "funding AMOUNT script HEX"   (as payout_regtest)
- *   exit_regtest run N RATE TXID VOUT AMOUNT E OWN
+ *   exit_regtest run N RATE TXID VOUT AMOUNT E OWN [JOURNAL]
+ *       With JOURNAL (a file), every record the engine saves is appended to
+ *       it ("INC SEQ TYPE HEX", one batch a save, written before the line
+ *       that reports it), and a run whose JOURNAL already holds records is a
+ *       start after a crash: the engine is loaded from them and resumed
+ *       (gz_xe_load, gz_xe_resume) instead of being given its plan and
+ *       payouts again.
  *       Builds the design-2 tree and its payouts with the rules, signs every
  *       transaction with the test keys, plans member OWN's exit
  *       (gz_xe_plan_member, every signature checked under its spent output)
@@ -21,6 +27,9 @@
  *         txconf TXID HEIGHT CONF | txgone TXID TX_CONFIRMED, TX_UNCONFIRMED
  *         result TXID ok|refused|nonfinal       BROADCAST_RESULT
  *         owed SAT                              gz_xe_set_owed
+ *         hostspend TXID V AMOUNT SCRIPT         prints "hostspend HEX": a spend of that output
+ *                                               to the host's key, signed by the host alone
+ *                                               (BIP 340 with its own key; RD2-9)
  *         commitment FEE                        prints "commitment HEX": the host and the
  *                                               member's spend of the channel output,
  *                                               paying the host (the host's commitment)
@@ -51,6 +60,8 @@ static uint8_t SCOPE[32];
 static gz_action_t SLOTS[GZ_XE_MAX_STEP_ACTIONS];
 static uint8_t BYTES[1u << 20];
 static gz_action_list_t OUT;
+static FILE *JOURNAL;
+static uint64_t INCARNATION = 1, SEQUENCE;
 
 static int hexbyte(const char *s, uint8_t *out)
 {
@@ -193,7 +204,25 @@ static void put_actions(void)
         const gz_action_t *a = &OUT.slots[i];
         switch (a->kind) {
         case GZ_ACTION_SAVE:
-            for (size_t k = 0; k < a->u.save.n_records; k++) printf("save %08x\n", (unsigned)a->u.save.records[k].type);
+            SEQUENCE++;
+            for (size_t k = 0; k < a->u.save.n_records; k++) {
+                const gz_record_t *r = &a->u.save.records[k];
+                gz_bytes_t v;
+                if (JOURNAL) {
+                    fprintf(JOURNAL, "%llu %llu %08x ", (unsigned long long)INCARNATION, (unsigned long long)SEQUENCE,
+                            (unsigned)r->type);
+                    for (size_t b = 0; b < r->bytes.len; b++) fprintf(JOURNAL, "%02x", r->bytes.data[b]);
+                    fprintf(JOURNAL, "\n");
+                    fflush(JOURNAL);
+                }
+                printf("save %08x", (unsigned)r->type);
+                if (r->type == GZ_XE_REC_STEP) {   /* index, state and kind: where a crash test stops */
+                    if (gz_rec_find(r->bytes, 2, &v) == 1 && v.len == 2) printf(" index %u", (unsigned)(v.data[0] << 8 | v.data[1]));
+                    if (gz_rec_find(r->bytes, 6, &v) == 1 && v.len == 1) printf(" state %u", v.data[0]);
+                    if (gz_rec_find(r->bytes, 10, &v) == 1 && v.len == 1) printf(" kind %u", v.data[0]);
+                }
+                printf("\n");
+            }
             break;
         case GZ_ACTION_BROADCAST:
             printf("broadcast ");
@@ -293,6 +322,24 @@ static int serve(void)
             printf("end\n");
             fflush(stdout);
             continue;
+        } else if (sscanf(line, "hostspend %79s %llu %llu %79s", a, &u1, &u2, b) == 4 && txid_in(a, c.txid) && strlen(b) == 68) {
+            /* the host alone: its own key signs the key-path spend of an output whose key
+             * is the host's and its members' aggregate; a node must refuse it */
+            uint8_t u[128], sh[32], sig[64], spent[34], host_script[34], tx[256];
+            size_t n2;
+            for (int i = 0; i < 34; i++)
+                if (!hexbyte(b + 2 * i, &spent[i])) return 2;
+            host_script[0] = 0x51; host_script[1] = 0x20;
+            memcpy(host_script + 2, HOST + 1, 32);
+            if ((n2 = spend_one(c.txid, (uint32_t)u1, u2, 300, host_script, spent, u, sh)) == 0
+                || !secp256k1_schnorrsig_sign32(test_ctx(), sig, sh, &KPS[0], NULL))
+                return 1;
+            n2 = with_sig(u, n2, sig, tx);
+            printf("hostspend ");
+            print_hex(tx, n2);
+            printf("\nend\n");
+            fflush(stdout);
+            continue;
         } else if (sscanf(line, "commitment %llu", &u1) == 1) {
             /* the host's commitment: the channel output to the host, signed by its signers */
             const gz_payout_t *q = NULL;
@@ -367,7 +414,7 @@ int main(int argc, char **argv)
         printf("\n");
         return 0;
     }
-    if (strcmp(argv[1], "run") != 0 || argc != 9 || strlen(argv[4]) != 64) { fprintf(stderr, "bad arguments\n"); return 2; }
+    if (strcmp(argv[1], "run") != 0 || (argc != 9 && argc != 10) || strlen(argv[4]) != 64) { fprintf(stderr, "bad arguments\n"); return 2; }
     memset(&in, 0, sizeof in);
     if (!txid_in(argv[4], in.funding_txid)) return 2;
     in.profile = GZ_TREE_PROFILE_D2;
@@ -434,8 +481,50 @@ int main(int argc, char **argv)
     gz_action_list_init(&OUT, SLOTS, sizeof SLOTS / sizeof SLOTS[0], BYTES, sizeof BYTES);
     if (gz_xe_init(&X, SCOPE, &port) != GZ_OK) return 1;
     gz_action_list_reset(&OUT);
-    if (gz_xe_set_plan(&X, &PLAN, &OUT, &refused) != GZ_OK || refused) { fprintf(stderr, "plan refused %d\n", refused); return 1; }
-    if (gz_xe_set_payouts(&X, &HELD, &OUT, &refused) != GZ_OK || refused) { fprintf(stderr, "payouts refused %d\n", refused); return 1; }
+    {
+        int restored = 0;
+        if (argc == 10) {
+            /* a start after a crash: the records saved, in order, then resume */
+            static char jl[1u << 18];
+            static uint8_t rb[1u << 17];
+            FILE *f = fopen(argv[9], "r");
+            while (f && fgets(jl, sizeof jl, f)) {
+                unsigned long long inc, seq;
+                unsigned type;
+                static char hex[1u << 18];
+                gz_record_t rec;
+                gz_batch_id_t at;
+                size_t hl, k;
+                if (sscanf(jl, "%llu %llu %x %262143s", &inc, &seq, &type, hex) != 4 || (hl = strlen(hex)) % 2 || hl / 2 > sizeof rb) {
+                    fprintf(stderr, "a journal line that does not read\n");
+                    return 1;
+                }
+                for (k = 0; k < hl / 2; k++)
+                    if (!hexbyte(hex + 2 * k, &rb[k])) return 1;
+                rec.type = type;
+                rec.bytes.data = rb;
+                rec.bytes.len = hl / 2;
+                at.incarnation = inc;
+                at.sequence = seq;
+                if (gz_xe_load(&X, &rec, at) != GZ_OK) { fprintf(stderr, "the engine refuses its journal\n"); return 1; }
+                if (inc >= INCARNATION) INCARNATION = inc + 1;
+                restored = 1;
+            }
+            if (f) fclose(f);
+            if (!(JOURNAL = fopen(argv[9], "a"))) return 1;
+        }
+        if (restored) {
+            int more = 1;
+            while (more) {
+                if (gz_xe_resume(&X, &OUT, &more) != GZ_OK) { fprintf(stderr, "resume failed\n"); return 1; }
+                if (more && OUT.count == 0) break;
+            }
+            printf("restored\n");
+        } else {
+            if (gz_xe_set_plan(&X, &PLAN, &OUT, &refused) != GZ_OK || refused) { fprintf(stderr, "plan refused %d\n", refused); return 1; }
+            if (gz_xe_set_payouts(&X, &HELD, &OUT, &refused) != GZ_OK || refused) { fprintf(stderr, "payouts refused %d\n", refused); return 1; }
+        }
+    }
     printf("B %u\n", PLAN.c.B);
     for (uint16_t k = 0; k < PLAN.n_nodes; k++) {
         printf("node %u txid ", k);
@@ -449,7 +538,9 @@ int main(int argc, char **argv)
         print_txid(HELD.p[j].txid);
         printf(" spent ");
         print_txid(HELD.p[j].spent.txid);
-        printf(" %u own %u amount %llu\n", HELD.p[j].spent.vout, HELD.p[j].own_index, (unsigned long long)HELD.p[j].own_amount);
+        printf(" %u own %u amount %llu tx ", HELD.p[j].spent.vout, HELD.p[j].own_index, (unsigned long long)HELD.p[j].own_amount);
+        print_hex(HELD.p[j].tx, HELD.p[j].len);
+        printf("\n");
     }
     put_actions();
     return serve();

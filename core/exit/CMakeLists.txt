@@ -70,3 +70,14 @@ if(GZ_PYTHON3)
             ${CMAKE_CURRENT_BINARY_DIR}/exit_regtest_work)
   set_tests_properties(exit_payout_regtest PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
 endif()
+
+# DESIGN-2-BUILD.md 4.1 T1 and part of T2 at the engine level: every member of a
+# T1-4 design-2 factory runs its own exit engine (exit_regtest, its own process
+# and journal) against two regtest nodes; RD2-1, RD2-2, RD2-3, RD2-9 and RD2-11,
+# with a chain ledger of the whole funding.
+if(GZ_PYTHON3)
+  add_test(NAME d2_hostgone_regtest
+    COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tests/regtest/d2_hostgone_regtest.py $<TARGET_FILE:exit_regtest>
+            ${CMAKE_CURRENT_BINARY_DIR}/d2_hostgone_work)
+  set_tests_properties(d2_hostgone_regtest PROPERTIES TIMEOUT 1800 SKIP_RETURN_CODE 77)
+endif()
