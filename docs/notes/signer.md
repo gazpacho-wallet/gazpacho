@@ -332,6 +332,7 @@ The envelope signature is record 240 of `messages.md` 4.3. A kind marked "— (u
 | 24 `unready`, 26 `leave` | — | — (unsigned: no record 240, `messages.md` 6.5, 6.6) |
 | 28 `lobby_status` | — (unsigned, `messages.md` 6.7) | — |
 | 30 `ready_check`, 32 `start`, 34 `cancel` | yes | — |
+| 36 `join_answer` (Slice 2, `messages.md` 6.11) | yes | — |
 | 64 `round_propose`, 72 `round_tier_result` (saved and resent, never re-signed), 74 `round_complete` | yes | — |
 | 66 `round_nonces` | — | — (no record 240; each entry's `nonce_sig` is made by the round operation under `gazpacho/nonce`, `messages.md` 7.3) |
 | 68 `round_all_nonces` | — (unsigned: "No signature record", `messages.md` 7.4; `signing-round.md` 4, "Carried signatures only") | — |
