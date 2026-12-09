@@ -896,15 +896,16 @@ static void story_factory(gz_jw *w, gz_fake *f, int row, int host)
 /* 19: what the story has done so far, newest first (before the fixed picture's two entries) */
 static void story_activity(gz_jw *w, gz_fake *f)
 {
-#define ENTRY(id, kind, lob, fac, who, rule, params) \
+#define ENTRY_C(id, kind, lob, fac, who, rule, params, copy) \
     gz_jw_raw(w, "{\"id\":\"" id "\",\"at\":1794434400,\"kind\":\"" kind "\",\"lobby_id\":" lob ",\"factory_id\":" fac \
-                 ",\"who_decided\":\"" who "\",\"rule\":" rule ",\"params\":" params "}")
+                 ",\"who_decided\":\"" who "\",\"rule\":" rule ",\"params\":" params ",\"has_saved_copy\":" copy "}")
+#define ENTRY(id, kind, lob, fac, who, rule, params) ENTRY_C(id, kind, lob, fac, who, rule, params, "false")
     if (f->h_stage == MS_ACTIVE)
         ENTRY("act_2106", "factory_live", "\"" HOST_LOBBY_ID "\"", "\"" HOST_FACTORY_ID "\"", "the_chain",
               "{\"code\":\"confirmations_required\",\"params\":{}}", "{}");
     if (f->h_stage == MS_FUNDING || f->h_stage == MS_ACTIVE)
         ENTRY("act_2105", "funded", "\"" HOST_LOBBY_ID "\"", "\"" HOST_FACTORY_ID "\"", "the_app",
-              "{\"code\":\"start_rule\",\"params\":{}}", "{}");
+              "{\"code\":\"host_funding_auto\",\"params\":{}}", "{}");
     if (f->host_open)
         ENTRY("act_2104", "lobby_opened", "\"" HOST_LOBBY_ID "\"", "null", "you", "null", "{}");
     if (f->m_outcome == MO_STARTED)
@@ -926,14 +927,15 @@ static void story_activity(gz_jw *w, gz_fake *f)
                  "\"factory_id\":null,\"who_decided\":\"the_app\","
                  "\"rule\":{\"code\":\"my_conditions\",\"params\":{\"conditions_version\":%lld}},"
                  "\"params\":{\"failures\":%s,"
-                 "\"nothing_signed\":true}}",
+                 "\"nothing_signed\":true},\"has_saved_copy\":true}",
                  (long long)f->cond_version, fl);
         gz_jw_raw(w, e);
     }
     if (f->joined || f->m_outcome != MO_NONE || f->m_stage != MS_OPEN)
-        ENTRY("act_2002", "joined", "\"" LOBBY_ID "\"", "null", "you",
-              "{\"code\":\"joining_was_consent\",\"params\":{}}", "{}");
+        ENTRY_C("act_2002", "joined", "\"" LOBBY_ID "\"", "null", "you",
+                "{\"code\":\"joining_was_consent\",\"params\":{}}", "{}", "true");
 #undef ENTRY
+#undef ENTRY_C
 }
 
 /* An attention item's lobby_role (11.4): the fake hosts HOST_LOBBY_ID and is a member of the others. */
@@ -2188,9 +2190,9 @@ static int call_inner(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *er
                      "\"factory_id\":null,\"who_decided\":\"the_app\","
                      "\"rule\":{\"code\":\"my_conditions\",\"params\":{\"conditions_version\":7}},"
                      "\"params\":{\"failures\":[{\"condition\":\"max_joining_fee_sat\",\"yours\":2000,\"offered\":5000}],"
-                     "\"nothing_signed\":true}}");
+                     "\"nothing_signed\":true},\"has_saved_copy\":true}");
         gz_jw_raw(w, "{\"id\":\"act_1001\",\"at\":1794420000,\"kind\":\"wallet_created\",\"lobby_id\":null,"
-                     "\"factory_id\":null,\"who_decided\":\"you\",\"rule\":null,\"params\":{}}");
+                     "\"factory_id\":null,\"who_decided\":\"you\",\"rule\":null,\"params\":{},\"has_saved_copy\":false}");
         gz_jw_end_arr(w);
         gz_jw_knull(w, "next_cursor");
         gz_jw_kraw(w, "as_of", "{\"height\":330437,\"at\":1794434400}");

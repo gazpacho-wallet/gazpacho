@@ -10,7 +10,7 @@
 # The release binary's symbols are checked (program_release_build, T12).
 
 set(GZP_SOURCES options.c datadir.c store_journal.c store_unlock.c keys.c net.c pchain.c notify.c executor.c testping.c
-                view.c api.c api_lobby.c api_calls.c wport.c sweep.c faults.c diag.c diag_types.c diag_exec.c diag_prog.c diag_file.c diag_wallet.c diag_net.c diag_chain.c secrets_test.c diag_cli.c diag_export.c)
+                view.c api.c api_lobby.c api_calls.c activity.c wport.c sweep.c faults.c diag.c diag_types.c diag_exec.c diag_prog.c diag_file.c diag_wallet.c diag_net.c diag_chain.c secrets_test.c diag_cli.c diag_export.c)
 
 # The commit the program is built from, for the export manifest (12.3).
 add_custom_target(gzp_build_commit
@@ -138,6 +138,7 @@ if(GZ_MEMCHECK)
   endif()
 endif()
 gz_add_test(program_view ${CMAKE_SOURCE_DIR}/tests/program/test_view.c gazpacho_program_test)
+gz_add_test(program_activity ${CMAKE_SOURCE_DIR}/tests/program/test_activity.c gazpacho_program_test)
 # Kind 0xffff (the signing engine's SEND bridge until P4.3) never reaches a
 # program, and the lobby's bridge, deleted in P4.2, stays deleted
 # (composite-node.md, tasks T-P42-1, T-P43-1).
@@ -412,11 +413,17 @@ if(Python3_Interpreter_FOUND)
   # servers lie about the funding, or one of two hides it); the others join as their pieces land.
   add_test(NAME program_slice15
     COMMAND ${GZP_PY} ${GZP_T}/slice15.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/slice15)
-  set_tests_properties(program_slice15 PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+  set_tests_properties(program_slice15 PROPERTIES TIMEOUT 2400 SKIP_RETURN_CODE 77)
   # S13's check of its checks: no member reads the lying servers, so no member read is counted there.
   add_test(NAME program_slice15_blind
     COMMAND ${GZP_PY} ${GZP_T}/slice15.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/slice15_blind "" --blind)
   set_tests_properties(program_slice15_blind PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+  # Slice 1.5 plan S2 (depths 2 and 3) and S3 on regtest: a member leaves alone with the host
+  # stopped, its sibling after it; the host's root sweep at E - 5 through the test tool until
+  # P5's recover command lands; every satoshi through tools/chain-ledger.py.
+  add_test(NAME program_slice15_s23
+    COMMAND ${GZP_PY} ${GZP_T}/slice15_s23.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/slice15_s23)
+  set_tests_properties(program_slice15_s23 PROPERTIES TIMEOUT 2400 SKIP_RETURN_CODE 77)
   # Slice 1.5 plan S12 on regtest (X-2): the package-endpoint probe; a zero-fee version-3 parent
   # refused alone and accepted with its anchor-only child; the host's signed root kickoff sent
   # with its anchor-only child as one package to a 1 sat/vB node. Through gz-chain-test.

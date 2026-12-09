@@ -548,7 +548,7 @@ static void add_known(gz_sign_t *e, const uint8_t id[32])
 static int settled(const gz_sign_round_t *r)
 {
     return r->state == GZ_SIGN_ROUND_ABORTED || r->state == GZ_SIGN_ROUND_FAILED || r->state == GZ_SIGN_ROUND_DONE ||
-           r->state == GZ_SIGN_ROUND_LIVE || r->state == GZ_SIGN_ROUND_DEAD;
+           r->state == GZ_SIGN_ROUND_LIVE || r->state == GZ_SIGN_ROUND_DEAD || r->state == GZ_SIGN_ROUND_NOT_LIVE;
 }
 
 static void wipe_secrets(gz_sign_round_t *r)
@@ -811,7 +811,7 @@ static int settled_for_good(uint8_t st)
 static int may_be_funded(uint8_t st)
 {
     return st == GZ_SIGN_ROUND_COMPLETE || st == GZ_SIGN_ROUND_ABANDONED || st == GZ_SIGN_ROUND_LIVE ||   /* RULE:H11_SHARED_STATES */
-           st == GZ_SIGN_ROUND_UNFINISHED || st == GZ_SIGN_ROUND_ACTIVE;
+           st == GZ_SIGN_ROUND_NOT_LIVE || st == GZ_SIGN_ROUND_UNFINISHED || st == GZ_SIGN_ROUND_ACTIVE;
 }
 
 /* H11 (safety-rule.md), checked by the member, not taken on trust, at the proposal and again before its
@@ -844,7 +844,9 @@ static int h11_refuses(gz_sign_t *e, const gz_sign_round_t *r)
             (same(o->def.funding_txid, r->def.funding_txid, 32) && o->def.funding_vout == r->def.funding_vout)) continue;
         if (same(o->def.funding_txid, r->def.funding_txid, 32)) return 1;                           /* RULE:H11_SAME_TX */
         if (archived_id(e, o->id)) continue;                                                        /* RULE:H11_ARCHIVED_HELD */
-        if (o->state != GZ_SIGN_ROUND_COMPLETE && o->state != GZ_SIGN_ROUND_ABANDONED && o->state != GZ_SIGN_ROUND_LIVE) continue;   /* RULE:H11_MEMBER_STATES */
+        /* funded, not live counts too: its funding exists, as a Live one's (fail closed) */
+        if (o->state != GZ_SIGN_ROUND_COMPLETE && o->state != GZ_SIGN_ROUND_ABANDONED && o->state != GZ_SIGN_ROUND_LIVE &&   /* RULE:H11_MEMBER_STATES */
+            o->state != GZ_SIGN_ROUND_NOT_LIVE) continue;
         if (!shares_input((const uint8_t (*)[36])o->fin, o->n_fin, r)) return 1;                    /* RULE:H11_MEMBER */
     }
     for (size_t i = 0; i < e->n_exposures; i++) {
@@ -2761,7 +2763,7 @@ static int replay(gz_sign_t *e, const gz_record_t *rec, const uint8_t **pending_
         if (!r && !e->cfg.host && (x = evicted(e, g[0].v)) != NULL) {     /* resolved after it left memory (F3) */
             outcome = g[1].v[0];
             if (outcome == GZ_SIGN_END_LIVE) x->state = GZ_SIGN_ROUND_LIVE;
-            else if (outcome == GZ_SIGN_END_DEAD) drop_exposure(e, g[0].v);       /* C4(d): no longer consulted */
+            else if (outcome == GZ_SIGN_END_DEAD || outcome == GZ_SIGN_END_NOT_LIVE) drop_exposure(e, g[0].v);   /* C4(d), section 2 */
             else if (outcome == GZ_SIGN_END_ABANDONED) x->state = GZ_SIGN_ROUND_ABANDONED;
             else return 0;
             return 1;
@@ -2784,6 +2786,7 @@ static int replay(gz_sign_t *e, const gz_record_t *rec, const uint8_t **pending_
         case GZ_SIGN_END_ABANDONED: r->state = GZ_SIGN_ROUND_ABANDONED; return 1;
         case GZ_SIGN_END_DEAD: r->state = GZ_SIGN_ROUND_DEAD; drop_exposure(e, r->id); return 1;
         case GZ_SIGN_END_LIVE: r->state = GZ_SIGN_ROUND_LIVE; return 1;
+        case GZ_SIGN_END_NOT_LIVE: r->state = GZ_SIGN_ROUND_NOT_LIVE; drop_exposure(e, r->id); return 1;
         default: return 0;
         }
     }
@@ -3267,7 +3270,9 @@ gz_status_t gz_sign_resolve(gz_sign_t *e, const uint8_t round_id[32], uint8_t ou
     gz_sign_exposed_t *x = NULL;
     uint8_t state;
     if (!e || !round_id || !out || e->cfg.host) return GZ_ERR_ARGUMENT;
-    if (outcome != GZ_SIGN_END_LIVE && outcome != GZ_SIGN_END_DEAD && outcome != GZ_SIGN_END_ABANDONED) return GZ_ERR_ARGUMENT;
+    if (outcome != GZ_SIGN_END_LIVE && outcome != GZ_SIGN_END_DEAD && outcome != GZ_SIGN_END_ABANDONED &&
+        outcome != GZ_SIGN_END_NOT_LIVE)
+        return GZ_ERR_ARGUMENT;
     if (e->failed) return GZ_ERR_FAILED;
     /* A round that has left memory is reached through its exposure entry (review A, F3). A round not
      * found, or not in a state that takes this end, is a counted no-op (composite-node.md 8.1): the
@@ -3285,9 +3290,11 @@ gz_status_t gz_sign_resolve(gz_sign_t *e, const uint8_t round_id[32], uint8_t ou
     if (r) { wipe_secrets(r); save_ended(e, r, outcome, 0, &em); }
     else save_ended_of(e, round_id, 0, x->why, NULL, 0, outcome, 0, &em);
     if (em.st != GZ_OK) { out->count = count; out->used = used; return fail_engine(e, em.st); }
-    state = outcome == GZ_SIGN_END_LIVE ? GZ_SIGN_ROUND_LIVE : outcome == GZ_SIGN_END_DEAD ? GZ_SIGN_ROUND_DEAD : GZ_SIGN_ROUND_ABANDONED;
+    state = outcome == GZ_SIGN_END_LIVE ? GZ_SIGN_ROUND_LIVE : outcome == GZ_SIGN_END_DEAD ? GZ_SIGN_ROUND_DEAD
+          : outcome == GZ_SIGN_END_NOT_LIVE ? GZ_SIGN_ROUND_NOT_LIVE : GZ_SIGN_ROUND_ABANDONED;
     if (r) r->state = state; else x->state = state;
     if (state == GZ_SIGN_ROUND_DEAD) drop_exposure(e, round_id);            /* RULE:DEAD_LEAVES_C7 */
+    if (state == GZ_SIGN_ROUND_NOT_LIVE) drop_exposure(e, round_id);        /* RULE:NOT_LIVE_LEAVES_C7 (counted as Dead) */
     return GZ_OK;
 }
 

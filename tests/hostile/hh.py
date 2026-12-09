@@ -25,11 +25,12 @@ Cases (one ctest each, label "hostile"):
                     elsewhere (by this script). Members Abandoned, then Dead.
   replace_funding   HH-0 / P6d: the host replaces its funding. Members Dead;
                     the replacement's txid is the one the host logged.
-  fund_late         HH-0 / P6b: the host funds 40 blocks after the last ack.
-                    Members Abandoned at their deadline; once the very
-                    funding they acked is buried, C11's late branch asks a
-                    verdict (Live late, or funded_not_live). Strict expected
-                    failure while no member gives one.
+  fund_late         HH-0 / P6b: the host funds 40 blocks after the last ack,
+                    never cancelling. Members Abandoned at their deadline;
+                    m3 then leaves. At the late burial C11's late branch:
+                    m1 and m2 (seat open, own items held, time checks
+                    pass) Live late; m3 (seat closed) funded, not live,
+                    why left, told. Each once; every coin kept.
   withhold_tier     HH-3 (P6j, new): the host withholds round_tier_result
                     and round_complete (the final signatures) from everyone.
   withhold_complete HH-3: the host withholds round_complete only.
@@ -65,11 +66,11 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "program"))
 sys.path.insert(0, HERE)
-from gzp_harness import Checks, kill_all, passphrase_file  # noqa: E402
+from gzp_harness import Checks, cmd, kill_all, passphrase_file  # noqa: E402
 import abort_partials  # noqa: E402
 import lobby  # noqa: E402
 import slice1  # noqa: E402
-from lobby import started, state  # noqa: E402
+from lobby import LEAVE, started, state  # noqa: E402
 from oracle import Oracle  # noqa: E402
 
 check = Checks()
@@ -84,6 +85,7 @@ STEP_TIMEOUT_MS = 60000      # T1's step timeout (terms.md section 11, record 22
 TICK = ("--test-sign-tick-ms", "100")
 EXPOSURE, ROUND_ENDED, END_ABANDONED, END_DEAD = (abort_partials.EXPOSURE, abort_partials.ROUND_ENDED,
                                                   abort_partials.END_ABANDONED, abort_partials.END_DEAD)
+END_LIVE, END_NOT_LIVE = 5, 6  # round_ended outcomes Live and funded-not-live (journal.md; GZ_SIGN_END_*)
 XFAILS = []                  # findings reproduced: (case, one line)
 
 
@@ -260,6 +262,12 @@ def replace_funding(exe, work, rt):
 
 
 def fund_late(exe, work, rt):
+    """C11's late branch (safety-rule.md section 2 and C11; exit.md 12, S22). The host holds its signed funding
+    past every member's deadline and never cancels the lobby: m1 and m2 keep their seats, hold the final of every
+    item they sign (messages.md 7.6 and 7.7: everything their exit relies on), and the time checks pass again at the
+    late burial: Live late (fund-report kind 4; round_ended Live). m3 leaves after its abandonment, before the
+    burial: its seat is closed, so the same funding is funded, not live for it (kind 5, why 2 "left"; round_ended
+    outcome 6; the person told, funded_not_live). Each verdict once, terminal; nothing credited, every coin kept."""
     c = Case(exe, work, rt, "fund_late", host_extra=("--test-fund-after-blocks", "40"))
     try:
         if not c.setup():
@@ -274,6 +282,16 @@ def fund_late(exe, work, rt):
         check(mine_until(rt, c.members, r"fund-report scope=%s kind=3" % t.tag),
               "%s: past the funding deadline every member reports the creation abandoned" % name)
         check(c.oracle.in_chain(f) == 0, "%s: oracle: the funding is not on chain at the deadline" % name)
+        # m3 leaves its lobby now: an Abandoned creation holds no partial signatures out, so the leave is taken.
+        m3 = c.ms["m3"]
+        mk = m3.mark()
+        m3.send(cmd(LEAVE, (12, t.scope)))
+        r = m3.wait_for(r"command-result id=\S+ status=(\d+)", timeout=10, start=mk)
+        check(r is not None and r.group(1) in ("200", "202") and
+              m3.wait_for(r"lobby scope=%s role=member .*ended=1" % t.tag, timeout=20, start=mk) is not None,
+              "%s: m3 leaves after its abandonment: its seat is closed (got %s)" % (name, r.group(0) if r else None))
+        check(not any(has(m, r"lobby scope=%s role=member .*ended=1" % t.tag) for m in (c.ms["m1"], c.ms["m2"])),
+              "%s: m1's and m2's seats are still open (the host never cancelled)" % name)
         check(h.wait_for(r"test-fund-late sent txid=%s" % f, timeout=120) is not None or
               mine_until(rt, [h], r"test-fund-late sent txid=%s" % f, timeout=120),
               "%s: the host sends the held funding 40 blocks late" % name)
@@ -285,22 +303,27 @@ def fund_late(exe, work, rt):
         f_chain = f if f in confirmed else bytes.fromhex(f)[::-1].hex()
         check(f_chain in confirmed and spends.get(c.host_coin) == f_chain,
               "%s: oracle: the confirmed funding is the one the host signed and held, spending its coin" % name)
-        check(not any(has(p, r"fund-report scope=%s kind=[12]" % t.tag) for p in c.members),
-              "%s: no member reported it Live on time, or dead" % name)
-        # C11's late branch: Live late if the time checks pass again, else funded-not-live, told to the person.
+        live = [c.ms["m1"], c.ms["m2"]]
+        check(all(p.wait_for(r"fund-report scope=%s kind=4\b" % t.tag, timeout=60) is not None for p in live),
+              "%s: m1 and m2 judge the late burial Live late (seat open, own items held, time checks pass)" % name)
+        check(m3.wait_for(r"funded-not-live scope=%s why=2\b" % t.tag, timeout=60) is not None and
+              has(m3, r"fund-report scope=%s kind=5\b" % t.tag),
+              "%s: m3 judges it funded, not live: its seat was closed first (why left)" % name)
         rt.mine(3)
         time.sleep(6)
-        verdict = [n for n, m in c.ms.items()
-                   if has(m, r"fund-report scope=%s kind=4|funded.not.live" % t.tag)]
-        if verdict:
-            check(False, "%s: XPASS: members %s now give a verdict on the late burial: make this a plain check "
-                         "and drop the expected failure" % (name, verdict))
-        else:
-            XFAILS.append((name, "a member whose acked funding is buried after its deadline gives no verdict: "
-                                 "neither Live late nor funded_not_live (safety-rule.md C11); it stays Abandoned"))
-            print("XFAIL %s: no member gave C11's late verdict" % name)
+        check(not any(has(p, r"fund-report scope=%s kind=[125]\b|funded-not-live" % t.tag) for p in live),
+              "%s: m1 and m2: never Live on time, dead or funded-not-live, then or blocks later" % name)
+        check(not has(m3, r"fund-report scope=%s kind=[124]\b" % t.tag) and
+              m3.count(r"funded-not-live scope=%s " % t.tag) == 1,
+              "%s: m3: never Live, Live late or dead; its verdict given once" % name)
+        check(all(p.count(r"fund-report scope=%s kind=4\b" % t.tag) == 1 for p in live),
+              "%s: m1's and m2's verdicts given once (terminal)" % name)
         c.w.clean(name)
-        c.outcome(rounds_at_most=1)
+        js = c.outcome(rounds_at_most=1)
+        for n, want in (("m1", END_LIVE), ("m2", END_LIVE), ("m3", END_NOT_LIVE)):
+            e = abort_partials.ended(js[n])
+            check(len(e) == 1 and all(o[-1] == want and o.count(want) == 1 and END_ABANDONED in o for o in e.values()),
+                  "%s: %s's round ends Abandoned, then %d, once: %s" % (name, n, want, e))
     finally:
         c.stop()
 

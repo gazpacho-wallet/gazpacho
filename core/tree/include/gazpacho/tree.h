@@ -391,6 +391,7 @@ typedef enum {
     GZ_CHK_C8_CHANNEL_OWN,        /* the member's channel below its own minimum */
     GZ_CHK_C6_TIERS,              /* not one tier holding every tree transaction */
     GZ_CHK_C5_UNKNOWN_PATH,       /* an output on the path with a way to spend it the module does not know (reason 1) */
+    GZ_CHK_ZB_BALANCE,            /* the zero-balance gate: a credit in a tree that is not design 2 (reason 1) */
     GZ_CHK_CRYPTO,                /* the provider failed (reason 1) */
     GZ_CHK_ARGUMENT               /* a NULL input (reason 1) */
 } gz_chk_t;
@@ -480,6 +481,12 @@ typedef struct {
     void *import_ctx;
     gz_tree_import_t *import_out;         /* its work space (large: heap) */
     const gz_tree_crypto_t *crypto;
+    /* What the member's wallet would credit itself in this factory at the
+     * opening (the opening split; safety-rule.md 12, the zero-balance gate).
+     * 0 until a channel engine exists. Anything above 0 is refused
+     * (GZ_CHK_ZB_BALANCE) unless the profile derived from the tree's own
+     * bytes is design 2. */
+    uint64_t opening_credit_sat;
 } gz_tree_member_in_t;
 
 typedef struct {
@@ -491,6 +498,7 @@ typedef struct {
     uint8_t own_depth;
     int64_t leave_by;        /* all d + 3 steps missing */
     uint8_t tree_digest[32];
+    uint8_t profile;         /* gz_tree_profile_t of the checked tree (set once the tree is built) */
 } gz_tree_verdict_t;
 
 /* The member's checks on a creation proposal, in this order:
@@ -504,7 +512,8 @@ typedef struct {
  *   end height and the exit-time check; C1 funding transaction and script;
  *   the rebuild (gz_tree_build) and C1's comparison with the import; C8 leaf
  *   kind, own leaf, channels; C5 every output on the path recognised; C6
- *   tiers; C7 tree digest against the exposure records (reason 11).
+ *   tiers; C7 tree digest against the exposure records (reason 11); the
+ *   zero-balance gate on `opening_credit_sat` (GZ_CHK_ZB_BALANCE, reason 1).
  * `t` is work space and, on success, the tree the member will sign.
  * Stops at the first failure. C2 is the own-leaf row (found from the
  * member's own key, never from a position in the request); C3 and C4 are
@@ -575,6 +584,81 @@ gz_c11_t gz_tree_c11(const gz_tree_c11_in_t *in);
  * restart is not judged again at the new tip. `own_depth` is
  * verdict.own_depth, `end_height` the proposal's. */
 int gz_tree_may_ack(uint32_t end_height, uint8_t own_depth, uint32_t ack_tip, const gz_tree_conditions_t *cond);
+
+/* ------------------------------------- the zero-balance gate (member) */
+
+/* safety-rule.md 12, "The zero-balance gate": a member's wallet credits
+ * nothing to a factory, on any path, unless the tree and payouts it holds
+ * pass every design-2 check of exit.md 3.3. The profile is derived from the
+ * held bytes every time it is needed, never from a flag, a slice, the host's
+ * word or a saved value, so a start or a restore derives it again from what
+ * the member holds. Values 1 and 2 are journal.md's `tree_profile` field 6. */
+typedef enum {
+    GZ_PROFILE_UNKNOWN = 0,   /* neither: refused like INTERIM (fail closed) */
+    GZ_PROFILE_INTERIM = 1,   /* exit.md 3.2: every input below the root has the host-only timeout leaf; no payout */
+    GZ_PROFILE_DESIGN2 = 2    /* exit.md 3.1 and 3.3 on the bytes, and the payouts verified */
+} gz_tree_profile_t;
+
+typedef struct {
+    /* The held tree. Read: n_members, n_nodes and, per node, tx and tx_len
+     * (the bytes), txid (checked against the bytes), first and count (the
+     * signers). Every other field (parent, kind, cltv, the merkle root, the
+     * output fields, nsequence) is ignored: a node's parent is the earlier
+     * node whose txid its outpoint names. So a struct filled from the signing
+     * engine's items gives the same answer as one gz_tree_build filled. */
+    const gz_tree_t *t;
+    const gz_tree_participant_t *participants;   /* host first: the factory keys */
+    size_t n_participants;                       /* t->n_members + 1 */
+    const uint8_t *funding_txid;                 /* 32, internal order: what the root spends */
+    uint32_t funding_vout;
+    uint32_t end_height;                         /* E: the INTERIM timeouts are E - 5 (2j - 1) and E - 10 (j - 1) */
+    uint32_t lstock_csv;                         /* design 2: the spare-liquidity delay; 0: the import's default */
+    /* Design 2's payouts (exit.md 3.1). None exist before the #508
+     * re-import: with n_payouts 0 or no verifier no tree is design 2. The
+     * verifier runs exit.md 3.3's reader checks on every held payout and
+     * returns 1 only if all pass. It MUST also check what the bytes check
+     * here leaves out: every amount other than the anchors', and the tree's
+     * byte equality to the rebuild (safety-rule.md 12). A DESIGN2 answer is
+     * valid only with such a verifier. */
+    size_t n_payouts;
+    int (*design2_payouts)(void *ctx, const gz_tree_t *t);
+    void *design2_ctx;
+    const gz_tree_crypto_t *crypto;
+} gz_tree_profile_in_t;
+
+/* The profile, from the bytes alone:
+ *   every node one input, no scriptSig, version 3, lock time 0, its txid
+ *   its bytes' hash; node 0 spends the funding outpoint; every other node
+ *   spends an output of an earlier node, and no output is spent twice;
+ *   INTERIM: every output a node spends is the P2TR key of host + its
+ *   signers tweaked with the one leaf <h> CLTV DROP <host> CHECKSIG, h the
+ *   INTERIM height at its place on the path; and no payout is held;
+ *   DESIGN 2: every such output is key-path only (BIP 86, no script); every
+ *   input's nSequence is 1; every output no node spends is an anchor (P2A,
+ *   240 sat), a key-path-only output of the node's signers, or (one per
+ *   one-member node) the spare liquidity, the signers tweaked with
+ *   <csv> CSV DROP <host> CHECKSIG; and at least one payout is held and the
+ *   verifier passes them all;
+ *   anything else: UNKNOWN. */
+gz_tree_profile_t gz_tree_profile(const gz_tree_profile_in_t *in);
+
+typedef enum {
+    GZ_ZB_OK = 0,            /* the change may be credited */
+    GZ_ZB_REFUSED,           /* a credit in a factory that is not design 2: refused, nothing credited */
+    GZ_ZB_GATE_FAILED        /* the factory already holds a balance and fails the gate: fail closed
+                                (safety-rule.md 12: credit nothing more, never lower the owed amount,
+                                raise gate_failed, leave alone by the held path) */
+} gz_zb_t;
+/* The gate's decision. `owed_held` is what the member is owed in the
+ * factory now, `owed_new` what it would be owed after the change. Design 2:
+ * OK. Otherwise: GATE_FAILED if owed_held > 0; REFUSED if owed_new > 0; OK
+ * only when both are 0. */
+gz_zb_t gz_tree_zb_decide(gz_tree_profile_t profile, uint64_t owed_held, uint64_t owed_new);
+/* Derive and decide in one call, so no caller can pass a stale profile. The
+ * derived profile goes to *profile when it is not NULL. A NULL `in` is
+ * UNKNOWN. */
+gz_zb_t gz_tree_zb_check(const gz_tree_profile_in_t *in, uint64_t owed_held, uint64_t owed_new,
+                         gz_tree_profile_t *profile);
 
 /* ----------------------------------------------------- the host: H1 */
 

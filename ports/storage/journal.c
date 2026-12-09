@@ -428,6 +428,9 @@ int gz_journal_type_known(uint32_t type)
         0x00020002, 0x00020004, 0x00020006, 0x00020008, 0x0002000a, 0x0002000c, 0x0002000e,
         0x00020010, /* exposure_archived (journal.md 9): a watch-budget drop's archive, in the drop's batch */
         0x00030002, 0x00030004, 0x00030006,
+        /* The exit engines (P4, core/exit and core/node/exitslot.c): exit_plan, exit_started, exit_step,
+         * exit_ended, exit_sweep, exit_sweep_done, the node's Live record; and spend_seen (area 0x0008). */
+        0x00070002, 0x00070004, 0x00070006, 0x0007000c, 0x00070010, 0x00070012, 0x00070020, 0x00080002,
         /* Local API (journal.md 9, area 0x000d): the Slice 1 rows (#55 writes local_ids, pause and the
          * signing setting; #51's API the rest). */
         0x000d0002, 0x000d0004, 0x000d0006, 0x000d0008, 0x000d000a, 0x000d000c, 0x000d000e, 0x000d0010,

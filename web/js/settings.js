@@ -197,7 +197,14 @@
       h("span", { class: "t" }, u.dateTime(a.at) + " · "), h("b", {}, W.known(W.activityKinds, a.kind)),
       h("span", { class: "mute" }, " · decided by " + W.known(W.who, a.who_decided) + (a.rule && a.rule.code ? ", under " + W.known(W.rules, a.rule.code) : "")),
       more.length ? h("div", {}, more.join(" ")) : null,
-      a.kind === "refused" || a.kind === "joined" ? h("div", {}, h("a", { href: "#/activity/" + a.id }, "The saved copy")) : null);
+      a.has_saved_copy === true ? h("div", {}, h("a", { href: "#/activity/" + a.id }, "The saved copy")) : null);
+  }
+
+  function spendList(s) {
+    var rows = [["Transaction", s.txid], ["Amount", u.sats(s.amount_sat)], ["Fee", u.sats(s.fee_sat)],
+      ["Fee rate", s.feerate_sat_per_kvb == null ? null : String(s.feerate_sat_per_kvb / 1000) + " sat/vB"],
+      ["Replaces", s.replaces_txid], ["To", s.destination === "own_wallet" ? "your own wallet" : "the factory"]];
+    return h("ul", {}, rows.filter(function (r) { return r[1] != null; }).map(function (r) { return h("li", {}, r[0] + ": " + r[1]); }));
   }
 
   gz.screens.activity = {
@@ -209,6 +216,7 @@
           tabs.appendChild(h("a", { href: "#/activity", "aria-current": show === t[0] ? "page" : null, onclick: function (ev) { ev.preventDefault(); show = t[0]; gz.app.go("/activity"); } }, t[1]));
         });
         (page.items || []).forEach(function (a) {
+          /* the server filters by `show`; kept here too, for a backend that does not */
           if (show === "refusals" && a.kind !== "refused") return;
           if (show === "by_app" && a.who_decided !== "the_app") return;
           ul.appendChild(entry(a));
@@ -236,7 +244,8 @@
             ui.notice("", "A saved copy.", "Stored on " + u.dateTime(sc.saved_at) + ", when this happened. It never changes, whatever the lobby or your conditions are today."),
             sc.terms ? ui.terms(sc.terms, "The terms, as they were") : null,
             sc.fit ? h("div", {}, h("h2", {}, "The fit check, as it was"), ui.fitTable(sc.fit)) : null,
-            h("h2", {}, "Your conditions, as copied then"), cond) : h("p", { class: "mute" }, "This entry has no saved copy."));
+            sc.spend ? h("div", {}, h("h2", {}, "The transaction, as it was made"), spendList(sc.spend)) : null,
+            sc.conditions ? h("div", {}, h("h2", {}, "Your conditions, as copied then"), cond) : null) : h("p", { class: "mute" }, "This entry has no saved copy."));
       });
     }
   };
