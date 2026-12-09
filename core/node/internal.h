@@ -272,7 +272,8 @@ typedef struct {
 /* A member's conditions as LOBBY_JOIN, slot_opened and the conditions
  * record carry them (lobbyslot.c, gz_ls_cond_decode). */
 #define COND_HEAD 27u
-#define COND_MAX (COND_HEAD + 9u * GZ_TERMS_MAX_ADJ)
+#define COND_TAIL 16u   /* design 2: min_tree_feerate u32, planning_feerate u32, max_exit_cost u64 */
+#define COND_MAX (COND_HEAD + 9u * GZ_TERMS_MAX_ADJ + COND_TAIL)
 #define API_MAX_PRESET 16
 #define API_MAX_IDS (GZ_NODE_MAX_SLOTS + GZ_NODE_MAX_TOMBSTONES + 256)
 #define API_MAX_METHOD 16

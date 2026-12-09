@@ -168,8 +168,9 @@ typedef struct {
 
 /* gz_terms_classify, and in `*term` the type of the deciding term (0 for
  * GZ_FIT_YES): the smallest type whose limit alone gives that class (8
- * profile, 12 minimum, 26 lifetime, 30 channel, 32 fee rate, then the
- * adjustable types). Every comparison is core/tree's. */
+ * profile, 12 minimum, 26 lifetime, 30 channel, 32 fee rate (its ceiling
+ * or the member's floor), GZ_TT_FIT_EXIT_COST the worst-case exit cost, then
+ * the adjustable types). Every comparison is core/tree's. */
 int gz_lobby_classify(const gz_terms_outer_t *o, const gz_terms_current_t *c,
                       const gz_lobby_conditions_t *cond, uint8_t *term);
 /* 1 if a member with these conditions may be ready at these values. */

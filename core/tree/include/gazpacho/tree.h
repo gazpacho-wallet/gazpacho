@@ -163,6 +163,47 @@ int64_t gz_exit_unlock_by(int64_t E, uint32_t d, uint32_t n_missing, int tree_la
  * missing is at least funding_deadline + B + 1. */
 int gz_exit_signing_check(int64_t E, uint32_t d, int64_t funding_deadline, const gz_exit_consts_t *c);
 
+/* exit.md 5.10 (S3, 2026-12-08; register row 193; DESIGN-2-BUILD.md TM-3,
+ * TM-4): the member's worst-case exit cost, what it may itself pay above
+ * the pre-signed fees at a planning rate r to get what it is owed. Built on
+ * tentative owner decisions (2026-12-07). For a step of signed size V_t vB
+ * with its pre-signed fee f_t = ceil(R V_t / 1000), confirmed by a keyed
+ * child of V_c = 111 vB:
+ *   c_t(r)         = max(0, ceil(r (V_t + V_c) / 1000) - f_t)
+ * and with the worst pin (EXIT-FEES 1.2: a pinner's child of up to 1,000 vB,
+ * evicted at the incremental relay rate of 1 sat/vB), when the step needs a
+ * bump at r (f_t / V_t below r):
+ *   pin_t(r)       = ceil(r (V_t + 1000) / 1000) - f_t - 1
+ *   c_t pinned     = max(c_t, pin_t + ceil(1000 x V_c / 1000))
+ *   C_E(r)         = c_leaf(r) + c_channel_payout(r)   (167 and 124 vB: D2-5)
+ *   C_leave(r)     = the d + 2 tree steps of the path (the commitment's own
+ *                    cost is channel.md's and is not included yet)
+ * d is that of the deepest path the terms' shape table allows for any member
+ * count from the terms' minimum to their target (terms.md 4.1); C_leave is
+ * the largest over every member of every such count. Rates in sat/kvB. */
+#define GZ_EXIT_COST_CHILD_VB     111      /* V_c: the keyed child (EXIT-FEES 1.2's V_h) */
+#define GZ_EXIT_COST_PIN_VB       1000     /* TRUC's largest child: the pinner's */
+#define GZ_EXIT_COST_INCREMENTAL  1000     /* sat/kvB: EXIT-FEES 1.2's incremental relay rate */
+#define GZ_EXIT_PLANNING_DEFAULT  10000    /* r by default: 10 sat/vB (terms.md 9) */
+#define GZ_EXIT_PLANNING_MAX      100000000u   /* r at most 100,000 sat/vB */
+typedef struct {
+    uint64_t capacity_sat;      /* channel_sat: what the member is paid at E at least */
+    uint32_t exit_fee_rate;     /* R, the terms' rate (term 32) */
+    uint64_t planning_feerate;  /* r */
+    uint8_t depth;              /* d of the deepest path */
+    uint64_t host_prepaid_sat;  /* the pre-signed tree fees on the costliest path (exit.md 5.9's last column) */
+    uint64_t at_end_date_sat, at_end_date_pinned_sat;   /* C_E */
+    uint64_t leave_alone_sat, leave_alone_pinned_sat;   /* C_leave, without the commitment */
+} gz_exit_cost_t;
+/* c_t(r) of one step of `vsize` vB at R; with `pinned`, the evicting child's. */
+uint64_t gz_exit_step_cost(uint64_t R, uint64_t r, uint32_t vsize, int pinned);
+/* The figures for terms `o` at r (0: GZ_EXIT_PLANNING_DEFAULT). 1, or 0 with
+ * *out zeroed if no member count of the terms gives a tree, R or r is out of
+ * bounds (R 0 or above 1,000,000; r above GZ_EXIT_PLANNING_MAX). */
+int gz_exit_cost(const gz_terms_outer_t *o, uint64_t r, gz_exit_cost_t *out);
+/* max(C_E, C_leave) without a pin: what terms.md 9's max_exit_cost compares. */
+uint64_t gz_exit_cost_worst(const gz_exit_cost_t *c);
+
 /* ------------------------------------------------------------- the tree */
 
 enum { GZ_NODE_FIXED = 1, GZ_NODE_LEAF_KICKOFF = 2, GZ_NODE_LEAF_STATE = 3 };

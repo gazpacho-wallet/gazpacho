@@ -233,7 +233,19 @@ typedef struct {
     uint8_t profiles;                  /* bit p = profile p accepted (0: any) */
     uint8_t n_max;                     /* adjustable limits: the value the member accepts at most */
     struct { uint8_t type; uint64_t max; } max[GZ_TERMS_MAX_ADJ];
+    /* Design 2 (S3, 2026-12-08; register row 193; built on tentative owner
+     * decisions of 2026-12-07): */
+    uint32_t min_tree_feerate;         /* the floor on R, sat/kvB: term 32 below max(100, it) does not
+                                          fit (0: no floor of the member's own, and none of 100) */
+    uint32_t planning_feerate;         /* r for the worst-case exit cost, sat/kvB (0: 10,000) */
+    uint64_t max_exit_cost;            /* sat: terms whose max(C_E, C_leave) at r without a pin is
+                                          above it do not fit (exit.md 5.10; 0: none) */
 } gz_terms_limits_t;
+
+/* Not a record type: the code under which the lobby's comparison names the
+ * worst-case exit cost (max_exit_cost and planning_feerate), after every
+ * type of the records. */
+#define GZ_TT_FIT_EXIT_COST 0xf0
 
 typedef enum {
     GZ_TERMS_FITS = 0,              /* every fixed term and every whole range fits */
@@ -242,7 +254,9 @@ typedef enum {
 } gz_terms_class_t;
 /* Every adjustable term of draft 2 is a fee, so the value a member likes
  * least is the range's maximum (section 9). An adjustable type the limits do
- * not name has no limit. */
+ * not name has no limit. Term 32 below the member's floor, and with
+ * max_exit_cost set a worst-case exit cost above it (or terms for which no
+ * cost can be computed: fail closed), do not fit. */
 gz_terms_class_t gz_terms_classify(const gz_terms_outer_t *outer, const gz_terms_current_t *current,
                                    const gz_terms_limits_t *limits);
 
