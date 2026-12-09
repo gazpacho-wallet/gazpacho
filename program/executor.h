@@ -76,6 +76,7 @@ typedef struct {
     gz_node_t *node;             /* gz_node_size() bytes, made once per process */
     void *sign_mem;              /* gz_node_sign_size() bytes, the signing engine's, made once per process */
     void *chan;                  /* test build: the channel port's signer (chan_signer.h), made once per process */
+    void *exit_mem;              /* gz_node_exit_size() bytes, the exit engines' (P4), made once per process */
     int test_locked_once;        /* tests: --test-lock-after-drop has locked */
     gzp_pfile_t *pf;             /* the member's penalty file (pfile.h), or NULL: off */
     gzp_lwatch_t *lw;            /* the locked watcher, run while locked after a lock (lwatch.h) */

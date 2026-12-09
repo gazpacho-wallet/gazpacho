@@ -131,12 +131,18 @@ foreach(name node node_route node_conns node_timers node_handoff node_sizing nod
   target_include_directories(test_${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node)
   target_compile_definitions(test_${name} PRIVATE GZ_TEST_KINDS)
 endforeach()
+# The exit engines in the composite (P4, core half): a T1 tree built with the
+# test keys, so the import's crypto provider too.
+gz_add_test(node_exit tests/node/test_node_exit.c gazpacho_node_test)
+target_link_libraries(test_node_exit PRIVATE gazpacho_tree_import)
+target_include_directories(test_node_exit PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node)
+target_compile_definitions(test_node_exit PRIVATE GZ_TEST_KINDS)
 # The release node: no test engine, and kind 32767 is just an unknown kind.
 gz_add_test(node_release tests/node/test_node_release.c gazpacho_node)
 # The lobby in the composite (P4.2): whole nodes, a host and its members with
 # real lobbies in their slots and the signing stand-in, wired in one process,
 # with real signatures (secp256k1 through the crypto port).
-target_link_libraries(test_node_lobby PRIVATE secp256k1)
+target_link_libraries(test_node_lobby PRIVATE secp256k1 gazpacho_tree_import)   # the zero-balance gate's real trees
 target_include_directories(test_node_lobby PRIVATE ${secp256k1-zkp_SOURCE_DIR}/include)
 # The program's view (program/view.c) beside the node: what node 1's own notices make of GET /status's attention
 # list, through the program's real path (re-reviews of #137, round 5).
@@ -215,6 +221,7 @@ string(JOIN " " GZ_NODE_SCAN_FLAGS ${GZ_CORE_SCAN_FLAGS} -I${CMAKE_CURRENT_SOURC
        -I${CMAKE_CURRENT_SOURCE_DIR}/core/node -I${CMAKE_CURRENT_SOURCE_DIR}/core/lobby/include
        -I${CMAKE_CURRENT_SOURCE_DIR}/core/tree/include -I${CMAKE_CURRENT_SOURCE_DIR}/core/signing/include
        -I${CMAKE_CURRENT_SOURCE_DIR}/core/funding/include -I${CMAKE_CURRENT_SOURCE_DIR}/core/channel/include
+       -I${CMAKE_CURRENT_SOURCE_DIR}/core/exit/include
        -I${secp256k1-zkp_SOURCE_DIR}/include)
 # With the signing engine (P4.3) the node calls into secp256k1-zkp: the
 # signing engine's exact list of calls, the channel library's public-key
@@ -256,11 +263,11 @@ target_link_libraries(gazpacho_signing PUBLIC gazpacho_core secp256k1)
 target_compile_options(gazpacho_signing PRIVATE ${GZ_NEW_CODE_WARNINGS} ${GZ_CORE_FLAGS})
 
 add_executable(test_signing tests/signing/test_signing.c)
-target_link_libraries(test_signing PRIVATE gazpacho_signing gazpacho_sim gazpacho_superscalar gazpacho_tree)
+target_link_libraries(test_signing PRIVATE gazpacho_signing gazpacho_sim gazpacho_superscalar gazpacho_tree gazpacho_tree_import)
 target_compile_options(test_signing PRIVATE ${GZ_NEW_CODE_WARNINGS})
 # One CTest test per section, so they run in parallel and each stays inside
 # CI's per-test limit.
-foreach(section blocks decoders golden model faults honest t1 crashes restores errors)
+foreach(section blocks decoders golden model faults honest t1 crashes restores errors g1)
   add_test(NAME signing_${section} COMMAND test_signing ${section})
 endforeach()
 gz_add_test(round_msg tests/signing/test_round_msg.c gazpacho_signing)
@@ -423,7 +430,9 @@ set(GZ_LOBBY_SOURCES
 set(GZ_LOBBY_TREE_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/sha256.c ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/terms.c
   ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/shape.c ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/model.c
-  ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/checks.c ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/exit.c)
+  ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/checks.c ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/exit.c
+  ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/payout.c
+  ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/gate.c)
 add_library(gazpacho_lobby STATIC ${GZ_LOBBY_SOURCES})
 set_target_properties(gazpacho_lobby PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 target_include_directories(gazpacho_lobby PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/core/lobby/include)
@@ -495,6 +504,13 @@ if(Python3_FOUND)
   add_test(NAME chain_ledger COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_chain_ledger.py)
   # tools/slice1-run.py: the API run signs in again only after an idle sign-out; --idle-ms floor
   add_test(NAME slice1_run_idle COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_slice1_run.py)
+  # The zero-balance gate (safety-rule.md 12): its required tests stay, run here from this build and report at
+  # least their floors of checks, and channel code lands only gated and with its INTERIM test; then the check
+  # itself on throwaway trees.
+  add_test(NAME zero_balance_gate_guard COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-zero-balance-gate.py
+           ${CMAKE_CURRENT_SOURCE_DIR} --build ${CMAKE_BINARY_DIR})
+  add_test(NAME zero_balance_gate_guard_selftest
+           COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_check_zero_balance_gate.py)
 endif()
 # The lobby calls the core (gz_action_list_add), so the check runs on the two
 # built together: the pair may call nothing outside itself.
@@ -677,7 +693,7 @@ add_subdirectory(program)
 
 # Audit e2e, H1: the auditor's two-trees-on-one-outpoint scenario (tests/signing/test_c7_audit.c).
 add_executable(test_c7_audit tests/signing/test_c7_audit.c)
-target_link_libraries(test_c7_audit PRIVATE gazpacho_signing gazpacho_sim gazpacho_superscalar gazpacho_tree)
+target_link_libraries(test_c7_audit PRIVATE gazpacho_signing gazpacho_sim gazpacho_superscalar gazpacho_tree gazpacho_tree_import)
 add_test(NAME signing_c7_audit COMMAND test_c7_audit)
 
 # --- K20 at configure time and in every shipped binary (review A of #71, H3, N1).

@@ -165,6 +165,39 @@
 #define GZ_VDQ_LOBBIES             18  /* the lobbies' local ids, ASCII, comma-separated */
 #define GZ_VLB_SEEN                44  /* u64 ms: a lobby seen in a query (no slot), the query's last answer */
 
+/* ---- kind 4, factory: a member's factory, id its local id (16.1, 16.3) ---
+ * P4 (core half) gives the exit's part only: the object exists for a factory
+ * whose exit the node holds (a plan saved at Live), and carries what 16.3's
+ * `exit_progress` needs. The funding engine's fields (state, funding, tree,
+ * dates) join it at integration, with codes of their own.
+ * Emitted after the save of the state it shows (node.h rule 8) and at every
+ * start (rule 7). Its id is its lobby's local id; a factory whose lobby's id
+ * is no longer kept takes "fac_" and 16 hex digits for the run (P4 review
+ * point: the factory's own lasting id comes with the funding engine). */
+#define GZ_VFA_FINGERPRINT         6   /* 32 */
+#define GZ_VFA_EXIT                30  /* u8: GZ_VFA_EXIT_* */
+#define GZ_VFA_EXIT_STARTED        32  /* u32: the tip at the start (started_height); absent before */
+#define GZ_VFA_EXIT_STEPS          34  /* the path, root first: per step u8 kind (GZ_VFA_KIND_*), u8
+                                          state (16.3's list from pending = 1: GZ_XE_ST_*), 32 txid
+                                          (internal order) */
+#define GZ_VFA_EXIT_BLOCKS_LEFT    36  /* u32: steps not yet confirmed, the fewest blocks left (one level
+                                          a block, TRUC); absent once ended */
+#define GZ_VFA_EXIT_FEE_SO_FAR     38  /* u64: 0 in Slice 1.5 (anchor-only children pay no fee) */
+#define GZ_VFA_EXIT_ENDED_HOW      40  /* u8: exit_ended's ended_how; present once ended (`done`) */
+#define GZ_VFA_EXIT_AT_RISK        42  /* u8 1: an unexplained spend of the path seen this run (S8,
+                                          spec/exit.md 6.8); absent otherwise */
+
+#define GZ_VFA_EXIT_READY          1   /* the plan held; not started (exit_progress null) */
+#define GZ_VFA_EXIT_EXITING        2
+#define GZ_VFA_EXIT_ENDED          3
+#define GZ_VFA_EXIT_MISSING        4   /* Live, and no plan held (exit_plan_missing): leave-alone answers 409 no_exit_plan */
+
+#define GZ_VFA_KIND_TREE           1   /* 16.3 kind: tree */
+#define GZ_VFA_KIND_LEAF_KICKOFF   2   /* leaf_kickoff */
+#define GZ_VFA_KIND_LEAF           3   /* leaf */
+#define GZ_VFA_KIND_CHANNEL        4   /* channel (not in Slice 1.5) */
+#define GZ_VFA_KIND_SWEEP          5   /* sweep (not in Slice 1.5) */
+
 /* ---- kind 7, attention: one item, id "att_" ... (11.4) -------------------- */
 #define GZ_VAT_CODE                6   /* u8: GZ_ATT_* */
 #define GZ_VAT_LOBBY               8   /* the lobby's local id */

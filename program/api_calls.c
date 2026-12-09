@@ -690,6 +690,33 @@ int gzp_api_lobby_call(gzp_api_t *a, const gz_api_call *c, gz_jw *w, gz_api_erro
         if (!gzp_api_scope_of(a, c->path_id, 0, scope, NULL)) return not_found(err);
         put(&x, 12, scope, 32);
         return send(a, c, GZ_CMD_LOBBY_LEAVE, &x, 1, err);
+    case GZ_API_C_LEAVE_PREVIEW:
+    case GZ_API_C_LEAVE_ALONE:
+        /* Leaving alone (16.3; P4): the factory by the id of its lobby, or of its factory object. */
+        if (!gzp_api_scope_of(a, c->path_id, 0, scope, NULL) && !gzp_api_factory_scope(a, c->path_id, scope))
+            return not_found(err);
+        if (c->id == GZ_API_C_LEAVE_ALONE) {
+            const char *cf = jstr(c->body, "confirm");
+            if (!cf || strcmp(cf, "leave_alone") != 0) {
+                gz_api_err_set(err, "confirm_mismatch", "/confirm", NULL);
+                return 422;
+            }
+        }
+        put(&x, 12, scope, 32);
+        if (c->id == GZ_API_C_LEAVE_ALONE) {
+            /* The preview echoed (16.3): its id, 32 hex, and its amount. The
+             * core compares both with the plan it holds now: an id that is
+             * not 32 hex names no preview and goes as none (410
+             * preview_expired); a negative amount goes as none (422). */
+            const char *pid = jstr(c->body, "preview_id");
+            int64_t amt = jint(c->body, "confirm_amount_sat_estimate", -1);
+            uint8_t id[16];
+            if (pid && strlen(pid) == 32 && strspn(pid, "0123456789abcdef") == 32 && unhex_all(pid, id, sizeof id) == 16)
+                put(&x, 14, id, 16);
+            if (amt >= 0) put64(&x, 16, (uint64_t)amt);
+        }
+        return send(a, c, c->id == GZ_API_C_LEAVE_ALONE ? GZ_CMD_LEAVE_ALONE : GZ_CMD_LEAVE_ALONE_PREVIEW, &x,
+                    c->id == GZ_API_C_LEAVE_ALONE, err);
     case GZ_API_C_HOST_PREVIEW:
         return host_preview(a, c->body, w, err);
     case GZ_API_C_HOST_OPEN: {

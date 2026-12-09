@@ -109,10 +109,10 @@ deepest-leaf	core/tree/shape.c	if (p->depth[i] > p->D) p->D = p->depth[i];	if (p
 leaf-tx-outputs	core/tree/shape.c	if (tr_level(levels, nl, d) == GZ_TERMS_LEAF_PS && m == 1) return 2;   /* the leaf transaction */	if (tr_level(levels, nl, d) == GZ_TERMS_LEAF_PS && m == 1) return 3;   /* the leaf transaction */
 path-wrong-member	core/tree/shape.c	        if (offset != member) return 0;	
 # --- model.c (the rebuild)
-kickoff-height	core/tree/model.c	height_less(in->end_height, (2 * depth - 1) * GZ_TREE_TIMEOUT_STEP)	height_less(in->end_height, 2 * depth * GZ_TREE_TIMEOUT_STEP)
-state-height	core/tree/model.c	height_less(in->end_height, 2 * depth * GZ_TREE_TIMEOUT_STEP)	height_less(in->end_height, (2 * depth + 1) * GZ_TREE_TIMEOUT_STEP)
+kickoff-height	core/tree/model.c	height_less(E, (2 * depth - 1) * GZ_TREE_TIMEOUT_STEP)	height_less(E, 2 * depth * GZ_TREE_TIMEOUT_STEP)
+state-height	core/tree/model.c	height_less(E, 2 * depth * GZ_TREE_TIMEOUT_STEP)	height_less(E, (2 * depth + 1) * GZ_TREE_TIMEOUT_STEP)
 height-wraps	core/tree/model.c	static uint32_t height_less(uint32_t E, uint32_t off) { return E > off ? E - off : 0; }	static uint32_t height_less(uint32_t E, uint32_t off) { return E - off; }
-root-state-height	core/tree/model.c	uint32_t st = depth == 0 ? in->end_height :	uint32_t st = depth == 0 ? 0 :
+root-state-height	core/tree/model.c	uint32_t st = depth == 0 ? E :	uint32_t st = depth == 0 ? 0 :
 sequence-swapped	core/tree/model.c	kind == GZ_NODE_LEAF_KICKOFF ? 0xffffffffu : 0xfffffffeu	kind == GZ_NODE_LEAF_KICKOFF ? 0xfffffffeu : 0xffffffffu
 remainder-first-child	core/tree/model.c	if (!subtree(b, off, sizes[j], ko_idx, j, depth + 1, per + (j == k - 1 ? rem : 0))) return 0;	if (!subtree(b, off, sizes[j], ko_idx, j, depth + 1, per + (j == 0 ? rem : 0))) return 0;
 remainder-lost	core/tree/model.c	            add_output(&t->node[ko_idx], GZ_OUT_CHILD, per + (j == k - 1 ? rem : 0),	            add_output(&t->node[ko_idx], GZ_OUT_CHILD, per,
@@ -173,7 +173,7 @@ c8-k	core/tree/checks.c	if (p->k != 1) { fail(v, GZ_CHK_C8_K, -1); return; }
 c8-step	core/tree/checks.c	if (p->layer_step != GZ_TREE_SLICE1_STEP) { fail(v, GZ_CHK_C8_LAYER_STEP, -1); return; }	
 c8-states	core/tree/checks.c	if (p->layer_states != GZ_TREE_SLICE1_STATES) { fail(v, GZ_CHK_C8_LAYER_STATES, -1); return; }	
 c8-hashes	core/tree/checks.c	if (p->n_lstock_hashes != 0) { fail(v, GZ_CHK_C8_HASHES, -1); return; }	
-c8-distribution	core/tree/checks.c	if (p->has_distribution) { fail(v, GZ_CHK_C8_DISTRIBUTION, -1); return; }	
+c8-distribution	core/tree/checks.c	if (!d2 && (p->has_distribution || p->payout_scripts || p->n_payout_scripts)) {	if (0) {
 c8-members-minimum	core/tree/checks.c	if (n < o->minimum || n > o->target)	if (n + 1 < o->minimum || n > o->target)
 c8-members-target	core/tree/checks.c	if (n < o->minimum || n > o->target)	if (n < o->minimum || n > (uint32_t)o->target + 1u)
 c8-members-own-min	core/tree/checks.c	if (n < cond->min_members || n > cond->max_members)	if (n + 1 < cond->min_members || n > cond->max_members)
@@ -199,16 +199,16 @@ c1-funding-script-len	core/tree/checks.c	if (p->funding_script_len != 34) return
 c1-funding-script	core/tree/checks.c	if (script_len != 34 || !tr_eq(script, p->funding_script, 34)) return fail(v, GZ_CHK_C1_FUNDING_SCRIPT, -1);	
 c1-not-aggregate	core/tree/checks.c	 || !tr_eq(p->funding_script + 2, out_key, 32))\n	)\n
 c1-import-bytes	core/tree/checks.c	 || !tr_eq(im->node[i].tx, n->tx, n->tx_len)\n	\n
-c1-import-count	core/tree/checks.c	if (im->n_nodes != t->n_nodes) return fail(v, GZ_CHK_C1_IMPORT_DIFFERS, -1);	
-c1-import-signers	core/tree/checks.c	 || im->node[i].n_signers != 1 + n->count)	)
+c1-import-count	core/tree/checks.c	if (im->n_nodes != t->n_nodes) return GZ_CHK_C1_IMPORT_DIFFERS;	
+c1-import-signers	core/tree/checks.c	 || im->node[i].n_signers != 1 + n->count\n	\n
 c1-import-parent	core/tree/checks.c	|| im->node[i].parent != n->parent ||	||
 c1-import-built	core/tree/checks.c	if (!in->import_build(in->import_ctx, bi, in->import_out)) return fail(v, GZ_CHK_C1_IMPORT_FAILED, -1);	(void)in->import_build(in->import_ctx, bi, in->import_out);
 c8-leaf-kind	core/tree/checks.c	if (im->node[i].is_ps_leaf != leaf || (leaf && im->node[i].n_signers != 2))	if (0)
 c8-leaf-count	core/tree/checks.c	if (leaves != t->n_members) return fail(v, GZ_CHK_C8_LEAF_KIND, -1);	
 c8-own-channel	core/tree/checks.c	if (t->node[t->leaf_state[own]].out_amount[0] < cond->min_own_channel_sat) {	if (t->node[t->leaf_state[own]].out_amount[0] + 1 < cond->min_own_channel_sat) {
 c8-channel-terms	core/tree/checks.c	if (t->node[t->leaf_state[i]].out_amount[0] < o->channel_sat)	if (t->node[t->leaf_state[i]].out_amount[0] + 1 < o->channel_sat)
-c6-tiers-count	core/tree/checks.c	if (p->n_tiers != 1 || p->tier_sizes[0] != t->n_nodes)	if (p->tier_sizes[0] != t->n_nodes)
-c6-tier-size	core/tree/checks.c	if (p->n_tiers != 1 || p->tier_sizes[0] != t->n_nodes)	if (p->n_tiers != 1 || p->tier_sizes[0] > t->n_nodes)
+c6-tiers-count	core/tree/checks.c	if (p->n_tiers != 1 || p->tier_sizes[0] != (uint32_t)t->n_nodes + (d2 ? in->payouts_out->n : 0u))	if (p->tier_sizes[0] != (uint32_t)t->n_nodes + (d2 ? in->payouts_out->n : 0u))
+c6-tier-size	core/tree/checks.c	if (p->n_tiers != 1 || p->tier_sizes[0] != (uint32_t)t->n_nodes + (d2 ? in->payouts_out->n : 0u))	if (p->n_tiers != 1 || p->tier_sizes[0] > (uint32_t)t->n_nodes + (d2 ? in->payouts_out->n : 0u))
 c7-other-tree	core/tree/checks.c	            && !tr_eq(in->exposures[i].tree_digest, v->tree_digest, 32)) {	            && 0) {
 c7-same-tree-refused	core/tree/checks.c	            && !tr_eq(in->exposures[i].tree_digest, v->tree_digest, 32)) {	            ) {
 c5-path	core/tree/checks.c	    if (!check_path(t, own, p->end_height, v)) return;	    if (!check_path(t, own, p->end_height, v) && 0) return;
@@ -257,7 +257,6 @@ c8-deadline-sigs	core/tree/checks.c	|| p->sigs_due_ms > o->step_timeout_ms) {	||
 #
 # Survivors, triaged (tools/mutate-tree.py reads these lines: a survivor named
 # here is reported as triaged, not as a failure). Format: "# equivalent NAME: why".
-# equivalent n-interior-7: gz_terms_check_shapes refuses n_interior 7 with the same code; the parse-time bound only keeps memcpy inside interior[6], and the 7th byte lands in leaf_kind, inside the struct, before it is overwritten
 # equivalent max-members-2: prev starts at 2, so "max_members <= prev" already refuses 2 with the same code
 # equivalent vsize-floor: 4 (64 + 43 k) + 68 is a multiple of 4; the ceiling and the floor agree
 # equivalent path-wrong-member: the walk descends only into the child holding the member, so the leaf it reaches is always the member's
@@ -292,7 +291,8 @@ h1-empty	core/tree/checks.c	if (in->n_members == 0 || in->n_nodes == 0) return G
 h1-prev-count	core/tree/checks.c	if (in->n_prev != info.n_in) return GZ_H1_PREV_COUNT;	
 dup-parity	core/tree/checks.c	            if (tr_eq(ps[i].factory_key + 1, ps[j].factory_key + 1, 32)	            if (tr_eq(ps[i].factory_key, ps[j].factory_key, 33)
 dup-parity-self	core/tree/checks.c	if (tr_eq(ps[i].factory_key + 1, ps[i].contribution_key + 1, 32))	if (tr_eq(ps[i].factory_key, ps[i].contribution_key, 33))
-end-locktime	core/tree/checks.c	if (E >= 500000000)	if (E > 500000000)
+end-locktime	core/tree/checks.c	if (E >= 500000000)	if (E > 500000000)	2
+d2c3-end-locktime	core/tree/checks.c	if (E >= 500000000)	if (E > 500000000)	1
 fundable-supply	core/tree/terms.c	if (p.funding_amount > SUPPLY_SAT	if (0
 fundable-minimum	core/tree/terms.c	            || p.funding_amount < 2 * (2 * (uint64_t)n - 1) * (gz_tree_fee(t->tree_feerate, 1) + gz_tree_anchor(t->tree_feerate))\n                                      + 1092 * (uint64_t)n)	            )
 fundable-minimum-no-anchor	core/tree/terms.c	(gz_tree_fee(t->tree_feerate, 1) + gz_tree_anchor(t->tree_feerate))	gz_tree_fee(t->tree_feerate, 1)
@@ -345,3 +345,201 @@ leaf-input-boundary	core/tree/model.c	if (input <= cost) { b->err = GZ_TREE_B_UN
 fixed-input-boundary	core/tree/model.c	if (input <= cost) { b->err = GZ_TREE_B_UNDERFUNDED; return 0; }	if (input < cost) { b->err = GZ_TREE_B_UNDERFUNDED; return 0; }	1
 fee-bound-geq	core/tree/shape.c	if (feerate > GZ_TREE_FEE_MAX_SAT * 1000 / v) return GZ_TREE_FEE_INVALID;	if (feerate >= GZ_TREE_FEE_MAX_SAT * 1000 / v) return GZ_TREE_FEE_INVALID;
 # equivalent fixed-input-boundary: a fixed node whose input is exactly its cost then pays 0 to every child, and the first child (a fixed node or a leaf kickoff) gets an input of 0, at most its own cost at any rate, and refuses with the same UNDERFUNDED; the outcome cannot differ
+# --- design 2 (DESIGN-2-BUILD.md 4.4), pieces B1 and B2
+d2-import-end-height	core/tree/import/tree_import.c	f->cltv_timeout = in->profile == GZ_TREE_PROFILE_D2 ? 0 : in->end_height;	f->cltv_timeout = in->end_height;
+d2-import-profile-unknown	core/tree/import/tree_import.c	 || (in->profile != 0 && in->profile != GZ_TREE_PROFILE_INTERIM && in->profile != GZ_TREE_PROFILE_D2))	)
+d2-model-nsequence	core/tree/model.c	b->in->profile == GZ_TREE_PROFILE_D2 ? GZ_TREE_D2_NSEQUENCE	b->in->profile == GZ_TREE_PROFILE_D2 ? 0xfffffffeu
+d2-model-cltv	core/tree/model.c	uint32_t E = in->profile == GZ_TREE_PROFILE_D2 ? 0 : in->end_height;	uint32_t E = in->end_height;
+d2-model-profile-unknown	core/tree/model.c	&& in->profile != GZ_TREE_PROFILE_D2)\n        return GZ_TREE_B_ARGUMENT;	)\n        return GZ_TREE_B_ARGUMENT;
+d2-rebuild-offset-41	core/tree/checks.c	tr_le32(tx + TX_SEQUENCE_AT, GZ_TREE_D2_NSEQUENCE);	tr_le32(tx + TX_SEQUENCE_AT - 1, GZ_TREE_D2_NSEQUENCE);
+d2-rebuild-no-rewrite	core/tree/checks.c	                memcpy(tx + TX_OUTPOINT_AT, im->node[par].txid, 32);\n	
+d2-rebuild-rewrite-unpatched	core/tree/checks.c	memcpy(tx + TX_OUTPOINT_AT, im->node[par].txid, 32);	memcpy(tx + TX_OUTPOINT_AT, im->node[par].import_txid, 32);
+d2-rebuild-no-link	core/tree/checks.c	if (!tr_eq(tx + TX_OUTPOINT_AT, im->node[par].import_txid, 32)	if (0 && !tr_eq(tx + TX_OUTPOINT_AT, im->node[par].import_txid, 32)
+d2-rebuild-link-vout	core/tree/checks.c	                    || tr_rd_le32(tx + TX_VOUT_AT) != im->node[i].parent_vout)	                    )
+d2-rebuild-order	core/tree/checks.c	|| par < -1 || par >= (int32_t)i)	|| par < -1)
+d2-rebuild-no-sighash	core/tree/checks.c	            || !tr_eq(im->node[i].sighash, n->sighash, 32))	            )
+d2-rebuild-outpoints-excluded	core/tree/checks.c	if (im->node[i].tx_len != n->tx_len || !tr_eq(im->node[i].tx, n->tx, n->tx_len)	if (im->node[i].tx_len != n->tx_len || !tr_eq(im->node[i].tx, n->tx, 5) || !tr_eq(im->node[i].tx + 41, n->tx + 41, n->tx_len - 41U)
+d2-rebuild-interim	core/tree/checks.c	d2 = bi->profile == GZ_TREE_PROFILE_D2;	d2 = 0;
+d2-checks-profile	core/tree/checks.c	bi.profile = d2 ? GZ_TREE_PROFILE_D2 : GZ_TREE_PROFILE_INTERIM;	bi.profile = GZ_TREE_PROFILE_D2;
+d2c1-checks-interim	core/tree/checks.c	bi.profile = d2 ? GZ_TREE_PROFILE_D2 : GZ_TREE_PROFILE_INTERIM;	bi.profile = GZ_TREE_PROFILE_INTERIM;
+# equivalent d2-rebuild-link-vout: the index bytes are not rewritten, so a wrong index stays in the bytes and the comparison with the rules refuses it at the same node (test b2_tampered); kept as the design's link check (2.4 (c) step 1)
+# equivalent d2-rebuild-outpoints-excluded: the sighash comparison covers the outpoint (sha_prevouts), so the bytes are compared twice; kept because the design names both
+# equivalent c1-import-bytes: since B2 the sighash comparison covers every byte of a one-input transaction with an empty scriptSig (the rebuild refuses any other); kept as defence in depth
+# equivalent d2-rebuild-order: a parent at or after its child has no import_txid yet (zero, from the import's memset), or is the child itself (a txid cannot be in its own outpoint), so the link check refuses it at the same node
+# --- design 2 (DESIGN-2-BUILD.md 4.4), piece B3: the payouts' amounts
+d2-payout-rem-to-first	core/tree/payout.c	if ((e = split(out, p, t->node[j].first, t->node[j].count, 0)) != GZ_PAYOUT_OK) return e;	if ((e = split(out, p, t->node[j].first, t->node[j].count, 1)) != GZ_PAYOUT_OK) return e;
+d2-payout-rem-lost	core/tree/payout.c	p->fee = rem_to_first ? fee : fee + rem;	p->fee = fee;
+d2-payout-dist-rem	core/tree/payout.c	return ps->capacity[m] + p->share + rem;	return ps->capacity[m] + p->share;
+d2-payout-spare-545	core/tree/payout.c	value - fee - anchor < GZ_TREE_DUST_SAT)	value - fee - anchor < GZ_TREE_DUST_SAT - 1)
+d2-payout-spare-leq	core/tree/payout.c	value - fee - anchor < GZ_TREE_DUST_SAT)	value - fee - anchor <= GZ_TREE_DUST_SAT)
+d2-payout-channel-skipped	core/tree/payout.c	return kind == GZ_PAYOUT_SPARE ? GZ_PAYOUT_OK : GZ_PAYOUT_DUST;	return GZ_PAYOUT_OK;
+d2-payout-231	core/tree/payout.c	if (count > GZ_PAYOUT_MAX_MEMBERS) return GZ_PAYOUT_TOO_MANY;	if (count > GZ_PAYOUT_MAX_MEMBERS + 1) return GZ_PAYOUT_TOO_MANY;
+d2-payout-short-boundary	core/tree/payout.c	p->spent_amount - caps < fee + anchor) return GZ_PAYOUT_SHORT;	p->spent_amount - caps <= fee + anchor) return GZ_PAYOUT_SHORT;
+d2-payout-caps-ignored	core/tree/payout.c	caps += ps->capacity[m];	caps += 0;
+d2-payout-not-d2-nsequence	core/tree/payout.c	 || t->node[i].nsequence != GZ_TREE_D2_NSEQUENCE)	)
+d2-payout-not-d2-merkle	core/tree/payout.c	if (t->node[i].has_merkle || t->node[i].cltv != 0 ||	if (t->node[i].cltv != 0 ||
+d2-payout-leaf-kickoff	core/tree/payout.c	            case GZ_OUT_STATE:      /* the leaf kickoff's output into the leaf transaction: none (D2-13R) */\n	
+d2-payout-e-unix	core/tree/payout.c	E == 0 || E >= 500000000	E == 0 || E > 500000000
+d2-payout-reserve-floor	core/tree/payout.c	return (feerate * 125 + 999) / 1000 + gz_tree_anchor(feerate);	return (feerate * 125) / 1000 + gz_tree_anchor(feerate);
+# --- design 2 (DESIGN-2-BUILD.md 4.4), piece B4: the payouts' bytes
+d2-payout-nsequence	core/tree/payout.c	? GZ_PAYOUT_DIST_NSEQUENCE : GZ_TREE_D2_NSEQUENCE); i += 4;	? GZ_PAYOUT_DIST_NSEQUENCE : GZ_PAYOUT_DIST_NSEQUENCE); i += 4;
+d2-payout-dist-nsequence	core/tree/payout.c	? GZ_PAYOUT_DIST_NSEQUENCE : GZ_TREE_D2_NSEQUENCE); i += 4;	? GZ_TREE_D2_NSEQUENCE : GZ_TREE_D2_NSEQUENCE); i += 4;
+d2-payout-lock-e-1	core/tree/payout.c	tr_le32(buf + i, ps->end_height); i += 4;	tr_le32(buf + i, ps->end_height - 1); i += 4;
+d2-payout-script-unchecked	core/tree/payout.c	        if (scripts[m][0] != 0x51 || scripts[m][1] != 0x20) return GZ_PAYOUT_SCRIPT;\n	
+d2-payout-anchor-dropped	core/tree/payout.c	tr_le64(buf + i, p->anchor); i += 8;	tr_le64(buf + i, 0); i += 8;
+d2-payout-spare-no-leaf	core/tree/payout.c	kind == GZ_PAYOUT_SPARE ? t->node[node].lstock_merkle : NULL	NULL
+d2-payout-tree-signers	core/tree/payout.c	signers_key(p, t->node[j].internal, NULL);	signers_key(p, t->node[i].internal, NULL);
+d2-payout-tweak-no-merkle	core/tree/payout.c	if (merkle) tr_sha256_write(&s, merkle, 32);	if (merkle && 0) tr_sha256_write(&s, merkle, 32);
+d2-payout-internal-unset	core/tree/payout.c	    memcpy(p->internal, internal, 32);\n	
+d2-payout-dist-key	core/tree/payout.c	signers_key(p, t->funding_internal, NULL);	signers_key(p, t->node[t->n_nodes - 1].internal, NULL);
+d2-import-dist-script	core/tree/import/tree_import.c	        memcpy(outs[i].script_pubkey, scripts[i], 34);\n	
+d2-import-dist-lock	core/tree/import/tree_import.c	factory_build_distribution_tx_unsigned(f, outs, n, E)	factory_build_distribution_tx_unsigned(f, outs, n, E - 1)
+d2-import-dist-profile	core/tree/import/tree_import.c	 || !in || in->profile != GZ_TREE_PROFILE_D2) return GZ_TREE_I_ARGUMENT;	 || !in) return GZ_TREE_I_ARGUMENT;
+d2-model-spare-leaf	core/tree/model.c	        memcpy(s->lstock_merkle, lmerkle, 32);\n	
+# --- design 2, pieces C1 to C3 (checks.c, shape.c, payout.c)
+d2c1-cltv-ignored	core/tree/checks.c	if (nd->cltv != 0 || nd->has_merkle) return GZ_CHK_C8_SCRIPT_PATH;	if (nd->has_merkle) return GZ_CHK_C8_SCRIPT_PATH;
+d2c1-merkle-ignored	core/tree/checks.c	if (nd->cltv != 0 || nd->has_merkle) return GZ_CHK_C8_SCRIPT_PATH;	if (nd->cltv != 0) return GZ_CHK_C8_SCRIPT_PATH;
+d2c1-key-not-compared	core/tree/checks.c	if (!is_p2tr_of(nd->spent_script, 34, key)) return GZ_CHK_C8_SCRIPT_PATH;	
+d2c1-nsequence-ignored	core/tree/checks.c	|| tr_rd_le32(nd->tx + TX_SEQUENCE_AT) != GZ_TREE_D2_NSEQUENCE)	)
+d2c1-channel-script	core/tree/checks.c	if (nd->kind != GZ_NODE_LEAF_STATE || len != 34 || !tr_eq(sc, nd->spent_script, 34))	if (nd->kind != GZ_NODE_LEAF_STATE || len != 34)
+d2c1-spare-script	core/tree/checks.c	if (!is_p2tr_of(sc, len, key)) return GZ_CHK_C5_UNKNOWN_PATH;	
+d2c1-anchor-amount	core/tree/checks.c	if (nd->out_amount[o] != GZ_TREE_ANCHOR_SAT || len != 4	if (len != 4
+d2c1-child-script	core/tree/checks.c	if (j < 0 || len != 34 || !tr_eq(sc, t->node[j].spent_script, 34)	if (j < 0 || len != 34
+d2c2-own-script	core/tree/checks.c	if (!tr_eq(scripts[own], own_script, 34)) return GZ_CHK_C2_OWN_SCRIPT;	
+d2c2-duplicates	core/tree/checks.c	if (tr_eq(scripts[i], scripts[j], 34)) {	if (0) {
+d2c2-script-form	core/tree/checks.c	if (scripts[i][0] != 0x51 || scripts[i][1] != 0x20) {	if (scripts[i][0] != 0x51) {
+d2c2-script-count	core/tree/checks.c	if (n_scripts != n_members) return GZ_CHK_C2_PAYOUT_SCRIPT;	
+d2c2-interim-payouts	core/tree/checks.c	if (!d2 && (p->has_distribution || p->payout_scripts || p->n_payout_scripts)) {	if (!d2 && (p->has_distribution)) {
+d2c2-channel-floor-geq	core/tree/checks.c	|| amount < s->out_amount[0] - reserve)	|| amount <= s->out_amount[0] - reserve)
+d2c2-floor-geq	core/tree/checks.c	} else if (p->kind != GZ_PAYOUT_SPARE && amount < s->out_amount[0]) {	} else if (p->kind != GZ_PAYOUT_SPARE && amount <= s->out_amount[0]) {
+d2c2-floor-off	core/tree/checks.c	} else if (p->kind != GZ_PAYOUT_SPARE && amount < s->out_amount[0]) {	} else if (0) {
+d2c2-floor-tree-off	core/tree/checks.c	} else if (p->kind != GZ_PAYOUT_SPARE && amount < s->out_amount[0]) {	} else if (p->kind == GZ_PAYOUT_DISTRIBUTION && amount < s->out_amount[0]) {
+d2c2-anchor-amount	core/tree/checks.c	|| amount != gz_tree_anchor(ps->tree_feerate)))	))
+d2c2-spare-optional	core/tree/checks.c	if (payouts_on(ps, GZ_PAYOUT_SPARE, path[0], sp, &p) != want_spare)	if (payouts_on(ps, GZ_PAYOUT_SPARE, path[0], sp, &p) > want_spare)
+d2c2-tree-fee-upper	core/tree/checks.c	(sp_amount - sum < base || sp_amount - sum >= base + count)	(sp_amount - sum < base)
+d2c2-members-not-compared	core/tree/checks.c	|| !tr_eq(p->spent_script, sp_script, 34) || p->first != first || p->count != count)	|| !tr_eq(p->spent_script, sp_script, 34))
+d2c2-record44-ignored	core/tree/checks.c	    if (p->has_distribution) {\n        im->rec44_len =	    if (0) {\n        im->rec44_len =
+d2c2-import-dist-bytes	core/tree/checks.c	if (im->dist_len != len || !tr_eq(im->dist_tx, im->rules_tx, len) || !tr_eq(im->dist_sighash, im->rules_sighash, 32))	if (im->dist_len != len)
+d2c2-payout-locktime	core/tree/payout.c	tr_le32(buf + i, ps->end_height); i += 4;	tr_le32(buf + i, ps->end_height - 1); i += 4;
+d2c3-floor-leq	core/tree/checks.c	p->tree_feerate < cond->min_tree_feerate)	p->tree_feerate <= cond->min_tree_feerate)
+d2c3-floor-off	core/tree/checks.c	if ((d2 && p->tree_feerate < 100) || p->tree_feerate < cond->min_tree_feerate) {	if ((d2 && p->tree_feerate < 100)) {
+d2c3-relay-floor-off	core/tree/checks.c	(d2 && p->tree_feerate < 100) ||	
+d2c3-230	core/tree/checks.c	if (d2 && n > GZ_PAYOUT_MAX_MEMBERS)	if (d2 && n > GZ_PAYOUT_MAX_MEMBERS + 1)
+d2c3-reserve-off	core/tree/checks.c	if (s->out_amount[0] < channel_sat + reserve) return GZ_CHK_C8_CHANNEL_RESERVE;	if (s->out_amount[0] < channel_sat) return GZ_CHK_C8_CHANNEL_RESERVE;
+d2c3-own-reserve-off	core/tree/checks.c	< base + reserve) return GZ_CHK_C8_CHANNEL_OWN;	< base) return GZ_CHK_C8_CHANNEL_OWN;
+d2c3-own-min-ignored	core/tree/checks.c	base = own_min > channel_sat ? own_min : channel_sat;	base = channel_sat;
+d2c3-spare-545	core/tree/checks.c	if (s->out_amount[1] < GZ_TREE_DUST_SAT) return GZ_CHK_C8_SPARE_DUST;	if (s->out_amount[1] < GZ_TREE_DUST_SAT - 1) return GZ_CHK_C8_SPARE_DUST;
+d2c3-end-low-lt	core/tree/checks.c	if ((int64_t)E <= T + X + 6) return GZ_CHK_C8_END_LOW;	if ((int64_t)E < T + X + 6) return GZ_CHK_C8_END_LOW;
+d2c3-end-high-geq	core/tree/checks.c	if ((int64_t)E > T + cond->funding_deadline_blocks	if ((int64_t)E >= T + cond->funding_deadline_blocks
+d2c3-end-high-no-s	core/tree/checks.c	+ X + lstock_delay + 6)	+ X + 6)
+d2c3-no-tip	core/tree/checks.c	if (tip == 0) return GZ_CHK_C8_END_LOW;	
+d2c2-funding-no-reserve	core/tree/shape.c	        channel += reserve;\n	\n
+d2c2-params-interim	core/tree/checks.c	gz_tree_params_profile(o, n, d2 ? GZ_TREE_PROFILE_D2 : GZ_TREE_PROFILE_INTERIM, &prm)	gz_tree_params_profile(o, n, GZ_TREE_PROFILE_INTERIM, &prm)
+d2c3-interim-window	core/tree/checks.c	    if (d2) {\n        /* Design 2: E is the payouts' lock time	    if (0) {\n        /* Design 2: E is the payouts' lock time
+# --- G1 (DESIGN-2-BUILD.md 4.1): the design-2 tier and digest
+g1-c6-nodes-only	core/tree/checks.c	p->tier_sizes[0] != (uint32_t)t->n_nodes + (d2 ? in->payouts_out->n : 0u)	p->tier_sizes[0] != (uint32_t)t->n_nodes
+g1-c7-nodes-only	core/tree/checks.c	    if (!d2)\n        gz_tree_digest(t, o->chain	    if (1)\n        gz_tree_digest(t, o->chain
+g1-digest-no-payouts	core/tree/model.c	for (j = 0; j < ps->n; j++) {	for (j = 0; j < 0; j++) {
+g1-digest-count	core/tree/model.c	w_u32(&s, (uint32_t)t->n_nodes + ps->n);	w_u32(&s, (uint32_t)t->n_nodes);
+g1-digest-index	core/tree/model.c	w_u32(&s, (uint32_t)t->n_nodes + j);	w_u32(&s, j);
+g1-digest-signer-count	core/tree/model.c	w_u16(&s, 1 + (uint32_t)p->count);	w_u16(&s, (uint32_t)p->count);
+g1-digest-no-host	core/tree/model.c	        w_u16(&s, 0);                           /* the host */\n        for (k = 0; k < p->count; k++)	        for (k = 0; k < p->count; k++)
+g1-digest-tweak	core/tree/model.c	tr_sha256_write(&s, p->tweak, 32);	tr_sha256_write(&s, p->internal, 32);
+g1-digest-tx-ignored	core/tree/model.c	if (gz_payout_tx(ps, p, scripts, buf, cap, &len, txid, sighash) != GZ_PAYOUT_OK) return 0;	(void)gz_payout_tx(ps, p, scripts, buf, cap, &len, txid, sighash);
+g1-digest-members-unchecked	core/tree/model.c	ps->n > GZ_PAYOUT_MAX || ps->n_members != t->n_members) return 0;	ps->n > GZ_PAYOUT_MAX) return 0;
+# untested g1-c7-digest-fail-closed: checks.c's refusal when gz_tree_d2_digest fails is reached only if a payout's bytes cannot be made after C2 rebuilt and checked them with the same scripts; kept fail-closed
+
+# --- gate.c: the zero-balance gate (safety-rule.md 12); every condition of the profile and the decision
+gate-p2a-script	core/tree/gate.c	0x4e, 0x73};	0x4e, 0x74};
+gate-p2tr-len	core/tree/gate.c	return len == 34 && script[0] == 0x51	return len >= 34 && script[0] == 0x51
+gate-p2tr-version	core/tree/gate.c	len == 34 && script[0] == 0x51 && script[1]	len == 34 && script[1]
+gate-p2tr-push	core/tree/gate.c	script[1] == 0x20 && tr_eq(script + 2	tr_eq(script + 2
+gate-agg-fails-passes	core/tree/gate.c	        return 0;\n    return is_p2tr(script, len, key);	        return 1;\n    return is_p2tr(script, len, key);
+gate-kickoff-height	core/tree/gate.c	(2 * (int64_t)j - 1)	(2 * (int64_t)j + 1)
+gate-leaf-height	core/tree/gate.c	* 2 * ((int64_t)j - 1)	* 2 * ((int64_t)j)
+gate-height-zero	core/tree/gate.c	if (h[k] <= 0) continue;	if (h[k] < 0) continue;
+gate-one-height	core/tree/gate.c	for (k = 0; k < 2; k++)	for (k = 0; k < 1; k++)
+gate-cltv-op	core/tree/gate.c	tr_timelock_leaf((uint32_t)h[k], 0xb1,	tr_timelock_leaf((uint32_t)h[k], 0xb2,
+gate-leaf-height-ignored	core/tree/gate.c	if (signers_output(in, keys, n, leaf, script, len)) return 1;	if (signers_output(in, keys, n, leaf, script, len)) return k == 0;
+gate-lstock-default	core/tree/gate.c	in->lstock_csv ? in->lstock_csv : GZ_TREE_LSTOCK_DEFAULT	in->lstock_csv
+gate-spare-op	core/tree/gate.c	GZ_TREE_LSTOCK_DEFAULT, 0xb2,	GZ_TREE_LSTOCK_DEFAULT, 0xb1,
+gate-spare-per-node	core/tree/gate.c	        spare_seen = 0;\n	        spare_seen = 1;\n
+gate-leaves-parse	core/tree/gate.c	if (!gz_tx_parse(n->tx, n->tx_len, &info)) return 0;	if (!gz_tx_parse(n->tx, n->tx_len, &info)) return 1;
+gate-leaves-skip-spent-none	core/tree/gate.c	if (spent[i] >> o & 1u) continue;	if ((void)spent, 0) continue;
+gate-leaves-skip-spent-all	core/tree/gate.c	if (spent[i] >> o & 1u) continue;	if ((void)spent, 1) continue;
+gate-leaves-output	core/tree/gate.c	if (!gz_tx_output(n->tx, n->tx_len, &info, o, &amount, &script, &len)) return 0;	if (!gz_tx_output(n->tx, n->tx_len, &info, o, &amount, &script, &len)) return 1;
+gate-anchor-len	core/tree/gate.c	if (len == 4 && tr_eq(script, P2A_SCRIPT, 4))	if (tr_eq(script, P2A_SCRIPT, 4))
+gate-anchor-amount	core/tree/gate.c	if (amount != GZ_TREE_ANCHOR_SAT) return 0;	if (0) return 0;
+gate-channel-keypath	core/tree/gate.c	if (signers_output(in, keys, n, NULL, script, len)) continue;	if (0) continue;
+gate-spare-any-node	core/tree/gate.c	if (n->count == 1 && !spare_seen &&	if (!spare_seen &&
+gate-spare-many	core/tree/gate.c	if (n->count == 1 && !spare_seen &&	if ((void)spare_seen, n->count == 1 &&
+gate-spare-mark	core/tree/gate.c	                spare_seen = 1;\n	
+gate-unknown-output	core/tree/gate.c	            return 0;\n        }\n    }\n    return 1;	            continue;\n        }\n    }\n    return 1;
+gate-arg-in	core/tree/gate.c	if (!in || !in->t ||	if (!in->t ||
+gate-arg-t	core/tree/gate.c	!in || !in->t || !in->participants	!in || !in->participants
+gate-arg-participants	core/tree/gate.c	|| !in->participants || !in->funding_txid	|| !in->funding_txid
+gate-arg-funding	core/tree/gate.c	|| !in->funding_txid || !in->crypto	|| !in->crypto
+gate-arg-crypto	core/tree/gate.c	|| !in->crypto || !in->crypto->agg_tweak)	|| !in->crypto->agg_tweak)
+gate-arg-agg	core/tree/gate.c	|| !in->crypto || !in->crypto->agg_tweak)	|| !in->crypto)
+gate-nodes-min	core/tree/gate.c	if (t->n_nodes < 2 ||	if (t->n_nodes < 1 ||
+gate-nodes-max	core/tree/gate.c	|| t->n_nodes > GZ_TREE_MAX_NODES ||	||
+gate-nodes-loop	core/tree/gate.c	for (i = 0; i < t->n_nodes && i < GZ_TREE_MAX_NODES; i++) {	for (i = 0; i < t->n_nodes; i++) {
+gate-members-min	core/tree/gate.c	|| t->n_members < 1 ||	||
+gate-members-max	core/tree/gate.c	|| t->n_members > GZ_TREE_MAX_MEMBERS\n	\n
+gate-participants	core/tree/gate.c	\n        || in->n_participants != (size_t)t->n_members + 1)	)
+gate-txlen	core/tree/gate.c	if (n->tx_len > GZ_TREE_MAX_TX || !gz_tx_parse	if (!gz_tx_parse
+gate-one-input	core/tree/gate.c	|| info.n_in != 1\n	|| info.n_in < 1\n
+gate-outputs-max	core/tree/gate.c	            || info.n_out > GZ_TREE_MAX_OUTPUTS || info.version	            || info.version
+gate-version	core/tree/gate.c	|| info.version != GZ_TREE_TX_VERSION ||	||
+gate-locktime	core/tree/gate.c	|| info.locktime != 0)\n            return GZ_PROFILE_UNKNOWN;	)\n            return GZ_PROFILE_UNKNOWN;
+gate-scriptsig	core/tree/gate.c	|| sl != 0) return GZ_PROFILE_UNKNOWN;	) return GZ_PROFILE_UNKNOWN;
+gate-txid	core/tree/gate.c	        if (!tr_eq(txid, n->txid, 32)) return GZ_PROFILE_UNKNOWN;\n	
+gate-count-min	core/tree/gate.c	if (n->count < 1 || n->first	if (n->first
+gate-first-max	core/tree/gate.c	|| n->first >= t->n_members ||	||
+gate-count-max	core/tree/gate.c	|| n->count > t->n_members - n->first) return	|| 0) return
+gate-sequence	core/tree/gate.c	        if (seq != 1) design2 = 0;\n	
+gate-root-funding-txid	core/tree/gate.c	if (!tr_eq(op, in->funding_txid, 32) || vout != in->funding_vout)	if (vout != in->funding_vout)
+gate-root-funding-vout	core/tree/gate.c	|| vout != in->funding_vout) return	|| 0) return
+gate-parent-none	core/tree/gate.c	        if (j == i) return GZ_PROFILE_UNKNOWN;\n	        if (j == i) j = 0;\n
+gate-parent-search-root	core/tree/gate.c	for (j = 0; j < i && !tr_eq(op, t->node[j].txid, 32); j++) {}	for (j = 0; j < i && 0; j++) {}
+gate-parent-output	core/tree/gate.c	|| !gz_tx_output(p->tx, p->tx_len, &pinfo, vout, &amount, &script, &len)\n	|| !gz_tx_output(p->tx, p->tx_len, &pinfo, 0, &amount, &script, &len)\n
+gate-spent-twice	core/tree/gate.c	\n            || (spent[j] >> vout & 1u))\n	)\n
+gate-spent-mark	core/tree/gate.c	        spent[j] = (uint16_t)(spent[j] | 1u << vout);\n	
+gate-depth	core/tree/gate.c	depth[i] = (uint16_t)(depth[j] + 1u);	depth[i] = (uint16_t)(depth[j] + 2u);
+gate-interim-sticky	core/tree/gate.c	if (interim) interim = host_timeout_output	interim = host_timeout_output
+gate-design2-sticky	core/tree/gate.c	if (design2) design2 = signers_output	design2 = signers_output
+gate-interim-payouts	core/tree/gate.c	return in->n_payouts == 0 ? GZ_PROFILE_INTERIM	return 1 ? GZ_PROFILE_INTERIM
+gate-design2-flag	core/tree/gate.c	    if (!design2) return GZ_PROFILE_UNKNOWN;\n	
+gate-design2-leaves	core/tree/gate.c	    if (!design2_leaves(in, (const uint8_t(*)[33])keys, spent)) return GZ_PROFILE_UNKNOWN;\n	    if (0 && !design2_leaves(in, (const uint8_t(*)[33])keys, spent)) return GZ_PROFILE_UNKNOWN;\n
+gate-payouts-none	core/tree/gate.c	if (in->n_payouts == 0 || !in->design2_payouts	if (!in->design2_payouts
+gate-payouts-no-verifier	core/tree/gate.c	|| !in->design2_payouts || in->design2_payouts(in->design2_ctx, t) != 1)	|| in->design2_payouts(in->design2_ctx, t) != 1)
+gate-payouts-verdict	core/tree/gate.c	in->design2_payouts(in->design2_ctx, t) != 1)	in->design2_payouts(in->design2_ctx, t) == 0)
+gate-decide-design2	core/tree/gate.c	if (profile == GZ_PROFILE_DESIGN2) return GZ_ZB_OK;	if (profile != GZ_PROFILE_UNKNOWN) return GZ_ZB_OK;
+gate-decide-held	core/tree/gate.c	if (owed_held > 0) return GZ_ZB_GATE_FAILED;	if (owed_held > 1) return GZ_ZB_GATE_FAILED;
+gate-decide-held-refused	core/tree/gate.c	if (owed_held > 0) return GZ_ZB_GATE_FAILED;	if (owed_held > 0) return GZ_ZB_REFUSED;
+gate-decide-new	core/tree/gate.c	if (owed_new > 0) return GZ_ZB_REFUSED;	if (owed_new > 1) return GZ_ZB_REFUSED;
+gate-check-null-profile	core/tree/gate.c	    if (profile) *profile = p;\n	    *profile = p;\n
+zb-credit-ignored	core/tree/checks.c	gz_tree_zb_check(&zb, 0, in->opening_credit_sat, &profile)	gz_tree_zb_check(&zb, 0, 0, &profile)
+zb-profile-ok	core/tree/checks.c	    v->profile = (uint8_t)profile;\n    v->own_member = own;	    v->own_member = own;
+zb-profile-refused	core/tree/checks.c	        v->profile = (uint8_t)profile;\n        fail(v, GZ_CHK_ZB_BALANCE	        fail(v, GZ_CHK_ZB_BALANCE
+zb-end-height	core/tree/checks.c	    zb.end_height = p->end_height;\n	
+zb-funding	core/tree/checks.c	    zb.funding_txid = p->funding_txid;\n	
+zb-at	core/tree/checks.c	fail(v, GZ_CHK_ZB_BALANCE, (int32_t)own);	fail(v, GZ_CHK_ZB_BALANCE, -1);
+zb-name	core/tree/checks.c	"zb_balance\\0"	"zb_balanc\\0"
+# equivalent gate-height-zero: a height of 0 builds the leaf <0> CLTV DROP <host> CHECKSIG, which no builder makes; with it the node is neither INTERIM nor design 2 either way, so the profile is refused alike
+# equivalent gate-leaves-parse: design2_leaves runs only after every node parsed in the main loop: the parse cannot fail here
+# equivalent gate-leaves-output: o is below info.n_out of the same parse: gz_tx_output cannot fail here
+# equivalent gate-members-min: no node's signer run fits in 0 members (first >= n_members), so the profile is UNKNOWN both ways
+# equivalent gate-txlen: a memory-safety bound: gz_tx_parse refuses every length but the transaction's exact one, and a tree transaction is at most GZ_TREE_MAX_TX bytes
+# equivalent gate-first-max: in the Release mutation build a run past the members reads key slots no output carries (uninitialised, or past keys[]), so the profile is UNKNOWN both ways; test_tree_gate bounds() asserts UNKNOWN for first 5 and first 256 (just past keys[], a read sanitizer builds would flag)
+# equivalent gate-nodes-loop: a second guard: the check before the loop already returns UNKNOWN for n_nodes > GZ_TREE_MAX_NODES (gate-nodes-max is killed), so the loop bound never stops it
+# equivalent gate-count-max: as gate-first-max
+c4-held-tree-skip	core/tree/gate.c	    for (i = 0; i < t->n_nodes; i++)\n        if (!held_equal(h, i, t->node[i].tx, t->node[i].tx_len)) return 0;\n    /* the payouts, as many as held */	    /* the payouts, as many as held */
+c4-held-count	core/tree/gate.c	if (h->n_held != (size_t)t->n_nodes + ps->n ||	if (h->n_held < (size_t)t->n_nodes + ps->n ||
+c4-held-payout-bytes	core/tree/gate.c	if (!held_equal(h, (size_t)t->n_nodes + i, h->buf, len)) return 0;	(void)0;
+c4-held-scripts	core/tree/gate.c	    if (gz_tree_d2_scripts((const uint8_t(*)[34])h->scripts,	    if (0 && gz_tree_d2_scripts((const uint8_t(*)[34])h->scripts,
+c4-held-equal-len	core/tree/gate.c	h->held_len[i] == len && tr_eq(	tr_eq(
+c4-adapter-tree	core/tree/gate.c	    for (i = 0; i < t->n_nodes; i++)\n        if (!held_equal(h, i, t->node[i].tx, t->node[i].tx_len)) return 0;\n    return gz_tree_held_d2_check(h);	    return gz_tree_held_d2_check(h);
+c4-signing-verifier	core/tree/checks.c	        zb.design2_payouts = d2_payouts_checked;	        (void)0;
+c4-signing-npayouts	core/tree/checks.c	        zb.n_payouts = in->payouts_out->n;	        zb.n_payouts = 0;
+c4-signing-c2-flag	core/tree/checks.c	        c2ok.c2_passed = 1;                                                  /* C2 passed for t */	        (void)0;
