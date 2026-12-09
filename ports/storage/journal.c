@@ -432,7 +432,7 @@ int gz_journal_type_known(uint32_t type)
          * core/exit writes, and the composite's exit_destination and exit_hold (P5 step 5). The others of those
          * areas (coin_reserved, fee_child, bundle_written, exit_dest_returned, response_sent) stay unknown until
          * something writes them. */
-        0x00070002, 0x00070004, 0x00070006, 0x0007000c, 0x00070010, 0x00070012, 0x00070014, 0x00070016, 0x0007001a, 0x00080002,
+        0x00070002, 0x00070004, 0x00070006, 0x0007000c, 0x00070010, 0x00070012, 0x00070014, 0x00070016, 0x00070024, 0x00080002,
         /* Local API (journal.md 9, area 0x000d): the Slice 1 rows (#55 writes local_ids, pause and the
          * signing setting; #51's API the rest). */
         0x000d0002, 0x000d0004, 0x000d0006, 0x000d0008, 0x000d000a, 0x000d000c, 0x000d000e, 0x000d0010,

@@ -546,6 +546,10 @@ target_link_libraries(test_journal_crash PRIVATE gazpacho_node_test) # the compo
 gz_add_test(journal_fuzz  tests/journal/test_journal_fuzz.c  gazpacho_journal_testfs 100000 1)
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
+  # No two record types share a journal code: spec/journal.md's registry, every record constant in the
+  # sources and the journal's known-type list (exit_hold first took payouts_held's 0x0007001a).
+  add_test(NAME journal_record_codes
+    COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/journal/record_codes.py ${CMAKE_CURRENT_SOURCE_DIR})
   # 10,000 random journals against the independent reader written from the spec.
   add_test(NAME journal_crosscheck
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/journal/crosscheck.py
