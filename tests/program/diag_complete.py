@@ -33,17 +33,36 @@ path:
      every member, equal in number to the key port's own count (the test
      build's "diag-keyport" line, counted in the port's body);
   7. no seq repeats, every cause and corr resolves, nothing dropped.
+
+The same run is DG-T2's scan (8.3) on a signing scenario. The run uses its
+own random passphrase. Every process writes every secret it handles to its
+own --test-secrets-out pipe, read here into memory only. The host also
+writes the planted controls, and its local socket is used before the stop
+to read the trace in full, follow a chain, and make a redacted and a full
+export. No secret, in any form diag_secrets.py tries (whole, by 8-byte
+window, by three words), is in any trace, output, API answer or export file,
+or in the raw bytes of any file of the run (the bitcoind folder aside). The
+controls are found in the host's trace, so the scan sees what it looks for,
+and the members' secrets include the signing round's.
 """
 import collections
+import json
 import os
+import secrets as pysecrets
 import shutil
 import signal
 import sys
+import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from gzp_harness import Checks, kill_all, peer_id  # noqa: E402
+import gzp_harness  # noqa: E402
+from gzp_harness import Checks, Proc, free_port, kill_all, peer_id  # noqa: E402
+# DG-T2: this run's own random passphrase (the shared one is plain words, whose
+# 8-byte windows are ordinary log text), set before any process or file uses it.
+gzp_harness.TEST_PASSPHRASE = "gzp-" + pysecrets.token_urlsafe(30)
 import diag_trace  # noqa: E402
+import diag_secrets  # noqa: E402
 import lobby  # noqa: E402
 import slice1  # noqa: E402
 from lobby import started, state  # noqa: E402
@@ -54,6 +73,46 @@ lobby.check = check
 slice1.check = check
 DIAG = "--diagnostics=on"
 TICK = ("--test-sign-tick-ms", "100")
+
+
+class ScanWorld(slice1.ChainWorld):
+    """ChainWorld with every process's secrets read from its own pipe, the host's
+    planted controls, and the host's local socket (its interface on a free port)."""
+
+    def __init__(self, exe, work, name, rt):
+        super().__init__(exe, work, name, rt)
+        self.secrets = []
+        self.readers = []
+
+    def args(self, who, role):
+        a = super().args(who, role)
+        if role == "host":
+            a = [x for x in a if x != "--no-interface"] + ["--interface-port", str(free_port()),
+                                                            "--test-diag-plant"]
+        return a
+
+    def _start(self, who, role, extra):
+        self.runs[who] = self.runs.get(who, 0) + 1
+        rfd, wfd = os.pipe()
+        os.set_inheritable(wfd, True)
+        p = Proc("%s-%d" % (who, self.runs[who]), self.args(who, role) + list(extra) +
+                 ["--test-secrets-out", str(wfd)], self.logs, stdin=True, pass_fds=(wfd,))
+        os.close(wfd)
+        t = threading.Thread(target=self._read, args=(rfd, who), daemon=True)
+        t.start()
+        self.readers.append(t)
+        self.procs.append(p)
+        return p
+
+    def _read(self, rfd, who):
+        buf = b""
+        with os.fdopen(rfd, "rb") as f:
+            for chunk in iter(lambda: f.read(65536), b""):
+                buf += chunk
+        for line in buf.decode().splitlines():
+            parts = line.split(" ")
+            if len(parts) == 3 and parts[0] == "secret":
+                self.secrets.append((who, parts[1], bytes.fromhex(parts[2])))
 
 
 def run_ids(entries):
@@ -104,8 +163,12 @@ def main():
         return 77
     shutil.rmtree(work, ignore_errors=True)
     os.makedirs(work)
+    runtime = os.path.join(work, "runtime")
+    os.makedirs(runtime, mode=0o700)
+    os.environ["XDG_RUNTIME_DIR"] = runtime   # the host's socket token goes here
     rt = slice1.Regtest(bindir, work)
-    w = slice1.ChainWorld(exe, work, "case", rt)
+    w = ScanWorld(exe, work, "case", rt)
+    api_texts, api_raws = [], []
     try:
         start_height = int(rt.cli("getblockcount"))
         addr = w.host_address()
@@ -130,6 +193,27 @@ def main():
         check(txid is not None, "the host broadcasts the funding")
         procs = [h] + [ms[n] for n in names]
         check(slice1.bury(rt, procs, t), "the funding is buried and every party goes Live")
+        # DG-T2: what the host's local socket gives out, kept for the scan
+        hdir = os.path.join(work, "case", "host")
+        ce, xe = diag_trace.socket_call(hdir, runtime, "GET", "/diagnostics/entries?level=full&limit=200")
+        check(ce == 200 and xe.get("entries"), "the host's full entries over its socket (%s)" % ce)
+        api_texts.append(("api entries", json.dumps(xe)))
+        cb, xb = diag_trace.socket_call(hdir, runtime, "GET", "/diagnostics/entries?level=full&type=chain.broadcast")
+        corr = next((e["corr"] for e in xb.get("entries", [])), None)
+        api_texts.append(("api broadcasts", json.dumps(xb)))
+        cc, xc = diag_trace.socket_call(hdir, runtime, "GET", "/diagnostics/chains/%s?level=full" % corr)
+        check(cb == 200 and corr is not None and cc == 200 and
+              any(e["type"] == "chain.broadcast" for e in xc.get("entries", [])),
+              "the funding broadcast's chain over the socket (%s %s %s)" % (cb, corr, cc))
+        api_texts.append(("api chain", json.dumps(xc)))
+        for level, body in (("redacted", {"level": "redacted"}), ("full", {"level": "full", "confirm_level": "full"})):
+            cx, xx = diag_trace.socket_call(hdir, runtime, "POST", "/diagnostics/exports", body)
+            cr, _, raw = diag_trace.socket_raw(hdir, runtime, "/diagnostics/exports/%s/file" % xx.get("export_id"))
+            lines = diag_trace.export_lines(raw) if cr == 200 else []
+            check(cx == 202 and cr == 200 and len(lines) > 1,
+                  "a %s export made and taken over the socket (%s %s, %d lines)" % (level, cx, cr, len(lines)))
+            api_texts.append(("%s export" % level, "\n".join(json.dumps(x) for x in lines)))
+            api_raws.append(("%s export file" % level, raw))
         time.sleep(1.5)
         for p in procs:
             p.p.send_signal(signal.SIGTERM)
@@ -202,11 +286,51 @@ def main():
         check(accepted and not (accepted - on_chain),
               "chain: every broadcast answered accepted is on the chain (%d; missing %s)" %
               (len(accepted), sorted(accepted - on_chain)[:3]))
+        scan_secrets(w, work, exe, traces, api_texts, api_raws)
     finally:
         w.stop()
         kill_all(w.procs)
         rt.stop()
     return check.result("program_diag_complete", work)
+
+
+def scan_secrets(w, work, exe, traces, api_texts, api_raws):
+    """DG-T2 on this run (diag_secrets.py's forms and windows)."""
+    for t in w.readers:
+        t.join(10)
+    kinds = collections.defaultdict(set)
+    for who, k, _ in w.secrets:
+        kinds[who].add(k)
+    check({"passphrase", "seed", "dsk", "transport_key", "host_key", "planted"} <= kinds["host"],
+          "secrets: the host reported its secrets (%s)" % sorted(kinds["host"]))
+    for n in ("m1", "m2", "m3"):
+        check({"passphrase", "seed", "lobby_key", "random_secret"} <= kinds[n],
+              "secrets: %s reported its secrets, the signing round's included (%s)" % (n, sorted(kinds[n])))
+    words = [(k, v.decode()) for _, k, v in w.secrets if k == "words"]
+    planted = [v for _, k, v in w.secrets if k == "planted"]
+    others = sorted({(k, v) for _, k, v in w.secrets if k not in ("planted", "words")})
+    others.append(("passphrase_text", gzp_harness.TEST_PASSPHRASE.encode()))
+    texts = [("%s trace" % n, "\n".join(json.dumps(e) for e in entries)) for n, (entries, _, _) in traces.items()]
+    texts += [("%s output" % p.name, "\n".join(p.lines)) for p in w.procs]
+    texts += api_texts
+    raws = list(api_raws)
+    for d, dirs, ns in os.walk(work):
+        if os.path.abspath(d) == os.path.abspath(work):
+            dirs[:] = [x for x in dirs if x != "bitcoind"]   # the node's own folder: not ours
+        for n in ns:
+            pth = os.path.join(d, n)
+            try:
+                with open(pth, "rb") as f:
+                    raws.append((os.path.relpath(pth, work), f.read()))
+            except OSError:
+                pass
+    ph = diag_secrets.scan([("planted", v) for v in planted], [], texts, [])
+    check(len(planted) == 1 and ("host trace", "planted") in ph,
+          "secrets: the planted control is found in the host's trace (%s)" % ph)
+    hits = diag_secrets.scan(others, words, texts, raws)
+    check(not hits, "secrets: none in any form or 8-byte window, in traces, outputs, API answers, exports or raw "
+          "files (%d secrets, %d texts, %d files; hits %s)" % (len(others) + len(words), len(texts), len(raws),
+                                                            hits[:10]))
 
 
 if __name__ == "__main__":
