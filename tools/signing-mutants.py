@@ -117,6 +117,8 @@ RULES = {
     "REPLAY_UNHELD_UNFINISHED": ("x->state = GZ_SIGN_ROUND_UNFINISHED;", "x->state = GZ_SIGN_ROUND_FREE;"),
     "EVICTED_ABANDONED": ("x->state = GZ_SIGN_ROUND_ABANDONED;", "x->state = GZ_SIGN_ROUND_COMPLETE;"),
     "DEAD_LEAVES_C7": ("if (state == GZ_SIGN_ROUND_DEAD) drop_exposure(e, round_id);", ""),
+    # the hostile suite's fund_late: funded, not live leaves C7 as Dead does (safety-rule.md section 2)
+    "NOT_LIVE_LEAVES_C7": ("if (state == GZ_SIGN_ROUND_NOT_LIVE) drop_exposure(e, round_id);", ""),
     "FAILED_START_WIPES": ("return fail_engine(e, em.st); }", "return em.st; }"),
     "REPLAY_REVIVES": ("if (!e->cfg.host && r->state == GZ_SIGN_ROUND_UNFINISHED) r->state = GZ_SIGN_ROUND_ACTIVE;", ""),
     # P4.3 (notes/p4-3-signing-changes.md): keys through the hook, outcomes, the check and its attempts,
