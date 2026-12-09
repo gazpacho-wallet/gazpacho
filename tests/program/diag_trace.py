@@ -87,6 +87,7 @@ from gzp_harness import (TEST_PASSPHRASE, Checks, Proc, dump_journal, kill_all, 
                          peer_id, unlock_args)
 
 check = Checks()
+JOIN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tools", "diag-join.py")
 PINGS = 25
 COMMON = ["--no-chain", "--no-interface", "--handshake-ms", "3000", "--recv-ms", "3000", "--send-ms", "3000",
           "--reconnect-ms", "100", "--max-per-address", "0", "--test-pings", str(PINGS), "--test-ping-ms", "40"]
@@ -600,6 +601,28 @@ def main():
         check_between("m1", [m1], m1id, "host", [host], hid, 6)
         check_between("host", [host], hid, "m2", [m2, m2b], m2id, 40)
         check_between("m2", [m2, m2b], m2id, "host", [host], hid, 40)
+        # DG-6: tools/diag-join.py joins the host's and m1's traces by digest, exactly as their
+        # transport frame logs say the messages passed between them.
+        jdir = os.path.join(work, "join")
+        os.makedirs(jdir, exist_ok=True)
+        for jn, je in (("host.jsonl", hentries), ("m1.jsonl", m1entries)):
+            with open(os.path.join(jdir, jn), "w") as f:
+                f.write("".join("diag-entry " + json.dumps(e) + "\n" for e in je))
+        jr = subprocess.run([sys.executable, "-I", JOIN, "--json", os.path.join(jdir, "host.jsonl"),
+                             os.path.join(jdir, "m1.jsonl")], capture_output=True, text=True, timeout=60)
+        jo = json.loads(jr.stdout) if jr.returncode == 0 else {}
+        want_pairs = (collections.Counter(g for d, peer, _, g in frame_log(host) if d == "out" and peer == m1id) &
+                      collections.Counter(g for d, peer, _, g in frame_log(m1) if d == "in" and peer == hid)) + \
+                     (collections.Counter(g for d, peer, _, g in frame_log(m1) if d == "out" and peer == hid) &
+                      collections.Counter(g for d, peer, _, g in frame_log(host) if d == "in" and peer == m1id))
+        got_pairs = collections.Counter(p["digest"] for p in jo.get("pairs", []))
+        to_m2 = sum(1 for d, peer, _, g in frame_log(host) if d == "out" and peer == m2id)
+        check(jr.returncode == 0 and sum(want_pairs.values()) > 0 and got_pairs == want_pairs and
+              all(p["out"].split(" ")[0].split("#")[0] != p["in"].split(" ")[0].split("#")[0] for p in jo["pairs"]) and
+              jo.get("unpaired_out", 0) >= to_m2 > 0,
+              "diag-join: host and m1 joined by digest exactly as their frame logs say (%d pairs, want %d; "
+              "%s unpaired out, at least the %d to m2; %s)" % (sum(got_pairs.values()), sum(want_pairs.values()),
+                                                              jo.get("unpaired_out"), to_m2, jr.stderr.strip()[:200]))
         check(len(hrun) == 1, "host: one run so far")
         if hrun:
             check_files("host", hentries, hrun[0], host)
@@ -857,6 +880,14 @@ def main():
               {f for f in os.listdir("/tmp") if "diagnostics" in f or f.startswith("exp_")} == tmp_before,
               "export: no file appeared in the data folder, the runtime folder or /tmp")
         lines1 = export_lines(raw1) if cr == 200 else []
+        # DG-6: a redacted export's digests are pseudonyms of that export: diag-join refuses it.
+        rx_path = os.path.join(work, "join", "redacted.jsonl.gz")
+        with open(rx_path, "wb") as f:
+            f.write(raw1)
+        jr2 = subprocess.run([sys.executable, "-I", JOIN, rx_path, os.path.join(work, "join", "m1.jsonl")],
+                             capture_output=True, text=True, timeout=60)
+        check(jr2.returncode == 1 and "redacted export" in jr2.stderr and not jr2.stdout,
+              "diag-join: a redacted export is refused, nothing joined (%s %s)" % (jr2.returncode, jr2.stderr.strip()))
         man, ents1 = (lines1[0], lines1[1:]) if lines1 else ({}, [])
         check(man.get("manifest") == 1 and man.get("level") == "redacted" and
               re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(man.get("date", ""))) and "from_ms" not in man and
