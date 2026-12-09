@@ -73,3 +73,19 @@ m38d-pin-not-replayed ## core/tower/engine.c ## e->b[bi].pinned = r->kind == GZ_
 m39-damage-cuts-the-rest ## program/tower/twstore.c ##             if (f == 0) break; ##             if (f >= 0) break;
 m40-used-not-persisted ## core/tower/engine.c ##         rec.used = s->used; ##         rec.used = 0;
 m41-rung0-lock-allowed ## core/tower/blob.c ## (k == 0 && lock != 0) ||  ## 
+# the wire format (3.4, TB-S1)
+w01-required-not-checked ## core/tower/wire.c ## if ((m->has & req) != req) return GZ_TWW_E_MISSING;\n    return GZ_TWW_OK; ## return GZ_TWW_OK;
+w02-record-size-not-checked ## core/tower/wire.c ## if (n < d->min || n > d->max) return GZ_TWW_E_RECORDS;\n        take ## if (0) return GZ_TWW_E_RECORDS;\n        take
+w03-order-not-checked ## core/tower/wire.c ## if (!first && type <= prev) return GZ_TWW_E_RECORDS;\n        first = 0;\n        prev = type;\n        if (n > len - off) ## if (0 && !first && type <= prev) return GZ_TWW_E_RECORDS;\n        first = 0;\n        prev = type;\n        if (n > len - off)
+w04-unknown-even-record-skipped ## core/tower/wire.c ## if (!(type & 1)) return GZ_TWW_E_RECORDS;\n            off += (size_t)n;\n            continue;\n        }\n        if (n < d->min ## off += (size_t)n;\n            continue;\n        }\n        if (n < d->min
+w05-non-minimal-bigsize ## core/tower/wire.c ## if (bs_len(x) != n) return -1; ## (void)0;
+w06-protocol-not-checked ## core/tower/wire.c ## return len >= GZ_TWW_HDR && get_be(in, 2) == GZ_TWW_TYPE && !memcmp(in + 2, PROTO, 4); ## return len >= GZ_TWW_HDR && get_be(in, 2) == GZ_TWW_TYPE;
+w07-unknown-even-kind-ignored ## core/tower/wire.c ## return (m->kind & 1) ? GZ_TWW_IGNORE : GZ_TWW_E_KIND; ## return GZ_TWW_IGNORE;
+w08-part-out-of-order ## core/tower/wire.c ## memcmp(r->transfer_id, p.tid, 32) || p.index != r->next || ## memcmp(r->transfer_id, p.tid, 32) ||
+w09-part-id-not-checked ## core/tower/wire.c ## if (r->have != r->total || memcmp(tid, r->transfer_id, 32)) return GZ_TWW_E_RECORDS; ## if (r->have != r->total) return GZ_TWW_E_RECORDS;
+w10-part-short-data ## core/tower/wire.c ## if (p.data_len != want) return GZ_TWW_E_RECORDS; ## (void)want;
+w11-whole-between-parts ## core/tower/wire.c ## if (r->open) return GZ_TWW_E_RECORDS;      /* parts of one transfer go back to back */ ## (void)0;
+w12-part-count-not-checked ## core/tower/wire.c ## p.count != (p.total + GZ_TWW_PART_DATA - 1) / GZ_TWW_PART_DATA || ## 
+w13-part-inner-kind-2 ## core/tower/wire.c ## if (p.inner_kind == GZ_TWW_K_PART || p.total ## if (p.total
+w14-blobs-cap ## core/tower/wire.c ## if (count > GZ_TWW_BLOBS_MAX_COUNT) return -1; ## (void)0;
+w15-blobs-trailing ## core/tower/wire.c ## if (off != len) return -1;\n    off = 2; ## off = 2;

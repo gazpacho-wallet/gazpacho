@@ -2,7 +2,7 @@
 # docs/design-2026-12/TOWER-BUILD.md TB-L1 to TB-L6, TB-M4's pure half).
 # No input or output: libsodium for the AEADs and SHA-256, secp256k1 for
 # BIP 340. Outside gazpacho_core, which never links libsodium.
-add_library(gazpacho_tower STATIC crypto.c tx.c blob.c engine.c sched.c fbackup.c)
+add_library(gazpacho_tower STATIC crypto.c tx.c blob.c engine.c sched.c fbackup.c wire.c)
 set_target_properties(gazpacho_tower PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 target_include_directories(gazpacho_tower PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(gazpacho_tower PUBLIC secp256k1 gz_sodium)

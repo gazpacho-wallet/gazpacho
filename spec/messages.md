@@ -141,6 +141,7 @@ All factory messages use one Lightning message type: **52791** (0xce37).
 - Odd, so a node that does not know it ignores it (BOLT 1: "MUST ignore the received message") instead of closing the connection. A Gazpacho connection stays an ordinary Lightning connection.
 - Checked on 2026-11-11 against the bLIP 2 registry of custom types: not assigned (37913 belongs to bLIP 50, 63497 to 65535 to bLIP 17). Not checked against unregistered experiments **(open)**.
 - For peers that speak bLIP-56, the same messages can travel inside its `factory_piggyback` instead (section 10). Slice 1 does not use that.
+- The watchtower's messages are **not** factory messages: they use a type of their own, **47999** (0xbb7f), derived the same way from `SHA256("gazpacho tower message")`, with their own envelope, kinds and records (`watchtower.md` 3.4). Their parts follow section 5's rules, except that members send parts too (a state blob can exceed 65,535 bytes). Built on tentative owner decisions (2026-12-07).
 
 ## 4. The envelope
 

@@ -88,6 +88,7 @@ Portable documents needed: `transport.md` (profile, with the pinned-key rule and
 | Part | Value | Where specified |
 |---|---|---|
 | Message type | **52791** (0xce37), odd, in the custom range. Derived from `SHA256("gazpacho factory message")` | `messages.md` 3 |
+| Tower message type | **47999** (0xbb7f), odd, custom range, from `SHA256("gazpacho tower message")`; its own envelope (`67 7a 74 01`), kinds and records, the same TLV and parts rules, parts both ways up to 1 MiB. Not a factory message: a tower speaks only this type (draft, built on tentative owner decisions of 2026-12-07) | `watchtower.md` 3.4 |
 | `protocol` | 4 bytes `67 7a 66 01` ("gzf", 1). A fixed alias of the protocol and its major version; not a version that is negotiated, and not a security parameter (review 3, F28) | `messages.md` 4 |
 | `kind` | `u16`, odd/even as BOLT 1 message types: unknown even refused, unknown odd ignored | `messages.md` 4.1 |
 | `scope` | 32 bytes: the lobby identifier, which is the outer terms digest (the terms' fingerprint). All zero only in `hello` | `messages.md` 4, `terms.md` 6 |
@@ -302,6 +303,7 @@ Other fixed strings, which are plain SHA-256 inputs, not tags:
 | String | Use | Defined in |
 |---|---|---|
 | `gazpacho factory message` | Derivation of type 52791 (the number is what matters, not the string) | `messages.md` 3 |
+| `gazpacho tower message` | Derivation of the tower's message type 47999 (0xbb7f; the number is what matters). Built on tentative owner decisions (2026-12-07) | `watchtower.md` 3.4 |
 | `SuperScalar/1` | The shared protocol identifier, `SHA256("SuperScalar/1")` = `c3a082d0…c842f1`, also bLIP-56's `factory_protocol_id`. Decided (owner, 2026-11-12) | `messages.md` 10.3 |
 | `gazpacho keys` | The key purpose of every Gazpacho derived key: 254315617 = `SHA256("gazpacho keys")[0..4]` with the top bit cleared, at `m / 254315617' / net' / …` | `messages.md` 2 (member key); `docs/notes/contract-v2.md` section 13 |
 | `gazpacho feature bits` | One pick over 4-aligned blocks, giving the candidate bit pair 448/449 | `discovery.md` 2 |

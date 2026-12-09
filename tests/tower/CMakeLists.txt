@@ -1,10 +1,17 @@
 # The tower library's tests (TB-L1 to TB-L6, TB-M4's pure half).
-foreach(name tower_lib tower_engine tower_sched)
+foreach(name tower_lib tower_engine tower_sched tower_wire)
   add_executable(test_${name} test_${name}.c)
   target_link_libraries(test_${name} PRIVATE gazpacho_tower)
   target_compile_options(test_${name} PRIVATE ${GZ_NEW_CODE_WARNINGS})
   add_test(NAME ${name} COMMAND test_${name})
 endforeach()
+# The wire tables of watchtower.md 3.4 against the code's (TB-S1).
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_FOUND)
+  add_test(NAME tower_wire_spec
+    COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/wire_table.py
+            ${CMAKE_SOURCE_DIR}/spec/watchtower.md $<TARGET_FILE:test_tower_wire>)
+endif()
 # The durable store: a crash at every write and sync; compaction; the key file rule.
 add_executable(test_tower_store test_tower_store.c)
 target_link_libraries(test_tower_store PRIVATE gazpacho_tower_store)

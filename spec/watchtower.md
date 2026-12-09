@@ -2,7 +2,7 @@
 
 **Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.**
 
-**Specification draft 2.1, 2026-12-08. Not itself reviewed as a whole.** Draft 2 answers the two reviews of pull request #145 (A: H1, M1 to M4 and Lows; B: M1, M2 and Lows); each change names its finding. Draft 2.1 makes the spec edits E3, E5, E6 and E8 of the tower's build plan (`docs/design-2026-12/TOWER-BUILD.md` section 3, PR #163, reviewed by both reviewers): each is marked "(the build plan's E3)" and so on where it lands. The first tower code is built on this draft (`core/tower/`, `program/tower/`).
+**Specification draft 2.2, 2026-12-09. Not itself reviewed as a whole.** Draft 2.2 adds the wire format (3.4, the build plan's E1), the `backup_root` path (2.4, E2) and the attention codes (6, E4). Draft 2 answers the two reviews of pull request #145 (A: H1, M1 to M4 and Lows; B: M1, M2 and Lows); each change names its finding. Draft 2.1 makes the spec edits E3, E5, E6 and E8 of the tower's build plan (`docs/design-2026-12/TOWER-BUILD.md` section 3, PR #163, reviewed by both reviewers): each is marked "(the build plan's E3)" and so on where it lands. The first tower code is built on this draft (`core/tower/`, `program/tower/`).
 
 This document specifies Gazpacho's watchtower: what a tower is trusted with, what it stores, when it acts, how a member knows it is alive, how several towers and public or self-hosted towers fit, what a tower learns, how it limits abuse, who pays the fees of what it publishes, and what it cannot do. It rests on these owner decisions, all tentative as of 2026-12-07:
 
@@ -189,7 +189,85 @@ A **session** is a key the member draws at random for one tower and one factory 
 
 1 `quota_full`; 2 `too_large`; 3 `retention_too_long`; 4 `unknown_session`; 5 `bad_signature`; 6 `rate_limited`; 7 `different_blob`; 8 `wrong_network`; 9 `shutting_down`; 10 `retention_lowered`; 11 `wrong_size` (a state blob whose ciphertext is not the session's `state_blob_size` plus the 16-byte tag); 12 `bad_request`; 13 `not_found` (12 and 13: section 11, draft 2.1). A refused state blob leaves that state unprotected at that tower: for that state the tower does not count (5, 7.2).
 
-**Rationale.** The shape follows BOLT 13's draft (register, add/update appointment, accepted or rejected, delete, a signed receipt) [S], with Gazpacho's backup blobs and liveness added. Unlike the draft's `user_evidence` (`to_self_delay`), Gazpacho's tower cannot check the `send_by_delta` a blob relies on before a breach; the relative locks (2.2) carry the schedule instead, so no timing accountability is claimed (14). Message numbers, TLV encoding and vectors belong in `messages.md` once this draft is reviewed (WT-1).
+**Rationale.** The shape follows BOLT 13's draft (register, add/update appointment, accepted or rejected, delete, a signed receipt) [S], with Gazpacho's backup blobs and liveness added. Unlike the draft's `user_evidence` (`to_self_delay`), Gazpacho's tower cannot check the `send_by_delta` a blob relies on before a breach; the relative locks (2.2) carry the schedule instead, so no timing accountability is claimed (14). Message numbers and TLV encoding are 3.4; vectors are 16's (WT-1).
+
+### 3.4 The wire format (the build plan's E1, WT-1)
+
+Draft 2.2's addition (TB-S1). Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.
+
+**Connection.** BOLT 8 to the tower's pinned static key, then BOLT 1 `init` both ways. `networks` MUST hold exactly one chain hash, the network the party runs (signet, testnet4 or regtest); a party whose peer names another chain, several, or none closes the connection, and a tower never accepts the main chain's hash (this is the network check; `wrong_network`, reason 8, answers a `session_open` that names another network in its `network` record). After `init` the member sends requests and the tower answers each in order. Either side closes after 30 seconds of silence; there is no keep-alive.
+
+**The message type.** Every tower message is a Lightning message of type **47999** (0xbb7f): the first two bytes of `SHA256("gazpacho tower message")` are 0xbb7e, OR-ed with 0x8001 as `messages.md` 3 derived 52791, so it is odd and in the custom range, and a node that does not speak it ignores it. **Not yet checked** against the bLIP 2 registry (open, WT-1); it must be before release, as 52791 was (`PROTOCOL.md` 8).
+
+**The envelope.** The payload of a type-47999 message:
+
+| Offset | Field | Size | Rule |
+|---|---|---|---|
+| 0 | `protocol` | 4 | `67 7a 74 01` ("gzt" and 1). Anything else: closed |
+| 4 | `kind` | `u16` | The table below |
+| 6 | `records` | rest | A BOLT 1 TLV stream: types strictly increasing, BigSize type and length; an unknown even type refuses the message, an unknown odd type is ignored |
+
+A message is at most 65,535 bytes with its type, so `records` is at most 65,527 bytes. An unknown even `kind` is answered `tower_reject` with reason 12 `bad_request`; an unknown odd `kind` is ignored.
+
+**Kinds.**
+
+| Kind | Message | From | Required records | Optional records |
+|---|---|---|---|---|
+| 2 | `part` | either | 2, 4, 6, 8, 10, 12 below (parts) | — |
+| 16 | `tower_terms_request` | member | — | — |
+| 18 | `tower_terms` | tower | 36 `network`, 38 `max_blob`, 40 `max_blobs_per_session`, 42 `max_retention`, 44 `max_sessions_per_connection`, 46 `price` | — |
+| 20 | `session_open` | member | 2 `session`, 16 `state_blob_size`, 6 `signature`, 36 `network` | — |
+| 22 | `session_opened` | tower | 2 `session` | — |
+| 24 | `store` | member | 2 `session`, 4 `locator`, 6 `signature`, 8 `retain_until`, 10 `blob_kind`, 12 `blob` | — |
+| 26 | `stored` | tower | 4 `locator`, 8 `retain_until`, 10 `blob_kind`, 18 `start_height`, 20 `blob_hash`, 22 `tower_sig` | — |
+| 28 | `extend` | member | 2 `session`, 4 `locator`, 6 `signature`, 8 `retain_until` | — |
+| 30 | `delete` | member | 2 `session`, 4 `locator`, 6 `signature` | — |
+| 32 | `deleted` | tower | 4 `locator` | — |
+| 34 | `check` | member | 2 `session`, 4 `locator`, 6 `signature`, 14 `challenge` | — |
+| 36 | `checked` | tower | 4 `locator`, 14 `challenge`, 22 `tower_sig`, 24 `answer` | — |
+| 38 | `tower_status_request` | member | 2 `session`, 6 `signature`, 14 `challenge` | — |
+| 40 | `tower_status` | tower | 14 `challenge`, 22 `tower_sig`, 26 `tip_height`, 28 `tip_hash`, 30 `blob_count` | — |
+| 42 | `backup_read` | anyone | 4 `locator` | — |
+| 44 | `backup_blob` | tower | 4 `locator`, 50 `blobs` | — |
+| 46 | `tower_reject` | tower | 32 `reason`, 48 `request_kind` | 4 `locator`, 35 `text` |
+
+A `stored` answers `store` and `extend` alike; the member matches answers to requests by order. `backup_blob` with an empty `blobs` (count 0) is "none".
+
+**Records.** One type space for every kind; each record has one size, or a range.
+
+| Type | Name | Size | Meaning |
+|---|---|---|---|
+| 2 | `session` | 32 | The session's x-only public key (BIP 340) |
+| 4 | `locator` | 16 | 2.1, 2.4, 2.4.1 |
+| 6 | `signature` | 64 | The session's BIP 340 signature over the request's digest (3.2) |
+| 8 | `retain_until` | `u32` | 2.5 |
+| 10 | `blob_kind` | `u8` | 1 state blob, 2 backup blob |
+| 12 | `blob` | 1 to 1,048,000 | `encrypted_blob`; at most the tower's `max_blob` |
+| 14 | `challenge` | 32 | 6 |
+| 16 | `state_blob_size` | `u32` | 2.2 |
+| 18 | `start_height` | `u32` | 5 |
+| 20 | `blob_hash` | 32 | `SHA256(encrypted_blob)` |
+| 22 | `tower_sig` | 64 | The tower's BIP 340 signature (5, 6) |
+| 24 | `answer` | 32 | 6; 32 zero bytes for "none" |
+| 26 | `tip_height` | `u32` | 6 |
+| 28 | `tip_hash` | 32 | 6 |
+| 30 | `blob_count` | `u32` | 6 |
+| 32 | `reason` | `u16` | 3.3 |
+| 35 | `text` | 0 to 256 | UTF-8, for a person; never parsed |
+| 36 | `network` | `u8` | 1 signet, 2 testnet4, 3 regtest. 0 (the main chain) is never valid |
+| 38 | `max_blob` | `u32` | 3.2 |
+| 40 | `max_blobs_per_session` | `u32` | 3.2 |
+| 42 | `max_retention` | `u32` | 3.2 |
+| 44 | `max_sessions_per_connection` | `u16` | 3.2 |
+| 46 | `price` | `u64` | 0 in 1.0.0 |
+| 48 | `request_kind` | `u16` | The kind refused |
+| 50 | `blobs` | 2 to 1,048,000 | `u16` count (at most 16), then per blob `u32` length and the bytes; every blob held under the locator up to that count and to 1,048,000 bytes in all, as 2.4 |
+
+**Parts** (messages above 65,535 bytes: a `store` of a large state blob, a `backup_blob`). As `messages.md` 5, with the tower's own bounds: kind 2 carries `transfer_id` (type 2, 32 bytes) = `TH("gazpacho/part", u16 inner_kind ‖ records)`, `inner_kind` (4, `u16`, never 2), `total_len` (6, `u32`), `index` (8, `u16`), `count` (10, `u16`) = ⌈`total_len` / 65,000⌉ and at least 2, and `data` (12, 1 to 65,000 bytes; every part but the last full). The joined message is at most **1,048,576 bytes** both ways (`count` ≤ 17), one transfer in progress per direction per connection, parts of one transfer sent back to back, no other message between them; a part out of order, of another transfer while one is open, with a wrong length, or whose joined bytes do not match `transfer_id` closes the connection. A message that fits whole is never split.
+
+**Limits at the tower** (11). Per connection: at most `max_sessions_per_connection` `session_open`s and 600 requests; per network address: at most 60 requests in any 60 seconds, above which every request is answered `tower_reject` `rate_limited` and nothing is stored (a store already acknowledged is never touched); at most 4 connections at once per address and 64 in all; a whole message must arrive within 30 seconds of its first byte.
+
+**Rationale.** A type of its own keeps the tower apart from the factory protocol, whose envelope forbids parts from members (`messages.md` 5) where a member's state blob can exceed 65,535 bytes (`max_blob` 131,072, 11). The same TLV and parts rules as the factory messages let one reader serve both. Fixed record sizes make every check a length comparison, and one type space lets a test enumerate the table. The `init` chain hash is the network check BOLT 1 already has; the `network` record repeats it in `session_open`, so a member configured for another network is refused with a reason it can show rather than a closed connection.
 
 ## 4. Triggers and what the tower publishes
 
@@ -399,7 +477,7 @@ Each is recorded for the coordinator. All rest on tentative owner decisions of 2
 
 | # | Point | Owner |
 |---|---|---|
-| WT-1 | The tower message type and TLV encoding; registration in `PROTOCOL.md` 10 and `messages.md`; vectors | Specification |
+| WT-1 | **Answered in draft 2.2** (3.4): type 47999, kinds and records, parts, registered in `PROTOCOL.md` and `messages.md` 3. Still open: the check against the bLIP 2 registry | Specification |
 | WT-2 | The derivation path of `backup_root` in `docs/notes/keys.md`, apart from every factory, contribution and revocation branch; a test that it signs nothing | `docs/notes/keys.md` |
 | WT-3 | `max_blob`'s default, the matching limit on pending payments per channel (`max_accepted_htlcs`), and with it the session's `state_blob_size`; `htlc_min`, `htlc_safe` and the unprotected budget are set (`exit.md` CH-25), `htlc_protect_rate` = 10 sat/vB proposed, owner to confirm | `channel.md`, owner |
 | WT-4 | Tower discovery beyond a typed address and the built-in default | Later |
