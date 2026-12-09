@@ -713,6 +713,9 @@ int gzp_api_lobby_call(gzp_api_t *a, const gz_api_call *c, gz_jw *w, gz_api_erro
                 gz_api_err_set(err, "confirm_mismatch", "/confirm", NULL);
                 return 422;
             }
+            /* kind A (4.8): the server checks the passphrase between this
+             * check phase and the act; nothing is sent before it has. */
+            if (c->phase == GZ_API_PHASE_CHECK) return 0;
         }
         put(&x, 12, scope, 32);
         if (c->id == GZ_API_C_LEAVE_ALONE) {

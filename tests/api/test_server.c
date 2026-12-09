@@ -2941,6 +2941,44 @@ static void op42_launched(void *ctx, const char *path)
     (void)path;   /* the program opens the browser on this file; the test needs only the time */
 }
 
+/* Leaving alone is kind A (4.8): a wrong passphrase in the confirm starts
+ * nothing; the right one starts it. Routed as a plain call, the passphrase
+ * was never looked at and a wrong one started the leave. */
+static void test_s15_leave_alone_kind_a(void)
+{
+    fixture x;
+    resp r;
+    char pv[32], body[400];
+    int64_t before;
+    fx_prepare(&x, GZ_FAKE_LOCKED);
+    if (fx_go(&x)) { CHECK(0); return; }
+    CHECK(gz_fake_cmd(&x.fake, "s15") == 0);              /* it takes the fake's lock itself */
+    atomic_fetch_add(&clock_off, 901 * 1000);              /* past the earlier tests' wrong-passphrase wait */
+    sign_in(&x, GZ_FAKE_PASSPHRASE);
+    api(&x, &r, "POST", "/api/v1/factories/fac_m015/leave-alone/preview", "{}", NULL);
+    CHECK(r.status == 200 && jfield(&r, "preview_id"));
+    snprintf(pv, sizeof pv, "%s", jfield(&r, "preview_id") ? jfield(&r, "preview_id") : "");
+    resp_free(&r);
+    CHECK(strcmp(pv, "pv_l15_1") == 0);
+    snprintf(body, sizeof body, "{\"request_id\":\"req_leave_00000001\",\"preview_id\":\"%s\",\"confirm\":\"leave_alone\","
+                                "\"confirm_amount_sat_estimate\":0,\"passphrase\":\"not the passphrase at all\"}", pv);
+    before = FAKE_READ(&x, x.fake.derivations);
+    CHECK(expect(&x, "POST", "/api/v1/factories/fac_m015/leave-alone", body, 401, "wrong_passphrase"));
+    CHECK(FAKE_READ(&x, x.fake.derivations) == before + 1);             /* the passphrase was checked */
+    CHECK(FAKE_READ(&x, x.fake.lv_state) == 0);                         /* and nothing started */
+    api(&x, &r, "GET", "/api/v1/factories/fac_m015/leave-alone", NULL, NULL);
+    CHECK(r.status == 200 && jfield(&r, "exit_progress") && strcmp(jfield(&r, "exit_progress"), "null") == 0);
+    resp_free(&r);
+    atomic_fetch_add(&clock_off, 2000);                    /* the one-second wait after a wrong passphrase */
+    snprintf(body, sizeof body, "{\"request_id\":\"req_leave_00000002\",\"preview_id\":\"%s\",\"confirm\":\"leave_alone\","
+                                "\"confirm_amount_sat_estimate\":0,\"passphrase\":\"" GZ_FAKE_PASSPHRASE "\"}", pv);
+    api(&x, &r, "POST", "/api/v1/factories/fac_m015/leave-alone", body, NULL);
+    CHECK(r.status == 202 && strstr(r.body, "\"started_by\":\"you\""));
+    resp_free(&r);
+    CHECK(FAKE_READ(&x, x.fake.lv_state) == 1);
+    fx_stop(&x);
+}
+
 static void test_p5_op42(void)
 {
     fixture x;
@@ -3029,5 +3067,6 @@ int main(void)
     test_b6_closing_stream();
     test_b6_shutdown();
     test_p5_op42();
+    test_s15_leave_alone_kind_a();
     return check_done();
 }

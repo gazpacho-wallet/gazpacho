@@ -213,7 +213,8 @@ static const gz_route ROUTES[] = {
     RES(M_POST, "/api/v1/invoices", R_100),
     RES(M_GET, "/api/v1/invoices/{x}", R_100),
     S1(M_POST, "/api/v1/factories/{fac}/leave-alone/preview", H_CALL, GZ_API_C_LEAVE_PREVIEW, 0, NULL, NULL),
-    S1(M_POST, "/api/v1/factories/{fac}/leave-alone", H_CALL, GZ_API_C_LEAVE_ALONE, F_RID | F_KINDA | F_ACT, S_LEAVE, NULL),
+    /* kind A (4.8): every other check, then the passphrase, then the act (H_HOST_OPEN's path) */
+    S1(M_POST, "/api/v1/factories/{fac}/leave-alone", H_HOST_OPEN, GZ_API_C_LEAVE_ALONE, F_RID | F_KINDA | F_ACT, S_LEAVE, NULL),
     S1(M_GET, "/api/v1/factories/{fac}/leave-alone", H_CALL, GZ_API_C_LEAVE_PROGRESS, 0, NULL, NULL),
     RES(M_GET, "/api/v1/factories/{x}/move", R_100),
     RES(M_POST, "/api/v1/factories/{x}/move", R_100),
