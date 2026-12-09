@@ -22,7 +22,10 @@ every new request unanswered, and the host is stopped. In the host's trace:
   4. no URL, host, port or request path is in any chain.http entry;
   5. chain.tip is the tip the open read, then each new tip and each change of
      the servers' state (the stub fails for a while), in the order logged,
-     roots; no chain.reorg (program_diag_chain_reorg has one, on regtest).
+     roots; no chain.reorg (program_diag_chain_reorg has one, on regtest);
+  7. one chain.broadcast for each broadcast handed over: the recorded
+     transaction queued with size 244 and vsize 163 (Bitcoin Core's), bytes
+     that are not a transaction and a package of two such, refused.
 
 usage: diag_chain.py GAZPACHO_TEST WORKDIR
 """
@@ -215,6 +218,15 @@ def main():
         state["tip"] = 329439
         check(h.wait_for(r"node-log test-chain area=0x7e57 kind=5 conf=1 height=329439", timeout=30, start=mk)
               is not None, "output 0 spent at the next block")
+        # Three broadcasts: the recorded transaction (the stub refuses it), bytes that are not one,
+        # and a package whose two parts are not transactions.
+        mk = h.mark()
+        h.send("chain-broadcast " + data("tx_a_hex.txt").decode())
+        h.send("chain-broadcast 01020304")
+        h.send("chain-package 0102030405 2")
+        check(h.wait_for(r"package-refused len=5", timeout=30, start=mk) is not None and
+              h.wait_for(r"chain-broadcast-result txid=%s outcome=refused" % TX_A, timeout=30, start=mk) is not None,
+              "the three broadcasts are answered")
         # The servers fail for a while, then answer again.
         mk = h.mark()
         state["fail"] = True
@@ -264,12 +276,13 @@ def main():
           "1: the endpoints are told apart (%s)" % sorted({e["op"] for e in http_e}))
 
     # 2. chain.report: one root per event the engine saw, causing its step
-    logged = h.count(r"node-log test-chain area=0x7e57 ")
+    # the chain events the node got: the test engine's (it logs each) and the broadcast results
+    logged = h.count(r"node-log test-chain area=0x7e57 ") + h.count(r"chain-broadcast-result ")
     reports = [e for e in entries if e["type"] == "chain.report"]
     rseq = {e["seq"] for e in reports}
     csteps = [e for e in entries if e["type"] == "engine.step_begin" and e.get("event") == "chain"]
     check(logged > 0 and len(reports) == logged == len(csteps),
-          "2: one chain.report per chain event the engine logged, one step each (%d logged, %d reports, %d steps)"
+          "2: one chain.report per chain event the node got, one step each (%d logged, %d reports, %d steps)"
           % (logged, len(reports), len(csteps)))
     check(all("cause" not in e for e in reports), "2: every chain.report is a root")
     check(all(e.get("cause") in rseq for e in csteps) and len({e.get("cause") for e in csteps}) == len(csteps),
@@ -301,6 +314,13 @@ def main():
           % (got, want))
     check(all("cause" not in e for e in entries if e["type"] == "chain.tip"), "5: every chain.tip is a root")
     check(not [e for e in entries if e["type"] == "chain.reorg"], "5: no chain.reorg where the chain did not reorganise")
+
+    # 7. chain.broadcast: one per hand-over, with its size and vsize (Core: 163 for the recorded one)
+    bc = [(e.get("txid"), e.get("child_txid"), e["size"], e.get("vsize"), e["outcome"])
+          for e in entries if e["type"] == "chain.broadcast"]
+    check(bc == [(TX_A, None, 244, 163, "queued"), (None, None, 4, None, "refused"), (None, None, 5, None, "refused")],
+          "7: one chain.broadcast per hand-over: the transaction queued with its vsize, both malformed refused (%s)"
+          % bc)
 
     # 4. no address or path
     text = "\n".join(json.dumps(e) for e in http_e)

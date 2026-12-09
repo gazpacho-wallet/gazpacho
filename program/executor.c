@@ -1032,6 +1032,7 @@ static void deliver_command(gzp_exec_t *ex, uint16_t code, const uint8_t *args, 
  *   tip HEIGHT                    a GZ_CHAIN_NEW_TIP
  *   chain-broadcast TX-HEX        bytes straight to the chain adapter's broadcast (pchain.c), as a
  *                                 BROADCAST action would; the result comes back as an event
+ *   chain-package TXS-HEX PLEN    the same for a package: TXS the parent's PLEN bytes, then the child's
  *   raw-kind KIND [zero]          a raw factory message of KIND on every connection
  *   sync-fail-ping                the next batch that holds a ping record is written and its sync fails
  * During a start a command is answered 503 node_stopped (contract-v2.md 1),
@@ -1082,6 +1083,17 @@ static void test_line(gzp_exec_t *ex, char *line)
         if (gzp_unhex(a1, strlen(a1), tx, n)) {
             gzp_log("test-chain-broadcast len=%zu", n);
             chain_answer(ex, gzp_chain_broadcast(ex->chain, tx, n, NULL), "chain-backlog-full");
+        } else {
+            gzp_log("test-command bad line");
+        }
+        free(tx);
+    } else if (!strcmp(w, "chain-package") && a1 && a2 && strlen(a1) % 2 == 0) {
+        size_t n = strlen(a1) / 2, plen = (size_t)strtoul(a2, NULL, 10);
+        uint8_t *tx = malloc(n + 1);
+        if (!tx) abort();
+        if (gzp_unhex(a1, strlen(a1), tx, n)) {
+            gzp_log("test-chain-package len=%zu parent=%zu", n, plen);
+            if (gzp_chain_broadcast_package(ex->chain, tx, n, plen) < 0) gzp_log("chain-backlog-full");
         } else {
             gzp_log("test-command bad line");
         }

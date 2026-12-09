@@ -266,7 +266,7 @@ int gzp_chain_broadcast(gzp_chain_t *c, const uint8_t *tx, size_t len, uint64_t 
     if (id) *id = 0;
     if (!c->active) {
         gzp_log("broadcast-dropped len=%zu why=no-chain", len);
-        gzpc_broadcast(NULL, NULL, len, GZPC_NO_CHAIN);
+        gzpc_broadcast(NULL, NULL, len, 0, GZPC_NO_CHAIN);
         return 0;
     }
     if (!gz_network_is_test(c->network)) { /* never reached: options.c refuses mainnet */
@@ -281,7 +281,7 @@ int gzp_chain_broadcast(gzp_chain_t *c, const uint8_t *tx, size_t len, uint64_t 
         }
         memset(c->refused_txids[c->n_refused++], 0, 32);
         gzp_log("broadcast-refused len=%zu why=not-a-transaction", len);
-        gzpc_broadcast(NULL, NULL, len, GZPC_REFUSED);
+        gzpc_broadcast(NULL, NULL, len, 0, GZPC_REFUSED);
         return 0;
     }
     memset(&r, 0, sizeof r);
@@ -298,7 +298,7 @@ int gzp_chain_broadcast(gzp_chain_t *c, const uint8_t *tx, size_t len, uint64_t 
     }
     {
         int rc = submit(c, &r);
-        gzpc_broadcast(txid, NULL, len, rc == 0 ? GZPC_QUEUED : GZPC_FAILED);
+        gzpc_broadcast(txid, NULL, len, gzpc_vsize(tx, len), rc == 0 ? GZPC_QUEUED : GZPC_FAILED);
         return rc;
     }
 }
@@ -310,7 +310,7 @@ int gzp_chain_broadcast_package(gzp_chain_t *c, const uint8_t *txs, size_t len, 
     char hex[65], hex2[65];
     if (!c->active) {
         gzp_log("package-dropped len=%zu why=no-chain", len);
-        gzpc_broadcast(NULL, NULL, len, GZPC_NO_CHAIN);
+        gzpc_broadcast(NULL, NULL, len, 0, GZPC_NO_CHAIN);
         return 0;
     }
     if (!gz_network_is_test(c->network)) { /* never reached: options.c refuses mainnet */
@@ -327,6 +327,7 @@ int gzp_chain_broadcast_package(gzp_chain_t *c, const uint8_t *txs, size_t len, 
         memset(c->refused_txids[c->n_refused++], 0, 32);
         memset(c->refused_txids[c->n_refused++], 0, 32);
         gzp_log("package-refused len=%zu why=not-a-transaction", len);
+        gzpc_broadcast(NULL, NULL, len, 0, GZPC_REFUSED);
         return 0;
     }
     memset(&r, 0, sizeof r);
@@ -341,7 +342,8 @@ int gzp_chain_broadcast_package(gzp_chain_t *c, const uint8_t *txs, size_t len, 
     gzp_log("package-queued id=%llu parent=%s child=%s", (unsigned long long)r.id, hex, hex2);
     {
         int rc = submit(c, &r);
-        gzpc_broadcast(ptxid, ctxid, len, rc == 0 ? GZPC_QUEUED : GZPC_FAILED);
+        gzpc_broadcast(ptxid, ctxid, len, gzpc_vsize(txs, parent_len) + gzpc_vsize(txs + parent_len, len - parent_len),
+                       rc == 0 ? GZPC_QUEUED : GZPC_FAILED);
         return rc;
     }
 }

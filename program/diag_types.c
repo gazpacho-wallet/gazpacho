@@ -254,7 +254,8 @@ static const gzd_field_t F_CHAIN_WATCH[] = {
     FO("gen", GZD_K_U64), FE("outcome", GZD_E_REQ_OUTCOME),
 };
 static const gzd_field_t F_CHAIN_BROADCAST[] = {
-    FO("txid", GZD_K_TXID), FO("child_txid", GZD_K_TXID), FO("size", GZD_K_SIZE), FE("outcome", GZD_E_REQ_OUTCOME),
+    FO("txid", GZD_K_TXID), FO("child_txid", GZD_K_TXID), FO("size", GZD_K_SIZE), FO("vsize", GZD_K_U64),
+    FE("outcome", GZD_E_REQ_OUTCOME),
 };
 static const gzd_field_t F_CHAIN_REPORT[] = {
     FE("report", GZD_E_CHAIN_KIND), FO("txid", GZD_K_TXID), FO("outpoint", GZD_K_OUTPOINT),

@@ -265,7 +265,72 @@ void gzpc_watch(int op, const uint8_t txid[32], int is_outpoint, uint32_t vout, 
     gzd_end(&e);
 }
 
-void gzpc_broadcast(const uint8_t *txid, const uint8_t *child_txid, size_t size, int outcome)
+static int rd_var(const uint8_t *t, size_t n, size_t *at, uint64_t *v)
+{
+    if (*at >= n)
+        return 0;
+    uint8_t f = t[(*at)++];
+    unsigned w = f < 0xfd ? 0 : f == 0xfd ? 2 : f == 0xfe ? 4 : 8;
+    if (!w) {
+        *v = f;
+        return 1;
+    }
+    if (n - *at < w)
+        return 0;
+    *v = 0;
+    for (unsigned i = 0; i < w; i++)
+        *v |= (uint64_t)t[*at + i] << (8 * i);
+    *at += w;
+    return 1;
+}
+
+/* Skips k bytes if they are there. */
+static int skip(size_t n, size_t *at, uint64_t k)
+{
+    if (*at > n || k > n - *at)
+        return 0;
+    *at += (size_t)k;
+    return 1;
+}
+
+uint64_t gzpc_vsize(const uint8_t *t, size_t n)
+{
+    size_t at = 4, wstart = 0, wend = 0;
+    uint64_t nin, nout, k;
+    if (!t || n < 10)
+        return 0;
+    int seg = t[4] == 0 && t[5] == 1;
+    if (seg)
+        at += 2;
+    if (!rd_var(t, n, &at, &nin) || nin > n)
+        return 0;
+    for (uint64_t i = 0; i < nin; i++)
+        if (!skip(n, &at, 36) || !rd_var(t, n, &at, &k) || !skip(n, &at, k) || !skip(n, &at, 4))
+            return 0;
+    if (!rd_var(t, n, &at, &nout) || nout > n)
+        return 0;
+    for (uint64_t i = 0; i < nout; i++)
+        if (!skip(n, &at, 8) || !rd_var(t, n, &at, &k) || !skip(n, &at, k))
+            return 0;
+    if (seg) {
+        wstart = at;
+        for (uint64_t i = 0; i < nin; i++) {
+            uint64_t items;
+            if (!rd_var(t, n, &at, &items) || items > n)
+                return 0;
+            for (uint64_t j = 0; j < items; j++)
+                if (!rd_var(t, n, &at, &k) || !skip(n, &at, k))
+                    return 0;
+        }
+        wend = at;
+    }
+    if (!skip(n, &at, 4) || at != n)
+        return 0;
+    uint64_t base = seg ? n - 2 - (wend - wstart) : n;
+    return (base * 3 + n + 3) / 4;
+}
+
+void gzpc_broadcast(const uint8_t *txid, const uint8_t *child_txid, size_t size, uint64_t vsize, int outcome)
 {
     gzd_entry_t e;
     if (!gzd_begin(&e, GZD_T_CHAIN_BROADCAST, carry()))
@@ -279,6 +344,10 @@ void gzpc_broadcast(const uint8_t *txid, const uint8_t *child_txid, size_t size,
     else
         gzd_skip(&e);
     gzd_u64(&e, size);
+    if (vsize)
+        gzd_u64(&e, vsize);
+    else
+        gzd_skip(&e);
     gzd_u64(&e, (uint64_t)outcome);
     gzd_end(&e);
 }
