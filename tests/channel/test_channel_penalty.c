@@ -98,6 +98,16 @@ static void sim_ch_5(void)
     CHECK(gz_ch_build_commitment(ctx, &st, GZ_CH_SIDE_HOST, &c) == GZ_CH_OK);
     CHECK(gz_ch_build_htlc_txs(ctx, &st, &c, h, GZ_CH_MAX_HTLC, &nh) == GZ_CH_OK && nh == 2);
     CHECK(memcmp(c.txid, pf->txid, 32) == 0);   /* the S1 txid */
+    {
+        /* rev2nd197 L-4: and the commitment the host itself holds as n */
+        uint32_t k, seen = 0;
+        for (k = 0; k < S.host.n_saves; k++)
+            if (S.host.saves[k].snap.own_n == n) {
+                seen++;
+                CHECK(memcmp(S.host.saves[k].snap.own_txid, c.txid, 32) == 0);
+            }
+        CHECK(seen > 0);
+    }
     CHECK(pf->count == 5);
     for (i = 0; i < pf->count; i++) {
         const gz_ch_penalty_signed_t *p = &pf->pen[i];
