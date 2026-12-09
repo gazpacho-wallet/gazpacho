@@ -228,7 +228,13 @@ typedef struct {
     gz_pay_outp_t outp[GZ_PAY_MAX_OUTP];
     gz_pay_in_t in[GZ_PAY_MAX_IN];
     gz_pay_fwd_t fwd[GZ_PAY_MAX_FWD];
+    uint64_t seq;                    /* the batches this engine has saved (the host's guard, H22) */
+    uint8_t h22_stale;               /* the host restored with records its guard does not prove current
+                                      * (SL2-C3c): bit k channel k's commitments, GZ_PAY_H22_RECORDS the
+                                      * payment records */
 } gz_pay_persist_t;
+
+#define GZ_PAY_H22_RECORDS 0x80u
 
 /* ---- what to do, in order ---- */
 
@@ -285,6 +291,41 @@ gz_pay_err_t gz_pay_init(gz_pay_t *p, const gz_pay_config_t *cfg);
 gz_pay_err_t gz_pay_restore(gz_pay_t *p, const gz_pay_config_t *cfg, const gz_pay_persist_t *saved);
 /* The wallet's tip and clock; kept until the next call. */
 void gz_pay_set_env(gz_pay_t *p, uint32_t tip, uint64_t now);
+
+/* ---- the host's restore guard (safety-rule.md H22; payment.md 9, 11; SL2-C3c) ----
+ *
+ * A host restored from a backup, or one that lost its journal, publishes
+ * no commitment of its own and forces no member out unless it can show
+ * that commitment to be its latest co-signed one, and forwards and fulfils
+ * nothing until its records are shown current: a forward or a
+ * forward_preimage newer than the backup may be missing. The proof is the
+ * guard: what the host's last batch held, written with every batch to a
+ * copy outside the journal (its own tower, watchtower.md 7.3). Members
+ * never rely on it. */
+typedef struct {
+    uint64_t seq;                    /* the engine's batches saved */
+    uint32_t n_ch;
+    uint64_t own_n[GZ_PAY_MAX_CH];   /* each channel's latest own commitment co-signed; GZ_CHE_NONE none */
+} gz_pay_guard_t;
+
+/* What the guard copy must hold after the batch being written (the host's;
+ * a member's is never consulted). The copy keeps the larger of what it
+ * holds and this, number by number: a restored host never lowers it. */
+void gz_pay_guard(const gz_pay_t *p, gz_pay_guard_t *g);
+/* The host, after gz_pay_restore from a backup or a journal it cannot vouch
+ * for: compare with the guard (NULL: none was found, which fails closed).
+ * Whatever is not proved current stays blocked, and the block is saved
+ * (one SAVE), so a later restart keeps it. A member: GZ_PAY_E_ARG. */
+gz_pay_err_t gz_pay_restored(gz_pay_t *p, const gz_pay_guard_t *g, gz_pay_out_t *out);
+/* Whether this node may publish its own latest commitment of channel `ch`
+ * (also the channel engine's gz_che_may_close), or force that member out
+ * with it (H6). */
+int gz_pay_may_publish(const gz_pay_t *p, uint32_t ch);
+int gz_pay_may_force(const gz_pay_t *p, uint32_t ch);
+
+/* attention (local-api.md 11.4) */
+#define GZ_PAY_ATT_HOST_RESTORE_UNPROVEN 0x01u   /* the host's records are not proved current (H22) */
+uint32_t gz_pay_attention(const gz_pay_t *p);
 
 /* ---- formulas (exit.md 4.4; payment.md 2, 3, 5) ---- */
 

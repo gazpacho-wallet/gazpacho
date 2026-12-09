@@ -98,6 +98,10 @@ typedef struct {
     /* a node that goes silent for good once the host has forwarded (the
      * others run on without it) */
     sp_node_t *silent_on_forward;
+    /* the host's guard copy (H22, SL2-C3c): written with every host batch,
+     * each number the larger of what it held and the batch's */
+    gz_pay_guard_t hguard;
+    int hguard_set;
 } sp_t;
 
 /* ---- the onion stand-in ---- */
@@ -459,6 +463,19 @@ static inline void sp_run(sp_t *S, sp_node_t *nd)
             for (k = 0; k < nd->n_ch; k++) *nd->jc[k] = nd->e[k]->p;
             nd->saved = 1;
             nd->n_saves++;
+            if (nd->role == GZ_CH_SIDE_HOST) {
+                gz_pay_guard_t g;
+                gz_pay_guard(nd->pay, &g);
+                if (!S->hguard_set) {
+                    S->hguard = g;
+                    S->hguard_set = 1;
+                } else {
+                    if (g.seq > S->hguard.seq) S->hguard.seq = g.seq;
+                    for (k = 0; k < GZ_PAY_MAX_CH; k++)
+                        if (g.own_n[k] != GZ_CHE_NONE && (S->hguard.own_n[k] == GZ_CHE_NONE || g.own_n[k] > S->hguard.own_n[k]))
+                            S->hguard.own_n[k] = g.own_n[k];
+                }
+            }
         } else if (a->kind == GZ_PAY_ACT_SEND) {
             sp_node_t *peer = nd->peer[a->ch];
             sp_q_t *q = &peer->in[nd->peer_ch[a->ch]];
@@ -696,6 +713,36 @@ static inline int sp_restart(sp_t *S, sp_node_t *nd)
     nd->restarts++;
     sp_env(S, nd);
     for (k = 0; k < nd->n_ch; k++) {
+        nd->in[k].head = nd->in[k].tail;
+        if (!sp_reconnect(S, nd, k)) return 0;
+    }
+    return 1;
+}
+
+/* The host restored from a backup (its journal lost): the backup's batch in
+ * place of its own, new signers, then gz_pay_restored against the guard
+ * copy (NULL: none found) before anything else, then every channel
+ * reconnected, unless the members are offline (`reconnect` 0: nothing yet
+ * tells the host it is behind) (H22, R2-13). */
+static inline int sp_restore_backup(sp_t *S, sp_node_t *nd, const gz_pay_persist_t *bp, gz_che_persist_t *const *bc,
+                                    const gz_pay_guard_t *guard, int reconnect)
+{
+    uint32_t k;
+    *nd->jp = *bp;
+    for (k = 0; k < nd->n_ch; k++) *nd->jc[k] = *bc[k];
+    nd->crashed = 1;
+    for (k = 0; k < nd->n_ch; k++) {
+        if (!sp_signer_restart(nd->w[k], nd->party[k], nd->jc[k])) return 0;
+        if (gz_che_restore(nd->e[k], &nd->ccfg[k], nd->jc[k]) != GZ_CHE_OK) return 0;
+        nd->cfg.ch[k].e = nd->e[k];
+    }
+    if (gz_pay_restore(nd->pay, &nd->cfg, nd->jp) != GZ_PAY_OK) return 0;
+    nd->crashed = 0;
+    nd->restarts++;
+    sp_env(S, nd);
+    if (gz_pay_restored(nd->pay, guard, S->out) != GZ_PAY_OK) return 0;
+    sp_run(S, nd);
+    for (k = 0; k < nd->n_ch && reconnect; k++) {
         nd->in[k].head = nd->in[k].tail;
         if (!sp_reconnect(S, nd, k)) return 0;
     }

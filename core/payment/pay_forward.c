@@ -110,7 +110,7 @@ static int forward(gz_pay_t *p, gz_pay_fwd_t *f, gz_pay_out_t *out)
     f->id_out = p->scratch.act[0].msg.id;
     f->state = GZ_PAY_FWD_OUT;
     f->out_committed = 0;
-    pay_save(out, f->ch_out, GZ_PAY_REC_FORWARD);   /* P3 */
+    pay_save(p, out, f->ch_out, GZ_PAY_REC_FORWARD);   /* P3 */
     pay_take(p, f->ch_out, 0, out);
     return 1;
 }

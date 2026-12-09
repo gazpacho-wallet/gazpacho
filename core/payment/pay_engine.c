@@ -46,7 +46,7 @@ int pay_ct_eq(const uint8_t *a, const uint8_t *b, size_t n)
 
 static void out_reset(gz_pay_out_t *out) { out->n = 0; }
 
-void pay_save(gz_pay_out_t *out, uint32_t ch, uint32_t records)
+void pay_save(gz_pay_t *p, gz_pay_out_t *out, uint32_t ch, uint32_t records)
 {
     gz_pay_act_t *a;
     if (out->n == GZ_PAY_MAX_ACT) return;
@@ -55,6 +55,7 @@ void pay_save(gz_pay_out_t *out, uint32_t ch, uint32_t records)
     a->kind = GZ_PAY_ACT_SAVE;
     a->ch = ch;
     a->records = records;
+    p->p.seq++;
 }
 
 gz_pay_in_t *pay_in_find(gz_pay_t *p, uint32_t ch, uint64_t id)
@@ -91,6 +92,7 @@ void pay_take(gz_pay_t *p, uint32_t ch, uint16_t fail_code, gz_pay_out_t *out)
         if (c->kind == GZ_CHE_ACT_SAVE) {
             a->kind = GZ_PAY_ACT_SAVE;
             a->records = c->records;
+            p->p.seq++;
             continue;
         }
         a->kind = GZ_PAY_ACT_SEND;
@@ -183,6 +185,10 @@ static void orphans(gz_pay_t *p, gz_pay_out_t *out)
 /* What the node does next, after any call: each role's rules (payment.md 9). */
 static void step(gz_pay_t *p, gz_pay_out_t *out)
 {
+    /* H22: a restored host whose records are not proved current forwards,
+     * fulfils and fails back nothing (payment.md 11): a link or a learned
+     * secret newer than its backup may be missing */
+    if (p->cfg.role == GZ_CH_SIDE_HOST && p->p.h22_stale) return;
     orphans(p, out);
     if (p->cfg.role == GZ_CH_SIDE_MEMBER) {
         pay_payee_step(p, out);
@@ -291,4 +297,58 @@ gz_pay_err_t gz_pay_tick(gz_pay_t *p, gz_pay_out_t *out)
     pay_back_late(p, out);
     step(p, out);
     return GZ_PAY_OK;
+}
+
+/* ---- the host's restore guard (H22, SL2-C3c) ---- */
+
+void gz_pay_guard(const gz_pay_t *p, gz_pay_guard_t *g)
+{
+    uint32_t k;
+    memset(g, 0, sizeof *g);
+    g->seq = p->p.seq;
+    g->n_ch = p->cfg.n_ch;
+    for (k = 0; k < GZ_PAY_MAX_CH; k++)
+        g->own_n[k] = k < p->cfg.n_ch && p->cfg.ch[k].e ? p->cfg.ch[k].e->p.own_n : GZ_CHE_NONE;
+}
+
+gz_pay_err_t gz_pay_restored(gz_pay_t *p, const gz_pay_guard_t *g, gz_pay_out_t *out)
+{
+    uint32_t k;
+    uint8_t stale = 0;
+    if (!p || !out) return GZ_PAY_E_ARG;
+    out->n = 0;
+    if (p->cfg.role != GZ_CH_SIDE_HOST) return GZ_PAY_E_ARG;
+    if (!g || g->n_ch != p->cfg.n_ch) {
+        stale = GZ_PAY_H22_RECORDS;   /* no guard, or not this node's: fails closed */
+        for (k = 0; k < p->cfg.n_ch; k++) stale |= (uint8_t)(1u << k);
+    } else {
+        if (g->seq > p->p.seq) stale |= GZ_PAY_H22_RECORDS;
+        for (k = 0; k < p->cfg.n_ch; k++) {
+            uint64_t have = p->cfg.ch[k].e ? p->cfg.ch[k].e->p.own_n : GZ_CHE_NONE;
+            if (g->own_n[k] != GZ_CHE_NONE && (have == GZ_CHE_NONE || have < g->own_n[k])) stale |= (uint8_t)(1u << k);
+        }
+        /* the guard never goes back: later batches count on from it */
+        if (g->seq > p->p.seq) p->p.seq = g->seq;
+    }
+    if (!GZ_PAY_RULE(GZ_PAY_RULE_H22)) stale = 0;
+    p->p.h22_stale |= stale;
+    pay_save(p, out, 0, 0);
+    return GZ_PAY_OK;
+}
+
+int gz_pay_may_publish(const gz_pay_t *p, uint32_t ch)
+{
+    if (!p || ch >= p->cfg.n_ch || !p->cfg.ch[ch].e || !gz_che_may_close(p->cfg.ch[ch].e)) return 0;
+    return !(p->cfg.role == GZ_CH_SIDE_HOST && (p->p.h22_stale & (1u << ch)));
+}
+
+int gz_pay_may_force(const gz_pay_t *p, uint32_t ch)
+{
+    /* H6: the host forces a member out with a commitment shown to be latest */
+    return p && p->cfg.role == GZ_CH_SIDE_HOST && gz_pay_may_publish(p, ch);
+}
+
+uint32_t gz_pay_attention(const gz_pay_t *p)
+{
+    return p && p->cfg.role == GZ_CH_SIDE_HOST && p->p.h22_stale ? GZ_PAY_ATT_HOST_RESTORE_UNPROVEN : 0u;
 }

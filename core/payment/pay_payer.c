@@ -96,7 +96,7 @@ static int add(gz_pay_t *p, gz_pay_outp_t *o, gz_pay_out_t *out, gz_che_err_t *c
     }
     o->id = p->scratch.act[0].msg.id;
     o->committed = 0;
-    pay_save(out, o->ch, GZ_PAY_REC_PAYMENT);   /* P2, before the add */
+    pay_save(p, out, o->ch, GZ_PAY_REC_PAYMENT);   /* P2, before the add */
     pay_take(p, o->ch, 0, out);
     return 1;
 }
@@ -233,7 +233,7 @@ void pay_payer_step(gz_pay_t *p, gz_pay_out_t *out)
                 o->state = GZ_PAY_OUT_FAILED;
                 o->why = reason(o->fail_code);
             }
-            pay_save(out, o->ch, GZ_PAY_REC_PAYMENT);
+            pay_save(p, out, o->ch, GZ_PAY_REC_PAYMENT);
             continue;
         }
         /* in no commitment: forgotten at a reconnection, or never sent.
@@ -244,7 +244,7 @@ void pay_payer_step(gz_pay_t *p, gz_pay_out_t *out)
             !build_onion(p, o, o->onion) || !add(p, o, out, &ce)) {
             o->state = GZ_PAY_OUT_FAILED;
             o->why = GZ_PAY_WHY_TOO_CLOSE_TO_END;
-            pay_save(out, o->ch, GZ_PAY_REC_PAYMENT);
+            pay_save(p, out, o->ch, GZ_PAY_REC_PAYMENT);
         }
     }
 }
