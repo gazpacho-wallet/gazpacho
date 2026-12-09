@@ -24,7 +24,7 @@ enum {
     T_SCOPE = 2, T_TXID = 4, T_STATE = 6, T_HEIGHT = 8, T_DEADLINE = 10,
     T_FTX = 12, T_VOUT = 14, T_AMOUNT = 16, T_SCRIPT = 18, T_ACK_TIP = 20, T_END = 22, T_DEPTH = 24,
     T_WHOLE = 26, T_EXIT = 28, T_DBLOCKS = 30, T_SB = 32, T_SB_FEE = 34, T_SB_ESC = 36, T_SB_INDEX = 38,
-    T_TREE = 40, T_PROFILE = 42
+    T_TREE = 40, T_PROFILE = 44
 };
 
 void gz_fund_config_default(gz_fund_config_t *cfg, int host)

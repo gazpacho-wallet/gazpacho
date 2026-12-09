@@ -1571,10 +1571,10 @@ static void test_tree_profile_c4(void)
         ft_reset(t);
         CHECK(gz_fund_member_acked(&t->f, &a, &t->out) == GZ_OK);
         ft_after(t);
-        /* the first status carries the profile (field 42), and no tree_profile yet */
+        /* the first status carries the profile (field 44), and no tree_profile yet */
         st0 = c4_find(t, GZ_FUND_REC_STATUS, 0);
         CHECK(st0 >= 0 && c4_find(t, GZ_FUND_REC_PROFILE, 0) < 0);
-        CHECK(gz_rec_find(t->jrec[st0].bytes, 42, &v) == (prof ? 1 : 0));
+        CHECK(gz_rec_find(t->jrec[st0].bytes, 44, &v) == (prof ? 1 : 0));
         if (prof) CHECK(v.len == 1 && v.data[0] == prof);
         /* a restart before Live keeps the profile: Live after it still writes it */
         u = ft_restart(t);
