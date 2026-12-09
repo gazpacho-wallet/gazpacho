@@ -380,9 +380,16 @@ typedef struct {
 } dq_t;
 
 /* ---- the activity ledger (activity.c; local-api.md 19) --------------------- */
-/* The keys of the newest entries, read back at a start: one entry per act, even when the act's record is
- * saved again (a resume, a status written twice). Far more than the acts that can repeat in a run. */
+/* The keys of the newest entries of the kinds whose record may be saved again for the same act (a funding
+ * status, a round's release, a start, a values version, a pause), read back at a start: one entry per act.
+ * THE BOUND: a record saved again after 2048 newer entries of those kinds writes a second entry for its act (an
+ * entry too many, never one missing); in Slice 1 a factory has at most a few such entries
+ * (test_ledger_ring_bound). */
 #define ACT_KEYS 2048
+/* The lobbies in which this member sent a partial signature (its `signed` entries, by local id), for a
+ * refusal's nothing_signed (local-api.md 14.1). Past the bound, or for a signature whose lobby is not known,
+ * a refusal's fact is left out: unknown, never a false "nothing signed". */
+#define ACT_SIGNED_MAX 512
 /* Entries one bracket may write: every lobby's end and its drop, a ready and a status per factory, and the
  * rest. Past it the bracket fails (GZ_ERR_BUG): an act is never done without its entry. */
 #define ACT_MAX_BRACKET (4u * GZ_NODE_MAX_SLOTS + 2u * GZ_FUND_MAX_FACTORIES + 16u)
@@ -398,6 +405,9 @@ typedef struct {
     uint64_t next;                  /* the next entry's number (1 + the highest read or written) */
     uint64_t keys[ACT_KEYS];        /* a ring of the newest entries' keys */
     size_t n_keys, key_at;
+    uint64_t signed_in[ACT_SIGNED_MAX];   /* digests of the local ids of lobbies with a `signed` entry */
+    size_t n_signed;
+    int signed_lost;                /* a `signed` entry not remembered (no lobby, or past the bound) */
     uint16_t cmd;                   /* the person's command being carried out (on_command), 0: none */
     uint64_t written;               /* entries written in this run (tests) */
     size_t n_bracket;               /* entries written in the bracket under way */

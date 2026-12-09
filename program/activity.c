@@ -122,6 +122,8 @@ static void txid_json(gz_jw *w, const char *k, const uint8_t *t)
 }
 
 static int is_spend(const ent_t *e) { return e->kind == GZ_ACT_FUNDED || e->kind == GZ_ACT_FUNDING_SPENT_BACK; }
+/* One test for the API's has_saved_copy and the log's copy= (second review of #186, N1). */
+static int has_copy(const ent_t *e) { return e->outer.len || e->current.len || e->cond.len || is_spend(e); }
 
 /* A 32-byte fact as reversed hex, or "-" when absent. */
 static void hex_rev(gz_bytes_t facts, uint64_t type, char s[65])
@@ -157,9 +159,12 @@ static void params_json(gz_jw *w, const ent_t *e)
         }
         gz_jw_end_arr(w);
     }
-    /* A refusal comes before any signature of this lobby (14.1): the member's own records say so, since a
-     * refusal ends or unreadies a seat that never sent a partial signature (the leave is refused once one has). */
-    if (e->kind == GZ_ACT_REFUSED) gz_jw_kbool(w, "nothing_signed", 1);
+    /* 14.1: computed by the core at the refusal, from the member's own rounds (GZ_ACTX_SIGNED_ANY); not known
+     * (the fact absent): null, never a "nothing signed" the records do not show (second review of #186, L1). */
+    if (e->kind == GZ_ACT_REFUSED) {
+        if (f1(e->facts, GZ_ACTX_SIGNED_ANY, 1, &v) && v.data[0] <= 1) gz_jw_kbool(w, "nothing_signed", v.data[0] == 0);
+        else gz_jw_knull(w, "nothing_signed");
+    }
     if (f1(e->facts, GZ_ACTX_TXID, 32, &v)) txid_json(w, "txid", v.data);
     if (f1(e->facts, GZ_ACTX_AMOUNT, 8, &v)) gz_jw_kint(w, "amount_sat", (int64_t)gz_get_u64(v.data));
     if (f1(e->facts, GZ_ACTX_FEE, 8, &v)) gz_jw_kint(w, "fee_sat", (int64_t)gz_get_u64(v.data));
@@ -256,7 +261,7 @@ int gzp_activity_json(gz_jw *w, const uint8_t *b, size_t len, int full)
     gz_jw_key(w, "params");
     params_json(w, &e);
     if (full) saved_copy_json(w, &e);
-    else gz_jw_kbool(w, "has_saved_copy", e.outer.len || e.current.len || e.cond.len || is_spend(&e));
+    else gz_jw_kbool(w, "has_saved_copy", has_copy(&e));
     gz_jw_end_obj(w);
     return 1;
 }
@@ -276,7 +281,7 @@ void gzp_activity_line(const uint8_t *b, size_t len, char *out, size_t cap)
     }
     int n = snprintf(out, cap, "id=act_%llu kind=%s who=%s rule=%s lobby=%s copy=%d", (unsigned long long)e.number,
                      kind_name(e.kind), who_name(e.who), e.rule ? rule_name(e.rule) : "-", lob,
-                     e.outer.len || e.current.len || e.cond.len ? 1 : 0);
+                     has_copy(&e));
     if (n < 0 || (size_t)n >= cap || !is_spend(&e)) return;
     /* A spend's own values, as people read them (a txid is public; never a key or a secret). */
     {

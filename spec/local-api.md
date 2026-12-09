@@ -2603,9 +2603,10 @@ What happened, newest first: payments, and everything the app did by itself, wit
 | A member joins | `joined` | `you` | | `conditions_version`; copy: terms as joined, fit, conditions |
 | The app sends ready | `readied` | `you` after the person's ready, else `the_app` | `joining_was_consent` when the app | |
 | Ready withdrawn | `unreadied` | `you` (reason 2) or `the_app` | | `reason` |
-| Values or conditions no longer fit | `refused` | `the_app` | `my_conditions` (with `conditions_version`) or `fixed_safety_check` | `failures`, `nothing_signed`; copy: terms, fit, conditions |
+| Values or conditions no longer fit | `refused` | `the_app` | `my_conditions` (with `conditions_version`) or `fixed_safety_check` | `failures`, `nothing_signed`; copy: terms, fit, conditions. A leave by the person's tighter conditions is this row whenever it is applied: in the conditions call, or later at a reconnect or a start (second review of #186, M1) |
 | A member leaves | `left` | `you`, or `the_app` (`pause`, `fixed_safety_check` after host fault evidence) | | `how` |
 | Removed or ended by the host | `removed_by_host`, `lobby_cancelled` | `the_host` | | `how` |
+| The host's own lobby ends by itself (ledger edit, second review of #186, N4) | `lobby_cancelled` | `the_app` (`you` for the person's cancel) | `start_rule` at the deadline (cancel reason 1, and 5: not funded by it), `pause` (reason 2: the deadline came while paused), `fixed_safety_check` (reason 3: the budget spent or the round failed) | `reason` |
 | A lobby left for watch room | `lobby_dropped_for_room` | `the_app` | `watch_budget` | |
 | Host fault seen | `host_fault_evidence` | `the_app` | `fixed_safety_check` | `fault` |
 | The member signs at start | `signed` | `the_app` | `joining_was_consent` | `txid`, `member_signing` |
@@ -2626,7 +2627,7 @@ What happened, newest first: payments, and everything the app did by itself, wit
 | `funding_speed_up` (host; the funding's fee raised) (ledger edit 2026-12-08) | reserved, with the funding speed-up |
 | `room_bought` | 1.1.0 reserved |
 
-Entries and their saved copies are saved in the journal as section 7.5 says, in the same batch as the record of the event they describe; `journal.md` lists them under its open point "API needs" until their record types are numbered (Slice 1 input W3). `nothing_signed` in `params` is computed by the rule of 14.1, from the member's own round records.
+Entries and their saved copies are saved in the journal as section 7.5 says, in the same batch as the record of the event they describe; `journal.md` lists them under its open point "API needs" until their record types are numbered (Slice 1 input W3). `nothing_signed` in `params` is computed by the rule of 14.1, from the member's own round records: the core decides it at the refusal and saves it in the entry; when it cannot be known it is `null`, never `true` (second review of #186, L1).
 
 ---
 

@@ -78,6 +78,33 @@ static void key_add(act_t *a, uint64_t k)
     }
 }
 
+/* A lobby in which a partial signature was sent, by its local id (NULL or empty: not known). */
+static void signed_add(act_t *a, const uint8_t *lid, size_t n)
+{
+    if (!lid || !n || a->n_signed == ACT_SIGNED_MAX) {
+        a->signed_lost = 1;
+        return;
+    }
+    a->signed_in[a->n_signed++] = fnv(0xcbf29ce484222325ull, lid, n);
+}
+
+/* local-api.md 14.1: 1 if a partial signature was ever sent in lobby `scope`, 0 if never, -1 if not known. */
+static int signed_any(gz_node_t *c, const uint8_t *scope)
+{
+    const char *lid = scope ? gz_api_local_id(c, scope) : NULL;
+    size_t n = 0;
+    if (!scope) return -1;
+    int out = gz_ls_partials_out(c, scope);
+    if (out == GZ_SIGN_OUT_THIS) return 1;
+    if (out != GZ_SIGN_OUT_NONE) return -1;     /* partials out in a round whose lobby is not known */
+    if (!lid || !lid[0]) return -1;
+    while (n < GZ_LOCAL_ID_MAX && lid[n]) n++;
+    uint64_t h = fnv(0xcbf29ce484222325ull, (const uint8_t *)lid, n);
+    for (size_t k = 0; k < c->act.n_signed; k++)
+        if (c->act.signed_in[k] == h) return 1;
+    return c->act.signed_lost ? -1 : 0;
+}
+
 /* ---- reading records ---------------------------------------------------- */
 
 static int fld(gz_bytes_t b, uint64_t t, size_t len, gz_bytes_t *v)
@@ -325,7 +352,19 @@ static gz_status_t emit(gz_node_t *c, ent_t *e)
     a->next = (a->next ? a->next : 1) + 1;
     a->written++;
     if (!e->own) key_add(a, e->key);
+    if (e->kind == GZ_ACT_SIGNED) {
+        size_t ln = 0;
+        while (lid && ln < GZ_LOCAL_ID_MAX && lid[ln]) ln++;
+        signed_add(a, (const uint8_t *)lid, ln);
+    }
     return GZ_OK;
+}
+
+/* A member's refusal: whether anything was ever signed in the lobby (local-api.md 14.1), computed now. */
+static void signed_fact(gz_node_t *c, ent_t *e, const uint8_t *scope)
+{
+    int any = signed_any(c, scope);
+    if (any >= 0) fact8(c, e, GZ_ACTX_SIGNED_ANY, (uint8_t)any);
 }
 
 /* ---- the acts, record by record ----------------------------------------- */
@@ -369,6 +408,7 @@ static gz_status_t lobby_act(gz_node_t *c, const gz_record_t *r, const gz_action
             copy_terms(&e, s);
             copy_conditions(c, &e, s, cond, sizeof cond);
             fit(c, &e, s, NULL);
+            signed_fact(c, &e, scope);
         } else {
             int you = why == 2;
             ent_init(c, &e, GZ_ACT_UNREADIED, you ? GZ_WHO_YOU : GZ_WHO_THE_APP, 0, scope);
@@ -383,8 +423,11 @@ static gz_status_t lobby_act(gz_node_t *c, const gz_record_t *r, const gz_action
         int how = fld(b, 10, 1, &w) ? w.data[0] : -1;
         gz_bytes_t dr;
         if (c->cfg.host) {
+            /* The person's cancel; else the host's own end: at the deadline by the lobby's start rule (1, and 5:
+             * not funded by it), while paused (2), or a spent budget or a failed round (3). */
             int you = c->act.cmd == GZ_CMD_LOBBY_CANCEL;
-            ent_init(c, &e, GZ_ACT_LOBBY_CANCELLED, you ? GZ_WHO_YOU : GZ_WHO_THE_APP, 0, scope);
+            uint8_t rule = you ? 0 : reason == 2 ? GZ_RULE_PAUSE : reason == 3 ? GZ_RULE_FIXED_SAFETY_CHECK : GZ_RULE_START_RULE;
+            ent_init(c, &e, GZ_ACT_LOBBY_CANCELLED, you ? GZ_WHO_YOU : GZ_WHO_THE_APP, rule, scope);
         } else if (bracket_find(out, from, GZ_REC_WATCH_DROPPED, scope, &dr)) {
             return GZ_OK;        /* the drop's own entry tells this leave */
         } else if (state == GZ_LOBBY_CANCELLED || state == GZ_LOBBY_FAILED) {
@@ -394,11 +437,18 @@ static gz_status_t lobby_act(gz_node_t *c, const gz_record_t *r, const gz_action
         } else if (how == 3) {   /* the terms refused before any seat (terms.md 7) */
             ent_init(c, &e, GZ_ACT_REFUSED, GZ_WHO_THE_APP, GZ_RULE_FIXED_SAFETY_CHECK, scope);
             copy_terms(&e, s);
-        } else if (c->act.cmd == GZ_CMD_API_SET_CONDITIONS) {   /* conditions tightened: the lobby no longer fits */
+            copy_conditions(c, &e, s, cond, sizeof cond);
+            signed_fact(c, &e, scope);
+        } else if (state == 0 && how < 0 && reason == 1) {
+            /* The leave by the person's tighter conditions (gz_lobby_member_tighten, the only member leave with
+             * reason 1), in the conditions command or later, at a reconnect or a start, from the saved record
+             * (cond_apply): always against the person's saved conditions (second review of #186, M1). */
+            if (!c->api.have_cond) return gz_c_bug(c, ENG_NODE);
             ent_init(c, &e, GZ_ACT_REFUSED, GZ_WHO_THE_APP, GZ_RULE_MY_CONDITIONS, scope);
             copy_terms(&e, s);
-            fit(c, &e, s, c->api.have_cond ? &c->api.cond : NULL);
+            fit(c, &e, s, &c->api.cond);
             copy_saved_conditions(c, &e);
+            signed_fact(c, &e, scope);
         } else if (c->act.cmd == GZ_CMD_API_PAUSE) {
             ent_init(c, &e, GZ_ACT_LEFT, GZ_WHO_THE_APP, GZ_RULE_PAUSE, scope);
         } else if (c->act.cmd == GZ_CMD_LOBBY_LEAVE) {
@@ -408,8 +458,6 @@ static gz_status_t lobby_act(gz_node_t *c, const gz_record_t *r, const gz_action
             int fault = bracket_find(out, from, GZ_REC_HOST_FAULT, scope, &hf);
             ent_init(c, &e, GZ_ACT_LEFT, GZ_WHO_THE_APP, fault ? GZ_RULE_FIXED_SAFETY_CHECK : 0, scope);
         }
-        if (e.kind == GZ_ACT_REFUSED && !e.cond.len && c->act.cmd != GZ_CMD_API_SET_CONDITIONS)
-            copy_conditions(c, &e, s, cond, sizeof cond);
         fact16(c, &e, GZ_ACTX_REASON, reason);
         if (how >= 0) fact8(c, &e, GZ_ACTX_HOW, (uint8_t)how);
         e.own = 1;               /* one end per seat: a lobby joined again ends again */
@@ -601,13 +649,19 @@ static int only_fields(gz_bytes_t b, uint32_t known)
 gz_status_t gz_act_load(gz_node_t *c, const gz_record_t *rec)
 {
     gz_bytes_t b = rec->bytes, n, at, k, w, key;
+    /* Any kind and any who: a later build's new value (funding_speed_up, a watcher) is still an entry, its number
+     * and its key counted; the program shows what it knows and counts the rest (second review of #186, L2). */
     if (!gz_rec_valid(b) || !only_fields(b, 0xffeu) || !fld(b, GZ_ACTF_NUMBER, 8, &n) || !fld(b, GZ_ACTF_AT, 8, &at) ||
-        !fld(b, GZ_ACTF_KIND, 1, &k) || !k.data[0] || k.data[0] > GZ_ACT_MAX || !fld(b, GZ_ACTF_WHO, 1, &w) ||
-        !w.data[0] || w.data[0] > GZ_WHO_THE_CHAIN || !fld(b, GZ_ACTF_KEY, 8, &key))
+        !fld(b, GZ_ACTF_KIND, 1, &k) || !fld(b, GZ_ACTF_WHO, 1, &w) || !fld(b, GZ_ACTF_KEY, 8, &key))
         return GZ_ERR_CORRUPT;
     uint64_t num = gz_get_u64(n.data);
     if (!num || num == UINT64_MAX) return GZ_ERR_CORRUPT;
     if (num >= c->act.next) c->act.next = num + 1;
     if (kind_dedupes(k.data[0])) key_add(&c->act, gz_get_u64(key.data));   /* an own act's key matches nothing */
+    if (k.data[0] == GZ_ACT_SIGNED) {
+        gz_bytes_t lob;
+        if (fld(b, GZ_ACTF_LOBBY, 0, &lob)) signed_add(&c->act, lob.data, lob.len);
+        else signed_add(&c->act, NULL, 0);
+    }
     return GZ_OK;
 }
