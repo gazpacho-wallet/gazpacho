@@ -353,6 +353,12 @@ if(Python3_Interpreter_FOUND)
       COMMAND ${GZP_PY} ${GZP_T}/packages.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/packages
               $<TARGET_FILE:gz-chain-test>)
     set_tests_properties(program_packages PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+    # docs/runbooks/slice-1.5-signet.md: the signet milestone set's dry run on regtest, through
+    # the same driver (tools/signet-milestones.py), with the signet run's terms and timelocks.
+    add_test(NAME program_signet_dryrun
+      COMMAND ${GZP_PY} ${GZP_T}/signet_dryrun.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/signet_dryrun
+              $<TARGET_FILE:gz-chain-test>)
+    set_tests_properties(program_signet_dryrun PROPERTIES TIMEOUT 3600 SKIP_RETURN_CODE 77 LABELS "slow")
   endif()
   # F13 (H3): the key routing follows the signing setting in force, not --member-signing; real signing.
   add_test(NAME program_keys_setting
