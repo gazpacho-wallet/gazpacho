@@ -319,6 +319,18 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_ack_depth
     COMMAND ${GZP_PY} ${GZP_T}/ack_depth.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/ack_depth)
   set_tests_properties(program_ack_depth PROPERTIES TIMEOUT 600)
+  # The hostile-host suite, first cut (docs/design-2026-12/THREAT-MODEL-2.md section 5; tests/hostile/hh.py):
+  # a misbehaving host against three honest members on regtest, each case asserting the members' outcome
+  # from the chain alone (tests/hostile/oracle.py) and their journals.
+  foreach(c never_fund replace_funding fund_late withhold_tier withhold_complete crash reorg_unburied reorg_buried)
+    add_test(NAME hostile_${c}
+      COMMAND ${GZP_PY} ${CMAKE_SOURCE_DIR}/tests/hostile/hh.py $<TARGET_FILE:gazpacho-test>
+              ${CMAKE_CURRENT_BINARY_DIR}/hostile_${c} ${c})
+    set_tests_properties(hostile_${c} PROPERTIES TIMEOUT 1500 SKIP_RETURN_CODE 77 LABELS "hostile")
+  endforeach()
+  # Three worlds in one case (a kill at each step), about 15 minutes: out of CI's per-PR runs (-LE slow);
+  # the nightly deep checks run every hostile case (ctest -L hostile, .github/workflows/deep-checks.yml).
+  set_tests_properties(hostile_crash PROPERTIES LABELS "hostile;slow")
   # B17, Slice 1 blocker C1: with partial signatures out, a leave is refused and a pause holds;
   # the host can still fund the factory.
   add_test(NAME program_partials_hold
@@ -340,11 +352,15 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_regtest_helpers
     COMMAND ${GZP_PY} ${GZP_T}/regtest_helpers.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/regtest_helpers)
   set_tests_properties(program_regtest_helpers PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
-  # Slice 1.5 plan, the cases on regtest that need no program switch (S13: one of a member's
-  # two chain servers hides the funding); the others join as their pieces land.
+  # Slice 1.5 plan, the cases on regtest that need no program switch (S13: a member's chain
+  # servers lie about the funding, or one of two hides it); the others join as their pieces land.
   add_test(NAME program_slice15
     COMMAND ${GZP_PY} ${GZP_T}/slice15.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/slice15)
   set_tests_properties(program_slice15 PROPERTIES TIMEOUT 2400 SKIP_RETURN_CODE 77)
+  # S13's check of its checks: no member reads the lying servers, so no member read is counted there.
+  add_test(NAME program_slice15_blind
+    COMMAND ${GZP_PY} ${GZP_T}/slice15.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/slice15_blind "" --blind)
+  set_tests_properties(program_slice15_blind PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
   # Slice 1.5 plan S12 on regtest (X-2): the package-endpoint probe; a zero-fee version-3 parent
   # refused alone and accepted with its anchor-only child; the host's signed root kickoff sent
   # with its anchor-only child as one package to a 1 sat/vB node. Through gz-chain-test.
@@ -353,6 +369,12 @@ if(Python3_Interpreter_FOUND)
       COMMAND ${GZP_PY} ${GZP_T}/packages.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/packages
               $<TARGET_FILE:gz-chain-test>)
     set_tests_properties(program_packages PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+    # docs/runbooks/slice-1.5-signet.md: the signet milestone set's dry run on regtest, through
+    # the same driver (tools/signet-milestones.py), with the signet run's terms and timelocks.
+    add_test(NAME program_signet_dryrun
+      COMMAND ${GZP_PY} ${GZP_T}/signet_dryrun.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/signet_dryrun
+              $<TARGET_FILE:gz-chain-test>)
+    set_tests_properties(program_signet_dryrun PROPERTIES TIMEOUT 3600 SKIP_RETURN_CODE 77 LABELS "slow")
   endif()
   # F13 (H3): the key routing follows the signing setting in force, not --member-signing; real signing.
   add_test(NAME program_keys_setting
