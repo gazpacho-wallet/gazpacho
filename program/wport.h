@@ -156,6 +156,18 @@ typedef struct {
     int recv_read;                /* a read of the receive chain by its gap has been published */
     int recv_left_out;            /* and it left a receive address out: the highest used is not known */
     int no_block_poll;            /* test build: no read at a new block, only when asked */
+    /* Stuck fundings (owner decision 17c; Slice 1.5 P9). `speedup` is the host's setting
+     * (gz_fund_speedup_t): whether a plan must carry a speed-up handle, its change; every plan
+     * prefers change. After a plan with no handle, `mempool_min`, when set, gives the higher of
+     * the chain servers' current minimum fees (sat/kvB; the number of servers that answered, 0
+     * none), outside the mutex, for the warning (gz_fund_stuck_warning). `deadline_blocks`: the
+     * funding deadline the warning names (0: the funding engine's default). */
+    int speedup;
+    int (*mempool_min)(void *ctx, uint64_t *sat_per_kvb);
+    void *mempool_ctx;
+    uint32_t deadline_blocks;
+    int last_handle;              /* the last plan's: 1 with a handle, 0 without */
+    int last_warning;             /* and whether its warning was given */
 } gzp_wport_t;
 
 /* The master key from the unlocked seed. `burial` is the funding engine's B, as the node
