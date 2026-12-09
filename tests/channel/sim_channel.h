@@ -113,7 +113,7 @@ static inline void sim_cfg(sim_t *s, sim_node_t *nd, gz_ch_side_t role, int gate
     nd->cfg.signer.check_secret = simp_check;
     nd->cfg.signer.point = simp_point;
     nd->cfg.signer.member_secret = simp_msecret;
-    nd->cfg.signer.host_secret = simp_hsecret;
+    nd->cfg.signer.host_pcs = simp_hsecret;
 }
 
 static inline int sim_init(sim_t *s, const secp256k1_context *ctx, int gate_host, int gate_member)
@@ -219,6 +219,36 @@ static inline int sim_call_commit(sim_t *s, sim_node_t *nd)
     gz_che_err_t r = gz_che_commit(nd->e, &s->out);
     if (r == GZ_CHE_OK) sim_run(s, nd);
     return (int)r;
+}
+
+static inline int sim_call_fulfill(sim_t *s, sim_node_t *nd, uint64_t id, const uint8_t pre[32])
+{
+    gz_che_err_t r = gz_che_fulfill(nd->e, id, pre, &s->out);
+    if (r == GZ_CHE_OK) sim_run(s, nd);
+    return (int)r;
+}
+
+/* Run the protocol until nothing moves: deliver everything, and a side
+ * with updates the other's commitment lacks signs when it may. */
+static inline int sim_sync(sim_t *s)
+{
+    int guard, r;
+    for (guard = 0; guard < 64; guard++) {
+        int moved = 0;
+        r = sim_settle(s);
+        if (r) return r;
+        if (s->host.crashed || s->member.crashed) return 0;
+        if (gz_che_pending(s->host.e) && !s->host.e->p.waiting_revoke && s->host.e->p.have_vnonce) {
+            if ((r = sim_call_commit(s, &s->host)) != 0) return r;
+            moved = 1;
+        }
+        if (gz_che_pending(s->member.e) && !s->member.e->p.waiting_revoke && s->member.e->p.have_vnonce) {
+            if ((r = sim_call_commit(s, &s->member)) != 0) return r;
+            moved = 1;
+        }
+        if (!moved && s->host.in.head == s->host.in.tail && s->member.in.head == s->member.in.tail) return 0;
+    }
+    return -2;
 }
 
 /* Open: both sides' commitment 0, then the nonces for 1. */

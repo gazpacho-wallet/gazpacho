@@ -70,9 +70,11 @@ static gz_che_pt_t *pt_put(gz_che_pt_t *t, uint64_t n)
     size_t i;
     for (i = 0; i < 4 && !s; i++)
         if (!t[i].used) s = &t[i];
-    for (i = 0; i < 4 && !s; i++)
-        if (!s || t[i].n < s->n) s = &t[i];
-    if (!s) s = &t[0];
+    if (!s) {
+        s = &t[0];
+        for (i = 1; i < 4; i++)
+            if (t[i].n < s->n) s = &t[i];
+    }
     memset(s, 0, sizeof *s);
     s->used = 1;
     s->n = n;
@@ -103,7 +105,7 @@ static int host_draw(gz_che_t *e, uint64_t n)
     gz_che_pt_t *t = pt_find(e->p.my_pt, n);
     if (t) return 1;
     t = pt_put(e->p.my_pt, n);
-    if (e->cfg.signer.host_secret(e->cfg.signer.ctx, t->secret, t->point) != 0) {
+    if (e->cfg.signer.host_pcs(e->cfg.signer.ctx, t->secret, t->point) != 0) {
         memset(t, 0, sizeof *t);
         return 0;
     }
@@ -124,8 +126,7 @@ static int incl(const gz_che_t *e, const gz_che_upd_t *u, gz_ch_side_t side)
     return u->from == me(e) ? 1 : u->m_ack;
 }
 
-/* used from SL2-B4a2 on (fulfil) */
-static inline gz_che_upd_t *find_add(gz_che_t *e, gz_ch_side_t from, uint64_t id)
+static gz_che_upd_t *find_add(gz_che_t *e, gz_ch_side_t from, uint64_t id)
 {
     uint32_t i;
     for (i = 0; i < e->p.n_upd; i++)
@@ -200,6 +201,48 @@ static uint32_t count_way(const gz_che_t *e, gz_ch_side_t from)
     return c;
 }
 
+static int committed(const gz_che_upd_t *u) { return u->m_sig && u->m_ack && u->o_sig && u->o_ack; }
+
+int gz_che_irrevocable(const gz_che_t *e, gz_ch_side_t from, uint64_t id)
+{
+    uint32_t i;
+    for (i = 0; i < e->p.n_upd; i++) {
+        const gz_che_upd_t *u = &e->p.upd[i];
+        if (u->kind == GZ_CHE_ADD && u->from == from && u->id == id) return committed(u);
+    }
+    return 0;
+}
+
+/* Drop every payment whose removal is irrevocably committed, its effect
+ * folded into the member's base balance. */
+static void prune(gz_che_t *e)
+{
+    uint32_t i = 0, j;
+    while (i < e->p.n_upd) {
+        gz_che_upd_t *u = &e->p.upd[i];
+        const gz_che_upd_t *r;
+        if (u->kind != GZ_CHE_ADD || (r = find_removal(e, u)) == NULL || !committed(r)) {
+            i++;
+            continue;
+        }
+        if (u->from == GZ_CH_SIDE_HOST) e->p.member_base += u->amount;   /* fulfilled to the member */
+        else e->p.member_base -= u->amount;                            /* fulfilled to the host */
+        for (j = 0; j < e->p.n_upd;) {   /* the removal, then the add */
+            const gz_che_upd_t *x = &e->p.upd[j];
+            if (x->kind != GZ_CHE_ADD && x->from != u->from && x->id == u->id) {
+                memmove(&e->p.upd[j], &e->p.upd[j + 1], (e->p.n_upd - j - 1) * sizeof e->p.upd[0]);
+                e->p.n_upd--;
+                if (j < i) i--;
+            } else {
+                j++;
+            }
+        }
+        memmove(&e->p.upd[i], &e->p.upd[i + 1], (e->p.n_upd - i - 1) * sizeof e->p.upd[0]);
+        e->p.n_upd--;
+        memset(&e->p.upd[e->p.n_upd], 0, sizeof e->p.upd[0]);
+    }
+}
+
 int gz_che_pending(const gz_che_t *e)
 {
     uint32_t i;
@@ -226,7 +269,7 @@ gz_che_err_t gz_che_init(gz_che_t *e, const gz_che_config_t *cfg)
     if (!e || !cfg || !cfg->ctx || (cfg->role != GZ_CH_SIDE_HOST && cfg->role != GZ_CH_SIDE_MEMBER) ||
         !cfg->signer.vnonce || !cfg->signer.sign_other || !cfg->signer.complete || !cfg->signer.check_secret ||
         (cfg->role == GZ_CH_SIDE_MEMBER && (!cfg->signer.point || !cfg->signer.member_secret)) ||
-        (cfg->role == GZ_CH_SIDE_HOST && !cfg->signer.host_secret))
+        (cfg->role == GZ_CH_SIDE_HOST && !cfg->signer.host_pcs))
         return GZ_CHE_E_ARG;
     memset(e, 0, sizeof *e);
     e->cfg = *cfg;
@@ -474,7 +517,95 @@ static gz_che_err_t recv_commit(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t
         scratch_clear(e);
         if (r != GZ_CHE_OK) return fail(e, out);
     }
+    prune(e);
     out->act[0].records = records;
+    out_done(e, out);
+    return GZ_CHE_OK;
+}
+
+/* revoke_and_ack for the other side's previous commitment (9.3 steps 3
+ * and 4, CH-23): its secret checked against the point it committed to,
+ * then S3 (the penalty record's entry, CH-19) before anything that
+ * depends on the revocation. The penalty ladders, the penalty-file entry,
+ * the guard record and the tower blobs of S3 are SL2-B6's and SL2-B7's. */
+static gz_che_err_t recv_revoke(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t *out)
+{
+    uint64_t r;
+    gz_che_pt_t *t;
+    uint32_t i;
+    if (!e->p.waiting_revoke || e->p.other_n == GZ_CHE_NONE || e->p.other_n == 0) return fail(e, out);
+    r = e->p.other_n - 1;
+    t = pt_find(e->p.their_pt, r);
+    if (!t || e->cfg.signer.check_secret(e->cfg.signer.ctx, t->point, m->secret) != 0) return fail(e, out);
+    for (i = 0; i < e->p.n_upd; i++)
+        if (e->p.upd[i].o_sig) e->p.upd[i].o_ack = 1;
+    memcpy(pt_put(e->p.their_pt, e->p.other_n + 1)->point, m->point, 33);
+    memcpy(e->p.their_vnonce, m->vnonce, 66);
+    e->p.have_vnonce = 1;
+    e->p.waiting_revoke = 0;
+    e->p.other_revoked = r;
+    prune(e);
+    out_save(out, GZ_CHE_REC_S3);
+    out->s3_n = r;
+    memcpy(out->s3_secret, m->secret, 32);
+    out_done(e, out);
+    return GZ_CHE_OK;
+}
+
+static int hash_ok(const uint8_t preimage[32], const uint8_t hash[32])
+{
+    uint8_t h[32];
+    gz_ch_sha256(preimage, 32, h);
+    return memcmp(h, hash, 32) == 0;
+}
+
+gz_che_err_t gz_che_fulfill(gz_che_t *e, uint64_t id, const uint8_t preimage[32], gz_che_out_t *out)
+{
+    gz_che_upd_t *a, *u;
+    gz_che_msg_t *m;
+    int ok;
+    if (!e || !preimage || !out) return GZ_CHE_E_ARG;
+    out_reset(out);
+    if (e->p.failed) return GZ_CHE_E_STATE;
+    a = find_add(e, them(e), id);
+    if (!a || find_removal(e, a) || !hash_ok(preimage, a->hash)) return GZ_CHE_E_ARG;
+    /* CH-12: irrevocably committed, and no earlier commitment of the other
+     * side left unrevoked. Rule 12 off: as soon as it is in our own latest
+     * commitment */
+    ok = committed(a) && !e->p.waiting_revoke;
+    if (!GZ_CH_RULE(GZ_CH_RULE_RELEASE)) ok = a->m_sig;
+    if (!ok) return GZ_CHE_E_REFUSED;
+    if (e->p.n_upd == GZ_CHE_MAX_UPD) return GZ_CHE_E_FULL;
+    u = &e->p.upd[e->p.n_upd++];
+    memset(u, 0, sizeof *u);
+    u->kind = GZ_CHE_FULFILL;
+    u->from = (uint8_t)me(e);
+    u->id = id;
+    memcpy(u->preimage, preimage, 32);
+    out_save(out, GZ_CHE_REC_S4);   /* the release record before the secret leaves (CH-10) */
+    out->s4_id = id;
+    memcpy(out->s4_preimage, preimage, 32);
+    m = out_send(out, GZ_CHE_MSG_FULFILL);
+    m->id = id;
+    memcpy(m->preimage, preimage, 32);
+    out_done(e, out);
+    return GZ_CHE_OK;
+}
+
+/* update_fulfill_htlc for our payment: the preimage must match, and the
+ * payment must be irrevocably committed (BOLT 2). */
+static gz_che_err_t recv_fulfill(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t *out)
+{
+    gz_che_upd_t *a = find_add(e, me(e), m->id), *u;
+    if (!a || find_removal(e, a) || !hash_ok(m->preimage, a->hash) || !committed(a) ||
+        e->p.n_upd == GZ_CHE_MAX_UPD)
+        return fail(e, out);
+    u = &e->p.upd[e->p.n_upd++];
+    memset(u, 0, sizeof *u);
+    u->kind = GZ_CHE_FULFILL;
+    u->from = (uint8_t)them(e);
+    u->id = m->id;
+    memcpy(u->preimage, m->preimage, 32);
     out_done(e, out);
     return GZ_CHE_OK;
 }
@@ -499,6 +630,8 @@ gz_che_err_t gz_che_recv(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t *out)
     case GZ_CHE_MSG_READY: r = recv_ready(e, m, out); break;
     case GZ_CHE_MSG_ADD: r = recv_add(e, m, out); break;
     case GZ_CHE_MSG_COMMIT: r = recv_commit(e, m, out); break;
+    case GZ_CHE_MSG_REVOKE: r = recv_revoke(e, m, out); break;
+    case GZ_CHE_MSG_FULFILL: r = recv_fulfill(e, m, out); break;
     default: r = GZ_CHE_E_ARG; break;
     }
     scratch_clear(e);

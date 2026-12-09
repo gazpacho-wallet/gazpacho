@@ -55,7 +55,7 @@ target_link_libraries(test_channel_engine PRIVATE gazpacho_channel gazpacho_sign
 target_include_directories(test_channel_engine PRIVATE ${GZ_CH_TESTS})
 target_compile_options(test_channel_engine PRIVATE ${GZ_NEW_CODE_WARNINGS})
 add_test(NAME channel_engine COMMAND test_channel_engine)
-foreach(rule 11)
+foreach(rule 11 12)
   add_executable(test_channel_engine_off${rule} ${GZ_CH_TESTS}/test_channel_engine.c ${GZ_CH_DIR}/chan_engine.c)
   target_link_libraries(test_channel_engine_off${rule} PRIVATE gazpacho_channel gazpacho_signer)
   target_include_directories(test_channel_engine_off${rule} PRIVATE ${GZ_CH_TESTS})

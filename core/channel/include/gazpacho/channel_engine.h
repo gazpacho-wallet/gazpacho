@@ -76,7 +76,7 @@ typedef struct {
     int (*point)(void *ctx, uint64_t n, uint8_t point[33]);
     int (*member_secret)(void *ctx, uint64_t n, uint8_t secret[32]);
     /* the host's: a random secret and its point (CH-OP-3) */
-    int (*host_secret)(void *ctx, uint8_t secret[32], uint8_t point[33]);
+    int (*host_pcs)(void *ctx, uint8_t secret[32], uint8_t point[33]);
 } gz_che_signer_t;
 
 /* ---- messages (9.1) ---- */
@@ -218,8 +218,18 @@ gz_che_err_t gz_che_restore(gz_che_t *e, const gz_che_config_t *cfg, const gz_ch
 gz_che_err_t gz_che_start(gz_che_t *e, gz_che_out_t *out);
 gz_che_err_t gz_che_add(gz_che_t *e, uint64_t amount, const uint8_t hash[32], uint32_t cltv, gz_che_out_t *out);
 gz_che_err_t gz_che_commit(gz_che_t *e, gz_che_out_t *out);
+/* update_fulfill_htlc for the other side's payment `id` (CH-12): only once
+ * the payment is irrevocably committed (9.1: in both latest commitments,
+ * every earlier one of either side lacking it revoked) and no commitment of
+ * the other side below its latest is unrevoked; then S4 before the send.
+ * GZ_CHE_E_REFUSED otherwise, with nothing saved or sent. Not yet: L9's
+ * wait for a counting copy's acknowledgement above UNPROTECTED_MAX
+ * (SL2-B5, SL2-B7). */
+gz_che_err_t gz_che_fulfill(gz_che_t *e, uint64_t id, const uint8_t preimage[32], gz_che_out_t *out);
 gz_che_err_t gz_che_recv(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t *out);
 
+/* Whether payment `id` offered by `from` is irrevocably committed (9.1). */
+int gz_che_irrevocable(const gz_che_t *e, gz_ch_side_t from, uint64_t id);
 /* Whether there are updates the other side's commitment lacks. */
 int gz_che_pending(const gz_che_t *e);
 /* The member's balance on its latest complete commitment (B_m, 4.5). */
