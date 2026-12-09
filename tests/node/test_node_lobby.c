@@ -299,8 +299,8 @@ static uint64_t LG_NUM[NN];
 static int LG_ERRORS;
 static struct { uint8_t scope[32]; char id[GZ_LOCAL_ID_MAX + 1]; } LG_LID[NN][96];
 static int LG_NLID[NN];
-static struct { uint8_t kind; char lobby[GZ_LOCAL_ID_MAX + 1]; } LG_ONCE[NN][1024];
-static int LG_NONCE[NN];
+static uint64_t LG_IDS[NN][1024];   /* the identities of the re-savable acts that have their entry */
+static int LG_NIDS[NN];
 
 static int went_read(const gz_record_t *r, went_t *e)
 {
@@ -331,10 +331,40 @@ static const char *lg_lid(int n, const uint8_t *scope)
     return NULL;
 }
 
-static int lg_once(int n, uint8_t kind, const char *lobby)
+static uint64_t lg_fnv(uint64_t h, const uint8_t *p, size_t n)
 {
-    for (int k = 0; k < LG_NONCE[n]; k++)
-        if (LG_ONCE[n][k].kind == kind && !strcmp(LG_ONCE[n][k].lobby, lobby ? lobby : "")) return 1;
+    for (size_t i = 0; i < n; i++) h = (h ^ p[i]) * 0x100000001b3ull;
+    return h;
+}
+
+/* A record that may be saved again for the same act (a funding status saved again with a new deadline or
+ * height, the same spend-back again), its identity: the status and txid, or the spend-back's bytes; a round's
+ * release, its round id; a start, its check id; a values version, its number. 0 for every other act record:
+ * each of those is an act of its own, and has an entry of its own, always (review qr186 H1). */
+static uint64_t lg_ident(const gz_record_t *r)
+{
+    gz_bytes_t v, w;
+    uint64_t h = lg_fnv(0xcbf29ce484222325ull, (const uint8_t *)&r->type, sizeof r->type);
+    switch (r->type) {
+    case GZ_FUND_REC_STATUS:
+        if (gz_rec_find(r->bytes, 6, &v) != 1 || gz_rec_find(r->bytes, 4, &w) != 1) return 0;
+        h = lg_fnv(lg_fnv(h, v.data, v.len), w.data, w.len);
+        if (gz_rec_find(r->bytes, 32, &v) == 1) h = lg_fnv(h, v.data, v.len);
+        return h;
+    case GZ_SIGN_REC_EXPOSURE:
+        return gz_rec_find(r->bytes, 2, &v) == 1 ? lg_fnv(h, v.data, v.len) : 0;
+    case GZ_REC_START_SENT:
+    case GZ_REC_TERMS_VERSION:
+        return gz_rec_find(r->bytes, 4, &v) == 1 ? lg_fnv(h, v.data, v.len) : 0;
+    default:
+        return 0;
+    }
+}
+
+static int lg_seen(int n, uint64_t id)
+{
+    for (int k = 0; id && k < LG_NIDS[n]; k++)
+        if (LG_IDS[n][k] == id) return 1;
     return 0;
 }
 
@@ -395,7 +425,7 @@ static void ledger_oracle(int n)
         LG_AT[n] = 0;
         LG_NUM[n] = 0;
         LG_NLID[n] = 0;
-        LG_NONCE[n] = 0;
+        LG_NIDS[n] = 0;
     }
     for (size_t b = LG_AT[n]; b < h->n_batches; b++) {
         const h_batch_t *bt = &h->batches[b];
@@ -436,14 +466,14 @@ static void ledger_oracle(int n)
                 for (int q = 0; q < na; q++)
                     if (e[j].kind == ks[q] && (!lob || !strcmp(e[j].lobby, lob))) hit = j;
             }
-            if (hit >= 0) {
+            uint64_t id = lg_ident(&bt->recs[k]);
+            if (hit >= 0 && !lg_seen(n, id)) {
                 used[hit] = 1;
-                if (LG_NONCE[n] < 1024) {
-                    LG_ONCE[n][LG_NONCE[n]].kind = ks[0];
-                    snprintf(LG_ONCE[n][LG_NONCE[n]].lobby, sizeof LG_ONCE[n][0].lobby, "%s", lob ? lob : "");
-                    LG_NONCE[n]++;
-                }
-            } else if (!lg_once(n, ks[0], lob)) {
+                if (id && LG_NIDS[n] < 1024) LG_IDS[n][LG_NIDS[n]++] = id;
+            } else if (hit >= 0) {
+                lg_fail(n, b, "a second entry for an act saved again", bt->recs[k].type);
+                used[hit] = 1;
+            } else if (!lg_seen(n, id)) {
                 lg_fail(n, b, "an act without its entry in its batch", bt->recs[k].type);
             }
         }
@@ -474,6 +504,19 @@ static int lg_count(int n, uint8_t kind, went_t *last)
 }
 
 static int lg_fact(const went_t *e, uint64_t t, gz_bytes_t *v) { return gz_rec_find(e->facts, t, v) == 1; }
+
+/* Node n's ready_sent records in storage holding field `f` (4: a ready, 6: an unready). */
+static int rs_count(int n, uint64_t f)
+{
+    int c = 0;
+    for (size_t b = 0; b < N[n].n_batches; b++)
+        for (size_t k = 0; k < N[n].batches[b].n; k++) {
+            gz_bytes_t v;
+            const gz_record_t *r = &N[n].batches[b].recs[k];
+            c += r->type == GZ_REC_READY_SENT && gz_rec_find(r->bytes, f, &v) == 1;
+        }
+    return c;
+}
 
 /* What node `n` did since log entry `from`: its sends go on their way, its
  * CONNECTs and DISCONNECTs change the connections, its timers are kept. The
@@ -1534,6 +1577,17 @@ static void test_gates(void)
     CHECK(scope_cmd(1, GZ_CMD_LOBBY_READY, &t, 1) == 200);
     w_run(1000, 100);
     CHECK(member_ready(1, &t) == 1 && host_ready(&t) == 2);
+    /* The ledger (review qr186 H1): every ready and every unready sent is an entry, the same unready again
+     * too: ready, lock (the app's unready, reason 3), ready again. */
+    {
+        went_t e;
+        gz_bytes_t f;
+        int r0 = lg_count(1, GZ_ACT_READIED, NULL);
+        CHECK(r0 >= 1 && lg_count(1, GZ_ACT_READIED, &e) == r0 && e.who == GZ_WHO_YOU);
+        CHECK(lg_count(1, GZ_ACT_UNREADIED, &e) == rs_count(1, 6) && rs_count(1, 6) >= 1 && e.who == GZ_WHO_THE_APP &&
+              lg_fact(&e, GZ_ACTX_REASON, &f) && f.len == 2 && gz_get_u16(f.data) == 3);
+        CHECK(lg_count(1, GZ_ACT_READIED, NULL) == rs_count(1, 4));
+    }
     /* A restart closes every gate: the member tells the host "locked" (saved
      * first), and its seat leaves the count until the person readies again.
      * Twenty restarts in ten minutes do not cost the seat (F4). */
@@ -1553,6 +1607,15 @@ static void test_gates(void)
         for (uint16_t j = 0; s && j < s->lobby.h.n_seats; j++)
             in += s->lobby.h.seats[j].state == GZ_SEAT_JOINED || s->lobby.h.seats[j].state == GZ_SEAT_READY;
         CHECK(in == 3);
+    }
+    /* Twenty restarts: twenty "locked" unreadies by the app, identical record for record, and twenty readies
+     * by the person, each its own entry; the journal and the ledger agree exactly. */
+    {
+        went_t e;
+        gz_bytes_t f;
+        CHECK(rs_count(1, 6) >= 21 && lg_count(1, GZ_ACT_UNREADIED, &e) == rs_count(1, 6) && e.who == GZ_WHO_THE_APP &&
+              lg_fact(&e, GZ_ACTX_REASON, &f) && gz_get_u16(f.data) == 3);
+        CHECK(rs_count(1, 4) >= 21 && lg_count(1, GZ_ACT_READIED, &e) == rs_count(1, 4) && e.who == GZ_WHO_YOU);
     }
     /* Ten quiet minutes later a ready counts again. */
     w_run(601000, 2000);
@@ -7712,6 +7775,27 @@ static void test_ledger_acts(void)
           e.cond.len == COND_HEAD && gz_get_u64(e.cond.data + 3) == 200000 && lg_fact(&e, GZ_ACTX_COND_VERSION, &f) &&
           f.len == 4 && gz_get_u32(f.data) == 1);
     CHECK(lg_count(1, GZ_ACT_LEFT, NULL) == 0);
+    /* The same act again is an act again (review qr186 H1): conditions loosened, the same lobby joined again
+     * (a new seat), the same conditions tightened again: a second join and a second refusal, identical to the
+     * first in every byte but the number. A restart writes neither again. */
+    {
+        gz_lobby_conditions_t none;
+        uint8_t ch = GZ_TT_CHANNEL;
+        memset(&none, 0, sizeof none);
+        CHECK(set_cond(1, "LedgerLoosen000001", &none, 1, &ch, 1) == 200);
+        CHECK(member_join(1, &t) == 200);
+        w_run(2000, 100);
+        CHECK(member_ready(1, &t) == 1 && lg_count(1, GZ_ACT_JOINED, NULL) == 2 && lg_count(1, GZ_ACT_READIED, NULL) == 2);
+        CHECK(set_cond(1, NULL, &tight, 2, NULL, 0) == 200 && slot(1, &t) == NULL);
+        CHECK(lg_count(1, GZ_ACT_REFUSED, &e) == 2 && e.who == GZ_WHO_THE_APP && e.rule == GZ_RULE_MY_CONDITIONS &&
+              lg_fact(&e, GZ_ACTX_FIT, &f) && f.len == 18 && gz_get_u64(f.data + 2) == 200000 &&
+              lg_fact(&e, GZ_ACTX_COND_VERSION, &f) && gz_get_u32(f.data) == 3);
+        all1 = lg_count(1, 0, NULL);
+        CHECK(w_restart(1) == GZ_OK);
+        w_run(2000, 100);
+        CHECK(lg_count(1, GZ_ACT_REFUSED, NULL) == 2 && lg_count(1, GZ_ACT_JOINED, NULL) == 2 &&
+              lg_count(1, 0, NULL) == all1 && N[1].n->act.next == (uint64_t)all1 + 1);
+    }
     /* Member 2 leaves: left, by you. */
     snprintf(id, sizeof id, "%s", lid(2, &t));
     CHECK(scope_cmd(2, GZ_CMD_LOBBY_LEAVE, &t, 0) == 200);
