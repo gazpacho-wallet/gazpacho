@@ -212,7 +212,8 @@
  * The host keeps no per-member round_tier_result bytes: it signs them
  * deterministically (BIP 340 with zero aux_rand) from the finals it saves, so
  * a resend is the same bytes. */
-enum { GZ_SIGN_END_ABORTED = 1, GZ_SIGN_END_FAILED, GZ_SIGN_END_ABANDONED, GZ_SIGN_END_DEAD, GZ_SIGN_END_LIVE };
+enum { GZ_SIGN_END_ABORTED = 1, GZ_SIGN_END_FAILED, GZ_SIGN_END_ABANDONED, GZ_SIGN_END_DEAD, GZ_SIGN_END_LIVE,
+       GZ_SIGN_END_NOT_LIVE /* member: funded, not live (safety-rule.md section 2, C11; journal.md round_ended) */ };
 
 /* Message kinds: messages.md 4.1. */
 enum {
@@ -435,7 +436,8 @@ enum { GZ_SIGN_TIER_NONE = 0, GZ_SIGN_TIER_NONCES, GZ_SIGN_TIER_SIGNED, GZ_SIGN_
 enum {
     GZ_SIGN_ROUND_FREE = 0, GZ_SIGN_ROUND_ACTIVE, GZ_SIGN_ROUND_ABORTED, GZ_SIGN_ROUND_UNFINISHED,
     GZ_SIGN_ROUND_COMPLETE, GZ_SIGN_ROUND_FAILED /* host: attempt given up */, GZ_SIGN_ROUND_DONE /* host: every ack */,
-    GZ_SIGN_ROUND_ABANDONED, GZ_SIGN_ROUND_DEAD, GZ_SIGN_ROUND_LIVE   /* member: resolved (spec section 7) */
+    GZ_SIGN_ROUND_ABANDONED, GZ_SIGN_ROUND_DEAD, GZ_SIGN_ROUND_LIVE,  /* member: resolved (spec section 7) */
+    GZ_SIGN_ROUND_NOT_LIVE   /* member: funded, not live: terminal; its exposure leaves the C7 set (counted as Dead) */
 };
 
 struct gz_sign_round {
@@ -727,12 +729,14 @@ int gz_sign_archived(const gz_sign_t *e, const uint8_t round_id[32]);
 int gz_sign_partials_missing(const gz_sign_t *e, const uint8_t scope[32], uint32_t *missing, int *last_tier);
 
 /* Member: the round's end as the embedding judged it from the chain
- * (safety-rule.md C11, C4(d)): GZ_SIGN_END_LIVE, _DEAD or _ABANDONED, saved as
- * round_ended. Rounds that are Complete, Unfinished or Abandoned only; for a
- * round not found or in another state, a counted no-op (composite-node.md
- * 8.1). GZ_ERR_ARGUMENT only for a missing argument, a host engine or an
- * outcome that is none of the three. A round resolved Dead leaves the C7 set:
- * its funding output can never exist (C4(d)). */
+ * (safety-rule.md C11, C4(d)): GZ_SIGN_END_LIVE, _DEAD, _ABANDONED or
+ * _NOT_LIVE (funded, not live), saved as round_ended. Rounds that are
+ * Complete, Unfinished or Abandoned only; for a round not found or in another
+ * state, a counted no-op (composite-node.md 8.1). GZ_ERR_ARGUMENT only for a
+ * missing argument, a host engine or an outcome that is none of the four. A
+ * round resolved Dead leaves the C7 set: its funding output can never exist
+ * (C4(d)); one funded, not live leaves it too (C7 and C10 count it as Dead,
+ * safety-rule.md section 2). */
 gz_status_t gz_sign_resolve(gz_sign_t *e, const uint8_t round_id[32], uint8_t outcome, gz_action_list_t *out);
 
 /* The exposure records held (C7), for the embedding's checks. */

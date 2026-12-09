@@ -453,7 +453,7 @@ static void show_notify(uint32_t code, gz_bytes_t b)
         text[n] = 0;
         gzp_log("node-log %s", text);
     } else if (code == GZ_NOTIFY_COMMAND_RESULT && gz_rec_find(b, GZ_RESULT_REC_STATUS, &v) == 1 && v.len == 2) {
-        char id[70] = "-", err[70] = "-";
+        char id[70] = "-", err[70] = "-", prm[161];
         if (gz_rec_find(b, GZ_RESULT_REC_REQUEST_ID, &w) == 1 && w.len < sizeof id) {
             for (i = 0; i < w.len; i++) id[i] = w.data[i] > 32 && w.data[i] < 127 ? (char)w.data[i] : '?';
             id[w.len] = 0;
@@ -462,7 +462,13 @@ static void show_notify(uint32_t code, gz_bytes_t b)
             for (i = 0; i < w.len; i++) err[i] = w.data[i] > 32 && w.data[i] < 127 ? (char)w.data[i] : '?';
             err[w.len] = 0;
         }
-        gzp_log("command-result id=%s status=%u error=%s", id, (unsigned)gz_get_u16(v.data), err);
+        if (gz_rec_find(b, GZ_RESULT_REC_PARAMS, &w) == 1 && w.len > 0 && w.len < sizeof prm) {
+            /* The answer's params: ids and amounts (a preview's id, 16.3), never a secret. */
+            for (i = 0; i < w.len; i++) prm[i] = w.data[i] > 32 && w.data[i] < 127 ? (char)w.data[i] : '?';
+            prm[w.len] = 0;
+            gzp_log("command-result id=%s status=%u error=%s params=%s", id, (unsigned)gz_get_u16(v.data), err, prm);
+        } else
+            gzp_log("command-result id=%s status=%u error=%s", id, (unsigned)gz_get_u16(v.data), err);
 #ifdef GZP_TEST_BUILD
         if (gz_get_u16(v.data) == 200) test_ok_results++;
 #endif
@@ -1509,15 +1515,18 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     if (!ex->sign_mem && !(ex->sign_mem = malloc(gz_node_sign_size()))) abort();
     cfg.sign_mem = ex->sign_mem;
     cfg.sign_mem_size = gz_node_sign_size();
+    /* The exit engines' memory (P4: leaving alone; P5: the host's recovery), the same way; zeroed at each
+     * start, which rebuilds every exit from the journal. */
+    if (!ex->exit_mem && !(ex->exit_mem = malloc(gz_node_exit_size()))) abort();
+    memset(ex->exit_mem, 0, gz_node_exit_size());
+    cfg.exit_mem = ex->exit_mem;
+    cfg.exit_mem_size = gz_node_exit_size();
     cfg.tip = (uint32_t)ex->opt->tip;
     cfg.host_funding = GZ_HOST_FUNDING_AUTO;
     cfg.wallet = ex->wallet_port; /* the host's coins (wport.h; P4.6) */
-    /* The host's exit engines (spec/exit.md 6.8; P5 step 4): a host that funds plans each factory's recovery
-     * before it signs the funding (D33), so every funding host has them. */
+    /* The host's role of the same exit table (spec/exit.md 6.8; P5 step 4): a host that funds plans each
+     * factory's recovery before it signs the funding (D33), so every funding host has it. */
     if (cfg.host && ex->wallet_port) {
-        if (!ex->exit_mem && !(ex->exit_mem = malloc(gz_node_exit_size(GZ_NODE_EXIT_SLOTS)))) abort();
-        cfg.exit_mem = ex->exit_mem;
-        cfg.exit_mem_size = gz_node_exit_size(GZ_NODE_EXIT_SLOTS);
         cfg.exit_slots = GZ_NODE_EXIT_SLOTS;
         /* The exit port (P5 step 5): the signer holds each live factory's tree again at every start, from the
          * journal's exit_hold, and signs the sweeps; the wallet gives the destination (exitport.h). */
@@ -1638,7 +1647,7 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
 wipe:
     if (ex->node) OPENSSL_cleanse(ex->node, gz_node_size());
     if (ex->sign_mem) OPENSSL_cleanse(ex->sign_mem, gz_node_sign_size());
-    if (ex->exit_mem) OPENSSL_cleanse(ex->exit_mem, gz_node_exit_size(GZ_NODE_EXIT_SLOTS));
+    if (ex->exit_mem) OPENSSL_cleanse(ex->exit_mem, gz_node_exit_size());
     gzp_exitport_end(&ex->exitport);
     return rc;
 }

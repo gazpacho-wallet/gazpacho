@@ -77,7 +77,7 @@ typedef struct {
     uint64_t incarnation;
     gz_node_t *node;             /* gz_node_size() bytes, made once per process */
     void *sign_mem;              /* gz_node_sign_size() bytes, the signing engine's, made once per process */
-    void *exit_mem;              /* host: gz_node_exit_size(GZ_NODE_EXIT_SLOTS) bytes, the exit engines', made once */
+    void *exit_mem;              /* gz_node_exit_size() bytes, the exit engines' (P4, P5), made once per process */
     int test_locked_once;        /* tests: --test-lock-after-drop has locked */
     gz_tree_crypto_t tree_crypto;  /* the signing engine's builders' provider (tree.h) */
     gz_runner_t runner;

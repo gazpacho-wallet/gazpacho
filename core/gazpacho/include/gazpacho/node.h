@@ -113,6 +113,18 @@
 #define GZ_NODE_MAX_SLOTS 8
 #define GZ_NODE_MAX_TOMBSTONES 64
 
+/* Factory exits at once (the exit engine's tree half, P4; owner decision
+ * 2026-12-02): each a gz_xe_t (core/exit) in the caller's exit memory. */
+#define GZ_NODE_MAX_EXITS 4
+/* The plans the node holds: one per member factory gone Live, started or
+ * not (review of #135, H2), in exit memory of up to this many gz_xe_t; an
+ * exit that ends gives its place back. GZ_NODE_MAX_EXITS bounds the exits
+ * STARTED at once (their watches are the budget below). */
+#define GZ_NODE_EXIT_PLANS 16
+/* The deepest member path the watch budget is sized for: D = 8, past any
+ * tree of 256 members the terms allow. */
+#define GZ_NODE_EXIT_MAX_DEPTH 8u
+
 /* Connections a host's node holds at once (composite-node.md section 3). ONE
  * NUMBER for the three tables: the node part's, the program's adapter's and
  * the transport's (`max_conns`); the program asserts the last two against it.
@@ -124,8 +136,8 @@
 #define GZ_AREA_ROUND     0x0002u
 #define GZ_AREA_FUNDING   0x0003u
 #define GZ_AREA_NODE      0x0004u
-#define GZ_AREA_EXIT      0x0007u   /* the host's exit engines (core/exit; exit.md 6.8) */
-#define GZ_AREA_EXIT_WATCH 0x0008u  /* their spend_seen records (journal.md 9.1, Watch) */
+#define GZ_AREA_EXIT      0x0007u   /* the exit engine (spec/exit.md 6.8; journal.md 9.1) */
+#define GZ_AREA_WATCH     0x0008u   /* its spend_seen records */
 #define GZ_AREA_API       0x000du
 #define GZ_AREA_TEST      0x7e57u
 #define GZ_AREA_TEST2     0x7e58u
@@ -236,18 +248,6 @@
  * the result's object ("q_N"); the answer is the view (kind 10, and kind 2
  * for each lobby seen); 409 busy while one is asking, not_a_member. */
 #define GZ_CMD_LOBBY_QUERY      0x010au
-/* The host's recovery (exit.md 6.8, "The host's recovery in the program"; INTERIM):
- *   EXIT_RECOVER      host: 12 scope, 14 the sweeps' rate (u32, sat/kvB; 0:
- *                     the exit port's fee_rate, else 100). The person's recover
- *                     call, without the preview's binding (P5 step 6 adds it):
- *                     starts the factory's planned exit engine. 202 started;
- *                     400 bad_request; 404 no_recovery_plan (no plan for the
- *                     scope); 409 payout_tree, chain_in_doubt (no tip yet),
- *                     not_yet (already started: the call would add nothing),
- *                     nothing_to_recover (the recovery has ended); 503
- *                     exit_unavailable (a node with no exit engine). */
-#define GZ_CMD_EXIT_RECOVER     0x0701u
-#define GZ_CMD_RANGE_EXIT       0x07u
 #define GZ_CMD_SIGNING_UNLOCK   0x0401u
 #define GZ_CMD_SIGNING_LOCK     0x0402u
 #define GZ_CMD_SIGNING_SET      0x0403u
@@ -324,15 +324,23 @@ typedef struct {
     uint32_t funding_burial;           /* the burial depth B (0: Slice 1's 3) */
     gz_member_signing_t member_signing;/* composite-node.md 12.2; AT_JOIN by default */
     gz_node_crypto_t crypto;           /* signatures for the lobbies; all NULL: no lobby opens */
-    /* The host's exit engines (core/exit, exit.md 6.8; P5): one per hosted factory, in
-     * `exit_slots` slots (1 to GZ_NODE_EXIT_SLOTS) in the caller's memory, at least
-     * gz_node_exit_size(exit_slots) bytes, suitably aligned, for the node's whole life.
-     * `exit_port` is the program's exit port (a gz_node_exit_port_t, node_exit.h; its
-     * hold, take_dest and sweep required). A host with a funding engine and no exit engine opens no
-     * hosted lobby (409 exit_slots_full) and funds nothing: a factory never goes live
-     * without a recovery plan (D33). `exit_owed` (optional) is the owed hook of the
-     * snapshot (gz_xe_owed_fn); NULL: gz_xe_owed_no_channels, Slice 1.5's (no
-     * channels). Members: ignored (the member's path is not in the composite yet). */
+    /* The exit engines (core/exit; exitslot.c): ONE table of engines, keyed by
+     * factory, in the caller's memory, at least gz_node_exit_size() bytes,
+     * suitably aligned, for the node's whole life. NULL: no exit engine;
+     * leave-alone and recover then answer 503 exit_unavailable.
+     *   A member's (P4): up to GZ_NODE_EXIT_PLANS plans, at most
+     *   GZ_NODE_MAX_EXITS of them started; exit_slots, exit_port and exit_owed
+     *   are ignored.
+     *   A host's (P5; exit.md 6.8): the same table runs the host's recovery
+     *   plans, at most `exit_slots` (1 to GZ_NODE_EXIT_SLOTS) at once, which
+     *   D33 counts; `exit_port` is the program's exit port (a
+     *   gz_node_exit_port_t, node_exit.h; its hold, take_dest and sweep
+     *   required), and the host needs a signing engine. exit_slots 0: no
+     *   recovery engine, so the host opens no hosted lobby (409
+     *   exit_slots_full) and funds nothing: a factory never goes live without
+     *   a recovery plan (D33). `exit_owed` (optional) is the owed hook of the
+     *   snapshot (gz_xe_owed_fn); NULL: gz_xe_owed_no_channels, Slice 1.5's
+     *   (no channels). */
     void *exit_mem;
     size_t exit_mem_size;
     uint32_t exit_slots;
@@ -364,9 +372,10 @@ typedef struct gz_node gz_node_t;
 size_t gz_node_size(void);
 /* The signing engine's memory a node with the engine needs (gz_node_config_t.sign_mem). */
 size_t gz_node_sign_size(void);
-/* The exit engines' memory for `slots` slots (gz_node_config_t.exit_mem); 0 for
- * a count out of range. About 1 MB a slot. */
-size_t gz_node_exit_size(uint32_t slots);
+/* The exit engines' memory a node with them needs (gz_node_config_t.exit_mem),
+ * member or host: the table of GZ_NODE_EXIT_PLANS engines and the host's
+ * per-factory part and work space. */
+size_t gz_node_exit_size(void);
 
 /* Prepare a node. `ports` and `cfg` are copied. `incarnation` is the one its
  * runner was given (runner.h).
@@ -451,17 +460,25 @@ gz_status_t gz_node_error_status(const gz_node_t *node);
 /* The funding engine's watch budget (core/funding, GZ_FUND_MAX_WATCHES:
  * task T-P45-1). */
 #define GZ_NODE_FUNDING_WATCHES 64
-/* The host's exit engines (P5, D22 and D33): at most this many hosted factories
- * planned or recovering at once, open hosted lobbies included. A tree is at most
- * GZ_SIGN_MAX_ITEMS (64) transactions, so one engine watches at most 191
- * outpoints and transactions at once (every node's input and txid, every leaf's
- * two outputs, the root's anchor). */
+/* The exit engines' budget, by the node's role (one engine, ENG_EXIT):
+ *   a member's (P4): per member exit, each step's input and anchor and the
+ *   txid watch a failed input adds, 3 (D + 2) at the deepest D;
+ *   a host's (P5, D22 and D33): GZ_NODE_EXIT_HOST_WATCHES per slot, at most
+ *   GZ_NODE_EXIT_SLOTS hosted factories planned or recovering at once, open
+ *   hosted lobbies included. A tree is at most GZ_SIGN_MAX_ITEMS (64)
+ *   transactions, so one host engine watches at most 191 outpoints and
+ *   transactions at once (every node's input and txid, every leaf's two
+ *   outputs, the root's anchor). */
+#define GZ_NODE_EXIT_WATCHES (GZ_NODE_MAX_EXITS * 3u * (GZ_NODE_EXIT_MAX_DEPTH + 2u))
 #define GZ_NODE_EXIT_SLOTS 4
-#define GZ_NODE_EXIT_WATCHES 191
+#define GZ_NODE_EXIT_HOST_WATCHES 191
+#define GZ_NODE_EXIT_ENGINE_WATCHES \
+    (GZ_NODE_EXIT_SLOTS * GZ_NODE_EXIT_HOST_WATCHES > GZ_NODE_EXIT_WATCHES ? GZ_NODE_EXIT_SLOTS * GZ_NODE_EXIT_HOST_WATCHES \
+                                                                          : GZ_NODE_EXIT_WATCHES)
 /* The most watches a node asks for at once, over all its engines (action.h,
  * WATCHES): exactly the sum of the budgets (core/node/internal.h), 128 before
- * the exit engines and theirs. A chain backend must hold at least this many:
- * the program checks it at build time (program/pchain.c). */
-#define GZ_NODE_MAX_WATCHES (128 + GZ_NODE_EXIT_SLOTS * GZ_NODE_EXIT_WATCHES)
+ * the exit engines and theirs (the larger role's). A chain backend must hold
+ * at least this many: the program checks it at build time (program/pchain.c). */
+#define GZ_NODE_MAX_WATCHES (128 + (int)GZ_NODE_EXIT_ENGINE_WATCHES)
 
 #endif

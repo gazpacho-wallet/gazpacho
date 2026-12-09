@@ -214,6 +214,9 @@ enum gz_api_call_id {
     GZ_API_C_RECOVER_PREVIEW,      /* POST /host/factories/{id}/recover/preview (15.6, S1.5 INTERIM) */
     GZ_API_C_RECOVER,              /* POST /host/factories/{id}/recover: kind A, the preview's echo */
     GZ_API_C_RECOVER_GET,          /* GET /host/factories/{id}/recover: recover_progress */
+    GZ_API_C_LEAVE_PREVIEW,        /* POST /factories/{id}/leave-alone/preview (16.3; P4) */
+    GZ_API_C_LEAVE_ALONE,          /* POST /factories/{id}/leave-alone: kind A */
+    GZ_API_C_LEAVE_PROGRESS,       /* GET /factories/{id}/leave-alone: exit_progress */
     GZ_API_C_COUNT
 };
 
