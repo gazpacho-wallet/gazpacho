@@ -1246,7 +1246,7 @@ static int turn(gzp_exec_t *ex, struct pollfd *fds, size_t cap, uint64_t until_m
     uint64_t now = gzp_mono_ms();
     size_t nfds, n_net, n_api, api_at;
     int timeout = -1, t, i;
-    gzpd_program_tick(now); /* the trace's time limit (diagnostics 3.1) */
+    gzpd_program_tick(now, gzp_wall_ms()); /* the trace's time limit (diagnostics 3.1) */
     if (*ex->stop) return GZP_RUN_STOP;
     if (ex->fatal) return GZP_RUN_RESTART;
     /* Back-pressure. With the synchronous store every batch is confirmed by
@@ -1293,6 +1293,8 @@ static int turn(gzp_exec_t *ex, struct pollfd *fds, size_t cap, uint64_t until_m
 #endif
         timeout = min_timeout(timeout, gzp_chain_timeout(ex->chain, now));
     }
+    if (gzpd_program_timed()) /* the time limit is checked at least every 60 s (3.1) */
+        timeout = min_timeout(timeout, gzpd_program_timed_wait(now));
     if (poll(fds, (nfds_t)nfds, timeout) < 0 && errno != EINTR) {
         gzp_log("poll-failed errno=%d", errno);
         return GZP_RUN_RESTART;

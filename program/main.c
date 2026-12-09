@@ -409,6 +409,19 @@ static void seed_check(int unlocked)
 }
 #endif
 
+
+/* The diagnostic mode's time limit while the wallet waits locked: checked
+ * now, and again within 60 s while a timed on runs (diagnostics 3.1). */
+static void locked_diag_tick(int *timeout)
+{
+    uint64_t now = gzp_mono_ms();
+    gzpd_program_tick(now, gzp_wall_ms());
+    if (gzpd_program_timed()) {
+        int w = gzpd_program_timed_wait(now);
+        if (*timeout < 0 || w < *timeout) *timeout = w;
+    }
+}
+
 static int wait_unlocked(const gzp_options_t *o)
 {
     gzp_log("wallet state=%s", state_name(gzp_wallet_state(wallet)));
@@ -553,6 +566,7 @@ static int wait_unlocked(const gzp_options_t *o)
             fds[0].events = POLLIN;
             fds[0].revents = 0;
             n = gzp_api_pollfds(&api, fds + 1, cap - 1, &t);
+            locked_diag_tick(&t); /* the time limit holds while locked too (diagnostics 3.1) */
             if (poll(fds, (nfds_t)(1 + n), t) < 0 && errno != EINTR) break;
             if (fds[0].revents) break;
             gzp_api_dispatch(&api, fds + 1, n);
@@ -565,7 +579,9 @@ static int wait_unlocked(const gzp_options_t *o)
         pf.fd = stop_pipe[0];
         pf.events = POLLIN;
         pf.revents = 0;
-        if (poll(&pf, 1, -1) < 0 && errno != EINTR) break;
+        int t = -1;
+        locked_diag_tick(&t);
+        if (poll(&pf, 1, t) < 0 && errno != EINTR) break;
     }
     return -1; /* stopped while locked */
 }
@@ -697,6 +713,9 @@ int main(int argc, char **argv)
     /* The diagnostic trace (spec/diagnostics.md 3): its mode is decided now,
      * the writer started if on; it never stops the program. Not for the
      * read-only dumps. */
+#ifdef GZP_TEST_BUILD
+    if (opt.test_diag_limit_ms) gzpd_test_limit_ms((uint64_t)opt.test_diag_limit_ms);
+#endif
     if (!opt.test_dump_journal && !opt.test_diag_dump)
         (void)gzpd_program_start(opt.diagnostics, opt.network, dir.dir, chain_hash, opt.role, gzp_wall_ms(),
                                  gzp_mono_ms());

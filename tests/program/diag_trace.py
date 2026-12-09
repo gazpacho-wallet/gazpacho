@@ -29,7 +29,13 @@ validated) are compared:
      decrypted trace or in the raw bytes of diag/ (DG-T2 in part: the full
      secret scan needs --test-secrets-out);
   7. a run with --diagnostics=off creates no diag/ folder (DG-T5 in part);
-  8. DG-T22 in part: for the host's run, and for a further host run that
+  8. DG-T5 in part, the time limit: a run with --diagnostics=1h (its
+     duration cut to a few seconds by --test-diag-limit-ms) ends tracing at
+     the limit: diag.mode (off, time_limit) is the run's last entry, nothing
+     after it (not even program.stop); and, started locked, GET
+     /api/v1/status carries diagnostics {on, source command_line, until,
+     state waiting_for_unlock} until the limit and no such field after it;
+  9. DG-T22 in part: for the host's run, and for a further host run that
      restores from a backup (--test-restore-from: staging, the import and the
      restore mark), every call the two posix tables received while the trace
      ran (counted inside them, printed as "diag-posix") equals the file.op
@@ -37,6 +43,7 @@ validated) are compared:
      carries a path; the restore's calls are file.op entries of their own
      (the backup, the staged copy, the restore marker).
 """
+import http.client
 import json
 import os
 import re
@@ -76,6 +83,28 @@ JCALLS = ["open", "close", "pread", "pwrite", "sync", "sync_dir", "truncate", "s
 SCALLS = ["open", "write", "read", "fsync", "ftruncate", "close", "rename", "unlink"]
 FILE_CALLS = ["open", "close", "read", "pread", "write", "pwrite", "sync", "fsync", "sync_dir", "truncate",
               "ftruncate", "size", "lock", "link", "rename", "unlink", "pread_device", "random"]
+
+
+def free_port():
+    import socket
+    so = socket.socket()
+    so.bind(("127.0.0.1", 0))
+    port = so.getsockname()[1]
+    so.close()
+    return port
+
+
+def get_status(port):
+    try:
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        c.request("GET", "/api/v1/status", None, {"Host": "127.0.0.1:%d" % port, "Sec-Fetch-Site": "same-origin",
+                                                 "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty"})
+        r = c.getresponse()
+        body = r.read()
+        c.close()
+        return json.loads(body) if r.status == 200 else {"http_status": r.status}
+    except (OSError, ValueError) as e:
+        return {"error": str(e)}
 
 
 def runs_in_order(entries):
@@ -153,10 +182,16 @@ def compare(name, folder, exe, keys, clean_runs):
     check(dup == 0 and not extra and not wrong,
           "%s: every journal.batch stored is in the journal file once, same ids, count and types "
           "(%d batches; extra %s, wrong %s)" % (name, len(stored), extra[:3], wrong[:3]))
-    allowed_missing = 0 if name != "m2" else 8
-    check(len(missing) <= allowed_missing,
-          "%s: every batch in the journal file is in the trace (%d of %d missing; %d allowed at a kill)" %
-          (name, len(missing), len(file_batches), allowed_missing))
+    # Only the killed run (m2, incarnation 1) may miss batches, and only its
+    # last ones: those made durable after its writer's last frame.
+    tail_ok = True
+    if missing:
+        incs = {k[0] for k in missing}
+        inc = min(incs)
+        last_stored = max([k[1] for k in stored if k[0] == inc] or [0])
+        tail_ok = name == "m2" and incs == {1} and all(k[1] > last_stored for k in missing)
+    check(tail_ok, "%s: every batch in the journal file is in the trace, but for the killed run's last ones "
+          "(%d of %d missing: %s)" % (name, len(missing), len(file_batches), sorted(missing)[:4]))
 
     by_run = {}
     for e in entries:
@@ -329,6 +364,64 @@ def main():
                   "host restore: the restore marker's calls are file.op entries")
         compare("m1", m1dir, exe, keys, 1)
         compare("m2", m2dir, exe, keys, 1)
+
+        # DG-T5 in part: a timed on ends at its limit (an unlocked run).
+        tdir = os.path.join(work, "timed")
+        limit_ms = 6000
+        tp = Proc("timed", [exe, "--data-dir", tdir, "--role", "host", "--listen", "127.0.0.1:0", "--name", "timed",
+                            "--diagnostics=1h", "--test-diag-limit-ms", str(limit_ms)] + COMMON, logs)
+        procs.append(tp)
+        t_start = time.time()
+        check(tp.wait_for(r"listening address") is not None, "the timed run starts")
+        ended = tp.wait_for(r"Diagnostic mode is off: its time limit was reached", timeout=limit_ms / 1000.0 + 20)
+        check(ended is not None and time.time() - t_start >= limit_ms / 1000.0 - 1.0,
+              "timed: the mode ends at its limit (%.1f s after start)" % (time.time() - t_start))
+        tp.p.send_signal(signal.SIGTERM)
+        check(tp.exit_code(20) == 0, "the timed run stops cleanly")
+        code, tentries, _ = diag_dump(exe, tdir)
+        truns = runs_in_order(tentries)
+        tes = [e for e in tentries if truns and e["run"] == truns[0]]
+        modes = [e for e in tes if e["type"] == "diag.mode"]
+        check(code == 0 and len(truns) == 1 and tes and tes[-1]["type"] == "diag.mode" and
+              tes[-1]["mode"] == "off" and tes[-1]["why"] == "time_limit" and
+              not any(e["type"] == "program.stop" for e in tes),
+              "timed: diag.mode off/time_limit is the run's last entry, nothing after it (last %s)" %
+              (tes[-1] if tes else None))
+        check(modes and modes[0]["mode"] == "on" and modes[0].get("until_ms", 0) > int(t_start * 1000) and
+              tes[-1]["mono_ms"] - modes[0]["mono_ms"] <= limit_ms and tes[-1]["mono_ms"] >= limit_ms - 100,
+              "timed: it ended at the chosen duration, named by the first diag.mode's until (%s)" %
+              (modes[0] if modes else None))
+
+        # The banner field (3.4), in the locked shape: the timed folder, started
+        # without the test unlock, waits locked; status answers without a session.
+        iport = free_port()
+        lp = subprocess.Popen([exe, "--data-dir", tdir, "--role", "host", "--listen", "127.0.0.1:0", "--name", "timed",
+                               "--diagnostics=1h", "--test-diag-limit-ms", str(limit_ms), "--interface-port",
+                               str(iport)] + [c for c in COMMON if c != "--no-interface"],
+                              stdout=open(os.path.join(logs, "locked.log"), "w"), stderr=subprocess.STDOUT,
+                              stdin=subprocess.DEVNULL,
+                              env={k: v for k, v in os.environ.items() if k != "GZP_TEST_PASSPHRASE_FILE"})
+        l_start = time.time()
+        st1 = {}
+        while time.time() - l_start < limit_ms / 1000.0 - 1.0:
+            st1 = get_status(iport)
+            if "diagnostics" in st1:
+                break
+            time.sleep(0.2)
+        d1 = st1.get("diagnostics")
+        check(isinstance(d1, dict) and d1.get("on") is True and d1.get("source") == "command_line" and
+              isinstance(d1.get("until"), int) and d1["until"] > int(l_start * 1000) and
+              d1.get("state") == "waiting_for_unlock",
+              "locked: status carries diagnostics on, command_line, its until, waiting_for_unlock (%s)" % (d1 or st1))
+        time.sleep(limit_ms / 1000.0 + 2.0)
+        st2 = get_status(iport)
+        check("diagnostics" not in st2 and "http_status" not in st2 and "error" not in st2 and len(st2) > 0,
+              "locked: no diagnostics field after the limit (%s)" % sorted(st2)[:8])
+        lp.send_signal(signal.SIGTERM)
+        try:
+            lp.wait(20)
+        except subprocess.TimeoutExpired:
+            lp.kill()
 
         # --diagnostics=off: nothing is created.
         off = Proc("off", [exe, "--data-dir", offdir, "--role", "host", "--listen", "127.0.0.1:0",

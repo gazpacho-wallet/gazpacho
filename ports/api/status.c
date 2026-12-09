@@ -161,6 +161,25 @@ static void w_date_or_null(gz_jw *w, const char *k, int64_t height, int64_t at)
     gz_jw_end_obj(w);
 }
 
+/* spec/diagnostics.md 3.4: while the diagnostic mode is on (or its writer
+ * failed this run), both shapes carry diagnostics {on, source, until, state};
+ * until is null for "until restart". No amount, date of a factory or
+ * identifier: shown while locked too. */
+static void write_diag(const gz_api_status_facts *f, gz_jw *w)
+{
+    if (!f->diag_show) return;
+    gz_jw_key(w, "diagnostics");
+    gz_jw_obj(w);
+    gz_jw_kbool(w, "on", f->diag_on);
+    gz_jw_kstr(w, "source", f->diag_source ? f->diag_source : "build_default");
+    if (f->diag_until_at)
+        gz_jw_kint(w, "until", f->diag_until_at);
+    else
+        gz_jw_knull(w, "until");
+    gz_jw_kstr(w, "state", f->diag_state ? f->diag_state : "writing");
+    gz_jw_end_obj(w);
+}
+
 static int write_locked(gz_api_server *srv, const gz_api_status_facts *f, gz_jw *w, int dates_ok)
 {
     const char *tier, *headline = gz_headline(f, &tier);
@@ -244,6 +263,7 @@ static int write_locked(gz_api_server *srv, const gz_api_status_facts *f, gz_jw 
     gz_jw_obj(w);
     gz_jw_kstr(w, "peer_check", srv->peer_check_ok ? "same_user_only" : "unavailable");
     gz_jw_end_obj(w);
+    write_diag(f, w);
     gz_jw_end_obj(w);
     return 0;
 }
@@ -405,6 +425,7 @@ static int write_unlocked(gz_api_server *srv, gz_api_status_facts *f, gz_jw *w)
     }
     gz_jw_end_arr(w);
     gz_jw_knull(w, "while_closed");
+    write_diag(f, w);
     gz_jw_end_obj(w);
     return 0;
 }

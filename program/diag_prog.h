@@ -22,7 +22,18 @@ void gzpd_program_unlocked(const gz_sc_vault_t *v, int ok);
 /* Each lock: program.lock, and the segment closed. */
 void gzpd_program_locked(void);
 /* Called at least every 60 s: 1 if the time limit ended tracing now. */
-int gzpd_program_tick(uint64_t now_mono);
+int gzpd_program_tick(uint64_t now_mono, uint64_t now_wall);
+/* For GET /api/v1/status's diagnostics field (3.4): 1 if there is something
+ * to show (on, or the writer failed this run); source and state are names,
+ * until_wall 0 for "until restart". */
+/* 1 while a timed on runs; the ms to wait at most before the next check. */
+int gzpd_program_timed(void);
+int gzpd_program_timed_wait(uint64_t now_mono);
+int gzpd_status(int *on, const char **source, uint64_t *until_wall, const char **state);
+#ifdef GZP_TEST_BUILD
+/* Tests: a timed on's duration in ms instead of 1 h or 24 h (DG-T5). */
+void gzpd_test_limit_ms(uint64_t ms);
+#endif
 /* At stop: program.stop (why: GZD stop reasons), then the writer stops. */
 void gzpd_program_stop(int why, uint64_t now_mono);
 int gzpd_program_on(void);

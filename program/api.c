@@ -7,6 +7,7 @@
 
 #include <openssl/crypto.h>
 
+#include "diag_prog.h"
 #include "gazpacho/api_json.h"
 #include "gazpacho/command.h"
 #include "gazpacho/envelope.h"
@@ -170,6 +171,12 @@ static int status(void *be, gz_api_status_facts *f)
     f->chain_height = a->chain && a->chain->have_tip ? (int64_t)a->chain->tip.height : 0;
     f->servers_agreeing = a->chain && a->chain->have_tip ? 1 : 0;
     f->operators = f->servers_agreeing;
+    {
+        /* The diagnostic mode's banner field (diagnostics.md 3.4). */
+        uint64_t until = 0;
+        f->diag_show = gzpd_status(&f->diag_on, &f->diag_source, &until, &f->diag_state);
+        f->diag_until_at = (int64_t)until;
+    }
     f->version = 1;
     f->pause_state = "off";
     f->memory_locked = 0;

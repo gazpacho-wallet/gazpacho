@@ -21,6 +21,11 @@ static struct {
     uint64_t start_mono;
 } P;
 
+#ifdef GZP_TEST_BUILD
+static uint64_t test_limit_ms;
+void gzpd_test_limit_ms(uint64_t ms) { test_limit_ms = ms; }
+#endif
+
 static int network_index(const char *n)
 {
     int i = gzd_enum_index(GZD_E_NETWORK, n ? n : "", n ? strlen(n) : 0);
@@ -63,6 +68,9 @@ int gzpd_program_start(int flag, const char *network, const char *data_dir, cons
     P.until_mono = P.until_wall = 0;
     if (flag == GZPD_FLAG_1H || flag == GZPD_FLAG_24H) {
         uint64_t d = flag == GZPD_FLAG_1H ? 3600000u : 86400000u;
+#ifdef GZP_TEST_BUILD
+        if (test_limit_ms) d = test_limit_ms;
+#endif
         P.until_mono = now_mono + d;
         P.until_wall = now_wall + d;
     }
@@ -150,17 +158,39 @@ void gzpd_program_locked(void)
     gzd_new_segment(); /* 9.2: the key held while locked covers only what is written locked */
 }
 
-int gzpd_program_tick(uint64_t now_mono)
+int gzpd_program_tick(uint64_t now_mono, uint64_t now_wall)
 {
     /* The time limit, fail toward off (3.1): at the earlier of the wall
      * clock's until and the chosen monotonic duration. */
-    if (!P.on || !P.until_mono || now_mono < P.until_mono)
+    if (!P.on || !P.until_mono || (now_mono < P.until_mono && now_wall < P.until_wall))
         return 0;
     mode_entry(0, GZD_WHY_TIME_LIMIT); /* the last entry */
     gzd_stop();
     P.on = 0;
     printf("Diagnostic mode is off: its time limit was reached.\n");
     fflush(stdout);
+    return 1;
+}
+
+int gzpd_program_timed(void) { return P.on && P.until_mono != 0; }
+
+int gzpd_program_timed_wait(uint64_t now_mono)
+{
+    uint64_t left = P.until_mono > now_mono ? P.until_mono - now_mono : 0;
+    return left < 60000 ? (int)left : 60000;
+}
+
+int gzpd_status(int *on, const char **source, uint64_t *until_wall, const char **state)
+{
+    static const char *const SRC[] = {"build_default", "person", "command_line"};
+    gzd_state_t st = gzd_state();
+    int failed = st == GZD_STATE_FAILED;
+    if (!P.on && !failed)
+        return 0;
+    *on = P.on && !failed;
+    *source = P.source >= 0 && P.source < 3 ? SRC[P.source] : "build_default";
+    *until_wall = P.until_wall;
+    *state = failed ? "failed" : st == GZD_STATE_HOLDING ? "waiting_for_unlock" : "writing";
     return 1;
 }
 

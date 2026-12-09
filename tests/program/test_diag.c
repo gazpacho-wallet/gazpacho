@@ -478,7 +478,9 @@ static int snapshot(const char *data_dir, snap_t *out, int cap)
         struct stat st;
         if (l < 4 || strcmp(de->d_name + l - 4, ".gzt") != 0 || fstatat(dirfd(d), de->d_name, &st, 0))
             continue;
-        snprintf(out[n].name, sizeof out[n].name, "%s", de->d_name);
+        if (l >= sizeof out[n].name)
+            continue;
+        memcpy(out[n].name, de->d_name, l + 1);
         out[n].size = (long)st.st_size;
         n++;
     }

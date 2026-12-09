@@ -186,6 +186,12 @@ typedef struct gz_api_status_facts {
     int64_t leave_by_locked_height, leave_by_locked_at, unlock_by_height, unlock_by_at;
     int64_t next_action_height, next_action_at;
     const char *next_action_what;
+    /* both shapes (diagnostics.md 3.4) */
+    int diag_show;                    /* 0: no diagnostics field */
+    int diag_on;
+    const char *diag_source;          /* build_default, person, command_line */
+    const char *diag_state;           /* writing, waiting_for_unlock, failed */
+    int64_t diag_until_at;            /* ms since 1970, 0 for "until restart" */
 } gz_api_status_facts;
 
 /* ---- data calls -------------------------------------------------------------- */
