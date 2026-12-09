@@ -345,6 +345,25 @@ void gzp_net_set_seated(gzp_net_t *n, const uint8_t key[33], int seated)
 }
 
 #ifdef GZP_TEST_BUILD
+#define MAX_TEST_FDS 64
+int gzp_net_test_wire(gzp_net_t *n, void (*on_wire)(void *ctx, const gz_peer_frame_t *f))
+{
+    gz_peers_free(n->peers);
+    n->cfg.on_wire = on_wire;
+    n->peers = gz_peers_new(&n->cfg);
+    return n->peers ? 0 : -1;
+}
+
+void gzp_net_test_io(gzp_net_t *n, int ms)
+{
+    struct pollfd fds[MAX_TEST_FDS];
+    int wait = ms;
+    size_t k = gz_peers_pollfds(n->peers, fds, MAX_TEST_FDS, &wait);
+    if (wait < 0 || wait > ms) wait = ms;
+    (void)poll(fds, (nfds_t)k, wait);
+    gz_peers_dispatch(n->peers, fds, k);
+}
+
 void gzp_net_test_raw(gzp_net_t *n, uint16_t kind, int zero_scope)
 {
     uint8_t scope[32], msg[64];

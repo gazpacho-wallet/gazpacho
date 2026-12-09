@@ -244,6 +244,11 @@ void gzp_net_free(gzp_net_t *n);
 /* Tests: send a raw factory message of any kind on every live connection
  * (unknown kinds, for the transport's refusals). */
 void gzp_net_test_raw(gzp_net_t *n, uint16_t kind, int zero_scope);
+/* Tests: the transport again with `on_wire` as its frame log (0, or -1). */
+int gzp_net_test_wire(gzp_net_t *n, void (*on_wire)(void *ctx, const gz_peer_frame_t *f));
+/* Tests: one turn of the transport's I/O alone, waiting at most `ms`: what it
+ * reads stays queued, never taken (a close with messages read, B15). */
+void gzp_net_test_io(gzp_net_t *n, int ms);
 #endif
 
 #endif

@@ -90,16 +90,6 @@ static void turn(gzp_net_t *n)
     gzp_net_dispatch(n, fds, k, now_ms());
 }
 
-/* One turn of the transport's I/O alone: what it reads stays queued. */
-static void io_only(gzp_net_t *n)
-{
-    struct pollfd fds[64];
-    int wait = 10;
-    size_t k = gz_peers_pollfds(n->peers, fds, 64, &wait);
-    poll(fds, (nfds_t)k, wait > 10 || wait < 0 ? 10 : wait);
-    gz_peers_dispatch(n->peers, fds, k);
-}
-
 typedef struct {
     int recv_closing, recv_other;
     uint8_t dg[64][GZ_PEER_DIGEST_LEN];
@@ -170,10 +160,7 @@ static void round_trip(int how, const char *name)
     CHECK(gzp_net_init(&member, secp, mpriv, rnd, chain, &lim, 100, &mev) == 0);
     host.single_key = member.single_key = 1;
     /* the host's transport again, with this test's frame log */
-    gz_peers_free(host.peers);
-    host.cfg.on_wire = on_wire;
-    host.peers = gz_peers_new(&host.cfg);
-    CHECK(host.peers != NULL);
+    CHECK(gzp_net_test_wire(&host, on_wire) == 0);
     gzp_net_set_listen(&host, "127.0.0.1", 0);
     CHECK(gzp_net_open(&host) == 0 && host.bound_port != 0);
     snprintf(addr, sizeof addr, "127.0.0.1:%u", (unsigned)host.bound_port);
@@ -196,7 +183,7 @@ static void round_trip(int how, const char *name)
         if (how == CLOSE_QUEUED)
             turn(&host);
         else
-            io_only(&host);
+            gzp_net_test_io(&host, 10);
     }
     CHECK(n_logged == SENT);
     CHECK(delivered == 0); /* none reached the node */
