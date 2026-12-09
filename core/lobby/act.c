@@ -91,6 +91,11 @@ uint32_t gz_lobby_rec_max(uint32_t type)
 
 gz_status_t gz_la_send(gz_action_list_t *o, const gz_link_t *link, const uint8_t *env, size_t n)
 {
+    return gz_la_send_r(o, link, env, n, GZ_RULE_NODE_UNEXPLAINED_LEGACY);
+}
+
+gz_status_t gz_la_send_r(gz_action_list_t *o, const gz_link_t *link, const uint8_t *env, size_t n, uint16_t rule)
+{
     gz_action_t a;
     if (n < GZ_LOBBY_ENV_HDR) return GZ_ERR_BUG;
     memset(&a, 0, sizeof a);
@@ -100,7 +105,7 @@ gz_status_t gz_la_send(gz_action_list_t *o, const gz_link_t *link, const uint8_t
     memcpy(a.u.send.scope, env + 6, 32);
     a.u.send.records.data = env + GZ_LOBBY_ENV_HDR;
     a.u.send.records.len = n - GZ_LOBBY_ENV_HDR;
-    return gz_action_list_add(o, &a);
+    return gz_action_list_add_r(o, &a, rule);
 }
 
 gz_status_t gz_la_save(gz_action_list_t *o, const gz_record_t *r, size_t n)

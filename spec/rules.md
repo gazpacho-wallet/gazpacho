@@ -175,7 +175,21 @@ The member's safe-to-sign gates (`diag-explain.md` 5.2; X5). A gate's `passed` r
 | 317 | `safety.gp_watch_budget` | member | `safety-rule.md` C7, the watch budget, before the first partial signature | refused | — | — | `safety.gate_partial` | — | unit `signing_honest_explained` | 0.1 | — |
 | 318 | `safety.gp_key_held` | member | `safety-rule.md` C7: the factory key under the scope is held | refused | — | — | `safety.gate_partial` | — | unit `signing_honest_explained` | 0.1 | — |
 
-## 8. test
+## 8. lobby
+
+The member's withdrawals from a lobby (X4): one row per `unready` and `leave` reason of `messages.md` 6.5 and 6.6. The reason sent is the row's Wire, read from the registry by the lobby's `send_reason`; a reason restored from an older record that no row names goes out as before, with the legacy label. The host's lobby rules and the member's refusals of a proposal follow in a later piece.
+
+| No. | Name | Side | Spec | Verdicts | Wire | Args | Gate | Code | Reach | Since | Retired |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 501 | `lobby.unready_conditions` | member | `messages.md` 6.5 reason 1: the latest values no longer meet the member's conditions (`terms.md` 9) | acted | `unready 1` | — | — | — | unit `lobby_explained` | 0.1 | — |
+| 502 | `lobby.unready_user` | member | `messages.md` 6.5 reason 2: the person's choice (`local-api.md`) | acted | `unready 2` | — | — | — | unit `lobby_explained` | 0.1 | — |
+| 503 | `lobby.unready_locked` | member | `messages.md` 6.5 reason 3: the signing gate is closed (`composite-node.md` 12.2) | acted | `unready 3` | — | — | — | unit `lobby_v2_explained` | 0.1 | — |
+| 504 | `lobby.unready_watch_budget` | member | `messages.md` 6.5 reason 4: `safety-rule.md` C7's watch budget | acted | `unready 4` | — | — | — | unit `lobby_v2_explained` | 0.1 | — |
+| 511 | `lobby.leave_conditions` | member | `messages.md` 6.6 reason 1: the conditions, or C7's watch budget (the member stops following the lobby) | acted | `leave 1` | — | — | — | unit `lobby_explained` | 0.1 | — |
+| 512 | `lobby.leave_user` | member | `messages.md` 6.6 reason 2: the person's choice (the person may always leave, `local-api.md`) | acted | `leave 2` | — | — | — | unit `lobby_explained` | 0.1 | — |
+| 513 | `lobby.leave_host_fault` | member | `messages.md` 6.6 reason 3: a host fault seen (two values, a change after the freeze), its evidence saved first | acted | `leave 3` | — | — | — | unit `lobby_explained` | 0.1 | — |
+
+## 9. test
 
 The core's own tests of the side list, the helpers and the invariants. Never in a real trace.
 

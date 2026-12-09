@@ -13,6 +13,10 @@
  * tests/node); the wrong protocol tag and the BOLT 1 warning (the
  * transport's, tests/net); splitting (tests/net). */
 #include "../check.h"
+#include "x_lobby.h"
+/* DG-2: the world's lists carry a side list too, checked like A's. */
+#define W_LIST_INIT(l) x_attach_n(l, 1)
+#define W_LIST_DONE(l) x_scan_list(l)
 #include "world.h"
 
 /* ------------------------------------------------------------ helpers */
@@ -20,7 +24,12 @@
 typedef struct { gz_action_list_t l; gz_action_t s[256]; uint8_t b[1 << 18]; } acts_t;
 static acts_t A;
 
-static void acts_reset(void) { gz_action_list_init(&A.l, A.s, 256, A.b, sizeof A.b); }
+static void acts_reset(void)
+{
+    x_scan_list(&A.l);
+    gz_action_list_init(&A.l, A.s, 256, A.b, sizeof A.b);
+    x_attach_n(&A.l, 0);
+}
 
 static int kind_of(const gz_action_t *a)
 {
@@ -5511,6 +5520,23 @@ static void test_k1_encoder_bound(void)
     free(buf);
 }
 
+/* The rows of messages.md 6.5 and 6.6: each reason's row carries that reason
+ * on the wire, in the lobby's area; no other reason has a row. */
+static void test_reason_rows(void)
+{
+    uint16_t r;
+    for (r = 0; r < 8; r++) {
+        uint16_t u = gz_lobby_rule_of_reason(GZ_KIND_UNREADY, r), l = gz_lobby_rule_of_reason(GZ_KIND_LEAVE, r);
+        CHECK((r >= 1 && r <= 4) == (u != 0) && (r >= 1 && r <= 3) == (l != 0));
+        CHECK(!u || (gz_rule_wire_reason(u) == r && gz_rule_area(u) == 0x0001u && gz_rule_verdicts(u) == 1u << GZ_V_ACTED));
+        CHECK(!l || (gz_rule_wire_reason(l) == r && gz_rule_area(l) == 0x0001u && gz_rule_verdicts(l) == 1u << GZ_V_ACTED));
+    }
+    CHECK(gz_lobby_rule_of_reason(GZ_KIND_READY, 1) == 0);
+    CHECK(gz_lobby_rule_of_reason(GZ_KIND_UNREADY, 1) == GZ_RULE_LOBBY_UNREADY_CONDITIONS);
+    CHECK(gz_lobby_rule_of_reason(GZ_KIND_UNREADY, 4) == GZ_RULE_LOBBY_UNREADY_WATCH_BUDGET);
+    CHECK(gz_lobby_rule_of_reason(GZ_KIND_LEAVE, 3) == GZ_RULE_LOBBY_LEAVE_HOST_FAULT);
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -5534,6 +5560,7 @@ int main(void)
     T3N = lt_unhex(LT_T3, T3, sizeof T3);
     lt_outer(T1, T1N, &T1O);
     gz_terms_outer_digest(T1, T1N, SCOPE);
+    test_reason_rows();
     test_k1_member();
     test_k1_host();
     test_k1_later_binding();
@@ -5572,5 +5599,7 @@ int main(void)
     test_start_now();
     test_start_now_guard();
     CHECK(OVERSIZE == 0);
+    acts_reset();
+    x_report(0x6u, 0xeu);   /* unready 1, 2; leave 1 to 3 (3 and 4: lobby_v2_explained) */
     return check_done();
 }

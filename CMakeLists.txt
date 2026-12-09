@@ -459,11 +459,18 @@ gz_lobby_test(test_lobby_hostile tests/lobby/test_lobby_hostile.c)
 gz_lobby_test(lobby_model_driver tests/lobby/model_driver.c)
 add_test(NAME lobby_vectors COMMAND test_lobby_vectors)
 add_test(NAME lobby COMMAND test_lobby)
+# DG-2 (docs/notes/diag-explain.md 6.4): the same tests with explanations on.
+# Every assertion holds unchanged, and every unready and leave carries its
+# reason's registry row (spec/rules.md, section "lobby").
+add_test(NAME lobby_explained COMMAND test_lobby)
+set_tests_properties(lobby_explained PROPERTIES ENVIRONMENT "GZ_TEST_EXPLAIN=1")
 # Real stack frames, so a record byte left unwritten keeps the poison the test puts there.
 set_tests_properties(lobby PROPERTIES ENVIRONMENT "ASAN_OPTIONS=detect_stack_use_after_return=0")
 # Contract v2: the largest record of every type, the signing gate, the
 # accepted record, a port that will not sign, the node part's helpers.
 add_test(NAME lobby_v2 COMMAND test_lobby_v2)
+add_test(NAME lobby_v2_explained COMMAND test_lobby_v2)
+set_tests_properties(lobby_v2_explained PROPERTIES ENVIRONMENT "GZ_TEST_EXPLAIN=1")
 # The engine rule under a hostile peer: 200,000 inputs to a host and as many
 # to a member, seed 1; every call GZ_OK, every restore and resume too.
 add_test(NAME lobby_hostile COMMAND test_lobby_hostile 200000 1)

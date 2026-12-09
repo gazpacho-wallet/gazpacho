@@ -371,6 +371,15 @@ static inline void w_confirm(w_node_t *d)
 static gz_action_t w_slots[512];
 static uint8_t w_bytes[1 << 20];
 
+/* Optional hooks over each list the world runs (test_lobby.c's DG-2 checks):
+ * W_LIST_INIT after the list is made, W_LIST_DONE before its actions go out. */
+#ifndef W_LIST_INIT
+#define W_LIST_INIT(l) ((void)0)
+#endif
+#ifndef W_LIST_DONE
+#define W_LIST_DONE(l) ((void)0)
+#endif
+
 /* Run one input through the node and carry its actions out. */
 static inline void w_input(w_node_t *d, const gz_lobby_input_t *in)
 {
@@ -378,8 +387,10 @@ static inline void w_input(w_node_t *d, const gz_lobby_input_t *in)
     gz_status_t st;
     if (!d->alive) return;
     gz_action_list_init(&l, w_slots, 512, w_bytes, sizeof w_bytes);
+    W_LIST_INIT(&l);
     st = d->host ? gz_lobby_host_handle(d->host, in, &l) : gz_lobby_member_handle(d->mem, in, &l);
     if (st != GZ_OK) { d->w->failures++; printf("node %d: handle failed %d (input %d)\n", d->idx, st, in->kind); }
+    W_LIST_DONE(&l);
     w_submit(d, &l);
 }
 
@@ -412,6 +423,7 @@ static inline void w_boot(w_node_t *d)
     d->close_requested = 0;
     if (d->idx) w->want[d->idx] = 0;
     gz_action_list_init(&l, w_slots, 512, w_bytes, sizeof w_bytes);
+    W_LIST_INIT(&l);
     if (d->idx == 0) {
         gz_lobby_host_config_t cfg;
         memset(&cfg, 0, sizeof cfg);
@@ -443,6 +455,7 @@ static inline void w_boot(w_node_t *d)
         }
         if (gz_lobby_member_resume(d->mem, &l) != GZ_OK) { w->failures++; printf("member resume failed\n"); }
     }
+    W_LIST_DONE(&l);
     w_submit(d, &l);
 }
 

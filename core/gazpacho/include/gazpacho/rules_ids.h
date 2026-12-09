@@ -116,6 +116,13 @@ typedef enum {
     GZ_RULE_SAFETY_GP_H11 = 316,
     GZ_RULE_SAFETY_GP_WATCH_BUDGET = 317,
     GZ_RULE_SAFETY_GP_KEY_HELD = 318,
+    GZ_RULE_LOBBY_UNREADY_CONDITIONS = 501,
+    GZ_RULE_LOBBY_UNREADY_USER = 502,
+    GZ_RULE_LOBBY_UNREADY_LOCKED = 503,
+    GZ_RULE_LOBBY_UNREADY_WATCH_BUDGET = 504,
+    GZ_RULE_LOBBY_LEAVE_CONDITIONS = 511,
+    GZ_RULE_LOBBY_LEAVE_USER = 512,
+    GZ_RULE_LOBBY_LEAVE_HOST_FAULT = 513,
     GZ_RULE_TEST_ACTED = 60001,
     GZ_RULE_TEST_REFUSED_LIMIT = 60002,
     GZ_RULE_TEST_REFUSED_OTHER = 60003,
@@ -125,7 +132,7 @@ typedef enum {
     GZ_RULE_TEST_STATE = 60007,
 } gz_rule_t;
 
-#define GZ_RULE_COUNT 110u
+#define GZ_RULE_COUNT 117u
 
 #define GZ_RULES_NODE_FIRST 1u
 #define GZ_RULES_NODE_LAST 99u
@@ -251,6 +258,13 @@ static inline int gz_rule_known(uint16_t rule)
     case 316:
     case 317:
     case 318:
+    case 501:
+    case 502:
+    case 503:
+    case 504:
+    case 511:
+    case 512:
+    case 513:
     case 60001:
     case 60002:
     case 60003:
@@ -326,6 +340,8 @@ static inline uint16_t gz_rule_wire_reason(uint16_t rule)
     case GZ_RULE_TREE_ARGUMENT:
     case GZ_RULE_SIGNING_BUILD:
     case GZ_RULE_SIGNING_INVALID_ROUND:
+    case GZ_RULE_LOBBY_UNREADY_CONDITIONS:
+    case GZ_RULE_LOBBY_LEAVE_CONDITIONS:
         return 1;
     case GZ_RULE_TREE_BINDING:
     case GZ_RULE_SIGNING_BAD_HOST_SIG:
@@ -349,9 +365,13 @@ static inline uint16_t gz_rule_wire_reason(uint16_t rule)
     case GZ_RULE_SIGNING_OTHER_TREE:
         return 11;
     case GZ_RULE_SIGNING_ID_MISMATCH:
+    case GZ_RULE_LOBBY_UNREADY_USER:
+    case GZ_RULE_LOBBY_LEAVE_USER:
         return 2;
     case GZ_RULE_SIGNING_KNOWN_ROUND:
     case GZ_RULE_SIGNING_RESTARTED:
+    case GZ_RULE_LOBBY_UNREADY_LOCKED:
+    case GZ_RULE_LOBBY_LEAVE_HOST_FAULT:
         return 3;
     case GZ_RULE_SIGNING_DEADLINE:
     case GZ_RULE_SIGNING_HOST_ABORT:
@@ -360,6 +380,7 @@ static inline uint16_t gz_rule_wire_reason(uint16_t rule)
     case GZ_RULE_SIGNING_BUDGET:
     case GZ_RULE_SIGNING_CANCELLED:
     case GZ_RULE_SIGNING_MEMBER_LEFT:
+    case GZ_RULE_LOBBY_UNREADY_WATCH_BUDGET:
     case GZ_RULE_TEST_REFUSED_OTHER:
         return 4;
     case GZ_RULE_SIGNING_WATCH_BUDGET:
@@ -478,6 +499,14 @@ static inline uint16_t gz_rule_area(uint16_t rule)
     case GZ_RULE_SAFETY_GP_WATCH_BUDGET:
     case GZ_RULE_SAFETY_GP_KEY_HELD:
         return 0x0002u;
+    case GZ_RULE_LOBBY_UNREADY_CONDITIONS:
+    case GZ_RULE_LOBBY_UNREADY_USER:
+    case GZ_RULE_LOBBY_UNREADY_LOCKED:
+    case GZ_RULE_LOBBY_UNREADY_WATCH_BUDGET:
+    case GZ_RULE_LOBBY_LEAVE_CONDITIONS:
+    case GZ_RULE_LOBBY_LEAVE_USER:
+    case GZ_RULE_LOBBY_LEAVE_HOST_FAULT:
+        return 0x0001u;
     case GZ_RULE_TEST_ACTED:
     case GZ_RULE_TEST_REFUSED_LIMIT:
     case GZ_RULE_TEST_REFUSED_OTHER:
@@ -499,6 +528,13 @@ static inline uint8_t gz_rule_verdicts(uint16_t rule)
     case GZ_RULE_SIGNING_RELEASE_NONCES:
     case GZ_RULE_SIGNING_RELEASE_PARTIALS:
     case GZ_RULE_SIGNING_RESEND_SAVED:
+    case GZ_RULE_LOBBY_UNREADY_CONDITIONS:
+    case GZ_RULE_LOBBY_UNREADY_USER:
+    case GZ_RULE_LOBBY_UNREADY_LOCKED:
+    case GZ_RULE_LOBBY_UNREADY_WATCH_BUDGET:
+    case GZ_RULE_LOBBY_LEAVE_CONDITIONS:
+    case GZ_RULE_LOBBY_LEAVE_USER:
+    case GZ_RULE_LOBBY_LEAVE_HOST_FAULT:
     case GZ_RULE_TEST_ACTED:
     case GZ_RULE_TEST_RELEASE:
         return 0x02u;
@@ -730,6 +766,14 @@ static inline uint8_t gz_rule_scope_kind(uint16_t rule)
     case GZ_RULE_TEST_WAIT:
     case GZ_RULE_TEST_STATE:
         return 2;
+    case GZ_RULE_LOBBY_UNREADY_CONDITIONS:
+    case GZ_RULE_LOBBY_UNREADY_USER:
+    case GZ_RULE_LOBBY_UNREADY_LOCKED:
+    case GZ_RULE_LOBBY_UNREADY_WATCH_BUDGET:
+    case GZ_RULE_LOBBY_LEAVE_CONDITIONS:
+    case GZ_RULE_LOBBY_LEAVE_USER:
+    case GZ_RULE_LOBBY_LEAVE_HOST_FAULT:
+        return 1;
     default:
         return 0;
     }

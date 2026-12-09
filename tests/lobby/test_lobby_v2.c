@@ -17,6 +17,7 @@
  *     gz_lobby_rec_ended, gz_lobby_rec_scope, the round_ok pair. */
 #include "../check.h"
 #include "lobby_test.h"
+#include "x_lobby.h"
 #include <stdlib.h>
 
 /* ------------------------------------------------------------ helpers */
@@ -25,7 +26,12 @@ typedef struct { gz_action_list_t l; gz_action_t s[256]; uint8_t b[1 << 19]; } a
 static acts_t A;
 static unsigned long OVERSIZE;
 
-static void acts_reset(void) { gz_action_list_init(&A.l, A.s, 256, A.b, sizeof A.b); }
+static void acts_reset(void)
+{
+    x_scan_list(&A.l);
+    gz_action_list_init(&A.l, A.s, 256, A.b, sizeof A.b);
+    x_attach_n(&A.l, 0);
+}
 
 static int kind_of(const gz_action_t *a)
 {
@@ -2044,5 +2050,7 @@ int main(void)
     test_hello_again();
     test_budget();
     CHECK(OVERSIZE == 0);
+    acts_reset();
+    x_report(0x18u, 0);   /* unready 3 (locked) and 4 (watch budget) */
     return check_done();
 }

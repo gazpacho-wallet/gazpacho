@@ -31,13 +31,44 @@ static gz_status_t send_hello(gz_lobby_member_t *m, gz_action_list_t *out)
     return gz_la_send(out, &m->link, buf, gz_lobby_enc_done(&e));
 }
 
+/* DG-2 (diag-explain.md 5.2): the registry row of an `unready` or `leave`
+ * reason (messages.md 6.5, 6.6), 0 for a reason no row names (one restored
+ * from an older record). */
+uint16_t gz_lobby_rule_of_reason(uint16_t kind, uint16_t reason)
+{
+    if (kind == GZ_KIND_UNREADY) {
+        switch (reason) {
+        case 1: return GZ_RULE_LOBBY_UNREADY_CONDITIONS;
+        case 2: return GZ_RULE_LOBBY_UNREADY_USER;
+        case 3: return GZ_RULE_LOBBY_UNREADY_LOCKED;
+        case 4: return GZ_RULE_LOBBY_UNREADY_WATCH_BUDGET;
+        default: return 0;
+        }
+    }
+    if (kind == GZ_KIND_LEAVE) {
+        switch (reason) {
+        case 1: return GZ_RULE_LOBBY_LEAVE_CONDITIONS;
+        case 2: return GZ_RULE_LOBBY_LEAVE_USER;
+        case 3: return GZ_RULE_LOBBY_LEAVE_HOST_FAULT;
+        default: return 0;
+        }
+    }
+    return 0;
+}
+
+/* The reason on the wire is the row's (spec/rules.md), whatever the
+ * diagnostic mode; a reason no row names goes out unchanged, unlabelled. */
 static gz_status_t send_reason(gz_lobby_member_t *m, uint16_t kind, uint16_t reason, gz_action_list_t *out)
 {
     gz_lobby_enc_t e;
     uint8_t buf[48];
+    uint16_t rule = gz_lobby_rule_of_reason(kind, reason);
+    if (rule) reason = gz_rule_wire_reason(rule);
+    else rule = GZ_RULE_NODE_UNEXPLAINED_LEGACY;
+    gz_x_visit(out, gz_rule_area(GZ_RULE_LOBBY_LEAVE_USER), GZ_X_SCOPE_LOBBY, m->scope, 0);   /* the lobby area */
     gz_lobby_enc_start(&e, buf, sizeof buf, kind, m->scope);
     gz_lobby_enc_u16(&e, 1, reason);
-    return m->connected ? gz_la_send(out, &m->link, buf, gz_lobby_enc_done(&e)) : GZ_OK;
+    return m->connected ? gz_la_send_r(out, &m->link, buf, gz_lobby_enc_done(&e), rule) : GZ_OK;
 }
 
 static gz_status_t note2(gz_action_list_t *out, uint32_t code, uint8_t a, uint8_t b)
