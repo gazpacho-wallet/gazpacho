@@ -2,7 +2,7 @@ name: Deep checks
 # The long checks that do not fit in a pull request's CI: long fuzz runs, the
 # mutation runs split into shards, valgrind and MemorySanitizer on the full
 # test sets, the sanitizer builds with the long tests, and a regtest run
-# against Bitcoin Core 29.1. Started by hand on any branch or commit, and
+# against Bitcoin Core 29.1 (the hostile-host suite, ctest -L hostile, included). Started by hand on any branch or commit, and
 # nightly on main. Never required for a merge. How to start it and read the
 # results: docs/notes/ci.md, "Deep checks".
 #
@@ -662,7 +662,7 @@ jobs:
     needs: [plan, mutation]   # last, so the run never holds more than its budget
     if: ${{ !cancelled() && needs.plan.outputs.run_regtest == 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 240   # the node tests' 110-minute budget, the hostile-host suite's 75, the build and set-up
     env:
       CORE_VERSION: "29.1"
       CORE_TARBALL: bitcoin-29.1-x86_64-linux-gnu.tar.gz
@@ -748,9 +748,24 @@ jobs:
           # A skipped test (exit 77: no node found) fails the run, in its result too.
           python3 -I ci/tools/deep-checks.py run "regtest tests (Core $CORE_VERSION)" "$RUNNER_TEMP/out/tests" --budget 110 -- \
             bash -c 'set -o pipefail; rc=0
-                     ctest --test-dir build -R "$1" --output-on-failure --no-tests=error --timeout 3600 -j 2 2>&1 | tee "$2" || rc=$?
+                     ctest --test-dir build -R "$1" -LE hostile --output-on-failure --no-tests=error --timeout 3600 -j 2 2>&1 | tee "$2" || rc=$?
                      if grep -q "\*\*\*Skipped" "$2"; then echo "FAIL: a regtest test was skipped"; exit 1; fi
                      exit $rc' bash "$re" "$RUNNER_TEMP/regtest-ctest.txt"
+      # The hostile-host suite (tests/hostile, THREAT-MODEL-2 section 5): every case, slow ones included, on
+      # Core 29.1. Its strict expected failures pass while their findings reproduce and fail on XPASS.
+      - name: The hostile-host suite (ctest -L hostile); none may skip
+        if: steps.has.outputs.run == 'true'
+        run: |
+          set -eu
+          export GZ_BITCOIN_BIN="$RUNNER_TEMP/core/bitcoin-$CORE_VERSION/bin"
+          if ! ctest --test-dir build -N -L hostile | grep -q 'Total Tests: [1-9]'; then
+            echo "::notice::no hostile-host test on this ref"; exit 0
+          fi
+          python3 -I ci/tools/deep-checks.py run "hostile-host suite (Core $CORE_VERSION)" "$RUNNER_TEMP/out/hostile" --budget 75 -- \
+            bash -c 'set -o pipefail; rc=0
+                     ctest --test-dir build -L hostile --output-on-failure --no-tests=error --timeout 3600 -j 2 2>&1 | tee "$1" || rc=$?
+                     if grep -q "\*\*\*Skipped" "$1"; then echo "FAIL: a hostile-host test was skipped"; exit 1; fi
+                     exit $rc' bash "$RUNNER_TEMP/hostile-ctest.txt"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

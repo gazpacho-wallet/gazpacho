@@ -55,6 +55,26 @@ Added in draft 5 (checked 2026-11-16 against the document itself):
 
 Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers. Attention codes `no_live_tower`, `tower_behind` and `tower_lost_data` (11.4); the tower setting and its list with the last-heard light (20.2.1; `last_heard_light` worked out by the program, and both instants as Unix seconds, added with the build's TB-M6); the strip's `watching.towers`. Answers `watchtower.md` open point WT-5.
 
+## Changes, 2026-12-08: design-2 outcomes (DESIGN-2-BUILD S4)
+
+**Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** Not itself reviewed. A marked, dated exception to the frozen proto specs, as S3's below (D2B-19).
+
+| Change | Where | DESIGN-2-BUILD |
+|---|---|---|
+| Step kinds `payout` and `distribution` (required by `spec/exit.md` 10.2, missing here) | 16.3 | JR-3 |
+| `ended_how` gains `paid_at_end_date`, `distribution_paid`, `host_commitment_after_end`, `penalty_taken`, `mixed` | 16.1 | JR-4 |
+| Attention codes `payout_due`, `paid_at_end_date`, `forced_by_host` | 11.4 | JR (3.4) |
+| Fix round 1 (revd2sb L6, made in S4): `exit_cost.coin_for_end_date` | 14.1 | TM-3 |
+
+## Changes, 2026-12-08: the exit-fee rate and the worst-case exit cost (DESIGN-2-BUILD S3)
+
+**Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** Not itself reviewed. A marked, dated exception to the frozen proto specs (`docs/design-2026-12/DESIGN-2-BUILD.md` D2B-19: the note recommends editing `spec/`, which governs the code, and carrying each edit into the new set).
+
+| Change | Where | DESIGN-2-BUILD |
+|---|---|---|
+| Conditions `min_tree_feerate`, `planning_feerate`, `max_exit_cost_sat` (`terms.md` 9) | 13.1 | TM-2, TM-4 |
+| Lobby field `exit_cost`: capacity, R, the host's prepaid fees and the worst-case exit costs C_E and C_leave, shown before joining (`spec/exit.md` 5.10) | 14.1 | TM-3 |
+
 ## Changes, 2026-12-07: stuck fundings (Slice 1.5, P9)
 
 Not itself reviewed. **Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** From owner decision 17c (`docs/ux/decisions.md`) and `docs/notes/stuck-funding.md`. Host only, except the waiting status, which members see too.
@@ -1491,6 +1511,9 @@ The example shows a 1.0.0 member with a live channel. **In Slice 1**, which has 
 | `exit_fee_budget_reached` | act_now | `factory_id`, `due` (the step's due), `budget_sat` | 1.0.0 |
 | `exit_missed` | at_risk until seen | `factory_id`, `amount_lost_sat`: H_leaf + 1 passed without the commitment buried, and the host swept | 1.0.0 |
 | `funding_double_spent` | at_risk until seen | `factory_id`, `amount_lost_sat`: a funding input of a live factory spent by another buried transaction; the tree is void (`ended_how = void_funding`) | 1.0.0 |
+| `payout_due` | at_risk | `factory_id`, `end_height`: E is reached, the wallet is locked and holds no watch-and-exit bundle, so nothing publishes the payouts until the person unlocks (`spec/exit.md` 6.4, 6.6 W5). S4, 2026-12-08 | Slice 2 |
+| `paid_at_end_date` | important until seen | `factory_id`, `amount_sat`, `ended_how` (`paid_at_end_date`, `distribution_paid` or `mixed`): the factory ended by its payouts at E and the amounts are buried (`spec/exit.md` 6.4). S4, 2026-12-08 | Slice 2 |
+| `forced_by_host` | important until seen | `factory_id`, `amount_sat`: the host closed the member's channel with its own current commitment before E (`spec/exit.md` H6, path H-1); the balance waits in the member's output. S4, 2026-12-08 | Slice 2 |
 | `restored_commitment_choice` | at_risk | `factory_id`, `due` (`host_force_by`): a restored member whose host has not closed (`spec/exit.md` 5.7) | 1.0.0 |
 | `unexplained_spend` | at_risk | `factory_id`, `txid`: a watched output spent in a way only the member's key allows (`spec/exit.md` class S8); payments stopped | 1.0.0 |
 | `funding_unwatched` | important | `lobby_id`, `lobby_role` and `host_key` while the lobby is held (none once it has ended): a creation the wallet acknowledged whose factory it cannot follow to see it become live (refused, past its table, another acknowledgement of the same funding outpoint, no depth or proposal to follow it from, a seat of earlier keys). A spend of its inputs is still watched. Cleared when the creation is live or dead, when it is followed after all, or, abandoned, when its lobby is dropped under the watch budget (`watch_dropped` then says it). One item per creation: its id is made from the round, never from the lobby's fingerprint | S1 |
@@ -1755,6 +1778,9 @@ Two sides of one comparison (options map, scopes 1 and 2). They are never editab
     "min_life_blocks": 1008,
     "max_life_blocks": 6480,
     "max_exit_blocks": 1008,
+    "min_tree_feerate": 100,
+    "planning_feerate": 10000,
+    "max_exit_cost_sat": null,
     "min_confirmations": 3,
     "payment_sizes_sat": { "min": 100, "max": 200000 },
     "max_move_fee_sat": null,
@@ -1780,6 +1806,7 @@ Two sides of one comparison (options map, scopes 1 and 2). They are never editab
 - `compare_with`: `whole_range` (default, decision 1) or `current_value` (the looser choice: ready while the current value fits; un-ready when it moves outside).
 - `editable` is `true` in S1. A change is refused with `signing_now` only when it would leave a lobby whose round is on (its start held, or its partial signatures out), and the answer names those lobbies; every other change, also while some lobby signs, is saved at once (review of #77). So the interface never greys the form out; it shows the refusal and the lobbies when one comes.
 - Fields marked 1.1.0 (`max_receiving_room_fee_ppm`) or open (`max_move_fee_sat`, `seat_cost`, `host_proof_required`) are present and `null` or default. S1 compares `profiles`, `min_members`, `min_channel_sat`, `max_joining_fee_sat`, `max_fee_base_msat`, `max_fee_ppm`, `min_life_blocks`, `max_life_blocks`, `max_exit_blocks` and `min_confirmations`: the terms Slice 1's record carries (`terms.md` section 3).
+- `min_tree_feerate` (sat/kvB, default 100), `planning_feerate` (sat/kvB, default 10,000) and `max_exit_cost_sat` (default `null`, none) are `terms.md` section 9's `min_tree_feerate`, `planning_feerate` and `max_exit_cost` (S3, 2026-12-08; register row 193): a lobby whose R (term 32) is below `max(100, min_tree_feerate)`, or whose worst-case exit cost without a pin at `planning_feerate` exceeds `max_exit_cost_sat`, is `does_not_fit`, with that condition named in its `fit.rows`. Slice 2.
 - `people_blocked`, `hosts_trusted`, `hosts_avoided`, `appear_as`: 1.0.0. `appear_as`: `temporary_name`, `nostr_key` (later reserved), `free_text` (later reserved).
 - The routing limit is **not** here; it is in Settings, Wallet (critique question 12).
 
@@ -1923,6 +1950,7 @@ Returned with every lobby and every saved copy.
 | `funding` | `null`, or `{ "txid", "state", "confirmations", "needed", "deadline": { a date, kind funding_deadline }, "amount_sat" }` |
 | `members` | `null` when the host shows no names (always in Slice 1); otherwise `[ { "seat", "name": { text }, "ready", "you", "blocked" } ]` (1.0.0) |
 | `terms_change` | `null`, or `{ "from_version", "to_version", "at", "changes": [ { "term", "from", "to" } ], "effect": "still_fits"\|"unreadied"\|"left" }` |
+| `exit_cost` | (S3, 2026-12-08; `spec/exit.md` 5.10; Slice 2.) `null` for a lobby whose terms build no design-2 tree; otherwise `{ "capacity_sat", "exit_fee_rate", "host_prepaid_sat", "planning_feerate", "depth", "at_end_date_sat", "at_end_date_pinned_sat", "leave_alone_sat", "leave_alone_pinned_sat", "commitment_included": false, "coin_for_end_date": "enough"\|"short"\|"none" }`: the capacity, R in sat/kvB, what the host prepays on the deepest path, r, the deepest d, then C_E and C_leave without and with the worst pin. Shown on the join screen before the person joins, with the sentence of `spec/exit.md` 5.10. `coin_for_end_date` says whether the wallet holds a coin of at least C_E, as `fee_cover` (16.3) does: without one, C_E's case waits for calm fees (fix round 1, revd2sb L6). T1-4 at R = 100 and r = 10,000 sat/kvB: 5,100, 23,100, 10,626 and 46,626 sat |
 
 **`you.outcome`**: what happened to this member in this lobby. Each value is distinct because the wording differs (section 22).
 
@@ -2520,7 +2548,7 @@ The child spends the handle whole back to the wallet's own change chain. While a
 | `move_unfinished` | A move try's signatures went out and no result came back | 1.0.0 |
 | `left_behind` | The group moved on without this member | 1.0.0 |
 | `exiting` | Leaving alone, step by step | 1.0.0 |
-| `ended` | Over. `ended_how`: `all_signed_close`, `moved`, `left_alone`, `host_timeout` (a **member's** factory whose outputs the host took by its timeout, Slice 1's signet recovery included, `safety-rule.md` section 12 point 2), `host_timeout_recovered` (the **host's** factory, recovered by its own timeout sweeps, 15.6; S1.5, INTERIM), `funding_spent_elsewhere` (the host's factory, whose funding output was spent by something other than the root kickoff and buried; S1.5), `forced_by_host`, `void_funding` (a funding input of a live factory spent elsewhere and buried, `spec/exit.md` 7 C-h; 1.0.0) | S1 (`host_timeout`); S1.5 (`host_timeout_recovered`, `funding_spent_elsewhere`) |
+| `ended` | Over. `ended_how`: `all_signed_close`, `moved`, `left_alone`, `host_timeout` (a **member's** factory whose outputs the host took by its timeout, Slice 1's signet recovery included, `safety-rule.md` section 12 point 2), `host_timeout_recovered` (the **host's** factory, recovered by its own timeout sweeps, 15.6; S1.5, INTERIM), `funding_spent_elsewhere` (the host's factory, whose funding output was spent by something other than the root kickoff and buried; S1.5), `forced_by_host`, `void_funding` (a funding input of a live factory spent elsewhere and buried, `spec/exit.md` 7 C-h; 1.0.0); design 2 (S4, 2026-12-08; `spec/exit.md` 6.8's enumeration): `paid_at_end_date`, `distribution_paid`, `host_commitment_after_end`, `penalty_taken`, `mixed` | S1 (`host_timeout`); S1.5 (`host_timeout_recovered`, `funding_spent_elsewhere`) |
 
 - **`funding.needed`** (review gap G6): for a member, the larger of the program's floor and the member's `min_confirmations` **as copied at joining** (7.5). The floor is 3 blocks on signet, seen by both chain servers of the chain view (`safety-rule.md` section 12 point 3, **proposed, owner to confirm**, `OPEN-QUESTIONS.md` A4). For the host, which does not know members' conditions, the floor. `live` is reached at `needed`, never earlier.
 - **`still_watched`** on `abandoned`: `true` while the member follows the lobby (`safety-rule.md` C7) and the funding could still appear and make the creation live (C11), that is until funding input 0 is spent elsewhere and buried (then `dead`), the factory goes live, or its funding is buried and it is `funded_not_live`; `false` once the wallet stopped following the lobby (`watch_dropped`), although its funding could still appear: nothing would be credited in it. The interface never says "over" or "ended" while it is `true`. It is part of what `watching.state` counts (11.2).
@@ -2546,9 +2574,9 @@ The child spends the handle whole back to the wallet's own change chain. While a
 |---|---|---|---|---|
 | `POST /api/v1/factories/{id}/leave-alone/preview` | 1.0.0 | `{}` | `{ "preview_id", "amount_sat_estimate", "fee_sat_estimate", "blocks", "done_by": { a date }, "destination": "this_wallet", "stops": ["payments"], "needs": ["app_running", "fee_coins"], "fee_coins_sat": 48000, "fee_cover": "enough"\|"short"\|"none", "cheaper_ways": ["move_with_host"] }` | `host_factory`, `already_exiting`, `wallet_restoring` |
 | `POST /api/v1/factories/{id}/leave-alone` | 1.0.0 | `{ "request_id", "preview_id", "confirm": "leave_alone", "confirm_amount_sat_estimate", "passphrase": "…" }` (4.8, kind A) | `202`, `exit_progress` | `preview_expired`, `confirm_mismatch`, `chain_in_doubt`, `already_exiting`, `wrong_passphrase` |
-| `GET /api/v1/factories/{id}/leave-alone` | 1.0.0 | | `exit_progress`: `{ "started_height", "amount_sat", "fee_sat_so_far", "blocks_left", "steps": [ { "kind": "tree"\|"leaf_kickoff"\|"leaf"\|"channel"\|"sweep", "state": "pending"\|"waiting"\|"due"\|"sent"\|"confirmed"\|"buried", "txid", "wait": { a date, kind leave_step_due } } ], "done": false }` | |
+| `GET /api/v1/factories/{id}/leave-alone` | 1.0.0 | | `exit_progress`: `{ "started_height", "amount_sat", "fee_sat_so_far", "blocks_left", "steps": [ { "kind": "tree"\|"leaf_kickoff"\|"leaf"\|"channel"\|"sweep"\|"payout"\|"distribution", "state": "pending"\|"waiting"\|"due"\|"sent"\|"confirmed"\|"buried", "txid", "wait": { a date, kind leave_step_due } } ], "done": false }` | |
 
-**The one list of step kinds and states** (`spec/exit.md` 2 cites it; cross-spec review D11). `kind`: `tree`, a fixed kickoff (the bundle's kind 1); `leaf_kickoff`, the leaf's kickoff (kind 2); `leaf`, the leaf transaction (kind 3); `channel`, the member's commitment (never in the bundle); `sweep`, the member's own sweeps and payment claims after the commitment. `state`: `pending`, the exit has not reached the step; `waiting`, reached, but its parent is not yet confirmed by any server, so it cannot be sent; `due`, its parent is confirmed and it is to be sent now; `sent`; `confirmed`; `buried`.
+**The one list of step kinds and states** (`spec/exit.md` 2 cites it; cross-spec review D11). `kind`: `tree`, a fixed kickoff (the bundle's kind 1); `leaf_kickoff`, the leaf's kickoff (kind 2); `leaf`, the leaf transaction (kind 3); `channel`, the member's commitment (never in the bundle); `sweep`, the member's own sweeps and payment claims after the commitment; design 2 (S4, 2026-12-08; required by `spec/exit.md` 10.2): `payout`, a payout on a shared output (the bundle's kind 4), and `distribution`, the distribution transaction (kind 5). `state`: `pending`, the exit has not reached the step; `waiting`, reached, but its parent is not yet confirmed by any server, so it cannot be sent; `due`, its parent is confirmed and it is to be sent now; `sent`; `confirmed`; `buried`.
 
 `fee_cover` is how the API reports "coins for fees": no reserve is required or recommended in 1.0.0 (decision 6), but leaving alone still pays fees. Its exact rule against `safety-rule.md` C3 is **(open; critique H.7)**.
 
