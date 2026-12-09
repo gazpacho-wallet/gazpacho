@@ -45,8 +45,10 @@ enum {
                                      is answered with every penalty of that commitment */
     GZ_CH_RULE_WATCH_SECOND = 25, /* 10.3, SL2-E1b: a revoked commitment's payment output spent by its HTLC
                                      transaction is answered with that output's second-stage penalty */
-    GZ_CH_RULE_LOCKED_FACT = 26   /* SL2-D1, UX-D3: a claim the locked watcher wrote is a fact only once the
+    GZ_CH_RULE_LOCKED_FACT = 26,  /* SL2-D1, UX-D3: a claim the locked watcher wrote is a fact only once the
                                      chain shows the penalty it names confirmed */
+    GZ_CH_RULE_COPY_FULL = 27     /* SL2-D2, JR-1, 4.1: a design-2 copy missing the payouts or the leaf
+                                     transaction does not count */
 };
 
 #endif
