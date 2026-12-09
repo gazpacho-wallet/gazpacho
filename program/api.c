@@ -388,6 +388,10 @@ static int call(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *err, int
         /* Factories (P4.5) and activity entries (P6b) are not in the view yet. */
         empty_page(w, a);
         return 200;
+    case GZ_API_C_LEAVE_PROGRESS:
+        if (gzp_api_exit_progress_json(a, w, c->path_id) == 200) return 200;
+        gz_api_err_set(err, "no_such_factory", NULL, NULL);
+        return 404;
     case GZ_API_C_FACTORY:
     case GZ_API_C_FACTORY_DATES:
     case GZ_API_C_ACTIVITY_ONE:

@@ -577,7 +577,7 @@ exit-records-unread	core/node/composite.c	    if (area == GZ_AREA_EXIT || area =
 exit-no-tips	core/node/composite.c	        if (st == GZ_OK && gz_xs_on(c)) st = gz_c_bracket(c, ENG_EXIT, ev, out);		1
 exit-no-memory-ok	core/node/composite.c	            st = np_command_result(out, cmd, 503, "exit_unavailable");	            st = np_command_result(out, cmd, 404, "unknown_command");
 exit-plan-not-saved	core/node/exitslot.c	    gz_status_t st = gz_xe_set_plan(xs_at(c, (size_t)i), &c->xs_plan, out, &refused);	    gz_status_t st = GZ_OK;
-view-not-after-exit	core/node/handoff.c	    if (st == GZ_OK && eng == ENG_EXIT) st = gz_xs_views(c, 0, out);   /* after its saves (rule 8) */	
+view-not-after-exit	core/node/handoff.c	    if (st == GZ_OK && (eng == ENG_EXIT || eng == ENG_FUNDING)) st = gz_xs_views(c, 0, out);   /* after its saves (rule 8); Live's plan comes in the funding engine's bracket */	
 view-not-at-start	core/node/view.c	        st = gz_xs_views(c, 1, out);   /* the exits' factory objects, then the status */	        st = GZ_OK;
 view-state-stale	core/node/exitslot.c	        s[1] = (uint8_t)st;	        s[1] = GZ_XE_ST_PENDING;
 view-ready-as-exiting	core/node/exitslot.c	    v[0] = ended ? GZ_VFA_EXIT_ENDED : x->started ? GZ_VFA_EXIT_EXITING : GZ_VFA_EXIT_READY;	    v[0] = ended ? GZ_VFA_EXIT_ENDED : GZ_VFA_EXIT_EXITING;
