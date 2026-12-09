@@ -454,7 +454,19 @@ static gz_status_t on_timer(gz_node_t *c, const gz_event_t *ev, gz_action_list_t
     return gz_c_bracket(c, eng, &own, out);
 }
 
+static gz_status_t on_command_in(gz_node_t *c, const gz_event_t *ev, gz_action_list_t *out);
+
+/* The person's command: the activity ledger says `you` for what it does (activity.c). */
 static gz_status_t on_command(gz_node_t *c, const gz_event_t *ev, gz_action_list_t *out)
+{
+    gz_bytes_t v;
+    c->act.cmd = gz_rec_find(ev->u.user.bytes, GZ_CMD_REC_COMMAND, &v) == 1 && v.len == 2 ? gz_get_u16(v.data) : 0;
+    gz_status_t st = on_command_in(c, ev, out);
+    c->act.cmd = 0;
+    return st;
+}
+
+static gz_status_t on_command_in(gz_node_t *c, const gz_event_t *ev, gz_action_list_t *out)
 {
     gz_bytes_t v, cmd = ev->u.user.bytes;
     uint16_t code = 0;
