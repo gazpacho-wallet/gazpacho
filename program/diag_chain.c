@@ -65,9 +65,66 @@ int gzpc_http_op(const char *url, int post)
 
 /* One chain.http's fields. */
 typedef struct {
-    int client, op, result, have_status, have_size;
-    uint64_t status, latency, size;
+    int client, op, result, have_status, have_size, have_server;
+    uint64_t status, latency, size, server, call;
+    int subject; /* 0 none, 1 txid, 2 outpoint, 3 height */
+    uint8_t txid[32];
+    uint64_t n; /* the outpoint's index, or the height */
 } http_rec_t;
+
+static int hexval(char c)
+{
+    return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+}
+
+/* A decimal number of 1 to 10 digits ending at '/', '?' or the end, at most 2^32 - 1. */
+static int dec32(const char *s, uint64_t *out)
+{
+    uint64_t v = 0;
+    size_t i = 0;
+    for (; s[i] && s[i] != '/' && s[i] != '?'; i++) {
+        if (s[i] < '0' || s[i] > '9' || i >= 10)
+            return 0;
+        v = v * 10 + (uint64_t)(s[i] - '0');
+    }
+    if (i == 0 || v > 0xffffffffu)
+        return 0;
+    *out = v;
+    return 1;
+}
+
+/* What a request is about, from its own path segments (B16): tx/T/... a txid,
+ * tx/T/outspend/N an outpoint, block-height/N a height. A txid in a URL is in
+ * display order; the trace keeps the internal one. Nothing else is kept. */
+static void subject_of(const char *path, http_rec_t *h)
+{
+    const char *p = path;
+    if (!strncmp(p, "tx/", 3)) {
+        uint8_t t[32];
+        p += 3;
+        for (int i = 0; i < 64; i++)
+            if (hexval(p[i]) < 0)
+                return;
+        if (p[64] != '/' && p[64] != 0)
+            return;
+        for (int i = 0; i < 32; i++)
+            t[31 - i] = (uint8_t)(hexval(p[2 * i]) << 4 | hexval(p[2 * i + 1]));
+        if (!strncmp(p + 64, "/outspend/", 10)) {
+            uint64_t v;
+            if (!dec32(p + 74, &v))
+                return;
+            memcpy(h->txid, t, 32);
+            h->n = v;
+            h->subject = 2;
+            return;
+        }
+        memcpy(h->txid, t, 32);
+        h->subject = 1;
+        return;
+    }
+    if (!strncmp(p, "block-height/", 13) && dec32(p + 13, &h->n))
+        h->subject = 3;
+}
 
 static void http_write(const http_rec_t *h)
 {
@@ -83,6 +140,23 @@ static void http_write(const http_rec_t *h)
         gzd_u64(&e, h->latency);
         if (h->have_size)
             gzd_u64(&e, h->size);
+        else
+            gzd_skip(&e);
+        if (h->have_server)
+            gzd_u64(&e, h->server);
+        else
+            gzd_skip(&e);
+        gzd_u64(&e, h->call);
+        if (h->subject == 1)
+            gzd_hash(&e, h->txid);
+        else
+            gzd_skip(&e);
+        if (h->subject == 2)
+            gzd_outpoint(&e, h->txid, (uint32_t)h->n);
+        else
+            gzd_skip(&e);
+        if (h->subject == 3)
+            gzd_u64(&e, h->n);
         else
             gzd_skip(&e);
         gzd_end(&e);
@@ -114,6 +188,23 @@ static gz_http_result t_request(void *ctx, const gz_http_request *req, uint8_t *
     h.latency = t1 >= t0 ? t1 - t0 : 0;
     h.have_size = r == GZ_HTTP_OK && resp;
     h.size = h.have_size ? resp->len : 0;
+    h.call = __atomic_add_fetch(&t->calls, 1, __ATOMIC_RELAXED);
+    for (size_t i = 0; req->url && i < t->n_bases; i++) {
+        const char *b = t->bases[i];
+        size_t bl = b ? strlen(b) : 0;
+        if (!bl || strncmp(req->url, b, bl))
+            continue;
+        const char *rest = req->url + bl;
+        if (b[bl - 1] != '/' && *rest != '/' && *rest != 0)
+            continue;
+        while (*rest == '/')
+            rest++;
+        h.have_server = 1;
+        h.server = i;
+        if (!req->post)
+            subject_of(rest, &h);
+        break;
+    }
     pthread_mutex_lock(&early_mu);
     if (!early_sealed && !gzd_on()) {
         if (early_n < GZPC_EARLY_CAP)
@@ -164,10 +255,19 @@ static void t_sleep(void *ctx, uint32_t ms)
     t->inner.sleep_ms(t->inner.ctx, ms);
 }
 
+void gzpc_http_set_servers(gzpc_http_t *t, const char *const *bases, size_t n)
+{
+    t->bases = bases;
+    t->n_bases = n;
+}
+
 void gzpc_http_wrap(gzpc_http_t *t, const gz_http *inner, int client, gz_http *out)
 {
     t->inner = *inner;
     t->client = client;
+    t->bases = NULL;
+    t->n_bases = 0;
+    t->calls = 0;
     out->ctx = t;
     out->request = t_request;
     out->now_ms = t_now;
@@ -370,7 +470,8 @@ gzd_ref_t gzpc_report(const gz_chain_event_t *ev)
         int outpoint = k == GZ_CHAIN_OUTPOINT_SPENT ||
                        ((k == GZ_CHAIN_WATCH_SYNCED || k == GZ_CHAIN_WATCH_FAILED || k == GZ_CHAIN_WATCH_PENDING) &&
                         !ev->is_tx);
-        if (k == GZ_CHAIN_NEW_TIP || k == GZ_CHAIN_TIP_SYNCED || zero32(ev->txid))
+        /* an outpoint's spender is spent_by, never txid */
+        if (k == GZ_CHAIN_NEW_TIP || k == GZ_CHAIN_TIP_SYNCED || k == GZ_CHAIN_OUTPOINT_SPENT || zero32(ev->txid))
             gzd_skip(&e);
         else
             gzd_hash(&e, ev->txid);
@@ -396,6 +497,10 @@ gzd_ref_t gzpc_report(const gz_chain_event_t *ev)
             gzd_skip(&e);
         if (k == GZ_CHAIN_BROADCAST_RESULT)
             gzd_u64(&e, (uint64_t)ev->outcome <= 3 ? (uint64_t)ev->outcome : 0);
+        else
+            gzd_skip(&e);
+        if (k == GZ_CHAIN_OUTPOINT_SPENT && !zero32(ev->txid))
+            gzd_hash(&e, ev->txid);
         else
             gzd_skip(&e);
         r = gzd_end(&e);

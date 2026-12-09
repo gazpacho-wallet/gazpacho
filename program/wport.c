@@ -1199,6 +1199,7 @@ static void *scan_thread(void *arg)
     cfg.pacer = gzp_chain_pacer(w->url, w->wnet == GZW_NET_REGTEST);   /* the server's pace, with the chain adapter's */
     cfg.throttle_waits = 6;   /* a 429 waited out, as the chain adapter's clients do (B22, F22) */
     gzpc_http_wrap(&trace, &http, GZPC_CLIENT_WALLET, &traced);   /* chain.http (B16); http stays ours */
+    gzpc_http_set_servers(&trace, &w->url, 1);
     if (gz_esplora_create(&cfg, &traced, &view) != GZ_CHAIN_OK) {
         gz_http_curl_destroy(&http);
         return NULL;

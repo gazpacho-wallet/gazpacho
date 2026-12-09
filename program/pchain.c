@@ -653,6 +653,7 @@ static int client_open(gzp_chain_client_t *k, const char *const *urls, const cha
     }
     k->have_http = 1;
     gzpc_http_wrap(&k->trace, &k->http, GZPC_CLIENT_CHAIN, &k->traced);
+    gzpc_http_set_servers(&k->trace, urls, n); /* the urls are the options', kept for the run */
     for (i = 0; i < n; i++) {
         gz_network seen = GZ_NET_INVALID;
         gz_esplora_config_default(&cfg);

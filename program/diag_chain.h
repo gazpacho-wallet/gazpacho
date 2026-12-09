@@ -25,8 +25,15 @@ enum { GZPC_QUEUED, GZPC_NO_CHAIN, GZPC_REFUSED, GZPC_FAILED };
 typedef struct {
     gz_http inner;
     int client;
+    /* the servers' base URLs, by index (the server field); kept by the caller */
+    const char *const *bases;
+    size_t n_bases;
+    uint64_t calls; /* the call number last given (atomic) */
 } gzpc_http_t;
 void gzpc_http_wrap(gzpc_http_t *t, const gz_http *inner, int client, gz_http *out);
+/* The servers this transport is used for: a request's server is the index
+ * of the base its URL starts with; none matching, no server is written. */
+void gzpc_http_set_servers(gzpc_http_t *t, const char *const *bases, size_t n);
 /* Requests made before the program decides the mode (the chain open) are
  * kept, at most GZPC_EARLY_CAP; gzpc_early_end writes them if the mode is on,
  * drops them if not, and ends the keeping. It returns how many did not fit. */

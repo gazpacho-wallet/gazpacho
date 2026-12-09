@@ -262,7 +262,8 @@ __attribute__((constructor)) static void codes_init(void)
 const char *const *gzd_api_code_names(void) { return E_API_CODE; }
 static const gzd_field_t F_CHAIN_HTTP[] = {
     FE("client", GZD_E_HTTP_CLIENT), FE("op", GZD_E_HTTP_OP), FE("result", E_HTTP_RESULT), FO("http", GZD_K_U64),
-    F("latency_ms", GZD_K_MS), FO("size", GZD_K_SIZE),
+    F("latency_ms", GZD_K_MS), FO("size", GZD_K_SIZE), FO("server", GZD_K_U64), F("call", GZD_K_U64),
+    FO("subject_txid", GZD_K_TXID), FO("subject_outpoint", GZD_K_OUTPOINT), FO("subject_height", GZD_K_HEIGHT),
 };
 static const gzd_field_t F_CHAIN_WATCH[] = {
     FE("op", GZD_E_WATCH_OP), FO("txid", GZD_K_TXID), FO("outpoint", GZD_K_OUTPOINT), FO("depth", GZD_K_U64),
@@ -275,7 +276,7 @@ static const gzd_field_t F_CHAIN_BROADCAST[] = {
 static const gzd_field_t F_CHAIN_REPORT[] = {
     FE("report", GZD_E_CHAIN_KIND), FO("txid", GZD_K_TXID), FO("outpoint", GZD_K_OUTPOINT),
     FO("confirmations", GZD_K_U64), FO("height", GZD_K_HEIGHT), FO("hash", GZD_K_BLOCK_HASH),
-    FO("gen", GZD_K_U64), FEO("broadcast", E_BROADCAST_OUTCOME),
+    FO("gen", GZD_K_U64), FEO("broadcast", E_BROADCAST_OUTCOME), FO("spent_by", GZD_K_TXID),
 };
 static const gzd_field_t F_CHAIN_TIP[] = {
     F("height", GZD_K_HEIGHT), FO("hash", GZD_K_BLOCK_HASH), FO("servers_agreeing", GZD_K_U64),

@@ -66,7 +66,7 @@ def data(name):
 
 
 HASH = {h: data("block_hash_%d.txt" % h).decode() for h in (329437, 329438, 329439)}
-state = {"tip": 329438, "hold": False, "fail": False, "answered": [], "held": 0}
+state = {"tip": 329438, "hold": False, "fail": False, "answered": [], "subjects": [], "held": 0}
 lock = threading.Lock()
 release = threading.Event()
 
@@ -138,6 +138,27 @@ def endpoint(path, post):
     return "other"
 
 
+def subject(path):
+    """What a GET is about, from its path: ("txid", T), ("outpoint", "T:N"), ("height", N) or None."""
+    m = re.fullmatch(r"/tx/([0-9a-f]{64})/outspend/(\d+)", path)
+    if m:
+        return ("outpoint", "%s:%s" % (m.group(1), m.group(2)))
+    m = re.fullmatch(r"/tx/([0-9a-f]{64})(/.*)?", path)
+    if m:
+        return ("txid", m.group(1))
+    m = re.fullmatch(r"/block-height/(\d+)", path)
+    if m:
+        return ("height", int(m.group(1)))
+    return None
+
+
+def subject_in(e):
+    for k in ("txid", "outpoint", "height"):
+        if "subject_" + k in e:
+            return (k, e["subject_" + k])
+    return None
+
+
 class H(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -153,6 +174,7 @@ class H(http.server.BaseHTTPRequestHandler):
         self.wfile.flush()
         with lock:
             state["answered"].append((endpoint(self.path, post), status))
+            state["subjects"].append((endpoint(self.path, post), status, None if post else subject(self.path)))
 
     def hold(self):
         with lock:
@@ -268,6 +290,19 @@ def main():
           "1: every answered request is one chain.http with its endpoint and status, the chain open's "
           "included (%d served; extra %s; missing %s)"
           % (len(answered), dict(with_status - served), dict(served - with_status)))
+    # what each request was about, from the stub's own paths; the server and the call number
+    answered_s = collections.Counter((e["op"], subject_in(e)) for e in http_e
+                                     if "http" in e or e["result"] == "too_large")
+    with lock:
+        subs = collections.Counter((op, sj) for op, _, sj in state["subjects"])
+    check(answered_s == subs and any(sj for _, sj in subs),
+          "1: each answered request's subject is what its path names (extra %s; missing %s)"
+          % (dict(answered_s - subs), dict(subs - answered_s)))
+    check(all(e.get("server") == 0 for e in http_e if e["client"] == "chain"),
+          "1: every chain request is server 0, the one given")
+    for cl in ("chain", "wallet"):
+        calls = [e["call"] for e in http_e if e["client"] == cl]
+        check(len(calls) == len(set(calls)), "1: every %s request a call number of its own (%d)" % (cl, len(calls)))
     no_status = [e for e in http_e if "http" not in e]
     check(len(no_status) >= held and all(e["result"] != "ok" for e in no_status),
           "1: every held request is an entry with no status and a failed result (%d, %d held)"
@@ -287,6 +322,11 @@ def main():
     check(all("cause" not in e for e in reports), "2: every chain.report is a root")
     check(all(e.get("cause") in rseq for e in csteps) and len({e.get("cause") for e in csteps}) == len(csteps),
           "2: every chain step is caused by its own chain.report")
+
+    sp = [(e.get("txid"), e.get("outpoint"), e.get("spent_by"), e.get("confirmations"), e.get("height"))
+          for e in reports if e["report"] == "outpoint_spent"]
+    check(sp == [(None, TX_A + ":0", TX_SP, 1, 329439)],
+          "2: the spend is reported with the outpoint and its spender as spent_by (%s)" % sp)
 
     # 3. chain.watch
     bys = {e["seq"]: e for e in entries}
@@ -326,7 +366,7 @@ def main():
     text = "\n".join(json.dumps(e) for e in http_e)
     port = str(srv.server_address[1])
     check(http_e and "127.0.0.1" not in text and ":" + port not in text and "/tx/" not in text and
-          "blocks/tip" not in text and TX_A not in text,
+          "blocks/tip" not in text and "block-height" not in text,
           "4: no URL, host, port or path in chain.http")
     srv.shutdown()
     return check.result("program_diag_chain", LOGS)

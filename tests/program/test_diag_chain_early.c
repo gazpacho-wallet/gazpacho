@@ -171,13 +171,32 @@ int main(void)
     CHECK(gzpc_early_end() == 0); /* once only */
     snprintf(url, sizeof url, "%s/tx/aa/outspend/1", U);
     CHECK(ask(&h, url, 0, GZ_HTTP_E_TIMEOUT, 0, 0, 501) == GZ_HTTP_E_TIMEOUT);
+
+    /* C. The server by base, the call number, and what the request is about. */
+    static const char *const bases[] = {"http://127.0.0.1:3002", "http://localhost:3003/api/"};
+    gzpc_http_set_servers(&tr, bases, 2);
+    const char *T = "8690387a65262437580d45b77f1cb0792faff46cecb72c5ee22390e5193a6c9a";
+    snprintf(url, sizeof url, "http://localhost:3003/api/tx/%s/outspend/3", T);
+    CHECK(ask(&h, url, 0, GZ_HTTP_OK, 200, 30, 601) == GZ_HTTP_OK);
+    snprintf(url, sizeof url, "http://127.0.0.1:3002/tx/%s/status", T);
+    CHECK(ask(&h, url, 0, GZ_HTTP_OK, 200, 30, 602) == GZ_HTTP_OK);
+    snprintf(url, sizeof url, "http://127.0.0.1:3002/block-height/329438");
+    CHECK(ask(&h, url, 0, GZ_HTTP_OK, 200, 64, 603) == GZ_HTTP_OK);
+    snprintf(url, sizeof url, "http://127.0.0.1:30021/tx/%s/status", T); /* not the first base: a longer port */
+    CHECK(ask(&h, url, 0, GZ_HTTP_OK, 200, 30, 604) == GZ_HTTP_OK);
+    snprintf(url, sizeof url, "http://127.0.0.1:3002/tx/%.63sZ/status", T); /* not hex */
+    CHECK(ask(&h, url, 0, GZ_HTTP_OK, 200, 30, 605) == GZ_HTTP_OK);
+    snprintf(url, sizeof url, "http://127.0.0.1:3002/block-height/4294967296"); /* past a height */
+    CHECK(ask(&h, url, 0, GZ_HTTP_OK, 404, 9, 606) == GZ_HTTP_OK);
+    snprintf(url, sizeof url, "http://127.0.0.1:3002/tx");
+    CHECK(ask(&h, url, 1, GZ_HTTP_OK, 200, 64, 607) == GZ_HTTP_OK); /* a post: no subject */
     gzd_stop();
 
     static got_t g;
     gzd_read_stats_t st;
     CHECK(gzd_read(ROOT, CHAIN, VID, DSK, collect, &g, &st) == 0);
-    CHECK(g.n == GZPC_EARLY_CAP + 2);
-    if (g.n == GZPC_EARLY_CAP + 2) {
+    CHECK(g.n == GZPC_EARLY_CAP + 9);
+    if (g.n == GZPC_EARLY_CAP + 9) {
         /* the one written as it happened comes first; then the kept ones in order; then the later one */
         CHECK(has(g.lines[0], "\"op\":\"tx_status\"") && has(g.lines[0], "\"http\":200") &&
               has_num(g.lines[0], "latency_ms", 500) && has(g.lines[0], "\"size\":20"));
@@ -196,6 +215,23 @@ int main(void)
         CHECK(has(g.lines[GZPC_EARLY_CAP + 1], "\"op\":\"outspend\"") &&
               has(g.lines[GZPC_EARLY_CAP + 1], "\"result\":\"timeout\"") &&
               has_num(g.lines[GZPC_EARLY_CAP + 1], "latency_ms", 501));
+        const char *TI = "8690387a65262437580d45b77f1cb0792faff46cecb72c5ee22390e5193a6c9a";
+        char want[128];
+        int c0 = GZPC_EARLY_CAP + 2;
+        snprintf(want, sizeof want, "\"subject_outpoint\":\"%s:3\"", TI);
+        CHECK(has_num(g.lines[c0], "server", 1) && has(g.lines[c0], "\"op\":\"outspend\"") && has(g.lines[c0], want) &&
+              !strstr(g.lines[c0], "subject_txid"));
+        snprintf(want, sizeof want, "\"subject_txid\":\"%s\"", TI);
+        CHECK(has_num(g.lines[c0 + 1], "server", 0) && has(g.lines[c0 + 1], want));
+        CHECK(has_num(g.lines[c0 + 2], "server", 0) && has_num(g.lines[c0 + 2], "subject_height", 329438));
+        CHECK(!strstr(g.lines[c0 + 3], "\"server\"") && !strstr(g.lines[c0 + 3], "subject_"));
+        CHECK(has_num(g.lines[c0 + 4], "server", 0) && !strstr(g.lines[c0 + 4], "subject_"));
+        CHECK(has_num(g.lines[c0 + 5], "server", 0) && !strstr(g.lines[c0 + 5], "subject_"));
+        CHECK(has(g.lines[c0 + 6], "\"op\":\"post_tx\"") && !strstr(g.lines[c0 + 6], "subject_"));
+        /* every request a call number of its own, in order: the kept ones first had theirs when made */
+        for (int i = 0; i < 7; i++) {
+            CHECK(has_num(g.lines[c0 + i], "call", (unsigned long long)(GZPC_EARLY_CAP + 2 + 3 + 1 + 1 + 1 + i)));
+        }
         /* nothing of A, and no address */
         for (int i = 0; i < g.n; i++)
             CHECK(!strstr(g.lines[i], "fee_estimates") && !strstr(g.lines[i], "\"latency_ms\":90") &&
