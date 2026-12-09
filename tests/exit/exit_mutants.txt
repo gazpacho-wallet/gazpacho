@@ -20,7 +20,7 @@ own-mempool ## exit_engine.c ## if (own_txid && memcmp(f->spender, own_txid, 32)
 owed-channel ## exit_engine.c ## v->tip < nd->chan_cltv || owed_below(p, nd->first, 1)) return 0; ## v->tip < nd->chan_cltv) return 0;
 owed-input ## exit_engine.c ## v->tip < nd->cltv || owed_below(p, nd->first, nd->count)) return 0; ## v->tip < nd->cltv) return 0;
 host-load-sweep ## exit_engine.c ## slot->used = 1;\n        slot->born_tip ## slot->used = 0;\n        slot->born_tip
-resume-no-sweep ## exit_engine.c ## if (x->sweep[k].used && (st = broadcast(out, x->sweep[k].tx, x->sweep[k].len)) != GZ_OK) return st;\n    return set_watches ## (void)k;\n    return set_watches
+resume-no-sweep ## exit_engine.c ## if (x->sweep[k].used && (st = broadcast(out, x->sweep[k].tx, x->sweep[k].len)) != GZ_OK) return st;\n    for (size_t j = 0; x->have_held ## (void)k;\n    for (size_t j = 0; x->have_held
 tip-hash-unchecked ## exit_engine.c ## (given && memcmp(c->block_hash, x->tip_hash, 32) != 0) ## 0
 s2-at-timeout ## exit_engine.c ## f->height > n->cltv ? GZ_XE_S2 ## f->height >= n->cltv ? GZ_XE_S2
 late-never ## exit_engine.c ## if ((int64_t)x->tip > due && !x->st[i].late) { ## if (0) {
@@ -35,7 +35,8 @@ retire-never ## exit_engine.c ## if (x->tip >= s->last_seen + GZ_XE_SWEEP_LIFE) 
 port-every-decision ## exit_engine.c ## if (x->port_tip_known && x->port_tip == x->tip) return GZ_OK; ## (void)0;
 held-back-never ## exit_engine.c ## if (++x->st[i].refused >= (x->plan.c.A ? x->plan.c.A : 1) && !x->st[i].held) { ## if (0) {
 verify-skipped ## exit_engine.c ## if (!steps_verified(in, out, order)) return GZ_XE_PLAN_BAD_SIGNATURE; ## (void)order;
-tree-half-ungated ## exit_engine.c ## if (in->has_channel || in->balance_sat) return GZ_XE_PLAN_NOT_TREE_HALF; ## (void)0;
+tree-half-ungated ## exit_engine.c ## if (!in->d2 && (in->has_channel || in->balance_sat)) return GZ_XE_PLAN_NOT_TREE_HALF; ## (void)0;
+tree-half-d2-ungated ## exit_engine.c ## if (!in->d2 && (in->has_channel || in->balance_sat)) return GZ_XE_PLAN_NOT_TREE_HALF; ## if (in->has_channel || in->balance_sat) return GZ_XE_PLAN_NOT_TREE_HALF;
 owed-optional ## exit_engine.c ## if (r != 1 || v.len != sizeof p->owed) return 0;\n        memcpy ## if (r == 1 && v.len != sizeof p->owed) return 0;\n        memcpy
 plan-after-start ## exit_engine.c ## if (x->started || x->ended || !dec_plan(s, &x->plan)) return GZ_ERR_CORRUPT; ## if (!dec_plan(s, &x->plan)) return GZ_ERR_CORRUPT;
 stale-never-refreshed ## exit_engine.c ## if (x->tip < f->zero_tip + GZ_XE_STALE_TIPS) continue; ## continue;

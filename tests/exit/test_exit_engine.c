@@ -3740,6 +3740,8 @@ static void d2_member(uint32_t own, int bump, int held)
     FUND_AMT = P.funding_amount;
     in = tin();
     in.d2 = 1;
+    in.has_channel = 1;                                       /* design 2: planned with a channel and a balance */
+    in.balance_sat = 100000;
     CHECK(gz_xe_plan_member(&in, own, MEM[own], &PLAN) == GZ_XE_PLAN_OK);
     CHECK(j1_make(own) == GZ_XE_HELD_OK);
     reset_chain();
