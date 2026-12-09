@@ -48,6 +48,9 @@ TEST_STRINGS = (b"--test-pings", b"--test-ready-cap", b"--test-log-sends", b"key
                 b"--test-lock-after-drop", b"--test-lock-after-command", b"locked-memory node-zero",
                 b"test-key-secret epoch=", b"--test-node-error-on-command",  # P8: the key port's position check, gazpacho-test only
                 # Slice 1.5 P6, the host's funding fault switches (program/faults.c)
+                # the secret scan's flag and recorder (diagnostics 8.3, DG-T18), the planted controls, the overhead lines
+                b"--test-secrets-out", b"secret %.40s", b"--test-diag-plant", b"diag-overhead steps=",
+                b"--test-diag-limit-ms", b"diag-posix journal=", b"--test-diag-dump", b"diag-keyport secret=",
                 b"--test-never-fund", b"test-never-fund held",
                 b"--test-fund-after-blocks", b"test-fund-late held", b"test-fund-late sent",
                 b"--test-replace-funding", b"test-replace-funding sent",

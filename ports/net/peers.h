@@ -26,6 +26,8 @@
 #include "conn.h"
 #include "envelope.h"
 
+struct gz_peer_frame;
+
 typedef struct {
     const secp256k1_context *secp;
     uint8_t static_key[32];  /* the listener's key, and the default for connections we make */
@@ -51,7 +53,19 @@ typedef struct {
     unsigned max_ignored;    /* ignored messages (unknown odd types and kinds, wrong tags, warnings)
                                 per pong_ms window before closing (default 100) */
     unsigned max_warning_events; /* WARNING events per connection; later ones are counted (default 10) */
+    /* The diagnostic trace (spec/diagnostics.md B15b), both optional:
+     * on_wire is called at the only two places a plaintext Lightning message
+     * enters or leaves the encryption (q_msg after it is queued; unit_done
+     * after gz_noise_decrypt_body), for the tests' frame log; on_own at the
+     * transport's own sites (the five sending sites and on_message's cases)
+     * and for a factory message received and not delivered. Never the
+     * message bytes: its type, size and msg_digest only. */
+    void (*on_wire)(void *ctx, const struct gz_peer_frame *f);
+    void (*on_own)(void *ctx, const struct gz_peer_frame *f);
+    void *frame_ctx;
 } gz_peers_config_t;
+
+
 
 /* Fills the defaults above; the caller then sets secp, static_key, random,
  * is_member and, if not signet, chain. */
@@ -92,6 +106,29 @@ typedef enum {
     GZ_PEER_WHY_CLOSED_LOCAL       /* closed by gz_peers_close_after_send, after sending what was queued */
 } gz_peer_why_t;
 
+/* msg_digest (spec/diagnostics.md 5.6): the first 8 bytes of SHA-256 over
+ * one plaintext Lightning message, type included. */
+#define GZ_PEER_DIGEST_LEN 8
+#define GZ_PEER_DIGESTS_MAX 64
+enum { GZ_PEER_FRAME_OUT = 0, GZ_PEER_FRAME_IN = 1 };
+/* on_own outcomes, in the order of net.frame_own's `outcome`. */
+enum {
+    GZ_PEER_OWN_QUEUED = 0, GZ_PEER_OWN_QUEUE_FULL, GZ_PEER_OWN_ACCEPTED, GZ_PEER_OWN_REFUSED,
+    GZ_PEER_OWN_IGNORED, GZ_PEER_OWN_COUNTED_ONLY
+};
+typedef struct gz_peer_frame {
+    int dir;                 /* GZ_PEER_FRAME_OUT or _IN */
+    uint64_t conn;
+    int have_node_id;
+    uint8_t node_id[33];
+    uint16_t type;           /* the BOLT 1 type (0 when shorter than its type) */
+    size_t size;             /* the plaintext message's length, type included */
+    uint8_t digest[GZ_PEER_DIGEST_LEN];
+    int outcome;             /* on_own: GZ_PEER_OWN_* */
+    int envelope;            /* on_own: a factory message received and not delivered */
+    gz_peer_why_t why;       /* on_own: the refusal's reason, else GZ_PEER_WHY_NONE */
+} gz_peer_frame_t;
+
 typedef struct {
     gz_peer_ev_type_t type;
     uint64_t conn;            /* never reused */
@@ -110,6 +147,10 @@ typedef struct {
     gz_noise_err_t noise_err;
     /* GZ_PEER_EV_WARNING, and CLOSED for PROTOCOL, PEER_ERROR and INIT: printable ASCII */
     char text[160];
+    /* GZ_PEER_EV_MESSAGE: the msg_digest of each Lightning message it came
+     * in, one, or one per part (spec/diagnostics.md 5.6) */
+    size_t n_digests;
+    uint8_t digests[GZ_PEER_DIGESTS_MAX][GZ_PEER_DIGEST_LEN];
 } gz_peer_event_t;
 
 typedef struct gz_peers gz_peers_t;
@@ -154,6 +195,11 @@ gz_peers_err_t gz_peers_send(gz_peers_t *p, uint64_t conn, uint16_t kind, const 
 
 /* Send any Lightning message (type included), for tools and tests. A
  * refusal closes the connection, as for gz_peers_send. */
+/* The msg_digest of each Lightning message the last gz_peers_send or
+ * gz_peers_send_raw queued (one, or one per part), into out; returns the
+ * count, 0 when it queued nothing (spec/diagnostics.md 5.6). */
+size_t gz_peers_sent_digests(const gz_peers_t *p, uint8_t (*out)[GZ_PEER_DIGEST_LEN], size_t max);
+
 gz_peers_err_t gz_peers_send_raw(gz_peers_t *p, uint64_t conn, const uint8_t *msg, size_t len);
 
 /* Refuse: send a warning with `reason` (short ASCII), stop reading, and
@@ -196,6 +242,10 @@ void gz_peers_dispatch(gz_peers_t *p, const struct pollfd *fds, size_t n);
  * next event. 1 if *ev holds one, 0 if the time passed without one. Pings,
  * pongs, parts and timeouts are handled inside. */
 int gz_peers_poll(gz_peers_t *p, int timeout_ms, gz_peer_event_t *ev);
+/* The next event already queued, with no I/O: 1 and *ev (valid as from
+ * gz_peers_poll), or 0 when none is left. For a close, so that what was read
+ * and never taken can still be accounted for (B15) before gz_peers_free. */
+int gz_peers_take_queued(gz_peers_t *p, gz_peer_event_t *ev);
 
 /* Counters, for tests and status lines. */
 typedef struct {

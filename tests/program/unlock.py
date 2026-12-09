@@ -95,7 +95,11 @@ def main():
             check(f in files, "1: set-up made " + f)
         for f in ("transport.key", "wallet-seed.standin", "journal.standin", "starts.standin"):
             check(f not in files, "1: no stand-in file " + f)
-        leaked = [f for f in files if TEST_PASSPHRASE.encode() in open(os.path.join(folder, f), "rb").read()]
+        # Every file under the folder, the diagnostic trace's diag/ included.
+        every = [os.path.relpath(os.path.join(d, n), folder) for d, _, ns in os.walk(folder) for n in ns]
+        check(any(f.startswith("diag" + os.sep) for f in every) or not os.path.isdir(os.path.join(folder, "diag")),
+              "1: the scan reaches the files of diag/ when it exists")
+        leaked = [f for f in every if TEST_PASSPHRASE.encode() in open(os.path.join(folder, f), "rb").read()]
         check(not leaked, "1: the passphrase is in no file of the folder %s" % leaked)
         out = "".join(open(os.path.join(logs, n)).read() for n in os.listdir(logs))
         check(TEST_PASSPHRASE not in out, "1: the passphrase is in no output line")

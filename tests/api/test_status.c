@@ -26,7 +26,7 @@ static int call(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *e, int *
     return 500;
 }
 
-static const gz_api_backend BE = {"t", "signet", ws, pp, NULL, st, call, NULL, NULL, NULL};
+static const gz_api_backend BE = {"t", "signet", ws, pp, NULL, st, call, NULL, NULL, NULL, NULL};
 
 static const char *const DOING[] = {
     "node_stopped", "files_behind", "wallet_locked", "no_wallet", "restoring", "answering_old_state",

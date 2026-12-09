@@ -78,7 +78,7 @@ static int st_call(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *e, in
     (void)be; (void)c; (void)w; (void)e; (void)eff;
     return 500;
 }
-static const gz_api_backend ST_BE = {"t", "signet", st_ws, st_pp, NULL, st_facts, st_call, NULL, NULL, NULL};
+static const gz_api_backend ST_BE = {"t", "signet", st_ws, st_pp, NULL, st_facts, st_call, NULL, NULL, NULL, NULL};
 
 /* An item as the node makes it (core/node/view.c gz_view_attention_item, the slot's attention()): id, version,
  * code, lobby (or none), since, role, host key, which; or `gone`. */

@@ -31,6 +31,8 @@
 
 #include "datadir.h"
 #include "executor.h"
+#include "diag_prog.h"
+#include "diag_chain.h"
 #include "gzp.h"
 #include "sweep.h"
 #include "keys.h"
@@ -279,6 +281,7 @@ static void reveal_check(const gzp_options_t *o)
     }
     n = (size_t)r;
     if (n && pw[n - 1] == 10) n--;
+    GZP_SECRET("passphrase", pw, n);
     memset(&job, 0, sizeof job);
     job.op = GZP_UNLOCK_OP_REVEAL;
     job.passphrase = pw;
@@ -337,6 +340,7 @@ static void check_forged(const gzp_options_t *o)
         size_t n = r > 0 ? (size_t)r : 0;
         if (fd >= 0) close(fd);
         if (n && pw[n - 1] == 10) n--;
+        GZP_SECRET("passphrase", pw, n);
         memset(&job, 0, sizeof job);
         job.op = GZP_UNLOCK_OP_CHECK;
         job.passphrase = pw;
@@ -408,6 +412,19 @@ static void seed_check(int unlocked)
 }
 #endif
 
+
+/* The diagnostic mode's time limit while the wallet waits locked: checked
+ * now, and again within 60 s while a timed on runs (diagnostics 3.1). */
+static void locked_diag_tick(int *timeout)
+{
+    uint64_t now = gzp_mono_ms();
+    gzpd_program_tick(now, gzp_wall_ms());
+    if (gzpd_program_timed()) {
+        int w = gzpd_program_timed_wait(now);
+        if (*timeout < 0 || w < *timeout) *timeout = w;
+    }
+}
+
 static int wait_unlocked(const gzp_options_t *o)
 {
     gzp_log("wallet state=%s", state_name(gzp_wallet_state(wallet)));
@@ -430,6 +447,7 @@ static int wait_unlocked(const gzp_options_t *o)
         }
         n = (size_t)r;
         if (n && pw[n - 1] == 10) n--;
+        GZP_SECRET("passphrase", pw, n);
         memset(&job, 0, sizeof job);
         job.op = gzp_wallet_state(wallet) == GZP_WALLET_NONE ? GZP_UNLOCK_OP_CREATE : GZP_UNLOCK_OP_UNLOCK;
         job.passphrase = pw;
@@ -464,6 +482,16 @@ static int wait_unlocked(const gzp_options_t *o)
             (void)run_job(&job);
         }
         gz_sc_sfree(pw);
+#ifdef GZP_TEST_BUILD
+        if (job.words[0][0]) { /* the words of a set-up: one line, space-separated (8.3) */
+            char all[GZP_UNLOCK_WORDS * (GZP_UNLOCK_WORD_MAX + 1) + 1];
+            size_t at = 0;
+            for (int i = 0; i < GZP_UNLOCK_WORDS && job.words[i][0]; i++)
+                at += (size_t)snprintf(all + at, sizeof all - at, "%s%s", i ? " " : "", job.words[i]);
+            GZP_SECRET_STR("words", all);
+            OPENSSL_cleanse(all, sizeof all);
+        }
+#endif
         OPENSSL_cleanse(job.words, sizeof job.words);
         gzp_log("unlock op=%s status=%s wrong_in_row=%u attempts_left=%u retry_after_s=%u reason=%s",
                 job.op == GZP_UNLOCK_OP_CREATE              ? "create"
@@ -474,6 +502,7 @@ static int wait_unlocked(const gzp_options_t *o)
                 job.result.reason ? job.result.reason : "-");
         if (job.result.status != GZP_UNLOCK_OK) return GZP_EXIT_LOCKED_OUT;
         gzp_log("wallet state=%s", state_name(gzp_wallet_state(wallet)));
+        if (api.srv) gz_api_unlocked(api.srv); /* the socket token, as at any unlock (storage 12.2) */
         if (o->test_reveal_check) reveal_check(o);
         if (o->test_seed_check) seed_check(1);
         if (o->test_check_forged) {
@@ -493,6 +522,7 @@ static int wait_unlocked(const gzp_options_t *o)
                 size_t n = r > 0 ? (size_t)r : 0;
                 if (fd >= 0) close(fd);
                 if (n && pw[n - 1] == 10) n--;
+                GZP_SECRET("passphrase", pw, n);
                 nanosleep(&d1, NULL);
                 memset(&bj, 0, sizeof bj);
                 bj.op = GZP_UNLOCK_OP_CHECK;
@@ -552,6 +582,7 @@ static int wait_unlocked(const gzp_options_t *o)
             fds[0].events = POLLIN;
             fds[0].revents = 0;
             n = gzp_api_pollfds(&api, fds + 1, cap - 1, &t);
+            locked_diag_tick(&t); /* the time limit holds while locked too (diagnostics 3.1) */
             if (poll(fds, (nfds_t)(1 + n), t) < 0 && errno != EINTR) break;
             if (fds[0].revents) break;
             gzp_api_dispatch(&api, fds + 1, n);
@@ -564,7 +595,9 @@ static int wait_unlocked(const gzp_options_t *o)
         pf.fd = stop_pipe[0];
         pf.events = POLLIN;
         pf.revents = 0;
-        if (poll(&pf, 1, -1) < 0 && errno != EINTR) break;
+        int t = -1;
+        locked_diag_tick(&t);
+        if (poll(&pf, 1, t) < 0 && errno != EINTR) break;
     }
     return -1; /* stopped while locked */
 }
@@ -616,7 +649,18 @@ int main(int argc, char **argv)
         gzp_usage();
         return 0;
     }
+    if (argc >= 2 && !strcmp(argv[1], "diag"))
+        return gzp_diag_cli(argc, argv); /* the command line of diagnostics 3.3: a client of the local socket */
+    if (argc == 2 && !strcmp(argv[1], "--version")) {
+        /* diagnostics.md 3.2: the build default is said here; never on
+         * mainnet whatever it is (gzp_diag_default_on). */
+        printf("gazpacho 0.1.0 diagnostics_default=%s\n", gzp_diag_build_default() ? "on" : "off");
+        return 0;
+    }
     if ((rc = gzp_options_parse(&opt, argc, argv)) != 0) return rc;
+#ifdef GZP_TEST_BUILD
+    gzp_secrets_open(opt.test_secrets_fd); /* checked a pipe on regtest by the parse (8.3) */
+#endif
     gzp_log_set_name(opt.name);
 #ifdef GZP_TEST_BUILD
     {
@@ -693,6 +737,27 @@ int main(int argc, char **argv)
         return rc;
     }
     have_dir = 1;
+    /* The diagnostic trace (spec/diagnostics.md 3): its mode is decided now,
+     * the writer started if on; it never stops the program. Not for the
+     * read-only dumps. */
+#ifdef GZP_TEST_BUILD
+    if (opt.test_diag_limit_ms) gzpd_test_limit_ms((uint64_t)opt.test_diag_limit_ms);
+#endif
+    if (!opt.test_dump_journal && !opt.test_diag_dump)
+        (void)gzpd_program_start(opt.diagnostics, opt.network, dir.dir, chain_hash, opt.role, gzp_wall_ms(),
+                                 gzp_mono_ms());
+    {
+        /* The chain open's requests, made before the writer could start. */
+        uint64_t lost = gzpc_early_end();
+        if (lost) gzp_log("diag chain-open requests-not-kept=%llu", (unsigned long long)lost);
+        /* The tip the chain open read, the first chain.tip. */
+        if (chain.active && chain.have_tip) gzpc_tip(chain.tip.height, chain.tip.hash, GZ_CHAIN_OK);
+        /* The export manifest's settings summary (12.3): counts and modes only. */
+        gzpd_program_settings(chain.active ? (size_t)opt.n_chain_urls : 0, !opt.no_interface);
+    }
+#ifdef GZP_TEST_BUILD
+    if (opt.test_diag_plant && !opt.test_dump_journal && !opt.test_diag_dump) gzpd_test_plant();
+#endif
 
     /* The folder lock is held; come up locked (storage 8.1). Nothing of the
      * journal is read, and nothing listens or connects, before the unlock. */
@@ -746,6 +811,11 @@ int main(int argc, char **argv)
 #ifdef GZP_TEST_BUILD
     if (opt.test_dump_journal) {
         rc = dump_journal(&dir, &opt);
+        goto out;
+    }
+    if (opt.test_diag_dump) {
+        gz_sc_unlocked_t *u = gzp_wallet_sc_unlocked(wallet);
+        rc = u && gzpd_test_dump(u->vault, dir.dir) == 0 ? 0 : GZP_EXIT_DATA;
         goto out;
     }
     if (opt.test_append_batch) {
@@ -1084,6 +1154,7 @@ out:
                          ex.store_open, dir.lock_fd >= 0);
     gzp_wport_close(&wport);
     if (secp) secp256k1_context_destroy(secp);
+    gzpd_program_stop(rc == GZP_EXIT_STORAGE ? 2 : rc ? 1 : 0, gzp_mono_ms());
     if (have_dir) gzp_datadir_close(&dir);
     if (stopped) gzp_log("shutdown lock-released transport=%d storage=%d lock=%d", net.peers != NULL,
                          ex.store_open, dir.lock_fd >= 0);

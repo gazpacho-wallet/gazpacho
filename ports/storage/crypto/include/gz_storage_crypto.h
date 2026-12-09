@@ -277,6 +277,28 @@ gz_sc_err_t gz_sc_frame_seal(const gz_sc_framekey_t *k, uint64_t offset, uint8_t
 gz_sc_err_t gz_sc_frame_open(const gz_sc_framekey_t *k, const uint8_t *data, size_t avail, uint64_t offset,
                              gz_sc_frame_t *f, uint8_t *payload, size_t payload_cap);
 
+/* ---- the diagnostic trace's segments (diagnostics.md 9.2, 9.3) ------------ */
+#define GZ_SC_DIAG_HEADER_LEN 171 /* 131 bytes, then seal(KT, empty, ad = them) */
+/* dsk (32 bytes; give guarded memory) and dpk from the vault's MSK. */
+gz_sc_err_t gz_sc_diag_keypair(const gz_sc_vault_t *v, uint8_t *dsk, uint8_t dpk[32]);
+typedef struct {
+    uint8_t segment_id[16];
+    uint64_t number;
+    uint8_t run[16];
+    uint16_t schema;
+} gz_sc_diag_segment_t;
+/* The writer: a new segment sealed to dpk; its header and KT (file_id =
+ * segment_id) for gz_sc_frame_seal. e and the shared secret are wiped before
+ * it returns. Needs no secret: dpk is public. */
+gz_sc_err_t gz_sc_diag_segment_new(const uint8_t chain[32], const uint8_t vault_id[16], const uint8_t dpk[32],
+                                   const uint8_t segment_id[16], uint64_t number, const uint8_t run[16],
+                                   uint16_t schema, uint8_t hdr[GZ_SC_DIAG_HEADER_LEN], gz_sc_framekey_t **kt);
+/* The reader: checks magic, format, chain, vault_id, then the header seal
+ * under the key from dsk. NOT_THIS_WALLET: sealed to another key or changed. */
+gz_sc_err_t gz_sc_diag_segment_open(const uint8_t *hdr, size_t len, const uint8_t chain[32],
+                                    const uint8_t vault_id[16], const uint8_t *dsk,
+                                    gz_sc_diag_segment_t *info, gz_sc_framekey_t **kt);
+
 /* ---- the mark file mark.gzm (10.2) --------------------------------------- */
 /* KH for the journal file_id. */
 gz_sc_err_t gz_sc_mark_key(const gz_sc_vault_t *v, const uint8_t file_id[16], gz_sc_framekey_t **kh);

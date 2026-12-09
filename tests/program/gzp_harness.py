@@ -40,7 +40,7 @@ def peer_id(key_hex):
 class Proc:
     """A process whose output lines are kept, with a timestamp each."""
 
-    def __init__(self, name, args, log_dir, stdin=False):
+    def __init__(self, name, args, log_dir, stdin=False, pass_fds=()):
         self.name = name
         self.lines = []
         self.times = []
@@ -49,7 +49,8 @@ class Proc:
         self.log = open(os.path.join(log_dir, name + ".log"), "a")
         args = unlock_args(args)
         self.p = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                  stdin=subprocess.PIPE if stdin else subprocess.DEVNULL, text=True, bufsize=1)
+                                  stdin=subprocess.PIPE if stdin else subprocess.DEVNULL, text=True, bufsize=1,
+                                  pass_fds=pass_fds)
         self.eof = False
         self.reader = threading.Thread(target=self._read, daemon=True)
         self.reader.start()
@@ -189,8 +190,9 @@ def dump_journal(folder, exe=None):
     exe = exe or LAST_TEST_EXE
     with open(os.path.join(folder, "identity")) as f:
         role, network = f.read().split()
-    r = subprocess.run(unlock_args([exe, "--data-dir", folder, "--role", role, "--network", network,
-                                    "--no-chain", "--test-dump-journal"]),
+    net = ["--test-regtest"] if network == "regtest" else ["--network", network]
+    r = subprocess.run(unlock_args([exe, "--data-dir", folder, "--role", role] + net +
+                                   ["--no-chain", "--test-dump-journal"]),
                        capture_output=True, text=True, timeout=120)
     if r.returncode != 0:
         raise RuntimeError("journal dump failed (%d): %s" % (r.returncode, r.stderr.strip()))

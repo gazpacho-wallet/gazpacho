@@ -58,6 +58,9 @@ gzp_unlock_t gzp_wallet_unlock_api(gzp_wallet_t *w);
 
 /* The calls of the table, directly. */
 gzp_wallet_state_t gzp_wallet_state(gzp_wallet_t *w);
+/* The unlocked wallet's vault, or NULL while locked. Loop thread; for the
+ * diagnostic trace's reading calls only. */
+const gz_sc_vault_t *gzp_wallet_vault_now(void);
 void gzp_wallet_attempts(gzp_wallet_t *w, int64_t now_ms, gzp_unlock_result_t *out);
 void gzp_wallet_begin(gzp_wallet_t *w, gzp_unlock_job_t *job);
 void gzp_wallet_finish(gzp_wallet_t *w, gzp_unlock_job_t *job, int64_t now_ms);
