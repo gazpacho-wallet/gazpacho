@@ -696,6 +696,10 @@ if(Python3_Interpreter_FOUND)
     COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/check-diag-coverage.py ${CMAKE_SOURCE_DIR})
   add_test(NAME diag_check_coverage_selftest
     COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/check-diag-coverage.py ${CMAKE_SOURCE_DIR} --self-test)
+  # DG-T10 at the level of types: the spec's field tables and the code's table agree both ways,
+  # but for the listed types not built yet (a list that may only shrink).
+  add_test(NAME diag_check_schema
+    COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/program/diag_schema.py ${CMAKE_SOURCE_DIR})
   add_test(NAME diag_check_hooks COMMAND sh ${CMAKE_SOURCE_DIR}/tools/check-diag-hooks.sh ${CMAKE_SOURCE_DIR})
   add_test(NAME diag_check_hooks_selftest
     COMMAND sh ${CMAKE_SOURCE_DIR}/tools/check-diag-hooks.sh ${CMAKE_SOURCE_DIR} --self-test)
