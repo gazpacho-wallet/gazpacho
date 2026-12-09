@@ -841,18 +841,19 @@ static const gz_sign_round_t *xs_round_of(const gz_node_t *c, const uint8_t scop
     return NULL;
 }
 
-/* The build inputs of the tree of proposal p in the host lobby of slot i, as sg_tree builds it (signslot.c). */
+/* The build inputs of the tree of proposal p in the host lobby of slot i, as sg_tree builds it (signslot.c).
+ * prm is the caller's work space, declared at its function scope: inlined into a block of the caller, a local
+ * of this size gets gcc's scope-poisoning calls in a checker build, which the isolation check refuses. */
 static int xs_hold_from(const gz_terms_outer_t *terms, uint32_t epoch, uint32_t key_index, const gz_tree_proposal_t *p,
-                        xs_hold_t *h)
+                        gz_tree_params_t *prm, xs_hold_t *h)
 {
-    gz_tree_params_t prm;
     uint32_t n = (uint32_t)p->n_participants - 1u;
     memset(h, 0, sizeof *h);
-    if (gz_tree_params(terms, n, &prm) != GZ_TREE_P_OK || prm.n_levels > GZ_TREE_MAX_LEVELS) return 0;
+    if (gz_tree_params(terms, n, prm) != GZ_TREE_P_OK || prm->n_levels > GZ_TREE_MAX_LEVELS) return 0;
     h->epoch = epoch;
     h->key_index = key_index;
-    memcpy(h->levels, prm.levels, prm.n_levels);
-    h->n_levels = (uint8_t)prm.n_levels;
+    memcpy(h->levels, prm->levels, prm->n_levels);
+    h->n_levels = (uint8_t)prm->n_levels;
     h->fixed_levels = p->fixed_levels;
     h->n_members = n;
     memcpy(h->host_key, p->participants[0].factory_key, 33);
@@ -1018,6 +1019,7 @@ static const char *xs_build(gz_node_t *c, const uint8_t scope[32], const gz_sign
     struct xs_hmem *m = c->xh;
     gz_xe_tree_in_t in;
     gz_tree_build_in_t bi;
+    gz_tree_params_t prm;   /* function scope: no scope-poisoning calls in a checker build (xs_hold_from) */
     gz_xe_plan_err_t e;
     uint32_t n;
     if (!r) return "exit-plan-refused-no-round";
@@ -1029,7 +1031,7 @@ static const char *xs_build(gz_node_t *c, const uint8_t scope[32], const gz_sign
         if (i < 0) return "exit-plan-refused-no-lobby";
         if (!gz_fd_proposal(c, r, &p) || p->n_participants < 2 || p->n_participants > GZ_SIGN_MAX_PARTICIPANTS)
             return "exit-plan-refused-proposal";
-        if (!xs_hold_from(&c->slots[i].lobby.h.terms, c->slots[i].key_epoch, c->slots[i].key_index, p, &m->hold))
+        if (!xs_hold_from(&c->slots[i].lobby.h.terms, c->slots[i].key_epoch, c->slots[i].key_index, p, &prm, &m->hold))
             return "exit-plan-refused-tree";
     }
     if (m->hold.n_members < 1 || m->hold.n_members > GZ_SIGN_MAX_PARTICIPANTS - 1) return "exit-plan-refused-proposal";

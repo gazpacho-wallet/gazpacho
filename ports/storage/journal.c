@@ -451,7 +451,10 @@ int gz_journal_type_anchored(uint32_t type)
 {
     return type == GZ_RECORD_GUARD || type == 0x00020006u /* exposure */ ||
            type == 0x00020008u /* round_signed */ || type == 0x00030004u /* funding_signed */ ||
-           type == 0x00010014u /* start_sent */;
+           type == 0x00010014u /* start_sent */ ||
+           /* design 2 (J1): a batch that changes the bundle is anchored (storage-encryption.md D3), so a
+            * cut of the unanchored tail never loses the payouts a member acked with */
+           type == 0x0007001au /* payouts_held */ || type == 0x0007000eu /* bundle_written */;
 }
 
 long gz_journal_parse_batch(const uint8_t *payload, size_t len, gz_record_t *records, size_t cap,
