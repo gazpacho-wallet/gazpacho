@@ -47,7 +47,7 @@ foreach(variant release test)
   set(lib gazpacho_node_isolation_${variant})
   add_library(${lib} STATIC ${GZ_NODE_SOURCES_HERE}
               ${CMAKE_SOURCE_DIR}/core/gazpacho/action.c ${CMAKE_SOURCE_DIR}/core/gazpacho/runner.c
-              ${CMAKE_SOURCE_DIR}/core/gazpacho/envelope.c
+              ${CMAKE_SOURCE_DIR}/core/gazpacho/envelope.c ${CMAKE_SOURCE_DIR}/core/gazpacho/explain.c
               ${CMAKE_SOURCE_DIR}/core/lobby/act.c ${CMAKE_SOURCE_DIR}/core/lobby/fit.c
               ${CMAKE_SOURCE_DIR}/core/lobby/host.c ${CMAKE_SOURCE_DIR}/core/lobby/member.c
               ${CMAKE_SOURCE_DIR}/core/lobby/wire.c

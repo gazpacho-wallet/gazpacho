@@ -12,6 +12,7 @@
  * sum of the worst steps of the engines one event can reach, plus the
  * composite's own actions and a merge's record array (static assertions
  * below), so a list is never too small in the middle of a step. */
+#include "gazpacho/rules.h"
 #include "internal.h"
 #include <string.h>
 
@@ -480,6 +481,14 @@ gz_status_t gz_node_handle(gz_node_t *c, const gz_event_t *ev, gz_action_list_t 
     gz_status_t st = dispatch(c, ev, out);
     /* Outcomes the signing engine reported to a lobby that was calling it (U1). */
     if (st == GZ_OK && c->n_sq) st = gz_sg_drain(c, out);
+#if GZ_NODE_CHECKS
+    /* DG-2's test-build invariants over the step's explanations, when the
+     * side list is set (docs/notes/diag-explain.md 6.3). */
+    if (st == GZ_OK && out->explain) {
+        static const uint16_t explained[] = GZ_RULES_EXPLAINED_AREAS;
+        if (gz_x_check(out, m.count, explained, GZ_RULES_N_EXPLAINED) != 0) st = gz_c_bug(c, ENG_NODE);
+    }
+#endif
     if (st != GZ_OK) return fail(c, out, &m, st);
     return GZ_OK;
 }

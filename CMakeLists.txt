@@ -102,7 +102,8 @@ endif()
 set(GZ_CORE_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/core/gazpacho/action.c
   ${CMAKE_CURRENT_SOURCE_DIR}/core/gazpacho/runner.c
-  ${CMAKE_CURRENT_SOURCE_DIR}/core/gazpacho/envelope.c)
+  ${CMAKE_CURRENT_SOURCE_DIR}/core/gazpacho/envelope.c
+  ${CMAKE_CURRENT_SOURCE_DIR}/core/gazpacho/explain.c)
 add_library(gazpacho_core STATIC ${GZ_CORE_SOURCES})
 set_target_properties(gazpacho_core PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 target_include_directories(gazpacho_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/core/gazpacho/include)
@@ -129,6 +130,8 @@ endfunction()
 
 gz_add_test(action    tests/core/test_action.c    gazpacho_core)
 gz_add_test(runner    tests/core/test_runner.c    gazpacho_core)
+# DG-2 (docs/notes/diag-explain.md): the side list, the helpers, the invariants.
+gz_add_test(explain   tests/core/test_explain.c   gazpacho_core)
 # The composite node (core/node), P4.1: the frame, routing, timers, brackets,
 # sizing, poisoning, and a hostile peer that never causes a node error. The
 # tests see the composite's internals (core/node/internal.h), so they are
@@ -701,6 +704,15 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME diag_check_schema
     COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/program/diag_schema.py ${CMAKE_SOURCE_DIR})
   add_test(NAME diag_check_hooks COMMAND sh ${CMAKE_SOURCE_DIR}/tools/check-diag-hooks.sh ${CMAKE_SOURCE_DIR})
+  # DG-2 (docs/notes/diag-explain.md 6.2, 6.5, 6.7; DG-T27): the rule registry
+  # and its generated files agree, every row has a reach, and no reason, verdict
+  # or missing label lives outside a helper. The comparison with main's registry
+  # (2.5) needs the history: CI runs check-rules.py --base origin/main itself.
+  add_test(NAME rules_check
+    COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/check-rules.py --base none --tags-report)
+  add_test(NAME rules_check_selftest COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/check-rules.py --self-test)
+  add_test(NAME rules_explain_check COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/check-explain.py)
+  add_test(NAME rules_explain_selftest COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/check-explain.py --self-test)
   add_test(NAME diag_check_hooks_selftest
     COMMAND sh ${CMAKE_SOURCE_DIR}/tools/check-diag-hooks.sh ${CMAKE_SOURCE_DIR} --self-test)
 endif()

@@ -332,6 +332,7 @@ gz_status_t gz_c_handoff_now(void *ctx, uint16_t from, uint16_t to, uint64_t tag
 static void drop_action(gz_node_t *c, gz_action_list_t *out, size_t i)
 {
     size_t k = i - c->base;
+    gz_x_removed(out, i, 0); /* its explanation says so (diag-explain.md 4.1) */
     memmove(&out->slots[i], &out->slots[i + 1], (out->count - i - 1) * sizeof out->slots[0]);
     memmove(&c->owner[k], &c->owner[k + 1], (out->count - i - 1) * sizeof c->owner[0]);
     out->count--;

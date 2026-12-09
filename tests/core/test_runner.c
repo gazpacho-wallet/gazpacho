@@ -929,7 +929,7 @@ static void test_empty_payload_is_not_a_pointer_into_the_list(void)
     static uint8_t bytes[16];
     static const uint8_t stray[4] = {9, 9, 9, 9};
     gz_action_t raw[2] = {{.kind = GZ_ACTION_SAVE}, plain_send(stray, 0)};      /* not built by gz_action_list_add */
-    gz_action_list_t list = {raw, 2, 2, NULL, 0, 0};
+    gz_action_list_t list = {raw, 2, 2, NULL, 0, 0, NULL};
     gz_runner_t r;
     g_counted = 0;
     g_last_data = stray;
@@ -943,7 +943,7 @@ static void test_unknown_kinds_are_refused(void)
 {
     driver_t *d = &g_driver;
     gz_action_t raw[3] = {{.kind = GZ_ACTION_SAVE}, {.kind = (gz_action_kind_t)99}, {.kind = GZ_ACTION_SET_TIMER}};
-    gz_action_list_t list = {raw, 3, 3, NULL, 0, 0};
+    gz_action_list_t list = {raw, 3, 3, NULL, 0, 0, NULL};
     driver_init(d, 0);
     CHECK(gz_runner_submit(&d->runner, &list) == GZ_ERR_ARGUMENT);
     CHECK(g_log_n == 0 && !gz_runner_failed(&d->runner) && gz_runner_unconfirmed(&d->runner) == 0);

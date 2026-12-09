@@ -887,6 +887,15 @@ jobs:
           fi
       - name: Unregistered gazpacho/ strings (report only)
         run: python3 -I tools/check-tags.py --report
+      # DG-2 (docs/notes/diag-explain.md 2.5): no rule row deleted, renumbered,
+      # renamed or reused against the base (the merge commit's first parent);
+      # the spec tags (6.7) report only until X7.
+      - name: The rule registry, stable against the base
+        run: |
+          python3 -I tools/check-rules.py --base HEAD^1 --tags-report
+          python3 -I tools/check-rules.py --self-test
+          python3 -I tools/check-explain.py
+          python3 -I tools/check-explain.py --self-test
       - name: The signer's vectors, recomputed in pure Python
         run: python3 -I tools/signer-vectors.py --check signer/tests/vectors.txt
 
