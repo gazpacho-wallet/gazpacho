@@ -208,6 +208,7 @@ It computes BOLT 8's `ecdh(k, point)` (SHA-256 of the compressed shared point, l
 2. `req->funding_script` is `OP_1 <32 bytes>`.
 3. The fee rate is at most the request's ceiling, and at most the signer's own `max_feerate` (set by the program in the signer's configuration, at most 5,000 sat/kvB, never by a request; review A of #71, M3).
 4. The change index is not among the used ones.
+5. `req->prefer_change` is always set and `req->require_change` never, by the program; `req->handle_rate` (the funding's fee ceiling, when the speed-up setting wants a handle: `gz_fund_handle_wanted`; `docs/notes/stuck-funding.md`) makes the first selection look for change that can pay a child. A plan without change is always allowed, and warned about.
 
 It runs `gzt_funding_build` with the master key, derived and wiped inside the call, and holds the plan under its txid. It returns the plan's public parts: `gzt_funding_unsigned` and `gzt_funding_prevout`.
 
@@ -237,7 +238,7 @@ After a restart, it takes back a plan from the funding engine's journal record (
 
 1. The bytes parse, and their txid is `txid`.
 2. Output 0 is exactly `amount` to `funding_script`.
-3. Every other output is a change output to this wallet's BIP 86 change branch, at an index the signer derives and finds.
+3. Every other output is a change output to this wallet's BIP 86 change branch, at an index the signer derives and finds. There is at most one, and there may be none: a funding without change is a host's choice (owner decision 17c; `spec/safety-rule.md` H16; Slice 1.5 P9).
 4. Every input spends a coin of this wallet, given with its derivation in the journal record and checked by deriving its script.
 5. The fee rate is at most the signer's `max_feerate`.
 
