@@ -57,6 +57,12 @@ void gzpf_set_cause(gzd_ref_t cause);
  * thread only. Storage-table calls made meanwhile stay file.op entries. */
 void gzpf_summary_begin(void);
 void gzpf_summary_end(int within, gzd_ref_t cause);
+/* A start's scan comes before the start is decided: its summary is held
+ * (counting ended) and written by gzpf_summary_release with its cause, the
+ * journal.start; a held summary never released is written with no cause at
+ * the next gzpf_summary_begin, hold or the stop. */
+void gzpf_summary_hold(int within);
+void gzpf_summary_release(gzd_ref_t cause);
 
 uint64_t gzpf_us(void);
 

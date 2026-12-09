@@ -137,6 +137,12 @@ static const gzd_field_t F_JOURNAL_BATCH[] = {
 static const gzd_field_t F_JOURNAL_CONFIRM[] = {
     F("batch_incarnation", GZD_K_U64), F("batch_sequence", GZD_K_U64), F("released", GZD_K_U64),
 };
+/* B14: the start; start_rule is what the start counter said (executor.c's counter_name) */
+static const char *const E_START_RULE[] = {"found", "created", "setup_interrupted", "missing", NULL};
+static const gzd_field_t F_JOURNAL_START[] = {
+    F("incarnation", GZD_K_U64), F("torn_tail_cut_bytes", GZD_K_SIZE), F("restore_marker", GZD_K_BOOL),
+    FE("start_rule", E_START_RULE),
+};
 static const gzd_field_t F_JOURNAL_REPLAY[] = {
     F("pass", GZD_K_U64), FE("event", E_REPLAY), FO("batch_incarnation", GZD_K_U64), FO("batch_sequence", GZD_K_U64),
     FO("records", GZD_K_U64), FO("record_types", GZD_K_LIST_U32), FO("batches", GZD_K_U64),
@@ -321,6 +327,7 @@ const gzd_type_info_t gzd_types[GZD_T__COUNT] = {
     [GZD_T_JOURNAL_BATCH] = {"journal.batch", GZD_C_JOURNAL, N(F_JOURNAL_BATCH), F_JOURNAL_BATCH},
     [GZD_T_JOURNAL_CONFIRM] = {"journal.confirm", GZD_C_JOURNAL, N(F_JOURNAL_CONFIRM), F_JOURNAL_CONFIRM},
     [GZD_T_JOURNAL_REPLAY] = {"journal.replay", GZD_C_JOURNAL, N(F_JOURNAL_REPLAY), F_JOURNAL_REPLAY},
+    [GZD_T_JOURNAL_START] = {"journal.start", GZD_C_JOURNAL, N(F_JOURNAL_START), F_JOURNAL_START},
     [GZD_T_TIMER_SET] = {"timer.set", GZD_C_TIMER, N(F_TIMER), F_TIMER},
     [GZD_T_TIMER_CANCEL] = {"timer.cancel", GZD_C_TIMER, N(F_TIMER), F_TIMER},
     [GZD_T_TIMER_FIRE] = {"timer.fire", GZD_C_TIMER, N(F_TIMER), F_TIMER},

@@ -503,6 +503,23 @@ def compare(name, folder, exe, keys, clean_runs):
                     begin["type"] == "engine.step_begin" and end["step"] == begin["seq"]):
                 broken += 1
         check(broken == 0, "%s run %s: every carried send reaches its step through its action" % (name, run[:8]))
+    # B14: each start is one journal.start (its incarnation one the journal file holds), and the
+    # start's scan is one file.summary caused by it.
+    incs = {e[1] for e in journal if e[0] == "INCN"} | {e[1] for e in journal if e[0] == "BTCH"}
+    jstarts = {(e["run"], e["seq"]): e for e in entries if e["type"] == "journal.start"}
+    jruns = {e["run"] for e in jstarts.values()}
+    ssum = [e for e in entries if e["type"] == "file.summary" and e["within_kind"] == "start"]
+    # A run that never started the node (--check-chain, a dump) opens the journal but decides no start:
+    # no journal.start, and its scan's summary has no cause.
+    node_runs = {e["run"] for e in entries if e["type"] == "engine.step_begin"}
+    ssum_bad = [e for e in ssum if e["run"] not in node_runs and "cause" in e]
+    ssum = [e for e in ssum if e["run"] in node_runs]
+    check(jstarts and jruns == node_runs and not ssum_bad and all(e["incarnation"] in incs for e in jstarts.values()) and
+          all(e.get("start_rule") in ("found", "created", "missing", "setup_interrupted") for e in jstarts.values()),
+          "%s: every run that started the node has its journal.start, each naming an incarnation of the journal file (%s)" %
+          (name, [(e["incarnation"], e.get("start_rule"), e.get("restore_marker")) for e in jstarts.values()]))
+    check(ssum and all((e["run"], e.get("cause")) in jstarts and e["within"] == e["cause"] for e in ssum),
+          "%s: every start's scan is one file.summary caused by its journal.start (%d)" % (name, len(ssum)))
     types = [e["type"] for e in entries]
     check(types.count("program.start") >= 1 and types.count("program.unlock") >= 1,
           "%s: program.start and program.unlock are there" % name)
@@ -642,6 +659,10 @@ def main():
         rruns = runs_in_order(rentries)
         check(code == 0 and len(rruns) == 2, "host: the restore run is a second run (%d)" % len(rruns))
         if len(rruns) == 2:
+            rjs = [(e["incarnation"], e["start_rule"], e["restore_marker"]) for e in rentries
+                   if e["run"] == rruns[1] and e["type"] == "journal.start"]
+            check(len(rjs) == 1 and rjs[0][2] is True and rjs[0][0] >= 2,
+                  "host restore: its journal.start names the restore marker and a later incarnation (%s)" % rjs)
             rops = check_files("host restore", rentries, rruns[1], hr)
             classes = {(e["call"], e["file"]) for e in rops}
             check(("open", "backup") in classes and ("pwrite", "backup_staged") in classes and

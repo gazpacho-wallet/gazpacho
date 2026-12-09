@@ -478,6 +478,7 @@ void gzpd_program_stop(int why, uint64_t now_mono)
     gzpd_export_wipe_all(); /* 12.4: a stop wipes every export */
     if (!P.on)
         return;
+    gzpf_summary_release((gzd_ref_t){0, 0}); /* a start's scan never decided: written as it is */
 #ifdef GZP_TEST_BUILD
     gzpf_test_posix_print();
     printf("diag-keyport secret=%llu\n", (unsigned long long)key_secrets);

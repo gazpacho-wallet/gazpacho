@@ -1629,6 +1629,11 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     cstate = gzp_store_counter_state(&ex->store, &counter);
     gzp_log("start-counter state=%s incarnation=%llu restored=%d", counter_name(cstate),
             (unsigned long long)ex->incarnation, restored);
+    gzpd_journal_start(&ex->dg, ex->incarnation, gzp_store_cut_bytes(&ex->store), restored,
+                       cstate == GZP_COUNTER_FOUND             ? 0
+                       : cstate == GZP_COUNTER_CREATED         ? 1
+                       : cstate == GZP_COUNTER_SETUP_INTERRUPTED ? 2
+                                                               : 3); /* B14 */
     /* Beside the set-up marker the words are softer, but the person is still
      * told: the marker is not authenticated, so a planted one could hide a
      * real removal of a used wallet's records. */

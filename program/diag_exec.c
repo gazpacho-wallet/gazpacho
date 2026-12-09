@@ -4,6 +4,7 @@
  * default; this file is built with -Wswitch-enum, so a new event, action,
  * chain kind or status fails the build until it is mapped (DG-R13, 6.4). */
 #include "diag_exec.h"
+#include "diag_file.h"
 
 #include "net.h"
 
@@ -511,6 +512,21 @@ void gzpd_timer(gzpd_exec_t *d, int what, uint64_t id, uint64_t delay_ms, uint64
     gzd_ref_t r = gzd_end(&e);
     if (what == 2)
         d->root = r; /* the TIMER_FIRED step it delivers */
+}
+
+void gzpd_journal_start(gzpd_exec_t *d, uint64_t incarnation, uint64_t cut_bytes, int restored, int rule)
+{
+    gzd_entry_t e;
+    gzd_ref_t r = {0, 0};
+    (void)d;
+    if (gzd_begin(&e, GZD_T_JOURNAL_START, (gzd_ref_t){0, 0})) {
+        gzd_u64(&e, incarnation);
+        gzd_u64(&e, cut_bytes);
+        gzd_bool(&e, restored);
+        gzd_u64(&e, (uint64_t)rule);
+        r = gzd_end(&e);
+    }
+    gzpf_summary_release(r);
 }
 
 void gzpd_replay(gzpd_exec_t *d, int event, uint64_t pass, const gz_stored_batch_t *b, uint64_t batches)

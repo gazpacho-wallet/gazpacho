@@ -27,7 +27,6 @@ import sys
 NOT_BUILT = {
     "engine.state": "DG-2 (the core's step explanation)",
     "engine.refused": "DG-2 (the core's step explanation)",
-    "journal.start": "the journal's start entry (B14; DEVIATION in the PR)",
     "journal.failure": "the journal's failure entry (B14)",
     "program.kdf": "the KDF hook (B19)",
     "program.recovery": "the recovery hook (B19)",

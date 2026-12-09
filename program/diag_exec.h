@@ -68,6 +68,9 @@ void gzpd_confirm(gzpd_exec_t *d, gz_batch_id_t id, size_t held_before);
 void gzpd_timer(gzpd_exec_t *d, int what, uint64_t id, uint64_t delay_ms, uint64_t due_mono, uint64_t late_ms,
                 int replaced);
 /* B12: the storage reader. */
+/* B14: the start decided (executor.c), and the held scan's file.summary
+ * written as caused by it. */
+void gzpd_journal_start(gzpd_exec_t *d, uint64_t incarnation, uint64_t cut_bytes, int restored, int rule);
 void gzpd_replay(gzpd_exec_t *d, int event, uint64_t pass, const gz_stored_batch_t *b, uint64_t batches);
 /* B5 to B10. */
 void gzpd_random(gzpd_exec_t *d, int secret, size_t len);

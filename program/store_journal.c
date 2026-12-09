@@ -543,11 +543,11 @@ static int js_begin(void *ctx, uint64_t *incarnation, char *err, size_t errlen)
     cfg.start_counter = counter;
     cfg.write_counter = write_counter;
     cfg.counter_ctx = s;
-    /* The start's scan: its calls are counted into one file.summary. There
-     * is no journal.start type yet, so it has no cause (reported). */
+    /* The start's scan: its calls are counted into one file.summary, held
+     * until the executor decides the start and writes its journal.start. */
     gzpf_summary_begin();
     st = gz_journal_open_sealed(&s->j, &cfg, &s->seal, &s->info);
-    gzpf_summary_end(GZPF_WITHIN_START, (gzd_ref_t){0, 0});
+    gzpf_summary_hold(GZPF_WITHIN_START);
     if (st != GZ_JOURNAL_OK) {
         s->j = NULL;
         s->behind = st == GZ_JOURNAL_ERR_BEHIND ? 1 : st == GZ_JOURNAL_ERR_POSSIBLY_OLD ? 2 : 0;

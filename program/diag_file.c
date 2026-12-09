@@ -153,23 +153,20 @@ void gzpf_op(int table, int call, int cls, long long bytes, int ok, int err, uin
     one_op(table, call, cls, bytes, ok, err, us);
 }
 
-void gzpf_summary_begin(void)
-{
-    memset(&sum, 0, sizeof sum);
-    sum.on = 1;
-}
+/* A start's scan, held until its journal.start is made (one at a time). */
+static summary_t held;
+static int held_within, have_held;
 
-void gzpf_summary_end(int within, gzd_ref_t cause)
+static void emit(const summary_t *s, int within, gzd_ref_t cause)
 {
     gzd_entry_t e;
     uint32_t calls[GZPF__CALLS], counts[GZPF__CALLS], us[GZPF__CALLS];
     size_t n = 0;
-    sum.on = 0;
     for (int c = 0; c < GZPF__CALLS; c++) {
-        if (!sum.count[c]) continue;
+        if (!s->count[c]) continue;
         calls[n] = (uint32_t)c;
-        counts[n] = sum.count[c];
-        us[n] = sum.us[c] > UINT32_MAX ? UINT32_MAX : (uint32_t)sum.us[c];
+        counts[n] = s->count[c];
+        us[n] = s->us[c] > UINT32_MAX ? UINT32_MAX : (uint32_t)s->us[c];
         n++;
     }
     if (!n || !gzd_begin(&e, GZD_T_FILE_SUMMARY, cause))
@@ -179,8 +176,38 @@ void gzpf_summary_end(int within, gzd_ref_t cause)
     gzd_list_u32(&e, calls, n);
     gzd_list_u32(&e, counts, n);
     gzd_list_u32(&e, us, n);
-    gzd_u64(&e, sum.bytes);
+    gzd_u64(&e, s->bytes);
     gzd_end(&e);
+}
+
+void gzpf_summary_begin(void)
+{
+    gzpf_summary_release((gzd_ref_t){0, 0}); /* a held one never released: written as it is */
+    memset(&sum, 0, sizeof sum);
+    sum.on = 1;
+}
+
+void gzpf_summary_end(int within, gzd_ref_t cause)
+{
+    sum.on = 0;
+    emit(&sum, within, cause);
+}
+
+void gzpf_summary_hold(int within)
+{
+    sum.on = 0;
+    gzpf_summary_release((gzd_ref_t){0, 0});
+    held = sum;
+    held_within = within;
+    have_held = 1;
+}
+
+void gzpf_summary_release(gzd_ref_t cause)
+{
+    if (!have_held)
+        return;
+    have_held = 0;
+    emit(&held, held_within, cause);
 }
 
 #ifdef GZP_TEST_BUILD
