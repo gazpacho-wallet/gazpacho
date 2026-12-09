@@ -32,7 +32,12 @@ enum {
     GZ_CH_RULE_RELEASE = 12,    /* 9.2 CH-12: a payment secret leaves only once the payment is irrevocably committed */
     GZ_CH_RULE_FEE_BOUNDS = 13, /* 6.2 CN-15: the member fails the channel on an update_fee out of bounds */
     GZ_CH_RULE_REFUSE = 14,     /* 7.4: a refused update is in no commitment the member completes */
-    GZ_CH_RULE_BEHIND = 15      /* 12.2: a side proven behind completes and broadcasts nothing more */
+    GZ_CH_RULE_BEHIND = 15,     /* 12.2: a side proven behind completes and broadcasts nothing more */
+    GZ_CH_RULE_CAPS = 16,       /* 7.3 L2, L2a, L4, L5: the caps on balance and pending incoming */
+    GZ_CH_RULE_BUDGET = 17,     /* 7.3 L6, L7: one budget for unprotected value (CH-25), coinless cap (P-1) */
+    GZ_CH_RULE_EXPIRY = 18,     /* 7.3 L8: an incoming payment too close to its expiry is failed back */
+    GZ_CH_RULE_COPY_WAIT = 19,  /* 7.3 L9, CH-20 (b): above UNPROTECTED_MAX, no release before a copy's ack */
+    GZ_CH_RULE_RATE = 20        /* 6.2 CN-15a: no commitment co-signed or completed below R or without anchor */
 };
 
 #endif

@@ -370,10 +370,13 @@ static void sim_ch_25(void)
     gz_che_msg_t cs;
     uint32_t i;
     int released;
+    /* 9,000: within UNPROTECTED_MAX, so L9 (rule 19, COPY_WAIT) does not
+     * hold the release and rule 12 alone stands between */
     hash_of(pre, hs, 9);
     CHECK(sim_init(&S, ctx, 1, 1));
     CHECK(sim_open(&S));
-    CHECK(sim_call_add(&S, &S.host, 50000, hs, 700) == GZ_CHE_OK);
+    CHECK(gz_che_unprotected_max(S.member.e) >= 9000);
+    CHECK(sim_call_add(&S, &S.host, 9000, hs, 700) == GZ_CHE_OK);
     CHECK(sim_call_commit(&S, &S.host) == GZ_CHE_OK);
     CHECK(sim_deliver(&S, &S.member) == GZ_CHE_OK && sim_deliver(&S, &S.member) == GZ_CHE_OK);   /* step 2 */
     /* (a) the member's code is driven to release now, before the host's
@@ -389,7 +392,7 @@ static void sim_ch_25(void)
               S.host.e->p.own_state.n_htlcs == 0);
     } else {
         /* the loss: the secret is out; the host closes on its 0, which lacks
-         * the payment, and claims 50,000 upstream with the secret */
+         * the payment, and claims 9,000 upstream with the secret */
         CHECK(released);
         CHECK(S.member.n_sent > 0 && S.member.sent[S.member.n_sent - 1].type == GZ_CHE_MSG_FULFILL &&
               memcmp(S.member.sent[S.member.n_sent - 1].preimage, pre, 32) == 0);
@@ -416,7 +419,7 @@ static void sim_ch_25(void)
     /* still no release until the host's revocation of 0 is on record */
     CHECK(sim_call_fulfill(&S, &S.member, 0, pre) == GZ_CHE_E_REFUSED);
     /* (c) after step 4: released; the host's latest commitment holds the
-     * member's 50,000 output, claimable with the secret by the member's key */
+     * member's 9,000 output, claimable with the secret by the member's key */
     CHECK(sim_deliver(&S, &S.member) == GZ_CHE_OK);   /* the host's revocation of 0: S3 */
     CHECK(has_s3(&S.member, 0));
     CHECK(sim_call_fulfill(&S, &S.member, 0, pre) == GZ_CHE_OK);
@@ -427,7 +430,7 @@ static void sim_ch_25(void)
         const gz_ch_state_t *hst = &S.host.e->p.own_state;
         CHECK(gz_ch_build_commitment(ctx, hst, GZ_CH_SIDE_HOST, &c) == GZ_CH_OK);
         for (o = 0; o < c.tx.n_out; o++)
-            if (c.kind[o] == GZ_CH_OUT_HTLC && c.tx.out[o].value == 50000 + 330) found++;
+            if (c.kind[o] == GZ_CH_OUT_HTLC && c.tx.out[o].value == 9000 + 330) found++;
         CHECK(found == 1);
         CHECK(gz_ch_derive_pubkey(ctx, S.w.member.bp.htlc, hst->pcp_host, key) == GZ_CH_OK &&
               memcmp(key, c.remote_htlc, 33) == 0);   /* the success path's key is the member's */

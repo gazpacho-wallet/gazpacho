@@ -1,4 +1,4 @@
-/* The channel engine (spec/channel.md 9, 12; SL2-B4a1 to SL2-B4c): see
+/* The channel engine (spec/channel.md 7, 9, 12; SL2-B4a1 to SL2-B5): see
  * gazpacho/channel_engine.h. Built on tentative owner decisions
  * (2026-12-07); to be compared with the owner's final answers. */
 #include "gazpacho/channel_engine.h"
@@ -231,6 +231,64 @@ static uint64_t channel_sat(const gz_che_t *e)
     return e->cfg.base.funding_amount - e->cfg.base.payout_reserve;
 }
 
+uint64_t gz_che_unprotected_max(const gz_che_t *e)
+{
+    uint64_t one = channel_sat(e) / 100;
+    return one < 10000 ? one : 10000;
+}
+
+void gz_che_set_env(gz_che_t *e, const gz_che_env_t *env)
+{
+    if (e && env) e->env = *env;
+}
+
+/* The member's balance with every update in the log applied, and its
+ * pending incoming payments (L2, L5). */
+static void tally(const gz_che_t *e, uint64_t *bal, uint64_t *pin)
+{
+    uint64_t plus = 0, minus = 0;
+    uint32_t i;
+    for (i = 0; i < e->p.n_upd; i++) {
+        const gz_che_upd_t *u = &e->p.upd[i], *r;
+        if (u->kind != GZ_CHE_ADD || refused(u)) continue;
+        r = find_removal(e, u);
+        if (u->from == GZ_CH_SIDE_MEMBER && !(r && r->kind == GZ_CHE_FAIL)) minus += u->amount;
+        if (u->from == GZ_CH_SIDE_HOST && r && r->kind == GZ_CHE_FULFILL) plus += u->amount;
+    }
+    *bal = e->p.member_base + plus >= minus ? e->p.member_base + plus - minus : 0;
+    *pin = pending_from(e, GZ_CH_SIDE_HOST);
+}
+
+/* L7: whether an incoming payment's claim, needing the member's own
+ * HTLC-success, is counted "not protected on chain" now. */
+static int l7_counts(const gz_che_t *e)
+{
+    return (e->cfg.coinless && e->env.fee_high) || !e->env.pkg_ok;
+}
+
+/* L6: the one budget (CH-25 (iv)): pending payments below htlc_min, both
+ * ways, and L7's incoming payments. Under the Slice 2 profile htlc_safe =
+ * htlc_min, so no untrimmed payment is unprotected by size. */
+static uint64_t unprotected(const gz_che_t *e)
+{
+    uint64_t sum = 0, hmin = gz_ch_htlc_min(e->cfg.base.penalty_rate);
+    uint32_t i;
+    for (i = 0; i < e->p.n_upd; i++) {
+        const gz_che_upd_t *u = &e->p.upd[i];
+        if (u->kind != GZ_CHE_ADD || refused(u) || find_removal(e, u)) continue;
+        if (u->amount < hmin) sum += u->amount;
+        else if (u->from == GZ_CH_SIDE_HOST && l7_counts(e)) sum += u->amount;
+    }
+    return sum;
+}
+
+/* L8: an incoming payment's expiry far enough, the tip before host_stop_credit. */
+static int expiry_ok(const gz_che_t *e, const gz_che_upd_t *u)
+{
+    if (!GZ_CH_RULE(GZ_CH_RULE_EXPIRY)) return 1;
+    return e->env.tip < e->cfg.host_stop_credit && (uint64_t)u->cltv >= (uint64_t)e->env.tip + e->cfg.min_expiry_delta;
+}
+
 /* Drop the updates the member refused once a commitment without them is
  * complete (7.4). */
 static void drop_refused(gz_che_t *e)
@@ -306,6 +364,17 @@ static void prune(gz_che_t *e)
     }
 }
 
+int gz_che_must_fail_back(const gz_che_t *e, uint64_t id)
+{
+    uint32_t i;
+    if (!e) return 0;
+    for (i = 0; i < e->p.n_upd; i++) {
+        const gz_che_upd_t *u = &e->p.upd[i];
+        if (u->kind == GZ_CHE_ADD && u->from == GZ_CH_SIDE_HOST && u->id == id) return u->fail_back;
+    }
+    return 0;
+}
+
 int gz_che_pending(const gz_che_t *e)
 {
     uint32_t i;
@@ -337,6 +406,8 @@ gz_che_err_t gz_che_init(gz_che_t *e, const gz_che_config_t *cfg)
         return GZ_CHE_E_ARG;
     memset(e, 0, sizeof *e);
     e->cfg = *cfg;
+    e->env.copy_through = GZ_CHE_NONE;
+    e->env.pkg_ok = 1;
     e->p.magic = CHE_MAGIC;
     e->p.role = (uint8_t)cfg->role;
     e->p.own_n = e->p.other_n = e->p.other_revoked = GZ_CHE_NONE;
@@ -387,6 +458,10 @@ static gz_che_err_t sign_theirs(gz_che_t *e, gz_che_out_t *out, uint32_t *record
     if (!e->p.have_vnonce) return GZ_CHE_E_STATE;
     if (!build_state(e, them(e), n, &e->st)) return GZ_CHE_E_REFUSED;
     if (gz_ch_check_floor(e->cfg.ctx, &e->st) != GZ_CH_OK) return GZ_CHE_E_REFUSED;
+    /* CN-15a: the commitment this side co-signs pays at least R, with its anchor */
+    if (gz_ch_build_commitment(e->cfg.ctx, &e->st, them(e), &e->commit) != GZ_CH_OK ||
+        gz_ch_check_rate(&e->commit, e->cfg.tree_rate) != GZ_CH_OK)
+        return GZ_CHE_E_REFUSED;
     if (e->cfg.signer.sign_other(e->cfg.signer.ctx, &e->st, n, e->p.their_vnonce, &s) != 0) return GZ_CHE_E_SIGNER;
     for (i = 0; i < e->p.n_upd; i++) {
         gz_che_upd_t *u = &e->p.upd[i];
@@ -456,6 +531,12 @@ gz_che_err_t gz_che_add(gz_che_t *e, uint64_t amount, const uint8_t hash[32], ui
     u->cltv = cltv;
     memcpy(u->hash, hash, 32);
     e->p.n_upd++;
+    /* L6: the member sends no update_add_htlc that would exceed the budget */
+    if (me(e) == GZ_CH_SIDE_MEMBER && GZ_CH_RULE(GZ_CH_RULE_BUDGET) && unprotected(e) > gz_che_unprotected_max(e)) {
+        e->p.n_upd--;
+        memset(u, 0, sizeof *u);
+        return GZ_CHE_E_REFUSED;
+    }
     /* what the other side's next commitment would be must hold: the
      * offerer's balance and the host's floor (7.1); its point does not
      * matter here, the latest one stands in */
@@ -499,11 +580,22 @@ static gz_che_err_t recv_open(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t *
  * (7.3; refuse, 7.4): 0 when it may be committed, else the reason. */
 static uint64_t member_check(gz_che_t *e, gz_che_upd_t *u)
 {
-    uint64_t cap = e->cfg.max_in_flight ? e->cfg.max_in_flight : channel_sat(e), n;
+    uint64_t cap = e->cfg.max_in_flight ? e->cfg.max_in_flight : channel_sat(e), n, bal, pin;
+    uint64_t umax = gz_che_unprotected_max(e);
     int ok;
-    (void)u;
+    tally(e, &bal, &pin);
+    if (GZ_CH_RULE(GZ_CH_RULE_CAPS)) {
+        if (bal + pin > channel_sat(e)) return GZ_CHE_WHY_CAP;                          /* L2 */
+        if (e->cfg.host_reserve && bal + pin + e->cfg.host_reserve > channel_sat(e))
+            return GZ_CHE_WHY_RESERVE;                                                  /* L2a */
+    }
     if (count_way(e, them(e)) > GZ_CHE_MAX_EACH_WAY) return GZ_CHE_WHY_COUNT;           /* L3 */
-    if (pending_from(e, GZ_CH_SIDE_HOST) > cap) return GZ_CHE_WHY_IN_FLIGHT;           /* L4 */
+    if (GZ_CH_RULE(GZ_CH_RULE_CAPS)) {
+        if (pin > cap) return GZ_CHE_WHY_IN_FLIGHT;                                     /* L4 */
+        if (!e->env.copy_any && bal + pin > umax) return GZ_CHE_WHY_COPY;               /* L5 */
+    }
+    if (GZ_CH_RULE(GZ_CH_RULE_BUDGET) && unprotected(e) > umax) return GZ_CHE_WHY_BUDGET;   /* L6, L7 */
+    if (!expiry_ok(e, u)) u->fail_back = 1;                           /* L8: fail back */
     /* L10: the host's floor on both commitments of the next state; the
      * latest point stands in (the floor does not depend on it) */
     n = e->p.own_n;
@@ -581,6 +673,7 @@ static gz_che_err_t recv_commit(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t
         gz_ch_build_commitment(e->cfg.ctx, &e->st, me(e), &e->commit) != GZ_CH_OK ||
         gz_ch_build_htlc_txs(e->cfg.ctx, &e->st, &e->commit, e->htlc, GZ_CH_MAX_HTLC, &nh) != GZ_CH_OK)
         return crossed_or_fail(e, out);
+    if (gz_ch_check_rate(&e->commit, e->cfg.tree_rate) != GZ_CH_OK) return crossed_or_fail(e, out);   /* CN-15a */
     if (m->n_htlc != nh ||
         gz_ch_check_htlc_sigs(e->cfg.ctx, &e->commit, e->htlc, nh, (const uint8_t(*)[64])m->htlc_sig, m->n_htlc) !=
             GZ_CH_OK)
@@ -698,6 +791,22 @@ gz_che_err_t gz_che_fulfill(gz_che_t *e, uint64_t id, const uint8_t preimage[32]
     ok = committed(a) && !e->p.waiting_revoke;
     if (!GZ_CH_RULE(GZ_CH_RULE_RELEASE)) ok = a->m_sig;
     if (!ok) return GZ_CHE_E_REFUSED;
+    if (me(e) == GZ_CH_SIDE_MEMBER) {
+        uint64_t bal, pin;
+        /* fail back (7.4): L1 (the gate failed after the commit), L8 (the
+         * date), L7 (counted now, over the budget) */
+        if (!e->cfg.gate_passed || !expiry_ok(e, a) ||
+            (GZ_CH_RULE(GZ_CH_RULE_BUDGET) && unprotected(e) > gz_che_unprotected_max(e)))
+            a->fail_back = 1;
+        if (a->fail_back) return GZ_CHE_E_REFUSED;
+        /* L9, CH-20 (b): above UNPROTECTED_MAX, every record entry up to
+         * now acknowledged by a counting copy first */
+        tally(e, &bal, &pin);
+        if (GZ_CH_RULE(GZ_CH_RULE_COPY_WAIT) && bal + pin > gz_che_unprotected_max(e) &&
+            (e->env.copy_through == GZ_CHE_NONE || e->p.other_revoked == GZ_CHE_NONE ||
+             e->env.copy_through < e->p.other_revoked))
+            return GZ_CHE_E_WAIT;
+    }
     if (e->p.n_upd == GZ_CHE_MAX_UPD) return GZ_CHE_E_FULL;
     u = &e->p.upd[e->p.n_upd++];
     memset(u, 0, sizeof *u);

@@ -275,6 +275,19 @@ gz_ch_err_t gz_ch_check_floor(const secp256k1_context *ctx, const gz_ch_state_t 
     return e;
 }
 
+gz_ch_err_t gz_ch_check_rate(const gz_ch_commit_t *c, uint64_t tree_rate)
+{
+    uint64_t anchor;
+    uint32_t last;
+    if (!c || c->tx.n_out == 0 || tree_rate == 0 || tree_rate > GZ_CH_FEERATE_MAX || c->vsize == 0) return GZ_CH_E_ARG;
+    if (!GZ_CH_RULE(GZ_CH_RULE_RATE)) return GZ_CH_OK;   /* rule off: any rate, any anchor */
+    last = (uint32_t)c->tx.n_out - 1;
+    anchor = c->side == GZ_CH_SIDE_HOST ? GZ_CH_ANCHOR_HOST : GZ_CH_ANCHOR_MEMBER;
+    if (c->kind[last] != GZ_CH_OUT_ANCHOR || c->tx.out[last].value != anchor) return GZ_CH_E_RATE;
+    if (c->fee_commit * 1000 < tree_rate * c->vsize) return GZ_CH_E_RATE;
+    return GZ_CH_OK;
+}
+
 gz_ch_err_t gz_ch_anchor_child(const gz_ch_commit_t *c, gz_ch_tx_t *child, uint64_t *vsize)
 {
     static const uint8_t ret[5] = {0x6a, 0x03, 0x00, 0x00, 0x00};

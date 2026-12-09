@@ -32,7 +32,8 @@ typedef enum {
     GZ_CH_E_BALANCE,    /* the balances and payments exceed the funding amount */
     GZ_CH_E_FLOOR,      /* the host's output would fall below its floor (7.1, L10) */
     GZ_CH_E_SIG,        /* a signature that does not verify under SIGHASH_ALL (CN-12, CN-14) */
-    GZ_CH_E_INTERNAL    /* a self-check failed */
+    GZ_CH_E_INTERNAL,   /* a self-check failed */
+    GZ_CH_E_RATE        /* CN-15a: a commitment paying below R, or without its anchor */
 } gz_ch_err_t;
 
 /* ---- constants (channel.md 4 and 5) ---- */
@@ -210,6 +211,13 @@ gz_ch_err_t gz_ch_build_commitment(const secp256k1_context *ctx, const gz_ch_sta
 /* L10 and 7.1: both commitments of the state build, so the host's output on
  * each holds its whole floor. */
 gz_ch_err_t gz_ch_check_floor(const secp256k1_context *ctx, const gz_ch_state_t *st);
+
+/* CN-15a (SL2-B5): the commitment's own fee rate, its fee over its own
+ * signed virtual size without any child, is at least `tree_rate` R
+ * (sat/kvB), and its anchor is its last output at 4.4's value (the P2A of
+ * 240 sat on the host's, the member's keyed 330 sat on the member's).
+ * GZ_CH_E_RATE otherwise. */
+gz_ch_err_t gz_ch_check_rate(const gz_ch_commit_t *c, uint64_t tree_rate);
 
 /* 4.4: the member's anchor-only child (unsigned; its one 64-byte signature is
  * counted in the size): v3, the anchor, nSequence 0xFFFFFFFD, one 0-sat

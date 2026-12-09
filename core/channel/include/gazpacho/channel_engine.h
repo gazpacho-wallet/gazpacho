@@ -23,8 +23,12 @@
  * channel_reestablish, BOLT 2's retransmission and the one-side-behind
  * cases (12.1, 12.2) are SL2-B4c's.
  *
- * Not here yet: the limits L1 to L10 beyond
- * the few basic checks below (SL2-B5), the penalty ladders, record and tower
+ * The limits L1 to L10 (7.3), CN-15a's rate check on every commitment
+ * co-signed or completed, and P-1's coinless cap within CH-25's one budget
+ * are SL2-B5's: the member's checks refuse (7.4), fail back (L8, and L1,
+ * L7 at release) or wait (L9).
+ *
+ * Not here yet: the penalty ladders, record and tower
  * blobs of S3 (SL2-B6, SL2-B7), and the anchor-only children's signatures
  * in S2.
  *
@@ -111,7 +115,12 @@ enum {
 enum {
     GZ_CHE_WHY_COUNT = 1,     /* L3: max_accepted_htlcs */
     GZ_CHE_WHY_FLOOR,         /* L10: the host's floor on either commitment */
-    GZ_CHE_WHY_IN_FLIGHT      /* L4: max_htlc_value_in_flight */
+    GZ_CHE_WHY_IN_FLIGHT,     /* L4: max_htlc_value_in_flight */
+    GZ_CHE_WHY_CAP,           /* L2: balance + pending incoming above channel_sat (CH-14) */
+    GZ_CHE_WHY_RESERVE,       /* L2a: above channel_sat - host_reserve (CH-2, proposed) */
+    GZ_CHE_WHY_COPY,          /* L5: above UNPROTECTED_MAX before a counting copy acknowledged */
+    GZ_CHE_WHY_BUDGET,        /* L6, L7: CH-25's one budget for unprotected value */
+    GZ_CHE_WHY_EXPIRY         /* L8 (failed back, never refused) */
 };
 
 typedef struct {
@@ -160,6 +169,7 @@ typedef struct {
     uint8_t m_sig, m_ack, o_sig, o_ack;
     uint64_t o_sig_n;                /* the other side's commitment that first held it (o_sig) */
     uint8_t refused;                 /* the member refused it (7.4): in no commitment, removed at the next */
+    uint8_t fail_back;               /* the member fails it back once committed (7.4: L8, L1, L7) */
 } gz_che_upd_t;
 
 typedef struct {
@@ -244,13 +254,29 @@ typedef struct {
     uint64_t tree_rate;              /* R, sat/kvB: CN-15's floor for commit_feerate (at least 1) */
     uint64_t fee_ceiling;            /* the member's ceiling for update_fee (exit.md open point 18) */
     uint64_t max_in_flight;          /* L4: the member's max_htlc_value_in_flight; 0 the capacity */
+    uint64_t host_reserve;           /* L2a: the member-imposed host reserve (7.2, CH-2; proposed), 0 none */
+    uint32_t min_expiry_delta;       /* L8: (n + 1)·A + (B - 1) + M (exit.md 4.4) */
+    uint32_t host_stop_credit;       /* L8: the height from which no payment is committed (exit.md 4.4) */
+    int coinless;                    /* L7 (a): the member's wallet holds no coin */
     int gate_passed;                 /* the zero-balance gate (14): 1 only for a design-2 factory that passed */
     gz_che_signer_t signer;
     const secp256k1_context *ctx;
 } gz_che_config_t;
 
+/* What the wallet knows now, outside the channel (7.3): the tip; L7's fee
+ * estimate for the blocks before a payment's date above the anchor-only
+ * package rate, and its package check; L5's and L9's counting copies. */
+typedef struct {
+    uint32_t tip;
+    int fee_high;                    /* L7 (a) */
+    int pkg_ok;                      /* L7 (b): a counted server accepted a package within PKG_CHECK */
+    int copy_any;                    /* L5: a counting copy has acknowledged a write for this channel */
+    uint64_t copy_through;           /* L9: the highest revoked number whose record entries a copy holds; GZ_CHE_NONE none */
+} gz_che_env_t;
+
 typedef struct {
     gz_che_config_t cfg;
+    gz_che_env_t env;
     gz_che_persist_t p;
     /* scratch, zero between calls */
     gz_ch_state_t st;
@@ -298,6 +324,13 @@ gz_che_err_t gz_che_reconnect(gz_che_t *e, gz_che_out_t *out);
 /* Whether this side may broadcast its latest complete commitment: not once
  * it has been proven behind (12.2: it may hold a revoked state). */
 int gz_che_may_close(const gz_che_t *e);
+
+/* Set what the wallet knows now (7.3); kept until the next call. */
+void gz_che_set_env(gz_che_t *e, const gz_che_env_t *env);
+/* UNPROTECTED_MAX: 1% of channel_sat, at most 10,000 sat (exit.md 4.6). */
+uint64_t gz_che_unprotected_max(const gz_che_t *e);
+/* Whether the member must fail payment `id` back (7.4: L8, L1, L7). */
+int gz_che_must_fail_back(const gz_che_t *e, uint64_t id);
 
 /* Whether payment `id` offered by `from` is irrevocably committed (9.1). */
 int gz_che_irrevocable(const gz_che_t *e, gz_ch_side_t from, uint64_t id);

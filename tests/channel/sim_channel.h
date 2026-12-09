@@ -47,6 +47,10 @@ typedef struct {
     chw_t w;
     sim_node_t host, member;
     gz_che_out_t out;                /* the current call's actions */
+    /* the member's counting copy acknowledges every record entry at once
+     * (L5, L9); a test of those limits turns it off and sets the engine's
+     * environment itself */
+    int auto_ack;
 } sim_t;
 
 /* ---- the signer port over signer_channel.h ---- */
@@ -129,6 +133,7 @@ static inline void sim_cfg(sim_t *s, sim_node_t *nd, gz_ch_side_t role, int gate
     nd->cfg.signer.rollback = simp_rollback;
     nd->cfg.signer.drop_nonces = simp_drop;
     nd->cfg.tree_rate = 100;   /* R: 0.1 sat/vB */
+    nd->cfg.host_stop_credit = 1000000;   /* L8: far off; the tip stays 0 */
 }
 
 static inline int sim_init(sim_t *s, const secp256k1_context *ctx, int gate_host, int gate_member)
@@ -147,7 +152,11 @@ static inline int sim_init(sim_t *s, const secp256k1_context *ctx, int gate_host
     if (!s->host.e || !s->member.e || !s->host.saves || !s->member.saves) return 0;
     sim_cfg(s, &s->host, GZ_CH_SIDE_HOST, gate_host);
     sim_cfg(s, &s->member, GZ_CH_SIDE_MEMBER, gate_member);
-    return gz_che_init(s->host.e, &s->host.cfg) == GZ_CHE_OK && gz_che_init(s->member.e, &s->member.cfg) == GZ_CHE_OK;
+    s->auto_ack = 1;
+    if (gz_che_init(s->host.e, &s->host.cfg) != GZ_CHE_OK || gz_che_init(s->member.e, &s->member.cfg) != GZ_CHE_OK)
+        return 0;
+    s->member.e->env.copy_any = 1;
+    return 1;
 }
 
 static inline void sim_free(sim_t *s)
@@ -251,7 +260,9 @@ static inline int sim_call_fee(sim_t *s, sim_node_t *nd, uint64_t rate)
 
 static inline int sim_call_fulfill(sim_t *s, sim_node_t *nd, uint64_t id, const uint8_t pre[32])
 {
-    gz_che_err_t r = gz_che_fulfill(nd->e, id, pre, &s->out);
+    gz_che_err_t r;
+    if (s->auto_ack) nd->e->env.copy_through = nd->e->p.other_revoked;
+    r = gz_che_fulfill(nd->e, id, pre, &s->out);
     if (r == GZ_CHE_OK) sim_run(s, nd);
     return (int)r;
 }
@@ -318,8 +329,12 @@ static inline int sim_restart(sim_t *s, sim_node_t *nd)
         return 0;
     nd->crashed = 0;
     nd->restarts++;
-    if (!last) return gz_che_init(nd->e, &nd->cfg) == GZ_CHE_OK;
-    return gz_che_restore(nd->e, &nd->cfg, last) == GZ_CHE_OK;
+    {
+        gz_che_env_t env = nd->e->env;   /* the wallet's knowledge outlives the engine */
+        int ok = last ? gz_che_restore(nd->e, &nd->cfg, last) == GZ_CHE_OK : gz_che_init(nd->e, &nd->cfg) == GZ_CHE_OK;
+        gz_che_set_env(nd->e, &env);
+        return ok;
+    }
 }
 
 /* A new connection: what was in flight is lost; both sides send
