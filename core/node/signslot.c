@@ -381,7 +381,14 @@ static gz_status_t sg_outcome(void *ctx, const gz_sign_outcome_t *o, gz_action_l
      * (exit.md 6.8, "before it signs the funding"); a refusal (no slot, a tree it refuses) fails the lobby
      * and drops the funding's plan below, so no factory is signed or broadcast without a recovery plan. */
     if (c->cfg.host && c->fund_on && kind == GZ_SIGN_OUTCOME_FUNDING) {
-        const char *why = gz_xs_check(c, o->scope, gz_fd_round(c, o->round_id, o->scope));   /* RULE-NODE:EXIT_PLAN_BEFORE_FUNDING */
+        size_t from = out->count;
+        const char *why = gz_xs_check(c, o->scope, gz_fd_round(c, o->round_id, o->scope), out, &st);   /* RULE-NODE:EXIT_PLAN_BEFORE_FUNDING */
+        if (st != GZ_OK) return st;
+        /* exit_hold is the exit engine's own save, not the lobby's (handoff.c: owners) */
+        for (size_t k = from; k < out->count; k++) {
+            if (k - c->base >= GZ_NODE_LIST_ACTIONS) return gz_c_bug(c, ENG_EXIT);
+            c->owner[k - c->base] = (int8_t)ENG_EXIT;
+        }
         if (why) {
             kind = GZ_SIGN_OUTCOME_FAILED;
             plan_refused = 1;

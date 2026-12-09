@@ -79,6 +79,24 @@ static int ep_hold(void *ctx, const gz_node_exit_key_t *k, const gz_tree_build_i
     return 1;
 }
 
+/* The tree of an ended factory, or of a slot the node reuses, given back: the signer's room is bounded and lives
+ * for the whole incarnation (rev2nd181 M2). */
+static void ep_release(void *ctx, const uint8_t scope[32])
+{
+    gzp_exitport_t *p = ctx;
+    if (!p->on) return;
+    gz_sg_slot_drop(p->sg, scope);
+    gzp_log("exit-hold-released");
+}
+
+/* The receive floor past every saved exit_destination (rev2nd181 L1): after a rollback of receive.gzm, no
+ * index a factory took is given again. */
+static void ep_dest_floor(void *ctx, uint32_t next)
+{
+    gzp_exitport_t *p = ctx;
+    if (p->wport) gzp_wport_set_payout_floor(p->wport, next);
+}
+
 static int ep_take(void *ctx, const uint8_t scope[32], uint32_t *index)
 {
     gzp_exitport_t *p = ctx;
@@ -113,8 +131,7 @@ static int ep_sweep(void *ctx, const gz_node_exit_key_t *k, uint32_t dest, const
     for (size_t i = 0; i < n; i++) {
         memcpy(si[i].txid, in[i].outpoint.txid, 32);
         si[i].vout = in[i].outpoint.vout;
-        /* the spare: its delay exactly; a timeout leaf: the lock time enforced, no relative delay */
-        si[i].sequence = in[i].csv ? in[i].csv : 0xfffffffdu;
+        si[i].sequence = gzp_exit_sweep_sequence(in[i].csv);
     }
     /* The size first, at no fee (the fee field's width does not change it), then the fee at the engine's rate. */
     if (!ep_sign(p, &s, si, n, locktime, dest, 0, tx, cap, &len, &e) || !gz_fund_tx_vsize(tx, len, &vsize, &base)) {
@@ -149,6 +166,8 @@ void gzp_exitport_start(gzp_exitport_t *p, const secp256k1_context *secp, gzp_ke
     p->port.sweep = ep_sweep;
     p->port.fee_rate = NULL;
     p->port.ctx = p;
+    p->port.release = ep_release;
+    p->port.dest_floor = ep_dest_floor;
 }
 
 void gzp_exitport_end(gzp_exitport_t *p)

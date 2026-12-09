@@ -286,11 +286,23 @@ static uint32_t xs_fee(void *ctx)
     return port->fee_rate ? port->fee_rate(port->ctx) : 0;
 }
 
+/* Slot i's tree given back to the signer, if it holds it (rev2nd181 M2): the signer holds a bounded number of
+ * trees for the whole run, so an ended engine, or a slot reused, must not keep one. */
+static void xs_release(gz_node_t *c, int i)
+{
+    xs_slot_t *s = &c->xs->slot[i];
+    const gz_node_exit_port_t *port = xs_port(c);
+    if (!s->held) return;
+    if (port && port->release) port->release(port->ctx, s->scope);          /* RULE-NODE:EXIT_RELEASE */
+    s->held = 0;
+}
+
 /* Slot i, cleared, for `scope`, its engine made with the composite's port. */
 static gz_status_t xs_open(gz_node_t *c, int i, const uint8_t scope[32])
 {
     xs_slot_t *s = &c->xs->slot[i];
     gz_xe_port_t p;
+    xs_release(c, i);
     xs_clear(c, i);
     s->used = 1;
     s->c = c;
@@ -480,7 +492,8 @@ static gz_status_t xs_after(gz_node_t *c, gz_action_list_t *out)
             s->dest_new = 0;
             if ((st = xs_line(c, out, "exit-destination", s->scope, " index=", s->dest)) != GZ_OK) return st;
         }
-        if (s->used && s->x.have_plan && !s->x.ended && !s->held && !s->unheld_said) {
+        if (s->used && s->x.have_plan && s->x.ended && s->held) xs_release(c, (int)i);   /* RULE-NODE:EXIT_RELEASE_ENDED */
+        if (s->used && s->x.have_plan && !s->x.ended && s->hold_tried && !s->held && !s->unheld_said) {
             s->unheld_said = 1;
             if ((st = xs_line(c, out, "host_recovery_unheld", s->scope, NULL, 0)) != GZ_OK) return st;
         }
@@ -562,24 +575,41 @@ static const char *xs_build(gz_node_t *c, const uint8_t scope[32], const gz_sign
     }
 }
 
-const char *gz_xs_check(gz_node_t *c, const uint8_t scope[32], const gz_sign_round_t *r)
+/* exit_hold of slot i, appended to out (one save). */
+static gz_status_t xs_save_hold(gz_node_t *c, int i, gz_action_list_t *out)
+{
+    uint8_t buf[1536];
+    size_t n;
+    if ((n = xs_hold_enc(c->xs->slot[i].scope, &c->xs->slot[i].hold, buf, sizeof buf)) == 0) return gz_c_bug(c, ENG_EXIT);
+    return xs_save1(out, GZ_XS_REC_HOLD, buf, n);
+}
+
+const char *gz_xs_check(gz_node_t *c, const uint8_t scope[32], const gz_sign_round_t *r, gz_action_list_t *out,
+                        gz_status_t *st)
 {
     const char *why;
     int i;
+    *st = GZ_OK;
     if (!c->exit_on) return "exit-plan-refused-no-engine";                                 /* RULE-NODE:EXIT_NEEDED */
     if (!gz_xs_room(c, scope)) return "exit-plan-refused-slots";                            /* RULE-NODE:EXIT_ROOM_AT_FUNDING */
     if ((i = xs_slot_of(c, scope)) >= 0 && c->xs->slot[i].x.have_plan) return "exit-plan-refused-planned";
     if ((why = xs_build(c, scope, r, NULL)) != NULL) return why;
     if ((i = xs_take(c, scope)) < 0) return "exit-plan-refused-slots";
-    /* The plan waits in its slot with the tree's build inputs it was checked with (exit_hold's contents;
-     * memory until the record is saved at live): the plan at live is rebuilt from them, the lobby open or not
-     * (rev162 M1). The engine holds no plan yet. */
+    /* The plan waits in its slot with the tree's build inputs it was checked with, and those inputs are journaled
+     * now, as exit_hold, ahead of everything the funding's signature and broadcast save or send (rev2nd181 M1):
+     * the plan at live is rebuilt from them, the lobby open or not and across any restart (rev162 M1). The
+     * engine holds no plan yet. */
     if (xs_open(c, i, scope) != GZ_OK) {
         xs_clear(c, i);
         return "exit-plan-refused";
     }
     c->xs->slot[i].hold = c->xs->hold;
     c->xs->slot[i].hold_kept = 1;
+    if ((*st = xs_save_hold(c, i, out)) != GZ_OK) {                         /* RULE-NODE:EXIT_HOLD_AT_CHECK */
+        xs_clear(c, i);
+        return "exit-plan-refused";
+    }
+    c->xs->slot[i].have_hold = 1;
     return NULL;
 }
 
@@ -594,7 +624,7 @@ static gz_status_t xs_unplanned(gz_node_t *c, const uint8_t scope[32], const cha
 gz_status_t gz_xs_live(gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *funding, gz_action_list_t *out)
 {
     const char *why;
-    int i, refused = 0;
+    int i, refused = 0, saved = 0;
     size_t from;
     gz_status_t st;
     if (!c->exit_on) return xs_unplanned(c, scope, "exit-plan-refused-no-engine", out);
@@ -607,6 +637,7 @@ gz_status_t gz_xs_live(gz_node_t *c, const uint8_t scope[32], const gz_outpoint_
         return xs_unplanned(c, scope, why, out);
     if (memcmp(c->xs->plan.funding.txid, funding->txid, 32) != 0 || c->xs->plan.funding.vout != funding->vout)
         return xs_unplanned(c, scope, "exit-plan-refused-funding", out);
+    saved = i >= 0 && c->xs->slot[i].have_hold;   /* its exit_hold journaled by the check (rev2nd181 M1) */
     if ((i = xs_take(c, scope)) < 0) return xs_unplanned(c, scope, "exit-plan-refused-slots", out);
     if ((st = xs_open(c, i, scope)) != GZ_OK) return st;
     /* The saves first: they join the funding engine's live record (fundslot.c): the plan, then the tree's build
@@ -622,11 +653,9 @@ gz_status_t gz_xs_live(gz_node_t *c, const uint8_t scope[32], const gz_outpoint_
     }
     {
         xs_slot_t *s = &c->xs->slot[i];
-        uint8_t buf[1536];
-        size_t n;
         s->hold = c->xs->hold;
-        if ((n = xs_hold_enc(scope, &s->hold, buf, sizeof buf)) == 0) return gz_c_bug(c, ENG_EXIT);
-        if ((st = xs_save1(out, GZ_XS_REC_HOLD, buf, n)) != GZ_OK) return st;   /* RULE-NODE:EXIT_HOLD_SAVED */
+        /* A factory checked by an older build has no exit_hold yet: saved here, in the plan's batch. */
+        if (!saved && (st = xs_save_hold(c, i, out)) != GZ_OK) return st;   /* RULE-NODE:EXIT_HOLD_SAVED */
         /* The plan's save is followed by its watch: exit_hold joins it, in order, so that the plan, exit_hold and
          * the funding engine's live record are one batch (journal.md 9.1). */
         if ((st = gz_action_list_merge_saves(out, from, out->count)) != GZ_OK)   /* RULE-NODE:EXIT_HOLD_ONE_BATCH */
@@ -636,6 +665,8 @@ gz_status_t gz_xs_live(gz_node_t *c, const uint8_t scope[32], const gz_outpoint_
     }
     if ((st = xs_line(c, out, "exit-planned", scope, " auto_from=", gz_xe_auto_begin(&c->xs->slot[i].x.plan))) != GZ_OK)
         return st;
+    /* where the build inputs came from: 1 those the check journaled (exit_hold), 0 the open lobby's */
+    if ((st = xs_line(c, out, "exit-inputs", scope, " journaled=", (uint64_t)saved)) != GZ_OK) return st;
     if (c->xs->slot[i].held) return xs_line(c, out, "exit-held", scope, NULL, 0);
     xs_before(c, out);
     return xs_after(c, out);
@@ -651,15 +682,24 @@ gz_status_t gz_xs_load(gz_node_t *c, const gz_record_t *rec, gz_batch_id_t at)
     if (!gz_rec_valid(rec->bytes) || gz_rec_find(rec->bytes, 0, &v) != 1 || v.len != 32) return GZ_ERR_CORRUPT;
     i = xs_slot_of(c, v.data);
     if (i < 0) {
-        /* A factory's first record is its plan; a later one of a factory with no slot is damage. */
-        if (rec->type != GZ_XE_REC_PLAN) return GZ_ERR_CORRUPT;
-        if ((i = xs_take(c, v.data)) < 0) return GZ_ERR_CORRUPT;   /* more unended plans than slots: D33 broken */
+        /* A factory's first record is its exit_hold (saved at the check before funding) or, checked by an older
+         * build, its plan; a later one of a factory with no slot is damage. */
+        if (rec->type != GZ_XE_REC_PLAN && rec->type != GZ_XS_REC_HOLD) return GZ_ERR_CORRUPT;
+        if ((i = xs_take(c, v.data)) < 0) {
+            /* No room for a waiting factory's inputs: every slot runs an engine or waits for a funding that can
+             * still go live, so this one's funding cannot (D33 counted it at its check). Not damage. */
+            if (rec->type == GZ_XS_REC_HOLD) return GZ_OK;
+            return GZ_ERR_CORRUPT;   /* more unended plans than slots: D33 broken */
+        }
         if (xs_open(c, i, v.data) != GZ_OK) return GZ_ERR_CORRUPT;
     }
     if (rec->type == GZ_XS_REC_HOLD) {
         xs_slot_t *s = &c->xs->slot[i];
-        if (s->have_hold || !s->x.have_plan || !xs_hold_dec(rec->bytes, &s->hold)) return GZ_ERR_CORRUPT;   /* at most one, after the plan */
+        /* At most one once planned; before the plan a later check of the same lobby (another attempt) replaces
+         * the inputs, as it does in memory. */
+        if ((s->have_hold && s->x.have_plan) || !xs_hold_dec(rec->bytes, &s->hold)) return GZ_ERR_CORRUPT;
         s->have_hold = 1;
+        s->hold_kept = !s->x.have_plan;   /* before the plan: the inputs the plan at live is built from */
         return GZ_OK;
     }
     if (rec->type == GZ_XS_REC_DEST) {
@@ -667,6 +707,7 @@ gz_status_t gz_xs_load(gz_node_t *c, const gz_record_t *rec, gz_batch_id_t at)
         if (s->have_dest || !xs_field(rec->bytes, 2, 4, &v)) return GZ_ERR_CORRUPT;   /* at most one per factory */
         s->have_dest = 1;
         s->dest = gz_get_u32(v.data);
+        if (s->dest != UINT32_MAX && s->dest + 1 > c->xs_dest_next) c->xs_dest_next = s->dest + 1;
         return GZ_OK;
     }
     return gz_xe_load(&c->xs->slot[i].x, rec, at);
@@ -681,7 +722,13 @@ static gz_status_t xs_ops_load(void *e, const gz_record_t *rec, gz_batch_id_t at
 static gz_status_t xs_ops_resume(void *e, gz_action_list_t *out, int *more)
 {
     gz_node_t *c = e;
+    const gz_node_exit_port_t *port = xs_port(c);
     *more = 0;
+    /* Before any sweep of this start: the receive floor past every saved destination (rev2nd181 L1). */
+    if (!c->xs_floor_told) {
+        c->xs_floor_told = 1;
+        if (c->xs_dest_next && port && port->dest_floor) port->dest_floor(port->ctx, c->xs_dest_next);   /* RULE-NODE:EXIT_DEST_FLOOR */
+    }
     while ((uint32_t)c->xs_resume_at < c->n_exit) {
         xs_slot_t *s = &c->xs->slot[c->xs_resume_at];
         size_t before = out->count;

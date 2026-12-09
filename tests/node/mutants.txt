@@ -593,7 +593,7 @@ exit-terms-not-saved	core/node/exitslot.c	    c->xs->slot[i].hold_kept = 1;	    
 exit-needed	core/node/exitslot.c	    if (!c->exit_on) return "exit-plan-refused-no-engine";	    ;
 exit-room-at-funding	core/node/exitslot.c	    if (!gz_xs_room(c, scope)) return "exit-plan-refused-slots";	    ;
 exit-planned-twice	core/node/exitslot.c	c->xs->slot[i].x.have_plan) return "exit-plan-refused-planned";	c->xs->slot[i].x.have_plan) (void)0;
-exit-load-orphan	core/node/exitslot.c	        if (rec->type != GZ_XE_REC_PLAN) return GZ_ERR_CORRUPT;\n	\n
+exit-load-orphan	core/node/exitslot.c	        if (rec->type != GZ_XE_REC_PLAN && rec->type != GZ_XS_REC_HOLD) return GZ_ERR_CORRUPT;\n	\n
 exit-recover-ended	core/node/exitslot.c	    if (x->ended) return np_command_result(out, cmd, 409, "nothing_to_recover");	    ;
 exit-recover-rate-default	core/node/exitslot.c	    if (!rate) rate = GZ_XE_RATE_DEFAULT;	    ;
 exit-recover-rate-typed	core/node/exitslot.c	    if (fr == 1) rate = gz_get_u32(rv.data);	    ;
@@ -612,10 +612,24 @@ exit-sweep-unheld	core/node/exitslot.c	    if (!s->held) return 0;	    if (0) re
 exit-dest-unsaved	core/node/exitslot.c	if ((st = xs_save_dest(c->xs_out, s->scope, index)) != GZ_OK) {	if ((st = GZ_OK) != GZ_OK && xs_save_dest(c->xs_out, s->scope, index)) {
 exit-dest-every-sweep	core/node/exitslot.c	    if (!s->have_dest) {\n        uint32_t index = 0;	    if (1) {\n        uint32_t index = 0;
 exit-hold-txids-unchecked	core/node/exitslot.c	        if (memcmp(c->xs->tree.node[j].txid, s->x.plan.node[j].txid, 32) != 0) return;	        (void)0;
-exit-hold-unsaved	core/node/exitslot.c	if ((st = xs_save1(out, GZ_XS_REC_HOLD, buf, n)) != GZ_OK) return st;	(void)buf;
+exit-hold-unsaved	core/node/exitslot.c	        if (!saved && (st = xs_save_hold(c, i, out)) != GZ_OK) return st;	        (void)saved;
 exit-hold-own-batch	core/node/exitslot.c	if ((st = gz_action_list_merge_saves(out, from, out->count)) != GZ_OK)	if ((st = gz_action_list_merge_saves(out, out->count + 0 * from, out->count)) != GZ_OK)
 exit-hold-no-pin	core/node/exitslot.c	s->have_dest ? s->dest : GZ_NODE_EXIT_NO_PIN) == 1;	GZ_NODE_EXIT_NO_PIN) == 1;
 exit-hold-not-at-start	core/node/exitslot.c	if (!s->hold_tried) xs_hold_now(c, c->xs_resume_at);	(void)0;
-exit-hold-twice-loads	core/node/exitslot.c	if (s->have_hold || !s->x.have_plan || !xs_hold_dec(	if (!s->x.have_plan || !xs_hold_dec(
 exit-dest-twice-loads	core/node/exitslot.c	if (s->have_dest || !xs_field(rec->bytes, 2, 4, &v)) return GZ_ERR_CORRUPT;	if (!xs_field(rec->bytes, 2, 4, &v)) return GZ_ERR_CORRUPT;
 exit-hold-refusal-ignored	core/node/exitslot.c	s->held = port->hold(port->ctx, &k, &in, &c->xs->tree,	s->held = 1 || port->hold(port->ctx, &k, &in, &c->xs->tree,
+
+# second review of #181: exit_hold journaled at the check (M1), trees given back (M2), the receive floor (L1), unheld only once tried (L3)
+exit-hold-at-check-unsaved	core/node/exitslot.c	    if ((*st = xs_save_hold(c, i, out)) != GZ_OK) {	    if ((void)out, 0) {
+exit-hold-at-live-again	core/node/exitslot.c	        if (!saved && (st = xs_save_hold(c, i, out)) != GZ_OK) return st;	        if ((st = xs_save_hold(c, i, out)) != GZ_OK) return st;
+exit-hold-saved-flag-lost	core/node/exitslot.c	    saved = i >= 0 && c->xs->slot[i].have_hold;	    saved = 0;
+exit-hold-before-plan-corrupt	core/node/exitslot.c	        if (rec->type != GZ_XE_REC_PLAN && rec->type != GZ_XS_REC_HOLD) return GZ_ERR_CORRUPT;	        if (rec->type != GZ_XE_REC_PLAN) return GZ_ERR_CORRUPT;
+exit-hold-twice-after-plan	core/node/exitslot.c	        if ((s->have_hold && s->x.have_plan) || !xs_hold_dec(rec->bytes, &s->hold)) return GZ_ERR_CORRUPT;	        if (!xs_hold_dec(rec->bytes, &s->hold)) return GZ_ERR_CORRUPT;
+exit-hold-loaded-not-kept	core/node/exitslot.c	        s->hold_kept = !s->x.have_plan;	        s->hold_kept = 0;
+exit-release-ended-kept	core/node/exitslot.c	        if (s->used && s->x.have_plan && s->x.ended && s->held) xs_release(c, (int)i);	        (void)0;
+exit-release-not-told	core/node/exitslot.c	    if (port && port->release) port->release(port->ctx, s->scope);	    (void)port;
+exit-unheld-untried	core/node/exitslot.c	!s->x.ended && s->hold_tried && !s->held	!s->x.ended && !s->held
+exit-dest-floor-untold	core/node/exitslot.c	        if (c->xs_dest_next && port && port->dest_floor) port->dest_floor(port->ctx, c->xs_dest_next);	        (void)port;
+exit-dest-floor-at-index	core/node/exitslot.c	c->xs_dest_next = s->dest + 1;	c->xs_dest_next = s->dest;
+# equivalent exit-release-at-reuse: xs_open's xs_release; xs_take hands out only free, ended (released in xs_after) or waiting (never held) slots, so no held slot reaches it: a belt
+# untested exit-hold-owner: signslot.c gives exit_hold's save to ENG_EXIT; the lobby's after-steps drop only timers of an ended slot (handoff.c), so the owner is not observable today

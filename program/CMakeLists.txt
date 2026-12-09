@@ -71,6 +71,9 @@ gz_add_test(program_chain_pace ${CMAKE_SOURCE_DIR}/tests/program/test_chain_pace
 # The funding engine's wallet port (wport.c): holds across a publish, change
 # only once buried, can_plan as plan does (review of PR 80, N-1).
 gz_add_test(program_wport ${CMAKE_SOURCE_DIR}/tests/program/test_wport.c gazpacho_program_test)
+# The host's exit port over the real signer: nine factories live and ended in one run, every one held
+# (an ended factory's tree given back; rev2nd181 M2).
+gz_add_test(program_exitport ${CMAKE_SOURCE_DIR}/tests/program/test_exitport.c gazpacho_program_test)
 # P8, the key port (docs/notes/keys.md 10): vectors, policy, the scoped table;
 # BIP 32's rare cases forced and the wipes recorded (HMAC and gzw_wipe
 # wrapped at link time); a randomized run of the interface; under valgrind;
@@ -275,6 +278,10 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_recovery
     COMMAND ${GZP_PY} ${GZP_T}/recovery.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/recovery)
   set_tests_properties(program_recovery PROPERTIES TIMEOUT 1200 SKIP_RETURN_CODE 77)
+  # rev2nd181 M1: a restart before Live with the lobby cancelled still plans the factory (exit_hold at the check).
+  add_test(NAME program_recovery_restart
+    COMMAND ${GZP_PY} ${GZP_T}/recovery_restart.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/recovery_restart)
+  set_tests_properties(program_recovery_restart PROPERTIES TIMEOUT 1200 SKIP_RETURN_CODE 77)
   add_test(NAME program_recover_api
     COMMAND ${GZP_PY} ${GZP_T}/recover_api.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/recover_api)
   set_tests_properties(program_recover_api PROPERTIES TIMEOUT 1200 SKIP_RETURN_CODE 77)

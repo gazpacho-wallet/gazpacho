@@ -205,7 +205,7 @@ static int compute(gzp_api_t *a, const gz_api_call *c, gz_jw *w, const char *id,
                 const gz_xe_sweep_in_t *q = &s->in[t->first_in + j];
                 memcpy(in[j].txid, q->outpoint.txid, 32);
                 in[j].vout = q->outpoint.vout;
-                in[j].sequence = q->csv ? q->csv : 0xfffffffdu;   /* as the exit port signs it (exitport.c) */
+                in[j].sequence = gzp_exit_sweep_sequence(q->csv);   /* as the exit port signs it (exitport.h) */
             }
             /* the size at no fee, then the txid at the fee the engine's rate gives (exitport.c, the same two steps) */
             e = gz_sg_host_sweep_preview(r->ep->sg, &slot, in, t->n_in, t->locktime, dest, mark, 0, txid, &vsize);

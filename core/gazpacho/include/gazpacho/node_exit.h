@@ -47,6 +47,16 @@ typedef struct {
      * GZ_XE_RATE_DEFAULT. */
     uint32_t (*fee_rate)(void *ctx);
     void *ctx;
+    /* Give back the tree of `scope` the signer holds (gz_sg_slot_drop): called
+     * when its engine has ended and when its slot is reused, so that a run that
+     * sees many factories never fills the signer's bounded room
+     * (GZ_SG_SWEEP_MAX_TREES; rev2nd181 M2). NULL: nothing to give back. */
+    void (*release)(void *ctx, const uint8_t scope[32]);
+    /* At every start, once the journal is loaded and before any sweep: one
+     * past the highest receive index any exit_destination names (exit.md 6.8,
+     * "The sweep destination": after a rollback of the mark file no taken index
+     * is given again; rev2nd181 L1). Not called when none is saved. NULL: none. */
+    void (*dest_floor)(void *ctx, uint32_t next);
 } gz_node_exit_port_t;
 
 /* The host's recovery engine of `scope`, for the local API's reads (spec/local-api.md 15.6; P5 build step 6,
