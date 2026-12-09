@@ -29,6 +29,7 @@
 #ifndef GAZPACHO_ACTION_H
 #define GAZPACHO_ACTION_H
 
+#include "gazpacho/explain.h"
 #include "gazpacho/types.h"
 
 typedef enum {
@@ -266,13 +267,17 @@ typedef struct {
 
 /* An ordered list of actions in caller-provided storage. Treat the fields as
  * read-only: `slots[0..count)` are the actions, in order. */
-typedef struct {
+typedef struct gz_action_list {
     gz_action_t *slots;
     size_t n_slots;
     size_t count;
     uint8_t *bytes;
     size_t n_bytes;
     size_t used;
+    /* The step explanation's side list (explain.h; diag-explain.md 4.1): set
+     * by the program while the diagnostic mode is on, NULL while it is off.
+     * gz_action_list_init leaves it NULL; the caller sets it after. */
+    gz_explain_list_t *explain;
 } gz_action_list_t;
 
 /* Make `list` an empty list over `slots[0..n_slots)` and `bytes[0..n_bytes)`.
@@ -280,7 +285,8 @@ typedef struct {
 void gz_action_list_init(gz_action_list_t *list, gz_action_t *slots, size_t n_slots,
                          uint8_t *bytes, size_t n_bytes);
 
-/* Empty the list. Every pointer previously handed out by it becomes invalid. */
+/* Empty the list, and its side list if set. Every pointer previously handed
+ * out by it becomes invalid. */
 void gz_action_list_reset(gz_action_list_t *list);
 
 /* Append a deep copy of `action`: its records and byte strings are copied into
@@ -295,6 +301,20 @@ void gz_action_list_reset(gz_action_list_t *list);
  * value, or a SET_SEATED whose `seated` is not 0 or 1; GZ_ERR_NO_SPACE if a
  * slot or the bytes do not fit. On any error the list is exactly as it was. */
 gz_status_t gz_action_list_add(gz_action_list_t *list, const gz_action_t *action);
+
+/* gz_action_list_add, naming the rule (spec/rules.md) that put the action in
+ * the list (diag-explain.md 6.1). The action is added first, exactly as by
+ * gz_action_list_add, and its result never depends on `rule`: with the side
+ * list set, an `acted` record with `rule` and the current decision point
+ * follows; with it NULL nothing more is done. A rule of 0 (GZ_RULE_NONE) is
+ * accepted and recorded as such (a release build never fails a step for a
+ * label; the composite's test-build check makes it GZ_ERR_BUG, and
+ * tools/check-explain.py refuses it at any call site).
+ *
+ * gz_action_list_add is the same call with the rule node.unexplained_legacy:
+ * the label of every call site not yet converted (X0). An area marked
+ * explained may not use it (6.3 item 2). */
+gz_status_t gz_action_list_add_r(gz_action_list_t *list, const gz_action_t *action, uint16_t rule);
 
 /* Merge every SAVE among slots[from..to) into one SAVE at the position of
  * the first of them, keeping the records in their order; the other actions

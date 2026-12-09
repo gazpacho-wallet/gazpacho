@@ -35,6 +35,7 @@
 #include "gazpacho/event.h"
 #ifdef GZP_HAVE_CURL
 #include "gazpacho/chain_http.h"
+#include "diag_chain.h"
 #endif
 
 #define GZP_MAX_WATCHES 256
@@ -59,6 +60,8 @@ typedef struct {
 #ifdef GZP_HAVE_CURL
     int have_http;
     gz_http http;
+    gzpc_http_t trace;  /* chain.http (spec/diagnostics.md B16) over http */
+    gz_http traced;     /* what the servers are given */
 #endif
 } gzp_chain_client_t;
 
@@ -105,6 +108,13 @@ typedef struct {
     int pend_outcome;
     char pend_reason[128];
     char reason[128];   /* the reason bytes of the event last taken */
+    /* For chain.tip and chain.reorg: the servers' state last told, and a
+     * reorganisation waiting for the tip that follows it (the tip held
+     * before it, and the lowest height whose block changed). */
+    int dg_state;
+    int dg_reorg;
+    uint32_t dg_from_height, dg_low;
+    uint8_t dg_from_hash[32];
 } gzp_chain_t;
 
 /* No chain (--no-chain): every action is written to the output and dropped. */

@@ -8,6 +8,7 @@
 #include "journal.h"
 
 #include <errno.h>
+#include <stdatomic.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -764,11 +765,40 @@ static int px_random(void *ctx, uint8_t *buf, size_t len)
     return got == len ? 0 : -1;
 }
 
-static const gz_journal_os_t POSIX_OS = {px_open, px_close, px_pread, px_pwrite, px_sync,
-                                         px_sync_dir, px_truncate, px_size, px_lock, px_link,
-                                         px_rename, px_unlink, px_pread_device, px_random, NULL};
+/* Every call the posix table receives is counted, below any table built on
+ * it (diagnostics.md DG-T22: the trace's file entries are checked against
+ * these counts). Relaxed atomic adds, kept in every build. */
+static _Atomic uint64_t px_calls[GZ_JOURNAL_OS_CALLS];
+#define PXC(i) atomic_fetch_add_explicit(&px_calls[i], 1, memory_order_relaxed)
+static int c_open(void *x, const char *p, int how) { PXC(0); return px_open(x, p, how); }
+static int c_close(void *x, int fd) { PXC(1); return px_close(x, fd); }
+static long c_pread(void *x, int fd, void *b, size_t n, uint64_t o) { PXC(2); return px_pread(x, fd, b, n, o); }
+static long c_pwrite(void *x, int fd, const void *b, size_t n, uint64_t o) { PXC(3); return px_pwrite(x, fd, b, n, o); }
+static int c_sync(void *x, int fd) { PXC(4); return px_sync(x, fd); }
+static int c_sync_dir(void *x, const char *d) { PXC(5); return px_sync_dir(x, d); }
+static int c_truncate(void *x, int fd, uint64_t l) { PXC(6); return px_truncate(x, fd, l); }
+static int c_size(void *x, int fd, uint64_t *o) { PXC(7); return px_size(x, fd, o); }
+static int c_lock(void *x, int fd) { PXC(8); return px_lock(x, fd); }
+static int c_link(void *x, const char *a, const char *b) { PXC(9); return px_link(x, a, b); }
+static int c_rename(void *x, const char *a, const char *b) { PXC(10); return px_rename(x, a, b); }
+static int c_unlink(void *x, const char *p) { PXC(11); return px_unlink(x, p); }
+static long c_pread_device(void *x, int fd, void *b, size_t n, uint64_t o)
+{
+    PXC(12);
+    return px_pread_device(x, fd, b, n, o);
+}
+static int c_random(void *x, uint8_t *b, size_t n) { PXC(13); return px_random(x, b, n); }
+
+static const gz_journal_os_t POSIX_OS = {c_open, c_close, c_pread, c_pwrite, c_sync,
+                                         c_sync_dir, c_truncate, c_size, c_lock, c_link,
+                                         c_rename, c_unlink, c_pread_device, c_random, NULL};
 
 const gz_journal_os_t *gz_journal_os_posix(void) { return &POSIX_OS; }
+
+uint64_t gz_journal_os_posix_calls(int call)
+{
+    return call >= 0 && call < GZ_JOURNAL_OS_CALLS ? atomic_load_explicit(&px_calls[call], memory_order_relaxed) : 0;
+}
 
 /* --- the writer ----------------------------------------------------------- */
 
@@ -1273,12 +1303,14 @@ gz_journal_status_t gz_journal_open_sealed(gz_journal_t **out, const gz_journal_
     memset(info, 0, sizeof *info);
     if (!out) return GZ_JOURNAL_ERR_ARGUMENT;
     *out = NULL;
-    if (!cfg || !cfg->dir || !cfg->chain) return GZ_JOURNAL_ERR_ARGUMENT;
+    /* No default table (diagnostics.md B18, R3-M1): every caller names the
+     * table its file calls go through, so none bypass the program's tracing. */
+    if (!cfg || !cfg->dir || !cfg->chain || !cfg->os) return GZ_JOURNAL_ERR_ARGUMENT;
 
     gz_journal_t *j = calloc(1, sizeof *j);
     if (!j) return GZ_JOURNAL_ERR_NO_MEMORY;
     j->fd = -1;
-    j->os = cfg->os ? *cfg->os : POSIX_OS;
+    j->os = *cfg->os;
     memcpy(j->chain, cfg->chain, 32);
     j->soft_limit = cfg->soft_limit ? cfg->soft_limit : GZ_JOURNAL_SOFT_LIMIT;
     j->hard_limit = cfg->hard_limit ? cfg->hard_limit : GZ_JOURNAL_HARD_LIMIT;
@@ -1830,8 +1862,7 @@ gz_journal_status_t gz_journal_mark_restored_sealed(const char *dir, const uint8
                                                     const gz_journal_os_t *os, const gz_journal_seal_t *seal,
                                                     uint64_t floor)
 {
-    if (!dir || !chain) return GZ_JOURNAL_ERR_ARGUMENT;
-    if (!os) os = &POSIX_OS;
+    if (!dir || !chain || !os) return GZ_JOURNAL_ERR_ARGUMENT; /* no default table (R3-M1) */
     folder_t f;
     gz_journal_status_t st = folder_open(os, dir, &f);
     if (st == GZ_JOURNAL_OK) {
@@ -1851,8 +1882,7 @@ gz_journal_status_t gz_journal_mark_restored_sealed(const char *dir, const uint8
 gz_journal_status_t gz_journal_import_sealed(const char *dir, const uint8_t chain[32], const gz_journal_os_t *os,
                                              const gz_journal_seal_t *seal, const char *staged, uint64_t floor)
 {
-    if (!dir || !chain || !staged) return GZ_JOURNAL_ERR_ARGUMENT;
-    if (!os) os = &POSIX_OS;
+    if (!dir || !chain || !staged || !os) return GZ_JOURNAL_ERR_ARGUMENT; /* no default table (R3-M1) */
     folder_t f;
     gz_journal_status_t st = folder_open(os, dir, &f);
     gz_journal_scan_t sb, sj;

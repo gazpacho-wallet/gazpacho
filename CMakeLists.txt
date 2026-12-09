@@ -76,6 +76,13 @@ target_compile_options(tree_shapes PRIVATE -Wall -Wextra -Werror)
 set(GZ_NEW_CODE_WARNINGS -Wall -Wextra -Werror)
 # A mutation run (tools/mutate-node.py) builds deliberate faults: a variable
 # a fault leaves unused must not stop the build.
+# The diagnostic trace's build default (spec/diagnostics.md 3.2, DG-O2).
+# LAUNCH NOTE: ON during development, in every build type and on every
+# network, so every run is fully traced. At launch this flips to OFF for
+# mainnet release builds. Mainnet is never on by default whatever this says
+# (gzp_diag_default_on; DG-T20). The diag_default_report test prints it.
+option(GZ_DIAG_DEFAULT_ON "Diagnostic mode on by default (development; LAUNCH NOTE: off for mainnet release)" ON)
+message(STATUS "GZ_DIAG_DEFAULT_ON=${GZ_DIAG_DEFAULT_ON}")
 option(GZ_MUTATION_BUILD "Warnings do not stop the build (mutation runs only)" OFF)
 if(GZ_MUTATION_BUILD)
   list(APPEND GZ_NEW_CODE_WARNINGS -Wno-error)
@@ -95,7 +102,8 @@ endif()
 set(GZ_CORE_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/core/gazpacho/action.c
   ${CMAKE_CURRENT_SOURCE_DIR}/core/gazpacho/runner.c
-  ${CMAKE_CURRENT_SOURCE_DIR}/core/gazpacho/envelope.c)
+  ${CMAKE_CURRENT_SOURCE_DIR}/core/gazpacho/envelope.c
+  ${CMAKE_CURRENT_SOURCE_DIR}/core/gazpacho/explain.c)
 add_library(gazpacho_core STATIC ${GZ_CORE_SOURCES})
 set_target_properties(gazpacho_core PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 target_include_directories(gazpacho_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/core/gazpacho/include)
@@ -122,6 +130,8 @@ endfunction()
 
 gz_add_test(action    tests/core/test_action.c    gazpacho_core)
 gz_add_test(runner    tests/core/test_runner.c    gazpacho_core)
+# DG-2 (docs/notes/diag-explain.md): the side list, the helpers, the invariants.
+gz_add_test(explain   tests/core/test_explain.c   gazpacho_core)
 # The composite node (core/node), P4.1: the frame, routing, timers, brackets,
 # sizing, poisoning, and a hostile peer that never causes a node error. The
 # tests see the composite's internals (core/node/internal.h), so they are
@@ -684,3 +694,36 @@ add_test(NAME signing_c7_audit COMMAND test_c7_audit)
 
 # --- K20 at configure time and in every shipped binary (review A of #71, H3, N1).
 include(${CMAKE_CURRENT_SOURCE_DIR}/signer/vectors_guard.cmake)
+
+# --- diagnostics DG-6 (spec/diagnostics.md 6.2-6.4): one place per boundary,
+# no raw I/O outside a boundary (on the program's objects, so it runs after the
+# build), no silent new types; each with its self-test (DG-T15, DG-T16).
+find_package(Python3 COMPONENTS Interpreter)
+find_program(GZ_DIAG_NM nm)
+if(Python3_Interpreter_FOUND)
+  add_test(NAME diag_check_coverage
+    COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/check-diag-coverage.py ${CMAKE_SOURCE_DIR})
+  add_test(NAME diag_check_coverage_selftest
+    COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/check-diag-coverage.py ${CMAKE_SOURCE_DIR} --self-test)
+  # DG-T10 at the level of types: the spec's field tables and the code's table agree both ways,
+  # but for the listed types not built yet (a list that may only shrink).
+  add_test(NAME diag_check_schema
+    COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/program/diag_schema.py ${CMAKE_SOURCE_DIR})
+  add_test(NAME diag_check_hooks COMMAND sh ${CMAKE_SOURCE_DIR}/tools/check-diag-hooks.sh ${CMAKE_SOURCE_DIR})
+  # DG-2 (docs/notes/diag-explain.md 6.2, 6.5, 6.7; DG-T27): the rule registry
+  # and its generated files agree, every row has a reach, and no reason, verdict
+  # or missing label lives outside a helper. The comparison with main's registry
+  # (2.5) needs the history: CI runs check-rules.py --base origin/main itself.
+  add_test(NAME rules_check
+    COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/check-rules.py --base none --tags-report)
+  add_test(NAME rules_check_selftest COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/check-rules.py --self-test)
+  add_test(NAME rules_explain_check COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/check-explain.py)
+  add_test(NAME rules_explain_selftest COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/check-explain.py --self-test)
+  add_test(NAME diag_check_hooks_selftest
+    COMMAND sh ${CMAKE_SOURCE_DIR}/tools/check-diag-hooks.sh ${CMAKE_SOURCE_DIR} --self-test)
+endif()
+if(GZ_DIAG_NM)
+  add_test(NAME diag_check_io COMMAND sh ${CMAKE_SOURCE_DIR}/tools/check-diag-io.sh ${CMAKE_SOURCE_DIR} ${CMAKE_BINARY_DIR})
+  add_test(NAME diag_check_io_selftest COMMAND sh ${CMAKE_SOURCE_DIR}/tools/check-diag-io.sh ${CMAKE_SOURCE_DIR} --self-test)
+  set_tests_properties(diag_check_io_selftest PROPERTIES ENVIRONMENT "CC=${CMAKE_C_COMPILER}")
+endif()

@@ -319,7 +319,18 @@ static void accept_all(gz_api_server *srv, int lfd, int is_unix)
         if (!gz_peer_same_user(srv, fd)) {
             gz_log(srv, "refused a connection from another account");
             if (is_unix) close(fd);
-            else refuse_other_user(fd);
+            else {
+                refuse_other_user(fd);
+                if (srv->cfg.on_response) {   /* B19: answered, so one api.request */
+                    gz_api_response_info ri;
+                    memset(&ri, 0, sizeof ri);
+                    ri.route = "-";
+                    ri.status = 403;
+                    ri.peer_check = 2;
+                    ri.code = "other_user";
+                    srv->cfg.on_response(srv->cfg.ctx, &ri);
+                }
+            }
             continue;
         }
         if (srv->nconns >= srv->lim.max_connections) {  /* 3.1: 32 open connections */

@@ -127,6 +127,10 @@ typedef struct {
     uint8_t scope[32];
     uint8_t *bytes;
     size_t len;
+    int have_key;     /* the sender's key, for its net.recv if it is never delivered */
+    uint8_t key[33];
+    size_t n_digests; /* the msg_digests it came in (diag_net.h) */
+    uint8_t digests[GZ_PEER_DIGESTS_MAX][GZ_PEER_DIGEST_LEN];
 } gzp_qev_t;
 
 typedef struct {
@@ -240,6 +244,14 @@ void gzp_net_free(gzp_net_t *n);
 /* Tests: send a raw factory message of any kind on every live connection
  * (unknown kinds, for the transport's refusals). */
 void gzp_net_test_raw(gzp_net_t *n, uint16_t kind, int zero_scope);
+/* Tests (DG-T1's planted bypass): the same message queued straight to the
+ * transport with no net.send entry. */
+void gzp_net_test_bypass(gzp_net_t *n, uint16_t kind);
+/* Tests: the transport again with `on_wire` as its frame log (0, or -1). */
+int gzp_net_test_wire(gzp_net_t *n, void (*on_wire)(void *ctx, const gz_peer_frame_t *f));
+/* Tests: one turn of the transport's I/O alone, waiting at most `ms`: what it
+ * reads stays queued, never taken (a close with messages read, B15). */
+void gzp_net_test_io(gzp_net_t *n, int ms);
 #endif
 
 #endif

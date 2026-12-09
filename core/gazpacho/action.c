@@ -1,4 +1,5 @@
 #include "gazpacho/action.h"
+#include "gazpacho/rules.h"
 #include <string.h>
 
 void gz_action_list_init(gz_action_list_t *list, gz_action_t *slots, size_t n_slots,
@@ -8,6 +9,7 @@ void gz_action_list_init(gz_action_list_t *list, gz_action_t *slots, size_t n_sl
     list->n_slots = n_slots;
     list->bytes = bytes;
     list->n_bytes = n_bytes;
+    list->explain = NULL;
     gz_action_list_reset(list);
 }
 
@@ -15,6 +17,7 @@ void gz_action_list_reset(gz_action_list_t *list)
 {
     list->count = 0;
     list->used = 0;
+    if (list->explain) gz_explain_list_reset(list->explain);
 }
 
 int gz_action_is_outward(const gz_action_t *action)
@@ -145,6 +148,11 @@ static gz_status_t copy_payload(gz_action_list_t *list, gz_action_t *dst, const 
 
 gz_status_t gz_action_list_add(gz_action_list_t *list, const gz_action_t *action)
 {
+    return gz_action_list_add_r(list, action, GZ_RULE_NODE_UNEXPLAINED_LEGACY);
+}
+
+gz_status_t gz_action_list_add_r(gz_action_list_t *list, const gz_action_t *action, uint16_t rule)
+{
     if (!list || !action) return GZ_ERR_ARGUMENT;
     if (list->count >= list->n_slots) return GZ_ERR_NO_SPACE;
     size_t used_before = list->used;
@@ -156,6 +164,8 @@ gz_status_t gz_action_list_add(gz_action_list_t *list, const gz_action_t *action
         return st;
     }
     list->count++;
+    /* The action is in; only now is the rule looked at (6.1). */
+    gz_x_acted(list, list->count - 1, rule);
     return GZ_OK;
 }
 
@@ -187,7 +197,12 @@ gz_status_t gz_action_list_merge_saves(gz_action_list_t *list, size_t from, size
     list->slots[first].u.save.n_records = n_records;
     at = first + 1;
     for (i = first + 1; i < list->count; i++) {
-        if (i < to && list->slots[i].kind == GZ_ACTION_SAVE) continue;
+        if (i < to && list->slots[i].kind == GZ_ACTION_SAVE) {
+            /* Merged into `first`: its records now name the merged save. */
+            gz_x_moved(list, i, first);
+            continue;
+        }
+        if (at != i) gz_x_moved(list, i, at);
         list->slots[at++] = list->slots[i];
     }
     list->count = at;

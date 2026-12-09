@@ -7,6 +7,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <sodium.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -30,8 +31,25 @@ static int px_close(void *c, int fd) { (void)c; return close(fd); }
 static int px_rename(void *c, const char *a, const char *b) { (void)c; return rename(a, b); }
 static int px_unlink(void *c, const char *p) { (void)c; return unlink(p); }
 
-const gz_sc_os_t gz_sc_os_posix = {NULL, px_open, px_write, px_read, px_fsync, px_ftruncate,
-                                   px_close, px_rename, px_unlink};
+/* Every call counted below any table built on it (diagnostics.md DG-T22). */
+static _Atomic uint64_t px_calls[GZ_SC_OS_CALLS];
+#define PXC(i) atomic_fetch_add_explicit(&px_calls[i], 1, memory_order_relaxed)
+static int c_open(void *c, const char *p, int f, int m) { PXC(0); return px_open(c, p, f, m); }
+static long c_write(void *c, int fd, const void *p, size_t n) { PXC(1); return px_write(c, fd, p, n); }
+static long c_read(void *c, int fd, void *p, size_t n) { PXC(2); return px_read(c, fd, p, n); }
+static int c_fsync(void *c, int fd) { PXC(3); return px_fsync(c, fd); }
+static int c_ftruncate(void *c, int fd, uint64_t l) { PXC(4); return px_ftruncate(c, fd, l); }
+static int c_close(void *c, int fd) { PXC(5); return px_close(c, fd); }
+static int c_rename(void *c, const char *a, const char *b) { PXC(6); return px_rename(c, a, b); }
+static int c_unlink(void *c, const char *p) { PXC(7); return px_unlink(c, p); }
+
+const gz_sc_os_t gz_sc_os_posix = {NULL, c_open, c_write, c_read, c_fsync, c_ftruncate,
+                                   c_close, c_rename, c_unlink};
+
+uint64_t gz_sc_os_posix_calls(int call)
+{
+    return call >= 0 && call < GZ_SC_OS_CALLS ? atomic_load_explicit(&px_calls[call], memory_order_relaxed) : 0;
+}
 
 #define OS(s) ((s)->os)
 #define PATH_CAP 4096

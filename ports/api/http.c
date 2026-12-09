@@ -223,6 +223,23 @@ static const char COMMON_HEADERS[] =
     "Referrer-Policy: same-origin\r\n";
 static const char CSP_NONE[] = "Content-Security-Policy: default-src 'none'; frame-ancestors 'none'\r\n";
 
+/* A path id as a local number: 1 to 19 decimal digits, else nothing (B19). */
+static int local_id(const char *s, uint64_t *out)
+{
+    size_t n = 0;
+    uint64_t v = 0;
+    *out = 0;
+    for (; s[n]; n++) {
+        if (s[n] < '0' || s[n] > '9' || n >= 19)
+            return 0;
+        v = v * 10 + (uint64_t)(s[n] - '0');
+    }
+    if (n == 0)
+        return 0;
+    *out = v;
+    return 1;
+}
+
 void gz_respond(gz_api_server *srv, gz_conn *c, int status, int kind, const char *extra_headers,
                 const char *body, size_t len)
 {
@@ -249,6 +266,23 @@ void gz_respond(gz_api_server *srv, gz_conn *c, int status, int kind, const char
         c->state = CS_WRITE;
         c->deadline = gz_now_ms(srv) + srv->lim.idle_ms;   /* a client that never reads is closed */
     }
+    if (srv->cfg.on_response && status != 100) {
+        gz_api_response_info ri;
+        int64_t now = gz_now_ms(srv);
+        ri.method = c->req.method >= 0 && c->req.method <= 7 ? c->req.method : 0;
+        ri.route = gz_route_pattern(&c->req);
+        ri.status = status;
+        ri.duration_ms = now - (c->req.t0 ? c->req.t0 : now);
+        ri.session = c->req.log_session;
+        ri.fresh = c->req.fresh;
+        ri.via_socket = c->is_unix;
+        ri.peer_check = srv->peer_check_ok ? 1 : 0;
+        ri.call = c->answering; /* the held call answered (gz_held_answer), 0 otherwise */
+        ri.code = c->resp_code;
+        ri.have_id1 = local_id(c->req.route ? c->req.id1 : "", &ri.id1);
+        ri.have_id2 = local_id(c->req.route ? c->req.id2 : "", &ri.id2);
+        srv->cfg.on_response(srv->cfg.ctx, &ri);
+    }
     if (srv->cfg.log && status != 100) {
         static const char *const M[] = {"OTHER", "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"};
         int m = c->req.method >= 0 && c->req.method <= 7 ? c->req.method : 0;
@@ -273,7 +307,9 @@ void gz_respond_error(gz_api_server *srv, gz_conn *c, int status, const char *co
     if (w.err) {
         c->state = CS_DEAD;
     } else {
+        c->resp_code = code;
         gz_respond(srv, c, status, BK_JSON, NULL, w.buf, w.len);
+        c->resp_code = NULL;
     }
     gz_jw_free(&w);
 }

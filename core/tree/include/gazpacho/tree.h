@@ -396,6 +396,9 @@ typedef enum {
 } gz_chk_t;
 
 uint16_t gz_tree_reason(gz_chk_t c);
+/* The registry's rule for a check (spec/rules.md, the tree range): GZ_CHK_OK
+ * gives the gate, tree.checks. gz_tree_reason(c) is gz_rule_wire_reason of it. */
+uint16_t gz_rule_of_chk(gz_chk_t c);
 const char *gz_chk_name(gz_chk_t c);
 
 /* --------------------------------------------- the member's checks */
@@ -491,6 +494,11 @@ typedef struct {
     uint8_t own_depth;
     int64_t leave_by;        /* all d + 3 steps missing */
     uint8_t tree_digest[32];
+    /* The checks run (bit c for gz_chk_t c), and on success how many: the
+     * gate tree.checks's `ran`, equal to its registered count when every
+     * check ran (spec/rules.md; docs/notes/diag-explain.md 5.1). */
+    uint64_t ran_mask;
+    uint32_t ran;
 } gz_tree_verdict_t;
 
 /* The member's checks on a creation proposal, in this order:

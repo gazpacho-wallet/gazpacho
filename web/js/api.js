@@ -86,6 +86,31 @@
     });
   }
 
+  /* A file the program serves once (the diagnostic export, diagnostics 12.3):
+     fetched with the session header, as every call, and saved by the browser
+     under `name`. Nothing of it is kept in the page. */
+  function download(path, name) {
+    var headers = {};
+    if (token) headers["X-Gazpacho-Session"] = token;
+    return fetch("/api/v1" + path, { method: "GET", headers: headers, cache: "no-store" }).then(function (res) {
+      if (!res.ok) {
+        return res.json().catch(function () { return null; }).then(function (j) { throw new ApiError(res.status, j); });
+      }
+      return res.blob().then(function (b) {
+        var url = URL.createObjectURL(b), a = document.createElement("a");
+        a.href = url;
+        a.download = name;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 0);
+        return b.size;
+      });
+    }, function () {
+      throw new ApiError(0, null);
+    });
+  }
+
   /* A call that may need a fresh sign-in (4.8, kind B): when the program asks
      for one, the passphrase is asked for and the same request is sent again. */
   function act(method, path, body, opts) {
@@ -361,6 +386,7 @@
   api.call = call;
   api.act = act;
   api.get = function (path, opts) { return call("GET", path, null, opts); };
+  api.download = download;
   api.refreshSession = refreshSession;
   api.adopt = adopt;
   api.signIn = signIn;
