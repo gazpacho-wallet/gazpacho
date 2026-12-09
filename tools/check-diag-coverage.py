@@ -66,19 +66,19 @@ PORTS = {
     ("gz_node_crypto_t", "point_ok"): ("B8", "traced", EX, "port_point_ok"),
     ("gz_node_crypto_t", "sign"): ("B8", "traced", EX, "port_sign"),
     ("gz_node_crypto_t", "forget"): ("B8", "traced", EX, "port_forget"),
-    ("gz_tree_crypto_t", "point_valid"): ("B9", "pending", EX, "tree_crypto"),
-    ("gz_tree_crypto_t", "verify"): ("B9", "pending", EX, "tree_crypto"),
-    ("gz_tree_crypto_t", "agg_tweak"): ("B9", "pending", EX, "tree_crypto"),
+    ("gz_tree_crypto_t", "point_valid"): ("B9", "traced", "program/diag_exec.c", "t_point_valid"),
+    ("gz_tree_crypto_t", "verify"): ("B9", "traced", "program/diag_exec.c", "t_verify"),
+    ("gz_tree_crypto_t", "agg_tweak"): ("B9", "traced", "program/diag_exec.c", "t_agg_tweak"),
     ("gz_storage_reader_t", "next"): ("B12", "traced", EX, "rd_next"),
     ("gz_storage_reader_t", "rewind"): ("B12", "traced", EX, "rd_rewind"),
 }
 for _f in ("plan", "sign_plan", "adopt", "release", "spend_back", "can_plan", "note_tx", "adopt_plan", "forget"):
-    PORTS[("gz_wallet_port_t", _f)] = ("B11", "pending", "program/wport.c", "gzp_wport")
+    PORTS[("gz_wallet_port_t", _f)] = ("B11", "traced", "program/diag_wallet.c", "w_" + _f)
 for _f in ("open", "write", "read", "fsync", "ftruncate", "close", "rename", "unlink"):
-    PORTS[("gz_sc_os_t", _f)] = ("B18", "pending", "program/store_unlock.c", "gz_sc_os_posix")
+    PORTS[("gz_sc_os_t", _f)] = ("B18", "traced", "program/store_unlock.c", "s_" + _f)
 for _f in ("open", "close", "pread", "pwrite", "sync", "sync_dir", "truncate", "size", "lock", "link", "rename",
            "unlink", "pread_device", "random"):
-    PORTS[("gz_journal_os_t", _f)] = ("B18", "pending", "program/store_journal.c", "os_table")
+    PORTS[("gz_journal_os_t", _f)] = ("B18", "traced", "program/store_journal.c", "o_" + _f)
 
 
 def read(root, rel):
@@ -216,7 +216,7 @@ def check(root, strict=False, quiet=False):
             body = function_body(strip_comments(src), wrapper)
             if body is None:
                 errors.append("%s.%s (%s): wrapper %s not defined in %s" % (tname, f, b, wrapper, rel))
-            elif not re.search(r"\bgzp?d_\w+\s*\(|(?:->|\.)dg\.\w+\s*(?:\+\+|=[^=])|\bd->\w+(?:\+\+|\s*=[^=])", body):
+            elif not re.search(r"\bgzp?d_\w+\s*\(|\bgzpf_op\s*\(|\b(?:S_)?TRACE\s*\(|(?:->|\.)dg\.\w+\s*(?:\+\+|=[^=])|\bd->\w+(?:\+\+|\s*=[^=])", body):
                 errors.append("%s.%s (%s): wrapper %s makes no trace entry" % (tname, f, b, wrapper))
         elif status == "null":
             if not re.search(re.escape(wrapper) + r"\s*=\s*NULL\s*;", strip_comments(src)):

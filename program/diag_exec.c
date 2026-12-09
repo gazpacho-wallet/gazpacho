@@ -104,12 +104,56 @@ void gzpd_reset(gzpd_exec_t *d)
     gzpd_current = d;
 }
 
+/* ---- B9: the tree crypto provider ------------------------------------------------------ */
+typedef struct {
+    gzpd_exec_t *d;
+    gz_tree_crypto_t inner;
+} tree_wrap_t;
+static tree_wrap_t tree_w;
+
+static int t_point_valid(void *ctx, const uint8_t pub[33])
+{
+    tree_wrap_t *w = ctx;
+    w->d->tree_point++;
+    return w->inner.point_valid(w->inner.ctx, pub);
+}
+
+static int t_verify(void *ctx, const uint8_t msg[32], const uint8_t pub[33], const uint8_t sig[64])
+{
+    tree_wrap_t *w = ctx;
+    int ok = w->inner.verify(w->inner.ctx, msg, pub, sig);
+    if (ok) w->d->tree_verify_ok++;
+    else w->d->tree_verify_failed++;
+    return ok;
+}
+
+static int t_agg_tweak(void *ctx, const uint8_t first[33], const uint8_t (*rest)[33], size_t n_rest,
+                       const uint8_t *merkle, uint8_t internal[32], uint8_t output[32])
+{
+    tree_wrap_t *w = ctx;
+    int ok = w->inner.agg_tweak(w->inner.ctx, first, rest, n_rest, merkle, internal, output);
+    w->d->tree_agg++;
+    if (!ok) w->d->tree_agg_failed++;
+    return ok;
+}
+
+void gzpd_tree_wrap(gzpd_exec_t *d, const gz_tree_crypto_t *inner, gz_tree_crypto_t *out)
+{
+    tree_w.d = d;
+    tree_w.inner = *inner;
+    out->ctx = &tree_w;
+    out->point_valid = inner->point_valid ? t_point_valid : NULL;
+    out->verify = inner->verify ? t_verify : NULL;
+    out->agg_tweak = inner->agg_tweak ? t_agg_tweak : NULL;
+}
+
 /* ---- the step ----------------------------------------------------------------------- */
 void gzpd_step_begin(gzpd_exec_t *d, const gz_event_t *ev)
 {
     gzd_entry_t e;
     d->step = (gzd_ref_t){0, 0};
     d->now_calls = d->mono_calls = d->verify_ok = d->verify_failed = d->point_ok = d->point_bad = 0;
+    d->tree_point = d->tree_verify_ok = d->tree_verify_failed = d->tree_agg = d->tree_agg_failed = 0;
     d->t0_us = gzpd_us();
     gzd_ref_t root = d->root;
     d->root = (gzd_ref_t){0, 0}; /* a root causes the one step it brought */
@@ -283,6 +327,15 @@ void gzpd_step_end(gzpd_exec_t *d, gz_status_t st, const gz_action_list_t *list,
         gzd_u64(&e, d->verify_failed);
         gzd_u64(&e, d->point_ok);
         gzd_u64(&e, d->point_bad);
+        gzd_end(&e);
+    }
+    if ((d->tree_point || d->tree_verify_ok || d->tree_verify_failed || d->tree_agg) &&
+        gzd_begin(&e, GZD_T_SIGNER_TREE, d->step)) {
+        gzd_u64(&e, d->tree_point);
+        gzd_u64(&e, d->tree_verify_ok);
+        gzd_u64(&e, d->tree_verify_failed);
+        gzd_u64(&e, d->tree_agg);
+        gzd_u64(&e, d->tree_agg_failed);
         gzd_end(&e);
     }
     if (st != GZ_OK && gzd_begin(&e, GZD_T_ENGINE_ERROR, d->step)) {

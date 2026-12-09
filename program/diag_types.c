@@ -160,6 +160,10 @@ static const gzd_field_t F_SIGNER_CRYPTO[] = {
 static const gzd_field_t F_SIGNER_VERIFY[] = {
     F("verify_ok", GZD_K_U64), F("verify_failed", GZD_K_U64), F("point_ok", GZD_K_U64), F("point_bad", GZD_K_U64),
 };
+static const gzd_field_t F_SIGNER_TREE[] = {
+    F("point_valid_calls", GZD_K_U64), F("verify_ok", GZD_K_U64), F("verify_failed", GZD_K_U64),
+    F("agg_tweak_calls", GZD_K_U64), F("agg_tweak_failed", GZD_K_U64),
+};
 static const gzd_field_t F_SIGNER_TREE_IMPORT[] = {FE("outcome", GZD_E_OUTCOME)};
 static const gzd_field_t F_WALLET_CALL[] = {
     FE("op", GZD_E_WALLET_OP), FO("amount_sat", GZD_K_SAT), FO("feerate_sat_per_kvb", GZD_K_FEE),
@@ -294,6 +298,7 @@ const gzd_type_info_t gzd_types[GZD_T__COUNT] = {
     [GZD_T_SIGNER_KEY] = {"signer.key", GZD_C_SIGNER, N(F_SIGNER_KEY), F_SIGNER_KEY},
     [GZD_T_SIGNER_CRYPTO] = {"signer.crypto", GZD_C_SIGNER, N(F_SIGNER_CRYPTO), F_SIGNER_CRYPTO},
     [GZD_T_SIGNER_VERIFY] = {"signer.verify", GZD_C_SIGNER, N(F_SIGNER_VERIFY), F_SIGNER_VERIFY},
+    [GZD_T_SIGNER_TREE] = {"signer.tree", GZD_C_SIGNER, N(F_SIGNER_TREE), F_SIGNER_TREE},
     [GZD_T_SIGNER_TREE_IMPORT] = {"signer.tree_import", GZD_C_SIGNER, N(F_SIGNER_TREE_IMPORT), F_SIGNER_TREE_IMPORT},
     [GZD_T_WALLET_CALL] = {"wallet.call", GZD_C_WALLET, N(F_WALLET_CALL), F_WALLET_CALL},
     [GZD_T_FILE_OP] = {"file.op", GZD_C_FILE, N(F_FILE_OP), F_FILE_OP},

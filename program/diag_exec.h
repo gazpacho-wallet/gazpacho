@@ -9,6 +9,7 @@
 #include "gazpacho/action.h"
 #include "gazpacho/event.h"
 #include "gazpacho/node.h"
+#include "gazpacho/tree.h"
 
 #include "diag.h"
 
@@ -33,6 +34,7 @@ typedef struct {
     /* per-step port counters (5.5) */
     uint64_t now_calls, mono_calls, now_first, now_last, mono_first, mono_last;
     uint64_t verify_ok, verify_failed, point_ok, point_bad;
+    uint64_t tree_point, tree_verify_ok, tree_verify_failed, tree_agg, tree_agg_failed; /* B9 */
     uint64_t t0_us;
     uint64_t replay_pass, replay_batches;
 } gzpd_exec_t;
@@ -42,6 +44,9 @@ typedef struct {
 extern gzpd_exec_t *gzpd_current;
 
 void gzpd_reset(gzpd_exec_t *d);
+/* B9: `out` becomes the tree crypto provider the core is given; each call
+ * goes to `inner` (copied) and is counted in d for the step's signer.tree. */
+void gzpd_tree_wrap(gzpd_exec_t *d, const gz_tree_crypto_t *inner, gz_tree_crypto_t *out);
 /* B1, B2: before gz_node_handle (ev) or gz_node_start (ev NULL). */
 void gzpd_step_begin(gzpd_exec_t *d, const gz_event_t *ev);
 /* After the node returns: engine.step_end, and engine.action per action on GZ_OK. */

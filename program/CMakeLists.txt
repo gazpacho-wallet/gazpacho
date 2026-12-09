@@ -79,6 +79,7 @@ set_source_files_properties(diag_exec.c PROPERTIES COMPILE_OPTIONS "-Wswitch-enu
 gz_add_test(program_diag ${CMAKE_SOURCE_DIR}/tests/program/test_diag.c gazpacho_program_test)
 gz_add_test(program_net_close ${CMAKE_SOURCE_DIR}/tests/program/test_net_close.c gazpacho_program_test)
 gz_add_test(program_diag_wallet ${CMAKE_SOURCE_DIR}/tests/program/test_diag_wallet.c gazpacho_program_test)
+gz_add_test(program_diag_tree ${CMAKE_SOURCE_DIR}/tests/program/test_diag_tree.c gazpacho_program_test)
 # DG-T11: every CI run prints the build default.
 add_executable(diag_default_report ${CMAKE_SOURCE_DIR}/tests/program/diag_default_report.c)
 target_link_libraries(diag_default_report PRIVATE gazpacho_program)

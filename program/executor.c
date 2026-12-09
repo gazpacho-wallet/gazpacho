@@ -1625,7 +1625,11 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     cfg.keys.ctx = ex;
     /* The signing engine: the transport's secp256k1 context (its illegal-argument callback reports, never
      * aborts: main.c), the tree library's crypto provider over it, and the imported builder. */
-    gz_tree_secp_crypto((secp256k1_context *)ex->net->secp, &ex->tree_crypto);
+    {
+        gz_tree_crypto_t inner;
+        gz_tree_secp_crypto((secp256k1_context *)ex->net->secp, &inner);
+        gzpd_tree_wrap(&ex->dg, &inner, &ex->tree_crypto); /* B9 */
+    }
     cfg.secp = ex->net->secp;
     cfg.tree_crypto = &ex->tree_crypto;
     cfg.tree_import = port_tree_import;
