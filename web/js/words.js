@@ -309,6 +309,8 @@
     lobby_starts_soon: "A lobby you are in starts soon. If your seat is locked, mark ready again with your password before it starts.",
     watch_dropped: "Gazpacho stopped watching a lobby that never funded, to make room for newer ones. Nothing of yours was in it.",
     watch_budget_full: "Gazpacho is watching as many lobbies as it can, so it did not take part in a new one. Nothing was signed.",
+    /* local-api.md 11.4; safety-rule.md section 2, C11 */
+    funded_not_live: "A lobby you were in was funded, but it is not live for you. Nothing in it is ever counted as yours; anything it pays you reaches this wallet's receive addresses.",
     funding_unwatched: "A factory you signed is not being watched for its funding. Gazpacho signs nothing more for it until it is.",
     host_sweep_below_floor: "Every chain server refused to relay the take-back of some outputs at their fee. They are held. Release them at a higher rate.",
     host_recovery_held: "Some outputs of a factory you host are not taken back, because a member below them is owed.",
