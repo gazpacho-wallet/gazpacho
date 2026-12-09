@@ -79,7 +79,8 @@ target_compile_options(gzp_silent_peer PRIVATE ${GZ_NEW_CODE_WARNINGS})
 # The trace's mapping of the core's enumerations: every switch lists every
 # value, so a new event, action, chain kind or status fails the build until
 # it is mapped (spec/diagnostics.md 6.4, DG-R13).
-set_source_files_properties(diag_exec.c PROPERTIES COMPILE_OPTIONS "-Wswitch-enum;-Werror=switch-enum")
+set_source_files_properties(diag.c diag_types.c diag_exec.c diag_prog.c diag_file.c diag_wallet.c diag_net.c diag_chain.c
+                            diag_cli.c diag_export.c PROPERTIES COMPILE_OPTIONS "-Wswitch-enum;-Werror=switch-enum")
 
 # --- tests ---------------------------------------------------------------------
 # The diagnostic trace's writer and reader (spec/diagnostics.md DG-1): crash

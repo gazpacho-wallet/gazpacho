@@ -126,7 +126,8 @@ extern const char *const GZD_E_MODE_WHY[];   /* start, person, command_line, tim
 extern const char *const GZD_E_OUTCOME[];    /* ok, failed, refused, ... */
 extern const char *const GZD_E_NETWORK[];    /* signet, testnet4, regtest, mainnet */
 /* Mirrors of the core's enumerations, by value (index = the C value); kept
- * whole by diag_map.c's switches (-Wswitch-enum) and check-diag-coverage.py. */
+ * whole by diag_exec.c's switches (-Wswitch-enum, on every diag_*.c) and
+ * check-diag-coverage.py. */
 extern const char *const GZD_E_EVENT[];      /* GZ_EVENT_*, and "start" at 0 */
 extern const char *const GZD_E_ACTION[];     /* GZ_ACTION_*; 0 unused */
 extern const char *const GZD_E_STATUS[];     /* gz_status_t */
