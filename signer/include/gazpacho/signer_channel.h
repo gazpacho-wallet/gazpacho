@@ -165,6 +165,7 @@ gz_sg_err_t gz_sg_ch_sign_other(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_
  *   - CH-1 as above                                             GZ_SG_E_OUTPOINT
  *   - n at or below the highest completed                       GZ_SG_E_NUMBER
  *   - no verification nonce held for n                          GZ_SG_E_NONCE
+ *   - the member's: st's pcp_member is not its point for n      GZ_SG_E_SECRET
  *   - their partial signature does not verify                   GZ_SG_E_PSIG
  * `sig` is the commitment's 64-byte key-path signature; `txid` its txid. */
 gz_sg_err_t gz_sg_ch_complete(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_state_t *st, uint64_t n,
