@@ -380,7 +380,7 @@ def channel_cases(exe, work, logs, procs):
 def locked_cases(exe, work, start_member, chan, funding, revoked, latest, mk, first):
     """Case 15 (SL2-D1): the locked watcher, from the penalty file alone."""
     pfile = os.path.join(work, "member-ch", "watch.gzp")
-    check(os.path.exists(pfile) and os.path.getsize(pfile) > 57 + 69,
+    check(os.path.exists(pfile) and os.path.getsize(pfile) > 97,
           "15: the unlocked member wrote its penalty file (one entry for the revoked commitment 0)")
 
     def spend(p, outpoint, vout, spender):
@@ -439,7 +439,7 @@ def locked_cases(exe, work, start_member, chan, funding, revoked, latest, mk, fi
     # 15c. A short file (cut back to its header): used for what it holds, said -
     keep = open(pfile, "rb").read()
     with open(pfile, "wb") as f:
-        f.write(keep[:57 + 69])
+        f.write(keep[:97])   # the 97-byte header alone (E13p)
     sh = start_member("member-ch-locked-short", locked=True)
     st = sh.wait_for(r"lwatch state=(\S+) reason=(\S+) channels=(\d+) entries=(\d+) file_count=(\d+) "
                      r"record_count=(\d+)", timeout=20)

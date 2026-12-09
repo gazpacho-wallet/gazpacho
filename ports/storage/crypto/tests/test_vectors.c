@@ -902,7 +902,7 @@ static void e12_to_e15(void)
     memcpy(pe + p, pc, sizeof pc - 1);
     p += sizeof pc - 1;
     r_queue("penalty header", "penalty entry 1", "penalty mark 1", NULL);
-    CHECK_ERR(sc_seal(&kwp->kp, NULL, 0, pf, 57, pf + 57), GZ_SC_OK);
+    CHECK_ERR(gz_sc_watch_header_seal(kwp, pf, pf + 57), GZ_SC_OK);   /* the program's header seal */
     CHECK_ERR(gz_sc_frame_seal(kwp, 97, 2, 0, 1, pe, p, pf + 97, 200, &n), GZ_SC_OK);
     uint8_t mo[8];
     sc_put64(mo, 97 + n);
@@ -918,6 +918,17 @@ static void e12_to_e15(void)
            "529d36977e5027aa2ba3a77647e6c03b529b0ef02d761a82a8c9000000410300"
            "00000000000000000000000000000071982635f8efedb48796e4ec9e406ade24"
            "46b0d263a5b75ac1b9afc55ad6bbd33dd310debf4a7667c44a8ddaf602f1a2");
+    /* the program's header check (8.7.6): the vector's header opens; changed, or under KWL, it does not */
+    CHECK(gz_sc_watch_header_ok(kwp, pf) == 1);
+    pf[50] ^= 1;
+    CHECK(gz_sc_watch_header_ok(kwp, pf) == 0);
+    pf[50] ^= 1;
+    {
+        gz_sc_framekey_t *kwl = NULL;
+        CHECK_ERR(gz_sc_framekey_derive(kb, 32, "watch log", SIGNET, pfid, &kwl), GZ_SC_OK);
+        CHECK(gz_sc_watch_header_ok(kwl, pf) == 0);
+        gz_sc_framekey_free(kwl);
+    }
     gz_sc_framekey_free(kwp);
 
     /* E14: the keyed (mode 2) attempts file. Slice 1 writes mode 1 and reads

@@ -3,13 +3,15 @@
  * SL2-D1). Built on tentative owner decisions (2026-12-07); to be compared
  * with the owner's final answers.
  *
- *   watch.gzp  in the data folder: a 57-byte header (magic GZPENALT,
- *              format 2, chain, file_id) and a sync mark at offset 57 that
- *              authenticates it; then per revoked host commitment one
+ *   watch.gzp  in the data folder: a 97-byte header (magic GZPENALT,
+ *              format 2, chain, file_id, then seal(KWP, empty, ad = those
+ *              57 bytes): vector E13p); then per revoked host commitment one
  *              entry (5.4's framing, kind 2, incarnation 0, sequence from 1
  *              with no gap; its payload gazpacho/channel_pfile.h's entry),
  *              each followed by a sync mark. Sealed under KWP, from KB.
- *   watch.gzl  the locked watcher's claims, the same framing under KWL.
+ *   watch.gzl  the locked watcher's claims, the same framing under KWL
+ *              (magic GZWATLOG). KWP and KWL: labels "watch penalties" and
+ *              "watch log" (storage-encryption.md 4.4).
  *
  * KB and the store record (`penalty_file_id`, `penalty_count`) live in the
  * key store, outside the data folder, so a copy or rollback of the folder
