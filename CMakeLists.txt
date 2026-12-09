@@ -142,7 +142,7 @@ gz_add_test(node_release tests/node/test_node_release.c gazpacho_node)
 # The lobby in the composite (P4.2): whole nodes, a host and its members with
 # real lobbies in their slots and the signing stand-in, wired in one process,
 # with real signatures (secp256k1 through the crypto port).
-target_link_libraries(test_node_lobby PRIVATE secp256k1)
+target_link_libraries(test_node_lobby PRIVATE secp256k1 gazpacho_tree_import)   # the zero-balance gate's real trees
 target_include_directories(test_node_lobby PRIVATE ${secp256k1-zkp_SOURCE_DIR}/include)
 # The program's view (program/view.c) beside the node: what node 1's own notices make of GET /status's attention
 # list, through the program's real path (re-reviews of #137, round 5).
@@ -427,7 +427,7 @@ set(GZ_LOBBY_TREE_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/sha256.c ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/terms.c
   ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/shape.c ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/model.c
   ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/checks.c ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/exit.c
-  ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/payout.c)
+  ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/payout.c ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/gate.c)
 add_library(gazpacho_lobby STATIC ${GZ_LOBBY_SOURCES})
 set_target_properties(gazpacho_lobby PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 target_include_directories(gazpacho_lobby PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/core/lobby/include)
@@ -499,6 +499,13 @@ if(Python3_FOUND)
   add_test(NAME chain_ledger COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_chain_ledger.py)
   # tools/slice1-run.py: the API run signs in again only after an idle sign-out; --idle-ms floor
   add_test(NAME slice1_run_idle COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_slice1_run.py)
+  # The zero-balance gate (safety-rule.md 12): its required tests stay, run here from this build and report at
+  # least their floors of checks, and channel code lands only gated and with its INTERIM test; then the check
+  # itself on throwaway trees.
+  add_test(NAME zero_balance_gate_guard COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-zero-balance-gate.py
+           ${CMAKE_CURRENT_SOURCE_DIR} --build ${CMAKE_BINARY_DIR})
+  add_test(NAME zero_balance_gate_guard_selftest
+           COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_check_zero_balance_gate.py)
 endif()
 # The lobby calls the core (gz_action_list_add), so the check runs on the two
 # built together: the pair may call nothing outside itself.

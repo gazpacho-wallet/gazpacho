@@ -36,7 +36,7 @@ uint16_t gz_tree_reason(gz_chk_t c)
     case GZ_CHK_C1_FUNDING_TX: case GZ_CHK_C1_FUNDING_TXID: case GZ_CHK_C1_FUNDING_VOUT:
     case GZ_CHK_C1_FUNDING_AMOUNT: case GZ_CHK_C1_FUNDING_SCRIPT_LEN: case GZ_CHK_C1_FUNDING_SCRIPT:
     case GZ_CHK_C1_NOT_AGGREGATE: case GZ_CHK_C1_IMPORT_DIFFERS: case GZ_CHK_C1_IMPORT_FAILED:
-    case GZ_CHK_C5_UNKNOWN_PATH: case GZ_CHK_CRYPTO: case GZ_CHK_ARGUMENT:
+    case GZ_CHK_C5_UNKNOWN_PATH: case GZ_CHK_ZB_BALANCE: case GZ_CHK_CRYPTO: case GZ_CHK_ARGUMENT:
     case GZ_CHK_C2_PAYOUTS_MISSING: case GZ_CHK_C2_PAYOUT_PATH: case GZ_CHK_C2_PAYOUT_DIFFERS:
     case GZ_CHK_C2_HOST_OUTPUT: case GZ_CHK_C2_CAPACITY:
         return GZ_REASON_UNSAFE;
@@ -119,6 +119,7 @@ static const char CHK_NAMES[] =
     "c2_host_output\0"
     "c2_capacity\0"
     "c5_unknown_path\0"
+    "zb_balance\0"
     "crypto\0"
     "argument\0"
     ;
@@ -725,6 +726,8 @@ void gz_tree_member_check(const gz_tree_member_in_t *in, const gz_tree_proposal_
     uint8_t keys[GZ_TREE_MAX_MEMBERS][33];
     gz_terms_outer_t ro;          /* check_terms's work space, at function scope */
     gz_terms_current_t rc;
+    gz_tree_profile_in_t zb;      /* the zero-balance gate's input */
+    gz_tree_profile_t profile;
     uint32_t n, own = 0, i, found = 0, leaves_of_mine = 0;
     int64_t expect, E;
     int d2;
@@ -960,6 +963,23 @@ void gz_tree_member_check(const gz_tree_member_in_t *in, const gz_tree_proposal_
             fail(v, GZ_CHK_C7_OTHER_TREE, (int32_t)i);
             return;
         }
+    /* The zero-balance gate (safety-rule.md 12) on the opening split: the
+     * profile from the bytes of the tree just checked, never from a flag. */
+    memset(&zb, 0, sizeof zb);
+    zb.t = t;
+    zb.participants = p->participants;
+    zb.n_participants = p->n_participants;
+    zb.funding_txid = p->funding_txid;
+    zb.funding_vout = p->funding_vout;
+    zb.end_height = p->end_height;
+    zb.lstock_csv = p->lstock_delay;
+    zb.crypto = in->crypto;
+    if (gz_tree_zb_check(&zb, 0, in->opening_credit_sat, &profile) != GZ_ZB_OK) {
+        v->profile = (uint8_t)profile;
+        fail(v, GZ_CHK_ZB_BALANCE, (int32_t)own);
+        return;
+    }
+    v->profile = (uint8_t)profile;
     v->own_member = own;
     v->own_depth = prm.depth[own];
     v->leave_by = gz_exit_leave_by(E, prm.depth[own], (uint32_t)prm.depth[own] + 3, &cond->exit);
