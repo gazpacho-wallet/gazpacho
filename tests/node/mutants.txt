@@ -568,6 +568,41 @@ drop-archive-not-loaded	core/signing/signing.c	same(x->scope, g[0].v, 32)) x->ar
 drop-archive-held-consulted	core/signing/signing.c	o->state != GZ_SIGN_ROUND_ABANDONED || archived_id(e, o->id)) continue;	o->state != GZ_SIGN_ROUND_ABANDONED) continue;
 drop-archive-exposed-consulted	core/signing/signing.c	x->state != GZ_SIGN_ROUND_ABANDONED || x->archived || (skip	x->state != GZ_SIGN_ROUND_ABANDONED || (skip
 drop-archive-any-lobby	core/signing/signing.c	if (x->archived || !x->has_scope || !same(x->scope, scope, 32) ||	if (x->archived || !x->has_scope ||
+
+# --- zbgate.c: the zero-balance gate on the composite's path (safety-rule.md 12)
+zb-state-complete	core/node/zbgate.c	if (r->state != GZ_SIGN_ROUND_COMPLETE && r->state != GZ_SIGN_ROUND_LIVE) continue;	if (r->state != GZ_SIGN_ROUND_LIVE) continue;
+zb-state-live	core/node/zbgate.c	if (r->state != GZ_SIGN_ROUND_COMPLETE && r->state != GZ_SIGN_ROUND_LIVE) continue;	if (r->state != GZ_SIGN_ROUND_COMPLETE) continue;
+zb-state-any	core/node/zbgate.c	if (r->state != GZ_SIGN_ROUND_COMPLETE && r->state != GZ_SIGN_ROUND_LIVE) continue;	if (0) continue;
+zb-scope	core/node/zbgate.c	        if (memcmp(r->def.outer_digest, scope, 32) != 0) continue;\n	
+zb-txid	core/node/zbgate.c	if (memcmp(r->def.funding_txid, funding->txid, 32) != 0 || r->def	if (r->def
+zb-vout	core/node/zbgate.c	|| r->def.funding_vout != funding->vout) continue;	) continue;
+zb-two-rounds	core/node/zbgate.c	        if (found) return NULL;\n	
+zb-two-rounds-last	core/node/zbgate.c	        if (found) return NULL;\n	        if (found) return found;\n
+zb-items-max	core/node/zbgate.c	if (d->n_items > GZ_SIGN_MAX_ITEMS || d->n_participants	if (d->n_participants
+zb-participants-max	core/node/zbgate.c	|| d->n_participants > GZ_SIGN_MAX_PARTICIPANTS) return 0;	) return 0;
+zb-txlen	core/node/zbgate.c	if (it->tx_len > GZ_TREE_MAX_TX || it->n_signers	if (it->n_signers
+zb-signers-max	core/node/zbgate.c	|| it->n_signers > GZ_SIGN_MAX_SIGNERS ||	||
+zb-host-first	core/node/zbgate.c	|| it->signers[0] != 0) return 0;	) return 0;
+zb-run	core/node/zbgate.c	if (it->signers[k] != it->signers[1] + k - 1u) return 0;	if (0) return 0;
+zb-first	core/node/zbgate.c	n->first = (uint16_t)(it->signers[1] - 1u);	n->first = (uint16_t)(it->signers[1]);
+zb-count	core/node/zbgate.c	n->count = (uint16_t)(it->n_signers - 1u);	n->count = (uint16_t)(it->n_signers);
+zb-null-c	core/node/zbgate.c	if (c && scope && funding &&	if (scope && funding &&
+zb-null-scope	core/node/zbgate.c	if (c && scope && funding &&	if (c && funding &&
+zb-null-funding	core/node/zbgate.c	if (c && scope && funding &&	if (c && scope &&
+zb-host	core/node/zbgate.c	&& !c->cfg.host && c->sign_on	&& c->sign_on
+zb-sign-on	core/node/zbgate.c	&& c->sign_on && c->cfg.tree_crypto	&& c->cfg.tree_crypto
+zb-crypto	core/node/zbgate.c	&& c->cfg.tree_crypto &&\n	&&\n
+zb-busy	core/node/zbgate.c	        !c->busy[ENG_SIGN] && (r = zb_round	        (r = zb_round
+zb-end-height	core/node/zbgate.c	        in.end_height = r->def.end_height;\n	
+zb-funding-vout	core/node/zbgate.c	        in.funding_vout = r->def.funding_vout;\n	
+zb-null-profile	core/node/zbgate.c	    if (profile) *profile = p;\n	    *profile = p;\n
+zb-decide-owed	core/node/zbgate.c	return gz_tree_zb_decide(p, owed_held, owed_new);	return gz_tree_zb_decide(p, 0, owed_new);
+zb-decide-new	core/node/zbgate.c	return gz_tree_zb_decide(p, owed_held, owed_new);	return gz_tree_zb_decide(p, owed_held, 0);
+# untested zb-items-max: a memory-safety bound; the signing engine never holds more than GZ_SIGN_MAX_ITEMS items, so no test can give a round more
+# untested zb-participants-max: a memory-safety bound; the signing engine never holds more than GZ_SIGN_MAX_PARTICIPANTS participants
+# untested zb-txlen: a memory-safety bound; past GZ_TREE_MAX_TX the bytes do not parse as a tree transaction, so the profile is UNKNOWN either way (ASan builds see the read)
+# untested zb-signers-max: a memory-safety bound; the engine holds at most GZ_SIGN_MAX_SIGNERS signers per item
+# equivalent zb-crypto: a second guard: with no tree_crypto the input's crypto is NULL, and gz_tree_profile refuses a NULL crypto first (UNKNOWN, gate-arg-crypto is killed), so the answer is the same; kept so no member state is read without the provider
 # P4, the exit engines in the composite (exitslot.c and its wiring)
 exit-broadcast-forbidden	core/node/handoff.c	            if (gz_c_area(c, eng) != GZ_AREA_FUNDING && gz_c_area(c, eng) != GZ_AREA_EXIT)	            if (gz_c_area(c, eng) != GZ_AREA_FUNDING)
 exit-gate-from-caller	core/node/exitslot.c	    gz_c_channel_state(c, in.scope, &in.has_channel, &in.balance_sat);	    (void)0;

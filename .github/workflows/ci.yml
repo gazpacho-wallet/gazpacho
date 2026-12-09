@@ -488,6 +488,19 @@ jobs:
       - name: The check itself refuses link targets, server paths and commit messages
         run: python3 -I tests/tools/test_check_no_addresses.py
 
+  zero-balance-gate:
+    name: zero-balance gate kept and tested
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The gate's required tests are present; channel code is gated and has its INTERIM test
+        run: python3 -I tools/check-zero-balance-gate.py
+      - name: The check itself
+        run: python3 -I tests/tools/test_check_zero_balance_gate.py
+
   spec-vectors:
     name: specification vectors
     runs-on: ubuntu-24.04

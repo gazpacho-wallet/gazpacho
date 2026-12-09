@@ -2,7 +2,7 @@
 
 Draft 1, 2026-11-17, contract v2 step P8 (`docs/notes/contract-v2.md` sections 13 and 17). **This note is not itself reviewed.** It proposes the whole derivation tree for the owner's open item (the key path, all hardened, and a check that on-chain coins follow BIP 86), says what the program holds in memory in each state, and how the key port replaces the stand-in keys. Code: `program/keys.h`, `program/keys.c`, the key port in `program/executor.c` and the transport keys in `program/net.c`; tests in `tests/program/`.
 
-Everything here marked **proposed** waits for the owner. Draft 2 (2026-11-18): a host's own pairs move to `2'` (K2). Draft 3: the integration branch's findings (W4, W14, F1, F4, B1, B10). Draft 4: merged with #52; one-shot scopes, the join gate (#79), the contribution key by slot. Nothing in it changes a message, a record or the core.
+**2026-12-08 (SL2-A5c):** section 12 adds the channel keys (branches 4' to 7'), the channel index and the per-commitment seed; built on tentative owner decisions (2026-12-07), not itself reviewed. Everything here marked **proposed** waits for the owner. Draft 2 (2026-11-18): a host's own pairs move to `2'` (K2). Draft 3: the integration branch's findings (W4, W14, F1, F4, B1, B10). Draft 4: merged with #52; one-shot scopes, the join gate (#79), the contribution key by slot. Nothing in it changes a message, a record or the core.
 
 ## 1. The tree
 
@@ -21,8 +21,9 @@ m                                     BIP 32 master: HMAC-SHA512("Bitcoin seed",
 │       │   └── k'                    k the first valid of 0, 1, 2, ...
 │       ├── 2'                        a host's own per-lobby pairs: the same shape as 0' (K2)
 │       │   └── epoch' / i', (i + 1)'
-│       └── 3'                        a member's process key (the transport's own key; never on the wire)
-│           └── k'                    k the first valid of 0, 1, 2, ...
+│       ├── 3'                        a member's process key (the transport's own key; never on the wire)
+│       │   └── k'                    k the first valid of 0, 1, 2, ...
+│       └── 4' to 7'                  channel keys, revocation basepoints and node keys (section 12, Slice 2)
 └── 86'                               BIP 86: the on-chain wallet
     └── coin'                         0 mainnet, 1 every test network (BIP 44 coin type)
         └── 0'                        account 0
@@ -146,3 +147,88 @@ The seed source is the storage layer while storage is unlocked (`storage-encrypt
 - The key hook and `scoped_secret` in `gz_key_port_t` (P4.3, `core/node` signing): P8 provides `gzp_keys_scope_open`, `gzp_keys_scoped` and `gzp_keys_forget` in `program/keys.h` for P4.3 to call, and wires the existing `forget` to them.
 - `keys.gzk`, the storage layer's seed and the unlock flow: S6 and P5.
 - Registering the purpose number: the owner.
+
+## 12. Channel keys (Slice 2; SL2-A5c, 2026-12-08)
+
+**Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** Draft 1 of this section; not itself reviewed. **SAFE lane** (keys). It fixes the branches that `spec/channel.md` 3.1 (open point CN-OP-2) and `spec/exit.md` CH-18 ask to be fixed "before any code". It also fixes the member's node key for invoices (`spec/payment.md` PM-2, PM-D1). **A marked, dated exception to the frozen proto specs (2026-12-08):** this note sits beside `spec/` and governs `signer/` and `program/keys.c`; the edit follows `docs/design-2026-12/DESIGN-2-BUILD.md` D2B-19's recommendation (register row 227, the owner's call pending), to be carried into the new spec set. Nothing here is in code yet. `program/keys.h:46-49` defines branches 0 to 3, and this section adds 4 to 7.
+
+### 12.1 The branches
+
+```
+m/254315617'/net'
+├── 4'                     a member's channel family (channel.md 3.1)
+│   └── epoch'/c'          restore epoch, channel index (12.2)
+│       ├── 0'             delayed_payment_basepoint
+│       ├── 1'             htlc_basepoint
+│       ├── 2'             anchor key A_m (channel.md 3.2)
+│       ├── 3'             per-commitment base: the per-commitment seed's input (12.3)
+│       └── 4'             node key: signs the channel's invoices, decrypts its onions (payment.md PM-2)
+├── 5'                     a member's revocation basepoints: CH-18's own family, used for nothing else
+│   └── epoch'/c'          revocation_basepoint secret
+├── 6'                     a host's channel family
+│   └── epoch'/c'
+│       ├── 0'             delayed_payment_basepoint
+│       ├── 1'             htlc_basepoint
+│       ├── 2'             anchor key A_h
+│       └── 3'             payment_basepoint (the host's static to_remote key, channel.md 4.3)
+└── 7'                     a host's revocation basepoints
+    └── epoch'/c'
+```
+
+| Key | Path | Who uses it, for what | May sign (the signer's rule, `docs/notes/signer.md` 3, to be added with SL2-B2) |
+|---|---|---|---|
+| Member delayed-payment basepoint | `…/4'/epoch'/c'/0'` | Its `to_local` and second-stage outputs, per-commitment tweaked (BOLT 3) | Sweeps of its own `to_local` and second-stage outputs, `SIGHASH_DEFAULT`, paying its own scripts |
+| Member HTLC basepoint | `…/4'/epoch'/c'/1'` | Its HTLC keys, per-commitment tweaked | HTLC transactions under `SIGHASH_ALL` only (`channel.md` CN-12) and its direct claims |
+| Member anchor key `A_m` | `…/4'/epoch'/c'/2'` | The keyed anchors of its commitment and HTLC transactions (BIP 86 form) | Anchor children only: the anchor-only child, a wallet-funded child |
+| Member per-commitment base | `…/4'/epoch'/c'/3'` | Input to the per-commitment seed (12.3); never a signing key | Nothing |
+| Member node key | `…/4'/epoch'/c'/4'` | Invoice signatures (BOLT 11's recoverable ECDSA, the import's `bolt11_encode`); the BOLT 4 final hop's ECDH | BOLT 11 invoice hashes of its own invoices; ECDH for onions on this channel. No transaction |
+| Member revocation basepoint | `…/5'/epoch'/c'` | Combined with the host's per-commitment points (BOLT 3) | Penalties only, paying the member's `payout_script` (`spec/exit.md` CH-17, CH-OP-1); after a restore only under C12's exception (`spec/safety-rule.md` C12) |
+| Host channel keys | `…/6'/epoch'/c'/k'`, `…/7'/epoch'/c'` | The same roles for the host; `A_h`; its static `payment_basepoint` | As the member's, mirrored; its penalties pay the host's own script |
+
+**Hardened at every step**, as every Gazpacho key (section 1). Channel keys are secrets used one at a time, and no one needs their public children.
+
+**What is not here.**
+- The member's output on the host's commitment is not a basepoint. It is the CH-16 key K, a BIP 86 receive-chain key from section 5's one allocator, sent as `to_remote_key` (`spec/messages.md` 14.2), never tweaked.
+- The host's per-commitment secrets are random (`spec/exit.md` CH-OP-3), so the host has no per-commitment seed.
+- The commitment's own signature uses the factory keys (`spec/channel.md` CN-2), branches 0' and 2', unchanged.
+- No channel key is ever a MuSig2 key, and none signs a tree item.
+
+### 12.2 The channel index c
+
+- **One fresh index per opening**, never per seat: a lobby's attempts each open a channel inside their own creation round, with their own funding outpoint, and each gets its own c. The member's and the host's counters are separate, one per role, per epoch.
+- **Allocated and saved before use.** c is the highest index saved in the current epoch plus one, starting at 1. It is saved in the `channel_open` record (`spec/journal.md` 9.2), in the batch saved before the opening message that carries any key derived from it (`accept_channel` for the member, `open_channel` for the host). A crash before that batch is confirmed loses nothing: no key of c was sent. It is never reused in the epoch, even if the creation fails.
+- **Only the current epoch**, as section 3: the key port derives a channel key of the current epoch only. The one exception is branch 5' under C12's exception: after a restore, a member's revocation basepoint secret of an earlier epoch may be derived at the (epoch, c) its penalty record names (`spec/exit.md` CH-19), only to sign a penalty against a confirmed host commitment (`spec/safety-rule.md` C12). That is why the revocation basepoints have a branch of their own: the exception's code path takes `5'` and an (epoch, c) and can reach no other branch. A test MUST show that it cannot derive any key under `0'`, `2'`, `4'` or `6'` except as the second exception allows, and cannot produce a MuSig2 nonce or partial signature (CH-18).
+- **The second exception: sweeping a confirmed commitment after a restore** (fix round 1, review rev178b H1; [CRITICAL], 12.6). Within C12's recovery procedure, which `spec/safety-rule.md` C12 gives to the exit engine alone, a restored member's exit engine MAY derive `4'/epoch'/c'/0'`, `/1'` and `/3'` at the (epoch, c) of the channel's `channel_open` record, or of its penalty record's header (`spec/exit.md` CH-19), which names the same pair (`spec/channel.md` 3.1) and is also kept in the tower and folder copies. It uses `/3'` only to rebuild `pcs_seed` (12.3). It may do so only to sign single-key spends of outputs of a commitment of that channel, the member's or the host's, that is already confirmed with B confirmations: the sweep of its `to_local`; an HTLC-success, or an HTLC-timeout whose other signature it holds from the record or a counting copy; a direct claim of a released payment on the host's commitment, only when the host's per-commitment point for that commitment is known from the journal (otherwise that output is outside what a restore protects, `spec/channel.md` 12.3, CN-OP-13); and second-stage sweeps. Each such spend pays the member's receive chain or its `payout_script`. It never derives the anchor key (`/2'`) or the node key (`/4'`), nothing under `0'`, `2'` or `6'`, and never a MuSig2 nonce or partial signature. **Finding n.** Gazpacho commitments carry no obscured commitment number: lock time 0, nSequence 0xFFFFFFFE (`spec/channel.md` 4.1, D3; `spec/exit.md` CH-23). So the number n of the member's confirmed commitment is found as CH-23 finds a commitment after a restore, by its outputs. For n = 0, 1, 2, … the exit engine derives the per-commitment point from `pcs_seed` at shachain index 2^48 − 1 − n (BOLT 3), builds the `to_local` script, and matches it against the confirmed transaction's outputs. When the commitment has no `to_local`, it builds and matches each payment output's script instead. The scan runs up to the largest commitment number any record or copy holds, plus `PCS_SCAN_GAP` (proposed 2^16). It then continues in further steps of the same size until it finds a match or the person stops it. The wallet shows the scan's progress. A commitment with no `to_local` and no payment output has nothing to sweep. The match fixes n, and with it the per-commitment point used for every key of the sweep (fix round 2, review rev178a R2-M1). Without this exception, the member's `to_local` and every released payment on its own confirmed commitment could never be spent, by anyone: revocation needs a secret the host never received, and the design-2 payout cannot help once the channel output is spent. A restored wallet still publishes no commitment of its own (`spec/exit.md` 6.7, 5.7). This exception only spends one already confirmed. If that commitment was revoked, the host's penalty is valid until the delay ends, and the sweep spends only what the script allows after it. A channel opened after the backup has no `channel_open` record, so its keys are unknown (`spec/safety-rule.md` R7).
+- **The host's mirror** (an [UNCLEAR], 12.6). A restored host MAY derive `6'/epoch'/c'/0'` and `/1'` under the same conditions, for its own confirmed commitment. Its per-commitment points are random (`spec/exit.md` CH-OP-3) and kept in `local_secret`. If its restored journal lacks the point of the confirmed commitment, the host's own `to_local` on it is lost. That is the host's money only, and no member relies on it.
+- **c is not in the guard.** A restore starts a new epoch (`spec/journal.md` 8.2), so an old c is never reused after one. A rolled-back journal without a restore could reuse c. 12.3 makes that harmless for the per-commitment secrets, which are the only keys whose reuse could cost money.
+
+### 12.3 The per-commitment seed
+
+`channel.md` 3.3 gives the member BOLT 3's shachain from a 32-byte seed. The seed is
+
+```
+pcs_seed = TH("gazpacho/chan-pcs", s3 ‖ funding_txid ‖ u32le(funding_vout))
+```
+
+with `s3` the 32-byte secret key at `…/4'/epoch'/c'/3'` and the funding outpoint of `spec/channel.md` CN-1 (index 0 in 1.0.0). Both are known when `accept_channel` is built: the member rebuilds the tree before the channel opens inside the creation round. The tag is new, to be registered in `spec/PROTOCOL.md` 8.2 with the code. The seed is derived when needed and wiped after use, never stored.
+
+**Why the funding outpoint is mixed in.** BOLT 3's per-commitment secret n revokes commitment n. If two of the member's channels shared a seed, revoking commitment n on one would hand the host the secret of commitment n on the other. If that is the member's current commitment there, the host could take the member's `to_local` by the revocation path as soon as the member published it. Mixing in the funding outpoint makes the seeds differ whenever the channels differ, even if c were reused after an undetected rollback, or across a lobby's attempts. The other basepoints may repeat across channels without loss: every key they make is tweaked by a per-commitment point (BOLT 3), and the revocation key combines the host's random points (CH-OP-3).
+
+### 12.4 After a restore, and in memory
+
+- **After a restore** the wallet derives no key of an earlier epoch except under the two exceptions of 12.2: branch 5' for penalties, and the sweep of an already confirmed commitment. It never derives the anchor key or the node key of a pre-restore channel, and re-derives `pcs_seed` and the delayed-payment and HTLC keys only for that sweep. It completes and broadcasts no commitment of such a channel (`spec/channel.md` CN-9, 12.3). Its penalties are pre-signed in the counting copy (`spec/watchtower.md`) or signed from the penalty record with branch 5'.
+- **In memory** (section 7's table). Channel secrets are derived per operation by the signer (`signer/`, SL2-B2) and wiped after it, as factory keys are. A locked wallet derives none: its watcher (SL2-D1) broadcasts only pre-signed transactions. The node key is derived per invoice and per incoming onion, while unlocked. A locked wallet issues no invoice and receives no payment (`spec/local-api.md` 17: receiving needs the app open).
+
+### 12.5 Tests owed
+
+- `tools/keys-vectors.py` and `tests/program/test_keys.c`: vectors for every key of 12.1 from the test words, at epochs 0 and 1 and c = 1, 2 and 2^31 − 1, on signet and regtest; `pcs_seed` for two funding outpoints under one c, which must differ; and the first three BOLT 3 per-commitment secrets of each.
+- The C12 exception's boundary: a request for branch 5' at an old epoch succeeds only in the penalty operation. A request for `4'/epoch'/c'/0'`, `/1'` or `/3'` at an old epoch succeeds only in the confirmed-commitment sweep, and only against a commitment with B confirmations. Every other branch, and `/2'` and `/4'`, at an old epoch returns 0. Run with the check removed, the same test must show a factory key derived.
+- Outcome test for the second exception (regtest): the member's own commitment confirms with a `to_local` balance and one released payment, at a commitment number n ≥ 2 that the restored journal does not record (the backup predates it); the wallet is restored before `W_host` ends. The restored wallet finds n by the scan of 12.2, and the test asserts the n found. A second case gives the wallet only the penalty-record header from a tower copy, with no `channel_open`, and must sweep the same way. A third case is a commitment with no `to_local`, whose n is found from its payment output. The restored wallet sweeps the `to_local` and the payment's second-stage output to its receive chain, with the amounts asserted to the satoshi and the txids recorded. With the exception removed, both outputs stay unspent past the delay, and the test asserts the loss.
+- Invalid children at `4'`, `5'`, `6'`, `7'`, `c'` or `k'`: as section 3 (skip the index; at a branch level the seed cannot be used).
+
+### 12.6 Decisions (fix round 1, 2026-12-08)
+
+- `[CRITICAL] A restored wallet sweeping its own confirmed commitment — spec/safety-rule.md C12: the recovery procedure, in the exit engine, "alone may ever derive old keys"; draft 1 of this note allowed only branch 5' — options: (a) only branch 5' (the member's to_local and released payments on a confirmed commitment are lost after a restore); (b) a second, narrow exception for 4'/epoch'/c'/0', /1' and /3', spends of a commitment with B confirmations only, paying the member's own scripts — (b) (12.2): (a) loses money that nobody else can take; (b) signs nothing a host could replay, since it touches no MuSig2 key, nonce, anchor or tree item — revisit if C12 is narrowed further, or if a restore must ever publish a commitment (review rev178b H1).`
+- `[OPTIONS] Finding a confirmed commitment's number after a restore (fix round 2, review rev178a R2-M1) — channel.md 4.1 and D3: no obscured commitment number; CH-23: found by txid or by to_local — options: (a) the obscured number (the format does not carry one); (b) a scan over n matching the to_local or payment-output script; (c) store n in a host-independent copy only — (b), with (c)'s copies used as the scan's starting bound: it needs nothing the restore may have lost, and fails only to a longer scan — revisit if a commitment ever carries its number.`
+- `[UNCLEAR] C12 and CH-18 still name one exception — safety-rule.md C12 lists the branch-5' exception only; exit.md CH-18 and 6.7 say "the one exception" — options: (a) amend C12 and CH-18 here; (b) owe it to the next safety-rule pass — (b): this fixup stays within the keys pass. Until C12 is amended, keys.md 12.2's second exception is the governing text, and it sits inside C12's own "recovery procedure … alone may ever derive old keys" (review rev178a R2-L2) — revisit at the safety-rule pass.`
+- `[UNCLEAR] The host's own sweep after a restore — its per-commitment points are random and journaled, not derived (exit.md CH-OP-3) — options: (a) mirror the exception on 6'; (b) derive the host's points from a seed as the member's — (a) for now: the host's money only — revisit with the host's backup design (SL2-C3c, safety-rule.md H22).`

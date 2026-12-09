@@ -12,7 +12,7 @@ set(GZ_TREE_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 set(GZ_TREE_TESTS ${PROJECT_SOURCE_DIR}/tests/tree)
 
 set(GZ_TREE_SOURCES ${GZ_TREE_DIR}/sha256.c ${GZ_TREE_DIR}/terms.c ${GZ_TREE_DIR}/shape.c ${GZ_TREE_DIR}/model.c
-    ${GZ_TREE_DIR}/checks.c ${GZ_TREE_DIR}/exit.c)
+    ${GZ_TREE_DIR}/checks.c ${GZ_TREE_DIR}/exit.c ${GZ_TREE_DIR}/gate.c)
 # The core's own flags (GZ_CORE_FLAGS, top-level CMakeLists.txt): strict C11,
 # freestanding, no VLAs, -fno-common, and no floating-point or vector
 # registers where the compiler can promise it.
@@ -44,6 +44,13 @@ gz_tree_test(terms)
 gz_tree_test(exit)
 gz_tree_test(build ${PROJECT_SOURCE_DIR}/tests/reference/tree-from-terms-txids.txt)
 gz_tree_test(checks)
+# The zero-balance gate (safety-rule.md 12). The test's name is required
+# (tools/check-zero-balance-gate.py): channel work keeps it.
+add_executable(test_tree_gate ${GZ_TREE_TESTS}/test_tree_gate.c)
+target_link_libraries(test_tree_gate PRIVATE gazpacho_tree_import)
+target_compile_options(test_tree_gate PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_test(NAME tree_zero_balance_gate COMMAND test_tree_gate)
+set_tests_properties(tree_zero_balance_gate PROPERTIES LABELS "zero_balance_gate")
 
 # The randomized model test: tools/spec-vectors.py's own functions against the
 # library, through a driver that uses the pure library only.
