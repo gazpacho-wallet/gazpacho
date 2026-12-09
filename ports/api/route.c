@@ -131,6 +131,8 @@ static const gz_route ROUTES[] = {
     /* diagnostics (20.5): an ordinary session, no fresh sign-in; nothing leaves the device */
     S1(M_GET, "/api/v1/settings/diagnostics", H_CALL, GZ_API_C_DIAG_SETTINGS_GET, 0, NULL, NULL),
     S1(M_PATCH, "/api/v1/settings/diagnostics", H_CALL, GZ_API_C_DIAG_SETTINGS_PATCH, 0, S_DIAG_PATCH, NULL),
+    /* reading (unlocked only): redacted unless level=full with a fresh sign-in */
+    S1(M_GET, "/api/v1/diagnostics/entries", H_CALL, GZ_API_C_DIAG_ENTRIES, 0, NULL, "level,component,type,cursor,limit"),
     /* lobbies (14) */
     S1(M_GET, "/api/v1/lobbies", H_CALL, GZ_API_C_LOBBIES, 0, NULL, "show,sort,cursor,limit"),
     S1(M_POST, "/api/v1/lobbies/ready", H_KINDA_OPT, GZ_API_C_LOBBIES_READY, F_RID | F_ACT, S_LOBBIES_READY, NULL),
@@ -492,10 +494,18 @@ static int check_query(gz_api_server *srv, gz_conn *c)
             if (!*v || *end || v2 < 1 || v2 > 200) { gz_respond_error(srv, c, 400, "bad_value", fieldname, NULL); return 1; }
         } else if (strcmp(n, "cursor") == 0) {
             if (!gz_valid_id(v, 1, 128)) { gz_respond_error(srv, c, 400, "bad_value", fieldname, NULL); return 1; }
+        } else if (strcmp(n, "type") == 0) {
+            /* a diagnostic entry type: lowercase, digits, '.' and '_' (spec/diagnostics.md 8.2) */
+            size_t k, vl = strlen(v);
+            int okc = vl >= 1 && vl <= 40;
+            for (k = 0; okc && k < vl; k++)
+                okc = (v[k] >= 'a' && v[k] <= 'z') || (v[k] >= '0' && v[k] <= '9') || v[k] == '.' || v[k] == '_';
+            if (!okc) { gz_respond_error(srv, c, 400, "bad_value", fieldname, NULL); return 1; }
         } else {
             static const char *const ENUMS[][2] = {
                 {"show", "fits,all"}, {"sort", "fit,start,joining_fee,channel"},
-                {"state", "open,funding,running,ended"}};
+                {"state", "open,funding,running,ended"}, {"level", "redacted,full"},
+                {"component", "engine,runner,port,signer,wallet,chain,net,journal,file,timer,program,api,watcher,diag"}};
             const char *list = NULL;
             size_t k, vl = strlen(v);
             int found = 0;

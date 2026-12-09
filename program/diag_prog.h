@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 #include "gz_storage_crypto.h"
+#include "diag.h"
 
 /* --diagnostics=off|on|1h|24h (3.3); -1: not given. */
 enum { GZPD_FLAG_OFF = 0, GZPD_FLAG_ON = 1, GZPD_FLAG_1H = 2, GZPD_FLAG_24H = 3 };
@@ -41,6 +42,14 @@ typedef struct {
     uint64_t used_bytes, dropped;
 } gzpd_settings_t;
 void gzpd_settings(gzpd_settings_t *o);
+/* 20.5's GET /diagnostics/entries: the newest entries first, after skipping
+ * `skip`, at most `limit`, as JSON lines (full, or redacted with a fresh
+ * export key per call), filtered by component and type names (NULL: any).
+ * v: the unlocked vault (dsk derived and wiped here). *lines is malloc'd,
+ * each line too; *more is 1 when older entries match beyond them. 0 or -1. */
+int gzpd_read_lines(const gz_sc_vault_t *v, int full, const char *component, const char *type, size_t skip,
+                    size_t limit, char ***lines, size_t *n, int *more, gzd_read_stats_t *st);
+void gzpd_free_lines(char **lines, size_t n);
 int gzpd_status(int *on, const char **source, uint64_t *until_wall, const char **state);
 #ifdef GZP_TEST_BUILD
 /* Tests: a timed on's duration in ms instead of 1 h or 24 h (DG-T5). */

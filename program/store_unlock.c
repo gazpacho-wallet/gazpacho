@@ -330,6 +330,11 @@ void gzp_wallet_free(gzp_wallet_t *w)
     free(w);
 }
 
+const gz_sc_vault_t *gzp_wallet_vault_now(void)
+{
+    return the_wallet && the_wallet->unlocked ? the_wallet->u.vault : NULL;
+}
+
 gzp_wallet_state_t gzp_wallet_state(gzp_wallet_t *w)
 {
     if (w->unlocked) return GZP_WALLET_UNLOCKED;

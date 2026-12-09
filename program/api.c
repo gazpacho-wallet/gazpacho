@@ -8,6 +8,7 @@
 #include <openssl/crypto.h>
 
 #include "diag_prog.h"
+#include "store_unlock.h"
 #include "gazpacho/api_json.h"
 #include "gazpacho/command.h"
 #include "gazpacho/envelope.h"
@@ -425,6 +426,66 @@ static int call(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *err, int
         gz_jw_knull(w, "oldest_at");
         gz_jw_kint(w, "dropped_this_run", (int64_t)d.dropped);
         gz_jw_end_obj(w);
+        return 200;
+    }
+    case GZ_API_C_DIAG_ENTRIES: {
+        /* 20.5: unlocked only (the server answers 423 while locked); redacted
+         * unless level=full, which needs a fresh sign-in. The cursor is how
+         * many newer entries to skip. */
+        const char *level = "redacted", *comp = NULL, *type = NULL;
+        size_t skip = 0, limit = 50;
+        for (int i = 0; i < c->nquery; i++) {
+            const char *qn = c->query_name[i], *qv = c->query_value[i];
+            if (!strcmp(qn, "level")) level = qv;
+            else if (!strcmp(qn, "component")) comp = qv;
+            else if (!strcmp(qn, "type")) type = qv;
+            else if (!strcmp(qn, "limit")) limit = (size_t)strtoul(qv, NULL, 10);
+            else if (!strcmp(qn, "cursor")) {
+                char *end;
+                unsigned long k = strtoul(qv, &end, 10);
+                if (*end || k > 10000) {
+                    gz_api_err_set(err, "bad_value", "?cursor", NULL);
+                    return 400;
+                }
+                skip = (size_t)k;
+            }
+        }
+        int full = !strcmp(level, "full");
+        if (full && !c->fresh) {
+            gz_api_err_set(err, "fresh_sign_in_needed", NULL, NULL);
+            return 403;
+        }
+        const gz_sc_vault_t *v = gzp_wallet_vault_now();
+        if (!v) {
+            gz_api_err_set(err, "wallet_locked", NULL, NULL);
+            return 423;
+        }
+        char **lines = NULL;
+        size_t n = 0;
+        int more = 0;
+        gzd_read_stats_t st;
+        memset(&st, 0, sizeof st);
+        if (gzpd_read_lines(v, full, comp, type, skip, limit, &lines, &n, &more, &st) != 0) {
+            gz_api_err_set(err, "diagnostics_unreadable", NULL, NULL);
+            return 500;
+        }
+        gz_jw_obj(w);
+        gz_jw_kstr(w, "level", full ? "full" : "redacted");
+        gz_jw_key(w, "entries");
+        gz_jw_arr(w);
+        for (size_t i = 0; i < n; i++) gz_jw_raw(w, lines[i]);
+        gz_jw_end_arr(w);
+        if (more) {
+            char cur[24];
+            snprintf(cur, sizeof cur, "%zu", skip + n);
+            gz_jw_kstr(w, "next_cursor", cur);
+        } else {
+            gz_jw_knull(w, "next_cursor");
+        }
+        gz_jw_kint(w, "entries_invalid", (int64_t)st.entries_invalid);
+        gz_jw_kint(w, "segments_unreadable", (int64_t)st.segments_unreadable);
+        gz_jw_end_obj(w);
+        gzpd_free_lines(lines, n);
         return 200;
     }
     case GZ_API_C_CONNECTIONS_GET: {

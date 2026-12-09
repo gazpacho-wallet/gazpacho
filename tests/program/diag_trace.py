@@ -41,7 +41,10 @@ validated) are compared:
      (until_restart: on, person, writing with the unlock's key) and off
      again; an unknown mode is refused; the run's trace goes from
      program.start and diag.mode (on, person) to diag.mode (off, person),
-     with nothing after it and nothing from before it;
+     with nothing after it and nothing from before it; while on, GET
+     /api/v1/diagnostics/entries answers newest first, redacted by default
+     (no dates), full on the socket, paged by its cursor and filtered by type
+     and component;
  10. DG-T22 in part: for the host's run, and for a further host run that
      restores from a backup (--test-restore-from: staging, the import and the
      restore mark), every call the two posix tables received while the trace
@@ -503,6 +506,36 @@ def main():
               "switch: writing with the key of the unlock made before it was on (%s)" % gw.get("state"))
         check(sp.wait_for(r"Diagnostic mode is on") is not None and os.path.isdir(os.path.join(sdir, "diag")),
               "switch: the writer started, diag/ made")
+        # 20.5 reading: newest first, paged, filtered; redacted unless level=full.
+        time.sleep(1.0)
+        ce, er = socket_call(sdir, runtime, "GET", "/diagnostics/entries?limit=200")
+        ents = er.get("entries") or []
+        seqs = [e.get("seq") for e in ents]
+        check(ce == 200 and er.get("level") == "redacted" and len(ents) >= 2 and seqs == sorted(seqs, reverse=True) and
+              [e["type"] for e in ents][-2:] == ["diag.mode", "program.start"] and er.get("entries_invalid") == 0,
+              "entries: redacted by default, newest first (%s %d entries, seqs %s)" % (ce, len(ents), seqs[:5]))
+        check(all(e.get("t_ms", 0) < 10 ** 10 for e in ents),
+              "entries: redacted wall times are relative, not dates (%s)" % [e.get("t_ms") for e in ents[:3]])
+        cf, ef = socket_call(sdir, runtime, "GET", "/diagnostics/entries?level=full&limit=200")
+        fents = ef.get("entries") or []
+        check(cf == 200 and ef.get("level") == "full" and [e["seq"] for e in fents] == seqs and
+              all(e.get("t_ms", 0) > 10 ** 12 for e in fents),
+              "entries: level=full on the socket (a bearer), the same entries with their times")
+        c1, e1 = socket_call(sdir, runtime, "GET", "/diagnostics/entries?limit=1")
+        c2, e2 = socket_call(sdir, runtime, "GET", "/diagnostics/entries?limit=1&cursor=%s" % e1.get("next_cursor"))
+        check(c1 == 200 and c2 == 200 and len(e1.get("entries", [])) == 1 and e1.get("next_cursor") == "1" and
+              len(e2.get("entries", [])) == 1 and seqs[:2] == [e1["entries"][0]["seq"], e2["entries"][0]["seq"]],
+              "entries: paged by the cursor, one at a time, newest first")
+        ct, et = socket_call(sdir, runtime, "GET", "/diagnostics/entries?type=diag.mode&limit=200")
+        check(ct == 200 and et.get("entries") and all(e["type"] == "diag.mode" for e in et["entries"]) and
+              len(et["entries"]) == len([e for e in ents if e["type"] == "diag.mode"]),
+              "entries: filtered by type (%d)" % len(et.get("entries") or []))
+        cc, ec = socket_call(sdir, runtime, "GET", "/diagnostics/entries?component=program&limit=200")
+        check(cc == 200 and ec.get("entries") and all(e["c"] == "program" for e in ec["entries"]),
+              "entries: filtered by component")
+        cu, _ = socket_call(sdir, runtime, "GET", "/diagnostics/entries?component=nothing")
+        check(cu == 400, "entries: an unknown component is refused (%s)" % cu)
+
         codeb, gb = socket_call(sdir, runtime, "PATCH", "/settings/diagnostics", {"mode": "sometimes"})
         check(codeb == 400 and gb.get("error", {}).get("code", gb.get("code")) == "bad_value",
               "switch: an unknown mode is refused (%s %s)" % (codeb, gb))

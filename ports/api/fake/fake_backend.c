@@ -1672,6 +1672,16 @@ static int call_inner(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *er
         gz_jw_end_obj(w);
         break;
     }
+    case GZ_API_C_DIAG_ENTRIES:
+        /* the fake keeps no trace */
+        gz_jw_obj(w);
+        gz_jw_kstr(w, "level", "redacted");
+        gz_jw_kraw(w, "entries", "[]");
+        gz_jw_knull(w, "next_cursor");
+        gz_jw_kint(w, "entries_invalid", 0);
+        gz_jw_kint(w, "segments_unreadable", 0);
+        gz_jw_end_obj(w);
+        break;
     case GZ_API_C_DIAG_SETTINGS_GET:
     case GZ_API_C_DIAG_SETTINGS_PATCH: {
         /* 20.5: the fake keeps the mode only; until restart, never timed. */

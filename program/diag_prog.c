@@ -8,7 +8,9 @@
 #include "diag.h"
 #include "gz_storage_crypto.h"
 
+#include <openssl/crypto.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static struct {
@@ -244,6 +246,110 @@ void gzpd_settings(gzpd_settings_t *o)
              : st == GZD_STATE_HOLDING ? "holding_until_unlock" : "writing";
     o->used_bytes = P.data_dir ? gzd_space_used(P.data_dir, NULL) : 0;
     o->dropped = gzd_dropped();
+}
+
+typedef struct {
+    int comp, type;       /* -1: any */
+    size_t keep, n, head; /* a ring of the newest `keep` matching entries */
+    gzd_entry_t *ring;
+    uint64_t matched;
+} collect_t;
+
+static int collect_cb(void *ctx, const gzd_entry_t *e)
+{
+    collect_t *c = ctx;
+    if (c->type >= 0 && e->type != c->type)
+        return 0;
+    if (c->comp >= 0 && (e->type >= GZD_T__COUNT || gzd_types[e->type].component != c->comp))
+        return 0;
+    c->matched++;
+    c->ring[c->head] = *e;
+    c->head = (c->head + 1) % c->keep;
+    if (c->n < c->keep)
+        c->n++;
+    return 0;
+}
+
+int gzpd_read_lines(const gz_sc_vault_t *v, int full, const char *component, const char *type, size_t skip,
+                    size_t limit, char ***lines, size_t *n, int *more, gzd_read_stats_t *st)
+{
+    collect_t c;
+    memset(&c, 0, sizeof c);
+    *lines = NULL;
+    *n = 0;
+    *more = 0;
+    c.comp = c.type = -1;
+    if (component && (c.comp = gzd_enum_index(gzd_component_names, component, strlen(component))) < 0)
+        return 0; /* nothing matches an unknown name */
+    if (type) {
+        int t;
+        for (t = 0; t < GZD_T__COUNT && strcmp(gzd_types[t].name, type); t++)
+            ;
+        if (t == GZD_T__COUNT)
+            return 0;
+        c.type = t;
+    }
+    if (!v || !P.data_dir || !limit)
+        return -1;
+    c.keep = skip + limit;
+    c.ring = calloc(c.keep, sizeof *c.ring);
+    uint8_t *dsk = gz_sc_salloc(32), dpk[32], chain[32], vault_id[16];
+    if (!c.ring || !dsk || gz_sc_diag_keypair(v, dsk, dpk) != GZ_SC_OK) {
+        free(c.ring);
+        gz_sc_sfree(dsk);
+        return -1;
+    }
+    gz_sc_vault_ids(v, chain, vault_id);
+    int rc = gzd_read(P.data_dir, chain, vault_id, dsk, collect_cb, &c, st);
+    gz_sc_sfree(dsk);
+    if (rc != 0) {
+        free(c.ring);
+        return -1;
+    }
+    gzd_redact_t r, *rp = NULL;
+    if (!full) {
+        memset(&r, 0, sizeof r);
+        gz_sc_random(r.key, sizeof r.key); /* one export key per answer: pseudonyms differ across answers */
+        if (c.n) {
+            r.have_time = 1;
+            r.first_t_ms = c.ring[(c.head + c.keep - c.n) % c.keep].t_ms; /* the oldest kept */
+        }
+        rp = &r;
+    }
+    size_t avail = c.n > skip ? c.n - skip : 0, out = 0;
+    char **ls = calloc(avail ? avail : 1, sizeof *ls);
+    char *buf = malloc(GZD_ENTRY_MAX * 4 + 1);
+    if (!ls || !buf) {
+        free(ls);
+        free(buf);
+        free(c.ring);
+        return -1;
+    }
+    /* Newest first: the entry `skip` places before the newest, going back. */
+    for (size_t i = 0; i < avail; i++) {
+        size_t idx = (c.head + c.keep - 1 - skip - i) % c.keep;
+        size_t len = gzd_format(&c.ring[idx], rp, buf, GZD_ENTRY_MAX * 4);
+        if (!len || !(ls[out] = malloc(len + 1)))
+            continue;
+        memcpy(ls[out], buf, len);
+        ls[out][len] = 0;
+        out++;
+    }
+    if (rp)
+        OPENSSL_cleanse(r.key, sizeof r.key);
+    free(buf);
+    free(c.ring);
+    *lines = ls;
+    *n = out;
+    *more = c.matched > (uint64_t)(skip + limit);
+    return 0;
+}
+
+void gzpd_free_lines(char **lines, size_t n)
+{
+    for (size_t i = 0; lines && i < n; i++)
+        free(lines[i]);
+    free(lines);
 }
 
 int gzpd_program_timed(void) { return P.on && P.until_mono != 0; }
