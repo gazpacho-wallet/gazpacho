@@ -6,6 +6,15 @@ Conventions (integers, `point`, `sig`, `TH`) are those of `messages.md` section 
 
 **Re-import of SuperScalar `50f7fa13` (2026-11-16).** Tree transactions are version 3 (TRUC), and each pays the tree fee rate for its own exact signed size instead of one fee for every transaction. Section 4.2's fee and funding rules, its build table and T7 changed with it; T1 to T6 did not.
 
+## Changes, 2026-12-08: the exit-fee rate R, the member's floor and the exit cost (DESIGN-2-BUILD S3)
+
+**Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** Not itself reviewed. **A marked, dated exception to the frozen proto specs (2026-12-08):** the owner keeps `spec/` as the proto specs while a new set is written; whether design 2's edits go here or only into the new set is open (`docs/design-2026-12/DESIGN-2-BUILD.md` D2B-19), and this pass follows the note's recommendation to edit `spec/`, which governs the code, and carry each edit into the new set.
+
+| Change | Where | DESIGN-2-BUILD |
+|---|---|---|
+| Term 32 named the exit-fee rate R: it binds the tree, the payouts, the distribution transaction and every host commitment; default 100 sat/kvB; one pre-signed rate per transaction | 4.4 | TM-1 |
+| Three member conditions: `min_tree_feerate` (the floor on R), `planning_feerate` (r for the cost shown), `max_exit_cost`; a lobby below the floor or above the cost does not fit | 9 | TM-2, TM-4 |
+
 ## Changes in draft 3 (2026-12-03): the signing checks
 
 Not itself reviewed.
@@ -210,6 +219,8 @@ The member's app still builds the real tree at signing and checks every leaf (`s
 
 **The rate.** Term 32, `tree_feerate`, is the host's choice, from 100 (0.1 sat/vB, Bitcoin Core's relay floor from 29.1) to 1,000,000. At or above a server's floor, a tree transaction is accepted alone, without a fee package (`exit.md` 5.9).
 
+**The exit-fee rate R** (S3, 2026-12-08; owner, register row 193: R is a lobby term with a default, and a member may require a floor). Term 32 is called **the exit-fee rate R** in prose. It binds every pre-signed transaction of the factory: the tree transactions, the payouts and the distribution transaction (each pays ⌈R × its own signed size / 1000⌉, `safety-rule.md` C8), and, through `channel.md` CN-15 (`commit_feerate` ≥ R), every host commitment. Default 100 sat/kvB (0.1 sat/vB). **One pre-signed rate per transaction, no ladders** (owner decision 3, 2026-12-03): no transaction is signed at several rates. Above R, whoever wants a transaction confirmed pays by a child: the host before E, the payee from E (`exit.md` 5.1, 5.10). A member may require a floor on R and a ceiling on its worst-case exit cost (section 9).
+
 **The payout reserve (design 2).** Each payout pays its own fee at the tree rate and a 240-sat anchor from the output it spends. For a rate r in sat/kvB:
 
 ```
@@ -301,6 +312,16 @@ Each lobby is shown in one of three classes:
 | **Does not fit** | A fixed term, or a current value, is outside the member's limits | Never readies |
 
 At the freeze, a "fits only now" lobby whose frozen values fit becomes, in effect, "fits": the values can no longer move.
+
+**The exit-fee rate and the exit cost** (S3, 2026-12-08; register row 193; `docs/design-2026-12/DESIGN-2-BUILD.md` TM-2, TM-4). Three conditions, each the member's own:
+
+| Condition | Unit | Default | Rule |
+|---|---|---|---|
+| `min_tree_feerate` | sat/kvB | 100 | The member's floor on R (term 32). Terms whose R is below `max(100, min_tree_feerate)` **do not fit** (the class below): the member never readies in that lobby. At signing, a proposal below it is refused (reason 9, `safety-rule.md` C8 tree fee rate row) |
+| `planning_feerate` | sat/kvB | 10,000 (10 sat/vB) | The rate r at which the wallet computes the worst-case exit cost before joining (`exit.md` 5.10). It decides nothing on chain |
+| `max_exit_cost` | sat | none | Terms whose worst-case exit cost at `planning_feerate`, `max(C_E, C_leave)` of `exit.md` 5.10 with no pin, exceeds it **do not fit**: the member never readies in that lobby. With none, nothing is refused for cost, and the cost is still shown |
+
+Term 32 is a fixed term, so these compare with its one value. They are not sent to the host (as every condition but `min_members`).
 
 **At signing** the member's app checks the real tree it built from the outer rules, the frozen values and the proposal's parameters against its conditions and the safe-to-sign rule (`safety-rule.md` C8). Fees taken later (joining fee, per-payment fees) are checked at the moment they are taken against the frozen values. Nothing said in the lobby replaces those checks (`LOBBY.md`, "What protects a member", point 2).
 
