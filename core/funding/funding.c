@@ -722,12 +722,14 @@ static int plan_ok(gz_fund_factory_t *x, const gz_outpoint_t *must)
             if (i != 0) return 0;   /* output 0, as the signer's adopt checks (review B, M-3) */
         }
     }
-    /* Exactly two outputs: the factory's and the wallet's change, which H16's
-     * child spends; nothing unknown (review A of PR 56, M2). */
-    if (!found || info.n_out != 2) return 0;
+    /* The factory's output alone, or with the wallet's change, the host's
+     * speed-up handle that H16's child spends (owner decision 17c: a funding
+     * with no change is a host's choice); nothing unknown (review A of PR 56,
+     * M2). */
+    if (!found || info.n_out > 2) return 0;
     /* the change, output 1, is the wallet's P2TR (review of PR 80, L-1) */
-    if (!gz_tx_output(x->tx, x->tx_len, &info, 1, &amt, &scr, &slen) || slen != 34 || scr[0] != 0x51 ||
-        scr[1] != 0x20)
+    if (info.n_out == 2 && (!gz_tx_output(x->tx, x->tx_len, &info, 1, &amt, &scr, &slen) || slen != 34 ||
+                            scr[0] != 0x51 || scr[1] != 0x20))
         return 0;
     for (size_t i = 0; i < info.n_in; i++) {
         const uint8_t *op;

@@ -165,6 +165,11 @@ int gzp_chain_take(gzp_chain_t *c, gz_event_t *ev);
  * (--check-chain). Through the lookup client, so it may run while the worker
  * runs; call it from the loop's thread only. */
 int gzp_chain_show_outputs(gzp_chain_t *c, const uint8_t *script, size_t len);
+/* The servers' current minimum fee (gz_chain_mempool_min; Slice 1.5 P9), each
+ * asked on the loop's own client: *sat_per_kvb the higher of the answers (0:
+ * none), and how many servers answered. `ctx` is the gzp_chain_t, as the wallet
+ * port's hook (wport.h, mempool_min) takes it. Loop thread only. */
+int gzp_chain_mempool_min(void *ctx, uint64_t *sat_per_kvb);
 
 /* A restart from storage: the worker forgets the old incarnation (its
  * watches, requests and events), and so does the backlog. */
