@@ -28,3 +28,8 @@ add_test(NAME tower_packaging
   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/packaging.sh $<TARGET_FILE:gazpacho-tower>
           ${CMAKE_SOURCE_DIR}/program/tower/deploy ${CMAKE_CURRENT_BINARY_DIR}/packaging)
 set_tests_properties(tower_packaging PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
+
+# rev2nd184 (scratch): failing tests for the review's findings.
+add_executable(test_rev2nd184 test_rev2nd184.c)
+target_link_libraries(test_rev2nd184 PRIVATE gazpacho_tower_store)
+add_test(NAME rev2nd184 COMMAND test_rev2nd184)
