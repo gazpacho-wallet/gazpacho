@@ -72,9 +72,10 @@ const char *gzpd_data_dir(void);
 enum { GZPD_EXPORT_OK, GZPD_EXPORT_BUSY, GZPD_EXPORT_TOO_LARGE, GZPD_EXPORT_EMPTY, GZPD_EXPORT_FAILED };
 #define GZPD_EXPORT_CAP (64u * 1024u * 1024u) /* bytes of the file, at most (12.4) */
 #define GZPD_EXPORT_KEEP_MS (10u * 60u * 1000u)
-/* Builds an export in memory now. from_ms/to_ms 0: no bound. component NULL:
- * any. id_out gets its id ("exp_" and 16 hex). Returns GZPD_EXPORT_*. */
-int gzpd_export_make(const gz_sc_vault_t *v, int full, const char *component, uint64_t from_ms, uint64_t to_ms,
+/* Builds an export in memory now, of the entries flt lets through (NULL:
+ * all; as for gzpd_read_lines but the type). id_out gets its id ("exp_" and
+ * 16 hex). Returns GZPD_EXPORT_*. */
+int gzpd_export_make(const gz_sc_vault_t *v, int full, const gzpd_filter_t *flt,
                      uint64_t now_mono, char id_out[24]);
 /* 0 and the facts of a kept export, or -1 (none, or expired and wiped). */
 int gzpd_export_info(const char *id, uint64_t now_mono, int *full, uint64_t *entries, uint64_t *bytes);

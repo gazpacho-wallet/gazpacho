@@ -161,16 +161,16 @@ int main(void)
     uint64_t entries, bytes;
 
     /* keep: 10 minutes exactly, then gone; busy while kept */
-    CHECK(gzpd_export_make(v, 0, NULL, 0, 0, T, id) == GZPD_EXPORT_OK);
+    CHECK(gzpd_export_make(v, 0, NULL, T, id) == GZPD_EXPORT_OK);
     CHECK(gzpd_export_info(id, T, &full, &entries, &bytes) == 0 && !full && entries >= 17 && bytes > 0);
-    CHECK(gzpd_export_make(v, 0, NULL, 0, 0, T + 1, id2) == GZPD_EXPORT_BUSY);
+    CHECK(gzpd_export_make(v, 0, NULL, T + 1, id2) == GZPD_EXPORT_BUSY);
     CHECK(gzpd_export_info(id, T + GZPD_EXPORT_KEEP_MS - 1, &full, &entries, &bytes) == 0);
     CHECK(gzpd_export_info(id, T + GZPD_EXPORT_KEEP_MS, &full, &entries, &bytes) == -1);
     CHECK(gzpd_export_take(id, T + GZPD_EXPORT_KEEP_MS, take, NULL) == -1);
 
     /* one download, then gone; the redacted file's contents */
     T += GZPD_EXPORT_KEEP_MS + 1;
-    CHECK(gzpd_export_make(v, 0, NULL, 0, 0, T, id) == GZPD_EXPORT_OK);
+    CHECK(gzpd_export_make(v, 0, NULL, T, id) == GZPD_EXPORT_OK);
     CHECK(gzpd_export_take(id, T, take, NULL) == 0);
     CHECK(file_text && file_n > 0);
     CHECK(gzpd_export_take(id, T, take, NULL) == -1);
@@ -244,10 +244,40 @@ int main(void)
         CHECK(filtered(v, 8, -1, -1, 0, next - 1, NULL) == 0);
         CHECK(filtered(v, -1, -1, -1, 0, next - 1, NULL) == all - 2);
         CHECK(filtered(v, -1, -1, -1, next, next + 999, NULL) == 2);
+
+        /* the export takes the same id filters: factory 7 gives its three entries and nothing
+         * else, and the manifest names the filter */
+        gzpd_filter_t ef;
+        gzpd_filter_any(&ef);
+        ef.factory = 7;
+        CHECK(gzpd_export_make(v, 0, &ef, T, id) == GZPD_EXPORT_OK);
+        CHECK(gzpd_export_info(id, T, &full, &entries, &bytes) == 0 && entries == 3);
+        CHECK(gzpd_export_take(id, T, take, NULL) == 0);
+        size_t lines = 0, f7 = 0;
+        for (char *p = file_text; p && *p;) {
+            char *e = strchr(p, '\n');
+            if (e)
+                *e = 0;
+            if (lines == 0)
+                CHECK(strstr(p, "\"filters\":{\"component\":null,\"factory\":7,\"lobby\":null,\"channel\":null}") != NULL);
+            else if (strstr(p, "\"factory\":7,") && strstr(p, "\"type\":\"program.counters\""))
+                f7++;
+            lines++;
+            p = e ? e + 1 : p + strlen(p);
+        }
+        CHECK(lines == 4 && f7 == 3);
+        /* lobby 3 and channel 9 together: entry 4 alone */
+        gzpd_filter_any(&ef);
+        ef.lobby = 3;
+        ef.channel = 9;
+        CHECK(gzpd_export_make(v, 0, &ef, T, id) == GZPD_EXPORT_OK);
+        CHECK(gzpd_export_info(id, T, &full, &entries, &bytes) == 0 && entries == 1);
+        CHECK(gzpd_export_take(id, T, take, NULL) == 0);
+        CHECK(file_text && strstr(file_text, "\"factory\":null,\"lobby\":3,\"channel\":9}") != NULL);
     }
 
     /* lock: the kept export wiped; a stop too (at the end) */
-    CHECK(gzpd_export_make(v, 0, NULL, 0, 0, T, id) == GZPD_EXPORT_OK);
+    CHECK(gzpd_export_make(v, 0, NULL, T, id) == GZPD_EXPORT_OK);
     gzpd_program_locked();
     CHECK(gzpd_export_info(id, T, &full, &entries, &bytes) == -1);
     gzpd_program_unlocked(v, 1);
@@ -256,11 +286,11 @@ int main(void)
     /* cap: before work by the segments' size, and while building by the
      * file's; nothing kept either way */
     gzpd_test_export_cap(1, 0);
-    CHECK(gzpd_export_make(v, 0, NULL, 0, 0, T, id) == GZPD_EXPORT_TOO_LARGE);
+    CHECK(gzpd_export_make(v, 0, NULL, T, id) == GZPD_EXPORT_TOO_LARGE);
     gzpd_test_export_cap(UINT64_C(1) << 40, 64);
-    CHECK(gzpd_export_make(v, 0, NULL, 0, 0, T, id) == GZPD_EXPORT_TOO_LARGE);
+    CHECK(gzpd_export_make(v, 0, NULL, T, id) == GZPD_EXPORT_TOO_LARGE);
     gzpd_test_export_cap(0, 0);
-    CHECK(gzpd_export_make(v, 0, NULL, 0, 0, T, id) == GZPD_EXPORT_OK); /* nothing was kept by the refusals */
+    CHECK(gzpd_export_make(v, 0, NULL, T, id) == GZPD_EXPORT_OK); /* nothing was kept by the refusals */
 
     /* chain: max, then truncated; one correlation, in seq order */
     char **lines = NULL, run[33];

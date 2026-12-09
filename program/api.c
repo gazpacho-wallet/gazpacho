@@ -464,10 +464,45 @@ static int call(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *err, int
             return 423;
         }
         /* from and to are seconds (20.5) */
-        uint64_t from_ms = fr && fr->type == GZ_JSON_INT && fr->i > 0 ? (uint64_t)fr->i * 1000u : 0;
-        uint64_t to_ms = to && to->type == GZ_JSON_INT && to->i > 0 ? (uint64_t)to->i * 1000u + 999u : 0;
+        gzpd_filter_t ef;
+        gzpd_filter_any(&ef);
+        ef.component = comp;
+        ef.from_ms = fr && fr->type == GZ_JSON_INT && fr->i > 0 ? (uint64_t)fr->i * 1000u : 0;
+        ef.to_ms = to && to->type == GZ_JSON_INT && to->i > 0 ? (uint64_t)to->i * 1000u + 999u : 0;
+        if (ef.from_ms && ef.to_ms && ef.from_ms > ef.to_ms) {
+            gz_api_err_set(err, "bad_value", "/to", NULL);
+            return 400;
+        }
+        /* filters.factory, .lobby, .channel: the trace's local number, as a number or as
+         * text (alone or after its own prefix), as for the entries */
+        static const char *const IDN[3] = {"factory", "lobby", "channel"};
+        static const char *const IDF[3] = {"/filters/factory", "/filters/lobby", "/filters/channel"};
+        int64_t *idp[3] = {&ef.factory, &ef.lobby, &ef.channel};
+        for (int k = 0; flt && flt->type == GZ_JSON_OBJ && k < 3; k++) {
+            const gz_json *x = gz_json_get(flt, IDN[k]);
+            if (!x || x->type == GZ_JSON_NULL) continue;
+            int ok = 0;
+            if (x->type == GZ_JSON_INT && x->i >= 0) {
+                *idp[k] = x->i;
+                ok = 1;
+            } else if (x->type == GZ_JSON_STR) {
+                const char *p = x->s;
+                if ((k == 0 && !strncmp(p, "fac_", 4)) || (k == 1 && !strncmp(p, "lob_", 4))) p += 4;
+                char *end;
+                errno = 0;
+                unsigned long long n = strtoull(p, &end, 10);
+                if (*p >= '0' && *p <= '9' && !*end && !errno && n <= INT64_MAX) {
+                    *idp[k] = (int64_t)n;
+                    ok = 1;
+                }
+            }
+            if (!ok) {
+                gz_api_err_set(err, "bad_value", IDF[k], NULL);
+                return 400;
+            }
+        }
         char id[24];
-        int rc = gzpd_export_make(v, full, comp, from_ms, to_ms, gzp_mono_ms(), id);
+        int rc = gzpd_export_make(v, full, &ef, gzp_mono_ms(), id);
         if (rc == GZPD_EXPORT_BUSY) {
             gz_api_err_set(err, "export_busy", NULL, NULL);
             return 429;

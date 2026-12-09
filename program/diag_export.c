@@ -147,6 +147,7 @@ static int gzip_stored(const uint8_t *in, size_t n, gbuf_t *out)
 typedef struct {
     gzd_redact_t r;
     int full, comp;
+    int64_t ids[3]; /* factory, lobby, channel; -1: any */
     uint64_t from_ms, to_ms;
     gbuf_t body;
     uint64_t entries, first_ms, last_ms;
@@ -172,6 +173,9 @@ static int make_cb(void *ctx, const gzd_entry_t *e)
         return 0;
     if ((m->from_ms && e->t_ms < m->from_ms) || (m->to_ms && e->t_ms > m->to_ms))
         return 0;
+    for (int i = 0; i < 3; i++)
+        if (m->ids[i] >= 0 && e->ids[i] != m->ids[i])
+            return 0;
     if (!m->entries) {
         m->r.have_time = 1;
         m->r.first_t_ms = e->t_ms;
@@ -189,9 +193,14 @@ static int make_cb(void *ctx, const gzd_entry_t *e)
     return 0;
 }
 
-int gzpd_export_make(const gz_sc_vault_t *v, int full, const char *component, uint64_t from_ms, uint64_t to_ms,
-                     uint64_t now_mono, char id_out[24])
+int gzpd_export_make(const gz_sc_vault_t *v, int full, const gzpd_filter_t *flt, uint64_t now_mono, char id_out[24])
 {
+    gzpd_filter_t any;
+    if (!flt) {
+        gzpd_filter_any(&any);
+        flt = &any;
+    }
+    const char *component = flt->component;
     const char *dir = gzpd_data_dir();
     expire(now_mono);
     for (int i = 0; i < SLOTS; i++)
@@ -206,8 +215,11 @@ int gzpd_export_make(const gz_sc_vault_t *v, int full, const char *component, ui
     memset(&m, 0, sizeof m);
     m.full = full;
     m.comp = -1;
-    m.from_ms = from_ms;
-    m.to_ms = to_ms;
+    m.from_ms = flt->from_ms;
+    m.to_ms = flt->to_ms;
+    m.ids[0] = flt->factory;
+    m.ids[1] = flt->lobby;
+    m.ids[2] = flt->channel;
     if (component && (m.comp = gzd_enum_index(gzd_component_names, component, strlen(component))) < 0)
         return GZPD_EXPORT_EMPTY;
     if (gz_sc_random(m.r.key, sizeof m.r.key) != GZ_SC_OK)
@@ -236,7 +248,14 @@ int gzpd_export_make(const gz_sc_vault_t *v, int full, const char *component, ui
     if (rc == GZPD_EXPORT_OK) {
         /* The manifest (12.3): redacted, the range as a duration and a UTC
          * date only; full, the exact start and end. */
-        char man[1536], date[32], stamp[32], common[512];
+        char man[1536], date[32], stamp[32], common[512], idf[160], one[3][32];
+        for (int i = 0; i < 3; i++) {
+            if (m.ids[i] >= 0)
+                snprintf(one[i], sizeof one[i], "%lld", (long long)m.ids[i]);
+            else
+                snprintf(one[i], sizeof one[i], "null");
+        }
+        snprintf(idf, sizeof idf, "\"factory\":%s,\"lobby\":%s,\"channel\":%s", one[0], one[1], one[2]);
         time_t now = (time_t)(gzp_wall_ms() / 1000u);
         struct tm tm;
         gmtime_r(&now, &tm);
@@ -248,22 +267,22 @@ int gzpd_export_make(const gz_sc_vault_t *v, int full, const char *component, ui
         else if (full)
             n = snprintf(man, sizeof man,
                          "{\"manifest\":1,\"schema\":1,\"level\":\"full\",\"program\":\"0.1.0\",%s,\"diag_default_on\":%s,"
-                         "\"os\":\"%s\",\"from_ms\":%llu,\"to_ms\":%llu,\"duration_ms\":%llu,\"component\":%s%s%s,"
+                         "\"os\":\"%s\",\"from_ms\":%llu,\"to_ms\":%llu,\"duration_ms\":%llu,\"filters\":{\"component\":%s%s%s,%s},"
                          "\"entries\":%llu,\"dropped\":%llu,\"segments_unreadable\":%llu,\"entries_invalid\":%llu}\n",
                          common, gzp_diag_build_default() ? "true" : "false", "linux", (unsigned long long)m.first_ms,
                          (unsigned long long)m.last_ms, (unsigned long long)(m.last_ms - m.first_ms),
-                         component ? "\"" : "", component ? component : "null", component ? "\"" : "",
+                         component ? "\"" : "", component ? component : "null", component ? "\"" : "", idf,
                          (unsigned long long)m.entries, (unsigned long long)gzd_dropped(),
                          (unsigned long long)st.segments_unreadable, (unsigned long long)st.entries_invalid);
         else
             n = snprintf(man, sizeof man,
                          "{\"manifest\":1,\"schema\":1,\"level\":\"redacted\",\"program\":\"0.1.0\",%s,"
                          "\"diag_default_on\":%s,\"os\":\"%s\",\"date\":\"%s\",\"duration_ms\":%llu,"
-                         "\"component\":%s%s%s,\"entries\":%llu,\"dropped\":%llu,\"segments_unreadable\":%llu,"
+                         "\"filters\":{\"component\":%s%s%s,%s},\"entries\":%llu,\"dropped\":%llu,\"segments_unreadable\":%llu,"
                          "\"entries_invalid\":%llu}\n",
                          common, gzp_diag_build_default() ? "true" : "false", "linux", date,
                          (unsigned long long)(m.last_ms - m.first_ms), component ? "\"" : "",
-                         component ? component : "null", component ? "\"" : "", (unsigned long long)m.entries,
+                         component ? component : "null", component ? "\"" : "", idf, (unsigned long long)m.entries,
                          (unsigned long long)gzd_dropped(), (unsigned long long)st.segments_unreadable,
                          (unsigned long long)st.entries_invalid);
         gbuf_t plain;

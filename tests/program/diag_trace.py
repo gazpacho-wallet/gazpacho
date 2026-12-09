@@ -821,6 +821,20 @@ def main():
         # that holds two runs: one value, one pseudonym within an export.
         tmp_before = {f for f in os.listdir("/tmp") if "diagnostics" in f or f.startswith("exp_")}
         files_before = tree_files(sdir, runtime)
+        # The export's id filters: bad values refused by field; a factory with no entries
+        # gives an empty export (the filter reached it), and nothing is kept either way.
+        for body, field in (({"factory": "lob_1"}, "/filters/factory"), ({"lobby": -1}, "/filters/lobby"),
+                            ({"channel": "ch_1"}, "/filters/channel"), ({"factory": "fac_"}, "/filters/factory"),
+                            ({"factory": "99999999999999999999"}, "/filters/factory")):
+            cbf, xbf = socket_call(sdir, runtime, "POST", "/diagnostics/exports",
+                                   {"level": "redacted", "filters": body})
+            check(cbf == 400 and xbf.get("code") == "bad_value" and xbf.get("field") == field,
+                  "export: filters %s refused at %s (%s %s)" % (body, field, cbf, xbf))
+        for fv in (999999, "fac_999999", "999999"):
+            cfe, xfe = socket_call(sdir, runtime, "POST", "/diagnostics/exports",
+                                   {"level": "redacted", "filters": {"factory": fv}})
+            check(cfe == 409 and xfe.get("code") == "diagnostics_empty",
+                  "export: a factory with no entries (%r) gives an empty export (%s %s)" % (fv, cfe, xfe))
         cx1, x1 = socket_call(sdir, runtime, "POST", "/diagnostics/exports", {"level": "redacted"})
         check(cx1 == 202 and str(x1.get("export_id", "")).startswith("exp_") and x1.get("state") == "ready",
               "export: a redacted export is made (%s %s)" % (cx1, x1))
