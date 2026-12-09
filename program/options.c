@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -359,6 +360,8 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         else if (!strcmp(a, "--test-pings")) { ok = num(val, 0, 20000, &v); o->test_pings = (int)v; }
         else if (!strcmp(a, "--test-idle-ms")) { ok = num(val, 1000, 86400000, &v); o->test_idle_ms = (int)v; }
         else if (!strcmp(a, "--test-drop-view")) { ok = num(val, 1, 255, &v); o->test_drop_view = (int)v; }
+        else if (!strcmp(a, "--test-secrets-out")) { ok = num(val, 3, 1023, &v); o->test_secrets_fd = (int)v; }
+        else if (!strcmp(a, "--test-diag-plant")) { o->test_diag_plant = 1; takes = 0; }
         else if (!strcmp(a, "--test-diag-limit-ms")) { ok = num(val, 1, 86400000, &v); o->test_diag_limit_ms = (int)v; }
         else if (!strcmp(a, "--test-ping-ms")) { ok = num(val, 1, 600000, &v); o->test_ping_ms = (int)v; }
         else if (!strcmp(a, "--test-crash-at-ping")) { ok = num(val, 1, 1000000, &v); o->test_crash_at_ping = (int)v; }
@@ -453,6 +456,22 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         fprintf(stderr, "gazpacho: unknown network %s (signet or testnet4)\n", o->network);
         return GZP_EXIT_USAGE;
     }
+#ifdef GZP_TEST_BUILD
+    /* The secret scan's descriptor (diagnostics 8.3, DG-T18): regtest only,
+     * and a pipe only, checked here, before any key file is read, anything is
+     * derived or the data folder is opened. */
+    if (o->test_secrets_fd) {
+        struct stat sst;
+        if (!o->test_regtest || strcmp(o->network, "regtest") != 0) {
+            fprintf(stderr, "gazpacho: --test-secrets-out is accepted on regtest only\n");
+            return GZP_EXIT_USAGE;
+        }
+        if (fstat(o->test_secrets_fd, &sst) != 0 || !S_ISFIFO(sst.st_mode)) {
+            fprintf(stderr, "gazpacho: --test-secrets-out takes a pipe only\n");
+            return GZP_EXIT_USAGE;
+        }
+    }
+#endif
     if (!o->data_dir || !o->role) {
         fprintf(stderr, "gazpacho: --data-dir and --role are required\n");
         gzp_usage();

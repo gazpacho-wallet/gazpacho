@@ -6,6 +6,7 @@
 #include "diag_file.h"
 
 #include "diag.h"
+#include "gzp.h"
 #include "gz_storage_crypto.h"
 
 #include <openssl/crypto.h>
@@ -158,6 +159,7 @@ void gzpd_program_unlocked(const gz_sc_vault_t *v, int ok)
     if (!dsk)
         return;
     if (gz_sc_diag_keypair(v, dsk, dpk) == GZ_SC_OK) {
+        GZP_SECRET("dsk", dsk, 32);
         gz_sc_vault_ids(v, chain, vault_id);
         memcpy(P.vault_id, vault_id, 16);
         memcpy(P.dpk, dpk, 32);
@@ -300,6 +302,7 @@ int gzpd_read_lines(const gz_sc_vault_t *v, int full, const char *component, con
         return -1;
     }
     gz_sc_vault_ids(v, chain, vault_id);
+    GZP_SECRET("dsk", dsk, 32);
     int rc = gzd_read(P.data_dir, chain, vault_id, dsk, collect_cb, &c, st);
     gz_sc_sfree(dsk);
     if (rc != 0) {
@@ -420,6 +423,25 @@ static int print_entry(void *ctx, const gzd_entry_t *e)
     return 0;
 }
 
+void gzpd_test_plant(void)
+{
+    /* The secret scan's planted controls (8.3): a fake secret, noted as a
+     * secret, written once whole as a 32-byte kind and once 8 bytes of it as
+     * a decimal u64. The scan must find both. */
+    uint8_t fake[32];
+    gzd_entry_t e;
+    gz_sc_random(fake, sizeof fake);
+    GZP_SECRET("planted", fake, sizeof fake);
+    if (gzd_begin(&e, GZD_T_TEST_PLANTED, (gzd_ref_t){0, 0})) {
+        uint64_t u = 0;
+        for (int i = 0; i < 8; i++)
+            u = u << 8 | fake[8 + i];
+        gzd_hash(&e, fake);
+        gzd_u64(&e, u);
+        gzd_end(&e);
+    }
+}
+
 int gzpd_test_dump(const gz_sc_vault_t *v, const char *data_dir)
 {
     uint8_t *dsk = gz_sc_salloc(32), dpk[32], chain[32], vault_id[16];
@@ -429,6 +451,7 @@ int gzpd_test_dump(const gz_sc_vault_t *v, const char *data_dir)
         return -1;
     }
     gz_sc_vault_ids(v, chain, vault_id);
+    GZP_SECRET("dsk", dsk, 32);
     int rc = gzd_read(data_dir, chain, vault_id, dsk, print_entry, NULL, &st);
     gz_sc_sfree(dsk);
     printf("diag-stats segments=%llu unreadable=%llu entries=%llu invalid=%llu\n", (unsigned long long)st.segments,

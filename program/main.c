@@ -280,6 +280,7 @@ static void reveal_check(const gzp_options_t *o)
     }
     n = (size_t)r;
     if (n && pw[n - 1] == 10) n--;
+    GZP_SECRET("passphrase", pw, n);
     memset(&job, 0, sizeof job);
     job.op = GZP_UNLOCK_OP_REVEAL;
     job.passphrase = pw;
@@ -338,6 +339,7 @@ static void check_forged(const gzp_options_t *o)
         size_t n = r > 0 ? (size_t)r : 0;
         if (fd >= 0) close(fd);
         if (n && pw[n - 1] == 10) n--;
+        GZP_SECRET("passphrase", pw, n);
         memset(&job, 0, sizeof job);
         job.op = GZP_UNLOCK_OP_CHECK;
         job.passphrase = pw;
@@ -444,6 +446,7 @@ static int wait_unlocked(const gzp_options_t *o)
         }
         n = (size_t)r;
         if (n && pw[n - 1] == 10) n--;
+        GZP_SECRET("passphrase", pw, n);
         memset(&job, 0, sizeof job);
         job.op = gzp_wallet_state(wallet) == GZP_WALLET_NONE ? GZP_UNLOCK_OP_CREATE : GZP_UNLOCK_OP_UNLOCK;
         job.passphrase = pw;
@@ -478,6 +481,16 @@ static int wait_unlocked(const gzp_options_t *o)
             (void)run_job(&job);
         }
         gz_sc_sfree(pw);
+#ifdef GZP_TEST_BUILD
+        if (job.words[0][0]) { /* the words of a set-up: one line, space-separated (8.3) */
+            char all[GZP_UNLOCK_WORDS * (GZP_UNLOCK_WORD_MAX + 1) + 1];
+            size_t at = 0;
+            for (int i = 0; i < GZP_UNLOCK_WORDS && job.words[i][0]; i++)
+                at += (size_t)snprintf(all + at, sizeof all - at, "%s%s", i ? " " : "", job.words[i]);
+            GZP_SECRET_STR("words", all);
+            OPENSSL_cleanse(all, sizeof all);
+        }
+#endif
         OPENSSL_cleanse(job.words, sizeof job.words);
         gzp_log("unlock op=%s status=%s wrong_in_row=%u attempts_left=%u retry_after_s=%u reason=%s",
                 job.op == GZP_UNLOCK_OP_CREATE              ? "create"
@@ -508,6 +521,7 @@ static int wait_unlocked(const gzp_options_t *o)
                 size_t n = r > 0 ? (size_t)r : 0;
                 if (fd >= 0) close(fd);
                 if (n && pw[n - 1] == 10) n--;
+                GZP_SECRET("passphrase", pw, n);
                 nanosleep(&d1, NULL);
                 memset(&bj, 0, sizeof bj);
                 bj.op = GZP_UNLOCK_OP_CHECK;
@@ -641,6 +655,9 @@ int main(int argc, char **argv)
         return 0;
     }
     if ((rc = gzp_options_parse(&opt, argc, argv)) != 0) return rc;
+#ifdef GZP_TEST_BUILD
+    gzp_secrets_open(opt.test_secrets_fd); /* checked a pipe on regtest by the parse (8.3) */
+#endif
     gzp_log_set_name(opt.name);
 #ifdef GZP_TEST_BUILD
     {
@@ -726,6 +743,9 @@ int main(int argc, char **argv)
     if (!opt.test_dump_journal && !opt.test_diag_dump)
         (void)gzpd_program_start(opt.diagnostics, opt.network, dir.dir, chain_hash, opt.role, gzp_wall_ms(),
                                  gzp_mono_ms());
+#ifdef GZP_TEST_BUILD
+    if (opt.test_diag_plant && !opt.test_dump_journal && !opt.test_diag_dump) gzpd_test_plant();
+#endif
 
     /* The folder lock is held; come up locked (storage 8.1). Nothing of the
      * journal is read, and nothing listens or connects, before the unlock. */

@@ -10,7 +10,7 @@
 # The release binary's symbols are checked (program_release_build, T12).
 
 set(GZP_SOURCES options.c datadir.c store_journal.c store_unlock.c keys.c net.c pchain.c notify.c executor.c testping.c
-                view.c api.c api_lobby.c api_calls.c wport.c sweep.c faults.c diag.c diag_types.c diag_exec.c diag_prog.c diag_file.c diag_net.c)
+                view.c api.c api_lobby.c api_calls.c wport.c sweep.c faults.c diag.c diag_types.c diag_exec.c diag_prog.c diag_file.c diag_net.c secrets_test.c)
 
 foreach(variant release test)
   if(variant STREQUAL "release")
@@ -150,6 +150,17 @@ if(Python3_Interpreter_FOUND)
   # step against the journal file; no key, passphrase or payload in it.
   add_test(NAME program_diag_trace
     COMMAND ${GZP_PY} ${GZP_T}/diag_trace.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/diag_trace)
+  # The secret scan (spec/diagnostics.md 8.3, DG-T2) and the secrets flag's
+  # guards (DG-T18): every secret a regtest host and member handled, in every
+  # encoding and 8-byte window, in no trace, output or raw folder; both
+  # planted controls found.
+  add_test(NAME program_diag_secrets
+    COMMAND ${GZP_PY} ${GZP_T}/diag_secrets.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/diag_secrets)
+  # DG-T6: the mode's overhead, per step and per journal append, within 5 %.
+  # Slow: it runs nightly on GitHub's runners, not per PR.
+  add_test(NAME program_diag_overhead
+    COMMAND ${GZP_PY} ${GZP_T}/diag_overhead.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/diag_overhead)
+  set_tests_properties(program_diag_overhead PROPERTIES TIMEOUT 1800 LABELS "slow")
   # T6: slow and silent clients hold only their own slots.
   add_test(NAME program_slow_peers
     COMMAND ${GZP_PY} ${GZP_T}/slow_peers.py $<TARGET_FILE:gazpacho-test> $<TARGET_FILE:gzp_silent_peer>

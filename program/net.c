@@ -38,6 +38,7 @@ int gzp_net_init(gzp_net_t *n, const secp256k1_context *secp, const uint8_t priv
     n->cfg.secp = secp;
     n->secp = secp;
     memcpy(n->cfg.static_key, priv, 32);
+    GZP_SECRET("transport_key", priv, 32);
     n->cfg.random = random;
     memcpy(n->cfg.chain, chain, 32);
     n->cfg.is_member = gz_conn_any_member; /* slice 1's host: transport.md rule 13 */
@@ -173,6 +174,7 @@ int gzp_net_key(const gzp_net_t *n, uint32_t epoch, uint32_t index, uint8_t sec[
         }
     }
     ok = secp256k1_ec_seckey_verify(n->secp, s) && secp256k1_ec_pubkey_create(n->secp, &pk, s);
+    if (ok) GZP_SECRET("private_key", s, 32); /* every private key derived (8.3), test build */
     if (ok && pub) ok = secp256k1_ec_pubkey_serialize(n->secp, pub, &len, &pk, SECP256K1_EC_COMPRESSED) && len == 33;
     if (ok && sec) memcpy(sec, s, 32);
     if (!ok && pub) memset(pub, 0, 33);

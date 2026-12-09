@@ -63,6 +63,7 @@ void gzpd_program_stop(int why, uint64_t now_mono);
 int gzpd_program_on(void);
 #ifdef GZP_TEST_BUILD
 /* --test-diag-dump: every entry, as "diag-entry <json>" lines. */
+void gzpd_test_plant(void);
 int gzpd_test_dump(const gz_sc_vault_t *v, const char *data_dir);
 #endif
 

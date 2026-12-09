@@ -1076,6 +1076,7 @@ int gzp_wallet_seed(gzp_wallet_t *w, uint8_t seed[64])
         OPENSSL_cleanse(seed, 64);
         return -2;
     }
+    GZP_SECRET("seed", seed, 64);
     return 0;
 }
 

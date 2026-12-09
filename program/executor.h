@@ -94,6 +94,9 @@ typedef struct {
     uint64_t delivered;      /* events given to the node (tests: --test-node-error-at) */
     int number;              /* 1 for the first incarnation of this process */
     uint64_t saves;          /* batches made durable this incarnation (tests: --test-crash-after-save) */
+#ifdef GZP_TEST_BUILD
+    uint64_t ov_steps, ov_step_us, ov_saves, ov_save_us; /* DG-T6: steps and appends, timed with their hooks */
+#endif
     uint64_t confirms;       /* confirmations taken this incarnation (tests: --test-crash-before-confirm) */
     char in[GZP_STDIN_MAX];  /* tests: --test-commands, a partial line from standard input */
     size_t in_len;

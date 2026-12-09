@@ -58,6 +58,7 @@ static void port_random(void *ctx, gz_random_purpose_t purpose, uint8_t *out, si
     (void)ctx;
     gzp_os_random(out, len);
     gzpd_random(gzpd_current, purpose == GZ_RANDOM_SECRET, len); /* B5: never the bytes */
+    if (purpose == GZ_RANDOM_SECRET) GZP_SECRET("random_secret", out, len); /* the secret scan (8.3), test build */
 }
 
 static uint64_t port_clock(void *ctx)
@@ -140,6 +141,7 @@ static int port_sign(void *ctx, int host, uint32_t epoch, uint32_t index, const 
     if (!host && index >= 0x80000000u) ok = 0;
     else if (host) ok = ex->opt->role == GZP_ROLE_HOST ? gzp_net_sign(ex->net, 0, GZP_NET_KEY_STATIC, msg, sig) : 0;
     else ok = gzp_net_sign(ex->net, epoch, index, msg, sig);
+    if (ok) GZP_SECRET("signature", sig, 64);
     gzpd_crypto(&ex->dg, 0, host ? 0 : 1, epoch, index, ok); /* B8: never the signature */
     return ok;
 }
@@ -186,6 +188,7 @@ static int port_secret(void *ctx, uint32_t epoch, uint32_t index, uint8_t sec32[
 {
     gzp_exec_t *ex = ctx;
     int ok = port_secret_inner(ex, epoch, index, sec32);
+    if (ok) GZP_SECRET("lobby_key", sec32, 32);
     gzpd_key(&ex->dg, GZD_KEY_SECRET, 1, epoch, index, ok); /* B7: never the key */
     return ok;
 }
@@ -231,6 +234,7 @@ static int port_host_secret(void *ctx, uint8_t sec32[32])
     gzp_exec_t *ex = ctx;
     gzp_keys_err_t e;
     int ok = ex->opt->role == GZP_ROLE_HOST ? gzp_keys_host(ex->keys, sec32, NULL, NULL, &e) : 0;
+    if (ok) GZP_SECRET("host_key", sec32, 32);
     gzpd_key(&ex->dg, GZD_KEY_HOST_SECRET, 0, 0, 0, ok);
     return ok;
 }
@@ -432,6 +436,10 @@ static void do_save(gzp_exec_t *ex, const gz_action_t *a)
         return;
     }
     gzpf_summary_end(GZPF_WITHIN_BATCH, gzpd_batch(&ex->dg, a, 1, gzpd_us() - t0)); /* B14 */
+#ifdef GZP_TEST_BUILD
+    ex->ov_saves++;
+    ex->ov_save_us += gzpd_us() - t0; /* DG-T6: the append, its sync and its hooks */
+#endif
     ex->saves++;
     for (i = 0; i < a->u.save.n_records; i++)
         if (a->u.save.records[i].type == GZ_RECORD_RESTORED) restored = 1;
@@ -774,6 +782,9 @@ static void deliver(gzp_exec_t *ex, const gz_event_t *ev)
     if (ev->kind == GZ_EVENT_USER_COMMAND)
         gate = keys_command_gate(ex, ev->u.user.bytes.data, ev->u.user.bytes.len, gscope);
     gz_action_list_reset(&ex->list);
+#ifdef GZP_TEST_BUILD
+    uint64_t ov_t0 = gzpd_us(); /* DG-T6: the step with its hooks */
+#endif
     gzpd_step_begin(&ex->dg, ev); /* B1: the one caller of gz_node_handle */
     st = gz_node_handle(ex->node, ev, &ex->list);
     ex->delivered++;
@@ -797,6 +808,10 @@ static void deliver(gzp_exec_t *ex, const gz_event_t *ev)
     }
 #endif
     gzpd_step_end(&ex->dg, st, &ex->list, gate, (unsigned)(st != GZ_OK ? gz_node_error_area(ex->node) : 0));
+#ifdef GZP_TEST_BUILD
+    ex->ov_steps++;
+    ex->ov_step_us += gzpd_us() - ov_t0;
+#endif
     ex->dg.root = (gzd_ref_t){0, 0};
     if (st != GZ_OK) {
         /* Fatal for the whole node (node.h, ERRORS): the list is as it was,
@@ -1471,6 +1486,11 @@ int gzp_exec_test_memory_zero(const gzp_exec_t *ex, int *node_zero, int *sign_ze
 
 void gzp_exec_close_storage(gzp_exec_t *ex)
 {
+#ifdef GZP_TEST_BUILD
+    /* DG-T6: the overhead test compares these with the mode off and on. */
+    gzp_log("diag-overhead steps=%llu step_us=%llu saves=%llu save_us=%llu", (unsigned long long)ex->ov_steps,
+            (unsigned long long)ex->ov_step_us, (unsigned long long)ex->ov_saves, (unsigned long long)ex->ov_save_us);
+#endif
     if (ex->store_open) ex->store.ops->close(ex->store.ctx);
     ex->store_open = 0;
 }
