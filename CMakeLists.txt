@@ -427,8 +427,7 @@ set(GZ_LOBBY_TREE_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/sha256.c ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/terms.c
   ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/shape.c ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/model.c
   ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/checks.c ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/exit.c
-  ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/payout.c
-  ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/gate.c)
+  ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/payout.c ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/gate.c)
 add_library(gazpacho_lobby STATIC ${GZ_LOBBY_SOURCES})
 set_target_properties(gazpacho_lobby PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 target_include_directories(gazpacho_lobby PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/core/lobby/include)

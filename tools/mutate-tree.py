@@ -23,8 +23,7 @@ import subprocess
 import sys
 import time
 
-TARGETS = ["test_tree_terms", "test_tree_exit", "test_tree_build", "test_tree_checks", "test_tree_d2", "test_tree_gate",
-           "tree_model_driver",
+TARGETS = ["test_tree_terms", "test_tree_exit", "test_tree_build", "test_tree_checks", "test_tree_d2", "test_tree_gate", "tree_model_driver",
            "fuzz_tree_terms", "fuzz_tree_tx", "gazpacho_tree"]
 
 

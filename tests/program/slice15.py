@@ -422,7 +422,7 @@ def main():
     try:
         blind = "--blind" in sys.argv[3:]
         s13(exe, work, rt, blind=blind)
-        if not blind:  # the blind run is S13's check of its checks only
+        if not blind:                    # the check of S13's checks runs S13 alone
             b1(exe, work, rt, 2, 4)
             b1(exe, work, rt, 3, int(os.environ.get("GZ_B1_DEPTH3_MEMBERS", "16")))
     finally:

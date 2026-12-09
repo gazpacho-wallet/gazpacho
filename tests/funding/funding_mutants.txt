@@ -45,7 +45,7 @@ resume-no-rebroadcast ## funding.c ## if (x->state == GZ_FUND_ST_BROADCAST && (s
 load-unknown-even ## funding.c ## if (i == n_allowed) return 0; ## (void)0;
 load-illegal-step ## funding.c ## if (!legal_step(f->cfg.host, x->state, state)) return GZ_ERR_CORRUPT; ## (void)0;
 load-unknown-type ## funding.c ## default: return GZ_ERR_CORRUPT;   /* every type ## default: return GZ_OK;   /* every type
-load-bad-state ## funding.c ## if (state < GZ_FUND_ST_ACKED || state > GZ_FUND_ST_DROPPED) return GZ_ERR_CORRUPT; ## (void)0;
+load-bad-state ## funding.c ## if (state < GZ_FUND_ST_ACKED || state > GZ_FUND_ST_NOT_LIVE) return GZ_ERR_CORRUPT; ## (void)0;
 cmd-not-awaiting ## funding.c ## } else if (x->state != GZ_FUND_ST_AWAITING) { ## } else if (0) {
 cmd-sign-unchecked ## funding.c ## n > sizeof x->signed_tx || !signed_ok(f, x, x->signed_tx, n)) { ## n > sizeof x->signed_tx) {
 report-reason ## funding.c ## r.cancel_reason = (kind == GZ_FUND_R_DEAD || kind == GZ_FUND_R_ABANDONED) ? GZ_FUND_CANCEL_FUNDING : 0; ## r.cancel_reason = GZ_FUND_CANCEL_SIGNING;
@@ -197,7 +197,7 @@ drop-not-saved ## funding.c ## st = save_status(f, x, GZ_FUND_ST_DROPPED, 0, out
 drop-any-state ## funding.c ## || x->state != GZ_FUND_ST_ABANDONED) return GZ_ERR_ARGUMENT; ## ) return GZ_ERR_ARGUMENT;
 places-own-lobby ## funding.c ## x->state == GZ_FUND_ST_ABANDONED && memcmp(x->scope, scope, 32) != 0 && ## x->state == GZ_FUND_ST_ABANDONED &&
 tree-not-saved ## funding.c ## if (x->has_tree) put(&e, T_TREE, x->tree_digest, 32); ## (void)0;
-dropped-not-terminal ## funding.c ## ||\n           st == GZ_FUND_ST_DROPPED; ## ;
+dropped-not-terminal ## funding.c ## ||\n           st == GZ_FUND_ST_DROPPED || ## ||
 # re-reviews of #137, round 5: no lobby with a creation in progress or waiting past the table dropped; the drops kept
 # for good and bounded; the factory past the table takes the place freed (live and at a start); a new factory names
 # its tree; which factories a place is made for
@@ -234,6 +234,21 @@ c4-profile-load-pin ## funding.c ## memcmp(pin.data, BUILDER_PIN, 20) != 0 ||  #
 c4-profile-load-host ## funding.c ## if (f->cfg.host || !fields_ok(s, allowed, sizeof allowed) ## if (!fields_ok(s, allowed, sizeof allowed)
 c4-profile-ack-range ## funding.c ## if (in->profile > 2) return GZ_ERR_ARGUMENT; ## (void)0;
 c4-profile-load-range ## funding.c ## if (pr.data[0] < 1 || pr.data[0] > 2 ||  ## if (
+# The hostile suite's fund_late (safety-rule.md section 2, C11's late branch): Live late or funded, not live.
+late-seat-ignored ## funding.c ## if (!f->cfg.hooks.seat_open || f->cfg.hooks.seat_open(f->cfg.hooks.ctx, x->scope) != 1) ## if (0)
+late-seat-null-open ## funding.c ## if (!f->cfg.hooks.seat_open || f->cfg.hooks.seat_open(f->cfg.hooks.ctx, x->scope) != 1) ## if (f->cfg.hooks.seat_open && f->cfg.hooks.seat_open(f->cfg.hooks.ctx, x->scope) == 0)
+late-tree-ignored ## funding.c ## else if (!x->whole_tree) ## else if (0)
+late-time-ignored ## funding.c ## else if (v != GZ_C11_LIVE) ## else if (0)
+late-live-as-on-time ## funding.c ## return end_with(f, x, GZ_FUND_ST_LIVE_LATE, GZ_FUND_R_FUNDED_LATE, out);   /* RULE:LATE_LIVE */ ## return end_with(f, x, GZ_FUND_ST_LIVE, GZ_FUND_R_LIVE, out);
+late-not-live-abandoned ## funding.c ## return end_with(f, x, GZ_FUND_ST_NOT_LIVE, GZ_FUND_R_NOT_LIVE, out);           /* RULE:LATE_NOT_LIVE */ ## *did = 0; return GZ_OK;
+late-unburied-judged ## funding.c ## if (!buried(f, x)) {\n            *did = 0; ## if (0) {\n            *did = 0;
+late-acked-on-time ## funding.c ## if (x->state == GZ_FUND_ST_ABANDONED || (buried(f, x) && c.buried_at > x->deadline)) { ## if (x->state == GZ_FUND_ST_ABANDONED) {
+not-live-why-unsaved ## funding.c ## if (state == GZ_FUND_ST_NOT_LIVE) put_u8(&e, T_WHY, x->nl_why); ## (void)0;
+not-live-why-unreported ## funding.c ## r.why = kind == GZ_FUND_R_NOT_LIVE ? x->nl_why : 0; ## r.why = 0;
+not-live-why-unchecked ## funding.c ## v.data[0] > GZ_FUND_NL_LATE) ## 0)
+not-live-why-optional ## funding.c ## } else if (state == GZ_FUND_ST_NOT_LIVE) return GZ_ERR_CORRUPT; ## }
+not-live-scope-live ## funding.c ## case GZ_FUND_ST_NOT_LIVE: return GZ_FUND_SCOPE_DEAD; ## case GZ_FUND_ST_NOT_LIVE: return GZ_FUND_SCOPE_LIVE;
+not-live-not-terminal ## funding.c ## st == GZ_FUND_ST_DROPPED || st == GZ_FUND_ST_NOT_LIVE; ## st == GZ_FUND_ST_DROPPED;
 # Stuck fundings (owner decision 17c; Slice 1.5 P9): the speed-up setting, the warning, the waiting status.
 speedup-never-requires ## speedup.c ## case GZ_FUND_SPEEDUP_NEVER:\n        return 0; ## case GZ_FUND_SPEEDUP_NEVER:\n        return 1;
 speedup-auto-always ## speedup.c ## return feerate <= GZ_FUND_SPEEDUP_AUTO_MAX; ## return 1;

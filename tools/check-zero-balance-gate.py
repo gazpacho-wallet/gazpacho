@@ -94,6 +94,8 @@ REVIEWED_FUNCS = {
     ("ports/storage/crypto/sc_internal.h", "sc_commitment_ok"): "as sc_commitment",
     ("ports/storage/crypto/sc_files.c", "gz_sc_setup_commit"): "commits a storage setup to disk",
     ("core/funding/funding.c", "commit_signed"): "saves the funding transaction's signed state; no member amount",
+    ("core/node/exitslot.c", "gz_c_channel_state"): "the member's exit plan reads whether it has a channel or balance (none before a channel engine); credits nothing",
+    ("core/node/exitslot.c", "gz_c_test_channel"): "test builds only (GZ_TEST_KINDS): sets what gz_c_channel_state answers; credits nothing",
 }
 # BOLT 1 setup messages (init, ping, pong, alert): carry no amount
 LN_SETUP = re.compile(r"^gz_ln_(init|ping|pong|alert)_(read|write|check)$")
