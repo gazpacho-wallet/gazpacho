@@ -142,6 +142,66 @@
     });
   }
 
-  gz.exits = { recoveryCard: recoveryCard };
+  /* ---- leaving alone (SC-7, SC-8) ---- */
+  function leaveCard(id, p) {
+    return h("section", { class: "card", id: "leaving", "data-done": p.done ? "true" : "false" }, h("h2", {}, "Leaving alone"),
+      p.done ? ui.notice("ok", "Done.", "Your branch is on chain. This factory shows as Ended.")
+        : h("p", {}, p.started_by === "you" || !p.started_by ? "You started this." : "It started by itself."),
+      steps(p.steps, "leave-steps"),
+      p.done ? null : h("p", { class: "mute" }, "Nothing to do. Keep the app running; the next step goes out by itself."));
+  }
+
+  function leaveScreen(params) {
+    var id = params[0], box = h("div", { id: "leave-msg" });
+    function draw(f, pv) {
+      var rid = u.requestId(), nothing = pv.nothing_inside === true || pv.amount_sat_estimate === 0;
+      var n = typeof pv.transactions === "number" ? pv.transactions : pv.blocks;
+      var go = ui.button("Leave this factory alone", function () {
+        ui.run(go, box, function () {
+          return ui.askPassphrase({
+            title: "Leave this factory alone?",
+            why: "This cannot be undone once the first transaction is sent." + (nothing ? " Nothing of yours is inside, so nothing comes back." : ""),
+            button: "Leave alone",
+            run: function (pass) {
+              return api.call("POST", "/factories/" + id + "/leave-alone", { request_id: rid, preview_id: pv.preview_id, confirm: "leave_alone",
+                confirm_amount_sat_estimate: pv.amount_sat_estimate, passphrase: pass });
+            }
+          }).then(function () {
+            ui.toast("Leaving started. Each step goes out by itself.");
+            gz.app.go("/factory/" + id);
+          });
+        });
+      }, "danger");
+      return h("div", { id: "leave", "data-preview": pv.preview_id },
+        h("p", { class: "crumb" }, h("a", { href: "#/factory/" + id }, u.quoted(f.name))),
+        h("h1", {}, "Leave this factory alone"),
+        nothing ? h("p", { class: "lead" }, h("b", {}, "Leaving gets you nothing back: nothing of yours is inside."))
+          : h("p", { class: "lead" }, "You get, on chain: about " + u.sats(pv.amount_sat_estimate) + ". It costs about " + u.sats(pv.fee_sat_estimate) + "."),
+        nothing || (pv.cheaper_ways || []).length ? ui.notice("ok", "Cheaper: wait.", "At the end your host takes back its coins and you need do nothing.") : null,
+        h("p", { id: "leave-what" }, "You can leave without the host and without the other members. It puts your branch of the tree on chain: " +
+          (typeof n === "number" ? u.count(n, "transaction", "transactions") + ", one per block" : "one transaction per block") +
+          (pv.done_by ? ", done by " + W.when(pv.done_by) : typeof pv.blocks === "number" ? ", done in about " + u.plural(pv.blocks, "block") : "") + ". " +
+          (pv.fee_paid_from === "anchors" || nothing ? "Fees are paid from the tree's own anchors; you pay nothing." : "") +
+          (typeof pv.affects_members === "number" && pv.affects_members > 0
+            ? " Other members under your branch (" + u.number(pv.affects_members) + ") can then no longer move with the group." : "")),
+        pv.fee_cover === "short" || pv.fee_cover === "none"
+          ? ui.notice("warn", "Coins for fees.", "You have " + u.sats(pv.fee_coins_sat) + " on chain for fees; leaving may need more at today's rates. Steps wait until fees fall or you add coins.") : null,
+        box, ui.actions(go, h("a", { class: "btn", href: "#/factory/" + id }, "Not now")),
+        h("p", { class: "small mute" }, "This cannot be undone once the first transaction is sent."));
+    }
+    return api.get("/factories/" + id).then(function (f) {
+      return api.call("POST", "/factories/" + id + "/leave-alone/preview", {}).then(function (pv) { return draw(f, pv); }, function (e) {
+        var text = e.code === "wallet_restoring" ? "Wait until the restore has finished." : W.errorText(e);
+        return h("div", { id: "leave", "data-code": e.code },
+          h("p", { class: "crumb" }, h("a", { href: "#/factory/" + id }, u.quoted(f.name))),
+          h("h1", {}, "Leave this factory alone"),
+          h("div", { class: "notice warn", role: "alert", "data-code": e.code }, text),
+          ui.actions(h("a", { class: "btn", href: "#/factory/" + id }, e.code === "already_exiting" ? "See the steps" : "Back to the factory")));
+      });
+    });
+  }
+
+  gz.exits = { recoveryCard: recoveryCard, leaveCard: leaveCard };
   gz.screens.recover = { title: "Recover now", nav: "factories", topics: [], render: recoverScreen };
+  gz.screens.leave = { title: "Leave alone", nav: "factories", topics: [], render: leaveScreen };
 })();

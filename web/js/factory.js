@@ -96,6 +96,7 @@
             " ", u.count(f.members, "member", "members")),
           headline(f), trouble(f),
           f.role === "host" ? gz.exits.recoveryCard(f) : null,
+          f.exit_progress ? gz.exits.leaveCard(f.id, f.exit_progress) : null,
           yours(f),
           h("section", { class: "card", id: "factory-dates" }, h("h2", {}, "Dates"), dates.length ? ui.dates(dates) : h("p", { class: "mute" }, "No dates."),
             doubt ? h("p", { class: "small" }, "Dates are worked out from the clock while the servers disagree, so they may come early, never late.") : null),
