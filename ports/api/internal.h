@@ -126,6 +126,8 @@ typedef struct gz_conn {
     gz_job *job;
     /* an acting call held for its outcome (gz_api_call_done), 0 none */
     uint64_t held;
+    /* the held call being answered now, for on_response only; 0 none */
+    uint64_t answering;
     struct gz_conn *next;
 } gz_conn;
 

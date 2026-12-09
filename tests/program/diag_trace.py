@@ -366,6 +366,39 @@ def check_files(name, entries, run, proc):
     return ops
 
 
+def check_api_requests(es, cp1, cp2):
+    """B19 on the switch run: each answer written while the mode was on is one
+    api.request; a call that reached the node is caused by the step its
+    command brought, and no other call has a cause."""
+    reqs = [e for e in es if e["type"] == "api.request"]
+    bys = {e["seq"]: e for e in es}
+    check(reqs and all(e["via"] == "socket" for e in reqs),
+          "api.request: every answer on the socket is traced, via socket (%d)" % len(reqs))
+    bad_mode = [e for e in reqs if e["route"] == "/api/v1/settings/diagnostics" and e["method"] == "PATCH" and
+                e["status"] == 400]
+    bad_comp = [e for e in reqs if e["route"] == "/api/v1/diagnostics/entries" and e["status"] == 400]
+    check(len(bad_mode) == 1 and len(bad_comp) == 1,
+          "api.request: the refused PATCH and the refused filter are one entry each, status 400 (%d, %d)" %
+          (len(bad_mode), len(bad_comp)))
+    pauses = [e for e in reqs if e["route"] == "/api/v1/pause"]
+    check(cp1 == 200 and cp2 in (200, 409) and len(pauses) == 2 and [e["method"] for e in pauses] == ["PUT", "PUT"] and
+          [e["status"] for e in pauses] == [cp1, cp2],
+          "api.request: the two pause calls are two entries, PUT, with the statuses answered (%s %s %s)" %
+          (cp1, cp2, [(e["method"], e["status"]) for e in pauses]))
+    stepped = [e for e in pauses if "step" in e and e.get("cause") == e["step"] and
+               bys.get(e["step"], {}).get("type") == "engine.step_begin" and
+               bys[e["step"]].get("event") == "user_command"]
+    check(len(stepped) == 2 and stepped[0]["step"] != stepped[1]["step"],
+          "api.request: each pause is caused by its own user_command step (%s)" %
+          [(e.get("step"), e.get("cause")) for e in pauses])
+    others = [e["route"] for e in reqs if e not in pauses and ("cause" in e or "step" in e)]
+    check(not others, "api.request: a call that never reached the node has no step (%s)" % others)
+    check(not any(e["type"] in ("chain.http", "chain.report") for e in es),
+          "chain: a run with the chain off makes no chain.http or chain.report entries")
+    check(all(e["outcome"] == "no_chain" for e in es if e["type"] in ("chain.watch", "chain.broadcast")),
+          "chain: with the chain off, every watch and broadcast asked is traced as no_chain")
+
+
 def compare(name, folder, exe, keys, clean_runs):
     code, entries, stats = diag_dump(exe, folder)
     check(code == 0 and entries, "%s: the trace reads back (%d entries)" % (name, len(entries)))
@@ -727,6 +760,10 @@ def main():
         codeb, gb = socket_call(sdir, runtime, "PATCH", "/settings/diagnostics", {"mode": "sometimes"})
         check(codeb == 400 and gb.get("error", {}).get("code", gb.get("code")) == "bad_value",
               "switch: an unknown mode is refused (%s %s)" % (codeb, gb))
+        # B19: a call that reaches the node (pause, a held call) and its answer.
+        cp1, _ = socket_call(sdir, runtime, "PUT", "/pause", {"on": True})
+        # The resume reaches the node too, which may answer it changed_elsewhere (no version given).
+        cp2, _ = socket_call(sdir, runtime, "PUT", "/pause", {"on": False, "confirm": "resume"})
         time.sleep(0.5)
         code2, g2 = socket_call(sdir, runtime, "PATCH", "/settings/diagnostics", {"mode": "off"})
         check(code2 == 200 and g2.get("on") is False and g2.get("state") == "off",
@@ -745,6 +782,7 @@ def main():
         check(not any(e["type"] == "program.unlock" for e in ses),
               "switch: nothing from before it was turned on (no program.unlock) (%s)" %
               sorted({e["type"] for e in ses}))
+        check_api_requests(ses, cp1, cp2)
 
         # 20.5 erase: a later run on the same folder, mode on, erases every
         # segment, its own open one included, and goes on in a new one.

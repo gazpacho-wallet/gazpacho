@@ -99,6 +99,11 @@ typedef enum {
     GZD_T_NET_RECV,
     GZD_T_NET_FRAME_OWN,
     GZD_T_NET_LINK,
+    GZD_T_CHAIN_HTTP,
+    GZD_T_CHAIN_WATCH,
+    GZD_T_CHAIN_BROADCAST,
+    GZD_T_CHAIN_REPORT,
+    GZD_T_API_REQUEST,
 #ifdef GZP_TEST_BUILD
     GZD_T_TEST_PLANTED, /* the secret scan's planted controls (8.3); test build only */
     GZD_T_TEST_KINDS,   /* one field of every kind: the format and parse tests */
@@ -130,6 +135,12 @@ extern const char *const GZD_E_GATE[];       /* none, ready, join */
 extern const char *const GZD_E_KEY_OP[];     /* pub, secret, host_pub, host_secret, epoch_ok */
 extern const char *const GZD_E_PEER_WHY[];   /* gz_peer_why_t, by value */
 extern const char *const GZD_E_WALLET_OP[];  /* the nine gz_wallet_port_t functions */
+extern const char *const GZD_E_HTTP_CLIENT[]; /* chain, wallet */
+extern const char *const GZD_E_HTTP_OP[];     /* the Esplora endpoint templates, then other */
+extern const char *const GZD_E_WATCH_OP[];    /* watch_tx, watch_outpoint, unwatch */
+extern const char *const GZD_E_REQ_OUTCOME[]; /* queued, no_chain, refused, failed */
+/* api.request's route names: "static", "-", then the API's own templates. */
+const char *const *gzd_route_names(void);
 enum { GZD_SUBMIT_OK, GZD_SUBMIT_REFUSED, GZD_SUBMIT_FAILED, GZD_SUBMIT_STORAGE_BROKEN };
 enum { GZD_CARRY_OK, GZD_CARRY_FAILED, GZD_CARRY_BACKLOG_FULL, GZD_CARRY_FIFO_MISMATCH };
 enum { GZD_DROP_STORAGE_BROKEN, GZD_DROP_FATAL, GZD_DROP_UNKNOWN_ACTION, GZD_DROP_START_RESEND_COUNTED,

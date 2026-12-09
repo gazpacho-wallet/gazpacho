@@ -1187,7 +1187,8 @@ int gzp_wport_scan_until(gzp_wport_t *w, const gz_chain *view, uint32_t wait_ms)
 static void *scan_thread(void *arg)
 {
     gzp_wport_t *w = arg;
-    gz_http http;
+    gz_http http, traced;
+    gzpc_http_t trace;
     gz_http_curl_config hc;
     gz_esplora_config cfg;
     gz_chain view;
@@ -1197,7 +1198,8 @@ static void *scan_thread(void *arg)
     cfg.base_url = w->url;
     cfg.pacer = gzp_chain_pacer(w->url, w->wnet == GZW_NET_REGTEST);   /* the server's pace, with the chain adapter's */
     cfg.throttle_waits = 6;   /* a 429 waited out, as the chain adapter's clients do (B22, F22) */
-    if (gz_esplora_create(&cfg, &http, &view) != GZ_CHAIN_OK) {
+    gzpc_http_wrap(&trace, &http, GZPC_CLIENT_WALLET, &traced);   /* chain.http (B16); http stays ours */
+    if (gz_esplora_create(&cfg, &traced, &view) != GZ_CHAIN_OK) {
         gz_http_curl_destroy(&http);
         return NULL;
     }

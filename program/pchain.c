@@ -12,6 +12,7 @@
 #endif
 
 #include "gazpacho/node.h"
+#include "diag_chain.h"
 #include "gzp.h"
 #include "pchain.h"
 
@@ -207,37 +208,55 @@ static int submit(gzp_chain_t *c, gzp_chain_req_t *r)
 int gzp_chain_watch_tx(gzp_chain_t *c, const uint8_t txid[32], uint32_t depth, uint32_t gen)
 {
     gzp_chain_req_t r;
-    if (!c->active) return 0;
+    int rc;
+    if (!c->active) {
+        gzpc_watch(GZPC_WATCH_TX, txid, 0, 0, 1, depth, gen, GZPC_NO_CHAIN);
+        return 0;
+    }
     memset(&r, 0, sizeof r);
     r.kind = REQ_WATCH_TX;
     memcpy(r.txid, txid, 32);
     r.depth = depth;
     r.gen = gen;                 /* the watch's tag, in the same request (review A of #132, L1) */
-    return submit(c, &r);
+    rc = submit(c, &r);
+    gzpc_watch(GZPC_WATCH_TX, txid, 0, 0, 1, depth, gen, rc == 0 ? GZPC_QUEUED : GZPC_FAILED);
+    return rc;
 }
 
 int gzp_chain_watch_outpoint(gzp_chain_t *c, const uint8_t txid[32], uint32_t vout, uint32_t depth, uint32_t gen)
 {
     gzp_chain_req_t r;
-    if (!c->active) return 0;
+    int rc;
+    if (!c->active) {
+        gzpc_watch(GZPC_WATCH_OUTPOINT, txid, 1, vout, 1, depth, gen, GZPC_NO_CHAIN);
+        return 0;
+    }
     memset(&r, 0, sizeof r);
     r.kind = REQ_WATCH_OUTPOINT;
     memcpy(r.txid, txid, 32);
     r.vout = vout;
     r.depth = depth;
     r.gen = gen;
-    return submit(c, &r);
+    rc = submit(c, &r);
+    gzpc_watch(GZPC_WATCH_OUTPOINT, txid, 1, vout, 1, depth, gen, rc == 0 ? GZPC_QUEUED : GZPC_FAILED);
+    return rc;
 }
 
 int gzp_chain_unwatch(gzp_chain_t *c, int is_tx, const uint8_t txid[32], uint32_t vout)
 {
     gzp_chain_req_t r;
-    if (!c->active) return 0;
+    int rc;
+    if (!c->active) {
+        gzpc_watch(GZPC_UNWATCH, txid, !is_tx, vout, 0, 0, 0, GZPC_NO_CHAIN);
+        return 0;
+    }
     memset(&r, 0, sizeof r);
     r.kind = is_tx ? REQ_UNWATCH_TX : REQ_UNWATCH_OUTPOINT;
     memcpy(r.txid, txid, 32);
     r.vout = vout;
-    return submit(c, &r);
+    rc = submit(c, &r);
+    gzpc_watch(GZPC_UNWATCH, txid, !is_tx, vout, 0, 0, 0, rc == 0 ? GZPC_QUEUED : GZPC_FAILED);
+    return rc;
 }
 
 int gzp_chain_broadcast(gzp_chain_t *c, const uint8_t *tx, size_t len, uint64_t *id)
@@ -247,6 +266,7 @@ int gzp_chain_broadcast(gzp_chain_t *c, const uint8_t *tx, size_t len, uint64_t 
     if (id) *id = 0;
     if (!c->active) {
         gzp_log("broadcast-dropped len=%zu why=no-chain", len);
+        gzpc_broadcast(NULL, NULL, len, GZPC_NO_CHAIN);
         return 0;
     }
     if (!gz_network_is_test(c->network)) { /* never reached: options.c refuses mainnet */
@@ -261,6 +281,7 @@ int gzp_chain_broadcast(gzp_chain_t *c, const uint8_t *tx, size_t len, uint64_t 
         }
         memset(c->refused_txids[c->n_refused++], 0, 32);
         gzp_log("broadcast-refused len=%zu why=not-a-transaction", len);
+        gzpc_broadcast(NULL, NULL, len, GZPC_REFUSED);
         return 0;
     }
     memset(&r, 0, sizeof r);
@@ -275,7 +296,11 @@ int gzp_chain_broadcast(gzp_chain_t *c, const uint8_t *tx, size_t len, uint64_t 
         gz_hash_to_hex(txid, hex);
         gzp_log("broadcast-queued id=%llu txid=%s", (unsigned long long)r.id, hex);
     }
-    return submit(c, &r);
+    {
+        int rc = submit(c, &r);
+        gzpc_broadcast(txid, NULL, len, rc == 0 ? GZPC_QUEUED : GZPC_FAILED);
+        return rc;
+    }
 }
 
 int gzp_chain_broadcast_package(gzp_chain_t *c, const uint8_t *txs, size_t len, size_t parent_len)
@@ -285,6 +310,7 @@ int gzp_chain_broadcast_package(gzp_chain_t *c, const uint8_t *txs, size_t len, 
     char hex[65], hex2[65];
     if (!c->active) {
         gzp_log("package-dropped len=%zu why=no-chain", len);
+        gzpc_broadcast(NULL, NULL, len, GZPC_NO_CHAIN);
         return 0;
     }
     if (!gz_network_is_test(c->network)) { /* never reached: options.c refuses mainnet */
@@ -313,7 +339,11 @@ int gzp_chain_broadcast_package(gzp_chain_t *c, const uint8_t *txs, size_t len, 
     gz_hash_to_hex(ptxid, hex);
     gz_hash_to_hex(ctxid, hex2);
     gzp_log("package-queued id=%llu parent=%s child=%s", (unsigned long long)r.id, hex, hex2);
-    return submit(c, &r);
+    {
+        int rc = submit(c, &r);
+        gzpc_broadcast(ptxid, ctxid, len, rc == 0 ? GZPC_QUEUED : GZPC_FAILED);
+        return rc;
+    }
 }
 
 /* The fallback (action.h, PACKAGES): no server has a package endpoint, so
@@ -602,6 +632,7 @@ static int client_open(gzp_chain_client_t *k, const char *const *urls, const cha
         return GZP_EXIT_CHAIN;
     }
     k->have_http = 1;
+    gzpc_http_wrap(&k->trace, &k->http, GZPC_CLIENT_CHAIN, &k->traced);
     for (i = 0; i < n; i++) {
         gz_network seen = GZ_NET_INVALID;
         gz_esplora_config_default(&cfg);
@@ -619,7 +650,7 @@ static int client_open(gzp_chain_client_t *k, const char *const *urls, const cha
             }
             cfg.operator_id = operators[i];
         }
-        if ((r = gz_esplora_create(&cfg, &k->http, &k->servers[i])) != GZ_CHAIN_OK) {
+        if ((r = gz_esplora_create(&cfg, &k->traced, &k->servers[i])) != GZ_CHAIN_OK) {
             fprintf(stderr, "gazpacho: chain server %s refused: %s\n", urls[i], gz_chain_result_name(r));
             return GZP_EXIT_CHAIN;
         }

@@ -1361,6 +1361,7 @@ static void call_backend(gz_api_server *srv, gz_conn *c, int phase_check, int *a
 void gz_held_answer(gz_api_server *srv, gz_conn *c, int status, const char *body, const char *code,
                     const char *field, const char *params)
 {
+    c->answering = c->held;
     c->held = 0;
     if (status >= 400) {
         gz_respond_error(srv, c, status, code && code[0] ? code : "internal", field, params && params[0] ? params : NULL);
@@ -1372,6 +1373,7 @@ void gz_held_answer(gz_api_server *srv, gz_conn *c, int status, const char *body
     } else {
         gz_respond_error(srv, c, 500, "internal", NULL, "{\"ref\":\"backend_status\"}");
     }
+    c->answering = 0;
 }
 
 /* ---- commands from other threads ----------------------------------------------------------------- */

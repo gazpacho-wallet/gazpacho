@@ -42,6 +42,8 @@ enum gz_api_peer_mode {
     GZ_API_PEER_UNAVAILABLE    /* tests (23.2 item 31): as if neither could be read */
 };
 
+struct gz_api_response_info;
+
 typedef struct gz_api_config {
     const char *data_dir;      /* required: a folder the program has made, checked
                                   (0700, owned by this user) and locked; the server
@@ -76,7 +78,24 @@ typedef struct gz_api_config {
      * a WRONG answer carries the backend's retry_after_s (a) and wrong_in_row
      * (b), and a BUSY one its retry_after_s. One writer of attempts.gza. */
     int backend_attempts;
+    /* Called after each response is queued (not for 100), loop thread, with
+     * ctx; may be NULL. For the program's diagnostic trace (B19). */
+    void (*on_response)(void *ctx, const struct gz_api_response_info *r);
 } gz_api_config;
+
+/* One answered request (spec/diagnostics.md B19): never a body, a header
+ * value or a query value. */
+typedef struct gz_api_response_info {
+    int method;                /* 1 GET, 2 HEAD, 3 POST, 4 PUT, 5 PATCH, 6 DELETE, 7 OPTIONS, 0 other */
+    const char *route;         /* the route's template (gz_route_pattern), "static" or "-" */
+    int status;
+    int64_t duration_ms;
+    uint64_t session;          /* the session's local number, 0 none */
+    int fresh;                 /* a fresh sign-in held, or a bearer on the socket */
+    int via_socket;            /* the local socket, else HTTP */
+    int peer_check;            /* 1 same_user available, 0 unavailable */
+    uint64_t call;             /* the held call's handle this answers (gz_api_call_done); 0: none */
+} gz_api_response_info;
 
 /* Threads (review B5). The loop thread is the one thread that calls
  * gz_api_server_pollfds and gz_api_server_dispatch (or gz_api_server_poll or

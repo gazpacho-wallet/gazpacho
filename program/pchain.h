@@ -35,6 +35,7 @@
 #include "gazpacho/event.h"
 #ifdef GZP_HAVE_CURL
 #include "gazpacho/chain_http.h"
+#include "diag_chain.h"
 #endif
 
 #define GZP_MAX_WATCHES 256
@@ -59,6 +60,8 @@ typedef struct {
 #ifdef GZP_HAVE_CURL
     int have_http;
     gz_http http;
+    gzpc_http_t trace;  /* chain.http (spec/diagnostics.md B16) over http */
+    gz_http traced;     /* what the servers are given */
 #endif
 } gzp_chain_client_t;
 

@@ -163,7 +163,9 @@ static const gzd_field_t F_SIGNER_VERIFY[] = {
 static const gzd_field_t F_SIGNER_TREE_IMPORT[] = {FE("outcome", GZD_E_OUTCOME)};
 static const gzd_field_t F_WALLET_CALL[] = {
     FE("op", GZD_E_WALLET_OP), FO("amount_sat", GZD_K_SAT), FO("feerate_sat_per_kvb", GZD_K_FEE),
-    F("outcome", GZD_K_I64), FO("have_sat", GZD_K_SAT), FO("n_coins", GZD_K_U64), F("us", GZD_K_US),
+    FO("txid", GZD_K_TXID), FO("index", GZD_K_U64), FO("fee_sat", GZD_K_FEE), FO("must_spend", GZD_K_OUTPOINT),
+    FO("n_inputs", GZD_K_U64), F("outcome", GZD_K_I64), FO("have_sat", GZD_K_SAT), FO("n_coins", GZD_K_U64),
+    F("us", GZD_K_US),
 };
 #ifdef GZP_TEST_BUILD
 static const gzd_field_t F_TEST_PLANTED[] = {F("hex", GZD_K_TXID), F("number", GZD_K_U64)};
@@ -196,6 +198,64 @@ static const gzd_field_t F_NET_FRAME_OWN[] = {
 static const gzd_field_t F_NET_LINK[] = {
     FO("peer", GZD_K_PEER_ID), FE("event", E_LINK_EVENT), FO("outbound", GZD_K_BOOL), FO("key_epoch", GZD_K_U64),
     FO("key_index", GZD_K_U64), FEO("why", GZD_E_PEER_WHY), FO("latency_ms", GZD_K_MS),
+};
+/* B16, B17, B19 (chain.*, api.request): one block. */
+const char *const GZD_E_HTTP_CLIENT[] = {"chain", "wallet", NULL};
+const char *const GZD_E_HTTP_OP[] = {"tip_height", "tip_hash", "block_header", "block_txids", "tx_status", "tx_hex",
+                                     "outspend", "post_tx", "post_package", "fee_estimates", "address_utxo",
+                                     "scripthash_txs", "other", NULL};
+static const char *const E_HTTP_RESULT[] = {"ok", "connect", "timeout", "too_large", "failed", NULL};
+const char *const GZD_E_WATCH_OP[] = {"watch_tx", "watch_outpoint", "unwatch", NULL};
+const char *const GZD_E_REQ_OUTCOME[] = {"queued", "no_chain", "refused", "failed", NULL};
+static const char *const E_BROADCAST_OUTCOME[] = {"none", "accepted", "refused", "unreachable", NULL};
+static const char *const E_HTTP_METHOD[] = {"other", "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", NULL};
+static const char *const E_VIA[] = {"http", "socket", NULL};
+static const char *const E_PEER_CHECK[] = {"unavailable", "same_user", NULL};
+/* The API's route templates, filled from the server's own table at load
+ * (gz_api_route_info), with "static" and "-": generated, never hand-kept. */
+#define GZD_ROUTES_MAX 512
+static const char *E_ROUTE[GZD_ROUTES_MAX + 3];
+int gz_api_route_count(void);
+int gz_api_route_info(int i, int *method, const char **pattern, const char **release);
+__attribute__((constructor)) static void routes_init(void)
+{
+    size_t n = 0;
+    E_ROUTE[n++] = "static";
+    E_ROUTE[n++] = "-";
+    for (int i = 0; i < gz_api_route_count() && n < GZD_ROUTES_MAX + 2; i++) {
+        int m;
+        const char *p, *rel;
+        size_t k;
+        if (gz_api_route_info(i, &m, &p, &rel) != 0)
+            continue;
+        for (k = 0; k < n && strcmp(E_ROUTE[k], p); k++)
+            ;
+        if (k == n)
+            E_ROUTE[n++] = p;
+    }
+    E_ROUTE[n] = NULL;
+}
+const char *const *gzd_route_names(void) { return E_ROUTE; }
+static const gzd_field_t F_CHAIN_HTTP[] = {
+    FE("client", GZD_E_HTTP_CLIENT), FE("op", GZD_E_HTTP_OP), FE("result", E_HTTP_RESULT), FO("http", GZD_K_U64),
+    F("latency_ms", GZD_K_MS), FO("size", GZD_K_SIZE),
+};
+static const gzd_field_t F_CHAIN_WATCH[] = {
+    FE("op", GZD_E_WATCH_OP), FO("txid", GZD_K_TXID), FO("outpoint", GZD_K_OUTPOINT), FO("depth", GZD_K_U64),
+    FO("gen", GZD_K_U64), FE("outcome", GZD_E_REQ_OUTCOME),
+};
+static const gzd_field_t F_CHAIN_BROADCAST[] = {
+    FO("txid", GZD_K_TXID), FO("child_txid", GZD_K_TXID), FO("size", GZD_K_SIZE), FE("outcome", GZD_E_REQ_OUTCOME),
+};
+static const gzd_field_t F_CHAIN_REPORT[] = {
+    FE("report", GZD_E_CHAIN_KIND), FO("txid", GZD_K_TXID), FO("outpoint", GZD_K_OUTPOINT),
+    FO("confirmations", GZD_K_U64), FO("height", GZD_K_HEIGHT), FO("hash", GZD_K_BLOCK_HASH),
+    FO("gen", GZD_K_U64), FEO("broadcast", E_BROADCAST_OUTCOME),
+};
+static const gzd_field_t F_API_REQUEST[] = {
+    FE("method", E_HTTP_METHOD), {"route", GZD_K_ENUM, 0, E_ROUTE}, F("status", GZD_K_U64),
+    F("duration_ms", GZD_K_MS), FO("session", GZD_K_U64), F("fresh_sign_in", GZD_K_BOOL), FE("via", E_VIA),
+    FE("peer_check", E_PEER_CHECK), FO("step", GZD_K_U64),
 };
 /* calls, counts and us are parallel lists, one item per call made. */
 static const gzd_field_t F_FILE_SUMMARY[] = {
@@ -242,6 +302,11 @@ const gzd_type_info_t gzd_types[GZD_T__COUNT] = {
     [GZD_T_NET_RECV] = {"net.recv", GZD_C_NET, N(F_NET_RECV), F_NET_RECV},
     [GZD_T_NET_FRAME_OWN] = {"net.frame_own", GZD_C_NET, N(F_NET_FRAME_OWN), F_NET_FRAME_OWN},
     [GZD_T_NET_LINK] = {"net.link", GZD_C_NET, N(F_NET_LINK), F_NET_LINK},
+    [GZD_T_CHAIN_HTTP] = {"chain.http", GZD_C_CHAIN, N(F_CHAIN_HTTP), F_CHAIN_HTTP},
+    [GZD_T_CHAIN_WATCH] = {"chain.watch", GZD_C_CHAIN, N(F_CHAIN_WATCH), F_CHAIN_WATCH},
+    [GZD_T_CHAIN_BROADCAST] = {"chain.broadcast", GZD_C_CHAIN, N(F_CHAIN_BROADCAST), F_CHAIN_BROADCAST},
+    [GZD_T_CHAIN_REPORT] = {"chain.report", GZD_C_CHAIN, N(F_CHAIN_REPORT), F_CHAIN_REPORT},
+    [GZD_T_API_REQUEST] = {"api.request", GZD_C_API, N(F_API_REQUEST), F_API_REQUEST},
 #ifdef GZP_TEST_BUILD
     [GZD_T_TEST_PLANTED] = {"test.planted", GZD_C_DIAG, N(F_TEST_PLANTED), F_TEST_PLANTED},
     [GZD_T_TEST_KINDS] = {"test.kinds", GZD_C_DIAG, N(F_TEST_KINDS), F_TEST_KINDS},

@@ -37,8 +37,10 @@
 #include "gazpacho/funding.h"
 #include "gazpacho/tree_import.h"
 #include "executor.h"
+#include "diag_chain.h"
 #include "diag_exec.h"
 #include "diag_file.h"
+#include "diag_wallet.h"
 #include "diag_prog.h"
 #ifdef GZP_TEST_BUILD
 static unsigned test_ok_results; /* commands answered 200 (--test-lock-after-command) */
@@ -813,6 +815,7 @@ static void deliver(gzp_exec_t *ex, const gz_event_t *ev)
     ex->ov_step_us += gzpd_us() - ov_t0;
 #endif
     ex->dg.root = (gzd_ref_t){0, 0};
+    if (ev->kind == GZ_EVENT_USER_COMMAND) gzpc_note_command_step(ex->dg.step); /* B19: its api.request's cause */
     if (st != GZ_OK) {
         /* Fatal for the whole node (node.h, ERRORS): the list is as it was,
          * the node is poisoned and never called again; start from storage. */
@@ -1383,6 +1386,7 @@ static int turn(gzp_exec_t *ex, struct pollfd *fds, size_t cap, uint64_t until_m
     for (i = 0; i < 64 && !ex->fatal; i++) {
         gz_event_t ev;
         if (!gzp_chain_take(ex->chain, &ev)) break;
+        if (ev.kind == GZ_EVENT_CHAIN) gzpc_report(&ev.u.chain); /* B17: a root, the step's cause */
         deliver(ex, &ev);
         drain(ex);
 #ifdef GZP_TEST_BUILD
@@ -1659,6 +1663,7 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
         cfg.wallet = &TEST_WALLET;
     }
 #endif
+    cfg.wallet = gzpd_wallet_wrap(cfg.wallet); /* B11: the outermost port, every build */
     if (!ex->node && !(ex->node = malloc(gz_node_size()))) abort();
     if (gz_node_init(ex->node, &ports, &cfg, ex->incarnation) != GZ_OK ||
         gz_runner_init(&ex->runner, ex->rslots, GZP_RUNNER_SLOTS, ex->rbytes, GZP_RUNNER_BYTES,

@@ -7,6 +7,7 @@
 
 #include <openssl/crypto.h>
 
+#include "diag_chain.h"
 #include "diag_prog.h"
 #include "store_unlock.h"
 #include "gazpacho/api_json.h"
@@ -800,14 +801,34 @@ int gzp_api_send_command(gzp_api_t *a, const gz_api_call *c, uint16_t code, cons
     a->held[slot].call = c->id;
     a->held[slot].waiting = 0;
     a->held[slot].held_since = gzp_mono_ms();
-    if (!rc || a->command(a->command_ctx, buf, at) != 0) {
+    a->held[slot].step_seq = a->held[slot].step_corr = 0;
+    (void)gzpc_take_command_step();
+    a->held[slot].sending = 1;
+    rc = rc && a->command(a->command_ctx, buf, at) == 0;
+    a->held[slot].sending = 0;
+    if (!rc) {
         a->held[slot].used = 0;
         free(buf);
         gz_api_err_set(err, "node_stopped", NULL, "{\"reason\":\"rebuilding\"}");
         return 503;
     }
+    {
+        gzd_ref_t s = gzpc_take_command_step(); /* the step the command brought (B19) */
+        a->held[slot].step_seq = s.seq;
+        a->held[slot].step_corr = s.corr;
+    }
     free(buf);
     return GZ_API_HELD;
+}
+
+/* A held call's answer; its api.request entry is caused by the step its
+ * command brought (spec/diagnostics.md B19). */
+static void held_done(gzp_api_t *a, int i, int status, const char *body, const gz_api_error *err)
+{
+    gzd_ref_t s = {a->held[i].step_seq, a->held[i].step_corr};
+    if (a->held[i].sending) s = gzpc_peek_command_step(); /* answered within its own delivery */
+    gzpc_api_step(a->held[i].handle, s);
+    gz_api_call_done(a->srv, a->held[i].handle, status, body, err);
 }
 
 /* A held call's 2xx answer: the object it acted on, as the view holds it now. */
@@ -823,7 +844,7 @@ static void finish_held(gzp_api_t *a, int i)
     if (!body) abort();
     if (w.len) memcpy(body, w.buf, w.len);
     body[w.len] = 0;
-    gz_api_call_done(a->srv, a->held[i].handle, a->held[i].status, w.err ? "{}" : body, NULL);
+    held_done(a, i, a->held[i].status, w.err ? "{}" : body, NULL);
     free(body);
     gz_jw_free(&w);
 }
@@ -886,7 +907,7 @@ static void command_result(gzp_api_t *a, const uint8_t *bytes, size_t len)
                 gz_api_err_set(&e, code[0] ? code : "internal", strcmp(code, "missing_field") ? NULL : "/passphrase", "%s",
                                params[0] == '{' ? params : "{}");
                 e.code = code[0] ? code : "internal";
-                gz_api_call_done(a->srv, a->held[i].handle, st, NULL, &e);
+                held_done(a, i, st, NULL, &e);
             }
         }
         return;
@@ -941,6 +962,12 @@ void gzp_api_node_started(gzp_api_t *a)
 
 /* ---- the server ------------------------------------------------------------------ */
 
+static void api_response(void *ctx, const gz_api_response_info *r)
+{
+    (void)ctx;
+    gzpc_api_response(r);
+}
+
 static void server_log(void *ctx, const char *line)
 {
     (void)ctx;
@@ -975,6 +1002,7 @@ int gzp_api_open(gzp_api_t *a, const gzp_options_t *opt, gzp_datadir_t *dir, con
     cfg.backend_attempts = 1;   /* the wallet keeps attempts.gza (storage 12.3): one writer */
     cfg.backend_ctx = a;
     cfg.log = server_log;
+    cfg.on_response = api_response; /* api.request (spec/diagnostics.md B19) */
     cfg.on_first_run_file = first_run_file;
 #ifdef GZP_TEST_BUILD
     /* gazpacho-test only: a short idle sign-out for the Slice 1 rehearsal (tools/slice1-run.py
@@ -1055,7 +1083,7 @@ void gzp_api_dispatch(gzp_api_t *a, const struct pollfd *fds, size_t n)
             gz_api_err_set(&e, "node_busy", NULL, "{\"request_id\":\"%s\"}", a->held[i].request_id);
             e.code = "node_busy";
             a->held[i].used = 0;
-            gz_api_call_done(a->srv, a->held[i].handle, 503, NULL, &e);
+            held_done(a, i, 503, NULL, &e);
         }
     for (int i = 0; a->srv && i < GZP_API_HELD; i++)
         if (a->held[i].used && a->held[i].waiting && gzp_mono_ms() - a->held[i].waiting_since >= 2000) {
@@ -1065,7 +1093,7 @@ void gzp_api_dispatch(gzp_api_t *a, const struct pollfd *fds, size_t n)
             e.code = "view_pending";
             a->held[i].used = 0;
             a->held[i].waiting = 0;
-            gz_api_call_done(a->srv, a->held[i].handle, 503, NULL, &e);
+            held_done(a, i, 503, NULL, &e);
         }
     if (a->srv && gz_api_server_dispatch(a->srv, fds, n) != 0) {
         gzp_log("interface failed: closed");
