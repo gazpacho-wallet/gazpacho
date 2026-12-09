@@ -9,7 +9,7 @@
 
 set(GZ_EXIT_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 set(GZ_EXIT_TESTS ${PROJECT_SOURCE_DIR}/tests/exit)
-set(GZ_EXIT_SOURCES ${GZ_EXIT_DIR}/exit_engine.c)
+set(GZ_EXIT_SOURCES ${GZ_EXIT_DIR}/exit_engine.c ${GZ_EXIT_DIR}/exit_rules.c)
 
 add_library(gazpacho_exit STATIC ${GZ_EXIT_SOURCES})
 set_target_properties(gazpacho_exit PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
@@ -35,6 +35,15 @@ target_compile_options(test_exit_engine_obj PRIVATE ${GZ_NEW_CODE_WARNINGS})
 add_executable(test_exit_engine $<TARGET_OBJECTS:test_exit_engine_obj>)
 target_link_libraries(test_exit_engine PRIVATE gazpacho_exit gazpacho_tree_import)
 add_test(NAME exit_engine COMMAND test_exit_engine)
+
+# DG-2 (docs/notes/diag-explain.md 5.6, 6.4): the plan and preview errors'
+# registry rows, with explanations off and on.
+add_executable(test_exit_rules ${GZ_EXIT_TESTS}/test_exit_rules.c)
+target_link_libraries(test_exit_rules PRIVATE gazpacho_exit)
+target_compile_options(test_exit_rules PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_test(NAME exit_rules COMMAND test_exit_rules)
+add_test(NAME exit_rules_explained COMMAND test_exit_rules)
+set_tests_properties(exit_rules_explained PROPERTIES ENVIRONMENT "GZ_TEST_EXPLAIN=1")
 
 # The mutants of tests/exit/exit_mutants.txt (reviews A and B of #104), each
 # compiled into the engine alone and linked with what the build made; every

@@ -822,6 +822,94 @@ static inline uint16_t gz_x_safety_gp_key_held(gz_action_list_t *out, const uint
     return 0;
 }
 
+/* exit.plan_argument (refused): exit.md 6.8 (the plan): a NULL input or a tree over the bounds; the owed snapshot required, never read as nobody owed (D2) */
+static inline uint16_t gz_x_exit_plan_argument(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_EXIT_PLAN_ARGUMENT, GZ_V_REFUSED, 0x0007u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 0;
+}
+
+/* exit.plan_not_ours (refused): exit.md 6.8: not the member's own key, or not its own one-member leaf (not_ours) */
+static inline uint16_t gz_x_exit_plan_not_ours(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_EXIT_PLAN_NOT_OURS, GZ_V_REFUSED, 0x0007u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 0;
+}
+
+/* exit.plan_bad_tree (refused): exit.md 6.8; local-api.md host_recovery_unplanned bad_tree: the transactions do not chain, or are not TRUC with a P2A last */
+static inline uint16_t gz_x_exit_plan_bad_tree(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_EXIT_PLAN_BAD_TREE, GZ_V_REFUSED, 0x0007u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 0;
+}
+
+/* exit.plan_bad_signature (refused): exit.md 6.8; local-api.md host_recovery_unplanned bad_signature: the verifier refused a step */
+static inline uint16_t gz_x_exit_plan_bad_signature(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_EXIT_PLAN_BAD_SIGNATURE, GZ_V_REFUSED, 0x0007u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 0;
+}
+
+/* exit.plan_not_tree_half (refused): exit.md 6.8: the tree half only; the member holds a channel or a balance */
+static inline uint16_t gz_x_exit_plan_not_tree_half(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_EXIT_PLAN_NOT_TREE_HALF, GZ_V_REFUSED, 0x0007u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 0;
+}
+
+/* exit.plan_payout_tree (refused): exit.md 6.8; safety-rule.md 12: the derived profile is not INTERIM (payout_tree) */
+static inline uint16_t gz_x_exit_plan_payout_tree(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_EXIT_PLAN_PAYOUT_TREE, GZ_V_REFUSED, 0x0007u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 0;
+}
+
+/* exit.pv_argument (refused): local-api.md the recovery preview: NULL, or not a host engine */
+static inline uint16_t gz_x_exit_pv_argument(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_EXIT_PV_ARGUMENT, GZ_V_REFUSED, 0x0007u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 0;
+}
+
+/* exit.pv_no_plan (refused): local-api.md the recovery preview, no_recovery_plan */
+static inline uint16_t gz_x_exit_pv_no_plan(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_EXIT_PV_NO_PLAN, GZ_V_REFUSED, 0x0007u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 0;
+}
+
+/* exit.pv_payout (refused): local-api.md the recovery preview, payout_tree */
+static inline uint16_t gz_x_exit_pv_payout(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_EXIT_PV_PAYOUT, GZ_V_REFUSED, 0x0007u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 0;
+}
+
+/* exit.pv_in_doubt (waited): local-api.md the recovery preview, chain_in_doubt; exit.md 6.8 (when the engine decides) */
+static inline uint16_t gz_x_exit_pv_in_doubt(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_EXIT_PV_IN_DOUBT, GZ_V_WAITED, 0x0007u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 0;
+}
+
+/* exit.pv_ended (refused): local-api.md the recovery preview, nothing_to_recover */
+static inline uint16_t gz_x_exit_pv_ended(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_EXIT_PV_ENDED, GZ_V_REFUSED, 0x0007u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 0;
+}
+
 /* test.refused_limit (refused): docs/notes/diag-explain.md 3.2; wire round_abort 9 */
 static inline uint16_t gz_x_test_refused_limit(gz_action_list_t *out, const uint8_t *scope, uint32_t item, uint64_t seen, uint64_t limit)
 {

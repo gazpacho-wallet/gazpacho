@@ -16,3 +16,4 @@ gz_tx_input
 gz_tx_output
 gz_tx_parse
 gz_tx_txid
+gz_x_record

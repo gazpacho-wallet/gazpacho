@@ -189,7 +189,25 @@ The member's withdrawals from a lobby (X4): one row per `unready` and `leave` re
 | 512 | `lobby.leave_user` | member | `messages.md` 6.6 reason 2: the person's choice (the person may always leave, `local-api.md`) | acted | `leave 2` | — | — | — | unit `lobby_explained` | 0.1 | — |
 | 513 | `lobby.leave_host_fault` | member | `messages.md` 6.6 reason 3: a host fault seen (two values, a change after the freeze), its evidence saved first | acted | `leave 3` | — | — | — | unit `lobby_explained` | 0.1 | — |
 
-## 9. test
+## 9. exit
+
+The exit engine's plan and preview errors (X6, first part): one row per `gz_xe_plan_err_t` and `gz_xe_pv_err_t` value, mapped by the exhaustive switches of `core/exit/exit_rules.c` (a new value without a row fails the build). No wire reason: they are the local API's error states. The spend classes, the publish and fee decisions and the engine's decision functions follow in the exit engine's next piece.
+
+| No. | Name | Side | Spec | Verdicts | Wire | Args | Gate | Code | Reach | Since | Retired |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1101 | `exit.plan_argument` | both | `exit.md` 6.8 (the plan): a NULL input or a tree over the bounds; the owed snapshot required, never read as nobody owed (D2) | refused | — | — | — | `plan:GZ_XE_PLAN_ARGUMENT` | unit `exit_rules` | 0.1 | — |
+| 1102 | `exit.plan_not_ours` | member | `exit.md` 6.8: not the member's own key, or not its own one-member leaf (`not_ours`) | refused | — | — | — | `plan:GZ_XE_PLAN_NOT_OURS` | unit `exit_rules` | 0.1 | — |
+| 1103 | `exit.plan_bad_tree` | both | `exit.md` 6.8; `local-api.md` `host_recovery_unplanned` `bad_tree`: the transactions do not chain, or are not TRUC with a P2A last | refused | — | — | — | `plan:GZ_XE_PLAN_BAD_TREE` | unit `exit_rules` | 0.1 | — |
+| 1104 | `exit.plan_bad_signature` | both | `exit.md` 6.8; `local-api.md` `host_recovery_unplanned` `bad_signature`: the verifier refused a step | refused | — | — | — | `plan:GZ_XE_PLAN_BAD_SIGNATURE` | unit `exit_rules` | 0.1 | — |
+| 1105 | `exit.plan_not_tree_half` | member | `exit.md` 6.8: the tree half only; the member holds a channel or a balance | refused | — | — | — | `plan:GZ_XE_PLAN_NOT_TREE_HALF` | unit `exit_rules` | 0.1 | — |
+| 1106 | `exit.plan_payout_tree` | host | `exit.md` 6.8; `safety-rule.md` 12: the derived profile is not INTERIM (`payout_tree`) | refused | — | — | — | `plan:GZ_XE_PLAN_PAYOUT_TREE` | unit `exit_rules` | 0.1 | — |
+| 1111 | `exit.pv_argument` | host | `local-api.md` the recovery preview: NULL, or not a host engine | refused | — | — | — | `pv:GZ_XE_PV_ARGUMENT` | unit `exit_rules` | 0.1 | — |
+| 1112 | `exit.pv_no_plan` | host | `local-api.md` the recovery preview, `no_recovery_plan` | refused | — | — | — | `pv:GZ_XE_PV_NO_PLAN` | unit `exit_rules` | 0.1 | — |
+| 1113 | `exit.pv_payout` | host | `local-api.md` the recovery preview, `payout_tree` | refused | — | — | — | `pv:GZ_XE_PV_PAYOUT` | unit `exit_rules` | 0.1 | — |
+| 1114 | `exit.pv_in_doubt` | host | `local-api.md` the recovery preview, `chain_in_doubt`; `exit.md` 6.8 (when the engine decides) | waited | — | — | — | `pv:GZ_XE_PV_IN_DOUBT` | unit `exit_rules` | 0.1 | — |
+| 1115 | `exit.pv_ended` | host | `local-api.md` the recovery preview, `nothing_to_recover` | refused | — | — | — | `pv:GZ_XE_PV_ENDED` | unit `exit_rules` | 0.1 | — |
+
+## 10. test
 
 The core's own tests of the side list, the helpers and the invariants. Never in a real trace.
 
