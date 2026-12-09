@@ -11,7 +11,7 @@
 set(GZ_CH_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 set(GZ_CH_TESTS ${PROJECT_SOURCE_DIR}/tests/channel)
 set(GZ_CH_SOURCES ${GZ_CH_DIR}/chan_tx.c ${GZ_CH_DIR}/chan_script.c ${GZ_CH_DIR}/chan_commit.c ${GZ_CH_DIR}/chan_htlc.c
-    ${GZ_CH_DIR}/chan_engine.c ${GZ_CH_DIR}/chan_penalty.c)
+    ${GZ_CH_DIR}/chan_engine.c ${GZ_CH_DIR}/chan_penalty.c ${GZ_CH_DIR}/chan_watch.c)
 
 add_library(gazpacho_channel STATIC ${GZ_CH_SOURCES})
 set_target_properties(gazpacho_channel PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
@@ -129,6 +129,13 @@ foreach(rule 22)
   target_compile_options(test_channel_penalty_off${rule} PRIVATE ${GZ_NEW_CODE_WARNINGS})
   add_test(NAME channel_penalty_off${rule} COMMAND test_channel_penalty_off${rule})
 endforeach()
+
+# The member's penalty file (SL2-E1a).
+add_executable(test_channel_watch ${GZ_CH_TESTS}/test_channel_watch.c)
+target_link_libraries(test_channel_watch PRIVATE gazpacho_channel gazpacho_signer)
+target_include_directories(test_channel_watch PRIVATE ${GZ_CH_TESTS})
+target_compile_options(test_channel_watch PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_test(NAME channel_watch COMMAND test_channel_watch)
 
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)

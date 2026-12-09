@@ -40,6 +40,7 @@ uint16_t gz_c_area(const gz_node_t *c, int eng)
     if (eng == ENG_NODE) return (uint16_t)GZ_AREA_NODE;
     if (eng == ENG_SIGN) return (uint16_t)GZ_AREA_ROUND;
     if (eng == ENG_FUNDING) return (uint16_t)GZ_AREA_FUNDING;
+    if (eng == ENG_CHAN) return (uint16_t)GZ_AREA_CHANNEL;
     if (eng >= ENG_SLOT0 && eng < ENG_N && c->slots[eng - ENG_SLOT0].kind == SLOT_KIND_LOBBY)
         return (uint16_t)GZ_AREA_LOBBY;
 #ifdef GZ_TEST_KINDS
@@ -70,6 +71,11 @@ static const gz_engine_ops_t *ops_of(const gz_node_t *c, int eng, void **inst)
         if (!c->fund_on) return NULL;
         *inst = (void *)c;
         return gz_fd_ops();
+    }
+    if (eng == ENG_CHAN) {
+        if (!c->chp_on) return NULL;
+        *inst = (void *)c;
+        return gz_chp_ops();
     }
     if (eng >= ENG_SLOT0 && eng < ENG_N && c->slots[eng - ENG_SLOT0].kind == SLOT_KIND_LOBBY) {
         *inst = (void *)&((gz_node_t *)c)->slots[eng - ENG_SLOT0];

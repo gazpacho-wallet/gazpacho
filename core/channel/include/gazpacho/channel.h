@@ -314,9 +314,16 @@ typedef struct {
  * swept value: target 0 (to_local by its revoke leaf; never dropped: below
  * F + 330 it pays all but 330 sat), then per untrimmed payment, in the
  * commitment's output order, target 1 and target 2 (its HTLC transaction's
- * fixed txid). `cap` at least 1 + 2 x the payments. */
+ * fixed txid). `cap` at least 1 + 2 x the payments. `sc` is the caller's
+ * work space (no static storage: the composite node's isolation check),
+ * zero on return. */
+typedef struct {
+    gz_ch_commit_t c;
+    gz_ch_htlc_tx_t h[GZ_CH_MAX_HTLC];
+} gz_ch_penalty_scratch_t;
 gz_ch_err_t gz_ch_penalties(const secp256k1_context *ctx, const gz_ch_state_t *st, const uint8_t *payout,
-                            size_t payout_len, gz_ch_penalty_t *out, uint32_t cap, uint32_t *n);
+                            size_t payout_len, gz_ch_penalty_t *out, uint32_t cap, uint32_t *n,
+                            gz_ch_penalty_scratch_t *sc);
 /* Put the signature (and for target 0 the leaf and control block) in. */
 gz_ch_err_t gz_ch_penalty_finalize(gz_ch_penalty_t *p, const uint8_t sig[64]);
 /* GZ_CH_OK when the finalized penalty spends its output (its signature

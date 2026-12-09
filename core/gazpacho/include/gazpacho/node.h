@@ -101,7 +101,7 @@
 #include "gazpacho/ports.h"
 
 /* The list one node call may fill, at most (see SIZING). */
-#define GZ_NODE_LIST_ACTIONS 768   /* with the signing engine's worst step (P4.3) */
+#define GZ_NODE_LIST_ACTIONS 1152  /* with the signing engine's and the channel part's worst steps */
 #define GZ_NODE_LIST_BYTES   (4096u * 1024u)   /* with the signing engine's worst step (P4.3) */
 
 /* Timers the node may have set at once: the program's table holds this many.
@@ -124,6 +124,7 @@
 #define GZ_AREA_ROUND     0x0002u
 #define GZ_AREA_FUNDING   0x0003u
 #define GZ_AREA_NODE      0x0004u
+#define GZ_AREA_CHANNEL   0x0005u   /* the channel part (journal.md 9.2; SL2-E1a) */
 #define GZ_AREA_API       0x000du
 #define GZ_AREA_TEST      0x7e57u
 #define GZ_AREA_TEST2     0x7e58u
@@ -307,6 +308,11 @@ typedef struct {
      * automatic start waits); a host with no port begins no round. Members
      * need none. */
     const void *wallet;
+    /* The channel part's port to the program's signer (a gz_chan_port_t,
+     * core/node gazpacho/chan_port.h; SL2-E1a), for the node's whole life.
+     * NULL, or no `secp` or `sign_mem`: no channel part (channel messages are
+     * dropped and counted). */
+    const void *chan;
     uint32_t funding_burial;           /* the burial depth B (0: Slice 1's 3) */
     gz_member_signing_t member_signing;/* composite-node.md 12.2; AT_JOIN by default */
     gz_node_crypto_t crypto;           /* signatures for the lobbies; all NULL: no lobby opens */

@@ -43,6 +43,7 @@ static unsigned test_ok_results; /* commands answered 200 (--test-lock-after-com
 #include "store_unlock.h"
 #ifdef GZP_TEST_BUILD
 #include "gazpacho/test_engine.h"
+#include "chan_signer.h"
 #include "faults.h"
 #endif
 
@@ -444,7 +445,7 @@ static void do_save(gzp_exec_t *ex, const gz_action_t *a)
 static void show_notify(uint32_t code, gz_bytes_t b)
 {
     gz_bytes_t v, w;
-    char text[200];
+    char text[1000];   /* the channel part's lines: keys and txids (SL2-E1a) */
     size_t i, n;
     if (code == GZ_NOTIFY_LOG && gz_rec_find(b, 0, &v) == 1) {
         n = v.len < sizeof text - 1 ? v.len : sizeof text - 1;
@@ -1510,6 +1511,20 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     cfg.tip = (uint32_t)ex->opt->tip;
     cfg.host_funding = GZ_HOST_FUNDING_AUTO;
     cfg.wallet = ex->wallet_port; /* the host's coins (wport.h; P4.6) */
+#ifdef GZP_TEST_BUILD
+    {
+        /* The channel part's signer (SL2-E1a): channels open only through the test command until SL2-B9. */
+        gzp_chan_cfg_t cc;
+        memset(&cc, 0, sizeof cc);
+        cc.secp = ex->net->secp;
+        cc.host = ex->opt->role == GZP_ROLE_HOST;
+        cc.keys = ex->keys;
+        cc.random.fill = port_random;
+        cc.incarnation = ex->incarnation;
+        if (!ex->chan && !(ex->chan = gzp_chan_new())) abort();
+        cfg.chan = gzp_chan_start((gzp_chan_t *)ex->chan, &cc);
+    }
+#endif
     cfg.funding_burial = ex->funding_burial; /* the wallet port was opened with the same B */
     cfg.member_signing = (gz_member_signing_t)ex->opt->member_signing; /* until the load: gz_node_member_signing */
     ex->member_signing = -1;
@@ -1621,5 +1636,8 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
 wipe:
     if (ex->node) OPENSSL_cleanse(ex->node, gz_node_size());
     if (ex->sign_mem) OPENSSL_cleanse(ex->sign_mem, gz_node_sign_size());
+#ifdef GZP_TEST_BUILD
+    gzp_chan_wipe((gzp_chan_t *)ex->chan);
+#endif
     return rc;
 }

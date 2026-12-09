@@ -555,7 +555,8 @@ gz_sg_err_t gz_sg_ch_penalties(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_s
     GZ_SG_DECLASSIFY(&ok, sizeof ok);
     if (!ok || sg_ch_point_of(sg, secret, pt) != GZ_SG_OK || memcmp(pt, st->pcp_host, 33) != 0) goto done;
     e = GZ_SG_E_ARG;
-    if (gz_ch_penalties(ctx, st, ch->payout, ch->payout_len, pen, GZ_CH_MAX_PENALTY, &np) != GZ_CH_OK || np == 0)
+    if (gz_ch_penalties(ctx, st, ch->payout, ch->payout_len, pen, GZ_CH_MAX_PENALTY, &np, &sg->ch_pen_sc) != GZ_CH_OK ||
+        np == 0)
         goto done;
     /* BOLT 3's revocation private key */
     e = gz_sg_ch_basepoints(sg, ch->c, &bp);

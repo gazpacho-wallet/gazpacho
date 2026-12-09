@@ -39,6 +39,13 @@ Review fixes (PR 41):
      it in one list: the member receives it whole; the close never drops it.
  12. SET_SEATED reaches the transport: with room for two connections, a
      seated member is never evicted for a newcomer; an unseated one is.
+Channels (SL2-E1a), over the stand-in leaf of the test command:
+ 13. Both sides open a channel; the messages cross the transport: both hold
+     commitment 0 with the same txid. The host's update_fee 150: the member
+     signs the host's commitment 1 and holds the revocation of commitment 0,
+     whose txid is the one the host completed. No member balance is
+     credited, on either side. A member restarted from storage reloads its
+     penalty file.
 Every process asserts that no node-error line appears, except where the case
 is about one.
 """
@@ -58,6 +65,7 @@ check = Checks()
 A, B = 0x7e57, 0x7e58
 TE_CONNECT, TE_TIMER, TE_HANDOFF, TE_FAIL, TE_WATCH, TE_SEND = 0x7e01, 0x7e02, 0x7e03, 0x7e04, 0x7e05, 0x7e06
 SLOT_OPEN, SLOT_CLOSE, SLOT_SEAT = 0x7e80, 0x7e81, 0x7e82
+CH_KEYS, CH_OPEN, CH_FEE, CH_STATUS = 0x7e90, 0x7e91, 0x7e92, 0x7e93
 TE_WATCH_LIMIT = 16
 
 
@@ -143,6 +151,108 @@ def dump(exe, work, who):
 
 def no_node_error(p, what):
     check(p.count(r"node-error") == 0, "%s: no node-error line" % what)
+
+
+def fields(line):
+    """The key=value words of a log line."""
+    return dict(w.split("=", 1) for w in line.split() if "=" in w)
+
+
+def channel_cases(exe, work, logs, procs):
+    """Case 13: a channel between a host and a member program."""
+    hc = Proc("host-ch", [exe, "--data-dir", os.path.join(work, "host-ch"), "--role", "host", "--listen",
+                          "127.0.0.1:0", "--name", "hostch", "--no-chain", "--no-interface", "--test-commands"],
+              logs, stdin=True)
+    procs.append(hc)
+    hkey = hc.wait_for(r"host key=([0-9a-f]{66})").group(1)
+    port = hc.wait_for(r"listening address=127\.0\.0\.1:(\d+)").group(1)
+
+    def start_member(name):
+        p = Proc(name, [exe, "--data-dir", os.path.join(work, "member-ch"), "--role", "member", "--name", "memberch",
+                        "--no-chain", "--no-interface", "--test-commands", "--reconnect-ms", "100",
+                        "--connect", "%s@127.0.0.1:%s" % (hkey, port)], logs, stdin=True)
+        procs.append(p)
+        check(p.wait_for(r"connected peer=%s" % peer_id(hkey), timeout=20) is not None, "13: %s connects" % name)
+        return p
+
+    mc = start_member("member-ch")
+    mkey = mc.wait_for(r"member key=([0-9a-f]{66})").group(1)
+    scope, index, c = bytes([0x21]) * 32, struct.pack(">I", 3), struct.pack(">I", 7)
+
+    def keys(p, role):
+        mark = p.mark()
+        p.send(cmd(CH_KEYS, (12, scope), (14, index), (16, c)))
+        m = p.wait_for(r"node-log (chan-keys role=%s .*)" % role, start=mark)
+        return fields(m.group(1)) if m else None
+
+    hk, mk = keys(hc, "host"), keys(mc, "member")
+    if not (hk and mk):
+        check(False, "13: both sides give their channel keys")
+        return
+    check(mk["pay"] == "00" * 33 and mk["payout"].startswith("5120") and hk["K"] == "00" * 33,
+          "13: the member has no payment basepoint and a BIP 86 payout script; the host no K")
+
+    def bp(k):
+        return bytes.fromhex(k["rev"] + k["pay"] + k["del"] + k["htlc"] + k["anchor"])
+
+    mmark, hmark = mc.mark(), hc.mark()
+    mc.send(cmd(CH_OPEN, (12, bytes.fromhex(hkey)), (14, scope), (16, index), (18, c),
+                (20, bytes.fromhex(hk["factory"])), (22, bp(hk))))
+    mo = mc.wait_for(r"node-log chan-opened channel=(\w+) role=member funding=(\w+):0 amount=(\d+)", start=mmark)
+    hc.send(cmd(CH_OPEN, (12, bytes.fromhex(mkey)), (14, scope), (16, index), (18, c),
+                (20, bytes.fromhex(mk["factory"])), (22, bp(mk)), (24, bytes.fromhex(mk["K"])),
+                (26, bytes.fromhex(mk["payout"]))))
+    ho = hc.wait_for(r"node-log chan-opened channel=(\w+) role=host funding=(\w+):0 amount=(\d+)", start=hmark)
+    if not (mo and ho):
+        check(False, "13: both sides open the channel")
+        return
+    chan, funding, amount = mo.group(1), mo.group(2), int(mo.group(3))
+    check(ho.group(2) == funding and int(ho.group(3)) == amount == 1000500,
+          "13: both sides' signers derive the same funding outpoint and amount (%s)" % amount)
+    h0 = hc.wait_for(r"node-log chan-own channel=%s n=0 txid=(\w+)" % chan, start=hmark, timeout=20)
+    m0 = mc.wait_for(r"node-log chan-own channel=%s n=0 txid=(\w+)" % chan, start=mmark, timeout=20)
+    s0 = mc.wait_for(r"node-log chan-signed-other channel=%s n=0 txid=(\w+)" % chan, start=mmark, timeout=20)
+    check(h0 is not None and m0 is not None and s0 is not None and s0.group(1) == h0.group(1),
+          "13: commitment 0 completes on both sides over the transport; the member signed the host's own")
+    if not (h0 and s0):
+        return
+    revoked = h0.group(1)
+
+    def status(p):
+        mark = p.mark()
+        p.send(cmd(CH_STATUS, (12, bytes.fromhex(chan))))
+        m = p.wait_for(r"node-log (chan-status .*)", start=mark)
+        return fields(m.group(1)) if m else {}
+
+    # 13. update_fee: the host's commitment 1, the revocation of 0 -------------
+    mmark, hmark = mc.mark(), hc.mark()
+    hc.send(cmd(CH_FEE, (12, bytes.fromhex(chan)), (14, struct.pack(">I", 150))))
+    rv = mc.wait_for(r"node-log chan-revoked channel=%s n=0 txid=(\w+) penalties=(\d+)" % chan, start=mmark, timeout=20)
+    h1 = hc.wait_for(r"node-log chan-own channel=%s n=1 txid=(\w+)" % chan, start=hmark, timeout=20)
+    check(rv is not None and rv.group(1) == revoked and rv.group(2) == "1",
+          "13: the member holds the revocation of the host's commitment 0, one penalty (the zero-balance to_local)")
+    check(h1 is not None and h1.group(1) != revoked, "13: the host completes its commitment 1")
+    ms, hs = status(mc), status(hc)
+    check(ms.get("other_n") == "1" and ms.get("other_revoked") == "0" and ms.get("entries") == "1" and
+          ms.get("penalties") == "1" and ms.get("revoked_high") == "0" and ms.get("failed") == "0",
+          "13: the member's channel: other_n 1, 0 revoked, one entry and its penalty (%s)" % ms)
+    check(ms.get("member_balance") == "0" and hs.get("member_balance") == "0",
+          "13: no member balance is credited (member %s, host %s)" % (ms.get("member_balance"), hs.get("member_balance")))
+    check(hs.get("own_n") == "1" and h1 is not None and hs.get("own_txid") == h1.group(1),
+          "13: the host's latest own commitment is 1")
+    if not (rv and h1):
+        return
+    no_node_error(mc, "member after the channel cases")
+    no_node_error(hc, "host after the channel cases")
+    mc.stop()
+    mr = start_member("member-ch-restarted")
+    check(mr.wait_for(r"node-log chan-resumed channel=%s .*entries=1" % chan, timeout=20) is not None,
+          "13: the restarted member reloads its penalty file")
+    rs = status(mr)
+    check(rs.get("member_balance") == "0", "13: still no member balance after the restart")
+    no_node_error(mr, "restarted member")
+    mr.stop()
+    hc.stop()
 
 
 def main():
@@ -440,6 +550,9 @@ def main():
         for p, _ in seats.values():
             p.stop()
         hq.stop()
+
+        # 13, 14. channels -----------------------------------------------------------
+        channel_cases(exe, work, logs, procs)
     finally:
         kill_all(procs)
     return check.result("composite", logs)

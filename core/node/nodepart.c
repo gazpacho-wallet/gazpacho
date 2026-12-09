@@ -656,6 +656,8 @@ gz_status_t np_peer(gz_node_t *c, const gz_event_t *ev, gz_action_list_t *out)
          * round_partial_sigs and round_status_request: contract v2 rule 6). It matches the link itself. */
         if (st == GZ_OK && c->sign_on && ev->kind == GZ_EVENT_PEER_CONNECTED) st = gz_c_bracket(c, ENG_SIGN, ev, out);
     }
+    /* Then the channel part: a channel with this peer re-establishes (channel.md 12.1). */
+    if (st == GZ_OK && c->chp_on) st = gz_c_bracket(c, ENG_CHAN, ev, out);
     return st == GZ_OK ? to_tests(c, ev, out) : st;
 }
 
@@ -800,6 +802,9 @@ gz_status_t np_message(gz_node_t *c, const gz_event_t *ev, gz_action_list_t *out
         if (!c->sign_on) return node_only(c, out, DROP_NO_ENGINE, ev->u.message.kind, NULL);
         return gz_c_bracket(c, ENG_SIGN, ev, out);
     case RT_DISCOVERY: return gz_dq_message(c, ev, out);
+    case RT_CHANNEL:
+        if (!c->chp_on) return node_only(c, out, DROP_NO_ENGINE, ev->u.message.kind, NULL);
+        return gz_c_bracket(c, ENG_CHAN, ev, out);
     case RT_TEST:   return gz_c_bracket(c, r.eng, ev, out);
     case RT_LISTING: return limited_hello(c, conn, ev, 0, out);
     case RT_UNKNOWN_HELLO: return limited_hello(c, conn, ev, 1, out);

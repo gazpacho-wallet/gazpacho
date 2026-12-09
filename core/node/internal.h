@@ -21,6 +21,9 @@
 #include "gazpacho/signing.h"
 #include "gazpacho/funding.h"
 #include "gazpacho/tree.h"
+#include "gazpacho/channel_engine.h"
+#include "gazpacho/channel_watch.h"
+#include "gazpacho/chan_port.h"
 
 #ifdef GZ_TEST_KINDS
 #define GZ_NODE_CHECKS 1        /* the test-build checks of 7.4 and 8.3 */
@@ -203,7 +206,8 @@ enum {
     ENG_TEST1 = 2,
     ENG_SIGN = 3,        /* the signing engine (signslot.c), node-wide */
     ENG_FUNDING = 4,     /* the funding engine (fundslot.c), node-wide */
-    ENG_SLOT0 = 5,
+    ENG_CHAN = 5,        /* the channel part (chanpart.c), node-wide */
+    ENG_SLOT0 = 6,
     ENG_N = ENG_SLOT0 + GZ_NODE_MAX_SLOTS
 };
 
@@ -237,17 +241,77 @@ _Static_assert(GZ_SIGN_MAX_ROUNDS >= GZ_NODE_MAX_SLOTS, "one Active round for ea
  * sanitized build checks that sum against minus the offset. An offset from 0x900000 up to 0xa00000
  * puts a constant of the vsyscall page's form (0xffffffffff6.....) in the code, which the isolation
  * check refuses as a jump to a fixed address (tools/check-core-isolation.sh, point 4). */
+/* ---- the channel part (chanpart.c; SL2-E1a, SL2-E1b) ----------------------- */
+
+/* Channels at once: one per live seat (member) or hosted leaf (host). The
+ * signer binds GZ_SG_CH_MAX (16); this table is smaller until the opening
+ * (SL2-B9) and the penalty file's storage (SL2-B7) set the real number. */
+#define GZ_NODE_MAX_CHANNELS 4
+/* Its worst step (8.3): two engine calls (the member's start and the host's
+ * open, a commitment after a message), each GZ_CHE_MAX_ACT actions, and a
+ * log line per action. The bytes: a snapshot and a penalty-file entry per
+ * save, the messages. */
+#define CHP_MAX_STEP_ACTIONS (4u * GZ_CHE_MAX_ACT + 16u)
+#define CHP_REC_MAX (sizeof(gz_che_persist_t) + GZ_CH_MAX_PENALTY * sizeof(gz_ch_penalty_signed_t) + 256u)
+#define CHP_MAX_STEP_BYTES (2u * CHP_REC_MAX + 2u * GZ_CHE_MAX_ACT * 2048u + 16384u)
+#define CHP_OPEN_MAX 1024u          /* the channel_open record */
+
+typedef struct {
+    int used;
+    int active;                     /* bound and its engine set up: messages are taken */
+    int started;                    /* the member: its opening sent (on the host's open) */
+    int full;                       /* the penalty file has no room for another revocation: fail closed */
+    int have_link;
+    uint8_t role;                   /* gz_ch_side_t */
+    uint8_t channel_id[32];         /* the leaf transaction's txid (CN-1) */
+    uint8_t scope[32];
+    gz_node_id_t peer;              /* the other side's key */
+    gz_link_t link;                 /* the latest link to it (member: the one it connected on) */
+    uint32_t key_epoch, key_index, c;
+    uint8_t other_factory[33];
+    gz_ch_basepoints_t other_bp;    /* the other side's basepoints */
+    uint8_t member_K[33];
+    uint8_t payout[34];             /* the member's payout script */
+    uint8_t kickoff[512], leaf[512];
+    size_t kickoff_len, leaf_len;
+    uint64_t funding_amount;
+    int have_snap;
+    gz_che_persist_t snap;          /* the latest saved state (load) */
+    gz_che_t e;
+    gz_chw_file_t file;             /* the member's penalty file */
+    uint64_t revoked_high;          /* the guard's revoked_high for this channel (R6), GZ_CHE_NONE none */
+    uint64_t dropped;               /* messages not taken */
+} chp_chan_t;
+
+typedef struct {
+    chp_chan_t ch[GZ_NODE_MAX_CHANNELS];
+    gz_che_out_t out;               /* scratch: one engine call's actions */
+    gz_che_msg_t msg;               /* scratch: a decoded message */
+    gz_ch_tx_t tx[2];               /* scratch: the stand-in leaf */
+    gz_ch_penalty_signed_t pen[GZ_CH_MAX_PENALTY];   /* scratch: a loaded entry */
+    uint8_t rec[CHP_REC_MAX];       /* scratch: one record */
+    uint8_t send[8192];             /* scratch: one message's records */
+} chp_t;
+
+const gz_engine_ops_t *gz_chp_ops(void);
+gz_status_t gz_chp_init(gz_node_t *c);
+int gz_chp_kind(uint16_t kind);
+
 typedef struct {
     gz_fund_t fund;                 /* the funding engine (fundslot.c) */
     gz_tree_t tree;
     gz_tree_import_t imp;
     gz_sign_t sign;
+    /* Keeps chan past 0xa00000 without moving sign's fields (and their offsets) around. */
+    uint8_t chan_pad[0x30000];
+    chp_t chan;                     /* the channel part (chanpart.c) */
 } sg_mem_t;
 /* This covers sg_mem_t's own members only. Offsets deeper in (a field of the signing engine at a
  * large offset) can make the same constant: the real guard is the isolation check itself, run on
  * the sanitized build in CI (node_isolation, node_test_isolation, signing_isolation). */
 #define SG_MEM_OFFSET_OK(m) (offsetof(sg_mem_t, m) < 0x900000u || offsetof(sg_mem_t, m) > 0xa00000u)
-_Static_assert(SG_MEM_OFFSET_OK(fund) && SG_MEM_OFFSET_OK(tree) && SG_MEM_OFFSET_OK(imp) && SG_MEM_OFFSET_OK(sign),
+_Static_assert(SG_MEM_OFFSET_OK(fund) && SG_MEM_OFFSET_OK(tree) && SG_MEM_OFFSET_OK(imp) && SG_MEM_OFFSET_OK(sign) &&
+               SG_MEM_OFFSET_OK(chan),
                "no member of sg_mem_t at an offset whose negation reads as the vsyscall page (isolation check)");
 
 typedef struct {
@@ -681,6 +745,8 @@ struct gz_node {
     size_t n_sq, sq_cur;
     gz_fund_t *fund;                /* the funding engine, in sign_mem, or NULL */
     int fund_on;                    /* it runs (fundslot.c, gz_fd_init) */
+    chp_t *chp;                     /* the channel part, in sign_mem, or NULL (chanpart.c) */
+    int chp_on;                     /* it runs: a channel port and a secp256k1 context */
     size_t fd_exposed_waiting;      /* exposures to follow for C4(d) waiting for room (fundslot.c), each once */
     size_t fd_exposure_next;        /* where the next scan for one to give starts: after the last given */
     int fd_acked_scan;              /* member: after a start, the held acked rounds are still to be checked for
@@ -778,6 +844,7 @@ typedef enum {
     RT_SLOT,             /* to slot `slot`'s engine */
     RT_BIND,             /* host: bind the unbound link to `slot`, then RT_SLOT */
     RT_SIGNING,          /* to the signing engine */
+    RT_CHANNEL,          /* to the channel part */
     RT_TEST,             /* to test engine `eng` */
     RT_LISTING,          /* host: a scope-zero hello, to every listed slot */
     RT_UNKNOWN_HELLO,    /* host: lobby_status state 0 for an unknown scope */
@@ -790,7 +857,7 @@ typedef struct {
     int slot, eng, drop;
 } rt_t;
 
-typedef enum { FAM_NONE = 0, FAM_LOBBY, FAM_ROUND, FAM_FUNDED, FAM_TEST, FAM_DISCOVERY } rt_family_t;
+typedef enum { FAM_NONE = 0, FAM_LOBBY, FAM_ROUND, FAM_FUNDED, FAM_TEST, FAM_DISCOVERY, FAM_CHANNEL } rt_family_t;
 
 rt_family_t gz_route_family(uint16_t kind, int test_build);
 rt_t gz_route_message(const gz_node_t *c, int conn, const gz_link_t *link, uint16_t kind,
