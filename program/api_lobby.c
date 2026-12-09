@@ -436,8 +436,11 @@ void gzp_api_lobby_json(gzp_api_t *a, gz_jw *w, const gzp_view_obj_t *o, int row
         gz_jw_knull(w, "factory_id");
         gz_jw_knull(w, "terms_change");
     }
-    /* exit.md 5.10 (S3): shown before joining, at the member's own planning rate. */
-    gzp_api_exit_cost_json(w, t.ok ? &t.o : NULL, gzp_api_planning_feerate(a));
+    /* exit.md 5.10 (S3): shown before joining, at the member's own planning rate; null unless
+     * this node signs these terms as design 2, so no end-date payout is shown for a tree that
+     * pays nobody at the end date (INTERIM, rev2nd194 M1). */
+    gzp_api_exit_cost_json(w, t.ok && gz_tree_member_profile(&t.o) == GZ_TREE_PROFILE_D2 ? &t.o : NULL,
+                           gzp_api_planning_feerate(a));
     if (a->answer_replayed) gz_jw_kbool(w, "replayed", 1);
     gz_jw_end_obj(w);
 }

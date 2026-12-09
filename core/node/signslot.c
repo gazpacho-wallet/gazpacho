@@ -513,6 +513,9 @@ void gz_node_sign_conditions(const gz_lobby_handoff_t *h, gz_tree_conditions_t *
     sg_exit_conditions(cond);
     cond->min_own_channel_sat = h->limits ? h->limits->min_channel_sat : 0;
     cond->max_tree_feerate = h->limits ? h->limits->max_tree_feerate : 0;
+    /* terms.md 9 (S3): a proposal below the member's floor max(100, min_tree_feerate) is refused
+     * at signing (C8, reason 9), not only by the lobby's comparison (rev2nd194 M2). */
+    cond->min_tree_feerate = gz_terms_floor(h->limits);
     /* Slice 1: the spare-liquidity delay is the import's default on both sides. */
     cond->min_lstock_delay = cond->max_lstock_delay = GZ_TREE_LSTOCK_DEFAULT;
     cond->min_members = h->min_members;
@@ -564,6 +567,7 @@ static uint16_t sg_build(void *ctx, const gz_sign_build_in_t *in, gz_sign_def_t 
     mi.own_factory_key = in->own_factory_key;
     mi.own_contribution_key = in->own_contribution_key;
     mi.cond = &cond;
+    mi.profile = gz_tree_member_profile(h.terms);   /* INTERIM until a design-2 lobby profile exists */
     mi.tip = c->tip;
     mi.exposures = in->exposures; mi.n_exposures = in->n_exposures;
     mi.unresolved = in->unresolved; mi.n_unresolved = in->n_unresolved;

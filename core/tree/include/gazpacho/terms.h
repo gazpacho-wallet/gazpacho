@@ -242,6 +242,14 @@ typedef struct {
                                           above it do not fit (exit.md 5.10; 0: none) */
 } gz_terms_limits_t;
 
+/* The floor on R a member's limits give (terms.md 9): max(100,
+ * min_tree_feerate), or none (0) when no floor is set or no limits. */
+static inline uint32_t gz_terms_floor(const gz_terms_limits_t *l)
+{
+    if (!l || !l->min_tree_feerate) return 0;
+    return l->min_tree_feerate > 100 ? l->min_tree_feerate : 100u;
+}
+
 /* Not a record type: the code under which the lobby's comparison names the
  * worst-case exit cost (max_exit_cost and planning_feerate), after every
  * type of the records. */
