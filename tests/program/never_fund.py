@@ -116,7 +116,7 @@ def never_fund(exe, work, rt, name="S5 never funded"):
               h.count(r"activity saved .* kind=funded ") == 1,
               "%s: the host's funding has one entry: by the app, under host_funding_auto, with its txid" % name)
         if sb:
-            e = h.wait_for(r"activity saved .* kind=funding_spent_back who=the_app rule=funding_deadline lobby=\S+ copy=0 "
+            e = h.wait_for(r"activity saved .* kind=funding_spent_back who=the_app rule=funding_deadline lobby=\S+ copy=1 "
                            r"txid=%s amount=(\d+) fee=(\d+) replaces=%s$" % (sb.group(1), f), timeout=10)
             check(e is not None and h.count(r"activity saved .* kind=funding_spent_back ") == 1,
                   "%s: the spend-back has one entry: by the app, under funding_deadline, its txid, replacing F" % name)

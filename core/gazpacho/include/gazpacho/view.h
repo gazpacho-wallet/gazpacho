@@ -263,6 +263,8 @@
 #define GZ_ACTX_HEIGHT             24  /* u32: the tip at the decision */
 #define GZ_ACTX_FAULT              26  /* u8: a host fault's code */
 #define GZ_ACTX_HOW                28  /* u8: a lobby end's `how` (lobby_ended 10) */
+#define GZ_ACTX_SIGNED_ANY         30  /* u8, a member's refusal: 1 if a partial signature was ever sent in this lobby
+                                        * (local-api.md 14.1), 0 if never; absent: not known (nothing_signed null) */
 
 /* kind (local-api.md 19). 1 to 18 S1; 21 and 22 are this ledger's additions
  * (local-api.md 19, marked). */

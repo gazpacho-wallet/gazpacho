@@ -430,7 +430,13 @@ static void ledger_oracle(int n)
     for (size_t b = LG_AT[n]; b < h->n_batches; b++) {
         const h_batch_t *bt = &h->batches[b];
         went_t e[64];
-        if (bt->injected) continue;   /* the test's own: as another program left it */
+        if (bt->injected) {           /* the test's own: as another program left it; its entries are numbered */
+            for (size_t k = 0; k < bt->n; k++) {
+                went_t w;
+                if (went_read(&bt->recs[k], &w) && w.num > LG_NUM[n]) LG_NUM[n] = w.num;
+            }
+            continue;
+        }
         int ne = 0, used[64] = {0}, pause = 0;
         for (size_t k = 0; k < bt->n; k++) {
             gz_bytes_t s, id;
@@ -467,6 +473,17 @@ static void ledger_oracle(int n)
                     if (e[j].kind == ks[q] && (!lob || !strcmp(e[j].lobby, lob))) hit = j;
             }
             uint64_t id = lg_ident(&bt->recs[k]);
+            if (hit >= 0 && bt->recs[k].type == GZ_REC_LOBBY_ENDED && !N[n].n->cfg.host) {
+                /* A member's own end with reason 1 is the leave by the person's conditions, whenever it is
+                 * applied: refused, under my_conditions, with its saved copy (second review of #186, M1). */
+                gz_bytes_t st, rs;
+                int cond_leave = gz_rec_find(bt->recs[k].bytes, 4, &st) == 1 && st.len == 1 && st.data[0] == 0 &&
+                                 gz_rec_find(bt->recs[k].bytes, 6, &rs) == 1 && rs.len == 2 && gz_get_u16(rs.data) == 1 &&
+                                 gz_rec_find(bt->recs[k].bytes, 10, &rs) != 1;
+                if (cond_leave && (e[hit].kind != GZ_ACT_REFUSED || e[hit].rule != GZ_RULE_MY_CONDITIONS ||
+                                   !e[hit].outer.len || !e[hit].cond.len))
+                    lg_fail(n, b, "a conditions leave not told as a refusal with its saved copy", e[hit].kind);
+            }
             if (hit >= 0 && !lg_seen(n, id)) {
                 used[hit] = 1;
                 if (id && LG_NIDS[n] < 1024) LG_IDS[n][LG_NIDS[n]++] = id;
@@ -1656,6 +1673,17 @@ static void test_gates(void)
         static const uint32_t end[] = {GZ_REC_LOBBY_ENDED, GZ_RECORD_SLOT_CLOSED};
         int up = 0;
         CHECK(slot(0, &t) == NULL && batch_with(0, end, 2) && h_records_of(&N[0], GZ_REC_START_SENT) == 0);
+        /* The ledger (second review of #186, N4): the host's own cancel at the deadline, by the app under the
+         * lobby's start rule, with its reason; each member's, by the host. */
+        {
+            went_t e;
+            gz_bytes_t f;
+            memset(&e, 0, sizeof e);
+            CHECK(lg_count(0, GZ_ACT_LOBBY_CANCELLED, &e) == 1 && e.who == GZ_WHO_THE_APP && e.rule == GZ_RULE_START_RULE &&
+                  lg_fact(&e, GZ_ACTX_REASON, &f) && f.len == 2 && gz_get_u16(f.data) == 1);
+            for (int n = 1; n <= 3; n++)
+                CHECK(lg_count(n, GZ_ACT_LOBBY_CANCELLED, &e) == 1 && e.who == GZ_WHO_THE_HOST);
+        }
         for (int n = 1; n <= 3; n++) CHECK(slot(n, &t) == NULL && batch_with(n, end, 2));
         /* No round was ever handed over: the slots are Free at once. The
          * host's seats are given up, and the members keep no connection. */
@@ -7827,6 +7855,70 @@ static void test_ledger_acts(void)
     w_free(5);
 }
 
+/* A refusal by the person's tighter conditions applied later, not in the command (second review of #186, M1):
+ * the member is offline when the conditions tighten, so the lobby is left at the next start, from the saved
+ * record. Still refused by the app under the person's conditions, with the terms, the fit (both numbers) and
+ * the conditions as saved; nothing signed; never "left". */
+static void ledger_deferred_refusal(int signed_before)
+{
+    terms_t t;
+    went_t e;
+    gz_bytes_t f;
+    gz_lobby_conditions_t tight;
+    char id[GZ_LOCAL_ID_MAX + 1];
+    memset(&e, 0, sizeof e);
+    memset(&tight, 0, sizeof tight);
+    tight.limits.min_channel_sat = 200000;   /* T1's channel is 100,000 */
+    w_world(2, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_FUNDING);
+    make_terms(&t, 4, 3, 2951);
+    CHECK(host_open(&t, 0) == 200 && member_join(1, &t) == 200 && member_join(2, &t) == 200);
+    w_run(2000, 100);
+    CHECK(member_ready(2, &t) == 1);
+    snprintf(id, sizeof id, "%s", lid(2, &t));
+    link_down(2);
+    CHECK(set_cond(2, NULL, &tight, 0, NULL, 0) == 200 && slot(2, &t) && !slot(2, &t)->lobby.m.ended);
+    CHECK(lg_count(2, GZ_ACT_REFUSED, NULL) == 0);           /* not applied yet: no act, no entry */
+    if (signed_before) {
+        /* An earlier run of this program sent a partial signature in this lobby (an attempt that came back to
+         * Open): its `signed` entry, as that run saved it. Read back at the start, it makes the refusal's
+         * nothing_signed false. */
+        uint8_t rec[128], v[8], kind = GZ_ACT_SIGNED, who = GZ_WHO_THE_APP, rule = GZ_RULE_JOINING_WAS_CONSENT;
+        size_t at = 0;
+        const h_batch_t *last = &N[2].batches[N[2].n_batches - 1];
+        gz_put_u64(v, N[2].n->act.next);
+        (void)gz_rec_put(rec, sizeof rec, &at, GZ_ACTF_NUMBER, v, 8);
+        gz_put_u64(v, NOW);
+        (void)gz_rec_put(rec, sizeof rec, &at, GZ_ACTF_AT, v, 8);
+        (void)gz_rec_put(rec, sizeof rec, &at, GZ_ACTF_KIND, &kind, 1);
+        (void)gz_rec_put(rec, sizeof rec, &at, GZ_ACTF_WHO, &who, 1);
+        (void)gz_rec_put(rec, sizeof rec, &at, GZ_ACTF_RULE, &rule, 1);
+        (void)gz_rec_put(rec, sizeof rec, &at, GZ_ACTF_LOBBY, (const uint8_t *)id, strlen(id));
+        (void)gz_rec_put(rec, sizeof rec, &at, GZ_ACTF_KEY, v, 8);
+        h_add_batch(&N[2], last->id.incarnation, last->id.sequence + 1, GZ_RECORD_ACTIVITY, rec, at);
+    }
+    CHECK(w_restart(2) == GZ_OK);
+    w_run(3000, 100);
+    CHECK(slot(2, &t) == NULL);
+    CHECK(lg_count(2, GZ_ACT_REFUSED, &e) == 1 && e.who == GZ_WHO_THE_APP && e.rule == GZ_RULE_MY_CONDITIONS &&
+          id[0] && !strcmp(e.lobby, id) && same_bytes(e.outer, t.outer, t.on) && same_bytes(e.current, t.current, t.cn));
+    CHECK(lg_fact(&e, GZ_ACTX_FIT, &f) && f.len == 18 && f.data[0] == GZ_VFIT_DOES_NOT_FIT && f.data[1] == GZ_TT_CHANNEL &&
+          gz_get_u64(f.data + 2) == 200000 && gz_get_u64(f.data + 10) == 100000);
+    CHECK(e.cond.len == COND_HEAD && gz_get_u64(e.cond.data + 3) == 200000 && lg_fact(&e, GZ_ACTX_COND_VERSION, &f) &&
+          f.len == 4 && gz_get_u32(f.data) == 1);
+    /* computed, never assumed: nothing signed, or something signed in an earlier attempt of this lobby */
+    CHECK(lg_fact(&e, GZ_ACTX_SIGNED_ANY, &f) && f.len == 1 && f.data[0] == (signed_before ? 1 : 0));
+    CHECK(lg_count(2, GZ_ACT_LEFT, NULL) == 0);
+    for (int n = 0; n <= 2; n++) ledger_oracle(n);
+    no_errors(2);
+    w_free(2);
+}
+
+static void test_ledger_deferred_refusal(void)
+{
+    ledger_deferred_refusal(0);
+    ledger_deferred_refusal(1);
+}
+
 /* The funding engine's acts, read by the ledger from the very save they are in: a funding broadcast by AUTO or
  * by the person's confirm, the spend-back with its amount, fee and the funding it gives up, a factory gone live;
  * a status saved again writes nothing; an entry that cannot be written fails the bracket and leaves the save as it
@@ -7937,6 +8029,44 @@ static void test_ledger_funding(void)
     ledger_one(c, rec, n, &l, &st);
     CHECK(st == GZ_OK && l.slots[0].u.save.n_records == 2 && went_read(&l.slots[0].u.save.records[1], &e) &&
           e.kind == GZ_ACT_FACTORY_LIVE && e.who == GZ_WHO_THE_CHAIN && e.rule == GZ_RULE_CONFIRMATIONS);
+    /* The bound of the keys kept (internal.h ACT_KEYS; second review of #186, L3): the newest act's status saved
+     * again still writes nothing; a status saved again after ACT_KEYS newer such entries writes a second entry
+     * for its act: one too many, never one missing. */
+    {
+        uint8_t tx[32];
+        int extra = 0;
+        memset(tx, 0x77, 32);
+        for (uint32_t k = 0; k < ACT_KEYS; k++) {
+            gz_put_u32(tx, k);
+            n = status_rec(rec, sizeof rec, scope, tx, GZ_FUND_ST_BROADCAST, NULL, 0);
+            ledger_one(c, rec, n, &l, &st);
+            extra += st != GZ_OK || l.slots[0].u.save.n_records != 2;
+        }
+        CHECK(extra == 0);
+        ledger_one(c, rec, n, &l, &st);                     /* the newest, again: nothing */
+        CHECK(st == GZ_OK && l.slots[0].u.save.n_records == 1);
+        n = status_rec(rec, sizeof rec, scope, fund, GZ_FUND_ST_BROADCAST, NULL, 0);
+        ledger_one(c, rec, n, &l, &st);                     /* the first, past the bound: a second entry */
+        CHECK(st == GZ_OK && l.slots[0].u.save.n_records == 2 && went_read(&l.slots[0].u.save.records[1], &e) &&
+              e.kind == GZ_ACT_FUNDED && lg_fact(&e, GZ_ACTX_TXID, &f) && !memcmp(f.data, fund, 32));
+    }
+    /* An entry of a later build (second review of #186, L2): a kind and a who this build does not know are read
+     * back all the same, numbered and counted; the start goes on. */
+    {
+        uint8_t r8[128], v[8], kind = 200, who = 9;
+        size_t at2 = 0;
+        uint64_t num = c->act.next + 4;
+        gz_put_u64(v, num);
+        (void)gz_rec_put(r8, sizeof r8, &at2, GZ_ACTF_NUMBER, v, 8);
+        (void)gz_rec_put(r8, sizeof r8, &at2, GZ_ACTF_AT, v, 8);
+        (void)gz_rec_put(r8, sizeof r8, &at2, GZ_ACTF_KIND, &kind, 1);
+        (void)gz_rec_put(r8, sizeof r8, &at2, GZ_ACTF_WHO, &who, 1);
+        (void)gz_rec_put(r8, sizeof r8, &at2, GZ_ACTF_KEY, v, 8);
+        gz_record_t r = {GZ_RECORD_ACTIVITY, {r8, at2}};
+        CHECK(gz_act_load(c, &r) == GZ_OK && c->act.next == num + 1);
+        r.bytes.len = at2 - 10;                               /* no key: damaged, refused */
+        CHECK(gz_act_load(c, &r) == GZ_ERR_CORRUPT);
+    }
     /* No room for the entry in the list: the bracket fails, and the save holds its act alone, as it was. */
     {
         static uint8_t small[160];
@@ -8039,6 +8169,7 @@ int main(int argc, char **argv)
     test_k1_host_keys_after_restore();
     test_ledger_acts();
     test_ledger_funding();
+    test_ledger_deferred_refusal();
     CHECK(LG_ERRORS == 0);   /* the ledger's oracle, over every case above */
     return check_done();
 }

@@ -108,8 +108,10 @@ int main(void)
         gz_put_u64(fit + 2, 200000);
         gz_put_u64(fit + 10, 100000);
         nf = 0;
+        uint8_t none = 0;   /* nothing signed in this lobby, as the core computed it */
         gz_rec_put(f, sizeof f, &nf, GZ_ACTX_FIT, fit, 18);
         gz_rec_put(f, sizeof f, &nf, GZ_ACTX_COND_VERSION, v4, 4);
+        gz_rec_put(f, sizeof f, &nf, GZ_ACTX_SIGNED_ANY, &none, 1);
     }
     entry(1, 2, 1794426060000ull, GZ_ACT_REFUSED, GZ_WHO_THE_APP, GZ_RULE_MY_CONDITIONS, "lob_b19d", f, nf, outer, on,
           current, cn, cond, 27);
@@ -193,11 +195,39 @@ int main(void)
     (void)one(&l, "lob_b19d", &found);
     CHECK(!found);
 
+    /* A page's cursor only when an older entry is shown on the next page (second review of #186, N2). */
+    s = page(&l, "refusals", NULL, 1, &code);
+    CHECK(code == 200 && has(s, "\"act_2\"") && has(s, "\"next_cursor\":null"));
+    s = page(&l, "by_app", NULL, 1, &code);
+    CHECK(code == 200 && has(s, "\"act_3\"") && !has(s, "\"act_2\"") && has(s, "\"next_cursor\":\"act_3\""));
+    s = page(&l, "by_app", "act_3", 1, &code);
+    CHECK(code == 200 && has(s, "\"act_2\"") && has(s, "\"next_cursor\":null"));
+    /* nothing_signed as the core computed it: unknown is null, something signed is false (L1). */
+    {
+        gz_jw w;
+        uint8_t one = 1;
+        nf = 0;
+        entry(7, 9, 1794426200000ull, GZ_ACT_REFUSED, GZ_WHO_THE_APP, GZ_RULE_MY_CONDITIONS, "lob_b19d", NULL, 0, NULL, 0,
+              NULL, 0, NULL, 0);
+        gz_jw_init(&w);
+        CHECK(gzp_activity_json(&w, REC[7], RLEN[7], 0));
+        gz_jw_bytes(&w, "", 1);
+        CHECK(w.buf && has(w.buf, "\"nothing_signed\":null") && has(w.buf, "\"has_saved_copy\":false"));
+        gz_jw_free(&w);
+        gz_rec_put(f, sizeof f, &nf, GZ_ACTX_SIGNED_ANY, &one, 1);
+        entry(7, 9, 1794426200000ull, GZ_ACT_REFUSED, GZ_WHO_THE_APP, GZ_RULE_MY_CONDITIONS, "lob_b19d", f, nf, NULL, 0,
+              NULL, 0, NULL, 0);
+        gz_jw_init(&w);
+        CHECK(gzp_activity_json(&w, REC[7], RLEN[7], 0));
+        gz_jw_bytes(&w, "", 1);
+        CHECK(w.buf && has(w.buf, "\"nothing_signed\":false"));
+        gz_jw_free(&w);
+    }
     /* The log line: the entry, and a spend's own values. */
     {
         char line[400];
         gzp_activity_line(REC[2], RLEN[2], line, sizeof line);
-        CHECK(!strcmp(line, "id=act_3 kind=funded who=the_app rule=host_funding_auto lobby=lob_h001 copy=0 "
+        CHECK(!strcmp(line, "id=act_3 kind=funded who=the_app rule=host_funding_auto lobby=lob_h001 copy=1 "
                             "txid=1f1e1d1c1b1a191817161514131211100f0e0d0c0b0a09080706050403020100 amount=802811 fee=23 "
                             "replaces=-"));
         gzp_activity_line(REC[1], RLEN[1], line, sizeof line);
