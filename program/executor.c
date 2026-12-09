@@ -38,6 +38,7 @@
 #include "gazpacho/tree_import.h"
 #include "executor.h"
 #include "diag_exec.h"
+#include "diag_file.h"
 #include "diag_prog.h"
 #ifdef GZP_TEST_BUILD
 static unsigned test_ok_results; /* commands answered 200 (--test-lock-after-command) */
@@ -404,8 +405,9 @@ static void do_save(gzp_exec_t *ex, const gz_action_t *a)
         return;
     }
     t0 = gzpd_us();
+    gzpf_summary_begin(); /* the append's file calls: one file.summary (B18) */
     if (ex->store.ops->append(ex->store.ctx, a->u.save.batch, a->u.save.records, a->u.save.n_records) != 0) {
-        gzpd_batch(&ex->dg, a, 0, gzpd_us() - t0);
+        gzpf_summary_end(GZPF_WITHIN_BATCH, gzpd_batch(&ex->dg, a, 0, gzpd_us() - t0));
         ex->storage_broken = 1;
 #ifndef GZP_TEST_BUILD
         gzp_log("save-failed seq=%llu records=%zu", (unsigned long long)a->u.save.batch.sequence,
@@ -429,7 +431,7 @@ static void do_save(gzp_exec_t *ex, const gz_action_t *a)
         gz_runner_storage_failed(&ex->runner);
         return;
     }
-    gzpd_batch(&ex->dg, a, 1, gzpd_us() - t0); /* B14 */
+    gzpf_summary_end(GZPF_WITHIN_BATCH, gzpd_batch(&ex->dg, a, 1, gzpd_us() - t0)); /* B14 */
     ex->saves++;
     for (i = 0; i < a->u.save.n_records; i++)
         if (a->u.save.records[i].type == GZ_RECORD_RESTORED) restored = 1;

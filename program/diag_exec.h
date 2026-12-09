@@ -56,7 +56,7 @@ void gzpd_carry(gzpd_exec_t *d, const gz_action_list_t *list, const gz_action_t 
  * own outcomes are their own entries (net.send, chain.*), caused by d->carry. */
 void gzpd_drop(gzpd_exec_t *d, const gz_action_t *a, int why);
 /* B14: one journal append. */
-void gzpd_batch(gzpd_exec_t *d, const gz_action_t *save, int stored, uint64_t append_us);
+gzd_ref_t gzpd_batch(gzpd_exec_t *d, const gz_action_t *save, int stored, uint64_t append_us);
 /* B4: a confirmation taken, before gz_runner_confirm releases held actions. */
 void gzpd_confirm(gzpd_exec_t *d, gz_batch_id_t id, size_t held_before);
 /* Timers (B20). */

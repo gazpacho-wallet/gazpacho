@@ -3,6 +3,7 @@
  * what is in force at start, the writer started and stopped, the key given
  * at each unlock, the segment closed at each lock, the time limit. */
 #include "diag_prog.h"
+#include "diag_file.h"
 
 #include "diag.h"
 #include "gz_storage_crypto.h"
@@ -76,6 +77,9 @@ int gzpd_program_start(int flag, const char *network, const char *data_dir, cons
         P.on = 0;
         return -1;
     }
+#ifdef GZP_TEST_BUILD
+    gzpf_test_posix_base();
+#endif
     gzd_entry_t e;
     if (gzd_begin(&e, GZD_T_PROGRAM_START, (gzd_ref_t){0, 0})) {
         uint8_t fid[8] = {0};
@@ -164,6 +168,9 @@ void gzpd_program_stop(int why, uint64_t now_mono)
 {
     if (!P.on)
         return;
+#ifdef GZP_TEST_BUILD
+    gzpf_test_posix_print();
+#endif
     gzd_entry_t e;
     if (gzd_begin(&e, GZD_T_PROGRAM_STOP, (gzd_ref_t){0, 0})) {
         gzd_u64(&e, (uint64_t)why);

@@ -398,11 +398,11 @@ void gzpd_drop(gzpd_exec_t *d, const gz_action_t *a, int why)
     gzd_end(&e);
 }
 
-void gzpd_batch(gzpd_exec_t *d, const gz_action_t *save, int stored, uint64_t append_us)
+gzd_ref_t gzpd_batch(gzpd_exec_t *d, const gz_action_t *save, int stored, uint64_t append_us)
 {
     gzd_entry_t e;
     if (!gzd_begin(&e, GZD_T_JOURNAL_BATCH, d->carry))
-        return;
+        return (gzd_ref_t){0, 0};
     size_t bytes = 0;
     for (size_t i = 0; i < save->u.save.n_records; i++)
         bytes += save->u.save.records[i].bytes.len;
@@ -413,7 +413,7 @@ void gzpd_batch(gzpd_exec_t *d, const gz_action_t *save, int stored, uint64_t ap
     gzd_u64(&e, bytes);
     gzd_u64(&e, stored ? 0 : 1);
     gzd_u64(&e, append_us);
-    gzd_end(&e);
+    return gzd_end(&e);
 }
 
 void gzpd_confirm(gzpd_exec_t *d, gz_batch_id_t id, size_t held_before)

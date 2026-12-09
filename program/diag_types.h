@@ -93,6 +93,8 @@ typedef enum {
     GZD_T_SIGNER_VERIFY,
     GZD_T_SIGNER_TREE_IMPORT,
     GZD_T_WALLET_CALL,
+    GZD_T_FILE_OP,
+    GZD_T_FILE_SUMMARY,
 #ifdef GZP_TEST_BUILD
     GZD_T_TEST_PLANTED, /* the secret scan's planted controls (8.3); test build only */
     GZD_T_TEST_KINDS,   /* one field of every kind: the format and parse tests */

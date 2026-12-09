@@ -21,6 +21,7 @@
 #include "gazpacho/wallet_keys.h"
 
 #include "datadir.h"
+#include "diag_file.h"
 #include "gzp.h"
 #include "store_unlock.h"
 #include "diag_prog.h"
@@ -185,7 +186,90 @@ static int t_unlink(void *c, const char *p)
     return 0;
 }
 static const gz_sc_os_t TEST_OS = {NULL, t_open, t_write, t_read, t_fsync, t_ftruncate, t_close, t_rename, t_unlink};
+#define BELOW (&TEST_OS)
+#else
+#define BELOW (&gz_sc_os_posix)
 #endif
+
+/* The tracing storage table (B18), installed in every build: each call
+ * forwards to the table below (TEST_OS or gz_sc_os_posix) and is a file.op.
+ * errno is kept. */
+#define ST GZPF_TABLE_STORAGE
+#define S_TRACE(call, cls, bytes, ok)                                                                     \
+    do {                                                                                                  \
+        int e_ = errno;                                                                                   \
+        gzpf_op(ST, call, cls, bytes, ok, e_, t0);                                                        \
+        errno = e_;                                                                                       \
+    } while (0)
+static int s_open(void *c, const char *p, int f, int m)
+{
+    (void)c;
+    int cls = gzpf_open_class(p);
+    uint64_t t0 = gzpf_us();
+    int fd = BELOW->open(BELOW->ctx, p, f, m);
+    if (fd >= 0) gzpf_fd_set(fd, cls);
+    S_TRACE(GZPF_OPEN, cls, -1, fd >= 0);
+    return fd;
+}
+static long s_write(void *c, int fd, const void *p, size_t n)
+{
+    (void)c;
+    uint64_t t0 = gzpf_us();
+    long r = BELOW->write(BELOW->ctx, fd, p, n);
+    S_TRACE(GZPF_WRITE, gzpf_fd_class(fd), r >= 0 ? r : -1, r >= 0);
+    return r;
+}
+static long s_read(void *c, int fd, void *p, size_t n)
+{
+    (void)c;
+    uint64_t t0 = gzpf_us();
+    long r = BELOW->read(BELOW->ctx, fd, p, n);
+    S_TRACE(GZPF_READ, gzpf_fd_class(fd), r >= 0 ? r : -1, r >= 0);
+    return r;
+}
+static int s_fsync(void *c, int fd)
+{
+    (void)c;
+    uint64_t t0 = gzpf_us();
+    int r = BELOW->fsync(BELOW->ctx, fd);
+    S_TRACE(GZPF_FSYNC, gzpf_fd_class(fd), -1, r == 0);
+    return r;
+}
+static int s_ftruncate(void *c, int fd, uint64_t l)
+{
+    (void)c;
+    uint64_t t0 = gzpf_us();
+    int r = BELOW->ftruncate(BELOW->ctx, fd, l);
+    S_TRACE(GZPF_FTRUNCATE, gzpf_fd_class(fd), -1, r == 0);
+    return r;
+}
+static int s_close(void *c, int fd)
+{
+    (void)c;
+    int cls = gzpf_fd_class(fd);
+    uint64_t t0 = gzpf_us();
+    gzpf_fd_clear(fd);
+    int r = BELOW->close(BELOW->ctx, fd);
+    S_TRACE(GZPF_CLOSE, cls, -1, r == 0);
+    return r;
+}
+static int s_rename(void *c, const char *a, const char *b)
+{
+    (void)c;
+    uint64_t t0 = gzpf_us();
+    int r = BELOW->rename(BELOW->ctx, a, b);
+    S_TRACE(GZPF_RENAME, gzpf_class_of(b), -1, r == 0);
+    return r;
+}
+static int s_unlink(void *c, const char *p)
+{
+    (void)c;
+    uint64_t t0 = gzpf_us();
+    int r = BELOW->unlink(BELOW->ctx, p);
+    S_TRACE(GZPF_UNLINK, gzpf_class_of(p), -1, r == 0);
+    return r;
+}
+static const gz_sc_os_t TRACED_OS = {NULL, s_open, s_write, s_read, s_fsync, s_ftruncate, s_close, s_rename, s_unlink};
 
 int gzp_wallet_open(gzp_wallet_t **out, const char *dir, const uint8_t chain[32], const char *helper)
 {
@@ -204,11 +288,7 @@ int gzp_wallet_open(gzp_wallet_t **out, const char *dir, const uint8_t chain[32]
     the_wallet = w;
     strcpy(w->helper, helper);
     memcpy(w->chain, chain, 32);
-#ifdef GZP_TEST_BUILD
-    w->sc.os = &TEST_OS;
-#else
-    w->sc.os = &gz_sc_os_posix;
-#endif
+    w->sc.os = &TRACED_OS;
     w->sc.dir = w->dir;
     memcpy(w->sc.chain, chain, 32);
     w->sc.kdf = gz_sc_kdf_helper;

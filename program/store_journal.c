@@ -23,6 +23,7 @@
 #include "journal.h"
 
 #include "datadir.h"
+#include "diag_file.h"
 #include "gzp.h"
 #include "store.h"
 #include "store_unlock.h"
@@ -248,65 +249,100 @@ typedef struct {
 
 static const gz_journal_os_t *POSIX;
 
-#ifdef GZP_TEST_BUILD
+/* Every call is traced (B18): file.op, or counted into the file.summary of
+ * the journal append or start's scan it is made in. errno is kept. */
+#define JT GZPF_TABLE_JOURNAL
+#define TRACE(call, cls, bytes, ok)                                                                       \
+    do {                                                                                                  \
+        int e_ = errno;                                                                                   \
+        gzpf_op(JT, call, cls, bytes, ok, e_, t0);                                                        \
+        errno = e_;                                                                                       \
+    } while (0)
+
 static int o_open(void *c, const char *p, int how)
 {
     (void)c;
+    int cls = gzpf_open_class(p);
+    uint64_t t0 = gzpf_us();
+#ifdef GZP_TEST_BUILD
     int existed = gzp_pc_pre(p), fd = POSIX->open(POSIX->ctx, p, how);
     gzp_pc_opened(p, fd, existed);
+#else
+    int fd = POSIX->open(POSIX->ctx, p, how);
+#endif
+    if (fd >= 0) gzpf_fd_set(fd, cls);
+    TRACE(GZPF_OPEN, cls, -1, fd >= 0);
     return fd;
 }
 static int o_close(void *c, int fd)
 {
     (void)c;
+    int cls = gzpf_fd_class(fd), r;
+    uint64_t t0 = gzpf_us();
+#ifdef GZP_TEST_BUILD
     gzp_pc_closed(fd);
-    return POSIX->close(POSIX->ctx, fd);
-}
-#else
-static int o_open(void *c, const char *p, int how) { (void)c; return POSIX->open(POSIX->ctx, p, how); }
-static int o_close(void *c, int fd) { (void)c; return POSIX->close(POSIX->ctx, fd); }
 #endif
-static long o_pread(void *c, int fd, void *b, size_t n, uint64_t off) { (void)c; return POSIX->pread(POSIX->ctx, fd, b, n, off); }
+    gzpf_fd_clear(fd);
+    r = POSIX->close(POSIX->ctx, fd);
+    TRACE(GZPF_CLOSE, cls, -1, r == 0);
+    return r;
+}
+static long o_pread(void *c, int fd, void *b, size_t n, uint64_t off)
+{
+    (void)c;
+    uint64_t t0 = gzpf_us();
+    long r = POSIX->pread(POSIX->ctx, fd, b, n, off);
+    TRACE(GZPF_PREAD, gzpf_fd_class(fd), r >= 0 ? r : -1, r >= 0);
+    return r;
+}
 static long o_pwrite(void *c, int fd, const void *b, size_t n, uint64_t off)
 {
     (void)c;
 #ifdef GZP_TEST_BUILD
     gzp_store_test_tick("journal-write");
 #endif
-    return POSIX->pwrite(POSIX->ctx, fd, b, n, off);
+    uint64_t t0 = gzpf_us();
+    long r = POSIX->pwrite(POSIX->ctx, fd, b, n, off);
+    TRACE(GZPF_PWRITE, gzpf_fd_class(fd), r >= 0 ? r : -1, r >= 0);
+    return r;
 }
 static int o_sync(void *c, int fd)
 {
     os_ctx_t *o = c;
+    int r;
 #ifdef GZP_TEST_BUILD
     gzp_store_test_tick("journal-sync");
 #endif
+    uint64_t t0 = gzpf_us();
     if (o->fail_next_sync) {
         o->fail_next_sync = 0;
         /* The write reached the page cache; its sync is reported failed, as
-         * a device error would (journal.md 4, failures). */
+         * a device error would (journal.md 4, failures). Not forwarded. */
         errno = EIO;
+        TRACE(GZPF_SYNC, gzpf_fd_class(fd), -1, 0);
         return -1;
     }
+    r = POSIX->sync(POSIX->ctx, fd);
 #ifdef GZP_TEST_BUILD
-    if (POSIX->sync(POSIX->ctx, fd) != 0) return -1;
-    gzp_pc_synced(fd);
-    return 0;
-#else
-    return POSIX->sync(POSIX->ctx, fd);
+    if (r == 0) gzp_pc_synced(fd);
 #endif
+    TRACE(GZPF_SYNC, gzpf_fd_class(fd), -1, r == 0);
+    return r != 0 ? -1 : 0;
 }
 static int o_sync_dir(void *c, const char *d)
 {
     (void)c;
+    int r;
 #ifdef GZP_TEST_BUILD
     gzp_store_test_tick("journal-sync-dir");
-    if (POSIX->sync_dir(POSIX->ctx, d) != 0) return -1;
-    gzp_pc_dir_synced(d);
-    return 0;
-#else
-    return POSIX->sync_dir(POSIX->ctx, d);
 #endif
+    uint64_t t0 = gzpf_us();
+    r = POSIX->sync_dir(POSIX->ctx, d);
+#ifdef GZP_TEST_BUILD
+    if (r == 0) gzp_pc_dir_synced(d);
+#endif
+    TRACE(GZPF_SYNC_DIR, GZPF_FOLDER, -1, r == 0);
+    return r != 0 ? -1 : 0;
 }
 static int o_truncate(void *c, int fd, uint64_t l)
 {
@@ -314,56 +350,92 @@ static int o_truncate(void *c, int fd, uint64_t l)
 #ifdef GZP_TEST_BUILD
     gzp_store_test_tick("journal-truncate");
 #endif
-    return POSIX->truncate(POSIX->ctx, fd, l);
+    uint64_t t0 = gzpf_us();
+    int r = POSIX->truncate(POSIX->ctx, fd, l);
+    TRACE(GZPF_TRUNCATE, gzpf_fd_class(fd), -1, r == 0);
+    return r;
 }
-static int o_size(void *c, int fd, uint64_t *s) { (void)c; return POSIX->size(POSIX->ctx, fd, s); }
-static int o_lock(void *c, int fd) { (void)c; return POSIX->lock(POSIX->ctx, fd); }
+static int o_size(void *c, int fd, uint64_t *s)
+{
+    (void)c;
+    uint64_t t0 = gzpf_us();
+    int r = POSIX->size(POSIX->ctx, fd, s);
+    TRACE(GZPF_SIZE, gzpf_fd_class(fd), -1, r == 0);
+    return r;
+}
+static int o_lock(void *c, int fd)
+{
+    (void)c;
+    uint64_t t0 = gzpf_us();
+    int r = POSIX->lock(POSIX->ctx, fd);
+    TRACE(GZPF_LOCK, gzpf_fd_class(fd), -1, r == 0);
+    return r;
+}
 static int o_link(void *c, const char *a, const char *b)
 {
     (void)c;
+    int r;
 #ifdef GZP_TEST_BUILD
     gzp_pc_pre(a);
     gzp_pc_pre(b);
-    if (POSIX->link(POSIX->ctx, a, b) != 0) return -1;
-    gzp_pc_linked(a, b);
-    return 0;
-#else
-    return POSIX->link(POSIX->ctx, a, b);
 #endif
+    uint64_t t0 = gzpf_us();
+    r = POSIX->link(POSIX->ctx, a, b);
+#ifdef GZP_TEST_BUILD
+    if (r == 0) gzp_pc_linked(a, b);
+#endif
+    TRACE(GZPF_LINK, gzpf_class_of(b), -1, r == 0);
+    return r != 0 ? -1 : 0;
 }
 static int o_rename(void *c, const char *a, const char *b)
 {
     (void)c;
+    int r;
 #ifdef GZP_TEST_BUILD
     gzp_store_test_tick("journal-rename");
     gzp_pc_pre(a);
     gzp_pc_pre(b);
-    if (POSIX->rename(POSIX->ctx, a, b) != 0) return -1;
-    gzp_pc_renamed(a, b);
-    return 0;
-#else
-    return POSIX->rename(POSIX->ctx, a, b);
 #endif
+    uint64_t t0 = gzpf_us();
+    r = POSIX->rename(POSIX->ctx, a, b);
+#ifdef GZP_TEST_BUILD
+    if (r == 0) gzp_pc_renamed(a, b);
+#endif
+    TRACE(GZPF_RENAME, gzpf_class_of(b), -1, r == 0);
+    return r != 0 ? -1 : 0;
 }
 static int o_unlink(void *c, const char *p)
 {
     (void)c;
+    int r;
 #ifdef GZP_TEST_BUILD
     gzp_store_test_tick("journal-unlink");
     gzp_pc_pre(p);
-    if (POSIX->unlink(POSIX->ctx, p) != 0) return -1;
-    gzp_pc_unlinked(p);
-    return 0;
-#else
-    return POSIX->unlink(POSIX->ctx, p);
 #endif
+    uint64_t t0 = gzpf_us();
+    r = POSIX->unlink(POSIX->ctx, p);
+#ifdef GZP_TEST_BUILD
+    if (r == 0) gzp_pc_unlinked(p);
+#endif
+    TRACE(GZPF_UNLINK, gzpf_class_of(p), -1, r == 0);
+    return r != 0 ? -1 : 0;
 }
 static long o_pread_device(void *c, int fd, void *b, size_t n, uint64_t off)
 {
     (void)c;
-    return POSIX->pread_device(POSIX->ctx, fd, b, n, off);
+    uint64_t t0 = gzpf_us();
+    long r = POSIX->pread_device(POSIX->ctx, fd, b, n, off);
+    TRACE(GZPF_PREAD_DEVICE, GZPF_DEVICE, r >= 0 ? r : -1, r >= 0);
+    return r;
 }
-static int o_random(void *c, uint8_t *b, size_t n) { (void)c; return POSIX->random(POSIX->ctx, b, n); }
+static int o_random(void *c, uint8_t *b, size_t n)
+{
+    (void)c;
+    uint64_t t0 = gzpf_us();
+    int r = POSIX->random(POSIX->ctx, b, n);
+    TRACE(GZPF_RANDOM, GZPF_DEVICE, (long long)n, r == 0);
+    return r;
+}
 
 static void os_table(gz_journal_os_t *t, os_ctx_t *c)
 {
@@ -471,7 +543,11 @@ static int js_begin(void *ctx, uint64_t *incarnation, char *err, size_t errlen)
     cfg.start_counter = counter;
     cfg.write_counter = write_counter;
     cfg.counter_ctx = s;
+    /* The start's scan: its calls are counted into one file.summary. There
+     * is no journal.start type yet, so it has no cause (reported). */
+    gzpf_summary_begin();
     st = gz_journal_open_sealed(&s->j, &cfg, &s->seal, &s->info);
+    gzpf_summary_end(GZPF_WITHIN_START, (gzd_ref_t){0, 0});
     if (st != GZ_JOURNAL_OK) {
         s->j = NULL;
         s->behind = st == GZ_JOURNAL_ERR_BEHIND ? 1 : st == GZ_JOURNAL_ERR_POSSIBLY_OLD ? 2 : 0;
@@ -639,25 +715,45 @@ int gzp_journal_store_behind(const gzp_store_t *st)
 
 /* ---- dump, import, mark ------------------------------------------------------------ */
 
+/* The program's own file calls beside the library go through the same
+ * tracing table (B18): staging a backup, reading the journal for a dump, a
+ * walk or an import, the staged header. */
+static os_ctx_t file_osc;
+static gz_journal_os_t file_os;
+
+static const gz_journal_os_t *traced_os(void)
+{
+    os_table(&file_os, &file_osc);
+    return &file_os;
+}
+
 static int read_file(const char *path, uint8_t **data, size_t *len)
 {
-    FILE *f = fopen(path, "rb");
-    long n;
+    const gz_journal_os_t *os = traced_os();
+    uint64_t n = 0, got = 0;
+    int fd = os->open(os->ctx, path, GZ_JOURNAL_OPEN_READ);
     *data = NULL;
     *len = 0;
-    if (!f) return -1;
-    if (fseek(f, 0, SEEK_END) != 0 || (n = ftell(f)) < 0 || fseek(f, 0, SEEK_SET) != 0) {
-        fclose(f);
+    if (fd < 0) return -1;
+    if (os->size(os->ctx, fd, &n) != 0 || n > SIZE_MAX - 1 || !(*data = malloc(n ? (size_t)n : 1))) {
+        os->close(os->ctx, fd);
         return -1;
     }
-    *data = malloc(n ? (size_t)n : 1);
-    if (!*data || fread(*data, 1, (size_t)n, f) != (size_t)n) {
+    while (got < n) {
+        long r = os->pread(os->ctx, fd, *data + got, (size_t)(n - got), got);
+        if (r <= 0) {
+            free(*data);
+            *data = NULL;
+            os->close(os->ctx, fd);
+            return -1;
+        }
+        got += (uint64_t)r;
+    }
+    if (os->close(os->ctx, fd) != 0) {
         free(*data);
         *data = NULL;
-        fclose(f);
         return -1;
     }
-    fclose(f);
     *len = (size_t)n;
     return 0;
 }
@@ -775,19 +871,47 @@ out:
 
 static int copy_file(const char *from, const char *to)
 {
+    const gz_journal_os_t *os = traced_os();
     uint8_t *d = NULL;
-    size_t len = 0;
-    int fd, ok;
-    if (read_file(from, &d, &len) != 0) return -1;
-    fd = open(to, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    size_t len = 0, put = 0;
+    int fd, ok = 1;
+    gzpf_next_open_class(GZPF_BACKUP); /* the name is the person's: never traced */
+    if (read_file(from, &d, &len) != 0) {
+        gzpf_next_open_class(-1);
+        return -1;
+    }
+    fd = os->open(os->ctx, to, GZ_JOURNAL_OPEN_CREATE_TRUNC);
     if (fd < 0) {
         free(d);
         return -1;
     }
-    ok = write(fd, d, len) == (ssize_t)len && fsync(fd) == 0;
-    ok = close(fd) == 0 && ok;
+    while (ok && put < len) {
+        long r = os->pwrite(os->ctx, fd, d + put, len - put, put);
+        if (r <= 0)
+            ok = 0;
+        else
+            put += (size_t)r;
+    }
+    ok = ok && os->sync(os->ctx, fd) == 0;
+    ok = os->close(os->ctx, fd) == 0 && ok;
     free(d);
     return ok ? 0 : -1;
+}
+
+/* The staged backup's header, through the tracing table. */
+static int read_header(const char *path, uint8_t *hdr, size_t n)
+{
+    const gz_journal_os_t *os = traced_os();
+    size_t got = 0;
+    int fd = os->open(os->ctx, path, GZ_JOURNAL_OPEN_READ);
+    if (fd < 0) return -1;
+    while (got < n) {
+        long r = os->pread(os->ctx, fd, hdr + got, n - got, got);
+        if (r <= 0) break;
+        got += (size_t)r;
+    }
+    os->close(os->ctx, fd);
+    return got == n ? 0 : -1;
 }
 
 int gzp_journal_store_import(const char *dir, gzp_wallet_t *w, const char *backup, char *err, size_t errlen)
@@ -813,7 +937,7 @@ int gzp_journal_store_import(const char *dir, gzp_wallet_t *w, const char *backu
         size_t len = 0;
         gz_sc_err_t ce = gz_sc_counter_read(c.sc, c.u->vault, &counter);
         if (ce != GZ_SC_OK && ce != GZ_SC_MISSING) {
-            unlink(staged);
+            traced_os()->unlink(file_os.ctx, staged);
             return set_err(err, errlen, "cannot read the start counter");
         }
         snprintf(jp, sizeof jp, "%s/%s", dir, GZ_JOURNAL_FILE);
@@ -826,7 +950,7 @@ int gzp_journal_store_import(const char *dir, gzp_wallet_t *w, const char *backu
         }
         floor = highest > counter ? highest : counter;
         if (floor > counter && gz_sc_counter_write(c.sc, c.u->vault, floor) != GZ_SC_OK) {
-            unlink(staged);
+            traced_os()->unlink(file_os.ctx, staged);
             return set_err(err, errlen, "cannot write the start counter");
         }
         if (ce == GZ_SC_MISSING) import_found_no_counter = 1;
@@ -837,20 +961,17 @@ int gzp_journal_store_import(const char *dir, gzp_wallet_t *w, const char *backu
          * import writes it through mark_restart once the backup and the
          * journal it replaces have been read (N1). */
         uint8_t hdr[GZ_SC_JHEADER_LEN];
-        FILE *f = fopen(staged, "rb");
-        size_t got = f ? fread(hdr, 1, sizeof hdr, f) : 0;
-        if (f) fclose(f);
-        if (got != sizeof hdr) {
-            unlink(staged);
+        if (read_header(staged, hdr, sizeof hdr) != 0) {
+            traced_os()->unlink(file_os.ctx, staged);
             return set_err(err, errlen, "cannot read the backup's header");
         }
         c.import_hdr = hdr;
         c.import_len = sizeof hdr;
-        st = gz_journal_import_sealed(dir, c.sc->chain, NULL, &t, staged, floor);
+        st = gz_journal_import_sealed(dir, c.sc->chain, traced_os(), &t, staged, floor);
         c.import_hdr = NULL;
     }
     if (st != GZ_JOURNAL_OK) {
-        unlink(staged);
+        traced_os()->unlink(file_os.ctx, staged);
         if (err && errlen) snprintf(err, errlen, "the import was refused: %s", gz_journal_status_name(st));
         return -1;
     }
@@ -866,7 +987,7 @@ int gzp_journal_store_mark_restored(const char *dir, gzp_wallet_t *w, uint64_t f
     seal_table(&t, &c);
     /* The sealed restore marker: the journal's mark_restart call, after the
      * journal is read (M1, N1). */
-    st = gz_journal_mark_restored_sealed(dir, c.sc->chain, NULL, &t, floor);
+    st = gz_journal_mark_restored_sealed(dir, c.sc->chain, traced_os(), &t, floor);
     if (st != GZ_JOURNAL_OK) {
         if (err && errlen) snprintf(err, errlen, "the restore mark was refused: %s", gz_journal_status_name(st));
         return -1;

@@ -199,6 +199,11 @@ typedef struct {
 } gz_journal_os_t;
 
 const gz_journal_os_t *gz_journal_os_posix(void);
+/* How many calls the posix table has received, per function in the table's
+ * order (open, close, pread, pwrite, sync, sync_dir, truncate, size, lock,
+ * link, rename, unlink, pread_device, random): diagnostics.md DG-T22. */
+#define GZ_JOURNAL_OS_CALLS 14
+uint64_t gz_journal_os_posix_calls(int call);
 
 /* Tests only: with `on` 1, the POSIX table's direct read reports EINVAL as a
  * file system that refuses O_DIRECT does (tmpfs before Linux 6.6, some FUSE
@@ -352,7 +357,7 @@ typedef struct {
     const char *dir;                /* the node's data folder */
     const uint8_t *chain;           /* 32 bytes: this build's network */
     uint64_t clock_ms;              /* the clock port's time, for the incarnation entry */
-    const gz_journal_os_t *os;      /* NULL: POSIX */
+    const gz_journal_os_t *os;      /* required, no default: NULL is GZ_JOURNAL_ERR_ARGUMENT */
     /* 0 selects the specification's value. Tests set smaller ones. */
     uint64_t soft_limit, hard_limit, unsynced_max;
     /* 1: never call a runner; report durable batches through

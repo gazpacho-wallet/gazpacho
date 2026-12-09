@@ -1,0 +1,216 @@
+/* SPDX-License-Identifier: MIT */
+/* The storage tables' trace (spec/diagnostics.md B18): file.op, file.summary. */
+#include "diag_file.h"
+
+#include <errno.h>
+#include <stdatomic.h>
+#include <string.h>
+#include <time.h>
+
+#include "diag_types.h"
+
+uint64_t gzpf_us(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u;
+}
+
+/* ---- classes ------------------------------------------------------------ */
+
+static const struct {
+    const char *name;
+    int cls;
+} NAMES[] = {
+    {"keys.gzk", GZPF_KEY_FILE},
+    {"journal.gzj", GZPF_JOURNAL},
+    {"journal.gzj.tmp", GZPF_JOURNAL_TMP},
+    {"journal.gzj.import", GZPF_BACKUP_STAGED},
+    {"journal.lock", GZPF_JOURNAL_LOCK},
+    {"mark.gzm", GZPF_MARK},
+    {"guard.gzg", GZPF_GUARD},
+    {"starts.gzs", GZPF_STARTS},
+    {"attempts.gza", GZPF_ATTEMPTS},
+    {"setup.gzp", GZPF_SETUP_MARKER},
+    {"change.gzm", GZPF_CHANGE_MARK},
+    {"receive.gzm", GZPF_RECEIVE_MARK},
+    {"restore.gzr", GZPF_RESTORE_MARKER},
+    {"run.key", GZPF_DIAG_KEY},
+    {"run", GZPF_DIAG_RUN},
+    {"program.lock", GZPF_FOLDER_LOCK},
+};
+
+static _Thread_local int next_open = -1;
+
+void gzpf_next_open_class(int cls) { next_open = cls; }
+
+int gzpf_class_of(const char *path)
+{
+    const char *base, *s;
+    size_t n;
+    if (!path) return GZPF_OTHER;
+    if (strncmp(path, "/dev/", 5) == 0) return GZPF_DEVICE;
+    base = strrchr(path, '/');
+    base = base ? base + 1 : path;
+    if (!*base) return GZPF_FOLDER;
+    n = strlen(base);
+    for (size_t i = 0; i < sizeof NAMES / sizeof NAMES[0]; i++)
+        if (strcmp(base, NAMES[i].name) == 0) return NAMES[i].cls;
+    /* "<name>.tmp", a replacement being written: the class of <name>. */
+    if (n > 4 && strcmp(base + n - 4, ".tmp") == 0)
+        for (size_t i = 0; i < sizeof NAMES / sizeof NAMES[0]; i++)
+            if (strlen(NAMES[i].name) == n - 4 && memcmp(base, NAMES[i].name, n - 4) == 0) return NAMES[i].cls;
+    /* A folder of the data folder is opened to be synced: no dot in its name. */
+    for (s = base; *s; s++)
+        if (*s == '.') return GZPF_OTHER;
+    return GZPF_FOLDER;
+}
+
+int gzpf_open_class(const char *path)
+{
+    int c = next_open;
+    next_open = -1;
+    return c >= 0 ? c : gzpf_class_of(path);
+}
+
+#define FD_MAX 4096
+static _Atomic uint8_t fd_class[FD_MAX]; /* class + 1; 0 unknown */
+
+void gzpf_fd_set(int fd, int cls)
+{
+    if (fd >= 0 && fd < FD_MAX) atomic_store_explicit(&fd_class[fd], (uint8_t)(cls + 1), memory_order_relaxed);
+}
+int gzpf_fd_class(int fd)
+{
+    int v = fd >= 0 && fd < FD_MAX ? atomic_load_explicit(&fd_class[fd], memory_order_relaxed) : 0;
+    return v ? v - 1 : GZPF_OTHER;
+}
+void gzpf_fd_clear(int fd)
+{
+    if (fd >= 0 && fd < FD_MAX) atomic_store_explicit(&fd_class[fd], 0, memory_order_relaxed);
+}
+
+/* ---- entries ------------------------------------------------------------- */
+
+static uint64_t errno_index(int err)
+{
+    switch (err) {
+    case EIO: return 0;
+    case ENOSPC: return 1;
+    case ENOENT: return 2;
+    case EEXIST: return 3;
+    case EACCES: return 4;
+    case EPERM: return 5;
+    case EAGAIN: return 6;
+    case EINTR: return 7;
+    case EBADF: return 8;
+    case EROFS: return 9;
+    case EDQUOT: return 10;
+    case EINVAL: return 11;
+    case ENOTEMPTY: return 12;
+    default: return 13;
+    }
+}
+
+static _Thread_local gzd_ref_t cause_now;
+void gzpf_set_cause(gzd_ref_t cause) { cause_now = cause; }
+
+typedef struct {
+    int on;
+    uint32_t count[GZPF__CALLS];
+    uint64_t us[GZPF__CALLS];
+    uint64_t bytes;
+} summary_t;
+static _Thread_local summary_t sum;
+
+static void one_op(int table, int call, int cls, long long bytes, int ok, int err, uint64_t us)
+{
+    gzd_entry_t e;
+    if (!gzd_begin(&e, GZD_T_FILE_OP, sum.on ? (gzd_ref_t){0, 0} : cause_now))
+        return;
+    gzd_u64(&e, (uint64_t)table);
+    gzd_u64(&e, (uint64_t)call);
+    gzd_u64(&e, (uint64_t)cls);
+    if (bytes >= 0)
+        gzd_u64(&e, (uint64_t)bytes);
+    else
+        gzd_skip(&e);
+    gzd_u64(&e, ok ? 0 : 1);
+    if (ok)
+        gzd_skip(&e);
+    else
+        gzd_u64(&e, errno_index(err));
+    gzd_u64(&e, us);
+    gzd_end(&e);
+}
+
+void gzpf_op(int table, int call, int cls, long long bytes, int ok, int err, uint64_t t0)
+{
+    uint64_t us;
+    if (!gzd_on()) return;
+    us = gzpf_us() - t0;
+    if (sum.on && ok && table == GZPF_TABLE_JOURNAL && call >= 0 && call < GZPF__CALLS) {
+        sum.count[call]++;
+        sum.us[call] += us;
+        if (bytes > 0) sum.bytes += (uint64_t)bytes;
+        return;
+    }
+    one_op(table, call, cls, bytes, ok, err, us);
+}
+
+void gzpf_summary_begin(void)
+{
+    memset(&sum, 0, sizeof sum);
+    sum.on = 1;
+}
+
+void gzpf_summary_end(int within, gzd_ref_t cause)
+{
+    gzd_entry_t e;
+    uint32_t calls[GZPF__CALLS], counts[GZPF__CALLS], us[GZPF__CALLS];
+    size_t n = 0;
+    sum.on = 0;
+    for (int c = 0; c < GZPF__CALLS; c++) {
+        if (!sum.count[c]) continue;
+        calls[n] = (uint32_t)c;
+        counts[n] = sum.count[c];
+        us[n] = sum.us[c] > UINT32_MAX ? UINT32_MAX : (uint32_t)sum.us[c];
+        n++;
+    }
+    if (!n || !gzd_begin(&e, GZD_T_FILE_SUMMARY, cause))
+        return;
+    gzd_u64(&e, (uint64_t)within);
+    gzd_u64(&e, cause.seq);
+    gzd_list_u32(&e, calls, n);
+    gzd_list_u32(&e, counts, n);
+    gzd_list_u32(&e, us, n);
+    gzd_u64(&e, sum.bytes);
+    gzd_end(&e);
+}
+
+#ifdef GZP_TEST_BUILD
+#include <stdio.h>
+
+#include "gz_storage_files.h"
+#include "journal.h"
+
+static uint64_t base_j[GZ_JOURNAL_OS_CALLS], base_s[GZ_SC_OS_CALLS];
+
+void gzpf_test_posix_base(void)
+{
+    for (int i = 0; i < GZ_JOURNAL_OS_CALLS; i++) base_j[i] = gz_journal_os_posix_calls(i);
+    for (int i = 0; i < GZ_SC_OS_CALLS; i++) base_s[i] = gz_sc_os_posix_calls(i);
+}
+
+void gzpf_test_posix_print(void)
+{
+    printf("diag-posix journal=");
+    for (int i = 0; i < GZ_JOURNAL_OS_CALLS; i++)
+        printf("%s%llu", i ? "," : "", (unsigned long long)(gz_journal_os_posix_calls(i) - base_j[i]));
+    printf(" storage=");
+    for (int i = 0; i < GZ_SC_OS_CALLS; i++)
+        printf("%s%llu", i ? "," : "", (unsigned long long)(gz_sc_os_posix_calls(i) - base_s[i]));
+    printf("\n");
+    fflush(stdout);
+}
+#endif

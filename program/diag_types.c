@@ -45,6 +45,18 @@ static const char *const E_BUILD[] = {"release", "debug", "other", NULL};
 static const char *const E_PREV[] = {"clean", "no_stop_entry", "never_unlocked_unwritten", NULL};
 static const char *const E_STOP_WHY[] = {"signal", "fatal", "storage", "command", "other", NULL};
 static const char *const E_SETTINGS_SCOPE[] = {"diagnostics", "wallet", "chain", "network", "other", NULL};
+static const char *const E_FILE_TABLE[] = {"journal", "storage", NULL};
+static const char *const E_FILE_CALL[] = {"open", "close", "read", "pread", "write", "pwrite", "sync", "fsync",
+                                          "sync_dir", "truncate", "ftruncate", "size", "lock", "link", "rename",
+                                          "unlink", "pread_device", "random", NULL};
+static const char *const E_FILE_CLASS[] = {
+    "key_file", "journal", "journal_tmp", "journal_lock", "mark", "guard", "starts", "attempts", "setup_marker",
+    "change_mark", "receive_mark", "watch_bundle", "watch_penalties", "watch_log", "socket_token", "folder_lock",
+    "folder", "device", "backup", "backup_staged", "restore_marker", "diag_key", "diag_run", "other", NULL};
+static const char *const E_FILE_OUTCOME[] = {"ok", "failed", NULL};
+static const char *const E_ERRNO[] = {"EIO", "ENOSPC", "ENOENT", "EEXIST", "EACCES", "EPERM", "EAGAIN", "EINTR",
+                                      "EBADF", "EROFS", "EDQUOT", "EINVAL", "ENOTEMPTY", "other", NULL};
+static const char *const E_WITHIN[] = {"batch", "start", NULL};
 static const char *const E_SETTINGS_FIELD[] = {"mode", "until", "cap_bytes", "keep_days", "other", NULL};
 
 #define N(a) (uint8_t)(sizeof(a) / sizeof((a)[0]))
@@ -149,6 +161,16 @@ static const gzd_field_t F_TEST_KINDS[] = {
 };
 #endif
 
+static const gzd_field_t F_FILE_OP[] = {
+    FE("table", E_FILE_TABLE), FE("call", E_FILE_CALL), FE("file", E_FILE_CLASS), FO("bytes", GZD_K_SIZE),
+    FE("outcome", E_FILE_OUTCOME), FEO("errno_name", E_ERRNO), F("us", GZD_K_US),
+};
+/* calls, counts and us are parallel lists, one item per call made. */
+static const gzd_field_t F_FILE_SUMMARY[] = {
+    FE("within_kind", E_WITHIN), F("within", GZD_K_U64), F("calls", GZD_K_LIST_U32), F("counts", GZD_K_LIST_U32),
+    F("us", GZD_K_LIST_U32), F("bytes", GZD_K_SIZE),
+};
+
 const gzd_type_info_t gzd_types[GZD_T__COUNT] = {
     [GZD_T_DIAG_MODE] = {"diag.mode", GZD_C_DIAG, N(F_DIAG_MODE), F_DIAG_MODE},
     [GZD_T_DIAG_DROPPED] = {"diag.dropped", GZD_C_DIAG, N(F_DIAG_DROPPED), F_DIAG_DROPPED},
@@ -182,6 +204,8 @@ const gzd_type_info_t gzd_types[GZD_T__COUNT] = {
     [GZD_T_SIGNER_VERIFY] = {"signer.verify", GZD_C_SIGNER, N(F_SIGNER_VERIFY), F_SIGNER_VERIFY},
     [GZD_T_SIGNER_TREE_IMPORT] = {"signer.tree_import", GZD_C_SIGNER, N(F_SIGNER_TREE_IMPORT), F_SIGNER_TREE_IMPORT},
     [GZD_T_WALLET_CALL] = {"wallet.call", GZD_C_WALLET, N(F_WALLET_CALL), F_WALLET_CALL},
+    [GZD_T_FILE_OP] = {"file.op", GZD_C_FILE, N(F_FILE_OP), F_FILE_OP},
+    [GZD_T_FILE_SUMMARY] = {"file.summary", GZD_C_FILE, N(F_FILE_SUMMARY), F_FILE_SUMMARY},
 #ifdef GZP_TEST_BUILD
     [GZD_T_TEST_PLANTED] = {"test.planted", GZD_C_DIAG, N(F_TEST_PLANTED), F_TEST_PLANTED},
     [GZD_T_TEST_KINDS] = {"test.kinds", GZD_C_DIAG, N(F_TEST_KINDS), F_TEST_KINDS},

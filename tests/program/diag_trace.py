@@ -28,7 +28,14 @@ validated) are compared:
   6. no public key, no passphrase and no ping payload appears in the
      decrypted trace or in the raw bytes of diag/ (DG-T2 in part: the full
      secret scan needs --test-secrets-out);
-  7. a run with --diagnostics=off creates no diag/ folder (DG-T5 in part).
+  7. a run with --diagnostics=off creates no diag/ folder (DG-T5 in part);
+  8. DG-T22 in part: for the host's run, and for a further host run that
+     restores from a backup (--test-restore-from: staging, the import and the
+     restore mark), every call the two posix tables received while the trace
+     ran (counted inside them, printed as "diag-posix") equals the file.op
+     entries plus the counts in file.summary, per table and call; no file.op
+     carries a path; the restore's calls are file.op entries of their own
+     (the backup, the staged copy, the restore marker).
 """
 import json
 import os
@@ -62,6 +69,64 @@ def diag_dump(exe, folder):
         elif line.startswith("diag-stats "):
             stats = dict(w.split("=", 1) for w in line.split()[1:])
     return r.returncode, entries, stats
+
+
+JCALLS = ["open", "close", "pread", "pwrite", "sync", "sync_dir", "truncate", "size", "lock", "link", "rename",
+          "unlink", "pread_device", "random"]
+SCALLS = ["open", "write", "read", "fsync", "ftruncate", "close", "rename", "unlink"]
+FILE_CALLS = ["open", "close", "read", "pread", "write", "pwrite", "sync", "fsync", "sync_dir", "truncate",
+              "ftruncate", "size", "lock", "link", "rename", "unlink", "pread_device", "random"]
+
+
+def runs_in_order(entries):
+    order = []
+    for e in entries:
+        if e["run"] not in order:
+            order.append(e["run"])
+    return order
+
+
+def posix_counts(proc):
+    m = proc.find(r"diag-posix journal=([0-9,]+) storage=([0-9,]+)")[1]
+    if not m:
+        return None
+    return (dict(zip(JCALLS, map(int, m.group(1).split(",")))),
+            dict(zip(SCALLS, map(int, m.group(2).split(",")))))
+
+
+def check_files(name, entries, run, proc):
+    """DG-T22: the trace's file entries against the posix tables' own counts."""
+    want = posix_counts(proc)
+    check(want is not None, "%s: the run printed its posix table counts" % name)
+    if want is None:
+        return []
+    j = {c: 0 for c in JCALLS}
+    st = {c: 0 for c in SCALLS}
+    ops = [e for e in entries if e["run"] == run and e["type"] == "file.op"]
+    sums = [e for e in entries if e["run"] == run and e["type"] == "file.summary"]
+    unknown = []
+    for e in ops:
+        t = j if e["table"] == "journal" else st
+        if e["call"] in t:
+            t[e["call"]] += 1
+        else:
+            unknown.append((e["table"], e["call"]))
+    for e in sums:
+        for c, n in zip(e["calls"], e["counts"]):
+            if FILE_CALLS[c] in j:
+                j[FILE_CALLS[c]] += n
+            else:
+                unknown.append(("summary", FILE_CALLS[c]))
+    check(not unknown, "%s: every file entry names a call of its table (%s)" % (name, unknown[:3]))
+    check(j == want[0], "%s: journal table: the trace's calls equal the posix table's (trace %s, posix %s)" %
+          (name, {k: v for k, v in j.items() if v}, {k: v for k, v in want[0].items() if v}))
+    check(st == want[1], "%s: storage table: the trace's calls equal the posix table's (trace %s, posix %s)" %
+          (name, {k: v for k, v in st.items() if v}, {k: v for k, v in want[1].items() if v}))
+    check(sum(want[0].values()) > 0 and sum(want[1].values()) > 0,
+          "%s: both tables were used (%d, %d calls)" % (name, sum(want[0].values()), sum(want[1].values())))
+    paths = [e["seq"] for e in ops if any(isinstance(v, str) and "/" in v for v in e.values())]
+    check(not paths, "%s: no file.op carries a path (%s)" % (name, paths[:3]))
+    return ops
 
 
 def compare(name, folder, exe, keys, clean_runs):
@@ -232,7 +297,36 @@ def main():
             p.p.send_signal(signal.SIGTERM)
         for p in (m1, m2b, host):
             check(p.exit_code(20) == 0, "%s stops cleanly" % p.name)
-        compare("host", hdir, exe, keys, 1)
+        backup = os.path.join(work, "host-backup.gzj")
+        shutil.copyfile(os.path.join(hdir, "journal.gzj"), backup)
+        hentries = compare("host", hdir, exe, keys, 1)
+        hrun = runs_in_order(hentries)
+        check(len(hrun) == 1, "host: one run so far")
+        if hrun:
+            check_files("host", hentries, hrun[0], host)
+            check(any(e["type"] == "file.summary" and e["within_kind"] == "batch" for e in hentries),
+                  "host: the appends' calls are counted in file.summary entries")
+
+        # DG-T22: a restore from the backup, traced call by call.
+        hr = Proc("host-restore", [exe, "--data-dir", hdir, "--role", "host", "--listen", "127.0.0.1:0",
+                                   "--name", "host", "--diagnostics=on", "--test-restore-from", backup] + COMMON,
+                  logs)
+        procs.append(hr)
+        check(hr.wait_for(r"start steps=\d+ restored=1") is not None, "host: the restored start")
+        hr.wait_for(r"listening address")
+        hr.p.send_signal(signal.SIGTERM)
+        check(hr.exit_code(20) == 0, "the restored host stops cleanly")
+        code, rentries, _ = diag_dump(exe, hdir)
+        rruns = runs_in_order(rentries)
+        check(code == 0 and len(rruns) == 2, "host: the restore run is a second run (%d)" % len(rruns))
+        if len(rruns) == 2:
+            rops = check_files("host restore", rentries, rruns[1], hr)
+            classes = {(e["call"], e["file"]) for e in rops}
+            check(("open", "backup") in classes and ("pwrite", "backup_staged") in classes and
+                  ("rename", "journal") in classes and ("sync", "backup_staged") in classes,
+                  "host restore: staging the backup and the import are file.op entries (%s)" % sorted(classes)[:12])
+            check(any(e["file"] == "restore_marker" for e in rops),
+                  "host restore: the restore marker's calls are file.op entries")
         compare("m1", m1dir, exe, keys, 1)
         compare("m2", m2dir, exe, keys, 1)
 
