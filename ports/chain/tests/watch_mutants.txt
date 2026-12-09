@@ -119,3 +119,13 @@ k-reset-interrupt ## chainw.c ## if (w->cfg.interrupt != NULL) w->cfg.interrupt(
 k-requests-sized ## chainw.c ## cfg->max_requests < cfg->max_watches + GZ_CHAINW_MAX_BROADCASTS) ## 0)
 e-package-known ## esplora.c ## out->child.already_known = child_in && pk.child_known; ## ;
 e-package-busy-path ## esplora.c ## if (r != GZ_CHAIN_OK && r != GZ_CHAIN_UNREACHABLE) break; ## if (r != GZ_CHAIN_OK) break; ## 1
+# The current minimum fee read (Slice 1.5 P9): run against chain_test_esplora as well.
+e-minfee-route ## esplora.c ## es_get(es, "/v1/fees/recommended", ## es_get(es, "/fee-estimates",
+e-minfee-404-malformed ## esplora.c ## if (status == 404) return GZ_CHAIN_UNSUPPORTED; /* Blockstream's Esplora: no such route */ ## (void)0;
+e-minfee-uncapped ## esplora.c ## if (!gz_json_decimal_scaled(s, val, 3, &rate) || rate > GZ_FEE_MAX_SAT_PER_KVB) return false;\n      found = true; ## if (!gz_json_decimal_scaled(s, val, 3, &rate)) return false;\n      found = true;
+e-minfee-missing ## esplora.c ## if (!found) return false;\n  *sat_per_kvb = rate; ## *sat_per_kvb = rate;
+e-minfee-any-shape ## esplora.c ## if (toks[0].type != GZ_JSON_OBJECT) return false;\n  for (uint32_t m = 0; m < toks[0].size; m++) {\n    const gz_json_tok *key = &toks[i], *val = &toks[i + 1];\n    /* never twice ## for (uint32_t m = 0; m < toks[0].size; m++) {\n    const gz_json_tok *key = &toks[i], *val = &toks[i + 1];\n    /* never twice
+e-minfee-unscaled ## esplora.c ## if (!gz_json_decimal_scaled(s, val, 3, &rate) || rate > GZ_FEE_MAX_SAT_PER_KVB) return false;\n      found = true; ## if (!gz_json_decimal_scaled(s, val, 0, &rate) || rate > GZ_FEE_MAX_SAT_PER_KVB) return false;\n      found = true;
+e-minfee-unwired ## esplora.c ## .mempool_min = es_mempool_min, ## .mempool_min = NULL,
+c-minfee-not-zeroed ## chain.c ## if (r != GZ_CHAIN_OK) *sat_per_kvb = 0; ## (void)0;
+c-minfee-no-op-invalid ## chain.c ## if (c->ops->mempool_min == NULL) return GZ_CHAIN_UNSUPPORTED; ## if (c->ops->mempool_min == NULL) return GZ_CHAIN_INVALID_ARG;
