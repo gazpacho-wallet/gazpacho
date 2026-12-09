@@ -81,7 +81,7 @@ target_link_libraries(test_channel_reconnect PRIVATE gazpacho_channel gazpacho_s
 target_include_directories(test_channel_reconnect PRIVATE ${GZ_CH_TESTS})
 target_compile_options(test_channel_reconnect PRIVATE ${GZ_NEW_CODE_WARNINGS})
 add_test(NAME channel_reconnect COMMAND test_channel_reconnect)
-foreach(rule 15)
+foreach(rule 15 24)
   add_executable(test_channel_reconnect_off${rule} ${GZ_CH_TESTS}/test_channel_reconnect.c ${GZ_CH_DIR}/chan_engine.c)
   target_link_libraries(test_channel_reconnect_off${rule} PRIVATE gazpacho_channel gazpacho_signer)
   target_include_directories(test_channel_reconnect_off${rule} PRIVATE ${GZ_CH_TESTS})

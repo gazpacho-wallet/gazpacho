@@ -40,7 +40,8 @@ enum {
     GZ_CH_RULE_RATE = 20,       /* 6.2 CN-15a: no commitment co-signed or completed below R or without anchor */
     GZ_CH_RULE_GUARD = 21,      /* 9.4 S3, R6: the guard's revoked_high is written with every revocation */
     GZ_CH_RULE_PENALTY_RATE = 22, /* 10.3a: every penalty's one rung at penalty_rate, never below */
-    GZ_CH_RULE_HOLD = 23          /* 7.4: the host keeps a refused payment it signed until that commitment is revoked */
+    GZ_CH_RULE_HOLD = 23,         /* 7.4: the host keeps a refused payment it signed until that commitment is revoked */
+    GZ_CH_RULE_RELEASED = 24      /* 13.3, 7.4: a released secret is final: its fulfil survives a reconnection, never failed back */
 };
 
 #endif
