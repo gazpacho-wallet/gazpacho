@@ -2,7 +2,7 @@
 
 **Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.**
 
-**Draft 1, 2026-12-09. Nothing in it has been run on signet.** The regtest dry run of the whole set passes with the same driver (section 8). The signet run waits until every Slice 1.5 pull request is merged; the coordinator starts it under the owner's standing approval (signet runs and recoveries, every coin recovered). Nobody else starts it.
+**Draft 2, 2026-12-09. Nothing in it has been run on signet.** Section 10 (the owner, 2026-12-09) widens the set to nine factories started together, each member of the largest on a path of its own; it **replaces** the set of sections 1 and 3 (whose per-milestone checks, section 6, still hold). The regtest dry run of the whole wide set passes with the same driver (section 8). The signet run waits until every Slice 1.5 pull request is merged; the coordinator starts it under the owner's standing approval (signet runs and recoveries, every coin recovered). Nobody else starts it.
 
 Sources: `docs/SLICE-1.5-PLAN.md` (2.1, 2.2 to 2.5, 2.12, 6.2, 6.3), `spec/exit.md` 3.2 and 11.2, the funds record (`FUNDS.md`, kept on the build server, not in this repository), and the S1 to S13 regtest tests in `tests/program/`.
 
@@ -17,8 +17,10 @@ The driver is `tools/signet-milestones.py`. It runs **one milestone per invocati
 | 3 | `s1b` | `s1 --kickoff alone` | S1 run 2 | host + 3 | as s1a | yes |
 | 4 | `s5a` | `s5` | S5 run 1 | host + 3 | `--test-never-fund`, `--test-spend-coin` | yes |
 | 5 | `s5b` | `s5` | S5 run 2 | host + 3 | as s5a | yes |
-| 6 | `life` | `life` | the full life: S2 at depth 2, S3, S4 | host + 4 | `--test-sweep`, `--test-sweep-force`, `--test-owed 3` | **no**: needs P4 and P5 (section 7) |
-| 7 | `s2d3` | `s2d3` | S2 at depth 3 (m2: the 9-member tree is uneven, m1 sits at depth 2) | host + 9 | `--test-sweep`, `--test-sweep-force` | **no**: as life |
+| 6 | `life` | `life` | the full life: S2 at depth 2, S3, S4 | host + 4 | `--test-sweep`, `--test-sweep-force`, `--test-owed N` | **no**: needs P5 (section 9) |
+| 7 | `wide` | `wide` | F1 of section 10 (replaces `s2d3`, S2 at depth 3): host + 9, nine paths | host + 9 | `--test-sweep`, `--test-sweep-force`, `--test-restore-from` | **no**: as life |
+
+Section 10 adds `s6`, `s9` and `s10` and starts every run at once.
 
 Runs 2 to 5 start together, each from its own folder (plan 6.2: one host folder per switch; one factory per folder here, so that a failure in one never touches another's coins). Run 1 comes first because S12 decides whether exits need packages (plan 6.1).
 
@@ -132,13 +134,134 @@ Spend, if all goes to plan (measured in the dry run): s1a 299 sat of fees (16 fu
 
 ## 8. The regtest dry run
 
-`tests/program/signet_dryrun.py` (ctest `program_signet_dryrun`, label `slow`) runs the whole set above, in this order, through the same driver on a pair of regtest nodes of its own: **alpha** at a 0.1 sat/vB relay floor and **beta** at 1 sat/vB, peered, each behind an Esplora look-alike with a package endpoint, named as two operators (what the programs see on signet). Same terms, amounts, timelocks and fee rate; blocks mined instead of waited for. It also checks the driver's refusals: signet without `--standing-approval`, life and s2d3 on signet, a fee rate other than 0.1, `gz-chain-test` on signet, resuming a regtest run.
+`tests/program/signet_dryrun.py` (ctest `program_signet_dryrun`, label `slow`) runs the whole wide set of section 10 (the S12 probe and F1 to F9), started together (`GZ_DRYRUN_PARALLEL` at a time, default 3; `GZ_DRYRUN_ONLY=f1,f7` for some), through the same driver, each run on a pair of regtest nodes of its own: **alpha** at a 0.1 sat/vB relay floor and **beta** at 1 sat/vB, peered, each behind an Esplora look-alike with a package endpoint, named as two operators (what the programs see on signet). Same terms, amounts, timelocks and fee rate; blocks mined instead of waited for. It also checks the driver's refusals: signet without `--standing-approval`, life and wide on signet, a fee rate other than 0.1, `gz-chain-test` on signet, resuming a regtest run. About 20 minutes at three runs at a time.
 
 ## 9. Not ready yet (each blocks a signet run of the milestone named)
 
-- **life and s2d3 (S2, S3, S4):** the member's own path is published here from the host's held tree, a stand-in for P4's leave-alone call (#135, #136); the host's deeper sweeps (E − 15, H_leaf, the spare liquidity after 144 blocks) need P5's recover call (#181). On regtest the dry run publishes the paths and sweeps the root outputs, and the ledger lists the deeper outputs as left (`--allow-unnamed`, stand-in only). On signet those coins would stay in the tree: the driver refuses both until it uses P4 and P5.
+- **life and wide (S2, S3, S4, F1's spare-liquidity sweep):** the members' paths now go out through P4's own leave-alone call (#135, #136, merged): the driver sends the preview and the confirm, and the member's program publishes its steps. The host's deeper sweeps (E − 15, E − 25, H_leaf, and the spare liquidity 144 blocks after a leaf transaction confirms) need P5's recover call (#181, open). On regtest the dry run sweeps the root outputs, and the ledger lists the deeper outputs as left (`--allow-unnamed`, stand-in only). On signet those coins would stay in the tree, so the driver refuses both until it uses P5.
 - **S1's automated half:** the driver uses the host's test tool, which counts as the walkthrough half (plan 5.1); the automated half is P5's `recover/preview` and `recover`.
 - **S1 steps 6 and 7** (`ended_how = host_timeout_recovered`, the members' classes): need P5's views.
 - **S12 steps 2 and 3 on signet:** need a builder for a zero-fee version-3 parent from a host coin.
 
-What the dry run measured for these two, for when they can run: **life** (host + 4) a 150,000-sat coin, a factory output of 82,811 sat, m1's four steps and m2's two own steps one block each, the host's sweep of the untouched root output (41,264 sat back) at L; **s2d3** (host + 9) a 350,000-sat coin, a factory output of **331,510 sat** (a four-output root kickoff, 253 vB), m2's five steps one block each, and the heights of its branch: E − 5 (depth 1), E − 15 (depth 2), E − 25 and H_leaf = E − 30 (depth 3).
+What the dry run measured for these two, for when they can run: see section 10.3 (F1, F2).
+
+## 10. The wide set: every exit path at once (owner, 2026-12-09)
+
+**Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.**
+
+The owner's request: run as many exit paths as possible on signet at once, with the members of one factory each taking a different path. This set **replaces** sections 1 and 3 (the old `s2d3` factory becomes F1). Every run starts together, from one preflight (section 4), each from its own `--out`. Sections 5 to 7 hold for each run as written. The regtest dry run of the whole set passes (section 8). **F1 and F2 cannot run on signet until P5 is merged and the driver uses it** (section 9), because their deeper outputs would stay in the tree. The other seven runs and the probe can run today.
+
+### 10.1 The runs and their host folders
+
+A fault switch applies to a whole process, so each switch has a host folder of its own. Here **every factory has a host folder of its own too**, including the factories without a switch (a deviation from "several factories per folder", reported in 10.8): a failure, a restart or a resume then touches one factory's coins only. A host folder is the `PRIVATE/host` of its `--out`.
+
+| Run (`--out`) | Factory | `--milestone` | Plan | Parties | Depth | Host's switch (live process) | Coin | Factory output | Signet today |
+|---|---|---|---|---|---|---|---|---|---|
+| `s12` | | `s12` | S12 probe | none | | none | none | | yes |
+| `f1` | F1 | `wide` | every member a different path (10.2) | host + 9 | 3 (two leaves at 3, seven at 2) | none | 350,000 | 331,510 | **no**: P5 |
+| `f2` | F2 | `life` | the full life: S2 at depth 2, S3, S4 | host + 4 | 2 | none | 150,000 | 82,811 | **no**: P5 |
+| `f3` | F3 | `s1 --kickoff package` | S1, the host disappears (and S12 step 4) | host + 3 | 1 and 2 | none | 100,000 | 82,811 | yes |
+| `f4` | F4 | `s1 --kickoff alone` | S1 again | host + 3 | 1 and 2 | none | 100,000 | 82,811 | yes |
+| `f5` | F5 | `s5` | S5, never funded | host + 3 | | `--test-never-fund` | 100,000 | none | yes |
+| `f6` | F6 | `s5` | S5 again | host + 3 | | `--test-never-fund` | 100,000 | none | yes |
+| `f7` | F7 | `s6` | S6 run B, the funding too late; the members refuse it | host + 4 | 2 | `--test-fund-after-blocks 45` | 100,000 | 82,811 | yes |
+| `f8` | F8 | `s9` | S9, signing aborted after the partial signatures | host + 4 | | `--test-abort-after-partials` | 100,000 | none | yes |
+| `f9` | F9 | `s10` | S10, an ack withheld | host + 4 | | none (m1: `--test-withhold-ack`) | 100,000 | none | yes |
+
+The host's tool (`--test-sweep`, `--test-sweep-force`, `--test-owed N`, `--test-spend-coin`) is a separate process run on a copy of the folder; it is not the live host's switch.
+
+### 10.2 F1: nine members, nine paths
+
+The member at each tree position is known only once the tree exists: **the tree's member order is not the join order** (the dry run found process m4 at tree position 3). The driver therefore assigns roles after Live, from each member's own exit plan (the `exit-plan` lines it saved at Live, P4), checks that every plan is a different path of the host's held tree, and writes the assignment to `WALKTHROUGH.md` and `state.json` (`roles`). The owner's m1 to m9 are these roles, in this order:
+
+| Owner's | Role | Which member | What it does | When (blocks from the begin) | Checks, to the satoshi |
+|---|---|---|---|---|---|
+| m1 | **S2** leaves alone early | the first member at depth 3 | P4's leave-alone: the preview (amount 0, one block a step), a confirm with another preview's id refused 410, then the confirm; its program sends root kickoff, the depth-1 kickoff, the depth-2 kickoff, the leaf kickoff and the leaf transaction, one level per block, each alone or as a package | from Live, about +5 to +15 (5 steps, about an hour) | its plan is the held tree's path; every step confirmed and sent by its own program; one level per block; `exit_ended`, no `unexplained_spend`; its leaf's channel and spare outputs (10,000 + 10,000 sat) on chain |
+| m2 | **S3** the second exit on a shared path | the member sharing most of S2's path (its depth-3 sibling) | as S2, after S2's exit ended | about +15 to +25 | its program finds the 3 shared steps confirmed and sends none of them (U-2), only its own 2 |
+| m3 | **S4** stays; swept at its height | a member under a root output S2's branch does not touch | online at the sweep (from L − 2) | L = E − 5 = +175 | its root output (82,811) spent by the host's spend at L: back + fee = 82,811 exactly; mined from L + 1; no `at_risk` or unexplained spend in its log |
+| m4 | **OFF** offline; swept | a member under another untouched root output (a different one from S4 where there is one) | stopped at Live; started only after the host's spend is buried | started at about +182 | as S4, and it reads the chain after a day offline with no alarm |
+| m5 | **CRASH** crashes and restarts mid-life | the next member | killed (SIGKILL) the moment S2's leave-alone is confirmed (202); started again a block later | during S2's exit | Active again from its own journal; nothing begun, judged or signed again; online at the sweep |
+| m6 | **RESTORE** restores from its backup | the next member | its journal copied at Live (the backup); during the exits it is stopped and started from the backup (`--test-restore-from`), no replay fault | after S3's exit | a restore with a new epoch (never 0); signs nothing, starts no exit; **can still leave alone**: its leave-alone preview answers 200 with its whole path (asked, not confirmed); online at the sweep |
+| m7 to m9 | **STAY** stay to the end | the rest | online in every phase: the exits, the sweep, the end | to about +182 | as S4 or, in S2's branch, as 10.3 |
+| host | spare-liquidity sweep | | P5: S2's and S3's spare liquidity 144 blocks after each leaf transaction confirms; the deeper outputs at E − 15, E − 25 and H_leaf | about +45 + 144 = +190 at the latest | **needs P5 (#181)**: not built; listed left on regtest |
+
+"Online" on signet means the member's process runs through that phase. Members are owed nothing (X-7), so between phases they are stopped, and the server's daily restart costs nothing; a resumed run starts them again. A member in S2's branch that does not leave (CRASH in the dry run) ends with its output inside the tree, on chain, until P5's deeper sweep.
+
+### 10.3 Each factory: the txids the report lists, the checks, the recovery
+
+All fees are at 0.1 sat/vB. The amounts are the dry run's (section 8); on signet the txids are new and the amounts must match.
+
+- **F1** (host + 9, depth 3). Txids: the host's coin; the funding (16 sat); S2's five steps and S3's two own steps, each with its anchor-only child when sent as a package (240 sat each); the host's spends of the three untouched root outputs at L (13 sat each, 82,798 back each); with P5, the deeper and spare sweeps. Checks: as 10.2, then `members.md`, one row per member: its root output, who spent it, the sweep's back + fee = the output. Ledger (the first dry run; which member sits in S2's branch changes from run to run): **350,000 = 1,855 fees + 18,474 change + 248,394 back to the host + 81,277 left in the tree** (S2's and S3's leaf outputs, 4 × 10,000, and the depth-1 kickoff's output above CRASH, 41,277): the 81,277 waits for P5. Recovery: the root sweeps by the run; the rest by P5, or by hand once P5 can build them.
+- **F2** (host + 4, the full life). The roles differ from F1's: S2 is the last member in tree order, S3 the member sharing most of its path, and the owed check (`--test-owed`) a member under the root's other output. Txids: the funding; S2's four steps and S3's two own steps, each with its anchor-only child when packaged; the host's spend of the untouched root output at L (41,264 back). Checks: S3 sends only its own 2 steps; at L − 1 the tool refuses everything and, with that member owed, refuses the output above it; then every member's root output is accounted for. Ledger (dry run): **150,000 = 1,563 fees + 67,173 change + 41,264 back to the host + 40,000 left in S2's and S3's leaves** (4 × 10,000, for P5). Recovery: as F1.
+- **F3, F4** (S1): section 6, **s1a, s1b**. The members are started again after the host's spends are buried and read the chain with no alarm. Ledger: 100,000 = 16 + 17,173 change + 82,811; 82,811 = 17 + 240 + 26 + 82,528 back to the host.
+- **F5, F6** (S5): section 6, **s5a, s5b**. Ledger: 100,000 = 12 + 99,988.
+- **F7** (S6 run B: lifetime 72, wind-down 40, so E = the begin + 112; the funding held 45 blocks). Txids: the held funding (sent at ack + 45); the root kickoff (alone); the host's two spends at L = E − 5. Checks: every member shows the creation abandoned (kind 3) at ack + 36; the funding is on chain only from ack + 45; once it is buried the host reports it funded late (kind 4), and **every member refuses it**: funded, not live (kind 5, C11's late branch fails: `leave_by` = E − 66 = begin + 46 is below the burial + B + 1), never Live (kind 1 or 4), never dead. Then S1's checks. Recovery: the run itself, as S1. Ledger: as F4.
+- **F8** (S9). The host is stopped the moment it cancels attempt 1 (after every member's partial signatures, before combining them), so attempt 2 never starts and no coin moves into a factory. Txids: the host's coin; its spend back to itself (12 sat). Checks: one plan and one attempt; nothing broadcast; each member ends attempt 1 Unfinished (sign outcome 2), then Abandoned after its unfinished deadline (an hour; on regtest the test build's `--test-unfinished-ms 20000`); attempt 1's funding is never on chain; the host's coin is unspent until the driver spends it back; each member's own chain view sees that spend buried, and its journal holds attempt 1 **Abandoned, then Dead**, with partial signatures released for that one round only, each tier once. Ledger: 100,000 = 12 + 99,988.
+- **F9** (S10). Target = minimum = 4, so the host can neither fund without m1's ack (H1) nor start again without m1: no coin moves. Txids: as F8. Checks: m1 signs and drops its `round_ack`; the host broadcasts nothing; m2, m3 and m4 show the creation abandoned at ack + 36; nobody reports it Live; after the spend back each of them shows it dead (kind 2) and its journal holds the round Dead. Ledger: 100,000 = 12 + 99,988.
+- **S12 probe**: section 6, **s12**. It broadcasts nothing on signet. The owner's "one small coin" belongs to S12 steps 2 and 3 (a zero-fee version-3 parent from a host coin); those still need a host-wallet builder (section 9), so the probe needs no coin.
+
+### 10.4 Member and host behaviours: the switches
+
+| Behaviour | How | Switch | Exists? |
+|---|---|---|---|
+| S2, S3: leave alone | P4's leave-alone commands (0x0701, 0x0702) | none | yes, P4 on `main` |
+| S4, STAY: stay online | process runs | none | |
+| OFF: offline | process stopped | none | |
+| CRASH: crash and restart | SIGKILL from the driver | none (`--test-kill-at K` exists for storage writes; not needed) | |
+| RESTORE: restore from a backup | the journal copied at Live, `--test-restore-from FILE` | `--test-restore-from` | yes |
+| The host's spare and deeper sweeps | P5's recover call | none (not a switch) | **no**: #181, open |
+| S4's owed refusal | the host's tool, `--test-owed N` | `--test-owed` | yes |
+| S5 | `--test-never-fund`, `--test-spend-coin` | | yes |
+| S6 | `--test-fund-after-blocks 45` | | yes (P6b) |
+| S9 | `--test-abort-after-partials`; the host stopped by the driver at the cancel | | yes (P6e); `--test-unfinished-ms` on regtest only |
+| S10 | `--test-withhold-ack` on m1; target = minimum = 4 | | yes (P6f) |
+
+No new switch is needed, and no safety check is changed to make a path happen.
+
+### 10.5 Schedule (one start; heights count, clock times are estimates)
+
+| When (ET) | Blocks from the begin | What | Runs |
+|---|---|---|---|
+| D 08:30 | | Preflight (section 4); the mempool at 0.1 sat/vB | all |
+| D 09:00 | | The S12 probe; nine coins to nine new hosts, one funding command each, a minute apart | all |
+| D 09:30 to 10:15 | 0 | Coins confirmed; lobbies, rounds, acks: **the begin**. F8's host is stopped at its cancel | all |
+| D 10:15 to 12:30 | +1 to +15 | F1, F2, F3, F4: funding buried, Live, everyone stopped. F1: S2, CRASH, S3, RESTORE; F2: S2, S3. F3, F4: root kickoffs | f1 to f4 |
+| D 11:30 | about +8 | F8: the members' unfinished hour ends; the coin spent back; members show Dead | f8 |
+| D 16:30 to 17:15 | +36 to +40 | F5, F6, F9: abandoned at ack + 36; the spends back; Dead | f5, f6, f9 |
+| D 17:15 to 18:00 | +45 to +48 | F7: the funding sent at ack + 45 and buried; the members' verdicts; every party stopped | f7 |
+| D 22:30 | | **Server restart.** Only chain-only steps wait; resume after 22:45 (section 5) | f1 to f4, f7 |
+| D+1 04:00 | +106 to +111 | F7: L − 1 (non-final), L (the spends), buried | f7 |
+| D+1 13:30 to 15:10 | +173 to +182 | F1, F2, F3, F4: from L − 2 the F1 watchers are started; L − 1, L, burial; F1's OFF started; ledgers | f1 to f4 |
+| (P5) | leaf + 144, E − 15, E − 25, H_leaf | F1 and F2: the spare and deeper sweeps | f1, f2 |
+
+Every live step ends by about 18:00 ET, before 22:00. If the begin slips past 12:00 ET, F7's live part (about 8 hours) no longer fits: start F5, F6, F7 and F9 the next morning.
+
+### 10.6 Totals
+
+| | Amount |
+|---|---|
+| Coins paid in (capital in flight at the start) | 9 coins: 350,000 + 150,000 + 7 × 100,000 = **1,200,000 sat** |
+| Committed to factories (locked until each L) | F1 331,510 + F2, F3, F4, F7 4 × 82,811 = **662,754 sat**; the rest is change or never committed |
+| Fees, the runs (dry run) | F1 1,855; F2 1,563; F3 299; F4 59; F5, F6, F8, F9 12 each; F7 59: **3,883 sat** |
+| Anchors left on chain (counted by name, not recovered) | F4 240, F7 240, and F1 and F2's anchors of steps sent alone (none in the dry run) |
+| Fees, coins in and sweeps back | 9 payments of about 16 sat and 9 sweeps back of about 15 sat: about 280 sat |
+| Fees, P5's sweeps once built (F1, F2) | about 13 sat a spend, under 200 sat |
+| Member processes | F1 9, F2 4, F3 3, F4 3, F5 3, F6 3, F7 4, F8 4, F9 4: **37 members**, plus 9 hosts: **46 processes** at the begin |
+| Server load | about 43 MB of memory a process (about 2 GB at the begin); mostly idle (each asks both servers for the tip once a minute: about 90 requests a minute to each operator at the begin, under 20 after noon); the nine signing rounds at once are short bursts. Well under the 4 cores; it holds no heavy slot |
+| Time | **about 31 hours** from the start (E = the begin + 180; the last spends are buried at about +182). F8 about 2 hours, F5, F6, F9 about 7, F7 about 19. F1's and F2's spare sweeps (P5) fall inside the same window |
+
+### 10.7 What the dry run found
+
+- **The tree's member order is not the join order** (10.2); roles are taken from the members' own plans.
+- **Plan 2.6 run B at host + 3 is not "every member Abandoned".** Its depth-1 member has `leave_by` = E − 50 = the begin + 62, so C11's late branch passes for it (live late, kind 4) while the depth-2 members refuse (kind 5). F7 therefore runs at host + 4, where every leaf is at depth 2.
+- **A restored member leaves its Live factory's lobby seat out** (`lobby-left-out why=stale_epoch`, BD2), but keeps its exit plan: its leave-alone preview answers 200 with its whole path.
+- **The leave-alone preview's `blocks` counts every step of the path**, including steps already on chain (S3's answer is 5 with 3 on chain). `local-api.md` 16.3 does not say which is meant.
+- **The host's tool is given a height and does not read the chain.** A non-final check made after the tip has passed L − 1 would send final spends early. The driver now checks the tip first, and fails the check rather than send.
+
+### 10.8 Design decisions
+
+- `[DEVIATION] One factory per host folder` — owner: one folder per fault switch, several factories per folder where no switch is used — options: one host process with several lobbies (F1 to F4 and F9) / one each — **one each**: isolation (a failure or resume touches one factory's coins); the driver resumes per folder; nine host processes cost little — revisit if the owner wants the multi-lobby host itself tested on signet (then F3 and F4 first, same timeline).
+- `[OPTIONS] F7 at host + 4, held 45 blocks` — plan 2.6: host + 3 held 45 — host + 3 held ≥ 60 (a live host until about 21:00 ET) / host + 4 held 45 — **host + 4**: every member refuses, the live part ends by 18:00 — revisit if a depth-1 member's late branch is to be shown (it passes: a separate run).
+- `[OPTIONS] F8 and F9 move no coin into a factory` — plan 2.9 and 2.10: attempt 2 funds — F8: stop the host at the cancel; F9: minimum = target — **as chosen**: the owner's "no coin moves"; the Dead verdicts come from the host's spend of its coin — revisit when S9's attempt 2 (H11) or S10's restart without m1 is wanted on signet: one more factory each, about 30 h.
+- `[UNCLEAR] The S12 probe's "one small coin"` — the probe broadcasts nothing; steps 2 and 3 need a builder — **no coin** — revisit when the builder exists.
+- `[UNCLEAR] The restored member's lobby seat` — BD2 leaves a stale seat out; the exit plan stays — **recorded, checked that it can still leave** — revisit with the storage and K1 owners: should a Live factory's seat survive a restore?
