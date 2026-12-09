@@ -4,8 +4,10 @@
  * passes every check; each test changes one thing. */
 #include "tree_test.h"
 #include "gazpacho/tree_import.h"
+#include "gazpacho/rules_ids.h"
 #include "../../core/tree/internal.h"
 
+#define GZ_V_REFUSED_BIT 2 /* explain.h GZ_V_REFUSED */
 #define TIP 290000u
 static const gz_exit_consts_t SIG = GZ_EXIT_SIGNET_INIT;
 static const gz_terms_policy_t SLICE1 = {1};
@@ -222,6 +224,13 @@ static int expect_at(gz_chk_t want, uint16_t reason, int line)
 {
     gz_tree_verdict_t v = run();
     int ok = v.check == want && v.reason == reason && gz_tree_reason(want) == reason;
+    /* DG-2 (X1): the refusal names its own registry row, whose wire reason is
+     * the one sent; a pass names the gate, with every registered check run. */
+    if (want != GZ_CHK_OK)
+        ok = ok && gz_rule_of_chk(v.check) == 100u + (unsigned)want && gz_rule_wire_reason(gz_rule_of_chk(v.check)) == reason
+             && (gz_rule_verdicts(gz_rule_of_chk(v.check)) & (1u << GZ_V_REFUSED_BIT)) != 0;
+    else
+        ok = ok && v.ran == gz_rule_gate_registered(GZ_RULE_TREE_CHECKS) && v.ran == 55u;
     check_count++;
     if (!ok) {
         printf("FAIL line %d: want %s (%u), got %s (%u) at %d\n", line, gz_chk_name(want), reason, gz_chk_name(v.check),
@@ -244,6 +253,8 @@ static void honest(void)
             scenario(n, me);
             v = run();
             CHECK(v.check == GZ_CHK_OK);
+            /* the gate tree.checks: every one of its 55 rows ran (DG-2, 5.1) */
+            CHECK(v.ran == 55u && v.ran == gz_rule_gate_registered(GZ_RULE_TREE_CHECKS));
             CHECK(v.own_member == me - 1 && v.own_depth == S.prm.depth[me - 1]);
             CHECK(v.leave_by == gz_exit_leave_by(TIP + 180, v.own_depth, v.own_depth + 3u, &SIG));
         }
@@ -1030,6 +1041,35 @@ static void terms_rechecked(void)
 }
 
 /* Every check's name, against its enum value (the names are a list in enum order). */
+/* DG-2 (X1): every check is its own registry row, numbered 100 + its value,
+ * in the Round area, a member of the gate tree.checks but for the two failures;
+ * and the registry's wire reasons are exactly the messages.md 7.9 reasons the
+ * hand-written table gave before (kept here, independently of the registry). */
+static void rules(void)
+{
+    static const uint16_t BEFORE[] = {
+        0, 9, 9, 9, 9, 9, 9, 1, 1,             /* OK, C8a x6, TERMS_RECORD, TERMS_DIFFER */
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, /* C1 x13 */
+        5, 12, 6, 11,                          /* BINDING, C7_NOT_MY_KEY, C10_BUSY, C7_OTHER_TREE */
+        9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, /* C8 x28 */
+        9, 1, 1, 1,                            /* C6, C5, CRYPTO, ARGUMENT */
+    };
+    unsigned c, members = 0;
+    CHECK(sizeof BEFORE / sizeof BEFORE[0] == (size_t)GZ_CHK_ARGUMENT + 1);
+    CHECK(gz_rule_of_chk(GZ_CHK_OK) == GZ_RULE_TREE_CHECKS && gz_rule_wire_reason(GZ_RULE_TREE_CHECKS) == 0);
+    for (c = 1; c <= (unsigned)GZ_CHK_ARGUMENT && c < sizeof BEFORE / sizeof BEFORE[0]; c++) {
+        uint16_t r = gz_rule_of_chk((gz_chk_t)c);
+        CHECK(r == 100u + c && gz_rule_known(r));
+        CHECK(gz_tree_reason((gz_chk_t)c) == BEFORE[c] && gz_rule_wire_reason(r) == BEFORE[c]);
+        CHECK(gz_rule_area(r) == 0x0002u && gz_rule_n_args(r) == 0);
+        if (c == (unsigned)GZ_CHK_CRYPTO || c == (unsigned)GZ_CHK_ARGUMENT) CHECK(gz_rule_gate(r) == 0);
+        else members += gz_rule_gate(r) == GZ_RULE_TREE_CHECKS;
+    }
+    CHECK(members == 55u && gz_rule_gate_registered(GZ_RULE_TREE_CHECKS) == members);
+    /* An out-of-range value is never a pass. */
+    CHECK(gz_rule_of_chk((gz_chk_t)200) == GZ_RULE_TREE_ARGUMENT && gz_tree_reason((gz_chk_t)200) == 1);
+}
+
 static void names(void)
 {
     static const struct { gz_chk_t c; const char *n; } NAMES[] = {
@@ -1094,6 +1134,7 @@ static void names(void)
     };
     size_t i;
     for (i = 0; i < sizeof NAMES / sizeof NAMES[0]; i++) CHECK(strcmp(gz_chk_name(NAMES[i].c), NAMES[i].n) == 0);
+    rules();
 }
 
 int main(void)

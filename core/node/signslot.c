@@ -39,6 +39,7 @@
  * port, the person or the chain can cause: a builder refusal is a refusal, a
  * key the port does not give is no key, an outcome for a lobby that has ended
  * is counted and dropped. */
+#include "gazpacho/rules.h"
 #include "internal.h"
 #include <string.h>
 
@@ -573,14 +574,19 @@ static uint16_t sg_build(void *ctx, const gz_sign_build_in_t *in, gz_sign_def_t 
     mi.crypto = sg_crypto(c);
     gz_tree_member_check(&mi, p, c->sg_tree, &v);
     if (v.check != GZ_CHK_OK) {
-        /* Refused: the engine answers round_abort with the reason. The person is told which rule. */
+        /* Refused: the engine answers round_abort with the reason. The person is told which rule.
+         * The reason is the rule's own (spec/rules.md), whatever the diagnostic mode; the
+         * explanation names the rule while the side list is set (DG-2, X1). */
+        uint16_t reason = gz_x_refused_by(c->sg_out, gz_rule_of_chk(v.check), scope, 0);
         c->sg_refused++;
         c->sg_refused_check = (uint32_t)v.check;
         if (c->sg_out && c->sg_line_st == GZ_OK)
             c->sg_line_st = sg_line(c, c->sg_out, "sign-refused", scope, in->msg->check_id, " rule=", (uint64_t)v.check,
-                                    " reason=", v.reason ? v.reason : 1);
-        return v.reason ? v.reason : 1;
+                                    " reason=", reason ? reason : 1);
+        return reason ? reason : 1;
     }
+    /* Passed: the gate tree.checks, with how many of its checks ran (6.3 item 4). */
+    gz_x_tree_checks(c->sg_out, scope, 0, v.ran);
     return sg_def(h.terms, scope, c->sg_tree, out) ? 0 : 1;
 }
 
