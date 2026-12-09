@@ -393,6 +393,7 @@ Numbered after cross-spec review 1, under the same rules: `u32`, the high 16 bit
 | `0x00070014` | `exit_destination` | Host only: the factory's sweep destination, a receive index of the wallet's BIP 86 receive chain (`spec/exit.md` 6.8) | The factory's first sweep is signed; in its own batch, after the receive mark is raised past the index and kept (`storage-encryption.md` 10.5) | Slice 1.5 (INTERIM) |
 | `0x00070016` | `exit_release` | Host only: outpoints released from the fee hold and the rate they are released at (`spec/exit.md` 6.8) | The released outpoints are offered again; in one batch with the spent preview id (`review_id_spent`) and the confirm's `request_id` | Slice 1.5 (INTERIM) |
 | `0x00070018` | `exit_dest_returned` | Host only: a sweep destination handed back unpaid, to be reused only by a later sweep destination, lowest first (`spec/exit.md` 6.8) | Nothing; in the `exit_ended` batch | Slice 1.5 (INTERIM) |
+| `0x00070020` | `exit_live` | The node's own (`core/node/exitslot.c`): a member's factory Live. Field 0 the scope (32 bytes); field 2 the funding outpoint that went Live (txid, u32 vout), when known; field 4 why no exit is offered (1 host's factory, 2 not tree half), when so. A plan whose funding is not field 2's is never offered (reviews of P4, H1) | Nothing; in the batch that makes the factory Live, again for a new funding outpoint, and with field 4 when the plan is refused at the M5 gate | Slice 1.5 |
 
 **Watch (0x0008)**
 

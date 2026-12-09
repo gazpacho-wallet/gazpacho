@@ -131,6 +131,12 @@ foreach(name node node_route node_conns node_timers node_handoff node_sizing nod
   target_include_directories(test_${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node)
   target_compile_definitions(test_${name} PRIVATE GZ_TEST_KINDS)
 endforeach()
+# The exit engines in the composite (P4, core half): a T1 tree built with the
+# test keys, so the import's crypto provider too.
+gz_add_test(node_exit tests/node/test_node_exit.c gazpacho_node_test)
+target_link_libraries(test_node_exit PRIVATE gazpacho_tree_import)
+target_include_directories(test_node_exit PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node)
+target_compile_definitions(test_node_exit PRIVATE GZ_TEST_KINDS)
 # The release node: no test engine, and kind 32767 is just an unknown kind.
 gz_add_test(node_release tests/node/test_node_release.c gazpacho_node)
 # The lobby in the composite (P4.2): whole nodes, a host and its members with
@@ -213,8 +219,8 @@ add_test(NAME core_isolation
 # archive (its calls into the core are calls inside the library).
 string(JOIN " " GZ_NODE_SCAN_FLAGS ${GZ_CORE_SCAN_FLAGS} -I${CMAKE_CURRENT_SOURCE_DIR}/core/node/include
        -I${CMAKE_CURRENT_SOURCE_DIR}/core/node -I${CMAKE_CURRENT_SOURCE_DIR}/core/lobby/include
-       -I${CMAKE_CURRENT_SOURCE_DIR}/core/tree/include -I${CMAKE_CURRENT_SOURCE_DIR}/core/signing/include
-       -I${CMAKE_CURRENT_SOURCE_DIR}/core/funding/include
+       -I${CMAKE_CURRENT_SOURCE_DIR}/core/tree/include -I${CMAKE_CURRENT_SOURCE_DIR}/core/funding/include
+       -I${CMAKE_CURRENT_SOURCE_DIR}/core/signing/include -I${CMAKE_CURRENT_SOURCE_DIR}/core/exit/include
        -I${secp256k1-zkp_SOURCE_DIR}/include)
 # With the signing engine (P4.3) the node calls into secp256k1-zkp: the
 # signing engine's exact list of calls, and nothing else.

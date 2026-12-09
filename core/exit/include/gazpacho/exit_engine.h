@@ -70,6 +70,8 @@
 #define GZ_XE_REC_PAYOUTS_HELD   0x0007001au   /* member: the payouts of its path and its leaf transaction */
 #define GZ_XE_REC_FORCE_PLAN     0x0007001cu   /* host: H6's dates per member (piece H2) */
 #define GZ_XE_REC_END_LOSS       0x0007001eu   /* host: what it stands to lose at E (piece H2) */
+/* The node's (core/node/exitslot.c): the member's factory is Live (field 0, the scope). */
+#define GZ_XS_REC_LIVE    0x00070020u
 
 /* Step states: local-api.md 16.3's list, counted from `pending` = 1. */
 #define GZ_XE_ST_PENDING   1
@@ -318,6 +320,7 @@ typedef struct {
     gz_xe_port_t port;
     int have_plan, started, ended;
     uint8_t reason, ended_how;
+    uint32_t started_tip;                      /* exit_started's tip; 0 before */
     uint32_t rate;                             /* host: the sweeps' rate from exit_started */
     gz_batch_id_t started_at;                  /* the batch exit_started was loaded from; 0 none */
     gz_xe_plan_t plan;
@@ -337,6 +340,7 @@ typedef struct {
         uint8_t state;                         /* journaled: 0, SENT, CONFIRMED or BURIED */
         uint8_t late;                          /* exit_step_late noted this incarnation */
         uint8_t held;                          /* exit_step_held_back noted this incarnation */
+        uint8_t at_risk;                       /* unexplained_spend noted this incarnation (audit A, M1) */
         uint32_t refused;                      /* tips with a refused broadcast, this incarnation */
         uint32_t refused_tip;                  /* the tip of the last one counted */
         int refused_tip_known;
