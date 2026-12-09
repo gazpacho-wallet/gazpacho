@@ -236,30 +236,32 @@ int gzpd_export_make(const gz_sc_vault_t *v, int full, const char *component, ui
     if (rc == GZPD_EXPORT_OK) {
         /* The manifest (12.3): redacted, the range as a duration and a UTC
          * date only; full, the exact start and end. */
-        char man[1024], date[32], stamp[32];
+        char man[1536], date[32], stamp[32], common[512];
         time_t now = (time_t)(gzp_wall_ms() / 1000u);
         struct tm tm;
         gmtime_r(&now, &tm);
         strftime(date, sizeof date, "%Y-%m-%d", &tm);
         strftime(stamp, sizeof stamp, "%Y%m%dT%H%M%SZ", &tm);
-        int n;
-        if (full)
+        int n = gzpd_manifest_common(common, sizeof common);
+        if (n < 0)
+            rc = GZPD_EXPORT_FAILED;
+        else if (full)
             n = snprintf(man, sizeof man,
-                         "{\"manifest\":1,\"schema\":1,\"level\":\"full\",\"program\":\"0.1.0\",\"diag_default_on\":%s,"
+                         "{\"manifest\":1,\"schema\":1,\"level\":\"full\",\"program\":\"0.1.0\",%s,\"diag_default_on\":%s,"
                          "\"os\":\"%s\",\"from_ms\":%llu,\"to_ms\":%llu,\"duration_ms\":%llu,\"component\":%s%s%s,"
                          "\"entries\":%llu,\"dropped\":%llu,\"segments_unreadable\":%llu,\"entries_invalid\":%llu}\n",
-                         gzp_diag_build_default() ? "true" : "false", "linux", (unsigned long long)m.first_ms,
+                         common, gzp_diag_build_default() ? "true" : "false", "linux", (unsigned long long)m.first_ms,
                          (unsigned long long)m.last_ms, (unsigned long long)(m.last_ms - m.first_ms),
                          component ? "\"" : "", component ? component : "null", component ? "\"" : "",
                          (unsigned long long)m.entries, (unsigned long long)gzd_dropped(),
                          (unsigned long long)st.segments_unreadable, (unsigned long long)st.entries_invalid);
         else
             n = snprintf(man, sizeof man,
-                         "{\"manifest\":1,\"schema\":1,\"level\":\"redacted\",\"program\":\"0.1.0\","
+                         "{\"manifest\":1,\"schema\":1,\"level\":\"redacted\",\"program\":\"0.1.0\",%s,"
                          "\"diag_default_on\":%s,\"os\":\"%s\",\"date\":\"%s\",\"duration_ms\":%llu,"
                          "\"component\":%s%s%s,\"entries\":%llu,\"dropped\":%llu,\"segments_unreadable\":%llu,"
                          "\"entries_invalid\":%llu}\n",
-                         gzp_diag_build_default() ? "true" : "false", "linux", date,
+                         common, gzp_diag_build_default() ? "true" : "false", "linux", date,
                          (unsigned long long)(m.last_ms - m.first_ms), component ? "\"" : "",
                          component ? component : "null", component ? "\"" : "", (unsigned long long)m.entries,
                          (unsigned long long)gzd_dropped(), (unsigned long long)st.segments_unreadable,

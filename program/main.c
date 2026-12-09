@@ -752,6 +752,8 @@ int main(int argc, char **argv)
         if (lost) gzp_log("diag chain-open requests-not-kept=%llu", (unsigned long long)lost);
         /* The tip the chain open read, the first chain.tip. */
         if (chain.active && chain.have_tip) gzpc_tip(chain.tip.height, chain.tip.hash, GZ_CHAIN_OK);
+        /* The export manifest's settings summary (12.3): counts and modes only. */
+        gzpd_program_settings(chain.active ? (size_t)opt.n_chain_urls : 0, !opt.no_interface);
     }
 #ifdef GZP_TEST_BUILD
     if (opt.test_diag_plant && !opt.test_dump_journal && !opt.test_diag_dump) gzpd_test_plant();

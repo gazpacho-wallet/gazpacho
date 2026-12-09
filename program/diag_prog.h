@@ -16,6 +16,12 @@ int gzpd_mode_resolve(int flag, const char *network);
 /* At start, after the data folder is open: decides the mode and, if on,
  * starts the writer and makes program.start. 0, or -1 (tracing off, the
  * program goes on). */
+/* What the manifest says of the settings (12.3): the chain servers' count and
+ * whether the interface listens; set by the program after the chain open. */
+void gzpd_program_settings(size_t n_chain_servers, int interface);
+/* The manifest's commit, build, network, role and settings summary, as JSON
+ * members (no braces); the length, or -1 if it does not fit. */
+int gzpd_manifest_common(char *out, size_t cap);
 int gzpd_program_start(int flag, const char *network, const char *data_dir, const uint8_t chain[32], int role,
                        uint64_t now_wall, uint64_t now_mono);
 /* Each unlock (and each failed one): the key from this unlock (9.4). */

@@ -833,6 +833,15 @@ def main():
               re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(man.get("date", ""))) and "from_ms" not in man and
               "to_ms" not in man and man.get("entries") == len(ents1),
               "export: the manifest has the UTC date only and the entry count (%s)" % man)
+        st = man.get("settings", {})
+        check(re.fullmatch(r"[0-9a-f]{12}(-dirty)?|unknown", str(man.get("commit"))) and
+              man.get("build_type") in ("release", "debug") and man.get("network") == "signet" and
+              man.get("role") == "host" and
+              st == {"diagnostics": "on", "source": "command_line", "timed": False, "chain_servers": 0,
+                     "interface": True} and
+              not re.search(r"127\.0\.0\.1|http|/", json.dumps(man).replace("\\/", "")),
+              "export: the manifest names the commit, build, network, role and the settings by counts and modes (%s)"
+              % man)
         text1 = "\n".join(json.dumps(e) for e in ents1)
         absolute = [e["seq"] for e in ents1 if e.get("t_ms", 0) >= 10 ** 10]
         check(ents1 and not absolute and not re.search(r"[0-9a-f]{64}", text1) and

@@ -12,6 +12,13 @@
 set(GZP_SOURCES options.c datadir.c store_journal.c store_unlock.c keys.c net.c pchain.c notify.c executor.c testping.c
                 view.c api.c api_lobby.c api_calls.c wport.c sweep.c faults.c diag.c diag_types.c diag_exec.c diag_prog.c diag_file.c diag_wallet.c diag_net.c diag_chain.c secrets_test.c diag_cli.c diag_export.c)
 
+# The commit the program is built from, for the export manifest (12.3).
+add_custom_target(gzp_build_commit
+  COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/gzp_build_commit.h
+          -P ${CMAKE_CURRENT_SOURCE_DIR}/build_commit.cmake
+  BYPRODUCTS ${CMAKE_CURRENT_BINARY_DIR}/gzp_build_commit.h
+  COMMENT "" VERBATIM)
+
 foreach(variant release test)
   if(variant STREQUAL "release")
     set(lib gazpacho_program)
@@ -34,6 +41,8 @@ foreach(variant release test)
     add_library(${lib} STATIC ${GZP_SOURCES} journal_standin.c store_powercut.c keys_standin.c)
   endif()
   target_include_directories(${lib} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+  target_include_directories(${lib} PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+  add_dependencies(${lib} gzp_build_commit)
   target_link_libraries(${lib} PUBLIC ${node} ${net} gazpacho_wallet_keys gazpacho_chain gazpacho_journal ${sc} gazpacho_api gazpacho_tree_import gazpacho_wallet_tx gazpacho_funding OpenSSL::Crypto)
   target_compile_options(${lib} PRIVATE ${GZ_NEW_CODE_WARNINGS})
   if(variant STREQUAL "test")

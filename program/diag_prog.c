@@ -3,6 +3,7 @@
  * what is in force at start, the writer started and stopped, the key given
  * at each unlock, the segment closed at each lock, the time limit. */
 #include "diag_prog.h"
+#include "gzp_build_commit.h"
 #include "diag_file.h"
 
 #include "diag.h"
@@ -183,6 +184,52 @@ void gzpd_program_locked(void)
 }
 
 const char *gzpd_data_dir(void) { return P.data_dir; }
+
+static size_t chain_servers;
+static int interface_on;
+void gzpd_program_settings(size_t n_chain_servers, int interface)
+{
+    chain_servers = n_chain_servers;
+    interface_on = interface ? 1 : 0;
+}
+
+/* The manifest's build, network and settings summary (12.3): counts and
+ * modes only, never an address or a key. */
+int gzpd_manifest_common(char *out, size_t cap)
+{
+    static const char *const SRC[] = {"build_default", "person", "command_line"};
+    const char *build =
+#ifdef NDEBUG
+        "release";
+#else
+        "debug";
+#endif
+    int test_build =
+#ifdef GZP_TEST_BUILD
+        1;
+#else
+        0;
+#endif
+    int sanitizer =
+#if defined(__SANITIZE_ADDRESS__)
+        1;
+#else
+        0;
+#endif
+    const char *net = P.network && (!strcmp(P.network, "signet") || !strcmp(P.network, "testnet4") ||
+                                    !strcmp(P.network, "regtest"))
+                          ? P.network
+                          : "other";
+    int n = snprintf(out, cap,
+                     "\"commit\":\"%s\",\"build_type\":\"%s\",\"test_build\":%s,\"sanitizer\":%s,\"network\":\"%s\","
+                     "\"role\":\"%s\",\"settings\":{\"diagnostics\":\"%s\",\"source\":\"%s\",\"timed\":%s,"
+                     "\"chain_servers\":%zu,\"interface\":%s}",
+                     GZP_BUILD_COMMIT, build, test_build ? "true" : "false", sanitizer ? "true" : "false", net,
+                     P.role == GZP_ROLE_HOST ? "host" : "member", P.on ? "on" : "off",
+                     P.source >= 0 && P.source <= 2 ? SRC[P.source] : "build_default", P.until_mono ? "true" : "false",
+                     chain_servers, interface_on ? "true" : "false");
+    return n > 0 && (size_t)n < cap ? n : -1;
+}
 
 int gzpd_program_tick(uint64_t now_mono, uint64_t now_wall)
 {

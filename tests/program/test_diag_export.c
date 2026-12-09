@@ -103,7 +103,8 @@ int main(void)
         return 1;
 
     uint64_t T = 5000;
-    CHECK(gzpd_program_start(GZPD_FLAG_ON, "regtest", ROOT, CHAIN, 0, gzp_wall_ms(), T) == 0);
+    CHECK(gzpd_program_start(GZPD_FLAG_ON, "regtest", ROOT, CHAIN, 1, gzp_wall_ms(), T) == 0);
+    gzpd_program_settings(2, 0);
     gzpd_program_unlocked(v, 1);
     gzd_ref_t root = counters(100, (gzd_ref_t){0, 0});
     for (int i = 0; i < 10; i++)
@@ -145,6 +146,33 @@ int main(void)
             CHECK(strstr(line, "fee_sat") == NULL && strstr(line, "210") == NULL); /* the fee dropped */
         }
         CHECK(strstr(file_text, "\"level\":\"redacted\"") != NULL);
+        /* 12.3: the manifest, the first line: commit, build, network, role, settings (counts and modes) */
+        const char *nl = strchr(file_text, '\n');
+        char man[2048];
+        snprintf(man, sizeof man, "%.*s", nl ? (int)(nl - file_text) : 0, file_text);
+        CHECK(strstr(man, "\"manifest\":1") == man + 1);
+        const char *c = strstr(man, "\"commit\":\"");
+        int commit_ok = 0;
+        if (c) {
+            c += 10;
+            size_t k = 0;
+            while (c[k] && c[k] != '"')
+                k++;
+            commit_ok = (k == 7 && !strncmp(c, "unknown", 7)) || k == 12 || (k == 18 && !strncmp(c + 12, "-dirty", 6));
+            for (size_t i = 0; commit_ok && k != 7 && i < 12; i++)
+                commit_ok = (c[i] >= '0' && c[i] <= '9') || (c[i] >= 'a' && c[i] <= 'f');
+        }
+        CHECK(commit_ok);
+#ifdef NDEBUG
+        CHECK(strstr(man, "\"build_type\":\"release\"") != NULL);
+#else
+        CHECK(strstr(man, "\"build_type\":\"debug\"") != NULL);
+#endif
+        CHECK(strstr(man, "\"test_build\":true") != NULL);
+        CHECK(strstr(man, "\"network\":\"regtest\"") && strstr(man, "\"role\":\"host\""));
+        CHECK(strstr(man, "\"settings\":{\"diagnostics\":\"on\",\"source\":\"command_line\",\"timed\":false,"
+                          "\"chain_servers\":2,\"interface\":false}") != NULL);
+        CHECK(strstr(man, "127.0.0.1") == NULL && strstr(man, "http") == NULL && strstr(man, ROOT) == NULL);
     }
 
     /* lock: the kept export wiped; a stop too (at the end) */
