@@ -420,6 +420,11 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_diag_bypass
     COMMAND ${GZP_PY} ${GZP_T}/diag_bypass.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/diag_bypass)
   set_tests_properties(program_diag_bypass PROPERTIES TIMEOUT 300)
+  # DG-T1 on a multi-process regtest run (slice 1: lobby, signing, funding, burial): the trace
+  # against the journal files, bitcoind and the frame logs, with the cause chains and the key port.
+  add_test(NAME program_diag_complete
+    COMMAND ${GZP_PY} ${GZP_T}/diag_complete.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/diag_complete)
+  set_tests_properties(program_diag_complete PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
   # Slice 1 on signet, against public servers: opt in (GZ_LIVE_TESTS=1 and GZ_SIGNET_DIR, a folder
   # kept between runs); skipped otherwise, and when the host's address holds no coin.
   add_test(NAME program_slice1_signet
