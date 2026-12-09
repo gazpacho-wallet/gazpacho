@@ -212,6 +212,172 @@ static void wrong_guard(void)
     sp_free(&S);
 }
 
+/* ---- rev2nd202 M-3 (qr202 M2): the block is never lifted. Restored from
+ * its latest batch before its guard copy was reachable (NULL), then the
+ * guard found and shown current: it must run again ---- */
+__attribute__((unused)) static void block_lifted(void)
+{
+    gz_pay_guard_t g;
+    start();
+    pay(1);
+    backup();
+    g = S.hguard;
+    CHECK(sp_restore_backup(&S, &S.host, &BP, BCP, NULL, 0));
+    CHECK(!gz_pay_may_publish(S.host.pay, SP_A));
+    CHECK(gz_pay_restored(S.host.pay, &g, S.out) == GZ_PAY_OK);
+    sp_run(&S, &S.host);
+    CHECK(gz_pay_may_publish(S.host.pay, SP_A) && gz_pay_may_publish(S.host.pay, SP_B));
+    CHECK(gz_pay_attention(S.host.pay) == 0);
+    sp_free(&S);
+}
+
+/* ---- rev2nd202 M-2 (qr202 M1): a host restored by gz_pay_restore alone
+ * (the caller never says it was a restore) runs unblocked ---- */
+__attribute__((unused)) static void restore_without_guard_call(void)
+{
+    sp_node_t *nd = &S.host;
+    uint32_t k;
+    start();
+    pay(1);
+    backup();
+    pay(2);
+    *nd->jp = BP;
+    for (k = 0; k < nd->n_ch; k++) *nd->jc[k] = *BCP[k];
+    nd->crashed = 1;
+    for (k = 0; k < nd->n_ch; k++) {
+        CHECK(sp_signer_restart(nd->w[k], nd->party[k], nd->jc[k]));
+        CHECK(gz_che_restore(nd->e[k], &nd->ccfg[k], nd->jc[k]) == GZ_CHE_OK);
+        nd->cfg.ch[k].e = nd->e[k];
+    }
+    CHECK(gz_pay_restore(nd->pay, &nd->cfg, nd->jp) == GZ_PAY_OK);
+    nd->crashed = 0;
+    sp_env(&S, nd);
+    /* fail closed until a guard proves it current */
+    CHECK(!gz_pay_may_publish(S.host.pay, SP_A));
+    CHECK(gz_pay_attention(S.host.pay) == GZ_PAY_ATT_HOST_RESTORE_UNPROVEN);
+    sp_free(&S);
+}
+
+/* ---- rev2nd202 M-1: a guard of another host with the same channel
+ * count. The guard names no node, so its numbers are compared as if they
+ * were this host's; a stale backup then passes as current. ---- */
+static sp_t S2;
+__attribute__((unused)) static void foreign_guard_same_count(void)
+{
+    gz_pay_guard_t g;
+    const gz_che_t *ha;
+    uint64_t share;
+    /* another host: same shape, no payments yet */
+    CHECK(sp_init(&S2, ctx));
+    gz_pay_guard(S2.host.pay, &g);
+    CHECK(g.n_ch == S2.host.pay->cfg.n_ch);
+    /* this host: restored from a backup older than its last payment */
+    start();
+    pay(1);
+    backup();
+    pay(2);
+    CHECK(g.n_ch == S.host.pay->cfg.n_ch);
+    CHECK(S.hguard.own_n[SP_A] > BC[SP_A].own_n);   /* its own guard would block */
+    CHECK(sp_restore_backup(&S, &S.host, &BP, BCP, &g, 0));
+    ha = S.host.e[SP_A];
+    CHECK(S.payer.e[0]->p.other_revoked != GZ_CHE_NONE && S.payer.e[0]->p.other_revoked >= ha->p.own_n);
+    share = ha->p.own_state.funding_amount - ha->p.own_state.member_balance;
+    CHECK(share > 0);
+    /* must fail closed: the commitment it holds is revoked */
+    if (gz_pay_may_publish(S.host.pay, SP_A))
+        printf("  M-1: with another host's guard the restored host may publish revoked commitment %llu; loses %llu sat\n",
+               (unsigned long long)ha->p.own_n, (unsigned long long)share);
+    CHECK(!gz_pay_may_publish(S.host.pay, SP_A) && !gz_pay_may_force(S.host.pay, SP_A));
+    CHECK(gz_pay_attention(S.host.pay) == GZ_PAY_ATT_HOST_RESTORE_UNPROVEN);
+    sp_free(&S);
+    sp_free(&S2);
+}
+
+/* ---- payfix: what a guard shows behind stays blocked, even when the same
+ * stale guard is shown again after the restore raised seq to it; and a
+ * blocked host writes no guard of its own (it would vouch for stale
+ * records) ---- */
+__attribute__((unused)) static void behind_stays(void)
+{
+    gz_pay_guard_t g, mine;
+    const gz_che_t *ha;
+    start();
+    pay(1);
+    backup();
+    pay(2);
+    g = S.hguard;
+    CHECK(sp_restore_backup(&S, &S.host, &BP, BCP, &g, 0));
+    CHECK(S.host.pay->p.h22_behind == (GZ_PAY_H22_RECORDS | 0x01u | 0x02u));
+    CHECK(S.host.pay->p.seq >= g.seq);
+    /* shown again: the seq no longer differs, the block stays */
+    CHECK(gz_pay_restored(S.host.pay, &g, S.out) == GZ_PAY_OK);
+    sp_run(&S, &S.host);
+    CHECK(S.host.pay->p.h22_stale == (GZ_PAY_H22_RECORDS | 0x01u | 0x02u));
+    CHECK(!gz_pay_may_publish(S.host.pay, SP_A) && !gz_pay_may_force(S.host.pay, SP_A));
+    /* a restart from its own journal, its guard shown: still blocked */
+    CHECK(S.host.jp->h22_behind == (GZ_PAY_H22_RECORDS | 0x01u | 0x02u));
+    S.host.crashed = 1;
+    CHECK(sp_restart(&S, &S.host));
+    CHECK(!gz_pay_may_publish(S.host.pay, SP_A) && !gz_pay_may_publish(S.host.pay, SP_B));
+    CHECK(gz_pay_attention(S.host.pay) == GZ_PAY_ATT_HOST_RESTORE_UNPROVEN);
+    /* blocked: it writes no guard */
+    CHECK(gz_pay_guard(S.host.pay, &mine) == 0);
+    ha = S.host.e[SP_A];
+    CHECK(S.payer.e[0]->p.other_revoked != GZ_CHE_NONE && S.payer.e[0]->p.other_revoked >= ha->p.own_n);
+    members(SP_FUND - 2 * (AMT + FEE), 2 * AMT);
+    sp_free(&S);
+}
+
+/* ---- payfix: restored with no guard found, it writes no guard from its
+ * unproven records, so the copy cannot be replaced by a stale one; the
+ * real copy, found later, still shows it behind ---- */
+__attribute__((unused)) static void no_self_proof(void)
+{
+    gz_pay_guard_t real = {0}, mine;
+    start();
+    pay(1);
+    backup();
+    pay(2);
+    real = S.hguard;
+    CHECK(sp_restore_backup(&S, &S.host, &BP, BCP, NULL, 1));
+    (void)sp_sync(&S);
+    CHECK(gz_pay_guard(S.host.pay, &mine) == 0);
+    CHECK(memcmp(&S.hguard, &real, sizeof real) == 0);   /* the sim's copy untouched */
+    CHECK(gz_pay_restored(S.host.pay, &real, S.out) == GZ_PAY_OK);
+    sp_run(&S, &S.host);
+    CHECK(!gz_pay_may_publish(S.host.pay, SP_A) && !gz_pay_may_force(S.host.pay, SP_A));
+    CHECK(gz_pay_attention(S.host.pay) == GZ_PAY_ATT_HOST_RESTORE_UNPROVEN);
+    members(SP_FUND - 2 * (AMT + FEE), 2 * AMT);
+    sp_free(&S);
+}
+
+/* ---- payfix: the guard names the host's key and its channels' funding
+ * outpoints; a guard current in every number but naming another key, or
+ * another outpoint, proves nothing ---- */
+__attribute__((unused)) static void identity_bound(void)
+{
+    gz_pay_guard_t g;
+    int which;
+    for (which = 0; which < 4; which++) {
+        start();
+        pay(1);
+        backup();
+        g = S.hguard;
+        if (which == 0) g.host_id[7] ^= 1;
+        if (which == 1) g.funding_txid[SP_B][0] ^= 1;
+        if (which == 2) g.funding_vout[SP_A] ^= 1;
+        if (which == 3) g.instance[31] ^= 1;
+        CHECK(sp_restore_backup(&S, &S.host, &BP, BCP, &g, 0));
+        CHECK(!gz_pay_may_publish(S.host.pay, SP_A) && !gz_pay_may_publish(S.host.pay, SP_B));
+        CHECK(gz_pay_attention(S.host.pay) == GZ_PAY_ATT_HOST_RESTORE_UNPROVEN);
+        /* the right guard then lifts it: the backup was current */
+        CHECK(gz_pay_restored(S.host.pay, &S.hguard, S.out) == GZ_PAY_OK);
+        CHECK(gz_pay_may_publish(S.host.pay, SP_A) && gz_pay_may_force(S.host.pay, SP_B));
+        CHECK(gz_pay_attention(S.host.pay) == 0);
+        sp_free(&S);
+    }
+}
+
 /* ---- members never rely on H22 ---- */
 static void members_not(void)
 {
@@ -236,6 +402,14 @@ int main(void)
     no_guard();
     wrong_guard();
     members_not();
+#if GZ_PAY_RULE_OFF != 11
+    foreign_guard_same_count();
+    restore_without_guard_call();
+    block_lifted();
+    behind_stays();
+    no_self_proof();
+    identity_bound();
+#endif
     secp256k1_context_destroy(ctx);
     return check_done();
 }

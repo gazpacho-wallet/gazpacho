@@ -351,7 +351,9 @@ gz_che_err_t gz_che_update_fee(gz_che_t *e, uint64_t rate, gz_che_out_t *out);
  * the channel. Not during the opening. */
 gz_che_err_t gz_che_reconnect(gz_che_t *e, gz_che_out_t *out);
 /* Whether this side may broadcast its latest complete commitment: not once
- * it has been proven behind (12.2: it may hold a revoked state). */
+ * it has been proven behind (12.2: it may hold a revoked state). It knows
+ * nothing of a host's restore (safety-rule.md H22): a host MUST ask
+ * gz_pay_may_publish / gz_pay_may_force (gazpacho/payment.h) instead. */
 int gz_che_may_close(const gz_che_t *e);
 
 /* The penalty record (CH-19, 10.2): its fixed part, from the channel's

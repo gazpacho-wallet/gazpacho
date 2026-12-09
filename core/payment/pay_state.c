@@ -75,7 +75,8 @@ gz_pay_err_t gz_pay_view_received(const gz_pay_t *p, const uint8_t hash[32], gz_
                 return GZ_PAY_OK;
             }
             v->back_by = gz_pay_go_on_chain_by(r->cltv, c->n, c->A, c->B, c->M);
-            v->state = late(p, v->back_by, c->A) ? GZ_PAY_ST_STUCK : GZ_PAY_ST_PENDING;
+            /* back_by 0: go_on_chain_by saturated, already past it (N-1) */
+            v->state = !v->back_by || late(p, v->back_by, c->A) ? GZ_PAY_ST_STUCK : GZ_PAY_ST_PENDING;
             v->may_need_chain = v->state == GZ_PAY_ST_STUCK;
         } else {
             v->state = GZ_PAY_ST_PENDING;

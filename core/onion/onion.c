@@ -190,6 +190,7 @@ static size_t filler(const uint8_t (*ss)[32], const size_t *shift, size_t n, uin
         l += shift[i];
     }
     wipe(rho, sizeof rho);
+    wipe(st, sizeof st);   /* a hop's raw rho stream (rev2nd202 L-1) */
     return l;
 }
 
@@ -253,6 +254,8 @@ done:
     wipe(ss, sizeof ss);
     wipe(key, sizeof key);
     wipe(buf, sizeof buf);
+    wipe(&h, sizeof h);   /* absorbed ss (rev2nd202 L-1) */
+    wipe(fill, sizeof fill);
     return r;
 }
 
@@ -319,6 +322,9 @@ done:
     wipe(ss, sizeof ss);
     wipe(key, sizeof key);
     wipe(bf, sizeof bf);
+    wipe(&h, sizeof h);       /* absorbed ss (rev2nd202 L-1) */
+    wipe(buf, sizeof buf);    /* the decrypted hop_payloads and their stream */
+    wipe(hmac, sizeof hmac);
     if (r != GZ_ONION_OK) memset(out, 0, sizeof *out);
     return r;
 }

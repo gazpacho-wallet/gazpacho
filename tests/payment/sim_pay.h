@@ -321,6 +321,14 @@ static inline int sp_node_init(sp_t *S, sp_node_t *nd, const char *name, gz_ch_s
         if (!nd->e[k] || !nd->jc[k] || !nd->in[k].m) return 0;
     }
     nd->rnd = (uint64_t)(uintptr_t)name | 1u;
+    if (role == GZ_CH_SIDE_HOST) {
+        /* each simulated host draws its own randomness, as a real one does:
+         * two hosts of one process (the same keys) still get different
+         * instances, so one's guard cannot pass for the other's (H22) */
+        static uint64_t hosts;
+        nd->rnd ^= ++hosts * 0x9e3779b97f4a7c15ull;
+        if (!nd->rnd) nd->rnd = 1;
+    }
     (void)S;
     return 1;
 }
@@ -465,8 +473,9 @@ static inline void sp_run(sp_t *S, sp_node_t *nd)
             nd->n_saves++;
             if (nd->role == GZ_CH_SIDE_HOST) {
                 gz_pay_guard_t g;
-                gz_pay_guard(nd->pay, &g);
-                if (!S->hguard_set) {
+                if (!gz_pay_guard(nd->pay, &g)) {
+                    /* not proved current: writes no guard */
+                } else if (!S->hguard_set) {
                     S->hguard = g;
                     S->hguard_set = 1;
                 } else {
@@ -712,6 +721,12 @@ static inline int sp_restart(sp_t *S, sp_node_t *nd)
     nd->crashed = 0;
     nd->restarts++;
     sp_env(S, nd);
+    /* the host shows its guard copy before anything else (H22): a restore
+     * is blocked until it does */
+    if (nd->role == GZ_CH_SIDE_HOST) {
+        if (gz_pay_restored(nd->pay, S->hguard_set ? &S->hguard : NULL, S->out) != GZ_PAY_OK) return 0;
+        sp_run(S, nd);
+    }
     for (k = 0; k < nd->n_ch; k++) {
         nd->in[k].head = nd->in[k].tail;
         if (!sp_reconnect(S, nd, k)) return 0;

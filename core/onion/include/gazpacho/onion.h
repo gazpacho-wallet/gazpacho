@@ -85,6 +85,8 @@ typedef struct {
     uint8_t next[GZ_ONION_LEN];           /* not final: the packet for the next hop */
 } gz_onion_peeled_t;
 
+/* `in` must not overlap `out` (out->next in particular): `out` is cleared
+ * before `in` is read, so an overlapping call fails closed, never open. */
 gz_onion_err_t gz_onion_peel(const secp256k1_context *ctx, const gz_onion_ecdh_t *ecdh, uint32_t ch,
                              const uint8_t in[GZ_ONION_LEN], const uint8_t *ad, size_t ad_len, gz_onion_peeled_t *out);
 

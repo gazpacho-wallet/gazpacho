@@ -101,6 +101,10 @@ static void use_bolt4(void)
             memcpy(nd->pay->cfg.ch[k].node_id, nd->cfg.ch[k].node_id, 33);
         }
     }
+    /* the host's key changed: its guard copy is written again under the
+     * new identity (H22 binds the guard to the host's key) */
+    CHECK(gz_pay_guard(S.host.pay, &S.hguard));
+    S.hguard_set = 1;
 }
 
 static void balances(uint64_t payer, uint64_t payee, int64_t host_gain)

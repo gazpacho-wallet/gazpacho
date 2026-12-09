@@ -129,7 +129,7 @@ int pay_fail_back(gz_pay_t *p, uint32_t ch, uint64_t id, uint16_t code, gz_pay_o
 
 /* ---- the node ---- */
 
-gz_pay_err_t gz_pay_init(gz_pay_t *p, const gz_pay_config_t *cfg)
+static gz_pay_err_t init_cfg(gz_pay_t *p, const gz_pay_config_t *cfg)
 {
     uint32_t i;
     if (!p || !cfg || (cfg->role != GZ_CH_SIDE_HOST && cfg->role != GZ_CH_SIDE_MEMBER) || cfg->n_ch == 0 ||
@@ -146,13 +146,47 @@ gz_pay_err_t gz_pay_init(gz_pay_t *p, const gz_pay_config_t *cfg)
     return GZ_PAY_OK;
 }
 
+static int nonzero(const uint8_t *b, size_t n)
+{
+    uint8_t d = 0;
+    size_t i;
+    for (i = 0; i < n; i++) d |= b[i];
+    return d != 0;
+}
+
+static uint8_t h22_all(const gz_pay_t *p)
+{
+    uint8_t all = GZ_PAY_H22_RECORDS;
+    uint32_t k;
+    for (k = 0; k < p->cfg.n_ch; k++) all |= (uint8_t)(1u << k);
+    return all;
+}
+
+gz_pay_err_t gz_pay_init(gz_pay_t *p, const gz_pay_config_t *cfg)
+{
+    gz_pay_err_t r = init_cfg(p, cfg);
+    if (r != GZ_PAY_OK) return r;
+    /* the host's instance: what binds its guard to these records (H22) */
+    if (cfg->role == GZ_CH_SIDE_HOST &&
+        (cfg->random.secret(cfg->random.ctx, p->p.instance, sizeof p->p.instance) != 0 ||
+         !nonzero(p->p.instance, sizeof p->p.instance))) {
+        memset(p, 0, sizeof *p);
+        return GZ_PAY_E_STATE;
+    }
+    return GZ_PAY_OK;
+}
+
 gz_pay_err_t gz_pay_restore(gz_pay_t *p, const gz_pay_config_t *cfg, const gz_pay_persist_t *saved)
 {
     gz_pay_err_t r;
     if (!saved || saved->magic != PAY_MAGIC || !cfg || saved->role != (uint8_t)cfg->role) return GZ_PAY_E_ARG;
-    r = gz_pay_init(p, cfg);
+    r = init_cfg(p, cfg);
     if (r != GZ_PAY_OK) return r;
     p->p = *saved;
+    /* H22 fails closed (rev2nd202 M-2): a restored host is blocked until
+     * gz_pay_restored is shown its guard, whatever it was restored from */
+    if (cfg->role == GZ_CH_SIDE_HOST && GZ_PAY_RULE(GZ_PAY_RULE_H22))
+        p->p.h22_stale = (uint8_t)(h22_all(p) | p->p.h22_behind);
     return GZ_PAY_OK;
 }
 
@@ -301,38 +335,82 @@ gz_pay_err_t gz_pay_tick(gz_pay_t *p, gz_pay_out_t *out)
 
 /* ---- the host's restore guard (H22, SL2-C3c) ---- */
 
-void gz_pay_guard(const gz_pay_t *p, gz_pay_guard_t *g)
+int gz_pay_guard(const gz_pay_t *p, gz_pay_guard_t *g)
 {
     uint32_t k;
+    if (!g) return 0;
     memset(g, 0, sizeof *g);
+    /* a member's is never consulted; a host not proved current must not
+     * vouch for its own records (rev2nd202 M-1, M-3) */
+    if (!p || p->cfg.role != GZ_CH_SIDE_HOST || p->p.h22_stale) return 0;
+    memcpy(g->instance, p->p.instance, sizeof g->instance);
+    memcpy(g->host_id, p->cfg.ch[0].host_id, sizeof g->host_id);
     g->seq = p->p.seq;
     g->n_ch = p->cfg.n_ch;
-    for (k = 0; k < GZ_PAY_MAX_CH; k++)
-        g->own_n[k] = k < p->cfg.n_ch && p->cfg.ch[k].e ? p->cfg.ch[k].e->p.own_n : GZ_CHE_NONE;
+    for (k = 0; k < GZ_PAY_MAX_CH; k++) {
+        const gz_che_t *e = k < p->cfg.n_ch ? p->cfg.ch[k].e : NULL;
+        g->own_n[k] = e ? e->p.own_n : GZ_CHE_NONE;
+        if (e) {
+            memcpy(g->funding_txid[k], e->cfg.base.funding_txid, 32);
+            g->funding_vout[k] = e->cfg.base.funding_vout;
+        }
+    }
+    return 1;
+}
+
+/* The guard names this host: its instance, its key, and its channels
+ * (rev2nd202 M-1). */
+static int guard_ours(const gz_pay_t *p, const gz_pay_guard_t *g)
+{
+    uint32_t k;
+    if (!g || g->n_ch != p->cfg.n_ch || !nonzero(p->p.instance, sizeof p->p.instance) ||
+        !pay_ct_eq(g->instance, p->p.instance, sizeof g->instance) ||
+        memcmp(g->host_id, p->cfg.ch[0].host_id, sizeof g->host_id) != 0)
+        return 0;
+    for (k = 0; k < p->cfg.n_ch; k++) {
+        const gz_che_t *e = p->cfg.ch[k].e;
+        if (!e || memcmp(g->funding_txid[k], e->cfg.base.funding_txid, 32) != 0 ||
+            g->funding_vout[k] != e->cfg.base.funding_vout)
+            return 0;
+    }
+    return 1;
 }
 
 gz_pay_err_t gz_pay_restored(gz_pay_t *p, const gz_pay_guard_t *g, gz_pay_out_t *out)
 {
     uint32_t k;
-    uint8_t stale = 0;
+    uint8_t behind;
+    int bumped = 0;
     if (!p || !out) return GZ_PAY_E_ARG;
     out->n = 0;
     if (p->cfg.role != GZ_CH_SIDE_HOST) return GZ_PAY_E_ARG;
-    if (!g || g->n_ch != p->cfg.n_ch) {
-        stale = GZ_PAY_H22_RECORDS;   /* no guard, or not this node's: fails closed */
-        for (k = 0; k < p->cfg.n_ch; k++) stale |= (uint8_t)(1u << k);
-    } else {
-        if (g->seq > p->p.seq) stale |= GZ_PAY_H22_RECORDS;
-        for (k = 0; k < p->cfg.n_ch; k++) {
-            uint64_t have = p->cfg.ch[k].e ? p->cfg.ch[k].e->p.own_n : GZ_CHE_NONE;
-            if (g->own_n[k] != GZ_CHE_NONE && (have == GZ_CHE_NONE || have < g->own_n[k])) stale |= (uint8_t)(1u << k);
-        }
-        /* the guard never goes back: later batches count on from it */
-        if (g->seq > p->p.seq) p->p.seq = g->seq;
+    if (!GZ_PAY_RULE(GZ_PAY_RULE_H22)) {   /* rule 11 off: nothing is checked */
+        p->p.h22_stale = 0;
+        return GZ_PAY_OK;
     }
-    if (!GZ_PAY_RULE(GZ_PAY_RULE_H22)) stale = 0;
-    p->p.h22_stale |= stale;
-    pay_save(p, out, 0, 0);
+    if (!guard_ours(p, g)) {
+        /* no guard, or not this host's: nothing proved, all blocked */
+        p->p.h22_stale = (uint8_t)(h22_all(p) | p->p.h22_behind);
+        return GZ_PAY_OK;
+    }
+    behind = p->p.h22_behind;
+    if (g->seq > p->p.seq) behind |= GZ_PAY_H22_RECORDS;
+    for (k = 0; k < p->cfg.n_ch; k++) {
+        uint64_t have = p->cfg.ch[k].e->p.own_n;
+        if (g->own_n[k] != GZ_CHE_NONE && (have == GZ_CHE_NONE || have < g->own_n[k])) behind |= (uint8_t)(1u << k);
+    }
+    /* the guard never goes back: later batches count on from it */
+    if (g->seq > p->p.seq) {
+        p->p.seq = g->seq;
+        bumped = 1;
+    }
+    /* recomputed, not accumulated (rev2nd202 M-3): what this host's guard
+     * does not show behind is lifted; what it shows behind stays */
+    p->p.h22_stale = behind;
+    if (bumped || behind != p->p.h22_behind) {
+        p->p.h22_behind = behind;
+        pay_save(p, out, 0, 0);
+    }
     return GZ_PAY_OK;
 }
 

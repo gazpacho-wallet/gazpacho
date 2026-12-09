@@ -57,27 +57,34 @@ static uint16_t peel(void *c, uint32_t ch, const uint8_t onion[GZ_PAY_ONION_LEN]
     gz_onion_peeled_t pk;
     gz_onion_payload_t p;
     gz_onion_err_t e = gz_onion_peel(g->secp, &g->ecdh, ch, onion, hash, 32, &pk);
+    uint16_t rc = 0;
     memset(hop, 0, sizeof *hop);
     memset(next, 0, GZ_PAY_ONION_LEN);
+    memset(&p, 0, sizeof p);
     switch (e) {
     case GZ_ONION_OK: break;
-    case GZ_ONION_E_VERSION: return GZ_PAY_F_INVALID_ONION_VERSION;
-    case GZ_ONION_E_KEY: return GZ_PAY_F_INVALID_ONION_KEY;
-    case GZ_ONION_E_HMAC: return GZ_PAY_F_INVALID_ONION_HMAC;
-    case GZ_ONION_E_ECDH: return GZ_PAY_F_TEMPORARY_CHANNEL_FAILURE;   /* the signer's, not the sender's */
-    default: return GZ_PAY_F_INVALID_ONION_PAYLOAD;
+    case GZ_ONION_E_VERSION: rc = GZ_PAY_F_INVALID_ONION_VERSION; break;
+    case GZ_ONION_E_KEY: rc = GZ_PAY_F_INVALID_ONION_KEY; break;
+    case GZ_ONION_E_HMAC: rc = GZ_PAY_F_INVALID_ONION_HMAC; break;
+    case GZ_ONION_E_ECDH: rc = GZ_PAY_F_TEMPORARY_CHANNEL_FAILURE; break;   /* the signer's, not the sender's */
+    default: rc = GZ_PAY_F_INVALID_ONION_PAYLOAD; break;
     }
-    if (gz_onion_payload_read(pk.payload, pk.len, pk.final, &p) != GZ_ONION_OK) return GZ_PAY_F_INVALID_ONION_PAYLOAD;
-    hop->amt_msat = p.amt_msat;
-    hop->cltv = p.cltv;
-    hop->scid = p.scid;
-    hop->final = pk.final;
-    hop->has_secret = p.has_payment_data;
-    memcpy(hop->secret, p.secret, 32);
-    hop->total_msat = p.total_msat;
-    if (!pk.final) memcpy(next, pk.next, GZ_PAY_ONION_LEN);
+    if (!rc && gz_onion_payload_read(pk.payload, pk.len, pk.final, &p) != GZ_ONION_OK) rc = GZ_PAY_F_INVALID_ONION_PAYLOAD;
+    if (!rc) {
+        hop->amt_msat = p.amt_msat;
+        hop->cltv = p.cltv;
+        hop->scid = p.scid;
+        hop->final = pk.final;
+        hop->has_secret = p.has_payment_data;
+        memcpy(hop->secret, p.secret, 32);
+        hop->total_msat = p.total_msat;
+        if (!pk.final) memcpy(next, pk.next, GZ_PAY_ONION_LEN);
+    }
+    /* the payee's payment_secret and the next packet, on every path
+     * (rev2nd202 L-1) */
     wipe(&p, sizeof p);
-    return 0;
+    wipe(&pk, sizeof pk);
+    return rc;
 }
 
 void gz_pay_bolt4_port(gz_pay_bolt4_t *g, gz_pay_onion_t *port)
