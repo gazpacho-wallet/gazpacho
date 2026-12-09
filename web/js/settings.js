@@ -238,6 +238,10 @@
   function unchecked(a) {
     return a.written_while_locked === true && typeof a.chain_checked_at !== "number";
   }
+  /* its headline while unchecked: what was reported, not what happened (UX plan: "Reported while locked: ...") */
+  function reported(label) {
+    return "Reported while locked: " + label.charAt(0).toLowerCase() + label.slice(1);
+  }
   function entry(a) {
     var p = unchecked(a) ? {} : a.params || {}, more = [];
     if (Array.isArray(p.failures)) more.push(W.failuresText(p.failures));
@@ -246,7 +250,7 @@
     if (typeof p.amount_sat === "number" && a.kind === "host_recovery_swept") more.push(u.sats(p.amount_sat) + " back in this wallet.");
     if (p.ended_how && W.lookup(ENDED, p.ended_how)) more.push(ENDED[p.ended_how]);
     return h("li", { "data-kind": a.kind, "data-who": a.who_decided },
-      h("span", { class: "t" }, u.dateTime(a.at) + " · "), h("b", {}, W.known(W.activityKinds, a.kind)),
+      h("span", { class: "t" }, u.dateTime(a.at) + " · "), h("b", {}, unchecked(a) ? reported(W.known(W.activityKinds, a.kind)) : W.known(W.activityKinds, a.kind)),
       h("span", { class: "mute" }, " · decided by " + W.known(W.who, a.who_decided) + (a.rule && a.rule.code ? ", under " + W.known(W.rules, a.rule.code) : "")),
       a.written_while_locked === true ? h("div", { class: "cond-warn", "data-mark": "locked" }, typeof a.chain_checked_at === "number"
         ? "Reported while locked · checked on chain " + u.day(a.chain_checked_at, true) + "."
@@ -300,7 +304,7 @@
         }
         return h("div", {},
           h("p", { class: "crumb" }, h("a", { href: "#/activity" }, "Activity")),
-          h("h1", {}, W.known(W.activityKinds, a.kind)),
+          h("h1", {}, unchecked(a) ? reported(W.known(W.activityKinds, a.kind)) : W.known(W.activityKinds, a.kind)),
           h("ul", { class: "log" }, entry(a)),
           sc && unchecked(a) ? h("p", { class: "mute", id: "saved-unchecked" }, "Its saved copy is shown once Gazpacho finds the transaction on chain.")
           : sc ? h("div", {},

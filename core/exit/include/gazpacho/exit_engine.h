@@ -75,6 +75,7 @@
 #define GZ_XE_ST_SENT      4
 #define GZ_XE_ST_CONFIRMED 5
 #define GZ_XE_ST_BURIED    6
+#define GZ_XE_ST_LAST      6   /* the highest state: a new state moves it (api_exit.h's list must grow; program/api_lobby.c asserts it, check_static.py checks it) */
 
 /* exit_started reasons (exit.md 6.1). */
 #define GZ_XE_WHY_USER         1
@@ -88,6 +89,7 @@
 #define GZ_XE_END_UNEXPLAINED      3
 #define GZ_XE_END_HOST_RECOVERED   4
 #define GZ_XE_END_FUNDING_SPENT    5
+#define GZ_XE_END_LAST             5   /* the highest ended_how: a new one moves it (as GZ_XE_ST_LAST) */
 
 /* exit_sweep_done. */
 #define GZ_XE_SWEEP_SETTLED 1

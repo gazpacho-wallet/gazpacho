@@ -197,6 +197,7 @@
 #define GZ_VFA_KIND_LEAF           3   /* leaf */
 #define GZ_VFA_KIND_CHANNEL        4   /* channel (not in Slice 1.5) */
 #define GZ_VFA_KIND_SWEEP          5   /* sweep (not in Slice 1.5) */
+#define GZ_VFA_KIND_LAST           5   /* the highest kind: a new one moves it (as GZ_XE_ST_LAST, exit_engine.h) */
 
 /* ---- kind 7, attention: one item, id "att_" ... (11.4) -------------------- */
 #define GZ_VAT_CODE                6   /* u8: GZ_ATT_* */

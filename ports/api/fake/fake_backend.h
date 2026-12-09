@@ -125,8 +125,8 @@ typedef struct gz_fake {
     int lv_step;
     int lv_late, lv_outbid, lv_neighbour;
     int lv_how;                       /* ended: the exit engine's ended_how (api_exit.h GZ_API_XE_*) */
-    int lv_risk;
-    int lv_fee;                       /* the leave preview's fee_sat_estimate (0: paid by the anchors) */                      /* exit_progress.at_risk: an unexplained spend of the path seen */
+    int lv_risk;                      /* exit_progress.at_risk: an unexplained spend of the path seen */
+    int lv_fee;                       /* the leave preview's fee_sat_estimate (0: paid by the anchors) */
     char lv_next[24];                 /* the next leave-alone preview answers this */
     int lv_previews;
     int fw_level;                     /* the stuck funding: 0 none, 1 normal, 2 amber, 3 red, 4 spend-back sent, 5 spent back */

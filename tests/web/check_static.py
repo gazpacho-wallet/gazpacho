@@ -23,6 +23,8 @@ a file index.html does not load, or the word lists differ from the program's;
 and if js/words.js has no words for a value the program can send: every name
 in the exit engine's lists (ports/api/exit_names.c: step kinds, step states,
 how an exit ended; the program and the test backend both write from them),
+and if the exit engine defines a value those lists do not hold (core/exit and
+view.h's GZ_XE_ST_*, GZ_XE_END_*, GZ_VFA_KIND_*, each with its *_LAST),
 and every attention code the program sends (program/view.c) or the exit
 engine notes (core/exit/exit_engine.c) that the tier table (ports/api/status.c)
 holds.
@@ -85,6 +87,27 @@ def program_words():
         lists[m.group(1)] = set(re.findall(r'"([a-z_]+)"', m.group(2)))
     if set(lists) != {"kind", "state", "ended"}:
         return ["ports/api/exit_names.c: the three exit lists were not found"]
+    # every value the engine defines is in the list, and nothing more (second review of #198, R2-M1): the
+    # list's names are indexed by the engine's numbers, so its length is the highest value plus one
+    raw = {}
+    for m in re.finditer(r"gz_api_exit_(kind|state|ended)\[GZ_API_X[KSE]_N\] = \{(.*?)\};", names, re.S):
+        raw[m.group(1)] = re.findall(r'"([a-z_]+)"', m.group(2))
+    engine_h = {"kind": ("core/gazpacho/include/gazpacho/view.h", "GZ_VFA_KIND_"),
+                "state": ("core/exit/include/gazpacho/exit_engine.h", "GZ_XE_ST_"),
+                "ended": ("core/exit/include/gazpacho/exit_engine.h", "GZ_XE_END_")}
+    for lst, (hdr, prefix) in engine_h.items():
+        text = open(os.path.join(ROOT, *hdr.split("/")), encoding="utf-8").read()
+        defs = dict((n, int(v, 0)) for n, v in re.findall(r"#define\s+%s(\w+)\s+(\w+)" % prefix, text))
+        last = defs.pop("LAST", None)
+        values = sorted(defs.values())
+        n = len(raw.get(lst, []))
+        if last is None:
+            bad.append("%s: no %sLAST" % (hdr, prefix))
+        elif not values or last != max(values):
+            bad.append("%s: %sLAST is %s, the highest %s* is %s" % (hdr, prefix, last, prefix, max(values) if values else None))
+        if values != list(range(1, n)):
+            bad.append("%s: the %s* values %s are not exactly 1 to %d, the indexes of ports/api/exit_names.c's %s list "
+                       "(add the new value's name there, in api_exit.h and in js/words.js)" % (hdr, prefix, values, n - 1, lst))
     for lst, tables in (("kind", ["exitKinds"]), ("state", ["exitSteps"]), ("ended", ["exitEnded", "leaveEnded"])):
         for t in tables:
             keys = table_keys(js, t)

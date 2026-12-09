@@ -600,6 +600,11 @@ _Static_assert(GZ_XE_ST_PENDING == GZ_API_XS_PENDING && GZ_XE_ST_WAITING == GZ_A
 _Static_assert(GZ_XE_END_TREE_PATH_DONE == GZ_API_XE_TREE_PATH_DONE && GZ_XE_END_HOST_TIMEOUT == GZ_API_XE_HOST_TIMEOUT &&
                GZ_XE_END_UNEXPLAINED == GZ_API_XE_UNEXPLAINED && GZ_XE_END_HOST_RECOVERED == GZ_API_XE_HOST_RECOVERED &&
                GZ_XE_END_FUNDING_SPENT == GZ_API_XE_FUNDING_SPENT, "ended_how: exit_engine.h and api_exit.h differ");
+/* ... and a value added to the engine is added to the list too (second review of #198, R2-M1); a value
+ * added without moving its *_LAST is caught by tests/web/check_static.py, which reads every define. */
+_Static_assert(GZ_VFA_KIND_LAST + 1 == GZ_API_XK_N, "a step kind was added to view.h but not to api_exit.h");
+_Static_assert(GZ_XE_ST_LAST + 1 == GZ_API_XS_N, "a step state was added to exit_engine.h but not to api_exit.h");
+_Static_assert(GZ_XE_END_LAST + 1 == GZ_API_XE_N, "an ended_how was added to exit_engine.h but not to api_exit.h");
 
 int gzp_api_exit_progress_json(gzp_api_t *a, gz_jw *w, const char *id)
 {

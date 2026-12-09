@@ -126,11 +126,13 @@ test('Q10: a report written while locked and not yet checked on chain shows no a
   await page.goto(fake.url + '#/activity');
   const e = page.locator('#activity li[data-kind="host_recovery_swept"][data-who="the_watcher"]');
   await expect(e.locator('[data-mark="locked"]')).toHaveText('Reported while locked, not yet checked on chain. Not shown as fact until Gazpacho finds the transaction.');
+  await expect(e.locator('b')).toHaveText('Reported while locked: coins taken back');   // what was reported, not what happened
   await expect(e).not.toContainText('77,777');
   await expect(e).not.toContainText('back in this wallet');
   await expect(e.getByRole('link', { name: 'The saved copy' })).toHaveCount(0);
   // even at its own address: the mark, and no transaction, amount or "it never changes"
   await page.goto(fake.url + '#/activity/act_1533');
+  await expect(page.locator('h1')).toHaveText('Reported while locked: coins taken back');
   await expect(page.locator('#saved-unchecked')).toHaveText('Its saved copy is shown once Gazpacho finds the transaction on chain.');
   await expect(page.locator('#saved-spend')).toHaveCount(0);
   await expect(page.locator('main')).not.toContainText('77,777');
