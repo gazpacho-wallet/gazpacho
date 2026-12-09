@@ -77,7 +77,7 @@ static int attach(gz_pay_t *p, uint32_t ch, gz_pay_wire_t *w)
 {
     w->has_onion = 1;
     if (p->cfg.role == GZ_CH_SIDE_MEMBER) return pay_payer_onion(p, ch, w->m.id, w->onion);
-    return 0;   /* the host's: SL2-C3a */
+    return pay_forward_onion(p, ch, w->m.id, w->onion);
 }
 
 void pay_take(gz_pay_t *p, uint32_t ch, uint16_t fail_code, gz_pay_out_t *out)
@@ -187,6 +187,8 @@ static void step(gz_pay_t *p, gz_pay_out_t *out)
     if (p->cfg.role == GZ_CH_SIDE_MEMBER) {
         pay_payee_step(p, out);
         pay_payer_step(p, out);
+    } else {
+        pay_forward_step(p, out);
     }
 }
 
