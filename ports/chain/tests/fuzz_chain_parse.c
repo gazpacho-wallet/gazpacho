@@ -93,6 +93,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         must(f.count <= GZ_FEE_MAX_TARGETS);
         for (size_t i = 0; i < f.count; i++) must(f.entries[i].sat_per_kvb <= GZ_FEE_MAX_SAT_PER_KVB);
       }
+      uint64_t min_fee;
+      if (gz_es_parse_min_fee(s, len, &min_fee)) must(min_fee <= GZ_FEE_MAX_SAT_PER_KVB);
       break;
     }
     case 8: {
