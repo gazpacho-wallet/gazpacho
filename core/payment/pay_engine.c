@@ -192,6 +192,7 @@ static void step(gz_pay_t *p, gz_pay_out_t *out)
         pay_back_step(p, out);
         pay_forward_step(p, out);
         pay_back_step(p, out);
+        pay_back_deadlines(p, out);
     }
 }
 

@@ -79,6 +79,8 @@ struct sp_node {
     long crash_at, acts;
     int crashed, restarts;
     int silent;              /* gone for good: not a crash the test restarts */
+    /* GZ_PAY_ACT_FORCE: how often each channel was signalled, the first tip */
+    uint32_t forced[GZ_PAY_MAX_CH], force_tip[GZ_PAY_MAX_CH];
     uint64_t rnd;
     sp_log_t *log;
     uint32_t n_log;
@@ -459,6 +461,8 @@ static inline void sp_run(sp_t *S, sp_node_t *nd)
             for (k = 0; k < nd->n_ch; k++) *nd->jc[k] = nd->e[k]->p;
             nd->saved = 1;
             nd->n_saves++;
+        } else if (a->kind == GZ_PAY_ACT_FORCE) {
+            if (a->ch < GZ_PAY_MAX_CH && nd->forced[a->ch]++ == 0) nd->force_tip[a->ch] = S->tip;
         } else if (a->kind == GZ_PAY_ACT_SEND) {
             sp_node_t *peer = nd->peer[a->ch];
             sp_q_t *q = &peer->in[nd->peer_ch[a->ch]];
@@ -481,12 +485,18 @@ static inline int sp_deliver(sp_t *S, sp_node_t *nd, uint32_t k)
     return (int)r;
 }
 
+/* The actions of one tick, a FORCE signal not counted (it repeats at every
+ * step while its deadline holds; nothing moves) */
 static inline int sp_tick(sp_t *S, sp_node_t *nd)
 {
+    uint32_t i;
+    int n = 0;
     if (nd->crashed) return 0;
     if (gz_pay_tick(nd->pay, S->out) != GZ_PAY_OK) return -1;
     sp_run(S, nd);
-    return (int)S->out->n;
+    for (i = 0; i < S->out->n; i++)
+        if (S->out->act[i].kind != GZ_PAY_ACT_FORCE) n++;
+    return n;
 }
 
 /* A crash (not a node gone silent) stops the run, for the test to restart it. */

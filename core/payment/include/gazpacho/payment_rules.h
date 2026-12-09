@@ -28,7 +28,12 @@ enum {
     GZ_PAY_RULE_STOP_PAYER = 7,  /* PM-10 step 4 (b), (c), PM-D3: the payer's stop dates */
     GZ_PAY_RULE_P4 = 8,          /* PM-11 step 3, S2-D4: the learned preimage on record on receipt */
     GZ_PAY_RULE_ROUTING = 9,     /* PM-4: the fee within the person's routing limit */
-    GZ_PAY_RULE_STOP_PAYEE = 10  /* PM-10 step 4 (a), exit.md 4.4: no payment toward m after host_stop_credit(m) */
+    GZ_PAY_RULE_STOP_PAYEE = 10, /* PM-10 step 4 (a), exit.md 4.4: no payment toward m after host_stop_credit(m) */
+    /* 11 is pay-engine-2's (SL2-C3c, H22) */
+    GZ_PAY_RULE_FWD_ID = 12,     /* payment.md 9, P4 (second review of #201, F1): a forward that lost its
+                                    outgoing add keeps no channel id (ids are reused after a reconnection);
+                                    a fulfil is matched by its payment hash */
+    GZ_PAY_RULE_DEADLINE = 13    /* PM-13, PM-D10 (F2): the host's go-on-chain deadlines signalled */
 };
 
 #endif

@@ -61,13 +61,15 @@ static void done(uint8_t req)
  * (PM-12): the payee holds the payment and reveals the secret on chain as
  * late as it can, one A after h_out (its claim races the host's own
  * timeout); the host then forces the silent payer's whole path and claims:
- * (n(payer) + 1)·A + (B − 1) + M_host blocks more. It collects amt_in only
- * if that is done by h_in; otherwise the payer reclaims by timeout. The
- * host paid amt_out either way. The host's net, in sat. ---- */
+ * (n(payer) + 1)·A + (B − 1) + max(M, M_host) blocks more (PM-OP-5: the
+ * margin the host plans with until channel.md 7.3 settles it). It collects
+ * amt_in only if that is done by h_in; otherwise the payer reclaims by
+ * timeout. The host paid amt_out either way. The host's net, in sat. ---- */
+#define SP_MIN_MARGIN (SP_M > SP_MH ? SP_M : SP_MH)
 static int64_t r24_host_net(uint32_t h_in, uint32_t h_out, uint64_t amt_in, uint64_t amt_out)
 {
     uint64_t learn = (uint64_t)h_out + SP_A_;
-    uint64_t claimed = learn + (SP_N + 1u) * SP_A_ + (SP_B_ - 1u) + SP_MH;
+    uint64_t claimed = learn + (SP_N + 1u) * SP_A_ + (SP_B_ - 1u) + SP_MIN_MARGIN;
     return (claimed <= h_in ? (int64_t)amt_in : 0) - (int64_t)amt_out;
 }
 
@@ -79,14 +81,15 @@ static void in_delta(void)
     const gz_pay_outp_t *o;
     uint8_t why = 0;
     start_with_invoice(&inv);
-    /* the payer's view of the delta one short: (5 + 2)·6 + 2 + 7 = 51, and
+    /* the payer's view of the delta one short: (5 + 2)·6 + 2 + 13 = 57
+     * (its M one short; M = 14 > M_host = 8 is the margin, PM-OP-5), and
      * no fwd_delta in the hint */
     x = inv;
     x.cltv_expiry_delta = 0;
-    S.payer.pay->cfg.ch[0].M_host = SP_MH - 1u;
+    S.payer.pay->cfg.ch[0].M = SP_M - 1u;
     CHECK(sp_pay(&S, 1, &x, 1000000, &why) == GZ_PAY_OK);
     o = sp_payment(&S, 1);
-    CHECK(o && o->h_in - o->h_out == 51u);
+    CHECK(o && o->h_in - o->h_out == 57u);
     CHECK(sp_sync(&S) == 0);
     o = sp_payment(&S, 1);
     if (GZ_PAY_RULE(GZ_PAY_RULE_IN_DELTA)) {
@@ -100,7 +103,7 @@ static void in_delta(void)
         CHECK(r24_host_net(o->h_in, o->h_out, o->amt_in, AMT) == -(int64_t)AMT);
     }
     /* at exactly the delta: forwarded, and in R2-4 the host collects */
-    S.payer.pay->cfg.ch[0].M_host = SP_MH;
+    S.payer.pay->cfg.ch[0].M = SP_M;
     {
         gz_pay_invoice_t y;
         CHECK(sp_invoice(&S, AMT * 1000u, &y, &why) == GZ_PAY_OK);
@@ -108,7 +111,7 @@ static void in_delta(void)
         CHECK(sp_pay(&S, 2, &y, 1000000, &why) == GZ_PAY_OK);
         CHECK(sp_sync(&S) == 0);
         o = sp_payment(&S, 2);
-        CHECK(o && o->state == GZ_PAY_OUT_DONE && o->h_in - o->h_out == 52u);
+        CHECK(o && o->state == GZ_PAY_OUT_DONE && o->h_in - o->h_out == 58u);
         CHECK(o && r24_host_net(o->h_in, o->h_out, o->amt_in, AMT) == (int64_t)FEE);
         CHECK(o && r24_host_net(o->h_in - 1u, o->h_out, o->amt_in, AMT) == -(int64_t)AMT);
     }
