@@ -17,6 +17,7 @@
 #include "scenarios.h"
 #include "model.h"
 #include "decoders.h"
+#include "d2world.h"
 
 static int g_quick;
 /* The digest of fixed-generator outputs (test_definitions). After an intended
@@ -3201,6 +3202,186 @@ static void test_ack_depth_field(void)
     h_free(&h);
 }
 
+/* ---- G1: design 2's payouts in the creation tier (DESIGN-2-BUILD.md 4.1; signing-round.md 5) ---- */
+
+/* Each party's first exposure save and first partial signatures, in the order the harness saw them. */
+static uint64_t g1_seq, g1_expo[H_MAX], g1_psig[H_MAX];
+static void g1_watch(harness_t *h, uint32_t g, const gz_action_t *a)
+{
+    (void)h;
+    g1_seq++;
+    if (g >= H_MAX) return;
+    if (a->kind == GZ_ACTION_SAVE)
+        for (size_t r = 0; r < a->u.save.n_records; r++)
+            if (a->u.save.records[r].type == GZ_SIGN_REC_EXPOSURE && !g1_expo[g]) g1_expo[g] = g1_seq;
+    if (a->kind == GZ_ACTION_SEND && a->u.send.kind == GZ_SIGN_MSG_PARTIALS && !g1_psig[g]) g1_psig[g] = g1_seq;
+}
+
+/* The exposure record party g saved (fields 10 and 12), or 0. */
+static int g1_exposure(const harness_t *h, uint32_t g, const uint8_t **digest, const uint8_t **items, size_t *n_items)
+{
+    static const gz_rmsg_field_t T[] = {{2, 1, GZ_RMSG_FIX, 32, 0, 0}, {4, 1, GZ_RMSG_FIX, 1, 0, 0}, {6, 1, GZ_RMSG_FIX, 36, 0, 0},
+                                        {8, 1, GZ_RMSG_VAR, 0, 60, GZ_SIGN_MAX_FUNDING_TX}, {10, 1, GZ_RMSG_FIX, 32, 0, 0},
+                                        {12, 1, GZ_RMSG_LIST, 72, 1, GZ_SIGN_MAX_ITEMS}, {14, 1, GZ_RMSG_FIX, 8, 0, 0},
+                                        {16, 1, GZ_RMSG_VAR, 0, GZ_RMSG_HEADER, GZ_SIGN_MAX_LIST68_MSG}};
+    gz_rmsg_got_t got[8];
+    int found = 0;
+    for (size_t i = 0; i < h->p[g].n_recs; i++) {
+        if (h->p[g].recs[i].type != GZ_SIGN_REC_EXPOSURE) continue;
+        if (gz_rmsg_fields(h->p[g].recs[i].b, h->p[g].recs[i].len, T, 8, got, NULL) != GZ_RMSG_OK) return 0;
+        *digest = got[4].v; *items = got[5].v; *n_items = got[5].len / 72;
+        found++;
+    }
+    return found == 1;
+}
+
+/* Is member m (from 0) among payout py's? */
+static int g1_pays(const gz_payout_t *py, uint32_t m) { return m >= py->first && m < (uint32_t)py->first + py->count; }
+
+/* A design-2 round of four members: every party signs the tree and, in the same tier, the payouts it is
+ * a signer of, each with its own nonce and partial signature; the exposure record, saved before the
+ * member's first partial signature leaves, lists exactly those payouts with their sighashes, and its tree
+ * digest is the member check's (gz_tree_d2_digest, C7); every payout's final signature verifies. */
+static void test_g1_payouts_signed(void)
+{
+    harness_t h;
+    uint8_t id[32], d2[32], txid[32], sh[32], scripts[GZ_SIGN_MAX_PARTICIPANTS][34];
+    size_t len;
+    const uint32_t members = 4;
+    d2w_init(&h, members);
+    memset(g1_expo, 0, sizeof g1_expo); memset(g1_psig, 0, sizeof g1_psig); g1_seq = 0;
+    h.watch = g1_watch;
+    CHECK(h_begin(&h, 1, members, 0) == GZ_OK);
+    const gz_sign_round_t *hr = h_newest(&h, 0);
+    CHECK(hr != NULL);
+    if (!hr) { h_free(&h); return; }
+    memcpy(id, hr->id, 32);
+    h_flush(&h, 100000);
+    hr = h_find(&h, 0, id);
+    CHECK(hr && hr->state == GZ_SIGN_ROUND_DONE);
+    if (!hr) { h_free(&h); return; }
+    const gz_tree_t *t = &D2W->tree;
+    const gz_payouts_t *ps = &D2W->pay;
+    /* T1-4 under design 2: the 7 nodes and 15 payouts (1 distribution, 6 tree, 4 channel, 4 spare) */
+    CHECK(hr->def.n_items == t->n_nodes + ps->n && ps->n > 9 && ps->p[0].kind == GZ_PAYOUT_DISTRIBUTION);
+    for (uint32_t m = 0; m < members; m++) d2w_script(m, scripts[m]);
+    for (uint16_t j = 0; j < ps->n; j++) {
+        const gz_sign_item_t *it = &hr->def.items[t->n_nodes + j];
+        /* every payout: the host and exactly its members sign it, and its final signature spends the shared output */
+        CHECK(it->n_signers == 1u + ps->p[j].count && it->signers[0] == 0 && it->signers[1] == 1u + ps->p[j].first);
+        CHECK(gz_payout_tx(ps, &ps->p[j], (const uint8_t (*)[34])scripts, D2W->buf, sizeof D2W->buf, &len, txid, sh) == GZ_PAYOUT_OK);
+        CHECK(len == it->tx_len && memcmp(D2W->buf, it->tx, len) == 0 && memcmp(hr->digest[t->n_nodes + j], sh, 32) == 0);
+        secp256k1_xonly_pubkey xk;
+        CHECK(hr->have_final[t->n_nodes + j] && secp256k1_xonly_pubkey_parse(w_ctx(), &xk, it->spent_script + 2) &&
+              secp256k1_schnorrsig_verify(w_ctx(), hr->final_sig[t->n_nodes + j], sh, 32, &xk));
+        uint8_t bad[64];
+        memcpy(bad, hr->final_sig[t->n_nodes + j], 64); bad[63] ^= 1;
+        CHECK(!secp256k1_schnorrsig_verify(w_ctx(), bad, sh, 32, &xk));          /* the control */
+    }
+    /* the member check's C7 digest is the engine's */
+    CHECK(gz_tree_d2_digest(t, ps, (const uint8_t (*)[34])scripts, hr->def.chain, hr->def.funding_txid, hr->def.funding_vout,
+                            hr->def.funding_amount, hr->def.participants, hr->def.n_participants, D2W->buf, sizeof D2W->buf, d2));
+    CHECK(memcmp(d2, hr->def.tree_digest, 32) == 0);
+    for (uint32_t g = 1; g <= members; g++) {
+        const gz_sign_round_t *r = h_find(&h, g, id);
+        const uint8_t *digest = NULL, *items = NULL;
+        size_t n_items = 0, want = 0, want_payouts = 0, got_payouts = 0;
+        uint32_t m = g - 1;
+        CHECK(r && r->state == GZ_SIGN_ROUND_COMPLETE);
+        CHECK(g1_exposure(&h, g, &digest, &items, &n_items));
+        if (!r || !items) continue;
+        CHECK(memcmp(digest, d2, 32) == 0);
+        /* saved before the first partial signature left */
+        CHECK(g1_expo[g] && g1_psig[g] && g1_expo[g] < g1_psig[g]);
+        for (uint16_t i = 0; i < t->n_nodes; i++) want += (size_t)(m >= t->node[i].first && m < (uint32_t)t->node[i].first + t->node[i].count);
+        for (uint16_t j = 0; j < ps->n; j++) want_payouts += (size_t)g1_pays(&ps->p[j], m);
+        want += want_payouts;
+        CHECK(n_items == want);
+        /* the payouts it signs: its distribution share, its tree payouts, its channel and spare; none of another's */
+        int dist = 0, chan = 0, spare = 0, tree = 0;
+        for (size_t k = 0; k < n_items; k++) {
+            const uint8_t *e = items + 72 * k;
+            uint32_t idx = (uint32_t)e[0] << 24 | (uint32_t)e[1] << 16 | (uint32_t)e[2] << 8 | e[3];
+            CHECK(idx < r->def.n_items && memcmp(e + 40, r->digest[idx], 32) == 0);
+            if (idx < t->n_nodes) continue;
+            const gz_payout_t *py = &ps->p[idx - t->n_nodes];
+            got_payouts++;
+            CHECK(g1_pays(py, m));
+            CHECK(memcmp(e + 4, py->spent_txid, 32) == 0 && ((uint32_t)e[36] << 24 | (uint32_t)e[37] << 16 | (uint32_t)e[38] << 8 | e[39]) == py->spent_vout);
+            dist += py->kind == GZ_PAYOUT_DISTRIBUTION; chan += py->kind == GZ_PAYOUT_CHANNEL;
+            spare += py->kind == GZ_PAYOUT_SPARE; tree += py->kind == GZ_PAYOUT_TREE;
+            if (py->kind == GZ_PAYOUT_CHANNEL || py->kind == GZ_PAYOUT_SPARE) CHECK(py->first == m && py->count == 1);
+        }
+        CHECK(got_payouts == want_payouts && dist == 1 && chan == 1 && spare == 1 && tree == (int)want_payouts - 3 && tree >= 1);
+        /* one nonce and one partial signature per payout it signs: the round holds its own for each */
+        for (uint16_t j = 0; j < ps->n; j++) {
+            int pos = -1;
+            const gz_sign_item_t *it = &r->def.items[t->n_nodes + j];
+            for (int s = 0; s < it->n_signers; s++) if (it->signers[s] == g) pos = s;
+            CHECK((pos >= 0) == g1_pays(&ps->p[j], m));
+            if (pos >= 0) CHECK((hr->have_psig[t->n_nodes + j] >> pos & 1u) && (hr->have_nonce[t->n_nodes + j] >> pos & 1u));
+        }
+    }
+    CHECK(h.errors == 0);
+    h_free(&h);
+}
+
+/* A host whose definition asks member 1 for one more payout (a second spend of its channel output,
+ * paying another script) is refused by every member before any nonce: no exposure record, no partial
+ * signature. Switched off (each member's own definition carries the extra item, as if it signed what the
+ * host sends), the round completes and member 1 signs the extra payout: the refusal is the member's own
+ * rebuild. And the control: with no payouts in anyone's definition, the round signs the tree alone. */
+static void test_g1_one_more_refused(void)
+{
+    for (int mode = 0; mode < 3; mode++) {
+        harness_t h;
+        uint8_t id[32];
+        d2w_init(&h, 3);
+        D2W->extra = mode == 0;
+        D2W->extra_members = mode == 1;
+        D2W->no_payouts = mode == 2;
+        CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
+        const gz_sign_round_t *hr = h_newest(&h, 0);
+        CHECK(hr != NULL);
+        if (!hr) { h_free(&h); continue; }
+        memcpy(id, hr->id, 32);
+        size_t host_items = hr->def.n_items, rules_items = D2W->tree.n_nodes + D2W->pay.n;   /* before any retry rebuilds */
+        h_flush(&h, 100000);
+        h_host_settle(&h);
+        if (mode == 0) {
+            CHECK(host_items == rules_items + 1u);
+            for (uint32_t g = 1; g <= 3; g++) {
+                const gz_sign_round_t *r = h_find(&h, g, id);
+                CHECK(r == NULL || r->state != GZ_SIGN_ROUND_COMPLETE);
+                CHECK(h_count_kind(&h, g, GZ_SIGN_MSG_NONCES) == 0 && h_count_kind(&h, g, GZ_SIGN_MSG_PARTIALS) == 0);
+                CHECK(h_count_kind(&h, g, GZ_SIGN_MSG_ABORT) >= 1);
+                for (size_t i = 0; i < h.p[g].n_recs; i++) CHECK(h.p[g].recs[i].type != GZ_SIGN_REC_EXPOSURE);
+            }
+            const gz_sign_round_t *after = h_find(&h, 0, id);
+            CHECK(!after || after->state != GZ_SIGN_ROUND_DONE);
+        } else {
+            const gz_sign_round_t *done = h_find(&h, 0, id);
+            CHECK(done && done->state == GZ_SIGN_ROUND_DONE);
+            const gz_sign_round_t *r = h_find(&h, 1, id);
+            const uint8_t *digest = NULL, *items = NULL;
+            size_t n_items = 0, mine = 0;
+            CHECK(r && r->state == GZ_SIGN_ROUND_COMPLETE && g1_exposure(&h, 1, &digest, &items, &n_items));
+            for (uint16_t j = 0; mode == 1 && j < D2W->pay.n; j++) mine += (size_t)g1_pays(&D2W->pay.p[j], 0);
+            if (mode == 1) {
+                /* the extra item is the last, and member 1 signed it */
+                const uint8_t *last = items + 72 * (n_items - 1);
+                uint32_t idx = (uint32_t)last[0] << 24 | (uint32_t)last[1] << 16 | (uint32_t)last[2] << 8 | last[3];
+                CHECK(r && idx == r->def.n_items - 1u && r->def.n_items == D2W->tree.n_nodes + D2W->pay.n + 1u);
+                CHECK(n_items > mine);
+            } else {
+                CHECK(r && r->def.n_items == D2W->tree.n_nodes);
+            }
+        }
+        CHECK(h.errors == 0);
+        h_free(&h);
+    }
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 3 && !strcmp(argv[1], "replay-seeds")) return replay_seeds(argv[2]);
@@ -3226,6 +3407,7 @@ int main(int argc, char **argv)
     SECTION("t1", test_t1());
     SECTION("crashes", test_crashes());
     SECTION("restores", test_restores());
+    SECTION("g1", (test_g1_payouts_signed(), test_g1_one_more_refused()));
     SECTION("errors", (test_errors(), test_eviction_order(), test_restart_keeps_unfinished(), test_handoff_calls(), test_key_gone_mid_round(), test_abort_blame(), test_result_foreign_item(), test_proposal_scope(),
                        test_blame_across_attempts(), test_deadline_abort(), test_proposal_too_long(), test_ack_signature(), test_acked_attempt_abandoned(), test_h11_member(), test_h11_unfinished(), test_h11_unparsable_inputs(), test_other_tree_on_unresolved(), test_released(), test_host_abort_after_partials(),
                        test_message_scope(), test_early_partials(), test_bad_ack_rate(), test_revived_round_funding(), test_h11_same_tx(), test_h11_same_tx_unresolved(), test_h11_at_signing(), test_ack_depth_saved(), test_h11_shared_input_settled(), test_archive_past_max(), test_h11_archived(), test_drop_scope_keeps_state(), test_funding_inputs_cap(), test_no_attempt_after_abandoned(), test_watch_budget_place(), test_ack_depth_field(), test_partials_missing(), test_many_rounds(g_quick ? 60 : 1000)));

@@ -2345,7 +2345,8 @@ static gz_status_t host_begin(gz_sign_t *e, const gz_sign_begin_t *b, emit_t *em
             return GZ_OK;
         }
     /* Refusals of the hand-off are outcomes, never errors (composite-node.md 8.1): Failed, nothing saved. */
-    if (!b->has_attempt || b->p->n_lstock_hashes || b->p->has_distribution || b->p->n_participants > GZ_SIGN_MAX_PARTICIPANTS ||
+    if (!b->has_attempt || b->p->n_lstock_hashes || (b->p->has_distribution != 0) != (b->p->distribution != NULL) ||
+        b->p->n_participants > GZ_SIGN_MAX_PARTICIPANTS ||
         b->p->nonces_due_ms < e->cfg.tick_ms ||                                                  /* RULE:NONCES_DUE_ONE_TICK */
         /* P4.3 item 13: a funding transaction past what members hold is refused here, as a member would
          * (reason 9); the funding engine (P4.5) caps its coin selection to stay within it. */
@@ -2359,6 +2360,9 @@ static gz_status_t host_begin(gz_sign_t *e, const gz_sign_begin_t *b, emit_t *em
     memset(&in, 0, sizeof in);
     in.round_id = zero; in.check_id = b->check_id; in.host_random = host_random;
     in.has_attempt = b->has_attempt; in.attempt = b->attempt; in.p = b->p;
+    /* Design 2 (G1): the distribution (record 44) and the payout scripts (record 64, from p) go to
+     * the members as they are; each member checks them against its own rebuild (C2). */
+    if (b->p->has_distribution) { in.distribution = b->p->distribution; in.distribution_len = b->p->distribution_len; }
     /* Encodable at all (sizes, counts, ranges) before anything is built. */
     if (!gz_rmsg_propose_encode(&in, e->work_records, sizeof e->work_records - 67)) return GZ_ERR_REFUSED;
     /* The host's keys under the scope: its long-term key and the lobby's factory key. */
