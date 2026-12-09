@@ -685,3 +685,23 @@ add_test(NAME signing_c7_audit COMMAND test_c7_audit)
 
 # --- K20 at configure time and in every shipped binary (review A of #71, H3, N1).
 include(${CMAKE_CURRENT_SOURCE_DIR}/signer/vectors_guard.cmake)
+
+# --- diagnostics DG-6 (spec/diagnostics.md 6.2-6.4): one place per boundary,
+# no raw I/O outside a boundary (on the program's objects, so it runs after the
+# build), no silent new types; each with its self-test (DG-T15, DG-T16).
+find_package(Python3 COMPONENTS Interpreter)
+find_program(GZ_DIAG_NM nm)
+if(Python3_Interpreter_FOUND)
+  add_test(NAME diag_check_coverage
+    COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/check-diag-coverage.py ${CMAKE_SOURCE_DIR})
+  add_test(NAME diag_check_coverage_selftest
+    COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/check-diag-coverage.py ${CMAKE_SOURCE_DIR} --self-test)
+  add_test(NAME diag_check_hooks COMMAND sh ${CMAKE_SOURCE_DIR}/tools/check-diag-hooks.sh ${CMAKE_SOURCE_DIR})
+  add_test(NAME diag_check_hooks_selftest
+    COMMAND sh ${CMAKE_SOURCE_DIR}/tools/check-diag-hooks.sh ${CMAKE_SOURCE_DIR} --self-test)
+endif()
+if(GZ_DIAG_NM)
+  add_test(NAME diag_check_io COMMAND sh ${CMAKE_SOURCE_DIR}/tools/check-diag-io.sh ${CMAKE_SOURCE_DIR} ${CMAKE_BINARY_DIR})
+  add_test(NAME diag_check_io_selftest COMMAND sh ${CMAKE_SOURCE_DIR}/tools/check-diag-io.sh ${CMAKE_SOURCE_DIR} --self-test)
+  set_tests_properties(diag_check_io_selftest PROPERTIES ENVIRONMENT "CC=${CMAKE_C_COMPILER}")
+endif()

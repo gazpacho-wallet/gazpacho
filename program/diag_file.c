@@ -5,16 +5,11 @@
 #include <errno.h>
 #include <stdatomic.h>
 #include <string.h>
-#include <time.h>
 
+#include "diag_exec.h"
 #include "diag_types.h"
 
-uint64_t gzpf_us(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u;
-}
+uint64_t gzpf_us(void) { return gzpd_us(); } /* the trace's one clock (diag_exec.c) */
 
 /* ---- classes ------------------------------------------------------------ */
 
