@@ -374,6 +374,28 @@ bool gz_es_parse_fee_estimates(const char *s, size_t len, gz_fee_estimates *out)
   return true;
 }
 
+bool gz_es_parse_min_fee(const char *s, size_t len, uint64_t *sat_per_kvb) {
+  gz_json_tok toks[64];
+  size_t n, i = 1;
+  uint64_t rate = 0;
+  bool found = false;
+  if (s == NULL || sat_per_kvb == NULL) return false;
+  if (!gz_chain_json_parse(s, len, toks, sizeof toks / sizeof toks[0], &n)) return false;
+  if (toks[0].type != GZ_JSON_OBJECT) return false;
+  for (uint32_t m = 0; m < toks[0].size; m++) {
+    const gz_json_tok *key = &toks[i], *val = &toks[i + 1];
+    /* never twice: the parser refuses a repeated key (json.h) */
+    if (gz_json_str_eq(s, key, "minimumFee")) {
+      if (!gz_json_decimal_scaled(s, val, 3, &rate) || rate > GZ_FEE_MAX_SAT_PER_KVB) return false;
+      found = true;
+    }
+    i = val->next;
+  }
+  if (!found) return false;
+  *sat_per_kvb = rate;
+  return true;
+}
+
 /* A JSON number written as an integer, with an optional minus sign. */
 static bool tok_is_integer(const char *s, const gz_json_tok *t) {
   if (t->type != GZ_JSON_NUMBER) return false;
@@ -1183,6 +1205,18 @@ static gz_chain_result es_fee_estimates(void *ctx, gz_fee_estimates *out) {
   return GZ_CHAIN_OK;
 }
 
+static gz_chain_result es_mempool_min(void *ctx, uint64_t *sat_per_kvb) {
+  esplora *es = ctx;
+  long status;
+  size_t len;
+  gz_chain_result r = es_get(es, "/v1/fees/recommended", ES_CAP_FEES, &status, &len);
+  if (r != GZ_CHAIN_OK) return r;
+  if (status == 404) return GZ_CHAIN_UNSUPPORTED; /* Blockstream's Esplora: no such route */
+  if (status != 200 && status != 203) return status_meaning(status);
+  if (!gz_es_parse_min_fee(body_of(es), len, sat_per_kvb)) return GZ_CHAIN_MALFORMED;
+  return GZ_CHAIN_OK;
+}
+
 static gz_chain_result es_block_summary(void *ctx, uint32_t height, gz_block_summary *out) {
   esplora *es = ctx;
   uint8_t hash[GZ_HASH_LEN];
@@ -1238,6 +1272,7 @@ static const gz_chain_ops es_ops = {
     .merkle_proof = es_merkle_proof,
     .broadcast = es_broadcast,
     .fee_estimates = es_fee_estimates,
+    .mempool_min = es_mempool_min,
     .broadcast_package = es_broadcast_package,
     .describe = es_describe,
     .destroy = es_destroy,
