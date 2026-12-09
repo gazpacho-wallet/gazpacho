@@ -25,6 +25,8 @@ Option D, approved by the owner on 2026-12-07 (recorded as: the hybrid, "a layer
 |---|---|---|---|
 | **00** Overview | `00-overview.md` | parties, words, the guarantee and its assumptions, design 2 as the model | T2 (this PR) |
 | State machines | `state-machines.md` | every party's states against every event class, each cell defined, guarded or missing; seeded from the path audit of 2026-12-07 | T2 (this PR); later generated into X3 |
+| **02** Paths | `02-paths.md` | every path, with a sat-exact ledger summing to the funding and the worst case for each party; the hand-kept X2 | T3; later generated into X2 |
+| **03** Transactions | `03-transactions.md` | every transaction field by field, its script, sighash, fee and anchor, and the vectors; the layers' §4 collected, with X4 and X5, hand-kept | T3; later split into L1 to L5 §4 and generated into X4, X5 |
 | **F1** Messages and transport | `F1-messages.md` | envelope, TLV, numbering registry, transport, discovery | later part |
 | **F2** Signing ceremonies | `F2-signing.md` | MuSig2 rounds, tiers, nonces, proof of fault, exposure records | later part |
 | **F3** Safety rules | `F3-safety.md` | every check a member and a host run before signing; each check names the layer section it protects | later part |
@@ -45,7 +47,7 @@ The foundations hold rules that apply to every layer, stated once. A layer cites
 
 **Fees and the watchtower** have no foundation of their own in option D. Fees are written once per transaction in each layer's section 4 and collected into X5; the watchtower is part of F4. See [OPTIONS] T2-R1 in section 8.
 
-**Until the generators exist** (stage 1 of the model plan: a catalogue under `specs/model/` from which X1 to X5 are produced), X2, X3 and X5 are hand-written and marked "hand-kept, to be generated". The state machines of this part are the first of them.
+**Until the generators exist** (stage 1 of the model plan: a catalogue under `specs/model/` from which X1 to X5 are produced), X2, X3 and X5 are hand-written and marked "hand-kept, to be generated". The state machines of this part are the first of them. Part T3 adds `02-paths.md` (X2) and `03-transactions.md` (the layers' transactions with X4 and X5); their path and transaction IDs (`PA-…`, `TX-…`) stay when the layers and generators take them over (T3-1 in `02-paths.md` 11.3). Their amounts are fixed by section AC of `tools/spec-vectors.py`.
 
 ## 2. The layer template
 
@@ -134,7 +136,7 @@ Cell marks in the state machines are separate: **D** defined, **R** guarded (the
 
 ## 7. Versioning and the proto specs
 
-- **The set** has a version, `specs v0.x` while drafts, `specs v1.0` when every part needed for 1.0.0 is approved. This part is `v0.1`.
+- **The set** has a version, `specs v0.x` while drafts, `specs v1.0` when every part needed for 1.0.0 is approved. Part T2 is `v0.1`; part T3 (02, 03) makes it `v0.2`.
 - **Each part** carries a draft number and date at the top, and a short "Changes" list for each draft after the first.
 - **Approval** is per part, by the owner, through a reviewed pull request. An approved part says, at the top, which proto-spec sections it replaces; those sections then get a one-line pointer to the new part in a later PR. Until then the proto section governs the code (register row 227, D2B-19: edits needed by today's code go into `spec/` and are carried into the new set).
 - **Wire and on-chain versions** (message versions, record versions, terms versions) are F1's and F5's, not the set's.

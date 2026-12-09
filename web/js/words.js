@@ -255,12 +255,15 @@
     creation_abandoned: "Start abandoned", creation_dead: "Start can never be funded", factory_live: "Factory live",
     funding_reorganised: "Funding un-confirmed", host_fault_evidence: "Evidence of a host fault", paused: "Paused",
     resumed: "Resumed", lobby_opened: "Lobby opened", values_moved: "Values moved", ready_check_run: "Ready check run",
-    funded: "Funding published", host_recovered: "Coins recovered", received_coins: "Coins received", sent_coins: "Coins sent"
+    funded: "Funding published", funding_spent_back: "Funding coins spent back", funding_speed_up: "Funding fee raised",
+    lobby_dropped_for_room: "Lobby left to free watch room", host_recovered: "Coins recovered", received_coins: "Coins received", sent_coins: "Coins sent"
   };
   var who = { you: "you", the_app: "the app, by itself", the_host: "the host", the_sender: "the sender", the_chain: "the chain", all_members: "all members" };
   var rules = {
     my_conditions: "your conditions", joining_was_consent: "joining was your consent", fixed_safety_check: "a fixed safety check",
-    confirmations_required: "the confirmations required", factory_terms: "the factory's terms", start_rule: "the lobby's start rule", pause: "Pause"
+    confirmations_required: "the confirmations required", factory_terms: "the factory's terms", start_rule: "the lobby's start rule", pause: "Pause",
+    host_funding_auto: "your choice to fund started lobbies automatically", funding_deadline: "the funding deadline",
+    watch_budget: "the watch budget"
   };
   var problems = {
     name_missing: "Give the lobby a name.", deadline_missing: "Set when the lobby closes.", deadline_past: "The closing time is in the past.",

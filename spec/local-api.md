@@ -51,6 +51,31 @@ Added in draft 5 (checked 2026-11-16 against the document itself):
 |---|---|---|
 | HTML workers | HTML Living Standard, "Shared workers and the `SharedWorker` interface", https://html.spec.whatwg.org/multipage/workers.html | The constructor is `constructor((TrustedScriptURL or USVString) scriptURL, …)`, and its first step gets a Trusted Type compliant string for `TrustedScriptURL` with the sink name "SharedWorker constructor". Under the pages' `require-trusted-types-for 'script'; trusted-types 'none'` (5.4) no policy can make a `TrustedScriptURL`, so a page cannot create a shared worker; hence 10.3 has none |
 
+## Changes, 2026-12-08: the activity ledger built (local-api 19)
+
+**Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** Not itself reviewed. Each change is marked "(ledger edit 2026-12-08)" where it is made.
+
+| Change | Where |
+|---|---|
+| Kinds `funding_spent_back` (host) and `lobby_dropped_for_room` (member); `funding_speed_up` reserved for the funding speed-up | 19 |
+| Rule codes `host_funding_auto`, `funding_deadline`, `watch_budget` | 19 |
+| A list row carries `has_saved_copy`; the saved copy of a spend is `saved_copy.spend` (txid, amount, fee, fee rate, the txid it replaces, destination) | 19 |
+| `params` fields of the entries the core writes in Slice 1, and what each entry's saved copy holds | 19 |
+| The field numbers of `activity_entry` (`0x000d0012`) | `journal.md` 9.1 |
+
+## Changes, 2026-12-08: diagnostic mode (a dated addition under the proto-spec freeze)
+
+Not reviewed. Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers. Owner decisions of 2026-12-08 (`spec/diagnostics.md` 1, DG-O1 to DG-O4). Privacy-relevant: two independent reviews before any code. Release mark **1.0.0**, built early (phase 2 of `spec/diagnostics.md`).
+
+| Change | Where |
+|---|---|
+| A fifth settings scope, Diagnostics, with its calls: the mode, reading entries, following a chain, export, erase | 20.5 |
+| Fix round 1 (reviews rev183a, rev183b): entries served redacted unless `level=full` with a fresh sign-in; `entries_invalid` and `segments_unreadable`; exports built in memory, bounded, `export_busy` and `export_too_large`; `mode` rule as `spec/diagnostics.md` 3.1 | 20.5 |
+| `status.diagnostics` (the banner), also while locked | 11.1, 20.5 |
+| Event topic `diagnostics` | 10.2 |
+| `settings_changed` activity entries for the mode (its `params.scope = "diagnostics"`) | 19 (no new kind) |
+| `GET /api/v1/about` gains `diagnostics_default` (`on`, `off`) | 20.4 |
+
 ## Changes, 2026-12-08: design-2 outcomes (DESIGN-2-BUILD S4)
 
 **Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** Not itself reviewed. A marked, dated exception to the frozen proto specs, as S3's below (D2B-19).
@@ -319,7 +344,7 @@ Every finding (F1 to F24) and every Slice 1 gap (G1 to G14, the numbered list of
 17. Payments
 18. On-chain wallet
 19. Activity record
-20. Settings by scope
+20. Settings by scope (20.5 Diagnostics, 2026-12-08)
 21. Discovery
 22. Status values the safety wording needs
 23. Tests
@@ -1169,6 +1194,7 @@ data: {"topic":"lobby","id":"lob_7k2q","seq":1532}
 | `activity` | | A new activity entry |
 | `discovery` | query | The lobby list, the host list, or the state of a discovery query (21) |
 | `settings` | | Any settings scope, backup times, server checks |
+| `diagnostics` | | Diagnostic mode turned on or off, its writer's state, an export ready (20.5; 2026-12-08) |
 | `hosting` | | Hosting overview, ladder, earnings, setup |
 | `reset` | | Everything: draw again from nothing (after a restore, after the core was rebuilt from storage, or when the client is too far behind) |
 
@@ -1241,6 +1267,7 @@ One call gives everything that is on every screen: the strip, the attention list
   "pause": { "state": "off", "since_at": null, "lobby_ids": [] },
   "lock": null,
   "interface": { "peer_check": "same_user_only", "memory_locked": true },
+  "diagnostics": { "on": true, "source": "build_default", "until": null, "state": "writing" },
   "doing": { "code": "in_lobby_waiting", "lobby_id": "lob_7k2q", "role": "joined", "params": { "ready": 38, "target": 50, "minimum": 30 }, "since_at": 1794434000 },
   "lobbies": [ { "lobby_id": "lob_7k2q", "role": "joined", "stage": "open", "code": "in_lobby_waiting", "since_at": 1794434000 }, { "lobby_id": "lob_4c08", "role": "hosted", "stage": "open", "code": null, "since_at": 1794431000 } ],
   "connection": {
@@ -2654,7 +2681,29 @@ What happened, newest first: payments, and everything the app did by itself, wit
 
 - **A saved copy never changes.** It is stored when the entry is made, not rebuilt from today's lobby or today's conditions (critique rule 19).
 - `who_decided`: `you`, `the_app`, `the_host`, `the_sender`, `the_chain`, `all_members`.
-- `rule.code`: `my_conditions`, `my_standing_instruction` (automatic joining, with the instruction's id), `joining_was_consent`, `fixed_safety_check`, `routing_limit`, `room_to_receive`, `confirmations_required`, `factory_terms`, `start_rule`, `pause`.
+- `rule.code`: `my_conditions`, `my_standing_instruction` (automatic joining, with the instruction's id), `joining_was_consent`, `fixed_safety_check`, `routing_limit`, `room_to_receive`, `confirmations_required`, `factory_terms`, `start_rule`, `pause`; and (ledger edit 2026-12-08) `host_funding_auto` (the host's app funds a lobby that started, by itself, under the host's standing choice), `funding_deadline` (the funding did not confirm by its deadline, `exit.md` C-5) and `watch_budget` (a lobby left to free watch room, `safety-rule.md` C7).
+- **(ledger edit 2026-12-08)** A list row (`GET /api/v1/activity`) carries `has_saved_copy` in place of `saved_copy`; `GET /api/v1/activity/{id}` gives the saved copy, or `null` for an entry that has none. `factory_id` is `null` until factories have local ids.
+- **(ledger edit 2026-12-08)** A spend the app makes by itself has `saved_copy.spend`: `{ "txid", "amount_sat", "fee_sat", "feerate_sat_per_kvb", "replaces_txid" (or `null`), "destination": "factory"\|"own_wallet" }`. The same values are in `params`. **Fail closed:** no spend the app makes by itself, and no automatic act listed below, is saved without its entry in the same batch; if the entry cannot be made, the act is not done (an internal error, the step is not saved).
+
+**What the core writes in Slice 1 (ledger edit 2026-12-08).** One entry per act: the same act done again (a second "locked" unready, a refusal after joining the same lobby again) is a second entry; a record saved again for an act already told (a funding status saved again, the same spend-back) and a restart never make one.
+
+| Act | `kind` | `who_decided` | `rule.code` | `params`, and the saved copy |
+|---|---|---|---|---|
+| A member joins | `joined` | `you` | | `conditions_version`; copy: terms as joined, fit, conditions |
+| The app sends ready | `readied` | `you` after the person's ready, else `the_app` | `joining_was_consent` when the app | |
+| Ready withdrawn | `unreadied` | `you` (reason 2) or `the_app` | | `reason` |
+| Values or conditions no longer fit | `refused` | `the_app` | `my_conditions` (with `conditions_version`) or `fixed_safety_check` | `failures`, `nothing_signed`; copy: terms, fit, conditions. A leave by the person's tighter conditions is this row whenever it is applied: in the conditions call, or later at a reconnect or a start (second review of #186, M1) |
+| A member leaves | `left` | `you`, or `the_app` (`pause`, `fixed_safety_check` after host fault evidence) | | `how` |
+| Removed or ended by the host | `removed_by_host`, `lobby_cancelled` | `the_host` | | `how` |
+| The host's own lobby ends by itself (ledger edit, second review of #186, N4) | `lobby_cancelled` | `the_app` (`you` for the person's cancel) | `start_rule` at the deadline (cancel reason 1, and 5: not funded by it), `pause` (reason 2: the deadline came while paused), `fixed_safety_check` (reason 3: the budget spent or the round failed) | `reason` |
+| A lobby left for watch room | `lobby_dropped_for_room` | `the_app` | `watch_budget` | |
+| Host fault seen | `host_fault_evidence` | `the_app` | `fixed_safety_check` | `fault` |
+| The member signs at start | `signed` | `the_app` | `joining_was_consent` | `txid`, `member_signing` |
+| The host opens, moves values, runs the check | `lobby_opened`, `values_moved`, `ready_check_run` | `you`, or `the_app` under `start_rule` | | copy: terms |
+| The host's funding | `funded` | `you` (confirmed) or `the_app` | `host_funding_auto` when the app | `txid`, `amount_sat`, `fee_sat`, `feerate_sat_per_kvb`; copy: `spend`, destination `factory` |
+| The funding-deadline spend-back | `funding_spent_back` | `the_app` | `funding_deadline` | `txid`, `amount_sat`, `fee_sat`, `replaces_txid`, `level`; copy: `spend`, destination `own_wallet`. A replacement at a higher fee is a second entry |
+| Creation ends | `creation_abandoned`, `creation_dead`, `factory_live` | `the_app`, or `the_chain` for `factory_live` | `fixed_safety_check` when it failed | `height` |
+| Pause, resume | `paused`, `resumed` | `you` | | |
 
 **`kind`**
 
@@ -2663,15 +2712,17 @@ What happened, newest first: payments, and everything the app did by itself, wit
 | `wallet_created`, `words_checked`, `lobby_found`, `joined`, `readied`, `unreadied`, `left`, `removed_by_host`, `refused`, `aborted_before_signatures`, `not_chosen`, `lobby_cancelled`, `signed`, `signing_unfinished`, `creation_abandoned`, `creation_dead`, `factory_live`, `funding_reorganised`, `host_fault_evidence`, `paused`, `resumed`, `lobby_opened` (host), `values_moved` (host), `ready_check_run` (host), `funded` (host), `host_recovered` (host), `received_coins`, `sent_coins` | S1 |
 | `host_recovery_started` (host; `params.started_by`: `host` or `automatic`), `host_recovery_swept` (host; `txid`, `amount_sat`), `host_recovery_done` (host; `ended_how`); INTERIM | S1.5 |
 | `paid`, `received`, `payment_failed`, `invoice_made`, `moved`, `move_tried`, `move_unfinished`, `left_behind`, `leave_alone_started`, `leave_alone_step`, `leave_alone_done`, `old_state_answered`, `factory_ended`, `while_closed`, `restored`, `backup_exported`, `auto_join_told`, `auto_join_joined`, `auto_join_refused`, `settings_changed`, `offline`, `online`, `signed_in`, `revoked_all` | 1.0.0 |
+| `funding_spent_back` (host), `lobby_dropped_for_room` (member) (ledger edit 2026-12-08) | S1 |
+| `funding_speed_up` (host; the funding's fee raised) (ledger edit 2026-12-08) | reserved, with the funding speed-up |
 | `room_bought` | 1.1.0 reserved |
 
-Entries and their saved copies are saved in the journal as section 7.5 says, in the same batch as the record of the event they describe; `journal.md` lists them under its open point "API needs" until their record types are numbered (Slice 1 input W3). `nothing_signed` in `params` is computed by the rule of 14.1, from the member's own round records.
+Entries and their saved copies are saved in the journal as section 7.5 says, in the same batch as the record of the event they describe; `journal.md` lists them under its open point "API needs" until their record types are numbered (Slice 1 input W3). `nothing_signed` in `params` is computed by the rule of 14.1, from the member's own round records: the core decides it at the refusal and saves it in the entry; when it cannot be known it is `null`, never `true` (second review of #186, L1).
 
 ---
 
 ## 20. Settings by scope
 
-Four scopes, as concept H's Settings: Wallet, Watching, Connections, Application. Conditions and lobby terms are **not** settings (options map, "never a setting"). Each scope is one `GET` and one `PATCH`; a `PATCH` names only the fields it changes and carries `based_on_version`.
+Four scopes, as concept H's Settings: Wallet, Watching, Connections, Application; and since 2026-12-08 a fifth, Diagnostics (20.5, `spec/diagnostics.md`). Conditions and lobby terms are **not** settings (options map, "never a setting"). Each scope is one `GET` and one `PATCH`; a `PATCH` names only the fields it changes and carries `based_on_version`.
 
 Nothing in any scope switches off a safety check, the two-server rule, saving before sending, answering an old state, leaving before the end, or the refusal of mainnet. A request that tries answers `400`, code `not_a_setting`.
 
@@ -2743,9 +2794,65 @@ Server `state`: `ok`, `catching_up`, `lagging`, `disagrees`, `unreachable`.
 
 | Call | Release | Notes |
 |---|---|---|
-| `GET /api/v1/about` | 1.0.0 | `{ "version", "dedication": "…", "credits": [ … ], "licences": [ { "name", "text" } ] }` (decision 7) |
+| `GET /api/v1/about` | 1.0.0 | `{ "version", "dedication": "…", "credits": [ … ], "licences": [ { "name", "text" } ], "diagnostics_default": "on"\|"off" }` (decision 7; `diagnostics_default` 2026-12-08, `spec/diagnostics.md` 3.2) |
 | `GET /api/v1/logs` | 1.0.0 | `?cursor&level=info\|warn\|error`. The program's own log lines, which hold no secrets (5.5) |
 | `GET /api/v1/glossary` | later reserved | The interface holds the words in 1.0.0 |
+
+### 20.5 Diagnostics (1.0.0, built early; 2026-12-08)
+
+Diagnostic mode and the diagnostic trace are `spec/diagnostics.md`'s. Every call here follows that document's rules; in short: nothing is recorded while the mode is off (DG-R2); the trace never holds a secret (DG-R4); reading needs an unlocked wallet; an export is made only when the person asks, and the program never sends it anywhere (DG-R9).
+
+**`GET`/`PATCH /api/v1/settings/diagnostics`**
+
+```json
+{
+  "version": 5,
+  "on": true,
+  "source": "person",
+  "until": 1794438000,
+  "build_default": "on",
+  "state": "writing",
+  "cap_bytes": 524288000,
+  "keep_days": 30,
+  "used_bytes": 81264640,
+  "oldest_at": 1794100000,
+  "dropped_this_run": 0
+}
+```
+
+| Field | Values | Notes |
+|---|---|---|
+| `on` | `true`, `false` | Read-only; set by `mode` |
+| `mode` (write only) | `off`, `1h`, `24h`, `until_restart` | Ordinary session, no fresh sign-in: nothing leaves the device. `off` and `until_restart` last until the next start; only a timed on survives a restart, until its `until` (`spec/diagnostics.md` 3.1). The build default never applies on mainnet. Each change makes a `settings_changed` activity entry |
+| `source` | `build_default`, `person`, `command_line`, `null` when off | |
+| `until` | A time (seconds) or `null` (until restart, or off) | The earlier of this and the chosen duration of monotonic time ends it (`spec/diagnostics.md` 3.1) |
+| `build_default` | `on`, `off` | `GZ_DIAG_DEFAULT_ON`, read-only |
+| `state` | `off`, `writing`, `holding_until_unlock` (no trusted key yet, `spec/diagnostics.md` 9.4), `failed` (the writer stopped for this run, 10.2) | Read-only |
+| `cap_bytes` | 67,108,864 to 4,294,967,296 | Default 524,288,000 (proposed) |
+| `keep_days` | 1 to 365 | Default 30 (proposed) |
+| Read-only: `used_bytes`, `oldest_at`, `dropped_this_run`, `segments_unreadable`, `entries_invalid` | | `entries_invalid`: entries the reader refused (`spec/diagnostics.md` 9.7) |
+
+`status.diagnostics` (11.1) is `{ "on", "source", "until", "state" }`; `null` when the mode is off and `state` is not `failed`. It is served while locked too, with or without a session: it holds no amount, date of a factory or identifier (storage 8.6 item 3). The interface shows the banner of `spec/diagnostics.md` 3.4 whenever `on` is `true` or `state` is `failed`.
+
+**Reading** (unlocked only; `423 wallet_locked` while locked)
+
+| Call | Request | Answer |
+|---|---|---|
+| `GET /api/v1/diagnostics/entries` | `?level=redacted\|full&factory&lobby&channel&component&type&from&to&cursor&limit` (9's paging; `limit` at most 500). `level` defaults to `redacted`; `full` needs a fresh sign-in (4.8). A search by txid or outpoint is `full` only | `{ "level", "entries": [ … ], "next_cursor" }`, newest first. Each entry is `spec/diagnostics.md` 4's object after the reader's validation (9.7), in the redaction of 12.2 at `redacted` |
+| `GET /api/v1/diagnostics/chains/{corr}` | `?run&level` (as above) | `{ "run", "corr", "level", "entries": [ … ] }` in order of `seq`; the interface draws the tree by `cause`. At most 5,000 entries, then `truncated: true` |
+
+**Export and erase**
+
+| Call | Request | Answer | Errors |
+|---|---|---|---|
+| `POST /api/v1/diagnostics/exports` | `{ "request_id", "level": "redacted"\|"full", "from", "to", "filters": { "factory", "lobby", "channel", "component" }, "confirm_level" }`. `full` needs a fresh sign-in (4.8) and `confirm_level: "full"` | `202 { "export_id", "state": "making" }`; a `diagnostics` event when ready | `fresh_sign_in_needed`, `confirm_mismatch`, `wallet_locked`, `diagnostics_empty` (nothing in the range), `429 export_busy` (one export being made and one ready per session, two in the program), `413 export_too_large` (over 64 MiB compressed, proposed: narrow the range) |
+| `GET /api/v1/diagnostics/exports/{id}` | | `{ "export_id", "state": "making"\|"ready"\|"failed", "level", "entries", "bytes" }` | `not_found` |
+| `GET /api/v1/diagnostics/exports/{id}/file` | | The file of `spec/diagnostics.md` 12.3, `application/gzip`, `Content-Disposition: attachment`, `Cache-Control: no-store`. Built and kept **in memory only**, never on disk (`spec/diagnostics.md` 12.4); kept for 10 minutes after it is ready or until downloaded once, whichever is first, then wiped; a lock or stop wipes it | `not_found` |
+| `POST /api/v1/diagnostics/erase` | `{ "request_id", "confirm": "erase_diagnostics" }`, fresh sign-in | `{ "segments_deleted", "bytes_freed" }`. Deletes every closed segment and starts a new one if the mode is on. The interface says that copies of the device's files made elsewhere stay readable with the passphrase or the words | `fresh_sign_in_needed`, `confirm_mismatch` |
+
+- The command line has the same calls (`gazpacho diag …`, `spec/diagnostics.md` 3.3).
+- No call sends a trace or an export anywhere; there is no upload call, now or reserved.
+- The API server's own request entries (`api.request`) never hold a body, a header value or a query value (`spec/diagnostics.md` 5.9).
 
 ---
 
