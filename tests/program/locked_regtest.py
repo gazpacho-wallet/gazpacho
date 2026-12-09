@@ -26,11 +26,16 @@ design 2's tree (SL2-B9) a channel has no other path onto a chain.
      The host's revoked commitment 0 is mined. The watcher answers with the
      penalty; nothing reaches the node.
   4. The server is back; one more block: the watcher sends the penalty
-     again (exit.md 5.4, M-2) and the node takes it.
-  5. Mined: the penalty is confirmed, spending the revoked commitment's
-     to_local; the member's payout script is credited in - fee, to the sat;
-     the watcher sees its outpoint spent by the penalty and stops sending.
-  6. The member unlocks: its node records the watcher's claim in the
+     again (exit.md 5.4, M-2) and the node takes it. The watcher sees it in
+     the mempool and does not take that as confirmed.
+  5. The node restarts without its saved mempool, so the penalty is gone;
+     the next block, the watcher sends it again and the node takes it
+     (rev2nd203 M-R2-1).
+  6. Mined: the penalty spends the revoked commitment's to_local; the
+     member's payout script is credited in - fee, to the sat. One block deep
+     it is still sent; buried (3 blocks, B's default) the watcher takes it
+     as confirmed and stops sending.
+  7. The member unlocks: its node records the watcher's claim in the
      journal, written_while_locked, not checked (M-6), watches the
      outpoint, and shows the claim as fact once the chain's report says the
      penalty spent it.
@@ -61,6 +66,7 @@ CH_KEYS, CH_OPEN, CH_FEE = 0x7e90, 0x7e91, 0x7e92
 CHP_FUNDING = 1000500
 CHP_KICK = CHP_FUNDING + 240
 PARENT_FEE = 2000
+BURIAL = 3   # the locked watcher's burial depth (program/lwatch.c LW_BURIAL, B's default)
 P2A = bytes.fromhex(K.P2A)
 OP_RETURN = "6a04677a7037"
 
@@ -335,9 +341,32 @@ def run(exe, work, logs, procs, node, net, shim, coins):
     acc = q2 and lk.wait_for(r"chain-broadcast id=%s outcome=accepted" % q2.group(1), start=mark, timeout=60)
     check(acc is not None, "M-2: the node accepts that second broadcast, the rebroadcast's own")
     check(K.wait_for(lambda: node.in_mempool(ptx), 60), "M-2: ... and this time the node has it")
+    seen = lk.wait_for(r"lwatch-penalty-spend txid=%s spender=%s own=1 confirmations=0 buried=0" % (ptx, ptx),
+                       start=mark, timeout=60)
+    check(seen is not None and lk.count(r"lwatch-penalty-confirmed", start=mark) == 0,
+          "M-R2-1: the watcher sees its penalty in the mempool, and does not take that as confirmed")
 
-    # 5. mined: confirmed, the member paid to the sat
+    # 5. the mempool drops it (the node restarted without its saved mempool): the next block sends it again
+    node.restart("-persistmempool=0")
+    check(not node.in_mempool(ptx) and node.confirmations(ptx) is None,
+          "M-R2-1: the node restarted with -persistmempool=0: the penalty is in no mempool and no block")
+    mark = lk.mark()
     net.mine(1)
+    rb = lk.wait_for(r"lwatch-penalty-rebroadcast txid=%s tip=(\d+) sent=1" % ptx, start=mark, timeout=60)
+    q3 = lk.find(r"broadcast-queued id=(\d+) txid=%s" % ptx, start=mark)[1] if rb else None
+    acc = q3 and lk.wait_for(r"chain-broadcast id=%s outcome=accepted" % q3.group(1), start=mark, timeout=60)
+    check(rb is not None and acc is not None,
+          "M-R2-1: once dropped, the penalty is sent again at the next block and the node accepts it")
+    check(K.wait_for(lambda: node.in_mempool(ptx), 60), "M-R2-1: ... it is back in the mempool")
+
+    # 6. mined, then buried: confirmed, the member paid to the sat
+    mark = lk.mark()
+    net.mine(1)
+    check(lk.wait_for(r"lwatch-penalty-spend txid=%s spender=%s own=1 confirmations=1 buried=0" % (ptx, ptx),
+                      start=mark, timeout=60) is not None,
+          "M-R2-1: one block deep it is still pending (a reorganisation may undo it)")
+    rb1 = lk.wait_for(r"lwatch-penalty-rebroadcast txid=%s" % ptx, start=mark, timeout=30)
+    check(rb1 is not None, "M-R2-1: ... and still sent at that block")
     tx = node.rpc("getrawtransaction", ptx, True)
     vin, vout_v, fee = int(pen.group(4)), int(pen.group(5)), int(pen.group(6))
     spent_v = c0tx["outs"][int(pen.group(3))][0]
@@ -348,17 +377,22 @@ def run(exe, work, logs, procs, node, net, shim, coins):
     outs = [(int(round(o["value"] * 1e8)), o["scriptPubKey"]["hex"]) for o in tx["vout"]]
     check(outs == [(vout_v, mkf["payout"])] and vout_v == vin - fee and vout_v > 0,
           "the member's payout script is credited %d sat = %d - fee %d, and nothing else is paid" % (vout_v, vin, fee))
-    check(lk.wait_for(r"lwatch-penalty-confirmed txid=%s spender=%s" % (ptx, ptx), start=mark, timeout=60) is not None,
-          "the watcher sees its penalty spend the outpoint: nothing more to send")
+    net.mine(BURIAL - 1)
+    check(node.confirmations(ptx) == BURIAL, "the penalty is %d blocks deep" % BURIAL)
+    check(lk.wait_for(r"lwatch-penalty-confirmed txid=%s spender=%s confirmations=%d" % (ptx, ptx, BURIAL),
+                      start=mark, timeout=60) is not None,
+          "buried %d deep: the watcher takes it as confirmed, nothing more to send" % BURIAL)
+    time.sleep(1.0)
     mark = lk.mark()
     net.mine(1)
     time.sleep(2.0)
-    check(lk.count(r"lwatch-penalty-rebroadcast", start=mark) == 0, "no rebroadcast once confirmed")
-    claim = lk.wait_for(r"lwatch-claim written=1 txid=%s" % ptx, timeout=5)
-    check(claim is not None, "the watcher's log holds the claim, written while locked")
+    check(lk.count(r"lwatch-penalty-rebroadcast", start=mark) == 0, "no rebroadcast once buried")
+    claims = lk.count(r"lwatch-claim written=1 txid=%s" % ptx)
+    check(claims == 1, "the watcher's log holds the claim once, written while locked (%d)" % claims)
     lk.stop()
+    check(lk.find(r"lwatch stopped channels=1 pending=0 ")[1] is not None, "the watcher stops with nothing pending")
 
-    # 6. unlocked: the claim in the journal, then a fact by the chain's report
+    # 7. unlocked: the claim in the journal, then a fact by the chain's report
     un = member()
     rec = un.wait_for(r"node-log chan-lwclaim-recorded channel=%s n=0 penalty=%s written_while_locked=1 "
                       r"chain_checked=0 shown=reported_while_locked_not_checked" % (chan, ptx), timeout=60)

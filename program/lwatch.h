@@ -41,7 +41,7 @@ typedef struct {
     uint32_t tip;
     int no_chain;                  /* no chain port: nobody can watch (reason no_chain); a test build still
                                     * takes its injected reports, and sends nothing */
-    uint32_t n_pending;            /* penalties sent and not yet seen spending their outpoint (M-2) */
+    uint32_t n_pending;            /* penalties ever made pending (M-2); the stop line counts those not yet buried */
     uint64_t rebroadcasts;
     char in[8192];
     size_t in_len;
@@ -55,10 +55,13 @@ typedef struct {
  *
  * exit.md 5.4 (rev2nd203 M-2): every penalty sent is kept pending and the
  * outpoint it spends is watched; at every new tip each pending penalty is
- * sent again, until the chain shows that outpoint spent (by the penalty: it
- * confirmed; by anything else: nothing more to send). A chain server down
- * at the breach, or a broadcast the worker gave up on, is sent again at the
- * next block. */
+ * sent again, until the chain shows that outpoint spent by a transaction
+ * buried LW_BURIAL (3, B's default) blocks deep (by the penalty: it
+ * confirmed; by anything else: nothing more to send). A spend seen only in a
+ * mempool, or fewer blocks deep, keeps it pending (rev2nd203 M-R2-1): a
+ * mempool may drop it, a reorganisation may undo it. A chain server down at
+ * the breach, or a broadcast the worker gave up on, is sent again at the
+ * next block. The same breach reported again is not answered twice. */
 int gzp_lwatch_start(gzp_lwatch_t *w, gzp_pfile_t *pf, gzp_chain_t *chain, int test_commands);
 /* Its descriptors for the locked wait's poll (the chain's, and standard
  * input in a test build with test commands), and how soon to come back. */

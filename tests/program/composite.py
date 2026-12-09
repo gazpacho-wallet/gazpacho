@@ -86,6 +86,7 @@ SLOT_OPEN, SLOT_CLOSE, SLOT_SEAT = 0x7e80, 0x7e81, 0x7e82
 CH_KEYS, CH_OPEN, CH_FEE, CH_STATUS = 0x7e90, 0x7e91, 0x7e92, 0x7e93
 CH_PENALTY_RATE = 10000   # sat/kvB, the channel part's penalty_rate (core/node/chanpart.c)
 TE_WATCH_LIMIT = 16
+BURIAL = 3   # the locked watcher's burial depth: B's default (program/lwatch.c LW_BURIAL)
 
 
 def results_since(p, mark):
@@ -404,9 +405,10 @@ def locked_cases(exe, work, start_member, chan, funding, revoked, latest, mk, fi
     check(os.path.exists(pfile) and os.path.getsize(pfile) > 57 + 69,
           "15: the unlocked member wrote its penalty file (one entry for the revoked commitment 0)")
 
-    def spend(p, outpoint, vout, spender):
+    def spend(p, outpoint, vout, spender, conf=None):
         mark = p.mark()
-        p.send("chain-spend %s %d %s" % (internal(outpoint), vout, internal(spender)))
+        p.send("chain-spend %s %d %s%s" % (internal(outpoint), vout, internal(spender),
+                                           "" if conf is None else " %d" % conf))
         p.wait_for(r"lwatch-test-chain-spend vout=%d" % vout, start=mark, timeout=10)
         time.sleep(0.3)
         return mark
@@ -461,16 +463,48 @@ def locked_cases(exe, work, start_member, chan, funding, revoked, latest, mk, fi
         lk.send("tip 900001")
         time.sleep(0.5)
         check(lk.count(r"lwatch-penalty-rebroadcast", start=mark) == 0, "15: M-2: the same tip again: nothing more")
-        mark = spend(lk, revoked, int(pen.group(3)), "ef" * 32)
-        check(lk.wait_for(r"lwatch-penalty-outpoint-taken txid=%s spender=%s" % (pen.group(1), "ef" * 32), start=mark,
-                          timeout=10) is not None,
-              "15: M-2: its outpoint spent by another transaction: reported, nothing left to send")
+        # rev2nd203 M-R2-1: the same breach reported again (the mempool, then a block): no second
+        # penalty, no second claim; sending again is the tips' job
+        mark = spend(lk, funding, 0, revoked, 1)
+        check(lk.count(r"lwatch-penalty target=", start=mark) == 0 and lk.count(r"lwatch-claim ", start=mark) == 0 and
+              lk.count(r"test-broadcast-raw", start=mark) == 0,
+              "15: M-R2-1: the breach reported again: no second penalty and no second claim")
+        # M-R2-1: seen in a mempool (0 confirmations), then in one block: not yet buried, so a
+        # mempool that drops it or a reorganisation that undoes it is answered at the next block
+        for conf, tip in ((0, 900002), (1, 900003), (BURIAL - 1, 900004)):
+            mark = spend(lk, revoked, int(pen.group(3)), pen.group(1), conf)
+            check(lk.wait_for(r"lwatch-penalty-spend txid=%s spender=%s own=1 confirmations=%d buried=0" %
+                              (pen.group(1), pen.group(1), conf), start=mark, timeout=10) is not None and
+                  lk.count(r"lwatch-penalty-confirmed", start=mark) == 0,
+                  "15: M-R2-1: the penalty spending its outpoint with %d confirmation(s) is not yet confirmed" % conf)
+            mark = lk.mark()
+            lk.send("tip %d" % tip)
+            rb = lk.wait_for(r"lwatch-penalty-rebroadcast txid=(\w+) tip=%d sent=(\d)" % tip, start=mark, timeout=10)
+            check(rb is not None and rb.group(1) == pen.group(1),
+                  "15: M-R2-1: a penalty seen with %d confirmation(s) is still sent at the next block, until it is "
+                  "buried (%s)" % (conf, (rb.groups() if rb else None),))
+        # another transaction in a mempool takes the outpoint: still sent (it may be evicted, or replaced)
+        mark = spend(lk, revoked, int(pen.group(3)), "ef" * 32, 0)
+        check(lk.wait_for(r"lwatch-penalty-spend txid=%s spender=%s own=0 confirmations=0 buried=0" %
+                          (pen.group(1), "ef" * 32), start=mark, timeout=10) is not None and
+              lk.count(r"lwatch-penalty-outpoint-taken", start=mark) == 0,
+              "15: M-R2-1: another unconfirmed spender is not the end")
         mark = lk.mark()
-        lk.send("tip 900002")
-        lk.wait_for(r"lwatch-test-tip height=900002", start=mark, timeout=5)
+        lk.send("tip 900005")
+        check(lk.wait_for(r"lwatch-penalty-rebroadcast txid=%s tip=900005" % pen.group(1), start=mark, timeout=10)
+              is not None, "15: M-R2-1: ... the penalty is still sent at the next block")
+        mark = spend(lk, revoked, int(pen.group(3)), "ef" * 32, BURIAL)
+        check(lk.wait_for(r"lwatch-penalty-outpoint-taken txid=%s spender=%s confirmations=%d" %
+                          (pen.group(1), "ef" * 32, BURIAL), start=mark, timeout=10) is not None,
+              "15: M-2: its outpoint spent by another transaction, buried: reported, nothing left to send")
+        mark = lk.mark()
+        lk.send("tip 900006")
+        lk.wait_for(r"lwatch-test-tip height=900006", start=mark, timeout=5)
         time.sleep(0.3)
         check(lk.count(r"lwatch-penalty-rebroadcast", start=mark) == 0, "15: M-2: and no rebroadcast after it")
     lk.stop()
+    check(lk.find(r"lwatch stopped channels=1 pending=0 rebroadcasts=5")[1] is not None,
+          "15: the watcher stops with nothing pending, after five sends again")
 
     # 15b. The loss with the watcher off: no key store, nobody watches -------
     off = start_member("member-ch-locked-off", locked=True, store=False)

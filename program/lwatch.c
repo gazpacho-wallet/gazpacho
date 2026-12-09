@@ -18,8 +18,12 @@
 /* Large: one set per process, the locked watcher's. */
 static gz_chw_file_t FILES[GZP_LW_MAX_CH];
 
-/* The penalties sent and not yet seen confirmed (M-2): each is sent again
- * at every new tip until the outpoint it spends is spent. */
+/* The penalties sent and not yet seen buried (M-2, rev2nd203 M-R2-1): each
+ * is sent again at every new tip until the outpoint it spends is spent by a
+ * transaction LW_BURIAL blocks deep. A spend seen in a mempool, or in fewer
+ * blocks, is not the end: a mempool may drop it and a reorganisation may undo
+ * it, and the chain port does not tell the watcher when a spend goes away. */
+#define LW_BURIAL 3u   /* B's default (gz_node_config_t.funding_burial); no option sets B today */
 #define LW_MAX_PENDING (GZP_LW_MAX_CH * 2u * GZ_CH_MAX_PENALTY)
 static struct {
     uint32_t ch, pen;
@@ -27,6 +31,21 @@ static struct {
     uint32_t prev_vout;
     int done;
 } PENDING[LW_MAX_PENDING];
+
+static int is_pending(const gzp_lwatch_t *w, const uint8_t txid[32])
+{
+    uint32_t i;
+    for (i = 0; i < w->n_pending; i++)
+        if (!memcmp(PENDING[i].txid, txid, 32)) return 1;
+    return 0;
+}
+
+static uint32_t still_pending(const gzp_lwatch_t *w)
+{
+    uint32_t i, n = 0;
+    for (i = 0; i < w->n_pending; i++) n += !PENDING[i].done;
+    return n;
+}
 
 static void hex_rev(const uint8_t txid[32], char out[65])
 {
@@ -116,7 +135,7 @@ int gzp_lwatch_start(gzp_lwatch_t *w, gzp_pfile_t *pf, gzp_chain_t *chain, int t
 void gzp_lwatch_stop(gzp_lwatch_t *w)
 {
     if (w->running)
-        gzp_log("lwatch stopped channels=%u pending=%u rebroadcasts=%llu", (unsigned)w->n_ch, (unsigned)w->n_pending,
+        gzp_log("lwatch stopped channels=%u pending=%u rebroadcasts=%llu", (unsigned)w->n_ch, (unsigned)still_pending(w),
                 (unsigned long long)w->rebroadcasts);
     memset(FILES, 0, sizeof FILES);
     memset(PENDING, 0, sizeof PENDING);
@@ -145,10 +164,8 @@ static int send_pen(gzp_lwatch_t *w, const gz_ch_penalty_signed_t *p)
 
 static void pend(gzp_lwatch_t *w, uint32_t ch, uint32_t pen, const gz_ch_penalty_signed_t *p)
 {
-    uint32_t i;
     char a[65];
-    for (i = 0; i < w->n_pending; i++)
-        if (!memcmp(PENDING[i].txid, p->txid, 32)) return;   /* already pending */
+    if (is_pending(w, p->txid)) return;
     if (w->n_pending == LW_MAX_PENDING) {
         gzp_log("lwatch-pending-full");
         return;
@@ -163,7 +180,8 @@ static void pend(gzp_lwatch_t *w, uint32_t ch, uint32_t pen, const gz_ch_penalty
     if (w->no_chain) return;
     gzp_hex(p->prev_txid, 32, a);
     gzp_log("lwatch-watch-outpoint txid=%s vout=%u", a, (unsigned)p->prev_vout);
-    if (gzp_chain_watch_outpoint(w->chain, p->prev_txid, p->prev_vout, 1, 0) != 0)
+    /* watched to LW_BURIAL: its spend is reported at each depth up to buried */
+    if (gzp_chain_watch_outpoint(w->chain, p->prev_txid, p->prev_vout, LW_BURIAL, 0) != 0)
         gzp_log("lwatch-watch-refused txid=%s vout=%u", a, (unsigned)p->prev_vout);
 }
 
@@ -184,21 +202,29 @@ static void resend_all(gzp_lwatch_t *w)
     }
 }
 
-/* The outpoint a pending penalty spends is spent: by it (confirmed), or
- * by something else (nothing left to send). */
+/* The outpoint a pending penalty spends is spent. Buried (LW_BURIAL deep):
+ * by the penalty, confirmed; by anything else, nothing left to send. Not
+ * yet buried (in a mempool, or fewer blocks): only reported, and the
+ * penalty stays pending, sent again at every new tip (rev2nd203 M-R2-1). */
 static void pending_spent(gzp_lwatch_t *w, const gz_chain_event_t *ce)
 {
     uint32_t i;
     for (i = 0; i < w->n_pending; i++) {
         char a[65], b[65];
+        int own;
         if (PENDING[i].done || memcmp(PENDING[i].prev_txid, ce->outpoint.txid, 32) != 0 ||
             PENDING[i].prev_vout != ce->outpoint.vout)
             continue;
-        PENDING[i].done = 1;
+        own = memcmp(PENDING[i].txid, ce->txid, 32) == 0;
         hex_rev(PENDING[i].txid, a);
         hex_rev(ce->txid, b);
-        gzp_log("lwatch-penalty-%s txid=%s spender=%s confirmations=%u",
-                memcmp(PENDING[i].txid, ce->txid, 32) == 0 ? "confirmed" : "outpoint-taken", a, b,
+        if (ce->confirmations < LW_BURIAL) {
+            gzp_log("lwatch-penalty-spend txid=%s spender=%s own=%d confirmations=%u buried=0", a, b, own,
+                    (unsigned)ce->confirmations);
+            continue;
+        }
+        PENDING[i].done = 1;
+        gzp_log("lwatch-penalty-%s txid=%s spender=%s confirmations=%u", own ? "confirmed" : "outpoint-taken", a, b,
                 (unsigned)ce->confirmations);
     }
 }
@@ -224,7 +250,11 @@ static void act_on(gzp_lwatch_t *w, uint32_t fi, const gz_chain_event_t *ce)
         if (x->kind == GZ_CHW_ACT_BROADCAST) {
             const gz_ch_penalty_signed_t *p = &f->pen[x->pen];
             gz_chpf_claim_t c;
-            int sent = send_pen(w, p);
+            int sent;
+            /* the same spend reported again (a mempool, then each block): already answered;
+             * sending again is resend_all's (rev2nd203 M-R2-1) */
+            if (is_pending(w, p->txid)) continue;
+            sent = send_pen(w, p);
             hex_rev(p->txid, a);
             hex_rev(p->prev_txid, b);
             gzp_log("lwatch-penalty target=%u txid=%s spends=%s:%u in=%llu out=%llu fee=%llu sent=%d", p->target, a, b,
@@ -291,21 +321,22 @@ size_t gzp_lwatch_pollfds(gzp_lwatch_t *w, struct pollfd *fds, size_t cap, int *
 }
 
 #ifdef GZP_TEST_BUILD
-/* Test build: "chain-spend OUTPOINT_TXID VOUT SPENDER_TXID" and "tip H", as
- * the executor's test commands give them (display order). */
+/* Test build: "chain-spend OUTPOINT_TXID VOUT SPENDER_TXID [CONFIRMATIONS]"
+ * and "tip H", as the executor's test commands give them (display order). */
 static void test_line(gzp_lwatch_t *w, char *line)
 {
     gz_event_t ev;
     char *sv = NULL, *word = strtok_r(line, " ", &sv), *a1 = strtok_r(NULL, " ", &sv), *a2 = strtok_r(NULL, " ", &sv),
-         *a3 = strtok_r(NULL, " ", &sv);
+         *a3 = strtok_r(NULL, " ", &sv), *a4 = strtok_r(NULL, " ", &sv);
     memset(&ev, 0, sizeof ev);
     ev.kind = GZ_EVENT_CHAIN;
     if (word && !strcmp(word, "chain-spend") && a1 && a2 && a3 && strlen(a1) == 64 && strlen(a3) == 64 &&
         gzp_unhex(a1, 64, ev.u.chain.outpoint.txid, 32) && gzp_unhex(a3, 64, ev.u.chain.txid, 32)) {
         ev.u.chain.kind = GZ_CHAIN_OUTPOINT_SPENT;
         ev.u.chain.outpoint.vout = (uint32_t)strtoul(a2, NULL, 10);
-        ev.u.chain.confirmations = 1;
-        gzp_log("lwatch-test-chain-spend vout=%u", ev.u.chain.outpoint.vout);
+        ev.u.chain.confirmations = a4 ? (uint32_t)strtoul(a4, NULL, 10) : 1;
+        gzp_log("lwatch-test-chain-spend vout=%u confirmations=%u", ev.u.chain.outpoint.vout,
+                ev.u.chain.confirmations);
         on_event(w, &ev);
     } else if (word && !strcmp(word, "tip") && a1) {
         ev.u.chain.kind = GZ_CHAIN_NEW_TIP;

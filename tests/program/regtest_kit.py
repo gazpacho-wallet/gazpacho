@@ -113,6 +113,11 @@ class Node:
         if maxmempool is not None:
             a += ["-maxmempool=%d" % maxmempool]
         a += list(extra) + ["-printtoconsole=0", "-daemon=0"]
+        self.args = a
+        self._launch(a)
+
+    def _launch(self, a):
+        name = self.name
         self.proc = subprocess.Popen(a, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         for _ in range(240):
             if self.proc.poll() is not None:
@@ -126,6 +131,13 @@ class Node:
             raise SystemExit("bitcoind %s did not start" % name)
         self.version = self.rpc("getnetworkinfo")["version"]
         self.wallets = set()
+
+    def restart(self, *extra):
+        """Stops the node and starts it again on the same folder and ports, with `extra`
+        options for this start (-persistmempool=0: its mempool is not read back, every
+        unconfirmed transaction is dropped). Wallets are loaded again when next used."""
+        self.stop()
+        self._launch(self.args + list(extra))
 
     # -- calls ---------------------------------------------------------------
     def rpc(self, method, *params, wallet=None, **named):
