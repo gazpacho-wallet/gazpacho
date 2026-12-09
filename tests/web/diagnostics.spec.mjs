@@ -128,7 +128,7 @@ test('diagnostics: the filters, a chain followed, an export made and saved once'
   await expect(page.locator('#diag-export')).toContainText('anyone who gets this file can read it');
   await page.locator('#diag-export-make').click();
   await expect(page.locator('#diag-export-ready')).toContainText('Entries2');
-  expect(posts).toEqual([{ level: 'redacted', from: fromS, to: toS, filters: { component: 'engine' } }]);
+  expect(posts).toEqual([{ level: 'redacted', from: fromS, to: toS, filters: { component: 'engine', factory: 'fac_7', lobby: '3' } }]);
   const dl = page.waitForEvent('download');
   await page.locator('#diag-export-save').click();
   const d = await dl;

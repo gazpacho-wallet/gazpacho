@@ -175,7 +175,12 @@
       var full = lvl.value === "full", body = { level: full ? "full" : "redacted" };
       if (seconds(view.from) !== null) body.from = seconds(view.from);
       if (seconds(view.to) !== null) body.to = seconds(view.to);
-      if (view.component) body.filters = { component: view.component };
+      /* 20.5: the record's filters, the ids as typed (the program checks them) */
+      var f = {};
+      if (view.component) f.component = view.component;
+      if (view.factory) f.factory = view.factory;
+      if (view.lobby) f.lobby = view.lobby;
+      if (Object.keys(f).length) body.filters = f;
       if (full) body.confirm_level = "full";
       u.clear(out);
       ui.run(make, msg, function () {
