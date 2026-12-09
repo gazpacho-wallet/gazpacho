@@ -24,7 +24,7 @@ enum {
     T_SCOPE = 2, T_TXID = 4, T_STATE = 6, T_HEIGHT = 8, T_DEADLINE = 10,
     T_FTX = 12, T_VOUT = 14, T_AMOUNT = 16, T_SCRIPT = 18, T_ACK_TIP = 20, T_END = 22, T_DEPTH = 24,
     T_WHOLE = 26, T_EXIT = 28, T_DBLOCKS = 30, T_SB = 32, T_SB_FEE = 34, T_SB_ESC = 36, T_SB_INDEX = 38,
-    T_TREE = 40
+    T_TREE = 40, T_PROFILE = 42
 };
 
 void gz_fund_config_default(gz_fund_config_t *cfg, int host)
@@ -641,6 +641,7 @@ static size_t enc_status(const gz_fund_factory_t *x, int state, uint32_t height,
         put(&e, T_EXIT, ex, 16);
         put_u32(&e, T_DBLOCKS, x->deadline_blocks);
         if (x->has_tree) put(&e, T_TREE, x->tree_digest, 32);
+        if (x->profile) put_u8(&e, T_PROFILE, x->profile);
     }
     if (x->sb_len && state == GZ_FUND_ST_ABANDONED) {
         put(&e, T_SB, x->sb, x->sb_len);
@@ -663,16 +664,38 @@ static gz_status_t save(gz_action_list_t *out, const gz_record_t *recs, size_t n
     return add(out, &a);
 }
 
+/* The builder pin tree_profile names: the import's commit (core/superscalar/IMPORT.md). */
+static const uint8_t BUILDER_PIN[20] = { 0x50, 0xf7, 0xfa, 0x13, 0x8b, 0x43, 0x7a, 0xf9, 0xb7, 0xa1,
+                                         0x0a, 0xca, 0xe8, 0xcd, 0x65, 0x98, 0x63, 0x56, 0x81, 0x0f };
+
 static gz_status_t save_status(gz_fund_t *f, gz_fund_factory_t *x, int state, int first, gz_action_list_t *out)
 {
-    gz_record_t r;
+    gz_record_t r[2];
     gz_status_t st;
     size_t n = enc_status(x, state, f->tip, first, f->scratch, sizeof f->scratch, &st);
     if (st != GZ_OK) return st;
-    r.type = GZ_FUND_REC_STATUS;
-    r.bytes.data = f->scratch;
-    r.bytes.len = n;
-    return save(out, &r, 1);
+    r[0].type = GZ_FUND_REC_STATUS;
+    r[0].bytes.data = f->scratch;
+    r[0].bytes.len = n;
+    /* C4: a member's factory going live carries its tree_profile in the same batch (journal.md 9). */
+    if (!f->cfg.host && x->profile && (state == GZ_FUND_ST_LIVE || state == GZ_FUND_ST_LIVE_LATE)) {
+        enc_t e = { f->scratch + n, sizeof f->scratch - n, 0, GZ_OK };
+        uint8_t op[36];
+        memcpy(op, x->funding.txid, 32);
+        gz_put_u32(op + 32, x->funding.vout);
+        put(&e, 2, x->scope, 32);
+        put(&e, 4, op, 36);
+        put_u8(&e, 6, x->profile);
+        put(&e, 8, BUILDER_PIN, 20);
+        put_u32(&e, 10, GZ_FUND_BUILDER_VERSION);
+        put_u32(&e, 12, f->tip);
+        if (e.st != GZ_OK) return e.st;
+        r[1].type = GZ_FUND_REC_PROFILE;
+        r[1].bytes.data = f->scratch + n;
+        r[1].bytes.len = e.at;
+        return save(out, r, 2);
+    }
+    return save(out, r, 1);
 }
 
 /* ---- the funding transaction ------------------------------------------- */
@@ -1101,6 +1124,8 @@ static gz_status_t gz_fund_member_acked_in(gz_fund_t *f, const gz_fund_acked_in_
     x->deadline = in->ack_tip + in->deadline_blocks;
     x->has_tree = in->has_tree ? 1 : 0;
     if (x->has_tree) memcpy(x->tree_digest, in->tree_digest, 32);
+    if (in->profile > 2) return GZ_ERR_ARGUMENT;
+    x->profile = in->profile;
     if (!member_tx_ok(x)) return GZ_ERR_ARGUMENT;   /* the signing engine checked all this (C1) */
     if (promote) f->pending[promote - 1].used = 0;                                    /* RULE:PENDING_TAKES_PLACE */
     if ((st = save_status(f, x, GZ_FUND_ST_ACKED, 1, out)) != GZ_OK) return st;
@@ -1183,7 +1208,7 @@ static const uint8_t plan_fields[] = { P_SCOPE, P_CHECK, P_ATTEMPT, P_MODE, P_FE
 static const uint8_t signed_fields[] = { S1_SCOPE, S1_TXID, S1_TX };
 static const uint8_t status_fields[] = { T_SCOPE, T_TXID, T_STATE, T_HEIGHT, T_DEADLINE, T_FTX, T_VOUT,
                                          T_AMOUNT, T_SCRIPT, T_ACK_TIP, T_END, T_DEPTH, T_WHOLE, T_EXIT,
-                                         T_DBLOCKS, T_SB, T_SB_FEE, T_SB_ESC, T_SB_INDEX, T_TREE };
+                                         T_DBLOCKS, T_SB, T_SB_FEE, T_SB_ESC, T_SB_INDEX, T_TREE, T_PROFILE };
 
 static gz_status_t load_plan(gz_fund_t *f, gz_bytes_t s)
 {
@@ -1337,6 +1362,12 @@ static gz_status_t load_status(gz_fund_t *f, gz_bytes_t s)
         tmpp->deadline = gz_get_u32(dl.data);
         tmpp->has_tree = 1;
         memcpy(tmpp->tree_digest, tr.data, 32);
+        {   /* C4: the profile derived at the ack, 1 or 2 when given */
+            gz_bytes_t pf;
+            int rp = gz_rec_find(s, T_PROFILE, &pf);
+            if (rp < 0 || (rp == 1 && (pf.len != 1 || pf.data[0] < 1 || pf.data[0] > 2))) return GZ_ERR_CORRUPT;
+            tmpp->profile = rp == 1 ? pf.data[0] : 0;
+        }
         if (wh.data[0] > 1 || tmpp->deadline != tmpp->ack_tip + tmpp->deadline_blocks || !member_tx_ok(tmpp))
             return GZ_ERR_CORRUPT;
         /* Saved again once a place was freed for it while it waited past the table (gz_fund_member_acked): it takes
@@ -1369,6 +1400,7 @@ static gz_status_t load_status(gz_fund_t *f, gz_bytes_t s)
     }
     /* Field 40 (the tree digest acked) belongs to a member's first status only (save_status). */
     if (gz_rec_find(s, T_TREE, &v) != 0) return GZ_ERR_CORRUPT;                        /* RULE:TREE_FIRST_ONLY */
+    if (gz_rec_find(s, T_PROFILE, &v) != 0) return GZ_ERR_CORRUPT;                     /* and the profile with it */
     /* A drop, whatever the table holds of it now: remembered for good (round 5, rulings 46 and 48). */
     if (!f->cfg.host && state == GZ_FUND_ST_DROPPED) note_drop(f, sc.data);              /* RULE:DROP_REMEMBERED_LOAD */
     x = find_txid(f, sc.data, id.data);
@@ -1418,6 +1450,21 @@ static gz_status_t load_status(gz_fund_t *f, gz_bytes_t s)
     return GZ_OK;
 }
 
+/* tree_profile (C4): a member's, every field as save_status writes it; the
+ * profile 1 or 2, the pin a known one. Memory keeps nothing of it: the gate
+ * derives the profile again from the held set at every call (safety-rule.md 12). */
+static gz_status_t load_profile(gz_fund_t *f, gz_bytes_t s)
+{
+    static const uint8_t allowed[] = { 2, 4, 6, 8, 10, 12 };
+    gz_bytes_t sc, op, pr, pin, ver, tip;
+    if (f->cfg.host || !fields_ok(s, allowed, sizeof allowed) || !field(s, 2, 32, 0, &sc) || !field(s, 4, 36, 0, &op)
+        || !field(s, 6, 1, 0, &pr) || !field(s, 8, 20, 0, &pin) || !field(s, 10, 4, 0, &ver) || !field(s, 12, 4, 0, &tip))
+        return GZ_ERR_CORRUPT;
+    if (pr.data[0] < 1 || pr.data[0] > 2 || memcmp(pin.data, BUILDER_PIN, 20) != 0 || gz_get_u32(ver.data) == 0)
+        return GZ_ERR_CORRUPT;
+    return GZ_OK;
+}
+
 gz_status_t gz_fund_load(void *e, const gz_record_t *rec, gz_batch_id_t at)
 {
     gz_fund_t *f = (gz_fund_t *)e;
@@ -1427,6 +1474,7 @@ gz_status_t gz_fund_load(void *e, const gz_record_t *rec, gz_batch_id_t at)
     case GZ_FUND_REC_PLAN: return load_plan(f, rec->bytes);
     case GZ_FUND_REC_SIGNED: return load_signed(f, rec->bytes);
     case GZ_FUND_REC_STATUS: return load_status(f, rec->bytes);
+    case GZ_FUND_REC_PROFILE: return load_profile(f, rec->bytes);
     default: return GZ_ERR_CORRUPT;   /* every type of the area is even: must be understood */
     }
 }

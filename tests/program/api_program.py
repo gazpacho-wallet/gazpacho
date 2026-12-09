@@ -438,6 +438,18 @@ def main():
         check(st == 200 and l and l.get("items") == [], "lobbies: an empty list before any query", l)
         st, l = p.call("GET", "/lobbies/lob_nothing")
         check(st == 404, "a lobby the view does not hold: 404", l)
+        # leaving alone (16.3): a factory the view does not hold is 404; the
+        # confirm echoes its preview, so preview_id and the amount are required
+        # (400 missing_field, before the passphrase is looked at)
+        st, e = p.call("POST", "/factories/fac_nothing/leave-alone/preview", {})
+        check(st == 404, "leave-alone preview of a factory the view does not hold: 404", (st, e))
+        full = {"request_id": "leave_request_00000001", "preview_id": "00" * 16, "confirm": "leave_alone",
+                "confirm_amount_sat_estimate": 0, "passphrase": PASS}
+        for k in ("preview_id", "confirm_amount_sat_estimate"):
+            body = dict((a, b) for a, b in full.items() if a != k)
+            st, e = p.call("POST", "/factories/fac_nothing/leave-alone", body)
+            check(st == 400 and e and e.get("code") == "missing_field" and e.get("field") == "/" + k,
+                  "leave-alone without %s: 400 missing_field" % k, (st, e))
         st, e = p.call("POST", "/discovery/query", {"host": "not a host"})
         check(st == 400 and e and e.get("code") == "bad_host_address", "a host address that is not one: 400", e)
         # a deadline is the person's and in the future (15.1): none, or one past, is a problem of

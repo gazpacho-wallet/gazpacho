@@ -852,7 +852,7 @@ static void reset_chain(void)
 
 static void reset_engine(void)
 {
-    gz_xe_port_t port = { fake_sweep, port_rate, NULL };
+    gz_xe_port_t port = { fake_sweep, port_rate, NULL, NULL };
     NJ = 0; JUSED = 0; NPEND = 0; NBC = 0; NLOG = 0; NW = 0; NCALL = 0; NRES = 0; NPKG = 0; NPLAIN = 0;
     DIGEST = 14695981039346656037ull;
     DROP_BCAST = 0; MODE = 0; VERIFY_OK = 1; WALLET_RATE = 0; SWEEP_V = 3; N_SWEEP_TXID = 0;
@@ -879,7 +879,7 @@ static void begin(uint8_t why)
 static uint8_t FIRST_TXID[32];
 static void restart(gz_action_kind_t first[2])
 {
-    gz_xe_port_t port = { fake_sweep, port_rate, NULL };
+    gz_xe_port_t port = { fake_sweep, port_rate, NULL, NULL };
     int more = 1;
     DROP_BCAST = 0;
     NW = 0;
@@ -1181,7 +1181,7 @@ static void test_plans(void)
         /* A plan after the start is a corrupt journal; so is a host plan
          * without its owed list (M3). */
         {
-            gz_xe_port_t port = { fake_sweep, port_rate, NULL };
+            gz_xe_port_t port = { fake_sweep, port_rate, NULL, NULL };
             gz_record_t r;
             gz_batch_id_t at = { 1, 1 };
             size_t plan_at = 0;
@@ -1220,7 +1220,7 @@ static void test_plans(void)
     /* Records that are not ones: a corrupt journal; a spend_seen the plan
      * does not name: ignored (L3). */
     {
-        gz_xe_port_t port = { fake_sweep, port_rate, NULL };
+        gz_xe_port_t port = { fake_sweep, port_rate, NULL, NULL };
         static const uint8_t junk[] = { 0x00, 0x20, 0x01 };
         gz_record_t r = { GZ_XE_REC_PLAN, { junk, sizeof junk } };
         gz_batch_id_t at = { 1, 1 };
@@ -1601,9 +1601,17 @@ static void test_classes(void)
         chain_mine();
         tip_events();
         begin(GZ_XE_WHY_USER);
-        CHECK(ended(&how) && how == GZ_XE_END_UNEXPLAINED);
+        /* Audit A, M1: an unknown spend marks the member at risk, once, and
+         * the exit goes on rebroadcasting its step: rebroadcasting a double
+         * spend is free and harmless, and wins if the view was wrong. */
+        CHECK(!ended(&how));
         CHECK(journal_class(&o, GZ_XE_S8) && !journal_class(&o, GZ_XE_S2));
-        CHECK(has_log("unexplained_spend"));
+        CHECK(count_log("unexplained_spend") == 1);
+        size_t mark = NBC;
+        block();
+        block();
+        CHECK(count_bcast_after(step_txid(1), mark) >= 2);
+        CHECK(!ended(&how) && count_log("unexplained_spend") == 1);
     }
 
     /* S8 at one confirmation, then gone in a reorganisation: classified, but
@@ -1622,6 +1630,7 @@ static void test_classes(void)
         block();                                                    /* the stranger at 1 confirmation */
         CHECK(journal_class(&o, GZ_XE_S8));
         CHECK(!ended(NULL));
+        CHECK(count_log("unexplained_spend") == 0);                /* no alarm before B (M1) */
         chain_unconfirm(forced);
         tip_events();                                               /* the same height, another block */
         chain_vanish(forced);
@@ -1753,15 +1762,64 @@ static void test_failed(void)
     CHECK(journal_step_count(0, GZ_XE_ST_SENT, jmark) == 0);
     CHECK(journal_count(GZ_XE_REC_STEP) > steps_before);
 
-    /* The funding spent long ago by something else: at risk, the end. */
+    /* The funding spent long ago by something else: at risk, and the exit goes on. */
     fresh_member(4, 2, &m);
     chain_force(&FUND);
     for (int i = 0; i < 3; i++) chain_mine();
     FAIL_OP[N_FAIL_OP++] = FUND;
     tip_events();
     begin(GZ_XE_WHY_USER);
-    CHECK(ended(&how) && how == GZ_XE_END_UNEXPLAINED);
-    CHECK(NBC == 0 && has_log("exit_watch_failed") && has_log("unexplained_spend"));
+    /* M1: the funding has no host path, so its spend is unknown (S8): at
+     * risk, and the root is still sent, every tip. */
+    CHECK(!ended(&how));
+    CHECK(has_log("exit_watch_failed") && count_log("unexplained_spend") == 1);
+    {
+        size_t mark = NBC;
+        block();
+        CHECK(count_bcast_after(step_txid(0), mark) >= 1);
+    }
+
+    /* M1, at or below the timeout (reviews of P4, M1): step 1's input spent
+     * long ago by something other than step 1 (its input watch and step 1's
+     * txid watch both say so, with no height) while the host's timeout leaf
+     * cannot yet have been mined: not the host's sweep. At risk, not ended,
+     * and step 1 is still sent, every tip (it wins if the view was wrong). */
+    fresh_member(4, 2, &m);
+    confirm_prefix(1);
+    {
+        gz_outpoint_t o;
+        input_op(&PLAN, 1, &o);
+        chain_force(&o);
+        for (int i = 0; i < 3; i++) chain_mine();
+        FAIL_OP[N_FAIL_OP++] = o;
+        tip_events();
+        CHECK(PLAN.node[PLAN.step[1].node].cltv != 0 && TIP <= PLAN.node[PLAN.step[1].node].cltv);
+        begin(GZ_XE_WHY_USER);
+        CHECK(!ended(&how));
+        CHECK(has_log("exit_watch_failed") && count_log("unexplained_spend") == 1);
+        size_t mark = NBC;
+        block();
+        block();
+        CHECK(!ended(&how) && count_bcast_after(step_txid(1), mark) >= 2);
+    }
+
+    /* M1, above the timeout: the same answers once the tip has passed step
+     * 1's input's timeout height. The only other spend the member signed for
+     * is the host's timeout leaf, now valid: the host's lawful sweep (S2), the
+     * end, and no alarm. */
+    fresh_member(4, 2, &m);
+    confirm_prefix(1);
+    {
+        gz_outpoint_t o;
+        input_op(&PLAN, 1, &o);
+        chain_force(&o);
+        while (TIP <= PLAN.node[PLAN.step[1].node].cltv + 3) chain_mine();
+        FAIL_OP[N_FAIL_OP++] = o;
+        tip_events();
+        begin(GZ_XE_WHY_USER);
+        CHECK(ended(&how) && how == GZ_XE_END_HOST_TIMEOUT);
+        CHECK(!has_log("unexplained_spend") && first_bcast(step_txid(1)) < 0);
+    }
 
     /* The host: a root output spent long ago by something else is never swept. */
     host_plan(4, NULL);
@@ -2329,7 +2387,7 @@ static int same_batch(size_t a, size_t b)
 typedef struct { uint32_t type; const uint8_t *data; size_t len; gz_batch_id_t at; } lrec_t;
 static gz_status_t load_recs(const lrec_t *r, size_t n)
 {
-    gz_xe_port_t port = { fake_sweep, port_rate, NULL };
+    gz_xe_port_t port = { fake_sweep, port_rate, NULL, NULL };
     CHECK(gz_xe_init(&X, SCOPE, &port) == GZ_OK);
     for (size_t i = 0; i < n; i++) {
         gz_record_t rec;
@@ -3400,12 +3458,14 @@ static int j1_verify(void *ctx, const uint8_t *tx, size_t len, uint64_t amount, 
     return tx[len - 4 - 64] != 0xEE;
 }
 
+static uint32_t D2_RATE;                     /* the tree's fee rate, sat/kvB; 0 the T1 terms' */
 static void build_d2(uint32_t n)
 {
     gz_terms_outer_t t;
     gz_tree_build_in_t in;
     t1_terms(&t);
     t.target = 16;
+    if (D2_RATE) t.tree_feerate = D2_RATE;
     gz_tree_secp_crypto(test_ctx(), &CR);
     test_pub("host", HOSTK);
     for (uint32_t i = 0; i < n; i++) {
@@ -3502,7 +3562,7 @@ static void test_j1_payouts_held(void)
         CHECK(gz_xe_held_encode(&J1H, J1REC, n - 1) == 0);               /* a short buffer */
         /* the exit engine's load leaves it alone (not a record it reads) */
         {
-            gz_xe_port_t port = { fake_sweep, port_rate, NULL };
+            gz_xe_port_t port = { fake_sweep, port_rate, NULL, NULL };
             gz_record_t rec = { GZ_XE_REC_PAYOUTS_HELD, { J1REC, n } };
             CHECK(gz_xe_init(&X, SCOPE, &port) == GZ_OK && gz_xe_load(&X, &rec, (gz_batch_id_t){ 1, 1 }) == GZ_OK && !X.have_plan);
         }
@@ -3619,6 +3679,633 @@ static void test_j1_keep(void)
     CHECK(gz_xe_keep_record(0x00020006u, 0) == 0 && gz_xe_keep_record(GZ_XE_REC_BUNDLE_WRITTEN, 0) == 0);
 }
 
+
+/* ---- W1, W2: the payout procedure (exit.md 6.4; DESIGN-2-BUILD.md 4.1) --------
+ * A design-2 member plan with its held payouts, on the pretend chain: the
+ * engine starts by itself at E, sends the distribution while the funding
+ * output is unspent (never the root kickoff), else the payout of the first
+ * shared output the path has not spent, else the leaf transaction and then
+ * the channel and spare payouts; each sent again at every tip until it
+ * confirms, buried at B, exit_ended naming what was received. W2: a shared
+ * output spent only in a mempool by another transaction: the payout and a
+ * child on the member's own output, its fee climbing a quarter a tip, never
+ * above the gain. */
+
+static int BUMP_MODE;          /* 0 a good child; 1 the port fails; 2 another output spent; 3 a sat short */
+static size_t NBUMP;
+static struct { uint32_t tip, vout; uint64_t amount, fee; uint8_t txid[32], child_txid[32]; } BUMPS[256];
+
+static int fake_bump(void *ctx, const uint8_t scope[32], const uint8_t txid[32], uint32_t vout, uint64_t amount,
+                     uint64_t fee, uint8_t *tx, size_t cap, size_t *tx_len)
+{
+    size_t at = 0;
+    uint64_t v;
+    (void)ctx;
+    if (memcmp(scope, SCOPE, 32) != 0 || NBUMP >= 256 || cap < 200 || fee >= amount) return 0;
+    BUMPS[NBUMP].tip = TIP; BUMPS[NBUMP].vout = vout; BUMPS[NBUMP].amount = amount; BUMPS[NBUMP].fee = fee;
+    memcpy(BUMPS[NBUMP].txid, txid, 32);
+    memset(BUMPS[NBUMP].child_txid, 0, 32);
+    if (BUMP_MODE == 1) { NBUMP++; return 0; }
+    le32(tx + at, 3); at += 4;
+    tx[at++] = 0; tx[at++] = 1;
+    tx[at++] = 1;
+    memcpy(tx + at, txid, 32); at += 32;
+    le32(tx + at, BUMP_MODE == 2 ? vout + 1u : vout); at += 4;
+    tx[at++] = 0;
+    le32(tx + at, 0xfffffffdu); at += 4;
+    tx[at++] = 1;
+    v = amount - fee - (BUMP_MODE == 3 ? 1u : 0u);
+    for (int i = 0; i < 8; i++) tx[at++] = (uint8_t)(v >> (8 * i));
+    tx[at++] = 34; tx[at++] = 0x51; tx[at++] = 0x20;
+    memset(tx + at, 0xcd, 32); tx[at] = (uint8_t)NBUMP; at += 32;
+    tx[at++] = 1; tx[at++] = 64; memset(tx + at, 0x66, 64); at += 64;
+    le32(tx + at, 0); at += 4;
+    *tx_len = at;
+    txid_of(tx, at, BUMPS[NBUMP].child_txid);
+    NBUMP++;
+    return 1;
+}
+
+/* A design-2 factory of 4, member `own`'s plan saved (and its payouts, when `held`). */
+static void d2_member(uint32_t own, int bump, int held)
+{
+    gz_xe_tree_in_t in;
+    gz_xe_port_t port = { fake_sweep, port_rate, NULL, bump ? fake_bump : NULL };
+    build_d2(4);
+    for (uint32_t i = 0; i < TREE.n_nodes; i++)
+        for (int j = 0; j < 64; j++) SIGS[i][j] = (uint8_t)(i * 7 + j + 1);
+    memcpy(SIGS[TREE.leaf_state[own]], J1LEAF, 64);           /* the leaf transaction as held */
+    tr_sha256((const uint8_t *)"gazpacho test funding", 21, FUND.txid);
+    FUND.vout = 0;
+    FUND_AMT = P.funding_amount;
+    in = tin();
+    in.d2 = 1;
+    in.has_channel = 1;                                       /* design 2: planned with a channel and a balance */
+    in.balance_sat = 100000;
+    CHECK(gz_xe_plan_member(&in, own, MEM[own], &PLAN) == GZ_XE_PLAN_OK);
+    CHECK(j1_make(own) == GZ_XE_HELD_OK);
+    reset_chain();
+    reset_engine();
+    BUMP_MODE = 0;
+    NBUMP = 0;
+    CHECK(gz_xe_init(&X, SCOPE, &port) == GZ_OK);
+    tip_events();
+    set_plan_only();
+    if (held) {
+        int refused = -1;
+        gz_action_list_reset(&L);
+        CHECK(gz_xe_set_payouts(&X, &J1H, &L, &refused) == GZ_OK && refused == 0);
+        submit();
+        deliver_results();
+        settle();
+    }
+}
+
+/* The held payout of `kind` (a tree payout: the one spending plan node k's input), or -1. */
+static int w_pay(uint8_t kind, uint16_t k)
+{
+    for (size_t j = 0; j < J1H.n; j++) {
+        gz_outpoint_t o;
+        if (J1H.p[j].kind != kind) continue;
+        if (kind == GZ_PAYOUT_TREE) {
+            input_op(&PLAN, k, &o);
+            if (!same_op(&o, &J1H.p[j].spent)) continue;
+        }
+        return (int)j;
+    }
+    return -1;
+}
+
+static void w_child_txid(size_t j, uint8_t txid[32]) { gz_tx_txid(J1H.p[j].child, GZ_XE_CHILD_LEN, txid); }
+
+/* exit_step records of held payout j in `state` (kind 4 or 5, its txid); *height the last one's. */
+static size_t journal_pay(size_t j, int state, uint32_t *height)
+{
+    size_t n = 0;
+    for (size_t k = 0; k < NJ; k++) {
+        gz_bytes_t s = { JPOOL + J[k].off, J[k].len }, v;
+        if (J[k].type != GZ_XE_REC_STEP || gz_rec_find(s, 10, &v) != 1 || v.len != 1 || v.data[0] < GZ_XE_KIND_PAYOUT) continue;
+        if (gz_rec_find(s, 2, &v) != 1 || v.len != 2 || gz_get_u16(v.data) != j) continue;
+        if (gz_rec_find(s, 4, &v) != 1 || v.len != 32 || memcmp(v.data, J1H.p[j].txid, 32) != 0) continue;
+        if (gz_rec_find(s, 6, &v) != 1 || v.len != 1 || v.data[0] != state) continue;
+        n++;
+        if (height && gz_rec_find(s, 8, &v) == 1 && v.len == 4) *height = gz_get_u32(v.data);
+    }
+    return n;
+}
+
+/* exit_ended's field 6 is exactly the payouts js[0..n) received, each with `how`; its height in *h. */
+static int ended_outputs(const size_t *js, size_t n, uint8_t how, uint32_t *h)
+{
+    int k = rec_at(GZ_XE_REC_ENDED, 0);
+    gz_bytes_t s, v;
+    if (k < 0 || rec_at(GZ_XE_REC_ENDED, (size_t)k + 1) >= 0) return 0;
+    s.data = JPOOL + J[k].off;
+    s.len = J[k].len;
+    if (h && (gz_rec_find(s, 4, &v) != 1 || v.len != 4)) return 0;
+    if (h) *h = gz_get_u32(v.data);
+    if (n == 0) return gz_rec_find(s, 6, &v) == 0;
+    if (gz_rec_find(s, 6, &v) != 1 || v.len != 45u * n) return 0;
+    for (size_t i = 0; i < n; i++) {
+        const gz_xe_held_payout_t *p = &J1H.p[js[i]];
+        const uint8_t *e = v.data + 45u * i;
+        if (memcmp(e, p->spent.txid, 32) != 0 || gz_get_u32(e + 32) != p->spent.vout || gz_get_u64(e + 36) != p->own_amount
+            || e[44] != how)
+            return 0;
+    }
+    return 1;
+}
+
+static int started_why(uint32_t *why, uint32_t *tip)
+{
+    int k = rec_at(GZ_XE_REC_STARTED, 0);
+    gz_bytes_t s, v;
+    if (k < 0) return 0;
+    s.data = JPOOL + J[k].off;
+    s.len = J[k].len;
+    return rec_u((size_t)k, 2, why) && rec_u((size_t)k, 4, tip) && gz_rec_find(s, 8, &v) == 0;   /* a member: no rate */
+}
+
+/* Payout j's fee and virtual size, as a relay would see them. */
+static void w_fee(const uint8_t *tx, size_t len, uint64_t in_amount, uint64_t *fee, uint64_t *vsize)
+{
+    static uint8_t bare[GZ_XE_HELD_MAX_TX];
+    size_t bl;
+    int wit;
+    gz_tx_info_t info;
+    uint64_t sum = 0;
+    CHECK(gz_xe_strip_witness(tx, len, bare, sizeof bare, &bl, &wit) && gz_tx_parse(bare, bl, &info));
+    for (size_t o = 0; o < info.n_out; o++) {
+        const uint8_t *sc;
+        size_t sl;
+        uint64_t v = 0;
+        CHECK(gz_tx_output(bare, bl, &info, o, &v, &sc, &sl));
+        sum += v;
+    }
+    *fee = in_amount - sum;
+    *vsize = (3u * bl + len + 3u) / 4u;
+}
+
+/* RD2-1's engine half: the host gone, nothing on chain at E: the distribution. */
+static void test_w1_distribution(void)
+{
+    for (uint32_t own = 0; own < 4; own++) {
+        uint32_t why = 0, tip = 0, h = 0, hb = 0, he = 0;
+        uint8_t how = 0, child[32];
+        size_t paid[1] = { 0 };
+        int i;
+        d2_member(own, 1, 1);
+        CHECK(J1H.p[0].kind == GZ_PAYOUT_DISTRIBUTION && w_pay(GZ_PAYOUT_DISTRIBUTION, 0) == 0);
+        while (TIP < END - 1) block();
+        CHECK(rec_at(GZ_XE_REC_STARTED, 0) < 0 && NBC == 0 && NPKG == 0);   /* nothing before E */
+        block();                                                             /* E */
+        CHECK(started_why(&why, &tip) && why == GZ_XE_WHY_PAYOUT && tip == END);
+        i = first_bcast(J1H.p[0].txid);
+        w_child_txid(0, child);
+        CHECK(i >= 0 && BC_TIP[i] == END && first_bcast(child) == i + 1);    /* with its anchor-only child */
+        CHECK(first_bcast(PLAN.node[0].txid) < 0);                           /* never the root kickoff */
+        CHECK(journal_pay(0, GZ_XE_ST_SENT, &h) == 1 && h == END && gz_xe_payout_state(&X, 0) == GZ_XE_ST_SENT);
+        /* held in a mempool: sent again at every tip */
+        memcpy(HOLD, J1H.p[0].txid, 32);
+        HOLD_ON = 1;
+        block();
+        block();
+        CHECK(count_bcast_after(J1H.p[0].txid, 0) == 3);
+        HOLD_ON = 0;
+        run_until_end(400);
+        CHECK(ended(&how) && how == GZ_XE_END_DISTRIBUTION);
+        i = tx_find(J1H.p[0].txid);
+        CHECK(i >= 0 && T[i].height == END + 3);
+        if (i >= 0) CHECK(T[i].outv[J1H.p[0].own_index] == J1H.p[0].own_amount);
+        CHECK(J1H.p[0].own_amount == gz_payout_amount(&J1PS, &J1PS.p[0], own) && J1H.p[0].own_amount > 0);
+        CHECK(journal_pay(0, GZ_XE_ST_CONFIRMED, &h) == 1 && h == END + 3);
+        CHECK(journal_pay(0, GZ_XE_ST_BURIED, &hb) == 1 && hb == END + 3);
+        CHECK(ended_outputs(paid, 1, GZ_XE_END_DISTRIBUTION, &he) && he == END + 3 + PLAN.c.B - 1);
+        CHECK(tx_find(PLAN.node[0].txid) < 0);                               /* the tree never published */
+        for (size_t j = 1; j < J1H.n; j++) CHECK(first_bcast(J1H.p[j].txid) < 0);
+        CHECK(gz_xe_payout_state(&X, 0) == GZ_XE_ST_BURIED && NBUMP == 0);
+    }
+}
+
+/* RD2-2's engine half: the host published the root kickoff before E: the payout of
+ * the output below it, never the distribution or the next tree transaction. */
+static void test_w1_tree_payout(void)
+{
+    uint32_t own = 1, h = 0;
+    uint8_t how = 0;
+    size_t paid[1];
+    int j, i;
+    d2_member(own, 1, 1);
+    confirm_prefix(1);                                                       /* the root kickoff, confirmed */
+    while (TIP < END) block();
+    j = w_pay(GZ_PAYOUT_TREE, 1);
+    CHECK(j > 0);
+    if (j <= 0) return;
+    i = first_bcast(J1H.p[j].txid);
+    CHECK(i >= 0 && BC_TIP[i] == END);
+    CHECK(first_bcast(J1H.p[0].txid) < 0 && first_bcast(PLAN.node[1].txid) < 0);
+    run_until_end(400);
+    paid[0] = (size_t)j;
+    CHECK(ended(&how) && how == GZ_XE_END_PAID_AT_END_DATE);
+    CHECK(ended_outputs(paid, 1, GZ_XE_END_PAID_AT_END_DATE, &h));
+    i = tx_find(J1H.p[j].txid);
+    CHECK(i >= 0 && T[i].height > 0);
+    if (i >= 0) CHECK(T[i].outv[J1H.p[j].own_index] == J1H.p[j].own_amount && J1H.p[j].own_amount > 0);
+    CHECK(J1H.p[j].own_amount == gz_payout_amount(&J1PS, &J1PS.p[0], own) - 0 || J1H.p[j].own_amount > 0);
+    CHECK(journal_pay((size_t)j, GZ_XE_ST_BURIED, NULL) == 1 && journal_pay(0, GZ_XE_ST_SENT, NULL) == 0);
+}
+
+/* RD2-3's engine half: the path down to the leaf kickoff on chain: the leaf
+ * transaction, then the channel and spare payouts (the spare with its
+ * anchor-only child), both received. */
+static void test_w1_leaf(void)
+{
+    uint32_t own = 2, h = 0;
+    uint8_t how = 0, child[32];
+    size_t paid[2];
+    uint16_t L;
+    int jc, js, i;
+    d2_member(own, 1, 1);
+    L = (uint16_t)(PLAN.n_nodes - 1u);
+    confirm_prefix(L);
+    while (TIP < END) block();
+    i = first_bcast(PLAN.node[L].txid);
+    CHECK(i >= 0 && BC_TIP[i] == END);
+    jc = w_pay(GZ_PAYOUT_CHANNEL, 0);
+    js = w_pay(GZ_PAYOUT_SPARE, 0);
+    CHECK(jc >= 0 && js >= 0);
+    if (jc < 0 || js < 0) return;
+    CHECK(first_bcast(J1H.p[jc].txid) < 0 && first_bcast(J1H.p[js].txid) < 0);   /* not before the leaf */
+    for (size_t j = 0; j < J1H.n; j++)
+        if (J1H.p[j].kind == GZ_PAYOUT_TREE || J1H.p[j].kind == GZ_PAYOUT_DISTRIBUTION) CHECK(first_bcast(J1H.p[j].txid) < 0);
+    run_until_end(400);
+    CHECK(ended(&how) && how == GZ_XE_END_PAID_AT_END_DATE);
+    paid[0] = (size_t)jc;
+    paid[1] = (size_t)js;
+    CHECK(ended_outputs(paid, 2, GZ_XE_END_PAID_AT_END_DATE, &h));
+    w_child_txid((size_t)js, child);
+    CHECK(first_bcast(child) >= 0 && NBUMP == 0);                            /* the spare: the anchor-only child */
+    for (int k = 0; k < 2; k++) {
+        size_t j = paid[k];
+        i = tx_find(J1H.p[j].txid);
+        CHECK(i >= 0 && T[i].height > 0);
+        if (i >= 0) CHECK(T[i].outv[J1H.p[j].own_index] == J1H.p[j].own_amount && J1H.p[j].own_amount > 0);
+        CHECK(memcmp(J1H.p[j].spent.txid, PLAN.node[L].txid, 32) == 0 && J1H.p[j].spent.vout == (k == 0 ? 0u : 1u));
+    }
+}
+
+/* Each rule switched off: no payouts held, no start and nothing sent; the
+ * refusals of set_payouts; and the record's load checks. */
+static void test_w1_rules(void)
+{
+    int refused = -1;
+    d2_member(1, 1, 0);
+    while (TIP < END + 3) block();
+    CHECK(rec_at(GZ_XE_REC_STARTED, 0) < 0 && NBC == 0 && NPKG == 0);       /* no payouts: no start */
+    /* set_payouts: twice, another factory, another member's, a host plan */
+    d2_member(1, 1, 1);
+    gz_action_list_reset(&L);
+    CHECK(gz_xe_set_payouts(&X, &J1H, &L, &refused) == GZ_OK && refused == GZ_XE_REFUSED_PAYOUTS && L.count == 0);
+    d2_member(1, 1, 0);
+    memcpy(J1H.scope, OTHER_SCOPE, 32);
+    gz_action_list_reset(&L);
+    CHECK(gz_xe_set_payouts(&X, &J1H, &L, &refused) == GZ_OK && refused == GZ_XE_REFUSED_SCOPE && L.count == 0);
+    memcpy(J1H.scope, SCOPE, 32);
+    CHECK(j1_make(2) == GZ_XE_HELD_OK);
+    gz_action_list_reset(&L);
+    CHECK(gz_xe_set_payouts(&X, &J1H, &L, &refused) == GZ_OK && refused == GZ_XE_REFUSED_PAYOUTS && L.count == 0);
+    CHECK(!X.have_held);
+    while (TIP < END + 1) block();
+    CHECK(rec_at(GZ_XE_REC_STARTED, 0) < 0 && NBC == 0);
+    /* the load: the record twice, another member's under the plan, after the start; a payout step
+     * out of range, of another txid, or of the other kind */
+    {
+        size_t n;
+        static uint8_t other[1u << 18];
+        size_t no;
+        lrec_t r[4];
+        int kp, ks;
+        CHECK(j1_make(2) == GZ_XE_HELD_OK);
+        no = gz_xe_held_encode(&J1H, other, sizeof other);
+        d2_member(1, 1, 1);
+        while (TIP < END) block();
+        kp = rec_at(GZ_XE_REC_PLAN, 0);
+        CHECK(kp >= 0 && rec_at(GZ_XE_REC_PAYOUTS_HELD, 0) >= 0 && rec_at(GZ_XE_REC_STARTED, 0) >= 0);
+        if (kp < 0) return;
+        r[0] = jrec((size_t)kp);
+        r[1] = jrec((size_t)rec_at(GZ_XE_REC_PAYOUTS_HELD, 0));
+        r[2] = jrec((size_t)rec_at(GZ_XE_REC_STARTED, 0));
+        CHECK(load_recs(r, 3) == GZ_OK && X.have_held && X.started);
+        r[2] = r[1];
+        CHECK(load_recs(r, 3) == GZ_ERR_CORRUPT);                            /* twice */
+        r[1].data = other; r[1].len = no;
+        CHECK(load_recs(r, 2) == GZ_ERR_CORRUPT);                            /* member 2's under member 1's plan */
+        r[0] = r[1]; r[1] = jrec((size_t)kp);
+        CHECK(load_recs(r, 2) == GZ_ERR_CORRUPT);                            /* the same, plan second */
+        r[0] = jrec((size_t)kp);
+        r[1] = jrec((size_t)rec_at(GZ_XE_REC_STARTED, 0));
+        r[2] = jrec((size_t)rec_at(GZ_XE_REC_PAYOUTS_HELD, 0));
+        CHECK(load_recs(r, 3) == GZ_ERR_CORRUPT);                            /* after the start */
+        ks = -1;
+        for (size_t k = 0; k < NJ && ks < 0; k++) {
+            gz_bytes_t s = { JPOOL + J[k].off, J[k].len }, v;
+            if (J[k].type == GZ_XE_REC_STEP && gz_rec_find(s, 10, &v) == 1 && v.data[0] == GZ_XE_KIND_DISTRIBUTION) ks = (int)k;
+        }
+        CHECK(ks >= 0);
+        if (ks < 0) return;
+        r[0] = jrec((size_t)kp);
+        r[1] = jrec((size_t)rec_at(GZ_XE_REC_PAYOUTS_HELD, 0));
+        r[2] = jrec((size_t)rec_at(GZ_XE_REC_STARTED, 0));
+        r[3] = jrec((size_t)ks);
+        CHECK(load_recs(r, 4) == GZ_OK && gz_xe_payout_state(&X, 0) == GZ_XE_ST_SENT);
+        {
+            static uint8_t bad[512];
+            gz_bytes_t s = { JPOOL + J[ks].off, J[ks].len }, v;
+            n = J[ks].len;
+            CHECK(n <= sizeof bad);
+            r[3].data = bad;
+            memcpy(bad, s.data, n);
+            CHECK(gz_rec_find(s, 2, &v) == 1);
+            bad[(size_t)(v.data - s.data) + 1] = (uint8_t)J1H.n;             /* out of range */
+            CHECK(load_recs(r, 4) == GZ_ERR_CORRUPT);
+            bad[(size_t)(v.data - s.data) + 1] = 1;                          /* a payout's index, the distribution's kind */
+            CHECK(load_recs(r, 4) == GZ_ERR_CORRUPT);
+            memcpy(bad, s.data, n);
+            CHECK(gz_rec_find(s, 4, &v) == 1);
+            bad[(size_t)(v.data - s.data)] ^= 1;                             /* another txid */
+            CHECK(load_recs(r, 4) == GZ_ERR_CORRUPT);
+            memcpy(bad, s.data, n);
+            CHECK(load_recs(r, 3) == GZ_OK);                                 /* control */
+            r[1] = r[3];                                                     /* no payouts held */
+            CHECK(load_recs(r, 3) == GZ_ERR_CORRUPT);
+        }
+    }
+    {   /* a host plan holds none */
+        gz_action_list_reset(&L);
+        planned_host(4, NULL);
+        build_d2(4);
+        CHECK(j1_make(1) == GZ_XE_HELD_OK);
+        gz_action_list_reset(&L);
+        CHECK(gz_xe_set_payouts(&X, &J1H, &L, &refused) == GZ_OK && refused == GZ_XE_REFUSED_PAYOUTS && L.count == 0);
+    }
+}
+
+/* A crash after the payout was sent: the start sends it again first, and the exit ends as before. */
+static void test_w1_restart(void)
+{
+    gz_action_kind_t first[2];
+    uint8_t how = 0;
+    size_t paid[1] = { 0 };
+    d2_member(3, 1, 1);
+    while (TIP < END) block();
+    CHECK(gz_xe_payout_state(&X, 0) == GZ_XE_ST_SENT);
+    DROP_BCAST = 1;                                                          /* it never reached the network */
+    restart(first);
+    CHECK(first[0] == GZ_ACTION_BROADCAST_PACKAGE && memcmp(FIRST_TXID, J1H.p[0].txid, 32) == 0);
+    CHECK(X.have_held && X.started && gz_xe_payout_state(&X, 0) == GZ_XE_ST_SENT);
+    run_until_end(400);
+    CHECK(ended(&how) && how == GZ_XE_END_DISTRIBUTION && ended_outputs(paid, 1, GZ_XE_END_DISTRIBUTION, NULL));
+    CHECK(journal_pay(0, GZ_XE_ST_SENT, NULL) == 1 && journal_pay(0, GZ_XE_ST_BURIED, NULL) == 1);
+}
+
+/* The first bid and each later one (W2): from the competitor's fee plus the incremental
+ * relay fee on the package, a quarter more a tip, never above the gain. */
+static uint64_t w_first_bid(size_t j, uint64_t in_amount, uint64_t cfee, uint64_t gain)
+{
+    uint64_t pfee, pv, need, bid;
+    w_fee(J1H.p[j].tx, J1H.p[j].len, in_amount, &pfee, &pv);
+    need = cfee + ((pv + GZ_XE_CHILD_VSIZE) * GZ_XE_INCR_RELAY + 999u) / 1000u;
+    bid = need > pfee ? need - pfee : 1u;
+    return bid > gain ? gain : bid;
+}
+
+static uint64_t w_next_bid(uint64_t prev, uint64_t gain)
+{
+    uint64_t up = prev + prev / 4u;
+    if (up == prev) up = prev + 1u;
+    return up > gain ? gain : up;
+}
+
+/* RD2-6's engine half: the host's commitment of the channel output in a mempool only:
+ * the channel payout and a child on the member's own output, its fee climbing to the
+ * gain (the payout less what the host's commitment pays the member) and no further. */
+static void test_w2_channel(void)
+{
+    uint32_t own = 1;
+    uint16_t L;
+    int jc, js;
+    uint64_t pfee, pv, first, gain, owed;
+    gz_outpoint_t chan;
+    uint8_t how = 0, forced[32];
+    size_t paid[1];
+    d2_member(own, 1, 1);
+    L = (uint16_t)(PLAN.n_nodes - 1u);
+    confirm_prefix((size_t)L + 1u);                                          /* the leaf transaction on chain */
+    jc = w_pay(GZ_PAYOUT_CHANNEL, 0);
+    js = w_pay(GZ_PAYOUT_SPARE, 0);
+    CHECK(jc >= 0 && js >= 0);
+    if (jc < 0 || js < 0) return;
+    memcpy(chan.txid, PLAN.node[L].txid, 32);
+    chan.vout = 0;
+    chain_force(&chan);                                                      /* the host's commitment */
+    memcpy(forced, T[NT - 1].txid, 32);
+    memcpy(HOLD, forced, 32);
+    HOLD_ON = 1;                                                             /* in a mempool only */
+    w_fee(J1H.p[jc].tx, J1H.p[jc].len, PLAN.node[L].chan_amount, &pfee, &pv);
+    first = w_first_bid((size_t)jc, PLAN.node[L].chan_amount, 0, UINT64_MAX);
+    CHECK(first >= 1 && first * 4u < J1H.p[jc].own_amount);
+    owed = J1H.p[jc].own_amount - (first * 5u) / 2u;                         /* the gain: 2.5 first bids */
+    gain = J1H.p[jc].own_amount - owed;
+    gz_xe_set_owed(&X, owed);
+    while (TIP < END) block();
+    CHECK(NBUMP == 1 && BUMPS[0].tip == END && memcmp(BUMPS[0].txid, J1H.p[jc].txid, 32) == 0);
+    CHECK(BUMPS[0].vout == J1H.p[jc].own_index && BUMPS[0].amount == J1H.p[jc].own_amount && BUMPS[0].fee == first);
+    CHECK(first_bcast(J1H.p[jc].txid) >= 0 && first_bcast(BUMPS[0].child_txid) == first_bcast(J1H.p[jc].txid) + 1);
+    CHECK(journal_pay((size_t)jc, GZ_XE_ST_SENT, NULL) == 1);
+    for (int t = 0; t < 8; t++) block();
+    CHECK(NBUMP == 9);
+    for (size_t k = 1; k < NBUMP; k++) {
+        CHECK(BUMPS[k].tip == END + k && memcmp(BUMPS[k].txid, J1H.p[jc].txid, 32) == 0);
+        CHECK(BUMPS[k].fee == w_next_bid(BUMPS[k - 1].fee, gain) && BUMPS[k].fee <= gain);
+    }
+    CHECK(BUMPS[NBUMP - 1].fee == gain && gain < J1H.p[jc].own_amount - 330u);   /* capped at the gain */
+    for (size_t k = 0; k < NBUMP; k++) CHECK(memcmp(BUMPS[k].txid, J1H.p[js].txid, 32) != 0);   /* never the spare */
+    CHECK(first_bcast(J1H.p[js].txid) >= 0);                                 /* the spare paid alongside */
+    /* the commitment confirms: the channel output went to the host; the spare received */
+    HOLD_ON = 0;
+    run_until_end(400);
+    CHECK(ended(&how) && how == GZ_XE_END_MIXED);
+    paid[0] = (size_t)js;
+    CHECK(ended_outputs(paid, 1, GZ_XE_END_PAID_AT_END_DATE, NULL));
+    CHECK(tx_find(J1H.p[jc].txid) < 0 || T[tx_find(J1H.p[jc].txid)].height == 0);
+    /* the gain 0 (the commitment pays the member as much): nothing sent, said once */
+    d2_member(own, 1, 1);
+    confirm_prefix((size_t)L + 1u);
+    chain_force(&chan);
+    memcpy(HOLD, T[NT - 1].txid, 32);
+    HOLD_ON = 1;
+    gz_xe_set_owed(&X, J1H.p[jc].own_amount);
+    while (TIP < END + 4) block();
+    CHECK(NBUMP == 0 && first_bcast(J1H.p[jc].txid) < 0 && count_log("payout_conflict_kept") == 1);
+    CHECK(first_bcast(J1H.p[js].txid) >= 0);
+    HOLD_ON = 0;
+}
+
+/* qr193 M1: what the host's commitment pays the member unknown (gz_xe_set_owed never
+ * called, or not again after a start: memory only): no budget, nothing sent on the
+ * channel conflict, said once; the spare still paid. */
+static void test_w2_owed_unknown(void)
+{
+    uint16_t L;
+    int jc, js;
+    gz_outpoint_t chan;
+    gz_action_kind_t first[2];
+    for (int restarted = 0; restarted < 2; restarted++) {
+        d2_member(1, 1, 1);
+        L = (uint16_t)(PLAN.n_nodes - 1u);
+        confirm_prefix((size_t)L + 1u);
+        jc = w_pay(GZ_PAYOUT_CHANNEL, 0);
+        js = w_pay(GZ_PAYOUT_SPARE, 0);
+        CHECK(jc >= 0 && js >= 0);
+        if (jc < 0 || js < 0) return;
+        memcpy(chan.txid, PLAN.node[L].txid, 32);
+        chan.vout = 0;
+        chain_force(&chan);
+        memcpy(HOLD, T[NT - 1].txid, 32);
+        HOLD_ON = 1;
+        if (restarted) {
+            gz_xe_port_t port = { fake_sweep, port_rate, NULL, fake_bump };
+            gz_xe_set_owed(&X, 0);                       /* known before the crash ... */
+            restart(first);                              /* ... not after it */
+            X.port = port;
+        }
+        while (TIP < END + 4) block();
+        CHECK(NBUMP == 0 && first_bcast(J1H.p[jc].txid) < 0 && count_log("payout_conflict_kept") == 1);
+        CHECK(journal_pay((size_t)jc, GZ_XE_ST_SENT, NULL) == 0 && first_bcast(J1H.p[js].txid) >= 0);
+        /* told now: the bids start */
+        gz_xe_set_owed(&X, 0);
+        block();
+        CHECK(NBUMP == 1 && first_bcast(J1H.p[jc].txid) >= 0);
+        HOLD_ON = 0;
+    }
+}
+
+/* The distribution against the root kickoff in a mempool: the gain is the distribution
+ * less what the member gets below the root kickoff (the next payout down). Once the
+ * kickoff is gone, the distribution goes through. */
+static void test_w2_distribution_at(uint32_t rate)
+{
+    uint32_t own = 1;
+    uint64_t fee, vs, cfee, cv, gain, below, mine;
+    uint16_t L;
+    uint8_t how = 0;
+    size_t paid[1] = { 0 };
+    int jb;
+    D2_RATE = rate;
+    d2_member(own, 1, 1);
+    L = (uint16_t)(PLAN.n_nodes - 1u);
+    while (TIP < END - 2) block();
+    CHECK(chain_try(PLAN.step[0].tx, PLAN.step[0].len, 1, &fee, &vs) == 1);
+    memcpy(HOLD, PLAN.node[0].txid, 32);
+    HOLD_ON = 1;
+    w_fee(PLAN.step[0].tx, PLAN.step[0].len, PLAN.node[0].in_amount, &cfee, &cv);
+    if (L > 1) { jb = w_pay(GZ_PAYOUT_TREE, 1); CHECK(jb > 0); below = jb > 0 ? J1H.p[jb].own_amount : 0; }
+    else below = J1H.p[w_pay(GZ_PAYOUT_CHANNEL, 0)].own_amount + J1H.p[w_pay(GZ_PAYOUT_SPARE, 0)].own_amount;
+    mine = J1H.p[0].own_amount;
+    gain = mine > below ? mine - below : 0;
+    while (TIP < END + 2) block();
+    if (gain == 0) {
+        CHECK(NBUMP == 0 && count_log("payout_conflict_kept") == 1);
+    } else {
+        CHECK(NBUMP == 3 && BUMPS[0].tip == END && BUMPS[0].fee == w_first_bid(0, FUND_AMT, cfee, gain));
+        CHECK(BUMPS[1].fee == w_next_bid(BUMPS[0].fee, gain) && BUMPS[2].fee == w_next_bid(BUMPS[1].fee, gain));
+        for (size_t k = 0; k < NBUMP; k++) CHECK(BUMPS[k].fee <= gain && memcmp(BUMPS[k].txid, J1H.p[0].txid, 32) == 0);
+    }
+    if (rate) CHECK(gain > 0 && BUMPS[0].fee < gain);   /* the first bid below the gain: the competitor's fee counts */
+    printf("w2 distribution: mine %llu below %llu gain %llu competitor fee %llu\n", (unsigned long long)mine,
+           (unsigned long long)below, (unsigned long long)gain, (unsigned long long)cfee);
+    /* the kickoff dropped from the mempool: the distribution is received */
+    HOLD_ON = 0;
+    chain_vanish(PLAN.node[0].txid);
+    run_until_end(400);
+    CHECK(ended(&how) && how == GZ_XE_END_DISTRIBUTION && ended_outputs(paid, 1, GZ_XE_END_DISTRIBUTION, NULL));
+    CHECK(tx_find(PLAN.node[0].txid) < 0);
+    D2_RATE = 0;
+}
+
+/* At the T1 terms' 0.1 sat/vB the gain (one tree transaction's fee) caps the first bid;
+ * at 50 sat/vB the first bid is the competitor's fee plus the relay increment, below it. */
+static void test_w2_distribution(void)
+{
+    test_w2_distribution_at(0);
+    D2_RATE = 50000;
+    test_w2_distribution_at(50000);
+}
+
+/* The spare is never bumped: a host spend of it in a mempool waits; once buried, it
+ * ends the spare's part, and the channel payout is what was received. */
+static void test_w2_spare(void)
+{
+    uint16_t L;
+    int jc, js;
+    gz_outpoint_t sp;
+    uint8_t how = 0;
+    size_t paid[1];
+    d2_member(0, 1, 1);
+    L = (uint16_t)(PLAN.n_nodes - 1u);
+    confirm_prefix((size_t)L + 1u);
+    jc = w_pay(GZ_PAYOUT_CHANNEL, 0);
+    js = w_pay(GZ_PAYOUT_SPARE, 0);
+    CHECK(jc >= 0 && js >= 0);
+    if (jc < 0 || js < 0) return;
+    memcpy(sp.txid, PLAN.node[L].txid, 32);
+    sp.vout = 1;
+    chain_force(&sp);
+    memcpy(HOLD, T[NT - 1].txid, 32);
+    HOLD_ON = 1;
+    while (TIP < END + 3) block();
+    CHECK(NBUMP == 0 && first_bcast(J1H.p[js].txid) < 0 && first_bcast(J1H.p[jc].txid) >= 0);
+    CHECK(!ended(NULL));                                                     /* waits for the host's spend */
+    HOLD_ON = 0;
+    run_until_end(400);
+    paid[0] = (size_t)jc;
+    CHECK(ended(&how) && how == GZ_XE_END_PAID_AT_END_DATE && ended_outputs(paid, 1, GZ_XE_END_PAID_AT_END_DATE, NULL));
+}
+
+/* The port's child is checked: failed, another output spent, or a sat short:
+ * nothing sent, counted; and with no bump port, nothing sent, said once. */
+static void test_w2_port(void)
+{
+    for (int mode = 0; mode <= 4; mode++) {
+        uint16_t L;
+        int jc;
+        gz_outpoint_t chan;
+        d2_member(1, mode != 4, 1);
+        L = (uint16_t)(PLAN.n_nodes - 1u);
+        confirm_prefix((size_t)L + 1u);
+        jc = w_pay(GZ_PAYOUT_CHANNEL, 0);
+        CHECK(jc >= 0);
+        if (jc < 0) return;
+        memcpy(chan.txid, PLAN.node[L].txid, 32);
+        chan.vout = 0;
+        chain_force(&chan);
+        memcpy(HOLD, T[NT - 1].txid, 32);
+        HOLD_ON = 1;
+        BUMP_MODE = mode == 4 ? 0 : mode;
+        gz_xe_set_owed(&X, 0);
+        while (TIP < END + 2) block();
+        if (mode == 0) {
+            CHECK(NBUMP == 3 && first_bcast(J1H.p[jc].txid) >= 0 && X.port_refused == 0);
+        } else if (mode < 4) {
+            CHECK(NBUMP == 3 && first_bcast(J1H.p[jc].txid) < 0 && X.port_refused == 3);
+            CHECK(journal_pay((size_t)jc, GZ_XE_ST_SENT, NULL) == 0);
+        } else {
+            CHECK(NBUMP == 0 && first_bcast(J1H.p[jc].txid) < 0 && count_log("payout_conflict_kept") == 1);
+        }
+        HOLD_ON = 0;
+    }
+}
+
 int main(void)
 {
     gz_action_list_init(&L, LSLOTS, sizeof LSLOTS / sizeof LSLOTS[0], LBYTES, sizeof LBYTES);
@@ -3679,6 +4366,16 @@ int main(void)
     test_j1_payouts_held();
     test_j1_bundle();
     test_j1_keep();
+    test_w1_distribution();
+    test_w1_tree_payout();
+    test_w1_leaf();
+    test_w1_rules();
+    test_w1_restart();
+    test_w2_channel();
+    test_w2_owed_unknown();
+    test_w2_distribution();
+    test_w2_spare();
+    test_w2_port();
     {
         uint64_t a = one_run(), b = one_run();
         CHECK(a == b);

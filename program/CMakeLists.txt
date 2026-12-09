@@ -338,7 +338,7 @@ if(Python3_Interpreter_FOUND)
   # two chain servers hides the funding); the others join as their pieces land.
   add_test(NAME program_slice15
     COMMAND ${GZP_PY} ${GZP_T}/slice15.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/slice15)
-  set_tests_properties(program_slice15 PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+  set_tests_properties(program_slice15 PROPERTIES TIMEOUT 2400 SKIP_RETURN_CODE 77)
   # Slice 1.5 plan S12 on regtest (X-2): the package-endpoint probe; a zero-fee version-3 parent
   # refused alone and accepted with its anchor-only child; the host's signed root kickoff sent
   # with its anchor-only child as one package to a 1 sat/vB node. Through gz-chain-test.

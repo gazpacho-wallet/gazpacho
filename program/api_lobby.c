@@ -548,6 +548,72 @@ int gzp_api_scope_of(gzp_api_t *a, const char *id, int host, uint8_t scope[32], 
     return 1;
 }
 
+int gzp_api_factory_scope(gzp_api_t *a, const char *id, uint8_t scope[32])
+{
+    const gzp_view_obj_t *o = gzp_api_find(a, GZ_VIEW_FACTORY, id);
+    gz_bytes_t v;
+    if (!o || !field(o, GZ_VFA_FINGERPRINT, &v) || v.len != 32) return 0;
+    memcpy(scope, v.data, 32);
+    return 1;
+}
+
+/* The factory object of a lobby id, or of its own id. */
+static const gzp_view_obj_t *factory_of(gzp_api_t *a, const char *id)
+{
+    const gzp_view_obj_t *o = gzp_api_find(a, GZ_VIEW_FACTORY, id);
+    return o;
+}
+
+int gzp_api_exit_progress_json(gzp_api_t *a, gz_jw *w, const char *id)
+{
+    static const char *kinds[] = {"tree", "tree", "leaf_kickoff", "leaf", "channel", "sweep"};
+    static const char *states[] = {"pending", "pending", "waiting", "due", "sent", "confirmed", "buried"};
+    static const char *hows[] = {"unknown", "tree_path_done", "host_timeout", "unexplained_spend",
+                                 "host_timeout_recovered", "funding_spent_elsewhere"};
+    const gzp_view_obj_t *o = factory_of(a, id);
+    gz_bytes_t v, st;
+    int state;
+    if (!o || !field(o, GZ_VFA_EXIT, &v) || v.len != 1) return 404;
+    state = v.data[0];
+    gz_jw_obj(w);
+    if (state == GZ_VFA_EXIT_READY) {
+        gz_jw_knull(w, "exit_progress");
+        gz_jw_end_obj(w);
+        return 200;
+    }
+    gz_jw_key(w, "exit_progress");
+    gz_jw_obj(w);
+    if (field(o, GZ_VFA_EXIT_STARTED, &v) && v.len == 4) gz_jw_kint(w, "started_height", gz_get_u32(v.data));
+    else gz_jw_knull(w, "started_height");
+    gz_jw_knull(w, "amount_sat");             /* the tree half: nothing of the member's to take out (Slice 1.5) */
+    if (field(o, GZ_VFA_EXIT_FEE_SO_FAR, &v) && v.len == 8) gz_jw_kint(w, "fee_sat_so_far", (int64_t)gz_get_u64(v.data));
+    if (field(o, GZ_VFA_EXIT_BLOCKS_LEFT, &v) && v.len == 4) gz_jw_kint(w, "blocks_left", gz_get_u32(v.data));
+    else gz_jw_kint(w, "blocks_left", 0);
+    gz_jw_key(w, "steps");
+    gz_jw_arr(w);
+    if (field(o, GZ_VFA_EXIT_STEPS, &st) && st.len % 34 == 0) {
+        for (size_t i = 0; i < st.len / 34; i++) {
+            const uint8_t *s = st.data + i * 34;
+            uint8_t disp[32];
+            char tx[65];
+            for (int k = 0; k < 32; k++) disp[k] = s[2 + 31 - k];   /* txids are shown reversed (display order) */
+            hex(disp, 32, tx);
+            gz_jw_obj(w);
+            gz_jw_kstr(w, "kind", s[0] < 6 ? kinds[s[0]] : "tree");
+            gz_jw_kstr(w, "state", s[1] < 7 ? states[s[1]] : "pending");
+            gz_jw_kstr(w, "txid", tx);
+            gz_jw_end_obj(w);
+        }
+    }
+    gz_jw_end_arr(w);
+    gz_jw_kbool(w, "done", state == GZ_VFA_EXIT_ENDED);
+    if (field(o, GZ_VFA_EXIT_ENDED_HOW, &v) && v.len == 1) gz_jw_kstr(w, "ended_how", v.data[0] < 6 ? hows[v.data[0]] : "unknown");
+    gz_jw_kbool(w, "at_risk", field(o, GZ_VFA_EXIT_AT_RISK, &v) && v.len == 1 && v.data[0]);
+    gz_jw_end_obj(w);
+    gz_jw_end_obj(w);
+    return 200;
+}
+
 int gzp_api_parse_host(const char *s, uint8_t key[33], char *addr, size_t cap)
 {
     const char *at = s ? strchr(s, '@') : NULL;
