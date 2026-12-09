@@ -12,6 +12,7 @@
 #include "../lobby/lobby_test.h"
 #include "internal.h"
 #include "gazpacho/funding.h"
+#include "gazpacho/tree_import.h"
 #include "../../program/view.h"   /* the program's view: GET /status's attention list from the node's notices */
 #include <secp256k1.h>
 #include <secp256k1_extrakeys.h>
@@ -5174,6 +5175,216 @@ static void test_k1_bd5_mismatch(void)
     w_free(1);
 }
 
+/* The zero-balance gate on the composite's path (safety-rule.md 12; zbgate.c). REQUIRED TEST
+ * (tools/check-zero-balance-gate.py): test_zero_balance_gate_composite stays. A member's acked round holding
+ * a real INTERIM tree: every credit is refused, a balance already held fails closed, zero passes; the
+ * profile is derived from the round's held items on each call (a struct hint changes nothing); a round
+ * that is not held (another lobby, outpoint or state, the work space busy, or gone after a restart)
+ * gives UNKNOWN and is refused. A design-2-shaped tree is still refused here: the composite holds no
+ * payouts before #508, so nothing is design 2 yet (fail closed). */
+static void zb_keys(uint32_t n, gz_tree_participant_t *parts, uint8_t (*keys)[33])
+{
+    /* public keys only, from the tests' labelled keys (no secret is used here) */
+    for (uint32_t i = 0; i <= n; i++) {
+        lt_key_t k;
+        char label[48];
+        snprintf(label, sizeof label, "zero-balance gate participant %u", i);
+        lt_key(&k, label);
+        memcpy(parts[i].factory_key, k.pub, 33);
+        if (i) memcpy(keys[i - 1], parts[i].factory_key, 33);
+    }
+}
+
+/* The tree of 4 members at end height E into r's items, as signslot.c's sg_def holds them. */
+static int zb_round_of(gz_sign_round_t *r, const gz_tree_crypto_t *cr, gz_tree_t *t, const uint8_t scope[32], uint32_t E,
+                       int design2)
+{
+    static const uint8_t levels[1] = {3};
+    uint8_t keys[4][33];
+    gz_tree_build_in_t bi;
+    memset(r, 0, sizeof *r);
+    r->state = GZ_SIGN_ROUND_COMPLETE;
+    r->me = 2;
+    r->id[0] = 0x2b;
+    memcpy(r->def.outer_digest, scope, 32);
+    r->def.n_participants = 5;
+    zb_keys(4, r->def.participants, keys);
+    memset(r->def.funding_txid, 0x3c, 32);
+    r->def.funding_vout = 1;
+    r->def.end_height = E;
+    memset(&bi, 0, sizeof bi);
+    uint8_t depths[4], D = 0;
+    uint64_t need = 0;
+    if (!gz_tree_split(levels, 1, 4, depths) || !gz_tree_requirement(levels, 1, 4, 100000, 100, &need)) return 0;
+    for (int i = 0; i < 4; i++) if (depths[i] > D) D = depths[i];
+    bi.levels = levels; bi.n_levels = 1; bi.fixed_levels = D; bi.n_members = 4;
+    bi.host_key = r->def.participants[0].factory_key;
+    bi.member_keys = (const uint8_t(*)[33])keys;
+    bi.end_height = E; bi.tree_feerate = 100; bi.lstock_csv = 144;
+    memcpy(bi.funding_txid, r->def.funding_txid, 32);
+    bi.funding_vout = 1;
+    bi.funding_amount = need;
+    if (gz_tree_build(&bi, cr, t) != GZ_TREE_B_OK || t->n_nodes > GZ_SIGN_MAX_ITEMS) return 0;
+    if (design2) {   /* key path only (E = 0), nSequence 1 everywhere, relinked */
+        for (uint16_t i = 0; i < t->n_nodes; i++) {
+            gz_tree_node_t *nd = &t->node[i];
+            nd->tx[42] = 1; nd->tx[43] = nd->tx[44] = nd->tx[45] = 0;
+            if (nd->parent >= 0) memcpy(nd->tx + 5, t->node[nd->parent].txid, 32);
+            gz_tx_txid(nd->tx, nd->tx_len, nd->txid);
+        }
+    }
+    r->def.n_tiers = 1;
+    r->def.n_items = t->n_nodes;
+    for (uint16_t i = 0; i < t->n_nodes; i++) {
+        const gz_tree_node_t *nd = &t->node[i];
+        gz_sign_item_t *it = &r->def.items[i];
+        it->mode = GZ_SIGN_MODE_KEYPATH;
+        it->has_merkle_root = nd->has_merkle;
+        memcpy(it->merkle_root, nd->merkle, 32);
+        it->n_signers = (uint8_t)(1u + nd->count);
+        it->signers[0] = 0;
+        for (uint16_t k = 0; k < nd->count; k++) it->signers[1 + k] = (uint8_t)(1u + nd->first + k);
+        it->spent_amount = nd->spent_amount;
+        memcpy(it->spent_script, nd->spent_script, 34);
+        it->tx_len = nd->tx_len;
+        memcpy(it->tx, nd->tx, nd->tx_len);
+    }
+    return 1;
+}
+
+static void test_zero_balance_gate_composite(void)
+{
+    static gz_tree_t T;
+    gz_tree_crypto_t cr;
+    gz_tree_profile_t p;
+    gz_outpoint_t fo, other;
+    uint8_t scope[32], scope2[32];
+    w_reset();
+    w_node_engine(1, 1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    CHECK(w_start(1) == GZ_OK);
+    gz_node_t *c = N[1].n;
+    CHECK(c->sign_on && c->sign && c->sg_tree);
+    if (!c->sign_on || !c->sign) abort();   /* no engine: nothing below can run; a failure, loudly */
+    gz_tree_secp_crypto(TCTX, &cr);
+    c->cfg.tree_crypto = &cr;
+    memset(scope, 0x71, 32);
+    memset(scope2, 0x72, 32);
+    gz_sign_round_t *r = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 1];
+    CHECK(zb_round_of(r, &cr, &T, scope, 1180, 0));
+    memcpy(fo.txid, r->def.funding_txid, 32);
+    fo.vout = 1;
+    other = fo;
+    other.vout = 0;
+    /* INTERIM: any credit refused, a balance held fails closed, zero passes */
+    p = GZ_PROFILE_DESIGN2;
+    CHECK(gz_c_zb_credit(c, scope, &fo, 0, 1, &p) == GZ_ZB_REFUSED && p == GZ_PROFILE_INTERIM);
+    CHECK(gz_c_zb_credit(c, scope, &fo, 0, 100000, &p) == GZ_ZB_REFUSED && p == GZ_PROFILE_INTERIM);
+    CHECK(gz_c_zb_credit(c, scope, &fo, 100000, 100000, &p) == GZ_ZB_GATE_FAILED && p == GZ_PROFILE_INTERIM);
+    CHECK(gz_c_zb_credit(c, scope, &fo, 100000, 0, NULL) == GZ_ZB_GATE_FAILED);
+    CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_INTERIM);
+    r->state = GZ_SIGN_ROUND_LIVE;
+    CHECK(gz_c_zb_credit(c, scope, &fo, 0, 1, &p) == GZ_ZB_REFUSED && p == GZ_PROFILE_INTERIM);
+    /* the work space holds the derivation's tree, not a hint: the round's bytes decide */
+    T.node[1].cltv = 0;
+    CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_INTERIM);
+    /* a round not held as acked or live, another lobby, another outpoint: UNKNOWN, refused */
+    static const uint8_t not_held[] = {GZ_SIGN_ROUND_ACTIVE, GZ_SIGN_ROUND_UNFINISHED, GZ_SIGN_ROUND_ABANDONED,
+                                       GZ_SIGN_ROUND_DEAD, GZ_SIGN_ROUND_FREE};
+    for (size_t k = 0; k < sizeof not_held; k++) {
+        r->state = not_held[k];
+        CHECK(gz_c_zb_credit(c, scope, &fo, 0, 1, &p) == GZ_ZB_REFUSED && p == GZ_PROFILE_UNKNOWN);
+    }
+    r->state = GZ_SIGN_ROUND_COMPLETE;
+    CHECK(gz_c_zb_credit(c, scope2, &fo, 0, 1, &p) == GZ_ZB_REFUSED && p == GZ_PROFILE_UNKNOWN);
+    CHECK(gz_c_zb_credit(c, scope, &other, 0, 1, &p) == GZ_ZB_REFUSED && p == GZ_PROFILE_UNKNOWN);
+    other = fo; other.txid[31] ^= 1;
+    CHECK(gz_c_zb_credit(c, scope, &other, 0, 1, &p) == GZ_ZB_REFUSED && p == GZ_PROFILE_UNKNOWN);
+    CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_INTERIM);
+    CHECK(gz_c_zb_credit(NULL, scope, &fo, 0, 1, &p) == GZ_ZB_REFUSED && p == GZ_PROFILE_UNKNOWN);
+    CHECK(gz_c_zb_credit(c, NULL, &fo, 0, 1, &p) == GZ_ZB_REFUSED && p == GZ_PROFILE_UNKNOWN);
+    CHECK(gz_c_zb_credit(c, scope, NULL, 0, 1, &p) == GZ_ZB_REFUSED && p == GZ_PROFILE_UNKNOWN);
+    /* the signing engine busy (its work space in use) or no crypto: refused, the work space untouched */
+    c->busy[ENG_SIGN] = 1;
+    CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_UNKNOWN);
+    CHECK(gz_c_zb_credit(c, scope, &fo, 0, 1, &p) == GZ_ZB_REFUSED && p == GZ_PROFILE_UNKNOWN);
+    c->busy[ENG_SIGN] = 0;
+    c->cfg.tree_crypto = NULL;
+    CHECK(gz_c_zb_credit(c, scope, &fo, 0, 1, &p) == GZ_ZB_REFUSED && p == GZ_PROFILE_UNKNOWN);
+    c->cfg.tree_crypto = &cr;
+    c->sign_on = 0;
+    CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_UNKNOWN);
+    c->sign_on = 1;
+    /* a host is never credited through this gate */
+    c->cfg.host = 1;
+    CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_UNKNOWN);
+    c->cfg.host = 0;
+    /* items that are no tree: signers not the host and a run of members; a changed byte; no items */
+    r->def.items[2].signers[0] = 1;
+    CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_UNKNOWN);
+    r->def.items[2].signers[0] = 0;
+    r->def.items[0].signers[2] = (uint8_t)(r->def.items[0].signers[2] + 1);
+    CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_UNKNOWN);
+    r->def.items[0].signers[2] = (uint8_t)(r->def.items[0].signers[2] - 1);
+    r->def.items[2].signers[1] = 0;
+    CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_UNKNOWN);
+    r->def.items[2].signers[1] = 1;
+    r->def.items[2].n_signers = 1;
+    CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_UNKNOWN);
+    r->def.items[2].n_signers = 2;
+    CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_INTERIM);
+    r->def.items[2].tx_len = GZ_TREE_MAX_TX + 1;
+    CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_UNKNOWN);
+    r->def.items[2].tx_len = T.node[2].tx_len;
+    r->def.items[3].tx[10] ^= 1;   /* its outpoint names no item */
+    CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_UNKNOWN);
+    r->def.items[3].tx[10] ^= 1;
+    r->def.items[1].tx[4] = 0;   /* no input: does not parse */
+    CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_UNKNOWN);
+    r->def.items[1].tx[4] = 1;
+    r->def.n_items = 0;
+    CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_UNKNOWN);
+    r->def.n_items = T.n_nodes;
+    r->def.n_participants = 1;
+    CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_UNKNOWN);
+    r->def.n_participants = 5;
+    CHECK(gz_c_zb_credit(c, scope, &fo, 0, 1, &p) == GZ_ZB_REFUSED && p == GZ_PROFILE_INTERIM);
+    /* two held rounds on one funding output (a stale acked one and the live one): neither is taken, UNKNOWN;
+     * the other freed, this one again */
+    {
+        static gz_sign_round_t saved;
+        gz_sign_round_t *r2 = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 2];
+        saved = *r2;
+        *r2 = *r;
+        r2->state = GZ_SIGN_ROUND_LIVE;
+        CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_UNKNOWN);
+        CHECK(gz_c_zb_credit(c, scope, &fo, 100000, 100000, &p) == GZ_ZB_GATE_FAILED && p == GZ_PROFILE_UNKNOWN);
+        r2->def.funding_vout ^= 1;   /* another funding output: one round again */
+        CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_INTERIM);
+        r2->def.funding_vout ^= 1;
+        r2->def.outer_digest[0] ^= 1;   /* another lobby */
+        CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_INTERIM);
+        r2->def.outer_digest[0] ^= 1;
+        r2->state = GZ_SIGN_ROUND_ABANDONED;
+        CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_INTERIM);
+        *r2 = saved;
+    }
+    /* a design-2-shaped tree: no payouts held in the composite yet, so not design 2, refused */
+    CHECK(zb_round_of(r, &cr, &T, scope, 0, 1));
+    CHECK(gz_c_zb_credit(c, scope, &fo, 0, 1, &p) == GZ_ZB_REFUSED && p == GZ_PROFILE_UNKNOWN);
+    CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_UNKNOWN);
+    /* after a restart the gate holds only what the start rebuilt from storage: this round was never
+     * saved, so nothing is derived from memory of it, and a credit is refused */
+    CHECK(zb_round_of(r, &cr, &T, scope, 1180, 0));
+    CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_INTERIM);
+    memset(r, 0, sizeof *r);
+    CHECK(w_restart(1) == GZ_OK);
+    c = N[1].n;
+    c->cfg.tree_crypto = &cr;
+    CHECK(gz_c_zb_credit(c, scope, &fo, 0, 1, &p) == GZ_ZB_REFUSED && p == GZ_PROFILE_UNKNOWN);
+    no_errors(1);
+    w_free(1);
+}
+
 /* The signing engine runs only with a secp256k1 context (node.h): a node
  * given the engine's memory but no context starts without it, and never
  * reaches the engine with a NULL context (mutant sg-init-without-secp). */
@@ -8248,6 +8459,7 @@ int main(int argc, char **argv)
     test_node_record_fields();
     test_index_ceiling();
     test_sign_needs_secp();
+    RUN_COUNTED(test_zero_balance_gate_composite);
     test_timer_of_ended_lobby();
     test_gate_refused_ready();
     test_gate_bound_to_terms();
