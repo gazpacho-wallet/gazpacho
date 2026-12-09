@@ -1257,7 +1257,7 @@ static void d2_c2(void)
     static gz_payouts_t P0;
     gz_tree_verdict_t v;
     own_pay_t r;
-    uint32_t me, k;
+    uint32_t me, k, i;
     int32_t at;
     size_t len, rl;
     uint8_t txid[32], sh[32];
@@ -1387,7 +1387,39 @@ static void d2_c2(void)
             CHECK(v.check == GZ_CHK_OK);
             r = own_pays(me - 1);
             CHECK(r.channel >= S.outer.channel_sat && r.dist >= TREE.node[TREE.leaf_state[me - 1]].out_amount[0]);
+            CHECK(r.n_tree >= 1);
+            for (i = 0; i < r.n_tree; i++) CHECK(r.tree[i] >= TREE.node[TREE.leaf_state[me - 1]].out_amount[0]);
         }
+    /* The floor on a tree payout alone (second review of #180, M1): member 2
+     * of T1-4 gets one satoshi below its channel output from the first tree
+     * payout on its path, while the distribution and the other payouts still
+     * pay it at least that and the capacities' sum is unchanged. A tree
+     * payout pays capacity + share and the share (100,510) is above the
+     * channel output (100,253), so only a capacity that wraps (a builder
+     * bug; amounts are uint64 arithmetic, every sum the same mod 2^64) puts
+     * it below: the floor is the one check that catches it first. */
+    scenario_d2(4, 2);
+    CHECK(run().check == GZ_CHK_OK);
+    {
+        int st = TREE.leaf_state[1], ko = TREE.node[st].parent, mid = TREE.node[ko].parent;
+        const gz_payout_t *mid_p = pay_on(GZ_PAYOUT_TREE, mid, TREE.node[ko].parent_vout);
+        uint64_t chan = TREE.node[st].out_amount[0], delta;
+        P0 = PAY;
+        CHECK(mid_p != NULL && mid_p->first <= 1 && mid_p->first + mid_p->count > 1);
+        if (!mid_p) return;
+        delta = gz_payout_amount(&PAY, mid_p, 1) - chan + 1;
+        CHECK(delta == mid_p->share + PAY.capacity[1] - chan + 1);
+        PAY.capacity[1] -= delta;
+        PAY.capacity[0] += delta;
+        CHECK(gz_payout_amount(&PAY, &PAY.p[0], 1) >= chan);            /* the distribution still above */
+        CHECK(gz_payout_amount(&PAY, mid_p, 1) == chan - 1);            /* the tree payout one below */
+        at = -1;
+        CHECK(gz_tree_d2_payout_check(&TREE, &PAY, (const uint8_t(*)[34])PSCR, 1, TX, sizeof TX, &at) == GZ_CHK_C2_CAPACITY);
+        PAY.capacity[0] -= delta;                                        /* restored: accepted */
+        PAY.capacity[1] += delta;
+        CHECK(gz_tree_d2_payout_check(&TREE, &PAY, (const uint8_t(*)[34])PSCR, 1, TX, sizeof TX, &at) == GZ_CHK_OK);
+        PAY = P0;
+    }
 }
 
 /* C3: the C8 rows (DESIGN-2-BUILD.md 4.1 C3; terms.md 4.4; record 24). */
