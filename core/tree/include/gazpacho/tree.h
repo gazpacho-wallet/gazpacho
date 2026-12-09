@@ -909,4 +909,67 @@ int gz_tree_d2_digest(const gz_tree_t *t, const gz_payouts_t *ps, const uint8_t 
                       const uint8_t funding_txid[32], uint32_t funding_vout, uint64_t funding_amount,
                       const gz_tree_participant_t *parts, size_t np, uint8_t *buf, size_t cap, uint8_t out[32]);
 
+/* ------------------------------------- design 2: the host's proposal (H1)
+ *
+ * Built on tentative owner decisions (2026-12-07); DESIGN-2-BUILD.md 4.1
+ * piece H1, terms.md 4.4 and 4.5, exit.md 3.3 and 5.9. The host's side of
+ * what gz_tree_member_check checks under the D2 profile: the funding with
+ * P(R) on every channel (gz_tree_params_profile with GZ_TREE_PROFILE_D2
+ * gives the amount to fund), the end height E placed after the wind-down,
+ * the members' payout scripts (record 64), the distribution (record 44) and
+ * one tier holding every tree transaction and every payout. */
+
+/* terms.md 4.5: E = tip + F + lifetime + wind-down + (B - 1) + S + (D + 3) A
+ * + M_host, so that the host can force every silent member out after the
+ * wind-down and sweep each forced member's spare liquidity (S blocks after
+ * its leaf transaction) before any payout is valid. With the signet
+ * constants and S = 144 that is 178, 184 and 190 blocks after the end of
+ * the wind-down at D = 1, 2, 3. `F` is the host's funding deadline in blocks,
+ * `S` the proposal's spare delay (0: 144). Returns 0 with no tip, B = 0, or
+ * an E that would be read as a Unix time (500,000,000 or more). */
+uint32_t gz_tree_d2_place_end(uint32_t tip, uint32_t F, const gz_terms_outer_t *o, uint8_t D, uint32_t S,
+                              const gz_exit_consts_t *c);
+
+typedef enum {
+    GZ_D2H_OK = 0,
+    GZ_D2H_ARGUMENT,        /* a NULL input, a participant count outside 4..257, no funding set */
+    GZ_D2H_TERMS,           /* the terms give no tree for this many members */
+    GZ_D2H_FEERATE,         /* R below 100 sat/kvB (terms.md 4.4): no Gazpacho member signs it */
+    GZ_D2H_FUNDING,         /* funding_amount is not R(root) with P(R) on every channel */
+    GZ_D2H_END,             /* no end height can be placed (gz_tree_d2_place_end gave 0) */
+    GZ_D2H_SCRIPTS,         /* a payout script that is not OP_1 0x20 <32 bytes>, or two equal */
+    GZ_D2H_TREE,            /* the rules build no tree from these inputs */
+    GZ_D2H_PAYOUTS,         /* the payouts cannot be built (above 230 members, short, dust) */
+    GZ_D2H_SELF_CHECK,      /* a member's own check of its path would refuse (the host's fail-closed check) */
+    GZ_D2H_BUFFER           /* a work buffer too small */
+} gz_d2h_err_t;
+
+typedef struct {
+    const gz_terms_outer_t *outer;      /* the lobby's frozen outer terms */
+    uint32_t tip;                       /* the host's counted tip at proposal time */
+    gz_exit_consts_t consts;            /* the host's: B, A, M_host (terms.md 4.5) */
+    uint32_t funding_deadline_blocks;   /* F */
+    uint32_t lstock_delay;              /* S; 0: GZ_TREE_LSTOCK_DEFAULT */
+    const uint8_t (*payout_scripts)[34];   /* one per member, member order: each from its ready */
+    const gz_tree_crypto_t *crypto;
+    /* Work space and results (large: heap). */
+    gz_tree_t *tree;                    /* the D2 tree the proposal builds */
+    gz_payouts_t *payouts;              /* its payouts, gz_tree_payouts' order */
+    uint8_t *rec44; size_t rec44_cap;   /* record 44: p->distribution points here */
+    uint8_t *buf; size_t buf_cap;       /* a payout's bytes, at least GZ_PAYOUT_TX_MAX */
+} gz_tree_d2_host_in_t;
+
+/* Fill the design-2 fields of `p`, whose purpose, terms, participants (host
+ * first) and funding (outpoint, amount, script, transaction) the caller has
+ * set: end height (gz_tree_d2_place_end at the deepest leaf), the anchors,
+ * R (the terms'), S, D, k, the layer fields, record 64 (the scripts, by
+ * pointer), record 44 (the distribution's lock time and outputs, into
+ * rec44) and one tier of every tree transaction and every payout. Before it
+ * returns GZ_D2H_OK it runs, for every member, the member's own checks of
+ * its payout path (gz_tree_d2_amounts, gz_tree_d2_tree_check,
+ * gz_tree_d2_payout_check), so the host never proposes a tree a Gazpacho
+ * member must refuse on those rows. On any refusal `p` may be partly
+ * written and must not be sent. */
+gz_d2h_err_t gz_tree_d2_propose(const gz_tree_d2_host_in_t *in, gz_tree_proposal_t *p);
+
 #endif
