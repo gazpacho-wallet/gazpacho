@@ -1,0 +1,410 @@
+/* The member's limits (spec/channel.md 7.3, 6.2 CN-15a; SL2-B5) in the
+ * two-party simulator (sim_channel.h): SIM-CH-9 (each cap one sat over:
+ * refused or failed back, nothing credited; at the cap: accepted), the
+ * proposed CH-2 host reserve (L2a), SIM-CH-8 (L9's wait for a counting
+ * copy above UNPROTECTED_MAX), SIM-CH-15 (CH-25's one budget at htlc_min),
+ * SIM-CH-18 (CN-15a) and SIM-CH-21's fee-rate refusal at opening. Built on
+ * tentative owner decisions (2026-12-07).
+ *
+ * Built again as test_channel_limits_offN with rule N off
+ * (gazpacho/channel_rules.h: 16 CAPS, 17 BUDGET, 18 EXPIRY, 19 COPY_WAIT,
+ * 20 RATE), where it runs that rule's scenario only and asserts the loss.
+ *
+ * The simulator opens the gate (a design-2 factory that passed it) to run
+ * payments; nothing in the program opens it. */
+#include "gazpacho/channel_engine.h"
+#include "gazpacho/channel_rules.h"
+#include "../check.h"
+#include "sim_channel.h"
+
+#include <secp256k1.h>
+#include <stdlib.h>
+#include <string.h>
+
+static secp256k1_context *ctx;
+static sim_t S;
+static int seq;
+
+static void hash_of(uint8_t pre[32], uint8_t h[32], int k)
+{
+    memset(pre, 0, 32);
+    pre[0] = (uint8_t)k;
+    pre[1] = (uint8_t)(k >> 8);
+    pre[2] = 0x8d;
+    gz_ch_sha256(pre, 32, h);
+}
+
+/* A channel with the member's environment: a copy has acknowledged, the
+ * package check holds, tip 600, L8's delta 40, host_stop_credit 10,000. */
+static void start(uint64_t max_in_flight, uint64_t host_reserve)
+{
+    gz_che_env_t env;
+    CHECK(sim_init(&S, ctx, 1, 1));
+    S.member.cfg.max_in_flight = max_in_flight;
+    S.member.cfg.host_reserve = host_reserve;
+    S.member.cfg.min_expiry_delta = 40;
+    S.member.cfg.host_stop_credit = 10000;
+    S.member.e->cfg = S.member.cfg;
+    S.auto_ack = 0;   /* L5 and L9 set here */
+    memset(&env, 0, sizeof env);
+    env.tip = 600;
+    env.pkg_ok = 1;
+    env.copy_any = 1;
+    env.copy_through = GZ_CHE_NONE;
+    gz_che_set_env(S.member.e, &env);
+    CHECK(sim_open(&S));
+}
+
+static gz_che_env_t *env(void) { return &S.member.e->env; }
+
+/* The host offers `amount` and signs; the member's answer: 0 committed, a
+ * GZ_CHE_WHY_* refusal otherwise. The commitment then completes either
+ * way (without the refused payment). */
+static uint64_t offer(uint64_t amount, uint32_t cltv, uint64_t *id)
+{
+    uint8_t pre[32], hs[32];
+    uint64_t why = 0;
+    uint32_t i, sent = S.member.n_sent;
+    hash_of(pre, hs, ++seq);
+    *id = S.host.e->p.next_id;
+    CHECK(sim_call_add(&S, &S.host, amount, hs, cltv) == GZ_CHE_OK);
+    CHECK(sim_sync(&S) == 0);
+    for (i = sent; i < S.member.n_sent; i++)
+        if (S.member.sent[i].type == GZ_CHE_MSG_REFUSED && S.member.sent[i].id == *id) why = S.member.sent[i].amount;
+    return why;
+}
+
+static int has_payment(const gz_ch_state_t *st, uint64_t amount)
+{
+    uint32_t i;
+    for (i = 0; i < st->n_htlcs; i++)
+        if (st->htlcs[i].amount == amount && st->htlcs[i].offered_by_host) return 1;
+    return 0;
+}
+
+/* Pay the member `amount` in full (offer, commit, release). */
+static void pay(uint64_t amount)
+{
+    uint8_t pre[32], hs[32];
+    uint64_t id;
+    hash_of(pre, hs, ++seq);
+    id = S.host.e->p.next_id;
+    CHECK(sim_call_add(&S, &S.host, amount, hs, 900) == GZ_CHE_OK);
+    CHECK(sim_sync(&S) == 0);
+    env()->copy_through = S.member.e->p.other_revoked;
+    CHECK(sim_call_fulfill(&S, &S.member, id, pre) == GZ_CHE_OK);
+    CHECK(sim_sync(&S) == 0);
+}
+
+/* ---- SIM-CH-9 and CH-2: L2, L2a, L4, L5 (rule 16, CAPS) ---- */
+static void caps(void)
+{
+    uint64_t id, why;
+    /* L4: 60,000 in flight accepted, 60,001 refused */
+    start(60000, 0);
+    CHECK(offer(60000, 900, &id) == 0 && has_payment(&S.member.e->p.own_state, 60000));
+    why = offer(1, 900, &id);
+    if (GZ_CH_RULE(GZ_CH_RULE_CAPS)) {
+        CHECK(why == GZ_CHE_WHY_IN_FLIGHT && S.member.e->p.own_state.n_htlcs == 1);
+    } else {
+        /* the loss: 60,001 in flight against the member's limit */
+        CHECK(why == 0 && S.member.e->p.own_state.n_htlcs == 2);
+        sim_free(&S);
+        return;
+    }
+    CHECK(S.member.e->p.own_state.member_balance == 0);   /* nothing credited */
+    sim_free(&S);
+    /* L5: before any copy acknowledged, at most UNPROTECTED_MAX (10,000) */
+    start(0, 0);
+    env()->copy_any = 0;
+    CHECK(gz_che_unprotected_max(S.member.e) == 10000);
+    CHECK(offer(10000, 900, &id) == 0);
+    CHECK(offer(2220, 900, &id) == GZ_CHE_WHY_COPY && S.member.e->p.own_state.n_htlcs == 1);
+    sim_free(&S);
+    /* L2a (CH-2, proposed): balance + pending at channel_sat - host_reserve
+     * accepted, one sat more refused */
+    start(0, 5100);
+    pay(900000);
+    CHECK(S.member.e->p.own_state.member_balance == 900000);
+    CHECK(offer(1000000 - 5100 - 900000 + 1, 900, &id) == GZ_CHE_WHY_RESERVE);
+    CHECK(offer(1000000 - 5100 - 900000, 900, &id) == 0 && has_payment(&S.member.e->p.own_state, 94900));
+    CHECK(S.member.e->p.own_state.member_balance == 900000);
+    sim_free(&S);
+    /* L2 (CH-14): above channel_sat refused, before the floor is asked; an
+     * honest host's own floor never lets it offer that, so a host that
+     * does is played here */
+    start(0, 0);
+    pay(900000);
+    {
+        gz_che_msg_t m;
+        uint8_t pre[32], hs[32];
+        hash_of(pre, hs, 500);
+        memset(&m, 0, sizeof m);
+        m.type = GZ_CHE_MSG_ADD;
+        m.id = S.member.e->p.their_next_id;
+        m.amount = 100001;
+        m.cltv = 900;
+        memcpy(m.hash, hs, 32);
+        CHECK(gz_che_recv(S.member.e, &m, &S.out) == GZ_CHE_OK);
+        CHECK(S.out.n == 1 && S.out.act[0].msg.type == GZ_CHE_MSG_REFUSED && S.out.act[0].msg.amount == GZ_CHE_WHY_CAP);
+    }
+    CHECK(S.member.e->p.own_state.member_balance == 900000 && S.member.e->p.own_state.n_htlcs == 0);
+    sim_free(&S);
+}
+
+/* ---- SIM-CH-9 (L6, L7) and SIM-CH-15: one budget (rule 17, BUDGET) ---- */
+static void budget(void)
+{
+    uint64_t id, hmin = gz_ch_htlc_min(10000), why;
+    CHECK(hmin == 2220);
+    /* SIM-CH-15: trimmed payments fill the budget to one sat short of
+     * htlc_min - 1's room; htlc_min - 1 overflows, htlc_min does not count */
+    start(0, 0);
+    pay(20000);
+    CHECK(offer(2219, 900, &id) == 0 && offer(2219, 900, &id) == 0 && offer(2219, 900, &id) == 0);
+    CHECK(offer(1125, 900, &id) == 0);   /* 7,782: room for 2,218, one sat short of 2,219 */
+    why = offer(hmin - 1, 900, &id);
+    if (GZ_CH_RULE(GZ_CH_RULE_BUDGET)) {
+        CHECK(why == GZ_CHE_WHY_BUDGET);
+    } else {
+        /* the loss: 10,000 sat unprotected, above UNPROTECTED_MAX's budget */
+        CHECK(why == 0 && S.member.e->p.own_state.n_htlcs == 5);
+        sim_free(&S);
+        return;
+    }
+    CHECK(offer(hmin, 900, &id) == 0);   /* untrimmed, protected: not counted */
+    CHECK(S.member.e->p.own_state.n_htlcs == 5 && S.member.e->p.own_state.member_balance == 20000);
+    /* the member's own offer that would overflow it: not sent; one inside it is */
+    {
+        uint8_t pre[32], hs[32];
+        hash_of(pre, hs, 999);
+        CHECK(sim_call_add(&S, &S.member, 2219, hs, 900) == GZ_CHE_E_REFUSED);
+        CHECK(sim_call_add(&S, &S.member, 2218, hs, 900) == GZ_CHE_OK);
+    }
+    sim_free(&S);
+    /* L7 (b): no counted server took a package lately: an incoming payment
+     * needing the member's HTLC-success counts */
+    start(0, 0);
+    env()->pkg_ok = 0;
+    CHECK(offer(9000, 900, &id) == 0);
+    CHECK(offer(1001, 900, &id) == GZ_CHE_WHY_BUDGET);
+    env()->pkg_ok = 1;
+    CHECK(offer(1001, 900, &id) == 0);
+    sim_free(&S);
+    /* L7 (a) and P-1: a coinless member while fees are high; at release the
+     * budget is checked again, and a payment over it is failed back */
+    start(0, 0);
+    S.member.e->cfg.coinless = 1;
+    CHECK(offer(9000, 900, &id) == 0);
+    {
+        uint64_t id2;
+        uint8_t pre[32], hs[32];
+        CHECK(offer(9000, 900, &id2) == 0);   /* calm fees: committed */
+        env()->fee_high = 1;                  /* then fees rise: 18,000 unprotected */
+        hash_of(pre, hs, seq);
+        CHECK(sim_call_fulfill(&S, &S.member, id2, pre) == GZ_CHE_E_REFUSED);
+        CHECK(gz_che_must_fail_back(S.member.e, id2));
+        CHECK(sim_call_fail(&S, &S.member, id2) == GZ_CHE_OK);
+        CHECK(sim_sync(&S) == 0);
+        CHECK(S.member.e->p.own_state.member_balance == 0 && S.member.e->p.own_state.n_htlcs == 1);
+    }
+    sim_free(&S);
+}
+
+/* ---- SIM-CH-9 (L8): one block short is failed back (rule 18, EXPIRY) ---- */
+static void expiry(void)
+{
+    uint64_t id;
+    uint8_t pre[32], hs[32];
+    int r;
+    start(0, 0);
+    CHECK(offer(30000, 640, &id) == 0);   /* tip 600 + 40: at the limit */
+    hash_of(pre, hs, seq);
+    env()->copy_through = S.member.e->p.other_revoked;
+    CHECK(sim_call_fulfill(&S, &S.member, id, pre) == GZ_CHE_OK);
+    CHECK(sim_sync(&S) == 0);
+    CHECK(S.member.e->p.own_state.member_balance == 30000);
+    CHECK(offer(30000, 639, &id) == 0);   /* committed as BOLT 2 requires ... */
+    hash_of(pre, hs, seq);
+    env()->copy_through = S.member.e->p.other_revoked;
+    r = sim_call_fulfill(&S, &S.member, id, pre);
+    if (GZ_CH_RULE(GZ_CH_RULE_EXPIRY)) {
+        /* ... then failed back, never fulfilled: nothing credited */
+        CHECK(r == GZ_CHE_E_REFUSED && gz_che_must_fail_back(S.member.e, id));
+        CHECK(sim_call_fail(&S, &S.member, id) == GZ_CHE_OK);
+        CHECK(sim_sync(&S) == 0);
+        CHECK(S.member.e->p.own_state.member_balance == 30000 && S.member.e->p.own_state.n_htlcs == 0);
+    } else {
+        /* the loss: the secret released for a payment the member cannot
+         * claim on chain before its expiry; the host's timeout path takes it */
+        CHECK(r == GZ_CHE_OK && S.member.sent[S.member.n_sent - 1].type == GZ_CHE_MSG_FULFILL);
+        sim_free(&S);
+        return;
+    }
+    /* the tip at host_stop_credit: no payment kept */
+    env()->tip = 10000;
+    CHECK(offer(30000, 20000, &id) == 0 && gz_che_must_fail_back(S.member.e, id));
+    sim_free(&S);
+}
+
+/* ---- qr197 M1: until the wallet sets the chain environment the member
+ * takes no payment in and releases none, and zero settings for L8 are
+ * refused (rule 18, EXPIRY) ---- */
+static void no_env(void)
+{
+    gz_che_config_t cfg;
+    gz_che_t *e = calloc(1, sizeof *e);
+    gz_che_env_t real;
+    uint8_t pre[32], hs[32], pre2[32], hs2[32];
+    uint64_t id, id2, why;
+    int r;
+    start(0, 0);   /* the chain's tip is 600, L8's delta 40 */
+    /* within UNPROTECTED_MAX: L5, L7 and L9 do not apply, L8 alone */
+    CHECK(gz_che_unprotected_max(S.member.e) >= 7000);
+    real = *env();
+    if (GZ_CH_RULE(GZ_CH_RULE_EXPIRY)) {
+        cfg = S.member.cfg;
+        cfg.min_expiry_delta = 0;
+        CHECK(e && gz_che_init(e, &cfg) == GZ_CHE_E_ARG);
+        cfg = S.member.cfg;
+        cfg.host_stop_credit = 0;
+        CHECK(e && gz_che_init(e, &cfg) == GZ_CHE_E_ARG);
+    }
+    free(e);
+    /* a payment committed while the tip was known (expiry 700) */
+    CHECK(offer(4000, 700, &id) == 0);
+    hash_of(pre, hs, seq);
+    /* the program restarts the member and never sets the environment */
+    S.member.forget_env = 1;
+    CHECK(sim_restart(&S, &S.member));
+    CHECK(sim_reconnect(&S) == 0);
+    /* an expired payment: 639 < 600 + 40 */
+    why = offer(3000, 639, &id2);
+    hash_of(pre2, hs2, seq);
+    r = sim_call_fulfill(&S, &S.member, id2, pre2);
+    if (!GZ_CH_RULE(GZ_CH_RULE_EXPIRY)) {
+        /* the loss: taken in on tip 0, and its secret released for a payment
+         * the member cannot claim before its expiry */
+        CHECK(why == 0 && has_payment(&S.member.e->p.own_state, 3000));
+        CHECK(r == GZ_CHE_OK && S.member.sent[S.member.n_sent - 1].type == GZ_CHE_MSG_FULFILL &&
+              S.member.sent[S.member.n_sent - 1].id == id2);
+        sim_free(&S);
+        return;
+    }
+    CHECK(why == GZ_CHE_WHY_ENV && r != GZ_CHE_OK);
+    CHECK(S.member.e->p.own_state.n_htlcs == 1 && S.member.e->p.own_state.htlcs[0].cltv_expiry == 700);
+    /* nor is the good one released: it waits */
+    CHECK(sim_call_fulfill(&S, &S.member, id, pre) == GZ_CHE_E_WAIT);
+    CHECK(S.member.sent[S.member.n_sent - 1].type != GZ_CHE_MSG_FULFILL);
+    CHECK(S.member.e->p.own_state.member_balance == 0);
+    /* the wallet sets it: released, credited */
+    gz_che_set_env(S.member.e, &real);
+    env()->copy_through = S.member.e->p.other_revoked;
+    CHECK(sim_call_fulfill(&S, &S.member, id, pre) == GZ_CHE_OK);
+    CHECK(sim_sync(&S) == 0);
+    CHECK(S.member.e->p.own_state.member_balance == 4000 && S.member.e->p.own_state.n_htlcs == 0);
+    sim_free(&S);
+}
+
+/* ---- SIM-CH-8 (L9): above UNPROTECTED_MAX, no release until a counting
+ * copy holds the record (rule 19, COPY_WAIT) ---- */
+static void sim_ch_8(void)
+{
+    uint64_t id;
+    uint8_t pre[32], hs[32];
+    int r;
+    start(0, 0);
+    /* below the cap: no wait */
+    CHECK(offer(5000, 900, &id) == 0);
+    hash_of(pre, hs, seq);
+    CHECK(env()->copy_through == GZ_CHE_NONE);
+    CHECK(sim_call_fulfill(&S, &S.member, id, pre) == GZ_CHE_OK);
+    CHECK(sim_sync(&S) == 0);
+    /* above it: the tower is slow */
+    CHECK(offer(50000, 900, &id) == 0);
+    hash_of(pre, hs, seq);
+    r = sim_call_fulfill(&S, &S.member, id, pre);
+    if (GZ_CH_RULE(GZ_CH_RULE_COPY_WAIT)) {
+        CHECK(r == GZ_CHE_E_WAIT && S.member.sent[S.member.n_sent - 1].type != GZ_CHE_MSG_FULFILL);
+        env()->copy_through = S.member.e->p.other_revoked - 1;   /* one entry short */
+        CHECK(sim_call_fulfill(&S, &S.member, id, pre) == GZ_CHE_E_WAIT);
+        env()->copy_through = S.member.e->p.other_revoked;
+        CHECK(sim_call_fulfill(&S, &S.member, id, pre) == GZ_CHE_OK);
+        CHECK(sim_sync(&S) == 0);
+        CHECK(S.member.e->p.own_state.member_balance == 55000);
+    } else {
+        /* the loss: released while no copy holds the record of the host's
+         * revoked states (CH-20 (b)) */
+        CHECK(r == GZ_CHE_OK);
+    }
+    sim_free(&S);
+}
+
+/* ---- SIM-CH-18 and SIM-CH-21: CN-15a (rule 20, RATE) ---- */
+static void sim_ch_18(void)
+{
+    static gz_ch_commit_t c;
+    gz_ch_state_t st;
+    int side;
+    CHECK(chw_init(&S.w, ctx));
+    for (side = 0; side < 2; side++) {
+        chw_state(&S.w, &st, 0);
+        memcpy(st.pcp_host, S.w.member_K, 33);
+        memcpy(st.pcp_member, S.w.member_K, 33);
+        st.commit_feerate = 100;   /* R */
+        CHECK(gz_ch_build_commitment(ctx, &st, (gz_ch_side_t)side, &c) == GZ_CH_OK);
+        CHECK(gz_ch_check_rate(&c, 100) == GZ_CH_OK);
+        CHECK(c.fee_commit == (100 * c.vsize + 999) / 1000);
+        /* its own rate R - 1 sat/kvB: the fee over its own size */
+        c.fee_commit = 99 * c.vsize / 1000;
+        if (GZ_CH_RULE(GZ_CH_RULE_RATE)) {
+            CHECK(gz_ch_check_rate(&c, 100) == GZ_CH_E_RATE);
+        } else {
+            CHECK(gz_ch_check_rate(&c, 100) == GZ_CH_OK);   /* the loss: co-signed below R */
+            continue;
+        }
+        c.fee_commit = (100 * c.vsize + 999) / 1000;
+        c.tx.n_out--;   /* without its anchor */
+        CHECK(gz_ch_check_rate(&c, 100) == GZ_CH_E_RATE);
+    }
+    chw_free(&S.w);
+#if GZ_CH_RULE_OFF == 0
+    /* SIM-CH-21: an opening at commit_feerate below R does not start */
+    CHECK(sim_init(&S, ctx, 1, 1));
+    {
+        gz_che_t *e = calloc(1, sizeof *e);
+        gz_che_config_t cfg = S.member.cfg;
+        cfg.base.commit_feerate = 99;
+        CHECK(e && gz_che_init(e, &cfg) == GZ_CHE_E_ARG);
+        free(e);
+    }
+    sim_free(&S);
+#endif
+}
+
+int main(void)
+{
+    ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
+#if GZ_CH_RULE_OFF == 0
+    caps();
+    budget();
+    expiry();
+    no_env();
+    sim_ch_8();
+    sim_ch_18();
+#else
+    switch (GZ_CH_RULE_OFF) {
+    case GZ_CH_RULE_CAPS: caps(); break;
+    case GZ_CH_RULE_BUDGET: budget(); break;
+    case GZ_CH_RULE_EXPIRY:
+        expiry();
+        no_env();
+        break;
+    case GZ_CH_RULE_COPY_WAIT: sim_ch_8(); break;
+    case GZ_CH_RULE_RATE: sim_ch_18(); break;
+    default: CHECK(0);
+    }
+#endif
+    secp256k1_context_destroy(ctx);
+    return check_done();
+}

@@ -600,6 +600,7 @@ endif()
 add_subdirectory(core/tree)
 add_subdirectory(core/funding)
 add_subdirectory(core/exit)
+add_subdirectory(core/channel)
 
 # --- storage encryption (ports/storage/crypto): libsodium, outside the core ---
 add_subdirectory(ports/storage/crypto)

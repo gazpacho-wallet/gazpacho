@@ -3225,3 +3225,11 @@ print("  round_id (host_random 07 00..00) =", round_id.hex())
 assert tree_digest.hex() == "3c5302b30ce340eb97edd0029aa56e07bacc81b9c4f28a26ec163736e3397cbd"
 assert round_id.hex() == "56816d059a569223e59a859c9281c1bc9fbdb91d5d0cf3efda45a9799cebd9b1"
 print("\n== terms.md: T8 done")
+
+print("\n== channel.md 18 (section CH): tests/channel/vectors.txt against tools/channel_ref.py")
+import subprocess as _sp  # noqa: E402
+_ch = os.path.dirname(os.path.abspath(__file__))
+_r = _sp.run([sys.executable, "-I", os.path.join(_ch, "channel-vectors.py"), "--check",
+              os.path.join(os.path.dirname(_ch), "tests", "channel", "vectors.txt")], capture_output=True, text=True)
+print("  " + (_r.stdout.strip() or _r.stderr.strip()))
+assert _r.returncode == 0, "channel vectors"

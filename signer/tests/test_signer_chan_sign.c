@@ -1,0 +1,554 @@
+/* The commitments' MuSig2 signatures in the signer (SL2-B3; spec/channel.md
+ * 3.4, CN-7 to CN-10, CN-13, CH-1): commitment 0 both ways, completion once,
+ * a failed check using no nonce, one commitment per number, the outpoint
+ * check against the leaf kickoff's output, V-CH-10's transcript, SIM-CH-7
+ * (a), (b), (c), the HTLC signatures, the member's secret release. White
+ * box: the signer's sources are compiled in. Built on tentative owner
+ * decisions (2026-12-07).
+ *
+ * Built again as test_signer_chan_sign_offN with rule N off
+ * (gazpacho/channel_rules.h: 8 CH1, 9 NONCE_ONCE, 10 REVEAL), where it runs
+ * that rule's scenario only and asserts the loss the rule prevents. */
+#include "internal.h"
+#include "gazpacho/channel_rules.h"
+#include "check.h"
+#include "ch_world.h"
+
+#include <secp256k1.h>
+#include <stdlib.h>
+#include <string.h>
+
+static secp256k1_context *ctx;
+static chw_t W;
+
+/* the per-commitment points of a state: the member's n and the host's
+ * (random, from its signer) */
+static uint8_t host_secret[8][32], host_point[8][33];
+
+static void points(gz_ch_state_t *st, uint64_t nm, uint64_t nh)
+{
+    CHECK(gz_sg_ch_point(W.member.sg, W.member.h, nm, st->pcp_member) == GZ_SG_OK);
+    memcpy(st->pcp_host, host_point[nh], 33);
+}
+
+static void fresh_world(void)
+{
+    int i;
+    chw_free(&W);
+    if (!chw_init(&W, ctx)) {
+        printf("world init failed\n");
+        exit(2);
+    }
+    for (i = 0; i < 8; i++) CHECK(gz_sg_ch_host_secret(W.host.sg, host_secret[i], host_point[i]) == GZ_SG_OK);
+}
+
+/* A member commitment n completed: the member's verification nonce, the
+ * host's signature, the member's completion. */
+static gz_sg_err_t member_commit(const gz_ch_state_t *st, uint64_t n, uint8_t sig[64], uint8_t vn[66])
+{
+    gz_sg_ch_signed_t s;
+    uint8_t txid[32];
+    gz_sg_err_t e = gz_sg_ch_vnonce(W.member.sg, W.member.h, n, vn);
+    if (e != GZ_SG_OK) return e;
+    e = gz_sg_ch_sign_other(W.host.sg, W.host.h, st, n, vn, &s);
+    if (e != GZ_SG_OK) return e;
+    return gz_sg_ch_complete(W.member.sg, W.member.h, st, n, s.psig, sig, txid);
+}
+
+#if GZ_CH_RULE_OFF == 0
+
+/* ---- commitment 0 both ways; completion once; who can spend ---- */
+static void commit_zero(void)
+{
+    gz_ch_state_t st;
+    gz_sg_ch_signed_t s;
+    uint8_t vn[66], sig[64], txid[32], zero[64];
+    fresh_world();
+    chw_state(&W, &st, 0);
+    points(&st, 0, 0);
+    memset(zero, 0, 64);
+    /* the member's commitment 0 */
+    CHECK(member_commit(&st, 0, sig, vn) == GZ_SG_OK);
+    CHECK(chw_spends(&W, &st, GZ_CH_SIDE_MEMBER, sig, CHW_FUNDING));       /* a valid spend of the channel output */
+    CHECK(!chw_spends(&W, &st, GZ_CH_SIDE_HOST, sig, CHW_FUNDING));        /* of that commitment only */
+    /* the host's commitment 0 */
+    CHECK(gz_sg_ch_vnonce(W.host.sg, W.host.h, 0, vn) == GZ_SG_OK);
+    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 0, vn, &s) == GZ_SG_OK);
+    CHECK(gz_sg_ch_complete(W.host.sg, W.host.h, &st, 0, s.psig, sig, txid) == GZ_SG_OK);
+    CHECK(chw_spends(&W, &st, GZ_CH_SIDE_HOST, sig, CHW_FUNDING));
+    CHECK(memcmp(txid, s.txid, 32) == 0);
+    /* CN-8: once. A second completion of 0, or a nonce for 0, is refused */
+    CHECK(gz_sg_ch_complete(W.host.sg, W.host.h, &st, 0, s.psig, sig, txid) == GZ_SG_E_NUMBER &&
+          memcmp(sig, zero, 64) == 0);
+    CHECK(gz_sg_ch_vnonce(W.host.sg, W.host.h, 0, vn) == GZ_SG_E_NUMBER);
+    /* no nonce held for 1 */
+    CHECK(gz_sg_ch_complete(W.host.sg, W.host.h, &st, 1, s.psig, sig, txid) == GZ_SG_E_NONCE);
+}
+
+/* ---- CN-8: a failed check uses no nonce ---- */
+static void failed_check(void)
+{
+    gz_ch_state_t st;
+    gz_sg_ch_signed_t s;
+    uint8_t vn[66], sig[64], txid[32], bad[GZ_SG_CH_PSIG_LEN];
+    fresh_world();
+    chw_state(&W, &st, 0);
+    points(&st, 0, 0);
+    CHECK(gz_sg_ch_vnonce(W.member.sg, W.member.h, 0, vn) == GZ_SG_OK);
+    CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &st, 0, vn, &s) == GZ_SG_OK);
+    memcpy(bad, s.psig, sizeof bad);
+    bad[5] ^= 1;
+    CHECK(gz_sg_ch_complete(W.member.sg, W.member.h, &st, 0, bad, sig, txid) == GZ_SG_E_PSIG);
+    /* a commitment the member did not build: another balance */
+    {
+        gz_ch_state_t other = st;
+        other.member_balance = 1000;
+        CHECK(gz_sg_ch_complete(W.member.sg, W.member.h, &other, 0, s.psig, sig, txid) == GZ_SG_E_PSIG);
+    }
+    /* the nonce is still there: the right one completes */
+    CHECK(gz_sg_ch_complete(W.member.sg, W.member.h, &st, 0, s.psig, sig, txid) == GZ_SG_OK);
+    CHECK(chw_spends(&W, &st, GZ_CH_SIDE_MEMBER, sig, CHW_FUNDING));
+}
+
+/* ---- CN-13: one commitment per number of the other side ---- */
+static void one_per_number(void)
+{
+    gz_ch_state_t st, var;
+    gz_sg_ch_signed_t a, b;
+    uint8_t vn[66];
+    fresh_world();
+    chw_state(&W, &st, 0);
+    points(&st, 0, 1);
+    CHECK(gz_sg_ch_vnonce(W.host.sg, W.host.h, 1, vn) == GZ_SG_OK);
+    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 1, vn, &a) == GZ_SG_OK);
+    /* a resend of the same commitment: a new signature, the same txid */
+    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 1, vn, &b) == GZ_SG_OK);
+    CHECK(memcmp(a.txid, b.txid, 32) == 0 && memcmp(a.psig, b.psig, GZ_SG_CH_PSIG_LEN) != 0);
+    /* a variant for the same number, and a lower number: refused, nothing signed */
+    var = st;
+    var.commit_feerate = 200;
+    memset(&b, 0xAA, sizeof b);
+    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &var, 1, vn, &b) == GZ_SG_E_NUMBER);
+    {
+        static const gz_sg_ch_signed_t zero;
+        CHECK(memcmp(&b, &zero, sizeof b) == 0);
+    }
+    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 0, vn, &b) == GZ_SG_E_NUMBER);
+    /* the next number is free */
+    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &var, 2, vn, &b) == GZ_SG_OK);
+    /* after a restart, S1's record holds the line (bound with it) */
+    gz_sg_ch_unbind(W.member.sg, W.member.h);
+    CHECK(chw_bind(&W, &W.member, GZ_SG_CH_NONE, 2, b.txid) == GZ_SG_OK);
+    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 2, vn, &a) == GZ_SG_E_NUMBER);
+    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &var, 2, vn, &a) == GZ_SG_OK);
+}
+
+/* ---- binding: the outpoint comes from the held leaf ---- */
+static void bind_refusals(void)
+{
+    uint8_t other[34];
+    gz_sg_ch_t h;
+    fresh_world();
+    /* bound once only */
+    h = W.member.h;
+    CHECK(chw_bind(&W, &W.member, GZ_SG_CH_NONE, GZ_SG_CH_NONE, NULL) == GZ_SG_E_SLOT && W.member.h == 0);
+    gz_sg_ch_unbind(W.member.sg, h);
+    /* a leaf whose output 0 is not the 2-of-2 BIP 86 key (an INTERIM leaf's
+     * carries the host's timeout leaf): refused */
+    memcpy(other, W.spk, 34);
+    other[10] ^= 1;
+    CHECK(chw_path(&W, W.spk, other));
+    CHECK(chw_bind(&W, &W.member, GZ_SG_CH_NONE, GZ_SG_CH_NONE, NULL) == GZ_SG_E_OUTPOINT);
+    /* a leaf spending a kickoff output of another key */
+    CHECK(chw_path(&W, other, W.spk));
+    CHECK(chw_bind(&W, &W.member, GZ_SG_CH_NONE, GZ_SG_CH_NONE, NULL) == GZ_SG_E_OUTPOINT);
+    /* the kickoff named as the leaf: it spends no output of the key */
+    CHECK(chw_path(&W, W.spk, W.spk));
+    {
+        gz_sg_ch_bind_t b;
+        memset(&b, 0, sizeof b);
+        b.c = CHW_C;
+        memcpy(b.other_factory, W.host.factory, 33);
+        b.kickoff = W.kickoff;
+        b.kickoff_len = W.klen;
+        b.leaf = W.kickoff;
+        b.leaf_len = W.klen;
+        b.own_completed = b.other_signed = GZ_SG_CH_NONE;
+        CHECK(gz_sg_ch_bind(W.member.sg, &W.member.slot, &b, &h, NULL, NULL) == GZ_SG_E_OUTPOINT && h == 0);
+        /* an unheld slot */
+        {
+            gz_sg_slot_t s = W.member.slot;
+            s.scope[0] ^= 1;
+            b.leaf = W.leaf;
+            b.leaf_len = W.llen;
+            CHECK(gz_sg_ch_bind(W.member.sg, &s, &b, &h, NULL, NULL) == GZ_SG_E_SLOT);
+            b.c = 0;
+            CHECK(gz_sg_ch_bind(W.member.sg, &W.member.slot, &b, &h, NULL, NULL) == GZ_SG_E_ARG);
+        }
+    }
+    CHECK(chw_bind(&W, &W.member, GZ_SG_CH_NONE, GZ_SG_CH_NONE, NULL) == GZ_SG_OK);
+}
+
+/* ---- V-CH-10: no member nonce twice, over many states ---- */
+static uint8_t seen[256][66];
+static int n_seen;
+static int fresh(const uint8_t n[66])
+{
+    int i;
+    for (i = 0; i < n_seen; i++)
+        if (memcmp(seen[i], n, 66) == 0) return 0;
+    if (n_seen < 256) memcpy(seen[n_seen++], n, 66);
+    return 1;
+}
+
+static void v_ch_10(void)
+{
+    gz_ch_state_t st;
+    uint64_t n;
+    int distinct = 1;
+    fresh_world();
+    n_seen = 0;
+    for (n = 0; n < 24; n++) {
+        uint8_t vn[66], sig[64], txid[32];
+        gz_sg_ch_signed_t s, hs;
+        chw_state(&W, &st, 330 * n);
+        if (n % 3 == 1) {   /* payments both ways, some trimmed */
+            st.n_htlcs = 2;
+            st.htlcs[0].amount = 5000 + n;
+            st.htlcs[0].cltv_expiry = 500 + (uint32_t)n;
+            st.htlcs[0].offered_by_host = 1;
+            st.htlcs[1].amount = 100;
+            st.htlcs[1].cltv_expiry = 600;
+        }
+        points(&st, n, n % 8);
+        /* member: verification nonce for its n, completion */
+        CHECK(gz_sg_ch_vnonce(W.member.sg, W.member.h, n, vn) == GZ_SG_OK);
+        distinct &= fresh(vn);
+        CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &st, n, vn, &hs) == GZ_SG_OK);
+        CHECK(gz_sg_ch_complete(W.member.sg, W.member.h, &st, n, hs.psig, sig, txid) == GZ_SG_OK);
+        CHECK(chw_spends(&W, &st, GZ_CH_SIDE_MEMBER, sig, CHW_FUNDING));
+        /* member: signing nonce on the host's n */
+        CHECK(gz_sg_ch_vnonce(W.host.sg, W.host.h, n, vn) == GZ_SG_OK);
+        CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, n, vn, &s) == GZ_SG_OK);
+        distinct &= fresh(s.psig + 32);
+        /* a resend of the host's n: another fresh nonce */
+        CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, n, vn, &s) == GZ_SG_OK);
+        distinct &= fresh(s.psig + 32);
+        CHECK(gz_sg_ch_complete(W.host.sg, W.host.h, &st, n, s.psig, sig, txid) == GZ_SG_OK);
+        CHECK(chw_spends(&W, &st, GZ_CH_SIDE_HOST, sig, CHW_FUNDING));
+    }
+    CHECK(distinct && n_seen == 72);
+    /* every draw went through the port's secret tag */
+    CHECK(W.member.rnd.secret_draws >= 72);
+}
+
+/* ---- SIM-CH-7 ---- */
+static void sim_ch_7(void)
+{
+    gz_ch_state_t st;
+    gz_sg_ch_signed_t s1, s2;
+    uint8_t vn[66], vn2[66], sig[64], txid[32], zero[64];
+    chw_rnd_t before;
+    memset(zero, 0, 64);
+    fresh_world();
+    n_seen = 0;
+    chw_state(&W, &st, 0);
+    points(&st, 0, 0);
+    CHECK(member_commit(&st, 0, sig, vn) == GZ_SG_OK);
+    fresh(vn);
+    chw_state(&W, &st, 5000);
+    points(&st, 1, 1);
+    /* (a) n = 1 completed; the host re-sends it under a new signing nonce:
+     * ignored, no partial signature produced */
+    CHECK(gz_sg_ch_vnonce(W.member.sg, W.member.h, 1, vn) == GZ_SG_OK);
+    fresh(vn);
+    CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &st, 1, vn, &s1) == GZ_SG_OK);
+    CHECK(gz_sg_ch_complete(W.member.sg, W.member.h, &st, 1, s1.psig, sig, txid) == GZ_SG_OK);
+    CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &st, 1, vn, &s2) == GZ_SG_OK);
+    CHECK(memcmp(s1.psig + 32, s2.psig + 32, 66) != 0);
+    CHECK(gz_sg_ch_complete(W.member.sg, W.member.h, &st, 1, s2.psig, sig, txid) == GZ_SG_E_NUMBER &&
+          memcmp(sig, zero, 64) == 0);
+
+    /* (b) the member's journal rolled back to before 1's completion, with no
+     * restore: a restarted signer (memory lost) bound with own_completed = 0,
+     * its random generator restored to the same state as before. No nonce
+     * survives, so 1 cannot be completed under the old one; a fresh one is
+     * drawn (a new incarnation: the same port bytes give another nonce) */
+    before = W.member.rnd;
+    gz_signer_wipe(W.member.sg);
+    {
+        gz_sg_config_t c;
+        memset(&c, 0, sizeof c);
+        c.secp = ctx;
+        c.role = GZ_SG_ROLE_MEMBER;
+        c.network = GZW_NET_REGTEST;
+        c.max_feerate = 1000;
+        c.seed.seed = chw_seed_fn;
+        c.seed.ctx = &W.member.seed;
+        c.random.fill = chw_fill;
+        c.random.ctx = &W.member.rnd;
+        CHECK(gz_signer_init(W.member.sg, gz_signer_size(), &c) == GZ_SG_OK);
+        CHECK(gz_sg_slot_add(W.member.sg, &W.member.slot, W.member.contribution, W.member.factory) == GZ_SG_OK);
+    }
+    W.incarnation = 2;
+    CHECK(chw_bind(&W, &W.member, 0, GZ_SG_CH_NONE, NULL) == GZ_SG_OK);
+    CHECK(gz_sg_ch_complete(W.member.sg, W.member.h, &st, 1, s2.psig, sig, txid) == GZ_SG_E_NONCE);
+    W.member.rnd = before;   /* the generator replays */
+    CHECK(gz_sg_ch_vnonce(W.member.sg, W.member.h, 1, vn2) == GZ_SG_OK);
+    CHECK(fresh(vn2));       /* never the nonce drawn before the rollback */
+    CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &st, 1, vn2, &s2) == GZ_SG_OK);
+    CHECK(gz_sg_ch_complete(W.member.sg, W.member.h, &st, 1, s2.psig, sig, txid) == GZ_SG_OK);
+    CHECK(chw_spends(&W, &st, GZ_CH_SIDE_MEMBER, sig, CHW_FUNDING));
+
+    /* (c) a reconnection without a restart while 2 is pending: every secret
+     * nonce erased, a fresh verification nonce; the host's signature under
+     * the old one no longer completes, the one under the new one does */
+    fresh_world();
+    chw_state(&W, &st, 0);
+    points(&st, 2, 2);
+    CHECK(gz_sg_ch_vnonce(W.member.sg, W.member.h, 2, vn) == GZ_SG_OK);
+    CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &st, 2, vn, &s1) == GZ_SG_OK);
+    CHECK(gz_sg_ch_drop_nonces(W.member.sg, W.member.h) == GZ_SG_OK);
+    CHECK(gz_sg_ch_complete(W.member.sg, W.member.h, &st, 2, s1.psig, sig, txid) == GZ_SG_E_NONCE);
+    CHECK(gz_sg_ch_vnonce(W.member.sg, W.member.h, 2, vn2) == GZ_SG_OK && memcmp(vn, vn2, 66) != 0);
+    CHECK(gz_sg_ch_complete(W.member.sg, W.member.h, &st, 2, s1.psig, sig, txid) == GZ_SG_E_PSIG);
+    CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &st, 2, vn2, &s2) == GZ_SG_OK);
+    CHECK(gz_sg_ch_complete(W.member.sg, W.member.h, &st, 2, s2.psig, sig, txid) == GZ_SG_OK);
+}
+
+/* ---- the HTLC signatures, checked by the receiver (CN-12, CN-14) ---- */
+static void htlc_sigs(void)
+{
+    static gz_ch_commit_t c;
+    static gz_ch_htlc_tx_t ht[GZ_CH_MAX_HTLC];
+    gz_ch_state_t st;
+    gz_sg_ch_signed_t s;
+    uint8_t vn[66];
+    uint32_t nh = 0;
+    fresh_world();
+    chw_state(&W, &st, 200000);
+    st.n_htlcs = 3;
+    st.htlcs[0].amount = 50000;
+    st.htlcs[0].cltv_expiry = 800;
+    st.htlcs[0].offered_by_host = 1;
+    st.htlcs[0].payment_hash[0] = 1;
+    st.htlcs[1].amount = 30000;
+    st.htlcs[1].cltv_expiry = 900;
+    st.htlcs[1].payment_hash[0] = 2;
+    st.htlcs[2].amount = 1000;   /* trimmed */
+    st.htlcs[2].cltv_expiry = 900;
+    points(&st, 0, 0);
+    CHECK(gz_sg_ch_vnonce(W.member.sg, W.member.h, 0, vn) == GZ_SG_OK);
+    CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &st, 0, vn, &s) == GZ_SG_OK);
+    CHECK(gz_ch_build_commitment(ctx, &st, GZ_CH_SIDE_MEMBER, &c) == GZ_CH_OK);
+    CHECK(gz_ch_build_htlc_txs(ctx, &st, &c, ht, GZ_CH_MAX_HTLC, &nh) == GZ_CH_OK);
+    CHECK(s.n_htlc == 2 && nh == 2);
+    CHECK(gz_ch_check_htlc_sigs(ctx, &c, ht, nh, (const uint8_t(*)[64])s.htlc_sig, s.n_htlc) == GZ_CH_OK);
+    CHECK(memcmp(s.htlc_txid[0], ht[0].txid, 32) == 0 && memcmp(s.htlc_txid[1], ht[1].txid, 32) == 0);
+    CHECK(memcmp(s.txid, c.txid, 32) == 0);
+}
+
+/* ---- refusals: frozen, wrong role, foreign basepoints ---- */
+static void refusals(void)
+{
+    gz_ch_state_t st;
+    gz_sg_ch_signed_t s;
+    uint8_t vn[66], sec[32];
+    fresh_world();
+    chw_state(&W, &st, 0);
+    points(&st, 0, 0);
+    CHECK(gz_sg_ch_vnonce(W.member.sg, W.member.h, 0, vn) == GZ_SG_OK);
+    /* the state carries another key as the host's own basepoint */
+    {
+        gz_ch_state_t bad = st;
+        bad.host.htlc[5] ^= 1;
+        bad.host.htlc[0] = st.member.htlc[0];
+        memcpy(bad.host.htlc, st.member.htlc, 33);
+        CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &bad, 0, vn, &s) == GZ_SG_E_KIND);
+    }
+    CHECK(gz_sg_ch_member_secret(W.host.sg, W.host.h, 0, sec) == GZ_SG_E_KIND);
+    CHECK(gz_sg_ch_point(W.host.sg, W.host.h, 0, vn) == GZ_SG_E_KIND);
+    CHECK(gz_sg_ch_vnonce(W.member.sg, 0, 0, vn) == GZ_SG_E_ARG);
+    CHECK(gz_sg_ch_vnonce(W.member.sg, GZ_SG_CH_MAX + 1, 0, vn) == GZ_SG_E_ARG);
+    CHECK(gz_sg_ch_vnonce(W.member.sg, W.member.h, GZ_SG_CH_MAX_N + 1, vn) == GZ_SG_E_ARG);
+    /* dropping the slot unbinds the channel */
+    gz_sg_slot_drop(W.member.sg, W.member.slot.scope);
+    CHECK(gz_sg_ch_vnonce(W.member.sg, W.member.h, 0, vn) == GZ_SG_E_ARG);
+}
+
+#endif
+
+/* Rule 8, CH1 (CN-3a, D2B-18): the leaf kickoff's output into the leaf
+ * carries the same key as the channel output. A commitment spending it is
+ * refused by both signers, with no partial signature. Off: both sign, and
+ * the result is a valid spend of the kickoff's output, so the leaf
+ * transaction can never confirm: the member's channel and its exit path are
+ * gone. */
+static void rule_ch1(void)
+{
+    gz_ch_state_t st;
+    gz_sg_ch_signed_t s;
+    uint8_t vn[66], sig[64], txid[32];
+    gz_sg_err_t e1, e2;
+    fresh_world();
+    chw_state(&W, &st, 0);
+    memcpy(st.funding_txid, W.kick_txid, 32);
+    st.funding_amount = CHW_KICK;
+    points(&st, 0, 0);
+    CHECK(gz_sg_ch_vnonce(W.member.sg, W.member.h, 0, vn) == GZ_SG_OK);
+    e1 = gz_sg_ch_sign_other(W.host.sg, W.host.h, &st, 0, vn, &s);
+    e2 = gz_sg_ch_complete(W.member.sg, W.member.h, &st, 0, s.psig, sig, txid);
+    if (GZ_CH_RULE(GZ_CH_RULE_CH1)) {
+        static const gz_sg_ch_signed_t zero;
+        CHECK(e1 == GZ_SG_E_OUTPOINT && memcmp(&s, &zero, sizeof s) == 0);
+        CHECK(e2 == GZ_SG_E_OUTPOINT);
+        /* the member signs no host commitment spending it either */
+        CHECK(gz_sg_ch_vnonce(W.host.sg, W.host.h, 0, vn) == GZ_SG_OK);
+        CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 0, vn, &s) == GZ_SG_E_OUTPOINT);
+        /* nor another output of the leaf */
+        chw_state(&W, &st, 0);
+        st.funding_vout = 1;
+        points(&st, 0, 0);
+        CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 0, vn, &s) == GZ_SG_E_OUTPOINT);
+    } else {
+        CHECK(e1 == GZ_SG_OK && e2 == GZ_SG_OK);
+        CHECK(chw_spends(&W, &st, GZ_CH_SIDE_MEMBER, sig, CHW_KICK));   /* the loss: the leaf's input is spent */
+    }
+}
+
+/* Rule 9, NONCE_ONCE (CN-8): a secret nonce completes one commitment once and
+ * is erased. Off: the host re-sends n under a second signing nonce and the
+ * member completes again with the same secret nonce: one secret nonce under
+ * two aggregate nonces, which reveals the member's factory key (BIP 327). */
+static void rule_nonce_once(void)
+{
+    gz_ch_state_t st;
+    gz_sg_ch_signed_t s1, s2;
+    uint8_t vn[66], sig1[64], sig2[64], txid[32];
+    gz_sg_err_t e;
+    fresh_world();
+    chw_state(&W, &st, 0);
+    points(&st, 0, 0);
+    CHECK(gz_sg_ch_vnonce(W.member.sg, W.member.h, 0, vn) == GZ_SG_OK);
+    CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &st, 0, vn, &s1) == GZ_SG_OK);
+    CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &st, 0, vn, &s2) == GZ_SG_OK);
+    CHECK(gz_sg_ch_complete(W.member.sg, W.member.h, &st, 0, s1.psig, sig1, txid) == GZ_SG_OK);
+    e = gz_sg_ch_complete(W.member.sg, W.member.h, &st, 0, s2.psig, sig2, txid);
+    if (GZ_CH_RULE(GZ_CH_RULE_NONCE_ONCE)) {
+        CHECK(e == GZ_SG_E_NUMBER);
+    } else {
+        /* the loss: two signatures of one message, the member's same
+         * verification nonce, two different aggregate nonces (R) */
+        CHECK(e == GZ_SG_OK);
+        CHECK(chw_spends(&W, &st, GZ_CH_SIDE_MEMBER, sig1, CHW_FUNDING) &&
+              chw_spends(&W, &st, GZ_CH_SIDE_MEMBER, sig2, CHW_FUNDING));
+        CHECK(memcmp(sig1, sig2, 32) != 0);
+    }
+}
+
+/* Rule 10, REVEAL (9.3, 9.4): the member releases its per-commitment secret
+ * n only once n + 1 is completed. Off: it releases the secret of its latest
+ * commitment, and the host, with its own revocation basepoint's secret,
+ * holds the revocation key of that commitment: it can take the member's
+ * to_local by the revoke leaf the moment the member broadcasts. */
+static void rule_reveal(void)
+{
+    static gz_ch_commit_t c;
+    gz_ch_state_t st;
+    uint8_t vn[66], sig[64], sec[32], rb[32], rev[32], pub[33];
+    gz_sg_err_t e;
+    fresh_world();
+    chw_state(&W, &st, 300000);
+    points(&st, 0, 0);
+    CHECK(member_commit(&st, 0, sig, vn) == GZ_SG_OK);
+    e = gz_sg_ch_member_secret(W.member.sg, W.member.h, 0, sec);
+    CHECK(gz_ch_build_commitment(ctx, &st, GZ_CH_SIDE_MEMBER, &c) == GZ_CH_OK);
+    CHECK(sg_ch_secret(W.host.sg, CHW_C, SG_CH_KEY_REV, rb) == GZ_SG_OK);
+    if (GZ_CH_RULE(GZ_CH_RULE_REVEAL)) {
+        CHECK(e == GZ_SG_E_NUMBER);
+        /* after commitment 1 completes, secret 0 is released, and it is 0's */
+        points(&st, 1, 1);
+        CHECK(member_commit(&st, 1, sig, vn) == GZ_SG_OK);
+        CHECK(gz_sg_ch_member_secret(W.member.sg, W.member.h, 0, sec) == GZ_SG_OK);
+        CHECK(gz_sg_ch_member_secret(W.member.sg, W.member.h, 1, sec) == GZ_SG_E_NUMBER);
+        CHECK(gz_sg_ch_member_secret(W.member.sg, W.member.h, 0, sec) == GZ_SG_OK);
+        CHECK(sg_ch_revocation_priv(ctx, rb, sec, rev) && sg_ch_point_of(W.host.sg, rev, pub) == GZ_SG_OK &&
+              memcmp(pub, c.revocation, 33) == 0);   /* it revokes 0, the superseded one */
+    } else {
+        CHECK(e == GZ_SG_OK);
+        CHECK(sg_ch_revocation_priv(ctx, rb, sec, rev) && sg_ch_point_of(W.host.sg, rev, pub) == GZ_SG_OK);
+        CHECK(memcmp(pub, c.revocation, 33) == 0);   /* the loss: the latest commitment is revocable */
+    }
+}
+
+/* Rule 10, REVEAL, its binding (rev2nd192 M-1): the member completes its
+ * own commitment n only on its own point for n, so that a secret it
+ * releases never revokes its latest commitment, whatever state the program
+ * passes. Off: commitment 1 is completed on point 0, then secret 0 is
+ * released, and it revokes commitment 1, the latest: the host can take the
+ * member's to_local by the revoke leaf. */
+static void rule_reveal_point(void)
+{
+    static gz_ch_commit_t c;
+    gz_ch_state_t st;
+    gz_sg_ch_signed_t s;
+    uint8_t vn[66], sig[64], sec[32], rb[32], rev[32], pub[33], txid[32];
+    gz_sg_err_t e;
+    fresh_world();
+    chw_state(&W, &st, 300000);
+    points(&st, 0, 0);
+    CHECK(member_commit(&st, 0, sig, vn) == GZ_SG_OK);
+    /* commitment 1 on the member's point 0 (the host's point 1) */
+    points(&st, 0, 1);
+    CHECK(gz_sg_ch_vnonce(W.member.sg, W.member.h, 1, vn) == GZ_SG_OK);
+    CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &st, 1, vn, &s) == GZ_SG_OK);
+    e = gz_sg_ch_complete(W.member.sg, W.member.h, &st, 1, s.psig, sig, txid);
+    CHECK(gz_ch_build_commitment(ctx, &st, GZ_CH_SIDE_MEMBER, &c) == GZ_CH_OK);
+    CHECK(sg_ch_secret(W.host.sg, CHW_C, SG_CH_KEY_REV, rb) == GZ_SG_OK);
+    if (GZ_CH_RULE(GZ_CH_RULE_REVEAL)) {
+        CHECK(e == GZ_SG_E_SECRET);
+        CHECK(!chw_spends(&W, &st, GZ_CH_SIDE_MEMBER, sig, CHW_FUNDING));   /* no signature came out */
+        /* nothing completed and no nonce used: the same call is refused the
+         * same way (not GZ_SG_E_NONCE), and secret 0 stays */
+        CHECK(gz_sg_ch_complete(W.member.sg, W.member.h, &st, 1, s.psig, sig, txid) == GZ_SG_E_SECRET);
+        CHECK(gz_sg_ch_member_secret(W.member.sg, W.member.h, 0, sec) == GZ_SG_E_NUMBER);
+    } else {
+        CHECK(e == GZ_SG_OK);
+        CHECK(chw_spends(&W, &st, GZ_CH_SIDE_MEMBER, sig, CHW_FUNDING));   /* commitment 1, valid */
+        CHECK(gz_sg_ch_member_secret(W.member.sg, W.member.h, 0, sec) == GZ_SG_OK);
+        CHECK(sg_ch_revocation_priv(ctx, rb, sec, rev) && sg_ch_point_of(W.host.sg, rev, pub) == GZ_SG_OK);
+        CHECK(memcmp(pub, c.revocation, 33) == 0);   /* the loss: the latest commitment is revocable */
+    }
+}
+
+int main(void)
+{
+    ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
+#if GZ_CH_RULE_OFF == 0
+    commit_zero();
+    failed_check();
+    one_per_number();
+    bind_refusals();
+    v_ch_10();
+    sim_ch_7();
+    htlc_sigs();
+    refusals();
+    rule_ch1();
+    rule_nonce_once();
+    rule_reveal();
+    rule_reveal_point();
+#else
+    switch (GZ_CH_RULE_OFF) {
+    case GZ_CH_RULE_CH1: rule_ch1(); break;
+    case GZ_CH_RULE_NONCE_ONCE: rule_nonce_once(); break;
+    case GZ_CH_RULE_REVEAL:
+        rule_reveal();
+        rule_reveal_point();
+        break;
+    default: CHECK(0);
+    }
+#endif
+    chw_free(&W);
+    secp256k1_context_destroy(ctx);
+    return check_done();
+}
