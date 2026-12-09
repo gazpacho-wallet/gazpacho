@@ -98,15 +98,14 @@ def program_words():
     for lst, (hdr, prefix) in engine_h.items():
         text = open(os.path.join(ROOT, *hdr.split("/")), encoding="utf-8").read()
         defs = dict((n, int(v, 0)) for n, v in re.findall(r"#define\s+%s(\w+)\s+(\w+)" % prefix, text))
-        last = defs.pop("LAST", None)
-        if last is None:
-            last = defs.pop("MAX", None)                 # exit_engine.h names ended_how's highest GZ_XE_END_MAX
+        top = "LAST" if "LAST" in defs else "MAX"        # exit_engine.h names ended_how's highest GZ_XE_END_MAX
+        last = defs.pop(top, None)
         values = sorted(defs.values())
         n = len(raw.get(lst, []))
         if last is None:
             bad.append("%s: no %sLAST (or %sMAX)" % (hdr, prefix, prefix))
         elif not values or last != max(values):
-            bad.append("%s: %sLAST is %s, the highest %s* is %s" % (hdr, prefix, last, prefix, max(values) if values else None))
+            bad.append("%s: %s%s is %s, the highest %s* is %s" % (hdr, prefix, top, last, prefix, max(values) if values else None))
         if values != list(range(1, n)):
             bad.append("%s: the %s* values %s are not exactly 1 to %d, the indexes of ports/api/exit_names.c's %s list "
                        "(add the new value's name there, in api_exit.h and in js/words.js)" % (hdr, prefix, values, n - 1, lst))

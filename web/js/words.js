@@ -238,13 +238,13 @@
     all_signed_close: "everyone signed one closing transaction, and it is buried.",
     moved: "its coins moved to a new factory, and the move is buried.",
     left_alone: "you left alone. Your branch is on chain: every step of it is buried.",
-    forced_by_host: "your host put the whole tree on chain without the members, and it is buried.",
+    forced_by_host: "before the end date, your host closed your channel on its own, with its latest state, and that is buried. Your balance waits in an output only you can spend.",
     paid_at_end_date: "it reached its end date, and its payouts are buried.",
     distribution_paid: "the payout transaction everyone signed is buried.",
-    host_commitment_after_end: "after the end date, your host closed a channel on its own, and that is buried.",
-    penalty_taken: "an old state was put on chain and its coins were taken as a penalty; that is buried.",
+    host_commitment_after_end: "after the end date, your host closed your channel with its latest state, and that is buried.",
+    penalty_taken: "your host put an old state of your channel on chain, and your wallet took its coins as the penalty; that is buried.",
     void_funding: "a coin that funded it was spent elsewhere and that is buried, so its tree can never be used.",
-    mixed: "its coins were paid out in more than one of these ways; each is buried."
+    mixed: "its coins were paid out in more than one way; each is buried."
   };
   /* a member's leaving, ended: [class, headline, text] */
   var leaveEnded = {
@@ -258,11 +258,11 @@
     all_signed_close: ["ok", "Ended before your branch went on chain.", "Everyone signed one closing transaction, and it is buried. Leaving is no longer needed."],
     moved: ["ok", "Ended before your branch went on chain.", "The factory's coins moved to a new factory, and the move is buried."],
     left_alone: ["ok", "Done.", "Your branch is on chain: every step of it is buried. This factory shows as Ended."],
-    forced_by_host: ["", "Ended.", "Your host put the whole tree on chain, and it is buried."],
+    forced_by_host: ["", "Ended.", "Before the end date, your host closed your channel on its own, with its latest state, and that is buried. Your balance waits in an output only you can spend."],
     paid_at_end_date: ["", "Ended.", "The factory reached its end date, and its payouts are buried."],
     distribution_paid: ["", "Ended.", "The payout transaction everyone signed is buried."],
-    host_commitment_after_end: ["warn", "Ended.", "After the end date, your host closed a channel on its own, and that is buried."],
-    penalty_taken: ["warn", "Ended.", "An old state was put on chain and its coins were taken as a penalty; that is buried."],
+    host_commitment_after_end: ["", "Ended.", "After the end date, your host closed your channel with its latest state, and that is buried."],
+    penalty_taken: ["warn", "Ended.", "Your host put an old state of your channel on chain, and your wallet took its coins as the penalty; that is buried."],
     void_funding: ["bad", "Stopped.", "A coin that funded the factory was spent elsewhere and that is buried, so the tree can never be used."],
     mixed: ["", "Ended.", "The factory's coins were paid out in more than one way; each is buried."]
   };
