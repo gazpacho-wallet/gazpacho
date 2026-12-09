@@ -192,6 +192,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <a class="sec" href="#c11-5-gap-table" title="5. Gap table">5. Gap table</a>
 <a class="sec" href="#c11-6-findings-and-decisions" title="6. Findings and decisions">6. Findings and decisions</a>
 <a class="sec" href="#c11-7-how-to-keep-this-document-true" title="7. How to keep this document true">7. How to keep this document true</a>
+<a class="sec" href="#c11-changes-after-review" title="Changes after review">Changes after review</a>
 <a class="ch" href="#c12">Slice 1 board</a>
 <a class="sec" href="#c12-merged-into-main" title="Merged into `main`">Merged into `main`</a>
 <a class="sec" href="#c12-open-pull-requests" title="Open pull requests">Open pull requests</a>
@@ -4605,11 +4606,11 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <details id="c10-what-slices-do-not-replace"><summary>What slices do not replace</summary><div class="body"><p>The simulator remains the main safety net. A slice on signet shows the path works once, slowly, with honest parties. Dropped messages, crashes at every save point and cheating are tested in the simulator, and the controlled-chain scenarios wait for a node of our own.</p></div></details>
 </section>
 <section class="chapter" id="c11"><h2>The happy path</h2><p class="desc">One factory&#x27;s normal life end to end, each step marked by how far it is specified, built and tested, and the gaps.</p><p class="file">The happy path: one factory&#x27;s life, end to end · <code>docs/LIFECYCLE.md</code></p>
-<div class="intro"><p>Draft 1, 2026-12-09. Docs only. It changes no rule.</p>
-<p><strong>Why this exists.</strong> The specifications are organised by mechanism (terms, signing round, channel, payment, exit) and by failure (the 35 paths of <code>spec/exit.md</code> 7). Nothing walks one ordinary life from start to finish. Because of that, the <strong>cooperative close</strong> was never planned. <code>spec/exit.md</code> names it in its design brief and in E-1, <code>spec/safety-rule.md</code> says honest wallets must co-sign one, and open point 12 asks what happens when one member is missing. But no section specifies its round, its messages or its checks, and no slice owns it. This document walks the normal life of one design-2 factory, step by step, from the person's first screen to coins back in their wallet. Each step is marked by how far it has been carried (specified, built, tested), and the gaps are collected at the end.</p>
+<div class="intro"><p>Draft 2, 2026-12-09, after review revlife. Docs only. It changes no rule.</p>
+<p><strong>Why this exists.</strong> The specifications are organised by mechanism (terms, signing round, channel, payment, exit) and by failure (the 35 paths of <code>spec/exit.md</code> 7). Nothing walks one ordinary life from start to finish. Because of that, the <strong>cooperative close</strong> was planned only as "later, with laddering" (<code>DESIGN-2-BUILD.md</code> D2B-11; <code>spec/PROTOCOL.md</code> 8.1, M4), with no specification. <code>spec/exit.md</code> names it in its design brief and in E-1, <code>spec/safety-rule.md</code> says honest wallets must co-sign one, and open point 12 asks what happens when one member is missing. But no section specifies its round, its messages or its checks, and no piece builds it. This document walks the normal life of one design-2 factory, step by step, from the person's first screen to coins back in their wallet. Each step is marked by how far it has been carried (specified, built, tested), and the gaps are collected at the end.</p>
 <p><strong>What it covers.</strong> A single factory under <strong>design 2</strong>: at the end height E, pre-signed payouts pay the members and the host gets nothing (<code>spec/exit.md</code> 0, 3.1; <code>docs/design-2026-12/DESIGN-2-BUILD.md</code>). There is one member per leaf, no liquidity sales, and the steps are seen from the member's side, with the host's actions where the member meets them. The INTERIM trees of Slice 1 and 1.5 appear only where they are what is built today. Failure paths are left to <code>spec/exit.md</code> 7. This document links to them and does not repeat them.</p>
 <p><strong>What it does not do.</strong> It specifies nothing. The cooperative close is being specified separately, on branch <code>coop-close-spec</code> (job "coopspec"). Step 10 refers to that work and does not duplicate it.</p>
-<p><strong>State as of</strong> main at <code>bd9d13a1</code> (2026-12-09) and the pull requests open that day. A step built only in an open pull request is not COVERED.</p></div>
+<p><strong>State as of</strong> main at <code>22bcfaca</code> (2026-12-09, after #171) and the pull requests open that day. A step built only in an open pull request is not COVERED.</p></div>
 <details id="c11-contents"><summary>Contents</summary><div class="body"><ul>
 <li>
 <ol>
@@ -4623,7 +4624,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </li>
 <li>
 <ol>
-<li>The steps</li>
+<li>The steps (and 3.0, the watch duty that runs through them)</li>
 </ol>
 </li>
 <li>
@@ -4677,7 +4678,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <p>When a step has parts at different marks, each part is marked separately. INTERIM means "for today's zero-balance trees only": design 2 is the version that holds money.</p>
 <h4>1.2 Sources, in the order of authority of <code>docs/design-2026-12/SOURCES.md</code></h4>
 <ol>
-<li><strong>The designer's posts:</strong> Delving Bitcoin topic 1143 (posts 1, 12, 15, 16, 21, 26) and topic 1242 (posts 1 and 2), read through the project's design studies (<code>docs/design-2026-12/SOURCES.md</code> 2.1).</li>
+<li><strong>The designer's posts:</strong> Delving Bitcoin topic 1143 (posts 1, 16, 21, 26) and topic 1242 (post 1), read through the project's design studies (<code>docs/design-2026-12/SOURCES.md</code> 2.1); 1242/2 (his user-experience notes) is cited as secondary.</li>
 <li><strong>Gazpacho's specifications and code</strong> on main, and the open pull requests.</li>
 <li><strong>superscalar.win</strong>, as evidence only: the pages "building-a-factory", "cooperative-close", "client-migration", "laddering" and the signet exhibition (exhibits 1 to 11).</li>
 </ol>
@@ -4765,7 +4766,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <tr>
 <td>12</td>
 <td>Ending C: paid at E</td>
-<td>"Paid at end date: … sat"</td>
+<td>Nothing to sign; keep the wallet or a watcher running (3.0). Then "Paid at end date: … sat"</td>
 <td>SPEC ONLY</td>
 </tr>
 <tr>
@@ -4777,19 +4778,39 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <tr>
 <td>13</td>
 <td>Leaving early by choice</td>
-<td>Leave alone (preview, confirm); ask the host to close</td>
-<td>COVERED (tree half, zero balance); SPEC ONLY (with a balance; <code>close_request</code>); <strong>MISSING</strong> (a cooperative leave while the factory continues)</td>
+<td>Leave alone (preview, confirm); ask the host to close; pay out, then release</td>
+<td>COVERED (tree half, zero balance); SPEC ONLY (with a balance; <code>close_request</code>); MENTIONED ONLY (the cooperative exit by signature, blocked by <code>exit.md</code> open point 11)</td>
 </tr>
 <tr>
 <td>14</td>
 <td>Coins back in the wallet</td>
-<td>Activity entry, on-chain balance</td>
+<td>Activity entry, on-chain balance; the watch ends only when the channel output is spent by a payout or a current commitment</td>
+<td>SPEC ONLY</td>
+</tr>
+<tr>
+<td>—</td>
+<td>The watch duty (3.0), from the first revoked host state to the end</td>
+<td>The watch interval and who is watching (SC-18)</td>
 <td>SPEC ONLY</td>
 </tr>
 </tbody>
 </table></div>
-<p>Main today runs steps 1 to 6 for real on signet (Slice 1, runs 1 and 2), with zero balances on INTERIM trees, and the tree half of step 13 on regtest. Steps 7, 8, 12 and 14 are specified and being built in open pull requests. Steps 9 to 11 are where the plan is thin. Step 10 and the cooperative part of step 13 are not planned at all.</p></div></details>
+<p>Main today runs steps 1 to 6 for real on signet (Slice 1, runs 1 and 2), with zero balances on INTERIM trees, and the tree half of step 13 on regtest. Steps 7, 8, 12 and 14 are specified and being built in open pull requests. Steps 9 to 11 are where the plan is thin. Step 10 and the cooperative part of step 13 are planned only as "later", with no specification. The watch duty (3.0) is specified, but nothing on main does it yet.</p></div></details>
 <details id="c11-3-the-steps"><summary>3. The steps</summary><div class="body"><p>Each step lists what the person sees, what moves on the wire and on chain, the specification, the code, the tests, how it compares with the designer and superscalar.win, and its mark.</p>
+<h4>3.0 The watch duty, from the first revoked state to the end</h4>
+<p>Under design 2, <strong>the end date is safe for a member; doing nothing at all is not</strong> (<code>spec/exit.md</code> 0). This is part of the normal life, not a failure path:</p>
+<ul>
+<li>Every revoked host commitment stays a valid spend of the channel output, <strong>before and after E</strong>.</li>
+<li>So from the channel's first revoked host state (the first payment, step 8) until the channel output is spent by a payout or by a current commitment, the wallet, its locked watcher or a tower holding the penalty file MUST run at least once per <strong>watch interval</strong>: W − B − A − M blocks. That is 121 blocks on signet, with W = 144 (<code>spec/exit.md</code> 4.3, 4.4, O-1, 5.8).</li>
+<li>The person MUST be told the watch interval: at joining, and in the strip (<code>spec/exit.md</code> 4.4, 5.8, 10.2). SC-18 shows the real away limit. "Once a month" is never said (<code>docs/ux/SLICE-1.5-2-UX.md</code>, point 4 and note 6, a recorded conflict with superscalar.win's security model).</li>
+<li>In steps 9 to 12 there is <strong>nothing to sign</strong>, but there is always something to keep running.</li>
+</ul>
+<p>Where it stands:
+- <strong>Spec:</strong> <code>spec/exit.md</code> 0, 4.3, 4.4, 5.8, O-1; <code>spec/watchtower.md</code>; <code>docs/design-2026-12/BACKUPS.md</code>; <code>spec/safety-rule.md</code> R8.
+- <strong>Code on main:</strong> none. A locked Slice 1 wallet watches nothing (<code>watching.state = nobody_locked</code>, <code>spec/local-api.md</code> 4.7).
+- <strong>Built in:</strong> #184 and #196 (the tower), #203 and #207 (the locked watcher, the counting copy).
+- <strong>Tests:</strong> RD2-8 (a revoked host commitment after E, wallet locked, watcher on) is named in no open pull request.
+- <strong>Mark: SPEC ONLY.</strong> Gap row W in section 5.</p>
 <h4>Step 1. The wallet is created</h4>
 <ul>
 <li><strong>The person sees:</strong> the first-run screens (<code>docs/ux/slice1-screens.md</code> "Getting in", "First run"). They choose a passphrase, write down the 24 words and confirm them, then unlock.</li>
@@ -4851,7 +4872,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <li><code>core/tree/checks.c</code> <code>gz_tree_member_check</code>, <code>gz_tree_may_ack</code>;</li>
 <li>the zero-balance gate: <code>core/tree/gate.c</code> <code>gz_tree_zb_check</code> and <code>core/node/zbgate.c</code> <code>gz_c_zb_credit</code>.</li>
 <li><strong>Tests:</strong></li>
-<li>CTest: <code>tree_terms</code>, <code>tree_checks</code>, <code>tree_zero_balance_gate</code>, <code>zero_balance_gate_guard</code>, <code>fuzz_tree_terms</code>, <code>program_refusals</code>, <code>program_conditions_start</code>;</li>
+<li>CTest: <code>tree_terms</code>, <code>tree_checks</code>, <code>tree_zero_balance_gate</code>, <code>zero_balance_gate_guard</code>, <code>fuzz_tree_agree</code>, <code>program_refusals</code>, <code>program_conditions_start</code>; also the fuzzer <code>fuzz_tree_terms</code> (a source used by <code>tools/mutate-tree.py</code>, not a CTest);</li>
 <li>signet: run 2 (a member whose conditions did not fit refused).</li>
 <li><strong>Designer and superscalar.win:</strong> the designer says nothing specific. superscalar.win's "cooperative factories" page has each member check its own allocation and refuse to sign a wrong one. That matches.</li>
 <li><strong>Mark: COVERED</strong> for the INTERIM term checks and the member-side zero-balance gate. <strong>SPEC ONLY</strong> for the design-2 checks:</li>
@@ -4927,6 +4948,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <li>regtest: S13 in <code>program_slice15</code>;</li>
 <li>signet: <code>program_slice1_signet</code>, runs 1 and 2, Live again after a restart.</li>
 <li><strong>Designer and superscalar.win:</strong> this is the active period of 1143/1 (30 days by his suggestion). superscalar.win names the stages Born, Active, Dying and Gone.</li>
+<li><strong>The watch:</strong> from Live, the person is shown who is watching and the watch interval (3.0). Under INTERIM there is nothing to watch for, because there is no balance.</li>
 <li><strong>Mark: COVERED</strong> (INTERIM). <strong>SPEC ONLY</strong> for saving the design-2 tree profile in the batch that makes the factory Live (<code>d2:C4</code>, #193), and for the Home card (#198).</li>
 </ul>
 <h4>Step 7. The channel is opened</h4>
@@ -4962,7 +4984,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <li><strong>The person sees:</strong></li>
 <li>Receive (an invoice) and Pay, with refusals in plain words (SC-14, SC-15);</li>
 <li>balances move, and an Activity entry is written for each payment (SC-12);</li>
-<li>protection status: a tower, copies, and the cap on unprotected balance (SC-18).</li>
+<li>protection status: a tower, copies, the cap on unprotected balance, and the watch interval (SC-18; 3.0). From the first payment, the watch duty is live.</li>
 <li><strong>Wire:</strong></li>
 <li>the channel updates: <code>update_add_htlc</code>, <code>commitment_signed</code>, <code>revoke_and_ack</code>, fulfil and fail (<code>spec/channel.md</code> 9; <code>spec/messages.md</code> 14);</li>
 <li>the host forwards (<code>spec/payment.md</code> 5);</li>
@@ -4991,6 +5013,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <li>otherwise "Move by …" while the move is optional, then "Must move by …";</li>
 <li>the dates in the schedule (<code>GET /schedule</code>, #198).</li>
 <li>The app MUST NOT start an exit only because E is near (<code>spec/exit.md</code> 4.4).</li>
+<li>The watch duty continues: nothing to sign, but the wallet or a watcher keeps running at least once per watch interval (3.0).</li>
 <li><strong>Wire:</strong></li>
 <li>the host's wind-down: under design 2 the host must, by each member's <code>host_force_by</code>, have moved, closed or forced every member (<code>spec/exit.md</code> 0, H6);</li>
 <li>host-to-member notices ("your factory is entering its dying period") would use kinds 256 to 319, reserved for life-cycle messages (<code>spec/PROTOCOL.md</code> 8.1). None is specified.</li>
@@ -5008,7 +5031,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <li><strong>Tests on main:</strong> <code>tree_terms</code>, <code>tree_checks</code> (the end window only).</li>
 <li><strong>Designer and superscalar.win:</strong></li>
 <li>30 days active and 3 dying, retried on each day of the dying period; the timelock is the active plus dying period plus the largest Decker-Wattenhofer delay (1143/1, 1143/21).</li>
-<li>The host wakes apps through LSPS5 webhooks (1242/2).</li>
+<li>The host wakes apps through the phone's notification mechanisms (1143/1); 1242/2 (secondary) names LSPS5 webhooks.</li>
 <li>superscalar.win's "client-migration" page pushes "Your factory is entering its dying period. Come online to migrate."</li>
 <li>superscalar.win's "laddering" page still describes design 1's host timeout at the end; Gazpacho follows the designer's post 26.</li>
 <li><strong>Mark:</strong></li>
@@ -5031,6 +5054,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <li>the coins in their on-chain balance, spendable;</li>
 <li>after a restore from the 24 words, the same coins found again.</li>
 <li><strong>Chain:</strong> the member's payout script (a fresh BIP 86 receive key per factory, <code>spec/exit.md</code> 3.4) receives the money. Coins on a commitment output are swept with no deadline.</li>
+<li><strong>The end of the watch:</strong> the factory is not over for the member until the channel output is spent by a payout or a current commitment, buried. Until then the watch duty of 3.0 continues, after E included. A payout of the spare liquidity alone does not end it.</li>
 <li><strong>Spec:</strong></li>
 <li><code>spec/journal.md</code> 9.1 (<code>payouts_held</code>, <code>ended_how</code>);</li>
 <li><code>spec/exit.md</code> 3.4 (the restore gap) and 6.3 step 4 (the sweep);</li>
@@ -5082,10 +5106,10 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <li><strong>the round's deadlines and failure states</strong>;</li>
 <li><strong>the API call and screen</strong>;</li>
 <li><strong>tests</strong>.</li>
-<li><strong>Code on main:</strong> none. The imported <code>core/superscalar/include/superscalar/factory.h</code> <code>factory_build_cooperative_close</code> is not called anywhere, and it has not been checked against E-1's rules (P2A anchor, nSequence 1, the member's own scripts).</li>
+<li><strong>Code on main:</strong> none. The imported <code>core/superscalar/include/superscalar/factory.h</code> <code>factory_build_cooperative_close</code> is not called by Gazpacho code (only by the imported <code>core/superscalar/src/ladder.c</code>, which is compiled but never called, <code>LADDERING.md</code> L-6), and it has not been checked against E-1's rules (P2A anchor, nSequence 1, the member's own scripts).</li>
 <li><strong>Tests:</strong> none. The two cooperative-close tests (S26, S27) listed under E-1 depend on "if the owner agrees", which never happened: <code>docs/OPEN-QUESTIONS.md</code> and <code>docs/ux/decisions.md</code> record "no friendly close in Slice 1". <code>docs/TESTING.md</code> lists a cooperative-close scenario as planned.</li>
 <li><strong>Designer and superscalar.win:</strong></li>
-<li>The designer relies on cooperation ("assisted exit", 1143/12 and 1143/15). His normal end is migration, after which the host recovers its coins by key path.</li>
+<li>The designer relies on cooperation: the "assisted exit" (1143/16, used again in 1143/26), where the LSP helps the client get an on-chain coin and can then reclaim its funds before the timeout; and cooperative signing as the alternative to key handover (1242/1). His normal end is migration, after which the host recovers its coins by key path. <code>spec/exit.md</code> E-1 cites 1143/12 and 1143/15 for this; its next pass should cite 1143/16 and 1242/1.</li>
 <li>superscalar.win's "cooperative-close" page has the host propose final balances, every client verify, and one key-path transaction pay each party. It also has "Close + Fund" and a partial close of the online subtrees. Exhibit 6 shows 1 input to 128 outputs.</li>
 <li>Gazpacho's E-1 matches the full close. The partial close is only proposed (<code>LADDERING-DESIGN.md</code> 7.2, "the cut").</li>
 <li><strong>Mark: MENTIONED ONLY. Owner of the fix:</strong> the coopspec job (branch <code>coop-close-spec</code>). Its specification should answer every item in the "What is missing" list above. Rotation's combined close-and-fund (<code>LADDERING-DESIGN.md</code> 5.3) is the same round with more outputs, so the two should share one purpose-4/5 specification (section 6, L-2).</li>
@@ -5108,12 +5132,12 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <li><strong>Designer and superscalar.win:</strong></li>
 <li>Moving to the new factory is the normal monthly event; the maintenance fee is paid by moving (1242/2). The LSP funds the new factory from the dying one (1143/1).</li>
 <li>superscalar.win shows a Lightning payment, a swap to on-chain, a key handover and "refresh in place".</li>
-<li>Gazpacho excludes key handover in 1.0. Refresh in place conflicts with one tree per funding output (recorded in the 2026-12-06 docs comparison).</li>
-<li><strong>Slice:</strong> M4, tentatively pulled forward alongside Slice 2 (owner, 2026-12-07; <code>ROADMAP.md</code> 3, option b). <code>SLICE-2-PLAN.md</code> track G defers to LADDERING-DESIGN.</li>
+<li>Gazpacho excludes key handover in 1.0 (owner decision Q4). Refresh in place conflicts with one tree per funding output (recorded in the 2026-12-06 docs comparison).</li>
+<li><strong>Slice:</strong> M4, tentatively pulled forward alongside Slice 2 (owner, 2026-12-07; <code>docs/design-2026-12/ROADMAP.md</code> 3, option b). <code>SLICE-2-PLAN.md</code> track G defers to LADDERING-DESIGN.</li>
 </ul>
 <h4>4.3 Ending C: members paid at E, and the host forcing members out before E</h4>
 <p><strong>Paid at E</strong> (<code>spec/exit.md</code> E-6, E-7, 6.4):
-- <strong>The person sees:</strong> nothing to do. "Paid at end date: … sat", then an Activity entry.
+- <strong>The person sees:</strong> nothing to sign. They keep the wallet or a watcher running at least once per watch interval (<code>spec/exit.md</code> 0, 4.4, O-1; 3.0), before and after E. Then "Paid at end date: … sat", and an Activity entry.
 - <strong>Chain:</strong>
   - From tip E the member's wallet, its locked watcher or anyone else publishes the distribution transaction (if the funding output is unspent), or else the payouts down its path. Each payout has an anchor-only child.
   - Payouts confirm from block E + 1. Each member gets at least its channel capacity; the host gets nothing.
@@ -5133,6 +5157,11 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 - <strong>Chain:</strong> the member's path, then the host's latest co-signed commitment, confirmed by E − (B − 1).
 - <strong>Built in:</strong> <code>d2:H2</code> in #205; test RD2-4.
 - <strong>Mark: SPEC ONLY.</strong></p>
+<p><strong>The host's own recovery under design 2</strong> (<code>spec/exit.md</code> E-5, design-2 bullet; H-1):
+- After forcing a member out, the host sweeps its own outputs on its commitment and, 144 blocks after the leaf transaction (CSV 144), the spare liquidity. It must do so before E: from E the spare pays the leaf's member (3.1; open point 40).
+- This is how a host, and the owner on signet, gets its coins back when not every member closes or rotates. Every signet coin must be recovered.
+- Code on main: only the INTERIM recovery, <code>signer/sweep.c</code> <code>gz_sg_host_sweep</code> and <code>program/sweep.c</code> (P5), with its timeout branch, which must not survive #508 (open point 40). Tests: <code>program_slice15_s23</code> (the host's root sweep, INTERIM).
+- <strong>Mark: SPEC ONLY</strong> for forcing (<code>d2:H2</code>, #205). <strong>MENTIONED ONLY</strong> for the design-2 sweep of the host's commitment outputs and the spare: one paragraph of E-5, with no piece. Gap row E5 in section 5.</p>
 <p><strong>Designer and superscalar.win:</strong>
 - Post 26: a lock-time transaction gives each client its channel and splits the liquidity stock among the clients.
 - 1242/1: there is a payout on every output, the amount is the channel capacity, and the LSP gets nothing. The LSP must force silent members out and pay for it.
@@ -5158,7 +5187,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>SC-7 preview (fees, blocks, what is published), confirm with the password, SC-8 progress</td>
 <td>The member publishes its own path, one level per block, each with an anchor child it pays</td>
 <td><code>spec/exit.md</code> 6.3, U-1, U-2; <code>local-api.md</code> 16.3</td>
-<td><code>core/exit/exit_engine.c</code> <code>gz_xe_plan_member</code>, <code>gz_xe_begin</code>, <code>gz_xe_handle</code>; <code>core/node/exitslot.c</code> <code>gz_xs_command_inline</code>; <code>program/api_calls.c</code> leave-alone calls. Tests: <code>exit_engine</code>, <code>node_exit</code>, <code>tree_exit</code>, <code>program_slice15</code> case B1 (depths 2 and 3, host killed). More in #171 (S2, S3) and #198 (screens)</td>
+<td><code>core/exit/exit_engine.c</code> <code>gz_xe_plan_member</code>, <code>gz_xe_begin</code>, <code>gz_xe_handle</code>; <code>core/node/exitslot.c</code> <code>gz_xs_command_inline</code>; <code>program/api_calls.c</code> leave-alone calls. Tests: <code>exit_engine</code>, <code>node_exit</code>, <code>tree_exit</code>, <code>program_slice15</code> case B1 (depths 2 and 3, host killed), <code>program_slice15_s23</code> (S2 at depths 2 and 3, S3 a second member on a partly published path; merged in #171). Screens in #198</td>
 <td><strong>COVERED</strong></td>
 </tr>
 <tr>
@@ -5180,7 +5209,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <tr>
 <td><strong>Pay out by Lightning, then wait</strong></td>
 <td>Pay to an outside wallet; the channel stays, at zero balance</td>
-<td>Ordinary payments (step 8). The member is paid nothing more at E than its zero balance plus the capacity payout it was always owed</td>
+<td>Ordinary payments (step 8). The member still holds its capacity payout at E, which it is not owed; the host recovers it only by forcing or a close with everyone</td>
 <td><code>spec/payment.md</code></td>
 <td>As step 8</td>
 <td><strong>SPEC ONLY</strong></td>
@@ -5194,21 +5223,21 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td><strong>MENTIONED ONLY</strong></td>
 </tr>
 <tr>
-<td><strong>A cooperative leave while the factory continues</strong>: the member is paid its balance on chain, the host signs, nothing of the tree is published, the others are untouched</td>
-<td>—</td>
-<td>—</td>
-<td>Nowhere</td>
+<td><strong>The cooperative exit by signature</strong> (the designer's assisted exit): the member is paid first, by Lightning or by the host on chain as a swap, then co-signs a release of its claim in the factory to the host. Nothing of the tree is published; the others are untouched; the host reclaims early, with no forcing and no capacity payout at E</td>
+<td>"Leave and get paid now": the amount, then "paid", then "released"</td>
+<td>The payment (step 8, or an on-chain HTLC from the host); then the member's signature on the release. Message: none</td>
+<td><code>spec/exit.md</code> open point 11 ("a release the member can co-sign alone after paying across"); <code>DESIGN-2-BUILD.md</code> row 13 and D2B-11 ("assisted exit by signature only", owner decision Q4); <code>specs/02-paths.md</code> PA-D7 (GAP)</td>
 <td>None</td>
-<td><strong>MISSING</strong></td>
+<td><strong>MENTIONED ONLY</strong>, blocked by open point 11</td>
 </tr>
 </tbody>
 </table></div>
-<p>Why the last row is missing:
-- The designer's cooperative ways out are a swap (an on-chain HTLC from the host) and key handover. Key handover is how he re-signs a leaf without a member (1143/15). Gazpacho excludes key handover in 1.0. Swap-out is listed in an owner decision, but <code>docs/DESIGN.md</code> excludes it, and the question is still open.
-- Gazpacho's trees are advanceless: no state is ever superseded, so there is no cooperative update that drops one member.
-- The only cooperative spend of a member's leaf output would need every signer above it, or the host to publish the path first (the "cut" of <code>LADDERING-DESIGN.md</code> 7.2).
-- So today a person who wants their coins on chain early either leaves alone (they pay the path's fees above the prepaid rate R), asks the host (the host publishes and pays), or waits for the next rotation day or for E.
-- Leaving alone is the costly way. It publishes shared levels of the tree, and it ends that branch's chance of a cheap cooperative close (U-2).</p></div></details>
+<p>About the last row, the designer's own way out:
+- The designer gives three cooperative routes: paying everything out over Lightning, a mutual exit by swap (1143/1), and the "assisted exit" (1143/16), in which the LSP helps the client get an on-chain coin and then reclaims the funds before the timeout. As the alternative to key handover, the client signs a transaction sending its outputs to the LSP (1242/1).
+- Gazpacho excludes only key handover (owner decision Q4) and keeps "assisted exit by signature only" (<code>DESIGN-2-BUILD.md</code> row 13, D2B-11). What is missing is the release itself: its transaction, its signers and the member's checks. That is <code>spec/exit.md</code> open point 11, the same point that blocks rotation by paying across (E-2 step 4). One owner decision settles both (gap row 11b/13f).
+- <strong>The member's safety rule for it [fail closed]:</strong> the member signs the release only after it has been paid. The Lightning payment must be fulfilled with the channel balance at zero and no payment in flight, or the host's on-chain payment must be buried B deep on a script the member derived. A release signed before payment gives away the member's capacity payout at E. The on-chain leg's swap mechanism is still open: owner decision 4 lists swap-out, and <code>docs/DESIGN.md</code> excludes it.
+- Gazpacho's trees are advanceless: no state is ever superseded, so there is no cooperative tree update that drops one member. The release spends only what the member signs for. The host still publishes the path when it wants that output, but it does so at its own convenience, before or after E, owing the member nothing.
+- Until open point 11 is settled, a person who wants out early either leaves alone (paying the path's fees above the prepaid rate R), asks the host (the host publishes and pays), pays out by Lightning and waits, or leaves on the next rotation day. Leaving alone is the costly way: it publishes shared levels of the tree and ends that branch's chance of a cheap cooperative close (U-2).</p></div></details>
 <details id="c11-5-gap-table"><summary>5. Gap table</summary><div class="body"><p>Every step that is not COVERED, with the slice it belongs to and a recommendation. "d2:" pieces are <code>DESIGN-2-BUILD.md</code> 4.1. "SL2-" pieces are <code>SLICE-2-PLAN.md</code>.</p>
 <div class="tw"><table>
 <thead>
@@ -5266,9 +5295,16 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <tr>
 <td>8b Protection before a balance (tower, copies, cap)</td>
 <td>SPEC ONLY</td>
-<td>Before Slice 2 (<code>ROADMAP.md</code> 2.2 to 2.4)</td>
+<td>Before Slice 2 (<code>docs/design-2026-12/ROADMAP.md</code> 2.2 to 2.4)</td>
 <td>#184, #196, #203, #207</td>
 <td>—</td>
+</tr>
+<tr>
+<td>W The watch duty (3.0): the interval told at joining and in the strip, the screen SC-18, a locked watcher or tower running it</td>
+<td>SPEC ONLY</td>
+<td>Before Slice 2 (<code>docs/design-2026-12/ROADMAP.md</code> 2.2, 2.4)</td>
+<td>Tower #184, #196; locked watcher #203, #207; SC-18 not built; RD2-8 in no pull request</td>
+<td>Build SC-18 with the tower, and give RD2-8 a piece. No balance above <code>UNPROTECTED_MAX</code> until something is watching</td>
 </tr>
 <tr>
 <td>8c Buying inbound liquidity</td>
@@ -5282,7 +5318,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>SPEC ONLY (proposed)</td>
 <td>Laddering track; #198 for the schedule</td>
 <td><code>LADDERING-DESIGN.md</code> 4.3, 4.4 unreviewed</td>
-<td>Review LADDERING-DESIGN; until then show the end height E and "nothing to do" for design 2</td>
+<td>Review LADDERING-DESIGN. Until then, show the end height E and "nothing to sign; keep the wallet or a watcher running at least once per watch interval" (<code>exit.md</code> 0, 4.4, O-1)</td>
 </tr>
 <tr>
 <td>9b Host's forcing scheduler</td>
@@ -5313,11 +5349,11 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>Review it after coopspec, so tier 2 extends purpose 4 rather than duplicating it</td>
 </tr>
 <tr>
-<td>11b Rotation by paying across</td>
+<td>11b/13f Open point 11: the release a member co-signs alone after being paid. It unblocks rotation by paying across <strong>and</strong> the designer's cooperative exit by signature (4.4)</td>
 <td>MENTIONED ONLY</td>
-<td>M4</td>
-<td>Blocked by open point 11 (<code>exit.md</code> E-2 step 4 MUST)</td>
-<td>Settle open point 11 with the owner before any rotation code</td>
+<td>M4 for rotation; unowned for leaving early</td>
+<td><code>exit.md</code> E-2 step 4 (MUST settle first), open point 11; <code>DESIGN-2-BUILD.md</code> D2B-11; <code>specs/02-paths.md</code> PA-D7</td>
+<td>One owner decision, then one specification: the release's transaction and signers, and the member's check that it was paid first (4.4). Spec it with coopspec's purpose 4, since the host's reclaim is the same economics</td>
 </tr>
 <tr>
 <td>11c Left behind</td>
@@ -5341,6 +5377,13 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>—</td>
 </tr>
 <tr>
+<td>E5 The host's design-2 recovery: sweeping its commitment outputs and the spare liquidity after forcing, before E</td>
+<td>MENTIONED ONLY</td>
+<td>Design 2, host side; open point 40</td>
+<td>One paragraph of <code>exit.md</code> E-5; on main only the INTERIM sweep (P5)</td>
+<td>Give it a piece next to <code>d2:H2</code>, with a regtest that accounts every satoshi back to the host. It is how signet coins come back</td>
+</tr>
+<tr>
 <td>13b Leave alone with a balance</td>
 <td>SPEC ONLY</td>
 <td>Slice 3; SL2-D3a to D3c</td>
@@ -5362,18 +5405,18 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>With 11a</td>
 </tr>
 <tr>
-<td><strong>13f A cooperative leave while the factory continues</strong></td>
-<td><strong>MISSING</strong></td>
-<td>Unowned</td>
-<td>The designer's means (swap, key handover) are excluded or open</td>
-<td>Owner decision (section 6, L-3). The cheapest safe answer for 1.0 is <code>close_request</code> plus a departing output on the next rotation day</td>
-</tr>
-<tr>
 <td>14 Coins back, activity, restore</td>
 <td>SPEC ONLY</td>
 <td><code>d2:J1</code>; activity ledger</td>
 <td>#189, #186; RD2-12 deferred by #199 (needs the restore gap scan)</td>
 <td>Give the restore gap scan of <code>exit.md</code> 3.4 a piece, so RD2-12 can run</td>
+</tr>
+<tr>
+<td>Fee Members' fee for the service: the designer charges at migration (1143/1) and as a fixed monthly subscription (1242/1)</td>
+<td>By decision, not a gap</td>
+<td>1.0 keeps seats free (register rows 7 and 160, <code>docs/SLICE-2-PLAN.md</code>)</td>
+<td>—</td>
+<td>None for 1.0. Revisit with laddering, where the move fee (<code>LADDERING-DESIGN.md</code> 9) is where a fee would sit</td>
 </tr>
 <tr>
 <td>Test plan index</td>
@@ -5386,23 +5429,23 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </table></div></div></details>
 <details id="c11-6-findings-and-decisions"><summary>6. Findings and decisions</summary><div class="body"><p>Each in the form the project uses for design decisions.</p>
 <ul>
-<li><strong>L-1. [CRITICAL] The cooperative close has no owner and no specification.</strong></li>
-<li>Position: the designer relies on cooperation (1143/12, 1143/15). <code>spec/exit.md</code> 0 makes it one of the host's three ways to carry the end date, and E-1 says honest wallets MUST co-sign. But purpose 4 is "Reserved", <code>close.md</code> does not exist, and no slice or piece builds it. <code>PROTOCOL.md</code> says "Slice 1 option, else M4"; DESIGN-2-BUILD D2B-11 says "with laddering"; <code>docs/OPEN-QUESTIONS.md</code> says not in Slice 1.</li>
+<li><strong>L-1. [OPTIONS] The cooperative close is planned only as "later", with no specification.</strong></li>
+<li>Position: the designer relies on cooperation (the assisted exit, 1143/16; cooperative signing, 1242/1). <code>spec/exit.md</code> 0 makes it one of the host's three ways to carry the end date, and E-1 says honest wallets MUST co-sign. But purpose 4 is "Reserved", <code>close.md</code> does not exist, and no piece builds it. <code>PROTOCOL.md</code> says "Slice 1 option, else M4"; DESIGN-2-BUILD D2B-11 says "later (laddering track)", noting that "the host's economics need it, a member's safety does not"; <code>docs/OPEN-QUESTIONS.md</code> says not in Slice 1. It is not a member-safety item, hence OPTIONS, not CRITICAL.</li>
 <li>Options: (a) specify and build it with laddering; (b) specify it now and build it as Slice 2's last piece; (c) leave design 2's end to forcing and payouts.</li>
-<li>Choice: (b). The coopspec job is writing the specification. Without the close, the host's only recoveries are forcing every member (its cost, on chain, one path per member) or paying capacity at E. Rotation's tier 2 is the same round.</li>
+<li>Choice: (b) recommended. The coopspec job is writing the specification. Without the close, the host's only recoveries are forcing every member (its cost, on chain, one path per member) or paying capacity at E. Rotation's tier 2 is the same round. <strong>This reverses D2B-11's recommendation (with laddering) and answers DESIGN-2-BUILD's owner question 4 differently, so it goes to the owner.</strong></li>
 <li>Revisit if: the owner prefers rotation-only ends, or coopspec finds the close cannot be made safe without the partial-close "cut".</li>
 <li><strong>L-2. [OPTIONS] One specification for the close and rotation's tier 2.</strong></li>
 <li>Position: <code>signing-round.md</code> 5 already treats "cooperative close and rotation" as one tier spending the funding output. <code>LADDERING-DESIGN.md</code> 5.3 is a superset of E-1: departing outputs equal E-1's member outputs.</li>
 <li>Options: two purposes specified separately, or one with optional new-funding outputs.</li>
 <li>Choice: recommend one, with E-1 as the case with no new rung. This is for coopspec and the laddering review to settle.</li>
 <li>Revisit if: the size bound or the pause rules differ enough to need separate rounds.</li>
-<li><strong>L-3. [UNCLEAR] A member leaving early by choice has no cooperative way out.</strong></li>
-<li>Position: the designer offers swap-out and key handover. Gazpacho excludes key handover in 1.0. Swap-out's status is open (an owner decision lists it; <code>DESIGN.md</code> excludes it). CH-21's <code>close_request</code> is the host publishing, not a cooperative spend.</li>
-<li>Options: (a) <code>close_request</code> plus a departing output on the next rotation day; (b) a submarine swap-out; (c) a cooperative spend of the member's leaf branch after a cut.</li>
-<li>Choice: none taken here. This document recommends (a) as the 1.0 default, since it needs nothing new beyond 4.1 and 4.2, and records the gap.</li>
-<li>Revisit when: the owner decides swap-out, or rotation is built.</li>
+<li><strong>L-3. [UNCLEAR] A member leaving early by choice has no specified cooperative way out.</strong></li>
+<li>Position: the designer offers paying out over Lightning, a mutual exit by swap (1143/1), the assisted exit (1143/16), and cooperative signing of the member's outputs to the LSP as the alternative to key handover (1242/1). Gazpacho excludes only key handover (owner decision Q4) and keeps the assisted exit by signature (<code>DESIGN-2-BUILD.md</code> row 13, D2B-11; <code>specs/02-paths.md</code> PA-D7, a GAP). The release it needs is <code>spec/exit.md</code> open point 11. Swap-out's on-chain leg is open (owner decision 4 lists it; <code>DESIGN.md</code> excludes it). CH-21's <code>close_request</code> is the host publishing, not a cooperative spend.</li>
+<li>Options: (a) <code>close_request</code> plus a departing output on the next rotation day; (b) a submarine swap-out; (c) a cooperative spend of the member's leaf branch after a cut; (d) the designer's route: pay out by Lightning (or by the host's on-chain payment), then a co-signed release (open point 11), signed only after the payment is settled.</li>
+<li>Choice: recommend (d) as the 1.0 target, since it is the designer's own answer and the host pays to publish nothing until it chooses to. Until open point 11 is settled, (a) and "pay out, then wait" are the fallback. Fail closed: no release is ever signed before the member is paid.</li>
+<li>Revisit when: the owner settles open point 11 (gap row 11b/13f) or decides swap-out.</li>
 <li><strong>L-4. [UNCLEAR] The host's life-cycle notices are reserved but unspecified.</strong></li>
-<li>Position: the designer wakes apps through LSPS5 (1242/2). superscalar.win pushes a dying-period notice. Kinds 256 to 319 are reserved.</li>
+<li>Position: the designer wakes apps through the phone's notification mechanisms (1143/1); his later notes name LSPS5 (1242/2, secondary). superscalar.win pushes a dying-period notice. Kinds 256 to 319 are reserved.</li>
 <li>Options: host messages, tower notifications, or both.</li>
 <li>Choice: none here. Assign to the laddering track (gap table, 9c).</li>
 <li>Revisit when: LADDERING-DESIGN is reviewed.</li>
@@ -5412,7 +5455,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <li>Choice: the stricter reading. Treat W1 to W3 as needed before balances above <code>UNPROTECTED_MAX</code>, as DESIGN-2-BUILD says, and fix <code>exit.md</code>'s label in its next pass.</li>
 <li>Revisit if: the owner moves the cap.</li>
 <li><strong>L-6. [UNCLEAR] The imported <code>factory_build_cooperative_close</code> is unchecked.</strong></li>
-<li>Position: the upstream builder exists in the import and is never called.</li>
+<li>Position: the upstream builder exists in the import. No Gazpacho code calls it; only the imported, uncalled <code>ladder.c</code> does.</li>
 <li>Options: use it, wrap it, or build our own as for the payouts (<code>exit.md</code> 3.4 rationale).</li>
 <li>Choice: fail closed. Never call it until the coopspec rules are written and it is checked against them (P2A anchor, nSequence 1, the member's own scripts, the host paying).</li>
 <li>Revisit when: coopspec lands.</li>
@@ -5420,12 +5463,79 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <li>Position: the designer's normal life includes buying liquidity (1143/1, post 16). Gazpacho defers sales to 1.1.0.</li>
 <li>Choice: keep the deferral, and say so on the join screen.</li>
 <li>Revisit when: 1.1.0 is planned.</li>
+<li><strong>L-8. [UNCLEAR] The host's design-2 recovery is one paragraph.</strong></li>
+<li>Position: <code>spec/exit.md</code> E-5 (design 2): the host recovers by closes, rotation or forcing, then sweeps its commitment outputs and the spare (CSV 144) before E. Open point 40 says the INTERIM spare sweep cannot survive #508 unchanged.</li>
+<li>Options: specify it with <code>d2:H2</code>, or leave it to the host's operator.</li>
+<li>Choice: specify and test it with <code>d2:H2</code> (gap row E5). It is the host's money, not a member's, but every signet coin must come back.</li>
+<li>Revisit if: the owner accepts that forced members keep the spare (open point 22).</li>
 </ul></div></details>
 <details id="c11-7-how-to-keep-this-document-true"><summary>7. How to keep this document true</summary><div class="body"><ul>
 <li>When a pull request named here merges, move its step's mark and replace the pull request number with the file and function on main.</li>
 <li>When coopspec merges, replace 4.1's "What is missing" list with a link to its sections, and set step 10 to SPEC ONLY.</li>
 <li>A new ending, or a new way to leave, gets a row in section 2 and a part in section 4, with its mark, before it is built.</li>
 </ul></div></details>
+<details id="c11-changes-after-review"><summary>Changes after review</summary><div class="body"><p>Review revlife of PR #209 (CHANGES). Every finding fixed in draft 2:</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>Finding</th>
+<th>Change</th>
+<th>Where</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>M1 "nothing to do", no watch interval</td>
+<td>New 3.0, the watch duty from the first revoked state to the end (<code>exit.md</code> 0, 4.3, 4.4, 5.8, O-1), with its own mark. Steps 6, 8, 9, 12 (4.3) and 14 carry it. "Nothing to do" is replaced by "nothing to sign; keep the wallet or a watcher running at least once per watch interval". Gap row W added</td>
+<td>2, 3.0, steps 6, 8, 9, 14, 4.3, 5</td>
+</tr>
+<tr>
+<td>M2 the designer's cooperative exit by signature missed</td>
+<td>4.4's last row is now the cooperative exit by signature (1242/1, 1143/16), MENTIONED ONLY and blocked by open point 11, with the member's paid-first check. L-3 gains option (d) and recommends it. Gap rows 11b and 13f are merged into one open-point-11 decision</td>
+<td>2, 4.4, 5, L-3</td>
+</tr>
+<tr>
+<td>L1 citations</td>
+<td>"Assisted exit" is cited to 1143/16 (and 26), and cooperative signing to 1242/1. <code>exit.md</code> E-1's citation is flagged for its next pass</td>
+<td>1.2, 4.1, L-1</td>
+</tr>
+<tr>
+<td>L2 LSPS5</td>
+<td>The principle is cited to 1143/1 (the phone's notification mechanisms); 1242/2 is marked secondary</td>
+<td>1.2, step 9, L-4</td>
+</tr>
+<tr>
+<td>L3 grading</td>
+<td>L-1 is retagged [OPTIONS]. "Never planned" becomes "planned only as later, with no specification". The reversal of D2B-11 and owner question 4 is stated</td>
+<td>intro, 2, L-1</td>
+</tr>
+<tr>
+<td>L4 missed gaps</td>
+<td>Rows added: E5 (the host's design-2 recovery, with 4.3's new paragraph and L-8), Fee (the service fee; by decision, not a gap), W (the watch duty)</td>
+<td>4.3, 5, L-8</td>
+</tr>
+<tr>
+<td>L5 stale base</td>
+<td>Main is merged at <code>22bcfaca</code>. #171's <code>program_slice15_s23</code> is now on-main evidence for step 13 and the host's INTERIM sweep</td>
+<td>header, 4.3, 4.4</td>
+</tr>
+<tr>
+<td>N1</td>
+<td><code>fuzz_tree_terms</code> is marked as a fuzzer, not a CTest; the registered <code>fuzz_tree_agree</code> is listed instead</td>
+<td>step 3</td>
+</tr>
+<tr>
+<td>N2</td>
+<td>The builder is "not called by Gazpacho code"; the imported <code>ladder.c</code> calls it</td>
+<td>4.1, L-6</td>
+</tr>
+<tr>
+<td>N3</td>
+<td>Full path <code>docs/design-2026-12/ROADMAP.md</code></td>
+<td>4.2, 5</td>
+</tr>
+</tbody>
+</table></div></div></details>
 </section>
 <section class="chapter" id="c12"><h2>Slice 1 board</h2><p class="desc">The live board: every Slice 1 piece with its state, branch or pull request, dependencies, next step and reviews.</p><p class="file">Slice 1: the live board · <code>docs/SLICE1-WORK.md</code></p>
 <div class="intro"><p>The state of every Slice 1 piece, with evidence. Rewritten 2026-11-12 (truth pass) from <code>gh pr list --state all</code>, <code>git log</code> on <code>main</code>, the branches on GitHub and the build server's folders. <strong>Update it in the same pull request as every merge</strong>, and whenever a piece changes state.</p>
