@@ -1672,6 +1672,35 @@ static int call_inner(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *er
         gz_jw_end_obj(w);
         break;
     }
+    case GZ_API_C_DIAG_SETTINGS_GET:
+    case GZ_API_C_DIAG_SETTINGS_PATCH: {
+        /* 20.5: the fake keeps the mode only; until restart, never timed. */
+        static int diag_on;
+        if (c->id == GZ_API_C_DIAG_SETTINGS_PATCH) {
+            const gz_json *m = c->body ? gz_json_get(c->body, "mode") : NULL;
+            const char *mv = m && m->type == GZ_JSON_STR ? m->s : NULL;
+            if (mv && strcmp(mv, "off") && strcmp(mv, "until_restart") && strcmp(mv, "1h") && strcmp(mv, "24h")) {
+                gz_api_err_set(err, "bad_value", "/mode", NULL);
+                return 400;
+            }
+            if (mv) diag_on = strcmp(mv, "off") != 0;
+        }
+        gz_jw_obj(w);
+        gz_jw_kint(w, "version", 1);
+        gz_jw_kbool(w, "on", diag_on);
+        if (diag_on) gz_jw_kstr(w, "source", "person");
+        else gz_jw_knull(w, "source");
+        gz_jw_knull(w, "until");
+        gz_jw_kstr(w, "build_default", "off");
+        gz_jw_kstr(w, "state", diag_on ? "writing" : "off");
+        gz_jw_kint(w, "cap_bytes", 524288000);
+        gz_jw_kint(w, "keep_days", 30);
+        gz_jw_kint(w, "used_bytes", 0);
+        gz_jw_knull(w, "oldest_at");
+        gz_jw_kint(w, "dropped_this_run", 0);
+        gz_jw_end_obj(w);
+        break;
+    }
     case GZ_API_C_CONNECTIONS_GET:
         gz_jw_obj(w);
         gz_jw_kint(w, "version", 3);

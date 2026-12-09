@@ -488,6 +488,7 @@ static int wait_unlocked(const gzp_options_t *o)
                 job.result.reason ? job.result.reason : "-");
         if (job.result.status != GZP_UNLOCK_OK) return GZP_EXIT_LOCKED_OUT;
         gzp_log("wallet state=%s", state_name(gzp_wallet_state(wallet)));
+        if (api.srv) gz_api_unlocked(api.srv); /* the socket token, as at any unlock (storage 12.2) */
         if (o->test_reveal_check) reveal_check(o);
         if (o->test_seed_check) seed_check(1);
         if (o->test_check_forged) {

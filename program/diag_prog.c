@@ -19,6 +19,10 @@ static struct {
     const char *data_dir;
     uint8_t chain[32];
     uint64_t start_mono;
+    const char *network;
+    int role;
+    int have_key;         /* the public key of the last unlock, for an on turned on later */
+    uint8_t vault_id[16], dpk[32];
 } P;
 
 #ifdef GZP_TEST_BUILD
@@ -57,29 +61,13 @@ int gzpd_mode_resolve(int flag, const char *network)
     return gzp_diag_default_on(network);
 }
 
-int gzpd_program_start(int flag, const char *network, const char *data_dir, const uint8_t chain[32], int role,
-                       uint64_t now_wall, uint64_t now_mono)
+/* Starts the writer and makes the run's first entries; P is set. */
+static int writer_start(int why)
 {
-    P.on = gzpd_mode_resolve(flag, network);
-    P.source = flag >= 0 ? GZD_SRC_COMMAND_LINE : GZD_SRC_BUILD_DEFAULT;
-    P.data_dir = data_dir;
-    memcpy(P.chain, chain, 32);
-    P.start_mono = now_mono;
-    P.until_mono = P.until_wall = 0;
-    if (flag == GZPD_FLAG_1H || flag == GZPD_FLAG_24H) {
-        uint64_t d = flag == GZPD_FLAG_1H ? 3600000u : 86400000u;
-#ifdef GZP_TEST_BUILD
-        if (test_limit_ms) d = test_limit_ms;
-#endif
-        P.until_mono = now_mono + d;
-        P.until_wall = now_wall + d;
-    }
-    if (!P.on)
-        return 0; /* off means off: nothing created (DG-R2) */
     gzd_config_t c;
     memset(&c, 0, sizeof c);
-    c.data_dir = data_dir;
-    memcpy(c.chain, chain, 32);
+    c.data_dir = P.data_dir;
+    memcpy(c.chain, P.chain, 32);
     gzd_previous_t prev;
     if (gzd_start(&c, &prev) != 0) {
         P.on = 0;
@@ -107,18 +95,44 @@ int gzpd_program_start(int flag, const char *network, const char *data_dir, cons
         gzd_bool(&e, 0);
 #endif
         gzd_bool(&e, gzp_diag_build_default());
-        gzd_u64(&e, (uint64_t)network_index(network));
-        gzd_u64(&e, (uint64_t)role);
+        gzd_u64(&e, (uint64_t)network_index(P.network));
+        gzd_u64(&e, (uint64_t)P.role);
         gzd_data_folder_id(fid);
         gzd_id8(&e, fid);
         gzd_end(&e);
     }
-    mode_entry(1, P.source == GZD_SRC_COMMAND_LINE ? GZD_WHY_COMMAND_LINE : GZD_WHY_START);
+    mode_entry(1, why);
     if (prev.found && gzd_begin(&e, GZD_T_PROGRAM_PREVIOUS_RUN, (gzd_ref_t){0, 0})) {
         gzd_u64(&e, prev.unlocked ? 1 : 2);
         gzd_id8(&e, prev.run);
         gzd_end(&e);
     }
+    return 0;
+}
+
+int gzpd_program_start(int flag, const char *network, const char *data_dir, const uint8_t chain[32], int role,
+                       uint64_t now_wall, uint64_t now_mono)
+{
+    P.on = gzpd_mode_resolve(flag, network);
+    P.source = flag >= 0 ? GZD_SRC_COMMAND_LINE : GZD_SRC_BUILD_DEFAULT;
+    P.data_dir = data_dir;
+    memcpy(P.chain, chain, 32);
+    P.start_mono = now_mono;
+    P.network = network;
+    P.role = role;
+    P.until_mono = P.until_wall = 0;
+    if (flag == GZPD_FLAG_1H || flag == GZPD_FLAG_24H) {
+        uint64_t d = flag == GZPD_FLAG_1H ? 3600000u : 86400000u;
+#ifdef GZP_TEST_BUILD
+        if (test_limit_ms) d = test_limit_ms;
+#endif
+        P.until_mono = now_mono + d;
+        P.until_wall = now_wall + d;
+    }
+    if (!P.on)
+        return 0; /* off means off: nothing created (DG-R2) */
+    if (writer_start(P.source == GZD_SRC_COMMAND_LINE ? GZD_WHY_COMMAND_LINE : GZD_WHY_START) != 0)
+        return -1;
     printf("Diagnostic mode is on: a detailed record is kept on this device (%s).\n",
            P.until_mono ? "for a limited time" : "until it restarts");
     fflush(stdout);
@@ -133,16 +147,21 @@ void gzpd_program_unlocked(const gz_sc_vault_t *v, int ok)
         gzd_skip(&e);
         gzd_end(&e);
     }
-    if (!ok || !v || !gzd_on())
+    if (!ok || !v)
         return;
     /* The key from this unlock (9.4, rule 1): dsk is wiped at once; only
-     * the public dpk goes to the writer. */
+     * the public dpk goes to the writer, and is kept for a mode turned on
+     * later in the run (20.5). */
     uint8_t *dsk = gz_sc_salloc(32), dpk[32], chain[32], vault_id[16];
     if (!dsk)
         return;
     if (gz_sc_diag_keypair(v, dsk, dpk) == GZ_SC_OK) {
         gz_sc_vault_ids(v, chain, vault_id);
-        gzd_set_key(vault_id, dpk);
+        memcpy(P.vault_id, vault_id, 16);
+        memcpy(P.dpk, dpk, 32);
+        P.have_key = 1;
+        if (gzd_on())
+            gzd_set_key(vault_id, dpk);
     }
     gz_sc_sfree(dsk);
 }
@@ -172,6 +191,61 @@ int gzpd_program_tick(uint64_t now_mono, uint64_t now_wall)
     return 1;
 }
 
+int gzpd_program_set(int mode, uint64_t now_wall, uint64_t now_mono)
+{
+    /* 20.5's PATCH: off and until_restart last until the next start; a
+     * timed on until its until (not yet kept across a restart: reported). */
+    if (mode == GZPD_SET_OFF) {
+        if (!P.on)
+            return 0;
+        P.source = GZD_SRC_PERSON;
+        P.until_mono = P.until_wall = 0;
+        mode_entry(0, GZD_WHY_PERSON); /* the last entry */
+        gzd_stop();
+        P.on = 0;
+        printf("Diagnostic mode is off.\n");
+        fflush(stdout);
+        return 0;
+    }
+    uint64_t d = mode == GZPD_SET_1H ? 3600000u : mode == GZPD_SET_24H ? 86400000u : 0;
+#ifdef GZP_TEST_BUILD
+    if (d && test_limit_ms) d = test_limit_ms;
+#endif
+    P.source = GZD_SRC_PERSON;
+    P.until_mono = d ? now_mono + d : 0;
+    P.until_wall = d ? now_wall + d : 0;
+    if (P.on) {
+        mode_entry(1, GZD_WHY_PERSON);
+        return 0;
+    }
+    if (!P.data_dir)
+        return -1;
+    P.on = 1;
+    if (writer_start(GZD_WHY_PERSON) != 0)
+        return -1;
+    if (P.have_key)
+        gzd_set_key(P.vault_id, P.dpk);
+    printf("Diagnostic mode is on: a detailed record is kept on this device (%s).\n",
+           P.until_mono ? "for a limited time" : "until it restarts");
+    fflush(stdout);
+    return 0;
+}
+
+void gzpd_settings(gzpd_settings_t *o)
+{
+    static const char *const SRC[] = {"build_default", "person", "command_line"};
+    gzd_state_t st = gzd_state();
+    memset(o, 0, sizeof *o);
+    o->on = P.on && st != GZD_STATE_FAILED;
+    o->source = o->on && P.source >= 0 && P.source < 3 ? SRC[P.source] : NULL;
+    o->until_wall = o->on ? P.until_wall : 0;
+    o->build_default = gzp_diag_build_default();
+    o->state = st == GZD_STATE_FAILED ? "failed" : !o->on ? "off"
+             : st == GZD_STATE_HOLDING ? "holding_until_unlock" : "writing";
+    o->used_bytes = P.data_dir ? gzd_space_used(P.data_dir, NULL) : 0;
+    o->dropped = gzd_dropped();
+}
+
 int gzpd_program_timed(void) { return P.on && P.until_mono != 0; }
 
 int gzpd_program_timed_wait(uint64_t now_mono)
@@ -190,7 +264,7 @@ int gzpd_status(int *on, const char **source, uint64_t *until_wall, const char *
     *on = P.on && !failed;
     *source = P.source >= 0 && P.source < 3 ? SRC[P.source] : "build_default";
     *until_wall = P.until_wall;
-    *state = failed ? "failed" : st == GZD_STATE_HOLDING ? "waiting_for_unlock" : "writing";
+    *state = failed ? "failed" : st == GZD_STATE_HOLDING ? "holding_until_unlock" : "writing";
     return 1;
 }
 

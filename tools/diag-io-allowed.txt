@@ -109,6 +109,7 @@ program/datadir.c	write	pending-6.3
 program/diag.c	clock_gettime	diag
 program/diag.c	fdatasync	diag
 program/diag.c	fsync	diag
+program/diag.c	link	diag
 program/diag.c	mkdir	diag
 program/diag.c	open	diag
 program/diag.c	read	diag

@@ -1145,9 +1145,20 @@ static int seg_open(void)
         writer_fail("path");
         return -1;
     }
-    /* Never reopened for writing (9.5): O_EXCL, a fresh file every time. */
-    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
-    if (fd < 0 || atomic_load(&W.fail_writes) || write_all(fd, hdr, sizeof hdr) || sync_dir(W.dir)) {
+    /* Crash-safe (9.5, DG-T3): the header is written and synced under a
+     * temporary name, then linked to the segment's name, so a segment is
+     * never seen without its whole header. link() fails if the name exists:
+     * a segment is never reopened or replaced. A temporary file a crash left
+     * is not a segment name, and the next run's segment of the same number
+     * truncates and reuses it. */
+    char tpath[PATH_MAX + 8];
+    if ((size_t)snprintf(tpath, sizeof tpath, "%s.tmp", path) >= sizeof tpath) {
+        writer_fail("path");
+        return -1;
+    }
+    int fd = open(tpath, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd < 0 || atomic_load(&W.fail_writes) || write_all(fd, hdr, sizeof hdr) || fdatasync(fd) ||
+        link(tpath, path) || unlink(tpath) || sync_dir(W.dir)) {
         if (fd >= 0)
             close(fd);
         writer_fail("write");

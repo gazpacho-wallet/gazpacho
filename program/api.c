@@ -372,6 +372,61 @@ static int call(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *err, int
         gz_jw_end_obj(w);
         gz_jw_end_obj(w);
         return 200;
+    case GZ_API_C_DIAG_SETTINGS_PATCH: {
+        /* 20.5: the mode now; cap_bytes and keep_days are checked, not yet
+         * kept (the defaults hold). */
+        const gz_json *m = c->body ? gz_json_get(c->body, "mode") : NULL;
+        const gz_json *cap = c->body ? gz_json_get(c->body, "cap_bytes") : NULL;
+        const gz_json *kd = c->body ? gz_json_get(c->body, "keep_days") : NULL;
+        int mode = -1;
+        if (m) {
+            const char *mv = m->type == GZ_JSON_STR ? m->s : "";
+            mode = !strcmp(mv, "off") ? GZPD_SET_OFF : !strcmp(mv, "until_restart") ? GZPD_SET_RESTART
+                 : !strcmp(mv, "1h") ? GZPD_SET_1H : !strcmp(mv, "24h") ? GZPD_SET_24H : -2;
+            if (mode == -2) {
+                gz_api_err_set(err, "bad_value", "/mode", NULL);
+                return 400;
+            }
+        }
+        if (cap && (cap->type != GZ_JSON_INT || cap->i < 67108864LL || cap->i > 4294967296LL)) {
+            gz_api_err_set(err, "bad_value", "/cap_bytes", NULL);
+            return 400;
+        }
+        if (kd && (kd->type != GZ_JSON_INT || kd->i < 1 || kd->i > 365)) {
+            gz_api_err_set(err, "bad_value", "/keep_days", NULL);
+            return 400;
+        }
+        if (mode >= 0 && gzpd_program_set(mode, gzp_wall_ms(), gzp_mono_ms()) != 0) {
+            gz_api_err_set(err, "diagnostics_failed", NULL, NULL);
+            return 500;
+        }
+    }
+    /* the answer is the settings as they are now */
+        __attribute__((fallthrough));
+    case GZ_API_C_DIAG_SETTINGS_GET: {
+        gzpd_settings_t d;
+        gzpd_settings(&d);
+        gz_jw_obj(w);
+        gz_jw_kint(w, "version", 1);
+        gz_jw_kbool(w, "on", d.on);
+        if (d.source)
+            gz_jw_kstr(w, "source", d.source);
+        else
+            gz_jw_knull(w, "source");
+        if (d.until_wall)
+            gz_jw_kint(w, "until", (int64_t)(d.until_wall / 1000));
+        else
+            gz_jw_knull(w, "until");
+        gz_jw_kstr(w, "build_default", d.build_default ? "on" : "off");
+        gz_jw_kstr(w, "state", d.state);
+        gz_jw_kint(w, "cap_bytes", 524288000);
+        gz_jw_kint(w, "keep_days", 30);
+        gz_jw_kint(w, "used_bytes", (int64_t)d.used_bytes);
+        gz_jw_knull(w, "oldest_at");
+        gz_jw_kint(w, "dropped_this_run", (int64_t)d.dropped);
+        gz_jw_end_obj(w);
+        return 200;
+    }
     case GZ_API_C_CONNECTIONS_GET: {
         int tip = a->chain && a->chain->have_tip;
         char srv[300];

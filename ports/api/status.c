@@ -163,17 +163,21 @@ static void w_date_or_null(gz_jw *w, const char *k, int64_t height, int64_t at)
 
 /* spec/diagnostics.md 3.4: while the diagnostic mode is on (or its writer
  * failed this run), both shapes carry diagnostics {on, source, until, state};
- * until is null for "until restart". No amount, date of a factory or
+ * until is in seconds, null for "until restart"; otherwise diagnostics is
+ * null (local-api 20.5). No amount, date of a factory or
  * identifier: shown while locked too. */
 static void write_diag(const gz_api_status_facts *f, gz_jw *w)
 {
-    if (!f->diag_show) return;
+    if (!f->diag_show) {
+        gz_jw_knull(w, "diagnostics"); /* off, and the writer did not fail (local-api 20.5) */
+        return;
+    }
     gz_jw_key(w, "diagnostics");
     gz_jw_obj(w);
     gz_jw_kbool(w, "on", f->diag_on);
     gz_jw_kstr(w, "source", f->diag_source ? f->diag_source : "build_default");
     if (f->diag_until_at)
-        gz_jw_kint(w, "until", f->diag_until_at);
+        gz_jw_kint(w, "until", f->diag_until_at / 1000); /* seconds (local-api 20.5) */
     else
         gz_jw_knull(w, "until");
     gz_jw_kstr(w, "state", f->diag_state ? f->diag_state : "writing");

@@ -57,6 +57,8 @@ static const field S_CHECK[] = {{"check_id", T_STR, 1}, {"passphrase", T_STR, 1}
                                 {NULL, 0, 0}};
 static const field S_RESTORE[] = {{"words", T_ARR, 1}, {"passphrase", T_STR, 1}, {"confirm_passphrase", T_STR, 1},
                                   {NULL, 0, 0}};
+static const field S_DIAG_PATCH[] = {{"mode", T_STR, 0}, {"cap_bytes", T_INT, 0}, {"keep_days", T_INT, 0},
+                                    {"based_on_version", T_INT, 0}, {NULL, 0, 0}};
 static const field S_FINISH[] = {{"preset", T_STR, 1}, {"find", T_STR, 1}, {NULL, 0, 0}};
 static const field S_COND_PREVIEW[] = {{"conditions", T_OBJ, 1}, {NULL, 0, 0}};
 static const field S_COND_PUT[] = {{"conditions", T_OBJ, 1}, {"based_on_version", T_INT, 1}, {"preset", T_STR, 0},
@@ -126,6 +128,9 @@ static const gz_route ROUTES[] = {
     S1(M_POST, "/api/v1/discovery/query", H_CALL, GZ_API_C_DISCOVERY_QUERY, F_ACT, S_QUERY, NULL), /* held: the core makes the query (W12) */
     S1(M_GET, "/api/v1/discovery/queries/{q}", H_CALL, GZ_API_C_DISCOVERY_QUERY_GET, 0, NULL, NULL),
     S1(M_GET, "/api/v1/settings/connections", H_CALL, GZ_API_C_CONNECTIONS_GET, 0, NULL, NULL),
+    /* diagnostics (20.5): an ordinary session, no fresh sign-in; nothing leaves the device */
+    S1(M_GET, "/api/v1/settings/diagnostics", H_CALL, GZ_API_C_DIAG_SETTINGS_GET, 0, NULL, NULL),
+    S1(M_PATCH, "/api/v1/settings/diagnostics", H_CALL, GZ_API_C_DIAG_SETTINGS_PATCH, 0, S_DIAG_PATCH, NULL),
     /* lobbies (14) */
     S1(M_GET, "/api/v1/lobbies", H_CALL, GZ_API_C_LOBBIES, 0, NULL, "show,sort,cursor,limit"),
     S1(M_POST, "/api/v1/lobbies/ready", H_KINDA_OPT, GZ_API_C_LOBBIES_READY, F_RID | F_ACT, S_LOBBIES_READY, NULL),
@@ -1443,6 +1448,8 @@ void gz_api_locked(gz_api_server *srv)
     gz_socket_token_drop(srv);
     gz_events_notify(srv, "status", NULL);
 }
+
+void gz_api_unlocked(gz_api_server *srv) { unlocked_now(srv); }
 
 /* ---- dispatch: the body is complete ---------------------------------------------------------- */
 static void handle(gz_api_server *srv, gz_conn *c);

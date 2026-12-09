@@ -177,6 +177,11 @@ void gz_api_notify(gz_api_server *srv, const char *topic, const char *id);
  * B1). Loop thread. */
 void gz_api_locked(gz_api_server *srv);
 
+/* The wallet was unlocked by the program itself, not by a call of this
+ * server (the test build's passphrase file): the socket token is made, as at
+ * any unlock (storage 12.2), and status is notified. Loop thread. */
+void gz_api_unlocked(gz_api_server *srv);
+
 /* A first-run code for the terminal (4.3), only while no wallet exists.
  * 0 and the code (11 bytes with the dash, NUL-terminated) on success. Loop
  * thread (the program's terminal command reaches it through the loop). */

@@ -29,6 +29,18 @@ int gzpd_program_tick(uint64_t now_mono, uint64_t now_wall);
 /* 1 while a timed on runs; the ms to wait at most before the next check. */
 int gzpd_program_timed(void);
 int gzpd_program_timed_wait(uint64_t now_mono);
+/* 20.5's PATCH mode, now. 0 on success. */
+enum { GZPD_SET_OFF, GZPD_SET_RESTART, GZPD_SET_1H, GZPD_SET_24H };
+int gzpd_program_set(int mode, uint64_t now_wall, uint64_t now_mono);
+/* 20.5's GET. */
+typedef struct {
+    int on, build_default;
+    const char *source;   /* NULL when off */
+    const char *state;    /* off, writing, holding_until_unlock, failed */
+    uint64_t until_wall;  /* ms; 0 for until restart, or off */
+    uint64_t used_bytes, dropped;
+} gzpd_settings_t;
+void gzpd_settings(gzpd_settings_t *o);
 int gzpd_status(int *on, const char **source, uint64_t *until_wall, const char **state);
 #ifdef GZP_TEST_BUILD
 /* Tests: a timed on's duration in ms instead of 1 h or 24 h (DG-T5). */

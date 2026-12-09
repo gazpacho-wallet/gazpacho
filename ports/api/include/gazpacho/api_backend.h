@@ -217,6 +217,8 @@ enum gz_api_call_id {
     GZ_API_C_SIGNING_PUT,          /* PUT /signing: takes effect at the next start */
     GZ_API_C_LOBBIES_READY,        /* POST /lobbies/ready: several lobbies, one passphrase (14.2) */
     GZ_API_C_WALLET_REFRESH,       /* POST /wallet/refresh: read the coins again now (18) */
+    GZ_API_C_DIAG_SETTINGS_GET,    /* GET /settings/diagnostics (20.5) */
+    GZ_API_C_DIAG_SETTINGS_PATCH,  /* PATCH /settings/diagnostics: the mode, now (20.5) */
     GZ_API_C_COUNT
 };
 

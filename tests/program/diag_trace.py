@@ -34,8 +34,15 @@ validated) are compared:
      the limit: diag.mode (off, time_limit) is the run's last entry, nothing
      after it (not even program.stop); and, started locked, GET
      /api/v1/status carries diagnostics {on, source command_line, until,
-     state waiting_for_unlock} until the limit and no such field after it;
-  9. DG-T22 in part: for the host's run, and for a further host run that
+     state holding_until_unlock} until the limit (until in seconds), and
+     diagnostics null after it;
+  9. local-api 20.5: a run started with --diagnostics=off makes no diag/;
+     PATCH /api/v1/settings/diagnostics on the local socket turns it on
+     (until_restart: on, person, writing with the unlock's key) and off
+     again; an unknown mode is refused; the run's trace goes from
+     program.start and diag.mode (on, person) to diag.mode (off, person),
+     with nothing after it and nothing from before it;
+ 10. DG-T22 in part: for the host's run, and for a further host run that
      restores from a backup (--test-restore-from: staging, the import and the
      restore mark), every call the two posix tables received while the trace
      ran (counted inside them, printed as "diag-posix") equals the file.op
@@ -105,6 +112,42 @@ def get_status(port):
         return json.loads(body) if r.status == 200 else {"http_status": r.status}
     except (OSError, ValueError) as e:
         return {"error": str(e)}
+
+
+class UnixHTTP(http.client.HTTPConnection):
+    def __init__(self, path):
+        super().__init__("localhost", timeout=10)
+        self.unix_path = path
+
+    def connect(self):
+        import socket
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(10)
+        self.sock.connect(self.unix_path)
+
+
+def socket_call(folder, runtime, method, path, body=None):
+    """A call on the local socket with the socket token (local-api 4.6)."""
+    import glob
+    toks = glob.glob(os.path.join(runtime, "gazpacho-*", "socket.token"))
+    if len(toks) != 1:
+        return 0, {"error": "token files: %d" % len(toks)}
+    with open(toks[0]) as f:
+        tok = f.read().strip()
+    h = {"Host": "localhost", "Authorization": "Bearer " + tok}
+    data = None
+    if body is not None:
+        data = json.dumps(body)
+        h["Content-Type"] = "application/json"
+    try:
+        c = UnixHTTP(os.path.join(folder, "interface.sock"))
+        c.request(method, "/api/v1" + path, data, h)
+        r = c.getresponse()
+        b = r.read()
+        c.close()
+        return r.status, json.loads(b) if b else {}
+    except (OSError, ValueError) as e:
+        return 0, {"error": str(e)}
 
 
 def runs_in_order(entries):
@@ -405,23 +448,82 @@ def main():
         st1 = {}
         while time.time() - l_start < limit_ms / 1000.0 - 1.0:
             st1 = get_status(iport)
-            if "diagnostics" in st1:
+            if st1.get("diagnostics"):
                 break
             time.sleep(0.2)
         d1 = st1.get("diagnostics")
         check(isinstance(d1, dict) and d1.get("on") is True and d1.get("source") == "command_line" and
-              isinstance(d1.get("until"), int) and d1["until"] > int(l_start * 1000) and
-              d1.get("state") == "waiting_for_unlock",
-              "locked: status carries diagnostics on, command_line, its until, waiting_for_unlock (%s)" % (d1 or st1))
+              isinstance(d1.get("until"), int) and int(l_start) < d1["until"] <= int(l_start + limit_ms / 1000.0) + 2 and
+              d1.get("state") == "holding_until_unlock",
+              "locked: status carries diagnostics on, command_line, its until (seconds), holding_until_unlock (%s)" %
+              (d1 or st1))
         time.sleep(limit_ms / 1000.0 + 2.0)
         st2 = get_status(iport)
-        check("diagnostics" not in st2 and "http_status" not in st2 and "error" not in st2 and len(st2) > 0,
-              "locked: no diagnostics field after the limit (%s)" % sorted(st2)[:8])
+        check("diagnostics" in st2 and st2["diagnostics"] is None and "http_status" not in st2 and "error" not in st2,
+              "locked: diagnostics is null after the limit (%s)" % st2.get("diagnostics", "absent"))
         lp.send_signal(signal.SIGTERM)
         try:
             lp.wait(20)
         except subprocess.TimeoutExpired:
             lp.kill()
+
+        # 20.5: the mode switched while running, on the local socket.
+        sdir, runtime = os.path.join(work, "switch"), os.path.join(work, "runtime")
+        os.makedirs(runtime, mode=0o700)
+        saved_rt = os.environ.get("XDG_RUNTIME_DIR")
+        os.environ["XDG_RUNTIME_DIR"] = runtime
+        try:
+            sp = Proc("switch", [exe, "--data-dir", sdir, "--role", "host", "--listen", "127.0.0.1:0", "--name", "sw",
+                                 "--diagnostics=off", "--interface-port", str(free_port())] +
+                      [c for c in COMMON if c != "--no-interface"], logs)
+        finally:
+            if saved_rt is None:
+                del os.environ["XDG_RUNTIME_DIR"]
+            else:
+                os.environ["XDG_RUNTIME_DIR"] = saved_rt
+        procs.append(sp)
+        check(sp.wait_for(r"listening address") is not None, "switch: the run starts with the mode off")
+        check(not os.path.exists(os.path.join(sdir, "diag")), "switch: off at start, no diag/ folder")
+        code0, g0 = socket_call(sdir, runtime, "GET", "/settings/diagnostics")
+        check(code0 == 200 and g0.get("on") is False and g0.get("source") is None and g0.get("state") == "off" and
+              g0.get("build_default") in ("on", "off"),
+              "switch: GET settings says off (%s %s)" % (code0, g0))
+        code1, g1 = socket_call(sdir, runtime, "PATCH", "/settings/diagnostics", {"mode": "until_restart"})
+        check(code1 == 200 and g1.get("on") is True and g1.get("source") == "person" and g1.get("until") is None and
+              g1.get("state") in ("writing", "holding_until_unlock"),
+              "switch: PATCH until_restart turns it on now (%s %s)" % (code1, g1))
+        # The writer thread takes the unlock's key: writing within a moment.
+        gw = {}
+        for _ in range(30):
+            _, gw = socket_call(sdir, runtime, "GET", "/settings/diagnostics")
+            if gw.get("state") == "writing":
+                break
+            time.sleep(0.1)
+        check(gw.get("state") == "writing" and gw.get("on") is True,
+              "switch: writing with the key of the unlock made before it was on (%s)" % gw.get("state"))
+        check(sp.wait_for(r"Diagnostic mode is on") is not None and os.path.isdir(os.path.join(sdir, "diag")),
+              "switch: the writer started, diag/ made")
+        codeb, gb = socket_call(sdir, runtime, "PATCH", "/settings/diagnostics", {"mode": "sometimes"})
+        check(codeb == 400 and gb.get("error", {}).get("code", gb.get("code")) == "bad_value",
+              "switch: an unknown mode is refused (%s %s)" % (codeb, gb))
+        time.sleep(0.5)
+        code2, g2 = socket_call(sdir, runtime, "PATCH", "/settings/diagnostics", {"mode": "off"})
+        check(code2 == 200 and g2.get("on") is False and g2.get("state") == "off",
+              "switch: PATCH off turns it off now (%s %s)" % (code2, g2))
+        sp.p.send_signal(signal.SIGTERM)
+        check(sp.exit_code(20) == 0, "switch: stops cleanly")
+        code, sentries, _ = diag_dump(exe, sdir)
+        sruns = runs_in_order(sentries)
+        ses = [e for e in sentries if sruns and e["run"] == sruns[0]]
+        smodes = [(e["mode"], e["source"], e["why"]) for e in ses if e["type"] == "diag.mode"]
+        check(code == 0 and len(sruns) == 1 and smodes == [("on", "person", "person"), ("off", "person", "person")] and
+              ses[0]["type"] == "program.start" and ses[-1]["type"] == "diag.mode" and
+              not any(e["type"] == "program.stop" for e in ses),
+              "switch: the trace runs from program.start (on, person) to diag.mode (off, person), nothing after (%s)" %
+              smodes)
+        check(not any(e["type"] == "program.unlock" for e in ses),
+              "switch: nothing from before it was turned on (no program.unlock) (%s)" %
+              sorted({e["type"] for e in ses}))
 
         # --diagnostics=off: nothing is created.
         off = Proc("off", [exe, "--data-dir", offdir, "--role", "host", "--listen", "127.0.0.1:0",
