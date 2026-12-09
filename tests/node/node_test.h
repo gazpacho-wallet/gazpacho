@@ -22,6 +22,7 @@ typedef struct {
     gz_batch_id_t id;
     size_t n;
     gz_record_t *recs;
+    int injected;              /* put in by the test (h_add_batch), not saved by the node */
 } h_batch_t;
 
 typedef struct {
@@ -166,6 +167,7 @@ static inline void h_add_batch(h_t *h, uint64_t incarnation, uint64_t sequence, 
     if (len) memcpy(c, bytes, len);
     b->id.incarnation = incarnation;
     b->id.sequence = sequence;
+    b->injected = 1;
     b->n = 1;
     b->recs = calloc(1, sizeof *b->recs);
     b->recs[0].type = type;
@@ -253,6 +255,7 @@ static inline void h_execute(h_t *h, const gz_action_list_t *l)
             h_batch_t *b = &h->batches[h->n_batches++];
             b->id.incarnation = h->incarnation;
             b->id.sequence = ++h->seq;
+            b->injected = 0;
             b->n = a->u.save.n_records;
             b->recs = calloc(b->n ? b->n : 1, sizeof *b->recs);
             for (size_t k = 0; k < b->n; k++) {

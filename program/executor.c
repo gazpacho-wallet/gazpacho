@@ -345,6 +345,16 @@ static void keys_note_record(gzp_exec_t *ex, const gz_record_t *r, int saved)
     }
 }
 
+/* An activity entry, read in the start's walk (live 0) or durable in a batch just saved (live 1): into the
+ * API's list, and a line for the log (local-api.md 19; activity.h). */
+static void activity_note(gzp_exec_t *ex, const gz_record_t *r, uint64_t seq, int live)
+{
+    char line[400];
+    if (ex->api) gzp_api_activity_record(ex->api, r, live);
+    gzp_activity_line(r->bytes.data, r->bytes.len, line, sizeof line);
+    gzp_log("activity %s seq=%llu %s", live ? "saved" : "read", (unsigned long long)seq, line);
+}
+
 static void do_save(gzp_exec_t *ex, const gz_action_t *a)
 {
     size_t i;
@@ -392,6 +402,10 @@ static void do_save(gzp_exec_t *ex, const gz_action_t *a)
             continue;
         }
         keys_note_record(ex, r, 1);
+        if (r->type == GZ_RECORD_ACTIVITY) {   /* durable with its act: listed from now (activity.h) */
+            activity_note(ex, r, a->u.save.batch.sequence, 1);
+            continue;
+        }
         if (!is_ping_record(r)) continue;
         ex->pings_saved++;
 #ifdef GZP_TEST_BUILD
@@ -1066,9 +1080,12 @@ static void keys_from_storage(gzp_exec_t *ex, int restored)
     gzp_keys_set_epoch(ex->keys, 0);
     ex->keys->highest_index = 0;
     ex->store.ops->rewind(ex->store.ctx);
+    /* The activity list is rebuilt from the journal, as the node rebuilds its keys (activity.h). */
+    if (ex->api) gzp_api_activity_reset(ex->api);
     while (ex->store.ops->next(ex->store.ctx, &sb))
         for (i = 0; i < sb.n_records; i++) {
             gz_bytes_t v;
+            if (sb.records[i].type == GZ_RECORD_ACTIVITY) activity_note(ex, &sb.records[i], sb.id.sequence, 0);
             keys_note_record(ex, &sb.records[i], 0);
             if (sb.records[i].type == GZ_RECORD_KEY_EPOCH && gz_rec_find(sb.records[i].bytes, 2, &v) == 1 &&
                 v.len == 4) {

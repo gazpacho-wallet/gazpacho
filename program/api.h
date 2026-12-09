@@ -26,6 +26,7 @@
 #include "gazpacho/api.h"
 #include "gazpacho/command.h"
 #include "gazpacho/view.h"
+#include "activity.h"
 #include "datadir.h"
 #include "gzp.h"
 #include "pchain.h"
@@ -42,6 +43,7 @@ typedef struct gzp_api {
     gzp_unlock_t unlock;
     gzp_view_t view;
     gzp_attention_t attention;        /* GET /status's attention list, rebuilt from the view at each call */
+    gzp_activity_t activity;          /* the activity ledger (activity.h): rebuilt from the journal at each start */
     char attention_dropped_said[512]; /* the dropped items last logged: said again only when they change */
     int node_running;                 /* the node has finished its start (the view is rebuilt) */
     int lock_pending;                 /* locked: the loop stops the node, then waits for an unlock */
@@ -102,6 +104,10 @@ int gzp_api_lock_pending(const gzp_api_t *a);
 /* While the node is stopped for a lock: unlocked again? (Clears the lock.) */
 int gzp_api_unlocked(gzp_api_t *a);
 void gzp_api_node_started(gzp_api_t *a);
+/* The executor's walk at a start, and each batch once durable: every activity_entry record (activity.h). An
+ * entry noted after the start is told on the event stream (topic "activity"). */
+void gzp_api_activity_reset(gzp_api_t *a);
+void gzp_api_activity_record(gzp_api_t *a, const gz_record_t *r, int live);
 
 /* Give the node a command for a held call: request_id, method, path, digest,
  * code, then the arguments (a TLV stream of records 12 and up). Returns
