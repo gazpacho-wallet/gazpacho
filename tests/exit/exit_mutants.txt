@@ -186,3 +186,13 @@ w2-first-bid-incr ## exit_engine.c ## need = cfee + ((pv + GZ_XE_CHILD_VSIZE) * 
 # survivor: w2-held-fits-chan (not listed) gz_xe_held_decode already requires exactly one channel payout, at set_payouts and at load
 # survivor: w2-competitor-fee (not listed) in a design-2 tree the path transaction competing with a payout pays the tree's rate on fewer bytes than the payout, so its fee never brings the first bid above the payout's own fee (the first bid is 1 sat or the gain either way; test_w2_distribution at 0.1 and 50 sat/vB); kept for a competitor whose fee is known otherwise
 w2-owed-unknown ## exit_engine.c ## if (!x->owed_known) return 0; ## (void)0;
+# Fix round (second review, rev2nd193): M1 an unknown spender of a path input, M2 run time as the load, M3 the leaf held for the spare, L1 the own payout's class.
+w2-unknown-spender-whole ## exit_engine.c ## if (node >= (size_t)x->plan.n_nodes || memcmp(spender, x->plan.node[node].txid, 32) != 0) return 0; ## if (node >= (size_t)x->plan.n_nodes) return 0;
+w2-set-payouts-started ## exit_engine.c ## if (x->started || x->ended) { *refused = GZ_XE_REFUSED_STARTED; return GZ_OK; } ## if (x->ended) { *refused = GZ_XE_REFUSED_STARTED; return GZ_OK; }
+w1-set-plan-held ## exit_engine.c ## GZ_XE_REFUSED_PROFILE; return GZ_OK; }\n    if ((*refused = plan_held_refusal(x, plan)) != 0) return GZ_OK; ## GZ_XE_REFUSED_PROFILE; return GZ_OK; }
+w1-begin-held ## exit_engine.c ## if (plan && !plan_check(plan)) return GZ_ERR_ARGUMENT;\n    if ((*refused = plan_held_refusal(x, plan)) != 0) return GZ_OK; ## if (plan && !plan_check(plan)) return GZ_ERR_ARGUMENT;
+w1-leaf-early ## exit_engine.c ##     if (leaf_wait_spare(x, i)) { ##     if (0) {
+w1-leaf-wait-late ## exit_engine.c ## return (int64_t)x->tip < (int64_t)p->end_height - (int64_t)nd->spare_csv + (int64_t)p->c.B; ## return (int64_t)x->tip <= (int64_t)p->end_height - (int64_t)nd->spare_csv + (int64_t)p->c.B;
+w1-leaf-wait-early ## exit_engine.c ## return (int64_t)x->tip < (int64_t)p->end_height - (int64_t)nd->spare_csv + (int64_t)p->c.B; ## return (int64_t)x->tip + 1 < (int64_t)p->end_height - (int64_t)nd->spare_csv + (int64_t)p->c.B;
+l1-own-payout-s8 ## exit_engine.c ## if (kind != K_ANCHOR && own_payout(x, kind, i, f->spender)) return GZ_XE_S1; ## (void)0;
+w1-path-done-held ## exit_engine.c ## if (x->st[i - 1].state == GZ_XE_ST_BURIED && !x->have_held) return end_exit(x, GZ_XE_END_TREE_PATH_DONE, out); ## if (x->st[i - 1].state == GZ_XE_ST_BURIED) return end_exit(x, GZ_XE_END_TREE_PATH_DONE, out);

@@ -390,6 +390,7 @@ typedef struct {
         uint8_t late;                          /* exit_step_late noted this incarnation */
         uint8_t held;                          /* exit_step_held_back noted this incarnation */
         uint8_t at_risk;                       /* unexplained_spend noted this incarnation (audit A, M1) */
+        uint8_t spare_wait;                    /* exit_leaf_wait_spare noted this incarnation (rev2nd193 M3) */
         uint32_t refused;                      /* tips with a refused broadcast, this incarnation */
         uint32_t refused_tip;                  /* the tip of the last one counted */
         int refused_tip_known;
@@ -439,7 +440,7 @@ gz_status_t gz_xe_init(gz_xe_t *x, const uint8_t scope[32], const gz_xe_port_t *
 #define GZ_XE_REFUSED_NO_PLAN   4   /* begin with no plan given or held */
 #define GZ_XE_REFUSED_PROFILE   5   /* a host plan whose profile is not INTERIM (`payout_tree`) */
 #define GZ_XE_REFUSED_NOT_HELD  6   /* release: not started, ended, or an outpoint not held */
-#define GZ_XE_REFUSED_PAYOUTS   7   /* payouts: not the member plan's path, or already held */
+#define GZ_XE_REFUSED_PAYOUTS   7   /* payouts: not the member plan's path, or already held; a new plan (set_plan, begin) not the held payouts' path */
 
 /* Save the plan when the factory goes live, and again whenever it changes
  * before the exit starts (journal.md 9.1): appends the save of exit_plan;
@@ -621,14 +622,17 @@ int gz_xe_keep_record(uint32_t type, int factory_ended_or_dead);
  * out-pays the competitor's known fee plus the incremental relay fee, never
  * above the GAIN: the member's amount in this payout less what the
  * competitor pays it (the next payout down for the path's own transaction,
- * the owed balance for any spend of the channel output, else nothing). With
+ * the owed balance for any spend of the channel output; for any other
+ * spender of a path input nothing, as it may be a close the member co-signed
+ * that pays it). With
  * no gain nothing is sent and the competitor is left to confirm. Once every
  * payout ending the walk is buried (or its output went elsewhere, B deep):
  * `exit_ended` with each payout received (field 6). */
 
 /* Hold the member's payouts (exit.md 6.6): appends the save of
  * payouts_held. *refused: 0, GZ_XE_REFUSED_SCOPE, GZ_XE_REFUSED_STARTED (the
- * exit ended), or GZ_XE_REFUSED_PAYOUTS (a host plan, payouts already held,
+ * exit started or ended, as the load refuses payouts_held after
+ * exit_started), or GZ_XE_REFUSED_PAYOUTS (a host plan, payouts already held,
  * or not exactly the payouts of the held member plan's path). */
 gz_status_t gz_xe_set_payouts(gz_xe_t *x, const gz_xe_held_t *h, gz_action_list_t *out, int *refused);
 /* What the channel owes the member now (b; memory, set by the channel side
