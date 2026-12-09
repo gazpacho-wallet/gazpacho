@@ -85,6 +85,12 @@ static int send(gzp_api_t *a, const gz_api_call *c, uint16_t code, const args_t 
     gz_api_call k = *c;
     char rid[40];
     uint8_t d[32];
+    /* Kind A (4.8): nothing reaches the node before the server has checked the
+     * passphrase. A call that gets here in its check phase is a bug: fail closed. */
+    if (c->phase == GZ_API_PHASE_CHECK) {
+        gz_api_err_set(err, "internal", NULL, NULL);
+        return 500;
+    }
     if (x->bad) {
         gz_api_err_set(err, "bad_value", NULL, NULL);
         return 400;
