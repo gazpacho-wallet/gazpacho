@@ -490,6 +490,338 @@ static inline uint16_t gz_x_tree_checks(gz_action_list_t *out, const uint8_t *sc
     return 0;
 }
 
+/* signing.build (refused): signing-round.md 4.1 (the builder: the safe-to-sign checks; the tree row names the check); wire round_abort 1 */
+static inline uint16_t gz_x_signing_build(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_SIGNING_BUILD, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 1;
+}
+
+/* signing.invalid_round (refused): messages.md 7.9; signing-round.md 6; wire round_abort 1 */
+static inline uint16_t gz_x_signing_invalid_round(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_SIGNING_INVALID_ROUND, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 1;
+}
+
+/* signing.id_mismatch (refused): messages.md 7.2; wire round_abort 2 */
+static inline uint16_t gz_x_signing_id_mismatch(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_SIGNING_ID_MISMATCH, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 2;
+}
+
+/* signing.bad_host_sig (refused): messages.md 7.9; signing-round.md 6; wire round_abort 5 */
+static inline uint16_t gz_x_signing_bad_host_sig(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_SIGNING_BAD_HOST_SIG, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 5;
+}
+
+/* signing.known_round (refused): messages.md 7.2 (the round_id table); wire round_abort 3 */
+static inline uint16_t gz_x_signing_known_round(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_SIGNING_KNOWN_ROUND, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 3;
+}
+
+/* signing.busy (refused): messages.md 7.2; safety-rule.md C10 (one round per output); wire round_abort 6 */
+static inline uint16_t gz_x_signing_busy(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_SIGNING_BUSY, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 6;
+}
+
+/* signing.bad_nonce (refused): messages.md 7.9; signing-round.md 6; wire round_abort 5 */
+static inline uint16_t gz_x_signing_bad_nonce(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_SIGNING_BAD_NONCE, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 5;
+}
+
+/* signing.own_nonce_changed (refused): messages.md 7.9; signing-round.md 6; wire round_abort 5 */
+static inline uint16_t gz_x_signing_own_nonce_changed(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_SIGNING_OWN_NONCE_CHANGED, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 5;
+}
+
+/* signing.restarted (refused): messages.md 7.2 (never contribute again to a saved round_id); wire round_abort 3 */
+static inline uint16_t gz_x_signing_restarted(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_SIGNING_RESTARTED, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 3;
+}
+
+/* signing.deadline (refused): messages.md 7.9; signing-round.md 6; wire round_abort 4 */
+static inline uint16_t gz_x_signing_deadline(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_SIGNING_DEADLINE, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 4;
+}
+
+/* signing.host_abort (refused): messages.md 7.9; signing-round.md 6; wire round_abort 4 */
+static inline uint16_t gz_x_signing_host_abort(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_SIGNING_HOST_ABORT, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 4;
+}
+
+/* signing.bad_partial (refused): messages.md 7.9; signing-round.md 6; wire round_abort 5 */
+static inline uint16_t gz_x_signing_bad_partial(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_SIGNING_BAD_PARTIAL, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 5;
+}
+
+/* signing.equivocation (refused): messages.md 7.9; signing-round.md 6; wire round_abort 5 */
+static inline uint16_t gz_x_signing_equivocation(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_SIGNING_EQUIVOCATION, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 5;
+}
+
+/* signing.bad_result (refused): messages.md 7.9; signing-round.md 6; wire round_abort 5 */
+static inline uint16_t gz_x_signing_bad_result(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_SIGNING_BAD_RESULT, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 5;
+}
+
+/* signing.host_restart (refused): messages.md 7.9; signing-round.md 6; wire round_abort 4 */
+static inline uint16_t gz_x_signing_host_restart(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_SIGNING_HOST_RESTART, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 4;
+}
+
+/* signing.member_abort (refused): messages.md 7.9; signing-round.md 6; wire round_abort 4 */
+static inline uint16_t gz_x_signing_member_abort(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_SIGNING_MEMBER_ABORT, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 4;
+}
+
+/* signing.bad_message (refused): messages.md 7.9; signing-round.md 6; wire round_abort 5 */
+static inline uint16_t gz_x_signing_bad_message(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_SIGNING_BAD_MESSAGE, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 5;
+}
+
+/* signing.superseded (refused): signing-round.md 6 (a newer attempt of the check); wire round_abort 6 */
+static inline uint16_t gz_x_signing_superseded(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_SIGNING_SUPERSEDED, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 6;
+}
+
+/* signing.not_my_key (refused): safety-rule.md C7; messages.md 7.9 reason 12; wire round_abort 12 */
+static inline uint16_t gz_x_signing_not_my_key(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_SIGNING_NOT_MY_KEY, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 12;
+}
+
+/* signing.capacity (refused): messages.md 7.9; signing-round.md 6; wire round_abort 9 */
+static inline uint16_t gz_x_signing_capacity(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_SIGNING_CAPACITY, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 9;
+}
+
+/* signing.other_tree (refused): safety-rule.md C7; wire round_abort 11 */
+static inline uint16_t gz_x_signing_other_tree(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_SIGNING_OTHER_TREE, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 11;
+}
+
+/* signing.ack_refused (refused): messages.md 7.9; signing-round.md 6 */
+static inline uint16_t gz_x_signing_ack_refused(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_SIGNING_ACK_REFUSED, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 0;
+}
+
+/* signing.ignore (ignored): signing-round.md 13 (only what the lobby accepted) */
+static inline uint16_t gz_x_signing_ignore(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_SIGNING_IGNORE, GZ_V_IGNORED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 0;
+}
+
+/* signing.budget (refused): messages.md 7.9; signing-round.md 6; wire round_abort 4 */
+static inline uint16_t gz_x_signing_budget(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_SIGNING_BUDGET, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 4;
+}
+
+/* signing.cancelled (refused): messages.md 7.9; signing-round.md 6; wire round_abort 4 */
+static inline uint16_t gz_x_signing_cancelled(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_SIGNING_CANCELLED, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 4;
+}
+
+/* signing.member_left (refused): messages.md 7.9; signing-round.md 6; wire round_abort 4 */
+static inline uint16_t gz_x_signing_member_left(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_SIGNING_MEMBER_LEFT, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 4;
+}
+
+/* signing.h11 (refused): safety-rule.md H11; wire round_abort 6 */
+static inline uint16_t gz_x_signing_h11(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_SIGNING_H11, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 6;
+}
+
+/* signing.watch_budget (refused): safety-rule.md C7 (the watch budget); wire round_abort 129 */
+static inline uint16_t gz_x_signing_watch_budget(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_SIGNING_WATCH_BUDGET, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 129;
+}
+
+/* signing.stale_epoch (refused): safety-rule.md BD2; wire round_abort 12 */
+static inline uint16_t gz_x_signing_stale_epoch(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_SIGNING_STALE_EPOCH, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 12;
+}
+
+/* safety.gate_nonce (passed): the gate before the member's nonces leave (signing-round.md 6 step 2) */
+static inline uint16_t gz_x_safety_gate_nonce(gz_action_list_t *out, const uint8_t *scope, uint32_t item, uint64_t ran)
+{
+    if (out && out->explain) {
+        const uint64_t a_[1] = {ran};
+        gz_x_record(out, GZ_RULE_SAFETY_GATE_NONCE, GZ_V_PASSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 1, a_);
+    }
+    return 0;
+}
+
+/* safety.gn_round_accepted (refused): the round is Active: its proposal passed the safe-to-sign checks when it came (safety-rule.md 3) */
+static inline uint16_t gz_x_safety_gn_round_accepted(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_SAFETY_GN_ROUND_ACCEPTED, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 0;
+}
+
+/* safety.gn_key_held (refused): safety-rule.md C7: the factory key under the scope is held */
+static inline uint16_t gz_x_safety_gn_key_held(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_SAFETY_GN_KEY_HELD, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 0;
+}
+
+/* safety.gate_partial (passed): the gate before the member's partial signatures leave (signing-round.md 6 step 5) */
+static inline uint16_t gz_x_safety_gate_partial(gz_action_list_t *out, const uint8_t *scope, uint32_t item, uint64_t ran)
+{
+    if (out && out->explain) {
+        const uint64_t a_[1] = {ran};
+        gz_x_record(out, GZ_RULE_SAFETY_GATE_PARTIAL, GZ_V_PASSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 1, a_);
+    }
+    return 0;
+}
+
+/* safety.gp_message_shape (refused): messages.md 7.4: every item of the tier once, with every signer */
+static inline uint16_t gz_x_safety_gp_message_shape(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_SAFETY_GP_MESSAGE_SHAPE, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 0;
+}
+
+/* safety.gp_nonce_sigs (refused): signing-round.md 6: every nonce signed by its owner */
+static inline uint16_t gz_x_safety_gp_nonce_sigs(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_SAFETY_GP_NONCE_SIGS, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 0;
+}
+
+/* safety.gp_own_nonce (refused): signing-round.md 6: the member's own nonces unchanged */
+static inline uint16_t gz_x_safety_gp_own_nonce(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_SAFETY_GP_OWN_NONCE, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 0;
+}
+
+/* safety.gp_exposure_room (refused): safety-rule.md C7: room for the exposure record first */
+static inline uint16_t gz_x_safety_gp_exposure_room(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_SAFETY_GP_EXPOSURE_ROOM, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 0;
+}
+
+/* safety.gp_c7_other_tree (refused): safety-rule.md C7: no exposure on the outpoint for another tree */
+static inline uint16_t gz_x_safety_gp_c7_other_tree(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_SAFETY_GP_C7_OTHER_TREE, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 0;
+}
+
+/* safety.gp_h11 (refused): safety-rule.md H11, at signing */
+static inline uint16_t gz_x_safety_gp_h11(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_SAFETY_GP_H11, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 0;
+}
+
+/* safety.gp_watch_budget (refused): safety-rule.md C7, the watch budget, before the first partial signature */
+static inline uint16_t gz_x_safety_gp_watch_budget(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_SAFETY_GP_WATCH_BUDGET, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 0;
+}
+
+/* safety.gp_key_held (refused): safety-rule.md C7: the factory key under the scope is held */
+static inline uint16_t gz_x_safety_gp_key_held(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_SAFETY_GP_KEY_HELD, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 0;
+}
+
 /* test.refused_limit (refused): docs/notes/diag-explain.md 3.2; wire round_abort 9 */
 static inline uint16_t gz_x_test_refused_limit(gz_action_list_t *out, const uint8_t *scope, uint32_t item, uint64_t seen, uint64_t limit)
 {

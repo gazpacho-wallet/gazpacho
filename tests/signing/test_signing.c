@@ -3201,6 +3201,27 @@ static void test_ack_depth_field(void)
     h_free(&h);
 }
 
+/* DG-2 (X5): every why is its own registry row (700 + the value), in the
+ * Round area; the reasons the registry gives are exactly the messages.md 7.9
+ * table gz_sign_reason held by hand before (kept here, independently). */
+static void test_reason_registry(void)
+{
+    static const uint16_t BEFORE[] = {0, 1, 1, 2, 5, 3, 6, 5, 5, 3, 4, 4, 5, 5, 5, 4, 4, 5, 6, 12, 9, 11, 0, 0, 4, 4, 4, 6, 129, 12};
+    CHECK(sizeof BEFORE / sizeof BEFORE[0] == (size_t)GZ_SIGN_WHY_STALE_EPOCH + 1);
+    for (unsigned w = 1; w <= (unsigned)GZ_SIGN_WHY_STALE_EPOCH; w++) {
+        uint16_t r = gz_rule_of_why((uint8_t)w);
+        CHECK(r == 700u + w && gz_rule_known(r) && gz_rule_area(r) == 0x0002u); /* GZ_AREA_ROUND, node.h */
+        if (w != GZ_SIGN_WHY_BUILD) CHECK(gz_sign_reason((uint8_t)w, 0) == BEFORE[w] && gz_rule_wire_reason(r) == BEFORE[w]);
+    }
+    CHECK(gz_sign_reason(GZ_SIGN_WHY_BUILD, 9) == 9 && gz_sign_reason(GZ_SIGN_WHY_BUILD, 0) == 1);
+    CHECK(gz_sign_reason(GZ_SIGN_WHY_NONE, 0) == 0 && gz_sign_reason(200, 0) == 0);
+    /* the gates' registered counts are their rows: 2 before nonces, 8 before partial signatures */
+    CHECK(gz_rule_gate_registered(GZ_RULE_SAFETY_GATE_NONCE) == 2 && gz_rule_gate_registered(GZ_RULE_SAFETY_GATE_PARTIAL) == 8);
+    CHECK(gz_rule_gate(GZ_RULE_SIGNING_RELEASE_NONCES) == GZ_RULE_SAFETY_GATE_NONCE &&
+          gz_rule_gate(GZ_RULE_SIGNING_RELEASE_PARTIALS) == GZ_RULE_SAFETY_GATE_PARTIAL &&
+          gz_rule_gate(GZ_RULE_SIGNING_RESEND_SAVED) == 0);
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 3 && !strcmp(argv[1], "replay-seeds")) return replay_seeds(argv[2]);
@@ -3226,11 +3247,23 @@ int main(int argc, char **argv)
     SECTION("t1", test_t1());
     SECTION("crashes", test_crashes());
     SECTION("restores", test_restores());
-    SECTION("errors", (test_errors(), test_eviction_order(), test_restart_keeps_unfinished(), test_handoff_calls(), test_key_gone_mid_round(), test_abort_blame(), test_result_foreign_item(), test_proposal_scope(),
+    SECTION("errors", (test_reason_registry(), test_errors(), test_eviction_order(), test_restart_keeps_unfinished(), test_handoff_calls(), test_key_gone_mid_round(), test_abort_blame(), test_result_foreign_item(), test_proposal_scope(),
                        test_blame_across_attempts(), test_deadline_abort(), test_proposal_too_long(), test_ack_signature(), test_acked_attempt_abandoned(), test_h11_member(), test_h11_unfinished(), test_h11_unparsable_inputs(), test_other_tree_on_unresolved(), test_released(), test_host_abort_after_partials(),
                        test_message_scope(), test_early_partials(), test_bad_ack_rate(), test_revived_round_funding(), test_h11_same_tx(), test_h11_same_tx_unresolved(), test_h11_at_signing(), test_ack_depth_saved(), test_h11_shared_input_settled(), test_archive_past_max(), test_h11_archived(), test_drop_scope_keeps_state(), test_funding_inputs_cap(), test_no_attempt_after_abandoned(), test_watch_budget_place(), test_ack_depth_field(), test_partials_missing(), test_many_rounds(g_quick ? 60 : 1000)));
     printf("  illegal-argument callbacks: %d\n", g_illegal);
     CHECK(g_illegal == 0);
+    /* DG-2 (diag-explain.md 6.3, 6.4): explanations on, the same run. Every step
+     * keeps the invariants; every release of nonces or partial signatures has
+     * exactly its gate's pass before it; the refusals and resends are named. */
+    if (h_explain_mode == 1) {
+        printf("  explained: %lu steps, %lu bad, releases %lu/%lu, gates passed %lu/%lu, refused %lu, resends %lu\n",
+               h_x_steps, h_x_bad, h_x_release[0], h_x_release[1], h_x_passed[0], h_x_passed[1], h_x_refused, h_x_resend);
+        CHECK(h_x_steps > 0 && h_x_bad == 0);
+        CHECK(h_x_passed[0] == h_x_release[0] && h_x_passed[1] == h_x_release[1]);
+        if (!strcmp(only, "honest") || !strcmp(only, "t1") || !strcmp(only, "golden"))
+            CHECK(h_x_release[0] > 0 && h_x_release[1] > 0);
+        if (!strcmp(only, "errors")) CHECK(h_x_refused > 0 && h_x_resend > 0);
+    }
     if (g_ctx) secp256k1_context_destroy(g_ctx);
     return check_done();
 }

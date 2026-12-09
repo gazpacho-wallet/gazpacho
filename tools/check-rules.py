@@ -65,6 +65,12 @@ def ctest_names(root):
             names.update(re.findall(r"gz_add_[a-z_]*test\(\s*([A-Za-z0-9_\-]+)", t))
             # per-module wrappers: gz_tree_test(checks) registers tree_checks
             names.update(a + "_" + b for a, b in re.findall(r"\bgz_([a-z]+)_test\(\s*([A-Za-z0-9_]+)", t))
+            # foreach(v a b c) ... add_test(NAME x_${v}_y ...) ... endforeach()
+            for var, items, body in re.findall(r"\bforeach\(\s*([A-Za-z_][A-Za-z0-9_]*)\s+([^)]*)\)(.*?)\bendforeach\(",
+                                               t, re.S):
+                for tmpl in re.findall(r"add_test\(\s*NAME\s+([A-Za-z0-9_\-]*\$\{%s\}[A-Za-z0-9_\-]*)" % var, body):
+                    names.update(tmpl.replace("${%s}" % var, it) for it in items.split()
+                                 if re.fullmatch(r"[A-Za-z0-9_\-]+", it))
     return names
 
 

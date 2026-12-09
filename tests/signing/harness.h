@@ -7,6 +7,7 @@
 #ifndef GZ_TEST_SIGNING_HARNESS_H
 #define GZ_TEST_SIGNING_HARNESS_H
 
+#include "gazpacho/rules.h"
 #include "world.h"
 
 #define H_MAX 9
@@ -109,8 +110,51 @@ static void h_snapshot(harness_t *h)
     }
 }
 
+/* DG-2 (docs/notes/diag-explain.md 6.3, 6.4): with GZ_TEST_EXPLAIN set, every
+ * step's list carries a side list and a visit list, and the test-build
+ * invariants are checked after each step. The engine must behave identically
+ * either way: the golden digests and every assertion are the same. */
+static gz_explain_t h_xrecs[8192];
+static gz_x_visit_t h_xvis[2048];
+static gz_explain_list_t h_xl;
+static int h_explain_mode = -1;
+static unsigned long h_x_bad, h_x_steps, h_x_release[2], h_x_passed[2], h_x_refused, h_x_resend;
+
+static void h_list_init(gz_action_list_t *l, gz_action_t *slots, size_t n_slots, uint8_t *bytes, size_t n_bytes)
+{
+    gz_action_list_init(l, slots, n_slots, bytes, n_bytes);
+    if (h_explain_mode < 0) h_explain_mode = getenv("GZ_TEST_EXPLAIN") != NULL;
+    if (h_explain_mode) {
+        gz_explain_list_init(&h_xl, h_xrecs, sizeof h_xrecs / sizeof h_xrecs[0], h_xvis, sizeof h_xvis / sizeof h_xvis[0]);
+        l->explain = &h_xl;
+    }
+}
+
+static void h_xcheck(const gz_action_list_t *list)
+{
+    static const uint16_t explained[] = GZ_RULES_EXPLAINED_AREAS;
+    int rc;
+    if (!list->explain) return;
+    h_x_steps++;
+    rc = gz_x_check(list, 0, explained, GZ_RULES_N_EXPLAINED);
+    if (rc) {
+        h_x_bad++;
+        if (h_x_bad < 5) printf("explain: invariant %d fails after a step of %zu actions\n", rc, list->count);
+    }
+    for (size_t i = 0; i < list->explain->count; i++) {
+        const gz_explain_t *x = &list->explain->recs[i];
+        h_x_release[0] += x->rule == GZ_RULE_SIGNING_RELEASE_NONCES && x->verdict == GZ_V_ACTED;
+        h_x_release[1] += x->rule == GZ_RULE_SIGNING_RELEASE_PARTIALS && x->verdict == GZ_V_ACTED;
+        h_x_passed[0] += x->rule == GZ_RULE_SAFETY_GATE_NONCE && x->verdict == GZ_V_PASSED;
+        h_x_passed[1] += x->rule == GZ_RULE_SAFETY_GATE_PARTIAL && x->verdict == GZ_V_PASSED;
+        h_x_refused += x->verdict == GZ_V_REFUSED;
+        h_x_resend += x->rule == GZ_RULE_SIGNING_RESEND_SAVED;
+    }
+}
+
 static void h_apply(harness_t *h, uint32_t g, const gz_action_list_t *list)
 {
+    h_xcheck(list);
     for (size_t k = 0; k < list->count; k++) {
         const gz_action_t *a = &list->slots[k];
         if (h->watch) h->watch(h, g, a);
@@ -197,7 +241,7 @@ static uint8_t h_bytes[1u << 23];
 static gz_status_t h_event(harness_t *h, uint32_t g, const gz_event_t *ev)
 {
     gz_action_list_t list;
-    gz_action_list_init(&list, h_slots, 512, h_bytes, sizeof h_bytes);
+    h_list_init(&list, h_slots, 512, h_bytes, sizeof h_bytes);
     size_t o0 = h->builder.n_outcomes, m0 = h->builder.m_n_outcomes[g];
     gz_status_t st = gz_sign_handle(h->p[g].e, ev, &list);
     w_keys_wiped(h->p[g].e);
@@ -234,7 +278,7 @@ static gz_status_t h_start(harness_t *h, uint32_t g)
     gz_action_list_t list;
     int more = 1;
     gz_storage_reader_t r = {h_next, h_rewind, &h->p[g], h->p[g].incarnation, 0, {NULL, 0}};
-    gz_action_list_init(&list, h_slots, 512, h_bytes, sizeof h_bytes);
+    h_list_init(&list, h_slots, 512, h_bytes, sizeof h_bytes);
     size_t o0 = h->builder.n_outcomes, m0 = h->builder.m_n_outcomes[g];
     gz_status_t st = gz_sign_start(h->p[g].e, &r, &list, &more);
     w_keys_wiped(h->p[g].e);
@@ -352,7 +396,7 @@ static gz_status_t h_begin(harness_t *h, uint8_t tiers, uint32_t members, uint8_
     gz_action_list_t list;
     /* every round the test begins is another attempt, on its own funding outpoint (H11) */
     w_params(p, tiers, ++h->begun, w_mask(members), flags);
-    gz_action_list_init(&list, h_slots, 512, h_bytes, sizeof h_bytes);
+    h_list_init(&list, h_slots, 512, h_bytes, sizeof h_bytes);
     gz_status_t st = w_begin_params(h->p[0].e, &h->builder, p, W_PARAMS, &list);
     h_fold64(h, 0xb9u); h_fold64(h, (uint64_t)st);
     if (st == GZ_OK) h_apply(h, 0, &list);

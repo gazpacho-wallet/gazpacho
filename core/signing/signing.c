@@ -4,6 +4,7 @@
  * Lines marked RULE:<name> carry one rule each; tools/signing-mutants.py
  * removes them one at a time and checks that a test fails. */
 #include "gazpacho/signing.h"
+#include "gazpacho/rules.h"
 #include <secp256k1_schnorrsig.h>
 #include <string.h>
 
@@ -88,26 +89,25 @@ static uint16_t count_items(const gz_sign_round_t *r, uint8_t j, int t)
 
 /* ---- reasons (messages.md 7.9) ---- */
 
+/* The registry's row for a refusal or failure (spec/rules.md, the signing
+ * range; diag-explain.md 5.4): every value but NONE, in a switch with no
+ * default, so a new why without its row fails the build. */
+uint16_t gz_rule_of_why(uint8_t why)
+{
+    switch ((gz_sign_why_t)why) {
+    case GZ_SIGN_WHY_NONE: break;
+    GZ_RULES_MAP_WHY(GZ_RULES_CASE)
+    }
+    return GZ_RULE_SIGNING_INVALID_ROUND;   /* not a refusal: never asked (a label only) */
+}
+
+/* One source: the registry's Wire column (messages.md 7.9); the builder's own
+ * reason for BUILD. */
 uint16_t gz_sign_reason(uint8_t why, uint16_t built)
 {
-    switch (why) {
-    case GZ_SIGN_WHY_BUILD: return built ? built : 1;
-    case GZ_SIGN_WHY_INVALID_ROUND: return 1;
-    case GZ_SIGN_WHY_ID_MISMATCH: return 2;
-    case GZ_SIGN_WHY_KNOWN_ROUND: case GZ_SIGN_WHY_RESTARTED: return 3;
-    case GZ_SIGN_WHY_DEADLINE: case GZ_SIGN_WHY_HOST_RESTART: case GZ_SIGN_WHY_MEMBER_ABORT: return 4;
-    case GZ_SIGN_WHY_BUDGET: case GZ_SIGN_WHY_CANCELLED: case GZ_SIGN_WHY_MEMBER_LEFT: return 4;
-    case GZ_SIGN_WHY_BAD_HOST_SIG: case GZ_SIGN_WHY_BAD_NONCE: case GZ_SIGN_WHY_OWN_NONCE_CHANGED:
-    case GZ_SIGN_WHY_BAD_PARTIAL: case GZ_SIGN_WHY_EQUIVOCATION: case GZ_SIGN_WHY_BAD_RESULT:
-    case GZ_SIGN_WHY_BAD_MESSAGE: return 5;
-    case GZ_SIGN_WHY_BUSY: case GZ_SIGN_WHY_SUPERSEDED: case GZ_SIGN_WHY_H11: return 6;
-    case GZ_SIGN_WHY_CAPACITY: return 9;
-    case GZ_SIGN_WHY_NOT_MY_KEY: case GZ_SIGN_WHY_STALE_EPOCH: return 12;
-    case GZ_SIGN_WHY_WATCH_BUDGET: return 129;
-    case GZ_SIGN_WHY_OTHER_TREE: return 11;
-    case GZ_SIGN_WHY_HOST_ABORT: return 4;
-    default: return 0;
-    }
+    if (why == GZ_SIGN_WHY_BUILD) return built ? built : 1;
+    if (why == GZ_SIGN_WHY_NONE || why > GZ_SIGN_WHY_STALE_EPOCH) return 0;
+    return gz_rule_wire_reason(gz_rule_of_why(why));
 }
 
 /* ---- actions ---- */
@@ -118,7 +118,14 @@ typedef struct { gz_action_list_t *out; gz_status_t st; gz_sign_t *e; } emit_t;
 
 /* A message the engine built as its whole envelope goes out as contract v2's
  * SEND: the kind and the scope from the header, the records after it. */
+static void emit_send_r(emit_t *em, const gz_link_t *link, const uint8_t *bytes, size_t len, uint16_t rule);
 static void emit_send(emit_t *em, const gz_link_t *link, const uint8_t *bytes, size_t len)
+{
+    emit_send_r(em, link, bytes, len, GZ_RULE_NODE_UNEXPLAINED_LEGACY);
+}
+
+/* emit_send, naming the rule that lets the message out (gz_action_list_add_r). */
+static void emit_send_r(emit_t *em, const gz_link_t *link, const uint8_t *bytes, size_t len, uint16_t rule)
 {
     gz_action_t a = {.kind = GZ_ACTION_SEND};
     if (em->st != GZ_OK) return;
@@ -133,7 +140,7 @@ static void emit_send(emit_t *em, const gz_link_t *link, const uint8_t *bytes, s
     memcpy(a.u.send.scope, bytes + 6, 32);
     a.u.send.records.data = bytes + GZ_RMSG_HEADER;
     a.u.send.records.len = len - GZ_RMSG_HEADER;
-    em->st = gz_action_list_add(em->out, &a);
+    em->st = gz_action_list_add_r(em->out, &a, rule);
 }
 
 static void emit_timer(gz_sign_t *e, emit_t *em)
@@ -1185,6 +1192,38 @@ static void send_to(emit_t *em, const gz_sign_round_t *r, uint8_t j, const uint8
     emit_send(em, &l, bytes, len);
 }
 static void send_host(emit_t *em, const gz_sign_round_t *r, const uint8_t *bytes, size_t len) { send_to(em, r, 0, bytes, len); }
+static void send_host_r(emit_t *em, const gz_sign_round_t *r, const uint8_t *bytes, size_t len, uint16_t rule)
+{
+    gz_link_t l;
+    link_to(r, 0, &l);
+    emit_send_r(em, &l, bytes, len, rule);
+}
+
+/* DG-2 (diag-explain.md 5.2, 5.4): the member's decision point for round r,
+ * and its refusals. A refusal names the registry row of its why; the reason
+ * sent is computed apart from the record, whatever the diagnostic mode. */
+static void x_visit(emit_t *em, const uint8_t scope[32])
+{
+    gz_x_visit(em->out, gz_rule_area(GZ_RULE_SIGNING_INVALID_ROUND), GZ_X_SCOPE_FACTORY, scope, 0);
+}
+static void x_refused(emit_t *em, uint8_t why, const uint8_t scope[32])
+{
+    uint16_t rule = why == GZ_SIGN_WHY_IGNORE ? 0 : gz_rule_of_why(why);
+    if (rule) {
+        (void)gz_x_refused_by(em->out, rule, scope, 0);
+        return;
+    }
+    gz_x_signing_ignore(em->out, scope, 0);
+}
+
+/* A gate's checks considered in this step: bit (rule - first) of the gate's rows. */
+#define GATE_RAN(mask, rule, first) ((mask) |= 1u << ((unsigned)(rule) - (unsigned)(first)))
+static uint64_t gate_count(uint32_t m)
+{
+    uint64_t n = 0;
+    for (; m; m &= m - 1) n++;
+    return n;
+}
 
 /* This party's keys for an operation on round r: the contribution key, and the factory key if `factory`
  * (for the round's frozen terms digest). 1 if they are held (taken here, or already held by the caller:
@@ -1277,6 +1316,10 @@ static void member_begin_tier(gz_sign_t *e, gz_sign_round_t *r, uint8_t t, emit_
     n = count_items(r, r->me, t);
     r->ticks = 0; r->nonces_len = 0;
     if (n == 0) { r->tier = t; return; }   /* the last tier had nothing of mine: wait for round_complete */
+    uint32_t gate = 0;
+    x_visit(em, r->def.outer_digest);
+    if (r->state == GZ_SIGN_ROUND_ACTIVE) GATE_RAN(gate, GZ_RULE_SAFETY_GN_ROUND_ACCEPTED, GZ_RULE_SAFETY_GN_ROUND_ACCEPTED);
+    GATE_RAN(gate, GZ_RULE_SAFETY_GN_KEY_HELD, GZ_RULE_SAFETY_GN_ROUND_ACCEPTED);
     /* No factory key under the scope now (the person's gate closed with the scoped secret): this party
      * cannot take part, and says so (reason 12); a key that the hook gives is never an error. */
     if (!hold_keys(e, r, 1, &took)) { r->tier = t; r->tier_state[t] = GZ_SIGN_TIER_NONCES; member_fail(e, r, GZ_SIGN_WHY_NOT_MY_KEY, em); return; }
@@ -1296,7 +1339,8 @@ static void member_begin_tier(gz_sign_t *e, gz_sign_round_t *r, uint8_t t, emit_
     r->tier = t; r->tier_state[t] = GZ_SIGN_TIER_NONCES; r->ticks = 0;
     r->nonces_len = (uint32_t)len;
     save_started(e, r, t, em);
-    send_host(em, r, r->nonces_msg, len);
+    gz_x_safety_gate_nonce(em->out, r->def.outer_digest, 0, gate_count(gate));
+    send_host_r(em, r, r->nonces_msg, len, GZ_RULE_SIGNING_RELEASE_NONCES);
 }
 
 /* round_ended: the outcome, its reason, and what goes with it. */
@@ -1329,6 +1373,8 @@ static void member_fail(gz_sign_t *e, gz_sign_round_t *r, uint8_t why, emit_t *e
 {
     size_t n;
     uint16_t reason = gz_sign_reason(why, r->built);
+    x_visit(em, r->def.outer_digest);
+    x_refused(em, why, r->def.outer_digest);
     wipe_secrets(r);
     r->nonces_len = 0;
     r->why = why;
@@ -1368,16 +1414,17 @@ static void member_answer_known(gz_sign_t *e, gz_sign_round_t *r, emit_t *em)
     size_t n;
     e->counters[GZ_SIGN_COUNT_DUPLICATES]++;
     if (r->state == GZ_SIGN_ROUND_ABORTED || r->state == GZ_SIGN_ROUND_COMPLETE) {
-        if (r->tail_len) send_host(em, r, r->tail_msg, r->tail_len);
+        if (r->tail_len) send_host_r(em, r, r->tail_msg, r->tail_len, GZ_RULE_SIGNING_RESEND_SAVED);
     } else if (r->tier_state[r->tier] == GZ_SIGN_TIER_NONCES) {
-        if (r->nonces_len && r->state == GZ_SIGN_ROUND_ACTIVE) send_host(em, r, r->nonces_msg, r->nonces_len);   /* RULE:S3_RESEND_SAVED */
+        if (r->nonces_len && r->state == GZ_SIGN_ROUND_ACTIVE)
+            send_host_r(em, r, r->nonces_msg, r->nonces_len, GZ_RULE_SIGNING_RESEND_SAVED);   /* RULE:S3_RESEND_SAVED */
         else {
             e->no_key = 0;
             n = build_abort(e, r, r->id, r->def.outer_digest, 3, r->tier, 0, e->scratch, sizeof e->scratch);
             send_host(em, r, e->scratch, n);
         }
     } else if (r->tier_state[r->tier] == GZ_SIGN_TIER_SIGNED && r->partials_len[r->tier]) {
-        send_host(em, r, r->partials_msg[r->tier], r->partials_len[r->tier]);
+        send_host_r(em, r, r->partials_msg[r->tier], r->partials_len[r->tier], GZ_RULE_SIGNING_RESEND_SAVED);
     }
 }
 
@@ -1407,7 +1454,11 @@ static void member_propose(gz_sign_t *e, const gz_link_t *link, const gz_sign_ms
         member_answer_known(e, r, em);
         return;
     }
-    if (is_known(e, m->round_id)) { send_abort_for(e, m->round_id, m->scope, 3, link, em); return; }
+    x_visit(em, m->scope);
+    if (is_known(e, m->round_id)) {                                       /* the reason is the row's: 3 */
+        send_abort_for(e, m->round_id, m->scope, gz_x_signing_restarted(em->out, m->scope, 0), link, em);
+        return;
+    }
     /* This party's keys under the scope, for the proposal's frozen terms. None (no lobby for the scope,
      * or, with AT_JOIN, no scoped secret for these terms): the proposal is ignored, unanswered. */
     if (gz_rmsg_propose_decode(m->records, m->records_len, &e->prop) == GZ_RMSG_OK &&
@@ -1418,6 +1469,7 @@ static void member_propose(gz_sign_t *e, const gz_link_t *link, const gz_sign_ms
     why = load_round(e, &e->pending, m, bytes, len, link, 0);   /* a proposal that does not decode is refused there */
     if (why != GZ_SIGN_WHY_NONE) {                       /* refused before it can push any round out of memory */
         reason = gz_sign_reason(why, e->pending.built);
+        x_refused(em, why, m->scope);
         memset(&e->pending, 0, sizeof e->pending);
         /* A check the lobby did not accept: ignored, with no signed answer for a hostile host (13, A8). */
         if (why == GZ_SIGN_WHY_IGNORE) { e->counters[GZ_SIGN_COUNT_IGNORED]++; drop_keys(e); return; }   /* RULE:IGNORE_UNACCEPTED */
@@ -1428,7 +1480,11 @@ static void member_propose(gz_sign_t *e, const gz_link_t *link, const gz_sign_ms
         return;
     }
     r = adopt(e, 0);
-    if (!r) { send_abort_for(e, m->round_id, m->scope, gz_sign_reason(GZ_SIGN_WHY_BUSY, 0), link, em); drop_keys(e); return; }
+    if (!r) {
+        send_abort_for(e, m->round_id, m->scope, gz_x_signing_busy(em->out, m->scope, 0), link, em);
+        drop_keys(e);
+        return;
+    }
     /* A valid new proposal from the host supersedes an older attempt of the same check still collecting. */
     for (int i = 0; i < GZ_SIGN_MAX_ROUNDS; i++)
         if (e->rounds[i].state == GZ_SIGN_ROUND_ACTIVE && older_attempt(&e->rounds[i], r))
@@ -1499,13 +1555,19 @@ static void member_all_nonces(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_ms
     if (r->tier_state[t] >= GZ_SIGN_TIER_SIGNED || r->have_all_nonces[t]) {
         /* Same bytes again: answer with the saved bytes. Different: refused, kept as evidence (not encoded in Slice 1). */
         if (r->have_all_nonces[t] && same(d, r->all_nonces_digest[t], 32) && r->tier_state[t] == GZ_SIGN_TIER_SIGNED && r->partials_len[t])
-            send_host(em, r, r->partials_msg[t], r->partials_len[t]);
+            send_host_r(em, r, r->partials_msg[t], r->partials_len[t], GZ_RULE_SIGNING_RESEND_SAVED);
         else e->counters[GZ_SIGN_COUNT_REJECTED]++;
         return;
     }
     if (r->state != GZ_SIGN_ROUND_ACTIVE || t != r->tier || r->tier_state[t] != GZ_SIGN_TIER_NONCES || !r->nonces_len) return;
     memcpy(r->all_nonces_digest[t], d, 32);
     r->have_all_nonces[t] = 1;
+    uint32_t gate = 0;
+    x_visit(em, r->def.outer_digest);
+#define GP(rule) GATE_RAN(gate, rule, GZ_RULE_SAFETY_GP_MESSAGE_SHAPE)
+    GP(GZ_RULE_SAFETY_GP_MESSAGE_SHAPE);
+    GP(GZ_RULE_SAFETY_GP_NONCE_SIGS);
+    GP(GZ_RULE_SAFETY_GP_OWN_NONCE);
     /* Every item of mine in this tier exactly once, every signer's nonce, every nonce signed by its owner. */
     for (int k = 0; k < m->n; k++) {
         const uint8_t *p = m->entry[k];
@@ -1535,11 +1597,13 @@ static void member_all_nonces(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_ms
         r->have_nonce[i] = all_bits(&r->def.items[i]);
     }
     /* No partial signature without room for its exposure record (F2). */
+    GP(GZ_RULE_SAFETY_GP_EXPOSURE_ROOM);
     if (!exposure_room(e, r)) { member_fail(e, r, GZ_SIGN_WHY_CAPACITY, em); return; }
     /* signing-round.md 6 step 5: the safe-to-sign checks again before the partial signatures. C7: no
      * exposure recorded on this outpoint, since the proposal came, for another tree (audit e2e, H1). The
      * exposures are the journal's (read back at every start), and this round's own record is saved in
      * the batch that releases its partial signatures. */
+    GP(GZ_RULE_SAFETY_GP_C7_OTHER_TREE);
     for (size_t i = 0; i < e->n_exposures; i++)
         if (same(e->exposures[i].funding.txid, r->def.funding_txid, 32) && e->exposures[i].funding.vout == r->def.funding_vout &&
             !same(e->exposures[i].tree_digest, r->def.tree_digest, 32)) {
@@ -1547,14 +1611,18 @@ static void member_all_nonces(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_ms
         }
     /* H11 again (re-review B of #137, M2): no two rounds of the lobby sign on outputs of one transaction, nor
      * beside an unresolved attempt whose funding they do not spend from, whichever proposal came first. */
+    GP(GZ_RULE_SAFETY_GP_H11);
     if (!e->cfg.host && r->def.purpose == 1 && h11_refuses(e, r)) { member_fail(e, r, GZ_SIGN_WHY_H11, em); return; }   /* RULE:H11_AT_SIGNING */
     /* The watch budget again, before the first partial signature only (once one is out, refusing protects
      * nothing): an attempt of the lobby Abandoned since the proposal, or no place left for its factory. */
+    GP(GZ_RULE_SAFETY_GP_WATCH_BUDGET);
     if (!e->cfg.host && r->def.purpose == 1 && !r->ever_partial && budget_refuses(e, r)) {
         member_fail(e, r, GZ_SIGN_WHY_WATCH_BUDGET, em); return;                                 /* RULE:WATCH_BUDGET_AT_SIGNING */
     }
     /* The factory key under the scope for these terms; none now (the gate's scoped secret is gone): this
      * party refuses the round (reason 12), never an error. */
+    GP(GZ_RULE_SAFETY_GP_KEY_HELD);
+#undef GP
     if (!hold_keys(e, r, 1, &took)) { member_fail(e, r, GZ_SIGN_WHY_NOT_MY_KEY, em); return; }
     /* Sign, then save the bytes, then send. */
     msg_begin(&w, r->partials_msg[t], sizeof r->partials_msg[t], GZ_SIGN_MSG_PARTIALS, r->def.outer_digest);
@@ -1578,7 +1646,8 @@ static void member_all_nonces(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_ms
     r->nonces_len = 0;
     r->ticks = 0;
     save_exposure(e, r, t, em);                                              /* RULE:EXPOSURE_FIRST */
-    send_host(em, r, r->partials_msg[t], len);
+    gz_x_safety_gate_partial(em->out, r->def.outer_digest, 0, gate_count(gate));
+    send_host_r(em, r, r->partials_msg[t], len, GZ_RULE_SIGNING_RELEASE_PARTIALS);
 }
 
 /* A member's tier result: exactly its items of the tier, each final
@@ -1901,6 +1970,8 @@ static void host_aborts(gz_sign_t *e, gz_sign_round_t *r, emit_t *em)
 static void host_fail_as(gz_sign_t *e, gz_sign_round_t *r, uint32_t blamed, uint8_t why, int outcome, emit_t *em)
 {
     int released = may_have_released(r, why);
+    gz_x_visit(em->out, gz_rule_area(GZ_RULE_SIGNING_INVALID_ROUND), GZ_X_SCOPE_FACTORY, r->def.outer_digest, 0);
+    x_refused(em, why, r->def.outer_digest);
     wipe_secrets(r);
     r->state = GZ_SIGN_ROUND_FAILED; r->blamed = blamed; r->why = why;
     /* A fault the host saw itself, against a refusal or a silence it cannot show anyone. */

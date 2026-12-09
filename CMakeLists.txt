@@ -270,6 +270,13 @@ target_compile_options(test_signing PRIVATE ${GZ_NEW_CODE_WARNINGS})
 foreach(section blocks decoders golden model faults honest t1 crashes restores errors)
   add_test(NAME signing_${section} COMMAND test_signing ${section})
 endforeach()
+# DG-2 (docs/notes/diag-explain.md 6.4, DG-T24 for the signing engine): the
+# same sections with explanations on. The golden digests and every assertion
+# must hold unchanged, and every step keeps the invariants of 6.3.
+foreach(section golden model faults honest t1 crashes restores errors)
+  add_test(NAME signing_${section}_explained COMMAND test_signing ${section})
+  set_tests_properties(signing_${section}_explained PROPERTIES ENVIRONMENT "GZ_TEST_EXPLAIN=1")
+endforeach()
 gz_add_test(round_msg tests/signing/test_round_msg.c gazpacho_signing)
 # fuzz_signing drives whole engines from generated journals and messages with
 # its own main; it is not a libFuzzer target (tools/run-fuzz.sh runs every

@@ -167,10 +167,11 @@ int gz_x_check(const gz_action_list_t *out, size_t from, const uint16_t *areas, 
     for (j = 0; j < x->count; j++) {
         const gz_explain_t *r = &x->recs[j];
         int here = explained(r->area, areas, n_areas) || explained(r->at_area, areas, n_areas);
-        if (!here) continue;
         /* 2. A label missing, legacy or unknown where the area is explained. */
-        if (r->rule == GZ_RULE_NONE || r->rule == GZ_RULE_NODE_UNEXPLAINED_LEGACY || !gz_rule_known(r->rule))
+        if (here && (r->rule == GZ_RULE_NONE || r->rule == GZ_RULE_NODE_UNEXPLAINED_LEGACY || !gz_rule_known(r->rule)))
             return 2;
+        /* 4 and 6 hold in every area: a gate and what it guards are the
+         * registry's, whether or not the engine's area is explained yet. */
         /* 4. Every gate ran every check. */
         if (r->verdict == GZ_V_PASSED && gz_rule_gate_registered(r->rule) &&
             (r->n_args < 1 || r->args[0] != gz_rule_gate_registered(r->rule)))
