@@ -247,18 +247,28 @@ _Static_assert(GZ_SIGN_MAX_ROUNDS >= GZ_NODE_MAX_SLOTS, "one Active round for ea
  * signer binds GZ_SG_CH_MAX (16); this table is smaller until the opening
  * (SL2-B9) and the penalty file's storage (SL2-B7) set the real number. */
 #define GZ_NODE_MAX_CHANNELS 4
-/* Its watches (7.2): each channel's funding output, and at a breach each
- * payment output of the revoked commitment (gz_chw_on_spend). */
-#define CHP_MAX_WATCHES (GZ_NODE_MAX_CHANNELS * (1u + GZ_CH_MAX_HTLC))
+/* Each channel's watches (7.2; rev2nd200 M-1): its funding output, and the
+ * input of every penalty it is sending (at most GZ_CH_MAX_PENALTY: the
+ * to_local, each payment output of the revoked commitment, each HTLC
+ * transaction's output 0), from the spec's most payments in flight
+ * (GZ_CH_MAX_HTLC). A breach by another commitment frees the slots of the
+ * one before it; a buried input frees its own. */
+#define CHP_CH_WATCHES (1u + GZ_CH_MAX_PENALTY)
+#define CHP_MAX_WATCHES (GZ_NODE_MAX_CHANNELS * CHP_CH_WATCHES)
+/* A penalty is sent again at every tip until its input is spent with a
+ * confirmation, and forgotten once that spend is CHP_BURY deep (exit.md 5.4;
+ * rev2nd200 H-1). */
+#define CHP_BURY 6u
 /* Its worst step (8.3): two engine calls (the member's start and the host's
  * open, a commitment after a message), each GZ_CHE_MAX_ACT actions, a log
- * line per action, and a breach's broadcasts, watches and lines. The bytes:
- * a snapshot and a penalty-file entry per save, the messages, the
- * broadcasts. */
-#define CHP_MAX_STEP_ACTIONS (4u * GZ_CHE_MAX_ACT + 3u * GZ_CHW_MAX_ACT + 16u)
+ * line per action; a spend's unwatches, broadcasts, lines and watches; a
+ * tip's rebroadcasts on every channel. The bytes: a snapshot and a
+ * penalty-file entry per save, the messages, the broadcasts. */
+#define CHP_MAX_STEP_ACTIONS (4u * GZ_CHE_MAX_ACT + 4u * GZ_CH_MAX_PENALTY + \
+                              GZ_NODE_MAX_CHANNELS * (GZ_CH_MAX_PENALTY + 1u) + 16u)
 #define CHP_REC_MAX (sizeof(gz_che_persist_t) + GZ_CH_MAX_PENALTY * sizeof(gz_ch_penalty_signed_t) + 256u)
 #define CHP_MAX_STEP_BYTES (2u * CHP_REC_MAX + 2u * GZ_CHE_MAX_ACT * 2048u + \
-                            GZ_CHW_MAX_ACT * (GZ_CH_PENALTY_RAW + 512u) + 16384u)
+                            (GZ_NODE_MAX_CHANNELS + 1u) * GZ_CH_MAX_PENALTY * (GZ_CH_PENALTY_RAW + 512u) + 16384u)
 #define CHP_OPEN_MAX 1024u          /* the channel_open record */
 
 typedef struct {
@@ -286,8 +296,19 @@ typedef struct {
     gz_chw_file_t file;             /* the member's penalty file */
     uint64_t revoked_high;          /* the guard's revoked_high for this channel (R6), GZ_CHE_NONE none */
     uint64_t dropped;               /* messages not taken */
-    uint8_t watched[1u + GZ_CH_MAX_HTLC][36];   /* the outpoints it watches: its budget (7.2) */
-    uint32_t n_watched;
+    uint8_t watched[CHP_CH_WATCHES][36];   /* the outpoints it watches (7.2): txid, vout */
+    uint8_t watch_used[CHP_CH_WATCHES];
+    /* The breach being answered (rev2nd200 H-1): the funding output's
+     * spender, and the penalties sent at every tip until their inputs are
+     * spent with a confirmation. */
+    int have_breach;
+    uint8_t breach_txid[32];
+    uint32_t n_retry;
+    struct {
+        uint32_t pen;               /* the penalty's index in the file */
+        uint32_t conf;              /* its input's spend: confirmations, 0 none or unconfirmed */
+    } retry[GZ_CH_MAX_PENALTY];
+    int lost;                       /* a revocation's penalties did not fit at load (rev2nd200 L-1) */
 } chp_chan_t;
 
 typedef struct {
@@ -301,6 +322,11 @@ typedef struct {
     uint8_t rec[CHP_REC_MAX];       /* scratch: one record */
     uint8_t send[8192];             /* scratch: one message's records */
 } chp_t;
+
+/* The isolation check refuses a constant that reads as the vsyscall page:
+ * the negation of an offset from 0x900000 to 0xa00000. The channel part's
+ * fields stay below it (the four penalty files are most of it). */
+_Static_assert(sizeof(chp_t) < 0x900000u, "the channel part's fields below 0x900000 (isolation check)");
 
 const gz_engine_ops_t *gz_chp_ops(void);
 gz_status_t gz_chp_init(gz_node_t *c);

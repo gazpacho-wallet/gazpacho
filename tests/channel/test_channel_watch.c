@@ -50,10 +50,10 @@ typedef struct {
 
 static uint32_t le32(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
 
-static parsed_t parse(const gz_ch_penalty_signed_t *p)
+static parsed_t parse(const gz_chw_pen_t *p)
 {
     parsed_t r;
-    const uint8_t *b = p->raw;
+    const uint8_t *b = gz_chw_raw(&F, (uint32_t)(p - F.pen));
     size_t at = 0;
     int i;
     memset(&r, 0, sizeof r);
@@ -80,7 +80,7 @@ static parsed_t parse(const gz_ch_penalty_signed_t *p)
  * member's payout script. Returns its index in F.pen, or -1. */
 static int check_broadcast(const gz_chw_out_t *o, uint32_t i)
 {
-    const gz_ch_penalty_signed_t *p;
+    const gz_chw_pen_t *p;
     parsed_t r;
     if (o->act[i].kind != GZ_CHW_ACT_BROADCAST || o->act[i].pen >= F.n_pen) return -1;
     p = &F.pen[o->act[i].pen];
@@ -220,7 +220,7 @@ static void w1_breach_and_second_stage(void)
     /* the host's HTLC transaction wins the race on each payment output:
      * that output's second-stage penalty, and only it */
     for (i = 0; i < o.n_act; i++) {
-        const gz_ch_penalty_signed_t *t1 = NULL, *t2 = NULL;
+        const gz_chw_pen_t *t1 = NULL, *t2 = NULL;
         if (o.act[i].kind != GZ_CHW_ACT_WATCH) continue;
         for (k = 0; k < F.n_pen; k++) {
             if (F.pen[k].target == 1 && F.pen[k].prev_vout == o.act[i].vout) t1 = &F.pen[k];

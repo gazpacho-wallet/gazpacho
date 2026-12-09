@@ -101,7 +101,7 @@
 #include "gazpacho/ports.h"
 
 /* The list one node call may fill, at most (see SIZING). */
-#define GZ_NODE_LIST_ACTIONS 1152  /* with the signing engine's and the channel part's worst steps */
+#define GZ_NODE_LIST_ACTIONS 1536  /* with the signing engine's and the channel part's worst steps (its tip rebroadcasts) */
 #define GZ_NODE_LIST_BYTES   (4096u * 1024u)   /* with the signing engine's worst step (P4.3) */
 
 /* Timers the node may have set at once: the program's table holds this many.
@@ -425,9 +425,9 @@ gz_status_t gz_node_error_status(const gz_node_t *node);
 /* The most watches a node asks for at once, over all its engines (action.h,
  * WATCHES). A chain backend must hold at least this many: the program checks
  * it at build time (program/pchain.c). The test engines' 32, the slots' 32,
- * the funding engine's 64 and the channel part's 100 (four channels, each its
- * funding output and 24 payment outputs; SL2-E1b). */
-#define GZ_NODE_MAX_WATCHES 228
+ * the funding engine's 64 and the channel part's 200 (four channels, each its
+ * funding output and the inputs of its 49 penalties; SL2-E1b, rev2nd200 M-1). */
+#define GZ_NODE_MAX_WATCHES 328
 /* Of them, the funding engine's budget (core/funding, GZ_FUND_MAX_WATCHES:
  * task T-P45-1). */
 #define GZ_NODE_FUNDING_WATCHES 64

@@ -27,13 +27,19 @@
  * save before the sends that depend on it (channel.md 9.4).
  *
  * THE WATCH (member): the funding output (the leaf's output 0) is watched
- * from the opening and set again at every start; a spend is handed to the
- * penalty file (gazpacho/channel_watch.h), whose penalties are BROADCAST at
- * once; at a breach each payment output of the revoked commitment is watched
- * too, for the second stage. Fail closed: a member whose file has no room for
- * two more revocations takes no message that could lead it to sign another
- * host commitment (chan-watch-full), so no revocation it cannot keep is ever
- * accepted.
+ * from the opening and set again at every start, to CHP_BURY deep; a spend
+ * is handed to the penalty file (gazpacho/channel_watch.h). At a breach
+ * every penalty is BROADCAST at once and again at every new tip (exit.md
+ * 5.4) until its input is spent with a confirmation; its input is watched,
+ * and once that spend is CHP_BURY deep the penalty is forgotten and the
+ * slot freed. A payment output spent by its HTLC transaction starts that
+ * output's second-stage penalty the same way. The funding output's spender
+ * replaced (in the mempool, or by a reorganisation) ends the breach and
+ * frees its watches. The retry set is memory only: at a start the chain
+ * port answers every watch anew, which rebuilds it. Fail closed: a member
+ * whose file has no room for two more revocations takes no message that
+ * could lead it to sign another host commitment (chan-watch-full), so no
+ * revocation it cannot keep is ever accepted.
  *
  * NOT HERE YET: the opening inside the creation round (SL2-B9; until then a
  * test-build command opens a channel over a stand-in leaf, below), the
@@ -450,7 +456,10 @@ static gz_status_t load_batch(gz_node_t *c, const gz_record_t *rec)
                 return GZ_ERR_CORRUPT;
             memcpy(pen, v.data, v.len);
             gz_chw_err_t r = gz_chw_add(&k->file, n, pen, (uint32_t)cnt);
-            if (r == GZ_CHW_E_FULL) k->full = 1;   /* kept watching what it holds; takes no more */
+            if (r == GZ_CHW_E_FULL) {   /* kept watching what it holds; takes no more; said at the start (L-1) */
+                k->full = 1;
+                k->lost = 1;
+            }
             else if (r != GZ_CHW_OK) return GZ_ERR_CORRUPT;
         }
     }
@@ -616,7 +625,8 @@ static int decode(chp_chan_t *k, uint16_t kind, gz_bytes_t r, gz_che_msg_t *m)
         m->id = get64(v.data);
         NEED(6, 8);
         msat = get64(v.data);
-        m->amount = msat / 1000u;   /* BOLT 3: the msat part rounded down */
+        if (msat % 1000u) return 0;   /* whole satoshis only: a commitment cannot carry the rest (N-1) */
+        m->amount = msat / 1000u;
         NEED(8, 32);
         memcpy(m->hash, v.data, 32);
         NEED(10, 4);
@@ -837,12 +847,12 @@ static gz_status_t on_message(gz_node_t *c, const gz_event_t *ev, gz_action_list
         k->dropped++;
         return log_line(out, "chan-drop", k, "why=link");
     }
-    k->link = ev->u.message.link;
-    k->have_link = 1;
     if (!decode(k, kind, ev->u.message.records, m)) {
         k->dropped++;
         return log_line(out, "chan-drop", k, "why=malformed");
     }
+    k->link = ev->u.message.link;   /* a message it takes answers on its link (N-2) */
+    k->have_link = 1;
     /* Fail closed: only a revocation is taken once the file is short */
     if (m->type != GZ_CHE_MSG_REVOKE && !room(k)) {
         k->dropped++;
@@ -884,26 +894,146 @@ static gz_status_t on_peer(gz_node_t *c, const gz_event_t *ev, gz_action_list_t 
 }
 
 /* A watch of channel k's: each channel keeps to its share of the part's
- * budget (7.2), 1 + GZ_CH_MAX_HTLC distinct outpoints; one past it is
- * logged and not asked for (a reorganised breach of another revoked
- * commitment could ask for more). */
-static gz_status_t watch_outpoint(chp_chan_t *k, gz_action_list_t *out, const uint8_t txid[32], uint32_t vout)
+ * budget (7.2), CHP_CH_WATCHES distinct outpoints, its slots freed again by
+ * unwatch() (rev2nd200 M-1). One past it would break that budget: it is
+ * logged and not asked for, and cannot happen while each penalty input has
+ * its slot. */
+static gz_status_t watch_outpoint(chp_chan_t *k, gz_action_list_t *out, const uint8_t txid[32], uint32_t vout,
+                                  uint32_t depth)
 {
     gz_action_t a = {.kind = GZ_ACTION_WATCH_OUTPOINT};
     uint8_t op[36];
-    uint32_t i;
+    uint32_t i, free_at = CHP_CH_WATCHES;
     memcpy(op, txid, 32);
     gz_put_u32(op + 32, vout);
-    for (i = 0; i < k->n_watched; i++)
-        if (memcmp(k->watched[i], op, 36) == 0) break;
-    if (i == k->n_watched) {
-        if (k->n_watched >= 1u + GZ_CH_MAX_HTLC) return log_line(out, "chan-watch-cap", k, NULL);
-        memcpy(k->watched[k->n_watched++], op, 36);
+    for (i = 0; i < CHP_CH_WATCHES; i++) {
+        if (k->watch_used[i] && memcmp(k->watched[i], op, 36) == 0) break;
+        if (!k->watch_used[i] && free_at == CHP_CH_WATCHES) free_at = i;
+    }
+    if (i == CHP_CH_WATCHES) {
+        if (free_at == CHP_CH_WATCHES) return log_line(out, "chan-watch-cap", k, NULL);
+        memcpy(k->watched[free_at], op, 36);
+        k->watch_used[free_at] = 1;
     }
     memcpy(a.u.watch_outpoint.outpoint.txid, txid, 32);
     a.u.watch_outpoint.outpoint.vout = vout;
-    a.u.watch_outpoint.depth = 1;
+    a.u.watch_outpoint.depth = depth;
     return gz_action_list_add(out, &a);
+}
+
+/* Free the slot of a watched outpoint and ask the chain port to forget it. */
+static gz_status_t unwatch(chp_chan_t *k, gz_action_list_t *out, const uint8_t txid[32], uint32_t vout)
+{
+    gz_action_t a = {.kind = GZ_ACTION_UNWATCH};
+    uint8_t op[36];
+    memcpy(op, txid, 32);
+    gz_put_u32(op + 32, vout);
+    for (uint32_t i = 0; i < CHP_CH_WATCHES; i++) {
+        if (!k->watch_used[i] || memcmp(k->watched[i], op, 36) != 0) continue;
+        k->watch_used[i] = 0;
+        a.u.unwatch.is_tx = 0;
+        memcpy(a.u.unwatch.what.txid, txid, 32);
+        a.u.unwatch.what.vout = vout;
+        return gz_action_list_add(out, &a);
+    }
+    return GZ_OK;
+}
+
+static int is_funding(const chp_chan_t *k, const uint8_t txid[32], uint32_t vout)
+{
+    return vout == 0 && memcmp(txid, k->channel_id, 32) == 0;
+}
+
+/* The breach answered so far is over (the funding output's spender changed:
+ * a replacement or a reorganisation): its penalties are no longer sent and
+ * the slots of every outpoint but the funding output are freed (M-1). */
+static gz_status_t drop_breach(chp_chan_t *k, gz_action_list_t *out)
+{
+    gz_status_t st = GZ_OK;
+    for (uint32_t i = 0; i < CHP_CH_WATCHES && st == GZ_OK; i++) {
+        uint8_t txid[32];
+        uint32_t vout;
+        if (!k->watch_used[i]) continue;
+        memcpy(txid, k->watched[i], 32);
+        vout = gz_get_u32(k->watched[i] + 32);
+        if (is_funding(k, txid, vout)) continue;
+        st = unwatch(k, out, txid, vout);
+    }
+    k->have_breach = 0;
+    k->n_retry = 0;
+    if (st == GZ_OK) st = log_line(out, "chan-breach-dropped", k, NULL);
+    return st;
+}
+
+/* Penalty `pen` is sent now and kept to be sent at every tip (H-1), with a
+ * watch on its input to the burial depth. */
+static gz_status_t send_penalty(chp_chan_t *k, gz_action_list_t *out, uint32_t pen)
+{
+    const gz_chw_pen_t *q = &k->file.pen[pen];
+    gz_action_t b = {.kind = GZ_ACTION_BROADCAST};
+    gz_status_t st;
+    text_t t;
+    uint32_t i;
+    for (i = 0; i < k->n_retry; i++)
+        if (k->retry[i].pen == pen) break;
+    if (i == k->n_retry && k->n_retry < GZ_CH_MAX_PENALTY) {
+        k->retry[k->n_retry].pen = pen;
+        k->retry[k->n_retry].conf = 0;
+        k->n_retry++;
+    }
+    if ((st = watch_outpoint(k, out, q->prev_txid, q->prev_vout, CHP_BURY)) != GZ_OK) return st;
+    b.u.broadcast.tx.data = gz_chw_raw(&k->file, pen);
+    b.u.broadcast.tx.len = q->len;
+    if ((st = gz_action_list_add(out, &b)) != GZ_OK) return st;
+    t_head(&t, "chan-penalty", k);
+    t_str(&t, " target=");
+    t_u64(&t, q->target);
+    t_str(&t, " txid=");
+    t_txid(&t, q->txid);
+    t_str(&t, " spends=");
+    t_txid(&t, q->prev_txid);
+    t_str(&t, ":");
+    t_u64(&t, q->prev_vout);
+    t_str(&t, " in=");
+    t_u64(&t, q->in_value);
+    t_str(&t, " out=");
+    t_u64(&t, q->out_value);
+    t_str(&t, " fee=");
+    t_u64(&t, q->fee);
+    return log_text(out, &t);
+}
+
+/* A report on a penalty's input (H-1): spent with a confirmation, the
+ * penalty is no longer sent (again if a reorganisation takes that back to
+ * 0); spent CHP_BURY deep, by the penalty or by anyone (the host's HTLC
+ * transaction, its delayed path: then a loss, logged), it is forgotten and
+ * its slot freed. */
+static gz_status_t note_input(chp_chan_t *k, const gz_chain_event_t *ce, gz_action_list_t *out)
+{
+    gz_status_t st = GZ_OK;
+    for (uint32_t i = 0; i < k->n_retry && st == GZ_OK;) {
+        const gz_chw_pen_t *q = &k->file.pen[k->retry[i].pen];
+        text_t t;
+        if (q->prev_vout != ce->outpoint.vout || memcmp(q->prev_txid, ce->outpoint.txid, 32) != 0) {
+            i++;
+            continue;
+        }
+        k->retry[i].conf = ce->confirmations;
+        if (ce->confirmations < CHP_BURY) {
+            i++;
+            continue;
+        }
+        t_head(&t, "chan-penalty-done", k);
+        t_str(&t, " target=");
+        t_u64(&t, q->target);
+        t_str(&t, memcmp(ce->txid, q->txid, 32) == 0 ? " by=penalty" : " by=other");
+        t_str(&t, " spender=");
+        t_txid(&t, ce->txid);
+        st = log_text(out, &t);
+        if (st == GZ_OK) st = unwatch(k, out, q->prev_txid, q->prev_vout);
+        k->retry[i] = k->retry[--k->n_retry];
+    }
+    return st;
 }
 
 static const char *what_name(uint8_t w)
@@ -968,7 +1098,15 @@ static gz_status_t on_spent(gz_node_t *c, const gz_chain_event_t *ce, gz_action_
         gz_chw_out_t *w = &p->wout;
         text_t t;
         uint32_t n_live;
+        int funding;
         if (!k->used || k->role != GZ_CH_SIDE_MEMBER) continue;
+        funding = is_funding(k, ce->outpoint.txid, ce->outpoint.vout);
+        /* the funding output spent by another transaction than the breach
+         * answered so far: that breach is over (M-1) */
+        if (funding && k->have_breach && memcmp(k->breach_txid, ce->txid, 32) != 0 &&
+            (st = drop_breach(k, out)) != GZ_OK)
+            break;
+        if (!funding && (st = note_input(k, ce, out)) != GZ_OK) break;
         n_live = live_of(c, k, live);
         gz_chw_on_spend(&k->file, live, n_live, ce->outpoint.txid, ce->outpoint.vout, ce->txid, w);
         if (w->what == GZ_CHW_NONE) continue;
@@ -983,33 +1121,19 @@ static gz_status_t on_spent(gz_node_t *c, const gz_chain_event_t *ce, gz_action_
         t_u64(&t, ce->outpoint.vout);
         t_str(&t, " spender=");
         t_txid(&t, ce->txid);
+        t_str(&t, " conf=");
+        t_u64(&t, ce->confirmations);
         if ((st = log_text(out, &t)) != GZ_OK) break;
+        if (w->what == GZ_CHW_BREACH && funding) {
+            k->have_breach = 1;
+            memcpy(k->breach_txid, ce->txid, 32);
+        }
         for (uint32_t j = 0; j < w->n_act && st == GZ_OK; j++) {
             const gz_chw_act_t *a = &w->act[j];
             if (a->kind == GZ_CHW_ACT_BROADCAST) {
-                const gz_ch_penalty_signed_t *pen = &k->file.pen[a->pen];
-                gz_action_t b = {.kind = GZ_ACTION_BROADCAST};
-                b.u.broadcast.tx.data = pen->raw;
-                b.u.broadcast.tx.len = pen->len;
-                if ((st = gz_action_list_add(out, &b)) != GZ_OK) break;
-                t_head(&t, "chan-penalty", k);
-                t_str(&t, " target=");
-                t_u64(&t, pen->target);
-                t_str(&t, " txid=");
-                t_txid(&t, pen->txid);
-                t_str(&t, " spends=");
-                t_txid(&t, pen->prev_txid);
-                t_str(&t, ":");
-                t_u64(&t, pen->prev_vout);
-                t_str(&t, " in=");
-                t_u64(&t, pen->in_value);
-                t_str(&t, " out=");
-                t_u64(&t, pen->out_value);
-                t_str(&t, " fee=");
-                t_u64(&t, pen->fee);
-                st = log_text(out, &t);
+                st = send_penalty(k, out, a->pen);
             } else if (a->kind == GZ_CHW_ACT_WATCH) {
-                st = watch_outpoint(k, out, a->txid, a->vout);
+                st = watch_outpoint(k, out, a->txid, a->vout, CHP_BURY);
             } else if (a->kind == GZ_CHW_ACT_CLAIM) {
                 /* SL2-D3b builds the claim; until then it is reported */
                 t_head(&t, "chan-claim-due", k);
@@ -1025,6 +1149,37 @@ static gz_status_t on_spent(gz_node_t *c, const gz_chain_event_t *ce, gz_action_
                 st = log_text(out, &t);
             }
         }
+    }
+    return st;
+}
+
+/* exit.md 5.4 (rev2nd200 H-1): every new tip, each penalty whose input is
+ * not yet spent with a confirmation is sent again; a one-rung penalty
+ * (channel.md 10.3a) has no higher rung to move to. */
+static gz_status_t on_tip(gz_node_t *c, const gz_chain_event_t *ce, gz_action_list_t *out)
+{
+    chp_t *p = P(c);
+    gz_status_t st = GZ_OK;
+    for (int i = 0; i < GZ_NODE_MAX_CHANNELS && st == GZ_OK; i++) {
+        chp_chan_t *k = &p->ch[i];
+        uint32_t sent = 0;
+        text_t t;
+        if (!k->used || k->role != GZ_CH_SIDE_MEMBER || !k->have_breach) continue;
+        for (uint32_t j = 0; j < k->n_retry && st == GZ_OK; j++) {
+            gz_action_t b = {.kind = GZ_ACTION_BROADCAST};
+            if (k->retry[j].conf > 0) continue;
+            b.u.broadcast.tx.data = gz_chw_raw(&k->file, k->retry[j].pen);
+            b.u.broadcast.tx.len = k->file.pen[k->retry[j].pen].len;
+            st = gz_action_list_add(out, &b);
+            sent++;
+        }
+        if (st != GZ_OK || sent == 0) continue;
+        t_head(&t, "chan-penalty-again", k);
+        t_str(&t, " sent=");
+        t_u64(&t, sent);
+        t_str(&t, " tip=");
+        t_u64(&t, ce->height);
+        st = log_text(out, &t);
     }
     return st;
 }
@@ -1152,7 +1307,7 @@ static gz_status_t cmd_open(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
         return result(out, cmd, 409, "bind_refused");
     }
     if ((st = save_open(c, k, &own, out)) != GZ_OK) return st;
-    if (k->role == GZ_CH_SIDE_MEMBER && (st = watch_outpoint(k, out, k->channel_id, 0)) != GZ_OK) return st;
+    if (k->role == GZ_CH_SIDE_MEMBER && (st = watch_outpoint(k, out, k->channel_id, 0, CHP_BURY)) != GZ_OK) return st;
     t_head(&t, "chan-opened", k);
     t_str(&t, k->role == GZ_CH_SIDE_HOST ? " role=host" : " role=member");
     t_str(&t, " funding=");
@@ -1273,7 +1428,10 @@ static gz_status_t chp_resume(void *e, gz_action_list_t *out, int *more)
         chp_chan_t *k = &p->ch[i];
         text_t t;
         if (!k->used) continue;
-        if (k->role == GZ_CH_SIDE_MEMBER && (st = watch_outpoint(k, out, k->channel_id, 0)) != GZ_OK) break;
+        if (k->role == GZ_CH_SIDE_MEMBER && (st = watch_outpoint(k, out, k->channel_id, 0, CHP_BURY)) != GZ_OK) break;
+        /* L-1: a revocation whose penalties did not fit is said, never dropped quietly; the
+         * channel takes nothing more (full) */
+        if (k->lost && (st = log_line(out, "chan-watch-lost", k, "what=load")) != GZ_OK) break;
         if (!activate(c, k, NULL)) {
             st = log_line(out, "chan-bind-refused", k, NULL);
             continue;
@@ -1306,6 +1464,7 @@ static gz_status_t chp_handle(void *e, const gz_event_t *ev, gz_action_list_t *o
     case GZ_EVENT_PEER_DISCONNECTED: return on_peer(c, ev, out);
     case GZ_EVENT_CHAIN:
         if (ev->u.chain.kind == GZ_CHAIN_OUTPOINT_SPENT) return on_spent(c, &ev->u.chain, out);
+        if (ev->u.chain.kind == GZ_CHAIN_NEW_TIP) return on_tip(c, &ev->u.chain, out);
         return GZ_OK;
     case GZ_EVENT_USER_COMMAND: return on_command(c, ev->u.user.bytes, out);
     default: return GZ_OK;

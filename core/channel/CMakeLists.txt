@@ -151,3 +151,7 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME channel_vectors_py
     COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/tools/channel-vectors.py --check ${GZ_CH_TESTS}/vectors.txt)
 endif()
+add_executable(test_rev2nd200 ${GZ_CH_TESTS}/test_rev2nd200.c)
+target_link_libraries(test_rev2nd200 PRIVATE gazpacho_channel)
+target_include_directories(test_rev2nd200 PRIVATE ${GZ_CH_TESTS})
+add_test(NAME channel_rev2nd200 COMMAND test_rev2nd200)

@@ -775,7 +775,7 @@ static void test_watch_budgets(void)
         }
     }
     /* The registry holds exactly what the budgets allow: 64 in use, and the
-     * funding engine's 64 (T-P45-1) and the channel part's 100 (SL2-E1b) the
+     * funding engine's 64 (T-P45-1) and the channel part's 200 (SL2-E1b) the
      * only places left. */
     size_t used = 0;
     for (int i = 0; i < MAX_WATCHES; i++) used += h.n->watches[i].used ? 1 : 0;
