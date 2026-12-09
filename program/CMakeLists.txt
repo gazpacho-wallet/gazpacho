@@ -206,6 +206,10 @@ if(Python3_Interpreter_FOUND)
     # RUN_SERIAL: its step that waits for the worker's BUSY answer flaked under
     # load (review of PR 58, L1); running it alone keeps the wait as it is.
     set_tests_properties(program_chain_watch PROPERTIES TIMEOUT 300 RUN_SERIAL TRUE)
+    # B16, B17: the chain hooks against the same stub, checked against what it served.
+    add_test(NAME program_diag_chain
+      COMMAND ${GZP_PY} ${GZP_T}/diag_chain.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/diag_chain)
+    set_tests_properties(program_diag_chain PROPERTIES TIMEOUT 300)
     # BROADCAST_PACKAGE through the adapter: a package, the fallback to two
     # broadcasts, a refused package (action.h, PACKAGES; review of #104, M6).
     add_executable(test_pchain_package ${CMAKE_SOURCE_DIR}/tests/program/test_pchain_package.c)

@@ -1066,11 +1066,13 @@ static void test_line(gzp_exec_t *ex, char *line)
         ev.u.chain.kind = GZ_CHAIN_TX_CONFIRMED;
         ev.u.chain.confirmations = (uint32_t)strtoul(a2, NULL, 10);
         gzp_log("test-chain-report confirmations=%u", ev.u.chain.confirmations);
+        gzpc_report(&ev.u.chain);
         deliver(ex, &ev);
         drain(ex);
     } else if (!strcmp(w, "tip") && a1) {
         ev.u.chain.kind = GZ_CHAIN_NEW_TIP;
         ev.u.chain.height = (uint32_t)strtoul(a1, NULL, 10);
+        gzpc_report(&ev.u.chain);
         deliver(ex, &ev);
         drain(ex);
     } else if (!strcmp(w, "chain-broadcast") && a1 && strlen(a1) % 2 == 0) {
@@ -1731,6 +1733,7 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
             ev.u.chain.kind = GZ_CHAIN_NEW_TIP;
             ev.u.chain.height = ex->chain->tip.height;
             gzp_log("chain-tip told height=%u", ex->chain->tip.height);
+            gzpc_report(&ev.u.chain); /* B17: a root, the step's cause, as every chain result */
             deliver(ex, &ev);
             drain(ex);
         }
