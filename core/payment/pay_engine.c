@@ -75,10 +75,9 @@ int pay_ch_live(const gz_pay_t *p, uint32_t ch)
 
 static int attach(gz_pay_t *p, uint32_t ch, gz_pay_wire_t *w)
 {
-    (void)p;
-    (void)ch;
     w->has_onion = 1;
-    return 0;   /* the payer's and the host's onions: SL2-C2, SL2-C3a */
+    if (p->cfg.role == GZ_CH_SIDE_MEMBER) return pay_payer_onion(p, ch, w->m.id, w->onion);
+    return 0;   /* the host's: SL2-C3a */
 }
 
 void pay_take(gz_pay_t *p, uint32_t ch, uint16_t fail_code, gz_pay_out_t *out)
@@ -185,7 +184,10 @@ static void orphans(gz_pay_t *p, gz_pay_out_t *out)
 static void step(gz_pay_t *p, gz_pay_out_t *out)
 {
     orphans(p, out);
-    if (p->cfg.role == GZ_CH_SIDE_MEMBER) pay_payee_step(p, out);
+    if (p->cfg.role == GZ_CH_SIDE_MEMBER) {
+        pay_payee_step(p, out);
+        pay_payer_step(p, out);
+    }
 }
 
 /* An incoming update_add_htlc taken into the log: its onion kept with it
@@ -229,6 +231,12 @@ gz_pay_err_t gz_pay_recv(gz_pay_t *p, uint32_t ch, const gz_pay_wire_t *w, gz_ch
     pay_take(p, ch, 0, out);
     switch (w->m.type) {
     case GZ_CHE_MSG_ADD: on_add(p, ch, w); break;
+    case GZ_CHE_MSG_FULFILL:
+        if (p->cfg.role == GZ_CH_SIDE_MEMBER) pay_payer_on_fulfill(p, ch, w);
+        break;
+    case GZ_CHE_MSG_FAIL:
+        if (p->cfg.role == GZ_CH_SIDE_MEMBER) pay_payer_on_fail(p, ch, w);
+        break;
     default: break;
     }
     step(p, out);

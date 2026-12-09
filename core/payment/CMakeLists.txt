@@ -7,7 +7,7 @@
 
 set(GZ_PAY_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 set(GZ_PAY_TESTS ${PROJECT_SOURCE_DIR}/tests/payment)
-set(GZ_PAY_SOURCES ${GZ_PAY_DIR}/pay_engine.c ${GZ_PAY_DIR}/pay_payee.c)
+set(GZ_PAY_SOURCES ${GZ_PAY_DIR}/pay_engine.c ${GZ_PAY_DIR}/pay_payee.c ${GZ_PAY_DIR}/pay_payer.c)
 
 add_library(gazpacho_payment STATIC ${GZ_PAY_SOURCES})
 set_target_properties(gazpacho_payment PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
