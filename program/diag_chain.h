@@ -26,6 +26,14 @@ typedef struct {
     int client;
 } gzpc_http_t;
 void gzpc_http_wrap(gzpc_http_t *t, const gz_http *inner, int client, gz_http *out);
+/* Requests made before the program decides the mode (the chain open) are
+ * kept, at most GZPC_EARLY_CAP; gzpc_early_end writes them if the mode is on,
+ * drops them if not, and ends the keeping. It returns how many did not fit. */
+#define GZPC_EARLY_CAP 32
+uint64_t gzpc_early_end(void);
+#ifdef GZP_TEST_BUILD
+void gzpc_test_early_reset(void);
+#endif
 /* The endpoint template of an Esplora URL's path (GZD_E_HTTP_OP's index). */
 int gzpc_http_op(const char *url, int post);
 

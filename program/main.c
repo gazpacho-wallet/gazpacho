@@ -32,6 +32,7 @@
 #include "datadir.h"
 #include "executor.h"
 #include "diag_prog.h"
+#include "diag_chain.h"
 #include "gzp.h"
 #include "sweep.h"
 #include "keys.h"
@@ -745,6 +746,11 @@ int main(int argc, char **argv)
     if (!opt.test_dump_journal && !opt.test_diag_dump)
         (void)gzpd_program_start(opt.diagnostics, opt.network, dir.dir, chain_hash, opt.role, gzp_wall_ms(),
                                  gzp_mono_ms());
+    {
+        /* The chain open's requests, made before the writer could start. */
+        uint64_t lost = gzpc_early_end();
+        if (lost) gzp_log("diag chain-open requests-not-kept=%llu", (unsigned long long)lost);
+    }
 #ifdef GZP_TEST_BUILD
     if (opt.test_diag_plant && !opt.test_dump_journal && !opt.test_diag_dump) gzpd_test_plant();
 #endif

@@ -3,6 +3,7 @@
  * (spec/diagnostics.md B16, B17, B19). */
 #include "diag_chain.h"
 
+#include <pthread.h>
 #include <string.h>
 
 #include "diag_exec.h"
@@ -62,30 +63,96 @@ int gzpc_http_op(const char *url, int post)
     return 12;
 }
 
+/* One chain.http's fields. */
+typedef struct {
+    int client, op, result, have_status, have_size;
+    uint64_t status, latency, size;
+} http_rec_t;
+
+static void http_write(const http_rec_t *h)
+{
+    gzd_entry_t e;
+    if (gzd_begin(&e, GZD_T_CHAIN_HTTP, (gzd_ref_t){0, 0})) {
+        gzd_u64(&e, (uint64_t)h->client);
+        gzd_u64(&e, (uint64_t)h->op);
+        gzd_u64(&e, (uint64_t)h->result);
+        if (h->have_status)
+            gzd_u64(&e, h->status);
+        else
+            gzd_skip(&e);
+        gzd_u64(&e, h->latency);
+        if (h->have_size)
+            gzd_u64(&e, h->size);
+        else
+            gzd_skip(&e);
+        gzd_end(&e);
+    }
+}
+
+/* The chain is opened before the data folder, so before the writer can
+ * start (review of PR 50, L1): the requests made until the program decides
+ * the mode are kept here, a few plain records, and written or dropped then. */
+static pthread_mutex_t early_mu = PTHREAD_MUTEX_INITIALIZER;
+static http_rec_t early[GZPC_EARLY_CAP];
+static size_t early_n;
+static uint64_t early_lost;
+static int early_sealed;
+
 static gz_http_result t_request(void *ctx, const gz_http_request *req, uint8_t *buf, size_t cap, gz_http_response *resp)
 {
     gzpc_http_t *t = ctx;
     uint64_t t0 = t->inner.now_ms(t->inner.ctx);
     gz_http_result r = t->inner.request(t->inner.ctx, req, buf, cap, resp);
     uint64_t t1 = t->inner.now_ms(t->inner.ctx);
-    gzd_entry_t e;
-    if (gzd_begin(&e, GZD_T_CHAIN_HTTP, (gzd_ref_t){0, 0})) {
-        gzd_u64(&e, (uint64_t)t->client);
-        gzd_u64(&e, (uint64_t)gzpc_http_op(req->url, req->post));
-        gzd_u64(&e, (uint64_t)r <= 4 ? (uint64_t)r : 4);
-        if (r == GZ_HTTP_OK && resp && resp->status >= 0)
-            gzd_u64(&e, (uint64_t)resp->status);
+    http_rec_t h;
+    memset(&h, 0, sizeof h);
+    h.client = t->client;
+    h.op = gzpc_http_op(req->url, req->post);
+    h.result = (unsigned)r <= 4 ? (int)r : 4;
+    h.have_status = r == GZ_HTTP_OK && resp && resp->status >= 0;
+    h.status = h.have_status ? (uint64_t)resp->status : 0;
+    h.latency = t1 >= t0 ? t1 - t0 : 0;
+    h.have_size = r == GZ_HTTP_OK && resp;
+    h.size = h.have_size ? resp->len : 0;
+    pthread_mutex_lock(&early_mu);
+    if (!early_sealed && !gzd_on()) {
+        if (early_n < GZPC_EARLY_CAP)
+            early[early_n++] = h;
         else
-            gzd_skip(&e);
-        gzd_u64(&e, t1 >= t0 ? t1 - t0 : 0);
-        if (r == GZ_HTTP_OK && resp)
-            gzd_u64(&e, resp->len);
-        else
-            gzd_skip(&e);
-        gzd_end(&e);
+            early_lost++;
+        pthread_mutex_unlock(&early_mu);
+        return r;
     }
+    pthread_mutex_unlock(&early_mu);
+    http_write(&h);
     return r;
 }
+
+uint64_t gzpc_early_end(void)
+{
+    pthread_mutex_lock(&early_mu);
+    for (size_t i = 0; i < early_n; i++)
+        http_write(&early[i]); /* nothing if the mode is off */
+    uint64_t lost = early_lost;
+    memset(early, 0, sizeof early);
+    early_n = 0;
+    early_lost = 0;
+    early_sealed = 1;
+    pthread_mutex_unlock(&early_mu);
+    return lost;
+}
+
+#ifdef GZP_TEST_BUILD
+void gzpc_test_early_reset(void)
+{
+    pthread_mutex_lock(&early_mu);
+    early_n = 0;
+    early_lost = 0;
+    early_sealed = 0;
+    pthread_mutex_unlock(&early_mu);
+}
+#endif
+
 static uint64_t t_now(void *ctx)
 {
     gzpc_http_t *t = ctx;

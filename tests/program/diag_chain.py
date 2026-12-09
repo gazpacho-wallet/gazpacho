@@ -12,8 +12,7 @@ every new request unanswered, and the host is stopped. In the host's trace:
      HTTP status and the endpoint of its path (tip_height, block_header,
      tx_status, ...; "other" for the rest), and nothing else has a status; the
      entries without one are failures (the held ones among them), never ok;
-     only the requests of the chain open, made before the writer can start,
-     are missing, and they are the first ones served;
+     the chain open's requests, made before the writer can start, included;
   2. every chain event the test engine logged (node-log test-chain) is one
      chain.report, a root, causing one engine.step_begin of event "chain";
      every chain step is caused by a chain.report;
@@ -231,14 +230,12 @@ def main():
     http_e = [e for e in entries if e["type"] == "chain.http"]
     with_status = collections.Counter((e["op"], e["http"]) for e in http_e if "http" in e)
     served = collections.Counter(answered)
-    # The chain is opened (network and first tip read) before the data folder,
-    # so before the writer can start (review of PR 50, L1): those first requests,
-    # and only they, are before the trace. They are a prefix of what was served.
-    k = sum((served - with_status).values())
-    check(served and k <= 6 and with_status == collections.Counter(answered[k:]),
-          "1: every request answered after the start is one chain.http with its endpoint and status "
-          "(%d served, %d before the trace; extra %s; missing %s)"
-          % (len(answered), k, dict(with_status - served), dict(served - with_status)))
+    # The chain open's requests come before the writer starts; they are kept
+    # and written when it does, so none is missing.
+    check(served and with_status == served,
+          "1: every answered request is one chain.http with its endpoint and status, the chain open's "
+          "included (%d served; extra %s; missing %s)"
+          % (len(answered), dict(with_status - served), dict(served - with_status)))
     no_status = [e for e in http_e if "http" not in e]
     check(len(no_status) >= held and all(e["result"] != "ok" for e in no_status),
           "1: every held request is an entry with no status and a failed result (%d, %d held)"
