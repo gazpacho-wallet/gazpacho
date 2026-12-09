@@ -413,6 +413,7 @@ typedef struct {
      * what the channel owes the member now, and each payout's state. */
     int have_held;
     uint64_t owed_sat;
+    uint8_t owed_known;                        /* gz_xe_set_owed called since init (memory only; qr193 M1) */
     struct {
         uint8_t state;                         /* journaled: 0, SENT, CONFIRMED or BURIED */
         uint8_t held;                          /* exit_step_held_back noted this incarnation */
@@ -631,7 +632,9 @@ int gz_xe_keep_record(uint32_t type, int factory_ended_or_dead);
  * or not exactly the payouts of the held member plan's path). */
 gz_status_t gz_xe_set_payouts(gz_xe_t *x, const gz_xe_held_t *h, gz_action_list_t *out, int *refused);
 /* What the channel owes the member now (b; memory, set by the channel side
- * at every change). W2's gain on the channel output is measured from it. */
+ * at every change, and again after every start). W2's gain on the channel
+ * output is measured from it; never told since gz_xe_init, the gain is 0 and
+ * the channel payout is not bumped (fail closed; qr193 M1). */
 void gz_xe_set_owed(gz_xe_t *x, uint64_t owed_sat);
 /* Payout j's state (GZ_XE_ST_SENT, _CONFIRMED, _BURIED; 0 not sent or out of range). */
 int gz_xe_payout_state(const gz_xe_t *x, size_t j);

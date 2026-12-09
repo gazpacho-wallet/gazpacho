@@ -714,13 +714,20 @@ static int check_distribution(const gz_tree_member_in_t *in, const gz_tree_propo
     return 1;
 }
 
-/* The zero-balance gate's payout verifier at signing (C4): reached only after
- * C2 rebuilt every payout and compared it (gz_tree_d2_payout_check and the
- * distribution against the import's), for the tree just checked. */
+/* The zero-balance gate's payout verifier at signing (C4): passes only for
+ * the tree C2 checked, and only once C2 has passed for it (every payout
+ * rebuilt and compared, the distribution against the import's), whatever
+ * the order of the code around it (qr193 L1). */
+typedef struct {
+    const gz_payouts_t *ps;
+    const gz_tree_t *t;           /* the tree C2 checked */
+    int c2_passed;
+} d2_checked_t;
+
 static int d2_payouts_checked(void *ctx, const gz_tree_t *t)
 {
-    const gz_payouts_t *ps = ctx;
-    return ps && t && ps->n > 0 && ps->n_members == t->n_members;
+    const d2_checked_t *c = ctx;
+    return c && c->c2_passed && c->ps && t && t == c->t && c->ps->n > 0 && c->ps->n_members == t->n_members;
 }
 
 void gz_tree_member_check(const gz_tree_member_in_t *in, const gz_tree_proposal_t *p, gz_tree_t *t,
@@ -737,6 +744,7 @@ void gz_tree_member_check(const gz_tree_member_in_t *in, const gz_tree_proposal_
     gz_terms_current_t rc;
     gz_tree_profile_in_t zb;      /* the zero-balance gate's input */
     gz_tree_profile_t profile;
+    d2_checked_t c2ok = { NULL, NULL, 0 };
     uint32_t n, own = 0, i, found = 0, leaves_of_mine = 0;
     int64_t expect, E;
     int d2;
@@ -945,6 +953,9 @@ void gz_tree_member_check(const gz_tree_member_in_t *in, const gz_tree_proposal_
             return;
         }
         if (!check_distribution(in, p, &bi, (uint32_t)E, v)) return;
+        c2ok.ps = in->payouts_out;
+        c2ok.t = t;
+        c2ok.c2_passed = 1;                                                  /* C2 passed for t */
     } else {
         /* C5. */
         if (!check_path(t, own, p->end_height, v)) return;
@@ -988,7 +999,7 @@ void gz_tree_member_check(const gz_tree_member_in_t *in, const gz_tree_proposal_
          * and compared just above (C2), so the held set is that rebuild. */
         zb.n_payouts = in->payouts_out->n;
         zb.design2_payouts = d2_payouts_checked;
-        zb.design2_ctx = in->payouts_out;
+        zb.design2_ctx = &c2ok;
     }
     if (gz_tree_zb_check(&zb, 0, in->opening_credit_sat, &profile) != GZ_ZB_OK) {
         v->profile = (uint8_t)profile;

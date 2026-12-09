@@ -185,3 +185,4 @@ w2-first-bid-incr ## exit_engine.c ## need = cfee + ((pv + GZ_XE_CHILD_VSIZE) * 
 # survivor: w2-spare-bumped (not listed) decide_payouts never gives a spare conflict to pay_conflict (a host spend of the spare is waited on there), so its spare test is a second guard
 # survivor: w2-held-fits-chan (not listed) gz_xe_held_decode already requires exactly one channel payout, at set_payouts and at load
 # survivor: w2-competitor-fee (not listed) in a design-2 tree the path transaction competing with a payout pays the tree's rate on fewer bytes than the payout, so its fee never brings the first bid above the payout's own fee (the first bid is 1 sat or the gain either way; test_w2_distribution at 0.1 and 50 sat/vB); kept for a competitor whose fee is known otherwise
+w2-owed-unknown ## exit_engine.c ## if (!x->owed_known) return 0; ## (void)0;

@@ -541,3 +541,4 @@ c4-held-equal-len	core/tree/gate.c	h->held_len[i] == len && tr_eq(	tr_eq(
 c4-adapter-tree	core/tree/gate.c	    for (i = 0; i < t->n_nodes; i++)\n        if (!held_equal(h, i, t->node[i].tx, t->node[i].tx_len)) return 0;\n    return gz_tree_held_d2_check(h);	    return gz_tree_held_d2_check(h);
 c4-signing-verifier	core/tree/checks.c	        zb.design2_payouts = d2_payouts_checked;	        (void)0;
 c4-signing-npayouts	core/tree/checks.c	        zb.n_payouts = in->payouts_out->n;	        zb.n_payouts = 0;
+c4-signing-c2-flag	core/tree/checks.c	        c2ok.c2_passed = 1;                                                  /* C2 passed for t */	        (void)0;

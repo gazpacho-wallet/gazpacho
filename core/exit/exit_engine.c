@@ -2827,8 +2827,12 @@ static uint64_t pay_gain(const gz_xe_t *x, size_t j, int kind, size_t node, cons
     uint64_t mine = x->held.p[j].own_amount, theirs = 0;
     if (kind == K_IN && node < (size_t)x->plan.n_nodes && memcmp(spender, x->plan.node[node].txid, 32) == 0)
         theirs = below_value(x, node);
-    else if (kind == K_CHAN)
-        theirs = x->owed_sat;                     /* the host's commitment pays the balance */
+    else if (kind == K_CHAN) {
+        /* the host's commitment pays the balance; unknown (never told since the
+         * engine's init, a start included): no budget at all, fail closed (qr193 M1) */
+        if (!x->owed_known) return 0;
+        theirs = x->owed_sat;
+    }
     return mine > theirs ? mine - theirs : 0;
 }
 
@@ -3037,7 +3041,9 @@ gz_status_t gz_xe_set_payouts(gz_xe_t *x, const gz_xe_held_t *h, gz_action_list_
 
 void gz_xe_set_owed(gz_xe_t *x, uint64_t owed_sat)
 {
-    if (x) x->owed_sat = owed_sat;
+    if (!x) return;
+    x->owed_sat = owed_sat;
+    x->owed_known = 1;
 }
 
 int gz_xe_payout_state(const gz_xe_t *x, size_t j)

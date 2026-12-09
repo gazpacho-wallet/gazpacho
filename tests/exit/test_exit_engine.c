@@ -4151,6 +4151,45 @@ static void test_w2_channel(void)
     HOLD_ON = 0;
 }
 
+/* qr193 M1: what the host's commitment pays the member unknown (gz_xe_set_owed never
+ * called, or not again after a start: memory only): no budget, nothing sent on the
+ * channel conflict, said once; the spare still paid. */
+static void test_w2_owed_unknown(void)
+{
+    uint16_t L;
+    int jc, js;
+    gz_outpoint_t chan;
+    gz_action_kind_t first[2];
+    for (int restarted = 0; restarted < 2; restarted++) {
+        d2_member(1, 1, 1);
+        L = (uint16_t)(PLAN.n_nodes - 1u);
+        confirm_prefix((size_t)L + 1u);
+        jc = w_pay(GZ_PAYOUT_CHANNEL, 0);
+        js = w_pay(GZ_PAYOUT_SPARE, 0);
+        CHECK(jc >= 0 && js >= 0);
+        if (jc < 0 || js < 0) return;
+        memcpy(chan.txid, PLAN.node[L].txid, 32);
+        chan.vout = 0;
+        chain_force(&chan);
+        memcpy(HOLD, T[NT - 1].txid, 32);
+        HOLD_ON = 1;
+        if (restarted) {
+            gz_xe_port_t port = { fake_sweep, port_rate, NULL, fake_bump };
+            gz_xe_set_owed(&X, 0);                       /* known before the crash ... */
+            restart(first);                              /* ... not after it */
+            X.port = port;
+        }
+        while (TIP < END + 4) block();
+        CHECK(NBUMP == 0 && first_bcast(J1H.p[jc].txid) < 0 && count_log("payout_conflict_kept") == 1);
+        CHECK(journal_pay((size_t)jc, GZ_XE_ST_SENT, NULL) == 0 && first_bcast(J1H.p[js].txid) >= 0);
+        /* told now: the bids start */
+        gz_xe_set_owed(&X, 0);
+        block();
+        CHECK(NBUMP == 1 && first_bcast(J1H.p[jc].txid) >= 0);
+        HOLD_ON = 0;
+    }
+}
+
 /* The distribution against the root kickoff in a mempool: the gain is the distribution
  * less what the member gets below the root kickoff (the next payout down). Once the
  * kickoff is gone, the distribution goes through. */
@@ -4333,6 +4372,7 @@ int main(void)
     test_w1_rules();
     test_w1_restart();
     test_w2_channel();
+    test_w2_owed_unknown();
     test_w2_distribution();
     test_w2_spare();
     test_w2_port();
