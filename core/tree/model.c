@@ -75,6 +75,11 @@ static void timelock_leaf(uint32_t v, uint8_t op, const uint8_t host33[33], uint
     tr_sha256_done(&s, leaf_hash);
 }
 
+void tr_timelock_leaf(uint32_t v, uint8_t op, const uint8_t host33[33], uint8_t leaf_hash[32])
+{
+    timelock_leaf(v, op, host33, leaf_hash);
+}
+
 void gz_tree_timeout_leaf(uint32_t cltv, const uint8_t host_key[33], uint8_t leaf_hash[32])
 {
     timelock_leaf(cltv, 0xb1, host_key, leaf_hash);

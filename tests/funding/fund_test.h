@@ -346,6 +346,8 @@ typedef struct {
     int unwatched;
     int broadcasts;           /* BROADCAST actions seen by ft_after */
     gz_status_t ret;
+    int seat_closed;          /* the member's seat answer (seat_open hook): 0 open, 1 closed */
+    int seat_asked;           /* how many times it was asked */
 } ft_hooks_t;
 
 static inline gz_status_t fth_report(void *ctx, const gz_fund_report_t *r, gz_action_list_t *out)
@@ -354,6 +356,14 @@ static inline gz_status_t fth_report(void *ctx, const gz_fund_report_t *r, gz_ac
     (void)out;
     if (h->n < 256) h->r[h->n++] = *r;
     return h->ret;
+}
+
+static inline int fth_seat_open(void *ctx, const uint8_t scope[32])
+{
+    ft_hooks_t *h = (ft_hooks_t *)ctx;
+    (void)scope;
+    h->seat_asked++;
+    return !h->seat_closed;
 }
 
 static inline void ft_rand(void *ctx, gz_random_purpose_t p, uint8_t *out, size_t len) { (void)ctx; (void)p; memset(out, 7, len); }
@@ -382,6 +392,7 @@ static inline void ft_cfg(ft_t *t, int host, gz_host_funding_t mode)
     t->cfg.mode = mode;
     t->cfg.hooks.ctx = &t->h;
     t->cfg.hooks.report = fth_report;
+    t->cfg.hooks.seat_open = fth_seat_open;
     if (host) {
         t->cfg.wallet.ctx = &t->w;
         t->cfg.wallet.plan = ftw_plan;
