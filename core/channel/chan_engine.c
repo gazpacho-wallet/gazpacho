@@ -9,6 +9,7 @@
 #define CHE_MAGIC 0x63686531u   /* "che1" */
 
 static gz_ch_side_t me(const gz_che_t *e) { return e->cfg.role; }
+
 static gz_ch_side_t them(const gz_che_t *e) { return e->cfg.role == GZ_CH_SIDE_HOST ? GZ_CH_SIDE_MEMBER : GZ_CH_SIDE_HOST; }
 
 /* ---- the output list ---- */
@@ -288,13 +289,12 @@ static void tally(const gz_che_t *e, uint64_t *bal, uint64_t *pin)
 
 /* The zero-balance gate (14, CN-17) for a credit of `amount` to the member:
  * the open's answer, then the gate asked for this change, with what the
- * member is owed now (its balance and the payments in flight to it) and
- * after. Fails closed: a refusal or any other answer credits nothing. */
+ * member holds (its balance and the payments pinned to it) before and
+ * after. No callback, no credit (fail closed). */
 static int gate_credit(const gz_che_t *e, uint64_t amount)
 {
     uint64_t bal, pin, held;
-    if (!e->cfg.gate_passed) return 0;
-    if (!e->cfg.gate) return 1;
+    if (!e->cfg.gate_passed || !e->cfg.gate) return 0;
     tally(e, &bal, &pin);
     held = bal + pin;
     if (held > GZ_CH_MAX_AMOUNT || amount > GZ_CH_MAX_AMOUNT) return 0;
