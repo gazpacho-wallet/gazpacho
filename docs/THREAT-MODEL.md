@@ -176,6 +176,7 @@ The developers said the mitigations make the attack less practical without remov
 | Climb restarting at each step | 1 sat/vB | 100,000 | 50,908 (4 steps), 36,046 (5 steps) | stolen |
 | One budget per path, a step may take all of it | 1 sat/vB | 100,000 / 1,000,000 | 44,419 / 602,003 | stolen |
 | One budget, a share per step (the rule) | 1 sat/vB | 100,000 / 1,000,000 | 208,806 / 1,443,398 | the attacker passed the stake first |
+| One budget per path, a step may take all of it, from the 0.11 sat/vB start | empty (0.11) | 100,000 | 40,776 | stolen |
 | One budget, a share per step (the rule), from the 0.11 sat/vB start, ×1.25 / ×1.5 | empty (0.11) | 100,000 | 132,582 / 192,889 | the attacker passed the stake first |
 | Model only: the flat cost of stalling a member's whole window at the start rate, the floor under every budget rule | empty (0.11) | any | about 2,000 | the cap is set here (`spec/exit.md` open point 48) |
 
