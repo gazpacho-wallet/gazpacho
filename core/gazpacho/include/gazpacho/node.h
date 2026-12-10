@@ -481,15 +481,21 @@ gz_status_t gz_node_error_status(const gz_node_t *node);
 #define GZ_NODE_EXIT_ENGINE_WATCHES \
     (GZ_NODE_EXIT_SLOTS * GZ_NODE_EXIT_HOST_WATCHES > GZ_NODE_EXIT_WATCHES ? GZ_NODE_EXIT_SLOTS * GZ_NODE_EXIT_HOST_WATCHES \
                                                                           : GZ_NODE_EXIT_WATCHES)
-/* The channel part's budget: four channels, each its funding output and the
+/* The channel part's budget, a member's only (a host's channel part watches
+ * nothing; its budget is 0): four channels, each its funding output and the
  * inputs of its 49 penalties (SL2-E1b, rev2nd200 M-1); core/node/internal.h
  * checks it equals CHP_MAX_WATCHES. */
 #define GZ_NODE_CHAN_WATCHES 200
+/* The budgets that depend on the node's role, the larger role's: a host's
+ * exit engines (P5), or a member's exit engines and channel part. */
+#define GZ_NODE_ROLE_WATCHES                                                                  \
+    (GZ_NODE_EXIT_SLOTS * GZ_NODE_EXIT_HOST_WATCHES > GZ_NODE_EXIT_WATCHES + GZ_NODE_CHAN_WATCHES \
+         ? GZ_NODE_EXIT_SLOTS * GZ_NODE_EXIT_HOST_WATCHES                                     \
+         : GZ_NODE_EXIT_WATCHES + GZ_NODE_CHAN_WATCHES)
 /* The most watches a node asks for at once, over all its engines (action.h,
  * WATCHES): exactly the sum of the budgets (core/node/internal.h), 128 before
- * the exit engines, theirs (the larger role's) and the channel part's
- * GZ_NODE_CHAN_WATCHES. A chain backend must hold at least this many: the
- * program checks it at build time (program/pchain.c). */
-#define GZ_NODE_MAX_WATCHES (128 + (int)GZ_NODE_EXIT_ENGINE_WATCHES + (int)GZ_NODE_CHAN_WATCHES)
+ * the role's (GZ_NODE_ROLE_WATCHES). A chain backend must hold at least this
+ * many: the program checks it at build time (program/pchain.c). */
+#define GZ_NODE_MAX_WATCHES (128 + (int)GZ_NODE_ROLE_WATCHES)
 
 #endif
