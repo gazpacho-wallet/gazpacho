@@ -21,6 +21,7 @@
 #include "activity.h"
 #include "api.h"
 #include "api_lobby.h"
+#include "api_recover.h"
 
 static const char *jstr(const gz_json *b, const char *k)
 {
@@ -85,6 +86,12 @@ static int send(gzp_api_t *a, const gz_api_call *c, uint16_t code, const args_t 
     gz_api_call k = *c;
     char rid[40];
     uint8_t d[32];
+    /* Kind A (4.8): nothing reaches the node before the server has checked the
+     * passphrase. A call that gets here in its check phase is a bug: fail closed. */
+    if (c->phase == GZ_API_PHASE_CHECK) {
+        gz_api_err_set(err, "internal", NULL, NULL);
+        return 500;
+    }
     if (x->bad) {
         gz_api_err_set(err, "bad_value", NULL, NULL);
         return 400;
@@ -586,6 +593,9 @@ static void answer(gzp_api_t *a, int call, const char *object, const char *param
     case GZ_API_C_CONDITIONS_PUT:
         conditions_get(a, w);
         return;
+    case GZ_API_C_RECOVER:
+        gzp_recover_answer(a, a->answer_rid, w);
+        return;
     default:
         break;
     }
@@ -731,6 +741,9 @@ int gzp_api_lobby_call(gzp_api_t *a, const gz_api_call *c, gz_jw *w, gz_api_erro
                 gz_api_err_set(err, "confirm_mismatch", "/confirm", NULL);
                 return 422;
             }
+            /* kind A (4.8): the server checks the passphrase between this
+             * check phase and the act; nothing is sent before it has. */
+            if (c->phase == GZ_API_PHASE_CHECK) return 0;
         }
         put(&x, 12, scope, 32);
         if (c->id == GZ_API_C_LEAVE_ALONE) {
@@ -749,6 +762,10 @@ int gzp_api_lobby_call(gzp_api_t *a, const gz_api_call *c, gz_jw *w, gz_api_erro
                     c->id == GZ_API_C_LEAVE_ALONE, err);
     case GZ_API_C_HOST_PREVIEW:
         return host_preview(a, c->body, w, err);
+    case GZ_API_C_RECOVER_PREVIEW:
+    case GZ_API_C_RECOVER:
+    case GZ_API_C_RECOVER_GET:
+        return gzp_recover_call(a, c, w, err);
     case GZ_API_C_HOST_OPEN: {
         gz_terms_outer_t ot;
         gz_terms_current_t ct;

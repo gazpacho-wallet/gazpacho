@@ -1005,6 +1005,40 @@ static void test_hold(void)
     }
 }
 
+/* signer_sweep_preview (P5 step 6, TENTATIVE): the preview gives the txid and the size of the sweep signed later
+ * with the same arguments, signs nothing and pins nothing; it refuses what host_sweep refuses. */
+static void test_preview(void)
+{
+    gz_sg_slot_t sl;
+    gz_signer_t *sg = holding(&sl, GZ_SG_SWEEP_NO_PIN);
+    gz_sg_sweep_in_t in[GZ_SG_SWEEP_MAX_IN];
+    uint32_t n = 0, pin = 0;
+    uint8_t txid[32], got[32];
+    uint64_t vs = 0, vs2 = 0;
+    static gzt_tx tx;
+    uint8_t *before;
+    for (uint16_t j = 1; j < TREE.n_nodes; j++)
+        if (TREE.node[j].parent == 0) in[n++] = root_out(&TREE, TREE.node[j].parent_vout);
+    before = snap(sg);
+    CHECK(gz_sg_host_sweep_preview(sg, &sl, in, n, E_HEIGHT - 5, 3, 4, 60, txid, &vs) == GZ_SG_OK && vs > 0);
+    CHECK(same(sg, before));                                                  /* nothing changed */
+    CHECK(gz_sg_sweep_pin(sg, &sl, &pin) == GZ_SG_OK && pin == GZ_SG_SWEEP_NO_PIN);
+    /* a preview at another index, then the sweep at index 3: not pinned by the preview */
+    CHECK(gz_sg_host_sweep_preview(sg, &sl, in, n, E_HEIGHT - 5, 5, 4, 60, got, &vs2) == GZ_SG_OK && vs2 == vs &&
+          memcmp(got, txid, 32) != 0);
+    CHECK(sweep_ok(sg, &sl, &TREE, in, n, E_HEIGHT - 5, 3, 4, 60, &tx) == vs);
+    CHECK(gzt_tx_txid(&tx, got) == GZT_OK && memcmp(got, txid, 32) == 0);    /* the same transaction */
+    /* the refusals of host_sweep, with txid and vsize zeroed */
+    memset(got, 0xee, 32);
+    vs2 = 9;
+    CHECK(gz_sg_host_sweep_preview(sg, &sl, in, n, E_HEIGHT - 5, 5, 4, 60, got, &vs2) == GZ_SG_E_SWEEP_DEST &&
+          all(got, 0, 32) && vs2 == 0);                                       /* pinned to 3 now */
+    CHECK(gz_sg_host_sweep_preview(sg, &sl, in, n, E_HEIGHT - 6, 3, 4, 60, got, &vs2) == GZ_SG_E_SWEEP_LOCK);
+    CHECK(gz_sg_host_sweep_preview(sg, &sl, in, n, E_HEIGHT - 5, 3, 4, 1000000, got, &vs2) == GZ_SG_E_FEE);
+    CHECK(gz_sg_host_sweep_preview(sg, &sl, in, n, E_HEIGHT - 5, 3, 4, 60, NULL, &vs2) == GZ_SG_E_ARG);
+    drop(sg);
+}
+
 int main(int argc, char **argv)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -1021,6 +1055,7 @@ int main(int argc, char **argv)
     printf("signer sweep: T1 tree of 4 members, %u transactions\n", (unsigned)TREE.n_nodes);
     test_setup();
     test_valid();
+    test_preview();
     test_amounts();
     test_tree();
     test_profile();
