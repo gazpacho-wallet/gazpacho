@@ -14,6 +14,7 @@ These documents close out the design before review. Code will be built from them
 | [SIGNING-CEREMONIES.md](SIGNING-CEREMONIES.md) | How signing sessions could need fewer meetings without weakening the nonce rules | Proposed |
 | [LADDERING.md](LADDERING.md) | A review of `MULTI-FACTORY.md` against the designer's posts, and the user experience of moving between factories | Proposed |
 | [EXIT-FEES.md](EXIT-FEES.md) | Who pays exit and payout fees for a member with no on-chain coins: pinning and its bound, the options and their trust, the host-paid rate R left to the owner, and the tests | Proposed; built on tentative owner decisions (2026-12-07) |
+| [KICKOFF-PAYOUT.md](KICKOFF-PAYOUT.md) | A coinless member frozen in a fee spike when the host publishes the leaf kickoff and stops (verifyscope M2): the options with their accounting, the recommendation (a payout on the leaf kickoff's output) and the regtest tests | Proposed 2026-12-10; reverses owner Q1 if adopted; for two reviews |
 | [SOURCES.md](SOURCES.md) | Which sources count, in which order, and every source read, with its date | Owner-approved order 2026-12-06 |
 
 ## What changed on 2026-12-06 and 2026-12-07, and why

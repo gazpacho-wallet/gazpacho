@@ -94,6 +94,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <a class="sec" href="#c3-16-milestones" title="16. Milestones">16. Milestones</a>
 <a class="sec" href="#c3-17-not-designed-yet" title="17. Not designed yet">17. Not designed yet</a>
 <a class="ch" href="#c4">Safe-to-sign rule</a>
+<a class="sec" href="#c4-changes-2026-12-10-the-kickoff-payout-kp" title="Changes, 2026-12-10: the kickoff payout (KP; PROPOSED, reverses owner Q1)">Changes, 2026-12-10: the kickoff payout (KP; PROPOSED, reverses owner Q1)</a>
 <a class="sec" href="#c4-changes-2026-12-08-a-restored-host-desig" title="Changes, 2026-12-08: a restored host (DESIGN-2-BUILD S4)">Changes, 2026-12-08: a restored host (DESIGN-2-BUILD S4)</a>
 <a class="sec" href="#c4-changes-2026-12-08-the-payout-rules-and-" title="Changes, 2026-12-08: the payout rules and the builder&#x27;s end height (DESIGN-2-BUILD S2)">Changes, 2026-12-08: the payout rules and the builder&#x27;s end height (DESIGN-2-BUILD S2)</a>
 <a class="sec" href="#c4-changes-2026-12-08-design-2-from-slice-2" title="Changes, 2026-12-08: design 2 from Slice 2 (DESIGN-2-BUILD S1)">Changes, 2026-12-08: design 2 from Slice 2 (DESIGN-2-BUILD S1)</a>
@@ -391,7 +392,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <a class="sec" href="#c29-rough-totals" title="Rough totals">Rough totals</a>
 <a class="sec" href="#c29-biggest-unknowns" title="Biggest unknowns">Biggest unknowns</a></nav>
 <main>
-<p class="lead">Every project document in one file. Closed, it is a list of contents; open a line to read that part, or use "Open all" for the complete text. Built on 2026-12-09 from the repository's documents. The illustrated summary with diagrams is <a href="design.html">design.html</a>.</p>
+<p class="lead">Every project document in one file. Closed, it is a list of contents; open a line to read that part, or use "Open all" for the complete text. Built on 2026-12-10 from the repository's documents. The illustrated summary with diagrams is <a href="design.html">design.html</a>.</p>
 <section class="chapter" id="c1"><h2>Start here</h2><p class="desc">Terms, facts, decisions in force, and how sure we are of each claim.</p><p class="file">Gazpacho knowledge base · <code>docs/KNOWLEDGE-BASE.md</code></p>
 <div class="intro"><p>The single place to start. It gathers what has been learned and decided, says how sure we are of each thing, and points to the document that holds the detail. Updated 2026-11-12. Update it whenever a decision is made or a fact is checked.</p></div>
 <details id="c1-1-where-everything-is"><summary>1. Where everything is</summary><div class="body"><div class="tw"><table>
@@ -1440,6 +1441,29 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <div class="intro"><p>Specification draft 5, 2026-12-03. <strong>Draft 5 applies the signing checks (section "Changes in draft 5") and is not itself reviewed.</strong> Draft 4, 2026-11-12, amended 2026-11-17 (BD, C7 and C12; the amendment is not itself reviewed). Status of draft 4: draft 3 brought in line with the four companion specifications after a third, joint review (<code>docs/reviews/spec-review-3.md</code>, findings F1 to F28), which judged draft 3 "ready after listed changes" and found that no finding needs a different cryptographic design. Draft 4 has not itself been reviewed. Nothing here has been reviewed outside this project. Values marked <strong>proposed, owner to confirm</strong> are Slice 1 choices the owner has not objected to and has not yet confirmed.</p>
 <p>This document defines the check a member's software runs before it contributes to any signature, the matching rules for the host, and what the rule cannot protect against. The code that implements it is one module, the only place where "is this safe to sign?" is decided.</p>
 <p>Companion documents: <code>signing-round.md</code> (draft 5), <code>messages.md</code> (draft 3), <code>terms.md</code> (draft 3) and <code>journal.md</code> (draft 4), all brought in line with this draft; <code>exit.md</code> (draft 4; draft 3 replaced draft 2's "no end-date payout in 1.0.0" with design 2's payouts on every shared output; draft 2 rules this document still cites are INTERIM there), <code>storage-encryption.md</code> (draft 3) and <code>local-api.md</code> (draft 6), which the alignment section below uses; <code>THREAT-MODEL.md</code> (<code>docs/</code>).</p></div>
+<details id="c4-changes-2026-12-10-the-kickoff-payout-kp"><summary>Changes, 2026-12-10: the kickoff payout (KP; PROPOSED, reverses owner Q1)</summary><div class="body"><p><strong>PROPOSED, pending the owner's decision; not to be built before it and two reviews.</strong> From <code>verifyscope</code> M2 and <code>docs/design-2026-12/KICKOFF-PAYOUT.md</code>, option (a): the leaf kickoff's output into the leaf transaction gets a payout, so that a coinless member whose host stopped after the leaf kickoff can be paid at E at any fee rate.</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>Change</th>
+<th>Where</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>The C8 payouts row loses its exception for the leaf kickoff's output</td>
+<td>C8</td>
+</tr>
+<tr>
+<td>C5's key-path-only rule on that output kept, with its reason restated</td>
+<td>C5</td>
+</tr>
+<tr>
+<td>The refusal test for a missing or wrong kickoff payout</td>
+<td>13</td>
+</tr>
+</tbody>
+</table></div></div></details>
 <details id="c4-changes-2026-12-08-a-restored-host-desig"><summary>Changes, 2026-12-08: a restored host (DESIGN-2-BUILD S4)</summary><div class="body"><p><strong>Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.</strong> Not itself reviewed. A marked, dated exception to the frozen proto specs, as S1's below (D2B-19).</p>
 <div class="tw"><table>
 <thead>
@@ -2293,7 +2317,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </tr>
 </tbody>
 </table></div>
-<p>A way it does not recognise fails the check. The anchor way is valued at zero: spending it takes no value from the member. <strong>Under design 2</strong> the leaf kickoff's output into the leaf transaction, the one shared output on the path with no payout (<code>exit.md</code> 3.1), MUST be key-path only: a P2TR output whose key is the BIP 86 key (no script tree) of the MuSig2 aggregate of the leaf's signers. A script path on it of any kind fails this check (reason 9), because nothing at E would pay the member if the host could spend that output alone before E. The member holds the leaf transaction fully signed before it acknowledges (C11; <code>exit.md</code> 3.3), so it can always spend that output itself.</p>
+<p>A way it does not recognise fails the check. The anchor way is valued at zero: spending it takes no value from the member. <strong>Under design 2</strong> the leaf kickoff's output into the leaf transaction, the one shared output on the path with no payout (<code>exit.md</code> 3.1), MUST be key-path only: a P2TR output whose key is the BIP 86 key (no script tree) of the MuSig2 aggregate of the leaf's signers. A script path on it of any kind fails this check (reason 9), because nothing at E would pay the member if the host could spend that output alone before E. (KP, 2026-12-10; PROPOSED, reverses owner Q1: that output gets the <strong>kickoff payout</strong> of <code>exit.md</code> 3.1. The key-path-only rule stays, because a host path would let the host spend the output before E and so void the kickoff payout.) The member holds the leaf transaction fully signed before it acknowledges (C11; <code>exit.md</code> 3.3), so it can always spend that output itself.</p>
 <p>The exit must be complete, with a margin, before the earliest <strong>competing claim</strong> on any output on the path or above it. A competing claim is any moment from which someone else can take or replace that output:</p>
 <ul>
 <li>each host-only timeout on the path. In the import every tree transaction below the root kickoff spends an output that carries one, and the root kickoff has none [C: <code>src/factory.c:1475</code>, <code>:1632-1644</code>]. A fixed kickoff (and a leaf's kickoff) at depth j ≥ 1 spends an output timing out at E − 5·(2j − 1); a leaf transaction at depth d spends one timing out at E − 10·d, and the leaf's channel output copies that script, so it carries the same height [C: <code>src/factory.c:1312-1316</code>, <code>:1635-1644</code>, <code>:1749-1754</code>]. Deeper outputs expire <strong>earlier</strong>, by 10 blocks per level of depth (the import's step of 5 was written for kickoff-and-state pairs; with fixed levels each level is one transaction but still steps by 10). So the binding one is the leaf's, <strong>H_leaf = E − 10·d</strong>, where d is the depth of the member's leaf (<code>spec/exit.md</code> 4.1, vectors X1). An end height of 0 builds no timeouts at all [C: <code>src/factory.c:185</code>, <code>:541</code>, <code>:1636-1644</code>];</li>
@@ -2395,7 +2419,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </tr>
 <tr>
 <td><strong>Payouts (design 2)</strong></td>
-<td>(S2, 2026-12-08.) Exactly one payout on every shared output of <code>exit.md</code> 3.1 except the leaf kickoff's output into the leaf transaction; version 3, lock time E, one key-path input with nSequence 1, one output per member under the spent output to its payout script in member order, no host output, a 240-sat P2A last, fee ⌈R × its own signed size / 1000⌉, plus, on a tree payout, the remainder of its division (fewer satoshis than members under the output; fix round 1, revd2sb L4). Amounts: a <strong>tree payout</strong> pays each member under the spent output its <strong>payout capacity</strong> (its channel output, max(<code>channel_sat</code>, its minimum) + P(R); #508's <code>member_capacity</code>) plus an equal share of the rest, the remainder of the division to the fee; a <strong>channel payout</strong> pays the channel output less its fee and anchor; a <strong>spare payout</strong> pays an equal split, and exists only when each share is at least 546 sat after the payout's fee and anchor. Each is rebuilt and compared byte for byte (C1). Every payout script is exactly <code>OP_1 0x20 &lt;32 bytes&gt;</code> (P2TR), else refuse (reason 128): P(R) and the 124-vbyte channel payout assume it. Two words, defined once: the <strong>payout capacity</strong> is the channel output; the member's <strong>capacity</strong> is the channel output less P(R), which is what the channel payout pays (<code>terms.md</code> 4.4)</td>
+<td>(S2, 2026-12-08.) Exactly one payout on every shared output of <code>exit.md</code> 3.1 except the leaf kickoff's output into the leaf transaction (KP, 2026-12-10; PROPOSED, reverses owner Q1: no exception; that output's <strong>kickoff payout</strong> is a tree payout under this row, 200,510 to the member in T1-4 at R = 100, and a proposal without it is refused as a missing payout, section 12 value 1); version 3, lock time E, one key-path input with nSequence 1, one output per member under the spent output to its payout script in member order, no host output, a 240-sat P2A last, fee ⌈R × its own signed size / 1000⌉, plus, on a tree payout, the remainder of its division (fewer satoshis than members under the output; fix round 1, revd2sb L4). Amounts: a <strong>tree payout</strong> pays each member under the spent output its <strong>payout capacity</strong> (its channel output, max(<code>channel_sat</code>, its minimum) + P(R); #508's <code>member_capacity</code>) plus an equal share of the rest, the remainder of the division to the fee; a <strong>channel payout</strong> pays the channel output less its fee and anchor; a <strong>spare payout</strong> pays an equal split, and exists only when each share is at least 546 sat after the payout's fee and anchor. Each is rebuilt and compared byte for byte (C1). Every payout script is exactly <code>OP_1 0x20 &lt;32 bytes&gt;</code> (P2TR), else refuse (reason 128): P(R) and the 124-vbyte channel payout assume it. Two words, defined once: the <strong>payout capacity</strong> is the channel output; the member's <strong>capacity</strong> is the channel output less P(R), which is what the channel payout pays (<code>terms.md</code> 4.4)</td>
 </tr>
 <tr>
 <td>Distribution transaction</td>
@@ -2767,6 +2791,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <li>a proposal whose values differ from the frozen terms;</li>
 <li>a tree with anchors (accepted) and a tree with an unrecognised spending path (refused);</li>
 <li>a design-2 tree whose leaf kickoff's output into the leaf transaction keeps the host's timeout leaf, or has any script path: refused (C5, reason 9); with the check off, the host's sweep before E takes the member's channel;</li>
+<li>(KP, 2026-12-10; PROPOSED.) a design-2 proposal whose kickoff payout is missing, 1 sat short, pays the host, has lock time E − 1 or nSequence other than 1, or pays the factory key: each refused, nothing signed (<code>exit.md</code> 11.4 RD2-15e);</li>
 <li>a distribution transaction whose lock time is not exactly E, or whose bytes differ from the member's rebuild, or whose output for the member is below its channel output;</li>
 <li>a withheld cooperative close published later;</li>
 <li>a stale channel state on an old anchor;</li>
@@ -13094,7 +13119,7 @@ docs/      plan, assessment, user guides
 {
  "about": "Not displayed. Sources and conventions for readers working from this file alone. The full text of every document is in the page itself, inside the collapsed sections.",
  "repository": "https://github.com/gazpacho-wallet/gazpacho",
- "built": "2026-12-09",
+ "built": "2026-12-10",
  "wording": "Say host (the papers say LSP) and member (client). Never say staking; say hosting, providing liquidity, fees.",
  "authoritative": "The Markdown files in the repository. This page is generated from them by tools/build-handbook.py.",
  "chapters": [
