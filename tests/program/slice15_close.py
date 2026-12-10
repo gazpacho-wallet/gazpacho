@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""program_slice15_s14a ... s14f, s14c2 (spec/close.md 12.2, S14 in its Slice 1.5
+"""program_slice15_s14a ... s14g, s14c2 (spec/close.md 12.2, S14 in its Slice 1.5
 form): the cooperative close on regtest. Built on tentative owner decisions
 (2026-12-07, 2026-12-09); to be compared with the owner's final answers.
 
@@ -20,8 +20,12 @@ Exits 77 (skipped) without bitcoind.
         B every party records it buried (members: amount 0); the host's wallet
         holds its change and the close's output; the root kickoff is refused
         (input spent). Ledger: funding = host + 240 + fee, exactly.
-  s14b  a member refuses: m2 declines; the host cancels with reason 1 and
-        proposes nothing; no transaction spends the funding.
+  s14b  a member refuses. (1) m2 declines; the host cancels with reason 1
+        and proposes nothing; no transaction spends the funding. (2) m2
+        refuses the proposal (--test-close-refuse: round_abort 1 before its
+        nonce): the host cancels with reason 2, no second attempt, no partial
+        signature released by m1 or m3; m2 restarted without the switch, the
+        next close closes as s14a, ledger exactly.
   s14c  a member goes silent mid-round (S14c(1)): m3 drops the host's
         round_all_nonces (--test-drop-kind 68), so it never sends its partial
         signature; m1 and m2 do; m3 is killed. The attempt fails on the
@@ -34,21 +38,41 @@ Exits 77 (skipped) without bitcoind.
   s14c2 S14c(2): m3 never returns. The check sent again times out (cancel
         reason 4, no attempt 2); m3's root kickoff confirms; at depth B m1
         and m2 resolve their Unfinished attempt; no close anywhere.
-  s14d  a kill at the journal points: the host killed (SIGKILL) at once after
-        its close_plan (HJ1) and after its signed close is held (HJ2/HJ3); m1
-        killed after its signed close is held (MJ3). Each restarted at once:
-        exactly one close txid is ever broadcast, it confirms, and every party
-        records one burial; s14a's ledger exactly.
-  s14e  a 1-sat underpay refused by every member: the host's records say m1
-        is owed 1 sat and the close pays it nothing (--test-close-amount 1=1).
-        Every member refuses (close-refused); no transaction. The host
-        restarted without the switch then closes exactly as s14a.
-  s14f  a close racing a unilateral step already on chain: the root kickoff
-        (m1's first step, the tree's own bytes) is mined first; then the
-        host's close. No close transaction is ever accepted: the funding's one
-        spender is the root kickoff, and nobody records a close buried.
+  s14d  a crash at every journal point, one factory per point: m1 at MJ0
+        (answered ready, nothing saved: SIGKILL), MJ1, MJ2, MJ3, MJ4, MJ6, the
+        host at HJ1 to HJ4 (--test-crash-after-record T:N: the process exits
+        once that batch is durable, before its sends). Each restarted at once
+        without the switch: exactly one close txid is ever sent by anyone, it
+        confirms, every party records one burial; s14a's ledger exactly
+        (GZ_S14D_POINTS=MJ1,HJ2 runs only those).
+  s14e  (1) a 1-sat underpay refused by every member: the host's proposal
+        says m1 is owed 1 sat and the close pays it nothing
+        (--test-close-amount 1=1). Every member refuses (close-refused); no
+        transaction. (2) Only CCL-14 can refuse: m2's answer left out
+        (--test-close-drop-answer 2), its signature spoiled
+        (--test-close-bad-answer 2), m1 answering 1 sat with the host's
+        records check skipped (--test-close-answer-balance 1 on m1,
+        --test-close-skip-h23): every member refuses with rule 14, nothing
+        signed. The host restarted without a switch then closes exactly as
+        s14a.
+  s14f  a close racing a unilateral step. (1) The root kickoff (m1's first
+        step, the tree's own bytes) mined first: the host refuses its close
+        (409 recovering, no check); forced past that refusal
+        (--test-close-force-propose) every member answers not ready, reason
+        5, and the host cancels: no proposal, nothing held. (2) The close
+        signed and held by all four while the chain server refuses every
+        spend of the funding; the root kickoff mined first; then the close
+        sent: refused (input spent), and every party records it Dead at the
+        kickoff's depth B. The funding's one spender is the root kickoff.
+  s14g  the close reorganised (R3). (1) Mined to depth B - 1, its block
+        invalidated, mined again: nobody records it buried before depth B,
+        then one burial each and S14a's ledger. (2) Mined to depth B - 1,
+        then its block replaced by one holding the root kickoff (the close
+        kept off the node): every party records the close Dead, none buried.
 """
+import json
 import os
+import re
 import struct
 import sys
 import time
@@ -227,6 +251,38 @@ def s14b(exe, work, rt):
     f.w.clean(f.name)
     f.w.stop()
 
+    # (2) every member approves; m2 refuses the proposal itself (--test-close-refuse: round_abort 1 before its
+    # nonce). The host ends the attempt and cancels (a refusal is never tried again); no member released a
+    # partial signature, so none is paused; m2 restarted without the switch, the next check closes as s14a.
+    f = Factory(exe, work, rt, "S14b2")
+    if not f.ok or not f.start(member_extra={"m2": ("--test-close-refuse",)}) or not everyone_approves(f):
+        return
+    tag = f.w.terms.tag
+    st, err = close(f.h, f.scope)
+    check(st == "202", "%s: the host's check is sent (%s)" % (f.name, st))
+    check(f.h.wait_for(r"close-propose scope=%s attempt=1" % tag, timeout=60) is not None, "%s: attempt 1 proposed" % f.name)
+    check(f.ms["m2"].wait_for(r"test-close-refuse scope=%s" % tag, timeout=60) is not None,
+          "%s: m2 refuses the proposal before its nonce" % f.name)
+    check(f.h.wait_for(r"close-cancel scope=%s reason=2" % tag, timeout=60) is not None and
+          f.h.count(r"close-recheck ") == 0 and f.h.count(r"attempt=2") == 0,
+          "%s: the host cancels with reason 2 and tries no second attempt" % f.name)
+    time.sleep(5)
+    check(all(p.count(r"close-held ") == 0 for p in [f.h] + list(f.ms.values())) and f.spender() is None,
+          "%s: no close held anywhere, nothing spends the funding" % f.name)
+    for n in ("m1", "m3"):
+        check(f.ms[n].count(r"activity saved .*kind=signed") == 0,
+              "%s: %s released no partial signature (no exposure)" % (f.name, n))
+    f.ms["m2"].stop()
+    f.ms["m2"] = f.w.member("m2", "--member-signing", "auto", *TICK)
+    check(started(f.ms["m2"]), "%s: m2 restarts without the switch" % f.name)
+    time.sleep(5)
+    r = closes(f, "b2-next")
+    if r is None:
+        return
+    buried_everywhere(f, *r, label="s14b2")
+    f.w.clean(f.name)
+    f.w.stop()
+
 
 def silent_m3(f):
     """Attempt 1 with m3 silent after its nonces (it drops round_all_nonces), then m3 killed: (tag, mark) or None.
@@ -313,51 +369,109 @@ def s14c2(exe, work, rt):
     f.w.stop()
 
 
-def s14d(exe, work, rt):
-    f = Factory(exe, work, rt, "S14d")
-    if not f.ok or not f.start() or not everyone_approves(f):
+# S14d's journal points (close.md 7.2): (party, the record type whose batch is durable, which such batch). MJ0
+# (answered ready, nothing saved) is a SIGKILL at the answer's line. The process exits at once after that batch
+# (--test-crash-after-record T:N), before the batch's sends; it is restarted at once without the switch.
+CRASH_POINTS = [
+    ("MJ0", "m1", None),
+    ("MJ1", "m1", "00020002:1"),   # round_started: its nonces about to leave
+    ("MJ2", "m1", "00020006:1"),   # exposure: its partial signatures about to leave
+    ("MJ3", "m1", "00070028:1"),   # close_status held, with round_signed
+    ("MJ4", "m1", "00070028:2"),   # close_status sent, before the first broadcast
+    ("MJ6", "m1", "0007000c:1"),   # exit_ended, with close_status buried
+    ("HJ1", "host", "00070026:1"),  # close_plan, before the proposal
+    ("HJ2", "host", "00020008:1"),  # the host's round_signed: the result about to be sent
+    ("HJ3", "host", "00070028:1"),  # close_status held
+    ("HJ4", "host", "00070028:2"),  # close_status sent
+]
+
+
+def both(txid):
+    """A txid as the node shows it and byte-reversed (the program's lines may use either order)."""
+    return {txid, bytes.fromhex(txid)[::-1].hex()}
+
+
+def sent_txids(f):
+    """Every txid any party queued for broadcast, in this test's processes (the stopped one's too)."""
+    rx = re.compile(r"broadcast-queued id=\d+ txid=([0-9a-f]{64})")
+    out = set()
+    for q in [f.h] + list(f.ms.values()) + list(getattr(f, "gone", [])):
+        out |= {m.group(1) for m in (rx.search(x) for x in list(q.lines)) if m}
+    return out
+
+
+def crash_point(exe, work, rt, point, who, rec):
+    f = Factory(exe, work, rt, "S14d-" + point)
+    sw = ("--test-crash-after-record", rec) if rec else ()
+    if not f.ok or not f.start(host_extra=sw if who == "host" else (), member_extra={who: sw} if who != "host" else None):
+        return
+    if not everyone_approves(f):
         return
     tag = f.w.terms.tag
-    # HJ1: the host killed at once after its plan is saved (the proposal's batch).
+    p = f.h if who == "host" else f.ms[who]
     st, err = close(f.h, f.scope)
-    check(st == "202", "%s HJ1: the host's check is sent (%s)" % (f.name, st))
-    seen = f.h.wait_for(r"close-propose scope=%s" % tag, timeout=60)
-    sh.kill9(f.h)
-    check(seen is not None, "%s HJ1: the host proposed, then was killed" % f.name)
-    f.h = f.w.host(*TICK)
-    check(started(f.h) and f.h.wait_for(r"wallet-coins count=", timeout=60) is not None, "%s HJ1: the host restarts" % f.name)
-    time.sleep(5)
-    first = f.spender()
-    if first is None:
-        # the attempt died with the host: a new check closes
-        time.sleep(3)
-        r = closes(f, "d-HJ1")
+    check(st == "202", "%s: the host's check is sent (%s %s)" % (f.name, st, err))
+    mj6_txid = None
+    if point == "MJ6":
+        # the burial: the close mined to depth B
+        check(sh.wait(lambda: f.spender() is not None, 120), "%s: the close spends the funding" % f.name)
+        mj6_txid = f.spender()
+        f.rt.mine(B + 1)
+    if rec is None:
+        seen = p.wait_for(r"close-answer ready scope=%s" % tag, timeout=60)
+        sh.kill9(p)
+        check(seen is not None, "%s: %s answered ready and was killed at once (nothing saved)" % (f.name, who))
     else:
-        shape = close_tx(f, first)
-        r = (first,) + (shape[0], shape[1], shape[2]) if shape else None
-        check(r is not None, "%s HJ1: the close sent before the kill is the rules' close" % f.name)
-    if r is None:
+        check(p.wait_for(r"test-crash after-record type=%s" % rec.split(":")[0], timeout=180) is not None,
+              "%s: %s stops at once after its %s batch is durable" % (f.name, who, point))
+        p.exit_code(30)
+    f.gone = [p]
+    if who == "host":
+        f.h = f.w.host(*TICK)
+        p = f.h
+        ok = started(f.h) and f.h.wait_for(r"wallet-coins count=", timeout=60) is not None
+    else:
+        f.ms[who] = f.w.member(who, "--member-signing", "auto", *TICK)
+        p = f.ms[who]
+        ok = started(p)
+    check(ok, "%s: %s restarts at once, without the switch" % (f.name, who))
+    if point == "MJ6":
+        # m1 stopped with its burial durable: restarted it ends nothing again and sends nothing
+        time.sleep(8)
+        check(p.count(r"close-buried ") == 0 and p.count(r"close-exit-ended ") == 0 and p.count(r"broadcast-queued ") == 0,
+              "%s: restarted, m1 records no second burial or end and sends nothing" % f.name)
+        for q in [f.h] + [f.ms[n] for n in NAMES if n != who]:
+            check(q.wait_for(r"close-buried scope=%s" % tag, timeout=60) is not None and
+                  q.count(r"close-buried scope=%s" % tag) == 1, "%s: %s records exactly one burial" % (f.name, q.name))
+        check(mj6_txid is not None and sent_txids(f) <= both(mj6_txid), "%s: one close txid only" % f.name)
+        f.w.clean(f.name)
+        f.w.stop()
         return
-    txid = r[0]
-    # MJ3: m1 killed after it holds the signed close; restarted, it broadcasts the same txid, never another.
-    check(sh.wait(lambda: f.ms["m1"].count(r"close-held ") > 0, 60), "%s MJ3: m1 holds the signed close" % f.name)
-    sh.kill9(f.ms["m1"])
-    mark_restart = 0
-    f.ms["m1"] = f.w.member("m1", "--member-signing", "auto", *TICK)
-    check(started(f.ms["m1"]), "%s MJ3: m1 restarts" % f.name)
-    check(sh.wait(lambda: broadcast_by(f.ms["m1"], txid, mark_restart), 60),
-          "%s MJ3: restarted, m1 broadcasts the held close again: the same txid %s" % (f.name, txid))
-    # HJ3: the host killed with its close held and sent; restarted, the same txid only.
-    sh.kill9(f.h)
-    f.h = f.w.host(*TICK)
-    check(started(f.h), "%s HJ3: the host restarts" % f.name)
-    check(sh.wait(lambda: broadcast_by(f.h, txid), 60), "%s HJ3: the host sends the same close again" % f.name)
-    check(f.spender() == txid, "%s: one close only spends the funding" % f.name)
-    buried_everywhere(f, *r, label="s14d")
-    for p in [f.h] + list(f.ms.values()):
-        check(p.count(r"close-buried scope=%s" % tag) == 1, "%s: %s records exactly one burial in its run" % (f.name, p.name))
+    # the close completes: a held close is sent again; an attempt that died is tried again (the check sent
+    # again, or, where the host's check itself ended, the person closes again)
+    if not sh.wait(lambda: f.spender() is not None, 150):
+        st, err = close(f.h, f.scope)
+        check(st == "202", "%s: the attempt died with the crash; the host's close is taken again (%s %s)" % (f.name, st, err))
+        sh.wait(lambda: f.spender() is not None, 150)
+    txid = f.spender()
+    shape = close_tx(f, txid) if txid else None
+    if not check(shape is not None, "%s: a close spends the funding and it is the rules' close" % f.name):
+        return
+    host_sat, spk, fee, vsize = shape
+    check(sent_txids(f) <= both(txid), "%s: no party ever sent another close: one txid only (%s)" % (f.name, sorted(sent_txids(f))))
+    buried_everywhere(f, txid, host_sat, spk, fee, "s14d-" + point)
+    for q in [f.h] + list(f.ms.values()):
+        check(q.count(r"close-buried scope=%s" % tag) == 1, "%s: %s records exactly one burial" % (f.name, q.name))
     f.w.clean(f.name)
     f.w.stop()
+
+
+def s14d(exe, work, rt):
+    only = os.environ.get("GZ_S14D_POINTS")
+    for point, who, rec in CRASH_POINTS:
+        if only and point not in only.split(","):
+            continue
+        crash_point(exe, work, rt, point, who, rec)
 
 
 def s14e(exe, work, rt):
@@ -375,6 +489,38 @@ def s14e(exe, work, rt):
     time.sleep(5)
     check(f.spender() is None and all(p.count(r"close-held ") == 0 for p in [f.h] + list(f.ms.values())),
           "%s: no signed close anywhere, nothing spends the funding" % f.name)
+    # (2) only CCL-14 can refuse: every amount 0 (CCL-7 and CCL-9 pass), the answers spoiled. Each case refused
+    # by every member with rule 14 before its nonce: no partial signature, nothing held, the host cancels.
+    cases = [("m2's answer left out", ("--test-close-drop-answer", "2"), None),
+             ("m2's answer with its signature spoiled", ("--test-close-bad-answer", "2"), None),
+             ("m1's answer states 1 sat, the host's records check skipped", ("--test-close-skip-h23",),
+              ("--test-close-answer-balance", "1"))]
+    for what, hsw, m1sw in cases:
+        f.h.stop()
+        f.h = f.w.host(*TICK, *hsw)
+        if m1sw:
+            f.ms["m1"].stop()
+            f.ms["m1"] = f.w.member("m1", "--member-signing", "auto", *TICK, *m1sw)
+        ok = started(f.h) and f.h.wait_for(r"wallet-coins count=", timeout=60) is not None and started(f.ms["m1"])
+        check(ok, "%s(2) %s: restarted with the switch" % (f.name, what))
+        time.sleep(3)
+        marks = {p.name: p.mark() for p in [f.h] + list(f.ms.values())}
+        st, err = close(f.h, f.scope)
+        check(st == "202", "%s(2) %s: the host's check is sent (%s %s)" % (f.name, what, st, err))
+        check(f.h.wait_for(r"close-propose scope=%s" % tag, timeout=60, start=marks[f.h.name]) is not None,
+              "%s(2) %s: proposed" % (f.name, what))
+        for n in NAMES:
+            check(f.ms[n].wait_for(r"close-refused scope=%s rule=14\b" % tag, timeout=60, start=marks[f.ms[n].name]) is not None,
+                  "%s(2) %s: %s refuses with CCL-14 (141)" % (f.name, what, n))
+        check(f.h.wait_for(r"close-cancel scope=%s reason=2" % tag, timeout=60, start=marks[f.h.name]) is not None,
+              "%s(2) %s: the host cancels (reason 2)" % (f.name, what))
+        time.sleep(3)
+        check(f.spender() is None and all(p.count(r"close-held ") == 0 for p in [f.h] + list(f.ms.values())) and
+              all(f.ms[n].count(r"activity saved .*kind=signed", marks[f.ms[n].name]) == 0 for n in NAMES),
+              "%s(2) %s: no partial signature released, nothing held, nothing spends the funding" % (f.name, what))
+    f.ms["m1"].stop()
+    f.ms["m1"] = f.w.member("m1", "--member-signing", "auto", *TICK)
+    check(started(f.ms["m1"]), "%s: m1 restarts honest" % f.name)
     # The honest host closes exactly as s14a.
     f.h.stop()
     f.h = f.w.host(*TICK)
@@ -389,27 +535,156 @@ def s14e(exe, work, rt):
 
 
 def s14f(exe, work, rt):
+    """(1) the root kickoff on chain first: the host's close is refused before any check (409 recovering) and, with
+    --test-close-force-propose past that refusal, every member answers the check not ready with reason 5 (the
+    chain): no proposal, nothing signed. (2) A fresh factory: the close signed and held by all four parties while
+    the chain server refuses every spend of the funding; the root kickoff mined; then the close sent: the node
+    refuses it (input spent) and every party records it Dead at the kickoff's depth B."""
     f = Factory(exe, work, rt, "S14f")
     if not f.ok:
         return
+    tag = f.w.terms.tag
     root = f.tree[0]
-    if not sh.publish(rt, root, "%s: the root kickoff (the tree's own bytes, m1's first step) is sent and" % f.name):
+    if not sh.publish(rt, root, "%s(1): the root kickoff (the tree's own bytes, m1's first step) is sent and" % f.name):
         return
     if not f.start() or not everyone_approves(f):
         return
     time.sleep(5)
     st, err = close(f.h, f.scope)
-    time.sleep(20)
+    check((st, err) == ("409", "recovering"), "%s(1): the host refuses its own close: the tree is on chain, its "
+          "recovery begun (409 recovering; got %s %s)" % (f.name, st, err))
+    check(f.h.count(r"close-check scope=") == 0, "%s(1): no check was sent" % f.name)
+    f.h.stop()
+    f.h = f.w.host(*TICK, "--test-close-force-propose")
+    check(started(f.h) and f.h.wait_for(r"wallet-coins count=", timeout=60) is not None,
+          "%s(1): the host restarts with --test-close-force-propose" % f.name)
+    mark = f.h.mark()
+    st, err = close(f.h, f.scope)
+    check(st == "202", "%s(1): forced past its own refusal, the host sends the check (%s %s)" % (f.name, st, err))
+    check(f.h.wait_for(r"close-cancel scope=%s reason=1" % tag, timeout=60, start=mark) is not None,
+          "%s(1): the host cancels the check (reason 1: not every member ready)" % f.name)
+    for n in NAMES:
+        check(f.ms[n].wait_for(r"close-answer not-ready scope=%s reason=5" % tag, timeout=30) is not None,
+              "%s(1): %s answers not ready with reason 5 (the tree's own transaction on chain)" % (f.name, n))
+    time.sleep(3)
+    check(f.h.count(r"close-propose ", mark) == 0 and
+          all(p.count(r"close-held ") == 0 for p in [f.h] + list(f.ms.values())),
+          "%s(1): no proposal, nothing signed or held by anyone" % f.name)
     rt.mine(B + 1)
-    time.sleep(10)
-    check(f.spender() == root["txid"], "%s: the funding's one spender is the root kickoff (close %s %s)" % (f.name, st, err))
-    check(all(p.count(r"close-buried ") == 0 for p in [f.h] + list(f.ms.values())),
-          "%s: nobody records a close buried" % f.name)
+    time.sleep(5)
+    check(sh.spender(rt, f.ftxid, f.fvout) == root["txid"], "%s(1): the funding's one spender is the root kickoff" % f.name)
+    check(all(p.count(r"close-buried ") == 0 for p in [f.h] + list(f.ms.values())), "%s(1): nobody records a close buried" % f.name)
+    f.w.clean(f.name + "(1)")
+    f.w.stop()
+
+    # (2) the close signed and held; the root kickoff wins the race
+    f = Factory(exe, work, rt, "S14f2")
+    if not f.ok or not f.start() or not everyone_approves(f):
+        return
+    tag, root = f.w.terms.tag, f.tree[0]
+    rt.shim.refuse_spend(f.ftxid, f.fvout)
+    marks = {p.name: p.mark() for p in [f.h] + list(f.ms.values())}
+    st, err = close(f.h, f.scope)
+    check(st == "202", "%s: the host's close is taken (%s %s)" % (f.name, st, err))
+    held = {}
+    for p in [f.h] + list(f.ms.values()):
+        ok = p.wait_for(r"close-held scope=%s amount=" % tag, timeout=90, start=marks[p.name]) is not None
+        q = p.find(r"broadcast-queued id=\d+ txid=([0-9a-f]{64})", marks[p.name])[1] if ok else None
+        held[p.name] = q.group(1) if q else None
+        check(ok and held[p.name] is not None, "%s: %s holds the signed close (%s)" % (f.name, p.name, held[p.name]))
+    txids = set(held.values())
+    check(len(txids) == 1 and None not in txids, "%s: the four parties hold the same close" % f.name)
+    close_txid = txids.pop() if len(txids) == 1 else None
+    check(f.spender() is None, "%s: the chain server kept every send of the close off the node" % f.name)
+    if not sh.publish(rt, root, "%s: m1's root kickoff is sent first and" % f.name):
+        return
+    rt.shim.unrefuse_spend()
+    rt.mine(B + 1)
+    for p in [f.h] + list(f.ms.values()):
+        check(p.wait_for(r"close-dead scope=%s amount=0" % tag, timeout=120, start=marks[p.name]) is not None,
+              "%s: %s records the close Dead at the kickoff's depth B" % (f.name, p.name))
+    check(sh.spender(rt, f.ftxid, f.fvout) == root["txid"], "%s: the funding's one spender is the root kickoff" % f.name)
+    if close_txid:
+        try:
+            rt.cli("getrawtransaction", close_txid)
+            known = True
+        except RuntimeError:
+            known = False
+        check(not known, "%s: the close %s never reached the chain or the node's mempool" % (f.name, close_txid))
+    check(all(p.count(r"close-buried ") == 0 for p in [f.h] + list(f.ms.values())), "%s: nobody records a close buried" % f.name)
+    check(all(p.count(r"close-exit-ended ") == 0 for p in [f.h] + list(f.ms.values())),
+          "%s: no party ends its exit by the close" % f.name)
     f.w.clean(f.name)
     f.w.stop()
 
 
-CASES = {"s14a": s14a, "s14b": s14b, "s14c": s14c, "s14c2": s14c2, "s14d": s14d, "s14e": s14e, "s14f": s14f}
+def s14g(exe, work, rt):
+    """(1) The close mined to depth B - 1, its block invalidated (the close back in the mempool), mined again: no
+    party records it buried before depth B of the second mining, then exactly one burial each; S14a's ledger.
+    (2) A fresh factory: the close mined to depth B - 1, then replaced: its block invalidated and a block holding
+    the root kickoff mined in its place, the close kept off the node from then on (the chain server refuses every
+    spend of the funding), the kickoff buried: every party records the close Dead, none buried, none ended."""
+    f = Factory(exe, work, rt, "S14g")
+    if not f.ok or not f.start() or not everyone_approves(f):
+        return
+    tag = f.w.terms.tag
+    r = closes(f, "g1")
+    if r is None:
+        return
+    txid = r[0]
+    parties = [f.h] + list(f.ms.values())
+    check(sh.wait(lambda: all(broadcast_by(p, txid) for p in parties), 60), "%s(1): every party sent the close" % f.name)
+    first = rt.mine(1)[0]
+    rt.mine(B - 2)
+    time.sleep(8)
+    check(sh.confirmations(rt, txid) == B - 1 and all(p.count(r"close-buried ") == 0 for p in parties),
+          "%s(1): at depth B - 1 nobody records the close buried" % f.name)
+    rt.cli("invalidateblock", first)
+    check(sh.wait(lambda: txid in rt.cli("getrawmempool"), 30), "%s(1): its block invalidated, the close is back in the "
+          "mempool" % f.name)
+    rt.mine(B - 1)
+    time.sleep(8)
+    check(all(p.count(r"close-buried ") == 0 for p in parties),
+          "%s(1): mined again to depth B - 1: still nobody records it buried" % f.name)
+    buried_everywhere(f, *r, label="s14g1")
+    for p in parties:
+        check(p.count(r"close-buried scope=%s" % tag) == 1 and p.count(r"close-exit-ended scope=%s" % tag) <= 1,
+              "%s(1): %s records exactly one burial" % (f.name, p.name))
+    f.w.clean(f.name + "(1)")
+    f.w.stop()
+
+    f = Factory(exe, work, rt, "S14g2")
+    if not f.ok or not f.start() or not everyone_approves(f):
+        return
+    tag, root = f.w.terms.tag, f.tree[0]
+    parties = [f.h] + list(f.ms.values())
+    r = closes(f, "g2")
+    if r is None:
+        return
+    txid = r[0]
+    first = rt.mine(1)[0]
+    rt.mine(B - 2)
+    time.sleep(5)
+    check(sh.confirmations(rt, txid) == B - 1 and all(p.count(r"close-buried ") == 0 for p in parties),
+          "%s: the close at depth B - 1, nobody records it buried" % f.name)
+    rt.shim.refuse_spend(f.ftxid, f.fvout)
+    rt.cli("invalidateblock", first)
+    # the longer chain: a block holding the root kickoff where the close's was, then B + 1 more
+    rt.cli("generateblock", rt.miner, json.dumps([root["tx"]]))
+    check(txid not in rt.cli("getrawmempool"), "%s: the kickoff's block took the close out of the mempool" % f.name)
+    rt.mine(B + 1)
+    for p in parties:
+        check(p.wait_for(r"close-dead scope=%s amount=0" % tag, timeout=120) is not None,
+              "%s: %s records the close Dead" % (f.name, p.name))
+    check(sh.spender(rt, f.ftxid, f.fvout) == root["txid"], "%s: the funding's one spender is the root kickoff" % f.name)
+    check(all(p.count(r"close-buried ") == 0 and p.count(r"close-exit-ended ") == 0 for p in parties),
+          "%s: nobody records the close buried, nobody ends its exit by it" % f.name)
+    rt.shim.unrefuse_spend()
+    f.w.clean(f.name)
+    f.w.stop()
+
+
+CASES = {"s14a": s14a, "s14b": s14b, "s14c": s14c, "s14c2": s14c2, "s14d": s14d, "s14e": s14e, "s14f": s14f, "s14g": s14g}
 
 
 def main():

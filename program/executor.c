@@ -454,13 +454,15 @@ static void do_save(gzp_exec_t *ex, const gz_action_t *a)
     /* Tests: the same, at the batch that holds a record of one type: a crash
      * after a save and before its sends, picked by what was saved. */
     if (ex->number == 1 && ex->opt->test_crash_after_record) {
+        static int seen;   /* batches holding the type, this run */
         for (i = 0; i < a->u.save.n_records; i++)
-            if (a->u.save.records[i].type == ex->opt->test_crash_after_record) {
-                gzp_log("test-crash after-record type=%08x seq=%llu", (unsigned)ex->opt->test_crash_after_record,
-                        (unsigned long long)a->u.save.batch.sequence);
-                fflush(stdout);
-                _exit(GZP_EXIT_TEST);
-            }
+            if (a->u.save.records[i].type == ex->opt->test_crash_after_record) break;
+        if (i < a->u.save.n_records && ++seen >= (ex->opt->test_crash_record_nth ? ex->opt->test_crash_record_nth : 1)) {
+            gzp_log("test-crash after-record type=%08x seq=%llu", (unsigned)ex->opt->test_crash_after_record,
+                    (unsigned long long)a->u.save.batch.sequence);
+            fflush(stdout);
+            _exit(GZP_EXIT_TEST);
+        }
     }
 #endif
 }
@@ -1586,6 +1588,11 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     cfg.test_engines = (uint32_t)ex->opt->test_engines;
     cfg.test_close_member = (uint32_t)ex->opt->test_close_member;   /* S14e (close.md 12.2) */
     cfg.test_close_amount = (uint64_t)ex->opt->test_close_amount;
+    cfg.test_close_force = (uint32_t)ex->opt->test_close_force;     /* S14f(1) */
+    cfg.test_close_refuse = (uint32_t)ex->opt->test_close_refuse;   /* S14b(2) */
+    cfg.test_close_answers = (uint32_t)ex->opt->test_close_answers;   /* S14e(2) */
+    cfg.test_close_answer_member = (uint32_t)ex->opt->test_close_answer_member;
+    cfg.test_close_answer_balance = (uint64_t)ex->opt->test_close_answer_balance;
     if (ex->opt->test_owed && cfg.exit_mem) {   /* --test-owed N: member N owed (S4's H15 run) */
         TEST_OWED = ex->opt->test_owed;
         cfg.exit_owed = port_test_owed;
