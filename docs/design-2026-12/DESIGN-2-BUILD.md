@@ -207,6 +207,54 @@ Today `tree_import.c` passes the real end height to the builder (`f->cltv_timeou
 
 **Why (c).** It is the only option that meets every owner decision now, keeps every byte the member signs built twice, needs no vendored edit, and starts today. It is also smaller than it looks: the tree scripts already exist in the pin; what is new is one payout builder (about the size of #508's 468-line file), the nSequence value, and the checks. The cost is ownership: we maintain the payout builder and must keep it equal to upstream's when upstream lands (vectors X10 to X14 and the oracle are the guard). Risk: a later import could give `cltv_timeout = 0` another meaning; #508 itself refuses E = 0 only in its daemons, not in `factory_build_tree` ("No payouts are built for CLTV 0" [PR]; `factory_build_payouts` returns early at 0, diff line 325). The guard is the byte-derived gate (C4 below), which refuses any tree with a script path on a shared output whatever the builder did (decision D2B-2, CRITICAL).
 
+### 2.4a Upstream state and our choice, re-verified 2026-12-10
+
+Added 2026-12-10 at the owner's request. It records why Gazpacho builds its own design-2 payouts instead of importing them. The upstream facts below were checked again on 2026-12-10 against `8144225309/SuperScalar` on GitHub.
+
+**What upstream main has.** Upstream `main` is at `50f7fa13`, the merge of PR #505, dated 2026-11-14. That is our import pin (`core/superscalar/IMPORT.md`), and main has not moved since.
+- **Only a funding-level payout.** Main has the distribution transaction: one transaction spending the funding output, built by `factory_build_distribution_tx` [C: `src/factory.c:5133`; `include/superscalar/factory.h:1416`] and checked by the member with `client_verify_distribution_tx` [C: `src/client.c:1001`; `include/superscalar/client.h:444`]. PR #487 (merged 2026-11-12) lets members publish it without the host.
+- **The host-alone timeout leaf is still built.** When an end date is set, every tree node gets the host-alone CLTV timeout leaf: `node->has_taptree = (node_cltv > 0)`, then `tapscript_build_cltv_timeout` with the host's key (index 0), tweaked into the node's output key [C: `src/factory.c:266-289`].
+- **The rest is in unmerged drafts.** These exist only in two draft PRs: payouts on every shared output (`factory_build_payouts`, `factory_payout_t`), the host commitment co-signed by the member, and the forced exit.
+  - **#508**, "End-date payouts", branch `fix/end-date-payout`, head `6e79b537`. It has 14 commits and changes 62 files (+4,944 / −1,967). It is a draft with no reviews, and nothing has changed on it since 2026-11-14.
+  - **#512**, "Channel-update engine, slice 2b-1", branch `feat/chan-update-engine-2b`, head `fd93f1a2`. It is a draft built on #508 and was last updated 2026-11-13.
+
+**Why the distribution transaction alone is not enough.** The distribution transaction spends the funding output. Once the root kickoff is confirmed, the funding output is spent, and the distribution transaction can never confirm. The root kickoff goes out when any one member leaves alone (D2-10) or when the host forces one member (D2-2).
+- From then on, every other member's protection at E depends on the shared outputs below the root. On upstream main those outputs have no payout. What they have is the host-alone timeout leaf.
+- So one member's exit takes away every other member's protection at the end date, and the host can take what is left once E passes. The design comparison of 2026-12-02 (`design-compare-2026-12-02`, the regtest evidence that `safety-rule.md` C8 cites) recorded this.
+- The designer's answer is a payout "at each transaction output of the tree" [Q, 1242/1 line 351]. With a payout on every shared output (1.2), the first unspent output on a member's path always has a payout to the members under it, however much of the tree is published (1.3, 1.5 D2-4). The only exception is the leaf kickoff's output (D2-13R). There the member holds the leaf transaction fully signed, and the channel and spare payouts follow from it (D2-5).
+
+**Where #508 differs from Gazpacho, and why we keep our choice** (2.2):
+1. **nSequence 1.** #508 leaves the import's 0xFFFFFFFE and 0xFFFFFFFF on tree transactions and uses 0xFFFFFFFE on payouts. Gazpacho puts 1 on every tree transaction, payout and host commitment. The source is owner decision 3 (2026-12-03) and the `safety-rule.md` C8 nSequence row.
+   - **The evidence** is the pin experiment of `design-compare-2026-12-02`: 1,104 trials on regtest (register row 3). In none of them did the next level enter a block alongside its unconfirmed parent (`spec/exit.md` 11).
+   - **Confidence:** high on the outcomes measured. Medium on how far they generalise beyond the nodes, versions and rates tried. A relay-policy change is what would reopen it (D2B-3).
+2. **The member's payout script, not its factory key.** #508 pays each member at a BIP 86 output of the member's factory key (`factory_member_payout_spk`). Gazpacho pays the payout script that the member names from its wallet's own BIP 86 receive chain (`spec/exit.md` 3.4).
+   - **Why.** A restored wallet cannot find a factory key: restore epochs are random (`safety-rule.md` R2), and it must never derive a key of an earlier epoch (R3). The gap-limit scan finds a receive-chain address (D2B-4).
+
+**How each member still checks every output.**
+- Each member rebuilds every payout and the distribution transaction from its own state, the terms and the proposal. It signs only digests it computed itself (`safety-rule.md` C1; `core/tree/checks.c`, `gz_tree_d2_payout_check`).
+- At its own position it must find its own script (C2, `gz_tree_d2_scripts`). Other members' scripts are bound into the round (record 64, `messages.md` 7.2).
+- Every payout is a MuSig2 spend that needs a partial signature from every signer of the output it spends. So no payout or distribution transaction can be completed unless every member it pays has rebuilt it and found its own output correct.
+
+**What Gazpacho has built** (all on `origin/main`):
+- `core/tree/payout.c`: the tree, channel and spare payouts and the distribution transaction, paying payout scripts with nSequence 1.
+- The D2 profile in `core/tree/model.c` (`GZ_TREE_PROFILE_D2`): no timeout leaf (E = 0 to the builder) and nSequence `GZ_TREE_D2_NSEQUENCE` on every tree transaction.
+- The D2 checks in `core/tree/checks.c`: `gz_tree_d2_tree_check`, `gz_tree_d2_amounts`, `gz_tree_d2_end_height`, `gz_tree_d2_scripts` and `gz_tree_d2_payout_check`, plus the import comparison after the top-down rebuild of 2.4.
+
+**What remains.**
+- **#215:** the proposed payout on the leaf kickoff's output (verifyscope M2), still open.
+- **The cross-check against #508's payout code** (piece B5; job d2oracle). This is a test target that builds #508's library at `6e79b537` and compares its payouts with ours, after normalising nSequence and the scripts. Its PR is not yet open.
+
+**How to reverse course later.** We would switch to importing upstream's payouts only after all four of these steps:
+1. #508 (or its successor) is updated upstream to use nSequence 1 and to accept a payout script from the caller for each member, as `factory_set_leaf_channel_spk` already accepts a channel script.
+2. It is merged to upstream `main`.
+3. It is re-imported, pinned, through `tools/update-import.sh`.
+4. The cross-check shows byte-identical payouts (every payout's bytes, amounts and sighashes) against `core/tree/payout.c` on every shape it covers, and vectors X10 to X14 still pass.
+
+Until all four hold, `core/tree/payout.c` stays the builder.
+
+- **D-d2record-1** `[DEVIATION] Gazpacho builds its own design-2 payouts instead of importing upstream's — upstream main (50f7fa13) has only the funding-level distribution transaction and still builds the host-alone CLTV leaf (src/factory.c:266-289); per-output payouts exist only in drafts #508 and #512, idle since 2026-11-14 — options: wait for #508; import #508 as it is; build on the current pin — choice: build (D2B-1 (c)), since #508 as it stands fails two member checks (nSequence 1, payout script) and is unmerged — revisit when upstream merges a design 2 with nSequence 1 and payout scripts supplied by the caller, and the cross-check is byte-identical.`
+- **D-d2record-2** `[UNCLEAR] How far the nSequence-1 pin evidence generalises — 1,104 regtest trials (design-compare-2026-12-02); confidence high on the outcomes measured, medium beyond the nodes, versions and rates tried — options: accept; widen the experiment (exit.md 11's list) — choice: accept, with exit.md 11's runs still owed — revisit at a relay-policy change or a failing run.`
+
 ### 2.5 The changes, file by file
 
 **`core/superscalar/`: none.** Pin, file set and hashes unchanged (`IMPORT.md`). The notes section gains one paragraph: "Design-2 trees are built with `cltv_timeout = 0`; see DESIGN-2-BUILD.md 2.3."
