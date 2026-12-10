@@ -442,6 +442,9 @@ int gz_journal_type_known(uint32_t type)
         0x00070024, 0x00080002,
         /* design 2 (journal.md 9.1, S4): the member's payouts_held (W1), which the bundle is written from (W3) */
         0x0007001a,
+        /* The cooperative close (spec/close.md; core/node/closeslot.c): close_plan (host), close_status (both),
+         * close_basis (the composite's) and close_approval (member, local API area). */
+        0x00070026, 0x00070028, 0x0007002a, 0x000d0028,
         /* Local API (journal.md 9, area 0x000d): the Slice 1 rows (#55 writes local_ids, pause and the
          * signing setting; #51's API the rest). */
         0x000d0002, 0x000d0004, 0x000d0006, 0x000d0008, 0x000d000a, 0x000d000c, 0x000d000e, 0x000d0010,

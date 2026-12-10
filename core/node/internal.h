@@ -28,6 +28,8 @@
 #include "gazpacho/chan_port.h"
 #include "gazpacho/exit_engine.h"
 #include "gazpacho/node_exit.h"
+#include "gazpacho/close.h"
+#include "gazpacho/close_member.h"
 
 #ifdef GZ_TEST_KINDS
 #define GZ_NODE_CHECKS 1        /* the test-build checks of 7.4 and 8.3 */
@@ -783,7 +785,8 @@ typedef struct {
 /* Each engine's budget of distinct watches (7.2), as for timers: an engine
  * that asks for more broke its own cap (GZ_ERR_BUG), so the registry can
  * never be full. A slot's watches are forgotten when it closes. */
-_Static_assert(2 * TE_MAX_WATCHES + GZ_NODE_MAX_SLOTS * TS_MAX_WATCHES + GZ_NODE_FUNDING_WATCHES + GZ_NODE_ROLE_WATCHES ==
+_Static_assert(2 * TE_MAX_WATCHES + GZ_NODE_MAX_SLOTS * TS_MAX_WATCHES + GZ_NODE_FUNDING_WATCHES + GZ_NODE_ROLE_WATCHES +
+                       GZ_NODE_CLOSE_WATCHES ==
                    MAX_WATCHES,
                "the engines' watch budgets must fit the registry (7.2)");
 /* Each role's own engines within the role's share: a host's exit engines (its
@@ -925,6 +928,7 @@ struct gz_node {
     /* the host's role of the exit table (exitslot.c, P5): its part of the exit memory, NULL for a member, a
      * host without exit memory or one with no exit_slots */
     struct xs_hmem *xh;
+    struct cl_mem *cl;              /* the cooperative close (closeslot.c): the caller's close memory, or NULL */
     uint32_t n_exit;                /* the host's slots (D33): table entries it may use, at most GZ_NODE_EXIT_SLOTS */
     int xs_resume_at;               /* the host's stepped resume: the next table entry */
     uint32_t xs_dest_next;          /* one past the highest exit_destination index loaded or taken (0: none) */
@@ -1147,6 +1151,7 @@ typedef enum {
     RT_SIGNING,          /* to the signing engine */
     RT_CHANNEL,          /* to the channel part */
     RT_TEST,             /* to test engine `eng` */
+    RT_CLOSE,            /* a cooperative close's message: to the exit area (closeslot.c) */
     RT_LISTING,          /* host: a scope-zero hello, to every listed slot */
     RT_UNKNOWN_HELLO,    /* host: lobby_status state 0 for an unknown scope */
     RT_ENDED_HELLO,      /* host: a late hello for ended lobby `slot` of the index: its final state and cancel */
@@ -1158,7 +1163,7 @@ typedef struct {
     int slot, eng, drop;
 } rt_t;
 
-typedef enum { FAM_NONE = 0, FAM_LOBBY, FAM_ROUND, FAM_FUNDED, FAM_TEST, FAM_DISCOVERY, FAM_CHANNEL } rt_family_t;
+typedef enum { FAM_NONE = 0, FAM_LOBBY, FAM_ROUND, FAM_FUNDED, FAM_TEST, FAM_DISCOVERY, FAM_CHANNEL, FAM_CLOSE } rt_family_t;
 
 rt_family_t gz_route_family(uint16_t kind, int test_build);
 rt_t gz_route_message(const gz_node_t *c, int conn, const gz_link_t *link, uint16_t kind,
@@ -1293,6 +1298,7 @@ int gz_sg_may_take(void *ctx, const gz_sign_round_t *r);   /* the watch budget a
  * engine's fact, gz_sign_partials_out): the person's leave is then refused, Slice 1 blocker C1. The pause
  * (local-api.md 11.3, PR 55) and a conditions change (PR 77) must ask the same. */
 int gz_ls_partials_out(const gz_node_t *c, const uint8_t scope[32]);
+int gz_ls_key_sign(const gz_node_t *c, int host, uint32_t epoch, uint32_t index, const uint8_t msg[32], uint8_t sig[64]);
 const gz_engine_ops_t *gz_sg_ops(void);
 /* The tree a proposal names, from the lobby's terms (signslot.c): 1, or 0. */
 int gz_sg_tree(gz_node_t *c, const gz_terms_outer_t *o, const gz_tree_proposal_t *p, gz_tree_t *t);
@@ -1336,6 +1342,90 @@ size_t np_guard_for_round(gz_node_t *c, uint8_t *buf);
  * not held gives UNKNOWN, refused. */
 gz_zb_t gz_c_zb_credit(gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *funding, uint64_t owed_held,
                        uint64_t owed_new, gz_tree_profile_t *profile);
+
+/* ---- the cooperative close (closeslot.c; spec/close.md) ------------------------ */
+
+/* close_basis (journal.md 9.1, the node's own): what a party holds of a Live factory for its close, saved
+ * when the factory goes Live (a member, from its lobby and round) or at the check before funding (the host,
+ * beside exit_hold): 0 the scope, 2 the role (u8: 0 member, 1 host), 4 the funding outpoint (txid, u32 vout),
+ * 6 its amount (u64), 8 its script (34), 10 the participants (130 bytes each: factory key, contribution key,
+ * the binding; host first), 12 this party's index (u32; the host 0), 14 E (u32), 16 the terms' version (u32),
+ * 18 their frozen digest (32), 20 the chain (32), 22 the close's rate floor and ceiling (u64 each, sat/kvB);
+ * a member's: 24 the host's key (33) with its own contribution key's epoch (u32), 26 the host's address, 28 that
+ * key's index (u32). */
+#define GZ_CL_REC_BASIS 0x0007002au
+#define CL_BASES (2u * GZ_NODE_EXIT_PLANS)   /* factories whose basis is held */
+#define CL_ANSWER_MAX 192u                   /* a close_answer's records with 240 */
+typedef struct {
+    int used, host;
+    uint8_t scope[32];
+    gz_outpoint_t funding;
+    uint64_t amount;
+    uint8_t script[34];
+    uint32_t n_parts;
+    gz_tree_participant_t parts[GZ_SIGN_MAX_PARTICIPANTS];
+    uint32_t me;
+    uint32_t end_height, terms_version;
+    uint8_t terms_digest[32], chain[32];
+    uint64_t rate_floor, rate_ceiling;
+    gz_node_id_t host_key;          /* member */
+    uint32_t key_epoch, key_index;  /* member: its contribution key */
+    uint8_t addr[GZ_LOBBY_MAX_ADDRESS];
+    uint8_t addr_len;
+    uint8_t approval;               /* member: close_approval's value (GZ_CA_*) */
+    uint64_t approval_ms;
+    uint8_t pinned;                 /* a close record of the factory is in the journal (approval, plan, status): the
+                                     * basis is never given up for another while its close has not ended (H1) */
+    uint8_t spent;                  /* memory only: the funding output's spend, by anything, is buried: the factory
+                                     * has ended for the close (revcl2a M1) */
+} cl_basis_t;
+/* Fill a member's basis from its open lobby and the round whose funding went Live (signslot.c): 1, or 0. */
+int gz_sg_close_basis_member(gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *funding, cl_basis_t *b);
+/* Fill the host's basis from its round at the check before funding (signslot.c): 1, or 0. */
+int gz_sg_close_basis_host(gz_node_t *c, const uint8_t scope[32], const gz_sign_round_t *r, cl_basis_t *b);
+/* A call into the signing engine from the close (closeslot.c), as a lobby's: 0 begin (arg a gz_sign_begin_t),
+ * 1 cancel the scope's rounds, 2 resolve round `id` with `outcome` (GZ_SIGN_END_*). */
+gz_status_t gz_sg_close_enter(gz_node_t *c, int what, const void *arg, const uint8_t *scope, const uint8_t *id,
+                              uint8_t outcome, gz_action_list_t *out);
+/* The signing engine's builder and may_sign for purpose 4 (closeslot.c). */
+uint16_t gz_cl_build(gz_node_t *c, const gz_sign_build_in_t *in, gz_sign_def_t *out);
+uint16_t gz_cl_may_sign(void *ctx, const gz_sign_round_t *r);
+/* A purpose-4 outcome of the signing engine (in its call); what it appends is the exit area's. */
+gz_status_t gz_cl_outcome(gz_node_t *c, const gz_sign_outcome_t *o, const gz_sign_round_t *r, gz_action_list_t *out);
+gz_status_t gz_cl_init(gz_node_t *c);
+int gz_cl_on(const gz_node_t *c);
+/* Records of the close (close_basis, close_plan, close_status in the exit area; close_approval in the API's). */
+int gz_cl_owns(uint32_t type);
+gz_status_t gz_cl_load(gz_node_t *c, const gz_record_t *rec);
+/* In the exit area's bracket: the start (watches, broadcasts, links), a chain event, a message, a command. */
+gz_status_t gz_cl_start(gz_node_t *c, gz_action_list_t *out);
+gz_status_t gz_cl_chain(gz_node_t *c, const gz_event_t *ev, gz_action_list_t *out);
+gz_status_t gz_cl_message(gz_node_t *c, const gz_event_t *ev, gz_action_list_t *out);
+gz_status_t gz_cl_command(gz_node_t *c, uint16_t code, gz_bytes_t cmd, gz_action_list_t *out);
+/* At Live (a member, xs_mark_live) and at the check before funding (the host, gz_xs_check): the basis saved. */
+gz_status_t gz_cl_basis_save(gz_node_t *c, const cl_basis_t *b, gz_action_list_t *out);
+/* A round or close message for `scope` the close is waiting for: routed to the signing engine (route.c). */
+int gz_cl_scope_active(const gz_node_t *c, const uint8_t scope[32]);
+/* The host: `key` is a member of a close in progress (its connection kept as seated, route.c). */
+int gz_cl_key_held(const gz_node_t *c, const gz_node_id_t *key);
+/* exitslot.c, for the close: the factory's exit engine (either role) ended with ended_how 6, joining the batch
+ * at save_at; the host's destination for `scope` (saved, or taken and saved now: 1 and *index, or 0); the
+ * host's recovery state (1 started or ended). */
+gz_status_t gz_xs_end_closed(gz_node_t *c, const uint8_t scope[32], gz_action_list_t *out, size_t save_at);
+int gz_xs_host_dest(gz_node_t *c, const uint8_t scope[32], gz_action_list_t *out, uint32_t *index, gz_status_t *st);
+int gz_xs_recovering(gz_node_t *c, const uint8_t scope[32]);
+/* The close's other hooks (closeslot.c): its outcomes held while it calls the signing engine; its timer; a
+ * funding spend by one of its own closes (not the exit engines' to judge); the member's keys of a factory whose
+ * lobby has gone; the screen's state. */
+int gz_cl_outcome_ours(gz_node_t *c, const gz_sign_outcome_t *o);
+cl_basis_t *gz_cl_work(gz_node_t *c);   /* a basis being made (only with gz_cl_on) */
+gz_status_t gz_cl_drain(gz_node_t *c, gz_action_list_t *out);
+void gz_cl_in_call(gz_node_t *c, int on);
+gz_status_t gz_cl_timer(gz_node_t *c, gz_action_list_t *out);
+int gz_cl_spend_is_close(const gz_node_t *c, const gz_event_t *ev);
+int gz_cl_scope_keys(const gz_node_t *c, const uint8_t scope[32], int *host, uint32_t *epoch, uint32_t *index);
+/* A member holds a signed close of the factory, not yet buried or Dead (close.md 8, A-L5): 1, or 0. */
+int gz_cl_holds_open(const gz_node_t *c, const uint8_t scope[32]);
 
 #ifdef GZ_TEST_KINDS
 gz_status_t gz_ss_load(gz_node_t *c, const gz_record_t *rec);

@@ -417,6 +417,14 @@ gz_status_t gz_c_exit_live_scope(gz_node_t *c, const uint8_t scope[32], const gz
         return GZ_OK;
     }
     if ((st = xs_mark_live(c, scope, funding, out)) != GZ_OK) return st;
+    if (gz_cl_on(c)) {
+        /* the close's basis, beside the live record, while the lobby and the round are held (closeslot.c) */
+        int host = 0;
+        uint32_t e = 0, k = 0;
+        if (!gz_cl_scope_keys(c, scope, &host, &e, &k) && gz_sg_close_basis_member(c, scope, funding, gz_cl_work(c)) &&
+            (st = gz_cl_basis_save(c, gz_cl_work(c), out)) != GZ_OK)                          /* RULE-NODE:CLOSE_BASIS_AT_LIVE */
+            return st;
+    }
     return xs_plan_scope(c, scope, out);
 }
 
@@ -1107,6 +1115,10 @@ const char *gz_xs_check(gz_node_t *c, const uint8_t scope[32], const gz_sign_rou
         return "exit-plan-refused";
     }
     c->xh->h[i].have_hold = 1;
+    /* the close's basis, beside exit_hold (closeslot.c) */
+    if (gz_cl_on(c) && gz_sg_close_basis_host(c, scope, r, gz_cl_work(c)) &&
+        (*st = gz_cl_basis_save(c, gz_cl_work(c), out)) != GZ_OK)                              /* RULE-NODE:CLOSE_BASIS_AT_CHECK */
+        return "exit-plan-refused";
     return NULL;
 }
 
@@ -1300,12 +1312,60 @@ static gz_status_t xs_host_chain(gz_node_t *c, const gz_event_t *ev, gz_action_l
     return GZ_OK;
 }
 
+/* ---- for the cooperative close (closeslot.c) -------------------------------------- */
+
+gz_status_t gz_xs_end_closed(gz_node_t *c, const uint8_t scope[32], gz_action_list_t *out, size_t save_at)
+{
+    int i = xs_find(c, scope), refused = 0;
+    gz_status_t st;
+    if (i < 0) return xs_line(c, out, "close-no-exit-engine", scope, NULL, 0);
+    xs_before(c, out);
+    st = gz_xe_end_closed(xs_at(c, (size_t)i), out, save_at, &refused);
+    if (st == GZ_OK && gz_xs_host_on(c)) st = xs_after(c, out);
+    c->xs_out = NULL;
+    if (st != GZ_OK) return st;
+    xs_pend_drop(c, scope);
+    return xs_line(c, out, refused ? "close-exit-already-ended" : "close-exit-ended", scope, NULL, 0);
+}
+
+int gz_xs_host_dest(gz_node_t *c, const uint8_t scope[32], gz_action_list_t *out, uint32_t *index, gz_status_t *st)
+{
+    const gz_node_exit_port_t *port = xs_port(c);
+    int i = gz_xs_host_on(c) ? xs_find(c, scope) : -1;
+    xs_host_t *s;
+    if (!gz_xs_host_on(c)) return 0;
+    *st = GZ_OK;
+    if (!port || !port->take_dest) return 0;
+    if (i < 0) {
+        /* a factory without a recovery slot (none can be made now): a fresh receive index, which close_plan keeps */
+        return port->take_dest(port->ctx, scope, index);
+    }
+    s = xs_h(c, (size_t)i);
+    if (!s->have_dest || s->dest == UINT32_MAX) {
+        uint32_t k = 0;
+        if (!port->take_dest(port->ctx, scope, &k)) return 0;
+        if ((*st = xs_save_dest(out, scope, k)) != GZ_OK) return 0;   /* the same destination as a recovery's */
+        s->have_dest = 1;
+        s->dest = k;
+        if (k + 1 > c->xs_dest_next) c->xs_dest_next = k + 1;
+    }
+    *index = s->dest;
+    return 1;
+}
+
+int gz_xs_recovering(gz_node_t *c, const uint8_t scope[32])
+{
+    int i = xs_find(c, scope);
+    return i >= 0 && (xs_at(c, (size_t)i)->started || xs_at(c, (size_t)i)->ended);
+}
+
 /* ---- load, resume, handle ------------------------------------------------------- */
 
 gz_status_t gz_xs_load(gz_node_t *c, const gz_record_t *rec, gz_batch_id_t at)
 {
     gz_bytes_t v;
     int i;
+    if (gz_cl_owns(rec->type)) return gz_cl_load(c, rec);   /* the cooperative close's (closeslot.c) */
     if (!gz_xs_on(c)) return GZ_ERR_CORRUPT;      /* records no engine of this node reads */
     if (rec->type == GZ_XS_REC_LIVE) {
         gz_bytes_t o;
@@ -1350,7 +1410,10 @@ static gz_status_t xs_resume(void *e, gz_action_list_t *out, int *more)
     gz_status_t st;
     int m = 0;
     *more = 0;
-    if (gz_xs_host_on(c)) return xs_host_resume(c, out, more);   /* the host's: stepped, one entry a call */
+    if (gz_xs_host_on(c)) {   /* the host's: stepped, one entry a call; the close's start after the last */
+        if ((st = xs_host_resume(c, out, more)) != GZ_OK || *more) return st;
+        return gz_cl_start(c, out);
+    }
     for (size_t i = 0; i < GZ_NODE_EXIT_PLANS; i++) {
         if (!c->xs_used[i]) continue;
         if ((st = gz_xe_resume(xs_at(c, i), out, &m)) != GZ_OK) return st;
@@ -1358,7 +1421,7 @@ static gz_status_t xs_resume(void *e, gz_action_list_t *out, int *more)
     /* Every factory Live without a plan: tried again at the tips (crypto re-check, 1). */
     for (size_t k = 0; k < XS_LIVE; k++)
         if (c->xs_live[k].used) gz_xs_want_plan(c, c->xs_live[k].scope);
-    return GZ_OK;
+    return gz_cl_start(c, out);   /* the cooperative close: held closes sent again, links again */
 }
 
 /* The preview's id (local-api.md 16.3; reviews of P4, M2): the first 16
@@ -1382,7 +1445,8 @@ static void xs_preview_id(const gz_xe_t *x, uint8_t id[16])
 /* The preview's answer (16.3) as the result's params: its id, and in the
  * tree half nothing of the member's to take out and no fee of its own
  * (the anchors are pre-paid), over at least one block a step. */
-static gz_status_t xs_preview_answer(gz_node_t *c, const gz_xe_t *x, gz_bytes_t cmd, gz_action_list_t *out)
+static gz_status_t xs_preview_answer(gz_node_t *c, const gz_xe_t *x, const uint8_t scope[32], gz_bytes_t cmd,
+                                     gz_action_list_t *out)
 {
     static const char hx[] = "0123456789abcdef";
     static const char a[] = "{\"preview_id\":\"", b[] = "\",\"amount_sat_estimate\":0,\"fee_sat_estimate\":0,\"blocks\":";
@@ -1392,7 +1456,7 @@ static gz_status_t xs_preview_answer(gz_node_t *c, const gz_xe_t *x, gz_bytes_t 
     unsigned blocks = x->plan.n_steps;
     char num[8];
     size_t nn = 0;
-    (void)c;
+    static const char held[] = ",\"close_held\":true";
     xs_preview_id(x, id);
     for (k = 0; a[k]; k++) p[n++] = a[k];
     for (k = 0; k < 16; k++) {
@@ -1402,6 +1466,9 @@ static gz_status_t xs_preview_answer(gz_node_t *c, const gz_xe_t *x, gz_bytes_t 
     for (k = 0; b[k]; k++) p[n++] = b[k];
     do num[nn++] = (char)('0' + blocks % 10); while ((blocks /= 10) != 0 && nn < sizeof num);
     while (nn) p[n++] = num[--nn];
+    /* close.md 8 (A-L5): a signed close held, not yet buried, is shown before the person leaves alone */
+    if (gz_cl_holds_open(c, scope))
+        for (k = 0; held[k]; k++) p[n++] = held[k];
     p[n++] = '}';
     p[n] = 0;
     return np_command_result_p(out, cmd, 200, NULL, p);
@@ -1439,7 +1506,7 @@ static gz_status_t leave(gz_node_t *c, uint16_t code, gz_bytes_t cmd, gz_action_
         if (n >= GZ_NODE_MAX_EXITS) return np_command_result(out, cmd, 409, "too_many_exits");
     }
     if (xs_live_find(c, scope.data) < 0) return np_command_result(out, cmd, 409, "not_live");   /* planned at the ack */
-    if (code == GZ_CMD_LEAVE_ALONE_PREVIEW) return xs_preview_answer(c, x, cmd, out);
+    if (code == GZ_CMD_LEAVE_ALONE_PREVIEW) return xs_preview_answer(c, x, scope.data, cmd, out);
     {
         /* The confirm echoes the preview (16.3; reviews of P4, M2): its id,
          * which must name the plan held now (410 preview_expired), and the
@@ -1451,6 +1518,14 @@ static gz_status_t leave(gz_node_t *c, uint16_t code, gz_bytes_t cmd, gz_action_
             return np_command_result(out, cmd, 410, "preview_expired");
         if (gz_rec_find(cmd, GZ_CMD_REC_ARGS + 6, &amt) != 1 || amt.len != 8 || gz_get_u64(amt.data) != 0)
             return np_command_result(out, cmd, 422, "confirm_mismatch");
+    }
+    {
+        /* close.md 8 (A-L5): while a signed close is held and not buried, leaving alone kills it for nothing
+         * (the close pays the same, for no fee); only when the person insists (record 8: 1) */
+        gz_bytes_t ins;
+        int insist = gz_rec_find(cmd, GZ_CMD_REC_ARGS + 8, &ins) == 1 && ins.len == 1 && ins.data[0] == 1;
+        if (gz_cl_holds_open(c, scope.data) && !insist)                                /* RULE-NODE:CLOSE_HELD_LEAVE */
+            return np_command_result(out, cmd, 409, "close_held");
     }
     if ((st = gz_xe_begin(x, NULL, GZ_XE_WHY_USER, 0, out, &refused)) != GZ_OK) return st;
     switch (refused) {
@@ -1469,6 +1544,7 @@ gz_status_t gz_xs_command_inline(gz_node_t *c, int eng, gz_action_list_t *out)
     if (gz_rec_find(c->xs_cmd, GZ_CMD_REC_COMMAND, &v) == 1 && v.len == 2) code = gz_get_u16(v.data);
     if (code == GZ_CMD_LEAVE_ALONE_PREVIEW || code == GZ_CMD_LEAVE_ALONE) return leave(c, code, c->xs_cmd, out);
     if (code == GZ_CMD_EXIT_RECOVER) return xs_recover(c, c->xs_cmd, out);   /* the host's (P5) */
+    if (code == GZ_CMD_CLOSE_APPROVE || code == GZ_CMD_CLOSE) return gz_cl_command(c, code, c->xs_cmd, out);
     return np_command_result(out, c->xs_cmd, 404, "unknown_command");
 }
 
@@ -1478,7 +1554,14 @@ static gz_status_t xs_handle(void *e, const gz_event_t *ev, gz_action_list_t *ou
     gz_status_t st;
     gz_bytes_t v;
     uint16_t code = 0;
+    /* The cooperative close's messages and timer (closeslot.c) */
+    if (ev->kind == GZ_EVENT_MESSAGE_RECEIVED) return gz_cl_message(c, ev, out);
+    if (ev->kind == GZ_EVENT_TIMER_FIRED) return gz_cl_timer(c, out);
     if (ev->kind == GZ_EVENT_CHAIN) {
+        /* The close first: its burial ends the factory's exit engine with ended_how 6 before that engine could
+         * judge the spend; a spend of the funding output by a held close is the close's alone. */
+        if ((st = gz_cl_chain(c, ev, out)) != GZ_OK) return st;
+        if (gz_cl_spend_is_close(c, ev)) return GZ_OK;                                  /* RULE-NODE:CLOSE_SPEND_NOT_EXIT */
         if (gz_xs_host_on(c)) return xs_host_chain(c, ev, out);   /* the host's engines (P5) */
         if (ev->u.chain.kind == GZ_CHAIN_NEW_TIP && (st = xs_retry(c, out)) != GZ_OK) return st;
         for (size_t i = 0; i < GZ_NODE_EXIT_PLANS; i++) {
@@ -1508,6 +1591,7 @@ static gz_status_t xs_handle(void *e, const gz_event_t *ev, gz_action_list_t *ou
 #endif
     if (code == GZ_CMD_LEAVE_ALONE_PREVIEW || code == GZ_CMD_LEAVE_ALONE) return leave(c, code, ev->u.user.bytes, out);
     if (code == GZ_CMD_EXIT_RECOVER) return xs_recover(c, ev->u.user.bytes, out);
+    if (code == GZ_CMD_CLOSE_APPROVE || code == GZ_CMD_CLOSE) return gz_cl_command(c, code, ev->u.user.bytes, out);
     return np_command_result(out, ev->u.user.bytes, 404, "unknown_command");
 }
 

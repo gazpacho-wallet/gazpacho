@@ -524,6 +524,24 @@ def main():
             st, e = p.call("POST", "/factories/fac_nothing/leave-alone", body)
             check(st == 400 and e and e.get("code") == "missing_field" and e.get("field") == "/" + k,
                   "leave-alone without %s: 400 missing_field" % k, (st, e))
+        # the cooperative close (16.5): a factory the view does not hold is 404 on every call; the approval is
+        # kind A with confirm "close" and the host's close echoes a preview (400 missing_field first)
+        for m, path, body in (("GET", "/factories/fac_nothing/close", None),
+                              ("POST", "/factories/fac_nothing/close/preview", {}),
+                              ("POST", "/factories/fac_nothing/close/decline", {"request_id": "close_decline_0001"})):
+            st, e = p.call(m, path, body)
+            check(st == 404 and e and e.get("code") == "not_found", "%s %s of a factory not held: 404" % (m, path), (st, e))
+        full = {"request_id": "close_approve_000001", "confirm": "close", "passphrase": PASS}
+        for k in ("confirm", "passphrase"):
+            body = dict((a, b) for a, b in full.items() if a != k)
+            st, e = p.call("POST", "/factories/fac_nothing/close/approve", body)
+            check(st == 400 and e and e.get("code") == "missing_field" and e.get("field") == "/" + k,
+                  "close approve without %s: 400 missing_field" % k, (st, e))
+        st, e = p.call("POST", "/factories/fac_nothing/close", {"request_id": "close_start_00000001", "confirm": "close"})
+        check(st == 400 and e and e.get("code") == "missing_field" and e.get("field") == "/preview_id",
+              "the host's close without its preview: 400 missing_field", (st, e))
+        st, e = p.call("POST", "/factories/fac_nothing/close/preview", {"feerate_sat_kvb": "fast"})
+        check(st == 400 and e and e.get("field") == "/feerate_sat_kvb", "a preview rate that is not a number: 400", (st, e))
         st, e = p.call("POST", "/discovery/query", {"host": "not a host"})
         check(st == 400 and e and e.get("code") == "bad_host_address", "a host address that is not one: 400", e)
         # a deadline is the person's and in the future (15.1): none, or one past, is a problem of
