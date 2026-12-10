@@ -53,7 +53,8 @@ set_target_properties(gazpacho_node_test_off28 PROPERTIES C_STANDARD 11 C_STANDA
 target_include_directories(gazpacho_node_test_off28 PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
                                                    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(gazpacho_node_test_off28 PUBLIC gazpacho_core gazpacho_lobby gazpacho_signing gazpacho_funding
-                                                      gazpacho_tree gazpacho_exit gazpacho_channel gazpacho_payment)
+                                                      gazpacho_tree gazpacho_exit gazpacho_close gazpacho_channel
+                                                      gazpacho_payment)
 target_compile_options(gazpacho_node_test_off28 PRIVATE ${GZ_NEW_CODE_WARNINGS} ${GZ_CORE_FLAGS})
 target_compile_definitions(gazpacho_node_test_off28 PRIVATE GZ_TEST_KINDS GZ_CH_RULE_OFF=28 GZ_CH_TEST_RULE_OFF_BUILD)
 
