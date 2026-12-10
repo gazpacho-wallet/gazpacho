@@ -15,6 +15,7 @@ These documents close out the design before review. Code will be built from them
 | [LADDERING.md](LADDERING.md) | A review of `MULTI-FACTORY.md` against the designer's posts, and the user experience of moving between factories | Proposed |
 | [EXIT-FEES.md](EXIT-FEES.md) | Who pays exit and payout fees for a member with no on-chain coins: pinning and its bound, the options and their trust, the host-paid rate R left to the owner, and the tests | Proposed; built on tentative owner decisions (2026-12-07) |
 | [SOURCES.md](SOURCES.md) | Which sources count, in which order, and every source read, with its date | Owner-approved order 2026-12-06 |
+| [INVERSION-PLACEMENT.md](INVERSION-PLACEMENT.md) | Where the end-date payouts (the inversion) belong, from the designer's own words: today's build and the real 1.0 | Research note, 2026-12-10; for review |
 | [REAL-PAYOUT.md](REAL-PAYOUT.md) | The real 1.0's payouts at the leaf kickoff above a timed leaf, and the coinless member frozen there: the designer's baseline, every candidate (floor payouts, member-keyed bump outputs, fee ladders, reserve coins) checked against the study, and the payout invariant for sales | PROPOSED, 2026-12-10; for two reviews and the owner |
 
 ## What changed on 2026-12-06 and 2026-12-07, and why
@@ -57,3 +58,5 @@ Words used across this folder:
 - **Design 2**: the owner's choice of 2026-12-03, the designer's "inversion of timeout default": at the end date, pre-signed payouts pay the members, and the host gets nothing (upstream PR #508, open draft).
 - **Revoked state**: an old channel state that both sides have agreed to replace. Publishing it is cheating, and the other side can take the whole channel as a penalty.
 - **Penalty record**: what a member needs to punish the host for publishing a revoked state (`spec/exit.md` CH-19).
+
+[MILESTONE-ONLY] MT-46, INTERIM trees (design 1's host-only timeouts). Here: the INTERIM tree of this glossary. Real 1.0: none; design 2 only (already the first milestone's money-holding design). Designed: `docs/design-2026-12/DESIGN-2-BUILD.md` 2.4.
