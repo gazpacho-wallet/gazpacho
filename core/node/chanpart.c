@@ -106,6 +106,12 @@ typedef struct {
     size_t n;
 } text_t;
 
+/* Kept out of line: inlined, clang writes a short literal as immediate
+ * stores, and program_release_build could no longer find the test build's
+ * log names ("chan-keys role=") as text in the binary. */
+#if defined(__GNUC__)
+__attribute__((noinline))
+#endif
 static void t_str(text_t *t, const char *s)
 {
     while (*s && t->n + 1 < sizeof t->s) t->s[t->n++] = *s++;
