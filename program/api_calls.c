@@ -19,8 +19,10 @@
 #include "gazpacho/terms.h"
 #include "gazpacho/tree.h"
 #include "gazpacho/view.h"
+#include "activity.h"
 #include "api.h"
 #include "api_lobby.h"
+#include "api_recover.h"
 
 static const char *jstr(const gz_json *b, const char *k)
 {
@@ -230,6 +232,17 @@ static void conditions_json(gz_jw *w, const gz_lobby_conditions_t *c)
     gz_jw_knull(w, "min_confirmations");
     gz_jw_kstr(w, "compare_with", c->current_only ? "current_value" : "whole_range");
     gz_jw_end_obj(w);
+}
+
+/* The saved copy's conditions (activity.c), from their encoding; none saved: no limits. */
+void gzp_api_conditions_bytes_json(gz_jw *w, const uint8_t *p, size_t n)
+{
+    gz_lobby_conditions_t c;
+    if (!cond_decode(p, n, &c)) {
+        gz_jw_null(w);
+        return;
+    }
+    conditions_json(w, &c);
 }
 
 /* The JSON conditions into the core's; 0 and *field on a bad value. */
@@ -617,6 +630,9 @@ static void answer(gzp_api_t *a, int call, const char *object, const char *param
     case GZ_API_C_CONDITIONS_PUT:
         conditions_get(a, w);
         return;
+    case GZ_API_C_RECOVER:
+        gzp_recover_answer(a, a->answer_rid, w);
+        return;
     default:
         break;
     }
@@ -780,6 +796,10 @@ int gzp_api_lobby_call(gzp_api_t *a, const gz_api_call *c, gz_jw *w, gz_api_erro
                     c->id == GZ_API_C_LEAVE_ALONE, err);
     case GZ_API_C_HOST_PREVIEW:
         return host_preview(a, c->body, w, err);
+    case GZ_API_C_RECOVER_PREVIEW:
+    case GZ_API_C_RECOVER:
+    case GZ_API_C_RECOVER_GET:
+        return gzp_recover_call(a, c, w, err);
     case GZ_API_C_HOST_OPEN: {
         gz_terms_outer_t ot;
         gz_terms_current_t ct;

@@ -677,7 +677,8 @@ typedef struct {
  *   end height and the exit-time check; C1 funding transaction and script;
  *   the rebuild (gz_tree_build) and C1's comparison with the import; C8 leaf
  *   kind, own leaf, channels; C5 every output on the path recognised; C6
- *   tiers; C7 tree digest against the exposure records (reason 11).
+ *   tiers; C7 tree digest against the exposure records (reason 11); the
+ *   zero-balance gate on `opening_credit_sat` (GZ_CHK_ZB_BALANCE, reason 1).
  * A member whose own profile is D2 (design 2) also checks record 64's
  * payout scripts (C2), its floor on R, at most 230 members, E against
  * record 24's design-2 bounds in place of the INTERIM window and exit
@@ -686,8 +687,6 @@ typedef struct {
  * no script path (gz_tree_d2_tree_check, in place of C5's path check), and
  * its payouts (gz_tree_d2_payout_check; the distribution against the
  * import's and against record 44).
- *   tiers; C7 tree digest against the exposure records (reason 11); the
- *   zero-balance gate on `opening_credit_sat` (GZ_CHK_ZB_BALANCE, reason 1).
  * `t` is work space and, on success, the tree the member will sign.
  * Stops at the first failure. C2 is the own-leaf row (found from the
  * member's own key, never from a position in the request); C3 and C4 are

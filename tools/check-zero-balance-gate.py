@@ -86,14 +86,15 @@ REVIEWED_FUNCS = {
     ("core/exit/exit_engine.c", "gz_xe_owed_snapshot"): "the host's exit plan reads who is owed (fails closed); credits nothing",
     ("core/exit/exit_engine.c", "gz_xe_owed_no_channels"): "the snapshot's hook until a channel engine exists; answers, credits nothing",
     ("core/exit/exit_engine.c", "gz_xe_set_owed"): "W2: what the host's commitment would pay the member, the budget's input; read, credits nothing",
-    ("core/node/exitslot.c", "gz_c_channel_state"): "the member's exit plan reads whether it has a channel or balance (none before a channel engine); credits nothing",
-    ("core/node/exitslot.c", "gz_c_test_channel"): "test builds only (GZ_TEST_KINDS): sets what gz_c_channel_state answers; credits nothing",
+    ("program/executor.c", "port_test_owed"): "test builds only (GZP_TEST_BUILD, --test-owed): the snapshot's hook naming one member owed, so more is held; credits nothing",
     ("ports/storage/crypto/sc_core.c", "sc_commitment"): "a storage key commitment, not a Lightning one",
     ("ports/storage/crypto/sc_core.c", "sc_commitment_ok"): "as sc_commitment",
     ("ports/storage/crypto/sc_internal.h", "sc_commitment"): "as sc_commitment",
     ("ports/storage/crypto/sc_internal.h", "sc_commitment_ok"): "as sc_commitment",
     ("ports/storage/crypto/sc_files.c", "gz_sc_setup_commit"): "commits a storage setup to disk",
     ("core/funding/funding.c", "commit_signed"): "saves the funding transaction's signed state; no member amount",
+    ("core/node/exitslot.c", "gz_c_channel_state"): "the member's exit plan reads whether it has a channel or balance (none before a channel engine); credits nothing",
+    ("core/node/exitslot.c", "gz_c_test_channel"): "test builds only (GZ_TEST_KINDS): sets what gz_c_channel_state answers; credits nothing",
 }
 # BOLT 1 setup messages (init, ping, pong, alert): carry no amount
 LN_SETUP = re.compile(r"^gz_ln_(init|ping|pong|alert)_(read|write|check)$")

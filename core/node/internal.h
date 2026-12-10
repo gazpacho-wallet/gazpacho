@@ -22,6 +22,8 @@
 #include "gazpacho/signing.h"
 #include "gazpacho/funding.h"
 #include "gazpacho/tree.h"
+#include "gazpacho/exit_engine.h"
+#include "gazpacho/node_exit.h"
 
 #ifdef GZ_TEST_KINDS
 #define GZ_NODE_CHECKS 1        /* the test-build checks of 7.4 and 8.3 */
@@ -204,7 +206,7 @@ enum {
     ENG_TEST1 = 2,
     ENG_SIGN = 3,        /* the signing engine (signslot.c), node-wide */
     ENG_FUNDING = 4,     /* the funding engine (fundslot.c), node-wide */
-    ENG_EXIT = 5,        /* the exit engines (exitslot.c, P4), node-wide */
+    ENG_EXIT = 5,        /* the exit engines (exitslot.c): one table, member exits (P4) or the host's recovery (P5) */
     ENG_SLOT0 = 6,
     ENG_N = ENG_SLOT0 + GZ_NODE_MAX_SLOTS
 };
@@ -381,6 +383,44 @@ typedef struct {
     dq_seen_t seen[DQ_MAX_OFFERS];
     uint32_t seen_seq;
 } dq_t;
+
+/* ---- the activity ledger (activity.c; local-api.md 19) --------------------- */
+/* The keys of the newest entries of the kinds whose record may be saved again for the same act (a funding
+ * status, a round's release, a start, a values version, a pause), read back at a start: one entry per act.
+ * THE BOUND: a record saved again after 2048 newer entries of those kinds writes a second entry for its act (an
+ * entry too many, never one missing); in Slice 1 a factory has at most a few such entries
+ * (test_ledger_ring_bound). */
+#define ACT_KEYS 2048
+/* The lobbies in which this member sent a partial signature (its `signed` entries, by local id), for a
+ * refusal's nothing_signed (local-api.md 14.1). Past the bound, or for a signature whose lobby is not known,
+ * a refusal's fact is left out: unknown, never a false "nothing signed". */
+#define ACT_SIGNED_MAX 512
+/* Entries one bracket may write: every lobby's end and its drop, a ready and a status per factory, and the
+ * rest. Past it the bracket fails (GZ_ERR_BUG): an act is never done without its entry. */
+#define ACT_MAX_BRACKET (4u * GZ_NODE_MAX_SLOTS + 2u * GZ_FUND_MAX_FACTORIES + 16u)
+#define ACT_FACTS_MAX 160
+#define ACT_REC_MAX (GZ_TERMS_OUTER_MAX + GZ_TERMS_CURRENT_MAX + COND_MAX + ACT_FACTS_MAX + 2u * GZ_LOCAL_ID_MAX + 128u)
+/* The entries of one save, built here and then appended to it in one go (gz_action_list_save_append): far more
+ * than a bracket's acts with their saved copies need; past it the bracket fails too. */
+#define ACT_BUF (256u * 1024u)
+_Static_assert(ACT_BUF >= 8u * ACT_REC_MAX, "every lobby's entry with its saved copy fits one save's build space");
+_Static_assert(SG_MAX_STEP_BYTES + ACT_BUF + (size_t)(GZ_NODE_LIST_ACTIONS + ACT_MAX_BRACKET) * 32u * 4u <= GZ_NODE_LIST_BYTES,
+               "the signing engine's worst step and the ledger's entries fit the node's list");
+typedef struct {
+    uint64_t next;                  /* the next entry's number (1 + the highest read or written) */
+    uint64_t keys[ACT_KEYS];        /* a ring of the newest entries' keys */
+    size_t n_keys, key_at;
+    uint64_t signed_in[ACT_SIGNED_MAX];   /* digests of the local ids of lobbies with a `signed` entry */
+    size_t n_signed;
+    int signed_lost;                /* a `signed` entry not remembered (no lobby, or past the bound) */
+    uint16_t cmd;                   /* the person's command being carried out (on_command), 0: none */
+    uint64_t written;               /* entries written in this run (tests) */
+    size_t n_bracket;               /* entries written in the bracket under way */
+    gz_record_t recs[ACT_MAX_BRACKET];
+    size_t n_recs, used;
+    uint8_t buf[ACT_BUF];
+    uint8_t facts[ACT_FACTS_MAX];
+} act_t;
 
 #define VIEW_BODY 12288
 typedef struct {
@@ -626,7 +666,8 @@ typedef struct {
 /* Each engine's budget of distinct watches (7.2), as for timers: an engine
  * that asks for more broke its own cap (GZ_ERR_BUG), so the registry can
  * never be full. A slot's watches are forgotten when it closes. */
-_Static_assert(2 * TE_MAX_WATCHES + GZ_NODE_MAX_SLOTS * TS_MAX_WATCHES + GZ_NODE_FUNDING_WATCHES + GZ_NODE_EXIT_WATCHES <= MAX_WATCHES,
+_Static_assert(2 * TE_MAX_WATCHES + GZ_NODE_MAX_SLOTS * TS_MAX_WATCHES + GZ_NODE_FUNDING_WATCHES + GZ_NODE_EXIT_ENGINE_WATCHES <=
+                   MAX_WATCHES,
                "the engines' watch budgets must fit the registry (7.2)");
 
 /* ---- hand-offs ---------------------------------------------------------- */
@@ -722,6 +763,7 @@ struct gz_node {
     size_t n_nw_timers[ENG_SLOT0];
     int unlocked;                   /* the node-wide signing gate (12.2): memory only, closed at a start */
     api_t api;                      /* the local-API engine (P6a) */
+    act_t act;                      /* the activity ledger (activity.c) */
     dq_t dq;                        /* a query to a host for its lobbies (discovery.c, W12) */
     view_t view;                    /* the view objects (P6a) */
     struct {                        /* a lobby command being carried out */
@@ -757,6 +799,16 @@ struct gz_node {
     size_t fd_arch_n;
     int fd_released[GZ_NODE_MAX_SLOTS]; /* host: the slot's last attempt released a partial signature (H11) */
     gz_rmsg_propose_t fd_prop;      /* a saved proposal read again (record 18) */
+    /* the host's role of the exit table (exitslot.c, P5): its part of the exit memory, NULL for a member, a
+     * host without exit memory or one with no exit_slots */
+    struct xs_hmem *xh;
+    uint32_t n_exit;                /* the host's slots (D33): table entries it may use, at most GZ_NODE_EXIT_SLOTS */
+    int xs_resume_at;               /* the host's stepped resume: the next table entry */
+    uint32_t xs_dest_next;          /* one past the highest exit_destination index loaded or taken (0: none) */
+    int xs_floor_told;              /* the port has been told xs_dest_next this incarnation */
+    uint64_t xs_unplanned;          /* counted: factories gone live whose plan was refused (should never be) */
+    gz_action_list_t *xs_out;       /* the list of the exit engine call under way (the sweep port's saves) */
+    gz_status_t xs_out_st;          /* the first failure appending to it there */
     uint32_t sg_touched;            /* slots an outcome reached in the signing call under way */
     int sg_defer;                   /* a lobby called the engine: its outcomes wait (U1) */
     uint64_t sg_lost, sg_refused;   /* outcomes for a lobby that has ended; proposals the checks refused */
@@ -791,6 +843,83 @@ struct gz_node {
     size_t cq_head, cq_n;
 };
 
+/* ---- the exit table's host role (exitslot.c, P5) --------------------------- */
+
+/* One host engine's worst step in the composite: the engine's own bound (exit_engine.h, GZ_XE_MAX_STEP_ACTIONS) for a
+ * tree of GZ_SIGN_MAX_ITEMS transactions and a host plan's one step (the root kickoff), with the composite's
+ * lines (test builds check every step against it, handoff.c); and its
+ * bytes: a plan record of 64 nodes, a sweep saved and sent, every live sweep sent again
+ * (at most 3 x 64 inputs between them), the root kickoff and its child, lines. */
+#define XS_STEP_ACTIONS (4u * GZ_SIGN_MAX_ITEMS + 4u * 1u + 16u + 4u + 4u)   /* + exit_hold, exit_destination, lines */
+#define XS_STEP_BYTES (64u * 1024u)
+_Static_assert(GZ_SIGN_MAX_ITEMS * 3u <= GZ_TREE_MAX_NODES, "a signed tree fits the exit engine");
+_Static_assert(2u * GZ_SIGN_MAX_ITEMS + 2u * GZ_SIGN_MAX_PARTICIPANTS - 1u <= GZ_NODE_EXIT_HOST_WATCHES,
+               "a host exit engine's watches fit its budget (node.h)");
+/* The exit engine's worst step, the larger role's: GZ_NODE_MAX_EXITS member exits, or every host slot. */
+#define XS_ENGINE_STEP_ACTIONS \
+    (XS_MAX_STEP_ACTIONS > GZ_NODE_EXIT_SLOTS * XS_STEP_ACTIONS ? XS_MAX_STEP_ACTIONS : GZ_NODE_EXIT_SLOTS * XS_STEP_ACTIONS)
+#define XS_ENGINE_STEP_BYTES \
+    (XS_MAX_STEP_BYTES > GZ_NODE_EXIT_SLOTS * XS_STEP_BYTES ? XS_MAX_STEP_BYTES : GZ_NODE_EXIT_SLOTS * XS_STEP_BYTES)
+
+/* A factory's tree build inputs, as exit_hold saves them (exit.md 6.8, "The signer's tree after a start"). */
+typedef struct {
+    uint32_t epoch, key_index;      /* the signer slot */
+    uint8_t levels[GZ_TREE_MAX_LEVELS];
+    uint8_t n_levels, fixed_levels;
+    uint32_t n_members;
+    uint8_t host_key[33];
+    uint8_t member_keys[GZ_SIGN_MAX_PARTICIPANTS - 1][33];
+    uint32_t end_height, lstock_csv;
+    uint64_t tree_feerate;
+    gz_outpoint_t funding;
+    uint64_t funding_amount;
+    uint8_t funding_script[34];
+} xs_hold_t;
+
+/* The host's part of table entry i (the engine itself is the table's gz_xe_t, keyed by its scope). */
+typedef struct {
+    struct gz_node *c;              /* the node (the port wrappers' context) */
+    uint32_t i;                     /* its table entry */
+    int have_hold;                  /* exit_hold saved or loaded */
+    /* The tree's build inputs (exit_hold's contents). Before live, kept from the check before funding
+     * (hold_kept, rev162 M1), so the plan at live is rebuilt even after the lobby has closed; from
+     * live on, saved as exit_hold and loaded at every start. */
+    int hold_kept;
+    xs_hold_t hold;
+    int held;                       /* the signer holds the tree (memory: this incarnation) */
+    int hold_tried;                 /* asked of the signer this incarnation */
+    int have_dest;                  /* exit_destination saved or loaded */
+    uint32_t dest;
+    int dest_new;                   /* taken in the call under way: its line is due */
+    int unheld_said;                /* host_recovery_unheld logged this incarnation */
+} xs_host_t;
+
+/* The host's part of the exit memory, after the table (exitslot.c): work space and each entry's host part. The
+ * plan being made is the node's xs_plan, as a member's. */
+struct xs_hmem {
+    gz_tree_t tree;                 /* a plan's tree, rebuilt from the round (exitslot.c, xs_build) */
+    uint8_t keys[GZ_SIGN_MAX_PARTICIPANTS][33];
+    uint8_t sigs[GZ_SIGN_MAX_ITEMS][64];
+    uint8_t owed[GZ_TREE_MAX_MEMBERS / 8];
+    uint8_t work[GZ_XE_MAX_SIGNED];
+    xs_hold_t hold;                 /* the build inputs of the plan's tree (xs_build) */
+    xs_host_t h[GZ_NODE_EXIT_PLANS];
+};
+
+/* D33: 1 when the host may take on the lobby `scope` (NULL: a new one), with
+ * every other open hosted lobby, funded factory not yet live and exit engine not
+ * ended counted once by scope; 0 when the slots would be full. */
+int gz_xs_room(const gz_node_t *c, const uint8_t *scope);
+/* Before a host's funding is signed (D33): 0 to go on, else why not (a log word). On 0 the tree's build
+ * inputs (exit_hold) are appended to out as one save, to be journaled ahead of the funding's signature and
+ * broadcast; *st is a failure to append (the bracket's error). */
+const char *gz_xs_check(gz_node_t *c, const uint8_t scope[32], const gz_sign_round_t *r, gz_action_list_t *out,
+                        gz_status_t *st);
+/* The host's factory has gone live (in the funding engine's bracket): its plan saved. */
+gz_status_t gz_xs_live(gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *funding, gz_action_list_t *out);
+/* The engine of `scope` in the exit table, or NULL (tests). */
+gz_xe_t *gz_xs_find(gz_node_t *c, const uint8_t scope[32]);
+
 /* handoff.c */
 uint16_t gz_c_area(const gz_node_t *c, int eng);
 /* signslot.c: a member's conditions for the safe-to-sign checks, from its
@@ -819,7 +948,8 @@ gz_status_t gz_c_exit_live_scope(gz_node_t *c, const uint8_t scope[32], const gz
 /* A plan wanted before Live (the member's ack: the lobby and its round are
  * held now, maybe not at Live): tried at the next tips until saved. */
 void gz_xs_want_plan(gz_node_t *c, const uint8_t scope[32]);
-/* The leave-alone commands (0x07xx) in c->xs_cmd, as gz_c_slot_inline runs them. */
+/* The exit commands (0x07xx: leave-alone, a member's; recover, a host's) in c->xs_cmd, as gz_c_slot_inline runs
+ * them. */
 gz_status_t gz_xs_command_inline(gz_node_t *c, int eng, gz_action_list_t *out);
 gz_status_t gz_c_slot_inline(gz_node_t *c, int eng, gz_status_t (*fn)(gz_node_t *, int, gz_action_list_t *),
                              gz_action_list_t *out);
@@ -842,8 +972,12 @@ void gz_c_test_exit_arm_scope(gz_node_t *c, const uint8_t scope[32], const gz_ou
 void gz_c_test_exit_verify(gz_node_t *c, int (*verify)(void *ctx, const uint8_t *tx, size_t len, uint64_t amount,
                                                      const uint8_t script[34]));
 #endif
+/* The exit table is on (exit memory given); the host's role of it is on. */
 int gz_xs_on(const gz_node_t *c);
-void gz_xs_init(gz_node_t *c);
+int gz_xs_host_on(const gz_node_t *c);
+/* The exit table in the caller's memory; a host's role checked (GZ_ERR_ARGUMENT: a host with exit slots and
+ * no signing engine, port or room). */
+gz_status_t gz_xs_init(gz_node_t *c);
 gz_status_t gz_xs_load(gz_node_t *c, const gz_record_t *rec, gz_batch_id_t at);
 const gz_engine_ops_t *gz_xs_ops(void);
 gz_status_t gz_xs_views(gz_node_t *c, int force, gz_action_list_t *out);
@@ -980,6 +1114,10 @@ gz_status_t gz_view_slot(gz_node_t *c, int i, int force, gz_action_list_t *out);
 /* A node attention item of its own (kind 7: funding_unwatched, watch_dropped), naming slot s's lobby when s is
  * not NULL; `gone` withdraws it. */
 gz_status_t gz_view_attention_item(gz_node_t *c, const char *id, uint8_t code, const slot_t *s, int gone, gz_action_list_t *out);
+/* funded_not_live (local-api.md 11.4): an item naming slot s's lobby when s is not NULL, the funding txid (32, the
+ * byte order the chain hashes) and why (GZ_FUND_NL_*). */
+gz_status_t gz_view_attention_not_live(gz_node_t *c, const char *id, const slot_t *s, const uint8_t txid[32], uint8_t why,
+                                       gz_action_list_t *out);
 /* The watch_dropped notice (re-reviews of #137, round 6, ruling 50): `count` lobbies dropped; the newest `n`, each its
  * local id (NULL or empty: none) and host key (NULL: none), the first named as the item's lobby; since `since`. */
 gz_status_t gz_view_attention_dropped(gz_node_t *c, const char *id, uint64_t count, const char *const *lobby,
@@ -987,6 +1125,11 @@ gz_status_t gz_view_attention_dropped(gz_node_t *c, const char *id, uint64_t cou
 gz_status_t gz_view_start(gz_node_t *c, gz_action_list_t *out, int *done);
 gz_status_t gz_view_object(gz_node_t *c, uint8_t kind, const char *id, const uint8_t *fields, size_t n,
                            uint64_t *last, int force, gz_action_list_t *out);
+
+/* activity.c: after a bracket's merges, one entry per act its saves record, in that act's own save. */
+gz_status_t gz_act_bracket(gz_node_t *c, size_t from, gz_action_list_t *out);
+gz_status_t gz_act_load(gz_node_t *c, const gz_record_t *rec);
+int gz_view_fit18(const gz_lobby_member_t *m, const gz_lobby_conditions_t *cond, uint8_t f[18]);
 
 /* api.c */
 gz_status_t gz_api_load(gz_node_t *c, const gz_record_t *rec);
@@ -1030,6 +1173,8 @@ int gz_sg_may_take(void *ctx, const gz_sign_round_t *r);   /* the watch budget a
  * (local-api.md 11.3, PR 55) and a conditions change (PR 77) must ask the same. */
 int gz_ls_partials_out(const gz_node_t *c, const uint8_t scope[32]);
 const gz_engine_ops_t *gz_sg_ops(void);
+/* The tree a proposal names, from the lobby's terms (signslot.c): 1, or 0. */
+int gz_sg_tree(gz_node_t *c, const gz_terms_outer_t *o, const gz_tree_proposal_t *p, gz_tree_t *t);
 gz_status_t gz_sg_after(gz_node_t *c, gz_action_list_t *out);
 gz_status_t gz_sg_drain(gz_node_t *c, gz_action_list_t *out);
 void gz_sg_keyed_add(gz_node_t *c, const slot_t *s);
@@ -1040,6 +1185,9 @@ const gz_engine_ops_t *gz_fd_ops(void);
 gz_status_t gz_fd_plan(gz_node_t *c, const gz_fund_plan_in_t *in, gz_action_list_t *out, gz_fund_plan_out_t *res);
 int gz_fd_h1(gz_node_t *c, const gz_sign_outcome_t *o);
 gz_status_t gz_fd_apply(gz_node_t *c, const uint8_t scope[32], gz_action_list_t *out);
+gz_status_t gz_fd_host_drop(gz_node_t *c, const uint8_t scope[32], gz_action_list_t *out);
+/* The proposal a round saved, decoded into c->fd_prop: 1 and *p, or 0. */
+int gz_fd_proposal(gz_node_t *c, const gz_sign_round_t *r, const gz_tree_proposal_t **p);
 gz_status_t gz_fd_member_acked(gz_node_t *c, const gz_sign_outcome_t *o, gz_action_list_t *out);
 void gz_fd_acked_arm(gz_node_t *c);
 /* 1 if lobby `scope` has a creation in progress the funding engine's table does not show: never dropped for room. */
