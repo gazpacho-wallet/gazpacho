@@ -354,6 +354,10 @@ target_compile_options(gz-net PRIVATE ${GZ_NEW_CODE_WARNINGS})
 gz_add_test(net_noise tests/net/test_noise.c gazpacho_net)
 gz_add_test(net_frame tests/net/test_frame.c gazpacho_net 20000)
 gz_add_test(net_conn  tests/net/test_conn.c  gazpacho_net)
+# The member's pin guard and interrupted reads and writes, under injected
+# faults (GNU ld's --wrap): faults the real system does not make on demand.
+gz_add_test(net_conn_faults tests/net/test_conn_faults.c gazpacho_net)
+target_link_options(test_net_conn_faults PRIVATE "LINKER:--wrap=gz_noise_remote_static,--wrap=recv,--wrap=send")
 gz_add_test(net_envelope tests/net/test_envelope.c gazpacho_net)
 gz_add_test(net_lnmsg tests/net/test_lnmsg.c gazpacho_net)
 gz_add_test(net_peers tests/net/test_peers.c gazpacho_net)
