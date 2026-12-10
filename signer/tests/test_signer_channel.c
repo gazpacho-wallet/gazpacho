@@ -96,7 +96,9 @@ static void load_kseed(void)
     exit(2);
 }
 
+#if GZ_CH_RULE_OFF == 0 /* used only by the vector checks below */
 static inline gzw_network net_of(const char *s) { return strcmp(s, "regtest") == 0 ? GZW_NET_REGTEST : GZW_NET_SIGNET; }
+#endif
 
 static int point_of(const uint8_t sec[32], uint8_t pub[33])
 {
