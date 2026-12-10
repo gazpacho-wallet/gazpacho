@@ -9,10 +9,9 @@ the signet run uses; the runs started together, GZ_DRYRUN_PARALLEL at a time
     python3 -I signet_dryrun.py PATH_TO_GAZPACHO_TEST WORK_DIR GZ_CHAIN_TEST [BITCOIN_BIN_DIR]
 
 Exits 77 (skipped) without bitcoind. Before any chain starts, the driver's
-fail-closed rules: signet without --standing-approval, a milestone that cannot
-bring its coins back on signet yet (F1 wide, F2 life: P5), a fee rate other than
-0.1 sat/vB, gz-chain-test on signet, and resuming a regtest run are each
-refused, and nothing is written. Then each run, from its results.json:
+fail-closed rules: signet without --standing-approval, a milestone not built
+(F10 close), a fee rate other than 0.1 sat/vB, gz-chain-test on signet, and
+resuming a regtest run are each refused, and nothing is written. Then each run, from its results.json:
   s12        the probe finds the package endpoint on both servers; the zero-fee
              parent is refused alone and taken as a package, both mined.
   f3, f4     S1: the root kickoff as a package (S12 step 4) and alone; the
@@ -36,9 +35,11 @@ refused, and nothing is written. Then each run, from its results.json:
              restarted during S2's exit, RESTORE started from its backup, S4,
              CRASH, RESTORE and STAY online at the sweep, OFF offline until
              after it; every member's root output accounted to the satoshi.
-  f1, f2     what is left in the tree for P5 is pinned: the ledger names every
-             unspent output of a confirmed tree transaction (no --allow-
-             unnamed) and its total equals the members' remainders (f2: 40,000).
+  f1, f2     what the root sweeps leave in the tree (f2: S2's and S3's leaves,
+             40,000; f1: more) is swept by the host's own program (P5, #181)
+             to its own receive addresses at 0.1 sat/vB: every leftover output
+             of each member's path swept, left = back + fees to the satoshi,
+             nothing left in the tree, the ledger's host group = every sweep.
   f10        the cooperative close (S14) is a placeholder: refused on signet,
              skipped on regtest with its reason recorded, nothing started.
 With GZ_DRYRUN_ONLY set, the runs left out are named and the test exits 77
@@ -68,10 +69,6 @@ def refusals(exe, gzc, work):
     out = os.path.join(work, "refused")
     cases = [
         ("signet without the standing approval", ["--chain", "signet", "--milestone", "s1"], "standing-approval"),
-        ("life on signet (its coins need P5)", ["--chain", "signet", "--standing-approval", "--milestone", "life"],
-         "does not run on signet yet"),
-        ("wide on signet (its coins need P5)", ["--chain", "signet", "--standing-approval", "--milestone", "wide"],
-         "does not run on signet yet"),
         ("close (F10) on signet: not built", ["--chain", "signet", "--standing-approval", "--milestone", "close"],
          "the cooperative close (S14, spec/close.md #210) is not built yet"),
         ("a fee rate of 1 sat/vB", ["--chain", "regtest", "--milestone", "s1", "--fee-rate", "1"], "0.1 sat/vB"),
@@ -87,9 +84,9 @@ def refusals(exe, gzc, work):
     check(rc == 2 and "does not resume" in o, "refused: resuming a regtest run")
     rc, o = drive("--list", "--chain", "signet")
     ready = sorted(ln.split()[0] for ln in o.splitlines() if ln.rstrip().endswith("ready"))
-    check(rc == 0 and ready == ["s1", "s10", "s12", "s5", "s6", "s9"] and o.count("NOT on signet") == 3
-          and "cooperative close (S14, spec/close.md #210) is not built yet" in o,
-          "--list: s12, s1, s5, s6, s9 and s10 ready on signet; life, wide and close (not built) not (%s)" % ready)
+    check(rc == 0 and ready == ["life", "s1", "s10", "s12", "s5", "s6", "s9", "wide"] and o.count("NOT on signet") == 1
+          and "NOT on signet: the cooperative close (S14, spec/close.md #210) is not built yet" in o,
+          "--list: s12, s1, s5, life, wide, s6, s9 and s10 ready on signet; close (not built) not (%s)" % ready)
     rc, o = drive("--list", "--chain", "regtest")
     check(rc == 0 and "NOT on regtest: the cooperative close" in o and o.count("ready") == 8,
           "--list on regtest: every run ready but close (not built)")
@@ -123,6 +120,26 @@ def remainders(mem):
         for e in m.get("left", []):
             seen[e["outpoint"]] = e["sat"] or 0
     return sum(seen.values())
+
+
+def recovered(x, mem, want):
+    """P5: what the root sweeps left in the tree, `want` sat (the members' remainders), all swept by the
+    host's own program: every remainder outpoint spent by one of its sweeps, each sweep paying one output
+    to a receive index of the host's at 0.1 sat/vB, back + fees = want; the ledger: no tree group, and
+    its host group = the root sweeps + the recovery."""
+    rows = x.get("recovered", [])
+    left = {"%s:%d" % (o["txid"], o["vout"]): o["value"] for o in x.get("recover_left", [])}
+    sweeps = {s["txid"] for s in rows}
+    paths = [e for m in mem.values() for e in m.get("left", [])]
+    back = sum(s["out"] for s in x.get("sweeps", [])) + x.get("recovered_sat", -1)
+    return (sum(left.values()) == want == remainders(mem) and set(e["outpoint"] for e in paths) == set(left)
+            and all(e["swept_by"] in sweeps for e in paths)
+            and sorted(i for s in rows for i in s["inputs"]) == sorted(left)
+            and all(isinstance(s["index"], int) and s["vsize"] * 0.1 <= s["fee"] < s["vsize"] * 0.1 + 1 for s in rows)
+            and x.get("recovered_sat", 0) + x.get("recovered_fee", 0) == want and x.get("recovered_sat", 0) > 0
+            and sum(s["out"] for s in rows) == x.get("recovered_sat") and sum(s["fee"] for s in rows) == x.get("recovered_fee")
+            and x.get("tree_left_sat") == 0 and "tree" not in x.get("ledger_groups", {})
+            and x.get("ledger_groups", {}).get("host") == back)
 
 
 def outcome(work, name, rc, o):
@@ -202,9 +219,8 @@ def main():
         mem = x.get("members", {})
         check(len(mem) == 4 and all(m["ended"] in ("tree", "host_sweep") for m in mem.values()),
               "f2: every member's root output accounted: %s" % {k: m["ended"] for k, m in mem.items()})
-        check(x.get("tree_left_sat") == 40000 == x.get("ledger_groups", {}).get("tree") and remainders(mem) == 40000,
-              "f2: left in the tree for P5, pinned by the ledger: %s sat = S2's and S3's leaves, 4 x 10,000 (members: %s)"
-              % (x.get("tree_left_sat"), remainders(mem)))
+        check(recovered(x, mem, 40000), "f2: the host's program sweeps S2's and S3's leaves, 4 x 10,000 sat, to its own "
+              "addresses: %s sat back + %s sat fees; nothing left in the tree" % (x.get("recovered_sat"), x.get("recovered_fee")))
     if "f1" in v:
         x = v["f1"]
         roles = x.get("roles", {})
@@ -221,10 +237,10 @@ def main():
               "f1: S4 and OFF swept by the host at L")
         leaves = [m for n, m in mem.items() if roles.get(n) in ("S2", "S3")]
         check(len(leaves) == 2 and all([e["sat"] for e in m["left"]] == [10000, 10000] for m in leaves),
-              "f1: S2's and S3's leaves each leave 10,000 + 10,000 sat (channel and spare) for P5")
-        check(x.get("tree_left_sat") == x.get("ledger_groups", {}).get("tree") == remainders(mem) > 40000,
-              "f1: left in the tree for P5, pinned by the ledger: %s sat = the members' remainders %s"
-              % (x.get("tree_left_sat"), remainders(mem)))
+              "f1: S2's and S3's leaves each leave 10,000 + 10,000 sat (channel and spare) in the tree")
+        check(remainders(mem) > 40000 and recovered(x, mem, remainders(mem)),
+              "f1: the host's program sweeps what the members' paths left, %s sat: %s sat back + %s sat fees; "
+              "nothing left in the tree" % (remainders(mem), x.get("recovered_sat"), x.get("recovered_fee")))
     skipped = [r[0] for r in RUNS if r not in runs]
     if skipped:
         print("SKIP: GZ_DRYRUN_ONLY left out %s: only the whole set passes" % ", ".join(skipped))
