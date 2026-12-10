@@ -75,7 +75,8 @@ target_link_libraries(exit_regtest PRIVATE gazpacho_exit gazpacho_tree_import ga
 target_compile_options(exit_regtest PRIVATE ${GZ_NEW_CODE_WARNINGS})
 # W3 with rule 1 (PAYOUTS) off: the locked watcher without the bundle's payouts (the loss, on regtest).
 add_executable(exit_regtest_off1 ${PROJECT_SOURCE_DIR}/tests/regtest/exit_regtest.c ${GZ_EXIT_DIR}/exit_bundle.c)
-target_link_libraries(exit_regtest_off1 PRIVATE gazpacho_exit gazpacho_tree_import gazpacho_storage_crypto)
+target_link_libraries(exit_regtest_off1 PRIVATE gazpacho_exit gazpacho_tree_import gazpacho_storage_crypto
+                      gazpacho_signer_exit_test_keys)
 target_compile_definitions(exit_regtest_off1 PRIVATE GZ_XB_RULE_OFF=1)
 target_compile_options(exit_regtest_off1 PRIVATE ${GZ_NEW_CODE_WARNINGS})
 if(GZ_PYTHON3)
