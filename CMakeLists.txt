@@ -618,6 +618,8 @@ endif()
 
 # --- trees from terms and the creation checks (core/tree) ---
 add_subdirectory(core/tree)
+# The test oracle for design 2's payouts (#508 at 6e79b537, test-only).
+add_subdirectory(tests/oracle)
 add_subdirectory(core/funding)
 add_subdirectory(core/exit)
 
