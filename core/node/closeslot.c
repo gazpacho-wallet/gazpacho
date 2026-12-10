@@ -99,6 +99,7 @@ struct cl_mem {
     gz_rmsg_propose_t pr;
     gz_sign_msg_t sm;
     gz_close_tx_t tx;
+    uint8_t parts_buf[130 * GZ_SIGN_MAX_PARTICIPANTS];   /* close_basis's participants, being written */
     gz_close_tx_t tx_view;                /* the local API's reads (gz_node_close_view, _preview) */
     uint8_t signed_tx[GZ_CM_MAX_SIGNED];
     gz_close_member_t view;
@@ -243,8 +244,8 @@ static size_t basis_enc(gz_node_t *c, const cl_basis_t *b)
     if (st == GZ_OK && b->n_parts) {
         size_t need = 130u * b->n_parts;
         if (at + need + 8 > cap) return 0;
-        /* the participants back to back, written in place */
-        uint8_t tmp[130 * GZ_SIGN_MAX_PARTICIPANTS];
+        /* the participants back to back, in the close's memory (no large buffer on the stack) */
+        uint8_t *tmp = c->cl->parts_buf;
         for (uint32_t i = 0; i < b->n_parts; i++) {
             memcpy(tmp + 130 * i, b->parts[i].factory_key, 33);
             memcpy(tmp + 130 * i + 33, b->parts[i].contribution_key, 33);

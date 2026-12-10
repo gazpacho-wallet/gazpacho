@@ -824,6 +824,7 @@ int gz_sg_close_basis_member(gz_node_t *c, const uint8_t scope[32], const gz_out
 {
     int i = sg_slot(c, scope);
     const slot_t *s;
+    gz_tree_params_t prm;   /* at function scope: no block-scope buffer for the checkers to poison */
     if (c->cfg.host || !c->sign || i < 0) return 0;
     s = &c->slots[i];
     if (s->host || !s->lobby.m.have_terms || !s->lobby.m.seat_key_saved) return 0;
@@ -837,7 +838,6 @@ int gz_sg_close_basis_member(gz_node_t *c, const uint8_t scope[32], const gz_out
             continue;
         if (!sg_basis_round(c, scope, r, b)) continue;
         {
-            gz_tree_params_t prm;
             if (gz_tree_params(&s->lobby.m.terms, (uint32_t)b->n_parts - 1, &prm) == GZ_TREE_P_OK && prm.tree_feerate)
                 b->rate_floor = prm.tree_feerate;
             if (s->cond.limits.max_tree_feerate) b->rate_ceiling = s->cond.limits.max_tree_feerate;
