@@ -40,6 +40,7 @@ static int can_close(const sim_node_t *nd)
     return chw_spends(&S.w, &p->own_state, (gz_ch_side_t)p->role, p->own_sig, CHW_FUNDING);
 }
 
+#if GZ_CH_RULE_OFF == 0 /* the helpers below are used only by the checks inside this block */
 /* The host's output on a complete commitment, by 4.5's formula. */
 static inline uint64_t host_main_by_formula(const gz_ch_state_t *st, gz_ch_side_t side)
 {
@@ -60,7 +61,6 @@ static inline uint64_t host_main(const gz_ch_state_t *st, gz_ch_side_t side)
     return c.host_main;
 }
 
-#if GZ_CH_RULE_OFF == 0
 /* ---- the opening ---- */
 static void open_both(void)
 {
