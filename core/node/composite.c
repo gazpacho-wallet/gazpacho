@@ -491,8 +491,8 @@ static gz_status_t on_command_in(gz_node_t *c, const gz_event_t *ev, gz_action_l
     if (gz_rec_find(cmd, GZ_CMD_REC_COMMAND, &v) == 1 && v.len == 2) code = gz_get_u16(v.data);
     /* An API request's id, and the pause, first (api.c); then the API's own. */
     if (code && (GZ_CMD_RANGE(code) == GZ_CMD_RANGE_LOBBY || GZ_CMD_RANGE(code) == GZ_CMD_RANGE_NODE ||
-                 GZ_CMD_RANGE(code) == GZ_CMD_RANGE_API || GZ_CMD_RANGE(code) == GZ_CMD_RANGE_PAYMENT ||
-                 GZ_CMD_RANGE(code) == GZ_CMD_RANGE_EXIT)) {   /* M4 */
+                 GZ_CMD_RANGE(code) == GZ_CMD_RANGE_PAYMENT ||
+                 GZ_CMD_RANGE(code) == GZ_CMD_RANGE_API || GZ_CMD_RANGE(code) == GZ_CMD_RANGE_EXIT)) {   /* M4 */
         int done = 0;
         gz_status_t st = gz_api_precheck(c, code, cmd, out, &done);
         if (st != GZ_OK || done) return st;
