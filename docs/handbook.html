@@ -394,7 +394,13 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <a class="sec" href="#c29-shape-of-the-repository" title="Shape of the repository">Shape of the repository</a>
 <a class="sec" href="#c29-infrastructure-we-run" title="Infrastructure we run">Infrastructure we run</a>
 <a class="sec" href="#c29-rough-totals" title="Rough totals">Rough totals</a>
-<a class="sec" href="#c29-biggest-unknowns" title="Biggest unknowns">Biggest unknowns</a></nav>
+<a class="sec" href="#c29-biggest-unknowns" title="Biggest unknowns">Biggest unknowns</a>
+<a class="ch" href="#c30">Milestone-only measures</a>
+<a class="sec" href="#c30-1-the-measures" title="1. The measures">1. The measures</a>
+<a class="sec" href="#c30-2-every-marked-item" title="2. Every marked item">2. Every marked item</a>
+<a class="sec" href="#c30-3-not-marked-here-places-an-open-pull-re" title="3. Not marked here: places an open pull request rewrites">3. Not marked here: places an open pull request rewrites</a>
+<a class="sec" href="#c30-4-permanent-rules-met-while-marking-left" title="4. Permanent rules met while marking, left unmarked">4. Permanent rules met while marking, left unmarked</a>
+<a class="sec" href="#c30-5-decisions" title="5. Decisions">5. Decisions</a></nav>
 <main>
 <p class="lead">Every project document in one file. Closed, it is a list of contents; open a line to read that part, or use "Open all" for the complete text. Built on 2026-12-10 from the repository's documents. The illustrated summary with diagrams is <a href="design.html">design.html</a>.</p>
 <section class="chapter" id="c1"><h2>Start here</h2><p class="desc">Terms, facts, decisions in force, and how sure we are of each claim.</p><p class="file">Gazpacho knowledge base · <code>docs/KNOWLEDGE-BASE.md</code></p>
@@ -712,6 +718,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <li>Lightning's own wire language; factory messages inside one custom message type.</li>
 <li>Members adding their own coins, several hosts per factory, swap-in and swap-out: after the first release.</li>
 </ul>
+<p>[MILESTONE-ONLY] MT-44, Advanceless tree. Here: "1.0.0 trees are advanceless" in the construction list. Real 1.0: shared leaves (K &gt; 1) whose sales chain new pseudo-Spilman states, and at most one timed layer if signet shows stock running out. Designed: <code>docs/full-scope/02-liquidity-sales.md</code> 4; <code>docs/full-scope/03-timed-levels.md</code> 4.</p>
 <h4>Safety</h4>
 <ul>
 <li>One member-side rule before every signature. Save before send. Signing secrets never stored. A restored backup never publishes its own state.</li>
@@ -719,6 +726,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <li>About two weeks to respond to an old state in 1.0.0: the channel's revocation window, set by the terms; the design's figure, not measured (<code>spec/safety-rule.md</code> section 7). It holds below a timed layer only if the channel engine keeps every old anchor current; in 1.1.0 a member above its coverage may have under a day. The watch engine can also run as a separate process.</li>
 <li>New joining or safety rules are normally changes to the safe-to-sign code itself, which is kept as one small, tested module.</li>
 </ul>
+<p>[MILESTONE-ONLY] MT-45, No on-chain reserve; old-state window equal to the revocation window. Here: no on-chain reserve and the two-week window of the two bullets above. Real 1.0: a member above its coverage keeps a small on-chain coin (decision 5); under a timed layer such a member may have about a day (03). Designed: <code>docs/full-scope/02-liquidity-sales.md</code> 6.3; <code>docs/full-scope/03-timed-levels.md</code> 7.</p>
 <h4>Forming a factory</h4>
 <ul>
 <li>A lobby like a game server, with member conditions that are locked in. Gathering is long; signing is short at a scheduled start; the host sets both timers.</li>
@@ -1011,7 +1019,8 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>Payout to an outside or cold wallet. Closing into the next factory; the reference's key-hand-over rotation; swap-out as a fallback; a companion device for unattended moves. Built-in Tor (for example Arti), automatic onion creation and DNS-name hosts (owner decision 16g). Accountability proofs published to Nostr from fresh keys after a lobby ends. After 1.2.0: mode D, watchtower services, as the fourth way to take part: D2 first, then D1 (opt-in, at least two services, built-in watcher stays on); D3 off by default; D4 never offered (decision 16h)</td>
 </tr>
 </tbody>
-</table></div></div></details>
+</table></div>
+<p>[MILESTONE-ONLY] MT-39, Release names: "1.0.0" is the first milestone, "1.1.0" holds real-1.0 features. Here: the 1.0.0 and 1.1.0 rows (and "1.0.0 trees are advanceless" in the Tree row and M4). Real 1.0: the full set of <code>docs/full-scope/README.md</code> 1.1; the milestone renamed by the owner's choice (README 5). Designed: <code>docs/full-scope/README.md</code> 1.1.</p></div></details>
 <details id="c2-work-list"><summary>Work list</summary><div class="body"><p>Items decided by the owner that are not yet tied to a milestone (<code>ux/decisions.md</code>).</p>
 <div class="tw"><table>
 <thead>
@@ -1180,7 +1189,8 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </section>
 <section class="chapter" id="c3"><h2>Design</h2><p class="desc">The design currently in force, consolidated.</p><p class="file">Gazpacho design · <code>docs/DESIGN.md</code></p>
 <div class="intro"><p>The current design, consolidated. 2026-11-11; owner decisions of 11 and 12 Nov added 2026-11-12; contradictions found by the gap review corrected 2026-11-12; three stale statements corrected 2026-12-10 after the independent verification (section 18).</p>
-<p>How it got here, with dates, findings and superseded ideas, is in <code>RECORD.md</code>. Where the two differ, this file is the one in force. The illustrated version is <code>design.html</code>.</p></div>
+<p>How it got here, with dates, findings and superseded ideas, is in <code>RECORD.md</code>. Where the two differ, this file is the one in force. The illustrated version is <code>design.html</code>.</p>
+<p><strong>The first milestone is not the real 1.0.</strong> Several measures below exist only because of today's build (the advanceless tree, one member per leaf, no sales, INTERIM trees, among others). Each is marked <code>[MILESTONE-ONLY]</code> where it is stated, with what replaces it in the real 1.0; the list is <code>MILESTONE-TEMPORARY.md</code>, the real 1.0's designs are in <code>full-scope/</code>.</p></div>
 <details id="c3-1-what-gazpacho-is"><summary>1. What Gazpacho is</summary><div class="body"><p>One program that lets a person join a SuperScalar channel factory as a <strong>member</strong> or run one as a <strong>host</strong>. It carries its own small Lightning node for factory channels and an ordinary on-chain wallet, and reads the chain through Electrum-style servers or the user's own node. It needs no modified node software. First releases are signet-only; the code for mainnet exists and is switched off.</p></div></details>
 <details id="c3-2-where-the-code-comes-from"><summary>2. Where the code comes from</summary><div class="body"><ul>
 <li><strong>Imported unchanged</strong> from SuperScalar, pinned to a known version under <code>core/superscalar/</code>: tree building, group signing, timelock counter, ladder, transaction and script building, adaptor signatures, key derivation, recovery phrases, address and invoice encoding, fee helpers. 38 files. A manifest records each file's checksum, and a script refreshes the copy.</li>
@@ -1303,7 +1313,8 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <li><strong>Exit fees</strong> are built in from the host's side, with pay-to-anchor outputs so anyone can raise a fee. No on-chain reserve is required or recommended in 1.0.0 (owner decision 6); in 1.1.0 a member above its coverage keeps a small on-chain coin (decision 5).</li>
 <li><strong>Away protection:</strong> about two weeks to respond to an old state in 1.0.0, the channel's revocation window (the design's figure, not measured; <code>spec/safety-rule.md</code> sections 7 and 8). In 1.1.0 a member above its coverage may have under a day.</li>
 <li>A new safety or joining rule is normally a reviewed change to the safe-to-sign module, proposed through a SIP.</li>
-</ul></div></details>
+</ul>
+<p>[MILESTONE-ONLY] MT-33, No on-chain reserve; old-state window equal to the revocation window. Here: no on-chain reserve, and about two weeks to answer an old state. Real 1.0: a member above its coverage keeps a small on-chain coin (decision 5); under a timed layer such a member may have about a day (03). Designed: <code>docs/full-scope/02-liquidity-sales.md</code> 6.3; <code>docs/full-scope/03-timed-levels.md</code> 7.</p></div></details>
 <details id="c3-7-the-factory"><summary>7. The factory</summary><div class="body"><ul>
 <li><strong>1.0.0 trees are advanceless</strong> (owner decision 9, 2026-11-12): every interior level is fixed, with no timed (Decker-Wattenhofer) levels. Timed levels and layer updates arrive with 1.1.0, together with liquidity sales. Extending a factory's life always means rotation to a new funding output; refresh in place is never used. This replaces the earlier "full layered tree in the first release".</li>
 <li>One member per leaf (K = 1). The designer's pseudo-Spilman leaf shares the host's liquidity among several members; with one member it is a plain leaf, and the pseudo-Spilman form arrives with shared leaves and sales in 1.1.0 (<code>spec/exit.md</code> open point 45). <em>Changed 2026-12-10 (independent verification, N1): this line said "Pseudo-Spilman leaves, one member per leaf".</em> Payments never change the tree. In 1.0.0 nothing changes the tree after creation; liquidity changes arrive with 1.1.0.</li>
@@ -1316,7 +1327,9 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <li>Size: tens of members, the designer's scale. Today the program forms factories of at most 23 members (the signing engine's limits, <code>docs/notes/big-factory.md</code>); raising that is staged, 64 first. The code's bounds still differ (design 2's distribution transaction caps at 230, the tree builder at 256), and one stated maximum is an open point (<code>spec/exit.md</code> open points 16 and 47). Routine tests at smaller sizes. <em>Changed 2026-12-10 (independent verification, L2): this line said "Target size 512 members", which no bound in the code allows.</em></li>
 <li>Not in the first release: JIT channels, swap-in and swap-out, members adding their own coins, several hosts per factory.</li>
 <li><strong>Shared leaves come with sales in 1.1.0</strong> (agreed with SuperScalar, 11 Nov). 1.0.0 has one member per leaf (K = 1). In 1.1.0 shared leaves (K &gt; 1) arrive with sales of receiving room under the design's "limited coverage": each member's coverage is fixed when the factory is built and shown beside the balance. Each sale spends only the host's spare liquidity and makes a <strong>new channel</strong> for the buyer; existing channels never move, so a member can hold several channels in one factory (<code>ux/decisions.md</code> 5).</li>
-</ul></div></details>
+</ul>
+<p>[MILESTONE-ONLY] MT-31, Advanceless tree. Here: section 7's first two bullets (advanceless, K = 1) and its last (shared leaves "in 1.1.0"). Real 1.0: shared leaves (K &gt; 1) whose sales chain new pseudo-Spilman states, and at most one timed layer if signet shows stock running out. Designed: <code>docs/full-scope/02-liquidity-sales.md</code> 4; <code>docs/full-scope/03-timed-levels.md</code> 4.</p>
+<p>[MILESTONE-ONLY] MT-32, Member cap of 23 (about 10 with payouts). Here: the 23-member limit of the size bullet above. Real 1.0: 64 members, 127 after signet measurements. Designed: <code>docs/full-scope/05-member-cap.md</code> 6.2.</p></div></details>
 <details id="c3-8-messages-and-channel-format"><summary>8. Messages and channel format</summary><div class="body"><ul>
 <li>A Gazpacho connection is an ordinary Lightning peer connection that also carries factory messages.</li>
 <li>Lightning's encrypted transport with the host's key pinned; over TCP, and over WebSocket where needed.</li>
@@ -1369,7 +1382,8 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <li><strong>Where coins go</strong> (owner decision 6): 1.0.0 pays out to one wallet; 1.1.0 adds derived addresses of the same wallet per factory; an outside or cold wallet comes later. A destination is fixed before the factory forms, because pre-signed transactions fix it, and an outside address is proven before use. The tree builder must accept a destination per member (a request to SuperScalar, <code>handoff/2026-11-12-to-superscalar.md</code>, E2).</li>
 <li><strong>Screens:</strong> a local web interface served by the C program on the local machine only, with sign-in by the wallet passphrase, which also decrypts the files (owner decisions 13 and 14; first run protected by a one-use start token the program opens itself), a session token kept out of cookies, and refusal of requests from other sites (<code>spec/local-api.md</code>). Slice 1 ships with it, and every Slice 1 action is done through it (owner decision 11). Keys and channel state never enter the browser, with one exception: the 24 words may be shown in it, and typed into it for the backup check and a restore, under fixed key-handling rules (owner decision 12, 2026-11-12, which replaces the earlier "never"): loopback only; shown at creation and on reveal after a fresh sign-in; never in URLs, logs, events, caches or page storage; no clipboard copy by default; cleared from the page after display; the check never says which position is wrong; attempt limits; the program wipes its copies after use (<code>spec/local-api.md</code> section 12.7).</li>
 <li><strong>Reminders:</strong> countdowns in the app first. Other channels and ways to act while away are in <code>docs/AWAY.md</code>.</li>
-</ul></div></details>
+</ul>
+<p>[MILESTONE-ONLY] MT-34, Payout to one wallet. Here: payout to one wallet. Real 1.0: derived addresses of the same wallet per factory (decision 6), if the owner folds 1.1.0 into the real 1.0 (README 5 (a)). Designed: not yet designed.</p></div></details>
 <details id="c3-14-changing-the-rules"><summary>14. Changing the rules</summary><div class="body"><p>SuperScalar Improvement Proposals, <code>docs/sips/</code>. Request in a set format, open discussion, ACK or NACK on record, then separate decisions on approval and on shipping.</p></div></details>
 <details id="c3-15-testing"><summary>15. Testing</summary><div class="body"><p><code>docs/TESTING.md</code>, in two parts. What runs today: reference values, wallet key vectors, the core and simulator tests with four invariants, sanitizer builds on GitHub. Planned: seven levels, a simulator that injects network faults, crashes and cheating, nine invariants checked after every step, and two tests for every safety rule.</p></div></details>
 <details id="c3-16-milestones"><summary>16. Milestones</summary><div class="body"><div class="tw"><table>
@@ -1438,13 +1452,15 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </tr>
 </tbody>
 </table></div>
+<p>[MILESTONE-ONLY] MT-35, Release names: "1.0.0" is the first milestone, "1.1.0" holds real-1.0 features. Here: this table's "1.0.0" and "1.1.0". Real 1.0: the full set of <code>docs/full-scope/README.md</code> 1.1; the milestone renamed by the owner's choice (README 5). Designed: <code>docs/full-scope/README.md</code> 1.1.</p>
 <p>Slices are defined in <code>docs/SLICES.md</code>.</p></div></details>
 <details id="c3-17-not-designed-yet"><summary>17. Not designed yet</summary><div class="body"><p>See <code>docs/OPEN-QUESTIONS.md</code> and the open points at the end of each specification.</p></div></details>
 <details id="c3-18-independent-verification-2026-12-09"><summary>18. Independent verification, 2026-12-09</summary><div class="body"><p>An independent check of the full-scope feature list (<code>docs/reviews/verifyscope-2026-12-09.md</code>) found three stale statements here, corrected on 2026-12-10: the INTERIM host timeouts described as the exit deadline (L2, section 6), "pseudo-Spilman leaves" for one member per leaf (N1, section 7), and the 512-member target (L2, section 7). Its other findings that bear on this document:
 - <strong>The 1.0.0 build is a milestone, not full SuperScalar</strong> (item 12): an advanceless, one-member-per-leaf tree with the end-date payout, without in-factory liquidity sales.
 - <strong>Sales in 1.1.0</strong> (section 7's shared leaves) are blocked until the stock's host path is settled (H1, <code>spec/exit.md</code> open point 45), with at most one timed layer, and only with them (open point 46).
 - <strong>Phones</strong> (M8): the designer's liveness model assumes phones woken by push; Gazpacho is desktop-first. An owner decision.
-- <strong>No key handover</strong> (M1): the decision stands; the reasoning given for it was corrected in <code>spec/exit.md</code> 1.1 (open point 41).</p></div></details>
+- <strong>No key handover</strong> (M1): the decision stands; the reasoning given for it was corrected in <code>spec/exit.md</code> 1.1 (open point 41).</p>
+<p>[MILESTONE-ONLY] MT-36, No key handover. Here: "No key handover". Real 1.0: still excluded until revisited at the rotation build (owner Q17 (a), choice EL-C2), with the stateless leaf release (b') added beside cooperative signing. Designed: <code>docs/full-scope/01-early-leave.md</code> 4.3; <code>docs/full-scope/01-early-leave.md</code> 10.</p></div></details>
 </section>
 <section class="chapter" id="c4"><h2>Safe-to-sign rule</h2><p class="desc">Specification: the checks run before every signature.</p><p class="file">The safe-to-sign rule · <code>spec/safety-rule.md</code></p>
 <div class="intro"><p>Specification draft 5, 2026-12-03. <strong>Draft 5 applies the signing checks (section "Changes in draft 5") and is not itself reviewed.</strong> Draft 4, 2026-11-12, amended 2026-11-17 (BD, C7 and C12; the amendment is not itself reviewed). Status of draft 4: draft 3 brought in line with the four companion specifications after a third, joint review (<code>docs/reviews/spec-review-3.md</code>, findings F1 to F28), which judged draft 3 "ready after listed changes" and found that no finding needs a different cryptographic design. Draft 4 has not itself been reviewed. Nothing here has been reviewed outside this project. Values marked <strong>proposed, owner to confirm</strong> are Slice 1 choices the owner has not objected to and has not yet confirmed.</p>
@@ -1622,7 +1638,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </thead>
 <tbody>
 <tr>
-<td>"The gate in code": where the member checks the zero-balance gate (the opening split at signing, every later change through the composite), the profile derived from the held bytes on every call, fail closed; <code>tree_profile</code> is not yet written</td>
+<td>"The gate in code": where the member checks the zero-balance gate (the opening split at signing, every later change through the composite), the profile derived from the held bytes on every call, fail closed; the held design-2 set checked and <code>tree_profile</code> written at Live (piece C4)</td>
 <td>12</td>
 </tr>
 <tr>
@@ -2478,6 +2494,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <p><strong>C40. The cooperative close</strong> (2026-12-09; <code>close.md</code> 5, which this check is). A member signs a close round (purpose 4) only if every check CCL-1 to CCL-14 of <code>close.md</code> 5 holds, run on the proposal and again on <code>round_all_nonces</code> before the exposure record is saved. In short: the factory is Live with a current-epoch key and its gate still passes; the participants and funding equal the held tree's; T_dl &lt; E, the funding output unspent and buried, no tree transaction seen, the person's approval recorded before E_life; the channel quiet; the close rebuilt by the member, version 3, lock time 0, one input with nSequence 1, the outputs in order with a 240-sat P2A last; <strong>its own output exactly b</strong> (the current commitment's main output, <code>channel.md</code> 4.5; 0 under the zero-balance gate, then no output) <strong>to its own <code>payout_script</code>, once</strong>, and no other output to a script of its own; every other output a P2TR of at least 330 sat to a held payout script or the host's script; the fee exactly at <code>close_feerate</code>, which is between max(R, its floor) and its ceiling; at most 10,000 vbytes; no other close attempt in progress unless its own output is identical; its gate open; and (draft 2 of <code>close.md</code>, CCL-14) <strong>every</strong> member's amount equal to that member's own signed <code>close_answer</code>, carried in the proposal, so a close underpaying any member is refused by every member. The close is then C4(a): it pays exactly what is owed to a key only the member holds, and leaves every held transaction valid while the funding output is unspent.</p>
 <p>If any check fails, the member's software sends nothing for that request, tells the host it refused, and keeps its sets unchanged.</p></div></details>
 <details id="c4-4-tree-changes-and-the-channel"><summary>4. Tree changes and the channel</summary><div class="body"><p>A channel is funded by an output of a leaf transaction. When the tree under a channel changes, that output changes. In 1.0.0 trees are advanceless (owner decision 9, 2026-11-12: fixed levels only), so it happens only through rotation, which creates a new factory and a new funding output. From 1.1.0, <strong>a state update in a timed layer</strong> also changes it: it rebuilds every transaction below it, so every channel below gains a new anchor. Leaf changes are 1.1.0 work (section 4.2).</p>
+<p>[MILESTONE-ONLY] MT-15, Advanceless tree. Here: "in 1.0.0 trees are advanceless": a channel's funding output moves only by rotation. Real 1.0: shared leaves (K &gt; 1) whose sales chain new pseudo-Spilman states, and at most one timed layer if signet shows stock running out. Designed: <code>docs/full-scope/02-liquidity-sales.md</code> 4; <code>docs/full-scope/03-timed-levels.md</code> 4.</p>
 <h4>4.1 Rules for the channel engine</h4>
 <p>These are requirements on the channel engine, which is not specified yet (section 4.3).</p>
 <ol>
@@ -2488,6 +2505,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <li><strong>Unfinished rounds.</strong> A member that has sent partial signatures and lacks the result stays paused on every affected channel. It asks for the result on every reconnect (<code>round_status_request</code>). If the round is not resolved within the unfinished deadline set in its conditions, it exits; a creation round, which has nothing to exit, becomes Abandoned instead (section 2). It never behaves as if only the old state exists. (Draft 2 also said "keeps both anchors current"; while paused nothing changes, so there was nothing to keep current. Review 2, N14.)</li>
 </ol>
 <h4>4.2 Not specified yet: the leaf change (to be specified with 1.1.0 sales)</h4>
+<p>[MILESTONE-ONLY] MT-16, No liquidity sales; receiving room fixed for the factory's life. Here: "not specified yet": no sale or leaf change exists. Real 1.0: liquidity sales in K &gt; 1 leaves: chained pseudo-Spilman steps, no host-alone path on any stock output (C-1), one successor txid per stock output (C-15). Designed: <code>docs/full-scope/02-liquidity-sales.md</code> 4.</p>
 <p>Draft 2's rule 6 (the order of a leaf change), its owed row for "a liquidity change on the member's leaf", and its tier "Leaf change" in the signing round described an operation that 1.0.0 does not have and 1.1.0 will not use. They are withdrawn. Nobody should build from them.</p>
 <p>What is known, for whoever specifies it:</p>
 <ul>
@@ -2582,6 +2600,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <li>A member whose balance exceeds its capacity under some live old state (possible only with sales, 1.1.0) has R = one step of that layer, about a day at a 144-block step.</li>
 </ul></div></details>
 <details id="c4-8-timed-layers"><summary>8. Timed layers</summary><div class="body"><p><strong>Owner decision 9 (2026-11-12): 1.0.0 trees have no timed layers.</strong> This section applies from 1.1.0; its "In 1.0.0" paragraph is kept as the reasoning behind that decision.</p>
+<p>[MILESTONE-ONLY] MT-17, Advanceless tree. Here: no timed layers; this section's "In 1.0.0" reasoning. Real 1.0: shared leaves (K &gt; 1) whose sales chain new pseudo-Spilman states, and at most one timed layer if signet shows stock running out. Designed: <code>docs/full-scope/02-liquidity-sales.md</code> 4; <code>docs/full-scope/03-timed-levels.md</code> 4.</p>
 <p><strong>This section is reasoning from the imported code. It has not been checked against the design posts (ZmnSCPxj, Delving topics 1143 and 1242) or by a simulator test.</strong> It replaces draft 2's statement that losing the race is "loss, not delay" for every member, which review 2 (N3) showed to be overstated once rule 3 is applied.</p>
 <p><strong>What the code does.</strong>
 - A timed layer orders its states by relative timelock: the delay of state i is step × (states − 1 − i), so the newest state has no delay and can confirm one step before the next older one [C: <code>src/dw_state.c:9-12</code>]. Nothing else stops an older state. 144 blocks per step is a setting used so far, not a constant in the code.
@@ -2594,6 +2613,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </ul>
 <p><strong>How C4 classifies an old layer state.</strong> As (a), harmless, when its capacity covers the balance. Otherwise as (c), outraced, with R = one step of that layer.</p>
 <p><strong>In 1.0.0</strong> (no sales), the capacity under an old state equals the capacity under the new one, and a balance never exceeds capacity. So every old layer state is (a). Consequences:</p>
+<p>[MILESTONE-ONLY] MT-18, No on-chain reserve; old-state window equal to the revocation window. Here: "every old layer state is (a)" and the needless race fee. Real 1.0: a member above its coverage keeps a small on-chain coin (decision 5); under a timed layer such a member may have about a day (03). Designed: <code>docs/full-scope/02-liquidity-sales.md</code> 6.3; <code>docs/full-scope/03-timed-levels.md</code> 7.</p>
 <ul>
 <li>The race does not set the maximum safe absence (section 7).</li>
 <li>Draft 2's requirement that the member fund the race fee from its own coins is not needed. That removes the collision with owner decision 6 (no on-chain reserve in 1.0.0).</li>
@@ -2785,7 +2805,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 - <strong>every later change</strong> (an HTLC added, a fee credit, a rotation, a splice or swap-in, a close paying more than 0, and the channel's own opening if it is made after the round): the composite's <code>gz_c_zb_credit</code>, called with what is owed now and what would be owed after, before the change is made. It derives the profile again on every call from the member's held round for that factory (the unsigned tree transactions it signed and their signers, which a start or restore rebuilds from the saved <code>round_propose</code>), so after a start or a restore the profile is derived again from what is held. A round not held, or held in another state than acked or live, gives no profile and is refused;
 - <strong>the profile rule on the bytes</strong> (<code>gz_tree_profile</code>): INTERIM when every output a tree transaction spends is the P2TR key of the host and its signers tweaked with the one leaf <code>&lt;h&gt; CLTV DROP &lt;host&gt; CHECKSIG</code> at the INTERIM height of its place (E − 5·(2j − 1) or E − 10·(j − 1)) and no payout is held; design 2 when every such output is key path only, every input's nSequence is 1, every other output is an anchor, a key-path output of its signers or one spare-liquidity output on a one-member node, and the held payouts pass <code>exit.md</code> 3.3's reader checks; anything else is neither, and is refused like INTERIM;
 - <strong>the decision</strong>: design 2, allowed; otherwise a factory already holding a balance fails closed (below), any other credit is refused, and only owed zero stays zero;
-- <strong>not yet</strong>: the payouts and their verifier come with the #508 re-import, so until then no factory is design 2 and every credit is refused; the <code>tree_profile</code> record (<code>journal.md</code> 9) and its builder pin are written with that re-import, when a second builder exists to pin against. Until then nothing is saved, and the profile is always the one derived from the held bytes at that moment;
+- <strong>the held set</strong> (piece C4, DESIGN-2-BUILD.md 4.1; tentative owner decisions 2026-12-07): Gazpacho's own payout builder (<code>core/tree/payout.c</code>) supplies the <code>design2_payouts</code> callback, <code>gz_tree_held_d2_payouts</code>, which passes only when the held tree and every held payout are byte for byte what the rules build again (one more byte, one payout fewer or more, two swapped, another own script refused) and <code>exit.md</code> 3.3's reader checks pass. At signing, <code>gz_tree_member_check</code> gives the gate the payouts it has just verified. The <code>tree_profile</code> record (<code>journal.md</code> 9) is written by the member's funding engine in the batch that makes the factory live, with the profile derived at the ack (none when it was neither) and the builder pin. A start derives the profile again from the held bytes on every call, as above; the record is read and checked, never used in place of that derivation. The composite still holds INTERIM rounds only (no member payout script in the lobby), so there every credit is refused until the node holds design-2 rounds (pieces H1, G2);
 - <strong>what DESIGN2 on the bytes leaves out</strong>: <code>gz_tree_profile</code> checks scripts, nSequence and lock time, and the anchors' amounts. The other amounts and the byte equality to the rebuild are not checked there; a DESIGN2 answer is valid only when the <code>design2_payouts</code> callback also checks them (with the payouts of <code>exit.md</code> 3.3). The #508 re-import must supply a callback that does, with a test where one amount changes and the answer is UNKNOWN;
 - <strong>CI</strong>: <code>tools/check-zero-balance-gate.py</code>, as the ctest <code>zero_balance_gate_guard</code> on every build and as a CI job of its own without a build. It requires the gate's tests: <code>tree_zero_balance_gate</code> exactly as <code>COMMAND test_tree_gate</code> on the executable built from <code>tests/tree/test_tree_gate.c</code>; each required test function makes CHECKs, holds no <code>return</code>, and is run from <code>main</code> as a top-level <code>RUN_COUNTED(fn);</code>; and, run from the build, each reports at least its floor of checks with none failed (<code>interim_nonzero_balance_refused</code> 154, <code>design2_balance_not_refused</code> 112, <code>zero_balance_at_signing</code> 39, <code>test_zero_balance_gate_composite</code> 50). It fails any change that adds channel code without a live call of <code>gz_c_zb_credit</code> whose answer is used, or without the channel engine's own test <code>channel_interim_zero_balance</code> on an executable the build makes and that passes (an INTERIM factory's channel holds no balance on every path that credits). Channel code is found in <code>core/</code>, <code>ports/</code> and <code>program/</code> by words in paths and function names (htlc, channel, chan, commit, commitment, splice, swap_in, fee_credit, balance, owed) and by the prefixes <code>gz_chan_</code>, <code>gz_ch_</code>, <code>gz_htlc_</code>, <code>gz_ln_</code>, <code>gz_pay_</code>, <code>gz_splice_</code> and <code>gz_lsp_</code>. Functions and files reviewed as crediting no member are listed in the check, with the SuperScalar import's files pinned by their hash. <strong>Its limits:</strong> it reads names and text, not meaning. Channel code under other words passes it. So does a gate call that is live in the text but whose answer is ignored in a way the text does not show. The reviews of each channel change remain the gate's real guard.</p>
 <p><strong>When the gate fails on a factory that already holds a balance</strong> (a builder change, a damaged or wrongly compacted record, a restore), the member fails closed:
@@ -2801,7 +2821,8 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <li><strong>Funding deadline: 36 blocks</strong> after the block that was the member's chain tip when it sent <code>round_ack</code>. The host broadcasts as soon as it holds every ack; at 0.1 sat/vB, on signet, the funding may wait several blocks, and 36 (about six hours) leaves room for that and for a host restart and rebroadcast, while staying far inside T1's life: funding buried at the deadline still leaves over 100 blocks before the leaves' timeouts, so the C11 re-check passes.</li>
 <li><strong>Unfinished deadline: one signing budget</strong> (the terms' <code>signing_budget_ms</code>, 10 minutes in T1) on the member's own clock, counted from when the member sent its partial signatures. Within the budget the host may legitimately still be collecting, combining or resending results (<code>round_status_request</code>); past it the host's own terms say the round is over. A creation round still Unfinished then becomes <strong>Abandoned</strong> (there is nothing to exit, since nothing is owed until funding is buried); its records stay, and it becomes Dead if a funding input is spent elsewhere.</li>
 <li>Confirmation allowance per transaction for the exit-time sum (section 7, open point 7): A = 6 blocks, with burial B = 3 and the margin M = 14 blocks of <code>spec/exit.md</code> 4.3 (M_safe 6, M_lag 2, M_spike 6), judged against H_leaf = E − 10·d. For Slice 1's C8 check this gives <code>leave_by</code> at E − 50, E − 66 and E − 82 at depths 1, 2 and 3, which T1 passes with room to spare (vectors X3). Draft 4 said a margin of 6 against the end height; both were too loose.</li>
-</ol></div></details>
+</ol>
+<p>[MILESTONE-ONLY] MT-19, The zero-balance gate's INTERIM parts. Here: Slice 1 values 1 and 2 (the INTERIM profile's refusal of a payout; the host's recovery by timeout). Real 1.0: the INTERIM branch retired; the design-2 re-run stays. Designed: <code>docs/design-2026-12/DESIGN-2-BUILD.md</code> 2.4.</p></div></details>
 <details id="c4-13-how-it-is-tested"><summary>13. How it is tested</summary><div class="body"><p>For every check C1 to C13, C8a, H1 to H13 and H21:</p>
 <ol>
 <li>A simulator scenario where the other side sends a request that violates the check. The software must refuse and its sets must be unchanged.</li>
@@ -3394,6 +3415,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </tr>
 </tbody>
 </table></div>
+<p>[MILESTONE-ONLY] MT-21, One member per leaf (K = 1). Here: K = 1 in the proposal (and every level fixed, the row above). Real 1.0: shared leaves (K &gt; 1) with sales; K = 1 leaves keep only a minimum spare. Designed: <code>docs/full-scope/02-liquidity-sales.md</code> 4; <code>docs/full-scope/04-rotation-laddering.md</code> 10.</p>
 <p><code>messages.md</code> section 7.2 encodes these fields.</p></div></details>
 <details id="c5-5-tiers"><summary>5. Tiers</summary><div class="body"><p>A tier is a set of items that may be completed together. The engine releases a member's partial signatures for a tier only after the member holds and has verified the final signatures of the tier before it.</p>
 <div class="tw"><table>
@@ -3851,6 +3873,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <p>The imported code keeps one signing session per tree node <strong>for each kind of signature</strong>: each node has a main session and a second, independent penalty session, and the factory has one distribution session [C: <code>factory.h:173-175</code>, <code>:186-196</code>, <code>:482-484</code>]. So two rounds of one kind on one node cannot share one tree object. Section 7's rule of one round per subtree matches that.</p></div></details>
 <details id="c5-14-not-specified-yet"><summary>14. Not specified yet</summary><div class="body"><p>These sections replace draft 2 text that review 2 found wrong or incomplete. Nobody should build from the old text.</p>
 <h4>14.1 The leaf change (to be specified with 1.1.0 sales)</h4>
+<p>[MILESTONE-ONLY] MT-20, No liquidity sales; receiving room fixed for the factory's life. Here: the withdrawn leaf-change tier; no sale round exists. Real 1.0: liquidity sales in K &gt; 1 leaves: chained pseudo-Spilman steps, no host-alone path on any stock output (C-1), one successor txid per stock output (C-15). Designed: <code>docs/full-scope/02-liquidity-sales.md</code> 4.</p>
 <p>Draft 2's tier "Leaf change" (channel states on the new output, then the new leaf transaction) is withdrawn. It described the imported K = 1 leaf advance, which only moves the channel and makes it smaller by the fee [C: <code>src/factory.c:2769-2782</code>]. Owner decision 5 instead has every 1.1.0 sale spend only the spare liquidity into a new channel and the remaining stock, with existing channels never moving. The tiers for that operation, and its own hazards (the second-spend guard on the shared stock; the stale-chain penalty firing on honest exits), are to be specified with sales. <code>safety-rule.md</code> section 4.2 lists the requirements.</p>
 <h4>14.2 Channel commitments inside rounds (to be specified with the channel engine, before Slice 2)</h4>
 <p>Draft 2 put "the first channel states" in the creation tier and "channel states on the new output" in later tiers, and section 8 applied the round's nonce rules to everything the engine signs. That conflicts with the standard taproot channel format, which the project has chosen: the holder of a commitment completes its own signature at broadcast with a verification nonce that must be reproducible weeks later, and the format recommends deriving it from a per-channel shachain (<code>docs/research/channel-groundwork.md</code>, Part 1.1). The requirement: channel commitments are signed by the channel engine under the channel format's own nonce rules, outside sections 3 and 8; the round engine releases a tier that creates a channel output only after the channel engine reports the commitment stored for it; "holds" a commitment means holds the peer's verified partial signature and can complete its own; and the first channel exchange takes place inside the creation round, before the host releases the creation tier's results (<code>safety-rule.md</code> 4.3).</p>
@@ -4485,7 +4508,8 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </section>
 <section class="chapter" id="c10"><h2>Vertical slices</h2><p class="desc">What each runnable slice shows, what it needs, and when it is done.</p><p class="file">Vertical slices · <code>docs/SLICES.md</code></p>
 <div class="intro"><p>Decided 2026-11-11. A slice is one complete path through every layer that a person can run and watch, on a public test network. Slices are built as soon as the engines they need have passed their simulator tests, instead of waiting until every engine exists.</p>
-<p>Network: <strong>signet first</strong>, through public chain servers (<code>CHAIN-SERVERS.md</code>). A second independent testnet4 server has been found (<code>CHAIN-SERVERS.md</code>), so testnet4 can be added; no slice is scheduled on it yet.</p></div>
+<p>Network: <strong>signet first</strong>, through public chain servers (<code>CHAIN-SERVERS.md</code>). A second independent testnet4 server has been found (<code>CHAIN-SERVERS.md</code>), so testnet4 can be added; no slice is scheduled on it yet.</p>
+<p><strong>Milestone-only measures.</strong> The slices build the first milestone. What exists only for it (the advanceless tree, one member per leaf, no sales, INTERIM trees, among others) is marked <code>[MILESTONE-ONLY]</code> in the documents and listed, with what replaces it in the real 1.0 and the slice or gate that removes it, in <code>MILESTONE-TEMPORARY.md</code>.</p></div>
 <details id="c10-rules-for-every-slice"><summary>Rules for every slice</summary><div class="body"><ol>
 <li>A slice uses only engines that have passed their simulator tests and been reviewed.</li>
 <li>Nothing in a slice skips the safe-to-sign check.</li>
@@ -4561,6 +4585,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <p>Needs the exit, watch and schedule engines (M3).</p>
 <p><strong>Done when:</strong> the exit completes with the host gone, the amount equals what the member was owed, and the screen showed the dates correctly beforehand.</p></div></details>
 <details id="c10-later-slices"><summary>Later slices</summary><div class="body"><p>Rotation into the next factory (M4); paying and being paid across the wider Lightning network through the host's node; finding hosts through discovery (<code>spec/discovery.md</code>). Liquidity changes and timed levels are 1.1.0 (owner decision 9).</p>
+<p>[MILESTONE-ONLY] MT-37, No liquidity sales; receiving room fixed for the factory's life. Here: "liquidity changes and timed levels are 1.1.0". Real 1.0: liquidity sales in K &gt; 1 leaves: chained pseudo-Spilman steps, no host-alone path on any stock output (C-1), one successor txid per stock output (C-15). Designed: <code>docs/full-scope/02-liquidity-sales.md</code> 4.</p>
 <p><strong>Many factories and rolling forward</strong> (1.1.0, <code>MULTI-FACTORY.md</code>): one member in three factories with two hosts moves its balance from an ending factory into a live one over Lightning, by a standing rule and without anyone acting, and the app settles to chain by its own deadline when no lobby is available.</p></div></details>
 <details id="c10-a-stuck-funding-owner-2026-11-26"><summary>A stuck funding (owner, 2026-11-26)</summary><div class="body"><p>The funding's txid is fixed before anything is signed, because the whole tree is signed against it. A replacement by fee therefore kills the factory (H16), so a funding that waits can only be helped by a child transaction (CPFP). The funding stays version 2.</p>
 <div class="tw"><table>
@@ -4664,7 +4689,8 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 - <strong>Slice 3's label for the payout at E</strong> (gap G5): <code>spec/exit.md</code> puts the payouts at E in Slice 3, while the design-2 build needs them before Slice 2's balances above the cap. A label to correct in <code>exit.md</code>'s next pass.
 - <strong>Leaving alone with a balance</strong> (Slice 3; M2): the leaf kickoff's output has no payout, so a coinless member can be frozen in a fee spike if the host publishes the kickoff and stops (<code>spec/exit.md</code> open point 42).
 - <strong>The watch interval</strong> (M4): from the first balance, something holding the member's penalty file must run at least once per watch interval (121 blocks on signet), far stricter than the designer's "once in the lifetime of the factory"; the release must say so (<code>spec/exit.md</code> open point 43).
-- <strong>The 1.0.0 build is a milestone</strong> (item 12): advanceless, one member per leaf, with the end-date payout. Liquidity sales (H1, open point 45), one timed layer at most (open point 46) and rotation make the full design; the phone question (M8) is the owner's.</p></div></details>
+- <strong>The 1.0.0 build is a milestone</strong> (item 12): advanceless, one member per leaf, with the end-date payout. Liquidity sales (H1, open point 45), one timed layer at most (open point 46) and rotation make the full design; the phone question (M8) is the owner's.</p>
+<p>[MILESTONE-ONLY] MT-38, Release names: "1.0.0" is the first milestone, "1.1.0" holds real-1.0 features. Here: the 1.0.0 build's shape (advanceless, K = 1). Real 1.0: the full set of <code>docs/full-scope/README.md</code> 1.1; the milestone renamed by the owner's choice (README 5). Designed: <code>docs/full-scope/README.md</code> 1.1.</p></div></details>
 </section>
 <section class="chapter" id="c11"><h2>The happy path</h2><p class="desc">One factory&#x27;s normal life end to end, each step marked by how far it is specified, built and tested, and the gaps.</p><p class="file">The happy path: one factory&#x27;s life, end to end · <code>docs/LIFECYCLE.md</code></p>
 <div class="intro"><p>Draft 2, 2026-12-09, after review revlife. Docs only. It changes no rule.</p>
@@ -4737,6 +4763,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </tbody>
 </table></div>
 <p>When a step has parts at different marks, each part is marked separately. INTERIM means "for today's zero-balance trees only": design 2 is the version that holds money.</p>
+<p>[MILESTONE-ONLY] MT-40, INTERIM trees (design 1's host-only timeouts). Here: every INTERIM mark of this walk-through. Real 1.0: none; design 2 only (already the first milestone's money-holding design). Designed: <code>docs/design-2026-12/DESIGN-2-BUILD.md</code> 2.4.</p>
 <h4>1.2 Sources, in the order of authority of <code>docs/design-2026-12/SOURCES.md</code></h4>
 <ol>
 <li><strong>The designer's posts:</strong> Delving Bitcoin topic 1143 (posts 1, 16, 21, 26) and topic 1242 (post 1), read through the project's design studies (<code>docs/design-2026-12/SOURCES.md</code> 2.1); 1242/2 (his user-experience notes, "very rough" by his own words) is his own post and is cited as such. <em>Changed 2026-12-10 (independent verification, N2): it was cited as secondary.</em></li>
@@ -5067,6 +5094,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <li>Gazpacho defers sales to 1.1.0 (<code>spec/channel.md</code>; <code>docs/ux/decisions.md</code>). In 1.0.0 a member's room to receive is its leaf's initial allocation.</li>
 <li><strong>Mark: SPEC ONLY</strong> for payments and protection. <strong>MENTIONED ONLY</strong> for buying liquidity (1.1.0, by decision; not a gap for 1.0.0).</li>
 </ul>
+<p>[MILESTONE-ONLY] MT-41, No liquidity sales; receiving room fixed for the factory's life. Here: receiving room fixed at the leaf's initial allocation; sales deferred. Real 1.0: liquidity sales in K &gt; 1 leaves: chained pseudo-Spilman steps, no host-alone path on any stock output (C-1), one successor txid per stock output (C-15). Designed: <code>docs/full-scope/02-liquidity-sales.md</code> 4.</p>
 <h4>Step 9. The wind-down</h4>
 <ul>
 <li><strong>The person sees</strong> (proposed, <code>LADDERING-DESIGN.md</code> 4.3 and 4.4, SC-19):</li>
@@ -5196,6 +5224,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <li>Gazpacho excludes key handover in 1.0 (owner decision Q4). Refresh in place conflicts with one tree per funding output (recorded in the 2026-12-06 docs comparison).</li>
 <li><strong>Slice:</strong> M4, tentatively pulled forward alongside Slice 2 (owner, 2026-12-07; <code>docs/design-2026-12/ROADMAP.md</code> 3, option b). <code>SLICE-2-PLAN.md</code> track G defers to LADDERING-DESIGN.</li>
 </ul>
+<p>[MILESTONE-ONLY] MT-42, No key handover. Here: "excludes key handover in 1.0" (that is, the first milestone). Real 1.0: still excluded until revisited at the rotation build (owner Q17 (a), choice EL-C2), with the stateless leaf release (b') added beside cooperative signing. Designed: <code>docs/full-scope/01-early-leave.md</code> 4.3; <code>docs/full-scope/01-early-leave.md</code> 10.</p>
 <h4>4.3 Ending C: members paid at E, and the host forcing members out before E</h4>
 <p><strong>Paid at E</strong> (<code>spec/exit.md</code> E-6, E-7, 6.4):
 - <strong>The person sees:</strong> nothing to sign. They keep the wallet or a watcher running at least once per watch interval (<code>spec/exit.md</code> 0, 4.4, O-1; 3.0), before and after E. Then "Paid at end date: … sat", and an Activity entry.
@@ -5487,7 +5516,8 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>Update it to point at the S, RD2 and R2 lists and at this document</td>
 </tr>
 </tbody>
-</table></div></div></details>
+</table></div>
+<p>[MILESTONE-ONLY] MT-43, No liquidity sales; receiving room fixed for the factory's life. Here: row 8c, "receiving room is fixed for the factory's life". Real 1.0: liquidity sales in K &gt; 1 leaves: chained pseudo-Spilman steps, no host-alone path on any stock output (C-1), one successor txid per stock output (C-15). Designed: <code>docs/full-scope/02-liquidity-sales.md</code> 4.</p></div></details>
 <details id="c11-6-findings-and-decisions"><summary>6. Findings and decisions</summary><div class="body"><p>Each in the form the project uses for design decisions.</p>
 <ul>
 <li><strong>L-1. [OPTIONS] The cooperative close is planned only as "later", with no specification.</strong></li>
@@ -6812,6 +6842,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </tr>
 </tbody>
 </table></div>
+<p>[MILESTONE-ONLY] MT-52, Advanceless tree. Here: "no timed layers in 1.0.0" as this row's control. Real 1.0: shared leaves (K &gt; 1) whose sales chain new pseudo-Spilman states, and at most one timed layer if signet shows stock running out. Designed: <code>docs/full-scope/02-liquidity-sales.md</code> 4; <code>docs/full-scope/03-timed-levels.md</code> 4.</p>
 <h4>2.3 The host</h4>
 <p>The host funds everything. The designer gives members the right to make it pay for their exit (1143/26), so most threats against the host are about cost, not theft.</p>
 <div class="tw"><table>
@@ -13162,6 +13193,846 @@ docs/      plan, assessment, user guides
 <li>The shared message format: agreeing it early saves rework on both sides.</li>
 </ol></div></details>
 </section>
+<section class="chapter" id="c30"><h2>Milestone-only measures</h2><p class="desc">Every measure that exists only for the first milestone, where it is marked, and what replaces it in the real 1.0.</p><p class="file">First-milestone-only measures · <code>docs/MILESTONE-TEMPORARY.md</code></p>
+<div class="intro"><p>Docs only, 2026-12-10 (job tempmark). Changes no rule. The owner (2026-12-10): "mark these temporary items in the spec and design so we don't accidentally think this temporary measure is meant to be put into the real design docs".</p>
+<p>The owner calls today's build <strong>the first milestone</strong> and the full feature set <strong>the real 1.0</strong> (tentative Q21 (a), 2026-12-09; <code>full-scope/README.md</code> 1.1). This file lists every measure of the specifications and design notes that exists only because of the first milestone's choices, every place it is marked, and what replaces it. The marker is defined in <code>spec/PROTOCOL.md</code> 14 and in <code>CONTRIBUTING.md</code>; <code>tools/check-milestone-marks.py</code> checks that every marker has its row in section 2 and every row its marker.</p>
+<p><strong>How to read a marker.</strong> The rule it marks stays in force for the first milestone. It is not a design for the real 1.0: a design for the real 1.0 starts from the file named under "Designed in", never from the marked text.</p>
+<p><strong>Old release names.</strong> "1.0.0" in the specifications means the first milestone; "1.1.0" names features now in the real 1.0. Where such a statement is itself a measure it is marked; the other mentions are labels (<code>spec/PROTOCOL.md</code> 14).</p></div>
+<details id="c30-1-the-measures"><summary>1. The measures</summary><div class="body"><p>14 measures, 53 markers.</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>Measure</th>
+<th>Why it exists now</th>
+<th>What replaces it in the real 1.0</th>
+<th>Designed in</th>
+<th>Removed at</th>
+<th>Register</th>
+<th>Markers</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>INTERIM trees (design 1's host-only timeouts)</td>
+<td>The import builds design 1's host-only timeouts; owner decision 1 (2026-12-03) allows them only while no member holds a balance</td>
+<td>none; design 2 only (already the first milestone's money-holding design)</td>
+<td><code>docs/design-2026-12/DESIGN-2-BUILD.md</code> 2.4</td>
+<td>the design-2 build (DESIGN-2-BUILD 2.4 (c)), before any member balance</td>
+<td>Owner decision 1</td>
+<td>MT-01, MT-07, MT-08, MT-12, MT-40, MT-46</td>
+</tr>
+<tr>
+<td>The zero-balance gate's INTERIM parts</td>
+<td>Needed only while INTERIM trees exist; the gate's design-2 re-run of <code>exit.md</code> 3.3's checks is permanent</td>
+<td>the INTERIM branch retired; the design-2 re-run stays</td>
+<td><code>docs/design-2026-12/DESIGN-2-BUILD.md</code> 2.4</td>
+<td>the design-2 build (DESIGN-2-BUILD 2.4 (c)), before any member balance</td>
+<td>Owner decision 1</td>
+<td>MT-06, MT-19, MT-26, MT-47</td>
+</tr>
+<tr>
+<td>The host's INTERIM recovery (P5) by host-only timeout</td>
+<td>On INTERIM trees the host takes back its signet coins by the timeout</td>
+<td>the design-2 host recovery: closes, rotation and forced exits, then sweeping its commitment outputs and the spare before E (E-5, open point 40)</td>
+<td><code>spec/exit.md</code> 7.4</td>
+<td>the design-2 build (DESIGN-2-BUILD 2.4 (c)), before any member balance; the timeout branch must not survive it (exit open point 40)</td>
+<td>—</td>
+<td>MT-09, MT-29</td>
+</tr>
+<tr>
+<td>Advanceless tree</td>
+<td>Owner decision 9 (2026-11-12): fixed levels only, no state transactions, so no state is ever superseded</td>
+<td>shared leaves (K &gt; 1) whose sales chain new pseudo-Spilman states, and at most one timed layer if signet shows stock running out</td>
+<td><code>docs/full-scope/02-liquidity-sales.md</code> 4; <code>docs/full-scope/03-timed-levels.md</code> 4</td>
+<td>K &gt; 1 sales (full-scope 02), spec first; the timed layer after it (03 TLV-1)</td>
+<td>Owner decision 9; Q21 (a), row 270</td>
+<td>MT-02, MT-10, MT-15, MT-17, MT-31, MT-44, MT-52</td>
+</tr>
+<tr>
+<td>One member per leaf (K = 1)</td>
+<td>Owner decision 5 and 9: with no sales a shared leaf has nothing to share</td>
+<td>shared leaves (K &gt; 1) with sales; K = 1 leaves keep only a minimum spare</td>
+<td><code>docs/full-scope/02-liquidity-sales.md</code> 4; <code>docs/full-scope/04-rotation-laddering.md</code> 10</td>
+<td>K &gt; 1 sales (full-scope 02), spec first</td>
+<td>Owner decision 5; Q21 (a), row 270</td>
+<td>MT-14, MT-21, MT-22, MT-23, MT-49</td>
+</tr>
+<tr>
+<td>No liquidity sales; receiving room fixed for the factory's life</td>
+<td>No state transactions and K = 1, so the host's stock cannot be sold inside a factory</td>
+<td>liquidity sales in K &gt; 1 leaves: chained pseudo-Spilman steps, no host-alone path on any stock output (C-1), one successor txid per stock output (C-15)</td>
+<td><code>docs/full-scope/02-liquidity-sales.md</code> 4</td>
+<td>K &gt; 1 sales (full-scope 02), spec first</td>
+<td>Q21 (a), row 270</td>
+<td>MT-16, MT-20, MT-30, MT-37, MT-41, MT-43</td>
+</tr>
+<tr>
+<td>Payouts placed only on the creation round's outputs; balance never above capacity</td>
+<td>No state transactions: the creation round's outputs are the only shared outputs a factory ever has, so payouts on them cover everything and CH-14 keeps every balance at or below capacity</td>
+<td>payouts signed in every round that creates shared outputs (each sale step; each timed-layer state), a payout at E on the K &gt; 1 leaf kickoff's output (C-16), and coverage counted for balances above capacity</td>
+<td><code>docs/full-scope/02-liquidity-sales.md</code> 6.3; <code>docs/full-scope/03-timed-levels.md</code> 4</td>
+<td>K &gt; 1 sales (full-scope 02), spec first</td>
+<td>—</td>
+<td>MT-11, MT-48</td>
+</tr>
+<tr>
+<td>No penalty or poison on the tree</td>
+<td>With no state transactions no tree or leaf state is ever superseded, so a poison has nothing to act on</td>
+<td>no poison on chained sale steps under the current state (02 C-2); with the timed layer, a single-input poison for every output descended from a replaced state (03 TLV-3)</td>
+<td><code>docs/full-scope/02-liquidity-sales.md</code> 4; <code>docs/full-scope/03-timed-levels.md</code> 4</td>
+<td>K &gt; 1 sales (full-scope 02), spec first and the timed layer</td>
+<td>—</td>
+<td>MT-05, MT-24, MT-50, MT-51</td>
+</tr>
+<tr>
+<td>No on-chain reserve; old-state window equal to the revocation window</td>
+<td>With no sales a balance never exceeds capacity, so no member races a timed layer and none needs a coin</td>
+<td>a member above its coverage keeps a small on-chain coin (decision 5); under a timed layer such a member may have about a day (03)</td>
+<td><code>docs/full-scope/02-liquidity-sales.md</code> 6.3; <code>docs/full-scope/03-timed-levels.md</code> 7</td>
+<td>K &gt; 1 sales (full-scope 02), spec first</td>
+<td>Owner decisions 5, 6</td>
+<td>MT-18, MT-33, MT-45, MT-53</td>
+</tr>
+<tr>
+<td>No cooperative close of a channel's output; <code>close_request</code> answered by forcing</td>
+<td>The channel output exists on chain only once the path is published; with no early-leave design the host answers by publishing</td>
+<td>early leave: pay out over Lightning (a), <code>close_request</code> with a cooperative answer (c1), a departing output at rotation (c2)</td>
+<td><code>docs/full-scope/01-early-leave.md</code> 4.4</td>
+<td>early leave (a), (c1), on the cooperative close (#214)</td>
+<td>Row 184</td>
+<td>MT-13, MT-25, MT-27</td>
+</tr>
+<tr>
+<td>No key handover</td>
+<td>Owner decision Q4: none in the first milestone (its "1.0", relabelled)</td>
+<td>still excluded until revisited at the rotation build (owner Q17 (a), choice EL-C2), with the stateless leaf release (b') added beside cooperative signing</td>
+<td><code>docs/full-scope/01-early-leave.md</code> 4.3; <code>docs/full-scope/01-early-leave.md</code> 10</td>
+<td>the rotation build (04), where Q17 is revisited</td>
+<td>Q4; Q17 (a); row 266</td>
+<td>MT-04, MT-36, MT-42</td>
+</tr>
+<tr>
+<td>Member cap of 23 (about 10 with payouts)</td>
+<td>The signing engine's 64-item limit at the first milestone</td>
+<td>64 members, 127 after signet measurements</td>
+<td><code>docs/full-scope/05-member-cap.md</code> 6.2</td>
+<td>05's payout counting, then the 64-member stage</td>
+<td>—</td>
+<td>MT-32</td>
+</tr>
+<tr>
+<td>Release names: "1.0.0" is the first milestone, "1.1.0" holds real-1.0 features</td>
+<td>Written before the owner named today's build a milestone (Q21 (a), 2026-12-09)</td>
+<td>the full set of <code>docs/full-scope/README.md</code> 1.1; the milestone renamed by the owner's choice (README 5)</td>
+<td><code>docs/full-scope/README.md</code> 1.1</td>
+<td>the renaming PR after the owner chooses (README 5)</td>
+<td>Row 266; Q21 (a), row 270</td>
+<td>MT-03, MT-28, MT-35, MT-38, MT-39</td>
+</tr>
+<tr>
+<td>Payout to one wallet</td>
+<td>Owner decision 6 staged derived per-factory addresses after the first milestone</td>
+<td>derived addresses of the same wallet per factory (decision 6), if the owner folds 1.1.0 into the real 1.0 (README 5 (a))</td>
+<td>not yet designed</td>
+<td>not scheduled</td>
+<td>Owner decision 6</td>
+<td>MT-34</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details id="c30-2-every-marked-item"><summary>2. Every marked item</summary><div class="body"><p>One row per marker. "Section" is the section the marker sits in.</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>MT</th>
+<th>Where marked (file, section)</th>
+<th>What is marked there</th>
+<th>Measure</th>
+<th>Why it exists now</th>
+<th>What replaces it in the real 1.0</th>
+<th>Designed in</th>
+<th>Removed at</th>
+<th>Register</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>MT-01</td>
+<td><code>spec/exit.md</code> section 0</td>
+<td>the INTERIM import of the second bullet above (host-only timeouts, H_leaf)</td>
+<td>INTERIM trees (design 1's host-only timeouts)</td>
+<td>The import builds design 1's host-only timeouts; owner decision 1 (2026-12-03) allows them only while no member holds a balance</td>
+<td>none; design 2 only (already the first milestone's money-holding design)</td>
+<td><code>docs/design-2026-12/DESIGN-2-BUILD.md</code> 2.4</td>
+<td>the design-2 build (DESIGN-2-BUILD 2.4 (c)), before any member balance</td>
+<td>Owner decision 1</td>
+</tr>
+<tr>
+<td>MT-07</td>
+<td><code>spec/exit.md</code> section 3.2</td>
+<td>3.2's INTERIM spend rules</td>
+<td>INTERIM trees (design 1's host-only timeouts)</td>
+<td>The import builds design 1's host-only timeouts; owner decision 1 (2026-12-03) allows them only while no member holds a balance</td>
+<td>none; design 2 only (already the first milestone's money-holding design)</td>
+<td><code>docs/design-2026-12/DESIGN-2-BUILD.md</code> 2.4</td>
+<td>the design-2 build (DESIGN-2-BUILD 2.4 (c)), before any member balance</td>
+<td>Owner decision 1</td>
+</tr>
+<tr>
+<td>MT-08</td>
+<td><code>spec/exit.md</code> section 4.5</td>
+<td>4.5's INTERIM formulas, H17 and M_locked</td>
+<td>INTERIM trees (design 1's host-only timeouts)</td>
+<td>The import builds design 1's host-only timeouts; owner decision 1 (2026-12-03) allows them only while no member holds a balance</td>
+<td>none; design 2 only (already the first milestone's money-holding design)</td>
+<td><code>docs/design-2026-12/DESIGN-2-BUILD.md</code> 2.4</td>
+<td>the design-2 build (DESIGN-2-BUILD 2.4 (c)), before any member balance</td>
+<td>Owner decision 1</td>
+</tr>
+<tr>
+<td>MT-12</td>
+<td><code>spec/channel.md</code> section 2</td>
+<td>CN-3 below, the channel output under the INTERIM tree</td>
+<td>INTERIM trees (design 1's host-only timeouts)</td>
+<td>The import builds design 1's host-only timeouts; owner decision 1 (2026-12-03) allows them only while no member holds a balance</td>
+<td>none; design 2 only (already the first milestone's money-holding design)</td>
+<td><code>docs/design-2026-12/DESIGN-2-BUILD.md</code> 2.4</td>
+<td>the design-2 build (DESIGN-2-BUILD 2.4 (c)), before any member balance</td>
+<td>Owner decision 1</td>
+</tr>
+<tr>
+<td>MT-40</td>
+<td><code>docs/LIFECYCLE.md</code> section 1.1</td>
+<td>every INTERIM mark of this walk-through</td>
+<td>INTERIM trees (design 1's host-only timeouts)</td>
+<td>The import builds design 1's host-only timeouts; owner decision 1 (2026-12-03) allows them only while no member holds a balance</td>
+<td>none; design 2 only (already the first milestone's money-holding design)</td>
+<td><code>docs/design-2026-12/DESIGN-2-BUILD.md</code> 2.4</td>
+<td>the design-2 build (DESIGN-2-BUILD 2.4 (c)), before any member balance</td>
+<td>Owner decision 1</td>
+</tr>
+<tr>
+<td>MT-46</td>
+<td><code>docs/design-2026-12/README.md</code> "How claims are marked"</td>
+<td>the INTERIM tree of this glossary</td>
+<td>INTERIM trees (design 1's host-only timeouts)</td>
+<td>The import builds design 1's host-only timeouts; owner decision 1 (2026-12-03) allows them only while no member holds a balance</td>
+<td>none; design 2 only (already the first milestone's money-holding design)</td>
+<td><code>docs/design-2026-12/DESIGN-2-BUILD.md</code> 2.4</td>
+<td>the design-2 build (DESIGN-2-BUILD 2.4 (c)), before any member balance</td>
+<td>Owner decision 1</td>
+</tr>
+<tr>
+<td>MT-06</td>
+<td><code>spec/exit.md</code> section 1.2</td>
+<td>the INTERIM rows of 1.2's table and the gate's INTERIM branch</td>
+<td>The zero-balance gate's INTERIM parts</td>
+<td>Needed only while INTERIM trees exist; the gate's design-2 re-run of <code>exit.md</code> 3.3's checks is permanent</td>
+<td>the INTERIM branch retired; the design-2 re-run stays</td>
+<td><code>docs/design-2026-12/DESIGN-2-BUILD.md</code> 2.4</td>
+<td>the design-2 build (DESIGN-2-BUILD 2.4 (c)), before any member balance</td>
+<td>Owner decision 1</td>
+</tr>
+<tr>
+<td>MT-19</td>
+<td><code>spec/safety-rule.md</code> section 12</td>
+<td>Slice 1 values 1 and 2 (the INTERIM profile's refusal of a payout; the host's recovery by timeout)</td>
+<td>The zero-balance gate's INTERIM parts</td>
+<td>Needed only while INTERIM trees exist; the gate's design-2 re-run of <code>exit.md</code> 3.3's checks is permanent</td>
+<td>the INTERIM branch retired; the design-2 re-run stays</td>
+<td><code>docs/design-2026-12/DESIGN-2-BUILD.md</code> 2.4</td>
+<td>the design-2 build (DESIGN-2-BUILD 2.4 (c)), before any member balance</td>
+<td>Owner decision 1</td>
+</tr>
+<tr>
+<td>MT-26</td>
+<td><code>spec/close.md</code> section 0</td>
+<td>the Slice 1.5 form (INTERIM trees, the close paying the host alone)</td>
+<td>The zero-balance gate's INTERIM parts</td>
+<td>Needed only while INTERIM trees exist; the gate's design-2 re-run of <code>exit.md</code> 3.3's checks is permanent</td>
+<td>the INTERIM branch retired; the design-2 re-run stays</td>
+<td><code>docs/design-2026-12/DESIGN-2-BUILD.md</code> 2.4</td>
+<td>the design-2 build (DESIGN-2-BUILD 2.4 (c)), before any member balance</td>
+<td>Owner decision 1</td>
+</tr>
+<tr>
+<td>MT-47</td>
+<td><code>docs/design-2026-12/ROADMAP.md</code> section 2.1</td>
+<td>the gate's INTERIM branch (its design-2 re-run stays)</td>
+<td>The zero-balance gate's INTERIM parts</td>
+<td>Needed only while INTERIM trees exist; the gate's design-2 re-run of <code>exit.md</code> 3.3's checks is permanent</td>
+<td>the INTERIM branch retired; the design-2 re-run stays</td>
+<td><code>docs/design-2026-12/DESIGN-2-BUILD.md</code> 2.4</td>
+<td>the design-2 build (DESIGN-2-BUILD 2.4 (c)), before any member balance</td>
+<td>Owner decision 1</td>
+</tr>
+<tr>
+<td>MT-09</td>
+<td><code>spec/exit.md</code> "The host's recovery in the program (P5, INTERIM)"</td>
+<td>this subsection</td>
+<td>The host's INTERIM recovery (P5) by host-only timeout</td>
+<td>On INTERIM trees the host takes back its signet coins by the timeout</td>
+<td>the design-2 host recovery: closes, rotation and forced exits, then sweeping its commitment outputs and the spare before E (E-5, open point 40)</td>
+<td><code>spec/exit.md</code> 7.4</td>
+<td>the design-2 build (DESIGN-2-BUILD 2.4 (c)), before any member balance; the timeout branch must not survive it (exit open point 40)</td>
+<td>—</td>
+</tr>
+<tr>
+<td>MT-29</td>
+<td><code>spec/local-api.md</code> section 15.6</td>
+<td>15.6, the host's INTERIM recovery calls (and the INTERIM exit slots of 14.4).</td>
+<td>The host's INTERIM recovery (P5) by host-only timeout</td>
+<td>On INTERIM trees the host takes back its signet coins by the timeout</td>
+<td>the design-2 host recovery: closes, rotation and forced exits, then sweeping its commitment outputs and the spare before E (E-5, open point 40)</td>
+<td><code>spec/exit.md</code> 7.4</td>
+<td>the design-2 build (DESIGN-2-BUILD 2.4 (c)), before any member balance; the timeout branch must not survive it (exit open point 40)</td>
+<td>—</td>
+</tr>
+<tr>
+<td>MT-02</td>
+<td><code>spec/exit.md</code> section 0</td>
+<td>the advanceless, K = 1 tree of this bullet</td>
+<td>Advanceless tree</td>
+<td>Owner decision 9 (2026-11-12): fixed levels only, no state transactions, so no state is ever superseded</td>
+<td>shared leaves (K &gt; 1) whose sales chain new pseudo-Spilman states, and at most one timed layer if signet shows stock running out</td>
+<td><code>docs/full-scope/02-liquidity-sales.md</code> 4; <code>docs/full-scope/03-timed-levels.md</code> 4</td>
+<td>K &gt; 1 sales (full-scope 02), spec first; the timed layer after it (03 TLV-1)</td>
+<td>Owner decision 9; Q21 (a), row 270</td>
+</tr>
+<tr>
+<td>MT-10</td>
+<td><code>spec/channel.md</code> "The channel inside the leaf"</td>
+<td>the advanceless tree and K = 1 under this channel: one member, a funding output that never moves</td>
+<td>Advanceless tree</td>
+<td>Owner decision 9 (2026-11-12): fixed levels only, no state transactions, so no state is ever superseded</td>
+<td>shared leaves (K &gt; 1) whose sales chain new pseudo-Spilman states, and at most one timed layer if signet shows stock running out</td>
+<td><code>docs/full-scope/02-liquidity-sales.md</code> 4; <code>docs/full-scope/03-timed-levels.md</code> 4</td>
+<td>K &gt; 1 sales (full-scope 02), spec first; the timed layer after it (03 TLV-1)</td>
+<td>Owner decision 9; Q21 (a), row 270</td>
+</tr>
+<tr>
+<td>MT-15</td>
+<td><code>spec/safety-rule.md</code> section 4</td>
+<td>"in 1.0.0 trees are advanceless": a channel's funding output moves only by rotation</td>
+<td>Advanceless tree</td>
+<td>Owner decision 9 (2026-11-12): fixed levels only, no state transactions, so no state is ever superseded</td>
+<td>shared leaves (K &gt; 1) whose sales chain new pseudo-Spilman states, and at most one timed layer if signet shows stock running out</td>
+<td><code>docs/full-scope/02-liquidity-sales.md</code> 4; <code>docs/full-scope/03-timed-levels.md</code> 4</td>
+<td>K &gt; 1 sales (full-scope 02), spec first; the timed layer after it (03 TLV-1)</td>
+<td>Owner decision 9; Q21 (a), row 270</td>
+</tr>
+<tr>
+<td>MT-17</td>
+<td><code>spec/safety-rule.md</code> section 8</td>
+<td>no timed layers; this section's "In 1.0.0" reasoning</td>
+<td>Advanceless tree</td>
+<td>Owner decision 9 (2026-11-12): fixed levels only, no state transactions, so no state is ever superseded</td>
+<td>shared leaves (K &gt; 1) whose sales chain new pseudo-Spilman states, and at most one timed layer if signet shows stock running out</td>
+<td><code>docs/full-scope/02-liquidity-sales.md</code> 4; <code>docs/full-scope/03-timed-levels.md</code> 4</td>
+<td>K &gt; 1 sales (full-scope 02), spec first; the timed layer after it (03 TLV-1)</td>
+<td>Owner decision 9; Q21 (a), row 270</td>
+</tr>
+<tr>
+<td>MT-31</td>
+<td><code>docs/DESIGN.md</code> section 7</td>
+<td>section 7's first two bullets (advanceless, K = 1) and its last (shared leaves "in 1.1.0")</td>
+<td>Advanceless tree</td>
+<td>Owner decision 9 (2026-11-12): fixed levels only, no state transactions, so no state is ever superseded</td>
+<td>shared leaves (K &gt; 1) whose sales chain new pseudo-Spilman states, and at most one timed layer if signet shows stock running out</td>
+<td><code>docs/full-scope/02-liquidity-sales.md</code> 4; <code>docs/full-scope/03-timed-levels.md</code> 4</td>
+<td>K &gt; 1 sales (full-scope 02), spec first; the timed layer after it (03 TLV-1)</td>
+<td>Owner decision 9; Q21 (a), row 270</td>
+</tr>
+<tr>
+<td>MT-44</td>
+<td><code>docs/KNOWLEDGE-BASE.md</code> "Construction"</td>
+<td>"1.0.0 trees are advanceless" in the construction list</td>
+<td>Advanceless tree</td>
+<td>Owner decision 9 (2026-11-12): fixed levels only, no state transactions, so no state is ever superseded</td>
+<td>shared leaves (K &gt; 1) whose sales chain new pseudo-Spilman states, and at most one timed layer if signet shows stock running out</td>
+<td><code>docs/full-scope/02-liquidity-sales.md</code> 4; <code>docs/full-scope/03-timed-levels.md</code> 4</td>
+<td>K &gt; 1 sales (full-scope 02), spec first; the timed layer after it (03 TLV-1)</td>
+<td>Owner decision 9; Q21 (a), row 270</td>
+</tr>
+<tr>
+<td>MT-52</td>
+<td><code>docs/design-2026-12/THREAT-MODEL-2.md</code> section 2.2</td>
+<td>"no timed layers in 1.0.0" as this row's control</td>
+<td>Advanceless tree</td>
+<td>Owner decision 9 (2026-11-12): fixed levels only, no state transactions, so no state is ever superseded</td>
+<td>shared leaves (K &gt; 1) whose sales chain new pseudo-Spilman states, and at most one timed layer if signet shows stock running out</td>
+<td><code>docs/full-scope/02-liquidity-sales.md</code> 4; <code>docs/full-scope/03-timed-levels.md</code> 4</td>
+<td>K &gt; 1 sales (full-scope 02), spec first; the timed layer after it (03 TLV-1)</td>
+<td>Owner decision 9; Q21 (a), row 270</td>
+</tr>
+<tr>
+<td>MT-14</td>
+<td><code>spec/channel.md</code> section 15</td>
+<td>D22, a pseudo-Spilman leaf in name only (and D21, no channel-level close: see the marker of 13.1)</td>
+<td>One member per leaf (K = 1)</td>
+<td>Owner decision 5 and 9: with no sales a shared leaf has nothing to share</td>
+<td>shared leaves (K &gt; 1) with sales; K = 1 leaves keep only a minimum spare</td>
+<td><code>docs/full-scope/02-liquidity-sales.md</code> 4; <code>docs/full-scope/04-rotation-laddering.md</code> 10</td>
+<td>K &gt; 1 sales (full-scope 02), spec first</td>
+<td>Owner decision 5; Q21 (a), row 270</td>
+</tr>
+<tr>
+<td>MT-21</td>
+<td><code>spec/signing-round.md</code> section 4.1</td>
+<td>K = 1 in the proposal (and every level fixed, the row above)</td>
+<td>One member per leaf (K = 1)</td>
+<td>Owner decision 5 and 9: with no sales a shared leaf has nothing to share</td>
+<td>shared leaves (K &gt; 1) with sales; K = 1 leaves keep only a minimum spare</td>
+<td><code>docs/full-scope/02-liquidity-sales.md</code> 4; <code>docs/full-scope/04-rotation-laddering.md</code> 10</td>
+<td>K &gt; 1 sales (full-scope 02), spec first</td>
+<td>Owner decision 5; Q21 (a), row 270</td>
+</tr>
+<tr>
+<td>MT-22</td>
+<td><code>spec/terms.md</code> section 4.1</td>
+<td><code>leaf_kind</code> 3 only: one-member pseudo-Spilman leaves</td>
+<td>One member per leaf (K = 1)</td>
+<td>Owner decision 5 and 9: with no sales a shared leaf has nothing to share</td>
+<td>shared leaves (K &gt; 1) with sales; K = 1 leaves keep only a minimum spare</td>
+<td><code>docs/full-scope/02-liquidity-sales.md</code> 4; <code>docs/full-scope/04-rotation-laddering.md</code> 10</td>
+<td>K &gt; 1 sales (full-scope 02), spec first</td>
+<td>Owner decision 5; Q21 (a), row 270</td>
+</tr>
+<tr>
+<td>MT-23</td>
+<td><code>spec/terms.md</code> section 13</td>
+<td>spare liquidity in one-member leaves</td>
+<td>One member per leaf (K = 1)</td>
+<td>Owner decision 5 and 9: with no sales a shared leaf has nothing to share</td>
+<td>shared leaves (K &gt; 1) with sales; K = 1 leaves keep only a minimum spare</td>
+<td><code>docs/full-scope/02-liquidity-sales.md</code> 4; <code>docs/full-scope/04-rotation-laddering.md</code> 10</td>
+<td>K &gt; 1 sales (full-scope 02), spec first</td>
+<td>Owner decision 5; Q21 (a), row 270</td>
+</tr>
+<tr>
+<td>MT-49</td>
+<td><code>docs/design-2026-12/DESIGN-2-BUILD.md</code> section 5.1</td>
+<td>5.1's rows 7, 14, 18 and 21 (no extensions, no handover, advanceless and K = 1, no burn), deliberate for the first milestone only</td>
+<td>One member per leaf (K = 1)</td>
+<td>Owner decision 5 and 9: with no sales a shared leaf has nothing to share</td>
+<td>shared leaves (K &gt; 1) with sales; K = 1 leaves keep only a minimum spare</td>
+<td><code>docs/full-scope/02-liquidity-sales.md</code> 4; <code>docs/full-scope/04-rotation-laddering.md</code> 10</td>
+<td>K &gt; 1 sales (full-scope 02), spec first</td>
+<td>Owner decision 5; Q21 (a), row 270</td>
+</tr>
+<tr>
+<td>MT-16</td>
+<td><code>spec/safety-rule.md</code> section 4.2</td>
+<td>"not specified yet": no sale or leaf change exists</td>
+<td>No liquidity sales; receiving room fixed for the factory's life</td>
+<td>No state transactions and K = 1, so the host's stock cannot be sold inside a factory</td>
+<td>liquidity sales in K &gt; 1 leaves: chained pseudo-Spilman steps, no host-alone path on any stock output (C-1), one successor txid per stock output (C-15)</td>
+<td><code>docs/full-scope/02-liquidity-sales.md</code> 4</td>
+<td>K &gt; 1 sales (full-scope 02), spec first</td>
+<td>Q21 (a), row 270</td>
+</tr>
+<tr>
+<td>MT-20</td>
+<td><code>spec/signing-round.md</code> section 14.1</td>
+<td>the withdrawn leaf-change tier; no sale round exists</td>
+<td>No liquidity sales; receiving room fixed for the factory's life</td>
+<td>No state transactions and K = 1, so the host's stock cannot be sold inside a factory</td>
+<td>liquidity sales in K &gt; 1 leaves: chained pseudo-Spilman steps, no host-alone path on any stock output (C-1), one successor txid per stock output (C-15)</td>
+<td><code>docs/full-scope/02-liquidity-sales.md</code> 4</td>
+<td>K &gt; 1 sales (full-scope 02), spec first</td>
+<td>Q21 (a), row 270</td>
+</tr>
+<tr>
+<td>MT-30</td>
+<td><code>spec/PROTOCOL.md</code> section 10.1</td>
+<td>kinds 320 to 383 and round purpose 2 reserved, "1.1.0"</td>
+<td>No liquidity sales; receiving room fixed for the factory's life</td>
+<td>No state transactions and K = 1, so the host's stock cannot be sold inside a factory</td>
+<td>liquidity sales in K &gt; 1 leaves: chained pseudo-Spilman steps, no host-alone path on any stock output (C-1), one successor txid per stock output (C-15)</td>
+<td><code>docs/full-scope/02-liquidity-sales.md</code> 4</td>
+<td>K &gt; 1 sales (full-scope 02), spec first</td>
+<td>Q21 (a), row 270</td>
+</tr>
+<tr>
+<td>MT-37</td>
+<td><code>docs/SLICES.md</code> "Later slices"</td>
+<td>"liquidity changes and timed levels are 1.1.0"</td>
+<td>No liquidity sales; receiving room fixed for the factory's life</td>
+<td>No state transactions and K = 1, so the host's stock cannot be sold inside a factory</td>
+<td>liquidity sales in K &gt; 1 leaves: chained pseudo-Spilman steps, no host-alone path on any stock output (C-1), one successor txid per stock output (C-15)</td>
+<td><code>docs/full-scope/02-liquidity-sales.md</code> 4</td>
+<td>K &gt; 1 sales (full-scope 02), spec first</td>
+<td>Q21 (a), row 270</td>
+</tr>
+<tr>
+<td>MT-41</td>
+<td><code>docs/LIFECYCLE.md</code> "Step 8. Payments both ways"</td>
+<td>receiving room fixed at the leaf's initial allocation; sales deferred</td>
+<td>No liquidity sales; receiving room fixed for the factory's life</td>
+<td>No state transactions and K = 1, so the host's stock cannot be sold inside a factory</td>
+<td>liquidity sales in K &gt; 1 leaves: chained pseudo-Spilman steps, no host-alone path on any stock output (C-1), one successor txid per stock output (C-15)</td>
+<td><code>docs/full-scope/02-liquidity-sales.md</code> 4</td>
+<td>K &gt; 1 sales (full-scope 02), spec first</td>
+<td>Q21 (a), row 270</td>
+</tr>
+<tr>
+<td>MT-43</td>
+<td><code>docs/LIFECYCLE.md</code> section 5</td>
+<td>row 8c, "receiving room is fixed for the factory's life"</td>
+<td>No liquidity sales; receiving room fixed for the factory's life</td>
+<td>No state transactions and K = 1, so the host's stock cannot be sold inside a factory</td>
+<td>liquidity sales in K &gt; 1 leaves: chained pseudo-Spilman steps, no host-alone path on any stock output (C-1), one successor txid per stock output (C-15)</td>
+<td><code>docs/full-scope/02-liquidity-sales.md</code> 4</td>
+<td>K &gt; 1 sales (full-scope 02), spec first</td>
+<td>Q21 (a), row 270</td>
+</tr>
+<tr>
+<td>MT-11</td>
+<td><code>spec/channel.md</code> section 0</td>
+<td>CH-14's cap, "balance never above capacity"</td>
+<td>Payouts placed only on the creation round's outputs; balance never above capacity</td>
+<td>No state transactions: the creation round's outputs are the only shared outputs a factory ever has, so payouts on them cover everything and CH-14 keeps every balance at or below capacity</td>
+<td>payouts signed in every round that creates shared outputs (each sale step; each timed-layer state), a payout at E on the K &gt; 1 leaf kickoff's output (C-16), and coverage counted for balances above capacity</td>
+<td><code>docs/full-scope/02-liquidity-sales.md</code> 6.3; <code>docs/full-scope/03-timed-levels.md</code> 4</td>
+<td>K &gt; 1 sales (full-scope 02), spec first</td>
+<td>—</td>
+</tr>
+<tr>
+<td>MT-48</td>
+<td><code>docs/design-2026-12/DESIGN-2-BUILD.md</code> section 1.2</td>
+<td>1.2's 1.0.0 shape and its payout placement: payouts only on the creation round's outputs</td>
+<td>Payouts placed only on the creation round's outputs; balance never above capacity</td>
+<td>No state transactions: the creation round's outputs are the only shared outputs a factory ever has, so payouts on them cover everything and CH-14 keeps every balance at or below capacity</td>
+<td>payouts signed in every round that creates shared outputs (each sale step; each timed-layer state), a payout at E on the K &gt; 1 leaf kickoff's output (C-16), and coverage counted for balances above capacity</td>
+<td><code>docs/full-scope/02-liquidity-sales.md</code> 6.3; <code>docs/full-scope/03-timed-levels.md</code> 4</td>
+<td>K &gt; 1 sales (full-scope 02), spec first</td>
+<td>—</td>
+</tr>
+<tr>
+<td>MT-05</td>
+<td><code>spec/exit.md</code> section 1.1</td>
+<td>no penalty on the tree</td>
+<td>No penalty or poison on the tree</td>
+<td>With no state transactions no tree or leaf state is ever superseded, so a poison has nothing to act on</td>
+<td>no poison on chained sale steps under the current state (02 C-2); with the timed layer, a single-input poison for every output descended from a replaced state (03 TLV-3)</td>
+<td><code>docs/full-scope/02-liquidity-sales.md</code> 4; <code>docs/full-scope/03-timed-levels.md</code> 4</td>
+<td>K &gt; 1 sales (full-scope 02), spec first and the timed layer</td>
+<td>—</td>
+</tr>
+<tr>
+<td>MT-24</td>
+<td><code>spec/watchtower.md</code> section 2.3</td>
+<td>"no old leaf state": kind 3 reserved and never sent</td>
+<td>No penalty or poison on the tree</td>
+<td>With no state transactions no tree or leaf state is ever superseded, so a poison has nothing to act on</td>
+<td>no poison on chained sale steps under the current state (02 C-2); with the timed layer, a single-input poison for every output descended from a replaced state (03 TLV-3)</td>
+<td><code>docs/full-scope/02-liquidity-sales.md</code> 4; <code>docs/full-scope/03-timed-levels.md</code> 4</td>
+<td>K &gt; 1 sales (full-scope 02), spec first and the timed layer</td>
+<td>—</td>
+</tr>
+<tr>
+<td>MT-50</td>
+<td><code>docs/design-2026-12/WATCHTOWER.md</code> section 4</td>
+<td>no old leaf state for a tower to answer</td>
+<td>No penalty or poison on the tree</td>
+<td>With no state transactions no tree or leaf state is ever superseded, so a poison has nothing to act on</td>
+<td>no poison on chained sale steps under the current state (02 C-2); with the timed layer, a single-input poison for every output descended from a replaced state (03 TLV-3)</td>
+<td><code>docs/full-scope/02-liquidity-sales.md</code> 4; <code>docs/full-scope/03-timed-levels.md</code> 4</td>
+<td>K &gt; 1 sales (full-scope 02), spec first and the timed layer</td>
+<td>—</td>
+</tr>
+<tr>
+<td>MT-51</td>
+<td><code>docs/design-2026-12/TOWER-BUILD.md</code> section 8</td>
+<td>no kind-3 old-leaf-state response</td>
+<td>No penalty or poison on the tree</td>
+<td>With no state transactions no tree or leaf state is ever superseded, so a poison has nothing to act on</td>
+<td>no poison on chained sale steps under the current state (02 C-2); with the timed layer, a single-input poison for every output descended from a replaced state (03 TLV-3)</td>
+<td><code>docs/full-scope/02-liquidity-sales.md</code> 4; <code>docs/full-scope/03-timed-levels.md</code> 4</td>
+<td>K &gt; 1 sales (full-scope 02), spec first and the timed layer</td>
+<td>—</td>
+</tr>
+<tr>
+<td>MT-18</td>
+<td><code>spec/safety-rule.md</code> section 8</td>
+<td>"every old layer state is (a)" and the needless race fee</td>
+<td>No on-chain reserve; old-state window equal to the revocation window</td>
+<td>With no sales a balance never exceeds capacity, so no member races a timed layer and none needs a coin</td>
+<td>a member above its coverage keeps a small on-chain coin (decision 5); under a timed layer such a member may have about a day (03)</td>
+<td><code>docs/full-scope/02-liquidity-sales.md</code> 6.3; <code>docs/full-scope/03-timed-levels.md</code> 7</td>
+<td>K &gt; 1 sales (full-scope 02), spec first</td>
+<td>Owner decisions 5, 6</td>
+</tr>
+<tr>
+<td>MT-33</td>
+<td><code>docs/DESIGN.md</code> section 6</td>
+<td>no on-chain reserve, and about two weeks to answer an old state</td>
+<td>No on-chain reserve; old-state window equal to the revocation window</td>
+<td>With no sales a balance never exceeds capacity, so no member races a timed layer and none needs a coin</td>
+<td>a member above its coverage keeps a small on-chain coin (decision 5); under a timed layer such a member may have about a day (03)</td>
+<td><code>docs/full-scope/02-liquidity-sales.md</code> 6.3; <code>docs/full-scope/03-timed-levels.md</code> 7</td>
+<td>K &gt; 1 sales (full-scope 02), spec first</td>
+<td>Owner decisions 5, 6</td>
+</tr>
+<tr>
+<td>MT-45</td>
+<td><code>docs/KNOWLEDGE-BASE.md</code> "Safety"</td>
+<td>no on-chain reserve and the two-week window of the two bullets above</td>
+<td>No on-chain reserve; old-state window equal to the revocation window</td>
+<td>With no sales a balance never exceeds capacity, so no member races a timed layer and none needs a coin</td>
+<td>a member above its coverage keeps a small on-chain coin (decision 5); under a timed layer such a member may have about a day (03)</td>
+<td><code>docs/full-scope/02-liquidity-sales.md</code> 6.3; <code>docs/full-scope/03-timed-levels.md</code> 7</td>
+<td>K &gt; 1 sales (full-scope 02), spec first</td>
+<td>Owner decisions 5, 6</td>
+</tr>
+<tr>
+<td>MT-53</td>
+<td><code>docs/MULTI-FACTORY.md</code> section 7.7</td>
+<td>"1.1.0": coverage, and the member's on-chain coin above it, are real-1.0 matters</td>
+<td>No on-chain reserve; old-state window equal to the revocation window</td>
+<td>With no sales a balance never exceeds capacity, so no member races a timed layer and none needs a coin</td>
+<td>a member above its coverage keeps a small on-chain coin (decision 5); under a timed layer such a member may have about a day (03)</td>
+<td><code>docs/full-scope/02-liquidity-sales.md</code> 6.3; <code>docs/full-scope/03-timed-levels.md</code> 7</td>
+<td>K &gt; 1 sales (full-scope 02), spec first</td>
+<td>Owner decisions 5, 6</td>
+</tr>
+<tr>
+<td>MT-13</td>
+<td><code>spec/channel.md</code> section 13.1</td>
+<td>no cooperative close of the channel output; <code>close_request</code> answered by publishing</td>
+<td>No cooperative close of a channel's output; <code>close_request</code> answered by forcing</td>
+<td>The channel output exists on chain only once the path is published; with no early-leave design the host answers by publishing</td>
+<td>early leave: pay out over Lightning (a), <code>close_request</code> with a cooperative answer (c1), a departing output at rotation (c2)</td>
+<td><code>docs/full-scope/01-early-leave.md</code> 4.4</td>
+<td>early leave (a), (c1), on the cooperative close (#214)</td>
+<td>Row 184</td>
+</tr>
+<tr>
+<td>MT-25</td>
+<td><code>spec/messages.md</code> section 14.1</td>
+<td>no channel-level close or splice message</td>
+<td>No cooperative close of a channel's output; <code>close_request</code> answered by forcing</td>
+<td>The channel output exists on chain only once the path is published; with no early-leave design the host answers by publishing</td>
+<td>early leave: pay out over Lightning (a), <code>close_request</code> with a cooperative answer (c1), a departing output at rotation (c2)</td>
+<td><code>docs/full-scope/01-early-leave.md</code> 4.4</td>
+<td>early leave (a), (c1), on the cooperative close (#214)</td>
+<td>Row 184</td>
+</tr>
+<tr>
+<td>MT-27</td>
+<td><code>spec/close.md</code> section 1.1</td>
+<td>no cooperative early leave</td>
+<td>No cooperative close of a channel's output; <code>close_request</code> answered by forcing</td>
+<td>The channel output exists on chain only once the path is published; with no early-leave design the host answers by publishing</td>
+<td>early leave: pay out over Lightning (a), <code>close_request</code> with a cooperative answer (c1), a departing output at rotation (c2)</td>
+<td><code>docs/full-scope/01-early-leave.md</code> 4.4</td>
+<td>early leave (a), (c1), on the cooperative close (#214)</td>
+<td>Row 184</td>
+</tr>
+<tr>
+<td>MT-04</td>
+<td><code>spec/exit.md</code> section 1.1</td>
+<td>"Gazpacho never hands over a key" in this paragraph</td>
+<td>No key handover</td>
+<td>Owner decision Q4: none in the first milestone (its "1.0", relabelled)</td>
+<td>still excluded until revisited at the rotation build (owner Q17 (a), choice EL-C2), with the stateless leaf release (b') added beside cooperative signing</td>
+<td><code>docs/full-scope/01-early-leave.md</code> 4.3; <code>docs/full-scope/01-early-leave.md</code> 10</td>
+<td>the rotation build (04), where Q17 is revisited</td>
+<td>Q4; Q17 (a); row 266</td>
+</tr>
+<tr>
+<td>MT-36</td>
+<td><code>docs/DESIGN.md</code> section 18</td>
+<td>"No key handover"</td>
+<td>No key handover</td>
+<td>Owner decision Q4: none in the first milestone (its "1.0", relabelled)</td>
+<td>still excluded until revisited at the rotation build (owner Q17 (a), choice EL-C2), with the stateless leaf release (b') added beside cooperative signing</td>
+<td><code>docs/full-scope/01-early-leave.md</code> 4.3; <code>docs/full-scope/01-early-leave.md</code> 10</td>
+<td>the rotation build (04), where Q17 is revisited</td>
+<td>Q4; Q17 (a); row 266</td>
+</tr>
+<tr>
+<td>MT-42</td>
+<td><code>docs/LIFECYCLE.md</code> section 4.2</td>
+<td>"excludes key handover in 1.0" (that is, the first milestone)</td>
+<td>No key handover</td>
+<td>Owner decision Q4: none in the first milestone (its "1.0", relabelled)</td>
+<td>still excluded until revisited at the rotation build (owner Q17 (a), choice EL-C2), with the stateless leaf release (b') added beside cooperative signing</td>
+<td><code>docs/full-scope/01-early-leave.md</code> 4.3; <code>docs/full-scope/01-early-leave.md</code> 10</td>
+<td>the rotation build (04), where Q17 is revisited</td>
+<td>Q4; Q17 (a); row 266</td>
+</tr>
+<tr>
+<td>MT-32</td>
+<td><code>docs/DESIGN.md</code> section 7</td>
+<td>the 23-member limit of the size bullet above</td>
+<td>Member cap of 23 (about 10 with payouts)</td>
+<td>The signing engine's 64-item limit at the first milestone</td>
+<td>64 members, 127 after signet measurements</td>
+<td><code>docs/full-scope/05-member-cap.md</code> 6.2</td>
+<td>05's payout counting, then the 64-member stage</td>
+<td>—</td>
+</tr>
+<tr>
+<td>MT-03</td>
+<td><code>spec/exit.md</code> section 1.1</td>
+<td>"1.0.0" in this scope is the first milestone: advanceless, K = 1, no sales, no leaf advances</td>
+<td>Release names: "1.0.0" is the first milestone, "1.1.0" holds real-1.0 features</td>
+<td>Written before the owner named today's build a milestone (Q21 (a), 2026-12-09)</td>
+<td>the full set of <code>docs/full-scope/README.md</code> 1.1; the milestone renamed by the owner's choice (README 5)</td>
+<td><code>docs/full-scope/README.md</code> 1.1</td>
+<td>the renaming PR after the owner chooses (README 5)</td>
+<td>Row 266; Q21 (a), row 270</td>
+</tr>
+<tr>
+<td>MT-28</td>
+<td><code>spec/local-api.md</code> section 2</td>
+<td>the "1.1.0 reserved" tier: sales of receiving room, <code>covered_sat</code>, <code>channels</code>, <code>timed</code> levels and the derived payout address</td>
+<td>Release names: "1.0.0" is the first milestone, "1.1.0" holds real-1.0 features</td>
+<td>Written before the owner named today's build a milestone (Q21 (a), 2026-12-09)</td>
+<td>the full set of <code>docs/full-scope/README.md</code> 1.1; the milestone renamed by the owner's choice (README 5)</td>
+<td><code>docs/full-scope/README.md</code> 1.1</td>
+<td>the renaming PR after the owner chooses (README 5)</td>
+<td>Row 266; Q21 (a), row 270</td>
+</tr>
+<tr>
+<td>MT-35</td>
+<td><code>docs/DESIGN.md</code> section 16</td>
+<td>this table's "1.0.0" and "1.1.0"</td>
+<td>Release names: "1.0.0" is the first milestone, "1.1.0" holds real-1.0 features</td>
+<td>Written before the owner named today's build a milestone (Q21 (a), 2026-12-09)</td>
+<td>the full set of <code>docs/full-scope/README.md</code> 1.1; the milestone renamed by the owner's choice (README 5)</td>
+<td><code>docs/full-scope/README.md</code> 1.1</td>
+<td>the renaming PR after the owner chooses (README 5)</td>
+<td>Row 266; Q21 (a), row 270</td>
+</tr>
+<tr>
+<td>MT-38</td>
+<td><code>docs/SLICES.md</code> "Independent verification, 2026-12-09"</td>
+<td>the 1.0.0 build's shape (advanceless, K = 1)</td>
+<td>Release names: "1.0.0" is the first milestone, "1.1.0" holds real-1.0 features</td>
+<td>Written before the owner named today's build a milestone (Q21 (a), 2026-12-09)</td>
+<td>the full set of <code>docs/full-scope/README.md</code> 1.1; the milestone renamed by the owner's choice (README 5)</td>
+<td><code>docs/full-scope/README.md</code> 1.1</td>
+<td>the renaming PR after the owner chooses (README 5)</td>
+<td>Row 266; Q21 (a), row 270</td>
+</tr>
+<tr>
+<td>MT-39</td>
+<td><code>docs/PLAN.md</code> "Releases"</td>
+<td>the 1.0.0 and 1.1.0 rows (and "1.0.0 trees are advanceless" in the Tree row and M4)</td>
+<td>Release names: "1.0.0" is the first milestone, "1.1.0" holds real-1.0 features</td>
+<td>Written before the owner named today's build a milestone (Q21 (a), 2026-12-09)</td>
+<td>the full set of <code>docs/full-scope/README.md</code> 1.1; the milestone renamed by the owner's choice (README 5)</td>
+<td><code>docs/full-scope/README.md</code> 1.1</td>
+<td>the renaming PR after the owner chooses (README 5)</td>
+<td>Row 266; Q21 (a), row 270</td>
+</tr>
+<tr>
+<td>MT-34</td>
+<td><code>docs/DESIGN.md</code> section 13</td>
+<td>payout to one wallet</td>
+<td>Payout to one wallet</td>
+<td>Owner decision 6 staged derived per-factory addresses after the first milestone</td>
+<td>derived addresses of the same wallet per factory (decision 6), if the owner folds 1.1.0 into the real 1.0 (README 5 (a))</td>
+<td>not yet designed</td>
+<td>not scheduled</td>
+<td>Owner decision 6</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details id="c30-3-not-marked-here-places-an-open-pull-re"><summary>3. Not marked here: places an open pull request rewrites</summary><div class="body"><p>Pull request #215 (the leaf-kickoff payout, proposed, draft) rewrites <code>spec/exit.md</code> 3.1, 3.3, 6.4 and 6.5 and <code>spec/safety-rule.md</code> C5 to C8. Markers there would collide with it, so these are listed in #215's body instead, to be marked when it merges (by #215 or the next pull request touching those sections), and numbered then:</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>#</th>
+<th>Where</th>
+<th>What to mark</th>
+<th>Measure</th>
+<th>Real 1.0, designed in</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>P-1</td>
+<td><code>spec/exit.md</code> 3.1, row "The leaf kickoff's output into the leaf transaction"</td>
+<td>No payout on that output (or, with #215, the kickoff payout in K = 1 leaves only)</td>
+<td>Payout placement (Y), K = 1</td>
+<td>A payout at E on the K &gt; 1 leaf kickoff's output (02 C-16); <code>full-scope/02-liquidity-sales.md</code> 4</td>
+</tr>
+<tr>
+<td>P-2</td>
+<td><code>spec/exit.md</code> 3.1, row "Leaf output 1, spare liquidity", and the sentence after the table</td>
+<td>The host's 144-block path alone on the spare; the payout to "the leaf's member (K = 1)"</td>
+<td>No sales (S), K = 1</td>
+<td>No host-alone path on any stock output (02 C-1); <code>full-scope/02-liquidity-sales.md</code> 4</td>
+</tr>
+<tr>
+<td>P-3</td>
+<td><code>spec/exit.md</code> 3.3, writer and reader rules</td>
+<td>"Not the leaf kickoff's output into the leaf transaction"; the reader's reason-9 refusal keyed on that one output</td>
+<td>Payout placement (Y)</td>
+<td>As P-1</td>
+</tr>
+<tr>
+<td>P-4</td>
+<td><code>spec/exit.md</code> 6.4</td>
+<td>"Where an output on the path has no payout"</td>
+<td>Payout placement (Y)</td>
+<td>As P-1</td>
+</tr>
+<tr>
+<td>P-5</td>
+<td><code>spec/exit.md</code> 6.5</td>
+<td>"The 1.1.0 planner"</td>
+<td>Release names (N)</td>
+<td><code>full-scope/README.md</code> 1.1</td>
+</tr>
+<tr>
+<td>P-6</td>
+<td><code>spec/safety-rule.md</code> C5, row "Host alone after a relative delay"</td>
+<td>The spare's relative delay as the one host-alone path</td>
+<td>No sales (S)</td>
+<td>As P-2</td>
+</tr>
+<tr>
+<td>P-7</td>
+<td><code>spec/safety-rule.md</code> C8, rows "Members per sub-factory, K", "Leaf kind", "Number of fixed levels", the payout rows</td>
+<td>K = 1, every level fixed, payouts on the creation round's outputs only</td>
+<td>Advanceless (A), K = 1, payout placement (Y)</td>
+<td><code>full-scope/02-liquidity-sales.md</code> 4; <code>full-scope/03-timed-levels.md</code> 4</td>
+</tr>
+<tr>
+<td>P-8</td>
+<td>#215's own kickoff payout (<code>docs/design-2026-12/KICKOFF-PAYOUT.md</code>; exit.md 3.1's "In a one-member leaf (K = 1)" row and its "1.1.0 BLOCKER" note), if merged</td>
+<td>A payout signed at creation on the leaf kickoff's output, for K = 1 only</td>
+<td>Payout placement (Y), K = 1</td>
+<td>02 C-16 for K &gt; 1 leaves; <code>full-scope/02-liquidity-sales.md</code> 4</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>spec/exit.md</code> CH-14 and CH-21 (section 10.1) are rewritten by #211 and #206; they are covered by the markers on <code>spec/channel.md</code> (MT-11, MT-13).</p></div></details>
+<details id="c30-4-permanent-rules-met-while-marking-left"><summary>4. Permanent rules met while marking, left unmarked</summary><div class="body"><p>These hold in the real 1.0 as well, so they carry no marker:</p>
+<ul>
+<li><strong>Design 2's end-date payouts</strong>: members paid at E on every shared output, the host nothing; a later round that creates shared outputs signs its own payouts (02, 03). Payouts pay the member's payout script (<code>spec/exit.md</code> 3.4).</li>
+<li><strong>No host-alone path on a design-2 shared output</strong>, with or without a time lock (<code>spec/exit.md</code> 3.3; <code>spec/safety-rule.md</code> C5), and in the real 1.0 none on stock either (02 C-1). Only the spare's relative delay is milestone-only (P-2, P-6).</li>
+<li><strong>The zero-balance gate's design-2 re-run</strong> of <code>spec/exit.md</code> 3.3's checks at C11, at every start and after a restore (<code>spec/safety-rule.md</code> 12). Only its INTERIM branch is marked.</li>
+<li><strong>nSequence 1</strong> on design-2 tree transactions and payouts (<code>spec/safety-rule.md</code> C8); version 3 (TRUC); pay-to-anchor outputs; the tree fee rate a term, at least 0.1 sat/vB.</li>
+<li><strong>Rotation</strong> as the way to extend a factory's life (<code>full-scope/04-rotation-laddering.md</code>).</li>
+<li><strong>Members send and receive; they do not forward.</strong> Wider payments go through the host's node (<code>full-scope/06-wider-lightning.md</code>).</li>
+<li><strong>The watch interval</strong>: something holding the member's penalty file runs once per watch interval (<code>spec/exit.md</code> 4.4, O-1); Lightning's penalty on revoked commitments.</li>
+<li><strong>Fail closed</strong> on every check; save before send; no stored signing secrets.</li>
+<li><strong>Desktop first</strong> (Q16 (a)) and <strong>no covenant backends</strong>: decisions about the real 1.0 itself, not milestone measures.</li>
+<li><strong>Staged items that only use the old name</strong> ("seats free in 1.0.0", signing modes, understudies, fees "in 1.0.0", the separate signer "before 1.0.0"): staged by their own decisions, not by the milestone's tree; the naming paragraph of <code>spec/PROTOCOL.md</code> 14 covers the label.</li>
+</ul></div></details>
+<details id="c30-5-decisions"><summary>5. Decisions</summary><div class="body"><ul>
+<li>D-tempmark-1 [OPTIONS] Granularity of "do not edit files an open PR is rewriting" — the job: do not edit them; nearly every spec file is touched by some open PR (29 open) — options: (a) skip every touched file, leaving almost nothing marked; (b) skip only the sections an open PR rewrites, proven by a trial merge of this branch with every open PR's head showing no conflict hunk that main alone does not have — choice: (b), as the job's own example (#215: exit.md 3.1, 3.3, 6.4, C8) is by section; #215's sections are listed in section 3 and its body — revisit if a PR merges with new conflicts in a marked file.</li>
+<li>D-tempmark-2 [OPTIONS] One marker per measure or per mention — "1.0.0" appears hundreds of times — options: mark every mention; mark each measure where it is stated, and read the remaining labels by one naming rule — choice: the second (53 markers, the naming rule in <code>spec/PROTOCOL.md</code> 14) — revisit if a reader mistakes an unmarked mention for a real-1.0 rule.</li>
+<li>D-tempmark-3 [UNCLEAR] Key handover — the owner's Q4 excludes it for the first milestone; full-scope 01 keeps it out of the real 1.0 until revisited at rotation (Q17 (a)) — options: leave unmarked as permanent; mark as milestone-only — choice: marked (MT-04, MT-36, MT-42), with "still excluded until revisited" as its real-1.0 entry, because the job lists it and Q17 reopens it — revisit when Q17 is answered at the rotation build.</li>
+<li>D-tempmark-4 [UNCLEAR] One tree version per funding output (<code>spec/exit.md</code> O-3, X-I7) — it holds for the levels above the leaf, but the timed layer of 03 would supersede leaf states — options: mark; leave — choice: left unmarked, its milestone-only consequence (no old leaf state) marked through MT-05, MT-24, MT-50, MT-51 — revisit when 03's timed layer is specified.</li>
+<li>D-tempmark-5 [OPTIONS] Where the check lives — the job: extend <code>tools/check-tags</code> or the spec checks — options: a mode of <code>check-tags.py</code> (which CI runs report-only); a tool of its own run by CI's document job — choice: a tool of its own (<code>tools/check-milestone-marks.py</code>, with its test), run in CI's <code>no-addresses</code> job so it blocks — revisit if the document checks are merged into one tool.</li>
+</ul></div></details>
+</section>
 </main>
 </div>
 <script type="application/json" id="gazpacho-context">
@@ -13316,6 +14187,11 @@ docs/      plan, assessment, user guides
    "name": "Starting assessment",
    "file": "docs/ASSESSMENT.md",
    "summary": "Background: what existed at the start. Its estimates are superseded."
+  },
+  {
+   "name": "Milestone-only measures",
+   "file": "docs/MILESTONE-TEMPORARY.md",
+   "summary": "Every measure that exists only for the first milestone, where it is marked, and what replaces it in the real 1.0."
   }
  ],
  "sources": [

@@ -228,6 +228,12 @@ drop-lobby-unsaved ## funding.c ## if ((st = save_status(f, x, GZ_FUND_ST_DROPPE
 drop-lobby-unremembered ## funding.c ## if (st == GZ_OK) note_drop(f, sc);                                               /* RULE:DROP_LOBBY_REMEMBERED */ ## (void)0;
 repeated-first-corrupt ## funding.c ## return GZ_OK;                                                            /* RULE:REPEATED_FIRST_SAME */ ## return GZ_ERR_CORRUPT;
 repeated-first-any ## funding.c ## if (x->funding.vout == gz_get_u32(vo.data) && x->has_tree && memcmp(x->tree_digest, tr.data, 32) == 0 && ## if (1 || (x->funding.vout == gz_get_u32(vo.data) && x->has_tree && memcmp(x->tree_digest, tr.data, 32) == 0) ||
+c4-profile-unsaved ## funding.c ## if (!f->cfg.host && x->profile && (state == GZ_FUND_ST_LIVE || state == GZ_FUND_ST_LIVE_LATE)) { ## if (0) {
+c4-profile-first-status ## funding.c ## if (x->profile) put_u8(&e, T_PROFILE, x->profile); ## (void)0;
+c4-profile-load-pin ## funding.c ## memcmp(pin.data, BUILDER_PIN, 20) != 0 ||  ## 
+c4-profile-load-host ## funding.c ## if (f->cfg.host || !fields_ok(s, allowed, sizeof allowed) ## if (!fields_ok(s, allowed, sizeof allowed)
+c4-profile-ack-range ## funding.c ## if (in->profile > 2) return GZ_ERR_ARGUMENT; ## (void)0;
+c4-profile-load-range ## funding.c ## if (pr.data[0] < 1 || pr.data[0] > 2 ||  ## if (
 # The hostile suite's fund_late (safety-rule.md section 2, C11's late branch): Live late or funded, not live.
 late-seat-ignored ## funding.c ## if (!f->cfg.hooks.seat_open || f->cfg.hooks.seat_open(f->cfg.hooks.ctx, x->scope) != 1) ## if (0)
 late-seat-null-open ## funding.c ## if (!f->cfg.hooks.seat_open || f->cfg.hooks.seat_open(f->cfg.hooks.ctx, x->scope) != 1) ## if (f->cfg.hooks.seat_open && f->cfg.hooks.seat_open(f->cfg.hooks.ctx, x->scope) == 0)

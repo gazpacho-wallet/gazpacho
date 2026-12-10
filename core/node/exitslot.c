@@ -1328,6 +1328,7 @@ gz_status_t gz_xs_load(gz_node_t *c, const gz_record_t *rec, gz_batch_id_t at)
     case GZ_XE_REC_PLAN: case GZ_XE_REC_STARTED: case GZ_XE_REC_STEP: case GZ_XE_REC_SWEEP:
     case GZ_XE_REC_SWEEP_DONE: case GZ_XE_REC_ENDED: case GZ_XE_REC_SEEN: case GZ_XE_REC_RELEASE:
     case GZ_XS_REC_HOLD: case GZ_XS_REC_DEST:
+    case GZ_XE_REC_PAYOUTS_HELD:                  /* W1: the member's payouts, the engine's to check */
         break;
     default:
         return (rec->type & 1u) ? GZ_OK : GZ_ERR_CORRUPT;
