@@ -390,7 +390,7 @@ SAFE lane throughout (transaction building, the safety rule, the signer, the tow
     - Under a timed leaf (`03-timed-levels.md` section 15), the floor on the leaf kickoff's output needs nSequence d_max + W, and every end-date payout whose output a pre-signed transaction other than a channel's or a poison also spends (each sub-factory output, each stock) needs nSequence W.
     - This is D-inversiondeep-5 of PR #222 at `777d75c6` in substance.
 - **Fail closed until the owner accepts I1 + I2.** `KICKOFF-PAYOUT.md`:143 forbids any payout on an output "whose split a later state can change". By 14.1 that includes the upper payouts once a sale exists, so until then **no K ≥ 2 sale is signed**, and no payout stands on a timed leaf's kickoff output.
-- **For 1.0.0.** #215's invariant stays: with K = 1 and nothing ever replaced, it is equivalent to I1 + I2. It is [MILESTONE-ONLY]: in the real 1.0, I1 + I2 replace it.
+- **For 1.0.0.** #215's invariant stays: with K = 1 and nothing ever replaced, it is equivalent to I1 + I2. It is for that milestone only (its milestone marker belongs on #215's text in `spec/exit.md` 3.1): in the real 1.0, I1 + I2 replace it.
 
 **14.2 Coverage stays by-E; the loss-only reading is an owner option (D-realpayout-2).**
 - **The default does not change.** 6.3's reading stands: without C-16's payout, the "leaf kickoff only" row pays 0 by E, so coverage is 0 and every sale needs C-5's coin. This is also PR #222's reading at `777d75c6`. It holds until the owner answers `REAL-PAYOUT.md` section 10, question B (fail closed).

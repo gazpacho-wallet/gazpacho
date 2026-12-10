@@ -169,7 +169,7 @@ What can spend the leaf kickoff's output in the designer's construction: each ve
 
 This is #222's D-inversiondeep-5 at `777d75c6` in substance. Draft 1 of this note had only the floor in (ii); the stock payouts were missing (2.2), and draft 2 still lacked the sub-factory outputs (revinva R3-M1).
 
-**Where #215's invariant still applies.** For 1.0.0 (K = 1, advanceless) it is equivalent to I1 + I2 and can stay. It is [MILESTONE-ONLY]: in the real 1.0 it is replaced by I1 + I2.
+**Where #215's invariant still applies.** For 1.0.0 (K = 1, advanceless) it is equivalent to I1 + I2 and can stay. It is for that milestone only (its milestone marker belongs on #215's text in `exit.md` 3.1): in the real 1.0 it is replaced by I1 + I2.
 
 ### 2.4 Finding F-2, put to the owner: may coverage skip a "delay only" frontier?
 
@@ -450,7 +450,7 @@ A source marked `e5138b99` is where the claim was first read; each such claim is
 | 3 | A creation-time floor at E "cannot hurt anyone" / "does no harm" under the coverage invariant | IP `71a31eda` 5.4, D-4 | **Differs** (revinva M1, revinvb H1; withdrawn in the fix round): it races the relative lock (a0) |
 | 4 | The hazard on a kickoff output is the race with the child's relative lock, not irrevocability alone | IP `e5138b99` 5.2; revinvb H1, M1; coinlesscheck §2 (#508's reason) | **Agrees** |
 | 5 | Creation-time payouts above replaceable states (funding, upper outputs) are inherent to the inversion | IP `e5138b99` D-5; revinvb M1; 1242/2:244-249, :315-326 | **Agrees**; F-1 draws the consequence for #215's invariant |
-| 6 | #215's payout invariant: sign a payout only if it pays each member at least what any later state pays at E | `exit.md` 3.1 and C8 at `8926cab6`; revkicka R2-M1 and R3 (direction) | **Differs for the real 1.0**: it refuses every K ≥ 2 sale (F-1). Right for 1.0.0, [MILESTONE-ONLY] |
+| 6 | #215's payout invariant: sign a payout only if it pays each member at least what any later state pays at E | `exit.md` 3.1 and C8 at `8926cab6`; revkicka R2-M1 and R3 (direction) | **Differs for the real 1.0**: it refuses every K ≥ 2 sale (F-1). Right for 1.0.0 only (a milestone-only rule) |
 | 7 | "The same holds for the existing tree payouts on upper kickoff outputs once 1.1.0 changes any state under them" | `KICKOFF-PAYOUT.md`:141; revkicka M2 | **Agrees**, and adds: so every sale is blocked, not only C-16 |
 | 8 | K ≥ 2 sales are a 1.1.0 BLOCKER until C-16 is fixed | 02 status and C-16 as edited by #215 | **Differs in scope**: the block comes from the invariant, which also blocks the upper payouts. With I1 + I2, 02's fixed-leaf C-16 (a) is safe |
 | 9 | Without C-16's payout the leaf-kickoff frontier pays 0, so every coverage is 0 | 02:242 | **Agrees by default** (by-E, fail closed). Whether the frontier may instead count as a delay is put to the owner (F-2, question B); not adopted here |
