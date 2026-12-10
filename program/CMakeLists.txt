@@ -9,7 +9,7 @@
 #                  the placeholder's bytes until P4), and the --test-* hooks
 # The release binary's symbols are checked (program_release_build, T12).
 
-set(GZP_SOURCES options.c datadir.c store_journal.c store_unlock.c keys.c net.c pchain.c notify.c executor.c testping.c
+set(GZP_SOURCES options.c datadir.c store_journal.c store_unlock.c keys.c net.c pchain.c notify.c executor.c exitport.c api_recover.c testping.c
                 view.c api.c api_lobby.c api_calls.c activity.c wport.c sweep.c faults.c diag.c diag_types.c diag_exec.c diag_prog.c diag_file.c diag_wallet.c diag_net.c diag_chain.c secrets_test.c diag_cli.c diag_export.c)
 
 # The commit the program is built from, for the export manifest (12.3).
@@ -45,7 +45,7 @@ foreach(variant release test)
   target_include_directories(${lib} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
   target_include_directories(${lib} PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
   add_dependencies(${lib} gzp_build_commit)
-  target_link_libraries(${lib} PUBLIC ${node} ${net} gazpacho_wallet_keys gazpacho_chain gazpacho_journal ${sc} ${api} gazpacho_tree_import gazpacho_wallet_tx gazpacho_funding OpenSSL::Crypto)
+  target_link_libraries(${lib} PUBLIC ${node} ${net} gazpacho_wallet_keys gazpacho_chain gazpacho_journal ${sc} ${api} gazpacho_tree_import gazpacho_wallet_tx gazpacho_funding gazpacho_signer OpenSSL::Crypto)
   target_compile_options(${lib} PRIVATE ${GZ_NEW_CODE_WARNINGS})
   if(variant STREQUAL "test")
     target_compile_definitions(${lib} PUBLIC GZP_TEST_BUILD=1)
@@ -107,6 +107,9 @@ gz_add_test(program_chain_pace ${CMAKE_SOURCE_DIR}/tests/program/test_chain_pace
 # The funding engine's wallet port (wport.c): holds across a publish, change
 # only once buried, can_plan as plan does (review of PR 80, N-1).
 gz_add_test(program_wport ${CMAKE_SOURCE_DIR}/tests/program/test_wport.c gazpacho_program_test)
+# The host's exit port over the real signer: nine factories live and ended in one run, every one held
+# (an ended factory's tree given back; rev2nd181 M2).
+gz_add_test(program_exitport ${CMAKE_SOURCE_DIR}/tests/program/test_exitport.c gazpacho_program_test)
 # P8, the key port (docs/notes/keys.md 10): vectors, policy, the scoped table;
 # BIP 32's rare cases forced and the wipes recorded (HMAC and gzw_wipe
 # wrapped at link time); a randomized run of the interface; under valgrind;
@@ -329,6 +332,16 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_sweep
     COMMAND ${GZP_PY} ${GZP_T}/sweep.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/sweep)
   set_tests_properties(program_sweep PROPERTIES TIMEOUT 1200 SKIP_RETURN_CODE 77)
+  add_test(NAME program_recovery
+    COMMAND ${GZP_PY} ${GZP_T}/recovery.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/recovery)
+  set_tests_properties(program_recovery PROPERTIES TIMEOUT 1200 SKIP_RETURN_CODE 77)
+  # rev2nd181 M1: a restart before Live with the lobby cancelled still plans the factory (exit_hold at the check).
+  add_test(NAME program_recovery_restart
+    COMMAND ${GZP_PY} ${GZP_T}/recovery_restart.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/recovery_restart)
+  set_tests_properties(program_recovery_restart PROPERTIES TIMEOUT 1200 SKIP_RETURN_CODE 77)
+  add_test(NAME program_recover_api
+    COMMAND ${GZP_PY} ${GZP_T}/recover_api.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/recover_api)
+  set_tests_properties(program_recover_api PROPERTIES TIMEOUT 1200 SKIP_RETURN_CODE 77)
   # Slice 1.5 P6a, S5's program half: --test-never-fund holds the funding and its spend-backs;
   # members are abandoned at their deadline, and dead once the test's spend of the input is buried.
   add_test(NAME program_never_fund
@@ -414,6 +427,14 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_slice15
     COMMAND ${GZP_PY} ${GZP_T}/slice15.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/slice15)
   set_tests_properties(program_slice15 PROPERTIES TIMEOUT 2400 SKIP_RETURN_CODE 77)
+  # The large factory (docs/notes/big-factory.md): the program ramped 16, its ceiling, 32, 64
+  # and 127 members as separate processes (Live, two exits at the deepest leaves, the host's
+  # sweeps, the ledger; or a clean refusal where its limits say so), then 64 and 127 members
+  # in one process with the test keys. Nightly only (deep checks, regtest): label slow.
+  add_test(NAME program_big_factory
+    COMMAND ${GZP_PY} ${GZP_T}/big_factory.py $<TARGET_FILE:gazpacho-test> $<TARGET_FILE:tree_massexit>
+            ${CMAKE_CURRENT_BINARY_DIR}/big_factory)
+  set_tests_properties(program_big_factory PROPERTIES TIMEOUT 3600 SKIP_RETURN_CODE 77 LABELS "slow")
   # S13's check of its checks: no member reads the lying servers, so no member read is counted there.
   add_test(NAME program_slice15_blind
     COMMAND ${GZP_PY} ${GZP_T}/slice15.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/slice15_blind "" --blind)

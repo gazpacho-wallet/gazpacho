@@ -22,6 +22,7 @@
 
 #include "api.h"
 #include "datadir.h"
+#include "exitport.h"
 #include "gzp.h"
 #include "keys.h"
 #include "net.h"
@@ -69,13 +70,15 @@ typedef struct {
     /* one incarnation */
     struct gzp_wallet *wallet;   /* the unlocked wallet: storage keys (store_unlock.h) */
     const void *wallet_port;     /* host: the funding engine's wallet port (wport.h), or NULL */
+    gzp_wport_t *wport;          /* host: the wallet port itself (the exit port's receive index), or NULL */
+    gzp_exitport_t exitport;     /* host: the exit port over the signer (exitport.h) */
     uint32_t funding_burial;     /* B, for the node and the wallet port alike (0: the engine's default) */
     gzp_store_t store;
     int store_open;
     uint64_t incarnation;
     gz_node_t *node;             /* gz_node_size() bytes, made once per process */
     void *sign_mem;              /* gz_node_sign_size() bytes, the signing engine's, made once per process */
-    void *exit_mem;              /* gz_node_exit_size() bytes, the exit engines' (P4), made once per process */
+    void *exit_mem;              /* gz_node_exit_size() bytes, the exit engines' (P4, P5), made once per process */
     int test_locked_once;        /* tests: --test-lock-after-drop has locked */
     gz_tree_crypto_t tree_crypto;  /* the signing engine's builders' provider (tree.h) */
     gz_runner_t runner;

@@ -217,6 +217,9 @@ enum gz_api_call_id {
     GZ_API_C_SIGNING_PUT,          /* PUT /signing: takes effect at the next start */
     GZ_API_C_LOBBIES_READY,        /* POST /lobbies/ready: several lobbies, one passphrase (14.2) */
     GZ_API_C_WALLET_REFRESH,       /* POST /wallet/refresh: read the coins again now (18) */
+    GZ_API_C_RECOVER_PREVIEW,      /* POST /host/factories/{id}/recover/preview (15.6, S1.5 INTERIM) */
+    GZ_API_C_RECOVER,              /* POST /host/factories/{id}/recover: kind A, the preview's echo */
+    GZ_API_C_RECOVER_GET,          /* GET /host/factories/{id}/recover: recover_progress */
     GZ_API_C_LEAVE_PREVIEW,        /* POST /factories/{id}/leave-alone/preview (16.3; P4) */
     GZ_API_C_LEAVE_ALONE,          /* POST /factories/{id}/leave-alone: kind A */
     GZ_API_C_LEAVE_PROGRESS,       /* GET /factories/{id}/leave-alone: exit_progress */

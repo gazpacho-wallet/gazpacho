@@ -44,7 +44,7 @@ Review points. The lobby must still be open at Live, since its terms give the tr
 
 - **Memory** (section 2).
 - **`GZ_NODE_MAX_EXITS`:** 4 proposed. A member rarely leaves more than one factory at once.
-- **The host's side (P5) needs its own watch design** (decided 2026-12-02). The P4 budget, `GZ_NODE_EXIT_WATCHES`, covers **member exits only**. A host's tree-wide watches (up to 2,400) fit no static budget; even watching only the frontier, as the engine already does, is too much for a 256-member tree at once. Recorded in CONCERNS.
+- **The host's side (P5) needs its own watch design** (decided 2026-12-02; done in P5: section 7). The P4 budget, `GZ_NODE_EXIT_WATCHES`, covers **member exits only**. A host's tree-wide watches (up to 2,400) fit no static budget; even watching only the frontier, as the engine already does, is too much for a 256-member tree at once. Recorded in CONCERNS.
 - **`exit_step_late`:** today a log notice. Should it also be an attention item in the view (`local-api.md` 10.2)?
 
 ## 6. As built after the reviews of #135
@@ -60,3 +60,14 @@ Review points. The lobby must still be open at Live, since its terms give the tr
 - **Not yet (deferred, P4 in part).**
   - A Live factory whose hand-off failed and whose lobby has closed (`FUNDED_LATE` after the deadline) gets no plan: it fails closed, shown without a plan, leave-alone 409 `no_exit_plan`. Keeping the terms and the own path's finals in an exit-area record at the ack, and planning from it, is left for a later piece.
   - The TRUC-server duty (`exit.md` 5.9; 11.2 release blocker items 2 and 3): treating a server that refuses version 3 or a P2A spend as unusable for exits, keeping one known TRUC endpoint, and `chain_no_truc_server`. Not built; the release blocker stays open. Today the only sign is the engine's `exit_step_held_back` line.
+
+## 7. One exit table for both roles (coordinator decision C420, 2026-12-09)
+
+P4 (the member's exits) and P5 (the host's recovery) each built an exit slot. They are now one: P4's table in `exitslot.c` is the base, and the host's recovery runs in the same table as the node's host role. Not reviewed again yet.
+
+- **Memory.** `gz_node_exit_size()` (one size for either role): the table of `GZ_NODE_EXIT_PLANS` `gz_xe_t`, then the host's part (`struct xs_hmem`, internal.h): the tree rebuild's work space and, for each entry, the host part (`xs_host_t`: the tree's build inputs saved as `exit_hold`, the signer's hold, the destination). The plan being made is the node's `xs_plan` for both roles.
+- **Roles.** A member uses up to `GZ_NODE_EXIT_PLANS` entries (unchanged). A host with `exit_slots` (1 to `GZ_NODE_EXIT_SLOTS`) and an exit port uses that many entries, the D33 slot count; a host with exit memory and no slots runs no recovery engine, notes its factories as the host's (409 `host_factory`) and opens no hosted lobby (D33).
+- **Budgets.** The engine's watch budget is the role's: `GZ_NODE_EXIT_WATCHES` (120) for a member, `GZ_NODE_EXIT_HOST_WATCHES` (191) per host slot. `GZ_NODE_MAX_WATCHES` is 128 plus the larger, 892. The worst step and the list (`GZ_NODE_LIST_ACTIONS` 2048) are the larger role's.
+- **Commands.** Recover (`GZ_CMD_EXIT_RECOVER`, now 0x0703 beside leave-alone's 0x0701 and 0x0702) runs in the node's bracket as leave-alone does, so its request id is kept. At a member it answers 503 `exit_unavailable`.
+- **Records and views.** A member refuses the host's records (`exit_hold`, `exit_destination`, `exit_release`) at load. A host's recovery shows no factory object of kind 4; the program reads it through `gz_node_exit_engine`.
+- **Resume.** A member's exits resume before the lobbies, where P4 put them; a host's resume after the funding engine, one entry a call, where P5 put them.

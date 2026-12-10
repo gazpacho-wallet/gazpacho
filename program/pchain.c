@@ -765,6 +765,7 @@ int gzp_chain_open(gzp_chain_t *c, const char *const *urls, const char *const *o
     gz_chainw_config_default(&wc, c->worker.view, network);
     wc.tip_poll_ms = poll_ms;
     wc.max_watches = GZP_MAX_WATCHES;
+    if (wc.max_requests < wc.max_watches + GZ_CHAINW_MAX_BROADCASTS) wc.max_requests = wc.max_watches + GZ_CHAINW_MAX_BROADCASTS;
     if (lim && lim->small) {
         wc.max_watches = 16;
         wc.max_requests = 16 + GZ_CHAINW_MAX_BROADCASTS;

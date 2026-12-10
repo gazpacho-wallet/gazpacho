@@ -38,7 +38,7 @@
 #include "diag_chain.h"
 #endif
 
-#define GZP_MAX_WATCHES 256
+#define GZP_MAX_WATCHES 1024   /* GZ_NODE_MAX_WATCHES: the host's exit engines included (P5) */
 #define GZP_CHAIN_SERVERS 4
 /* Requests the worker refused as BUSY (or FULL, for a broadcast), kept and
  * asked again. One more is fatal for the incarnation. */

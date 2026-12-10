@@ -80,6 +80,9 @@ typedef struct gzp_api {
      * 0 delivered, -1 the node is not running. */
     int (*command)(void *ctx, const uint8_t *tlv, size_t len);
     void *command_ctx;
+    /* host: the recover calls' reads (api_recover.h; P5 step 6), or NULL */
+    struct gzp_recover *recover;
+    const char *answer_rid;          /* while a held call's answer is written: its request id */
 } gzp_api_t;
 
 /* 0, or a GZP_EXIT_* code. A refused port is not an error: the interface is
