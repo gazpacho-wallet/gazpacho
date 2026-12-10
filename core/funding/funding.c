@@ -24,7 +24,7 @@ enum {
     T_SCOPE = 2, T_TXID = 4, T_STATE = 6, T_HEIGHT = 8, T_DEADLINE = 10,
     T_FTX = 12, T_VOUT = 14, T_AMOUNT = 16, T_SCRIPT = 18, T_ACK_TIP = 20, T_END = 22, T_DEPTH = 24,
     T_WHOLE = 26, T_EXIT = 28, T_DBLOCKS = 30, T_SB = 32, T_SB_FEE = 34, T_SB_ESC = 36, T_SB_INDEX = 38,
-    T_TREE = 40
+    T_TREE = 40, T_WHY = 42, T_PROFILE = 44
 };
 
 void gz_fund_config_default(gz_fund_config_t *cfg, int host)
@@ -62,7 +62,7 @@ gz_status_t gz_fund_init(gz_fund_t *f, const gz_fund_config_t *cfg, const gz_por
 static int is_terminal(int st)
 {
     return st == GZ_FUND_ST_LIVE || st == GZ_FUND_ST_DEAD || st == GZ_FUND_ST_FAILED || st == GZ_FUND_ST_LIVE_LATE ||
-           st == GZ_FUND_ST_DROPPED;
+           st == GZ_FUND_ST_DROPPED || st == GZ_FUND_ST_NOT_LIVE;
 }
 
 static gz_fund_factory_t *find_txid(gz_fund_t *f, const uint8_t scope[32], const uint8_t txid[32])
@@ -641,7 +641,9 @@ static size_t enc_status(const gz_fund_factory_t *x, int state, uint32_t height,
         put(&e, T_EXIT, ex, 16);
         put_u32(&e, T_DBLOCKS, x->deadline_blocks);
         if (x->has_tree) put(&e, T_TREE, x->tree_digest, 32);
+        if (x->profile) put_u8(&e, T_PROFILE, x->profile);
     }
+    if (state == GZ_FUND_ST_NOT_LIVE) put_u8(&e, T_WHY, x->nl_why);   /* funded, not live: why (C11) */
     if (x->sb_len && state == GZ_FUND_ST_ABANDONED) {
         put(&e, T_SB, x->sb, x->sb_len);
         put_u64(&e, T_SB_FEE, x->sb_fee);
@@ -663,16 +665,38 @@ static gz_status_t save(gz_action_list_t *out, const gz_record_t *recs, size_t n
     return add(out, &a);
 }
 
+/* The builder pin tree_profile names: the import's commit (core/superscalar/IMPORT.md). */
+static const uint8_t BUILDER_PIN[20] = { 0x50, 0xf7, 0xfa, 0x13, 0x8b, 0x43, 0x7a, 0xf9, 0xb7, 0xa1,
+                                         0x0a, 0xca, 0xe8, 0xcd, 0x65, 0x98, 0x63, 0x56, 0x81, 0x0f };
+
 static gz_status_t save_status(gz_fund_t *f, gz_fund_factory_t *x, int state, int first, gz_action_list_t *out)
 {
-    gz_record_t r;
+    gz_record_t r[2];
     gz_status_t st;
     size_t n = enc_status(x, state, f->tip, first, f->scratch, sizeof f->scratch, &st);
     if (st != GZ_OK) return st;
-    r.type = GZ_FUND_REC_STATUS;
-    r.bytes.data = f->scratch;
-    r.bytes.len = n;
-    return save(out, &r, 1);
+    r[0].type = GZ_FUND_REC_STATUS;
+    r[0].bytes.data = f->scratch;
+    r[0].bytes.len = n;
+    /* C4: a member's factory going live carries its tree_profile in the same batch (journal.md 9). */
+    if (!f->cfg.host && x->profile && (state == GZ_FUND_ST_LIVE || state == GZ_FUND_ST_LIVE_LATE)) {
+        enc_t e = { f->scratch + n, sizeof f->scratch - n, 0, GZ_OK };
+        uint8_t op[36];
+        memcpy(op, x->funding.txid, 32);
+        gz_put_u32(op + 32, x->funding.vout);
+        put(&e, 2, x->scope, 32);
+        put(&e, 4, op, 36);
+        put_u8(&e, 6, x->profile);
+        put(&e, 8, BUILDER_PIN, 20);
+        put_u32(&e, 10, GZ_FUND_BUILDER_VERSION);
+        put_u32(&e, 12, f->tip);
+        if (e.st != GZ_OK) return e.st;
+        r[1].type = GZ_FUND_REC_PROFILE;
+        r[1].bytes.data = f->scratch + n;
+        r[1].bytes.len = e.at;
+        return save(out, r, 2);
+    }
+    return save(out, r, 1);
 }
 
 /* ---- the funding transaction ------------------------------------------- */
@@ -1103,6 +1127,8 @@ static gz_status_t gz_fund_member_acked_in(gz_fund_t *f, const gz_fund_acked_in_
     x->deadline = in->ack_tip + in->deadline_blocks;
     x->has_tree = in->has_tree ? 1 : 0;
     if (x->has_tree) memcpy(x->tree_digest, in->tree_digest, 32);
+    if (in->profile > 2) return GZ_ERR_ARGUMENT;
+    x->profile = in->profile;
     if (!member_tx_ok(x)) return GZ_ERR_ARGUMENT;   /* the signing engine checked all this (C1) */
     if (promote) f->pending[promote - 1].used = 0;                                    /* RULE:PENDING_TAKES_PLACE */
     if ((st = save_status(f, x, GZ_FUND_ST_ACKED, 1, out)) != GZ_OK) return st;
@@ -1169,7 +1195,8 @@ gz_fund_scope_t gz_fund_scope_state(const gz_fund_t *f, const uint8_t scope[32],
         switch (f->ended[i].state) {
         case GZ_FUND_ST_LIVE:
         case GZ_FUND_ST_LIVE_LATE: return GZ_FUND_SCOPE_LIVE;
-        case GZ_FUND_ST_DEAD: return GZ_FUND_SCOPE_DEAD;
+        case GZ_FUND_ST_DEAD:
+        case GZ_FUND_ST_NOT_LIVE: return GZ_FUND_SCOPE_DEAD;   /* funded, not live counts as Dead (section 2) */
         case GZ_FUND_ST_ABANDONED:
         case GZ_FUND_ST_DROPPED: return GZ_FUND_SCOPE_ABANDONED;
         default: return GZ_FUND_SCOPE_FAILED;
@@ -1185,7 +1212,7 @@ static const uint8_t plan_fields[] = { P_SCOPE, P_CHECK, P_ATTEMPT, P_MODE, P_FE
 static const uint8_t signed_fields[] = { S1_SCOPE, S1_TXID, S1_TX };
 static const uint8_t status_fields[] = { T_SCOPE, T_TXID, T_STATE, T_HEIGHT, T_DEADLINE, T_FTX, T_VOUT,
                                          T_AMOUNT, T_SCRIPT, T_ACK_TIP, T_END, T_DEPTH, T_WHOLE, T_EXIT,
-                                         T_DBLOCKS, T_SB, T_SB_FEE, T_SB_ESC, T_SB_INDEX, T_TREE };
+                                         T_DBLOCKS, T_SB, T_SB_FEE, T_SB_ESC, T_SB_INDEX, T_TREE, T_WHY, T_PROFILE };
 
 static gz_status_t load_plan(gz_fund_t *f, gz_bytes_t s)
 {
@@ -1284,8 +1311,12 @@ static int legal_step(int host, int from, int to)
     }
     switch (from) {
     case GZ_FUND_ST_ACKED:
-        return to == GZ_FUND_ST_LIVE || to == GZ_FUND_ST_DEAD || to == GZ_FUND_ST_ABANDONED;
-    case GZ_FUND_ST_ABANDONED: return to == GZ_FUND_ST_LIVE || to == GZ_FUND_ST_DEAD || to == GZ_FUND_ST_DROPPED;
+        return to == GZ_FUND_ST_LIVE || to == GZ_FUND_ST_DEAD || to == GZ_FUND_ST_ABANDONED || to == GZ_FUND_ST_LIVE_LATE ||
+               to == GZ_FUND_ST_NOT_LIVE;
+    case GZ_FUND_ST_ABANDONED:
+        /* LIVE: a late burial judged before "live late" was saved for it (older journals) */
+        return to == GZ_FUND_ST_LIVE || to == GZ_FUND_ST_LIVE_LATE || to == GZ_FUND_ST_NOT_LIVE || to == GZ_FUND_ST_DEAD ||
+               to == GZ_FUND_ST_DROPPED;
     default: return 0;
     }
 }
@@ -1300,7 +1331,13 @@ static gz_status_t load_status(gz_fund_t *f, gz_bytes_t s)
         !field(s, T_HEIGHT, 4, 0, &h) || !field(s, T_DEADLINE, 4, 0, &dl))
         return GZ_ERR_CORRUPT;
     state = stv.data[0];
-    if (state < GZ_FUND_ST_ACKED || state > GZ_FUND_ST_DROPPED) return GZ_ERR_CORRUPT;
+    if (state < GZ_FUND_ST_ACKED || state > GZ_FUND_ST_NOT_LIVE) return GZ_ERR_CORRUPT;
+    /* Funded, not live: a member's, always with its why (one of the three), and the why on no other state. */
+    if (gz_rec_find(s, T_WHY, &v) != 0) {
+        if (state != GZ_FUND_ST_NOT_LIVE || f->cfg.host || !field(s, T_WHY, 1, 0, &v) || v.data[0] < GZ_FUND_NL_NOT_HELD ||
+            v.data[0] > GZ_FUND_NL_LATE)
+            return GZ_ERR_CORRUPT;                                                      /* RULE:NOT_LIVE_WHY */
+    } else if (state == GZ_FUND_ST_NOT_LIVE) return GZ_ERR_CORRUPT;                    /* RULE:NOT_LIVE_WHY */
     if (gz_rec_find(s, T_FTX, &v) == 1) {
         /* A member's first status: everything C11 and C4(d) need. */
         gz_bytes_t vo, am, scr, at, en, dp, wh, ex, db, tr;
@@ -1339,6 +1376,12 @@ static gz_status_t load_status(gz_fund_t *f, gz_bytes_t s)
         tmpp->deadline = gz_get_u32(dl.data);
         tmpp->has_tree = 1;
         memcpy(tmpp->tree_digest, tr.data, 32);
+        {   /* C4: the profile derived at the ack, 1 or 2 when given */
+            gz_bytes_t pf;
+            int rp = gz_rec_find(s, T_PROFILE, &pf);
+            if (rp < 0 || (rp == 1 && (pf.len != 1 || pf.data[0] < 1 || pf.data[0] > 2))) return GZ_ERR_CORRUPT;
+            tmpp->profile = rp == 1 ? pf.data[0] : 0;
+        }
         if (wh.data[0] > 1 || tmpp->deadline != tmpp->ack_tip + tmpp->deadline_blocks || !member_tx_ok(tmpp))
             return GZ_ERR_CORRUPT;
         /* Saved again once a place was freed for it while it waited past the table (gz_fund_member_acked): it takes
@@ -1371,6 +1414,7 @@ static gz_status_t load_status(gz_fund_t *f, gz_bytes_t s)
     }
     /* Field 40 (the tree digest acked) belongs to a member's first status only (save_status). */
     if (gz_rec_find(s, T_TREE, &v) != 0) return GZ_ERR_CORRUPT;                        /* RULE:TREE_FIRST_ONLY */
+    if (gz_rec_find(s, T_PROFILE, &v) != 0) return GZ_ERR_CORRUPT;                     /* and the profile with it */
     /* A drop, whatever the table holds of it now: remembered for good (round 5, rulings 46 and 48). */
     if (!f->cfg.host && state == GZ_FUND_ST_DROPPED) note_drop(f, sc.data);              /* RULE:DROP_REMEMBERED_LOAD */
     x = find_txid(f, sc.data, id.data);
@@ -1420,6 +1464,21 @@ static gz_status_t load_status(gz_fund_t *f, gz_bytes_t s)
     return GZ_OK;
 }
 
+/* tree_profile (C4): a member's, every field as save_status writes it; the
+ * profile 1 or 2, the pin a known one. Memory keeps nothing of it: the gate
+ * derives the profile again from the held set at every call (safety-rule.md 12). */
+static gz_status_t load_profile(gz_fund_t *f, gz_bytes_t s)
+{
+    static const uint8_t allowed[] = { 2, 4, 6, 8, 10, 12 };
+    gz_bytes_t sc, op, pr, pin, ver, tip;
+    if (f->cfg.host || !fields_ok(s, allowed, sizeof allowed) || !field(s, 2, 32, 0, &sc) || !field(s, 4, 36, 0, &op)
+        || !field(s, 6, 1, 0, &pr) || !field(s, 8, 20, 0, &pin) || !field(s, 10, 4, 0, &ver) || !field(s, 12, 4, 0, &tip))
+        return GZ_ERR_CORRUPT;
+    if (pr.data[0] < 1 || pr.data[0] > 2 || memcmp(pin.data, BUILDER_PIN, 20) != 0 || gz_get_u32(ver.data) == 0)
+        return GZ_ERR_CORRUPT;
+    return GZ_OK;
+}
+
 gz_status_t gz_fund_load(void *e, const gz_record_t *rec, gz_batch_id_t at)
 {
     gz_fund_t *f = (gz_fund_t *)e;
@@ -1429,6 +1488,7 @@ gz_status_t gz_fund_load(void *e, const gz_record_t *rec, gz_batch_id_t at)
     case GZ_FUND_REC_PLAN: return load_plan(f, rec->bytes);
     case GZ_FUND_REC_SIGNED: return load_signed(f, rec->bytes);
     case GZ_FUND_REC_STATUS: return load_status(f, rec->bytes);
+    case GZ_FUND_REC_PROFILE: return load_profile(f, rec->bytes);
     default: return GZ_ERR_CORRUPT;   /* every type of the area is even: must be understood */
     }
 }
@@ -1579,6 +1639,7 @@ static gz_status_t report(gz_fund_t *f, gz_fund_factory_t *x, gz_fund_report_kin
     memcpy(r.scope, x->scope, 32);
     r.funding = x->funding;
     r.cancel_reason = (kind == GZ_FUND_R_DEAD || kind == GZ_FUND_R_ABANDONED) ? GZ_FUND_CANCEL_FUNDING : 0;
+    r.why = kind == GZ_FUND_R_NOT_LIVE ? x->nl_why : 0;
     r.height = f->tip;
     return f->cfg.hooks.report(f->cfg.hooks.ctx, &r, out);
 }
@@ -1767,6 +1828,27 @@ static gz_status_t step_member(gz_fund_t *f, gz_fund_factory_t *x, gz_action_lis
     c.end_height = x->end_height;
     c.own_depth = x->own_depth;
     v = gz_tree_c11(&c);
+    if (x->state == GZ_FUND_ST_ABANDONED || (buried(f, x) && c.buried_at > x->deadline)) {
+        /* C11's late branch (safety-rule.md C11, section 2; the hostile suite's fund_late): its own funding
+         * buried after the deadline is live late only with its seat still open, the whole signed tree held and
+         * the time checks passing again at the burial (gz_tree_c11's late branch); otherwise it is funded, not
+         * live: terminal, nothing ever credited, the person told. The seat first: a closed seat's creation is
+         * never live, whatever else holds. Not buried yet: it stays Abandoned and followed. Also a creation
+         * still Acked whose burial came after its deadline (its abandonment not yet decided): late all the same. */
+        if (!buried(f, x)) {
+            *did = 0;
+            return GZ_OK;
+        }
+        if (!f->cfg.hooks.seat_open || f->cfg.hooks.seat_open(f->cfg.hooks.ctx, x->scope) != 1)
+            x->nl_why = GZ_FUND_NL_LEFT;                                                /* RULE:LATE_SEAT_FIRST */
+        else if (!x->whole_tree)
+            x->nl_why = GZ_FUND_NL_NOT_HELD;                                            /* RULE:LATE_NOT_HELD */
+        else if (v != GZ_C11_LIVE)
+            x->nl_why = GZ_FUND_NL_LATE;                                                /* RULE:LATE_TIME_CHECK */
+        else
+            return end_with(f, x, GZ_FUND_ST_LIVE_LATE, GZ_FUND_R_FUNDED_LATE, out);   /* RULE:LATE_LIVE */
+        return end_with(f, x, GZ_FUND_ST_NOT_LIVE, GZ_FUND_R_NOT_LIVE, out);           /* RULE:LATE_NOT_LIVE */
+    }
     if (v == GZ_C11_LIVE) return end_with(f, x, GZ_FUND_ST_LIVE, GZ_FUND_R_LIVE, out);
     if ((v == GZ_C11_ABANDONED || x->failed) && x->state == GZ_FUND_ST_ACKED && facts_back(f, x)) {   /* G-1 */
         gz_status_t st;

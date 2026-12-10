@@ -129,6 +129,14 @@ _Static_assert(GZ_FUND_MAX_WATCHES <= GZ_NODE_FUNDING_WATCHES, "the funding engi
 #define GZ_FUND_REC_PLAN    0x00030002u   /* funding_plan, host */
 #define GZ_FUND_REC_SIGNED  0x00030004u   /* funding_signed, host */
 #define GZ_FUND_REC_STATUS  0x00030006u   /* funding_status, both */
+/* tree_profile (journal.md 9; safety-rule.md 12; DESIGN-2-BUILD.md 4.1 piece
+ * C4), member: the profile the zero-balance gate derived from the held set,
+ * saved in the batch that makes the factory live. Fields: 2 scope, 4 the
+ * funding outpoint (36), 6 the profile (u8: 1 INTERIM, 2 design 2), 8 the
+ * builder pin (the import's commit, 20 bytes), 10 the builder's version
+ * (u32), 12 the tip (u32). One per live factory, never replaced. */
+#define GZ_FUND_REC_PROFILE 0x00030008u
+#define GZ_FUND_BUILDER_VERSION 1u         /* Gazpacho's design-2 payout builder (core/tree/payout.c) */
 
 /* funding_status states. */
 #define GZ_FUND_ST_ACKED      1   /* member: acked, waiting for the funding */
@@ -138,9 +146,19 @@ _Static_assert(GZ_FUND_MAX_WATCHES <= GZ_NODE_FUNDING_WATCHES, "the funding engi
 #define GZ_FUND_ST_ABANDONED  5   /* member: deadline passed; host: abandoned, spend-back made */
 #define GZ_FUND_ST_DEAD       6   /* a funding input spent elsewhere and buried (C4(d)) */
 #define GZ_FUND_ST_FAILED     7   /* host: the plan released, never funded */
-#define GZ_FUND_ST_LIVE_LATE  8   /* host: abandoned, then the funding was buried first */
+#define GZ_FUND_ST_LIVE_LATE  8   /* abandoned, then the funding was buried after all: host, funded late; member,
+                                     live late (safety-rule.md C11's late branch: seat open, the whole tree
+                                     held, the time checks passing again at the burial) */
 #define GZ_FUND_ST_DROPPED    9   /* member: an Abandoned factory no longer followed, to make room for another
                                      (safety-rule.md C7, the watch budget; gz_fund_member_drop) */
+#define GZ_FUND_ST_NOT_LIVE  10   /* member: funded, not live (safety-rule.md section 2, C11): its own funding
+                                     buried, but not live for this member. Terminal; nothing is ever credited
+                                     in it; counted as Dead. Saved with field 42, why (GZ_FUND_NL_*) */
+
+/* Why a creation is funded, not live (local-api.md 11.4 `funded_not_live`, `why`). Checked in this order. */
+#define GZ_FUND_NL_NOT_HELD   1   /* `not_held`: the whole signed tree (and payouts) not held */
+#define GZ_FUND_NL_LEFT       2   /* `left`: the member's seat in the lobby was closed first (C7) */
+#define GZ_FUND_NL_LATE       3   /* `late`: C11's time checks failed again at the late burial */
 
 /* Command (0x03xx): the person confirms a funding in CONFIRM.
  *   12 scope (32). Results 200; 400 bad_request; 404 no_such_funding;
@@ -244,8 +262,12 @@ typedef enum {
     GZ_FUND_R_ABANDONED,     /* member: its funding deadline passed: resolve abandoned, Failed
                                 reason 4. Host: its deadline passed: Failed reason 4, cancel
                                 reason 4 to every seat, the spend-back follows */
-    GZ_FUND_R_FUNDED_LATE    /* abandoned, then buried after all: the factory is live; the
-                                lobby's history stays Failed, with a "funded late" notice */
+    GZ_FUND_R_FUNDED_LATE,   /* abandoned, then buried after all: the factory is live; the
+                                lobby's history stays Failed, with a "funded late" notice. Member:
+                                C11's late branch passed (live late): gz_sign_resolve live */
+    GZ_FUND_R_NOT_LIVE       /* member: its own funding buried, not live for it (funded, not live,
+                                safety-rule.md section 2): `why` says which C11 condition failed;
+                                gz_sign_resolve funded-not-live, the person told (funded_not_live) */
 } gz_fund_report_kind_t;
 
 typedef struct {
@@ -255,6 +277,7 @@ typedef struct {
     gz_outpoint_t funding;   /* the funding outpoint */
     uint16_t cancel_reason;  /* DEAD and ABANDONED: 4 */
     uint32_t height;         /* the tip at the decision */
+    uint8_t why;             /* NOT_LIVE: GZ_FUND_NL_*; else 0 */
 } gz_fund_report_t;
 
 typedef struct {
@@ -262,6 +285,11 @@ typedef struct {
     /* Called inside a step, after the engine's save and before its outward
      * actions; the composite brackets what the others append. */
     gz_status_t (*report)(void *ctx, const gz_fund_report_t *r, gz_action_list_t *out);
+    /* Member: 1 while its seat in lobby `scope` is still open (safety-rule.md C7 "Closed seat": not left, not
+     * removed, the lobby not ended, not stale). Asked only at C11's late branch, when an Abandoned creation's
+     * funding is buried: a closed seat's creation is never live (C11). NULL, or any answer but 1: closed (fail
+     * closed: funded, not live). */
+    int (*seat_open)(void *ctx, const uint8_t scope[32]);
     /* (UNWATCH is an action now: the engine appends it, step P4.5.) */
 
 } gz_fund_hooks_t;
@@ -321,10 +349,13 @@ typedef struct {
     uint8_t own_depth, whole_tree;
     gz_exit_consts_t exit;
     uint32_t deadline_blocks;
+    uint8_t nl_why;                     /* member: why it is funded, not live (GZ_FUND_NL_*), at that verdict */
     /* member: the tree digest of the round acked (safety-rule.md C7), with which the node tells this factory
      * from another ack of the same outpoint (re-review B of #137, round 4, M1) */
     uint8_t tree_digest[32];
     uint8_t has_tree;
+    /* member: the profile derived at the ack (gz_tree_profile_t; 0 none), written as tree_profile at Live */
+    uint8_t profile;
     /* host: the spend-back */
     uint8_t sb[GZ_FUND_MAX_SPEND_BACK];
     size_t sb_len;
@@ -518,6 +549,11 @@ typedef struct {
     uint32_t deadline_blocks;
     uint8_t tree_digest[32];           /* the round's tree digest (C7), saved with the first status */
     int has_tree;
+    /* The zero-balance gate's profile of the held set (gz_tree_profile_t: 1
+     * INTERIM, 2 design 2; 0 neither), derived by the node from the round's
+     * held bytes; saved with the first status, and as tree_profile in the
+     * batch that makes the factory live (C4). */
+    uint8_t profile;
 } gz_fund_acked_in_t;
 gz_status_t gz_fund_member_acked(gz_fund_t *f, const gz_fund_acked_in_t *in, gz_action_list_t *out);
 

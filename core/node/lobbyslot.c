@@ -1796,6 +1796,12 @@ static gz_status_t cmd_open(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
         memset(s, 0, sizeof *s);              /* nothing kept: no key, no slot */
         return st;
     }
+    /* D33 (exit.md 6.8): a host that can fund takes a lobby on only with an exit slot for it, every
+     * other open hosted lobby, funded factory and unended recovery counted once. */
+    if (c->fund_on && !gz_xs_room(c, NULL)) {                                          /* RULE-NODE:EXIT_SLOT_AT_OPEN */
+        memset(s, 0, sizeof *s);
+        return np_command_result(out, cmd, 409, "exit_slots_full");
+    }
     if (!gz_ls_init(c, i)) return gz_c_bug(c, ENG_NODE);
     c->lc.a = outer;
     c->lc.b = current;

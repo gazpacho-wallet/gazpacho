@@ -128,13 +128,16 @@ typedef enum {
  *                   If another transaction replaces the spender (a conflict
  *                   that wins in the mempool or in a reorganisation), the
  *                   next event names the new one: an engine compares txids.
- *                   A spender that vanishes with no replacement is not
- *                   reported: no event for it is defined yet.
- *                   So a report with 0 confirmations means either "first
- *                   seen in the mempool" or "a confirmed spender left the
- *                   chain", and a spend seen only in the mempool may vanish
- *                   unreported: an engine must never treat a 0-confirmation
- *                   spend as final (safety-rule.md C4(d) and the Dead state).
+ *                   A reported spender that then vanishes with no
+ *                   replacement (gone from the chain and from every mempool
+ *                   the view sees) is reported by GZ_CHAIN_OUTPOINT_UNSPENT,
+ *                   naming the spender that left (review rev2nd191 F1); an
+ *                   engine drops what it counted of that spender. Either
+ *                   report can come late (a view polls), so a report with 0
+ *                   confirmations means either "first seen in the mempool"
+ *                   or "a confirmed spender left the chain", and an engine
+ *                   must never treat a 0-confirmation spend as final
+ *                   (safety-rule.md C4(d) and the Dead state).
  *   WATCH_SCRIPT    retired in contract v2 (section 10): the number stays
  *                   reserved, and gz_action_list_add and the runner refuse it.
  *
@@ -318,6 +321,15 @@ gz_status_t gz_action_list_merge_saves(gz_action_list_t *list, size_t from, size
  * that passes it may still be unreachable, which the program reports and
  * retries with its backoff and never treats as an error. */
 int gz_connect_address_ok(gz_bytes_t address);
+
+/* Append records to the SAVE at slots[at], in their order after the records
+ * it holds: one batch still (the activity ledger, core/node/activity.c,
+ * writes each entry into the very save of the act it describes). The new
+ * record array and every new record's bytes are copied into the list's byte
+ * block. Returns GZ_OK; GZ_ERR_ARGUMENT if slots[at] is not a SAVE or a
+ * record has no bytes where it says it has some; GZ_ERR_NO_SPACE if the copies
+ * do not fit. On any error the list is exactly as it was. */
+gz_status_t gz_action_list_save_append(gz_action_list_t *list, size_t at, const gz_record_t *records, size_t n);
 
 /* The most bytes gz_action_list_merge_saves needs for `n` records in all. */
 #define GZ_ACTION_MERGE_BYTES(n) ((size_t)(n) * sizeof(gz_record_t) + _Alignof(gz_record_t))
