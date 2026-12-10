@@ -39,6 +39,7 @@ static void hash_of(uint8_t pre[32], uint8_t h[32], int k)
  * script, its input, and (rebuilt from the revoked state) its validity. */
 static uint64_t fee_at(uint64_t rate, uint64_t vsize) { return (rate * vsize + 999) / 1000; }
 
+#if GZ_CH_RULE_OFF == 0 /* the helpers below are used only by the checks inside this block */
 /* A channel where the member holds 400,000, then two payments pending in
  * the host's commitment n (one each way), and then n revoked. Returns n. */
 static inline uint64_t two_payments_revoked(void)
@@ -74,7 +75,6 @@ static inline const sim_pf_t *pf_of(const sim_node_t *nd, uint64_t n)
     return NULL;
 }
 
-#if GZ_CH_RULE_OFF == 0
 /* ---- SIM-CH-5: the host publishes revoked n with two payments; only the
  * penalty file answers, output by output ---- */
 static void sim_ch_5(void)
