@@ -1205,10 +1205,32 @@ static uint32_t live_of(gz_node_t *c, chp_chan_t *k, gz_chw_live_t live[3])
 
 /* ---- the locked watcher's claims (storage 8.7.4 rule 6; rev2nd203 M-6) ---- */
 
+/* Penalty j of the file as gz_ch_penalty_signed_t (the penalty file's entry,
+ * gz_chpf_entry_t): its fields, and its signed bytes when they fit. */
+static void pen_signed(const gz_chw_file_t *f, uint32_t j, gz_ch_penalty_signed_t *o)
+{
+    const gz_chw_pen_t *q = &f->pen[j];
+    const uint8_t *raw = gz_chw_raw(f, j);
+    memset(o, 0, sizeof *o);
+    o->target = q->target;
+    o->htlc = q->htlc;
+    memcpy(o->txid, q->txid, 32);
+    memcpy(o->prev_txid, q->prev_txid, 32);
+    o->prev_vout = q->prev_vout;
+    o->in_value = q->in_value;
+    o->out_value = q->out_value;
+    o->fee = q->fee;
+    o->vsize = q->vsize;
+    if (raw && q->len <= sizeof o->raw) {
+        o->len = q->len;
+        memcpy(o->raw, raw, q->len);
+    }
+}
+
 /* The penalty of channel k's own file a claim names: the entry for the
  * claim's n, and in it the penalty with the claim's txid. NULL when the
  * file holds none: a claim the node did not make is recorded nowhere. */
-static const gz_ch_penalty_signed_t *claim_penalty(const chp_chan_t *k, const gz_chpf_claim_t *cl)
+static const gz_chw_pen_t *claim_penalty(const chp_chan_t *k, const gz_chpf_claim_t *cl)
 {
     for (uint32_t i = 0; i < k->file.n_entries; i++) {
         const gz_chw_entry_t *en = &k->file.e[i];
@@ -1264,7 +1286,7 @@ static gz_status_t load_lwc(gz_node_t *c, const gz_record_t *rec)
     chp_chan_t *k;
     gz_bytes_t v;
     gz_chpf_claim_t cl;
-    const gz_ch_penalty_signed_t *pen;
+    const gz_chw_pen_t *pen;
     int i;
     if (!fix(rec->bytes, 2, 32, &v) || !(k = find_id(P(c), v.data)) || k->role != GZ_CH_SIDE_MEMBER)
         return GZ_ERR_CORRUPT;
@@ -1299,7 +1321,7 @@ static gz_status_t cmd_locked_claims(gz_node_t *c, gz_bytes_t cmd, gz_action_lis
     for (size_t at = 0; at < v.len && st == GZ_OK; at += GZ_CHPF_CLAIM_LEN) {
         gz_chpf_claim_t cl;
         chp_chan_t *k;
-        const gz_ch_penalty_signed_t *pen;
+        const gz_chw_pen_t *pen;
         int i;
         text_t t;
         if (gz_chpf_claim_decode(v.data + at, GZ_CHPF_CLAIM_LEN, &cl) != GZ_CHPF_OK || !cl.written_while_locked) {
@@ -1361,7 +1383,7 @@ static gz_status_t lwc_seen(gz_node_t *c, chp_chan_t *k, const gz_chain_event_t 
         e->funding_vout = 0;
         e->n = en->n;
         for (uint32_t j = en->first; j < (uint32_t)en->first + en->count && j < k->file.n_pen && e->n_pen < GZ_CH_MAX_PENALTY; j++)
-            e->pen[e->n_pen++] = k->file.pen[j];
+            pen_signed(&k->file, j, &e->pen[e->n_pen++]);
         memcpy(seen.txid, ce->txid, 32);
         memcpy(seen.prev_txid, ce->outpoint.txid, 32);
         seen.prev_vout = ce->outpoint.vout;

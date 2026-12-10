@@ -148,22 +148,28 @@ void gzp_lwatch_stop(gzp_lwatch_t *w)
 /* ---- sending, and sending again (exit.md 5.4) ------------------------------ */
 
 /* 1 when the bytes went to a chain port that takes them (not "no chain"). */
-static int send_pen(gzp_lwatch_t *w, const gz_ch_penalty_signed_t *p)
+static int send_pen(gzp_lwatch_t *w, const gz_chw_file_t *f, uint32_t i)
 {
+    const gz_chw_pen_t *p = &f->pen[i];
+    const uint8_t *raw = gz_chw_raw(f, i); /* the file's bytes for penalty i */
+    if (!raw) {
+        gzp_log("lwatch-penalty-no-bytes pen=%u", (unsigned)i);
+        return 0;
+    }
 #ifdef GZP_TEST_BUILD
     {
         char *hex = malloc(2u * p->len + 1);
         if (!hex) abort();
-        gzp_hex(p->raw, p->len, hex);
+        gzp_hex(raw, p->len, hex);
         gzp_log("test-broadcast-raw len=%u hex=%s", (unsigned)p->len, hex);
         free(hex);
     }
 #endif
     if (w->no_chain) return 0;
-    return gzp_chain_broadcast(w->chain, p->raw, p->len, NULL) == 0;
+    return gzp_chain_broadcast(w->chain, raw, p->len, NULL) == 0;
 }
 
-static void pend(gzp_lwatch_t *w, uint32_t ch, uint32_t pen, const gz_ch_penalty_signed_t *p)
+static void pend(gzp_lwatch_t *w, uint32_t ch, uint32_t pen, const gz_chw_pen_t *p)
 {
     char a[65];
     if (is_pending(w, p->txid)) return;
@@ -191,12 +197,12 @@ static void resend_all(gzp_lwatch_t *w)
 {
     uint32_t i;
     for (i = 0; i < w->n_pending; i++) {
-        const gz_ch_penalty_signed_t *p;
+        const gz_chw_pen_t *p;
         char a[65];
         int sent;
         if (PENDING[i].done) continue;
         p = &FILES[PENDING[i].ch].pen[PENDING[i].pen];
-        sent = send_pen(w, p);
+        sent = send_pen(w, &FILES[PENDING[i].ch], PENDING[i].pen);
         w->rebroadcasts++;
         hex_rev(p->txid, a);
         gzp_log("lwatch-penalty-rebroadcast txid=%s tip=%u sent=%d", a, (unsigned)w->tip, sent);
@@ -249,13 +255,13 @@ static void act_on(gzp_lwatch_t *w, uint32_t fi, const gz_chain_event_t *ce)
     for (j = 0; j < o.n_act; j++) {
         const gz_chw_act_t *x = &o.act[j];
         if (x->kind == GZ_CHW_ACT_BROADCAST) {
-            const gz_ch_penalty_signed_t *p = &f->pen[x->pen];
+            const gz_chw_pen_t *p = &f->pen[x->pen];
             gz_chpf_claim_t c;
             int sent;
             /* the same spend reported again (a mempool, then each block): already answered;
              * sending again is resend_all's (rev2nd203 M-R2-1) */
             if (is_pending(w, p->txid)) continue;
-            sent = send_pen(w, p);
+            sent = send_pen(w, f, x->pen);
             hex_rev(p->txid, a);
             hex_rev(p->prev_txid, b);
             gzp_log("lwatch-penalty target=%u txid=%s spends=%s:%u in=%llu out=%llu fee=%llu sent=%d", p->target, a, b,
