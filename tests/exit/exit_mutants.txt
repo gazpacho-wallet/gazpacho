@@ -149,6 +149,7 @@ j1-output-mixed ## exit_engine.c ## sp.data[45 * k + 44] > GZ_XE_END_VOID_FUNDIN
 j1-output-interim ## exit_engine.c ## if (sp.data[45 * k + 44] < GZ_XE_END_ALL_SIGNED_CLOSE || ## if (sp.data[45 * k + 44] < GZ_XE_END_TREE_PATH_DONE ||
 j1-step-other-kind ## exit_engine.c ## if (r == 1 && (sp.data[0] >= GZ_XE_KIND_PAYOUT || sp.data[0] != x->plan.node[x->plan.step[i].node].kind)) ## if (r == 1 && (sp.data[0] >= GZ_XE_KIND_PAYOUT))
 j1-step-payout-kind ## exit_engine.c ## if (r == 1 && (sp.data[0] >= GZ_XE_KIND_PAYOUT || sp.data[0] != x->plan.node[x->plan.step[i].node].kind)) ## if (r == 1 && (sp.data[0] < GZ_XE_KIND_PAYOUT && sp.data[0] != x->plan.node[x->plan.step[i].node].kind))
+# survivor: j1-step-payout-kind equivalent since W1 (d2-cw): a step record of kind payout or distribution goes to the held-payout branch above (its index, txid and spent outpoint the held payout's), so a tree step reaching this line has a kind below GZ_XE_KIND_PAYOUT and the first test is a second guard; test_j1_step_kind still shows the payout kind on a tree step refused (GZ_ERR_CORRUPT)
 j1-step-spent-ignored ## exit_engine.c ## if ((r = gz_rec_find(s, SP_SPENT, &sp)) != 0) return GZ_ERR_CORRUPT; ## (void)0;
 j1-held-whole-tree ## exit_engine.c ## if (own < p->first || own >= (uint32_t)p->first + p->count) continue; ## if (own < p->first) continue;
 j1-held-unverified ## exit_engine.c ## if (verify(verify_ctx, h->tx, h->len, p->spent_amount, p->spent_script) != 1) return GZ_XE_HELD_BAD_SIGNATURE; ## (void)verify_ctx;
