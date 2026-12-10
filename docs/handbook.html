@@ -229,6 +229,8 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <a class="sec" href="#c15-code" title="Code">Code</a>
 <a class="sec" href="#c15-hand-over" title="Hand-over">Hand-over</a>
 <a class="sec" href="#c15-added-after-the-third-m1a-review" title="Added after the third M1a review">Added after the third M1a review</a>
+<a class="sec" href="#c15-added-after-the-2026-12-10-signet-stop" title="Added after the 2026-12-10 signet stop">Added after the 2026-12-10 signet stop</a>
+<a class="sec" href="#c15-added-with-replacement-cycling-2026-12-1" title="Added with replacement cycling (2026-12-10)">Added with replacement cycling (2026-12-10)</a>
 <a class="ch" href="#c16">Testing</a>
 <a class="sec" href="#c16-principles" title="Principles">Principles</a>
 <a class="sec" href="#c16-on-github-on-every-pull-request-and-ever" title="On GitHub, on every pull request and every push to `main`">On GitHub, on every pull request and every push to `main`</a>
@@ -799,6 +801,8 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <li>The imported tree code still has open design issues upstream.</li>
 <li>Gathering many people to sign at once, with people who join and never sign.</li>
 <li>Privacy: a host sees all of its members' payments.</li>
+<li><strong>Replacement cycling</strong> (Antoine Riard's disclosure of 16 October 2023, which gives CVE-2023-40231 to CVE-2023-40234; those records are reserved, never published). An attacker evicts a deadline transaction's fee child, then double-spends the evicting transaction, every block until the deadline passes. Our defence: a fresh txid every block, a fee climb per payment across all its steps, starting at max(estimate, 0.11 sat/vB) and doubling per block lost (schedule C), with the budget split per step and each dated step held to its share; secret scanning; deadline margins; and a cap. A coin-holder's claim is protected against cycling up to about 390,000 sat (with a thin margin at that size), and against the keyless-anchor pin only from about 203,000 sat at d = 1, tested when the payment is accepted at <code>htlc_protect_rate</code> (10 sat/vB). Outside that range, and for any member without a coin, a claim counts toward <code>UNPROTECTED_MAX</code>. Griefing is cheap: it costs the attacker only about 0.3 to 0.4 times the fees it makes the honest party burn. Unattacked, a 4-step path costs about 126 sat. The risk is worst in an empty mempool at the 0.1 sat/vB floor and for a path started late. See <code>docs/THREAT-MODEL.md</code> 2.9 and <code>spec/exit.md</code> 5.4; for builders, <code>docs/ENGINEERING-CHECKLIST.md</code> items 35 to 37.</li>
+<li><strong>Public chain servers stop answering.</strong> On 2026-12-10 one stopped answering the build server mid-run (apparently a rate limit) and ended a signet run. Every network call retries, resumes and fails over (<code>docs/ENGINEERING-CHECKLIST.md</code> items 33 and 34).</li>
 </ol></div></details>
 <details id="c1-8-practical-facts"><summary>8. Practical facts</summary><div class="body"><ul>
 <li>Builds and tests run on Gazpacho's own build server, in one folder. The server used earlier is left to the SuperScalar session.</li>
@@ -8928,6 +8932,27 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
     but the simulator had no way to make it happen, so a mutation that ignored
     that path looked equivalent to correct. Every path a contract names needs
     a fault that exercises it.</p>
+</li>
+</ol></div></details>
+<details id="c15-added-after-the-2026-12-10-signet-stop"><summary>Added after the 2026-12-10 signet stop</summary><div class="body"><p>On 2026-12-10 the Slice 1.5 signet run stopped on day 1, before any factory formed (every coin was recovered). One public chain server stopped answering the build server mid-run, apparently a rate limit, and a single failed request ended every driver. The earlier run on 2026-12-09 had stopped at the same step for the same reason.</p>
+<ol>
+<li>
+<p><strong>Never depend on one public chain server.</strong> Every chain read and every broadcast has at least two servers of different operators configured, and a fallback order. A server that stops answering is a normal event, not a fatal one. Tools that poll keep their load low: a long poll interval, small scans, one run funded at a time.</p>
+</li>
+<li>
+<p><strong>Every network call retries, resumes and fails over.</strong> A timeout, a refused connection, an unreachable network or a server error (<code>URLError</code>, <code>OSError</code> and the like) means "ask again, later or elsewhere", with a bounded backoff. It never ends the run. A step that is interrupted can be resumed, and a record such as "started" is written only after the thing it records has happened. Each such path has a test with a server that drops connections for a while (a regtest look-alike), and the test asserts that the run finishes with the right amounts.</p>
+</li>
+</ol></div></details>
+<details id="c15-added-with-replacement-cycling-2026-12-1"><summary>Added with replacement cycling (2026-12-10)</summary><div class="body"><p>Owner decision C542: "record it all wherever it helps". The threat is <code>docs/THREAT-MODEL.md</code> 2.9, and the rules are <code>spec/exit.md</code> 5.4.</p>
+<ol>
+<li>
+<p><strong>A stuck transaction is never rebroadcast as identical bytes.</strong> A node that already knows a txid does not announce it again, so after a cycle the miner never sees it. Each block, and after each seen eviction, send a fresh txid to several operators.</p>
+</li>
+<li>
+<p><strong>Fee climbs belong to the payment, not to one step.</strong> The climb, the budget and the stake follow the whole dated path a payment's date depends on, from its first missing tree step to its claim. The climb starts at max(estimate, 0.11 sat/vB), doubles per block lost, and reads the estimate afresh every block; the budget is one per path with a rolling share (T − paid) / k per step, and a dated step never spends past its share, because one shared budget can be drained. Every output the code claims or times out is scanned in mempools, on servers outside the host's operator, for a revealed payment secret.</p>
+</li>
+<li>
+<p><strong>Fee and deadline code is tested against the attack.</strong> Any change to bumping, deadlines or claim caps runs the regtest cycling attacker (<code>spec/exit.md</code> 11.4, CYC-1 to CYC-6b) in an empty mempool at the 0.1 sat/vB floor, where the attack is cheapest, and asserts amounts: who paid what, and whether the stake was taken.</p>
 </li>
 </ol></div></details>
 </section>

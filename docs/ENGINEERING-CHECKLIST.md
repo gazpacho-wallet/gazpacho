@@ -64,3 +64,21 @@ What every piece of work must satisfy before it is handed to review. It is made 
     but the simulator had no way to make it happen, so a mutation that ignored
     that path looked equivalent to correct. Every path a contract names needs
     a fault that exercises it.
+
+## Added after the 2026-12-10 signet stop
+
+On 2026-12-10 the Slice 1.5 signet run stopped on day 1, before any factory formed (every coin was recovered). One public chain server stopped answering the build server mid-run, apparently a rate limit, and a single failed request ended every driver. The earlier run on 2026-12-09 had stopped at the same step for the same reason.
+
+33. **Never depend on one public chain server.** Every chain read and every broadcast has at least two servers of different operators configured, and a fallback order. A server that stops answering is a normal event, not a fatal one. Tools that poll keep their load low: a long poll interval, small scans, one run funded at a time.
+
+34. **Every network call retries, resumes and fails over.** A timeout, a refused connection, an unreachable network or a server error (`URLError`, `OSError` and the like) means "ask again, later or elsewhere", with a bounded backoff. It never ends the run. A step that is interrupted can be resumed, and a record such as "started" is written only after the thing it records has happened. Each such path has a test with a server that drops connections for a while (a regtest look-alike), and the test asserts that the run finishes with the right amounts.
+
+## Added with replacement cycling (2026-12-10)
+
+Owner decision C542: "record it all wherever it helps". The threat is `docs/THREAT-MODEL.md` 2.9, and the rules are `spec/exit.md` 5.4.
+
+35. **A stuck transaction is never rebroadcast as identical bytes.** A node that already knows a txid does not announce it again, so after a cycle the miner never sees it. Each block, and after each seen eviction, send a fresh txid to several operators.
+
+36. **Fee climbs belong to the payment, not to one step.** The climb, the budget and the stake follow the whole dated path a payment's date depends on, from its first missing tree step to its claim. The climb starts at max(estimate, 0.11 sat/vB), doubles per block lost, and reads the estimate afresh every block; the budget is one per path with a rolling share (T − paid) / k per step, and a dated step never spends past its share, because one shared budget can be drained. Every output the code claims or times out is scanned in mempools, on servers outside the host's operator, for a revealed payment secret.
+
+37. **Fee and deadline code is tested against the attack.** Any change to bumping, deadlines or claim caps runs the regtest cycling attacker (`spec/exit.md` 11.4, CYC-1 to CYC-6b) in an empty mempool at the 0.1 sat/vB floor, where the attack is cheapest, and asserts amounts: who paid what, and whether the stake was taken.
