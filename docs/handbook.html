@@ -93,6 +93,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <a class="sec" href="#c3-15-testing" title="15. Testing">15. Testing</a>
 <a class="sec" href="#c3-16-milestones" title="16. Milestones">16. Milestones</a>
 <a class="sec" href="#c3-17-not-designed-yet" title="17. Not designed yet">17. Not designed yet</a>
+<a class="sec" href="#c3-18-independent-verification-2026-12-09" title="18. Independent verification, 2026-12-09">18. Independent verification, 2026-12-09</a>
 <a class="ch" href="#c4">Safe-to-sign rule</a>
 <a class="sec" href="#c4-changes-2026-12-08-a-restored-host-desig" title="Changes, 2026-12-08: a restored host (DESIGN-2-BUILD S4)">Changes, 2026-12-08: a restored host (DESIGN-2-BUILD S4)</a>
 <a class="sec" href="#c4-changes-2026-12-08-the-payout-rules-and-" title="Changes, 2026-12-08: the payout rules and the builder&#x27;s end height (DESIGN-2-BUILD S2)">Changes, 2026-12-08: the payout rules and the builder&#x27;s end height (DESIGN-2-BUILD S2)</a>
@@ -183,6 +184,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <a class="sec" href="#c10-chain-sources-owner-2026-11-26" title="Chain sources (owner, 2026-11-26)">Chain sources (owner, 2026-11-26)</a>
 <a class="sec" href="#c10-where-slices-run" title="Where slices run">Where slices run</a>
 <a class="sec" href="#c10-what-slices-do-not-replace" title="What slices do not replace">What slices do not replace</a>
+<a class="sec" href="#c10-independent-verification-2026-12-09" title="Independent verification, 2026-12-09">Independent verification, 2026-12-09</a>
 <a class="ch" href="#c11">The happy path</a>
 <a class="sec" href="#c11-contents" title="Contents">Contents</a>
 <a class="sec" href="#c11-1-marks-and-sources" title="1. Marks and sources">1. Marks and sources</a>
@@ -193,6 +195,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <a class="sec" href="#c11-6-findings-and-decisions" title="6. Findings and decisions">6. Findings and decisions</a>
 <a class="sec" href="#c11-7-how-to-keep-this-document-true" title="7. How to keep this document true">7. How to keep this document true</a>
 <a class="sec" href="#c11-changes-after-review" title="Changes after review">Changes after review</a>
+<a class="sec" href="#c11-independent-verification-2026-12-09" title="Independent verification, 2026-12-09">Independent verification, 2026-12-09</a>
 <a class="ch" href="#c12">Slice 1 board</a>
 <a class="sec" href="#c12-merged-into-main" title="Merged into `main`">Merged into `main`</a>
 <a class="sec" href="#c12-open-pull-requests" title="Open pull requests">Open pull requests</a>
@@ -391,7 +394,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <a class="sec" href="#c29-rough-totals" title="Rough totals">Rough totals</a>
 <a class="sec" href="#c29-biggest-unknowns" title="Biggest unknowns">Biggest unknowns</a></nav>
 <main>
-<p class="lead">Every project document in one file. Closed, it is a list of contents; open a line to read that part, or use "Open all" for the complete text. Built on 2026-12-09 from the repository's documents. The illustrated summary with diagrams is <a href="design.html">design.html</a>.</p>
+<p class="lead">Every project document in one file. Closed, it is a list of contents; open a line to read that part, or use "Open all" for the complete text. Built on 2026-12-10 from the repository's documents. The illustrated summary with diagrams is <a href="design.html">design.html</a>.</p>
 <section class="chapter" id="c1"><h2>Start here</h2><p class="desc">Terms, facts, decisions in force, and how sure we are of each claim.</p><p class="file">Gazpacho knowledge base · <code>docs/KNOWLEDGE-BASE.md</code></p>
 <div class="intro"><p>The single place to start. It gathers what has been learned and decided, says how sure we are of each thing, and points to the document that holds the detail. Updated 2026-11-12. Update it whenever a decision is made or a fact is checked.</p></div>
 <details id="c1-1-where-everything-is"><summary>1. Where everything is</summary><div class="body"><div class="tw"><table>
@@ -1174,7 +1177,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </table></div></div></details>
 </section>
 <section class="chapter" id="c3"><h2>Design</h2><p class="desc">The design currently in force, consolidated.</p><p class="file">Gazpacho design · <code>docs/DESIGN.md</code></p>
-<div class="intro"><p>The current design, consolidated. 2026-11-11; owner decisions of 11 and 12 Nov added 2026-11-12; contradictions found by the gap review corrected 2026-11-12.</p>
+<div class="intro"><p>The current design, consolidated. 2026-11-11; owner decisions of 11 and 12 Nov added 2026-11-12; contradictions found by the gap review corrected 2026-11-12; three stale statements corrected 2026-12-10 after the independent verification (section 18).</p>
 <p>How it got here, with dates, findings and superseded ideas, is in <code>RECORD.md</code>. Where the two differ, this file is the one in force. The illustrated version is <code>design.html</code>.</p></div>
 <details id="c3-1-what-gazpacho-is"><summary>1. What Gazpacho is</summary><div class="body"><p>One program that lets a person join a SuperScalar channel factory as a <strong>member</strong> or run one as a <strong>host</strong>. It carries its own small Lightning node for factory channels and an ordinary on-chain wallet, and reads the chain through Electrum-style servers or the user's own node. It needs no modified node software. First releases are signet-only; the code for mainnet exists and is switched off.</p></div></details>
 <details id="c3-2-where-the-code-comes-from"><summary>2. Where the code comes from</summary><div class="body"><ul>
@@ -1293,7 +1296,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <li><strong>Every partial signature is verified</strong> as it arrives.</li>
 <li><strong>Signing secrets are never stored.</strong> An interrupted round is abandoned.</li>
 <li><strong>A restored backup never publishes its own channel state automatically.</strong> It asks the host to prove the latest and waits for the host to close. If the host has not closed by its forcing date, publishing is offered as the person's own choice, with the risk stated (<code>spec/exit.md</code> 5.7). <em>Proposed change, under audit (<code>docs/reviews/deviation-audit-2026-11-18.md</code>): after a restore the wallet assumes every channel stale and asks for a close with a message that alone does not say it is behind; it does not ask the host to prove the latest, which would tell the host it is behind (<code>spec/exit.md</code> 6.7, CH-21).</em></li>
-<li><strong>The exit deadline is the leaf's timeout.</strong> Every tree output carries a host-only timeout; the binding one is the member's leaf's, at <strong>E − 10·d</strong> (E the end height, d the leaf's depth), and the member's commitment must be buried before it. The member starts leaving alone by that height less burial, one confirmation allowance per missing transaction (d + 3 of them) and margins: 50 to 82 blocks before E at Slice 1's signet constants (<code>spec/exit.md</code> 4, <code>spec/safety-rule.md</code> C5).</li>
+<li><strong>The end height pays the member; the binding deadline is the watch interval</strong> (design 2, <code>spec/exit.md</code> 0 and 4.4). At the end height E, pre-signed lock-time payouts on every shared output pay each member at least its channel capacity and pay the host nothing; before E the host must move, close with or force out each member, at its own cost. What a member must not miss is the <strong>watch interval</strong>: every revoked host commitment stays a valid spend of the channel output before and after E, so the wallet, its locked watcher or a tower must run at least once every W − B − A − M blocks until the channel output is spent (<code>spec/exit.md</code> O-1). The host-only timeouts (the leaf's at E − 10·d, and a start 50 to 82 blocks before E at Slice 1's signet constants; <code>spec/exit.md</code> 4.5, <code>spec/safety-rule.md</code> C5) belong to the INTERIM import only, under which no member holds a balance (<code>spec/exit.md</code> 1.2). <em>Changed 2026-12-10 (independent verification, L2): this line described the INTERIM host timeouts as the exit deadline.</em></li>
 <li><strong>A locked wallet keeps watching</strong> (from Slice 3): a watcher publishes the member's tree path and answers old host states from already-signed transactions, but the last step, the member's own commitment, needs the passphrase by a stated <code>unlock_by</code> (<code>spec/exit.md</code> 5.6). Its files never hold a commitment of the member's own.</li>
 <li><strong>Exit fees</strong> are built in from the host's side, with pay-to-anchor outputs so anyone can raise a fee. No on-chain reserve is required or recommended in 1.0.0 (owner decision 6); in 1.1.0 a member above its coverage keeps a small on-chain coin (decision 5).</li>
 <li><strong>Away protection:</strong> about two weeks to respond to an old state in 1.0.0, the channel's revocation window (the design's figure, not measured; <code>spec/safety-rule.md</code> sections 7 and 8). In 1.1.0 a member above its coverage may have under a day.</li>
@@ -1301,14 +1304,14 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </ul></div></details>
 <details id="c3-7-the-factory"><summary>7. The factory</summary><div class="body"><ul>
 <li><strong>1.0.0 trees are advanceless</strong> (owner decision 9, 2026-11-12): every interior level is fixed, with no timed (Decker-Wattenhofer) levels. Timed levels and layer updates arrive with 1.1.0, together with liquidity sales. Extending a factory's life always means rotation to a new funding output; refresh in place is never used. This replaces the earlier "full layered tree in the first release".</li>
-<li>Pseudo-Spilman leaves, one member per leaf. Payments never change the tree. In 1.0.0 nothing changes the tree after creation; liquidity changes arrive with 1.1.0.</li>
+<li>One member per leaf (K = 1). The designer's pseudo-Spilman leaf shares the host's liquidity among several members; with one member it is a plain leaf, and the pseudo-Spilman form arrives with shared leaves and sales in 1.1.0 (<code>spec/exit.md</code> open point 45). <em>Changed 2026-12-10 (independent verification, N1): this line said "Pseudo-Spilman leaves, one member per leaf".</em> Payments never change the tree. In 1.0.0 nothing changes the tree after creation; liquidity changes arrive with 1.1.0.</li>
 <li>One funder per factory: the host. Members start at zero and are paid in over Lightning.</li>
 <li>The tree's shape for each size is fixed by the host's terms; members are placed in an agreed order, host first.</li>
 <li>Shape rules, from the scale check: a level is at most 15 wide; a wide level is used only where every subtree under it has more members than the width; two-way trees are not used at size (27 days to exit at 512 members); each timed level adds 3 days to an exit, so in 1.0.0 every level is fixed. Small factories (4, 8, 32) have their own shapes.</li>
 <li>Payment deadlines are computed from the factory's exit time plus a margin; payments with less headroom are refused.</li>
 <li>A member's software exits automatically before expiry if nothing else has happened.</li>
 <li>At wind-down a member pays their balance into the next factory over Lightning, or co-signs a close that funds the next factory directly.</li>
-<li>Target size 512 members; routine tests at smaller sizes.</li>
+<li>Size: tens of members, the designer's scale. Today the program forms factories of at most 23 members (the signing engine's limits, <code>docs/notes/big-factory.md</code>); raising that is staged, 64 first. The code's bounds still differ (design 2's distribution transaction caps at 230, the tree builder at 256), and one stated maximum is an open point (<code>spec/exit.md</code> open points 16 and 47). Routine tests at smaller sizes. <em>Changed 2026-12-10 (independent verification, L2): this line said "Target size 512 members", which no bound in the code allows.</em></li>
 <li>Not in the first release: JIT channels, swap-in and swap-out, members adding their own coins, several hosts per factory.</li>
 <li><strong>Shared leaves come with sales in 1.1.0</strong> (agreed with SuperScalar, 11 Nov). 1.0.0 has one member per leaf (K = 1). In 1.1.0 shared leaves (K &gt; 1) arrive with sales of receiving room under the design's "limited coverage": each member's coverage is fixed when the factory is built and shown beside the balance. Each sale spends only the host's spare liquidity and makes a <strong>new channel</strong> for the buyer; existing channels never move, so a member can hold several channels in one factory (<code>ux/decisions.md</code> 5).</li>
 </ul></div></details>
@@ -1435,6 +1438,11 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </table></div>
 <p>Slices are defined in <code>docs/SLICES.md</code>.</p></div></details>
 <details id="c3-17-not-designed-yet"><summary>17. Not designed yet</summary><div class="body"><p>See <code>docs/OPEN-QUESTIONS.md</code> and the open points at the end of each specification.</p></div></details>
+<details id="c3-18-independent-verification-2026-12-09"><summary>18. Independent verification, 2026-12-09</summary><div class="body"><p>An independent check of the full-scope feature list (<code>docs/reviews/verifyscope-2026-12-09.md</code>) found three stale statements here, corrected on 2026-12-10: the INTERIM host timeouts described as the exit deadline (L2, section 6), "pseudo-Spilman leaves" for one member per leaf (N1, section 7), and the 512-member target (L2, section 7). Its other findings that bear on this document:
+- <strong>The 1.0.0 build is a milestone, not full SuperScalar</strong> (item 12): an advanceless, one-member-per-leaf tree with the end-date payout, without in-factory liquidity sales.
+- <strong>Sales in 1.1.0</strong> (section 7's shared leaves) are blocked until the stock's host path is settled (H1, <code>spec/exit.md</code> open point 45), with at most one timed layer, and only with them (open point 46).
+- <strong>Phones</strong> (M8): the designer's liveness model assumes phones woken by push; Gazpacho is desktop-first. An owner decision.
+- <strong>No key handover</strong> (M1): the decision stands; the reasoning given for it was corrected in <code>spec/exit.md</code> 1.1 (open point 41).</p></div></details>
 </section>
 <section class="chapter" id="c4"><h2>Safe-to-sign rule</h2><p class="desc">Specification: the checks run before every signature.</p><p class="file">The safe-to-sign rule · <code>spec/safety-rule.md</code></p>
 <div class="intro"><p>Specification draft 5, 2026-12-03. <strong>Draft 5 applies the signing checks (section "Changes in draft 5") and is not itself reviewed.</strong> Draft 4, 2026-11-12, amended 2026-11-17 (BD, C7 and C12; the amendment is not itself reviewed). Status of draft 4: draft 3 brought in line with the four companion specifications after a third, joint review (<code>docs/reviews/spec-review-3.md</code>, findings F1 to F28), which judged draft 3 "ready after listed changes" and found that no finding needs a different cryptographic design. Draft 4 has not itself been reviewed. Nothing here has been reviewed outside this project. Values marked <strong>proposed, owner to confirm</strong> are Slice 1 choices the owner has not objected to and has not yet confirmed.</p>
@@ -4604,6 +4612,11 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <p>This decision moves compact block filters from "later" (owner decision 16g) to "before mainnet".</p></div></details>
 <details id="c10-where-slices-run"><summary>Where slices run</summary><div class="body"><p>On the project's build server at first, with the screen viewed through a secure tunnel. Running natively on Windows is tracked separately and follows slice 1.</p></div></details>
 <details id="c10-what-slices-do-not-replace"><summary>What slices do not replace</summary><div class="body"><p>The simulator remains the main safety net. A slice on signet shows the path works once, slowly, with honest parties. Dropped messages, crashes at every save point and cheating are tested in the simulator, and the controlled-chain scenarios wait for a node of our own.</p></div></details>
+<details id="c10-independent-verification-2026-12-09"><summary>Independent verification, 2026-12-09</summary><div class="body"><p>An independent check of the full-scope feature list (<code>docs/reviews/verifyscope-2026-12-09.md</code>) has findings that bear on the slices:
+- <strong>Slice 3's label for the payout at E</strong> (gap G5): <code>spec/exit.md</code> puts the payouts at E in Slice 3, while the design-2 build needs them before Slice 2's balances above the cap. A label to correct in <code>exit.md</code>'s next pass.
+- <strong>Leaving alone with a balance</strong> (Slice 3; M2): the leaf kickoff's output has no payout, so a coinless member can be frozen in a fee spike if the host publishes the kickoff and stops (<code>spec/exit.md</code> open point 42).
+- <strong>The watch interval</strong> (M4): from the first balance, something holding the member's penalty file must run at least once per watch interval (121 blocks on signet), far stricter than the designer's "once in the lifetime of the factory"; the release must say so (<code>spec/exit.md</code> open point 43).
+- <strong>The 1.0.0 build is a milestone</strong> (item 12): advanceless, one member per leaf, with the end-date payout. Liquidity sales (H1, open point 45), one timed layer at most (open point 46) and rotation make the full design; the phone question (M8) is the owner's.</p></div></details>
 </section>
 <section class="chapter" id="c11"><h2>The happy path</h2><p class="desc">One factory&#x27;s normal life end to end, each step marked by how far it is specified, built and tested, and the gaps.</p><p class="file">The happy path: one factory&#x27;s life, end to end · <code>docs/LIFECYCLE.md</code></p>
 <div class="intro"><p>Draft 2, 2026-12-09, after review revlife. Docs only. It changes no rule.</p>
@@ -4678,7 +4691,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <p>When a step has parts at different marks, each part is marked separately. INTERIM means "for today's zero-balance trees only": design 2 is the version that holds money.</p>
 <h4>1.2 Sources, in the order of authority of <code>docs/design-2026-12/SOURCES.md</code></h4>
 <ol>
-<li><strong>The designer's posts:</strong> Delving Bitcoin topic 1143 (posts 1, 16, 21, 26) and topic 1242 (post 1), read through the project's design studies (<code>docs/design-2026-12/SOURCES.md</code> 2.1); 1242/2 (his user-experience notes) is cited as secondary.</li>
+<li><strong>The designer's posts:</strong> Delving Bitcoin topic 1143 (posts 1, 16, 21, 26) and topic 1242 (post 1), read through the project's design studies (<code>docs/design-2026-12/SOURCES.md</code> 2.1); 1242/2 (his user-experience notes, "very rough" by his own words) is his own post and is cited as such. <em>Changed 2026-12-10 (independent verification, N2): it was cited as secondary.</em></li>
 <li><strong>Gazpacho's specifications and code</strong> on main, and the open pull requests.</li>
 <li><strong>superscalar.win</strong>, as evidence only: the pages "building-a-factory", "cooperative-close", "client-migration", "laddering" and the signet exhibition (exhibits 1 to 11).</li>
 </ol>
@@ -5031,7 +5044,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <li><strong>Tests on main:</strong> <code>tree_terms</code>, <code>tree_checks</code> (the end window only).</li>
 <li><strong>Designer and superscalar.win:</strong></li>
 <li>30 days active and 3 dying, retried on each day of the dying period; the timelock is the active plus dying period plus the largest Decker-Wattenhofer delay (1143/1, 1143/21).</li>
-<li>The host wakes apps through the phone's notification mechanisms (1143/1); 1242/2 (secondary) names LSPS5 webhooks.</li>
+<li>The host wakes apps through the phone's notification mechanisms (1143/1); 1242/2 names LSPS5 webhooks ("the LSP can simply expose" them).</li>
 <li>superscalar.win's "client-migration" page pushes "Your factory is entering its dying period. Come online to migrate."</li>
 <li>superscalar.win's "laddering" page still describes design 1's host timeout at the end; Gazpacho follows the designer's post 26.</li>
 <li><strong>Mark:</strong></li>
@@ -5223,7 +5236,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td><strong>MENTIONED ONLY</strong></td>
 </tr>
 <tr>
-<td><strong>The cooperative exit by signature</strong> (the designer's assisted exit): the member is paid first, by Lightning or by the host on chain as a swap, then co-signs a release of its claim in the factory to the host. Nothing of the tree is published; the others are untouched; the host reclaims early, with no forcing and no capacity payout at E</td>
+<td><strong>The cooperative exit by signature</strong> (the designer's assisted exit): the member is paid first, by Lightning or by the host on chain as a swap, then co-signs a release of its claim in the factory to the host. Nothing of the tree is published; the others are untouched. One member's release alone saves the host nothing: until every member under a node has released, the payouts above this member still pay it its capacity at E (<code>spec/exit.md</code> 3.1), so the host gains only if it also publishes (cuts) down to this member's own outputs before E (the cut, <code>LADDERING-DESIGN.md</code> 7.2). <em>Changed 2026-12-10 (independent verification, L1): this said "the host reclaims early, with no forcing and no capacity payout at E"</em></td>
 <td>"Leave and get paid now": the amount, then "paid", then "released"</td>
 <td>The payment (step 8, or an on-chain HTLC from the host); then the member's signature on the release. Message: none</td>
 <td><code>spec/exit.md</code> open point 11 ("a release the member can co-sign alone after paying across"); <code>DESIGN-2-BUILD.md</code> row 13 and D2B-11 ("assisted exit by signature only", owner decision Q4); <code>specs/02-paths.md</code> PA-D7 (GAP)</td>
@@ -5445,7 +5458,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <li>Choice: recommend (d) as the 1.0 target, since it is the designer's own answer and the host pays to publish nothing until it chooses to. Until open point 11 is settled, (a) and "pay out, then wait" are the fallback. Fail closed: no release is ever signed before the member is paid.</li>
 <li>Revisit when: the owner settles open point 11 (gap row 11b/13f) or decides swap-out.</li>
 <li><strong>L-4. [UNCLEAR] The host's life-cycle notices are reserved but unspecified.</strong></li>
-<li>Position: the designer wakes apps through the phone's notification mechanisms (1143/1); his later notes name LSPS5 (1242/2, secondary). superscalar.win pushes a dying-period notice. Kinds 256 to 319 are reserved.</li>
+<li>Position: the designer wakes apps through the phone's notification mechanisms (1143/1); his later notes name LSPS5 (1242/2). superscalar.win pushes a dying-period notice. Kinds 256 to 319 are reserved.</li>
 <li>Options: host messages, tower notifications, or both.</li>
 <li>Choice: none here. Assign to the laddering track (gap table, 9c).</li>
 <li>Revisit when: LADDERING-DESIGN is reviewed.</li>
@@ -5536,6 +5549,13 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </tr>
 </tbody>
 </table></div></div></details>
+<details id="c11-independent-verification-2026-12-09"><summary>Independent verification, 2026-12-09</summary><div class="body"><p>An independent check of the full-scope feature list (<code>docs/reviews/verifyscope-2026-12-09.md</code>) found two points here, corrected on 2026-12-10: 4.4's last row overstated what one member's release gives the host (L1), and 1242/2 was called secondary (N2, in 1.2, step 9 and L-4). Its other findings that bear on this document:
+- <strong>4.4's last row and L-3</strong> describe cooperative signing as "the designer's assisted exit". In the designer's posts the assisted exit is key handover (1143/16, 1143/12, 1143/15, 1143/26); cooperative signing is his second option (1242/1). Gazpacho's choice (Q4, no handover) stands; its reasoning in <code>spec/exit.md</code> 1.1 was corrected (M1, open point 41).
+- <strong>Step 9 and L-4, waking</strong> (M8): the designer's liveness model assumes phones woken by push; Gazpacho is desktop-first, so rotation windows may need to be a day long. An owner decision.
+- <strong>L-5</strong>: the review confirms the label error (<code>spec/exit.md</code> E-6 and E-7 in Slice 3; gap G5).
+- <strong>L-7</strong>: receiving room fixed for a factory's life is kept; rotation may carry a new limit (G7).
+- <strong>The watch duty</strong> (3.0): the review adds the release disclosure of the watch interval (M4, <code>spec/exit.md</code> open point 43).
+- <strong>Leaving with a balance</strong> (4.4): the leaf kickoff's output without a payout (M2, <code>spec/exit.md</code> open point 42).</p></div></details>
 </section>
 <section class="chapter" id="c12"><h2>Slice 1 board</h2><p class="desc">The live board: every Slice 1 piece with its state, branch or pull request, dependencies, next step and reviews.</p><p class="file">Slice 1: the live board · <code>docs/SLICE1-WORK.md</code></p>
 <div class="intro"><p>The state of every Slice 1 piece, with evidence. Rewritten 2026-11-12 (truth pass) from <code>gh pr list --state all</code>, <code>git log</code> on <code>main</code>, the branches on GitHub and the build server's folders. <strong>Update it in the same pull request as every merge</strong>, and whenever a piece changes state.</p>
@@ -9753,6 +9773,12 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>2026-11-18</td>
 <td>Nothing to revert; no merged code is cryptographically unsound. <strong>Fix now:</strong> the 64-item cap against the 32-seat lobby (9c). <strong>Pause:</strong> code shaped by #508, and standby seats (K4). <strong>Owner decisions needed:</strong> the penalty rules 8b, 8d and 8e, and the signing modes (10). <strong>Record:</strong> the pending decisions, now <code>../DECISIONS-WITHOUT-OWNER.md</code> K9 to K18 and section 1a. Read-only; no test was run</td>
 </tr>
+<tr>
+<td>Independent verification of the full-scope feature list: every item and gaps G1 to G21, each judged correct, valuable, trustless and on target against the designer's posts (Delving Bitcoin 1143, 1242, 2705), at <code>main</code> <code>9814e522</code></td>
+<td><code>verifyscope-2026-12-09.md</code></td>
+<td>2026-12-09</td>
+<td>NACK on the list as framed: blocked by H1 (liquidity sales must not be specified or built with the stock's host CSV path). Every other item acceptable with M1, M2, M3, M5 and M6 fixed or decided. Findings recorded as open points on 2026-12-10: <code>exit.md</code> 41 to 47, <code>watchtower.md</code> WT-8, <code>channel.md</code> CN-OP-14, <code>terms.md</code> 9; stale text fixed in <code>DESIGN.md</code>, <code>LIFECYCLE.md</code> and <code>exit.md</code> 1.1. Read-only; no test was run</td>
+</tr>
 </tbody>
 </table></div></div></details>
 <details id="c17-reviews-of-superscalar-s-work"><summary>Reviews of SuperScalar&#x27;s work</summary><div class="body"><div class="tw"><table>
@@ -13094,7 +13120,7 @@ docs/      plan, assessment, user guides
 {
  "about": "Not displayed. Sources and conventions for readers working from this file alone. The full text of every document is in the page itself, inside the collapsed sections.",
  "repository": "https://github.com/gazpacho-wallet/gazpacho",
- "built": "2026-12-09",
+ "built": "2026-12-10",
  "wording": "Say host (the papers say LSP) and member (client). Never say staking; say hosting, providing liquidity, fees.",
  "authoritative": "The Markdown files in the repository. This page is generated from them by tools/build-handbook.py.",
  "chapters": [
