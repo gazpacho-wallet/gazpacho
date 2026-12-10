@@ -14,6 +14,17 @@ Companion documents: `safety-rule.md`, `watchtower.md` (the tower, 2026-12-07), 
 
 **Requirement words.** MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are used as in BOLT 0 (RFC 2119). "The writer" is the party that builds, signs or sends something; "the reader" is the party that receives, checks or watches it. Each section ends with its **rationale**.
 
+## Changes, 2026-12-09: the cooperative close (`close.md`)
+
+**Built on tentative owner decisions (2026-12-07) and decision register row 252; not itself reviewed.** A marked, dated exception to the frozen proto specs, as S1's below (D2B-19). SAFE lane.
+
+| Change | Where | Source |
+|---|---|---|
+| E-1, the friendly close, is now specified in `close.md`: its transaction, checks (`safety-rule.md` C40), messages, records, restart rules and tests. E-1 keeps a summary | 7.2 E-1 | `close.md` |
+| `round_unfinished` for a close under design 2: an offer (leave now or wait), not an automatic exit | 6.1 | `close.md` 7.1, D9 |
+| S6 names the close and its burial | 8 | `close.md` 8 |
+| Open point 12 points to `close.md` open point 1 | 12 | `close.md` 14 |
+
 ## Changes, 2026-12-08: the signer's tree after a start (P5 build step 5; TENTATIVE)
 
 The coordinator's decision of 2026-12-08, pending the owner's answer; not reviewed. A new host record `exit_hold` holds the tree's build inputs, saved when the check before funding passes, ahead of the funding's signature and broadcast (second review of #181, M1; it was first saved at live, which left a factory unplanned after a restart before live with its lobby closed); at every start the signer rebuilds and holds the tree from it (6.8, "The signer's tree after a start"; 3.4's record table).
@@ -267,7 +278,7 @@ Amounts below use T1 (channel 100,000 sat, tree rate 0.1 sat/vB). Every tree tra
 
 | Output | Spent with all signers (key path) by | From E, also by | Anyone alone |
 |---|---|---|---|
-| Funding output 0 | The root kickoff; a friendly close (E-1); a rotation close (E-3) | **The distribution transaction**: amounts from the import's `factory_compute_distribution_outputs_balanced` with member capacities set to each channel output, its capacity branch only, the equal-split branch refused (fix round 1; `safety-rule.md` C8 distribution row) (each member its payout capacity, its leaf's stock share and an equal share of the rest, the remainder of the division to the first member), each paid to its payout script; lock time E; nSequence 0xFFFFFFFE; never less than the member's payout capacity, which the member checks independently of the import [C at `50f7fa13`: `factory.h:1466-1480`; `src/factory.c:5446-5510`]; at most 230 members [C at `50f7fa13`: `factory.h:858-864`] (S2, 2026-12-08: `safety-rule.md` C8 distribution row) | — |
+| Funding output 0 | The root kickoff; the cooperative close (E-1, `close.md`); a rotation close (E-3) | **The distribution transaction**: amounts from the import's `factory_compute_distribution_outputs_balanced` with member capacities set to each channel output, its capacity branch only, the equal-split branch refused (fix round 1; `safety-rule.md` C8 distribution row) (each member its payout capacity, its leaf's stock share and an equal share of the rest, the remainder of the division to the first member), each paid to its payout script; lock time E; nSequence 0xFFFFFFFE; never less than the member's payout capacity, which the member checks independently of the import [C at `50f7fa13`: `factory.h:1466-1480`; `src/factory.c:5446-5510`]; at most 230 members [C at `50f7fa13`: `factory.h:858-864`] (S2, 2026-12-08: `safety-rule.md` C8 distribution row) | — |
 | A kickoff output into a child kickoff | The child kickoff | **Its payout** to the members under it: each its payout capacity (its channel output) plus an equal share of the rest, the remainder of the division to the payout's fee [PR #508; S2, 2026-12-08: `safety-rule.md` C8 payouts row] | — |
 | The leaf kickoff's output into the leaf transaction | The leaf transaction | None (as #508): the output is key-path only, and the member holds the leaf transaction fully signed before it acknowledges (3.3) | — |
 | Leaf output 0, the channel | Either side's commitment, both co-signed; a cooperative close of the channel | **Its payout** to the one member: the output's value less the payout's fee and anchor [PR], at least the capacity because the output carries the payout reserve P(r) above it (5.9) | — |
@@ -700,7 +711,7 @@ d is the depth of the deepest leaf the terms' shape table allows for the lobby's
 | `deadline` | T_dl ≥ `leave_by` (watcher: `leave_by_locked`) | Not used | Leave alone (6.3) |
 | `payment_on_chain` | T_dl ≥ `go_on_chain_by(h)` for a released, unremoved incoming payment | Leave alone | Leave alone |
 | `host_fault` | The channel ends by Lightning's rules (invalid signature, refused revocation, `error`) | Leave alone, unless T_dl is within the path's length of E, where waiting for the payouts costs less (6.3 step 0) | Leave alone |
-| `round_unfinished` | A move or close round touching the channel stayed Unfinished past its deadline, or a co-signed close was withheld past it (C13) | Leave alone | Leave alone |
+| `round_unfinished` | A move or close round touching the channel stayed Unfinished past its deadline, or a co-signed close was withheld past it (C13) | Leave alone; for a cooperative close, **offer** leaving now or waiting (`close.md` 7.1; 2026-12-09) | Leave alone (a close: wait, nothing is owed) |
 | `host_forcing` | The host published part of the member's path and its commitment did not follow within A blocks of the leaf transaction's confirmation | Nothing automatic: payouts at E cover what is left; leave alone only if a payment date needs it | Finish the path (6.3) |
 | `host_silent` | No valid message from the host for `HOST_SILENT_OFFER` blocks (or `HOST_SILENT_WD` in the wind-down) | **Offer** leaving now at a fee, or waiting for E at no fee beyond anchors (open point 6). Waiting is safe only if the wallet or a watcher keeps running at least once per watch interval (O-1); the offer says so | Leave alone |
 | `left_behind` | The group rotated without this member | Show it; wait for the host's forced exit or E | Leave alone by `leave_by` |
@@ -1042,16 +1053,16 @@ Each path: **status** (S specified, G specified with gaps, N not yet specified),
 
 ### 7.2 Normal ends
 
-**E-1. The friendly close.** G · both · zero-balance version in 1.5 (S26, S27, if the owner agrees); with balances from Slice 2
-1. The host proposes, before `host_force_by` of every member (design 2) or before the first H_leaf (INTERIM). Every member must be online.
-2. Both sides pause each channel (C9); no payment in flight unless it stays claimable.
-3. One tier: one transaction spending the funding output, paying each member its balance to a script its own software derived and the host the rest, **with a P2A anchor**, at no less than the tree fee rate. The host pays the fee from its share (5.1).
-4. Each member records the exposure, then signs. The host combines and broadcasts; it bumps through the anchor if needed.
-5. Until the close is buried, members refuse payments (C13).
-- Watches: the funding output (class S6 when spent by the close); the close's txid to B.
-- If a step fails: a silent member means no close; the host then moves or forces members one by one (E-2, H-1). A close the host withholds is `round_unfinished` for the member (6.1) and, if published later, X-6.
-- Design 2 note: a member gives up nothing of value by co-signing a close that pays its balance, but it would be paid its capacity if it waited for E. Honest wallets MUST co-sign a close that passes the safety rule; the design relies on cooperation here ("assisted exit", topic 1143 posts 12 and 15 [S]). Its input nSequence is 1 under design 2 (C8).
-- Gaps: no message encoding (purpose 4); no rule for one missing member (open point 12).
+**E-1. The cooperative close (all signers).** G · both · **Slice 1.5** (owner, 2026-12-09: Slice 1.5 graduates only with it), zero-balance form, S14 (`close.md` 3.1, 12.2); with balances from Slice 2. **Specified in `close.md`** (2026-12-09), which replaces this entry's former text.
+1. The host checks that every member can sign (`close_check`): every channel quiet, no HTLC in flight; each member pauses its channel (C9).
+2. One tier, one item: one transaction spending the funding output, version 3, nSequence 1, lock time 0, paying each member exactly its balance b (its current commitment's main output, `channel.md` 4.5) to its `payout_script`, the host the rest, and a P2A anchor last; fee at a rate at least R, from the host's share (`close.md` 3).
+3. Each member runs `safety-rule.md` C40, records the exposure, then signs; its channel stays paused until the funding output is spent and buried (C13). The host combines and broadcasts; every member that holds the close broadcasts it too.
+4. At burial: `ended_how = all_signed_close`, the amount recorded; every pre-signed transaction on the funding output is dead; the watches end (`close.md` 8).
+- Who and when: the host proposes, while Live and before E; a member's wallet signs on its own from E_life, before that only with the person's approval (`close.md` 4).
+- Watches: the funding output (class S6 when spent by the close); the close's txid to B; every earlier duty until then.
+- If a step fails: a silent or refusing member means no close, and nothing changes; the host moves or forces members one by one (E-2, H-1). A close left Unfinished is an offer under design 2 (6.1; `close.md` 7.1); a held close is broadcast by the member itself.
+- Design 2 note: a member gives up nothing of value by co-signing a close that pays its balance, but it would be paid its capacity if it waited for E. Honest wallets MUST co-sign a close that passes the safety rule (`close.md` 4); the design relies on cooperation here (topic 1143 posts 12 and 15, topic 1242 post 1 [S]).
+- Gaps: one missing member (open point 12; `close.md` open point 1).
 
 **E-2. Rotation by paying across.** G · both · later (M4)
 1. From E_life the host offers the next factory.
@@ -1263,7 +1274,7 @@ From the moment the factory is live (and, for creations, from the round), the wa
 | S3 | The spare-liquidity output spent by the host after its delay | The host's liquidity (H-3) | Record |
 | S4 | The channel output spent by the host's current commitment | The host closed (H-1) | Claim released payments before h; sweep when unlocked. Locked: `host_closed` |
 | S5 | The channel output spent by a revoked host commitment | Breach (O-1) | Penalty ladder; then watch its second stage (S10) |
-| S6 | An output on or above the path spent by a transaction in the member's exposed set (a friendly close, a rotation close, a cooperative close of the leaf channel) | Owed under that transaction | Record; nothing to sweep |
+| S6 | An output on or above the path spent by a transaction in the member's exposed set (a cooperative close of the factory, `close.md`; a rotation close) | Owed under that transaction | Record; nothing to sweep. For the cooperative close: at burial `exit_ended` `all_signed_close` and the factory's watches end (`close.md` 8) |
 | S7 | The channel output spent by the member's own commitment | Our exit | Continue 6.3 |
 | S9 | An anchor spent: S9a by a child the member built (or a sibling's identical anchor-only child), S9b by anything else | A bump, or pre-emption | S9a nothing; S9b 5.4 rule for foreign children. Never stops payments |
 | S10 | A payment output of a confirmed commitment spent (secret, timeout, or the host's HTLC transaction, CH-OP-2) | On-chain resolution of a payment | Extract and record any secret. On a revoked commitment: if the spender is neither the member's own penalty nor its own claim of the payment, it is the host's HTLC transaction with a fixed txid (option C of CH-OP-2, tentative owner decision 2026-12-07): answer it by its pre-signed second-stage penalty; any other spender is S8. *(Proposed, under audit (`docs/reviews/deviation-audit-2026-11-18.md`); not itself reviewed.)* |
@@ -1368,7 +1379,7 @@ INTERIM: draft 2's values (`leave_by`, `unlock_by`, `exit_missed`) stay for slic
 
 - The creation round carries payout nonces and partial signatures for the distribution transaction and every shared output's payout (item kind "payout"); the final signatures are released, in the creation tier's result, only after every commitment 0 is stored (3.3, CH-13; `messages.md` 7).
 - `safety-rule.md` 12 value 1 and the Slice 1 profile ("refuse a proposal that carries a payout") become, from the design-2 slices, "refuse a proposal that lacks one".
-- Purposes 4 (friendly close) and 5 (rotation): a P2A anchor on the close and its fee from the host's share (5.1).
+- Purposes 4 (cooperative close, specified in `close.md`) and 5 (rotation): a P2A anchor on the close and its fee from the host's share (5.1).
 - The understudy fields of C-3.
 - The member's `payout_script` record (3.4): 34 bytes, sent in its `ready` beside its contribution key; the proposal carries one per member, in member order, and each member refuses a proposal whose script for itself differs from the one it sent.
 
@@ -1460,7 +1471,7 @@ Every figure above is computed by hand in `DESIGN-2-BUILD.md` 1.4 [R]; the vecto
 | 9 | **Closed (SL2-A5e, 2026-12-08)** with 5.6's withdrawal: no pre-signed child ladder, so no coins set aside for one. Was: fee coins set aside for a locked exit or payout | Owner | — |
 | 10 | Factories joined after a backup: the host hands back the signed tree and payouts (R7) | `safety-rule.md`; upstream | Specify with the restore pass; ask whether upstream's recovery data includes payout signatures |
 | 11 | A release the member can co-sign alone after paying across, so the host recovers without forcing | Owner; upstream | Design it with rotation (M4); until then the host forces or closes with everyone |
-| 12 | A friendly close with one member missing: one funding output needs every signer, so no close of the rest exists | `signing-round.md`; owner | Specify the fallback: the others move by paying across (E-2), the missing member is forced out (H-1) or paid at E |
+| 12 | A cooperative close with one member missing: one funding output needs every signer, so no close of the rest exists. The close itself is specified in `close.md` (2026-12-09) | `close.md` open point 1; owner | Specify the fallback: the others move by paying across (E-2), the missing member is forced out (H-1) or paid at E; partial cooperation with rotation (M4) |
 | 13 | Understudies in `messages.md`, `journal.md`, `signing-round.md` | `signing-round.md` | Bring in with the next pass |
 | 14 | Package relay: only mempool.space offers a public package endpoint; our own signet node otherwise | Owner; chain port | Build `gz_chain_broadcast_package`; S12 records which servers accept packages |
 | 15 | Vectors X10 to X14 for the design-2 formulas and the nSequence = 1 check (X14 owed: no vector exists yet); vectors for the CH-19 penalty record and for `close_request` (CH-21) once their formats are fixed | This spec | Add with the review round's fixes |
