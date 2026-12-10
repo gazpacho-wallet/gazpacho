@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""program_slice15_s14a ... s14f (spec/close.md 12.2, S14 in its Slice 1.5
+"""program_slice15_s14a ... s14f, s14c2 (spec/close.md 12.2, S14 in its Slice 1.5
 form): the cooperative close on regtest. Built on tentative owner decisions
 (2026-12-07, 2026-12-09); to be compared with the owner's final answers.
 
@@ -22,15 +22,18 @@ Exits 77 (skipped) without bitcoind.
         (input spent). Ledger: funding = host + 240 + fee, exactly.
   s14b  a member refuses: m2 declines; the host cancels with reason 1 and
         proposes nothing; no transaction spends the funding.
-  s14c  a member goes silent mid-round: m3 drops the host's round_all_nonces
-        (--test-drop-kind 68), so it never sends its partial signature; m1
-        and m2 do. The host holds no final signature and broadcasts nothing;
-        the attempt fails blaming m3 and the check is cancelled; the funding
-        stays unspent. m3 restarted without the switch: m1 and m2, their
-        partials out on the unresolved attempt, answer the host's new check
-        busy (reason 7), so no close is signed and the funding stays unspent
-        (close.md S14c(2)'s first half; S14c(1)'s second attempt under the
-        same check_id is not built).
+  s14c  a member goes silent mid-round (S14c(1)): m3 drops the host's
+        round_all_nonces (--test-drop-kind 68), so it never sends its partial
+        signature; m1 and m2 do; m3 is killed. The attempt fails on the
+        silence; the host holds no final signature and nothing spends the
+        funding; m3's root kickoff is still accepted by the node (its
+        unilateral path untouched). The host sends the same check again; m3
+        restarted without the switch answers it, as m1 and m2 do; attempt 2
+        under the same check pays the same outputs, every party holds and
+        broadcasts it; s14a's burial and ledger exactly.
+  s14c2 S14c(2): m3 never returns. The check sent again times out (cancel
+        reason 4, no attempt 2); m3's root kickoff confirms; at depth B m1
+        and m2 resolve their Unfinished attempt; no close anywhere.
   s14d  a kill at the journal points: the host killed (SIGKILL) at once after
         its close_plan (HJ1) and after its signed close is held (HJ2/HJ3); m1
         killed after its signed close is held (MJ3). Each restarted at once:
@@ -225,43 +228,87 @@ def s14b(exe, work, rt):
     f.w.stop()
 
 
+def silent_m3(f):
+    """Attempt 1 with m3 silent after its nonces (it drops round_all_nonces), then m3 killed: (tag, mark) or None.
+    m1 and m2 release their partial signatures on attempt 1; the attempt fails on m3's silence."""
+    tag = f.w.terms.tag
+    mark = f.h.mark()
+    st, err = close(f.h, f.scope)
+    check(st == "202", "%s: the host's check is sent (%s)" % (f.name, st))
+    if not check(f.h.wait_for(r"close-propose scope=%s attempt=1" % tag, timeout=60) is not None, "%s: attempt 1 proposed" % f.name):
+        return None
+    check(f.ms["m3"].wait_for(r"test-drop kind=68", timeout=60) is not None,
+          "%s: m3 sent its nonces and never took the others' (silent from here)" % f.name)
+    for n in ("m1", "m2"):
+        check(f.ms[n].wait_for(r"activity saved .*kind=signed", timeout=60, start=0) is not None,
+              "%s: %s signs attempt 1 (its partial signature saved and sent, MJ2)" % (f.name, n))
+    sh.kill9(f.ms["m3"])
+    check(f.h.wait_for(r"close-attempt-failed scope=%s why=" % tag, timeout=150, start=mark) is not None and
+          f.h.count(r"close-held ", mark) == 0 and f.spender() is None,
+          "%s: attempt 1 fails on m3's silence; the host holds no final signature; nothing spends the funding" % f.name)
+    check(f.h.wait_for(r"close-recheck scope=%s attempt=2" % tag, timeout=30, start=mark) is not None,
+          "%s: a silence, not a refusal: the host sends the same check again before attempt 2 (H40 item 9)" % f.name)
+    # nothing changed for m3: its root kickoff, the tree's own bytes it holds, is still valid on the node
+    ok, why = f.rt.node.accept(f.tree[0]["tx"])
+    check(ok, "%s: m3's unilateral path is intact: its root kickoff is accepted by the node (%s)" % (f.name, why))
+    check(all(f.ms[n].count(r"close-held ") == 0 for n in ("m1", "m2")), "%s: no member holds a signed close" % f.name)
+    return tag, mark
+
+
 def s14c(exe, work, rt):
     f = Factory(exe, work, rt, "S14c")
     if not f.ok or not f.start(member_extra={"m3": ("--test-drop-kind", "68")}) or not everyone_approves(f):
         return
-    tag = f.w.terms.tag
-    st, err = close(f.h, f.scope)
-    check(st == "202", "%s: the host's check is sent (%s)" % (f.name, st))
-    check(f.h.wait_for(r"close-propose scope=%s attempt=1" % tag, timeout=60) is not None, "%s: attempt 1 proposed" % f.name)
-    check(f.ms["m3"].wait_for(r"test-drop kind=68", timeout=60) is not None,
-          "%s: m3 sent its nonces and never took the others' (silent from here)" % f.name)
-    check(f.h.wait_for(r"close-cancel scope=%s reason=2" % tag, timeout=150) is not None,
-          "%s: the attempt fails blaming m3: the host cancels the check (reason 2)" % f.name)
-    check(f.h.count(r"close-held ") == 0 and f.spender() is None,
-          "%s: the host holds no final signature; nothing spends the funding" % f.name)
-    check(all(f.ms[n].count(r"close-held ") == 0 for n in NAMES), "%s: no member holds a signed close" % f.name)
-    # m3 back without the switch. m1 and m2 released partial signatures on attempt 1, which is unresolved: they
-    # stay Unfinished and answer any new check busy (reason 7; close.md R2), so no second close can be signed
-    # and nobody's sats move. (S14c(1)'s second attempt under the same check_id, from the host, is not built:
-    # the host cancels a blamed attempt.)
-    f.ms["m3"].stop()
+    r = silent_m3(f)
+    if r is None:
+        return
+    tag, mark = r
+    # (1) m3 back without the switch; its approval stands from its journal (it dials the host again at start).
     f.ms["m3"] = f.w.member("m3", "--member-signing", "auto", *TICK)
     check(started(f.ms["m3"]), "%s: m3 starts again" % f.name)
-    check(approve(f.ms["m3"], f.scope) == "200", "%s: m3's approval stands again" % f.name)
-    time.sleep(3)
-    mark = f.h.mark()
-    st, err = close(f.h, f.scope)
-    check(st == "202", "%s: the host sends a new check (%s)" % (f.name, st))
+    check(f.h.wait_for(r"close-propose scope=%s attempt=2" % tag, timeout=90, start=mark) is not None,
+          "%s: every member answered the same check ready again: attempt 2 proposed" % f.name)
+    check(f.h.count(r"close-cancel ", mark) == 0 and f.h.count(r"close-check scope=", mark) == 1,
+          "%s: one check (no cancel, no new check_id): attempt 2 is under attempt 1's check" % f.name)
+    check(sh.wait(lambda: f.spender() is not None, 120), "%s: attempt 2's close spends the funding" % f.name)
+    txid = f.spender()
+    shape = close_tx(f, txid)
+    if not check(shape is not None, "%s: it is the rules' close, the same as attempt 1's: the same member outputs (none, "
+                 "INTERIM), the host's output, the anchor of 240, the fee at 0.1 sat/vB" % f.name):
+        return
+    host_sat, spk, fee, vsize = shape
+    check(host_sat + ANCHOR_SAT + fee == f.amount, "%s: %d = host %d + anchor 240 + fee %d" % (f.name, f.amount, host_sat, fee))
+    for p in [f.h] + list(f.ms.values()):
+        check(sh.wait(lambda: p.count(r"close-held ") == 1, 60), "%s: %s holds attempt 2's signed close, once" % (f.name, p.name))
+    buried_everywhere(f, txid, host_sat, spk, fee, "s14c")
+    f.w.clean(f.name)
+    f.w.stop()
+
+
+def s14c2(exe, work, rt):
+    """S14c(2): m3 never returns. The check sent again times out (reason 4); m1 and m2, their partial signatures
+    out, stay paused; m3 leaves alone: its root kickoff confirms, and at depth B m1 and m2 resolve attempt 1 Dead.
+    The funding's one spender is the root kickoff; nobody records a close."""
+    f = Factory(exe, work, rt, "S14c2")
+    if not f.ok or not f.start(member_extra={"m3": ("--test-drop-kind", "68")}) or not everyone_approves(f):
+        return
+    r = silent_m3(f)
+    if r is None:
+        return
+    tag, mark = r
+    check(f.h.wait_for(r"close-cancel scope=%s reason=4" % tag, timeout=90, start=mark) is not None and
+          f.h.count(r"close-propose scope=%s attempt=2" % tag, mark) == 0,
+          "%s: m3 never answers the check sent again: the host cancels at the answers' deadline (reason 4), no attempt 2" % f.name)
+    root = f.tree[0]
+    if not sh.publish(rt, root, "%s: m3's root kickoff (the tree's own bytes) is sent and" % f.name):
+        return
+    rt.mine(B + 1)
     for n in ("m1", "m2"):
-        check(f.ms[n].wait_for(r"close-answer not-ready scope=%s reason=7" % tag, timeout=60) is not None,
-              "%s: %s, its partial signature out on attempt 1, answers busy (reason 7)" % (f.name, n))
-    check(f.h.wait_for(r"close-cancel scope=%s reason=1" % tag, timeout=60, start=mark) is not None and
-          f.h.count(r"close-propose scope=%s attempt=1" % tag, mark) == 0,
-          "%s: the host cancels the new check and proposes nothing" % f.name)
-    f.rt.mine(B + 1)
-    time.sleep(5)
-    check(f.spender() is None and all(p.count(r"close-held ") == 0 for p in [f.h] + list(f.ms.values())),
-          "%s: no close anywhere; the funding output is unspent, every unilateral path intact" % f.name)
+        check(f.ms[n].wait_for(r"close-attempts-resolved scope=%s n=1" % tag, timeout=120) is not None,
+              "%s: %s resolves its Unfinished attempt with the kickoff buried (its pause ends)" % (f.name, n))
+    check(f.spender() == root["txid"], "%s: the funding's one spender is the root kickoff" % f.name)
+    check(all(p.count(r"close-buried ") == 0 and p.count(r"close-held ") == 0 for p in [f.h, f.ms["m1"], f.ms["m2"]]),
+          "%s: no close held or buried anywhere" % f.name)
     f.w.clean(f.name)
     f.w.stop()
 
@@ -362,7 +409,7 @@ def s14f(exe, work, rt):
     f.w.stop()
 
 
-CASES = {"s14a": s14a, "s14b": s14b, "s14c": s14c, "s14d": s14d, "s14e": s14e, "s14f": s14f}
+CASES = {"s14a": s14a, "s14b": s14b, "s14c": s14c, "s14c2": s14c2, "s14d": s14d, "s14e": s14e, "s14f": s14f}
 
 
 def main():

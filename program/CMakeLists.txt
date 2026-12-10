@@ -383,7 +383,7 @@ if(Python3_Interpreter_FOUND)
   # Slice 1.5's S14 on regtest (spec/close.md 12.2): the cooperative close. All sign and close; a member
   # refuses; a member silent mid-round; kills at the journal points; a 1-sat underpay refused by every
   # member; a close racing the root kickoff already on chain. Who ends with which sats, from the chain.
-  foreach(case s14a s14b s14c s14d s14e s14f)
+  foreach(case s14a s14b s14c s14c2 s14d s14e s14f)
     add_test(NAME program_slice15_${case}
       COMMAND ${GZP_PY} ${GZP_T}/slice15_close.py $<TARGET_FILE:gazpacho-test>
               ${CMAKE_CURRENT_BINARY_DIR}/slice15_${case} ${case})

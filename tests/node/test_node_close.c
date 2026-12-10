@@ -18,6 +18,7 @@
 #include <secp256k1.h>
 #include <secp256k1_extrakeys.h>
 #include <secp256k1_musig.h>
+#include <secp256k1_schnorrsig.h>
 
 #define REC_BASIS 0x0007002au
 #define NM 2u                        /* members */
@@ -33,6 +34,8 @@ static uint8_t SCOPE[32], FUND_TXID[32], FUND_SCRIPT[34], DEST_SCRIPT[34];
 static gz_tree_participant_t PARTS[NP];
 static void *SIGN_MEM[NP], *EXIT_MEM[NP], *CLOSE_MEM[NP];
 static int DROP_TO[NP];              /* messages to this party are lost */
+static uint16_t LOSE_KIND[NP];       /* messages of this kind to this party are lost (a member silent mid-round) */
+static uint64_t FORGE_BAL[NP];   /* nonzero: this member's close_answers carry this balance, signed by it */
 static int DEST_OK = 1;
 
 /* ---- keys ---- */
@@ -159,6 +162,10 @@ static size_t NQ;
 typedef struct { uint32_t from; size_t len; uint8_t tx[1024]; } bcast_t;
 static bcast_t BC[64];
 static size_t NBC;
+#define TMAX 16
+static uint64_t TMR[NP][TMAX];
+static int REDIAL[NP];               /* the host dropped this member's link: the member dials again (its word stands) */       /* each party's timers set and not yet fired or cancelled */
+static size_t NTMR[NP];
 
 static uint32_t party_of(const h_t *h)
 {
@@ -185,6 +192,19 @@ static void on_action(void *hp, const gz_action_t *a)
         BC[NBC].len = a->u.broadcast.tx.len;
         memcpy(BC[NBC].tx, a->u.broadcast.tx.data, BC[NBC].len);
         NBC++;
+    } else if (a->kind == GZ_ACTION_DISCONNECT && from == 0) {
+        for (uint32_t j = 1; j < NP; j++)
+            if (memcmp(a->u.disconnect.link.remote.key, PARTS[j].contribution_key, 33) == 0) REDIAL[j] = 1;
+    } else if (a->kind == GZ_ACTION_SET_TIMER || a->kind == GZ_ACTION_CANCEL_TIMER) {
+        uint64_t id = a->kind == GZ_ACTION_SET_TIMER ? a->u.set_timer.timer_id : a->u.cancel_timer.timer_id;
+        size_t k;
+        for (k = 0; k < NTMR[from] && TMR[from][k] != id; k++) {}
+        if (a->kind == GZ_ACTION_CANCEL_TIMER) {
+            if (k < NTMR[from]) TMR[from][k] = TMR[from][--NTMR[from]];
+        } else if (k == NTMR[from]) {
+            if (NTMR[from] == TMAX) abort();
+            TMR[from][NTMR[from]++] = id;
+        }
     }
 }
 
@@ -196,11 +216,40 @@ static int key_of_party(uint32_t i, uint8_t key[33])
 
 static void deliver(const wmsg_t *mp);
 
+/* m's close_answer rewritten to state FORGE_BAL[m->from], and signed by that member's own key: a
+ * member whose answer to a check sent again states another balance than the first (H40 item 9). */
+static void forge_answer(wmsg_t *m)
+{
+    gz_close_answer_t a;
+    const uint8_t *sig = NULL;
+    size_t sl = 0, n;
+    uint8_t sec[32], h[32], s64[64];
+    secp256k1_keypair kp;
+    CHECK(gz_close_answer_decode(m->rec, m->len, &a, &sig, &sl));
+    if (!a.ready) return;
+    a.balance_sat = FORGE_BAL[m->from];
+    CHECK((n = gz_close_answer_encode(&a, m->rec, sizeof m->rec)) > 0);
+    gz_rmsg_hash(GZ_KIND_CLOSE_ANSWER, m->scope, m->rec, n, h);
+    sec_of(member_idx(m->from), sec);
+    CHECK(secp256k1_keypair_create(SECP, &kp, sec));
+    CHECK(secp256k1_schnorrsig_sign32(SECP, s64, h, &kp, NULL));
+    CHECK(gz_rec_put(m->rec, sizeof m->rec, &n, 240, s64, 64) == GZ_OK);
+    m->len = n;
+}
+
 /* Carry every message to its party until none is left. Returns how many were carried. */
 static size_t pump(void)
 {
     size_t n = 0;
-    while (NQ) {
+    for (;;) {
+        for (uint32_t j = 1; j < NP; j++)
+            if (REDIAL[j] && !DROP_TO[j]) {
+                gz_link_t l = h_link(PARTS[0].contribution_key, PARTS[j].contribution_key);
+                REDIAL[j] = 0;
+                CHECK(h_peer(&H[0], &l, 1, 0) == GZ_OK);
+                CHECK_NO_NODE_ERROR(&H[0]);
+            }
+        if (!NQ) break;
         wmsg_t m = Q[0];
         memmove(Q, Q + 1, (--NQ) * sizeof Q[0]);
         deliver(&m);
@@ -220,9 +269,14 @@ static void deliver(const wmsg_t *mp)
             if (memcmp(k, m.link.remote.key, 33) == 0) to = i;
         }
         CHECK(to < NP);
-        if (to >= NP || DROP_TO[to]) return;
+        if (to >= NP || DROP_TO[to] || (LOSE_KIND[to] && LOSE_KIND[to] == m.kind)) return;
+        if (m.kind == GZ_KIND_CLOSE_ANSWER && m.from < NP && FORGE_BAL[m.from]) forge_answer(&m);
         gz_link_t back = h_link(m.link.remote.key, m.link.local.key);
-        CHECK(h_msg(&H[to], &back, m.kind, m.scope, m.rec, m.len) == GZ_OK);
+        gz_status_t mst = h_msg(&H[to], &back, m.kind, m.scope, m.rec, m.len);
+        if (mst != GZ_OK)
+            printf("deliver kind %u to %u: status %d area %04x err %d\n", m.kind, to, (int)mst, gz_node_error_area(H[to].n),
+                   (int)gz_node_error_status(H[to].n));
+        CHECK(mst == GZ_OK);
         CHECK_NO_NODE_ERROR(&H[to]);
     }
 }
@@ -332,6 +386,10 @@ static void start_all(void)
     NQ = 0;
     NBC = 0;
     memset(DROP_TO, 0, sizeof DROP_TO);
+    memset(LOSE_KIND, 0, sizeof LOSE_KIND);
+    memset(FORGE_BAL, 0, sizeof FORGE_BAL);
+    memset(NTMR, 0, sizeof NTMR);
+    memset(REDIAL, 0, sizeof REDIAL);
     for (uint32_t i = 0; i < NP; i++) {
         CHECK(h_start(&H[i]) == GZ_OK);
         CHECK_NO_NODE_ERROR(&H[i]);
@@ -420,6 +478,95 @@ static void chain(uint32_t i, gz_chain_kind_t kind, const uint8_t txid[32], int 
 }
 
 static size_t saved_of(uint32_t i, uint32_t type) { return h_records_of(&H[i], type); }
+
+/* One second on every party's clocks: each timer it set fires once, then every message is carried. */
+static void tick(void)
+{
+    for (uint32_t i = 0; i < NP; i++) {
+        uint64_t t[TMAX];
+        size_t n = NTMR[i];
+        memcpy(t, TMR[i], sizeof t);
+        NTMR[i] = 0;
+        H[i].clock += 1000;
+        for (size_t k = 0; k < n; k++) {
+            gz_status_t tst = h_timer(&H[i], t[k]);
+            if (tst != GZ_OK)
+                printf("timer %llx at %u: status %d area %04x err %d\n", (unsigned long long)t[k], i, (int)tst,
+                       gz_node_error_area(H[i].n), (int)gz_node_error_status(H[i].n));
+            CHECK(tst == GZ_OK);
+            CHECK_NO_NODE_ERROR(&H[i]);
+        }
+    }
+    pump();
+}
+
+/* Ticks until party i has said `what` since `from`, at most `max`. 1 if it did. */
+static int tick_until(uint32_t i, size_t from, const char *what, int max)
+{
+    for (int k = 0; k < max; k++) {
+        if (h_said(&H[i], from, what)) return 1;
+        tick();
+    }
+    return h_said(&H[i], from, what);
+}
+
+/* Party i restarted from its journal: memory lost, the same records. */
+static void restart(uint32_t i)
+{
+    memset(CLOSE_MEM[i], 0, gz_node_close_size());
+    memset(SIGN_MEM[i], 0, gz_node_sign_size());
+    memset(EXIT_MEM[i], 0, gz_node_exit_size());
+    NTMR[i] = 0;
+    CHECK(h_restart(&H[i]) == GZ_OK);
+    CHECK_NO_NODE_ERROR(&H[i]);
+}
+
+/* Party i's close rounds (purpose 4) in `state`; *tx the close of the last one found. */
+static size_t close_rounds(uint32_t i, uint8_t state, const uint8_t **tx, size_t *len)
+{
+    const gz_node_t *c = (const gz_node_t *)H[i].n;
+    size_t n = 0;
+    for (size_t k = 0; k < GZ_SIGN_MAX_ROUNDS; k++) {
+        const gz_sign_round_t *r = &c->sign->rounds[k];
+        if (r->state != state || r->def.purpose != GZ_SIGN_PURPOSE_CLOSE) continue;
+        n++;
+        if (tx) *tx = r->def.items[0].tx;
+        if (len) *len = r->def.items[0].tx_len;
+    }
+    return n;
+}
+
+/* The bytes of a broadcast close, its witness taken out (the rules' close, unsigned). */
+static size_t bare_of(const bcast_t *b, uint8_t *bare)
+{
+    size_t n = b->len;
+    CHECK(n > 76 && b->tx[4] == 0 && b->tx[5] == 1 && b->tx[n - 70] == 1 && b->tx[n - 69] == 64);
+    memcpy(bare, b->tx, 4);
+    memcpy(bare + 4, b->tx + 6, n - 76);
+    memcpy(bare + n - 72, b->tx + n - 4, 4);
+    return n - 68;
+}
+
+/* SENDs of `kind` by party i since `from`. */
+static size_t sent_of(uint32_t i, size_t from, uint16_t kind)
+{
+    size_t n = 0;
+    for (size_t k = from; k < H[i].n_log; k++) n += H[i].log[k].a.kind == GZ_ACTION_SEND && H[i].log[k].kind == kind;
+    return n;
+}
+
+static void dump(uint32_t i, size_t from)
+{
+    if (!getenv("CL_DUMP")) return;
+    for (size_t k = from; k < H[i].n_log; k++)
+        if (H[i].log[k].text[0]) printf("  [%u] %s\n", i, H[i].log[k].text);
+}
+
+static int paused(uint32_t i)
+{
+    gz_node_close_view_t v;
+    return gz_node_close_view(H[i].n, SCOPE, &v) == 1 && v.payments_paused;
+}
 
 /* ---- 1. all sign and close: the exact close, paying the host's destination; buried -------------- */
 
@@ -561,6 +708,9 @@ static void test_underpay_refused(void)
     for (uint32_t j = 1; j <= NM; j++) {
         CHECK(h_said(&H[j], 0, "close-refused"));
     }
+    /* a refusal of what the close pays is not a silence: never tried again (close.md 6.5, H40 item 6) */
+    CHECK(h_said(&H[0], 0, "close-cancel scope=5c5c5c5c reason=2"));
+    CHECK(!h_said(&H[0], 0, "close-recheck") && !h_said(&H[0], 0, "attempt=2"));
     for (uint32_t i = 0; i < NP; i++) CHECK(saved_of(i, GZ_CLOSE_REC_STATUS) == 0);
     CHECK(NBC == 0);
     free_all();
@@ -581,9 +731,13 @@ static void test_host_refuses_own(void)
     for (uint32_t i = 0; i < NP; i++) m[i] = h_mark(&H[i]);
     CHECK(close_cmd() == GZ_OK);
     pump();
-    /* the plan was saved, the proposal never left: no member built or refused anything */
+    /* the plan was saved, the proposal never left: no member built or refused anything. The close itself
+     * builds (the switch pays the member nothing, as INTERIM can): only the host's check stops it, and it
+     * names the member whose signed answer (0) differs from the host's record (1) */
     CHECK(saved_of(0, GZ_CLOSE_REC_PLAN) == 1);
+    CHECK(h_said(&H[0], m[0], "close-own-refused scope=5c5c5c5c member=1"));
     CHECK(h_said(&H[0], m[0], "close-cancel scope=5c5c5c5c reason=2"));
+    CHECK(sent_of(0, m[0], GZ_KIND_ROUND_PROPOSE) == 0 && sent_of(0, m[0], GZ_KIND_CLOSE_CANCEL) == NM);
     for (uint32_t j = 1; j <= NM; j++) CHECK(!h_said(&H[j], m[j], "close-refused"));
     for (uint32_t i = 0; i < NP; i++) CHECK(saved_of(i, GZ_CLOSE_REC_STATUS) == 0);
     CHECK(NBC == 0);
@@ -793,6 +947,180 @@ static void test_no_memory(void)
     memset(H, 0, sizeof H);
 }
 
+/* ---- 13. a member silent mid-round, then back: the check sent again, attempt 2 closes --------------
+ * close.md 6.5 and H40 items 6 and 9; S14c(1). m2 sends its nonces and never takes the others' (silent
+ * from there); m1 releases its partial signature on attempt 1. The attempt fails on m2's silence; the
+ * host sends the same close_check to every member again, takes a fresh ready answer from each, and
+ * proposes attempt 2 with the same member amounts: the same close, byte for byte, as attempt 1's. */
+
+static void test_retry_after_silent(void)
+{
+    gz_close_tx_t want;
+    uint64_t zero[NM] = {0};
+    const uint8_t *tx1 = NULL;
+    size_t len1 = 0;
+    uint8_t bare[1024], first[1024];
+    world();
+    for (uint32_t i = 0; i < NP; i++) party(i);
+    start_all();
+    for (uint32_t j = 1; j <= NM; j++) CHECK(approve(j, GZ_CA_APPROVED) == GZ_OK);
+    expected_close(zero, &want);
+    LOSE_KIND[2] = GZ_KIND_ROUND_ALL_NONCES;
+    size_t m0 = h_mark(&H[0]), m2 = h_mark(&H[2]);
+    CHECK(close_cmd() == GZ_OK);
+    pump();
+    CHECK(h_said(&H[0], m0, "close-propose scope=5c5c5c5c attempt=1"));
+    /* m1's partial signature is out on attempt 1: the close of attempt 1 is the rules' close */
+    CHECK(close_rounds(1, GZ_SIGN_ROUND_ACTIVE, &tx1, &len1) == 1 && sent_of(1, 0, GZ_KIND_ROUND_PARTIAL_SIGS) == 1);
+    CHECK(tx1 && len1 == want.len && memcmp(tx1, want.tx, want.len) == 0);
+    memcpy(first, tx1, len1);
+    CHECK(sent_of(2, m2, GZ_KIND_ROUND_PARTIAL_SIGS) == 0 && paused(1) && NBC == 0);
+    /* m2 restarts, its fault gone; nothing else changes */
+    LOSE_KIND[2] = 0;
+    restart(2);
+    CHECK(tick_until(0, m0, "close-propose scope=5c5c5c5c attempt=2", 120));
+    CHECK(h_said(&H[0], m0, "close-recheck scope=5c5c5c5c attempt=2"));
+    CHECK(sent_of(0, m0, GZ_KIND_CLOSE_CHECK) >= 2 * NM);   /* the same check, to every member, twice */
+    CHECK(!h_said(&H[0], m0, "close-cancel"));
+    CHECK(saved_of(0, GZ_CLOSE_REC_PLAN) == 1);              /* one plan: attempt 2 pays what attempt 1 paid */
+    /* attempt 2 signed by all: each party holds and broadcasts the very close of attempt 1 */
+    CHECK(NBC == NP);
+    for (size_t k = 0; k < NBC; k++) {
+        size_t n = bare_of(&BC[k], bare);
+        CHECK(n == len1 && memcmp(bare, first, n) == 0);
+    }
+    for (uint32_t i = 0; i < NP; i++) {
+        uint8_t id[32];
+        uint64_t amt = 1;
+        CHECK(statuses(i, GZ_CS_HELD, &amt, id) == 1 && memcmp(id, want.txid, 32) == 0);
+        CHECK(amt == (i == 0 ? 99747u : 0u));
+    }
+    /* m1 holds attempt 1 Unfinished beside attempt 2's close: the same bytes */
+    tx1 = NULL;
+    CHECK(close_rounds(1, GZ_SIGN_ROUND_UNFINISHED, &tx1, &len1) == 1);
+    CHECK(tx1 && len1 == want.len && memcmp(tx1, want.tx, want.len) == 0);
+    /* burial: every party's close buried; m1's attempt 1, whose close it is, resolved Live with it */
+    uint32_t B = gz_exit_signet().B;
+    for (uint32_t i = 0; i < NP; i++) {
+        size_t m = h_mark(&H[i]);
+        chain(i, GZ_CHAIN_TX_CONFIRMED, want.txid, 0, B, 600);
+        CHECK(statuses(i, GZ_CS_BURIED, NULL, NULL) == 1 && h_said(&H[i], m, "close-buried"));
+    }
+    CHECK(close_rounds(1, GZ_SIGN_ROUND_UNFINISHED, NULL, NULL) == 0);
+    CHECK(close_rounds(1, GZ_SIGN_ROUND_LIVE, NULL, NULL) == 2);
+    CHECK(!paused(1) && !paused(2));
+    free_all();
+}
+
+/* ---- 14. a member silent in every attempt: at most CL_MAX_ATTEMPTS (3), then the cancel ------------- */
+
+static void test_retry_limit(void)
+{
+    world();
+    for (uint32_t i = 0; i < NP; i++) party(i);
+    start_all();
+    for (uint32_t j = 1; j <= NM; j++) CHECK(approve(j, GZ_CA_APPROVED) == GZ_OK);
+    LOSE_KIND[2] = GZ_KIND_ROUND_ALL_NONCES;
+    size_t m0 = h_mark(&H[0]);
+    CHECK(close_cmd() == GZ_OK);
+    CHECK(tick_until(0, m0, "close-cancel", 400));
+    dump(0, m0);
+    CHECK(h_said(&H[0], m0, "close-propose scope=5c5c5c5c attempt=3"));
+    CHECK(!h_said(&H[0], m0, "attempt=4"));
+    CHECK(h_said(&H[0], m0, "close-cancel scope=5c5c5c5c reason=1"));   /* a member silent (6.6) */
+    CHECK(!h_said(&H[0], m0, "close-cancel scope=5c5c5c5c reason=2"));
+    /* m1 signed each attempt (identical outputs, CCL-12) and holds them all Unfinished: still paused */
+    CHECK(close_rounds(1, GZ_SIGN_ROUND_UNFINISHED, NULL, NULL) == 3 && paused(1));
+    CHECK(NBC == 0);
+    for (uint32_t i = 0; i < NP; i++) CHECK(saved_of(i, GZ_CLOSE_REC_STATUS) == 0);
+    free_all();
+}
+
+/* ---- 15. the check sent again, a member's fresh answer states another balance: cancelled (H40 item 9) -- */
+
+static void test_retry_answer_changed(void)
+{
+    world();
+    for (uint32_t i = 0; i < NP; i++) party(i);
+    start_all();
+    for (uint32_t j = 1; j <= NM; j++) CHECK(approve(j, GZ_CA_APPROVED) == GZ_OK);
+    LOSE_KIND[2] = GZ_KIND_ROUND_ALL_NONCES;
+    size_t m0 = h_mark(&H[0]);
+    CHECK(close_cmd() == GZ_OK);
+    pump();
+    CHECK(h_said(&H[0], m0, "close-propose scope=5c5c5c5c attempt=1"));
+    FORGE_BAL[1] = 5000;                             /* m1's next answer: 5,000 sat, by its own key */
+    CHECK(tick_until(0, m0, "close-recheck", 120));
+    LOSE_KIND[2] = 0;
+    CHECK(tick_until(0, m0, "close-cancel", 120));
+    dump(0, m0);
+    CHECK(h_said(&H[0], m0, "close-recheck scope=5c5c5c5c attempt=2"));
+    CHECK(h_said(&H[0], m0, "close-answer-changed scope=5c5c5c5c member=1"));
+    CHECK(h_said(&H[0], m0, "close-cancel scope=5c5c5c5c reason=2"));
+    CHECK(!h_said(&H[0], m0, "attempt=2 ") && !h_said(&H[0], m0, "close-propose scope=5c5c5c5c attempt=2"));
+    CHECK(NBC == 0);
+    free_all();
+}
+
+/* ---- 16. the silent member never returns: the check sent again times out; the others stay paused while
+ * their partial signature is out, until the funding is spent by the silent member's own exit ------------- */
+
+static void test_retry_never_returns(void)
+{
+    uint8_t kickoff[32];
+    memset(kickoff, 0xab, 32);
+    world();
+    for (uint32_t i = 0; i < NP; i++) party(i);
+    start_all();
+    for (uint32_t j = 1; j <= NM; j++) CHECK(approve(j, GZ_CA_APPROVED) == GZ_OK);
+    LOSE_KIND[2] = GZ_KIND_ROUND_ALL_NONCES;
+    size_t m0 = h_mark(&H[0]);
+    CHECK(close_cmd() == GZ_OK);
+    pump();
+    DROP_TO[2] = 1;                                      /* m2 gone */
+    CHECK(tick_until(0, m0, "close-cancel", 200));
+    CHECK(h_said(&H[0], m0, "close-recheck scope=5c5c5c5c attempt=2"));
+    CHECK(h_said(&H[0], m0, "close-cancel scope=5c5c5c5c reason=4"));   /* the answers' deadline */
+    CHECK(!h_said(&H[0], m0, "close-propose scope=5c5c5c5c attempt=2"));
+    CHECK(close_rounds(1, GZ_SIGN_ROUND_UNFINISHED, NULL, NULL) == 1 && paused(1));   /* C13: its partial is out */
+    CHECK(NBC == 0);
+    /* m2 leaves alone: its root kickoff spends the funding output, buried. m1's attempt is Dead, its pause ends */
+    uint32_t B = gz_exit_signet().B;
+    size_t m1 = h_mark(&H[1]);
+    chain(1, GZ_CHAIN_OUTPOINT_SPENT, kickoff, 1, B - 1, 601);
+    CHECK(close_rounds(1, GZ_SIGN_ROUND_UNFINISHED, NULL, NULL) == 1);   /* not buried yet: nothing resolved */
+    chain(1, GZ_CHAIN_OUTPOINT_SPENT, kickoff, 1, B, 601);
+    CHECK(h_said(&H[1], m1, "close-attempts-resolved scope=5c5c5c5c n=1"));
+    CHECK(close_rounds(1, GZ_SIGN_ROUND_UNFINISHED, NULL, NULL) == 0 && close_rounds(1, GZ_SIGN_ROUND_DEAD, NULL, NULL) == 1);
+    CHECK(!paused(1));
+    CHECK(saved_of(1, GZ_CLOSE_REC_STATUS) == 0);        /* it never held a close */
+    free_all();
+}
+
+/* ---- 17. before a next attempt, H40 item 8 again: the tip moved too near E meanwhile: cancelled -------- */
+
+static void test_retry_too_late(void)
+{
+    world();
+    for (uint32_t i = 0; i < NP; i++) party(i);
+    start_all();
+    for (uint32_t j = 1; j <= NM; j++) CHECK(approve(j, GZ_CA_APPROVED) == GZ_OK);
+    LOSE_KIND[2] = GZ_KIND_ROUND_ALL_NONCES;
+    size_t m0 = h_mark(&H[0]);
+    CHECK(close_cmd() == GZ_OK);
+    pump();
+    CHECK(tick_until(0, m0, "close-recheck", 120));
+    LOSE_KIND[2] = 0;
+    /* blocks found meanwhile: the tip where the command itself answers too_late */
+    chain(0, GZ_CHAIN_NEW_TIP, NULL, 0, 0, 1000 - 5 - gz_exit_signet().A - gz_exit_signet().B - 2);
+    CHECK(tick_until(0, m0, "close-cancel", 60));
+    CHECK(h_said(&H[0], m0, "close-ready scope=5c5c5c5c member=2"));   /* every member answered again */
+    CHECK(h_said(&H[0], m0, "close-cancel scope=5c5c5c5c reason=4"));
+    CHECK(!h_said(&H[0], m0, "close-propose scope=5c5c5c5c attempt=2"));
+    CHECK(NBC == 0);
+    free_all();
+}
+
 /* ---- the close's watches: on the exit engines' budget, and only with its memory ----------------- */
 
 static void test_watch_budget(void)
@@ -832,6 +1160,11 @@ int main(void)
     test_forged_answer();
     test_at_join_locked();
     test_no_memory();
+    test_retry_after_silent();
+    test_retry_limit();
+    test_retry_answer_changed();
+    test_retry_never_returns();
+    test_retry_too_late();
     test_watch_budget();
     for (uint32_t i = 0; i < NP; i++) {
         free(SIGN_MEM[i]);
