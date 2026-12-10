@@ -60,7 +60,7 @@ Payments (SL2-E2b):
  16. Row 234: the member stopped right once the batch holding chan_spend is
      durable has broadcast no penalty and shown no channel view since the
      spend; restarted, it shows the channel again and broadcasts the same
-     penalty. With rule 27 off (--rule-off 27, gazpacho-test-off27) the
+     penalty. With rule 28 off (--rule-off 28, gazpacho-test-off28) the
      penalty and the view come first.
 Every process asserts that no node-error line appears, except where the case
 is about one.
@@ -225,7 +225,7 @@ def parse_tx(raw):
 
 def channel_cases(exe, work, logs, procs, rule_off=0):
     """Cases 13 to 16: a channel between a host and a member programs; its
-    payment calls; row 234. `rule_off` 27: the program built with rule 27
+    payment calls; row 234. `rule_off` 28: the program built with rule 28
     off (core/channel's channel_rules.h), whose case 16 shows what it stops."""
     hc = Proc("host-ch", [exe, "--data-dir", os.path.join(work, "host-ch"), "--role", "host", "--listen",
                           "127.0.0.1:0", "--name", "hostch", "--no-chain", "--no-interface", "--test-commands"],
@@ -382,11 +382,11 @@ def channel_cases(exe, work, logs, procs, rule_off=0):
     before = mx.lines[sp:at] if at is not None and sp is not None else []
     bc = sum(1 for line in before if "test-broadcast-raw" in line)
     vw = sum(1 for line in before if "view kind=13 id=ch_%s " % chan in line)
-    if rule_off == 27:
-        # rule 27 off: the penalty is broadcast and the channel shown with its
+    if rule_off == 28:
+        # rule 28 off: the penalty is broadcast and the channel shown with its
         # balance before the spend is on record; a crash then loses the record
         check(crash is not None and bc == 1 and vw == 1,
-              "16: rule 27 off: the penalty broadcast (%d) and the channel shown (%d) before chan_spend is durable"
+              "16: rule 28 off: the penalty broadcast (%d) and the channel shown (%d) before chan_spend is durable"
               % (bc, vw))
     else:
         check(crash is not None and bc == 0 and vw == 0,
@@ -448,13 +448,13 @@ def main():
     logs = os.path.join(work, "logs")
     os.makedirs(logs)
     procs = []
-    if sys.argv[3:] == ["--rule-off", "27"]:
-        # the program built with rule 27 off (gazpacho-test-off27): the channel cases alone
+    if sys.argv[3:] == ["--rule-off", "28"]:
+        # the program built with rule 28 off (gazpacho-test-off28): the channel cases alone
         try:
-            channel_cases(exe, work, logs, procs, rule_off=27)
+            channel_cases(exe, work, logs, procs, rule_off=28)
         finally:
             kill_all(procs)
-        return check.result("composite_off27", logs)
+        return check.result("composite_off28", logs)
     try:
         # 1. two engines -------------------------------------------------------
         h = host(exe, work, logs, "host-1")

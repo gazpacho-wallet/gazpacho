@@ -1879,7 +1879,7 @@ static gz_status_t on_spent(gz_node_t *c, const gz_chain_event_t *ce, gz_action_
                     k->spends += nb;
                     st = save_spend(c, k, &p->spend_txids[0][0], nb, out);
                 } else {
-                    /* rule 27 off: carried out and shown first, recorded after the view below */
+                    /* rule 28 off: carried out and shown first, recorded after the view below */
                     k->spends += nb;
                     k->spends_unrecorded += nb;
                 }

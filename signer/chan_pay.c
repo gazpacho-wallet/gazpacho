@@ -109,7 +109,7 @@ gz_sg_err_t gz_sg_ch_invoice(gz_signer_t *sg, uint32_t c, const bolt11_invoice_t
     if ((e = gz_sg_ch_node_id(sg, c, id)) != GZ_SG_OK) return e;
     net = own_net(sg->cfg.network);
     if (GZ_CH_RULE(GZ_CH_RULE_INVOICE)) {
-        /* rule 26: its own invoices only (keys.md 12.1's row) */
+        /* rule 27: its own invoices only (keys.md 12.1's row) */
         if (!net || strncmp(inv->network, net, sizeof inv->network) != 0) return GZ_SG_E_KIND;
         if (!inv->has_payment_secret || !inv->has_amount || inv->amount_msat == 0) return GZ_SG_E_KIND;
         if (!all_zero(inv->payee_pubkey, 33) && memcmp(inv->payee_pubkey, id, 33) != 0) return GZ_SG_E_KIND;

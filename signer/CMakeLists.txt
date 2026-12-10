@@ -193,8 +193,8 @@ endforeach()
 # The node key (SL2-E2a, keys.md 12.1): the member's per channel and the
 # host's long-term key; BOLT 4's shared secret and a two-hop onion peeled by
 # both signers (core/onion); the member's invoice through the import's
-# bolt11_encode. Rule 26 (INVOICE) off shows the key signing outside its row.
-foreach(rule 0 26)
+# bolt11_encode. Rule 27 (INVOICE) off shows the key signing outside its row.
+foreach(rule 0 27)
   if(rule EQUAL 0)
     set(_t test_signer_chan_pay)
   else()

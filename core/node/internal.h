@@ -295,7 +295,7 @@ typedef struct {
      * carried out. No balance is shown while one is not recorded, nor once
      * the channel is on chain. */
     uint32_t spends;                /* recorded */
-    uint32_t spends_unrecorded;     /* carried out with no record (rule 27 off only) */
+    uint32_t spends_unrecorded;     /* carried out with no record (rule 28 off only) */
     int on_chain;                   /* its funding output spent */
     char view_id[24];               /* "ch_" and 16 hex digits of the channel id */
     uint64_t view_last;

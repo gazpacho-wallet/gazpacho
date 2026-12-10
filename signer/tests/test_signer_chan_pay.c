@@ -5,7 +5,7 @@
  * the member's invoice, decoded by the import's bolt11_decode, naming the
  * node key; and every refusal.
  *
- * Built again as test_signer_chan_pay_off26 with rule 26 (INVOICE) off,
+ * Built again as test_signer_chan_pay_off27 with rule 27 (INVOICE) off,
  * where it runs that rule's scenario only and shows the node key signing
  * invoices outside its row. */
 #include "gazpacho/channel_rules.h"
@@ -286,7 +286,7 @@ static void refusals(void)
 
 #endif
 
-/* Rule 26: a refused invoice is signed only with the rule off. */
+/* Rule 27: a refused invoice is signed only with the rule off. */
 static void rule_invoice(void)
 {
     gz_signer_t *m = make(GZ_SG_ROLE_MEMBER, GZW_NET_SIGNET, 1, 0);
@@ -296,12 +296,12 @@ static void rule_invoice(void)
     gz_sg_err_t e;
     invoice_of(&inv, "bcrt");
     e = gz_sg_ch_invoice(m, 2, &inv, s, sizeof s);
-#if GZ_CH_RULE_OFF == 26
+#if GZ_CH_RULE_OFF == 27
     /* the loss: the signet wallet's node key signs a regtest invoice, which
      * decodes, under that key, as a payee on another network */
     CHECK(e == GZ_SG_OK);
     CHECK(bolt11_decode(ctx, s, &dec) == 1 && strcmp(dec.network, "bcrt") == 0);
-    printf("rule 26 off: the signet wallet's node key signed a regtest invoice\n");
+    printf("rule 27 off: the signet wallet's node key signed a regtest invoice\n");
 #else
     (void)dec;
     CHECK(e == GZ_SG_E_KIND && s[0] == 0);

@@ -43,16 +43,16 @@ foreach(variant release test)
   endif()
 endforeach()
 
-# Row 234's rule switched off (gazpacho/channel_rules.h, rule 27), for the
-# program's test build gazpacho-test-off27 alone (program_composite_off27).
-add_library(gazpacho_node_test_off27 STATIC ${GZ_NODE_SOURCES_HERE})
-set_target_properties(gazpacho_node_test_off27 PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
-target_include_directories(gazpacho_node_test_off27 PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
+# Row 234's rule switched off (gazpacho/channel_rules.h, rule 28), for the
+# program's test build gazpacho-test-off28 alone (program_composite_off28).
+add_library(gazpacho_node_test_off28 STATIC ${GZ_NODE_SOURCES_HERE})
+set_target_properties(gazpacho_node_test_off28 PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+target_include_directories(gazpacho_node_test_off28 PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
                                                    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(gazpacho_node_test_off27 PUBLIC gazpacho_core gazpacho_lobby gazpacho_signing gazpacho_funding
+target_link_libraries(gazpacho_node_test_off28 PUBLIC gazpacho_core gazpacho_lobby gazpacho_signing gazpacho_funding
                                                       gazpacho_tree gazpacho_channel gazpacho_payment)
-target_compile_options(gazpacho_node_test_off27 PRIVATE ${GZ_NEW_CODE_WARNINGS} ${GZ_CORE_FLAGS})
-target_compile_definitions(gazpacho_node_test_off27 PRIVATE GZ_TEST_KINDS GZ_CH_RULE_OFF=27 GZ_CH_TEST_RULE_OFF_BUILD)
+target_compile_options(gazpacho_node_test_off28 PRIVATE ${GZ_NEW_CODE_WARNINGS} ${GZ_CORE_FLAGS})
+target_compile_definitions(gazpacho_node_test_off28 PRIVATE GZ_TEST_KINDS GZ_CH_RULE_OFF=28 GZ_CH_TEST_RULE_OFF_BUILD)
 
 # For the isolation check: the core and the node in one archive each, so that
 # the node's calls into the core are calls inside the library.

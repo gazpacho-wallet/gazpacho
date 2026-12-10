@@ -231,7 +231,7 @@ gz_sg_err_t gz_sg_ch_node_id(gz_signer_t *sg, uint32_t c, uint8_t id[33]);
 gz_sg_err_t gz_sg_ch_onion_ecdh(gz_signer_t *sg, uint32_t c, const uint8_t point[33], uint8_t ss[32]);
 
 /* The member's invoice on channel c, signed by its node key with the
- * import's bolt11_encode, into `out` (NUL-terminated). Rule 26 (INVOICE):
+ * import's bolt11_encode, into `out` (NUL-terminated). Rule 27 (INVOICE):
  * signed only when it names no payee or this node key as payee, the
  * wallet's own network ("tbs" signet, "tb" both testnets, "bcrt" regtest),
  * an amount and a payment_secret; otherwise, or on a host, GZ_SG_E_KIND
