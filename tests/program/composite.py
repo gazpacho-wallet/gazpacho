@@ -82,6 +82,8 @@ A, B = 0x7e57, 0x7e58
 TE_CONNECT, TE_TIMER, TE_HANDOFF, TE_FAIL, TE_WATCH, TE_SEND = 0x7e01, 0x7e02, 0x7e03, 0x7e04, 0x7e05, 0x7e06
 SLOT_OPEN, SLOT_CLOSE, SLOT_SEAT = 0x7e80, 0x7e81, 0x7e82
 CH_KEYS, CH_OPEN, CH_FEE, CH_STATUS = 0x7e90, 0x7e91, 0x7e92, 0x7e93
+SET_CONDITIONS = 0x0d03
+FEE_CAP = 1000            # sat/kvB: the member's max_tree_feerate (terms.md 9), the default update_fee ceiling (C463)
 CH_PENALTY_RATE = 10000   # sat/kvB, the channel part's penalty_rate (core/node/chanpart.c)
 PAY_INVOICE, PAY_SEND, PAY_CHECK = 0x0601, 0x0602, 0x0603   # the payment calls (gazpacho/view.h, SL2-E2b)
 REC_CHAN_SPEND = 0x00050016   # chan_spend (row 234)
@@ -262,9 +264,28 @@ def channel_cases(exe, work, logs, procs, rule_off=0):
     def bp(k):
         return bytes.fromhex(k["rev"] + k["pay"] + k["del"] + k["htlc"] + k["anchor"])
 
+    def member_open():
+        mc.send(cmd(CH_OPEN, (12, bytes.fromhex(hkey)), (14, scope), (16, index), (18, c),
+                    (20, bytes.fromhex(hk["factory"])), (22, bp(hk))))
+
+    # Decision C463: the member's update_fee ceiling is its own condition, by default its
+    # max_tree_feerate. With no conditions saved it has none, and the channel is refused:
+    # nothing opened, nothing watched.
+    mmark = mc.mark()
+    member_open()
+    check(mc.wait_for(r"command-result .*status=409 error=no_fee_cap", start=mmark, timeout=10) is not None,
+          "13: a member without a fee cap in its conditions is refused the channel (409 no_fee_cap)")
+    time.sleep(0.5)
+    check(mc.find(r"chan-opened|watch-outpoint", start=mmark)[0] is None,
+          "13: the refused channel is neither opened nor watched")
+    mmark = mc.mark()
+    mc.send(cmd(SET_CONDITIONS, (12, struct.pack(">BHQIIIHBB", 0, 0, 0, FEE_CAP, 0, 0, 0, 0, 0)),
+                (14, struct.pack(">I", 0))))
+    check(mc.wait_for(r"command-result .*status=200", start=mmark, timeout=10) is not None,
+          "13: the member saves conditions with a fee cap of %d sat/kvB" % FEE_CAP)
+
     mmark, hmark = mc.mark(), hc.mark()
-    mc.send(cmd(CH_OPEN, (12, bytes.fromhex(hkey)), (14, scope), (16, index), (18, c),
-                (20, bytes.fromhex(hk["factory"])), (22, bp(hk))))
+    member_open()
     mo = mc.wait_for(r"node-log chan-opened channel=(\w+) role=member funding=(\w+):0 amount=(\d+)", start=mmark)
     hc.send(cmd(CH_OPEN, (12, bytes.fromhex(mkey)), (14, scope), (16, index), (18, c),
                 (20, bytes.fromhex(mk["factory"])), (22, bp(mk)), (24, bytes.fromhex(mk["K"])),
@@ -348,9 +369,66 @@ def channel_cases(exe, work, logs, procs, rule_off=0):
               "14: %s: it pays only the member's payout script, %d sat" % (run_name, vout_v))
         check(vin == vout_v + fee and fee == -(-CH_PENALTY_RATE * vsize // 1000) and vout_v > 0,
               "14: %s: in %d = out %d + fee %d, the fee the penalty rate's for %d vB" % (run_name, vin, vout_v, fee, vsize))
-        return txid
+        return txid, int(pen.group(3))
 
     first = breach(mc, "running")
+    first, t0_vout = first if first else (None, None)
+    # rev2nd200 H-1: exit.md 5.4, "the sender rebroadcasts every block" until
+    # the penalty is buried. After the breach's one broadcast, three new tips
+    # must each send the penalty again (a refused or lost first broadcast must
+    # not leave the revoked to_local to the host after W).
+    mark = mc.mark()
+    for h in (201, 202, 203):
+        mc.send("tip %d" % h)
+        time.sleep(0.3)
+    n_again = mc.count(r"test-broadcast-raw", start=mark)
+    check(n_again >= 3, "rev2nd200 H-1: the penalty is rebroadcast at every new tip (%d broadcasts over 3 tips)"
+          % n_again)
+
+    def tips(p, heights):
+        mark = p.mark()
+        for h in heights:
+            p.send("tip %d" % h)
+            time.sleep(0.3)
+        return p.count(r"test-broadcast-raw", start=mark)
+
+    def input_spent(p, spender, conf):
+        mark = p.mark()
+        p.send("chain-spend %s %d %s %d" % (internal(revoked), t0_vout, internal(spender), conf))
+        time.sleep(0.4)
+        return mark
+
+    if first:
+        # The penalty confirmed: no longer sent; a reorganisation back to 0: sent again (rev2nd200 H-1).
+        input_spent(mc, first, 1)
+        n1 = tips(mc, (204, 205))
+        check(n1 == 0, "fix round: a penalty whose input it spends with a confirmation is not sent again (%d)" % n1)
+        input_spent(mc, first, 0)
+        n2 = tips(mc, (206, 207))
+        check(n2 == 2, "fix round: taken back by a reorganisation, it is sent at every tip again (%d)" % n2)
+        # The funding output's spender replaced by the host's latest commitment (M-1): the breach is over,
+        # its input watch freed, nothing sent at the tips.
+        mark = mc.mark()
+        mc.send("chain-spend %s 0 %s 0" % (internal(funding), internal(latest)))
+        check(mc.wait_for(r"node-log chan-breach-dropped channel=%s" % chan, start=mark, timeout=10) is not None and
+              mc.wait_for(r"unwatch txid=%s vout=%d tx=0" % (internal(revoked), t0_vout), start=mark, timeout=10)
+              is not None,
+              "fix round M-1: a replaced funding spender drops the breach and frees the penalty input's watch")
+        n3 = tips(mc, (208, 209))
+        check(n3 == 0, "fix round M-1: ... and nothing of it is sent at the tips (%d)" % n3)
+        # The revoked commitment back (a reorganisation): answered again, then buried.
+        again1 = breach(mc, "after the replacement")
+        check(again1 is not None and again1[0] == first, "fix round: the same penalty when the breach comes back")
+        n4 = tips(mc, (210,))
+        check(n4 == 1, "fix round: and sent at the next tip (%d)" % n4)
+        mark = input_spent(mc, first, 6)
+        check(mc.wait_for(r"node-log chan-penalty-done channel=%s target=0 by=penalty" % chan, start=mark, timeout=10)
+              is not None and
+              mc.wait_for(r"unwatch txid=%s vout=%d tx=0" % (internal(revoked), t0_vout), start=mark, timeout=10)
+              is not None,
+              "fix round: buried 6 deep by the penalty: done, its input watch freed")
+        n5 = tips(mc, (211, 212))
+        check(n5 == 0, "fix round: a buried penalty is not sent again (%d)" % n5)
     no_node_error(mc, "member after the channel cases")
     no_node_error(hc, "host after the channel cases")
     mc.stop()
@@ -360,7 +438,9 @@ def channel_cases(exe, work, logs, procs, rule_off=0):
     check(mr.wait_for(r"watch-outpoint txid=%s vout=0" % internal(funding), timeout=10) is not None,
           "14: ... and watches the funding outpoint again")
     again = breach(mr, "restarted")
-    check(first is not None and again == first, "14: the same penalty after the restart")
+    check(first is not None and again is not None and again[0] == first, "14: the same penalty after the restart")
+    n6 = tips(mr, (213, 214))
+    check(n6 == 2, "fix round: after a restart the penalty is sent at every tip again (%d)" % n6)
     rs = status(mr)
     check(rs.get("member_balance") == "0", "13: still no member balance after the restart")
     no_node_error(mr, "restarted member")

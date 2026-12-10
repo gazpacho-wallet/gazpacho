@@ -566,6 +566,8 @@ gz_status_t gz_api_load(gz_node_t *c, const gz_record_t *rec)
         c->api.host_funding_saved = w.data[0];
         c->api.signing_version = gz_get_u32(x.data);
         return GZ_OK;
+    case GZ_RECORD_ACTIVITY:
+        return gz_act_load(c, rec);
     default:
         return rec->type & 1 ? GZ_OK : GZ_ERR_CORRUPT; /* an even type a newer program wrote */
     }
@@ -958,6 +960,11 @@ size_t gz_api_loosens(const gz_lobby_conditions_t *from, const gz_lobby_conditio
     uint8_t adj[256];
     if (!from->current_only && to->current_only) l[n++] = GZ_COND_L_COMPARE;
     if (to->min_members < from->min_members) l[n++] = GZ_COND_L_HINT;
+    {   /* the channel's update_fee ceiling in force: its own, else max_tree_feerate (C463) */
+        uint32_t fa = from->max_channel_feerate ? from->max_channel_feerate : a->max_tree_feerate;
+        uint32_t fb = to->max_channel_feerate ? to->max_channel_feerate : b->max_tree_feerate;
+        if (fa && (!fb || fb > fa)) l[n++] = GZ_COND_L_CHANNEL_FEE;
+    }
     if (a->profiles && (!b->profiles || (b->profiles & (uint8_t)~a->profiles))) l[n++] = GZ_TT_PROFILE;
     if (b->min_members < a->min_members) l[n++] = GZ_TT_MINIMUM;
     if (b->min_lifetime < a->min_lifetime || (a->max_lifetime && (!b->max_lifetime || b->max_lifetime > a->max_lifetime)))

@@ -3,7 +3,9 @@
  * refused or failed back, nothing credited; at the cap: accepted), the
  * proposed CH-2 host reserve (L2a), SIM-CH-8 (L9's wait for a counting
  * copy above UNPROTECTED_MAX), SIM-CH-15 (CH-25's one budget at htlc_min),
- * SIM-CH-18 (CN-15a) and SIM-CH-21's fee-rate refusal at opening. Built on
+ * SIM-CH-18 (CN-15a), SIM-CH-21's fee-rate refusal at opening, and the
+ * stand-in L8 settings of a channel whose factory the node does not know yet
+ * (channel_standin.h, decision C463). Built on
  * tentative owner decisions (2026-12-07).
  *
  * Built again as test_channel_limits_offN with rule N off
@@ -14,6 +16,8 @@
  * payments; nothing in the program opens it. */
 #include "gazpacho/channel_engine.h"
 #include "gazpacho/channel_rules.h"
+#include "gazpacho/channel_standin.h"
+#include "gazpacho/node.h"
 #include "../check.h"
 #include "sim_channel.h"
 
@@ -306,6 +310,63 @@ static void no_env(void)
     sim_free(&S);
 }
 
+/* ---- C463: the stand-in L8 settings the channel part gives a member before
+ * SL2-B9 (channel_standin.h), in the engine: the delta for the deepest tree
+ * is never short of a depth-3 member's own requirement, and with no factory
+ * end height no payment is kept (rule 18, EXPIRY) ---- */
+static void standin(void)
+{
+    uint32_t delta = gz_ch_standin_delta(GZ_NODE_EXIT_MAX_DEPTH), d;
+    uint64_t id, why;
+    uint8_t pre[32], hs[32];
+    int r;
+    /* the arithmetic: (n + 1)·A + (B − 1) + M with n = d + 3, signet's A 6, B 3, M 14 */
+    CHECK(gz_ch_final_delta(2, 6, 3, 14) == 52);   /* pay-api's fixed n = 5: the depth-2 value */
+    CHECK(gz_ch_final_delta(3, 6, 3, 14) == 58);   /* a depth-3 member's own requirement */
+    CHECK(GZ_NODE_EXIT_MAX_DEPTH == 8u && delta == 88);
+    for (d = 0; d <= GZ_NODE_EXIT_MAX_DEPTH; d++) CHECK(delta >= gz_ch_final_delta(d, 6, 3, 14));
+    /* in the engine, at tip 600: a payment that meets the depth-3 requirement but
+     * not the stand-in delta is failed back; at the stand-in delta it is kept */
+    start(0, 0);
+    S.member.cfg.min_expiry_delta = delta;
+    S.member.e->cfg.min_expiry_delta = delta;
+    CHECK(offer(4000, 600 + delta, &id) == 0);
+    hash_of(pre, hs, seq);
+    env()->copy_through = S.member.e->p.other_revoked;
+    CHECK(sim_call_fulfill(&S, &S.member, id, pre) == GZ_CHE_OK);
+    CHECK(sim_sync(&S) == 0);
+    CHECK(S.member.e->p.own_state.member_balance == 4000);
+    why = offer(4000, 600 + gz_ch_final_delta(3, 6, 3, 14), &id);
+    hash_of(pre, hs, seq);
+    env()->copy_through = S.member.e->p.other_revoked;
+    r = sim_call_fulfill(&S, &S.member, id, pre);
+    if (!GZ_CH_RULE(GZ_CH_RULE_EXPIRY)) {
+        /* the loss: a secret released for a payment that expires before a
+         * member deeper than depth 3 could claim it on chain */
+        CHECK(why == 0 && r == GZ_CHE_OK && S.member.sent[S.member.n_sent - 1].type == GZ_CHE_MSG_FULFILL);
+        sim_free(&S);
+        return;
+    }
+    CHECK(why == 0 && r == GZ_CHE_E_REFUSED && gz_che_must_fail_back(S.member.e, id));
+    CHECK(sim_call_fail(&S, &S.member, id) == GZ_CHE_OK);
+    CHECK(sim_sync(&S) == 0);
+    CHECK(S.member.e->p.own_state.member_balance == 4000 && S.member.e->p.own_state.n_htlcs == 0);
+    /* no factory end height: the stand-in stop, reached by every known tip, so
+     * even a payment far from its expiry is failed back and nothing is credited */
+    S.member.e->cfg.host_stop_credit = GZ_CH_STANDIN_STOP_UNKNOWN;
+    CHECK(env()->tip >= GZ_CH_STANDIN_STOP_UNKNOWN);
+    why = offer(4000, 600 + 10 * delta, &id);
+    hash_of(pre, hs, seq);
+    env()->copy_through = S.member.e->p.other_revoked;
+    CHECK(why == 0 && gz_che_must_fail_back(S.member.e, id));
+    CHECK(sim_call_fulfill(&S, &S.member, id, pre) == GZ_CHE_E_REFUSED);
+    CHECK(S.member.sent[S.member.n_sent - 1].type != GZ_CHE_MSG_FULFILL);
+    CHECK(sim_call_fail(&S, &S.member, id) == GZ_CHE_OK);
+    CHECK(sim_sync(&S) == 0);
+    CHECK(S.member.e->p.own_state.member_balance == 4000 && S.member.e->p.own_state.n_htlcs == 0);
+    sim_free(&S);
+}
+
 /* ---- SIM-CH-8 (L9): above UNPROTECTED_MAX, no release until a counting
  * copy holds the record (rule 19, COPY_WAIT) ---- */
 static void sim_ch_8(void)
@@ -390,6 +451,7 @@ int main(void)
     budget();
     expiry();
     no_env();
+    standin();
     sim_ch_8();
     sim_ch_18();
 #else
@@ -399,6 +461,7 @@ int main(void)
     case GZ_CH_RULE_EXPIRY:
         expiry();
         no_env();
+        standin();
         break;
     case GZ_CH_RULE_COPY_WAIT: sim_ch_8(); break;
     case GZ_CH_RULE_RATE: sim_ch_18(); break;

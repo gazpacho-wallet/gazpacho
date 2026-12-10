@@ -79,6 +79,8 @@ struct sp_node {
     long crash_at, acts;
     int crashed, restarts;
     int silent;              /* gone for good: not a crash the test restarts */
+    /* GZ_PAY_ACT_FORCE: how often each channel was signalled, the first tip */
+    uint32_t forced[GZ_PAY_MAX_CH], force_tip[GZ_PAY_MAX_CH];
     uint64_t rnd;
     sp_log_t *log;
     uint32_t n_log;
@@ -250,6 +252,7 @@ static inline void sp_ccfg(chw_t *w, chw_party_t *party, gz_che_config_t *c, gz_
     c->tree_rate = 100;
     c->host_stop_credit = SP_HSC;
     c->min_expiry_delta = gz_pay_final_delta(SP_N, SP_A_, SP_B_, SP_M);
+    c->fee_ceiling = 1000000;    /* CN-15: the member's update_fee ceiling, 1,000 sat/vB, as sim_channel.h; the engine refuses none (rev2nd197 L-3) */
     c->chan_index = CHW_C;
     memcpy(c->payout_script, w->payout, 34);
     c->payout_len = 34;
@@ -321,6 +324,14 @@ static inline int sp_node_init(sp_t *S, sp_node_t *nd, const char *name, gz_ch_s
         if (!nd->e[k] || !nd->jc[k] || !nd->in[k].m) return 0;
     }
     nd->rnd = (uint64_t)(uintptr_t)name | 1u;
+    if (role == GZ_CH_SIDE_HOST) {
+        /* each simulated host draws its own randomness, as a real one does:
+         * two hosts of one process (the same keys) still get different
+         * instances, so one's guard cannot pass for the other's (H22) */
+        static uint64_t hosts;
+        nd->rnd ^= ++hosts * 0x9e3779b97f4a7c15ull;
+        if (!nd->rnd) nd->rnd = 1;
+    }
     (void)S;
     return 1;
 }
@@ -465,8 +476,9 @@ static inline void sp_run(sp_t *S, sp_node_t *nd)
             nd->n_saves++;
             if (nd->role == GZ_CH_SIDE_HOST) {
                 gz_pay_guard_t g;
-                gz_pay_guard(nd->pay, &g);
-                if (!S->hguard_set) {
+                if (!gz_pay_guard(nd->pay, &g)) {
+                    /* not proved current: writes no guard */
+                } else if (!S->hguard_set) {
                     S->hguard = g;
                     S->hguard_set = 1;
                 } else {
@@ -476,6 +488,8 @@ static inline void sp_run(sp_t *S, sp_node_t *nd)
                             S->hguard.own_n[k] = g.own_n[k];
                 }
             }
+        } else if (a->kind == GZ_PAY_ACT_FORCE) {
+            if (a->ch < GZ_PAY_MAX_CH && nd->forced[a->ch]++ == 0) nd->force_tip[a->ch] = S->tip;
         } else if (a->kind == GZ_PAY_ACT_SEND) {
             sp_node_t *peer = nd->peer[a->ch];
             sp_q_t *q = &peer->in[nd->peer_ch[a->ch]];
@@ -498,12 +512,18 @@ static inline int sp_deliver(sp_t *S, sp_node_t *nd, uint32_t k)
     return (int)r;
 }
 
+/* The actions of one tick, a FORCE signal not counted (it repeats at every
+ * step while its deadline holds; nothing moves) */
 static inline int sp_tick(sp_t *S, sp_node_t *nd)
 {
+    uint32_t i;
+    int n = 0;
     if (nd->crashed) return 0;
     if (gz_pay_tick(nd->pay, S->out) != GZ_PAY_OK) return -1;
     sp_run(S, nd);
-    return (int)S->out->n;
+    for (i = 0; i < S->out->n; i++)
+        if (S->out->act[i].kind != GZ_PAY_ACT_FORCE) n++;
+    return n;
 }
 
 /* A crash (not a node gone silent) stops the run, for the test to restart it. */
@@ -690,10 +710,10 @@ static inline int sp_reconnect(sp_t *S, sp_node_t *nd, uint32_t k)
     uint32_t pk = nd->peer_ch[k];
     nd->in[k].head = nd->in[k].tail;
     peer->in[pk].head = peer->in[pk].tail;
-    if (gz_pay_reconnect(nd->pay, k, S->out) != GZ_PAY_OK) return 0;
-    sp_run(S, nd);
-    if (gz_pay_reconnect(peer->pay, pk, S->out) != GZ_PAY_OK) return 0;
-    sp_run(S, peer);
+    if (gz_pay_reconnect(nd->pay, k, S->out) == GZ_PAY_OK) sp_run(S, nd);
+    else if (!gz_pay_attention(nd->pay)) return 0;   /* a host blocked by H22 refuses: the peer still tries */
+    if (gz_pay_reconnect(peer->pay, pk, S->out) == GZ_PAY_OK) sp_run(S, peer);
+    else if (!gz_pay_attention(peer->pay)) return 0;
     return 1;
 }
 
@@ -712,6 +732,12 @@ static inline int sp_restart(sp_t *S, sp_node_t *nd)
     nd->crashed = 0;
     nd->restarts++;
     sp_env(S, nd);
+    /* the host shows its guard copy before anything else (H22): a restore
+     * is blocked until it does */
+    if (nd->role == GZ_CH_SIDE_HOST) {
+        if (gz_pay_restored(nd->pay, S->hguard_set ? &S->hguard : NULL, S->out) != GZ_PAY_OK) return 0;
+        sp_run(S, nd);
+    }
     for (k = 0; k < nd->n_ch; k++) {
         nd->in[k].head = nd->in[k].tail;
         if (!sp_reconnect(S, nd, k)) return 0;

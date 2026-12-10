@@ -7,14 +7,31 @@
  * compared with the owner's final answers. */
 #include "pay_internal.h"
 
+/* The forward whose outgoing add on `ch` has channel id `id`: one in ch_out's
+ * log only (state OUT, not failed down). A forward that lost its add holds
+ * no id (pay_fwd_lost): ids are handed out again after a reconnection
+ * (BOLT 2), and a stale one would take another forward's fulfil (rule 12). */
 gz_pay_fwd_t *pay_fwd_out(gz_pay_t *p, uint32_t ch, uint64_t id)
 {
     uint32_t i;
     for (i = 0; i < GZ_PAY_MAX_FWD; i++) {
         gz_pay_fwd_t *f = &p->p.fwd[i];
-        if (f->used && f->state != GZ_PAY_FWD_DONE && f->ch_out == ch && f->id_out == id) return f;
+        if (!f->used || f->state == GZ_PAY_FWD_DONE || f->ch_out != ch || f->id_out != id) continue;
+        if (GZ_PAY_RULE(GZ_PAY_RULE_FWD_ID)) {
+            gz_che_htlc_t io;
+            if (f->state != GZ_PAY_FWD_OUT || f->down_failed || id == GZ_CHE_NONE) continue;
+            if (!gz_che_htlc(p->cfg.ch[ch].e, GZ_CH_SIDE_HOST, id, &io) || memcmp(io.hash, f->hash, 32) != 0) continue;
+        }
+        return f;
     }
     return NULL;
+}
+
+/* `f` has no outgoing add on ch_out any more (forgotten, or never re-added):
+ * it gives its channel id up. */
+void pay_fwd_lost(gz_pay_fwd_t *f)
+{
+    if (GZ_PAY_RULE(GZ_PAY_RULE_FWD_ID)) f->id_out = GZ_CHE_NONE;
 }
 
 static gz_pay_fwd_t *fwd_in(gz_pay_t *p, uint32_t ch, uint64_t id)
@@ -79,10 +96,11 @@ static uint16_t checks(gz_pay_t *p, const gz_pay_in_t *r, const gz_pay_fwd_t *se
         r->amount * 1000u < hop->amt_msat + gz_pay_fee_msat(hop->amt_msat, co->fee_base_msat, co->fee_ppm))
         return GZ_PAY_F_FEE_INSUFFICIENT;
     /* 7: the incoming delta (S2-D9 (a) plus one A, PM-D8) at the payer's
-     * depth and M_host; the outgoing expiry at the payee's L8 */
+     * depth and the larger of M and M_host (PM-OP-5, fail closed); the
+     * outgoing expiry at the payee's L8 */
     if (hop->cltv > r->cltv) return GZ_PAY_F_INCORRECT_CLTV_EXPIRY;
     if (GZ_PAY_RULE(GZ_PAY_RULE_IN_DELTA) &&
-        (uint64_t)r->cltv - hop->cltv < gz_pay_in_delta(ci->n, ci->A, ci->B, ci->M_host))
+        (uint64_t)r->cltv - hop->cltv < gz_pay_in_delta(ci->n, ci->A, ci->B, pay_m_in(ci)))
         return GZ_PAY_F_INCORRECT_CLTV_EXPIRY;
     if ((uint64_t)hop->cltv < (uint64_t)p->tip + gz_pay_final_delta(co->n, co->A, co->B, co->M))
         return GZ_PAY_F_EXPIRY_TOO_SOON;
@@ -181,6 +199,7 @@ void pay_forward_step(gz_pay_t *p, gz_pay_out_t *out)
             f->down_failed = 1;
             f->state = GZ_PAY_FWD_OUT;   /* failed back by pay_back_step; never added */
             f->fail_code = code;
+            pay_fwd_lost(f);
             continue;
         }
         if (!pay_ch_live(p, f->ch_out)) {
@@ -188,12 +207,14 @@ void pay_forward_step(gz_pay_t *p, gz_pay_out_t *out)
             f->down_failed = 1;
             f->state = GZ_PAY_FWD_OUT;
             f->fail_code = GZ_PAY_F_TEMPORARY_CHANNEL_FAILURE;
+            pay_fwd_lost(f);
             continue;
         }
         if (!forward(p, f, out)) {   /* PM-10 step 8: the channel's own limits */
             f->down_failed = 1;
             f->state = GZ_PAY_FWD_OUT;
             f->fail_code = GZ_PAY_F_TEMPORARY_CHANNEL_FAILURE;
+            pay_fwd_lost(f);
         }
     }
 }

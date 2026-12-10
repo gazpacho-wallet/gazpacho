@@ -184,6 +184,7 @@ typedef struct {
     uint8_t refused;                 /* the member refused it (7.4): in no commitment, removed at the next */
     uint8_t fail_back;               /* the member fails it back once committed (7.4: L8, L1, L7) */
     uint8_t held_var;                /* the host's: in the member commitment held_n it signed and took back (7.4) */
+    uint8_t released;                /* ADD from the other side: our secret for it left (S4; 13.3, final) */
 } gz_che_upd_t;
 
 typedef struct {
@@ -351,7 +352,9 @@ gz_che_err_t gz_che_update_fee(gz_che_t *e, uint64_t rate, gz_che_out_t *out);
  * the channel. Not during the opening. */
 gz_che_err_t gz_che_reconnect(gz_che_t *e, gz_che_out_t *out);
 /* Whether this side may broadcast its latest complete commitment: not once
- * it has been proven behind (12.2: it may hold a revoked state). */
+ * it has been proven behind (12.2: it may hold a revoked state). It knows
+ * nothing of a host's restore (safety-rule.md H22): a host MUST ask
+ * gz_pay_may_publish / gz_pay_may_force (gazpacho/payment.h) instead. */
 int gz_che_may_close(const gz_che_t *e);
 
 /* The penalty record (CH-19, 10.2): its fixed part, from the channel's
@@ -386,6 +389,10 @@ int gz_che_must_fail_back(const gz_che_t *e, uint64_t id);
  * may still publish that commitment: the payment is not failed upstream
  * until it leaves the log, once the member revokes that commitment. */
 int gz_che_held(const gz_che_t *e, uint64_t id);
+/* Payment `id` offered by the other side: this side released its secret
+ * (S4). Final (13.3): never failed back; if the channel fails or the other
+ * side never takes the fulfil, it is claimed on chain by go_on_chain_by. */
+int gz_che_released(const gz_che_t *e, uint64_t id);
 
 /* Whether payment `id` offered by `from` is irrevocably committed (9.1). */
 int gz_che_irrevocable(const gz_che_t *e, gz_ch_side_t from, uint64_t id);

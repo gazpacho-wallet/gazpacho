@@ -1,6 +1,6 @@
 # Gazpacho design
 
-The current design, consolidated. 2026-11-11; owner decisions of 11 and 12 Nov added 2026-11-12; contradictions found by the gap review corrected 2026-11-12.
+The current design, consolidated. 2026-11-11; owner decisions of 11 and 12 Nov added 2026-11-12; contradictions found by the gap review corrected 2026-11-12; three stale statements corrected 2026-12-10 after the independent verification (section 18).
 
 How it got here, with dates, findings and superseded ideas, is in `RECORD.md`. Where the two differ, this file is the one in force. The illustrated version is `design.html`.
 
@@ -67,7 +67,7 @@ The full definition is `spec/safety-rule.md`. In brief:
 - **Every partial signature is verified** as it arrives.
 - **Signing secrets are never stored.** An interrupted round is abandoned.
 - **A restored backup never publishes its own channel state automatically.** It asks the host to prove the latest and waits for the host to close. If the host has not closed by its forcing date, publishing is offered as the person's own choice, with the risk stated (`spec/exit.md` 5.7). *Proposed change, under audit (`docs/reviews/deviation-audit-2026-11-18.md`): after a restore the wallet assumes every channel stale and asks for a close with a message that alone does not say it is behind; it does not ask the host to prove the latest, which would tell the host it is behind (`spec/exit.md` 6.7, CH-21).*
-- **The exit deadline is the leaf's timeout.** Every tree output carries a host-only timeout; the binding one is the member's leaf's, at **E − 10·d** (E the end height, d the leaf's depth), and the member's commitment must be buried before it. The member starts leaving alone by that height less burial, one confirmation allowance per missing transaction (d + 3 of them) and margins: 50 to 82 blocks before E at Slice 1's signet constants (`spec/exit.md` 4, `spec/safety-rule.md` C5).
+- **The end height pays the member; the binding deadline is the watch interval** (design 2, `spec/exit.md` 0 and 4.4). At the end height E, pre-signed lock-time payouts on every shared output pay each member at least its channel capacity and pay the host nothing; before E the host must move, close with or force out each member, at its own cost. What a member must not miss is the **watch interval**: every revoked host commitment stays a valid spend of the channel output before and after E, so the wallet, its locked watcher or a tower must run at least once every W − B − A − M blocks until the channel output is spent (`spec/exit.md` O-1). The host-only timeouts (the leaf's at E − 10·d, and a start 50 to 82 blocks before E at Slice 1's signet constants; `spec/exit.md` 4.5, `spec/safety-rule.md` C5) belong to the INTERIM import only, under which no member holds a balance (`spec/exit.md` 1.2). *Changed 2026-12-10 (independent verification, L2): this line described the INTERIM host timeouts as the exit deadline.*
 - **A locked wallet keeps watching** (from Slice 3): a watcher publishes the member's tree path and answers old host states from already-signed transactions, but the last step, the member's own commitment, needs the passphrase by a stated `unlock_by` (`spec/exit.md` 5.6). Its files never hold a commitment of the member's own.
 - **Exit fees** are built in from the host's side, with pay-to-anchor outputs so anyone can raise a fee. No on-chain reserve is required or recommended in 1.0.0 (owner decision 6); in 1.1.0 a member above its coverage keeps a small on-chain coin (decision 5).
 - **Away protection:** about two weeks to respond to an old state in 1.0.0, the channel's revocation window (the design's figure, not measured; `spec/safety-rule.md` sections 7 and 8). In 1.1.0 a member above its coverage may have under a day.
@@ -76,14 +76,14 @@ The full definition is `spec/safety-rule.md`. In brief:
 ## 7. The factory
 
 - **1.0.0 trees are advanceless** (owner decision 9, 2026-11-12): every interior level is fixed, with no timed (Decker-Wattenhofer) levels. Timed levels and layer updates arrive with 1.1.0, together with liquidity sales. Extending a factory's life always means rotation to a new funding output; refresh in place is never used. This replaces the earlier "full layered tree in the first release".
-- Pseudo-Spilman leaves, one member per leaf. Payments never change the tree. In 1.0.0 nothing changes the tree after creation; liquidity changes arrive with 1.1.0.
+- One member per leaf (K = 1). The designer's pseudo-Spilman leaf shares the host's liquidity among several members; with one member it is a plain leaf, and the pseudo-Spilman form arrives with shared leaves and sales in 1.1.0 (`spec/exit.md` open point 45). *Changed 2026-12-10 (independent verification, N1): this line said "Pseudo-Spilman leaves, one member per leaf".* Payments never change the tree. In 1.0.0 nothing changes the tree after creation; liquidity changes arrive with 1.1.0.
 - One funder per factory: the host. Members start at zero and are paid in over Lightning.
 - The tree's shape for each size is fixed by the host's terms; members are placed in an agreed order, host first.
 - Shape rules, from the scale check: a level is at most 15 wide; a wide level is used only where every subtree under it has more members than the width; two-way trees are not used at size (27 days to exit at 512 members); each timed level adds 3 days to an exit, so in 1.0.0 every level is fixed. Small factories (4, 8, 32) have their own shapes.
 - Payment deadlines are computed from the factory's exit time plus a margin; payments with less headroom are refused.
 - A member's software exits automatically before expiry if nothing else has happened.
 - At wind-down a member pays their balance into the next factory over Lightning, or co-signs a close that funds the next factory directly.
-- Target size 512 members; routine tests at smaller sizes.
+- Size: tens of members, the designer's scale. Today the program forms factories of at most 23 members (the signing engine's limits, `docs/notes/big-factory.md`); raising that is staged, 64 first. The code's bounds still differ (design 2's distribution transaction caps at 230, the tree builder at 256), and one stated maximum is an open point (`spec/exit.md` open points 16 and 47). Routine tests at smaller sizes. *Changed 2026-12-10 (independent verification, L2): this line said "Target size 512 members", which no bound in the code allows.*
 - Not in the first release: JIT channels, swap-in and swap-out, members adding their own coins, several hosts per factory.
 - **Shared leaves come with sales in 1.1.0** (agreed with SuperScalar, 11 Nov). 1.0.0 has one member per leaf (K = 1). In 1.1.0 shared leaves (K > 1) arrive with sales of receiving room under the design's "limited coverage": each member's coverage is fixed when the factory is built and shown beside the balance. Each sale spends only the host's spare liquidity and makes a **new channel** for the buyer; existing channels never move, so a member can hold several channels in one factory (`ux/decisions.md` 5).
 
@@ -176,3 +176,11 @@ Slices are defined in `docs/SLICES.md`.
 ## 17. Not designed yet
 
 See `docs/OPEN-QUESTIONS.md` and the open points at the end of each specification.
+
+## 18. Independent verification, 2026-12-09
+
+An independent check of the full-scope feature list (`docs/reviews/verifyscope-2026-12-09.md`) found three stale statements here, corrected on 2026-12-10: the INTERIM host timeouts described as the exit deadline (L2, section 6), "pseudo-Spilman leaves" for one member per leaf (N1, section 7), and the 512-member target (L2, section 7). Its other findings that bear on this document:
+- **The 1.0.0 build is a milestone, not full SuperScalar** (item 12): an advanceless, one-member-per-leaf tree with the end-date payout, without in-factory liquidity sales.
+- **Sales in 1.1.0** (section 7's shared leaves) are blocked until the stock's host path is settled (H1, `spec/exit.md` open point 45), with at most one timed layer, and only with them (open point 46).
+- **Phones** (M8): the designer's liveness model assumes phones woken by push; Gazpacho is desktop-first. An owner decision.
+- **No key handover** (M1): the decision stands; the reasoning given for it was corrected in `spec/exit.md` 1.1 (open point 41).

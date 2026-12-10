@@ -429,6 +429,17 @@ gz_sg_err_t gz_sg_host_sweep(gz_signer_t *sg, const gz_sg_slot_t *slot, const gz
                              uint32_t locktime, uint32_t wallet_index, uint32_t reported_mark, uint64_t fee,
                              uint8_t *out, size_t cap, size_t *len);
 
+/* The preview of a host sweep (spec/local-api.md 15.6; P5 build step 6,
+ * TENTATIVE 2026-12-08): every check of gz_sg_host_sweep and the same build,
+ * then the transaction id and the virtual size (64-byte signatures counted),
+ * WITHOUT any signature and without pinning the index: a preview takes
+ * nothing. The txid does not cover the witness, so the sweep signed later
+ * with the same arguments has this txid. On any refusal txid and vsize are
+ * zeroed. */
+gz_sg_err_t gz_sg_host_sweep_preview(gz_signer_t *sg, const gz_sg_slot_t *slot, const gz_sg_sweep_in_t *inputs,
+                                     size_t n, uint32_t locktime, uint32_t wallet_index, uint32_t reported_mark,
+                                     uint64_t fee, uint8_t txid[32], uint64_t *vsize);
+
 #ifdef __cplusplus
 }
 #endif

@@ -164,6 +164,7 @@ static inline void sim_cfg(sim_t *s, sim_node_t *nd, gz_ch_side_t role, int gate
     nd->cfg.tree_rate = 100;   /* R: 0.1 sat/vB */
     nd->cfg.host_stop_credit = 1000000;   /* L8: far off; the tip stays 0 */
     nd->cfg.min_expiry_delta = 40;
+    nd->cfg.fee_ceiling = 1000000;   /* CN-15: 1,000 sat/vB */
     nd->cfg.chan_index = CHW_C;
     memcpy(nd->cfg.payout_script, s->w.payout, 34);
     nd->cfg.payout_len = 34;

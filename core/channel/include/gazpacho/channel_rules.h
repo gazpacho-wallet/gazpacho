@@ -41,9 +41,10 @@ enum {
     GZ_CH_RULE_GUARD = 21,      /* 9.4 S3, R6: the guard's revoked_high is written with every revocation */
     GZ_CH_RULE_PENALTY_RATE = 22, /* 10.3a: every penalty's one rung at penalty_rate, never below */
     GZ_CH_RULE_HOLD = 23,         /* 7.4: the host keeps a refused payment it signed until that commitment is revoked */
-    GZ_CH_RULE_WATCH_BREACH = 24, /* 10.1, SL2-E1b: the funding output spent by a revoked host commitment
+    GZ_CH_RULE_RELEASED = 24,     /* 13.3, 7.4: a released secret is final: its fulfil survives a reconnection, never failed back */
+    GZ_CH_RULE_WATCH_BREACH = 25, /* 10.1, SL2-E1b: the funding output spent by a revoked host commitment
                                      is answered with every penalty of that commitment */
-    GZ_CH_RULE_WATCH_SECOND = 25, /* 10.3, SL2-E1b: a revoked commitment's payment output spent by its HTLC
+    GZ_CH_RULE_WATCH_SECOND = 26, /* 10.3, SL2-E1b: a revoked commitment's payment output spent by its HTLC
                                      transaction is answered with that output's second-stage penalty */
     GZ_CH_RULE_INVOICE = 27,      /* keys.md 12.1, payment.md PM-2, SL2-E2a: the node key signs only its own
                                      invoices: its own key as payee, the wallet's network, an amount, a secret */

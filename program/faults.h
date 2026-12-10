@@ -40,6 +40,12 @@
  *                       (S11: a member restored from a backup gets the old
  *                       round's proposal). The peer's round_abort is written
  *                       with its reason.
+ *   --test-withhold-result tier|complete
+ *                       host: every round_tier_result (kind 72) and
+ *                       round_complete (74) it would send, resends included,
+ *                       is dropped ("tier"); or round_complete only
+ *                       ("complete"). The members never hold the result (the
+ *                       hostile-host suite, HH-3).
  *
  * The funding is known by its txid: a plan the wallet port signed (the
  * engine broadcasts what sign_plan gave it, at once). A spend-back is a

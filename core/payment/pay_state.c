@@ -70,12 +70,13 @@ gz_pay_err_t gz_pay_view_received(const gz_pay_t *p, const uint8_t hash[32], gz_
     if (r) {
         const gz_pay_chan_t *c = r->ch < p->cfg.n_ch ? &p->cfg.ch[r->ch] : NULL;
         if (r->state == GZ_PAY_IN_RELEASED && c) {
-            if (!GZ_PAY_RULE(GZ_PAY_RULE_CREDIT)) {   /* rule 12 off: shown done at release */
+            if (!GZ_PAY_RULE(GZ_PAY_RULE_CREDIT)) {   /* rule 14 off: shown done at release */
                 v->state = GZ_PAY_ST_DONE;
                 return GZ_PAY_OK;
             }
             v->back_by = gz_pay_go_on_chain_by(r->cltv, c->n, c->A, c->B, c->M);
-            v->state = late(p, v->back_by, c->A) ? GZ_PAY_ST_STUCK : GZ_PAY_ST_PENDING;
+            /* back_by 0: go_on_chain_by saturated, already past it (N-1) */
+            v->state = !v->back_by || late(p, v->back_by, c->A) ? GZ_PAY_ST_STUCK : GZ_PAY_ST_PENDING;
             v->may_need_chain = v->state == GZ_PAY_ST_STUCK;
         } else {
             v->state = GZ_PAY_ST_PENDING;

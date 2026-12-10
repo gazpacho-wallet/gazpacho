@@ -437,6 +437,14 @@ int gz_journal_type_known(uint32_t type)
          * (P3), forward_preimage (P4), forward_resolved (P7), payment_result (P6), and payment_state (a
          * payment-engine batch with none of these) */
         0x00060002, 0x00060004, 0x00060006, 0x00060008, 0x0006000a, 0x0006000c, 0x0006000e, 0x00060010,
+        /* Exit and Watch (journal.md 9.1; spec/exit.md 6.8): the exit engines (core/exit and
+         * core/node/exitslot.c; member exits P4, the host's recovery P5): exit_plan, exit_started, exit_step,
+         * exit_ended, exit_sweep, exit_sweep_done, exit_release and spend_seen, the types core/exit writes; the
+         * composite's exit_destination and exit_hold (host) and exit_live (member). The others of those areas
+         * (coin_reserved, fee_child, bundle_written, exit_dest_returned, response_sent) stay unknown until
+         * something writes them. */
+        0x00070002, 0x00070004, 0x00070006, 0x0007000c, 0x00070010, 0x00070012, 0x00070014, 0x00070016, 0x00070020,
+        0x00070024, 0x00080002,
         /* Local API (journal.md 9, area 0x000d): the Slice 1 rows (#55 writes local_ids, pause and the
          * signing setting; #51's API the rest). */
         0x000d0002, 0x000d0004, 0x000d0006, 0x000d0008, 0x000d000a, 0x000d000c, 0x000d000e, 0x000d0010,
@@ -454,6 +462,9 @@ int gz_journal_type_anchored(uint32_t type)
     return type == GZ_RECORD_GUARD || type == 0x00020006u /* exposure */ ||
            type == 0x00020008u /* round_signed */ || type == 0x00030004u /* funding_signed */ ||
            type == 0x00010014u /* start_sent */ ||
+           /* design 2 (J1): a batch that changes the bundle is anchored (storage-encryption.md D3), so a
+            * cut of the unanchored tail never loses the payouts a member acked with */
+           type == 0x0007001au /* payouts_held */ || type == 0x0007000eu /* bundle_written */ ||
            /* journal.md 9.2: channel_open, penalty_record and S5, S1, S2, S3, S4 (SL2-E1a) */
            (type >= 0x00050002u && type <= 0x0005000eu && (type & 1u) == 0) ||
            /* chan_spend (row 234): before the broadcast it records */

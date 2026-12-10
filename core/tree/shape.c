@@ -177,8 +177,14 @@ uint32_t gz_tree_node_count(const gz_tree_params_t *p)
 
 gz_tree_p_err_t gz_tree_params(const gz_terms_outer_t *t, uint32_t n, gz_tree_params_t *p)
 {
+    return gz_tree_params_profile(t, n, GZ_TREE_PROFILE_INTERIM, p);
+}
+
+gz_tree_p_err_t gz_tree_params_profile(const gz_terms_outer_t *t, uint32_t n, uint8_t profile, gz_tree_params_t *p)
+{
     const gz_shape_entry_t *e;
     uint32_t i;
+    uint64_t channel, reserve;
     if (!t || !p) return GZ_TREE_P_COUNT;
     memset(p, 0, sizeof *p);
     if (n < 3 || n > GZ_TREE_MAX_MEMBERS) return GZ_TREE_P_COUNT;
@@ -192,7 +198,16 @@ gz_tree_p_err_t gz_tree_params(const gz_terms_outer_t *t, uint32_t n, gz_tree_pa
     p->max_children = max_children(p->levels, p->n_levels, n, 0);
     p->V = gz_tree_vsize(p->max_children);
     p->tree_feerate = t->tree_feerate;
-    if (!gz_tree_requirement(p->levels, p->n_levels, n, t->channel_sat, p->tree_feerate, &p->funding_amount))
+    channel = t->channel_sat;
+    if (profile == GZ_TREE_PROFILE_D2) {
+        /* terms.md 4.2's design-2 R(leaf): every capacity is channel_sat + P(R). */
+        reserve = gz_tree_payout_reserve(p->tree_feerate);
+        if (reserve == GZ_TREE_FEE_INVALID || channel > UINT64_MAX - reserve) return GZ_TREE_P_OVERFLOW;
+        channel += reserve;
+    } else if (profile != 0 && profile != GZ_TREE_PROFILE_INTERIM) {
+        return GZ_TREE_P_COUNT;
+    }
+    if (!gz_tree_requirement(p->levels, p->n_levels, n, channel, p->tree_feerate, &p->funding_amount))
         return GZ_TREE_P_OVERFLOW;
     return GZ_TREE_P_OK;
 }

@@ -33,8 +33,15 @@
 extern "C" {
 #endif
 
-#define GZ_CHW_MAX_ENTRIES 256u   /* revoked host commitments held */
-#define GZ_CHW_MAX_PEN 512u       /* their penalties, together */
+/* The penalty file's bounds (rev2nd200 M-2): a channel takes at least 1,000
+ * revocations with two payments in flight at each (1,004), and 4,094 at
+ * zero payments, before gz_chw_room refuses (the member then fails closed).
+ * A penalty keeps its fixed fields here and its signed bytes in an arena, at
+ * their own length. The penalty file's own storage (SL2-B7) replaces the
+ * bound with a disk one. */
+#define GZ_CHW_MAX_ENTRIES 4096u          /* revoked host commitments held */
+#define GZ_CHW_MAX_PEN 5120u              /* their penalties, together */
+#define GZ_CHW_RAW_BYTES (1024u * 1024u)  /* their signed bytes, together */
 
 typedef enum {
     GZ_CHW_OK = 0,
@@ -46,15 +53,28 @@ typedef enum {
 typedef struct {
     uint64_t n;                      /* the host's revoked commitment number */
     uint8_t txid[32];                /* that commitment's txid */
-    uint16_t first, count;           /* its penalties in pen[] */
+    uint32_t first;                  /* its penalties in pen[] */
+    uint16_t count;
 } gz_chw_entry_t;
+
+/* A held penalty: gz_ch_penalty_signed_t's fields, its bytes in raw[]. */
+typedef struct {
+    uint8_t target, htlc;
+    uint16_t len;
+    uint32_t prev_vout;
+    uint32_t off;                    /* its signed bytes: raw[off .. off + len) */
+    uint8_t txid[32];
+    uint8_t prev_txid[32];           /* the revoked commitment, or (target 2) its HTLC transaction */
+    uint64_t in_value, out_value, fee, vsize;
+} gz_chw_pen_t;
 
 typedef struct {
     uint8_t funding_txid[32];        /* the channel output: the leaf transaction's ... */
     uint32_t funding_vout;           /* ... output 0 */
-    uint32_t n_entries, n_pen;
+    uint32_t n_entries, n_pen, n_raw;
     gz_chw_entry_t e[GZ_CHW_MAX_ENTRIES];
-    gz_ch_penalty_signed_t pen[GZ_CHW_MAX_PEN];
+    gz_chw_pen_t pen[GZ_CHW_MAX_PEN];
+    uint8_t raw[GZ_CHW_RAW_BYTES];
 } gz_chw_file_t;
 
 void gz_chw_init(gz_chw_file_t *f, const uint8_t funding_txid[32], uint32_t funding_vout);
@@ -68,6 +88,8 @@ int gz_chw_room(const gz_chw_file_t *f, uint32_t entries);
 gz_chw_err_t gz_chw_add(gz_chw_file_t *f, uint64_t n, const gz_ch_penalty_signed_t *pen, uint32_t count);
 /* The entry for the commitment `txid`, or NULL. */
 const gz_chw_entry_t *gz_chw_find(const gz_chw_file_t *f, const uint8_t txid[32]);
+/* Penalty i's signed bytes (f->pen[i].len of them), or NULL. */
+const uint8_t *gz_chw_raw(const gz_chw_file_t *f, uint32_t i);
 
 /* A commitment that may still be published and is not revoked. */
 typedef struct {
@@ -92,7 +114,7 @@ enum { GZ_CHW_ACT_BROADCAST = 1, GZ_CHW_ACT_WATCH, GZ_CHW_ACT_CLAIM };
 
 typedef struct {
     uint8_t kind;                    /* GZ_CHW_ACT_* */
-    uint16_t pen;                    /* BROADCAST: the penalty's index in f->pen */
+    uint32_t pen;                    /* BROADCAST: the penalty's index in f->pen */
     uint8_t txid[32];                /* WATCH: the outpoint; CLAIM: the commitment */
     uint32_t vout;                   /* WATCH, CLAIM: the output */
     uint8_t htlc;                    /* CLAIM: the payment's index in the state */

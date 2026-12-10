@@ -386,6 +386,65 @@ static void limits(void)
     CHECK(gz_onion_build(ctx, big, V.hop, V_HOPS, V.ad, 32, out) == GZ_ONION_E_ARG);
 }
 
+/* ---- rev2nd202 L-1: the build leaves a hop's raw rho stream on the stack
+ * (filler()'s 2,600-byte `st` is not wiped). Best effort: Release only, the
+ * residue is read back from the stack region the build used. ---- */
+__attribute__((noinline, unused)) static gz_onion_err_t build_once(uint8_t *out)
+{
+    return gz_onion_build(ctx, V.sk, V.hop, V_HOPS, V.ad, 32, out);
+}
+
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wuninitialized"
+#pragma GCC diagnostic ignored "-Wmaybe-uninitialized"
+__attribute__((noinline, unused)) static int stack_has(const uint8_t *needle, size_t n)
+{
+    volatile uint8_t probe[12000];
+    size_t i, j;
+    for (i = 0; i + n <= sizeof probe; i++) {
+        for (j = 0; j < n && probe[i + j] == needle[j]; j++) {
+        }
+        if (j == n) return 1;
+    }
+    return 0;
+}
+#pragma GCC diagnostic pop
+
+__attribute__((unused)) static void residue(void)
+{
+    uint8_t ss[32], rho[32], st[2600], out[GZ_ONION_LEN];
+    secp256k1_pubkey pk;
+    uint8_t ek[32];
+    size_t i;
+    load();
+    /* hop 3's shared secret (the last filler() round, i = n - 2) */
+    memcpy(ek, V.sk, 32);
+    for (i = 0; i <= 3; i++) {
+        uint8_t epk[33], bf[65], b[32];
+        size_t pl = 33;
+        secp256k1_pubkey e;
+        unsigned int ol = 0;
+        CHECK(secp256k1_ec_pubkey_create(ctx, &e, ek));
+        secp256k1_ec_pubkey_serialize(ctx, epk, &pl, &e, SECP256K1_EC_COMPRESSED);
+        CHECK(secp256k1_ec_pubkey_parse(ctx, &pk, V.pub[i], 33));
+        CHECK(secp256k1_ecdh(ctx, ss, &pk, ek, NULL, NULL));
+        memcpy(bf, epk, 33);
+        memcpy(bf + 33, ss, 32);
+        CHECK(EVP_Digest(bf, 65, b, &ol, EVP_sha256(), NULL));
+        if (i < 3) CHECK(secp256k1_ec_seckey_tweak_mul(ctx, ek, b));
+    }
+    gz_onion_hmac((const uint8_t *)"rho", 3, ss, 32, NULL, 0, rho);
+    memset(st, 0, sizeof st);
+    {
+        static const uint8_t z[12] = {0};
+        gz_onion_chacha20(rho, 0, z, st, sizeof st);
+    }
+    CHECK(build_once(out) == GZ_ONION_OK);
+    /* bytes 2,000 to 2,031 of the stream appear in no output of the build */
+    if (stack_has(st + 2000, 32)) printf("  L-1: hop 3's rho stream left on the stack after gz_onion_build\n");
+    CHECK(!stack_has(st + 2000, 32));
+}
+
 int main(void)
 {
     ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
@@ -396,6 +455,9 @@ int main(void)
     final_by_hmac();
     payload();
     limits();
+#if !defined(__SANITIZE_ADDRESS__) && GZ_ONION_RULE_OFF == 0
+    residue();
+#endif
     secp256k1_context_destroy(ctx);
     return check_done();
 }
