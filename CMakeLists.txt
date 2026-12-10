@@ -126,7 +126,7 @@ gz_add_test(runner    tests/core/test_runner.c    gazpacho_core)
 # sizing, poisoning, and a hostile peer that never causes a node error. The
 # tests see the composite's internals (core/node/internal.h), so they are
 # built with the test library's GZ_TEST_KINDS.
-foreach(name node node_route node_conns node_timers node_handoff node_sizing node_hostile node_lobby)
+foreach(name node node_route node_conns node_timers node_handoff node_sizing node_hostile node_lobby node_exit_host)
   gz_add_test(${name} tests/node/test_${name}.c gazpacho_node_test)
   target_include_directories(test_${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node)
   target_compile_definitions(test_${name} PRIVATE GZ_TEST_KINDS)
@@ -150,6 +150,9 @@ target_sources(test_node_lobby PRIVATE program/view.c)
 target_link_libraries(test_node_lobby PRIVATE gazpacho_api)   # gz_attention_tier: the list's order by tier (round 6)
 target_include_directories(test_node_lobby PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/ports/api/include)
 target_include_directories(test_node_release PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node)
+# The host's role of the exit table in the composite (P5 steps 4 to 6): real BIP 340 signatures on the round's tree.
+target_link_libraries(test_node_exit_host PRIVATE secp256k1 gazpacho_tree)
+target_include_directories(test_node_exit_host PRIVATE ${secp256k1-zkp_SOURCE_DIR}/include)
 # Hostile peer events in a fuzz target: never an error from the node.
 if(GZ_LIBFUZZER)
   add_executable(fuzz_node tests/node/fuzz_node.c)
@@ -259,11 +262,11 @@ target_link_libraries(gazpacho_signing PUBLIC gazpacho_core secp256k1)
 target_compile_options(gazpacho_signing PRIVATE ${GZ_NEW_CODE_WARNINGS} ${GZ_CORE_FLAGS})
 
 add_executable(test_signing tests/signing/test_signing.c)
-target_link_libraries(test_signing PRIVATE gazpacho_signing gazpacho_sim gazpacho_superscalar gazpacho_tree)
+target_link_libraries(test_signing PRIVATE gazpacho_signing gazpacho_sim gazpacho_superscalar gazpacho_tree gazpacho_tree_import)
 target_compile_options(test_signing PRIVATE ${GZ_NEW_CODE_WARNINGS})
 # One CTest test per section, so they run in parallel and each stays inside
 # CI's per-test limit.
-foreach(section blocks decoders golden model faults honest t1 crashes restores errors)
+foreach(section blocks decoders golden model faults honest t1 crashes restores errors g1)
   add_test(NAME signing_${section} COMMAND test_signing ${section})
 endforeach()
 gz_add_test(round_msg tests/signing/test_round_msg.c gazpacho_signing)
@@ -427,7 +430,7 @@ set(GZ_LOBBY_TREE_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/sha256.c ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/terms.c
   ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/shape.c ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/model.c
   ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/checks.c ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/exit.c
-  ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/gate.c)
+  ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/payout.c ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/gate.c)
 add_library(gazpacho_lobby STATIC ${GZ_LOBBY_SOURCES})
 set_target_properties(gazpacho_lobby PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 target_include_directories(gazpacho_lobby PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/core/lobby/include)
@@ -557,6 +560,10 @@ target_link_libraries(test_journal_crash PRIVATE gazpacho_node_test) # the compo
 gz_add_test(journal_fuzz  tests/journal/test_journal_fuzz.c  gazpacho_journal_testfs 100000 1)
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
+  # No two record types share a journal code: spec/journal.md's registry, every record constant in the
+  # sources and the journal's known-type list (exit_hold first took payouts_held's 0x0007001a).
+  add_test(NAME journal_record_codes
+    COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/journal/record_codes.py ${CMAKE_CURRENT_SOURCE_DIR})
   # 10,000 random journals against the independent reader written from the spec.
   add_test(NAME journal_crosscheck
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/journal/crosscheck.py
@@ -688,7 +695,7 @@ add_subdirectory(program)
 
 # Audit e2e, H1: the auditor's two-trees-on-one-outpoint scenario (tests/signing/test_c7_audit.c).
 add_executable(test_c7_audit tests/signing/test_c7_audit.c)
-target_link_libraries(test_c7_audit PRIVATE gazpacho_signing gazpacho_sim gazpacho_superscalar gazpacho_tree)
+target_link_libraries(test_c7_audit PRIVATE gazpacho_signing gazpacho_sim gazpacho_superscalar gazpacho_tree gazpacho_tree_import)
 add_test(NAME signing_c7_audit COMMAND test_c7_audit)
 
 # --- K20 at configure time and in every shipped binary (review A of #71, H3, N1).
