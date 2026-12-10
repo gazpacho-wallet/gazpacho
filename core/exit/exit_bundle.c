@@ -88,7 +88,8 @@ static int same_outpoint(const gz_outpoint_t *a, const gz_outpoint_t *b)
 
 gz_xb_err_t gz_xb_load(gz_xe_t *x, const gz_xe_port_t *port, gz_bytes_t entry)
 {
-    gz_bytes_t sc, plan, held;
+    /* empty until found: a field the entry lacks is never read as stack bytes */
+    gz_bytes_t sc = {NULL, 0}, plan = {NULL, 0}, held = {NULL, 0};
     gz_record_t r;
     gz_batch_id_t at;
     if (!x || !entry.data) return GZ_XB_ARGUMENT;

@@ -212,3 +212,4 @@ xb-contents-gap ## exit_bundle.c ## if (gz_rec_find(contents, C_FIRST + 2u * m, 
 xb-contents-format ## exit_bundle.c ## v.data[0] != GZ_XB_FORMAT ## 0
 xb-contents-any-field ## exit_bundle.c ## if (!entry || !contents.data || !types_ok(contents, contents_type)) return -1; ## if (!entry || !contents.data) return -1;
 xb-held-missing ## exit_bundle.c ## gz_rec_find(entry, E_HELD, &held) != 1) ## gz_rec_find(entry, E_HELD, &held) < 0)
+# survivor: xb-held-missing equivalent: gz_xb_load's record views start empty, so an entry without its payouts_held field hands the engine an empty record, which gz_xe_load refuses (no held payouts: GZ_XB_CORRUPT); test_exit_engine's W3 case "a field missing" shows the entry refused either way. Before the views were initialised the mutant read stack bytes there.
