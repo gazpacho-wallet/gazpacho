@@ -153,6 +153,12 @@ target_include_directories(test_node_release PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
 # The host's role of the exit table in the composite (P5 steps 4 to 6): real BIP 340 signatures on the round's tree.
 target_link_libraries(test_node_exit_host PRIVATE secp256k1 gazpacho_tree)
 target_include_directories(test_node_exit_host PRIVATE ${secp256k1-zkp_SOURCE_DIR}/include)
+# The cooperative close in the composite (closeslot.c; spec/close.md, S14's node half): a host and two
+# members, whole nodes with their signing engines, real keys and real MuSig2, messages carried by the test.
+gz_add_test(node_close tests/node/test_node_close.c gazpacho_node_test)
+target_compile_definitions(test_node_close PRIVATE GZ_TEST_KINDS)
+target_link_libraries(test_node_close PRIVATE secp256k1)
+target_include_directories(test_node_close PRIVATE ${secp256k1-zkp_SOURCE_DIR}/include)
 # Hostile peer events in a fuzz target: never an error from the node.
 if(GZ_LIBFUZZER)
   add_executable(fuzz_node tests/node/fuzz_node.c)

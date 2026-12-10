@@ -469,6 +469,7 @@ gz_status_t gz_api_load(gz_node_t *c, const gz_record_t *rec)
     gz_bytes_t b = rec->bytes, v, w, x, y, st, o, e;
     api_req_t tmp, *r;   /* function scope: no ASan use-after-scope calls (isolation) */
     api_lid_t *have;
+    if (rec->type == GZ_CLOSE_REC_APPROVAL) return gz_cl_load(c, rec);   /* the close's, in this area (closeslot.c) */
     if (!gz_rec_valid(b)) return GZ_ERR_CORRUPT;
     switch (rec->type) {
     case GZ_RECORD_PAUSE:

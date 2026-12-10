@@ -435,6 +435,9 @@ int gz_journal_type_known(uint32_t type)
          * something writes them. */
         0x00070002, 0x00070004, 0x00070006, 0x0007000c, 0x00070010, 0x00070012, 0x00070014, 0x00070016, 0x00070020,
         0x00070024, 0x00080002,
+        /* The cooperative close (spec/close.md; core/node/closeslot.c): close_plan (host), close_status (both),
+         * close_basis (the composite's) and close_approval (member, local API area). */
+        0x00070026, 0x00070028, 0x0007002a, 0x000d0028,
         /* Local API (journal.md 9, area 0x000d): the Slice 1 rows (#55 writes local_ids, pause and the
          * signing setting; #51's API the rest). */
         0x000d0002, 0x000d0004, 0x000d0006, 0x000d0008, 0x000d000a, 0x000d000c, 0x000d000e, 0x000d0010,

@@ -70,7 +70,8 @@ static size_t budget(const gz_node_t *c, int eng)
     if (eng == ENG_TEST0 || eng == ENG_TEST1) return TE_MAX_WATCHES;
     if (eng == ENG_FUNDING) return GZ_FUND_MAX_WATCHES;
     /* The exit engines: a host's, GZ_NODE_EXIT_HOST_WATCHES a slot (P5); a member's, GZ_NODE_EXIT_WATCHES (P4). */
-    if (eng == ENG_EXIT) return gz_xs_host_on(c) ? (size_t)c->n_exit * GZ_NODE_EXIT_HOST_WATCHES : GZ_NODE_EXIT_WATCHES;
+    if (eng == ENG_EXIT)   /* the exit engines', and the cooperative close's own (closeslot.c) */
+        return (gz_xs_host_on(c) ? (size_t)c->n_exit * GZ_NODE_EXIT_HOST_WATCHES : GZ_NODE_EXIT_WATCHES) + GZ_NODE_CLOSE_WATCHES;
     if (eng >= ENG_SLOT0 && eng < ENG_N) return TS_MAX_WATCHES;
     return 0;
 }

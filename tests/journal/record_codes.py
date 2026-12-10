@@ -38,6 +38,7 @@ NAMED = {
     "close_plan": "GZ_CLOSE_REC_PLAN",
     "close_status": "GZ_CLOSE_REC_STATUS",
     "close_approval": "GZ_CLOSE_REC_APPROVAL",
+    "close_basis": "GZ_CL_REC_BASIS",
 }
 
 # Areas of journal records (PROTOCOL.md 10.4); the test builds' areas (0x7e57 to 0x7e5a) are not journal records

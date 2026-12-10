@@ -224,7 +224,7 @@ static int port_sweep(void *ctx, const gz_node_exit_key_t *k, uint32_t dest, con
     *tx_len = at;
     return 1;
 }
-static gz_node_exit_port_t PORT = {port_hold, port_take, port_sweep, NULL, NULL, port_release, port_floor};
+static gz_node_exit_port_t PORT = {port_hold, port_take, port_sweep, NULL, NULL, port_release, port_floor, NULL};
 
 static struct { uint8_t txid[32]; uint32_t height; int spends; gz_outpoint_t spent; } MINED[16];
 static size_t N_MINED;

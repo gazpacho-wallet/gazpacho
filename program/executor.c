@@ -1551,6 +1551,11 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     memset(ex->exit_mem, 0, gz_node_exit_size());
     cfg.exit_mem = ex->exit_mem;
     cfg.exit_mem_size = gz_node_exit_size();
+    /* The cooperative close's memory (closeslot.c), the same way. */
+    if (!ex->close_mem && !(ex->close_mem = malloc(gz_node_close_size()))) abort();
+    memset(ex->close_mem, 0, gz_node_close_size());
+    cfg.close_mem = ex->close_mem;
+    cfg.close_mem_size = gz_node_close_size();
     cfg.tip = (uint32_t)ex->opt->tip;
     cfg.host_funding = GZ_HOST_FUNDING_AUTO;
     cfg.wallet = ex->wallet_port; /* the host's coins (wport.h; P4.6) */
@@ -1682,6 +1687,7 @@ wipe:
     if (ex->node) OPENSSL_cleanse(ex->node, gz_node_size());
     if (ex->sign_mem) OPENSSL_cleanse(ex->sign_mem, gz_node_sign_size());
     if (ex->exit_mem) OPENSSL_cleanse(ex->exit_mem, gz_node_exit_size());
+    if (ex->close_mem) OPENSSL_cleanse(ex->close_mem, gz_node_close_size());
     gzp_exitport_end(&ex->exitport);
     return rc;
 }

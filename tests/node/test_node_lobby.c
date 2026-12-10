@@ -5847,7 +5847,7 @@ static int x_take(void *c, const uint8_t sc[32], uint32_t *ix) { (void)c; (void)
 static void test_exit_slots_at_open(void)
 {
     static gz_tree_crypto_t cr = {NULL, x_point, x_verify, x_agg};
-    static gz_node_exit_port_t port = {x_hold, x_take, x_sweep, NULL, NULL, NULL, NULL};
+    static gz_node_exit_port_t port = {x_hold, x_take, x_sweep, NULL, NULL, NULL, NULL, NULL};
     void *xm = malloc(gz_node_exit_size());
     terms_t t[3];
     size_t m;
