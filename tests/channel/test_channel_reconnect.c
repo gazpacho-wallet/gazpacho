@@ -50,6 +50,7 @@ static inline int agree(void)
            S.member.e->p.own_n == S.host.e->p.other_n && S.host.e->p.own_n == S.member.e->p.other_n;
 }
 
+#if GZ_CH_RULE_OFF == 0 /* the helpers below are used only by the checks inside this block */
 /* Deliver up to `k` messages, alternating sides, as the protocol would. */
 static inline int step(int k)
 {
@@ -69,7 +70,6 @@ static inline int step(int k)
     return moved;
 }
 
-#if GZ_CH_RULE_OFF == 0
 /* ---- 12.1: the connection dropped at every point of a payment cycle ---- */
 static void drop_anywhere(void)
 {
