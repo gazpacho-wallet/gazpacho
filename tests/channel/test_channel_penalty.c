@@ -26,6 +26,7 @@
 
 static secp256k1_context *ctx;
 static sim_t S;
+static gz_ch_penalty_scratch_t pen_sc;   /* gz_ch_penalties' work space */
 
 static void hash_of(uint8_t pre[32], uint8_t h[32], int k)
 {
@@ -98,6 +99,16 @@ static void sim_ch_5(void)
     CHECK(gz_ch_build_commitment(ctx, &st, GZ_CH_SIDE_HOST, &c) == GZ_CH_OK);
     CHECK(gz_ch_build_htlc_txs(ctx, &st, &c, h, GZ_CH_MAX_HTLC, &nh) == GZ_CH_OK && nh == 2);
     CHECK(memcmp(c.txid, pf->txid, 32) == 0);   /* the S1 txid */
+    {
+        /* rev2nd197 L-4: and the commitment the host itself holds as n */
+        uint32_t k, seen = 0;
+        for (k = 0; k < S.host.n_saves; k++)
+            if (S.host.saves[k].snap.own_n == n) {
+                seen++;
+                CHECK(memcmp(S.host.saves[k].snap.own_txid, c.txid, 32) == 0);
+            }
+        CHECK(seen > 0);
+    }
     CHECK(pf->count == 5);
     for (i = 0; i < pf->count; i++) {
         const gz_ch_penalty_signed_t *p = &pf->pen[i];
@@ -132,7 +143,7 @@ static void sim_ch_5(void)
     CHECK(t0 == 1 && t1 == 2 && t2 == 2);
     /* each one spends its output: the signed bytes verify, rebuilt here from
      * public data with the signature from the file */
-    CHECK(gz_ch_penalties(ctx, &st, S.w.payout, 34, rebuilt, GZ_CH_MAX_PENALTY, &np) == GZ_CH_OK && np == 5);
+    CHECK(gz_ch_penalties(ctx, &st, S.w.payout, 34, rebuilt, GZ_CH_MAX_PENALTY, &np, &pen_sc) == GZ_CH_OK && np == 5);
     for (i = 0; i < np; i++) {
         const gz_ch_penalty_signed_t *p = &pf->pen[i];
         const uint8_t *sig;
@@ -208,7 +219,7 @@ static void sim_ch_5a(void)
     chw_state(&S.w, &st, 300000);
     memcpy(st.pcp_host, point, 33);
     memcpy(st.pcp_member, point, 33);
-    CHECK(gz_ch_penalties(ctx, &st, S.w.payout, 34, pen, GZ_CH_MAX_PENALTY, &np) == GZ_CH_OK && np == 1);
+    CHECK(gz_ch_penalties(ctx, &st, S.w.payout, 34, pen, GZ_CH_MAX_PENALTY, &np, &pen_sc) == GZ_CH_OK && np == 1);
     if (!GZ_CH_RULE(GZ_CH_RULE_PENALTY_RATE)) {
         /* (a) the rung at r_min: at a market of 5 sat/vB for all of W it is
          * never mined, and the host's delayed path takes the to_local */
@@ -230,7 +241,7 @@ static void sim_ch_5a(void)
         memcpy(st.pcp_host, point, 33);
         memcpy(st.pcp_member, point, 33);
         CHECK(gz_ch_build_commitment(ctx, &st, GZ_CH_SIDE_HOST, &c) == GZ_CH_OK && c.host_main == to_local[k]);
-        CHECK(gz_ch_penalties(ctx, &st, S.w.payout, 34, pen, GZ_CH_MAX_PENALTY, &np) == GZ_CH_OK && np == 1);
+        CHECK(gz_ch_penalties(ctx, &st, S.w.payout, 34, pen, GZ_CH_MAX_PENALTY, &np, &pen_sc) == GZ_CH_OK && np == 1);
         CHECK(pen[0].target == 0 && pen[0].spent.value == to_local[k]);
         if (k == 0) {
             CHECK(pen[0].fee == fee_at(10000, pen[0].vsize) && pen[0].tx.out[0].value == 2800 - pen[0].fee);

@@ -84,6 +84,7 @@ static const char *const ATTENTION[][2] = {
     {"funding_unwatched", "important"},     /* an acked factory not followed as a watched one (re-reviews of #137) */
     {"watch_dropped", "important"},         /* safety-rule.md C7: a lobby left to make room in the watch budget */
     {"watch_budget_full", "important"},     /* safety-rule.md C7: a proposal refused with reason 129 */
+    {"funded_not_live", "important"},       /* safety-rule.md section 2, C11: funded, not live for this member */
 };
 
 const char *gz_attention_tier(const char *code, int at_risk_override)

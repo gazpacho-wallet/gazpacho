@@ -416,13 +416,14 @@ static void test_write_read(void)
     memfs_free(&h->fs);
     free(h);
 
-    /* 18. Unknown even type: refused. Unknown odd: skipped. 0x00040008 is unused: refused. */
+    /* 18. Unknown even type (0x00050016: past journal.md 9.2's channel rows): refused. Unknown odd: skipped.
+     * 0x00040008 is unused: refused. */
     uint8_t d[600];
     size_t n = C0;
     memcpy(d, clean, C0);
-    n += batch(d + n, n, 1, 1, 0x00050002, "even");
+    n += batch(d + n, n, 1, 1, 0x00050016, "even");
     gz_journal_scan_t sc = scan(d, n);
-    CHECK(sc.status == GZ_JOURNAL_ERR_UNKNOWN_RECORD && sc.bad_type == 0x00050002 && sc.error_at == C0);
+    CHECK(sc.status == GZ_JOURNAL_ERR_UNKNOWN_RECORD && sc.bad_type == 0x00050016 && sc.error_at == C0);
     int untouched;
     CHECK(open_bytes(d, n, NULL, &untouched, NULL) == GZ_JOURNAL_ERR_UNKNOWN_RECORD && untouched);
     n = C0;
@@ -446,8 +447,12 @@ static void test_write_read(void)
     memfs_free(&fs);
     /* An unknown even type in a torn tail is cut with it, not refused. */
     n = C0;
-    n += batch(d + n, n, 1, 1, 0x00050002, "even");
+    n += batch(d + n, n, 1, 1, 0x00050016, "even");
     CHECK(scan(d, n - 1).verdict == GZ_JOURNAL_TORN);
+    /* The exit engines' records are read back at a start (P4: a member with a plan restarts). */
+    CHECK(gz_journal_type_known(0x00070002) && gz_journal_type_known(0x00070004) && gz_journal_type_known(0x00070006) &&
+          gz_journal_type_known(0x0007000c) && gz_journal_type_known(0x00070010) && gz_journal_type_known(0x00070012) &&
+          gz_journal_type_known(0x00070020) && gz_journal_type_known(0x00080002) && !gz_journal_type_known(0x00070022));
     CHECK(gz_journal_type_known(0x00020006) && gz_journal_type_known(0x00020010) && !gz_journal_type_known(0x00020012) &&
           gz_journal_type_known(0x7e57ffff) && !gz_journal_type_known(0x00040008));
 }

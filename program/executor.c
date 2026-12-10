@@ -43,6 +43,7 @@ static unsigned test_ok_results; /* commands answered 200 (--test-lock-after-com
 #include "store_unlock.h"
 #ifdef GZP_TEST_BUILD
 #include "gazpacho/test_engine.h"
+#include "chan_signer.h"
 #include "faults.h"
 #endif
 
@@ -344,6 +345,16 @@ static void keys_note_record(gzp_exec_t *ex, const gz_record_t *r, int saved)
     }
 }
 
+/* An activity entry, read in the start's walk (live 0) or durable in a batch just saved (live 1): into the
+ * API's list, and a line for the log (local-api.md 19; activity.h). */
+static void activity_note(gzp_exec_t *ex, const gz_record_t *r, uint64_t seq, int live)
+{
+    char line[400];
+    if (ex->api) gzp_api_activity_record(ex->api, r, live);
+    gzp_activity_line(r->bytes.data, r->bytes.len, line, sizeof line);
+    gzp_log("activity %s seq=%llu %s", live ? "saved" : "read", (unsigned long long)seq, line);
+}
+
 static void do_save(gzp_exec_t *ex, const gz_action_t *a)
 {
     size_t i;
@@ -391,6 +402,10 @@ static void do_save(gzp_exec_t *ex, const gz_action_t *a)
             continue;
         }
         keys_note_record(ex, r, 1);
+        if (r->type == GZ_RECORD_ACTIVITY) {   /* durable with its act: listed from now (activity.h) */
+            activity_note(ex, r, a->u.save.batch.sequence, 1);
+            continue;
+        }
         if (!is_ping_record(r)) continue;
         ex->pings_saved++;
 #ifdef GZP_TEST_BUILD
@@ -444,7 +459,7 @@ static void do_save(gzp_exec_t *ex, const gz_action_t *a)
 static void show_notify(uint32_t code, gz_bytes_t b)
 {
     gz_bytes_t v, w;
-    char text[200];
+    char text[1000];   /* the channel part's lines: keys and txids (SL2-E1a, E1b) */
     size_t i, n;
     if (code == GZ_NOTIFY_LOG && gz_rec_find(b, 0, &v) == 1) {
         n = v.len < sizeof text - 1 ? v.len : sizeof text - 1;
@@ -452,7 +467,7 @@ static void show_notify(uint32_t code, gz_bytes_t b)
         text[n] = 0;
         gzp_log("node-log %s", text);
     } else if (code == GZ_NOTIFY_COMMAND_RESULT && gz_rec_find(b, GZ_RESULT_REC_STATUS, &v) == 1 && v.len == 2) {
-        char id[70] = "-", err[70] = "-";
+        char id[70] = "-", err[70] = "-", prm[161];
         if (gz_rec_find(b, GZ_RESULT_REC_REQUEST_ID, &w) == 1 && w.len < sizeof id) {
             for (i = 0; i < w.len; i++) id[i] = w.data[i] > 32 && w.data[i] < 127 ? (char)w.data[i] : '?';
             id[w.len] = 0;
@@ -461,7 +476,13 @@ static void show_notify(uint32_t code, gz_bytes_t b)
             for (i = 0; i < w.len; i++) err[i] = w.data[i] > 32 && w.data[i] < 127 ? (char)w.data[i] : '?';
             err[w.len] = 0;
         }
-        gzp_log("command-result id=%s status=%u error=%s", id, (unsigned)gz_get_u16(v.data), err);
+        if (gz_rec_find(b, GZ_RESULT_REC_PARAMS, &w) == 1 && w.len > 0 && w.len < sizeof prm) {
+            /* The answer's params: ids and amounts (a preview's id, 16.3), never a secret. */
+            for (i = 0; i < w.len; i++) prm[i] = w.data[i] > 32 && w.data[i] < 127 ? (char)w.data[i] : '?';
+            prm[w.len] = 0;
+            gzp_log("command-result id=%s status=%u error=%s params=%s", id, (unsigned)gz_get_u16(v.data), err, prm);
+        } else
+            gzp_log("command-result id=%s status=%u error=%s", id, (unsigned)gz_get_u16(v.data), err);
 #ifdef GZP_TEST_BUILD
         if (gz_get_u16(v.data) == 200) test_ok_results++;
 #endif
@@ -539,6 +560,15 @@ static void execute(void *ctx, const gz_action_t *a)
         break;
     case GZ_ACTION_BROADCAST:
 #ifdef GZP_TEST_BUILD
+        {
+            /* Tests read what a broadcast pays and to whom (the channel part's penalties, SL2-E1b). */
+            size_t n = a->u.broadcast.tx.len;
+            char *hex = malloc(2 * n + 1);
+            if (!hex) abort();
+            gzp_hex(a->u.broadcast.tx.data, n, hex);
+            gzp_log("test-broadcast-raw len=%zu hex=%s", n, hex);
+            free(hex);
+        }
         /* The host's funding fault switches (faults.h): a broadcast they hold is not sent. */
         if (gzp_fault_broadcast(ex->chain, ex->opt, a->u.broadcast.tx.data, a->u.broadcast.tx.len)) break;
 #endif
@@ -934,7 +964,7 @@ static void deliver_command(gzp_exec_t *ex, uint16_t code, const uint8_t *args, 
  * and the other lines wait. */
 static void test_line(gzp_exec_t *ex, char *line)
 {
-    char *w = strtok(line, " "), *a1 = strtok(NULL, " "), *a2 = strtok(NULL, " "), *api = NULL;
+    char *w = strtok(line, " "), *a1 = strtok(NULL, " "), *a2 = strtok(NULL, " "), *a3, *api = NULL;
     gz_event_t ev;
     if (!w) return;
     if (!strcmp(w, "api") && a1 && a2) {
@@ -956,12 +986,23 @@ static void test_line(gzp_exec_t *ex, char *line)
         free(args);
         return;
     }
+    a3 = strtok(NULL, " ");
     memset(&ev, 0, sizeof ev);
     ev.kind = GZ_EVENT_CHAIN;
     if (!strcmp(w, "chain-tx") && a1 && a2 && strlen(a1) == 64 && gzp_unhex(a1, 64, ev.u.chain.txid, 32)) {
         ev.u.chain.kind = GZ_CHAIN_TX_CONFIRMED;
         ev.u.chain.confirmations = (uint32_t)strtoul(a2, NULL, 10);
         gzp_log("test-chain-report confirmations=%u", ev.u.chain.confirmations);
+        deliver(ex, &ev);
+        drain(ex);
+    } else if (!strcmp(w, "chain-spend") && a1 && a2 && a3 && strlen(a1) == 64 && strlen(a3) == 64 &&
+               gzp_unhex(a1, 64, ev.u.chain.outpoint.txid, 32) && gzp_unhex(a3, 64, ev.u.chain.txid, 32)) {
+        /* chain-spend OUTPOINT_TXID VOUT SPENDER_TXID [CONFIRMATIONS]: a watched outpoint spent (SL2-E1b) */
+        char *a4 = strtok(NULL, " ");
+        ev.u.chain.kind = GZ_CHAIN_OUTPOINT_SPENT;
+        ev.u.chain.outpoint.vout = (uint32_t)strtoul(a2, NULL, 10);
+        ev.u.chain.confirmations = a4 ? (uint32_t)strtoul(a4, NULL, 10) : 1;
+        gzp_log("test-chain-spend vout=%u confirmations=%u", ev.u.chain.outpoint.vout, ev.u.chain.confirmations);
         deliver(ex, &ev);
         drain(ex);
     } else if (!strcmp(w, "tip") && a1) {
@@ -1059,9 +1100,12 @@ static void keys_from_storage(gzp_exec_t *ex, int restored)
     gzp_keys_set_epoch(ex->keys, 0);
     ex->keys->highest_index = 0;
     ex->store.ops->rewind(ex->store.ctx);
+    /* The activity list is rebuilt from the journal, as the node rebuilds its keys (activity.h). */
+    if (ex->api) gzp_api_activity_reset(ex->api);
     while (ex->store.ops->next(ex->store.ctx, &sb))
         for (i = 0; i < sb.n_records; i++) {
             gz_bytes_t v;
+            if (sb.records[i].type == GZ_RECORD_ACTIVITY) activity_note(ex, &sb.records[i], sb.id.sequence, 0);
             keys_note_record(ex, &sb.records[i], 0);
             if (sb.records[i].type == GZ_RECORD_KEY_EPOCH && gz_rec_find(sb.records[i].bytes, 2, &v) == 1 &&
                 v.len == 4) {
@@ -1507,9 +1551,29 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     if (!ex->sign_mem && !(ex->sign_mem = malloc(gz_node_sign_size()))) abort();
     cfg.sign_mem = ex->sign_mem;
     cfg.sign_mem_size = gz_node_sign_size();
+    /* The exit engines' memory (P4: leaving alone), the same way; zeroed at each start, which
+     * rebuilds every exit from the journal. */
+    if (!ex->exit_mem && !(ex->exit_mem = malloc(gz_node_exit_size()))) abort();
+    memset(ex->exit_mem, 0, gz_node_exit_size());
+    cfg.exit_mem = ex->exit_mem;
+    cfg.exit_mem_size = gz_node_exit_size();
     cfg.tip = (uint32_t)ex->opt->tip;
     cfg.host_funding = GZ_HOST_FUNDING_AUTO;
     cfg.wallet = ex->wallet_port; /* the host's coins (wport.h; P4.6) */
+#ifdef GZP_TEST_BUILD
+    {
+        /* The channel part's signer (SL2-E1a): channels open only through the test command until SL2-B9. */
+        gzp_chan_cfg_t cc;
+        memset(&cc, 0, sizeof cc);
+        cc.secp = ex->net->secp;
+        cc.host = ex->opt->role == GZP_ROLE_HOST;
+        cc.keys = ex->keys;
+        cc.random.fill = port_random;
+        cc.incarnation = ex->incarnation;
+        if (!ex->chan && !(ex->chan = gzp_chan_new())) abort();
+        cfg.chan = gzp_chan_start((gzp_chan_t *)ex->chan, &cc);
+    }
+#endif
     cfg.funding_burial = ex->funding_burial; /* the wallet port was opened with the same B */
     cfg.member_signing = (gz_member_signing_t)ex->opt->member_signing; /* until the load: gz_node_member_signing */
     ex->member_signing = -1;
@@ -1621,5 +1685,8 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
 wipe:
     if (ex->node) OPENSSL_cleanse(ex->node, gz_node_size());
     if (ex->sign_mem) OPENSSL_cleanse(ex->sign_mem, gz_node_sign_size());
+#ifdef GZP_TEST_BUILD
+    gzp_chan_wipe((gzp_chan_t *)ex->chan);
+#endif
     return rc;
 }

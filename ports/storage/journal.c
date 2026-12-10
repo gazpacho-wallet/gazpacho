@@ -427,6 +427,14 @@ int gz_journal_type_known(uint32_t type)
         0x00020002, 0x00020004, 0x00020006, 0x00020008, 0x0002000a, 0x0002000c, 0x0002000e,
         0x00020010, /* exposure_archived (journal.md 9): a watch-budget drop's archive, in the drop's batch */
         0x00030002, 0x00030004, 0x00030006,
+        /* Channel (journal.md 9.2, area 0x0005; SL2-E1a): channel_open, penalty_record, commit0 (S5),
+         * signed_other (S1), own_commitment (S2), revocation_in (S3), release (S4), local_secret,
+         * refused, channel_status. */
+        0x00050002, 0x00050004, 0x00050006, 0x00050008, 0x0005000a, 0x0005000c, 0x0005000e, 0x00050010,
+        0x00050012, 0x00050014,
+        /* The exit engines (P4, core/exit and core/node/exitslot.c): exit_plan, exit_started, exit_step,
+         * exit_ended, exit_sweep, exit_sweep_done, the node's Live record; and spend_seen (area 0x0008). */
+        0x00070002, 0x00070004, 0x00070006, 0x0007000c, 0x00070010, 0x00070012, 0x00070020, 0x00080002,
         /* Local API (journal.md 9, area 0x000d): the Slice 1 rows (#55 writes local_ids, pause and the
          * signing setting; #51's API the rest). */
         0x000d0002, 0x000d0004, 0x000d0006, 0x000d0008, 0x000d000a, 0x000d000c, 0x000d000e, 0x000d0010,
@@ -443,7 +451,9 @@ int gz_journal_type_anchored(uint32_t type)
 {
     return type == GZ_RECORD_GUARD || type == 0x00020006u /* exposure */ ||
            type == 0x00020008u /* round_signed */ || type == 0x00030004u /* funding_signed */ ||
-           type == 0x00010014u /* start_sent */;
+           type == 0x00010014u /* start_sent */ ||
+           /* journal.md 9.2: channel_open, penalty_record and S5, S1, S2, S3, S4 (SL2-E1a) */
+           (type >= 0x00050002u && type <= 0x0005000eu && (type & 1u) == 0);
 }
 
 long gz_journal_parse_batch(const uint8_t *payload, size_t len, gz_record_t *records, size_t cap,

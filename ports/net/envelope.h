@@ -44,6 +44,20 @@
 #define GZ_ENV_KIND_ROUND_ABORT 78
 #define GZ_ENV_KIND_ROUND_STATUS_REQUEST 80
 #define GZ_ENV_KIND_FACTORY_FUNDED 81
+/* Channel messages (messages.md 14), the ones the composite node sends
+ * (SL2-E1a). */
+#define GZ_ENV_KIND_CH_OPEN        1024
+#define GZ_ENV_KIND_CH_ACCEPT      1026
+#define GZ_ENV_KIND_CH_READY       1032
+#define GZ_ENV_KIND_CH_ADD         1034
+#define GZ_ENV_KIND_CH_FULFILL     1036
+#define GZ_ENV_KIND_CH_FAIL        1038
+#define GZ_ENV_KIND_CH_FEE         1042
+#define GZ_ENV_KIND_CH_COMMIT      1044
+#define GZ_ENV_KIND_CH_REVOKE      1046
+#define GZ_ENV_KIND_CH_REESTABLISH 1048
+#define GZ_ENV_KIND_CH_REFUSED     1050
+#define GZ_ENV_KIND_CH_CLOSE       1052
 
 /* Kind 32767 is reserved for test traffic (contract v2, section 7): scope
  * all zero, any valid records, either direction, never split. Only a build

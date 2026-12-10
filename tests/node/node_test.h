@@ -22,6 +22,7 @@ typedef struct {
     gz_batch_id_t id;
     size_t n;
     gz_record_t *recs;
+    int injected;              /* put in by the test (h_add_batch), not saved by the node */
 } h_batch_t;
 
 typedef struct {
@@ -72,6 +73,11 @@ typedef struct {
      * storage between two walks of one start step). */
     void (*on_rewind)(void *h);
     int rewinds;
+    /* Called for each view NOTIFY, if set, with its kind and bytes (valid
+     * only during the call) and the log index it was given. */
+    void (*on_view)(void *h, uint32_t kind, gz_bytes_t bytes, size_t at);
+    /* Called for every action carried out, if set (its bytes valid only during the call). */
+    void (*on_action)(void *h, const gz_action_t *a);
 } h_t;
 
 static inline void h_key(uint8_t tag, uint32_t i, uint8_t out[33])
@@ -161,6 +167,7 @@ static inline void h_add_batch(h_t *h, uint64_t incarnation, uint64_t sequence, 
     if (len) memcpy(c, bytes, len);
     b->id.incarnation = incarnation;
     b->id.sequence = sequence;
+    b->injected = 1;
     b->n = 1;
     b->recs = calloc(1, sizeof *b->recs);
     b->recs[0].type = type;
@@ -236,6 +243,7 @@ static inline void h_execute(h_t *h, const gz_action_list_t *l)
 {
     for (size_t i = 0; i < l->count; i++) {
         const gz_action_t *a = &l->slots[i];
+        if (h->on_action) h->on_action(h, a);
         h_log_t *g = !h->mute && h->n_log < H_MAX_LOG ? &h->log[h->n_log++] : NULL;
         if (g) {
             memset(g, 0, sizeof *g);
@@ -247,6 +255,7 @@ static inline void h_execute(h_t *h, const gz_action_list_t *l)
             h_batch_t *b = &h->batches[h->n_batches++];
             b->id.incarnation = h->incarnation;
             b->id.sequence = ++h->seq;
+            b->injected = 0;
             b->n = a->u.save.n_records;
             b->recs = calloc(b->n ? b->n : 1, sizeof *b->recs);
             for (size_t k = 0; k < b->n; k++) {
@@ -283,6 +292,8 @@ static inline void h_execute(h_t *h, const gz_action_list_t *l)
             if (g) g->timer = a->u.cancel_timer.timer_id;
             break;
         case GZ_ACTION_NOTIFY:
+            if (h->on_view && (a->u.notify.code >> 16) == 1)
+                h->on_view(h, a->u.notify.code & 0xffffu, a->u.notify.bytes, h->n_log);
             if (!g) break;
             if (a->u.notify.code == GZ_NOTIFY_LOG) h_text(a->u.notify.bytes, 0, g->text, sizeof g->text);
             else if (a->u.notify.code == GZ_NOTIFY_COMMAND_RESULT) {
@@ -290,8 +301,13 @@ static inline void h_execute(h_t *h, const gz_action_list_t *l)
                 char err[64];
                 unsigned st = 0;
                 if (gz_rec_find(a->u.notify.bytes, 2, &v) == 1 && v.len == 2) st = gz_get_u16(v.data);
+                char prm[160];
                 h_text(a->u.notify.bytes, 4, err, sizeof err);
-                snprintf(g->text, sizeof g->text, "result %u %s", st, err);
+                h_text(a->u.notify.bytes, 8, prm, sizeof prm);   /* the answer's params (JSON), when any */
+                /* Bounded to the log's 160: an error code is at most 22 characters, a
+                 * preview's params 106 (format-truncation at -O0 sees the buffers). */
+                if (prm[0]) snprintf(g->text, sizeof g->text, "result %hu %.32s %.112s", (unsigned short)st, err, prm);
+                else snprintf(g->text, sizeof g->text, "result %hu %.32s", (unsigned short)st, err);
             } else if ((a->u.notify.code >> 16) == 1) {
                 gz_bytes_t v;
                 unsigned long long ver = 0;

@@ -384,13 +384,46 @@ static int call(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *err, int
         return 200;
     }
     case GZ_API_C_FACTORIES:
-    case GZ_API_C_ACTIVITY:
-        /* Factories (P4.5) and activity entries (P6b) are not in the view yet. */
+        /* Factories (P4.5) are not in the view yet. */
         empty_page(w, a);
         return 200;
+    case GZ_API_C_ACTIVITY: {
+        /* The ledger as the journal holds it (activity.h; local-api.md 19, 9). */
+        const char *show = NULL, *cursor = NULL, *bad = NULL;
+        int64_t limit = 0;
+        for (int i = 0; i < c->nquery; i++) {
+            const char *k = c->query_name[i], *v = c->query_value[i] ? c->query_value[i] : "";
+            if (strcmp(k, "show") == 0) show = v;
+            else if (strcmp(k, "cursor") == 0) cursor = v;
+            else if (strcmp(k, "limit") == 0) {
+                char *end = NULL;
+                long long n = strtoll(v, &end, 10);
+                if (!*v || !end || *end || n < 1) limit = -1;
+                else limit = n;
+            }
+        }
+        int code = gzp_activity_page(&a->activity, w, show, cursor, limit, &bad);
+        if (code != 200) {
+            /* A query field, named as the router names them. The error keeps the pointer, not a copy: a
+             * string that outlives the call (never a buffer on this stack). */
+            const char *at = "?query";
+            if (bad && strcmp(bad, "show") == 0) at = "?show";
+            else if (bad && strcmp(bad, "cursor") == 0) at = "?cursor";
+            else if (bad && strcmp(bad, "limit") == 0) at = "?limit";
+            gz_api_err_set(err, "bad_value", at, NULL);
+        }
+        return code;
+    }
+    case GZ_API_C_ACTIVITY_ONE:
+        if (c->path_id && gzp_activity_one(&a->activity, w, c->path_id)) return 200;
+        gz_api_err_set(err, "not_found", NULL, NULL);
+        return 404;
+    case GZ_API_C_LEAVE_PROGRESS:
+        if (gzp_api_exit_progress_json(a, w, c->path_id) == 200) return 200;
+        gz_api_err_set(err, "no_such_factory", NULL, NULL);
+        return 404;
     case GZ_API_C_FACTORY:
     case GZ_API_C_FACTORY_DATES:
-    case GZ_API_C_ACTIVITY_ONE:
         gz_api_err_set(err, "not_found", NULL, NULL);
         return 404;
     case GZ_API_C_WALLET:
@@ -742,6 +775,14 @@ void gzp_api_close(gzp_api_t *a)
         a->srv = NULL;
     }
     gzp_view_clear(&a->view);
+    gzp_activity_clear(&a->activity);
+}
+
+void gzp_api_activity_reset(gzp_api_t *a) { gzp_activity_clear(&a->activity); }
+
+void gzp_api_activity_record(gzp_api_t *a, const gz_record_t *r, int live)
+{
+    if (gzp_activity_note(&a->activity, r) == 1 && live && a->srv) gz_api_notify(a->srv, "activity", NULL);
 }
 
 size_t gzp_api_max_fds(const gzp_api_t *a)

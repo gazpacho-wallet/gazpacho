@@ -159,6 +159,32 @@ gz_status_t gz_action_list_add(gz_action_list_t *list, const gz_action_t *action
     return GZ_OK;
 }
 
+gz_status_t gz_action_list_save_append(gz_action_list_t *list, size_t at, const gz_record_t *records, size_t n)
+{
+    size_t used_before, old, i;
+    gz_record_t *all;
+    if (!list || at >= list->count || list->slots[at].kind != GZ_ACTION_SAVE || (n && !records)) return GZ_ERR_ARGUMENT;
+    if (n == 0) return GZ_OK;
+    old = list->slots[at].u.save.n_records;
+    if (n > list->n_bytes / sizeof(gz_record_t) || old > list->n_bytes / sizeof(gz_record_t) - n)
+        return GZ_ERR_NO_SPACE;
+    used_before = list->used;
+    all = (gz_record_t *)(void *)reserve(list, (old + n) * sizeof(gz_record_t), _Alignof(gz_record_t));
+    if (!all) return GZ_ERR_NO_SPACE;
+    for (i = 0; i < old; i++) all[i] = list->slots[at].u.save.records[i];
+    for (i = 0; i < n; i++) {
+        all[old + i].type = records[i].type;
+        gz_status_t st = copy_bytes(list, &all[old + i].bytes, records[i].bytes);
+        if (st != GZ_OK) {
+            list->used = used_before;   /* exactly as it was */
+            return st;
+        }
+    }
+    list->slots[at].u.save.records = all;
+    list->slots[at].u.save.n_records = old + n;
+    return GZ_OK;
+}
+
 gz_status_t gz_action_list_merge_saves(gz_action_list_t *list, size_t from, size_t to)
 {
     size_t first = to, n_saves = 0, n_records = 0, i, k, at;

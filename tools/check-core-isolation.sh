@@ -72,17 +72,19 @@
 #     there, and only those: the window just before each function start of
 #     the symbol table, when it begins with that magic.
 #
-# usage: check-core-isolation.sh [--sanitized] [--allow FILE] LIBRARY-OR-OBJECT
+# usage: check-core-isolation.sh [--sanitized] [--allow FILE]... LIBRARY-OR-OBJECT
 #            [--sources COMPILER "CFLAGS" FILE...]
 # --allow FILE: further exact symbol names, one per line, that the library may
 # call outside itself (the signing engine's calls into secp256k1-zkp and the
 # core's action list, tools/signing-allowed-calls.txt). Still exact names.
+# Repeatable: the composite node adds tools/channel-allowed-calls.txt (the
+# channel library's public-key arithmetic).
 # Prints one "FOUND" line per problem and exits 1 if there is any.
 set -eu
 sanitized=0
 if [ "$1" = "--sanitized" ]; then sanitized=1; shift; fi
 allow=""
-if [ "${1:-}" = "--allow" ]; then allow="$2"; shift 2; fi
+while [ "${1:-}" = "--allow" ]; do allow="$allow $2"; shift 2; done
 lib="$1"; shift
 cc=""; cflags=""
 if [ "${1:-}" = "--sources" ]; then shift; cc="$1"; cflags="$2"; shift 2; else set --; fi
@@ -98,6 +100,7 @@ checker_runtime="$checker_runtime|__asan_handle_no_return|__asan_option_detect_s
 checker_runtime="$checker_runtime|__asan_report_(load|store)([0-9]+|_n)(_noabort)?|__asan_(load|store)([0-9]+|N)(_noabort)?"
 checker_runtime="$checker_runtime|__asan_stack_(malloc|free)_[0-9]+|__asan_set_shadow_[0-9a-f][0-9a-f]|__asan_mem(cpy|set|move)"
 checker_runtime="$checker_runtime|__asan_alloca_poison|__asan_allocas_unpoison|__asan_shadow_memory_dynamic_address"
+checker_runtime="$checker_runtime|__asan_(un)?poison_stack_memory"
 checker_runtime="$checker_runtime|__(start|stop)_asan_globals|___asan_globals_registered|__ubsan_handle_[a-z0-9_]+"
 checker_runtime="$checker_runtime|__msan_init|__msan_chain_origin|__msan_set_alloca_origin(_with_descr|4)?|__msan_(un)?poison_alloca"
 checker_runtime="$checker_runtime|__msan_warning(_noreturn|_with_origin|_with_origin_noreturn)?|__msan_maybe_warning_[0-9]+"
@@ -113,7 +116,9 @@ allowed_outside() {
         __memcpy_chk|__memset_chk|__memmove_chk) return 0 ;;
         __stack_chk_fail|_GLOBAL_OFFSET_TABLE_) return 0 ;;
     esac
-    if [ -n "$allow" ] && grep -qxF -- "$1" "$allow"; then return 0; fi
+    for f in $allow; do
+        if grep -qxF -- "$1" "$f"; then return 0; fi
+    done
     is_checker "$1"
 }
 
