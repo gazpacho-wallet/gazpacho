@@ -1,0 +1,407 @@
+# Where the end-date payouts belong: the designer's words, today's build, and the real 1.0
+
+Research note, 2026-12-10. Docs only, FAST lane. **Nothing here changes a rule, an amount or a check.** It settles a disagreement between our own reviews about how to read the designer, and says what follows for today's build and for the real 1.0.
+
+**The disagreement.**
+- Review psconform (section 2, row "Inversion shape") takes "a payout at each output" (1242/1:351) to be the designer's design for SuperScalar.
+- Reviews revkicka and revkickb (M1 in both, on PR #215) and qr220 (M1, on PR #220) say 351 is about plain timeout trees. They say the designer puts no end-date spend on kickoff outputs (1242/1:692, which comes after the inversion is adopted at :615), and that 1143/26:11 limits the inversion to the outputs of state transactions. On that reading every Gazpacho tree payout departs from him.
+
+**Marks.**
+- **[S]**: the designer's own words, cited as topic/post:line of the raw markdown (`delvingbitcoin.org/raw/<topic>/<post>`, first line = 1).
+- **[V]**: our code or spec, as file:line on `origin/main` at `fb3ad16c` unless another head is named.
+- **[I]**: inference, made here.
+
+Confidence levels are **high** (the text says it directly), **medium-high** (two or more passages agree and none contradicts), **medium** (one passage, or an inference across sections) and **low** (the text is silent and this is our best reading).
+
+## Contents
+
+0. Summary for the owner
+1. Sources read
+2. Every passage, quoted
+3. The answers: which outputs get an end-date transaction, and how to read 351
+4. Today's build (advanceless, K = 1)
+5. The real 1.0 (sales with K > 1, one timed layer at the leaf, rotation)
+6. What to change now
+7. Decisions, tagged
+
+---
+
+## 0. Summary for the owner
+
+**What the designer builds.** The construction has two kinds of shared levels, and the end-date transaction sits differently on each:
+- **Fixed levels: a payout at every output.** These are the funding output, and the "root timeout-sig-tree" he allows above the timed part (1242/1:971). Every output there had the host's `L & CLTV` branch (1242/1:279, :284). The inversion replaces "an `L & CLTV` branch at each output" with "an alternate, `nLockTime`d transaction" at "each transaction output of the tree" (1242/1:331, :351).
+- **Timed (Decker-Wattenhofer) levels: payouts on state outputs, none on kickoff outputs.** He puts the payout on the outputs of **state** transactions (1143/26:11), including the leaf's channels and stock (1242/1:615, :424, :802). He puts **none** on **kickoff** outputs, because "A kickoff transaction output ***MUST*** be consumed by the latest state transaction for that output" (1242/1:692). In his vocabulary a kickoff is the parent of a state transaction (1242/1:602).
+
+**Where the two review camps differ.** They disagree on one word: "kickoff".
+- psconform applied 351 to every output. That is right for fixed levels and wrong for real kickoffs.
+- revkick and qr220 applied 692 to every node that Gazpacho (following upstream) *calls* a kickoff. In the designer's terms, a node whose child is not a state transaction is not a kickoff. It is a timeout-sig-tree node, and 351 applies to it.
+
+**What Gazpacho does today, and how it compares.** Gazpacho 1.0.0 has no state transactions at all (owner decision 9). Its whole tree is therefore what he calls a timeout-sig-tree, which is his first, "lousy" SuperScalar of plain laddered timeout trees (1143/29:5).
+- **His construction (medium-high confidence):** the distribution transaction on the funding output, the payout on every output into a fixed node, and the channel and spare payouts.
+- **The deviations are elsewhere:**
+  - no state layers at all (decision 9);
+  - a one-member leaf (K = 1), which he calls pointless as a factory (1242/1:452);
+  - nSequence 1 on fixed nodes, where his fixed nodes "do not have a relative timelock" (1242/1:973);
+  - and the one hole we chose ourselves: **no payout on the leaf kickoff's output** (D2-13R).
+- **PR #215 option (a)**, a payout on the leaf kickoff's output, therefore **restores** his rule for today's fixed leaf. It is not a departure, as long as the leaf transaction is never replaced.
+
+**The real 1.0.** When the leaf becomes a state transaction (`03-timed-levels.md`), the leaf kickoff becomes a real kickoff.
+- **What the designer puts there:** nothing. A payout signed there at creation cannot be revoked by later states (revkick M2 is right about that).
+- **What we recommend: keep a payout there anyway, as a floor (`D-inversiondeep-4`).** It is safe because 02's coverage rule already counts that frontier and refuses credit above it unless the member holds its own reserve coin (02 6.3, C-5). That is the designer's own "limited deposit insurance" (1242/2:315-341), applied at one more place.
+- **Record it as a deviation** from 1242/1:692, made because his remedy for a stalled kickoff (the poison threat, 1242/1:240) does nothing for a coinless member in version 0 or in a fee spike.
+- **03 must be updated:** it is silent on this output. Its coverage must count that frontier in every version, and the host's deadline must include the timed layer's delay (1143/21:7-9).
+
+**What to change now.** No code.
+- **Docs.** Correct the wording that calls today's tree payouts a departure from the designer: DESIGN-2-BUILD 1.1 item 3, and 2.4a with D-d2record-3 on PR #220. Correct the provenance #215 gives for its own option (a). Add to 02 C-16 that its payout is safe only under C-5. Add the missing leaf-kickoff row to 03.
+- **When #215 is built,** the payout builder should decide "payout or not" by whether the output's child can be replaced (a timed state), not by the output's position. The timed leaf can then turn it into a floor payout with one rule (section 6).
+- **Nothing built today blocks the real design.** The fixed-level payouts stay correct once 03 lands, because 03 keeps every level above the leaf fixed (03 TLV-1; 1242/1:971).
+
+---
+
+## 1. Sources read
+
+Fetched raw on 2026-12-10 by this job, every post by ZmnSCPxj in both topics. The topic indexes list his posts as 1143/1, 3, 5, 7, 9, 11, 12, 13, 15, 16, 19, 21, 22, 25, 26, 27, 29, 31 and 34, and 1242/1 and 2. 1242/3 and 1143/33 and 35 are by 8144225309, not the designer, and are not used.
+
+| Post | Date | Lines | sha256 of the raw text as fetched |
+|---|---|---|---|
+| 1242/1, the pseudo-Spilman design post | 2024-11-04 | 1,026 | `824d53c3fcfbf506913644ae94a58fe407d3137ab4299980b06dd0ce109f7fc6` |
+| 1242/2, UX notes | 2024-11-25 | 1,143 | `fb076336378f8880b38d1c60bb6bbf788ab6e7fdaae2c824a09a2845dd411ab2` |
+| 1143/1, the first design post | 2024-09-16 | 460 | `733deed4f49fbe9663e713ebd0c52fa525c395b20ea3669e27869d19793afba2` |
+| 1143/13, implementation notes (fees, P2A, `<secret> \| L`) | 2024-09-26 | 39 | `723eaf108ac7796768f945006e715bc1e992c862542659f8d06b170db40d3ee2` |
+| 1143/16, wide leaves, the burn | 2024-10-02 | 290 | `eeaf0eb5b057ba6fcb248f35c84b32aa9a17799eecf3a492d1c2d5d8e8756513` |
+| 1143/21, CLTV extended by DW delays | 2024-10-07 | 26 | `53d6f3c635871db28aa2dc979388e63df5382ff59f7f132adc8103fc9cd5beb1` |
+| 1143/26, Inversion of Timelock Default | 2024-10-09 | 21 | `3686ea394d2eab1915693a11215b503fe59dbef60564fef0bf20c848244eb4a0` |
+| 1143/27, inversion and HTLC timeouts | 2024-10-09 | 8 | `ec3fad986098f48575dcf9b9f2d3e6eb92c119a8f4c00d77e91f63842026bf27` |
+| 1143/29, history of the design | 2024-10-09 | 22 | `6e37fc571b664460b6dbfb4812c567bb0544de9983723372d9d04c72f60ac25a` |
+| 1143/3, 5, 7, 9, 11, 12, 15, 19, 22, 25, 31, 34 | 2024-09-16 to 2026-02-13 | 2 to 22 each | read in full; quoted below where they touch the topics |
+
+1242/1 is the latest design post and repeats 1143/1's construction text, so 1143/1 is cited only where it differs. 1143/1 has no inversion section; its :331 is 1242/1:692, its :248 is 1242/1:605, and its :456 is 1242/1:971. Where a later post changes an earlier one, the later one wins (`SOURCES.md` 1).
+
+---
+
+## 2. Every passage, quoted
+
+### 2.1 The inversion of timeout default
+
+| Where | Quote [S] | What it fixes |
+|---|---|---|
+| 1143/26:5, :7 | "Existing timeout tree discussion has the timeout default in the favor of the LSP." / "the construction needs a timeout … but does not actually need to have the timeout default to the LSP." | The goal |
+| 1143/26:9 | "What we need is a way to force the LSP to handle unilateral closes and pay for them if the client is so unsatisfied" | Why |
+| **1143/26:11** | "Instead of having an `L & CLTV` branch at the transaction outputs of Decker-Wattenhofer state transactions, we can instead have the signatories sign an `nLockTime`d transaction that sends the funds to the clients, with the timelock being the timeout of the tree. Thus, each node output that goes would have gone to an `(A & ... & Z & L) or (L & CLTV)` would instead have just `A & ... & Z & L` and ***two*** transactions signed" | **Placement, in the combined tree**: where `L & CLTV` stood, on state outputs |
+| 1143/26:14 | "An alternate transaction, locked at `nLockTime`, which distributes the funds so that the initial channels of `A`...`Z` are given solely to the respective client, and with `L`-funds (i.e. the liquidity stock) split evenly among all clients." | Amounts |
+| 1143/26:15 | "Each node output that eventually leads to the client channel must, by necessity, include the total value of the client channel, plus any channel reserve … plus any fellow client channels, plus the liquidity stock" | Amounts |
+| 1143/26:16 | "As the clients have unilateral control of the outputs, they can trivially fee-bump this alternate timeout transaction to any level." | Fees |
+| 1242/1:324-332 | "In the original scheme, `L & CLTV` is used to enforce the timeout" … "An alternative is to instead enforce the timeout *against* the LSP" … "That is, instead of an `L & CLTV` branch at each output, we have an alternate `nLockTime`d transaction, with `nLockTime` being the timeout of the timeout branch. The transaction distributes the funds among the clients, without any funds going to the LSP." | The rule, in the **timeout-tree** section (1242/1:271-442) |
+| **1242/1:351** | "In addition to the above tree of transactions, we also have, at each transaction output of the tree, an alternate, `nLockTime`d transaction" | **Placement, in a timeout-sig-tree**: every output. The diagram (:353-380) draws it on the funding output (to A, B, C, D) and on each of `A&B&L` and `C&D&L` (to A, B and to C, D) |
+| 1242/1:382-384 | "The `TO` is the timeout of the mechanism, encoded in the `nLockTime` of the transactions. The amounts of the unilateral client outputs in the `nLockTime`d transactions would be equal to the total channel capacity of that client with the LSP. The `nLockTime`d transactions are signed at the same setup stage that creates the tree nodes." | Amounts; signed once, at creation |
+| 1242/1:386-388 | "the LSP always has something to lose at the timeout. This means that the LSP has to ensure proper exit by the time of the timeout. In the worst case, the LSP has to publish the tree towards a client that has not cooperatively exited." | The pressure |
+| 1242/1:419-424, :441-442 | "the same technique that we use on timeout tree node inputs can be applied to the channel funding outpoints" … "reaching into the hosted channel also forces the LSP to publish its commitment transaction before the end-of-lifetime. Standard Poon-Dryja mechanisms then ensure that the LSP publishes its ***latest*** commitment transaction." | Channel outputs get one too |
+| **1242/1:614-616** | "The above diagram shows the "standard" timeout-sig-tree. However, we should use the "inversion of timeout default" technique in actual implementations, i.e. timeouts are implemented as an `nLockTime`d transaction that distributes channels to sole control of clients, and LSP-unilateral `L` outputs are split among clients. How this looks is left as an exercise to the reader." | Adopted for SuperScalar; the shape is not drawn |
+| 1242/1:698-705 | "Combining Decker-Wattenhofer Old State Poisoning With Timeout Tree Inversion Of Timeout Default" … "the inversion of timeout default of timeout trees forces the LSP to publish tree nodes of the timeout tree before the end of its lifetime. And with timeout-tree-structured Decker-Wattenhofer factories, Decker-Wattenhofer kickoff transactions are *also* tree nodes. Thus, the combination of both schemes covers that weakness of old state poisoning." | Why a kickoff gets published: the pressure comes from the output **above** it [I, see 3.1] |
+| 1242/1:799-802 | "One can consider the pseudo-Spilman channel factory as a dynamically extendable part of the timeout tree. Thus, when co-signing for the new transaction that spends from the channel factory, the clients and LSP also create an `nLockTime`d transaction that redistributes that output to the clients" | Pseudo-Spilman outputs; the diagram (:804-823) puts it on the leaf state's `A&B&L` output |
+| 1242/1:826 | "Similarly, the new channel can also have the same treatment." | New channels |
+| 1242/2:123-128 | "If we can use the SuperScalar addendum [Inversion of Timeout Default][], then the client app simply disconnects from the LSP … so that the LSP is forced to evict the unresponsive client by paying for the publication of the path to their unilateral exit." | Client UX of the inversion |
+| 1242/2:244-249 | "The Inversion protection cannot be increased without adding further Decker-Wattenhofer layers in the Inversion protection transaction, which weakens the protection --- the protection itself would require further protection of its own mutable state." | **The payout's amounts are fixed when it is signed** |
+| 1242/2:710-723 | "the [Inversion of Timeout Default][] addendum provides the mechanism for the deposit insurance. The addendum has the deposit insurance coverage --- actually the branch where the LSP is punished if it does not provide an exit … --- of fixed amount at the start of a SuperScalar mechanism." | Fixed at the start |
+| 1143/27:1-5 | "if the client performs unilateral exit by passively waiting for the timelock default so that the LSP is forced to perform (and pay for) unilateral exit … how can the client enforce HTLC timeouts" … "the client can simply force a passive unilateral exit and recover its funds, including the outgoing HTLC." | Passive exit through the inversion |
+
+### 2.2 Timeout branches on outputs before the inversion (what the inversion replaces)
+
+| Where | Quote [S] | Placement |
+|---|---|---|
+| 1242/1:279 | "Non-leaf nodes have outputs where the clients involved in the branch of that tree, plus the LSP, have an n-of-n multisignature. … timeout trees also add an alternative spending condition: the LSP can spend by itself after a particular timeout. The same alternative condition also exists on the funding outpoint." | Timeout-sig-tree: **every** output and the funding |
+| 1242/1:283-284, :554-555 | "1. `A & B &`...`& H & L` 2. `L & CLTV`" (the funding, both in the timeout tree and in SuperScalar) | The funding output |
+| 1242/1:322 | "the LSP only needs to perform a simple single-input transaction to recover the funds … via the `L & CLTV` spending condition on the funding outpoint. Even if some clients also perform unilateral exit, much of the funds can be recovered via the `L & CLTV` spending conditions on each intermediate output." | Every intermediate output |
+| 1242/1:461, :465 | Spilman funding `or(S&CLTV)`; "The `CLTV` can be a `CSV` instead, and put as an output of another offchain transaction that serves similarly to the kickoff transaction of Decker-Wattenhofer" | Spilman |
+| 1242/1:510-512 | The pseudo-Spilman chain drawn with `A&B&L or(L&CLTV)` on each stock output | Pseudo-Spilman stock (pre-inversion) |
+| 1242/1:605 (1143/1:248) | "State transaction outputs have an `or (L & CLTV)` alternate condition in addition to the n-of-n of the owners in that branch." | **State outputs** |
+| 1242/1:603 | Kickoff outputs: "Their outputs are simply the owners in the respective child in an n-of-n." | **Kickoff outputs: none** |
+| **1242/1:692** (1143/1:331) | "This is also the reason why the outputs of kickoff transactions do not need the timeout branch `L & CLTV`. A kickoff transaction output ***MUST*** be consumed by the latest state transaction for that output, and the state transactions would have the timeout branch anyway." | **Kickoff outputs: none, and why** |
+| 1143/16:12-16, :51-59 | The arity-1 kickoff above each leaf has outputs `A&B&L` with no `L&CLTV`; the state transaction above it has `(A&B&L) or(L&CLTV)`; the wide leaf's stocks `(A&B&L) or(L&CLTV)` | Same split, in a drawing |
+
+### 2.3 Kickoff and state transactions, and which outputs carry what
+
+| Where | Quote [S] |
+|---|---|
+| 1242/1:82-83 | "1. A "kickoff" transaction, spending the funding outpoint, and outputting to a n-of-n multisignature. 2. A "state" transaction, spending the output of the kickoff transaction, and which has an `nSequence` that requires a specific relative locktime." |
+| 1242/1:98 | "Because the latest state has a lower relative locktime than any previous state, it can confirm earlier than earlier states." |
+| 1242/1:104-106 | "the "state" transaction of the first in the chain serves as the "kickoff" transaction for the next mechanism … In effect, the "state" transaction of the previous mechanism is cut-through with the "kickoff" transaction of the next mechanism." |
+| 1242/1:597-608 | Rules (each quote one bullet of the list): "Leaf nodes are always state transactions." "They have decrementing `nSequence`." "Parents of state transactions are kickoff transactions." "Their outputs are simply the owners in the respective child in an n-of-n." "Parents of kickoff transactions are state transactions." "State transaction outputs have an `or (L & CLTV)` alternate condition in addition to the n-of-n of the owners in that branch." "State transaction inputs have decrementing `nSequence`." "If the resulting single root node is a state transaction, add a single-input single-output kickoff transaction." |
+| 1242/1:662 | "any outputs of a confirmed kickoff transaction ***MUST*** be consumed by a state transaction that gets confirmed. This is because state transactions with smaller `nSequence` relative delays need to be confirmed first … or else the Decker-Wattenhofer mechanism gets broken" |
+| 1242/1:690 | "The layers of "kickoff" transactions serve as a backstop, ensuring that a single participant doing unilateral exit only publishes O(log N) transactions" |
+| 1242/1:957 | "Kickoff nodes may also have an arity of 1. Since all outputs of a kickoff transaction ***MUST*** be spent if the kickoff transaction is spent, this reduces the number of affected clients" |
+| 1143/16:23-26 | "the only real change is that the kickoff hosting the leaves have an arity of 1 rather than 2" |
+
+So a kickoff is defined by its role: it begins a Decker-Wattenhofer close and is the parent of a state transaction (:82, :602). This definition is what decides 3.1.
+
+### 2.4 The fixed (non-state) upper levels
+
+| Where | Quote [S] |
+|---|---|
+| **1242/1:971** (1143/1:456) | "Beyond a few layers away from the leaves, we could entirely remove state transactions (i.e. those with decrementing `nSequence`s). In effect, it would be a root timeout-sig-tree that backs multiple timeout-tree-structured Decker-Wattenhofer mechanisms with pseudo-Spilman leaves, which itself backs actual channels to clients." |
+| 1242/1:972 | "if the LSP has to actually "go up a level" by more than one or two state tx layers from the leaves, then the group of clients that need to be awoken can be large enough that it is very unlikely all of them are online anyway" |
+| 1242/1:973 | "Transactions that are not state transactions do not have a relative timelock, thus would not cause additional time delays in exit." |
+| 1242/1:275 | "Without `OP_CTV`, a variant can be created where the `OP_CTV` covenant is enforced by consensus signing of all participants. This variant (which I call timeout-sig-trees)" |
+| 1143/29:5 | "The initial SuperScalar was lousy --- it was just laddered timeout trees, without the Decker-Wattenhofer." |
+
+A "timeout-sig-tree" is the structure of 2.2's first rows, with the host's timeout at every output (:279). Under the inversion that becomes a payout at every output (:331, :351).
+
+### 2.5 The leaf state transaction and the pseudo-Spilman leaf
+
+| Where | Quote [S] |
+|---|---|
+| 1242/1:598-600 | Leaf outputs: "a channel between the LSP `L` and the respective client, and also an additional fund that is owned only by `L`." "Leaf nodes are always state transactions." "They have decrementing `nSequence`." |
+| 1242/1:628 | "it is possible that the `L`-only output has been depleted, or the final state change (i.e. `nSequence = 0`) has been reached … the LSP can move up the tree to the next higher state transaction" |
+| 1242/1:711-735 | "Instead of having leaf tree nodes that are Decker-Wattenhofer mechanisms, we instead have "wide" leaves … and have pseudo-Spilman factories in addition to client-LSP channels"; the leaf drawn as a state transaction (nSequence 432) with outputs `A&L`, `B&L`, `A&B&L or(L&CSV)` "pseudo-Spilman factory", and the same for C, D; "for arity of `k`, leaves would have `k^2` clients and `k` pseudo-Spilman channel factories with `k` clients each." |
+| 1242/1:758 | "if the leaf node needs to be updated anyway … the LSP can cut-through the state of the pseudo-Spilman factory" |
+| 1242/1:781 | "the pseudo-Spilman factory does not require an additional decrementing-`nSequence` layer." |
+| 1242/1:452 | "If there is only one client, such a construction is pointless, as all the money the LSP has in the construction can only go to that client" |
+| 1242/1:500, :524 | "instead of *replacing* old state, the mechanism *chains* new state on top of old state." "each new state must strictly depend on old state" |
+| 1143/16:121-124 | "the above scheme forces the LSP to only spend each of the liquidity stock UTXOs at most once, and protects against double-spending by clients simply refusing to sign" |
+
+### 2.6 The stock and its spend paths
+
+| Path | Where | Quote [S] |
+|---|---|---|
+| All signers, a sale step (chain) | 1242/1:737; 1143/16:82 | "the LSP can use the pseudo-Spilman factory to create a new channel with `A`"; "The new transaction takes the `A & B & L` branch." |
+| Host alone, relative | 1242/1:168-169, :722-723, :815 | `A&B&L or(L&CSV)` "LSP liquidity stock" / "pseudo-Spilman factory", still drawn so after the inversion is adopted at :615 |
+| Host alone, absolute (pre-inversion) | 1143/16:288-291 | "the actual `L & CLTV` locktime should be a little later than the formal end of the timeout tree, while the burn transaction should have the `nLockTime` of the timeout tree." |
+| Burn at the timeout (pre-inversion) | 1143/16:251-266 | "Another version is a `nLockTime`d transaction, with timelock equal to the timeout of the tree, and with a single `OP_RETURN` output … its fee is effectively the entire value of the liquidity stock." |
+| Split among clients at the timeout | 1143/26:14; 1242/1:615 | "`L`-funds (i.e. the liquidity stock) split evenly among all clients"; "LSP-unilateral `L` outputs are split among clients" |
+| Poison of a replaced state | 1242/1:236-237, :828 | "The LSP liquidity stock cannot be spent unilaterally by the LSP until the `CSV` condition is met." (:236) "However, the "poisoning" transaction which splits the LSP liquidity stock amongst all the clients is valid ebfore [sic] the `CSV` condition is met." (:237) "in addition to the root pseudo-Spilman factory output being poisoned, the sub-factory and the new channel needs to be poisoned as well" |
+| Revealed secret (earlier alternative) | 1143/13:35-38 | "we can have the script `<secret> \| L`. Whenever we invalidate a leaf node … the LSP shares the `<secret>` of every `L` liquidity stock output of the OLD version" |
+| Why the stock exists | 1242/1:929 | "the only way for the LSP to provide actual inbound liquidity is to lock up funds in an `L`-only output, effectively the "sales stock" of liquidity." |
+
+### 2.7 Fees and coinless clients
+
+| Where | Quote [S] |
+|---|---|
+| 1242/1:19 | "New users should be able to start out with 0 Bitcoins." |
+| 1242/1:44-46 | "this writeup will also focus on forcing the LSP to provide onchain services on behalf of clients … the burden of unilateral close is placed on LSPs." |
+| 1242/1:155 | "if we assume that clients will most likely not have an external UTXO with which to pay for unilateral exit exogenous fees, then clients have no practical ability to publish the latest state." |
+| 1242/1:240 | "once it sees the Decker-Wattenhofer kickoff transaction, the LSP has a strong incentive to ensure that the latest, unpoisoned state is confirmed, and will be willing to pay onchain fees to ensure that." |
+| 1242/1:244-266 | "because the poisoning is fixed, the protection it provides is limited" … "`B` only gets 20 units" … "the simple solution is for `B` to move some funds onchain and reserve it for paying for unilateral close fees" … ""limited deposit insurance"" … ""unlimited deposit insurance"" |
+| 1242/1:268-269 | "if the client has no external UTXO at all, and the kickoff transaction is 0-fee with a P2A output … the client has no practical way to force the LSP to begin the exit by publishing the kickoff transaction. This weakness is acknowledged, as adding the next ingredient removes this weakness." |
+| 1242/1:700-701 | "the client *has* to get the kickoff transaction confirmed onchain first. This can be arranged by putting a fee for the kickoff transaction that is reasonable for most times, but during fee spikes, if the client cannot pay exogenous fees, it cannot initiate a unilateral exit." |
+| 1143/13:7-11 | "for the implementation of SuperScalar, I intend that all tree nodes pay non-0 fee." "the goal of SuperScalar is to be able to onboard people, possibly people who do not have an existing UTXO" "***tree node fees are default-paid by the LSP***." |
+| 1143/13:13 | "When modifying a node, we reduce the `nSequence`. In addition, we can **also** increase the feerate of that node." |
+| 1143/13:15-25 | P2A on state transactions: the LSP "waits for the ***previous*** leaf node to be broadcastable … and attaches a higher feerate to it via the P2A output" … "we need to have state transactions without P2A outputs if we are worried about such an attack." |
+| 1143/16:240-247 | "the LSP has an incentive to claw back its funds in case of a unilateral exit, by waiting for older states to be publishable onchain … If clients do not have an existing onchain UTXO … the clients will not be able to have the newer states confirmed." |
+| 1143/16:256-257 | Pseudo-Spilman state transaction: "`nVersion=3`, has 0 fee, and has a P2A output for feebumping." |
+| 1143/21:19 | "If our base assumption is that clients do not afford their own UTXO … then 0-fee commitment transactions are not good for clients." |
+| 1143/27:5 | "the client ***might*** still have onchain funds to pay for exogenous fees, and the nodes have P2A outputs that the client can use (a truly destitute client might go to a competitor LSP …)" |
+| 1242/2:215-257 | "the LSP has to lock in funds equal to *or greater than* the account limit … then it does **not** need an external UTXO to pay for onchain fees on unilateral close … the LSP cannot have "fractional reserve" of the account limit" … "the Inversion protection that `B` has only covers up to 7 units" … "The only way for `B` to protect itself fully would be to move some funds onchain" |
+| 1242/2:315-341 | "the limited coverage comes from the "Inversion of Timeout Defaults" addendum … This total amount (which is the account limit plus a share of liquidity-in-stock) … ***is*** the deposit insurance coverage. However, if the current balance becomes greater than the coverage … the LSP has an incentive to not pay for unilateral exit of the client … the client can move some funds onchain (the deposit coverage reserve)" |
+| 1242/2:719-729 | "the client may not have an external UTXO with which to pay exogenous fees for unilateral exit, and must rely on the punishment branch to force the LSP to give it a unilateral exit. By reserving some funds into an onchain address controlled solely by the client, the client can enforce the unilateral exit directly" |
+
+### 2.8 The LSP's duty to exit before the timeout
+
+| Where | Quote [S] |
+|---|---|
+| 1143/26:18 | "If the blockheight approaches the `nLockTime` of the tree, the LSP ***must*** initiate the unilateral exit itself, *and* pay for the confirmation of those nodes, or else it risks loss of all funds still locked in that part of the sub-tree." |
+| 1143/26:20 | "it only needs to publish enough nodes until it reaches an output with `(A & ... & M & L)` where it already got the client private keys `A`...`M` via assisted exit." |
+| 1242/1:392-393 | "the LSP can always publish the timeout-tree path to that channel before the timeout. The LSP is thus obligated to publish *and pay for* the unilateral exit of the client." |
+| 1242/1:396-398 | Cooperative exit: "The exiting client can provide a signature for transactions that puts the transaction outputs along the path to its channel to an output controlled solely by the LSP `L`, without any `nLockTime`." |
+| 1143/21:7, :9 | "the LSP has to unilaterally close "early" if clients have not done an assisted exit … and the specific SuperScalar tree is approaching the current Decker-Wattenhofer delay to the timelock." "the timelock of the timeout trees would be active period + dying period … + maximum Decker-Wattenhofer delay." |
+| 1143/3:7 | "if you do *not* do a *unilateral* exit, you *must* come online during the "dying period" … at which point you ***MUST*** decide to unilateral exit, assisted exit … or move to a new factory" (written before the inversion) |
+| 1143/5:1 | "If most unilateral exit costs are borne by the LSP, it has an incentive to (1) provide very good service … (2) to come online ASAP to batch at timeout maturity" |
+| 1143/12:5, 1143/15:5-7 | Key handover lets the LSP "claim using the `A & B & ... & G & H` branch"; "once a subset is reached that is a strict subset of the clients that *have* performed assisted exit, the LSP can recover the rest of its funds from that output using the "everyone signs" branch" |
+| 1242/2:907-915 | "If the LSP does not resolve the HTLC of the pending send before the old SuperScalar dies, the LSP is forced to unilaterally close the old SuperScalar under the [Inversion of Timeout Defaults][] addendum" |
+
+### 2.9 Leftovers from the pre-inversion design
+
+| Where | Quote [S] | Reading |
+|---|---|---|
+| 1242/1:696 | "then `L` can reap their output on the state transaction via the `L & CLTV` branch" | Pre-inversion text, kept from 1143/1:335 [I]; the same as `DESIGN-2-BUILD.md` D2B-17's reading of :868 |
+| 1242/1:862, :868 | "because of the timeout branches, the LSP cannot easily recover its funds until the end of the term"; "the LSP can recover the funds from the terminating mechanism via the timeout branch, onchain" | Same [I] |
+
+---
+
+## 3. The answers
+
+### 3.1 (a) Which outputs get an end-date transaction to the clients, in his pseudo-Spilman SuperScalar
+
+| Output | His end-date transaction | Basis | Confidence |
+|---|---|---|---|
+| **Funding output** | **Yes**: an `nLockTime`d transaction to all clients, no LSP output | It carries `L & CLTV` (1242/1:555); the inversion replaces each such branch (1242/1:331, :615); the diagram puts one on the funding (1242/1:351-367) | **High** |
+| **Outputs of fixed upper levels** (the "root timeout-sig-tree", 1242/1:971) | **Yes**, at every output | A timeout-sig-tree has `L & CLTV` at every output (1242/1:279, :322); inverted, "at each transaction output of the tree" (1242/1:351). He never draws this combined shape, so this is a reading of :971 with :351 [I] | **Medium-high** |
+| **Outputs of state transactions** (non-leaf) | **Yes** | 1143/26:11 names exactly these; 1242/1:605 | **High** |
+| **Outputs of kickoff transactions** (parents of state transactions) | **No** | 1242/1:603, :692 (after :615 in the same section); 1143/26:11 names state outputs only; 1143/16:12-16 draws none; the reason, "***MUST*** be consumed by the latest state transaction", holds unchanged under the inversion [I] | **Medium-high**. He never says "no inverted transaction on kickoff outputs" after the inversion, and leaves the shape "as an exercise" (1242/1:616). But both his placement rule (1143/26:11) and his reason (:692) exclude it |
+| **The leaf state's channel outputs** | **Yes**, to the channel's client | 1242/1:615 ("distributes channels to sole control of clients"), :419-442 (channel funding outpoints), :826 | **High** |
+| **The leaf state's stock / pseudo-Spilman factory outputs** | **Yes**, split evenly among the clients of that factory | 1242/1:615 ("LSP-unilateral `L` outputs are split among clients"), :801-823 (drawn on the leaf's `A&B&L`, paying A and B), 1143/26:14 | **High** for "yes"; **medium** for the split being within the sub-factory rather than among all clients (the diagram pays only A and B, while 1143/26:14 says "all clients"; `DESIGN-2-BUILD.md`:458, D2B-6, already follows the diagram) |
+| **New outputs of a pseudo-Spilman step** (new channel, change stock) | **Yes**, signed in the step's round | 1242/1:802, :826 | **High** |
+| **Outputs of a replaced state** | Not a payout: the **poison**, valid at once | 1242/1:202-242, :828 | **High** |
+
+**How amounts are fixed.** Each end-date transaction is signed once, with the transaction it hangs off, and is never updated (1242/1:384; 1242/2:244-249, :717). Where a later state changes the split, the protection changes only because the state transaction itself is replaced: the new version's outputs get new payouts (1242/1:802), and the old version is poisoned (1242/1:828) [I from these lines].
+
+**What pushes the LSP to publish a kickoff.** The kickoff's own outputs carry no payout. The pressure comes from the output it spends, which does carry one: the funding output, or a state or fixed output above (1242/1:703-704: "kickoff transactions are *also* tree nodes"). Once a kickoff is on chain, the pressure on the LSP to confirm the newest state is the poison (1242/1:240) [I].
+
+### 3.2 (b) Does 1242/1:351 apply to SuperScalar or only to plain timeout trees?
+
+**To the timeout-sig-tree parts of SuperScalar**: the funding output and any fixed level (1242/1:971). It does **not** apply to Decker-Wattenhofer kickoff outputs, where :692 and 1143/26:11 govern. Confidence: **medium-high**.
+- **Where 351 sits.** It is in the "Timeout Trees" section (1242/1:271-442), before kickoff and state layers are introduced (:548 onwards). So the reviews are right that, read alone, it describes plain timeout trees.
+- **Why it still reaches SuperScalar.** In SuperScalar the designer keeps a plain timeout-sig-tree on top: "a root timeout-sig-tree that backs multiple timeout-tree-structured Decker-Wattenhofer mechanisms" (1242/1:971). Under the inversion, the rule for that part is 351's.
+- **Where it stops.** Below the root tree, a kickoff output is consumed only by the latest state (:692). It gets no end-date transaction.
+
+### 3.3 (c) Where the two camps differ, and which reading the text supports
+
+| Point | psconform (row "Inversion shape") | revkicka/b M1, qr220 M1 | The text |
+|---|---|---|---|
+| Is 351 a rule for SuperScalar? | Yes, everywhere | No: plain timeout trees only | Yes for the timeout-sig-tree part (:971), no for DW kickoffs (:692) |
+| What is a kickoff? | Not discussed | Every node Gazpacho and upstream call a kickoff, every fixed node included | The parent of a state transaction (1242/1:82, :602). A node whose child is not a state transaction is a timeout-sig-tree node |
+| Does 1143/26:11 limit the inversion to state outputs? | Not cited | Yes | Yes for the Decker-Wattenhofer part of the tree. 1143/26 came after the root timeout-sig-tree text (1143/1:456, three weeks earlier) and does not discuss fixed levels. The funding output has an inverted transaction (1242/1:351) although it is not a state output, so :11 is not exhaustive [I] |
+| Do Gazpacho's tree payouts depart from him? | No | Yes, every one | **No for today's tree.** Gazpacho 1.0.0 has no state transactions, so its fixed nodes are timeout-sig-tree nodes and 351 is the rule for them. The departure is having no timed levels at all (owner decision 9), not where the payouts sit |
+| Is #215's leaf kickoff payout a departure? | (not discussed) | Yes (revkicka M1, revkickb M1) | **Not while the leaf transaction is fixed**: it is then a timeout-sig-tree output. **Yes once the leaf is a state transaction**: then :692 applies (section 5) |
+| Can a payout fixed at creation follow later states? | (not discussed) | No (revkicka M2, revkickb M2) | Agreed: 1242/2:244-249, :717. The designer avoids the problem by never putting one on a kickoff output |
+
+**Verdict.** Each camp is right about the outputs it was looking at.
+- **psconform's row** is right for the funding output and for fixed levels. It overstates when it applies 351 to every output of the combined tree: a Decker-Wattenhofer kickoff output gets nothing.
+- **The revkick and qr220 M1 findings** are right about Decker-Wattenhofer kickoffs. They overreach when they carry that over to Gazpacho's fixed nodes, which share only the name "kickoff".
+- **The text's key move is 1242/1:971.** Without it, 351 and 692 look like they contradict each other; with it, they cover different layers.
+
+Confidence in the verdict: **medium-high**. He never draws the inverted combined tree (1242/1:616), so the reading of 351 with 971 is ours [I]. It rests on his own definitions (:82, :602), his own placement rule (1143/26:11: the payout goes where `L & CLTV` stood) and his own timeout-sig-tree (:279).
+
+---
+
+## 4. Today's build (advanceless, K = 1, no state transactions)
+
+The 1.0.0 shape: every interior level fixed, one member per leaf, the leaf transaction never replaced, nSequence 1 everywhere [V `DESIGN-2-BUILD.md`:67; owner decision 9]. In the designer's taxonomy this whole tree is a timeout-sig-tree whose leaves are channel-plus-stock transactions: his "initial" SuperScalar of laddered timeout trees (1143/29:5), with the inversion.
+
+| Our payout [V] | Spends | His construction? | Basis |
+|---|---|---|---|
+| Distribution transaction (`core/tree/payout.c`:150-155; `spec/exit.md`:281) | Funding output | **His** (high) | 1242/1:351-367 draws exactly this; no LSP output (:332) |
+| Tree payout of an output into a child fixed node (`payout.c`:161-170; `exit.md`:282) | Output of the root or a fixed node | **His** (medium-high) | Timeout-sig-tree output (1242/1:279, :971); inverted (:351). Amounts: capacity plus an equal share of the rest (1143/26:14-15; 1242/1:383) |
+| **None** on the leaf kickoff's output into the leaf transaction (`payout.c`:177; `exit.md`:283; D2-13R; owner Q1) | Output into the leaf transaction | **Departs** (medium-high). The leaf transaction is not a state transaction (no decrementing nSequence, never replaced, 1242/1:599-600), so this output is a timeout-sig-tree output and 351 gives it a payout | Our choice (Q1), as #508 |
+| Channel payout (`payout.c`:171-172; `exit.md`:284) | Channel output | **His** (high) | 1242/1:419-442, :615 |
+| Spare payout (`payout.c`:174-175; `exit.md`:285) | Spare-liquidity output | **His, adapted to K = 1** (high): "split among clients" with one client pays it all to the one member | 1242/1:615; 1143/26:14 |
+| Spare's host path, 144 blocks after the leaf confirms (`exit.md`:285) | Spare-liquidity output | **His drawing** (1242/1:723, `or(L&CSV)`) | The protection he pairs with it, the poison (1242/1:236-237), does not exist here; harmless only because nothing is ever sold from a K = 1 spare (02 C-1, RL-C8) [I] |
+
+**Adaptations that do not change where payouts sit.**
+- **No timed layer at all** (decision 9). He makes leaves state transactions (1242/1:599). This is the real departure, and it is recorded (`03-timed-levels.md` TLV-1).
+- **K = 1**, against "If there is only one client, such a construction is pointless" (1242/1:452) (`02-liquidity-sales.md`:93).
+- **nSequence 1 on fixed nodes and payouts**, where his non-state transactions "do not have a relative timelock" (1242/1:973). The pin defence (owner decision 3, `safety-rule.md` C8); it changes timing, not placement.
+- **The fee at R pre-paid inside the tree, plus a P2A on every node.** This matches 1143/13:7-11 (non-zero, endogenous, host-paid). 1143/13:15-25's warning against P2A applies to **state** transactions, and there are none here [I].
+
+**Is #215 option (a) consistent with him, given that his leaf is a state transaction and ours is not?** **Yes, for today's tree.** Confidence: medium-high.
+- **Why :692 does not apply.** The rule that removes the payout is tied to the child being a state transaction: the kickoff output "***MUST*** be consumed by the latest state transaction for that output, and the state transactions would have the timeout branch anyway" (1242/1:692). Our leaf transaction is the only version there will ever be.
+- **What the payout competes with.** At E it competes only with that fixed child, which is exactly what every other payout in a timeout-sig-tree does (1242/1:351).
+- **What the reviews got wrong.** #215's own reasoning (revkicka M2 and revkickb M2 on irrevocability) holds, but it only matters once something under the output can change.
+- **Today's freeze is our own.** The coinless freeze that #215 fixes (verifyscope M2) arises only because Gazpacho, unlike his timeout-sig-tree, left this one output without its payout.
+- **Option (d) does the same.** Dropping the leaf kickoff (#215 4(d)) would also match him: the arity-1 kickoff exists to host a state leaf (1143/16:23-26), and an arity-1 fixed node adds nothing.
+
+**Consequences for the records.**
+- **#215.** Its `[DEVIATION]` tag on (a) should become "restores the designer's timeout-sig-tree rule (1242/1:351, :971) for a fixed leaf; a deviation only if the leaf ever becomes a state transaction (1242/1:692)". See `D-inversiondeep-3`.
+- **PR #220.** D-d2record-3 should change in the same way (`D-inversiondeep-2`). These are text changes, for those PRs, not made here.
+
+---
+
+## 5. The real 1.0 (`docs/full-scope` 02 sales with K > 1, 03 one timed layer at the leaf, 04 rotation)
+
+### 5.1 Where payouts must sit to follow him
+
+| Output in the real 1.0 | Follows him if | Today's docs [V] | Status |
+|---|---|---|---|
+| Funding | Distribution transaction | `exit.md`:281 | ✓ |
+| Outputs of fixed levels above the leaf (all of them, 03 TLV-1) | A payout at every output | `exit.md`:282 | ✓ (1242/1:971 with :351) |
+| 02 (fixed K > 1 leaf, chained sales): the leaf kickoff's output | A payout (it is a timeout-sig-tree output while the leaf is fixed) | 02:112, C-16 (a) | ✓ as written; the "deviation" framing should go (6) |
+| 02: channel outputs, stock S_k, every new channel and change stock of a step | A payout on each, signed in the step's round | 02:108-109 | ✓ (1242/1:802, :826) |
+| 02: no poison on chain steps | No poison where nothing is replaced | 02 C-2 | ✓ (poison is for replaced DW states only, 1242/1:828) |
+| 03 (timed leaf): every output of every version, and every step under it | A payout on each, signed with that version or step | 03:71 | ✓ (1143/26:11; 1242/1:802) |
+| 03: outputs of a replaced version | Poison, one per output | 03:72, TLV-3 | ✓ (1242/1:828) |
+| **03: the leaf kickoff's output (now a real kickoff)** | **No payout** in his construction | **Not mentioned in 03** | **Gap**: 02's C-16 payout, signed at creation, would carry over silently (5.3, 5.4) |
+| 04: release R_m on the output into m's leaf kickoff, lock time 0 | His cooperative-exit signature (1242/1:396-398) | 04:51 | ✓ |
+
+### 5.2 How the leaf state's payouts are replaced when the state advances
+
+In his construction a payout is **never** replaced or revoked. What is replaced is the **state transaction** it hangs off:
+1. **A new version brings new payouts.** It is a new state transaction, with lower nSequence (1242/1:87, :98), new outputs, and new payouts signed in the same round (1242/1:802, :826).
+2. **The old version's payouts stay valid, but only if the old version confirms.** The old version loses the race to the newer one by nSequence (1242/1:98, :662).
+3. **If an old version confirms anyway, the poison fires at once.** It pays the members before E, while the old payouts wait for E (1242/1:236-240, :828).
+
+From E both the old version's payouts and its poisons pay only members, never the host [I]. So the member's protection follows the newest state **only because payouts sit below the replaceable transaction**.
+
+**Why a payout fixed at creation on a kickoff output cannot be replaced** (revkicka M2, revkickb M2; agreed):
+- **Nothing outranks it.** Its input is the kickoff output. The only other spends of that output are the state versions, which wait their nSequence after the kickoff confirms and carry no priority over a transaction that is valid from E.
+- **Re-signing does not help.** A second signed payout is a second valid spend; it does not revoke the first.
+- **Nothing poisons it.** A poison spends a replaced state's outputs, not the kickoff's.
+
+So a creation-time payout on a real kickoff output pays the **creation** split at E, whatever the newest version says. That is why the designer has none there (1242/1:692), and why he calls the inversion protection fixed (1242/2:244-249, :717) [I from these].
+
+### 5.3 The coinless frontier at the kickoff above a timed leaf
+
+**Case.** The host publishes the path down to the leaf kickoff (now a real kickoff) and stops, and the newest version is stuck: a fee spike, a coinless member, the version's pre-paid fee at R.
+
+**What the designer relies on:**
+- **The poison threat.** "once it sees the Decker-Wattenhofer kickoff transaction, the LSP has a strong incentive to ensure that the latest, unpoisoned state is confirmed" (1242/1:240).
+- **Fees that rise with each version** (1143/13:13).
+- **Pressure from above.** The inversion forces publication before the end (1242/1:703).
+- **A coin for large balances.** Clients holding more than their coverage keep one (1242/1:263-266; 1242/2:327-341).
+
+**What that leaves for a coinless member in Gazpacho:**
+- **In version 0 the threat is empty.** There is no older version to publish, so the poison cannot be used.
+- **In a spike a member cannot use the threat anyway.** It cannot publish an older version either (same fee problem as the newest).
+- **What protects the money: no host-alone path.** 02 C-1 and 03:84 leave no host-alone path below the kickoff. Nothing below it pays the host without the members, so the outcome is a **delay, not a loss**: the funds wait until fees fall to the version's pre-paid rate, and then the newest version and its payouts follow [I].
+- **The delay can be very long.** At R = 0.1 sat/vB a coinless member waits until blocks clear down to about the minimum relay rate (`EXIT-FEES.md`:13), and the member's own outputs do not exist until the version confirms. This is the same freeze #215 fixes for today's tree.
+
+### 5.4 The right fix there
+
+**Options.**
+- **(a) A floor payout.** Keep a payout at E on the kickoff output above the timed leaf (02's C-16 payout, signed at creation, carried into 03), as a **floor**. It is safe without revocation on one condition, **the coverage invariant**: no member is credited, in any version or step, above what that payout pays it, unless the member holds its own reserve coin.
+  - **Why the invariant is enough.** With it, the payout's irrevocability cannot hurt anyone. It pays every member at least what the member can be owed without a coin, and the host loses its sides, which is the designer's intended pressure (1242/1:386).
+  - **The invariant already exists.** 02 6.3 computes coverage as the minimum over every frontier, the leaf kickoff's payout included (02:226-237). 02 C-5 refuses credit above coverage without a reserve coin (02:317). Both are the designer's limited and unlimited deposit insurance (1242/1:244-266; 1242/2:315-341).
+  - **revkick M2's failing scenario** (A buys 50,000 and is paid only its creation share) is exactly a credit above coverage, which C-5 already refuses.
+- **(b) The designer's placement: no payout on that output.** Coverage must then count the frontier as 0 for a coinless member: a version that cannot confirm pays nothing by E. That is 02's own C-16 (b), under which every credit needs a reserve coin, so no coinless member could be sold anything.
+- **(c) Fee-laddered versions.** Sign each version at several fee rates, all with the same nSequence (1143/13:13; the multi-version idea of 1143/21:21). This bounds the freeze only up to the top rate, multiplies the signing, and spends the host's stock on fees. Like #215 (c), it is a mitigation, not a fix.
+
+**Recommendation: (a), recorded as a deviation from 1242/1:692 (`D-inversiondeep-4`).** It holds only together with three rules:
+1. **Coverage counts the kickoff payout's frontier in every version.** A version that re-splits the stock may raise a member's capacity above that frontier's amount only with the member's reserve coin (C-5). This caps how much 03's re-split can raise a coinless member's protected credit: up to its equal creation share of the leaf's stock. That is the designer's own limit for a coinless client (1242/1:260, "`B` only gets 20 units").
+2. **The host's deadline includes the current delay.** `host_force_by` must leave room for the newest version's nSequence plus margin, as 1143/21:7-9 requires ("close "early" … approaching the current Decker-Wattenhofer delay"). Otherwise an honest but late host loses its sides to the floor payout at E. That is its risk, not the member's.
+3. **The poison is unchanged** (03 TLV-3). It covers old versions before E; the floor covers stalls at E.
+
+This rests on the [I] marks of 5.2 and 5.3, and is for the owner to confirm with 03.
+
+### 5.5 What must change in 02 and 03
+
+- **02 C-16 (02:328).**
+  - Keep (a). Re-ground it: for a fixed K > 1 leaf (02 has no timed layer), the leaf kickoff's output is a timeout-sig-tree output, so the payout is the designer's rule (1242/1:351, :971), not a departure from Q1's reading of him.
+  - State that it stays safe under later sales **only** because of 6.3's coverage and C-5. Re-signing never revokes it (revkick M2), and none is needed.
+  - Add to C-16's revisit trigger: "when 03 makes the leaf a state transaction, see 03's leaf-kickoff row".
+- **02 6.3 (02:221-247).** No change in substance. Its table already counts the leaf kickoff's frontier. Add one line: the frontiers are fixed at creation and never move with a sale (1242/2:244-249).
+- **03 section 4 (03:66-74).** Add a row for **the leaf kickoff's output above the timed leaf**:
+  - its payout at E is 02's C-16 payout, signed at creation and never re-signed;
+  - it pays the creation split;
+  - it is a **floor**, a deviation from 1242/1:692, with `D-inversiondeep-4`'s three rules.
+- **03 section 4, coverage.** Coverage must be computed over every frontier of every live version, the leaf kickoff's floor included.
+- **03 TLV-2 / TL-8.** The host's deadline must include the current version's nSequence (1143/21:7-9).
+- **03 status paragraph (03:5).** "Every level above it stays fixed, as the designer allows" is right. Add that those fixed levels keep their payouts at every output (1242/1:971 with :351). Only the leaf kickoff changes nature.
+
+---
+
+## 6. What to change now, so that nothing built today blocks the real design
+
+**Code: nothing now.**
+- `core/tree/payout.c` already puts payouts where 4 says the designer would on a timeout-sig-tree, except the leaf kickoff's output (`payout.c`:177), which is #215's decision.
+- When #215 is built, decide "payout or not" on an output by **what spends it**: a fixed transaction (payout) or a replaceable state version (no payout, or 5.4's floor). Do not decide it by position ("the leaf kickoff's output"). The output kind `GZ_OUT_STATE` (`core/tree/include/gazpacho/tree.h`:171) names the output into the leaf transaction, which today is not a state transaction. When 03 lands, that kind will cover a true state input, and the rule should then be stated in terms of 5.4 [I].
+
+**Docs, for the PRs that own them (not edited here):**
+- **`DESIGN-2-BUILD.md`:50** ("At every output of the tree", 1242/1:351): add "for the fixed (timeout-sig-tree) levels and the funding (1242/1:971); not on Decker-Wattenhofer kickoff outputs (1242/1:692)".
+- **PR #220, `DESIGN-2-BUILD.md` 2.4a (lines 224-227 at `c00fdcb7`) and D-d2record-3 (line 260).** Payouts on outputs into fixed nodes are the designer's timeout-sig-tree rule. The departure is the absence of timed levels (decision 9). Change D-d2record-3 from `[DEVIATION]` to a match, or to `[UNCLEAR]` until the owner reads this note. This is qr220 round 2's dependency list, items 1 to 6.
+- **PR #215, `KICKOFF-PAYOUT.md` 2 and 9 (at `e7243879`).** For today's fixed leaf, option (a) restores 351's rule. Its departure is from Q1 and #508, not from the designer. Its M2 paragraph (line 140) stands for real kickoffs, with 5.4's coverage invariant as the condition under which a floor payout stays safe.
+- **psconform, section 2 row "Inversion shape".** Scope it: "a payout at each output of the fixed (timeout-sig-tree) levels and the funding (1242/1:351, :971); none on Decker-Wattenhofer kickoff outputs (1242/1:692)".
+- **`02-liquidity-sales.md` and `03-timed-levels.md`:** as in 5.5.
+
+**Nothing built today blocks the real design:**
+- The distribution, the fixed-level payouts, and the channel and spare payouts all keep their place when sales and a timed leaf arrive (5.1).
+- The only payout whose nature changes is the one #215 and C-16 add on the leaf kickoff's output. Under 5.4's rules it can stay.
+
+---
+
+## 7. Decisions, tagged
+
+- **D-inversiondeep-1** `[OPTIONS] Which definition of "kickoff" decides where payouts go — designer: a kickoff is the parent of a state transaction and begins a Decker-Wattenhofer close (1242/1:82, :602); Gazpacho and upstream call every fixed node a kickoff (DESIGN-2-BUILD 1.2) — options: (a) the designer's definition; (b) our label — choice: (a) for every placement question, since his placement rules (1143/26:11; 1242/1:692) are stated in his terms; our fixed nodes are timeout-sig-tree nodes (1242/1:971), where 1242/1:351 applies — revisit if the designer describes an inverted kickoff-only tree differently.`
+- **D-inversiondeep-2** `[UNCLEAR] Do today's tree payouts depart from the designer — designer: a payout at each output of a timeout-sig-tree (1242/1:351) and a root timeout-sig-tree above the timed part (1242/1:971); none on Decker-Wattenhofer kickoff outputs (1242/1:692; 1143/26:11) — reviews: revkicka/b M1 and qr220 M1 say every one departs; psconform says 351 applies everywhere — options: departure; match; match for fixed levels only — choice: a match for the funding and fixed levels, medium-high confidence; the real departure is having no timed levels (owner decision 9); D-d2record-3 and DESIGN-2-BUILD:50 to be reworded (6) — revisit if the designer comments, or when a timed layer is specified (03).`
+- **D-inversiondeep-3** `[OPTIONS] PR #215 option (a) against the designer — designer: a payout at each timeout-sig-tree output (1242/1:351); none on a kickoff output consumed by a state transaction (1242/1:692) — today: the leaf transaction is fixed (never replaced, nSequence 1), so the leaf kickoff's output is a timeout-sig-tree output — options: call (a) a deviation (draft 2 of #215); call it the designer's rule for a fixed leaf — choice: the designer's rule while the leaf is fixed; it departs from owner Q1 and #508 only; it becomes a deviation from 1242/1:692 if the leaf becomes a state transaction (D-inversiondeep-4) — revisit when 03 is specified.`
+- **D-inversiondeep-4** `[DEVIATION] A floor payout on the kickoff output above a timed leaf (real 1.0, 03) — designer: none on kickoff outputs (1242/1:692; 1143/26:11); his remedies for a stalled kickoff are the poison threat (1242/1:240), rising fees per state (1143/13:13) and a reserve coin above coverage (1242/2:315-341) — options: (a) keep 02's creation-time C-16 payout as a floor under the coverage invariant (no credit above any frontier's amount without the member's reserve coin, 02 6.3 and C-5), with host_force_by including the current nSequence (1143/21:7-9); (b) no payout there, that frontier counted 0, so every credit needs a reserve coin (02 C-16 (b)); (c) fee-laddered versions — choice: (a), for the owner to confirm with 03: version 0 has no older state to threaten with, a coinless member cannot use the threat in a spike, and (a) costs nothing in funding; irrevocability (revkick M2) does no harm under the invariant — revisit if 03 is not built, or if the coverage cap on re-splits proves too tight on signet.`
+- **D-inversiondeep-5** `[CRITICAL] (for the real 1.0; nothing in 1.0.0) A payout signed at creation is never revoked — designer: inversion protection is fixed at signing (1242/2:244-249, :717); his construction avoids the hazard by putting payouts only below replaceable states (1143/26:11; 1242/1:692, :802, :828) — options: (a) put payouts only below replaceable states; (b) keep payouts above replaceable states only under the coverage invariant; (c) "re-sign in every round" (rejected: a second signature does not revoke the first; revkicka M2, revkickb M2) — choice: (a) everywhere except D-inversiondeep-4's one floor, which takes (b); every member wallet MUST refuse credit above the least that any payout on its path pays it, unless it holds its own reserve coin (02 C-5, extended to every version in 03) — revisit never.`
+- **D-inversiondeep-6** `[UNCLEAR] The stock's host-alone CSV path under the inversion — designer: still drawn as or(L&CSV) after the inversion (1242/1:723, :815), protected by the poison valid before the CSV (1242/1:236-237); but "LSP-unilateral L outputs are split among clients" (1242/1:615) — ours: kept for K = 1 spares (exit.md:285), removed for K > 1 stocks and the timed leaf (02 C-1; 03:84) — options: keep everywhere; remove everywhere; as now — choice: as now; with K = 1 nothing is sold from the spare and its payout is to the one member — revisit if the owner keeps K = 1 spares above their minimum (04 RL-C8).`
+- **D-inversiondeep-7** `[UNCLEAR] Pre-inversion leftovers in 1242/1 — designer: the LSP reaps "via the L & CLTV branch" (1242/1:696, :868) after adopting the inversion (:615) — options: read as design 1 leftovers; read as a host path that coexists with the inversion — choice: leftovers, as DESIGN-2-BUILD D2B-17 already reads :868 (fail closed: no host-alone timeout anywhere) — revisit if the designer says otherwise.`
