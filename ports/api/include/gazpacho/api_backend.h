@@ -222,6 +222,11 @@ enum gz_api_call_id {
     GZ_API_C_CLOSE_DECLINE,        /* POST /factories/{id}/close/decline */
     GZ_API_C_CLOSE_PREVIEW,        /* POST /factories/{id}/close/preview (host) */
     GZ_API_C_CLOSE,                /* POST /factories/{id}/close (host): kind B, the preview's echo */
+    GZ_API_C_SCHEDULE,             /* GET /schedule: the dates and the acts the app will do by itself (16.2; UX-S5) */
+    GZ_API_C_SPEED_UP_PREVIEW,     /* POST /host/lobbies/{id}/speed-up/preview (15.7) */
+    GZ_API_C_SPEED_UP,             /* POST /host/lobbies/{id}/speed-up: kind B */
+    GZ_API_C_HOST_SETUP_GET,       /* GET /host/setup: speed_up_output (15.7) */
+    GZ_API_C_HOST_SETUP_PUT,       /* PUT /host/setup */
     GZ_API_C_COUNT
 };
 

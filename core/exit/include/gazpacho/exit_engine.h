@@ -80,6 +80,7 @@
 #define GZ_XE_ST_SENT      4
 #define GZ_XE_ST_CONFIRMED 5
 #define GZ_XE_ST_BURIED    6
+#define GZ_XE_ST_LAST      6   /* the highest state: a new state moves it (api_exit.h's list must grow; program/api_lobby.c asserts it, check_static.py checks it) */
 
 /* exit_started reasons (exit.md 6.1). */
 #define GZ_XE_WHY_USER         1
@@ -105,7 +106,7 @@
 #define GZ_XE_END_PENALTY_TAKEN    13
 #define GZ_XE_END_VOID_FUNDING     14
 #define GZ_XE_END_MIXED            15
-#define GZ_XE_END_MAX              15
+#define GZ_XE_END_MAX              15  /* the highest ended_how: a new one moves it (api_exit.h's list must grow; program/api_lobby.c asserts it, check_static.py checks it) */
 
 /* Step kinds (the bundle's B4 kinds, exit_step field 10): the tree's, and
  * design 2's payout (with the shared outpoint it spends) and distribution. */

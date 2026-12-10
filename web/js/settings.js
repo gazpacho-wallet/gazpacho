@@ -134,11 +134,53 @@
     addr, msg, ui.actions(btn, again));
   }
 
+  /* 15.7: the host's speed-up output for fundings. Moves no coin, so no fresh sign-in. */
+  var SPEED_UP = {
+    auto: "When the funding's rate is low (up to 1 sat/vB): keep change that can speed it up (recommended)",
+    always: "Always keep change that can speed it up", never: "Never: the funding cannot be sped up if it gets stuck"
+  };
+  function hostingBox(setup) {
+    var msg = h("div", { id: "setup-msg" }), sel;
+    if (setup === null) {
+      return h("section", { class: "card", id: "hosting-setup" }, h("h2", {}, "Hosting: speeding up a stuck funding"),
+        h("p", { class: "mute" }, "This build sets it with the program's option --speed-up-output, not on this page."));
+    }
+    sel = h("select", { id: "speed-up-output" });
+    Object.keys(SPEED_UP).forEach(function (k) { sel.appendChild(h("option", { value: k, selected: setup.speed_up_output === k ? "" : null }, SPEED_UP[k])); });
+    var save = ui.button("Save", function () {
+      ui.run(save, msg, function () {
+        return api.call("PUT", "/host/setup", { based_on_version: setup.version, speed_up_output: sel.value }).then(function () {
+          ui.toast("Saved. It applies to the next funding.");
+          gz.app.redraw();
+        });
+      });
+    });
+    return h("section", { class: "card", id: "hosting-setup" }, h("h2", {}, "Hosting: speeding up a stuck funding"),
+      h("p", {}, "A funding that gets stuck can be sped up only through change it pays back to this wallet. Without it, a stuck funding waits for its deadline, and then the lobby ends and the members are released. The coins stay yours."),
+      h("div", { class: "field" }, h("label", { for: "speed-up-output" }, "Keep change to speed up a funding"), sel), msg, ui.actions(save));
+  }
+
+  /* Owner decision Q11 (row 236): notifications. The program's own desktop
+     notifications are its part; this page's fallback works only while it is
+     open in a tab. The text is always the same and names nothing (UX-S7). */
+  function notifyBox() {
+    var N = window.Notification, msg = h("div", { id: "notify-msg" }), state = N ? N.permission : "unavailable";
+    var ask = ui.button("Tell me when Gazpacho needs me", function () {
+      if (!N) return;
+      Promise.resolve(N.requestPermission()).then(function () { gz.app.redraw(); });
+    });
+    return h("section", { class: "card", id: "notify" }, h("h2", {}, "Notifications"),
+      h("p", {}, "When something needs you, this page can show a notification while it is open in a tab, even in the background. It says only \"" + gz.app.NOTE_TEXT + "\": no amount, address, factory or host, because it can show on a locked screen."),
+      h("p", { id: "notify-state" }, state === "granted" ? "On for this browser." : state === "denied" ? "Blocked in this browser's settings." : state === "unavailable" ? "This browser cannot show notifications." : "Off."),
+      state === "default" ? ui.actions(ask) : null, msg);
+  }
+
   gz.screens.settings = {
     title: "Settings", nav: "settings", topics: ["status", "chain", "settings", "wallet"],
     render: function () {
       return Promise.all([api.get("/backup"), api.get("/wallet"), api.get("/settings/connections"),
-        api.get("/signing").catch(function () { return null; })]).then(function (r) {
+        api.get("/signing").catch(function () { return null; }),
+        api.get("/host/setup").catch(function (e) { if (e.code === "not_in_this_release") return null; throw e; })]).then(function (r) {
         var b = r[0].words || {}, s = gz.app.status || {}, wt = s.watching || {};
         return h("div", {},
           h("h1", {}, "Settings"),
@@ -150,7 +192,9 @@
             h("p", {}, h("b", {}, "Who watches: "), W.known(W.watching, wt.state) + "."),
             h("p", { class: "small mute" }, "Watching runs only while the app runs, unlocked. In this build nothing of yours is inside a factory, so there is nothing to take out.")),
           signingBox(r[3]),
+          notifyBox(),
           chainBox(r[2]),
+          hostingBox(r[4]),
           lockBox(s),
           s.interface && s.interface.peer_check === "unavailable" ? ui.notice("warn", "Other accounts on this computer can reach Gazpacho's page;", "your password is what keeps them out.") : null,
           h("p", {}, h("a", { href: "#/about" }, "About Gazpacho")));
@@ -186,22 +230,46 @@
   /* ---- activity ---- */
   var show = "all";
 
+  /* An entry's own words for its params (19; Slice 1.5 kinds, UX-S1). */
+  var STARTED = { host: "You started it.", you: "You started it.", automatic: "It started by itself at the factory's timeout." };
+  var ENDED = { host_timeout_recovered: "The factory's coins are back in this wallet.", tree_path_done: "Your branch is on chain." };
+  /* Reported while locked and not yet found on chain (UX-D3 (a), owner Q10):
+     only the mark is shown; its params and saved copy are not facts yet. */
+  function unchecked(a) {
+    return a.written_while_locked === true && typeof a.chain_checked_at !== "number";
+  }
+  /* its headline while unchecked: what was reported, not what happened (UX plan: "Reported while locked: ...") */
+  function reported(label) {
+    return "Reported while locked: " + label.charAt(0).toLowerCase() + label.slice(1);
+  }
   function entry(a) {
-    var p = a.params || {}, more = [];
+    var p = unchecked(a) ? {} : a.params || {}, more = [];
     if (Array.isArray(p.failures)) more.push(W.failuresText(p.failures));
     if (p.nothing_signed === true) more.push("Nothing was signed. Nothing moved.");
-    return h("li", { "data-kind": a.kind },
-      h("span", { class: "t" }, u.dateTime(a.at) + " · "), h("b", {}, W.known(W.activityKinds, a.kind)),
+    if (p.started_by && W.lookup(STARTED, p.started_by)) more.push(STARTED[p.started_by]);
+    if (typeof p.amount_sat === "number" && a.kind === "host_recovery_swept") more.push(u.sats(p.amount_sat) + " back in this wallet.");
+    if (p.ended_how && W.lookup(ENDED, p.ended_how)) more.push(ENDED[p.ended_how]);
+    return h("li", { "data-kind": a.kind, "data-who": a.who_decided },
+      h("span", { class: "t" }, u.dateTime(a.at) + " · "), h("b", {}, unchecked(a) ? reported(W.known(W.activityKinds, a.kind)) : W.known(W.activityKinds, a.kind)),
       h("span", { class: "mute" }, " · decided by " + W.known(W.who, a.who_decided) + (a.rule && a.rule.code ? ", under " + W.known(W.rules, a.rule.code) : "")),
+      a.written_while_locked === true ? h("div", { class: "cond-warn", "data-mark": "locked" }, typeof a.chain_checked_at === "number"
+        ? "Reported while locked · checked on chain " + u.day(a.chain_checked_at, true) + "."
+        : "Reported while locked, not yet checked on chain. Not shown as fact until Gazpacho finds the transaction.") : null,
       more.length ? h("div", {}, more.join(" ")) : null,
-      a.has_saved_copy === true ? h("div", {}, h("a", { href: "#/activity/" + a.id }, "The saved copy")) : null);
+      a.has_saved_copy === true && !unchecked(a) ? h("div", {}, h("a", { href: "#/activity/" + a.id }, "The saved copy")) : null);
   }
 
+  /* The saved copy of a spend: the ledger's shape (#186: txid, amount_sat, ...)
+     or the UX plan's (UX-S4: txids, in_sat, out_sat, ...). */
   function spendList(s) {
-    var rows = [["Transaction", s.txid], ["Amount", u.sats(s.amount_sat)], ["Fee", u.sats(s.fee_sat)],
-      ["Fee rate", s.feerate_sat_per_kvb == null ? null : String(s.feerate_sat_per_kvb / 1000) + " sat/vB"],
-      ["Replaces", s.replaces_txid], ["To", s.destination === "own_wallet" ? "your own wallet" : "the factory"]];
-    return h("ul", {}, rows.filter(function (r) { return r[1] != null; }).map(function (r) { return h("li", {}, r[0] + ": " + r[1]); }));
+    var rate = s.fee_rate_sat_per_kvb != null ? s.fee_rate_sat_per_kvb : s.feerate_sat_per_kvb;
+    var rows = [["Transaction", s.txid || (Array.isArray(s.txids) ? s.txids.join(", ") : null)],
+      ["In", s.in_sat == null ? null : u.sats(s.in_sat)], ["Out", s.out_sat == null ? null : u.sats(s.out_sat)],
+      ["Amount", s.amount_sat == null ? null : u.sats(s.amount_sat)], ["Fee", s.fee_sat == null ? null : u.sats(s.fee_sat)],
+      ["Fee rate", rate == null ? null : String(rate / 1000) + " sat/vB"], ["Replaces", s.replaces_txid],
+      ["To", s.destination_index != null ? "this wallet, address index " + u.number(s.destination_index)
+        : s.destination == null ? null : s.destination === "own_wallet" ? "your own wallet" : "the factory"]];
+    return h("ul", { id: "saved-spend" }, rows.filter(function (r) { return r[1] != null; }).map(function (r) { return h("li", {}, r[0] + ": " + r[1]); }));
   }
 
   gz.screens.activity = {
@@ -215,12 +283,13 @@
         (page.items || []).forEach(function (a) {
           /* the server filters by `show`; kept here too, for a backend that does not */
           if (show === "refusals" && a.kind !== "refused") return;
-          if (show === "by_app" && a.who_decided !== "the_app") return;
+          if (show === "by_app" && W.byItself.indexOf(a.who_decided) < 0) return;   /* the app, the watcher, a tower (UX-S3) */
           ul.appendChild(entry(a));
         });
         return h("div", {}, h("h1", {}, "Activity"),
           h("p", { class: "lead" }, "What happened, newest first: what you did, and everything the app did by itself, with who decided and the rule that allowed it."),
-          tabs, ul.firstChild ? ul : h("p", { class: "mute" }, "Nothing here yet."));
+          tabs, ul.firstChild ? ul : h("p", { class: "mute" }, show === "all"
+            ? "Nothing has happened yet. Everything you do, and everything the app does by itself, appears here." : "Nothing here yet."));
       });
     }
   };
@@ -235,9 +304,10 @@
         }
         return h("div", {},
           h("p", { class: "crumb" }, h("a", { href: "#/activity" }, "Activity")),
-          h("h1", {}, W.known(W.activityKinds, a.kind)),
+          h("h1", {}, unchecked(a) ? reported(W.known(W.activityKinds, a.kind)) : W.known(W.activityKinds, a.kind)),
           h("ul", { class: "log" }, entry(a)),
-          sc ? h("div", {},
+          sc && unchecked(a) ? h("p", { class: "mute", id: "saved-unchecked" }, "Its saved copy is shown once Gazpacho finds the transaction on chain.")
+          : sc ? h("div", {},
             ui.notice("", "A saved copy.", "Stored on " + u.dateTime(sc.saved_at) + ", when this happened. It never changes, whatever the lobby or your conditions are today."),
             sc.terms ? ui.terms(sc.terms, "The terms, as they were") : null,
             sc.fit ? h("div", {}, h("h2", {}, "The fit check, as it was"), ui.fitTable(sc.fit)) : null,
