@@ -123,6 +123,7 @@ LIFETIME, WINDDOWN = 144, 36  # T1: E = the tip at the begin + 180
 LOBBY_PORTS = (20000, 29999)
 EPHEMERAL_RANGE = "/proc/sys/net/ipv4/ip_local_port_range"
 BURIAL = 3                    # B
+RETRY_CAP_S = 300             # the program's chain backoff cap after a failure (ports/chain, retry_max_ms)
 DEADLINE_BLOCKS = 36          # the members' funding deadline after their ack
 S6_LIFETIME, S6_WINDDOWN = 72, 40   # S6 run B (plan 2.6): E = begin + 112
 S6_HOLD = 45                  # S6: the funding held 45 blocks after the last ack, past the deadline (ack + 36);
@@ -1135,6 +1136,17 @@ def form(ctx, n, fund_sat, host_extra=(), live=True, life=(LIFETIME, WINDDOWN)):
         procs = [h] + list(ms.values())
         ok = chain.wait_until(lambda: all(slice1.live(p, t) for p in procs), "the funding buried",
                               timeout=ctx.slow(120, 4 * 3600), step=2)
+        if not ok and ctx.chain.name == "regtest" and any(slice1.live(p, t) for p in procs):
+            # Buried for some parties: the rest wait without new blocks (more would run the factory towards
+            # its end). A program that met a failure asks the servers again after at most 300 s (its
+            # backoff cap), and it does not lower the backoff until a whole pass succeeds.
+            behind = [k for k, p in [("host", h)] + list(ms.items()) if not slice1.live(p, t)]
+            rec.log("driver", "buried for some parties; %s not yet Live: waiting up to %d s without new blocks"
+                    % (", ".join(behind), RETRY_CAP_S + 30), chain.tip())
+            end = time.time() + RETRY_CAP_S + 30
+            while time.time() < end and not ok:
+                time.sleep(2)
+                ok = all(slice1.live(p, t) for p in procs)
         if not rec.check(ok, "buried: the host and every member Live, each by its own chain view"):
             raise RuntimeError("not Live")
         rec.check(not any(slice1.has(p, r"fund-report scope=%s kind=[234]" % t.tag) for p in procs),
