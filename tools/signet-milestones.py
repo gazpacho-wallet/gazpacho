@@ -220,6 +220,11 @@ class Record:
         for h in list(self.hooks):
             h(step)
 
+    def point(self, name):
+        """A moment the dry run may stop the driver at, recorded nowhere (as a crash there would be)."""
+        for h in list(self.hooks):
+            h(name)
+
     def __getitem__(self, k):
         return self.state["values"][k]
 
@@ -296,6 +301,11 @@ class Abstain(Exception):
 
 class NetworkDown(RuntimeError):
     """No source answered for the backend's patience: the run stops; the same command resumes it."""
+
+
+class FundDoubt(RuntimeError):
+    """A funding command that may have paid without the driver knowing it did: the run stops, and is
+    never paid again by this driver (runbook 5: check the paying wallet)."""
 
 
 class TestRestart(Exception):
@@ -433,6 +443,7 @@ class Backend:
     name = "?"
     servers = ()
     node = None
+    out = ""
     patience_s = 600
     backoff_s = (5, 10, 20, 40, 60)
     pause_s = 1                      # between two reads of something awaited (signet: --poll-s)
@@ -662,9 +673,41 @@ class Backend:
     def coin_path(self, address, script):
         return "/address/%s/utxo" % address
 
+    fund_cmd, change, fund_timeout_s = "", None, 600
+
+    def fund_fields(self):
+        return {}
+
+    def run_fund_cmd(self, address, sat):
+        """--fund-cmd, run once (the caller recorded the request first): the txid it printed, or None.
+        Anything that leaves it unknown whether it paid (a non-zero exit, no end within --fund-timeout-s,
+        a command that cannot be started) is FundDoubt."""
+        if "{change}" in self.fund_cmd and self.change is None:
+            raise RuntimeError("--fund-cmd names {change}: give --change-index (FUNDS.md: the next unused one)")
+        fields = dict(self.fund_fields(), address=address, sat=str(sat), change=str(self.change), out=self.out)
+        argv = []
+        for a in shlex.split(self.fund_cmd):
+            for k, v in fields.items():
+                a = a.replace("{%s}" % k, v)
+            argv.append(a)
+        try:
+            r = subprocess.run(argv, capture_output=True, text=True, timeout=self.fund_timeout_s)
+        except subprocess.TimeoutExpired:
+            raise FundDoubt("the funding command did not end within %d s; it was stopped, and may have paid"
+                            % self.fund_timeout_s)
+        except OSError as e:
+            raise FundDoubt("the funding command could not be run (%s)" % e.strerror)
+        txids = re.findall(r"\b[0-9a-f]{64}\b", r.stdout)
+        self.rec.log("driver", "funding command exit %d, txid %s" % (r.returncode, txids[-1] if txids else "none"))
+        if r.returncode != 0:
+            raise FundDoubt("the funding command failed (exit %d%s); it may have paid" % (
+                r.returncode, ", it printed txid %s" % txids[-1] if txids else ""))
+        return txids[-1] if txids else None
+
     def wait_coin(self, address, script, sat):
         """The coin of `sat` paying address, confirmed: the same outpoint on every source that answers.
-        (txid, vout, script, the sources that showed it)."""
+        (txid, vout, script, the sources that showed it, how many such coins the address holds: more than one
+        is a payment made twice)."""
         if self.node is not None and script:
             self.node.know_script(script)
         path = self.coin_path(address, script)
@@ -684,7 +727,7 @@ class Backend:
                 raw = self.raw(txid)
                 if raw:
                     tx = parse_tx(bytes.fromhex(raw))
-                    return txid, vout, tx["outputs"][vout]["script"], sorted(seen)
+                    return txid, vout, tx["outputs"][vout]["script"], sorted(seen), max(len(v) for v in seen.values())
             time.sleep(self.pause_s)
 
     def ledger_servers(self):
@@ -781,7 +824,13 @@ class RegtestBackend(Backend):
             time.sleep(step)
         return cond()
 
+    def fund_fields(self):
+        n = self.nodes[0]
+        return {"rpc": "127.0.0.1:%d" % n.rpc_port, "cookie": os.path.join(n.dir, "regtest", ".cookie")}
+
     def request_coin(self, address, sat):
+        if self.fund_cmd:            # the dry run's stand-in for the paying wallet (its faults)
+            return self.run_fund_cmd(address, sat)
         txid = self.node_rpc("sendtoaddress", address=address, amount="%.8f" % (sat / 1e8), fee_rate=0.1, wallet="miner")
         self.net.mine(1)     # the coin's own block, even in a test outage (it was paid before the outage)
         return txid
@@ -875,18 +924,7 @@ class SignetBackend(Backend):
         self.rec.log("driver", "FUND REQUEST: pay %d sat at 0.1 sat/vB to %s (written to FUND-REQUEST.txt)" % (sat, address))
         if not self.fund_cmd:
             return None
-        if "{change}" in self.fund_cmd and self.change is None:
-            raise RuntimeError("--fund-cmd names {change}: give --change-index (FUNDS.md: the next unused one)")
-        argv = [a.replace("{address}", address).replace("{sat}", str(sat)).replace("{change}", str(self.change))
-                for a in shlex.split(self.fund_cmd)]
-        r = subprocess.run(argv, capture_output=True, text=True, timeout=600)
-        txids = re.findall(r"\b[0-9a-f]{64}\b", r.stdout)
-        self.rec.log("driver", "funding command exit %d, txid %s" % (r.returncode, txids[-1] if txids else "none"))
-        if r.returncode != 0:
-            # Not paid again by a resume: the operator checks the paying wallet first (runbook 5).
-            raise RuntimeError("the funding command failed (exit %d): check the paying wallet before anything "
-                               "else; a resume waits for the coin and never pays again" % r.returncode)
-        return txids[-1] if txids else None
+        return self.run_fund_cmd(address, sat)
 
     def script_of(self, address):
         return None
@@ -1014,14 +1052,31 @@ def start_lobby(ctx, n, fund_sat, host_extra=(), member_extra=None, life=(LIFETI
         rec.finish("address", host_address=addr)
         rec.log("driver", "host wallet made; its first receive address is %s" % addr)
     if not rec.done("paid"):
-        if rec.done("fund-requested"):
-            rec.log("driver", "the coin was asked for before this driver started (%s): waiting for it, not paying "
-                    "again" % (rec.get("fund_txid") or "no txid printed"))
+        if not rec.done("fund-requested"):
+            # Write-ahead: the request is on disk before anything can pay. From here no driver on this
+            # --out runs the funding command again, whatever happens next.
+            rec.finish("fund-requested", fund_requests=rec.get("fund_requests", 0) + 1,
+                       fund_request={"address": addr, "sat": fund_sat, "at": utc_now().strftime("%Y-%m-%dT%H:%M:%SZ")})
+            try:
+                txid = chain.request_coin(addr, fund_sat)
+            except FundDoubt as e:
+                rec.finish("fund-doubt", fund_doubt=str(e))
+                raise FundDoubt(fund_doubt_text(rec, str(e)))
+            rec.point("fund-cmd-returned")
+            rec.finish("fund-sent", fund_txid=txid)
+        elif not rec.done("fund-sent") and not ctx.args.funding_checked:
+            why = rec.get("fund_doubt") or "the driver stopped while the funding command ran (its end is not recorded)"
+            raise FundDoubt(fund_doubt_text(rec, why))
         else:
-            txid = chain.request_coin(addr, fund_sat)
-            rec.finish("fund-requested", fund_txid=txid, fund_requests=rec.get("fund_requests", 0) + 1)
+            rec.log("driver", "the coin was asked for before this driver started (%s): waiting for it, never paying "
+                    "again" % (rec.get("fund_txid") or rec.get("fund_doubt") or "no txid printed"))
         coin = chain.wait_coin(addr, chain.script_of(addr), fund_sat)
-        rec.finish("paid", coin="%s:%d" % coin[:2], coin_sat=fund_sat, coin_script=coin[2], coin_sources=coin[3])
+        if coin[4] != 1:
+            rec.finish("fund-doubt", fund_doubt="%d coins of %d sat at the host's address" % (coin[4], fund_sat))
+            raise FundDoubt(fund_doubt_text(rec, "%d coins of %d sat at the host's address %s: paid more than once"
+                                            % (coin[4], fund_sat, addr)))
+        rec.finish("paid", coin="%s:%d" % coin[:2], coin_sat=fund_sat, coin_script=coin[2], coin_sources=coin[3],
+                   coins_at_address=coin[4])
         rec.log("driver", "the host's coin %s:%d, %d sat, confirmed (seen by %s)" % (
             coin[0], coin[1], fund_sat, ", ".join(coin[3])), chain.tip())
     # From here the lobby has live parties: an interruption is handled as the runbook says (section 6).
@@ -2394,6 +2449,19 @@ class Ctx:
         return regtest_s if self.chain.name == "regtest" else signet_s
 
 
+def resumed_run(out):
+    return bool(out) and os.path.exists(os.path.join(out, "state.json"))
+
+
+def fund_doubt_text(rec, why):
+    r = rec.get("fund_request") or {}
+    return ("STOP: check the paying wallet (FUNDS.md) before anything else. %s. The request: %s sat to %s, at %s "
+            "(--out %s). This driver never runs the funding command again for this run. If the wallet paid it once, "
+            "resume with the same command and --funding-checked: the driver then waits for that coin. If it did not "
+            "pay, start a new --out. If it paid more than once, recover the host wallet's coins (runbook 7)."
+            % (why[:1].upper() + why[1:], r.get("sat"), r.get("address"), r.get("at"), rec.out))
+
+
 def hooks(rec, chain, outages, restart_after):
     """The dry run's faults, each fired once, when its step is recorded."""
     fired = set(rec.state["values"].get("test_outages_fired", []))
@@ -2428,7 +2496,15 @@ def main():
     ap.add_argument("--out", help="this run's folder (resumed if it holds a state.json)")
     ap.add_argument("--bitcoin-bin", default=os.environ.get("GZ_BITCOIN_BIN", ""))
     ap.add_argument("--kickoff", choices=("alone", "package"), default="alone", help="s1: how the root kickoff is sent")
-    ap.add_argument("--fund-cmd", default="", help="signet: the approved command that pays {address} {sat}")
+    ap.add_argument("--fund-cmd", default="", help="signet: the approved command that pays {address} {sat} (run "
+                    "once per run, ever: the request is recorded before it runs); regtest: the dry run's stand-in")
+    ap.add_argument("--fund-timeout-s", type=int, default=600,
+                    help="the funding command's time; past it, it is stopped and the run stops in doubt")
+    ap.add_argument("--funding-checked", action="store_true",
+                    help="resume after a funding doubt: the operator checked the paying wallet and it paid once; "
+                         "the driver waits for that coin (it never runs the funding command again)")
+    ap.add_argument("--test-resume-checked", action="store_true",
+                    help="regtest: after a funding doubt, start again from state.json with --funding-checked")
     ap.add_argument("--change-index", type=int, default=None,
                     help="signet: {change} in --fund-cmd (the paying wallet's next unused change index, FUNDS.md)")
     ap.add_argument("--standing-approval", action="store_true",
@@ -2463,8 +2539,11 @@ def main():
                                                os.path.abspath(args.out))
     if args.test_interrupt_recover and (args.chain != "regtest" or args.milestone not in ("life", "wide")):
         ap.error("--test-interrupt-recover is for life and wide on regtest")
-    if args.chain != "regtest" and (args.test_node_rpc or args.test_outage or args.test_restart_after):
-        ap.error("--test-node-rpc, --test-outage and --test-restart-after are for regtest")
+    if args.chain != "regtest" and (args.test_node_rpc or args.test_outage or args.test_restart_after
+                                    or args.test_resume_checked):
+        ap.error("--test-node-rpc, --test-outage, --test-restart-after and --test-resume-checked are for regtest")
+    if args.funding_checked and not resumed_run(args.out):
+        ap.error("--funding-checked resumes a run whose funding is in doubt: give its --out")
     outages = []
     for o in args.test_outage:
         x = o.split(":")
@@ -2533,11 +2612,29 @@ def main():
                                   tip_cache=os.path.join(os.path.dirname(args.out), ".chain-tip.json"))
         if args.net_patience_s:
             chain.patience_s = args.net_patience_s
+        chain.out, chain.fund_cmd, chain.change, chain.fund_timeout_s = (args.out, args.fund_cmd, args.change_index,
+                                                                        args.fund_timeout_s)
         hooks(rec, chain, outages, args.test_restart_after)
         while True:
             try:
                 RUNNERS[m.name](Ctx(args, chain, rec, m))
                 break
+            except FundDoubt as e:
+                if not args.test_resume_checked or args.funding_checked:
+                    raise
+                # The dry run plays the operator: the paying wallet checked (it paid once), the same command
+                # again with --funding-checked.
+                rec.log("driver", "STOPPED in doubt: %s" % e)
+                rec.log("driver", "test: the paying wallet is checked (it paid once); the driver starts again with "
+                        "--funding-checked")
+                args.funding_checked = True
+                n = rec.get("test_restarts", 0) + 1
+                failures, rec = rec.failures, Record(args.out)
+                rec.failures = failures
+                rec.state["values"]["test_restarts"] = n
+                rec.save()
+                chain.rec = rec
+                hooks(rec, chain, outages, "")
             except TestRestart:
                 # As a new driver process on the same --out: it knows only state.json and the files.
                 n = rec.get("test_restarts", 0) + 1
