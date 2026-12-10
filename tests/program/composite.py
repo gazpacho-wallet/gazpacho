@@ -90,14 +90,14 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from gzp_harness import (Checks, Proc, area, cmd, journal_types, kill_all, peer_id, run,  # noqa: E402
+from gzp_harness import (Checks, Proc, area, cmd, journal_types, kill_all, parse_journal, peer_id, run,  # noqa: E402
                          tlv)
 
 check = Checks()
 A, B = 0x7e57, 0x7e58
 TE_CONNECT, TE_TIMER, TE_HANDOFF, TE_FAIL, TE_WATCH, TE_SEND = 0x7e01, 0x7e02, 0x7e03, 0x7e04, 0x7e05, 0x7e06
 SLOT_OPEN, SLOT_CLOSE, SLOT_SEAT = 0x7e80, 0x7e81, 0x7e82
-CH_KEYS, CH_OPEN, CH_FEE, CH_STATUS = 0x7e90, 0x7e91, 0x7e92, 0x7e93
+CH_KEYS, CH_OPEN, CH_FEE, CH_STATUS, CH_ADD = 0x7e90, 0x7e91, 0x7e92, 0x7e93, 0x7e94
 SET_CONDITIONS = 0x0d03
 FEE_CAP = 1000            # sat/kvB: the member's max_tree_feerate (terms.md 9), the default update_fee ceiling (C463)
 CH_PENALTY_RATE = 10000   # sat/kvB, the channel part's penalty_rate (core/node/chanpart.c)
@@ -344,6 +344,8 @@ def channel_cases(exe, work, logs, procs):
         mark = p.mark()
         p.send(cmd(CH_STATUS, (12, bytes.fromhex(chan))))
         m = p.wait_for(r"node-log (chan-status .*)", start=mark)
+        # its own command-result too, so a later command's result is not confused with this one's
+        p.wait_for(r"command-result .*status=200", start=mark, timeout=10)
         return fields(m.group(1)) if m else {}
 
     # 13. update_fee: the host's commitment 1, the revocation of 0 -------------
@@ -372,6 +374,56 @@ def channel_cases(exe, work, logs, procs):
     if not (rv and h1):
         return
     latest = h1.group(1)
+
+    # 13. revgate M-1: a credit tried at node level. The host's own offer is refused by its gate and sends
+    # nothing. Then a hostile host (the test command skips the host's gate for one offer) sends update_add_htlc
+    # and its commitment: the member fails the channel, credits nothing, signs nothing and saves no record of
+    # the payment, before and after a restart (the journal checks follow the restart below).
+    pay_hash = hashlib.sha256(b"revgate M-1: a hostile host's add").digest()
+    add_args = [(12, bytes.fromhex(chan)), (14, struct.pack(">Q", 5000)), (16, pay_hash), (18, struct.pack(">I", 1000))]
+    # A tip first: without one the member's commit-time checks (L8 needs the chain) refuse every payment, so a
+    # broken gate would be hidden behind them; with it, a credit the gate let through would be signed and saved.
+    for p in (mc, hc):
+        p.send("tip 150")
+    time.sleep(0.5)
+
+    def add(extra):
+        for _ in range(40):   # the host's engine may still be finishing commitment 1's exchange
+            hmark = hc.mark()
+            hc.send(cmd(CH_ADD, *(add_args + extra)))
+            r = hc.wait_for(r"command-result .*status=(\d+)(?: error=(\w+))?", start=hmark, timeout=10)
+            if r is None or r.group(2) != "not_ready":
+                return r
+            time.sleep(0.25)
+        return r
+
+    m_before, h_before = status(mc), status(hc)
+    mmark = mc.mark()
+    r = add([])
+    time.sleep(0.5)
+    m_after, h_after = status(mc), status(hc)
+    check(r is not None and r.group(1) == "409" and r.group(2) == "refused",
+          "13: the host's own offer to the member is refused by its zero-balance gate (%s)" %
+          (r.group(0) if r else None))
+    check(mc.count(r"chan-failed", start=mmark) == 0 and m_after.get("failed") == "0" and
+          all(m_after.get(f) == m_before.get(f) for f in ("own_n", "own_txid", "other_n", "other_txid")) and
+          all(h_after.get(f) == h_before.get(f) for f in ("own_n", "own_txid", "other_n", "other_txid")),
+          "13: ... and nothing is sent: both sides' commitments are as before (member %s, host %s)" % (m_after, h_after))
+    mmark = mc.mark()
+    r = add([(20, b"\x01")])
+    check(r is not None and r.group(1) == "200", "13: the hostile host's offer goes out, past its own gate (%s)" %
+          (r.group(0) if r else None))
+    failed = mc.wait_for(r"node-log chan-failed channel=%s" % chan, start=mmark, timeout=10)
+    time.sleep(0.5)
+    m_hostile = status(mc)
+    check(failed is not None and m_hostile.get("failed") == "1",
+          "13: the member fails the channel on the host's update_add_htlc (CN-17) (%s)" % m_hostile)
+    check(m_hostile.get("member_balance") == "0" and m_hostile.get("credit_gate") == "0",
+          "13: ... credits the member nothing (%s)" % m_hostile.get("member_balance"))
+    check(all(m_hostile.get(f) == m_before.get(f) for f in ("own_n", "own_txid", "other_n", "other_txid")) and
+          mc.count(r"chan-own|chan-signed-other|chan-revoked", start=mmark) == 0,
+          "13: ... and signs nothing: its own commitment %s/%s and the host's %s/%s are as before" %
+          (m_hostile.get("own_n"), m_hostile.get("own_txid"), m_hostile.get("other_n"), m_hostile.get("other_txid")))
 
     def spend(p, spender, what):
         mark = p.mark()
@@ -484,6 +536,10 @@ def channel_cases(exe, work, logs, procs):
     check(rs.get("member_balance") == "0", "13: still no member balance after the restart")
     check(rs.get("gate") == "0" and rs.get("credit_gate") == "0",
           "13: the gate, asked again at the start, is still closed (%s/%s)" % (rs.get("gate"), rs.get("credit_gate")))
+    check(rs.get("failed") == "1" and
+          all(rs.get(f) == m_before.get(f) for f in ("own_n", "own_txid", "other_n", "other_txid")),
+          "13: after the restart the channel the hostile add failed is still failed, its commitments as before (%s)"
+          % rs)
     no_node_error(mr, "restarted member")
     mr.stop()
     locked_cases(exe, work, start_member, chan, funding, revoked, latest, mk, first)
@@ -491,6 +547,15 @@ def channel_cases(exe, work, logs, procs):
         bundle_cases(work, start_member, key_store)
         many_factories_cases(exe, work, logs, start_member, key_store, breach, first)
     hc.stop()
+
+    def records(who):
+        return [b for e in parse_journal(os.path.join(work, who, "journal.standin")) if e[0] == "BTCH" for b in e[3]]
+
+    mrec, hrec = records("member-ch"), records("host-ch")
+    check(any(pay_hash in b for _, b in hrec),
+          "13: the host's journal holds the hostile offer (the search below can see the payment)")
+    check(len(mrec) > 0 and not any(pay_hash in b for _, b in mrec),
+          "13: no record of the member's holds the payment (no S2 or status with the add, %d records)" % len(mrec))
 
 
 def start_member_dir(exe, work, data_dir, name, locked=False, store="member-ch-behind-keystore"):
