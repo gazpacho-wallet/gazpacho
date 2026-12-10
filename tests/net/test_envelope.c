@@ -156,6 +156,10 @@ static const tkind TK[] = {
     {78, 3, 6, {F(2, 32, 1), F(4, 2, 1), {7, 1, 256, 0, 0}, F(9, 1, 0), {11, 1, 256, 4, 0}, S}},
     {80, 2, 1, {F(2, 32, 1)}},
     {81, 1, 1, {F(2, 32, 1)}},
+    /* the cooperative close (close.md 6): close_check and close_cancel from the host, close_answer from a member */
+    {518, 1, 5, {F(2, 36, 1), F(4, 32, 1), F(6, 4, 1), F(8, 4, 1), S}},
+    {520, 2, 6, {F(2, 32, 1), F(4, 1, 1), F(6, 2, 0), F(8, 8, 0), F(10, 36, 1), S}},
+    {522, 1, 3, {F(2, 32, 1), F(4, 2, 1), S}},
     /* channel messages (messages.md 14), the composite node's stand-in encoding (SL2-E1a) */
     {1024, 1, 9, {F(2, 32, 1), F(4, 33, 1), F(6, 33, 1), F(8, 33, 1), F(10, 33, 1), F(12, 33, 1), F(14, 33, 1),
                   F(16, 33, 1), F(18, 66, 1)}},
@@ -284,6 +288,64 @@ static void test_tables(void)
         }
         if (check_failures != failures_before) printf("  (in kind %u)\n", (unsigned)k->kind);
     }
+}
+
+/* round_propose by purpose (close.md 6.3): purpose 4 needs the close's records 90 to 96 and not the
+ * creation set; every other purpose needs the creation set and refuses the close's records. */
+static size_t propose(uint8_t purpose, int creation, int close_mask)
+{
+    gz_tlv_writer_t w;
+    static uint8_t v[4096];
+    static const uint16_t cre[] = {18, 24, 28, 30, 32, 34, 36, 38, 40, 42};
+    static const uint16_t clo[] = {90, 92, 94, 96};
+    static const size_t clo_len[] = {8, 34, 8, 40};
+    static const size_t cre_len[] = {60, 4, 1, 8, 4, 36, 1, 1, 2, 2};
+    memset(v, 'A', sizeof v);
+    gz_tlv_writer_init(&w, body, sizeof body);
+    gz_tlv_put(&w, 2, v, 32);
+    gz_tlv_put(&w, 4, v, 32);
+    gz_tlv_put(&w, 6, &purpose, 1);
+    gz_tlv_put(&w, 8, v, 4);
+    gz_tlv_put(&w, 10, v, 32);
+    gz_tlv_put(&w, 12, v, 36);
+    gz_tlv_put(&w, 14, v, 8);
+    gz_tlv_put(&w, 16, v, 34);
+    if (creation) gz_tlv_put(&w, cre[0], v, cre_len[0]);
+    gz_tlv_put(&w, 20, v, 260);
+    gz_tlv_put(&w, 22, v, 4);
+    for (int i = 1; i < 10; i++)
+        if (creation) gz_tlv_put(&w, cre[i], v, cre_len[i]);
+    gz_tlv_put(&w, 46, v, 32);
+    gz_tlv_put(&w, 48, v, 4);
+    gz_tlv_put(&w, 50, v, 4);
+    for (int i = 0; i < 4; i++)
+        if (close_mask & (1 << i)) gz_tlv_put(&w, clo[i], v, clo_len[i]);
+    gz_tlv_put(&w, 240, v, 64);
+    CHECK(w.err == GZ_FRAME_OK);
+    return w.len;
+}
+
+static void test_close_propose(void)
+{
+    size_t n;
+    n = propose(4, 0, 15);
+    CHECK(gz_env_check(64, SCOPE, body, n, GZ_ENV_AT_MEMBER, NULL) == GZ_ENV_DELIVER);   /* the close's profile */
+    for (int i = 0; i < 4; i++) {
+        n = propose(4, 0, 15 & ~(1 << i));
+        CHECK(gz_env_check(64, SCOPE, body, n, GZ_ENV_AT_MEMBER, NULL) == GZ_ENV_REFUSE);   /* each of 90-96 missing */
+    }
+    n = propose(4, 1, 15);
+    CHECK(gz_env_check(64, SCOPE, body, n, GZ_ENV_AT_MEMBER, NULL) == GZ_ENV_DELIVER);   /* the core judges extras */
+    n = propose(1, 1, 0);
+    CHECK(gz_env_check(64, SCOPE, body, n, GZ_ENV_AT_MEMBER, NULL) == GZ_ENV_DELIVER);   /* a creation, as before */
+    for (int i = 0; i < 4; i++) {
+        n = propose(1, 1, 1 << i);
+        CHECK(gz_env_check(64, SCOPE, body, n, GZ_ENV_AT_MEMBER, NULL) == GZ_ENV_REFUSE);   /* a close record on it */
+    }
+    n = propose(1, 0, 15);
+    CHECK(gz_env_check(64, SCOPE, body, n, GZ_ENV_AT_MEMBER, NULL) == GZ_ENV_REFUSE);     /* no creation set */
+    n = propose(4, 0, 15);
+    CHECK(gz_env_check(64, SCOPE, body, n, GZ_ENV_AT_HOST, NULL) == GZ_ENV_REFUSE);       /* the direction */
 }
 
 static void test_special_records(void)
@@ -795,6 +857,7 @@ int main(void)
     test_vectors();
     test_m2();
     test_tables();
+    test_close_propose();
     test_special_records();
     test_read();
     test_split();

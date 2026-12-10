@@ -9,7 +9,7 @@
 #                  the placeholder's bytes until P4), and the --test-* hooks
 # The release binary's symbols are checked (program_release_build, T12).
 
-set(GZP_SOURCES options.c datadir.c store_journal.c store_unlock.c keys.c net.c pchain.c notify.c executor.c exitport.c api_recover.c testping.c
+set(GZP_SOURCES options.c datadir.c store_journal.c store_unlock.c keys.c net.c pchain.c notify.c executor.c exitport.c api_recover.c api_close.c testping.c
                 view.c api.c api_lobby.c api_calls.c activity.c wport.c sweep.c faults.c)
 
 foreach(variant release test off28)
@@ -399,6 +399,17 @@ if(Python3_Interpreter_FOUND)
               ${CMAKE_CURRENT_BINARY_DIR}/slice15_${case} ${case})
     set_tests_properties(program_slice15_${case} PROPERTIES TIMEOUT 1200 SKIP_RETURN_CODE 77)
   endforeach()
+  # Slice 1.5's S14 on regtest (spec/close.md 12.2): the cooperative close. All sign and close; a member
+  # refuses; a member silent mid-round; kills at the journal points; a 1-sat underpay refused by every
+  # member; a close racing the root kickoff already on chain; the close reorganised. Who ends with which
+  # sats, from the chain.
+  foreach(case s14a s14b s14c s14c2 s14d s14e s14f s14g)
+    add_test(NAME program_slice15_${case}
+      COMMAND ${GZP_PY} ${GZP_T}/slice15_close.py $<TARGET_FILE:gazpacho-test>
+              ${CMAKE_CURRENT_BINARY_DIR}/slice15_${case} ${case})
+    set_tests_properties(program_slice15_${case} PROPERTIES TIMEOUT 1200 SKIP_RETURN_CODE 77)
+  endforeach()
+  set_tests_properties(program_slice15_s14d PROPERTIES TIMEOUT 3600)   # ten crash points, a factory each
   # The large factory (docs/notes/big-factory.md): the program ramped 16, its ceiling, 32, 64
   # and 127 members as separate processes (Live, two exits at the deepest leaves, the host's
   # sweeps, the ledger; or a clean refusal where its limits say so), then 64 and 127 members

@@ -44,6 +44,9 @@
 #define GZ_ENV_KIND_ROUND_ABORT 78
 #define GZ_ENV_KIND_ROUND_STATUS_REQUEST 80
 #define GZ_ENV_KIND_FACTORY_FUNDED 81
+#define GZ_ENV_KIND_CLOSE_CHECK 518   /* the cooperative close (close.md 6; PROTOCOL.md 10.1) */
+#define GZ_ENV_KIND_CLOSE_ANSWER 520
+#define GZ_ENV_KIND_CLOSE_CANCEL 522
 /* Channel messages (messages.md 14), the ones the composite node sends
  * (SL2-E1a). */
 #define GZ_ENV_KIND_CH_OPEN        1024

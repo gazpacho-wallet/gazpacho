@@ -404,6 +404,8 @@ Every number Slice 1 uses is unchanged. Each range holds odd and even kinds; eve
 | 1152 to 32767 | — | Unallocated; allocated only through this registry | — | Reserved |
 | 32768 to 65535 | — | Private and experimental. Never part of the shared standard; never sent by a release build to another implementation | — | Reserved for experiments |
 
+[MILESTONE-ONLY] MT-30, No liquidity sales; receiving room fixed for the factory's life. Here: kinds 320 to 383 and round purpose 2 reserved, "1.1.0". Real 1.0: liquidity sales in K > 1 leaves: chained pseudo-Spilman steps, no host-alone path on any stock output (C-1), one successor txid per stock output (C-15). Designed: `docs/full-scope/02-liquidity-sales.md` 4.
+
 Within a range, numbers are given in order, even before odd for messages a party depends on, as Slice 1 did. A family that outgrows its range takes a new block from 1152 upwards; it never takes numbers from a neighbour.
 
 ### 10.2 Record types inside factory messages
@@ -525,3 +527,21 @@ Nothing below is to be posted, opened or commented on without the owner. Drafts 
 8. **Watchers.** No merged BOLT specifies watchtowers. The hand-off format is ours to write.
 9. **A stand-alone `envelope.md`** and a layer 2 library specification separated from the SuperScalar profile: proposed, after Slice 1.
 10. **BD, formerly K1** (pull request #59): the one-way binding sent at Ready. **Specified (BD, formerly K1; owner decision of 2026-11-17, pull request #59)**. Its rules are BD1 to BD6 (called K1-1 to K1-6 in the binding check; renamed so as not to clash with K1 of `docs/DECISIONS-WITHOUT-OWNER.md`) #59 has merged, so every such mark here reads "Specified". The code follows after pull request #52.
+
+## 14. Marking first-milestone-only measures
+
+Added 2026-12-10 (job tempmark). The owner calls today's build **the first milestone** and the full feature set **the real 1.0** (owner's tentative Q21 (a), 2026-12-09; `docs/full-scope/README.md` 1.1). Many rules in these specifications exist only because of the first milestone's choices: the advanceless tree with no state transactions, one member per leaf (K = 1), no liquidity sales or leaf advances, INTERIM trees and the host's INTERIM recovery, no key handover, receiving room fixed for a factory's life. So that nobody carries one into the real 1.0's design by mistake, every such measure is marked where it is stated.
+
+**The marker.** A line, or a table cell, beginning `[MILESTONE-ONLY]`, in this form:
+
+```
+[MILESTONE-ONLY] MT-<nn>, <the measure>. Here: <what in this place is marked>. Real 1.0: <what replaces it>. Designed: `<file>` <section>; ... (or: Designed: not yet designed.)
+```
+
+- `MT-<nn>` is the marker's number, used once, with its row in `docs/MILESTONE-TEMPORARY.md` (where marked, why it exists now, what replaces it, where that is designed, the slice or gate that removes it, the register row).
+- "Real 1.0" says what replaces the measure; "Designed" names the file and section that designs the replacement (usually under `docs/full-scope/`), or says "not yet designed".
+- A marker adds a note; it never changes the meaning of the rule it marks. The rule stays in force for the first milestone until the replacement is specified, reviewed and merged.
+- A rule that is permanent, and also holds in the real 1.0, is not marked (`docs/MILESTONE-TEMPORARY.md` 4 lists the permanent rules met while marking).
+- **"1.0.0" and "1.1.0" in these documents are the old release names.** "1.0.0" means the first milestone; "1.1.0" names features that are now in the real 1.0 (`docs/full-scope/README.md` 1.1 and 5). Where a "1.0.0" or "1.1.0" statement is itself a measure, it is marked; the remaining mentions are labels and read by this paragraph.
+
+`tools/check-milestone-marks.py` checks every marker's form, that its numbers are unique, that every file and section it names exists, and that the markers and the rows of `docs/MILESTONE-TEMPORARY.md` match one to one. CI runs it with the document checks.

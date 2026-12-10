@@ -396,7 +396,9 @@ __attribute__((noinline, unused)) static gz_onion_err_t build_once(uint8_t *out)
 
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wuninitialized"
+#if defined(__GNUC__) && !defined(__clang__) /* gcc's own warning; clang has no such group */
 #pragma GCC diagnostic ignored "-Wmaybe-uninitialized"
+#endif
 __attribute__((noinline, unused)) static int stack_has(const uint8_t *needle, size_t n)
 {
     volatile uint8_t probe[12000];

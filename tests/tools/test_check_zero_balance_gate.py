@@ -67,7 +67,7 @@ def expect(name, d, rc, needle=None, extra=(), keep=False):
         shutil.rmtree(d)
 
 
-expect("the repository itself", ROOT, 0, "no channel code yet", keep=True)
+expect("the repository itself", ROOT, 0, "channel code gated and tested", keep=True)
 expect("a copy", fresh(), 0, "no channel code yet")
 
 # ---- the required tests ----

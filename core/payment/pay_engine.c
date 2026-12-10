@@ -135,7 +135,7 @@ static gz_pay_err_t init_cfg(gz_pay_t *p, const gz_pay_config_t *cfg)
 {
     uint32_t i;
     if (!p || !cfg || (cfg->role != GZ_CH_SIDE_HOST && cfg->role != GZ_CH_SIDE_MEMBER) || cfg->n_ch == 0 ||
-        cfg->n_ch > GZ_PAY_MAX_CH || !cfg->onion.build || !cfg->onion.peel || !cfg->random.secret)
+        cfg->n_ch > GZ_PAY_MAX_CH || !cfg->onion.build || !cfg->onion.peel || !cfg->random.fill)
         return GZ_PAY_E_ARG;
     for (i = 0; i < cfg->n_ch; i++) {
         const gz_pay_chan_t *c = &cfg->ch[i];
@@ -180,7 +180,7 @@ gz_pay_err_t gz_pay_init(gz_pay_t *p, const gz_pay_config_t *cfg)
     if (r != GZ_PAY_OK) return r;
     /* the host's instance: what binds its guard to these records (H22) */
     if (cfg->role == GZ_CH_SIDE_HOST &&
-        (cfg->random.secret(cfg->random.ctx, p->p.instance, sizeof p->p.instance) != 0 ||
+        (cfg->random.fill(cfg->random.ctx, p->p.instance, sizeof p->p.instance) != 0 ||
          !nonzero(p->p.instance, sizeof p->p.instance))) {
         memset(p, 0, sizeof *p);
         return GZ_PAY_E_STATE;

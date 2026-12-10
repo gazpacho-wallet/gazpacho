@@ -39,7 +39,7 @@ static int build(void *c, const uint8_t host_id[33], const gz_pay_hop_t *h1, con
     hops[0].payload = b1;
     hops[1].payload = b2;
     for (tries = 0; tries < 4 && r; tries++) {
-        if (g->random.secret(g->random.ctx, sk, sizeof sk) != 0) break;
+        if (g->random.fill(g->random.ctx, sk, sizeof sk) != 0) break;
         if (!secp256k1_ec_seckey_verify(g->secp, sk)) continue;
         r = gz_onion_build(g->secp, sk, hops, 2, hash, 32, onion) == GZ_ONION_OK ? 0 : 1;
         break;

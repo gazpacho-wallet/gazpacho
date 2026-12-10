@@ -95,7 +95,7 @@ planned-txid-failed-ends ## exit_engine.c ## if (t->failed || (t->known && confs
 planned-end-two-batches ## exit_engine.c ## || (st = save(out, r, 2)) != GZ_OK) ## || (st = save(out, r, 1)) != GZ_OK || (st = save(out, r + 1, 1)) != GZ_OK)
 setplan-no-watch ## exit_engine.c ## return plan->host ? watch(x, K_IN, 0, out) : GZ_OK; ## return GZ_OK;
 resume-planned-no-watch ## exit_engine.c ## if (!x->started) return x->plan.host ? watch(x, K_IN, 0, out) : GZ_OK; ## if (!x->started) return GZ_OK;
-load-end-without-start ## exit_engine.c ## if (!x->started) return GZ_ERR_CORRUPT;\n        if (at.incarnation ## (void)0;\n        if (at.incarnation
+load-end-without-start ## exit_engine.c ## if (!x->started) return GZ_ERR_CORRUPT;\n            if (at.incarnation ## (void)0;\n            if (at.incarnation
 load-pair-any-end ## exit_engine.c ## && !(x->plan.host && v.data[0] == GZ_XE_END_FUNDING_SPENT && x->reason == GZ_XE_WHY_HOST_AUTO)) ## && 0)
 load-rate-optional ## exit_engine.c ## if (r != 1 || v.len != 4 || gz_get_u32(v.data) == 0) return GZ_ERR_CORRUPT; ## if (r == 1 && (v.len != 4 || gz_get_u32(v.data) == 0)) return GZ_ERR_CORRUPT;
 load-rate-zero ## exit_engine.c ## if (r != 1 || v.len != 4 || gz_get_u32(v.data) == 0) return GZ_ERR_CORRUPT; ## if (r != 1 || v.len != 4) return GZ_ERR_CORRUPT;
