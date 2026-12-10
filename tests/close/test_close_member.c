@@ -188,7 +188,7 @@ static void test_unpause_rules(void)
     CHECK(gz_cm_tick(&cm, 50000, 0) == 1);                     /* a proposal taken: the round decides */
     CHECK(gz_cm_round_ended(&cm, 1) == 1);                     /* Aborted, but Unfinished elsewhere: paused */
     CHECK(gz_cm_round_ended(&cm, 0) == 0 && !gz_cm_paused(&cm, 0));
-    /* a durable pause with nothing in memory (after a restart, J2): paused while the partial is out */
+    /* a durable pause with nothing in memory (after a restart, MJ2): paused while the partial is out */
     fresh(&cm);
     CHECK(gz_cm_paused(&cm, 1) && !gz_cm_paused(&cm, 0));
 }
@@ -343,7 +343,7 @@ static void test_dead(void)
     CHECK(gz_cm_chain(&cm, &e, &l) == GZ_OK && l.count == 0 && g_ends == 0);
 }
 
-/* 7.2, J3 to J6: a restart rebuilds from the records: the watches again and the same bytes broadcast while
+/* 7.2, MJ3 to MJ6: a restart rebuilds from the records: the watches again and the same bytes broadcast while
  * not confirmed; after burial nothing. A record for another factory is refused. */
 static void test_restart(void)
 {

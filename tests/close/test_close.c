@@ -1,6 +1,6 @@
 /* The cooperative close library (core/close; spec/close.md draft 3): the
  * transaction of section 3 against vectors V-CL-1 to V-CL-5, the codecs of
- * 6.1 to 6.3, and the member's checks C14 against every row of V-CL-4,
+ * 6.1 to 6.3, and the member's checks C40 against every row of V-CL-4,
  * V-CL-6 and T-CL-16, -17 and -18 that a check alone decides. Every refusal
  * asserts its reason AND that nothing was built to sign; every pass asserts
  * the exact amounts paid.
@@ -226,7 +226,7 @@ static void test_vcl2(void)
     CHECK(t.tx[42] == 1 && t.tx[43] == 0 && t.tx[44] == 0 && t.tx[45] == 0);
     CHECK(t.len == 4 + 1 + 41 + 1 + 43 + 13 + 4);
     CHECK(t.tx[t.len - 4] == 0 && t.tx[t.len - 1] == 0);
-    CHECK(gz_close_shape(t.tx, t.len, &in, 1) == GZ_CC_NONE);
+    CHECK(gz_close_shape(t.tx, t.len, &in, 1) == GZ_CCL_NONE);
 }
 
 /* V-CL-1 (and V-CL-5's raise: m4's 200 is paid 330). */
@@ -252,7 +252,7 @@ static void test_vcl1(void)
     CHECK(out_amount(&t, 3, s) == 761894 && memcmp(s, HOST_SCRIPT, 34) == 0);
     CHECK(out_amount(&t, 4, s) == 240);
     CHECK(30000 + 12345 + 330 + 761894 + 240 + 26 == VCL1_FUNDING);
-    for (uint32_t me = 1; me <= NM; me++) CHECK(gz_close_shape(t.tx, t.len, &in, me) == GZ_CC_NONE);
+    for (uint32_t me = 1; me <= NM; me++) CHECK(gz_close_shape(t.tx, t.len, &in, me) == GZ_CCL_NONE);
     /* V-CL-5: unraised 200 is refused (below 330) */
     uint64_t raw[NM] = {30000, 12345, 0, 200};
     in.amounts = raw;
@@ -281,8 +281,8 @@ static void test_vcl3(void)
     in.funding_amount = 229u * 1000u + 240u + 998u + 50000u;
     CHECK(gz_close_build(&in, &t) == GZ_CLOSE_OK);
     CHECK(t.k == 230 && t.vsize == 9971 && t.fee == 998 && t.host_sat == 50000 && t.host_output);
-    CHECK(gz_close_shape(t.tx, t.len, &in, 7) == GZ_CC_NONE);
-    /* 230 members with a balance and a host share: 10,014, refused (CC-11) */
+    CHECK(gz_close_shape(t.tx, t.len, &in, 7) == GZ_CCL_NONE);
+    /* 230 members with a balance and a host share: 10,014, refused (CCL-11) */
     in.n_members = 230;
     in.funding_amount = 230u * 1000u + 240u + 1002u + 50000u;
     CHECK(gz_close_build(&in, &t) == GZ_CLOSE_E_SIZE);
@@ -290,7 +290,7 @@ static void test_vcl3(void)
     in.funding_amount = 230u * 1000u + 240u + 998u + 100u;
     CHECK(gz_close_build(&in, &t) == GZ_CLOSE_OK);
     CHECK(t.k == 230 && !t.host_output && t.fee == 998u + 100u);
-    CHECK(gz_close_shape(t.tx, t.len, &in, 1) == GZ_CC_NONE);
+    CHECK(gz_close_shape(t.tx, t.len, &in, 1) == GZ_CCL_NONE);
 }
 
 /* The host's share below 330: omitted, and the remainder is fee. */
@@ -308,7 +308,7 @@ static void test_host_omitted(void)
     in.funding_amount = 50000 + 240 + 17 + 329;    /* fee at k = 2 is 17: share 329 */
     CHECK(gz_close_build(&in, &t) == GZ_CLOSE_OK);
     CHECK(!t.host_output && t.k == 1 && t.fee == 17 + 329 && t.host_sat == 0);
-    CHECK(gz_close_shape(t.tx, t.len, &in, 1) == GZ_CC_NONE);
+    CHECK(gz_close_shape(t.tx, t.len, &in, 1) == GZ_CCL_NONE);
     in.funding_amount = 50000 + 240 + 17 + 330;
     CHECK(gz_close_build(&in, &t) == GZ_CLOSE_OK);
     CHECK(t.host_output && t.host_sat == 330 && t.fee == 17);
@@ -316,7 +316,7 @@ static void test_host_omitted(void)
     CHECK(gz_close_build(&in, &t) == GZ_CLOSE_E_SUM);
 }
 
-/* V-CL-4's shape rows, read back from changed bytes (CC-6, CC-8 to CC-11). */
+/* V-CL-4's shape rows, read back from changed bytes (CCL-6, CCL-8 to CCL-11). */
 static void test_shape_rows(void)
 {
     gz_close_in_t in;
@@ -334,21 +334,21 @@ static void test_shape_rows(void)
     size_t outs = 4 + 1 + 41 + 1;
     size_t anchor = t.len - 4 - 13;
     /* version 2 */
-    x = t; x.tx[0] = 2; CHECK(gz_close_shape(x.tx, x.len, &in, 1) == GZ_CC_6);
+    x = t; x.tx[0] = 2; CHECK(gz_close_shape(x.tx, x.len, &in, 1) == GZ_CCL_6);
     /* lock time 1, lock time E */
-    x = t; x.tx[x.len - 4] = 1; CHECK(gz_close_shape(x.tx, x.len, &in, 1) == GZ_CC_6);
-    x = t; x.tx[x.len - 4] = 0xe8; x.tx[x.len - 3] = 0x03; CHECK(gz_close_shape(x.tx, x.len, &in, 1) == GZ_CC_6);
+    x = t; x.tx[x.len - 4] = 1; CHECK(gz_close_shape(x.tx, x.len, &in, 1) == GZ_CCL_6);
+    x = t; x.tx[x.len - 4] = 0xe8; x.tx[x.len - 3] = 0x03; CHECK(gz_close_shape(x.tx, x.len, &in, 1) == GZ_CCL_6);
     /* nSequence 0xfffffffe */
-    x = t; memcpy(x.tx + 42, "\xfe\xff\xff\xff", 4); CHECK(gz_close_shape(x.tx, x.len, &in, 1) == GZ_CC_6);
+    x = t; memcpy(x.tx + 42, "\xfe\xff\xff\xff", 4); CHECK(gz_close_shape(x.tx, x.len, &in, 1) == GZ_CCL_6);
     /* a second input */
-    x = t; x.tx[4] = 2; CHECK(gz_close_shape(x.tx, x.len, &in, 1) == GZ_CC_6);
+    x = t; x.tx[4] = 2; CHECK(gz_close_shape(x.tx, x.len, &in, 1) == GZ_CCL_6);
     /* another outpoint */
-    x = t; x.tx[5] ^= 1; CHECK(gz_close_shape(x.tx, x.len, &in, 1) == GZ_CC_6);
+    x = t; x.tx[5] ^= 1; CHECK(gz_close_shape(x.tx, x.len, &in, 1) == GZ_CCL_6);
     /* anchor 330 */
-    x = t; x.tx[anchor] = 0x4a; x.tx[anchor + 1] = 0x01; CHECK(gz_close_shape(x.tx, x.len, &in, 1) == GZ_CC_6);
+    x = t; x.tx[anchor] = 0x4a; x.tx[anchor + 1] = 0x01; CHECK(gz_close_shape(x.tx, x.len, &in, 1) == GZ_CCL_6);
     /* no anchor: drop it, one output fewer */
     x = t; x.tx[outs - 1] = 4; memmove(x.tx + anchor, x.tx + anchor + 13, 4); x.len -= 13;
-    CHECK(gz_close_shape(x.tx, x.len, &in, 1) == GZ_CC_6);
+    CHECK(gz_close_shape(x.tx, x.len, &in, 1) == GZ_CCL_6);
     /* anchor not last: swap it with the host output */
     {
         size_t host_at = anchor - 43;
@@ -356,40 +356,40 @@ static void test_shape_rows(void)
         x = t;
         memcpy(h, x.tx + host_at, 43); memcpy(a, x.tx + anchor, 13);
         memcpy(x.tx + host_at, a, 13); memcpy(x.tx + host_at + 13, h, 43);
-        CHECK(gz_close_shape(x.tx, x.len, &in, 1) == GZ_CC_6);
+        CHECK(gz_close_shape(x.tx, x.len, &in, 1) == GZ_CCL_6);
     }
     /* m1's output to another script */
-    x = t; x.tx[outs + 9 + 5] ^= 1; CHECK(gz_close_shape(x.tx, x.len, &in, 1) == GZ_CC_6);
+    x = t; x.tx[outs + 9 + 5] ^= 1; CHECK(gz_close_shape(x.tx, x.len, &in, 1) == GZ_CCL_6);
     /* m1 paid 29,999 with the host output adjusted to keep the sum */
     x = t; x.tx[outs] = (uint8_t)(x.tx[outs] - 1);
     { size_t h = anchor - 43; x.tx[h] = (uint8_t)(x.tx[h] + 1); }
-    CHECK(gz_close_shape(x.tx, x.len, &in, 1) == GZ_CC_6);
+    CHECK(gz_close_shape(x.tx, x.len, &in, 1) == GZ_CCL_6);
     /* the fee one satoshi off its rule, the host output adjusted to keep the sum */
     x = t; { size_t h = anchor - 43; x.tx[h] = (uint8_t)(x.tx[h] - 1); }
-    CHECK(gz_close_shape(x.tx, x.len, &in, 1) == GZ_CC_10);
+    CHECK(gz_close_shape(x.tx, x.len, &in, 1) == GZ_CCL_10);
     x = t; { size_t h = anchor - 43; x.tx[h] = (uint8_t)(x.tx[h] + 1); }
-    CHECK(gz_close_shape(x.tx, x.len, &in, 1) == GZ_CC_10);
+    CHECK(gz_close_shape(x.tx, x.len, &in, 1) == GZ_CCL_10);
     /* the host's script equal to m2's payout script */
     gz_close_in_t in2 = in;
     memcpy(in2.host_script, PAYOUT[1], 34);
     CHECK(gz_close_build(&in2, &x) == GZ_CLOSE_OK);
-    CHECK(gz_close_shape(x.tx, x.len, &in2, 1) == GZ_CC_9);
-    CHECK(gz_close_shape(x.tx, x.len, &in2, 2) == GZ_CC_8);
+    CHECK(gz_close_shape(x.tx, x.len, &in2, 1) == GZ_CCL_9);
+    CHECK(gz_close_shape(x.tx, x.len, &in2, 2) == GZ_CCL_8);
     /* a second output to m1's script: m2's script made m1's */
     uint8_t ps[NM][34];
     memcpy(ps, PAYOUT, sizeof ps);
     memcpy(ps[1], PAYOUT[0], 34);
     in2 = in; in2.payout_scripts = (const uint8_t (*)[34])ps;
     CHECK(gz_close_build(&in2, &x) == GZ_CLOSE_OK);
-    CHECK(gz_close_shape(x.tx, x.len, &in2, 1) == GZ_CC_8);
-    CHECK(gz_close_shape(x.tx, x.len, &in2, 3) == GZ_CC_9);
+    CHECK(gz_close_shape(x.tx, x.len, &in2, 1) == GZ_CCL_8);
+    CHECK(gz_close_shape(x.tx, x.len, &in2, 3) == GZ_CCL_9);
     /* a non-P2TR host script */
     in2 = in; in2.host_script[1] = 0x14;
     CHECK(gz_close_build(&in2, &x) == GZ_CLOSE_OK);
-    CHECK(gz_close_shape(x.tx, x.len, &in2, 0) == GZ_CC_9);
+    CHECK(gz_close_shape(x.tx, x.len, &in2, 0) == GZ_CCL_9);
     /* trailing bytes, a short read */
-    x = t; CHECK(gz_close_shape(x.tx, x.len - 1, &in, 1) == GZ_CC_6);
-    CHECK(gz_close_shape(x.tx, x.len + 1, &in, 1) == GZ_CC_6);
+    x = t; CHECK(gz_close_shape(x.tx, x.len - 1, &in, 1) == GZ_CCL_6);
+    CHECK(gz_close_shape(x.tx, x.len + 1, &in, 1) == GZ_CCL_6);
 }
 
 /* ---- codecs ---- */
@@ -441,7 +441,7 @@ static void test_codecs(void)
     n = gz_close_cancel_encode(&k, buf, sizeof buf);
     gz_rmsg_wr_init(&w, buf + n, sizeof buf - n); gz_rmsg_put(&w, 240, zero, 64);
     CHECK(gz_close_cancel_decode(buf, n + w.n, &k2, &sig, &sl) && k2.reason == 2 && memcmp(k2.check_id, CHECK, 32) == 0);
-    /* record 72: whole entries only */
+    /* record 96: whole entries only */
     gz_close_profile_t cp;
     uint8_t list[8] = {0, 2, 0xaa, 0xbb, 0, 1, 0xcc, 0};
     memset(&cp, 0, sizeof cp);
@@ -467,7 +467,7 @@ static void test_honest_design2(void)
     uint8_t txid0[32];
     for (uint32_t me = 1; me <= NM; me++) {
         member(&m, me, VCL1_B[me - 1], 0, VCL1_FUNDING);
-        CHECK(run(&m, &x, &cc, &t) == 0 && cc == GZ_CC_NONE);
+        CHECK(run(&m, &x, &cc, &t) == 0 && cc == GZ_CCL_NONE);
         CHECK(t.host_sat == 761894 && t.fee == 26 && t.vsize == 253);
         CHECK(out_amount(&t, 0, s) == 30000 && memcmp(s, PAYOUT[0], 34) == 0);
         CHECK(out_amount(&t, 1, s) == 12345 && memcmp(s, PAYOUT[1], 34) == 0);
@@ -488,7 +488,7 @@ static void test_honest_interim(void)
     honest(&x, z, 82811);
     for (uint32_t me = 1; me <= NM; me++) {
         member(&m, me, 0, 1, 82811);
-        CHECK(run(&m, &x, &cc, &t) == 0 && cc == GZ_CC_NONE);
+        CHECK(run(&m, &x, &cc, &t) == 0 && cc == GZ_CCL_NONE);
         CHECK(t.k == 1 && t.host_sat == 82811 - 253 && t.fee == 13 && t.vsize == 124);
     }
 }
@@ -501,85 +501,85 @@ static void test_vcl4_member(void)
     gz_close_tx_t t;
     gz_cc_t cc;
     uint64_t b[NM];
-    /* m1's amount 29,999 or 30,001 (its answer says the same, so only CC-7 can refuse it) */
+    /* m1's amount 29,999 or 30,001 (its answer says the same, so only CCL-7 can refuse it) */
     for (int d = -1; d <= 1; d += 2) {
         memcpy(b, VCL1_B, sizeof b); b[0] = (uint64_t)((int64_t)b[0] + d);
         honest(&x, b, VCL1_FUNDING);
         member(&m, 1, 30000, 0, VCL1_FUNDING);
-        CHECK(run(&m, &x, &cc, &t) == 131 && cc == GZ_CC_7);
+        CHECK(run(&m, &x, &cc, &t) == 137 && cc == GZ_CCL_7);
     }
     /* m4's amount 200 (not raised), as m4 */
     memcpy(b, VCL1_B, sizeof b); b[3] = 200;
     honest(&x, b, VCL1_FUNDING);
     member(&m, 4, 330, 0, VCL1_FUNDING);
-    CHECK(run(&m, &x, &cc, &t) == 131 && cc == GZ_CC_7);
+    CHECK(run(&m, &x, &cc, &t) == 137 && cc == GZ_CCL_7);
     /* the host's script equal to m2's payout script */
     honest(&x, VCL1_B, VCL1_FUNDING);
     memcpy(x.host_script, PAYOUT[1], 34);
     member(&m, 1, 30000, 0, VCL1_FUNDING);
-    CHECK(run(&m, &x, &cc, &t) == 131 && cc == GZ_CC_9);
+    CHECK(run(&m, &x, &cc, &t) == 137 && cc == GZ_CCL_9);
     member(&m, 2, 12345, 0, VCL1_FUNDING);
-    CHECK(run(&m, &x, &cc, &t) == 131 && cc == GZ_CC_8);
+    CHECK(run(&m, &x, &cc, &t) == 137 && cc == GZ_CCL_8);
     /* close_feerate 99 with R = 100; above the member's ceiling */
     honest(&x, VCL1_B, VCL1_FUNDING);
     x.q.cp.feerate = 99;
     member(&m, 1, 30000, 0, VCL1_FUNDING);
-    CHECK(run(&m, &x, &cc, &t) == 131 && cc == GZ_CC_10);
+    CHECK(run(&m, &x, &cc, &t) == 137 && cc == GZ_CCL_10);
     x.q.cp.feerate = 5001;
-    CHECK(run(&m, &x, &cc, &t) == 131 && cc == GZ_CC_10);
+    CHECK(run(&m, &x, &cc, &t) == 137 && cc == GZ_CCL_10);
     x.q.cp.feerate = 5000;
     CHECK(run(&m, &x, &cc, &t) == 0);
     /* R above 100: the rate must reach it */
     x.q.cp.feerate = 150;
     m.exit_feerate = 151;
-    CHECK(run(&m, &x, &cc, &t) == 131 && cc == GZ_CC_10);
+    CHECK(run(&m, &x, &cc, &t) == 137 && cc == GZ_CCL_10);
     m.exit_feerate = 150;
     CHECK(run(&m, &x, &cc, &t) == 0);
     /* an HTLC pending on m1's channel */
     honest(&x, VCL1_B, VCL1_FUNDING);
     member(&m, 1, 30000, 0, VCL1_FUNDING);
     m.channel_quiet = 0;
-    CHECK(run(&m, &x, &cc, &t) == 132 && cc == GZ_CC_4);
+    CHECK(run(&m, &x, &cc, &t) == 138 && cc == GZ_CCL_4);
     /* T_dl = E; the root kickoff in a mempool; the funding spent */
     member(&m, 1, 30000, 0, VCL1_FUNDING);
     m.tip = m.end_height;
-    CHECK(run(&m, &x, &cc, &t) == 134 && cc == GZ_CC_3);
+    CHECK(run(&m, &x, &cc, &t) == 140 && cc == GZ_CCL_3);
     m.tip = m.end_height - 1;
     CHECK(run(&m, &x, &cc, &t) == 0);
     m.tree_tx_seen = 1;
-    CHECK(run(&m, &x, &cc, &t) == 134);
+    CHECK(run(&m, &x, &cc, &t) == 140);
     m.tree_tx_seen = 0; m.foreign_spend_seen = 1;
-    CHECK(run(&m, &x, &cc, &t) == 134);
+    CHECK(run(&m, &x, &cc, &t) == 140);
     m.foreign_spend_seen = 0; m.funding_buried_unspent = 0;
-    CHECK(run(&m, &x, &cc, &t) == 134);
+    CHECK(run(&m, &x, &cc, &t) == 140);
     m.funding_buried_unspent = 1; m.have_tip = 0;
-    CHECK(run(&m, &x, &cc, &t) == 134);
+    CHECK(run(&m, &x, &cc, &t) == 140);
     /* before E_life with no approval; declined; gate closed */
     member(&m, 1, 30000, 0, VCL1_FUNDING);
     m.tip = m.e_life - 1;
-    CHECK(run(&m, &x, &cc, &t) == 133 && cc == GZ_CC_3);
+    CHECK(run(&m, &x, &cc, &t) == 139 && cc == GZ_CCL_3);
     m.approved = 1;
     CHECK(run(&m, &x, &cc, &t) == 0);
     m.tip = m.e_life;
     m.approved = 0;
     CHECK(run(&m, &x, &cc, &t) == 0);
     m.declined = 1;
-    CHECK(run(&m, &x, &cc, &t) == 133 && cc == GZ_CC_3);
+    CHECK(run(&m, &x, &cc, &t) == 139 && cc == GZ_CCL_3);
     member(&m, 1, 30000, 0, VCL1_FUNDING);
     m.gate_open = 0;
-    CHECK(run(&m, &x, &cc, &t) == 133 && cc == GZ_CC_13);
+    CHECK(run(&m, &x, &cc, &t) == 139 && cc == GZ_CCL_13);
     /* record 18 funding_tx present under purpose 4 */
     member(&m, 1, 30000, 0, VCL1_FUNDING);
     x.p.funding_tx = (const uint8_t *)"x"; x.p.funding_tx_len = 1;
-    CHECK(run(&m, &x, &cc, &t) == 9 && cc == GZ_CC_2);
+    CHECK(run(&m, &x, &cc, &t) == 9 && cc == GZ_CCL_2);
     honest(&x, VCL1_B, VCL1_FUNDING);
-    /* CC-1: not Live; an older epoch; the profile differs */
-    m.live = 0; CHECK(run(&m, &x, &cc, &t) == 9 && cc == GZ_CC_1);
-    m.live = 1; m.epoch_current = 0; CHECK(run(&m, &x, &cc, &t) == 9 && cc == GZ_CC_1);
-    m.epoch_current = 1; m.profile_ok = 0; CHECK(run(&m, &x, &cc, &t) == 9 && cc == GZ_CC_1);
+    /* CCL-1: not Live; an older epoch; the profile differs */
+    m.live = 0; CHECK(run(&m, &x, &cc, &t) == 9 && cc == GZ_CCL_1);
+    m.live = 1; m.epoch_current = 0; CHECK(run(&m, &x, &cc, &t) == 9 && cc == GZ_CCL_1);
+    m.epoch_current = 1; m.profile_ok = 0; CHECK(run(&m, &x, &cc, &t) == 9 && cc == GZ_CCL_1);
     m.profile_ok = 1;
-    /* CC-2: purpose 1; another funding amount, outpoint, script; a participant changed; two tiers */
-    x.p.purpose = 1; CHECK(run(&m, &x, &cc, &t) == 9 && cc == GZ_CC_2); x.p.purpose = 4;
+    /* CCL-2: purpose 1; another funding amount, outpoint, script; a participant changed; two tiers */
+    x.p.purpose = 1; CHECK(run(&m, &x, &cc, &t) == 9 && cc == GZ_CCL_2); x.p.purpose = 4;
     x.p.funding_amount++; CHECK(run(&m, &x, &cc, &t) == 9); x.p.funding_amount--;
     x.p.funding_vout = 0; CHECK(run(&m, &x, &cc, &t) == 9); x.p.funding_vout = 1;
     x.p.funding_script[5] ^= 1; CHECK(run(&m, &x, &cc, &t) == 9); x.p.funding_script[5] ^= 1;
@@ -588,7 +588,7 @@ static void test_vcl4_member(void)
         memcpy(other, PARTS, sizeof other);
         other[3].factory_key[10] ^= 1;
         x.p.participants = other;
-        CHECK(run(&m, &x, &cc, &t) == 9 && cc == GZ_CC_2);
+        CHECK(run(&m, &x, &cc, &t) == 9 && cc == GZ_CCL_2);
         x.p.participants = PARTS;
     }
     x.p.n_tiers = 2; x.p.tier_sizes[1] = 1; CHECK(run(&m, &x, &cc, &t) == 9); x.p.n_tiers = 1;
@@ -596,7 +596,7 @@ static void test_vcl4_member(void)
     CHECK(run(&m, &x, &cc, &t) == 0);
 }
 
-/* CC-4 (R1): an answer from another incarnation, or to another check, does not count. */
+/* CCL-4 (R1): an answer from another incarnation, or to another check, does not count. */
 static void test_cc4(void)
 {
     prop_t x;
@@ -606,15 +606,15 @@ static void test_cc4(void)
     honest(&x, VCL1_B, VCL1_FUNDING);
     member(&m, 2, 12345, 0, VCL1_FUNDING);
     m.answered_check = NULL;                    /* restarted: no ready answer in this incarnation */
-    CHECK(run(&m, &x, &cc, &t) == 132 && cc == GZ_CC_4);
+    CHECK(run(&m, &x, &cc, &t) == 138 && cc == GZ_CCL_4);
     m.answered_check = OLD_CHECK;
-    CHECK(run(&m, &x, &cc, &t) == 132 && cc == GZ_CC_4);
+    CHECK(run(&m, &x, &cc, &t) == 138 && cc == GZ_CCL_4);
     m.answered_check = CHECK;
     CHECK(run(&m, &x, &cc, &t) == 0);
 }
 
-/* T-CL-17 / V-CL-6: m1 underpaid by 1 sat (or overpaid) against its own signed 30,000: m1 refuses by CC-7, every
- * other member by CC-14 (135); then the variants where only CC-14 can refuse. */
+/* T-CL-17 / V-CL-6: m1 underpaid by 1 sat (or overpaid) against its own signed 30,000: m1 refuses by CCL-7, every
+ * other member by CCL-14 (141); then the variants where only CCL-14 can refuse. */
 static void test_tcl17(void)
 {
     prop_t x;
@@ -626,10 +626,10 @@ static void test_tcl17(void)
         honest(&x, VCL1_B, VCL1_FUNDING);                  /* every answer states its true b */
         wr64(x.amounts, (uint64_t)(30000 + d));            /* the host changes m1's amount only */
         member(&m, 1, 30000, 0, VCL1_FUNDING);
-        CHECK(run(&m, &x, &cc, &t) == 131 && cc == GZ_CC_7);
+        CHECK(run(&m, &x, &cc, &t) == 137 && cc == GZ_CCL_7);
         for (uint32_t me = 2; me <= NM; me++) {
             member(&m, me, VCL1_B[me - 1], 0, VCL1_FUNDING);
-            CHECK(run(&m, &x, &cc, &t) == 135 && cc == GZ_CC_14);
+            CHECK(run(&m, &x, &cc, &t) == 141 && cc == GZ_CCL_14);
         }
     }
     /* m2's answer missing; to an older check; for another factory; one signature bit flipped; signed by m3 */
@@ -649,7 +649,7 @@ static void test_tcl17(void)
         for (uint32_t me = 1; me <= NM; me++) {
             if (me == 2) continue;
             member(&m, me, VCL1_B[me - 1], 0, VCL1_FUNDING);
-            CHECK(run(&m, &x, &cc, &t) == 135 && cc == GZ_CC_14);
+            CHECK(run(&m, &x, &cc, &t) == 141 && cc == GZ_CCL_14);
         }
     }
     /* answers out of order (m1's and m2's swapped) */
@@ -661,7 +661,7 @@ static void test_tcl17(void)
         set_answer(&x, 1, r2, l2);
         set_answer(&x, 2, r1, l1);
         member(&m, 3, 0, 0, VCL1_FUNDING);
-        CHECK(run(&m, &x, &cc, &t) == 135);
+        CHECK(run(&m, &x, &cc, &t) == 141);
     }
     /* one answer too many */
     honest(&x, VCL1_B, VCL1_FUNDING);
@@ -676,7 +676,7 @@ static void test_tcl17(void)
         recs[NM] = recs[0]; lens[NM] = lens[0];
         x.q.cp.answers_len = gz_close_answers_put(recs, lens, NM + 1, x.answers, sizeof x.answers);
         member(&m, 2, 12345, 0, VCL1_FUNDING);
-        CHECK(run(&m, &x, &cc, &t) == 135);
+        CHECK(run(&m, &x, &cc, &t) == 141);
     }
     /* the honest proposal then pays exactly 30,000, 12,345, none and 330, the host 761,894 */
     honest(&x, VCL1_B, VCL1_FUNDING);
@@ -686,9 +686,9 @@ static void test_tcl17(void)
     }
 }
 
-/* T-CL-16 and S14e (INTERIM): a member amount of 1 (or 330) is refused by every member with 131, m1 by CC-7 and
- * the others by CC-9's INTERIM rule, all before any rebuild; m1 answering balance 1 with the amounts 0 is refused by
- * every member with 135; the honest close pays the host F - 253. */
+/* T-CL-16 and S14e (INTERIM): a member amount of 1 (or 330) is refused by every member with 137, m1 by CCL-7 and
+ * the others by CCL-9's INTERIM rule, all before any rebuild; m1 answering balance 1 with the amounts 0 is refused by
+ * every member with 141; the honest close pays the host F - 253. */
 static void test_tcl16_interim(void)
 {
     prop_t x;
@@ -700,13 +700,13 @@ static void test_tcl16_interim(void)
         a[0] = v ? 330 : 1;
         honest(&x, a, 82811);              /* even with m1's answer saying the same amount */
         member(&m, 1, 0, 1, 82811);
-        CHECK(run(&m, &x, &cc, &t) == 131 && cc == GZ_CC_7);
+        CHECK(run(&m, &x, &cc, &t) == 137 && cc == GZ_CCL_7);
         for (uint32_t me = 2; me <= NM; me++) {
             member(&m, me, 0, 1, 82811);
-            CHECK(run(&m, &x, &cc, &t) == 131 && cc == GZ_CC_9);
+            CHECK(run(&m, &x, &cc, &t) == 137 && cc == GZ_CCL_9);
         }
     }
-    /* only CC-14 can refuse: m1's signed 1, every amount 0 */
+    /* only CCL-14 can refuse: m1's signed 1, every amount 0 */
     a[0] = 0;
     honest(&x, a, 82811);
     {
@@ -716,7 +716,7 @@ static void test_tcl16_interim(void)
     }
     for (uint32_t me = 1; me <= NM; me++) {
         member(&m, me, 0, 1, 82811);
-        CHECK(run(&m, &x, &cc, &t) == 135 && cc == GZ_CC_14);
+        CHECK(run(&m, &x, &cc, &t) == 141 && cc == GZ_CCL_14);
     }
     honest(&x, a, 82811);
     for (uint32_t me = 1; me <= NM; me++) {
@@ -725,7 +725,7 @@ static void test_tcl16_interim(void)
     }
 }
 
-/* CC-12 (6.5) and T-CL-18's check half: an unresolved attempt holding m1's partial signature paid it 30,000; m1's b
+/* CCL-12 (6.5) and T-CL-18's check half: an unresolved attempt holding m1's partial signature paid it 30,000; m1's b
  * can no longer change while paused, but if its journal said 35,000 it would still refuse (reason 6), so the old
  * close cannot pay it less than its new balance while a new one is signed. */
 static void test_cc12(void)
@@ -747,12 +747,12 @@ static void test_cc12(void)
     honest(&x, b, VCL1_FUNDING);
     member(&m, 1, 35000, 0, VCL1_FUNDING);
     m.prior = &pr; m.n_prior = 1;
-    CHECK(run(&m, &x, &cc, &t) == 6 && cc == GZ_CC_12);
+    CHECK(run(&m, &x, &cc, &t) == 6 && cc == GZ_CCL_12);
     pr.amount = 35000; pr.script[7] ^= 1;
-    CHECK(run(&m, &x, &cc, &t) == 6 && cc == GZ_CC_12);    /* same amount, another script */
+    CHECK(run(&m, &x, &cc, &t) == 6 && cc == GZ_CCL_12);    /* same amount, another script */
     m.prior = NULL; m.n_prior = 0;
     m.other_round = 1;
-    CHECK(run(&m, &x, &cc, &t) == 6 && cc == GZ_CC_12);
+    CHECK(run(&m, &x, &cc, &t) == 6 && cc == GZ_CCL_12);
     /* a member with no output: a prior attempt that paid it something differs */
     memset(&pr, 0, sizeof pr); pr.amount = 330;
     honest(&x, VCL1_B, VCL1_FUNDING);
@@ -781,7 +781,7 @@ static void test_ready(void)
     m.gate_open = 0; CHECK(gz_close_ready(&m) == GZ_CLOSE_A_LOCKED);
 }
 
-/* H23 item 10: the host refuses its own proposal unless every amount equals its record and the ready answer. */
+/* H40 item 10: the host refuses its own proposal unless every amount equals its record and the ready answer. */
 static void test_host_check(void)
 {
     prop_t x;
@@ -789,15 +789,15 @@ static void test_host_check(void)
     uint32_t who;
     honest(&x, VCL1_B, VCL1_FUNDING);
     member(&f, 1, 0, 0, VCL1_FUNDING);
-    CHECK(gz_close_host_check(&f, &x.q, VCL1_B, &who) == GZ_CC_NONE && who == 0);
+    CHECK(gz_close_host_check(&f, &x.q, VCL1_B, &who) == GZ_CCL_NONE && who == 0);
     uint64_t plan[NM];
     memcpy(plan, VCL1_B, sizeof plan); plan[1] = 12344;
-    CHECK(gz_close_host_check(&f, &x.q, plan, &who) == GZ_CC_14 && who == 2);
+    CHECK(gz_close_host_check(&f, &x.q, plan, &who) == GZ_CCL_14 && who == 2);
     /* m3's answer states 1 against the host's 0 */
     uint8_t rec[200];
     size_t n = answer(3, CHECK, FUND_TXID, 1, 1, 0, rec, sizeof rec);
     set_answer(&x, 3, rec, n);
-    CHECK(gz_close_host_check(&f, &x.q, VCL1_B, &who) == GZ_CC_14 && who == 3);
+    CHECK(gz_close_host_check(&f, &x.q, VCL1_B, &who) == GZ_CCL_14 && who == 3);
 }
 
 int main(void)

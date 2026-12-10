@@ -1,6 +1,6 @@
 # The cooperative close (spec/close.md draft 3): the close transaction, the
 # pause check's messages, the close profile of round_propose and the
-# member's checks C14.
+# member's checks C40.
 #
 #   gazpacho_close  pure core: strict C11, freestanding, no allocation, no
 #                   I/O, no writable data, no signing (signatures are only
@@ -24,7 +24,7 @@ add_test(NAME close_isolation
           --allow ${PROJECT_SOURCE_DIR}/tools/close-allowed-calls.txt
           $<TARGET_FILE:gazpacho_close> --sources ${CMAKE_C_COMPILER} ${GZ_CLOSE_SCAN_FLAGS} ${GZ_CLOSE_SOURCES})
 
-# Section 3, the codecs and C14 (T-CL-2, -15, -16, -17, the check halves of
+# Section 3, the codecs and C40 (T-CL-2, -15, -16, -17, the check halves of
 # -1, -5 and -18; V-CL-1 to V-CL-6), with test keys.
 add_executable(test_close ${PROJECT_SOURCE_DIR}/tests/close/test_close.c)
 target_link_libraries(test_close PRIVATE gazpacho_close gazpacho_tree secp256k1)

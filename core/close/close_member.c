@@ -264,11 +264,11 @@ gz_status_t gz_cm_held(gz_cm_t *cm, const uint8_t round_id[32], const uint8_t *s
     memcpy(c->tx, signed_tx, len);
     c->state = GZ_CS_HELD;
     if ((st = status_rec(cm, c, &r)) != GZ_OK) return st;
-    if (join_at < out->count) st = gz_action_list_save_append(out, join_at, &r, 1);  /* with round_signed (J3) */
+    if (join_at < out->count) st = gz_action_list_save_append(out, join_at, &r, 1);  /* with round_signed (MJ3) */
     else st = save(out, &r, 1);
     if (st != GZ_OK) return st;
     cm->n++;
-    /* J4: sent, saved before the first broadcast; then the broadcast and the watches (8) */
+    /* MJ4: sent, saved before the first broadcast; then the broadcast and the watches (8) */
     if ((st = save_status(cm, c, GZ_CS_SENT, out)) != GZ_OK) return st;
     if ((st = arm(cm, out)) != GZ_OK) return st;
     return broadcast(out, c);                                                           /* RULE-CLOSE:CM_BROADCAST */

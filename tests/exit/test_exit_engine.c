@@ -3345,7 +3345,7 @@ static void test_end_closed(void)
     int m, refused = -1;
     uint8_t how = 0;
     static const uint8_t cs[3] = {0x02, 0x01, 0x05};
-    gz_record_t close_status = {0x00070024u, {cs, sizeof cs}};
+    gz_record_t close_status = {0x00070028u, {cs, sizeof cs}};
     gz_action_t a;
     fresh_member(3, 1, &m);
     gz_action_list_reset(&L);

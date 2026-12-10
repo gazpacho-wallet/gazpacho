@@ -172,7 +172,7 @@ static const fld_t PROPOSE[P_N] = {
     {40, OPT, F_FIX, 2, 0, 0}, {42, OPT, F_FIX, 2, 0, 0}, {44, OPT, F_VAR, 0, 4 + 9, 4 + 255 * 43},
     {46, REQ, F_FIX, 32, 0, 0}, {48, REQ, F_FIX, 4, 0, 0}, {50, REQ, F_FIX, 4, 0, 0},
     {64, OPT, F_LIST, 34, 1, GZ_RMSG_MAX_PAYOUT_SCRIPTS},
-    {66, OPT, F_LIST, 8, 1, 1000}, {68, OPT, F_FIX, 34, 0, 0}, {70, OPT, F_FIX, 8, 0, 0}, {72, OPT, F_VAR, 0, 0, 1000000},
+    {90, OPT, F_LIST, 8, 1, 1000}, {92, OPT, F_FIX, 34, 0, 0}, {94, OPT, F_FIX, 8, 0, 0}, {96, OPT, F_VAR, 0, 0, 1000000},
     {240, REQ, F_FIX, 64, 0, 0},
 };
 /* The creation records (purpose 1: required, as before purpose 4 existed), and the close profile's
@@ -324,10 +324,10 @@ size_t gz_rmsg_propose_encode(const gz_rmsg_propose_in_t *in, uint8_t *out, size
     wr32(b, p->nonces_due_ms); gz_rmsg_put(&w, 48, b, 4);
     wr32(b, p->sigs_due_ms); gz_rmsg_put(&w, 50, b, 4);
     if (close) {
-        gz_rmsg_put(&w, 66, in->close_amounts, 8 * in->n_close_amounts);
-        gz_rmsg_put(&w, 68, in->close_host_script, 34);
-        wr64(b, in->close_feerate); gz_rmsg_put(&w, 70, b, 8);
-        gz_rmsg_put(&w, 72, in->close_answers, in->close_answers_len);
+        gz_rmsg_put(&w, 90, in->close_amounts, 8 * in->n_close_amounts);
+        gz_rmsg_put(&w, 92, in->close_host_script, 34);
+        wr64(b, in->close_feerate); gz_rmsg_put(&w, 94, b, 8);
+        gz_rmsg_put(&w, 96, in->close_answers, in->close_answers_len);
     }
     if (p->n_payout_scripts) gz_rmsg_put(&w, 64, p->payout_scripts[0], 34 * p->n_payout_scripts);
     return w.bad ? 0 : w.n;

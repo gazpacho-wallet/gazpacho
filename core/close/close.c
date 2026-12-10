@@ -107,7 +107,7 @@ gz_close_err_t gz_close_build(const gz_close_in_t *in, gz_close_tx_t *out)
     return GZ_CLOSE_OK;
 }
 
-/* ---- reading a close back (CC-6, CC-8 to CC-11) ---- */
+/* ---- reading a close back (CCL-6, CCL-8 to CCL-11) ---- */
 
 typedef struct { uint64_t amount; const uint8_t *script; size_t slen; } rd_out_t;
 
@@ -148,72 +148,72 @@ gz_cc_t gz_close_shape(const uint8_t *tx, size_t len, const gz_close_in_t *in, u
     size_t no = 0;
     uint32_t version, seq, lock;
     const uint8_t *op;
-    if (!in || in->n_members > GZ_CLOSE_MAX_MEMBERS || (in->n_members && !in->amounts)) return GZ_CC_6;
-    if (!read_tx(tx, len, &version, &op, &seq, &lock, o, GZ_CLOSE_MAX_MEMBERS + 2u, &no)) return GZ_CC_6;
-    if (version != GZ_CLOSE_VERSION || lock != 0 || seq != GZ_CLOSE_SEQUENCE) return GZ_CC_6;
-    if (!same(op, in->funding_txid, 32) || le32(op + 32) != in->funding_vout) return GZ_CC_6;
+    if (!in || in->n_members > GZ_CLOSE_MAX_MEMBERS || (in->n_members && !in->amounts)) return GZ_CCL_6;
+    if (!read_tx(tx, len, &version, &op, &seq, &lock, o, GZ_CLOSE_MAX_MEMBERS + 2u, &no)) return GZ_CCL_6;
+    if (version != GZ_CLOSE_VERSION || lock != 0 || seq != GZ_CLOSE_SEQUENCE) return GZ_CCL_6;
+    if (!same(op, in->funding_txid, 32) || le32(op + 32) != in->funding_vout) return GZ_CCL_6;
     /* the anchor, last, exactly 240 */
-    if (o[no - 1].slen != 4 || !same(o[no - 1].script, P2A, 4) || o[no - 1].amount != GZ_CLOSE_ANCHOR_SAT) return GZ_CC_6;
+    if (o[no - 1].slen != 4 || !same(o[no - 1].script, P2A, 4) || o[no - 1].amount != GZ_CLOSE_ANCHOR_SAT) return GZ_CCL_6;
     /* the member outputs, in participant order, then at most one host output */
     size_t at = 0;
     uint64_t total = 0;
     for (uint32_t i = 0; i < in->n_members; i++) {
         if (!in->amounts[i]) continue;
-        if (at >= no - 1 || !in->payout_scripts) return GZ_CC_6;
-        if (o[at].slen != 34 || !same(o[at].script, in->payout_scripts[i], 34)) return GZ_CC_6;
-        if (o[at].amount != in->amounts[i]) return GZ_CC_6;
+        if (at >= no - 1 || !in->payout_scripts) return GZ_CCL_6;
+        if (o[at].slen != 34 || !same(o[at].script, in->payout_scripts[i], 34)) return GZ_CCL_6;
+        if (o[at].amount != in->amounts[i]) return GZ_CCL_6;
         at++;
     }
     int host = 0;
     if (at < no - 1) {
-        if (o[at].slen != 34 || !same(o[at].script, in->host_script, 34)) return GZ_CC_6;
+        if (o[at].slen != 34 || !same(o[at].script, in->host_script, 34)) return GZ_CCL_6;
         host = 1;
         at++;
     }
-    if (at != no - 1) return GZ_CC_6;                  /* nothing else, the anchor last */
-    /* CC-8: its own output */
+    if (at != no - 1) return GZ_CCL_6;                  /* nothing else, the anchor last */
+    /* CCL-8: its own output */
     if (me) {
-        if (me > in->n_members) return GZ_CC_8;
+        if (me > in->n_members) return GZ_CCL_8;
         const uint64_t b = in->amounts[me - 1];
         size_t pays = 0;
         for (size_t i = 0; i + 1 < no && in->payout_scripts; i++)
             if (o[i].slen == 34 && same(o[i].script, in->payout_scripts[me - 1], 34)) {
                 pays++;
-                if (o[i].amount != b) return GZ_CC_8;
+                if (o[i].amount != b) return GZ_CCL_8;
             }
-        if (b ? pays != 1 : pays != 0) return GZ_CC_8;
-        if (in->payout_scripts && same(in->host_script, in->payout_scripts[me - 1], 34)) return GZ_CC_8;
+        if (b ? pays != 1 : pays != 0) return GZ_CCL_8;
+        if (in->payout_scripts && same(in->host_script, in->payout_scripts[me - 1], 34)) return GZ_CCL_8;
     }
-    /* CC-9: every non-anchor output P2TR and at least 330; member scripts pairwise distinct; the host's none */
-    if (!p2tr(in->host_script)) return GZ_CC_9;
+    /* CCL-9: every non-anchor output P2TR and at least 330; member scripts pairwise distinct; the host's none */
+    if (!p2tr(in->host_script)) return GZ_CCL_9;
     for (size_t i = 0; i + 1 < no; i++) {
-        if (o[i].slen != 34 || !p2tr(o[i].script) || o[i].amount < GZ_CLOSE_DUST_SAT) return GZ_CC_9;
+        if (o[i].slen != 34 || !p2tr(o[i].script) || o[i].amount < GZ_CLOSE_DUST_SAT) return GZ_CCL_9;
         total += o[i].amount;
     }
     if (in->payout_scripts)
         for (uint32_t i = 0; i < in->n_members; i++) {
             if (!in->amounts[i]) continue;
-            if (same(in->payout_scripts[i], in->host_script, 34)) return GZ_CC_9;
+            if (same(in->payout_scripts[i], in->host_script, 34)) return GZ_CCL_9;
             for (uint32_t j = i + 1; j < in->n_members; j++)
-                if (in->amounts[j] && same(in->payout_scripts[i], in->payout_scripts[j], 34)) return GZ_CC_9;
+                if (in->amounts[j] && same(in->payout_scripts[i], in->payout_scripts[j], 34)) return GZ_CCL_9;
         }
-    /* CC-11, then CC-10 */
+    /* CCL-11, then CCL-10 */
     uint32_t k = (uint32_t)(no - 1);
     uint32_t v = gz_close_vsize(k);
-    if (v > GZ_CLOSE_MAX_VSIZE) return GZ_CC_11;
+    if (v > GZ_CLOSE_MAX_VSIZE) return GZ_CCL_11;
     total += GZ_CLOSE_ANCHOR_SAT;
-    if (total > in->funding_amount) return GZ_CC_10;
+    if (total > in->funding_amount) return GZ_CCL_10;
     uint64_t fee = in->funding_amount - total;
     uint64_t rule = gz_close_fee(in->feerate, v);
     if (host) {
-        if (fee != rule) return GZ_CC_10;
+        if (fee != rule) return GZ_CCL_10;
     } else {
         /* omitted: the whole remainder is fee, and the share with a host output would have been below 330 */
         uint64_t rule_with = gz_close_fee(in->feerate, gz_close_vsize(k + 1u));
-        if (fee < rule) return GZ_CC_10;
-        if (fee >= rule_with && fee - rule_with >= GZ_CLOSE_DUST_SAT) return GZ_CC_10;
+        if (fee < rule) return GZ_CCL_10;
+        if (fee >= rule_with && fee - rule_with >= GZ_CLOSE_DUST_SAT) return GZ_CCL_10;
     }
-    return GZ_CC_NONE;
+    return GZ_CCL_NONE;
 }
 
 /* ---- the messages ---- */
@@ -318,7 +318,7 @@ int gz_close_cancel_decode(const uint8_t *records, size_t len, gz_close_cancel_t
     return 1;
 }
 
-/* ---- records 66 to 72 ---- */
+/* ---- records 90 to 96 ---- */
 
 uint64_t gz_close_amount(const gz_close_profile_t *cp, size_t i)
 {
@@ -368,7 +368,7 @@ size_t gz_close_answers_put(const uint8_t *const *answers, const size_t *lens, s
 
 /* ---- the checks ---- */
 
-/* CC-14 for one answer: ready, this funding, this check, signed by `key`; its balance in *bal. */
+/* CCL-14 for one answer: ready, this funding, this check, signed by `key`; its balance in *bal. */
 static int answer_ok(const gz_close_member_t *m, const gz_close_proposal_t *q, const uint8_t *rec, size_t len,
                      const uint8_t key[33], uint64_t *bal)
 {
@@ -397,7 +397,7 @@ int gz_close_attested(const gz_close_member_t *m, const gz_close_proposal_t *q, 
         uint64_t bal;
         if (!gz_close_answer_at(&q->cp, j, &rec, &len)) return 0;
         if (!answer_ok(m, q, rec, len, m->participants[j + 1].contribution_key, &bal)) return 0;
-        if (gz_close_amount(&q->cp, j) != bal) return 0;                   /* RULE-CLOSE:CC14_EQUAL */
+        if (gz_close_amount(&q->cp, j) != bal) return 0;                   /* RULE-CLOSE:CCL14_EQUAL */
         if (m->interim && bal != 0) return 0;
         if (me && j + 1 == me && bal != m->b) return 0;                    /* its own answer states its b */
     }
@@ -421,12 +421,12 @@ static void close_in(const gz_close_member_t *m, const gz_close_proposal_t *q, u
 
 static int cc1(const gz_close_member_t *m) { return m->live && m->epoch_current && m->profile_ok; }
 
-/* CC-3's time and chain part. */
+/* CCL-3's time and chain part. */
 static int cc3_chain(const gz_close_member_t *m)
 {
     return m->have_tip && m->tip < m->end_height && m->funding_buried_unspent && !m->foreign_spend_seen && !m->tree_tx_seen;
 }
-/* CC-3's approval part: from E_life on, none is needed; before, the person's approval, not declined. */
+/* CCL-3's approval part: from E_life on, none is needed; before, the person's approval, not declined. */
 static int cc3_approval(const gz_close_member_t *m)
 {
     if (m->declined) return 0;
@@ -455,66 +455,66 @@ uint16_t gz_close_member_check(const gz_close_member_t *m, const gz_close_propos
     gz_cc_t dummy;
     if (!cc) cc = &dummy;
 #define FAIL(c, r) do { *cc = (c); return (r); } while (0)
-    if (!m || !q || !q->p || !built || !q->check_id) FAIL(GZ_CC_2, GZ_CLOSE_R_INVALID);
+    if (!m || !q || !q->p || !built || !q->check_id) FAIL(GZ_CCL_2, GZ_CLOSE_R_INVALID);
     const gz_tree_proposal_t *p = q->p;
     size_t n_members = m->n_participants ? m->n_participants - 1 : 0;
-    /* CC-1 */
-    if (!cc1(m)) FAIL(GZ_CC_1, GZ_CLOSE_R_INVALID);
-    /* CC-2: purpose 4; participants, funding outpoint, amount and script exactly the held tree's */
+    /* CCL-1 */
+    if (!cc1(m)) FAIL(GZ_CCL_1, GZ_CLOSE_R_INVALID);
+    /* CCL-2: purpose 4; participants, funding outpoint, amount and script exactly the held tree's */
     if (p->purpose != GZ_CLOSE_PURPOSE || !m->participants || m->n_participants < 2 ||
         m->n_participants - 1 > GZ_CLOSE_MAX_MEMBERS || p->n_participants != m->n_participants || !p->participants)
-        FAIL(GZ_CC_2, GZ_CLOSE_R_INVALID);
+        FAIL(GZ_CCL_2, GZ_CLOSE_R_INVALID);
     for (size_t i = 0; i < m->n_participants; i++)
-        if (!same(&p->participants[i], &m->participants[i], sizeof m->participants[i])) FAIL(GZ_CC_2, GZ_CLOSE_R_INVALID);
+        if (!same(&p->participants[i], &m->participants[i], sizeof m->participants[i])) FAIL(GZ_CCL_2, GZ_CLOSE_R_INVALID);
     if (!same(p->funding_txid, m->funding_txid, 32) || p->funding_vout != m->funding_vout ||
         p->funding_amount != m->funding_amount || p->funding_script_len != 34 || !same(p->funding_script, m->funding_script, 34))
-        FAIL(GZ_CC_2, GZ_CLOSE_R_INVALID);
-    if (p->n_tiers != 1 || p->tier_sizes[0] != 1 || p->funding_tx || p->funding_tx_len) FAIL(GZ_CC_2, GZ_CLOSE_R_INVALID);
-    if (q->cp.n_amounts != n_members || !q->cp.host_script) FAIL(GZ_CC_2, GZ_CLOSE_R_INVALID);
-    if (m->me < 1 || m->me > n_members) FAIL(GZ_CC_2, GZ_CLOSE_R_INVALID);
-    /* CC-3 */
-    if (!cc3_chain(m)) FAIL(GZ_CC_3, GZ_CLOSE_R_LATE);
-    if (!cc3_approval(m)) FAIL(GZ_CC_3, GZ_CLOSE_R_APPROVAL);
-    /* CC-4: answered ready to this check in this incarnation, still paused under it; the channel quiet */
-    if (!m->answered_check || !same(m->answered_check, q->check_id, 32)) FAIL(GZ_CC_4, GZ_CLOSE_R_QUIET);   /* RULE-CLOSE:CC4_INCARNATION */
-    if (!m->channel_quiet) FAIL(GZ_CC_4, GZ_CLOSE_R_QUIET);
-    /* CC-7: its own amount is exactly b */
-    if (m->gate_failed_with_balance) FAIL(GZ_CC_7, GZ_CLOSE_R_SHAPE);
-    if (gz_close_amount(&q->cp, m->me - 1) != m->b) FAIL(GZ_CC_7, GZ_CLOSE_R_SHAPE);                    /* RULE-CLOSE:CC7_EXACT */
-    /* CC-9's INTERIM rule: every member amount 0 */
+        FAIL(GZ_CCL_2, GZ_CLOSE_R_INVALID);
+    if (p->n_tiers != 1 || p->tier_sizes[0] != 1 || p->funding_tx || p->funding_tx_len) FAIL(GZ_CCL_2, GZ_CLOSE_R_INVALID);
+    if (q->cp.n_amounts != n_members || !q->cp.host_script) FAIL(GZ_CCL_2, GZ_CLOSE_R_INVALID);
+    if (m->me < 1 || m->me > n_members) FAIL(GZ_CCL_2, GZ_CLOSE_R_INVALID);
+    /* CCL-3 */
+    if (!cc3_chain(m)) FAIL(GZ_CCL_3, GZ_CLOSE_R_LATE);
+    if (!cc3_approval(m)) FAIL(GZ_CCL_3, GZ_CLOSE_R_APPROVAL);
+    /* CCL-4: answered ready to this check in this incarnation, still paused under it; the channel quiet */
+    if (!m->answered_check || !same(m->answered_check, q->check_id, 32)) FAIL(GZ_CCL_4, GZ_CLOSE_R_QUIET);   /* RULE-CLOSE:CCL4_INCARNATION */
+    if (!m->channel_quiet) FAIL(GZ_CCL_4, GZ_CLOSE_R_QUIET);
+    /* CCL-7: its own amount is exactly b */
+    if (m->gate_failed_with_balance) FAIL(GZ_CCL_7, GZ_CLOSE_R_SHAPE);
+    if (gz_close_amount(&q->cp, m->me - 1) != m->b) FAIL(GZ_CCL_7, GZ_CLOSE_R_SHAPE);                    /* RULE-CLOSE:CCL7_EXACT */
+    /* CCL-9's INTERIM rule: every member amount 0 */
     if (m->interim)
         for (size_t i = 0; i < n_members; i++)
-            if (gz_close_amount(&q->cp, i)) FAIL(GZ_CC_9, GZ_CLOSE_R_SHAPE);                             /* RULE-CLOSE:CC9_INTERIM */
-    /* CC-14 */
-    if (!gz_close_attested(m, q, m->me)) FAIL(GZ_CC_14, GZ_CLOSE_R_ATTEST);                             /* RULE-CLOSE:CC14 */
-    /* CC-5: the rebuild (the engine compares the round identifier), then CC-6 and CC-8 to CC-11 */
+            if (gz_close_amount(&q->cp, i)) FAIL(GZ_CCL_9, GZ_CLOSE_R_SHAPE);                             /* RULE-CLOSE:CCL9_INTERIM */
+    /* CCL-14 */
+    if (!gz_close_attested(m, q, m->me)) FAIL(GZ_CCL_14, GZ_CLOSE_R_ATTEST);                             /* RULE-CLOSE:CCL14 */
+    /* CCL-5: the rebuild (the engine compares the round identifier), then CCL-6 and CCL-8 to CCL-11 */
     close_in(m, q, amounts, &in);
-    if (!m->interim && !m->payout_scripts) FAIL(GZ_CC_5, GZ_CLOSE_R_SHAPE);
-    if (!p2tr(in.host_script)) FAIL(GZ_CC_9, GZ_CLOSE_R_SHAPE);
+    if (!m->interim && !m->payout_scripts) FAIL(GZ_CCL_5, GZ_CLOSE_R_SHAPE);
+    if (!p2tr(in.host_script)) FAIL(GZ_CCL_9, GZ_CLOSE_R_SHAPE);
     if (in.feerate < m->exit_feerate || in.feerate < GZ_CLOSE_MIN_FEERATE || in.feerate < m->min_tree_feerate ||
         in.feerate > m->max_feerate)
-        FAIL(GZ_CC_10, GZ_CLOSE_R_SHAPE);                                                                 /* RULE-CLOSE:CC10_RATE */
+        FAIL(GZ_CCL_10, GZ_CLOSE_R_SHAPE);                                                                 /* RULE-CLOSE:CCL10_RATE */
     switch (gz_close_build(&in, built)) {
     case GZ_CLOSE_OK: break;
-    case GZ_CLOSE_E_DUST: FAIL(GZ_CC_9, GZ_CLOSE_R_SHAPE);
-    case GZ_CLOSE_E_SIZE: FAIL(GZ_CC_11, GZ_CLOSE_R_SHAPE);
-    case GZ_CLOSE_E_SUM: FAIL(GZ_CC_10, GZ_CLOSE_R_SHAPE);
-    default: FAIL(GZ_CC_5, GZ_CLOSE_R_SHAPE);
+    case GZ_CLOSE_E_DUST: FAIL(GZ_CCL_9, GZ_CLOSE_R_SHAPE);
+    case GZ_CLOSE_E_SIZE: FAIL(GZ_CCL_11, GZ_CLOSE_R_SHAPE);
+    case GZ_CLOSE_E_SUM: FAIL(GZ_CCL_10, GZ_CLOSE_R_SHAPE);
+    default: FAIL(GZ_CCL_5, GZ_CLOSE_R_SHAPE);
     }
     gz_cc_t s = gz_close_shape(built->tx, built->len, &in, m->me);
-    if (s != GZ_CC_NONE) FAIL(s, GZ_CLOSE_R_SHAPE);
-    /* CC-12: no other round; every unresolved earlier attempt paid it the same */
-    if (m->other_round) FAIL(GZ_CC_12, GZ_CLOSE_R_BUSY);
+    if (s != GZ_CCL_NONE) FAIL(s, GZ_CLOSE_R_SHAPE);
+    /* CCL-12: no other round; every unresolved earlier attempt paid it the same */
+    if (m->other_round) FAIL(GZ_CCL_12, GZ_CLOSE_R_BUSY);
     for (size_t i = 0; i < m->n_prior; i++) {
         const gz_close_prior_t *o = &m->prior[i];
         uint64_t b = in.amounts[m->me - 1];
-        if (o->amount != b) FAIL(GZ_CC_12, GZ_CLOSE_R_BUSY);                                              /* RULE-CLOSE:CC12_SAME */
-        if (b && (!m->payout_scripts || !same(o->script, m->payout_scripts[m->me - 1], 34))) FAIL(GZ_CC_12, GZ_CLOSE_R_BUSY);
+        if (o->amount != b) FAIL(GZ_CCL_12, GZ_CLOSE_R_BUSY);                                              /* RULE-CLOSE:CCL12_SAME */
+        if (b && (!m->payout_scripts || !same(o->script, m->payout_scripts[m->me - 1], 34))) FAIL(GZ_CCL_12, GZ_CLOSE_R_BUSY);
     }
-    /* CC-13 */
-    if (!m->gate_open) FAIL(GZ_CC_13, GZ_CLOSE_R_APPROVAL);
+    /* CCL-13 */
+    if (!m->gate_open) FAIL(GZ_CCL_13, GZ_CLOSE_R_APPROVAL);
 #undef FAIL
-    *cc = GZ_CC_NONE;
+    *cc = GZ_CCL_NONE;
     return 0;
 }
 
@@ -523,9 +523,9 @@ gz_cc_t gz_close_host_check(const gz_close_member_t *f, const gz_close_proposal_
     uint32_t dummy;
     if (!member) member = &dummy;
     *member = 0;
-    if (!f || !q || !plan || f->n_participants < 2 || q->cp.n_amounts != f->n_participants - 1) return GZ_CC_14;
+    if (!f || !q || !plan || f->n_participants < 2 || q->cp.n_amounts != f->n_participants - 1) return GZ_CCL_14;
     for (size_t j = 0; j < q->cp.n_amounts; j++)
-        if (gz_close_amount(&q->cp, j) != plan[j]) { *member = (uint32_t)j + 1; return GZ_CC_14; }
+        if (gz_close_amount(&q->cp, j) != plan[j]) { *member = (uint32_t)j + 1; return GZ_CCL_14; }
     if (!gz_close_attested(f, q, 0)) {
         /* name the first member whose answer fails */
         for (size_t j = 0; j < q->cp.n_amounts; j++) {
@@ -539,7 +539,7 @@ gz_cc_t gz_close_host_check(const gz_close_member_t *f, const gz_close_proposal_
             }
         }
         if (!*member) *member = 1;
-        return GZ_CC_14;
+        return GZ_CCL_14;
     }
-    return GZ_CC_NONE;
+    return GZ_CCL_NONE;
 }

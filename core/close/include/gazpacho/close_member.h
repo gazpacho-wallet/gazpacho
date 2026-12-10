@@ -27,9 +27,9 @@
 #include <stdint.h>
 
 /* Records (journal.md 9.1). */
-#define GZ_CLOSE_REC_PLAN      0x00070022u   /* host */
-#define GZ_CLOSE_REC_STATUS    0x00070024u   /* both */
-#define GZ_CLOSE_REC_APPROVAL  0x000d0026u   /* member */
+#define GZ_CLOSE_REC_PLAN      0x00070026u   /* host */
+#define GZ_CLOSE_REC_STATUS    0x00070028u   /* both */
+#define GZ_CLOSE_REC_APPROVAL  0x000d0028u   /* member */
 
 /* close_status fields. */
 #define GZ_CS_F_SCOPE    2u    /* 32 */
@@ -106,7 +106,7 @@ void gz_cm_init(gz_cm_t *cm, const uint8_t scope[32], const uint8_t funding_txid
                 uint32_t B, gz_cm_end_fn ended, void *ctx);
 
 /* The answer to a verified close_check (6.1). `view` is the member's own
- * (approved, declined, tip, gate, ...); its answered_check is ignored (CC-4
+ * (approved, declined, tip, gate, ...); its answered_check is ignored (CCL-4
  * is for the proposal). Ready: paused under the check, `ans` states its b.
  * Not ready: nothing changes, `ans` gives the first failing reason. A check
  * for another funding outpoint: not ready, reason 5. A new check_id while a
@@ -115,7 +115,7 @@ void gz_cm_answer(gz_cm_t *cm, const gz_close_member_t *view, const gz_close_che
                   int partials_out, gz_close_answer_t *ans);
 
 /* The check this member last answered ready to and is paused under in this
- * incarnation (CC-4), or NULL. */
+ * incarnation (CCL-4), or NULL. */
 const uint8_t *gz_cm_answered(const gz_cm_t *cm);
 
 /* A proposal under the paused check was taken (the pause then lasts until the
@@ -156,7 +156,7 @@ gz_status_t gz_cm_chain(gz_cm_t *cm, const gz_chain_event_t *ev, gz_action_list_
 gz_status_t gz_cm_load(gz_cm_t *cm, const gz_record_t *rec);
 
 /* After the replay: the watches again and, for every close not yet confirmed,
- * a broadcast (7.2, J3 to J5). */
+ * a broadcast (7.2, MJ3 to MJ5). */
 gz_status_t gz_cm_start(gz_cm_t *cm, gz_action_list_t *out);
 
 #endif

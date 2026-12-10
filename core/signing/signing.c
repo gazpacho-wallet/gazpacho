@@ -978,7 +978,7 @@ static uint8_t load_round(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_msg_t 
     in.exposures = e->exposures; in.n_exposures = e->n_exposures;
     in.unresolved = e->unresolved; in.n_unresolved = replay ? 0 : unresolved(e);
     if (close && !replay && !e->cfg.host) {
-        /* close.md 6.5, CC-12: every unresolved earlier attempt of this scope holding this member's partial
+        /* close.md 6.5, CCL-12: every unresolved earlier attempt of this scope holding this member's partial
          * signature, for the builder's identical-output rule. One that has left memory cannot be compared:
          * refused (fail closed) until it is resolved. */
         for (int i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) {
@@ -1021,7 +1021,7 @@ static uint8_t load_round(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_msg_t 
     if (!replay && !e->cfg.host && close) {
         /* C10 with the close's exception (close.md 6.5, safety-rule.md C10): no round on the funding output an
          * unresolved round of ours touches, but earlier close attempts, which the builder held to the
-         * identical-output rule (CC-12) above. */
+         * identical-output rule (CCL-12) above. */
         for (int i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) {
             const gz_sign_round_t *o = &e->rounds[i];
             if (o == r || o->def.purpose == GZ_SIGN_PURPOSE_CLOSE || !same(o->def.funding_txid, r->def.funding_txid, 32) ||
@@ -1617,7 +1617,7 @@ static void member_all_nonces(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_ms
             !same(e->exposures[i].tree_digest, r->def.tree_digest, 32)) {
             member_fail(e, r, GZ_SIGN_WHY_OTHER_TREE, em); return;                                 /* RULE:C7_AT_SIGNING */
         }
-    /* A close: the member's checks C14 again, before its exposure record and partial signature
+    /* A close: the member's checks C40 again, before its exposure record and partial signature
      * (close.md 5, 6.4 step 4). A refusal aborts with the checks' reason; nothing is released. */
     if (r->def.purpose == GZ_SIGN_PURPOSE_CLOSE) {
         uint16_t no = e->cfg.may_sign ? e->cfg.may_sign(e->cfg.hook_ctx, r) : 9;
@@ -2062,7 +2062,7 @@ static void host_combine_held(gz_sign_t *e, gz_sign_round_t *r, emit_t *em)
         r->ticks = 0;
         if (r->def.purpose == GZ_SIGN_PURPOSE_CLOSE) {
             /* close.md 6.4 step 5: no acks to wait for; the embedding broadcasts at once (its close_status
-             * joins this batch, K2), then the result and round_complete go to every member below. */
+             * joins this batch, HJ2), then the result and round_complete go to every member below. */
             r->state = GZ_SIGN_ROUND_DONE;                                                 /* RULE:CLOSE_HOST_DONE */
             report_of(e, GZ_SIGN_OUTCOME_CLOSE_HELD, r->def.outer_digest, r->check_id, r->attempt, r, 1, em);
         }
@@ -2476,7 +2476,7 @@ static gz_status_t host_begin(gz_sign_t *e, const gz_sign_begin_t *b, emit_t *em
     gz_rmsg_hash(GZ_SIGN_MSG_PROPOSE, r->def.outer_digest, e->scratch + h, n, d);
     sign_digest(e, r->def.outer_digest, d, sig, 0, NULL);
     gz_rmsg_wr_init(&w, e->scratch + h, GZ_SIGN_MAX_PROPOSAL - h);
-    w.n = n; w.last = b->p->purpose == GZ_SIGN_PURPOSE_CLOSE ? 72 : 50;
+    w.n = n; w.last = b->p->purpose == GZ_SIGN_PURPOSE_CLOSE ? 96 : 50;
     gz_rmsg_put(&w, GZ_RMSG_SIG_TYPE, sig, 64);
     if (!gz_rmsg_wr_ok(&w)) { memset(r, 0, sizeof *r); drop_keys(e); return GZ_ERR_REFUSED; }
     /* Read back as a member reads it (load_round copies the bytes into the slot). */

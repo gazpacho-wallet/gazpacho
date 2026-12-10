@@ -1,6 +1,6 @@
 /* The cooperative close's MuSig2 round (spec/close.md draft 3, sections 6.3
  * to 6.6) through the signing engine, purpose 4: a host and three members,
- * every message carried by the test harness, the members' C14 the close
+ * every message carried by the test harness, the members' C40 the close
  * library's (gz_close_member_check) at the proposal and again at signing.
  *
  * Every test asserts outcomes: the close every party signs (its bytes, its
@@ -10,7 +10,7 @@
  * The engine's source is compiled in (as test_signing_wb), so a test can read
  * a round's state; nothing here calls a signing function (the boundary
  * check): partial signatures and the final one are the engine's own, and the
- * answers in record 72 are signed through world.h's w_resign.
+ * answers in record 96 are signed through world.h's w_resign.
  *
  * Built on tentative owner decisions (2026-12-07); to be compared with the
  * owner's final answers. THE KEYS ARE TEST KEYS. */
@@ -31,9 +31,9 @@ static uint8_t C_SCOPE[32], C_CHECK[32], C_FUND_TXID[32], C_FUND_SCRIPT[34], C_H
 static uint8_t C_PAYOUT[CM][34];
 static const uint64_t C_FUNDING = 82811;   /* V-CL-2's funding */
 
-/* What the host proposes (records 66 to 72), and whether it checks its own (H23 item 10). */
+/* What the host proposes (records 90 to 96), and whether it checks its own (H40 item 10). */
 static uint64_t C_AMOUNTS_SAID[CM];       /* what the answers state */
-static uint64_t C_AMOUNTS_PROPOSED[CM];   /* record 66 */
+static uint64_t C_AMOUNTS_PROPOSED[CM];   /* record 90 */
 static uint8_t C_AMOUNTS_BE[CM * 8];
 static uint8_t C_ANSWERS[CM * 256];
 static size_t C_ANSWERS_LEN;
@@ -231,7 +231,7 @@ static uint16_t c_def(const gz_rmsg_propose_t *pr, const gz_close_tx_t *t, gz_si
     return 0;
 }
 
-/* What an earlier attempt paid member g (CC-12's input): the output to its payout script. */
+/* What an earlier attempt paid member g (CCL-12's input): the output to its payout script. */
 static void c_prior_of(uint32_t g, const uint8_t *tx, size_t len, gz_close_prior_t *p)
 {
     gz_sign_tx_t t;
@@ -257,13 +257,13 @@ static uint16_t c_build(void *ctx, const gz_sign_build_in_t *in, gz_sign_def_t *
     if (g == 0 || in->replay || C_BAD_DEF) {
         if (!c_build_plain(pr, &t)) return 9;
         if (g == 0 && !in->replay && C_HOST_CHECKS && !C_BAD_DEF) {
-            /* H23 item 10: the host's own check against its plan and the answers */
+            /* H40 item 10: the host's own check against its plan and the answers */
             gz_close_proposal_t q;
             gz_close_member_t f = V[1].m;
             uint32_t who = 0;
             c_proposal(pr, &q);
             f.me = 0;
-            if (gz_close_host_check(&f, &q, C_AMOUNTS_SAID, &who) != GZ_CC_NONE) return 135;
+            if (gz_close_host_check(&f, &q, C_AMOUNTS_SAID, &who) != GZ_CCL_NONE) return 141;
         }
         return c_def(pr, &t, out);
     }
@@ -502,10 +502,10 @@ static void test_all_sign_design2(void)
     h_free(&h);
 }
 
-/* A close that underpays one member by 1 sat (record 66 says 999 where its answer says 1000) is
- * refused by every member before any partial signature (the underpaid one at CC-7, reason 131; the
- * others at CC-14, 135): no final signature,
- * no member paused. The host's own check (H23 item 10) is off here, as a hostile host's would be;
+/* A close that underpays one member by 1 sat (record 90 says 999 where its answer says 1000) is
+ * refused by every member before any partial signature (the underpaid one at CCL-7, reason 137; the
+ * others at CCL-14, 141): no final signature,
+ * no member paused. The host's own check (H40 item 10) is off here, as a hostile host's would be;
  * with it on, the host refuses to propose at all. */
 static void test_underpay_refused(void)
 {
@@ -525,9 +525,9 @@ static void test_underpay_refused(void)
     CHECK(c_signed(&h, 1, stx, sizeof stx) == 0);
     CHECK(!has_outcome(h.builder.outcomes, h.builder.n_outcomes, GZ_SIGN_OUTCOME_CLOSE_HELD));
     for (uint32_t g = 1; g < CP; g++) {
-        /* the member underpaid finds its own amount wrong first (CC-7, before CC-14 in 5's order) */
+        /* the member underpaid finds its own amount wrong first (CCL-7, before CCL-14 in 5's order) */
         CHECK(last_abort(&h, g) == (int)(g == 1 ? GZ_CLOSE_R_SHAPE : GZ_CLOSE_R_ATTEST));
-        CHECK(V[g].last_cc == (g == 1 ? GZ_CC_7 : GZ_CC_14));
+        CHECK(V[g].last_cc == (g == 1 ? GZ_CCL_7 : GZ_CCL_14));
         CHECK(h.p[g].e->counters[GZ_SIGN_COUNT_PARTIALS_MADE] == 0);
         CHECK(h_count_kind(&h, g, GZ_SIGN_MSG_NONCES) == 0);
         CHECK(gz_sign_partials_out(h.p[g].e, C_SCOPE) == GZ_SIGN_OUT_NONE);
@@ -536,7 +536,7 @@ static void test_underpay_refused(void)
     h_free(&h);
 }
 
-/* S14b: one member refuses (the person declined: CC-3, reason 133). It sends only the abort; the
+/* S14b: one member refuses (the person declined: CCL-3, reason 139). It sends only the abort; the
  * others release nothing (the host never sends every nonce); nothing is held, nobody is paused. */
 static void test_member_refuses(void)
 {
@@ -550,7 +550,7 @@ static void test_member_refuses(void)
     h_ticks(&h, 30);
     uint8_t stx[1024];
     CHECK(c_signed(&h, 1, stx, sizeof stx) == 0);
-    CHECK(last_abort(&h, 2) == GZ_CLOSE_R_APPROVAL && V[2].last_cc == GZ_CC_3);
+    CHECK(last_abort(&h, 2) == GZ_CLOSE_R_APPROVAL && V[2].last_cc == GZ_CCL_3);
     CHECK(!has_outcome(h.builder.outcomes, h.builder.n_outcomes, GZ_SIGN_OUTCOME_CLOSE_HELD));
     for (uint32_t g = 1; g < CP; g++) {
         CHECK(h.p[g].e->counters[GZ_SIGN_COUNT_PARTIALS_MADE] == 0);
@@ -561,7 +561,7 @@ static void test_member_refuses(void)
 }
 
 /* The checks again at signing: a member whose view changed between the proposal and its partial
- * signature (here: a foreign spend of the funding output seen, reason 134) signs nothing. */
+ * signature (here: a foreign spend of the funding output seen, reason 140) signs nothing. */
 static void test_refused_at_signing(void)
 {
     harness_t h;
@@ -610,7 +610,7 @@ static void flush_silent(harness_t *h, uint32_t from, uint8_t kind)
 /* S14c: a member goes silent mid-round, after the others released their partial signatures. The
  * attempt fails at the host; the members holding a partial stay Unfinished and paused through
  * every tick (never Abandoned: a close is resolved only from the chain), and nobody holds a final
- * signature. A second attempt with identical outputs is signed by them (CC-12: the builder is
+ * signature. A second attempt with identical outputs is signed by them (CCL-12: the builder is
  * handed the first attempt's close) and closes. */
 static void test_silent_then_identical_retry(void)
 {
@@ -696,9 +696,9 @@ static void test_unheld_prior_busy(void)
 }
 
 /* Restarts at the journal points (close.md 6.4):
- * J1, after the nonce and before the partial signature: the secret nonce is memory only, so the
+ * MJ1, after the nonce and before the partial signature: the secret nonce is memory only, so the
  *   restarted member never signs that round (reason 3) and the attempt fails; nothing is held.
- * J2, after the partial signature: the restarted member keeps it out (paused) and sends it again,
+ * MJ2, after the partial signature: the restarted member keeps it out (paused) and sends it again,
  *   byte for byte; the round completes and every member holds the close. */
 static void test_restart_j1(void)
 {
@@ -824,7 +824,7 @@ static void test_c10_creation_round(int evicted)
     h_free(&h);
 }
 
-/* A host restart after the close is held (J3 at the host): the completed record replays to Done,
+/* A host restart after the close is held (MJ3 at the host): the completed record replays to Done,
  * and the final signature is still there to broadcast. */
 static void test_host_restart_done(void)
 {

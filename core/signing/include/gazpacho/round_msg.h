@@ -106,14 +106,14 @@ typedef struct {
     const uint8_t *lstock_hashes;       /* n_lstock_hashes x (u32 node, 32 hash) */
     const uint8_t *distribution; size_t distribution_len;
     size_t signed_len;                  /* records before 240: what msg_hash covers */
-    /* Purpose 4, the cooperative close (spec/close.md 6.3): records 66 to 72, all required then and absent
+    /* Purpose 4, the cooperative close (spec/close.md 6.3): records 90 to 96, all required then and absent
      * otherwise. Under purpose 4 the creation records (18, 24 to 44) are optional to the decoder and
      * `creation_records` says one is present, which the round engine refuses (reason 9, close.md 6.3). */
-    const uint8_t *close_amounts;       /* 66: n_close_amounts x u64 */
+    const uint8_t *close_amounts;       /* 90: n_close_amounts x u64 */
     size_t n_close_amounts;
-    const uint8_t *close_host_script;   /* 68: 34 bytes */
-    uint64_t close_feerate;             /* 70 */
-    const uint8_t *close_answers;       /* 72: (u16 length, a close_answer's records) each */
+    const uint8_t *close_host_script;   /* 92: 34 bytes */
+    uint64_t close_feerate;             /* 94 */
+    const uint8_t *close_answers;       /* 96: (u16 length, a close_answer's records) each */
     size_t close_answers_len;
     int creation_records;
 } gz_rmsg_propose_t;
@@ -127,7 +127,7 @@ typedef struct {
     const gz_tree_proposal_t *p;        /* participants, funding transaction, fields */
     const uint8_t *lstock_hashes;       /* p->n_lstock_hashes entries of 36 bytes */
     const uint8_t *distribution; size_t distribution_len;   /* NULL: not sent */
-    /* Purpose 4 (close.md 6.3): records 66 to 72 written, and 18 and 24 to 44 not. */
+    /* Purpose 4 (close.md 6.3): records 90 to 96 written, and 18 and 24 to 44 not. */
     const uint8_t *close_amounts; size_t n_close_amounts;
     const uint8_t *close_host_script;   /* 34 */
     uint64_t close_feerate;

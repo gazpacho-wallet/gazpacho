@@ -325,7 +325,7 @@ typedef struct {
      * outpoints of its unresolved rounds. */
     const gz_tree_exposure_t *exposures; size_t n_exposures;
     const gz_tree_outpoint_t *unresolved; size_t n_unresolved;
-    /* Purpose 4 (close.md 6.5, CC-12): the close of every unresolved earlier attempt of this scope that
+    /* Purpose 4 (close.md 6.5, CCL-12): the close of every unresolved earlier attempt of this scope that
      * holds this member's partial signature (unsigned bytes, item 0's), so that the builder signs a new
      * attempt only if it pays this member exactly as each of them does. A replay: none. */
     const uint8_t *prior_tx[GZ_SIGN_MAX_ROUNDS];
@@ -354,12 +354,12 @@ typedef struct {
      * it fails the attempt and reports Failed. 0: no budget. Memory only: a
      * restarted host fails every attempt in flight anyway (H13). */
     uint64_t budget_end_ms;
-    /* Purpose 4 (p->purpose 4; close.md 6.3): records 66 to 72, as the host's builder will rebuild the close
+    /* Purpose 4 (p->purpose 4; close.md 6.3): records 90 to 96, as the host's builder will rebuild the close
      * from them. */
     const uint8_t *close_amounts; size_t n_close_amounts;   /* u64 big-endian each, the members in order */
     const uint8_t *close_host_script;                       /* 34 */
     uint64_t close_feerate;                                 /* sat/kvB */
-    const uint8_t *close_answers; size_t close_answers_len; /* record 72's value */
+    const uint8_t *close_answers; size_t close_answers_len; /* record 96's value */
 } gz_sign_begin_t;
 
 typedef struct gz_sign_round gz_sign_round_t;
@@ -439,7 +439,7 @@ typedef struct {
      * before its first partial signature: 1 to go on, 0 to refuse it (reason 129) before any partial signature
      * leaves, as when nothing could follow its factory once acked. NULL: always. */
     int (*may_take)(void *ctx, const gz_sign_round_t *r);
-    /* Member, purpose 4 (close.md 5, 6.4 step 4): the member's checks C14 again, on round_all_nonces, before
+    /* Member, purpose 4 (close.md 5, 6.4 step 4): the member's checks C40 again, on round_all_nonces, before
      * its exposure record is saved and its partial signature released: 0 to sign, or the messages.md 7.9
      * reason to refuse with (the round is Aborted, nothing released). NULL: every close refused (reason 9),
      * so that an embedding that has not wired the close never signs one. */
