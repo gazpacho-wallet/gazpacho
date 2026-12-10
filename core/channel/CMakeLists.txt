@@ -55,6 +55,14 @@ target_link_libraries(test_channel_engine PRIVATE gazpacho_channel gazpacho_sign
 target_include_directories(test_channel_engine PRIVATE ${GZ_CH_TESTS})
 target_compile_options(test_channel_engine PRIVATE ${GZ_NEW_CODE_WARNINGS})
 add_test(NAME channel_engine COMMAND test_channel_engine)
+# The zero-balance gate (safety-rule.md 12; channel.md 14; C513): an INTERIM factory's channel holds no member
+# balance on every path the engine can credit, against a design-2 control. Required by
+# tools/check-zero-balance-gate.py.
+add_executable(test_channel_interim ${GZ_CH_TESTS}/test_channel_interim.c)
+target_link_libraries(test_channel_interim PRIVATE gazpacho_channel gazpacho_signer gazpacho_tree)
+target_include_directories(test_channel_interim PRIVATE ${GZ_CH_TESTS})
+target_compile_options(test_channel_interim PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_test(NAME channel_interim_zero_balance COMMAND test_channel_interim)
 foreach(rule 11 12)
   add_executable(test_channel_engine_off${rule} ${GZ_CH_TESTS}/test_channel_engine.c ${GZ_CH_DIR}/chan_engine.c)
   target_link_libraries(test_channel_engine_off${rule} PRIVATE gazpacho_channel gazpacho_signer)

@@ -314,6 +314,7 @@ typedef struct {
         uint32_t conf;              /* its input's spend: confirmations, 0 none or unconfirmed */
     } retry[GZ_CH_MAX_PENALTY];
     int lost;                       /* a revocation's penalties did not fit at load (rev2nd200 L-1) */
+    struct gz_node *node;           /* the node the channel's gate asks (chanpart.c chp_gate); set at activation */
 } chp_chan_t;
 
 typedef struct {
