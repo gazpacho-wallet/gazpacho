@@ -13,16 +13,21 @@
  *
  * and then, block by block:
  *   - from notice_at(m) (at once if its channel failed), m still in and not
- *     asking to leave: tell m once that it will be forced out unless it
+ *     asking to leave: tell m once (force_notice, kind 257, below) that it will be forced out unless it
  *     moves, leaves or closes first (the advance notice, owner row 240).
  *     The notice's height is saved in force_plan before the notice is sent;
  *   - forcing m out (its path, then the host's latest co-signed commitment,
- *     H6/H19) starts only at a tip no later than host_force_by(m), and
- *     needs, unless m asked to leave (CH-21):
- *       the notice saved at a block before this one, and
+ *     H6/H19) starts only at a tip no later than host_force_by(m);
+ *     - end of life: the notice saved at a block before this one,
  *       FORCE_NOTICE_LEAD blocks since it (never shortened), and
- *       host_spare_by(m) and E_wd reached, unless its channel failed;
- *     so a member is never told and forced in the same block. A start
+ *       host_spare_by(m) and E_wd reached; so a member is never told and
+ *       forced out at end of life in the same block;
+ *     - m asked to leave (CH-21): at once, no notice;
+ *     - its channel failed (13.3): at once, the notice in the same block,
+ *       before host_spare_by and E_wd too: the lead is for end-of-life
+ *       forcing only, since the host's HTLC deltas toward m (H18,
+ *       (n + 1)A + (B - 1) + M_host) leave no room for it (decision review
+ *       row 250, 2026-12-10). A start
  *     after host_force_by(m) could not bury the commitment before the
  *     member's channel payout is valid at E and would race it (H6 MUST
  *     start by host_force_by; H20): it never happens, whatever the reason
@@ -168,5 +173,22 @@ size_t gz_xf_end_loss_encode(const uint8_t scope[32], uint32_t member, uint64_t 
 /* 1, or 0 for a corrupt record (also a balance above the capacity). */
 int gz_xf_end_loss_decode(const uint8_t *bytes, size_t len, uint8_t scope[32], uint32_t *member, uint64_t *capacity,
                           uint64_t *balance, uint64_t *spare, uint32_t *height);
+
+/* The notice on the wire (messages.md 15.1; PROTOCOL.md 10.1's range 256 to
+ * 319): force_notice, kind 257, host to member, scope the factory's lobby
+ * identifier. Odd: a hint the member may ignore and never relies on (the
+ * lead is the host's courtesy; a member's safety never depends on it).
+ * Records (TLV): 2 force_from (u32), the first height the host may start
+ * forcing (the notice's height + FORCE_NOTICE_LEAD, or the notice's own for
+ * a failed channel); 4 force_by (u32), host_force_by(m); 6 why (u8). */
+#define GZ_XF_NOTICE_KIND 257u
+enum { GZ_XF_WHY_END_OF_LIFE = 0, GZ_XF_WHY_CHANNEL_FAILED = 1 };
+#define GZ_XF_NOTICE_MSG_LEN 15u
+/* The length, or 0 for a reason not above, force_from after force_by, or a short cap. */
+size_t gz_xf_notice_msg_encode(uint32_t force_from, uint32_t force_by, uint8_t why, uint8_t *buf, size_t cap);
+/* 1, or 0 for a field missing or of another size, an unknown even record, a
+ * reason not above, or force_from after force_by (unknown odd records are
+ * ignored, messages.md 4.2). */
+int gz_xf_notice_msg_decode(const uint8_t *bytes, size_t len, uint32_t *force_from, uint32_t *force_by, uint8_t *why);
 
 #endif

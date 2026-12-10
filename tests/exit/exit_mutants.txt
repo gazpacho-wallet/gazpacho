@@ -189,7 +189,15 @@ h2-notice-to-leaver ## exit_force.c ## if (!m->notified && !s->forcing && !s->as
 h2-notice-chan-failed-waits ## exit_force.c ## (tip >= m->notice_at || s->chan_failed)) { ## (tip >= m->notice_at)) {
 h2-force-without-notice ## exit_force.c ## int told = m->notified && tip > m->notified_at; ## int told = 1;
 h2-force-in-notice-block ## exit_force.c ## int told = m->notified && tip > m->notified_at; ## int told = m->notified && tip >= m->notified_at;
-h2-leaver-needs-notice ## exit_force.c ## if (s->asked_leave || lead) { ## if (lead) {
+h2-leaver-needs-notice ## exit_force.c ## int at_once = s->asked_leave || s->chan_failed; ## int at_once = s->chan_failed;
+h2-failed-waits-lead ## exit_force.c ## int at_once = s->asked_leave || s->chan_failed; ## int at_once = s->asked_leave;
+h2-nobody-at-once ## exit_force.c ## if (at_once || lead) { ## if (lead) {
+h2-notice-why-unchecked-enc ## exit_force.c ## if (!buf || why > GZ_XF_WHY_CHANNEL_FAILED || force_from > force_by) return 0; ## if (!buf || force_from > force_by) return 0;
+h2-notice-order-unchecked-enc ## exit_force.c ## if (!buf || why > GZ_XF_WHY_CHANNEL_FAILED || force_from > force_by) return 0; ## if (!buf || why > GZ_XF_WHY_CHANNEL_FAILED) return 0;
+h2-notice-even-ignored ## exit_force.c ## if (!a || (!(type & 1u) && type != 2 && type != 4 && type != 6)) return 0; ## if (!a) return 0;
+h2-notice-why-unchecked-dec ## exit_force.c ## if (!field(s, 6, 1, &v) || v.data[0] > GZ_XF_WHY_CHANNEL_FAILED) return 0; ## if (!field(s, 6, 1, &v)) return 0;
+h2-notice-order-unchecked-dec ## exit_force.c ##     return *force_from <= *force_by;\n}\n ##     return 1;\n}\n
+h2-notice-by-is-from ## exit_force.c ##     gz_put_u32(v, force_by);\n    if (!put(buf, cap, &at, 4, v, 4)) return 0; ##     gz_put_u32(v, force_from);\n    if (!put(buf, cap, &at, 4, v, 4)) return 0;
 h2-cap-unchecked ## exit_force.c ## if (cap < 3u * (size_t)p->n) return 0; ## if (cap < (size_t)p->n) return 0;
 h2-lead-zero ## exit_force.c ## || k->B == 0 || k->notice_lead == 0) ## || k->B == 0)
 h2-noticed-twice ## exit_force.c ## if (!p || i >= p->n || p->m[i].notified) return GZ_XF_ARGUMENT; ## if (!p || i >= p->n) return GZ_XF_ARGUMENT;

@@ -390,7 +390,7 @@ Every number Slice 1 uses is unchanged. Each range holds odd and even kinds; eve
 | 64 to 127 | 2 | Signing round | 64 `round_propose`, 66 `round_nonces`, 68 `round_all_nonces`, 70 `round_partial_sigs`, 72 `round_tier_result`, 74 `round_complete`, 76 `round_ack`, 78 `round_abort`, 80 `round_status_request`; 81 `factory_funded` (a layer 3 hint, numbered here in Slice 1) | Specified; 82 to 127 reserved |
 | 128 to 159 | 2, 5 | Discovery (`discovery.md` 6.3) | 129 `lobby_index_request`, 131 `lobby_index`, 133 `listing_request`, 135 `listing`, 137 `host_list_request`, 139 `host_list`, 141 `lobby_beacon`, 143 `beacon_filter`, 145 `pool_request`, 147 `pool`, 153 `overlay_init` (lobby store flag), 155 `listing_not_held` | Specified (draft 4). Reserved without format: 149 `beacon_summary`, 151 store-to-store sync, 157 bundled host proofs, 159 a future beacon version. Even kinds not used; discovery kinds are ignored, never refused (`messages.md` 4.1) |
 | 160 to 255 | 2 | Further group coordination (host proofs, identity proofs, deposits) | — | Reserved |
-| 256 to 319 | 3 | Factory life cycle after creation (status on reconnect, wind-down notices) | — | Reserved |
+| 256 to 319 | 3 | Factory life cycle after creation (status on reconnect, wind-down notices) | 257 `force_notice` (`messages.md` 15.1; 2026-12-10, not reviewed) | 257 specified (draft); the rest reserved |
 | 320 to 383 | 3 | Leaf change and liquidity sales | — | Reserved, 1.1.0 |
 | 384 to 447 | 3 | Layer updates | — | Reserved |
 | 448 to 511 | 3 | Moving to the next factory | — | Reserved |

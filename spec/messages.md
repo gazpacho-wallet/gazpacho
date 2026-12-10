@@ -214,6 +214,7 @@ Why a `protocol` field when Lightning uses no version numbers: it is not a versi
 | 78 | `round_abort` | either | 7.9 | Yes |
 | 80 | `round_status_request` | member → host | 7.10 | Yes |
 | 81 | `factory_funded` | host → member | 7.11 | Optional hint |
+| 257 | `force_notice` | host → member | 15.1 | Optional hint (design 2) |
 | 1024 to 1052, even | the channel messages | as 14.1 | 14 | No (Slice 2) |
 | 32767 | `test` | either | below | Test builds only |
 
@@ -1303,3 +1304,19 @@ Nothing else, by design: CH-21 forbids any commitment or revocation number in it
 
 - Vectors (`tools/spec-vectors.py`, section CH-MSG): one envelope of every kind with every record, its bytes and length, including `commitment_signed` with 0 and 24 HTLC signatures and an `open_channel` with `penalty_terms` of 1 rung. One `open_channel` with 8 rungs is kept as an encoding vector, marked "not valid under the Slice 2 profile".
 - Tests: an unknown even record, a wrong direction, a `channel_id` of another scope, an `htlc_signatures` count off by one, an `accept_channel` with record 6, one under the Slice 2 profile with `penalty_terms` of 2 rungs, an `open_channel` with `penalty_terms` of 2 rungs, an `update_add_htlc` with `cltv_expiry` 500,000,000, and an `update_fail_htlc` with a 291-byte `reason`. Each is refused and changes no state. A `close_request` with any extra even record is refused, and one with an extra odd record is accepted with the record ignored.
+
+## 15. Factory life cycle after creation (kinds 256 to 319)
+
+(2026-12-10, decision review row 250; built on tentative owner decisions (2026-12-07); not itself reviewed. `PROTOCOL.md` 10.1 reserves 256 to 319 for "status on reconnect, wind-down notices"; 257 is the first kind numbered there.)
+
+### 15.1 `force_notice` (257), host → member
+
+The host's notice that it will force the member out (`exit.md` H6, design 2). `scope` is the lobby identifier of the factory; the member is the peer on that per-lobby connection.
+
+| Type | Field | Size | Required |
+|---|---|---|---|
+| 2 | `force_from` | u32 | Yes. The first height at which the host may start forcing: the notice's height + `FORCE_NOTICE_LEAD` at end of life, the notice's own height for a failed channel |
+| 4 | `force_by` | u32 | Yes. `host_force_by(m)`: the host never starts later; after it the member's own exit and payouts decide. Not below `force_from` |
+| 6 | `why` | u8 | Yes. 0: end of life (the factory nears E and the member has not moved, left or closed); 1: the channel failed. Any other value: the message is refused |
+
+Odd and unsigned: a hint. The member never relies on it (the lead is the host's courtesy, which it cannot enforce); its wallet tells the person and suggests moving, leaving or closing before `force_from`. The host sends it after saving the notice (`force_plan`, `journal.md` 9.1) and again at every connection until the member is forced out, moved, left or closed. Duplicate: ignore. Unknown odd records are ignored and unknown even records refused (4.2). Code: `core/exit/exit_force.h`, `gz_xf_notice_msg_encode` and `_decode`.

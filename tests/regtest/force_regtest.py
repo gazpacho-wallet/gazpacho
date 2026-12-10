@@ -30,8 +30,17 @@ tip E: the host loses the spare. Then a host whose scheduler first runs at
 host_force_by + 1 (it was off): the notice and end_loss come, forcing never
 does, through tip E + 1 (a start that late would race the member's payout);
 member 1 publishes its own path, and at E its channel payout of 100,000
-confirms to its key while the host's commitment can no longer confirm. The
-test passes only if all three hold.
+confirms to its key while the host's commitment can no longer confirm.
+Last, mid-life, a failed channel with an HTLC in flight (decision review row
+250): the host offered member 1 an HTLC of 10,000 (forwarded from upstream)
+expiring at X; member 1 withholds the preimage and the channel fails at X.
+The host is told nothing earlier is due, then at X the notice and the
+forcing in the same block (no lead for a failed channel); it publishes the
+path and its commitment with the HTLC, then its HTLC-timeout (member 1's
+signature, the host's, and an anchor child, as a package). The timeout is
+buried with M_host to spare by the host's upstream expiry U = X + 46 (H18 at
+d = 2); 144 blocks later (the lead, the rule switched off) it would miss U.
+The test passes only if all four hold.
 
 It starts its own regtest bitcoind (own datadir, a free RPC port on
 127.0.0.1, listen=0, no peers), runs, and stops it.
@@ -56,6 +65,9 @@ RATE = 100   # sat/kvB: the owner's 0.1 sat/vB
 BAL = 30000
 CAPACITY = 100000
 LEAD = 144   # FORCE_NOTICE_LEAD, the lobby term's default
+A = 6
+M_HOST = 8
+HTLC = 10000
 
 
 def free_port():
@@ -134,7 +146,7 @@ def conf_height(node, txid):
 
 
 def scenario(node, tool, mode):
-    off, late = mode == "off", mode == "late"
+    off, late, failed = mode == "off", mode == "late", mode == "failed"
     tag = mode
     addr = node.rpc("getnewaddress", wallet=WALLET)
     w = run([tool, "params"]).split()
@@ -149,8 +161,10 @@ def scenario(node, tool, mode):
     tip0 = node.rpc("getblockcount")
     ewd = tip0 + 150                                            # the wind-down ends here (notice after tip0)
     E = ewd + 190                                               # placement: E - E_wd = 190 >= 184 at d = 2
-    nodes, payouts, depths, commit, sweep = [], [], {}, None, None
-    for line in run([tool, "build", ftxid, str(vout), str(amount), str(E)]).splitlines():
+    X = tip0 + 6                                                # "failed": the HTLC's expiry and the failure
+    U = X + (2 + 3 + 1) * A + (B - 1) + M_HOST                  # the host's upstream expiry: H18 at d = 2
+    nodes, payouts, depths, commit, sweep, htlc = [], [], {}, None, None, None
+    for line in run([tool, "build", ftxid, str(vout), str(amount), str(E)] + ([str(X)] if failed else [])).splitlines():
         w = line.split()
         if not w:
             continue
@@ -168,6 +182,8 @@ def scenario(node, tool, mode):
             commit = kv(w[1:])
         elif w[0] == "sweep":
             sweep = kv(w[1:])
+        elif w[0] == "htlc":
+            htlc = kv(w[1:])
     chan = next(q for q in payouts if q["kind"] == "3" and q["first"] == "0")
     spare = next(q for q in payouts if q["kind"] == "4" and q["first"] == "0")
     leaf = int(chan["node"])
@@ -197,15 +213,19 @@ def scenario(node, tool, mode):
         tip = node.rpc("getblockcount")
         if tip >= E + (2 if late else 0):
             break
+        if failed and (("htlc_conf" in seen and tip - seen["htlc_conf"] + 1 >= B) or tip > U + 10):
+            break
         if late and tip <= E - 40:                              # the host is off until host_force_by + 1
             node.rpc("generatetoaddress", 1, addr)
             continue
-        out = run([tool, "due", str(E), str(ewd), str(tip), told, f"{flags['f']}{flags['o']}{flags['l']}",
+        cf = 1 if failed and tip >= X else 0
+        out = run([tool, "due", str(E), str(ewd), str(tip), told, f"{flags['f']}{flags['o']}{flags['l']}{cf}",
                    str(CAPACITY), str(BAL), str(spare_value), "off" if off else "on"] + dep).splitlines()
         p = kv(out[0].split()[1:])
         plan = {k: int(v) for k, v in p.items()}
         acts = [line.split()[1] for line in out[1:]]
-        assert not ("NOTICE" in acts and "FORCE" in acts), (tip, acts)   # never told and forced in one block
+        if not failed:                                          # never told and forced out at end of life in one block
+            assert not ("NOTICE" in acts and "FORCE" in acts), (tip, acts)
         for line in out[1:]:
             w = line.split()
             act = w[1]
@@ -237,6 +257,15 @@ def scenario(node, tool, mode):
                 txid, tx = queue.pop(0)
                 assert node.rpc("sendrawtransaction", tx) == txid, txid
                 sent.append(txid)
+        # the HTLC-timeout with its anchor child, once the commitment is in a block (its lock time X has passed)
+        if failed and "htlc_sent" not in seen and conf_height(node, commit["txid"]) is not None and tip >= X:
+            r = node.rpc("submitpackage", [htlc["tx"], htlc["child"]])
+            assert r.get("package_msg") == "success", r
+            seen["htlc_sent"] = tip
+        if failed and "htlc_sent" in seen and "htlc_conf" not in seen:
+            hc = conf_height(node, htlc["txid"])
+            if hc is not None:
+                seen["htlc_conf"] = hc
         # the spare sweep, once the leaf transaction is in a block
         lh = conf_height(node, nodes[leaf]["txid"])
         if lh is not None and "sweep" not in seen:
@@ -254,6 +283,30 @@ def scenario(node, tool, mode):
             flags["o"] = 1
         node.rpc("generatetoaddress", 1, addr)
 
+    if failed:
+        nt, ft = seen["NOTICE"][0], seen["FORCE"][0]
+        assert nt == X and ft == X, seen                        # told and forced at the failure, no lead
+        hc = seen.get("htlc_conf")
+        assert hc is not None, seen
+        for t in sent:
+            assert conf_height(node, t) is not None, t
+        assert len(sent) == len(path) + 1                       # the path, then the commitment
+        ctx = node.rpc("getrawtransaction", commit["txid"], True)
+        mo = ctx["vout"][int(commit["member_vout"])]
+        assert sats(mo["value"]) == BAL, mo
+        assert node.rpc("gettxout", commit["txid"], int(htlc["vout"]), False) is None   # spent by the timeout
+        htx = node.rpc("getrawtransaction", htlc["txid"], True)
+        assert htx["vin"][0]["txid"] == commit["txid"] and htx["vin"][0]["vout"] == int(htlc["vout"]), htx["vin"]
+        assert htx["locktime"] == X and sats(htx["vout"][0]["value"]) == HTLC == int(htlc["amount"]), htx
+        assert hc + (B - 1) + M_HOST <= U, (hc, U)              # buried, M_host to spare, by the upstream expiry
+        assert hc + LEAD + (B - 1) + M_HOST > U and hc + LEAD > U   # with the lead: not even mined by U
+        print(f"[failed] HTLC of {HTLC} offered to member 1, expiry X = {X}; upstream expiry U = X + 46 = {U}")
+        print(f"[failed] channel failed at {X}: notice and forcing at {ft}, same block; path and commitment confirmed; "
+              f"HTLC-timeout (package with its anchor child) confirmed at {hc}, buried by {hc + B - 1}, "
+              f"+ M_host = {hc + B - 1 + M_HOST} <= U")
+        print(f"[failed] switched off (the 144-block lead on a failed channel): the timeout at {hc + LEAD} > U = {U}: "
+              f"the upstream HTLC times out first and member 1 can still claim {HTLC} with the preimage")
+        return True
     tip = node.rpc("getblockcount")
     assert tip == E + (2 if late else 0)
     lh = conf_height(node, nodes[leaf]["txid"])
@@ -359,7 +412,7 @@ def main():
     tool, work = sys.argv[1], sys.argv[2]
     if os.path.exists(work):
         shutil.rmtree(work)
-    for mode in ("on", "off", "late"):
+    for mode in ("on", "off", "late", "failed"):
         node = Node(bindir, os.path.join(work, mode))
         try:
             node.rpc("createwallet", WALLET)
@@ -369,7 +422,8 @@ def main():
         finally:
             node.stop()
     print("PASS: RD2-4, the host forces member 1 out from host_spare_by; switched off, it loses the spare; "
-          "started late, it never forces and member 1 takes its channel payout")
+          "started late, it never forces and member 1 takes its channel payout; a failed channel's HTLC is "
+          "enforced within H18's delta")
     return 0
 
 

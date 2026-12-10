@@ -6,21 +6,27 @@
  *
  *   force_regtest params
  *       -> "funding AMOUNT script HEX" (the T1-4 D2 funding at 100 sat/kvB)
- *   force_regtest build TXID VOUT AMOUNT E
+ *   force_regtest build TXID VOUT AMOUNT E [X]
  *       TXID in display order. Builds the D2 tree with the rules (compared
  *       with the import), every payout, member 1's host commitment and the
- *       host's spare sweep, all signed with the test keys. Prints
+ *       host's spare sweep, all signed with the test keys. With X, the
+ *       commitment also carries an HTLC of HTLC_SAT the host offered member 1
+ *       (forwarded from upstream), expiring at X, and the host's
+ *       HTLC-timeout for it (member 1's signature and the host's) with its
+ *       anchor-only child is printed too. Prints
  *         "node I parent P vout V txid T tx HEX"
  *         "payout K kind KIND node I vout V first F count C txid T tx HEX"
  *         "pays K M AMOUNT SCRIPT"
  *         "member M depth D path N"           (N: its tree transactions)
  *         "commit txid T tx HEX member_vout V member_value X member_script S fee F"
  *         "sweep txid T tx HEX csv S value X script S"
+ *         "htlc txid T tx HEX vout V amount A expiry X child_txid C child HEX" (with X)
  *   force_regtest due E EWD TIP NOTIFIED FLAGS CAPACITY BALANCE SPARE MODE D1 .. Dn
  *       The host's forcing scheduler (core/exit/exit_force.h) for members of
  *       depths D1 .. Dn; member 1 is in, told at height NOTIFIED ("-": not
- *       yet; saved in the plan as force_plan saves it), with FLAGS (three
- *       digits: forcing, forced out, end_loss saved), the others moved. MODE
+ *       yet; saved in the plan as force_plan saves it), with FLAGS (four
+ *       digits: forcing, forced out, end_loss saved, channel failed), the
+ *       others moved. MODE
  *       "on", or "off": forcing starts at host_force_by instead of
  *       host_spare_by (mutant 20 of DESIGN-2-BUILD.md 4.4). Prints
  *         "plan notice N spare_by S force_by F stop_credit C lead L"
@@ -43,6 +49,7 @@
 #define RATE 100u
 #define CSV 144u
 #define BALANCE 30000u   /* b: member 1's balance on the host's latest commitment */
+#define HTLC_SAT 10000u  /* the HTLC in flight on a failed channel (RD2-4 "failed") */
 
 static gz_tree_t TREE;
 static gz_tree_import_t IMPORT;
@@ -131,8 +138,70 @@ static void keys(void)
     }
 }
 
-/* Member 1's host commitment: the host's latest co-signed state, member balance b, at R. */
-static int commitment(int leaf, uint64_t channel_amount)
+/* The secret of a BOLT 3 per-commitment key: basepoint secret + SHA256(pcp || basepoint). */
+static int derived_secret(const char *label, const uint8_t pcp[33], secp256k1_keypair *kp)
+{
+    uint8_t sk[32], base[33], buf[66], t[32];
+    test_secret(label, sk);
+    test_pub(label, base);
+    memcpy(buf, pcp, 33); memcpy(buf + 33, base, 33);
+    gz_ch_sha256(buf, 66, t);
+    return secp256k1_ec_seckey_tweak_add(test_ctx(), sk, t) && secp256k1_keypair_create(test_ctx(), kp, sk);
+}
+
+/* The host's HTLC-timeout of the commitment's one HTLC, signed by member 1 and the host, and its anchor-only
+ * child paying the whole 330-sat anchor as fee (the parent has none, 5.1), signed by the host's anchor key
+ * (BIP 86). */
+static int htlc_timeout(const gz_ch_state_t *st, const gz_ch_commit_t *c)
+{
+    static gz_ch_htlc_tx_t h[GZ_CH_MAX_HTLC];
+    gz_ch_tx_t signed_tx, child;
+    gz_ch_out_t spent;
+    secp256k1_keypair mk, hk, ak;
+    uint8_t msig[64], hsig[64], sh[32], txid[32], ctxid[32], sk[32], xb[32], tw[32], aux[32] = {0};
+    uint8_t buf[GZ_CH_MAX_TX_BYTES], cbuf[512];
+    size_t len, clen;
+    uint32_t n = 0;
+    uint64_t vs = 0;
+    secp256k1_xonly_pubkey x;
+    if (gz_ch_build_htlc_txs(test_ctx(), st, c, h, GZ_CH_MAX_HTLC, &n) != GZ_CH_OK || n != 1 || h[0].is_success) return 0;
+    if (!derived_secret("member 1 htlc basepoint", st->pcp_host, &mk) || !derived_secret("host htlc basepoint", st->pcp_host, &hk))
+        return 0;
+    if (!secp256k1_schnorrsig_sign32(test_ctx(), msig, h[0].sighash, &mk, aux) ||
+        !secp256k1_schnorrsig_sign32(test_ctx(), hsig, h[0].sighash, &hk, aux)) return 0;
+    if (gz_ch_htlc_sig_check(test_ctx(), &h[0], c->remote_htlc, msig, 64) != GZ_CH_OK ||
+        gz_ch_htlc_sig_check(test_ctx(), &h[0], c->local_htlc, hsig, 64) != GZ_CH_OK) { fprintf(stderr, "htlc: keys\n"); return 0; }
+    if (gz_ch_htlc_finalize(test_ctx(), c, &h[0], msig, hsig, NULL, &signed_tx) != GZ_CH_OK) return 0;
+    if (gz_ch_tx_serialize(&signed_tx, 1, buf, sizeof buf, &len) != GZ_CH_OK || gz_ch_tx_txid(&signed_tx, txid) != GZ_CH_OK) return 0;
+    /* the child: the host's anchor key, BIP 86 */
+    if (gz_ch_htlc_anchor_child(&h[0], &child, &vs) != GZ_CH_OK) return 0;
+    test_secret("host anchor basepoint", sk);
+    if (!secp256k1_keypair_create(test_ctx(), &ak, sk) || !secp256k1_keypair_xonly_pub(test_ctx(), &x, NULL, &ak)) return 0;
+    secp256k1_xonly_pubkey_serialize(test_ctx(), xb, &x);
+    if (!secp256k1_tagged_sha256(test_ctx(), tw, (const unsigned char *)"TapTweak", 8, xb, 32) ||
+        !secp256k1_keypair_xonly_tweak_add(test_ctx(), &ak, tw)) return 0;
+    spent.value = signed_tx.out[1].value; spent.len = signed_tx.out[1].len;
+    memcpy(spent.script, signed_tx.out[1].script, spent.len);
+    if (gz_ch_sighash(&child, &spent, 0, 0x00, NULL, sh) != GZ_CH_OK ||
+        !secp256k1_schnorrsig_sign32(test_ctx(), msig, sh, &ak, aux)) return 0;
+    child.in[0].n_wit = 1; child.in[0].wit[0].len = 64; memcpy(child.in[0].wit[0].b, msig, 64);
+    if (gz_ch_tx_serialize(&child, 1, cbuf, sizeof cbuf, &clen) != GZ_CH_OK || gz_ch_tx_txid(&child, ctxid) != GZ_CH_OK) return 0;
+    printf("htlc txid ");
+    print_txid(txid);
+    printf(" tx ");
+    print_hex(buf, len);
+    printf(" vout %u amount %llu expiry %u child_txid ", h[0].vout, (unsigned long long)signed_tx.out[0].value,
+           signed_tx.locktime);
+    print_txid(ctxid);
+    printf(" child ");
+    print_hex(cbuf, clen);
+    printf("\n");
+    return 1;
+}
+
+/* Member 1's host commitment: the host's latest co-signed state, member balance b, at R; with expiry X > 0,
+ * also an HTLC of HTLC_SAT the host offered member 1, and its HTLC-timeout. */
+static int commitment(int leaf, uint64_t channel_amount, uint32_t htlc_expiry)
 {
     const gz_tree_node_t *s = &TREE.node[leaf];
     gz_ch_state_t st;
@@ -161,19 +230,31 @@ static int commitment(int leaf, uint64_t channel_amount)
     st.member_balance = BALANCE;
     st.commit_feerate = RATE;
     st.penalty_rate = GZ_CH_PROTECT_RATE;
+    if (htlc_expiry) {
+        st.n_htlcs = 1;
+        st.htlcs[0].amount = HTLC_SAT;
+        st.htlcs[0].cltv_expiry = htlc_expiry;
+        st.htlcs[0].offered_by_host = 1;
+        uint8_t pre[32];
+        memset(pre, 0x42, 32);                          /* member 1's preimage, withheld */
+        gz_ch_sha256(pre, 32, st.htlcs[0].payment_hash);
+    }
     /* the channel output is the BIP 86 key of MuSig2(host, member) (CH-1), the leaf transaction's output 0 */
     if (s->out_kind[0] != GZ_OUT_CHANNEL || gz_ch_funding_script(test_ctx(), HOST, MEMBERS[0], fs) != GZ_CH_OK ||
         memcmp(fs, s->out_script[0], 34) != 0) { fprintf(stderr, "channel output is not MuSig2(host, member) BIP 86\n"); return 0; }
     if (gz_ch_build_commitment(test_ctx(), &st, GZ_CH_SIDE_HOST, &c) != GZ_CH_OK) { fprintf(stderr, "no commitment\n"); return 0; }
     if (gz_ch_check_rate(&c, RATE) != GZ_CH_OK) { fprintf(stderr, "commitment below R\n"); return 0; }
     spent.value = channel_amount; spent.len = 34; memcpy(spent.script, fs, 34);
-    if (gz_ch_sighash(&c.tx, &spent, 0, 0x01, NULL, sh) != GZ_CH_OK || !sign(0, 1, NULL, sh, fs, sig)) {
+    /* the MuSig2 key-path signature under SIGHASH_DEFAULT: 64 bytes, the size the engine's fee counts
+     * (gz_ch_commit_t.vsize; CN-12's SIGHASH_ALL is for the HTLC transactions only) */
+    if (gz_ch_sighash(&c.tx, &spent, 0, 0x00, NULL, sh) != GZ_CH_OK || !sign(0, 1, NULL, sh, fs, sig)) {
         fprintf(stderr, "commitment: no signature\n"); return 0;
     }
     c.tx.in[0].n_wit = 1;
-    c.tx.in[0].wit[0].len = 65;
+    c.tx.in[0].wit[0].len = 64;
     memcpy(c.tx.in[0].wit[0].b, sig, 64);
-    c.tx.in[0].wit[0].b[64] = 0x01;                     /* SIGHASH_ALL (CN-12) */
+    uint64_t real = 0;
+    if (gz_ch_tx_vsize(&c.tx, &real) != GZ_CH_OK || real != c.vsize) { fprintf(stderr, "commitment: size differs\n"); return 0; }
     if (gz_ch_tx_serialize(&c.tx, 1, buf, sizeof buf, &len) != GZ_CH_OK || gz_ch_tx_txid(&c.tx, txid) != GZ_CH_OK) return 0;
     int mv = -1;
     for (uint8_t o = 0; o < c.tx.n_out; o++) if (c.kind[o] == GZ_CH_OUT_TO_REMOTE) mv = o;
@@ -185,7 +266,7 @@ static int commitment(int leaf, uint64_t channel_amount)
     printf(" member_vout %d member_value %llu member_script ", mv, (unsigned long long)c.tx.out[mv].value);
     print_hex(c.tx.out[mv].script, c.tx.out[mv].len);
     printf(" fee %llu\n", (unsigned long long)c.fee);
-    return 1;
+    return !htlc_expiry || htlc_timeout(&st, &c);
 }
 
 /* The host's spare sweep: the spare output's CSV leaf, the host's key alone, nSequence S_spare. */
@@ -240,7 +321,8 @@ static int build(int argc, char **argv, const gz_tree_params_t *p, const uint8_t
 {
     gz_tree_crypto_t cr;
     gz_tree_build_in_t in;
-    if (argc != 6 || strlen(argv[2]) != 64) return 2;
+    if ((argc != 6 && argc != 7) || strlen(argv[2]) != 64) return 2;
+    uint32_t X = argc == 7 ? (uint32_t)strtoul(argv[6], NULL, 10) : 0;
     gz_tree_secp_crypto(test_ctx(), &cr);
     memset(&in, 0, sizeof in);
     for (int i = 0; i < 32; i++)
@@ -300,7 +382,7 @@ static int build(int argc, char **argv, const gz_tree_params_t *p, const uint8_t
         printf("member %u depth %d path %d\n", m, len - 2, len);
     }
     int leaf = TREE.leaf_state[0];
-    if (!commitment(leaf, TREE.node[leaf].out_amount[0]) || !sweep(leaf)) return 1;
+    if (!commitment(leaf, TREE.node[leaf].out_amount[0], X) || !sweep(leaf)) return 1;
     return check_done();
 }
 
@@ -311,7 +393,7 @@ static int due(int argc, char **argv)
     gz_xf_consts_t k;
     gz_xf_act_t acts[3 * GZ_TREE_MAX_MEMBERS];
     uint8_t depth[GZ_TREE_MAX_MEMBERS], scope[32], rec[128];
-    if (argc < 13 || strlen(argv[6]) != 3) return 2;
+    if (argc < 13 || strlen(argv[6]) != 4) return 2;
     uint32_t E = (uint32_t)strtoul(argv[2], NULL, 10), ewd = (uint32_t)strtoul(argv[3], NULL, 10);
     uint32_t tip = (uint32_t)strtoul(argv[4], NULL, 10);
     int told = strcmp(argv[5], "-") != 0;
@@ -333,6 +415,7 @@ static int due(int argc, char **argv)
     for (uint32_t i = 1; i < n; i++) st[i].status = GZ_XF_MOVED;
     st[0].status = GZ_XF_IN;
     st[0].forcing = argv[6][0] == '1'; st[0].forced_out = argv[6][1] == '1'; st[0].loss_recorded = argv[6][2] == '1';
+    st[0].chan_failed = argv[6][3] == '1';
     st[0].capacity = capacity; st[0].balance = balance; st[0].spare = spare;
     size_t na = gz_xf_due(&plan, st, tip, acts, sizeof acts / sizeof acts[0]);
     for (size_t i = 0; i < na; i++) {

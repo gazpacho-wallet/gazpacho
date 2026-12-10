@@ -194,11 +194,13 @@ size_t gz_xf_due(const gz_xf_plan_t *p, const gz_xf_state_t *st, uint32_t tip, g
         /* never after host_force_by: the commitment could no longer be buried before the payouts are valid */
         int in_time = tip <= m->force_by;                                                       /* RULE:H6_NO_START_AFTER_FORCE_BY */
         if (!s->forcing && in_time && (early_ok || (tip >= m->spare_by && tip >= p->wind_down))) { /* RULE:H6_FORCE_FROM_SPARE_BY */
-            /* told in an earlier block, FORCE_NOTICE_LEAD ago; the lead is never shortened */
+            /* end of life: told in an earlier block, FORCE_NOTICE_LEAD ago; the lead is never shortened. A
+             * failed channel is forced at once (its HTLCs within H18's delta), told in the same block */
             uint64_t ready = (uint64_t)m->notified_at + p->k.notice_lead;
             int told = m->notified && tip > m->notified_at;                                    /* RULE:H6_NOTICE_BEFORE_FORCE */
             int lead = told && tip >= ready;                                                   /* RULE:H6_NOTICE_LEAD */
-            if (s->asked_leave || lead) {                                                       /* RULE:H6_ASKED_NO_NOTICE */
+            int at_once = s->asked_leave || s->chan_failed;                                    /* RULE:H6_FAILED_AT_ONCE */
+            if (at_once || lead) {                                                              /* RULE:H6_ASKED_NO_NOTICE */
                 out[k].kind = GZ_XF_ACT_FORCE; out[k].member = m->member; k++;
             }
         }
@@ -268,4 +270,43 @@ int gz_xf_end_loss_decode(const uint8_t *bytes, size_t len, uint8_t scope[32], u
     if (!field(s, 10, 4, &v)) return 0;
     *height = gz_get_u32(v.data);
     return 1;
+}
+
+/* ---- force_notice, the notice on the wire ---- */
+
+size_t gz_xf_notice_msg_encode(uint32_t force_from, uint32_t force_by, uint8_t why, uint8_t *buf, size_t cap)
+{
+    uint8_t v[4];
+    size_t at = 0;
+    if (!buf || why > GZ_XF_WHY_CHANNEL_FAILED || force_from > force_by) return 0;
+    gz_put_u32(v, force_from);
+    if (!put(buf, cap, &at, 2, v, 4)) return 0;
+    gz_put_u32(v, force_by);
+    if (!put(buf, cap, &at, 4, v, 4)) return 0;
+    if (!put(buf, cap, &at, 6, &why, 1)) return 0;
+    return at;
+}
+
+int gz_xf_notice_msg_decode(const uint8_t *bytes, size_t len, uint32_t *force_from, uint32_t *force_by, uint8_t *why)
+{
+    gz_bytes_t s, v;
+    uint64_t type, l;
+    size_t at = 0;
+    if (!bytes || !force_from || !force_by || !why) return 0;
+    s.data = bytes; s.len = len;
+    if (!gz_rec_valid(s)) return 0;
+    while (at < len) {                                                                      /* unknown even: refused */
+        size_t a = gz_bigsize_get(bytes + at, len - at, &type), b;
+        if (!a || (!(type & 1u) && type != 2 && type != 4 && type != 6)) return 0;
+        b = gz_bigsize_get(bytes + at + a, len - at - a, &l);
+        if (!b) return 0;
+        at += a + b + (size_t)l;
+    }
+    if (!field(s, 2, 4, &v)) return 0;
+    *force_from = gz_get_u32(v.data);
+    if (!field(s, 4, 4, &v)) return 0;
+    *force_by = gz_get_u32(v.data);
+    if (!field(s, 6, 1, &v) || v.data[0] > GZ_XF_WHY_CHANNEL_FAILED) return 0;
+    *why = v.data[0];
+    return *force_from <= *force_by;
 }

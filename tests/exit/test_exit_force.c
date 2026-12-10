@@ -273,19 +273,37 @@ static void test_schedule(void)
         CHECK(gz_xf_noticed(&PLAN, 0, sb) == GZ_XF_OK);
         CHECK(first_act(st, 0, GZ_XF_ACT_FORCE, sb, sb) == 0);
         CHECK(first_act(st, 0, GZ_XF_ACT_FORCE, sb, E) == sb + 1);
-        /* its channel failed: the notice at once, forcing a full lead later, before E_wd and spare_by */
+        /* its channel failed: told and forced at once, in the same block, before E_wd and spare_by (the lead is
+         * for end-of-life forcing only: a failed channel is enforced within H18's delta, test_htlc_failed) */
         plan_one(E, E - 300, d);
         fresh(st);
         st[0].chan_failed = 1;
         r = host_run(st, 0, E - 400, E);
-        CHECK(r.notice == E - 400 && r.force == E - 256 && r.force < sb);
-        CHECK(r.same_block == 0);
-        /* failed too late for the lead before force_by: told, never forced */
+        CHECK(r.notice == E - 400 && r.force == E - 400 && r.same_block == 1 && r.force < sb);
+        /* failed 100 blocks before force_by: forced then; failed at force_by: forced then; after it: never */
         plan_one(E, E - 300, d);
         fresh(st);
         st[0].chan_failed = 1;
         r = host_run(st, 0, fb - 100, E + 5);
-        CHECK(r.notice == fb - 100 && r.force == 0 && r.loss == fb);
+        CHECK(r.notice == fb - 100 && r.force == fb - 100 && r.loss == fb);
+        plan_one(E, E - 300, d);
+        fresh(st);
+        st[0].chan_failed = 1;
+        r = host_run(st, 0, fb, E + 5);
+        CHECK(r.notice == fb && r.force == fb && r.loss == fb);
+        plan_one(E, E - 300, d);
+        fresh(st);
+        st[0].chan_failed = 1;
+        r = host_run(st, 0, fb + 1, E + 5);
+        CHECK(r.notice == fb + 1 && r.force == 0 && r.loss == fb + 1);
+        /* told for end of life first, then the channel fails before the lead is over: forced at the failure */
+        plan_one(E, E - 300, d);
+        fresh(st);
+        r = host_run(st, 0, sb - 144, sb - 100);
+        CHECK(r.notice == sb - 144 && r.force == 0);
+        st[0].chan_failed = 1;
+        r = host_run(st, 0, sb - 99, E);
+        CHECK(r.force == sb - 99 && r.notice == 0);
     }
     /* H6: never before E_wd, even with the notice's lead long past, unless the member asked to leave */
     plan_one(E, E - 100, 2);                                   /* a wind-down that ends after spare_by */
@@ -297,12 +315,12 @@ static void test_schedule(void)
     fresh(st);
     st[0].asked_leave = 1;
     CHECK(first_act(st, 0, GZ_XF_ACT_FORCE, E - 400, E) == E - 400);
-    /* or its channel failed: then before E_wd too, but only a full lead after its notice */
+    /* or its channel failed: then before E_wd too, at once */
     plan_one(E, E - 100, 2);
     fresh(st);
     st[0].chan_failed = 1;
     r = host_run(st, 0, E - 400, E);
-    CHECK(r.notice == E - 400 && r.force == E - 256 && r.force < E - 100 && r.same_block == 0);
+    CHECK(r.notice == E - 400 && r.force == E - 400 && r.force < E - 100);
     /* everyone in, nobody told, at E: a notice and end_loss each, no forcing in that block or any later one */
     plan_one(E, 0, 1);
     memset(st, 0, sizeof st);
@@ -319,6 +337,78 @@ static void test_schedule(void)
     for (uint32_t i = 0; i < 3; i++) st[i].loss_recorded = 1;
     CHECK(gz_xf_due(&PLAN, st, E + 1, a, 12) == 0 && gz_xf_due(&PLAN, st, E + 200, a, 12) == 0);
     CHECK(gz_xf_due(NULL, st, E, a, 12) == 0 && gz_xf_due(&PLAN, NULL, E, a, 12) == 0);
+}
+
+/* An HTLC the host offered member m (forwarded from upstream) is in flight when m's channel fails at the
+ * payment's expiry X: m neither fulfilled nor failed it. The host's upstream payment expires at U = X + its
+ * delta toward m, H18's (n + 1)A + (B - 1) + M_host with n = d + 3. The host must have its HTLC-timeout buried,
+ * with M_host to spare, by U: its forcing starts at the failure (path n_tree = d + 2 steps, its commitment, then
+ * the HTLC-timeout, each confirmed within A, and B - 1 blocks more to bury it). Rule switched off (the end-of-life
+ * lead also applied to a failed channel): forcing starts 144 blocks later and the timeout misses U by 144
+ * blocks: the upstream payment times out back to its sender (possibly m's accomplice) while m still holds the
+ * preimage and can claim the HTLC with HTLC-success: the host pays downstream with nothing upstream.
+ * RD2-4's "failed" run does it on regtest. */
+static void test_htlc_failed(void)
+{
+    const uint32_t E = 3000, X = 1500;
+    const uint32_t delta[3] = {40, 46, 52};
+    gz_xf_state_t st[3];
+    gz_xf_consts_t k;
+    gz_xf_consts_signet(&k, 144);
+    for (uint8_t d = 1; d <= 3; d++) {
+        uint32_t n = (uint32_t)d + 3u;
+        uint32_t h18 = (n + 1u) * k.A + (k.B - 1u) + k.M_host;
+        CHECK(h18 == delta[d - 1]);
+        const uint32_t U = X + h18;
+        plan_one(E, E - 300, d);
+        fresh(st);
+        CHECK(PLAN.m[0].notice_at > U && PLAN.m[0].force_by > U);   /* mid-life: no end-of-life notice yet */
+        run_t r = host_run(st, 0, X - 20, X - 1);
+        CHECK(r.notice == 0 && r.force == 0);
+        st[0].chan_failed = 1;                                  /* the failure, at the expiry */
+        r = host_run(st, 0, X, U);
+        CHECK(r.notice == X && r.force == X);
+        uint32_t timeout_by = r.force + ((uint32_t)PLAN.m[0].n_tree + 2u) * k.A;   /* path, commitment, timeout */
+        CHECK(PLAN.m[0].n_tree == d + 2u);
+        CHECK(timeout_by + (k.B - 1u) + k.M_host <= U);          /* buried, M_host to spare, by the upstream expiry */
+        CHECK(timeout_by + (k.B - 1u) + k.M_host == U);          /* H18's delta is exactly this, no more */
+        /* switched off: the lead before forcing a failed channel */
+        uint32_t late_by = r.notice + k.notice_lead + ((uint32_t)PLAN.m[0].n_tree + 2u) * k.A;
+        CHECK(late_by + (k.B - 1u) + k.M_host == U + 144u);
+        CHECK(late_by > U);                                      /* the timeout is not even mined by U */
+    }
+}
+
+/* The notice's message (messages.md 15.1, force_notice, kind 257): odd, host to member, a hint. */
+static void test_notice_msg(void)
+{
+    uint8_t b[GZ_XF_NOTICE_MSG_LEN + 16];
+    uint32_t from = 0, by = 0;
+    uint8_t why = 9;
+    CHECK(GZ_XF_NOTICE_KIND == 257u && (GZ_XF_NOTICE_KIND & 1u) && GZ_XF_NOTICE_KIND >= 256u && GZ_XF_NOTICE_KIND <= 319u);
+    size_t n = gz_xf_notice_msg_encode(2810, 2954, GZ_XF_WHY_END_OF_LIFE, b, sizeof b);
+    CHECK(n == GZ_XF_NOTICE_MSG_LEN);
+    CHECK(gz_xf_notice_msg_decode(b, n, &from, &by, &why) == 1 && from == 2810 && by == 2954 && why == GZ_XF_WHY_END_OF_LIFE);
+    static const uint8_t want[] = {2, 4, 0, 0, 0x0a, 0xfa, 4, 4, 0, 0, 0x0b, 0x8a, 6, 1, 0};
+    CHECK(n == sizeof want && memcmp(b, want, n) == 0);
+    n = gz_xf_notice_msg_encode(1500, 2954, GZ_XF_WHY_CHANNEL_FAILED, b, sizeof b);
+    CHECK(gz_xf_notice_msg_decode(b, n, &from, &by, &why) == 1 && from == 1500 && why == GZ_XF_WHY_CHANNEL_FAILED);
+    CHECK(gz_xf_notice_msg_encode(1500, 2954, 2, b, sizeof b) == 0);          /* no such reason */
+    CHECK(gz_xf_notice_msg_encode(2955, 2954, 0, b, sizeof b) == 0);          /* forcing from after force_by */
+    CHECK(gz_xf_notice_msg_encode(1500, 2954, 0, b, n - 1) == 0);
+    for (size_t at = 0; at < n; at++) CHECK(gz_xf_notice_msg_decode(b, at, &from, &by, &why) == 0);
+    b[n - 1] = 2;                                                              /* reason 2 */
+    CHECK(gz_xf_notice_msg_decode(b, n, &from, &by, &why) == 0);
+    b[n - 1] = 1;
+    gz_put_u32(b + 2, 2955);                                                   /* from after by */
+    CHECK(gz_xf_notice_msg_decode(b, n, &from, &by, &why) == 0);
+    gz_put_u32(b + 2, 1500);
+    CHECK(gz_xf_notice_msg_decode(b, n, &from, &by, &why) == 1);
+    size_t at = n;
+    uint8_t v = 0;
+    CHECK(gz_rec_put(b, sizeof b, &at, 9, &v, 1) == GZ_OK && gz_xf_notice_msg_decode(b, at, &from, &by, &why) == 1);  /* odd: ignored */
+    at = n;
+    CHECK(gz_rec_put(b, sizeof b, &at, 8, &v, 1) == GZ_OK && gz_xf_notice_msg_decode(b, at, &from, &by, &why) == 0);  /* even: refused */
 }
 
 static void test_credit(void)
@@ -470,6 +560,8 @@ int main(void)
     test_dates_table();
     test_spare_goes_to_whom();
     test_schedule();
+    test_htlc_failed();
+    test_notice_msg();
     test_credit();
     test_plan_record();
     test_end_loss_record();
