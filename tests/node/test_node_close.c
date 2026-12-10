@@ -8,6 +8,7 @@
  * records each party saved, and that nothing is signed or broadcast when a rule
  * says no. */
 #include "node_test.h"
+#include "internal.h"
 #include "gazpacho/close.h"
 #include "gazpacho/close_member.h"
 #include "gazpacho/node_exit.h"
@@ -792,6 +793,29 @@ static void test_no_memory(void)
     memset(H, 0, sizeof H);
 }
 
+/* ---- the close's watches: on the exit engines' budget, and only with its memory ----------------- */
+
+static void test_watch_budget(void)
+{
+    /* a member with close memory: the exit engines' GZ_NODE_EXIT_WATCHES and the close's own, one over refused */
+    world();
+    party(1);
+    size_t n = GZ_NODE_EXIT_WATCHES + GZ_NODE_CLOSE_WATCHES, ok = 0;
+    for (uint32_t i = 0; i <= n; i++) {
+        gz_action_t a;
+        memset(&a, 0, sizeof a);
+        a.kind = GZ_ACTION_WATCH_OUTPOINT;
+        memset(a.u.watch_outpoint.outpoint.txid, 0x66, 32);
+        a.u.watch_outpoint.outpoint.vout = i;
+        a.u.watch_outpoint.depth = 6;
+        int r = gz_watch_note((gz_node_t *)H[1].n, &a, ENG_EXIT);
+        if (i < n) ok += r == 1;
+        else CHECK(r == -1);
+    }
+    CHECK(ok == n);
+    h_free(&H[1]);
+}
+
 int main(void)
 {
     SECP = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
@@ -808,6 +832,7 @@ int main(void)
     test_forged_answer();
     test_at_join_locked();
     test_no_memory();
+    test_watch_budget();
     for (uint32_t i = 0; i < NP; i++) {
         free(SIGN_MEM[i]);
         free(EXIT_MEM[i]);

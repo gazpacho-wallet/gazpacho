@@ -158,7 +158,7 @@ target_include_directories(test_node_exit_host PRIVATE ${secp256k1-zkp_SOURCE_DI
 gz_add_test(node_close tests/node/test_node_close.c gazpacho_node_test)
 target_compile_definitions(test_node_close PRIVATE GZ_TEST_KINDS)
 target_link_libraries(test_node_close PRIVATE secp256k1)
-target_include_directories(test_node_close PRIVATE ${secp256k1-zkp_SOURCE_DIR}/include)
+target_include_directories(test_node_close PRIVATE ${secp256k1-zkp_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/core/node)
 # Hostile peer events in a fuzz target: never an error from the node.
 if(GZ_LIBFUZZER)
   add_executable(fuzz_node tests/node/fuzz_node.c)
@@ -230,7 +230,7 @@ string(JOIN " " GZ_NODE_SCAN_FLAGS ${GZ_CORE_SCAN_FLAGS} -I${CMAKE_CURRENT_SOURC
        -I${CMAKE_CURRENT_SOURCE_DIR}/core/node -I${CMAKE_CURRENT_SOURCE_DIR}/core/lobby/include
        -I${CMAKE_CURRENT_SOURCE_DIR}/core/tree/include -I${CMAKE_CURRENT_SOURCE_DIR}/core/funding/include
        -I${CMAKE_CURRENT_SOURCE_DIR}/core/signing/include -I${CMAKE_CURRENT_SOURCE_DIR}/core/exit/include
-       -I${secp256k1-zkp_SOURCE_DIR}/include)
+       -I${CMAKE_CURRENT_SOURCE_DIR}/core/close/include -I${secp256k1-zkp_SOURCE_DIR}/include)
 # With the signing engine (P4.3) the node calls into secp256k1-zkp: the
 # signing engine's exact list of calls, and nothing else.
 add_test(NAME node_isolation

@@ -172,9 +172,10 @@ static void test_sizes(void)
     CHECK(GZ_NODE_EXIT_WATCHES == 4u * 3u * (8u + 2u));
     CHECK(GZ_NODE_MAX_WATCHES >= 2 * TE_MAX_WATCHES + GZ_NODE_MAX_SLOTS * TS_MAX_WATCHES +
                                     GZ_NODE_FUNDING_WATCHES + GZ_NODE_EXIT_WATCHES);
-    /* The host's recovery's budget (P5) is the larger: GZ_NODE_EXIT_SLOTS of GZ_NODE_EXIT_HOST_WATCHES. */
+    /* The host's recovery's budget (P5) is the larger: GZ_NODE_EXIT_SLOTS of GZ_NODE_EXIT_HOST_WATCHES; the
+     * cooperative close's own (closeslot.c) on top, used only with its memory. */
     CHECK(GZ_NODE_MAX_WATCHES == 2 * TE_MAX_WATCHES + GZ_NODE_MAX_SLOTS * TS_MAX_WATCHES + GZ_NODE_FUNDING_WATCHES +
-                                     GZ_NODE_EXIT_SLOTS * GZ_NODE_EXIT_HOST_WATCHES);
+                                     GZ_NODE_EXIT_SLOTS * GZ_NODE_EXIT_HOST_WATCHES + GZ_NODE_CLOSE_WATCHES);
     CHECK(GZ_NODE_MAX_WATCHES <= 1024);         /* the program's chain worker holds 1024 (GZP_MAX_WATCHES, P5) */
 }
 
