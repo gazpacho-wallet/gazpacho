@@ -782,10 +782,13 @@ typedef struct {
 /* Each engine's budget of distinct watches (7.2), as for timers: an engine
  * that asks for more broke its own cap (GZ_ERR_BUG), so the registry can
  * never be full. A slot's watches are forgotten when it closes. */
-_Static_assert(2 * TE_MAX_WATCHES + GZ_NODE_MAX_SLOTS * TS_MAX_WATCHES + GZ_NODE_FUNDING_WATCHES + GZ_NODE_EXIT_ENGINE_WATCHES +
-                       CHP_MAX_WATCHES ==
+_Static_assert(2 * TE_MAX_WATCHES + GZ_NODE_MAX_SLOTS * TS_MAX_WATCHES + GZ_NODE_FUNDING_WATCHES + GZ_NODE_ROLE_WATCHES ==
                    MAX_WATCHES,
                "the engines' watch budgets must fit the registry (7.2)");
+/* Each role's own engines within the role's share: a host's exit engines (its
+ * channel part watches nothing), a member's exit engines and channel part. */
+_Static_assert(GZ_NODE_EXIT_ENGINE_WATCHES <= GZ_NODE_ROLE_WATCHES && GZ_NODE_EXIT_WATCHES + CHP_MAX_WATCHES <= GZ_NODE_ROLE_WATCHES,
+               "each role's engines fit the role's share of the registry (7.2)");
 
 /* ---- hand-offs ---------------------------------------------------------- */
 
