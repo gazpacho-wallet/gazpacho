@@ -100,6 +100,30 @@ static void gate(void)
     CHECK(S.member.e->p.own_n == 0 && S.member.e->p.own_state.member_balance == 0);
     CHECK(sim_last(&S.member)->own_n == 0);
     sim_free(&S);
+    /* the open passed, but no gate to ask (CN-17, fail closed): the host
+     * offers nothing, and a member without one takes nothing offered */
+    CHECK(sim_init(&S, ctx, 1, 1));
+    S.host.cfg.gate = S.host.e->cfg.gate = NULL;
+    S.member.cfg.gate = S.member.e->cfg.gate = NULL;
+    CHECK(sim_open(&S));
+    CHECK(sim_call_add(&S, &S.host, 50000, h, 700) == GZ_CHE_E_REFUSED);
+    CHECK(S.host.e->p.n_upd == 0);
+    S.host.cfg.gate = S.host.e->cfg.gate = sim_gate;
+    CHECK(sim_call_add(&S, &S.host, 50000, h, 700) == GZ_CHE_OK);
+    CHECK(sim_call_commit(&S, &S.host) == GZ_CHE_OK);
+    CHECK(sim_deliver(&S, &S.member) == GZ_CHE_E_FAILED);
+    CHECK(S.member.e->p.own_n == 0 && S.member.e->p.own_state.member_balance == 0 &&
+          S.member.e->p.own_state.n_htlcs == 0);
+    sim_free(&S);
+    /* the open passed, the gate asked at the update says no: refused */
+    CHECK(sim_init(&S, ctx, 1, 1));
+    CHECK(sim_open(&S));
+    S.host.gate_answer = 0;
+    CHECK(sim_call_add(&S, &S.host, 50000, h, 700) == GZ_CHE_E_REFUSED);
+    CHECK(S.host.e->p.n_upd == 0);
+    S.host.gate_answer = 1;
+    CHECK(sim_call_add(&S, &S.host, 50000, h, 700) == GZ_CHE_OK);
+    sim_free(&S);
 }
 
 /* ---- 9.3: a payment to the member, steps 1 and 2 ---- */

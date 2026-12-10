@@ -9,6 +9,22 @@
 #define CHE_MAGIC 0x63686531u   /* "che1" */
 
 static gz_ch_side_t me(const gz_che_t *e) { return e->cfg.role; }
+
+/* The zero-balance gate (14, CN-17) for a credit of `amount` to the member:
+ * the open's answer, then the gate asked for this change, with what the
+ * member holds in the latest own commitment (its balance and the payments
+ * the host offered it). No callback, no credit (fail closed). */
+static int gate_credit(const gz_che_t *e, uint64_t amount)
+{
+    uint64_t held;
+    uint32_t i;
+    if (!e->cfg.gate_passed || !e->cfg.gate) return 0;
+    held = e->p.own_state.member_balance;
+    for (i = 0; i < e->p.own_state.n_htlcs && i < GZ_CH_MAX_HTLC; i++)
+        if (e->p.own_state.htlcs[i].offered_by_host) held += e->p.own_state.htlcs[i].amount;
+    if (held > GZ_CH_MAX_AMOUNT || amount > GZ_CH_MAX_AMOUNT) return 0;
+    return e->cfg.gate(e->cfg.gate_ctx, held, held + amount) == 1;
+}
 static gz_ch_side_t them(const gz_che_t *e) { return e->cfg.role == GZ_CH_SIDE_HOST ? GZ_CH_SIDE_MEMBER : GZ_CH_SIDE_HOST; }
 
 /* ---- the output list ---- */
@@ -370,7 +386,7 @@ gz_che_err_t gz_che_add(gz_che_t *e, uint64_t amount, const uint8_t hash[32], ui
     if (e->p.failed || e->p.own_n == GZ_CHE_NONE) return GZ_CHE_E_STATE;
     if (amount == 0 || amount > GZ_CH_MAX_AMOUNT || cltv == 0 || cltv >= 500000000u) return GZ_CHE_E_ARG;
     /* the zero-balance gate: the host offers a member nothing before it */
-    if (me(e) == GZ_CH_SIDE_HOST && !e->cfg.gate_passed) return GZ_CHE_E_REFUSED;
+    if (me(e) == GZ_CH_SIDE_HOST && !gate_credit(e, amount)) return GZ_CHE_E_REFUSED;
     if (count_way(e, me(e)) >= GZ_CHE_MAX_EACH_WAY) return GZ_CHE_E_REFUSED;
     if (e->p.n_upd == GZ_CHE_MAX_UPD) return GZ_CHE_E_FULL;
     u = &e->p.upd[e->p.n_upd];
@@ -431,7 +447,7 @@ static gz_che_err_t recv_add(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t *o
         return fail(e, out);
     /* L1 and the zero-balance gate (14): before it the member accepts no
      * payment; the host's offer is a protocol breach, and fails the channel */
-    if (me(e) == GZ_CH_SIDE_MEMBER && !e->cfg.gate_passed) return fail(e, out);
+    if (me(e) == GZ_CH_SIDE_MEMBER && !gate_credit(e, m->amount)) return fail(e, out);
     if (count_way(e, them(e)) >= GZ_CHE_MAX_EACH_WAY || e->p.n_upd == GZ_CHE_MAX_UPD) return fail(e, out);
     u = &e->p.upd[e->p.n_upd++];
     memset(u, 0, sizeof *u);

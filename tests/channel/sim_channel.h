@@ -37,6 +37,7 @@ struct sim_node {
     /* a crash: before the action numbered `crash_at` (counting every action
      * this node executes), it stops; -1 never */
     long crash_at, acts;
+    int gate_answer;                 /* what this node's gate callback answers (sim_gate) */
     int crashed, restarts;
     /* every message this node sent, for transcript checks */
     gz_che_msg_t sent[SIM_MAX_SAVES];
@@ -99,12 +100,24 @@ static inline int simp_hsecret(void *c, uint8_t s[32], uint8_t pt[33])
     return (int)gz_sg_ch_host_secret(p->sg, s, pt);
 }
 
+/* The simulator's own zero-balance gate (the engine credits nothing without
+ * one): it answers what the test set, for every amount. */
+static inline int sim_gate(void *c, uint64_t owed_held, uint64_t owed_new)
+{
+    (void)owed_held;
+    (void)owed_new;
+    return ((const sim_node_t *)c)->gate_answer;
+}
+
 static inline void sim_cfg(sim_t *s, sim_node_t *nd, gz_ch_side_t role, int gate)
 {
     memset(&nd->cfg, 0, sizeof nd->cfg);
     nd->cfg.role = role;
     chw_state(&s->w, &nd->cfg.base, 0);
     nd->cfg.gate_passed = gate;
+    nd->gate_answer = gate;
+    nd->cfg.gate = sim_gate;
+    nd->cfg.gate_ctx = nd;
     nd->cfg.ctx = s->w.ctx;
     nd->cfg.signer.ctx = nd->party;
     nd->cfg.signer.vnonce = simp_vnonce;
