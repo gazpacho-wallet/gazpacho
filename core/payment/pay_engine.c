@@ -178,7 +178,7 @@ gz_pay_err_t gz_pay_init(gz_pay_t *p, const gz_pay_config_t *cfg)
     if (r != GZ_PAY_OK) return r;
     /* the host's instance: what binds its guard to these records (H22) */
     if (cfg->role == GZ_CH_SIDE_HOST &&
-        (cfg->random.secret(cfg->random.ctx, p->p.instance, sizeof p->p.instance) != 0 ||
+        (cfg->random.fill(cfg->random.ctx, p->p.instance, sizeof p->p.instance) != 0 ||
          !nonzero(p->p.instance, sizeof p->p.instance))) {
         memset(p, 0, sizeof *p);
         return GZ_PAY_E_STATE;
