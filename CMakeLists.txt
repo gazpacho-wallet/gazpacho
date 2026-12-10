@@ -137,6 +137,7 @@ gz_add_test(node_exit tests/node/test_node_exit.c gazpacho_node_test)
 target_link_libraries(test_node_exit PRIVATE gazpacho_tree_import)
 target_include_directories(test_node_exit PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node)
 target_compile_definitions(test_node_exit PRIVATE GZ_TEST_KINDS)
+target_link_libraries(test_node_exit PRIVATE secp256k1)
 # The release node: no test engine, and kind 32767 is just an unknown kind.
 gz_add_test(node_release tests/node/test_node_release.c gazpacho_node)
 # The lobby in the composite (P4.2): whole nodes, a host and its members with

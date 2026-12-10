@@ -1248,6 +1248,8 @@ typedef struct {
     uint8_t addr_len;
     uint8_t approval;               /* member: close_approval's value (GZ_CA_*) */
     uint64_t approval_ms;
+    uint8_t pinned;                 /* a close record of the factory is in the journal (approval, plan, status): the
+                                     * basis is never given up for another while its close has not ended (H1) */
 } cl_basis_t;
 /* Fill a member's basis from its open lobby and the round whose funding went Live (signslot.c): 1, or 0. */
 int gz_sg_close_basis_member(gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *funding, cl_basis_t *b);

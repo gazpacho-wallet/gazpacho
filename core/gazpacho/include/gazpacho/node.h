@@ -361,6 +361,17 @@ typedef struct {
     uint32_t test_close_member;
     uint64_t test_close_amount;
     uint32_t test_close_stop_after_nonces;
+    /* More of 12.2's switches (test builds only): the host sends its check past its own refusals
+     * (recovering, too late; S14f(1)); a member refuses every close proposal before its nonce (S14b(2));
+     * the host's answers in the proposal: 1 member test_close_answer_member's left out, 2 its signature
+     * spoiled, 3 no answer checked against the host's records; with 1 to 3 the host's own check of its
+     * proposal (H40 item 10) is off, so only the members' CCL-14 stands (S14e(2)); a member's ready answers
+     * state test_close_answer_balance (0: its own b). */
+    uint32_t test_close_force;
+    uint32_t test_close_refuse;
+    uint32_t test_close_answers;
+    uint32_t test_close_answer_member;
+    uint64_t test_close_answer_balance;
     uint32_t test_sign_outcome;        /* test builds only: GZ_TEST_SIGN_* (0: funding) */
     uint32_t test_sign_delay_ms;       /* test builds only: how long after begin */
     uint32_t test_engines;             /* test builds only: 0, 1 or 2 test engines */

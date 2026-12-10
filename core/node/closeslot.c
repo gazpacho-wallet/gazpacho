@@ -94,6 +94,7 @@ struct cl_mem {
     uint32_t basis_next;
     cl_t e[GZ_NODE_CLOSES];
     int started, timer_set, in_call;
+    uint32_t load_skipped;                /* close records whose basis was not held at load */
     size_t n_pend;
     cl_pending_t pend[4];
     /* work */
@@ -112,6 +113,8 @@ struct cl_mem {
     gz_close_member_t view;
     gz_close_prior_t prior[GZ_SIGN_MAX_ROUNDS];
 };
+
+static size_t last_save(const gz_node_t *c, const gz_action_list_t *out);
 
 size_t gz_node_close_size(void)
 {
@@ -289,6 +292,15 @@ static gz_status_t basis_save(gz_node_t *c, const cl_basis_t *b, gz_action_list_
         if (st == GZ_OK) st = gz_rec_put(c->cl->rec, sizeof c->cl->rec, &at, 28, v, 4);
         if (st != GZ_OK) return gz_c_bug(c, ENG_EXIT);
     }
+    /* journal.md: in the batch of the exit record just saved (exit_live, a member's; exit_hold, the host's), so
+     * that no restart sees a Live factory without its basis (qr214 L1) */
+    size_t join = last_save(c, out);
+    if (join != SIZE_MAX) {                                                           /* RULE-NODE:CLOSE_BASIS_JOINS */
+        c->cl->r.type = GZ_CL_REC_BASIS;
+        c->cl->r.bytes.data = c->cl->rec;
+        c->cl->r.bytes.len = at;
+        return gz_action_list_save_append(out, join, &c->cl->r, 1);
+    }
     return save1(c, out, GZ_CL_REC_BASIS, at);
 }
 
@@ -340,7 +352,7 @@ static int basis_dec(gz_bytes_t r, cl_basis_t *b)
     b->key_index = gz_get_u32(v.data);
     if (!b->host) {
         if (!fld(r, 26, 0, &v) || v.len > GZ_LOBBY_MAX_ADDRESS) return 0;
-        memcpy(b->addr, v.data, v.len);
+        if (v.len) memcpy(b->addr, v.data, v.len);                                   /* none: NULL data */
         b->addr_len = (uint8_t)v.len;
     }
     b->used = 1;
@@ -354,11 +366,16 @@ static int basis_put(gz_node_t *c, const cl_basis_t *b)
         for (size_t k = 0; k < CL_BASES && i < 0; k++)
             if (!c->cl->basis[k].used) i = (int)k;
         if (i < 0) {
-            /* full: the oldest whose close is not in progress gives way */
+            /* full: the oldest that no record of the journal names, or whose close has ended, gives way. The rule
+             * reads only what the journal holds (pinned, ended), so a load makes the same choices as the run
+             * that wrote it (H1); a close in progress in memory is kept as well */
             for (uint32_t n = 0; n < CL_BASES && i < 0; n++) {
                 int k = (int)(c->cl->basis_next++ % CL_BASES);
                 int e = entry_find(c, c->cl->basis[k].scope);
-                if (e < 0 || c->cl->e[e].cm.ended) {
+                int ended = e >= 0 && c->cl->e[e].cm.ended;
+                int busy = e >= 0 && !ended && (c->cl->e[e].hstate == CLH_CHECKING || c->cl->e[e].hstate == CLH_SIGNING ||
+                                                c->cl->e[e].cm.paused || c->cl->e[e].cm.n);
+                if ((!c->cl->basis[k].pinned || ended) && !busy) {                     /* RULE-NODE:CLOSE_BASIS_PINNED */
                     if (e >= 0) c->cl->e[e].used = 0;
                     i = k;
                 }
@@ -366,12 +383,14 @@ static int basis_put(gz_node_t *c, const cl_basis_t *b)
             if (i < 0) return -1;
         }
     }
-    uint8_t ap = c->cl->basis[i].used && same(c->cl->basis[i].scope, b->scope, 32) ? c->cl->basis[i].approval : 0;
+    int kept = c->cl->basis[i].used && same(c->cl->basis[i].scope, b->scope, 32);
+    uint8_t ap = kept ? c->cl->basis[i].approval : 0, pin = kept ? c->cl->basis[i].pinned : 0;
     uint64_t apm = ap ? c->cl->basis[i].approval_ms : 0;
     c->cl->basis[i] = *b;
     c->cl->basis[i].used = 1;
     c->cl->basis[i].approval = ap;
     c->cl->basis[i].approval_ms = apm;
+    c->cl->basis[i].pinned = pin;
     return i;
 }
 
@@ -411,6 +430,7 @@ static gz_status_t plan_save(gz_node_t *c, cl_t *e, uint32_t dest, gz_action_lis
     gz_put_u32(v, c->tip);
     if (st == GZ_OK) st = gz_rec_put(o, cap, &at, 14, v, 4);
     if (st != GZ_OK) return gz_c_bug(c, ENG_EXIT);
+    b->pinned = 1;                                                                    /* its record saved: as at load */
     return save1(c, out, GZ_CLOSE_REC_PLAN, at);
 }
 
@@ -426,7 +446,13 @@ gz_status_t gz_cl_load(gz_node_t *c, const gz_record_t *rec)
     }
     if (!gz_rec_valid(rec->bytes)) return GZ_ERR_CORRUPT;
     if (gz_rec_find(rec->bytes, 2, &v) != 1 || v.len != 32) return GZ_ERR_CORRUPT;
-    if ((bi = basis_find(c, v.data)) < 0) return GZ_ERR_CORRUPT;                     /* every close record follows its basis */
+    if ((bi = basis_find(c, v.data)) < 0) {
+        /* its basis is not held: never the case for a journal this code wrote (the basis is pinned by the
+         * factory's first close record); counted and told at the start, never a reason not to start (H1) */
+        c->cl->load_skipped++;                                                        /* RULE-NODE:CLOSE_LOAD_SKIPS */
+        return GZ_OK;
+    }
+    c->cl->basis[bi].pinned = 1;
     if (rec->type == GZ_CLOSE_REC_APPROVAL) {
         if (c->cl->basis[bi].host || gz_rec_find(rec->bytes, GZ_CA_F_VALUE, &v) != 1 || v.len != 1 || v.data[0] > GZ_CA_DECLINED)
             return GZ_ERR_CORRUPT;
@@ -529,6 +555,8 @@ static void view_of(gz_node_t *c, cl_t *e, gz_close_member_t *m)
 /* ---- messages --------------------------------------------------------------------- */
 
 /* Sign records[0..n) for (kind, scope) with this party's contribution key and send them on `link`. */
+static gz_status_t timer_arm(gz_node_t *c, gz_action_list_t *out);
+
 static gz_status_t cl_send(gz_node_t *c, cl_t *e, const gz_link_t *link, uint16_t kind, size_t n, gz_action_list_t *out)
 {
     cl_basis_t *b = basis_of(c, e);
@@ -633,11 +661,16 @@ static gz_status_t member_check(gz_node_t *c, const gz_event_t *ev, gz_action_li
     cl_t *e = &c->cl->e[i];
     view_of(c, e, &c->cl->view);
     gz_cm_answer(&e->cm, &c->cl->view, &chk, mono(c), partials_out(c, b->scope), &ans);
+#ifdef GZ_TEST_KINDS
+    if (c->cfg.test_close_answer_balance && ans.ready) ans.balance_sat = c->cfg.test_close_answer_balance;   /* S14e(2) */
+#endif
     if ((n = gz_close_answer_encode(&ans, c->cl->msg + GZ_RMSG_HEADER, sizeof c->cl->msg - GZ_RMSG_HEADER - 66)) == 0)
         return gz_c_bug(c, ENG_EXIT);
     gz_status_t st = cl_line(c, out, ans.ready ? "close-answer ready" : "close-answer not-ready", b->scope, " reason=",
                              ans.reason);
     if (st != GZ_OK) return st;
+    /* a ready answer pauses: the close's tick ends the pause at its time if no proposal comes (record 8) */
+    if (ans.ready && (st = timer_arm(c, out)) != GZ_OK) return st;                     /* RULE-NODE:CLOSE_PAUSE_ENDS */
     return cl_send(c, e, &ev->u.message.link, GZ_KIND_CLOSE_ANSWER, n, out);
 }
 
@@ -722,13 +755,32 @@ static gz_status_t host_propose(gz_node_t *c, cl_t *e, gz_action_list_t *out)
     gz_tree_proposal_t *p = &c->cl->p;
     gz_sign_begin_t sb;
     const uint8_t *recs[GZ_SIGN_MAX_PARTICIPANTS];
-    size_t lens[GZ_SIGN_MAX_PARTICIPANTS], n = b->n_parts - 1, alen;
+    size_t lens[GZ_SIGN_MAX_PARTICIPANTS], n = b->n_parts - 1, n_ans = n, alen;
     for (size_t j = 0; j < n; j++) {
         gz_put_u64(c->cl->amounts_be + 8 * j, e->plan[j + 1]);
         recs[j] = e->answers[j + 1];
         lens[j] = e->alen[j + 1];
     }
-    if ((alen = gz_close_answers_put(recs, lens, n, c->cl->answers_buf, sizeof c->cl->answers_buf)) == 0)
+#ifdef GZ_TEST_KINDS
+    /* S14's underpay switch: a host fault between its plan and its proposal: the proposal states
+     * test_close_amount for that member (its plan, its record and the member's answer say 0) */
+    if (c->cfg.test_close_member && (c->cfg.test_close_member & 0x7fffffffu) - 1u < n)
+        gz_put_u64(c->cl->amounts_be + 8 * ((c->cfg.test_close_member & 0x7fffffffu) - 1u), c->cfg.test_close_amount);
+    /* S14e(2): member M's answer left out of the proposal (1), or with its signature spoiled (2), in the host's
+     * unused slot 0 */
+    if ((c->cfg.test_close_answers == 1 || c->cfg.test_close_answers == 2) && c->cfg.test_close_answer_member - 1u < n) {
+        size_t k = c->cfg.test_close_answer_member - 1u;
+        if (c->cfg.test_close_answers == 1) {
+            for (size_t j = k; j + 1 < n; j++) { recs[j] = recs[j + 1]; lens[j] = lens[j + 1]; }
+            n_ans--;
+        } else if (lens[k]) {
+            memcpy(e->answers[0], recs[k], lens[k]);
+            e->answers[0][lens[k] - 1] ^= 1u;
+            recs[k] = e->answers[0];
+        }
+    }
+#endif
+    if ((alen = gz_close_answers_put(recs, lens, n_ans, c->cl->answers_buf, sizeof c->cl->answers_buf)) == 0)
         return gz_c_bug(c, ENG_EXIT);
     memset(p, 0, sizeof *p);
     p->purpose = GZ_SIGN_PURPOSE_CLOSE;
@@ -763,6 +815,14 @@ static gz_status_t host_propose(gz_node_t *c, cl_t *e, gz_action_list_t *out)
     gz_status_t st = gz_sg_close_enter(c, 0, &sb, b->scope, NULL, 0, out);
     if (st != GZ_OK) return st;
     return cl_line(c, out, "close-propose", b->scope, " attempt=", e->attempt);
+}
+
+/* The host's own record of member j's balance (channel.md 4.5's commitment pair). Slice 1.5 has no channels:
+ * nothing is owed to any member (INTERIM), so 0. */
+static uint64_t host_record(const gz_node_t *c, const cl_basis_t *b, uint32_t j)
+{
+    (void)c; (void)b; (void)j;
+    return 0;
 }
 
 /* Every member answered the check sent again ready, with the plan's amounts: the next attempt, if the
@@ -819,20 +879,21 @@ static gz_status_t host_answer(gz_node_t *c, const gz_event_t *ev, gz_action_lis
         if ((st = cl_line(c, out, "close-not-ready-reason", b->scope, " reason=", a.reason)) != GZ_OK) return st;
         return host_cancel(c, e, GZ_CLOSE_C_NOT_READY, out);
     }
-    uint64_t bal = a.balance_sat;
+    /* H40 items 2, 9 and 10: each member's amount is the host's own record of its balance (INTERIM: nothing is
+     * owed, 0), never the member's word; once planned, every attempt of the check pays the plan. A signed answer
+     * stating another balance cancels (reason 2); it stays in memory as the evidence (qr214 M1) */
+    uint64_t want = e->planned ? e->plan[j] : host_record(c, b, j);
 #ifdef GZ_TEST_KINDS
-    if ((c->cfg.test_close_member & 0x7fffffffu) == j) bal = c->cfg.test_close_amount;   /* S14's 1-sat test */
+    if (c->cfg.test_close_answers == 3) a.balance_sat = want;   /* S14e(2): the answer's word not checked (kept as sent) */
 #endif
-    /* H40 item 9: the check sent again before a next attempt; an answer stating another b than the plan
-     * cancels (every attempt of one check pays each member the same) */
-    if (e->planned && bal != e->plan[j]) {                                            /* RULE-NODE:CLOSE_RECHECK_SAME_B */
-        if ((st = cl_line(c, out, "close-answer-changed", b->scope, " member=", j)) != GZ_OK) return st;
+    memcpy(e->answers[j], ev->u.message.records.data, ev->u.message.records.len);
+    e->alen[j] = (uint16_t)ev->u.message.records.len;
+    if (a.balance_sat != want) {                                                      /* RULE-NODE:CLOSE_ANSWER_IS_RECORD */
+        if ((st = cl_line(c, out, "close-answer-differs", b->scope, " member=", j)) != GZ_OK) return st;
         return host_cancel(c, e, GZ_CLOSE_C_REFUSED, out);
     }
     e->ready |= 1u << j;
-    e->plan[j] = bal;
-    memcpy(e->answers[j], ev->u.message.records.data, ev->u.message.records.len);
-    e->alen[j] = (uint16_t)ev->u.message.records.len;
+    e->plan[j] = want;
     if ((st = cl_line(c, out, "close-ready", b->scope, " member=", j)) != GZ_OK) return st;
     uint32_t all = ((b->n_parts >= 32 ? 0u : (1u << b->n_parts)) - 1u) & ~1u;
     if ((e->ready & all) != all) return GZ_OK;
@@ -875,8 +936,12 @@ static gz_status_t host_command(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *
             return np_command_result(out, cmd, 409, "close_in_progress");
     }
     if (!c->tip) return np_command_result(out, cmd, 503, "chain_in_doubt");
-    if (gz_xs_recovering(c, b->scope)) return np_command_result(out, cmd, 409, "recovering");   /* RULE-NODE:CLOSE_NOT_IN_RECOVERY */
-    if (too_late(c, b)) return np_command_result(out, cmd, 409, "too_late");
+    int force = 0;
+#ifdef GZ_TEST_KINDS
+    force = c->cfg.test_close_force != 0;                                             /* S14f(1): past its own refusals */
+#endif
+    if (gz_xs_recovering(c, b->scope) && !force) return np_command_result(out, cmd, 409, "recovering");   /* RULE-NODE:CLOSE_NOT_IN_RECOVERY */
+    if (too_late(c, b) && !force) return np_command_result(out, cmd, 409, "too_late");
     if (!port || !port->dest_script) return np_command_result(out, cmd, 503, "close_unavailable");
     if ((i = entry_take(c, bi)) < 0) return np_command_result(out, cmd, 503, "close_unavailable");
     cl_t *e = &c->cl->e[i];
@@ -921,6 +986,7 @@ static gz_status_t member_command(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t
     if ((st = gz_cm_approve(&e->cm, vv.data[0], now_ms(c), out)) != GZ_OK) return st;   /* RULE-NODE:CLOSE_APPROVAL_SAVED */
     c->cl->basis[bi].approval = vv.data[0];
     c->cl->basis[bi].approval_ms = e->cm.approval_ms;
+    c->cl->basis[bi].pinned = 1;                                                      /* its record saved: as at load */
     if ((st = member_connect(c, e, vv.data[0] != GZ_CA_WITHDRAWN, out)) != GZ_OK) return st;
     if ((st = watch_funding(c, e, out)) != GZ_OK) return st;
     if ((st = cl_line(c, out, "close-approval", sc.data, " value=", vv.data[0])) != GZ_OK) return st;
@@ -1013,13 +1079,14 @@ uint16_t gz_cl_build(gz_node_t *c, const gz_sign_build_in_t *in, gz_sign_def_t *
     if (b->host || in->replay) {
         int own_check = b->host && !in->replay, underpay = 0;
 #ifdef GZ_TEST_KINDS
-        /* S14's underpay: the records say test_close_amount for the member, the close pays it nothing (INTERIM has
-         * no member output, so this close builds); only the members' checks stand, unless the high bit keeps the
-         * host's own check (H40 item 10) */
+        /* S14's underpay: the proposal says test_close_amount for the member, the close pays it nothing (INTERIM
+         * has no member output, so this close builds); only the members' checks stand, unless the high bit keeps
+         * the host's own check (H40 item 10: the proposal against its plan) */
         if (b->host && c->cfg.test_close_member) {
             underpay = 1;
             if (!(c->cfg.test_close_member & 0x80000000u)) own_check = 0;
         }
+        if (b->host && c->cfg.test_close_answers) own_check = 0;                       /* S14e(2) */
 #endif
         if (!close_in(b, pr, &c->cl->tx, underpay)) return 9;
         if (own_check) {
@@ -1042,6 +1109,13 @@ uint16_t gz_cl_build(gz_node_t *c, const gz_sign_build_in_t *in, gz_sign_def_t *
     if (!in->link || !same(in->link->remote.key, b->host_key.key, 33)) return GZ_SIGN_BUILD_IGNORE;   /* RULE-NODE:CLOSE_HOST_LINK */
     if ((i = entry_find(c, scope)) < 0) return GZ_SIGN_BUILD_IGNORE;
     cl_t *e = &c->cl->e[i];
+#ifdef GZ_TEST_KINDS
+    if (c->cfg.test_close_refuse) {                                                   /* S14b(2): round_abort 1 */
+        c->sg_refused++;
+        if (c->sg_out && c->sg_line_st == GZ_OK) c->sg_line_st = cl_line(c, c->sg_out, "test-close-refuse", scope, NULL, 0);
+        return 1;
+    }
+#endif
     gz_cm_proposed(&e->cm, pr->check_id);
     view_of(c, e, &c->cl->view);
     prior_of(c, in, &c->cl->view);
@@ -1107,6 +1181,7 @@ static gz_status_t on_held(gz_node_t *c, cl_t *e, const gz_sign_round_t *r, gz_a
     }
     gz_status_t st = gz_cm_held(&e->cm, r->id, c->cl->signed_tx, n, txid, amount, out, join);   /* RULE-NODE:CLOSE_HELD_SAVED */
     if (st != GZ_OK) return st == GZ_ERR_NO_SPACE ? gz_c_bug(c, ENG_EXIT) : st;
+    b->pinned = 1;                                                                    /* close_status saved: as at load */
     return cl_line(c, out, "close-held", b->scope, " amount=", amount);
 }
 
@@ -1362,6 +1437,9 @@ gz_status_t gz_cl_start(gz_node_t *c, gz_action_list_t *out)
     gz_status_t st;
     if (!c->cl || c->cl->started) return GZ_OK;
     c->cl->started = 1;
+    if (c->cl->load_skipped &&
+        (st = cl_line(c, out, "close-load-skipped", c->cl->basis[0].scope, " records=", c->cl->load_skipped)) != GZ_OK)
+        return st;
     /* every held close: sent again and watched (8); a member's standing word: its link again */
     for (int i = 0; i < GZ_NODE_CLOSES; i++) {
         cl_t *e = &c->cl->e[i];
