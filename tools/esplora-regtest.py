@@ -76,6 +76,10 @@ Options (docs/SLICE-1.5-PLAN.md, P7):
                                    what every party signed stays held off
                                    the chain, whatever its txid (S14f(2),
                                    S14g(2))
+      "drop": true                 every connection is closed at once, with no
+                                   answer, as a server that this machine
+                                   cannot reach (an outage: the signet run of
+                                   2026-12-10; the dry run's --test-outage)
   A missing or unreadable control file is no change.
 """
 import base64
@@ -83,6 +87,7 @@ import hashlib
 import http.client
 import json
 import os
+import socket
 import sys
 import threading
 import time
@@ -114,6 +119,7 @@ class Control:
         self.refuse = set()
         self.refuse_spend = set()
         self.lie = {}
+        self.drop = False
 
     def refresh(self):
         """Reads the control file again when its contents changed (compared by
@@ -153,6 +159,9 @@ class Control:
                 raise ValueError("freeze_at is not a height")
             if mempool_min is not None and (isinstance(mempool_min, bool) or not isinstance(mempool_min, (int, float))):
                 raise ValueError("mempool_min is not a number")
+            drop = c.get("drop", False)
+            if not isinstance(drop, bool):
+                raise ValueError("drop is not true or false")
             lie = c.get("lie", {})
             if not isinstance(lie, dict) or not all(isinstance(t, str) and isinstance(d, int) and
                                                     not isinstance(d, bool) and d >= 1 for t, d in lie.items()):
@@ -161,6 +170,7 @@ class Control:
             sys.stderr.write("esplora-regtest: control file refused (%s); the last good one stays%s" % (e, chr(10)))
             return
         self.package = package
+        self.drop = drop
         self.hide = {t.lower() for t in hide}
         self.refuse = {t.lower() for t in refuse}
         self.refuse_spend = {(o.split(":")[0].lower(), int(o.split(":")[1])) for o in refuse_spend}
@@ -499,7 +509,22 @@ class H(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass   # the client went away (a timeout of its own)
 
+    def dropped(self):
+        """--control drop: the connection is closed with no answer (the client sees it dropped)."""
+        with LOCK:
+            CTL.refresh()
+            drop = CTL.drop
+        if drop:
+            self.close_connection = True
+            try:
+                self.connection.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+        return drop
+
     def do_GET(self):
+        if self.dropped():
+            return
         t0 = time.time()
         with LOCK:
             t1 = time.time()
@@ -518,6 +543,8 @@ class H(BaseHTTPRequestHandler):
                     t1 - t0, time.time() - t1, r[0], self.path, chr(10)))
 
     def do_POST(self):
+        if self.dropped():
+            return
         n = int(self.headers.get("Content-Length", "0"))
         body = self.rfile.read(n)
         with LOCK:
