@@ -10,6 +10,7 @@
 #include <secp256k1_extrakeys.h>
 #include <secp256k1_schnorrsig.h>
 
+#include "diag_net.h"
 #include "envelope.h"
 #include "frame.h"
 #include "gzp.h"
@@ -37,6 +38,7 @@ int gzp_net_init(gzp_net_t *n, const secp256k1_context *secp, const uint8_t priv
     n->cfg.secp = secp;
     n->secp = secp;
     memcpy(n->cfg.static_key, priv, 32);
+    GZP_SECRET("transport_key", priv, 32);
     n->cfg.random = random;
     memcpy(n->cfg.chain, chain, 32);
     n->cfg.is_member = gz_conn_any_member; /* slice 1's host: transport.md rule 13 */
@@ -51,6 +53,12 @@ int gzp_net_init(gzp_net_t *n, const secp256k1_context *secp, const uint8_t priv
     /* The transport holds no more connections than this table and the node
      * part (node.h: one number for the three). */
     if (n->cfg.max_conns > GZP_MAX_CONNS) n->cfg.max_conns = GZP_MAX_CONNS;
+    /* The trace at the transport's own sites (B15b); the test build's frame
+     * log at its queue and decrypt points. */
+    n->cfg.on_own = gzpn_own;
+#ifdef GZP_TEST_BUILD
+    n->cfg.on_wire = gzpn_wire;
+#endif
     if (!secp256k1_ec_pubkey_create(secp, &pk, n->cfg.static_key) ||
         !secp256k1_ec_pubkey_serialize(secp, n->pub, &len, &pk, SECP256K1_EC_COMPRESSED))
         return -1;
@@ -166,6 +174,7 @@ int gzp_net_key(const gzp_net_t *n, uint32_t epoch, uint32_t index, uint8_t sec[
         }
     }
     ok = secp256k1_ec_seckey_verify(n->secp, s) && secp256k1_ec_pubkey_create(n->secp, &pk, s);
+    if (ok) GZP_SECRET("private_key", s, 32); /* every private key derived (8.3), test build */
     if (ok && pub) ok = secp256k1_ec_pubkey_serialize(n->secp, pub, &len, &pk, SECP256K1_EC_COMPRESSED) && len == 33;
     if (ok && sec) memcpy(sec, s, 32);
     if (!ok && pub) memset(pub, 0, 33);
@@ -182,6 +191,7 @@ int gzp_net_sign(const gzp_net_t *n, uint32_t epoch, uint32_t index, const uint8
     gzp_os_random(aux, sizeof aux);   /* K20: fresh aux randomness in every signature */
     ok = gzp_net_key(n, epoch, index, s, NULL) && secp256k1_keypair_create(n->secp, &kp, s) &&
          secp256k1_schnorrsig_sign32(n->secp, sig, msg, &kp, aux);
+    if (ok) GZP_SECRET("signature", sig, 64); /* the secret scan (8.3), test build */
     OPENSSL_cleanse(s, sizeof s);
     OPENSSL_cleanse(&kp, sizeof kp);
     OPENSSL_cleanse(aux, sizeof aux);
@@ -208,13 +218,17 @@ int gzp_net_send(gzp_net_t *n, const gz_link_t *link, uint16_t kind, const uint8
     gzp_conn_t *c = by_link(n, link);
     gz_peers_err_t e;
     unsigned long long pid = (unsigned long long)gzp_peer_id(link->remote.key);
+    uint8_t dg[GZ_PEER_DIGESTS_MAX][GZ_PEER_DIGEST_LEN];
+    size_t nd;
     if (kind == GZ_SEND_KIND_RESERVED) {
         /* Never on the wire (action.h): whatever asked for it is a bug. */
+        gzpn_send(link->remote.key, kind, len, GZPN_SEND_RESERVED_KIND, 0, NULL, 0);
         gzp_log("send-refused peer=%016llx why=reserved-kind", pid);
         return -2;
     }
     if (!ours(n, link->local.key)) {
         n->dropped_unconnected++;
+        gzpn_send(link->remote.key, kind, len, GZPN_SEND_NO_LINK, 0, NULL, 0);
         gzp_log("send-dropped peer=%016llx why=not-our-key", pid);
         return 1;
     }
@@ -222,10 +236,15 @@ int gzp_net_send(gzp_net_t *n, const gz_link_t *link, uint16_t kind, const uint8
         /* No outbox (contract-v2.md section 1). During a start nothing of a
          * connection has been reported to the node, so nothing is sent on it. */
         n->dropped_unconnected++;
+        gzpn_send(link->remote.key, kind, len, GZPN_SEND_NO_LINK, 0, NULL, 0);
         gzp_log("send-dropped peer=%016llx why=not-connected", pid);
         return 1;
     }
     e = gz_peers_send(n->peers, c->conn, kind, scope, records, len);
+    nd = gz_peers_sent_digests(n->peers, dg, GZ_PEER_DIGESTS_MAX);
+    gzpn_send(link->remote.key, kind, len,
+              e == GZ_PEERS_OK ? GZPN_SEND_QUEUED : e == GZ_PEERS_ERR_TOO_BIG ? GZPN_SEND_TOO_LARGE : GZPN_SEND_FAILED,
+              0, dg, nd);
     if (e == GZ_PEERS_OK) return 0;
     if (e == GZ_PEERS_ERR_TOO_BIG) return -1;
     /* FULL or ARGS closed the connection (SEND_REFUSED, an event follows);
@@ -295,6 +314,7 @@ int gzp_net_connect(gzp_net_t *n, const uint8_t host_key[33], const uint8_t *add
     t->port = (uint16_t)port;
     t->epoch = key_epoch;
     t->index = key_index;
+    gzpn_link(host_key, GZPN_LINK_CONNECT_ASKED, 1, 1, key_epoch, key_index, -1, 0);
     gzp_log("connect-kept host=%016llx address=%s:%ld", (unsigned long long)gzp_peer_id(host_key), host, port);
     return 0;
 }
@@ -321,10 +341,30 @@ void gzp_net_disconnect(gzp_net_t *n, const gz_link_t *link, unsigned why)
 
 void gzp_net_set_seated(gzp_net_t *n, const uint8_t key[33], int seated)
 {
+    gzpn_link(key, seated ? GZPN_LINK_SEATED : GZPN_LINK_UNSEATED, -1, 0, 0, 0, -1, 0);
     gz_peers_set_seated_key(n->peers, key, seated);
 }
 
 #ifdef GZP_TEST_BUILD
+#define MAX_TEST_FDS 64
+int gzp_net_test_wire(gzp_net_t *n, void (*on_wire)(void *ctx, const gz_peer_frame_t *f))
+{
+    gz_peers_free(n->peers);
+    n->cfg.on_wire = on_wire;
+    n->peers = gz_peers_new(&n->cfg);
+    return n->peers ? 0 : -1;
+}
+
+void gzp_net_test_io(gzp_net_t *n, int ms)
+{
+    struct pollfd fds[MAX_TEST_FDS];
+    int wait = ms;
+    size_t k = gz_peers_pollfds(n->peers, fds, MAX_TEST_FDS, &wait);
+    if (wait < 0 || wait > ms) wait = ms;
+    (void)poll(fds, (nfds_t)k, wait);
+    gz_peers_dispatch(n->peers, fds, k);
+}
+
 void gzp_net_test_raw(gzp_net_t *n, uint16_t kind, int zero_scope)
 {
     uint8_t scope[32], msg[64];
@@ -334,8 +374,24 @@ void gzp_net_test_raw(gzp_net_t *n, uint16_t kind, int zero_scope)
     if (gz_env_write(kind, scope, NULL, 0, msg, sizeof msg, &len) != 0) return;
     for (i = 0; i < GZP_MAX_CONNS; i++)
         if (n->conns[i].used) {
-            gz_peers_send_raw(n->peers, n->conns[i].conn, msg, len);
+            uint8_t dg[GZ_PEER_DIGESTS_MAX][GZ_PEER_DIGEST_LEN];
+            gz_peers_err_t e = gz_peers_send_raw(n->peers, n->conns[i].conn, msg, len);
+            size_t nd = gz_peers_sent_digests(n->peers, dg, GZ_PEER_DIGESTS_MAX);
+            gzpn_send(n->conns[i].key, kind, len, e == GZ_PEERS_OK ? GZPN_SEND_QUEUED : GZPN_SEND_FAILED, 1, dg, nd);
             gzp_log("raw-sent kind=%u conn=%llu", (unsigned)kind, (unsigned long long)n->conns[i].conn);
+        }
+}
+
+void gzp_net_test_bypass(gzp_net_t *n, uint16_t kind)
+{
+    uint8_t scope[32], msg[64];
+    size_t len = 0;
+    memset(scope, 0x5a, sizeof scope);
+    if (gz_env_write(kind, scope, NULL, 0, msg, sizeof msg, &len) != 0) return;
+    for (int i = 0; i < GZP_MAX_CONNS; i++)
+        if (n->conns[i].used) {
+            gz_peers_err_t e = gz_peers_send_raw(n->peers, n->conns[i].conn, msg, len);
+            gzp_log("bypass-sent kind=%u ok=%d", (unsigned)kind, e == GZ_PEERS_OK);
         }
 }
 #endif
@@ -343,7 +399,7 @@ void gzp_net_test_raw(gzp_net_t *n, uint16_t kind, int zero_scope)
 /* ---- events --------------------------------------------------------------- */
 
 static void enqueue(gzp_net_t *n, int type, uint64_t conn, uint16_t kind, const uint8_t *scope,
-                    const uint8_t *bytes, size_t len)
+                    const uint8_t *bytes, size_t len, const gz_peer_event_t *ev)
 {
     gzp_qev_t *e;
     if (n->nq == n->capq) {
@@ -360,6 +416,12 @@ static void enqueue(gzp_net_t *n, int type, uint64_t conn, uint16_t kind, const 
     e->kind = kind;
     if (scope) memcpy(e->scope, scope, 32);
     e->len = len;
+    if (ev) {
+        e->have_key = ev->have_node_id;
+        if (ev->have_node_id) memcpy(e->key, ev->node_id, 33);
+        e->n_digests = ev->n_digests;
+        memcpy(e->digests, ev->digests, ev->n_digests * GZ_PEER_DIGEST_LEN);
+    }
     n->queued_total += len + GZP_QUEUE_OVERHEAD;
     if (len) {
         e->bytes = malloc(len);
@@ -375,7 +437,13 @@ static size_t unqueue_conn(gzp_net_t *n, uint64_t conn)
     size_t i, j = 0, msgs = 0;
     for (i = 0; i < n->nq; i++) {
         if (n->q[i].conn == conn) {
-            if (n->q[i].type == GZ_PEER_EV_MESSAGE) msgs++;
+            if (n->q[i].type == GZ_PEER_EV_MESSAGE) {
+                msgs++;
+                gzp_conn_t *qc = by_conn(n, conn);
+                gzpn_recv(qc ? qc->key : NULL, 1, n->q[i].kind, n->q[i].len, GZPN_RECV_REFUSED,
+                          GZPN_WHY_CLOSED_DURING_START,
+                          (const uint8_t(*)[GZ_PEER_DIGEST_LEN])n->q[i].digests, n->q[i].n_digests, 0);
+            }
             n->queued_total -= n->q[i].len + GZP_QUEUE_OVERHEAD;
             free(n->q[i].bytes);
             continue;
@@ -422,6 +490,7 @@ static void report_connected(gzp_net_t *n, const gzp_conn_t *c)
         epoch = n->targets[c->target].epoch;
         index = n->targets[c->target].index;
     }
+    gzpn_link(c->key, GZPN_LINK_INIT_OK, c->outbound, c->target >= 0, epoch, index, -1, 1); /* the root */
     n->ev.connected(n->ev.ctx, &l, c->outbound, epoch, index, c->conn);
 }
 
@@ -449,18 +518,25 @@ static void handle(gzp_net_t *n, const gz_peer_event_t *ev, uint64_t now)
         c->target = ev->outbound ? target_of_conn(n, ev->conn) : -1;
         memcpy(c->local, c->target >= 0 ? n->targets[c->target].local : n->pub, 33);
         if (c->target >= 0) n->targets[c->target].backoff_ms = n->first_backoff_ms;
-        if (n->queueing) enqueue(n, GZ_PEER_EV_CONNECTED, ev->conn, 0, NULL, NULL, 0);
+        if (n->queueing) enqueue(n, GZ_PEER_EV_CONNECTED, ev->conn, 0, NULL, NULL, 0, NULL);
         else report_connected(n, c);
         break;
     }
     case GZ_PEER_EV_MESSAGE: {
         gz_link_t l;
-        if (!c) break;
+        if (!c) {
+            /* A connection this table no longer holds: dropped, still one net.recv (B15). */
+            gzpn_recv(ev->have_node_id ? ev->node_id : NULL, 1, ev->kind, ev->records_len, GZPN_RECV_REFUSED,
+                      GZPN_WHY_CLOSING, (const uint8_t(*)[GZ_PEER_DIGEST_LEN])ev->digests, ev->n_digests, 0);
+            break;
+        }
         if (c->closing) {
             /* Read before the DISCONNECT of the node, handled after it:
              * dropped and counted. The node closed this connection; nothing
              * but its PEER_DISCONNECTED follows. */
             n->dropped_closing++;
+            gzpn_recv(c->key, 1, ev->kind, ev->records_len, GZPN_RECV_REFUSED, GZPN_WHY_CLOSING,
+                      (const uint8_t(*)[GZ_PEER_DIGEST_LEN])ev->digests, ev->n_digests, 0);
             if (c->dropped_closing++ == 0)
                 gzp_log("message-dropped why=closing peer=%016llx conn=%llu", (unsigned long long)c->peer_id,
                         (unsigned long long)c->conn);
@@ -468,6 +544,8 @@ static void handle(gzp_net_t *n, const gz_peer_event_t *ev, uint64_t now)
         }
         if (n->drop_kind && ev->kind == n->drop_kind) {
             n->test_drops++;
+            gzpn_recv(c->key, 1, ev->kind, ev->records_len, GZPN_RECV_REFUSED, GZPN_WHY_TEST_DROP,
+                      (const uint8_t(*)[GZ_PEER_DIGEST_LEN])ev->digests, ev->n_digests, 0);
             gzp_log("test-drop kind=%u peer=%016llx", (unsigned)ev->kind, (unsigned long long)c->peer_id);
             break;
         }
@@ -484,14 +562,18 @@ static void handle(gzp_net_t *n, const gz_peer_event_t *ev, uint64_t now)
                         c->queued_bytes > GZP_QUEUE_PER_CONN ? "over-1MiB" : "over-total",
                         (unsigned long long)c->peer_id);
                 if (ti >= 0) schedule_reconnect(n, ti, now);
+                gzpn_recv(c->key, 1, ev->kind, ev->records_len, GZPN_RECV_REFUSED, GZPN_WHY_START_QUEUE_FULL,
+                          (const uint8_t(*)[GZ_PEER_DIGEST_LEN])ev->digests, ev->n_digests, 0);
                 gz_peers_close(n->peers, c->conn);
                 unqueue_conn(n, c->conn);
                 n->closed_while_starting++;
                 memset(c, 0, sizeof *c);
                 break;
             }
-            enqueue(n, GZ_PEER_EV_MESSAGE, ev->conn, ev->kind, ev->scope, ev->records, ev->records_len);
+            enqueue(n, GZ_PEER_EV_MESSAGE, ev->conn, ev->kind, ev->scope, ev->records, ev->records_len, ev);
         } else if (n->ev.message) {
+            gzpn_recv(c->key, 1, ev->kind, ev->records_len, GZPN_RECV_DELIVERED, GZPN_WHY_NONE,
+                      (const uint8_t(*)[GZ_PEER_DIGEST_LEN])ev->digests, ev->n_digests, 1); /* the root */
             link_of(n, c, &l);
             n->ev.message(n->ev.ctx, &l, ev->kind, ev->scope, ev->records, ev->records_len);
         }
@@ -505,6 +587,9 @@ static void handle(gzp_net_t *n, const gz_peer_event_t *ev, uint64_t now)
         gzp_log("closed conn=%llu why=%s was_connected=%d key=%s mono=%llu", (unsigned long long)ev->conn, why,
                 ev->was_connected, ev->have_node_id ? hex : "-", (unsigned long long)gzp_mono_ms());
         if (ti >= 0) schedule_reconnect(n, ti, now);
+        /* net.link closed: the root of the PEER_DISCONNECTED step it brings. */
+        gzpn_link(ev->have_node_id ? ev->node_id : NULL, GZPN_LINK_CLOSED, ev->outbound, 0, 0, 0, (int)ev->why,
+                  c && !n->queueing && ev->was_connected);
         if (c) {
             uint64_t id = c->peer_id;
             gz_link_t l;
@@ -561,8 +646,19 @@ void gzp_net_queue_end(gzp_net_t *n)
         for (j = i + 1; j < nq; j++) {
             if (q[j].conn != q[i].conn || q[j].type != GZ_PEER_EV_MESSAGE) continue;
             /* Closed by a refusal at a delivery, or its close asked for: the rest go with it. */
-            if (!(c = by_conn(n, q[i].conn)) || c->closing) break;
-            if (n->ev.message) n->ev.message(n->ev.ctx, &l, q[j].kind, q[j].scope, q[j].bytes, q[j].len);
+            if (!(c = by_conn(n, q[i].conn)) || c->closing) {
+                /* Each message left behind is still one net.recv (B15). */
+                for (; j < nq; j++)
+                    if (q[j].conn == q[i].conn && q[j].type == GZ_PEER_EV_MESSAGE)
+                        gzpn_recv(c ? c->key : NULL, 1, q[j].kind, q[j].len, GZPN_RECV_REFUSED, GZPN_WHY_CLOSING,
+                                  (const uint8_t(*)[GZ_PEER_DIGEST_LEN])q[j].digests, q[j].n_digests, 0);
+                break;
+            }
+            if (n->ev.message) {
+                gzpn_recv(c->key, 1, q[j].kind, q[j].len, GZPN_RECV_DELIVERED, GZPN_WHY_NONE,
+                          (const uint8_t(*)[GZ_PEER_DIGEST_LEN])q[j].digests, q[j].n_digests, 1); /* the root */
+                n->ev.message(n->ev.ctx, &l, q[j].kind, q[j].scope, q[j].bytes, q[j].len);
+            }
         }
     }
     for (i = 0; i < nq; i++) free(q[i].bytes);
@@ -616,9 +712,29 @@ void gzp_net_dispatch(gzp_net_t *n, const struct pollfd *fds, size_t count, uint
     }
 }
 
+/* A close of the transport (a stop, an incarnation's end, a lock): every
+ * message read and never delivered, in the start queue or still queued in the
+ * transport, is one net.recv refused for closing (B15: every frame is one
+ * entry). Nothing is delivered and no I/O is done. */
+static void drain_closing(gzp_net_t *n)
+{
+    size_t i;
+    gz_peer_event_t ev;
+    for (i = 0; i < n->nq; i++)
+        if (n->q[i].type == GZ_PEER_EV_MESSAGE)
+            gzpn_recv(n->q[i].have_key ? n->q[i].key : NULL, 1, n->q[i].kind, n->q[i].len, GZPN_RECV_REFUSED,
+                      GZPN_WHY_CLOSING, (const uint8_t(*)[GZ_PEER_DIGEST_LEN])n->q[i].digests, n->q[i].n_digests,
+                      0);
+    while (n->peers && gz_peers_take_queued(n->peers, &ev))
+        if (ev.type == GZ_PEER_EV_MESSAGE)
+            gzpn_recv(ev.have_node_id ? ev.node_id : NULL, 1, ev.kind, ev.records_len, GZPN_RECV_REFUSED,
+                      GZPN_WHY_CLOSING, (const uint8_t(*)[GZ_PEER_DIGEST_LEN])ev.digests, ev.n_digests, 0);
+}
+
 int gzp_net_reset(gzp_net_t *n)
 {
     size_t i;
+    drain_closing(n);
     gz_peers_free(n->peers); /* every connection and the listener, no events */
     for (i = 0; i < n->nq; i++) free(n->q[i].bytes);
     free(n->q);
@@ -636,6 +752,7 @@ int gzp_net_reset(gzp_net_t *n)
 
 void gzp_net_forget_key(gzp_net_t *n)
 {
+    drain_closing(n);
     gz_peers_free(n->peers); /* its copy of the configuration, the key in it, is wiped */
     n->peers = NULL;
     OPENSSL_cleanse(n->cfg.static_key, sizeof n->cfg.static_key);
@@ -664,6 +781,7 @@ int gzp_net_rekey(gzp_net_t *n, const uint8_t priv[32])
 void gzp_net_free(gzp_net_t *n)
 {
     size_t i;
+    drain_closing(n);
     if (n->peers) gz_peers_free(n->peers);
     for (i = 0; i < n->nq; i++) free(n->q[i].bytes);
     free(n->q);

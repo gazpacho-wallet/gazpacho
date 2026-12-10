@@ -14,6 +14,16 @@
 #include "gz_storage_crypto_test.h"
 #endif
 
+/* A secret made or opened here, for the secret scan (8.3): the test library
+ * only; nothing in the release library. kind: a registry kind
+ * (tools/secret-kinds.txt; tools/check-secret-sources.py). */
+#ifdef GZ_SC_TEST_ENTRY
+void sc_secret_note(const char *kind, const void *p, size_t n);
+#define GZ_SC_SECRET(kind, p, n) sc_secret_note((kind), (p), (n))
+#else
+#define GZ_SC_SECRET(kind, p, n) ((void)0)
+#endif
+
 static inline void sc_put32(uint8_t *p, uint32_t v)
 {
     p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v;

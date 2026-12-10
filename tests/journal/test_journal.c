@@ -766,6 +766,42 @@ static void test_limits(void)
 }
 
 /* Real files: creation, permissions, reopen, a stale temporary file, the lock (16). */
+/* No default table (diagnostics.md B18, R3-M1; DG-T22): each of the six
+ * table-taking calls answers ARGUMENT to a NULL table and touches no file;
+ * the same call with the posix table is not refused for its arguments. */
+static int dir_empty(const char *dir)
+{
+    char cmd[300];
+    snprintf(cmd, sizeof cmd, "test -z \"$(ls -A '%s')\"", dir);
+    return system(cmd) == 0;
+}
+
+static void test_no_default_table(void)
+{
+    char dir[] = "/tmp/gzj-nulltab-XXXXXX", staged[256];
+    CHECK(mkdtemp(dir) != NULL);
+    snprintf(staged, sizeof staged, "%s/staged.gzj", dir);
+    gz_journal_t *j = NULL;
+    gz_journal_open_info_t info;
+    gz_journal_config_t cfg = {dir, gz_journal_chain_signet, 1794000000000ull, NULL, 0, 0, 0, 0, 0, NULL, NULL};
+    CHECK(gz_journal_open(&j, &cfg, &info) == GZ_JOURNAL_ERR_ARGUMENT && j == NULL);
+    CHECK(gz_journal_open_sealed(&j, &cfg, NULL, &info) == GZ_JOURNAL_ERR_ARGUMENT && j == NULL);
+    CHECK(gz_journal_import(dir, gz_journal_chain_signet, NULL, staged, 0) == GZ_JOURNAL_ERR_ARGUMENT);
+    CHECK(gz_journal_import_sealed(dir, gz_journal_chain_signet, NULL, NULL, staged, 0) == GZ_JOURNAL_ERR_ARGUMENT);
+    CHECK(gz_journal_mark_restored(dir, gz_journal_chain_signet, NULL, 0) == GZ_JOURNAL_ERR_ARGUMENT);
+    CHECK(gz_journal_mark_restored_sealed(dir, gz_journal_chain_signet, NULL, NULL, 0) == GZ_JOURNAL_ERR_ARGUMENT);
+    CHECK(dir_empty(dir));
+    /* Controls: with the posix table the import is refused for the missing
+     * backup (not its arguments) and the open creates the journal. */
+    CHECK(gz_journal_import(dir, gz_journal_chain_signet, gz_journal_os_posix(), staged, 0) != GZ_JOURNAL_ERR_ARGUMENT);
+    cfg.os = gz_journal_os_posix();
+    CHECK(gz_journal_open(&j, &cfg, &info) == GZ_JOURNAL_OK && j != NULL && info.created);
+    if (j) gz_journal_close(j);
+    char cmd[300];
+    snprintf(cmd, sizeof cmd, "rm -rf '%s'", dir);
+    CHECK(system(cmd) == 0);
+}
+
 static void test_posix(void)
 {
     char dir[] = "/tmp/gzj-test-XXXXXX";
@@ -777,7 +813,8 @@ static void test_posix(void)
     fputs("junk", f);
     fclose(f);
     gz_journal_t *j, *j2;
-    gz_journal_config_t cfg = {dir, gz_journal_chain_signet, 1794000000000ull, NULL, 0, 0, 0, 0, 0, NULL, NULL};
+    gz_journal_config_t cfg = {dir, gz_journal_chain_signet, 1794000000000ull, gz_journal_os_posix(), 0, 0, 0, 0, 0,
+                               NULL, NULL};
     gz_journal_open_info_t info;
     CHECK(gz_journal_open(&j, &cfg, &info) == GZ_JOURNAL_OK && info.created && info.incarnation == 1);
     gz_journal_attach(j, NULL, NULL, NULL); /* nobody confirms */
@@ -852,5 +889,6 @@ int main(void)
     test_writer_rules();
     test_limits();
     test_posix();
+    test_no_default_table();
     return check_done();
 }

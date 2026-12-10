@@ -10,17 +10,26 @@
 # The release binary's symbols are checked (program_release_build, T12).
 
 set(GZP_SOURCES options.c datadir.c store_journal.c store_unlock.c keys.c net.c pchain.c notify.c executor.c exitport.c api_recover.c testping.c
-                view.c api.c api_lobby.c api_calls.c activity.c wport.c sweep.c faults.c)
+                view.c api.c api_lobby.c api_calls.c activity.c wport.c sweep.c faults.c diag.c diag_types.c diag_exec.c diag_prog.c diag_file.c diag_wallet.c diag_net.c diag_chain.c secrets_test.c diag_cli.c diag_export.c)
+
+# The commit the program is built from, for the export manifest (12.3).
+add_custom_target(gzp_build_commit
+  COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/gzp_build_commit.h
+          -P ${CMAKE_CURRENT_SOURCE_DIR}/build_commit.cmake
+  BYPRODUCTS ${CMAKE_CURRENT_BINARY_DIR}/gzp_build_commit.h
+  COMMENT "" VERBATIM)
 
 foreach(variant release test)
   if(variant STREQUAL "release")
     set(lib gazpacho_program)
     set(net gazpacho_net)
     set(node gazpacho_node)
+    set(api gazpacho_api)
   else()
     set(lib gazpacho_program_test)
     set(net gazpacho_net_testkinds)
     set(node gazpacho_node_test)
+    set(api gazpacho_api_test)
   endif()
   if(variant STREQUAL "release")
     set(sc gazpacho_storage_crypto)
@@ -34,10 +43,17 @@ foreach(variant release test)
     add_library(${lib} STATIC ${GZP_SOURCES} journal_standin.c store_powercut.c keys_standin.c)
   endif()
   target_include_directories(${lib} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-  target_link_libraries(${lib} PUBLIC ${node} ${net} gazpacho_wallet_keys gazpacho_chain gazpacho_journal ${sc} gazpacho_api gazpacho_tree_import gazpacho_wallet_tx gazpacho_funding gazpacho_signer OpenSSL::Crypto)
+  target_include_directories(${lib} PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+  add_dependencies(${lib} gzp_build_commit)
+  target_link_libraries(${lib} PUBLIC ${node} ${net} gazpacho_wallet_keys gazpacho_chain gazpacho_journal ${sc} ${api} gazpacho_tree_import gazpacho_wallet_tx gazpacho_funding gazpacho_signer OpenSSL::Crypto)
   target_compile_options(${lib} PRIVATE ${GZ_NEW_CODE_WARNINGS})
   if(variant STREQUAL "test")
     target_compile_definitions(${lib} PUBLIC GZP_TEST_BUILD=1)
+  endif()
+  if(GZ_DIAG_DEFAULT_ON)
+    target_compile_definitions(${lib} PRIVATE GZ_DIAG_DEFAULT_ON=1)
+  else()
+    target_compile_definitions(${lib} PRIVATE GZ_DIAG_DEFAULT_ON=0)
   endif()
   # The chain servers are reached over HTTPS through libcurl. Without it (the
   # MemorySanitizer job builds without curl) the program still builds and
@@ -62,7 +78,27 @@ add_executable(gzp_silent_peer ${CMAKE_SOURCE_DIR}/tests/program/silent_peer.c)
 target_link_libraries(gzp_silent_peer PRIVATE gazpacho_net)
 target_compile_options(gzp_silent_peer PRIVATE ${GZ_NEW_CODE_WARNINGS})
 
+# The trace's mapping of the core's enumerations: every switch lists every
+# value, so a new event, action, chain kind or status fails the build until
+# it is mapped (spec/diagnostics.md 6.4, DG-R13).
+set_source_files_properties(diag.c diag_types.c diag_exec.c diag_prog.c diag_file.c diag_wallet.c diag_net.c diag_chain.c
+                            diag_cli.c diag_export.c PROPERTIES COMPILE_OPTIONS "-Wswitch-enum;-Werror=switch-enum")
+
 # --- tests ---------------------------------------------------------------------
+# The diagnostic trace's writer and reader (spec/diagnostics.md DG-1): crash
+# safety, never blocking, writer failure, held entries, forged segments,
+# rotation, the build default.
+gz_add_test(program_diag ${CMAKE_SOURCE_DIR}/tests/program/test_diag.c gazpacho_program_test)
+gz_add_test(program_net_close ${CMAKE_SOURCE_DIR}/tests/program/test_net_close.c gazpacho_program_test)
+gz_add_test(program_diag_wallet ${CMAKE_SOURCE_DIR}/tests/program/test_diag_wallet.c gazpacho_program_test)
+gz_add_test(program_diag_chain_early ${CMAKE_SOURCE_DIR}/tests/program/test_diag_chain_early.c gazpacho_program_test)
+gz_add_test(program_diag_vsize ${CMAKE_SOURCE_DIR}/tests/program/test_diag_vsize.c gazpacho_program_test)
+gz_add_test(program_diag_tree ${CMAKE_SOURCE_DIR}/tests/program/test_diag_tree.c gazpacho_program_test)
+gz_add_test(program_diag_export ${CMAKE_SOURCE_DIR}/tests/program/test_diag_export.c gazpacho_program_test)
+# DG-T11: every CI run prints the build default.
+add_executable(diag_default_report ${CMAKE_SOURCE_DIR}/tests/program/diag_default_report.c)
+target_link_libraries(diag_default_report PRIVATE gazpacho_program)
+add_test(NAME diag_default_report COMMAND diag_default_report)
 gz_add_test(program_store ${CMAKE_SOURCE_DIR}/tests/program/test_store.c gazpacho_program_test)
 gz_add_test(program_options ${CMAKE_SOURCE_DIR}/tests/program/test_options.c gazpacho_program_test)
 gz_add_test(program_net ${CMAKE_SOURCE_DIR}/tests/program/test_net.c gazpacho_program_test)
@@ -131,6 +167,22 @@ if(Python3_Interpreter_FOUND)
     COMMAND ${GZP_PY} ${GZP_T}/api_limits.py ${CMAKE_BINARY_DIR})
   add_test(NAME program_two_process
     COMMAND ${GZP_PY} ${GZP_T}/two_process.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/two_process)
+  # The diagnostic trace on a multi-process run (spec/diagnostics.md DG-T1
+  # and DG-T2 in part): every journal batch, carried action, held action and
+  # step against the journal file; no key, passphrase or payload in it.
+  add_test(NAME program_diag_trace
+    COMMAND ${GZP_PY} ${GZP_T}/diag_trace.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/diag_trace)
+  # The secret scan (spec/diagnostics.md 8.3, DG-T2) and the secrets flag's
+  # guards (DG-T18): every secret a regtest host and member handled, in every
+  # encoding and 8-byte window, in no trace, output or raw folder; both
+  # planted controls found.
+  add_test(NAME program_diag_secrets
+    COMMAND ${GZP_PY} ${GZP_T}/diag_secrets.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/diag_secrets)
+  # DG-T6: the mode's overhead, per step and per journal append, within 5 %.
+  # Slow: it runs nightly on GitHub's runners, not per PR.
+  add_test(NAME program_diag_overhead
+    COMMAND ${GZP_PY} ${GZP_T}/diag_overhead.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/diag_overhead)
+  set_tests_properties(program_diag_overhead PROPERTIES TIMEOUT 1800 LABELS "slow")
   # T6: slow and silent clients hold only their own slots.
   add_test(NAME program_slow_peers
     COMMAND ${GZP_PY} ${GZP_T}/slow_peers.py $<TARGET_FILE:gazpacho-test> $<TARGET_FILE:gzp_silent_peer>
@@ -172,6 +224,10 @@ if(Python3_Interpreter_FOUND)
     # RUN_SERIAL: its step that waits for the worker's BUSY answer flaked under
     # load (review of PR 58, L1); running it alone keeps the wait as it is.
     set_tests_properties(program_chain_watch PROPERTIES TIMEOUT 300 RUN_SERIAL TRUE)
+    # B16, B17: the chain hooks against the same stub, checked against what it served.
+    add_test(NAME program_diag_chain
+      COMMAND ${GZP_PY} ${GZP_T}/diag_chain.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/diag_chain)
+    set_tests_properties(program_diag_chain PROPERTIES TIMEOUT 300)
     # BROADCAST_PACKAGE through the adapter: a package, the fallback to two
     # broadcasts, a refused package (action.h, PACKAGES; review of #104, M6).
     add_executable(test_pchain_package ${CMAKE_SOURCE_DIR}/tests/program/test_pchain_package.c)
@@ -423,6 +479,25 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_wallet_address
     COMMAND ${GZP_PY} ${GZP_T}/wallet_address.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/wallet_address)
   set_tests_properties(program_wallet_address PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+  # B17: chain.reorg and chain.tip on a real reorganisation (spec/diagnostics.md), on regtest.
+  add_test(NAME program_diag_chain_reorg
+    COMMAND ${GZP_PY} ${GZP_T}/diag_chain_reorg.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/diag_chain_reorg)
+  set_tests_properties(program_diag_chain_reorg PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
+  # DG-T1's planted-bypass mutants: a message below gzp_net_send and a batch without do_save
+  # must each fail exactly the check that exists to find it.
+  # DG-T14: diag/ left, deleted, cut or replaced between two runs gives the same journal records,
+  # factory messages and engine actions.
+  add_test(NAME program_diag_not_input
+    COMMAND ${GZP_PY} ${GZP_T}/diag_not_input.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/diag_not_input)
+  set_tests_properties(program_diag_not_input PROPERTIES TIMEOUT 300)
+  add_test(NAME program_diag_bypass
+    COMMAND ${GZP_PY} ${GZP_T}/diag_bypass.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/diag_bypass)
+  set_tests_properties(program_diag_bypass PROPERTIES TIMEOUT 300)
+  # DG-T1 on a multi-process regtest run (slice 1: lobby, signing, funding, burial): the trace
+  # against the journal files, bitcoind and the frame logs, with the cause chains and the key port.
+  add_test(NAME program_diag_complete
+    COMMAND ${GZP_PY} ${GZP_T}/diag_complete.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/diag_complete)
+  set_tests_properties(program_diag_complete PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
   # Slice 1 on signet, against public servers: opt in (GZ_LIVE_TESTS=1 and GZ_SIGNET_DIR, a folder
   # kept between runs); skipped otherwise, and when the host's address holds no coin.
   add_test(NAME program_slice1_signet

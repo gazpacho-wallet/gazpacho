@@ -756,6 +756,109 @@ static void test_other_user(void)
     fx_stop(&x);
 }
 
+/* B19 (spec/diagnostics.md): what on_response is told. Each answer once, with
+ * the error code it carried (none on a success), the path's local ids when
+ * they are numbers and nothing when they are not, and a connection refused as
+ * another account's as one answer, 403 other_user, peer check other_user. */
+typedef struct {
+    int status, method, peer_check, via_socket, have_code, have_id1, have_id2;
+    char code[48], route[96];
+    uint64_t id1, id2;
+} seen_info;
+static pthread_mutex_t seen_mu = PTHREAD_MUTEX_INITIALIZER;
+static seen_info seen[64];
+static int n_seen;
+
+static void on_resp(void *ctx, const gz_api_response_info *ri)
+{
+    (void)ctx;
+    pthread_mutex_lock(&seen_mu);
+    if (n_seen < 64) {
+        seen_info *s = &seen[n_seen++];
+        memset(s, 0, sizeof *s);
+        s->status = ri->status;
+        s->method = ri->method;
+        s->peer_check = ri->peer_check;
+        s->via_socket = ri->via_socket;
+        s->have_code = ri->code != NULL;
+        if (ri->code) snprintf(s->code, sizeof s->code, "%s", ri->code);
+        if (ri->route) snprintf(s->route, sizeof s->route, "%s", ri->route);
+        s->have_id1 = ri->have_id1;
+        s->have_id2 = ri->have_id2;
+        s->id1 = ri->id1;
+        s->id2 = ri->id2;
+    }
+    pthread_mutex_unlock(&seen_mu);
+}
+
+static seen_info last_seen(int *n)
+{
+    seen_info s;
+    memset(&s, 0, sizeof s);
+    pthread_mutex_lock(&seen_mu);
+    *n = n_seen;
+    if (n_seen) s = seen[n_seen - 1];
+    pthread_mutex_unlock(&seen_mu);
+    return s;
+}
+
+static void test_response_info(void)
+{
+    fixture x;
+    resp r;
+    seen_info s;
+    int n, fd;
+    n_seen = 0;
+    fx_prepare(&x, GZ_FAKE_FIRST_RUN);
+    x.cfg.on_response = on_resp;
+    if (fx_go(&x)) { CHECK(0); return; }
+    g_session[0] = 0;
+    /* a success: no code */
+    CHECK(expect(&x, "GET", "/api/v1/version", NULL, 200, NULL));
+    s = last_seen(&n);
+    CHECK(n == 1 && s.status == 200 && !s.have_code && s.method == 1 && s.peer_check == 1 && !s.via_socket &&
+          !strcmp(s.route, "/api/v1/version") && !s.have_id1 && !s.have_id2);
+    /* a refusal: its code, as answered */
+    CHECK(expect(&x, "POST", "/api/v1/session", "{", 400, "bad_json"));
+    s = last_seen(&n);
+    CHECK(n == 2 && s.status == 400 && s.have_code && !strcmp(s.code, "bad_json"));
+    /* a numeric path id is kept; the answer's code with it */
+    api(&x, &r, "GET", "/api/v1/diagnostics/chains/123", NULL, NULL);
+    s = last_seen(&n);
+    CHECK(n == 3 && s.status == r.status && !strcmp(s.route, "/api/v1/diagnostics/chains/{x}") && s.have_id1 && s.id1 == 123 &&
+          !s.have_id2);
+    CHECK(r.status >= 400 && jfield(&r, "code") && s.have_code && !strcmp(s.code, jfield(&r, "code")));
+    resp_free(&r);
+    /* an id that is not a number is not kept */
+    api(&x, &r, "GET", "/api/v1/diagnostics/exports/abc", NULL, NULL);
+    s = last_seen(&n);
+    CHECK(n == 4 && s.status == r.status && !s.have_id1 && !s.have_id2);
+    resp_free(&r);
+    /* nor one too long for a number */
+    api(&x, &r, "GET", "/api/v1/diagnostics/chains/123456789012345678901", NULL, NULL);
+    s = last_seen(&n);
+    CHECK(n == 5 && !s.have_id1);
+    resp_free(&r);
+    fx_stop(&x);
+
+    /* another account: one answer, 403 other_user, peer check other_user */
+    n_seen = 0;
+    fx_prepare(&x, GZ_FAKE_FIRST_RUN);
+    x.cfg.on_response = on_resp;
+    x.cfg.override_uid = 1;
+    x.cfg.expect_uid = (int64_t)getuid() + 1;
+    if (fx_go(&x)) { CHECK(0); return; }
+    fd = tcp_connect(x.port);
+    read_answer(fd, &r, 3000);
+    CHECK(is_code(&r, 403, "other_user"));
+    resp_free(&r);
+    close(fd);
+    s = last_seen(&n);
+    CHECK(n == 1 && s.status == 403 && s.have_code && !strcmp(s.code, "other_user") && s.peer_check == 2 &&
+          !s.via_socket && s.method == 0 && !strcmp(s.route, "-"));
+    fx_stop(&x);
+}
+
 /* 4.3, 4.5, 4.8, 4.9: first run to normal session, and every way a session ends. */
 static void test_sessions(void)
 {
@@ -2996,6 +3099,7 @@ int main(void)
     test_walls();
     test_timeouts();
     test_other_user();
+    test_response_info();
     test_sessions();
     test_attempts();
     clock_freeze(0);

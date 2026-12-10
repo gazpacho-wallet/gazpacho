@@ -63,6 +63,8 @@ typedef struct gzp_api {
         int waiting, status;
         uint64_t waiting_since;       /* the monotonic clock, ms */
         uint64_t held_since;          /* ... when it was held: no held call outlives GZP_API_HELD_MS */
+        uint64_t step_seq, step_corr; /* the trace's engine.step its command brought (B19); 0: none */
+        int sending;                  /* its command is being delivered (answered within it, maybe) */
         char object[GZ_LOCAL_ID_MAX + 1], params[700];
     } held[GZP_API_HELD];
     /* What the program knows of the node for the calls (W12): the member

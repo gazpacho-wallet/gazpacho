@@ -7,6 +7,10 @@
 #include <secp256k1_schnorrsig.h>
 #include <string.h>
 
+/* A secret this engine made, for the secret scan (ports.h, gz_secret_port_t). */
+#define GZ_SIGN_SECRET(e, kind, p, n) \
+    do { if ((e)->ports.secret.note) (e)->ports.secret.note((e)->ports.secret.ctx, (kind), (p), (n)); } while (0)
+
 #define TIMER_ID 0x5347u
 
 /* What is saved always fits where it is written and is always read back
@@ -264,6 +268,7 @@ static int sign_digest(gz_sign_t *e, const uint8_t scope[32], const uint8_t dige
     if (!deterministic) e->ports.random.fill(e->ports.random.ctx, GZ_RANDOM_ORDINARY, aux, 32);
     ok = secp256k1_schnorrsig_sign32(e->cfg.ctx, sig, digest, &e->work_ckp, aux);
     GZ_SIGN_DECLASSIFY(&ok, sizeof ok);
+    if (ok) GZ_SIGN_SECRET(e, "signature", sig, 64);
     if (own) drop_keys(e);
     if (!ok) { memset(sig, 0, 64); e->no_key = 1; }
     return ok;
@@ -1012,6 +1017,7 @@ static uint8_t load_round(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_msg_t 
 
 /* ---- nonces ---- */
 
+
 static int make_nonce(gz_sign_t *e, gz_sign_round_t *r, int i)
 {
     const gz_sign_item_t *it = &r->def.items[i];
@@ -1041,6 +1047,11 @@ static int make_nonce(gz_sign_t *e, gz_sign_round_t *r, int i)
         GZ_SIGN_DECLASSIFY(&ok, sizeof ok);                /* likewise */
     }
     ok = ok && secp256k1_musig_pubnonce_serialize(e->cfg.ctx, r->nonce[i][s], &pub);
+    /* The secret nonce's two scalars: bytes 4 to 67 of the library's opaque
+     * secnonce (secp256k1-zkp musig/session_impl.h: a 4-byte magic, k1, k2,
+     * then the public key). */
+    if (ok) GZ_SIGN_SECRET(e, "musig_secnonce", r->secnonce[i].data + 4, 64);
+    if (ok) GZ_SIGN_SECRET(e, "musig_pubnonce", r->nonce[i][s], 66);
     wipe(rnd, sizeof e->work_rnd); wipe(sid, sizeof e->work_sid); wipe(pre, sizeof e->work_pre);   /* RULE:WIPE_NONCE_INPUTS */
     wipe(e->work_sk, sizeof e->work_sk);
     if (!ok) { wipe(&r->secnonce[i], sizeof r->secnonce[i]); return 0; }
@@ -1085,6 +1096,7 @@ static int sign_item(gz_sign_t *e, gz_sign_round_t *r, int i, uint8_t out32[32])
     wipe(&r->secnonce[i], sizeof r->secnonce[i]);                       /* RULE:WIPE_AFTER_SIGN */
     r->secnonce_serial[i] = 0;
     if (!ok) return 0;
+    GZ_SIGN_SECRET(e, "partial_sig", out32, 32);
     memcpy(r->psig[i][s], out32, 32);
     r->have_psig[i] |= bit((unsigned)s);
     e->counters[GZ_SIGN_COUNT_PARTIALS_MADE]++;
@@ -1952,6 +1964,7 @@ static void host_combine_held(gz_sign_t *e, gz_sign_round_t *r, emit_t *em)
         if (!secp256k1_musig_partial_sig_agg(e->cfg.ctx, r->final_sig[i], &r->session[i], ptrs, it->n_signers)) {
             host_fail(e, r, 0, GZ_SIGN_WHY_BAD_PARTIAL, em); return;
         }
+        GZ_SIGN_SECRET(e, "final_sig", r->final_sig[i], 64);
         len = gz_sign_tx_attach(it->tx, it->tx_len, r->final_sig[i], tx, sizeof e->work_tx);
         if (!len || !gz_sign_tx_verify(e->cfg.ctx, tx, len, it->spent_amount, it->spent_script)) {   /* RULE:HOST_VERIFY_FINAL */
             host_fail(e, r, 0, GZ_SIGN_WHY_BAD_RESULT, em); return;

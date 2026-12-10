@@ -83,6 +83,7 @@ gz_session *gz_session_new(gz_api_server *srv, int kind, const char *host)
     }
     memset(s, 0, sizeof *s);
     if (gz_random(s->token, sizeof s->token) != 0) return NULL;
+    GZ_API_SECRET("api_token", s->token, sizeof s->token);
     s->used = 1;
     s->kind = kind;
     s->no = ++srv->next_session_no;
@@ -164,6 +165,7 @@ int gz_socket_token_make(gz_api_server *srv)
     srv->have_socket_token = 0;
     srv->token_gen++;                                   /* a bearer job of the old token ends (review B2) */
     if (gz_random(srv->socket_token, sizeof srv->socket_token) != 0) return -1;
+    GZ_API_SECRET("api_token", srv->socket_token, sizeof srv->socket_token);
     if (!token_dir_ok(srv->token_dir)) {
         /* another account may have made it first (/tmp fallback, review F5.5): refused, and status says so */
         srv->token_dir_refused = 1;
@@ -212,6 +214,7 @@ int gz_first_run_start(gz_api_server *srv)
     unlink(srv->redirect_path);                         /* a spent token left by a crash */
     if (srv->cfg.no_listen || !srv->port) return 0;
     if (gz_random(srv->start_token, sizeof srv->start_token) != 0) return -1;
+    GZ_API_SECRET("api_token", srv->start_token, sizeof srv->start_token);
     gz_b64url(srv->start_token, sizeof srv->start_token, b64);
     n = snprintf(page, sizeof page,
                  "<!doctype html>\n<meta charset=\"utf-8\">\n"
@@ -315,6 +318,7 @@ int gz_code_make(gz_api_server *srv, char out[12], int64_t *expires)
     if (gz_random(r, sizeof r) != 0) return -1;
     for (i = 0; i < 10; i++) srv->codes[slot][i] = CODE_ALPHABET[r[i] & 31];
     srv->codes[slot][10] = 0;
+    GZ_API_SECRET("api_token", srv->codes[slot], 10);
     srv->code_made[slot] = now;
     gz_wipe(r, sizeof r);
     memcpy(out, srv->codes[slot], 5);

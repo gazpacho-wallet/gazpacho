@@ -544,7 +544,7 @@ static uint64_t det_now(void *ctx) { (void)ctx; return 0; }
 static void eng_init(gz_sign_t *e, w_builder_t *b, uint32_t g)
 {
     gz_sign_config_t c;
-    gz_ports_t ports = {{det_fill, NULL}, {det_now, det_now, NULL}};
+    gz_ports_t ports = {{det_fill, NULL}, {det_now, det_now, NULL}, {NULL, NULL}};
     memset(&c, 0, sizeof c);
     static w_hctx_t hc[W_MAX_NODES];
     c.host = g == 0; c.ctx = w_ctx();

@@ -19,7 +19,7 @@ set(GZ_WEB_DIR ${PROJECT_SOURCE_DIR}/web)
 set(GZ_INTERFACE_FILES
   index.html app.css
   js/util.js js/words.js js/api.js js/ui.js js/access.js js/home.js js/conditions.js js/lobbies.js
-  js/host.js js/factory.js js/settings.js js/app.js js/bip39.js js/eff.js)
+  js/host.js js/factory.js js/settings.js js/diagnostics.js js/app.js js/bip39.js js/eff.js)
 set(GZ_INTERFACE_DEPS)
 foreach(f ${GZ_INTERFACE_FILES})
   list(APPEND GZ_INTERFACE_DEPS ${GZ_WEB_DIR}/${f})
@@ -33,15 +33,21 @@ add_custom_command(
   COMMENT "Embedding the interface (web/)"
   VERBATIM)
 
-add_library(gazpacho_api STATIC
-  json.c util.c http.c route.c session.c derive.c events.c status.c peer.c static.c server.c
-  ${CMAKE_CURRENT_BINARY_DIR}/static_files.c)
-set_target_properties(gazpacho_api PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
-target_include_directories(gazpacho_api
-  PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
-  PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(gazpacho_api PUBLIC gazpacho_llhttp OpenSSL::Crypto Threads::Threads)
-target_compile_options(gazpacho_api PRIVATE ${GZ_NEW_CODE_WARNINGS} -pedantic -Wvla)
+# Two builds: gazpacho_api, and gazpacho_api_test for the program's test
+# build, which alone has the secret scan's report hook (GZ_API_TEST_HOOKS;
+# spec/diagnostics.md 8.3).
+foreach(api gazpacho_api gazpacho_api_test)
+  add_library(${api} STATIC
+    json.c util.c http.c route.c session.c derive.c events.c status.c peer.c static.c server.c
+    ${CMAKE_CURRENT_BINARY_DIR}/static_files.c)
+  set_target_properties(${api} PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+  target_include_directories(${api}
+    PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_link_libraries(${api} PUBLIC gazpacho_llhttp OpenSSL::Crypto Threads::Threads)
+  target_compile_options(${api} PRIVATE ${GZ_NEW_CODE_WARNINGS} -pedantic -Wvla)
+endforeach()
+target_compile_definitions(gazpacho_api_test PUBLIC GZ_API_TEST_HOOKS)
 
 # --- TEST ONLY: the fake backend, for the tests and gz-api-fake, never the program ---
 add_library(gazpacho_api_fake STATIC fake/fake_backend.c)

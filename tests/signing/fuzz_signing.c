@@ -144,7 +144,7 @@ int main(int argc, char **argv)
             cfg.build = w_build; cfg.retry = w_retry; cfg.build_ctx = &w.builder;
             w.builder.max_attempts = 4;
             cfg.tick_ms = 1; cfg.resend_ticks = 4; cfg.deadline_ticks = 80;
-            gz_ports_t ports = {{fz_fill, NULL}, {fz_now, fz_now, NULL}};
+            gz_ports_t ports = {{fz_fill, NULL}, {fz_now, fz_now, NULL}, {NULL, NULL}};
             CHECK(gz_sign_init(&eng, &cfg, &ports, 2) == GZ_OK);
             gz_storage_reader_t reader = {fz_next, fz_rewind, &store, 2, 0, {NULL, 0}};
             static gz_action_t slots[256];

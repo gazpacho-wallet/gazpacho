@@ -336,6 +336,7 @@ gz_sc_err_t gz_sc_pass_generate(char **out, size_t *out_len)
     sodium_memzero(start, sizeof start);
     sodium_memzero(lens, sizeof lens);
     sodium_free(slots);
+    GZ_SC_SECRET("passphrase", o, total);
     *out = o;
     *out_len = total;
     return GZ_SC_OK;

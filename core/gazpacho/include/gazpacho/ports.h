@@ -88,9 +88,21 @@ typedef struct {
     void *ctx;
 } gz_clock_port_t;
 
+/* The secret scan's report (spec/diagnostics.md 8.3, DG-T2). `note`, when
+ * set, is called with each secret an engine makes (a MuSig secret nonce, a
+ * partial signature), by its kind in the registry (tools/secret-kinds.txt;
+ * tools/check-secret-sources.py). Only the program's test build sets it;
+ * NULL everywhere else. No engine reads back or branches on anything it
+ * does. */
+typedef struct {
+    void (*note)(void *ctx, const char *kind, const uint8_t *p, size_t n);
+    void *ctx;
+} gz_secret_port_t;
+
 typedef struct {
     gz_random_port_t random;
     gz_clock_port_t clock;
+    gz_secret_port_t secret;        /* optional: zero for none */
 } gz_ports_t;
 
 /* Keys (composite-node.md section 2.5). The node part owns key allocation;

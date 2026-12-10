@@ -186,6 +186,12 @@ typedef struct gz_api_status_facts {
     int64_t leave_by_locked_height, leave_by_locked_at, unlock_by_height, unlock_by_at;
     int64_t next_action_height, next_action_at;
     const char *next_action_what;
+    /* both shapes (diagnostics.md 3.4) */
+    int diag_show;                    /* 0: no diagnostics field */
+    int diag_on;
+    const char *diag_source;          /* build_default, person, command_line */
+    const char *diag_state;           /* writing, waiting_for_unlock, failed */
+    int64_t diag_until_at;            /* ms since 1970, 0 for "until restart" */
 } gz_api_status_facts;
 
 /* ---- data calls -------------------------------------------------------------- */
@@ -217,6 +223,13 @@ enum gz_api_call_id {
     GZ_API_C_LEAVE_PREVIEW,        /* POST /factories/{id}/leave-alone/preview (16.3; P4) */
     GZ_API_C_LEAVE_ALONE,          /* POST /factories/{id}/leave-alone: kind A */
     GZ_API_C_LEAVE_PROGRESS,       /* GET /factories/{id}/leave-alone: exit_progress */
+    GZ_API_C_DIAG_SETTINGS_GET,    /* GET /settings/diagnostics (20.5) */
+    GZ_API_C_DIAG_SETTINGS_PATCH,  /* PATCH /settings/diagnostics: the mode, now (20.5) */
+    GZ_API_C_DIAG_ENTRIES,         /* GET /diagnostics/entries (20.5) */
+    GZ_API_C_DIAG_ERASE,           /* POST /diagnostics/erase (20.5) */
+    GZ_API_C_DIAG_EXPORT,          /* POST /diagnostics/exports (20.5) */
+    GZ_API_C_DIAG_EXPORT_GET,      /* GET /diagnostics/exports/{id} */
+    GZ_API_C_DIAG_CHAIN,           /* GET /diagnostics/chains/{corr} */
     GZ_API_C_COUNT
 };
 
@@ -236,6 +249,7 @@ typedef struct gz_api_call {
     int nquery;
     int fresh;                     /* a fresh sign-in holds (4.8), or a bearer on the socket */
     int bearer;                    /* local socket with the socket token */
+    int passphrase_checked;        /* kind A (4.8): the request's passphrase was checked just now */
     int64_t now;                   /* Unix seconds */
     /* acting calls (contract-v2 11): 0 for a call that only reads */
     uint64_t handle;               /* for gz_api_call_done when the backend returns GZ_API_HELD */
@@ -287,6 +301,11 @@ typedef struct gz_api_backend {
     /* Loop thread, instead of passphrase_done for a job of an older generation:
      * wipe job->out; install nothing. May be NULL. */
     void (*passphrase_discard)(void *be, gz_api_pp_job *job);
+    /* GET /diagnostics/exports/{id}/file (20.5): calls emit once with the
+     * file and its name, then wipes it (one download); nonzero when there
+     * is no such export. May be NULL (not_found). */
+    int (*export_file)(void *be, const char *id,
+                       void (*emit)(void *ctx, const uint8_t *data, size_t len, const char *name), void *ctx);
 } gz_api_backend;
 
 /* Fill err's params with a printf-style JSON object body ("{...}"). */

@@ -38,6 +38,11 @@
 #include "gazpacho/funding.h"
 #include "gazpacho/tree_import.h"
 #include "executor.h"
+#include "diag_chain.h"
+#include "diag_exec.h"
+#include "diag_file.h"
+#include "diag_wallet.h"
+#include "diag_prog.h"
 #ifdef GZP_TEST_BUILD
 static unsigned test_ok_results; /* commands answered 200 (--test-lock-after-command) */
 #endif
@@ -54,14 +59,30 @@ static unsigned test_ok_results; /* commands answered 200 (--test-lock-after-com
 static void port_random(void *ctx, gz_random_purpose_t purpose, uint8_t *out, size_t len)
 {
     (void)ctx;
-    (void)purpose;
     gzp_os_random(out, len);
+    gzpd_random(gzpd_current, purpose == GZ_RANDOM_SECRET, len); /* B5: never the bytes */
+    if (purpose == GZ_RANDOM_SECRET) GZP_SECRET("random_secret", out, len); /* the secret scan (8.3), test build */
 }
+
+#ifdef GZP_TEST_BUILD
+/* The engines' secrets (ports.h, gz_secret_port_t): to the secret scan (8.3). */
+static void port_secret_note(void *ctx, const char *kind, const uint8_t *p, size_t n)
+{
+    (void)ctx;
+    gzp_secret_note(kind, p, n);
+}
+#endif
 
 static uint64_t port_clock(void *ctx)
 {
     (void)ctx;
-    return gzp_wall_ms();
+    uint64_t t = gzp_wall_ms();
+    gzpd_exec_t *d = gzpd_current; /* B6: counted per step (5.5) */
+    if (d) {
+        if (!d->now_calls++) d->now_first = t;
+        d->now_last = t;
+    }
+    return t;
 }
 
 /* The monotonic clock (ports.h): the intervals the node measures never
@@ -69,7 +90,13 @@ static uint64_t port_clock(void *ctx)
 static uint64_t port_mono(void *ctx)
 {
     (void)ctx;
-    return gzp_mono_ms();
+    uint64_t t = gzp_mono_ms();
+    gzpd_exec_t *d = gzpd_current;
+    if (d) {
+        if (!d->mono_calls++) d->mono_first = t;
+        d->mono_last = t;
+    }
+    return t;
 }
 
 /* The key port (ports.h; docs/notes/keys.md): per-lobby keys derived from
@@ -82,22 +109,39 @@ static int port_pub(void *ctx, uint32_t epoch, uint32_t index, uint8_t pub33[33]
      * A second line: the core refuses a slot naming 0xffffffff, and a slot
      * naming any other index of 2^31 or more gets no key from the key port's
      * policy anyway (T13 step 10). */
-    if (index >= 0x80000000u) {
+    int ok = 0;
+    if (index >= 0x80000000u)
         memset(pub33, 0, 33);
-        return 0;
-    }
-    return gzp_net_key(ex->net, epoch, index, NULL, pub33);
+    else
+        ok = gzp_net_key(ex->net, epoch, index, NULL, pub33);
+    gzpd_key(&ex->dg, GZD_KEY_PUB, 1, epoch, index, ok); /* B7: never the key */
+    return ok;
 }
 
 /* Signatures for the lobbies (node.h, gz_node_crypto_t), over the same keys. */
 static int port_verify(void *ctx, const uint8_t pub[33], const uint8_t msg[32], const uint8_t sig[64])
 {
-    return gzp_net_verify(((gzp_exec_t *)ctx)->net, pub, msg, sig);
+    gzp_exec_t *ex = ctx;
+    int ok = gzp_net_verify(ex->net, pub, msg, sig);
+    /* B8: counted per step; every failure its own entry (5.5). */
+    if (ok) ex->dg.verify_ok++;
+    else {
+        ex->dg.verify_failed++;
+        gzpd_crypto(&ex->dg, 2, -1, 0, 0, 0);
+    }
+    return ok;
 }
 
 static int port_point_ok(void *ctx, const uint8_t pub[33])
 {
-    return gzp_net_point_ok(((gzp_exec_t *)ctx)->net, pub);
+    gzp_exec_t *ex = ctx;
+    int ok = gzp_net_point_ok(ex->net, pub);
+    if (ok) ex->dg.point_ok++;
+    else {
+        ex->dg.point_bad++;
+        gzpd_crypto(&ex->dg, 3, -1, 0, 0, 0);
+    }
+    return ok;
 }
 
 static int port_sign(void *ctx, int host, uint32_t epoch, uint32_t index, const uint8_t msg[32], uint8_t sig[64])
@@ -105,9 +149,13 @@ static int port_sign(void *ctx, int host, uint32_t epoch, uint32_t index, const 
     gzp_exec_t *ex = ctx;
     /* A lobby index only: never GZP_NET_KEY_STATIC or anything at or above 2^31
      * (review of PR 53's boundary, L2; as gzp_net_connect). */
-    if (!host && index >= 0x80000000u) return 0;
-    if (host) return ex->opt->role == GZP_ROLE_HOST ? gzp_net_sign(ex->net, 0, GZP_NET_KEY_STATIC, msg, sig) : 0;
-    return gzp_net_sign(ex->net, epoch, index, msg, sig);
+    int ok;
+    if (!host && index >= 0x80000000u) ok = 0;
+    else if (host) ok = ex->opt->role == GZP_ROLE_HOST ? gzp_net_sign(ex->net, 0, GZP_NET_KEY_STATIC, msg, sig) : 0;
+    else ok = gzp_net_sign(ex->net, epoch, index, msg, sig);
+    if (ok) GZP_SECRET("signature", sig, 64);
+    gzpd_crypto(&ex->dg, 0, host ? 0 : 1, epoch, index, ok); /* B8: never the signature */
+    return ok;
 }
 
 #ifdef GZP_TEST_BUILD
@@ -148,6 +196,7 @@ static int port_test_owed(void *ctx, uint32_t member)
 static void port_forget(void *ctx, const uint8_t scope[32])
 {
     gzp_exec_t *ex = ctx;
+    gzpd_crypto(&ex->dg, 1, -1, 0, 0, 1);
     gzp_keys_forget(ex->keys, scope);
     gzp_keys_drop_grant(ex->keys, scope);
     gzp_log("key-forget scope=%02x%02x%02x%02x held=%zu", scope[0], scope[1], scope[2], scope[3],
@@ -159,9 +208,21 @@ static void port_forget(void *ctx, const uint8_t scope[32])
  * that one command, and the contribution key of a known member slot is
  * derived, as composite-node.md 12.2 says (keys.md 7, audit M2). Otherwise
  * derived now, under the current epoch only. */
+static int port_secret_inner(gzp_exec_t *ex, uint32_t epoch, uint32_t index, uint8_t sec32[32]);
 static int port_secret(void *ctx, uint32_t epoch, uint32_t index, uint8_t sec32[32])
 {
     gzp_exec_t *ex = ctx;
+    int ok = port_secret_inner(ex, epoch, index, sec32);
+    if (ok) GZP_SECRET("lobby_key", sec32, 32);
+    gzpd_key(&ex->dg, GZD_KEY_SECRET, 1, epoch, index, ok); /* B7: never the key */
+    return ok;
+}
+
+static int port_secret_inner(gzp_exec_t *ex, uint32_t epoch, uint32_t index, uint8_t sec32[32])
+{
+#ifdef GZP_TEST_BUILD
+    gzpd_test_key_secret_count(); /* DG-T1 (6): the port's own count, below the trace call */
+#endif
     if (index >= 0x80000000u) { /* a lobby index only (L2) */
         memset(sec32, 0, 32);
         return 0;
@@ -186,9 +247,10 @@ static int port_secret(void *ctx, uint32_t epoch, uint32_t index, uint8_t sec32[
 static int port_host_pub(void *ctx, uint8_t pub33[33])
 {
     gzp_exec_t *ex = ctx;
-    if (ex->opt->role != GZP_ROLE_HOST) return 0;
-    memcpy(pub33, ex->net->pub, 33);
-    return 1;
+    int ok = ex->opt->role == GZP_ROLE_HOST;
+    if (ok) memcpy(pub33, ex->net->pub, 33);
+    gzpd_key(&ex->dg, GZD_KEY_HOST_PUB, 0, 0, 0, ok);
+    return ok;
 }
 
 /* The host's long-term secret (keys.md 4): the host key that the transport
@@ -199,15 +261,19 @@ static int port_host_secret(void *ctx, uint8_t sec32[32])
 {
     gzp_exec_t *ex = ctx;
     gzp_keys_err_t e;
-    if (ex->opt->role != GZP_ROLE_HOST) return 0;
-    return gzp_keys_host(ex->keys, sec32, NULL, NULL, &e);
+    int ok = ex->opt->role == GZP_ROLE_HOST ? gzp_keys_host(ex->keys, sec32, NULL, NULL, &e) : 0;
+    if (ok) GZP_SECRET("host_key", sec32, 32);
+    gzpd_key(&ex->dg, GZD_KEY_HOST_SECRET, 0, 0, 0, ok);
+    return ok;
 }
 
 /* The imported builder, for a member's checks (tree_import.h). */
 static int port_tree_import(void *ctx, const void *in, void *out)
 {
-    return gz_tree_import_build((secp256k1_context *)ctx, (const gz_tree_build_in_t *)in, (gz_tree_import_t *)out) ==
-           GZ_TREE_I_OK;
+    int ok = gz_tree_import_build((secp256k1_context *)ctx, (const gz_tree_build_in_t *)in, (gz_tree_import_t *)out) ==
+             GZ_TREE_I_OK;
+    if (gzpd_current) gzpd_tree_import(gzpd_current, ok); /* B10 */
+    return ok;
 }
 
 /* ---- helpers ------------------------------------------------------------ */
@@ -283,6 +349,7 @@ static void timer_set(gzp_exec_t *ex, uint64_t id, uint64_t delay_ms)
     for (i = 0; i < GZP_MAX_TIMERS; i++) {
         if (ex->timers[i].used && ex->timers[i].id == id) {
             ex->timers[i].due_ms = due; /* setting a set timer replaces it */
+            gzpd_timer(&ex->dg, 0, id, delay_ms, due, 0, 1);
             return;
         }
         if (!ex->timers[i].used && free_i < 0) free_i = i;
@@ -295,11 +362,13 @@ static void timer_set(gzp_exec_t *ex, uint64_t id, uint64_t delay_ms)
     ex->timers[free_i].used = 1;
     ex->timers[free_i].id = id;
     ex->timers[free_i].due_ms = due;
+    gzpd_timer(&ex->dg, 0, id, delay_ms, due, 0, 0);
 }
 
 static void timer_cancel(gzp_exec_t *ex, uint64_t id)
 {
     int i;
+    gzpd_timer(&ex->dg, 1, id, 0, 0, 0, 0);
     for (i = 0; i < GZP_MAX_TIMERS; i++)
         if (ex->timers[i].used && ex->timers[i].id == id) ex->timers[i].used = 0;
 }
@@ -372,8 +441,15 @@ static void do_save(gzp_exec_t *ex, const gz_action_t *a)
 {
     size_t i;
     int restored = 0;
-    if (ex->storage_broken) return; /* nothing more may be appended */
+    uint64_t t0;
+    if (ex->storage_broken) { /* nothing more may be appended */
+        gzpd_drop(&ex->dg, a, GZD_DROP_STORAGE_BROKEN);
+        return;
+    }
+    t0 = gzpd_us();
+    gzpf_summary_begin(); /* the append's file calls: one file.summary (B18) */
     if (ex->store.ops->append(ex->store.ctx, a->u.save.batch, a->u.save.records, a->u.save.n_records) != 0) {
+        gzpf_summary_end(GZPF_WITHIN_BATCH, gzpd_batch(&ex->dg, a, 0, gzpd_us() - t0));
         ex->storage_broken = 1;
 #ifndef GZP_TEST_BUILD
         gzp_log("save-failed seq=%llu records=%zu", (unsigned long long)a->u.save.batch.sequence,
@@ -397,6 +473,11 @@ static void do_save(gzp_exec_t *ex, const gz_action_t *a)
         gz_runner_storage_failed(&ex->runner);
         return;
     }
+    gzpf_summary_end(GZPF_WITHIN_BATCH, gzpd_batch(&ex->dg, a, 1, gzpd_us() - t0)); /* B14 */
+#ifdef GZP_TEST_BUILD
+    ex->ov_saves++;
+    ex->ov_save_us += gzpd_us() - t0; /* DG-T6: the append, its sync and its hooks */
+#endif
     ex->saves++;
     for (i = 0; i < a->u.save.n_records; i++)
         if (a->u.save.records[i].type == GZ_RECORD_RESTORED) restored = 1;
@@ -513,9 +594,10 @@ static void show_notify(uint32_t code, gz_bytes_t b)
 }
 #endif
 
-static void execute(void *ctx, const gz_action_t *a)
+static void execute_one(void *ctx, const gz_action_t *a)
 {
     gzp_exec_t *ex = ctx;
+    gzpd_carry(&ex->dg, &ex->list, a); /* B13: every action handed over */
     switch (a->kind) {
     case GZ_ACTION_SAVE:
         do_save(ex, a);
@@ -528,7 +610,10 @@ static void execute(void *ctx, const gz_action_t *a)
 #ifdef GZP_TEST_BUILD
         /* The fault switches (faults.h): a message they take is not sent. */
         if (gzp_fault_send(ex->opt, &a->u.send.link, a->u.send.kind, a->u.send.scope,
-                           a->u.send.records.data, a->u.send.records.len)) break;
+                           a->u.send.records.data, a->u.send.records.len)) {
+            gzpd_drop(&ex->dg, a, GZD_DROP_TEST_FAULT);
+            break;
+        }
 #endif
         if (ex->starting) {
             /* The start resends nothing since contract v2 (rule 6): counted. */
@@ -574,7 +659,10 @@ static void execute(void *ctx, const gz_action_t *a)
     case GZ_ACTION_BROADCAST:
 #ifdef GZP_TEST_BUILD
         /* The host's funding fault switches (faults.h): a broadcast they hold is not sent. */
-        if (gzp_fault_broadcast(ex->chain, ex->opt, a->u.broadcast.tx.data, a->u.broadcast.tx.len)) break;
+        if (gzp_fault_broadcast(ex->chain, ex->opt, a->u.broadcast.tx.data, a->u.broadcast.tx.len)) {
+            gzpd_drop(&ex->dg, a, GZD_DROP_TEST_FAULT);
+            break;
+        }
 #endif
         chain_answer(ex, gzp_chain_broadcast(ex->chain, a->u.broadcast.tx.data, a->u.broadcast.tx.len, NULL),
                      "chain-backlog-full");
@@ -627,8 +715,10 @@ static void execute(void *ctx, const gz_action_t *a)
     case GZ_ACTION_NOTIFY:
 #ifdef GZP_TEST_BUILD
         if (ex->opt->test_drop_view && (a->u.notify.code >> 16) == 1 &&
-            (a->u.notify.code & 0xffffu) == (uint32_t)ex->opt->test_drop_view)
+            (a->u.notify.code & 0xffffu) == (uint32_t)ex->opt->test_drop_view) {
+            gzpd_drop(&ex->dg, a, GZD_DROP_TEST_DROP_VIEW);
             break;                                    /* --test-drop-view: as if never emitted */
+        }
 #endif
         ex->notify.emit(ex->notify.ctx, a->u.notify.code, a->u.notify.bytes.data, a->u.notify.bytes.len);
 #ifdef GZP_TEST_BUILD
@@ -636,16 +726,30 @@ static void execute(void *ctx, const gz_action_t *a)
 #endif
         break;
     default:
+        gzpd_drop(&ex->dg, a, GZD_DROP_UNKNOWN_ACTION);
         fail(ex, "unknown-action");
         break;
     }
+}
+
+/* The runner's execute: one action handed over. Its runner.carry causes the
+ * adapters' entries only while it is carried out (net.send, B13); a send made
+ * outside (the test build's traffic) has no carry as its cause. */
+static void execute(void *ctx, const gz_action_t *a)
+{
+    gzp_exec_t *ex = ctx;
+    execute_one(ctx, a);
+    ex->dg.carry = (gzd_ref_t){0, 0};
 }
 
 /* ---- steps -------------------------------------------------------------- */
 
 static void submit(gzp_exec_t *ex)
 {
-    gz_status_t st = gz_runner_submit(&ex->runner, &ex->list);
+    gz_status_t st;
+    gzpd_submit_begin(&ex->dg);
+    st = gz_runner_submit(&ex->runner, &ex->list);
+    gzpd_submit_end(&ex->dg, &ex->list, st, ex->storage_broken); /* B3 */
     if (ex->storage_broken) fail(ex, "storage-failed");
     else if (st != GZ_OK) fail(ex, st == GZ_ERR_REFUSED ? "runner-refused-list" : status_name(st));
 }
@@ -726,6 +830,10 @@ static void deliver(gzp_exec_t *ex, const gz_event_t *ev)
     if (ev->kind == GZ_EVENT_USER_COMMAND)
         gate = keys_command_gate(ex, ev->u.user.bytes.data, ev->u.user.bytes.len, gscope);
     gz_action_list_reset(&ex->list);
+#ifdef GZP_TEST_BUILD
+    uint64_t ov_t0 = gzpd_us(); /* DG-T6: the step with its hooks */
+#endif
+    gzpd_step_begin(&ex->dg, ev); /* B1: the one caller of gz_node_handle */
     st = gz_node_handle(ex->node, ev, &ex->list);
     ex->delivered++;
 #ifdef GZP_TEST_BUILD
@@ -747,6 +855,13 @@ static void deliver(gzp_exec_t *ex, const gz_event_t *ev)
         }
     }
 #endif
+    gzpd_step_end(&ex->dg, st, &ex->list, gate, (unsigned)(st != GZ_OK ? gz_node_error_area(ex->node) : 0));
+#ifdef GZP_TEST_BUILD
+    ex->ov_steps++;
+    ex->ov_step_us += gzpd_us() - ov_t0;
+#endif
+    ex->dg.root = (gzd_ref_t){0, 0};
+    if (ev->kind == GZ_EVENT_USER_COMMAND) gzpc_note_command_step(ex->dg.step); /* B19: its api.request's cause */
     if (st != GZ_OK) {
         /* Fatal for the whole node (node.h, ERRORS): the list is as it was,
          * the node is poisoned and never called again; start from storage. */
@@ -775,6 +890,7 @@ static int confirm_one(gzp_exec_t *ex)
         _exit(GZP_EXIT_TEST);
     }
 #endif
+    gzpd_confirm(&ex->dg, id, gz_runner_held(&ex->runner)); /* B4 */
     st = gz_runner_confirm(&ex->runner, id);
     if (ex->storage_broken) {
         fail(ex, "storage-failed");
@@ -962,6 +1078,7 @@ static void deliver_command(gzp_exec_t *ex, uint16_t code, const uint8_t *args, 
  *   tip HEIGHT                    a GZ_CHAIN_NEW_TIP
  *   chain-broadcast TX-HEX        bytes straight to the chain adapter's broadcast (pchain.c), as a
  *                                 BROADCAST action would; the result comes back as an event
+ *   chain-package TXS-HEX PLEN    the same for a package: TXS the parent's PLEN bytes, then the child's
  *   raw-kind KIND [zero]          a raw factory message of KIND on every connection
  *   sync-fail-ping                the next batch that holds a ping record is written and its sync fails
  * During a start a command is answered 503 node_stopped (contract-v2.md 1),
@@ -996,11 +1113,13 @@ static void test_line(gzp_exec_t *ex, char *line)
         ev.u.chain.kind = GZ_CHAIN_TX_CONFIRMED;
         ev.u.chain.confirmations = (uint32_t)strtoul(a2, NULL, 10);
         gzp_log("test-chain-report confirmations=%u", ev.u.chain.confirmations);
+        gzpc_report(&ev.u.chain);
         deliver(ex, &ev);
         drain(ex);
     } else if (!strcmp(w, "tip") && a1) {
         ev.u.chain.kind = GZ_CHAIN_NEW_TIP;
         ev.u.chain.height = (uint32_t)strtoul(a1, NULL, 10);
+        gzpc_report(&ev.u.chain);
         deliver(ex, &ev);
         drain(ex);
     } else if (!strcmp(w, "chain-broadcast") && a1 && strlen(a1) % 2 == 0) {
@@ -1014,6 +1133,32 @@ static void test_line(gzp_exec_t *ex, char *line)
             gzp_log("test-command bad line");
         }
         free(tx);
+    } else if (!strcmp(w, "chain-package") && a1 && a2 && strlen(a1) % 2 == 0) {
+        size_t n = strlen(a1) / 2, plen = (size_t)strtoul(a2, NULL, 10);
+        uint8_t *tx = malloc(n + 1);
+        if (!tx) abort();
+        if (gzp_unhex(a1, strlen(a1), tx, n)) {
+            gzp_log("test-chain-package len=%zu parent=%zu", n, plen);
+            if (gzp_chain_broadcast_package(ex->chain, tx, n, plen) < 0) gzp_log("chain-backlog-full");
+        } else {
+            gzp_log("test-command bad line");
+        }
+        free(tx);
+    } else if (!strcmp(w, "bypass-send") && a1) {
+        /* DG-T1's planted bypass: a message queued below gzp_net_send, with no net.send */
+        gzp_net_test_bypass(ex->net, (uint16_t)strtoul(a1, NULL, 10));
+    } else if (!strcmp(w, "bypass-save")) {
+        /* DG-T1's planted bypass: one batch appended without do_save, so with no journal.batch.
+         * It takes the runner's next sequence (issued moved on with it, so that the store's
+         * confirmation names a batch the runner knows); a test-only record type, never replayed
+         * because the plant is made at the end of a run. */
+        static const uint8_t b4[4] = {0x0b, 0x1a, 0x55, 0x00};
+        gz_record_t r = {.type = 0x7e57fffeu, .bytes = {b4, sizeof b4}};
+        gz_batch_id_t id = {ex->runner.incarnation, ex->runner.issued + 1};
+        int rc = ex->store.ops->append(ex->store.ctx, id, &r, 1);
+        if (rc == 0) ex->runner.issued = id.sequence;
+        gzp_log("bypass-saved incarnation=%llu sequence=%llu rc=%d", (unsigned long long)id.incarnation,
+                (unsigned long long)id.sequence, rc);
     } else if (!strcmp(w, "raw-kind") && a1) {
         gzp_net_test_raw(ex->net, (uint16_t)strtoul(a1, NULL, 10), a2 && !strcmp(a2, "zero"));
     } else if (!strcmp(w, "key-secret") && a1 && a2) {
@@ -1066,10 +1211,15 @@ static int rd_next(void *ctx, gz_stored_batch_t *b)
 {
     gzp_exec_t *ex = ctx;
     gzp_batch_t sb;
-    if (!ex->store.ops->next(ex->store.ctx, &sb)) return 0;
+    if (!ex->store.ops->next(ex->store.ctx, &sb)) {
+        gzpd_replay(&ex->dg, 2, ex->dg.replay_pass, NULL, ex->dg.replay_batches); /* B12 */
+        return 0;
+    }
     b->id = sb.id;
     b->records = sb.records;
     b->n_records = sb.n_records;
+    ex->dg.replay_batches++;
+    gzpd_replay(&ex->dg, 1, ex->dg.replay_pass, b, 0);
     return 1;
 }
 
@@ -1077,6 +1227,9 @@ static void rd_rewind(void *ctx)
 {
     gzp_exec_t *ex = ctx;
     ex->store.ops->rewind(ex->store.ctx);
+    ex->dg.replay_pass++;
+    ex->dg.replay_batches = 0;
+    gzpd_replay(&ex->dg, 0, ex->dg.replay_pass, NULL, 0);
 }
 
 /* The key port's epoch at a start (keys.md 3): that of the newest key_epoch
@@ -1137,7 +1290,10 @@ static void start_node(gzp_exec_t *ex)
     while (more && !ex->fatal) {
         gz_status_t st;
         gz_action_list_reset(&ex->list);
+        gzpd_step_begin(&ex->dg, NULL); /* B2: the one caller of gz_node_start */
         st = gz_node_start(ex->node, &rd, &ex->list, &more);
+        gzpd_step_end(&ex->dg, st == GZ_WAITING ? GZ_OK : st, st == GZ_WAITING ? NULL : &ex->list, 0,
+                      (unsigned)(st != GZ_OK && st != GZ_WAITING ? gz_node_error_area(ex->node) : 0));
         steps++;
         if (steps == 1 && (st == GZ_OK || st == GZ_WAITING)) {
             /* The walk is done: the signing setting in force is known before
@@ -1196,6 +1352,7 @@ static int turn(gzp_exec_t *ex, struct pollfd *fds, size_t cap, uint64_t until_m
     uint64_t now = gzp_mono_ms();
     size_t nfds, n_net, n_api, api_at;
     int timeout = -1, t, i;
+    gzpd_program_tick(now, gzp_wall_ms()); /* the trace's time limit (diagnostics 3.1) */
     if (*ex->stop) return GZP_RUN_STOP;
     if (ex->fatal) return GZP_RUN_RESTART;
     /* Back-pressure. With the synchronous store every batch is confirmed by
@@ -1242,6 +1399,8 @@ static int turn(gzp_exec_t *ex, struct pollfd *fds, size_t cap, uint64_t until_m
 #endif
         timeout = min_timeout(timeout, gzp_chain_timeout(ex->chain, now));
     }
+    if (gzpd_program_timed()) /* the time limit is checked at least every 60 s (3.1) */
+        timeout = min_timeout(timeout, gzpd_program_timed_wait(now));
     if (poll(fds, (nfds_t)nfds, timeout) < 0 && errno != EINTR) {
         gzp_log("poll-failed errno=%d", errno);
         return GZP_RUN_RESTART;
@@ -1289,6 +1448,10 @@ static int turn(gzp_exec_t *ex, struct pollfd *fds, size_t cap, uint64_t until_m
         ev.kind = GZ_EVENT_TIMER_FIRED;
         ev.u.timer.timer_id = ex->timers[best].id;
         ex->timers[best].used = 0;
+        {
+            uint64_t now = gzp_mono_ms(), due = ex->timers[best].due_ms;
+            gzpd_timer(&ex->dg, 2, ev.u.timer.timer_id, 0, due, now > due ? now - due : 0, 0); /* a root */
+        }
         deliver(ex, &ev);
         drain(ex);
     }
@@ -1301,6 +1464,7 @@ static int turn(gzp_exec_t *ex, struct pollfd *fds, size_t cap, uint64_t until_m
     for (i = 0; i < 64 && !ex->fatal; i++) {
         gz_event_t ev;
         if (!gzp_chain_take(ex->chain, &ev)) break;
+        if (ev.kind == GZ_EVENT_CHAIN) gzpc_report(&ev.u.chain); /* B17: a root, the step's cause */
         deliver(ex, &ev);
         drain(ex);
 #ifdef GZP_TEST_BUILD
@@ -1404,6 +1568,11 @@ int gzp_exec_test_memory_zero(const gzp_exec_t *ex, int *node_zero, int *sign_ze
 
 void gzp_exec_close_storage(gzp_exec_t *ex)
 {
+#ifdef GZP_TEST_BUILD
+    /* DG-T6: the overhead test compares these with the mode off and on. */
+    gzp_log("diag-overhead steps=%llu step_us=%llu saves=%llu save_us=%llu", (unsigned long long)ex->ov_steps,
+            (unsigned long long)ex->ov_step_us, (unsigned long long)ex->ov_saves, (unsigned long long)ex->ov_save_us);
+#endif
     if (ex->store_open) ex->store.ops->close(ex->store.ctx);
     ex->store_open = 0;
 }
@@ -1507,6 +1676,11 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     cstate = gzp_store_counter_state(&ex->store, &counter);
     gzp_log("start-counter state=%s incarnation=%llu restored=%d", counter_name(cstate),
             (unsigned long long)ex->incarnation, restored);
+    gzpd_journal_start(&ex->dg, ex->incarnation, gzp_store_cut_bytes(&ex->store), restored,
+                       cstate == GZP_COUNTER_FOUND             ? 0
+                       : cstate == GZP_COUNTER_CREATED         ? 1
+                       : cstate == GZP_COUNTER_SETUP_INTERRUPTED ? 2
+                                                               : 3); /* B14 */
     /* Beside the set-up marker the words are softer, but the person is still
      * told: the marker is not authenticated, so a planted one could hide a
      * real removal of a used wallet's records. */
@@ -1524,6 +1698,9 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     ports.random.fill = port_random;
     ports.clock.now_ms = port_clock;
     ports.clock.mono_ms = port_mono;
+#ifdef GZP_TEST_BUILD
+    ports.secret.note = port_secret_note;
+#endif
     memset(&cfg, 0, sizeof cfg);
     cfg.host = ex->opt->role == GZP_ROLE_HOST;
     if (ex->chain_hash) memcpy(cfg.chain, ex->chain_hash, 32);
@@ -1535,7 +1712,11 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     cfg.keys.ctx = ex;
     /* The signing engine: the transport's secp256k1 context (its illegal-argument callback reports, never
      * aborts: main.c), the tree library's crypto provider over it, and the imported builder. */
-    gz_tree_secp_crypto((secp256k1_context *)ex->net->secp, &ex->tree_crypto);
+    {
+        gz_tree_crypto_t inner;
+        gz_tree_secp_crypto((secp256k1_context *)ex->net->secp, &inner);
+        gzpd_tree_wrap(&ex->dg, &inner, &ex->tree_crypto); /* B9 */
+    }
     cfg.secp = ex->net->secp;
     cfg.tree_crypto = &ex->tree_crypto;
     cfg.tree_import = port_tree_import;
@@ -1592,6 +1773,7 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
         cfg.wallet = &TEST_WALLET;
     }
 #endif
+    cfg.wallet = gzpd_wallet_wrap(cfg.wallet); /* B11: the outermost port, every build */
     if (!ex->node && !(ex->node = malloc(gz_node_size()))) abort();
     if (gz_node_init(ex->node, &ports, &cfg, ex->incarnation) != GZ_OK ||
         gz_runner_init(&ex->runner, ex->rslots, GZP_RUNNER_SLOTS, ex->rbytes, GZP_RUNNER_BYTES,
@@ -1601,6 +1783,7 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
         goto wipe;
     }
     gz_action_list_init(&ex->list, ex->lslots, GZP_LIST_SLOTS, ex->lbytes, GZP_LIST_BYTES);
+    gzpd_reset(&ex->dg);
 
     /* the stop pipe, standard input, the chain worker's wake fd, the network, the API server */
     cap = 3 + gzp_net_max_fds(ex->net) + (ex->api ? gzp_api_max_fds(ex->api) : 0);
@@ -1657,6 +1840,7 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
              * exit engine) would drop the sync and wait for the next block (P5 step 6) */
             memcpy(ev.u.chain.block_hash, ex->chain->tip.hash, 32);
             gzp_log("chain-tip told height=%u", ex->chain->tip.height);
+            gzpc_report(&ev.u.chain); /* B17: a root, the step's cause, as every chain result */
             deliver(ex, &ev);
             drain(ex);
         }

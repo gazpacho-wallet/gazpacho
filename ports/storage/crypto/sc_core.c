@@ -86,6 +86,13 @@ void gz_sc_test_set_random(int (*fn)(void *ctx, uint8_t *out, size_t n), void *c
     test_random = fn;
     test_random_ctx = ctx;
 }
+
+static void (*secret_hook)(const char *, const void *, size_t);
+void gz_sc_test_set_secret_hook(void (*fn)(const char *kind, const void *p, size_t n)) { secret_hook = fn; }
+void sc_secret_note(const char *kind, const void *p, size_t n)
+{
+    if (secret_hook) secret_hook(kind, p, n);
+}
 #endif
 
 gz_sc_err_t gz_sc_random(uint8_t *out, size_t n)
@@ -136,6 +143,7 @@ gz_sc_err_t sc_derive(const uint8_t *ikm, size_t ikm_len, const char *label, con
     if (crypto_kdf_hkdf_sha256_extract(prk, (const unsigned char *)HKDF_SALT, sizeof HKDF_SALT - 1, ikm, ikm_len) != 0 ||
         crypto_kdf_hkdf_sha256_expand(out, 32, (const char *)info, label_len + 1 + ctx_len, prk) != 0)
         e = GZ_SC_LIBRARY;
+    if (e == GZ_SC_OK) GZ_SC_SECRET("storage_key", out, 32);
     sodium_free(prk);
     return e;
 }
@@ -319,6 +327,8 @@ gz_sc_err_t gz_sc_vault_new(const uint8_t chain[32], const uint8_t vault_id[16],
     memset(v, 0, sizeof *v);
     memcpy(v->chain, chain, 32);
     memcpy(v->vault_id, vault_id, 16);
+    GZ_SC_SECRET("msk", msk, 32);  /* at set-up and at every unlock */
+    GZ_SC_SECRET("seed", seed, 64);
     v->msk = sodium_malloc(32);
     v->seed = sodium_malloc(64);
     if (!v->msk || !v->seed) {

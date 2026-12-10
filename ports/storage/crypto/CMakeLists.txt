@@ -109,7 +109,7 @@ FetchContent_Declare(utf8proc URL ${_u8_url} URL_HASH SHA256=${GZ_UTF8PROC_SHA25
 FetchContent_MakeAvailable(utf8proc)
 
 set(GZ_SC_SOURCES sc_core.c sc_keyfile.c sc_journal.c sc_export.c sc_misc.c sc_pass.c sc_wordlist.c sc_blocklist.c
-                  sc_kdf.c sc_files.c sc_counter.c)
+                  sc_kdf.c sc_files.c sc_counter.c sc_diag.c)
 set(GZ_SC_WARNINGS -Wall -Wextra -Werror -Wvla -Wshadow -Wconversion -Wno-sign-conversion)
 
 function(gz_sc_library name)
@@ -142,7 +142,7 @@ if(GZ_SC_TESTS)
   add_executable(sc_bad_helper ${T}/bad_helper.c)
   target_compile_options(sc_bad_helper PRIVATE ${GZ_SC_WARNINGS})
 
-  foreach(t vectors formats files)
+  foreach(t vectors formats files diag)
     add_executable(sc_test_${t} ${T}/test_${t}.c ${T}/sc_test.c)
     target_link_libraries(sc_test_${t} PRIVATE gazpacho_storage_crypto_test)
     target_include_directories(sc_test_${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

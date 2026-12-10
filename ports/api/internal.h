@@ -23,6 +23,15 @@
 
 /* ---- utilities (util.c) ------------------------------------------------------- */
 void gz_wipe(void *p, size_t n);
+/* A secret made here (a token, a sign-in code), for the secret scan
+ * (spec/diagnostics.md 8.3): the test build of the library only. kind: a
+ * registry kind (tools/secret-kinds.txt). */
+#ifdef GZ_API_TEST_HOOKS
+void gz_api_secret_note(const char *kind, const void *p, size_t n);
+#define GZ_API_SECRET(kind, p, n) gz_api_secret_note((kind), (p), (n))
+#else
+#define GZ_API_SECRET(kind, p, n) ((void)0)
+#endif
 int gz_random(void *out, size_t n);                      /* 0 on success */
 void gz_b64url(const uint8_t *in, size_t n, char *out);  /* out: 4n/3 rounded up + 1 */
 int gz_b64url_decode(const char *in, size_t n, uint8_t *out, size_t outn); /* exact length */
@@ -88,6 +97,7 @@ typedef struct {
     uint64_t sess_no;
     int bearer;
     int fresh;
+    int pass_checked;                /* kind A: this request's passphrase was checked (4.8) */
     uint8_t digest[32];              /* request_id calls (7.4) */
     int have_digest;
 } gz_req;
@@ -126,6 +136,10 @@ typedef struct gz_conn {
     gz_job *job;
     /* an acting call held for its outcome (gz_api_call_done), 0 none */
     uint64_t held;
+    /* the held call being answered now, for on_response only; 0 none */
+    uint64_t answering;
+    /* the error code being answered now, for on_response only; NULL none */
+    const char *resp_code;
     struct gz_conn *next;
 } gz_conn;
 
