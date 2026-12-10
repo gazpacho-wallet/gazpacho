@@ -798,6 +798,7 @@ class RegtestBackend(Backend):
         # chain does not run ahead of parties that cannot read it (it would run them past their deadlines).
         if getattr(self, "outages", 0):
             time.sleep(1)
+            self.held_s = getattr(self, "held_s", 0) + 1
             return
         self.net.mine(n)
         time.sleep(0.5)
@@ -806,9 +807,14 @@ class RegtestBackend(Backend):
         while self.net.tip() < h:
             self.mine(min(50, h - self.net.tip()))
 
+    def _deadline(self, timeout):
+        """A wait's end, moved on by the time blocks were held in a test outage (the chain stood still)."""
+        start, held = time.time(), getattr(self, "held_s", 0)
+        return lambda: time.time() < start + timeout + (getattr(self, "held_s", 0) - held)
+
     def wait_conf(self, txid, n, why, timeout=120):
-        end = time.time() + timeout
-        while time.time() < end:
+        more = self._deadline(timeout)
+        while more():
             if self.confirmations(txid) >= n:
                 return True
             self.mine(1)
@@ -816,8 +822,8 @@ class RegtestBackend(Backend):
 
     def wait_until(self, cond, why, timeout=180, step=2):
         """A block every `step` seconds until cond() holds."""
-        end = time.time() + timeout
-        while time.time() < end:
+        more = self._deadline(timeout)
+        while more():
             if cond():
                 return True
             self.mine(1)
