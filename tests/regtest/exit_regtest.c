@@ -35,7 +35,7 @@
 #include "gazpacho/envelope.h"
 #include "gazpacho/exit_engine.h"
 #include "gazpacho/tree_import.h"
-#include "superscalar/musig.h"
+#include "exit_test_keys.h"   /* the test keys and every signature, under signer/ (signer/tests) */
 
 static gz_tree_t TREE;
 static gz_payouts_t PAY;
@@ -44,8 +44,6 @@ static gz_xe_held_t HELD;
 static gz_xe_t X;
 static uint8_t HOST[33], MEMBERS[GZ_TREE_MAX_MEMBERS][33], SCRIPTS[GZ_TREE_MAX_MEMBERS][34];
 static uint8_t SIGS[GZ_TREE_MAX_NODES][64], PSIGS[GZ_PAYOUT_MAX][64];
-static secp256k1_keypair KPS[GZ_TREE_MAX_MEMBERS + 1], PAYKP[GZ_TREE_MAX_MEMBERS];
-static secp256k1_pubkey PKS[GZ_TREE_MAX_MEMBERS + 1];
 static uint32_t OWN;
 static uint8_t SCOPE[32];
 static gz_action_t SLOTS[GZ_XE_MAX_STEP_ACTIONS];
@@ -93,18 +91,8 @@ static int params_for(uint32_t n, uint64_t rate, gz_tree_params_t *p)
 static int sign(uint32_t first, uint32_t count, const uint8_t *merkle, const uint8_t sighash[32],
                 const uint8_t spent_script[34], uint8_t sig[64])
 {
-    secp256k1_keypair kps[GZ_TREE_MAX_MEMBERS + 1];
-    secp256k1_pubkey pks[GZ_TREE_MAX_MEMBERS + 1];
-    musig_keyagg_t ka;
     secp256k1_xonly_pubkey x;
-    kps[0] = KPS[0];
-    pks[0] = PKS[0];
-    for (uint32_t i = 0; i < count; i++) {
-        kps[1 + i] = KPS[1 + first + i];
-        pks[1 + i] = PKS[1 + first + i];
-    }
-    return musig_aggregate_keys(test_ctx(), &ka, pks, (size_t)count + 1)
-           && musig_sign_taproot(test_ctx(), sig, sighash, kps, (size_t)count + 1, &ka, merkle)
+    return gzst_xk_sign_tree(test_ctx(), first, count, merkle, sighash, sig)
            && secp256k1_xonly_pubkey_parse(test_ctx(), &x, spent_script + 2)
            && secp256k1_schnorrsig_verify(test_ctx(), sig, sighash, 32, &x);
 }
@@ -181,7 +169,7 @@ static int bump(void *ctx, const uint8_t scope[32], const uint8_t txid[32], uint
     (void)ctx;
     if (memcmp(scope, SCOPE, 32) != 0 || fee + 330u > amount || cap < 256) return 0;
     if ((n = spend_one(txid, vout, amount, fee, SCRIPTS[OWN], SCRIPTS[OWN], u, sh)) == 0) return 0;
-    if (!secp256k1_schnorrsig_sign32(test_ctx(), sig, sh, &PAYKP[OWN], NULL)) return 0;
+    if (!gzst_xk_sign_payout(test_ctx(), OWN, sh, sig)) return 0;
     *tx_len = with_sig(u, n, sig, tx);
     printf("bump %llu\n", (unsigned long long)fee);
     return 1;
@@ -343,22 +331,19 @@ int main(int argc, char **argv)
         if (i == 0) snprintf(label, sizeof label, "host");
         else snprintf(label, sizeof label, "member %u factory", i);
         test_secret(label, sk);
-        if (!secp256k1_keypair_create(test_ctx(), &KPS[i], sk) || !secp256k1_keypair_pub(test_ctx(), &PKS[i], &KPS[i])) return 1;
+        if (!gzst_xk_factory(test_ctx(), i, sk, NULL)) return 1;
         if (i == 0) test_pub(label, HOST);
         else test_pub(label, MEMBERS[i - 1]);
     }
     for (uint32_t i = 0; i < n; i++) {
         uint8_t pub[33], sk[32];
-        secp256k1_xonly_pubkey xo;
-        int parity;
         snprintf(label, sizeof label, "member %u payout", i + 1);
         test_pub(label, pub);
         test_secret(label, sk);
         SCRIPTS[i][0] = 0x51; SCRIPTS[i][1] = 0x20;
         memcpy(SCRIPTS[i] + 2, pub + 1, 32);
         /* the payout script is the key itself (no tweak): BIP 340 signs with the even-y key */
-        if (!secp256k1_keypair_create(test_ctx(), &PAYKP[i], sk) || !secp256k1_keypair_xonly_pub(test_ctx(), &xo, &parity, &PAYKP[i]))
-            return 1;
+        if (!gzst_xk_payout(test_ctx(), i, sk)) return 1;
     }
     if (!cr.agg_tweak(cr.ctx, HOST, (const uint8_t(*)[33])MEMBERS, n, NULL, internal, out_key)) return 1;
     if (strcmp(argv[1], "params") == 0) {

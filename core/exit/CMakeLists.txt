@@ -62,7 +62,8 @@ endif()
 # payouts) and RD2-6 (the host's commitment in the mempool: replaced by the
 # channel payout and its child within the gain, and not beyond it).
 add_executable(exit_regtest ${PROJECT_SOURCE_DIR}/tests/regtest/exit_regtest.c)
-target_link_libraries(exit_regtest PRIVATE gazpacho_exit gazpacho_tree_import)
+# the test keys and every signature: gazpacho_signer_exit_test_keys (signer/CMakeLists.txt; docs/notes/signer.md 7.1)
+target_link_libraries(exit_regtest PRIVATE gazpacho_exit gazpacho_tree_import gazpacho_signer_exit_test_keys)
 target_compile_options(exit_regtest PRIVATE ${GZ_NEW_CODE_WARNINGS})
 if(GZ_PYTHON3)
   add_test(NAME exit_payout_regtest
