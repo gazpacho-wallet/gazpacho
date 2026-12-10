@@ -177,6 +177,40 @@ static void interim_fee(void)
     sim_free(&S);
 }
 
+/* ---- no gate to ask (C538): a design-2 factory whose open passed still credits nothing ---- */
+static void no_gate_credits_nothing(void)
+{
+    uint8_t pre[32], h[32];
+    hash_of(pre, h, 5);
+    /* the host without a gate offers nothing */
+    CHECK(start(GZ_PROFILE_DESIGN2, GZ_PROFILE_DESIGN2, 1));
+    S.host.cfg.gate = S.host.e->cfg.gate = NULL;
+    CHECK(sim_call_add(&S, &S.host, 50000, h, 700) == GZ_CHE_E_REFUSED);
+    CHECK(S.out.n == 0 && S.host.e->p.n_upd == 0 && GH.calls == 0);
+    sim_free(&S);
+    /* the member without a gate fails the host's offer */
+    CHECK(start(GZ_PROFILE_DESIGN2, GZ_PROFILE_DESIGN2, 1));
+    S.member.cfg.gate = S.member.e->cfg.gate = NULL;
+    CHECK(sim_call_add(&S, &S.host, 50000, h, 700) == GZ_CHE_OK);
+    CHECK(sim_call_commit(&S, &S.host) == GZ_CHE_OK);
+    CHECK(sim_deliver(&S, &S.member) == GZ_CHE_E_FAILED);
+    CHECK(GM.calls == 0 && S.member.e->p.failed && S.member.e->p.own_n == 0);
+    CHECK(S.member.e->p.own_state.member_balance == 0 && S.member.e->p.own_state.n_htlcs == 0);
+    sim_free(&S);
+    /* a payment committed with the gate, then the gate gone: the member releases nothing */
+    CHECK(start(GZ_PROFILE_DESIGN2, GZ_PROFILE_DESIGN2, 1));
+    CHECK(sim_call_add(&S, &S.host, 50000, h, 700) == GZ_CHE_OK);
+    CHECK(sim_sync(&S) == 0);
+    S.member.cfg.gate = S.member.e->cfg.gate = NULL;
+    GM.calls = 0;
+    CHECK(sim_call_fulfill(&S, &S.member, 0, pre) == GZ_CHE_E_REFUSED);
+    CHECK(GM.calls == 0 && S.member.e->p.own_state.member_balance == 0);
+    CHECK(sim_call_fail(&S, &S.member, 0) == GZ_CHE_OK);
+    CHECK(sim_sync(&S) == 0);
+    CHECK(pays_member_nothing());
+    sim_free(&S);
+}
+
 /* ---- the control: a design-2 factory, the same payment, credited to the sat ---- */
 static void design2_credited(void)
 {
@@ -202,6 +236,7 @@ int main(void)
     interim_member_in();
     interim_release();
     interim_fee();
+    no_gate_credits_nothing();
     design2_credited();
     secp256k1_context_destroy(ctx);
     return check_done();
