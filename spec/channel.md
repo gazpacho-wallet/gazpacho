@@ -14,6 +14,8 @@ It rests on these decisions, all tentative as of 2026-12-07 unless marked otherw
 - **Owner decision 1 (2026-12-03): design 2 before any member holds a balance**, which is the zero-balance gate of `safety-rule.md` 12 (section 14 here).
 - **Owner decision 9 (2026-11-12): advanceless trees** and one member per leaf (K = 1), so in 1.0.0 the channel's funding output never moves (`exit.md` CH-22).
 
+[MILESTONE-ONLY] MT-10, Advanceless tree. Here: the advanceless tree and K = 1 under this channel: one member, a funding output that never moves. Real 1.0: shared leaves (K > 1) whose sales chain new pseudo-Spilman states, and at most one timed layer if signet shows stock running out. Designed: `docs/full-scope/02-liquidity-sales.md` 4; `docs/full-scope/03-timed-levels.md` 4.
+
 Companion documents: `exit.md` (sections 3 to 7 and 10.1: CH-1 to CH-25, CH-OP-1 to CH-OP-5, O-1, H14, H19), `watchtower.md`, `safety-rule.md` (C3, C6, C8, C9, C12, C13, R6, R8, 4.1, 4.3, 12), `signing-round.md` (section 6 step 6, section 8), `messages.md`, `journal.md`, `storage-encryption.md` (8.7), `transport.md`, `terms.md`, `PROTOCOL.md`. The groundwork note `docs/research/channel-groundwork.md` (2026-11-11) holds the verified facts this draft builds on; its Part 3 outline is followed where the decisions above allow.
 
 **Sources.** The designer's posts on Delving Bitcoin are the authority on the design: topic 1143 posts 1, 16 and 26, and topic 1242 posts 1 and 2, read first-hand on 2026-12-07 [S]. Draft 1 missed 1242/1's sentence on 0-fee commitments; both reviews quote it, and 6.2 and CN-D5 now do (rev152a M4, rev152b M1). The Lightning specification: BOLT 2, 3 and 5, and the extension document `bolt-simple-taproot.md` ("Extension BOLT XX: Simple Taproot Channels"), which arrived through `lightning/bolts` pull request 995, merged 2026-05-04 [S, read 2026-12-07], and was corrected by pull request 1352 on 2026-10-19 (groundwork 1.1 [S]). Upstream SuperScalar (`src/channel.c`, `src/tapscript.c` at the pinned `50f7fa13`, not imported) is evidence only, as are LND and Eclair.
@@ -89,6 +91,8 @@ Companion documents: `exit.md` (sections 3 to 7 and 10.1: CH-1 to CH-25, CH-OP-1
 - **Revocation:** the member's own per-commitment secrets come from BOLT 3's shachain; the host's are random, as upstream, and the member stores each one (CH-OP-3). At every host revocation the member builds the penalty ladders, writes the penalty record, and sends a state blob and a backup blob to its towers; above `UNPROTECTED_MAX` it releases no payment secret until a copy has acknowledged (CH-12, CH-19, CH-20).
 - **No balance before design 2.** A channel in a factory that fails the design-2 checks holds no balance, whatever the slice (14). Slice 2 therefore needs the design-2 tree and payouts (upstream #508) imported first.
 
+[MILESTONE-ONLY] MT-11, Payouts placed only on the creation round's outputs; balance never above capacity. Here: CH-14's cap, "balance never above capacity". Real 1.0: payouts signed in every round that creates shared outputs (each sale step; each timed-layer state), a payout at E on the K > 1 leaf kickoff's output (C-16), and coverage counted for balances above capacity. Designed: `docs/full-scope/02-liquidity-sales.md` 6.3; `docs/full-scope/03-timed-levels.md` 4.
+
 ## 1. Scope and terms
 
 ### 1.1 Scope
@@ -134,6 +138,8 @@ Out, and where it lives:
 **CN-1. Which output.** The channel's funding outpoint is `(leaf transaction txid, 0)`, and its amount is the leaf transaction's output 0, which is `channel_sat + P(r)` (`exit.md` 5.9, `safety-rule.md` C8 channel row). Both sides compute it from the tree they hold; neither sends it.
 
 **CN-2. The script under design 2.** `OP_1 <Q>`, where `P = KeyAgg(host factory key, member factory key)` in the tree's signer order (MuSig2, BIP 327 v1.0.0) and `Q = P + TapTweak(x(P))·G` (BIP 86 form: the key commits to no script). There is no script path: the INTERIM host timeout leaf is gone under design 2 (`exit.md` 3.1, CH-3). The member (reader) MUST rebuild the script from the two keys and MUST refuse a tree whose channel output differs from it (`safety-rule.md` C8).
+
+[MILESTONE-ONLY] MT-12, INTERIM trees (design 1's host-only timeouts). Here: CN-3 below, the channel output under the INTERIM tree. Real 1.0: none; design 2 only (already the first milestone's money-holding design). Designed: `docs/design-2026-12/DESIGN-2-BUILD.md` 2.4.
 
 **CN-3. INTERIM.** Under the current import the channel output also commits to the host-alone timeout leaf [C: upstream `src/factory.c` `add_node`; groundwork 1.10], so a commitment must sign under that tweak. That factory never passes the zero-balance gate (14), so its channel is opened at zero balance and never updated except by `update_fee`, which moves only the host's side (8.4, CN-17; rev152a L-3).
 
@@ -587,6 +593,8 @@ As `exit.md` 6.7, CH-20 (c) and CH-21, with nothing added: every channel that ex
 - **A cooperative close** is a factory operation in 1.0.0 (friendly close, rotation; `exit.md` 7.2), because a channel-level close spends the channel output, which exists on chain only once the path is published. The channel engine has no `shutdown` or `closing_complete` in 1.0.0.
 - **`close_request`** (CH-21): the host answers within `close_answer_blocks` by publishing the member's path and its current commitment, and pays for it (register row 184). There is **no cooperative close of the channel output** in 1.0.0 (2026-12-08, revchb L1; draft 1.2 also allowed one "the member co-signs"): the channel output's key is the member's factory key aggregate (CN-2), and a key-path spend signed outside both the channel engine's CN-7 to CN-10 and `signing-round.md` 8 would have no nonce rules. The member (reader) MUST NOT co-sign any spend of the channel output other than a commitment (CN-3a, CN-4).
 
+[MILESTONE-ONLY] MT-13, No cooperative close of a channel's output; `close_request` answered by forcing. Here: no cooperative close of the channel output; `close_request` answered by publishing. Real 1.0: early leave: pay out over Lightning (a), `close_request` with a cooperative answer (c1), a departing output at rotation (c2). Designed: `docs/full-scope/01-early-leave.md` 4.4.
+
 ### 13.2 Freezing
 
 The channel engine stops at `exit_started` (CH-8): it decides no new signature or revocation and never fails a payment back after it. A channel never continues on chain after its path is published (groundwork decision 12).
@@ -639,6 +647,8 @@ Each row is a [DEVIATION] in the tagged form of section 16 where it is new in th
 | D23 | BOLT 3 trimming of main outputs below dust | No main output is trimmed: the host's floor keeps its own at 330 or more; a member balance below 330 is raised to 330 at the host's cost | The member's balance never pays a fee; CH-23's restore identification needs the host's `to_local` | 4.5, 4.6; rev152a L-1, L-7; rev152b L2 |
 | D24 | The designer's several-rate client commitment: "For the client side commitment transasction, use multiple versions with various feerates" (topic 1143 post 21 [S], its typo kept) | One pre-signed rate on the member's commitment, host-funded keyed anchor | Owner decision 3 (no multiple pre-signed fee rates), restated with row 193; the member's commitment is its own choice to publish and the host pays its anchor (register row 218, DESIGN-2-BUILD D2B-9: CONFLICT) | 6.1; decision CN-D17 (2026-12-08, revcha M-1) |
 | D25 | Register row 193's mechanism, "pays to push them out through the P2A anchor" | The member's commitment and every HTLC transaction carry a 330-sat anchor keyed to their broadcaster, not a P2A; the principle (the interested party pays above R) is kept | A P2A child slot on the member's HTLC-success lets the host pin it until expiry and take the payment by its timeout path (CH-25), and a stranger could take a coinless member's commitment's slot (CH-2) | 4.4, 5.3; decision CN-D16 (2026-12-08, revchb M1) |
+
+[MILESTONE-ONLY] MT-14, One member per leaf (K = 1). Here: D22, a pseudo-Spilman leaf in name only (and D21, no channel-level close: see the marker of 13.1). Real 1.0: shared leaves (K > 1) with sales; K = 1 leaves keep only a minimum spare. Designed: `docs/full-scope/02-liquidity-sales.md` 4; `docs/full-scope/04-rotation-laddering.md` 10.
 
 ## 16. Design decisions
 

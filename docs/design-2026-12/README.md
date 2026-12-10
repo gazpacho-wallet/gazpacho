@@ -56,3 +56,5 @@ Words used across this folder:
 - **Design 2**: the owner's choice of 2026-12-03, the designer's "inversion of timeout default": at the end date, pre-signed payouts pay the members, and the host gets nothing (upstream PR #508, open draft).
 - **Revoked state**: an old channel state that both sides have agreed to replace. Publishing it is cheating, and the other side can take the whole channel as a penalty.
 - **Penalty record**: what a member needs to punish the host for publishing a revoked state (`spec/exit.md` CH-19).
+
+[MILESTONE-ONLY] MT-46, INTERIM trees (design 1's host-only timeouts). Here: the INTERIM tree of this glossary. Real 1.0: none; design 2 only (already the first milestone's money-holding design). Designed: `docs/design-2026-12/DESIGN-2-BUILD.md` 2.4.

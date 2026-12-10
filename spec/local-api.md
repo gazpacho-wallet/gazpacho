@@ -405,6 +405,8 @@ Every call and every reserved field carries one mark.
 | **1.1.0 reserved** | Path and field names are fixed now, so the interface can keep its hidden place for them (decision 3). The program answers `501` with code `not_in_this_release` and `params.release = "1.1.0"` |
 | **later reserved** | As 1.1.0, with `params.release = "later"` |
 
+[MILESTONE-ONLY] MT-28, Release names: "1.0.0" is the first milestone, "1.1.0" holds real-1.0 features. Here: the "1.1.0 reserved" tier: sales of receiving room, `covered_sat`, `channels`, `timed` levels and the derived payout address. Real 1.0: the full set of `docs/full-scope/README.md` 1.1; the milestone renamed by the owner's choice (README 5). Designed: `docs/full-scope/README.md` 1.1.
+
 ### 2.1 The Slice 1 subset in one table
 
 | Area | Calls | Why Slice 1 needs it |
@@ -2405,6 +2407,8 @@ Draft 1 let any session point the program at any file and any address and then "
 - **No other call reads a path.** `POST /api/v1/discovery/query` and `POST /api/v1/settings/connections/servers` take an address, never a path, and send no stored credential to it: a discovery query is a BOLT 8 handshake and lobby messages (`discovery.md`), a chain-server check is a public request. Both reveal this machine's network address to the address given, as the interface says (section 21).
 
 ### 15.6 Recovering a hosted factory (S1.5, INTERIM)
+
+[MILESTONE-ONLY] MT-29, The host's INTERIM recovery (P5) by host-only timeout. Here: 15.6, the host's INTERIM recovery calls (and the INTERIM exit slots of 14.4). Real 1.0: the design-2 host recovery: closes, rotation and forced exits, then sweeping its commitment outputs and the spare before E (E-5, open point 40). Designed: `spec/exit.md` 7.4.
 
 **INTERIM.** Every call, object and value of this section exists only while the host's tree carries the host-only timeout leaves of `spec/exit.md` 3.2, and is removed at the re-import of #508 (`spec/exit.md` 6.8, open point 40). Under design 2 there is no timeout to recover by: the end pays the members. The program answers `payout_tree` for any factory whose held tree is not INTERIM, and the interface MUST NOT say that coins come back automatically at the end for such a factory.
 
