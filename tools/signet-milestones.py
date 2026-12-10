@@ -59,7 +59,7 @@ the burial wait, S5's verdicts) does not resume; the runbook says what to do.
 Fail-closed rules. On signet the driver refuses:
   - without --standing-approval (the owner's standing approval for signet
     runs and recoveries; the coordinator passes it);
-  - a milestone not built yet ("close", F10: the cooperative close);
+  - a milestone not built yet (none today; F10's close is built: #214);
   - a fee rate other than 0.1 sat/vB (the owner's rule), and any network
     but signet or regtest.
 Every fee is 0.1 sat/vB. Standard library only (and the test harness in
@@ -73,6 +73,7 @@ import os
 import re
 import shlex
 import shutil
+import socket
 import struct
 import subprocess
 import sys
@@ -99,6 +100,11 @@ SIGNET_SERVERS = (("https://mempool.space/signet/api", "mempool.space"),
 FEE_RATE_SAT_KVB = 100        # 0.1 sat/vB: the owner's rule, and T1's tree rate
 CHANNEL_SAT = 10000           # integration F14: a host + 3 factory fits one 0.001 coin
 LIFETIME, WINDDOWN = 144, 36  # T1: E = the tip at the begin + 180
+# The host's lobby port: from this fixed range, never the kernel's ephemeral range
+# (/proc/sys/net/ipv4/ip_local_port_range, 32768-60999 on the build server), where an outgoing connection
+# (hours later, after the daily reboot) could hold it when the host starts again (runbook 10.7).
+LOBBY_PORTS = (20000, 29999)
+EPHEMERAL_RANGE = "/proc/sys/net/ipv4/ip_local_port_range"
 BURIAL = 3                    # B
 DEADLINE_BLOCKS = 36          # the members' funding deadline after their ack
 S6_LIFETIME, S6_WINDDOWN = 72, 40   # S6 run B (plan 2.6): E = begin + 112
@@ -120,8 +126,6 @@ class Milestone:
         self.built = built          # False: a placeholder; refused on signet, skipped (exit 77) on regtest
 
 
-NOT_BUILT_CLOSE = "the cooperative close (S14, spec/close.md #210) is not built yet"
-
 MILESTONES = {
     "s12": Milestone("s12", 0, 0, True, "", "S12 probe (regtest: and steps 2-3)"),
     "s5": Milestone("s5", 3, 100000, True, "", "S5 never funded, host + 3"),
@@ -131,7 +135,7 @@ MILESTONES = {
     "s6": Milestone("s6", 4, 100000, True, "", "F7 S6 funded too late, host + 4"),
     "s9": Milestone("s9", 4, 100000, True, "", "F8 S9 abort after partials, host + 4"),
     "s10": Milestone("s10", 4, 100000, True, "", "F9 S10 an ack withheld, host + 4"),
-    "close": Milestone("close", 4, 100000, False, NOT_BUILT_CLOSE, "F10 S14 cooperative close, host + 4", built=False),
+    "close": Milestone("close", 4, 100000, True, "", "F10 S14 cooperative close, host + 4"),
 }
 
 
@@ -201,6 +205,51 @@ class Record:
 
     def get(self, k, d=None):
         return self.state["values"].get(k, d)
+
+
+# ---------------------------------------------------------------- the host's lobby port
+
+def ephemeral_range(path=EPHEMERAL_RANGE):
+    """(low, high) of the kernel's ephemeral ports; fails closed (the whole port space) if unreadable."""
+    try:
+        with open(path) as f:
+            lo, hi = (int(x) for x in f.read().split()[:2])
+        return lo, hi
+    except (OSError, ValueError):
+        return 1, 65535
+
+
+def port_free(port):
+    """Nothing listens on or holds 127.0.0.1:port (SO_REUSEADDR: a TIME_WAIT left by the last run does not
+    count, as it does not stop the host's own bind)."""
+    s = socket.socket()
+    try:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s.bind(("127.0.0.1", port))
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()
+
+
+def lobby_port(seed, path=EPHEMERAL_RANGE):
+    """A free port of LOBBY_PORTS outside the ephemeral range, the scan starting at an offset from `seed`
+    (the run's folder) so that runs started together pick different ports. None if there is none."""
+    lo, hi = LOBBY_PORTS
+    elo, ehi = ephemeral_range(path)
+    ports = [p for p in range(lo, hi + 1) if not elo <= p <= ehi]
+    if not ports:
+        return None
+    start = int(hashlib.sha256(seed.encode()).hexdigest(), 16) % len(ports)
+    for p in ports[start:] + ports[:start]:
+        if port_free(p):
+            return p
+    return None
+
+
+class PortBusy(RuntimeError):
+    pass
 
 
 # ---------------------------------------------------------------- chain backends
@@ -445,24 +494,44 @@ class SignetBackend(Backend):
 class World(lobby.World):
     """lobby.World over a backend, its folders kept under PRIVATE/ (never wiped: a run resumes)."""
 
-    def __init__(self, exe, private, chain, hkey=None):
+    def __init__(self, exe, private, chain, hkey=None, port=None):
         self.exe, self.work, self.chain = exe, private, chain
         self.logs = os.path.join(private, "logs")
         os.makedirs(self.logs, exist_ok=True)
-        self.procs, self.port, self.hkey, self.runs = [], lobby.free_port(), hkey, {}
+        # The host listens where it listened at the lobby: each member's journal holds the address its JOIN
+        # named and reconnects there, so a host started again must be found at the same address (F10). A
+        # world made before the lobby (port None) has no host yet: start_lobby picks its port.
+        self.procs, self.port, self.hkey, self.runs = [], port, hkey, {}
+        self.busy_wait = 60         # seconds a held lobby port is waited for before host() fails closed
         # Process logs are numbered per run of the driver; a resumed run starts after the last.
         for f in os.listdir(self.logs):
             m = re.match(r"(\w+)-(\d+)\.", f)
             if m:
                 self.runs[m.group(1)] = max(self.runs.get(m.group(1), 0), int(m.group(2)))
 
+    def host(self, *extra):
+        """The host, on its lobby port. If something else holds the port, wait up to a minute, then fail
+        closed: nothing is started, signed or sent; the step runs again once the port is free."""
+        if self.port is None:
+            raise RuntimeError("the host's lobby port is not chosen yet")
+        end = time.time() + self.busy_wait
+        while not port_free(self.port):
+            if time.time() > end:
+                raise PortBusy("host port %d busy (something else holds 127.0.0.1:%d): nothing was started; "
+                               "retry this step once the port is free (runbook 10.7)" % (self.port, self.port))
+            time.sleep(2)
+        return super().host(*extra)
+
     def args(self, who, role):
         a = [self.exe, "--data-dir", os.path.join(self.work, who), "--role", role, "--name", who]
         a += self.chain.program_args() + ["--no-interface", "--test-engines", "0", "--test-commands"]
+        # No lobby port yet (a host tool, or a run that never had a lobby): any port will do, as nothing
+        # listens on it for long (host() itself refuses to start without the lobby's port).
+        port = self.port if self.port is not None else lobby.free_port()
         if role == "host":
-            a += ["--listen", "127.0.0.1:%d" % self.port, "--max-per-address", "0"]
+            a += ["--listen", "127.0.0.1:%d" % port, "--max-per-address", "0"]
         else:
-            a += ["--reconnect-ms", "100", "--connect", "%s@127.0.0.1:%d" % (self.hkey, self.port)]
+            a += ["--reconnect-ms", "100", "--connect", "%s@127.0.0.1:%d" % (self.hkey, port)]
         return a
 
     def _start(self, who, role, extra):
@@ -518,7 +587,12 @@ def start_lobby(ctx, n, fund_sat, host_extra=(), member_extra=None, life=(LIFETI
     if rec.get("form_started") and not rec.done("form"):
         raise RuntimeError("the lobby step was interrupted (it has live parties and does not resume): "
                            "see the runbook, 'A step with live parties was interrupted'")
-    w = World(ctx.program, ctx.private, chain)
+    port = rec.get("host_port") or lobby_port(ctx.out)
+    if not rec.check(port is not None, "the host's lobby port, free, from %d-%d outside the ephemeral range %d-%d (%s)"
+                     % (LOBBY_PORTS + ephemeral_range() + (port,))):
+        raise RuntimeError("no free lobby port")
+    rec.finish("port", host_port=port)
+    w = World(ctx.program, ctx.private, chain, port=port)
     addr = w.host_address()
     if not rec.check(addr is not None, "the host's first receive address"):
         raise RuntimeError("no host address")
@@ -830,7 +904,7 @@ class Tag:
 
 
 def world(ctx):
-    return World(ctx.program, ctx.private, ctx.chain, hkey=ctx.rec.get("hkey"))
+    return World(ctx.program, ctx.private, ctx.chain, hkey=ctx.rec.get("hkey"), port=ctx.rec.get("host_port"))
 
 
 def start_members(ctx, w, names, extra=None, active=None, mine=True):
@@ -1289,6 +1363,129 @@ def tree_left(ctx):
     return out
 
 
+CLOSE_APPROVE, CLOSE_CLOSE = 0x0704, 0x0705     # local-api.md 16.5 through the test commands (spec/close.md)
+
+
+def close_shape(ctx, raw):
+    """The close's shape (spec/close.md): one input, the funding, nSequence 1, version 3, lock time 0; the
+    host's output (P2TR) then the 240-sat anchor; the fee at 0.1 sat/vB of its size. (tx, fee) or None."""
+    rec = ctx.rec
+    tx = parse_tx(bytes.fromhex(raw))
+    outs = tx["outputs"]
+    fee = rec["amount"] - sum(o["value"] for o in outs)
+    ok = ([(i["prev_txid"], i["prev_vout"], i["sequence"]) for i in tx["inputs"]] == [tuple_coin(rec["funding"]) + (1,)]
+          and tx["version"] == 3 and tx["locktime"] == 0 and len(outs) == 2
+          and (outs[1]["value"], outs[1]["script"]) == (ANCHOR_SAT, P2A)
+          and outs[0]["script"].startswith("5120") and len(outs[0]["script"]) == 68
+          and tx["vsize"] * FEE_RATE_SAT_KVB <= fee * 1000 < tx["vsize"] * FEE_RATE_SAT_KVB + 1000)
+    return (tx, fee) if ok else None
+
+
+def run_close(ctx):
+    """F10, S14 (spec/close.md, the cooperative close): host + 4, Live, every party stopped; then the host
+    and every member started again, every member approves (0x0704), the host closes (0x0705, 0.1 sat/vB).
+    From the chain: one transaction spends the funding, the rules' close, paying the host its output and
+    each member its balance (0 sat: owed nothing, INTERIM, so no member output); every party sends that same
+    txid and, at depth B, records it buried with its own amount; the root kickoff is refused (its input
+    spent). The ledger names every output: host, anchor and the funding's change, to the satoshi."""
+    rec, chain = ctx.rec, ctx.chain
+    formed_factory(ctx)
+    names = sorted(rec["plans"], key=num)
+    tag, scope = rec["tag"], bytes.fromhex(rec["scope"])
+    ftxid, fvout = tuple_coin(rec["funding"])
+    if not rec.done("close"):
+        ww = world(ctx)
+        try:
+            h = ww.host(*chain.fast_args())
+            if not rec.check(lobby.started(h), "F10: the host starts again"):
+                raise RuntimeError("host")
+            ps = start_members(ctx, ww, names)
+            rec.check(h.wait_for(r"wallet-coins count=", timeout=ctx.slow(60, 900)) is not None, "F10: the host's wallet is read")
+            res = {}
+            for n in names:
+                mk = ps[n].mark()
+                ps[n].send(cmd(CLOSE_APPROVE, (12, scope), (14, bytes([1]))))
+                r = ps[n].wait_for(r"command-result id=\S* status=(\d+)", timeout=ctx.slow(30, 300), start=mk)
+                res[n] = r.group(1) if r else None
+            if not rec.check(all(v == "200" for v in res.values()), "F10: every member approves the close (%s)" % res):
+                raise RuntimeError("not approved")
+            marks = {p.name: p.mark() for p in [h] + list(ps.values())}
+            mk = h.mark()
+            h.send(cmd(CLOSE_CLOSE, (12, scope), (14, struct.pack(">I", FEE_RATE_SAT_KVB))))
+            r = h.wait_for(r"command-result id=\S* status=(\d+)(?: error=(\S+))?", timeout=ctx.slow(30, 300), start=mk)
+            if not rec.check(r is not None and r.group(1) == "202", "F10: the host's close is taken (202; %s)" % (r.group(0) if r else None)):
+                raise RuntimeError("close refused")
+            spent = lambda: (chain.outspend(ftxid, fvout) or {}).get("txid")  # noqa: E731
+            if not rec.check(chain.wait_until(lambda: spent() is not None, "the close sent", timeout=ctx.slow(180, 3600), step=2),
+                             "F10: a transaction spends the funding"):
+                raise RuntimeError("no close on chain")
+            ctxid = spent()
+            shape = close_shape(ctx, chain.raw(ctxid) or "")
+            if not rec.check(shape is not None, "F10: %s is the rules' close: the funding its one input (nSequence 1), "
+                             "version 3, the host's output and the 240-sat anchor, the fee at 0.1 sat/vB" % ctxid):
+                raise RuntimeError("not the close")
+            tx, fee = shape
+            host_sat, host_spk = tx["outputs"][0]["value"], tx["outputs"][0]["script"]
+            rec.check(host_sat + ANCHOR_SAT + fee == rec["amount"],
+                      "F10: %d = host %d + anchor 240 + fee %d (%d vB): each member's balance is 0 (owed nothing), "
+                      "so no member output" % (rec["amount"], host_sat, fee, tx["vsize"]))
+            sent = lambda p: any(p.count(r"txid=%s" % x, marks[p.name]) for x in (ctxid, bytes.fromhex(ctxid)[::-1].hex()))  # noqa: E731
+            rec.check(chain.wait_until(lambda: all(sent(p) for p in [h] + list(ps.values())), "everyone sends it",
+                                       timeout=ctx.slow(60, 1800), step=2),
+                      "F10: the host and every member hold the same signed close and send it")
+            rec.check(chain.wait_conf(ctxid, BURIAL, "the close buried"), "F10: the close is buried (%d blocks)" % BURIAL)
+            buried = lambda p: p.find(r"close-buried scope=%s amount=(\d+)" % tag)[1]  # noqa: E731
+            ok = chain.wait_until(lambda: all(buried(p) for p in [h] + list(ps.values())), "everyone records it",
+                                  timeout=ctx.slow(120, 3600), step=2)
+            amounts = {p.name.split("-")[0]: int(buried(p).group(1)) if buried(p) else None for p in [h] + list(ps.values())}
+            rec.check(ok and amounts.get("host") == host_sat and all(amounts.get(n) == 0 for n in names),
+                      "F10: every party records the close buried with its amount: host %d, each member 0 (%s)" % (host_sat, amounts))
+            # The host's output pays its own wallet: the receive index its program took for this factory's
+            # destination (as P5's sweeps are checked), kept for the sweep back (section 7).
+            dests = {taproot_script(m.group(2)): int(m.group(1)) for m in
+                     (re.search(r"exit-destination-address index=(\d+) address=(\w+)", ln) for ln in h.lines) if m}
+            host_index = dests.get(host_spk)
+            rec.check(host_index is not None, "F10: the close's host output %s... pays the host wallet's own receive "
+                      "index %s (the host's destinations: %s)" % (host_spk[:20], host_index, sorted(dests.values())))
+            res = chain.broadcast(tree(rec)[0]["tx"])
+            rec.check(len(res) == len(chain.servers) and all(not ok and "missingorspent" in a for _, ok, a in res),
+                      "F10: the root kickoff is refused by every server, each for its input spent (missingorspent): %s"
+                      % "; ".join(a[:90] for _, _, a in res))
+            rec.check(not bad_lines(ps.values()), "F10: no bad line in any member (%s)" % bad_lines(ps.values())[:2])
+            lobby.check = rec.check
+            ww.clean("F10")
+            rec.finish("close", close_txid=ctxid, close_host_sat=host_sat, close_host_script=host_spk, close_host_index=host_index, close_fee=fee,
+                       close_vsize=tx["vsize"], close_amounts=amounts)
+            rec.log("host + %d" % len(names), "the cooperative close %s: host %d, members %s, fee %d" % (
+                ctxid, host_sat, {n: amounts.get(n) for n in names}, fee), chain.tip())
+        finally:
+            ww.stop()
+            kill_all(ww.procs)
+    if not rec.done("ledger"):
+        tf = os.path.join(ctx.out, "close-set.txt")
+        with open(tf, "w") as f:
+            f.write("".join(x["txid"] + "\n" for x in tree(rec).values()) + rec["close_txid"] + "\n")
+        ftx = parse_tx(bytes.fromhex(chain.raw(ftxid)))
+        change = [o for i, o in enumerate(ftx["outputs"]) if i != fvout]
+
+        def args(host_extra=0):
+            a = ["--follow", rec["funding"], "--funding", str(rec["coin_sat"]), "--tree-file", tf, "--min-conf", str(BURIAL),
+                 "--group", "host=" + rec["close_host_script"], "--expect", "host=%d" % (rec["close_host_sat"] + host_extra),
+                 "--expect", "anchor=%d" % ANCHOR_SAT]
+            for o in change:
+                a += ["--group", "change=" + o["script"]]
+            return a + ["--expect", "change=%d" % sum(o["value"] for o in change)]
+        rc, out = ledger(ctx, args(), "close")
+        groups = {g: int(v) for g, v in re.findall(r"^group (\S+) (\d+)$", out, re.M)}
+        rec.check(rc == 0 and set(groups) == {"host", "anchor", "change"},
+                  "F10 ledger: coin %d = funding fee + change %s + close fee %d + host %d + anchor 240, every output named "
+                  "(%s)" % (rec["coin_sat"], groups.get("change"), rec["close_fee"], rec["close_host_sat"],
+                            out.strip().splitlines()[-1][:160] if out.strip() else ""))
+        rc2, out2 = ledger(ctx, args(1), "close-plus1")
+        rec.check(rc2 != 0, "F10 ledger: the same, expecting 1 sat more for the host, fails")
+        rec.finish("ledger", ledger_groups=groups, change_sat=sum(o["value"] for o in change))
+
+
 def run_s1(ctx):
     w = formed_factory(ctx)
     publish_root(ctx, w, package=ctx.args.kickoff == "package")
@@ -1745,7 +1942,7 @@ def run_s10(ctx):
 
 
 RUNNERS = {"s12": run_s12, "s5": run_s5, "s1": run_s1, "life": run_life, "wide": run_wide, "s6": run_s6,
-           "s9": run_s9, "s10": run_s10}
+           "s9": run_s9, "s10": run_s10, "close": run_close}
 
 
 class Ctx:

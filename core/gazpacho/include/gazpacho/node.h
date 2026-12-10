@@ -106,7 +106,7 @@
 
 /* Timers the node may have set at once: the program's table holds this many.
  * core/node keeps the engines' budgets within it by a static assertion. */
-#define GZ_NODE_MAX_TIMERS 64
+#define GZ_NODE_MAX_TIMERS 65   /* with the cooperative close's one (core/node/timers.c) */
 
 /* Lobbies at once per wallet, each in its own slot (owner decision), and
  * ended lobbies whose rounds are still held (composite-node.md 2.4). */
@@ -353,6 +353,31 @@ typedef struct {
     const void *exit_port;
     int (*exit_owed)(void *ctx, uint32_t member);
     void *exit_owed_ctx;
+    /* The cooperative close (spec/close.md; closeslot.c): its state, in the
+     * caller's memory, at least gz_node_close_size() bytes, suitably aligned,
+     * for the node's whole life. NULL: no close (its commands answer 503
+     * close_unavailable, its messages are dropped and counted, and a member's
+     * signing engine signs no close). */
+    void *close_mem;
+    size_t close_mem_size;
+    /* Test builds only (GZ_TEST_KINDS; close.md 12.2's program switches): the
+     * host proposes test_close_amount for member test_close_member (1-based;
+     * 0: none); a member exits (its node stops answering) after sending its
+     * nonces in a close round. */
+    uint32_t test_close_member;
+    uint64_t test_close_amount;
+    uint32_t test_close_stop_after_nonces;
+    /* More of 12.2's switches (test builds only): the host sends its check past its own refusals
+     * (recovering, too late; S14f(1)); a member refuses every close proposal before its nonce (S14b(2));
+     * the host's answers in the proposal: 1 member test_close_answer_member's left out, 2 its signature
+     * spoiled, 3 no answer checked against the host's records; with 1 to 3 the host's own check of its
+     * proposal (H40 item 10) is off, so only the members' CCL-14 stands (S14e(2)); a member's ready answers
+     * state test_close_answer_balance (0: its own b). */
+    uint32_t test_close_force;
+    uint32_t test_close_refuse;
+    uint32_t test_close_answers;
+    uint32_t test_close_answer_member;
+    uint64_t test_close_answer_balance;
     uint32_t test_sign_outcome;        /* test builds only: GZ_TEST_SIGN_* (0: funding) */
     uint32_t test_sign_delay_ms;       /* test builds only: how long after begin */
     uint32_t test_engines;             /* test builds only: 0, 1 or 2 test engines */
@@ -382,6 +407,8 @@ size_t gz_node_sign_size(void);
  * member or host: the table of GZ_NODE_EXIT_PLANS engines and the host's
  * per-factory part and work space. */
 size_t gz_node_exit_size(void);
+/* The cooperative close's memory (gz_node_config_t.close_mem). */
+size_t gz_node_close_size(void);
 
 /* Prepare a node. `ports` and `cfg` are copied. `incarnation` is the one its
  * runner was given (runner.h).
@@ -494,8 +521,17 @@ gz_status_t gz_node_error_status(const gz_node_t *node);
          : GZ_NODE_EXIT_WATCHES + GZ_NODE_CHAN_WATCHES)
 /* The most watches a node asks for at once, over all its engines (action.h,
  * WATCHES): exactly the sum of the budgets (core/node/internal.h), 128 before
- * the role's (GZ_NODE_ROLE_WATCHES). A chain backend must hold at least this
- * many: the program checks it at build time (program/pchain.c). */
-#define GZ_NODE_MAX_WATCHES (128 + (int)GZ_NODE_ROLE_WATCHES)
+ * the role's (GZ_NODE_ROLE_WATCHES), and the cooperative close's. A chain
+ * backend must hold at least this many: the program checks it at build time
+ * (program/pchain.c). */
+/* The cooperative close's watches (closeslot.c), on the exit engines' budget: for each of GZ_NODE_CLOSES
+ * closes at once, its funding outpoint and every signed attempt's txid (GZ_CM_MAX_ATTEMPTS, 4). A close's
+ * entry is held while it has something to keep (a check, a plan to resume, a pause, a partial signature out,
+ * a held close, the person's standing word); an idle one is given to another factory. As many as the exit
+ * area's factories (GZ_NODE_EXIT_PLANS), so that a node can close every factory it tracks (revcl2b M1).
+ * Both roles close, so it is not part of the role's share. */
+#define GZ_NODE_CLOSES 16
+#define GZ_NODE_CLOSE_WATCHES (GZ_NODE_CLOSES * 5u)
+#define GZ_NODE_MAX_WATCHES (128 + (int)GZ_NODE_ROLE_WATCHES + (int)GZ_NODE_CLOSE_WATCHES)
 
 #endif
