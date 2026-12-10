@@ -135,6 +135,42 @@ def port_checks(work):
     check(d.port_free(held), "the same port, released: free again")
 
 
+def net_checks():
+    """Our own node's RPC (runbook 4), without a chain: only this machine, and only read-only calls and
+    sendrawtransaction, refused before anything is sent."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("signet_milestones_net", DRIVER)
+    d = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(d)
+    for url in ("http://192.0.2.1:38332", "https://127.0.0.1:38332", "http://127.0.0.1"):
+        try:
+            d.NodeRpc(url, "/nonexistent", "signet")
+            bad = None
+        except ValueError as e:
+            bad = str(e)
+        check(bad is not None, "--node-rpc %s is refused: the node's RPC on this machine only" % url)
+    n = d.NodeRpc("http://127.0.0.1:1", "/nonexistent", "signet")
+    for method in ("sendtoaddress", "walletpassphrase", "dumpprivkey", "stop", "getnewaddress"):
+        try:
+            n.call(method)
+            bad = None
+        except ValueError as e:
+            bad = str(e)
+        check(bad is not None and "read-only" in bad, "the node's RPC: %s is never called" % method)
+    try:
+        n.call("getblockcount")
+        how = "answered"
+    except d.Unreachable as e:
+        how = str(e)
+    check("cookie" in how, "a read the cookie file cannot serve is a source that does not answer (%s)" % how)
+
+
+def outage_seen(x, who, at_least):
+    """The driver logged each of `who` gone and back, after at least `at_least` seconds."""
+    o = x.get("net_outages", [])
+    return all(any(e["source"] == w and e["seconds"] >= at_least for e in o) for w in who)
+
+
 def result(work, name):
     p = os.path.join(work, name, "results.json")
     if not os.path.exists(p):
@@ -143,8 +179,16 @@ def result(work, name):
         return json.load(f)
 
 
-RUNS = [("s12", "s12"), ("f3", "s1", "--kickoff", "package"), ("f4", "s1", "--kickoff", "alone"), ("f5", "s5"),
-        ("f6", "s5"), ("f7", "s6"), ("f8", "s9"), ("f9", "s10"), ("f2", "life", "--test-interrupt-recover"), ("f1", "wide"), ("f10", "close")]
+# The network faults (runbook 8): f3's coin wait with both servers dropping every connection for 150 s;
+# f5's driver stopped right after it asked for its coin and started again from state.json; f10 with our own
+# node as a third source (alpha's RPC), its coin wait in the same 150 s outage (the node alone answers),
+# then alpha alone dropping connections for 60 s once the members joined (the programs running: the round,
+# the funding, the burial).
+OUTAGE_S = 150
+RUNS = [("s12", "s12"), ("f3", "s1", "--kickoff", "package", "--test-outage", "address:all:%d" % OUTAGE_S),
+        ("f4", "s1", "--kickoff", "alone"), ("f5", "s5", "--test-restart-after", "fund-requested"),
+        ("f6", "s5"), ("f7", "s6"), ("f8", "s9"), ("f9", "s10"), ("f2", "life", "--test-interrupt-recover"), ("f1", "wide"),
+        ("f10", "close", "--test-node-rpc", "--test-outage", "address:all:%d" % OUTAGE_S, "--test-outage", "joined:alpha:60")]
 
 
 def run(exe, gzc, bindir, work, name, milestone, *extra):
@@ -200,6 +244,7 @@ def main():
     os.makedirs(work)
     refusals(exe, gzc, work)
     port_checks(os.path.join(work, "ports"))
+    net_checks()
     only = os.environ.get("GZ_DRYRUN_ONLY", "").split(",") if os.environ.get("GZ_DRYRUN_ONLY") else None
     runs = [r for r in RUNS if only is None or r[0] in only]
     with ThreadPoolExecutor(max_workers=int(os.environ.get("GZ_DRYRUN_PARALLEL", "3"))) as pool:
@@ -216,6 +261,17 @@ def main():
     if "s12" in v:
         check(v["s12"].get("package_servers") == 2 and len(v["s12"].get("package_parent", "")) == 64,
               "s12: two package endpoints; the pair mined")
+    if "f3" in v:
+        x = v["f3"]
+        check(outage_seen(x, ("alpha", "beta"), OUTAGE_S - 30) and x.get("coin_sources")
+              and set(x.get("coin_sources")) <= {"alpha", "beta"} and x.get("fund_requests") == 1,
+              "f3: both servers dropped every connection for %d s during the coin wait; the driver waited, saw the "
+              "coin once they answered (%s), and the run ends whole (%s)" % (OUTAGE_S, x.get("coin_sources"), x.get("net_outages")))
+    if "f5" in v:
+        x = v["f5"]
+        check(x.get("test_restarts") == 1 and x.get("fund_requests") == 1 and x.get("coin_sat") == 100000,
+              "f5: the driver stopped after asking for its coin and started again from state.json: the coin asked "
+              "for once, found, the run whole (restarts %s, coin requests %s)" % (x.get("test_restarts"), x.get("fund_requests")))
     for name in ("f5", "f6"):
         if name in v:
             x = v[name]
@@ -287,6 +343,10 @@ def main():
               "nothing left in the tree" % (remainders(mem), x.get("recovered_sat"), x.get("recovered_fee")))
     if "f10" in v:
         x = v["f10"]
+        check(x.get("coin_sources") == ["node"] and outage_seen(x, ("alpha", "beta"), OUTAGE_S - 30)
+              and sum(e["source"] == "alpha" for e in x.get("net_outages", [])) >= 2,
+              "f10: with both servers down, our own node alone showed the coin; the lobby waited for the servers; "
+              "alpha down again for 60 s while the parties ran the round, the run went on (coin seen by %s; %s)" % (x.get("coin_sources"), x.get("net_outages")))
         am, host, fee, vs = x.get("amount", 0), x.get("close_host_sat", -1), x.get("close_fee", -1), x.get("close_vsize", 0)
         amounts = x.get("close_amounts", {})
         check(len(x.get("close_txid", "")) == 64 and host + 240 + fee == am and vs * 0.1 <= fee < vs * 0.1 + 1
