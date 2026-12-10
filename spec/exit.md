@@ -221,15 +221,25 @@ Draft 2's long change tables (draft 1 findings F1 to F15, cross-specification re
 - **Today's import is half-way** (INTERIM). It has one payout from the funding output, which Slice 1 refuses, and design 1's host-only timeouts on every output below the root: a tree output at depth j times out at E − 5·(2j − 1), the leaf transaction's input and the channel output at **H_leaf = E − 10·d** [C]. Until the re-import of #508, no member holds a balance in such a factory (owner decision 1; the zero-balance gate, 1.2): draft 2's rules for a balance (section 4.5) and H17 describe the import only. INTERIM factories owe nobody anything, so these rules cost nothing there.
 - **The tree.** Advanceless (every interior level fixed), one member per pseudo-Spilman leaf (K = 1), TRUC transactions, P2A anchors, path-only exits: a member publishes only its own path, d + 3 transactions at depth d, one level per block.
 
+[MILESTONE-ONLY] MT-01, INTERIM trees (design 1's host-only timeouts). Here: the INTERIM import of the second bullet above (host-only timeouts, H_leaf). Real 1.0: none; design 2 only (already the first milestone's money-holding design). Designed: `docs/design-2026-12/DESIGN-2-BUILD.md` 2.4.
+
+[MILESTONE-ONLY] MT-02, Advanceless tree. Here: the advanceless, K = 1 tree of this bullet. Real 1.0: shared leaves (K > 1) whose sales chain new pseudo-Spilman states, and at most one timed layer if signet shows stock running out. Designed: `docs/full-scope/02-liquidity-sales.md` 4; `docs/full-scope/03-timed-levels.md` 4.
+
 ## 1. Scope and which rules apply when
 
 ### 1.1 Scope
 
 **In.** 1.0.0 as decided: advanceless trees (owner decision 9), one member per pseudo-Spilman leaf, no sales, no leaf advances, rotation as the only way to extend a life, the end-date payout on every shared output (owner decision of 2026-11-14 on the end date: design 2), the channel inside the leaf a taproot channel in Lightning's message flow with the departures `channel.md` must state (CH-2, CH-3, CH-11). Members only send and receive; they do not forward. Every path a 1.0.0 factory can take, from creation to the last sweep (section 7).
 
+[MILESTONE-ONLY] MT-03, Release names: "1.0.0" is the first milestone, "1.1.0" holds real-1.0 features. Here: "1.0.0" in this scope is the first milestone: advanceless, K = 1, no sales, no leaf advances. Real 1.0: the full set of `docs/full-scope/README.md` 1.1; the milestone renamed by the owner's choice (README 5). Designed: `docs/full-scope/README.md` 1.1.
+
 **Out.** Timed layers, leaf links, poison, sales, sub-factories (1.1.0): their rounds create new shared outputs, and each will need its own payouts signed in that round (#508 leaves them out for the same reason [PR]). The channel engine itself (section 10.1). Key handover: Gazpacho never hands over a key. This departs from the design, which offers "private key handover" as one of two cooperative exits, beside cooperative signing (topic 1242 post 1 [S]); Gazpacho uses cooperative signing only. A handed-over key is useful to the host because, once it holds every key under a node, it can spend that node's output by key path **before E**, ahead of the payouts ("the LSP can generate the signatures for an arbitrary spend of the funding outpoint or tree node outpoint", topic 1242 post 1 [S]). The payout script plays no part in that, so handover could be added later without changing 3.4 (open point 41). *Corrected 2026-12-10 after the independent verification (`docs/reviews/verifyscope-2026-12-09.md`, M1). This sentence said: "Since every payout pays the member's `payout_script` (3.4), a handed-over tree key would not move the payouts anyway, so handover could not be added later without changing 3.4" (penalty check M10). The decision to hand over no key in 1.0.0 is unchanged.* Owner decision 4 (keys only after payment) is met by handing over none in 1.0.0 (owner decision, 2026-12-03). A later version that adds handover MUST hand over only the factory key, never the contribution key, and only when every factory and record under that key is Dead or closed with the member paid and buried (4.6's proof), the channel output is spent paying the member at least its balance plus every pending incoming amount, no incoming HTLC is in flight, and no old channel output from a rotation is unspent; after it, the member refuses C11 and any credit under that key.
 
+[MILESTONE-ONLY] MT-04, No key handover. Here: "Gazpacho never hands over a key" in this paragraph. Real 1.0: still excluded until revisited at the rotation build (owner Q17 (a), choice EL-C2), with the stateless leaf release (b') added beside cooperative signing. Designed: `docs/full-scope/01-early-leave.md` 4.3; `docs/full-scope/01-early-leave.md` 10.
+
 **No penalty on the tree in 1.0.0** (penalty check, proposed, under audit (`docs/reviews/deviation-audit-2026-11-18.md`); not itself reviewed). With no leaf advances and one tree per funding output (O-3), no tree or leaf state is ever superseded, so SuperScalar's old-state poison (topic 1242 post 1 [S]; `factory_build_l_stock_poison_*` [C at `50f7fa13`: `factory.h:576-735`]) has nothing to act on, and pseudo-Spilman leaves are "non-revocable" anyway, guarded by refusal to co-sign a conflicting spend (topic 2705 post 1 [S]; C7 here). The only penalties in 1.0.0 are the channel's: Lightning's penalty on a revoked commitment, in both directions (O-1, O-2).
+
+[MILESTONE-ONLY] MT-05, No penalty or poison on the tree. Here: no penalty on the tree. Real 1.0: no poison on chained sale steps under the current state (02 C-2); with the timed layer, a single-input poison for every output descended from a replaced state (03 TLV-3). Designed: `docs/full-scope/02-liquidity-sales.md` 4; `docs/full-scope/03-timed-levels.md` 4.
 
 ### 1.2 Which rules apply when
 
@@ -240,6 +250,8 @@ Draft 2's long change tables (draft 1 findings F1 to F15, cross-specification re
 | Slice 3 (leaving alone with a balance) and every later slice; any use with real funds | As Slice 2 (S1, 2026-12-08; it said "re-import including #508") | **Design 2**: payout on every shared output | Payouts from E; the host's forced exit before E | Design-2 rules. A member MUST refuse a proposal that lacks the payouts |
 
 **No balance under INTERIM rules** (owner decision 1, 2026-12-03). A member holds a balance only in a design-2 factory; the zero-balance gate (`safety-rule.md` 12) credits nothing in any other, in every slice, and on a factory that already holds a balance and fails the gate the wallet fails closed (stops payments, never lowers what it is owed, raises `gate_failed`, and leaves by its held path). The INTERIM rules below that speak of a member's balance (4.5, 5.6, H17, X-3) describe what the import would do; they never protect a balance, because none exists under them.
+
+[MILESTONE-ONLY] MT-06, The zero-balance gate's INTERIM parts. Here: the INTERIM rows of 1.2's table and the gate's INTERIM branch. Real 1.0: the INTERIM branch retired; the design-2 re-run stays. Designed: `docs/design-2026-12/DESIGN-2-BUILD.md` 2.4.
 
 The re-import that brings #508 changes every tree transaction id, adds payout signatures to the creation round and adds the member's co-signature of the host's commitment to every channel update (section 10). Upstream draft #508 (head `6e79b537`, 2026-11-14) was open, unreviewed and unmerged when this draft was written [PR]; this draft follows its text where it is specific and says so.
 
@@ -299,6 +311,8 @@ So, under design 2, the host can take an output alone only through the spare liq
 | Spare liquidity | Everyone | S_spare blocks (the proposal's value, 144 by default) after the leaf transaction confirms (fix round 1) |
 
 A host timeout spend has lock time h and can first be mined in block h + 1. **Replaced by** 3.1 at the re-import of #508.
+
+[MILESTONE-ONLY] MT-07, INTERIM trees (design 1's host-only timeouts). Here: 3.2's INTERIM spend rules. Real 1.0: none; design 2 only (already the first milestone's money-holding design). Designed: `docs/design-2026-12/DESIGN-2-BUILD.md` 2.4.
 
 ### 3.3 Requirements
 
@@ -458,6 +472,8 @@ In T1 at d = 2 the payment allowance is 52 blocks [X4]. The `+ 1` is the claim o
 **Rationale.** Design 2 turns the end date into the host's deadline: "If the blockheight approaches the `nLockTime` of the tree, the LSP ***must*** initiate the unilateral exit itself, *and* pay for the confirmation of those nodes, or else it risks loss of all funds still locked in that part of the sub-tree" (topic 1143 post 26 [S]). The placement rule gives the host room to do that after the wind-down, including the spare liquidity's delay and the sweep's own allowance, so moving members in the wind-down and forcing the rest do not overlap and forcing costs the host only fees. The watch interval exists because H19 gives the host a commitment of its own: every revoked one is a valid spend for ever, and only a penalty answers it. The payment rules stay because a host's forced exit can put an unsettled payment on chain before E, and Lightning's own deadlines then apply.
 
 ### 4.5 INTERIM formulas (the current import)
+
+[MILESTONE-ONLY] MT-08, INTERIM trees (design 1's host-only timeouts). Here: 4.5's INTERIM formulas, H17 and M_locked. Real 1.0: none; design 2 only (already the first milestone's money-holding design). Designed: `docs/design-2026-12/DESIGN-2-BUILD.md` 2.4.
 
 **INTERIM factories only; they hold no balance** (`safety-rule.md` H17 and section 12; S1, 2026-12-08). The text below is unchanged; where it says "at the re-import of #508", read "by design 2 as 1.2 builds it".
 
@@ -866,6 +882,8 @@ A spend seen with 0 confirmations is not classified (section 8), except that a s
 `exit_ended` `ended_how` 3 (`unexplained_spend`) is kept in the record's codes but the member's exit no longer ends with it.
 
 #### The host's recovery in the program (P5, INTERIM)
+
+[MILESTONE-ONLY] MT-09, The host's INTERIM recovery (P5) by host-only timeout. Here: this subsection. Real 1.0: the design-2 host recovery: closes, rotation and forced exits, then sweeping its commitment outputs and the spare before E (E-5, open point 40). Designed: `spec/exit.md` 7.4.
 
 The rules below wire the host's half of the engine into the program: one engine per hosted factory, planned from the batch that makes it live, started by the host's call (`local-api.md` 15.6) or by itself. Every one is INTERIM: it exists only while the tree carries 3.2's host-only leaves, and is deleted or re-decided at the re-import of #508 (open point 40).
 

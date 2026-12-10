@@ -487,6 +487,12 @@ jobs:
       - run: python3 -I tools/check-no-addresses.py
       - name: The check itself refuses link targets, server paths and commit messages
         run: python3 -I tests/tools/test_check_no_addresses.py
+      # spec/PROTOCOL.md 14: every [MILESTONE-ONLY] marker names its
+      # replacement and has its row in docs/MILESTONE-TEMPORARY.md.
+      - name: First-milestone-only markers name their replacement
+        run: python3 -I tools/check-milestone-marks.py
+      - name: The marker check itself
+        run: python3 -I tests/tools/test_check_milestone_marks.py
 
   zero-balance-gate:
     name: zero-balance gate kept and tested
