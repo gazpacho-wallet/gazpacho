@@ -132,6 +132,13 @@ profile-tx-parse ## exit_engine.c ## if (!gz_tx_parse(n->tx, n->tx_len, &info) |
 profile-out-bytes ## exit_engine.c ## || memcmp(sc, n->out_script[o], sl) != 0) ## )
 profile-out-bytes-skipped ## exit_engine.c ## if (n->out_kind[o] == GZ_OUT_CHILD || n->out_kind[o] == GZ_OUT_STATE) { ## if (0) {
 plan-host-partial ## exit_engine.c ## if (e != GZ_XE_PLAN_OK && out) memset(out, 0, sizeof *out); ## (void)e;
+# Slice 1.5 S1 step 6 (program_slice15_s1): a live sweep sent again at a reorganisation's block (test_sweep_reorg).
+sweep-reorg-gone ## exit_engine.c ## for (size_t k = 0; k < GZ_XE_MAX_SWEEPS; k++) x->sweep[k].bcast_known = 0; ## (void)0;
+sweep-reorg-lower-only ## exit_engine.c ## if (x->tip_known && c->height <= x->tip && memcmp ## if (x->tip_known && c->height < x->tip && memcmp
+sweep-reorg-same-hash ## exit_engine.c ## c->height <= x->tip && memcmp(c->block_hash, x->tip_hash, 32) != 0) ## c->height <= x->tip && memcmp(c->block_hash, x->tip_hash, 32) == 0)
+# Review rev2nd191 F1: a spender reported gone (GZ_CHAIN_OUTPOINT_UNSPENT) is no longer counted (test_sweep_reorg_not_back, test_reorg).
+unspent-ignored ## exit_engine.c ## if (!f || !f->watched || !f->known || memcmp(f->spender, c->txid, 32) != 0) { x->dropped++; return GZ_OK; } ## { x->dropped++; return GZ_OK; }
+unspent-left-ignored ## exit_engine.c ## if (!f->known && f->left) return 1; ## (void)0;
 # J1 (DESIGN-2-BUILD.md 4.1): ended_how 1 to 15, exit_step kinds, payouts_held, the bundle's payout entries, the keep rule.
 j1-ended-zero ## exit_engine.c ## if (v.data[0] < GZ_XE_END_TREE_PATH_DONE || v.data[0] > GZ_XE_END_MAX) return GZ_ERR_CORRUPT; ## if (v.data[0] > GZ_XE_END_MAX) return GZ_ERR_CORRUPT;
 j1-ended-16 ## exit_engine.c ## if (v.data[0] < GZ_XE_END_TREE_PATH_DONE || v.data[0] > GZ_XE_END_MAX) return GZ_ERR_CORRUPT; ## if (v.data[0] < GZ_XE_END_TREE_PATH_DONE || v.data[0] > GZ_XE_END_MAX + 1) return GZ_ERR_CORRUPT;

@@ -74,12 +74,12 @@ static const field S_LOBBIES_READY[] = {{"request_id", T_STR, 1}, {"passphrase",
 static const field S_SIGNING[] = {{"based_on_version", T_INT, 1}, {"member_signing", T_STR, 1},
                                   {"confirm_member_signing", T_STR, 0}, {"host_funding", T_STR, 0}, {NULL, 0, 0}};
 static const field S_RID[] = {{"request_id", T_STR, 1}, {NULL, 0, 0}};
-/* Leaving alone (16.3): the person confirms the words and the amount it showed. */
-static const field S_LEAVE[] = {{"request_id", T_STR, 1}, {"preview_id", T_STR, 1}, {"confirm", T_STR, 1},
-                                {"confirm_amount_sat_estimate", T_INT, 1}, {"passphrase", T_STR, 1}, {NULL, 0, 0}};
 static const field S_RECOVER_PREVIEW[] = {{"fee_rate_sat_per_kvb", T_INT, 0}, {NULL, 0, 0}};
 static const field S_RECOVER[] = {{"request_id", T_STR, 1}, {"preview_id", T_STR, 1}, {"confirm", T_STR, 1},
                                   {"confirm_back_sat", T_INT, 1}, {"passphrase", T_STR, 1}, {NULL, 0, 0}};
+/* Leaving alone (16.3): the person confirms the words and the amount it showed. */
+static const field S_LEAVE[] = {{"request_id", T_STR, 1}, {"preview_id", T_STR, 1}, {"confirm", T_STR, 1},
+                                {"confirm_amount_sat_estimate", T_INT, 1}, {"passphrase", T_STR, 1}, {NULL, 0, 0}};
 /* A stuck funding's child (15.7): the rate asked for, then the preview's fee echoed. */
 static const field S_SPEED_PREVIEW[] = {{"fee_rate_sat_per_kvb", T_INT, 1}, {NULL, 0, 0}};
 static const field S_SPEED[] = {{"request_id", T_STR, 1}, {"preview_id", T_STR, 1}, {"confirm_fee_sat", T_INT, 1},

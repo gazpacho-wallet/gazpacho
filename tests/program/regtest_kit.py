@@ -264,7 +264,7 @@ class Shim:
         os.replace(tmp, self.control_file)
 
     def control(self, **kv):
-        """Set (or, with None, clear) control fields: package, hide, freeze_at, mempool_min, lie."""
+        """Set (or, with None, clear) control fields: package, hide, freeze_at, mempool_min, refuse, lie."""
         for k, v in kv.items():
             if v is None:
                 self.ctl.pop(k, None)
@@ -285,6 +285,14 @@ class Shim:
 
     def unfreeze(self):
         self.control(freeze_at=None)
+
+    def refuse(self, txid):
+        """Posts of this transaction (alone or in a package) are refused, 400, and never reach the node."""
+        self.control(refuse=sorted(set(self.ctl.get("refuse", [])) | {txid}))
+
+    def unrefuse(self, txid=None):
+        left = [] if txid is None else [t for t in self.ctl.get("refuse", []) if t != txid]
+        self.control(refuse=left or None)
 
     def lie(self, txid, depth):
         """This server claims txid confirmed `depth` deep, with a forged Merkle branch."""
