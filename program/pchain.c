@@ -574,9 +574,15 @@ int gzp_chain_take(gzp_chain_t *c, gz_event_t *ev)
             }
             return 1;
         case GZ_CHAINW_OUTPOINT_UNSPENT:
+            /* A spender told before has left the chain and the mempools: the core is told, so that no engine
+             * keeps counting the confirmations of a block that is gone (review rev2nd191 F1). */
             gz_hash_to_hex(w.outpoint_txid, hex2);
             gzp_log("chain-unspent outpoint=%s:%u was=%s", hex2, w.outpoint_vout, hex);
-            continue;
+            ev->u.chain.kind = GZ_CHAIN_OUTPOINT_UNSPENT;
+            memcpy(ev->u.chain.outpoint.txid, w.outpoint_txid, 32);
+            ev->u.chain.outpoint.vout = w.outpoint_vout;
+            memcpy(ev->u.chain.txid, w.txid, 32);
+            return 1;
         }
     }
     return 0;
