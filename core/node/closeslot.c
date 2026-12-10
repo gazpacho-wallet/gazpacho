@@ -79,6 +79,8 @@ typedef struct {
     uint16_t attempt;
     int planned;
     uint32_t own_refused;                 /* H40 item 10: the member the host's own check named (0 none) */
+    int resume;                           /* the host restarted with this plan's attempt in flight (7.3): its check
+                                           * is sent again at the start, the next attempt proposed under it */
 } cl_t;
 
 /* An outcome the signing engine reported while the close was calling it (U1): handled after the call. */
@@ -111,7 +113,9 @@ struct cl_mem {
     gz_close_tx_t tx_view;                /* the local API's reads (gz_node_close_view, _preview) */
     uint8_t signed_tx[GZ_CM_MAX_SIGNED];
     gz_close_member_t view;
-    gz_close_prior_t prior[GZ_SIGN_MAX_ROUNDS];
+    gz_close_prior_t prior[GZ_SIGN_MAX_ROUNDS + 1];   /* the rounds held, and one for any that left memory */
+    gz_sign_msg_t sm_prior;               /* an earlier attempt's proposal, read for CCL-12 */
+    gz_rmsg_propose_t pr_prior;
 };
 
 static size_t last_save(const gz_node_t *c, const gz_action_list_t *out);
@@ -188,16 +192,30 @@ static int entry_find(const gz_node_t *c, const uint8_t scope[32])
 
 static cl_basis_t *basis_of(gz_node_t *c, const cl_t *e) { return &c->cl->basis[e->bi]; }
 
-/* The entry of basis bi: the one it has, or a free one (an ended close gives its place). -1: full. */
+static int partials_out(const gz_node_t *c, const uint8_t scope[32]);
+
+/* An entry with nothing to keep (revcl2b M1): the host's, no check in progress, nothing held, no plan to
+ * resume; a member's, not paused, nothing held, no partial signature out, no standing word (its link and
+ * answers are the entry's). Its funding watch stays (the exit area's, shared with the factory's exit engine). */
+static int entry_idle(const gz_node_t *c, const cl_t *e)
+{
+    const cl_basis_t *b = &c->cl->basis[e->bi];
+    if (e->cm.n || e->cm.paused) return 0;
+    if (b->host) return (e->hstate == CLH_NONE || e->hstate == CLH_CANCELLED) && !e->resume;
+    return !e->linked && e->cm.approval != GZ_CA_APPROVED && e->cm.approval != GZ_CA_DECLINED &&
+           !partials_out(c, b->scope);
+}
+
+/* The entry of basis bi: the one it has, or a free one: an ended close's, else an idle one's. -1: full. */
 static int entry_take(gz_node_t *c, int bi)
 {
     cl_basis_t *b = &c->cl->basis[bi];
     int i = entry_find(c, b->scope);
     if (i >= 0) return i;
-    for (int pass = 0; pass < 2; pass++)
+    for (int pass = 0; pass < 3; pass++)
         for (int k = 0; k < GZ_NODE_CLOSES; k++) {
             cl_t *e = &c->cl->e[k];
-            if (e->used && !(pass == 1 && e->cm.ended)) continue;
+            if (e->used && !(pass == 1 && e->cm.ended) && !(pass == 2 && entry_idle(c, e))) continue;   /* RULE-NODE:CLOSE_ENTRY_IDLE */
             memset(e, 0, sizeof *e);
             e->used = 1;
             e->bi = bi;
@@ -362,17 +380,23 @@ static int basis_put(gz_node_t *c, const cl_basis_t *b)
         if (i < 0) {
             /* full: the oldest that no record of the journal names, or whose close has ended, gives way. The rule
              * reads only what the journal holds (pinned, ended), so a load makes the same choices as the run
-             * that wrote it (H1); a close in progress in memory is kept as well */
+             * that wrote it (H1). The one it names, if a close of it is in progress in memory (no record yet),
+             * is kept and the new basis refused: no record is written for it, so the load never meets it and
+             * chooses as the run did (revcl2b L2) */
+            uint32_t from = c->cl->basis_next;
             for (uint32_t n = 0; n < CL_BASES && i < 0; n++) {
                 int k = (int)(c->cl->basis_next++ % CL_BASES);
                 int e = entry_find(c, c->cl->basis[k].scope);
                 int ended = e >= 0 && c->cl->e[e].cm.ended;
                 int busy = e >= 0 && !ended && (c->cl->e[e].hstate == CLH_CHECKING || c->cl->e[e].hstate == CLH_SIGNING ||
                                                 c->cl->e[e].cm.paused || c->cl->e[e].cm.n);
-                if ((!c->cl->basis[k].pinned || ended) && !busy) {                     /* RULE-NODE:CLOSE_BASIS_PINNED */
-                    if (e >= 0) c->cl->e[e].used = 0;
-                    i = k;
+                if (c->cl->basis[k].pinned && !ended) continue;                        /* RULE-NODE:CLOSE_BASIS_PINNED */
+                if (busy) {                                                           /* RULE-NODE:CLOSE_BASIS_BUSY_REFUSES */
+                    c->cl->basis_next = from;
+                    return -1;
                 }
+                if (e >= 0) c->cl->e[e].used = 0;
+                i = k;
             }
             if (i < 0) return -1;
         }
@@ -458,12 +482,33 @@ gz_status_t gz_cl_load(gz_node_t *c, const gz_record_t *rec)
         }
         return GZ_OK;
     }
-    if ((i = entry_take(c, bi)) < 0) return GZ_ERR_CORRUPT;
+    if ((i = entry_take(c, bi)) < 0) {
+        /* no entry free (more closes in progress than GZ_NODE_CLOSES): counted and told, never a reason not to
+         * start; the factory's own exit is untouched */
+        c->cl->load_skipped++;
+        return GZ_OK;
+    }
     if (rec->type == GZ_CLOSE_REC_PLAN) {
         /* the host's plan: a restart abandons the round in flight (the signing engine fails it, H13); the plan is
-         * the record of what was proposed */
-        if (!c->cl->basis[bi].host) return GZ_ERR_CORRUPT;
-        c->cl->e[i].planned = 1;
+         * what was proposed under its check, kept whole so that the check can be sent again and the next attempt
+         * proposed with the same member amounts (7.3). A later plan of the factory is a later check's. */
+        cl_t *e = &c->cl->e[i];
+        cl_basis_t *b = &c->cl->basis[bi];
+        size_t n = b->n_parts - 1;
+        if (!b->host) return GZ_ERR_CORRUPT;
+        if (!fld(rec->bytes, 4, 32, &v)) return GZ_ERR_CORRUPT;
+        memcpy(e->check_id, v.data, 32);
+        if (!fld(rec->bytes, 6, 8 * n, &v)) return GZ_ERR_CORRUPT;
+        memset(e->plan, 0, sizeof e->plan);
+        for (size_t j = 0; j < n; j++) e->plan[j + 1] = gz_get_u64(v.data + 8 * j);
+        if (!fld(rec->bytes, 10, 34, &v)) return GZ_ERR_CORRUPT;
+        memcpy(e->host_script, v.data, 34);
+        if (!fld(rec->bytes, 12, 8, &v)) return GZ_ERR_CORRUPT;
+        e->feerate = gz_get_u64(v.data);
+        e->planned = 1;
+        e->attempt = 0;
+        e->resume = 0;
+        e->hstate = CLH_NONE;
         return GZ_OK;
     }
     return gz_cm_load(&c->cl->e[i].cm, rec) == GZ_OK ? GZ_OK : GZ_ERR_CORRUPT;
@@ -489,6 +534,13 @@ static int partials_out(const gz_node_t *c, const uint8_t scope[32])
         if (r->state == GZ_SIGN_ROUND_ACTIVE || r->state == GZ_SIGN_ROUND_UNFINISHED || r->state == GZ_SIGN_ROUND_COMPLETE ||
             r->state == GZ_SIGN_ROUND_DONE)
             return 1;
+    }
+    /* an attempt whose round left the slots (its exposure kept, its state as it left): still out (revcl2b L3) */
+    for (size_t k = 0; k < c->sign->n_exposures && k < GZ_SIGN_MAX_EXPOSURES; k++) {
+        const gz_sign_exposed_t *x = &c->sign->exposed[k];
+        if (x->purpose != GZ_SIGN_PURPOSE_CLOSE || !x->has_scope || !same(x->scope, scope, 32)) continue;
+        if (x->state == GZ_SIGN_ROUND_ACTIVE || x->state == GZ_SIGN_ROUND_UNFINISHED || x->state == GZ_SIGN_ROUND_COMPLETE)
+            return 1;                                                                 /* RULE-NODE:CLOSE_OUT_EXPOSED */
     }
     return 0;
 }
@@ -646,6 +698,10 @@ static gz_status_t member_check(gz_node_t *c, const gz_event_t *ev, gz_action_li
     if (!gz_close_check_decode(ev->u.message.records.data, ev->u.message.records.len, &chk, &sig, &sl) ||
         !cl_signed_by(c, ev, b->parts[0].contribution_key, sig, sl))                  /* RULE-NODE:CLOSE_CHECK_SIGNED */
         return cl_line(c, out, "close-drop bad-check", b->scope, NULL, 0);
+    /* close.md 6.1: answer_due_ms at most the step timeout, pause_ms at most 10 times it (revcl2b L4); the
+     * close's step timeout is CL_STEP_MS, the host's and the member's alike */
+    if (chk.answer_due_ms > CL_STEP_MS || chk.pause_ms > 10u * CL_STEP_MS)          /* RULE-NODE:CLOSE_CHECK_BOUNDS */
+        return cl_line(c, out, "close-drop check-bounds", b->scope, NULL, 0);
     if ((i = entry_take(c, bi)) < 0) return cl_line(c, out, "close-drop full", b->scope, NULL, 0);
     cl_t *e = &c->cl->e[i];
     view_of(c, e, &c->cl->view);
@@ -944,7 +1000,13 @@ static gz_status_t host_command(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *
     }
     e->feerate = rate;
     e->ready = e->answered = 0;
+    /* a new check: its own plan (saved before its first proposal), its own attempts (revcl2b M2) */
     memset(e->plan, 0, sizeof e->plan);
+    memset(e->alen, 0, sizeof e->alen);
+    e->planned = 0;                                                                   /* RULE-NODE:CLOSE_NEW_CHECK_PLANS */
+    e->attempt = 0;
+    e->own_refused = 0;
+    e->resume = 0;
     c->ports.random.fill(c->ports.random.ctx, GZ_RANDOM_ORDINARY, e->check_id, 32);
     e->hstate = CLH_CHECKING;
     e->due_ms = mono(c) + CL_ANSWER_DUE_MS;
@@ -1047,12 +1109,43 @@ static uint16_t close_def(const cl_basis_t *b, const gz_close_tx_t *t, gz_sign_d
     return 0;
 }
 
-/* The member's CCL-12 input: what each earlier unresolved attempt paid it (INTERIM: nothing). */
-static void prior_of(gz_node_t *c, const gz_sign_build_in_t *in, gz_close_member_t *m)
+/* The member's CCL-12 input (6.5; revcl2b L1): every unresolved close attempt of the scope holding its partial
+ * signature, other than `self`, with what it paid this member: the amount its proposal stated for it (record
+ * 90; the member built and checked that close from it) and, INTERIM, no payout script. An attempt whose round
+ * left the slots (its proposal no longer held) counts as paying what no close can, so the member refuses
+ * (fail closed). */
+static void priors(gz_node_t *c, const cl_basis_t *b, const gz_sign_round_t *self, gz_close_member_t *m)
 {
+    size_t n = 0;
     memset(c->cl->prior, 0, sizeof c->cl->prior);
+    for (size_t k = 0; k < GZ_SIGN_MAX_ROUNDS; k++) {
+        const gz_sign_round_t *r = &c->sign->rounds[k];
+        gz_close_profile_t cp;
+        if (r == self || r->def.purpose != GZ_SIGN_PURPOSE_CLOSE || !same(r->def.outer_digest, b->scope, 32) || !r->ever_partial)
+            continue;
+        if (r->state != GZ_SIGN_ROUND_ACTIVE && r->state != GZ_SIGN_ROUND_UNFINISHED && r->state != GZ_SIGN_ROUND_COMPLETE)
+            continue;
+        gz_close_prior_t *o = &c->cl->prior[n++];
+        o->amount = UINT64_MAX;
+        if (!gz_sign_decode(r->proposal, r->proposal_len, &c->cl->sm_prior) ||
+            gz_rmsg_propose_decode(c->cl->sm_prior.records, c->cl->sm_prior.records_len, &c->cl->pr_prior) != GZ_RMSG_OK ||
+            c->cl->pr_prior.n_close_amounts != b->n_parts - 1 || b->me < 1)
+            continue;
+        memset(&cp, 0, sizeof cp);
+        cp.amounts = c->cl->pr_prior.close_amounts;
+        cp.n_amounts = c->cl->pr_prior.n_close_amounts;
+        o->amount = gz_close_amount(&cp, b->me - 1);                                  /* RULE-NODE:CLOSE_PRIORS */
+    }
+    for (size_t k = 0; k < c->sign->n_exposures && k < GZ_SIGN_MAX_EXPOSURES; k++) {
+        const gz_sign_exposed_t *x = &c->sign->exposed[k];
+        if (x->purpose != GZ_SIGN_PURPOSE_CLOSE || !x->has_scope || !same(x->scope, b->scope, 32)) continue;
+        if (x->state == GZ_SIGN_ROUND_ACTIVE || x->state == GZ_SIGN_ROUND_UNFINISHED || x->state == GZ_SIGN_ROUND_COMPLETE) {
+            c->cl->prior[n++].amount = UINT64_MAX;
+            break;
+        }
+    }
     m->prior = c->cl->prior;
-    m->n_prior = in->n_prior < GZ_SIGN_MAX_ROUNDS ? in->n_prior : GZ_SIGN_MAX_ROUNDS;
+    m->n_prior = n;
 }
 
 uint16_t gz_cl_build(gz_node_t *c, const gz_sign_build_in_t *in, gz_sign_def_t *out)
@@ -1107,7 +1200,7 @@ uint16_t gz_cl_build(gz_node_t *c, const gz_sign_build_in_t *in, gz_sign_def_t *
 #endif
     gz_cm_proposed(&e->cm, pr->check_id);
     view_of(c, e, &c->cl->view);
-    prior_of(c, in, &c->cl->view);
+    priors(c, b, NULL, &c->cl->view);
     proposal_of(pr, &q);
     uint16_t why = gz_close_member_check(&c->cl->view, &q, &c->cl->tx, &cc);           /* RULE-NODE:CLOSE_MEMBER_C40 */
     if (why) {
@@ -1130,15 +1223,11 @@ uint16_t gz_cl_may_sign(void *ctx, const gz_sign_round_t *r)
         gz_rmsg_propose_decode(c->cl->sm.records, c->cl->sm.records_len, &c->cl->pr) != GZ_RMSG_OK)
         return 9;
     view_of(c, &c->cl->e[i], &c->cl->view);
-    memset(c->cl->prior, 0, sizeof c->cl->prior);
-    c->cl->view.prior = c->cl->prior;
+    priors(c, &c->cl->basis[bi], r, &c->cl->view);
     proposal_of(&c->cl->pr, &q);
     uint16_t why = gz_close_member_check(&c->cl->view, &q, &c->cl->tx, &cc);          /* RULE-NODE:CLOSE_AT_SIGNING */
     if (why) return why;
     if (c->cl->tx.len != r->def.items[0].tx_len || !same(c->cl->tx.tx, r->def.items[0].tx, c->cl->tx.len)) return 2;
-#ifdef GZ_TEST_KINDS
-    (void)bi;
-#endif
     return 0;
 }
 
@@ -1191,7 +1280,18 @@ static gz_status_t on_failed(gz_node_t *c, cl_t *e, int kind, const gz_sign_roun
         gz_cm_round_ended(&e->cm, partials_out(c, b->scope));
         return cl_line(c, out, "close-round-ended", b->scope, NULL, 0);
     }
-    if (e->hstate != CLH_SIGNING) return GZ_OK;
+    if (e->hstate != CLH_SIGNING) {
+        /* 7.3, HJ1 and "some partial signatures collected": at the start, the signing engine fails the plan's
+         * attempt that was in flight (H13; its round_abort follows this outcome). The close sends the same check
+         * again once it starts (gz_cl_start) and proposes the next attempt under it */
+        if (r && r->why == GZ_SIGN_WHY_HOST_RESTART && !c->cl->started && e->planned && !e->cm.n &&
+            same(r->check_id, e->check_id, 32)) {                                     /* RULE-NODE:CLOSE_RESUME_MARK */
+            e->resume = 1;
+            if (r->attempt > e->attempt) e->attempt = r->attempt;
+            return cl_line(c, out, "close-resume", b->scope, " attempt=", r->attempt);
+        }
+        return GZ_OK;
+    }
     if (e->own_refused) {
         gz_status_t st = cl_line(c, out, "close-own-refused", b->scope, " member=", e->own_refused);
         e->own_refused = 0;
@@ -1294,7 +1394,8 @@ void gz_cl_in_call(gz_node_t *c, int on)
 /* A member's close attempts of the scope left Unfinished (its partial signature out, no result), resolved
  * with the funding output's spend at depth B (7): Live if `txid`, the transaction buried, is that
  * attempt's own close (a later attempt with identical outputs, 6.5), Dead otherwise. *n: how many. */
-static gz_status_t resolve_left(gz_node_t *c, const uint8_t scope[32], const uint8_t *txid, gz_action_list_t *out, size_t *n)
+static gz_status_t resolve_left(gz_node_t *c, const uint8_t scope[32], const uint8_t *txid, gz_action_list_t *out, size_t *n,
+                                int *live)
 {
     gz_status_t st;
     for (size_t k = 0; k < GZ_SIGN_MAX_ROUNDS; k++) {
@@ -1307,6 +1408,7 @@ static gz_status_t resolve_left(gz_node_t *c, const uint8_t scope[32], const uin
         how = txid && same(t, txid, 32) ? GZ_SIGN_END_LIVE : GZ_SIGN_END_DEAD;       /* RULE-NODE:CLOSE_RESOLVE_LEFT */
         if ((st = gz_sg_close_enter(c, 2, NULL, scope, id, how, out)) != GZ_OK) return st;
         if (n) (*n)++;
+        if (live && how == GZ_SIGN_END_LIVE) *live = 1;
     }
     return GZ_OK;
 }
@@ -1327,7 +1429,7 @@ static gz_status_t cl_end(void *ctx, const uint8_t scope[32], uint8_t state, uin
         if (how == GZ_SIGN_END_LIVE) buried = e->cm.c[k].txid;
         if ((st = gz_sg_close_enter(c, 2, NULL, scope, e->cm.c[k].round_id, how, out)) != GZ_OK) return st;
     }
-    if (!c->cfg.host && (st = resolve_left(c, scope, buried, out, NULL)) != GZ_OK) return st;   /* RULE-NODE:CLOSE_RESOLVE_AT_END */
+    if (!c->cfg.host && (st = resolve_left(c, scope, buried, out, NULL, NULL)) != GZ_OK) return st;   /* RULE-NODE:CLOSE_RESOLVE_AT_END */
     if (state == GZ_CS_BURIED && (st = gz_xs_end_closed(c, scope, out, save_at)) != GZ_OK) return st;   /* RULE-NODE:CLOSE_ENDS_EXIT */
     if (!basis_of(c, e)->host && (st = member_connect(c, e, 0, out)) != GZ_OK) return st;
     return cl_line(c, out, state == GZ_CS_BURIED ? "close-buried" : "close-dead", scope, " amount=", amount);
@@ -1344,6 +1446,17 @@ int gz_cl_spend_is_close(const gz_node_t *c, const gz_event_t *ev)
             continue;
         for (size_t k = 0; k < e->cm.n; k++)
             if (same(e->cm.c[k].txid, ev->u.chain.txid, 32)) return 1;                /* RULE-NODE:CLOSE_SPEND_OURS */
+    }
+    /* a member's attempt left Unfinished, completed by the others: its close is the close too (revcl2b L5) */
+    for (size_t k = 0; !c->cfg.host && c->sign && k < GZ_SIGN_MAX_ROUNDS; k++) {
+        const gz_sign_round_t *r = &c->sign->rounds[k];
+        uint8_t t[32];
+        if (r->def.purpose != GZ_SIGN_PURPOSE_CLOSE || !r->ever_partial ||
+            (r->state != GZ_SIGN_ROUND_ACTIVE && r->state != GZ_SIGN_ROUND_UNFINISHED) ||
+            !same(r->def.funding_txid, ev->u.chain.outpoint.txid, 32) || r->def.funding_vout != ev->u.chain.outpoint.vout)
+            continue;
+        gz_tx_txid(r->def.items[0].tx, r->def.items[0].tx_len, t);
+        if (same(t, ev->u.chain.txid, 32)) return 1;                                  /* RULE-NODE:CLOSE_SPEND_UNFINISHED */
     }
     return 0;
 }
@@ -1370,11 +1483,16 @@ gz_status_t gz_cl_chain(gz_node_t *c, const gz_event_t *ev, gz_action_list_t *ou
             same(e->cm.funding_txid, ev->u.chain.outpoint.txid, 32) && e->cm.funding_vout == ev->u.chain.outpoint.vout &&
             ev->u.chain.confirmations >= e->cm.B) {                                   /* RULE-NODE:CLOSE_LEFT_AT_DEPTH */
             size_t n = 0;
+            int live = 0;
             cl_basis_t *b = basis_of(c, e);
-            if ((st = resolve_left(c, b->scope, ev->u.chain.txid, out, &n)) != GZ_OK) return st;
+            if ((st = resolve_left(c, b->scope, ev->u.chain.txid, out, &n, &live)) != GZ_OK) return st;
             if (!n) continue;
             gz_cm_round_ended(&e->cm, partials_out(c, b->scope));
             if ((st = cl_line(c, out, "close-attempts-resolved", b->scope, " n=", n)) != GZ_OK) return st;
+            /* the close buried is one of its own attempts (Unfinished, then Closed, 7): the factory's exit ends
+             * all_signed_close, with what that close paid it (INTERIM: 0), in the resolution's batch (revcl2b L5) */
+            if (live && (st = gz_xs_end_closed(c, b->scope, out, last_save(c, out))) != GZ_OK)   /* RULE-NODE:CLOSE_UNFINISHED_ENDS_EXIT */
+                return st;
         }
     }
     return GZ_OK;
@@ -1437,6 +1555,20 @@ gz_status_t gz_cl_start(gz_node_t *c, gz_action_list_t *out)
         e->cm.ctx = c;
         if ((st = gz_cm_start(&e->cm, out)) != GZ_OK) return st;
         if ((st = watch_funding(c, e, out)) != GZ_OK) return st;
+    }
+    /* the host's plan whose attempt the restart failed (7.3): the same check again, then the next attempt with
+     * the plan's amounts (host_answer, host_next), if the close may still be proposed */
+    for (int i = 0; i < GZ_NODE_CLOSES; i++) {
+        cl_t *e = &c->cl->e[i];
+        if (!e->used || !e->resume) continue;
+        cl_basis_t *b = basis_of(c, e);
+        e->resume = 0;
+        if (e->cm.n || e->cm.ended || gz_xs_recovering(c, b->scope) || too_late(c, b) || e->attempt >= GZ_CM_MAX_ATTEMPTS) {
+            if ((st = cl_line(c, out, "close-resume-refused", b->scope, " attempt=", e->attempt)) != GZ_OK) return st;
+            if ((st = host_cancel(c, e, GZ_CLOSE_C_DEADLINE, out)) != GZ_OK) return st;
+            continue;
+        }
+        if ((st = host_recheck(c, e, out)) != GZ_OK) return st;                       /* RULE-NODE:CLOSE_RESUME */
     }
     for (size_t k = 0; k < CL_BASES; k++) {
         cl_basis_t *b = &c->cl->basis[k];

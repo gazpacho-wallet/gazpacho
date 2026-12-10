@@ -507,8 +507,11 @@ gz_status_t gz_node_error_status(const gz_node_t *node);
  * the exit engines and theirs (the larger role's). A chain backend must hold
  * at least this many: the program checks it at build time (program/pchain.c). */
 /* The cooperative close's watches (closeslot.c), on the exit engines' budget: for each of GZ_NODE_CLOSES
- * closes at once, its funding outpoint and every signed attempt's txid (GZ_CM_MAX_ATTEMPTS, 4). */
-#define GZ_NODE_CLOSES 4
+ * closes at once, its funding outpoint and every signed attempt's txid (GZ_CM_MAX_ATTEMPTS, 4). A close's
+ * entry is held while it has something to keep (a check, a plan to resume, a pause, a partial signature out,
+ * a held close, the person's standing word); an idle one is given to another factory. As many as the exit
+ * area's factories (GZ_NODE_EXIT_PLANS), so that a node can close every factory it tracks (revcl2b M1). */
+#define GZ_NODE_CLOSES 16
 #define GZ_NODE_CLOSE_WATCHES (GZ_NODE_CLOSES * 5u)
 #define GZ_NODE_MAX_WATCHES (128 + (int)GZ_NODE_EXIT_ENGINE_WATCHES + (int)GZ_NODE_CLOSE_WATCHES)
 
