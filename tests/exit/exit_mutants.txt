@@ -191,7 +191,7 @@ h2-force-without-notice ## exit_force.c ## int told = m->notified && tip > m->no
 h2-force-in-notice-block ## exit_force.c ## int told = m->notified && tip > m->notified_at; ## int told = m->notified && tip >= m->notified_at;
 h2-leaver-needs-notice ## exit_force.c ## int at_once = s->asked_leave || s->chan_failed; ## int at_once = s->chan_failed;
 h2-failed-waits-lead ## exit_force.c ## int at_once = s->asked_leave || s->chan_failed; ## int at_once = s->asked_leave;
-h2-nobody-at-once ## exit_force.c ## if (at_once || lead) { ## if (lead) {
+h2-nobody-at-once ## exit_force.c ## if (at_once || lead) { ## if ((at_once && 0) || lead) {
 h2-notice-why-unchecked-enc ## exit_force.c ## if (!buf || why > GZ_XF_WHY_CHANNEL_FAILED || force_from > force_by) return 0; ## if (!buf || force_from > force_by) return 0;
 h2-notice-order-unchecked-enc ## exit_force.c ## if (!buf || why > GZ_XF_WHY_CHANNEL_FAILED || force_from > force_by) return 0; ## if (!buf || why > GZ_XF_WHY_CHANNEL_FAILED) return 0;
 h2-notice-even-ignored ## exit_force.c ## if (!a || (!(type & 1u) && type != 2 && type != 4 && type != 6)) return 0; ## if (!a) return 0;
