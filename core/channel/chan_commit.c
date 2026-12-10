@@ -133,7 +133,7 @@ gz_ch_err_t gz_ch_build_commitment(const secp256k1_context *ctx, const gz_ch_sta
 
     /* to_local (4.3): NUMS, delay and revoke leaves */
     if (!gz_ch_script_delay(c->delayed, c->delay, &a) || !gz_ch_script_revoke(c->delayed, c->revocation, &b) ||
-        tree2(ctx, gz_ch_nums_x, &a, &b, to_local) != GZ_CH_OK)
+        tree2(ctx, gz_ch_nums_x(), &a, &b, to_local) != GZ_CH_OK)
         goto fail;
     /* to_remote: the member's CH-16 key path on the host's commitment; the
      * host's static payment basepoint under NUMS with 1 CSV on the member's */
@@ -145,12 +145,12 @@ gz_ch_err_t gz_ch_build_commitment(const secp256k1_context *ctx, const gz_ch_sta
         gz_ch_tapleaf(a.b, a.len, leaf);
         to_remote[0] = 0x51;
         to_remote[1] = 0x20;
-        if (gz_ch_taproot(ctx, gz_ch_nums_x, leaf, to_remote + 2, NULL) != GZ_CH_OK) goto fail;
+        if (gz_ch_taproot(ctx, gz_ch_nums_x(), leaf, to_remote + 2, NULL) != GZ_CH_OK) goto fail;
     }
     /* the anchor (4.4) */
     if (side == GZ_CH_SIDE_HOST) {
-        memcpy(anchor_spk, gz_ch_p2a, sizeof gz_ch_p2a);
-        anchor_len = sizeof gz_ch_p2a;
+        memcpy(anchor_spk, gz_ch_p2a(), GZ_CH_P2A_LEN);
+        anchor_len = GZ_CH_P2A_LEN;
         anchor = GZ_CH_ANCHOR_HOST;
     } else {
         if (gz_ch_bip86_script(ctx, st->member.anchor, anchor_spk) != GZ_CH_OK) goto fail;

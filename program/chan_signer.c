@@ -1,0 +1,296 @@
+/* The channel port (core/node gazpacho/chan_port.h; SL2-E1a) over the
+ * signer (signer/: gazpacho/signer_channel.h). Built on tentative owner
+ * decisions (2026-12-07); to be compared with the owner's final answers.
+ *
+ * One signer per incarnation, made from the key port's seed source, network
+ * and epoch at the first call and wiped with gzp_chan_wipe when the
+ * incarnation ends, like the node's own memory. Channel keys, nonces and
+ * per-commitment secrets stay inside it; the engine sees the signer port of
+ * channel_engine.h, one binding per open channel.
+ *
+ * Stand-ins until the held tree and the factory's terms are built (SL2-B9):
+ * the member's payout_script is BIP 86 of its own factory key and its CH-16
+ * receive key K is its delayed basepoint for channel index c + 100, as
+ * tests/channel/ch_world.h makes them. */
+#include "chan_signer.h"
+
+#include "gazpacho/signer_channel.h"
+
+#include <openssl/crypto.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct gzp_chan_bnd gzp_chan_bnd_t;
+
+struct gzp_chan_bnd {
+    int used;
+    gzp_chan_t *owner;
+    gz_sg_ch_t h;
+};
+
+typedef struct {
+    int used;
+    gz_sg_slot_t slot;
+    uint8_t factory[33];
+} gzp_chan_slot_t;
+
+struct gzp_chan {
+    gz_chan_port_t port;
+    gzp_chan_cfg_t cfg;
+    gz_signer_t *sg;             /* gz_signer_size() bytes, made at the first call */
+    int ready;
+    gzp_chan_slot_t slots[GZP_CHAN_MAX_SLOTS];
+    gzp_chan_bnd_t b[GZP_CHAN_MAX_BINDINGS];
+    gz_sg_ch_signed_t s;         /* sign_other's, copied out and wiped */
+};
+
+static int seed_fn(void *ctx, uint8_t out[64])
+{
+    const gzp_chan_cfg_t *c = ctx;
+    return c->keys->src.seed(c->keys->src.ctx, out);
+}
+
+static int ready(gzp_chan_t *ch)
+{
+    gz_sg_config_t c;
+    if (ch->ready) return 1;
+    memset(&c, 0, sizeof c);
+    c.secp = ch->cfg.secp;
+    c.role = ch->cfg.host ? GZ_SG_ROLE_HOST : GZ_SG_ROLE_MEMBER;
+    c.network = ch->cfg.keys->wnet;
+    c.epoch = ch->cfg.keys->epoch;
+    c.frozen = ch->cfg.keys->frozen;
+    c.seed.seed = seed_fn;
+    c.seed.ctx = &ch->cfg;
+    c.random = ch->cfg.random;
+    c.max_feerate = 100;   /* 0.1 sat/vB: the channel signer pays no fee of its own here */
+    if (gz_signer_init(ch->sg, gz_signer_size(), &c) != GZ_SG_OK) return 0;
+    ch->ready = 1;
+    return 1;
+}
+
+/* The slot (scope, epoch, index), registered once; its factory key. */
+static int slot_of(gzp_chan_t *ch, const uint8_t scope[32], uint32_t epoch, uint32_t index, gz_sg_slot_t *slot,
+                   uint8_t factory[33])
+{
+    uint8_t contribution[33];
+    gzp_chan_slot_t *free_one = NULL;
+    size_t i;
+    for (i = 0; i < GZP_CHAN_MAX_SLOTS; i++) {
+        gzp_chan_slot_t *s = &ch->slots[i];
+        if (!s->used) {
+            if (!free_one) free_one = s;
+            continue;
+        }
+        if (memcmp(s->slot.scope, scope, 32) != 0) continue;
+        if (s->slot.epoch != epoch || s->slot.key_index != index) return 0;   /* one pair per scope */
+        *slot = s->slot;
+        memcpy(factory, s->factory, 33);
+        return 1;
+    }
+    if (!free_one) return 0;
+    memset(free_one, 0, sizeof *free_one);
+    memcpy(free_one->slot.scope, scope, 32);
+    free_one->slot.epoch = epoch;
+    free_one->slot.key_index = index;
+    if (gz_sg_slot_add(ch->sg, &free_one->slot, contribution, free_one->factory) != GZ_SG_OK) {
+        memset(free_one, 0, sizeof *free_one);
+        return 0;
+    }
+    free_one->used = 1;
+    *slot = free_one->slot;
+    memcpy(factory, free_one->factory, 33);
+    return 1;
+}
+
+static int p_keys(void *ctx, const uint8_t scope[32], uint32_t epoch, uint32_t index, uint32_t c, uint8_t factory[33],
+                  gz_ch_basepoints_t *bp, uint8_t member_K[33], uint8_t payout[34])
+{
+    gzp_chan_t *ch = ctx;
+    gz_sg_slot_t slot;
+    gz_ch_basepoints_t k;
+    memset(member_K, 0, 33);
+    memset(payout, 0, 34);
+    if (!ready(ch) || !slot_of(ch, scope, epoch, index, &slot, factory)) return -1;
+    if (gz_sg_ch_basepoints(ch->sg, c, bp) != GZ_SG_OK) return -1;
+    if (ch->cfg.host) return 0;
+    if (c >= 0x80000000u - 100u || gz_sg_ch_basepoints(ch->sg, c + 100u, &k) != GZ_SG_OK) return -1;
+    memcpy(member_K, k.delayed, 33);
+    return gz_ch_bip86_script(ch->cfg.secp, factory, payout) == GZ_CH_OK ? 0 : -1;
+}
+
+/* ---- the engine's signer port, per binding ---- */
+
+static int s_vnonce(void *c, uint64_t n, uint8_t pub[66])
+{
+    gzp_chan_bnd_t *b = c;
+    return (int)gz_sg_ch_vnonce(b->owner->sg, b->h, n, pub);
+}
+
+static int s_sign_other(void *c, const gz_ch_state_t *st, uint64_t n, const uint8_t vn[66], gz_che_signed_t *out)
+{
+    gzp_chan_bnd_t *b = c;
+    gz_sg_ch_signed_t *s = &b->owner->s;
+    int r = (int)gz_sg_ch_sign_other(b->owner->sg, b->h, st, n, vn, s);
+    memset(out, 0, sizeof *out);
+    if (r == 0) {
+        memcpy(out->psig, s->psig, sizeof out->psig);
+        memcpy(out->txid, s->txid, 32);
+        out->n_htlc = s->n_htlc;
+        memcpy(out->htlc_txid, s->htlc_txid, sizeof out->htlc_txid);
+        memcpy(out->htlc_sig, s->htlc_sig, sizeof out->htlc_sig);
+    }
+    memset(s, 0, sizeof *s);
+    return r;
+}
+
+static int s_complete(void *c, const gz_ch_state_t *st, uint64_t n, const uint8_t psig[98], uint8_t sig[64],
+                      uint8_t txid[32])
+{
+    gzp_chan_bnd_t *b = c;
+    return (int)gz_sg_ch_complete(b->owner->sg, b->h, st, n, psig, sig, txid);
+}
+
+static int s_check(void *c, const uint8_t pt[33], const uint8_t sec[32])
+{
+    gzp_chan_bnd_t *b = c;
+    return (int)gz_sg_ch_check_secret(b->owner->sg, pt, sec);
+}
+
+static int s_point(void *c, uint64_t n, uint8_t pt[33])
+{
+    gzp_chan_bnd_t *b = c;
+    return (int)gz_sg_ch_point(b->owner->sg, b->h, n, pt);
+}
+
+static int s_msecret(void *c, uint64_t n, uint8_t s[32])
+{
+    gzp_chan_bnd_t *b = c;
+    return (int)gz_sg_ch_member_secret(b->owner->sg, b->h, n, s);
+}
+
+static int s_hsecret(void *c, uint8_t s[32], uint8_t pt[33])
+{
+    gzp_chan_bnd_t *b = c;
+    return (int)gz_sg_ch_host_secret(b->owner->sg, s, pt);
+}
+
+static int s_rollback(void *c, uint64_t n, const uint8_t prev[32])
+{
+    gzp_chan_bnd_t *b = c;
+    return (int)gz_sg_ch_rollback(b->owner->sg, b->h, n, prev);
+}
+
+static int s_penalties(void *c, const gz_ch_state_t *st, const uint8_t secret[32], gz_ch_penalty_signed_t *out,
+                       uint32_t *n)
+{
+    gzp_chan_bnd_t *b = c;
+    return (int)gz_sg_ch_penalties(b->owner->sg, b->h, st, secret, out, n);
+}
+
+static int s_drop(void *c)
+{
+    gzp_chan_bnd_t *b = c;
+    return (int)gz_sg_ch_drop_nonces(b->owner->sg, b->h);
+}
+
+static int p_bind(void *ctx, const gz_chan_bind_t *in, gz_che_signer_t *signer, uint8_t funding_txid[32],
+                  uint64_t *amount)
+{
+    gzp_chan_t *ch = ctx;
+    gz_sg_slot_t slot;
+    gz_sg_ch_bind_t b;
+    gzp_chan_bnd_t *bnd = NULL;
+    uint8_t factory[33];
+    size_t i;
+    memset(signer, 0, sizeof *signer);
+    if (!ready(ch) || !slot_of(ch, in->scope, in->key_epoch, in->key_index, &slot, factory)) return -1;
+    for (i = 0; i < GZP_CHAN_MAX_BINDINGS && !bnd; i++)
+        if (!ch->b[i].used) bnd = &ch->b[i];
+    if (!bnd) return -1;
+    memset(&b, 0, sizeof b);
+    b.c = in->c;
+    memcpy(b.other_factory, in->other_factory, 33);
+    b.kickoff = in->kickoff;
+    b.kickoff_len = in->kickoff_len;
+    b.leaf = in->leaf;
+    b.leaf_len = in->leaf_len;
+    b.incarnation = ch->cfg.incarnation;
+    b.own_completed = in->own_completed;
+    b.other_signed = in->other_signed;
+    memcpy(b.other_txid, in->other_txid, 32);
+    b.payout_script = in->payout;
+    b.payout_len = in->payout_len;
+    memset(bnd, 0, sizeof *bnd);
+    if (gz_sg_ch_bind(ch->sg, &slot, &b, &bnd->h, funding_txid, amount) != GZ_SG_OK) return -1;
+    bnd->used = 1;
+    bnd->owner = ch;
+    signer->ctx = bnd;
+    signer->vnonce = s_vnonce;
+    signer->sign_other = s_sign_other;
+    signer->complete = s_complete;
+    signer->check_secret = s_check;
+    signer->point = s_point;
+    signer->member_secret = s_msecret;
+    signer->host_pcs = s_hsecret;
+    signer->rollback = s_rollback;
+    signer->drop_nonces = s_drop;
+    signer->penalties = s_penalties;
+    return 0;
+}
+
+static void p_unbind(void *ctx, gz_che_signer_t *signer)
+{
+    gzp_chan_t *ch = ctx;
+    gzp_chan_bnd_t *bnd = signer ? signer->ctx : NULL;
+    size_t i;
+    if (!bnd) return;
+    for (i = 0; i < GZP_CHAN_MAX_BINDINGS; i++)
+        if (bnd == &ch->b[i] && bnd->used) {
+            gz_sg_ch_unbind(ch->sg, bnd->h);
+            memset(bnd, 0, sizeof *bnd);
+        }
+    memset(signer, 0, sizeof *signer);
+}
+
+gzp_chan_t *gzp_chan_new(void)
+{
+    gzp_chan_t *ch = calloc(1, sizeof *ch);
+    if (!ch) return NULL;
+    ch->sg = malloc(gz_signer_size());
+    if (!ch->sg) {
+        free(ch);
+        return NULL;
+    }
+    return ch;
+}
+
+const gz_chan_port_t *gzp_chan_start(gzp_chan_t *ch, const gzp_chan_cfg_t *cfg)
+{
+    gzp_chan_wipe(ch);
+    ch->cfg = *cfg;
+    ch->port.ctx = ch;
+    ch->port.keys = p_keys;
+    ch->port.bind = p_bind;
+    ch->port.unbind = p_unbind;
+    return &ch->port;
+}
+
+void gzp_chan_wipe(gzp_chan_t *ch)
+{
+    gz_signer_t *sg;
+    if (!ch) return;
+    sg = ch->sg;
+    if (ch->ready) gz_signer_wipe(sg);
+    OPENSSL_cleanse(sg, gz_signer_size());
+    OPENSSL_cleanse(ch, sizeof *ch);
+    ch->sg = sg;
+}
+
+void gzp_chan_free(gzp_chan_t *ch)
+{
+    if (!ch) return;
+    gzp_chan_wipe(ch);
+    free(ch->sg);
+    free(ch);
+}

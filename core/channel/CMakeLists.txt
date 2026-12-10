@@ -11,7 +11,7 @@
 set(GZ_CH_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 set(GZ_CH_TESTS ${PROJECT_SOURCE_DIR}/tests/channel)
 set(GZ_CH_SOURCES ${GZ_CH_DIR}/chan_tx.c ${GZ_CH_DIR}/chan_script.c ${GZ_CH_DIR}/chan_commit.c ${GZ_CH_DIR}/chan_htlc.c
-    ${GZ_CH_DIR}/chan_engine.c ${GZ_CH_DIR}/chan_penalty.c)
+    ${GZ_CH_DIR}/chan_engine.c ${GZ_CH_DIR}/chan_penalty.c ${GZ_CH_DIR}/chan_watch.c)
 
 add_library(gazpacho_channel STATIC ${GZ_CH_SOURCES})
 set_target_properties(gazpacho_channel PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
@@ -81,7 +81,7 @@ target_link_libraries(test_channel_reconnect PRIVATE gazpacho_channel gazpacho_s
 target_include_directories(test_channel_reconnect PRIVATE ${GZ_CH_TESTS})
 target_compile_options(test_channel_reconnect PRIVATE ${GZ_NEW_CODE_WARNINGS})
 add_test(NAME channel_reconnect COMMAND test_channel_reconnect)
-foreach(rule 15)
+foreach(rule 15 24)
   add_executable(test_channel_reconnect_off${rule} ${GZ_CH_TESTS}/test_channel_reconnect.c ${GZ_CH_DIR}/chan_engine.c)
   target_link_libraries(test_channel_reconnect_off${rule} PRIVATE gazpacho_channel gazpacho_signer)
   target_include_directories(test_channel_reconnect_off${rule} PRIVATE ${GZ_CH_TESTS})
@@ -130,8 +130,34 @@ foreach(rule 22)
   add_test(NAME channel_penalty_off${rule} COMMAND test_channel_penalty_off${rule})
 endforeach()
 
+# The member's watch on the channel's outputs (SL2-E1b): the penalty file
+# and what a spend asks for; rules 25 and 26 off show the loss.
+add_executable(test_channel_watch ${GZ_CH_TESTS}/test_channel_watch.c)
+target_link_libraries(test_channel_watch PRIVATE gazpacho_channel gazpacho_signer)
+target_include_directories(test_channel_watch PRIVATE ${GZ_CH_TESTS})
+target_compile_options(test_channel_watch PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_test(NAME channel_watch COMMAND test_channel_watch)
+foreach(rule 25 26)
+  add_executable(test_channel_watch_off${rule} ${GZ_CH_TESTS}/test_channel_watch.c ${GZ_CH_DIR}/chan_watch.c)
+  target_link_libraries(test_channel_watch_off${rule} PRIVATE gazpacho_channel gazpacho_signer)
+  target_include_directories(test_channel_watch_off${rule} PRIVATE ${GZ_CH_TESTS})
+  target_compile_definitions(test_channel_watch_off${rule} PRIVATE GZ_CH_RULE_OFF=${rule} GZ_CH_TEST_RULE_OFF_BUILD)
+  target_compile_options(test_channel_watch_off${rule} PRIVATE ${GZ_NEW_CODE_WARNINGS})
+  add_test(NAME channel_watch_off${rule} COMMAND test_channel_watch_off${rule})
+endforeach()
+
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
   add_test(NAME channel_vectors_py
     COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/tools/channel-vectors.py --check ${GZ_CH_TESTS}/vectors.txt)
+  # C365, C430: no two channel rules share a number, and every rule-off
+  # build names a rule that exists; the selftest shows a shared id fails.
+  add_test(NAME channel_rules_unique
+    COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/tools/check-channel-rules.py ${PROJECT_SOURCE_DIR})
+  add_test(NAME channel_rules_unique_selftest
+    COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/tests/tools/test_check_channel_rules.py)
 endif()
+add_executable(test_rev2nd200 ${GZ_CH_TESTS}/test_rev2nd200.c)
+target_link_libraries(test_rev2nd200 PRIVATE gazpacho_channel)
+target_include_directories(test_rev2nd200 PRIVATE ${GZ_CH_TESTS})
+add_test(NAME channel_rev2nd200 COMMAND test_rev2nd200)

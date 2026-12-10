@@ -149,7 +149,7 @@ void gzp_usage(void)
         "  --test-dump-journal           print the journal's batches and records, then stop\n"
         "  --test-sweep HEIGHT           host: print the factory's timeout sweep at HEIGHT, then stop\n"
         "  --test-sweep-force            with --test-sweep: build the spends below their heights too\n"
-        "  --test-owed N                 with --test-sweep: member N (tree order) is owed: its outputs are refused\n"
+        "  --test-owed N                 member N (tree order) is owed: the sweep tool refuses and the host holds its outputs\n"
         "  --test-sweep-to HEX           with --test-sweep: the destination script (default: the first address)\n"
         "  --test-spend-coin T:V:A:S     host: one coin of this wallet spent to the first address, printed, then stop\n"
         "  --test-passphrase-file PATH   unlock with the passphrase in PATH (set up a wallet if none)\n"
@@ -190,6 +190,8 @@ void gzp_usage(void)
         "                                round is cancelled (round_abort) before the host combines them\n"
         "  --test-abort-reuse-outpoint   host: as --test-abort-after-partials, then the next attempt on the same\n"
         "                                funding outpoint (a host that breaks H11)\n"
+        "  --test-withhold-result tier|complete   host: every round_tier_result and round_complete it would send\n"
+        "                                is dropped (tier), or round_complete only (complete)\n"
         "  --test-unfinished-ms MS       member: an Unfinished round is Abandoned after MS, not an hour\n"
         "  --test-sign-outcome funding|retry|failed|unfinished   what the signing stand-in reports\n"
         "  --test-sign-delay-ms MS       ... this long after the hand-off\n"
@@ -406,6 +408,11 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         }
         else if (!strcmp(a, "--test-lock-after-drop")) { o->test_lock_after_drop = 1; takes = 0; }
         else if (!strcmp(a, "--test-lock-after-command")) { ok = num(val, 1, 1000, &v); o->test_lock_after_command = (int)v; }
+        else if (!strcmp(a, "--test-withhold-result")) {
+            if (!strcmp(val, "tier")) o->test_withhold_result = 1;
+            else if (!strcmp(val, "complete")) o->test_withhold_result = 2;
+            else ok = 0;
+        }
         else if (!strcmp(a, "--test-sign-outcome")) {
             if (!strcmp(val, "funding")) o->test_sign_outcome = 1;
             else if (!strcmp(val, "retry")) o->test_sign_outcome = 2;

@@ -125,3 +125,11 @@ On the project's build server at first, with the screen viewed through a secure 
 ## What slices do not replace
 
 The simulator remains the main safety net. A slice on signet shows the path works once, slowly, with honest parties. Dropped messages, crashes at every save point and cheating are tested in the simulator, and the controlled-chain scenarios wait for a node of our own.
+
+## Independent verification, 2026-12-09
+
+An independent check of the full-scope feature list (`docs/reviews/verifyscope-2026-12-09.md`) has findings that bear on the slices:
+- **Slice 3's label for the payout at E** (gap G5): `spec/exit.md` puts the payouts at E in Slice 3, while the design-2 build needs them before Slice 2's balances above the cap. A label to correct in `exit.md`'s next pass.
+- **Leaving alone with a balance** (Slice 3; M2): the leaf kickoff's output has no payout, so a coinless member can be frozen in a fee spike if the host publishes the kickoff and stops (`spec/exit.md` open point 42).
+- **The watch interval** (M4): from the first balance, something holding the member's penalty file must run at least once per watch interval (121 blocks on signet), far stricter than the designer's "once in the lifetime of the factory"; the release must say so (`spec/exit.md` open point 43).
+- **The 1.0.0 build is a milestone** (item 12): advanceless, one member per leaf, with the end-date payout. Liquidity sales (H1, open point 45), one timed layer at most (open point 46) and rotation make the full design; the phone question (M8) is the owner's.

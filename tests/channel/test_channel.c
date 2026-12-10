@@ -155,7 +155,7 @@ static void scripts_by_rule(void)
           h.kind[2] == GZ_CH_OUT_ANCHOR);
     CHECK(gz_ch_bip86_script(ctx, st.member_K, spk) == GZ_CH_OK && h.tx.out[1].len == 34 &&
           memcmp(h.tx.out[1].script, spk, 34) == 0 && h.tx.out[1].value == 400000);
-    CHECK(h.tx.out[2].len == 4 && memcmp(h.tx.out[2].script, gz_ch_p2a, 4) == 0 && h.tx.out[2].value == 240);
+    CHECK(h.tx.out[2].len == 4 && memcmp(h.tx.out[2].script, gz_ch_p2a(), 4) == 0 && h.tx.out[2].value == 240);
     /* the member's commitment: its keyed anchor, the BIP 86 output of A_m */
     CHECK(m.tx.n_out == 3 && m.kind[2] == GZ_CH_OUT_ANCHOR);
     CHECK(gz_ch_bip86_script(ctx, st.member.anchor, spk) == GZ_CH_OK && memcmp(m.tx.out[2].script, spk, 34) == 0 &&
@@ -172,7 +172,7 @@ static void scripts_by_rule(void)
         gz_ch_tapbranch(ld, lr, root);
         spk[0] = 0x51;
         spk[1] = 0x20;
-        CHECK(gz_ch_taproot(ctx, gz_ch_nums_x, root, spk + 2, NULL) == GZ_CH_OK &&
+        CHECK(gz_ch_taproot(ctx, gz_ch_nums_x(), root, spk + 2, NULL) == GZ_CH_OK &&
               memcmp(m.tx.out[0].script, spk, 34) == 0);
     }
     /* refusals: outside the profile, too many payments, more than the channel */

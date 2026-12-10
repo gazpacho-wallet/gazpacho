@@ -6,7 +6,9 @@
  * 1. BY KIND, to an engine family: 16 to 63 lobby; 64 to 80 signing; 81
  *    (factory_funded) counted, nothing acted on; 32767 test (test builds
  *    only); 128 to 159 discovery, dropped and counted (never worth a
- *    disconnect); anything else dropped and counted.
+ *    disconnect); the channel's kinds of 1024 to 1052 to the channel part
+ *    (chanpart.c, which checks the channel's peer and scope itself);
+ *    anything else dropped and counted.
  * 2. BY SCOPE, to a slot, or for round kinds to the signing engine while it
  *    holds a round under the scope (P4.3), or while the scope's Open slot has
  *    answered a check (member) or sent a start (host). A scope with no slot
@@ -48,6 +50,7 @@ rt_family_t gz_route_family(uint16_t kind, int test_build)
     if (kind == GZ_MSG_KIND_FACTORY_FUNDED) return FAM_FUNDED;
     if (kind == GZ_MSG_KIND_TEST && test_build) return FAM_TEST;
     if (kind >= GZ_MSG_KIND_DISCOVERY_FIRST && kind <= GZ_MSG_KIND_DISCOVERY_LAST) return FAM_DISCOVERY;
+    if (kind >= GZ_MSG_KIND_CHANNEL_FIRST && kind <= GZ_MSG_KIND_CHANNEL_LAST && gz_chp_kind(kind)) return FAM_CHANNEL;
     return FAM_NONE;
 }
 
@@ -235,6 +238,7 @@ rt_t gz_route_message(const gz_node_t *c, int conn, const gz_link_t *link, uint1
     case FAM_FUNDED:    return mk(RT_DROP, -1, -1, DROP_FUNDED);
     case FAM_TEST:      return route_test(c, records);
     case FAM_DISCOVERY: return mk(RT_DROP, -1, -1, DROP_DISCOVERY);
+    case FAM_CHANNEL:   return mk(RT_CHANNEL, -1, -1, 0);   /* the channel part checks the link and scope */
     case FAM_NONE:      break;
     }
     return mk(RT_DROP, -1, -1, DROP_KIND);

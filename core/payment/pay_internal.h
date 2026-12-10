@@ -46,4 +46,12 @@ void pay_back_on_refused(gz_pay_t *p, uint32_t ch, const gz_pay_wire_t *w);
 void pay_back_late(gz_pay_t *p, gz_pay_out_t *out);
 void pay_back_step(gz_pay_t *p, gz_pay_out_t *out);
 
+/* SL2-C3b fix round (second review of #201) */
+void pay_fwd_lost(gz_pay_fwd_t *f);
+void pay_back_deadlines(gz_pay_t *p, gz_pay_out_t *out);
+/* PM-OP-5: the margin of the host's incoming delta, the larger of M and
+ * M_host until channel.md 7.3 is aligned (fail closed); the payer uses
+ * the same, so that it computes the h_in the host asks for */
+static inline uint32_t pay_m_in(const gz_pay_chan_t *c) { return c->M > c->M_host ? c->M : c->M_host; }
+
 #endif

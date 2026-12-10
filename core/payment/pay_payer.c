@@ -13,14 +13,46 @@ static gz_pay_outp_t *by_request(gz_pay_t *p, const uint8_t req[GZ_PAY_REQ_LEN])
     return NULL;
 }
 
+static int present(gz_pay_t *p, const gz_pay_outp_t *o, gz_che_htlc_t *info);
+
+/* The pending payment whose add on `ch` has channel id `id` (rule 12: and
+ * whose hash that add carries) */
 static gz_pay_outp_t *by_id(gz_pay_t *p, uint32_t ch, uint64_t id)
 {
+    gz_che_htlc_t info;
     uint32_t i;
     for (i = 0; i < GZ_PAY_MAX_OUTP; i++) {
         gz_pay_outp_t *o = &p->p.outp[i];
-        if (o->used && o->state == GZ_PAY_OUT_PENDING && o->ch == ch && o->id == id) return o;
+        if (!o->used || o->state != GZ_PAY_OUT_PENDING || o->ch != ch || o->id != id) continue;
+        if (GZ_PAY_RULE(GZ_PAY_RULE_FWD_ID) && (id == GZ_CHE_NONE || !present(p, o, &info))) continue;
+        return o;
     }
     return NULL;
+}
+
+/* The pending payment on `ch` paying hash `h` (rule 12: a fulfil is
+ * matched by its hash; the one holding the id preferred). */
+static gz_pay_outp_t *by_hash(gz_pay_t *p, uint32_t ch, uint64_t id, const uint8_t h[32])
+{
+    gz_pay_outp_t *best = NULL;
+    uint32_t i;
+    for (i = 0; i < GZ_PAY_MAX_OUTP; i++) {
+        gz_pay_outp_t *o = &p->p.outp[i];
+        if (!o->used || o->state != GZ_PAY_OUT_PENDING || o->ch != ch || o->has_preimage || o->id == GZ_CHE_NONE)
+            continue;
+        if (memcmp(o->hash, h, 32) != 0) continue;
+        if (!best || (o->id == id && best->id != id)) best = o;
+    }
+    return best;
+}
+
+/* Whether `o`'s add is in its channel's log: the add under o's id, for o's
+ * hash (ids are handed out again after a reconnection, rule 12) */
+static int present(gz_pay_t *p, const gz_pay_outp_t *o, gz_che_htlc_t *info)
+{
+    if (GZ_PAY_RULE(GZ_PAY_RULE_FWD_ID) && o->id == GZ_CHE_NONE) return 0;
+    if (!gz_che_htlc(p->cfg.ch[o->ch].e, GZ_CH_SIDE_MEMBER, o->id, info)) return 0;
+    return !GZ_PAY_RULE(GZ_PAY_RULE_FWD_ID) || memcmp(info->hash, o->hash, 32) == 0;
 }
 
 const gz_pay_outp_t *gz_pay_payment(const gz_pay_t *p, const uint8_t request_id[GZ_PAY_REQ_LEN])
@@ -138,7 +170,7 @@ gz_pay_err_t gz_pay_send(gz_pay_t *p, uint32_t ch, const uint8_t request_id[GZ_P
     fee = gz_pay_fee_msat(inv->amount_msat, inv->fee_base_msat, inv->fee_ppm);
     amt_in_msat = inv->amount_msat + fee;
     amt_in = amt_in_msat / 1000u + (amt_in_msat % 1000u ? 1u : 0u);   /* rounded up to the satoshi */
-    in_delta = gz_pay_in_delta(c->n, c->A, c->B, c->M_host);
+    in_delta = gz_pay_in_delta(c->n, c->A, c->B, pay_m_in(c));   /* as the host checks it (PM-OP-5) */
     if (inv->cltv_expiry_delta > in_delta) in_delta = inv->cltv_expiry_delta;
     if (GZ_PAY_RULE(GZ_PAY_RULE_ROUTING) && fee > routing_limit_msat) w = GZ_PAY_WHY_OVER_ROUTING_LIMIT;
     else if (inv->amount_msat < 1000u * c->payment_min_sat) w = GZ_PAY_WHY_BELOW_PAYMENT_MIN;
@@ -185,10 +217,11 @@ gz_pay_err_t gz_pay_send(gz_pay_t *p, uint32_t ch, const uint8_t request_id[GZ_P
 
 void pay_payer_on_fulfill(gz_pay_t *p, uint32_t ch, const gz_pay_wire_t *w)
 {
-    gz_pay_outp_t *o = by_id(p, ch, w->m.id);
+    gz_pay_outp_t *o;
     uint8_t h[32];
-    if (!o) return;
     gz_ch_sha256(w->m.preimage, 32, h);   /* the channel engine checked it too */
+    o = GZ_PAY_RULE(GZ_PAY_RULE_FWD_ID) ? by_hash(p, ch, w->m.id, h) : by_id(p, ch, w->m.id);
+    if (!o) return;
     if (memcmp(h, o->hash, 32) != 0) return;
     memcpy(o->preimage, w->m.preimage, 32);
     o->has_preimage = 1;
@@ -215,12 +248,20 @@ static uint8_t reason(uint16_t code)
 void pay_payer_step(gz_pay_t *p, gz_pay_out_t *out)
 {
     uint32_t i;
+    gz_che_htlc_t info;
+    /* rule 12: every payment a reconnection forgot gives its id up first,
+     * so that none takes a re-added one's id for its own */
+    for (i = 0; GZ_PAY_RULE(GZ_PAY_RULE_FWD_ID) && i < GZ_PAY_MAX_OUTP; i++) {
+        gz_pay_outp_t *o = &p->p.outp[i];
+        if (o->used && o->state == GZ_PAY_OUT_PENDING && o->ch < p->cfg.n_ch && !o->committed && !present(p, o, &info))
+            o->id = GZ_CHE_NONE;
+    }
     for (i = 0; i < GZ_PAY_MAX_OUTP; i++) {
         gz_pay_outp_t *o = &p->p.outp[i];
-        gz_che_htlc_t info;
-        gz_che_err_t ce;
+        gz_che_err_t ce = GZ_CHE_OK;
+        uint8_t w;
         if (!o->used || o->state != GZ_PAY_OUT_PENDING || o->ch >= p->cfg.n_ch) continue;
-        if (gz_che_htlc(p->cfg.ch[o->ch].e, GZ_CH_SIDE_MEMBER, o->id, &info)) {
+        if (present(p, o, &info)) {
             if (info.other_signed) o->committed = 1;
             continue;
         }
@@ -240,11 +281,21 @@ void pay_payer_step(gz_pay_t *p, gz_pay_out_t *out)
          * Re-added once with a fresh onion if the checks still pass
          * (payment.md 9), else failed */
         if (!pay_ch_live(p, o->ch)) continue;
-        if (too_close(p, &p->cfg.ch[o->ch], o->h_out) || (uint64_t)o->h_in > (uint64_t)p->tip + GZ_PAY_CLTV_MAX ||
-            !build_onion(p, o, o->onion) || !add(p, o, out, &ce)) {
+        w = GZ_PAY_WHY_NONE;
+        if (too_close(p, &p->cfg.ch[o->ch], o->h_out) || (uint64_t)o->h_in > (uint64_t)p->tip + GZ_PAY_CLTV_MAX)
+            w = GZ_PAY_WHY_TOO_CLOSE_TO_END;
+        else if (GZ_PAY_RULE(GZ_PAY_RULE_FWD_ID) && o->readded)
+            w = GZ_PAY_WHY_FAILED;   /* forgotten twice: re-added once only */
+        else if (!build_onion(p, o, o->onion))
+            w = GZ_PAY_WHY_FAILED;
+        else if (!add(p, o, out, &ce))
+            w = ce == GZ_CHE_E_STATE ? GZ_PAY_WHY_HOST_OFFLINE : GZ_PAY_WHY_NOT_ENOUGH_BALANCE;
+        if (w) {
             o->state = GZ_PAY_OUT_FAILED;
-            o->why = GZ_PAY_WHY_TOO_CLOSE_TO_END;
+            o->why = w;
             pay_save(p, out, o->ch, GZ_PAY_REC_PAYMENT);
+        } else if (o->id != GZ_CHE_NONE) {
+            o->readded = 1;
         }
     }
 }

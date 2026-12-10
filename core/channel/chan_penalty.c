@@ -59,10 +59,9 @@ static gz_ch_err_t one(gz_ch_penalty_t *p, const uint8_t prev_txid[32], uint32_t
 }
 
 gz_ch_err_t gz_ch_penalties(const secp256k1_context *ctx, const gz_ch_state_t *st, const uint8_t *payout,
-                            size_t payout_len, gz_ch_penalty_t *out, uint32_t cap, uint32_t *n)
+                            size_t payout_len, gz_ch_penalty_t *out, uint32_t cap, uint32_t *n,
+                            gz_ch_penalty_scratch_t *sc)
 {
-    static gz_ch_commit_t c;
-    static gz_ch_htlc_tx_t h[GZ_CH_MAX_HTLC];
     gz_ch_script_t delay;
     uint8_t delay_hash[32];
     uint64_t rate;
@@ -70,38 +69,39 @@ gz_ch_err_t gz_ch_penalties(const secp256k1_context *ctx, const gz_ch_state_t *s
     gz_ch_err_t e = GZ_CH_E_ARG;
     if (n) *n = 0;
     if (out && cap) memset(out, 0, sizeof *out * cap);
-    if (!ctx || !st || !payout || !out || !n || payout_len < 4 || payout_len > GZ_CH_MAX_SCRIPT) return GZ_CH_E_ARG;
+    if (!ctx || !st || !payout || !out || !n || !sc || payout_len < 4 || payout_len > GZ_CH_MAX_SCRIPT) return GZ_CH_E_ARG;
     /* 10.3a: one rung at penalty_rate, never below htlc_protect_rate (the
      * commitment builder refuses a profile outside it). Rule 22 off: the
      * rung at r_min, 0.1 sat/vB */
     rate = GZ_CH_RULE(GZ_CH_RULE_PENALTY_RATE) ? st->penalty_rate : 100;
-    e = gz_ch_build_commitment(ctx, st, GZ_CH_SIDE_HOST, &c);
+    e = gz_ch_build_commitment(ctx, st, GZ_CH_SIDE_HOST, &sc->c);
     if (e != GZ_CH_OK) goto fail;
-    e = gz_ch_build_htlc_txs(ctx, st, &c, h, GZ_CH_MAX_HTLC, &nh);
+    e = gz_ch_build_htlc_txs(ctx, st, &sc->c, sc->h, GZ_CH_MAX_HTLC, &nh);
     if (e != GZ_CH_OK) goto fail;
     e = GZ_CH_E_ARG;
     if (cap < 1 + 2 * nh) goto fail;
     /* target 0: to_local by its revoke leaf */
-    for (i = 0; i < c.tx.n_out; i++) {
+    for (i = 0; i < sc->c.tx.n_out; i++) {
         gz_ch_penalty_t *p;
         uint8_t q[32];
         int parity;
-        if (c.kind[i] != GZ_CH_OUT_TO_LOCAL) continue;
+        if (sc->c.kind[i] != GZ_CH_OUT_TO_LOCAL) continue;
         p = &out[k];
         p->target = 0;
-        if (!gz_ch_script_delay(c.delayed, c.delay, &delay) || !gz_ch_script_revoke(c.delayed, c.revocation, &p->leaf))
+        if (!gz_ch_script_delay(sc->c.delayed, sc->c.delay, &delay) ||
+            !gz_ch_script_revoke(sc->c.delayed, sc->c.revocation, &p->leaf))
             goto fail;
         gz_ch_tapleaf(delay.b, delay.len, delay_hash);
         gz_ch_tapleaf(p->leaf.b, p->leaf.len, p->leaf_hash);
         gz_ch_tapbranch(delay_hash, p->leaf_hash, p->root);
-        e = gz_ch_taproot(ctx, gz_ch_nums_x, p->root, q, &parity);
+        e = gz_ch_taproot(ctx, gz_ch_nums_x(), p->root, q, &parity);
         if (e != GZ_CH_OK) goto fail;
         e = GZ_CH_E_INTERNAL;
-        if (memcmp(q, c.tx.out[i].script + 2, 32) != 0) goto fail;
+        if (memcmp(q, sc->c.tx.out[i].script + 2, 32) != 0) goto fail;
         p->control[0] = (uint8_t)(0xc0 | parity);
-        memcpy(p->control + 1, gz_ch_nums_x, 32);
+        memcpy(p->control + 1, gz_ch_nums_x(), 32);
         memcpy(p->control + 33, delay_hash, 32);
-        e = one(p, c.txid, i, &c.tx.out[i], payout, payout_len, rate, 1);
+        e = one(p, sc->c.txid, i, &sc->c.tx.out[i], payout, payout_len, rate, 1);
         if (e != GZ_CH_OK) goto fail;
         k++;
     }
@@ -110,33 +110,33 @@ gz_ch_err_t gz_ch_penalties(const secp256k1_context *ctx, const gz_ch_state_t *s
     /* target 1: each payment output, key path under the revocation key
      * tweaked by its two-leaf tree; target 2: output 0 of its HTLC
      * transaction (txid fixed, CH-OP-2 option C), tweaked by the delay leaf */
-    if (!gz_ch_script_delay(c.delayed, c.delay, &delay)) goto fail;
+    if (!gz_ch_script_delay(sc->c.delayed, sc->c.delay, &delay)) goto fail;
     gz_ch_tapleaf(delay.b, delay.len, delay_hash);
     for (i = 0; i < nh; i++) {
         gz_ch_penalty_t *p1 = &out[k], *p2 = &out[k + 1];
         p1->target = 1;
-        p1->htlc = h[i].htlc;
+        p1->htlc = sc->h[i].htlc;
         p1->has_root = 1;
-        gz_ch_tapbranch(h[i].leaf_hash, h[i].control + 33, p1->root);   /* sorted, as BIP 341 */
-        e = one(p1, c.txid, h[i].vout, &h[i].spent, payout, payout_len, rate, 0);
+        gz_ch_tapbranch(sc->h[i].leaf_hash, sc->h[i].control + 33, p1->root);   /* sorted, as BIP 341 */
+        e = one(p1, sc->c.txid, sc->h[i].vout, &sc->h[i].spent, payout, payout_len, rate, 0);
         if (e != GZ_CH_OK) goto fail;
         p2->target = 2;
-        p2->htlc = h[i].htlc;
+        p2->htlc = sc->h[i].htlc;
         p2->has_root = 1;
         memcpy(p2->root, delay_hash, 32);
-        e = one(p2, h[i].txid, 0, &h[i].tx.out[0], payout, payout_len, rate, 0);
+        e = one(p2, sc->h[i].txid, 0, &sc->h[i].tx.out[0], payout, payout_len, rate, 0);
         if (e != GZ_CH_OK) goto fail;
         k += 2;
     }
-    memcpy(out[0].revocation, c.revocation, 33);
-    for (i = 1; i < k; i++) memcpy(out[i].revocation, c.revocation, 33);
+    memcpy(out[0].revocation, sc->c.revocation, 33);
+    for (i = 1; i < k; i++) memcpy(out[i].revocation, sc->c.revocation, 33);
     *n = k;
-    memset(&c, 0, sizeof c);
-    memset(h, 0, sizeof h);
+    memset(&sc->c, 0, sizeof sc->c);
+    memset(sc->h, 0, sizeof sc->h);
     return GZ_CH_OK;
 fail:
-    memset(&c, 0, sizeof c);
-    memset(h, 0, sizeof h);
+    memset(&sc->c, 0, sizeof sc->c);
+    memset(sc->h, 0, sizeof sc->h);
     memset(out, 0, sizeof *out * cap);
     return e == GZ_CH_OK ? GZ_CH_E_INTERNAL : e;
 }

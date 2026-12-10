@@ -177,6 +177,7 @@ typedef struct {                     /* 0x00060004 payment_out (P2) */
     uint8_t used, state;
     uint8_t committed;               /* the add is in a commitment this side signed (S1) */
     uint8_t has_preimage;
+    uint8_t readded;                 /* re-added once after a reconnection forgot it (payment.md 9) */
     uint32_t ch;
     uint8_t request_id[GZ_PAY_REQ_LEN];
     uint8_t hash[32], preimage[32];
@@ -255,7 +256,13 @@ _Static_assert(GZ_PAY_MAX_CH <= 7u, "h22_stale has 7 channel bits");
 #define GZ_PAY_REC_PREIMAGE   0x1000u   /* P4 */
 #define GZ_PAY_REC_RESOLVED   0x2000u   /* P7 */
 
-enum { GZ_PAY_ACT_SAVE = 1, GZ_PAY_ACT_SEND, GZ_PAY_ACT_RETURN };
+/* GZ_PAY_ACT_FORCE (the host, PM-13, PM-D10): channel `ch` has reached the
+ * host's go-on-chain deadline for a payment it must resolve on chain. The
+ * caller starts the host's forced exit of that member at once (exit
+ * engine; on-chain claims are SL2-D3b). Signalled at every step while the
+ * condition holds (a restart loses nothing): the caller treats a repeat for
+ * a channel it is already forcing as done. */
+enum { GZ_PAY_ACT_SAVE = 1, GZ_PAY_ACT_SEND, GZ_PAY_ACT_RETURN, GZ_PAY_ACT_FORCE };
 
 /* A channel message with what the channel engine's structure does not
  * carry: the onion (update_add_htlc) and the failure (update_fail_htlc; the

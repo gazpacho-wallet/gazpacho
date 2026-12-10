@@ -90,6 +90,7 @@ struct gz_signer {
     gz_ch_htlc_tx_t ch_htlc[GZ_CH_MAX_HTLC];
     uint64_t ch_counter;                 /* session_id32's in-memory counter (signing-round.md 8) */
     gz_ch_penalty_t ch_pen[GZ_CH_MAX_PENALTY];   /* gz_sg_ch_penalties' builds, zero between calls */
+    gz_ch_penalty_scratch_t ch_pen_sc;   /* gz_ch_penalties' work space, zero between calls */
 };
 
 /* signer.c's helpers, for sweep.c */

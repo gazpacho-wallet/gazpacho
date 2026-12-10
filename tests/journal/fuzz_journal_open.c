@@ -48,7 +48,8 @@ static int known(uint32_t t)
     static const uint32_t k[] = {0x00040002, 0x00040004, 0x00040006, 0x0004000a, 0x00010002, 0x00010004,
         0x00010006, 0x00010008, 0x0001000a, 0x0001000c, 0x0001000e, 0x00010010, 0x00010012, 0x00010014,
         0x00010016, 0x00020002, 0x00020004, 0x00020006, 0x00020008, 0x0002000a, 0x0002000c, 0x0002000e,
-        0x00030002, 0x00030004, 0x00030006};
+        0x00030002, 0x00030004, 0x00030006,
+        0x00070002, 0x00070004, 0x00070006, 0x0007000c, 0x00070010, 0x00070012, 0x00070014, 0x00070016, 0x00070024, 0x00080002};
     if ((t >> 16) == 0x7e57) return 1;
     for (size_t i = 0; i < sizeof k / sizeof *k; i++) if (k[i] == t) return 1;
     return 0;
@@ -136,7 +137,7 @@ static size_t build(const uint8_t *in, size_t n)
             p32(pl, nr);
             for (uint32_t r = 0; r < nr; r++) {
                 uint8_t tb = i < n ? in[i++] : 0;
-                uint32_t t = tb == 0xff ? 0x00050002u : tb == 0xfe ? 0x00050003u : 0x7e570001u;
+                uint32_t t = tb == 0xff ? 0x00050016u : tb == 0xfe ? 0x00050003u : 0x7e570001u;   /* unknown even, unknown odd */
                 uint32_t rl = tb % 40;
                 if (tb >= 0xf0 && tb < 0xfe) rl = 45 + tb % 4; /* a peer's forged sync mark (H1) */
                 p32(pl + q, t); p32(pl + q + 4, rl); q += 8;

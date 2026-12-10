@@ -54,3 +54,5 @@ foreach(node 0 1 2)
 endforeach()
 # SL2-C4b: payments through the BOLT 4 onion (core/onion), end to end
 gz_pay_test(test_payment_onion test_payment_onion.c)
+gz_pay_test(test_payment_reuse test_payment_reuse.c 12)
+gz_pay_test(test_payment_deadline test_payment_deadline.c 13)
