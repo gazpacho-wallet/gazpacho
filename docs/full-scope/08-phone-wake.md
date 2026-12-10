@@ -2,7 +2,7 @@
 
 Design proposal, draft 1, 2026-12-10. Not in force. For review before any spec or code.
 
-**Status in one paragraph.** Gazpacho today is a desktop program with a local web interface. It tells its person things through countdowns in the app and, by owner decision Q11 (2026-12-08), desktop notifications "from the program itself ... nothing leaves the computer". There is no phone app and no way for a host to wake anything. The designer's whole UX assumes phones that the host wakes through Apple's or Google's push service, registered with the host as LSPS5 webhooks. This file designs that for the later phone port: a wake token registered with the host, a push relay that sees nothing but a token, a push that carries no secret and no reason, and a phone that reconnects to the host to learn why it was woken. Safety never depends on a wake (owner refinement, register row 241): penalties are the tower's job and the end-date payout pays a member who never wakes. What a missed wake costs is time and missed chances, counted below, never the balance. Lane: **FAST** for the push path itself (no keys, no money); the phone's unattended signing when woken is **SAFE**.
+**Status in one paragraph.** Gazpacho today is a desktop program with a local web interface. It tells its person things through countdowns in the app and, by owner decision Q11 (2026-12-08), desktop notifications "from the program itself ... nothing leaves the computer". There is no phone app and no way for a host to wake anything. The designer's whole UX assumes phones that the host wakes through Apple's or Google's push service, registered with the host as LSPS5 webhooks. This file designs that for the later phone port: a wake token registered with the host, a push relay that sees nothing but a token, a push that carries no secret and no reason, and a phone that reconnects to the host to learn why it was woken. Safety never depends on a wake (owner refinement, register row 241): penalties are the tower's job and the end-date payout pays a member who never wakes. What a missed wake costs is time and missed chances, counted below, never the balance. **The platform question is an owner decision** (raised by the independent check of 2026-12-10, its M8): the designer's target is the phone ("The mobile app is ***the*** target use-case", 1143/3), while Gazpacho is desktop-first (Linux first, register row 243). Whether a phone client, or a phone companion to the desktop program, is in the real 1.0 decides more than this file: without woken phones, rotation needs windows as long as a day (feature 4), and most liquidity sales that need an offline leaf partner fall back to on-chain channels (1143/7). Lane: **FAST** for the push path itself (no keys, no money); the phone's unattended signing when woken is **SAFE**.
 
 Marks: [V] verified first-hand, with the source; [U] unverified; [I] our inference; [P] proposed here.
 
@@ -15,6 +15,8 @@ The design: the host knows how to wake each phone, the phone wakes, connects, do
 **Who gains.** The member gets payments received while the phone is locked, renewals that happen by themselves, and a share of the host's liquidity business. The host fills factories with phone users, who are most users. Neighbours in a leaf gain, because a woken co-signer lets their liquidity purchase stay off chain.
 
 ## 2. The designer's version
+
+**Phones are the target.** "The mobile app is ***the*** target use-case" (Delving 1143/3) [V: as read by the independent check]. The 1242/2 notes are the designer's own post, "very rough" by his own word, and are treated here as his design, not as secondary material (correcting `docs/LIFECYCLE.md`, which calls them secondary).
 
 **Phones can be woken.** "It turns out that software running on mobile phones can be made to come online via Android or iOS application notification mechanisms, thus in practice the onlineness of mobile clients can be reasonably high. Nevertheless, mobile phones may occassionally drop off network at times" (Delving 1242/1, section Introduction; spelling as in the source) [V].
 
@@ -38,7 +40,7 @@ The design: the host knows how to wake each phone, the phone wakes, connects, do
 
 ## 3. Where Gazpacho stands today
 
-- **A desktop program.** Gazpacho runs on a computer with a local web interface (`docs/DESIGN.md` 13; `docs/OPEN-QUESTIONS.md` Q3: "Linux only, or Windows and macOS too, and when phones") [V]. No phone build exists.
+- **A desktop program, against the designer's phone target.** This is the platform mismatch the independent check of 2026-12-10 recorded as M8, for the owner. Gazpacho runs on a computer with a local web interface (`docs/DESIGN.md` 13; `docs/OPEN-QUESTIONS.md` Q3: "Linux only, or Windows and macOS too, and when phones") [V]. No phone build exists.
 - **`docs/AWAY.md`** (2026-11-11): "Phone push notifications, alarms | A mobile app | Later, with the mobile app" [V]. "Signing a rotation into a new factory needs the member's key. A watcher without keys cannot do it" [V]. To investigate: "Phone operating-system limits on background work, for the mobile app" [V].
 - **Owner decision Q11** (2026-12-08, register row 236): "desktop notifications from the program itself, asked once with the reason; browser notifications as the fallback; nothing leaves the computer" [V: owner decisions record, 2026-12-08].
 - **Refinements** (2026-12-08, rows 238 to 245) [V]: "Safety never depends on a notification: watcher/tower handle money deadlines; notifications are extra" (row 241); "Notifications say only 'Gazpacho needs you' by default; amounts and details only inside the app" (row 242); "Linux first; macOS/Windows packaging later; headless hosts may get another channel later" (row 243); members are notified before a host forces them out (row 240).
@@ -187,6 +189,7 @@ Conservation holds trivially: no transaction, so Σ(changes) = 0 for every wake.
 
 ## 10. Options and recommendation
 
+- `[UNCLEAR] Is a phone client or companion in the real 1.0 — designer: "The mobile app is the target use-case" (1143/3), phones woken through LSPS5 (1242/2); Gazpacho: desktop-first (row 243); independent check M8: an owner decision — options: (a) a phone client in the real 1.0; (b) a phone companion that holds the member's keys for windows and co-signing, paired with the desktop program (OPEN-QUESTIONS Q7); (c) desktop only, with day-long rotation windows and on-chain fallback for sales — recommendation: (b) as the smallest step that meets the designer's liveness model, if the owner wants the real 1.0 to be the designer's product; (c) is safe but leaves rotation and K > 1 sales weaker — revisit when the owner decides; this file's effort assumes (a) or (b).`
 - `[DEVIATION] Phone push versus Q11's "nothing leaves the computer" — owner Q11 (row 236) for desktops; designer: phones woken by the host through LSPS5 (1242/2) — options: (a) no push on phones, the app only when opened; (b) push, opt-in per host, off by default; (c) push on by default — choice: (b), at the phone release, with the owner asked first; it is the owner's rule that a phone push breaks — revisit when the phone port is scheduled.`
 - `[OPTIONS] Desktop wakes — designer silent (his notes target phones) — options: (a) none: a running desktop is already connected; (b) a wake service for sleeping computers — choice: (a); desktop keeps Q11 as decided — revisit never unless headless hosts ask (row 243).`
 - `[OPTIONS] Push carrier — designer: Apple and Google services; LSPS5 is carrier-neutral — options: (a) APNs and FCM through a Gazpacho-run relay; (b) UnifiedPush or ntfy, user's choice of distributor; (c) both — choice: (c): iOS needs APNs; Android users can avoid Google — revisit if a single relay operator becomes a censor.`
@@ -222,7 +225,7 @@ Signet milestone: a phone build receives a signet payment while locked and woken
 - `04-rotation-laddering.md`: windows, renewal, left-behind payouts.
 - `09-host-notices.md`: notices delivered by wake; forcing notices (row 240).
 - `spec/watchtower.md` (the tower, so safety needs no wake); `spec/exit.md` 4.4, 4.6; `spec/signing-round.md` S2.
-- Owner: Q11 and rows 236, 241 to 243 (desktop rule); a decision for phones (section 10).
+- Owner: Q11 and rows 236, 241 to 243 (desktop rule); **the platform decision** (section 10, first line): phone client, phone companion, or desktop only. If desktop only, this file is not built for the real 1.0 and features 2 and 4 take their desktop fallbacks.
 
 ## 13. Effort estimate
 
@@ -237,4 +240,4 @@ Lanes: **FAST** for registration, relay and push; **SAFE** for a phone's unatten
 | Locked-signing rules on the phone (SAFE) and their review | 4 |
 | Tests T-WK1 to T-WK8, regtest with an emulated phone | 4 |
 | Signet proof on a real phone | 2 |
-| **Total** | **about 27**, not counting the phone port, which is its own project |
+| **Total** | **about 27**, not counting the phone port or companion, which is its own project; 0 if the owner chooses desktop only |

@@ -2,7 +2,7 @@
 
 Design proposal, draft 1, 2026-12-10. Not in force. For review before any spec or code.
 
-**Status in one paragraph.** Finding a host is specified in depth and barely built. `spec/discovery.md` on `main` is draft 4.1 (2026-11-12), after three reviews; `docs/DESIGN.md` 11 still calls it "draft 2". It defines two designs. **Design C** (the demo wallet): a feature bit, direct queries to a host, signed listings and withdrawals, and Nostr with coin anchors. **Design D** (before mainnet): lobby beacons relayed among factory-capable nodes, opt-in store nodes, light clients. What is built today is only a query to a host whose address the member already knows: a scope-zero `hello` answered by `terms_offer` (`core/node/discovery.c`). The feature bit, the native discovery kinds, listings, withdrawals, Nostr, beacons and store nodes are not built. Which release the demo wallet is remains open (`docs/OPEN-QUESTIONS.md` Q2). Discovery moves no money: the worst it can do is waste a query or hide a lobby. Lane: **FAST** for the code (no keys, no signing, no transactions); the spec's numbers and Nostr kinds need the owner.
+**Status in one paragraph.** Finding a host is specified in depth and barely built. `spec/discovery.md` on `main` is draft 4.1 (2026-11-12), after three reviews; `docs/DESIGN.md` 11 still calls it "draft 2". It defines two designs. **Design C** (the demo wallet): a feature bit, direct queries to a host, signed listings and withdrawals, and Nostr with coin anchors. **Design D** (before mainnet): lobby beacons relayed among factory-capable nodes, opt-in store nodes, light clients. What is built today is only a query to a host whose address the member already knows: a scope-zero `hello` answered by `terms_offer` (`core/node/discovery.c`). The feature bit, the native discovery kinds, listings, withdrawals, Nostr, beacons and store nodes are not built. Which release the demo wallet is remains open (`docs/OPEN-QUESTIONS.md` Q2). Discovery moves no money: the worst it can do is waste a query or hide a lobby. **Scope for the real 1.0** (after the independent check of 2026-12-10): the designer needs only "an interface to select one among multiple LSPs" (1242/2), so the real 1.0 ships **design C only: direct queries and Nostr** (with coin anchors). Design D's beacon overlay, store nodes and light clients are **deferred** until there are enough hosts to need them; their spec stays as written, unbuilt. Lane: **FAST** for the code (no keys, no signing, no transactions); the spec's numbers and Nostr kinds need the owner.
 
 Marks: [V] verified first-hand, with the source; [U] unverified; [I] our inference; [P] proposed here.
 
@@ -16,7 +16,7 @@ Discovery answers: which hosts exist, which lobbies they have open, and on what 
 
 ## 2. The designer's version
 
-The designer does not specify discovery. His posts assume a host with clients already. In the UX notes the host "simply schedules the new client to join the next SuperScalar mechanism" (Delving 1242/2, section Standard Account Open) [V]. How a person picks that host, or compares two, is not discussed. How account opening "are communicated between the app and the LSP are left as an exercise to the reader" (same section) [V].
+The designer does not specify discovery. What he asks of the wallet is "an interface to select one among multiple LSPs" (Delving 1242/2) [V: as read by the independent check, 1242/2 lines 393-394]. His posts assume a host with clients already. In the UX notes the host "simply schedules the new client to join the next SuperScalar mechanism" (Delving 1242/2, section Standard Account Open) [V]. How a person picks that host, or compares two, is not discussed. How account opening "are communicated between the app and the LSP are left as an exercise to the reader" (same section) [V].
 
 He does address spam at onboarding: "The LSP may require a minimum initial deposit, without deducting any amount from it, to prevent trivial DoS attacks where a botnet just spams the LSP." (Delving 1242/2, section Standard Account Open) [V]. That is spam against the host at joining, not spam in discovery.
 
@@ -146,7 +146,7 @@ The spec's own summary: "Discovery can waste a query or hide a lobby; it cannot 
 | Host | To answer direct queries (design C) for as long as it wants to be found; to send beacons and withdrawals (design D); to publish on Nostr when a lobby opens, every 24 h while live, and when it ends |
 | Member | Only while browsing. Polling is limited to the lobby browser being open (14.1) |
 | Nostr relays | Independent of Lightning; at least 3 in the built-in list |
-| Store nodes (design D) | Always, by choice; at least 2 operators for a light client |
+| Store nodes (design D, deferred) | Not in the real 1.0. Later: always, by choice; at least 2 operators for a light client |
 | Chain server | To check anchors and tips |
 | Tower, watcher | Not involved |
 
@@ -183,6 +183,7 @@ The spec's own summary: "Discovery can waste a query or hide a lobby; it cannot 
 |---|---|
 | `docs/DESIGN.md` 11 | "draft 2" → draft 4.1; say what is built (a direct query by scope-zero `hello`) |
 | `spec/discovery.md` 14.1 | Name the demo wallet's release once the owner answers Q2 |
+| `spec/discovery.md` 18 | Design D moves from "before mainnet" to "when enough hosts need it"; the real 1.0 is design C; Nostr reading on by default with one switch |
 | `spec/discovery.md` 14.1 | Add the scope-zero `hello` path already built as a design C fallback, or retire it once kinds 129 to 135 are built [P] |
 | `spec/discovery.md` 22 open point 17 | Choose the Tor answer before mainnet (proof of work for askers with no resource, or a larger budget) |
 | `spec/discovery.md` 22 open points 3, 4, 8 | Record the owner's A11 answers: price and withdrawal finality accepted; kinds 153 and 155 not |
@@ -197,10 +198,11 @@ The spec's own summary: "Discovery can waste a query or hide a lobby; it cannot 
 - `[UNCLEAR] Which release the demo wallet is — discovery.md 18: the demo wallet ships design C first; Slice 1 has no listings (OPEN-QUESTIONS Q2) — options: (a) the first signet release after the wider-network slice; (b) Slice 2's signet build; (c) only the full 1.0 — choice: (a): design C is small and reviewed, and finding hosts matters once payments leave the factory — revisit when the owner names release milestones (11-release.md).`
 - `[UNCLEAR] DESIGN.md calls the spec "draft 2"; main has draft 4.1 — options: fix the line; leave — choice: fix in the docs pass that lands this folder — revisit never.`
 - `[OPTIONS] The direct query already built (scope-zero hello) versus the spec's native kinds 129 to 135 — discovery.md 14.1: native kinds only — options: (a) keep hello as the demo's path and add the kinds later; (b) build the kinds now — choice: (b) before any public demo, keeping hello for invitations; both are safe for money, since terms are checked in full at join either way [I] — revisit if the kinds add no information beyond terms_offer.`
-- `[OPTIONS] Nostr in the demo wallet — owner ledger: Nostr optional annex; discovery.md 17.3: retire when N1 to N7 hold — options: (a) ship Nostr with coin anchors (spec); (b) direct queries and invitations only — choice: (a), off by default with a clear switch, since it is the only way a fresh install with no channel finds a stranger's lobby — revisit when design D's store nodes exist.`
+- `[OPTIONS] Scope of discovery in the real 1.0 — designer: "an interface to select one among multiple LSPs" (1242/2); discovery.md 18: design D before the main network; independent check of 2026-12-10: direct + Nostr, defer the overlay — options: (a) design C and D; (b) design C (direct queries and Nostr); (c) direct queries and invitations only — choice: (b). It meets the designer's need, the overlay is a large attack surface with its own flood work, and a few hosts do not need it; this departs from discovery.md 18's "design D before mainnet", which is amended — revisit when the number of live hosts makes direct queries and Nostr too slow or too easy to censor (for example more than about 100 listed hosts).`
+- `[OPTIONS] Nostr on or off by default — owner ledger: Nostr optional annex; draft 1 of this file: off by default — options: (a) reading on by default while the lobby browser is open, publishing the host's choice; (b) off by default for both — choice: (a). With the overlay deferred, Nostr is the only way a fresh install with no channel finds a stranger's lobby; off by default would leave the browser empty for most people. The privacy cost (a relay learns the reader's address) is stated once in the browser, Tor is used when available, and one switch turns it off — revisit if design D is built (then Nostr may go back to optional).`
 - `[CRITICAL] Tor budget before mainnet — discovery.md open point 17: many attacker Tor connections starve honest newcomers — options: (a) a small proof of work for askers with no resource; (b) a larger Tor total for hosts that can afford it; (c) accept — choice: (a), fail closed toward availability, decided before mainnet; acceptable on signet — revisit with signet measurements.`
-- `[OPTIONS] Beacon price — discovery.md open point 3: unit / 4 of half-capacity, 144 blocks old; rentable — options: as written; count only the host's own funding; 1,008 blocks — choice: as written on signet, measure, decide before mainnet (owner, A11) — revisit if signet shows rented-capacity spam.`
-- `[OPTIONS] Must the built-in store-node list hold two operators — discovery.md open point 13 — options: yes; recommend only — choice: yes, fail closed against one operator censoring a light client — revisit if fewer than two operators exist at launch (then say so in the interface).`
+- `[OPTIONS] Beacon price (design D, deferred) — discovery.md open point 3: unit / 4 of half-capacity, 144 blocks old; rentable — options: as written; count only the host's own funding; 1,008 blocks — choice: decided when design D is built, measured on signet first — revisit then.`
+- `[OPTIONS] Must the built-in store-node list hold two operators (design D, deferred) — discovery.md open point 13 — options: yes; recommend only — choice: yes when design D is built; for the real 1.0 the same rule applies to Nostr: at least 3 relays from at least 2 operators in the built-in list — revisit if fewer operators exist at launch (then say so in the interface).`
 - `[OPTIONS] Host claims shown in the browser (counts, receipts, track record) — designer silent; owner decision 16c gives signed receipts and counts — options: show as claims; hide — choice: show, labelled "the host says", never used in the fit — revisit if a verifiable track record (funded factories on chain) is added.`
 
 ## 11. Tests and signet proofs
@@ -240,7 +242,7 @@ Lane: **FAST** for code (no keys, signing or transactions; terms are checked by 
 | Nostr annex (publish, subscribe, `#d` check) | 3 |
 | Lobby browser over several hosts (interface and local API) | 3 |
 | Tests for design C (the [C] tests, T-DC1 to T-DC6), regtest | 3 |
-| **Design C subtotal** | **about 17.5** |
-| Design D: beacons, overlay links, store nodes, pool, host list, light clients, peering | 15 |
+| **Design C subtotal: the real 1.0** | **about 17.5** |
+| Deferred, not in the real 1.0. Design D: beacons, overlay links, store nodes, pool, host list, light clients, peering | 15 |
 | Design D tests and a signet overlay of several nodes | 6 |
-| **Total with design D** | **about 38.5** |
+| **Total if design D is built later** | **about 38.5** |

@@ -2,7 +2,7 @@
 
 Design proposal, draft 1, 2026-12-10. Not in force. For review before any spec or code.
 
-**Status in one paragraph.** Gazpacho's tree is a timeout-sig-tree: every interior transaction is pre-signed by everyone under it, n-of-n, in one signing round. A covenant (CTV, BIP 119; or ANYPREVOUT, BIP 118; or variants built on CHECKSIGFROMSTACK or OP_CAT) would let the same transactions be fixed by script instead of by signatures. None is active on Bitcoin, and the designer expects none to be. This file does not plan a covenant build. It finds the places in our code and specs where "the tree is pre-signed" is assumed, and proposes one boundary, a **tree backend**, so that a covenant tree could later be a new module and not a rewrite of the wallet. **No transaction changes today.** The covenant version's transactions, who signs them (nobody, for CTV templates), and the byte and fee difference per exit are described for planning only. Lane: **SAFE** for the refactor (signing, transaction building, the safety rule's checks); this document itself is docs-only.
+**Status in one paragraph.** Gazpacho's tree is a timeout-sig-tree: every interior transaction is pre-signed by everyone under it, n-of-n, in one signing round. A covenant (CTV, BIP 119; or ANYPREVOUT, BIP 118; or variants built on CHECKSIGFROMSTACK or OP_CAT) would let the same transactions be fixed by script instead of by signatures. None is active on Bitcoin, and the designer expects none to be. **Deferred: not in the real 1.0** (after the independent check of 2026-12-10, which found the design target explicitly covenant-free: "covenants will not achieve consensus in practice", 1143/1). This file is kept as a reference for later work. It finds the places in our code and specs where "the tree is pre-signed" is assumed, and describes one boundary, a **tree backend**, that a later version could introduce so that a covenant tree becomes a new module and not a rewrite of the wallet. For the real 1.0 the only seam kept is the one that exists anyway: all transaction building goes through one builder per kind of transaction (the tree builder, the close builder), and no new code bypasses them. **No transaction changes today.** The covenant version's transactions, who signs them (nobody, for CTV templates), and the byte and fee difference per exit are described for planning only. Lane: **SAFE** for the refactor (signing, transaction building, the safety rule's checks); this document itself is docs-only.
 
 Marks: [V] verified first-hand, with the source; [U] unverified; [I] our inference; [P] proposed here.
 
@@ -15,7 +15,7 @@ Today a factory exists only after every member and the host complete one signing
 - the round's size limits (`05-member-cap.md`) mostly vanish;
 - the "two trees on one outpoint" danger the safety rule guards against (C7, H11) cannot arise, since the output commits to exactly one tree.
 
-**Who gains.** Members who are often offline (phones). Hosts running large factories and ladders. **Why plan now.** The code that would change is being reworked anyway for the member cap (`05-member-cap.md`) and design 2. Drawing the boundary during that rework costs little. Drawing it later means touching the signing engine, the member checks, the exit engine and the journal a second time.
+**Who gains.** Members who are often offline (phones). Hosts running large factories and ladders. **Why write it down now, and not build it.** The code that would change is being reworked for the member cap (`05-member-cap.md`) and design 2. Draft 1 argued for drawing the boundary during that rework; that is withdrawn for the real 1.0 (section 10, first line): with no covenant in sight, the rework should stay as small as its own purpose. Writing the seams down now means the later work starts from a map.
 
 ## 2. The designer's version
 
@@ -163,7 +163,7 @@ For the CTV version [I]:
 
 ## 9. Spec changes
 
-**No spec change is needed today.** The interface below is a proposal for the specs to adopt when the code is reworked for `05-member-cap.md`.
+**No spec change is needed for the real 1.0.** The interface below is for a later version, adopted only if a covenant nears activation.
 
 ### 9.1 The tree backend [P]
 
@@ -205,7 +205,7 @@ Rules for the boundary [P]:
 
 ## 10. Options and recommendation
 
-- `[DEVIATION] Preparing for covenants at all — designer: no consensus changes; "covenants will never reach consensus" (1242/1, Introduction); our product follows that — options: (a) nothing; (b) document the seams only; (c) the interface of 9.1 with today's tree as its only backend; (d) build a covenant backend — (b) now and (c) folded into the signing-engine rework of 05-member-cap.md, never (d) before a covenant is active on a network we use: (c) changes no byte and fails closed on any other backend, so it departs from the designer only in code layout — revisit if a covenant soft fork gets a release with activation parameters, or the owner asks for a test-network experiment.`
+- `[OPTIONS] Covenant interfaces in the real 1.0 — designer: "covenants will not achieve consensus in practice" (1143/1), and the design target is covenant-free; independent check of 2026-12-10: drop for 1.0 — options: (a) nothing; (b) document the seams only; (c) the interface of 9.1 with today's tree as its only backend; (d) build a covenant backend — choice: (b), and **not** (c) in the real 1.0: draft 1 proposed folding (c) into 05's engine rework, which is withdrawn, since an unused abstraction in the SAFE signing path is review cost with no user benefit. The only seam kept is the cheap one that exists anyway: every transaction is built by one builder (the tree builder and the close builder), so a later backend replaces a module, not the wallet. This file stays as the reference for that later work — revisit if a covenant soft fork gets a release with activation parameters, or the owner asks for a test-network experiment.`
 - `[OPTIONS] Which covenant shapes the interface — designer: "OP_CTV-trees" are the original; upstream: CTV for construction, APO for state layers — options: shape it for CTV; for APO; generic — shape it on what every backend must deliver (4.3) and test it against a CTV mock, since CTV is the designer's own model and the smallest change — revisit if APO or CAT gains activation first.`
 - `[OPTIONS] Script form of a CTV node — none from the designer — options: taproot two leaves (+9 vB a node), P2WSH two-branch (+2 vB), bare CTV (−17 vB, one way out only, relay unsettled) — taproot two leaves: P2TR everywhere matches C8's payout-script rule and keeps a key path for cooperative spends; the cost is about 6 sat per exit at 0.1 sat/vB — revisit with real fee data or if bare CTV becomes standard and design 2 is re-cut to one payout per path.`
 - `[CRITICAL] Preemptive add under design 2 pays absent members — designer: preemptive add locks the LSP's funds (1242/1, Laddering); design 2 (owner, 2026-12-03): every member paid at E — options: (a) no preemptive add; (b) preemptive add with a host-only reclaim before E for members who never activated; (c) accept the cost — (a) for any first covenant backend: (b) puts a host-only path back on outputs members rely on, which is what design 2 removed; (c) is a host business decision the owner must make — revisit when the owner prices preemptive add, or a template scheme lets activation change the payout without a host-only path.`
@@ -228,7 +228,7 @@ Rules for the boundary [P]:
 
 ## 12. Dependencies
 
-- `05-member-cap.md`: the signing-engine rework is where the boundary is cheapest to draw.
+- `05-member-cap.md`: its signing-engine rework does **not** take on this boundary in the real 1.0; a later backend reuses its per-round sizing.
 - `04-rotation-laddering.md`: preemptive add and the dying period.
 - `03-timed-levels.md`: APO's eltoo would replace Decker-Wattenhofer layers.
 - `02-liquidity-sales.md`: leaf updates stay two-party signatures under any backend.
@@ -243,9 +243,10 @@ Rules for the boundary [P]:
 | Work | Lane | Builder-days |
 |---|---|---|
 | This document | Docs only | done |
-| Spec text for the boundary (9.1, 9.2), two reviews | SAFE (rule-changing specs) | 3 |
-| Refactor to the interface, today's tree its only backend, no byte change | SAFE | 7 |
-| Golden tests and the mock template backend | SAFE | 3 |
-| Reviews (two), mutants of changed lines, fixes | SAFE | 2 |
-| **Subtotal, if done with `05-member-cap.md`** | | **about 15** (about 5 less if shared with its engine rework) |
+| Later: spec text for the boundary (9.1, 9.2), two reviews | SAFE (rule-changing specs) | 3 |
+| Later: refactor to the interface, today's tree its only backend, no byte change | SAFE | 7 |
+| Later: golden tests and the mock template backend | SAFE | 3 |
+| Later: reviews (two), mutants of changed lines, fixes | SAFE | 2 |
+| **For the real 1.0** | | **0**: deferred; the one-builder rule costs nothing extra |
+| Later, if a covenant nears activation: the interface work above | | about 15 |
 | A real CTV backend (only after activation on a usable network) | SAFE | 20 or more, not estimated further |

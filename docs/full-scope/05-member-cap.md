@@ -1,8 +1,8 @@
-# 5. Lifting the 23-member cap toward 127
+# 5. Lifting the 23-member cap: 64 first, then by measurement
 
 Design proposal, draft 1, 2026-12-10. Not in force. For review before any spec or code.
 
-**Status in one paragraph.** The program forms, funds and runs a factory of at most 23 members. From 24 members on, the host refuses its own terms when the lobby opens (`400 bad_terms`), before any seat is taken and before any coin moves (`docs/notes/big-factory.md`, PR #213, merged) [V]. The tree code itself already builds, signs, funds and exits at 64 and 127 members in one process. The cap is not a protocol limit. It is the signing engine's array of 64 items, with two caps of 32 behind it (participants and lobby seats). This file says where each limit sits in the code, why the real cap under design 2 is about 10 members and not 23, what raising the limit to 127 needs (signing round, nonces, memory, messages, TRUC limits, exit path, payouts, mass exit, the host's capital), and gives the accounting of a 127-member design-2 factory to the satoshi. Lane: **SAFE** (the signing engine, the safety rule's member checks, transaction building).
+**Status in one paragraph.** The program forms, funds and runs a factory of at most 23 members. From 24 members on, the host refuses its own terms when the lobby opens (`400 bad_terms`), before any seat is taken and before any coin moves (`docs/notes/big-factory.md`, PR #213, merged) [V]. The tree code itself already builds, signs, funds and exits at 64 and 127 members in one process. The cap is not a protocol limit. It is the signing engine's array of 64 items, with two caps of 32 behind it (participants and lobby seats). This file says where each limit sits in the code, why the real cap under design 2 is about 10 members and not 23, and what raising the limit needs (signing round, nonces, memory, messages, TRUC limits, exit path, payouts, mass exit, the host's capital). After the independent check of the full scope (2026-12-10) the raise is **staged**: stage A, for the real 1.0, is **64 members**; stage B, toward 127, comes only after signet measurements at 64. 127 is superscalar.win's figure, not the designer's, who works with 8-client examples and speaks of "several dozen clients" (1242/1). The project's three different maxima (512 in `docs/DESIGN.md`, 256 in `GZ_TREE_MAX_MEMBERS`, 230 for the design-2 distribution) are reconciled to **one stated maximum, 230, while the distribution transaction is TRUC**. Accounting is given to the satoshi at 64 (stage A) and at 127 (stage B, for reference). Lane: **SAFE** (the signing engine, the safety rule's member checks, transaction building).
 
 Marks: [V] verified first-hand, with the source; [U] unverified; [I] our inference; [P] proposed here.
 
@@ -16,7 +16,7 @@ Today a host can seat at most 23 members. A host that wants 100 customers runs f
 
 ## 2. The designer's version
 
-**The designer states no member count.** Delving 1242/1 works its examples with 8 clients ("if the LSP `L` has 8 clients `A` to `H`", section Timeout Trees) and notes that 16 clients at arity 2 still need "4 transactions, plus the Poon-Dryja unilateral close transaction" (section Timeout-tree-structured Decker-Wattenhofer) [V]. No post we hold names a maximum. The "127" comes from the upstream site, which ties it to "128 MuSig2 signers = LSP + 127 clients" [U]. BIP 327 has no such limit, and our own check signed a root with 1,001 signers (`docs/notes/tree-scale-check.md`, table "Limits", `MUSIG_SESSION_MAX_SIGNERS`) [V].
+**The designer states no maximum.** His scale words are "several dozen clients" as the size at which chained exits stay reasonable (1242/1) [V: as read by the independent check, 1242/1 line 502] and "dozen millions" of users overall across many factories (1143/3). Delving 1242/1 works its examples with 8 clients ("if the LSP `L` has 8 clients `A` to `H`", section Timeout Trees) and notes that 16 clients at arity 2 still need "4 transactions, plus the Poon-Dryja unilateral close transaction" (section Timeout-tree-structured Decker-Wattenhofer) [V]. No post we hold names a maximum. The "127" comes from the upstream site, which ties it to "128 MuSig2 signers = LSP + 127 clients" [U]. BIP 327 has no such limit, and our own check signed a root with 1,001 signers (`docs/notes/tree-scale-check.md`, table "Limits", `MUSIG_SESSION_MAX_SIGNERS`) [V].
 
 **What the designer does say about size.**
 
@@ -72,7 +72,8 @@ With the test's shape [4] for up to 16 members, T = 3n − 3 and items = 7n − 
 | Tree members, nodes | 256, 800 | `core/tree/include/gazpacho/tree.h`, `GZ_TREE_MAX_MEMBERS`, `GZ_TREE_MAX_NODES` | The rules' tree | Fits (358 nodes) |
 | Owed bitmap | 32 bytes | `core/exit/include/gazpacho/exit_engine.h`, `gz_xe_plan_t.owed`; `spec/exit.md` record `exit_plan` field 16 | One bit per member | Fits (256) |
 | Terms target | 3 to 1,000 | `core/tree/terms.c`, `gz_terms_check_outer` | The outer terms | Fits |
-| Member count, design 2 | 230 | `spec/safety-rule.md` C8 member-count row | One TRUC distribution must pay every member | Fits |
+| Member count, design 2 | 230 | `spec/safety-rule.md` C8 member-count row | One TRUC distribution must pay every member | Fits. **The one stated maximum** (section 10) |
+| Target size in prose | 512 | `docs/DESIGN.md` 7 ("Target size 512 members") | Nothing in code | Stale; corrected to 230 (section 9) |
 | Wire participants | 2 to 1,001 | `spec/messages.md` 7.2, record 20 and `n_participants` | The protocol | Fits: **no wire change needed** |
 
 `docs/notes/big-factory.md` finding 1 lists the same set and calls the participant bound "a messages.md change" [V]. It is not: `messages.md` already allows 1,001 participants; only the engine's own copy is 32 [V].
@@ -121,7 +122,7 @@ The feature changes no state machine. It changes sizes, and so the odds of each 
 | Z-10 Nobody moves before E | Host does nothing | Anyone holding the distribution transaction | Every member paid at E (design 2) | Host: its whole stake (section 6.2) |
 | Z-11 Restart or crash mid-round | Any party | That party | Round resumed from the journal (`signing-round.md` 10) | None; journal sizes grow (section 6.5) |
 | Z-12 Reorganisation of the funding or of exit steps | Chain | Engines | Re-derived from the counted tip (`exit.md` 4.6) | Unchanged by size |
-| Z-13 Old state | — | — | No timed layer in 1.0: none at any size | — |
+| Z-13 Old state | — | — | None above the leaves at any size; the one timed leaf layer of `03-timed-levels.md` (with K > 1 sales) adds old leaf states whose cost does not grow with the member count | — |
 
 ## 6. Accounting to the satoshi
 
@@ -140,7 +141,32 @@ At E, if the tree was never published:
 funding_amount = Σ distribution outputs + distribution fee + 240 (its P2A)
 ```
 
-### 6.2 Worked example: 127 members, design 2, 0.1 sat/vB
+### 6.2 Stage A worked example: 64 members, design 2, 0.1 sat/vB
+
+Terms as below (`channel_sat` 100,000, R = 100, P(R) = 253, c = 100,253); shape [8], then two-way levels: eight subtrees of 8 members. T = 3n − 7 = 185 tree transactions; payouts T + n = 249; **434 items**; 65 participants [I; a vector is owed].
+
+| Node | Requirement |
+|---|---|
+| Leaf | 2 × 100,253 + 13 + 17 + 2 × 240 = 201,016 |
+| Two-member node | 2 × 201,016 + 257 = 402,289 |
+| Four-member node | 2 × 402,289 + 257 = 804,835 |
+| Eight-member node | 2 × 804,835 + 257 = 1,609,927 |
+| Root (eight-way) | 8 × 1,609,927 + 43 + 240 = **12,879,699** |
+
+| Item | Count | Each (sat) | Total (sat) |
+|---|---|---|---|
+| Channel + spare | 64 | 100,253 + 100,253 | 12,832,384 |
+| Root kickoff: fee + anchor | 1 | 43 + 240 | 283 |
+| Two-way kickoffs | 56 | 17 + 240 | 14,392 |
+| Leaf kickoffs | 64 | 13 + 240 | 16,192 |
+| Leaf transactions | 64 | 17 + 240 | 16,448 |
+| **Total** | | | **12,879,699** |
+
+**At E, nobody moved.** The distribution transaction is 81 + 43 × 64 = 2,833 vB, fee 284, P2A 240. It pays 12,879,699 − 524 = 12,879,175: each member 200,506 plus an equal share of the remaining 46,791 = 64 × 731 + 7. Member 1 receives 201,244, the other 63 receive 201,237 each (12,677,931); 201,244 + 12,677,931 + 284 + 240 = 12,879,699 ✓.
+
+**The deepest exit** is root kickoff 425 vB, three two-way kickoffs 3 × 167, leaf kickoff 124, leaf transaction 167: 1,217 vB, one level more than at 23 members (1,050 vB), one level fewer than at 127 (1,303 vB).
+
+### 6.2b Stage B, for reference: 127 members, design 2, 0.1 sat/vB
 
 Terms: `channel_sat` 100,000; R = 100 sat/kvB; shape [8, 4] then two-way levels; P(100) = ⌈100 × 125 / 1000⌉ + 240 = 253; c = 100,253 (`terms.md` 4.4) [V: formulas]. Every number below is computed from those rules [I; a vector is owed with `tools/spec-vectors.py`].
 
@@ -213,11 +239,11 @@ Every member message stays in one envelope (65,495 bytes); host messages stay un
 
 ### 6.6 The host's capital
 
-One 127-member factory at `channel_sat` 100,000 ties up 25,757,131 sat for its lifetime plus wind-down (4,320 + wind-down blocks in the test terms). The designer's suggested ladder of "an active period of 30 days and a dying period of 3 days; an LSP would then need to maintain 33 different factories at any time" (Delving 1242/1, section The SuperScalar Mechanism, Laddering) [V] means 33 × 25,757,131 = 849,985,323 sat, about 8.5 BTC, for 127 members per rung [I]. See `04-rotation-laddering.md`. The fee reserve H7 (one coin per concurrent TRUC child) grows with the members the host may have to force in one window.
+Stage A: one 64-member factory at `channel_sat` 100,000 ties up 12,879,699 sat; a 33-rung ladder of such factories ties up 33 × 12,879,699 = 425,030,067 sat, about 4.25 BTC [I]. Stage B: one 127-member factory at `channel_sat` 100,000 ties up 25,757,131 sat for its lifetime plus wind-down (4,320 + wind-down blocks in the test terms). The designer's suggested ladder of "an active period of 30 days and a dying period of 3 days; an LSP would then need to maintain 33 different factories at any time" (Delving 1242/1, section The SuperScalar Mechanism, Laddering) [V] means 33 × 25,757,131 = 849,985,323 sat, about 8.5 BTC, for 127 members per rung [I]. See `04-rotation-laddering.md`. The fee reserve H7 (one coin per concurrent TRUC child) grows with the members the host may have to force in one window.
 
 ## 7. What must be online when
 
-- **Member:** at the ready check and through the signing round of each attempt (nonces, then partial signatures, then the ack), as today. With 128 parties the chance that all finish one attempt falls: at 99% per member per attempt, about 0.99¹²⁷ ≈ 28% [I]. The time budget and retries without the failed members (`signing-round.md` 11) carry it; phone wake-ups help (`08-phone-wake.md`).
+- **Member:** at the ready check and through the signing round of each attempt (nonces, then partial signatures, then the ack), as today. With 65 parties (stage A) the chance that all finish one attempt is, at 99% per member per attempt, about 0.99⁶⁴ ≈ 53%; with 128 parties (stage B) about 0.99¹²⁷ ≈ 28% [I]. The time budget and retries without the failed members (`signing-round.md` 11) carry it; phone wake-ups help (`08-phone-wake.md`).
 - **Host:** throughout the round and from funding to burial; at 127 it holds 127 connections and about 10 MB of traffic per attempt [I].
 - **Watcher or tower:** unchanged per member. The host's own exit engine watches about 971 outpoints and transactions per factory [I].
 - **Nothing new** is needed from a phone-push service beyond `08-phone-wake.md`.
@@ -240,7 +266,8 @@ One 127-member factory at `channel_sat` 100,000 ties up 25,757,131 sat for its l
 | `spec/signing-round.md` 11 | Sizes at 127 (section 6.5), participants and signers up to 128 in the engine; attempts and the time budget at that size |
 | `spec/signing-round.md` 15 / profile | The engine's limits stated as a profile value, not a constant in prose |
 | `spec/messages.md` 5, 7 | No format change. A note that 127 members fit one envelope per member message and the host's messages stay under 1 MiB |
-| `spec/safety-rule.md` C8 | Member-count row: the ceiling for 1.0 (127, register rows 111 and 117) beside the design-2 limit of 230 |
+| `spec/safety-rule.md` C8 | Member-count row: one stated maximum, 230 while the distribution is TRUC; the host's tested size (64 in the real 1.0) is a term below it |
+| `docs/DESIGN.md` 7 | "Target size 512 members" replaced by the stated maximum 230 and the staged tested sizes; `GZ_TREE_MAX_MEMBERS` 256 described as an array bound above the maximum, not a second maximum |
 | `spec/exit.md` 4.2, 4.4, 11.4 | Path length at D = 4; the mass-exit and forcing costs at 127; regtest at 127 added beside 128 and 230 |
 | `spec/journal.md` | Record bounds that grow with items (`round_started`, `exposure`, `round_signed`, `exit_plan`) restated as formulas |
 | `docs/notes/big-factory.md` | Finding 1 corrected: no `messages.md` change is needed for participants |
@@ -248,29 +275,30 @@ One 127-member factory at `channel_sat` 100,000 ties up 25,757,131 sat for its l
 ## 10. Options and recommendation
 
 - `[CRITICAL] M2 must count payouts under design 2 — signing-round.md 5: payouts are items of the creation tier; code: gz_terms_check_tree_size counts tree transactions only — options: (a) M2 counts tree + payouts + distribution; (b) a separate payout tier with its own count; (c) leave M2 and let signing fail — (a): it refuses at the open, before any seat, as today; without it the design-2 cap is about 10 members and a lobby M2 accepted at 11 to 23 would fail mid-round — revisit if payouts move out of the creation tier.`
-- `[OPTIONS] The ceiling for the full product — designer silent; upstream "127, the design maximum"; register rows 111 and 117 (127 for 1.0.0, 230 after a regtest at that size); C8 under design 2: 230 — options: 64, 127, 230, 256 — 127: the largest size already funded and balanced on regtest in one process, and the size upstream reports on signet; 230 is the TRUC limit of the distribution, not a target — revisit after a design-2 regtest at 230 with separate processes.`
+- `[OPTIONS] Staged sizes — designer: 8-client examples, "several dozen clients" (1242/1), no maximum; upstream: 127, "the design maximum"; register rows 111 and 117 (127 proposed); independent check of 2026-12-10: 64 first — options: 64, 127, 230 as the real 1.0's tested size — 64 for the real 1.0 (stage A), the largest size within the designer's "several dozen", half the signing cost of 127, and one tree level fewer on every exit; 127 (stage B) only after signet runs at 64 measure attempt success, round time and host memory. Draft 1 proposed 127 for 1.0; that is withdrawn because 127 rests only on upstream's figure — revisit with the stage A measurements.`
+- `[OPTIONS] One stated maximum — DESIGN.md 7: 512; tree.h: GZ_TREE_MAX_MEMBERS 256; safety-rule C8: 230 for the design-2 distribution — options: keep three numbers; state one — one stated maximum of 230 while the distribution transaction is TRUC (a choice of ours: the designer's timeout transaction needs no TRUC, 1242/1); 256 stays only as an array bound; DESIGN.md's 512 is corrected — revisit if the distribution leaves TRUC or splits.`
 - `[DEVIATION] "128 MuSig2 signers" is not a limit — upstream site: 127 because 128 MuSig2 signers; BIP 327 and our scale check (1,001 signers at the root): no such limit — options: treat 127 as a protocol limit, or as a tested size — a tested size; the code's ceiling is set by the engine's own sizes and the TRUC distribution limit — revisit if upstream names a protocol reason.`
 - `[OPTIONS] How to raise the engine's limits — signing.h: static arrays sized by constants — options: (a) raise the constants to 128 participants and 1,024 items, static; (b) allocate per round, sized from the frozen terms, under a hard ceiling — (b): static arrays at that size cost about 5.6 MB for the round slots alone and much more for nonce state, and the terms already fix the size before the round; the ceiling keeps the fail-closed refusal — revisit if allocation in the isolated core is refused by review.`
 - `[OPTIONS] Signer sets — signing.h: uint32_t bit masks, hence 32 — options: 128-bit sets, 256-bit sets, sorted index lists — 256-bit sets (32 bytes): the same width as exit_plan's owed bitmap and GZ_TREE_MAX_MEMBERS, so one ceiling (256) everywhere below the 230 of design 2 — revisit above 256 members.`
-- `[UNCLEAR] The shape at 127 — designer: wide near the root, low arity near the leaves; upstream: "2,4,8 with static-near-root 2"; ours: [8, 4] then two-way, all fixed (the R6 shapes) — options: [8, 4]; [16 limited to 15, 8]; upstream's — [8, 4] with every level fixed, the shape the test proved: depth 4, anchors on every node, no timed layer in 1.0 — revisit with 03-timed-levels.md, where timed layers change depth and exit delay.`
-- `[OPTIONS] Gathering 128 parties — signing-round.md 11: a time budget, retries without the failed — options: standbys (seats beyond the target), retries only, member grouping by uptime (designer, Client Grouping) — standbys plus the time budget, with the uptime grouping left to the host — revisit with signet measurements of attempt success at 64 and 127.`
+- `[UNCLEAR] The shape at 127 — designer: wide near the root, low arity near the leaves; upstream: "2,4,8 with static-near-root 2"; ours: [8, 4] then two-way, all fixed (the R6 shapes) — options: [8, 4]; [16 limited to 15, 8]; upstream's — [8, 4] with every level fixed, the shape the test proved: depth 4, anchors on every node, every interior level fixed (the only timed layer proposed is the leaf's, `03-timed-levels.md`) — revisit with 03-timed-levels.md, where timed layers change depth and exit delay.`
+- `[OPTIONS] Gathering 65 (later 128) parties — signing-round.md 11: a time budget, retries without the failed — options: standbys (seats beyond the target), retries only, member grouping by uptime (designer, Client Grouping) — standbys plus the time budget, with the uptime grouping left to the host — revisit with signet measurements of attempt success at 64.`
 - `[UNCLEAR] Forcing many silent members — exit.md H6, H7, open point 31 — options: no bound; a per-factory bound on members forced in one window, stated in the terms — state the host's forcing capacity in the terms (number assigned at spec time) and refuse targets beyond it — revisit when 04-rotation-laddering.md gives the rotation success rate.`
 - `[UNCLEAR] The spare-liquidity hash at node index 512 or more — signing-round.md 12: about 128 members when the hashlock poison is on — options: cap members when the poison is on; wait for upstream's fix — at 127 [8, 4] the tree has 358 transactions, under 512, so no cap is needed for 1.0; recheck before any size above about 128 with the poison of 02-liquidity-sales.md — revisit when upstream's fix lands.`
 
 ## 11. Tests and signet proofs
 
 **Unit and simulator.**
-- M2 with payouts: at shape [4], 10 members accepted and 11 refused at a 64-item cap; after the raise, 127 accepted and 128 refused at a 127 ceiling; each refusal before any seat, with no coin moved (assert the lobby's state and the host's coin unspent).
-- `tools/spec-vectors.py`: the 127-member design-2 funding 25,757,131 and every channel and spare amount of section 6.2; the INTERIM 25,692,363; the distribution's 127 outputs (201,343; 201,220 × 125; 402,493), fee 555, P2A 240.
-- The signing engine at 128 signers and 843 items in one process with test keys: every final signature verifies; every member's tree digest equal; the host's nonce count 843.
+- M2 with payouts: at shape [4], 10 members accepted and 11 refused at a 64-item cap; after stage A, 64 accepted and 65 refused at the host's 64 term, and 231 refused by the stated maximum; each refusal before any seat, with no coin moved (assert the lobby's state and the host's coin unspent).
+- `tools/spec-vectors.py`: the 64-member design-2 funding 12,879,699 and its distribution (201,244; 201,237 × 63; fee 284); the 127-member design-2 funding 25,757,131 and every channel and spare amount of section 6.2; the INTERIM 25,692,363; the distribution's 127 outputs (201,343; 201,220 × 125; 402,493), fee 555, P2A 240.
+- The signing engine at 65 signers and 434 items (stage A), and at 128 signers and 843 items (stage B), in one process with test keys: every final signature verifies; every member's tree digest equal; the host's nonce count 843.
 - Message sizes: the encoder at 127 produces envelopes within the bounds of section 6.5.
 
 **Regtest** (`program_big_factory`, nightly, owner's resource gate of 2026-12-09).
-- Program at 64 and 127 members as separate processes, ramped as today. Assert: funding amount and txid; every member holds the same tree digest; every member's channel output equals 100,253 (one 200,889); two deepest exits with their exact fees; the distribution at E pays the exact amounts of section 6.2 to each member's payout script, read from the chain; the ledger exact to the satoshi.
+- Stage A: program at 64 members as separate processes, ramped as today (about 2.7 GB of members' memory at 42 MB each [I]). Stage B: the same at 127. Assert: funding amount and txid; every member holds the same tree digest; every member's channel output equals 100,253 (one 200,889); two deepest exits with their exact fees; the distribution at E pays the exact amounts of section 6.2 to each member's payout script, read from the chain; the ledger exact to the satoshi.
 - At 127 as separate processes about 5.3 GB of members' memory (`big-factory.md`, "Memory") [V]: run only under the owner's rule (load, memory, swap checked; batches of 8; watchdog).
 - One forced-everyone run at 127: every member's path and the host's commitments, with block counts and fees asserted.
 
-**Signet.** One 127-member factory at a small `channel_sat` to keep coins low: at 10,000 sat the funding is 2,717,131 sat at 0.1 sat/vB [I], every sat recovered and logged in the funds log, under the owner's standing approval for signet runs. Proof: the funding txid, the signing round's attempts and duration, two exits, the distribution or the moves before E.
+**Signet.** Stage A: one 64-member factory at `channel_sat` 10,000: funding 1,359,699 sat at 0.1 sat/vB [I], with attempt success, round time and host memory measured; these numbers decide stage B. Stage B: one 127-member factory at 10,000 sat, funding 2,717,131 sat [I]. Each run has every sat recovered and logged in the funds log, under the owner's standing approval for signet runs. Proof: the funding txid, the signing round's attempts and duration, two exits, the distribution or the moves before E.
 
 ## 12. Dependencies
 
@@ -284,16 +312,16 @@ One 127-member factory at `channel_sat` 100,000 ties up 25,757,131 sat for its l
 
 Lane **SAFE** (signing engine, member checks, transaction building).
 
-| Work | Builder-days |
-|---|---|
-| Spec changes (section 9), two reviews | 3 |
-| M2 counting items; terms shapes to 127 | 1.5 |
-| Signing engine: 256-bit sets, per-round allocation under a ceiling, message bounds as formulas | 6 |
-| Lobby seats, host connections, exit watches, the static assert split | 2 |
-| Journal record bounds | 1 |
-| Tests: unit, vectors, engine at 128 × 843 | 3 |
-| Regtest at 64 and 127 as processes, design 2 | 3 |
-| Reviews (two), mutants of changed lines, fixes | 3 |
-| **Total** | **about 22** |
+| Work | Stage A (64), builder-days | Stage B (127), builder-days |
+|---|---|---|
+| Spec changes (section 9), two reviews; one stated maximum | 3 | 0.5 |
+| M2 counting items; terms shapes | 1.5 | 0.5 |
+| Signing engine: 256-bit sets, per-round allocation under a ceiling, message bounds as formulas | 6 | — |
+| Lobby seats, host connections, exit watches, the static assert split | 2 | 0.5 |
+| Journal record bounds | 1 | — |
+| Tests: unit, vectors, engine at 65 × 434 (B: 128 × 843) | 2.5 | 1 |
+| Regtest as processes, design 2 | 2 | 2 |
+| Reviews (two), mutants of changed lines, fixes | 3 | 1 |
+| **Total** | **about 21** | **about 5.5** |
 
-The signet proof adds about 2 days of running and recovery.
+Each signet proof adds about 2 days of running and recovery. Stage B is not in the real 1.0 unless stage A's measurements support it.

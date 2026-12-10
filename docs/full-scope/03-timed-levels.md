@@ -2,7 +2,7 @@
 
 Design proposal, draft 1, 2026-12-10. Not in force. For review before any spec or code.
 
-**Status in one paragraph.** Gazpacho's trees are advanceless (owner decision 9, 2026-11-12): every interior level is fixed, nothing in the tree is ever replaced, and so no old tree state, no race between states and no poison exist. The designer's construction has timed (Decker-Wattenhofer, "DW") levels: state transactions with decrementing relative locks that can be replaced off chain. The question for the full product is whether the designer's **pseudo-Spilman** version still needs them once sales (feature 2) and the ladder (feature 4) exist. This document says what timed levels would add (moving stock between leaves, cutting long sale chains short, changing a factory without a rotation), what they cost (days added to every exit and to every incoming payment's timelock, old states that must be poisoned, a member above its coverage left with under a day of safe absence, every channel signed on every live state), and recommends **not building them for the real 1.0**: the monthly rotation does the same refresh with none of those costs. It keeps a precise design so that a later version can add one timed level at the leaf if measurements call for it.
+**Status in one paragraph.** Gazpacho's trees are advanceless (owner decision 9, 2026-11-12): every interior level is fixed, nothing in the tree is ever replaced, and so no old tree state, no race between states and no poison exist. The designer's construction has timed (Decker-Wattenhofer, "DW") levels: state transactions with decrementing relative locks that can be replaced off chain. The question for the full product is whether the designer's **pseudo-Spilman** version still needs them once sales (feature 2) and the ladder (feature 4) exist. This document says what timed levels would add (moving stock between leaves, cutting long sale chains short, changing a factory without a rotation), what they cost (days added to every exit and to every incoming payment's timelock, old states that must be poisoned, a member above its coverage left with under a day of safe absence, every channel signed on every live state), Draft 1 recommended none at all. After the independent check of the full scope (2026-12-10), this version recommends **at most one timed layer, in the designer's own shape**: the leaf state transaction that hosts K > 1 pseudo-Spilman sub-factories (1242/1, "Pseudo-Spilman Factories At Leaves"), built **only together with K > 1 sales** (feature 2), never alone, and in the real 1.0 after K > 1 sales work. Every level above it stays fixed, as the designer allows ("Beyond a few layers away from the leaves, we could entirely remove state transactions"). The layer's cost in payment timelocks is shown on the join screen as part of the account-limit terms. The monthly rotation still does every refresh above the leaf.
 
 ---
 
@@ -17,6 +17,8 @@ What a timed level lets a factory do that an advanceless one cannot:
 3. **Change a factory without a rotation.** Capacities, stocks and even membership under a level can change in place.
 
 Who gains: the host (capital efficiency between rotations) and heavy buyers of room (shorter exits). Who pays: every member under the level, in exit time, in payment timelocks and, for members above coverage, in safety margin.
+
+**The shape proposed for the real 1.0.** One leaf state transaction of k² members (k = 2: four members) whose outputs are k pseudo-Spilman sub-factories of k members each plus the host's stock, as 1242/1 draws it. A sale is a chain step inside a sub-factory (feature 2); when a sub-factory's stock runs low, or its chain gets long, the host updates the leaf state: it re-splits the stock among the sub-factories and cuts the chains through, waking only the k² members under that leaf. Point 3 above (changing a factory without a rotation) is **not** offered: membership changes only at rotation.
 
 ## 2. The designer's version
 
@@ -61,7 +63,7 @@ In the same post the leaf itself is still drawn as a state transaction ("nSequen
 
 ## 4. Transactions and who signs each
 
-If timed levels were built, each timed level adds:
+The one timed layer (the leaf state transaction) adds:
 
 | Transaction | Input | Outputs | Signers | Lock time, nSequence | Fee |
 |---|---|---|---|---|---|
@@ -98,7 +100,9 @@ If the host publishes version 0 and it confirms, the poison of version 0 spends 
 - If A's balance in version 1 was at most 199,865, A loses nothing; the host loses its sides of both channels and the whole stock: the deterrent.
 - If A's balance was 240,000, A loses about 40,135. If B is the host's sockpuppet, the host's net is +B's 199,866 − (B's channel side and half stock it had anyway) − the fees. This is the designer's "limited deposit insurance": A's **coverage** in version 0 is about 199,865.
 
-**Exit time.** With one timed level of 4 states at 144 blocks, a member's exit waits up to 432 more blocks (about 3 days on mainnet) and every incoming payment's `min_final_cltv_delta` grows by the current delay (up to 432) on top of `spec/exit.md` 4.4's (n + 1)·A + (B − 1) + M. At two levels, 864 blocks.
+**Exit time.** With one timed level of 4 states at 144 blocks, a member's exit waits up to 432 more blocks (about 3 days on mainnet) and every incoming payment's `min_final_cltv_delta` grows by the current delay (up to 432) on top of `spec/exit.md` 4.4's (n + 1)·A + (B − 1) + M. At two levels it would be 864 blocks, which is why only one is proposed.
+
+**The join screen.** The account-limit terms state the added delay in plain words, for example: "This host's leaves can be updated up to 3 times. Payments to you need up to 432 more blocks (about 3 days) of timelock, and a lone exit can take up to 3 days longer." The number shown is step × (states − 1) from the frozen terms; it falls as the layer's state advances, and the wallet shows the current value.
 
 **Host capital.** The placement of E (`spec/exit.md` 4.4) must grow by the slowest live delay on any path, so each rung's capital is locked about 3 more days per timed level [I].
 
@@ -123,7 +127,7 @@ If the host publishes version 0 and it confirms, the poison of version 0 spends 
 | Restored member | Publishes an old version by mistake | `spec/safety-rule.md` 9: a restored wallet publishes no state of its own; copies merge |
 | Third party | Pins the newest version | TRUC bounds; the poison remains |
 
-## 9. Spec changes (only if built)
+## 9. Spec changes (with K > 1 sales)
 
 | Spec, section | Change |
 |---|---|
@@ -133,35 +137,37 @@ If the host publishes version 0 and it confirms, the poison of version 0 spends 
 | `spec/exit.md` 3, 4, 7 | State transactions, poison, delays in every formula, paths TL-1 to TL-10 |
 | `spec/channel.md` | Commitments on every live anchor; `min_final_cltv_delta` with the delay |
 | `spec/watchtower.md` | Kind 3 (poison) and the newest version of each level |
-| `spec/terms.md` | `timed_levels`, `states_per_level`, `step_blocks` |
+| `spec/terms.md` | `leaf_states` (2 to 4) and `step_blocks`; no `timed_levels` count, since only the leaf may be timed; the join screen's wording of the added delay |
 | `spec/exit.md` open point 36 | Poison outputs pay each member's `payout_script`, not its factory key |
 
 ## 10. Options and recommendation
 
-- `[DEVIATION] TLV-1 No timed levels in the real 1.0 — designer: alternating kickoff and state levels, the leaf a state transaction so pseudo-Spilman chains can be cut through (1242/1); he also says state transactions can be removed beyond a few layers and wonders about merging the delay with the dying period (1242/1, 1143/21) — options: (a) none, rotation does refresh and cut-through monthly; (b) one timed level at the leaf only; (c) the designer's full alternating shape — choice: (a). With a 30 + 3 ladder every chain is cut through and every stock re-split at least monthly, with no added exit delay, no poison and no one-step safe absence; sales chains are bounded by max_chain (feature 2). Owner decision 9 already holds this for 1.0.0 — revisit if signet or mainnet data show (i) leaves running out of stock between rotations while other leaves sit full, or (ii) members routinely reaching max_chain, or (iii) the owner wants factories longer than about a month.`
-- `[OPTIONS] TLV-2 If built, where — designer: leaf first, few levels — options: leaf only; one level above the leaves; several — choice: the leaf only (one level, 2 to 4 states, step 144), which gives cut-through and in-leaf rebalancing for one added delay of at most 432 blocks — revisit with the data of TLV-1.`
+- `[DEVIATION] TLV-1 At most one timed layer — designer: alternating kickoff and state levels, the leaf a state transaction hosting pseudo-Spilman sub-factories so chains can be cut through (1242/1); state transactions removable "beyond a few layers away from the leaves" (1242/1) — options: (a) none, rotation does every refresh (draft 1's choice and owner decision 9 for the current scope); (b) one timed layer, the leaf state transaction over K > 1 sub-factories; (c) the full alternating shape — choice: (b), following the independent check of 2026-12-10: it is exactly the designer's 1242/1 leaf shape, lets the host move stock between a leaf's sub-factories without waking the whole factory, and costs one added delay of at most 432 blocks; every level above stays fixed (the deviation from (c)). Draft 1's objection still holds in part and is recorded: with a 30 + 3 ladder rotation already cuts chains monthly, so the layer earns its cost only if sub-factories run out of stock between rotations — revisit if signet data show stock never runs out before rotation (then drop the layer), or that one layer is not enough (then the owner decides on a second).`
+- `[OPTIONS] TLV-2 When — independent check: one layer, only with K > 1 sales, never alone — options: with K = 1 trees; with K > 1 sales; alone — choice: only with K > 1 sales and introduced in the same release, after K > 1 sales work on fixed leaves; with K = 1 the layer has nothing to re-split ("all the money the LSP has in the construction can only go to that client", 1242/1) — revisit never.`
+- `[OPTIONS] TLV-7 Showing the cost — designer: hosted HTLCs need "the current Decker-Wattenhofer nSequence state delay, plus any safety margin" (1143/21) — options: hide it in the timelock; show it — choice: show the added delay on the join screen as part of the account-limit terms, and the current value in the wallet — revisit never.`
 - `[CRITICAL] TLV-3 The poison must never spend a current output — path audit PS-6; designer: only replaced states are poisoned (1242/1) — options: per-step poison (superscalar.win); poison only of replaced state transactions — choice: only of replaced state transactions, checked structurally by the member (its input's transaction must be an older version of the same level); never a poison on a pseudo-Spilman chain step — revisit never.`
 - `[OPTIONS] TLV-4 The poison's destination — import: each member's factory key (exit.md open point 36) — options: factory key; payout script — choice: payout script (R3 makes old factory keys unreachable after a restore) — revisit never.`
 - `[OPTIONS] TLV-5 Burn versus redistribution — designer 1143/16 burn (OP_RETURN), 1242/1 redistribution to clients — options: burn; redistribute — choice: redistribute (1242/1, the later post), which gives members an incentive to bump it — revisit never.`
-- `[UNCLEAR] TLV-6 spec/safety-rule.md section 8 is reasoning from the imported code only — options: trust it; verify against the posts and a simulator first — choice: verify first; nothing builds on it until a simulator test reproduces each claim — revisit when TLV-1 is revisited.`
+- `[UNCLEAR] TLV-6 spec/safety-rule.md section 8 is reasoning from the imported code only — options: trust it; verify against the posts and a simulator first — choice: verify first; nothing builds on it until a simulator test reproduces each claim — revisit when the layer is specified.`
 
-## 11. Tests and signet proofs (only if built)
+## 11. Tests and signet proofs
 
 - Simulator: TL-3 with the host publishing every older version in turn: the newest confirms first when published within one step; otherwise the poison pays exactly the amounts of section 6.
 - Simulator: rule 3: a channel update not signed on every live anchor is refused.
 - Model check (path audit section 7, I9): no poison is valid against a chain where every published level is its newest version.
 - Regtest: TL-5, the fee attack, with a coinless member within coverage (loses nothing) and above coverage (loses exactly the excess unless it holds a coin).
 - Regtest: exit through one timed level: the delay equals the current version's nSequence exactly.
-- Signet: one factory with a leaf-level timed level, two updates, an old version published and answered.
+- Regtest: a leaf update re-splits the stock between two K = 2 sub-factories and cuts a chain of 3 sale steps into one channel each; every balance is carried exactly.
+- Signet: one factory with K = 2 sub-factories under a timed leaf, two updates, an old version published and answered.
 
 ## 12. Dependencies
 
-- Feature 2 (sales): the reason to move stock at all.
-- Feature 4 (rotation): the alternative that makes timed levels unnecessary for the real 1.0.
+- Feature 2, K > 1 sales on fixed leaves, working first: the layer is built after it and ships with it.
+- Feature 4 (rotation): does every refresh above the leaf.
 - The tower (blob kind 3).
 - Feature 6: the added `min_final_cltv_delta` affects receiving from the wider network.
 
-## 13. Effort estimate (if built)
+## 13. Effort estimate (one leaf layer)
 
 SAFE lane: transaction building, the safety rule, the exit engine, the tower's blobs.
 
@@ -169,9 +175,9 @@ SAFE lane: transaction building, the safety rule, the exit engine, the tower's b
 |---|---|
 | Verify `spec/safety-rule.md` 8 against the posts and a simulator | 5 |
 | `spec/layer-update.md`, spec edits, two reviews | 10 |
-| State transactions, poison builder and checks, vectors | 12 |
-| Layer-update round (purpose 3), privacy-preserving identifier | 8 |
-| Channel engine: commitments on every live anchor | 10 |
-| Exit engine and watch: delays, poison firing, tower kind 3 | 10 |
-| Tests (simulator, model check, regtest, signet) | 12 |
-| **Total** | **about 67**; not recommended for the real 1.0 |
+| Leaf state transaction, cut-through into sub-factories, poison builder and checks, vectors | 10 |
+| Layer-update round (purpose 3) for the k² members of one leaf, privacy-preserving identifier | 6 |
+| Channel engine: commitments on every live anchor (at most 4 per channel) | 8 |
+| Exit engine and watch: delays, poison firing, tower kind 3; join-screen delay | 9 |
+| Tests (simulator, model check, regtest, signet) | 10 |
+| **Total** | **about 58** (draft 1's full alternating shape: about 67) |

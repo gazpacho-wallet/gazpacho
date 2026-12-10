@@ -75,22 +75,24 @@ carried balance in Y = b_m(X) − move_fee_sat        (exactly; refused otherwis
 departing output     = b_m(X)                        (exactly; no fee, no move fee)
 ```
 
-**Worked example** (0.1 sat/vB; K = 1; capacity 100,000, stock 100,000 per member; P(R) = 253). One member's subtree costs 100,253 (channel) + 100,000 (stock) + 257 (leaf transaction's fee and anchor) + 253 (leaf kickoff's) = **200,763**. Interior kickoffs for 32 members are taken as 9,000 sat in all [I: depends on the shape; the builder gives the exact figure].
+**Worked example** (0.1 sat/vB; K = 1 leaves without sales, as in the real 1.0 (`02-liquidity-sales.md`: sales only with K > 1); capacity 100,000; P(R) = 253; the spare set to its minimum, taken here as 0, as the independent review of 2026-12-10 recommends (M7: in K = 1 leaves without sales the spare is dead host capital) [I: the minimum the payout rule needs is to be fixed in `spec/exit.md` 3]). One member's subtree costs 100,253 (channel) + 253 (leaf transaction: 124 vB, fee 13, anchor 240) + 253 (leaf kickoff) = **100,759**. Interior kickoffs for 32 members are taken as 9,000 sat in all [I: depends on the shape; the builder gives the exact figure].
 
-- Rung X: 32 members, V_X = 32 × 200,763 + 9,000 = **6,433,416**.
+- Rung X: 32 members, V_X = 32 × 100,759 + 9,000 = **3,233,288**.
 - On a renewal day all 32 come: 30 are carried, 1 leaves with b = 60,000, 1 has moved by Lightning earlier (balance 0) and co-signs.
-- Y has the 30 carried members plus 1 new member: 31 members, V_Y = 31 × 200,763 + 8,700 = **6,232,353** [I: interior].
+- Y has the 30 carried members plus 1 new member: 31 members, V_Y = 31 × 100,759 + 8,700 = **3,132,229** [I: interior].
 - The combined transaction has one input and three P2TR outputs (Y's funding, the departing output, the host's change) and a P2A: 68 + 129 + 13 = 210 vB, fee **21**.
-- Host's change = 6,433,416 − 6,232,353 − 60,000 − 240 − 21 = **140,802**. Check: 6,232,353 + 60,000 + 140,802 + 240 + 21 = 6,433,416 ✓.
+- Host's change = 3,233,288 − 3,132,229 − 60,000 − 240 − 21 = **40,798**. Check: 3,132,229 + 60,000 + 40,798 + 240 + 21 = 3,233,288 ✓.
 - A carried member with 42,000 in X and `move_fee_sat` = 1,000 opens Y with commitment 0: member **41,000**, host 59,000 (capacity 100,000). The host's 1,000 is earned inside the channel.
 
-**The host's capital across the ladder** [I]. With the designer's 30 + 3 days and one rung of 32 members a day, about 33 rungs are alive: 33 × 6.43 M ≈ **212 M sat** (2.12 BTC) at these sizes. Carried members are funded from the dying rung in the same transaction, so the overlap costs extra capital only for members who join new or move by Lightning, and for absent members' leaves held to E: about 3/33 ≈ 9% at 30 + 3 if every rung is full [I]. Each absent member adds its whole subtree (200,763 here) until the host forces it out or E.
+With a spare of 100,000 per member, as in the drafts before that review, each subtree costs 200,763 and the rung 6,433,416: the spare doubles the host's capital for no benefit to anyone but an absent member at E.
+
+**The host's capital across the ladder** [I]. With the designer's 30 + 3 days and one rung of 32 members a day, about 33 rungs are alive: 33 × 3,233,288 = **106,698,504 sat** (about 1.07 BTC) at these sizes. Carried members are funded from the dying rung in the same transaction, so the overlap costs extra capital only for members who join new or move by Lightning, and for absent members' leaves held to E: about 3/33 ≈ 9% at 30 + 3 if every rung is full [I]. Each absent member adds its whole subtree (100,759 here) until the host forces it out or E. K > 1 leaves with sales (feature 2) add the sale stock on top.
 
 ## 7. What must be online when
 
 | Who | When |
 |---|---|
-| Member | Once in one window of the dying period (D = 3 chances); its app running ("renews only while running", Q12). On a phone, woken by a push (feature 8) |
+| Member | Once in one window of the dying period (D = 3 chances); its app running ("renews only while running", Q12). On a phone, woken by a push (feature 8). On a desktop, which nobody can wake, the window must be long: a day-long window, or several windows a day (RL-C7). Separately, its watcher or tower runs at least once per watch interval (`spec/exit.md` 4; feature 11 discloses this) |
 | Host | Every day: the window, the day's lobby, the rounds, the broadcast and bumping until buried, the cut's kickoffs |
 | Tower or watcher | As today (watch interval), plus the stale-tier-2 pause rules (LADDERING-DESIGN 8.6) |
 
@@ -123,11 +125,13 @@ LADDERING-DESIGN 12 lists every change (X1 to X12, and the new text of 12.2). Th
 LADDERING-DESIGN 15's decisions D1 to D18 stand as proposed there. The full scope adds:
 
 - `[OPTIONS] RL-C1 Active and dying periods — designer: "mildly suggest an active period of 30 days and a dying period of 3 days" (1242/1) — options: 30 + 3; shorter on signet; set from data — choice: 30 + 3 as the mainnet default term, 4 + 2 days of 20 blocks on regtest (LADDERING-DESIGN 13), and a few hours a day on signet; final values from signet wake-up data — revisit when mainnet terms are set.`
-- `[OPTIONS] RL-C2 On demand or a fixed ladder, under the inversion — designer: a fixed daily ladder; under the original design an absent client cost the LSP nothing at the timeout, under the inversion (1143/26) it costs the LSP a forced exit or the capacity at E — options: (a) a fixed daily window whatever the numbers; (b) on demand: a successor rung only when a rung starts dying; (c) a fixed cadence of every k days, k a term with k ≤ the dying period's days, and no rung on a day below the minimum — choice: (c). Under the inversion every absent member costs the host money, so punctuality matters more than in the original design: a published cadence gives members predictable renewal dates (the "Renewed until" line, LADDERING-DESIGN 4.4) and phones a known wake time; k ≤ D guarantees every dying period contains a rotation day; small hosts choose a larger k and get (b)'s economy, large hosts k = 1 and the designer's ladder — revisit after the signet runs measure attendance.`
+- `[OPTIONS] RL-C2 On demand or a fixed ladder, under the inversion — designer: a fixed daily ladder; under the original design an absent client cost the LSP nothing at the timeout, under the inversion (1143/26) it costs the LSP a forced exit or the capacity at E — options: (a) a fixed daily window whatever the numbers; (b) on demand: a successor rung only when a rung starts dying; (c) a fixed cadence of every k days, k a term with k ≤ the dying period's days, and no rung on a day below the minimum — choice: (c). Under the inversion every absent member costs the host money, so punctuality matters more than in the original design (the independent review of 2026-12-10 reaches the same conclusion: a fixed cadence gives the host D chances to collect each member before E): a published cadence gives members predictable renewal dates (the "Renewed until" line, LADDERING-DESIGN 4.4) and phones a known wake time; k ≤ D guarantees every dying period contains a rotation day; small hosts choose a larger k and get (b)'s economy, large hosts k = 1 and the designer's ladder — revisit after the signet runs measure attendance.`
 - `[OPTIONS] RL-C3 Reuse of the close's round — spec/close.md 1.1 D16: two purposes, shared rules — options: one purpose; two sharing text — choice: two (as close.md); move.md cites close.md's sections rather than copying them — revisit never.`
 - `[DEVIATION] RL-C4 Settle open point 11 with a release rather than waive it — exit.md E-2 step 4: settle before building rotation; LADDERING-DESIGN D17: build with it open (X1) — options: waive (X1); key handover (refused, feature 1 EL-C2); stored nonces (refused); the two-party stateless release of feature 1 (b′) — choice: the release, which keeps the MUST intact for K = 1 trees; for K > 1 leaves, where the member is not the last of two signers, X1's waiver remains the fallback, for the owner — revisit if review rejects BIP 327 DeterministicSign for this use.`
 - `[OPTIONS] RL-C5 Room bought at rotation — designer: account limit upgrades are sales (1242/2) — options: only mid-life sales; also at rotation — choice: also at rotation, as the cheap default: a larger capacity in Y costs no chain step, merges chains, and is fully covered from creation — revisit never.`
 - `[OPTIONS] RL-C6 Members who miss every window — designer: "they MUST exit the mechanism" (1242/1); design 2: paid capacity at E — options: auto-exit; left behind — choice: left behind, no automatic exit (exit.md 4.4: "MUST NOT start an exit merely because E is near"), except a member above coverage, whose wallet publishes its own path before E (RL-3) — revisit never.`
+- `[OPTIONS] RL-C7 Window length while members are desktops — designer: clients come "on the specific times that the LSP is constructing the new factory", woken by push on phones (1242/1; 1143/3 "The mobile app is the target use-case"); LADDERING-DESIGN 6: a daily window, the app must be open; independent review of 2026-12-10 (item 4, M8): the desktop window is the weakest point — options: (a) one short daily window; (b) several windows a day; (c) a window as long as a day, the host batching whoever came — choice: (c) for desktops, (a) only for members a push can wake (feature 8); the Lightning path (LADDERING-DESIGN 6.4) stays the fallback for a member who cannot meet any window; the owner's phone decision (README question on platform) is taken before the rotation build starts — revisit when a phone client exists.`
+- `[OPTIONS] RL-C8 The spare in K = 1 leaves — spec/exit.md 3: a spare under every leaf, paid to the member at E; review M7: without sales it is dead host capital — options: keep the current spare; set it to the minimum the payout rule needs; remove it from K = 1 leaves — choice: the minimum, as the default host term, so the ladder's capital is about halved (section 6); the member's protection is its capacity payout, not the spare — revisit if a K = 1 spare is ever given a use (it cannot be sold, 02).`
 
 ## 11. Tests and signet proofs
 
@@ -144,7 +148,7 @@ LADDERING-DESIGN 13: R1 to R17 and R2a to R2h, regtest, multi-process. Added:
 - Design 2 in code, the channel engine (opening states with a carried balance), Slice 2 payments (the Lightning path).
 - `spec/close.md` (PR #210) and its code (PR #214).
 - Feature 1 (b′) for open point 11; feature 2 for chains and coverage; feature 8 for phones; feature 9 for the window notices.
-- Owner: row 137's final answer; RL-C2's cadence; RL-C4's release versus waiver.
+- Owner: row 137's final answer; RL-C2's cadence; RL-C4's release versus waiver; whether a phone client is in the real 1.0 (RL-C7, feature 8), decided before the rotation build.
 
 ## 13. Effort estimate
 
@@ -159,6 +163,6 @@ SAFE lane (transaction building, the safety rule, the signer, the journal).
 | Lightning path (PR 8) | 5 |
 | Close-into-next with balances (PR 9) | 6 |
 | Partial close, censorship, stopped ladder (PR 10) | 8 |
-| Full-scope additions (multi-channel carry, room at rotation, coverage check, release) | 6 |
+| Full-scope additions (multi-channel carry, room at rotation, coverage check, release, day-long windows, minimum spare) | 8 |
 | Tests R1 to R17, R2a to R2h, R-RL-1 to R-RL-4, signet milestone (PR 11) | 12 |
-| **Total** | **about 69** |
+| **Total** | **about 71** |
