@@ -51,6 +51,29 @@ Added in draft 5 (checked 2026-11-16 against the document itself):
 |---|---|---|
 | HTML workers | HTML Living Standard, "Shared workers and the `SharedWorker` interface", https://html.spec.whatwg.org/multipage/workers.html | The constructor is `constructor((TrustedScriptURL or USVString) scriptURL, …)`, and its first step gets a Trusted Type compliant string for `TrustedScriptURL` with the sink name "SharedWorker constructor". Under the pages' `require-trusted-types-for 'script'; trusted-types 'none'` (5.4) no policy can make a `TrustedScriptURL`, so a page cannot create a shared worker; hence 10.3 has none |
 
+## Changes, 2026-12-09: the cooperative close (`close.md`)
+
+**Built on tentative owner decisions (2026-12-07) and decision register row 252; not itself reviewed.** A marked, dated exception to the frozen proto specs (D2B-19).
+
+| Change | Where |
+|---|---|
+| Factory `state` `closing`; the factory object's `close`; `ended_how = all_signed_close` defined | 16.1 |
+| New 16.5: the member's `GET …/close`, `POST …/close/approve`, `POST …/close/decline`; the host's `POST …/close/preview` and `POST …/close` | 16.5 |
+| Attention `close_offered`, `close_unfinished`; activity `close_signed`, `close_confirmed` | 11.4, 19 |
+
+
+## Changes, 2026-12-08: the recover calls as built (P5 build step 6; TENTATIVE)
+
+Built on tentative owner decisions (2026-12-07) and the coordinator's of 2026-12-08; not reviewed. Where this build departs from 15.6:
+
+| Change | Where |
+|---|---|
+| `{id}` of the recover calls is `fac_` and the hosted lobby's id after its `lob_` (factories have no id of their own before 1.0.0) | 15.6 |
+| The preview is bound to the exact tip as well: any new tip answers `preview_expired` (stricter than "a new tip changes the schedule's first transaction") | 15.6 |
+| Preview ids live in the program's memory only: single-use and 10 minutes as in 7.4, but not saved as spent (7.5); a restart forgets them, so a confirm after a restart answers `preview_expired` | 15.6, 7.5 |
+| Each sweep's `txid`, `vsize` and `fee_sat` come from the signer's own build (`gz_sg_host_sweep_preview`: every check of `host_sweep`, no signature, no pin), at the index the take would use now | 15.6 |
+| The release path (`fee_rate_sat_per_kvb`, `releases`) is not built: a rate answers `bad_value`, a preview after the start `not_yet`. The answer adds `held_sat`; `recover_progress` has no `*_so_far` amounts and `wait` yet | 15.6 |
+| A tree the signer does not hold this start answers `no_recovery_plan` with `params.reason = recovery_unheld` (fail closed) | 15.6 |
 ## Changes, 2026-12-08: the activity ledger built (local-api 19)
 
 **Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** Not itself reviewed. Each change is marked "(ledger edit 2026-12-08)" where it is made.
@@ -1532,6 +1555,8 @@ The example shows a 1.0.0 member with a live channel. **In Slice 1**, which has 
 | `exit_missed` | at_risk until seen | `factory_id`, `amount_lost_sat`: H_leaf + 1 passed without the commitment buried, and the host swept | 1.0.0 |
 | `funding_double_spent` | at_risk until seen | `factory_id`, `amount_lost_sat`: a funding input of a live factory spent by another buried transaction; the tree is void (`ended_how = void_funding`) | 1.0.0 |
 | `payout_due` | at_risk | `factory_id`, `end_height`: E is reached, the wallet is locked and holds no watch-and-exit bundle, so nothing publishes the payouts until the person unlocks (`spec/exit.md` 6.4, 6.6 W5). S4, 2026-12-08 | Slice 2 |
+| `close_offered` | important until answered | `factory_id`, `why` (`before_end_of_life` or `locked`), `check_id`: the host asks to close the factory with everyone; the person approves (16.5) or declines. Expires with the check (`close.md` 4) | The cooperative close piece |
+| `close_unfinished` | important until resolved | `factory_id`, `amount_sat`: a close this member signed got no result by the unfinished deadline; payments stay paused; offers leaving now (16.3) or waiting, which costs nothing under design 2 (`close.md` 7.1) | The cooperative close piece |
 | `paid_at_end_date` | important until seen | `factory_id`, `amount_sat`, `ended_how` (`paid_at_end_date`, `distribution_paid` or `mixed`): the factory ended by its payouts at E and the amounts are buried (`spec/exit.md` 6.4). S4, 2026-12-08 | Slice 2 |
 | `forced_by_host` | important until seen | `factory_id`, `amount_sat`: the host closed the member's channel with its own current commitment before E (`spec/exit.md` H6, path H-1); the balance waits in the member's output. S4, 2026-12-08 | Slice 2 |
 | `restored_commitment_choice` | at_risk | `factory_id`, `due` (`host_force_by`): a restored member whose host has not closed (`spec/exit.md` 5.7) | 1.0.0 |
@@ -2568,7 +2593,8 @@ The child spends the handle whole back to the wallet's own change chain. While a
 | `move_unfinished` | A move try's signatures went out and no result came back | 1.0.0 |
 | `left_behind` | The group moved on without this member | 1.0.0 |
 | `exiting` | Leaving alone, step by step | 1.0.0 |
-| `ended` | Over. `ended_how`: `all_signed_close`, `moved`, `left_alone`, `host_timeout` (a **member's** factory whose outputs the host took by its timeout, Slice 1's signet recovery included, `safety-rule.md` section 12 point 2), `host_timeout_recovered` (the **host's** factory, recovered by its own timeout sweeps, 15.6; S1.5, INTERIM), `funding_spent_elsewhere` (the host's factory, whose funding output was spent by something other than the root kickoff and buried; S1.5), `forced_by_host`, `void_funding` (a funding input of a live factory spent elsewhere and buried, `spec/exit.md` 7 C-h; 1.0.0); design 2 (S4, 2026-12-08; `spec/exit.md` 6.8's enumeration): `paid_at_end_date`, `distribution_paid`, `host_commitment_after_end`, `penalty_taken`, `mixed` | S1 (`host_timeout`); S1.5 (`host_timeout_recovered`, `funding_spent_elsewhere`) |
+| `closing` | A cooperative close this member signed (or, for the host, proposed) is out: payments paused until it is buried or dead (`close.md` 7). Carries `close` | The cooperative close piece |
+| `ended` | Over. `ended_how`: `all_signed_close` (the cooperative close, buried at depth B, `close.md` 8), `moved`, `left_alone`, `host_timeout` (a **member's** factory whose outputs the host took by its timeout, Slice 1's signet recovery included, `safety-rule.md` section 12 point 2), `host_timeout_recovered` (the **host's** factory, recovered by its own timeout sweeps, 15.6; S1.5, INTERIM), `funding_spent_elsewhere` (the host's factory, whose funding output was spent by something other than the root kickoff and buried; S1.5), `forced_by_host`, `void_funding` (a funding input of a live factory spent elsewhere and buried, `spec/exit.md` 7 C-h; 1.0.0); design 2 (S4, 2026-12-08; `spec/exit.md` 6.8's enumeration): `paid_at_end_date`, `distribution_paid`, `host_commitment_after_end`, `penalty_taken`, `mixed` | S1 (`host_timeout`); S1.5 (`host_timeout_recovered`, `funding_spent_elsewhere`) |
 
 - **`funding.needed`** (review gap G6): for a member, the larger of the program's floor and the member's `min_confirmations` **as copied at joining** (7.5). The floor is 3 blocks on signet, seen by both chain servers of the chain view (`safety-rule.md` section 12 point 3, **proposed, owner to confirm**, `OPEN-QUESTIONS.md` A4). For the host, which does not know members' conditions, the floor. `live` is reached at `needed`, never earlier.
 - **`still_watched`** on `abandoned`: `true` while the member follows the lobby (`safety-rule.md` C7) and the funding could still appear and make the creation live (C11), that is until funding input 0 is spent elsewhere and buried (then `dead`), the factory goes live, or its funding is buried and it is `funded_not_live`; `false` once the wallet stopped following the lobby (`watch_dropped`), although its funding could still appear: nothing would be credited in it. The interface never says "over" or "ended" while it is `true`. It is part of what `watching.state` counts (11.2).
@@ -2579,6 +2605,7 @@ The child spends the handle whole back to the wallet's own change chain. While a
 - `channels` is **1.1.0 reserved**: several channels in one factory (decision 5). `null` in 1.0.0; `channel` holds the one channel. Slice 1 has no channels: `channel` is `null`.
 - `covered_sat`: 1.1.0 reserved, `null`.
 - `trouble[]`: `{ "code", "at", "params" }` with `code` `old_state_published` (`answer`: `sent`, `confirmed`, `buried`), `host_caught_cheating`, `branch_partly_on_chain`, `funding_reorganised`, `host_fault_evidence` (two values under one version, or a version after the freeze). Answering is not winning: `answer` says how far it got.
+- `close` (the cooperative close piece; `close.md`): `null`, or `{ "state": "asked"|"signing"|"unfinished"|"held"|"broadcast"|"confirming"|"buried"|"dead", "amount_sat", "txid", "check_id", "proposed_at", "approval": "not_needed"|"needed"|"given"|"declined", "payments_paused": true|false }`. `amount_sat` is b, what the close pays this member (0: no output); for the host, `host_view.close` adds `{ "host_sat", "fee_sat", "members_ready", "members_not_ready": [ { "member", "reason" } ] }`.
 - `unfinished_round`: `null`, or `{ "purpose": "start"\|"move", "sent_at", "last_heard_at", "checked_to_height", "both_outcomes_watched": true, "deadline": { a date }, "payments_paused": true }`.
 - `host_view` (a factory this program hosts; then `channel` and `tree.path` are `null`): `{ "funded_sat", "members_online", "members_moved", "fee_funds_ready_sat", "deadlines": [ dates ], "tree": { "depth", "levels", "leaves", "leaf", "members" } }`. From S1.5 `host_view` also has `recovery` (15.6): `null` when the factory has no recovery plan, else `{ "state": "planned"|"running"|"done", "auto_from_height", "progress" }`. `host_view.tree` is the whole tree's shape, without any member's path, so the host's Slice 1 screen can show "the lobby, the tree and the confirmation" (`SLICES.md`; review gap G7).
 
@@ -2611,6 +2638,18 @@ The child spends the handle whole back to the wallet's own change chain. While a
 `will_not_move` means the next factory's terms do not fit, or the choice is `never`: the app does not move and will start leaving alone by the date in `dates`.
 
 ---
+
+### 16.5 Closing with everyone (the cooperative close; `close.md`)
+
+| Call | Release | Request | Answer | Errors |
+|---|---|---|---|---|
+| `GET /api/v1/factories/{id}/close` | The cooperative close piece | | The factory's `close` (16.1), or `null` | |
+| `POST /api/v1/factories/{id}/close/approve` | The cooperative close piece | `{ "request_id", "confirm": "close", "passphrase": "…" }` (4.8, kind A) | `200`, `close`. Records `close_approval` 1 and opens this factory's close gate (memory only) until the factory ends, `decline`, or the program stops (`close.md` 4) | `host_factory`, `not_live`, `too_late` (tip at or after E), `wrong_passphrase`, `wallet_restoring` |
+| `POST /api/v1/factories/{id}/close/decline` | The cooperative close piece | `{ "request_id" }` | `200`. Records `close_approval` 2; the wallet answers the host's checks not ready, reason 3. Does not undo a partial signature already out | `host_factory` |
+| `POST /api/v1/factories/{id}/close/preview` (host) | The cooperative close piece | `{ "feerate_sat_kvb" }` (optional; default R) | `{ "preview_id", "members": [ { "member", "amount_sat" } ], "host_sat", "fee_sat", "anchor_sat": 240, "vsize", "blocked_by": [ { "member", "reason" } ] }`, from the host's own records of each current commitment pair | `member_factory`, `not_live`, `htlc_in_flight`, `too_large` (above 10,000 vbytes), `too_late` |
+| `POST /api/v1/factories/{id}/close` (host) | The cooperative close piece | `{ "request_id", "preview_id", "confirm": "close" }` (4.8, kind B) | `202`, `host_view.close`: the close check is sent; amounts that differ from the preview's end it with `preview_stale` | `preview_expired`, `preview_stale`, `already_closing` |
+
+The person is never asked to confirm an amount: the wallet signs only a close paying exactly b (`safety-rule.md` C40), and the answer shows it. Approval is needed only before E_life or while the signing gate is closed (`close.md` 4).
 
 ## 17. Payments
 
@@ -2710,6 +2749,7 @@ What happened, newest first: payments, and everything the app did by itself, wit
 | Value | Release |
 |---|---|
 | `wallet_created`, `words_checked`, `lobby_found`, `joined`, `readied`, `unreadied`, `left`, `removed_by_host`, `refused`, `aborted_before_signatures`, `not_chosen`, `lobby_cancelled`, `signed`, `signing_unfinished`, `creation_abandoned`, `creation_dead`, `factory_live`, `funding_reorganised`, `host_fault_evidence`, `paused`, `resumed`, `lobby_opened` (host), `values_moved` (host), `ready_check_run` (host), `funded` (host), `host_recovered` (host), `received_coins`, `sent_coins` | S1 |
+| `close_signed` (both; `check_id`, `amount_sat`), `close_confirmed` (both; `txid`, `amount_sat`, at burial, with `ended_how = all_signed_close`) | The cooperative close piece |
 | `host_recovery_started` (host; `params.started_by`: `host` or `automatic`), `host_recovery_swept` (host; `txid`, `amount_sat`), `host_recovery_done` (host; `ended_how`); INTERIM | S1.5 |
 | `paid`, `received`, `payment_failed`, `invoice_made`, `moved`, `move_tried`, `move_unfinished`, `left_behind`, `leave_alone_started`, `leave_alone_step`, `leave_alone_done`, `old_state_answered`, `factory_ended`, `while_closed`, `restored`, `backup_exported`, `auto_join_told`, `auto_join_joined`, `auto_join_refused`, `settings_changed`, `offline`, `online`, `signed_in`, `revoked_all` | 1.0.0 |
 | `funding_spent_back` (host), `lobby_dropped_for_room` (member) (ledger edit 2026-12-08) | S1 |

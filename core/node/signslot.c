@@ -377,7 +377,25 @@ static gz_status_t sg_outcome(void *ctx, const gz_sign_outcome_t *o, gz_action_l
         return sg_queue(c, o) ? GZ_OK : gz_c_bug(c, ENG_SIGN);
     }
     for (size_t k = 0; k < o->n_blamed && k < GZ_SIGN_MAX_PARTICIPANTS; k++) memcpy(c->sg_blamed + 33 * k, o->blamed[k], 33);
-    int kind = (int)o->kind;
+    int kind = (int)o->kind, plan_refused = 0;
+    /* D33: the host's own exit engine plans the signed tree BEFORE H1, which signs the funding in AUTO mode
+     * (exit.md 6.8, "before it signs the funding"); a refusal (no slot, a tree it refuses) fails the lobby
+     * and drops the funding's plan below, so no factory is signed or broadcast without a recovery plan. */
+    if (c->cfg.host && c->fund_on && kind == GZ_SIGN_OUTCOME_FUNDING) {
+        size_t from = out->count;
+        const char *why = gz_xs_check(c, o->scope, gz_fd_round(c, o->round_id, o->scope), out, &st);   /* RULE-NODE:EXIT_PLAN_BEFORE_FUNDING */
+        if (st != GZ_OK) return st;
+        /* exit_hold is the exit engine's own save, not the lobby's (handoff.c: owners) */
+        for (size_t k = from; k < out->count; k++) {
+            if (k - c->base >= GZ_NODE_LIST_ACTIONS) return gz_c_bug(c, ENG_EXIT);
+            c->owner[k - c->base] = (int8_t)ENG_EXIT;
+        }
+        if (why) {
+            kind = GZ_SIGN_OUTCOME_FAILED;
+            plan_refused = 1;
+            if ((st = sg_line(c, out, why, o->scope, o->check_id, NULL, 0, NULL, 0)) != GZ_OK) return st;
+        }
+    }
     /* H1 before the lobby saves Funding (14.2); a failed H1 gives the lobby Failed. */
     if (c->cfg.host && c->fund_on && kind == GZ_SIGN_OUTCOME_FUNDING) {
         int h1 = gz_fd_h1(c, o);
@@ -403,11 +421,14 @@ static gz_status_t sg_outcome(void *ctx, const gz_sign_outcome_t *o, gz_action_l
     c->nested_bytes += out->used - used;
     c->sg_touched |= 1u << i;
     /* Funding, after the lobby's save and in the same bracket: the host applies H1's verdict (AUTO signs,
-     * saves, broadcasts); a member starts to watch the funding from its ack (P4.6). */
+     * saves, broadcasts), or, its exit plan refused, drops the funding's plan (released, Failed; nothing
+     * signed or sent; rev162 H1); a member starts to watch the funding from its ack (P4.6). */
     /* A member's exit plan, from its ack: the lobby and the round are held now (crypto re-check of #135). */
     if (!c->cfg.host && o->kind == GZ_SIGN_OUTCOME_FUNDING) gz_xs_want_plan(c, o->scope);
-    if (c->fund_on && o->kind == GZ_SIGN_OUTCOME_FUNDING)
-        return c->cfg.host ? gz_fd_apply(c, o->scope, out) : gz_fd_member_acked(c, o, out);
+    if (c->fund_on && o->kind == GZ_SIGN_OUTCOME_FUNDING) {
+        if (!c->cfg.host) return gz_fd_member_acked(c, o, out);
+        return plan_refused ? gz_fd_host_drop(c, o->scope, out) : gz_fd_apply(c, o->scope, out);   /* RULE-NODE:EXIT_REFUSED_DROPS */
+    }
     return GZ_OK;
 }
 
@@ -479,6 +500,11 @@ static int sg_tree(gz_node_t *c, const gz_terms_outer_t *o, const gz_tree_propos
     bi.funding_amount = p->funding_amount;
     memcpy(bi.funding_script, p->funding_script, 34);
     return gz_tree_build(&bi, sg_crypto(c), t) == GZ_TREE_B_OK;
+}
+
+int gz_sg_tree(gz_node_t *c, const gz_terms_outer_t *o, const gz_tree_proposal_t *p, gz_tree_t *t)
+{
+    return sg_tree(c, o, p, t);
 }
 
 /* The items to sign, one per tree transaction (tree_import.h): index i, tier 0, key path; the merkle

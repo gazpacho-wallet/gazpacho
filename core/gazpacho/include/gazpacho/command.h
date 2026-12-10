@@ -93,6 +93,17 @@
  * chain_in_doubt (no tip yet). */
 #define GZ_CMD_LEAVE_ALONE_PREVIEW 0x0701u
 #define GZ_CMD_LEAVE_ALONE         0x0702u
+/* The host's recovery (exit.md 6.8, "The host's recovery in the program"; P5,
+ * INTERIM): argument 12 the scope, 14 the sweeps' rate (u32, sat/kvB; 0: the
+ * exit port's fee_rate, else 100). The person's recover call (the preview's
+ * binding is the program's, api_recover.c): starts the factory's planned
+ * recovery engine. 202 started; 400 bad_request; 404 no_recovery_plan (no
+ * plan for the scope); 409 payout_tree, chain_in_doubt (no tip yet), not_yet
+ * (already started: the call would add nothing), nothing_to_recover (the
+ * recovery has ended); 503 exit_unavailable (no recovery engine: a member, or
+ * a host without exit memory or slots). In the node's bracket, like
+ * leave-alone, so a retry of its request id is answered again. */
+#define GZ_CMD_EXIT_RECOVER        0x0703u
 #define GZ_CMD_RANGE_API     0x0d
 #define GZ_CMD_RANGE_TEST    0x7e
 

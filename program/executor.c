@@ -34,6 +34,7 @@
 
 #include "gazpacho/command.h"
 #include "gazpacho/envelope.h"
+#include "gazpacho/exit_engine.h"
 #include "gazpacho/funding.h"
 #include "gazpacho/tree_import.h"
 #include "executor.h"
@@ -126,6 +127,19 @@ static int port_can_plan(void *ctx, uint64_t amount, uint64_t feerate, uint64_t 
     *n_coins = 1;
     *have_sat = amount / 2;
     return 0;
+}
+
+/* --test-owed N on a running host (test build; Slice 1.5 S4): the owed hook
+ * of the host's exit engines answers that member N (1-based, tree order, as
+ * the --test-sweep tool counts) is owed and every other member is not. The
+ * snapshot is taken at the plan (exit.md 6.8) and kept with it, so the
+ * outputs above that member are held (H15) for the plan's whole life. */
+static int TEST_OWED;
+
+static int port_test_owed(void *ctx, uint32_t member)
+{
+    (void)ctx;
+    return (int)member + 1 == TEST_OWED ? 1 : 0;   /* GZ_XE_OWED_YES : GZ_XE_OWED_NO */
 }
 #endif
 
@@ -1394,6 +1408,7 @@ void gzp_exec_close_storage(gzp_exec_t *ex)
     ex->store_open = 0;
 }
 
+
 int gzp_exec_incarnation(gzp_exec_t *ex, int number)
 {
     char err[200] = "";
@@ -1530,8 +1545,8 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     if (!ex->sign_mem && !(ex->sign_mem = malloc(gz_node_sign_size()))) abort();
     cfg.sign_mem = ex->sign_mem;
     cfg.sign_mem_size = gz_node_sign_size();
-    /* The exit engines' memory (P4: leaving alone), the same way; zeroed at each start, which
-     * rebuilds every exit from the journal. */
+    /* The exit engines' memory (P4: leaving alone; P5: the host's recovery), the same way; zeroed at each
+     * start, which rebuilds every exit from the journal. */
     if (!ex->exit_mem && !(ex->exit_mem = malloc(gz_node_exit_size()))) abort();
     memset(ex->exit_mem, 0, gz_node_exit_size());
     cfg.exit_mem = ex->exit_mem;
@@ -1539,6 +1554,15 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     cfg.tip = (uint32_t)ex->opt->tip;
     cfg.host_funding = GZ_HOST_FUNDING_AUTO;
     cfg.wallet = ex->wallet_port; /* the host's coins (wport.h; P4.6) */
+    /* The host's role of the same exit table (spec/exit.md 6.8; P5 step 4): a host that funds plans each
+     * factory's recovery before it signs the funding (D33), so every funding host has it. */
+    if (cfg.host && ex->wallet_port) {
+        cfg.exit_slots = GZ_NODE_EXIT_SLOTS;
+        /* The exit port (P5 step 5): the signer holds each live factory's tree again at every start, from the
+         * journal's exit_hold, and signs the sweeps; the wallet gives the destination (exitport.h). */
+        gzp_exitport_start(&ex->exitport, ex->net->secp, ex->keys, ex->wport);
+        cfg.exit_port = &ex->exitport.port;
+    }
     cfg.funding_burial = ex->funding_burial; /* the wallet port was opened with the same B */
     cfg.member_signing = (gz_member_signing_t)ex->opt->member_signing; /* until the load: gz_node_member_signing */
     ex->member_signing = -1;
@@ -1555,6 +1579,10 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     cfg.test_unfinished_ms = (uint32_t)ex->opt->test_unfinished_ms;
     cfg.sign_tick_ms = (uint32_t)ex->opt->test_sign_tick_ms;
     cfg.test_engines = (uint32_t)ex->opt->test_engines;
+    if (ex->opt->test_owed && cfg.exit_mem) {   /* --test-owed N: member N owed (S4's H15 run) */
+        TEST_OWED = ex->opt->test_owed;
+        cfg.exit_owed = port_test_owed;
+    }
     /* The fault switches that must know the fundings (faults.h) see what sign_plan returns. */
     if (ex->wallet_port) cfg.wallet = gzp_fault_port(ex->opt, (const gz_wallet_port_t *)ex->wallet_port);
     if (ex->opt->test_funds && ex->wallet_port) {   /* --test-funds short|unknown */
@@ -1625,6 +1653,9 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
             ev.kind = GZ_EVENT_CHAIN;
             ev.u.chain.kind = GZ_CHAIN_NEW_TIP;
             ev.u.chain.height = ex->chain->tip.height;
+            /* with its hash: the tip-synced that follows names it, and an engine that compares the two (the
+             * exit engine) would drop the sync and wait for the next block (P5 step 6) */
+            memcpy(ev.u.chain.block_hash, ex->chain->tip.hash, 32);
             gzp_log("chain-tip told height=%u", ex->chain->tip.height);
             deliver(ex, &ev);
             drain(ex);
@@ -1650,5 +1681,7 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
 wipe:
     if (ex->node) OPENSSL_cleanse(ex->node, gz_node_size());
     if (ex->sign_mem) OPENSSL_cleanse(ex->sign_mem, gz_node_sign_size());
+    if (ex->exit_mem) OPENSSL_cleanse(ex->exit_mem, gz_node_exit_size());
+    gzp_exitport_end(&ex->exitport);
     return rc;
 }
