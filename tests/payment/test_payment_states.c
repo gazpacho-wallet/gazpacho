@@ -2,7 +2,7 @@
  * 10) in the three-node simulator: the payer's and the payee's pending,
  * done, failed and stuck, with back_by and may_need_chain, each reached,
  * then rebuilt by an engine restored from the journal alone; every node
- * killed at each of its actions and restarted shows the same end. Rule 12
+ * killed at each of its actions and restarted shows the same end. Rule 14
  * switched off: the payee shows done at release, before the fulfil's
  * removal is irrevocable, and is not told to claim on chain when the host
  * stops: it holds nothing for a payment it was told is done. Built on
@@ -210,7 +210,7 @@ static void payee_states(void)
     back_by = gz_pay_go_on_chain_by(SP_TIP + 58u + GZ_PAY_PAD, SP_N, SP_A_, SP_B_, SP_M);
     CHECK(back_by == SP_TIP + 9u);   /* h − (B − 1) − (n + 1)·A − M = h − 52 */
     CHECK(received(inv.hash, &v) == GZ_PAY_OK);
-#if GZ_PAY_RULE_OFF == 12
+#if GZ_PAY_RULE_OFF == 14
     /* off: done at release, while the payee holds nothing of it; the host
      * stops, and at go_on_chain_by(h) − A nothing says to claim on chain:
      * by h the host takes the payment back and the payee is out AMT */
@@ -218,7 +218,7 @@ static void payee_states(void)
     sp_set_tip(&S, back_by - SP_A_);
     CHECK(received(inv.hash, &v) == GZ_PAY_OK && v.state == GZ_PAY_ST_DONE && !v.may_need_chain);
     CHECK(gz_che_member_balance(S.payee.e[0]) == 0);
-    printf("  rule 12 off: shown done with %llu sat held; nothing says to claim it on chain\n",
+    printf("  rule 14 off: shown done with %llu sat held; nothing says to claim it on chain\n",
            (unsigned long long)gz_che_member_balance(S.payee.e[0]));
 #else
     CHECK(v.state == GZ_PAY_ST_PENDING && v.back_by == back_by && !v.may_need_chain);
@@ -318,7 +318,7 @@ static void replay(void)
 int main(void)
 {
     ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
-#if GZ_PAY_RULE_OFF == 12
+#if GZ_PAY_RULE_OFF == 14
     payee_states();
     (void)payer_states;
     (void)replay;

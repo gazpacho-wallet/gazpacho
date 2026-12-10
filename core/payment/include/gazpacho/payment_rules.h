@@ -30,7 +30,8 @@ enum {
     GZ_PAY_RULE_ROUTING = 9,     /* PM-4: the fee within the person's routing limit */
     GZ_PAY_RULE_STOP_PAYEE = 10, /* PM-10 step 4 (a), exit.md 4.4: no payment toward m after host_stop_credit(m) */
     GZ_PAY_RULE_H22 = 11,        /* safety-rule.md H22, SL2-C3c: a restored host proves its records current first */
-    GZ_PAY_RULE_CREDIT = 12      /* PM-17, SL2-C5: the payee shows done only once the fulfil's removal is irrevocable */
+    /* 12 and 13 are pay-engine's (FWD_ID, DEADLINE; decision C486) */
+    GZ_PAY_RULE_CREDIT = 14      /* PM-17, SL2-C5: the payee shows done only once the fulfil's removal is irrevocable */
 };
 
 #endif

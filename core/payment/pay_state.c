@@ -70,7 +70,7 @@ gz_pay_err_t gz_pay_view_received(const gz_pay_t *p, const uint8_t hash[32], gz_
     if (r) {
         const gz_pay_chan_t *c = r->ch < p->cfg.n_ch ? &p->cfg.ch[r->ch] : NULL;
         if (r->state == GZ_PAY_IN_RELEASED && c) {
-            if (!GZ_PAY_RULE(GZ_PAY_RULE_CREDIT)) {   /* rule 12 off: shown done at release */
+            if (!GZ_PAY_RULE(GZ_PAY_RULE_CREDIT)) {   /* rule 14 off: shown done at release */
                 v->state = GZ_PAY_ST_DONE;
                 return GZ_PAY_OK;
             }
