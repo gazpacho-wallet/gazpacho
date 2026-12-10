@@ -227,12 +227,26 @@ static inline void sp_id(const char *label, uint8_t id[33])
     chw_label(label, id + 1);
 }
 
+/* The simulator's zero-balance gate (14, C538: the engine credits a member
+ * nothing without a callback). These channels are a design-2 factory's that
+ * passed it (gate_passed = 1), so every credit is let through, as the node's
+ * live gate does for such a factory. */
+static inline int sp_gate(void *ctx, uint64_t owed_held, uint64_t owed_new)
+{
+    (void)ctx;
+    (void)owed_held;
+    (void)owed_new;
+    return 1;
+}
+
 static inline void sp_ccfg(chw_t *w, chw_party_t *party, gz_che_config_t *c, gz_ch_side_t role)
 {
     memset(c, 0, sizeof *c);
     c->role = role;
     chw_state(w, &c->base, 0);
     c->gate_passed = 1;
+    c->gate = sp_gate;
+    c->gate_ctx = NULL;
     c->ctx = w->ctx;
     c->signer.ctx = party;
     c->signer.vnonce = simp_vnonce;
