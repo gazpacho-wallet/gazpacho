@@ -1,0 +1,84 @@
+# The large factory: how big, and where it stops
+
+Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.
+
+The test is `program_big_factory` (`tests/program/big_factory.py`). It runs on Bitcoin Core 29.1 regtest, in the nightly deep checks (label `slow`), and not per pull request. Every fee is 0.1 sat/vB. The numbers below come from one run on the build server on 2026-12-09 (`big-factory.json` in the run's folder).
+
+## The answer in one paragraph
+
+**The program forms, funds and runs a factory of at most 23 members.** At 24 members and above, including 32, 64 and 127, the host refuses the terms when the lobby opens (`400 bad_terms`), before any member joins and before any coin moves. The refusal comes from check M2 (`gz_terms_check_tree_size`, `core/lobby/fit.c`): the tree would need more signed transactions than the signing engine holds (`GZ_SIGN_MAX_ITEMS` = 64). Behind it sit two more caps of 32: participants per round (`GZ_SIGN_MAX_PARTICIPANTS`, which is also a wire-format bound, `GZ_RMSG_MAX_PARTICIPANTS`) and lobby seats (`GZ_LOBBY_MAX_SEATS`). The refusal is clean, and the test asserts that. **The tree itself scales to 127 members:** built by the rules and the import byte for byte, signed with every key in one process, funded, two exits at the deepest leaves, the host's sweeps, and a ledger exact to the satoshi. This test weakens nothing. Raising the program's limits is a product decision, listed at the end.
+
+## What runs
+
+| Part | Members | Processes | What happens |
+|---|---|---|---|
+| Program | 16, 23 (the ceiling) | host + every member a separate `gazpacho-test` | Lobby, signing round, funding, Live; host stopped; two members at the deepest leaves leave alone through the node's commands (S2, then S3); host's timeout spends of the other root outputs (S4, `--test-sweep`); ledger |
+| Program | 32, 64, 127 | host only | The open is refused (`bad_terms`, M2); the test checks that nothing was broadcast and the host's coin is unspent; no member is started |
+| One process | 64, 127 | `tree_massexit` holds every key (test keys) | The tree signed in one process, funded; the two deepest members' paths published step by step; the host's timeout spends of the other root outputs; ledger |
+
+The ramp follows the owner's rule of 2026-12-09: the sizes run one after another. Before each size the run needs a 1-minute load below 6, more than 4 GB available and swap not growing, and otherwise waits. Members start in batches of 8, and a watchdog stops everything if available memory falls below 2 GB. The lowest available memory seen in the run was 11,829 MB.
+
+## Results
+
+| | Program 16 | Program 23 | Program 32 | Program 64 | Program 127 | One process 64 | One process 127 |
+|---|---|---|---|---|---|---|---|
+| Shape (interior, leaf) | [4], 3 | [8], 3 | [8], 3 | [8], 3 | [8, 4], 3 | [8], 3 | [8, 4], 3 |
+| Depth D / path length | 3 / 5 | 3 / 5 | 3 / – | 4 / – | 4 / – | 4 / 6 | 4 / 6 |
+| Tree transactions | 45 | 62 | 89 | 185 | 358 | 185 | 358 |
+| Outcome | Live, exits, sweeps | Live, exits, sweeps | **refused at open** | **refused at open** | **refused at open** | funded, exits, sweeps | funded, exits, sweeps |
+| Factory output (sat) | 3,211,510 | 6,422,771 | – | – | – | 12,847,315 | 25,692,363 |
+| Funding fee (sat, vB) | 16, 154 | 16, 154 | nothing sent | nothing sent | nothing sent | 210, 2,019 (test wallet) | 153, 1,477 (test wallet) |
+| Signing round | 2.6 s | 1.8 s | – | – | – | 0.34 s wall, 0.19 s CPU | 0.35 s wall, 0.34 s CPU |
+| Memory | host 43 MB; member 42 MB avg, 44 MB peak; all 17 processes 719 MB | host 43 MB; member 42 MB avg, 44 MB peak; all 24 processes 1,015 MB | host 41 MB | host 41 MB | host 41 MB | peak 29 MB | peak 29 MB |
+| Path fees (two paths, sat) | 120 (7 steps) | 137 (7 steps) | – | – | – | 154 (8 steps) | 163 (8 steps) |
+| Anchors | 7 × 240, each spent by the engine's anchor-only child (fee 1,680) | 7 × 240, likewise | – | – | – | 8 × 240, left unspent | 8 × 240, left unspent |
+| Host sweeps (count, fees, back) | 3, 39, 2,408,394 | 7, 91, 5,619,586 | – | – | – | 7, 91, 11,241,062 | 7, 91, 22,480,479 |
+| Ledger: fees + left | 1,839 + 3,209,671 | 1,908 + 6,420,863 | – | – | – | 245 + 12,847,070 | 254 + 25,692,109 |
+| Slowest exit (blocks) | 42 | 43 | – | – | – | 8 (harness pace) | 8 (harness pace) |
+
+Notes on the table:
+
+- **Depth D** is the number of fixed levels (terms.md 4.2). A path is D + 2 tree transactions in Slice 1.5, which has no commitment yet.
+- **Signing round.** For the program, this is the time from `sign-begin` to Funding on the host, with every member on one machine. For one process, it is the wall time and CPU time of `tree_massexit build`, which signs every transaction with every key, and its peak RSS.
+- **Fees.** Funding is the funding transaction's fee. Path fees are the fees of the tree transactions on chain (the two paths). Each step carries a 240-sat anchor. The program's exit engine sent every step as a package with a 65-byte anchor-only child, so the 240 sat went to fees and the child's one output is a zero-value OP_RETURN. The test checks both and finds every child on chain. The one-process steps went alone at the node's 0.1 sat/vB floor, leaving their anchors unspent. Either way the anchors are in the ledger. The funding in the one-process part comes from the node's test wallet, so its fee is not the host's. Sweeps are the host's timeout spends at 0.1 sat/vB.
+- **Ledger.** The factory output equals every fee plus every output left unspent, to the satoshi, from the chain alone. Every output left is named, and every one except the children's zero-value OP_RETURNs is unspent on chain: anchors not spent by a child, the two members' channel and spare outputs, the tree outputs under the exited branch that wait for the host's deeper sweeps, and the host's sweep outputs. Every output of the root kickoff is spent exactly once, by a path step or a host sweep.
+
+## Exit delay against the bounds
+
+In the program runs, the first member's whole path (5 steps) took 42 and 43 blocks from its confirm to its exit's end, with steps confirming 7 to 10 blocks apart. The second member (S3) needed only its own 2 steps: about 30 blocks. The least possible is D + 2 steps + B = 8 blocks. The allowance (D + 2)·A + B, with A = 6, is 33 blocks, and the measured exits exceed it; see finding 2.
+
+- **Placement need** (exit.md 4.4, signet constants): E − E_wd ≥ (B − 1) + S_spare + (D + 3)·A + M_host. That is 190 blocks at D = 3 and 196 at D = 4, far below BOLT's 2,016-block ceiling. The terms in the test (lifetime 4,320) clear it.
+- **Timeouts.** The host's per-level timeouts (`cltv`) span 25 (D = 3) and 35 (D = 4) blocks below the root outputs' height L, and every exit ended well before the first timeout on its path. The test asserts this.
+- The one-process exits run at the harness's own pace (one block a step, no exit engine), so they show only the least number of blocks, not a measurement.
+
+## Signing messages against the limits
+
+Computed from `signing.h`'s formulas, with this tree's items and signers in place of the engine's maxima. These are not captured from the wire.
+
+| Bytes | 16 | 23 | 64 | 127 | Limit |
+|---|---|---|---|---|---|
+| Signers of the root | 17 | 24 | 65 | 128 | 32 (`GZ_SIGN_MAX_SIGNERS`, `GZ_RMSG_MAX_PARTICIPANTS`) |
+| Proposal (bound, with the 8,192-byte funding cap) | 11,464 | 12,374 | 17,704 | 25,894 | 65,533 unsplit |
+| A member's nonces | 772 | 772 | 906 | 906 | 65,533 unsplit |
+| The host's nonces to one member (its path) | 3,902 | 4,682 | 11,318 | 20,548 | 65,533 unsplit |
+| Every item's nonces at once | 16,622 | 22,314 | **75,182** | **147,720** | 65,533 unsplit; 1,048,576 split |
+
+At 64 members and above, the host's message carrying every item's nonces no longer fits one unsplit envelope (65,533 bytes). It needs the split form, which goes up to 1 MiB (`GZ_RMSG_MAX_WHOLE`). The engine's own static bound (`GZ_SIGN_MAX_MSG`, 266,726 bytes) assumes at most 32 signers on at most 64 items, so it would have to grow with any raised limit.
+
+## Memory
+
+A member process held 42 MB RSS on average after Live (peak 44 MB, the same at 16 and 23 members), and the host 43 MB. The 23-member factory took about 1 GB for its 24 processes. Memory hardly depends on the factory's size at 16 to 23 members, so a 127-member factory as separate processes would need about 127 × 42 MB ≈ 5.3 GB for its members on one machine. That fits this server's 15 GB but leaves little room beside other work. It was not run, because the program refuses that size. The one-process build peaked at 29 MB at both 64 and 127 members (0.2 to 0.35 s of CPU to sign every transaction with every key).
+
+## Findings
+
+1. **[CRITICAL] The program stops at 23 members; SuperScalar's exhibition runs 127.** The binding check is M2 at the lobby's open: the tree must fit the signing engine's 64 items. After that come 32 participants (an engine and wire-format bound) and 32 seats. All of them fail closed, at the open, with no coin moved. Reaching 64 or 127 members needs, together: `GZ_SIGN_MAX_ITEMS` ≥ 358 (127 members, shape [8, 4]); `GZ_SIGN_MAX_PARTICIPANTS`, `GZ_SIGN_MAX_SIGNERS` and the wire's `GZ_RMSG_MAX_PARTICIPANTS` ≥ 128 (a messages.md change); `GZ_LOBBY_MAX_SEATS` ≥ 127 plus standbys; `GZ_NODE_MAX_CONNS` (64) above the member count; and messages that use the split form. That is the signing engine (SAFE lane) and the specs, not this test. The tree code already handles it (the one-process part).
+2. **The exit engine's pace on regtest is about 8 to 9 blocks per step.** Blocks were mined every 2 s here, and the engine's waits are counted in time, so this overstates what a 10-minute chain would show. It is still more than A = 6 (exit.md 4.3, "measured by S2"). S2 on signet should measure A. The test records the figure and does not assert it.
+3. **The host's deeper sweeps are not on main** (P5's recover call, #181). The host sweeps only root outputs. The tree outputs under an exited member's branch stay on chain, named in the ledger, for the deeper sweeps to collect.
+
+## How to run it
+
+```
+GZ_BITCOIN_BIN=<folder with bitcoind and bitcoin-cli> ctest --test-dir build -R '^program_big_factory$' --output-on-failure
+```
+
+Options for a direct run: `--sizes 16,32,64,127` (the program's ramp; the ceiling is added) and `--tree-sizes 64,127` (one process). The run takes about 23 minutes on the build server.

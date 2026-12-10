@@ -74,9 +74,17 @@ static const field S_LOBBIES_READY[] = {{"request_id", T_STR, 1}, {"passphrase",
 static const field S_SIGNING[] = {{"based_on_version", T_INT, 1}, {"member_signing", T_STR, 1},
                                   {"confirm_member_signing", T_STR, 0}, {"host_funding", T_STR, 0}, {NULL, 0, 0}};
 static const field S_RID[] = {{"request_id", T_STR, 1}, {NULL, 0, 0}};
+static const field S_RECOVER_PREVIEW[] = {{"fee_rate_sat_per_kvb", T_INT, 0}, {NULL, 0, 0}};
+static const field S_RECOVER[] = {{"request_id", T_STR, 1}, {"preview_id", T_STR, 1}, {"confirm", T_STR, 1},
+                                  {"confirm_back_sat", T_INT, 1}, {"passphrase", T_STR, 1}, {NULL, 0, 0}};
 /* Leaving alone (16.3): the person confirms the words and the amount it showed. */
 static const field S_LEAVE[] = {{"request_id", T_STR, 1}, {"preview_id", T_STR, 1}, {"confirm", T_STR, 1},
                                 {"confirm_amount_sat_estimate", T_INT, 1}, {"passphrase", T_STR, 1}, {NULL, 0, 0}};
+/* A stuck funding's child (15.7): the rate asked for, then the preview's fee echoed. */
+static const field S_SPEED_PREVIEW[] = {{"fee_rate_sat_per_kvb", T_INT, 1}, {NULL, 0, 0}};
+static const field S_SPEED[] = {{"request_id", T_STR, 1}, {"preview_id", T_STR, 1}, {"confirm_fee_sat", T_INT, 1},
+                                {NULL, 0, 0}};
+static const field S_HOST_SETUP[] = {{"based_on_version", T_INT, 1}, {"speed_up_output", T_STR, 1}, {NULL, 0, 0}};
 static const field S_DRAFT[] = {
     {"name", T_STR, 0}, {"description", T_STR, 0}, {"profile", T_STR, 0}, {"target", T_INT, 0},
     {"minimum", T_INT, 0}, {"deadline_at", T_INT, 0}, {"on_shortfall", T_STR, 0}, {"ready_window_ms", T_INT, 0},
@@ -154,6 +162,18 @@ static const gz_route ROUTES[] = {
     S1(M_GET, "/api/v1/factories", H_CALL, GZ_API_C_FACTORIES, 0, NULL, "cursor,limit"),
     S1(M_GET, "/api/v1/factories/{fac}", H_CALL, GZ_API_C_FACTORY, 0, NULL, NULL),
     S1(M_GET, "/api/v1/factories/{fac}/dates", H_CALL, GZ_API_C_FACTORY_DATES, 0, NULL, NULL),
+    /* the host's recovery (15.6; S1.5, INTERIM): {fac} is the hosted lobby's id until factories have their own */
+    S1(M_POST, "/api/v1/host/factories/{fac}/recover/preview", H_CALL, GZ_API_C_RECOVER_PREVIEW, 0, S_RECOVER_PREVIEW, NULL),
+    S1(M_POST, "/api/v1/host/factories/{fac}/recover", H_HOST_OPEN, GZ_API_C_RECOVER, F_RID | F_KINDA | F_ACT, S_RECOVER, NULL),
+    S1(M_GET, "/api/v1/host/factories/{fac}/recover", H_CALL, GZ_API_C_RECOVER_GET, 0, NULL, NULL),
+    /* the dates and what the app will do by itself (16.2; pulled to S1.5 by the UX plan, UX-S5) */
+    S1(M_GET, "/api/v1/schedule", H_CALL, GZ_API_C_SCHEDULE, 0, NULL, NULL),
+    /* a stuck funding (15.7, S1.5): a child on the speed-up handle; kind B, it pays a fee */
+    S1(M_POST, "/api/v1/host/lobbies/{lob}/speed-up/preview", H_CALL, GZ_API_C_SPEED_UP_PREVIEW, 0, S_SPEED_PREVIEW, NULL),
+    S1(M_POST, "/api/v1/host/lobbies/{lob}/speed-up", H_CALL, GZ_API_C_SPEED_UP, F_RID | F_FRESH | F_ACT, S_SPEED, NULL),
+    /* the host's setup (15.7: speed_up_output); moves no coin, so no fresh sign-in */
+    S1(M_GET, "/api/v1/host/setup", H_CALL, GZ_API_C_HOST_SETUP_GET, 0, NULL, NULL),
+    S1(M_PUT, "/api/v1/host/setup", H_CALL, GZ_API_C_HOST_SETUP_PUT, F_ACT, S_HOST_SETUP, NULL),
     /* funding (18) */
     S1(M_GET, "/api/v1/wallet", H_CALL, GZ_API_C_WALLET, 0, NULL, NULL),
     S1(M_POST, "/api/v1/wallet/address", H_CALL, GZ_API_C_WALLET_ADDRESS, 0, S_NONE, NULL),
@@ -193,11 +213,11 @@ static const gz_route ROUTES[] = {
     RES(M_POST, "/api/v1/invoices", R_100),
     RES(M_GET, "/api/v1/invoices/{x}", R_100),
     S1(M_POST, "/api/v1/factories/{fac}/leave-alone/preview", H_CALL, GZ_API_C_LEAVE_PREVIEW, 0, NULL, NULL),
-    S1(M_POST, "/api/v1/factories/{fac}/leave-alone", H_CALL, GZ_API_C_LEAVE_ALONE, F_RID | F_KINDA | F_ACT, S_LEAVE, NULL),
+    /* kind A (4.8): every other check, then the passphrase, then the act (H_HOST_OPEN's path) */
+    S1(M_POST, "/api/v1/factories/{fac}/leave-alone", H_HOST_OPEN, GZ_API_C_LEAVE_ALONE, F_RID | F_KINDA | F_ACT, S_LEAVE, NULL),
     S1(M_GET, "/api/v1/factories/{fac}/leave-alone", H_CALL, GZ_API_C_LEAVE_PROGRESS, 0, NULL, NULL),
     RES(M_GET, "/api/v1/factories/{x}/move", R_100),
     RES(M_POST, "/api/v1/factories/{x}/move", R_100),
-    RES(M_GET, "/api/v1/schedule", R_100),
     RES(M_POST, "/api/v1/backup/export", R_100),
     RES(M_POST, "/api/v1/backup/import", R_100),
     RES(M_POST, "/api/v1/backup/ask-host", R_100),
@@ -241,7 +261,6 @@ static const gz_route ROUTES[] = {
     RES(M_POST, "/api/v1/host/factories/{x}/force-close/preview", R_100),
     RES(M_POST, "/api/v1/host/factories/{x}/force-close", R_100),
     RES(M_GET, "/api/v1/host/earnings", R_100),
-    RES(M_GET, "/api/v1/host/setup", R_100),
     RES(M_PATCH, "/api/v1/host/setup", R_100),
     RES(M_PUT, "/api/v1/host/node", R_100),
     RES(M_POST, "/api/v1/host/node/test", R_100),

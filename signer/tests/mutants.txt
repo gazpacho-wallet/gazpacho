@@ -167,7 +167,7 @@ sweep-zeroes	signer/sweep.c	    if (out) memset(out, 0, cap);\n    if (len) *len
 sweep-zeroes-late	signer/sweep.c	        memset(out, 0, cap);\n        return e;	        return e;
 # check 1: own tree; 2: profile; 3: leaf
 sweep-tree	signer/sweep.c	        if (!(e[i] = output_of(h, &in[i]))) return GZ_SG_E_SWEEP_TREE;	        if (!(e[i] = output_of(h, &in[i]))) e[i] = &h->out[0];
-sweep-tree-held	signer/sweep.c	    h = held_of(sg, slot->scope);\n    if (!h) return GZ_SG_E_NOT_YET;\n    memset(spent	    h = held_of(sg, slot->scope);\n    if (!h) h = &sg->held[0];\n    memset(spent
+sweep-tree-held	signer/sweep.c	    *h = held_of(sg, slot->scope);\n    if (!*h) return GZ_SG_E_NOT_YET;\n    memset(spent	    *h = held_of(sg, slot->scope);\n    if (!*h) *h = &sg->held[0];\n    memset(spent
 sweep-profile	signer/sweep.c	    if (!h->interim) return GZ_SG_E_SWEEP_PROFILE;	
 sweep-leaf	signer/sweep.c	        if (e[i]->kind != SG_SW_CLTV && e[i]->kind != SG_SW_CSV) return GZ_SG_E_SWEEP_LEAF;	
 sweep-leaf-key	signer/sweep.c	sl = leaf_of(e[i]->kind, e[i]->lock, s->factory_pub, script, leafh[i]);	sl = leaf_of(e[i]->kind, e[i]->lock, s->contribution_pub, script, leafh[i]);
@@ -195,7 +195,7 @@ sweep-pin-set	signer/sweep.c	    if (h->pin == GZ_SG_SWEEP_NO_PIN) h->pin = wall
 # check 9: SIGHASH_DEFAULT, the script path, the slot's own factory key
 sweep-sighash	signer/sweep.c	gzt_sigmsg(tx, spent, i, GZT_SIGHASH_DEFAULT, msg, &len)	gzt_sigmsg(tx, spent, i, GZT_SIGHASH_ALL, msg, &len)
 sweep-spend-type	signer/sweep.c	    msg[SW_SPEND_TYPE_AT] = 0x02;	
-sweep-key	signer/signer.c	1u + slot->key_index, kp, pub, xonly);	3u + slot->key_index, kp, pub, xonly);
+sweep-key	signer/signer.c	1u + slot->key_index, kp, pub, xonly);	3u + slot->key_index, kp, pub, xonly);	1
 # check 10: the fee
 sweep-fee-ceiling	signer/sweep.c	    if (fee > sweep_fee_at(sg->cfg.sweep_ceiling, vsize)) return GZ_SG_E_FEE;	
 sweep-fee-5pct	signer/sweep.c	    if (fee * 100u > total * GZ_SG_SWEEP_MAX_FEE_PCT) return GZ_SG_E_FEE;	
@@ -203,3 +203,7 @@ sweep-fee-dust	signer/sweep.c	 || total - fee < GZ_SG_SWEEP_DUST) return GZ_SG_E
 sweep-ceiling-default	signer/signer.c	    if (sg->cfg.sweep_ceiling == 0) sg->cfg.sweep_ceiling = GZ_SG_SWEEP_CEILING_DEFAULT;	
 sweep-ceiling-bound	signer/signer.c	    if (cfg->sweep_ceiling > GZ_SG_FEERATE_HARD_MAX) return GZ_SG_E_ARG;	
 policy-host-sweep	signer/policy.c	GZ_SG_SIGHASH_TREE_MUSIG | GZ_SG_SIGHASH_HOST_SWEEP, 0, 1},	GZ_SG_SIGHASH_TREE_MUSIG, 0, 1},
+# --- host_sweep_preview (P5 build step 6, TENTATIVE). Tests: signer/tests/test_signer_sweep.c test_preview
+sweep-preview-args	signer/sweep.c	    if (!txid || !vsize) return GZ_SG_E_ARG;	    if (0) return GZ_SG_E_ARG;
+sweep-preview-fee	signer/sweep.c	    e = sweep_unsigned(sg, slot, inputs, n, locktime, wallet_index, reported_mark, fee, &tx, spent, leafh, &s, &h);\n    /* no signature	    e = sweep_unsigned(sg, slot, inputs, n, locktime, wallet_index, reported_mark, fee * 0, &tx, spent, leafh, &s, &h);\n    /* no signature
+sweep-preview-index	signer/sweep.c	    e = sweep_unsigned(sg, slot, inputs, n, locktime, wallet_index, reported_mark, fee, &tx, spent, leafh, &s, &h);\n    /* no signature	    e = sweep_unsigned(sg, slot, inputs, n, locktime, wallet_index + 2, reported_mark, fee, &tx, spent, leafh, &s, &h);\n    /* no signature
