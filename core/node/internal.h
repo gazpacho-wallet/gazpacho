@@ -329,6 +329,7 @@ typedef struct {
         uint8_t checked;
     } lwc[CHP_LWC_MAX];
     uint32_t n_lwc;
+    struct gz_node *node;           /* the node the channel's gate asks (chanpart.c chp_gate); set at activation */
 } chp_chan_t;
 
 typedef struct {

@@ -346,6 +346,13 @@ def channel_cases(exe, work, logs, procs):
           "13: the member's channel: other_n 1, 0 revoked, one entry and its penalty (%s)" % ms)
     check(ms.get("member_balance") == "0" and hs.get("member_balance") == "0",
           "13: no member balance is credited (member %s, host %s)" % (ms.get("member_balance"), hs.get("member_balance")))
+    # C513: the channel part asks the node's zero-balance gate at the open and at every credit. A stand-in
+    # channel's leaf is in no held round, so the gate answers UNKNOWN: closed at the open and for one more sat.
+    check(ms.get("gate") == "0" and ms.get("credit_gate") == "0" and hs.get("gate") == "0" and
+          hs.get("credit_gate") == "0",
+          "13: the zero-balance gate is closed for a channel of no held design-2 factory, at the open and for a "
+          "credit (member %s/%s, host %s/%s)" % (ms.get("gate"), ms.get("credit_gate"), hs.get("gate"),
+                                                  hs.get("credit_gate")))
     check(hs.get("own_n") == "1" and h1 is not None and hs.get("own_txid") == h1.group(1),
           "13: the host's latest own commitment is 1")
     if not (rv and h1):
@@ -461,6 +468,8 @@ def channel_cases(exe, work, logs, procs):
     check(n6 == 2, "fix round: after a restart the penalty is sent at every tip again (%d)" % n6)
     rs = status(mr)
     check(rs.get("member_balance") == "0", "13: still no member balance after the restart")
+    check(rs.get("gate") == "0" and rs.get("credit_gate") == "0",
+          "13: the gate, asked again at the start, is still closed (%s/%s)" % (rs.get("gate"), rs.get("credit_gate")))
     no_node_error(mr, "restarted member")
     mr.stop()
     locked_cases(exe, work, start_member, chan, funding, revoked, latest, mk, first)

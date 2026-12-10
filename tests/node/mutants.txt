@@ -718,3 +718,22 @@ exit-stale-plan-offered	core/node/exitslot.c	    return memcmp(x->plan.funding.t
 exit-preview-id-unchecked	core/node/exitslot.c	pid.len != 16 || memcmp(pid.data, id, 16) != 0)	pid.len != 16)
 exit-preview-id-optional	core/node/exitslot.c	if (gz_rec_find(cmd, GZ_CMD_REC_ARGS + 4, &pid) != 1 || pid.len	if (gz_rec_find(cmd, GZ_CMD_REC_ARGS + 4, &pid) != 1 ? 0 : pid.len
 exit-confirm-amount-unchecked	core/node/exitslot.c	amt.len != 8 || gz_get_u64(amt.data) != 0)	amt.len != 8)
+
+# --- C513: the zero-balance gate in the channel (safety-rule.md 12; channel.md CN-17, CN-18). Engine mutants are
+# killed by test_channel_interim (channel_interim_zero_balance); chanpart.c's by program_composite (case 13's gate=
+# and credit_gate= on the member's and the host's status, and after the restart), which this tool does not run.
+ch-gate-not-asked	core/channel/chan_engine.c	    if (!e->cfg.gate) return 1;	    if (1) return 1;
+ch-gate-answer-ignored	core/channel/chan_engine.c	    return e->cfg.gate(e->cfg.gate_ctx, held, held + amount) == 1;	    return (void)e->cfg.gate(e->cfg.gate_ctx, held, held + amount), 1;
+ch-gate-without-credit	core/channel/chan_engine.c	held, held + amount) == 1;	held, held) == 1;
+ch-gate-open-ignored	core/channel/chan_engine.c	    if (!e->cfg.gate_passed) return 0;	    if (0) return 0;
+ch-gate-host-add-skipped	core/channel/chan_engine.c	if (me(e) == GZ_CH_SIDE_HOST && !gate_credit(e, amount)) return GZ_CHE_E_REFUSED;	if (0) return GZ_CHE_E_REFUSED;
+ch-gate-member-in-skipped	core/channel/chan_engine.c	if (me(e) == GZ_CH_SIDE_MEMBER && !gate_credit(e, m->amount)) return fail(e, out);	if (0) return fail(e, out);
+ch-gate-release-skipped	core/channel/chan_engine.c	if (!gate_credit(e, a->amount) || !expiry_ok(e, a) ||	if (!expiry_ok(e, a) ||
+chp-gate-call-removed	core/node/chanpart.c	    return k && k->node && chp_zb_ok(k->node, k, owed_held, owed_new);	    return (void)owed_held, (void)owed_new, k && k->node;
+chp-zb-answer-ignored	core/node/chanpart.c	    return gz_c_zb_credit(c, k->scope, &op, owed_held, owed_new, NULL) == GZ_ZB_OK;	    return (void)gz_c_zb_credit(c, k->scope, &op, owed_held, owed_new, NULL), 1;
+chp-open-gate-ignored	core/node/chanpart.c	    cfg->gate_passed = chp_zb_ok(c, k, held,	    cfg->gate_passed = 1 || chp_zb_ok(c, k, held,
+chp-open-no-callback	core/node/chanpart.c	    cfg->gate = chp_gate;	    cfg->gate = NULL;
+# untested chp-gate-call-removed: killed by program_composite (credit_gate=1 on the status), not run by this tool
+# untested chp-zb-answer-ignored: killed by program_composite (gate=1 and credit_gate=1), not run by this tool
+# untested chp-open-gate-ignored: killed by program_composite (gate=1 on both sides), not run by this tool
+# untested chp-open-no-callback: reachable only once the open passes (a design-2 factory, H1/G2); with the open closed the engine credits nothing either way; test_channel_interim's interim_member_in and interim_release cover the engine's per-update ask
