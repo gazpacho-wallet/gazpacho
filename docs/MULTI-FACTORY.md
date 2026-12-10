@@ -396,6 +396,8 @@ Testing: the simulator runs the planner with seeded random rules, crashes at eve
 
 ### 7.7 Coverage (1.1.0)
 
+[MILESTONE-ONLY] MT-53, No on-chain reserve; old-state window equal to the revocation window. Here: "1.1.0": coverage, and the member's on-chain coin above it, are real-1.0 matters. Real 1.0: a member above its coverage keeps a small on-chain coin (decision 5); under a timed layer such a member may have about a day (03). Designed: `docs/full-scope/02-liquidity-sales.md` 6.3; `docs/full-scope/03-timed-levels.md` 7.
+
 With sales, a balance can exceed coverage; a member above coverage under a timed layer has under a day of safe absence and needs an on-chain coin **[V: `safety-rule.md` 7, 8; decision 5]**. Moving resets coverage in the destination (decision 5). G3 (2.5) keeps moves from creating that state; the roll-forward rule treats "above coverage" as a reason to move early.
 
 ---

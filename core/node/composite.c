@@ -71,6 +71,7 @@ gz_status_t gz_node_init(gz_node_t *c, const gz_ports_t *ports, const gz_node_co
     if (sst != GZ_OK) return sst;
     if ((sst = gz_fd_init(c)) != GZ_OK) return sst;   /* the funding engine, beside it (P4.6) */
     if ((sst = gz_xs_init(c)) != GZ_OK) return sst;   /* the exit table (P4), and its host role (P5) */
+    if ((sst = gz_cl_init(c)) != GZ_OK) return sst;   /* the cooperative close, beside it (closeslot.c) */
 #ifdef GZ_TEST_KINDS
     te_hooks_t hooks = {c, gz_c_handoff, gz_c_handoff_now};
     for (int i = 0; i < c->n_test; i++) {

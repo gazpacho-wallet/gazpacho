@@ -69,6 +69,13 @@ Options (docs/SLICE-1.5-PLAN.md, P7):
                                    refused (400) and never reaches the node,
                                    as a server that will not relay it (S1's
                                    re-send refused; review rev2nd191 F2)
+      "refuse_spend": ["<txid>:<vout>", ...]
+                                   a posted transaction (or package member)
+                                   spending one of these outpoints is
+                                   refused (400) and never reaches the node:
+                                   what every party signed stays held off
+                                   the chain, whatever its txid (S14f(2),
+                                   S14g(2))
   A missing or unreadable control file is no change.
 """
 import base64
@@ -105,6 +112,7 @@ class Control:
         self.stamp = None
         self.package, self.hide, self.freeze_at, self.mempool_min = PACKAGE_DEFAULT, set(), None, None
         self.refuse = set()
+        self.refuse_spend = set()
         self.lie = {}
 
     def refresh(self):
@@ -133,6 +141,10 @@ class Control:
             refuse = c.get("refuse", [])
             if not isinstance(refuse, list) or not all(isinstance(t, str) for t in refuse):
                 raise ValueError("refuse is not a list of txids")
+            refuse_spend = c.get("refuse_spend", [])
+            if not isinstance(refuse_spend, list) or not all(
+                    isinstance(o, str) and len(o.split(":")) == 2 and o.split(":")[1].isdigit() for o in refuse_spend):
+                raise ValueError("refuse_spend is not a list of txid:vout")
             package = c.get("package", PACKAGE_DEFAULT)
             if not isinstance(package, bool):
                 raise ValueError("package is not true or false")
@@ -151,6 +163,7 @@ class Control:
         self.package = package
         self.hide = {t.lower() for t in hide}
         self.refuse = {t.lower() for t in refuse}
+        self.refuse_spend = {(o.split(":")[0].lower(), int(o.split(":")[1])) for o in refuse_spend}
         self.freeze_at = freeze_at
         self.lie = {t.lower(): d for t, d in lie.items()}
         self.mempool_min = None if mempool_min is None else float(mempool_min)
@@ -311,10 +324,16 @@ def package(body):
 
 
 def refused(p, body):
-    """A posted transaction (/tx) or package member whose txid the control refuses."""
+    """A posted transaction (/tx) or package member whose txid, or one of whose inputs, the control refuses."""
     try:
         raws = [body.decode().strip()] if p == ["tx"] else json.loads(body.decode())
-        return any(isinstance(r, str) and rpc("decoderawtransaction", r)["txid"] in CTL.refuse for r in raws)
+        for r in raws:
+            if not isinstance(r, str):
+                continue
+            d = rpc("decoderawtransaction", r)
+            if d["txid"] in CTL.refuse or any((i.get("txid", ""), i.get("vout", -1)) in CTL.refuse_spend for i in d["vin"]):
+                return True
+        return False
     except (UnicodeDecodeError, ValueError, RuntimeError):
         return False
 
@@ -325,7 +344,7 @@ def answer(path, body=None):
     IDX.sync()
     p = path.split("?")[0].strip("/").split("/")
     if body is not None:
-        if CTL.refuse and refused(p, body):
+        if (CTL.refuse or CTL.refuse_spend) and refused(p, body):
             return 400, "text/plain", b"refused by this server (test control)"
         if p == ["tx"]:
             try:
