@@ -2463,6 +2463,7 @@ static gz_status_t chp_resume(void *e, gz_action_list_t *out, int *more)
 static gz_status_t chp_handle(void *e, const gz_event_t *ev, gz_action_list_t *out)
 {
     gz_node_t *c = e;
+    gz_status_t st;
     switch (ev->kind) {
     case GZ_EVENT_MESSAGE_RECEIVED: return on_message(c, ev, out);
     case GZ_EVENT_PEER_CONNECTED:
