@@ -63,6 +63,8 @@ from gzp_harness import Checks, Proc, cmd, peer_id  # noqa: E402
 
 check = Checks()
 CH_KEYS, CH_OPEN, CH_FEE = 0x7e90, 0x7e91, 0x7e92
+SET_CONDITIONS = 0x0d03
+FEE_CAP = 1000  # sat/kvB: the member's max_tree_feerate, its update_fee ceiling (C463)
 CHP_FUNDING = 1000500
 CHP_KICK = CHP_FUNDING + 240
 PARENT_FEE = 2000
@@ -234,6 +236,14 @@ def run(exe, work, logs, procs, node, net, shim, coins):
 
     def bp(k):
         return bytes.fromhex(k["rev"] + k["pay"] + k["del"] + k["htlc"] + k["anchor"])
+
+    # C463: a member opens a channel only with an update_fee ceiling in its conditions
+    mmark = mc.mark()
+    mc.send(cmd(SET_CONDITIONS, (12, struct.pack(">BHQIIIHBB", 0, 0, 0, FEE_CAP, 0, 0, 0, 0, 0)),
+                (14, struct.pack(">I", 0))))
+    if not check(mc.wait_for(r"command-result .*status=200", start=mmark, timeout=10) is not None,
+                 "the member saves conditions with a fee cap of %d sat/kvB" % FEE_CAP):
+        return
 
     mmark, hmark = mc.mark(), hc.mark()
     mc.send(cmd(CH_OPEN, (12, bytes.fromhex(hkey)), (14, scope), (16, index), (18, c), (20, hf), (22, bp(hkf)),
