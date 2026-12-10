@@ -72,8 +72,8 @@ gz_pay_err_t gz_pay_invoice(gz_pay_t *p, uint32_t ch, uint64_t amount_msat, uint
     if (!r) return GZ_PAY_E_FULL;
     memset(r, 0, sizeof *r);
     /* PM-2: the preimage and payment_secret from the secret class */
-    if (p->cfg.random.secret(p->cfg.random.ctx, r->preimage, 32) != 0 ||
-        p->cfg.random.secret(p->cfg.random.ctx, r->secret, 32) != 0) {
+    if (p->cfg.random.fill(p->cfg.random.ctx, r->preimage, 32) != 0 ||
+        p->cfg.random.fill(p->cfg.random.ctx, r->secret, 32) != 0) {
         memset(r, 0, sizeof *r);
         return GZ_PAY_E_STATE;
     }

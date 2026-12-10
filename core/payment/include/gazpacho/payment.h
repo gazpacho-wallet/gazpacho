@@ -121,10 +121,12 @@ typedef struct {
                      gz_pay_hop_t *hop, uint8_t next[GZ_PAY_ONION_LEN]);
 } gz_pay_onion_t;
 
-/* The randomness port's secret class (PM-2). 0 on success. */
+/* The randomness port's secret class (PM-2): preimages and payment secrets
+ * are drawn from it. Named `fill` as the node's randomness port is
+ * (ports.h); not the key port's secret() hook (signer.md 7.1). 0 on success. */
 typedef struct {
     void *ctx;
-    int (*secret)(void *ctx, uint8_t *out, size_t len);
+    int (*fill)(void *ctx, uint8_t *out, size_t len);
 } gz_pay_random_t;
 
 /* ---- what the node knows of each channel ---- */
