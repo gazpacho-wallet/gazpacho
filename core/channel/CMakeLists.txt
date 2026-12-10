@@ -84,7 +84,7 @@ target_link_libraries(test_channel_reconnect PRIVATE gazpacho_channel gazpacho_s
 target_include_directories(test_channel_reconnect PRIVATE ${GZ_CH_TESTS})
 target_compile_options(test_channel_reconnect PRIVATE ${GZ_NEW_CODE_WARNINGS})
 add_test(NAME channel_reconnect COMMAND test_channel_reconnect)
-foreach(rule 15)
+foreach(rule 15 24)
   add_executable(test_channel_reconnect_off${rule} ${GZ_CH_TESTS}/test_channel_reconnect.c ${GZ_CH_DIR}/chan_engine.c)
   target_link_libraries(test_channel_reconnect_off${rule} PRIVATE gazpacho_channel gazpacho_signer)
   target_include_directories(test_channel_reconnect_off${rule} PRIVATE ${GZ_CH_TESTS})
@@ -210,4 +210,14 @@ find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
   add_test(NAME channel_vectors_py
     COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/tools/channel-vectors.py --check ${GZ_CH_TESTS}/vectors.txt)
+  # C365, C430: no two channel rules share a number, and every rule-off
+  # build names a rule that exists; the selftest shows a shared id fails.
+  add_test(NAME channel_rules_unique
+    COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/tools/check-channel-rules.py ${PROJECT_SOURCE_DIR})
+  add_test(NAME channel_rules_unique_selftest
+    COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/tests/tools/test_check_channel_rules.py)
 endif()
+add_executable(test_rev2nd200 ${GZ_CH_TESTS}/test_rev2nd200.c)
+target_link_libraries(test_rev2nd200 PRIVATE gazpacho_channel)
+target_include_directories(test_rev2nd200 PRIVATE ${GZ_CH_TESTS})
+add_test(NAME channel_rev2nd200 COMMAND test_rev2nd200)

@@ -122,6 +122,7 @@ static const char *att_code(uint8_t code)
     case GZ_ATT_FUNDING_UNWATCHED: return "funding_unwatched";
     case GZ_ATT_WATCH_DROPPED: return "watch_dropped";
     case GZ_ATT_WATCH_BUDGET_FULL: return "watch_budget_full";
+    case GZ_ATT_FUNDED_NOT_LIVE: return "funded_not_live";
     default: return NULL;
     }
 }
@@ -130,7 +131,7 @@ static const char *att_code(uint8_t code)
  * lobby's slot gone. Every other code's item names its lobby, else it is left out (no_lobby). */
 static int att_lobby_optional(uint8_t code)
 {
-    return code == GZ_ATT_FUNDING_UNWATCHED || code == GZ_ATT_WATCH_DROPPED;
+    return code == GZ_ATT_FUNDING_UNWATCHED || code == GZ_ATT_WATCH_DROPPED || code == GZ_ATT_FUNDED_NOT_LIVE;
 }
 
 /* The lobby's role: its own view says it (kind 2 joined, kind 3 hosted);
@@ -227,6 +228,21 @@ static int att_build(const gzp_view_t *v, const gzp_view_obj_t *o, gzp_attention
     if (code == GZ_ATT_WATCH_BUDGET_FULL && gz_rec_find(all, GZ_VAT_WHICH, &f) == 1 && f.len == 1 &&
         (f.data[0] == GZ_WHICH_ALL || f.data[0] == GZ_WHICH_ABANDONED))
         ap(params, cap, &w, "%s\"which\":\"%s\"", w > 1 ? "," : "", f.data[0] == GZ_WHICH_ALL ? "all" : "abandoned");
+    /* funded_not_live (11.4): the funding txid (display order) and why; an item without both is left out */
+    if (code == GZ_ATT_FUNDED_NOT_LIVE) {
+        static const char *const whys[] = {NULL, "not_held", "left", "late"};
+        static const char HX[] = "0123456789abcdef";
+        char txid[65];
+        gz_bytes_t y;
+        if (gz_rec_find(all, GZ_VAT_FUNDING_TXID, &f) != 1 || f.len != 32 || gz_rec_find(all, GZ_VAT_WHY, &y) != 1 ||
+            y.len != 1 || y.data[0] < 1 || y.data[0] > 3) {
+            *why = "no_funding";
+            return 0;
+        }
+        for (int b = 0; b < 32; b++) { txid[2 * b] = HX[f.data[31 - b] >> 4]; txid[2 * b + 1] = HX[f.data[31 - b] & 15]; }
+        txid[64] = 0;
+        ap(params, cap, &w, "%s\"funding_txid\":\"%s\",\"why\":\"%s\"", w > 1 ? "," : "", txid, whys[y.data[0]]);
+    }
     /* watch_dropped, one item for every lobby dropped (round 6, ruling 50): how many, and the newest */
     if (code == GZ_ATT_WATCH_DROPPED && gz_rec_find(all, GZ_VAT_DROPS, &f) == 1 && f.len == 4)
         ap(params, cap, &w, "%s\"count\":%lu", w > 1 ? "," : "", (unsigned long)gz_get_u32(f.data));

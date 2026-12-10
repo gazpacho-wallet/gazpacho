@@ -5,8 +5,11 @@
  * pending; SIM-CH-16, the host behind and the member behind. Built on
  * tentative owner decisions (2026-12-07).
  *
- * Built again as test_channel_reconnect_off15 with rule 15 (BEHIND) off,
- * where it runs SIM-CH-16's member-behind case and asserts the loss.
+ * A released secret is final across a reconnection (rev2nd197 H-1).
+ *
+ * Built again as test_channel_reconnect_offN with rule N off (15 BEHIND:
+ * SIM-CH-16's member-behind case; 24 RELEASED: the released fulfil), where
+ * it runs that scenario and asserts the loss.
  *
  * The simulator opens the gate (a design-2 factory that passed it) to run
  * payments; nothing in the program opens it. */
@@ -251,6 +254,124 @@ static void member_behind(void)
     sim_free(&S);
 }
 
+/* ---- rev2nd197 H-1: a released secret is final (rule 24, RELEASED) ----
+ * The host offers at the least expiry L8 allows, takes the member's
+ * update_fulfill_htlc, drops the connection before signing, waits a block
+ * and reconnects. The member's fulfil is kept and sent again: the payment
+ * is credited, never failed back. Off: the fulfil is forgotten, the retry
+ * fails L8, the engine says to fail it back and lets the member do it, and
+ * the host keeps the preimage and the money. */
+static void released_kept(void)
+{
+    uint8_t pre[32], hs[32];
+    uint64_t id;
+    gz_che_env_t env;
+    int r, host_has_preimage = 0;
+    uint32_t i, sent;
+    hash_of(pre, hs, 40);
+    CHECK(sim_init(&S, ctx, 1, 1));
+    S.member.cfg.min_expiry_delta = 40;
+    S.member.cfg.host_stop_credit = 10000;
+    S.member.e->cfg = S.member.cfg;
+    memset(&env, 0, sizeof env);
+    env.tip = 600;
+    env.pkg_ok = 1;
+    env.copy_any = 1;
+    env.copy_through = GZ_CHE_NONE;
+    gz_che_set_env(S.member.e, &env);
+    CHECK(sim_open(&S));
+    id = S.host.e->p.next_id;
+    CHECK(sim_call_add(&S, &S.host, 50000, hs, 640) == GZ_CHE_OK);   /* tip + delta */
+    CHECK(sim_sync(&S) == 0);
+    CHECK(gz_che_irrevocable(S.member.e, GZ_CH_SIDE_HOST, id));
+    CHECK(sim_call_fulfill(&S, &S.member, id, pre) == GZ_CHE_OK);
+    if (GZ_CH_RULE(GZ_CH_RULE_RELEASED)) CHECK(gz_che_released(S.member.e, id));
+    CHECK(sim_deliver(&S, &S.host) == GZ_CHE_OK);   /* the host holds the preimage */
+    for (i = 0; i < S.host.e->p.n_upd; i++)
+        if (S.host.e->p.upd[i].kind == GZ_CHE_FULFILL && memcmp(S.host.e->p.upd[i].preimage, pre, 32) == 0)
+            host_has_preimage = 1;
+    CHECK(host_has_preimage);
+    /* one block; the host reconnects (nothing in flight survives) */
+    S.member.e->env.tip = 601;
+    S.host.in.head = S.host.in.tail;
+    S.member.in.head = S.member.in.tail;
+    sent = S.member.n_sent;
+    CHECK(sim_reconnect(&S) == 0);
+    CHECK(sim_sync(&S) == 0);
+    if (!GZ_CH_RULE(GZ_CH_RULE_RELEASED)) {
+        /* the loss */
+        r = sim_call_fulfill(&S, &S.member, id, pre);
+        CHECK(r == GZ_CHE_E_REFUSED && gz_che_must_fail_back(S.member.e, id));
+        CHECK(sim_call_fail(&S, &S.member, id) == GZ_CHE_OK);
+        CHECK(sim_sync(&S) == 0);
+        CHECK(S.member.e->p.own_state.member_balance == 0 && S.member.e->p.own_state.n_htlcs == 0);
+        sim_free(&S);
+        return;
+    }
+    /* the fulfil went again after channel_reestablish, by itself */
+    {
+        int again = 0;
+        for (i = sent; i < S.member.n_sent; i++)
+            again += S.member.sent[i].type == GZ_CHE_MSG_FULFILL && S.member.sent[i].id == id &&
+                     memcmp(S.member.sent[i].preimage, pre, 32) == 0;
+        CHECK(again == 1);
+    }
+    CHECK(!gz_che_must_fail_back(S.member.e, id));
+    CHECK(gz_che_fail(S.member.e, id, &S.out) != GZ_CHE_OK);
+    CHECK(S.member.e->p.own_state.member_balance == 50000 && S.host.e->p.own_state.member_balance == 50000);
+    CHECK(S.member.e->p.own_state.n_htlcs == 0 && S.host.e->p.own_state.n_htlcs == 0);
+    CHECK(agree() && can_close(&S.member) && can_close(&S.host));
+    sim_free(&S);
+}
+
+#if GZ_CH_RULE_OFF == 0
+/* rev2nd197 L-5: a side that cannot produce its own secret for the
+ * revocation the other side holds fails the channel instead of skipping
+ * the check. */
+static void own_secret_missing(void)
+{
+    uint8_t pre[32], hs[32];
+    uint64_t n;
+    uint32_t i;
+    hash_of(pre, hs, 42);
+    CHECK(sim_init(&S, ctx, 1, 1));
+    CHECK(sim_open(&S));
+    CHECK(sim_call_add(&S, &S.host, 30000, hs, 700) == GZ_CHE_OK);
+    CHECK(sim_sync(&S) == 0);
+    n = S.host.e->p.own_n;
+    CHECK(n > 0);
+    for (i = 0; i < sizeof S.host.e->p.my_pt / sizeof S.host.e->p.my_pt[0]; i++)
+        if (S.host.e->p.my_pt[i].used && S.host.e->p.my_pt[i].n == n - 1)
+            memset(&S.host.e->p.my_pt[i], 0, sizeof S.host.e->p.my_pt[i]);
+    CHECK(sim_reconnect(&S) != 0 || S.host.e->p.failed);
+    CHECK(S.host.e->p.failed);
+    sim_free(&S);
+}
+
+/* Released, then the channel fails before the fulfil is committed: the
+ * payment stays released (claimed on chain by go_on_chain_by, 13.3), never
+ * failed back. */
+static void released_then_failed(void)
+{
+    uint8_t pre[32], hs[32];
+    uint64_t id;
+    gz_che_msg_t bad;
+    hash_of(pre, hs, 41);
+    CHECK(sim_init(&S, ctx, 1, 1));
+    CHECK(sim_open(&S));
+    id = S.host.e->p.next_id;
+    CHECK(sim_call_add(&S, &S.host, 30000, hs, 700) == GZ_CHE_OK);
+    CHECK(sim_sync(&S) == 0);
+    CHECK(sim_call_fulfill(&S, &S.member, id, pre) == GZ_CHE_OK);
+    memset(&bad, 0, sizeof bad);
+    bad.type = GZ_CHE_MSG_COMMIT;   /* a commitment_signed that does not verify */
+    CHECK(gz_che_recv(S.member.e, &bad, &S.out) == GZ_CHE_E_FAILED && S.member.e->p.failed);
+    CHECK(gz_che_released(S.member.e, id) && !gz_che_must_fail_back(S.member.e, id));
+    CHECK(gz_che_fail(S.member.e, id, &S.out) != GZ_CHE_OK);
+    sim_free(&S);
+}
+#endif
+
 int main(void)
 {
     ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
@@ -260,9 +381,13 @@ int main(void)
     resend_order();
     host_behind();
     member_behind();
+    released_kept();
+    released_then_failed();
+    own_secret_missing();
 #else
     switch (GZ_CH_RULE_OFF) {
     case GZ_CH_RULE_BEHIND: member_behind(); break;
+    case GZ_CH_RULE_RELEASED: released_kept(); break;
     default: CHECK(0);
     }
 #endif

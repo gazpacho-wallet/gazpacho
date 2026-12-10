@@ -141,12 +141,26 @@ static void sim_ch_10(void)
 {
     static const uint64_t bad[3] = {99, 60000, 6000000};
     int k;
+    if (GZ_CH_RULE(GZ_CH_RULE_FEE_BOUNDS)) {
+        /* rev2nd197 L-3: a member without a ceiling is refused at init */
+        gz_che_t *e = calloc(1, sizeof *e);
+        gz_che_config_t cfg;
+        CHECK(sim_init(&S, ctx, 1, 1));
+        cfg = S.member.cfg;
+        cfg.fee_ceiling = 0;
+        CHECK(e && gz_che_init(e, &cfg) == GZ_CHE_E_ARG);
+        cfg.fee_ceiling = 50000;
+        CHECK(e && gz_che_init(e, &cfg) == GZ_CHE_OK);
+        free(e);
+        sim_free(&S);
+    }
     for (k = 0; k < 3; k++) {
         gz_che_msg_t m;
         int r;
         uint32_t i, found = 0;
         CHECK(sim_init(&S, ctx, 1, 1));
-        S.member.e->cfg.fee_ceiling = S.member.cfg.fee_ceiling = k == 2 ? 0 : 50000;
+        /* k = 2: a ceiling above the rate; the floor catches it */
+        S.member.e->cfg.fee_ceiling = S.member.cfg.fee_ceiling = k == 2 ? 10000000 : 50000;
         CHECK(sim_open(&S));
         fund_member(120000, 10 + k);
         memset(&m, 0, sizeof m);
@@ -404,6 +418,15 @@ static void sim_ch_22(void)
     CHECK(inject(&S.member, &m) == GZ_CHE_OK);
     CHECK(S.out.n == 1 && S.out.act[0].msg.type == GZ_CHE_MSG_REFUSED && S.out.act[0].msg.amount == GZ_CHE_WHY_COUNT);
     CHECK(S.member.e->p.own_state.n_htlcs == 12);
+    /* rev2nd197 L-2: a payment whose fulfil is not committed yet still has
+     * its output on both commitments: it counts */
+    hash_of(pre, hs, 40);
+    CHECK(sim_call_fulfill(&S, &S.member, 0, pre) == GZ_CHE_OK);   /* sent, not delivered */
+    hash_of(pre, hs, 61);
+    m.id = S.member.e->p.their_next_id;
+    memcpy(m.hash, hs, 32);
+    CHECK(inject(&S.member, &m) == GZ_CHE_OK);
+    CHECK(S.out.n == 1 && S.out.act[0].msg.type == GZ_CHE_MSG_REFUSED && S.out.act[0].msg.amount == GZ_CHE_WHY_COUNT);
     sim_free(&S);
 }
 #endif

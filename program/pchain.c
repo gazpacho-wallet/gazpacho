@@ -574,9 +574,15 @@ int gzp_chain_take(gzp_chain_t *c, gz_event_t *ev)
             }
             return 1;
         case GZ_CHAINW_OUTPOINT_UNSPENT:
+            /* A spender told before has left the chain and the mempools: the core is told, so that no engine
+             * keeps counting the confirmations of a block that is gone (review rev2nd191 F1). */
             gz_hash_to_hex(w.outpoint_txid, hex2);
             gzp_log("chain-unspent outpoint=%s:%u was=%s", hex2, w.outpoint_vout, hex);
-            continue;
+            ev->u.chain.kind = GZ_CHAIN_OUTPOINT_UNSPENT;
+            memcpy(ev->u.chain.outpoint.txid, w.outpoint_txid, 32);
+            ev->u.chain.outpoint.vout = w.outpoint_vout;
+            memcpy(ev->u.chain.txid, w.txid, 32);
+            return 1;
         }
     }
     return 0;
@@ -713,6 +719,7 @@ int gzp_chain_open(gzp_chain_t *c, const char *const *urls, const char *const *o
     gz_chainw_config_default(&wc, c->worker.view, network);
     wc.tip_poll_ms = poll_ms;
     wc.max_watches = GZP_MAX_WATCHES;
+    if (wc.max_requests < wc.max_watches + GZ_CHAINW_MAX_BROADCASTS) wc.max_requests = wc.max_watches + GZ_CHAINW_MAX_BROADCASTS;
     if (lim && lim->small) {
         wc.max_watches = 16;
         wc.max_requests = 16 + GZ_CHAINW_MAX_BROADCASTS;

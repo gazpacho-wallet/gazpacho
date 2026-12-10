@@ -256,6 +256,85 @@ def member_queries(p, host):
           "nobody at that address: the query failed, unreachable", g)
 
 
+def activity_items(p, show=None, want=None, tries=20):
+    """GET /activity, every page; waits (up to about 5 s) until `want(items)` holds."""
+    items = []
+    for _ in range(tries):
+        items, cur = [], None
+        while True:
+            q = "/activity?limit=2" + ("&show=" + show if show else "") + ("&cursor=" + cur if cur else "")
+            st, pg = p.call("GET", q)
+            check(st == 200 and pg is not None and isinstance(pg.get("items"), list), "activity: a page answers", (st, pg))
+            items += (pg or {}).get("items") or []
+            cur = (pg or {}).get("next_cursor")
+            if not cur:
+                break
+        if want is None or want(items):
+            break
+        time.sleep(0.25)
+    return items
+
+
+def activity_checks(h, ms, lids, hosted):
+    """local-api.md 19 through the programs: each act the gate test made has exactly one entry,
+    with who decided, the rule and the saved copy."""
+    kinds = lambda it: [x.get("kind") for x in it]
+    # the host: its lobby opened, by the person, terms saved
+    hi = activity_items(h, want=lambda it: "lobby_opened" in kinds(it))
+    lo = [x for x in hi if x.get("kind") == "lobby_opened"]
+    check(len(lo) == 1 and lo[0].get("who_decided") == "you" and lo[0].get("lobby_id") == hosted and
+          lo[0].get("has_saved_copy") is True, "activity: the host's lobby_opened, once, by you, with a saved copy", hi)
+    if lo:
+        st, one = h.call("GET", "/activity/" + lo[0]["id"])
+        check(st == 200 and one and (one.get("saved_copy") or {}).get("terms") is not None and
+              one["saved_copy"].get("saved_at") == lo[0].get("at"),
+              "activity: the host's saved copy holds the terms as opened", (st, one))
+    # member 1: joined (you), then left by its own leave
+    m0 = activity_items(ms[0], want=lambda it: "left" in kinds(it))
+    j = [x for x in m0 if x.get("kind") == "joined"]
+    left = [x for x in m0 if x.get("kind") == "left"]
+    check(len(j) == 1 and j[0].get("who_decided") == "you" and j[0].get("lobby_id") == lids[0] and j[0].get("has_saved_copy") is True,
+          "activity: member 1 joined once, by you, with a saved copy", m0)
+    check(len(left) == 1 and left[0].get("who_decided") == "you" and left[0].get("lobby_id") == lids[0],
+          "activity: member 1 left once, by you", m0)
+    check(m0 and m0[0].get("kind") == "left" and int(m0[0]["id"][4:]) > int(j[0]["id"][4:]) if j and m0 else False,
+          "activity: newest first, numbers rising", kinds(m0))
+    if j:
+        st, one = ms[0].call("GET", "/activity/" + j[0]["id"])
+        sc = (one or {}).get("saved_copy") or {}
+        check(st == 200 and sc.get("terms") is not None and sc.get("conditions") is not None and sc.get("fit") is not None,
+              "activity: the join's saved copy: terms, fit and conditions", (st, one))
+    # member 2: refused by the app under its conditions, with both numbers, nothing signed
+    m1 = activity_items(ms[1], show="refusals", want=lambda it: len(it) >= 1)
+    check(len(m1) == 1 and m1[0].get("kind") == "refused" and m1[0].get("who_decided") == "the_app" and
+          (m1[0].get("rule") or {}).get("code") == "my_conditions" and m1[0].get("lobby_id") == lids[1] and
+          (m1[0].get("params") or {}).get("nothing_signed") is True,
+          "activity: member 2's refusal, once, by the app under my_conditions, nothing signed", m1)
+    fl = ((m1[0].get("params") or {}).get("failures") or []) if m1 else []
+    check(any(f.get("condition") == "min_members" and f.get("yours") == 4 and f.get("offered") == 3 for f in fl),
+          "activity: the refusal names min_members, yours 4, offered 3", fl)
+    if m1:
+        st, one = ms[1].call("GET", "/activity/" + m1[0]["id"])
+        cond = ((one or {}).get("saved_copy") or {}).get("conditions") or {}
+        check(st == 200 and cond.get("min_members") == 4, "activity: the refusal's saved conditions are the tightened ones", (st, one))
+    by_app = activity_items(ms[1], show="by_app")
+    check(all(x.get("who_decided") == "the_app" for x in by_app) and any(x.get("kind") == "refused" for x in by_app),
+          "activity: show=by_app holds only the app's acts", by_app)
+    # unknown ids and values
+    st, e = ms[0].call("GET", "/activity/act_999999")
+    check(st == 404, "activity: an unknown id: 404", (st, e))
+    st, e = ms[0].call("GET", "/activity?show=everything")
+    check(st == 400 and e and e.get("field") == "?show", "activity: an unknown show: 400 at ?show", (st, e))
+    st, e = ms[0].call("GET", "/activity?cursor=act_x")
+    check(st == 400 and e and e.get("field") == "?cursor", "activity: a bad cursor: 400 at ?cursor", (st, e))
+    st, e = ms[0].call("GET", "/activity?limit=201")
+    check(st == 400 and e and e.get("field") == "?limit", "activity: a limit past 200: 400 at ?limit", (st, e))
+    # the program's log names every entry it saved, once
+    for p in [h] + ms:
+        ids = [l.split(" id=")[1].split()[0] for l in p.lines if "activity saved" in l and " id=" in l]
+        check(len(ids) == len(set(ids)) and len(ids) >= 1, "activity: each entry is logged once as saved", ids)
+
+
 def gate_after_seat_ends(exe):
     """14.3 rule 1 through the programs: a member's per-lobby gate is closed once its
     seat ends, after a leave and after a refusal (review of #79; the core used to keep
@@ -335,6 +414,7 @@ def gate_after_seat_ends(exe):
         check(len(att) == 1 and att[0].get("lobby_id") == (op or {}).get("id") and att[0].get("lobby_role") == "hosted" and
               att[0].get("tier") == "important" and (att[0].get("params") or {}).get("count") == 1,
               "gate: the host's status has member_refused for its lobby, hosted, one seat (11.4)", att)
+        activity_checks(h, ms, lids, (op or {}).get("id"))
     finally:
         for m in ms:
             m.stop()
@@ -432,6 +512,18 @@ def main():
         check(st == 200 and l and l.get("items") == [], "lobbies: an empty list before any query", l)
         st, l = p.call("GET", "/lobbies/lob_nothing")
         check(st == 404, "a lobby the view does not hold: 404", l)
+        # leaving alone (16.3): a factory the view does not hold is 404; the
+        # confirm echoes its preview, so preview_id and the amount are required
+        # (400 missing_field, before the passphrase is looked at)
+        st, e = p.call("POST", "/factories/fac_nothing/leave-alone/preview", {})
+        check(st == 404, "leave-alone preview of a factory the view does not hold: 404", (st, e))
+        full = {"request_id": "leave_request_00000001", "preview_id": "00" * 16, "confirm": "leave_alone",
+                "confirm_amount_sat_estimate": 0, "passphrase": PASS}
+        for k in ("preview_id", "confirm_amount_sat_estimate"):
+            body = dict((a, b) for a, b in full.items() if a != k)
+            st, e = p.call("POST", "/factories/fac_nothing/leave-alone", body)
+            check(st == 400 and e and e.get("code") == "missing_field" and e.get("field") == "/" + k,
+                  "leave-alone without %s: 400 missing_field" % k, (st, e))
         st, e = p.call("POST", "/discovery/query", {"host": "not a host"})
         check(st == 400 and e and e.get("code") == "bad_host_address", "a host address that is not one: 400", e)
         # a deadline is the person's and in the future (15.1): none, or one past, is a problem of

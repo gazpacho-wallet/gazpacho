@@ -399,6 +399,11 @@ def main():
         check(i9 > 0 and got9 is not None and got9.group(1) == "0",
               "9: after the restart the slot's factory key is given to no one")
         check(rj.count(r"lobby scope=%s role=member .*ready=1" % e9.tag) == 0, "9: and the failed ready counted for nothing")
+        # The host ends the lobbies of steps 7 to 9: a host that funds holds an exit slot for every open
+        # hosted lobby (D33, GZ_NODE_EXIT_SLOTS), and steps 10 and 11 open three more.
+        for t in (e7, e8, e9):
+            h6.send(L.cmd(L.CANCEL, (12, t.scope)))
+            check(L.closed(h6, t, 6, timeout=10) is not None, "9: the host cancels lobby %s, its step done" % t.tag)
         # 10. Forged slot_opened records (indexes of 2^31 or more) ----------------
         def forged(name, port_tag, value):
             t = L.Terms(w6.hkey, port_tag)

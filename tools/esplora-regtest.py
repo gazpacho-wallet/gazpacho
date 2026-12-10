@@ -68,6 +68,11 @@ Options (docs/SLICE-1.5-PLAN.md, P7):
                                    needs the chain port to read the mempool
                                    minimum from /v1/fees/recommended; to be
                                    built with S7
+      "refuse": ["<txid>", ...]    a transaction with one of these txids
+                                   posted to /tx, or in a package, is
+                                   refused (400) and never reaches the node,
+                                   as a server that will not relay it (S1's
+                                   re-send refused; review rev2nd191 F2)
   A missing or unreadable control file is no change.
 """
 import base64
@@ -103,6 +108,7 @@ class Control:
     def __init__(self):
         self.stamp = None
         self.package, self.hide, self.freeze_at, self.mempool_min = PACKAGE_DEFAULT, set(), None, None
+        self.refuse = set()
         self.lie = {}
         self.refuse_post = False
 
@@ -129,6 +135,9 @@ class Control:
             hide = c.get("hide", [])
             if not isinstance(hide, list) or not all(isinstance(t, str) for t in hide):
                 raise ValueError("hide is not a list of txids")
+            refuse = c.get("refuse", [])
+            if not isinstance(refuse, list) or not all(isinstance(t, str) for t in refuse):
+                raise ValueError("refuse is not a list of txids")
             package = c.get("package", PACKAGE_DEFAULT)
             if not isinstance(package, bool):
                 raise ValueError("package is not true or false")
@@ -149,6 +158,7 @@ class Control:
             return
         self.package = package
         self.hide = {t.lower() for t in hide}
+        self.refuse = {t.lower() for t in refuse}
         self.freeze_at = freeze_at
         self.lie = {t.lower(): d for t, d in lie.items()}
         self.mempool_min = None if mempool_min is None else float(mempool_min)
@@ -309,6 +319,15 @@ def package(body):
     return 200, "application/json", raw.encode()
 
 
+def refused(p, body):
+    """A posted transaction (/tx) or package member whose txid the control refuses."""
+    try:
+        raws = [body.decode().strip()] if p == ["tx"] else json.loads(body.decode())
+        return any(isinstance(r, str) and rpc("decoderawtransaction", r)["txid"] in CTL.refuse for r in raws)
+    except (UnicodeDecodeError, ValueError, RuntimeError):
+        return False
+
+
 def answer(path, body=None):
     """(code, content type, bytes) for one request."""
     CTL.refresh()
@@ -317,6 +336,8 @@ def answer(path, body=None):
     if body is not None:
         if CTL.refuse_post:
             return 503, "text/plain", b"Service unavailable (test control refuse_post)"
+        if CTL.refuse and refused(p, body):
+            return 400, "text/plain", b"refused by this server (test control)"
         if p == ["tx"]:
             try:
                 return 200, "text/plain", rpc("sendrawtransaction", body.decode().strip(), 0).encode()

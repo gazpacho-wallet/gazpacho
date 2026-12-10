@@ -18,8 +18,10 @@
 #include "gazpacho/node.h"
 #include "gazpacho/terms.h"
 #include "gazpacho/view.h"
+#include "activity.h"
 #include "api.h"
 #include "api_lobby.h"
+#include "api_recover.h"
 
 static const char *jstr(const gz_json *b, const char *k)
 {
@@ -84,6 +86,12 @@ static int send(gzp_api_t *a, const gz_api_call *c, uint16_t code, const args_t 
     gz_api_call k = *c;
     char rid[40];
     uint8_t d[32];
+    /* Kind A (4.8): nothing reaches the node before the server has checked the
+     * passphrase. A call that gets here in its check phase is a bug: fail closed. */
+    if (c->phase == GZ_API_PHASE_CHECK) {
+        gz_api_err_set(err, "internal", NULL, NULL);
+        return 500;
+    }
     if (x->bad) {
         gz_api_err_set(err, "bad_value", NULL, NULL);
         return 400;
@@ -113,8 +121,9 @@ static int send(gzp_api_t *a, const gz_api_call *c, uint16_t code, const args_t 
 /* LOBBY_JOIN's encoding of conditions (node.h; lobbyslot.c's COND_HEAD). */
 static size_t cond_encode(const gz_lobby_conditions_t *c, uint8_t *b, size_t cap)
 {
-    size_t n = 27 + 9u * c->limits.n_max;
+    size_t n = 27 + 9u * c->limits.n_max + (c->max_channel_feerate ? 4u : 0u);   /* C463's tail, only when set */
     if (n > cap) return 0;
+    if (c->max_channel_feerate) gz_put_u32(b + n - 4, c->max_channel_feerate);
     b[0] = c->current_only;
     gz_put_u16(b + 1, c->min_members);
     gz_put_u64(b + 3, c->limits.min_channel_sat);
@@ -135,7 +144,13 @@ static int cond_decode(const uint8_t *p, size_t n, gz_lobby_conditions_t *c)
 {
     memset(c, 0, sizeof *c);
     if (n == 0) return 1;
-    if (n < 27 || p[26] > GZ_TERMS_MAX_ADJ || n != 27 + 9u * p[26]) return 0;
+    if (n < 27 || p[26] > GZ_TERMS_MAX_ADJ) return 0;
+    if (n == 27 + 9u * p[26] + 4u) {
+        c->max_channel_feerate = gz_get_u32(p + n - 4);
+        if (c->max_channel_feerate == 0) return 0;
+    } else if (n != 27 + 9u * p[26]) {
+        return 0;
+    }
     c->current_only = p[0];
     c->min_members = gz_get_u16(p + 1);
     c->limits.min_channel_sat = gz_get_u64(p + 3);
@@ -193,12 +208,26 @@ static void conditions_json(gz_jw *w, const gz_lobby_conditions_t *c)
         else gz_jw_knull(w, ADJ[i].name);
     }
     gz_jw_kint(w, "min_life_blocks", c->limits.min_lifetime);
+    /* C463: the channel's update_fee ceiling; null: max_tree_feerate's, and none at all opens no channel */
+    if (c->max_channel_feerate) gz_jw_kint(w, "max_channel_feerate", c->max_channel_feerate);
+    else gz_jw_knull(w, "max_channel_feerate");
     if (c->limits.max_lifetime) gz_jw_kint(w, "max_life_blocks", c->limits.max_lifetime);
     else gz_jw_knull(w, "max_life_blocks");
     gz_jw_knull(w, "max_exit_blocks");       /* not compared by the core in Slice 1 */
     gz_jw_knull(w, "min_confirmations");
     gz_jw_kstr(w, "compare_with", c->current_only ? "current_value" : "whole_range");
     gz_jw_end_obj(w);
+}
+
+/* The saved copy's conditions (activity.c), from their encoding; none saved: no limits. */
+void gzp_api_conditions_bytes_json(gz_jw *w, const uint8_t *p, size_t n)
+{
+    gz_lobby_conditions_t c;
+    if (!cond_decode(p, n, &c)) {
+        gz_jw_null(w);
+        return;
+    }
+    conditions_json(w, &c);
 }
 
 /* The JSON conditions into the core's; 0 and *field on a bad value. */
@@ -221,6 +250,9 @@ static int conditions_from(const gz_json *j, gz_lobby_conditions_t *c, const cha
     v = jint(j, "max_life_blocks", 0);
     if (v < 0 || v > 0xffffffffLL) { *field = "/conditions/max_life_blocks"; return 0; }
     c->limits.max_lifetime = (uint32_t)v;
+    v = jint(j, "max_channel_feerate", 0);   /* null or absent: 0, max_tree_feerate's (C463) */
+    if (v < 0 || (v > 0 && v < 100) || v > 1000000) { *field = "/conditions/max_channel_feerate"; return 0; }
+    c->max_channel_feerate = (uint32_t)v;
     for (size_t i = 0; i < sizeof ADJ / sizeof ADJ[0]; i++) {
         v = jint(j, ADJ[i].name, 0);
         if (v < 0) { *field = "/conditions/max_joining_fee_sat"; return 0; }
@@ -244,6 +276,11 @@ static size_t loosens(const gz_lobby_conditions_t *from, const gz_lobby_conditio
     size_t n = 0;
     if (!from->current_only && to->current_only) { names[n] = "compare_with"; l[n++] = GZ_COND_L_COMPARE; }
     if (to->min_members < from->min_members) { names[n] = "ready_hint"; l[n++] = GZ_COND_L_HINT; }
+    {   /* as the core's (api.c): the ceiling in force, its own else max_tree_feerate (C463) */
+        uint32_t fa = from->max_channel_feerate ? from->max_channel_feerate : a->max_tree_feerate;
+        uint32_t fb = to->max_channel_feerate ? to->max_channel_feerate : b->max_tree_feerate;
+        if (fa && (!fb || fb > fa)) { names[n] = "max_channel_feerate"; l[n++] = GZ_COND_L_CHANNEL_FEE; }
+    }
     if (a->profiles && (!b->profiles || (b->profiles & (uint8_t)~a->profiles))) { names[n] = "profiles"; l[n++] = GZ_TT_PROFILE; }
     if (b->min_members < a->min_members) { names[n] = "min_members"; l[n++] = GZ_TT_MINIMUM; }
     if (b->min_lifetime < a->min_lifetime || (a->max_lifetime && (!b->max_lifetime || b->max_lifetime > a->max_lifetime))) {
@@ -556,6 +593,9 @@ static void answer(gzp_api_t *a, int call, const char *object, const char *param
     case GZ_API_C_CONDITIONS_PUT:
         conditions_get(a, w);
         return;
+    case GZ_API_C_RECOVER:
+        gzp_recover_answer(a, a->answer_rid, w);
+        return;
     default:
         break;
     }
@@ -690,8 +730,42 @@ int gzp_api_lobby_call(gzp_api_t *a, const gz_api_call *c, gz_jw *w, gz_api_erro
         if (!gzp_api_scope_of(a, c->path_id, 0, scope, NULL)) return not_found(err);
         put(&x, 12, scope, 32);
         return send(a, c, GZ_CMD_LOBBY_LEAVE, &x, 1, err);
+    case GZ_API_C_LEAVE_PREVIEW:
+    case GZ_API_C_LEAVE_ALONE:
+        /* Leaving alone (16.3; P4): the factory by the id of its lobby, or of its factory object. */
+        if (!gzp_api_scope_of(a, c->path_id, 0, scope, NULL) && !gzp_api_factory_scope(a, c->path_id, scope))
+            return not_found(err);
+        if (c->id == GZ_API_C_LEAVE_ALONE) {
+            const char *cf = jstr(c->body, "confirm");
+            if (!cf || strcmp(cf, "leave_alone") != 0) {
+                gz_api_err_set(err, "confirm_mismatch", "/confirm", NULL);
+                return 422;
+            }
+            /* kind A (4.8): the server checks the passphrase between this
+             * check phase and the act; nothing is sent before it has. */
+            if (c->phase == GZ_API_PHASE_CHECK) return 0;
+        }
+        put(&x, 12, scope, 32);
+        if (c->id == GZ_API_C_LEAVE_ALONE) {
+            /* The preview echoed (16.3): its id, 32 hex, and its amount. The
+             * core compares both with the plan it holds now: an id that is
+             * not 32 hex names no preview and goes as none (410
+             * preview_expired); a negative amount goes as none (422). */
+            const char *pid = jstr(c->body, "preview_id");
+            int64_t amt = jint(c->body, "confirm_amount_sat_estimate", -1);
+            uint8_t id[16];
+            if (pid && strlen(pid) == 32 && strspn(pid, "0123456789abcdef") == 32 && unhex_all(pid, id, sizeof id) == 16)
+                put(&x, 14, id, 16);
+            if (amt >= 0) put64(&x, 16, (uint64_t)amt);
+        }
+        return send(a, c, c->id == GZ_API_C_LEAVE_ALONE ? GZ_CMD_LEAVE_ALONE : GZ_CMD_LEAVE_ALONE_PREVIEW, &x,
+                    c->id == GZ_API_C_LEAVE_ALONE, err);
     case GZ_API_C_HOST_PREVIEW:
         return host_preview(a, c->body, w, err);
+    case GZ_API_C_RECOVER_PREVIEW:
+    case GZ_API_C_RECOVER:
+    case GZ_API_C_RECOVER_GET:
+        return gzp_recover_call(a, c, w, err);
     case GZ_API_C_HOST_OPEN: {
         gz_terms_outer_t ot;
         gz_terms_current_t ct;

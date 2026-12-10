@@ -87,6 +87,31 @@
  * records those that name its own penalties, in one batch, as
  * written_while_locked, and shows each as fact only once the chain shows it. */
 #define GZ_CMD_CHAN_LOCKED_CLAIMS 0x0501
+#define GZ_CMD_RANGE_EXIT    0x07
+
+/* Leaving alone (local-api.md 16.3; the exit engine, P4). Argument 12: the
+ * factory's scope (32). Preview: 200, its params {"preview_id" (32 hex),
+ * "amount_sat_estimate", "fee_sat_estimate", "blocks"}, or the refusal the
+ * confirm would give. Confirm: argument 14 the preview's id (16 bytes, from
+ * its hex), argument 16 confirm_amount_sat_estimate (u64), both required;
+ * 202 and the exit begins. Refusals: 404 no_such_factory; 409
+ * already_exiting, host_factory, not_tree_half, no_exit_plan; 410
+ * preview_expired (no id, or not the plan held now); 422 confirm_mismatch
+ * (no amount, or not the preview's); 503 exit_unavailable (no exit memory),
+ * chain_in_doubt (no tip yet). */
+#define GZ_CMD_LEAVE_ALONE_PREVIEW 0x0701u
+#define GZ_CMD_LEAVE_ALONE         0x0702u
+/* The host's recovery (exit.md 6.8, "The host's recovery in the program"; P5,
+ * INTERIM): argument 12 the scope, 14 the sweeps' rate (u32, sat/kvB; 0: the
+ * exit port's fee_rate, else 100). The person's recover call (the preview's
+ * binding is the program's, api_recover.c): starts the factory's planned
+ * recovery engine. 202 started; 400 bad_request; 404 no_recovery_plan (no
+ * plan for the scope); 409 payout_tree, chain_in_doubt (no tip yet), not_yet
+ * (already started: the call would add nothing), nothing_to_recover (the
+ * recovery has ended); 503 exit_unavailable (no recovery engine: a member, or
+ * a host without exit memory or slots). In the node's bracket, like
+ * leave-alone, so a retry of its request id is answered again. */
+#define GZ_CMD_EXIT_RECOVER        0x0703u
 #define GZ_CMD_RANGE_API     0x0d
 #define GZ_CMD_RANGE_TEST    0x7e
 
