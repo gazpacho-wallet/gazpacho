@@ -240,6 +240,36 @@ static void test_held(void)
     CHECK(gz_cm_paused(&cm, 0) && gz_cm_cancel(&cm, CHECK1, 0) == 1);
 }
 
+/* R2: a held close keeps the pause it was answered under, with no partial out: its own check's cancel, the
+ * pause_ms deadline and the round's end each leave the member paused (only the chain ends it). */
+static void test_held_keeps_pause(void)
+{
+    gz_cm_t cm;
+    gz_close_member_t v;
+    gz_close_check_t c;
+    gz_close_answer_t a;
+    gz_action_list_t l;
+    view(&v, 30000);
+    check_msg(&c, CHECK1, 1000);
+    for (int how = 0; how < 3; how++) {
+        fresh(&cm);
+        list(&l);
+        gz_cm_answer(&cm, &v, &c, 0, 0, &a);
+        CHECK(a.ready && a.balance_sat == 30000 && gz_cm_answered(&cm) != NULL);
+        if (how != 1) gz_cm_proposed(&cm, CHECK1);                 /* tick: pause_ms decides only before a proposal */
+        CHECK(gz_cm_held(&cm, ROUND1, TX1, sizeof TX1, TXID1, 30000, &l, SIZE_MAX) == GZ_OK);
+        if (how == 0) CHECK(gz_cm_cancel(&cm, CHECK1, 0) == 1);
+        if (how == 1) CHECK(gz_cm_tick(&cm, 5000, 0) == 1);
+        if (how == 2) CHECK(gz_cm_round_ended(&cm, 0) == 1);
+        CHECK(gz_cm_paused(&cm, 0) && gz_cm_answered(&cm) != NULL && memcmp(gz_cm_answered(&cm), CHECK1, 32) == 0);
+        /* a second check is busy while the close is held */
+        check_msg(&c, CHECK2, 1000);
+        gz_cm_answer(&cm, &v, &c, 0, 0, &a);
+        CHECK(a.reason == GZ_CLOSE_A_BUSY && !a.ready);
+        check_msg(&c, CHECK1, 1000);
+    }
+}
+
 static gz_chain_event_t ev_tx(gz_chain_kind_t k, const uint8_t txid[32], uint32_t conf, uint32_t height)
 {
     gz_chain_event_t e;
@@ -334,6 +364,17 @@ static void test_dead(void)
     CHECK(gz_cm_chain(&cm, &e, &l) == GZ_OK && g_ends == 1 && g_end_state == GZ_CS_DEAD && g_end_amount == 0);
     CHECK(status_of(&l.slots[0], 0, NULL, NULL) == GZ_CS_DEAD && status_of(&l.slots[1], 0, NULL, NULL) == GZ_CS_DEAD);
     CHECK(!gz_cm_paused(&cm, 0) && cm.ended == GZ_CS_DEAD);
+    /* the factory over: a later check on the same funding output is answered "chain", not ready, no pause */
+    {
+        gz_close_member_t v;
+        gz_close_check_t c;
+        gz_close_answer_t a;
+        view(&v, 30000);
+        check_msg(&c, CHECK2, 1000);
+        gz_cm_answer(&cm, &v, &c, 0, 0, &a);
+        CHECK(a.reason == GZ_CLOSE_A_CHAIN && !a.ready && a.balance_sat == 0);
+        CHECK(!gz_cm_paused(&cm, 0) && gz_cm_answered(&cm) == NULL);
+    }
     /* the close itself spending it is no Dead: its TX_CONFIRMED decides */
     fresh(&cm);
     list(&l);
@@ -385,6 +426,7 @@ int main(void)
     test_unpause_rules();
     test_approval();
     test_held();
+    test_held_keeps_pause();
     test_chain_to_burial();
     test_burial_amount();
     test_dead();

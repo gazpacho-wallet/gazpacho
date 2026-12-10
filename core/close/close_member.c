@@ -29,7 +29,7 @@ static int holds_open(const gz_cm_t *cm)
 {
     if (cm->ended) return 0;
     for (size_t i = 0; i < cm->n; i++)
-        if (cm->c[i].state != GZ_CS_DEAD) return 1;
+        if (cm->c[i].state != GZ_CS_DEAD) return 1;   /* RULE-CLOSE:CM_HOLDS_OPEN */
     return 0;
 }
 
@@ -46,8 +46,8 @@ void gz_cm_answer(gz_cm_t *cm, const gz_close_member_t *view, const gz_close_che
     if (!same(chk->funding, mine, 36) || cm->ended) { ans->reason = GZ_CLOSE_A_CHAIN; return; }   /* RULE-CLOSE:CM_FUNDING */
     /* A new check while a partial signature is out under another (6.1, 6.5): busy. The same check again
      * is answered afresh (R1). */
-    if ((partials_out || holds_open(cm)) && cm->paused && !same(cm->check_id, chk->check_id, 32)) {
-        ans->reason = GZ_CLOSE_A_BUSY;                                                  /* RULE-CLOSE:CM_ONE_CHECK */
+    if ((partials_out || holds_open(cm)) && cm->paused && !same(cm->check_id, chk->check_id, 32)) {   /* RULE-CLOSE:CM_ONE_CHECK */
+        ans->reason = GZ_CLOSE_A_BUSY;
         return;
     }
     why = view ? gz_close_ready(view) : GZ_CLOSE_A_RESTORED;
@@ -78,7 +78,7 @@ static int unpause(gz_cm_t *cm, int partials_out)
 int gz_cm_cancel(gz_cm_t *cm, const uint8_t check_id[32], int partials_out)
 {
     if (!cm) return 0;
-    if (cm->paused && !same(cm->check_id, check_id, 32)) return 1;                     /* another check's cancel */
+    if (cm->paused && !same(cm->check_id, check_id, 32)) return 1;                     /* another check's cancel */   /* RULE-CLOSE:CM_CANCEL_OWN */
     if (!cm->paused) return gz_cm_paused(cm, partials_out);
     return unpause(cm, partials_out);
 }
@@ -93,13 +93,13 @@ int gz_cm_round_ended(gz_cm_t *cm, int partials_out)
 int gz_cm_tick(gz_cm_t *cm, uint64_t now_ms, int partials_out)
 {
     if (!cm) return 0;
-    if (cm->paused && !cm->proposed && now_ms >= cm->pause_until_ms) return unpause(cm, partials_out);
+    if (cm->paused && !cm->proposed && now_ms >= cm->pause_until_ms) return unpause(cm, partials_out);   /* RULE-CLOSE:CM_PAUSE_MS */
     return gz_cm_paused(cm, partials_out);
 }
 
 int gz_cm_paused(const gz_cm_t *cm, int partials_out)
 {
-    return cm && (cm->paused || partials_out || holds_open(cm));
+    return cm && (cm->paused || partials_out || holds_open(cm));   /* RULE-CLOSE:CM_PAUSED */
 }
 
 /* ---- records ---- */
@@ -253,7 +253,7 @@ gz_status_t gz_cm_held(gz_cm_t *cm, const uint8_t round_id[32], const uint8_t *s
     gz_record_t r;
     gz_status_t st;
     if (!cm || !round_id || !signed_tx || !txid || !out || !len || len > GZ_CM_MAX_SIGNED) return GZ_ERR_ARGUMENT;
-    if (cm->ended || find(cm, txid)) return GZ_OK;                                     /* once per close */
+    if (cm->ended || find(cm, txid)) return GZ_OK;                                     /* once per close */   /* RULE-CLOSE:CM_HELD_ONCE */
     if (cm->n == GZ_CM_MAX_ATTEMPTS) return GZ_ERR_NO_SPACE;
     gz_cm_close_t *c = &cm->c[cm->n];
     memset(c, 0, sizeof *c);
@@ -310,14 +310,14 @@ gz_status_t gz_cm_chain(gz_cm_t *cm, const gz_chain_event_t *ev, gz_action_list_
         return save_status(cm, c, GZ_CS_CONFIRMED, out);
     case GZ_CHAIN_TX_UNCONFIRMED:
         /* reorganised out: back to sent, broadcast again; every watch stays (R3) */
-        if (!(c = find(cm, ev->txid)) || c->state < GZ_CS_CONFIRMED) return GZ_OK;
+        if (!(c = find(cm, ev->txid)) || c->state < GZ_CS_CONFIRMED) return GZ_OK;   /* RULE-CLOSE:CM_REORG */
         c->height = 0;
         memset(c->block, 0, 32);
         if ((st = save_status(cm, c, GZ_CS_SENT, out)) != GZ_OK) return st;
         return broadcast(out, c);
     case GZ_CHAIN_OUTPOINT_SPENT:
         if (!same(ev->outpoint.txid, cm->funding_txid, 32) || ev->outpoint.vout != cm->funding_vout) return GZ_OK;
-        if (find(cm, ev->txid)) return GZ_OK;                                           /* its own close: TX_CONFIRMED */
+        if (find(cm, ev->txid)) return GZ_OK;                                           /* its own close: TX_CONFIRMED */   /* RULE-CLOSE:CM_OWN_SPEND */
         if (ev->confirmations < cm->B) return GZ_OK;                                    /* RULE-CLOSE:CM_DEAD_BURIED */
         /* something else spent the funding output, buried: every close held is Dead (7) */
         for (size_t i = 0; i + 1 < cm->n; i++) {

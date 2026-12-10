@@ -40,6 +40,7 @@ static size_t C_ANSWERS_LEN;
 static uint64_t C_FEERATE = 100;
 static int C_HOST_CHECKS = 1;
 static int C_DESIGN2;                     /* 0: INTERIM (Slice 1.5), 1: members owed balances */
+static int C_REPLAY_REFUSE = -1;           /* revclose1: a member's builder no longer rebuilds its close at a start */
 static int C_BAD_DEF;                     /* tests: 1, every builder leaves the last participant out of the signers,
                                            * on a funding script of the others' keys; 2, every builder adds a
                                            * second item, spending the close's host output (paid to the
@@ -128,6 +129,8 @@ static void c_world(const uint64_t *b, int design2)
         m->funding_vout = 0;
         m->funding_amount = C_FUNDING;
         memcpy(m->funding_script, C_FUND_SCRIPT, 34);
+        m->terms_version = 1;                  /* as c_begin proposes: the factory's frozen terms */
+        w_terms(m->terms_digest);
         m->participants = C_PARTS;
         m->n_participants = CP;
         m->payout_scripts = design2 ? (const uint8_t (*)[34])C_PAYOUT : NULL;
@@ -254,6 +257,7 @@ static uint16_t c_build(void *ctx, const gz_sign_build_in_t *in, gz_sign_def_t *
     if (pr->p.purpose != GZ_SIGN_PURPOSE_CLOSE) return 9;
     int g = in->own_contribution_key ? w_party_of(in->own_contribution_key) : -1;
     if (g < 0 || g >= CP) return 9;
+    if (in->replay && g == C_REPLAY_REFUSE) return 9;
     if (g == 0 || in->replay || C_BAD_DEF) {
         if (!c_build_plain(pr, &t)) return 9;
         if (g == 0 && !in->replay && C_HOST_CHECKS && !C_BAD_DEF) {
@@ -456,6 +460,16 @@ static void test_all_sign_interim(void)
     h_ticks(&h, 40);
     for (uint32_t g = 1; g < CP; g++) { gz_sign_round_t *r = c_round(&h, g, 1); CHECK(r && r->state == GZ_SIGN_ROUND_COMPLETE); }
     CHECK(all_out(&h));
+    /* a reconnect to the host: a held close misses nothing, so nothing is sent (no status request, no
+     * partial signature again); still held, still out */
+    for (uint32_t g = 1; g < CP; g++) {
+        size_t sent = h.n_sent;
+        CHECK(h_connect(&h, g, 0) == GZ_OK);
+        CHECK(h.n_sent == sent);
+        gz_sign_round_t *r = c_round(&h, g, 1);
+        CHECK(r && r->state == GZ_SIGN_ROUND_COMPLETE);
+    }
+    CHECK(all_out(&h) && h.p[0].e->counters[GZ_SIGN_COUNT_REJECTED] == 0);
     /* a restart keeps it held: the signed record replays to Complete, still out */
     CHECK(c_restart(&h, 2) == GZ_OK);
     {
@@ -595,6 +609,104 @@ static void test_no_hook_no_close(void)
     CHECK(V[1].builds == 0 && h.p[1].e->counters[GZ_SIGN_COUNT_NONCES_MADE] == 0);
     uint8_t stx[1024];
     CHECK(c_signed(&h, 1, stx, sizeof stx) == 0);
+    h_free(&h);
+}
+
+/* The hook gone between the proposal and the signing (an embedding that unwired the close, restarted
+ * without it): at signing the member has nothing to check with, refuses with reason 9 and releases no
+ * partial signature; the close is not signed. Control (gone 0): the hook kept, the same member signs. */
+static void test_no_hook_at_signing(int gone)
+{
+    harness_t h;
+    uint64_t zero[CM] = {0};
+    uint8_t stx[1024];
+    c_world(zero, 0);
+    c_init(&h);
+    CHECK(c_begin(&h, 1) == GZ_OK);
+    size_t guard = 0;
+    while (h.nq && guard++ < 100000 &&
+           !(h.q[0].to == 2 && h_kind_of(h.q[0].b, h.q[0].len) == GZ_KIND_ROUND_ALL_NONCES)) h_deliver(&h, 0, 0);
+    CHECK(h.nq > 0);
+    CHECK(V[2].builds == 1 && h.p[2].e->counters[GZ_SIGN_COUNT_NONCES_MADE] == 1 && V[2].may_signs == 0);
+    if (gone) h.p[2].e->cfg.may_sign = NULL;
+    h_flush(&h, 100000);
+    h_ticks(&h, 30);
+    if (gone) {
+        CHECK(last_abort(&h, 2) == 9 && V[2].may_signs == 0);
+        CHECK(h.p[2].e->counters[GZ_SIGN_COUNT_PARTIALS_MADE] == 0);
+        CHECK(gz_sign_partials_out(h.p[2].e, C_SCOPE) == GZ_SIGN_OUT_NONE);
+        CHECK(c_signed(&h, 1, stx, sizeof stx) == 0);
+    } else {
+        CHECK(last_abort(&h, 2) < 0 && V[2].may_signs == 1);
+        CHECK(h.p[2].e->counters[GZ_SIGN_COUNT_PARTIALS_MADE] == 1);
+        CHECK(c_signed(&h, 1, stx, sizeof stx) > 0);
+    }
+    h_free(&h);
+}
+
+/* The host's round_propose to member `to`, with record 28 (a creation record: the anchors) of one byte put in
+ * its place (creation 1), or with an odd record no reader knows before the signature (creation 0), signed by
+ * the host again; queued in place of the one it sent. */
+static void c_edit_propose(harness_t *h, uint32_t to, int creation)
+{
+    static uint8_t out[GZ_SIGN_MAX_MSG + 512];
+    size_t i, len, at = GZ_RMSG_HEADER;
+    for (i = 0; i < h->nq; i++)
+        if (h->q[i].from == 0 && h->q[i].to == to && h_kind_of(h->q[i].b, h->q[i].len) == GZ_KIND_ROUND_PROPOSE) break;
+    CHECK(i < h->nq);
+    if (i >= h->nq) return;
+    const uint8_t *b = h->q[i].b;
+    len = h->q[i].len;
+    if (!creation) len = w_pad(b, len, 5, 0, out);
+    else {
+        /* the records' types increase: record 28 goes before the first of a greater type */
+        while (at < len - 66) {
+            size_t l, hl;
+            if (b[at + 1] < 253) { l = b[at + 1]; hl = 2; }
+            else if (b[at + 1] == 0xfd) { l = (size_t)b[at + 2] << 8 | b[at + 3]; hl = 4; }
+            else { l = (size_t)b[at + 2] << 24 | (size_t)b[at + 3] << 16 | (size_t)b[at + 4] << 8 | b[at + 5]; hl = 6; }
+            if (b[at] > 28) break;
+            at += hl + l;
+        }
+        memcpy(out, b, at);
+        out[at] = 28; out[at + 1] = 1; out[at + 2] = 1;
+        memcpy(out + at + 3, b + at, len - at);
+        len += 3;
+        w_resign(out, len, 0);
+    }
+    free(h->q[i].b);
+    h->q[i].b = malloc(len);
+    if (!h->q[i].b) abort();
+    memcpy(h->q[i].b, out, len);
+    h->q[i].len = len;
+}
+
+/* A close proposal carrying a creation record, signed by the host, is refused with reason 9 by the member
+ * that receives it before anything is built: no nonce, no partial signature, nothing out, and no close.
+ * Control (creation 0): the same proposal with an unknown odd record instead is built and signed by that
+ * member, and the close is signed. */
+static void test_close_with_creation_record(int creation)
+{
+    harness_t h;
+    uint64_t zero[CM] = {0};
+    uint8_t stx[1024];
+    c_world(zero, 0);
+    c_init(&h);
+    CHECK(c_begin(&h, 1) == GZ_OK);
+    c_edit_propose(&h, 2, creation);
+    h_flush(&h, 100000);
+    h_ticks(&h, 30);
+    if (creation) {
+        CHECK(last_abort(&h, 2) == 9);
+        CHECK(V[2].builds == 0 && V[2].may_signs == 0);
+        CHECK(h.p[2].e->counters[GZ_SIGN_COUNT_NONCES_MADE] == 0 && h.p[2].e->counters[GZ_SIGN_COUNT_PARTIALS_MADE] == 0);
+        CHECK(gz_sign_partials_out(h.p[2].e, C_SCOPE) == GZ_SIGN_OUT_NONE);
+        CHECK(c_signed(&h, 1, stx, sizeof stx) == 0);
+    } else {
+        CHECK(last_abort(&h, 2) < 0);
+        CHECK(V[2].builds == 1 && h.p[2].e->counters[GZ_SIGN_COUNT_PARTIALS_MADE] == 1);
+        CHECK(c_signed(&h, 1, stx, sizeof stx) > 0);
+    }
     h_free(&h);
 }
 
@@ -843,6 +955,147 @@ static void test_host_restart_done(void)
     h_free(&h);
 }
 
+/* revclose1 F1 (L1): a close round with this member's partial signature out ends only by the chain (Closed =
+ * LIVE, Dead = DEAD; close.md 2, R2). An ABANDONED or NOT_LIVE end handed to gz_sign_resolve, or a stale
+ * scope dropped (outcome 0: the round held; DROP_LEFT: the round had already left memory), must not end the
+ * pause; the close buried then does. */
+#define DROP_LEFT 0xffu
+static void test_rev_close_only_chain_resolves(uint8_t outcome)
+{
+    harness_t h;
+    uint64_t zero[CM] = {0};
+    c_world(zero, 0);
+    c_init(&h);
+    CHECK(c_begin(&h, 1) == GZ_OK);
+    flush_silent(&h, 3, GZ_SIGN_MSG_PARTIALS);
+    for (int t = 0; t < 40; t++) { for (uint32_t g = 0; g < h.n; g++) h_tick(&h, g); flush_silent(&h, 3, GZ_SIGN_MSG_PARTIALS); }
+    gz_sign_round_t *r = c_round(&h, 1, 1);
+    CHECK(r && r->state == GZ_SIGN_ROUND_UNFINISHED);
+    CHECK(gz_sign_partials_out(h.p[1].e, C_SCOPE) == GZ_SIGN_OUT_THIS);
+    if (r) {
+        uint8_t id[32];
+        gz_action_list_t list;
+        memcpy(id, r->id, 32);
+        gz_action_list_init(&list, h_slots, 512, h_bytes, sizeof h_bytes);
+        uint64_t ignored = h.p[1].e->counters[GZ_SIGN_COUNT_IGNORED];
+        if (outcome == DROP_LEFT) {
+            keep_exposed_state(h.p[1].e, r);                 /* it leaves memory, as a slot taken for another round */
+            memset(r, 0, sizeof *r);
+            gz_sign_drop_scope(h.p[1].e, C_SCOPE);
+            gz_sign_exposed_t *x = exposed_of(h.p[1].e, id);
+            CHECK(x && x->purpose == GZ_SIGN_PURPOSE_CLOSE && x->state == GZ_SIGN_ROUND_UNFINISHED && !x->save_abandoned);
+        } else if (outcome) {
+            CHECK(gz_sign_resolve(h.p[1].e, id, outcome, &list) == GZ_OK);
+            CHECK(list.count == 0 && h.p[1].e->counters[GZ_SIGN_COUNT_IGNORED] == ignored + 1);   /* nothing saved */
+            h_apply(&h, 1, &list);
+            CHECK(r->state == GZ_SIGN_ROUND_UNFINISHED);
+        } else {
+            gz_sign_drop_scope(h.p[1].e, C_SCOPE);
+            gz_sign_exposed_t *x = exposed_of(h.p[1].e, id);
+            CHECK(x && x->purpose == GZ_SIGN_PURPOSE_CLOSE && x->state == GZ_SIGN_ROUND_UNFINISHED && !x->save_abandoned);
+        }
+        CHECK(gz_sign_partials_out(h.p[1].e, C_SCOPE) == GZ_SIGN_OUT_THIS);   /* still paused: partial out */
+        /* the chain ends it: the close buried (Closed, LIVE) */
+        gz_action_list_init(&list, h_slots, 512, h_bytes, sizeof h_bytes);
+        CHECK(gz_sign_resolve(h.p[1].e, id, GZ_SIGN_END_LIVE, &list) == GZ_OK && list.count >= 1);
+        h_apply(&h, 1, &list);
+        CHECK(gz_sign_partials_out(h.p[1].e, C_SCOPE) == GZ_SIGN_OUT_NONE);
+    }
+    h_free(&h);
+}
+
+/* revclose1 F2: a member restarts with its close partial out and its round not taken up again (the
+ * builder no longer rebuilds it): the exposure must read back as a close (purpose 4), so that the
+ * unfinished deadline never makes it Abandoned and the member stays paused (close.md 2, R2; 7.2 J2). */
+static void test_rev_unheld_close_after_restart(void)
+{
+    harness_t h;
+    uint64_t zero[CM] = {0};
+    c_world(zero, 0);
+    c_init(&h);
+    CHECK(c_begin(&h, 1) == GZ_OK);
+    flush_silent(&h, 3, GZ_SIGN_MSG_PARTIALS);
+    CHECK(gz_sign_partials_out(h.p[1].e, C_SCOPE) == GZ_SIGN_OUT_THIS);
+    C_REPLAY_REFUSE = 1;
+    CHECK(c_restart(&h, 1) == GZ_OK);
+    C_REPLAY_REFUSE = -1;
+    CHECK(c_round(&h, 1, 1) == NULL);                                   /* not held: only its exposure */
+    CHECK(gz_sign_partials_out(h.p[1].e, C_SCOPE) == GZ_SIGN_OUT_THIS);
+    h.p[1].e->cfg.unfinished_ticks = 3;
+    for (int t = 0; t < 30; t++) h_tick(&h, 1);
+    CHECK(gz_sign_partials_out(h.p[1].e, C_SCOPE) == GZ_SIGN_OUT_THIS);  /* never Abandoned: still paused */
+    /* its exposure entry: a close's, Unfinished; an Abandoned or not-live end is no end of a close (revclose1 L1);
+     * the chain's Dead is */
+    gz_sign_exposed_t *x = NULL;
+    for (size_t i = 0; i < h.p[1].e->n_exposures; i++)
+        if (h.p[1].e->exposed[i].has_scope && memcmp(h.p[1].e->exposed[i].scope, C_SCOPE, 32) == 0) x = &h.p[1].e->exposed[i];
+    CHECK(x && x->purpose == GZ_SIGN_PURPOSE_CLOSE && x->state == GZ_SIGN_ROUND_UNFINISHED);
+    if (x) {
+        uint8_t id[32];
+        gz_action_list_t list;
+        memcpy(id, x->round_id, 32);
+        for (uint8_t end = GZ_SIGN_END_ABANDONED;; end = GZ_SIGN_END_NOT_LIVE) {
+            gz_action_list_init(&list, h_slots, 512, h_bytes, sizeof h_bytes);
+            CHECK(gz_sign_resolve(h.p[1].e, id, end, &list) == GZ_OK && list.count == 0);
+            CHECK(gz_sign_partials_out(h.p[1].e, C_SCOPE) == GZ_SIGN_OUT_THIS);
+            if (end == GZ_SIGN_END_NOT_LIVE) break;
+        }
+        gz_action_list_init(&list, h_slots, 512, h_bytes, sizeof h_bytes);
+        CHECK(gz_sign_resolve(h.p[1].e, id, GZ_SIGN_END_DEAD, &list) == GZ_OK && list.count >= 1);
+        h_apply(&h, 1, &list);
+        CHECK(gz_sign_partials_out(h.p[1].e, C_SCOPE) == GZ_SIGN_OUT_NONE);
+    }
+    h_free(&h);
+}
+
+/* H11 is creation's rule (RULE:H11_CREATION_ONLY): a close of the lobby holding this member's partial signature,
+ * held in memory or left memory, has no funding inputs a later creation of that lobby could double, so it does not
+ * refuse that creation. The same entry as a creation attempt's does (the rule is live). */
+static void test_h11_skips_close(int exposed)
+{
+    harness_t h;
+    uint64_t zero[CM] = {0};
+    c_world(zero, 0);
+    c_init(&h);
+    gz_sign_t *e = h.p[1].e;
+    gz_sign_round_t *r = &e->rounds[GZ_SIGN_MAX_ROUNDS - 1], *o = &e->rounds[GZ_SIGN_MAX_ROUNDS - 2];
+    CHECK(r->state == GZ_SIGN_ROUND_FREE && o->state == GZ_SIGN_ROUND_FREE);
+    memset(r, 0, sizeof *r);
+    r->state = GZ_SIGN_ROUND_ACTIVE;                         /* a creation of the lobby on another funding */
+    r->def.purpose = GZ_SIGN_PURPOSE_CREATION;
+    memcpy(r->def.outer_digest, C_SCOPE, 32);
+    memset(r->def.funding_txid, 0x2f, 32);
+    memset(r->fin[0], 0x3a, 36); r->n_fin = 1;
+    r->id[0] = 0xd2;
+    size_t n = e->n_exposures;
+    if (exposed) {
+        memset(&e->exposures[n], 0, sizeof e->exposures[n]);
+        memset(&e->exposed[n], 0, sizeof e->exposed[n]);
+        memcpy(e->exposures[n].funding.txid, C_FUND_TXID, 32);
+        e->exposed[n].round_id[0] = 0xc4;
+        e->exposed[n].state = GZ_SIGN_ROUND_UNFINISHED;
+        e->exposed[n].purpose = GZ_SIGN_PURPOSE_CLOSE;
+        e->exposed[n].has_scope = 1;
+        memcpy(e->exposed[n].scope, C_SCOPE, 32);
+        e->n_exposures = n + 1;
+    } else {
+        memset(o, 0, sizeof *o);
+        o->state = GZ_SIGN_ROUND_COMPLETE;                   /* the close held */
+        o->def.purpose = GZ_SIGN_PURPOSE_CLOSE;
+        memcpy(o->def.outer_digest, C_SCOPE, 32);
+        memcpy(o->def.funding_txid, C_FUND_TXID, 32);
+        o->id[0] = 0xc4;
+    }
+    CHECK(h11_refuses(e, r) == 0);
+    if (exposed) e->exposed[n].purpose = GZ_SIGN_PURPOSE_CREATION;
+    else o->def.purpose = GZ_SIGN_PURPOSE_CREATION;
+    CHECK(h11_refuses(e, r) == 1);
+    memset(r, 0, sizeof *r);
+    memset(o, 0, sizeof *o);
+    if (exposed) { memset(&e->exposed[n], 0, sizeof e->exposed[n]); e->n_exposures = n; }
+    h_free(&h);
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -852,6 +1105,10 @@ int main(void)
     test_member_refuses();
     test_refused_at_signing();
     test_no_hook_no_close();
+    test_close_with_creation_record(0);
+    test_close_with_creation_record(1);
+    test_no_hook_at_signing(0);
+    test_no_hook_at_signing(1);
     test_silent_then_identical_retry();
     test_unheld_prior_busy();
     test_restart_j1();
@@ -861,6 +1118,13 @@ int main(void)
     test_one_item_all_signers(2);
     test_c10_creation_round(0);
     test_c10_creation_round(1);
+    test_rev_unheld_close_after_restart();
+    test_rev_close_only_chain_resolves(GZ_SIGN_END_ABANDONED);
+    test_rev_close_only_chain_resolves(GZ_SIGN_END_NOT_LIVE);
+    test_rev_close_only_chain_resolves(0);
+    test_rev_close_only_chain_resolves(DROP_LEFT);
+    test_h11_skips_close(0);
+    test_h11_skips_close(1);
     printf("  illegal-argument callbacks: %d\n", g_illegal);
     CHECK(g_illegal == 0);
     if (g_ctx) secp256k1_context_destroy(g_ctx);

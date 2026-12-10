@@ -229,6 +229,8 @@ typedef struct {
     uint32_t funding_vout;
     uint64_t funding_amount;
     uint8_t funding_script[34];
+    uint32_t terms_version;            /* the factory's frozen terms (records 8, 10 of its creation): CCL-2 */
+    uint8_t terms_digest[32];
     const gz_tree_participant_t *participants;   /* host first */
     size_t n_participants;
     const uint8_t (*payout_scripts)[34];   /* n_participants - 1, or NULL in an INTERIM factory */

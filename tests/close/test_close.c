@@ -23,6 +23,8 @@ static uint8_t FUND_TXID[32];
 static uint8_t FUND_SCRIPT[34];
 static uint8_t SCOPE[32];
 static uint8_t CHECK[32], OLD_CHECK[32];
+static uint8_t TERMS_DIGEST[32];
+static const uint32_t TERMS_VERSION = 3;
 static const uint64_t VCL1_B[NM] = {30000, 12345, 0, 330};
 static const uint64_t VCL1_FUNDING = 804835;
 
@@ -41,7 +43,7 @@ static void setup(void)
     for (uint32_t i = 0; i < NM; i++) { PAYOUT[i][0] = 0x51; PAYOUT[i][1] = 0x20; memset(PAYOUT[i] + 2, (int)(0xa0 + i), 32); }
     HOST_SCRIPT[0] = 0x51; HOST_SCRIPT[1] = 0x20; memset(HOST_SCRIPT + 2, 0x77, 32);
     FUND_SCRIPT[0] = 0x51; FUND_SCRIPT[1] = 0x20; memset(FUND_SCRIPT + 2, 0x66, 32);
-    for (int i = 0; i < 32; i++) { FUND_TXID[i] = (uint8_t)(i * 7 + 1); SCOPE[i] = (uint8_t)(0x90 ^ i); CHECK[i] = (uint8_t)(0x31 + i); OLD_CHECK[i] = (uint8_t)(0x13 + i); }
+    for (int i = 0; i < 32; i++) { FUND_TXID[i] = (uint8_t)(i * 7 + 1); SCOPE[i] = (uint8_t)(0x90 ^ i); CHECK[i] = (uint8_t)(0x31 + i); OLD_CHECK[i] = (uint8_t)(0x13 + i); TERMS_DIGEST[i] = (uint8_t)(0xd0 ^ i); }
 }
 
 static int verify_cb(void *ctx, const uint8_t pub[33], const uint8_t msg[32], const uint8_t sig[64])
@@ -91,6 +93,8 @@ static void honest(prop_t *x, const uint64_t *b, uint64_t funding)
 {
     memset(x, 0, sizeof *x);
     x->p.purpose = 4;
+    x->p.terms_version = TERMS_VERSION;
+    memcpy(x->p.terms_digest, TERMS_DIGEST, 32);
     memcpy(x->p.funding_txid, FUND_TXID, 32);
     x->p.funding_vout = 1;
     x->p.funding_amount = funding;
@@ -150,6 +154,8 @@ static void member(gz_close_member_t *m, uint32_t me, uint64_t b, int interim, u
     m->funding_vout = 1;
     m->funding_amount = funding;
     memcpy(m->funding_script, FUND_SCRIPT, 34);
+    m->terms_version = TERMS_VERSION;
+    memcpy(m->terms_digest, TERMS_DIGEST, 32);
     m->participants = PARTS;
     m->n_participants = NP;
     m->payout_scripts = interim ? NULL : (const uint8_t (*)[34])PAYOUT;
@@ -800,6 +806,390 @@ static void test_host_check(void)
     CHECK(gz_close_host_check(&f, &x.q, VCL1_B, &who) == GZ_CCL_14 && who == 3);
 }
 
+/* ---- revclose1 M1 and L2: the rules no test reached ---- */
+
+/* Nothing was written into `t` (run() fills it with 0xee): a refusal before the rebuild built nothing to sign. */
+static int untouched(const gz_close_tx_t *t)
+{
+    const uint8_t *p = (const uint8_t *)t;
+    for (size_t i = 0; i < sizeof *t; i++) if (p[i] != 0xee) return 0;
+    return 1;
+}
+
+static void wl32t(uint8_t *p, uint32_t v) { for (int i = 0; i < 4; i++) { p[i] = (uint8_t)v; v >>= 8; } }
+static void wl64t(uint8_t *p, uint64_t v) { for (int i = 0; i < 8; i++) { p[i] = (uint8_t)v; v >>= 8; } }
+
+/* A close's bytes as section 3 lays them out, written here without the library's builder (for shapes it
+ * refuses): the members' outputs (amount 0: none), the host's (host_sat 0: none), the anchor. Its length. */
+static size_t raw_close(const gz_close_in_t *in, uint64_t host_sat, uint8_t *tx)
+{
+    size_t n = 0, k = host_sat != 0;
+    for (uint32_t i = 0; i < in->n_members; i++) k += in->amounts[i] != 0;
+    wl32t(tx, 3); n = 4;                                   /* version 3 */
+    tx[n++] = 1;
+    memcpy(tx + n, in->funding_txid, 32); n += 32;
+    wl32t(tx + n, in->funding_vout); n += 4;
+    tx[n++] = 0;
+    wl32t(tx + n, 1); n += 4;                              /* nSequence 1 */
+    if (k + 1 < 253) tx[n++] = (uint8_t)(k + 1);
+    else { tx[n++] = 0xfd; tx[n++] = (uint8_t)(k + 1); tx[n++] = (uint8_t)((k + 1) >> 8); }
+    for (uint32_t i = 0; i < in->n_members; i++) {
+        if (!in->amounts[i]) continue;
+        wl64t(tx + n, in->amounts[i]); tx[n + 8] = 34; memcpy(tx + n + 9, in->payout_scripts[i], 34); n += 43;
+    }
+    if (host_sat) { wl64t(tx + n, host_sat); tx[n + 8] = 34; memcpy(tx + n + 9, in->host_script, 34); n += 43; }
+    wl64t(tx + n, 240); tx[n + 8] = 4; memcpy(tx + n + 9, "\x51\x02\x4e\x73", 4); n += 13;
+    wl32t(tx + n, 0); n += 4;                              /* lock time 0 */
+    return n;
+}
+
+/* CCL-2 (6.3, records 8 and 10: "the factory's frozen values, unchanged since creation"; revclose1 L2): a proposal
+ * under another terms version or digest, or on another funding txid, is refused with 9 by every member before
+ * anything is built; under the held terms each signs the close that pays exactly V-CL-1's amounts. */
+static void test_cc2_terms(void)
+{
+    prop_t x;
+    gz_close_member_t m;
+    gz_close_tx_t t;
+    gz_cc_t cc;
+    uint8_t s[34];
+    for (uint32_t me = 1; me <= NM; me++) {
+        member(&m, me, VCL1_B[me - 1], 0, VCL1_FUNDING);
+        honest(&x, VCL1_B, VCL1_FUNDING);
+        x.p.terms_version = TERMS_VERSION + 1;
+        CHECK(run(&m, &x, &cc, &t) == 9 && cc == GZ_CCL_2 && untouched(&t));
+        x.p.terms_version = TERMS_VERSION - 1;
+        CHECK(run(&m, &x, &cc, &t) == 9 && cc == GZ_CCL_2 && untouched(&t));
+        x.p.terms_version = TERMS_VERSION;
+        x.p.terms_digest[31] ^= 1;
+        CHECK(run(&m, &x, &cc, &t) == 9 && cc == GZ_CCL_2 && untouched(&t));
+        x.p.terms_digest[31] ^= 1;
+        x.p.funding_txid[0] ^= 1;
+        CHECK(run(&m, &x, &cc, &t) == 9 && cc == GZ_CCL_2 && untouched(&t));
+        x.p.funding_txid[0] ^= 1;
+        CHECK(run(&m, &x, &cc, &t) == 0 && cc == GZ_CCL_NONE && t.host_sat == 761894 && t.fee == 26);
+        CHECK(out_amount(&t, 0, s) == 30000 && memcmp(s, PAYOUT[0], 34) == 0);
+        CHECK(out_amount(&t, 2, s) == 330 && memcmp(s, PAYOUT[3], 34) == 0);
+    }
+}
+
+/* "329 for 330" (12.1): a member output of 329 sat would not relay. The host's build refuses it (E_DUST) and pays
+ * 330 exactly; the independent reader refuses the bytes of a close paying 329 (CCL-9), from every seat; and every
+ * member refuses a proposal paying 329 with 137, even when the paid member's own records and answer say 329. */
+static void test_dust_329(void)
+{
+    gz_close_in_t in;
+    gz_close_tx_t t, x;
+    prop_t p;
+    gz_close_member_t m;
+    gz_cc_t cc;
+    uint8_t s[34];
+    uint64_t a[NM] = {30000, 12345, 0, 329};
+    memset(&in, 0, sizeof in);
+    memcpy(in.funding_txid, FUND_TXID, 32);
+    in.funding_vout = 1;
+    in.funding_amount = VCL1_FUNDING;
+    in.n_members = NM;
+    in.amounts = a;
+    in.payout_scripts = (const uint8_t (*)[34])PAYOUT;
+    memcpy(in.host_script, HOST_SCRIPT, 34);
+    in.feerate = 100;
+    CHECK(gz_close_build(&in, &t) == GZ_CLOSE_E_DUST && t.len == 0 && t.k == 0);
+    a[3] = 330;
+    CHECK(gz_close_build(&in, &t) == GZ_CLOSE_OK && t.host_sat == 761894 && t.fee == 26);
+    CHECK(out_amount(&t, 2, s) == 330 && memcmp(s, PAYOUT[3], 34) == 0);
+    /* the same bytes with m4's 330 made 329 and the host's output one more: the sum and the fee kept */
+    x = t;
+    {
+        size_t m4 = 4 + 1 + 41 + 1 + 2 * 43, host = m4 + 43;
+        CHECK(x.tx[m4] == 0x4a && x.tx[m4 + 1] == 0x01);
+        x.tx[m4] = 0x49;
+        x.tx[host] = (uint8_t)(x.tx[host] + 1);
+    }
+    a[3] = 329;
+    CHECK(out_amount(&x, 2, NULL) == 329 && out_amount(&x, 3, NULL) == 761895);
+    for (uint32_t me = 0; me <= NM; me++) CHECK(gz_close_shape(x.tx, x.len, &in, me) == GZ_CCL_9);
+    a[3] = 330;
+    CHECK(gz_close_shape(t.tx, t.len, &in, 4) == GZ_CCL_NONE);
+    /* proposals: every seat's records agree on 329 (m4's journal too, as a broken one would) */
+    a[3] = 329;
+    honest(&p, a, VCL1_FUNDING);
+    for (uint32_t me = 1; me <= NM; me++) {
+        member(&m, me, a[me - 1], 0, VCL1_FUNDING);
+        CHECK(run(&m, &p, &cc, &t) == 137 && cc == GZ_CCL_9 && t.len == 0);
+    }
+}
+
+/* CCL-7 at the proposal (B-L1): a member whose factory failed the zero-balance gate while holding a balance refuses
+ * with 137 before anything is built, though the amount at its position equals its b and every answer agrees. The
+ * same member with the gate passed signs the close paying it exactly 12,345. */
+static void test_gate_failed_at_proposal(void)
+{
+    prop_t x;
+    gz_close_member_t m;
+    gz_close_tx_t t;
+    gz_cc_t cc;
+    uint8_t s[34];
+    honest(&x, VCL1_B, VCL1_FUNDING);
+    member(&m, 2, 12345, 0, VCL1_FUNDING);
+    CHECK(run(&m, &x, &cc, &t) == 0 && out_amount(&t, 1, s) == 12345 && memcmp(s, PAYOUT[1], 34) == 0);
+    m.gate_failed_with_balance = 1;
+    CHECK(run(&m, &x, &cc, &t) == 137 && cc == GZ_CCL_7 && untouched(&t));
+}
+
+/* CCL-8 with b = 0: the host's script equal to the member's own payout script is refused (137) even when the host's
+ * output is omitted, so that no output pays that script at all. In V-CL-1 m3 has b = 0; a funding of 43,270 leaves
+ * the host a share of 329 (fee 26 at k = 4): omitted, the fee 355. m3 refuses; m1, whose script it is not, signs the
+ * close that pays exactly 30,000, 12,345 and 330 and no host output. With the host's output present m3 refuses too. */
+static void test_cc8_host_own_b0(void)
+{
+    prop_t x;
+    gz_close_member_t m;
+    gz_close_tx_t t;
+    gz_cc_t cc;
+    uint8_t s[34];
+    const uint64_t F = 30000 + 12345 + 330 + 240 + 26 + 329;
+    honest(&x, VCL1_B, F);
+    memcpy(x.host_script, PAYOUT[2], 34);
+    member(&m, 3, 0, 0, F);
+    CHECK(run(&m, &x, &cc, &t) == 137 && cc == GZ_CCL_8);
+    member(&m, 1, 30000, 0, F);
+    CHECK(run(&m, &x, &cc, &t) == 0 && !t.host_output && t.k == 3 && t.fee == 355);
+    CHECK(out_amount(&t, 0, s) == 30000 && memcmp(s, PAYOUT[0], 34) == 0);
+    CHECK(out_amount(&t, 1, s) == 12345 && memcmp(s, PAYOUT[1], 34) == 0);
+    CHECK(out_amount(&t, 2, s) == 330 && memcmp(s, PAYOUT[3], 34) == 0);
+    CHECK(out_amount(&t, 3, s) == 240);
+    /* the host's script its own, the host's output present */
+    honest(&x, VCL1_B, VCL1_FUNDING);
+    memcpy(x.host_script, PAYOUT[2], 34);
+    member(&m, 3, 0, 0, VCL1_FUNDING);
+    CHECK(run(&m, &x, &cc, &t) == 137 && cc == GZ_CCL_8);
+    /* the honest host script: m3 signs, nothing paid to it */
+    honest(&x, VCL1_B, F);
+    member(&m, 3, 0, 0, F);
+    CHECK(run(&m, &x, &cc, &t) == 0 && !t.host_output && t.fee == 355);
+}
+
+/* CCL-8's count: two outputs paying the member's script, both of b (m2's script made m1's, m2's amount m1's): the
+ * reader refuses at CCL-8 for m1, at CCL-9 for the others. */
+static void test_cc8_two_outputs(void)
+{
+    uint8_t ps[NM][34];
+    uint64_t a[NM] = {30000, 30000, 0, 330};
+    gz_close_in_t in;
+    gz_close_tx_t t;
+    memcpy(ps, PAYOUT, sizeof ps);
+    memcpy(ps[1], PAYOUT[0], 34);
+    memset(&in, 0, sizeof in);
+    memcpy(in.funding_txid, FUND_TXID, 32);
+    in.funding_vout = 1;
+    in.funding_amount = VCL1_FUNDING;
+    in.n_members = NM;
+    in.amounts = a;
+    in.payout_scripts = (const uint8_t (*)[34])ps;
+    memcpy(in.host_script, HOST_SCRIPT, 34);
+    in.feerate = 100;
+    CHECK(gz_close_build(&in, &t) == GZ_CLOSE_OK);
+    CHECK(gz_close_shape(t.tx, t.len, &in, 1) == GZ_CCL_8);
+    CHECK(gz_close_shape(t.tx, t.len, &in, 3) == GZ_CCL_9);
+    CHECK(gz_close_shape(t.tx, t.len, &in, 4) == GZ_CCL_9);
+}
+
+/* CCL-10's floor (12.1: "rate >= R - 1"): the rate is at least max(R, 100, min_tree_feerate). With R and the
+ * member's own floor at 50, 99 is refused and 100 signed (fee 26); with its own floor at 200, 199 is refused and 200
+ * signed: fee 51, the host 761,869; with R at 300, 299 is refused and 300 signed: fee 76, the host 761,844. */
+static void test_cc10_floor(void)
+{
+    prop_t x;
+    gz_close_member_t m;
+    gz_close_tx_t t;
+    gz_cc_t cc;
+    honest(&x, VCL1_B, VCL1_FUNDING);
+    member(&m, 1, 30000, 0, VCL1_FUNDING);
+    m.exit_feerate = 50; m.min_tree_feerate = 50;
+    x.q.cp.feerate = 99;
+    CHECK(run(&m, &x, &cc, &t) == 137 && cc == GZ_CCL_10 && untouched(&t));
+    x.q.cp.feerate = 100;
+    CHECK(run(&m, &x, &cc, &t) == 0 && t.fee == 26 && t.host_sat == 761894);
+    m.min_tree_feerate = 200;
+    x.q.cp.feerate = 199;
+    CHECK(run(&m, &x, &cc, &t) == 137 && cc == GZ_CCL_10 && untouched(&t));
+    x.q.cp.feerate = 200;
+    CHECK(run(&m, &x, &cc, &t) == 0 && t.fee == 51 && t.host_sat == 761869);
+    m.min_tree_feerate = 100; m.exit_feerate = 300;
+    x.q.cp.feerate = 299;
+    CHECK(run(&m, &x, &cc, &t) == 137 && cc == GZ_CCL_10 && untouched(&t));
+    x.q.cp.feerate = 300;
+    CHECK(run(&m, &x, &cc, &t) == 0 && t.fee == 76 && t.host_sat == 761844);
+}
+
+/* CCL-14 as gz_close_attested states it (exposed for the host and the tests): member me's own answer must state its
+ * b; the host's read (me 0) has no own answer; in an INTERIM factory every balance is 0, so the host's own check
+ * (H40 item 10) refuses a plan paying a member there even when the answers agree with it. */
+static void test_attested_rules(void)
+{
+    prop_t x;
+    gz_close_member_t m;
+    uint32_t who = 9;
+    honest(&x, VCL1_B, VCL1_FUNDING);
+    member(&m, 2, 12345, 0, VCL1_FUNDING);
+    CHECK(gz_close_attested(&m, &x.q, 2) == 1);
+    m.b = 12346;
+    CHECK(gz_close_attested(&m, &x.q, 2) == 0);
+    CHECK(gz_close_attested(&m, &x.q, 0) == 1);
+    /* one amount fewer than members, the missing one the last member's 0: not attested */
+    {
+        const uint64_t b2[NM] = {30000, 12345, 330, 0};
+        honest(&x, b2, VCL1_FUNDING);
+        member(&m, 1, 30000, 0, VCL1_FUNDING);
+        CHECK(gz_close_attested(&m, &x.q, 1) == 1);
+        x.q.cp.n_amounts = NM - 1;
+        CHECK(gz_close_attested(&m, &x.q, 1) == 0 && gz_close_attested(&m, &x.q, 0) == 0);
+    }
+    uint64_t a[NM] = {1, 0, 0, 0};
+    honest(&x, a, 82811);
+    member(&m, 1, 0, 1, 82811);
+    CHECK(gz_close_attested(&m, &x.q, 0) == 0);
+    CHECK(gz_close_host_check(&m, &x.q, a, &who) == GZ_CCL_14 && who == 1);
+    a[0] = 0;
+    honest(&x, a, 82811);
+    CHECK(gz_close_host_check(&m, &x.q, a, &who) == GZ_CCL_NONE && who == 0);
+    /* a not-ready answer (it states no balance, so reads as 0) does not attest a 0 in record 90: every member of the
+     * INTERIM factory refuses with 141, nothing built; the host's own check names m2 */
+    {
+        gz_close_answer_t na;
+        gz_close_tx_t t;
+        gz_cc_t cc;
+        uint8_t rec[200], d[32], sig[64];
+        char l[64];
+        memset(&na, 0, sizeof na);
+        memcpy(na.check_id, CHECK, 32);
+        na.reason = GZ_CLOSE_A_INFLIGHT;
+        gz_close_outpoint(FUND_TXID, 1, na.funding);
+        size_t n = gz_close_answer_encode(&na, rec, sizeof rec);
+        CHECK(n > 0);
+        gz_rmsg_hash(GZ_KIND_CLOSE_ANSWER, SCOPE, rec, n, d);
+        contribution_label(2, l, sizeof l);
+        test_sign(l, d, sig);
+        gz_rmsg_wr_t w;
+        gz_rmsg_wr_init(&w, rec + n, sizeof rec - n);
+        gz_rmsg_put(&w, 240, sig, 64);
+        set_answer(&x, 2, rec, n + w.n);
+        for (uint32_t me = 1; me <= NM; me++) {
+            member(&m, me, 0, 1, 82811);
+            CHECK(run(&m, &x, &cc, &t) == 141 && cc == GZ_CCL_14 && untouched(&t));
+        }
+        CHECK(gz_close_host_check(&m, &x.q, a, &who) == GZ_CCL_14 && who == 2);
+    }
+}
+
+/* CCL-11 in the reader. (12.1's "V <= 10,001" is no mutant any count of outputs reaches: V is 81 + 43k, two more
+ * from k = 252, so 9,971 at k = 230 and 10,014 at 231.) Bytes of 230 members and a host output (k = 231), written
+ * here since the builder refuses them, are refused with CCL-11; the same 230 members with no host output (k = 230)
+ * pass. The writer is first checked against the builder on V-CL-1, byte for byte. */
+static void test_shape_size(void)
+{
+    static uint64_t a[GZ_CLOSE_MAX_MEMBERS];
+    static uint8_t ps[GZ_CLOSE_MAX_MEMBERS][34];
+    static uint8_t raw[GZ_CLOSE_MAX_TX + 64];
+    gz_close_in_t in;
+    gz_close_tx_t t;
+    memset(&in, 0, sizeof in);
+    memcpy(in.funding_txid, FUND_TXID, 32);
+    in.funding_vout = 1;
+    in.funding_amount = VCL1_FUNDING;
+    in.n_members = NM;
+    in.amounts = VCL1_B;
+    in.payout_scripts = (const uint8_t (*)[34])PAYOUT;
+    memcpy(in.host_script, HOST_SCRIPT, 34);
+    in.feerate = 100;
+    CHECK(gz_close_build(&in, &t) == GZ_CLOSE_OK);
+    CHECK(raw_close(&in, 761894, raw) == t.len && memcmp(raw, t.tx, t.len) == 0);
+    for (uint32_t i = 0; i < GZ_CLOSE_MAX_MEMBERS; i++) {
+        a[i] = 1000;
+        ps[i][0] = 0x51; ps[i][1] = 0x20; memset(ps[i] + 2, 0, 32); ps[i][2] = (uint8_t)i; ps[i][3] = (uint8_t)(i >> 8); ps[i][4] = 1;
+    }
+    in.amounts = a;
+    in.payout_scripts = (const uint8_t (*)[34])ps;
+    in.n_members = GZ_CLOSE_MAX_MEMBERS;
+    in.funding_amount = 230u * 1000u + 240u + 1002u + 50000u;   /* k = 231: V 10,014, fee 1,002 */
+    size_t n = raw_close(&in, 50000, raw);
+    CHECK(n == 4 + 1 + 41 + 1 + 43u * 231u + 13 + 4 && gz_close_vsize(231) == 10014);
+    CHECK(gz_close_build(&in, &t) == GZ_CLOSE_E_SIZE);
+    for (uint32_t me = 0; me <= 2; me++) CHECK(gz_close_shape(raw, n, &in, me) == GZ_CCL_11);
+    in.funding_amount = 230u * 1000u + 240u + 998u + 100u;      /* k = 230, no host output */
+    n = raw_close(&in, 0, raw);
+    CHECK(gz_close_shape(raw, n, &in, 1) == GZ_CCL_NONE);
+}
+
+/* CCL-10 with the host's output omitted, read from bytes the builder would not write: the fee one below its rule
+ * (12 at k = 1, the rule 13) is refused; exactly the rule with no share passes; a share of exactly 330 left as fee
+ * (the host's output owed at 330: fee 17 at k = 2) is refused, one of 329 passes. m1 is paid exactly 50,000. */
+static void test_shape_omitted_fee(void)
+{
+    static uint8_t raw[1024];
+    uint64_t a[1] = {50000};
+    gz_close_in_t in;
+    memset(&in, 0, sizeof in);
+    memcpy(in.funding_txid, FUND_TXID, 32);
+    in.funding_vout = 1;
+    in.n_members = 1;
+    in.amounts = a;
+    in.payout_scripts = (const uint8_t (*)[34])PAYOUT;
+    memcpy(in.host_script, HOST_SCRIPT, 34);
+    in.feerate = 100;
+    const uint64_t fee[4] = {12, 13, 17 + 330, 17 + 329};
+    const gz_cc_t want[4] = {GZ_CCL_10, GZ_CCL_NONE, GZ_CCL_10, GZ_CCL_NONE};
+    for (int i = 0; i < 4; i++) {
+        in.funding_amount = 50000 + 240 + fee[i];
+        size_t n = raw_close(&in, 0, raw);
+        CHECK(n == 4 + 1 + 41 + 1 + 43 + 13 + 4 && raw[47] == 0x50 && raw[48] == 0xc3);   /* 50,000 to m1 */
+        CHECK(gz_close_shape(raw, n, &in, 1) == want[i]);
+    }
+}
+
+/* CCL-6's outpoint, anchor, host output and "nothing else", each changed alone in V-CL-1's bytes with every
+ * other rule still met: refused 6 by each member that would sign the bytes it was built from. */
+static void test_shape_outputs(void)
+{
+    gz_close_in_t in, in3;
+    gz_close_tx_t t, x;
+    memset(&in, 0, sizeof in);
+    memcpy(in.funding_txid, FUND_TXID, 32);
+    in.funding_vout = 1;
+    in.funding_amount = VCL1_FUNDING;
+    in.n_members = NM;
+    in.amounts = VCL1_B;
+    in.payout_scripts = (const uint8_t (*)[34])PAYOUT;
+    memcpy(in.host_script, HOST_SCRIPT, 34);
+    in.feerate = 100;
+    CHECK(gz_close_build(&in, &t) == GZ_CLOSE_OK);
+    const size_t outs = 4 + 1 + 41 + 1, anchor = t.len - 4 - 13, host_at = anchor - 43;
+    for (uint32_t me = 0; me <= NM; me++) CHECK(gz_close_shape(t.tx, t.len, &in, me) == GZ_CCL_NONE);
+    /* the funding txid right, its vout 0 or 2 */
+    for (uint8_t v = 0; v <= 2; v += 2) {
+        x = t; x.tx[5 + 32] = v;
+        for (uint32_t me = 0; me <= NM; me++) CHECK(gz_close_shape(x.tx, x.len, &in, me) == GZ_CCL_6);
+    }
+    /* the anchor's 240 kept, its script another of four bytes */
+    x = t; x.tx[anchor + 9 + 3] ^= 1; CHECK(gz_close_shape(x.tx, x.len, &in, 1) == GZ_CCL_6);
+    /* the host's amount kept, its script another P2TR key: the host's share paid to someone else */
+    x = t; x.tx[host_at + 9 + 7] ^= 1;
+    CHECK(x.tx[host_at + 8] == 34 && x.tx[host_at + 9] == 0x51 && x.tx[host_at + 10] == 0x20);
+    for (uint32_t me = 0; me <= NM; me++) CHECK(gz_close_shape(x.tx, x.len, &in, me) == GZ_CCL_6);
+    /* a 330-sat P2TR output more before the anchor, the funding raised by it and the fee its 43 bytes add
+     * (k 5: v 296, fee 30 at 0.1 sat/vB): every other rule met, refused for the extra output alone */
+    in3 = in; in3.funding_amount = VCL1_FUNDING + 330 + 4;
+    CHECK(gz_close_vsize(5) == 296);
+    memcpy(x.tx, t.tx, anchor);
+    x.tx[outs - 1] = (uint8_t)(t.tx[outs - 1] + 1);
+    memcpy(x.tx + anchor, t.tx + host_at, 43);
+    wl64t(x.tx + anchor, 330); x.tx[anchor + 9 + 7] ^= 1;
+    memcpy(x.tx + anchor + 43, t.tx + anchor, 13 + 4);
+    x.len = t.len + 43;
+    for (uint32_t me = 0; me <= NM; me++) CHECK(gz_close_shape(x.tx, x.len, &in3, me) == GZ_CCL_6);
+}
+
 int main(void)
 {
     setup();
@@ -819,5 +1209,15 @@ int main(void)
     RUN_COUNTED(test_cc12);
     RUN_COUNTED(test_ready);
     RUN_COUNTED(test_host_check);
+    RUN_COUNTED(test_cc2_terms);
+    RUN_COUNTED(test_dust_329);
+    RUN_COUNTED(test_gate_failed_at_proposal);
+    RUN_COUNTED(test_cc8_host_own_b0);
+    RUN_COUNTED(test_cc8_two_outputs);
+    RUN_COUNTED(test_cc10_floor);
+    RUN_COUNTED(test_attested_rules);
+    RUN_COUNTED(test_shape_size);
+    RUN_COUNTED(test_shape_omitted_fee);
+    RUN_COUNTED(test_shape_outputs);
     return check_done();
 }

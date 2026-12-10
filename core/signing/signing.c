@@ -860,7 +860,7 @@ static int h11_refuses(gz_sign_t *e, const gz_sign_round_t *r)
         const gz_sign_exposed_t *x = &e->exposed[i];
         const gz_sign_round_t *o = x->state == GZ_SIGN_ROUND_FREE ? find(e, x->round_id) : NULL;
         uint8_t st = o ? o->state : x->state;
-        if (o == r || settled_for_good(st) || x->purpose == GZ_SIGN_PURPOSE_CLOSE) continue;
+        if (o == r || settled_for_good(st) || x->purpose == GZ_SIGN_PURPOSE_CLOSE) continue;   /* RULE:H11_CREATION_ONLY_EXPOSED */
         if (x->has_scope && !same(x->scope, r->def.outer_digest, 32)) continue;
         if (same(e->exposures[i].funding.txid, r->def.funding_txid, 32) && e->exposures[i].funding.vout == r->def.funding_vout) continue;
         if (same(e->exposures[i].funding.txid, r->def.funding_txid, 32)) return 1;                  /* RULE:H11_SAME_TX_EXPOSED */
@@ -949,7 +949,7 @@ static uint8_t load_round(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_msg_t 
     if ((pr->p.purpose != GZ_SIGN_PURPOSE_CREATION && !close) || pr->p.funding_script_len != 34) return GZ_SIGN_WHY_INVALID_ROUND;
     /* A close carries none of the creation records (close.md 6.3, reason 9), and a member signs one only
      * through the embedding's checks again at signing (may_sign): without that hook, no close at all. */
-    if (close && (pr->creation_records || (!e->cfg.host && !e->cfg.may_sign))) {                  /* RULE:CLOSE_PROFILE_ONLY */
+    if (close && (pr->creation_records || (!e->cfg.host && !e->cfg.may_sign))) {                  /* RULE:CLOSE_PROFILE_ONLY RULE:CLOSE_NO_HOOK */
         r->built = 9;                                                                     /* close.md 6.3: reason 9 */
         return GZ_SIGN_WHY_BUILD;
     }
@@ -986,7 +986,7 @@ static uint8_t load_round(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_msg_t 
             if (o->def.purpose != GZ_SIGN_PURPOSE_CLOSE || !same(o->def.outer_digest, m->scope, 32) || !o->def.n_items) continue;
             if (o->state != GZ_SIGN_ROUND_UNFINISHED && o->state != GZ_SIGN_ROUND_COMPLETE &&
                 !(o->state == GZ_SIGN_ROUND_ACTIVE && o->ever_partial)) continue;
-            in.prior_tx[in.n_prior] = o->def.items[0].tx; in.prior_len[in.n_prior] = o->def.items[0].tx_len; in.n_prior++;
+            in.prior_tx[in.n_prior] = o->def.items[0].tx; in.prior_len[in.n_prior] = o->def.items[0].tx_len; in.n_prior++;   /* RULE:CLOSE_PRIOR_LIST */
         }
         for (size_t i = 0; i < e->n_exposures; i++) {
             const gz_sign_exposed_t *x = &e->exposed[i];
@@ -1018,7 +1018,7 @@ static uint8_t load_round(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_msg_t 
     if (why != GZ_SIGN_WHY_NONE) return why;
     gz_sign_round_id(&r->def, (const uint8_t (*)[32])r->digest, (const uint8_t (*)[32])r->tweak, pr->host_random, id);
     if (!same(id, pr->round_id, 32)) return GZ_SIGN_WHY_ID_MISMATCH;
-    if (!replay && !e->cfg.host && close) {
+    if (!replay && !e->cfg.host && close) {   /* RULE:CLOSE_C10_GUARD */
         /* C10 with the close's exception (close.md 6.5, safety-rule.md C10): no round on the funding output an
          * unresolved round of ours touches, but earlier close attempts, which the builder held to the
          * identical-output rule (CCL-12) above. */
@@ -1620,7 +1620,7 @@ static void member_all_nonces(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_ms
     /* A close: the member's checks C40 again, before its exposure record and partial signature
      * (close.md 5, 6.4 step 4). A refusal aborts with the checks' reason; nothing is released. */
     if (r->def.purpose == GZ_SIGN_PURPOSE_CLOSE) {
-        uint16_t no = e->cfg.may_sign ? e->cfg.may_sign(e->cfg.hook_ctx, r) : 9;
+        uint16_t no = e->cfg.may_sign ? e->cfg.may_sign(e->cfg.hook_ctx, r) : 9;   /* RULE:CLOSE_NO_HOOK_AT_SIGNING */
         if (no) { r->built = no; member_fail(e, r, GZ_SIGN_WHY_BUILD, em); return; }      /* RULE:CLOSE_CHECKS_AT_SIGNING */
     }
     /* H11 again (re-review B of #137, M2): no two rounds of the lobby sign on outputs of one transaction, nor
@@ -1828,7 +1828,7 @@ static void member_resend(gz_sign_t *e, gz_sign_round_t *r, emit_t *em)
 {
     size_t n;
     if (r->state != GZ_SIGN_ROUND_ACTIVE && r->state != GZ_SIGN_ROUND_UNFINISHED && r->state != GZ_SIGN_ROUND_COMPLETE) return;
-    if (r->def.purpose == GZ_SIGN_PURPOSE_CLOSE && r->state == GZ_SIGN_ROUND_COMPLETE) return;   /* held: nothing missing */
+    if (r->def.purpose == GZ_SIGN_PURPOSE_CLOSE && r->state == GZ_SIGN_ROUND_COMPLETE) return;   /* held: nothing missing */   /* RULE:CLOSE_HELD_NO_RESEND */
     /* A round of an older epoch is never held (S5 refuses it at load, OLD_EPOCH_REFUSED), and a stale
      * seat's rounds are dropped before the resume (gz_sign_drop_scope): nothing of either is resent. */
     if (r->ack_refused) return;
@@ -2745,7 +2745,7 @@ static int replay(gz_sign_t *e, const gz_record_t *rec, const uint8_t **pending_
             int is_close = exposure_is_close(g[3].v, g[3].len, g[2].v);
             int k = is_close ? 0 : gz_sign_tx_inputs(g[3].v, g[3].len, fin, GZ_SIGN_FUND_INPUTS_KEPT);
             (void)add_exposure(e, g[2].v, be32(g[2].v + 32), g[4].v, g[0].v, (const uint8_t (*)[36])fin, k > 0 ? (uint8_t)k : 0,
-                               is_close ? GZ_SIGN_PURPOSE_CLOSE : GZ_SIGN_PURPOSE_CREATION);
+                               is_close ? GZ_SIGN_PURPOSE_CLOSE : GZ_SIGN_PURPOSE_CREATION);   /* RULE:REPLAY_IS_CLOSE */
         }
         {
             uint64_t at = 0;
@@ -2797,7 +2797,7 @@ static int replay(gz_sign_t *e, const gz_record_t *rec, const uint8_t **pending_
         /* As when it ran (member_result): a verified result makes a round run again that a newer
          * proposal or a deadline had left Unfinished, so that it can still ack (review B's confirmation, N2). */
         if (!e->cfg.host && r->state == GZ_SIGN_ROUND_UNFINISHED) r->state = GZ_SIGN_ROUND_ACTIVE;   /* RULE:REPLAY_REVIVES */
-        if (!e->cfg.host && r->def.purpose == GZ_SIGN_PURPOSE_CLOSE) r->state = GZ_SIGN_ROUND_COMPLETE;   /* held, as at its result */
+        if (!e->cfg.host && r->def.purpose == GZ_SIGN_PURPOSE_CLOSE) r->state = GZ_SIGN_ROUND_COMPLETE;   /* held, as at its result */   /* RULE:REPLAY_HELD */
         return 1;
     }
     case GZ_SIGN_REC_ROUND_COMPLETED:
@@ -2834,7 +2834,7 @@ static int replay(gz_sign_t *e, const gz_record_t *rec, const uint8_t **pending_
             }
         } else if (g[4].present || g[5].present) return 0;
         for (int k = 0; k < r->def.n_tiers; k++) r->tier_state[k] = GZ_SIGN_TIER_DONE;   /* an ack is made only with every tier done */
-        r->state = e->cfg.host && r->def.purpose == GZ_SIGN_PURPOSE_CLOSE ? GZ_SIGN_ROUND_DONE : GZ_SIGN_ROUND_COMPLETE;   /* a close waits on no ack */
+        r->state = e->cfg.host && r->def.purpose == GZ_SIGN_PURPOSE_CLOSE ? GZ_SIGN_ROUND_DONE : GZ_SIGN_ROUND_COMPLETE;   /* a close waits on no ack */   /* RULE:CLOSE_HOST_REPLAY_DONE */
         return 1;
     case GZ_SIGN_REC_ACK_RECEIVED: {
         uint8_t j = 0;
@@ -3276,6 +3276,14 @@ void gz_sign_drop_scope(gz_sign_t *e, const uint8_t scope[32])
     for (int i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) {
         gz_sign_round_t *r = &e->rounds[i];
         if (r->state == GZ_SIGN_ROUND_FREE || !same(r->def.outer_digest, scope, 32)) continue;
+        /* A close (purpose 4) ends only by the chain, Closed or Dead (close.md 2, 6.5, R2): its exposure keeps its
+         * state (a running one's as Unfinished), so a member with its partial signature out stays paused. */
+        if (r->def.purpose == GZ_SIGN_PURPOSE_CLOSE) {                                      /* RULE:CLOSE_STALE_KEEPS */
+            keep_exposed_state(e, r);
+            wipe_secrets(r);
+            memset(r, 0, sizeof *r);
+            continue;
+        }
         /* An unresolved running round's exposure leaves with it as Abandoned (review B of #98): the
          * partials-out check, the unresolved-funding list and the funding deadline see a round that will
          * never end otherwise. A final state stays (Live, Dead, Aborted, Abandoned), and so does Complete:
@@ -3292,9 +3300,10 @@ void gz_sign_drop_scope(gz_sign_t *e, const uint8_t scope[32])
         memset(r, 0, sizeof *r);
     }
     /* An exposure of this scope whose round had already left memory unresolved and running: Abandoned too.
-     * Complete stays (C11), as above; one with no scope known is not touched (fail closed). */
+     * Complete stays (C11), as above; one with no scope known is not touched (fail closed); a close's stays. */
     for (size_t k = 0; k < e->n_exposures; k++)
         if (e->exposed[k].has_scope && same(e->exposed[k].scope, scope, 32) &&                /* RULE:STALE_GONE_SCOPE */
+            e->exposed[k].purpose != GZ_SIGN_PURPOSE_CLOSE &&                                  /* RULE:CLOSE_STALE_GONE_KEEPS */
             (e->exposed[k].state == GZ_SIGN_ROUND_UNFINISHED || e->exposed[k].state == GZ_SIGN_ROUND_ACTIVE))
             abandon_stale(&e->exposed[k]);                                                   /* RULE:STALE_GONE_ABANDONED */
     gz_sign_forget_scope(e, scope);
@@ -3361,7 +3370,7 @@ gz_status_t gz_sign_resolve(gz_sign_t *e, const uint8_t round_id[32], uint8_t ou
     emit_t em;
     gz_sign_round_t *r;
     gz_sign_exposed_t *x = NULL;
-    uint8_t state;
+    uint8_t state, purpose;
     if (!e || !round_id || !out || e->cfg.host) return GZ_ERR_ARGUMENT;
     if (outcome != GZ_SIGN_END_LIVE && outcome != GZ_SIGN_END_DEAD && outcome != GZ_SIGN_END_ABANDONED &&
         outcome != GZ_SIGN_END_NOT_LIVE)
@@ -3375,6 +3384,14 @@ gz_status_t gz_sign_resolve(gz_sign_t *e, const uint8_t round_id[32], uint8_t ou
     if ((state != GZ_SIGN_ROUND_COMPLETE && state != GZ_SIGN_ROUND_UNFINISHED && state != GZ_SIGN_ROUND_ABANDONED) ||
         /* Abandoned moves to Live or Dead; Live and Dead are final (spec section 7). */
         (state == GZ_SIGN_ROUND_ABANDONED && outcome == GZ_SIGN_END_ABANDONED)) {
+        e->counters[GZ_SIGN_COUNT_IGNORED]++;
+        return GZ_OK;
+    }
+    /* A close (purpose 4) ends only by the chain: Closed (Live) or Dead (close.md 2, 6.5, R2). Abandoned and
+     * funded-not-live are a creation's ends; told for a close, in memory or left memory, they are a counted
+     * no-op, so that a member with its partial signature out stays paused (revclose1 L1). */
+    purpose = r ? r->def.purpose : x->purpose;
+    if (purpose == GZ_SIGN_PURPOSE_CLOSE && (outcome == GZ_SIGN_END_ABANDONED || outcome == GZ_SIGN_END_NOT_LIVE)) {   /* RULE:CLOSE_RESOLVE_CHAIN_ONLY */
         e->counters[GZ_SIGN_COUNT_IGNORED]++;
         return GZ_OK;
     }

@@ -520,6 +520,8 @@ static void view_of(gz_node_t *c, cl_t *e, gz_close_member_t *m)
     m->funding_vout = b->funding.vout;
     m->funding_amount = b->amount;
     memcpy(m->funding_script, b->script, 34);
+    m->terms_version = b->terms_version;
+    memcpy(m->terms_digest, b->terms_digest, 32);
     m->participants = b->parts;
     m->n_participants = b->n_parts;
     m->me = b->me;
