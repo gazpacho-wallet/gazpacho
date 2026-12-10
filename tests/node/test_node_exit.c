@@ -174,8 +174,10 @@ static void test_sizes(void)
                                     GZ_NODE_FUNDING_WATCHES + GZ_NODE_EXIT_WATCHES + CHP_MAX_WATCHES);
     /* The host's recovery's budget (P5) is the larger: GZ_NODE_EXIT_SLOTS of GZ_NODE_EXIT_HOST_WATCHES. */
     CHECK(GZ_NODE_MAX_WATCHES == 2 * TE_MAX_WATCHES + GZ_NODE_MAX_SLOTS * TS_MAX_WATCHES + GZ_NODE_FUNDING_WATCHES +
-                                     GZ_NODE_EXIT_SLOTS * GZ_NODE_EXIT_HOST_WATCHES + CHP_MAX_WATCHES);
-    CHECK(GZ_NODE_MAX_WATCHES <= 1152);         /* the program's chain worker holds 1152 (GZP_MAX_WATCHES) */
+                                     GZ_NODE_EXIT_SLOTS * GZ_NODE_EXIT_HOST_WATCHES);
+    /* A member's exit engines and channel part fit the same share (a host's channel part watches nothing). */
+    CHECK(GZ_NODE_EXIT_WATCHES + CHP_MAX_WATCHES <= GZ_NODE_EXIT_SLOTS * GZ_NODE_EXIT_HOST_WATCHES);
+    CHECK(GZ_NODE_MAX_WATCHES <= 1024);         /* the program's chain worker holds 1024 (GZP_MAX_WATCHES) */
 }
 
 /* ---- 2. no exit memory: leave-alone answers 503 -------------------------- */
