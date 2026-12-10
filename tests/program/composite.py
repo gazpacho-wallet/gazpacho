@@ -652,10 +652,35 @@ def locked_cases(exe, work, start_member, chan, funding, revoked, latest, mk, fi
         un2.send("chain-spend %s %s %s 1" % (internal(revoked), pen.group(3), "cd" * 32))
         check(un2.wait_for(r"chan-lwclaim-unproven channel=%s n=0" % chan[:16], start=mark, timeout=10) is not None and
               un2.count(r"chan-lwclaim-checked", start=mark) == 0, "15: another spender proves nothing")
+        # C486 (2): the claim's outpoint is watched until the claim is checked, whatever frees the
+        # node's own penalty first. The breach answered by the node, then its penalty's input spent
+        # 6 deep (CHP_BURY) by another transaction: the penalty is done and forgotten, but its slot is
+        # kept for the claim, never unwatched while the claim is unchecked (fail closed)
+        unw = r"unwatch txid=%s vout=%s tx=0" % (internal(revoked), pen.group(3))
+        mark = un2.mark()
+        un2.send("chain-spend %s 0 %s 1" % (internal(funding), internal(revoked)))
+        own = un2.wait_for(r"node-log chan-penalty channel=%s target=0 txid=(\w+) spends=\w+:(\d+)" % chan[:16],
+                           start=mark, timeout=10)
+        check(own is not None and own.group(1) == pen.group(1) and own.group(2) == pen.group(3),
+              "15: C486: the unlocked node answers the breach with the penalty the claim names")
+        mark = un2.mark()
+        un2.send("chain-spend %s %s %s 6" % (internal(revoked), pen.group(3), "cd" * 32))
+        done = un2.wait_for(r"node-log chan-penalty-done channel=%s target=0 by=other" % chan[:16], start=mark, timeout=10)
+        kept = un2.wait_for(r"node-log chan-watch-kept channel=%s why=unchecked_claim" % chan[:16], start=mark, timeout=10)
+        time.sleep(0.3)
+        check(done is not None and kept is not None and un2.count(unw, start=mark) == 0 and
+              un2.count(r"chan-lwclaim-checked", start=mark) == 0,
+              "15: C486: the penalty buried 6 deep (by another spender) before the claim is checked: its "
+              "outpoint stays watched for the claim (no unwatch)")
+        # a reorganisation: the penalty takes the outpoint. The claim is checked, a fact, and only now
+        # is the outpoint unwatched (no penalty and no claim waits on it any more)
+        mark = un2.mark()
         un2.send("chain-spend %s %s %s 1" % (internal(revoked), pen.group(3), internal(pen.group(1))))
         check(un2.wait_for(r"chan-lwclaim-checked channel=%s n=0 penalty=%s written_while_locked=1 chain_checked=1 "
                            r"shown=fact" % (chan[:16], pen.group(1)), start=mark, timeout=10) is not None,
               "15: the chain shows the penalty confirmed, spending what the node's own penalty spends: a fact")
+        check(un2.wait_for(unw, start=mark, timeout=10) is not None,
+              "15: C486: once the claim is checked, its outpoint's watch is freed")
     no_node_error(un2, "member unlocked after the locked run")
     un2.stop()
     un3 = start_member("member-ch-unlocked-3")

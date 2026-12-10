@@ -1011,11 +1011,36 @@ static gz_status_t watch_outpoint(chp_chan_t *k, gz_action_list_t *out, const ui
     return gz_action_list_add(out, &a);
 }
 
-/* Free the slot of a watched outpoint and ask the chain port to forget it. */
+/* Whether a locked-watcher claim of channel k not yet checked waits on the
+ * outpoint (C486 (2)): its proof is a spend of it the chain shows. */
+static int claim_waits(const chp_chan_t *k, const uint8_t txid[32], uint32_t vout)
+{
+    for (uint32_t j = 0; j < k->n_lwc; j++)
+        if (!k->lwc[j].checked && k->lwc[j].prev_vout == vout && memcmp(k->lwc[j].prev_txid, txid, 32) == 0)
+            return 1;
+    return 0;
+}
+
+/* Whether a penalty still sent at every tip spends the outpoint (H-1). */
+static int penalty_waits(const chp_chan_t *k, const uint8_t txid[32], uint32_t vout)
+{
+    for (uint32_t j = 0; j < k->n_retry; j++) {
+        const gz_chw_pen_t *q = &k->file.pen[k->retry[j].pen];
+        if (q->prev_vout == vout && memcmp(q->prev_txid, txid, 32) == 0) return 1;
+    }
+    return 0;
+}
+
+/* Free the slot of a watched outpoint and ask the chain port to forget it.
+ * Never while a locked-watcher claim on it is unchecked (C486 (2), fail
+ * closed: the chain port would no longer report the spend that proves it):
+ * a buried penalty or a dropped breach keeps that slot, said, and the
+ * claim's check frees it (lwc_seen). */
 static gz_status_t unwatch(chp_chan_t *k, gz_action_list_t *out, const uint8_t txid[32], uint32_t vout)
 {
     gz_action_t a = {.kind = GZ_ACTION_UNWATCH};
     uint8_t op[36];
+    if (claim_waits(k, txid, vout)) return log_line(out, "chan-watch-kept", k, "why=unchecked_claim");
     memcpy(op, txid, 32);
     gz_put_u32(op + 32, vout);
     for (uint32_t i = 0; i < CHP_CH_WATCHES; i++) {
@@ -1307,6 +1332,8 @@ static gz_status_t cmd_locked_claims(gz_node_t *c, gz_bytes_t cmd, gz_action_lis
         k->lwc[i].prev_vout = pen->prev_vout;
         k->lwc[i].checked = 0;
         if ((st = save_lwc(c, k, (uint32_t)i, out)) != GZ_OK) break;
+        /* CHP_BURY (6), the channel part's, which releases this watch: the larger of the two
+         * burial depths (the locked watcher's LW_BURIAL is 3; C486 (3)) */
         if ((st = watch_outpoint(k, out, pen->prev_txid, pen->prev_vout, CHP_BURY)) != GZ_OK) break;
         st = lwc_line(out, "chan-lwclaim-recorded", k, (uint32_t)i, NULL);
     }
@@ -1346,6 +1373,11 @@ static gz_status_t lwc_seen(gz_node_t *c, chp_chan_t *k, const gz_chain_event_t 
         k->lwc[i].checked = 1;
         if ((st = save_lwc(c, k, i, out)) != GZ_OK) break;
         st = lwc_line(out, "chan-lwclaim-checked", k, i, NULL);
+        /* C486 (2): its slot freed once nothing waits on it any more: no other
+         * unchecked claim, no penalty still sent (a buried one let it go) */
+        if (st == GZ_OK && !claim_waits(k, ce->outpoint.txid, ce->outpoint.vout) &&
+            !penalty_waits(k, ce->outpoint.txid, ce->outpoint.vout))
+            st = unwatch(k, out, ce->outpoint.txid, ce->outpoint.vout);
     }
     return st;
 }

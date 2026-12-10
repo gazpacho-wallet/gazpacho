@@ -263,7 +263,10 @@ _Static_assert(GZ_SIGN_MAX_ROUNDS >= GZ_NODE_MAX_SLOTS, "one Active round for ea
 _Static_assert(CHP_MAX_WATCHES == GZ_NODE_CHAN_WATCHES, "the channel part's watch budget is the one node.h counts");
 /* A penalty is sent again at every tip until its input is spent with a
  * confirmation, and forgotten once that spend is CHP_BURY deep (exit.md 5.4;
- * rev2nd200 H-1). */
+ * rev2nd200 H-1). Decision C486 (3), tentative: the locked watcher's
+ * LW_BURIAL (3, program/lwatch.c) and this stay apart for now; the one that
+ * releases a watch is the larger: this one, which also frees the outpoints
+ * the locked watcher's claims wait on (unwatch(), chanpart.c). */
 #define CHP_BURY 6u
 /* Its worst step (8.3): two engine calls (the member's start and the host's
  * open, a commitment after a message), each GZ_CHE_MAX_ACT actions, a log

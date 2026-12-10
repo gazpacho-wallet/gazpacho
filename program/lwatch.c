@@ -23,7 +23,8 @@ static gz_chw_file_t FILES[GZP_LW_MAX_CH];
  * transaction LW_BURIAL blocks deep. A spend seen in a mempool, or in fewer
  * blocks, is not the end: a mempool may drop it and a reorganisation may undo
  * it, and the chain port does not tell the watcher when a spend goes away. */
-#define LW_BURIAL 3u   /* B's default (gz_node_config_t.funding_burial); no option sets B today */
+#define LW_BURIAL 3u   /* B's default (gz_node_config_t.funding_burial); no option sets B today. Below the
+                          * channel part's CHP_BURY (6), which releases the node's watches (C486 (3)) */
 #define LW_MAX_PENDING (GZP_LW_MAX_CH * 2u * GZ_CH_MAX_PENALTY)
 static struct {
     uint32_t ch, pen;
