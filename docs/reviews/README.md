@@ -83,6 +83,7 @@ The drafts that code is built from today are all marked unreviewed: signing-roun
 | Subject | File | Date | Verdict |
 |---|---|---|---|
 | Deviation audit: Gazpacho against SuperScalar's design posts (Delving Bitcoin 1143, 1242, 2705) and code (pin `50f7fa13`, upstream #508). It covers `exit.md` draft 3, `local-api.md` draft 5, PRs #52, #53, #54 and #56, the penalty check (PR #61) and K1 | `deviation-audit-2026-11-18.md` | 2026-11-18 | Nothing to revert; no merged code is cryptographically unsound. **Fix now:** the 64-item cap against the 32-seat lobby (9c). **Pause:** code shaped by #508, and standby seats (K4). **Owner decisions needed:** the penalty rules 8b, 8d and 8e, and the signing modes (10). **Record:** the pending decisions, now `../DECISIONS-WITHOUT-OWNER.md` K9 to K18 and section 1a. Read-only; no test was run |
+| Independent verification of the full-scope feature list: every item and gaps G1 to G21, each judged correct, valuable, trustless and on target against the designer's posts (Delving Bitcoin 1143, 1242, 2705), at `main` `9814e522` | `verifyscope-2026-12-09.md` | 2026-12-09 | NACK on the list as framed: blocked by H1 (liquidity sales must not be specified or built with the stock's host CSV path). Every other item acceptable with M1, M2, M3, M5 and M6 fixed or decided. Findings recorded as open points on 2026-12-10: `exit.md` 41 to 47, `watchtower.md` WT-8, `channel.md` CN-OP-14, `terms.md` 9; stale text fixed in `DESIGN.md`, `LIFECYCLE.md` and `exit.md` 1.1. Read-only; no test was run |
 
 ## Reviews of SuperScalar's work
 
