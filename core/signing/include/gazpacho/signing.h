@@ -215,6 +215,11 @@
  * The host keeps no per-member round_tier_result bytes: it signs them
  * deterministically (BIP 340 with zero aux_rand) from the finals it saves, so
  * a resend is the same bytes. */
+/* Purposes this engine runs (messages.md 7.2 record 6; PROTOCOL.md 10.5). */
+#define GZ_SIGN_PURPOSE_CREATION 1u
+#define GZ_SIGN_PURPOSE_CLOSE    4u
+/* Round outcomes. For purpose 4 (the cooperative close) LIVE means Closed: the close is buried at depth B
+ * (close.md 7); DEAD: the funding output was spent otherwise and buried. */
 enum { GZ_SIGN_END_ABORTED = 1, GZ_SIGN_END_FAILED, GZ_SIGN_END_ABANDONED, GZ_SIGN_END_DEAD, GZ_SIGN_END_LIVE,
        GZ_SIGN_END_NOT_LIVE /* member: funded, not live (safety-rule.md section 2, C11; journal.md round_ended) */ };
 
@@ -320,6 +325,12 @@ typedef struct {
      * outpoints of its unresolved rounds. */
     const gz_tree_exposure_t *exposures; size_t n_exposures;
     const gz_tree_outpoint_t *unresolved; size_t n_unresolved;
+    /* Purpose 4 (close.md 6.5, CCL-12): the close of every unresolved earlier attempt of this scope that
+     * holds this member's partial signature (unsigned bytes, item 0's), so that the builder signs a new
+     * attempt only if it pays this member exactly as each of them does. A replay: none. */
+    const uint8_t *prior_tx[GZ_SIGN_MAX_ROUNDS];
+    size_t prior_len[GZ_SIGN_MAX_ROUNDS];
+    size_t n_prior;
 } gz_sign_build_in_t;
 /* Build the round from a proposal. Returns 0 and fills `out`, or the
  * messages.md 7.9 reason to refuse with (1, 5, 6, 9, 11 or 12), or
@@ -343,6 +354,12 @@ typedef struct {
      * it fails the attempt and reports Failed. 0: no budget. Memory only: a
      * restarted host fails every attempt in flight anyway (H13). */
     uint64_t budget_end_ms;
+    /* Purpose 4 (p->purpose 4; close.md 6.3): records 90 to 96, as the host's builder will rebuild the close
+     * from them. */
+    const uint8_t *close_amounts; size_t n_close_amounts;   /* u64 big-endian each, the members in order */
+    const uint8_t *close_host_script;                       /* 34 */
+    uint64_t close_feerate;                                 /* sat/kvB */
+    const uint8_t *close_answers; size_t close_answers_len; /* record 96's value */
 } gz_sign_begin_t;
 
 typedef struct gz_sign_round gz_sign_round_t;
@@ -362,9 +379,10 @@ typedef struct {
     uint64_t since_ms;              /* the keep clock when its exposure record was saved (the unfinished deadline counts from it) */
     uint8_t n_fin;                  /* its funding transaction's first inputs (the record's field 8), for H11 */
     uint8_t fin[GZ_SIGN_FUND_INPUTS_KEPT][36];
-    /* No purpose is kept: every round is a creation in Slice 1 (load_round refuses others), so H11 treats
-     * every unresolved entry as a creation attempt. TODO when rounds of other purposes arrive: save the
-     * purpose in the exposure record and check H11 against creation entries only. */
+    /* Its round's purpose (1 creation, 4 cooperative close), saved in the exposure record (field 18, written
+     * for purpose 4 only: a record without it is a creation's). H11, C7's one-tree rule and the unfinished
+     * deadline consult creation entries only (close.md 6.5, 7.1; safety-rule.md C7 bound to creation). */
+    uint8_t purpose;
     uint8_t save_abandoned;         /* made Abandoned by gz_sign_drop_scope: its round_ended is saved at the resume */
     uint8_t archived;               /* its lobby dropped under the watch budget (exposure_archived): kept, not consulted */
 } gz_sign_exposed_t;
@@ -421,6 +439,11 @@ typedef struct {
      * before its first partial signature: 1 to go on, 0 to refuse it (reason 129) before any partial signature
      * leaves, as when nothing could follow its factory once acked. NULL: always. */
     int (*may_take)(void *ctx, const gz_sign_round_t *r);
+    /* Member, purpose 4 (close.md 5, 6.4 step 4): the member's checks C40 again, on round_all_nonces, before
+     * its exposure record is saved and its partial signature released: 0 to sign, or the messages.md 7.9
+     * reason to refuse with (the round is Aborted, nothing released). NULL: every close refused (reason 9),
+     * so that an embedding that has not wired the close never signs one. */
+    uint16_t (*may_sign)(void *ctx, const gz_sign_round_t *r);
     /* The node's guard record (journal.md 8.3) for the batch of every
      * round_started: 1 and *rec filled (type GZ_SIGN_REC_GUARD, bytes valid
      * until the call returns), or 0 for none. NULL: none (tests). */

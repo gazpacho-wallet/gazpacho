@@ -199,6 +199,8 @@ For two parties to build byte-identical trees, every input to the imported build
 | Distribution transaction outputs and lock time | Arguments of `factory_build_distribution_tx_unsigned` [C at `50f7fa13`: `src/factory.c:5224-5289`]; TRUC, paying the tree rate for its size, at most 230 members [`factory.h:858-871`] | Proposal (`distribution`), rebuilt by the member | (S2, 2026-12-08; it said "lock time at least the end height ... not in Slice 1".) Design 2: required; lock time exactly E; each output to its member's payout script; the member's output at least its payout capacity (`safety-rule.md` C8 distribution row). INTERIM: refused |
 | Transaction version, lock time and sequence of tree transactions | Fixed by the builder: **version 3 (TRUC)**, lock time 0, sequence from the node kind [C at `50f7fa13`: `factory.h:48`; `src/factory.c:217-230`, `:748-783`] | Import constant | Rebuilt; the import's own audit (`factory_check_tree_fees`) also checks the version, the anchor and each fee |
 
+[MILESTONE-ONLY] MT-21, One member per leaf (K = 1). Here: K = 1 in the proposal (and every level fixed, the row above). Real 1.0: shared leaves (K > 1) with sales; K = 1 leaves keep only a minimum spare. Designed: `docs/full-scope/02-liquidity-sales.md` 4; `docs/full-scope/04-rotation-laddering.md` 10.
+
 `messages.md` section 7.2 encodes these fields.
 
 ## 5. Tiers
@@ -400,6 +402,8 @@ The imported code keeps one signing session per tree node **for each kind of sig
 These sections replace draft 2 text that review 2 found wrong or incomplete. Nobody should build from the old text.
 
 ### 14.1 The leaf change (to be specified with 1.1.0 sales)
+
+[MILESTONE-ONLY] MT-20, No liquidity sales; receiving room fixed for the factory's life. Here: the withdrawn leaf-change tier; no sale round exists. Real 1.0: liquidity sales in K > 1 leaves: chained pseudo-Spilman steps, no host-alone path on any stock output (C-1), one successor txid per stock output (C-15). Designed: `docs/full-scope/02-liquidity-sales.md` 4.
 
 Draft 2's tier "Leaf change" (channel states on the new output, then the new leaf transaction) is withdrawn. It described the imported K = 1 leaf advance, which only moves the channel and makes it smaller by the fee [C: `src/factory.c:2769-2782`]. Owner decision 5 instead has every 1.1.0 sale spend only the spare liquidity into a new channel and the remaining stock, with existing channels never moving. The tiers for that operation, and its own hazards (the second-spend guard on the shared stock; the stale-chain penalty firing on honest exits), are to be specified with sales. `safety-rule.md` section 4.2 lists the requirements.
 

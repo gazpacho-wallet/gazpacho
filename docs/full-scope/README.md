@@ -8,6 +8,8 @@ The owner (2026-12-09): "get it all documented in depth to supplement what we ha
 
 **Marks used in every file:** [V] checked against the source; [U] taken from upstream or superscalar.win, not checked against the designer; [I] our own inference, to be confirmed; [P] proposal. Decisions use the project's form: `[DEVIATION|UNCLEAR|OPTIONS|CRITICAL] title — designer/spec position — options — choice and reasoning — what would make us revisit it`.
 
+**What these designs replace.** Every measure of the specs and design notes that exists only for the first milestone is marked `[MILESTONE-ONLY]` there, naming the file and section here that replaces it. The list of all of them, with the slice or gate where each is removed, is [`../MILESTONE-TEMPORARY.md`](../MILESTONE-TEMPORARY.md).
+
 **Every file has the same 13 sections** (03 adds a 14th, its own change list): 1 what and why; 2 the designer's version, quoted; 3 where Gazpacho stands; 4 transactions and signers; 5 states and paths (failures, restarts, a silent party, old states); 6 accounting to the satoshi with a worked example; 7 who must be online when; 8 threat model; 9 spec changes; 10 options and decisions; 11 tests and signet proofs; 12 dependencies; 13 effort.
 
 ## 1. The files

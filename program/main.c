@@ -30,6 +30,7 @@
 #include "lnmsg.h"
 
 #include "datadir.h"
+#include "api_close.h"
 #include "api_recover.h"
 #include "executor.h"
 #include "gzp.h"
@@ -931,6 +932,11 @@ int main(int argc, char **argv)
     ex.notify.emit = gzp_api_notify;
     ex.notify.ctx = &api;
     ex.api = &api;
+    {   /* both roles: the cooperative close's calls (api_close.h) */
+        static gzp_close_t close_calls;
+        api.close = &close_calls;
+        api.node = &ex.node;
+    }
     if (ex.wport) {   /* host: the recover calls (api_recover.h) */
         static gzp_recover_t recover;
         recover.node = &ex.node;

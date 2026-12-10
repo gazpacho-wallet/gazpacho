@@ -454,13 +454,15 @@ static void do_save(gzp_exec_t *ex, const gz_action_t *a)
     /* Tests: the same, at the batch that holds a record of one type: a crash
      * after a save and before its sends, picked by what was saved. */
     if (ex->number == 1 && ex->opt->test_crash_after_record) {
+        static int seen;   /* batches holding the type, this run */
         for (i = 0; i < a->u.save.n_records; i++)
-            if (a->u.save.records[i].type == ex->opt->test_crash_after_record) {
-                gzp_log("test-crash after-record type=%08x seq=%llu", (unsigned)ex->opt->test_crash_after_record,
-                        (unsigned long long)a->u.save.batch.sequence);
-                fflush(stdout);
-                _exit(GZP_EXIT_TEST);
-            }
+            if (a->u.save.records[i].type == ex->opt->test_crash_after_record) break;
+        if (i < a->u.save.n_records && ++seen >= (ex->opt->test_crash_record_nth ? ex->opt->test_crash_record_nth : 1)) {
+            gzp_log("test-crash after-record type=%08x seq=%llu", (unsigned)ex->opt->test_crash_after_record,
+                    (unsigned long long)a->u.save.batch.sequence);
+            fflush(stdout);
+            _exit(GZP_EXIT_TEST);
+        }
     }
 #endif
 }
@@ -1551,6 +1553,11 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     memset(ex->exit_mem, 0, gz_node_exit_size());
     cfg.exit_mem = ex->exit_mem;
     cfg.exit_mem_size = gz_node_exit_size();
+    /* The cooperative close's memory (closeslot.c), the same way. */
+    if (!ex->close_mem && !(ex->close_mem = malloc(gz_node_close_size()))) abort();
+    memset(ex->close_mem, 0, gz_node_close_size());
+    cfg.close_mem = ex->close_mem;
+    cfg.close_mem_size = gz_node_close_size();
     cfg.tip = (uint32_t)ex->opt->tip;
     cfg.host_funding = GZ_HOST_FUNDING_AUTO;
     cfg.wallet = ex->wallet_port; /* the host's coins (wport.h; P4.6) */
@@ -1579,6 +1586,13 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     cfg.test_unfinished_ms = (uint32_t)ex->opt->test_unfinished_ms;
     cfg.sign_tick_ms = (uint32_t)ex->opt->test_sign_tick_ms;
     cfg.test_engines = (uint32_t)ex->opt->test_engines;
+    cfg.test_close_member = (uint32_t)ex->opt->test_close_member;   /* S14e (close.md 12.2) */
+    cfg.test_close_amount = (uint64_t)ex->opt->test_close_amount;
+    cfg.test_close_force = (uint32_t)ex->opt->test_close_force;     /* S14f(1) */
+    cfg.test_close_refuse = (uint32_t)ex->opt->test_close_refuse;   /* S14b(2) */
+    cfg.test_close_answers = (uint32_t)ex->opt->test_close_answers;   /* S14e(2) */
+    cfg.test_close_answer_member = (uint32_t)ex->opt->test_close_answer_member;
+    cfg.test_close_answer_balance = (uint64_t)ex->opt->test_close_answer_balance;
     if (ex->opt->test_owed && cfg.exit_mem) {   /* --test-owed N: member N owed (S4's H15 run) */
         TEST_OWED = ex->opt->test_owed;
         cfg.exit_owed = port_test_owed;
@@ -1682,6 +1696,7 @@ wipe:
     if (ex->node) OPENSSL_cleanse(ex->node, gz_node_size());
     if (ex->sign_mem) OPENSSL_cleanse(ex->sign_mem, gz_node_sign_size());
     if (ex->exit_mem) OPENSSL_cleanse(ex->exit_mem, gz_node_exit_size());
+    if (ex->close_mem) OPENSSL_cleanse(ex->close_mem, gz_node_close_size());
     gzp_exitport_end(&ex->exitport);
     return rc;
 }

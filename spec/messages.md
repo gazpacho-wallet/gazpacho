@@ -1191,6 +1191,8 @@ Decoders are generated from the tables in this document (`DESIGN.md` section 8),
 
 BOLT 2's `shutdown`, `closing_complete`, `closing_sig`, `tx_*` and splicing messages have no kind: there is no channel-level close or splice in 1.0.0 (`channel.md` 13.1, D21).
 
+[MILESTONE-ONLY] MT-25, No cooperative close of a channel's output; `close_request` answered by forcing. Here: no channel-level close or splice message. Real 1.0: early leave: pay out over Lightning (a), `close_request` with a cooperative answer (c1), a departing output at rotation (c2). Designed: `docs/full-scope/01-early-leave.md` 4.4.
+
 ### 14.2 Opening
 
 **`open_channel` (1024), host → member.**

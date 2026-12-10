@@ -1011,8 +1011,23 @@ static gz_status_t finish(gz_xe_t *x, uint8_t how, gz_action_list_t *out)
     for (size_t k = 0; k < x->plan.n_steps; k++)
         if ((st = unwatch(x, K_ANCHOR, k, out)) != GZ_OK) return st;
     note = how == GZ_XE_END_UNEXPLAINED ? "unexplained_spend at_risk exit_ended"
-         : how == GZ_XE_END_FUNDING_SPENT ? "funding_spent_elsewhere exit_ended" : "exit_ended";
+         : how == GZ_XE_END_FUNDING_SPENT ? "funding_spent_elsewhere exit_ended"
+         : how == GZ_XE_END_ALL_SIGNED_CLOSE ? "all_signed_close exit_ended" : "exit_ended";
     return log_note(x, out, note);
+}
+
+gz_status_t gz_xe_end_closed(gz_xe_t *x, gz_action_list_t *out, size_t save_at, int *refused)
+{
+    uint8_t buf[96];
+    gz_record_t r;
+    gz_status_t st;
+    if (!x || !out || !refused) return GZ_ERR_ARGUMENT;
+    *refused = 0;
+    if (x->ended) { *refused = GZ_XE_REFUSED_STARTED; return GZ_OK; }               /* RULE-EXIT:CLOSE_END_ONCE */
+    if ((st = ended_rec(x, GZ_XE_END_ALL_SIGNED_CLOSE, buf, sizeof buf, &r)) != GZ_OK) return st;
+    st = save_at < out->count ? gz_action_list_save_append(out, save_at, &r, 1) : save(out, &r, 1);
+    if (st != GZ_OK) return st;
+    return finish(x, GZ_XE_END_ALL_SIGNED_CLOSE, out);
 }
 
 /* A step goes with its anchor-only child as one package (action.h,
@@ -1921,11 +1936,16 @@ gz_status_t gz_xe_load(void *e, const gz_record_t *rec, gz_batch_id_t at)
     case GZ_XE_REC_ENDED:
         if (!fields_ok(s, f_ended, sizeof f_ended) || !field(s, EN_HOW, 1, &v)) return GZ_ERR_CORRUPT;
         /* Never an end without a start; in the start's own batch only for a
-         * host plan that never started (6.8, "Ending a plan that never started"). */
-        if (!x->started) return GZ_ERR_CORRUPT;
-        if (at.incarnation == x->started_at.incarnation && at.sequence == x->started_at.sequence
-            && !(x->plan.host && v.data[0] == GZ_XE_END_FUNDING_SPENT && x->reason == GZ_XE_WHY_HOST_AUTO))
-            return GZ_ERR_CORRUPT;
+         * host plan that never started (6.8, "Ending a plan that never started").
+         * The cooperative close's end needs none (close.md 8): it is not an exit. */
+        if (v.data[0] == GZ_XE_END_ALL_SIGNED_CLOSE) {                         /* RULE-EXIT:CLOSE_END_ALONE */
+            if (x->ended) return GZ_ERR_CORRUPT;                              /* one end: RULE-EXIT:CLOSE_ONE_END */
+        } else {
+            if (!x->started) return GZ_ERR_CORRUPT;
+            if (at.incarnation == x->started_at.incarnation && at.sequence == x->started_at.sequence
+                && !(x->plan.host && v.data[0] == GZ_XE_END_FUNDING_SPENT && x->reason == GZ_XE_WHY_HOST_AUTO))
+                return GZ_ERR_CORRUPT;
+        }
         /* ended_how: 1 to 15 (S4); 6 to 15 are design 2's, with field 6 per output received:
          * outpoint (36), amount (u64), and which of 6 to 14 paid it; never with 1 to 5. */
         if (v.data[0] < GZ_XE_END_TREE_PATH_DONE || v.data[0] > GZ_XE_END_MAX) return GZ_ERR_CORRUPT;

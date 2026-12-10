@@ -3422,6 +3422,66 @@ static uint64_t one_run(void)
     return DIGEST;
 }
 
+/* The cooperative close buried (close.md 8): exit_ended with ended_how 6 joins the close_status batch,
+ * with no exit_started, once; the load takes it alone, never twice; every watch of a started exit drops. */
+static void test_end_closed(void)
+{
+    int m, refused = -1;
+    uint8_t how = 0;
+    static const uint8_t cs[3] = {0x02, 0x01, 0x05};
+    gz_record_t close_status = {0x00070028u, {cs, sizeof cs}};
+    gz_action_t a;
+    fresh_member(3, 1, &m);
+    gz_action_list_reset(&L);
+    CHECK(gz_xe_set_plan(&X, &PLAN, &L, &refused) == GZ_OK && refused == 0);
+    submit();
+    gz_action_list_reset(&L);
+    memset(&a, 0, sizeof a);
+    a.kind = GZ_ACTION_SAVE; a.u.save.records = &close_status; a.u.save.n_records = 1;
+    CHECK(gz_action_list_add(&L, &a) == GZ_OK);
+    CHECK(gz_xe_end_closed(&X, &L, 0, &refused) == GZ_OK && refused == 0);
+    CHECK(L.slots[0].u.save.n_records == 2 && L.slots[0].u.save.records[1].type == GZ_XE_REC_ENDED);
+    {
+        gz_bytes_t v;
+        CHECK(gz_rec_find(L.slots[0].u.save.records[1].bytes, 2, &v) == 1 && v.len == 1 && v.data[0] == GZ_XE_END_ALL_SIGNED_CLOSE);
+    }
+    CHECK(gz_xe_has_ended(&X, &how) && how == GZ_XE_END_ALL_SIGNED_CLOSE);
+    submit();
+    size_t n_started = 0, n_ended = 0;
+    for (size_t k = 0; k < NJ; k++) { n_started += J[k].type == GZ_XE_REC_STARTED; n_ended += J[k].type == GZ_XE_REC_ENDED; }
+    CHECK(n_started == 0 && n_ended == 1);
+    gz_action_list_reset(&L);
+    CHECK(gz_xe_end_closed(&X, &L, SIZE_MAX, &refused) == GZ_OK && refused == GZ_XE_REFUSED_STARTED && L.count == 0);
+    /* the journal loads: the plan, then the end alone */
+    {
+        lrec_t r[3];
+        size_t n = 0;
+        for (size_t k = 0; k < NJ && n < 2; k++)
+            if (J[k].type == GZ_XE_REC_PLAN || J[k].type == GZ_XE_REC_ENDED) r[n++] = jrec(k);
+        CHECK(n == 2 && load_recs(r, 2) == GZ_OK && gz_xe_has_ended(&X, &how) && how == GZ_XE_END_ALL_SIGNED_CLOSE);
+        r[2] = r[1];
+        CHECK(load_recs(r, 3) == GZ_ERR_CORRUPT);                     /* never two ends */
+        /* any other ended_how still needs a start */
+        uint8_t other[64];
+        memcpy(other, r[1].data, r[1].len);
+        for (size_t i = 0; i + 2 < r[1].len; i++)
+            if (other[i] == 2 && other[i + 1] == 1 && other[i + 2] == GZ_XE_END_ALL_SIGNED_CLOSE) { other[i + 2] = GZ_XE_END_FUNDING_SPENT; break; }
+        r[1].data = other;
+        CHECK(load_recs(r, 2) == GZ_ERR_CORRUPT);
+    }
+    /* after a start (a member that began to leave alone): the close's end drops every watch */
+    fresh_member(3, 1, &m);
+    begin(GZ_XE_WHY_USER);
+    CHECK(n_watches() > 0);
+    gz_action_list_reset(&L);
+    CHECK(gz_xe_end_closed(&X, &L, SIZE_MAX, &refused) == GZ_OK && refused == 0);
+    size_t unw = 0;
+    for (size_t i = 0; i < L.count; i++) unw += L.slots[i].kind == GZ_ACTION_UNWATCH;
+    CHECK(unw > 0 && L.slots[0].kind == GZ_ACTION_SAVE && L.slots[0].u.save.records[0].type == GZ_XE_REC_ENDED);
+    submit();
+    CHECK(n_watches() == 0);
+}
+
 /* ---- J1 (DESIGN-2-BUILD.md 4.1; journal.md 9.1 and exit.md 6.8, S4 2026-12-08) ---- */
 
 /* exit_ended's ended_how: 1 to 15 load and are reported; 0 and 16 are corrupt; field 6 (per output
@@ -3861,5 +3921,6 @@ int main(void)
         uint64_t a = one_run(), b = one_run();
         CHECK(a == b);
     }
+    test_end_closed();
     return check_done();
 }
