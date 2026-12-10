@@ -150,6 +150,13 @@ void gzp_usage(void)
         "  --test-sweep HEIGHT           host: print the factory's timeout sweep at HEIGHT, then stop\n"
         "  --test-sweep-force            with --test-sweep: build the spends below their heights too\n"
         "  --test-owed N                 member N (tree order) is owed: the sweep tool refuses and the host holds its outputs\n"
+        "  --test-close-amount M=X       host: a close whose records say member M is owed X sat, paying it nothing\n"
+        "  --test-close-force-propose    host: the close's check sent past its own refusals (recovering, too late)\n"
+        "  --test-close-refuse           member: every close proposal refused before its nonce (round_abort)\n"
+        "  --test-close-drop-answer M    host: member M's answer left out of the close's proposal\n"
+        "  --test-close-bad-answer M     host: member M's answer in the proposal with its signature spoiled\n"
+        "  --test-close-skip-h23         host: an answer's balance not checked against the host's records\n"
+        "  --test-close-answer-balance X member: its ready close answers state X sat\n"
         "  --test-sweep-to HEX           with --test-sweep: the destination script (default: the first address)\n"
         "  --test-spend-coin T:V:A:S     host: one coin of this wallet spent to the first address, printed, then stop\n"
         "  --test-passphrase-file PATH   unlock with the passphrase in PATH (set up a wallet if none)\n"
@@ -173,7 +180,7 @@ void gzp_usage(void)
         "  --test-commands               read test commands from standard input\n"
         "  --test-big-reply BYTES        pad every test reply with BYTES\n"
         "  --test-crash-after-save K     exit once the K-th batch is durable\n"
-        "  --test-crash-after-record T   exit once a batch with a record of type T (hex) is durable\n"
+        "  --test-crash-after-record T[:N] exit once the N-th batch (default 1) with a record of type T (hex) is durable\n"
         "  --test-funds ok|short|unknown  the funds check answers short or cannot tell (else the host's own wallet)\n"
         "  --test-never-fund             host: never broadcast the funding nor its spend-backs;\n"
         "                                with --test-spend-coin, broadcast the spend too\n"
@@ -286,6 +293,18 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         else if (!strcmp(a, "--test-stop-at-restart")) { o->test_stop_at_restart = 1; takes = 0; }
         else if (!strcmp(a, "--test-dump-journal")) { o->test_dump_journal = 1; takes = 0; }
         else if (!strcmp(a, "--test-sweep-force")) { o->test_sweep_force = 1; takes = 0; }
+        else if (!strcmp(a, "--test-close-force-propose")) { o->test_close_force = 1; takes = 0; }
+        else if (!strcmp(a, "--test-close-refuse")) { o->test_close_refuse = 1; takes = 0; }
+        else if (!strcmp(a, "--test-close-skip-h23")) { o->test_close_answers = 3; takes = 0; }
+        else if (!strcmp(a, "--test-close-drop-answer") || !strcmp(a, "--test-close-bad-answer")) {
+            ok = num(val, 1, 256, &v);
+            o->test_close_answers = a[13] == 'd' ? 1 : 2;
+            o->test_close_answer_member = (int)v;
+        }
+        else if (!strcmp(a, "--test-close-answer-balance")) {
+            ok = num(val, 1, 2100000000000000LL, &v);
+            o->test_close_answer_balance = (long long)v;
+        }
         else if (!strcmp(a, "--test-kdf-floor")) { o->test_kdf_floor = 1; takes = 0; }
         else if (!strcmp(a, "--test-regtest")) { o->test_regtest = 1; o->network = "regtest"; takes = 0; }
         else if (!strcmp(a, "--test-standin-store")) { o->test_standin_store = 1; takes = 0; }
@@ -369,6 +388,14 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         else if (!strcmp(a, "--test-append-batch")) o->test_append_batch = val;
         else if (!strcmp(a, "--test-sweep")) { ok = num(val, 1, 100000000, &v); o->test_sweep = v; }
         else if (!strcmp(a, "--test-owed")) { ok = num(val, 1, 256, &v); o->test_owed = (int)v; }
+        else if (!strcmp(a, "--test-close-amount")) {
+            char *end = NULL;
+            long m = strtol(val, &end, 10);
+            long long x = end && *end == '=' ? strtoll(end + 1, &end, 10) : -1;
+            ok = m >= 1 && m <= 256 && x >= 1 && x <= 2100000000000000LL && end && !*end;
+            o->test_close_member = (int)m;
+            o->test_close_amount = x;
+        }
         else if (!strcmp(a, "--test-sweep-to")) o->test_sweep_to = val;
         else if (!strcmp(a, "--test-spend-coin")) o->test_spend_coin = val;
         else if (!strcmp(a, "--test-kill-at")) { ok = num(val, 1, 100000000, &v); o->test_kill_at = (int)v; }
@@ -421,8 +448,14 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
             else ok = 0;
         }
         else if (!strcmp(a, "--test-crash-after-record")) {
-            o->test_crash_after_record = (unsigned)strtoul(val, NULL, 16);
-            ok = o->test_crash_after_record != 0;
+            char *end = NULL;
+            o->test_crash_after_record = (unsigned)strtoul(val, &end, 16);
+            o->test_crash_record_nth = 1;
+            if (end && *end == ':') {
+                long n = strtol(end + 1, &end, 10);
+                o->test_crash_record_nth = n >= 1 && n <= 1000 ? (int)n : 0;
+            }
+            ok = o->test_crash_after_record != 0 && o->test_crash_record_nth >= 1 && end && !*end;
         }
         else if (!strcmp(a, "--test-sign-delay-ms")) { ok = num(val, 0, 600000, &v); o->test_sign_delay_ms = (int)v; }
         else if (!strcmp(a, "--test-ready-cap")) { ok = num(val, 1, 100000, &v); o->test_ready_cap = (int)v; }

@@ -8,13 +8,19 @@ usage:
 
 SRC is a checkout; each BUILD is a configured CMake build directory of its own
 copy of SRC (one per parallel worker: the copy is given as BUILD/../src).
-Every variant is written into a worker's copy, test_signing is rebuilt and
-run, and the original is put back. A variant that does not compile is
-reported apart. Wrong versions live only here, never in the library.
+Every variant is written into a worker's copy, the engine's tests (test_signing,
+its white-box and vector tests, and test_close_round for the cooperative
+close's round, purpose 4) are rebuilt and run, and the original is put back. A
+variant that does not compile is reported apart. Wrong versions live only
+here, never in the library.
+
+GZ_RUN_WRAP, if set, is a command prefix (split on spaces) put before every
+build and test command, e.g. the server's load gate.
 """
 import os, re, subprocess, sys, threading, queue, time
 
 ENGINE = ["core/signing/signing.c", "core/signing/sign_tx.c", "core/signing/round_msg.c"]
+WRAP = os.environ.get("GZ_RUN_WRAP", "").split()
 
 # rule -> (file, text on the marked line, replacement). The line is found by
 # its RULE marker; the text must occur in it.
@@ -198,7 +204,32 @@ RULES = {
     # #123's S9: the host's abort to a member in Signed, or holding the last result, makes it Unfinished
     "HOST_ABORT_SIGNED": (" || r->tier_state[r->tier] == GZ_SIGN_TIER_SIGNED ||", " ||"),
     "HOST_ABORT_RESULT_HELD": ("r->tier_state[r->tier] == GZ_SIGN_TIER_DONE))", "0))"),
-
+    # revclose1 M1: the cooperative close's round, purpose 4 (spec/close.md 5 to 7); killed by test_close_round
+    "H11_CREATION_ONLY": ("o->def.purpose == GZ_SIGN_PURPOSE_CLOSE || settled_for_good(o->state) ||", "settled_for_good(o->state) ||"),
+    "H11_CREATION_ONLY_EXPOSED": (" || x->purpose == GZ_SIGN_PURPOSE_CLOSE) continue;", ") continue;"),
+    "CLOSE_PROFILE_ONLY": ("pr->creation_records || ", ""),
+    "CLOSE_NO_HOOK": (" || (!e->cfg.host && !e->cfg.may_sign)", ""),
+    "CLOSE_PRIOR_LIST": (" in.n_prior++;", ""),
+    "CLOSE_PRIOR_UNHELD": ("return GZ_SIGN_WHY_BUSY;", "{}"),
+    "CLOSE_ONE_ITEM": ("return GZ_SIGN_WHY_INVALID_ROUND;", "{}"),
+    "CLOSE_C10_GUARD": ("if (!replay && !e->cfg.host && close) {", "if (0 && close) {"),
+    "CLOSE_C10": ("return GZ_SIGN_WHY_BUSY;", "{}"),
+    "CLOSE_C10_EXPOSED": ("return GZ_SIGN_WHY_BUSY;", "{}"),
+    "CLOSE_NO_HOOK_AT_SIGNING": (" : 9;", " : 0;"),
+    "CLOSE_CHECKS_AT_SIGNING": ("if (no) {", "if (0 && no) {"),
+    "CLOSE_HELD_AT_RESULT": ("r->state = GZ_SIGN_ROUND_COMPLETE;", "(void)0;"),
+    "CLOSE_NO_ACK": ("if (r->def.purpose == GZ_SIGN_PURPOSE_CLOSE) return;", "if (0) return;"),
+    "CLOSE_HELD_NO_RESEND": ("if (r->def.purpose == GZ_SIGN_PURPOSE_CLOSE && r->state == GZ_SIGN_ROUND_COMPLETE) return;", "if (0) return;"),
+    "CLOSE_HOST_DONE": ("r->state = GZ_SIGN_ROUND_DONE;", "(void)0;"),
+    "REPLAY_IS_CLOSE": ("is_close ? GZ_SIGN_PURPOSE_CLOSE : GZ_SIGN_PURPOSE_CREATION);", "GZ_SIGN_PURPOSE_CREATION);"),
+    "REPLAY_HELD": ("r->state = GZ_SIGN_ROUND_COMPLETE;", "(void)0;"),
+    "CLOSE_HOST_REPLAY_DONE": ("e->cfg.host && r->def.purpose == GZ_SIGN_PURPOSE_CLOSE ? GZ_SIGN_ROUND_DONE", "0 ? GZ_SIGN_ROUND_DONE"),
+    "CLOSE_NOT_ABANDONED": (" && r->def.purpose != GZ_SIGN_PURPOSE_CLOSE &&", " &&"),
+    "CLOSE_NOT_ABANDONED_EXPOSED": (" || x->purpose == GZ_SIGN_PURPOSE_CLOSE) continue;", ") continue;"),
+    # revclose1 L1: a close ends only by the chain, never Abandoned or not-live, nor by a stale seat's drop
+    "CLOSE_RESOLVE_CHAIN_ONLY": ("if (purpose == GZ_SIGN_PURPOSE_CLOSE &&", "if (0 && purpose == GZ_SIGN_PURPOSE_CLOSE &&"),
+    "CLOSE_STALE_KEEPS": ("if (r->def.purpose == GZ_SIGN_PURPOSE_CLOSE) {", "if (0) {"),
+    "CLOSE_STALE_GONE_KEEPS": ("e->exposed[k].purpose != GZ_SIGN_PURPOSE_CLOSE &&", ""),
 }
 
 
@@ -263,15 +294,17 @@ def run_variant(build, rel, text, args, timeout):
     orig = open(path).read()
     try:
         open(path, "w").write(text)
-        b = subprocess.run(["cmake", "--build", build, "--target", "test_signing", "test_signing_wb", "test_round_msg", "test_bip341", "test_bip327", "test_c7_audit"],
-                           capture_output=True, timeout=600)
+        b = subprocess.run(WRAP + ["cmake", "--build", build, "--target", "test_signing", "test_signing_wb", "test_round_msg", "test_bip341", "test_bip327",
+                                   "test_c7_audit", "test_close_round"],
+                           capture_output=True, timeout=3600)
         if b.returncode != 0:
             return "no-compile", ""
         try:
             env = dict(os.environ, GZ_STOP_ON_FAIL="1")
             # the standards' vectors and the white-box guards first (seconds), then the whole suite
-            for exe, a in (("test_bip341", []), ("test_bip327", []), ("test_round_msg", []), ("test_signing_wb", []), ("test_signing", args), ("test_c7_audit", [])):
-                t = subprocess.run([os.path.join(build, exe)] + a, capture_output=True, timeout=timeout, env=env)
+            for exe, a in (("test_bip341", []), ("test_bip327", []), ("test_round_msg", []), ("test_signing_wb", []), ("test_close_round", []),
+                           ("test_signing", args), ("test_c7_audit", [])):
+                t = subprocess.run(WRAP + [os.path.join(build, exe)] + a, capture_output=True, timeout=timeout, env=env)
                 if t.returncode != 0:
                     fails = sorted(set(re.findall(r"FAIL \S+/(\w+\.[ch]:\d+)", t.stdout.decode(errors="replace"))))
                     return "killed", ",".join(fails[:6]) or exe

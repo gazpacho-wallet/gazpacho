@@ -414,6 +414,8 @@ Every call and every reserved field carries one mark.
 | **1.1.0 reserved** | Path and field names are fixed now, so the interface can keep its hidden place for them (decision 3). The program answers `501` with code `not_in_this_release` and `params.release = "1.1.0"` |
 | **later reserved** | As 1.1.0, with `params.release = "later"` |
 
+[MILESTONE-ONLY] MT-28, Release names: "1.0.0" is the first milestone, "1.1.0" holds real-1.0 features. Here: the "1.1.0 reserved" tier: sales of receiving room, `covered_sat`, `channels`, `timed` levels and the derived payout address. Real 1.0: the full set of `docs/full-scope/README.md` 1.1; the milestone renamed by the owner's choice (README 5). Designed: `docs/full-scope/README.md` 1.1.
+
 ### 2.1 The Slice 1 subset in one table
 
 | Area | Calls | Why Slice 1 needs it |
@@ -784,7 +786,7 @@ Draft 2 had one kind: a 5-minute window, opened by any passphrase entry includin
 | `POST /api/v1/wallet/send` | 1.0.0 | A | `confirm_amount_sat`, `confirm_address`, and the `review_id` | Spends coins |
 | `POST /api/v1/wallet/transactions/{txid}/speed-up` | 1.0.0 | A | `confirm_fee_sat`, `review_id` | Spends coins |
 | `POST /api/v1/payments` | 1.0.0 | A, **every payment** (D5) | `confirm_amount_sat`, `confirm_total_max_sat`, `review_id` | Spends channel balance |
-| `POST /api/v1/factories/{id}/leave-alone` | 1.0.0 | A | `preview_id`, `confirm: "leave_alone"`, `confirm_amount_sat_estimate` | Cannot be undone |
+| `POST /api/v1/factories/{id}/leave-alone` | 1.0.0 | A | `preview_id`, `confirm: "leave_alone"`, `confirm_amount_sat_estimate`, and `insist` while a signed close is held | Cannot be undone; kills a held close |
 | `POST /api/v1/host/factories/{id}/force-path`, `…/force-close` | 1.0.0 | A | `preview_id`, `confirm_cost_sat` | Spends on chain |
 | `POST /api/v1/host/factories/{id}/recover` (INTERIM) | S1.5 | A | `preview_id`, `confirm: "recover"`, `confirm_back_sat` | Cannot be undone, and ends the factory for every member (15.6) |
 | `POST /api/v1/backup/export` | 1.0.0 | A | `confirm: "export_backup"` | The file holds the words' entropy and opens with the passphrase (12.6; storage 11) |
@@ -2417,6 +2419,8 @@ Draft 1 let any session point the program at any file and any address and then "
 
 ### 15.6 Recovering a hosted factory (S1.5, INTERIM)
 
+[MILESTONE-ONLY] MT-29, The host's INTERIM recovery (P5) by host-only timeout. Here: 15.6, the host's INTERIM recovery calls (and the INTERIM exit slots of 14.4). Real 1.0: the design-2 host recovery: closes, rotation and forced exits, then sweeping its commitment outputs and the spare before E (E-5, open point 40). Designed: `spec/exit.md` 7.4.
+
 **INTERIM.** Every call, object and value of this section exists only while the host's tree carries the host-only timeout leaves of `spec/exit.md` 3.2, and is removed at the re-import of #508 (`spec/exit.md` 6.8, open point 40). Under design 2 there is no timeout to recover by: the end pays the members. The program answers `payout_tree` for any factory whose held tree is not INTERIM, and the interface MUST NOT say that coins come back automatically at the end for such a factory.
 
 The host's recovery of a factory is the exit engine's (`spec/exit.md` 6.8, "The host's recovery in the program"). It starts **by itself** at `auto_from_height` (E − 5 − A), or at once when a member's publication puts a tree transaction on chain; the calls below let the host start it earlier, after a preview, and release outputs held below every server's fee floor. Starting it **ends the factory for every member and cannot be undone**.
@@ -2630,8 +2634,8 @@ The child spends the handle whole back to the wallet's own change chain. While a
 
 | Call | Release | Request | Answer | Errors |
 |---|---|---|---|---|
-| `POST /api/v1/factories/{id}/leave-alone/preview` | 1.0.0 | `{}` | `{ "preview_id", "amount_sat_estimate", "fee_sat_estimate", "blocks", "done_by": { a date }, "destination": "this_wallet", "stops": ["payments"], "needs": ["app_running", "fee_coins"], "fee_coins_sat": 48000, "fee_cover": "enough"\|"short"\|"none", "cheaper_ways": ["move_with_host"] }` | `host_factory`, `already_exiting`, `wallet_restoring` |
-| `POST /api/v1/factories/{id}/leave-alone` | 1.0.0 | `{ "request_id", "preview_id", "confirm": "leave_alone", "confirm_amount_sat_estimate", "passphrase": "…" }` (4.8, kind A) | `202`, `exit_progress` | `preview_expired`, `confirm_mismatch`, `chain_in_doubt`, `already_exiting`, `wrong_passphrase` |
+| `POST /api/v1/factories/{id}/leave-alone/preview` | 1.0.0 | `{}` | `{ "preview_id", "amount_sat_estimate", "fee_sat_estimate", "blocks", "done_by": { a date }, "destination": "this_wallet", "stops": ["payments"], "needs": ["app_running", "fee_coins"], "fee_coins_sat": 48000, "fee_cover": "enough"\|"short"\|"none", "cheaper_ways": ["move_with_host"], "close_held": true }`; `close_held` is present only while the member holds a fully signed cooperative close that is not buried (`spec/close.md` 8, A-L5): the close pays the same for no fee | `host_factory`, `already_exiting`, `wallet_restoring` |
+| `POST /api/v1/factories/{id}/leave-alone` | 1.0.0 | `{ "request_id", "preview_id", "confirm": "leave_alone", "confirm_amount_sat_estimate", "insist"?, "passphrase": "…" }` (4.8, kind A); `insist: true` only after the preview showed `close_held` | `202`, `exit_progress` | `preview_expired`, `confirm_mismatch`, `chain_in_doubt`, `already_exiting`, `close_held` (409: a signed close is held and `insist` is not true), `wrong_passphrase` |
 | `GET /api/v1/factories/{id}/leave-alone` | 1.0.0 | | `exit_progress`: `{ "started_height", "amount_sat", "fee_sat_so_far", "blocks_left", "steps": [ { "kind": "tree"\|"leaf_kickoff"\|"leaf"\|"channel"\|"sweep"\|"payout"\|"distribution", "state": "pending"\|"waiting"\|"due"\|"sent"\|"confirmed"\|"buried", "txid", "wait": { a date, kind leave_step_due } } ], "done": false }` | |
 
 **The one list of step kinds and states** (`spec/exit.md` 2 cites it; cross-spec review D11). `kind`: `tree`, a fixed kickoff (the bundle's kind 1); `leaf_kickoff`, the leaf's kickoff (kind 2); `leaf`, the leaf transaction (kind 3); `channel`, the member's commitment (never in the bundle); `sweep`, the member's own sweeps and payment claims after the commitment; design 2 (S4, 2026-12-08; required by `spec/exit.md` 10.2): `payout`, a payout on a shared output (the bundle's kind 4), and `distribution`, the distribution transaction (kind 5). `state`: `pending`, the exit has not reached the step; `waiting`, reached, but its parent is not yet confirmed by any server, so it cannot be sent; `due`, its parent is confirmed and it is to be sent now; `sent`; `confirmed`; `buried`.
@@ -2655,10 +2659,10 @@ The child spends the handle whole back to the wallet's own change chain. While a
 | Call | Release | Request | Answer | Errors |
 |---|---|---|---|---|
 | `GET /api/v1/factories/{id}/close` | The cooperative close piece | | The factory's `close` (16.1), or `null` | |
-| `POST /api/v1/factories/{id}/close/approve` | The cooperative close piece | `{ "request_id", "confirm": "close", "passphrase": "…" }` (4.8, kind A) | `200`, `close`. Records `close_approval` 1 and opens this factory's close gate (memory only) until the factory ends, `decline`, or the program stops (`close.md` 4) | `host_factory`, `not_live`, `too_late` (tip at or after E), `wrong_passphrase`, `wallet_restoring` |
+| `POST /api/v1/factories/{id}/close/approve` | The cooperative close piece | `{ "request_id", "confirm": "close", "passphrase": "…" }` (4.8, kind A) | `200`, `close`. Records `close_approval` 1 and opens this factory's close gate (memory only) until the factory ends, `decline`, or the program stops (`close.md` 4) | `host_factory`, `not_live`, `too_late` (tip at or after E), `factory_ended` (409: the funding output is spent and buried), `close_unavailable` (503: the node's close table is full of open closes), `wrong_passphrase`, `wallet_restoring` |
 | `POST /api/v1/factories/{id}/close/decline` | The cooperative close piece | `{ "request_id" }` | `200`. Records `close_approval` 2; the wallet answers the host's checks not ready, reason 3. Does not undo a partial signature already out | `host_factory` |
 | `POST /api/v1/factories/{id}/close/preview` (host) | The cooperative close piece | `{ "feerate_sat_kvb" }` (optional; default R) | `{ "preview_id", "members": [ { "member", "amount_sat" } ], "host_sat", "fee_sat", "anchor_sat": 240, "vsize", "blocked_by": [ { "member", "reason" } ] }`, from the host's own records of each current commitment pair | `member_factory`, `not_live`, `htlc_in_flight`, `too_large` (above 10,000 vbytes), `too_late` |
-| `POST /api/v1/factories/{id}/close` (host) | The cooperative close piece | `{ "request_id", "preview_id", "confirm": "close" }` (4.8, kind B) | `202`, `host_view.close`: the close check is sent; amounts that differ from the preview's end it with `preview_stale` | `preview_expired`, `preview_stale`, `already_closing` |
+| `POST /api/v1/factories/{id}/close` (host) | The cooperative close piece | `{ "request_id", "preview_id", "confirm": "close" }` (4.8, kind B) | `202`, `host_view.close`: the close check is sent; amounts that differ from the preview's end it with `preview_stale` | `preview_expired`, `preview_stale`, `already_closing`, `factory_ended` (409: the funding output is spent and buried), `close_unavailable` (503: the node's close table is full of open closes) |
 
 The person is never asked to confirm an amount: the wallet signs only a close paying exactly b (`safety-rule.md` C40), and the answer shows it. Approval is needed only before E_life or while the signing gate is closed (`close.md` 4).
 
