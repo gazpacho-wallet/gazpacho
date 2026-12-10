@@ -8,10 +8,10 @@ Specification draft 3, 2026-12-03. **Draft 3 applies the signing checks (section
 
 | Change | Where |
 |---|---|
-| Kinds 512 `close_check` (host → member), 514 `close_answer` (member → host), 516 `close_cancel` (host → member), in `PROTOCOL.md` 10.1's cooperative-close range; their records in `close.md` 6.1, 6.2, 6.6 | 4.1 |
-| `round_propose` with purpose 4: the close profile, records 66 `close_amounts`, 68 `close_host_script`, 70 `close_feerate`, 72 `close_answers` (every member's signed `close_answer`, draft 2); records 18 and 24 to 64 absent (`close.md` 6.3) | 7.2 |
-| `round_abort` reasons 131 to 135 for the close; 136 reserved (`close.md` 6.7; 135, CC-14, added in draft 3, reviews A-M3, B-M3) | 7.9 |
-| Draft 3 of `close.md`: 7.2 gains the purpose-4 note and rows 66 to 72 (review A-L2); 7.9's reasons in numeric order, 129 before 130 (review B-N4) | 7.2, 7.9 |
+| Kinds 518 `close_check` (host → member), 520 `close_answer` (member → host), 522 `close_cancel` (host → member), in `PROTOCOL.md` 10.1's cooperative-close range; their records in `close.md` 6.1, 6.2, 6.6 | 4.1 |
+| `round_propose` with purpose 4: the close profile, records 90 `close_amounts`, 92 `close_host_script`, 94 `close_feerate`, 96 `close_answers` (every member's signed `close_answer`, draft 2); records 18 and 24 to 64 absent (`close.md` 6.3) | 7.2 |
+| `round_abort` reasons 137 to 141 for the close; 142 reserved (`close.md` 6.7; 135, CCL-14, added in draft 3, reviews A-M3, B-M3) | 7.9 |
+| Draft 3 of `close.md`: 7.2 gains the purpose-4 note and rows 90 to 96 (review A-L2); 7.9's reasons in numeric order, 129 before 130 (review B-N4) | 7.2, 7.9 |
 
 ## Changes, 2026-12-08: payouts in the creation round (DESIGN-2-BUILD S2)
 
@@ -225,9 +225,9 @@ Why a `protocol` field when Lightning uses no version numbers: it is not a versi
 | 78 | `round_abort` | either | 7.9 | Yes |
 | 80 | `round_status_request` | member → host | 7.10 | Yes |
 | 81 | `factory_funded` | host → member | 7.11 | Optional hint |
-| 512 | `close_check` | host → member | `close.md` 6.1 | No (the cooperative close, 2026-12-09) |
-| 514 | `close_answer` | member → host | `close.md` 6.2 | No |
-| 516 | `close_cancel` | host → member | `close.md` 6.6 | No |
+| 518 | `close_check` | host → member | `close.md` 6.1 | No (the cooperative close, 2026-12-09) |
+| 520 | `close_answer` | member → host | `close.md` 6.2 | No |
+| 522 | `close_cancel` | host → member | `close.md` 6.6 | No |
 | 1024 to 1052, even | the channel messages | as 14.1 | 14 | No (Slice 2) |
 | 32767 | `test` | either | below | Test builds only |
 
@@ -664,13 +664,13 @@ The proposal carries every parameter the member rebuilds the tree from, as `sign
 | 48 | `nonces_due_ms` | `u32` | Yes | At most the terms' step timeout |
 | 50 | `sigs_due_ms` | `u32` | Yes | At most the terms' step timeout |
 | 64 | `payout_scripts` | 34 each, 1 to 230 | Present exactly when the host proposes a design-2 tree; otherwise absent. A member whose software signs design-2 factories refuses a proposal without it (reason 1: the payouts are missing) | One script per member, in participant order (participant 1 first), the host excluded: exactly participants − 1 of them, each `OP_1 0x20 <32 bytes>`. The one at the member's own position equals the `payout_script` of its `ready` (else reason 128); the scripts are pairwise distinct (else reason 130, the fault the host's). Bound into `round_id` through the payout items' signature digests (7.1). Even: a member that does not understand it refuses (an INTERIM-only member, which signs no payouts; from Slice 2 every member signs them; S2, 2026-12-08, it said "a Slice 1 or 2 member") |
-| 66 | `close_amounts` | `u64` each | Purpose 4 only: yes | `close.md` 6.3; CC-7, CC-14 |
-| 68 | `close_host_script` | 34 | Purpose 4 only: yes | `close.md` 6.3; CC-9 |
-| 70 | `close_feerate` | `u64` | Purpose 4 only: yes | `close.md` 6.3; CC-10 |
-| 72 | `close_answers` | each `u16`-prefixed | Purpose 4 only: yes | Every member's latest ready `close_answer` for this `check_id`; `close.md` 6.3, CC-14 |
+| 90 | `close_amounts` | `u64` each | Purpose 4 only: yes | `close.md` 6.3; CCL-7, CCL-14 |
+| 92 | `close_host_script` | 34 | Purpose 4 only: yes | `close.md` 6.3; CCL-9 |
+| 94 | `close_feerate` | `u64` | Purpose 4 only: yes | `close.md` 6.3; CCL-10 |
+| 96 | `close_answers` | each `u16`-prefixed | Purpose 4 only: yes | Every member's latest ready `close_answer` for this `check_id`; `close.md` 6.3, CCL-14 |
 | 240 | `sig` | 64 | Yes | Host's long-term key |
 
-**Purpose 4** (the cooperative close, `close.md` 6.3; draft 3, review A-L2). Records 66 to 72 are present exactly when `purpose` is 4. A close proposal carries the records the member compares with its held tree (2 to 16, 20, 22 as [1], 46 to 50, 240) and none of the tree-building ones (18, 24 to 44, 64): a purpose-4 proposal carrying one is refused (reason 9; `close.md` 6.3). A purpose-1 proposal carrying any of 66 to 72 is refused (reason 1).
+**Purpose 4** (the cooperative close, `close.md` 6.3; draft 3, review A-L2). Records 90 to 96 are present exactly when `purpose` is 4. A close proposal carries the records the member compares with its held tree (2 to 16, 20, 22 as [1], 46 to 50, 240) and none of the tree-building ones (18, 24 to 44, 64): a purpose-4 proposal carrying one is refused (reason 9; `close.md` 6.3). A purpose-1 proposal carrying any of 90 to 96 is refused (reason 1).
 
 Record 26 (`placement` in draft 1) is not used: placement is fixed by `signing-round.md` section 4.1 at the import's `PLACEMENT_SEQUENTIAL` (value 0) and written by the engine; it is never sent (review 3, F5). A proposal carrying record 26 is refused as an unknown even record.
 
@@ -839,13 +839,13 @@ Reasons:
 | 128 | The payout script carried for this member differs from the one it sent in `ready` |
 | 129 | Watch budget full: the member already follows 6 unresolved lobbies of this host, or 24 in all, none of which it can stop following yet; or this lobby already has 16 creations with partial signatures out that are not Dead; or an earlier attempt of this lobby is Abandoned, or its 17th was refused, so the member takes part in no further attempt of it (`safety-rule.md` C7) |
 | 130 | A payout script is used by two seats: the host's answer (`lobby_status`) to a `ready` whose script another seat sent first, or a member's refusal of a proposal carrying two equal scripts. The member retires that index and takes a fresh one (`exit.md` 3.4) |
-| 131 | Cooperative close: the close's shape, amounts or fee fail `safety-rule.md` C14 (`close.md` CC-6 to CC-11) |
-| 132 | Cooperative close: the channel is not quiet (an HTLC pending, an update or revocation outstanding; CC-4) |
-| 133 | Cooperative close: not approved by the person before E_life, or the signing gate is closed (CC-3, CC-13) |
-| 134 | Cooperative close: too late (T_dl ≥ E), or the funding output is spent or a tree transaction is seen (CC-3) |
-| 135 | Cooperative close: an amount differs from its member's signed `close_answer`, or an answer in record 72 is missing, for another check or factory, or badly signed (CC-14; `close.md` draft 3, reviews A-M3, B-M3). 136 reserved |
+| 137 | Cooperative close: the close's shape, amounts or fee fail `safety-rule.md` C40 (`close.md` CCL-6 to CCL-11) |
+| 138 | Cooperative close: the channel is not quiet (an HTLC pending, an update or revocation outstanding; CCL-4) |
+| 139 | Cooperative close: not approved by the person before E_life, or the signing gate is closed (CCL-3, CCL-13) |
+| 140 | Cooperative close: too late (T_dl ≥ E), or the funding output is spent or a tree transaction is seen (CCL-3) |
+| 141 | Cooperative close: an amount differs from its member's signed `close_answer`, or an answer in record 96 is missing, for another check or factory, or badly signed (CCL-14; `close.md` draft 3, reviews A-M3, B-M3). 142 reserved |
 
-Codes 13 to 127 are kept for generic (layer 2) reasons and 128 to 255 for reasons of one operation (`PROTOCOL.md` 10.6); 128 to 130 are the creation round's; 131 to 134 the cooperative close's, 135 and 136 reserved for it (`close.md` 6.7). An unknown code is read as "other". Codes are listed, not open-ended, so that a history can count them. Sent to a `round_id` the receiver does not know, a `round_abort` is ignored.
+Codes 13 to 127 are kept for generic (layer 2) reasons and 128 to 255 for reasons of one operation (`PROTOCOL.md` 10.6); 128 to 130 are the creation round's; 137 to 140 the cooperative close's, 141 and 142 reserved for it (`close.md` 6.7). An unknown code is read as "other". Codes are listed, not open-ended, so that a history can count them. Sent to a `round_id` the receiver does not know, a `round_abort` is ignored.
 
 | Member's state | On a host's `round_abort` |
 |---|---|

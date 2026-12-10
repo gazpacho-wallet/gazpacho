@@ -61,6 +61,19 @@ Added in draft 5 (checked 2026-11-16 against the document itself):
 | New 16.5: the member's `GET …/close`, `POST …/close/approve`, `POST …/close/decline`; the host's `POST …/close/preview` and `POST …/close` | 16.5 |
 | Attention `close_offered`, `close_unfinished`; activity `close_signed`, `close_confirmed` | 11.4, 19 |
 
+
+## Changes, 2026-12-08: the recover calls as built (P5 build step 6; TENTATIVE)
+
+Built on tentative owner decisions (2026-12-07) and the coordinator's of 2026-12-08; not reviewed. Where this build departs from 15.6:
+
+| Change | Where |
+|---|---|
+| `{id}` of the recover calls is `fac_` and the hosted lobby's id after its `lob_` (factories have no id of their own before 1.0.0) | 15.6 |
+| The preview is bound to the exact tip as well: any new tip answers `preview_expired` (stricter than "a new tip changes the schedule's first transaction") | 15.6 |
+| Preview ids live in the program's memory only: single-use and 10 minutes as in 7.4, but not saved as spent (7.5); a restart forgets them, so a confirm after a restart answers `preview_expired` | 15.6, 7.5 |
+| Each sweep's `txid`, `vsize` and `fee_sat` come from the signer's own build (`gz_sg_host_sweep_preview`: every check of `host_sweep`, no signature, no pin), at the index the take would use now | 15.6 |
+| The release path (`fee_rate_sat_per_kvb`, `releases`) is not built: a rate answers `bad_value`, a preview after the start `not_yet`. The answer adds `held_sat`; `recover_progress` has no `*_so_far` amounts and `wait` yet | 15.6 |
+| A tree the signer does not hold this start answers `no_recovery_plan` with `params.reason = recovery_unheld` (fail closed) | 15.6 |
 ## Changes, 2026-12-08: the activity ledger built (local-api 19)
 
 **Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** Not itself reviewed. Each change is marked "(ledger edit 2026-12-08)" where it is made.
@@ -2636,7 +2649,7 @@ The child spends the handle whole back to the wallet's own change chain. While a
 | `POST /api/v1/factories/{id}/close/preview` (host) | The cooperative close piece | `{ "feerate_sat_kvb" }` (optional; default R) | `{ "preview_id", "members": [ { "member", "amount_sat" } ], "host_sat", "fee_sat", "anchor_sat": 240, "vsize", "blocked_by": [ { "member", "reason" } ] }`, from the host's own records of each current commitment pair | `member_factory`, `not_live`, `htlc_in_flight`, `too_large` (above 10,000 vbytes), `too_late` |
 | `POST /api/v1/factories/{id}/close` (host) | The cooperative close piece | `{ "request_id", "preview_id", "confirm": "close" }` (4.8, kind B) | `202`, `host_view.close`: the close check is sent; amounts that differ from the preview's end it with `preview_stale` | `preview_expired`, `preview_stale`, `already_closing` |
 
-The person is never asked to confirm an amount: the wallet signs only a close paying exactly b (`safety-rule.md` C14), and the answer shows it. Approval is needed only before E_life or while the signing gate is closed (`close.md` 4).
+The person is never asked to confirm an amount: the wallet signs only a close paying exactly b (`safety-rule.md` C40), and the answer shows it. Approval is needed only before E_life or while the signing gate is closed (`close.md` 4).
 
 ## 17. Payments
 
