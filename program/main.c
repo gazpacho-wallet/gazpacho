@@ -30,6 +30,7 @@
 #include "lnmsg.h"
 
 #include "datadir.h"
+#include "api_recover.h"
 #include "executor.h"
 #include "gzp.h"
 #include "sweep.h"
@@ -857,6 +858,7 @@ int main(int argc, char **argv)
         else gzp_wport_invent(&wport);
 #endif
         ex.wallet_port = &wport.port;
+        ex.wport = &wport;
     }
 #ifdef GZP_TEST_BUILD
     /* --test-plan-once SAT: one plan paying the first address, its change
@@ -929,6 +931,13 @@ int main(int argc, char **argv)
     ex.notify.emit = gzp_api_notify;
     ex.notify.ctx = &api;
     ex.api = &api;
+    if (ex.wport) {   /* host: the recover calls (api_recover.h) */
+        static gzp_recover_t recover;
+        recover.node = &ex.node;
+        recover.ep = &ex.exitport;
+        recover.wport = ex.wport;
+        api.recover = &recover;
+    }
     ex.opt = &opt;
     ex.dir = &dir;
     ex.wallet = wallet;
