@@ -195,7 +195,7 @@ env-table-ready-bind-optional	ports/net/envelope.c	FIX(12, 33, 1), FIX(14, 64, 1
 env-table-abort-member-only	ports/net/envelope.c	K(GZ_ENV_KIND_ROUND_ABORT, DIR_EITHER, R_ABORT)	K(GZ_ENV_KIND_ROUND_ABORT, DIR_M2H, R_ABORT)
 env-table-part-either	ports/net/envelope.c	K(GZ_ENV_KIND_PART, DIR_H2M, R_PART)	K(GZ_ENV_KIND_PART, DIR_EITHER, R_PART)
 env-table-funded-gone	ports/net/envelope.c	K(GZ_ENV_KIND_FACTORY_FUNDED, DIR_H2M, R_ROUND_ID),	
-env-table-lstock-nonempty	ports/net/envelope.c	LIST(34, 36, 0, 4096, 1)	LIST(34, 36, 1, 4096, 1)
+env-table-lstock-nonempty	ports/net/envelope.c	LIST(34, 36, 0, 4096, 0)	LIST(34, 36, 1, 4096, 0)
 ln-global-features-ignored	ports/net/lnmsg.c	if (has_even_bit(g, gl) || has_even_bit(f, fl)) return GZ_LN_REQUIRED_FEATURE;	if (has_even_bit(f, fl)) return GZ_LN_REQUIRED_FEATURE;
 ln-feature-mask	ports/net/lnmsg.c	if (f[i] & 0x55) return 1;	if (f[i] & 0x15) return 1;
 ln-networks-unchecked	ports/net/lnmsg.c	if (n != 1 || rec[0].len != 32 || memcmp(rec[0].value, chain, 32) != 0) return GZ_LN_NETWORK;	if (n != 1) return GZ_LN_NETWORK;

@@ -5847,7 +5847,7 @@ static int x_take(void *c, const uint8_t sc[32], uint32_t *ix) { (void)c; (void)
 static void test_exit_slots_at_open(void)
 {
     static gz_tree_crypto_t cr = {NULL, x_point, x_verify, x_agg};
-    static gz_node_exit_port_t port = {x_hold, x_take, x_sweep, NULL, NULL, NULL, NULL};
+    static gz_node_exit_port_t port = {x_hold, x_take, x_sweep, NULL, NULL, NULL, NULL, NULL};
     void *xm = malloc(gz_node_exit_size());
     terms_t t[3];
     size_t m;
@@ -6060,6 +6060,80 @@ static void test_report_round_by_outpoint(void)
               c->sign->exposed[n0].round_id[0] == 0xc1);
         memset(&c->sign->exposed[n0], 0, 2 * sizeof c->sign->exposed[0]);
         memset(&c->sign->exposures[n0], 0, 2 * sizeof c->sign->exposures[0]);
+        c->sign->n_exposures = n0;
+    }
+    w_free(1);
+}
+
+/* revclose1 L1: a cooperative close's round (purpose 4) shares its factory's funding outpoint and lobby with
+ * the creation round, and ends only by the chain (closeslot.c: Closed or Dead). A funding report on that
+ * outpoint, late or forged, resolves no close: held or left memory, the close keeps its state and the member's
+ * partial signature stays out (paused). The same entry as a creation's takes the report (the filter is live). */
+static void test_report_skips_close(void)
+{
+    terms_t t;
+    gz_outpoint_t o2;
+    gz_fund_report_t rep;
+    gz_action_list_t l;
+    uint8_t got[32];
+    w_reset();
+    w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    w_node_engine(1, 1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    for (int n = 0; n <= 1; n++) CHECK(w_start(n) == GZ_OK);
+    make_terms(&t, 3, 3, 5202);
+    gz_node_t *c = N[1].n;
+    CHECK(c->fund_on);
+    memset(&o2, 0x22, sizeof o2); o2.vout = 0;
+    memset(&rep, 0, sizeof rep);
+    memcpy(rep.scope, t.scope, 32); rep.funding = o2;
+    /* held: the creation round Live, the close Complete with this member's partial signature out */
+    gz_sign_round_t *cr = &c->sign->rounds[0], *cl = &c->sign->rounds[1];
+    memset(cr, 0, sizeof *cr); memset(cl, 0, sizeof *cl);
+    cr->state = GZ_SIGN_ROUND_LIVE; cr->def.purpose = GZ_SIGN_PURPOSE_CREATION; memset(cr->id, 0xa1, 32);
+    cl->state = GZ_SIGN_ROUND_COMPLETE; cl->def.purpose = GZ_SIGN_PURPOSE_CLOSE; cl->ever_partial = 1; memset(cl->id, 0xc1, 32);
+    for (int k = 0; k < 2; k++) {
+        gz_sign_round_t *r = k ? cl : cr;
+        memcpy(r->def.outer_digest, t.scope, 32); memcpy(r->def.funding_txid, o2.txid, 32); r->def.funding_vout = o2.vout;
+    }
+    CHECK(gz_sign_partials_out(c->sign, t.scope) == GZ_SIGN_OUT_THIS);
+    CHECK(gz_fd_round_of_funding(c, t.scope, &o2) == NULL);
+    for (int kind = 0; kind < 2; kind++) {
+        rep.kind = kind ? GZ_FUND_R_DEAD : GZ_FUND_R_LIVE;
+        CHECK(gz_fd_report_round(c, &rep, got) == 0);
+        gz_action_list_init(&l, N[1].slots, GZ_NODE_LIST_ACTIONS, N[1].bytes, GZ_NODE_LIST_BYTES);
+        CHECK(c->fund->cfg.hooks.report(c->fund->cfg.hooks.ctx, &rep, &l) == GZ_OK);
+        CHECK(cl->state == GZ_SIGN_ROUND_COMPLETE && cr->state == GZ_SIGN_ROUND_LIVE);
+        CHECK(gz_sign_partials_out(c->sign, t.scope) == GZ_SIGN_OUT_THIS);
+    }
+    cl->def.purpose = GZ_SIGN_PURPOSE_CREATION;                              /* as a creation's: found */
+    CHECK(gz_fd_round_of_funding(c, t.scope, &o2) == cl);
+    rep.kind = GZ_FUND_R_DEAD;
+    CHECK(gz_fd_report_round(c, &rep, got) == 1 && !memcmp(got, cl->id, 32));
+    memset(cr, 0, sizeof *cr); memset(cl, 0, sizeof *cl);
+    /* left memory: only the close's exposure entry, Unfinished, on the outpoint */
+    {
+        size_t n0 = c->sign->n_exposures;
+        gz_sign_exposed_t *x = &c->sign->exposed[n0];
+        CHECK(n0 + 1 <= GZ_SIGN_MAX_EXPOSURES);
+        memset(x, 0, sizeof *x);
+        memset(&c->sign->exposures[n0], 0, sizeof c->sign->exposures[n0]);
+        memcpy(c->sign->exposures[n0].funding.txid, o2.txid, 32);
+        c->sign->exposures[n0].funding.vout = o2.vout;
+        memset(x->round_id, 0xc2, 32); x->state = GZ_SIGN_ROUND_UNFINISHED; x->purpose = GZ_SIGN_PURPOSE_CLOSE;
+        x->has_scope = 1; memcpy(x->scope, t.scope, 32);
+        c->sign->n_exposures = n0 + 1;
+        CHECK(gz_sign_partials_out(c->sign, t.scope) == GZ_SIGN_OUT_THIS);
+        CHECK(gz_fd_exposed_of_funding(c, t.scope, &o2) == NULL);
+        rep.kind = GZ_FUND_R_DEAD;
+        CHECK(gz_fd_report_round(c, &rep, got) == 0);
+        gz_action_list_init(&l, N[1].slots, GZ_NODE_LIST_ACTIONS, N[1].bytes, GZ_NODE_LIST_BYTES);
+        CHECK(c->fund->cfg.hooks.report(c->fund->cfg.hooks.ctx, &rep, &l) == GZ_OK);
+        CHECK(c->sign->n_exposures == n0 + 1 && x->state == GZ_SIGN_ROUND_UNFINISHED && x->round_id[0] == 0xc2);
+        CHECK(gz_sign_partials_out(c->sign, t.scope) == GZ_SIGN_OUT_THIS);
+        x->purpose = GZ_SIGN_PURPOSE_CREATION;                               /* as a creation's: found */
+        CHECK(gz_fd_exposed_of_funding(c, t.scope, &o2) == x->round_id);
+        memset(x, 0, sizeof *x);
+        memset(&c->sign->exposures[n0], 0, sizeof c->sign->exposures[n0]);
         c->sign->n_exposures = n0;
     }
     w_free(1);
@@ -8539,6 +8613,7 @@ int main(int argc, char **argv)
     test_exit_slots_at_open();
     test_keys_own_role_only();
     test_report_round_by_outpoint();
+    test_report_skips_close();
     test_exposure_dead_by_spend();
     test_exposure_after_restart();
     test_exposure_rotation_letgo();
