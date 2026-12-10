@@ -47,7 +47,7 @@ What every piece of work must satisfy before it is handed to review. It is made 
 ## Hand-over
 
 24. **Small pull requests.** One piece of work, reviewable in one sitting. The first core pull request was over four thousand lines and needed three rounds.
-25. **The report says what was decided where the specification was silent**, so those decisions can be confirmed or overruled.
+25. **The report says what was decided where the specification was silent**, so those decisions can be confirmed or overruled. Each decision is one tagged line that starts with its decision ID, such as `D-215-1` (CONTRIBUTING.md, "Reporting decisions"); CI checks the ID in the pull request body.
 26. **Nothing is published by the builder.** The branch is fetched, opened as a pull request, reviewed by an agent that did not write it, and merged only when the review and the automated checks pass.
 
 ## Added after the third M1a review

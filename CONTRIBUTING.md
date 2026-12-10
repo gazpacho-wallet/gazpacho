@@ -20,6 +20,16 @@ Read `docs/KNOWLEDGE-BASE.md`. It maps the documents, defines the terms, lists t
 - Every safety rule comes with a test, and a run with the rule removed that must fail.
 - Changes go through pull requests.
 
+## Reporting decisions
+
+Report every deviation, ambiguity, choice between options or critical piece you meet in one line, **ID first**:
+
+`D-<pr>-<n> [DEVIATION|UNCLEAR|OPTIONS|CRITICAL] title — designer/spec position — options — choice and reasoning — what would make us revisit it`
+
+- `<pr>` is the pull request's number and `<n>` counts from 1 within it, for example `D-215-1`. Written before the pull request exists (a job's report, a branch's notes), use the job or branch name in letters and digits, for example `D-payfix-2`, and keep that ID when the line moves into the pull request.
+- An ID is never reused or renumbered. A later line about the same decision cites its ID.
+- A check on every pull request (`.github/workflows/decision-ids.yml`) names each tagged line in the body without an ID. It warns until 2026-12-17 and fails from then on.
+
 ## Conduct
 
 Be direct about problems and respectful of people.
