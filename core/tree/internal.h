@@ -66,6 +66,11 @@ static inline uint32_t tr_level(const uint8_t *levels, size_t n_levels, uint32_t
     return d < n_levels ? levels[d] : levels[n_levels - 1];
 }
 
+/* The BIP 341 leaf hash of <v> OP_CLTV (op 0xb1) or OP_CSV (op 0xb2) OP_DROP
+ * <host's x coordinate> OP_CHECKSIG (model.c, the import's timeout and
+ * spare-liquidity leaves). */
+void tr_timelock_leaf(uint32_t v, uint8_t op, const uint8_t host33[33], uint8_t leaf_hash[32]);
+
 /* Comparison of public data (no secret ever passes here). */
 static inline int tr_eq(const uint8_t *a, const uint8_t *b, size_t n)
 {

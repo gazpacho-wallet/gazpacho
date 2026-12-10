@@ -427,6 +427,14 @@ int gz_journal_type_known(uint32_t type)
         0x00020002, 0x00020004, 0x00020006, 0x00020008, 0x0002000a, 0x0002000c, 0x0002000e,
         0x00020010, /* exposure_archived (journal.md 9): a watch-budget drop's archive, in the drop's batch */
         0x00030002, 0x00030004, 0x00030006,
+        /* Exit and Watch (journal.md 9.1; spec/exit.md 6.8): the exit engines (core/exit and
+         * core/node/exitslot.c; member exits P4, the host's recovery P5): exit_plan, exit_started, exit_step,
+         * exit_ended, exit_sweep, exit_sweep_done, exit_release and spend_seen, the types core/exit writes; the
+         * composite's exit_destination and exit_hold (host) and exit_live (member). The others of those areas
+         * (coin_reserved, fee_child, bundle_written, exit_dest_returned, response_sent) stay unknown until
+         * something writes them. */
+        0x00070002, 0x00070004, 0x00070006, 0x0007000c, 0x00070010, 0x00070012, 0x00070014, 0x00070016, 0x00070020,
+        0x00070024, 0x00080002,
         /* Local API (journal.md 9, area 0x000d): the Slice 1 rows (#55 writes local_ids, pause and the
          * signing setting; #51's API the rest). */
         0x000d0002, 0x000d0004, 0x000d0006, 0x000d0008, 0x000d000a, 0x000d000c, 0x000d000e, 0x000d0010,
@@ -443,7 +451,10 @@ int gz_journal_type_anchored(uint32_t type)
 {
     return type == GZ_RECORD_GUARD || type == 0x00020006u /* exposure */ ||
            type == 0x00020008u /* round_signed */ || type == 0x00030004u /* funding_signed */ ||
-           type == 0x00010014u /* start_sent */;
+           type == 0x00010014u /* start_sent */ ||
+           /* design 2 (J1): a batch that changes the bundle is anchored (storage-encryption.md D3), so a
+            * cut of the unanchored tail never loses the payouts a member acked with */
+           type == 0x0007001au /* payouts_held */ || type == 0x0007000eu /* bundle_written */;
 }
 
 long gz_journal_parse_batch(const uint8_t *payload, size_t len, gz_record_t *records, size_t cap,

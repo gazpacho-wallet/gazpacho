@@ -34,6 +34,7 @@
 
 #include "gazpacho/command.h"
 #include "gazpacho/envelope.h"
+#include "gazpacho/exit_engine.h"
 #include "gazpacho/funding.h"
 #include "gazpacho/tree_import.h"
 #include "executor.h"
@@ -344,6 +345,16 @@ static void keys_note_record(gzp_exec_t *ex, const gz_record_t *r, int saved)
     }
 }
 
+/* An activity entry, read in the start's walk (live 0) or durable in a batch just saved (live 1): into the
+ * API's list, and a line for the log (local-api.md 19; activity.h). */
+static void activity_note(gzp_exec_t *ex, const gz_record_t *r, uint64_t seq, int live)
+{
+    char line[400];
+    if (ex->api) gzp_api_activity_record(ex->api, r, live);
+    gzp_activity_line(r->bytes.data, r->bytes.len, line, sizeof line);
+    gzp_log("activity %s seq=%llu %s", live ? "saved" : "read", (unsigned long long)seq, line);
+}
+
 static void do_save(gzp_exec_t *ex, const gz_action_t *a)
 {
     size_t i;
@@ -391,6 +402,10 @@ static void do_save(gzp_exec_t *ex, const gz_action_t *a)
             continue;
         }
         keys_note_record(ex, r, 1);
+        if (r->type == GZ_RECORD_ACTIVITY) {   /* durable with its act: listed from now (activity.h) */
+            activity_note(ex, r, a->u.save.batch.sequence, 1);
+            continue;
+        }
         if (!is_ping_record(r)) continue;
         ex->pings_saved++;
 #ifdef GZP_TEST_BUILD
@@ -452,7 +467,7 @@ static void show_notify(uint32_t code, gz_bytes_t b)
         text[n] = 0;
         gzp_log("node-log %s", text);
     } else if (code == GZ_NOTIFY_COMMAND_RESULT && gz_rec_find(b, GZ_RESULT_REC_STATUS, &v) == 1 && v.len == 2) {
-        char id[70] = "-", err[70] = "-";
+        char id[70] = "-", err[70] = "-", prm[161];
         if (gz_rec_find(b, GZ_RESULT_REC_REQUEST_ID, &w) == 1 && w.len < sizeof id) {
             for (i = 0; i < w.len; i++) id[i] = w.data[i] > 32 && w.data[i] < 127 ? (char)w.data[i] : '?';
             id[w.len] = 0;
@@ -461,7 +476,13 @@ static void show_notify(uint32_t code, gz_bytes_t b)
             for (i = 0; i < w.len; i++) err[i] = w.data[i] > 32 && w.data[i] < 127 ? (char)w.data[i] : '?';
             err[w.len] = 0;
         }
-        gzp_log("command-result id=%s status=%u error=%s", id, (unsigned)gz_get_u16(v.data), err);
+        if (gz_rec_find(b, GZ_RESULT_REC_PARAMS, &w) == 1 && w.len > 0 && w.len < sizeof prm) {
+            /* The answer's params: ids and amounts (a preview's id, 16.3), never a secret. */
+            for (i = 0; i < w.len; i++) prm[i] = w.data[i] > 32 && w.data[i] < 127 ? (char)w.data[i] : '?';
+            prm[w.len] = 0;
+            gzp_log("command-result id=%s status=%u error=%s params=%s", id, (unsigned)gz_get_u16(v.data), err, prm);
+        } else
+            gzp_log("command-result id=%s status=%u error=%s", id, (unsigned)gz_get_u16(v.data), err);
 #ifdef GZP_TEST_BUILD
         if (gz_get_u16(v.data) == 200) test_ok_results++;
 #endif
@@ -1059,9 +1080,12 @@ static void keys_from_storage(gzp_exec_t *ex, int restored)
     gzp_keys_set_epoch(ex->keys, 0);
     ex->keys->highest_index = 0;
     ex->store.ops->rewind(ex->store.ctx);
+    /* The activity list is rebuilt from the journal, as the node rebuilds its keys (activity.h). */
+    if (ex->api) gzp_api_activity_reset(ex->api);
     while (ex->store.ops->next(ex->store.ctx, &sb))
         for (i = 0; i < sb.n_records; i++) {
             gz_bytes_t v;
+            if (sb.records[i].type == GZ_RECORD_ACTIVITY) activity_note(ex, &sb.records[i], sb.id.sequence, 0);
             keys_note_record(ex, &sb.records[i], 0);
             if (sb.records[i].type == GZ_RECORD_KEY_EPOCH && gz_rec_find(sb.records[i].bytes, 2, &v) == 1 &&
                 v.len == 4) {
@@ -1371,6 +1395,7 @@ void gzp_exec_close_storage(gzp_exec_t *ex)
     ex->store_open = 0;
 }
 
+
 int gzp_exec_incarnation(gzp_exec_t *ex, int number)
 {
     char err[200] = "";
@@ -1507,9 +1532,24 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     if (!ex->sign_mem && !(ex->sign_mem = malloc(gz_node_sign_size()))) abort();
     cfg.sign_mem = ex->sign_mem;
     cfg.sign_mem_size = gz_node_sign_size();
+    /* The exit engines' memory (P4: leaving alone; P5: the host's recovery), the same way; zeroed at each
+     * start, which rebuilds every exit from the journal. */
+    if (!ex->exit_mem && !(ex->exit_mem = malloc(gz_node_exit_size()))) abort();
+    memset(ex->exit_mem, 0, gz_node_exit_size());
+    cfg.exit_mem = ex->exit_mem;
+    cfg.exit_mem_size = gz_node_exit_size();
     cfg.tip = (uint32_t)ex->opt->tip;
     cfg.host_funding = GZ_HOST_FUNDING_AUTO;
     cfg.wallet = ex->wallet_port; /* the host's coins (wport.h; P4.6) */
+    /* The host's role of the same exit table (spec/exit.md 6.8; P5 step 4): a host that funds plans each
+     * factory's recovery before it signs the funding (D33), so every funding host has it. */
+    if (cfg.host && ex->wallet_port) {
+        cfg.exit_slots = GZ_NODE_EXIT_SLOTS;
+        /* The exit port (P5 step 5): the signer holds each live factory's tree again at every start, from the
+         * journal's exit_hold, and signs the sweeps; the wallet gives the destination (exitport.h). */
+        gzp_exitport_start(&ex->exitport, ex->net->secp, ex->keys, ex->wport);
+        cfg.exit_port = &ex->exitport.port;
+    }
     cfg.funding_burial = ex->funding_burial; /* the wallet port was opened with the same B */
     cfg.member_signing = (gz_member_signing_t)ex->opt->member_signing; /* until the load: gz_node_member_signing */
     ex->member_signing = -1;
@@ -1596,6 +1636,9 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
             ev.kind = GZ_EVENT_CHAIN;
             ev.u.chain.kind = GZ_CHAIN_NEW_TIP;
             ev.u.chain.height = ex->chain->tip.height;
+            /* with its hash: the tip-synced that follows names it, and an engine that compares the two (the
+             * exit engine) would drop the sync and wait for the next block (P5 step 6) */
+            memcpy(ev.u.chain.block_hash, ex->chain->tip.hash, 32);
             gzp_log("chain-tip told height=%u", ex->chain->tip.height);
             deliver(ex, &ev);
             drain(ex);
@@ -1621,5 +1664,7 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
 wipe:
     if (ex->node) OPENSSL_cleanse(ex->node, gz_node_size());
     if (ex->sign_mem) OPENSSL_cleanse(ex->sign_mem, gz_node_sign_size());
+    if (ex->exit_mem) OPENSSL_cleanse(ex->exit_mem, gz_node_exit_size());
+    gzp_exitport_end(&ex->exitport);
     return rc;
 }

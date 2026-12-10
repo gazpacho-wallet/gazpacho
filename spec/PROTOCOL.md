@@ -385,7 +385,7 @@ Every number Slice 1 uses is unchanged. Each range holds odd and even kinds; eve
 |---|---|---|---|---|
 | 0 | — | Never used, so an all-zero envelope is invalid | — | Fixed |
 | 1 to 15 | 1 | Envelope utilities and factory-level notices | 2 `part` | 2 specified; 1, 3 to 15 reserved |
-| 16 to 63 | 2 | Session (lobby) | 16 `hello`, 18 `terms_offer`, 20 `join`, 22 `ready`, 24 `unready`, 26 `leave`, 28 `lobby_status`, 30 `ready_check`, 32 `start`, 34 `cancel` | Specified; 35 to 63 reserved |
+| 16 to 63 | 2 | Session (lobby) | 16 `hello`, 18 `terms_offer`, 20 `join`, 22 `ready`, 24 `unready`, 26 `leave`, 28 `lobby_status`, 30 `ready_check`, 32 `start`, 34 `cancel`; 36 `join_answer` (`messages.md` 6.11; SL2-A5b, 2026-12-08, not reviewed) | Specified; 35, 37 to 63 reserved |
 | 64 to 127 | 2 | Signing round | 64 `round_propose`, 66 `round_nonces`, 68 `round_all_nonces`, 70 `round_partial_sigs`, 72 `round_tier_result`, 74 `round_complete`, 76 `round_ack`, 78 `round_abort`, 80 `round_status_request`; 81 `factory_funded` (a layer 3 hint, numbered here in Slice 1) | Specified; 82 to 127 reserved |
 | 128 to 159 | 2, 5 | Discovery (`discovery.md` 6.3) | 129 `lobby_index_request`, 131 `lobby_index`, 133 `listing_request`, 135 `listing`, 137 `host_list_request`, 139 `host_list`, 141 `lobby_beacon`, 143 `beacon_filter`, 145 `pool_request`, 147 `pool`, 153 `overlay_init` (lobby store flag), 155 `listing_not_held` | Specified (draft 4). Reserved without format: 149 `beacon_summary`, 151 store-to-store sync, 157 bundled host proofs, 159 a future beacon version. Even kinds not used; discovery kinds are ignored, never refused (`messages.md` 4.1) |
 | 160 to 255 | 2 | Further group coordination (host proofs, identity proofs, deposits) | — | Reserved |
@@ -399,7 +399,7 @@ Every number Slice 1 uses is unchanged. Each range holds odd and even kinds; eve
 | 704 to 767 | 3 | Watch hand-off | — | Reserved |
 | 768 to 831 | 3 | Backup | — | Reserved |
 | 832 to 1023 | 3 | Further SuperScalar operations | — | Reserved |
-| 1024 to 1151 | 4 | Channel inside a factory, native carrier (factory change with taproot nonces, early warning) | — | Reserved |
+| 1024 to 1151 | 4 | Channel inside a factory, native carrier (factory change with taproot nonces, early warning) | 1024 to 1052, even: the channel messages (`messages.md` 14; SL2-A5b, 2026-12-08, not reviewed) | 1024 to 1052 specified (draft); 1053 to 1151 reserved |
 | 1152 to 32767 | — | Unallocated; allocated only through this registry | — | Reserved |
 | 32768 to 65535 | — | Private and experimental. Never part of the shared standard; never sent by a release build to another implementation | — | Reserved for experiments |
 
@@ -436,8 +436,8 @@ Reserved even types not valid in draft 2: 36 (share of seats for members who bri
 | 0x0002 | Round | Specified |
 | 0x0003 | Funding | Specified |
 | 0x0004 | Node (key epochs, restore) | Specified |
-| 0x0005 | Channel | Reserved |
-| 0x0006 | Payment | Reserved |
+| 0x0005 | Channel | Specified (`journal.md` 9.2; SL2-A5d, 2026-12-08, not reviewed) |
+| 0x0006 | Payment | Specified (`journal.md` 9.2; SL2-A5d, 2026-12-08, not reviewed) |
 | 0x0007 | Exit | Specified (`journal.md` 9.1) |
 | 0x0008 | Watch | Specified (`journal.md` 9.1) |
 | 0x0009 | Payout | Reserved |

@@ -65,6 +65,13 @@
 #define GZ_XE_REC_SWEEP_DONE 0x00070012u
 #define GZ_XE_REC_RELEASE 0x00070016u          /* host: outpoints released from the fee hold (P5) */
 #define GZ_XE_REC_SEEN    0x00080002u
+/* Design 2 (journal.md 9.1, S4 2026-12-08; DESIGN-2-BUILD.md 4.1 piece J1). */
+#define GZ_XE_REC_BUNDLE_WRITTEN 0x0007000eu   /* the bundle counter, in the batch that rewrites the bundle */
+#define GZ_XE_REC_PAYOUTS_HELD   0x0007001au   /* member: the payouts of its path and its leaf transaction */
+#define GZ_XE_REC_FORCE_PLAN     0x0007001cu   /* host: H6's dates per member (piece H2) */
+#define GZ_XE_REC_END_LOSS       0x0007001eu   /* host: what it stands to lose at E (piece H2) */
+/* The node's (core/node/exitslot.c): the member's factory is Live (field 0, the scope). */
+#define GZ_XS_REC_LIVE    0x00070020u
 
 /* Step states: local-api.md 16.3's list, counted from `pending` = 1. */
 #define GZ_XE_ST_PENDING   1
@@ -86,6 +93,27 @@
 #define GZ_XE_END_UNEXPLAINED      3
 #define GZ_XE_END_HOST_RECOVERED   4
 #define GZ_XE_END_FUNDING_SPENT    5
+/* Design 2 (exit.md 6.8's exit_ended row, S4 2026-12-08): 1 to 5 keep their
+ * numbers; 6 to 14 also name what paid one output (exit_ended field 6). */
+#define GZ_XE_END_ALL_SIGNED_CLOSE 6
+#define GZ_XE_END_MOVED            7
+#define GZ_XE_END_LEFT_ALONE       8
+#define GZ_XE_END_FORCED_BY_HOST   9
+#define GZ_XE_END_PAID_AT_END_DATE 10
+#define GZ_XE_END_DISTRIBUTION     11
+#define GZ_XE_END_HOST_AFTER_END   12
+#define GZ_XE_END_PENALTY_TAKEN    13
+#define GZ_XE_END_VOID_FUNDING     14
+#define GZ_XE_END_MIXED            15
+#define GZ_XE_END_MAX              15
+
+/* Step kinds (the bundle's B4 kinds, exit_step field 10): the tree's, and
+ * design 2's payout (with the shared outpoint it spends) and distribution. */
+#define GZ_XE_KIND_FIXED_KICKOFF 1
+#define GZ_XE_KIND_LEAF_KICKOFF  2
+#define GZ_XE_KIND_LEAF          3
+#define GZ_XE_KIND_PAYOUT        4
+#define GZ_XE_KIND_DISTRIBUTION  5
 
 /* exit_sweep_done. */
 #define GZ_XE_SWEEP_SETTLED 1
@@ -292,6 +320,7 @@ typedef struct {
     gz_xe_port_t port;
     int have_plan, started, ended;
     uint8_t reason, ended_how;
+    uint32_t started_tip;                      /* exit_started's tip; 0 before */
     uint32_t rate;                             /* host: the sweeps' rate from exit_started */
     gz_batch_id_t started_at;                  /* the batch exit_started was loaded from; 0 none */
     gz_xe_plan_t plan;
@@ -311,6 +340,7 @@ typedef struct {
         uint8_t state;                         /* journaled: 0, SENT, CONFIRMED or BURIED */
         uint8_t late;                          /* exit_step_late noted this incarnation */
         uint8_t held;                          /* exit_step_held_back noted this incarnation */
+        uint8_t at_risk;                       /* unexplained_spend noted this incarnation (audit A, M1) */
         uint32_t refused;                      /* tips with a refused broadcast, this incarnation */
         uint32_t refused_tip;                  /* the tip of the last one counted */
         int refused_tip_known;
@@ -445,6 +475,90 @@ gz_status_t gz_xe_handle(void *e, const gz_event_t *ev, gz_action_list_t *out);
  * of range. Ended: 1 and *how, or 0. */
 int gz_xe_step_state(const gz_xe_t *x, size_t i);
 int gz_xe_has_ended(const gz_xe_t *x, uint8_t *how);
+
+/* ---- payouts_held (journal.md 9.1, 0x0007001a; piece J1) ---------------------
+ * Member, design 2: every payout of its payout path (exit.md 3.3) and the
+ * distribution transaction, each fully signed with its txid, the outpoint it
+ * spends, the member's own output (index, amount) and its anchor-only child;
+ * and the member's leaf transaction, fully signed (the only spend of the leaf
+ * kickoff's output into it). One per acked design-2 attempt, never replaced;
+ * saved in the round-outcome batch before round_ack (piece G2). Fields (TLV,
+ * big-endian): 0 scope (32); 2 funding outpoint (36: txid, index u32); 4 E
+ * (u32); 6 member position (u32); 8 the payouts, one after another, each:
+ * kind (u8, GZ_PAYOUT_*), spent outpoint (36), txid (32), own output index
+ * (u16), own amount (u64), length (u16), the signed bytes, the child (65);
+ * 10 the leaf transaction, signed. */
+#define GZ_XE_MAX_HELD     (GZ_TREE_MAX_DEPTH + 3u)   /* the distribution, a tree payout per level, channel, spare */
+#define GZ_XE_HELD_MAX_TX  (GZ_PAYOUT_TX_MAX + 2u + 1u + 1u + 64u)   /* a payout with its witness */
+
+typedef struct {
+    uint8_t kind;                    /* GZ_PAYOUT_DISTRIBUTION, _TREE, _CHANNEL, _SPARE */
+    gz_outpoint_t spent;
+    uint8_t txid[32];
+    uint16_t own_index;              /* the member's output in it */
+    uint64_t own_amount;
+    uint16_t len;
+    uint8_t tx[GZ_XE_HELD_MAX_TX];   /* fully signed */
+    uint8_t child[GZ_XE_CHILD_LEN];  /* its anchor-only child */
+} gz_xe_held_payout_t;
+
+/* Large (about 200 kB): allocate it. */
+typedef struct {
+    uint8_t scope[32];
+    gz_outpoint_t funding;
+    uint32_t end_height;             /* E */
+    uint32_t member;
+    uint16_t n;
+    gz_xe_held_payout_t p[GZ_XE_MAX_HELD];
+    uint16_t leaf_len;
+    uint8_t leaf[GZ_XE_MAX_SIGNED];  /* the member's leaf transaction, signed */
+    uint8_t work[GZ_XE_HELD_MAX_TX]; /* scratch for the checks (not in the record) */
+} gz_xe_held_t;
+
+typedef enum {
+    GZ_XE_HELD_OK = 0,
+    GZ_XE_HELD_ARGUMENT,             /* NULL, or a member out of range */
+    GZ_XE_HELD_PATH,                 /* not exactly the payouts of the member's path (or a buffer short) */
+    GZ_XE_HELD_BAD_TX,               /* a payout's bytes are not the payout's (gz_payout_tx) */
+    GZ_XE_HELD_BAD_SIGNATURE         /* the verifier refused a payout or the leaf transaction */
+} gz_xe_held_err_t;
+
+/* Build the record's contents for member `own` of the design-2 tree `t`,
+ * whose payouts are `ps` (gz_tree_payouts) with the proposal's `scripts`:
+ * the payouts it is among the members of (the distribution, its tree
+ * payouts, its channel payout and its spare payout when there is one), in
+ * ps's order, each with its final signature payout_sigs[j] (j its index in
+ * ps) checked by `verify` against the output it spends; and its leaf
+ * transaction with leaf_sig. Nothing else is accepted. */
+gz_xe_held_err_t gz_xe_held_make(const uint8_t scope[32], const gz_tree_t *t, const gz_payouts_t *ps,
+                                 const uint8_t (*scripts)[34], uint32_t own, const uint8_t (*payout_sigs)[64],
+                                 const uint8_t leaf_sig[64],
+                                 int (*verify)(void *ctx, const uint8_t *signed_tx, size_t len, uint64_t amount,
+                                               const uint8_t script[34]),
+                                 void *verify_ctx, gz_xe_held_t *out);
+/* The record's bytes: the length, or 0 if `cap` is short. */
+size_t gz_xe_held_encode(const gz_xe_held_t *h, uint8_t *buf, size_t cap);
+/* Read a record back. 1, or 0 for a corrupt record: a field missing or
+ * unknown, a kind out of range, not exactly one distribution and one
+ * channel payout, more than one spare, a payout whose bytes do not parse as
+ * a signed version-3 one-input transaction spending its outpoint with lock
+ * time E and a 240-sat P2A last, whose txid is not the one named, whose own
+ * output is the anchor or holds another amount, or whose child is not the
+ * anchor-only child of its anchor; a leaf transaction that is not signed. */
+int gz_xe_held_decode(const uint8_t *bytes, size_t len, gz_xe_held_t *out);
+
+/* The bundle's B4 path entry of one held payout (exit.md 6.6 and draft 2
+ * 5.6): 2 index (u8), 4 kind (u8: 4 payout, 5 distribution), 6 the signed
+ * bytes, 8 anchor_vout (u8), 10 anchor_child (65), and for a payout the
+ * shared outpoint it spends (field 14 here; see the PR's report). A payout
+ * whose lock time is not E is refused (0), at write and at read. `work`
+ * (cap bytes, GZ_XE_HELD_MAX_TX is enough) is the check's scratch. */
+size_t gz_xe_bundle_payout(gz_xe_held_t *h, size_t i, uint8_t *buf, size_t cap);
+int gz_xe_bundle_payout_check(const uint8_t *entry, size_t len, uint32_t end_height, uint8_t *work, size_t cap);
+
+/* journal.md 9.1: exit and design-2 records are never compacted while
+ * their factory is not ended or dead. 1: this record must be kept. */
+int gz_xe_keep_record(uint32_t type, int factory_ended_or_dead);
 
 /* Transaction helpers (exposed for the tests). The anchor-only child of
  * a parent whose anchor is (txid, vout); the transaction without its

@@ -65,10 +65,12 @@ static int find(const gz_node_t *c, int is_tx, const uint8_t key[36])
     return -1;
 }
 
-static size_t budget(int eng)
+static size_t budget(const gz_node_t *c, int eng)
 {
     if (eng == ENG_TEST0 || eng == ENG_TEST1) return TE_MAX_WATCHES;
     if (eng == ENG_FUNDING) return GZ_FUND_MAX_WATCHES;
+    /* The exit engines: a host's, GZ_NODE_EXIT_HOST_WATCHES a slot (P5); a member's, GZ_NODE_EXIT_WATCHES (P4). */
+    if (eng == ENG_EXIT) return gz_xs_host_on(c) ? (size_t)c->n_exit * GZ_NODE_EXIT_HOST_WATCHES : GZ_NODE_EXIT_WATCHES;
     if (eng >= ENG_SLOT0 && eng < ENG_N) return TS_MAX_WATCHES;
     return 0;
 }
@@ -89,7 +91,7 @@ int gz_watch_note(gz_node_t *c, gz_action_t *a, int eng)
     key_of_action(a, &is_tx, key, &depth);
     i = find(c, is_tx, key);
     /* One more watch for this engine: within its budget. */
-    if ((i < 0 || !(c->watches[i].mask & (1u << eng))) && held_by(c, eng) >= budget(eng)) return -1;
+    if ((i < 0 || !(c->watches[i].mask & (1u << eng))) && held_by(c, eng) >= budget(c, eng)) return -1;
     if (i >= 0) {
         c->watches[i].mask |= (uint16_t)(1u << eng);
         if (depth > c->watches[i].depth) c->watches[i].depth = depth;
