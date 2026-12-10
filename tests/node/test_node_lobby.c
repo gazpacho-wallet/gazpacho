@@ -8,6 +8,7 @@
  * Every case asserts outcomes: the states the lobbies reach, what storage
  * holds, what a peer is sent. And in every case no call of any node returns
  * an error (the engine rule). */
+#include <gazpacho/node_exit.h>
 #include "node_test.h"
 #include "../lobby/lobby_test.h"
 #include "internal.h"
@@ -5820,6 +5821,77 @@ static void test_k1_host_keys_after_restore(void)
 }
 
 
+/* D33 (P5 step 4): a host that funds holds an exit slot for every hosted lobby from its open, so that each
+ * factory it funds can be recovered. Without exit memory it opens none; with two slots, two, and the third is
+ * refused until one ends. The wallet port here can plan (a funding engine), but no lobby reaches funding. */
+static int x_plan(void *c, uint64_t a, const uint8_t sc[34], uint64_t fr, const gz_outpoint_t *ms, uint8_t *tx, size_t cap,
+                  size_t *tl, gz_fund_prevout_t *pv, size_t mp, size_t *np)
+{ (void)c; (void)a; (void)sc; (void)fr; (void)ms; (void)tx; (void)cap; (void)tl; (void)pv; (void)mp; (void)np; return 0; }
+static int x_sign_plan(void *c, const uint8_t t[32], uint8_t *o, size_t cap, size_t *ol)
+{ (void)c; (void)t; (void)o; (void)cap; (void)ol; return 0; }
+static int x_adopt(void *c, const uint8_t *t, size_t l, const uint8_t s[34], uint64_t a) { (void)c; (void)t; (void)l; (void)s; (void)a; return 1; }
+static void x_release(void *c, const uint8_t *t, size_t l) { (void)c; (void)t; (void)l; }
+static int x_sb(void *c, const uint8_t t[32], uint32_t i, uint64_t f, uint8_t *o, size_t cap, size_t *ol)
+{ (void)c; (void)t; (void)i; (void)f; (void)o; (void)cap; (void)ol; return 0; }
+static int x_point(void *c, const uint8_t p[33]) { (void)c; (void)p; return 0; }
+static int x_verify(void *c, const uint8_t m[32], const uint8_t p[33], const uint8_t g[64]) { (void)c; (void)m; (void)p; (void)g; return 0; }
+static int x_agg(void *c, const uint8_t f[33], const uint8_t (*r)[33], size_t n, const uint8_t *m, uint8_t i[32], uint8_t o[32])
+{ (void)c; (void)f; (void)r; (void)n; (void)m; (void)i; (void)o; return 0; }
+static int x_sweep(void *c, const gz_node_exit_key_t *k, uint32_t d, const gz_xe_sweep_in_t *in, size_t n, uint32_t lt,
+                   uint32_t r, uint8_t *tx, size_t cap, size_t *tl)
+{ (void)c; (void)k; (void)d; (void)in; (void)n; (void)lt; (void)r; (void)tx; (void)cap; (void)tl; return 0; }
+static int x_hold(void *c, const gz_node_exit_key_t *k, const gz_tree_build_in_t *in, const gz_tree_t *t, uint32_t pin)
+{ (void)c; (void)k; (void)in; (void)t; (void)pin; return 0; }
+static int x_take(void *c, const uint8_t sc[32], uint32_t *ix) { (void)c; (void)sc; (void)ix; return 0; }
+
+static void test_exit_slots_at_open(void)
+{
+    static gz_tree_crypto_t cr = {NULL, x_point, x_verify, x_agg};
+    static gz_node_exit_port_t port = {x_hold, x_take, x_sweep, NULL, NULL, NULL, NULL};
+    void *xm = malloc(gz_node_exit_size());
+    terms_t t[3];
+    size_t m;
+    for (int round = 0; round < 2; round++) {
+        w_reset();
+        w_node_engine(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+        WWALLET[0].plan = x_plan;
+        WWALLET[0].sign_plan = x_sign_plan;
+        WWALLET[0].adopt = x_adopt;
+        WWALLET[0].release = x_release;
+        WWALLET[0].spend_back = x_sb;
+        N[0].cfg.tree_crypto = &cr;
+        if (round == 1) {
+            N[0].cfg.exit_mem = xm;
+            N[0].cfg.exit_mem_size = gz_node_exit_size();
+            N[0].cfg.exit_slots = 2;
+            N[0].cfg.exit_port = &port;
+        }
+        h_new_node(&N[0]);
+        CHECK(w_start(0) == GZ_OK);
+        CHECK(N[0].n->fund_on == 1 && gz_xs_host_on(N[0].n) == round);
+        for (int i = 0; i < 3; i++) make_terms(&t[i], 3, 3, (uint32_t)(4100 + i));
+        if (round == 0) {
+            /* no exit engine: no hosted lobby at all, nothing saved for it */
+            m = h_mark(&N[0]);
+            CHECK(host_open(&t[0], 0) == 409 && h_said(&N[0], m, "exit_slots_full") && !slot(0, &t[0]));
+            CHECK(h_records_of(&N[0], GZ_REC_LOBBY_OPENED) == 0);
+        } else {
+            CHECK(host_open(&t[0], 0) == 200 && slot(0, &t[0]));
+            CHECK(host_open(&t[1], 0) == 200 && slot(0, &t[1]));
+            m = h_mark(&N[0]);
+            CHECK(host_open(&t[2], 0) == 409 && h_said(&N[0], m, "exit_slots_full") && !slot(0, &t[2]));
+            CHECK(h_records_of(&N[0], GZ_REC_LOBBY_OPENED) == 2);
+            /* one ends: its slot is free again */
+            CHECK(scope_cmd(0, GZ_CMD_LOBBY_CANCEL, &t[0], 0) == 200);
+            CHECK(host_open(&t[2], 0) == 200 && slot(0, &t[2]));
+        }
+        no_errors(0);
+        w_free(0);
+    }
+    memset(&WWALLET[0], 0, sizeof WWALLET[0]);   /* the next tests' host funds nothing, as before */
+    free(xm);
+}
+
 /* The real engine's begin at the host refuses with no chain tip (review of
  * #89, L1; kills sg-begin-no-tip). The host runs the signing engine itself
  * (outcome 0: no stand-in); the members need none, since the host stops
@@ -8464,6 +8536,7 @@ int main(int argc, char **argv)
     test_gate_refused_ready();
     test_gate_bound_to_terms();
     test_begin_needs_tip();
+    test_exit_slots_at_open();
     test_keys_own_role_only();
     test_report_round_by_outpoint();
     test_exposure_dead_by_spend();

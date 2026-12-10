@@ -9,6 +9,14 @@ Specification draft 4, 2026-12-03. **Draft 4 adds the record `payout_index` and 
 | Change | Where |
 |---|---|
 | `funding_status` field 44: the profile the zero-balance gate derived at the ack (`u8`: 1 INTERIM, 2 design 2), on a member's first status only; it was 42 before C428, never on a released build. No two fields of one record type share a number: `tools/check-field-numbers.py`, test `journal_fields_unique` | 9 |
+## Changes, 2026-12-08: the signer's tree inputs (Slice 1.5, P5 build step 5; TENTATIVE)
+
+**Tentative**: the coordinator's decision of 2026-12-08, pending the owner's answer. Not reviewed.
+
+| Change | Where |
+|---|---|
+| New Exit record `exit_hold` (`0x00070024`; first `0x0007001a`, renumbered because the design-2 spec #167 gives that code to `payouts_held`, and `0x00070020` and `0x00070022` are taken by `exit_live` and an unknown-type test on open branches), host only: the build inputs of the factory's tree, from which the signer rebuilds and holds it again at every start (`spec/exit.md` 6.8, "The signer's tree after a start"); saved when the check before funding passes, ahead of the funding's signature (second review of #181, M1) | 9.1 |
+
 ## Changes, 2026-12-08: the activity ledger (ledger edit)
 
 **Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** Not itself reviewed.
@@ -442,6 +450,7 @@ Numbered after cross-spec review 1, under the same rules: `u32`, the high 16 bit
 | `0x0007001c` | `force_plan` | Host, design 2 (S4, 2026-12-08). For each member m: m, its depth d, `host_spare_by(m)`, `host_force_by(m)`, `host_stop_credit(m)`, and the constants they were computed with (B, A, M_host, S_spare) (`spec/exit.md` 4.4, H6) | Any credit offered to m; in the batch that makes the factory live, and again on every change, each replacing the last | Slice 2 |
 | `0x0007001e` | `end_loss` | Host, design 2 (S4, 2026-12-08; `spec/exit.md` H20). For each member m still in the factory at `host_force_by(m)`: m, the capacity and the spare liquidity the host stands to lose to m at E | Nothing; written at `host_force_by(m)` | Slice 2 |
 | `0x00070020` | `exit_live` | The node's own (`core/node/exitslot.c`): a member's factory Live. Field 0 the scope (32 bytes); field 2 the funding outpoint that went Live (txid, u32 vout), when known; field 4 why no exit is offered (1 host's factory, 2 not tree half), when so. A plan whose funding is not field 2's is never offered (reviews of P4, H1) | Nothing; in the batch that makes the factory Live, again for a new funding outpoint, and with field 4 when the plan is refused at the M5 gate | Slice 1.5 |
+| `0x00070024` | `exit_hold` | Host only: the tree's build inputs (the signer slot, the terms' tree parameters, every participant's factory key, the funding outpoint, amount and script; `spec/exit.md` 6.8). TENTATIVE | The funding's signature and broadcast: saved when the check before funding passes, ahead of them (a factory checked by an older build: in the batch of `exit_plan` that makes it live). Kept for the factory's life: compaction never drops it while the factory's `exit_plan` is kept, or, before a plan, while its funding can still go live | Slice 1.5 (INTERIM) |
 
 **Watch (0x0008)**
 
