@@ -1584,6 +1584,8 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     cfg.test_unfinished_ms = (uint32_t)ex->opt->test_unfinished_ms;
     cfg.sign_tick_ms = (uint32_t)ex->opt->test_sign_tick_ms;
     cfg.test_engines = (uint32_t)ex->opt->test_engines;
+    cfg.test_close_member = (uint32_t)ex->opt->test_close_member;   /* S14e (close.md 12.2) */
+    cfg.test_close_amount = (uint64_t)ex->opt->test_close_amount;
     if (ex->opt->test_owed && cfg.exit_mem) {   /* --test-owed N: member N owed (S4's H15 run) */
         TEST_OWED = ex->opt->test_owed;
         cfg.exit_owed = port_test_owed;

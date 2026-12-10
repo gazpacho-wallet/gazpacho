@@ -84,6 +84,8 @@ typedef struct {
     long test_sweep;               /* host: print the timeout sweep at this height and stop (sweep.h); 0: none */
     int test_sweep_force;          /* build the spends below their heights too (the node must refuse them) */
     int test_owed;                 /* the sweep counts this member (1-based, tree order) as owed */
+    int test_close_member;         /* host: the cooperative close's records say this member (1-based) ... */
+    long long test_close_amount;   /* ... is owed this many sat, and the close pays it nothing (S14e) */
     const char *test_spend_coin;   /* host: TXID:VOUT:AMOUNT:SCRIPT, one wallet coin spent to the first address (sweep.h) */
     const char *test_sweep_to;     /* hex of the destination script (default: the first receive address) */
     int test_lock_after_command;   /* lock once after the N-th command answered 200, then unlock again */

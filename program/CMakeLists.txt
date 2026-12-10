@@ -380,6 +380,15 @@ if(Python3_Interpreter_FOUND)
               ${CMAKE_CURRENT_BINARY_DIR}/slice15_${case} ${case})
     set_tests_properties(program_slice15_${case} PROPERTIES TIMEOUT 1200 SKIP_RETURN_CODE 77)
   endforeach()
+  # Slice 1.5's S14 on regtest (spec/close.md 12.2): the cooperative close. All sign and close; a member
+  # refuses; a member silent mid-round; kills at the journal points; a 1-sat underpay refused by every
+  # member; a close racing the root kickoff already on chain. Who ends with which sats, from the chain.
+  foreach(case s14a s14b s14c s14d s14e s14f)
+    add_test(NAME program_slice15_${case}
+      COMMAND ${GZP_PY} ${GZP_T}/slice15_close.py $<TARGET_FILE:gazpacho-test>
+              ${CMAKE_CURRENT_BINARY_DIR}/slice15_${case} ${case})
+    set_tests_properties(program_slice15_${case} PROPERTIES TIMEOUT 1200 SKIP_RETURN_CODE 77)
+  endforeach()
   # The large factory (docs/notes/big-factory.md): the program ramped 16, its ceiling, 32, 64
   # and 127 members as separate processes (Live, two exits at the deepest leaves, the host's
   # sweeps, the ledger; or a clean refusal where its limits say so), then 64 and 127 members

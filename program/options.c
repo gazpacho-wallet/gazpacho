@@ -150,6 +150,7 @@ void gzp_usage(void)
         "  --test-sweep HEIGHT           host: print the factory's timeout sweep at HEIGHT, then stop\n"
         "  --test-sweep-force            with --test-sweep: build the spends below their heights too\n"
         "  --test-owed N                 member N (tree order) is owed: the sweep tool refuses and the host holds its outputs\n"
+        "  --test-close-amount M=X       host: a close whose records say member M is owed X sat, paying it nothing\n"
         "  --test-sweep-to HEX           with --test-sweep: the destination script (default: the first address)\n"
         "  --test-spend-coin T:V:A:S     host: one coin of this wallet spent to the first address, printed, then stop\n"
         "  --test-passphrase-file PATH   unlock with the passphrase in PATH (set up a wallet if none)\n"
@@ -369,6 +370,14 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         else if (!strcmp(a, "--test-append-batch")) o->test_append_batch = val;
         else if (!strcmp(a, "--test-sweep")) { ok = num(val, 1, 100000000, &v); o->test_sweep = v; }
         else if (!strcmp(a, "--test-owed")) { ok = num(val, 1, 256, &v); o->test_owed = (int)v; }
+        else if (!strcmp(a, "--test-close-amount")) {
+            char *end = NULL;
+            long m = strtol(val, &end, 10);
+            long long x = end && *end == '=' ? strtoll(end + 1, &end, 10) : -1;
+            ok = m >= 1 && m <= 256 && x >= 1 && x <= 2100000000000000LL && end && !*end;
+            o->test_close_member = (int)m;
+            o->test_close_amount = x;
+        }
         else if (!strcmp(a, "--test-sweep-to")) o->test_sweep_to = val;
         else if (!strcmp(a, "--test-spend-coin")) o->test_spend_coin = val;
         else if (!strcmp(a, "--test-kill-at")) { ok = num(val, 1, 100000000, &v); o->test_kill_at = (int)v; }
