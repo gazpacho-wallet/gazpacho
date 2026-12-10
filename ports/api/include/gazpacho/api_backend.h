@@ -217,6 +217,11 @@ enum gz_api_call_id {
     GZ_API_C_LEAVE_PREVIEW,        /* POST /factories/{id}/leave-alone/preview (16.3; P4) */
     GZ_API_C_LEAVE_ALONE,          /* POST /factories/{id}/leave-alone: kind A */
     GZ_API_C_LEAVE_PROGRESS,       /* GET /factories/{id}/leave-alone: exit_progress */
+    GZ_API_C_SCHEDULE,             /* GET /schedule: the dates and the acts the app will do by itself (16.2; UX-S5) */
+    GZ_API_C_SPEED_UP_PREVIEW,     /* POST /host/lobbies/{id}/speed-up/preview (15.7) */
+    GZ_API_C_SPEED_UP,             /* POST /host/lobbies/{id}/speed-up: kind B */
+    GZ_API_C_HOST_SETUP_GET,       /* GET /host/setup: speed_up_output (15.7) */
+    GZ_API_C_HOST_SETUP_PUT,       /* PUT /host/setup */
     GZ_API_C_COUNT
 };
 
