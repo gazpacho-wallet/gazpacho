@@ -69,7 +69,9 @@ static size_t budget(const gz_node_t *c, int eng)
 {
     if (eng == ENG_TEST0 || eng == ENG_TEST1) return TE_MAX_WATCHES;
     if (eng == ENG_FUNDING) return GZ_FUND_MAX_WATCHES;
-    if (eng == ENG_CHAN) return CHP_MAX_WATCHES;
+    /* The channel part: a member's penalties and funding outputs; a host's watches nothing (0: one asked for is
+     * refused, GZ_ERR_BUG), so a host's registry share is its exit engines' alone (node.h, GZ_NODE_ROLE_WATCHES). */
+    if (eng == ENG_CHAN) return c->cfg.host ? 0 : CHP_MAX_WATCHES;
     /* The exit engines: a host's, GZ_NODE_EXIT_HOST_WATCHES a slot (P5); a member's, GZ_NODE_EXIT_WATCHES (P4). */
     if (eng == ENG_EXIT) return gz_xs_host_on(c) ? (size_t)c->n_exit * GZ_NODE_EXIT_HOST_WATCHES : GZ_NODE_EXIT_WATCHES;
     if (eng >= ENG_SLOT0 && eng < ENG_N) return TS_MAX_WATCHES;
