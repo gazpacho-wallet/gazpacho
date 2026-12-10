@@ -84,6 +84,13 @@ typedef struct {
     long test_sweep;               /* host: print the timeout sweep at this height and stop (sweep.h); 0: none */
     int test_sweep_force;          /* build the spends below their heights too (the node must refuse them) */
     int test_owed;                 /* the sweep counts this member (1-based, tree order) as owed */
+    int test_close_member;         /* host: the cooperative close's records say this member (1-based) ... */
+    long long test_close_amount;   /* ... is owed this many sat, and the close pays it nothing (S14e) */
+    int test_close_force;          /* host: its close sent past its own refusals (recovering, too late; S14f(1)) */
+    int test_close_refuse;         /* member: refuses every close proposal before its nonce (S14b(2)) */
+    int test_close_answers;        /* host: 1 member M's answer left out of the proposal, 2 its signature spoiled, */
+    int test_close_answer_member;  /*   3 its own records check of the answers skipped (S14e(2), CCL-14) */
+    long long test_close_answer_balance;   /* member: its ready answers state this balance (S14e(2)) */
     const char *test_spend_coin;   /* host: TXID:VOUT:AMOUNT:SCRIPT, one wallet coin spent to the first address (sweep.h) */
     const char *test_sweep_to;     /* hex of the destination script (default: the first receive address) */
     int test_lock_after_command;   /* lock once after the N-th command answered 200, then unlock again */
@@ -114,6 +121,7 @@ typedef struct {
     int test_seed_check;           /* seed() locked, unlocked and with a storage fault: results only */
     int test_reveal_check;         /* after the unlock: reveal and words check, statuses only */              /* SIGKILL before the K-th storage write, sync or rename (store.h) */
     unsigned test_crash_after_record; /* exit once a batch holding a record of this type is durable */
+    int test_crash_record_nth;        /* ... the n-th such batch (default 1; S14d's journal points) */
     int test_sign_outcome;         /* the signing stand-in's outcome: 1 funding, 2 retry, 3 failed, 4 unfinished */
     int test_funds;                /* can_plan overridden: 0 the host's own wallet answers, 1 short, 2 cannot tell */
     int test_never_fund;           /* host: the funding and its spend-backs are never broadcast (faults.h) */

@@ -80,6 +80,9 @@ typedef struct gzp_api {
     void *command_ctx;
     /* host: the recover calls' reads (api_recover.h; P5 step 6), or NULL */
     struct gzp_recover *recover;
+    /* the cooperative close's calls (api_close.h): their previews, and the node they read; NULL: none */
+    struct gzp_close *close;
+    struct gz_node **node;
     const char *answer_rid;          /* while a held call's answer is written: its request id */
 } gzp_api_t;
 

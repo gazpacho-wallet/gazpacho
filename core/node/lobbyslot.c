@@ -90,11 +90,18 @@ static int ls_point_ok(void *ctx, const uint8_t pub[33])
 static int ls_sign(void *ctx, uint32_t which, const uint8_t msg[32], uint8_t sig[64])
 {
     const slot_t *s = ctx;
-    const gz_node_crypto_t *k = &s->node->cfg.crypto;
-    if (!k->sign) return 0;
-    if (which == GZ_LOBBY_KEY_HOST) return s->host ? k->sign(k->ctx, 1, 0, 0, msg, sig) : 0;
-    if (which == GZ_LOBBY_KEY_CONTRIBUTION) return s->host ? 0 : k->sign(k->ctx, 0, s->key_epoch, s->key_index, msg, sig);
+    if (which == GZ_LOBBY_KEY_HOST) return s->host ? gz_ls_key_sign(s->node, 1, 0, 0, msg, sig) : 0;
+    if (which == GZ_LOBBY_KEY_CONTRIBUTION) return s->host ? 0 : gz_ls_key_sign(s->node, 0, s->key_epoch, s->key_index, msg, sig);
     return 0;                                         /* RULE-NODE:LS_NO_FACTORY */
+}
+
+/* The node's one call of the crypto port's sign: a signature over a 32-byte message by the host key (host 1)
+ * or a member's contribution key (epoch, index), no secret in the node. The lobby's messages (ls_sign) and
+ * the cooperative close's (closeslot.c) are signed here. */
+int gz_ls_key_sign(const gz_node_t *c, int host, uint32_t epoch, uint32_t index, const uint8_t msg[32], uint8_t sig[64])
+{
+    const gz_node_crypto_t *k = &c->cfg.crypto;
+    return k->sign ? k->sign(k->ctx, host, epoch, index, msg, sig) : 0;
 }
 
 /* K1 stage 3: the member's factory public key, asked by its lobby when the seat's first ready is built
