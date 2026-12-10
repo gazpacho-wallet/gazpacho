@@ -163,6 +163,8 @@ Value: one or more entries, each
 | `interior` | `u8` × `n_interior` | 4 to 15 each: the width of each interior level, from the root down |
 | `leaf_kind` | `u8` | **3 only** in 1.0.0: a one-member pseudo-Spilman leaf |
 
+[MILESTONE-ONLY] MT-22, One member per leaf (K = 1). Here: `leaf_kind` 3 only: one-member pseudo-Spilman leaves. Real 1.0: shared leaves (K > 1) with sales; K = 1 leaves keep only a minimum spare. Designed: `docs/full-scope/02-liquidity-sales.md` 4; `docs/full-scope/04-rotation-laddering.md` 10.
+
 For n members the first entry with `max_members` ≥ n applies. The last entry's `max_members` must be at least `target`.
 
 **What the imported builder does with it.** The engine calls `factory_set_level_arity` with the list `interior ‖ leaf_kind` (length `n_interior` + 1) [C: `src/factory.c:1164-1176`]. The import reads that list in a way draft 1 did not say:
@@ -490,5 +492,8 @@ current_sig    = 7a692794d41ad38a845e6533b2499b197a3d63d86f196d274a14d4aa33478bf
 6. **Unequal channels.** The import splits a node's coins equally between its children, so members under smaller subtrees get larger channels (section 4.2). We asked SuperScalar to split by subtree size (request 7, `docs/handoff/README.md`). **Pending change:** their reply (2026-11-12) confirms the bug but chooses a **per-member capacity carried in the proposal** instead of equal channels, and Gazpacho agreed. Section 4.2 and `messages.md` 7.2 must then carry a capacity per member, each member checking its own. **Their change has landed** (`factory_set_member_capacities`, SuperScalar #495, in the import since `50f7fa13`); taking it is a follow-up to the re-import (owner, 2026-11-16), not yet written.
 7. Closed: a listing carries exactly the outer record, the same bytes on every carrier (Lightning query, store node, Nostr); see `discovery.md`.
 8. **Slice 1 lifetime**: 144 blocks plus 36 of wind-down in T1, so the host recovers its signet coins within about a day and a half (`safety-rule.md` section 12) — **proposed, owner to confirm**.
+9. **Spare liquidity in one-member leaves** (independent verification 2026-12-09, `docs/reviews/verifyscope-2026-12-09.md` M7, Low; item 12). With one member per leaf and no sales, a leaf's spare liquidity (today as large as the channel, section 4.2) can never be sold in 1.0. It is host capital locked for the factory's life whose only effect is to enlarge the member's payout at E (`exit.md` 3.1). Recommendation: default terms set it to the minimum the payout rule needs; settle with the builder's split (open point 6). Owner.
+
+[MILESTONE-ONLY] MT-23, One member per leaf (K = 1). Here: spare liquidity in one-member leaves. Real 1.0: shared leaves (K > 1) with sales; K = 1 leaves keep only a minimum spare. Designed: `docs/full-scope/02-liquidity-sales.md` 4; `docs/full-scope/04-rotation-laddering.md` 10.
 
 Closed in draft 2: draft 1's open point 6 (shape validity is now a static check, section 4.3) and open point 8 (lobby-constant tree parameters stay in the proposal, as `signing-round.md` draft 4 section 4.1 decides).
