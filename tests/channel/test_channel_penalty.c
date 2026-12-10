@@ -28,6 +28,7 @@ static secp256k1_context *ctx;
 static sim_t S;
 static gz_ch_penalty_scratch_t pen_sc;   /* gz_ch_penalties' work space */
 
+#if GZ_CH_RULE_OFF == 0 /* used only by two_payments_revoked below */
 static void hash_of(uint8_t pre[32], uint8_t h[32], int k)
 {
     memset(pre, 0, 32);
@@ -35,6 +36,7 @@ static void hash_of(uint8_t pre[32], uint8_t h[32], int k)
     pre[1] = 0x9e;
     gz_ch_sha256(pre, 32, h);
 }
+#endif
 
 /* Parse a signed penalty back for the checks: its one output's value and
  * script, its input, and (rebuilt from the revoked state) its validity. */
