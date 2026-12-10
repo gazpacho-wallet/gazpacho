@@ -72,6 +72,8 @@ A, B = 0x7e57, 0x7e58
 TE_CONNECT, TE_TIMER, TE_HANDOFF, TE_FAIL, TE_WATCH, TE_SEND = 0x7e01, 0x7e02, 0x7e03, 0x7e04, 0x7e05, 0x7e06
 SLOT_OPEN, SLOT_CLOSE, SLOT_SEAT = 0x7e80, 0x7e81, 0x7e82
 CH_KEYS, CH_OPEN, CH_FEE, CH_STATUS = 0x7e90, 0x7e91, 0x7e92, 0x7e93
+SET_CONDITIONS = 0x0d03
+FEE_CAP = 1000            # sat/kvB: the member's max_tree_feerate (terms.md 9), its update_fee ceiling (row 264)
 CH_PENALTY_RATE = 10000   # sat/kvB, the channel part's penalty_rate (core/node/chanpart.c)
 TE_WATCH_LIMIT = 16
 
@@ -248,9 +250,27 @@ def channel_cases(exe, work, logs, procs):
     def bp(k):
         return bytes.fromhex(k["rev"] + k["pay"] + k["del"] + k["htlc"] + k["anchor"])
 
+    def member_open():
+        mc.send(cmd(CH_OPEN, (12, bytes.fromhex(hkey)), (14, scope), (16, index), (18, c),
+                    (20, bytes.fromhex(hk["factory"])), (22, bp(hk))))
+
+    # Decision row 264: the member's update_fee ceiling is its own fee cap. With no
+    # conditions saved it has none, and the channel is refused: nothing opened, nothing watched.
+    mmark = mc.mark()
+    member_open()
+    check(mc.wait_for(r"command-result .*status=409 error=no_fee_cap", start=mmark, timeout=10) is not None,
+          "13: a member without a fee cap in its conditions is refused the channel (409 no_fee_cap)")
+    time.sleep(0.5)
+    check(mc.find(r"chan-opened|watch-outpoint", start=mmark)[0] is None,
+          "13: the refused channel is neither opened nor watched")
+    mmark = mc.mark()
+    mc.send(cmd(SET_CONDITIONS, (12, struct.pack(">BHQIIIHBB", 0, 0, 0, FEE_CAP, 0, 0, 0, 0, 0)),
+                (14, struct.pack(">I", 0))))
+    check(mc.wait_for(r"command-result .*status=200", start=mmark, timeout=10) is not None,
+          "13: the member saves conditions with a fee cap of %d sat/kvB" % FEE_CAP)
+
     mmark, hmark = mc.mark(), hc.mark()
-    mc.send(cmd(CH_OPEN, (12, bytes.fromhex(hkey)), (14, scope), (16, index), (18, c),
-                (20, bytes.fromhex(hk["factory"])), (22, bp(hk))))
+    member_open()
     mo = mc.wait_for(r"node-log chan-opened channel=(\w+) role=member funding=(\w+):0 amount=(\d+)", start=mmark)
     hc.send(cmd(CH_OPEN, (12, bytes.fromhex(mkey)), (14, scope), (16, index), (18, c),
                 (20, bytes.fromhex(mk["factory"])), (22, bp(mk)), (24, bytes.fromhex(mk["K"])),
