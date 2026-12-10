@@ -1113,19 +1113,24 @@ def taproot_script(addr):
     return "5120" + bytes(prog).hex()
 
 
-def host_recover(ctx):
+def host_recover(ctx, interrupt=False):
     """P5 (#181): what the host's root-output spends leave in the tree (the leaves' channel outputs from
     H_leaf, their spare liquidity 144 blocks after the leaf, the untouched subtrees below a member's
     path from E - 15 and E - 25) is swept by the host's own program, its exit engine on, to receive
     addresses of its own wallet. The host runs until every such output is spent and the spends buried;
     each spend must take only outputs left in the tree and pay one address the host named as its sweep
-    destination, at 0.1 sat/vB. Nothing is left in the tree after it."""
+    destination, at 0.1 sat/vB. Nothing is left in the tree after it. The step is recorded done only
+    then; otherwise it raises, and a resumed run starts the host again (an output that appeared since,
+    a tree transaction confirmed late, joins what it must sweep)."""
     rec, chain = ctx.rec, ctx.chain
     if rec.done("recover"):
         return
-    if not rec.done("recover-left"):
-        rec.finish("recover-left", recover_left=tree_left(ctx))
-    left = rec["recover_left"]
+    left = list(rec.get("recover_left", []))
+    known = {(o["txid"], o["vout"]) for o in left}
+    new = [o for o in tree_left(ctx) if (o["txid"], o["vout"]) not in known]
+    if new or not rec.done("recover-left"):
+        left += new
+        rec.finish("recover-left", recover_left=left)
     w = world(ctx)
     held = {"%s:%d" % (o["txid"], o["vout"]): o["value"] for o in left}
 
@@ -1149,6 +1154,8 @@ def host_recover(ctx):
                 # would starve it.
                 end, ok = time.time() + 1200, buried()
                 while not ok and time.time() < end:
+                    if interrupt and slice1.has(h, r"exit-sweep-signed "):
+                        break       # the test's interruption: the host stopped after its first sweep
                     h.wait_for(r"chain-tip-synced height=%d\b" % chain.tip(), timeout=60)
                     time.sleep(1)
                     ok = buried()
@@ -1175,7 +1182,7 @@ def host_recover(ctx):
         tx = parse_tx(bytes.fromhex(chain.raw(txid)))
         ins = ["%s:%d" % (i["prev_txid"], i["prev_vout"]) for i in tx["inputs"]]
         outs = tx["outputs"]
-        s = {"txid": txid, "inputs": ins, "out": sum(o["value"] for o in outs), "vsize": tx["vsize"],
+        s = {"txid": txid, "inputs": ins, "out": sum(o["value"] for o in outs), "vsize": tx["vsize"], "n_out": len(outs),
              "script": outs[0]["script"] if outs else "", "index": dests.get(outs[0]["script"]) if outs else None}
         s["fee"] = sum(held.get(i, 0) for i in ins) - s["out"]
         rec.check(all(i in held for i in ins) and len(outs) == 1 and s["index"] is not None,
@@ -1189,8 +1196,38 @@ def host_recover(ctx):
     rec.check(sum(s["out"] + s["fee"] for s in rows) == sum(held.values()),
               "the host's recovery: %d sat left in the tree = %d sat back + %d sat fees" % (
                   sum(held.values()), sum(s["out"] for s in rows), sum(s["fee"] for s in rows)))
+    whole = (buried() and set(held) <= swept and sum(s["out"] + s["fee"] for s in rows) == sum(held.values())
+             and all(all(i in held for i in s["inputs"]) and s["index"] is not None and s["n_out"] == 1
+                     and s["vsize"] * 0.1 <= s["fee"] < s["vsize"] * 0.1 + 1 for s in rows)
+             and not tree_left(ctx))
+    if not whole:
+        # Not recorded as done: running the driver again on this --out starts the host again.
+        raise RuntimeError("the host's recovery is not complete: resume the run")
     rec.finish("recover", recovered=rows, recovered_sat=sum(s["out"] for s in rows),
                recovered_fee=sum(s["fee"] for s in rows))
+
+
+def recover(ctx):
+    """host_recover, then the ledger. With --test-interrupt-recover (regtest only), the recovery is first
+    interrupted (the host stopped after its first sweep is signed, as by the server's restart) and then
+    resumed as a new run of the driver would: from the state saved on disk, its failures not carried."""
+    rec = ctx.rec
+    if ctx.args.test_interrupt_recover and not rec.done("recover-interrupted"):
+        before = list(rec.failures)
+        try:
+            host_recover(ctx, interrupt=True)
+            run_ledger(ctx)
+            stopped = "none"
+        except RuntimeError as e:
+            stopped = str(e)
+        left = tree_left(ctx)
+        rec.finish("recover-interrupted", interrupted_left=len(left), interrupted_how=stopped)
+        rec.log("driver", "the recovery interrupted (%s), %d outputs still in the tree: resumed from state.json"
+                % (stopped, len(left)), ctx.chain.tip())
+        rec.state = Record(ctx.out).state
+        rec.failures = before
+    host_recover(ctx)
+    run_ledger(ctx)
 
 
 def run_ledger(ctx):
@@ -1230,8 +1267,7 @@ def run_ledger(ctx):
     rec.check(rc == 0, "ledger: funding output %d sat = tree fees + anchors + the host's spends' fees + %d sat back, "
               "from both servers' confirmed transactions alone (%s)" % (
                   rec["amount"], back, out.strip().splitlines()[-1][:160] if out.strip() else ""))
-    rec.check("tree" not in groups and groups.get("host") == back,
-              "ledger groups: host %s = %d, nothing in the tree" % (groups.get("host"), back))
+    rec.check(groups.get("host") == back, "ledger group host: %s = %d" % (groups.get("host"), back))
     rec.finish("ledger", ledger_groups=groups, tree_left=left, tree_left_sat=0)
 
 
@@ -1320,8 +1356,7 @@ def run_life(ctx):
             kill_all(ww.procs)
         rec.finish("exits")
     host_root_sweep(ctx, w, owed_check=tree_index(rec)[roles["S4 owed check"]])
-    host_recover(ctx)
-    run_ledger(ctx)
+    recover(ctx)
     member_ledger(ctx)
     members_at_end(ctx, sorted(rec["plans"], key=num), "the full life's end")
 
@@ -1434,8 +1469,7 @@ def run_wide(ctx):
         host_root_sweep(ctx, w)
     off = one["OFF"]
     members_at_end(ctx, [off], "OFF %s, offline since Live, started after the sweep is buried" % off, key="offline")
-    host_recover(ctx)
-    run_ledger(ctx)
+    recover(ctx)
     member_ledger(ctx)
     members_at_end(ctx, sorted(rec["plans"], key=num), "every member at the end")
 
@@ -1745,6 +1779,8 @@ def main():
                     help="signet: {change} in --fund-cmd (the paying wallet's next unused change index, FUNDS.md)")
     ap.add_argument("--standing-approval", action="store_true",
                     help="signet: the coordinator starts the run under the owner's standing approval")
+    ap.add_argument("--test-interrupt-recover", action="store_true",
+                    help="regtest, life and wide: interrupt the host's recovery after its first sweep, then resume it")
     ap.add_argument("--poll-s", type=int, default=60, help="signet: seconds between reads of the servers")
     ap.add_argument("--fee-rate", type=float, default=0.1, help="sat/vB; only 0.1 is accepted (the owner's rule)")
     args = ap.parse_args()
@@ -1758,6 +1794,8 @@ def main():
     m = MILESTONES[args.milestone]
     args.program, args.chain_tool, args.out = (os.path.abspath(args.program), os.path.abspath(args.chain_tool),
                                                os.path.abspath(args.out))
+    if args.test_interrupt_recover and (args.chain != "regtest" or args.milestone not in ("life", "wide")):
+        ap.error("--test-interrupt-recover is for life and wide on regtest")
     if args.chain == "signet":
         if not args.standing_approval:
             ap.error("signet moves coins: the coordinator starts it, with --standing-approval")

@@ -30,7 +30,9 @@ resuming a regtest run are each refused, and nothing is written. Then each run, 
   f2 (life)  host + 4: S2 and S3 through the members' own leave-alone (P4),
              S3 sending only its own steps; the owed refusal; the host's
              sweep of the untouched root output; every member's root output
-             accounted to the satoshi.
+             accounted to the satoshi. Its recovery is interrupted after the
+             host's first sweep (--test-interrupt-recover) and resumed from
+             state.json, as after the server's restart: it must end whole.
   f1 (wide)  host + 9 at depth 3: S2 at depth 3 and S3 by P4, CRASH killed and
              restarted during S2's exit, RESTORE started from its backup, S4,
              CRASH, RESTORE and STAY online at the sweep, OFF offline until
@@ -71,6 +73,8 @@ def refusals(exe, gzc, work):
         ("signet without the standing approval", ["--chain", "signet", "--milestone", "s1"], "standing-approval"),
         ("close (F10) on signet: not built", ["--chain", "signet", "--standing-approval", "--milestone", "close"],
          "the cooperative close (S14, spec/close.md #210) is not built yet"),
+        ("the recovery's interruption on signet", ["--chain", "signet", "--standing-approval", "--milestone", "life",
+                                                   "--test-interrupt-recover"], "for life and wide on regtest"),
         ("a fee rate of 1 sat/vB", ["--chain", "regtest", "--milestone", "s1", "--fee-rate", "1"], "0.1 sat/vB"),
         ("gz-chain-test on signet", ["--chain", "signet", "--standing-approval", "--milestone", "s1"], "not gz-chain-test"),
     ]
@@ -101,7 +105,7 @@ def result(work, name):
 
 
 RUNS = [("s12", "s12"), ("f3", "s1", "--kickoff", "package"), ("f4", "s1", "--kickoff", "alone"), ("f5", "s5"),
-        ("f6", "s5"), ("f7", "s6"), ("f8", "s9"), ("f9", "s10"), ("f2", "life"), ("f1", "wide"), ("f10", "close")]
+        ("f6", "s5"), ("f7", "s6"), ("f8", "s9"), ("f9", "s10"), ("f2", "life", "--test-interrupt-recover"), ("f1", "wide"), ("f10", "close")]
 
 
 NOT_BUILT = "the cooperative close (S14, spec/close.md #210) is not built yet"
@@ -219,6 +223,9 @@ def main():
         mem = x.get("members", {})
         check(len(mem) == 4 and all(m["ended"] in ("tree", "host_sweep") for m in mem.values()),
               "f2: every member's root output accounted: %s" % {k: m["ended"] for k, m in mem.items()})
+        check(x.get("interrupted_left", 0) > 0 and x.get("interrupted_how") != "none",
+              "f2: the recovery interrupted after the host's first sweep, %s outputs still in the tree (%s)"
+              % (x.get("interrupted_left"), x.get("interrupted_how")))
         check(recovered(x, mem, 40000), "f2: the host's program sweeps S2's and S3's leaves, 4 x 10,000 sat, to its own "
               "addresses: %s sat back + %s sat fees; nothing left in the tree" % (x.get("recovered_sat"), x.get("recovered_fee")))
     if "f1" in v:
