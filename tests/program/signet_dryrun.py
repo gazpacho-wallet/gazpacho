@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """program_signet_dryrun (docs/runbooks/slice-1.5-signet.md): the whole Slice 1.5
-signet milestone set, the wide set of section 10 (F1 to F9 and the S12 probe),
+signet milestone set, the wide set of section 10 (F1 to F10 and the S12 probe),
 through tools/signet-milestones.py on regtest pairs of our own (alpha at 0.1
 sat/vB, beta at 1 sat/vB, two operators), with the terms, amounts and timelocks
 the signet run uses; the runs started together, GZ_DRYRUN_PARALLEL at a time
@@ -9,8 +9,8 @@ the signet run uses; the runs started together, GZ_DRYRUN_PARALLEL at a time
     python3 -I signet_dryrun.py PATH_TO_GAZPACHO_TEST WORK_DIR GZ_CHAIN_TEST [BITCOIN_BIN_DIR]
 
 Exits 77 (skipped) without bitcoind. Before any chain starts, the driver's
-fail-closed rules: signet without --standing-approval, a milestone not built
-(F10 close), a fee rate other than 0.1 sat/vB, gz-chain-test on signet, and
+fail-closed rules: signet without --standing-approval, a fee rate other than
+0.1 sat/vB, gz-chain-test on signet, and
 resuming a regtest run are each refused, and nothing is written. Then each run, from its results.json:
   s12        the probe finds the package endpoint on both servers; the zero-fee
              parent is refused alone and taken as a package, both mined.
@@ -42,8 +42,13 @@ resuming a regtest run are each refused, and nothing is written. Then each run, 
              to its own receive addresses at 0.1 sat/vB: every leftover output
              of each member's path swept, left = back + fees to the satoshi,
              nothing left in the tree, the ledger's host group = every sweep.
-  f10        the cooperative close (S14) is a placeholder: refused on signet,
-             skipped on regtest with its reason recorded, nothing started.
+  f10        S14, the cooperative close (spec/close.md) at host + 4, Live: every
+             member approves, the host closes; from the chain, one transaction
+             spends the funding (nSequence 1, version 3) and pays the host its
+             output and the 240-sat anchor at 0.1 sat/vB, each member its
+             balance (0: owed nothing, no member output); every party sends
+             it and records it buried; the root kickoff is refused; the ledger
+             names every output (host, anchor, change), and fails at +1.
 With GZ_DRYRUN_ONLY set, the runs left out are named and the test exits 77
 (skipped): only the whole set passes.
 """
@@ -71,8 +76,6 @@ def refusals(exe, gzc, work):
     out = os.path.join(work, "refused")
     cases = [
         ("signet without the standing approval", ["--chain", "signet", "--milestone", "s1"], "standing-approval"),
-        ("close (F10) on signet: not built", ["--chain", "signet", "--standing-approval", "--milestone", "close"],
-         "the cooperative close (S14, spec/close.md #210) is not built yet"),
         ("the recovery's interruption on signet", ["--chain", "signet", "--standing-approval", "--milestone", "life",
                                                    "--test-interrupt-recover"], "for life and wide on regtest"),
         ("a fee rate of 1 sat/vB", ["--chain", "regtest", "--milestone", "s1", "--fee-rate", "1"], "0.1 sat/vB"),
@@ -88,12 +91,10 @@ def refusals(exe, gzc, work):
     check(rc == 2 and "does not resume" in o, "refused: resuming a regtest run")
     rc, o = drive("--list", "--chain", "signet")
     ready = sorted(ln.split()[0] for ln in o.splitlines() if ln.rstrip().endswith("ready"))
-    check(rc == 0 and ready == ["life", "s1", "s10", "s12", "s5", "s6", "s9", "wide"] and o.count("NOT on signet") == 1
-          and "NOT on signet: the cooperative close (S14, spec/close.md #210) is not built yet" in o,
-          "--list: s12, s1, s5, life, wide, s6, s9 and s10 ready on signet; close (not built) not (%s)" % ready)
+    check(rc == 0 and ready == ["close", "life", "s1", "s10", "s12", "s5", "s6", "s9", "wide"] and "NOT on" not in o,
+          "--list: all nine runs ready on signet, close (F10) too (%s)" % ready)
     rc, o = drive("--list", "--chain", "regtest")
-    check(rc == 0 and "NOT on regtest: the cooperative close" in o and o.count("ready") == 8,
-          "--list on regtest: every run ready but close (not built)")
+    check(rc == 0 and "NOT on" not in o and o.count("ready") == 9, "--list on regtest: all nine runs ready")
 
 
 def result(work, name):
@@ -106,9 +107,6 @@ def result(work, name):
 
 RUNS = [("s12", "s12"), ("f3", "s1", "--kickoff", "package"), ("f4", "s1", "--kickoff", "alone"), ("f5", "s5"),
         ("f6", "s5"), ("f7", "s6"), ("f8", "s9"), ("f9", "s10"), ("f2", "life", "--test-interrupt-recover"), ("f1", "wide"), ("f10", "close")]
-
-
-NOT_BUILT = "the cooperative close (S14, spec/close.md #210) is not built yet"
 
 
 def run(exe, gzc, bindir, work, name, milestone, *extra):
@@ -168,12 +166,6 @@ def main():
     with ThreadPoolExecutor(max_workers=int(os.environ.get("GZ_DRYRUN_PARALLEL", "3"))) as pool:
         futs = {r[0]: pool.submit(run, exe, gzc, bindir, work, *r) for r in runs}
         res = {k: f.result() for k, f in futs.items()}
-    if "f10" in res:
-        rc, o = res.pop("f10")
-        r = result(work, "f10")
-        check(rc == 77 and r.get("result") == "skipped" and r.get("why") == NOT_BUILT and not os.path.exists(
-              os.path.join(work, "f10", "PRIVATE")) and not os.path.exists(os.path.join(work, "f10", "chain")),
-              "f10: the cooperative close is skipped with its reason recorded, nothing started (%s, %s)" % (rc, r.get("why")))
     v = {k: outcome(work, k, *res[k]) for k in res}
 
     if "s12" in v:
@@ -248,6 +240,21 @@ def main():
         check(remainders(mem) > 40000 and recovered(x, mem, remainders(mem)),
               "f1: the host's program sweeps what the members' paths left, %s sat: %s sat back + %s sat fees; "
               "nothing left in the tree" % (remainders(mem), x.get("recovered_sat"), x.get("recovered_fee")))
+    if "f10" in v:
+        x = v["f10"]
+        am, host, fee, vs = x.get("amount", 0), x.get("close_host_sat", -1), x.get("close_fee", -1), x.get("close_vsize", 0)
+        amounts = x.get("close_amounts", {})
+        check(len(x.get("close_txid", "")) == 64 and host + 240 + fee == am and vs * 0.1 <= fee < vs * 0.1 + 1
+              and x.get("close_host_script", "").startswith("5120") and (am, host, fee) == (82811, 82558, 13),
+              "f10: the close pays the factory output %s = host %s + anchor 240 + fee %s (%s vB, 0.1 sat/vB); "
+              "82,811 = 82,558 + 240 + 13" % (am, host, fee, vs))
+        check(amounts.get("host") == host and sorted(k for k in amounts if k != "host") == ["m1", "m2", "m3", "m4"]
+              and all(amounts[k] == 0 for k in amounts if k != "host"),
+              "f10: every party records the close buried: the host its output, each member its balance 0 (%s)" % amounts)
+        check(x.get("ledger_groups") == {"host": host, "anchor": 240, "change": x.get("change_sat")}
+              and x.get("coin_sat") == 100000 and x.get("change_sat") == 17173 and 100000 - 17173 - am == 16,
+              "f10: the ledger names every output: host %s, anchor 240, change %s; coin 100000 (%s)"
+              % (host, x.get("change_sat"), x.get("ledger_groups")))
     skipped = [r[0] for r in RUNS if r not in runs]
     if skipped:
         print("SKIP: GZ_DRYRUN_ONLY left out %s: only the whole set passes" % ", ".join(skipped))
