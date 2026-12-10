@@ -248,6 +248,7 @@ static inline void sp_ccfg(chw_t *w, chw_party_t *party, gz_che_config_t *c, gz_
     c->tree_rate = 100;
     c->host_stop_credit = SP_HSC;
     c->min_expiry_delta = gz_pay_final_delta(SP_N, SP_A_, SP_B_, SP_M);
+    c->fee_ceiling = 1000000;    /* CN-15: the member's update_fee ceiling, 1,000 sat/vB, as sim_channel.h; the engine refuses none (rev2nd197 L-3) */
     c->chan_index = CHW_C;
     memcpy(c->payout_script, w->payout, 34);
     c->payout_len = 34;
