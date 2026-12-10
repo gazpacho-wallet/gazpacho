@@ -66,6 +66,8 @@ Line numbers of the Delving posts are those of the raw text as fetched on 2026-1
 
 The 1.0.0 shape (owner decision 9; `safety-rule.md` C8): advanceless (every interior level a fixed kickoff), one member per pseudo-Spilman leaf (K = 1), no timed layers, no sales, version 3 (TRUC) everywhere, P2A anchors. A member at depth d holds a path of n = d + 3 transactions: d fixed kickoffs, its leaf kickoff, its leaf transaction, and a commitment of its channel (`exit.md` 4.2).
 
+[MILESTONE-ONLY] MT-48, Payouts placed only on the creation round's outputs; balance never above capacity. Here: 1.2's 1.0.0 shape and its payout placement: payouts only on the creation round's outputs. Real 1.0: payouts signed in every round that creates shared outputs (each sale step; each timed-layer state), a payout at E on the K > 1 leaf kickoff's output (C-16), and coverage counted for balances above capacity. Designed: `docs/full-scope/02-liquidity-sales.md` 6.3; `docs/full-scope/03-timed-levels.md` 4.
+
 Every MuSig2 key below is the BIP 327 aggregate of the host's key first, then the members' factory keys in tree order, tweaked as BIP 86 (no script tree) unless a script tree is named [C: `core/tree/model.c:112-142`; import `src/factory.c:266`].
 
 | Transaction | Version | nLockTime | Input nSequence | Input | Outputs, in order | Signers | Valid from |
@@ -445,6 +447,8 @@ MATCH: we do what the designer says. DEVIATION: we do otherwise (deliberately, w
 | 35 | — | spec/ kept as the frozen proto specs against this job's request to edit spec/ | **CONFLICT, internal** (D2B-19) | — |
 
 **Counts** (after fix round 1: point 4 MATCH, point 9 GAP). Points against the designer and upstream (1 to 31): **MATCH 17** (1, 3, 4, 5, 6, 8, 10, 11, 12, 15, 17, 22, 23, 24, 25, 28, 30), **DEVIATION 6** (2, 14, 18, 19, 20, 21), **GAP 7** (7, 9, 13, 16, 26, 27, 29), **CONFLICT 1** (31). Point 10 is counted once, as MATCH with the designer; its departure from #508 is decision D2B-7. Point 25's absent-member part is decision D2B-12. Internal conflicts among our own documents and decisions: **4** (32 to 35).
+
+[MILESTONE-ONLY] MT-49, One member per leaf (K = 1). Here: 5.1's rows 7, 14, 18 and 21 (no extensions, no handover, advanceless and K = 1, no burn), deliberate for the first milestone only. Real 1.0: shared leaves (K > 1) with sales; K = 1 leaves keep only a minimum spare. Designed: `docs/full-scope/02-liquidity-sales.md` 4; `docs/full-scope/04-rotation-laddering.md` 10.
 
 ### 5.2 Decisions, tagged
 

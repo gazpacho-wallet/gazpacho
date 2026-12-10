@@ -118,11 +118,15 @@ Newest first within each area. The date is when the owner decided.
 - Lightning's own wire language; factory messages inside one custom message type.
 - Members adding their own coins, several hosts per factory, swap-in and swap-out: after the first release.
 
+[MILESTONE-ONLY] MT-44, Advanceless tree. Here: "1.0.0 trees are advanceless" in the construction list. Real 1.0: shared leaves (K > 1) whose sales chain new pseudo-Spilman states, and at most one timed layer if signet shows stock running out. Designed: `docs/full-scope/02-liquidity-sales.md` 4; `docs/full-scope/03-timed-levels.md` 4.
+
 ### Safety
 - One member-side rule before every signature. Save before send. Signing secrets never stored. A restored backup never publishes its own state.
 - Exit fees are built in from the host's side, and tree transactions carry pay-to-anchor outputs so anyone can raise a fee. No on-chain reserve is required or recommended in 1.0.0; only a member who chooses to leave alone pays fees (owner decision 6, 11 Nov). In 1.1.0 a member holding more than its coverage keeps a small on-chain coin (decision 5).
 - About two weeks to respond to an old state in 1.0.0: the channel's revocation window, set by the terms; the design's figure, not measured (`spec/safety-rule.md` section 7). It holds below a timed layer only if the channel engine keeps every old anchor current; in 1.1.0 a member above its coverage may have under a day. The watch engine can also run as a separate process.
 - New joining or safety rules are normally changes to the safe-to-sign code itself, which is kept as one small, tested module.
+
+[MILESTONE-ONLY] MT-45, No on-chain reserve; old-state window equal to the revocation window. Here: no on-chain reserve and the two-week window of the two bullets above. Real 1.0: a member above its coverage keeps a small on-chain coin (decision 5); under a timed layer such a member may have about a day (03). Designed: `docs/full-scope/02-liquidity-sales.md` 6.3; `docs/full-scope/03-timed-levels.md` 7.
 
 ### Forming a factory
 - A lobby like a game server, with member conditions that are locked in. Gathering is long; signing is short at a scheduled start; the host sets both timers.
