@@ -217,6 +217,11 @@ enum gz_api_call_id {
     GZ_API_C_LEAVE_PREVIEW,        /* POST /factories/{id}/leave-alone/preview (16.3; P4) */
     GZ_API_C_LEAVE_ALONE,          /* POST /factories/{id}/leave-alone: kind A */
     GZ_API_C_LEAVE_PROGRESS,       /* GET /factories/{id}/leave-alone: exit_progress */
+    GZ_API_C_CLOSE_GET,            /* GET /factories/{id}/close (16.5): the factory's close, or null */
+    GZ_API_C_CLOSE_APPROVE,        /* POST /factories/{id}/close/approve: kind A */
+    GZ_API_C_CLOSE_DECLINE,        /* POST /factories/{id}/close/decline */
+    GZ_API_C_CLOSE_PREVIEW,        /* POST /factories/{id}/close/preview (host) */
+    GZ_API_C_CLOSE,                /* POST /factories/{id}/close (host): kind B, the preview's echo */
     GZ_API_C_COUNT
 };
 

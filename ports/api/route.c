@@ -80,6 +80,12 @@ static const field S_RECOVER[] = {{"request_id", T_STR, 1}, {"preview_id", T_STR
 /* Leaving alone (16.3): the person confirms the words and the amount it showed. */
 static const field S_LEAVE[] = {{"request_id", T_STR, 1}, {"preview_id", T_STR, 1}, {"confirm", T_STR, 1},
                                 {"confirm_amount_sat_estimate", T_INT, 1}, {"passphrase", T_STR, 1}, {NULL, 0, 0}};
+/* The cooperative close (16.5). */
+static const field S_CLOSE_APPROVE[] = {{"request_id", T_STR, 1}, {"confirm", T_STR, 1}, {"passphrase", T_STR, 1},
+                                        {NULL, 0, 0}};
+static const field S_CLOSE_PREVIEW[] = {{"feerate_sat_kvb", T_INT, 0}, {NULL, 0, 0}};
+static const field S_CLOSE[] = {{"request_id", T_STR, 1}, {"preview_id", T_STR, 1}, {"confirm", T_STR, 1},
+                                {NULL, 0, 0}};
 static const field S_DRAFT[] = {
     {"name", T_STR, 0}, {"description", T_STR, 0}, {"profile", T_STR, 0}, {"target", T_INT, 0},
     {"minimum", T_INT, 0}, {"deadline_at", T_INT, 0}, {"on_shortfall", T_STR, 0}, {"ready_window_ms", T_INT, 0},
@@ -202,6 +208,13 @@ static const gz_route ROUTES[] = {
     S1(M_POST, "/api/v1/factories/{fac}/leave-alone/preview", H_CALL, GZ_API_C_LEAVE_PREVIEW, 0, NULL, NULL),
     S1(M_POST, "/api/v1/factories/{fac}/leave-alone", H_CALL, GZ_API_C_LEAVE_ALONE, F_RID | F_KINDA | F_ACT, S_LEAVE, NULL),
     S1(M_GET, "/api/v1/factories/{fac}/leave-alone", H_CALL, GZ_API_C_LEAVE_PROGRESS, 0, NULL, NULL),
+    /* the cooperative close (16.5; close.md): the member's approval and decline, the host's preview and close */
+    S1(M_GET, "/api/v1/factories/{fac}/close", H_CALL, GZ_API_C_CLOSE_GET, 0, NULL, NULL),
+    S1(M_POST, "/api/v1/factories/{fac}/close/approve", H_HOST_OPEN, GZ_API_C_CLOSE_APPROVE, F_RID | F_KINDA | F_ACT,
+       S_CLOSE_APPROVE, NULL),
+    S1(M_POST, "/api/v1/factories/{fac}/close/decline", H_CALL, GZ_API_C_CLOSE_DECLINE, F_RID | F_ACT, S_RID, NULL),
+    S1(M_POST, "/api/v1/factories/{fac}/close/preview", H_CALL, GZ_API_C_CLOSE_PREVIEW, 0, S_CLOSE_PREVIEW, NULL),
+    S1(M_POST, "/api/v1/factories/{fac}/close", H_CALL, GZ_API_C_CLOSE, F_RID | F_ACT, S_CLOSE, NULL),
     RES(M_GET, "/api/v1/factories/{x}/move", R_100),
     RES(M_POST, "/api/v1/factories/{x}/move", R_100),
     RES(M_GET, "/api/v1/schedule", R_100),
