@@ -287,7 +287,14 @@ typedef struct {
     uint32_t chan_index, epoch;      /* the revocation basepoint's index and restore epoch (CH-18) */
     uint8_t payout_script[34];       /* the factory's payout_script (CH-OP-1) */
     uint8_t payout_len;
-    int gate_passed;                 /* the zero-balance gate (14): 1 only for a design-2 factory that passed */
+    int gate_passed;                 /* the zero-balance gate (14) at the open or start: 1 only when it passed for any member balance in this channel (a design-2 factory) */
+    /* The zero-balance gate (14, CN-17) asked again before every credit to
+     * the member, with what the member holds before (owed_held) and after
+     * (owed_new): 1 lets the credit happen; anything else refuses it. Without
+     * a callback the engine credits a member nothing (fail closed): the node
+     * (core/node/chanpart.c) gives the live gate, a test its own. */
+    int (*gate)(void *gate_ctx, uint64_t owed_held, uint64_t owed_new);
+    void *gate_ctx;
     gz_che_signer_t signer;
     const secp256k1_context *ctx;
 } gz_che_config_t;

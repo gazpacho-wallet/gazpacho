@@ -104,6 +104,22 @@
  * a host without exit memory or slots). In the node's bracket, like
  * leave-alone, so a retry of its request id is answered again. */
 #define GZ_CMD_EXIT_RECOVER        0x0703u
+/* The cooperative close (spec/close.md; local-api.md 16.5). A member's word on
+ * a close of one factory: argument 12 the scope, 14 the value (u8: 1 approve,
+ * 2 decline, 0 withdraw), saved as close_approval. While it stands (1 or 2)
+ * the member keeps a link to the factory's host, so that a close check can
+ * reach it, and answers the check by it. 200; 400 bad_request; 404
+ * no_such_factory (no Live factory of this member for the scope); 409
+ * factory_ended; 503 close_unavailable (no close memory). */
+#define GZ_CMD_CLOSE_APPROVE       0x0704u
+/* The host's close of one factory: argument 12 the scope, 14 the close's rate
+ * (u32, sat/kvB; absent: 100, the owner's 0.1 sat/vB). Sends close_check to
+ * every member; with every answer ready, saves close_plan and proposes. 202
+ * begun; 400 bad_request (a rate below 100); 404 no_such_factory (no Live
+ * factory hosted for the scope); 409 close_in_progress, recovering (the
+ * host's recovery has started), too_late (the tip past close.md H40 item 8's
+ * bound), factory_ended; 503 close_unavailable, chain_in_doubt (no tip). */
+#define GZ_CMD_CLOSE               0x0705u
 #define GZ_CMD_RANGE_API     0x0d
 #define GZ_CMD_RANGE_TEST    0x7e
 

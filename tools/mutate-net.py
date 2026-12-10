@@ -29,6 +29,7 @@ TESTS = [  # name, sources, arguments, extra link flags; fast ones first
     ("lnmsg", ["tests/net/test_lnmsg.c"], [], []),
     ("wipes", ["tests/net/test_wipes.c"], [], ["-Wl,--wrap=gz_net_wipe,--wrap=HMAC"]),
     ("conn", ["tests/net/test_conn.c"], [], []),
+    ("conn_faults", ["tests/net/test_conn_faults.c"], [], ["-Wl,--wrap=gz_noise_remote_static,--wrap=recv,--wrap=send"]),
     ("test_kind", ["tests/net/test_testkind.c"], [], []),  # with GZ_TEST_KINDS
     ("peers", ["tests/net/test_peers.c"], [], []),
     ("fuzz_envelope", ["tests/net/fuzz_envelope.c", "tests/net/fuzz_main.c"], ["5000"], []),

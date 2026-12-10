@@ -40,6 +40,7 @@ static int can_close(const sim_node_t *nd)
     return chw_spends(&S.w, &p->own_state, (gz_ch_side_t)p->role, p->own_sig, CHW_FUNDING);
 }
 
+#if GZ_CH_RULE_OFF == 0 /* the helpers below are used only by the checks inside this block */
 /* The host's output on a complete commitment, by 4.5's formula. */
 static inline uint64_t host_main_by_formula(const gz_ch_state_t *st, gz_ch_side_t side)
 {
@@ -60,7 +61,6 @@ static inline uint64_t host_main(const gz_ch_state_t *st, gz_ch_side_t side)
     return c.host_main;
 }
 
-#if GZ_CH_RULE_OFF == 0
 /* ---- the opening ---- */
 static void open_both(void)
 {
@@ -99,6 +99,30 @@ static void gate(void)
     CHECK(sim_deliver(&S, &S.member) == GZ_CHE_E_STATE);   /* failed: the host's signature is not taken */
     CHECK(S.member.e->p.own_n == 0 && S.member.e->p.own_state.member_balance == 0);
     CHECK(sim_last(&S.member)->own_n == 0);
+    sim_free(&S);
+    /* the open passed, but no gate to ask (CN-17, fail closed): the host
+     * offers nothing, and a member without one takes nothing offered */
+    CHECK(sim_init(&S, ctx, 1, 1));
+    S.host.cfg.gate = S.host.e->cfg.gate = NULL;
+    S.member.cfg.gate = S.member.e->cfg.gate = NULL;
+    CHECK(sim_open(&S));
+    CHECK(sim_call_add(&S, &S.host, 50000, h, 700) == GZ_CHE_E_REFUSED);
+    CHECK(S.host.e->p.n_upd == 0);
+    S.host.cfg.gate = S.host.e->cfg.gate = sim_gate;
+    CHECK(sim_call_add(&S, &S.host, 50000, h, 700) == GZ_CHE_OK);
+    CHECK(sim_call_commit(&S, &S.host) == GZ_CHE_OK);
+    CHECK(sim_deliver(&S, &S.member) == GZ_CHE_E_FAILED);
+    CHECK(S.member.e->p.own_n == 0 && S.member.e->p.own_state.member_balance == 0 &&
+          S.member.e->p.own_state.n_htlcs == 0);
+    sim_free(&S);
+    /* the open passed, the gate asked at the update says no: refused */
+    CHECK(sim_init(&S, ctx, 1, 1));
+    CHECK(sim_open(&S));
+    S.host.gate_answer = 0;
+    CHECK(sim_call_add(&S, &S.host, 50000, h, 700) == GZ_CHE_E_REFUSED);
+    CHECK(S.host.e->p.n_upd == 0);
+    S.host.gate_answer = 1;
+    CHECK(sim_call_add(&S, &S.host, 50000, h, 700) == GZ_CHE_OK);
     sim_free(&S);
 }
 

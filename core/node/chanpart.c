@@ -45,8 +45,10 @@
  * test-build command opens a channel over a stand-in leaf, below), the
  * host's own watch and penalties (10.4), the claims' transactions (SL2-D3b:
  * reported here), the tower blobs (SL2-B7), the guard record of R6 (the
- * revoked_high is kept in the S3 record). No member balance is ever credited:
- * the zero-balance gate is closed for every channel the program makes. */
+ * revoked_high is kept in the S3 record). The zero-balance gate (C513): the
+ * node's gate (zbgate.c) is asked at the open and at every start, and before
+ * every update that would credit the member; until a design-2 factory is held
+ * (#508, H1/G2) it answers no, so no member balance is ever credited. */
 #include "internal.h"
 #include "gazpacho/channel_standin.h"
 #include <string.h>
@@ -103,6 +105,12 @@ typedef struct {
     size_t n;
 } text_t;
 
+/* Kept out of line: inlined, clang writes a short literal as immediate
+ * stores, and program_release_build could no longer find the test build's
+ * log names ("chan-keys role=") as text in the binary. */
+#if defined(__GNUC__)
+__attribute__((noinline))
+#endif
 static void t_str(text_t *t, const char *s)
 {
     while (*s && t->n + 1 < sizeof t->s) t->s[t->n++] = *s++;
@@ -269,10 +277,68 @@ static void chp_env(const gz_node_t *c, chp_chan_t *k)
     gz_che_set_env(&k->e, &env);
 }
 
+/* ---- the zero-balance gate (safety-rule.md 12; channel.md 14, CN-17) ------- */
+
+/* The factory of channel k, for the gate: the funding outpoint of the
+ * member's round in k's scope (Complete or Live) whose held tree holds k's
+ * leaf transaction byte for byte. None (a stand-in leaf, no round held, two
+ * rounds) leaves *op zero: the gate finds no round, answers UNKNOWN and
+ * refuses every credit. TODO(SL2-B9): the opening saves the factory's own. */
+static void chp_factory(const gz_node_t *c, const chp_chan_t *k, gz_outpoint_t *op)
+{
+    const gz_sign_round_t *found = NULL;
+    memset(op, 0, sizeof *op);
+    if (!c->sign_on || !c->sign || k->leaf_len == 0) return;
+    for (size_t i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) {
+        const gz_sign_round_t *r = &c->sign->rounds[i];
+        if (r->state != GZ_SIGN_ROUND_COMPLETE && r->state != GZ_SIGN_ROUND_LIVE) continue;
+        if (memcmp(r->def.outer_digest, k->scope, 32) != 0) continue;
+        for (uint16_t j = 0; j < r->def.n_items && j < GZ_SIGN_MAX_ITEMS; j++) {
+            const gz_sign_item_t *it = &r->def.items[j];
+            if (it->tx_len != k->leaf_len || memcmp(it->tx, k->leaf, k->leaf_len) != 0) continue;
+            if (found) return;   /* two rounds hold it: which is the factory's is not ours to pick */
+            found = r;
+            break;
+        }
+    }
+    if (!found) return;
+    memcpy(op->txid, found->def.funding_txid, 32);
+    op->vout = found->def.funding_vout;
+}
+
+/* The gate asked for channel k: 1 only on GZ_ZB_OK (fails closed). */
+static int chp_zb_ok(gz_node_t *c, const chp_chan_t *k, uint64_t owed_held, uint64_t owed_new)
+{
+    gz_outpoint_t op;
+    chp_factory(c, k, &op);
+    return gz_c_zb_credit(c, k->scope, &op, owed_held, owed_new, NULL) == GZ_ZB_OK;
+}
+
+/* The engine's gate (gz_che_config_t.gate): every update that would credit
+ * the member is put to the node's gate first. */
+static int chp_gate(void *ctx, uint64_t owed_held, uint64_t owed_new)
+{
+    const chp_chan_t *k = ctx;
+    return k && k->node && chp_zb_ok(k->node, k, owed_held, owed_new);
+}
+
+/* What the member is owed in k's saved state: its balance and the payments
+ * the host offered it, in the member's latest own commitment. */
+static uint64_t chp_owed_saved(const chp_chan_t *k)
+{
+    uint64_t owed;
+    if (!k->have_snap) return 0;
+    owed = k->snap.own_state.member_balance;
+    for (uint32_t i = 0; i < k->snap.own_state.n_htlcs && i < GZ_CH_MAX_HTLC; i++)
+        if (k->snap.own_state.htlcs[i].offered_by_host) owed += k->snap.own_state.htlcs[i].amount;
+    return owed;
+}
+
 /* The engine's configuration from the channel's fixed part. */
-static void config(gz_node_t *c, const chp_chan_t *k, const gz_ch_basepoints_t *own, const gz_che_signer_t *sg,
+static void config(gz_node_t *c, chp_chan_t *k, const gz_ch_basepoints_t *own, const gz_che_signer_t *sg,
                    gz_che_config_t *cfg)
 {
+    uint64_t held;
     gz_ch_state_t *st = &cfg->base;
     memset(cfg, 0, sizeof *cfg);
     cfg->role = (gz_ch_side_t)k->role;
@@ -301,7 +367,15 @@ static void config(gz_node_t *c, const chp_chan_t *k, const gz_ch_basepoints_t *
     cfg->epoch = k->key_epoch;
     memcpy(cfg->payout_script, k->payout, 34);
     cfg->payout_len = 34;
-    cfg->gate_passed = 0;   /* no member balance is credited (safety-rule.md 12) */
+    /* The gate at the open and at every start (CN-17, CN-18): may this factory's
+     * channel hold any member balance, with what the member is owed now. An
+     * INTERIM or unknown factory: no (refused, or failed with a balance held);
+     * design 2: yes. Then every crediting update asks again (chp_gate). */
+    held = chp_owed_saved(k);
+    k->node = c;
+    cfg->gate_passed = chp_zb_ok(c, k, held, k->funding_amount > held ? k->funding_amount : held + 1u);
+    cfg->gate = chp_gate;
+    cfg->gate_ctx = k;
     cfg->signer = *sg;
     cfg->ctx = c->cfg.secp;
 }
@@ -1417,6 +1491,11 @@ static gz_status_t cmd_status(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *ou
     t_n(&t, s->other_revoked);
     t_str(&t, " member_balance=");
     t_u64(&t, k->active ? gz_che_member_balance(&k->e) : 0);
+    /* the zero-balance gate: its answer at the open or start, and the node's
+     * gate asked now for one more sat to the member (CN-17) */
+    t_str(&t, k->active && k->e.cfg.gate_passed ? " gate=1" : " gate=0");
+    t_str(&t, k->active && chp_gate(k, gz_che_member_balance(&k->e), gz_che_member_balance(&k->e) + 1u)
+                  ? " credit_gate=1" : " credit_gate=0");
     t_str(&t, " entries=");
     t_u64(&t, k->file.n_entries);
     t_str(&t, " penalties=");

@@ -9,6 +9,7 @@
 #define CHE_MAGIC 0x63686531u   /* "che1" */
 
 static gz_ch_side_t me(const gz_che_t *e) { return e->cfg.role; }
+
 static gz_ch_side_t them(const gz_che_t *e) { return e->cfg.role == GZ_CH_SIDE_HOST ? GZ_CH_SIDE_MEMBER : GZ_CH_SIDE_HOST; }
 
 /* ---- the output list ---- */
@@ -284,6 +285,20 @@ static void tally(const gz_che_t *e, uint64_t *bal, uint64_t *pin)
     }
     *bal = e->p.member_base + plus >= minus ? e->p.member_base + plus - minus : 0;
     *pin = pending_from(e, GZ_CH_SIDE_HOST);
+}
+
+/* The zero-balance gate (14, CN-17) for a credit of `amount` to the member:
+ * the open's answer, then the gate asked for this change, with what the
+ * member holds (its balance and the payments pinned to it) before and
+ * after. No callback, no credit (fail closed). */
+static int gate_credit(const gz_che_t *e, uint64_t amount)
+{
+    uint64_t bal, pin, held;
+    if (!e->cfg.gate_passed || !e->cfg.gate) return 0;
+    tally(e, &bal, &pin);
+    held = bal + pin;
+    if (held > GZ_CH_MAX_AMOUNT || amount > GZ_CH_MAX_AMOUNT) return 0;
+    return e->cfg.gate(e->cfg.gate_ctx, held, held + amount) == 1;
 }
 
 /* L7: whether an incoming payment's claim, needing the member's own
@@ -630,7 +645,7 @@ gz_che_err_t gz_che_add(gz_che_t *e, uint64_t amount, const uint8_t hash[32], ui
     if (e->p.failed || e->p.stopped || e->p.reest || e->p.own_n == GZ_CHE_NONE) return GZ_CHE_E_STATE;
     if (amount == 0 || amount > GZ_CH_MAX_AMOUNT || cltv == 0 || cltv >= 500000000u) return GZ_CHE_E_ARG;
     /* the zero-balance gate: the host offers a member nothing before it */
-    if (me(e) == GZ_CH_SIDE_HOST && !e->cfg.gate_passed) return GZ_CHE_E_REFUSED;
+    if (me(e) == GZ_CH_SIDE_HOST && !gate_credit(e, amount)) return GZ_CHE_E_REFUSED;
     if (count_way(e, me(e)) >= GZ_CHE_MAX_EACH_WAY) return GZ_CHE_E_REFUSED;
     if (e->p.n_upd == GZ_CHE_MAX_UPD) return GZ_CHE_E_FULL;
     u = &e->p.upd[e->p.n_upd];
@@ -729,7 +744,7 @@ static gz_che_err_t recv_add(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t *o
         return fail(e, out);
     /* L1 and the zero-balance gate (14): before it the member accepts no
      * payment; the host's offer is a protocol breach, and fails the channel */
-    if (me(e) == GZ_CH_SIDE_MEMBER && !e->cfg.gate_passed) return fail(e, out);
+    if (me(e) == GZ_CH_SIDE_MEMBER && !gate_credit(e, m->amount)) return fail(e, out);
     if (e->p.n_upd == GZ_CHE_MAX_UPD) return fail(e, out);
     if (me(e) == GZ_CH_SIDE_HOST && count_way(e, them(e)) >= GZ_CHE_MAX_EACH_WAY) return fail(e, out);
     u = &e->p.upd[e->p.n_upd++];
@@ -922,7 +937,7 @@ gz_che_err_t gz_che_fulfill(gz_che_t *e, uint64_t id, const uint8_t preimage[32]
         if (GZ_CH_RULE(GZ_CH_RULE_EXPIRY) && !e->env_set) return GZ_CHE_E_WAIT;
         /* fail back (7.4): L1 (the gate failed after the commit), L8 (the
          * date), L7 (counted now, over the budget) */
-        if (!e->cfg.gate_passed || !expiry_ok(e, a) ||
+        if (!gate_credit(e, a->amount) || !expiry_ok(e, a) ||
             (GZ_CH_RULE(GZ_CH_RULE_BUDGET) && unprotected(e) > gz_che_unprotected_max(e)))
             a->fail_back = 1;
         if (a->fail_back) return GZ_CHE_E_REFUSED;
