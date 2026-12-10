@@ -1547,6 +1547,10 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td><strong>Owner decision C542</strong> (2026-12-10): no 1 sat/vB floor; a dated climb starts at max(estimate, 0.11 sat/vB). The default claim cap falls to about 2,000 sat, below today's 10,000-sat <code>UNPROTECTED_MAX</code> ceiling; the climb factor waits for pinval round 4 (<code>exit.md</code> D-cyclefix-14)</td>
 <td>11</td>
 </tr>
+<tr>
+<td><strong>Schedule C</strong> (2026-12-10; pinval round 4): ×2 per block lost from max(estimate, 0.11 sat/vB), with the split budget. The claim cap is S* of the tightest accepted cell, about 390,000 sat for a coin-holder with a reserved coin, not the flat cost (a shared-budget bound only); <code>UNPROTECTED_MAX</code> is unchanged</td>
+<td>11</td>
+</tr>
 </tbody>
 </table></div></div></details>
 <details id="c4-changes-2026-12-08-a-restored-host-desig"><summary>Changes, 2026-12-08: a restored host (DESIGN-2-BUILD S4)</summary><div class="body"><p><strong>Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.</strong> Not itself reviewed. A marked, dated exception to the frozen proto specs, as S1's below (D2B-19).</p>
@@ -2724,8 +2728,8 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <li><strong>Pinning of a keyless anchor.</strong> Anyone, the host in particular, can spend a tree transaction's pay-to-anchor output first with a large low-rate child, for about 234 sat a step: tree transactions are TRUC since the re-import of <code>50f7fa13</code>, which caps the child at 1,000 vbytes (a version-2 tree allowed a pin of about 10,000 sat). A member without on-chain coins then cannot replace it, and its step can be held back while blocks clear above about 0.2 sat/vB. A member without coins confirms in calm conditions unless someone pays to stop it (<code>spec/exit.md</code> 6.5).</li>
 <li><strong>A wallet switched off, with no locked watcher or tower holding its penalty file, for longer than the watch interval</strong> (W − B − A − M blocks, <code>exit.md</code> 4.4), before or after the end height: a revoked host commitment published in that time and not penalised within W takes the host's share of that older state, up to the whole channel. Design 2's payouts do not cover this.</li>
 <li><strong>The free pin by a pre-signed next level</strong>, only in an INTERIM factory, where no member can hold a balance (the zero-balance gate, section 12; nSequence = 1 on the tree transactions of every design-2 factory, C8, removes it wherever a balance can exist; <code>exit.md</code> 5.5): anyone holding the tree can occupy a step's only child slot at no cost; a member without a spare coin cannot evict it (<code>exit.md</code> 5.5). (CYC, 2026-12-10, PROPOSED.) nSequence = 1 removes the free pin, which costs nothing, needs no coin, and imposes a premium of up to R × 1,000 vB on members with coins. It removes no other pin. For a coinless member the keyless-anchor pin above is the same class, and it remains.</li>
-<li><strong>Replacement cycling</strong> (CYC, 2026-12-10, PROPOSED; fix rounds 1 to 3, owner decision C542; <code>exit.md</code> 5.4, 5.5). Anyone can evict a step's fee child, then double-spend the evicting transaction's other input, before every block. It works wherever another party can spend an output of the unconfirmed step: the P2A anchor, the member's output on the host's commitment, an own-output bump, or the counterparty's own spend of a payment output. A coin does not help, and neither TRUC nor nSequence 1 bounds it. <strong>No fee rule defends every stake</strong>: the attacker's floor is the flat cost of stalling the path's slack at the estimate, about L × (e_floor + 29) sat. <strong>Bound:</strong> <code>exit.md</code> 5.4. Each block it pushes a fresh child txid to several operators. It climbs ×1.25 per block lost against the path's plan, carried across all its steps, from max(estimate, 0.11 sat/vB) (owner decision C542; no 1 sat/vB floor). There is one budget per path, split T / n per step, and a router reads payment secrets from conflicting mempool spends it sees; that covers only a cycle of the payment output itself. A router's tree steps and commitment toward the payee carry the payment's stake and date (<code>exit.md</code> 5.4), and the host's exposure there is <code>exit.md</code> open point 50 (e), a host-side <code>max_htlc</code>. <strong>The cap, required:</strong> by default every member, with a coin or without, counts its released-but-unremoved incoming payments toward <code>UNPROTECTED_MAX</code>, whose ceiling is at most L_min × (e_floor + 29), about 2,000 sat at the 0.11 start in an empty mempool, where cycling is cheapest (<code>exit.md</code> open point 48 (a); e_floor is the path's cheapest step), below today's 10,000-sat ceiling. Below the cap, claims are an accepted loss against cycling and the keyless-anchor pin alike. Larger protected claims, up to the split's S_max, are an owner option (b) that waits for the project's own regtest test (CYC-5). <strong>Not protected:</strong></li>
-<li>claims above the cap: Lightning's inherited replacement-cycling risk. It is worst in an empty mempool at the 0.1 sat/vB floor, where stalling a whole window costs about 2,000 sat; the cap is sized for that case (<code>docs/THREAT-MODEL.md</code> 2.9);</li>
+<li><strong>Replacement cycling</strong> (CYC, 2026-12-10, PROPOSED; fix rounds 1 to 3, owner decision C542; <code>exit.md</code> 5.4, 5.5). Anyone can evict a step's fee child, then double-spend the evicting transaction's other input, before every block. It works wherever another party can spend an output of the unconfirmed step: the P2A anchor, the member's output on the host's commitment, an own-output bump, or the counterparty's own spend of a payment output. A coin does not help, and neither TRUC nor nSequence 1 bounds it. <strong>No fee rule defends every stake</strong>: the attacker's floor is the flat cost of stalling the path's slack at the estimate, about L × (e_floor + 29) sat. <strong>Bound:</strong> <code>exit.md</code> 5.4. Each block it pushes a fresh child txid to several operators. It climbs ×2 per block lost against the path's plan, carried across all its steps, from max(estimate, 0.11 sat/vB) (schedule C: owner decision C542, pinval round 4; no 1 sat/vB floor). There is one budget per path, split T / n per step, and a router reads payment secrets from conflicting mempool spends it sees; that covers only a cycle of the payment output itself. A router's tree steps and commitment toward the payee carry the payment's stake and date (<code>exit.md</code> 5.4), and the host's exposure there is <code>exit.md</code> open point 50 (e), a host-side <code>max_htlc</code>. <strong>The cap, required:</strong> by default a member with a reserved coin is protected up to S<em> of the tightest accepted cell (5 steps in 34 blocks), about 390,000 sat (<code>exit.md</code> open point 48 (a)); claims above it, and every coinless or locked member's claim, count toward <code>UNPROTECTED_MAX</code>, whose 10,000-sat ceiling is unchanged. A claim whose share cannot evict a keyless-anchor occupant counts toward <code>UNPROTECTED_MAX</code> too. Larger protected claims, up to S</em> for each claim's remaining slack, are an owner option (b) that waits for the project's own regtest test (CYC-5). <strong>Not protected:</strong></li>
+<li>claims above the cap: Lightning's inherited replacement-cycling risk. It is worst in an empty mempool at the 0.1 sat/vB floor and for a path started late (30 blocks, 5 steps: S<em> 30,755); the cap is S</em> of the tightest accepted cell (<code>docs/THREAT-MODEL.md</code> 2.9);</li>
 <li>the host's own balance and spare under a forced exit, beyond what the split defends (<code>exit.md</code> open point 50; no member's money);</li>
 <li>a miner colluding with the attacker (censorship, excluded above), and a mining attacker's hash-share discount on its cost;</li>
 <li>griefing up to the path's budget.</li>
@@ -6020,7 +6024,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <section class="chapter" id="c13"><h2>Threat model</h2><p class="desc">Who can attack what, and which rule answers each attack.</p><p class="file">Threat model · <code>docs/THREAT-MODEL.md</code></p>
 <div class="intro"><p>Draft 1, 2026-11-11. Built from section 8 of <code>docs/reviews/spec-review-2.md</code>, edited to match <code>spec/safety-rule.md</code> and <code>spec/signing-round.md</code> draft 3. Not reviewed.</p>
 <p><strong>Changes after cross-spec review 1</strong> (<code>docs/reviews/review-cross-spec-1.md</code>, its section 1.2): the rule names now run to H18; 2.2 cites H14 for the host's duty to answer old states; 2.4 cites the exit's clock floor (<code>spec/exit.md</code> 4.5); section 3 gains the exclusions <code>safety-rule.md</code> 11 added with <code>spec/exit.md</code> draft 2 (a wallet left locked past <code>unlock_by</code>, no watch bundle, pinning of keyless anchors, the second-stage breach while locked, a penalty file cut while locked). 2.7 had been updated with <code>spec/storage-encryption.md</code> draft 3.</p>
-<p><strong>Changes, 2026-12-10</strong> (owner decision C542): section 2.9 names replacement cycling, with its history, our mapping, measured costs and residual risk; section 3 lists the residual.</p>
+<p><strong>Changes, 2026-12-10</strong> (owner decision C542): section 2.9 names replacement cycling, with its history, our mapping, measured costs and residual risk; section 3 lists the residual. Updated the same day for schedule C (pinval round 4): ×2 per block lost from 0.11 sat/vB, and the cap from S*.</p>
 <p><strong>What this is.</strong> For each party that could harm a Gazpacho user: what it can do, which rule is meant to stop it, and what is not defended. It describes what the specifications say. It does not say the defences work. That needs the tests in <code>safety-rule.md</code> section 13 and <code>signing-round.md</code> section 16, none of which exist yet.</p>
 <p><strong>Scope.</strong> A member and a host running Gazpacho as the specifications and <code>DESIGN.md</code> describe, in 1.0.0: one member per leaf, no sales of receiving room, signet. Notes marked <strong>1.1.0</strong> say what changes when sales and shared leaves arrive.</p>
 <p>Rule names: C1 to C13, C8a and H1 to H13 are in <code>safety-rule.md</code>, and H14 to H18 in <code>spec/exit.md</code> section 9 (listed in <code>safety-rule.md</code> section 10); R1 to R7 are its restore rules (section 9); S1 to S5 are the contribution rules of <code>signing-round.md</code> section 3. "SR" is <code>safety-rule.md</code>, "RD" is <code>signing-round.md</code>.</p></div>
@@ -6425,7 +6429,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </tr>
 <tr>
 <td>Fee bumping against the deadline</td>
-<td>A <strong>climb per payment across steps</strong>: ×F per block lost against the plan (F is ×1.25 provisionally; pinval round 4 sets it), carried across the whole dated path from max(estimate, 0.11 sat/vB). One budget per path, with a rolling share per step, so the attacker cannot drain it</td>
+<td>A <strong>climb per payment across steps</strong>: ×2 per block lost against the plan (schedule C, pinval round 4), carried across the whole dated path from max(estimate, 0.11 sat/vB), with the estimate read afresh every block. One budget per path, with a rolling share per step, so the attacker cannot drain it</td>
 </tr>
 <tr>
 <td>Mempool scanning for secrets</td>
@@ -6437,7 +6441,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </tr>
 <tr>
 <td>None</td>
-<td><strong>The cap</strong>: a released incoming payment counts toward <code>UNPROTECTED_MAX</code> above L × (e_floor + 29), the attacker's flat cost of stalling the path's slack, about 2,000 sat at the 0.11 start</td>
+<td><strong>The cap</strong>: a coin-holder's released incoming payment is protected up to S* of the tightest accepted cell (5 steps in 34 blocks), about 390,000 sat; above it, and for coinless or locked members, it counts toward <code>UNPROTECTED_MAX</code></td>
 </tr>
 </tbody>
 </table></div>
@@ -6475,7 +6479,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>stolen</td>
 </tr>
 <tr>
-<td>One budget, a share per step (the rule)</td>
+<td>One budget, a share per step, ×1.25 (the withdrawn 1 sat/vB floor)</td>
 <td>1 sat/vB</td>
 <td>100,000 / 1,000,000</td>
 <td>208,806 / 1,443,398</td>
@@ -6489,23 +6493,30 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>stolen</td>
 </tr>
 <tr>
-<td>One budget, a share per step (the rule), from the 0.11 sat/vB start, ×1.25 / ×1.5</td>
+<td>One budget, a share per step, ×1.25 from the 0.11 sat/vB start (not adopted)</td>
 <td>empty (0.11)</td>
 <td>100,000</td>
-<td>132,582 / 192,889</td>
+<td>132,582</td>
 <td>the attacker passed the stake first</td>
 </tr>
 <tr>
-<td>Model only: the flat cost of stalling a member's whole window at the start rate, the floor under every budget rule</td>
-<td>empty (0.11)</td>
-<td>any</td>
-<td>about 2,000</td>
-<td>the cap is set here (<code>spec/exit.md</code> open point 48)</td>
+<td><strong>Schedule C, the rule</strong>: a share per step, ×2 from 0.11 (pinval round 4)</td>
+<td>0.15 sat/vB</td>
+<td>100,000 in 34 blocks / 1,000,000 in 41</td>
+<td>151,888 / 1,751,659</td>
+<td>the attacker passed the stake first; never confirmed for it</td>
+</tr>
+<tr>
+<td>Schedule C with one shared budget (not adopted)</td>
+<td>0.15 sat/vB</td>
+<td>100,000</td>
+<td>41,198</td>
+<td>stolen: the split is required</td>
 </tr>
 </tbody>
 </table></div>
 <p><strong>Residual risk.</strong>
-- The attack is cheapest <strong>in an empty mempool at the 0.1 sat/vB floor</strong>: stalling a member's whole 46-block window costs about 2,000 sat. The default cap is sized for that, so a member's loss is bounded by the cap inside <code>UNPROTECTED_MAX</code>.
+- The attack is cheapest <strong>in an empty mempool at the 0.1 sat/vB floor</strong>, and for a path started late. Under schedule C the largest defended stake in the tightest accepted cell (5 steps in 34 blocks) is about 390,000 sat, the cap; a path started with 30 blocks left is defended only to about 30,000. Unattacked, a 4-step path costs about 126 sat.
 - Claims above the cap are Lightning's inherited risk.
 - The host's spare and its router payments are its own exposure (<code>spec/exit.md</code> open point 50; a host-side <code>max_htlc</code>).
 - A mining attacker recovers its hash share of the fees.
@@ -6535,7 +6546,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <li>For every member below a timed layer: a channel engine that fails to keep an old anchor current.</li>
 <li>A wallet left locked past <code>unlock_by</code> with a factory balance: the locked watcher publishes the tree path but not the member's commitment, and after H_leaf a dishonest host takes the balance (<code>safety-rule.md</code> 11; <code>spec/exit.md</code> 5.6).</li>
 <li>A locked wallet with no watch-and-exit bundle ("maximum privacy", no OS key store, or Slice 1): nothing is published while locked.</li>
-<li>Replacement cycling (2.9) of a payment claim above the cap, about 2,000 sat at the 0.11 sat/vB start: Lightning's inherited risk, worst in an empty mempool. The host's spare and routed payments beyond what the climb defends are the host's own exposure.</li>
+<li>Replacement cycling (2.9) of a payment claim above the cap (about 390,000 sat for a coin-holder under schedule C; every claim of a coinless or locked member), or on a path started late: Lightning's inherited risk, worst in an empty mempool. The host's spare and routed payments beyond what the climb defends are the host's own exposure.</li>
 <li>Pinning of a keyless anchor: anyone can spend a tree step's pay-to-anchor output first with a large low-rate child (about 234 sat on a TRUC tree, about 10,000 sat on a version-2 tree), and a member without on-chain coins cannot replace it (<code>spec/exit.md</code> 6.5).</li>
 <li>A breach after a restore with no copy of the penalty ladders, for the payment outputs: under option C (tentative owner decision 2026-12-07; <code>spec/exit.md</code> CH-OP-2, CH-24) the HTLC transactions' txids are fixed, so every second-stage penalty is pre-signed at revocation and held in the penalty file, every counting copy and the tower's blob; only a wallet that lost all of them cannot answer the payment outputs (<code>spec/exit.md</code> 4.4, CH-20; <code>spec/safety-rule.md</code> 11).</li>
 <li>A penalty file cut or rolled back while locked: detected and reported (<code>penalty_file_short</code>), but a host that publishes one of the newest revoked states while the person stays locked past its revocation window takes that channel's balance; not detected if the OS key store is rolled back too (<code>storage-encryption.md</code> 8.7.5).</li>
@@ -6994,7 +7005,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>B-29</td>
 <td>Host with an outside party</td>
 <td><strong>Replacement cycling against a member</strong> (TM 2.9; CVE-2023-40231 to -40234): the attacker evicts the fee child of a step on the member's claim path (a tree step's anchor, the commitment, the claim), then double-spends the evicting transaction, every block until <code>go_on_chain_by</code>. A coin does not help. Penalties carry no anchor and are bumped only by replacement, so they are outside it</td>
-<td>A fresh txid each block, pushed to three operators; a climb per payment carried across the path's steps from max(estimate, 0.11 sat/vB) (owner decision C542; factor pending pinval round 4); one budget with a rolling share per step; the cap: above about 2,000 sat a released incoming payment counts toward <code>UNPROTECTED_MAX</code> (EX 5.4, 5.5, open point 48). A coinless or locked member's dated claim is counted as lost to cycling</td>
+<td>A fresh txid each block, pushed to three operators; a climb per payment carried across the path's steps from max(estimate, 0.11 sat/vB) at ×2 per block lost (schedule C: owner decision C542, pinval round 4); one budget with a rolling share per step; the cap: a coin-holder is protected up to about 390,000 sat (S* of 5 steps in 34 blocks); above it, and for coinless members, a released incoming payment counts toward <code>UNPROTECTED_MAX</code> (EX 5.4, 5.5, open point 48). A coinless or locked member's dated claim is counted as lost to cycling</td>
 <td>PLANNED (spec EX 5.4, proposed; regtest tests CYC-1 to CYC-6b, EX 11.4)</td>
 <td>before balances</td>
 <td>Medium (bounded by the cap)</td>
@@ -7173,7 +7184,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>HO-15</td>
 <td>A member with an outside sender</td>
 <td><strong>Replacement cycling against the host as a forwarder</strong> (TM 2.9): the payee, colluding with the upstream payer, cycles the host's tree steps and commitment toward it <strong>without revealing the secret</strong>, or cycles the HTLC-timeout itself, until the upstream HTLC times out, then claims downstream with the secret; the host loses the HTLC amount</td>
-<td>The router's dated path: tree steps, commitment and HTLC transaction, dated at the upstream expiry less H18's margin, with the payment in every step's stake; a fresh txid and a carried climb; secret scanning on servers outside the host's operator (covers only a cycle of the payment output that the host sees); a host-side <code>max_htlc</code> toward a member, by default the flat cost, about 1,700 to 2,200 sat at the 0.11 start (EX 5.4, open point 50 (e))</td>
+<td>The router's dated path: tree steps, commitment and HTLC transaction, dated at the upstream expiry less H18's margin, with the payment in every step's stake; a fresh txid and a carried climb; secret scanning on servers outside the host's operator (covers only a cycle of the payment output that the host sees); a host-side <code>max_htlc</code> toward a member, by default the router path's S* under schedule C (at least 5,000,000 sat, so no limit binds below that) (EX 5.4, open point 50 (e))</td>
 <td>PLANNED (spec EX 5.4, proposed; regtest CYC-6, CYC-6b)</td>
 <td>before balances</td>
 <td>Medium (host)</td>

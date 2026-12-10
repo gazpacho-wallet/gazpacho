@@ -4,7 +4,7 @@ Draft 1, 2026-11-11. Built from section 8 of `docs/reviews/spec-review-2.md`, ed
 
 **Changes after cross-spec review 1** (`docs/reviews/review-cross-spec-1.md`, its section 1.2): the rule names now run to H18; 2.2 cites H14 for the host's duty to answer old states; 2.4 cites the exit's clock floor (`spec/exit.md` 4.5); section 3 gains the exclusions `safety-rule.md` 11 added with `spec/exit.md` draft 2 (a wallet left locked past `unlock_by`, no watch bundle, pinning of keyless anchors, the second-stage breach while locked, a penalty file cut while locked). 2.7 had been updated with `spec/storage-encryption.md` draft 3.
 
-**Changes, 2026-12-10** (owner decision C542): section 2.9 names replacement cycling, with its history, our mapping, measured costs and residual risk; section 3 lists the residual.
+**Changes, 2026-12-10** (owner decision C542): section 2.9 names replacement cycling, with its history, our mapping, measured costs and residual risk; section 3 lists the residual. Updated the same day for schedule C (pinval round 4): ×2 per block lost from 0.11 sat/vB, and the cap from S*.
 
 **What this is.** For each party that could harm a Gazpacho user: what it can do, which rule is meant to stop it, and what is not defended. It describes what the specifications say. It does not say the defences work. That needs the tests in `safety-rule.md` section 13 and `signing-round.md` section 16, none of which exist yet.
 
@@ -163,10 +163,10 @@ The developers said the mitigations make the attack less practical without remov
 | Lightning's mitigation | Gazpacho's rule |
 |---|---|
 | Rebroadcast more often | A **fresh txid** at every tip and after every seen eviction, pushed to at least three operators. Identical bytes are never rebroadcast when a step is stuck: a node that already knows a txid does not announce it again |
-| Fee bumping against the deadline | A **climb per payment across steps**: ×F per block lost against the plan (F is ×1.25 provisionally; pinval round 4 sets it), carried across the whole dated path from max(estimate, 0.11 sat/vB). One budget per path, with a rolling share per step, so the attacker cannot drain it |
+| Fee bumping against the deadline | A **climb per payment across steps**: ×2 per block lost against the plan (schedule C, pinval round 4), carried across the whole dated path from max(estimate, 0.11 sat/vB), with the estimate read afresh every block. One budget per path, with a rolling share per step, so the attacker cannot drain it |
 | Mempool scanning for secrets | **Secret scanning** on the own node and on servers outside the host's operator; a revealed secret settles upstream at once |
 | Longer CLTV deltas | **Deadline margins**: H18's delta and `go_on_chain_by` cover the whole path, including the tree steps |
-| None | **The cap**: a released incoming payment counts toward `UNPROTECTED_MAX` above L × (e_floor + 29), the attacker's flat cost of stalling the path's slack, about 2,000 sat at the 0.11 start |
+| None | **The cap**: a coin-holder's released incoming payment is protected up to S* of the tightest accepted cell (5 steps in 34 blocks), about 390,000 sat; above it, and for coinless or locked members, it counts toward `UNPROTECTED_MAX` |
 
 **Measured costs** (regtest, Bitcoin Core 29.1, a 4-member tree; pinval rounds 2 and 3 and `spec/exit.md` 5.4):
 
@@ -175,13 +175,14 @@ The developers said the mitigations make the attack less practical without remov
 | Same txid rebroadcast | 1 sat/vB | any | about 1,900 sat for a 46-block window | stolen |
 | Climb restarting at each step | 1 sat/vB | 100,000 | 50,908 (4 steps), 36,046 (5 steps) | stolen |
 | One budget per path, a step may take all of it | 1 sat/vB | 100,000 / 1,000,000 | 44,419 / 602,003 | stolen |
-| One budget, a share per step (the rule) | 1 sat/vB | 100,000 / 1,000,000 | 208,806 / 1,443,398 | the attacker passed the stake first |
+| One budget, a share per step, ×1.25 (the withdrawn 1 sat/vB floor) | 1 sat/vB | 100,000 / 1,000,000 | 208,806 / 1,443,398 | the attacker passed the stake first |
 | One budget per path, a step may take all of it, from the 0.11 sat/vB start | empty (0.11) | 100,000 | 40,776 | stolen |
-| One budget, a share per step (the rule), from the 0.11 sat/vB start, ×1.25 / ×1.5 | empty (0.11) | 100,000 | 132,582 / 192,889 | the attacker passed the stake first |
-| Model only: the flat cost of stalling a member's whole window at the start rate, the floor under every budget rule | empty (0.11) | any | about 2,000 | the cap is set here (`spec/exit.md` open point 48) |
+| One budget, a share per step, ×1.25 from the 0.11 sat/vB start (not adopted) | empty (0.11) | 100,000 | 132,582 | the attacker passed the stake first |
+| **Schedule C, the rule**: a share per step, ×2 from 0.11 (pinval round 4) | 0.15 sat/vB | 100,000 in 34 blocks / 1,000,000 in 41 | 151,888 / 1,751,659 | the attacker passed the stake first; never confirmed for it |
+| Schedule C with one shared budget (not adopted) | 0.15 sat/vB | 100,000 | 41,198 | stolen: the split is required |
 
 **Residual risk.**
-- The attack is cheapest **in an empty mempool at the 0.1 sat/vB floor**: stalling a member's whole 46-block window costs about 2,000 sat. The default cap is sized for that, so a member's loss is bounded by the cap inside `UNPROTECTED_MAX`.
+- The attack is cheapest **in an empty mempool at the 0.1 sat/vB floor**, and for a path started late. Under schedule C the largest defended stake in the tightest accepted cell (5 steps in 34 blocks) is about 390,000 sat, the cap; a path started with 30 blocks left is defended only to about 30,000. Unattacked, a 4-step path costs about 126 sat.
 - Claims above the cap are Lightning's inherited risk.
 - The host's spare and its router payments are its own exposure (`spec/exit.md` open point 50; a host-side `max_htlc`).
 - A mining attacker recovers its hash share of the fees.
@@ -213,7 +214,7 @@ The developers said the mitigations make the attack less practical without remov
 - For every member below a timed layer: a channel engine that fails to keep an old anchor current.
 - A wallet left locked past `unlock_by` with a factory balance: the locked watcher publishes the tree path but not the member's commitment, and after H_leaf a dishonest host takes the balance (`safety-rule.md` 11; `spec/exit.md` 5.6).
 - A locked wallet with no watch-and-exit bundle ("maximum privacy", no OS key store, or Slice 1): nothing is published while locked.
-- Replacement cycling (2.9) of a payment claim above the cap, about 2,000 sat at the 0.11 sat/vB start: Lightning's inherited risk, worst in an empty mempool. The host's spare and routed payments beyond what the climb defends are the host's own exposure.
+- Replacement cycling (2.9) of a payment claim above the cap (about 390,000 sat for a coin-holder under schedule C; every claim of a coinless or locked member), or on a path started late: Lightning's inherited risk, worst in an empty mempool. The host's spare and routed payments beyond what the climb defends are the host's own exposure.
 - Pinning of a keyless anchor: anyone can spend a tree step's pay-to-anchor output first with a large low-rate child (about 234 sat on a TRUC tree, about 10,000 sat on a version-2 tree), and a member without on-chain coins cannot replace it (`spec/exit.md` 6.5).
 - A breach after a restore with no copy of the penalty ladders, for the payment outputs: under option C (tentative owner decision 2026-12-07; `spec/exit.md` CH-OP-2, CH-24) the HTLC transactions' txids are fixed, so every second-stage penalty is pre-signed at revocation and held in the penalty file, every counting copy and the tower's blob; only a wallet that lost all of them cannot answer the payment outputs (`spec/exit.md` 4.4, CH-20; `spec/safety-rule.md` 11).
 - A penalty file cut or rolled back while locked: detected and reported (`penalty_file_short`), but a host that publishes one of the newest revoked states while the person stays locked past its revocation window takes that channel's balance; not detected if the OS key store is rolled back too (`storage-encryption.md` 8.7.5).
