@@ -14,6 +14,15 @@
  *          "node I parent P vout V type T signers S seq Q in X fee F anchor A
  *           txid T outs AMT:SCRIPT,.. tx HEX"
  *          "member M leaf I channel AMT script HEX"
+ *   tree_massexit build N RATE SHAPE TXID VOUT AMOUNT END TO_SCRIPT
+ *       -> the same, then one line per tree transaction with its timeout and
+ *          one per output of the root kickoff that a tree node spends: the
+ *          host's timeout spend of it (exit.md 3.2, the INTERIM sweep that
+ *          program/sweep.c makes from a host's journal), signed with the host's
+ *          test key, paying TO_SCRIPT (hex) at RATE sat/kvB, rounded up:
+ *          "timeout node I depth D cltv C"
+ *          "sweep node I vout V amount A fee F out O locktime L vsize S tx HEX"
+ *          (program_big_factory, tests/program/big_factory.py)
  *
  * SHAPE is the interior widths from the root down, comma separated, each 4
  * to 15 (terms.md 4.1), or "ps" for none; the leaf kind is always 3 (one
@@ -55,6 +64,95 @@ static int hexbyte(const char *s, uint8_t *out)
 static void print_hex(const uint8_t *b, size_t n)
 {
     for (size_t i = 0; i < n; i++) printf("%02x", b[i]);
+}
+
+static int rd_var(const uint8_t *t, size_t n, size_t *at, uint64_t *v)
+{
+    if (*at >= n) return 0;
+    uint8_t b = t[(*at)++];
+    size_t w = b < 0xfd ? 0 : b == 0xfd ? 2 : b == 0xfe ? 4 : 8;
+    if (w == 0) { *v = b; return 1; }
+    if (*at + w > n) return 0;
+    *v = 0;
+    for (size_t i = 0; i < w; i++) *v |= (uint64_t)t[*at + i] << (8 * i);
+    *at += w;
+    return 1;
+}
+
+/* The virtual size of a serialized transaction (BIP 141), or 0 if it does not parse. */
+static size_t vsize_of(const uint8_t *t, size_t n)
+{
+    size_t at = 4, wstart = 0, wend = 0;
+    uint64_t nin, nout, k;
+    int seg = n > 6 && t[4] == 0 && t[5] == 1;
+    if (seg) at += 2;
+    if (!rd_var(t, n, &at, &nin)) return 0;
+    for (uint64_t i = 0; i < nin; i++) {
+        at += 36;
+        if (!rd_var(t, n, &at, &k)) return 0;
+        at += k + 4;
+    }
+    if (!rd_var(t, n, &at, &nout)) return 0;
+    for (uint64_t i = 0; i < nout; i++) {
+        at += 8;
+        if (!rd_var(t, n, &at, &k)) return 0;
+        at += k;
+    }
+    if (seg) {
+        wstart = at;
+        for (uint64_t i = 0; i < nin; i++) {
+            uint64_t items;
+            if (!rd_var(t, n, &at, &items)) return 0;
+            for (uint64_t j = 0; j < items; j++) {
+                if (!rd_var(t, n, &at, &k)) return 0;
+                at += k;
+            }
+        }
+        wend = at;
+    }
+    if (at + 4 != n) return 0;
+    size_t wit = seg ? (wend - wstart) + 2 : 0;
+    size_t base = n - wit;
+    return (base * 4 + wit + 3) / 4;
+}
+
+/* The host's timeout spends of the root kickoff's outputs (see the top). */
+static int print_sweeps(const factory_t *f, const gz_tree_t *t, const secp256k1_keypair *host, const uint8_t *to,
+                        size_t to_len, uint64_t rate)
+{
+    for (uint16_t i = 0; i < t->n_nodes; i++)
+        printf("timeout node %u depth %u cltv %u\n", i, (unsigned)t->node[i].depth, t->node[i].cltv);
+    for (uint16_t i = 1; i < t->n_nodes; i++) {
+        const gz_tree_node_t *nd = &t->node[i];
+        if (nd->parent != 0) continue;
+        tx_buf_t out;
+        uint64_t fee = 0;
+        size_t vs = 0;
+        int ok = 0;
+        tx_buf_init(&out, 512);
+        /* Twice: the size at a one-sat fee, then the fee at the tree's rate for that size, rounded up. */
+        for (int pass = 0; pass < 2; pass++) {
+            tx_buf_free(&out);
+            tx_buf_init(&out, 512);
+            ok = factory_build_timeout_spend_tx(f, f->nodes[0].txid, nd->parent_vout, nd->spent_amount, (int)i, host, to,
+                                                to_len, fee ? fee : 1, &out);
+            if (!ok) break;
+            vs = vsize_of(out.data, out.len);
+            fee = (vs * rate + 999) / 1000;
+        }
+        if (!ok || vs == 0 || nd->spent_amount <= fee || nd->spent_amount - fee < 330) {
+            fprintf(stderr, "node %u: no timeout spend\n", i);
+            tx_buf_free(&out);
+            return 0;
+        }
+        printf("sweep node %u vout %u amount %llu fee %llu out %llu locktime %u vsize %zu tx ", i, nd->parent_vout,
+               (unsigned long long)nd->spent_amount, (unsigned long long)fee,
+               (unsigned long long)(nd->spent_amount - fee), nd->cltv, vs);
+        print_hex(out.data, out.len);
+        printf("\n");
+        tx_buf_free(&out);
+    }
+    return 1;
 }
 
 /* "8,4" -> {8, 4, 3}; "ps" -> {3}. */
@@ -182,9 +280,12 @@ int main(int argc, char **argv)
         printf(" D %u funding %llu nodes %u script 5120", (unsigned)D, (unsigned long long)R, gz_tree_node_count(&q));
         print_hex(out_key, 32);
         printf(" rules %s\n", rules ? "yes" : "no");
+        free(kps);
+        free(pks);
+        free(mkeys);
         return 0;
     }
-    if (strcmp(argv[1], "build") != 0 || argc != 9 || strlen(argv[5]) != 64) { fprintf(stderr, "bad arguments\n"); return 2; }
+    if (strcmp(argv[1], "build") != 0 || (argc != 9 && argc != 10) || strlen(argv[5]) != 64) { fprintf(stderr, "bad arguments\n"); return 2; }
 
     gz_tree_build_in_t in;
     memset(&in, 0, sizeof in);
@@ -278,6 +379,14 @@ int main(int argc, char **argv)
         printf("member %u leaf %zu channel %llu script ", i + 1, leaf, (unsigned long long)nd->outputs[0].amount_sats);
         print_hex(nd->outputs[0].script_pubkey, nd->outputs[0].script_pubkey_len);
         printf("\n");
+    }
+    if (argc == 10) {
+        uint8_t to[64];
+        size_t to_len = strlen(argv[9]) / 2;
+        if (strlen(argv[9]) % 2 || to_len < 4 || to_len > sizeof to || !rules) { fprintf(stderr, "bad TO_SCRIPT\n"); return 2; }
+        for (size_t i = 0; i < to_len; i++)
+            if (!hexbyte(argv[9] + 2 * i, &to[i])) return 2;
+        if (!print_sweeps(f, &TREE, &kps[0], to, to_len, rate)) return 1;
     }
     factory_free(f);
     free(f);

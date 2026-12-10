@@ -166,11 +166,16 @@ static void test_sizes(void)
 {
     CHECK(GZ_NODE_MAX_EXITS == 4);
     CHECK(GZ_NODE_EXIT_PLANS == 16);
-    CHECK(gz_node_exit_size() == GZ_NODE_EXIT_PLANS * sizeof(gz_xe_t));
+    /* The one table (GZ_NODE_EXIT_PLANS engines), then the host's part of it (P5), aligned for it: no more. */
+    CHECK(gz_node_exit_size() >= GZ_NODE_EXIT_PLANS * sizeof(gz_xe_t) + sizeof(struct xs_hmem));
+    CHECK(gz_node_exit_size() < GZ_NODE_EXIT_PLANS * sizeof(gz_xe_t) + sizeof(struct xs_hmem) + _Alignof(struct xs_hmem));
     CHECK(GZ_NODE_EXIT_WATCHES == 4u * 3u * (8u + 2u));
     CHECK(GZ_NODE_MAX_WATCHES >= 2 * TE_MAX_WATCHES + GZ_NODE_MAX_SLOTS * TS_MAX_WATCHES +
                                     GZ_NODE_FUNDING_WATCHES + GZ_NODE_EXIT_WATCHES + CHP_MAX_WATCHES);
-    CHECK(GZ_NODE_MAX_WATCHES <= 512);          /* the program's chain worker holds 512 (program/pchain.h) */
+    /* The host's recovery's budget (P5) is the larger: GZ_NODE_EXIT_SLOTS of GZ_NODE_EXIT_HOST_WATCHES. */
+    CHECK(GZ_NODE_MAX_WATCHES == 2 * TE_MAX_WATCHES + GZ_NODE_MAX_SLOTS * TS_MAX_WATCHES + GZ_NODE_FUNDING_WATCHES +
+                                     GZ_NODE_EXIT_SLOTS * GZ_NODE_EXIT_HOST_WATCHES + CHP_MAX_WATCHES);
+    CHECK(GZ_NODE_MAX_WATCHES <= 1152);         /* the program's chain worker holds 1152 (GZP_MAX_WATCHES) */
 }
 
 /* ---- 2. no exit memory: leave-alone answers 503 -------------------------- */
@@ -1001,6 +1006,43 @@ static void test_unknown_records(void)
     h_free(&h);
 }
 
+/* The one exit table (C420): a member's node runs no host role. The host's
+ * recover command (P5) at a member with a plan answers 503 exit_unavailable
+ * and starts nothing (the member's plan stays its own, still offered); the
+ * host's own records (exit_hold, exit_destination, exit_release) in a
+ * member's journal are damage: the start is refused. */
+static void test_member_no_host_role(void)
+{
+    static const uint32_t host_recs[] = {GZ_XS_REC_HOLD, GZ_XS_REC_DEST, GZ_XE_REC_RELEASE};
+    h_t h;
+    h_arg_t a[1] = {{12, SCOPE, 32}};
+    size_t m;
+    build(4);
+    node_with_exits(&h, 0, 1);
+    CHECK(gz_xs_on((gz_node_t *)h.n) && !gz_xs_host_on((gz_node_t *)h.n));
+    go_live(&h, 0);
+    CHECK(h_records_of(&h, GZ_XE_REC_PLAN) == 1);
+    chain_ev(&h, GZ_CHAIN_NEW_TIP, 290000);
+    m = h_mark(&h);
+    CHECK(h_cmd(&h, GZ_CMD_EXIT_RECOVER, a, 1) == GZ_OK);
+    CHECK(h_said(&h, m, "result 503 exit_unavailable"));
+    CHECK(h_records_of(&h, GZ_XE_REC_STARTED) == 0);
+    CHECK(h_count(&h, m, GZ_ACTION_BROADCAST_PACKAGE) == 0 && h_count(&h, m, GZ_ACTION_BROADCAST) == 0);
+    m = h_mark(&h);
+    leave(&h, GZ_CMD_LEAVE_ALONE_PREVIEW);
+    CHECK(h_said(&h, m, "result 200"));
+    CHECK_NO_NODE_ERROR(&h);
+    h_free(&h);
+    for (size_t k = 0; k < sizeof host_recs / sizeof host_recs[0]; k++) {
+        node_with_exits(&h, 0, 1);
+        go_live(&h, 0);
+        CHECK(h_restart(&h) == GZ_OK);
+        add_exit_record(&h, host_recs[k]);
+        CHECK(h_restart(&h) == GZ_ERR_CORRUPT);
+        h_free(&h);
+    }
+}
+
 /* The watch budget: the exit engines take GZ_NODE_EXIT_WATCHES watches (the
  * deepest path, 3 (D + 2) each, for GZ_NODE_MAX_EXITS exits), and one more
  * is refused. */
@@ -1407,6 +1449,7 @@ int main(void)
     test_plans_table();
     test_live_retry();
     test_unknown_records();
+    test_member_no_host_role();
     test_watch_budget();
     test_s2_end_to_end();
     test_plan_before_live();

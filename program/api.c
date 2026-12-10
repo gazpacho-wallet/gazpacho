@@ -580,7 +580,9 @@ static void finish_held(gzp_api_t *a, int i)
     a->held[i].used = 0;
     a->held[i].waiting = 0;
     gz_jw_init(&w);
+    a->answer_rid = a->held[i].request_id;
     gzp_api_answer(a, a->held[i].call, a->held[i].object[0] ? a->held[i].object : NULL, a->held[i].params, &w);
+    a->answer_rid = NULL;
     body = malloc(w.len + 1);
     if (!body) abort();
     if (w.len) memcpy(body, w.buf, w.len);

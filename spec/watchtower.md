@@ -382,6 +382,7 @@ Each is recorded for the coordinator. All rest on tentative owner decisions of 2
 | WT-5 | The attention codes `no_live_tower`, `tower_behind`, `tower_lost_data` and the tower setting in `local-api.md` | `local-api.md` |
 | WT-6 | **Closed (review of #145, A-H1):** the restore guard's format 3 lists every open channel with its `revoked_high` (`safety-rule.md` R6, `journal.md` 8.3, `storage-encryption.md` 10.1); vector E9 for format 3 owed | — |
 | WT-7 | Kind 3, the old-leaf-state response | 1.1.0, `exit.md` open point 36 |
+| WT-8 | (Independent verification 2026-12-09, `docs/reviews/verifyscope-2026-12-09.md` M3, Medium; gap G18.) The member's tower key signs outside `signer/` (`gz_tw_sign` in the tower code, on the tower branches), though `signer/` is the one library allowed to hold secrets and sign. Whoever steals that key can act as the member toward its tower: delete or replace backups, exhaust the quota. Not counting a tower as a backup copy fails closed (balances stay at `UNPROTECTED_MAX`), so today it costs liveness only. Recommendation: a signer path for the tower key, or a written exemption showing the key is non-seed and scoped, before any balance relies on the tower | Owner; `docs/notes/keys.md`; WT-2 |
 
 ## 16. Tests owed
 
