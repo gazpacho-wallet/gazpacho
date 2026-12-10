@@ -24,7 +24,7 @@
  *         revoked), none for the host, none for a payment whose preimage is
  *         not given.
  *
- * Built again as test_channel_claim_off28 with rule 28 (ON_CHAIN_BY) off:
+ * Built again as test_channel_claim_off31 with rule 31 (ON_CHAIN_BY) off:
  * nothing is due at 680, only at h itself, when the host's timeout is
  * already valid (the loss). */
 #include "gazpacho/channel_claim.h"
@@ -88,7 +88,7 @@ static void cl1_trigger(void)
     CHECK(due == 0);
     n = gz_chcl_released(S.member.e, 680, d, 4, &due);
     CHECK(n == 1 && due == 0 && d[0].go_on_chain_by == 720);
-    printf("rule 28 off: nothing due at 680; only at h = 720, when the host's timeout is valid\n");
+    printf("rule 31 off: nothing due at 680; only at h = 720, when the host's timeout is valid\n");
 #endif
     /* not the host's */
     CHECK(gz_chcl_released(S.host.e, 900, d, 4, &due) == 0 && due == 0);

@@ -8,7 +8,7 @@
  *      coin and no key, so a locked watcher can send it;
  *   2. then from wallet coins, across all its factories, in row 186's
  *      order: penalty, then payment claim, then payout, then exit step
- *      (rule 29). One coin per concurrent child (rule 30): a coin in one
+ *      (rule 32). One coin per concurrent child (rule 33): a coin in one
  *      unconfirmed child is never offered to another, since TRUC lets each
  *      parent have one child and a coin spent twice makes one child
  *      invalid;
@@ -50,7 +50,7 @@ typedef struct {
 
 typedef struct {
     uint64_t value;
-    uint8_t in_use;        /* already in an unconfirmed child: never offered (rule 30) */
+    uint8_t in_use;        /* already in an unconfirmed child: never offered (rule 33) */
 } gz_chfs_coin_t;
 
 typedef enum {

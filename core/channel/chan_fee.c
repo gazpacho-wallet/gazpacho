@@ -20,7 +20,7 @@ int gz_chfs_assign(const gz_chfs_child_t *child, uint32_t n, gz_chfs_coin_t *coi
         pick[i].coin = 0;
         pick[i].src = child[i].anchor_fee >= child[i].need ? GZ_CHFS_SRC_ANCHOR : GZ_CHFS_SRC_CAPPED;
     }
-    /* 2. coins, kind by kind in row 186's order; with rule 29 off, the
+    /* 2. coins, kind by kind in row 186's order; with rule 32 off, the
      * caller's order alone */
     for (k = 0; k < GZ_CHFS_KINDS; k++) {
         for (i = 0; i < n; i++) {

@@ -21,7 +21,7 @@
  *         claim, an unconfirmed one and one naming another outpoint stay
  *         "not yet checked".
  *
- * Built again as test_channel_pfile_off26 with rule 26 (LOCKED_FACT) off,
+ * Built again as test_channel_pfile_off29 with rule 29 (LOCKED_FACT) off,
  * where it asserts the loss: a forged claim shown as fact. */
 #include "gazpacho/channel_engine.h"
 #include "gazpacho/channel_pfile.h"
@@ -313,10 +313,10 @@ static void pf3_claims(void)
         CHECK(gz_chpf_claim_fact(&f, &E, &seen) == 0);
         CHECK(gz_chpf_claim_fact(&f, NULL, NULL) == 0);
 #else
-        /* rule 26 off: the loss, a forged story shown as fact */
+        /* rule 29 off: the loss, a forged story shown as fact */
         CHECK(gz_chpf_claim_fact(&f, &E, &seen) == 1);
         CHECK(gz_chpf_claim_fact(&f, NULL, NULL) == 1);
-        printf("rule 26 off: a forged claim with no matching penalty is shown as fact\n");
+        printf("rule 29 off: a forged claim with no matching penalty is shown as fact\n");
 #endif
     }
 #if GZ_CH_RULE_OFF == 0
@@ -350,7 +350,7 @@ int main(void)
     pf1_through_the_file();
     pf2_refusals();
     pf3_claims();
-#elif GZ_CH_RULE_OFF == 26
+#elif GZ_CH_RULE_OFF == 29
     pf3_claims();
 #endif
     secp256k1_context_destroy(ctx);
