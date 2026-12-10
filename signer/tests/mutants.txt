@@ -195,7 +195,7 @@ sweep-pin-set	signer/sweep.c	    if (h->pin == GZ_SG_SWEEP_NO_PIN) h->pin = wall
 # check 9: SIGHASH_DEFAULT, the script path, the slot's own factory key
 sweep-sighash	signer/sweep.c	gzt_sigmsg(tx, spent, i, GZT_SIGHASH_DEFAULT, msg, &len)	gzt_sigmsg(tx, spent, i, GZT_SIGHASH_ALL, msg, &len)
 sweep-spend-type	signer/sweep.c	    msg[SW_SPEND_TYPE_AT] = 0x02;	
-sweep-key	signer/signer.c	1u + slot->key_index, kp, pub, xonly);	3u + slot->key_index, kp, pub, xonly);
+sweep-key	signer/signer.c	1u + slot->key_index, kp, pub, xonly);	3u + slot->key_index, kp, pub, xonly);	1
 # check 10: the fee
 sweep-fee-ceiling	signer/sweep.c	    if (fee > sweep_fee_at(sg->cfg.sweep_ceiling, vsize)) return GZ_SG_E_FEE;	
 sweep-fee-5pct	signer/sweep.c	    if (fee * 100u > total * GZ_SG_SWEEP_MAX_FEE_PCT) return GZ_SG_E_FEE;	
