@@ -228,7 +228,9 @@ SAFE lane: transaction building, the safety rule, the exit engine, the tower's b
 
 ## 15. PROPOSED (2026-12-10, `docs/design-2026-12/REAL-PAYOUT.md`): the leaf kickoff's output, and the coinless member
 
-**PROPOSED, not in force, for two reviews and the owner.** Appended rather than edited in place, because the open PR #222 lists changes to this file. Section 4 has no row for the leaf kickoff's output (INVERSION-PLACEMENT 5.1). The examples use step 144 and 4 states, so the versions carry nSequence 432, 288, 144 and 0, and D_max = 432.
+**PROPOSED, not in force, for two reviews and the owner.** Appended rather than edited in place, because the open PR #222 lists changes to this file. Section 4 has no row for the leaf kickoff's output (INVERSION-PLACEMENT 5.1). The examples use step 144 and 4 states, so the versions carry nSequence 432, 288, 144 and 0, and d_max = 432. W is a factory term, at least one step and at most 65,535 (default 144), as in PR #222 at `e5138b99`.
+- **The last version.** #222 proposes step × (states − 1 − v) + 1 (revinvb L3), so that it is not nSequence 0. Then d_max = 433, and every d_max + W below moves with it.
+- **Agreed.** It also keeps the kickoff's child slot free for a member's keyed bump.
 
 **15.1 Rows for section 4's table.**
 
@@ -237,28 +239,34 @@ SAFE lane: transaction building, the safety rule, the exit engine, the tower's b
 | **The leaf kickoff's output** (into the versions) | — | — | — | — | — | **Spent only by a version.** No payout and no host path (1242/1:692; this file's :84). A stall here is a delay, never a loss |
 | **Member-keyed output** on every version, one per member (D-realpayout-4) | — | P2TR to the member's own key (BIP 86, no script tree), V_key each, before the P2A | — | — | V_key from the stock, sized pin-proof at the term `key_bump_rate` (default 10 sat/vB): ⌈r × (V_ver + 1,000)⌉ − fee_ver − 1 + ⌈0.1 × 111⌉ + 330. That is 13,271 sat for a K = 2 leaf of 296 vB, and 15,399 for a wide leaf of 4 (511 vB) | PROPOSED, build target |
 | **The version's fee** | — | — | — | — | Each newer version carries a strictly higher pre-signed fee than the version it replaces, from the stock (1143/13:13) | PROPOSED, build target |
-| **Floor payout** on the leaf kickoff's output (option (a′), D-realpayout-3) | That output, key path | As a tree payout: each member its payout capacity plus an equal share of the rest (the creation split); P2A | Every leaf signer, at creation, never re-signed | Version 3; lock time E; **nSequence step × states = 576** (an exception to `safety-rule.md` C8's nSequence 1) | From the output | **OWNER OPTION only.** Until accepted: none (#215, `KICKOFF-PAYOUT.md`:143). Never with nSequence below step × states (REAL-PAYOUT 3 (a0)) |
+| **Payout at E of every stock** under the timed leaf (S₀ created by the version, and each S_k created by a chain step; D-realpayout-8) | That stock, key path | As 02:109 | As 02:109 | Version 3; lock time E; **nSequence W** (an exception to C8's nSequence 1; 02's fixed leaf keeps 1) | From the stock | **PROPOSED, build target**, required with or without the floor. Each step P_{k+1} (nSequence 1) has W − 1 blocks after S_k confirms, wherever that is |
+| **Floor payout** on the leaf kickoff's output (option (a′), D-realpayout-3) | That output, key path | As a tree payout: each member its payout capacity plus an equal share of the rest (the creation split); P2A | Every leaf signer, at creation, never re-signed | Version 3; lock time E; **nSequence d_max + W** (576 by default; an exception to `safety-rule.md` C8's nSequence 1) | From the output | **OWNER OPTION only.** It is PR #222's recommendation at `e5138b99`. Until accepted: none (#215, `KICKOFF-PAYOUT.md`:143). Never with nSequence below d_max + W (REAL-PAYOUT 3 (a0)) |
 
-**15.2 The poison (TLV-3) has an exception.** A replaced version's member-keyed outputs pay one member alone. Nothing is poisoned for them, and a proposal that includes such a poison is refused.
+**15.2 The poison (TLV-3) has an exception.** The stock payouts' lock W does not change the poison: the poison spends outputs of a replaced version, and its rule of nSequence 1 stays as section 4 states it. A replaced version's member-keyed outputs pay one member alone. Nothing is poisoned for them, and a proposal that includes such a poison is refused.
 
 **15.3 Coverage and deadlines.**
 - **Coverage.** It is the minimum over every loss frontier: the upper payouts at E, the poison split of every older version, the payouts of every chain step, and the floor if adopted. The leaf kickoff's output without a floor is a delay frontier, shown as the by-E guarantee (02 section 14.2).
-- **The host's deadline.** `host_force_by` includes D_max (1143/21:9). The host publishes every un-exited leaf kickoff, then the newest version, before E − D_max − (path)·A − M.
-- **A member above coverage** keeps 02's deadline (the kickoff confirmed before E) and section 7's once-per-step duty with a coin. With the floor adopted it must also confirm the newest version before h_k + 576 − M.
+- **The host's deadline.** `host_force_by` includes d_max (1143/21:9). The host publishes every un-exited leaf kickoff, then the newest version, before E − d_max − (path)·A − M.
+- **A member above coverage** keeps 02's deadline (the kickoff confirmed before E) and section 7's once-per-step duty with a coin. Then, wherever the kickoff confirms:
+  - each step of its own chain must be buried M deep within W − 1 − M blocks of its parent confirming;
+  - with the floor adopted, the newest version also within d_max + W − d_v − M blocks;
+  - M is at least the reorg depth the wallet assumes.
+- **The coin.** C-5's coin is sized to meet these windows at C-5's stated rate. A spike above that rate for longer than a window costs the excess, which is the protection's stated limit (#222 `e5138b99` rule 2).
 
 **15.4 Paths.**
 
 | # | Path | Trigger | Who acts | End state | Worst loss: member / host |
 |---|---|---|---|---|---|
 | TL-13 | Host confirms the leaf kickoff and stops; coinless member; fee spike | Host stalls | Member bumps the newest version from its keyed output, up to `key_bump_rate`; above it, waits | Newest version confirms; its payouts pay at once if after E | 0 (a delay above `key_bump_rate`; with the floor, the creation split at max(E, h_k + 576)) / its fees |
-| TL-14 | Host confirms the leaf kickoff late (E − 100, or after E) | Host | A member above coverage confirms the newest version with its coin | Newest confirms | 0 if it does. Without a floor nothing races the version. With the floor, the excess only if the member misses h_k + 576 − M / — |
-| TL-15 | A member publishes the leaf kickoff late | Member | The host confirms the newest version (its duty under 1143/21:9) | Newest confirms | 0 / its fees; with the floor, its sides only if it leaves every version unconfirmed for 576 blocks |
+| TL-14 | Host confirms the leaf kickoff late (E − 100, or after E) | Host | A member above coverage confirms the newest version, then each of its chain steps, with its coin | Newest and its chain confirm | 0 if it does. Each stock payout waits W after its stock confirms, so steps do not race it. With the floor, the newest version must also land before h_k + d_max + W − M. Otherwise the excess / — |
+| TL-15 | A member publishes the leaf kickoff late | Member | The host confirms the newest version (its duty under 1143/21:9) | Newest confirms | 0 / its fees; with the floor, its sides only if it leaves every version unconfirmed for d_max + W blocks |
 
 **15.5 Tests (to write first; `REAL-PAYOUT.md` 8).**
-- **RP-1:** a payout on this output with nSequence below 576 is refused.
+- **RP-1:** a payout on this output with nSequence below d_max + W is refused.
+- **RP-9:** the stock-payout lock without a floor (#222's RIP-4 case). A stock payout with nSequence 1 under a timed leaf is refused.
 - **RP-3, RP-4:** the keyed bump, at 10 sat/vB and against a pin.
 - **RP-5:** above `key_bump_rate` the money waits and is paid in full.
 - **RP-6, RP-7:** the floor, if adopted.
 - **RP-8:** no poison for a keyed output.
 
-**15.6 Decision.** `[DEVIATION] TLV-9 (D-realpayout-3, D-realpayout-4) The leaf kickoff's output and the coinless member — designer: no payout on a kickoff output (1242/1:692); remedies the poison, a higher fee per newer state, pressure from above and a reserve coin above coverage — options: payout at E (unsafe); floor at E + D_max + margin; floor with nSequence step × states; member-keyed outputs; fee ladder; a coin for all; baseline only — choice: baseline + member-keyed outputs + a higher fee per newer version, with the floor (nSequence 576) only if the owner accepts the deviation; until then no payout on that output — revisit if signet shows stalls above key_bump_rate.`
+**15.6 Decision.** `[DEVIATION] TLV-9 (D-realpayout-3, D-realpayout-4, D-realpayout-8) The leaf kickoff's output, the stock payouts and the coinless member — designer: no payout on a kickoff output (1242/1:692), stock payouts plain nLockTime; remedies the poison, a higher fee per newer state, pressure from above and a reserve coin above coverage — options: payout at E (unsafe); floor at E + d_max + margin; floor with nSequence d_max + W; member-keyed outputs; fee ladder; a coin for all; baseline only; and for stock payouts nSequence W or a longer member deadline — choice: baseline + member-keyed outputs + a higher fee per newer version + nSequence W on every stock payout under the timed leaf, with the floor (nSequence d_max + W, PR #222's choice at e5138b99) only if the owner accepts the deviation from 692; until then no payout on that output — revisit if signet shows stalls above key_bump_rate, or if pinval P2 finds the stock lock pins.`
