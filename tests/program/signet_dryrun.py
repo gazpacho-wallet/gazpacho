@@ -292,15 +292,15 @@ def main():
         x = v[name]
         try:
             with open(os.path.join(work, name, "fund-count")) as f:
-                runs = len(f.read().splitlines())
+                paid = len(f.read().splitlines())
         except OSError:
-            runs = 0
-        check(runs == 1 and x.get("fund_requests") == 1 and x.get("coins_at_address") == 1 and x.get("coin_sat") == 100000
+            paid = 0
+        check(paid == 1 and x.get("fund_requests") == 1 and x.get("coins_at_address") == 1 and x.get("coin_sat") == 100000
               and x.get("test_restarts") == restarts and (why is None or why in (x.get("fund_doubt") or ""))
               and (why is not None or not x.get("fund_doubt")),
               "%s: the paying wallet paid, then %s; the driver stopped in doubt and, resumed with --funding-checked, "
               "never ran it again: the command ran %d time(s), %s coin(s) of 100,000 sat at the host's address, from "
-              "the chain (%s)" % (name, why or "the driver died before its record", runs, x.get("coins_at_address"),
+              "the chain (%s)" % (name, why or "the driver died before its record", paid, x.get("coins_at_address"),
                                   x.get("fund_doubt")))
     if "f5" in v:
         x = v["f5"]
