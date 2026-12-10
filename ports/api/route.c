@@ -214,7 +214,8 @@ static const gz_route ROUTES[] = {
        S_CLOSE_APPROVE, NULL),
     S1(M_POST, "/api/v1/factories/{fac}/close/decline", H_CALL, GZ_API_C_CLOSE_DECLINE, F_RID | F_ACT, S_RID, NULL),
     S1(M_POST, "/api/v1/factories/{fac}/close/preview", H_CALL, GZ_API_C_CLOSE_PREVIEW, 0, S_CLOSE_PREVIEW, NULL),
-    S1(M_POST, "/api/v1/factories/{fac}/close", H_CALL, GZ_API_C_CLOSE, F_RID | F_ACT, S_CLOSE, NULL),
+    /* the host's close: kind B, a fresh sign-in (16.5) */
+    S1(M_POST, "/api/v1/factories/{fac}/close", H_CALL, GZ_API_C_CLOSE, F_RID | F_FRESH | F_ACT, S_CLOSE, NULL),
     RES(M_GET, "/api/v1/factories/{x}/move", R_100),
     RES(M_POST, "/api/v1/factories/{x}/move", R_100),
     RES(M_GET, "/api/v1/schedule", R_100),
