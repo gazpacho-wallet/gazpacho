@@ -146,12 +146,12 @@ Recorded at the owner's request (decision C542, 2026-12-10). The rules are in `s
 
 **The attack.** A transaction must confirm by a date, and one of its outputs, or an output of an unconfirmed parent, can be spent by someone else. The attacker spends that output with a child that evicts the honest fee child (by sibling eviction, or by a direct conflict). Then it double-spends the evicting transaction's other input with a plain transaction, so the step is left with no child at all. It repeats this before every block until the date passes. No pin is involved, so a coin does not help, and neither TRUC nor nSequence 1 bounds it.
 
-**History.** Antoine Riard fully disclosed it for Lightning HTLCs to the bitcoin-dev and lightning-dev lists in October 2023, after a responsible disclosure to the implementations (Bitcoin Optech newsletters 273 and 274). It was assigned CVE-2023-40231 to CVE-2023-40234, one for each of Eclair, LDK, Core Lightning and LND. Optech reported these mitigations:
+**History.** Antoine Riard fully disclosed it for Lightning HTLCs to the bitcoin-dev and lightning-dev lists on 16 October 2023 ("All your mempool are belong to us"), after a responsible disclosure to the implementations (Bitcoin Optech newsletters 273 and 274). His disclosure gives CVE-2023-40231 to CVE-2023-40234 for the four implementations, Eclair, LDK, Core Lightning and LND; the CVE records are reserved and were never published (MITRE, checked 2026-12-10). Optech reported these mitigations:
 - all four implementations rebroadcast more often;
 - Eclair and LND scan the mempool for payment secrets when forwarding;
 - longer CLTV expiry deltas, discussed as a general mitigation.
 
-The developers said the mitigations make the attack less practical without removing it. Optech called rebroadcasting plus longer timeouts possibly the most effective mitigation.
+Optech (newsletter 273) wrote that the mitigations make the attack less practical without removing the underlying concern. Some developers were more sceptical (newsletter 274): Matt Corallo, "the deployed mitigations are not expected to fix this issue"; Olaoluwa Osuntokun called it "a rather fragile attack". Optech's replacement-cycling topic page calls rebroadcasting plus longer timeouts possibly the most effective mitigation. That doubt is why Gazpacho also caps claims.
 
 **Where it applies in Gazpacho.** Every unconfirmed step with an output that another party can spend: a tree step's pay-to-anchor output, the member's output on the host's commitment, a payment output, and the counterparty's own spend of a payment output. It runs in three directions:
 - the host, or an outside party, against a member's payment claim;
@@ -166,7 +166,7 @@ The developers said the mitigations make the attack less practical without remov
 | Fee bumping against the deadline | A **climb per payment across steps**: ×2 per block lost against the plan (schedule C, pinval round 4), carried across the whole dated path from max(estimate, 0.11 sat/vB), with the estimate read afresh every block. One budget per path, with a rolling share per step, so the attacker cannot drain it |
 | Mempool scanning for secrets | **Secret scanning** on the own node and on servers outside the host's operator; a revealed secret settles upstream at once |
 | Longer CLTV deltas | **Deadline margins**: H18's delta and `go_on_chain_by` cover the whole path, including the tree steps |
-| None | **The cap**: a coin-holder's released incoming payment is protected up to S* of the tightest accepted cell (5 steps in 34 blocks), about 390,000 sat; above it, and for coinless or locked members, it counts toward `UNPROTECTED_MAX` |
+| None | **The cap**: a coin-holder's released incoming payment is protected against cycling up to S* of the tightest accepted cell (5 steps in 34 blocks), about 390,000 sat, and against the keyless-anchor pin only from A5_min, tested at acceptance at `htlc_protect_rate` (203,080 sat at d = 1). Outside that range, and for coinless or locked members, it counts toward `UNPROTECTED_MAX` |
 
 **Measured costs** (regtest, Bitcoin Core 29.1, a 4-member tree; pinval rounds 2 and 3 and `spec/exit.md` 5.4):
 
@@ -187,7 +187,9 @@ The developers said the mitigations make the attack less practical without remov
 - The host's spare and its router payments are its own exposure (`spec/exit.md` open point 50; a host-side `max_htlc`).
 - A mining attacker recovers its hash share of the fees.
 - A secret-revealing spend sent privately to a miner defeats scanning.
-- Griefing can raise the honest party's fees up to the path's budget.
+- Griefing can raise the honest party's fees up to the path's budget, at only about 0.3 to 0.4 × that cost to the attacker under schedule C.
+- The keyless-anchor pin on a claim below A5_min: the per-step share cannot evict the occupant, so the host can hold the claim for free while the market stays high. Such claims count toward `UNPROTECTED_MAX` at acceptance.
+- The margin at the cap is thin in its own cell (5 steps in 34 blocks: theft costs about 1.0 to 1.05 × S near 390,000), so a miner's hash share or a small model error makes cycling profitable there; on-time claims have large margins.
 
 ## 3. Not defended, in one list
 
