@@ -55,7 +55,7 @@ core/lobby/host.c	hook:sign	4
 core/lobby/include/gazpacho/lobby.h	hook:sign	1
 core/lobby/member.c	hook:sign	1
 core/lobby/wire.c	hook:sign	1
-core/node/lobbyslot.c	hook:sign	3
+core/node/lobbyslot.c	hook:sign	2
 core/node/lobbyslot.c	ls_sign	2
 core/signing/signing.c	secp256k1_musig_nonce_gen	1
 core/signing/signing.c	secp256k1_musig_partial_sign	1
