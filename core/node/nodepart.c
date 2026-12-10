@@ -806,6 +806,9 @@ gz_status_t np_message(gz_node_t *c, const gz_event_t *ev, gz_action_list_t *out
         if (!c->chp_on) return node_only(c, out, DROP_NO_ENGINE, ev->u.message.kind, NULL);
         return gz_c_bracket(c, ENG_CHAN, ev, out);
     case RT_TEST:   return gz_c_bracket(c, r.eng, ev, out);
+    case RT_CLOSE:
+        if (!gz_cl_on(c)) return node_only(c, out, DROP_NO_ENGINE, ev->u.message.kind, NULL);
+        return gz_c_bracket(c, ENG_EXIT, ev, out);
     case RT_LISTING: return limited_hello(c, conn, ev, 0, out);
     case RT_UNKNOWN_HELLO: return limited_hello(c, conn, ev, 1, out);
     case RT_ENDED_HELLO: return limited_hello(c, conn, ev, 2 + r.slot, out);

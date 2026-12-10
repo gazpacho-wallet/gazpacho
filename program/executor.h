@@ -79,6 +79,7 @@ typedef struct {
     void *sign_mem;              /* gz_node_sign_size() bytes, the signing engine's, made once per process */
     void *chan;                  /* test build: the channel port's signer (chan_signer.h), made once per process */
     void *exit_mem;              /* gz_node_exit_size() bytes, the exit engines' (P4, P5), made once per process */
+    void *close_mem;             /* gz_node_close_size() bytes, the cooperative close's (closeslot.c), made once per process */
     int test_locked_once;        /* tests: --test-lock-after-drop has locked */
     gz_tree_crypto_t tree_crypto;  /* the signing engine's builders' provider (tree.h) */
     gz_runner_t runner;

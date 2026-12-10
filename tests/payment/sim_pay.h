@@ -344,7 +344,7 @@ static inline int sp_pay_init(sp_t *S, sp_node_t *nd)
     nd->cfg.onion.build = sp_build;
     nd->cfg.onion.peel = sp_peel;
     nd->cfg.random.ctx = nd;
-    nd->cfg.random.secret = sp_secret;
+    nd->cfg.random.fill = sp_secret;
     nd->cfg.n_ch = nd->n_ch;
     for (k = 0; k < nd->n_ch; k++) {
         if (gz_che_init(nd->e[k], &nd->ccfg[k]) != GZ_CHE_OK) return 0;
