@@ -73,6 +73,7 @@ import os
 import re
 import shlex
 import shutil
+import socket
 import struct
 import subprocess
 import sys
@@ -99,6 +100,11 @@ SIGNET_SERVERS = (("https://mempool.space/signet/api", "mempool.space"),
 FEE_RATE_SAT_KVB = 100        # 0.1 sat/vB: the owner's rule, and T1's tree rate
 CHANNEL_SAT = 10000           # integration F14: a host + 3 factory fits one 0.001 coin
 LIFETIME, WINDDOWN = 144, 36  # T1: E = the tip at the begin + 180
+# The host's lobby port: from this fixed range, never the kernel's ephemeral range
+# (/proc/sys/net/ipv4/ip_local_port_range, 32768-60999 on the build server), where an outgoing connection
+# (hours later, after the daily reboot) could hold it when the host starts again (runbook 10.7).
+LOBBY_PORTS = (20000, 29999)
+EPHEMERAL_RANGE = "/proc/sys/net/ipv4/ip_local_port_range"
 BURIAL = 3                    # B
 DEADLINE_BLOCKS = 36          # the members' funding deadline after their ack
 S6_LIFETIME, S6_WINDDOWN = 72, 40   # S6 run B (plan 2.6): E = begin + 112
@@ -199,6 +205,51 @@ class Record:
 
     def get(self, k, d=None):
         return self.state["values"].get(k, d)
+
+
+# ---------------------------------------------------------------- the host's lobby port
+
+def ephemeral_range(path=EPHEMERAL_RANGE):
+    """(low, high) of the kernel's ephemeral ports; fails closed (the whole port space) if unreadable."""
+    try:
+        with open(path) as f:
+            lo, hi = (int(x) for x in f.read().split()[:2])
+        return lo, hi
+    except (OSError, ValueError):
+        return 1, 65535
+
+
+def port_free(port):
+    """Nothing listens on or holds 127.0.0.1:port (SO_REUSEADDR: a TIME_WAIT left by the last run does not
+    count, as it does not stop the host's own bind)."""
+    s = socket.socket()
+    try:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s.bind(("127.0.0.1", port))
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()
+
+
+def lobby_port(seed, path=EPHEMERAL_RANGE):
+    """A free port of LOBBY_PORTS outside the ephemeral range, the scan starting at an offset from `seed`
+    (the run's folder) so that runs started together pick different ports. None if there is none."""
+    lo, hi = LOBBY_PORTS
+    elo, ehi = ephemeral_range(path)
+    ports = [p for p in range(lo, hi + 1) if not elo <= p <= ehi]
+    if not ports:
+        return None
+    start = int(hashlib.sha256(seed.encode()).hexdigest(), 16) % len(ports)
+    for p in ports[start:] + ports[:start]:
+        if port_free(p):
+            return p
+    return None
+
+
+class PortBusy(RuntimeError):
+    pass
 
 
 # ---------------------------------------------------------------- chain backends
@@ -448,21 +499,39 @@ class World(lobby.World):
         self.logs = os.path.join(private, "logs")
         os.makedirs(self.logs, exist_ok=True)
         # The host listens where it listened at the lobby: each member's journal holds the address its JOIN
-        # named and reconnects there, so a host started again must be found at the same address (F10).
-        self.procs, self.port, self.hkey, self.runs = [], port or lobby.free_port(), hkey, {}
+        # named and reconnects there, so a host started again must be found at the same address (F10). A
+        # world made before the lobby (port None) has no host yet: start_lobby picks its port.
+        self.procs, self.port, self.hkey, self.runs = [], port, hkey, {}
+        self.busy_wait = 60         # seconds a held lobby port is waited for before host() fails closed
         # Process logs are numbered per run of the driver; a resumed run starts after the last.
         for f in os.listdir(self.logs):
             m = re.match(r"(\w+)-(\d+)\.", f)
             if m:
                 self.runs[m.group(1)] = max(self.runs.get(m.group(1), 0), int(m.group(2)))
 
+    def host(self, *extra):
+        """The host, on its lobby port. If something else holds the port, wait up to a minute, then fail
+        closed: nothing is started, signed or sent; the step runs again once the port is free."""
+        if self.port is None:
+            raise RuntimeError("the host's lobby port is not chosen yet")
+        end = time.time() + self.busy_wait
+        while not port_free(self.port):
+            if time.time() > end:
+                raise PortBusy("host port %d busy (something else holds 127.0.0.1:%d): nothing was started; "
+                               "retry this step once the port is free (runbook 10.7)" % (self.port, self.port))
+            time.sleep(2)
+        return super().host(*extra)
+
     def args(self, who, role):
         a = [self.exe, "--data-dir", os.path.join(self.work, who), "--role", role, "--name", who]
         a += self.chain.program_args() + ["--no-interface", "--test-engines", "0", "--test-commands"]
+        # No lobby port yet (a host tool, or a run that never had a lobby): any port will do, as nothing
+        # listens on it for long (host() itself refuses to start without the lobby's port).
+        port = self.port if self.port is not None else lobby.free_port()
         if role == "host":
-            a += ["--listen", "127.0.0.1:%d" % self.port, "--max-per-address", "0"]
+            a += ["--listen", "127.0.0.1:%d" % port, "--max-per-address", "0"]
         else:
-            a += ["--reconnect-ms", "100", "--connect", "%s@127.0.0.1:%d" % (self.hkey, self.port)]
+            a += ["--reconnect-ms", "100", "--connect", "%s@127.0.0.1:%d" % (self.hkey, port)]
         return a
 
     def _start(self, who, role, extra):
@@ -518,7 +587,12 @@ def start_lobby(ctx, n, fund_sat, host_extra=(), member_extra=None, life=(LIFETI
     if rec.get("form_started") and not rec.done("form"):
         raise RuntimeError("the lobby step was interrupted (it has live parties and does not resume): "
                            "see the runbook, 'A step with live parties was interrupted'")
-    w = World(ctx.program, ctx.private, chain)
+    port = rec.get("host_port") or lobby_port(ctx.out)
+    if not rec.check(port is not None, "the host's lobby port, free, from %d-%d outside the ephemeral range %d-%d (%s)"
+                     % (LOBBY_PORTS + ephemeral_range() + (port,))):
+        raise RuntimeError("no free lobby port")
+    rec.finish("port", host_port=port)
+    w = World(ctx.program, ctx.private, chain, port=port)
     addr = w.host_address()
     if not rec.check(addr is not None, "the host's first receive address"):
         raise RuntimeError("no host address")
@@ -530,7 +604,7 @@ def start_lobby(ctx, n, fund_sat, host_extra=(), member_extra=None, life=(LIFETI
     h = w.host(*(list(host_extra) + chain.fast_args()))
     if not rec.check(lobby.started(h) and w.hkey is not None, "the host starts"):
         raise RuntimeError("the host did not start")
-    rec.finish("host-key", hkey=w.hkey, host_port=w.port)
+    rec.finish("host-key", hkey=w.hkey)
     rec.check(h.wait_for(r"wallet-coins count=1 total_sat=%d" % fund_sat, timeout=ctx.slow(60, 900)) is not None,
               "the host's wallet port finds its coin")
     t = make_terms(w.hkey, n, lifetime=life[0], winddown=life[1], minimum=minimum)
@@ -1366,13 +1440,21 @@ def run_close(ctx):
             amounts = {p.name.split("-")[0]: int(buried(p).group(1)) if buried(p) else None for p in [h] + list(ps.values())}
             rec.check(ok and amounts.get("host") == host_sat and all(amounts.get(n) == 0 for n in names),
                       "F10: every party records the close buried with its amount: host %d, each member 0 (%s)" % (host_sat, amounts))
+            # The host's output pays its own wallet: the receive index its program took for this factory's
+            # destination (as P5's sweeps are checked), kept for the sweep back (section 7).
+            dests = {taproot_script(m.group(2)): int(m.group(1)) for m in
+                     (re.search(r"exit-destination-address index=(\d+) address=(\w+)", ln) for ln in h.lines) if m}
+            host_index = dests.get(host_spk)
+            rec.check(host_index is not None, "F10: the close's host output %s... pays the host wallet's own receive "
+                      "index %s (the host's destinations: %s)" % (host_spk[:20], host_index, sorted(dests.values())))
             res = chain.broadcast(tree(rec)[0]["tx"])
-            rec.check(not any(ok for _, ok, _ in res), "F10: the root kickoff is refused by every server: its input is spent (%s)"
-                      % "; ".join(a[:60] for _, _, a in res))
+            rec.check(len(res) == len(chain.servers) and all(not ok and "missingorspent" in a for _, ok, a in res),
+                      "F10: the root kickoff is refused by every server, each for its input spent (missingorspent): %s"
+                      % "; ".join(a[:90] for _, _, a in res))
             rec.check(not bad_lines(ps.values()), "F10: no bad line in any member (%s)" % bad_lines(ps.values())[:2])
             lobby.check = rec.check
             ww.clean("F10")
-            rec.finish("close", close_txid=ctxid, close_host_sat=host_sat, close_host_script=host_spk, close_fee=fee,
+            rec.finish("close", close_txid=ctxid, close_host_sat=host_sat, close_host_script=host_spk, close_host_index=host_index, close_fee=fee,
                        close_vsize=tx["vsize"], close_amounts=amounts)
             rec.log("host + %d" % len(names), "the cooperative close %s: host %d, members %s, fee %d" % (
                 ctxid, host_sat, {n: amounts.get(n) for n in names}, fee), chain.tip())
