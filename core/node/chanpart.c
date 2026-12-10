@@ -1143,7 +1143,7 @@ static int pay_setup(gz_node_t *c, const chp_chan_t *first)
         p->b4.ecdh.ctx = c;
         p->b4.ecdh.ecdh = pay_ecdh;
         p->pcfg.random.ctx = c;
-        p->pcfg.random.secret = pay_secret;
+        p->pcfg.random.fill = pay_secret;
         p->b4.random = p->pcfg.random;
         gz_pay_bolt4_port(&p->b4, &p->pcfg.onion);
         p->pcfg.batch.ctx = c;
