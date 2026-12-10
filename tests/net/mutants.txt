@@ -330,3 +330,7 @@ mbC-cas-immediate	ports/net/peers.c	c->close_by = now_ms() + (queued(c) ? p->cfg
 mbC-replace-outbound	ports/net/peers.c	if (o == c || o->outbound || !o->init_got	if (o == c || !o->init_got
 mbC-testkind-scope-off	ports/net/envelope.c	    if (kind == GZ_ENV_KIND_TEST && !all_zero(scope, 32)) {	    if (0) {
 mbC-testkind-split	ports/net/peers.c	    if (kind == GZ_ENV_KIND_TEST) return send_refused(p, c, GZ_PEERS_ERR_TOO_BIG); /* never split */	    (void)0;
+# Triage of the close PR's survivor (second reviews of the cooperative close, Nit N1):
+# equivalent pin-compare-gone: as the initiator the member's rs is the pinned key itself (gz_noise_init_initiator
+#   takes it), and act two's MAC already depends on ECDH with it (gz_noise_act2_read), so the compare cannot fail;
+#   it is kept against a later change to the state machine, as its comment says.

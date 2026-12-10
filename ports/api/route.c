@@ -79,7 +79,8 @@ static const field S_RECOVER[] = {{"request_id", T_STR, 1}, {"preview_id", T_STR
                                   {"confirm_back_sat", T_INT, 1}, {"passphrase", T_STR, 1}, {NULL, 0, 0}};
 /* Leaving alone (16.3): the person confirms the words and the amount it showed. */
 static const field S_LEAVE[] = {{"request_id", T_STR, 1}, {"preview_id", T_STR, 1}, {"confirm", T_STR, 1},
-                                {"confirm_amount_sat_estimate", T_INT, 1}, {"passphrase", T_STR, 1}, {NULL, 0, 0}};
+                                {"confirm_amount_sat_estimate", T_INT, 1}, {"passphrase", T_STR, 1},
+                                {"insist", T_BOOL, 0}, {NULL, 0, 0}};
 /* The cooperative close (16.5). */
 static const field S_CLOSE_APPROVE[] = {{"request_id", T_STR, 1}, {"confirm", T_STR, 1}, {"passphrase", T_STR, 1},
                                         {NULL, 0, 0}};

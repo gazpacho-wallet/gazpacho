@@ -1251,6 +1251,8 @@ typedef struct {
     uint64_t approval_ms;
     uint8_t pinned;                 /* a close record of the factory is in the journal (approval, plan, status): the
                                      * basis is never given up for another while its close has not ended (H1) */
+    uint8_t spent;                  /* memory only: the funding output's spend, by anything, is buried: the factory
+                                     * has ended for the close (revcl2a M1) */
 } cl_basis_t;
 /* Fill a member's basis from its open lobby and the round whose funding went Live (signslot.c): 1, or 0. */
 int gz_sg_close_basis_member(gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *funding, cl_basis_t *b);
@@ -1297,6 +1299,8 @@ void gz_cl_in_call(gz_node_t *c, int on);
 gz_status_t gz_cl_timer(gz_node_t *c, gz_action_list_t *out);
 int gz_cl_spend_is_close(const gz_node_t *c, const gz_event_t *ev);
 int gz_cl_scope_keys(const gz_node_t *c, const uint8_t scope[32], int *host, uint32_t *epoch, uint32_t *index);
+/* A member holds a signed close of the factory, not yet buried or Dead (close.md 8, A-L5): 1, or 0. */
+int gz_cl_holds_open(const gz_node_t *c, const uint8_t scope[32]);
 
 #ifdef GZ_TEST_KINDS
 gz_status_t gz_ss_load(gz_node_t *c, const gz_record_t *rec);

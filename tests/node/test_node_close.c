@@ -1793,6 +1793,154 @@ static void test_unfinished_completed_by_others(void)
     free_all();
 }
 
+/* ---- 23. revcl2a ------------------------------------------------------------------------------------- */
+
+/* A close_plan record of factory `scope` (journal.md 9.1), for check `check`. */
+static size_t plan_rec(const uint8_t scope[32], const uint8_t check[32], uint8_t *o, size_t cap)
+{
+    size_t at = 0;
+    uint8_t v[8 * NM];
+    memset(v, 0, sizeof v);
+    CHECK(gz_rec_put(o, cap, &at, 2, scope, 32) == GZ_OK);
+    CHECK(gz_rec_put(o, cap, &at, 4, check, 32) == GZ_OK);
+    CHECK(gz_rec_put(o, cap, &at, 6, v, 8 * NM) == GZ_OK);
+    gz_put_u32(v, DEST_INDEX);
+    CHECK(gz_rec_put(o, cap, &at, 8, v, 4) == GZ_OK);
+    CHECK(gz_rec_put(o, cap, &at, 10, DEST_SCRIPT, 34) == GZ_OK);
+    gz_put_u64(v, 100);
+    CHECK(gz_rec_put(o, cap, &at, 12, v, 8) == GZ_OK);
+    gz_put_u32(v, 500);
+    CHECK(gz_rec_put(o, cap, &at, 14, v, 4) == GZ_OK);
+    return at;
+}
+
+/* M1: the host's journal holds GZ_NODE_CLOSES + 1 other factories, each with a close_plan and nothing held
+ * (closes that were cancelled after their plan). It starts with nothing skipped, and F closes; after another
+ * restart too. */
+static void test_host_plans_at_load(void)
+{
+    uint8_t rec[8192], s[32], chk[32];
+    size_t n;
+    world();
+    for (uint32_t i = 0; i < NP; i++) party(i);
+    for (uint32_t k = 0; k <= GZ_NODE_CLOSES; k++) {
+        other_basis(0, k, rec, &n, sizeof rec);
+        h_add_batch(&H[0], 1, 2 + 2 * k, REC_BASIS, rec, n);
+        other_scope(k, s);
+        memset(chk, 0x30 + (int)k, 32);
+        n = plan_rec(s, chk, rec, sizeof rec);
+        h_add_batch(&H[0], 1, 3 + 2 * k, GZ_CLOSE_REC_PLAN, rec, n);
+    }
+    h_new_node(&H[0]);
+    start_all();
+    CHECK(!h_said(&H[0], 0, "close-load-skipped"));
+    restart(0);
+    CHECK(!h_said(&H[0], 0, "close-load-skipped"));
+    for (uint32_t j = 1; j <= NM; j++) CHECK(approve(j, GZ_CA_APPROVED) == GZ_OK);
+    size_t m0 = h_mark(&H[0]);
+    CHECK(close_cmd() == GZ_OK);
+    CHECK(strstr(result_of(0, m0), "result 202") != NULL);
+    pump();
+    CHECK(h_said(&H[0], m0, "close-propose scope=5c5c5c5c attempt=1"));
+    CHECK(NBC == NP && saved_of(0, GZ_CLOSE_REC_PLAN) == GZ_NODE_CLOSES + 2);
+    free_all();
+}
+
+/* M1: the funding spent by another transaction (a root kickoff), buried: the factory has ended for the close
+ * whatever spent it. The host's close (after an earlier check, cancelled: m2 had given no word) and m1's change
+ * of its word are refused (409 factory_ended); nothing is sent or saved, and m1's entry is free again. */
+static void test_spent_buried_ends(void)
+{
+    uint8_t kickoff[32];
+    memset(kickoff, 0xab, 32);
+    world();
+    for (uint32_t i = 0; i < NP; i++) party(i);
+    start_all();
+    CHECK(approve(1, GZ_CA_APPROVED) == GZ_OK);
+    size_t m0 = h_mark(&H[0]);
+    CHECK(close_cmd() == GZ_OK);
+    pump();
+    CHECK(h_said(&H[0], m0, "close-cancel scope=5c5c5c5c reason=1"));
+    uint32_t B = gz_exit_signet().B;
+    for (uint32_t i = 0; i < 2; i++) chain(i, GZ_CHAIN_OUTPOINT_SPENT, kickoff, 1, B - 1, 601);
+    m0 = h_mark(&H[0]);
+    CHECK(close_cmd() == GZ_OK);                         /* not buried yet: the check goes (members answer 5) */
+    CHECK(strstr(result_of(0, m0), "result 202") != NULL);
+    pump();
+    for (uint32_t i = 0; i < 2; i++) chain(i, GZ_CHAIN_OUTPOINT_SPENT, kickoff, 1, B, 601);
+    size_t m1 = h_mark(&H[1]), a1 = saved_of(1, GZ_CLOSE_REC_APPROVAL);
+    m0 = h_mark(&H[0]);
+    CHECK(close_cmd() == GZ_OK);
+    CHECK(strstr(result_of(0, m0), "result 409 factory_ended") != NULL);
+    CHECK(sent_of(0, m0, GZ_KIND_CLOSE_CHECK) == 0);
+    CHECK(approve(1, GZ_CA_DECLINED) == GZ_OK);
+    CHECK(strstr(result_of(1, m1), "result 409 factory_ended") != NULL);
+    CHECK(saved_of(1, GZ_CLOSE_REC_APPROVAL) == a1);
+    free_all();
+}
+
+/* M2: the second check's close_plan names the second check (field 4). */
+static void test_plan_names_its_check(void)
+{
+    gz_node_close_view_t v;
+    uint8_t second[32];
+    world();
+    for (uint32_t i = 0; i < NP; i++) party(i);
+    start_all();
+    for (uint32_t j = 1; j <= NM; j++) CHECK(approve(j, GZ_CA_APPROVED) == GZ_OK);
+    ((gz_node_t *)H[2].n)->cfg.test_close_refuse = 1;
+    CHECK(close_cmd() == GZ_OK);
+    pump();
+    ((gz_node_t *)H[2].n)->cfg.test_close_refuse = 0;
+    for (int t = 0; t < 3; t++) tick();
+    CHECK(close_cmd() == GZ_OK);
+    CHECK(gz_node_close_view(H[0].n, SCOPE, &v) == 1 && v.has_check);
+    memcpy(second, v.check_id, 32);
+    pump();
+    size_t plans = 0, named = 0;
+    for (size_t b = 0; b < H[0].n_batches; b++)
+        for (size_t k = 0; k < H[0].batches[b].n; k++) {
+            const gz_record_t *r = &H[0].batches[b].recs[k];
+            gz_bytes_t f;
+            if (r->type != GZ_CLOSE_REC_PLAN) continue;
+            plans++;
+            named += gz_rec_find(r->bytes, 4, &f) == 1 && f.len == 32 && memcmp(f.data, second, 32) == 0;
+        }
+    CHECK(plans == 2 && named == 1);
+    CHECK(NBC == NP);
+    free_all();
+}
+
+/* M3: a member whose partial signature is out on an unresolved attempt answers a new check busy (reason 7), and
+ * the same after it restarts (close.md 7.3, "paused across a restart"): its answer does not depend on a restart. */
+static void test_busy_across_restart(void)
+{
+    world();
+    for (uint32_t i = 0; i < NP; i++) party(i);
+    start_all();
+    for (uint32_t j = 1; j <= NM; j++) CHECK(approve(j, GZ_CA_APPROVED) == GZ_OK);
+    LOSE_KIND[2] = GZ_KIND_ROUND_ALL_NONCES;
+    size_t m0 = h_mark(&H[0]);
+    CHECK(close_cmd() == GZ_OK);
+    pump();
+    DROP_TO[2] = 1;
+    CHECK(tick_until(0, m0, "close-cancel", 200));
+    DROP_TO[2] = 0;
+    LOSE_KIND[2] = 0;
+    for (int pass = 0; pass < 2; pass++) {
+        if (pass == 1) restart(1);
+        CHECK(paused(1));
+        size_t m1 = h_mark(&H[1]);
+        m0 = h_mark(&H[0]);
+        CHECK(close_cmd() == GZ_OK);
+        pump();
+        CHECK(h_said(&H[1], m1, "close-answer not-ready scope=5c5c5c5c reason=7"));
+        CHECK(h_said(&H[0], m0, "close-cancel") && !h_said(&H[0], m0, "close-propose"));
+        CHECK(paused(1) && NBC == 0);
+    }
+    free_all();
+}
+
 /* ---- the close's watches: on the exit engines' budget, and only with its memory ----------------- */
 
 static void test_watch_budget(void)
@@ -1858,6 +2006,10 @@ int main(void)
     test_pause_kept_out_of_memory();
     test_check_bounds();
     test_unfinished_completed_by_others();
+    test_host_plans_at_load();
+    test_spent_buried_ends();
+    test_plan_names_its_check();
+    test_busy_across_restart();
     test_watch_budget();
     for (uint32_t i = 0; i < NP; i++) {
         free(SIGN_MEM[i]);

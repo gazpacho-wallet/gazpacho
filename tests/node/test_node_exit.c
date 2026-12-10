@@ -1725,6 +1725,85 @@ static void test_close_basis_at_live(void)
     h_free(&h);
 }
 
+/* revcl2a L4: a member holding a signed close, not yet buried, is shown it in the preview, and its confirm is
+ * refused (409 close_held) unless it insists; with insist the exit starts. With no close held, no mention. */
+static int held_preview(h_t *h, uint8_t id[16])
+{
+    h_arg_t a[1] = {{12, SCOPE, 32}};
+    size_t m = h_mark(h);
+    h_cmd(h, GZ_CMD_LEAVE_ALONE_PREVIEW, a, 1);
+    CHECK(said_preview_id(h, m, id));
+    return h_said(h, m, "\"blocks\":4,\"close_");        /* the log keeps 128 bytes of "close_held":true */
+}
+
+static void test_close_held_leave(void)
+{
+    h_t h;
+    static uint8_t st[2048];
+    uint8_t ftxid[32], ctx_id[32], round[32], fund[36], v[8], one = GZ_CS_SENT, tx[200], id[16], yes = 1;
+    size_t at = 0, m;
+    build(4);
+    int m0 = member_at_depth2();
+    CHECK(m0 >= 0);
+    if (m0 < 0) return;
+    /* no close held: the preview says nothing of one, and the confirm needs no insist */
+    cl_member(&h, (uint32_t)m0, 0, NULL, 0);
+    go_live(&h, (uint32_t)m0);
+    chain_ev(&h, GZ_CHAIN_NEW_TIP, 290001);
+    CHECK(!held_preview(&h, id));
+    m = h_mark(&h);
+    leave_with(&h, id, 0);
+    CHECK(h_said(&h, m, "result 202"));
+    CHECK(h_records_of(&h, GZ_XE_REC_STARTED) == 1);
+    h_free(&h);
+
+    tr_sha256((const uint8_t *)FUND_LABEL, strlen(FUND_LABEL), ftxid);
+    memset(ctx_id, 0xc1, 32);
+    memset(round, 0xd2, 32);
+    memset(tx, 0x03, sizeof tx);
+    gz_close_outpoint(ftxid, 0, fund);
+    CHECK(gz_rec_put(st, sizeof st, &at, GZ_CS_F_SCOPE, SCOPE, 32) == GZ_OK);
+    CHECK(gz_rec_put(st, sizeof st, &at, GZ_CS_F_FUNDING, fund, 36) == GZ_OK);
+    CHECK(gz_rec_put(st, sizeof st, &at, GZ_CS_F_TXID, ctx_id, 32) == GZ_OK);
+    CHECK(gz_rec_put(st, sizeof st, &at, GZ_CS_F_ROUND, round, 32) == GZ_OK);
+    gz_put_u64(v, 0);
+    CHECK(gz_rec_put(st, sizeof st, &at, GZ_CS_F_AMOUNT, v, 8) == GZ_OK);
+    CHECK(gz_rec_put(st, sizeof st, &at, GZ_CS_F_STATE, &one, 1) == GZ_OK);
+    gz_put_u32(v, 0);
+    CHECK(gz_rec_put(st, sizeof st, &at, GZ_CS_F_HEIGHT, v, 4) == GZ_OK);
+    CHECK(gz_rec_put(st, sizeof st, &at, GZ_CS_F_TX, tx, sizeof tx) == GZ_OK);
+    cl_member(&h, (uint32_t)m0, GZ_CLOSE_REC_STATUS, st, at);
+    go_live(&h, (uint32_t)m0);
+    chain_ev(&h, GZ_CHAIN_NEW_TIP, 290001);
+    CHECK(held_preview(&h, id));                              /* the held close, shown */
+    m = h_mark(&h);
+    leave_with(&h, id, 0);                                    /* no insist: refused, nothing started */
+    CHECK(h_said(&h, m, "result 409 close_held"));
+    CHECK(h_records_of(&h, GZ_XE_REC_STARTED) == 0);
+    CHECK(h_count(&h, m, GZ_ACTION_BROADCAST) == 0 && h_count(&h, m, GZ_ACTION_BROADCAST_PACKAGE) == 0);
+    {
+        h_arg_t a[3] = {{12, SCOPE, 32}, {14, id, 16}, {18, &yes, 1}};
+        uint8_t z[8];
+        h_arg_t b[4];
+        gz_put_u64(z, 0);
+        b[0] = a[0];
+        b[1] = a[1];
+        b[2] = (h_arg_t){16, z, 8};
+        b[3] = a[2];
+        yes = 2;                                              /* only the value 1 insists */
+        m = h_mark(&h);
+        h_cmd(&h, GZ_CMD_LEAVE_ALONE, b, 4);
+        CHECK(h_said(&h, m, "result 409 close_held") && h_records_of(&h, GZ_XE_REC_STARTED) == 0);
+        yes = 1;
+        m = h_mark(&h);
+        h_cmd(&h, GZ_CMD_LEAVE_ALONE, b, 4);                  /* insisted: the exit starts */
+        CHECK(h_said(&h, m, "result 202"));
+        CHECK(h_records_of(&h, GZ_XE_REC_STARTED) == 1);
+    }
+    CHECK_NO_NODE_ERROR(&h);
+    h_free(&h);
+}
+
 int main(void)
 {
     test_sizes();
@@ -1752,6 +1831,7 @@ int main(void)
     test_leave_preview_id();
     test_close_after_own_exit();
     test_close_spend_not_exit();
+    test_close_held_leave();
     test_close_basis_at_live();
     free(EXIT_MEM);
     free(CL_MEM);

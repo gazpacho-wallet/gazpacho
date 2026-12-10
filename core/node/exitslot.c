@@ -1444,7 +1444,8 @@ static void xs_preview_id(const gz_xe_t *x, uint8_t id[16])
 /* The preview's answer (16.3) as the result's params: its id, and in the
  * tree half nothing of the member's to take out and no fee of its own
  * (the anchors are pre-paid), over at least one block a step. */
-static gz_status_t xs_preview_answer(gz_node_t *c, const gz_xe_t *x, gz_bytes_t cmd, gz_action_list_t *out)
+static gz_status_t xs_preview_answer(gz_node_t *c, const gz_xe_t *x, const uint8_t scope[32], gz_bytes_t cmd,
+                                     gz_action_list_t *out)
 {
     static const char hx[] = "0123456789abcdef";
     static const char a[] = "{\"preview_id\":\"", b[] = "\",\"amount_sat_estimate\":0,\"fee_sat_estimate\":0,\"blocks\":";
@@ -1454,7 +1455,7 @@ static gz_status_t xs_preview_answer(gz_node_t *c, const gz_xe_t *x, gz_bytes_t 
     unsigned blocks = x->plan.n_steps;
     char num[8];
     size_t nn = 0;
-    (void)c;
+    static const char held[] = ",\"close_held\":true";
     xs_preview_id(x, id);
     for (k = 0; a[k]; k++) p[n++] = a[k];
     for (k = 0; k < 16; k++) {
@@ -1464,6 +1465,9 @@ static gz_status_t xs_preview_answer(gz_node_t *c, const gz_xe_t *x, gz_bytes_t 
     for (k = 0; b[k]; k++) p[n++] = b[k];
     do num[nn++] = (char)('0' + blocks % 10); while ((blocks /= 10) != 0 && nn < sizeof num);
     while (nn) p[n++] = num[--nn];
+    /* close.md 8 (A-L5): a signed close held, not yet buried, is shown before the person leaves alone */
+    if (gz_cl_holds_open(c, scope))
+        for (k = 0; held[k]; k++) p[n++] = held[k];
     p[n++] = '}';
     p[n] = 0;
     return np_command_result_p(out, cmd, 200, NULL, p);
@@ -1501,7 +1505,7 @@ static gz_status_t leave(gz_node_t *c, uint16_t code, gz_bytes_t cmd, gz_action_
         if (n >= GZ_NODE_MAX_EXITS) return np_command_result(out, cmd, 409, "too_many_exits");
     }
     if (xs_live_find(c, scope.data) < 0) return np_command_result(out, cmd, 409, "not_live");   /* planned at the ack */
-    if (code == GZ_CMD_LEAVE_ALONE_PREVIEW) return xs_preview_answer(c, x, cmd, out);
+    if (code == GZ_CMD_LEAVE_ALONE_PREVIEW) return xs_preview_answer(c, x, scope.data, cmd, out);
     {
         /* The confirm echoes the preview (16.3; reviews of P4, M2): its id,
          * which must name the plan held now (410 preview_expired), and the
@@ -1513,6 +1517,14 @@ static gz_status_t leave(gz_node_t *c, uint16_t code, gz_bytes_t cmd, gz_action_
             return np_command_result(out, cmd, 410, "preview_expired");
         if (gz_rec_find(cmd, GZ_CMD_REC_ARGS + 6, &amt) != 1 || amt.len != 8 || gz_get_u64(amt.data) != 0)
             return np_command_result(out, cmd, 422, "confirm_mismatch");
+    }
+    {
+        /* close.md 8 (A-L5): while a signed close is held and not buried, leaving alone kills it for nothing
+         * (the close pays the same, for no fee); only when the person insists (record 8: 1) */
+        gz_bytes_t ins;
+        int insist = gz_rec_find(cmd, GZ_CMD_REC_ARGS + 8, &ins) == 1 && ins.len == 1 && ins.data[0] == 1;
+        if (gz_cl_holds_open(c, scope.data) && !insist)                                /* RULE-NODE:CLOSE_HELD_LEAVE */
+            return np_command_result(out, cmd, 409, "close_held");
     }
     if ((st = gz_xe_begin(x, NULL, GZ_XE_WHY_USER, 0, out, &refused)) != GZ_OK) return st;
     switch (refused) {

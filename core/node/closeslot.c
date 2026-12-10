@@ -201,6 +201,7 @@ static int entry_idle(const gz_node_t *c, const cl_t *e)
 {
     const cl_basis_t *b = &c->cl->basis[e->bi];
     if (e->cm.n || e->cm.paused) return 0;
+    if (b->spent && !partials_out(c, b->scope)) return 1;                             /* the factory has ended */
     if (b->host) return (e->hstate == CLH_NONE || e->hstate == CLH_CANCELLED) && !e->resume;
     return !e->linked && e->cm.approval != GZ_CA_APPROVED && e->cm.approval != GZ_CA_DECLINED &&
            !partials_out(c, b->scope);
@@ -566,7 +567,7 @@ static void view_of(gz_node_t *c, cl_t *e, gz_close_member_t *m)
     m->live = 1;
     m->epoch_current = b->host || b->key_epoch == node_epoch(c);                      /* RULE-NODE:CLOSE_EPOCH */
     m->profile_ok = 1;
-    m->interim = 1;                                                                   /* Slice 1.5: INTERIM */
+    m->interim = 1;                                                                   /* INTERIM (MT-26): design 2 derives it */
     m->scope = b->scope;
     memcpy(m->funding_txid, b->funding.txid, 32);
     m->funding_vout = b->funding.vout;
@@ -577,7 +578,7 @@ static void view_of(gz_node_t *c, cl_t *e, gz_close_member_t *m)
     m->participants = b->parts;
     m->n_participants = b->n_parts;
     m->me = b->me;
-    m->b = 0;                                                                         /* INTERIM: no balance */
+    m->b = 0;                                                                         /* INTERIM (MT-26): no balance */
     m->exit_feerate = b->rate_floor;
     m->min_tree_feerate = b->rate_floor;
     m->max_feerate = b->rate_ceiling;
@@ -863,7 +864,7 @@ static gz_status_t host_propose(gz_node_t *c, cl_t *e, gz_action_list_t *out)
 }
 
 /* The host's own record of member j's balance (channel.md 4.5's commitment pair). Slice 1.5 has no channels:
- * nothing is owed to any member (INTERIM), so 0. */
+ * nothing is owed to any member (INTERIM, MT-26: design 2 reads the commitment pair), so 0. */
 static uint64_t host_record(const gz_node_t *c, const cl_basis_t *b, uint32_t j)
 {
     (void)c; (void)b; (void)j;
@@ -974,6 +975,7 @@ static gz_status_t host_command(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *
     if (rate < CL_RATE_DEFAULT) return np_command_result(out, cmd, 400, "bad_request");
     if ((bi = basis_find(c, sc.data)) < 0 || !c->cl->basis[bi].host) return np_command_result(out, cmd, 404, "no_such_factory");
     cl_basis_t *b = &c->cl->basis[bi];
+    if (b->spent) return np_command_result(out, cmd, 409, "factory_ended");              /* RULE-NODE:CLOSE_SPENT_ENDS_HOST */
     if ((i = entry_find(c, b->scope)) >= 0) {
         cl_t *e = &c->cl->e[i];
         if (e->cm.ended) return np_command_result(out, cmd, 409, "factory_ended");
@@ -1031,6 +1033,7 @@ static gz_status_t member_command(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t
         vv.len != 1 || vv.data[0] > GZ_CA_DECLINED)
         return np_command_result(out, cmd, 400, "bad_request");
     if ((bi = basis_find(c, sc.data)) < 0 || c->cl->basis[bi].host) return np_command_result(out, cmd, 404, "no_such_factory");
+    if (c->cl->basis[bi].spent) return np_command_result(out, cmd, 409, "factory_ended");   /* RULE-NODE:CLOSE_SPENT_ENDS_MEMBER */
     if ((i = entry_take(c, bi)) < 0) return np_command_result(out, cmd, 503, "close_unavailable");
     cl_t *e = &c->cl->e[i];
     if (e->cm.ended) return np_command_result(out, cmd, 409, "factory_ended");
@@ -1082,7 +1085,7 @@ static int close_in(const cl_basis_t *b, const gz_rmsg_propose_t *pr, gz_close_t
     in.funding_amount = b->amount;
     in.n_members = b->n_parts - 1;
     in.amounts = amounts;
-    in.payout_scripts = NULL;                                                         /* INTERIM */
+    in.payout_scripts = NULL;                                                         /* INTERIM (MT-26) */
     memcpy(in.host_script, pr->close_host_script, 34);
     in.feerate = pr->close_feerate;
     return gz_close_build(&in, t) == GZ_CLOSE_OK;
@@ -1465,6 +1468,17 @@ gz_status_t gz_cl_chain(gz_node_t *c, const gz_event_t *ev, gz_action_list_t *ou
 {
     gz_status_t st;
     if (!c->cl) return GZ_OK;
+    /* the funding's spend buried, whatever spent it: the factory has ended for the close (revcl2a M1); a
+     * reorganisation that unspends it takes that back */
+    for (size_t k = 0; k < CL_BASES; k++) {
+        cl_basis_t *b = &c->cl->basis[k];
+        if (!b->used || !same(b->funding.txid, ev->u.chain.outpoint.txid, 32) || b->funding.vout != ev->u.chain.outpoint.vout)
+            continue;
+        if (ev->u.chain.kind == GZ_CHAIN_OUTPOINT_SPENT && ev->u.chain.confirmations >= gz_exit_signet().B)
+            b->spent = 1;                                                             /* RULE-NODE:CLOSE_SPENT_MARKED */
+        else if (ev->u.chain.kind == GZ_CHAIN_OUTPOINT_UNSPENT)
+            b->spent = 0;
+    }
     for (int i = 0; i < GZ_NODE_CLOSES; i++) {
         cl_t *e = &c->cl->e[i];
         if (!e->used) continue;
@@ -1570,11 +1584,35 @@ gz_status_t gz_cl_start(gz_node_t *c, gz_action_list_t *out)
         }
         if ((st = host_recheck(c, e, out)) != GZ_OK) return st;                       /* RULE-NODE:CLOSE_RESUME */
     }
+    /* a member with its partial signature out on an unresolved attempt: paused from its first step, under that
+     * attempt's check (7.3, "paused across a restart"; C13), as it was before the restart: a new check is busy,
+     * the same check sent again is answered (revcl2a M3) */
+    for (size_t k = 0; k < CL_BASES && !c->cfg.host; k++) {
+        cl_basis_t *b = &c->cl->basis[k];
+        const gz_sign_round_t *last = NULL;
+        int i;
+        if (!b->used || b->host) continue;
+        for (size_t q = 0; q < GZ_SIGN_MAX_ROUNDS; q++) {
+            const gz_sign_round_t *r = &c->sign->rounds[q];
+            if (r->def.purpose != GZ_SIGN_PURPOSE_CLOSE || !r->ever_partial || !same(r->def.outer_digest, b->scope, 32)) continue;
+            if (r->state != GZ_SIGN_ROUND_ACTIVE && r->state != GZ_SIGN_ROUND_UNFINISHED && r->state != GZ_SIGN_ROUND_COMPLETE)
+                continue;
+            if (!last || r->seq > last->seq) last = r;
+        }
+        if (!last || (i = entry_take(c, (int)k)) < 0) continue;
+        c->cl->e[i].cm.paused = 1;                                                    /* RULE-NODE:CLOSE_PAUSE_RESTORED */
+        c->cl->e[i].cm.proposed = 1;
+        memcpy(c->cl->e[i].cm.check_id, last->check_id, 32);
+    }
     for (size_t k = 0; k < CL_BASES; k++) {
         cl_basis_t *b = &c->cl->basis[k];
         int i;
         if (!b->used || b->host || (b->approval != GZ_CA_APPROVED && b->approval != GZ_CA_DECLINED)) continue;
-        if ((i = entry_take(c, (int)k)) < 0) continue;
+        if ((i = entry_take(c, (int)k)) < 0) {
+            /* every entry held: the word stands (saved), its link waits for an entry (revcl2a N2) */
+            if ((st = cl_line(c, out, "close-relink-full", b->scope, NULL, 0)) != GZ_OK) return st;
+            continue;
+        }
         if (c->cl->e[i].cm.ended) continue;
         if ((st = member_connect(c, &c->cl->e[i], 1, out)) != GZ_OK) return st;      /* RULE-NODE:CLOSE_RELINK_AT_START */
         if ((st = watch_funding(c, &c->cl->e[i], out)) != GZ_OK) return st;
@@ -1625,6 +1663,16 @@ int gz_cl_scope_keys(const gz_node_t *c, const uint8_t scope[32], int *host, uin
     return 1;
 }
 
+int gz_cl_holds_open(const gz_node_t *c, const uint8_t scope[32])
+{
+    int i;
+    if (!c->cl || c->cfg.host || (i = entry_find(c, scope)) < 0) return 0;
+    const cl_t *e = &c->cl->e[i];
+    if (!e->cm.n || e->cm.ended || c->cl->basis[e->bi].spent) return 0;
+    uint8_t s = e->cm.c[e->cm.n - 1].state;
+    return s != GZ_CS_BURIED && s != GZ_CS_DEAD;
+}
+
 /* ---- the screen ------------------------------------------------------------------------- */
 
 /* The close at `rate` from basis `b` with member amounts `amounts` (NULL: all 0) and the host's script
@@ -1642,7 +1690,7 @@ static int cl_build_now(const cl_basis_t *b, const uint64_t *amounts, const uint
     in.funding_amount = b->amount;
     in.n_members = b->n_parts - 1;
     in.amounts = amounts ? amounts : zero;
-    in.payout_scripts = NULL;                                                         /* INTERIM */
+    in.payout_scripts = NULL;                                                         /* INTERIM (MT-26) */
     if (host_script) memcpy(in.host_script, host_script, 34);
     else {
         in.host_script[0] = 0x51;

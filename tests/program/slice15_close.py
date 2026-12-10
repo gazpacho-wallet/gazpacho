@@ -44,7 +44,10 @@ Exits 77 (skipped) without bitcoind.
         once that batch is durable, before its sends). Each restarted at once
         without the switch: exactly one close txid is ever sent by anyone, it
         confirms, every party records one burial; s14a's ledger exactly
-        (GZ_S14D_POINTS=MJ1,HJ2 runs only those).
+        (GZ_S14D_POINTS=MJ1,HJ2 runs only those). HK1 (7.3 row 2): the
+        host killed after m1's and m3's partial signatures (m2 dropping
+        round_all_nonces, then restarted without it); the restarted host
+        sends the same check again and closes by attempt 2 under it.
   s14e  (1) a 1-sat underpay refused by every member: the host's proposal
         says m1 is owed 1 sat and the close pays it nothing
         (--test-close-amount 1=1). Every member refuses (close-refused); no
@@ -466,12 +469,68 @@ def crash_point(exe, work, rt, point, who, rec):
     f.w.stop()
 
 
+def host_killed_after_partials(exe, work, rt):
+    """7.3 row 2 (revcl2b M2, revcl2a M3): the host killed after m1's and m3's partial signatures are out (m2 drops
+    round_all_nonces, so the attempt cannot finish first). m2 is killed too and restarted without its switch. The
+    restarted host fails attempt 1 (H13), sends the same check again, and proposes attempt 2 under it; m1 and m3, their
+    partials out and never restarted, answer it ready (not busy). One close txid, buried everywhere, ledger exact."""
+    f = Factory(exe, work, rt, "S14d-HK1")
+    if not f.ok or not f.start(member_extra={"m2": ("--test-drop-kind", "68")}) or not everyone_approves(f):
+        return
+    tag = f.w.terms.tag
+    st, err = close(f.h, f.scope)
+    check(st == "202", "%s: the host's check is sent (%s %s)" % (f.name, st, err))
+    if not check(f.h.wait_for(r"close-propose scope=%s attempt=1" % tag, timeout=60) is not None, "%s: attempt 1 proposed" % f.name):
+        return
+    check(f.ms["m2"].wait_for(r"test-drop kind=68", timeout=60) is not None, "%s: m2 never takes the others' nonces" % f.name)
+    for n in ("m1", "m3"):
+        check(f.ms[n].wait_for(r"activity saved .*kind=signed", timeout=60, start=0) is not None,
+              "%s: %s's partial signature is saved and out (MJ2)" % (f.name, n))
+    check(f.h.count(r"close-held ") == 0 and f.spender() is None, "%s: no final signature yet; nothing spends the funding" % f.name)
+    marks = {n: f.ms[n].mark() for n in ("m1", "m3")}
+    sh.kill9(f.h)
+    sh.kill9(f.ms["m2"])
+    f.gone = [f.h, f.ms["m2"]]
+    f.ms["m2"] = f.w.member("m2", "--member-signing", "auto", *TICK)
+    check(started(f.ms["m2"]), "%s: m2 restarts without its switch" % f.name)
+    f.h = f.w.host(*TICK)
+    check(started(f.h) and f.h.wait_for(r"wallet-coins count=", timeout=60) is not None, "%s: the host restarts" % f.name)
+    check(f.h.wait_for(r"close-resume scope=%s attempt=1" % tag, timeout=60) is not None,
+          "%s: at its start the host fails attempt 1 (H13) and keeps its close (7.3)" % f.name)
+    check(f.h.wait_for(r"close-recheck scope=%s attempt=2" % tag, timeout=60) is not None,
+          "%s: the host sends the same check again" % f.name)
+    check(f.h.wait_for(r"close-propose scope=%s attempt=2" % tag, timeout=120) is not None,
+          "%s: every member answered it ready: attempt 2 proposed" % f.name)
+    check(f.h.count(r"close-check scope=") == 0 and f.h.count(r"close-cancel ") == 0 and f.h.count(r"close-resume-refused ") == 0,
+          "%s: no new check and no cancel: attempt 2 is under attempt 1's check" % f.name)
+    for n in ("m1", "m3"):
+        check(f.ms[n].count(r"close-answer ready scope=%s" % tag, marks[n]) >= 1 and
+              f.ms[n].count(r"close-answer not-ready scope=%s" % tag, marks[n]) == 0,
+              "%s: %s, its partial out, answers the same check ready, not busy" % (f.name, n))
+    if not check(sh.wait(lambda: f.spender() is not None, 150), "%s: attempt 2's close spends the funding" % f.name):
+        return
+    txid = f.spender()
+    shape = close_tx(f, txid)
+    if not check(shape is not None, "%s: it is the rules' close" % f.name):
+        return
+    host_sat, spk, fee, vsize = shape
+    check(host_sat + ANCHOR_SAT + fee == f.amount, "%s: %d = host %d + anchor 240 + fee %d" % (f.name, f.amount, host_sat, fee))
+    check(sent_txids(f) <= both(txid), "%s: no party ever sent another close: one txid only (%s)" % (f.name, sorted(sent_txids(f))))
+    buried_everywhere(f, txid, host_sat, spk, fee, "s14d-HK1")
+    for q in [f.h] + list(f.ms.values()):
+        check(q.count(r"close-buried scope=%s" % tag) == 1, "%s: %s records exactly one burial" % (f.name, q.name))
+    f.w.clean(f.name)
+    f.w.stop()
+
+
 def s14d(exe, work, rt):
     only = os.environ.get("GZ_S14D_POINTS")
     for point, who, rec in CRASH_POINTS:
         if only and point not in only.split(","):
             continue
         crash_point(exe, work, rt, point, who, rec)
+    if not only or "HK1" in only.split(","):
+        host_killed_after_partials(exe, work, rt)
 
 
 def s14e(exe, work, rt):

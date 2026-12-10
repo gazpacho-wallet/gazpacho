@@ -745,6 +745,11 @@ int gzp_api_lobby_call(gzp_api_t *a, const gz_api_call *c, gz_jw *w, gz_api_erro
             if (pid && strlen(pid) == 32 && strspn(pid, "0123456789abcdef") == 32 && unhex_all(pid, id, sizeof id) == 16)
                 put(&x, 14, id, 16);
             if (amt >= 0) put64(&x, 16, (uint64_t)amt);
+            /* leaving alone while a signed close is held (close.md 8, A-L5): only when the person insists */
+            if (jbool(c->body, "insist", 0)) {
+                uint8_t one = 1;
+                put(&x, 18, &one, 1);
+            }
         }
         return send(a, c, c->id == GZ_API_C_LEAVE_ALONE ? GZ_CMD_LEAVE_ALONE : GZ_CMD_LEAVE_ALONE_PREVIEW, &x,
                     c->id == GZ_API_C_LEAVE_ALONE, err);
