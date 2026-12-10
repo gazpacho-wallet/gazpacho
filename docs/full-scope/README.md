@@ -1,6 +1,6 @@
 # The full scope: designs for every feature not yet built
 
-Design proposal, draft 1, 2026-12-10. Not in force. For review before any spec or code.
+Design proposal, draft 2, 2026-12-10. Not in force. For review before any spec or code.
 
 The owner (2026-12-09): "get it all documented in depth to supplement what we have now … the real 1.0 is all the features honestly". This folder holds one in-depth design for each feature of SuperScalar that the current build does not have, plus the release requirements. It adds to the specs (`spec/`), the design notes (`docs/design-2026-12/`), `docs/MULTI-FACTORY.md` and `docs/LIFECYCLE.md`. It replaces none of them. Where a file here disagrees with a spec in force, the spec wins until the change is reviewed and merged.
 
@@ -8,27 +8,45 @@ The owner (2026-12-09): "get it all documented in depth to supplement what we ha
 
 **Marks used in every file:** [V] checked against the source; [U] taken from upstream or superscalar.win, not checked against the designer; [I] our own inference, to be confirmed; [P] proposal. Decisions use the project's form: `[DEVIATION|UNCLEAR|OPTIONS|CRITICAL] title — designer/spec position — options — choice and reasoning — what would make us revisit it`.
 
-**Every file has the same 13 sections:** 1 what and why; 2 the designer's version, quoted; 3 where Gazpacho stands; 4 transactions and signers; 5 states and paths (failures, restarts, a silent party, old states); 6 accounting to the satoshi with a worked example; 7 who must be online when; 8 threat model; 9 spec changes; 10 options and decisions; 11 tests and signet proofs; 12 dependencies; 13 effort.
+**Every file has the same 13 sections** (03 adds a 14th, its own change list): 1 what and why; 2 the designer's version, quoted; 3 where Gazpacho stands; 4 transactions and signers; 5 states and paths (failures, restarts, a silent party, old states); 6 accounting to the satoshi with a worked example; 7 who must be online when; 8 threat model; 9 spec changes; 10 options and decisions; 11 tests and signet proofs; 12 dependencies; 13 effort.
 
 ## 1. The files
 
-An independent verification of this feature list (2026-12-10, "the review" below) was read before this draft was finished; its findings are built into the files, and each file says where it differs and why.
+An independent verification of this feature list (2026-12-10, "the verification") was built into draft 1. Draft 2 builds in the independent review of draft 1 (PR #217, 2026-12-10, "the review") and the review of the owner's decisions of 2026-12-09 (register rows 246 to 270); section 8 maps every finding to its change.
 
 | # | File | Feature | Recommendation in one line | In the real 1.0? | Lane | Builder-days |
 |---|---|---|---|---|---|---|
-| 1 | [01-early-leave.md](01-early-leave.md) | Cooperative early leave | (a) pay out over Lightning and walk away; (b) keep key handover excluded (owner Q4), with its rationale corrected (review M1: a handed-over key lets the host spend a node before E), and revisit with laddering; add the stateless leaf release (b′), the designer's cooperative-signing option; (c) `close_request` and a departing output at the next rotation | Yes | SAFE | about 19 |
-| 2 | [02-liquidity-sales.md](02-liquidity-sales.md) | Liquidity sales | Sales only with K > 1 (K = 1 is "pointless", 1242/1); chained pseudo-Spilman steps, no poison; **no host-alone path on any stock output** (review H1), so the relative-delay race of PS-4 is gone; the burn only if a step is ever 0-fee | Yes | SAFE | about 58 |
-| 3 | [03-timed-levels.md](03-timed-levels.md) | Timed Decker-Wattenhofer levels | At most **one** timed layer, the leaf state transaction over K > 1 sub-factories, built only with and after K > 1 sales; poison only of replaced states; the timelock cost on the join screen | Yes, after 2 | SAFE | about 58 |
+| 1 | [01-early-leave.md](01-early-leave.md) | Cooperative early leave | (a) pay out over Lightning and walk away; (b) keep key handover excluded (owner Q4), with its rationale corrected (verification M1: a handed-over key lets the host spend a node before E), and revisit with rotation (owner Q17 (a)); add the stateless leaf release (b′), the designer's cooperative-signing option; (c) `close_request` and a departing output at the next rotation | Yes | SAFE | about 25 |
+| 2 | [02-liquidity-sales.md](02-liquidity-sales.md) | Liquidity sales | Sales only with K > 1 (K = 1 is "pointless", 1242/1); chained pseudo-Spilman steps, no poison under the current state; **no host-alone path on any stock output** (verification H1); **one successor txid per stock output for life** (review H1); a payout at E on the K > 1 leaf kickoff's output (review M1, owner to confirm); one channel per payment first | Yes | SAFE | about 68 |
+| 3 | [03-timed-levels.md](03-timed-levels.md) | Timed Decker-Wattenhofer levels | At most **one** timed layer, the leaf state transaction over K > 1 sub-factories, after K > 1 sales and only if signet shows stock running out; a single-input poison for every output descended from a replaced state; commitments on a replaced anchor revoked at the update (review H2); the timelock cost on the join screen | Conditional, after 2 | SAFE | about 64 |
 | 4 | [04-rotation-laddering.md](04-rotation-laddering.md) | Rotation and laddering (M4) | Build `LADDERING-DESIGN.md`; a fixed cadence of k ≤ D days as a host term; day-long windows for desktops; settle exit open point 11 with the release of 1 (b′); spare at its minimum in K = 1 leaves (review M7) | Yes | SAFE | about 71 |
 | 5 | [05-member-cap.md](05-member-cap.md) | Lifting the member cap | First count payouts in the size check (with design 2's payouts signed the real cap is about 10, not 23); then **64 members** for the real 1.0; 127 (superscalar.win's figure, not the designer's) only after signet measurements; one stated maximum, 230 while the distribution is TRUC | 64: yes; 127: later | SAFE | about 21 (+5.5 for 127) |
 | 6 | [06-wider-lightning.md](06-wider-lightning.md) | Payments to the wider Lightning network via the host's node | Host node pays and receives with hold invoices on the member's hash; signed fee quote per payment; Δ_ext margin toward the public network | Yes | SAFE | about 37 |
 | 7 | [07-discovery.md](07-discovery.md) | Finding hosts | Direct query plus Nostr (reading on while the lobby browser is open); the beacon overlay and store nodes deferred until there are enough hosts | Direct + Nostr | FAST | about 17.5 |
-| 8 | [08-phone-wake.md](08-phone-wake.md) | Waking phones (LSPS5-style) | Phones are the designer's target ("The mobile app is ***the*** target use-case", 1143/3); whether a phone client or companion is in the real 1.0 is an owner decision (review M8); if yes, opt-in per host, nothing in the push | Owner decides | FAST/SAFE | about 27 (0 if desktop only) |
-| 9 | [09-host-notices.md](09-host-notices.md) | Host life-cycle notices (kinds 256 to 319) and notice before forcing | Odd, never-refused notices; `force_warning` supplies the message PR #205's H6 requires; the wallet's own warning as a back-stop; the UI says a notice may never come | Yes | SAFE/FAST | about 16 |
+| 8 | [08-phone-wake.md](08-phone-wake.md) | Waking phones (LSPS5-style) | Desktop first, as the owner's tentative Q16 (a), a [DEVIATION] from the designer's phone target (1143/3); the host's side of waking and the relay protocol in the real 1.0, so a phone can follow; the phone client or companion after it (the companion needs its own two-device design, review M3) | Host side only | FAST/SAFE | about 10 (27 with a phone) |
+| 9 | [09-host-notices.md](09-host-notices.md) | Host life-cycle notices (kinds 256 to 319) and notice before forcing | Odd, never-refused notices; `force_warning` supplies the message PR #205's H6 requires; the wallet's own warning as a back-stop; the UI says a notice may never come; **the lead never delays forcing a failed channel** (decision row 250) | Yes | SAFE/FAST | about 16 |
 | 10 | [10-covenant-ready.md](10-covenant-ready.md) | Covenant-ready interfaces | **Not in the real 1.0** (the designer: "covenants will not achieve consensus in practice", 1143/1); kept as a reference; the only seam kept is one builder per kind of transaction | No | — | 0 (about 15 later) |
-| 11 | [11-release.md](11-release.md) | Release requirements | Two-phase audit; pinned image then Guix; OpenPGP quorum (PR #40); close SC-1 before any public binary; disclose the watch interval and offer a default tower (review M4); a capped first main-network release after the full gate | Yes (the gate) | SAFE/FAST | about 91 to 101 |
+| 11 | [11-release.md](11-release.md) | Release requirements | Two-phase audit; pinned image then Guix; OpenPGP quorum (PR #40); close SC-1 before any public binary; disclose the watch interval and offer a default tower run by no host (verification M4, row 265), with the penalty fee levels of Q18; the R floor of Q19 (G20); a capped first main-network release after the full gate | Yes (the gate) | SAFE/FAST | about 92 to 102 |
 
-**Total for the real 1.0** as recommended: about **420 builder-days** (about 395 if the owner chooses desktop only), before the auditor's own time and fixes beyond the estimates. Later: the 127-member stage (+5.5), the discovery overlay (+21), covenant backends.
+**Total for the real 1.0** as recommended (desktop first): about **365 builder-days** without the timed layer, about **425** with it (25 + 68 + 71 + 21 + 37 + 17.5 + 10 + 16 + 97, plus 64), before the auditor's own time and fixes beyond the estimates. Later: a phone client or companion (its own project, not estimated), the 127-member stage (+5.5), the discovery overlay (+21), covenant backends.
+
+### 1.1 The real 1.0: in, out, later
+
+The owner's tentative Q21 (a) (2026-12-09) names shared-leaf sales with at most one timed layer, rotation and laddering, and waking; the owner's 2026-12-09 list also named early leave, the member cap, wider Lightning, discovery, notices and covenant-ready interfaces. Every item, so that nobody infers the scope:
+
+| Item | Real 1.0 | Condition |
+|---|---|---|
+| Early leave (a), (c1), (c2) and the release (b′) | **In** | Key handover (b): out until revisited with rotation (Q17) |
+| Liquidity sales, K > 1 | **In** | Only with no host-alone path on the stock (02 C-1) and one successor txid per stock output (C-15); one-member sales out |
+| One timed layer | **Conditional** | After K > 1 sales, if signet shows stock running out between rotations (03 TLV-1, refining Q21 for the owner to confirm) |
+| Rotation and laddering | **In** | |
+| Member cap | **In at 64** | 127 later, after measurements |
+| Wider Lightning | **In** | Multipath across a member's channels later |
+| Discovery | **In: direct query and Nostr** | Beacon overlay and store nodes later |
+| Waking | **In: host side and relay protocol** | Phone client or companion later (Q16 (a)) |
+| Host notices | **In** | |
+| Release gate (11) | **In** | |
+| Covenant-ready interfaces | **Out** | Only the one-builder-per-transaction seam |
 
 ## 2. Dependency graph
 
@@ -42,13 +60,14 @@ Arrows read "needs". Items in brackets are outside this folder.
 [close.md, PR #210] ─┼─> 1 early leave (a, c1) ──> 1 (b') release
   and its code #214  │                              │
                      └─> 4 rotation <───────────────┘ (settles exit open point 11)
-                           ^   ^   ^
-        2 sales (chains) ──┘   │   └── owner: phone or desktop (8) decided first
+                               ^   ^
+                               │   └── owner: confirm Q16 (a) desktop first, before the build
                                └── 9 notices (window and shutdown notices)
+2 sales ──> 4's follow-ups RL-1, RL-3, R-RL-1, R-RL-3 (they land with 2, not with rotation)
 [PR #205 H6] ──────────────────> 9 force_warning
 
 5 member cap: payout counting (first, alone) ──> 64 members ──> (later) 127
-8 phone wake ──> 4 rotation on phones, 2 leaf partners online, 6 receiving on phones
+8 host-side wake ──> (later) a phone client: rotation, leaf partners and receiving on phones
 7 discovery (direct + Nostr) ──> [public signet binary]
 1 .. 9 ──> 11 release gate (G1, watch-interval disclosure, default tower) ──> [main-network switch]
 10 covenants: not in 1.0
@@ -57,23 +76,23 @@ Arrows read "needs". Items in brackets are outside this folder.
 ## 3. Proposed order of work
 
 1. **5, step 1 only: count payouts in the tree-size check** ([CRITICAL] in 05). Small, and it must land before payouts are signed in the creation tier: under design 2 a factory above about 10 members would otherwise pass the open and fail at signing.
-2. **The owner's platform decision** (question 1): it shapes rotation windows, sales and waking.
-3. **9, `force_warning`**: completes PR #205's H6, which already says the host MUST warn before forcing.
+2. **The owner confirms or revises Q16 (a)** (question 1): it shapes rotation windows, sales and waking.
+3. **9, `force_warning`**: completes PR #205's H6, which already says the host MUST warn before forcing; and the lead must not delay forcing a failed channel (row 250) before #205 merges.
 4. **1 (a) and (c1)**: pay out and `close_request` on top of the cooperative close; correct exit.md 1.1's handover rationale (M1).
 5. **4 rotation**, with **1 (b′)** inside it (it settles open point 11), **1 (c2)** departing outputs and the minimum spare; laddering alongside Slice 2 as the owner tentatively agreed (row 137). Revisit key handover here (EL-C2).
-6. **2 sales, K > 1**, spec first with H1 built in, then code; then **3, one timed layer**, if stock runs out between rotations in signet use.
+6. **2 sales, K > 1**, spec first with the verification's H1 and the review's H1 built in, and the leaf kickoff's output decided (C-16, PR #215), then code; then **3, one timed layer**, if stock runs out between rotations in signet use.
 7. **6 wider Lightning**, which also makes a demo wallet worth releasing.
-8. **5, 64 members**; **7 direct query and Nostr** before a public signet binary; **8** if the owner chooses a phone client or companion.
-9. **11** runs alongside from now (SC-1, PR #40, the default tower, audit booking) and gates the switch.
+8. **5, 64 members**; **7 direct query and Nostr** before a public signet binary; **8, host side**.
+9. **11** runs alongside from now (SC-1, PR #40, the default tower, Q18's penalty levels, Q19's R floor, audit booking) and gates the switch.
 
 ## 4. Questions for the owner
 
 Short; each with options and a recommendation. Details are in the file named.
 
-1. **Platform** (08, review M8): phone client, phone companion to the desktop program, or desktop only for the real 1.0? *Recommend: a phone companion.* Without one, rotation needs day-long windows and K > 1 sales will often lack online leaf partners.
-2. **Key handover** (01): keep excluded for the real 1.0 with the corrected rationale, and revisit when laddering is built? *Recommend: yes; add the stateless release now.*
-3. **Liquidity sales** (02): K > 1 only, with no host-alone path on the stock (the host's unsold stock is frozen until E or the next rotation)? *Recommend: yes.*
-4. **Timed levels** (03): one timed layer over K > 1 leaves, after sales; or none? *Recommend: one, built only if signet shows stock running out between rotations.*
+1. **Platform** (08): confirm or revise Q16 (a), desktop first with a default watchtower, for the real 1.0? *Recommend: confirm*, with the host's side of waking built so a phone can follow. It is a [DEVIATION] from the designer's phone target: rotation needs day-long windows and K > 1 sales will often lack online leaf partners. Draft 1 recommended a phone companion; that needs a two-device key and state design first (review M3).
+2. **Key handover** (01): keep excluded until the rotation build, as Q17 (a), with the corrected rationale? *Recommend: yes; add the stateless release now.*
+3. **Liquidity sales** (02): K > 1 only, with no host-alone path on the stock (the host's unsold stock is frozen until E or the next rotation) and one successor txid per stock output (a withheld attempt freezes that stock's sales until rotation)? *Recommend: yes.* And the K > 1 leaf kickoff's output: a payout at E, or count it as 0 in coverage? *Recommend: the payout* (with PR #215).
+4. **Timed levels** (03): Q21 (a) allows one timed layer; build it after sales only if signet shows stock running out between rotations? *Recommend: yes*, with commitments on a replaced anchor revoked at the update (a [DEVIATION] from our safety rule 4.1 rule 3, not from the designer).
 5. **Rotation cadence** (04): the designer's fixed daily ladder; on demand; or a cadence of k ≤ D days as a host term, with day-long windows on desktops? *Recommend: the cadence term.*
 6. **Exit open point 11** (04): waive it (LADDERING X1) or settle it with the release of 1 (b′)? *Recommend: settle with the release; X1 only for K > 1 leaves.*
 7. **Spare in K = 1 leaves** (02, 04, review M7): keep, or set to the minimum? *Recommend: the minimum.*
@@ -82,9 +101,9 @@ Short; each with options and a recommendation. Details are in the file named.
 10. **Paying the wider network** (06): who pays the routing fee? *Recommend: a signed quote per payment, the member pays.*
 11. **Demo wallet release** (07): now, or after the wider-Lightning slice? *Recommend: after.*
 12. **Tor flood answer** (07): proof of work, a larger budget, or accept? *Recommend: a small proof of work.*
-13. **Locked phones** (08): may a woken locked phone sign channel updates within standing consents? *Recommend: yes, never new destinations.*
-14. **Notice leads** (09): keep `FORCE_NOTICE_LEAD` 144 and `WARN_LEAD` 432 for the main network, or set from measurements? *Recommend: measurements, never below these.*
-15. **Online duty** (11, review M4): the member runs at least once per watch interval, not once per factory life as the designer promises; ship a default tower and say so before joining? *Recommend: yes.*
+13. **Locked phones** (08, only when a phone client comes): may a woken locked phone sign channel updates within standing consents? *Recommend: yes, never new destinations.*
+14. **Notice leads** (09): keep `FORCE_NOTICE_LEAD` 144 (Q14 (a)) and `WARN_LEAD` 432 for the main network, or set from measurements? *Recommend: measurements, never below these*, and the lead applies to end-of-life forcing only (row 250).
+15. **Online duty** (11, verification M4): the member runs at least once per watch interval, not once per factory life as the designer promises; ship a default tower, run by no host of the member's factories, and say so before joining (Q16 (a))? *Recommend: yes*, with Q18's penalty levels as a scoped exception to decision 3 and Q19's R floor as gate G20.
 16. **Audit** (11): one engagement or two phases? *Recommend: two.* Guix before the switch? *Recommend: yes.* Bug bounty? *Recommend: an owner-funded pool live before the switch.*
 17. **Release keys** (11): who are the release manager and the independent builders? *Blocks PR #40.*
 18. **First main-network release** (11): only after the full gate; a capped beta earlier; or the full gate and then a capped first release? *Recommend: the last.*
@@ -106,12 +125,63 @@ Today `PLAN.md` calls the current scope 1.0.0 and puts much of this folder in 1.
 
 Every file lists its decisions in section 10. The `[CRITICAL]` ones:
 
-- 02 C-1 (review H1): no host-alone path on a stock output; payouts at E only. C-2 (PS-6): no poison on chained steps.
-- 03 TLV-3: a poison must never spend a current output.
+- 02 C-1 (verification H1): no host-alone path on a stock output; payouts at E only. C-2 (PS-6): no poison on chained steps under the current state. C-15 (review H1): one successor txid per stock output for life.
+- 03 TLV-3 (review H2): a single-input poison for every output descended from a replaced state, never a current output.
 - 05: the tree-size check must count payouts under design 2.
 - 06: the host's margin Δ_ext toward the public network.
 - 07: the Tor budget before the main network.
-- 08: what a locked phone may sign.
+- 08: what a locked phone may sign (when a phone client comes).
+- 09 N-10 (decision row 250): the forcing lead never delays a failed channel.
 - 11: SC-1, one account controls the repository, upstream and the build server.
 
-Review findings outside this folder's features, for the record: M2 (the leaf kickoff's output has no payout at E, so a coinless member can be frozen in a fee spike), M3 (a tower key signed outside `signer/`), M5 (`fee_ceiling` mapping) and M6 (CI reds) belong to the existing specs and code, not to these designs; 04's capital example and 01's handover analysis assume none of them is changed.
+Verification findings outside this folder's features, for the record: M3 (a tower key signed outside `signer/`), M5 (`fee_ceiling` mapping) and M6 (CI reds) belong to the existing specs and code. Its M2 (the leaf kickoff's output has no payout at E) is answered here for K > 1 leaves (02 C-16) and by the R floor (11 G20); for K = 1 leaves it stays with PR #215 and the owner's Q1.
+
+## 7. The owner's tentative answers of 2026-12-09 (Q13 to Q21)
+
+The owner accepted the recommendations on Q13 to Q21 as tentative yeses still to be reviewed. Where each touches this folder:
+
+| Answer | What it says | Files | How this draft uses it |
+|---|---|---|---|
+| Q13 (a) | Our own BOLT 4 onion | 06 | Wider payments use it; the decision review asks for a differential test against an established implementation before Slice 2 graduates |
+| Q14 (a) | A 144-block notice before forcing | 09 | `force_warning` carries it; end-of-life forcing only (row 250, N-10) |
+| Q15 (a) | The cooperative close in Slice 1.5 | 01, 04 | (c1), (c2) and rotation build on it |
+| Q16 (a) | Desktop first with a default watchtower | 04, 08, 11 | Followed, tagged [DEVIATION]; the tower is never run by a host of the member's factories; question 1 asks the owner to confirm |
+| Q17 (a) | Key handover revisited with rotation | 01, 04 | EL-C2: excluded until the rotation build, with the corrected rationale |
+| Q18 (a) | Pre-signed penalty fee levels | 11 | G19 depends on them; a scoped exception to owner decision 3 (member-alone penalties only, top level within the member's fee cap) |
+| Q19 (a) | An R floor before the main network | 11 | New gate G20 |
+| Q20 (b) | Leave main's history as is | — | Not touched here |
+| Q21 (a) | The real 1.0 = shared-leaf sales with at most one timed layer, rotation and laddering, waking; today's build is a milestone | all | Section 1.1 lists every item in, out or later; sales only under 02 C-1 and C-15; the timed layer conditional (refinement for the owner to confirm); waking read as the host side under Q16 (a) |
+
+## 8. Changes after review (draft 2)
+
+**Review of draft 1 (PR #217, 2026-12-10):**
+
+| Finding | Grade | Change | Where |
+|---|---|---|---|
+| H1 A sale retry gives one stock output two successors | High | One successor txid per stock output for life; the "Bound" state; the second-spend guard keyed on the outpoint and journaled before a partial leaves; no step on S_{k+1} without P_{k+1} fully signed; regtest R-SA-5 | 02 PS-2, PS-3, 5.1, C-15, 11 |
+| H2 The timed layer's poison can be dodged | High | A single-input poison per output; every output descended from a replaced state poisoned (ancestry check); commitments on a replaced anchor revoked at the update (TLV-8, [DEVIATION] from our rule, not the designer's); C-1 holds under the layer; 6 redone; a front-run regtest | 03 4, 5, 6, 10, 11, 14 |
+| M1 Coverage skips the leaf-kickoff frontier | Medium | K > 1 leaves: a payout at E on the leaf kickoff's output (owner to confirm, with PR #215); fallback: count it as 0; coverage table redone; regtest R-SA-6 | 02 4, 6.3, C-16 |
+| M2 Owner Q13 to Q21 not reflected | Medium | Section 7; question 1 asks to confirm Q16 (a); G20 (Q19); G19 depends on Q18 | README, 08, 11 |
+| M3 The phone companion has no safety design | Medium | Recommend desktop first (Q16 (a)); the companion's open questions listed; not estimated | 08 10, 13; README |
+| L1 The release and CN-3a | Low | The release likely shares the channel's aggregate key; CN-3a and CN-4 amended to admit it, with its nonce rule | 01 4.3, 9 |
+| L2 "No longer needs it on the closing day" | Low | The release needs a cut; its cost stated | 04 RL-4, 9 |
+| L3 G1 made the timed layer unconditional | Low | G1 conditional | 11 G1 |
+| L4 02 and 06 disagree on multipath | Low | First step one channel per payment in both; multipath later | 02 C-6, 06 5.3 |
+| L5 05 assumes a spare equal to the channel | Low | Both figures; about 16 members at [8] without spare payouts | 05 6.2, 6.6 |
+| L6 The graph read "rotation needs sales" | Low | RL-1, RL-3, R-RL-1, R-RL-3 marked as follow-ups landing with 02 | README 2, 04 |
+| L7 The host's loss at E understated | Low | About 159,000 with the example's spare | 09 6 |
+| N1 03's remainder rule | Nit | 199,865 each, fee 30 | 03 6 |
+| N2 01's minimum-spare figure | Nit | 100,506, or 101,309 with a spare of 799 | 01 6 |
+| N3 `DeterministicSign` availability | Nit | Checked: the pinned secp256k1-zkp has none and `signer/` records no deterministic mode (K20); implementing it is added (+6 days, shared with 04) | 01 12, 13 |
+
+**Review of the owner's decisions of 2026-12-09, rows touching this folder:**
+
+| Row | Finding | Change |
+|---|---|---|
+| 250 (High) | The forcing lead also delays a failed channel | 09 N-10 and R-NT-5: the lead applies to end-of-life forcing only; PR #205 needs the same change before it merges |
+| 265 (Medium) | Q16 is a departure; the default tower's operator; conflict with 270 | Tagged [DEVIATION] in 08; the tower is never run by a host of the member's factories (11 G19); waking in the real 1.0 is the host side (section 1.1) |
+| 266 (Low) | "1.0" changed meaning | Q4's "1.0" relabelled "the first milestone" (01) |
+| 267 (Medium) | Q18 reverses owner decision 3 | Recorded as a scoped exception (11 G19) |
+| 270 (Medium) | Q21 adopts sales without H1; no in/out list | Sales only under 02 C-1 and C-15; section 1.1 lists every item |
+
+Rows 247 and 264 concern Slice 2's code (the onion and the member's channel limits), not these designs; they are noted in section 7 (Q13) and left to their own jobs.

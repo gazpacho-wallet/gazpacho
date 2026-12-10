@@ -1,6 +1,6 @@
 # 4. Rotation and laddering (milestone M4)
 
-Design proposal, draft 1, 2026-12-10. Not in force. For review before any spec or code.
+Design proposal, draft 2, 2026-12-10. Not in force. For review before any spec or code.
 
 **Status in one paragraph.** Rotation is how a factory's life is extended: before a factory ends, its members move into a new one, and the host recovers the old one's capital in the same step. Laddering is the host running many factories with staggered end dates so that some factory is always forming. Both are core SuperScalar (1143/1, 1242/1). Gazpacho has a detailed design note, `docs/design-2026-12/LADDERING-DESIGN.md` (draft 2, reviewed twice in PR #148 and fixed, not yet accepted), and the cooperative close it builds on, `spec/close.md` (PR #210, draft 3). The owner gave a tentative yes to building the ladder alongside Slice 2 (register row 137). **This document does not repeat LADDERING-DESIGN; it places it in the full product**: it answers the questions the job raised (the designer's 30 + 3 days; on-demand versus a fixed ladder under the inversion; reuse of the close's signing round; members who miss every window; the host's capital), adds what sales (feature 2) and early leave (feature 1) change, and proposes settling `spec/exit.md` open point 11, which LADDERING-DESIGN D17 asks the owner to waive, with the stateless leaf release of feature 1 instead.
 
@@ -56,10 +56,10 @@ The member's levels (should migrate, must migrate, left behind) and the rung's d
 
 | # | Path | Trigger | Who acts | End state | Worst loss: member / host |
 |---|---|---|---|---|---|
-| RL-1 | Member with several bought channels (feature 2) rotates | Check-in | Combined transaction kills every channel of X at once; Y opens **one** channel carrying the sum less the move fee | One channel in Y; chain length 0 | 0 / 0 |
+| RL-1 | Member with several bought channels (feature 2) rotates; **follow-up, lands with 02** | Check-in | Combined transaction kills every channel of X at once; Y opens **one** channel carrying the sum less the move fee | One channel in Y; chain length 0 | 0 / 0 |
 | RL-2 | Member asks for more room at rotation | Check-in with a higher capacity | Y's channel has the new capacity; the room price is charged with the move fee | Bigger account limit, no chain step | 0 / 0 |
-| RL-3 | **Member above coverage misses every window** (K > 1 sales) | Absent | Its wallet MUST publish its path and chain before E − (n + L + 1)·A − M with its reserve coin, or the host pushes it out (H6) | Balance on chain | Above coverage, the excess if neither happens / — |
-| RL-4 | Member moved by the Lightning path, then signs the release of its X leaf | After the move settles | Member signs R_m (feature 1 (b′)) | Host can recover the leaf without the member on the closing day | 0 / 0 |
+| RL-3 | **Member above coverage misses every window** (K > 1 sales); **follow-up, lands with 02** | Absent | Its wallet MUST publish its path and chain before E − (n + L + 1)·A − M with its reserve coin, or the host pushes it out (H6) | Balance on chain | Above coverage, the excess if neither happens / — |
+| RL-4 | Member moved by the Lightning path, then signs the release of its X leaf | After the move settles | Member signs R_m (feature 1 (b′)) | The host can recover the leaf without the member, but only through a **cut**: every kickoff from the root down to m's leaf kickoff must be on chain before R_m can be spent, so that day's combined transaction becomes a partial close for everyone else (LADDERING-DESIGN 9) | 0 / the cut's kickoffs, at 0.1 sat/vB about 17 sat plus a 240-sat anchor each, d + 1 of them (about 1,028 sat at d = 3), plus R_m (13 + 240); the cut pays off only when m's leaf is worth more than that, or several absent members share the cut |
 | RL-5 | Member leaves on a renewal day (departing output) | Check-in with "leave" | Tier 2 | Exactly its balance on chain | 0 / its share of fees |
 | RL-6 | Host with too few members for a rung on a rotation day | Below the minimum | No rung; departures and zero-balance closes only | Members try the next day | 0 / capital to E for those left |
 | RL-7 | Host stops the ladder for good (planned shutdown) | Host's choice | Notice (feature 9); last closes; the rest paid at E | Every member paid | 0 / its capital in unclosed rungs |
@@ -113,7 +113,7 @@ LADDERING-DESIGN 12 lists every change (X1 to X12, and the new text of 12.2). Th
 
 | Spec, section | Change |
 |---|---|
-| `spec/exit.md` E-2 step 4, open point 11 | **Settle open point 11 with the release of feature 1 (b′)** instead of LADDERING-DESIGN's X1 waiver: a zero-balance member who moved by Lightning signs R_m once its move has settled, so the host no longer needs it on the closing day. X1 then becomes unnecessary |
+| `spec/exit.md` E-2 step 4, open point 11 | **Settle open point 11 with the release of feature 1 (b′)** instead of LADDERING-DESIGN's X1 waiver: a zero-balance member who moved by Lightning signs R_m once its move has settled. The host can then recover m's leaf without m, but only by a cut down to it (RL-4); on a day when every other signer comes, the host may prefer to wait for m's co-signature in a later window or to cut. X1 then becomes unnecessary for K = 1 |
 | `spec/close.md` | Section 1.1's rules for purpose 5 written as the shared part of `move.md` |
 | New `spec/move.md` | Purpose 5, kinds 448 to 511 (`spec/PROTOCOL.md` 10): windows, check-in, the combined and partial transactions, the cut, the carried balance, the coverage check, the move fee, the room price at rotation |
 | `spec/safety-rule.md` 5 | The carried balance is the **sum over all the member's channels** in X (feature 2) |
@@ -130,16 +130,16 @@ LADDERING-DESIGN 15's decisions D1 to D18 stand as proposed there. The full scop
 - `[DEVIATION] RL-C4 Settle open point 11 with a release rather than waive it — exit.md E-2 step 4: settle before building rotation; LADDERING-DESIGN D17: build with it open (X1) — options: waive (X1); key handover (refused, feature 1 EL-C2); stored nonces (refused); the two-party stateless release of feature 1 (b′) — choice: the release, which keeps the MUST intact for K = 1 trees; for K > 1 leaves, where the member is not the last of two signers, X1's waiver remains the fallback, for the owner — revisit if review rejects BIP 327 DeterministicSign for this use.`
 - `[OPTIONS] RL-C5 Room bought at rotation — designer: account limit upgrades are sales (1242/2) — options: only mid-life sales; also at rotation — choice: also at rotation, as the cheap default: a larger capacity in Y costs no chain step, merges chains, and is fully covered from creation — revisit never.`
 - `[OPTIONS] RL-C6 Members who miss every window — designer: "they MUST exit the mechanism" (1242/1); design 2: paid capacity at E — options: auto-exit; left behind — choice: left behind, no automatic exit (exit.md 4.4: "MUST NOT start an exit merely because E is near"), except a member above coverage, whose wallet publishes its own path before E (RL-3) — revisit never.`
-- `[OPTIONS] RL-C7 Window length while members are desktops — designer: clients come "on the specific times that the LSP is constructing the new factory", woken by push on phones (1242/1; 1143/3 "The mobile app is the target use-case"); LADDERING-DESIGN 6: a daily window, the app must be open; independent review of 2026-12-10 (item 4, M8): the desktop window is the weakest point — options: (a) one short daily window; (b) several windows a day; (c) a window as long as a day, the host batching whoever came — choice: (c) for desktops, (a) only for members a push can wake (feature 8); the Lightning path (LADDERING-DESIGN 6.4) stays the fallback for a member who cannot meet any window; the owner's phone decision (README question on platform) is taken before the rotation build starts — revisit when a phone client exists.`
+- `[OPTIONS] RL-C7 Window length while members are desktops — designer: clients come "on the specific times that the LSP is constructing the new factory", woken by push on phones (1242/1; 1143/3 "The mobile app is the target use-case"); LADDERING-DESIGN 6: a daily window, the app must be open; independent review of 2026-12-10 (item 4, M8): the desktop window is the weakest point — options: (a) one short daily window; (b) several windows a day; (c) a window as long as a day, the host batching whoever came — choice: (c) for desktops, (a) only for members a push can wake (feature 8); the Lightning path (LADDERING-DESIGN 6.4) stays the fallback for a member who cannot meet any window; this follows the owner's tentative Q16 (a), desktop first with a default watchtower (2026-12-09), which is a departure from the designer's phone target; the owner confirms or revises Q16 before the rotation build starts — revisit when a phone client exists.`
 - `[OPTIONS] RL-C8 The spare in K = 1 leaves — spec/exit.md 3: a spare under every leaf, paid to the member at E; review M7: without sales it is dead host capital — options: keep the current spare; set it to the minimum the payout rule needs; remove it from K = 1 leaves — choice: the minimum, as the default host term, so the ladder's capital is about halved (section 6); the member's protection is its capacity payout, not the spare — revisit if a K = 1 spare is ever given a use (it cannot be sold, 02).`
 
 ## 11. Tests and signet proofs
 
 LADDERING-DESIGN 13: R1 to R17 and R2a to R2h, regtest, multi-process. Added:
 
-- R-RL-1: a member with three channels (two sales) is carried into one channel in Y with exactly the sum of its balances less the move fee.
+- R-RL-1 (lands with 02, not with the first rotation build): a member with three channels (two sales) is carried into one channel in Y with exactly the sum of its balances less the move fee.
 - R-RL-2: a member raises its capacity at rotation; Y's channel output equals the new capacity + P(R); the room price is charged exactly.
-- R-RL-3: a K > 1 member above coverage absent on every day: its wallet publishes its path and chain before E with its reserve coin; its total on chain equals its balance less fees.
+- R-RL-3 (lands with 02): a K > 1 member above coverage absent on every day: its wallet publishes its path and chain before E with its reserve coin; its total on chain equals its balance less fees.
 - R-RL-4: release instead of co-sign: a member who moved by Lightning signs R_m and goes offline; on the closing day the host spends X's leaf with the release; the host's change equals the arithmetic exactly.
 - Signet milestone: a ladder of 3 rungs over 3 signet days with 4 members each, one absent member, one departure, one room increase; all coins recovered and logged in FUNDS.md.
 
@@ -148,7 +148,7 @@ LADDERING-DESIGN 13: R1 to R17 and R2a to R2h, regtest, multi-process. Added:
 - Design 2 in code, the channel engine (opening states with a carried balance), Slice 2 payments (the Lightning path).
 - `spec/close.md` (PR #210) and its code (PR #214).
 - Feature 1 (b′) for open point 11; feature 2 for chains and coverage; feature 8 for phones; feature 9 for the window notices.
-- Owner: row 137's final answer; RL-C2's cadence; RL-C4's release versus waiver; whether a phone client is in the real 1.0 (RL-C7, feature 8), decided before the rotation build.
+- Owner: row 137's final answer; RL-C2's cadence; RL-C4's release versus waiver; Q16 (a) desktop first, tentative, confirmed or revised before the rotation build (RL-C7, feature 8).
 
 ## 13. Effort estimate
 

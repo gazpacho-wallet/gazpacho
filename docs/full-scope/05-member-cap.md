@@ -1,6 +1,6 @@
 # 5. Lifting the 23-member cap: 64 first, then by measurement
 
-Design proposal, draft 1, 2026-12-10. Not in force. For review before any spec or code.
+Design proposal, draft 2, 2026-12-10. Not in force. For review before any spec or code.
 
 **Status in one paragraph.** The program forms, funds and runs a factory of at most 23 members. From 24 members on, the host refuses its own terms when the lobby opens (`400 bad_terms`), before any seat is taken and before any coin moves (`docs/notes/big-factory.md`, PR #213, merged) [V]. The tree code itself already builds, signs, funds and exits at 64 and 127 members in one process. The cap is not a protocol limit. It is the signing engine's array of 64 items, with two caps of 32 behind it (participants and lobby seats). This file says where each limit sits in the code, why the real cap under design 2 is about 10 members and not 23, and what raising the limit needs (signing round, nonces, memory, messages, TRUC limits, exit path, payouts, mass exit, the host's capital). After the independent check of the full scope (2026-12-10) the raise is **staged**: stage A, for the real 1.0, is **64 members**; stage B, toward 127, comes only after signet measurements at 64. 127 is superscalar.win's figure, not the designer's, who works with 8-client examples and speaks of "several dozen clients" (1242/1). The project's three different maxima (512 in `docs/DESIGN.md`, 256 in `GZ_TREE_MAX_MEMBERS`, 230 for the design-2 distribution) are reconciled to **one stated maximum, 230, while the distribution transaction is TRUC**. Accounting is given to the satoshi at 64 (stage A) and at 127 (stage B, for reference). Lane: **SAFE** (the signing engine, the safety rule's member checks, transaction building).
 
@@ -143,7 +143,7 @@ funding_amount = Σ distribution outputs + distribution fee + 240 (its P2A)
 
 ### 6.2 Stage A worked example: 64 members, design 2, 0.1 sat/vB
 
-Terms as below (`channel_sat` 100,000, R = 100, P(R) = 253, c = 100,253); shape [8], then two-way levels: eight subtrees of 8 members. T = 3n − 7 = 185 tree transactions; payouts T + n = 249; **434 items**; 65 participants [I; a vector is owed].
+Terms as below (`channel_sat` 100,000, R = 100, P(R) = 253, c = 100,253; **a spare equal to the channel output under every leaf**, as `spec/exit.md` builds today; `02-liquidity-sales.md` C-13 and `04-rotation-laddering.md` RL-C8 recommend the minimum spare instead, whose figures follow the tables); shape [8], then two-way levels: eight subtrees of 8 members. T = 3n − 7 = 185 tree transactions; payouts T + n = 249; **434 items**; 65 participants [I; a vector is owed].
 
 | Node | Requirement |
 |---|---|
@@ -161,6 +161,8 @@ Terms as below (`channel_sat` 100,000, R = 100, P(R) = 253, c = 100,253); shape 
 | Leaf kickoffs | 64 | 13 + 240 | 16,192 |
 | Leaf transactions | 64 | 17 + 240 | 16,448 |
 | **Total** | | | **12,879,699** |
+
+**With the minimum spare (none) instead** [I; a vector is owed]: a leaf needs 100,253 + 13 + 13 + 2 × 240 = 100,759 (as in 04); a two-member node 2 × 100,759 + 257 = 201,775; a four-member node 403,807; an eight-member node 807,871; the root 8 × 807,871 + 43 + 240 = **6,463,251**, about half. The item count changes too: with no spare output there are no spare payouts, so a 64-item engine fits about 16 members at shape [8] rather than about 10 (the cap that payout counting gives today); limits allocated per round from the frozen terms (section 10) cover both counts.
 
 **At E, nobody moved.** The distribution transaction is 81 + 43 × 64 = 2,833 vB, fee 284, P2A 240. It pays 12,879,699 − 524 = 12,879,175: each member 200,506 plus an equal share of the remaining 46,791 = 64 × 731 + 7. Member 1 receives 201,244, the other 63 receive 201,237 each (12,677,931); 201,244 + 12,677,931 + 284 + 240 = 12,879,699 ✓.
 
@@ -239,7 +241,7 @@ Every member message stays in one envelope (65,495 bytes); host messages stay un
 
 ### 6.6 The host's capital
 
-Stage A: one 64-member factory at `channel_sat` 100,000 ties up 12,879,699 sat; a 33-rung ladder of such factories ties up 33 × 12,879,699 = 425,030,067 sat, about 4.25 BTC [I]. Stage B: one 127-member factory at `channel_sat` 100,000 ties up 25,757,131 sat for its lifetime plus wind-down (4,320 + wind-down blocks in the test terms). The designer's suggested ladder of "an active period of 30 days and a dying period of 3 days; an LSP would then need to maintain 33 different factories at any time" (Delving 1242/1, section The SuperScalar Mechanism, Laddering) [V] means 33 × 25,757,131 = 849,985,323 sat, about 8.5 BTC, for 127 members per rung [I]. See `04-rotation-laddering.md`. The fee reserve H7 (one coin per concurrent TRUC child) grows with the members the host may have to force in one window.
+Stage A: one 64-member factory at `channel_sat` 100,000 ties up 12,879,699 sat; a 33-rung ladder of such factories ties up 33 × 12,879,699 = 425,030,067 sat, about 4.25 BTC [I], with a spare equal to the channel; with the minimum spare, 33 × 6,463,251 = 213,287,283 sat, about 2.13 BTC [I]. Stage B: one 127-member factory at `channel_sat` 100,000 ties up 25,757,131 sat for its lifetime plus wind-down (4,320 + wind-down blocks in the test terms). The designer's suggested ladder of "an active period of 30 days and a dying period of 3 days; an LSP would then need to maintain 33 different factories at any time" (Delving 1242/1, section The SuperScalar Mechanism, Laddering) [V] means 33 × 25,757,131 = 849,985,323 sat, about 8.5 BTC, for 127 members per rung [I]. See `04-rotation-laddering.md`. The fee reserve H7 (one coin per concurrent TRUC child) grows with the members the host may have to force in one window.
 
 ## 7. What must be online when
 

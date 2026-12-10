@@ -1,6 +1,6 @@
 # 11. Release requirements for the full product
 
-Design proposal, draft 1, 2026-12-10. Not in force. For review before any spec or code.
+Design proposal, draft 2, 2026-12-10. Not in force. For review before any spec or code.
 
 **Status in one paragraph.** Gazpacho has never shipped a binary. Every program refuses the main network in code, and only the owner can change that. This file gathers what has to be true before a public release and before the owner turns on the main network: an outside audit (what first, and when), reproducible builds, signed releases with more than one signer, a dependency inventory, account and review hygiene, the constants still open for the main network, the diagnostic-mode launch note, a disclosure process, and one checklist per milestone. Most of the pieces already exist as drafts: release engineering in draft PR #40 (`spec/release.md` draft 3, not merged), the supply-chain rows SC-1 to SC-12 in `docs/design-2026-12/THREAT-MODEL-2.md` section 9, `docs/design-2026-12/ROADMAP.md` sections 5 and 6, and the launch note in `spec/diagnostics.md`. The owner set the frame on 2026-12-07: the supply chain is **release hygiene** owed before public release and the main network, **not part of the trust model**. On 2026-12-09 the owner said the real 1.0 is all the features. So the gate before the main network (section 5.3) includes every feature this folder puts in the real 1.0. **The current build is a milestone, not the product**: an advanceless timeout tree with one member per leaf and the inversion is, in substance, the designer's first version, the one he called "lousy … just laddered timeout trees" (1143/29), without in-factory liquidity. It ships as a 0.x milestone and is never presented as full SuperScalar (section 10). After the independent check of 2026-12-10 this file also adds one release requirement (its M4): the **watch interval must be disclosed**, and a **default tower** offered, because the designer promises far less online time than our member needs. Nothing here moves coins. Lane: **SAFE** for the network switch and anything in the release build's code; FAST for documents and settings checks.
 
@@ -129,7 +129,7 @@ Every line needs evidence a second person can check. The owner flips nothing unt
 
 | # | Condition | Evidence |
 |---|---|---|
-| G1 | **Every feature of the real 1.0 is built and has graduated on signet**, as scoped in this folder's index: early leave, K > 1 liquidity sales, one timed leaf layer with them, rotation and laddering, the member cap at 64, wider Lightning, discovery by direct query and Nostr, phone wake-ups if the owner puts a phone client or companion in the real 1.0, notices; covenant interfaces and the discovery overlay are not in it. Each with its signet milestone | Each file's section 11 milestone passed; funds log shows every coin recovered |
+| G1 | **Every feature of the real 1.0 is built and has graduated on signet**, as scoped in this folder's index: early leave, K > 1 liquidity sales, rotation and laddering, the member cap at 64, wider Lightning, discovery by direct query and Nostr, notices, and the wake-up interface on the host's side; **the one timed leaf layer only if it was built** (`03-timed-levels.md` TLV-1: after K > 1 sales, and only if signet shows stock running out between rotations); a phone client only if the owner revises Q16 (a), desktop first; covenant interfaces and the discovery overlay are not in it. Each with its signet milestone | Each file's section 11 milestone passed; funds log shows every coin recovered |
 | G2 | Design 2 in the code for every factory that can hold a balance; no INTERIM tree can be made | `check-zero-balance-gate`; the #508 re-import or Gazpacho's own payout builder (`exit.md` 1.2), reviewed outside this operator (UP-2) |
 | G3 | **Outside audit done**, phases A and B (section 10), no open High or Critical finding, each finding a test | The auditor's report; each finding's test flipping to pass (SC-5) |
 | G4 | No provisional piece left: every SAFE piece fully reviewed (two reviews, mutants of its lines) | Workflow rule of 2026-12-08; the register shows none open |
@@ -147,7 +147,8 @@ Every line needs evidence a second person can check. The owner flips nothing unt
 | G16 | A public tower and member backups as approved (owner, 2026-12-06 and 2026-12-07) | Their milestones |
 | G17 | Signet soak: at least one host ladder through three full rotations at 0.1 sat/vB with members who renew, members who are forced and members paid at E [P] | Funds log, txids |
 | G18 | **The owner's decision**, written and dated | The network-switch record (section 4) |
-| G19 | **Online duty disclosed, and a default tower** (the independent check's M4): the join screen and the release notes state the watch interval in hours and in plain words ("run Gazpacho, or let a tower run for you, at least once every N hours") against the designer's "once in the lifetime of the factory"; every new wallet is offered a tower by default, with the choice explained; a member with no tower is warned when the interval nears | The join-screen text in the release build; a test that the default setup registers a tower; the release notes |
+| G19 | **Online duty disclosed, and a default tower** (the independent check's M4): the join screen and the release notes state the watch interval in hours and in plain words ("run Gazpacho, or let a tower run for you, at least once every N hours") against the designer's "once in the lifetime of the factory"; every new wallet is offered a tower by default, with the choice explained; **the default tower is never operated by any host of the member's factories** (the owner, 2026-12-06: "we run a public one"; review of decision row 265), and until a tower acknowledges, balances stay at `UNPROTECTED_MAX`; **G19 depends on Q18 (a)**, the pre-signed penalty fee levels: a key-less tower can meet the designer's promise in a fee spike only with them (Q18 is a scoped exception to owner decision 3: member-alone penalties only, never shared tree or channel transactions, the top level within the member's absolute fee cap); a member with no tower is warned when the interval nears | The join-screen text in the release build; a test that the default setup registers a tower; the release notes |
+| G20 | **The R floor is set** (owner Q19 (a), tentative 2026-12-09): a member's minimum prepaid fee rate R for the main network, written into the terms and the member's conditions; it is the agreed mitigation for a coinless member frozen in a fee spike (independent check M2, the leaf kickoff's output without a payout) until `02-liquidity-sales.md` C-16 or PR #215 settles that output | The terms' default and the conditions check in the release build; a test that a lobby below the floor is refused on the main network |
 
 ## 6. Accounting to the satoshi
 
@@ -167,10 +168,11 @@ Every line needs evidence a second person can check. The owner flips nothing unt
 | Audit phase B support and fixes | 15 [I] | Auditor's fee: quote needed | Owner |
 | Main-network constants: measurement runs and notes | 5 | Signet and regtest only | Owner confirms |
 | Network switch PR (S-2) and its tests | 3 | — | Owner merges only at S-3 |
-| G19: online-duty disclosure and the default tower offered at setup | 3 | — | Owner (default tower operator) |
+| G19: online-duty disclosure and the default tower offered at setup | 3 | — | Owner (default tower operator, never a host) |
+| G20: the R floor in terms, conditions and a test | 1 | — | Owner (the value) |
 | Disclosure process and `SECURITY.md` expansion | 1 | Bounty pool, if any | Owner |
 | Legal advice | — | Lawyer's fee | Owner |
-| **Total, without Guix and audit fixes beyond the estimates** | **about 69** | | |
+| **Total, without Guix and audit fixes beyond the estimates** | **about 70** | | |
 
 ## 7. What must be online when
 
@@ -278,6 +280,7 @@ These threats sit outside the protocol trust model by the owner's instruction (2
 | Main-network constants measured | SAFE | 5 |
 | Network switch PR and its tests | SAFE | 3 |
 | G19: online-duty disclosure and the default tower in setup (the tower itself is its own project) | SAFE (setup decides who holds penalties) | 3 |
+| G20: the R floor (Q19) | SAFE | 1 |
 | Disclosure process | FAST | 1 |
 | Reviews (two for each SAFE piece, one for FAST) | — | 6 |
-| **Total** | | **about 91 to 101**, plus the auditor's time and fixes beyond the estimate |
+| **Total** | | **about 92 to 102**, plus the auditor's time and fixes beyond the estimate |

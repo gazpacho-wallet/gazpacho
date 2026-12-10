@@ -1,6 +1,6 @@
 # 6. Paying the wider Lightning network through the host's node
 
-Design proposal, draft 1, 2026-12-10. Not in force. For review before any spec or code.
+Design proposal, draft 2, 2026-12-10. Not in force. For review before any spec or code.
 
 **Status in one paragraph.** Today a member can pay, and be paid by, another member of the same host. Nothing more. That is Slice 2 (`spec/payment.md`, merged; code in open PRs #201, #202 and #206). This file designs the next step. A member pays any BOLT 11 invoice on the public network, and is paid from anywhere, through the host's own ordinary Lightning node. The host's node is LND first (`docs/DESIGN.md` 12, `docs/HOST-NODES.md`). The member's channel, its rules and its transactions do not change. What is new: an adapter on the host's side that drives four node operations, a fee quote, a delta toward the public network, a rule for payments in several parts, and the member's checks that keep each of these trustless. BOLT 12 waits for a node that speaks it. Lane: **SAFE** (it moves money, and it adds a forwarding path).
 
@@ -101,11 +101,13 @@ The payment itself is an ordinary `update_add_htlc` with the BOLT 4 onion of PM-
 7. **The host settles.** It journals the preimage (P4), then calls operation 3 (settle). The public payer is paid.
 8. **Cancel.** If the member fails or refuses, or the host cannot forward, the host calls operation 4 (cancel) at once.
 
-### 5.3 Several parts (local multipath)
+### 5.3 Several parts (local multipath): a later step
+
+**First step: one channel per payment; a payment larger than the room of any one of the member's channels is refused** (`02-liquidity-sales.md` C-6, the same words). Splitting one payment across a member's channels, below, is a later step, after sales work; the first wider-Lightning build keeps S2-D8. During a ladder move the member pays from one channel at a time, as LADDERING-DESIGN 6.4 already does.
 
 Paying out with several channels of one member (during a ladder move, `04-rotation-laddering.md`; or after a liquidity sale makes a second channel, `02-liquidity-sales.md`): the member offers one part per channel, all with the same `payment_hash` and quote id. The host pays out only when the parts sum to `amt_in`, and fails every part back if they do not all arrive within `MPP_WAIT` (proposed 60 s) [P].
 
-Receiving into several channels: the member's invoice sets `basic_mpp`; the host splits the held payment over the member's channels; the member checks `total_msat` across parts and releases the secret only when every part is irrevocably committed and passes L1 to L10 on its own channel [P]. This lifts S2-D8 for wider payments only.
+Receiving into several channels: the member's invoice sets `basic_mpp`; the host splits the held payment over the member's channels; the member checks `total_msat` across parts and releases the secret only when every part is irrevocably committed and passes L1 to L10 on its own channel [P]. This lifts S2-D8 for wider payments only, in the later step.
 
 ### 5.4 Deltas
 
@@ -200,7 +202,7 @@ Check, state 1: 69,890 + 50,440 + 79,316 + 330 + 24 = 200,000. The HTLC anchor's
 | `spec/payment.md` 5 | Host rules: journal `ext_pay` before calling the node; never fail back while the node's payment is in flight; settle only after P4; cancel at once on any downstream failure; `Δ_in`, `Δ_ext`; `MPP_WAIT` |
 | `spec/payment.md` 7 | A failure code for "no route within the quote" (BOLT 4 `temporary_channel_failure` or a Gazpacho reason) |
 | `spec/payment.md` 9 | Restart rules for the adapter: ask the node by hash; never pay a hash twice |
-| `spec/payment.md` 13 | Lift S2-D8 for wider payments (multipath across one member's channels) |
+| `spec/payment.md` 13 | Later step, after sales: lift S2-D8 for wider payments (multipath across one member's channels). The first step keeps S2-D8 |
 | `spec/messages.md` 14 | `ext_quote_request`, `ext_quote`, `ext_invoice_request`, `ext_invoice` (new kinds, numbers at spec time) |
 | `spec/journal.md` 9.2 | `ext_pay`, `ext_hold` records (new types, numbers at spec time); both anchored |
 | `spec/terms.md` | The host's node id for wider payments; its outbound and inbound fee terms; its `K_node`; `MPP_WAIT` |
@@ -215,7 +217,7 @@ Check, state 1: 69,890 + 50,440 + 79,316 + 330 + 24 = 200,000. The HTLC anchor's
 - `[OPTIONS] The fee for a payment out — designer: two models, "0 LN routing fees" with liquidity sales, or non-zero routing fees (1242/1); DESIGN.md 12: a base plus a proportion, owner to confirm — options: (a) the host's fixed schedule covers any route (host's risk); (b) member sets a limit, host keeps the surplus; (c) a signed quote per payment: route budget plus host fee, the member pays the quoted total, a route above budget fails — choice: (c): the member sees the exact total before paying, and the host cannot charge more — revisit if quotes cost a round trip too many on phones.`
 - `[CRITICAL] The host's delta toward the public network — designer: incoming payments need "the total Decker-Wattenhofer nSequence locktimes, plus margin" as final_cltv_delta (1242/1) — options: (a) reuse fwd_delta; (b) Δ_ext = A + (B − 1) + M_host + K_node, measured per node — choice: (b), fail closed: without the A and the node's own cancel margin, a colluding payer and member take the host's money — revisit once K_node is measured on LND.`
 - `[UNCLEAR] Decker-Wattenhofer delays in c — designer: c must include them; PM-2: refuses any path above nSequence 1 — options: (a) keep refusing until timed levels; (b) add the path's nSequence total to c now — choice: (a), fail closed; 03-timed-levels.md adds them — revisit with timed levels.`
-- `[DEVIATION] Multipath for wider payments — S2-D8: no multipath in Slice 2; designer: "local multipath" is needed once a member has several channels (1242/1, 1143/16) — options: keep none; local multipath across one member's channels — choice: local multipath, wider payments only, all parts or none (MPP_WAIT) — revisit if a member never holds two channels at once in practice.`
+- `[DEVIATION] Multipath for wider payments — S2-D8: no multipath in Slice 2; designer: "local multipath" is needed once a member has several channels (1242/1, 1143/16) — options: keep none; local multipath across one member's channels — choice: in two steps: first one channel per payment, larger payments refused (as 02 C-6); then local multipath, wider payments only, all parts or none (MPP_WAIT), once sales give members several channels — revisit if a member never holds two channels at once in practice.`
 - `[OPTIONS] BOLT 12 — designer silent; LND lacks BOLT 12 offers today [U]; CLN, LDK and Eclair have them [U] — options: (a) BOLT 11 only with the LND adapter; (b) BOLT 12 through the CLN adapter; (c) BOLT 12 with the built-in node, with blinded paths through the host — choice: (a) first, (c) later; (b) only if a CLN host asks — revisit when LND ships offers.`
 - `[OPTIONS] Payment privacy toward the host — designer silent — options: (a) accept and say plainly in the interface what the host sees; (b) wait for raw-onion forwarding; (c) BOLT 12 blinded paths (hide the member from payers, not from the host) — choice: (a) with plain words at joining; (b) later — revisit when (b) is possible.`
 - `[OPTIONS] A member that forwards — designer: "This is risky if the client is forwarding" (1143/27) — options: forbid; allow — choice: forbid: a member is an end user; the host never routes a public payment through a member, and the member refuses any HTLC that is not for its own invoice (PM-14 step 3 already does) — revisit never without the owner.`
@@ -261,7 +263,7 @@ Lane: **SAFE** (moves money; new forwarding path).
 | Two spec reviews and fixes | 3 |
 | Host adapter port and LND adapter (quote, pay, hold, settle, cancel, track) | 6 |
 | Host forwarding rules, restart rules, `Δ_ext`, `MPP_WAIT` | 5 |
-| Member checks, quote screen, hold-invoice check, multipath | 5 |
+| Member checks, quote screen, hold-invoice check (multipath, the later step: +3, counted with 02) | 5 |
 | Simulator tests (SIM-W1 to W10) and a fake adapter | 4 |
 | Regtest with LND, crash cases | 5 |
 | Reviews of code, mutants of changed lines, sanitizers | 4 |

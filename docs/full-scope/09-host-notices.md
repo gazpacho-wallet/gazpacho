@@ -1,6 +1,6 @@
 # 9. Host life-cycle notices (kinds 256 to 319) and the notice before forcing
 
-Design proposal, draft 1, 2026-12-10. Not in force. For review before any spec or code.
+Design proposal, draft 2, 2026-12-10. Not in force. For review before any spec or code.
 
 **Status in one paragraph.** Over a factory's life the host has many things to tell a member. Some are already on the wire: the lobby's status, the ready check, the hint that the funding was broadcast. The rest have a reserved number range (kinds 256 to 319, "factory life cycle after creation", `spec/PROTOCOL.md` 10.1) and no message: the rotation window, low liquidity, maintenance, a change of fees, the end of the ladder, "I will force you out at height H unless you move", "forcing has started", "your payout is due at E". The owner adopted two rules on 2026-12-08: **members are told before a host forces them out**, and **safety never depends on a notification** (decisions register rows 240 and 241). Open PR #205 already makes the host's forcing scheduler wait `FORCE_NOTICE_LEAD` blocks after "telling" the member, but defines no wire message for the telling. This file designs every notice as an **odd, optional** kind in 257 to 319. A notice may wake the app and put words on the screen. It never moves a date, never starts a signature and never starts a spend. Every date the wallet acts on is computed from data it already holds, and the wallet warns on its own when no notice comes. The only on-chain transactions involved are those of the forced exit that one notice announces. Lane: **SAFE** for the wallet's own warning dates and the host rule; FAST for the message plumbing and screens (see section 13).
 
@@ -60,6 +60,8 @@ Kind 81 is the model for this file: odd, optional, never relied on.
 - Register row 255 records this gap: "Host life-cycle notices (kinds 256-319) reserved but not specified (L-4)" [V: decisions register].
 
 **The forcing notice on the host's side (open PR #205, branch `d2-g2h2`).** The PR adds to `spec/exit.md` 4.4 `host_notice_at(m) = host_spare_by(m) − FORCE_NOTICE_LEAD`, with `FORCE_NOTICE_LEAD` a lobby term, default 144, at least 1, and to H6: "from `host_notice_at(m)`, or at once when m's channel failed, the host MUST tell m that it will be forced out unless it moves, leaves or closes first, and MUST save the notice's height ... before it sends it. Unless m asked to leave, the host MUST NOT start forcing m out in the block it saved the notice in, nor before `FORCE_NOTICE_LEAD` blocks after it; the lead is never shortened." Its scheduler emits a `GZ_XF_ACT_NOTICE` action and journals the height in `force_plan` [V: `git diff origin/main...origin/d2-g2h2`, 2026-12-10]. **It defines no wire message** for that notice. This file supplies it.
+
+**The lead must not apply to a failed channel** (independent review of the 2026-12-09 decisions, row 250, High). As written, the 144-block lead also runs when m's channel has failed. Under design 2 forcing is the host's only way to put a member's channel on chain, and its deltas toward members (H18: (n + 1)·A + (B − 1) + M_host, 40 to 52 blocks; PM-7 `fwd_delta_min`) assume it can start at once. A member that withholds a preimage until an HTLC the host forwarded expires, and so fails the channel, would hold the host off for 144 blocks while the upstream HTLC (about 58 blocks above) times out back to the sender: the host pays downstream and is paid nothing upstream. **This design therefore applies `FORCE_NOTICE_LEAD` only to end-of-life forcing** (from `host_spare_by(m)`). When the channel has failed, the host sends `force_warning` and forces **in the same block**; the notice is then information, not a delay. PR #205 needs the same change before it merges (decision N-10).
 
 **The wallet's side today.** `spec/exit.md` 4.3 has `WARN_LEAD` (36 on signet, proposed 432 for the main network), a "heads-up before a date"; earlier drafts used it for "Leaving alone at block X unless you move", a design-1 date that design 2 retired [V: `docs/specs-history/exit-d2.md`]. `HOST_SILENT_OFFER` (1,008) and `HOST_SILENT_WD` (36) drive `host_silent` (6.1). `spec/local-api.md` 11.4 has `date_near`, `host_not_answering` and `forced_by_host` (after the fact) [V]. `LADDERING-DESIGN.md` 6.3 lists the app's own rotation reminders and leaves phone push for later [V]. `docs/LIFECYCLE.md` gap 9c and L-4 say none of the host-to-member notices is specified [V].
 
@@ -189,13 +191,13 @@ Package check for case B: (17 + 240) / (167 + 65) = 1.11 sat/vB and (13 + 240) /
 
 **Moving m instead** (close-into-next on a rotation day, `LADDERING-DESIGN.md` 5.3): m's 42,000 sat is carried as its opening balance in the new rung. m adds no output to the day's combined transaction, which the host makes anyway; its on-chain cost for m is about 0 sat [I]. The host is paid the move fee from the carried balance: with `move_fee_sat` = 300 (the example in `LADDERING-DESIGN.md` 6.3), m opens the new rung with 41,700 sat and the host gains 300 sat. Nothing of the old tree is published.
 
-**Doing neither** (H20): the funding output is unspent at E; the distribution transaction pays m at least its capacity, 100,000 sat, for a balance of 42,000. The host loses **at least 58,000 sat** on m alone.
+**Doing neither** (H20): the funding output is unspent at E; the distribution transaction pays m at least its capacity, 100,000 sat, for a balance of 42,000, **plus its leaf's stock share**: with this example's spare of 100,253, the capacity branch of `spec/exit.md` 3.1 pays m about 201,000 sat [I: the exact figure depends on the distribution's fee share]. The host loses **about 159,000 sat** on m alone (at least 58,000 even with no spare).
 
 | m's fate | m receives | Host's outcome for m |
 |---|---|---|
 | Moved (notice heeded) | 41,700 in the new rung (42,000 less a 300-sat move fee) | +300 sat |
 | Forced (notice ignored) | 42,000 on chain, less its own sweep (about 11 to 14 sat [I]) | −1,070 to −1,400 sat |
-| Left to E | At least 100,000 | at least −58,000 sat |
+| Left to E | About 201,000 (capacity plus the stock share) | about −159,000 sat (−58,000 with no spare) |
 
 So a notice that gets one member to move is worth about 1,370 to 1,700 sat to the host at 0.1 sat/vB, more at higher rates, and costs nothing on chain. The member is never worse off for ignoring it: 42,000 either way.
 
@@ -256,6 +258,8 @@ So a notice that gets one member to move is worth about 1,370 to 1,700 sat to th
 - `[OPTIONS] notice_seen from the member — no spec position — options: none; optional and signed — optional and signed: it lets the host stop resending and gives it evidence it told the member; the member may turn it off; it reveals nothing a connected member does not already show — revisit if it is found to help a host time anything against the member.`
 - `[UNCLEAR] Whether a missed forcing notice should delay forcing — PR #205: the lead counts from the saved height, not from delivery — options: count from delivery (needs notice_seen); count from the saved height — the saved height, as PR #205 has it: counting from delivery would let a member delay forcing past host_force_by by staying offline, which costs the host the capacity (H20) and changes nothing for the member's safety — revisit if the owner wants delivery-based warning for people.`
 
+- `[CRITICAL] N-10 The forcing lead never delays a failed channel — PR #205 H6: "the lead is never shortened", applied also when m's channel failed; review of decision row 250: that defeats H18's 40-52-block delta and lets a colluding member take an in-flight HTLC — options: (a) lead only for end-of-life forcing, a failed channel notified and forced in the same block; (b) add 144 blocks to H18 and PM-7 (about four times the deltas) — choice: (a); the notice before a failed-channel force is information only — revisit never.`
+
 ## 11. Tests and signet proofs
 
 **Unit and simulator** (each asserts outcomes):
@@ -272,6 +276,7 @@ So a notice that gets one member to move is worth about 1,370 to 1,700 sat to th
 - R-NT-2 (ignored): m's app is stopped; the host sends `force_warning`, then forces; asserts the five txids of section 6's table are on chain in order, m's output = 42,000, the four keyless anchors as computed, and that the forcing started no earlier than `notified_at` + `FORCE_NOTICE_LEAD`.
 - R-NT-3 (lying host): the host announces H = `host_spare_by(m)` + 50 and forces at `notified_at` + 1; asserts m still receives 42,000, `host_notice_mismatch` and the row-244 marker are set, and auto-renew with that host is off.
 - R-NT-4 (host never forces): asserts the distribution transaction at E + 1 pays m at least 100,000.
+- R-NT-5 (row 250): m's channel fails with a host-offered HTLC in flight; the host sends `force_warning` and starts forcing in the same block; regtest asserts the host's HTLC timeout confirms before the upstream HTLC's expiry and that the host's sweep holds the HTLC's amount less fees exactly.
 
 **Signet milestone:** two factories of one host at 0.1 sat/vB: in one, every member heeds the notice and moves; in the other, one member ignores it and is forced. Every txid and amount logged in the funds log; every coin recovered.
 
@@ -296,6 +301,6 @@ So a notice that gets one member to move is worth about 1,370 to 1,700 sat to th
 | Member receiver: parse, bound, journal signed notices, activity, attention codes | FAST | 2.5 |
 | Wallet's own warning dates (5.3) from held data, with provenance | SAFE | 2 |
 | Screens and desktop notifications (row 242 wording) | FAST | 1.5 |
-| Tests: T-NT-1 to 7, R-NT-1 to 4, mutants of N-2 | SAFE | 3 |
+| Tests: T-NT-1 to 7, R-NT-1 to 5, mutants of N-2 | SAFE | 3 |
 | Reviews (two for the SAFE parts, one for the FAST) | — | 2 |
 | **Total** | | **16** |
