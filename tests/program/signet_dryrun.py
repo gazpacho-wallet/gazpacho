@@ -97,6 +97,44 @@ def refusals(exe, gzc, work):
     check(rc == 0 and "NOT on" not in o and o.count("ready") == 9, "--list on regtest: all nine runs ready")
 
 
+def port_checks(work):
+    """The host's lobby port (runbook 10.7), without a chain: taken from 20000-29999 outside the kernel's
+    ephemeral range; none (fail closed) when that range covers it all; a held port is reported busy and
+    the host is not started."""
+    import importlib.util
+    import socket
+    spec = importlib.util.spec_from_file_location("signet_milestones", DRIVER)
+    d = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(d)
+    os.makedirs(work, exist_ok=True)
+    rng = os.path.join(work, "range")
+    with open(rng, "w") as f:
+        f.write("20000\t25000\n")
+    picks = {d.lobby_port(seed, rng) for seed in ("a", "b", "c", "d")}
+    check(all(p is not None and 25001 <= p <= 29999 for p in picks) and len(picks) > 1,
+          "lobby port: from 25001-29999 when the ephemeral range is 20000-25000, spread by the run's folder (%s)" % picks)
+    with open(rng, "w") as f:
+        f.write("1024\t65535\n")
+    check(d.lobby_port("a", rng) is None, "lobby port: none when the ephemeral range covers 20000-29999 (fail closed)")
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    s.listen(1)
+    held = s.getsockname()[1]
+    try:
+        w = d.World("/nonexistent-program", os.path.join(work, "private"), None, port=held)
+        w.busy_wait = 0
+        try:
+            w.host()
+            busy = None
+        except d.PortBusy as e:
+            busy = str(e)
+        check(not d.port_free(held) and busy is not None and ("host port %d busy" % held) in busy and not w.procs,
+              "a held lobby port: host() fails closed, nothing started (%s)" % busy)
+    finally:
+        s.close()
+    check(d.port_free(held), "the same port, released: free again")
+
+
 def result(work, name):
     p = os.path.join(work, name, "results.json")
     if not os.path.exists(p):
@@ -161,6 +199,7 @@ def main():
     shutil.rmtree(work, ignore_errors=True)
     os.makedirs(work)
     refusals(exe, gzc, work)
+    port_checks(os.path.join(work, "ports"))
     only = os.environ.get("GZ_DRYRUN_ONLY", "").split(",") if os.environ.get("GZ_DRYRUN_ONLY") else None
     runs = [r for r in RUNS if only is None or r[0] in only]
     with ThreadPoolExecutor(max_workers=int(os.environ.get("GZ_DRYRUN_PARALLEL", "3"))) as pool:
@@ -168,6 +207,12 @@ def main():
         res = {k: f.result() for k, f in futs.items()}
     v = {k: outcome(work, k, *res[k]) for k in res}
 
+    with open("/proc/sys/net/ipv4/ip_local_port_range") as f:
+        elo, ehi = (int(x) for x in f.read().split()[:2])
+    ports = {k: x.get("host_port") for k, x in v.items() if k != "s12"}
+    check(all(isinstance(p, int) and 20000 <= p <= 29999 and not elo <= p <= ehi for p in ports.values())
+          and len(set(ports.values())) == len(ports),
+          "every host's lobby port is from 20000-29999, outside the ephemeral range %d-%d, one each: %s" % (elo, ehi, ports))
     if "s12" in v:
         check(v["s12"].get("package_servers") == 2 and len(v["s12"].get("package_parent", "")) == 64,
               "s12: two package endpoints; the pair mined")
@@ -245,9 +290,10 @@ def main():
         am, host, fee, vs = x.get("amount", 0), x.get("close_host_sat", -1), x.get("close_fee", -1), x.get("close_vsize", 0)
         amounts = x.get("close_amounts", {})
         check(len(x.get("close_txid", "")) == 64 and host + 240 + fee == am and vs * 0.1 <= fee < vs * 0.1 + 1
-              and x.get("close_host_script", "").startswith("5120") and (am, host, fee) == (82811, 82558, 13),
-              "f10: the close pays the factory output %s = host %s + anchor 240 + fee %s (%s vB, 0.1 sat/vB); "
-              "82,811 = 82,558 + 240 + 13" % (am, host, fee, vs))
+              and x.get("close_host_script", "").startswith("5120") and (am, host, fee) == (82811, 82558, 13)
+              and isinstance(x.get("close_host_index"), int),
+              "f10: the close pays the factory output %s = host %s (its own receive index %s) + anchor 240 + fee %s "
+              "(%s vB, 0.1 sat/vB); 82,811 = 82,558 + 240 + 13" % (am, host, x.get("close_host_index"), fee, vs))
         check(amounts.get("host") == host and sorted(k for k in amounts if k != "host") == ["m1", "m2", "m3", "m4"]
               and all(amounts[k] == 0 for k in amounts if k != "host"),
               "f10: every party records the close buried: the host its output, each member its balance 0 (%s)" % amounts)
