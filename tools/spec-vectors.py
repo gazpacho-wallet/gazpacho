@@ -3559,4 +3559,61 @@ print(f"  with the child each step can have (tree steps: P2A + coin, {V_P2A} vB,
 assert (ce_111, cl_111) == (5_100, 10_626)
 assert (ce_ok, cl_ok, c_commit) == (5_280, 11_346, 3_310)
 assert ac_c(r, 167, V_P2A) == 3_183 and ac_c(r, 124, V_P2A) == 2_757    # X7's rung fees at 10 sat/vB: the child's whole fee
+
+# --- AC6: the kickoff payout and the payout invariant (docs/design-2026-12/KICKOFF-PAYOUT.md, draft 3; PROPOSED).
+# The invariant (exit.md 3.1, safety-rule.md C8): a payout may be signed on a shared output only if, for every
+# state that can later spend that output, it pays each member under it at least what that member would be paid
+# at E under that state. Three cases: the K = 1 kickoff payout (holds), an upper tree payout of 1.0.0 (holds),
+# and a K = 2 leaf after a sale (fails: the reason K >= 2 is a 1.1.0 blocker).
+print("\n== AC6: the kickoff payout and the payout invariant, T1-4 at R = 0.1 sat/vB")
+
+
+def ac_invariant(payout_pays, later_states):
+    """True when the payout pays each member at least what every later state pays it at E."""
+    return all(payout_pays[mb] >= st.get(mb, 0) for st in later_states for mb in payout_pays)
+
+
+R6 = 100
+ch6 = 100_000 + ac_P(R6)                                   # channel output 100,253; the spare the same in T1
+leaf_in6 = 2 * ch6 + ac_fee(R6, ac_vsize_tx(2)) + ANCHOR   # leaf transaction's input = leaf kickoff's output 0
+kp6 = leaf_in6 - ac_fee(R6, ac_vsize_tx(1)) - ANCHOR       # the kickoff payout, one member
+leaf_at_E = {0: (ch6 - ac_P(R6)) * 2}                      # leaf transaction, then channel and spare payouts at E
+assert (leaf_in6, kp6, leaf_at_E[0]) == (200_763, 200_510, 200_000)
+assert ac_invariant({0: kp6}, [leaf_at_E])                 # case 1: holds (200,510 >= 200,000)
+print(f"  case 1, K = 1 kickoff payout: pays {kp6}; the leaf transaction's state pays {leaf_at_E[0]} at E: holds")
+
+lk_in6 = leaf_in6 + ac_fee(R6, ac_vsize_tx(1)) + ANCHOR    # the leaf kickoff's input = the depth-1 kickoff's output
+d1_pay = lk_in6 - ac_fee(R6, ac_vsize_tx(1)) - ANCHOR      # that output's one-member tree payout
+root_out = 2 * lk_in6 + ac_fee(R6, ac_vsize_tx(2)) + ANCHOR
+rest6 = root_out - ac_fee(R6, ac_vsize_tx(2)) - ANCHOR - 2 * ch6
+root_pay = {0: ch6 + rest6 // 2, 1: ch6 + rest6 // 2}      # the root output's payout, two members, remainder to fee
+assert (lk_in6, d1_pay, root_out, root_pay[0], rest6 % 2) == (201_016, 200_763, 402_289, 201_016, 0)
+later_root = [{0: d1_pay, 1: d1_pay}, {0: kp6, 1: kp6}, {0: leaf_at_E[0], 1: leaf_at_E[0]}]
+assert ac_invariant(root_pay, later_root)                  # case 2: holds (201,016 >= 200,763, 200,510, 200,000)
+assert ac_invariant({0: d1_pay}, [{0: kp6}, leaf_at_E])
+print(f"  case 2, an upper tree payout (the root output's, two members): pays {root_pay[0]} each;"
+      f" later states pay at most {d1_pay}: holds")
+
+leaf2_in = 2 * ch6 + 200_000 + ANCHOR + ac_fee(R6, ac_vsize_tx(3))   # K = 2 leaf of A, B: two channels and a 200,000 stock
+rest2 = leaf2_in - ac_fee(R6, ac_vsize_tx(2)) - ANCHOR - 2 * ch6
+kp2 = {0: ch6 + rest2 // 2, 1: ch6 + rest2 // 2}           # a creation-time kickoff payout, two members
+S1 = 200_000 - (150_000 + ac_P(R6)) - ac_fee(R6, ac_vsize_tx(2)) - ANCHOR   # A buys 150,000 (02's step)
+s1_share = (S1 - ac_fee(R6, ac_vsize_tx(2)) - ANCHOR) // 2
+sale_at_E = {0: 100_000 + 150_000 + s1_share, 1: 100_000 + s1_share}
+assert (leaf2_in, kp2[0], rest2 % 2, S1, s1_share) == (400_767, 200_255, 0, 49_490, 24_616)
+assert (sale_at_E[0], sale_at_E[1]) == (274_616, 124_616)
+assert not ac_invariant(kp2, [sale_at_E])                  # case 3: fails (200,255 < 274,616); B would gain 75,639
+assert kp2[1] - sale_at_E[1] == 75_639
+print(f"  case 3, K = 2 after A buys 150,000: the kickoff payout pays A {kp2[0]}, the sale state {sale_at_E[0]} at E:"
+      f" fails (B gains {kp2[1] - sale_at_E[1]})")
+
+# The worst cost of the kickoff payout at r = 10 sat/vB: the host's leaf transaction pinned just below r with a
+# 1,000-vB TRUC child (167 + 1,000 vB unmined), replaced by the member's package (payout 124 + own child 111 vB).
+pin_total = ac_fee(r, 167 + 1_000) - 1
+worst_01 = pin_total + ac_fee(100, 124 + V_OWN) - ac_fee(R6, 124)     # incremental relay 0.1 sat/vB (Core 29.1)
+worst_1 = pin_total + ac_fee(1_000, 124 + V_OWN) - ac_fee(R6, 124)    # incremental relay 1 sat/vB (Core 28.x, 29.0)
+assert (pin_total, worst_01, worst_1) == (11_669, 11_680, 11_891)
+assert kp6 - ac_c(r, 124, V_OWN) == 198_173 and ac_c(r, 124, V_OWN) == 2_337
+print(f"  C_E with the kickoff payout at 10 sat/vB: {ac_c(r, 124, V_OWN)} without a pin; worst {worst_01}"
+      f" ({worst_1} at a 1 sat/vB incremental fee), from the host's pinned leaf transaction")
 print("\n== specs/ part T3: section AC done")
