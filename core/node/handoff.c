@@ -12,8 +12,8 @@
  * engine it targets has returned. When the bracket closes, postprocess():
  *   - rewrites the timer ids of each engine (timers.c) and refuses an id at
  *     or above 2^32 (GZ_ERR_BUG);
- *   - refuses a BROADCAST or BROADCAST_PACKAGE from any engine but funding and exit (GZ_ERR_BUG),
- *     except a BROADCAST from the channel part: the member's penalties (SL2-E1b);
+ *   - refuses a BROADCAST or BROADCAST_PACKAGE from any engine but funding and exit (GZ_ERR_BUG), except
+ *     a BROADCAST from the channel part: the member's penalties (SL2-E1b);
  *   - keeps the watch registry and raises a repeated watch to the largest depth (watches.c);
  *   - notes the seats a slot's engine marks (SET_SEATED), and seats or
  *     unseats the key's connection (nodepart.c);
@@ -185,6 +185,8 @@ static gz_status_t bracket_end(gz_node_t *c, gz_action_list_t *out)
         st = gz_c_bug(c, ENG_NODE);
     }
     if (st == GZ_OK) st = gz_c_postprocess(c, c->bracket_from, c->bracket_handoff, out);
+    /* The activity ledger: each act's entry into the act's own save, once the saves are final. */
+    if (st == GZ_OK) st = gz_act_bracket(c, c->bracket_from, out);
     c->bracket_on = 0;
     return st;
 }

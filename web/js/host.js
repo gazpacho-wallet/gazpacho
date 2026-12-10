@@ -194,6 +194,72 @@
   };
 
   /* ---- my lobby ---- */
+  /* SC-9, the host's view of a stuck funding (15.7): the waiting status with
+     its deadline, date first; "Speed up" adds a child on the change (CPFP),
+     never a replacement, after a preview; kind B (a fresh sign-in). */
+  var speed = {};            /* per lobby: { open, rate, preview } across live redraws */
+  function stuck(l) {
+    var wt = l.waiting, su = l.speed_up || {}, st = speed[l.id] || (speed[l.id] = { open: false, rate: null, preview: null });
+    var box = h("div", { id: "speed-msg" }), by = wt.deadline ? W.when(wt.deadline) : "in " + u.plural(wt.ends_in_blocks, "block");
+    var cls = wt.level === "red" ? " bad" : wt.level === "amber" ? " warn" : "";
+    if (wt.spend_back === "sent") {
+      return h("div", { class: "notice warn", id: "waiting", "data-level": wt.level }, "The deadline passed. Gazpacho sent the spend-back" +
+        (wt.spend_back_txid ? " (" + u.shortHex(wt.spend_back_txid) + ")" : "") + "; it is not confirmed yet. The lobby has not ended until it is. Gazpacho sends it again each block.");
+    }
+    if (wt.spend_back === "done") {
+      return h("div", { class: "notice", id: "waiting", "data-level": wt.level }, "Funding not confirmed by the deadline. Gazpacho spent its coins back to this wallet" +
+        (wt.spend_back_txid ? " (" + u.shortHex(wt.spend_back_txid) + ")" : "") + ". The lobby ended; nothing was signed again.");
+    }
+    var parts = [h("p", {}, "Waiting for the funding's first confirmation" + (typeof wt.since_at === "number" ? ", sent " + u.when(wt.since_at) : "") +
+      (typeof wt.rate_sat_per_kvb === "number" ? " at " + String(wt.rate_sat_per_kvb / 1000) + " sat/vB" : "") + ". ",
+      h("b", {}, "Deadline " + by + "."), " Waited " + u.plural(wt.waited_blocks, "block") + "; the lobby ends in " + u.plural(wt.ends_in_blocks, "block") + " if it does not confirm.")];
+    if (wt.level === "red") parts.push(h("p", {}, "If it is not confirmed by then, Gazpacho spends its coins back to this wallet by itself, so the lobby ends."));
+    if (su.handle !== "change") {
+      parts.push(h("p", { id: "no-handle" }, "This funding has no output Gazpacho can use to speed it up. Wait, or let the deadline release everyone."));
+    } else if (su.sent) {
+      parts.push(h("p", { id: "sped-up" }, "An extra transaction paying more was sent with it. The funding itself did not change."));
+    } else if (!st.open) {
+      parts.push(ui.actions(ui.button("Speed up", function () {
+        st.open = true;
+        st.rate = typeof su.lowest_rate_sat_per_kvb === "number" ? String(su.lowest_rate_sat_per_kvb / 1000) : "";
+        gz.app.redraw();
+      })));
+    } else {
+      var fld = ui.field("Rate for both transactions together, sat/vB", { type: "text", inputmode: "decimal", value: st.rate || "", id: "speed-rate" },
+        "It starts at the lowest rate the chain servers relay now.");
+      fld.input.addEventListener("input", function () { st.rate = fld.input.value; st.preview = null; });
+      var look = ui.button("Preview", function () {
+        var v = Math.round(Number(String(st.rate || "").replace(",", ".")) * 1000);
+        ui.run(look, box, function () {
+          if (!(v > 0)) return Promise.reject({ code: "bad_value" });
+          return api.call("POST", "/host/lobbies/" + l.id + "/speed-up/preview", { fee_rate_sat_per_kvb: v }).then(function (p) {
+            st.preview = p;
+            st.rid = u.requestId();
+            gz.app.redraw();
+          });
+        });
+      });
+      parts.push(fld.wrap, ui.actions(look, ui.button("Not now", function () { speed[l.id] = null; gz.app.redraw(); })));
+      if (st.preview) {
+        var pv = st.preview, go = ui.button("Speed up", function () {
+          ui.run(go, box, function () {
+            return api.act("POST", "/host/lobbies/" + l.id + "/speed-up", { request_id: st.rid, preview_id: pv.preview_id, confirm_fee_sat: pv.child_fee_sat },
+              { why: "Speeding up pays a fee from this wallet, so Gazpacho asks for your password again." }).then(function () {
+              speed[l.id] = null;
+              ui.toast("Sped up: an extra transaction paying more was sent with the funding.");
+              gz.app.redraw();
+            });
+          });
+        }, "primary");
+        parts.push(h("div", { class: "notice", id: "speed-preview" }, "Adds an extra transaction that pays " + u.sats(pv.child_fee_sat) + " so both transactions together pay " +
+          String(pv.package_rate_sat_per_kvb / 1000) + " sat/vB. It spends this wallet's change" + (typeof pv.change_sat === "number" ? " of " + u.sats(pv.change_sat) : "") +
+          ". The funding itself does not change."), ui.actions(go));
+      }
+    }
+    parts.push(box);
+    return h("div", { class: "notice" + cls, id: "waiting", "data-level": wt.level }, parts);
+  }
+
   gz.screens.hostLobby = {
     title: "My lobby", nav: "host", topics: ["host_lobby", "status", "factory"],
     render: function (params) {
@@ -263,7 +329,8 @@
             ["Set aside", u.sats(l.funding.set_aside_sat)],
             ["On chain and free", u.sats(l.funding.wallet_free_sat)],
             l.funding_tx ? ["Funding transaction", W.known(W.funding, l.funding_tx.state) + ", " + u.number(l.funding_tx.confirmations) + " of " + u.number(l.funding_tx.needed) + " confirmations", "Published by the app itself. " + u.shortHex(l.funding_tx.txid)] : null
-          ]), l.factory_id ? h("p", {}, h("a", { class: "btn", href: "#/factory/" + l.factory_id }, "Open the factory")) : null),
+          ]), l.waiting ? stuck(l) : null,
+          l.factory_id ? h("p", {}, h("a", { class: "btn", href: "#/factory/" + l.factory_id }, "Open the factory")) : null),
           h("section", { class: "card" }, h("h2", {}, "Seats"),
             (l.seats || []).length ? h("div", { class: "tablewrap" }, h("table", { id: "seats" },
               h("thead", {}, h("tr", {}, h("th", { scope: "col" }, "Member"), h("th", { scope: "col" }, "Seat"), h("th", { scope: "col" }, h("span", { class: "sr" }, "Action")))), seats))

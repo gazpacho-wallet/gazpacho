@@ -17,7 +17,7 @@
  * (gz_che_env_t's copy_any and copy_through). A folder on the device's own
  * disk does not survive the device and never counts; a copy that failed
  * its last write stops counting at once; a copy missing the payouts or
- * the leaf transaction, or holding stale ones, does not count (rule 27).
+ * the leaf transaction, or holding stale ones, does not count (rule 30).
  *
  * Pure core: strict C11, no allocation, no I/O. */
 #ifndef GAZPACHO_CHANNEL_COPY_H

@@ -429,12 +429,17 @@ int gz_journal_type_known(uint32_t type)
         0x00030002, 0x00030004, 0x00030006,
         /* Channel (journal.md 9.2, area 0x0005; SL2-E1a): channel_open, penalty_record, commit0 (S5),
          * signed_other (S1), own_commitment (S2), revocation_in (S3), release (S4), local_secret,
-         * refused, channel_status. */
+         * refused, channel_status; locked_claim (rev2nd203 M-6). */
         0x00050002, 0x00050004, 0x00050006, 0x00050008, 0x0005000a, 0x0005000c, 0x0005000e, 0x00050010,
-        0x00050012, 0x00050014,
-        /* The exit engines (P4, core/exit and core/node/exitslot.c): exit_plan, exit_started, exit_step,
-         * exit_ended, exit_sweep, exit_sweep_done, the node's Live record; and spend_seen (area 0x0008). */
-        0x00070002, 0x00070004, 0x00070006, 0x0007000c, 0x00070010, 0x00070012, 0x00070020, 0x00080002,
+        0x00050012, 0x00050014, 0x00050018,
+        /* Exit and Watch (journal.md 9.1; spec/exit.md 6.8): the exit engines (core/exit and
+         * core/node/exitslot.c; member exits P4, the host's recovery P5): exit_plan, exit_started, exit_step,
+         * exit_ended, exit_sweep, exit_sweep_done, exit_release and spend_seen, the types core/exit writes; the
+         * composite's exit_destination and exit_hold (host) and exit_live (member). The others of those areas
+         * (coin_reserved, fee_child, bundle_written, exit_dest_returned, response_sent) stay unknown until
+         * something writes them. */
+        0x00070002, 0x00070004, 0x00070006, 0x0007000c, 0x00070010, 0x00070012, 0x00070014, 0x00070016, 0x00070020,
+        0x00070024, 0x00080002,
         /* design 2 (journal.md 9.1, S4): the member's payouts_held (W1), which the bundle is written from (W3) */
         0x0007001a,
         /* Local API (journal.md 9, area 0x000d): the Slice 1 rows (#55 writes local_ids, pause and the
@@ -454,11 +459,12 @@ int gz_journal_type_anchored(uint32_t type)
     return type == GZ_RECORD_GUARD || type == 0x00020006u /* exposure */ ||
            type == 0x00020008u /* round_signed */ || type == 0x00030004u /* funding_signed */ ||
            type == 0x00010014u /* start_sent */ ||
-           /* journal.md 9.2: channel_open, penalty_record and S5, S1, S2, S3, S4 (SL2-E1a) */
-           (type >= 0x00050002u && type <= 0x0005000eu && (type & 1u) == 0) ||
            /* design 2 (J1): a batch that changes the bundle is anchored (storage-encryption.md D3), so a
             * cut of the unanchored tail never loses the payouts a member acked with */
-           type == 0x0007001au /* payouts_held */ || type == 0x0007000eu /* bundle_written */;
+           type == 0x0007001au /* payouts_held */ || type == 0x0007000eu /* bundle_written */ ||
+           /* journal.md 9.2: channel_open, penalty_record and S5, S1, S2, S3, S4 (SL2-E1a) */
+           (type >= 0x00050002u && type <= 0x0005000eu && (type & 1u) == 0) ||
+           type == 0x00050018u /* locked_claim: the log is reset once it is durable */;
 }
 
 long gz_journal_parse_batch(const uint8_t *payload, size_t len, gz_record_t *records, size_t cap,

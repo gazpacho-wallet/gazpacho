@@ -15,8 +15,15 @@ void gz_chw_init(gz_chw_file_t *f, const uint8_t funding_txid[32], uint32_t fund
 
 int gz_chw_room(const gz_chw_file_t *f, uint32_t entries)
 {
-    return f->n_entries + entries <= GZ_CHW_MAX_ENTRIES &&
-           (uint64_t)f->n_pen + (uint64_t)entries * GZ_CH_MAX_PENALTY <= GZ_CHW_MAX_PEN;
+    return (uint64_t)f->n_entries + entries <= GZ_CHW_MAX_ENTRIES &&
+           (uint64_t)f->n_pen + (uint64_t)entries * GZ_CH_MAX_PENALTY <= GZ_CHW_MAX_PEN &&
+           (uint64_t)f->n_raw + (uint64_t)entries * GZ_CH_MAX_PENALTY * GZ_CH_PENALTY_RAW <= GZ_CHW_RAW_BYTES;
+}
+
+const uint8_t *gz_chw_raw(const gz_chw_file_t *f, uint32_t i)
+{
+    if (!f || i >= f->n_pen) return NULL;
+    return &f->raw[f->pen[i].off];
 }
 
 const gz_chw_entry_t *gz_chw_find(const gz_chw_file_t *f, const uint8_t txid[32])
@@ -27,10 +34,11 @@ const gz_chw_entry_t *gz_chw_find(const gz_chw_file_t *f, const uint8_t txid[32]
     return NULL;
 }
 
-static int same_pen(const gz_ch_penalty_signed_t *a, const gz_ch_penalty_signed_t *b)
+static int same_pen(const gz_chw_file_t *f, uint32_t i, const gz_ch_penalty_signed_t *b)
 {
+    const gz_chw_pen_t *a = &f->pen[i];
     return a->target == b->target && a->htlc == b->htlc && a->len == b->len && memcmp(a->txid, b->txid, 32) == 0 &&
-           memcmp(a->raw, b->raw, a->len) == 0;
+           memcmp(&f->raw[a->off], b->raw, a->len) == 0;
 }
 
 gz_chw_err_t gz_chw_add(gz_chw_file_t *f, uint64_t n, const gz_ch_penalty_signed_t *pen, uint32_t count)
@@ -50,17 +58,37 @@ gz_chw_err_t gz_chw_add(gz_chw_file_t *f, uint64_t n, const gz_ch_penalty_signed
         if (f->e[i].n != n || f->e[i].count != count || memcmp(f->e[i].txid, pen[0].prev_txid, 32) != 0)
             return GZ_CHW_E_CONFLICT;
         for (k = 0; k < count; k++)
-            if (!same_pen(&f->pen[f->e[i].first + k], &pen[k])) return GZ_CHW_E_CONFLICT;
+            if (!same_pen(f, f->e[i].first + k, &pen[k])) return GZ_CHW_E_CONFLICT;
         return GZ_CHW_OK;   /* loaded again */
     }
-    if (f->n_entries >= GZ_CHW_MAX_ENTRIES || f->n_pen + count > GZ_CHW_MAX_PEN) return GZ_CHW_E_FULL;
+    {
+        uint64_t bytes = 0;
+        for (i = 0; i < count; i++) bytes += pen[i].len;
+        if (f->n_entries >= GZ_CHW_MAX_ENTRIES || f->n_pen + count > GZ_CHW_MAX_PEN ||
+            f->n_raw + bytes > GZ_CHW_RAW_BYTES)
+            return GZ_CHW_E_FULL;
+    }
     e = &f->e[f->n_entries++];
     e->n = n;
     memcpy(e->txid, pen[0].prev_txid, 32);
-    e->first = (uint16_t)f->n_pen;
+    e->first = f->n_pen;
     e->count = (uint16_t)count;
-    memcpy(&f->pen[f->n_pen], pen, count * sizeof *pen);
-    f->n_pen += count;
+    for (i = 0; i < count; i++) {
+        gz_chw_pen_t *q = &f->pen[f->n_pen++];
+        q->target = pen[i].target;
+        q->htlc = pen[i].htlc;
+        q->len = pen[i].len;
+        q->prev_vout = pen[i].prev_vout;
+        q->off = f->n_raw;
+        memcpy(q->txid, pen[i].txid, 32);
+        memcpy(q->prev_txid, pen[i].prev_txid, 32);
+        q->in_value = pen[i].in_value;
+        q->out_value = pen[i].out_value;
+        q->fee = pen[i].fee;
+        q->vsize = pen[i].vsize;
+        memcpy(&f->raw[f->n_raw], pen[i].raw, pen[i].len);
+        f->n_raw += pen[i].len;
+    }
     return GZ_CHW_OK;
 }
 
@@ -84,9 +112,9 @@ static void breach(const gz_chw_file_t *f, const gz_chw_entry_t *e, gz_chw_out_t
     out->n = e->n;
     if (!GZ_CH_RULE(GZ_CH_RULE_WATCH_BREACH)) return;   /* rule off: seen, and nothing sent */
     for (i = 0; i < e->count; i++) {
-        const gz_ch_penalty_signed_t *p = &f->pen[e->first + i];
+        const gz_chw_pen_t *p = &f->pen[e->first + i];
         if (p->target == 2) continue;
-        if ((a = act(out, GZ_CHW_ACT_BROADCAST)) != NULL) a->pen = (uint16_t)(e->first + i);
+        if ((a = act(out, GZ_CHW_ACT_BROADCAST)) != NULL) a->pen = e->first + i;
         if (p->target == 1 && (a = act(out, GZ_CHW_ACT_WATCH)) != NULL) {
             memcpy(a->txid, p->prev_txid, 32);
             a->vout = p->prev_vout;
@@ -139,7 +167,7 @@ void gz_chw_on_spend(const gz_chw_file_t *f, const gz_chw_live_t *live, uint32_t
     /* A payment output of a revoked commitment (watched at its breach). */
     if ((e = gz_chw_find(f, op_txid)) == NULL) return;
     for (i = 0; i < e->count; i++) {
-        const gz_ch_penalty_signed_t *p = &f->pen[e->first + i], *q;
+        const gz_chw_pen_t *p = &f->pen[e->first + i], *q;
         uint32_t k;
         if (p->target != 1 || p->prev_vout != op_vout) continue;
         out->n = e->n;
@@ -153,7 +181,7 @@ void gz_chw_on_spend(const gz_chw_file_t *f, const gz_chw_live_t *live, uint32_t
             if (q->target != 2 || q->htlc != p->htlc || memcmp(q->prev_txid, spender, 32) != 0) continue;
             out->what = GZ_CHW_SECOND_STAGE;
             if (GZ_CH_RULE(GZ_CH_RULE_WATCH_SECOND) && (a = act(out, GZ_CHW_ACT_BROADCAST)) != NULL)
-                a->pen = (uint16_t)(e->first + k);
+                a->pen = e->first + k;
             return;
         }
         out->what = GZ_CHW_UNKNOWN;

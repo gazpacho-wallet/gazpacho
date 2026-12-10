@@ -184,6 +184,14 @@ static int fd_proposed_tx(gz_node_t *c, const gz_sign_round_t *r, gz_bytes_t *tx
     return tx->data && tx->len > 0;
 }
 
+int gz_fd_proposal(gz_node_t *c, const gz_sign_round_t *r, const gz_tree_proposal_t **p)
+{
+    gz_bytes_t tx;
+    if (!r || !fd_proposed_tx(c, r, &tx)) return 0;
+    *p = &c->fd_prop.p;
+    return 1;
+}
+
 /* ---- the host's Funding outcome (14.2) --------------------------------------- */
 
 /* H1 before the lobby's save: 0 (GZ_H1_OK) or the failing check. */
@@ -220,6 +228,18 @@ gz_status_t gz_fd_apply(gz_node_t *c, const uint8_t scope[32], gz_action_list_t 
     return fd_nested(c, ENG_FUNDING, fd_apply_call, (void *)scope, out);
 }
 
+static gz_status_t fd_host_drop_call(gz_node_t *c, void *a, gz_action_list_t *out)
+{
+    return gz_fund_host_drop(c->fund, (const uint8_t *)a, out);
+}
+
+/* The host's funding whose exit plan was refused (D33, rev162 H1): its plan released and Failed, never signed. */
+gz_status_t gz_fd_host_drop(gz_node_t *c, const uint8_t scope[32], gz_action_list_t *out)
+{
+    if (!c->fund_on) return GZ_OK;
+    return fd_nested(c, ENG_FUNDING, fd_host_drop_call, (void *)scope, out);
+}
+
 /* ---- the member's Complete outcome --------------------------------------------- */
 
 static gz_status_t fd_acked_call(gz_node_t *c, void *a, gz_action_list_t *out)
@@ -232,7 +252,7 @@ static gz_status_t fd_acked_call(gz_node_t *c, void *a, gz_action_list_t *out)
 static const char *fd_acked_of(gz_node_t *c, const gz_sign_round_t *r, gz_fund_acked_in_t *in)
 {
     gz_bytes_t tx;
-    uint16_t have = 0;
+    uint16_t have = 0, want = 0;
     uint8_t depth = 0;
     if (!r || !fd_proposed_tx(c, r, &tx)) return "fund-acked-no-round";
     /* The member's own leaf depth d (review B of PR 52, M1), which C11's leave-by reads (E - 2*d*STEP): the
@@ -255,8 +275,17 @@ static const char *fd_acked_of(gz_node_t *c, const gz_sign_round_t *r, gz_fund_a
     in->ack_tip = r->ack_tip;
     in->end_height = r->def.end_height;
     in->own_depth = depth;
-    for (uint16_t i = 0; i < r->def.n_items; i++) have += r->have_final[i] ? 1 : 0;
-    in->whole_tree = have == r->def.n_items;
+    /* The whole signed tree as a member holds it (safety-rule.md C11): the final of every item it signs. The host
+     * sends a member the finals of its own items only (messages.md 7.6, "per member item"), and those "are everything
+     * the member's exit relies on" (7.7). At least one; any missing: not held (C11's late branch: funded, not live). */
+    for (uint16_t i = 0; i < r->def.n_items; i++) {
+        int mine = 0;
+        for (uint8_t s = 0; s < r->def.items[i].n_signers; s++) mine |= r->def.items[i].signers[s] == r->me;
+        if (!mine) continue;                                                            /* RULE-NODE:WHOLE_TREE_OWN_ITEMS */
+        want++;
+        have += r->have_final[i] ? 1 : 0;
+    }
+    in->whole_tree = want > 0 && have == want;                                          /* RULE-NODE:WHOLE_TREE_ALL_OWN */
     in->exit = gz_exit_signet();
     in->deadline_blocks = 36;   /* Slice 1 (terms.md; safety-rule.md 12) */
     memcpy(in->tree_digest, r->def.tree_digest, 32);   /* the tree acked: one factory per outpoint and tree (round 4) */
@@ -770,6 +799,43 @@ static gz_status_t fd_lobby_call(gz_node_t *c, void *a, gz_action_list_t *out)
     return gz_lobby_member_round_result(&s->lobby.m, GZ_LOBBY_ROUND_ACTIVE, NULL, out);
 }
 
+typedef struct {
+    const uint8_t *scope;
+    const gz_outpoint_t *funding;
+} fd_live_arg_t;
+
+static gz_status_t fd_live_call(gz_node_t *c, void *a, gz_action_list_t *out)
+{
+    fd_live_arg_t *p = a;
+    return gz_xs_live(c, p->scope, p->funding, out);
+}
+
+/* The funding engine's seat question (gz_fund_hooks_t.seat_open; safety-rule.md C7 "Closed seat", C11): 1 only while
+ * a member lobby slot of the scope is open and its seat is held: joined, not left, not ended, not stale after a
+ * restore. A later seat of the same lobby cannot exist while this attempt is followed (closed_seat_followed refuses
+ * the join), so the scope names the seat. Anything else is closed (fail closed: funded, not live). */
+static int fd_seat_open(void *ctx, const uint8_t scope[32])
+{
+    const gz_node_t *c = ctx;
+    const slot_t *s = fd_slot(c, scope);
+    if (!s || s->host) return 0;                                                        /* RULE-NODE:SEAT_SLOT_OPEN */
+    return s->lobby.m.joined && !s->lobby.m.left && !s->lobby.m.ended && !s->lobby.m.stale_seat &&
+           !s->lobby.m.never_joined;                                                    /* RULE-NODE:SEAT_HELD */
+}
+
+/* funded_not_live (local-api.md 11.4; safety-rule.md section 2, C11): a creation whose own funding is buried but is not
+ * live for this member. A line, and the person's attention, "att_nl_" and 16 hex digits of the funding txid (never
+ * the fingerprint), naming the lobby while its slot is open, with the funding txid and why. Terminal: never withdrawn
+ * by the node (the person dismisses it). */
+static gz_status_t fd_not_live(gz_node_t *c, const gz_fund_report_t *rep, gz_action_list_t *out)
+{
+    char id[24];
+    gz_status_t st = fd_line(c, out, "funded-not-live", rep->scope, " why=", rep->why);
+    if (st != GZ_OK) return st;
+    fd_att_id(id, "att_nl_", rep->funding.txid);
+    return gz_view_attention_not_live(c, id, fd_slot(c, rep->scope), rep->funding.txid, rep->why, out);   /* RULE-NODE:NOT_LIVE_TOLD */
+}
+
 static gz_status_t fd_report(void *ctx, const gz_fund_report_t *rep, gz_action_list_t *out)
 {
     gz_node_t *c = ctx;
@@ -783,14 +849,21 @@ static gz_status_t fd_report(void *ctx, const gz_fund_report_t *rep, gz_action_l
         if (c->slots[i].state == SLOT_OPEN && c->slots[i].kind == SLOT_KIND_LOBBY &&
             memcmp(c->slots[i].scope, rep->scope, 32) == 0)
             a.slot = i;
+    /* The host's factory is live: its recovery plan (exit.md 6.8), saved right after the funding engine's
+     * live record, before any line, so that the two saves are one batch (D33). */
+    if (c->cfg.host && (rep->kind == GZ_FUND_R_LIVE || rep->kind == GZ_FUND_R_FUNDED_LATE)) {   /* RULE-NODE:EXIT_PLAN_AT_LIVE */
+        fd_live_arg_t la = {rep->scope, &rep->funding};
+        if ((st = fd_nested(c, ENG_EXIT, fd_live_call, &la, out)) != GZ_OK) return st;
+    }
     st = fd_line(c, out, "fund-report", rep->scope, " kind=", (uint64_t)rep->kind);
     if (st != GZ_OK) return st;
     /* The member's round: resolved by its own chain view (C11, C4(d)); held, or by its exposure entry. */
-    if (have && (rep->kind == GZ_FUND_R_LIVE || rep->kind == GZ_FUND_R_DEAD ||
-                 rep->kind == GZ_FUND_R_ABANDONED || rep->kind == GZ_FUND_R_FUNDED_LATE)) {
+    if (have && (rep->kind == GZ_FUND_R_LIVE || rep->kind == GZ_FUND_R_DEAD || rep->kind == GZ_FUND_R_ABANDONED ||
+                 rep->kind == GZ_FUND_R_FUNDED_LATE || rep->kind == GZ_FUND_R_NOT_LIVE)) {
         a.round_id = idbuf;
         a.end = rep->kind == GZ_FUND_R_DEAD ? GZ_SIGN_END_DEAD
-              : rep->kind == GZ_FUND_R_ABANDONED ? GZ_SIGN_END_ABANDONED : GZ_SIGN_END_LIVE;
+              : rep->kind == GZ_FUND_R_ABANDONED ? GZ_SIGN_END_ABANDONED
+              : rep->kind == GZ_FUND_R_NOT_LIVE ? GZ_SIGN_END_NOT_LIVE : GZ_SIGN_END_LIVE;   /* RULE-NODE:NOT_LIVE_RESOLVED */
         if ((st = fd_nested(c, ENG_SIGN, fd_resolve_call, &a, out)) != GZ_OK) return st;
     }
     /* A member's factory Live, or funded late: Live kept with the funding outpoint that went Live, and its
@@ -801,9 +874,11 @@ static gz_status_t fd_report(void *ctx, const gz_fund_report_t *rep, gz_action_l
         a.funding = &rep->funding;
         if ((st = fd_nested(c, ENG_EXIT, fd_exit_call, &a, out)) != GZ_OK) return st;
     }
+    if (!c->cfg.host && rep->kind == GZ_FUND_R_NOT_LIVE && (st = fd_not_live(c, rep, out)) != GZ_OK) return st;
     if (!c->cfg.host && c->sign_on && (st = fd_attention_sweep(c, out)) != GZ_OK) return st;   /* its alert, if it had one */
-    if (rep->kind == GZ_FUND_R_LIVE && a.slot >= 0)
-        return fd_nested(c, ENG_SLOT0 + a.slot, fd_lobby_call, &a, out);
+    /* Live, on time or (a member's) late with its seat open (C11): the lobby goes Active */
+    if ((rep->kind == GZ_FUND_R_LIVE || (!c->cfg.host && rep->kind == GZ_FUND_R_FUNDED_LATE)) && a.slot >= 0)
+        return fd_nested(c, ENG_SLOT0 + a.slot, fd_lobby_call, &a, out);               /* RULE-NODE:LATE_LIVE_ACTIVE */
     return GZ_OK;
 }
 
@@ -956,6 +1031,7 @@ gz_status_t gz_fd_init(gz_node_t *c)
     if (c->cfg.funding_burial) fc.burial = c->cfg.funding_burial;
     fc.hooks.ctx = c;
     fc.hooks.report = fd_report;
+    fc.hooks.seat_open = fd_seat_open;
     if (gz_fund_init(c->fund, &fc, &c->ports) != GZ_OK) return GZ_ERR_ARGUMENT;
     gz_fund_member_set_drop_needed(c->fund, gz_fd_drop_needed, c);   /* before the load: the drops cache (round 6) */
     c->fund_on = 1;

@@ -32,7 +32,7 @@ gz_chc_why_t gz_chc_ack(const gz_chc_need_t *need, const gz_chc_copy_t *copy, in
     if (copy->failed) return GZ_CHC_FAILED;
     if (!copy->synced) return GZ_CHC_NOT_SYNCED;
     if (!copy->off_device) return GZ_CHC_ON_DEVICE;
-    /* rule 27 off: a design-2 copy counts without what a restore needs */
+    /* rule 30 off: a design-2 copy counts without what a restore needs */
     if (need->design2 && GZ_CH_RULE(GZ_CH_RULE_COPY_FULL)) {
         if (!copy->has_payouts || memcmp(copy->payouts_hash, need->payouts_hash, 32) != 0) return GZ_CHC_NO_PAYOUTS;
         if (!copy->has_leaf || memcmp(copy->leaf_txid, need->leaf_txid, 32) != 0) return GZ_CHC_NO_LEAF;

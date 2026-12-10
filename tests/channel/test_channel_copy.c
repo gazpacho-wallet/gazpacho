@@ -17,7 +17,7 @@
  *   CC-2  A folder that fails: the next offer above the cap is refused
  *         (L5), the balance stays where it was.
  *
- * Built again as test_channel_copy_off27 with rule 27 (COPY_FULL) off: a
+ * Built again as test_channel_copy_off30 with rule 30 (COPY_FULL) off: a
  * copy without the payouts counts, the secret is released above the cap
  * with no copy that could restore the member's payouts (the loss). */
 #include "gazpacho/channel_copy.h"
@@ -241,7 +241,7 @@ static void off_copy_full(void)
     CHECK(fulfil_sent(sent));
     CHECK(sim_sync(&S) == 0);
     CHECK(S.member.e->p.own_state.member_balance == 55000);
-    printf("rule 27 off: released above the cap with a copy that cannot restore the payouts\n");
+    printf("rule 30 off: released above the cap with a copy that cannot restore the payouts\n");
     sim_free(&S);
 }
 #endif
@@ -252,7 +252,7 @@ int main(void)
 #if GZ_CH_RULE_OFF == 0
     cc1_waits_for_a_whole_copy();
     cc2_failing_folder();
-#elif GZ_CH_RULE_OFF == 27
+#elif GZ_CH_RULE_OFF == 30
     off_copy_full();
 #endif
     secp256k1_context_destroy(ctx);

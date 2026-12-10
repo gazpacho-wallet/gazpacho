@@ -21,7 +21,7 @@
  *         claim, an unconfirmed one and one naming another outpoint stay
  *         "not yet checked".
  *
- * Built again as test_channel_pfile_off26 with rule 26 (LOCKED_FACT) off,
+ * Built again as test_channel_pfile_off29 with rule 29 (LOCKED_FACT) off,
  * where it asserts the loss: a forged claim shown as fact. */
 #include "gazpacho/channel_engine.h"
 #include "gazpacho/channel_pfile.h"
@@ -126,6 +126,30 @@ static uint64_t le64(const uint8_t *p)
 }
 
 /* The one output of a signed penalty: its value and script. */
+/* Penalty i of the watch file as the signed penalty it holds: its fields
+ * and its bytes (gz_chw_raw). */
+static const gz_ch_penalty_signed_t *as_signed(const gz_chw_file_t *f, uint32_t i, gz_ch_penalty_signed_t *o)
+{
+    const gz_chw_pen_t *q = &f->pen[i];
+    const uint8_t *raw = gz_chw_raw(f, i);
+    memset(o, 0, sizeof *o);
+    o->target = q->target;
+    o->htlc = q->htlc;
+    memcpy(o->txid, q->txid, 32);
+    memcpy(o->prev_txid, q->prev_txid, 32);
+    o->prev_vout = q->prev_vout;
+    o->in_value = q->in_value;
+    o->out_value = q->out_value;
+    o->fee = q->fee;
+    o->vsize = q->vsize;
+    CHECK(raw != NULL && q->len <= sizeof o->raw);
+    if (raw && q->len <= sizeof o->raw) {
+        o->len = q->len;
+        memcpy(o->raw, raw, q->len);
+    }
+    return o;
+}
+
 static int pays_member(const gz_ch_penalty_signed_t *p, uint64_t *value)
 {
     /* version 4, marker 2, one input (1 + 36 + 1 + 4), one output */
@@ -163,7 +187,8 @@ static void pf1_through_the_file(void)
     }
     for (i = 0; i < o.n_act; i++) {
         if (o.act[i].kind == GZ_CHW_ACT_BROADCAST) {
-            const gz_ch_penalty_signed_t *p = &F.pen[o.act[i].pen];
+            gz_ch_penalty_signed_t P;
+            const gz_ch_penalty_signed_t *p = as_signed(&F, o.act[i].pen, &P);
             uint64_t v;
             b++;
             CHECK(pays_member(p, &v) && v == p->out_value && v + p->fee == p->in_value);
@@ -184,18 +209,24 @@ static void pf1_through_the_file(void)
            (unsigned long long)swept, (unsigned long long)paid, (unsigned long long)fees);
     /* the host's HTLC transaction wins one race: its second-stage penalty */
     for (i = 0; i < o.n_act; i++) {
-        const gz_ch_penalty_signed_t *t1 = NULL, *t2 = NULL;
+        const gz_chw_pen_t *t1 = NULL;
+        const gz_ch_penalty_signed_t *t2 = NULL;
+        gz_ch_penalty_signed_t T2;
+        uint32_t k2 = 0;
         uint64_t v;
         if (o.act[i].kind != GZ_CHW_ACT_WATCH) continue;
         for (k = 0; k < F.n_pen; k++)
             if (F.pen[k].target == 1 && F.pen[k].prev_vout == o.act[i].vout) t1 = &F.pen[k];
         for (k = 0; t1 && k < F.n_pen; k++)
-            if (F.pen[k].target == 2 && F.pen[k].htlc == t1->htlc) t2 = &F.pen[k];
+            if (F.pen[k].target == 2 && F.pen[k].htlc == t1->htlc) {
+                k2 = k;
+                t2 = as_signed(&F, k, &T2);
+            }
         CHECK(t1 != NULL && t2 != NULL);
         if (!t2) continue;
         gz_chw_on_spend(&F, NULL, 0, o.act[i].txid, o.act[i].vout, t2->prev_txid, &o2);
         CHECK(o2.what == GZ_CHW_SECOND_STAGE && o2.n_act == 1 && o2.act[0].kind == GZ_CHW_ACT_BROADCAST &&
-              &F.pen[o2.act[0].pen] == t2);
+              o2.act[0].pen == k2);
         CHECK(pays_member(t2, &v) && v == t2->out_value && v + t2->fee == t2->in_value);
         break;
     }
@@ -313,10 +344,10 @@ static void pf3_claims(void)
         CHECK(gz_chpf_claim_fact(&f, &E, &seen) == 0);
         CHECK(gz_chpf_claim_fact(&f, NULL, NULL) == 0);
 #else
-        /* rule 26 off: the loss, a forged story shown as fact */
+        /* rule 29 off: the loss, a forged story shown as fact */
         CHECK(gz_chpf_claim_fact(&f, &E, &seen) == 1);
         CHECK(gz_chpf_claim_fact(&f, NULL, NULL) == 1);
-        printf("rule 26 off: a forged claim with no matching penalty is shown as fact\n");
+        printf("rule 29 off: a forged claim with no matching penalty is shown as fact\n");
 #endif
     }
 #if GZ_CH_RULE_OFF == 0
@@ -350,7 +381,7 @@ int main(void)
     pf1_through_the_file();
     pf2_refusals();
     pf3_claims();
-#elif GZ_CH_RULE_OFF == 26
+#elif GZ_CH_RULE_OFF == 29
     pf3_claims();
 #endif
     secp256k1_context_destroy(ctx);

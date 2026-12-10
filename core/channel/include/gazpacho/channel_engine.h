@@ -184,6 +184,7 @@ typedef struct {
     uint8_t refused;                 /* the member refused it (7.4): in no commitment, removed at the next */
     uint8_t fail_back;               /* the member fails it back once committed (7.4: L8, L1, L7) */
     uint8_t held_var;                /* the host's: in the member commitment held_n it signed and took back (7.4) */
+    uint8_t released;                /* ADD from the other side: our secret for it left (S4; 13.3, final) */
 } gz_che_upd_t;
 
 typedef struct {
@@ -386,6 +387,10 @@ int gz_che_must_fail_back(const gz_che_t *e, uint64_t id);
  * may still publish that commitment: the payment is not failed upstream
  * until it leaves the log, once the member revokes that commitment. */
 int gz_che_held(const gz_che_t *e, uint64_t id);
+/* Payment `id` offered by the other side: this side released its secret
+ * (S4). Final (13.3): never failed back; if the channel fails or the other
+ * side never takes the fulfil, it is claimed on chain by go_on_chain_by. */
+int gz_che_released(const gz_che_t *e, uint64_t id);
 
 /* Whether payment `id` offered by `from` is irrevocably committed (9.1). */
 int gz_che_irrevocable(const gz_che_t *e, gz_ch_side_t from, uint64_t id);

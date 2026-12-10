@@ -14,6 +14,8 @@ It rests on these decisions, all tentative as of 2026-12-07 unless marked otherw
 - **Owner decision 1 (2026-12-03): design 2 before any member holds a balance**, which is the zero-balance gate of `safety-rule.md` 12 (section 14 here).
 - **Owner decision 9 (2026-11-12): advanceless trees** and one member per leaf (K = 1), so in 1.0.0 the channel's funding output never moves (`exit.md` CH-22).
 
+[MILESTONE-ONLY] MT-10, Advanceless tree. Here: the advanceless tree and K = 1 under this channel: one member, a funding output that never moves. Real 1.0: shared leaves (K > 1) whose sales chain new pseudo-Spilman states, and at most one timed layer if signet shows stock running out. Designed: `docs/full-scope/02-liquidity-sales.md` 4; `docs/full-scope/03-timed-levels.md` 4.
+
 Companion documents: `exit.md` (sections 3 to 7 and 10.1: CH-1 to CH-25, CH-OP-1 to CH-OP-5, O-1, H14, H19), `watchtower.md`, `safety-rule.md` (C3, C6, C8, C9, C12, C13, R6, R8, 4.1, 4.3, 12), `signing-round.md` (section 6 step 6, section 8), `messages.md`, `journal.md`, `storage-encryption.md` (8.7), `transport.md`, `terms.md`, `PROTOCOL.md`. The groundwork note `docs/research/channel-groundwork.md` (2026-11-11) holds the verified facts this draft builds on; its Part 3 outline is followed where the decisions above allow.
 
 **Sources.** The designer's posts on Delving Bitcoin are the authority on the design: topic 1143 posts 1, 16 and 26, and topic 1242 posts 1 and 2, read first-hand on 2026-12-07 [S]. Draft 1 missed 1242/1's sentence on 0-fee commitments; both reviews quote it, and 6.2 and CN-D5 now do (rev152a M4, rev152b M1). The Lightning specification: BOLT 2, 3 and 5, and the extension document `bolt-simple-taproot.md` ("Extension BOLT XX: Simple Taproot Channels"), which arrived through `lightning/bolts` pull request 995, merged 2026-05-04 [S, read 2026-12-07], and was corrected by pull request 1352 on 2026-10-19 (groundwork 1.1 [S]). Upstream SuperScalar (`src/channel.c`, `src/tapscript.c` at the pinned `50f7fa13`, not imported) is evidence only, as are LND and Eclair.
@@ -89,6 +91,8 @@ Companion documents: `exit.md` (sections 3 to 7 and 10.1: CH-1 to CH-25, CH-OP-1
 - **Revocation:** the member's own per-commitment secrets come from BOLT 3's shachain; the host's are random, as upstream, and the member stores each one (CH-OP-3). At every host revocation the member builds the penalty ladders, writes the penalty record, and sends a state blob and a backup blob to its towers; above `UNPROTECTED_MAX` it releases no payment secret until a copy has acknowledged (CH-12, CH-19, CH-20).
 - **No balance before design 2.** A channel in a factory that fails the design-2 checks holds no balance, whatever the slice (14). Slice 2 therefore needs the design-2 tree and payouts (upstream #508) imported first.
 
+[MILESTONE-ONLY] MT-11, Payouts placed only on the creation round's outputs; balance never above capacity. Here: CH-14's cap, "balance never above capacity". Real 1.0: payouts signed in every round that creates shared outputs (each sale step; each timed-layer state), a payout at E on the K > 1 leaf kickoff's output (C-16), and coverage counted for balances above capacity. Designed: `docs/full-scope/02-liquidity-sales.md` 6.3; `docs/full-scope/03-timed-levels.md` 4.
+
 ## 1. Scope and terms
 
 ### 1.1 Scope
@@ -134,6 +138,8 @@ Out, and where it lives:
 **CN-1. Which output.** The channel's funding outpoint is `(leaf transaction txid, 0)`, and its amount is the leaf transaction's output 0, which is `channel_sat + P(r)` (`exit.md` 5.9, `safety-rule.md` C8 channel row). Both sides compute it from the tree they hold; neither sends it.
 
 **CN-2. The script under design 2.** `OP_1 <Q>`, where `P = KeyAgg(host factory key, member factory key)` in the tree's signer order (MuSig2, BIP 327 v1.0.0) and `Q = P + TapTweak(x(P))·G` (BIP 86 form: the key commits to no script). There is no script path: the INTERIM host timeout leaf is gone under design 2 (`exit.md` 3.1, CH-3). The member (reader) MUST rebuild the script from the two keys and MUST refuse a tree whose channel output differs from it (`safety-rule.md` C8).
+
+[MILESTONE-ONLY] MT-12, INTERIM trees (design 1's host-only timeouts). Here: CN-3 below, the channel output under the INTERIM tree. Real 1.0: none; design 2 only (already the first milestone's money-holding design). Designed: `docs/design-2026-12/DESIGN-2-BUILD.md` 2.4.
 
 **CN-3. INTERIM.** Under the current import the channel output also commits to the host-alone timeout leaf [C: upstream `src/factory.c` `add_node`; groundwork 1.10], so a commitment must sign under that tweak. That factory never passes the zero-balance gate (14), so its channel is opened at zero balance and never updated except by `update_fee`, which moves only the host's side (8.4, CN-17; rev152a L-3).
 
@@ -333,7 +339,7 @@ An HTLC transaction is version 3, pays no fee and spends a version-3 commitment:
 
 ### 6.2 The commitment fee rate
 
-**CN-15.** `commit_feerate` is set by the host and is at least the factory's tree fee rate R (term 32; `exit.md` 5.1; default 100 sat/kvB, 0.1 sat/vB): register row 193, "the host's commitments also pay at least R". R itself is at least the member's own floor, checked at joining and at signing (DESIGN-2-BUILD SR-5, TM-1; `safety-rule.md` C8), so CN-15's bound is in effect max(R, the member's floor). It starts at the value in the host's terms and changes only by `update_fee`, which only the host sends (BOLT 2). The member (reader) MUST refuse (fail the channel, 13.3) an `update_fee` below R, above its own ceiling (`exit.md` open point 18), or one that would leave the host's side below CH-14's floor (7.1). The fee never comes from the member's output, whatever the rate.
+**CN-15.** `commit_feerate` is set by the host and is at least the factory's tree fee rate R (term 32; `exit.md` 5.1; default 100 sat/kvB, 0.1 sat/vB): register row 193, "the host's commitments also pay at least R". R itself is at least the member's own floor, checked at joining and at signing (DESIGN-2-BUILD SR-5, TM-1; `safety-rule.md` C8), so CN-15's bound is in effect max(R, the member's floor). It starts at the value in the host's terms and changes only by `update_fee`, which only the host sends (BOLT 2). The member (reader) MUST refuse (fail the channel, 13.3) an `update_fee` below R, above its own ceiling (`exit.md` open point 18; a member always has one: none is refused at setup, rev2nd197 L-3), or one that would leave the host's side below CH-14's floor (7.1). The fee never comes from the member's output, whatever the rate.
 
 **CN-15a. The rate check on every host commitment** (`docs/design-2026-12/EXIT-FEES.md` check C1, option I's mechanism). Before it co-signs a host commitment, the member (reader) MUST check that the commitment's own fee rate (its fee over its own virtual size, without any child) is at least R, and that its anchor is present (4.4); otherwise it does not sign (the update is refused, 7.4). Its own commitment is checked the same way. With R at the market rate, the host's latest commitment is mined once the market falls to R, so it cannot be held in mempools to stall the channel's payout at E at no cost (EXIT-FEES B-28). Which R the host must pay is the owner's choice (EXIT-FEES `[CRITICAL]`); the check works at any R.
 
@@ -388,7 +394,7 @@ Before it **commits** an incoming payment (signs a commitment that contains it) 
 | L1 | The factory is a design-2 factory (the zero-balance gate) | 14 | **Refuse** at commit (CN-17: no incoming payment is ever committed in a non-design-2 factory); fail back at release, when the gate failed after the commit (CN-18) (rev152a M3) |
 | L2 | Balance + pending incoming ≤ `channel_sat` | CH-14 | Refuse at commit; at release it already holds, since nothing raises the sum between the two (revchb L4) |
 | L2a | Balance + pending incoming ≤ `channel_sat` − `host_reserve` (7.2; proposed, S4, 2026-12-08) | CH-14, D2B-21 | Refuse at commit; at release as L2 |
-| L3 | Number of payment outputs on either commitment ≤ `max_accepted_htlcs` (7.5) | BOLT 2 | Refuse |
+| L3 | Number of payment outputs on either commitment ≤ `max_accepted_htlcs` (7.5); a payment whose removal is not yet committed still counts (rev2nd197 L-2) | BOLT 2 | Refuse |
 | L4 | Value of pending incoming ≤ the member's `max_htlc_value_in_flight` toward the host; default the capacity (CH-OP-4) | BOLT 2 | Refuse |
 | L5 | Until a counting copy has acknowledged a write for this channel, balance + pending incoming ≤ `UNPROTECTED_MAX` | CH-20 (a) | **Refuse** at commit (CH-20 (a): the wallet "refuses"); at release as L2 (revcha L-2, 2026-12-08) |
 | L6 | **One budget for unprotected value**, on each commitment: (a) trimmed pending payments, incoming and outgoing, (b) untrimmed pending payments below `htlc_safe`, and (c) L7's payments, together ≤ `UNPROTECTED_MAX`. The member also MUST NOT send an `update_add_htlc` that would exceed it | CH-25 (iv); BOLT's dust exposure | Refuse |
@@ -411,6 +417,8 @@ The member's outgoing payments are bounded by its balance and by the host's limi
 ### 7.5 The number of payment outputs
 
 `max_accepted_htlcs` is a channel term each side sets toward the other at opening; **1.0.0 default and maximum: 12 in each direction** (so at most 24 payment outputs per commitment). The member (reader) refuses a host that asks for more. It sizes the tower's fixed `state_blob_size` (`watchtower.md` 2.2, 11.2 here) and keeps a commitment well inside TRUC's 10,000 vbytes.
+
+**L8 at release** (rev2nd197 L-1; [UNCLEAR], tentative). At release L8 is checked again with the commit-time bound, so a payment offered at the least expiry is failed back if a block passes before its release. This costs liveness only: the bound is the time an on-chain claim needs, and a released payment is final (12.1). A shorter release-time window waits for `exit.md` 4.4 to give the claim time on its own.
 
 **Rationale for section 7.** Each cap answers one named loss: L2 the payout at E paying less than the balance; L5 a host returning an old backup (T3) before any copy exists; L6 and L7 payments the member could not claim on chain (L7 (b): a released payment on the member's commitment whose zero-fee HTLC-success no counted server relays cannot be claimed before `cltv_expiry`, and the host's timeout path takes it, CH-12's loss with a host gone before E); L8 the deadlines; L9 the host closing with an older commitment that lacks the payment. Members only send and receive, so the incoming direction carries the rules. The cap on the number of payments is low because every payment output costs two ladders in every tower blob, padded to the largest state (decision CN-D6).
 
@@ -564,6 +572,8 @@ about 67 KiB at `R_rungs` = 8 [R; vector V-CH-11 owed]. **Under the Slice 2 prof
 
 `channel_reestablish` as BOLT 2 "Message Retransmission", with `next_local_nonces` (one entry: the funding txid and a **freshly drawn** verification nonce for the sender's next commitment; every secret nonce held before is erased first, CN-9) [S: groundwork 1.1]. Retransmission as BOLT 2: `revoke_and_ack` and `commitment_signed` in their original order; a resent `commitment_signed` carries a new partial signature under the nonces just received, for the same commitment and HTLC transactions as journaled in S1 (CN-13: the same txids); a member that already completed that number ignores it (CN-8). A member whose S1 holds a host commitment for a number MUST NOT co-sign a different one for that number after a reconnection, whatever update set the host retransmits; it fails the channel instead (13.3; SIM-CH-26).
 
+**A released secret is final across a reconnection** (fix round, rev2nd197 H-1; tentative). BOLT 2 forgets the updates no `commitment_signed` covered, but a side's own `update_fulfill_htlc` is kept: its secret has left (S4), so after `channel_reestablish` the side sends it again, with no release check run a second time (L1, L7, L8, L9). A released payment is never failed back: if the other side never takes the fulfil, or the channel fails or stops, it is claimed on chain by `go_on_chain_by` (13.3). Each side's `revoke_and_ack` check against its own secret fails the channel when that secret is not at hand (rev2nd197 L-5).
+
 ### 12.2 When one side is behind
 
 - **The host proves the member is behind** (BOLT 2: a `your_last_per_commitment_secret` valid for a number above what the member holds): the member MUST NOT complete or broadcast any commitment of that channel, MUST stop the channel, sends `close_request` (CH-21), and shows `restored_channel_at_risk` (`exit.md` 10.2). It is in the position of a restored wallet (12.3).
@@ -587,6 +597,8 @@ As `exit.md` 6.7, CH-20 (c) and CH-21, with nothing added: every channel that ex
 - **The member leaves alone** (`exit.md` 6.3): it publishes its path and then its latest commitment with the anchor-only child; it claims its payments through its HTLC transactions and sweeps after `W_host`.
 - **A cooperative close** is a factory operation in 1.0.0 (friendly close, rotation; `exit.md` 7.2), because a channel-level close spends the channel output, which exists on chain only once the path is published. The channel engine has no `shutdown` or `closing_complete` in 1.0.0.
 - **`close_request`** (CH-21): the host answers within `close_answer_blocks` by publishing the member's path and its current commitment, and pays for it (register row 184). There is **no cooperative close of the channel output** in 1.0.0 (2026-12-08, revchb L1; draft 1.2 also allowed one "the member co-signs"): the channel output's key is the member's factory key aggregate (CN-2), and a key-path spend signed outside both the channel engine's CN-7 to CN-10 and `signing-round.md` 8 would have no nonce rules. The member (reader) MUST NOT co-sign any spend of the channel output other than a commitment (CN-3a, CN-4).
+
+[MILESTONE-ONLY] MT-13, No cooperative close of a channel's output; `close_request` answered by forcing. Here: no cooperative close of the channel output; `close_request` answered by publishing. Real 1.0: early leave: pay out over Lightning (a), `close_request` with a cooperative answer (c1), a departing output at rotation (c2). Designed: `docs/full-scope/01-early-leave.md` 4.4.
 
 ### 13.2 Freezing
 
@@ -641,6 +653,8 @@ Each row is a [DEVIATION] in the tagged form of section 16 where it is new in th
 | D24 | The designer's several-rate client commitment: "For the client side commitment transasction, use multiple versions with various feerates" (topic 1143 post 21 [S], its typo kept) | One pre-signed rate on the member's commitment, host-funded keyed anchor | Owner decision 3 (no multiple pre-signed fee rates), restated with row 193; the member's commitment is its own choice to publish and the host pays its anchor (register row 218, DESIGN-2-BUILD D2B-9: CONFLICT) | 6.1; decision CN-D17 (2026-12-08, revcha M-1) |
 | D25 | Register row 193's mechanism, "pays to push them out through the P2A anchor" | The member's commitment and every HTLC transaction carry a 330-sat anchor keyed to their broadcaster, not a P2A; the principle (the interested party pays above R) is kept | A P2A child slot on the member's HTLC-success lets the host pin it until expiry and take the payment by its timeout path (CH-25), and a stranger could take a coinless member's commitment's slot (CH-2) | 4.4, 5.3; decision CN-D16 (2026-12-08, revchb M1) |
 
+[MILESTONE-ONLY] MT-14, One member per leaf (K = 1). Here: D22, a pseudo-Spilman leaf in name only (and D21, no channel-level close: see the marker of 13.1). Real 1.0: shared leaves (K > 1) with sales; K = 1 leaves keep only a minimum spare. Designed: `docs/full-scope/02-liquidity-sales.md` 4; `docs/full-scope/04-rotation-laddering.md` 10.
+
 ## 16. Design decisions
 
 In the project's tagged form: `[TAG] title — position — options — choice and reasoning — revisit`.
@@ -681,6 +695,7 @@ In the project's tagged form: `[TAG] title — position — options — choice a
 | CN-OP-11 | V-CH-13: the extension's own vectors for the parts kept unchanged (CN-D11) | This spec | Next review round |
 | CN-OP-12 | Q2: does owner decision 3 reach the member's penalties (and its own commitment)? Fixes whether 10.3a stays or the ladders of 10.3 return (CN-D15) | Owner; register rows 209, 218; `docs/SLICE-2-PLAN.md` Q2 | `docs/SLICE-2-PLAN.md` recommends (a), ladders for penalties only; until then 10.3a |
 | CN-OP-13 | After a restore, the current host commitment's payment outputs (12.3): put the S4 release records and the current state's payment details into the backup blob? | This spec; `watchtower.md` 2.4 | Decide with SL2-B7; until then, part of the restore exclusion |
+| CN-OP-14 | (Independent verification 2026-12-09, `docs/reviews/verifyscope-2026-12-09.md` M5, Medium; gap G21.) The member's channel limits in the host's node (register row 264, tentative): `fee_ceiling` mapped to the member's absolute fee cap is a category error. `fee_ceiling` bounds the commitment fee *rate* the host may set by `update_fee`, which drives trimming and dust exposure; tied to the spend cap, a person raising that cap silently raises their dust exposure. `min_expiry_delta` must be at least the member's own worst-case exit time from its held tree's depth, (d + 3)·A + B + margins (topic 1242 post 1 [S]), never a constant. The tip given to the engine must be the counted, trusted tip (T_dl), never one server's claim | Owner; `exit.md` open point 18 | Give `fee_ceiling` its own term (`exit.md` open point 18, option c). Derive `min_expiry_delta` from the held tree. Fail closed on an unknown tip |
 
 ## 18. Test vectors to produce
 

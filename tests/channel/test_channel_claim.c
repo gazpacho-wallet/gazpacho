@@ -24,7 +24,7 @@
  *         revoked), none for the host, none for a payment whose preimage is
  *         not given.
  *
- * Built again as test_channel_claim_off28 with rule 28 (ON_CHAIN_BY) off:
+ * Built again as test_channel_claim_off31 with rule 31 (ON_CHAIN_BY) off:
  * nothing is due at 680, only at h itself, when the host's timeout is
  * already valid (the loss). */
 #include "gazpacho/channel_claim.h"
@@ -88,7 +88,7 @@ static void cl1_trigger(void)
     CHECK(due == 0);
     n = gz_chcl_released(S.member.e, 680, d, 4, &due);
     CHECK(n == 1 && due == 0 && d[0].go_on_chain_by == 720);
-    printf("rule 28 off: nothing due at 680; only at h = 720, when the host's timeout is valid\n");
+    printf("rule 31 off: nothing due at 680; only at h = 720, when the host's timeout is valid\n");
 #endif
     /* not the host's */
     CHECK(gz_chcl_released(S.host.e, 900, d, 4, &due) == 0 && due == 0);
@@ -193,6 +193,37 @@ static void cl3_signer(void)
     }
     sim_free(&S);
 }
+/* rev2nd203 M-3: the package must not come back OK without the claim of a
+ * payment whose secret the member released. Signed with no preimage (the
+ * program forgot to pass it, or passed the wrong one), the signer gives no
+ * HTLC-success signature, and gz_chcl_package returns GZ_CHCL_OK with
+ * n_claim 0: the caller broadcasts the commitment, the 60,000 sits on it
+ * unclaimed, and after h = 720 the host takes it by its timeout. */
+static void cl4_released_left_out(void)
+{
+    static gz_chcl_pkg_t pkg;
+    static gz_chcl_scratch_t sc;
+    gz_sg_ch_own_t own;
+    gz_chcl_sigs_t sg;
+    gz_chcl_due_t due[GZ_CH_MAX_HTLC];
+    const gz_che_persist_t *p;
+    int d = 0;
+    late_payee();
+    p = &S.member.e->p;
+    CHECK(gz_chcl_released(S.member.e, 0, due, GZ_CH_MAX_HTLC, &d) == 1 && due[0].amount == 60000);
+    CHECK(gz_sg_ch_sign_own(S.member.party->sg, S.member.party->h, &p->own_state, p->own_n, NULL, 0, &own) == GZ_SG_OK);
+    memset(&sg, 0, sizeof sg);
+    memcpy(sg.child_sig, own.child_sig, 64);
+    sg.n_htlc = own.n_htlc;
+    /* has_sig all 0 */
+    {
+        gz_chcl_err_t r = gz_chcl_package(S.member.e, 1, &sg, &pkg, &sc);
+        /* was GZ_CHCL_OK with n_claim 0: now refused, nothing to broadcast */
+        CHECK(r != GZ_CHCL_OK || pkg.n_claim == 1);
+        CHECK(r == GZ_CHCL_E_SIG && pkg.n_claim == 0);
+    }
+    sim_free(&S);
+}
 #endif
 
 int main(void)
@@ -202,6 +233,7 @@ int main(void)
 #if GZ_CH_RULE_OFF == 0
     cl2_package();
     cl3_signer();
+    cl4_released_left_out();
 #endif
     secp256k1_context_destroy(ctx);
     return check_done();
