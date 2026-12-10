@@ -40,22 +40,22 @@ Design proposal, 2026-12-10. **PROPOSED, for two reviews and the owner. Not in f
 None of these lets a coinless member push the newest leaf state through a fee spike. He never discusses a host that confirms the leaf kickoff and then stops (coinlesscheck F4).
 
 **What the money risk really is.** Below that kickoff nothing pays the host without the members (02 C-1; 03:84). So a stalled kickoff is a **delay** while the version waits for fees to fall to what it carries (section 2.2).
-- **Draft 1 said "never a loss". That was wrong for room bought through chain steps** (#222 at `e5138b99`, from revinva R2-M1 and revinvb H2). When the version confirms after E, each stock's payout at E and the step that spends it become valid in the same block. That is a fee race a sockpuppet can win.
-- **The fix is #222's:** under a timed leaf every stock payout carries nSequence W (at least one step, a term), so each step has a window after its parent confirms.
+- **Draft 1 said "never a loss". That was wrong for room bought through chain steps** (#222 at `e5138b99`, from revinva R2-M1 and revinvb H2). When the version confirms after E, each stock's payout at E and the step that spends it become valid in the same block. That is a fee race a sockpuppet can win. The same race recurs one level up, between each sub-factory output's payout at E and the sub-factory's first transaction (#222 at `777d75c6`, from revinva R3-M1).
+- **The fix is #222's, stated by the child:** under a timed leaf every end-date payout whose output a pre-signed transaction other than a channel's also spends (each sub-factory output, spent by its first transaction; each stock, spent by the next step) carries nSequence W (at least one step, a term), so each such transaction has a window after its parent confirms. Channel outputs and the version's own host stock keep nSequence 1.
 - **With it,** a stall is a delay for every member within coverage. A member above coverage keeps its excess only if its own coin confirms each of its transactions within its window.
 - **The lock is independent of the floor.** Every option below, the build target included, needs it.
 
 **Two findings every candidate depends on (section 2):**
 1. **#215's payout invariant cannot be the rule for the real 1.0.** As written (`spec/exit.md` 3.1 at `8926cab6`), it refuses every K ≥ 2 sale, not only #215's kickoff payout: the funding distribution and every upper tree payout pay the creation split too, and a buyer is owed more after a sale (02's own example: B 221,733 at E against 200,381 from the payout above its leaf kickoff). The designer accepts exactly this as "limited coverage" (1242/2:315-337). The real rule needs two parts instead:
    - **I1, coverage.** No credit above coverage without the member's own reserve coin and deadline. This is 02 6.3 and C-5 today.
-   - **I2, ordering.** No payout may become valid less than W blocks after the pre-signed transaction it competes with, wherever that transaction can be forced to confirm after E. Under a timed leaf this means the floor carries nSequence d_max + W and every stock payout nSequence W.
-   - **I1 and I2 are, in substance, #222's D-inversiondeep-5 at `e5138b99`.** What this note adds is the consequence for #215's invariant.
-2. **02 6.3 mixes up "not paid by E" and "lost".** Its "leaf kickoff only" frontier without a payout is counted as paying 0. But nothing else can spend that output, so the money only waits, given I2's stock locks. Coverage should count loss frontiers only, and a separate figure should show the delay.
+   - **I2, ordering.** No payout may become valid less than W blocks after the pre-signed transaction it competes with, wherever that transaction can be forced to confirm after E. Under a timed leaf this means the floor carries nSequence d_max + W, and every end-date payout whose output a pre-signed transaction other than a channel's also spends (each sub-factory output, spent by its first transaction; each stock, spent by the next step) nSequence W.
+   - **I1 and I2 are, in substance, #222's D-inversiondeep-5 at `777d75c6`.** What this note adds is the consequence for #215's invariant.
+2. **02 6.3 mixes up "not paid by E" and "lost".** Its "leaf kickoff only" frontier without a payout is counted as paying 0. But nothing else can spend that output, so the money only waits, given I2's locks below the version. Coverage should count loss frontiers only, and a separate figure should show the delay.
 
 **The candidates in one line each (section 3):**
 - **(a) A floor payout at E + maximum delay + margin.** Safe only for a member who already meets the deadline the payout above the kickoff imposes. It departs from the designer.
 - **(a′) The same floor, locked instead by lock time E plus nSequence d_max + W** (576 blocks by default: 432 + one step), which is #222's choice at `e5138b99`. It never races a version, and it departs from the designer and from C8's nSequence 1.
-- **(g) nSequence W on every stock payout under a timed leaf** (#222 at `e5138b99`). Each chain step then has a window after its parent confirms. It is needed in every option; it departs only from our C8's nSequence 1.
+- **(g) nSequence W on every end-date payout under a timed leaf whose output a pre-signed non-channel transaction also spends** (each sub-factory output and each stock; #222 at `777d75c6`). The first transaction and each chain step then have a window after their parent confirms. It is needed in every option; it departs only from our C8's nSequence 1.
 - **(b) A member-keyed output on every leaf version.** The member can CPFP alone. Its only change to the designer is one extra output per member. It is bounded by its own value: about 4,400 sat per member at 10 sat/vB, or about 13,300 if it must beat a host's pin.
 - **(c) Each version signed at several fee rates.** Multiplies every signature below the leaf, every channel update included, and lets anyone holding a high-rate copy burn the shared stock to fees.
 - **(d) A reserve coin.** Already required above coverage (C-5). Requiring it of everyone contradicts "start out with 0 Bitcoins" (1242/1:19).
@@ -111,7 +111,7 @@ The amounts used below are 02's K = 2 example (02 6.2, 6.3; `tools/spec-vectors.
 - a payout of that output to A and B pays each 200,255;
 - the payout of the output above it pays each 200,381.
 
-### 2.2 Below the leaf kickoff a stall is a delay, provided the stock payouts are locked (designer baseline plus (g))
+### 2.2 Below the leaf kickoff a stall is a delay, provided the payouts below the version are locked (designer baseline plus (g))
 
 What can spend the leaf kickoff's output in the designer's construction: each version of the leaf state, and nothing else.
 - No host path: 03:84 and 02 C-1 remove the stock's `L&CSV`.
@@ -122,7 +122,8 @@ What can spend the leaf kickoff's output in the designer's construction: each ve
 - When the newest version confirms after E, its outputs' payouts (lock time E) are valid at once:
   - **Channel outputs.** The payout pays the capacity, the host's commitment pays the balance. Neither underpays the member.
   - **Stock outputs.** Their payouts pay the version's creation split of the stock, and the chain step that spends that stock (nSequence 1) becomes valid in the same block. A member whose credit sits in later steps is then in a **pure fee race that a sockpuppet can win** (#222 at `e5138b99`; revinva R2-M1, revinvb H2). Draft 1 of this note wrongly called this "already in coverage": in a fixed leaf (02) the member avoids the race by publishing its chain before E, but under a timed leaf a host that confirms the kickoff late makes that impossible.
-  - **The fix, (g).** Every stock payout under a timed leaf carries nSequence W, so it is valid only from max(E, h(S_k) + W). The step has W − 1 blocks after its parent confirms, wherever that is. Members within coverage lose nothing either way. A member above coverage keeps its excess if its coin confirms each step within its window.
+  - **Sub-factory outputs.** The same race one level up (#222 at `777d75c6`; revinva R3-M1). Each sub-factory output (03:21) is spent by the sub-factory's pre-signed first transaction, which creates the channels and S₀ (03:72). Its payout at E (03:71) pays the sub-factory's creation split and, at nSequence 1, becomes valid in the same block as that first transaction.
+  - **The fix, (g), stated by the child.** Every end-date payout under a timed leaf on an output O that a pre-signed non-channel transaction also spends carries nSequence W, so it is valid only from max(E, h(O) + W). The competing transaction (the first transaction, or the step P_{k+1}) has W − 1 blocks after O confirms, wherever that is. Channel outputs and the version's own host stock keep nSequence 1. Members within coverage lose nothing either way. A member above coverage keeps its excess if its coin confirms the first transaction and each step within its window.
 - **What can turn the delay into a loss.** The host confirms an **older** version after its longer lock, paying the fee itself through the P2A (1143/13:17-23). The poison then fires (1242/1:237; 03 TLV-3) and pays the members that version's split. A member credited above that is short by the excess: 03 TL-5, already inside 03's coverage.
 - So with (g) the stall itself adds no loss frontier for a member within coverage. It adds a **delay** with no bound while the spike lasts ("blocks clear down to about the minimum relay rate", `EXIT-FEES.md`:13). This is coinlesscheck's result for #508 (§2: "frozen until fees fall … no deadline and no theft path") and INVERSION-PLACEMENT 5.3.
 
@@ -146,9 +147,9 @@ What can spend the leaf kickoff's output in the designer's construction: each ve
 - **I1, coverage** (02 6.3 and C-5, extended to every version and poison in 03). A member's wallet refuses credit above the least it is paid over every **loss** frontier on its path, unless it holds its own reserve coin and keeps its deadline.
 - **I2, ordering.** A payout may spend an output only if it cannot become valid less than W blocks after the pre-signed transaction it competes with, wherever that transaction can be forced to confirm after E. Either:
   - (i) nothing above the output can be forced past E by more than its one-block locks (02's fixed leaf), and the member deadline of I1 covers the one-block race; or
-  - (ii) under a timed leaf, the payout's own nSequence gives the window: d_max + W for the floor on the kickoff output, and W for every stock payout.
+  - (ii) under a timed leaf, the payout's own nSequence gives the window: d_max + W for the floor on the kickoff output, and W for every end-date payout whose output a pre-signed transaction other than a channel's also spends (each sub-factory output, spent by its first transaction; each stock, spent by the next step).
 
-This is #222's D-inversiondeep-5 at `e5138b99` in substance. Draft 1 of this note had only the floor in (ii); the stock payouts were missing (2.2).
+This is #222's D-inversiondeep-5 at `777d75c6` in substance. Draft 1 of this note had only the floor in (ii); the stock payouts were missing (2.2), and draft 2 still lacked the sub-factory outputs (revinva R3-M1).
 
 **Where #215's invariant still applies.** For 1.0.0 (K = 1, advanceless) it is equivalent to I1 + I2 and can stay. It is [MILESTONE-ONLY]: in the real 1.0 it is replaced by I1 + I2.
 
@@ -156,7 +157,7 @@ This is #222's D-inversiondeep-5 at `e5138b99` in substance. Draft 1 of this not
 
 02:242 says that without C-16's payout "the 'leaf kickoff only' row pays **0** to both members … so both coverages would be 0 and every credit would need C-5's reserve coin". That is true **by E**, but by 2.2 it is not a loss:
 - the output can only be spent by the leaf transaction (fixed, in 02) or by its versions (03);
-- once those confirm, the member is paid by the rows below, which are already in the minimum. Under a timed leaf this holds only with (g), which keeps the stock payouts from racing the steps.
+- once those confirm, the member is paid by the rows below, which are already in the minimum. Under a timed leaf this holds only with (g), which keeps the payouts below the version from racing the first transaction and the steps.
 
 #222 at `e5138b99` still counts that frontier as 0 in its option (b) ("every credit needs a reserve coin"), so the two notes differ here.
 
@@ -183,7 +184,7 @@ Each candidate lists what it fixes (P1-P3), its cost, its abuse paths (P4) and i
 | (b) member-keyed output | Its (d), recommended with (a′); the fallback with no deviation | **Covered**; this note adds pin-proof sizing, the TLV-3 exception and the cost table |
 | (c) fee ladder | Its (c), a mitigation | **Covered**; this note adds the signing and griefing costs |
 | (e) baseline, no payout | Its (b), "frontier counted 0" | **Covered, different coverage reading** (F-2) |
-| (g) stock payouts nSequence W | Its stock-payout lock, part of (a′) | **Covered, identical**. This note makes it independent of the floor and required in every option |
+| (g) nSequence W below the version | Its lock by the child (sub-factory outputs and stocks), part of (a′) | **Covered, identical**. This note makes it independent of the floor and required in every option |
 | I1 + I2 | D-inversiondeep-5 | **Covered in substance**; F-1's consequence for #215's invariant is this note's |
 | (d) a reserve coin for all, (f1)-(f5) | Not listed (C-5's coin appears in its rule 2) | **Not covered** |
 | Gating of (a′) | (a′) + (d) recommended together | **Differs**: this note builds without (a′) until the owner accepts it |
@@ -200,14 +201,14 @@ This is a payout on the leaf kickoff's output, lock time E, nSequence 1.
 
 This is the same transaction as (a0), but locked at E_f = E + 432 + 144 = E + 576 with a margin of one step.
 
-- **P1, the freeze.** A coinless member is paid the creation split from E_f at any fee rate: it CPFPs from its own payout output (1 parent + 1 child, TRUC), as #215's kickoff payout does. The wait is bounded at E_f.
+- **P1, the freeze.** A coinless member is paid the creation split from E_f at any fee rate: it CPFPs from its own payout output (1 parent + 1 child, TRUC), as #215's kickoff payout does. The wait is bounded at E_f while no version confirms; a host that confirms the version and then paces the first transaction and a chain to the end of each window can stretch it, as for (a′) below.
 - **P3, the race.**
   - The newest version is valid at h_k + d_newest, where h_k is the kickoff's confirmation height.
   - The member's window is [h_k + d_newest, E_f). It is at least one step whenever h_k ≤ E + (d_max − d_newest).
   - The payouts on the output **above** the kickoff (lock time E) already require a member above coverage to have the kickoff confirmed before E (02's deadline E − (n + L + 1)·A − M). A member who keeps that deadline always has at least d_max − d_newest + 144 blocks.
   - **The gap.** If nobody publishes the upper payout and the host confirms the kickoff after E, the window can close. For example, with h_k = E + 300 and the newest version still version 0 (d = 432, possible with chain sales under version 0), the newest version is valid at E + 732 and the floor at E + 576. A coin-holding member above the floor then loses its excess.
   - That member had already missed its own deadline, so the gap only bites a member who is already exposed to the upper payout. It is still a gap that (a′) does not have.
-  - Like (a′), it protects only the version's own outputs. Credit in chain steps also needs (g).
+  - Like (a′), it protects only the version's own outputs. Credit in the sub-factory and its chain steps also needs (g).
 - **P2.** It pays the creation split; I1 caps coinless credit at it. In 02's example the upper payout already caps coverage at 200,381 against the floor's 200,255, so **the floor tightens coverage by 126 sat per member**, which is only fees [I: per shape; the wallet computes every frontier].
 - **Cost.**
   - One more pre-signed transaction per leaf kickoff, signed once at creation in the existing creation round, never re-signed.
@@ -228,12 +229,12 @@ This is the same transaction as (a0), but locked at E_f = E + 432 + 144 = E + 57
   - It is valid from max(E, h_k + d_max + W), measured from the kickoff, wherever the kickoff confirms.
   - Every version is valid by h_k + d_max, so a member with a coin always has d_max + W − d_newest ≥ W blocks to confirm the newest version before the floor can be valid. With W = one step, that is the designer's own congestion margin (1242/1:100).
   - There is no gap like (a)'s: a kickoff confirmed after E only moves the floor later.
-  - This protects the version's **own** outputs. Credit held in chain steps under the version also needs (g).
-- **P1, the freeze.** A coinless member is paid the creation split at most d_max + W blocks after the kickoff confirms, or at E if that is later, at any fee rate, less the fee it bumps from its own output up to that output's value. If the kickoff confirmed before E − (d_max + W), the payment comes at E itself, which is earlier than (a)'s E + 576.
+  - This protects the version's **own** outputs. Credit held below them (the sub-factory's first transaction and its chain steps) also needs (g).
+- **P1, the freeze.** A coinless member is paid the creation split at most d_max + W blocks after the kickoff confirms, or at E if that is later, at any fee rate, less the fee it bumps from its own output up to that output's value. If the kickoff confirmed before E − (d_max + W), the payment comes at E itself, which is earlier than (a)'s E + 576. **That bound holds while no version confirms** (#222 at `777d75c6`; revinva R3-L1). If the host confirms the version at the last block before the floor, then the first transaction and each step at the last block of its window, each level adds up to W: at worst about d_max + (L_max + 3)·W after the kickoff, some 1,700 blocks (about 12 days) for 4 states at 144, W = 144 and a chain of 6, not 576 (4 days). The host pays for every confirmation in it.
 - **P2.** As (a).
 - **Cost.**
-  - As (a), plus one rule: the payout's input carries nSequence d_max + W. BIP 68 applies, since the payout is version 3. The value must not exceed BIP 68's 65,535 blocks, and lock time E stays enforced.
-  - **C8 needs an exception** to its "nSequence 1" for exactly this payout. With (g), C8 already has a second exception, for the stock payouts.
+  - As (a), plus one rule: the payout's input carries nSequence d_max + W. BIP 68 applies, since the payout is version 3. BIP 68 limits the whole lock: d_max + W ≤ 65,535 (d_max + 1 + W with 03's proposed +1), and lock time E stays enforced.
+  - **C8 needs an exception** to its "nSequence 1" for exactly this payout. With (g), C8 already has a second exception, for the end-date payouts (g) locks.
   - A builder mistake that sets 1 instead of d_max + W recreates (a0)'s theft, so the check must rebuild and compare the nSequence (C1) and have a mutant test.
 - **P4, abuse.**
   - As (a), without the late-kickoff gap.
@@ -299,24 +300,29 @@ Each version is signed at n_r rates (for example R, 2 and 10 sat/vB), all with t
 No payout on the leaf kickoff's output; the poison; a higher fee per newer version; the upper payouts' pressure; and C-5's coin above coverage.
 - **P1.** An unbounded delay in a spike for a coinless member (2.2), including in version 0.
 - **P2.** No new under-payment.
-- **P3.** On its own, the baseline leaves the race between a stock payout and its step when the version confirms after E (2.2). **It is safe only with (g).**
+- **P3.** On its own, the baseline leaves the races between an end-date payout and the pre-signed transaction spending the same output (the sub-factory's first transaction, a step) when the version confirms after E (2.2). **It is safe only with (g).**
 - **P4.** The host can grief by stalling. It costs the host its own locked stock and sides for the same time, and it can be used to extort a coinless member who wants its money now [I]. No theft.
 - **Cost:** none.
 
-### (g) nSequence W on every stock payout under a timed leaf (#222 at `e5138b99`; revinva R2-M1, revinvb H2)
+### (g) nSequence W on every end-date payout below the version whose output a pre-signed non-channel transaction also spends (#222 at `777d75c6`; revinva R2-M1, R3-M1, revinvb H2)
 
-Every stock payout under the timed leaf carries input nSequence W instead of 1: S₀ created by the version, and each S_k created by a step (02:109). The step P_{k+1} keeps nSequence 1.
+The rule is stated by the child, not by the output's name. Under the timed leaf, the payout at E on an output O carries input nSequence W instead of 1 whenever O is also spent by a pre-signed transaction other than a channel's:
+- **each sub-factory output** (03:21), spent by the sub-factory's first transaction, which creates the channels and S₀ (03:72);
+- **each stock S_k** (S₀ created by the first transaction, each later S_k by a step, 02:109), spent by the step P_{k+1};
+- **any further intermediate output** a later design adds.
+
+The first transaction and P_{k+1} keep nSequence 1. Channel outputs keep nSequence 1 (a channel's close pays its members in full), and so does the version's own host stock (its only pre-signed competitor is the next version, which spends the kickoff output).
 - **P3.**
-  - The stock's payout is valid from max(E, h(S_k) + W), so the step that spends S_k has W − 1 blocks first, wherever S_k confirms, after E included.
+  - The payout is valid from max(E, h(O) + W), so the transaction that spends O has W − 1 blocks first, wherever O confirms, after E included.
   - The other way out was a longer member deadline: confirm the kickoff by E − d_newest − (L_m + 1)·A − M. #222 rejects it (its (a‴)), because it forces every member above the floor out up to about three days before E even when the host behaves. This note agrees.
-- **P1.** A coinless member's stock payout comes up to W blocks later after a late chain.
+- **P1.** A coinless member's payout comes up to W blocks later per level after a host-paced chain (the bound in (a′) P1).
 - **P2.** None new. Its amounts are unchanged.
 - **Cost.**
   - No funding.
-  - A second exception to C8's nSequence 1, for these payouts only and only under a timed leaf. 02's fixed leaf keeps nSequence 1 on its stock payouts.
+  - A second exception to C8's nSequence 1, for these payouts only and only under a timed leaf. 02's fixed leaf keeps nSequence 1 on its end-date payouts.
   - Pinning: a lock of W ≥ 1 keeps these payouts out of the mempool while their parent is unconfirmed, which is what nSequence 1 is for. That still needs pinval P2's confirmation, as #222 notes.
-- **P4.** A member above coverage must confirm each of its steps within W − 1 − M blocks, with a coin sized for it (C-5).
-- **Designer.** His stock payouts are plain `nLockTime`d transactions (1143/26:11, :14). The added relative lock departs from that shape in detail, and from our C8. It does not change where payouts go.
+- **P4.** A member above coverage must confirm its sub-factory's first transaction and each of its steps within W − 1 − M blocks, with a coin sized for it (C-5).
+- **Designer.** His payouts below a state are plain `nLockTime`d transactions (1143/26:11, :14). The added relative lock departs from that shape in detail, and from our C8. It does not change where payouts go.
 - **Status.** Required in every option for a timed leaf, the build target included (D-realpayout-8).
 
 ### (f) Others found
@@ -339,8 +345,8 @@ Every stock payout under the timed leaf carries input nSequence W instead of 1: 
 | (b) keyed output | Any time, up to r_key; above it a delay | No | No | No | k² × V_key of stock; +43 vB per member per version | Minor (extra outputs) |
 | (c) fee ladder | Up to the top rate | No | No | Griefing burn of the stock | × n_r signatures under the leaf, every channel update included | Yes (1143/21:21's scope) |
 | (d) coin for all | Yes | No | No | No | Excludes coinless members | Contradicts 1242/1:19 |
-| (e) baseline | Delay, unbounded | No | **Yes without (g)**: stock payout against step after a late version | Without (g), the excess of step-held credit | None | No |
-| (g) stock payouts nSequence W | — (W later for a coinless stock payout) | No | Removes that race | Step window duty above coverage | C8 exception; no funding | Detail of payout shape; C8 |
+| (e) baseline | Delay, unbounded | No | **Yes without (g)**: payout against first transaction or step after a late version | Without (g), the excess of step-held credit | None | No |
+| (g) nSequence W below the version | — (W later per level for a coinless member) | No | Removes those races | Window duty above coverage (first transaction, steps) | C8 exception; no funding | Detail of payout shape; C8 |
 | (f2) higher fee per version | Up to the newest version's rate | No | No | No | Extra fee from the stock per update | No (1143/13:13) |
 
 ---
@@ -348,20 +354,20 @@ Every stock payout under the timed leaf carries input nSequence W instead of 1: 
 ## 5. Recommendation, ranked
 
 1. **Build target, real 1.0:** (e) + (b) + (g) + (f2), with (d) as the display and C-5 kept.
-   - **Rules.** No payout on the timed leaf's kickoff output. Every version carries one keyed output per member, sized at the term `key_bump_rate` (proposed default 10 sat/vB, pin-proof sizing). Each newer version carries a higher pre-signed fee from the stock. Every stock payout under the timed leaf carries nSequence W (g); a member above coverage confirms each of its steps within W − 1 − M with its coin. Coverage over loss frontiers only (F-2), with the by-E guarantee and its worst-case wait shown. I1 + I2 replace #215's invariant for 1.1.0 (F-1).
-   - **Why first.** It adds no way to lose money; it puts no payout where the designer puts none; it turns the M2 freeze into a delay that happens only above a stated rate. Its departures are small: the extra outputs, and (g)'s relative lock on stock payouts, which every option needs anyway.
-2. **Owner option on top: (a′), nSequence d_max + W.** It bounds the remaining delay at any fee rate, at almost no coverage cost (section 3 (a)). Given (g), its only added departure is from 1242/1:692. **Recommended if the owner accepts that deviation**, with the four rules of INVERSION-PLACEMENT 5.4 at `e5138b99`:
+   - **Rules.** No payout on the timed leaf's kickoff output. Every version carries one keyed output per member, sized at the term `key_bump_rate` (proposed default 10 sat/vB, pin-proof sizing). Each newer version carries a higher pre-signed fee from the stock. Under the timed leaf, every end-date payout whose output a pre-signed transaction other than a channel's also spends (each sub-factory output, spent by its first transaction; each stock, spent by the next step) carries nSequence W (g); a member above coverage confirms its first transaction and each of its steps within W − 1 − M with its coin. Coverage over loss frontiers only (F-2), with the by-E guarantee and its worst-case wait shown. I1 + I2 replace #215's invariant for 1.1.0 (F-1).
+   - **Why first.** It adds no way to lose money; it puts no payout where the designer puts none; it turns the M2 freeze into a delay that happens only above a stated rate. Its departures are small: the extra outputs, and (g)'s relative lock on the payouts below the version, which every option needs anyway.
+2. **Owner option on top: (a′), nSequence d_max + W.** It bounds the remaining delay at any fee rate, at almost no coverage cost (section 3 (a)). Given (g), its only added departure is from 1242/1:692. **Recommended if the owner accepts that deviation**, with the four rules of INVERSION-PLACEMENT 5.4 at `777d75c6`:
    - coverage over every version;
-   - member deadlines with windows of at least W − 1 − M, M at least the reorg depth, and a coin sized to them;
+   - member deadlines with windows of at least W − 1 − M (the version, the first transaction, each step), M at least the reorg depth, and a coin sized to them;
    - `host_force_by` with d_max (1143/21:9);
    - the poison unchanged.
-   - **This is #222's recommendation at `e5138b99`, transaction for transaction.** Only the gating differs. Until then #215's fail-closed rule governs (`KICKOFF-PAYOUT.md`:143).
+   - **This is #222's recommendation at `777d75c6`, transaction for transaction.** Only the gating differs. Until then #215's fail-closed rule governs (`KICKOFF-PAYOUT.md`:143).
 3. **(a), the absolute E_f:** weaker than (a′) after a late kickoff. Its one advantage, keeping C8's nSequence 1, is gone now that (g) needs a C8 exception anyway. Not recommended.
 4. **(d) as a requirement for all members:** rejected.
 5. **(c):** rejected (signing explosion, griefing).
 6. **(a0):** rejected as unsafe.
 
-**For 02 (fixed K > 1 leaf, before 03):** C-16 (a), a payout at E on the leaf kickoff's output, meets I2 (i). Its race is one block, covered by 02's deadline (INVERSION-PLACEMENT 4). 02's stock payouts keep nSequence 1: (g) applies only under a timed leaf, and #222 agrees. Under I1 + I2 it is no longer blocked, but it MUST NOT be carried into a timed leaf (D-realpayout-3).
+**For 02 (fixed K > 1 leaf, before 03):** C-16 (a), a payout at E on the leaf kickoff's output, meets I2 (i). Its race is one block, covered by 02's deadline (INVERSION-PLACEMENT 4). 02's end-date payouts keep nSequence 1: (g) applies only under a timed leaf, and #222 agrees. Under I1 + I2 it is no longer blocked, but it MUST NOT be carried into a timed leaf (D-realpayout-3).
 
 ---
 
@@ -385,7 +391,12 @@ Every stock payout under the timed leaf carries input nSequence W instead of 1: 
 - **Test RIP-4** for the stock lock.
 - **The floor's guarantee** reads "less fees bumped from the member's own output up to its value".
 
-**What this changes here.** (g) is added, required in every option. 2.2's "never a loss" is corrected. I2 and every "576" or "step × states" are restated as d_max + W. 02 section 14 and 03 section 15 are updated, and section 3 marks what #222 covers.
+**`777d75c6`** (round 3: revinva R3-M1, R3-L1, R3-N1; revinvb ACKed `e5138b99`):
+- **The lock is stated by the child.** Under a timed leaf every end-date payout on an output also spent by a pre-signed non-channel transaction carries nSequence W: each sub-factory output (spent by its first transaction) as well as each stock. Channel outputs and the version's host stock keep 1. Test RIP-5.
+- **The coinless bound** is d_max + W only while no version confirms; under a host-paced chain about d_max + (L_max + 3)·W (about 12 days by default). Test RIP-3b.
+- **BIP 68's limit** applies to d_max + W.
+
+**What this changes here.** (g) is added, required in every option, and now covers the sub-factory outputs too (2.2, 3 (g), 9 D-realpayout-8, 03 section 15). 2.2's "never a loss" is corrected. I2 and every "576" or "step × states" are restated as d_max + W. 02 section 14 and 03 section 15 are updated, and section 3 marks what #222 covers.
 
 ### 6.2 The table
 
@@ -403,7 +414,7 @@ Every stock payout under the timed leaf carries input nSequence W instead of 1: 
 | 10 | Below the kickoff a stall is a delay, not a loss | IP 5.3; coinlesscheck §2 (#508); 03:84; 02 C-1; this note's draft 1 | **Agrees only with (g)**. Without the stock payout lock, step-held credit races the stock payout after a late version (IP `e5138b99`; revinva R2-M1, revinvb H2). Draft 1 of this note was wrong here |
 | 11 | The absolute floor E_f (a″) "gaps if the kickoff confirms after E" | IP `e5138b99` 5.4 | **Agrees, narrowed**: the gap reaches only a member who already missed the kickoff deadline set by the upper payouts |
 | 12 | Under (a′) every version can mature at least W before the floor | IP `e5138b99` 5.4 | **Agrees**: (d_max + W) − d_max = W (144 by default) |
-| 13 | Under (a′) "a coinless member is still paid, a few days after E at worst" | IP `e5138b99` 0 | **Differs slightly** (unchanged at `e5138b99`): at most d_max + W blocks after the **kickoff** confirms, or at E. A kickoff confirmed after E moves it later |
+| 13 | Under (a′) "a coinless member is still paid, a few days after E at worst" | IP `e5138b99` 0 | **Differed** at `e5138b99`; at `777d75c6` IP states the bound from the kickoff, both ways (row 35) |
 | 14 | The keyed output needs no deviation and helps before E | IP `e5138b99` (d); coinlesscheck F1 (a); revinvb M2; revinva L2 | **Agrees on placement**; it is still a minor addition to his leaf (D-realpayout-4). Adds: pin-proof sizing; poison exception |
 | 15 | The keyed output costs 43 vB per member per version | IP `e5138b99` (d) | **Agrees** |
 | 16 | A member-keyed reserve is inferior to the payout | revkicka §4, revkickb §4 (for 1.0.0's fixed K = 1 leaf) | **Agrees there; differs here**: in a timed leaf the payout at E is unsafe, so the comparison turns |
@@ -417,13 +428,15 @@ Every stock payout under the timed leaf carries input nSequence W instead of 1: 
 | 24 | Re-signing a payout does not revoke it | revkicka M2, revkickb M2 | **Agrees** |
 | 25 | 03 has no row for the leaf kickoff's output | IP 5.1 | **Agrees**; 03 section 15 adds it |
 | 26 | Every output under a replaced version is poisoned | 03 TLV-3 | **Agrees, with an exception** for member-keyed outputs (nothing to poison) |
-| 27 | Under a timed leaf, a stock payout at E and the step spending it race when the version confirms after E; fix: nSequence W on stock payouts | IP `e5138b99` 5.4; revinva R2-M1; revinvb H2 | **Agrees**; adopted as (g), and required without the floor too |
+| 27 | Under a timed leaf, a stock payout at E and the step spending it race when the version confirms after E; fix: nSequence W on stock payouts | IP `e5138b99` 5.4; revinva R2-M1; revinvb H2 | **Agrees**; adopted as (g), and required without the floor too. Generalised in row 34 |
 | 28 | The longer member deadline E − d_newest − (L_m + 1)·A − M is safe but forces an early exit | IP `e5138b99` (a‴) | **Agrees**; rejected here too |
 | 29 | 03's last version has nSequence 0, a pin C8 forbids; use + 1 | IP `e5138b99` 5.5; revinvb L3; revinva R2.1 | **Agrees**; it also protects the child slot that (b)'s keyed bump needs (2.1) |
-| 30 | The floor's margin is a term W (≥ one step, ≤ 65,535); a longer W widens windows and delays the coinless floor | IP `e5138b99`; revinva R2-L1 | **Agrees** |
+| 30 | The floor's margin is a term W (≥ one step; BIP 68 limits d_max + W ≤ 65,535, revinva R3-N1); a longer W widens windows and delays the coinless floor | IP `e5138b99`; revinva R2-L1 | **Agrees** |
 | 31 | The floor's protection is the creation split "less fees bumped from the member's own output up to its value" | IP `e5138b99`; revinva R2-N1 | **Agrees** |
 | 32 | 02's fixed leaf keeps nSequence 1 on stock payouts | IP `e5138b99` 5.4 | **Agrees** (02 section 14) |
 | 33 | Option (b), no payout: the frontier is counted 0, so every credit needs a reserve coin | IP `e5138b99` (b) | **Differs** (F-2): with (g), a delay frontier, not a loss |
+| 34 | The lock W is stated by the child: every end-date payout under a timed leaf whose output a pre-signed non-channel transaction also spends (each sub-factory output, each stock, any intermediate output); channel outputs and the version's host stock keep 1 | IP `777d75c6` 5.4, D-5; revinva R3-M1 | **Agrees**; (g) generalised the same way; RP-10 |
+| 35 | A coinless member is paid at most d_max + W after the kickoff while no version confirms, and at most about d_max + (L_max + 3)·W under a host-paced chain (about 12 days by default) | IP `777d75c6` 0, 5.4, D-4; revinva R3-L1 | **Agrees**; (a′) P1 and RP-7b |
 
 ---
 
@@ -436,7 +449,7 @@ Both are appended as a new last section of each file, marked PROPOSED, so that t
   - C-16 (a) safe for the fixed leaf under I1 + I2, and never carried into a timed leaf.
 - **`03-timed-levels.md` section 15:**
   - the leaf kickoff's output row (no payout by default; (a′) only as an owner option);
-  - the keyed outputs, the rising fee, the stock-payout lock W (g), and the TLV-3 exception;
+  - the keyed outputs, the rising fee, the lock W below the version (g: sub-factory outputs and stocks), and the TLV-3 exception;
   - coverage and deadlines;
   - paths TL-13 to TL-15;
   - the tests;
@@ -446,7 +459,7 @@ Both are appended as a new last section of each file, marked PROPOSED, so that t
 
 ## 8. Tests to write first
 
-Each fails until its rule exists, and asserts amounts, txids and who can spend. Regtest tests need GZ_BITCOIN_BIN, and fee spikes use `-blockmintxfee` as in #215's RD2-15a. Amounts are 02's K = 2 example. The test ids RP-1 to RP-9 were free on main and on every open branch when taken.
+Each fails until its rule exists, and asserts amounts, txids and who can spend. Regtest tests need GZ_BITCOIN_BIN, and fee spikes use `-blockmintxfee` as in #215's RD2-15a. Amounts are 02's K = 2 example. The test ids RP-1 to RP-10 were free on main and on every open branch when taken.
 
 - **RP-1 (unit, I2).** A proposal with a payout on a kickoff output whose child is a timed version is refused: with nSequence 1 (a0), and with nSequence d_max + W − 1 (575). With d_max + W (576) it is refused unless the owner option is on in the terms, and accepted when it is on. Nothing is signed on refusal.
 - **RP-2 (unit, F-1).** The vectors of 02 6.3 with sale 2:
@@ -466,24 +479,29 @@ Each fails until its rule exists, and asserts amounts, txids and who can spend. 
   - A confirms version 1 within its window, and A's balance is paid by version 1's outputs exactly (AC6 case 3's 274,616 at E).
   - A second run in which A waits past the window: the floor pays A exactly 200,255, and A's wallet had refused credit above the floor after its deadline.
 - **RP-7 (regtest, (a′)).** A coinless member in version 0, the spike above r_key: the floor confirms at max(E, h_k + d_max + W) with the member's own-output child, paying 200,255 each.
+- **RP-7b (regtest, host-paced chain; #222's RIP-3b).** A coinless member C in a sub-factory with a chain of L_max steps; the host confirms the version at h_k + d_max + W − 1, then the first transaction and each step at the last block of its window. Assert each locked payout is non-BIP68-final until h(O) + W, and that C is paid its exact share no later than h_k + d_max + (L_max + 3)·W.
 - **RP-8 (unit, TLV-3 exception).** At an update, no poison is built for a keyed output of the replaced version. A proposal that includes one is refused.
 - **RP-9 (regtest, (g), no floor).** The same case as #222's RIP-4, run under the build target, so (g) is shown to stand without (a′).
   - Setup: K = 2, B the host's sockpuppet, version 0 current. A bought room through P₁ and holds a coin. The host confirms the kickoff at E − 100, so version 0 confirms after E.
   - Assert that S₀'s payout is non-BIP68-final until h(S₀) + W, that A's P₁ confirms within its window (exact txid), and that A's balance is paid exactly by P₁'s channel and payouts.
   - Unit part: a stock payout under a timed leaf with nSequence 1, or W − 1, is refused.
+- **RP-10 (regtest, (g) at the sub-factory level, no floor; #222's RIP-5).** As RP-9, version 0 confirming after E at height h.
+  - Assert that the sub-factory output's payout at E is non-BIP68-final until h + W; A confirms the first transaction and then P₁ within their windows (exact txids); A is paid its full balance and B only its share.
+  - A variant with that payout signed at nSequence 1 must fail: B's payout confirms first and A receives only its creation split.
+  - Unit part: a sub-factory output's payout under a timed leaf with nSequence 1, or W − 1, is refused; a channel output's payout keeps nSequence 1.
 
 ---
 
 ## 9. Decisions, tagged
 
-- **D-realpayout-1** `[CRITICAL] #215's payout invariant refuses every K ≥ 2 sale — #215 (exit.md 3.1, C8 at 8926cab6): sign a payout only if it pays each member at least what any later state pays it at E; designer: creation-time payouts above replaceable states pay a fixed "limited coverage", and a member above it uses its own coin (1242/2:244-249, :315-337) — options: (a) keep the invariant (no K ≥ 2 sale can ever be signed, since the funding and upper payouts fail it: B 200,381 against 221,733 in 02 6.3); (b) replace it for 1.1.0 by I1 coverage (02 6.3, C-5, over loss frontiers, every version and poison in 03) plus I2 ordering (no payout valid less than W blocks after the pre-signed transaction it competes with, wherever that can be forced past E: nSequence d_max + W on the floor, W on stock payouts under a timed leaf; = D-inversiondeep-5 at e5138b99 in substance); (c) drop all upper payouts when sales exist (abandons the inversion) — choice: (b); keep #215's invariant for 1.0.0 only, where it equals I1 + I2 ([MILESTONE-ONLY]: replaced by I1 + I2 in the real 1.0) — revisit if a sale design is found that keeps every creation-time payout above every later state.`
+- **D-realpayout-1** `[CRITICAL] #215's payout invariant refuses every K ≥ 2 sale — #215 (exit.md 3.1, C8 at 8926cab6): sign a payout only if it pays each member at least what any later state pays it at E; designer: creation-time payouts above replaceable states pay a fixed "limited coverage", and a member above it uses its own coin (1242/2:244-249, :315-337) — options: (a) keep the invariant (no K ≥ 2 sale can ever be signed, since the funding and upper payouts fail it: B 200,381 against 221,733 in 02 6.3); (b) replace it for 1.1.0 by I1 coverage (02 6.3, C-5, over loss frontiers, every version and poison in 03) plus I2 ordering (no payout valid less than W blocks after the pre-signed transaction it competes with, wherever that can be forced past E: nSequence d_max + W on the floor, W under a timed leaf on every end-date payout whose output a pre-signed non-channel transaction also spends; = D-inversiondeep-5 at 777d75c6 in substance); (c) drop all upper payouts when sales exist (abandons the inversion) — choice: (b); keep #215's invariant for 1.0.0 only, where it equals I1 + I2 ([MILESTONE-ONLY]: replaced by I1 + I2 in the real 1.0) — revisit if a sale design is found that keeps every creation-time payout above every later state.`
 - **D-realpayout-2** `[OPTIONS] What coverage counts — 02 6.3:242 counts a frontier that pays nothing by E as 0 — options: (a) by-E only (today); (b) loss frontiers only for coverage and C-5, with the by-E guarantee and worst-case wait shown separately; (c) eventual payment only — choice: (b): below the leaf kickoff nothing but the leaf transaction or its versions can spend the output (02 C-1, 03:84), so a stall there is a delay (coinlesscheck §2), and calling it a loss forces a reserve coin on every buyer for no money at risk; (c) hides the delay — revisit if any path is found that lets a party other than the members take value at a frontier counted as delay-only.`
-- **D-realpayout-3** `[DEVIATION] The leaf kickoff's output above the timed leaf (real 1.0) — designer: no payout on a kickoff output (1242/1:692; 1143/26:11); remedies: the poison (1242/1:236-240), a higher fee per newer state (1143/13:13), pressure from above (1242/1:703-704), a reserve coin above coverage (1242/2:327-337) — options: (a0) payout at E (unsafe: races the relative lock, revinvb H1); (a) floor at E + d_max + margin, nSequence 1; (a′) floor with lock time E and nSequence d_max + W (#222 at e5138b99); (b) member-keyed output per version; (c) fee ladder; (d) reserve coin for all; (e) baseline; (f1) floor with a relative lock only — choice: build (e) + (b) + (g) + (f2) by default; (a′) added only if the owner accepts the deviation from 692, under INVERSION-PLACEMENT 5.4's four rules (e5138b99); until then no payout on that output (#215, KICKOFF-PAYOUT.md:143). 02's fixed-leaf C-16 (a) at E is kept under I1 + I2 and MUST NOT be carried into a timed leaf. #222 at e5138b99 covers every transaction of this choice ((a′), its (d) = (b), its stock lock = (g)); it differs only in gating: it recommends (a′) with (b) together, this note builds without (a′) until the owner accepts it — revisit if signet shows stalls above key_bump_rate, or if RP-1 to RP-9 fail.`
+- **D-realpayout-3** `[DEVIATION] The leaf kickoff's output above the timed leaf (real 1.0) — designer: no payout on a kickoff output (1242/1:692; 1143/26:11); remedies: the poison (1242/1:236-240), a higher fee per newer state (1143/13:13), pressure from above (1242/1:703-704), a reserve coin above coverage (1242/2:327-337) — options: (a0) payout at E (unsafe: races the relative lock, revinvb H1); (a) floor at E + d_max + margin, nSequence 1; (a′) floor with lock time E and nSequence d_max + W (#222 at e5138b99); (b) member-keyed output per version; (c) fee ladder; (d) reserve coin for all; (e) baseline; (f1) floor with a relative lock only — choice: build (e) + (b) + (g) + (f2) by default; (a′) added only if the owner accepts the deviation from 692, under INVERSION-PLACEMENT 5.4's four rules (e5138b99); until then no payout on that output (#215, KICKOFF-PAYOUT.md:143). 02's fixed-leaf C-16 (a) at E is kept under I1 + I2 and MUST NOT be carried into a timed leaf. #222 at e5138b99 covers every transaction of this choice ((a′), its (d) = (b), its lock by the child = (g)); it differs only in gating: it recommends (a′) with (b) together, this note builds without (a′) until the owner accepts it — revisit if signet shows stalls above key_bump_rate, or if RP-1 to RP-10 fail.`
 - **D-realpayout-4** `[DEVIATION] Member-keyed bump outputs on every leaf version — designer: his leaf state has channels and sub-factories only (1242/1:711-735); his poison uses the same pattern, "each client has unilateral control of an output, any client can trivially CPFP" (1242/1:238) — options: none; a keyed output per member sized at a term key_bump_rate, host-funded from the stock; the same funded from the member's balance — choice: per member, from the stock, sized pin-proof at key_bump_rate (default 10 sat/vB: 13,271 sat per member for 02's K = 2 leaf, 15,399 for a wide leaf of 4), shown in the host's terms; the member's own balance is 0 at onboarding, so it cannot fund version 0 — revisit with signet fee data, or if package relay ever lets a member bump through a grandchild.`
 - **D-realpayout-5** `[OPTIONS] The fee ladder — coinlesscheck F1 (b) ranks it second; designer: multi-rate copies only for asymmetric Poon-Dryja commitments (1143/21:21), one higher rate per newer state (1143/13:13) — options: ladder each version at n_r rates; one higher rate per newer version; none — choice: one higher rate per newer version (f2); the ladder multiplies every signature under the leaf by n_r, every channel update included, and lets any holder burn shared funds to fees — revisit never for state transactions.`
 - **D-realpayout-6** `[UNCLEAR] P2A on the leaf versions — designer: "we need to have state transactions without P2A outputs if we are worried about such an attack" (1143/13:25); 03 section 4 silent — options: keep the P2A; drop it and give the host a keyed output too — choice: keep it: the host must be able to bump the newest version, and a host-keyed output would let it bump an old one just the same; the pin it allows is priced into V_key (D-realpayout-4) and the poison answers old versions (03 TLV-3) — revisit if 03's own review asks for P2A-free versions.`
-- **D-realpayout-8** `[DEVIATION] A relative lock W on every stock payout under a timed leaf — designer: stock payouts are plain nLockTime transactions (1143/26:11, :14); our C8: payouts carry nSequence 1; #222 e5138b99 (revinva R2-M1, revinvb H2): when a version confirms after E, a stock payout and the step spending it race in the same block, which a sockpuppet can win — options: nSequence W on stock payouts (W ≥ one step, a term); a longer member deadline E − d_newest − (L_m + 1)·A − M (early exit of up to about three days); accept the race — choice: nSequence W, required for a timed leaf in every option, floor or not; 02's fixed leaf keeps nSequence 1 — revisit if pinval P2 finds that a locked stock payout can pin its step.`
-- **D-realpayout-7** `[UNCLEAR] The floor's window duty under (a′) — a member above the floor must confirm the newest version, M deep, within d_max + W − d_v − M blocks (576 − d_v − M by default), and with (g) each of its steps within W − 1 − M in every option; its tower holds no coins (watchtower.md 10) — options: accept as 03 TL-6's class; forbid credit above the floor under (a′) — choice: accept, with W a term (#222 e5138b99), since 03 section 7 already requires a member above coverage to be online once per step with a coin, and I1 already caps coinless credit — revisit if the owner keeps desktop-first (Q16 (a)) for members above coverage.`
+- **D-realpayout-8** `[DEVIATION] A relative lock W on every end-date payout under a timed leaf whose output a pre-signed non-channel transaction also spends — designer: payouts below a state are plain nLockTime transactions (1143/26:11, :14); our C8: payouts carry nSequence 1; #222 e5138b99 and 777d75c6 (revinva R2-M1, R3-M1, revinvb H2): when a version confirms after E, a stock payout and the step spending it, and a sub-factory output's payout and the first transaction spending it, race in the same block, which a sockpuppet can win — options: nSequence W stated by the child (each sub-factory output, each stock, any intermediate output; channel outputs and the version's host stock keep 1; W ≥ one step, a term); nSequence W on stock payouts only (leaves the sub-factory race); a longer member deadline E − d_newest − (L_m + 1)·A − M (early exit of up to about three days); accept the race — choice: nSequence W, required for a timed leaf in every option, floor or not; 02's fixed leaf keeps nSequence 1 — revisit if pinval P2 finds that a locked stock payout can pin its step.`
+- **D-realpayout-7** `[UNCLEAR] The floor's window duty under (a′) — a member above the floor must confirm the newest version, M deep, within d_max + W − d_v − M blocks (576 − d_v − M by default), and with (g) its first transaction and each of its steps within W − 1 − M in every option; its tower holds no coins (watchtower.md 10) — options: accept as 03 TL-6's class; forbid credit above the floor under (a′) — choice: accept, with W a term (#222 e5138b99), since 03 section 7 already requires a member above coverage to be online once per step with a coin, and I1 already caps coinless credit — revisit if the owner keeps desktop-first (Q16 (a)) for members above coverage.`
 
 ---
 
@@ -491,15 +509,15 @@ Each fails until its rule exists, and asserts amounts, txids and who can spend. 
 
 **For the real 1.0's timed leaf, how should a member with no on-chain coin get its money when the host publishes the leaf kickoff and stops?**
 
-1. **Recommended default: the designer's construction plus a member-keyed bump output on every leaf version, a higher fee on each newer version, and a relative lock (W, default one day) on every stock payout under the timed leaf.**
+1. **Recommended default: the designer's construction plus a member-keyed bump output on every leaf version, a higher fee on each newer version, and a relative lock (W, default one day) on every end-date payout under the timed leaf whose output another pre-signed non-channel transaction also spends (each sub-factory output, each stock).**
    - No payout on the kickoff output, as the designer has it.
    - A coinless member can push the newest version itself up to a stated rate (proposed 10 sat/vB). That costs the host about 13,300 sat of stock per member, locked for the factory's life and paid to members only if the leaf goes on chain.
-   - Above that rate the money waits for fees to fall. It is never lost for a member within coverage. A member above coverage keeps its excess by confirming its own steps within W − 1 blocks with its coin. The wallet shows the possible wait.
-2. **The same, plus a floor payout on the kickoff output, valid d_max + W blocks (576 by default) after the kickoff, or at E if later.** This is #222's recommendation at `e5138b99`. It pays every member its creation split if nobody confirms any version in time, so the wait is bounded at any fee rate.
+   - Above that rate the money waits for fees to fall. It is never lost for a member within coverage. A member above coverage keeps its excess by confirming its sub-factory's first transaction and its own steps, each within W − 1 blocks, with its coin. The wallet shows the possible wait.
+2. **The same, plus a floor payout on the kickoff output, valid d_max + W blocks (576 by default) after the kickoff, or at E if later.** This is #222's recommendation at `777d75c6`. It pays every member its creation split if nobody confirms any version in time, so the wait is bounded at any fee rate: d_max + W after the kickoff if no version confirms, and about d_max + (L_max + 3)·W (about 12 days by default) if the host confirms the version and paces the chain below it.
    - It departs from the designer (1242/1:692). The nSequence-1 exception is already needed for option 1's stock lock.
    - A member credited above its creation split, which needs its own coin anyway, must confirm the newest version within W of it becoming valid.
-3. **The designer's construction only:** an unbounded wait in a spike; without the stock lock, a member's bought room can be lost in a fee race after a late version.
+3. **The designer's construction only:** an unbounded wait in a spike; without the lock below the version, a member's bought room can be lost in a fee race after a late version.
 
-**Also:** the value of W, where a longer W gives members with coins wider windows and makes coinless members wait longer for the floor and for stock payouts.
+**Also:** the value of W, where a longer W gives members with coins wider windows and makes coinless members wait longer for the floor and for every locked payout below the version.
 
 **And:** may #215's payout invariant be replaced, for the real 1.0 only, by coverage (no credit above coverage without the member's own coin) plus ordering (no payout valid before the state it competes with can confirm)? As written, it forbids every K ≥ 2 sale.
