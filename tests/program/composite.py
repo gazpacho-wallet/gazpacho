@@ -478,7 +478,7 @@ def channel_cases(exe, work, logs, procs, rule_off=0):
         check(mr.wait_for(r"view kind=13 id=ch_%s " % chan, timeout=10) is not None,
               "16: ... and shows the channel again (on chain: no balance)")
         again = breach(mr, "after the crash")
-        check(again == first, "16: the same penalty after the crash")
+        check(again is not None and again[0] == first, "16: the same penalty after the crash")
         no_node_error(mr, "member after the crash")
         mr.stop()
     hc.stop()
