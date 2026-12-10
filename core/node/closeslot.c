@@ -123,12 +123,6 @@ size_t gz_node_close_size(void)
 
 static int same(const void *a, const void *b, size_t n) { return memcmp(a, b, n) == 0; }
 
-static void wipe(void *p, size_t n)
-{
-    volatile uint8_t *v = p;
-    while (n--) *v++ = 0;
-}
-
 static uint64_t now_ms(const gz_node_t *c) { return c->ports.clock.now_ms(c->ports.clock.ctx); }
 static uint64_t mono(const gz_node_t *c) { return c->ports.clock.mono_ms(c->ports.clock.ctx); }
 
@@ -560,21 +554,14 @@ static gz_status_t timer_arm(gz_node_t *c, gz_action_list_t *out);
 static gz_status_t cl_send(gz_node_t *c, cl_t *e, const gz_link_t *link, uint16_t kind, size_t n, gz_action_list_t *out)
 {
     cl_basis_t *b = basis_of(c, e);
-    uint8_t *recs = c->cl->msg + GZ_RMSG_HEADER, sec[32], h[32], sig[64], aux[32];
-    secp256k1_keypair kp;
+    uint8_t *recs = c->cl->msg + GZ_RMSG_HEADER, h[32], sig[64];
     gz_rmsg_wr_t w;
     int ok;
-    if (b->host) ok = c->cfg.keys.host_secret && c->cfg.keys.host_secret(c->cfg.keys.ctx, sec) == 1;
-    else ok = b->key_epoch == node_epoch(c) && c->cfg.keys.secret &&
-              c->cfg.keys.secret(c->cfg.keys.ctx, b->key_epoch, b->key_index, sec) == 1;
-    ok = ok && secp256k1_keypair_create(c->cfg.secp, &kp, sec);
-    wipe(sec, sizeof sec);
-    if (!ok) return cl_line(c, out, "close-no-key", b->scope, NULL, 0);
+    /* by the crypto port, as the lobby's messages: no secret in the node (signer.md 7.1) */
     gz_rmsg_hash(kind, b->scope, recs, n, h);
-    c->ports.random.fill(c->ports.random.ctx, GZ_RANDOM_ORDINARY, aux, sizeof aux);
-    ok = secp256k1_schnorrsig_sign32(c->cfg.secp, sig, h, &kp, aux);
-    wipe(&kp, sizeof kp);
-    if (!ok) return gz_c_bug(c, ENG_EXIT);
+    if (b->host) ok = gz_ls_key_sign(c, 1, 0, 0, h, sig) == 1;
+    else ok = b->key_epoch == node_epoch(c) && gz_ls_key_sign(c, 0, b->key_epoch, b->key_index, h, sig) == 1;
+    if (!ok) return cl_line(c, out, "close-no-key", b->scope, NULL, 0);
     gz_rmsg_wr_init(&w, recs + n, sizeof c->cl->msg - GZ_RMSG_HEADER - n);
     gz_rmsg_put(&w, 240, sig, 64);
     if (!gz_rmsg_wr_ok(&w)) return gz_c_bug(c, ENG_EXIT);

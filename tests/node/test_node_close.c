@@ -9,6 +9,7 @@
  * says no. */
 #include "node_test.h"
 #include "internal.h"
+#include "../../signer/tests/node_keys.h"
 #include "gazpacho/close.h"
 #include "gazpacho/close_member.h"
 #include "gazpacho/node_exit.h"
@@ -40,53 +41,10 @@ static int DEST_OK = 1;
 
 /* ---- keys ---- */
 
-static void sec_of(uint32_t index, uint8_t sec[32])
-{
-    memset(sec, 0, 32);
-    sec[29] = 0x5a;
-    sec[30] = (uint8_t)(index >> 8);
-    sec[31] = (uint8_t)(index + 1);
-}
+/* The keys and the signing: signer/tests/node_keys.h (test signing lives under signer/) */
+static int is_host(void *ctx) { return ((h_t *)ctx)->host; }
 
-static void pub_of(uint32_t index, uint8_t pub[33])
-{
-    uint8_t s[32];
-    secp256k1_pubkey pk;
-    size_t n = 33;
-    sec_of(index, s);
-    CHECK(secp256k1_ec_pubkey_create(SECP, &pk, s));
-    CHECK(secp256k1_ec_pubkey_serialize(SECP, pub, &n, &pk, SECP256K1_EC_COMPRESSED));
-}
-
-static int k_secret(void *ctx, uint32_t epoch, uint32_t index, uint8_t sec[32])
-{
-    (void)ctx;
-    if (epoch != 0) return 0;
-    sec_of(index, sec);
-    return 1;
-}
-
-static int k_pub(void *ctx, uint32_t epoch, uint32_t index, uint8_t pub[33])
-{
-    (void)ctx;
-    if (epoch != 0) return 0;
-    pub_of(index, pub);
-    return 1;
-}
-
-static int k_host_secret(void *ctx, uint8_t sec[32])
-{
-    if (!((h_t *)ctx)->host) return 0;
-    sec_of(HOST_SECRET_IDX, sec);
-    return 1;
-}
-
-static int k_host_pub(void *ctx, uint8_t pub[33])
-{
-    if (!((h_t *)ctx)->host) return 0;
-    pub_of(HOST_SECRET_IDX, pub);
-    return 1;
-}
+static void pub_of(uint32_t index, uint8_t pub[33]) { CHECK(nk_pub_of(index, pub)); }
 
 static uint32_t member_idx(uint32_t j) { return 10u * j; }
 
@@ -223,16 +181,13 @@ static void forge_answer(wmsg_t *m)
     gz_close_answer_t a;
     const uint8_t *sig = NULL;
     size_t sl = 0, n;
-    uint8_t sec[32], h[32], s64[64];
-    secp256k1_keypair kp;
+    uint8_t h[32], s64[64];
     CHECK(gz_close_answer_decode(m->rec, m->len, &a, &sig, &sl));
     if (!a.ready) return;
     a.balance_sat = FORGE_BAL[m->from];
     CHECK((n = gz_close_answer_encode(&a, m->rec, sizeof m->rec)) > 0);
     gz_rmsg_hash(GZ_KIND_CLOSE_ANSWER, m->scope, m->rec, n, h);
-    sec_of(member_idx(m->from), sec);
-    CHECK(secp256k1_keypair_create(SECP, &kp, sec));
-    CHECK(secp256k1_schnorrsig_sign32(SECP, s64, h, &kp, NULL));
+    CHECK(nk_sign_by(member_idx(m->from), h, s64));
     CHECK(gz_rec_put(m->rec, sizeof m->rec, &n, 240, s64, 64) == GZ_OK);
     m->len = n;
 }
@@ -364,10 +319,7 @@ static void party(uint32_t i)
     h->cfg.exit_mem_size = gz_node_exit_size();
     h->cfg.close_mem = CLOSE_MEM[i];
     h->cfg.close_mem_size = gz_node_close_size();
-    h->cfg.keys.secret = k_secret;
-    h->cfg.keys.pub = k_pub;
-    h->cfg.keys.host_secret = k_host_secret;
-    h->cfg.keys.host_pub = k_host_pub;
+    nk_install(&h->cfg, h);
     h->cfg.member_signing = GZ_MEMBER_SIGNING_AUTO;
     h->cfg.tip = 500;
     if (i == 0) {
@@ -1409,6 +1361,9 @@ static void test_watch_budget(void)
 int main(void)
 {
     SECP = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
+    NK.secp = SECP;
+    NK.host_index = HOST_SECRET_IDX;
+    NK.is_host = is_host;
     Q = calloc(QMAX, sizeof *Q);
     test_all_sign();
     test_member_refuses();
