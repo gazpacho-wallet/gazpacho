@@ -51,6 +51,15 @@ Added in draft 5 (checked 2026-11-16 against the document itself):
 |---|---|---|
 | HTML workers | HTML Living Standard, "Shared workers and the `SharedWorker` interface", https://html.spec.whatwg.org/multipage/workers.html | The constructor is `constructor((TrustedScriptURL or USVString) scriptURL, …)`, and its first step gets a Trusted Type compliant string for `TrustedScriptURL` with the sink name "SharedWorker constructor". Under the pages' `require-trusted-types-for 'script'; trusted-types 'none'` (5.4) no policy can make a `TrustedScriptURL`, so a page cannot create a shared worker; hence 10.3 has none |
 
+## Changes, 2026-12-10: the channel's update_fee ceiling, a member condition (decision C463)
+
+**Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** Decision C463 (register row 264 revised, tentative). Not itself reviewed.
+
+| Change | Where |
+|---|---|
+| Condition `max_channel_feerate` (sat per 1,000 vB): the member's ceiling for the host's `update_fee` (`channel.md` 6.2 CN-15). Default (`null`): the member's `max_tree_feerate`. Neither set: no channel is opened for the member (fail closed) | 13.1 |
+| Raising or removing the ceiling in force is a loosening (`loosens` names `max_channel_feerate`) | 13.2 |
+
 ## Changes, 2026-12-08: the activity ledger built (local-api 19)
 
 **Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** Not itself reviewed. Each change is marked "(ledger edit 2026-12-08)" where it is made.
@@ -1797,6 +1806,7 @@ Two sides of one comparison (options map, scopes 1 and 2). They are never editab
     "max_receiving_room_fee_ppm": null,
     "min_life_blocks": 1008,
     "max_life_blocks": 6480,
+    "max_channel_feerate": null,
     "max_exit_blocks": 1008,
     "min_tree_feerate": 100,
     "planning_feerate": 10000,
@@ -1827,6 +1837,7 @@ Two sides of one comparison (options map, scopes 1 and 2). They are never editab
 - `editable` is `true` in S1. A change is refused with `signing_now` only when it would leave a lobby whose round is on (its start held, or its partial signatures out), and the answer names those lobbies; every other change, also while some lobby signs, is saved at once (review of #77). So the interface never greys the form out; it shows the refusal and the lobbies when one comes.
 - Fields marked 1.1.0 (`max_receiving_room_fee_ppm`) or open (`max_move_fee_sat`, `seat_cost`, `host_proof_required`) are present and `null` or default. S1 compares `profiles`, `min_members`, `min_channel_sat`, `max_joining_fee_sat`, `max_fee_base_msat`, `max_fee_ppm`, `min_life_blocks`, `max_life_blocks`, `max_exit_blocks` and `min_confirmations`: the terms Slice 1's record carries (`terms.md` section 3).
 - `min_tree_feerate` (sat/kvB, default 100), `planning_feerate` (sat/kvB, default 10,000) and `max_exit_cost_sat` (default `null`, none) are `terms.md` section 9's `min_tree_feerate`, `planning_feerate` and `max_exit_cost` (S3, 2026-12-08; register row 193): a lobby whose R (term 32) is below `max(100, min_tree_feerate)`, or whose worst-case exit cost without a pin at `planning_feerate` exceeds `max_exit_cost_sat`, is `does_not_fit`, with that condition named in its `fit.rows`. Slice 2.
+- `max_channel_feerate` (sat per 1,000 vB, 100 to 1,000,000, default `null`; decision C463, tentative): the highest commitment fee rate the member accepts from the host's `update_fee` on its channel (`channel.md` 6.2 CN-15). `null` means the member's `max_tree_feerate` (its cap on term 32) is the ceiling. **With neither set, the member's app opens no channel (fail closed)**: there is no hidden default. Raising it, or removing it so that a higher or no ceiling is in force, is a loosening (13.2). It is never sent to the host.
 - `people_blocked`, `hosts_trusted`, `hosts_avoided`, `appear_as`: 1.0.0. `appear_as`: `temporary_name`, `nostr_key` (later reserved), `free_text` (later reserved).
 - The routing limit is **not** here; it is in Settings, Wallet (critique question 12).
 

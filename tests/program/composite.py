@@ -73,7 +73,7 @@ TE_CONNECT, TE_TIMER, TE_HANDOFF, TE_FAIL, TE_WATCH, TE_SEND = 0x7e01, 0x7e02, 0
 SLOT_OPEN, SLOT_CLOSE, SLOT_SEAT = 0x7e80, 0x7e81, 0x7e82
 CH_KEYS, CH_OPEN, CH_FEE, CH_STATUS = 0x7e90, 0x7e91, 0x7e92, 0x7e93
 SET_CONDITIONS = 0x0d03
-FEE_CAP = 1000            # sat/kvB: the member's max_tree_feerate (terms.md 9), its update_fee ceiling (row 264)
+FEE_CAP = 1000            # sat/kvB: the member's max_tree_feerate (terms.md 9), the default update_fee ceiling (C463)
 CH_PENALTY_RATE = 10000   # sat/kvB, the channel part's penalty_rate (core/node/chanpart.c)
 TE_WATCH_LIMIT = 16
 
@@ -254,8 +254,9 @@ def channel_cases(exe, work, logs, procs):
         mc.send(cmd(CH_OPEN, (12, bytes.fromhex(hkey)), (14, scope), (16, index), (18, c),
                     (20, bytes.fromhex(hk["factory"])), (22, bp(hk))))
 
-    # Decision row 264: the member's update_fee ceiling is its own fee cap. With no
-    # conditions saved it has none, and the channel is refused: nothing opened, nothing watched.
+    # Decision C463: the member's update_fee ceiling is its own condition, by default its
+    # max_tree_feerate. With no conditions saved it has none, and the channel is refused:
+    # nothing opened, nothing watched.
     mmark = mc.mark()
     member_open()
     check(mc.wait_for(r"command-result .*status=409 error=no_fee_cap", start=mmark, timeout=10) is not None,

@@ -251,6 +251,8 @@
  * terms.md type of the term it compares, or one of these two. */
 #define GZ_COND_L_COMPARE          1   /* compare_with: whole_range to current_value */
 #define GZ_COND_L_HINT             2   /* the ready hint (min_members of `ready`) lowered */
+#define GZ_COND_L_CHANNEL_FEE      3   /* the channel's update_fee ceiling (max_channel_feerate, else
+                                          max_tree_feerate) raised or removed (C463) */
 /* and GZ_TT_PROFILE (8), GZ_TT_MINIMUM (12), GZ_TT_LIFETIME (26, either bound),
  * GZ_TT_CHANNEL (30), GZ_TT_FEERATE (32), an adjustable type (64 and up). */
 

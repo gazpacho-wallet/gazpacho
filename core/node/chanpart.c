@@ -48,6 +48,7 @@
  * revoked_high is kept in the S3 record). No member balance is ever credited:
  * the zero-balance gate is closed for every channel the program makes. */
 #include "internal.h"
+#include "gazpacho/channel_standin.h"
 #include <string.h>
 
 #define CHP_REC_OPEN    0x00050002u
@@ -68,32 +69,23 @@
 #define CHP_RATE 100u          /* 0.1 sat/vB: R and commit_feerate */
 #define CHP_PENALTY_RATE GZ_CH_PROTECT_RATE
 
-/* Signet's exit plan until the factory's reaches the channel (exit.md 4.3, 4.4;
- * SL2-B9), the same values as the payment engine's (pay-api's PAY_*). */
-#define CHP_PLAN_A 6u
-#define CHP_PLAN_B 3u
-#define CHP_PLAN_M 14u
-#define CHP_PLAN_N 5u          /* n(member) = d + 3 at d = 2 */
-
-/* Decision row 264 (tentative): L8's smallest expiry delta the member takes,
- * by payment.md's formula (n + 1)·A + (B − 1) + M (pay-api's
- * gz_pay_final_delta, exit.md 4.4). */
-static uint32_t chp_final_delta(uint32_t n, uint32_t A, uint32_t B, uint32_t M)
+/* Decision C463 (row 264 revised, tentative): the member's update_fee rate
+ * ceiling (CN-15, sat per 1,000 vB) is its own condition, max_channel_feerate,
+ * whose default is its max_tree_feerate (lobby.h): from the joined lobby's
+ * copy of the conditions for the channel's scope, else the person's saved
+ * ones. 0 when neither is set: no channel is opened (fail closed), never a
+ * hidden constant. */
+static uint32_t chp_cond_ceiling(const gz_lobby_conditions_t *k)
 {
-    return (n + 1u) * A + (B ? B - 1u : 0u) + M;
+    return k->max_channel_feerate ? k->max_channel_feerate : k->limits.max_tree_feerate;
 }
 
-/* Decision row 264 (tentative): the member's update_fee ceiling (CN-15) is its
- * own absolute fee cap, the conditions' max_tree_feerate (terms.md 9, sat per
- * 1,000 vB): the joined lobby's copy for the channel's scope, else the
- * person's saved conditions. 0 when it has none: the channel engine then
- * refuses the member's channel (fail closed), never a hidden constant. */
 static uint64_t chp_fee_ceiling(const gz_node_t *c, const uint8_t scope[32])
 {
     int i = gz_route_slot_by_scope(c, scope);
-    if (i >= 0 && c->slots[i].kind == SLOT_KIND_LOBBY && c->slots[i].cond.limits.max_tree_feerate)
-        return c->slots[i].cond.limits.max_tree_feerate;
-    return c->api.have_cond ? c->api.cond.limits.max_tree_feerate : 0;
+    if (i >= 0 && c->slots[i].kind == SLOT_KIND_LOBBY && chp_cond_ceiling(&c->slots[i].cond))
+        return chp_cond_ceiling(&c->slots[i].cond);
+    return c->api.have_cond ? chp_cond_ceiling(&c->api.cond) : 0;
 }
 
 /* Test-build commands (0x7e90 to 0x7e9f) */
@@ -259,7 +251,7 @@ static int standin_leaf(gz_node_t *c, chp_chan_t *k, const uint8_t host_f[33], c
 }
 #endif
 
-/* Decision row 264 (tentative): the tip, to the channel engine (7.3), once the
+/* Decision C463 (row 264, tentative): the tip, to the channel engine (7.3), once the
  * node knows it; before that the engine has no environment and commits no
  * payment (qr197 M1). What the node does not know yet is set the closed way,
  * as pay-api does: the fee taken as high and no package check passed (L7),
@@ -296,10 +288,13 @@ static void config(gz_node_t *c, const chp_chan_t *k, const gz_ch_basepoints_t *
     st->commit_feerate = CHP_RATE;
     st->penalty_rate = CHP_PENALTY_RATE;
     cfg->tree_rate = CHP_RATE;
-    cfg->host_stop_credit = 0xFFFFFFFFu;
+    /* C463: no factory end height known to the channel yet, so L8 stays on and
+     * keeps no payment (channel_standin.h); TODO(SL2-B9): the factory's own */
+    cfg->host_stop_credit = GZ_CH_STANDIN_STOP_UNKNOWN;
     if (k->role == GZ_CH_SIDE_MEMBER) {
-        /* decision row 264 (tentative): L8 by pay-api's formula; zero would let every payment pass */
-        cfg->min_expiry_delta = chp_final_delta(CHP_PLAN_N, CHP_PLAN_A, CHP_PLAN_B, CHP_PLAN_M);
+        /* C463: L8's delta for the deepest tree the program accepts, never shorter than
+         * the member's real one; TODO(SL2-B9): the member's own depth */
+        cfg->min_expiry_delta = gz_ch_standin_delta(GZ_NODE_EXIT_MAX_DEPTH);
         cfg->fee_ceiling = chp_fee_ceiling(c, k->scope);
     }
     cfg->chan_index = k->c;
@@ -1216,7 +1211,7 @@ static gz_status_t on_tip(gz_node_t *c, const gz_chain_event_t *ce, gz_action_li
         chp_chan_t *k = &p->ch[i];
         uint32_t sent = 0;
         text_t t;
-        if (k->used) chp_env(c, k);   /* decision row 264: every channel engine sees each tip */
+        if (k->used) chp_env(c, k);   /* C463: every channel engine sees each tip */
         if (!k->used || k->role != GZ_CH_SIDE_MEMBER || !k->have_breach) continue;
         for (uint32_t j = 0; j < k->n_retry && st == GZ_OK; j++) {
             gz_action_t b = {.kind = GZ_ACTION_BROADCAST};
@@ -1356,7 +1351,7 @@ static gz_status_t cmd_open(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
     }
     gz_chw_init(&k->file, k->channel_id, 0);
     if (k->role == GZ_CH_SIDE_MEMBER && chp_fee_ceiling(c, k->scope) == 0) {
-        memset(k, 0, sizeof *k);   /* decision row 264: no fee cap in the conditions, no channel (fail closed) */
+        memset(k, 0, sizeof *k);   /* C463: no update_fee ceiling in the conditions, no channel (fail closed) */
         return result(out, cmd, 409, "no_fee_cap");
     }
     if (!activate(c, k, &own)) {

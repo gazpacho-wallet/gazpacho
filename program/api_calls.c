@@ -114,8 +114,9 @@ static int send(gzp_api_t *a, const gz_api_call *c, uint16_t code, const args_t 
 /* LOBBY_JOIN's encoding of conditions (node.h; lobbyslot.c's COND_HEAD). */
 static size_t cond_encode(const gz_lobby_conditions_t *c, uint8_t *b, size_t cap)
 {
-    size_t n = 27 + 9u * c->limits.n_max;
+    size_t n = 27 + 9u * c->limits.n_max + (c->max_channel_feerate ? 4u : 0u);   /* C463's tail, only when set */
     if (n > cap) return 0;
+    if (c->max_channel_feerate) gz_put_u32(b + n - 4, c->max_channel_feerate);
     b[0] = c->current_only;
     gz_put_u16(b + 1, c->min_members);
     gz_put_u64(b + 3, c->limits.min_channel_sat);
@@ -136,7 +137,13 @@ static int cond_decode(const uint8_t *p, size_t n, gz_lobby_conditions_t *c)
 {
     memset(c, 0, sizeof *c);
     if (n == 0) return 1;
-    if (n < 27 || p[26] > GZ_TERMS_MAX_ADJ || n != 27 + 9u * p[26]) return 0;
+    if (n < 27 || p[26] > GZ_TERMS_MAX_ADJ) return 0;
+    if (n == 27 + 9u * p[26] + 4u) {
+        c->max_channel_feerate = gz_get_u32(p + n - 4);
+        if (c->max_channel_feerate == 0) return 0;
+    } else if (n != 27 + 9u * p[26]) {
+        return 0;
+    }
     c->current_only = p[0];
     c->min_members = gz_get_u16(p + 1);
     c->limits.min_channel_sat = gz_get_u64(p + 3);
@@ -194,6 +201,9 @@ static void conditions_json(gz_jw *w, const gz_lobby_conditions_t *c)
         else gz_jw_knull(w, ADJ[i].name);
     }
     gz_jw_kint(w, "min_life_blocks", c->limits.min_lifetime);
+    /* C463: the channel's update_fee ceiling; null: max_tree_feerate's, and none at all opens no channel */
+    if (c->max_channel_feerate) gz_jw_kint(w, "max_channel_feerate", c->max_channel_feerate);
+    else gz_jw_knull(w, "max_channel_feerate");
     if (c->limits.max_lifetime) gz_jw_kint(w, "max_life_blocks", c->limits.max_lifetime);
     else gz_jw_knull(w, "max_life_blocks");
     gz_jw_knull(w, "max_exit_blocks");       /* not compared by the core in Slice 1 */
@@ -233,6 +243,9 @@ static int conditions_from(const gz_json *j, gz_lobby_conditions_t *c, const cha
     v = jint(j, "max_life_blocks", 0);
     if (v < 0 || v > 0xffffffffLL) { *field = "/conditions/max_life_blocks"; return 0; }
     c->limits.max_lifetime = (uint32_t)v;
+    v = jint(j, "max_channel_feerate", 0);   /* null or absent: 0, max_tree_feerate's (C463) */
+    if (v < 0 || (v > 0 && v < 100) || v > 1000000) { *field = "/conditions/max_channel_feerate"; return 0; }
+    c->max_channel_feerate = (uint32_t)v;
     for (size_t i = 0; i < sizeof ADJ / sizeof ADJ[0]; i++) {
         v = jint(j, ADJ[i].name, 0);
         if (v < 0) { *field = "/conditions/max_joining_fee_sat"; return 0; }
@@ -256,6 +269,11 @@ static size_t loosens(const gz_lobby_conditions_t *from, const gz_lobby_conditio
     size_t n = 0;
     if (!from->current_only && to->current_only) { names[n] = "compare_with"; l[n++] = GZ_COND_L_COMPARE; }
     if (to->min_members < from->min_members) { names[n] = "ready_hint"; l[n++] = GZ_COND_L_HINT; }
+    {   /* as the core's (api.c): the ceiling in force, its own else max_tree_feerate (C463) */
+        uint32_t fa = from->max_channel_feerate ? from->max_channel_feerate : a->max_tree_feerate;
+        uint32_t fb = to->max_channel_feerate ? to->max_channel_feerate : b->max_tree_feerate;
+        if (fa && (!fb || fb > fa)) { names[n] = "max_channel_feerate"; l[n++] = GZ_COND_L_CHANNEL_FEE; }
+    }
     if (a->profiles && (!b->profiles || (b->profiles & (uint8_t)~a->profiles))) { names[n] = "profiles"; l[n++] = GZ_TT_PROFILE; }
     if (b->min_members < a->min_members) { names[n] = "min_members"; l[n++] = GZ_TT_MINIMUM; }
     if (b->min_lifetime < a->min_lifetime || (a->max_lifetime && (!b->max_lifetime || b->max_lifetime > a->max_lifetime))) {
