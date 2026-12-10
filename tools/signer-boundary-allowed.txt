@@ -302,3 +302,11 @@ tests/program/test_wport.c	gzw_bip32_master	2
 # tests/lobby/test_lobby.c secp256k1_schnorrsig_sign32: #95 (K1): the lobby tests sign a binding with a test key. Tests.
 tests/lobby/test_lobby.c	secp256k1_schnorrsig_sign32	1
 # ---- END integration-slice1
+# ---- BEGIN tower (#184, #196): the watchtower holds its own key, never a wallet key, and
+# a member's tower session key and BOLT 8 link key are random and per tower (watchtower.md
+# 3.1, 3.4); none is derived from the seed. Growth needs the label signer-boundary-growth.
+core/tower/engine.c	secp256k1_keypair_create	3
+core/tower/engine.c	secp256k1_schnorrsig_sign32	2
+program/tower/client.c	secp256k1_ec_seckey_verify	1
+program/tower/twstore.c	secp256k1_ec_seckey_verify	1
+# ---- END tower
