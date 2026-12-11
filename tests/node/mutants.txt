@@ -630,14 +630,16 @@ exit-unheld-untried	core/node/exitslot.c	!x->ended && s->hold_tried && !s->held	
 exit-dest-floor-untold	core/node/exitslot.c	        if (c->xs_dest_next && port && port->dest_floor) port->dest_floor(port->ctx, c->xs_dest_next);	        (void)port;
 exit-dest-floor-at-index	core/node/exitslot.c	c->xs_dest_next = s->dest + 1;	c->xs_dest_next = s->dest;
 exit-release-at-reuse	core/node/exitslot.c	    gz_status_t st;\n    xs_release(c, i);\n    xs_clear(c, i);	    gz_status_t st;\n    xs_clear(c, i);
-exit-hold-owner	core/node/signslot.c	            c->owner[k - c->base] = (int8_t)ENG_EXIT;	            (void)0;
+exit-hold-owner	core/node/signslot.c	        /* exit_hold is the exit engine's own save, not the lobby's (handoff.c: owners) */\n        for (size_t k = from; k < out->count; k++) {\n            if (k - c->base >= GZ_NODE_LIST_ACTIONS) return gz_c_bug(c, ENG_EXIT);\n            c->owner[k - c->base] = (int8_t)ENG_EXIT;	        /* exit_hold is the exit engine's own save, not the lobby's (handoff.c: owners) */\n        for (size_t k = from; k < out->count; k++) {\n            if (k - c->base >= GZ_NODE_LIST_ACTIONS) return gz_c_bug(c, ENG_EXIT);\n            (void)0;
+sg-plan-owner-gone	core/node/signslot.c	/* exit_plan is the exit engine's save (handoff.c: owners) */\n            if (k - c->base >= GZ_NODE_LIST_ACTIONS) return gz_c_bug(c, ENG_EXIT);\n            c->owner[k - c->base] = (int8_t)ENG_EXIT;	/* exit_plan is the exit engine's save (handoff.c: owners) */\n            if (k - c->base >= GZ_NODE_LIST_ACTIONS) return gz_c_bug(c, ENG_EXIT);\n            (void)0;
 # the one exit table (C420): the host role beside the member's
 exit-recover-host-only	core/node/exitslot.c	    if (!gz_xs_host_on(c)) return np_command_result(out, cmd, 503, "exit_unavailable");	    if (0) return np_command_result(out, cmd, 503, "exit_unavailable");
 exit-host-records-to-member	core/node/exitslot.c	    if (gz_xs_host_on(c)) return xs_host_load(c, rec, at);	    if (0) return xs_host_load(c, rec, at);
 exit-member-loads-host-records	core/node/exitslot.c	    if (rec->type == GZ_XS_REC_HOLD || rec->type == GZ_XS_REC_DEST || rec->type == GZ_XE_REC_RELEASE)\n        return GZ_ERR_CORRUPT;	    if (0)\n        return GZ_ERR_CORRUPT;
 exit-host-chain-as-member	core/node/exitslot.c	        if (gz_xs_host_on(c)) return xs_host_chain(c, ev, out);	        (void)0;
 exit-host-resume-as-member	core/node/exitslot.c	        if ((st = xs_host_resume(c, out, more)) != GZ_OK || *more) return st;\n        return gz_cl_start(c, out);\n    }	        (void)0;\n    }
-exit-host-views	core/node/exitslot.c	    if (!gz_xs_on(c) || c->cfg.host) return GZ_OK;	    if (!gz_xs_on(c)) return GZ_OK;
+exit-host-views	core/node/exitslot.c	gz_node_exit_engine). */\n    if (!gz_xs_on(c) || c->cfg.host) return GZ_OK;	gz_node_exit_engine). */\n    if (!gz_xs_on(c)) return GZ_OK;
+xs-plan-at-ack-host	core/node/exitslot.c	gz_action_list_t *out)\n{\n    if (!gz_xs_on(c) || c->cfg.host) return GZ_OK;\n    return xs_plan_scope(c, scope, out);	gz_action_list_t *out)\n{\n    if (!gz_xs_on(c)) return GZ_OK;\n    return xs_plan_scope(c, scope, out);
 exit-host-cap-plans	core/node/exitslot.c	        c->xs_cap = c->cfg.exit_slots;	        c->xs_cap = GZ_NODE_EXIT_PLANS;
 exit-host-watch-budget	core/node/watches.c	(gz_xs_host_on(c) ? (size_t)c->n_exit * GZ_NODE_EXIT_HOST_WATCHES : GZ_NODE_EXIT_WATCHES)	(GZ_NODE_EXIT_WATCHES)
 exit-host-resume-late	core/node/composite.c	        if (gz_xs_on(c) && !c->cfg.host && !c->resumed[ENG_EXIT]) {	        if (gz_xs_on(c) && !c->resumed[ENG_EXIT]) {
@@ -803,3 +805,10 @@ chp-open-held-zero	core/node/chanpart.c	    held = chp_owed_saved(k);\n    k->no
 # untested chp-two-rounds-pick: (revgate L-5) needs two held rounds of one scope whose items both hold the channel's leaf transaction; no node test builds a channel inside a held round (the stand-in leaf is in none), and a leaf's bytes name its parent's outpoint, so two such rounds describe one tree and either answers for the same factory. Revisit with the first channel over a real leaf (SL2-B9)
 # untested chp-open-held-zero: (revgate L-5) the open's ask with nothing held turns a GATE_FAILED into a REFUSED; both leave gate_passed 0, so no credit differs. The two differ only in CN-18's response to GATE_FAILED, which is not wired while no member balance can exist (D-200-8); its test comes with that wiring
 # revgate's x-zb-host-allowed is zb-host above (the !c->cfg.host check dropped): killed by node_lobby (a host's ask derives no profile)
+# --- rev207b M-1: the member's exit plan made at its ack, in the ack's batch (signslot.c)
+sg-plan-at-ack-gone	core/node/signslot.c	if ((st = gz_xs_plan_at_ack(c, o->scope, out)) != GZ_OK) return st;	gz_xs_want_plan(c, o->scope);
+sg-join-saves-gone	core/node/signslot.c	sg_join_saves(c, out, from);	if (0) sg_join_saves(c, out, from);
+# untested sg-plan-at-ack-gone: the node's unit tests run rounds through the signing stand-in, which never reaches the real engine's member outcome; program_signing kills it (each member's exit_plan not in its ack's batch with round_completed and the lobby's Funding; hand run, rev207b)
+# untested sg-join-saves-gone: as above; program_signing kills it (the exit_plan in the batch after the ack's; hand run, rev207b)
+# untested sg-plan-owner-gone: signslot.c gives the member's exit_plan save to ENG_EXIT, as exit-hold-owner does for exit_hold; the lobby's after-steps drop only timers of an ended slot (handoff.c), so the owner is not observable today, and the node's unit tests never reach the real engine's member outcome (see sg-plan-at-ack-gone)
+# equivalent xs-plan-at-ack-host: a second guard; the only caller (signslot.c, the member Funding outcome) already runs only when !c->cfg.host, so a host never reaches the check; kept so the function stays member-only if another caller is added

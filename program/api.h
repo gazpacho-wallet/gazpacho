@@ -50,6 +50,7 @@ typedef struct gzp_api {
     int lw_runs;                      /* the locked watcher runs (lwatch.h, SL2-D1) */
     const char *lw_reason;            /* its watching.reason (local-api.md 4.7), or NULL */
     int lw_watching;                  /* it watches at least one channel */
+    int lw_take_out;                  /* its bundle does not run as written: something to take out (rev207b M-4) */
     uint64_t views_received[8];       /* view NOTIFYs by kind (kinds 0-6, 7 = any other), said at close in the test build */
     int setup_done;                   /* finish-setup in this run, or a wallet that existed at start */
     const char *network;              /* "signet" or "testnet4" */

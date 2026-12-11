@@ -14,10 +14,12 @@
 #include <unistd.h>
 
 #include "gz_storage_crypto.h"
+#include "gz_storage_files.h"
 
 #define HDR_LEN 57u
 #define MARK_LEN (GZ_SC_FRAME_OVERHEAD + 8u)
-#define REC_PAYLOAD 24u
+#define REC_PAYLOAD_V1 24u   /* penalty_file_id, penalty_count */
+#define REC_PAYLOAD 32u      /* and bundle_counter_seen (8.7.4 rule 7; rev207b M-3) */
 
 static const char PF_MAGIC[8] = {'G', 'Z', 'P', 'E', 'N', 'A', 'L', 'T'};
 static const char LOG_MAGIC[8] = {'G', 'Z', 'W', 'A', 'T', 'L', 'O', 'G'};
@@ -199,9 +201,11 @@ static int record_read(gzp_pfile_t *pf)
     b = slurp(p, &len, &err);
     if (err) return -1;
     if (b && record_key(pf, &k) == 0 && gz_sc_frame_open(k, b, len, 0, &f, pl, sizeof pl) == GZ_SC_OK &&
-        f.kind == 2 && f.payload_len == REC_PAYLOAD && f.entry_len == len) {
+        f.kind == 2 && (f.payload_len == REC_PAYLOAD || f.payload_len == REC_PAYLOAD_V1) && f.entry_len == len) {
         memcpy(pf->rec_file_id, pl, 16);
         pf->rec_count = get64(pl + 16);
+        pf->rec_bundle_seen = f.payload_len == REC_PAYLOAD ? get64(pl + 24) : 0;   /* a record before M-3: none seen */
+        pf->rec_ok = 1;
         r = 0;
     }
     gz_sc_framekey_free(k);
@@ -218,11 +222,13 @@ static int record_write(gzp_pfile_t *pf, const uint8_t file_id[16], uint64_t cou
     gz_sc_framekey_t *k = NULL;
     memcpy(pl, file_id, 16);
     put64(pl + 16, count);
+    put64(pl + 24, pf->rec_bundle_seen);
     if (join(p, pf->store_dir, "record") == 0 && record_key(pf, &k) == 0 &&
         gz_sc_frame_seal(k, 0, 2, 0, 1, pl, sizeof pl, out, sizeof out, &n) == GZ_SC_OK &&
         replace_file(p, out, n) == 0) {
         memcpy(pf->rec_file_id, file_id, 16);
         pf->rec_count = count;
+        pf->rec_ok = 1;
         r = 0;
     }
     gz_sc_framekey_free(k);
@@ -236,20 +242,16 @@ static int key_for(const gzp_pfile_t *pf, const char *label, const uint8_t id[16
     return gz_sc_framekey_derive(pf->kb, 32, label, pf->chain, id, k) == GZ_SC_OK ? 0 : -1;
 }
 
-/* A header and its sync mark, for a file of `magic` and `format`. */
+/* A 97-byte header (8.7.6, vector E13p) for a file of `magic` and `format`:
+ * the 57 clear bytes and seal(K, empty, ad = them). */
 static int header(const char magic[8], uint8_t format, const uint8_t chain[32], const uint8_t id[16],
-                  const gz_sc_framekey_t *k, uint8_t out[HDR_LEN + MARK_LEN])
+                  const gz_sc_framekey_t *k, uint8_t out[GZ_SC_WATCH_HDR_LEN])
 {
-    uint8_t pl[8];
-    size_t n;
     memcpy(out, magic, 8);
     out[8] = format;
     memcpy(out + 9, chain, 32);
     memcpy(out + 41, id, 16);
-    put64(pl, HDR_LEN);
-    return gz_sc_frame_seal(k, HDR_LEN, 3, 0, 0, pl, 8, out + HDR_LEN, MARK_LEN, &n) == GZ_SC_OK && n == MARK_LEN
-               ? 0
-               : -1;
+    return gz_sc_watch_header_seal(k, out, out + HDR_LEN) == GZ_SC_OK ? 0 : -1;
 }
 
 /* Walks a framed file: calls fn for each kind-2 entry (sequence 1, 2, ...
@@ -262,11 +264,10 @@ static long long walk(const uint8_t *b, size_t len, const char magic[8], uint8_t
 {
     static uint8_t pl[GZ_CHPF_MAX_ENTRY];
     gz_sc_frame_t f;
-    uint64_t at = HDR_LEN, seq = 0;
-    if (len < HDR_LEN + MARK_LEN || memcmp(b, magic, 8) != 0 || b[8] != format || memcmp(b + 9, chain, 32) != 0)
+    uint64_t at = GZ_SC_WATCH_HDR_LEN, seq = 0;
+    if (len < GZ_SC_WATCH_HDR_LEN || memcmp(b, magic, 8) != 0 || b[8] != format || memcmp(b + 9, chain, 32) != 0)
         return -1;
-    if (gz_sc_frame_open(k, b + at, len - at, at, &f, NULL, 0) != GZ_SC_OK || f.kind != 3) return -1;
-    at += f.entry_len;
+    if (!gz_sc_watch_header_ok(k, b)) return -1;
     *end = at;
     for (;;) {
         uint64_t e_at = at;
@@ -327,10 +328,10 @@ static long long walk_pf(gzp_pfile_t *pf, uint64_t *end)
 
 static int new_file(gzp_pfile_t *pf, const char *path)
 {
-    uint8_t h[HDR_LEN + MARK_LEN];
+    uint8_t h[GZ_SC_WATCH_HDR_LEN];
     gz_sc_framekey_free(pf->kwp);
     pf->kwp = NULL;
-    if (gz_sc_random(pf->file_id, 16) != GZ_SC_OK || key_for(pf, "gazpacho penalty file", pf->file_id, &pf->kwp) != 0 ||
+    if (gz_sc_random(pf->file_id, 16) != GZ_SC_OK || key_for(pf, "watch penalties", pf->file_id, &pf->kwp) != 0 ||
         header(PF_MAGIC, 2, pf->chain, pf->file_id, pf->kwp, h) != 0 || replace_file(path, h, sizeof h) != 0)
         return -1;
     pf->count = 0;
@@ -346,7 +347,9 @@ int gzp_pfile_open(gzp_pfile_t *pf, const char *data_dir, const char *store_dir,
     long long n;
     memset(pf, 0, sizeof *pf);
     memcpy(pf->chain, chain, 32);
-    if (join(pf->path, data_dir, "watch.gzp") != 0 || join(pf->log_path, data_dir, "watch.gzl") != 0) return -1;
+    if (join(pf->path, data_dir, "watch.gzp") != 0 || join(pf->log_path, data_dir, "watch.gzl") != 0 ||
+        join(pf->bundle_path, data_dir, "watch.gzw") != 0)
+        return -1;
     if (!store_dir || !store_dir[0]) {
         pf->state = GZP_PF_OFF;
         return 0;
@@ -364,7 +367,7 @@ int gzp_pfile_open(gzp_pfile_t *pf, const char *data_dir, const char *store_dir,
     pf->state = GZP_PF_SHORT;
     if (b && len >= HDR_LEN) {
         memcpy(pf->file_id, b + 41, 16);
-        if (key_for(pf, "gazpacho penalty file", pf->file_id, &pf->kwp) != 0) {
+        if (key_for(pf, "watch penalties", pf->file_id, &pf->kwp) != 0) {
             free(b);
             return -1;
         }
@@ -530,7 +533,7 @@ static int log_open(gzp_pfile_t *pf, int create)
     if (err) return -1;
     if (b && len >= HDR_LEN) {
         memcpy(pf->log_id, b + 41, 16);
-        if (key_for(pf, "gazpacho watcher log", pf->log_id, &pf->kwl) == 0) {
+        if (key_for(pf, "watch log", pf->log_id, &pf->kwl) == 0) {
             n = walk(b, len, LOG_MAGIC, 1, pf->chain, pf->kwl, &pf->log_end, NULL, NULL);
             if (n >= 0) {
                 pf->log_count = (uint64_t)n;
@@ -549,10 +552,10 @@ static int log_open(gzp_pfile_t *pf, int create)
 /* A new, empty log (a new log_id), replacing any. */
 static int log_new(gzp_pfile_t *pf)
 {
-    uint8_t h[HDR_LEN + MARK_LEN];
+    uint8_t h[GZ_SC_WATCH_HDR_LEN];
     gz_sc_framekey_free(pf->kwl);
     pf->kwl = NULL;
-    if (gz_sc_random(pf->log_id, 16) != GZ_SC_OK || key_for(pf, "gazpacho watcher log", pf->log_id, &pf->kwl) != 0 ||
+    if (gz_sc_random(pf->log_id, 16) != GZ_SC_OK || key_for(pf, "watch log", pf->log_id, &pf->kwl) != 0 ||
         header(LOG_MAGIC, 1, pf->chain, pf->log_id, pf->kwl, h) != 0 || replace_file(pf->log_path, h, sizeof h) != 0)
         return -1;
     pf->log_count = 0;
@@ -613,4 +616,103 @@ int gzp_pfile_log_reset(gzp_pfile_t *pf)
 {
     if (!pf->kb) return -1;
     return log_new(pf);
+}
+
+/* ---- the bundle ------------------------------------------------------------ */
+
+/* 8.7.4 rule 7: bundle_counter_seen raised to ctr (never lowered), in a
+ * store record that exists (the penalty fields kept). 0, or -1. */
+static int bundle_seen_raise(gzp_pfile_t *pf, uint64_t ctr)
+{
+    uint64_t was = pf->rec_bundle_seen;
+    if (!pf->rec_ok || ctr <= was) return 0;
+    pf->rec_bundle_seen = ctr;
+    if (record_write(pf, pf->rec_file_id, pf->rec_count) == 0) return 0;
+    pf->rec_bundle_seen = was;
+    return -1;
+}
+
+/* L-3 of rev207b: a bundle that does not open, or is refused, is kept aside
+ * as watch.gzw.bad before a new one replaces it (an existing copy is never
+ * replaced: the first is the evidence). */
+static void bundle_set_aside(gzp_pfile_t *pf)
+{
+    char bad[4200];
+    struct stat st;
+    if (snprintf(bad, sizeof bad, "%s.bad", pf->bundle_path) >= (int)sizeof bad) return;
+    if (stat(pf->bundle_path, &st) != 0 || stat(bad, &st) == 0) return;
+    if (rename(pf->bundle_path, bad) == 0) pf->bundle_set_aside = 1;
+}
+
+uint8_t *gzp_bundle_read(gzp_pfile_t *pf, size_t *len, const char **why)
+{
+    uint8_t *b, *c;
+    size_t n, cl = 0;
+    int err;
+    uint64_t ctr = 0;
+    *len = 0;
+    *why = "no_bundle";
+    if (!pf->kb) return NULL;
+    b = slurp(pf->bundle_path, &n, &err);
+    if (!b) {
+        if (err) *why = "bundle_damaged";
+        return NULL;
+    }
+    c = malloc(n + 1);
+    if (!c) abort();
+    if (gz_sc_bundle_open(pf->kb, pf->chain, b, n, pf->bundle_id, &ctr, c, n, &cl) != GZ_SC_OK) {
+        free(b);
+        free(c);
+        *why = "bundle_damaged";
+        return NULL;
+    }
+    free(b);
+    /* rule 7 (rev207b M-3): an older copy than one this wallet has seen is refused, never run */
+    if (ctr < pf->rec_bundle_seen) {
+        free(c);
+        pf->bundle_refused_counter = ctr;
+        *why = "bundle_refused";
+        return NULL;
+    }
+    /* opened: seen from now on. A store write that fails leaves it lower, which costs only the refusal of a
+     * copy between the two; the bundle still runs (a locked watcher that stopped would pay nobody). */
+    if (bundle_seen_raise(pf, ctr) != 0) pf->bundle_seen_failed = 1;
+    pf->bundle_known = 1;
+    pf->bundle_counter = ctr;
+    *len = cl;
+    *why = NULL;
+    return c;
+}
+
+int gzp_bundle_write(gzp_pfile_t *pf, const uint8_t *contents, size_t len)
+{
+    uint8_t *out;
+    size_t n = 0;
+    int r = -1;
+    if (pf->state == GZP_PF_OFF || pf->state == GZP_PF_KEY_UNAVAILABLE || !pf->kb) return -1;
+    if (!pf->bundle_known) {
+        /* the file's own id and counter, when one opens; else a new bundle */
+        const char *why;
+        size_t l;
+        uint8_t *old = gzp_bundle_read(pf, &l, &why);
+        free(old);
+        if (!pf->bundle_known) {
+            /* a new bundle; one that is there and does not open (or is refused) is kept aside (L-3), and the
+             * counter goes on from the highest seen, so no older copy ever reads as newer (rule 7) */
+            bundle_set_aside(pf);
+            if (gz_sc_random(pf->bundle_id, 16) != GZ_SC_OK) return -1;
+            pf->bundle_counter = pf->rec_bundle_seen;
+            pf->bundle_known = 1;
+        }
+    }
+    out = malloc(GZ_SC_BUNDLE_OVERHEAD + len);
+    if (!out) abort();
+    if (gz_sc_bundle_seal(pf->kb, pf->chain, pf->bundle_id, pf->bundle_counter + 1, contents, len, out,
+                          GZ_SC_BUNDLE_OVERHEAD + len, &n) == GZ_SC_OK &&
+        replace_file(pf->bundle_path, out, n) == 0) {
+        pf->bundle_counter++;
+        r = bundle_seen_raise(pf, pf->bundle_counter);   /* written: raised before the batch is confirmed */
+    }
+    free(out);
+    return r;
 }

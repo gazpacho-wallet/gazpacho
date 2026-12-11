@@ -141,9 +141,10 @@ static void locked_watch_begin(const gzp_options_t *o)
         gzp_pfile_close(&pfile);
     }
     (void)gzp_lwatch_start(&lwatch, &pfile, &chain, o->test_commands);
-    api.lw_runs = lwatch.running;
-    api.lw_reason = lwatch.reason;
+    api.lw_runs = lwatch.status_runs;
+    api.lw_reason = lwatch.status_reason;
     api.lw_watching = lwatch.n_ch > 0;
+    api.lw_take_out = lwatch.status_take_out;
 }
 
 static void locked_watch_end(void)
@@ -153,6 +154,7 @@ static void locked_watch_end(void)
     api.lw_runs = 0;
     api.lw_reason = NULL;
     api.lw_watching = 0;
+    api.lw_take_out = 0;
 }
 
 /* Unlocked: the node's penalty file, made when missing (pfile.h). */
