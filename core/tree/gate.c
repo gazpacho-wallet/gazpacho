@@ -169,3 +169,65 @@ gz_zb_t gz_tree_zb_check(const gz_tree_profile_in_t *in, uint64_t owed_held, uin
     if (profile) *profile = p;
     return gz_tree_zb_decide(p, owed_held, owed_new);
 }
+
+/* ---- C4: a design-2 held set, rebuilt and compared (DESIGN-2-BUILD.md 4.1) ---- */
+
+static int held_equal(const gz_tree_held_d2_t *h, size_t i, const uint8_t *tx, size_t len)
+{
+    return i < h->n_held && h->held_tx[i] && h->held_len[i] == len && tr_eq(h->held_tx[i], tx, len);
+}
+
+int gz_tree_held_d2_check(const gz_tree_held_d2_t *h)
+{
+    gz_tx_info_t info;
+    const uint8_t *script;
+    size_t sl, len, i;
+    uint64_t amount;
+    uint8_t txid[32], sighash[32];
+    gz_tree_t *t;
+    gz_payouts_t *ps;
+    if (!h || !h->bi || !h->crypto || !h->own_script || !h->held_tx || !h->held_len || !h->t || !h->ps
+        || !h->scripts || !h->buf || h->cap < GZ_PAYOUT_TX_MAX || h->bi->profile != GZ_TREE_PROFILE_D2)
+        return 0;
+    t = h->t;
+    ps = h->ps;
+    /* the tree, as the rules build it, and as held */
+    if (gz_tree_build(h->bi, h->crypto, t) != GZ_TREE_B_OK) return 0;
+    if (gz_tree_d2_tree_check(t, h->bi, h->crypto, NULL) != GZ_CHK_OK) return 0;
+    if (h->own >= t->n_members) return 0;
+    for (i = 0; i < t->n_nodes; i++)
+        if (!held_equal(h, i, t->node[i].tx, t->node[i].tx_len)) return 0;
+    /* the payouts, as many as held */
+    if (gz_tree_payouts(t, h->end_height, h->bi->tree_feerate, ps) != GZ_PAYOUT_OK) return 0;
+    if (h->n_held != (size_t)t->n_nodes + ps->n || ps->n < 1 || ps->p[0].kind != GZ_PAYOUT_DISTRIBUTION) return 0;
+    /* the payout scripts, from the held distribution's outputs (one per member, the P2A last) */
+    {
+        const uint8_t *d = h->held_tx[t->n_nodes];
+        size_t dl = h->held_len[t->n_nodes];
+        if (!d || !gz_tx_parse(d, dl, &info) || info.n_out != (size_t)t->n_members + 1) return 0;
+        for (i = 0; i < t->n_members; i++) {
+            if (!gz_tx_output(d, dl, &info, i, &amount, &script, &sl) || sl != 34) return 0;
+            memcpy(h->scripts[i], script, 34);
+        }
+    }
+    if (gz_tree_d2_scripts((const uint8_t(*)[34])h->scripts, t->n_members, t->n_members, h->own, h->own_script, NULL)
+        != GZ_CHK_OK)
+        return 0;
+    for (i = 0; i < ps->n; i++) {
+        if (gz_payout_tx(ps, &ps->p[i], (const uint8_t(*)[34])h->scripts, h->buf, h->cap, &len, txid, sighash)
+            != GZ_PAYOUT_OK)
+            return 0;
+        if (!held_equal(h, (size_t)t->n_nodes + i, h->buf, len)) return 0;
+    }
+    return gz_tree_d2_payout_check(t, ps, (const uint8_t(*)[34])h->scripts, h->own, h->buf, h->cap, NULL) == GZ_CHK_OK;
+}
+
+int gz_tree_held_d2_payouts(void *ctx, const gz_tree_t *t)
+{
+    const gz_tree_held_d2_t *h = ctx;
+    size_t i;
+    if (!h || !t || !h->held_tx || !h->held_len || t->n_nodes > h->n_held) return 0;
+    for (i = 0; i < t->n_nodes; i++)
+        if (!held_equal(h, i, t->node[i].tx, t->node[i].tx_len)) return 0;
+    return gz_tree_held_d2_check(h);
+}

@@ -129,6 +129,14 @@ _Static_assert(GZ_FUND_MAX_WATCHES <= GZ_NODE_FUNDING_WATCHES, "the funding engi
 #define GZ_FUND_REC_PLAN    0x00030002u   /* funding_plan, host */
 #define GZ_FUND_REC_SIGNED  0x00030004u   /* funding_signed, host */
 #define GZ_FUND_REC_STATUS  0x00030006u   /* funding_status, both */
+/* tree_profile (journal.md 9; safety-rule.md 12; DESIGN-2-BUILD.md 4.1 piece
+ * C4), member: the profile the zero-balance gate derived from the held set,
+ * saved in the batch that makes the factory live. Fields: 2 scope, 4 the
+ * funding outpoint (36), 6 the profile (u8: 1 INTERIM, 2 design 2), 8 the
+ * builder pin (the import's commit, 20 bytes), 10 the builder's version
+ * (u32), 12 the tip (u32). One per live factory, never replaced. */
+#define GZ_FUND_REC_PROFILE 0x00030008u
+#define GZ_FUND_BUILDER_VERSION 1u         /* Gazpacho's design-2 payout builder (core/tree/payout.c) */
 
 /* funding_status states. */
 #define GZ_FUND_ST_ACKED      1   /* member: acked, waiting for the funding */
@@ -346,6 +354,8 @@ typedef struct {
      * from another ack of the same outpoint (re-review B of #137, round 4, M1) */
     uint8_t tree_digest[32];
     uint8_t has_tree;
+    /* member: the profile derived at the ack (gz_tree_profile_t; 0 none), written as tree_profile at Live */
+    uint8_t profile;
     /* host: the spend-back */
     uint8_t sb[GZ_FUND_MAX_SPEND_BACK];
     size_t sb_len;
@@ -539,6 +549,11 @@ typedef struct {
     uint32_t deadline_blocks;
     uint8_t tree_digest[32];           /* the round's tree digest (C7), saved with the first status */
     int has_tree;
+    /* The zero-balance gate's profile of the held set (gz_tree_profile_t: 1
+     * INTERIM, 2 design 2; 0 neither), derived by the node from the round's
+     * held bytes; saved with the first status, and as tree_profile in the
+     * batch that makes the factory live (C4). */
+    uint8_t profile;
 } gz_fund_acked_in_t;
 gz_status_t gz_fund_member_acked(gz_fund_t *f, const gz_fund_acked_in_t *in, gz_action_list_t *out);
 
