@@ -1,0 +1,9 @@
+gz_sign_sha256_done
+gz_sign_sha256_init
+gz_sign_sha256_write
+secp256k1_ec_pubkey_create
+secp256k1_ec_pubkey_parse
+secp256k1_ec_pubkey_serialize
+secp256k1_ec_pubkey_tweak_mul
+secp256k1_ec_seckey_tweak_mul
+secp256k1_ecdh

@@ -1,0 +1,57 @@
+/* The payment engine's internals, shared by its pieces: pay_engine.c (the
+ * node, the actions, the channel calls), pay_payee.c (SL2-C1), pay_payer.c
+ * (SL2-C2), pay_forward.c (SL2-C3a) and pay_back.c (SL2-C3b). */
+#ifndef GZ_PAY_INTERNAL_H
+#define GZ_PAY_INTERNAL_H
+
+#include "gazpacho/payment.h"
+#include "gazpacho/payment_rules.h"
+
+#include <string.h>
+
+/* ---- pay_engine.c ---- */
+
+void pay_save(gz_pay_t *p, gz_pay_out_t *out, uint32_t ch, uint32_t records);
+/* Append the channel call's actions (p->scratch) to `out`; a SEND of
+ * update_add_htlc gets its onion (pay_attach), one of update_fail_htlc its
+ * failure code `fail_code`. */
+void pay_take(gz_pay_t *p, uint32_t ch, uint16_t fail_code, gz_pay_out_t *out);
+int pay_ct_eq(const uint8_t *a, const uint8_t *b, size_t n);
+gz_pay_in_t *pay_in_find(gz_pay_t *p, uint32_t ch, uint64_t id);
+/* A channel engine that may take an update now */
+int pay_ch_live(const gz_pay_t *p, uint32_t ch);
+/* update_fail_htlc of the other side's payment `id` on `ch` with `code` */
+int pay_fail_back(gz_pay_t *p, uint32_t ch, uint64_t id, uint16_t code, gz_pay_out_t *out);
+
+/* ---- the pieces ---- */
+
+/* SL2-C1, the payee */
+void pay_payee_step(gz_pay_t *p, gz_pay_out_t *out);
+
+/* SL2-C2, the payer */
+void pay_payer_step(gz_pay_t *p, gz_pay_out_t *out);
+void pay_payer_on_fulfill(gz_pay_t *p, uint32_t ch, const gz_pay_wire_t *w);
+void pay_payer_on_fail(gz_pay_t *p, uint32_t ch, const gz_pay_wire_t *w);
+int pay_payer_onion(gz_pay_t *p, uint32_t ch, uint64_t id, uint8_t onion[GZ_PAY_ONION_LEN]);
+
+/* SL2-C3a, the host forwarding out */
+void pay_forward_step(gz_pay_t *p, gz_pay_out_t *out);
+int pay_forward_onion(gz_pay_t *p, uint32_t ch, uint64_t id, uint8_t onion[GZ_PAY_ONION_LEN]);
+gz_pay_fwd_t *pay_fwd_out(gz_pay_t *p, uint32_t ch, uint64_t id);
+
+/* SL2-C3b, the host forwarding back */
+void pay_back_on_fulfill(gz_pay_t *p, uint32_t ch, const gz_pay_wire_t *w, gz_pay_out_t *out);
+void pay_back_on_fail(gz_pay_t *p, uint32_t ch, const gz_pay_wire_t *w);
+void pay_back_on_refused(gz_pay_t *p, uint32_t ch, const gz_pay_wire_t *w);
+void pay_back_late(gz_pay_t *p, gz_pay_out_t *out);
+void pay_back_step(gz_pay_t *p, gz_pay_out_t *out);
+
+/* SL2-C3b fix round (second review of #201) */
+void pay_fwd_lost(gz_pay_fwd_t *f);
+void pay_back_deadlines(gz_pay_t *p, gz_pay_out_t *out);
+/* PM-OP-5: the margin of the host's incoming delta, the larger of M and
+ * M_host until channel.md 7.3 is aligned (fail closed); the payer uses
+ * the same, so that it computes the h_in the host asks for */
+static inline uint32_t pay_m_in(const gz_pay_chan_t *c) { return c->M > c->M_host ? c->M : c->M_host; }
+
+#endif

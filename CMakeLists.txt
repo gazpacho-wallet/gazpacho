@@ -642,6 +642,8 @@ add_subdirectory(core/tree)
 add_subdirectory(core/funding)
 add_subdirectory(core/exit)
 add_subdirectory(core/channel)
+add_subdirectory(core/onion)
+add_subdirectory(core/payment)
 add_subdirectory(core/close)
 
 # --- storage encryption (ports/storage/crypto): libsodium, outside the core ---
