@@ -104,12 +104,12 @@ gz_pay_err_t gz_pay_invoice(gz_pay_t *p, uint32_t ch, uint64_t amount_msat, uint
     inv->cltv_expiry_delta = c->fwd_delta;
     /* P1: the record, anchored, before the invoice is returned. Rule 1 off:
      * returned first */
-    if (GZ_PAY_RULE(GZ_PAY_RULE_P1)) pay_save(out, ch, GZ_PAY_REC_INVOICE);
+    if (GZ_PAY_RULE(GZ_PAY_RULE_P1)) pay_save(p, out, ch, GZ_PAY_REC_INVOICE);
     out->act[out->n].kind = GZ_PAY_ACT_RETURN;
     out->act[out->n].ch = ch;
     out->act[out->n].records = 0;
     out->n++;
-    if (!GZ_PAY_RULE(GZ_PAY_RULE_P1)) pay_save(out, ch, GZ_PAY_REC_INVOICE);
+    if (!GZ_PAY_RULE(GZ_PAY_RULE_P1)) pay_save(p, out, ch, GZ_PAY_REC_INVOICE);
     return GZ_PAY_OK;
 }
 
@@ -186,7 +186,12 @@ void pay_payee_step(gz_pay_t *p, gz_pay_out_t *out)
                 if (r->state == GZ_PAY_IN_RELEASED && !info.present) inv->state = GZ_PAY_INV_PAID;
                 else if (r->state != GZ_PAY_IN_RELEASED) inv->state = GZ_PAY_INV_OPEN;
             }
-            if (r->state == GZ_PAY_IN_RELEASED || r->state == GZ_PAY_IN_FAILING) pay_save(out, r->ch, GZ_PAY_REC_PAYMENT_IN);
+            /* SL2-C5: a payment failed back is on record with its invoice */
+            if (inv && r->state == GZ_PAY_IN_FAILING) {
+                if (inv->fails < 0xffu) inv->fails++;
+                inv->last_fail = r->fail_code;
+            }
+            if (r->state == GZ_PAY_IN_RELEASED || r->state == GZ_PAY_IN_FAILING) pay_save(p, out, r->ch, GZ_PAY_REC_PAYMENT_IN);
             in_free(r);
             continue;
         }

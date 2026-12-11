@@ -168,6 +168,9 @@ typedef struct {                     /* 0x00060002 invoice (P1) */
     uint32_t c;                      /* min_final_cltv_expiry_delta */
     uint64_t expires_at;             /* wall time, s */
     uint64_t held_id;                /* HELD, PAID: the channel payment id that holds it */
+    uint8_t fails;                   /* payments of it failed back or refused, their removal
+                                      * irrevocably committed (SL2-C5: `failed` from the journal) */
+    uint16_t last_fail;              /* the last one's code */
 } gz_pay_inv_t;
 
 enum { GZ_PAY_OUT_PENDING = 1, GZ_PAY_OUT_DONE, GZ_PAY_OUT_FAILED };
@@ -231,7 +234,19 @@ typedef struct {
     gz_pay_outp_t outp[GZ_PAY_MAX_OUTP];
     gz_pay_in_t in[GZ_PAY_MAX_IN];
     gz_pay_fwd_t fwd[GZ_PAY_MAX_FWD];
+    uint64_t seq;                    /* the batches this engine has saved (the host's guard, H22) */
+    uint8_t h22_stale;               /* the host restored with records its guard does not prove current
+                                      * (SL2-C3c): bit k channel k's commitments, GZ_PAY_H22_RECORDS the
+                                      * payment records. Every gz_pay_restore of a host sets every bit;
+                                      * only gz_pay_restored with this host's guard clears them */
+    uint8_t h22_behind;              /* the bits a guard of this host proved behind: they stay set,
+                                      * whatever guard is shown later */
+    uint8_t instance[32];            /* the host's: drawn at gz_pay_init, names its records in its guard */
 } gz_pay_persist_t;
+
+#define GZ_PAY_H22_RECORDS 0x80u
+/* one bit per channel below GZ_PAY_H22_RECORDS (rev2nd202 N-4) */
+_Static_assert(GZ_PAY_MAX_CH <= 7u, "h22_stale has 7 channel bits");
 
 /* ---- what to do, in order ---- */
 
@@ -292,8 +307,112 @@ gz_pay_err_t gz_pay_init(gz_pay_t *p, const gz_pay_config_t *cfg);
 /* After a restart: the records of the last batch saved; the channel engines
  * restored by the caller from the same batch. */
 gz_pay_err_t gz_pay_restore(gz_pay_t *p, const gz_pay_config_t *cfg, const gz_pay_persist_t *saved);
+/* The same node's own records again, H22 untouched: a start from its own
+ * journal that is not a restore (journal.md 8.3's mark and guard files
+ * proved it neither cut back nor rolled back), or a new channel set on a
+ * live engine (a channel opened: `saved` is a copy of its own state, not
+ * p->p). The H22 status is the saved one: a block, and what a guard proved
+ * behind, stay; nothing is re-armed. `saved` NULL: none was ever saved, so
+ * no record can be behind, and a host over channels that already hold a
+ * commitment is not blocked (R2-2 is a restore's case). A restore uses
+ * gz_pay_restore (or gz_pay_init with no records) and gz_pay_restored. */
+gz_pay_err_t gz_pay_reload(gz_pay_t *p, const gz_pay_config_t *cfg, const gz_pay_persist_t *saved);
 /* The wallet's tip and clock; kept until the next call. */
 void gz_pay_set_env(gz_pay_t *p, uint32_t tip, uint64_t now);
+
+/* ---- the host's restore guard (safety-rule.md H22; payment.md 9, 11; SL2-C3c) ----
+ *
+ * A host restored from a backup, or one that lost its journal, publishes
+ * no commitment of its own and forces no member out unless it can show
+ * that commitment to be its latest co-signed one, and forwards and fulfils
+ * nothing until its records are shown current: a forward or a
+ * forward_preimage newer than the backup may be missing. The proof is the
+ * guard: what the host's last batch held, written with every batch to a
+ * copy outside the journal (its own tower, watchtower.md 7.3). Members
+ * never rely on it.
+ *
+ * Fail closed (rev2nd202 M-2): every gz_pay_restore of a host, whatever it
+ * was restored from, starts blocked, and only gz_pay_restored with a guard
+ * of this same host clears the block. A normal restart from the host's
+ * own journal shows its guard the same way, or, where the guard copy is
+ * not kept yet, takes its records with gz_pay_reload: a start that is not a
+ * restore has its journal proved current by journal.md 8.3's mark and guard
+ * files (rev206b M-1), and keeps the saved block. gz_pay_init of a host over
+ * channel engines that already hold a commitment of its own starts
+ * blocked too, for good: its new instance matches no guard (R2-2).
+ *
+ * While blocked the host signs and revokes nothing (R2-1): gz_pay_recv
+ * and gz_pay_commit return GZ_PAY_E_STATE and touch no channel (the
+ * message is dropped), so the frozen guard copy is never below a
+ * commitment the host revoked. gz_pay_reconnect still works: it only sends
+ * channel_reestablish, which shows the member where the host stands. Once
+ * gz_pay_restored lifts the block, the caller reconnects every channel. */
+typedef struct {
+    uint8_t instance[32];            /* the host's records (gz_pay_persist_t.instance) */
+    uint8_t host_id[33];             /* the host's long-term key */
+    uint32_t n_ch;
+    uint64_t seq;                    /* the engine's batches saved */
+    uint64_t own_n[GZ_PAY_MAX_CH];   /* each channel's latest own commitment co-signed; GZ_CHE_NONE none */
+    uint8_t funding_txid[GZ_PAY_MAX_CH][32];   /* each channel's funding outpoint */
+    uint32_t funding_vout[GZ_PAY_MAX_CH];
+} gz_pay_guard_t;
+
+/* What the guard copy must hold after the batch being written. Returns 1:
+ * write it; 0: write nothing (a member, or a host not proved current: it
+ * must never vouch for its own unproven records). The copy belongs to one
+ * host: it keeps, number by number, the larger of what it holds and this
+ * only for the same instance, host_id and channels, and never replaces a
+ * copy of another identity. Write order (rev2nd202 L-2): the copy MUST be
+ * durable before anything after the batch is sent, above all before a
+ * revoke_and_ack; a failed write stops the host. */
+int gz_pay_guard(const gz_pay_t *p, gz_pay_guard_t *g);
+/* The host, after gz_pay_restore: compare with the guard (NULL: none was
+ * found). The guard must name this host's instance, host_id, channel count
+ * and funding outpoints; otherwise nothing is proved and everything stays
+ * blocked. A guard of this host recomputes the block: whatever it shows
+ * behind (a higher seq, or a channel's later commitment) is blocked for
+ * good and saved (one SAVE); everything else is lifted. A guard older than
+ * the records proves them current (its later writes were lost before
+ * anything was sent). A member: GZ_PAY_E_ARG. */
+gz_pay_err_t gz_pay_restored(gz_pay_t *p, const gz_pay_guard_t *g, gz_pay_out_t *out);
+/* Whether this node may publish its own latest commitment of channel `ch`
+ * (also the channel engine's gz_che_may_close), or force that member out
+ * with it (H6). */
+int gz_pay_may_publish(const gz_pay_t *p, uint32_t ch);
+int gz_pay_may_force(const gz_pay_t *p, uint32_t ch);
+
+/* ---- payment states (local-api.md 17; payment.md 10; SL2-C5) ----
+ *
+ * What the person sees of a payment, derived from the records the journal
+ * holds and the tip alone: an engine restored from its last batch shows
+ * the same. */
+enum { GZ_PAY_ST_PENDING = 1, GZ_PAY_ST_DONE, GZ_PAY_ST_FAILED, GZ_PAY_ST_STUCK };
+
+typedef struct {
+    uint8_t state;
+    uint8_t may_need_chain;          /* stuck: held past its expected time; the chain may be needed */
+    uint32_t back_by;                /* the block by which it is back, or claimed; 0 none shown */
+    uint8_t why;                     /* the payer's failed: local-api.md 17's reason */
+    uint16_t fail_code;              /* failed: the BOLT 4 code, 0 none */
+    uint64_t amount_msat;
+} gz_pay_view_t;
+
+/* The payer's payment of `request_id`: pending (back_by h_in) until its
+ * removal is irrevocably committed, then done (P6, the preimage on record)
+ * or failed; stuck from h_in − A. GZ_PAY_E_STATE: no such request. */
+gz_pay_err_t gz_pay_view_sent(const gz_pay_t *p, const uint8_t request_id[GZ_PAY_REQ_LEN], gz_pay_view_t *v);
+/* The payee's payment of the invoice with `hash`: pending once an incoming
+ * payment is in the log (back_by go_on_chain_by(h) once released), done
+ * once the fulfil's removal is irrevocably committed (PM-17), failed when
+ * the last one on record was failed back (a refused add leaves no record);
+ * stuck from go_on_chain_by(h) − A, or at once when that is 0. GZ_PAY_E_STATE: no payment of it yet. */
+gz_pay_err_t gz_pay_view_received(const gz_pay_t *p, const uint8_t hash[32], gz_pay_view_t *v);
+/* exit.md 4.4: go_on_chain_by(h) = h − (B − 1) − (n + 1)·A − M (0 if negative) */
+uint32_t gz_pay_go_on_chain_by(uint32_t h, uint32_t n, uint32_t A, uint32_t B, uint32_t M);
+
+/* attention (local-api.md 11.4) */
+#define GZ_PAY_ATT_HOST_RESTORE_UNPROVEN 0x01u   /* the host's records are not proved current (H22) */
+uint32_t gz_pay_attention(const gz_pay_t *p);
 
 /* ---- formulas (exit.md 4.4; payment.md 2, 3, 5) ---- */
 

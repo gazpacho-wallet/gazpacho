@@ -11,7 +11,7 @@
 
 /* ---- pay_engine.c ---- */
 
-void pay_save(gz_pay_out_t *out, uint32_t ch, uint32_t records);
+void pay_save(gz_pay_t *p, gz_pay_out_t *out, uint32_t ch, uint32_t records);
 /* Append the channel call's actions (p->scratch) to `out`; a SEND of
  * update_add_htlc gets its onion (pay_attach), one of update_fail_htlc its
  * failure code `fail_code`. */

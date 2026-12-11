@@ -46,7 +46,7 @@ void pay_back_on_fulfill(gz_pay_t *p, uint32_t ch, const gz_pay_wire_t *w, gz_pa
         /* P4: on receipt, anchored, before anything else on either channel */
         memcpy(f->preimage, w->m.preimage, 32);
         f->has_preimage = 1;
-        pay_save(out, ch, GZ_PAY_REC_PREIMAGE);
+        pay_save(p, out, ch, GZ_PAY_REC_PREIMAGE);
         return;
     }
     /* rule 8 off: held in memory, on record only after ch_out's next S2 */
@@ -66,7 +66,7 @@ void pay_back_late(gz_pay_t *p, gz_pay_out_t *out)
         if (!f->used || f->has_preimage) continue;
         memcpy(f->preimage, p->late_val[i], 32);
         f->has_preimage = 1;
-        pay_save(out, f->ch_out, GZ_PAY_REC_PREIMAGE);
+        pay_save(p, out, f->ch_out, GZ_PAY_REC_PREIMAGE);
     }
 }
 
@@ -129,7 +129,7 @@ void pay_back_step(gz_pay_t *p, gz_pay_out_t *out)
             f->state = GZ_PAY_FWD_DONE;   /* P7: forward_resolved */
             f->fulfilled_up = f->has_preimage;
             if (r) memset(r, 0, sizeof *r);
-            pay_save(out, f->ch_in, GZ_PAY_REC_RESOLVED);
+            pay_save(p, out, f->ch_in, GZ_PAY_REC_RESOLVED);
             continue;
         }
         if (!pay_ch_live(p, f->ch_in) || ii.removal) continue;
