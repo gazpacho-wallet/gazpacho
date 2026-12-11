@@ -16,6 +16,26 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* the stack probe's deliberate reads (probe_defined) */
+#if defined(__has_include)
+#if __has_include(<valgrind/memcheck.h>)
+#include <valgrind/memcheck.h>
+#define ONION_TEST_MEMCHECK 1
+#endif
+#endif
+#ifndef ONION_TEST_MEMCHECK
+#define ONION_TEST_MEMCHECK 0
+#endif
+#if defined(__has_feature)
+#if __has_feature(memory_sanitizer)
+#include <sanitizer/msan_interface.h>
+#define ONION_TEST_MSAN 1
+#endif
+#endif
+#ifndef ONION_TEST_MSAN
+#define ONION_TEST_MSAN 0
+#endif
+
 static secp256k1_context *ctx;
 
 static size_t unhex(const char *h, uint8_t *out, size_t cap)
@@ -394,6 +414,22 @@ __attribute__((noinline, unused)) static gz_onion_err_t build_once(uint8_t *out)
     return gz_onion_build(ctx, V.sk, V.hop, V_HOPS, V.ad, 32, out);
 }
 
+/* The probe reads stack bytes nothing here wrote: that is the point (what
+ * the build left behind). Memcheck and MemorySanitizer are told so, as the
+ * constant-time tests declassify their reads; the bytes are unchanged, so
+ * the check is the same under them (merge group of #202: both flagged it). */
+static void probe_defined(volatile void *p, size_t n)
+{
+    (void)p;
+    (void)n;
+#if ONION_TEST_MEMCHECK
+    VALGRIND_MAKE_MEM_DEFINED((void *)p, n);
+#endif
+#if ONION_TEST_MSAN
+    __msan_unpoison((void *)p, n);
+#endif
+}
+
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wuninitialized"
 #if defined(__GNUC__) && !defined(__clang__) /* gcc's own warning; clang has no such group */
@@ -403,6 +439,7 @@ __attribute__((noinline, unused)) static int stack_has(const uint8_t *needle, si
 {
     volatile uint8_t probe[12000];
     size_t i, j;
+    probe_defined(probe, sizeof probe);
     for (i = 0; i + n <= sizeof probe; i++) {
         for (j = 0; j < n && probe[i + j] == needle[j]; j++) {
         }
