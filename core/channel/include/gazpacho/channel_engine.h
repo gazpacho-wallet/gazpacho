@@ -401,6 +401,26 @@ int gz_che_released(const gz_che_t *e, uint64_t id);
 
 /* Whether payment `id` offered by `from` is irrevocably committed (9.1). */
 int gz_che_irrevocable(const gz_che_t *e, gz_ch_side_t from, uint64_t id);
+
+/* What the log says of payment `id` offered by `from` (read only; for the
+ * payment engine, SL2-C1 to SL2-C3b). `present` 0: not in the log, either
+ * never added, forgotten at a reconnection, or removed and pruned once its
+ * removal was irrevocably committed. */
+typedef struct {
+    uint8_t present;
+    uint8_t other_signed;            /* in a commitment of the other side this side signed (o_sig) */
+    uint8_t own_signed;              /* in this side's latest complete commitment (m_sig) */
+    uint8_t irrevocable;             /* 9.1 */
+    uint8_t removal;                 /* 0, GZ_CHE_FULFILL or GZ_CHE_FAIL: a removal in the log */
+    uint8_t refused;                 /* the member refused it (7.4) */
+    uint8_t held;                    /* the host's: refused, held in a commitment still valid (7.4) */
+    uint8_t fail_back;               /* the member must fail it back (7.4) */
+    uint64_t amount;
+    uint32_t cltv;
+    uint8_t hash[32];
+} gz_che_htlc_t;
+
+int gz_che_htlc(const gz_che_t *e, gz_ch_side_t from, uint64_t id, gz_che_htlc_t *info);
 /* Whether there are updates the other side's commitment lacks. */
 int gz_che_pending(const gz_che_t *e);
 /* The member's balance on its latest complete commitment (B_m, 4.5). */
