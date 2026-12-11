@@ -4833,6 +4833,7 @@ static void test_w3_refusals(void)
     size_t n, at;
     int kp, kh;
     static const gz_xe_port_t locked = { NULL, NULL, NULL, NULL };
+    static const uint8_t FMT[1] = { GZ_XB_FORMAT };   /* the current format: a gap or unknown field alone refuses */
     w3_bundle(1);
     c.data = W3C; c.len = W3CL;
     /* the contents */
@@ -4844,12 +4845,12 @@ static void test_w3_refusals(void)
     W3C[2] = 2;
     CHECK(gz_xb_contents_get(c, 0, &e) == 1 && gz_xb_contents_get(c, 1, &e) == 0);
     at = 0;
-    CHECK(gz_rec_put(bad, sizeof bad, &at, 0, (const uint8_t *)"\x01", 1) == GZ_OK);
+    CHECK(gz_rec_put(bad, sizeof bad, &at, 0, FMT, 1) == GZ_OK);
     CHECK(gz_rec_put(bad, sizeof bad, &at, 12, (const uint8_t *)"x", 1) == GZ_OK);   /* entry 1 with no entry 0 */
     e.data = bad; e.len = at;
     CHECK(gz_xb_contents_get(e, 0, &pr) == -1);
     at = 0;
-    CHECK(gz_rec_put(bad, sizeof bad, &at, 0, (const uint8_t *)"\x01", 1) == GZ_OK);
+    CHECK(gz_rec_put(bad, sizeof bad, &at, 0, FMT, 1) == GZ_OK);
     CHECK(gz_rec_put(bad, sizeof bad, &at, 11, (const uint8_t *)"x", 1) == GZ_OK);   /* an unknown field */
     e.data = bad; e.len = at;
     CHECK(gz_xb_contents_get(e, 0, &pr) == -1);

@@ -207,9 +207,13 @@ w1-path-done-held ## exit_engine.c ## if (x->st[i - 1].state == GZ_XE_ST_BURIED 
 # W3 (the locked watcher runs W1 from the bundle): each killed by test_w3_locked or test_w3_refusals.
 xb-payouts-not-loaded ## exit_bundle.c ## if (GZ_XB_RULE(GZ_XB_RULE_PAYOUTS)) { ## if (0) {
 xb-host-plan-runs ## exit_bundle.c ## if (x->plan.host) return GZ_XB_NOT_PAYOUT; ## (void)0;
-xb-entry-any-field ## exit_bundle.c ## static int entry_type(uint64_t t) { return t == E_SCOPE || t == E_PLAN || t == E_HELD; } ## static int entry_type(uint64_t t) { (void)t; return 1; }
+xb-entry-any-field ## exit_bundle.c ## static int entry_type(uint64_t t) { return t == E_PLAN || t == E_HELD; } ## static int entry_type(uint64_t t) { (void)t; return 1; }
 xb-contents-gap ## exit_bundle.c ## if (gz_rec_find(contents, C_FIRST + 2u * m, &v) != 0) return -1; ## (void)m;
 xb-contents-format ## exit_bundle.c ## v.data[0] != GZ_XB_FORMAT ## 0
 xb-contents-any-field ## exit_bundle.c ## if (!entry || !contents.data || !types_ok(contents, contents_type)) return -1; ## if (!entry || !contents.data) return -1;
+xb-entry-scope-kept ## exit_bundle.c ## memcpy(out + *at - rec.len + off, to, 32); ## (void)off; (void)to;
+xb-local-no-xor ## exit_bundle.c ## for (size_t k = 0; k < 4; k++) local[k] ^= v.data[32 + k]; ## ;
+xb-load-scope-unchecked ## exit_bundle.c ##         memcmp(sc.data, local, 32) != 0)\n        return GZ_XB_CORRUPT; ##         0)\n        return GZ_XB_CORRUPT;
+# survivor: xb-load-scope-unchecked equivalent: without the loader's own check the engine is initialised with the local number and ignores a plan whose scope field holds anything else (another factory's), so the entry is still refused GZ_XB_CORRUPT (test_w3_refusals: the lobby id carried); kept as defence in depth (rev207b M-2)
 xb-held-missing ## exit_bundle.c ## gz_rec_find(entry, E_HELD, &held) != 1) ## gz_rec_find(entry, E_HELD, &held) < 0)
 # survivor: xb-held-missing equivalent: gz_xb_load's record views start empty, so an entry without its payouts_held field hands the engine an empty record, which gz_xe_load refuses (no held payouts: GZ_XB_CORRUPT); test_exit_engine's W3 case "a field missing" shows the entry refused either way. Before the views were initialised the mutant read stack bytes there.
