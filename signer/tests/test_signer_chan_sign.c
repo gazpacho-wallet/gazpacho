@@ -251,6 +251,91 @@ static void held_tree_bind(void)
     memset(&W.host.sg->held[0], 0, sizeof W.host.sg->held[0]);
 }
 
+/* ---- the bind's other refusals, each with its own answer, nothing bound
+ * (the signer's mutation run: the bind-* entries of signer/tests/mutants.txt) ---- */
+
+/* The world's leaf rebuilt: `n_in` inputs (the first the kickoff's key
+ * output) and output 0 worth `value`. */
+static int leaf_with(uint8_t *out, size_t cap, size_t *len, int n_in, uint64_t value)
+{
+    gz_ch_tx_t l;
+    memset(&l, 0, sizeof l);
+    l.version = 3;
+    l.n_in = (uint32_t)n_in;
+    memcpy(l.in[0].txid, W.kick_txid, 32);
+    l.in[0].sequence = 0xFFFFFFFFu;
+    if (n_in > 1) {
+        chw_label("another-input", l.in[1].txid);
+        l.in[1].sequence = 0xFFFFFFFFu;
+    }
+    l.n_out = 2;
+    chw_out(&l.out[0], value, W.spk, 34);
+    chw_out(&l.out[1], 240, gz_ch_p2a(), GZ_CH_P2A_LEN);
+    return gz_ch_tx_serialize(&l, 0, out, cap, len) == GZ_CH_OK;
+}
+
+static void bind_refusals_each(void)
+{
+    gz_sg_ch_bind_t b;
+    gz_sg_slot_t s;
+    gz_sg_ch_t h;
+    uint8_t leaf2[1024], payout[3] = {0x51, 0x01, 0x01};
+    size_t len2 = 0;
+    int before;
+    fresh_world();
+    gz_sg_ch_unbind(W.member.sg, W.member.h);
+    W.member.h = 0;
+    before = bound_channels(W.member.sg);
+    memset(&b, 0, sizeof b);
+    b.c = CHW_C;
+    memcpy(b.other_factory, W.host.factory, 33);
+    b.kickoff = W.kickoff;
+    b.kickoff_len = W.klen;
+    b.leaf = W.leaf;
+    b.leaf_len = W.llen;
+    b.own_completed = b.other_signed = GZ_SG_CH_NONE;
+    /* the channel index must be hardened-capable: 2^31 refused */
+    b.c = 0x80000000u;
+    CHECK(gz_sg_ch_bind(W.member.sg, &W.member.slot, &b, &h, NULL, NULL) == GZ_SG_E_ARG && h == 0);
+    b.c = CHW_C;
+    /* a frozen signer binds nothing (restore freeze) */
+    W.member.sg->cfg.frozen = 1;
+    CHECK(gz_sg_ch_bind(W.member.sg, &W.member.slot, &b, &h, NULL, NULL) == GZ_SG_E_EPOCH && h == 0);
+    W.member.sg->cfg.frozen = 0;
+    /* a slot of another epoch: the epoch answer, before the slot is looked up */
+    s = W.member.slot;
+    s.epoch++;
+    CHECK(gz_sg_ch_bind(W.member.sg, &s, &b, &h, NULL, NULL) == GZ_SG_E_EPOCH && h == 0);
+    /* the held scope with another key index: not the held slot */
+    s = W.member.slot;
+    s.key_index++;
+    CHECK(gz_sg_ch_bind(W.member.sg, &s, &b, &h, NULL, NULL) == GZ_SG_E_SLOT && h == 0);
+    /* the other side's factory key equal to its own: refused as an argument */
+    memcpy(b.other_factory, W.member.factory, 33);
+    CHECK(gz_sg_ch_bind(W.member.sg, &W.member.slot, &b, &h, NULL, NULL) == GZ_SG_E_ARG && h == 0);
+    memcpy(b.other_factory, W.host.factory, 33);
+    /* a payout script under 4 bytes */
+    b.payout_script = payout;
+    b.payout_len = sizeof payout;
+    CHECK(gz_sg_ch_bind(W.member.sg, &W.member.slot, &b, &h, NULL, NULL) == GZ_SG_E_ARG && h == 0);
+    b.payout_script = NULL;
+    b.payout_len = 0;
+    /* a leaf with a second input: not the factory's leaf */
+    CHECK(leaf_with(leaf2, sizeof leaf2, &len2, 2, CHW_FUNDING));
+    b.leaf = leaf2;
+    b.leaf_len = len2;
+    CHECK(gz_sg_ch_bind(W.member.sg, &W.member.slot, &b, &h, NULL, NULL) == GZ_SG_E_OUTPOINT && h == 0);
+    /* a leaf whose channel output is worth nothing */
+    CHECK(leaf_with(leaf2, sizeof leaf2, &len2, 1, 0));
+    b.leaf_len = len2;
+    CHECK(gz_sg_ch_bind(W.member.sg, &W.member.slot, &b, &h, NULL, NULL) == GZ_SG_E_OUTPOINT && h == 0);
+    CHECK(bound_channels(W.member.sg) == before);
+    /* the same call with the world's own leaf binds: each refusal was its check's */
+    CHECK(leaf_with(leaf2, sizeof leaf2, &len2, 1, CHW_FUNDING) && len2 == W.llen && memcmp(leaf2, W.leaf, len2) == 0);
+    CHECK(chw_bind(&W, &W.member, GZ_SG_CH_NONE, GZ_SG_CH_NONE, NULL) == GZ_SG_OK && W.member.h != 0);
+    CHECK(bound_channels(W.member.sg) == before + 1);
+}
+
 /* ---- V-CH-10: no member nonce twice, over many states ---- */
 static uint8_t seen[256][66];
 static int n_seen;
@@ -592,6 +677,7 @@ int main(void)
     one_per_number();
     bind_refusals();
     held_tree_bind();
+    bind_refusals_each();
     v_ch_10();
     sim_ch_7();
     htlc_sigs();
