@@ -27,8 +27,9 @@ Endpoints: /blocks/tip/height, /block-height/N, /block/H/header, /block/H,
 byte order), /fee-estimates, /v1/fees/recommended (mempool.space's form; its
 minimumFee is the node's mempool minimum in sat/vB), POST /tx, and POST
 /txs/package and /v1/txs/package (a JSON array of transactions in hex,
-passed to Core's submitpackage; its answer is returned as Core wrote it, and
-an RPC error is answered 400 with Core's words).
+passed to Core's submitpackage; its answer is written as the real servers'
+electrs writes it, every absent field null, and an RPC error is answered 400
+with Core's words).
 
 Options (docs/SLICE-1.5-PLAN.md, P7):
   --name NAME     the operator this server stands for: sent as the
@@ -322,8 +323,48 @@ def spends():
     return moutputs, chain, mem
 
 
+def serde_f64(x):
+    """A float as Rust's serde_json writes an f64 (shortest form, ryu): 0.0,
+    0.0001, 2.4e-6, 1e16. Python's repr differs only in the exponent's sign
+    and zeros (2.4e-06, 1e+16)."""
+    t = repr(float(x))
+    if "e" in t:
+        mant, exp = t.split("e")
+        t = "%se%d" % (mant, int(exp))
+    return t
+
+
+def electrs_package_answer(result):
+    """Core's submitpackage result as the real servers send it on (D-signetrun-14,
+    D-pkgfix-1): Esplora's electrs, Blockstream's and
+    mempool.space's forks alike, reads it into its own record
+    (SubmitPackageResult / TxResult / MempoolFeesSubmitPackage in src/daemon.rs)
+    and writes that out with serde_json: exactly these keys, in this order,
+    every absent optional field null, amounts as floats in shortest form. Core's
+    own text (fields left out, 0.00000240) is never what a client sees."""
+    def fees(f):
+        if f is None:
+            return "null"
+        inc = f.get("effective-includes")
+        return '{"base":%s,"effective-feerate":%s,"effective-includes":%s}' % (
+            serde_f64(f["base"]),
+            "null" if f.get("effective-feerate") is None else serde_f64(f["effective-feerate"]),
+            "null" if inc is None else json.dumps(inc, separators=(",", ":")))
+
+    def entry(e):
+        return '{"txid":%s,"other-wtxid":%s,"vsize":%s,"fees":%s,"error":%s}' % (
+            json.dumps(e["txid"]), json.dumps(e.get("other-wtxid")), json.dumps(e.get("vsize")),
+            fees(e.get("fees")), json.dumps(e.get("error")))
+
+    rep = result.get("replaced-transactions")
+    return '{"package_msg":%s,"tx-results":{%s},"replaced-transactions":%s}' % (
+        json.dumps(result["package_msg"]),
+        ",".join("%s:%s" % (json.dumps(w), entry(e)) for w, e in result.get("tx-results", {}).items()),
+        "null" if rep is None else json.dumps(rep, separators=(",", ":")))
+
+
 def package(body):
-    """POST /txs/package: Core's submitpackage, its answer as Core wrote it."""
+    """POST /txs/package: Core's submitpackage, its answer as the real servers write it."""
     try:
         txs = json.loads(body.decode())
     except (UnicodeDecodeError, ValueError):
@@ -331,15 +372,10 @@ def package(body):
     if not isinstance(txs, list) or not all(isinstance(t, str) for t in txs):
         return 400, "text/plain", b"Invalid package: not an array of hex strings"
     try:
-        result, text = rpc_text("submitpackage", txs)
+        result, _ = rpc_text("submitpackage", txs)
     except RuntimeError as e:
         return 400, "text/plain", ("submitpackage RPC error: " + str(e)).encode()
-    # The reply is {"result":...,"error":null,"id":1}: the result's own text keeps
-    # Core's numbers as written (0.00000240, not 2.4e-06).
-    head, tail = '{"result":', ',"error":null,"id":1}'
-    t = text.strip()
-    raw = t[len(head):-len(tail)] if t.startswith(head) and t.endswith(tail) else json.dumps(result)
-    return 200, "application/json", raw.encode()
+    return 200, "application/json", electrs_package_answer(result).encode()
 
 
 def refused(p, body):

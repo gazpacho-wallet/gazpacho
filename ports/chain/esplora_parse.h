@@ -92,8 +92,13 @@ typedef struct gz_es_package {
  * fields it does not know, because the result has grown with each Core
  * release. It requires an object with a string "package_msg"; if
  * "tx-results" is present, an object of objects, each with a "txid" that is
- * one of the two sent (`parent`, `child`), neither listed twice, and an
- * "error", if present, that is a string. "success" requires both listed
+ * one of the two sent (`parent`, `child`), neither listed twice, an
+ * "error", if present, that is a string or null, and an "other-wtxid", if
+ * present, that is a hash or null. Esplora (Blockstream's and
+ * mempool.space's electrs) writes every absent optional field as null
+ * (`"other-wtxid":null,..,"error":null`): null means absent
+ * (D-pkgfix-1; real answers in
+ * ports/chain/tests/data/package_*.json). "success" requires both listed
  * without an error, and any other message requires at least one not in:
  * an answer that contradicts itself is refused (false). */
 bool gz_es_parse_package(const char *s, size_t len, const uint8_t parent[GZ_HASH_LEN],

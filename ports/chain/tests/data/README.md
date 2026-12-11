@@ -23,6 +23,20 @@ The subject is transaction A, `8690387a65262437580d45b77f1cb0792faff46cecb72c5ee
 | `fee_estimates_blockstream.json` | `GET /fee-estimates` on blockstream.info (HTTP status 200) |
 | `post_known_mempool.txt`, `post_known_blockstream.txt` | Body of the HTTP 400 answer to `POST /tx` with transaction A, which was already confirmed. The two operators word the refusal differently |
 
+## Package answers (POST /txs/package)
+
+The pair is signet run 2's F3 root kickoff, `007eb1735bda195614e251db66d7cfc1f9ad8a169f3fdfd1841053de2ff00ab6` (wtxid `c47686307c3a330cef3a2066de6aef3357e0d186263c0ea34f7479b42d3f2fcd`), and its anchor-only child, `eaacd193074f7dc9b474dbac131fa0f7111bdcd89bee4c8a0d81f4d0fbe472bb` (no witness), both mined in block 334752 (`package_f3_parent_hex.txt`, `package_f3_child_hex.txt`, no trailing newline).
+
+Both operators run Esplora's electrs (Blockstream's and mempool.space's forks), which read Core's `submitpackage` result into their own record (`SubmitPackageResult`, `TxResult`, `MempoolFeesSubmitPackage` in `src/daemon.rs` of both) and write it out again with `serde_json`: every key always present, an absent optional field written `null`, amounts as floats in shortest form (`0.0`, `2.4e-6`), the `tx-results` keys in no fixed order. Core itself leaves absent fields out. Answered with HTTP 200 whenever Core's RPC call succeeds, whatever the result.
+
+| File | What |
+|---|---|
+| `package_confirmed_blockstream.json` | Recorded on 2026-12-11 byte for byte: blockstream.info's answer to the pair sent again after it was mined (no coin moved). mempool.space could not be reached from the build server that day |
+| `package_accepted_electrs.json` | Written: the answer for the pair accepted (Core's `VALID` result, as electrs writes it), what both servers sent on 2026-12-11 at 16:05 UTC and the old parser refused |
+| `package_in_mempool_electrs.json` | Written: both already in the mempool (Core's `MEMPOOL_ENTRY`: no effective fee rate, so two more nulls) |
+| `package_other_witness_electrs.json` | Written: the parent there under another witness (Core's `DIFFERENT_WITNESS`: only `other-wtxid`; the wtxid is made up) |
+| `package_refused_electrs.json` | Written: both refused, each with Core's words |
+
 ## Other networks (header and transaction checks only)
 
 | File | Request |
