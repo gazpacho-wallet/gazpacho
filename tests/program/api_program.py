@@ -585,10 +585,22 @@ def main():
         check(200 <= st < 300 and op and str(op.get("id", "")).startswith("lob_") and op.get("stage") == "open",
               "open: the hosted lobby itself, with its id and stage", (st, op))
         # the limit holds (storage: one password check a second): a sign-in at once after
-        # the open's check is refused 429 rate_limited with retry_after_s, never checked
-        st, e = p.call("POST", "/session", {"passphrase": PASS})
+        # a check is refused 429 rate_limited with retry_after_s, never checked. The
+        # storage counts in whole seconds (blocked until the next second), so a sign-in
+        # that lands past a second boundary is rightly checked; the open's answer waits
+        # for its view object, which under load can cross that boundary (CI run
+        # 48758054832). An accepted sign-in is itself a fresh check: the next sign-in,
+        # sent at once, must be refused, unless that pair too straddles a boundary.
+        # Five pairs cannot all do so; a limiter that never refuses still fails here.
+        tries = []
+        for _ in range(5):
+            st, e = p.call("POST", "/session", {"passphrase": PASS})
+            tries.append((st, (e or {}).get("code")))
+            if st != 200:
+                break
+            p.session = e.get("session") or p.session   # the sign-in's session takes over (handover)
         check(st == 429 and e and e.get("code") == "rate_limited" and ((e.get("params") or {}).get("retry_after_s") or 0) >= 1,
-              "a second password check within the second: 429 rate_limited with retry_after_s", (st, e))
+              "a second password check within the second: 429 rate_limited with retry_after_s", (st, e, tries))
         st, hl = p.call("GET", "/host/lobbies/" + str((op or {}).get("id")))
         check(st == 200 and hl and hl.get("id") == (op or {}).get("id"), "the opened lobby reads back", (st, hl))
         host = NOBODY_KEY + "@127.0.0.1:%d" % free_port()
