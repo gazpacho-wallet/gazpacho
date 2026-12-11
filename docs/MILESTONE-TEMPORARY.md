@@ -10,7 +10,7 @@ The owner calls today's build **the first milestone** and the full feature set *
 
 ## 1. The measures
 
-14 measures, 53 markers.
+15 measures, 54 markers.
 
 | Measure | Why it exists now | What replaces it in the real 1.0 | Designed in | Removed at | Register | Markers |
 |---|---|---|---|---|---|---|
@@ -28,6 +28,7 @@ The owner calls today's build **the first milestone** and the full feature set *
 | Member cap of 23 (about 10 with payouts) | The signing engine's 64-item limit at the first milestone | 64 members, 127 after signet measurements | `docs/full-scope/05-member-cap.md` 6.2 | 05's payout counting, then the 64-member stage | — | MT-32 |
 | Release names: "1.0.0" is the first milestone, "1.1.0" holds real-1.0 features | Written before the owner named today's build a milestone (Q21 (a), 2026-12-09) | the full set of `docs/full-scope/README.md` 1.1; the milestone renamed by the owner's choice (README 5) | `docs/full-scope/README.md` 1.1 | the renaming PR after the owner chooses (README 5) | Row 266; Q21 (a), row 270 | MT-03, MT-28, MT-35, MT-38, MT-39 |
 | Payout to one wallet | Owner decision 6 staged derived per-factory addresses after the first milestone | derived addresses of the same wallet per factory (decision 6), if the owner folds 1.1.0 into the real 1.0 (README 5 (a)) | not yet designed | not scheduled | Owner decision 6 | MT-34 |
+| The channel bind checked against a held tree only when one is held | A member's signer holds no tree yet and the node's channels use a stand-in leaf until SL2-B9 (ruling C569 (c)); allowed only while the zero-balance gate keeps every member at zero | a tree hold in the signer for both roles, every bind checked against it, none held refused (C569 (b)) | not yet designed | SL2-B9, before any member balance (a balance-gate item) | row 591 | MT-54 |
 
 ## 2. Every marked item
 
@@ -88,6 +89,7 @@ One row per marker. "Section" is the section the marker sits in.
 | MT-38 | `docs/SLICES.md` "Independent verification, 2026-12-09" | the 1.0.0 build's shape (advanceless, K = 1) | Release names: "1.0.0" is the first milestone, "1.1.0" holds real-1.0 features | Written before the owner named today's build a milestone (Q21 (a), 2026-12-09) | the full set of `docs/full-scope/README.md` 1.1; the milestone renamed by the owner's choice (README 5) | `docs/full-scope/README.md` 1.1 | the renaming PR after the owner chooses (README 5) | Row 266; Q21 (a), row 270 |
 | MT-39 | `docs/PLAN.md` "Releases" | the 1.0.0 and 1.1.0 rows (and "1.0.0 trees are advanceless" in the Tree row and M4) | Release names: "1.0.0" is the first milestone, "1.1.0" holds real-1.0 features | Written before the owner named today's build a milestone (Q21 (a), 2026-12-09) | the full set of `docs/full-scope/README.md` 1.1; the milestone renamed by the owner's choice (README 5) | `docs/full-scope/README.md` 1.1 | the renaming PR after the owner chooses (README 5) | Row 266; Q21 (a), row 270 |
 | MT-34 | `docs/DESIGN.md` section 13 | payout to one wallet | Payout to one wallet | Owner decision 6 staged derived per-factory addresses after the first milestone | derived addresses of the same wallet per factory (decision 6), if the owner folds 1.1.0 into the real 1.0 (README 5 (a)) | not yet designed | not scheduled | Owner decision 6 |
+| MT-54 | `spec/channel.md` section 2 | CN-3a: the signer's bind check while no member's signer holds a tree | The channel bind checked against a held tree only when one is held | A member's signer holds no tree yet and the node's channels use a stand-in leaf until SL2-B9 (ruling C569 (c)); allowed only while the zero-balance gate keeps every member at zero | a tree hold in the signer for both roles, every bind checked against it, none held refused (C569 (b)) | not yet designed | SL2-B9, before any member balance (a balance-gate item) | row 591 |
 
 ## 3. Not marked here: places an open pull request rewrites
 

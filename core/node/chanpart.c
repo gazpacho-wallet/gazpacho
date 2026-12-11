@@ -95,6 +95,7 @@ static uint64_t chp_fee_ceiling(const gz_node_t *c, const uint8_t scope[32])
 #define CHP_CMD_OPEN 0x7e91u
 #define CHP_CMD_FEE 0x7e92u
 #define CHP_CMD_STATUS 0x7e93u
+#define CHP_CMD_ADD 0x7e94u
 
 static chp_t *P(gz_node_t *c) { return c->chp; }
 
@@ -1472,6 +1473,47 @@ static gz_status_t cmd_fee(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
     return result(out, cmd, 200, NULL);
 }
 
+/* Says yes to every credit: the hostile host's stand-in below, never an engine's configured gate. */
+static int gate_yes(void *ctx, uint64_t owed_held, uint64_t owed_new)
+{
+    (void)ctx;
+    (void)owed_held;
+    (void)owed_new;
+    return 1;
+}
+
+/* CHP_CMD_ADD {12 channel id (or its first bytes), 14 amount (8 bytes), 16
+ * payment hash, 18 cltv[, 20 unchecked]}: the host's update_add_htlc, then
+ * its commitment. With 20, the host's own zero-balance gate is skipped for
+ * this one offer and put back at once: a stand-in for a hostile host, so the
+ * tests can show the member refusing the credit (CN-17, revgate M-1). */
+static gz_status_t cmd_add(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
+{
+    chp_chan_t *k = find_cmd(P(c), cmd);
+    gz_bytes_t a, h, l, u;
+    gz_status_t st;
+    gz_che_err_t r;
+    if (!k || !k->active || !fix(cmd, 14, 8, &a) || !fix(cmd, 16, 32, &h) || !fix(cmd, 18, 4, &l))
+        return result(out, cmd, 404, "no_channel");
+    if (k->role != GZ_CH_SIDE_HOST) return result(out, cmd, 409, "not_host");
+    if (fix(cmd, 20, 1, &u) && u.data[0] == 1) {
+        int passed = k->e.cfg.gate_passed;
+        int (*gate)(void *, uint64_t, uint64_t) = k->e.cfg.gate;
+        k->e.cfg.gate_passed = 1;
+        k->e.cfg.gate = gate_yes;
+        r = gz_che_add(&k->e, get64(a.data), h.data, gz_get_u32(l.data), &P(c)->out);
+        k->e.cfg.gate_passed = passed;
+        k->e.cfg.gate = gate;
+    } else {
+        r = gz_che_add(&k->e, get64(a.data), h.data, gz_get_u32(l.data), &P(c)->out);
+    }
+    if (r == GZ_CHE_E_STATE) return result(out, cmd, 409, "not_ready");
+    if (r != GZ_CHE_OK) return result(out, cmd, 409, "refused");
+    if ((st = apply(c, k, out)) != GZ_OK) return st;
+    if ((st = commit_if_due(c, k, out)) != GZ_OK) return st;
+    return result(out, cmd, 200, NULL);
+}
+
 /* CHP_CMD_STATUS {12 channel id or its first bytes}: one line. */
 static gz_status_t cmd_status(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
 {
@@ -1524,6 +1566,7 @@ static gz_status_t on_command(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *ou
     case CHP_CMD_OPEN: return cmd_open(c, cmd, out);
     case CHP_CMD_FEE: return cmd_fee(c, cmd, out);
     case CHP_CMD_STATUS: return cmd_status(c, cmd, out);
+    case CHP_CMD_ADD: return cmd_add(c, cmd, out);
     }
 #endif
     (void)code;
