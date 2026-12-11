@@ -465,6 +465,8 @@ int gz_journal_type_anchored(uint32_t type)
            /* design 2 (J1): a batch that changes the bundle is anchored (storage-encryption.md D3), so a
             * cut of the unanchored tail never loses the payouts a member acked with */
            type == 0x0007001au /* payouts_held */ || type == 0x0007000eu /* bundle_written */ ||
+           /* an entry added (exit_plan) or dropped (exit_ended): 8.7.4 rule 1 (rev207b L-1) */
+           type == 0x00070002u /* exit_plan */ || type == 0x0007000cu /* exit_ended */ ||
            /* journal.md 9.2: channel_open, penalty_record and S5, S1, S2, S3, S4 (SL2-E1a) */
            (type >= 0x00050002u && type <= 0x0005000eu && (type & 1u) == 0) ||
            type == 0x00050018u /* locked_claim: the log is reset once it is durable */;

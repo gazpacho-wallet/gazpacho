@@ -803,3 +803,8 @@ chp-open-held-zero	core/node/chanpart.c	    held = chp_owed_saved(k);\n    k->no
 # untested chp-two-rounds-pick: (revgate L-5) needs two held rounds of one scope whose items both hold the channel's leaf transaction; no node test builds a channel inside a held round (the stand-in leaf is in none), and a leaf's bytes name its parent's outpoint, so two such rounds describe one tree and either answers for the same factory. Revisit with the first channel over a real leaf (SL2-B9)
 # untested chp-open-held-zero: (revgate L-5) the open's ask with nothing held turns a GATE_FAILED into a REFUSED; both leave gate_passed 0, so no credit differs. The two differ only in CN-18's response to GATE_FAILED, which is not wired while no member balance can exist (D-200-8); its test comes with that wiring
 # revgate's x-zb-host-allowed is zb-host above (the !c->cfg.host check dropped): killed by node_lobby (a host's ask derives no profile)
+# --- rev207b M-1: the member's exit plan made at its ack, in the ack's batch (signslot.c)
+sg-plan-at-ack-gone	core/node/signslot.c	if ((st = gz_xs_plan_at_ack(c, o->scope, out)) != GZ_OK) return st;	gz_xs_want_plan(c, o->scope);
+sg-join-saves-gone	core/node/signslot.c	sg_join_saves(c, out, from);	if (0) sg_join_saves(c, out, from);
+# untested sg-plan-at-ack-gone: the node's unit tests run rounds through the signing stand-in, which never reaches the real engine's member outcome; program_signing kills it (each member's exit_plan not in its ack's batch with round_completed and the lobby's Funding; hand run, rev207b)
+# untested sg-join-saves-gone: as above; program_signing kills it (the exit_plan in the batch after the ack's; hand run, rev207b)

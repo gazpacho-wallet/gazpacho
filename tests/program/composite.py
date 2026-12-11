@@ -81,12 +81,17 @@ Every process asserts that no node-error line appears, except where the case
 is about one.
 """
 import hashlib
+import http.client
+import json
 import os
 import re
 import shutil
+import signal
+import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -909,11 +914,13 @@ def locked_pays_at_e(lk, case, E, own, ftxid, held, nodes, dist):
     # the engine starts at E: it watches the funding output (and the tree), and acts once those are answered
     check(lk.wait_for(r"lwatch-exit-watch-outpoint txid=%s vout=0" % internal(ftxid), start=mark, timeout=10) is not None,
           "%s: at E the watcher's engine watches the funding output" % case)
-    for _ in range(20):   # each answer may add the next watches of the tree: answer until none are new
-        time.sleep(0.3)
+    quiet = 0
+    for _ in range(60):   # each answer may add the next watches of the tree: answer until none are new
+        time.sleep(0.3)   # for three rounds running (under load a watch is logged after a short pause)
         before = len(watched)
         answer_watches()
-        if len(watched) == before:
+        quiet = quiet + 1 if len(watched) == before else 0
+        if quiet >= 3:
             break
     lk.send("synced %d %s" % (E, "%064x" % (0x1000 + E)))
     par = lk.wait_for(r"lwatch-exit-package-parent txid=(\w+)", start=mark, timeout=10)
@@ -1127,6 +1134,118 @@ def many_factories_cases(exe, work, logs, start_member, key_store, breach, first
     lk = start_member("member-ch-locked-17", locked=True)
     locked_pays_at_e(lk, "17", E, own, ftxid, held, nodes, dist)
     lk.stop()
+    bundle_rollback_cases(bundle, start_member, exe, key_store)
+
+
+def locked_api_status(exe, data_dir, key_store):
+    """The local API's status of a locked member on data_dir (its interface on a free port; no host is reached)."""
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    run = tempfile.mkdtemp(prefix="gzp-api-")
+    args = ([exe, "--data-dir", data_dir, "--role", "member", "--name", "memberch", "--no-chain",
+                        "--interface-port", str(port), "--connect",
+                        "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798@127.0.0.1:1",
+                        "--test-commands", "--test-key-store", key_store, "--test-stay-locked"])
+    p = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         env=dict(os.environ, XDG_RUNTIME_DIR=run))
+    body = None
+    try:
+        for _ in range(60):
+            time.sleep(0.5)
+            try:
+                c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                c.request("GET", "/api/v1/status", None, {"Host": "127.0.0.1:%d" % port, "Sec-Fetch-Site": "same-origin",
+                                                         "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty"})
+                r = c.getresponse()
+                data = r.read()
+                c.close()
+                if r.status == 200:
+                    body = json.loads(data)
+                    break
+            except OSError:
+                continue
+    finally:
+        p.send_signal(signal.SIGTERM)
+        try:
+            p.wait(15)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait()
+        shutil.rmtree(run, ignore_errors=True)
+    return body
+
+
+def bundle_rollback_cases(bundle, start_member, exe, key_store):
+    """Case 17b (rev207b M-3, M-4, L-3): an older copy of the bundle, a damaged one and a missing one are
+    refused; the locked status says nobody watches (bundle_refused) with something to take out, so the
+    person is told nothing will pay at E (the at_risk headline); the penalties still run. An unlocked start
+    over a damaged bundle keeps it aside and goes on from the highest counter seen."""
+    def locked_state(name):
+        lk = start_member(name, locked=True)
+        bs = lk.wait_for(r"lwatch-bundle state=(\S+)(?: reason=(\S+) counter=(\d+) seen=(\d+))?", timeout=20)
+        st = lk.wait_for(r"lwatch state=(\S+) reason=(\S+) .* exits=(\d+) bundle=(\S+) take_out=(\d)", timeout=20)
+        ents = lk.count(r"lwatch-bundle-entry index=\d+ member=")
+        lk.stop()
+        return (bs.groups() if bs else None), (st.groups() if st else None), ents
+
+    def unlocked_write(name):
+        un = start_member(name)
+        bw = un.wait_for(r"bundle-written factories=(\d+) counter=(\d+)", timeout=20)
+        un.stop()
+        return (int(bw.group(1)), int(bw.group(2))) if bw else None
+
+    older = open(bundle, "rb").read()
+    first = unlocked_write("member-ch-17b-unlocked")
+    check(first is not None and first[0] == 1, "17b: an unlocked start writes the bundle again, a higher counter (%s)" %
+          (first,))
+    newer = open(bundle, "rb").read()
+    # the rollback probe: the older copy put back while locked
+    with open(bundle, "wb") as f:
+        f.write(older)
+    bs, st, ents = locked_state("member-ch-locked-17b-older")
+    check(bs is not None and bs[0] == "none" and bs[1] == "bundle_refused" and first is not None and
+          int(bs[2]) == first[1] - 1 and int(bs[3]) == first[1],
+          "17b: M-3: the older copy (counter %s) is refused: the store record has seen %s (%s)" %
+          (first[1] - 1 if first else None, first[1] if first else None, bs))
+    check(ents == 0 and st is not None and st == ("nobody_locked", "bundle_refused", "0", "bundle_refused", "1"),
+          "17b: M-4: no factory of it runs; the status says nobody watches, bundle_refused, something to take "
+          "out (the at_risk headline: nothing pays at E) (%s)" % (st,))
+    # damaged: one bit of the sealed bytes
+    bad = bytearray(newer)
+    bad[len(bad) // 2] ^= 1
+    with open(bundle, "wb") as f:
+        f.write(bytes(bad))
+    bs, st, ents = locked_state("member-ch-locked-17b-damaged")
+    check(bs is not None and bs[1] == "bundle_damaged" and ents == 0 and st is not None and
+          st == ("nobody_locked", "bundle_refused", "0", "bundle_damaged", "1"),
+          "17b: M-4: a damaged bundle: nobody watches, bundle_refused, something to take out (%s %s)" % (bs, st))
+    # what the person reads: the local API's locked status (local-api.md 4.7)
+    api = locked_api_status(exe, os.path.dirname(bundle), key_store)
+    w = (api or {}).get("watching", {})
+    check(api is not None and api.get("wallet") == "locked" and w.get("state") == "nobody_locked" and
+          w.get("reason") == "bundle_refused" and w.get("headline") == {"code": "nobody_watching_at_risk", "tier": "at_risk"},
+          "17b: M-4: the local API says nobody watches, bundle_refused, headline nobody_watching_at_risk (at_risk): "
+          "nothing will pay at E (%s)" % (w,))
+    # missing, after one was written
+    os.remove(bundle)
+    bs, st, ents = locked_state("member-ch-locked-17b-missing")
+    check(bs is not None and bs[1] == "bundle_missing" and st is not None and
+          st == ("nobody_locked", "bundle_refused", "0", "bundle_missing", "1"),
+          "17b: M-4: the bundle gone after one was written: nobody watches, bundle_refused, something to take "
+          "out (%s %s)" % (bs, st))
+    # L-3: an unlocked start over a damaged bundle keeps it aside and goes on from the highest counter
+    with open(bundle, "wb") as f:
+        f.write(bytes(bad))
+    again = unlocked_write("member-ch-17b-unlocked-2")
+    check(again is not None and first is not None and again == (1, first[1] + 1) and
+          open(bundle + ".bad", "rb").read() == bytes(bad),
+          "17b: L-3: the damaged bundle kept as watch.gzw.bad, the new one at counter %s (%s)" %
+          (first[1] + 1 if first else None, again))
+    bs, st, ents = locked_state("member-ch-locked-17b-again")
+    check(ents == 1 and st is not None and st == ("nobody_locked", "no_chain", "1", "ok", "0"),
+          "17b: the new bundle runs again locked: its factory loads, nothing refused (%s)" % (st,))
 
 
 def main():

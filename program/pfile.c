@@ -18,7 +18,8 @@
 
 #define HDR_LEN 57u
 #define MARK_LEN (GZ_SC_FRAME_OVERHEAD + 8u)
-#define REC_PAYLOAD 24u
+#define REC_PAYLOAD_V1 24u   /* penalty_file_id, penalty_count */
+#define REC_PAYLOAD 32u      /* and bundle_counter_seen (8.7.4 rule 7; rev207b M-3) */
 
 static const char PF_MAGIC[8] = {'G', 'Z', 'P', 'E', 'N', 'A', 'L', 'T'};
 static const char LOG_MAGIC[8] = {'G', 'Z', 'W', 'A', 'T', 'L', 'O', 'G'};
@@ -200,9 +201,11 @@ static int record_read(gzp_pfile_t *pf)
     b = slurp(p, &len, &err);
     if (err) return -1;
     if (b && record_key(pf, &k) == 0 && gz_sc_frame_open(k, b, len, 0, &f, pl, sizeof pl) == GZ_SC_OK &&
-        f.kind == 2 && f.payload_len == REC_PAYLOAD && f.entry_len == len) {
+        f.kind == 2 && (f.payload_len == REC_PAYLOAD || f.payload_len == REC_PAYLOAD_V1) && f.entry_len == len) {
         memcpy(pf->rec_file_id, pl, 16);
         pf->rec_count = get64(pl + 16);
+        pf->rec_bundle_seen = f.payload_len == REC_PAYLOAD ? get64(pl + 24) : 0;   /* a record before M-3: none seen */
+        pf->rec_ok = 1;
         r = 0;
     }
     gz_sc_framekey_free(k);
@@ -219,11 +222,13 @@ static int record_write(gzp_pfile_t *pf, const uint8_t file_id[16], uint64_t cou
     gz_sc_framekey_t *k = NULL;
     memcpy(pl, file_id, 16);
     put64(pl + 16, count);
+    put64(pl + 24, pf->rec_bundle_seen);
     if (join(p, pf->store_dir, "record") == 0 && record_key(pf, &k) == 0 &&
         gz_sc_frame_seal(k, 0, 2, 0, 1, pl, sizeof pl, out, sizeof out, &n) == GZ_SC_OK &&
         replace_file(p, out, n) == 0) {
         memcpy(pf->rec_file_id, file_id, 16);
         pf->rec_count = count;
+        pf->rec_ok = 1;
         r = 0;
     }
     gz_sc_framekey_free(k);
@@ -615,6 +620,30 @@ int gzp_pfile_log_reset(gzp_pfile_t *pf)
 
 /* ---- the bundle ------------------------------------------------------------ */
 
+/* 8.7.4 rule 7: bundle_counter_seen raised to ctr (never lowered), in a
+ * store record that exists (the penalty fields kept). 0, or -1. */
+static int bundle_seen_raise(gzp_pfile_t *pf, uint64_t ctr)
+{
+    uint64_t was = pf->rec_bundle_seen;
+    if (!pf->rec_ok || ctr <= was) return 0;
+    pf->rec_bundle_seen = ctr;
+    if (record_write(pf, pf->rec_file_id, pf->rec_count) == 0) return 0;
+    pf->rec_bundle_seen = was;
+    return -1;
+}
+
+/* L-3 of rev207b: a bundle that does not open, or is refused, is kept aside
+ * as watch.gzw.bad before a new one replaces it (an existing copy is never
+ * replaced: the first is the evidence). */
+static void bundle_set_aside(gzp_pfile_t *pf)
+{
+    char bad[4200];
+    struct stat st;
+    if (snprintf(bad, sizeof bad, "%s.bad", pf->bundle_path) >= (int)sizeof bad) return;
+    if (stat(pf->bundle_path, &st) != 0 || stat(bad, &st) == 0) return;
+    if (rename(pf->bundle_path, bad) == 0) pf->bundle_set_aside = 1;
+}
+
 uint8_t *gzp_bundle_read(gzp_pfile_t *pf, size_t *len, const char **why)
 {
     uint8_t *b, *c;
@@ -638,6 +667,16 @@ uint8_t *gzp_bundle_read(gzp_pfile_t *pf, size_t *len, const char **why)
         return NULL;
     }
     free(b);
+    /* rule 7 (rev207b M-3): an older copy than one this wallet has seen is refused, never run */
+    if (ctr < pf->rec_bundle_seen) {
+        free(c);
+        pf->bundle_refused_counter = ctr;
+        *why = "bundle_refused";
+        return NULL;
+    }
+    /* opened: seen from now on. A store write that fails leaves it lower, which costs only the refusal of a
+     * copy between the two; the bundle still runs (a locked watcher that stopped would pay nobody). */
+    if (bundle_seen_raise(pf, ctr) != 0) pf->bundle_seen_failed = 1;
     pf->bundle_known = 1;
     pf->bundle_counter = ctr;
     *len = cl;
@@ -658,8 +697,11 @@ int gzp_bundle_write(gzp_pfile_t *pf, const uint8_t *contents, size_t len)
         uint8_t *old = gzp_bundle_read(pf, &l, &why);
         free(old);
         if (!pf->bundle_known) {
+            /* a new bundle; one that is there and does not open (or is refused) is kept aside (L-3), and the
+             * counter goes on from the highest seen, so no older copy ever reads as newer (rule 7) */
+            bundle_set_aside(pf);
             if (gz_sc_random(pf->bundle_id, 16) != GZ_SC_OK) return -1;
-            pf->bundle_counter = 0;
+            pf->bundle_counter = pf->rec_bundle_seen;
             pf->bundle_known = 1;
         }
     }
@@ -669,7 +711,7 @@ int gzp_bundle_write(gzp_pfile_t *pf, const uint8_t *contents, size_t len)
                           GZ_SC_BUNDLE_OVERHEAD + len, &n) == GZ_SC_OK &&
         replace_file(pf->bundle_path, out, n) == 0) {
         pf->bundle_counter++;
-        r = 0;
+        r = bundle_seen_raise(pf, pf->bundle_counter);   /* written: raised before the batch is confirmed */
     }
     free(out);
     return r;

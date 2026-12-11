@@ -8,8 +8,8 @@
  * no key that signs. The member must still be paid at E (exit.md 6.4: the
  * payout starts "without waiting for ... an unlock (when a bundle is
  * armed)"). So every design-2 factory the member holds payouts in goes into
- * the bundle as one entry: the factory's scope, its member exit plan (the
- * journal's exit_plan record, the tree path) and its payouts (the journal's
+ * the bundle as one entry: its member exit plan (the journal's exit_plan
+ * record, the tree path) and its payouts (the journal's
  * payouts_held record: the distribution, the payouts of its path and the
  * leaf transaction, each fully signed). Neither holds a commitment of the
  * member's own, or anything from which one could be completed (W2).
@@ -24,10 +24,13 @@
  * own (the program writes them to the watcher's log, never the journal); at
  * unlock the node's own engine takes its decisions from the chain (W3).
  *
- * Contents (a TLV stream, big-endian): 0 format (u8, 1); 10 + 2i entry i
- * (i below GZ_XB_MAX_FACTORIES, no gap). An entry: 0 scope (32); 2 the
- * exit_plan record's bytes; 4 the payouts_held record's bytes. Nothing else
- * is accepted.
+ * Contents (a TLV stream, big-endian): 0 format (u8, 2); 10 + 2i entry i
+ * (i below GZ_XB_MAX_FACTORIES, no gap). An entry: 2 the exit_plan record's
+ * bytes; 4 the payouts_held record's bytes; nothing else is accepted. The
+ * bundle never holds a lobby id (storage-encryption.md 8.7.2, B3; rev207b
+ * M-2): in both records the scope field (field 0) holds the factory's local
+ * number instead (gz_xb_local_id), and the loader refuses any other value.
+ * Format 1 (with the scope) is refused.
  *
  * Pure core: strict C11, no allocation, no I/O. */
 #ifndef GAZPACHO_EXIT_BUNDLE_H
@@ -35,7 +38,7 @@
 
 #include "gazpacho/exit_engine.h"
 
-#define GZ_XB_FORMAT 1u
+#define GZ_XB_FORMAT 2u   /* 2: no lobby id (rev207b M-2); 1 is refused */
 #define GZ_XB_MAX_FACTORIES 16u   /* the node's exit plans (GZ_NODE_EXIT_PLANS) */
 
 /* The rule-off test builds (as core/channel's GZ_CH_RULE): GZ_XB_RULE(id) is
@@ -59,7 +62,15 @@ typedef enum {
     GZ_XB_NO_SPACE
 } gz_xb_err_t;
 
-/* One entry from the factory's journal records (their bytes as saved). */
+/* The factory's local number in the bundle (storage-encryption.md 8.7.2 B3:
+ * never the lobby id): its funding outpoint's txid, the first four bytes
+ * XORed with the vout (big-endian), from the exit_plan record. 1, or 0 for a
+ * record without a funding outpoint. Distinct outpoints give distinct
+ * numbers. */
+int gz_xb_local_id(gz_bytes_t plan_rec, uint8_t local[32]);
+
+/* One entry from the factory's journal records (their bytes as saved, both
+ * of `scope`, else GZ_XB_CORRUPT); the scope is written as the local number. */
 gz_xb_err_t gz_xb_entry(const uint8_t scope[32], gz_bytes_t plan_rec, gz_bytes_t held_rec, uint8_t *out, size_t cap,
                         size_t *len);
 

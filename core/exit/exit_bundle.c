@@ -6,7 +6,8 @@
 
 #include "gazpacho/envelope.h"
 
-#define E_SCOPE 0u
+#define F_SCOPE 0u   /* a record's field 0: its factory's scope (exit_engine.c) */
+#define F_FUND  4u   /* the exit_plan record's funding outpoint (txid, vout big-endian) */
 #define E_PLAN  2u
 #define E_HELD  4u
 #define C_FORMAT 0u
@@ -30,7 +31,30 @@ static int types_ok(gz_bytes_t s, int (*ok)(uint64_t type))
     return 1;
 }
 
-static int entry_type(uint64_t t) { return t == E_SCOPE || t == E_PLAN || t == E_HELD; }
+static int entry_type(uint64_t t) { return t == E_PLAN || t == E_HELD; }
+
+int gz_xb_local_id(gz_bytes_t plan_rec, uint8_t local[32])
+{
+    gz_bytes_t v;
+    if (!local || !plan_rec.data || !gz_rec_valid(plan_rec) || gz_rec_find(plan_rec, F_FUND, &v) != 1 || v.len != 36)
+        return 0;
+    memcpy(local, v.data, 32);
+    for (size_t k = 0; k < 4; k++) local[k] ^= v.data[32 + k];
+    return 1;
+}
+
+/* rec put as field `type` of out, its scope field (field 0, `from`) replaced by `to`. */
+static int put_swapped(uint8_t *out, size_t cap, size_t *at, uint64_t type, gz_bytes_t rec, const uint8_t from[32],
+                       const uint8_t to[32])
+{
+    gz_bytes_t v;
+    if (!gz_rec_valid(rec) || gz_rec_find(rec, F_SCOPE, &v) != 1 || v.len != 32 || memcmp(v.data, from, 32) != 0)
+        return -1;
+    size_t off = (size_t)(v.data - rec.data);
+    if (gz_rec_put(out, cap, at, type, rec.data, rec.len) != GZ_OK) return 0;
+    memcpy(out + *at - rec.len + off, to, 32);
+    return 1;
+}
 
 static int contents_type(uint64_t t)
 {
@@ -41,11 +65,14 @@ gz_xb_err_t gz_xb_entry(const uint8_t scope[32], gz_bytes_t plan_rec, gz_bytes_t
                         size_t *len)
 {
     size_t at = 0;
+    uint8_t local[32];
+    int r;
     if (!scope || !plan_rec.data || !held_rec.data || !out || !len) return GZ_XB_ARGUMENT;
-    if (gz_rec_put(out, cap, &at, E_SCOPE, scope, 32) != GZ_OK ||
-        gz_rec_put(out, cap, &at, E_PLAN, plan_rec.data, plan_rec.len) != GZ_OK ||
-        gz_rec_put(out, cap, &at, E_HELD, held_rec.data, held_rec.len) != GZ_OK)
-        return GZ_XB_NO_SPACE;
+    /* storage-encryption.md 8.7.2: never a lobby id; the scope gives way to the local number (B3) */
+    if (!gz_xb_local_id(plan_rec, local)) return GZ_XB_CORRUPT;
+    if ((r = put_swapped(out, cap, &at, E_PLAN, plan_rec, scope, local)) != 1 ||
+        (r = put_swapped(out, cap, &at, E_HELD, held_rec, scope, local)) != 1)
+        return r < 0 ? GZ_XB_CORRUPT : GZ_XB_NO_SPACE;
     *len = at;
     return GZ_XB_OK;
 }
@@ -89,14 +116,19 @@ static int same_outpoint(const gz_outpoint_t *a, const gz_outpoint_t *b)
 gz_xb_err_t gz_xb_load(gz_xe_t *x, const gz_xe_port_t *port, gz_bytes_t entry)
 {
     /* empty until found: a field the entry lacks is never read as stack bytes */
-    gz_bytes_t sc = {NULL, 0}, plan = {NULL, 0}, held = {NULL, 0};
+    gz_bytes_t plan = {NULL, 0}, held = {NULL, 0}, sc = {NULL, 0};
     gz_record_t r;
     gz_batch_id_t at;
+    uint8_t local[32];
     if (!x || !entry.data) return GZ_XB_ARGUMENT;
-    if (!types_ok(entry, entry_type) || gz_rec_find(entry, E_SCOPE, &sc) != 1 || sc.len != 32 ||
-        gz_rec_find(entry, E_PLAN, &plan) != 1 || gz_rec_find(entry, E_HELD, &held) != 1)
+    if (!types_ok(entry, entry_type) || gz_rec_find(entry, E_PLAN, &plan) != 1 || gz_rec_find(entry, E_HELD, &held) != 1)
         return GZ_XB_CORRUPT;
-    if (gz_xe_init(x, sc.data, port) != GZ_OK) return GZ_XB_ARGUMENT;
+    /* the local number in place of the scope, in both records (8.7.2): an entry carrying anything else (a lobby
+     * id) is refused */
+    if (!gz_xb_local_id(plan, local) || !gz_rec_valid(plan) || gz_rec_find(plan, F_SCOPE, &sc) != 1 || sc.len != 32 ||
+        memcmp(sc.data, local, 32) != 0)
+        return GZ_XB_CORRUPT;
+    if (gz_xe_init(x, local, port) != GZ_OK) return GZ_XB_ARGUMENT;
     memset(&at, 0, sizeof at);
     r.type = GZ_XE_REC_PLAN;
     r.bytes = plan;

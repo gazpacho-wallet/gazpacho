@@ -4693,7 +4693,15 @@ static void fx_own_payout_s1(void)
  * into a fresh engine whose port signs nothing, and runs RD2-1's engine half:
  * nothing before E, the distribution at E with its anchor-only child, buried;
  * the member's output holds exactly its payout amount. */
-static uint8_t W3E[1u << 18], W3C[1u << 19], W3H[1u << 18], W3POOL[1u << 20];
+static uint8_t W3E[1u << 18], W3C[1u << 19], W3H[1u << 18], W3POOL[1u << 20], W3R[1u << 18];
+
+/* 1 when `needle` (32 bytes) appears anywhere in buf. */
+static int has_bytes(const uint8_t *buf, size_t len, const uint8_t needle[32])
+{
+    for (size_t k = 0; k + 32 <= len; k++)
+        if (memcmp(buf + k, needle, 32) == 0) return 1;
+    return 0;
+}
 static jrec_t W3J[64];
 static size_t W3NJ, W3USED;
 static size_t W3EL, W3CL;
@@ -4713,6 +4721,19 @@ static void w3_bundle(uint32_t own)
     CHECK(gz_xb_entry(SCOPE, pr, hr, W3E, sizeof W3E, &W3EL) == GZ_XB_OK);
     e.data = W3E; e.len = W3EL;
     CHECK(gz_xb_contents(&e, 1, W3C, sizeof W3C, &W3CL) == GZ_XB_OK);
+    /* storage-encryption.md 8.7.2: never a lobby id (rev207b M-2): the journal's records hold the scope, the
+     * bundle's contents nowhere; its local number is the funding outpoint's */
+    {
+        uint8_t local[32];
+        CHECK(has_bytes(pr.data, pr.len, SCOPE) && has_bytes(hr.data, hr.len, SCOPE));
+        CHECK(!has_bytes(W3C, W3CL, SCOPE));
+        CHECK(gz_xb_local_id(pr, local) && has_bytes(W3C, W3CL, local) && memcmp(local, SCOPE, 32) != 0);
+        {
+            gz_bytes_t f;
+            CHECK(gz_rec_find(pr, 4, &f) == 1 && f.len == 36 && memcmp(local + 4, f.data + 4, 28) == 0);
+            for (size_t k = 0; k < 4 && f.len == 36; k++) CHECK(local[k] == (uint8_t)(f.data[k] ^ f.data[32 + k]));
+        }
+    }
     /* the journal as the unlocked node left it */
     CHECK(NJ <= 64 && JUSED <= sizeof W3POOL);
     W3NJ = NJ; W3USED = JUSED;
@@ -4752,6 +4773,7 @@ static void test_w3_locked(void)
         w3_bundle(own);
         CHECK(w3_lock() == GZ_XB_OK);
         CHECK(X.have_plan && !X.plan.host && X.plan.member == own);
+        CHECK(memcmp(X.scope, SCOPE, 32) != 0);                              /* the watcher never learns the lobby id */
         while (TIP < END - 1) block();
         CHECK(NBC == 0 && NPKG == 0 && rec_at(GZ_XE_REC_STARTED, 0) < 0);   /* nothing before E */
         block();                                                             /* E */
@@ -4814,9 +4836,12 @@ static void test_w3_refusals(void)
     w3_bundle(1);
     c.data = W3C; c.len = W3CL;
     /* the contents */
-    W3C[2] ^= 1;                                                        /* format 1 -> 0 */
+    CHECK(W3C[2] == 2);
+    W3C[2] ^= 1;                                                        /* format 2 -> 3 */
     CHECK(gz_xb_contents_get(c, 0, &e) == -1);
-    W3C[2] ^= 1;
+    W3C[2] = 1;                                                         /* format 1, with the lobby id: refused */
+    CHECK(gz_xb_contents_get(c, 0, &e) == -1);
+    W3C[2] = 2;
     CHECK(gz_xb_contents_get(c, 0, &e) == 1 && gz_xb_contents_get(c, 1, &e) == 0);
     at = 0;
     CHECK(gz_rec_put(bad, sizeof bad, &at, 0, (const uint8_t *)"\x01", 1) == GZ_OK);
@@ -4842,26 +4867,68 @@ static void test_w3_refusals(void)
     CHECK(gz_xb_entry(SCOPE, pr, e, W3E, sizeof W3E, &n) == GZ_XB_OK);
     e.data = W3E; e.len = n;
     CHECK(gz_xb_load(&X, &locked, e) == GZ_XB_CORRUPT);
-    /* another factory's scope: its plan is not this entry's */
+    /* the local number: the funding txid, its first four bytes XORed with the vout (big-endian); two outputs
+     * of one transaction get two numbers; a record with no funding outpoint has none */
+    {
+        uint8_t rec[64], l0[32], l1[32], op[36];
+        size_t rl = 0;
+        for (size_t k = 0; k < 32; k++) op[k] = (uint8_t)(0x10 + k);
+        op[32] = 0x01; op[33] = 0x02; op[34] = 0x03; op[35] = 0x04;
+        CHECK(gz_rec_put(rec, sizeof rec, &rl, 4, op, 36) == GZ_OK);
+        CHECK(gz_xb_local_id((gz_bytes_t){ rec, rl }, l1) == 1);
+        CHECK(l1[0] == (0x10 ^ 0x01) && l1[1] == (0x11 ^ 0x02) && l1[2] == (0x12 ^ 0x03) && l1[3] == (0x13 ^ 0x04) &&
+              memcmp(l1 + 4, op + 4, 28) == 0);
+        rl = 0;
+        op[35] = 0x05;
+        CHECK(gz_rec_put(rec, sizeof rec, &rl, 4, op, 36) == GZ_OK);
+        CHECK(gz_xb_local_id((gz_bytes_t){ rec, rl }, l0) == 1 && memcmp(l0, l1, 32) != 0);
+        rl = 0;
+        CHECK(gz_rec_put(rec, sizeof rec, &rl, 6, op, 36) == GZ_OK);
+        CHECK(gz_xb_local_id((gz_bytes_t){ rec, rl }, l0) == 0);
+    }
+    /* another factory's scope: its records are not this entry's, the writer refuses them */
     {
         uint8_t other[32];
         memcpy(other, SCOPE, 32);
         other[0] ^= 1;
-        CHECK(gz_xb_entry(other, pr, hr, W3E, sizeof W3E, &n) == GZ_XB_OK);
-        e.data = W3E; e.len = n;
-        CHECK(gz_xb_load(&X, &locked, e) == GZ_XB_CORRUPT);
+        CHECK(gz_xb_entry(other, pr, hr, W3E, sizeof W3E, &n) == GZ_XB_CORRUPT);
     }
-    /* a field missing, or one more */
+    /* an entry carrying the lobby id (the records as the journal holds them, format 1's way): refused (M-2) */
     at = 0;
-    CHECK(gz_rec_put(W3E, sizeof W3E, &at, 0, SCOPE, 32) == GZ_OK && gz_rec_put(W3E, sizeof W3E, &at, 2, pr.data, pr.len) == GZ_OK);
+    CHECK(gz_rec_put(W3E, sizeof W3E, &at, 2, pr.data, pr.len) == GZ_OK && gz_rec_put(W3E, sizeof W3E, &at, 4, hr.data, hr.len) == GZ_OK);
     e.data = W3E; e.len = at;
     CHECK(gz_xb_load(&X, &locked, e) == GZ_XB_CORRUPT);
-    CHECK(gz_rec_put(W3E, sizeof W3E, &at, 4, hr.data, hr.len) == GZ_OK);
-    e.len = at;
-    CHECK(gz_xb_load(&X, &locked, e) == GZ_XB_OK && X.have_held);
-    CHECK(gz_rec_put(W3E, sizeof W3E, &at, 6, (const uint8_t *)"x", 1) == GZ_OK);
-    e.len = at;
-    CHECK(gz_xb_load(&X, &locked, e) == GZ_XB_CORRUPT);
+    /* the plan's local number right, the payouts' still the lobby id: no payouts, refused */
+    {
+        gz_bytes_t sp;
+        CHECK(gz_xb_entry(SCOPE, pr, hr, W3R, sizeof W3R, &n) == GZ_XB_OK);
+        CHECK(gz_rec_find((gz_bytes_t){ W3R, n }, 2, &sp) == 1);
+        at = 0;
+        CHECK(gz_rec_put(W3E, sizeof W3E, &at, 2, sp.data, sp.len) == GZ_OK && gz_rec_put(W3E, sizeof W3E, &at, 4, hr.data, hr.len) == GZ_OK);
+        e.data = W3E; e.len = at;
+        CHECK(gz_xb_load(&X, &locked, e) == GZ_XB_CORRUPT);
+    }
+    /* a field missing, or one more (format 2's fields, from a good entry) */
+    {
+        gz_bytes_t sp, sh;
+        CHECK(gz_xb_entry(SCOPE, pr, hr, W3R, sizeof W3R, &n) == GZ_XB_OK);
+        CHECK(gz_rec_find((gz_bytes_t){ W3R, n }, 2, &sp) == 1 && gz_rec_find((gz_bytes_t){ W3R, n }, 4, &sh) == 1);
+        at = 0;
+        CHECK(gz_rec_put(W3E, sizeof W3E, &at, 2, sp.data, sp.len) == GZ_OK);
+        e.data = W3E; e.len = at;
+        CHECK(gz_xb_load(&X, &locked, e) == GZ_XB_CORRUPT);
+        CHECK(gz_rec_put(W3E, sizeof W3E, &at, 4, sh.data, sh.len) == GZ_OK);
+        e.len = at;
+        CHECK(gz_xb_load(&X, &locked, e) == GZ_XB_OK && X.have_held);
+        CHECK(gz_rec_put(W3E, sizeof W3E, &at, 6, (const uint8_t *)"x", 1) == GZ_OK);
+        e.len = at;
+        CHECK(gz_xb_load(&X, &locked, e) == GZ_XB_CORRUPT);
+        at = 0;                                                         /* the old scope field: unknown now */
+        CHECK(gz_rec_put(W3E, sizeof W3E, &at, 0, SCOPE, 32) == GZ_OK && gz_rec_put(W3E, sizeof W3E, &at, 2, sp.data, sp.len) == GZ_OK &&
+              gz_rec_put(W3E, sizeof W3E, &at, 4, sh.data, sh.len) == GZ_OK);
+        e.len = at;
+        CHECK(gz_xb_load(&X, &locked, e) == GZ_XB_CORRUPT);
+    }
     /* a held payout damaged: the engine's own check refuses it */
     CHECK(j1_make(1) == GZ_XE_HELD_OK);
     n = gz_xe_held_encode(&J1H, W3H, sizeof W3H);
@@ -4871,6 +4938,8 @@ static void test_w3_refusals(void)
     e.data = W3E; e.len = n;
     CHECK(gz_xb_load(&X, &locked, e) == GZ_XB_CORRUPT);
     /* the host's plan: nothing a locked member may run */
+    memcpy(W3H, hr.data, hr.len);                                       /* the payouts, kept past the host's run */
+    hr.data = W3H;
     planned_host(4, NULL);
     kp = rec_at(GZ_XE_REC_PLAN, 0);
     CHECK(kp >= 0);
@@ -4880,7 +4949,7 @@ static void test_w3_refusals(void)
     CHECK(gz_xb_load(&X, &locked, e) == GZ_XB_NOT_PAYOUT);
     CHECK(gz_xb_load(NULL, &locked, e) == GZ_XB_ARGUMENT);
     printf("W3: the bundle's refusals: format, gap, unknown field, another member's payouts, another scope, "
-           "a missing or extra field, a damaged payout, a host plan\n");
+           "a missing or extra field, a lobby id carried, a damaged payout, a host plan\n");
 }
 
 int main(void)

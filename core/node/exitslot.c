@@ -407,6 +407,12 @@ static gz_status_t xs_plan_scope(gz_node_t *c, const uint8_t scope[32], gz_actio
                    out);
 }
 
+gz_status_t gz_xs_plan_at_ack(gz_node_t *c, const uint8_t scope[32], gz_action_list_t *out)
+{
+    if (!gz_xs_on(c) || c->cfg.host) return GZ_OK;
+    return xs_plan_scope(c, scope, out);
+}
+
 gz_status_t gz_c_exit_live_scope(gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *funding,
                                  gz_action_list_t *out)
 {

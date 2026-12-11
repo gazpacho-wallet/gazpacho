@@ -181,6 +181,8 @@ static int status(void *be, gz_api_status_facts *f)
     f->watcher_runs = a->lw_runs;
     f->watching_reason = a->lw_reason ? a->lw_reason : a->lw_runs ? NULL : "no_bundle";
     if (a->lw_runs && a->lw_watching) f->has_something_to_watch = 1;
+    /* rev207b M-4: a bundle refused, damaged or gone: nothing pays at E while locked (at_risk headline) */
+    if (a->lw_take_out) f->locked_flags |= GZ_API_LF_SOMETHING_TO_TAKE_OUT;
     f->as_of_height = f->chain_height;
     /* 11.4: the core's attention items (kind 7), with their lobby's role */
     if (w == GZ_API_WALLET_UNLOCKED) {

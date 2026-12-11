@@ -1160,7 +1160,9 @@ static void pf_position(gzp_exec_t *ex, gz_chpf_entry_t *e, gz_batch_id_t id);
  * them, by scope, while its exit has not ended; the bundle is written whole
  * from them, at every unlocked start (exit.md W4: rebuilt from the journal)
  * and in the save of a batch that changes them, before that save is
- * confirmed: so before the round_ack that batch carries (exit.md 3.3).
+ * confirmed. The member's exit_plan is saved in its ack's batch (signslot.c,
+ * rev207b M-1), so the plan is in the bundle before round_ack; payouts_held
+ * joins it in the round-outcome batch once G2 is wired (exit.md 3.3, 6.6).
  *
  * Only a live member's design-2 factory goes in: one with both records
  * whose entry loads (a host plan and a design-1 plan never have payouts
@@ -1739,9 +1741,10 @@ int gzp_exec_wait_unlocked(gzp_exec_t *ex)
         gzp_chain_restart(ex->chain);
         (void)gzp_lwatch_start(ex->lw, ex->pf, ex->chain, ex->opt->test_commands);
         if (ex->api) {
-            ex->api->lw_runs = ex->lw->running;
-            ex->api->lw_reason = ex->lw->reason;
+            ex->api->lw_runs = ex->lw->status_runs;
+            ex->api->lw_reason = ex->lw->status_reason;
             ex->api->lw_watching = ex->lw->n_ch > 0;
+            ex->api->lw_take_out = ex->lw->status_take_out;
         }
     }
     for (;;) {
@@ -1763,7 +1766,7 @@ int gzp_exec_wait_unlocked(gzp_exec_t *ex)
     }
     if (ex->lw) {
         gzp_lwatch_stop(ex->lw);
-        if (ex->api) ex->api->lw_runs = 0, ex->api->lw_reason = NULL, ex->api->lw_watching = 0;
+        if (ex->api) ex->api->lw_runs = 0, ex->api->lw_reason = NULL, ex->api->lw_watching = 0, ex->api->lw_take_out = 0;
     }
     free(fds);
     if (rc == GZP_RUN_RESTART) gzp_log("node-starting-unlocked");

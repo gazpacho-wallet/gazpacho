@@ -49,12 +49,20 @@ typedef struct {
     uint32_t n_ch;
     uint64_t entries;
     uint32_t n_exits;              /* design-2 factories run from the bundle */
-    const char *bundle_reason;     /* NULL, no_bundle, bundle_damaged, bundle_refused */
+    const char *bundle_reason;     /* NULL, no_bundle, bundle_damaged, bundle_refused, bundle_missing */
+    /* rev207b M-4: the bundle does not run as written (damaged, an older copy, an entry refused, or gone after
+     * one was written): no factory of it pays at E. The status says nobody watches (bundle_refused, 4.7) with
+     * something to take out (at_risk), though the penalties still run. */
+    int bundle_bad;
+    int status_runs;               /* what the local API says (local-api.md 4.7): watcher_runs */
+    const char *status_reason;     /* watching.reason */
+    int status_take_out;           /* GZ_API_LF_SOMETHING_TO_TAKE_OUT */
     uint32_t tip;
     int no_chain;                  /* no chain port: nobody can watch (reason no_chain); a test build still
                                     * takes its injected reports, and sends nothing */
     uint32_t n_pending;            /* penalties ever made pending (M-2); the stop line counts those not yet buried */
     uint64_t rebroadcasts;
+    uint32_t watch_refused;        /* watches the chain worker refused (rev207b L-2): said at the stop */
     char in[8192];
     size_t in_len;
 } gzp_lwatch_t;

@@ -13,6 +13,7 @@
 #include "gazpacho/command.h"
 #include "gazpacho/envelope.h"
 #include "gazpacho/exit_bundle.h"
+#include "gazpacho/node.h"
 #include "gazpacho/runner.h"
 #include "gzp.h"
 
@@ -29,6 +30,12 @@ static gz_chw_file_t FILES[GZP_LW_MAX_CH];
 #define LW_BURIAL 3u   /* B's default (gz_node_config_t.funding_burial); no option sets B today. Below the
                           * channel part's CHP_BURY (6), which releases the node's watches (C486 (3)) */
 #define LW_MAX_PENDING (GZP_LW_MAX_CH * 2u * GZ_CH_MAX_PENALTY)
+/* rev207b L-2: every watch the locked watcher can hold at once fits the chain worker's: the exit engines
+ * (the node's own bound per engine, GZ_NODE_EXIT_WATCHES; an entry deeper than the node plans is refused at
+ * load), each channel's funding output, each pending penalty's outpoint, and a breach's payment outputs. */
+#define LW_EXIT_STEPS (GZ_NODE_EXIT_MAX_DEPTH + 2u)
+#define LW_WATCHES (GZ_XB_MAX_FACTORIES * 3u * LW_EXIT_STEPS + GZP_LW_MAX_CH + LW_MAX_PENDING + GZP_LW_MAX_CH * GZ_CH_MAX_HTLC)
+_Static_assert(LW_WATCHES <= GZP_MAX_WATCHES, "the locked watcher may ask for more watches than the chain worker holds");
 static struct {
     uint32_t ch, pen;
     uint8_t txid[32], prev_txid[32];
@@ -69,7 +76,7 @@ static uint8_t XRBYTES[1u << 20];
 static gz_action_t XACT[GZ_XE_MAX_STEP_ACTIONS];
 static uint8_t XABYTES[GZ_XE_MAX_STEP_BYTES + 65536u];
 static gz_action_list_t XL;
-static gz_batch_id_t XPEND[64];
+static gz_batch_id_t XPEND[GZ_XE_MAX_STEP_ACTIONS];   /* one save per action at most (XACT): none left unconfirmed (L-4) */
 static size_t N_XPEND;
 static uint64_t X_INC;
 static gzp_lwatch_t *XW;   /* the watcher the runner's actions go through */
@@ -120,6 +127,7 @@ static void x_exec(void *ctx, const gz_action_t *a)
             }
         }
         if (N_XPEND < sizeof XPEND / sizeof XPEND[0]) XPEND[N_XPEND++] = a->u.save.batch;
+        else gzp_log("lwatch-exit-save-unconfirmed batch=%llu", (unsigned long long)a->u.save.batch.sequence);   /* never: sized */
         break;
     case GZ_ACTION_BROADCAST:
         x_log_tx("broadcast", a->u.broadcast.tx.data, a->u.broadcast.tx.len);
@@ -137,15 +145,19 @@ static void x_exec(void *ctx, const gz_action_t *a)
     case GZ_ACTION_WATCH_TX:
         gzp_hex(a->u.watch_tx.txid, 32, hex);
         gzp_log("lwatch-exit-watch-tx txid=%s", hex);
-        if (gzp_chain_watch_tx(w->chain, a->u.watch_tx.txid, a->u.watch_tx.depth, a->u.watch_tx.gen) != 0)
+        if (gzp_chain_watch_tx(w->chain, a->u.watch_tx.txid, a->u.watch_tx.depth, a->u.watch_tx.gen) != 0) {
             gzp_log("lwatch-watch-refused txid=%s", hex);
+            w->watch_refused++;   /* loud: what waits on it never comes (L-2) */
+        }
         break;
     case GZ_ACTION_WATCH_OUTPOINT:
         gzp_hex(a->u.watch_outpoint.outpoint.txid, 32, hex);
         gzp_log("lwatch-exit-watch-outpoint txid=%s vout=%u", hex, (unsigned)a->u.watch_outpoint.outpoint.vout);
         if (gzp_chain_watch_outpoint(w->chain, a->u.watch_outpoint.outpoint.txid, a->u.watch_outpoint.outpoint.vout,
-                                     a->u.watch_outpoint.depth, a->u.watch_outpoint.gen) != 0)
+                                     a->u.watch_outpoint.depth, a->u.watch_outpoint.gen) != 0) {
             gzp_log("lwatch-watch-refused txid=%s", hex);
+            w->watch_refused++;   /* loud: what waits on it never comes (L-2) */
+        }
         break;
     case GZ_ACTION_UNWATCH:
         (void)gzp_chain_unwatch(w->chain, a->u.unwatch.is_tx, a->u.unwatch.what.txid, a->u.unwatch.what.vout);
@@ -187,8 +199,12 @@ static void x_start(gzp_lwatch_t *w)
     gz_bytes_t contents, e;
     XW = w;
     w->bundle_reason = why;
+    /* a bundle was written once (the store record's counter) and is gone now: what it held pays nobody */
+    if (!c && why && strcmp(why, "no_bundle") == 0 && w->pf->rec_bundle_seen > 0) w->bundle_reason = "bundle_missing";
     if (!c) {
-        gzp_log("lwatch-bundle state=none reason=%s", why ? why : "no_bundle");
+        w->bundle_bad = w->bundle_reason && strcmp(w->bundle_reason, "no_bundle") != 0;
+        gzp_log("lwatch-bundle state=none reason=%s counter=%llu seen=%llu", w->bundle_reason ? w->bundle_reason : "no_bundle",
+                (unsigned long long)w->pf->bundle_refused_counter, (unsigned long long)w->pf->rec_bundle_seen);
         return;
     }
     contents.data = c;
@@ -203,6 +219,7 @@ static void x_start(gzp_lwatch_t *w)
         if (g == 0) break;
         if (g < 0) {
             w->bundle_reason = "bundle_damaged";
+            w->bundle_bad = 1;
             break;
         }
         if (!XS[N_XS]) {
@@ -214,6 +231,13 @@ static void x_start(gzp_lwatch_t *w)
             /* a refused entry is said; the others still run */
             gzp_log("lwatch-bundle-entry refused=%u index=%zu", (unsigned)r, i);
             w->bundle_reason = "bundle_refused";
+            w->bundle_bad = 1;
+            continue;
+        }
+        if (XS[N_XS]->plan.n_steps > LW_EXIT_STEPS) {   /* deeper than the node plans: past the watch budget (L-2) */
+            gzp_log("lwatch-bundle-entry refused=depth index=%zu steps=%u", i, (unsigned)XS[N_XS]->plan.n_steps);
+            w->bundle_reason = "bundle_refused";
+            w->bundle_bad = 1;
             continue;
         }
         gzp_log("lwatch-bundle-entry index=%zu member=%u end_height=%u payouts=%u", i, (unsigned)XS[N_XS]->plan.member,
@@ -221,6 +245,8 @@ static void x_start(gzp_lwatch_t *w)
         gz_action_list_reset(&XL);
         if (gz_xe_resume(XS[N_XS], &XL, &more) != GZ_OK) {
             gzp_log("lwatch-bundle-entry refused=resume index=%zu", i);
+            w->bundle_reason = "bundle_refused";
+            w->bundle_bad = 1;
             continue;
         }
         x_submit();
@@ -272,7 +298,32 @@ static void load_one(void *ctx, const gz_chpf_entry_t *e)
     else w->reason = "penalty_file_short";
 }
 
+/* What the local API says (local-api.md 4.7; rev207b M-4). A bundle that
+ * does not run as written: nobody_locked, bundle_refused, something to take
+ * out (the headline nobody_watching_at_risk: nothing will pay at E); the
+ * penalties still run. */
+static void lw_status(gzp_lwatch_t *w)
+{
+    w->status_runs = w->running;
+    w->status_reason = w->reason;
+    w->status_take_out = 0;
+    if (w->running && w->bundle_bad) {
+        w->status_runs = 0;
+        w->status_reason = "bundle_refused";
+        w->status_take_out = 1;
+    }
+}
+
+static int lw_start(gzp_lwatch_t *w, gzp_pfile_t *pf, gzp_chain_t *chain, int test_commands);
+
 int gzp_lwatch_start(gzp_lwatch_t *w, gzp_pfile_t *pf, gzp_chain_t *chain, int test_commands)
+{
+    int r = lw_start(w, pf, chain, test_commands);
+    lw_status(w);
+    return r;
+}
+
+static int lw_start(gzp_lwatch_t *w, gzp_pfile_t *pf, gzp_chain_t *chain, int test_commands)
 {
     uint32_t i;
     memset(w, 0, sizeof *w);
@@ -320,20 +371,22 @@ int gzp_lwatch_start(gzp_lwatch_t *w, gzp_pfile_t *pf, gzp_chain_t *chain, int t
             return -1;
         }
     }
+    lw_status(w);
     gzp_log("lwatch state=%s reason=%s channels=%u entries=%llu file_count=%llu record_count=%llu file=%s newer=%d "
-            "exits=%u bundle=%s",
-            w->no_chain ? "nobody_locked" : "watcher_locked", w->reason ? w->reason : "null", (unsigned)w->n_ch,
+            "exits=%u bundle=%s take_out=%d",
+            w->no_chain || !w->status_runs ? "nobody_locked" : "watcher_locked",
+            w->status_reason ? w->status_reason : "null", (unsigned)w->n_ch,
             (unsigned long long)w->entries, (unsigned long long)pf->count, (unsigned long long)pf->rec_count,
             gzp_pfile_state_name(pf->state), pf->newer_kept, (unsigned)w->n_exits,
-            w->bundle_reason ? w->bundle_reason : "ok");
+            w->bundle_reason ? w->bundle_reason : "ok", w->status_take_out);
     return 0;
 }
 
 void gzp_lwatch_stop(gzp_lwatch_t *w)
 {
     if (w->running)
-        gzp_log("lwatch stopped channels=%u pending=%u rebroadcasts=%llu exits=%u", (unsigned)w->n_ch,
-                (unsigned)still_pending(w), (unsigned long long)w->rebroadcasts, (unsigned)N_XS);
+        gzp_log("lwatch stopped channels=%u pending=%u rebroadcasts=%llu exits=%u watch_refused=%u", (unsigned)w->n_ch,
+                (unsigned)still_pending(w), (unsigned long long)w->rebroadcasts, (unsigned)N_XS, (unsigned)w->watch_refused);
     memset(FILES, 0, sizeof FILES);
     memset(PENDING, 0, sizeof PENDING);
     for (uint32_t k = 0; k < GZ_XB_MAX_FACTORIES; k++) {
@@ -390,8 +443,10 @@ static void pend(gzp_lwatch_t *w, uint32_t ch, uint32_t pen, const gz_chw_pen_t 
     gzp_hex(p->prev_txid, 32, a);
     gzp_log("lwatch-watch-outpoint txid=%s vout=%u", a, (unsigned)p->prev_vout);
     /* watched to LW_BURIAL: its spend is reported at each depth up to buried */
-    if (gzp_chain_watch_outpoint(w->chain, p->prev_txid, p->prev_vout, LW_BURIAL, 0) != 0)
+    if (gzp_chain_watch_outpoint(w->chain, p->prev_txid, p->prev_vout, LW_BURIAL, 0) != 0) {
         gzp_log("lwatch-watch-refused txid=%s vout=%u", a, (unsigned)p->prev_vout);
+        w->watch_refused++;   /* loud: what waits on it never comes (L-2) */
+    }
 }
 
 /* A new tip: every pending penalty again. */
@@ -483,8 +538,10 @@ static void act_on(gzp_lwatch_t *w, uint32_t fi, const gz_chain_event_t *ce)
         } else if (x->kind == GZ_CHW_ACT_WATCH) {
             gzp_hex(x->txid, 32, a);
             gzp_log("lwatch-watch-outpoint txid=%s vout=%u", a, (unsigned)x->vout);
-            if (gzp_chain_watch_outpoint(w->chain, x->txid, x->vout, 1, 0) != 0)
+            if (gzp_chain_watch_outpoint(w->chain, x->txid, x->vout, 1, 0) != 0) {
                 gzp_log("lwatch-watch-refused txid=%s vout=%u", a, (unsigned)x->vout);
+                w->watch_refused++;   /* loud: what waits on it never comes (L-2) */
+            }
         }
     }
 }

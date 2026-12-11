@@ -13,7 +13,9 @@
  *              (magic GZWATLOG). KWP and KWL: labels "watch penalties" and
  *              "watch log" (storage-encryption.md 4.4).
  *
- * KB and the store record (`penalty_file_id`, `penalty_count`) live in the
+ * KB and the store record (`penalty_file_id`, `penalty_count`,
+ * `bundle_counter_seen`; 32 bytes, a 24-byte record of an older build reads
+ * with none seen) live in the
  * key store, outside the data folder, so a copy or rollback of the folder
  * alone does not carry them back (8.7.3). This build has ONE key store: the
  * test build's stand-in folder (--test-key-store DIR: DIR/kb and
@@ -65,6 +67,11 @@ typedef struct {
     uint8_t bundle_id[16];
     uint64_t bundle_counter;       /* the last written or read; 0 none */
     int bundle_known;              /* bundle_id holds the file's */
+    uint64_t rec_bundle_seen;      /* the store record's bundle_counter_seen (8.7.4 rule 7) */
+    int rec_ok;                    /* a store record was read or written */
+    uint64_t bundle_refused_counter; /* the counter of a copy refused as older, 0 none */
+    int bundle_set_aside;          /* a bundle that did not open was kept as watch.gzw.bad */
+    int bundle_seen_failed;        /* an opened bundle's counter could not be stored */
 } gzp_pfile_t;
 
 /* Opens the key store and the penalty file. `create` (the unlocked node):
@@ -113,8 +120,12 @@ int gzp_pfile_log_reset(gzp_pfile_t *pf);
  * gazpacho/exit_bundle.h's. 0, or -1 (nothing may depend on it). */
 int gzp_bundle_write(gzp_pfile_t *pf, const uint8_t *contents, size_t len);
 /* Its contents, malloc'd (the caller frees), or NULL with *why: "no_bundle"
- * (no file, or no key store) or "bundle_damaged" (it does not open under
- * this KB and network). */
+ * (no file, or no key store), "bundle_damaged" (it does not open under
+ * this KB and network) or "bundle_refused" (its counter is below the store
+ * record's bundle_counter_seen: an older copy, 8.7.4 rule 7). An opened
+ * bundle raises bundle_counter_seen to its counter. A write raises it too,
+ * and a new bundle (none, or one that does not open, kept aside as
+ * watch.gzw.bad) goes on from it. */
 uint8_t *gzp_bundle_read(gzp_pfile_t *pf, size_t *len, const char **why);
 
 const char *gzp_pfile_state_name(gzp_pf_state_t s);
