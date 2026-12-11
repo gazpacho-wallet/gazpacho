@@ -1,0 +1,34 @@
+name: spec checks (decision IDs)
+on:
+  # "edited": the body is checked again whenever it changes, without
+  # re-running the build workflow.
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+  # The queue has no pull request body; the check passes there so that it can
+  # be made required later (docs/notes/ci.md, "Rules for the workflow file").
+  merge_group:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: decision-ids-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  decision-ids:
+    name: decision IDs in the pull request body
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The check itself
+        run: python3 -I tests/tools/test_check_decision_ids.py
+      - name: Every [DEVIATION|UNCLEAR|OPTIONS|CRITICAL] line carries an ID like D-123-1
+        if: github.event_name == 'pull_request'
+        # The body goes through the environment, never into the script text.
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: python3 -I tools/check-decision-ids.py

@@ -38,7 +38,9 @@ See [`docs/ENGINEERING-CHECKLIST.md`](../docs/ENGINEERING-CHECKLIST.md) for all 
 
 ## Decisions made where the specification was silent
 
-<!-- Checklist item 25. Each decision, so it can be confirmed or overruled. Write "none" if there were none. -->
+<!-- Checklist item 25. Each decision, so it can be confirmed or overruled. Write "none" if there were none.
+One line each, ID first (CONTRIBUTING.md, "Reporting decisions"); CI checks the ID:
+D-<pr>-<n> [DEVIATION|UNCLEAR|OPTIONS|CRITICAL] title — designer/spec position — options — choice and reasoning — what would make us revisit it -->
 
 ## What is not tested
 

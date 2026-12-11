@@ -137,6 +137,12 @@ Guards: `core/superscalar/` stays byte for byte what `core/superscalar/IMPORT.md
 
 Locally: `sh tools/check-import.sh`
 
+### decision IDs in the pull request body (`.github/workflows/decision-ids.yml`)
+
+Guards: every line of a pull request body with one of the tags [DEVIATION], [UNCLEAR], [OPTIONS] or [CRITICAL] carries a decision ID such as `D-123-1` (CONTRIBUTING.md, "Reporting decisions"), so each decision can be followed to where it is ruled on. `tools/check-decision-ids.py` reads the body from the event through the environment, never from the script text; lines inside HTML comments and fenced code blocks are skipped. Its own test runs first. The workflow runs again when the body is edited, without re-running `ci.yml`. Until 2026-12-17 a missing ID is a warning; from that day it fails the check (`ENFORCE_FROM` in the script). In the merge queue there is no body, so only the test runs.
+
+Locally: `python3 -I tools/check-decision-ids.py body.md`
+
 ### no addresses or local paths
 
 Guards: no tracked file names a real machine or someone's computer. `tools/check-no-addresses.py` reads every file `git ls-files` lists, except `core/superscalar/` and binary files, and fails on:
