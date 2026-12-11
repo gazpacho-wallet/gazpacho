@@ -30,6 +30,15 @@ target_link_libraries(gazpacho_signer_vectors PUBLIC gazpacho_signing gazpacho_w
                       gazpacho_tree gazpacho_channel secp256k1)
 target_compile_options(gazpacho_signer_vectors PRIVATE ${GZ_NEW_CODE_WARNINGS} -pedantic -Wvla)
 
+# Test signing for tests/regtest/exit_regtest.c (core/exit): the test keys of
+# terms.md 11 and every signature that regtest driver needs, kept under
+# signer/ (docs/notes/signer.md 7.1). Linked by that test only; never shipped.
+add_library(gazpacho_signer_exit_test_keys STATIC tests/exit_test_keys.c)
+set_target_properties(gazpacho_signer_exit_test_keys PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+target_include_directories(gazpacho_signer_exit_test_keys PUBLIC ${GZ_SIGNER_DIR}/tests)
+target_link_libraries(gazpacho_signer_exit_test_keys PUBLIC gazpacho_superscalar secp256k1)
+target_compile_options(gazpacho_signer_exit_test_keys PRIVATE ${GZ_NEW_CODE_WARNINGS})
+
 # test_signer: the production library (fresh aux_rand always).
 # test_signer_vectors: the vectors build, the deterministic vectors exactly.
 add_executable(test_signer tests/test_signer.c)
