@@ -178,7 +178,11 @@ static void test_sizes(void)
                                      GZ_NODE_EXIT_SLOTS * GZ_NODE_EXIT_HOST_WATCHES + GZ_NODE_CLOSE_WATCHES);
     /* A member's exit engines and channel part fit the same share (a host's channel part watches nothing). */
     CHECK(GZ_NODE_EXIT_WATCHES + CHP_MAX_WATCHES <= GZ_NODE_EXIT_SLOTS * GZ_NODE_EXIT_HOST_WATCHES);
-    CHECK(GZ_NODE_MAX_WATCHES <= 1024);         /* the program's chain worker holds 1024 (GZP_MAX_WATCHES, P5) */
+    /* qrstack M-1: a channel's slots hold its funding output and every penalty input of a breach with the most
+     * payments, with the locked watcher's claims counted apart: claims never take a live penalty's slot. */
+    CHECK(CHP_CH_WATCHES == 1u + GZ_CH_MAX_PENALTY + CHP_LWC_MAX);
+    CHECK(CHP_MAX_WATCHES == GZ_NODE_MAX_CHANNELS * (1u + GZ_CH_MAX_PENALTY + CHP_LWC_MAX));
+    CHECK(GZ_NODE_MAX_WATCHES <= 1024);        /* the program's chain worker holds 1024 (GZP_MAX_WATCHES, P5) */
 }
 
 /* ---- 2. no exit memory: leave-alone answers 503 -------------------------- */
