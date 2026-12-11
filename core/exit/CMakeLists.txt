@@ -53,3 +53,21 @@ lib=$<TARGET_LINKER_FILE:gazpacho_tree_import>;$<TARGET_LINKER_FILE:gazpacho_sup
     COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tools/mutate-exit.py --cfg ${CMAKE_CURRENT_BINARY_DIR}/exit_mutants.cfg)
   set_tests_properties(exit_mutants PROPERTIES TIMEOUT 1200)
 endif()
+
+# The member's exit engine on its design-2 payouts against a real Bitcoin Core
+# regtest node (GZ_BITCOIN_BIN: the folder holding bitcoind; skipped without
+# it; DESIGN-2-BUILD.md 4.1 pieces W1 and W2): RD2-1 (the distribution at E),
+# RD2-2 (the root kickoff published: the tree payout below it), RD2-3 (the
+# path to the leaf kickoff: the leaf transaction, then the channel and spare
+# payouts) and RD2-6 (the host's commitment in the mempool: replaced by the
+# channel payout and its child within the gain, and not beyond it).
+add_executable(exit_regtest ${PROJECT_SOURCE_DIR}/tests/regtest/exit_regtest.c)
+# the test keys and every signature: gazpacho_signer_exit_test_keys (signer/CMakeLists.txt; docs/notes/signer.md 7.1)
+target_link_libraries(exit_regtest PRIVATE gazpacho_exit gazpacho_tree_import gazpacho_signer_exit_test_keys)
+target_compile_options(exit_regtest PRIVATE ${GZ_NEW_CODE_WARNINGS})
+if(GZ_PYTHON3)
+  add_test(NAME exit_payout_regtest
+    COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tests/regtest/exit_regtest.py $<TARGET_FILE:exit_regtest>
+            ${CMAKE_CURRENT_BINARY_DIR}/exit_regtest_work)
+  set_tests_properties(exit_payout_regtest PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+endif()

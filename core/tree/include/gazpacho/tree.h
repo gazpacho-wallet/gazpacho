@@ -993,4 +993,47 @@ int gz_tree_d2_digest(const gz_tree_t *t, const gz_payouts_t *ps, const uint8_t 
                       const uint8_t funding_txid[32], uint32_t funding_vout, uint64_t funding_amount,
                       const gz_tree_participant_t *parts, size_t np, uint8_t *buf, size_t cap, uint8_t out[32]);
 
+
+/* ---------------------- the zero-balance gate on a design-2 held set (C4) */
+
+/* Built on tentative owner decisions (2026-12-07). safety-rule.md 12 and
+ * DESIGN-2-BUILD.md 4.1 piece C4: a design-2 factory's held set passes the
+ * gate only if it is exactly what the rules build again. `held_tx[i]`,
+ * `held_len[i]` are the unsigned bytes the member holds and signed: the tree
+ * transactions in tree order, then the payouts in gz_tree_payouts' order
+ * (the distribution first), as the creation tier lists them (G1). */
+typedef struct {
+    const gz_tree_build_in_t *bi;      /* the rules' inputs (terms and proposal), profile D2 */
+    const gz_tree_crypto_t *crypto;
+    uint32_t end_height;               /* E (record 24); the builder's own end height is 0 under D2 */
+    uint32_t own;                      /* the member's position, from 0 */
+    const uint8_t *own_script;         /* its payout script (34), from its own ready */
+    const uint8_t *const *held_tx;
+    const size_t *held_len;
+    size_t n_held;
+    /* work space, the caller's (large): */
+    gz_tree_t *t;
+    gz_payouts_t *ps;
+    uint8_t (*scripts)[34];            /* GZ_TREE_MAX_MEMBERS entries */
+    uint8_t *buf;                      /* at least GZ_PAYOUT_TX_MAX bytes */
+    size_t cap;
+} gz_tree_held_d2_t;
+
+/* The check: the tree rebuilt (gz_tree_build, profile D2) equals the held
+ * tree transactions byte for byte, in number and order, and passes
+ * gz_tree_d2_tree_check; the payouts rebuilt (gz_tree_payouts at E and the
+ * tree's rate) are exactly as many as held; the payout scripts, read from
+ * the held distribution transaction's outputs, pass gz_tree_d2_scripts with
+ * the member's own; every payout rebuilt with them (gz_payout_tx) equals
+ * the held bytes; and gz_tree_d2_payout_check passes on the member's path
+ * (its capacity floor, every amount, lock time and nSequence). 1 if all
+ * hold, else 0 (fail closed: any NULL, any length, any byte). */
+int gz_tree_held_d2_check(const gz_tree_held_d2_t *h);
+
+/* gz_tree_profile_in_t.design2_payouts for a held set: `ctx` is a
+ * gz_tree_held_d2_t; 1 only if the tree the profile read from the bytes is
+ * the held set's tree (same transactions, in order) and the set passes
+ * gz_tree_held_d2_check. */
+int gz_tree_held_d2_payouts(void *ctx, const gz_tree_t *t);
+
 #endif

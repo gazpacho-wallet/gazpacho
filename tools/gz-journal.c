@@ -34,10 +34,11 @@ static const struct { uint32_t type; const char *name; } NAMES[] = {
     {0x00020002, "round_started"}, {0x00020004, "round_proposal"}, {0x00020006, "exposure"},
     {0x00020008, "round_signed"}, {0x0002000a, "round_completed"}, {0x0002000c, "ack_received"},
     {0x0002000e, "round_ended"}, {0x00020010, "exposure_archived"}, {0x00030002, "funding_plan"}, {0x00030004, "funding_signed"},
-    {0x00030006, "funding_status"}, {0x00050002, "channel_open"}, {0x00050004, "penalty_record"},
-    {0x00050006, "commit0"}, {0x00050008, "signed_other"}, {0x0005000a, "own_commitment"},
-    {0x0005000c, "revocation_in"}, {0x0005000e, "release"}, {0x00050010, "local_secret"}, {0x00050012, "refused"},
-    {0x00050014, "channel_status"}, {0x00050018, "locked_claim"}, {0x7e570001, "test_ping"}, {0x7e570002, "test_ping_sent"}};
+    {0x00030006, "funding_status"}, {0x00030008, "tree_profile"}, {0x00050002, "channel_open"},
+    {0x00050004, "penalty_record"}, {0x00050006, "commit0"}, {0x00050008, "signed_other"},
+    {0x0005000a, "own_commitment"}, {0x0005000c, "revocation_in"}, {0x0005000e, "release"},
+    {0x00050010, "local_secret"}, {0x00050012, "refused"}, {0x00050014, "channel_status"},
+    {0x00050018, "locked_claim"}, {0x7e570001, "test_ping"}, {0x7e570002, "test_ping_sent"}};
 
 static const char *type_name(uint32_t t)
 {
