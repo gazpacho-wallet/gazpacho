@@ -130,6 +130,9 @@ gz_sg_err_t gz_sg_ch_bind(gz_signer_t *sg, const gz_sg_slot_t *slot, const gz_sg
         t.amount = L->out[0].value;
         e = GZ_SG_OK;
     }
+    /* C569 (c), MT-54: with a tree held for the scope, the kickoff and the
+     * leaf must be two of its transactions (refused otherwise) */
+    if (e == GZ_SG_OK && !sg_held_names(sg, slot->scope, ktxid, t.funding_txid)) e = GZ_SG_E_OUTPOINT;
     memset(K, 0, sizeof *K);
     memset(L, 0, sizeof *L);
     if (e != GZ_SG_OK) return e;
