@@ -61,6 +61,7 @@
 #define CHP_REC_S4      0x0005000eu
 #define CHP_REC_LOCAL   0x00050010u
 #define CHP_REC_STATUS  0x00050014u
+#define CHP_REC_LWCLAIM 0x00050018u   /* locked_claim (rev2nd203 M-6) */
 
 /* The stand-in terms of a test-build channel (channel.md 4, 6; ch_world.h's):
  * until the opening (SL2-B9) brings the factory's own. */
@@ -223,7 +224,8 @@ static chp_chan_t *find_free(chp_t *p)
  * P2A), as tests/channel/ch_world.h makes them, until design 2's held tree
  * gives the real ones (DESIGN-2-BUILD d2:B2, SL2-B9). */
 #ifdef GZ_TEST_KINDS /* channels open only through the test command until SL2-B9 */
-static int standin_leaf(gz_node_t *c, chp_chan_t *k, const uint8_t host_f[33], const uint8_t member_f[33])
+static int standin_leaf(gz_node_t *c, chp_chan_t *k, const uint8_t host_f[33], const uint8_t member_f[33],
+                        const uint8_t *parent)
 {
     gz_ch_tx_t *kp = &P(c)->tx[0], *lp = &P(c)->tx[1];
     uint8_t spk[34], label[64], kick_txid[32];
@@ -235,7 +237,14 @@ static int standin_leaf(gz_node_t *c, chp_chan_t *k, const uint8_t host_f[33], c
     memcpy(label + 32, k->scope, 32);
     kp->version = 3;
     kp->n_in = 1;
-    gz_ch_sha256(label, sizeof label, kp->in[0].txid);
+    if (parent) {
+        /* a regtest test's real, keyless parent (CH_OPEN's 30): the stand-in
+         * path can then be put on a chain (program_locked_regtest) */
+        memcpy(kp->in[0].txid, parent, 32);
+        kp->in[0].vout = gz_get_u32(parent + 32);
+    } else {
+        gz_ch_sha256(label, sizeof label, kp->in[0].txid);
+    }
     kp->in[0].sequence = 0xFFFFFFFFu;
     kp->n_out = 2;
     kp->out[0].value = CHP_KICK;
@@ -879,6 +888,38 @@ static gz_status_t log_batch(chp_chan_t *k, uint32_t flags, const gz_che_out_t *
     return st;
 }
 
+/* Test builds: the host's own commitment as completed, signed, so that a
+ * regtest test can publish it once it is revoked (R2-9's "the host
+ * publishes a revoked commitment"). Nothing in other builds. */
+static gz_status_t log_own_raw(gz_node_t *c, chp_chan_t *k, const gz_che_persist_t *snap, gz_action_list_t *out)
+{
+#ifdef GZ_TEST_KINDS
+    gz_ch_commit_t *cm = &P(c)->live[0];   /* scratch */
+    uint8_t *raw = P(c)->rec;               /* scratch */
+    size_t len = 0;
+    text_t t;
+    if (snap->own_n == GZ_CHE_NONE ||
+        gz_ch_build_commitment(c->cfg.secp, &snap->own_state, (gz_ch_side_t)k->role, cm) != GZ_CH_OK)
+        return GZ_OK;
+    cm->tx.in[0].n_wit = 1;
+    cm->tx.in[0].wit[0].len = 64;
+    memcpy(cm->tx.in[0].wit[0].b, snap->own_sig, 64);
+    if (gz_ch_tx_serialize(&cm->tx, 1, raw, CHP_REC_MAX, &len) != GZ_CH_OK || 2 * len + 64 > sizeof t.s) return GZ_OK;
+    t_head(&t, "chan-own-raw", k);
+    t_str(&t, " n=");
+    t_n(&t, snap->own_n);
+    t_str(&t, " hex=");
+    t_hex(&t, raw, len);
+    return log_text(out, &t);
+#else
+    (void)c;
+    (void)k;
+    (void)snap;
+    (void)out;
+    return GZ_OK;
+#endif
+}
+
 /* Carry out one engine call's actions, in order. */
 static gz_status_t apply(gz_node_t *c, chp_chan_t *k, gz_action_list_t *out)
 {
@@ -898,6 +939,8 @@ static gz_status_t apply(gz_node_t *c, chp_chan_t *k, gz_action_list_t *out)
                 }
             }
             st = log_batch(k, a->records, o, out);
+            if (st == GZ_OK && k->role == GZ_CH_SIDE_HOST && (a->records & (GZ_CHE_REC_S2 | GZ_CHE_REC_COMMIT0)))
+                st = log_own_raw(c, k, &o->snap, out);
         } else if (a->kind == GZ_CHE_ACT_SEND) {
             st = send_msg(c, k, &a->msg, out);
         }
@@ -1043,11 +1086,36 @@ static gz_status_t watch_outpoint(chp_chan_t *k, gz_action_list_t *out, const ui
     return gz_action_list_add(out, &a);
 }
 
-/* Free the slot of a watched outpoint and ask the chain port to forget it. */
+/* Whether a locked-watcher claim of channel k not yet checked waits on the
+ * outpoint (C486 (2)): its proof is a spend of it the chain shows. */
+static int claim_waits(const chp_chan_t *k, const uint8_t txid[32], uint32_t vout)
+{
+    for (uint32_t j = 0; j < k->n_lwc; j++)
+        if (!k->lwc[j].checked && k->lwc[j].prev_vout == vout && memcmp(k->lwc[j].prev_txid, txid, 32) == 0)
+            return 1;
+    return 0;
+}
+
+/* Whether a penalty still sent at every tip spends the outpoint (H-1). */
+static int penalty_waits(const chp_chan_t *k, const uint8_t txid[32], uint32_t vout)
+{
+    for (uint32_t j = 0; j < k->n_retry; j++) {
+        const gz_chw_pen_t *q = &k->file.pen[k->retry[j].pen];
+        if (q->prev_vout == vout && memcmp(q->prev_txid, txid, 32) == 0) return 1;
+    }
+    return 0;
+}
+
+/* Free the slot of a watched outpoint and ask the chain port to forget it.
+ * Never while a locked-watcher claim on it is unchecked (C486 (2), fail
+ * closed: the chain port would no longer report the spend that proves it):
+ * a buried penalty or a dropped breach keeps that slot, said, and the
+ * claim's check frees it (lwc_seen). */
 static gz_status_t unwatch(chp_chan_t *k, gz_action_list_t *out, const uint8_t txid[32], uint32_t vout)
 {
     gz_action_t a = {.kind = GZ_ACTION_UNWATCH};
     uint8_t op[36];
+    if (claim_waits(k, txid, vout)) return log_line(out, "chan-watch-kept", k, "why=unchecked_claim");
     memcpy(op, txid, 32);
     gz_put_u32(op + 32, vout);
     for (uint32_t i = 0; i < CHP_CH_WATCHES; i++) {
@@ -1210,6 +1278,207 @@ static uint32_t live_of(gz_node_t *c, chp_chan_t *k, gz_chw_live_t live[3])
     return n;
 }
 
+/* ---- the locked watcher's claims (storage 8.7.4 rule 6; rev2nd203 M-6) ---- */
+
+/* Penalty j of the file as gz_ch_penalty_signed_t (the penalty file's entry,
+ * gz_chpf_entry_t): its fields, and its signed bytes when they fit. */
+static void pen_signed(const gz_chw_file_t *f, uint32_t j, gz_ch_penalty_signed_t *o)
+{
+    const gz_chw_pen_t *q = &f->pen[j];
+    const uint8_t *raw = gz_chw_raw(f, j);
+    memset(o, 0, sizeof *o);
+    o->target = q->target;
+    o->htlc = q->htlc;
+    memcpy(o->txid, q->txid, 32);
+    memcpy(o->prev_txid, q->prev_txid, 32);
+    o->prev_vout = q->prev_vout;
+    o->in_value = q->in_value;
+    o->out_value = q->out_value;
+    o->fee = q->fee;
+    o->vsize = q->vsize;
+    if (raw && q->len <= sizeof o->raw) {
+        o->len = q->len;
+        memcpy(o->raw, raw, q->len);
+    }
+}
+
+/* The penalty of channel k's own file a claim names: the entry for the
+ * claim's n, and in it the penalty with the claim's txid. NULL when the
+ * file holds none: a claim the node did not make is recorded nowhere. */
+static const gz_chw_pen_t *claim_penalty(const chp_chan_t *k, const gz_chpf_claim_t *cl)
+{
+    for (uint32_t i = 0; i < k->file.n_entries; i++) {
+        const gz_chw_entry_t *en = &k->file.e[i];
+        if (en->n != cl->n) continue;
+        for (uint32_t j = en->first; j < (uint32_t)en->first + en->count && j < k->file.n_pen; j++)
+            if (memcmp(k->file.pen[j].txid, cl->penalty_txid, 32) == 0) return &k->file.pen[j];
+    }
+    return NULL;
+}
+
+static int lwc_find(const chp_chan_t *k, const uint8_t penalty_txid[32])
+{
+    for (uint32_t i = 0; i < k->n_lwc; i++)
+        if (memcmp(k->lwc[i].c.penalty_txid, penalty_txid, 32) == 0) return (int)i;
+    return -1;
+}
+
+static gz_status_t save_lwc(gz_node_t *c, const chp_chan_t *k, uint32_t i, gz_action_list_t *out)
+{
+    uint8_t *b = P(c)->rec, enc[GZ_CHPF_CLAIM_LEN], checked = k->lwc[i].checked;
+    size_t at = 0;
+    gz_status_t st = GZ_OK;
+    gz_chpf_claim_encode(&k->lwc[i].c, enc);
+#define PUT(t, v, n) if (st == GZ_OK) st = gz_rec_put(b, CHP_REC_MAX, &at, (t), (v), (n))
+    PUT(2, k->channel_id, 32);
+    PUT(4, enc, sizeof enc);
+    PUT(6, &checked, 1);
+#undef PUT
+    return st == GZ_OK ? save_rec(out, CHP_REC_LWCLAIM, b, at) : st;
+}
+
+static gz_status_t lwc_line(gz_action_list_t *out, const char *what, const chp_chan_t *k, uint32_t i, const char *rest)
+{
+    text_t t;
+    t_head(&t, what, k);
+    t_str(&t, " n=");
+    t_u64(&t, k->lwc[i].c.n);
+    t_str(&t, " penalty=");
+    t_txid(&t, k->lwc[i].c.penalty_txid);
+    t_str(&t, " written_while_locked=1 chain_checked=");
+    t_u64(&t, k->lwc[i].checked);
+    t_str(&t, k->lwc[i].checked ? " shown=fact" : " shown=reported_while_locked_not_checked");
+    if (rest) {
+        t_str(&t, " ");
+        t_str(&t, rest);
+    }
+    return log_text(out, &t);
+}
+
+/* A locked_claim record: the claim, kept (or its check raised). */
+static gz_status_t load_lwc(gz_node_t *c, const gz_record_t *rec)
+{
+    chp_chan_t *k;
+    gz_bytes_t v;
+    gz_chpf_claim_t cl;
+    const gz_chw_pen_t *pen;
+    int i;
+    if (!fix(rec->bytes, 2, 32, &v) || !(k = find_id(P(c), v.data)) || k->role != GZ_CH_SIDE_MEMBER)
+        return GZ_ERR_CORRUPT;
+    if (!fix(rec->bytes, 4, GZ_CHPF_CLAIM_LEN, &v) || gz_chpf_claim_decode(v.data, v.len, &cl) != GZ_CHPF_OK)
+        return GZ_ERR_CORRUPT;
+    if (!fix(rec->bytes, 6, 1, &v) || v.data[0] > 1) return GZ_ERR_CORRUPT;
+    if (!(pen = claim_penalty(k, &cl))) return GZ_ERR_CORRUPT;   /* recorded only for its own penalties */
+    if ((i = lwc_find(k, cl.penalty_txid)) < 0) {
+        if (k->n_lwc >= CHP_LWC_MAX) return GZ_ERR_CORRUPT;
+        i = (int)k->n_lwc++;
+        k->lwc[i].c = cl;
+        memcpy(k->lwc[i].prev_txid, pen->prev_txid, 32);
+        k->lwc[i].prev_vout = pen->prev_vout;
+        k->lwc[i].checked = 0;
+    }
+    if (v.data[0]) k->lwc[i].checked = 1;
+    return GZ_OK;
+}
+
+/* GZ_CMD_CHAN_LOCKED_CLAIMS: every claim of watch.gzl, given by the program
+ * at an unlocked start before any peer is contacted. Each that names this
+ * node's own penalty is recorded (one batch: the bracket merges the saves),
+ * written_while_locked, not yet checked; the outpoint its penalty spends is
+ * watched, so the chain's report decides. Anything else only gets a line. */
+static gz_status_t cmd_locked_claims(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
+{
+    chp_t *p = P(c);
+    gz_bytes_t v;
+    gz_status_t st = GZ_OK;
+    if (gz_rec_find(cmd, 12, &v) != 1 || v.len == 0 || v.len % GZ_CHPF_CLAIM_LEN != 0)
+        return result(out, cmd, 400, "bad_claims");
+    for (size_t at = 0; at < v.len && st == GZ_OK; at += GZ_CHPF_CLAIM_LEN) {
+        gz_chpf_claim_t cl;
+        chp_chan_t *k;
+        const gz_chw_pen_t *pen;
+        int i;
+        text_t t;
+        if (gz_chpf_claim_decode(v.data + at, GZ_CHPF_CLAIM_LEN, &cl) != GZ_CHPF_OK || !cl.written_while_locked) {
+            t.n = 0;
+            t.s[0] = 0;
+            t_str(&t, "chan-lwclaim-refused why=bad_claim");
+            st = log_text(out, &t);
+            continue;
+        }
+        k = find_id(p, cl.funding_txid);
+        if (!k || k->role != GZ_CH_SIDE_MEMBER || cl.funding_vout != 0 || !(pen = claim_penalty(k, &cl))) {
+            t.n = 0;
+            t.s[0] = 0;
+            t_str(&t, k ? "chan-lwclaim-refused why=unknown_penalty penalty=" : "chan-lwclaim-refused why=unknown_channel penalty=");
+            t_txid(&t, cl.penalty_txid);
+            st = log_text(out, &t);
+            continue;
+        }
+        if ((i = lwc_find(k, cl.penalty_txid)) >= 0) {   /* given again (a start before the log was reset) */
+            st = lwc_line(out, "chan-lwclaim-known", k, (uint32_t)i, NULL);
+            continue;
+        }
+        if (k->n_lwc >= CHP_LWC_MAX) {
+            st = log_line(out, "chan-lwclaim-full", k, NULL);
+            continue;
+        }
+        i = (int)k->n_lwc++;
+        k->lwc[i].c = cl;
+        memcpy(k->lwc[i].prev_txid, pen->prev_txid, 32);
+        k->lwc[i].prev_vout = pen->prev_vout;
+        k->lwc[i].checked = 0;
+        if ((st = save_lwc(c, k, (uint32_t)i, out)) != GZ_OK) break;
+        /* CHP_BURY (6), the channel part's, which releases this watch: the larger of the two
+         * burial depths (the locked watcher's LW_BURIAL is 3; C486 (3)) */
+        if ((st = watch_outpoint(k, out, pen->prev_txid, pen->prev_vout, CHP_BURY)) != GZ_OK) break;
+        st = lwc_line(out, "chan-lwclaim-recorded", k, (uint32_t)i, NULL);
+    }
+    return st == GZ_OK ? result(out, cmd, 200, NULL) : st;
+}
+
+/* An outpoint spent: the claims it proves become facts, by the node's own
+ * penalty file entry (gz_chpf_claim_fact), never by what the claim says. */
+static gz_status_t lwc_seen(gz_node_t *c, chp_chan_t *k, const gz_chain_event_t *ce, gz_action_list_t *out)
+{
+    chp_t *p = P(c);
+    gz_status_t st = GZ_OK;
+    for (uint32_t i = 0; i < k->n_lwc && st == GZ_OK; i++) {
+        gz_chpf_seen_t seen;
+        gz_chpf_entry_t *e = &p->lwe;
+        const gz_chw_entry_t *en = NULL;
+        if (k->lwc[i].checked || memcmp(k->lwc[i].prev_txid, ce->outpoint.txid, 32) != 0 ||
+            k->lwc[i].prev_vout != ce->outpoint.vout)
+            continue;
+        for (uint32_t j = 0; j < k->file.n_entries; j++)
+            if (k->file.e[j].n == k->lwc[i].c.n) en = &k->file.e[j];
+        if (!en) continue;
+        memset(e, 0, sizeof *e);
+        memcpy(e->funding_txid, k->channel_id, 32);
+        e->funding_vout = 0;
+        e->n = en->n;
+        for (uint32_t j = en->first; j < (uint32_t)en->first + en->count && j < k->file.n_pen && e->n_pen < GZ_CH_MAX_PENALTY; j++)
+            pen_signed(&k->file, j, &e->pen[e->n_pen++]);
+        memcpy(seen.txid, ce->txid, 32);
+        memcpy(seen.prev_txid, ce->outpoint.txid, 32);
+        seen.prev_vout = ce->outpoint.vout;
+        seen.confirmations = ce->confirmations;
+        if (!gz_chpf_claim_fact(&k->lwc[i].c, e, &seen)) {
+            st = lwc_line(out, "chan-lwclaim-unproven", k, i, NULL);
+            continue;
+        }
+        k->lwc[i].checked = 1;
+        if ((st = save_lwc(c, k, i, out)) != GZ_OK) break;
+        st = lwc_line(out, "chan-lwclaim-checked", k, i, NULL);
+        /* C486 (2): its slot freed once nothing waits on it any more: no other
+         * unchecked claim, no penalty still sent (a buried one let it go) */
+        if (st == GZ_OK && !claim_waits(k, ce->outpoint.txid, ce->outpoint.vout) &&
+            !penalty_waits(k, ce->outpoint.txid, ce->outpoint.vout))
+            st = unwatch(k, out, ce->outpoint.txid, ce->outpoint.vout);
+    }
+    return st;
+}
+
 static gz_status_t on_spent(gz_node_t *c, const gz_chain_event_t *ce, gz_action_list_t *out)
 {
     chp_t *p = P(c);
@@ -1222,6 +1491,7 @@ static gz_status_t on_spent(gz_node_t *c, const gz_chain_event_t *ce, gz_action_
         uint32_t n_live;
         int funding;
         if (!k->used || k->role != GZ_CH_SIDE_MEMBER) continue;
+        if (k->n_lwc && (st = lwc_seen(c, k, ce, out)) != GZ_OK) break;
         funding = is_funding(k, ce->outpoint.txid, ce->outpoint.vout);
         /* the funding output spent by another transaction than the breach
          * answered so far: that breach is over (M-1) */
@@ -1357,8 +1627,10 @@ static gz_status_t cmd_keys(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
 
 /* CHP_CMD_OPEN {12 peer key, 14 scope, 16 key_index, 18 c, 20 the other
  * side's factory key, 22 its basepoints (rev, pay, del, htlc, anchor), and
- * from the host 24 the member's K and 26 its payout script[, 28 epoch]}: a
- * channel over the stand-in leaf; the host sends its opening. */
+ * from the host 24 the member's K and 26 its payout script[, 28 epoch][,
+ * 30 the kickoff's parent outpoint: txid (hashing order) and u32 vout, a
+ * real keyless output on a regtest chain]}: a channel over the stand-in
+ * leaf; the host sends its opening. */
 static gz_status_t cmd_open(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
 {
     chp_t *p = P(c);
@@ -1398,7 +1670,8 @@ static gz_status_t cmd_open(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
         memcpy(k->member_K, K, 33);
         memcpy(k->payout, payout, 34);
     }
-    if (!standin_leaf(c, k, c->cfg.host ? factory : k->other_factory, c->cfg.host ? k->other_factory : factory)) {
+    if (!standin_leaf(c, k, c->cfg.host ? factory : k->other_factory, c->cfg.host ? k->other_factory : factory,
+                      fix(cmd, 30, 36, &z) ? z.data : NULL)) {
         memset(k, 0, sizeof *k);
         return result(out, cmd, 400, "bad_keys");
     }
@@ -1441,6 +1714,13 @@ static gz_status_t cmd_open(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
     t_txid(&t, k->channel_id);
     t_str(&t, ":0 amount=");
     t_u64(&t, k->funding_amount);
+    if ((st = log_text(out, &t)) != GZ_OK) return st;
+    /* the stand-in path's bytes, for a regtest test that puts it on a chain */
+    t_head(&t, "chan-standin", k);
+    t_str(&t, " kickoff=");
+    t_hex(&t, k->kickoff, k->kickoff_len);
+    t_str(&t, " leaf=");
+    t_hex(&t, k->leaf, k->leaf_len);
     if ((st = log_text(out, &t)) != GZ_OK) return st;
     if (k->role == GZ_CH_SIDE_HOST) {
         k->started = 1;
@@ -1560,6 +1840,7 @@ static gz_status_t on_command(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *ou
     gz_bytes_t v;
     uint16_t code = 0;
     if (gz_rec_find(cmd, GZ_CMD_REC_COMMAND, &v) == 1 && v.len == 2) code = gz_get_u16(v.data);
+    if (code == GZ_CMD_CHAN_LOCKED_CLAIMS) return cmd_locked_claims(c, cmd, out);
 #ifdef GZ_TEST_KINDS
     switch (code) {
     case CHP_CMD_KEYS: return cmd_keys(c, cmd, out);
@@ -1585,6 +1866,8 @@ static gz_status_t chp_load(void *e, const gz_record_t *rec, gz_batch_id_t at)
     case CHP_REC_COMMIT0: case CHP_REC_S1: case CHP_REC_S2: case CHP_REC_S3: case CHP_REC_S4: case CHP_REC_LOCAL:
     case CHP_REC_STATUS:
         return load_batch(c, rec);
+    case CHP_REC_LWCLAIM:
+        return load_lwc(c, rec);
     }
     return GZ_ERR_CORRUPT;
 }
@@ -1603,6 +1886,12 @@ static gz_status_t chp_resume(void *e, gz_action_list_t *out, int *more)
         text_t t;
         if (!k->used) continue;
         if (k->role == GZ_CH_SIDE_MEMBER && (st = watch_outpoint(k, out, k->channel_id, 0, CHP_BURY)) != GZ_OK) break;
+        for (uint32_t j = 0; j < k->n_lwc && st == GZ_OK; j++) {   /* rule 4: the claims not yet checked */
+            if (k->lwc[j].checked) continue;
+            if ((st = watch_outpoint(k, out, k->lwc[j].prev_txid, k->lwc[j].prev_vout, CHP_BURY)) == GZ_OK)
+                st = lwc_line(out, "chan-lwclaim-resumed", k, j, NULL);
+        }
+        if (st != GZ_OK) break;
         /* L-1: a revocation whose penalties did not fit is said, never dropped quietly; the
          * channel takes nothing more (full) */
         if (k->lost && (st = log_line(out, "chan-watch-lost", k, "what=load")) != GZ_OK) break;

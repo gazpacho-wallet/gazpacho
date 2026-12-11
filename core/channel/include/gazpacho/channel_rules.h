@@ -44,8 +44,17 @@ enum {
     GZ_CH_RULE_RELEASED = 24,     /* 13.3, 7.4: a released secret is final: its fulfil survives a reconnection, never failed back */
     GZ_CH_RULE_WATCH_BREACH = 25, /* 10.1, SL2-E1b: the funding output spent by a revoked host commitment
                                      is answered with every penalty of that commitment */
-    GZ_CH_RULE_WATCH_SECOND = 26  /* 10.3, SL2-E1b: a revoked commitment's payment output spent by its HTLC
+    GZ_CH_RULE_WATCH_SECOND = 26, /* 10.3, SL2-E1b: a revoked commitment's payment output spent by its HTLC
                                      transaction is answered with that output's second-stage penalty */
+    GZ_CH_RULE_LOCKED_FACT = 29,  /* SL2-D1, UX-D3: a claim the locked watcher wrote is a fact only once the
+                                     chain shows the penalty it names confirmed */
+    GZ_CH_RULE_COPY_FULL = 30,    /* SL2-D2, JR-1, 4.1: a design-2 copy missing the payouts or the leaf
+                                     transaction does not count */
+    GZ_CH_RULE_ON_CHAIN_BY = 31,  /* SL2-D3b, P-1: a released payment not removed starts leaving alone at
+                                     go_on_chain_by(h) = h - min_expiry_delta, not at h */
+    GZ_CH_RULE_FEE_ORDER = 32,    /* SL2-D3c, row 186: wallet coins go to children in the order penalty,
+                                     payment claim, payout, exit step */
+    GZ_CH_RULE_ONE_COIN = 33      /* SL2-D3c, exit.md 5.1: one coin per concurrent child, never offered twice */
 };
 
 #endif

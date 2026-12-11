@@ -58,6 +58,10 @@ Options (docs/SLICE-1.5-PLAN.md, P7):
                                    lied about
       "mempool_min": R             the mempool minimum this server reports,
                                    in sat/vB, whatever the node's (S7 run d)
+      "refuse_post": true          every POST is answered 503 and passed to no
+                                   node, as a server that is down for a while
+                                   (program_locked_regtest: a penalty sent
+                                   again at the next block)
                                    at /v1/fees/recommended (minimumFee, the
                                    real mempool.space endpoint). The chain
                                    port does not read it today: S7 run d
@@ -119,6 +123,7 @@ class Control:
         self.refuse = set()
         self.refuse_spend = set()
         self.lie = {}
+        self.refuse_post = False
         self.drop = False
 
     def refresh(self):
@@ -159,6 +164,9 @@ class Control:
                 raise ValueError("freeze_at is not a height")
             if mempool_min is not None and (isinstance(mempool_min, bool) or not isinstance(mempool_min, (int, float))):
                 raise ValueError("mempool_min is not a number")
+            refuse_post = c.get("refuse_post", False)
+            if not isinstance(refuse_post, bool):
+                raise ValueError("refuse_post is not true or false")
             drop = c.get("drop", False)
             if not isinstance(drop, bool):
                 raise ValueError("drop is not true or false")
@@ -177,6 +185,7 @@ class Control:
         self.freeze_at = freeze_at
         self.lie = {t.lower(): d for t, d in lie.items()}
         self.mempool_min = None if mempool_min is None else float(mempool_min)
+        self.refuse_post = refuse_post
 
 
 CTL = Control()
@@ -354,6 +363,8 @@ def answer(path, body=None):
     IDX.sync()
     p = path.split("?")[0].strip("/").split("/")
     if body is not None:
+        if CTL.refuse_post:
+            return 503, "text/plain", b"Service unavailable (test control refuse_post)"
         if (CTL.refuse or CTL.refuse_spend) and refused(p, body):
             return 400, "text/plain", b"refused by this server (test control)"
         if p == ["tx"]:

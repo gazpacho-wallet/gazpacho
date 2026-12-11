@@ -429,9 +429,9 @@ int gz_journal_type_known(uint32_t type)
         0x00030002, 0x00030004, 0x00030006,
         /* Channel (journal.md 9.2, area 0x0005; SL2-E1a): channel_open, penalty_record, commit0 (S5),
          * signed_other (S1), own_commitment (S2), revocation_in (S3), release (S4), local_secret,
-         * refused, channel_status. */
+         * refused, channel_status; locked_claim (rev2nd203 M-6). */
         0x00050002, 0x00050004, 0x00050006, 0x00050008, 0x0005000a, 0x0005000c, 0x0005000e, 0x00050010,
-        0x00050012, 0x00050014,
+        0x00050012, 0x00050014, 0x00050018,
         /* Exit and Watch (journal.md 9.1; spec/exit.md 6.8): the exit engines (core/exit and
          * core/node/exitslot.c; member exits P4, the host's recovery P5): exit_plan, exit_started, exit_step,
          * exit_ended, exit_sweep, exit_sweep_done, exit_release and spend_seen, the types core/exit writes; the
@@ -464,7 +464,8 @@ int gz_journal_type_anchored(uint32_t type)
             * cut of the unanchored tail never loses the payouts a member acked with */
            type == 0x0007001au /* payouts_held */ || type == 0x0007000eu /* bundle_written */ ||
            /* journal.md 9.2: channel_open, penalty_record and S5, S1, S2, S3, S4 (SL2-E1a) */
-           (type >= 0x00050002u && type <= 0x0005000eu && (type & 1u) == 0);
+           (type >= 0x00050002u && type <= 0x0005000eu && (type & 1u) == 0) ||
+           type == 0x00050018u /* locked_claim: the log is reset once it is durable */;
 }
 
 long gz_journal_parse_batch(const uint8_t *payload, size_t len, gz_record_t *records, size_t cap,

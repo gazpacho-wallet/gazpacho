@@ -12,7 +12,9 @@
  *
  * The composite routes a command by its code's high byte, the AREA RANGE:
  * 0x01xx lobby (the command names the slot), 0x03xx funding, 0x04xx node
- * (the signing gate), 0x0dxx local API, 0x7exx test (test builds only). A
+ * (the signing gate), 0x05xx channel (the program's own: the locked
+ * watcher's claims at an unlocked start), 0x0dxx local API, 0x7exx test
+ * (test builds only). A
  * code no engine takes, or a command without a code, is answered with the
  * command-result notice `unknown_command` (status 404): a user can send
  * anything, so it is never an error (node.h, the engine rule).
@@ -79,6 +81,12 @@
 #define GZ_CMD_RANGE_LOBBY   0x01
 #define GZ_CMD_RANGE_FUNDING 0x03
 #define GZ_CMD_RANGE_NODE    0x04
+#define GZ_CMD_RANGE_CHANNEL 0x05   /* the program's own, never the API's (chanpart.c) */
+/* The locked watcher's claims (storage 8.7.4 rule 6; rev2nd203 M-6): record
+ * 12 holds every claim of watch.gzl, each GZ_CHPF_CLAIM_LEN bytes. The node
+ * records those that name its own penalties, in one batch, as
+ * written_while_locked, and shows each as fact only once the chain shows it. */
+#define GZ_CMD_CHAN_LOCKED_CLAIMS 0x0501
 #define GZ_CMD_RANGE_EXIT    0x07
 
 /* Leaving alone (local-api.md 16.3; the exit engine, P4). Argument 12: the

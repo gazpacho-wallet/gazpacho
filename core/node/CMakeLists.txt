@@ -70,7 +70,7 @@ foreach(variant release test)
               ${CMAKE_SOURCE_DIR}/core/channel/chan_tx.c ${CMAKE_SOURCE_DIR}/core/channel/chan_script.c
               ${CMAKE_SOURCE_DIR}/core/channel/chan_commit.c ${CMAKE_SOURCE_DIR}/core/channel/chan_htlc.c
               ${CMAKE_SOURCE_DIR}/core/channel/chan_engine.c ${CMAKE_SOURCE_DIR}/core/channel/chan_watch.c
-              ${CMAKE_SOURCE_DIR}/core/channel/chan_penalty.c
+              ${CMAKE_SOURCE_DIR}/core/channel/chan_penalty.c ${CMAKE_SOURCE_DIR}/core/channel/chan_pfile.c
               ${CMAKE_SOURCE_DIR}/core/close/close.c ${CMAKE_SOURCE_DIR}/core/close/close_member.c)
   set_target_properties(${lib} PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
   target_include_directories(${lib} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}
