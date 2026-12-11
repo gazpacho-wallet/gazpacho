@@ -48,8 +48,17 @@ enum {
                                      transaction is answered with that output's second-stage penalty */
     GZ_CH_RULE_INVOICE = 27,      /* keys.md 12.1, payment.md PM-2, SL2-E2a: the node key signs only its own
                                      invoices: its own key as payee, the wallet's network, an amount, a secret */
-    GZ_CH_RULE_BALANCE = 28       /* row 234, SL2-E2b: no balance shown before every automatic spend of the
+    GZ_CH_RULE_BALANCE = 28,      /* row 234, SL2-E2b: no balance shown before every automatic spend of the
                                      channel is recorded (chan_spend saved before the broadcast) */
+    GZ_CH_RULE_LOCKED_FACT = 29,  /* SL2-D1, UX-D3: a claim the locked watcher wrote is a fact only once the
+                                     chain shows the penalty it names confirmed */
+    GZ_CH_RULE_COPY_FULL = 30,    /* SL2-D2, JR-1, 4.1: a design-2 copy missing the payouts or the leaf
+                                     transaction does not count */
+    GZ_CH_RULE_ON_CHAIN_BY = 31,  /* SL2-D3b, P-1: a released payment not removed starts leaving alone at
+                                     go_on_chain_by(h) = h - min_expiry_delta, not at h */
+    GZ_CH_RULE_FEE_ORDER = 32,    /* SL2-D3c, row 186: wallet coins go to children in the order penalty,
+                                     payment claim, payout, exit step */
+    GZ_CH_RULE_ONE_COIN = 33      /* SL2-D3c, exit.md 5.1: one coin per concurrent child, never offered twice */
 };
 
 #endif

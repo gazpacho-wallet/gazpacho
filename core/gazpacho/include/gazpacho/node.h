@@ -513,10 +513,11 @@ gz_status_t gz_node_error_status(const gz_node_t *node);
     (GZ_NODE_EXIT_SLOTS * GZ_NODE_EXIT_HOST_WATCHES > GZ_NODE_EXIT_WATCHES ? GZ_NODE_EXIT_SLOTS * GZ_NODE_EXIT_HOST_WATCHES \
                                                                           : GZ_NODE_EXIT_WATCHES)
 /* The channel part's budget, a member's only (a host's channel part watches
- * nothing; its budget is 0): four channels, each its funding output and the
- * inputs of its 49 penalties (SL2-E1b, rev2nd200 M-1); core/node/internal.h
+ * nothing; its budget is 0): four channels, each its funding output, the
+ * inputs of its 49 penalties (SL2-E1b, rev2nd200 M-1) and the outpoints of
+ * up to 16 locked-watcher claims (C486, qrstack M-1); core/node/internal.h
  * checks it equals CHP_MAX_WATCHES. */
-#define GZ_NODE_CHAN_WATCHES 200
+#define GZ_NODE_CHAN_WATCHES 264
 /* The budgets that depend on the node's role, the larger role's: a host's
  * exit engines (P5), or a member's exit engines and channel part. */
 #define GZ_NODE_ROLE_WATCHES                                                                  \

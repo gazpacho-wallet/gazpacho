@@ -192,6 +192,38 @@ gz_sg_err_t gz_sg_ch_complete(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_st
 gz_sg_err_t gz_sg_ch_penalties(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_state_t *st, const uint8_t secret[32],
                                gz_ch_penalty_signed_t *out, uint32_t *n);
 
+/* SL2-D3a, SL2-D3b (exit.md 6.1, 6.3, P-1; channel.md 4.4, 5.1): what the
+ * member needs to leave alone on its own latest commitment. */
+typedef struct {
+    uint8_t child_sig[64];           /* the anchor-only child's, BIP 340, SIGHASH_DEFAULT */
+    uint32_t n_htlc;                 /* the commitment's untrimmed payments, in output order */
+    uint8_t has_sig[GZ_CH_MAX_HTLC]; /* 1: a payment the host offered whose preimage was given */
+    uint8_t htlc_sig[GZ_CH_MAX_HTLC][64];   /* the member's signature on its HTLC-success, SIGHASH_ALL (0x01 implied) */
+    uint8_t htlc_child_sig[GZ_CH_MAX_HTLC][64];   /* that HTLC-success's anchor-only child (5.3), as child_sig */
+} gz_sg_ch_own_t;
+
+/* For the member's own commitment `n` of state `st` (built here): the
+ * signature of its anchor-only child (4.4: the member's keyed anchor, its
+ * anchor basepoint under BIP 86) and, for each untrimmed payment the host
+ * offered whose preimage is among pre[0 .. n_pre) (hashing to its
+ * payment_hash), the member's signature on that payment's HTLC-success
+ * transaction (5.1), by its per-commitment HTLC key, and of that
+ * transaction's anchor-only child (5.3: its 330-sat anchor is the member's,
+ * A_m under BIP 86). Nothing is signed for
+ * a payment the member offered (its timeout is the host's to race) or one
+ * whose preimage is not given. Member only (GZ_SG_E_KIND). Refused, with
+ * no signature made:
+ *   - CH-1 or the member's own basepoints, as sign_other  GZ_SG_E_OUTPOINT, GZ_SG_E_KIND
+ *   - n not the latest commitment this signer completed  GZ_SG_E_NUMBER
+ *     (an older one may be revoked: its children would only feed the
+ *     host's penalty)
+ *   - st's pcp_member not the member's point for n        GZ_SG_E_SECRET
+ *   - a state that does not build                         GZ_SG_E_ARG
+ * The HTLC-success transactions also need the host's signatures, which
+ * the member holds from the host's commitment_signed (S2). */
+gz_sg_err_t gz_sg_ch_sign_own(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_state_t *st, uint64_t n,
+                              const uint8_t (*pre)[32], uint32_t n_pre, gz_sg_ch_own_t *out);
+
 /* 7.4 (SL2-B4b): the host forgets its signature of the member's commitment
  * `n`, which the member refused, so that it may sign n again without the
  * refused update; `prev_txid` is the member's commitment n - 1 it signed

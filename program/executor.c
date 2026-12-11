@@ -359,6 +359,8 @@ static void keys_note_record(gzp_exec_t *ex, const gz_record_t *r, int saved)
     }
 }
 
+static int pf_on_save(gzp_exec_t *ex, const gz_action_t *a);
+
 /* An activity entry, read in the start's walk (live 0) or durable in a batch just saved (live 1): into the
  * API's list, and a line for the log (local-api.md 19; activity.h). */
 static void activity_note(gzp_exec_t *ex, const gz_record_t *r, uint64_t seq, int live)
@@ -399,6 +401,16 @@ static void do_save(gzp_exec_t *ex, const gz_action_t *a)
         return;
     }
     ex->saves++;
+    /* The member's penalty file (SL2-D1, storage 8.7.4 rule 1): each S3
+     * entry appended and synced, and the store record's count raised,
+     * before the batch is confirmed and before anything that depends on it
+     * is sent. A failure is a storage failure: nothing of the batch goes on. */
+    if (ex->pf && ex->pf->state != GZP_PF_OFF && pf_on_save(ex, a) != 0) {
+        ex->storage_broken = 1;
+        gzp_log("save-failed seq=%llu penalty-file", (unsigned long long)a->u.save.batch.sequence);
+        gz_runner_storage_failed(&ex->runner);
+        return;
+    }
     for (i = 0; i < a->u.save.n_records; i++)
         if (a->u.save.records[i].type == GZ_RECORD_RESTORED) restored = 1;
     for (i = 0; i < a->u.save.n_records; i++) {
@@ -1137,6 +1149,177 @@ static void keys_from_storage(gzp_exec_t *ex, int restored)
             gzp_keys_scopes_held(ex->keys));
 }
 
+/* ---- the member's penalty file (pfile.h, SL2-D1) ------------------------- */
+
+static gz_chpf_entry_t pf_entry; /* large: one at a time, on the loop's thread */
+static void pf_position(gzp_exec_t *ex, gz_chpf_entry_t *e, gz_batch_id_t id);
+
+static int pf_on_save(gzp_exec_t *ex, const gz_action_t *a)
+{
+    size_t i;
+    for (i = 0; i < a->u.save.n_records; i++) {
+        int r = gzp_lwatch_entry_of(&a->u.save.records[i], &pf_entry);
+        if (r < 0) return -1;
+        if (r == 0) continue;
+        pf_position(ex, &pf_entry, a->u.save.batch);
+        if (gzp_pfile_append(ex->pf, &pf_entry) != 0) return -1;
+        gzp_log("pfile-append n=%llu count=%llu record_count=%llu", (unsigned long long)pf_entry.n,
+                (unsigned long long)ex->pf->count, (unsigned long long)ex->pf->rec_count);
+    }
+    return 0;
+}
+
+/* At every unlocked start (storage 8.7.4 rules 4 and 7; rev2nd203 H-1):
+ * the file must hold every entry the journal holds, and it never loses
+ * one. The journal's missing entries are appended to it (the union). A file
+ * holding an entry the journal lacks is NEWER than the journal: rollback
+ * evidence, never rewritten from the older journal. A copy is kept as
+ * watch.gzp.newer, the merge keeps its entries, the store record's count is
+ * never lowered, and the journal is reported behind. */
+static struct pf_key {
+    uint8_t txid[32];
+    uint64_t n;
+    int in_journal;
+} *pf_keys;
+static uint32_t pf_n_keys, pf_cap_keys;
+
+static void pf_key(void *ctx, const gz_chpf_entry_t *e)
+{
+    (void)ctx;
+    if (pf_n_keys == pf_cap_keys) {
+        uint32_t cap = pf_cap_keys ? 2 * pf_cap_keys : 256;
+        struct pf_key *k = realloc(pf_keys, cap * sizeof *k);
+        if (!k) abort();
+        pf_keys = k;
+        pf_cap_keys = cap;
+    }
+    memcpy(pf_keys[pf_n_keys].txid, e->funding_txid, 32);
+    pf_keys[pf_n_keys].n = e->n;
+    pf_keys[pf_n_keys].in_journal = 0;
+    pf_n_keys++;
+}
+
+/* Marks every file entry of the same (channel, n); 1 if there was one. */
+static int pf_held(const gz_chpf_entry_t *e)
+{
+    int found = 0;
+    for (uint32_t i = 0; i < pf_n_keys; i++)
+        if (pf_keys[i].n == e->n && memcmp(pf_keys[i].txid, e->funding_txid, 32) == 0) {
+            pf_keys[i].in_journal = 1;
+            found = 1;
+        }
+    return found;
+}
+
+/* The journal position of a batch (8.7.6 types 2 and 4): the journal's
+ * file_id, and the batch's (incarnation, sequence), which orders batches
+ * within that file as the sync-mark offset would. */
+static void pf_position(gzp_exec_t *ex, gz_chpf_entry_t *e, gz_batch_id_t id)
+{
+    if (!gzp_journal_store_file_id(&ex->store, e->journal_file_id)) memset(e->journal_file_id, 0, 16);
+    e->journal_offset = (uint64_t)id.incarnation << 32 | (id.sequence & 0xFFFFFFFFu);
+}
+
+static int pf_from_journal(gzp_exec_t *ex)
+{
+    gzp_batch_t sb;
+    size_t i;
+    uint64_t journal = 0, added = 0, file_only = 0;
+    uint64_t was_count;
+    if (!ex->pf || ex->pf->state == GZP_PF_OFF) return 0;
+    pf_n_keys = 0;
+    (void)gzp_pfile_each(ex->pf, pf_key, NULL);
+    was_count = ex->pf->count;
+    /* first pass: which of the file's entries the journal holds */
+    ex->store.ops->rewind(ex->store.ctx);
+    while (ex->store.ops->next(ex->store.ctx, &sb))
+        for (i = 0; i < sb.n_records; i++) {
+            int r = gzp_lwatch_entry_of(&sb.records[i], &pf_entry);
+            if (r < 0) return -1;
+            if (r == 0) continue;
+            journal++;
+            (void)pf_held(&pf_entry);
+        }
+    for (uint32_t k = 0; k < pf_n_keys; k++)
+        if (!pf_keys[k].in_journal) file_only++;
+    if (file_only) {
+        /* rule 4: kept before anything is added to it */
+        if (gzp_pfile_keep_newer(ex->pf) != 0) return -1;
+        gzp_log("pfile-newer-than-journal file_only=%llu file=%llu journal=%llu kept=watch.gzp.newer",
+                (unsigned long long)file_only, (unsigned long long)was_count, (unsigned long long)journal);
+    }
+    /* second pass: the journal's entries the file lacks, appended */
+    ex->store.ops->rewind(ex->store.ctx);
+    while (ex->store.ops->next(ex->store.ctx, &sb))
+        for (i = 0; i < sb.n_records; i++) {
+            int r = gzp_lwatch_entry_of(&sb.records[i], &pf_entry);
+            if (r < 0) return -1;
+            if (r == 0 || pf_held(&pf_entry)) continue;
+            pf_position(ex, &pf_entry, sb.id);
+            if (gzp_pfile_append(ex->pf, &pf_entry) != 0) return -1;
+            pf_key(NULL, &pf_entry);
+            pf_keys[pf_n_keys - 1].in_journal = 1;
+            added++;
+        }
+    ex->store.ops->rewind(ex->store.ctx);
+    if (gzp_pfile_settle(ex->pf) != 0) return -1;
+    if (added || file_only)
+        gzp_log("pfile-merged from=journal added=%llu kept_file_only=%llu count=%llu was=%llu", (unsigned long long)added,
+                (unsigned long long)file_only, (unsigned long long)ex->pf->count, (unsigned long long)was_count);
+    gzp_log("pfile state=%s count=%llu record_count=%llu journal=%llu%s", gzp_pfile_state_name(ex->pf->state),
+            (unsigned long long)ex->pf->count, (unsigned long long)ex->pf->rec_count, (unsigned long long)journal,
+            ex->pf->newer_kept ? " journal_behind=1" : "");
+    /* the claims of the last locked run: given to the node once it runs (lwatch_claims_give) */
+    (void)gzp_lwatch_claims_load(ex->pf);
+    return 0;
+}
+
+/* The claims gzp_lwatch_claims_load read, as one GZ_CMD_CHAN_LOCKED_CLAIMS. */
+static void lwatch_claims_give(gzp_exec_t *ex)
+{
+    uint32_t n = gzp_lwatch_claims_n(), i;
+    uint8_t *buf, c2[2];
+    size_t at = 0, cap;
+    gz_event_t ev;
+    uint64_t issued;
+    if (!n || !ex->pf || ex->fatal) return;
+    cap = 160 + (size_t)n * GZ_CHPF_CLAIM_LEN;
+    buf = malloc(cap);
+    if (!buf) abort();
+    gz_put_u16(c2, GZ_CMD_CHAN_LOCKED_CLAIMS);
+    {
+        uint8_t *all = malloc((size_t)n * GZ_CHPF_CLAIM_LEN);
+        if (!all) abort();
+        for (i = 0; i < n; i++) gz_chpf_claim_encode(gzp_lwatch_claim(i), all + (size_t)i * GZ_CHPF_CLAIM_LEN);
+        if (gz_rec_put(buf, cap, &at, GZ_CMD_REC_REQUEST_ID, (const uint8_t *)"lwatch-claims", 13) != GZ_OK ||
+            gz_rec_put(buf, cap, &at, GZ_CMD_REC_COMMAND, c2, 2) != GZ_OK ||
+            gz_rec_put(buf, cap, &at, 12, all, (size_t)n * GZ_CHPF_CLAIM_LEN) != GZ_OK) {
+            free(all);
+            free(buf);
+            gzp_log("lwatch-claims-given n=%u ok=0", (unsigned)n);
+            return;
+        }
+        free(all);
+    }
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_USER_COMMAND;
+    ev.u.user.bytes.data = buf;
+    ev.u.user.bytes.len = at;
+    issued = ex->runner.issued;
+    deliver(ex, &ev);
+    drain(ex);
+    free(buf);
+    /* the store's append is durable when it returns (store.h); a fatal
+     * error leaves the log for the next start (the node ignores a claim it
+     * already holds) */
+    if (ex->fatal) return;
+    /* a journal behind the penalty file (H-1) cannot know a newer penalty:
+     * the log is kept for a start on the journal that does */
+    gzp_log("lwatch-claims-given n=%u batches=%llu log_reset=%d", (unsigned)n,
+            (unsigned long long)(ex->runner.issued - issued),
+            ex->pf->newer_kept ? 0 : gzp_pfile_log_reset(ex->pf) == 0);
+}
+
 /* node.h's stepped start. Between steps, storage confirmations (and only
  * those) are given to the node; GZ_WAITING waits for the next one. */
 static void start_node(gzp_exec_t *ex)
@@ -1156,6 +1339,10 @@ static void start_node(gzp_exec_t *ex)
         ex->store.ops->guard(ex->store.ctx, &rd.guard.data, &rd.guard.len) == 1)
         gzp_log("restore-guard-file counter=%llu", (unsigned long long)(rd.guard.len >= 48 ? gz_get_u64(rd.guard.data + 40) : 0));
     keys_from_storage(ex, rd.restored);
+    if (pf_from_journal(ex) != 0) {
+        fail(ex, "penalty-file-failed");
+        return;
+    }
     ex->store.ops->rewind(ex->store.ctx);
     while (more && !ex->fatal) {
         gz_status_t st;
@@ -1378,25 +1565,43 @@ static void after_start(gzp_exec_t *ex)
 
 int gzp_exec_wait_unlocked(gzp_exec_t *ex)
 {
-    size_t cap = 1 + (ex->api ? gzp_api_max_fds(ex->api) : 0), n;
+    size_t cap = 1 + 2 + (ex->api ? gzp_api_max_fds(ex->api) : 0), n;
     struct pollfd *fds = calloc(cap, sizeof *fds);
     int t, rc = GZP_RUN_STOP;
     if (!fds) abort();
     if (ex->api) gzp_api_node_starting(ex->api);   /* no node: held calls answered, the view emptied */
     gzp_log("node-stopped-locked incarnation=%llu", (unsigned long long)ex->incarnation);
+    /* The locked watcher (SL2-D1): from the penalty file alone. The node's
+     * watches go with its incarnation; the watcher sets its own. */
+    if (ex->lw) {
+        gzp_chain_restart(ex->chain);
+        (void)gzp_lwatch_start(ex->lw, ex->pf, ex->chain, ex->opt->test_commands);
+        if (ex->api) {
+            ex->api->lw_runs = ex->lw->running;
+            ex->api->lw_reason = ex->lw->reason;
+            ex->api->lw_watching = ex->lw->n_ch > 0;
+        }
+    }
     for (;;) {
+        size_t m = 0;
         if (*ex->stop) break;
         if (!ex->api || gzp_api_unlocked(ex->api)) { rc = ex->api ? GZP_RUN_RESTART : GZP_RUN_STOP; break; }
         fds[0].fd = ex->stop_fd;
         fds[0].events = POLLIN;
         fds[0].revents = 0;
-        n = gzp_api_pollfds(ex->api, fds + 1, cap - 1, &t);
-        if (poll(fds, (nfds_t)(1 + n), t) < 0 && errno != EINTR) {
+        n = gzp_api_pollfds(ex->api, fds + 1, cap - 1 - 2, &t);
+        if (ex->lw) m = gzp_lwatch_pollfds(ex->lw, fds + 1 + n, 2, &t);
+        if (poll(fds, (nfds_t)(1 + n + m), t) < 0 && errno != EINTR) {
             gzp_log("poll-failed errno=%d", errno);
             break;
         }
         if (fds[0].revents) break;
         gzp_api_dispatch(ex->api, fds + 1, n);
+        if (ex->lw) gzp_lwatch_dispatch(ex->lw, fds + 1 + n, m);
+    }
+    if (ex->lw) {
+        gzp_lwatch_stop(ex->lw);
+        if (ex->api) ex->api->lw_runs = 0, ex->api->lw_reason = NULL, ex->api->lw_watching = 0;
     }
     free(fds);
     if (rc == GZP_RUN_RESTART) gzp_log("node-starting-unlocked");
@@ -1688,6 +1893,10 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     if (ex->fatal && gzp_store_poisoned(&ex->store)) rc = GZP_RUN_RESTART; /* turned into POISONED below */
     if (rc < 0 && !ex->fatal) {
         gzp_log("ready incarnation=%llu resent=%u", (unsigned long long)ex->incarnation, ex->resent);
+        /* storage 8.7.4 rule 6 (rev2nd203 M-6): the locked watcher's claims go
+         * to the node, which records them in the journal, before any peer is
+         * contacted; once that batch is durable the log starts again. */
+        lwatch_claims_give(ex);
         /* Only now does the host listen and the member connect. */
         if (gzp_net_open(ex->net) != 0) {
             free(fds);

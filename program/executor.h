@@ -25,6 +25,7 @@
 #include "exitport.h"
 #include "gzp.h"
 #include "keys.h"
+#include "lwatch.h"
 #include "net.h"
 #include "notify.h"
 #include "pchain.h"
@@ -81,6 +82,8 @@ typedef struct {
     void *exit_mem;              /* gz_node_exit_size() bytes, the exit engines' (P4, P5), made once per process */
     void *close_mem;             /* gz_node_close_size() bytes, the cooperative close's (closeslot.c), made once per process */
     int test_locked_once;        /* tests: --test-lock-after-drop has locked */
+    gzp_pfile_t *pf;             /* the member's penalty file (pfile.h), or NULL: off */
+    gzp_lwatch_t *lw;            /* the locked watcher, run while locked after a lock (lwatch.h) */
     gz_tree_crypto_t tree_crypto;  /* the signing engine's builders' provider (tree.h) */
     gz_runner_t runner;
     gz_runner_slot_t rslots[GZP_RUNNER_SLOTS];

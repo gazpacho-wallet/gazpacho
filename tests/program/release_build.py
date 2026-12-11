@@ -74,6 +74,7 @@ TEST_STRINGS = (b"--test-pings", b"--test-ready-cap", b"--test-log-sends", b"key
                 b"--test-engines", b"--test-commands", b"--test-append-batch", b"--test-dump-journal",
                 b"--test-standin-store", b"--test-restore-from", b"--test-start-as-restore",
                 b"--test-entropy-hex", b"--test-passphrase-file", b"--test-kdf-floor",
+                b"--test-key-store", b"--test-stay-locked", b"lwatch-test-chain-spend",
                 b"--test-seed-check", b"--test-reveal-check", b"--test-check-forged",
                 b"--test-sign-delay-ms", b"--test-sign-outcome", b"--test-sign-tick-ms",
                 b"--test-chain-small", b"--test-chain-watches", b"--test-chain-backlog", b"--test-no-block-poll",

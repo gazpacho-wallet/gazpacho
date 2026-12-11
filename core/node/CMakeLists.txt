@@ -82,8 +82,9 @@ foreach(variant release test)
               ${CMAKE_SOURCE_DIR}/core/channel/chan_tx.c ${CMAKE_SOURCE_DIR}/core/channel/chan_script.c
               ${CMAKE_SOURCE_DIR}/core/channel/chan_commit.c ${CMAKE_SOURCE_DIR}/core/channel/chan_htlc.c
               ${CMAKE_SOURCE_DIR}/core/channel/chan_engine.c ${CMAKE_SOURCE_DIR}/core/channel/chan_watch.c
-              ${CMAKE_SOURCE_DIR}/core/channel/chan_penalty.c
+              ${CMAKE_SOURCE_DIR}/core/channel/chan_penalty.c ${CMAKE_SOURCE_DIR}/core/channel/chan_pfile.c
               ${CMAKE_SOURCE_DIR}/core/close/close.c ${CMAKE_SOURCE_DIR}/core/close/close_member.c
+
               ${CMAKE_SOURCE_DIR}/core/payment/pay_engine.c ${CMAKE_SOURCE_DIR}/core/payment/pay_payee.c
               ${CMAKE_SOURCE_DIR}/core/payment/pay_payer.c ${CMAKE_SOURCE_DIR}/core/payment/pay_forward.c
               ${CMAKE_SOURCE_DIR}/core/payment/pay_back.c ${CMAKE_SOURCE_DIR}/core/payment/pay_state.c

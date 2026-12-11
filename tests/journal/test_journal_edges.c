@@ -82,7 +82,7 @@ static void test_constants(void)
         0x000d0002, 0x000d0004, 0x000d0006, 0x000d0008, 0x000d000a, 0x000d000c, 0x000d000e, 0x000d0010, 0x000d0012, 0x000d0014, 0x000d0016, 0x000d0024,
         /* Channel, area 0x0005 (journal.md 9.2; SL2-E1a) */
         0x00050002, 0x00050004, 0x00050006, 0x00050008, 0x0005000a, 0x0005000c, 0x0005000e, 0x00050010,
-        0x00050012, 0x00050014};
+        0x00050012, 0x00050014, 0x00050018};
     for (size_t i = 0; i < sizeof known / sizeof known[0]; i++)
         CHECK(gz_journal_type_known(known[i]) == 1 && gz_journal_type_known(known[i] + 1) == 0);
     CHECK(gz_journal_type_known(0x00040008) == 0 && gz_journal_type_known(0x0001001a) == 0 &&
@@ -102,7 +102,7 @@ static void test_constants(void)
      * local_secret, refused, channel_status no. */
     {
         static const uint32_t anchored[] = {0x00050002, 0x00050004, 0x00050006, 0x00050008, 0x0005000a,
-                                            0x0005000c, 0x0005000e};
+                                            0x0005000c, 0x0005000e, 0x00050018};
         static const uint32_t not_anchored[] = {0x00050000, 0x00050010, 0x00050012, 0x00050014, 0x00050003,
                                                 0x0005000d, 0x00040002, 0x00030002};
         for (size_t i = 0; i < sizeof anchored / sizeof anchored[0]; i++)

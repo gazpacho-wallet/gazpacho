@@ -24,6 +24,7 @@
 #include "gazpacho/tree.h"
 #include "gazpacho/channel_engine.h"
 #include "gazpacho/channel_watch.h"
+#include "gazpacho/channel_pfile.h"
 #include "gazpacho/chan_port.h"
 #include "gazpacho/payment.h"
 #include "gazpacho/payment_onion.h"
@@ -260,13 +261,21 @@ _Static_assert(GZ_SIGN_MAX_ROUNDS >= GZ_NODE_MAX_SLOTS, "one Active round for ea
  * to_local, each payment output of the revoked commitment, each HTLC
  * transaction's output 0), from the spec's most payments in flight
  * (GZ_CH_MAX_HTLC). A breach by another commitment frees the slots of the
- * one before it; a buried input frees its own. */
-#define CHP_CH_WATCHES (1u + GZ_CH_MAX_PENALTY)
+ * one before it; a buried input frees its own. Plus one slot for each of
+ * the locked watcher's claims (CHP_LWC_MAX; C486 keeps a claim's outpoint
+ * watched until the claim is checked, and a claim whose breach was replaced
+ * may never be): those slots are counted apart, so claims never take a slot
+ * a live penalty needs (qrstack M-1). */
+#define CHP_LWC_MAX 16u             /* locked-watcher claims kept per channel */
+#define CHP_CH_WATCHES (1u + GZ_CH_MAX_PENALTY + CHP_LWC_MAX)
 #define CHP_MAX_WATCHES (GZ_NODE_MAX_CHANNELS * CHP_CH_WATCHES)
 _Static_assert(CHP_MAX_WATCHES == GZ_NODE_CHAN_WATCHES, "the channel part's watch budget is the one node.h counts");
 /* A penalty is sent again at every tip until its input is spent with a
  * confirmation, and forgotten once that spend is CHP_BURY deep (exit.md 5.4;
- * rev2nd200 H-1). */
+ * rev2nd200 H-1). Decision C486 (3), tentative: the locked watcher's
+ * LW_BURIAL (3, program/lwatch.c) and this stay apart for now; the one that
+ * releases a watch is the larger: this one, which also frees the outpoints
+ * the locked watcher's claims wait on (unwatch(), chanpart.c). */
 #define CHP_BURY 6u
 /* Its worst step (8.3): two engine calls (the member's start and the host's
  * open, a commitment after a message), each GZ_CHE_MAX_ACT actions, a log
@@ -327,6 +336,16 @@ typedef struct {
     int on_chain;                   /* its funding output spent */
     char view_id[24];               /* "ch_" and 16 hex digits of the channel id */
     uint64_t view_last;
+    /* the member's locked watcher's claims, recorded at an unlocked start
+     * (storage 8.7.4 rule 6; rev2nd203 M-6): a fact only once the chain shows
+     * the penalty spending the outpoint its own penalty spends */
+    struct {
+        gz_chpf_claim_t c;
+        uint8_t prev_txid[32];
+        uint32_t prev_vout;
+        uint8_t checked;
+    } lwc[CHP_LWC_MAX];
+    uint32_t n_lwc;
     struct gz_node *node;           /* the node the channel's gate asks (chanpart.c chp_gate); set at activation */
 } chp_chan_t;
 
@@ -394,6 +413,7 @@ typedef struct {
     uint8_t spend_txids[GZ_CHW_MAX_ACT][32];   /* scratch: one spend's broadcasts (row 234) */
     uint32_t spend_n;
     int spend_due;
+    gz_chpf_entry_t lwe;            /* scratch: a penalty-file entry, for a claim's chain check */
 } chp_t;
 
 /* The isolation check refuses a constant that reads as the vsyscall page:

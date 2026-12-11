@@ -308,16 +308,48 @@ static int l7_counts(const gz_che_t *e)
     return (e->cfg.coinless && e->env.fee_high) || !e->env.pkg_ok;
 }
 
+static int on_state(const gz_ch_state_t *st, const uint8_t hash[32])
+{
+    uint32_t k;
+    for (k = 0; k < st->n_htlcs && k < GZ_CH_MAX_HTLC; k++)
+        if (st->htlcs[k].offered_by_host && memcmp(st->htlcs[k].payment_hash, hash, 32) == 0) return 1;
+    return 0;
+}
+
+/* rev2nd203 M-5: a payment the member released (its fulfil sent) that is
+ * still on a commitment the host can publish. The direct claim on the
+ * host's commitment is not built yet (SL2-D3b's blank), so there it is
+ * unprotected whatever coins the member holds; on the member's own latest
+ * commitment it is P-1's released-but-unremoved value, unprotected under
+ * L7 (exit.md 5.1, CH-25 (iv) (c)). */
+static int released_exposed(const gz_che_t *e, const gz_che_upd_t *u)
+{
+    const gz_che_persist_t *p = &e->p;
+    if (me(e) != GZ_CH_SIDE_MEMBER || u->from != GZ_CH_SIDE_HOST) return 0;
+    if (p->other_n != GZ_CHE_NONE) {
+        if (on_state(&p->other_state, u->hash)) return 1;
+        if (p->other_n >= 1 && (p->other_revoked == GZ_CHE_NONE || p->other_revoked < p->other_n - 1) &&
+            on_state(&p->prev_state, u->hash))
+            return 1;
+    }
+    return p->own_n != GZ_CHE_NONE && l7_counts(e) && on_state(&p->own_state, u->hash);
+}
+
 /* L6: the one budget (CH-25 (iv)): pending payments below htlc_min, both
- * ways, and L7's incoming payments. Under the Slice 2 profile htlc_safe =
- * htlc_min, so no untrimmed payment is unprotected by size. */
+ * ways, L7's incoming payments, and released payments still exposed. Under
+ * the Slice 2 profile htlc_safe = htlc_min, so no untrimmed payment is
+ * unprotected by size. */
 static uint64_t unprotected(const gz_che_t *e)
 {
     uint64_t sum = 0, hmin = gz_ch_htlc_min(e->cfg.base.penalty_rate);
     uint32_t i;
     for (i = 0; i < e->p.n_upd; i++) {
-        const gz_che_upd_t *u = &e->p.upd[i];
-        if (u->kind != GZ_CHE_ADD || refused(u) || find_removal(e, u)) continue;
+        const gz_che_upd_t *u = &e->p.upd[i], *r;
+        if (u->kind != GZ_CHE_ADD || refused(u)) continue;
+        if ((r = find_removal(e, u)) != NULL) {
+            if (r->kind == GZ_CHE_FULFILL && released_exposed(e, u)) sum += u->amount;
+            continue;
+        }
         if (u->amount < hmin) sum += u->amount;
         else if (u->from == GZ_CH_SIDE_HOST && l7_counts(e)) sum += u->amount;
     }

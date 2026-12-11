@@ -429,10 +429,11 @@ int gz_journal_type_known(uint32_t type)
         0x00030002, 0x00030004, 0x00030006,
         /* Channel (journal.md 9.2, area 0x0005; SL2-E1a): channel_open, penalty_record, commit0 (S5),
          * signed_other (S1), own_commitment (S2), revocation_in (S3), release (S4), local_secret,
-         * refused, channel_status. */
+         * refused, channel_status; locked_claim (rev2nd203 M-6). */
         0x00050002, 0x00050004, 0x00050006, 0x00050008, 0x0005000a, 0x0005000c, 0x0005000e, 0x00050010,
         0x00050012, 0x00050014,
         0x00050016, /* chan_spend (row 234, SL2-E2b): an automatic spend, recorded before it is made */
+        0x00050018, /* locked_claim (rev2nd203 M-6) */
         /* Payment (journal.md 9.2, area 0x0006; SL2-E2b): invoice (P1), payment_out (P2), payment_in, forward
          * (P3), forward_preimage (P4), forward_resolved (P7), payment_result (P6), and payment_state (a
          * payment-engine batch with none of these) */
@@ -473,7 +474,8 @@ int gz_journal_type_anchored(uint32_t type)
            /* chan_spend (row 234): before the broadcast it records */
            type == 0x00050016u ||
            /* journal.md 9.2: P1, P2, P3, P4 */
-           type == 0x00060002u || type == 0x00060004u || type == 0x00060008u || type == 0x0006000au;
+           type == 0x00060002u || type == 0x00060004u || type == 0x00060008u || type == 0x0006000au ||
+           type == 0x00050018u /* locked_claim: the log is reset once it is durable */;
 }
 
 long gz_journal_parse_batch(const uint8_t *payload, size_t len, gz_record_t *records, size_t cap,
