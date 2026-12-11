@@ -780,8 +780,9 @@ close-pause-restored	core/node/closeslot.c	cm.paused = 1;                       
 close-held-leave	core/node/exitslot.c	&& !insist)                                /* RULE-NODE:CLOSE_HELD_LEAVE */	&& !insist && 0)                                /* RULE-NODE:CLOSE_HELD_LEAVE */
 
 # --- C513: the zero-balance gate in the channel (safety-rule.md 12; channel.md CN-17, CN-18). Engine mutants are
-# killed by test_channel_interim (channel_interim_zero_balance); chanpart.c's by program_composite (case 13's gate=
-# and credit_gate= on the member's and the host's status, and after the restart), which this tool does not run.
+# killed by test_channel_interim (channel_interim_zero_balance); chanpart.c's by program_composite (case 13: gate= and
+# credit_gate= on both sides' status, and the hostile host's add: the member fails the channel, signs nothing and saves
+# no record of the payment, before and after a restart (revgate M-1)), which this tool does not run.
 ch-gate-no-callback-credits	core/channel/chan_engine.c	    if (!e->cfg.gate_passed || !e->cfg.gate) return 0;	    if (!e->cfg.gate_passed) return 0;\n    if (!e->cfg.gate) return 1;
 ch-gate-answer-ignored	core/channel/chan_engine.c	    return e->cfg.gate(e->cfg.gate_ctx, held, held + amount) == 1;	    return (void)e->cfg.gate(e->cfg.gate_ctx, held, held + amount), 1;
 ch-gate-without-credit	core/channel/chan_engine.c	held, held + amount) == 1;	held, held) == 1;
@@ -793,7 +794,12 @@ chp-gate-call-removed	core/node/chanpart.c	    return k && k->node && chp_zb_ok(
 chp-zb-answer-ignored	core/node/chanpart.c	    return gz_c_zb_credit(c, k->scope, &op, owed_held, owed_new, NULL) == GZ_ZB_OK;	    return (void)gz_c_zb_credit(c, k->scope, &op, owed_held, owed_new, NULL), 1;
 chp-open-gate-ignored	core/node/chanpart.c	    cfg->gate_passed = chp_zb_ok(c, k, held,	    cfg->gate_passed = 1 || chp_zb_ok(c, k, held,
 chp-open-no-callback	core/node/chanpart.c	    cfg->gate = chp_gate;	    cfg->gate = NULL;
-# untested chp-gate-call-removed: killed by program_composite (credit_gate=1 on the status), not run by this tool
-# untested chp-zb-answer-ignored: killed by program_composite (gate=1 and credit_gate=1), not run by this tool
-# untested chp-open-gate-ignored: killed by program_composite (gate=1 on both sides), not run by this tool
+# untested chp-gate-call-removed: killed by program_composite (credit_gate=1 on the status), not run by this tool. Alone it cannot change an outcome: the open's answer (gate_passed 0) still refuses every credit. With the open's layer broken too (hand check, with chp-open-gate-ignored) the hostile add is signed into the member's commitments 2 and 3 and saved, which case 13's outcome checks catch
+# untested chp-zb-answer-ignored: killed by program_composite on the outcome (both layers answer yes: the member takes the hostile host's add, signs it into its commitments and its journal holds the payment), not run by this tool
+# untested chp-open-gate-ignored: killed by program_composite (gate=1 on both sides), not run by this tool. Alone it cannot change an outcome: the per-update ask (chp_gate) still refuses the hostile add; the pair with chp-gate-call-removed is caught on the outcome (see above)
 # untested chp-open-no-callback: reachable only once the open passes (a design-2 factory, H1/G2); with the open closed the engine credits nothing either way; test_channel_interim's interim_member_in and interim_release cover the engine's per-update ask
+chp-two-rounds-pick	core/node/chanpart.c	if (found) return;   /* two rounds	if (0) return;   /* two rounds
+chp-open-held-zero	core/node/chanpart.c	    held = chp_owed_saved(k);\n    k->node = c;	    held = 0;\n    k->node = c;
+# untested chp-two-rounds-pick: (revgate L-5) needs two held rounds of one scope whose items both hold the channel's leaf transaction; no node test builds a channel inside a held round (the stand-in leaf is in none), and a leaf's bytes name its parent's outpoint, so two such rounds describe one tree and either answers for the same factory. Revisit with the first channel over a real leaf (SL2-B9)
+# untested chp-open-held-zero: (revgate L-5) the open's ask with nothing held turns a GATE_FAILED into a REFUSED; both leave gate_passed 0, so no credit differs. The two differ only in CN-18's response to GATE_FAILED, which is not wired while no member balance can exist (D-200-8); its test comes with that wiring
+# revgate's x-zb-host-allowed is zb-host above (the !c->cfg.host check dropped): killed by node_lobby (a host's ask derives no profile)
