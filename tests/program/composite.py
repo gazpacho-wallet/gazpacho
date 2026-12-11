@@ -760,10 +760,21 @@ def locked_cases(exe, work, start_member, chan, funding, revoked, latest, mk, fi
               "15: qrstack M-1: the breach replaced and buried: dropped, the claim's outpoint still watched")
         mark = un2.mark()
         un2.send("chain-spend %s 0 %s 1" % (internal(funding), internal(revoked)))
-        back = un2.wait_for(r"node-log chan-spent channel=%s what=breach n=0" % chan[:16], start=mark, timeout=10)
+        back = un2.wait_for(r"node-log chan-penalty channel=%s target=0 txid=(\w+) spends=\w+:(\d+)" % chan[:16],
+                            start=mark, timeout=10)
         time.sleep(0.5)
-        check(back is not None and un2.count(r"chan-watch-cap", start=mark) == 0 and un2.count(unw, start=mark) == 0,
-              "15: qrstack M-1: ... then the breach again: answered, no watch refused, the claim still watched")
+        check(back is not None and back.group(1) == pen.group(1) and back.group(2) == pen.group(3) and
+              un2.count(r"chan-watch-cap", start=mark) == 0 and un2.count(unw, start=mark) == 0,
+              "15: qrstack M-1: ... then the breach again: its penalty sent again (the claim's), no watch refused, "
+              "the claim's outpoint still watched")
+        # back to the state before: the penalty's input taken 6 deep by the other spender, the slot kept for the claim
+        mark = un2.mark()
+        un2.send("chain-spend %s %s %s 6" % (internal(revoked), pen.group(3), "cd" * 32))
+        check(un2.wait_for(r"node-log chan-penalty-done channel=%s target=0 by=other" % chan[:16], start=mark,
+                           timeout=10) is not None and
+              un2.wait_for(r"node-log chan-watch-kept channel=%s why=unchecked_claim" % chan[:16], start=mark,
+                           timeout=10) is not None,
+              "15: qrstack M-1: taken again by the other spender: done, the outpoint kept for the claim")
         # a reorganisation: the penalty takes the outpoint. The claim is checked, a fact, and only now
         # is the outpoint unwatched (no penalty and no claim waits on it any more)
         mark = un2.mark()
@@ -926,7 +937,9 @@ def main():
         h.send(cmd(TE_WATCH, area(A), (12, txid), (14, struct.pack(">I", 1))))
         h.send(cmd(TE_WATCH, area(B), (12, txid), (14, struct.pack(">I", 3))))
         h.send(cmd(TE_WATCH, area(A), (12, txid), (14, struct.pack(">I", 1))))
-        h.wait_for(r"command-result .*", start=hmark)
+        deadline = time.time() + 20   # all three answered (one wait for the first was short under load)
+        while h.count(r"command-result ", start=hmark) < 3 and time.time() < deadline:
+            time.sleep(0.1)
         time.sleep(0.5)
         # Every request is a re-ask, at the largest depth asked so far (7.2;
         # review of #104, N1 and L-4): depth 1, then 3, then A's repeat at 3.
