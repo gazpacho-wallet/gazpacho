@@ -27,9 +27,10 @@ Endpoints: /blocks/tip/height, /block-height/N, /block/H/header, /block/H,
 byte order), /fee-estimates, /v1/fees/recommended (mempool.space's form; its
 minimumFee is the node's mempool minimum in sat/vB), POST /tx, and POST
 /txs/package and /v1/txs/package (a JSON array of transactions in hex,
-passed to Core's submitpackage; its answer is written as the real servers'
-electrs writes it, every absent field null, and an RPC error is answered 400
-with Core's words).
+passed to Core's submitpackage; at /txs/package its answer is written as
+the real servers' electrs writes it, every absent field null; at
+/v1/txs/package as mempool.space's own backend writes it, Core's keys with
+JavaScript's numbers; an RPC error is answered 400 with Core's words).
 
 Options (docs/SLICE-1.5-PLAN.md, P7):
   --name NAME     the operator this server stands for: sent as the
@@ -97,6 +98,10 @@ import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+# python3 -I leaves this folder off the path; electrs_format.py is beside us
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from electrs_format import electrs_package_answer, mempool_v1_package_answer  # noqa: E402
 
 DATADIR, RPC_PORT, PORT_FILE = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 NAME, CONTROL_FILE, PACKAGE_DEFAULT = "", "", True
@@ -323,48 +328,11 @@ def spends():
     return moutputs, chain, mem
 
 
-def serde_f64(x):
-    """A float as Rust's serde_json writes an f64 (shortest form, ryu): 0.0,
-    0.0001, 2.4e-6, 1e16. Python's repr differs only in the exponent's sign
-    and zeros (2.4e-06, 1e+16)."""
-    t = repr(float(x))
-    if "e" in t:
-        mant, exp = t.split("e")
-        t = "%se%d" % (mant, int(exp))
-    return t
-
-
-def electrs_package_answer(result):
-    """Core's submitpackage result as the real servers send it on (D-signetrun-14,
-    D-pkgfix-1): Esplora's electrs, Blockstream's and
-    mempool.space's forks alike, reads it into its own record
-    (SubmitPackageResult / TxResult / MempoolFeesSubmitPackage in src/daemon.rs)
-    and writes that out with serde_json: exactly these keys, in this order,
-    every absent optional field null, amounts as floats in shortest form. Core's
-    own text (fields left out, 0.00000240) is never what a client sees."""
-    def fees(f):
-        if f is None:
-            return "null"
-        inc = f.get("effective-includes")
-        return '{"base":%s,"effective-feerate":%s,"effective-includes":%s}' % (
-            serde_f64(f["base"]),
-            "null" if f.get("effective-feerate") is None else serde_f64(f["effective-feerate"]),
-            "null" if inc is None else json.dumps(inc, separators=(",", ":")))
-
-    def entry(e):
-        return '{"txid":%s,"other-wtxid":%s,"vsize":%s,"fees":%s,"error":%s}' % (
-            json.dumps(e["txid"]), json.dumps(e.get("other-wtxid")), json.dumps(e.get("vsize")),
-            fees(e.get("fees")), json.dumps(e.get("error")))
-
-    rep = result.get("replaced-transactions")
-    return '{"package_msg":%s,"tx-results":{%s},"replaced-transactions":%s}' % (
-        json.dumps(result["package_msg"]),
-        ",".join("%s:%s" % (json.dumps(w), entry(e)) for w, e in result.get("tx-results", {}).items()),
-        "null" if rep is None else json.dumps(rep, separators=(",", ":")))
-
-
-def package(body):
-    """POST /txs/package: Core's submitpackage, its answer as the real servers write it."""
+def package(body, v1=False):
+    """POST /txs/package: Core's submitpackage, its answer as Esplora's electrs
+    writes it (both public servers' /txs/package). POST /v1/txs/package (v1):
+    as mempool.space's own backend writes it, Core's keys with JavaScript's
+    numbers (tools/electrs_format.py)."""
     try:
         txs = json.loads(body.decode())
     except (UnicodeDecodeError, ValueError):
@@ -375,7 +343,8 @@ def package(body):
         result, _ = rpc_text("submitpackage", txs)
     except RuntimeError as e:
         return 400, "text/plain", ("submitpackage RPC error: " + str(e)).encode()
-    return 200, "application/json", electrs_package_answer(result).encode()
+    text = mempool_v1_package_answer(result) if v1 else electrs_package_answer(result)
+    return 200, "application/json", text.encode()
 
 
 def refused(p, body):
@@ -409,7 +378,7 @@ def answer(path, body=None):
             except RuntimeError as e:
                 return 400, "text/plain", ("sendrawtransaction RPC error: " + str(e)).encode()
         if p in (["txs", "package"], ["v1", "txs", "package"]) and CTL.package:
-            return package(body)
+            return package(body, v1=(p[0] == "v1"))
         return 404, "text/plain", b"Not found"
     if p == ["blocks", "tip", "height"]:
         return 200, "text/plain", str(top()).encode()

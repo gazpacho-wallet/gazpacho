@@ -1116,10 +1116,14 @@ static void test_package_real_answers(test_state *T) {
 
   /* accepted: both in, as sent; no reason; each side's txid is its own */
   char *body = test_read_data("package_accepted_electrs.json", &len);
+  /* mempool.space's own backend at /api/v1/txs/package: Core's keys, no
+   * nulls, JavaScript's numbers ("base":0) (revpkgb L3) */
+  char *v1 = test_read_data("package_accepted_mempool_v1.json", &len);
   for (int path = 0; path < 2; path++) {
-    /* at Blockstream's path and at mempool.space's /v1 one */
+    /* electrs at /txs/package (both servers), then, with that path absent,
+     * mempool.space's backend at /v1 */
     fake_set(&x.fake, true, PKG_PATH, path == 0 ? 200 : 404, path == 0 ? body : "Not Found");
-    fake_set(&x.fake, true, PKG_PATH_V1, 200, body);
+    fake_set(&x.fake, true, PKG_PATH_V1, 200, v1);
     CHECK_RESULT(PKG_SEND(x, k, &pr), GZ_CHAIN_OK);
     CHECK(pr.server_status == 200 && pr.reason[0] == '\0');
     CHECK(pr.parent.result == GZ_CHAIN_OK && pr.child.result == GZ_CHAIN_OK);
@@ -1127,8 +1131,10 @@ static void test_package_real_answers(test_state *T) {
     CHECK(memcmp(pr.child.txid, k.c, GZ_HASH_LEN) == 0);
     CHECK(!pr.parent.already_known && !pr.child.already_known);
     CHECK(pr.parent.reason[0] == '\0' && pr.child.reason[0] == '\0');
+    CHECK(fake_hits(&x.fake, true, PKG_PATH_V1) == (unsigned)path);
   }
   free(body);
+  free(v1);
   fake_set(&x.fake, true, PKG_PATH_V1, 404, "Not Found");
 
   /* sent again while both are in the server's mempool: accepted (Core
@@ -1149,14 +1155,49 @@ static void test_package_real_answers(test_state *T) {
   CHECK(pr.child.result == GZ_CHAIN_OK && !pr.child.already_known);
   free(body);
 
-  /* refused, each side with the server's words, nulls beside them */
+  /* refused as Core 28 to 30 write it: the parent with its words, the
+   * child, never evaluated, left out of tx-results; not listed is not in */
   body = test_read_data("package_refused_electrs.json", &len);
   fake_set(&x.fake, true, PKG_PATH, 200, body);
   CHECK_RESULT(PKG_SEND(x, k, &pr), GZ_CHAIN_REJECTED);
   CHECK(strcmp(pr.reason, "transaction failed") == 0);
   CHECK(pr.parent.result == GZ_CHAIN_REJECTED && pr.child.result == GZ_CHAIN_REJECTED);
   CHECK(strcmp(pr.parent.reason, "min relay fee not met, 0 < 167") == 0);
-  CHECK(strcmp(pr.child.reason, "unevaluated") == 0);
+  CHECK(pr.child.reason[0] == '\0');
+  CHECK(!pr.parent.already_known && !pr.child.already_known);
+  free(body);
+
+  /* refused as Core's master branch writes it: the child listed as
+   * "package-not-validated" */
+  body = test_read_data("package_not_validated_electrs.json", &len);
+  fake_set(&x.fake, true, PKG_PATH, 200, body);
+  CHECK_RESULT(PKG_SEND(x, k, &pr), GZ_CHAIN_REJECTED);
+  CHECK(strcmp(pr.reason, "transaction failed") == 0);
+  CHECK(pr.parent.result == GZ_CHAIN_REJECTED && pr.child.result == GZ_CHAIN_REJECTED);
+  CHECK(strcmp(pr.parent.reason, "min relay fee not met, 0 < 167") == 0);
+  CHECK(strcmp(pr.child.reason, "package-not-validated") == 0);
+  free(body);
+
+  /* the whole package refused by policy before any transaction was looked
+   * at: tx-results is empty, the message is the reason; neither side in */
+  body = test_read_data("package_policy_electrs.json", &len);
+  fake_set(&x.fake, true, PKG_PATH, 200, body);
+  CHECK_RESULT(PKG_SEND(x, k, &pr), GZ_CHAIN_REJECTED);
+  CHECK(pr.server_status == 200 && strcmp(pr.reason, "package-mempool-limits") == 0);
+  CHECK(pr.parent.result == GZ_CHAIN_REJECTED && pr.child.result == GZ_CHAIN_REJECTED);
+  CHECK(pr.parent.reason[0] == '\0' && pr.child.reason[0] == '\0');
+  free(body);
+
+  /* mixed: the parent already in the mempool (fees with nulls, error null),
+   * the child refused; the pair is not in, the parent is */
+  body = test_read_data("package_mixed_electrs.json", &len);
+  fake_set(&x.fake, true, PKG_PATH, 200, body);
+  CHECK_RESULT(PKG_SEND(x, k, &pr), GZ_CHAIN_REJECTED);
+  CHECK(strcmp(pr.reason, "transaction failed") == 0);
+  CHECK(pr.parent.result == GZ_CHAIN_OK && memcmp(pr.parent.txid, k.p, GZ_HASH_LEN) == 0);
+  CHECK(pr.parent.reason[0] == '\0' && !pr.parent.already_known);
+  CHECK(pr.child.result == GZ_CHAIN_REJECTED);
+  CHECK(strcmp(pr.child.reason, "bad-txns-inputs-missingorspent") == 0);
   free(body);
 
   /* blockstream.info's real answer for the pair once mined: not taken now.
