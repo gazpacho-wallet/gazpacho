@@ -259,8 +259,13 @@ _Static_assert(GZ_SIGN_MAX_ROUNDS >= GZ_NODE_MAX_SLOTS, "one Active round for ea
  * to_local, each payment output of the revoked commitment, each HTLC
  * transaction's output 0), from the spec's most payments in flight
  * (GZ_CH_MAX_HTLC). A breach by another commitment frees the slots of the
- * one before it; a buried input frees its own. */
-#define CHP_CH_WATCHES (1u + GZ_CH_MAX_PENALTY)
+ * one before it; a buried input frees its own. Plus one slot for each of
+ * the locked watcher's claims (CHP_LWC_MAX; C486 keeps a claim's outpoint
+ * watched until the claim is checked, and a claim whose breach was replaced
+ * may never be): those slots are counted apart, so claims never take a slot
+ * a live penalty needs (qrstack M-1). */
+#define CHP_LWC_MAX 16u             /* locked-watcher claims kept per channel */
+#define CHP_CH_WATCHES (1u + GZ_CH_MAX_PENALTY + CHP_LWC_MAX)
 #define CHP_MAX_WATCHES (GZ_NODE_MAX_CHANNELS * CHP_CH_WATCHES)
 _Static_assert(CHP_MAX_WATCHES == GZ_NODE_CHAN_WATCHES, "the channel part's watch budget is the one node.h counts");
 /* A penalty is sent again at every tip until its input is spent with a
@@ -281,7 +286,6 @@ _Static_assert(CHP_MAX_WATCHES == GZ_NODE_CHAN_WATCHES, "the channel part's watc
 #define CHP_MAX_STEP_BYTES (2u * CHP_REC_MAX + 2u * GZ_CHE_MAX_ACT * 2048u + \
                             (GZ_NODE_MAX_CHANNELS + 1u) * GZ_CH_MAX_PENALTY * (GZ_CH_PENALTY_RAW + 512u) + 16384u)
 #define CHP_OPEN_MAX 1024u          /* the channel_open record */
-#define CHP_LWC_MAX 16u             /* locked-watcher claims kept per channel */
 
 typedef struct {
     int used;

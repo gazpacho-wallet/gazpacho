@@ -746,6 +746,22 @@ def locked_cases(exe, work, start_member, chan, funding, revoked, latest, mk, fi
               un2.count(r"chan-lwclaim-checked", start=mark) == 0,
               "15: C486: the penalty buried 6 deep (by another spender) before the claim is checked: its "
               "outpoint stays watched for the claim (no unwatch)")
+        # qrstack M-1: the breach replaced (the host's latest commitment takes the funding output, buried
+        # CHP_BURY deep), then the revoked commitment back: the claim's slot is kept through the replacement,
+        # and the breach comes back with no watch refused (the claims' slots are counted apart from the
+        # penalties', so a claim that may never be proven takes no slot a live penalty needs)
+        mark = un2.mark()
+        un2.send("chain-spend %s 0 %s 6" % (internal(funding), internal(latest)))
+        dropped = un2.wait_for(r"node-log chan-breach-dropped channel=%s" % chan[:16], start=mark, timeout=10)
+        time.sleep(0.3)
+        check(dropped is not None and un2.count(unw, start=mark) == 0 and un2.count(r"chan-watch-cap", start=mark) == 0,
+              "15: qrstack M-1: the breach replaced and buried: dropped, the claim's outpoint still watched")
+        mark = un2.mark()
+        un2.send("chain-spend %s 0 %s 1" % (internal(funding), internal(revoked)))
+        back = un2.wait_for(r"node-log chan-spent channel=%s what=breach n=0" % chan[:16], start=mark, timeout=10)
+        time.sleep(0.5)
+        check(back is not None and un2.count(r"chan-watch-cap", start=mark) == 0 and un2.count(unw, start=mark) == 0,
+              "15: qrstack M-1: ... then the breach again: answered, no watch refused, the claim still watched")
         # a reorganisation: the penalty takes the outpoint. The claim is checked, a fact, and only now
         # is the outpoint unwatched (no penalty and no claim waits on it any more)
         mark = un2.mark()
