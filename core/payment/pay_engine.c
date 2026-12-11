@@ -171,9 +171,9 @@ static int h22_blocked(const gz_pay_t *p)
     return p->cfg.role == GZ_CH_SIDE_HOST && p->p.h22_stale != 0;
 }
 
-gz_pay_err_t gz_pay_init(gz_pay_t *p, const gz_pay_config_t *cfg)
+/* A new host's instance, or none for a member: an engine with no records. */
+static gz_pay_err_t init_fresh(gz_pay_t *p, const gz_pay_config_t *cfg)
 {
-    uint32_t k;
     gz_pay_err_t r = init_cfg(p, cfg);
     if (r != GZ_PAY_OK) return r;
     /* the host's instance: what binds its guard to these records (H22) */
@@ -183,6 +183,14 @@ gz_pay_err_t gz_pay_init(gz_pay_t *p, const gz_pay_config_t *cfg)
         memset(p, 0, sizeof *p);
         return GZ_PAY_E_STATE;
     }
+    return GZ_PAY_OK;
+}
+
+gz_pay_err_t gz_pay_init(gz_pay_t *p, const gz_pay_config_t *cfg)
+{
+    uint32_t k;
+    gz_pay_err_t r = init_fresh(p, cfg);
+    if (r != GZ_PAY_OK) return r;
     /* a host over channels that already hold a co-signed commitment of its
      * own has lost its payment records (or restored only its channels): its
      * new instance matches no guard, so it is blocked for good (R2-2) */
@@ -203,6 +211,20 @@ gz_pay_err_t gz_pay_restore(gz_pay_t *p, const gz_pay_config_t *cfg, const gz_pa
      * gz_pay_restored is shown its guard, whatever it was restored from */
     if (cfg->role == GZ_CH_SIDE_HOST && GZ_PAY_RULE(GZ_PAY_RULE_H22))
         p->p.h22_stale = (uint8_t)(h22_all(p) | p->p.h22_behind);
+    return GZ_PAY_OK;
+}
+
+gz_pay_err_t gz_pay_reload(gz_pay_t *p, const gz_pay_config_t *cfg, const gz_pay_persist_t *saved)
+{
+    gz_pay_err_t r;
+    if (!cfg) return GZ_PAY_E_ARG;
+    if (!saved) return init_fresh(p, cfg);   /* none saved yet: no record to be behind (no R2-2) */
+    if (saved->magic != PAY_MAGIC || saved->role != (uint8_t)cfg->role || saved == &p->p) return GZ_PAY_E_ARG;
+    r = init_cfg(p, cfg);
+    if (r != GZ_PAY_OK) return r;
+    /* the records as saved, H22's block and what a guard proved behind
+     * included: nothing is re-armed and nothing lifted */
+    p->p = *saved;
     return GZ_PAY_OK;
 }
 

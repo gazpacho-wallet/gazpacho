@@ -307,6 +307,16 @@ gz_pay_err_t gz_pay_init(gz_pay_t *p, const gz_pay_config_t *cfg);
 /* After a restart: the records of the last batch saved; the channel engines
  * restored by the caller from the same batch. */
 gz_pay_err_t gz_pay_restore(gz_pay_t *p, const gz_pay_config_t *cfg, const gz_pay_persist_t *saved);
+/* The same node's own records again, H22 untouched: a start from its own
+ * journal that is not a restore (journal.md 8.3's mark and guard files
+ * proved it neither cut back nor rolled back), or a new channel set on a
+ * live engine (a channel opened: `saved` is a copy of its own state, not
+ * p->p). The H22 status is the saved one: a block, and what a guard proved
+ * behind, stay; nothing is re-armed. `saved` NULL: none was ever saved, so
+ * no record can be behind, and a host over channels that already hold a
+ * commitment is not blocked (R2-2 is a restore's case). A restore uses
+ * gz_pay_restore (or gz_pay_init with no records) and gz_pay_restored. */
+gz_pay_err_t gz_pay_reload(gz_pay_t *p, const gz_pay_config_t *cfg, const gz_pay_persist_t *saved);
 /* The wallet's tip and clock; kept until the next call. */
 void gz_pay_set_env(gz_pay_t *p, uint32_t tip, uint64_t now);
 
@@ -324,7 +334,10 @@ void gz_pay_set_env(gz_pay_t *p, uint32_t tip, uint64_t now);
  * Fail closed (rev2nd202 M-2): every gz_pay_restore of a host, whatever it
  * was restored from, starts blocked, and only gz_pay_restored with a guard
  * of this same host clears the block. A normal restart from the host's
- * own journal shows its guard the same way. gz_pay_init of a host over
+ * own journal shows its guard the same way, or, where the guard copy is
+ * not kept yet, takes its records with gz_pay_reload: a start that is not a
+ * restore has its journal proved current by journal.md 8.3's mark and guard
+ * files (rev206b M-1), and keeps the saved block. gz_pay_init of a host over
  * channel engines that already hold a commitment of its own starts
  * blocked too, for good: its new instance matches no guard (R2-2).
  *

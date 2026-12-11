@@ -572,6 +572,125 @@ __attribute__((unused)) static void blocked_commit_refused(void)
     sp_free(&S);
 }
 
+/* ---- rev206b M-1: a start from the host's own journal that is not a
+ * restore (journal.md 8.3 proved it current) takes its records with
+ * gz_pay_reload: H22 neither re-armed nor lifted ---- */
+
+/* The host restarts from `jp` with gz_pay_reload: its channel engines and
+ * signers again, no guard shown, every channel reconnected. */
+static int reload_host(const gz_pay_persist_t *jp)
+{
+    sp_node_t *nd = &S.host;
+    uint32_t k;
+    nd->crashed = 1;
+    for (k = 0; k < nd->n_ch; k++) {
+        if (!sp_signer_restart(nd->w[k], nd->party[k], nd->jc[k])) return 0;
+        if (gz_che_restore(nd->e[k], &nd->ccfg[k], nd->jc[k]) != GZ_CHE_OK) return 0;
+        nd->cfg.ch[k].e = nd->e[k];
+    }
+    if (gz_pay_reload(nd->pay, &nd->cfg, jp) != GZ_PAY_OK) return 0;
+    nd->crashed = 0;
+    nd->restarts++;
+    sp_env(&S, nd);
+    for (k = 0; k < nd->n_ch; k++) {
+        nd->in[k].head = nd->in[k].tail;
+        if (!sp_reconnect(&S, nd, k)) return 0;
+    }
+    return 1;
+}
+
+/* a current host restarted from its own journal runs on: the next payment
+ * is forwarded and fulfilled (with the H22 block re-armed, as rev206b M-1
+ * found, it signs nothing and the payment never completes) */
+static void reload_runs_on(void)
+{
+    gz_pay_persist_t before;
+    start();
+    pay(1);
+    before = *S.host.jp;
+    CHECK(before.h22_stale == 0);
+    CHECK(reload_host(S.host.jp));
+    CHECK(sp_sync(&S) == 0);
+    CHECK(S.host.pay->p.h22_stale == 0 && gz_pay_attention(S.host.pay) == 0);
+    CHECK(S.host.pay->p.seq >= before.seq && memcmp(S.host.pay->p.instance, before.instance, 32) == 0);
+    CHECK(gz_pay_may_publish(S.host.pay, SP_A) && gz_pay_may_publish(S.host.pay, SP_B));
+    pay(2);
+    members(SP_FUND - 2 * (AMT + FEE), 2 * AMT);
+    /* and again, the second restart from the journal the first one wrote */
+    CHECK(reload_host(S.host.jp));
+    CHECK(sp_sync(&S) == 0);
+    pay(3);
+    members(SP_FUND - 3 * (AMT + FEE), 3 * AMT);
+    sp_free(&S);
+}
+
+/* a new channel set on a live engine: the engine reloaded from a copy of its
+ * own state keeps it all, block status included */
+static void reload_live_copy(void)
+{
+    gz_pay_persist_t *copy = malloc(sizeof *copy);
+    CHECK(copy != NULL);
+    if (!copy) return;
+    start();
+    pay(1);
+    *copy = S.host.pay->p;
+    CHECK(gz_pay_reload(S.host.pay, &S.host.cfg, &S.host.pay->p) == GZ_PAY_E_ARG);   /* its own p: refused */
+    CHECK(gz_pay_reload(S.host.pay, &S.host.cfg, copy) == GZ_PAY_OK);
+    CHECK(memcmp(&S.host.pay->p, copy, sizeof *copy) == 0);
+    CHECK(sp_sync(&S) == 0);
+    pay(2);
+    members(SP_FUND - 2 * (AMT + FEE), 2 * AMT);
+    free(copy);
+    sp_free(&S);
+}
+
+#if GZ_PAY_RULE_OFF != 11
+/* a restore's block, once saved, survives a later start that is not a
+ * restore: gz_pay_reload lifts nothing */
+static void reload_keeps_block(void)
+{
+    gz_pay_guard_t guard;
+    uint32_t before;
+    start();
+    pay(1);
+    backup();
+    pay(2);
+    guard = S.hguard;
+    CHECK(sp_restore_backup(&S, &S.host, &BP, BCP, &guard, 0));
+    CHECK(S.host.jp->h22_stale == (GZ_PAY_H22_RECORDS | 0x01u | 0x02u));   /* saved */
+    before = host_sends();
+    CHECK(reload_host(S.host.jp));
+    (void)sp_sync(&S);
+    CHECK(S.host.pay->p.h22_stale == (GZ_PAY_H22_RECORDS | 0x01u | 0x02u));
+    CHECK(gz_pay_attention(S.host.pay) == GZ_PAY_ATT_HOST_RESTORE_UNPROVEN);
+    CHECK(!gz_pay_may_publish(S.host.pay, SP_A) && !gz_pay_may_publish(S.host.pay, SP_B));
+    CHECK(gz_pay_commit(S.host.pay, SP_A, S.out) == GZ_PAY_E_STATE);
+    CHECK(host_sends() == before);
+    members(SP_FUND - 2 * (AMT + FEE), 2 * AMT);
+    sp_free(&S);
+}
+
+/* no record saved yet: gz_pay_reload(NULL) over channels that hold a
+ * commitment is not blocked; gz_pay_init over the same is, for good (R2-2,
+ * a restore's case) */
+static void reload_no_record(void)
+{
+    gz_pay_t *a = calloc(1, sizeof *a), *b = calloc(1, sizeof *b);
+    CHECK(a && b);
+    if (!a || !b) return;
+    start();
+    pay(1);
+    CHECK(S.host.e[SP_A]->p.own_n != GZ_CHE_NONE);
+    CHECK(gz_pay_reload(a, &S.host.cfg, NULL) == GZ_PAY_OK);
+    CHECK(a->p.h22_stale == 0 && gz_pay_attention(a) == 0);
+    CHECK(gz_pay_init(b, &S.host.cfg) == GZ_PAY_OK);
+    CHECK(b->p.h22_stale != 0 && gz_pay_attention(b) == GZ_PAY_ATT_HOST_RESTORE_UNPROVEN);
+    free(a);
+    free(b);
+    sp_free(&S);
+}
+#endif
+
 /* ---- members never rely on H22 ---- */
 static void members_not(void)
 {
@@ -596,7 +715,11 @@ int main(void)
     no_guard();
     wrong_guard();
     members_not();
+    reload_runs_on();
+    reload_live_copy();
 #if GZ_PAY_RULE_OFF != 11
+    reload_keeps_block();
+    reload_no_record();
     blocked_revokes_unguarded();
     fresh_init_over_restored_channels();
     blocked_refuses_all();
