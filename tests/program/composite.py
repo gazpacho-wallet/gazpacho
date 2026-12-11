@@ -525,6 +525,11 @@ def payment_cases(mc, hc, chan, mmark):
     check(r == (400, "bad_value"), "15: an expiry outside 1 h, 1 day, 1 week is refused (%s)" % (r,))
     r, _ = call(mc, PAY_INVOICE, (12, u64(0)), (14, u64(3600)))
     check(r == (400, "bad_amount"), "15: a zero amount is refused (%s)" % (r,))
+    r, _ = call(mc, PAY_INVOICE, (12, u64(200001)), (14, u64(3600)))
+    check(r == (400, "bad_amount"), "15: an amount above payment_max_sat, 200,001 sat, is refused (rev206b L-2) (%s)"
+          % (r,))
+    r, why = call(mc, PAY_INVOICE, (12, u64(200000)), (14, u64(3600)))
+    check(r == (409, "refused") and why == "not_live", "15: 200,000 sat passes the bound to L1 (%s, %s)" % (r, why))
     r, _ = call(mc, PAY_SEND, (12, inv[:170]), (14, u64(5000)), (16, u64(1000)), (18, u64(1010)))
     check(r == (400, "bad_value"), "15: a short decoded invoice is refused (%s)" % (r,))
     no_node_error(mc, "member after the payment calls")

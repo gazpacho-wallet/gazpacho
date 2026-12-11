@@ -92,6 +92,12 @@
 #define PAY_D_MAX GZ_NODE_EXIT_MAX_DEPTH
 #define PAY_MIN_SAT 100u            /* the stand-in terms' payment sizes (terms.md 4.6) */
 #define PAY_MAX_SAT 200000u
+#ifdef GZ_TEST_KINDS
+/* test_pay_live's stop dates (rev206b M-2): far past any tip of a test run;
+ * host_stop_credit = host_force_by - 6, as the payment simulator's */
+#define PAY_TEST_FORCE_BY 500006u
+#define PAY_TEST_STOP 500000u
+#endif
 
 /* Decision C463 (row 264 revised, tentative): the member's update_fee rate
  * ceiling (CN-15, sat per 1,000 vB) is its own condition, max_channel_feerate,
@@ -332,6 +338,9 @@ static void chp_factory(const gz_node_t *c, const chp_chan_t *k, gz_outpoint_t *
 static int chp_zb_ok(gz_node_t *c, const chp_chan_t *k, uint64_t owed_held, uint64_t owed_new)
 {
     gz_outpoint_t op;
+#ifdef GZ_TEST_KINDS
+    if (c->cfg.test_pay_live) return 1;   /* rev206b M-2: a design-2 factory past the gate (tests only) */
+#endif
     chp_factory(c, k, &op);
     return gz_c_zb_credit(c, k->scope, &op, owed_held, owed_new, NULL) == GZ_ZB_OK;
 }
@@ -379,6 +388,9 @@ static void config(gz_node_t *c, chp_chan_t *k, const gz_ch_basepoints_t *own, c
     /* C463: no factory end height known to the channel yet, so L8 stays on and
      * keeps no payment (channel_standin.h); TODO(SL2-B9): the factory's own */
     cfg->host_stop_credit = GZ_CH_STANDIN_STOP_UNKNOWN;
+#ifdef GZ_TEST_KINDS
+    if (c->cfg.test_pay_live) cfg->host_stop_credit = PAY_TEST_STOP;   /* rev206b M-2 */
+#endif
     if (k->role == GZ_CH_SIDE_MEMBER) {
         /* C463: L8's delta for the deepest tree the program accepts, never shorter than
          * the member's real one; TODO(SL2-B9): the member's own depth */
@@ -966,11 +978,21 @@ static int room(chp_chan_t *k)
 static int paid_slot(const chp_t *p, const chp_chan_t *k);
 static gz_status_t pay_commit_if_due(gz_node_t *c, chp_chan_t *k, gz_action_list_t *out);
 
+/* rev206b L-1: a channel the payment engine should carry but cannot (its
+ * engine had a record or ran, and then refused to be set up) does no
+ * channel work on its own: its HTLCs live in the engine's records, and its
+ * bare engine would sign states that know nothing of them. Fail closed. */
+static int held_bare(const chp_t *p, const chp_chan_t *k)
+{
+    return p->pay_held && !paid_slot(p, k);
+}
+
 /* Sign the other side's next commitment when it lacks updates (9.3). */
 static gz_status_t commit_if_due(gz_node_t *c, chp_chan_t *k, gz_action_list_t *out)
 {
     gz_che_t *e = &k->e;
     if (paid_slot(P(c), k)) return pay_commit_if_due(c, k, out);
+    if (held_bare(P(c), k)) return GZ_OK;
     if (!k->active || e->p.failed || e->p.stopped || e->p.reest || e->p.waiting_revoke || !e->p.have_vnonce ||
         e->p.own_n == GZ_CHE_NONE || e->p.other_n == GZ_CHE_NONE || !gz_che_pending(e))
         return GZ_OK;
@@ -1113,6 +1135,15 @@ static void pay_chan(gz_node_t *c, chp_chan_t *k, gz_pay_chan_t *cc)
     cc->design2 = 0;     /* L1: no design-2 factory past the gate (safety-rule.md 12) */
     cc->path_seq1 = 0;   /* the stand-in leaf's sequences are not 1 (PM-2) */
     cc->connected = (uint8_t)(k->have_link ? 1 : 0);
+#ifdef GZ_TEST_KINDS
+    if (c->cfg.test_pay_live) {
+        /* rev206b M-2, tests only: a design-2 factory past the gate, its stop dates known */
+        cc->design2 = 1;
+        cc->path_seq1 = 1;
+        cc->host_stop_credit = PAY_TEST_STOP;
+        cc->host_force_by = PAY_TEST_FORCE_BY;
+    }
+#endif
     if (port->node_id(port->ctx, k->c, own) != 0) memset(own, 0, 33);
     if (k->role == GZ_CH_SIDE_MEMBER) {
         memcpy(cc->node_id, own, 33);
@@ -1120,6 +1151,31 @@ static void pay_chan(gz_node_t *c, chp_chan_t *k, gz_pay_chan_t *cc)
     } else {
         memcpy(cc->host_id, own, 33);
     }
+}
+
+/* rev206b M-1: which way the engine takes its records.
+ *  - Live (a channel opened on a running engine): its own state, as it is
+ *    (gz_pay_reload: the H22 block neither re-armed nor lifted).
+ *  - A restore start, or a start whose newest payment record is older than
+ *    the newest restored record in the journal (the restore was durable but
+ *    no payment record followed it): a restore, blocked until its guard
+ *    proves it current (H22; no guard copy is kept, so it stays blocked).
+ *  - Any other start: the journal is proved current by journal.md 8.3's
+ *    mark and guard files, so the saved block is kept as saved (reload); a
+ *    start with no record at all has none to be behind. */
+static gz_pay_err_t pay_start(gz_node_t *c)
+{
+    chp_t *p = P(c);
+    int restore;
+    if (p->pay_ready) {
+        p->psnap = p->pay.p;   /* a copy: reload refuses its own state */
+        p->have_psnap = 1;
+        p->psnap_restores = c->np.restores_loaded;
+        return gz_pay_reload(&p->pay, &p->pcfg, &p->psnap);
+    }
+    restore = c->restored || (p->have_psnap ? p->psnap_restores != c->np.restores_loaded : c->np.restores_loaded > 0);
+    if (restore) return p->have_psnap ? gz_pay_restore(&p->pay, &p->pcfg, &p->psnap) : gz_pay_init(&p->pay, &p->pcfg);
+    return gz_pay_reload(&p->pay, &p->pcfg, p->have_psnap ? &p->psnap : NULL);
 }
 
 /* The engine set up, or again with the channels as they are now, from its
@@ -1130,6 +1186,7 @@ static void pay_chan(gz_node_t *c, chp_chan_t *k, gz_pay_chan_t *cc)
 static int pay_setup(gz_node_t *c, const chp_chan_t *first)
 {
     chp_t *p = P(c);
+    int was_ready = p->pay_ready;
     if (!p->pay_on || !first) return 0;
     if (!p->pay_ready) {
         memset(&p->pcfg, 0, sizeof p->pcfg);
@@ -1148,9 +1205,6 @@ static int pay_setup(gz_node_t *c, const chp_chan_t *first)
         gz_pay_bolt4_port(&p->b4, &p->pcfg.onion);
         p->pcfg.batch.ctx = c;
         p->pcfg.batch.batch = pay_port;
-    } else {
-        p->psnap = p->pay.p;
-        p->have_psnap = 1;
     }
     p->pcfg.n_ch = GZ_NODE_MAX_CHANNELS;
     for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++) {
@@ -1164,7 +1218,8 @@ static int pay_setup(gz_node_t *c, const chp_chan_t *first)
             p->pcfg.ch[i].B = PAY_B;
         }
     }
-    if ((p->have_psnap ? gz_pay_restore(&p->pay, &p->pcfg, &p->psnap) : gz_pay_init(&p->pay, &p->pcfg)) != GZ_PAY_OK) {
+    if (pay_start(c) != GZ_PAY_OK) {
+        if (was_ready || p->have_psnap) p->pay_held = 1;   /* L-1 */
         p->pay_ready = 0;
         for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++) p->pcfg.ch[i].e = NULL;
         return 0;
@@ -1187,6 +1242,15 @@ static void pay_env(gz_node_t *c)
     env.pkg_ok = 0;
     env.copy_any = 0;
     env.copy_through = GZ_CHE_NONE;
+#ifdef GZ_TEST_KINDS
+    if (c->cfg.test_pay_live) {
+        /* rev206b M-2, tests only: the package check passed, every record entry copied */
+        env.fee_high = 0;
+        env.pkg_ok = 1;
+        env.copy_any = 1;
+        env.copy_through = GZ_CHE_NONE - 1u;
+    }
+#endif
     for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++)
         if (paid_slot(p, &p->ch[i])) gz_che_set_env(&p->ch[i].e, &env);
     gz_pay_set_env(&p->pay, c->tip, c->ports.clock.now_ms(c->ports.clock.ctx) / 1000u);
@@ -1212,6 +1276,7 @@ static gz_status_t load_pay(gz_node_t *c, const gz_record_t *rec)
     if (!fix(rec->bytes, 4, sizeof p->psnap, &v)) return GZ_ERR_CORRUPT;
     memcpy(&p->psnap, v.data, sizeof p->psnap);
     p->have_psnap = 1;
+    p->psnap_restores = c->np.restores_loaded;
     return GZ_OK;
 }
 
@@ -1571,6 +1636,18 @@ static gz_status_t pay_commit_if_due(gz_node_t *c, chp_chan_t *k, gz_action_list
     return pay_done(c, k, gz_pay_commit(&p->pay, (uint32_t)slot_of(p, k), &p->pout), GZ_CHE_OK, "commit", out);
 }
 
+/* A commitment on each paid channel that has something to sign: a call on
+ * one channel may give another its update (a forward, a fulfil sent back),
+ * which would otherwise wait for the next block (rev206b M-2). */
+static gz_status_t pay_commit_all(gz_node_t *c, gz_action_list_t *out)
+{
+    chp_t *p = P(c);
+    gz_status_t st = GZ_OK;
+    for (int i = 0; i < GZ_NODE_MAX_CHANNELS && st == GZ_OK; i++)
+        if (paid_slot(p, &p->ch[i])) st = pay_commit_if_due(c, &p->ch[i], out);
+    return st;
+}
+
 /* What the node does on its own (a start, a new block); then a commitment
  * on each channel that has something to sign. */
 static gz_status_t pay_tick(gz_node_t *c, gz_action_list_t *out)
@@ -1583,9 +1660,7 @@ static gz_status_t pay_tick(gz_node_t *c, gz_action_list_t *out)
         if (paid_slot(p, &p->ch[i]) && !room(&p->ch[i])) return log_line(out, "chan-watch-full", &p->ch[i], "what=tick");
     pay_env(c);
     if ((st = pay_done(c, NULL, gz_pay_tick(&p->pay, &p->pout), GZ_CHE_OK, "tick", out)) != GZ_OK) return st;
-    for (int i = 0; i < GZ_NODE_MAX_CHANNELS && st == GZ_OK; i++)
-        if (paid_slot(p, &p->ch[i])) st = pay_commit_if_due(c, &p->ch[i], out);
-    return st;
+    return pay_commit_all(c, out);
 }
 
 /* ---- the commands (range 0x06): the API's payment calls ---- */
@@ -1750,8 +1825,39 @@ static gz_status_t cmd_pay_send(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *
     if ((st = pay_apply(c, out)) != GZ_OK) return st;
     if (!(o = gz_pay_payment(&p->pay, rid))) return gz_c_bug(c, ENG_CHAN);
     hex8(c->api.object, "pay_", o->request_id);
+    if ((st = pay_commit_all(c, out)) != GZ_OK) return st;   /* the add signed now, not at the next block */
     return np_command_result_o(out, cmd, 202, NULL, NULL, c->api.object);
 }
+
+#ifdef GZ_TEST_KINDS
+/* test_pay_live (rev206b M-2): invoice j as the API server would decode its
+ * string for 0x0602 (GZ_PAY_CMD_INVOICE_LEN bytes, inv_get's layout), so a
+ * test's payer can pay it. What the string carries, no key. */
+static gz_status_t log_test_invoice(gz_node_t *c, uint32_t j, gz_action_list_t *out)
+{
+    chp_t *p = P(c);
+    const gz_pay_inv_t *r = &p->pay.p.inv[j];
+    const gz_pay_chan_t *cc = &p->pay.cfg.ch[r->ch];
+    uint8_t b[GZ_PAY_CMD_INVOICE_LEN];
+    text_t t;
+    memcpy(b, r->hash, 32);
+    memcpy(b + 32, r->secret, 32);
+    b[64] = 1;
+    gz_put_u64(b + 65, r->amount_msat);
+    gz_put_u32(b + 73, r->c);
+    gz_put_u64(b + 77, r->expires_at);
+    memcpy(b + 85, cc->node_id, 33);
+    memcpy(b + 118, cc->host_id, 33);
+    gz_put_u64(b + 151, cc->alias);
+    gz_put_u32(b + 159, cc->fee_base_msat);
+    gz_put_u32(b + 163, cc->fee_ppm);
+    gz_put_u32(b + 167, cc->fwd_delta);
+    t.n = 0;
+    t_str(&t, "pay-test-invoice decoded=");
+    t_hex(&t, b, sizeof b);
+    return log_text(out, &t);
+}
+#endif
 
 /* 0x0601: POST /invoices: PM-2, PM-3, P1 saved, then the invoice signed and
  * shown. */
@@ -1767,7 +1873,7 @@ static gz_status_t cmd_pay_invoice(gz_node_t *c, gz_bytes_t cmd, gz_action_list_
     gz_status_t st;
     uint32_t j;
     if (!arg64(cmd, 12, &amount) || !arg64(cmd, 14, &expires)) return result(out, cmd, 400, "bad_value");
-    if (amount == 0 || amount > PAY_MAX_SAT * 1000u) return result(out, cmd, 400, "bad_amount");
+    if (amount == 0 || amount > PAY_MAX_SAT) return result(out, cmd, 400, "bad_amount");   /* in sat (rev206b L-2) */
     if (expires != 3600u && expires != 86400u && expires != 604800u) return result(out, cmd, 400, "bad_value");
     if ((gate = pay_gate(c, &k)) != NULL) return refused(out, cmd, gate);
     if (!room(k)) {
@@ -1787,6 +1893,9 @@ static gz_status_t cmd_pay_invoice(gz_node_t *c, gz_bytes_t cmd, gz_action_list_
     sign_invoice(c, j);
     /* P1 on record before the view and the answer show it */
     if ((st = pay_apply(c, out)) != GZ_OK) return st;
+#ifdef GZ_TEST_KINDS
+    if (c->cfg.test_pay_live && (st = log_test_invoice(c, j, out)) != GZ_OK) return st;
+#endif
     if (!p->inv_s[j][0]) return result(out, cmd, 503, "node_busy");
     memcpy(c->api.object, p->pv_inv[j].id, sizeof p->pv_inv[j].id);
     return np_command_result_o(out, cmd, 201, NULL, NULL, c->api.object);
@@ -1853,7 +1962,11 @@ static gz_status_t on_message(gz_node_t *c, const gz_event_t *ev, gz_action_list
         }
         pay_link(p, k);
         if ((st = pay_recv(c, k, out)) != GZ_OK) return st;
-        return pay_commit_if_due(c, k, out);
+        return pay_commit_all(c, out);
+    }
+    if (held_bare(p, k)) {
+        k->dropped++;
+        return log_line(out, "chan-drop", k, "why=pay_held");   /* L-1 */
     }
     if ((st = engine_result(c, k, gz_che_recv(&k->e, m, &p->out), "recv", out)) != GZ_OK) return st;
     return commit_if_due(c, k, out);
@@ -1886,6 +1999,8 @@ static gz_status_t on_peer(gz_node_t *c, const gz_event_t *ev, gz_action_list_t 
             pay_env(c);
             st = pay_done(c, k, gz_pay_reconnect(&p->pay, (uint32_t)slot_of(p, k), &p->pout), GZ_CHE_OK, "reconnect",
                           out);
+        } else if (held_bare(p, k)) {
+            st = log_line(out, "chan-drop", k, "why=pay_held");   /* L-1 */
         } else {
             st = engine_result(c, k, gz_che_reconnect(&k->e, &p->out), "reconnect", out);
         }
@@ -2343,6 +2458,15 @@ static gz_status_t cmd_open(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
         memset(k, 0, sizeof *k);
         return result(out, cmd, 409, "bind_refused");
     }
+    /* rev206b M-2 (test_pay_live only): field 30, the member's opening balance, the
+     * same on both sides, as the payment simulator's */
+    if (c->cfg.test_pay_live && fix(cmd, 30, 8, &z)) {
+        if (gz_get_u64(z.data) >= k->funding_amount) {
+            memset(k, 0, sizeof *k);
+            return result(out, cmd, 400, "bad_value");
+        }
+        k->e.p.member_base = gz_get_u64(z.data);
+    }
     if ((st = save_open(c, k, &own, out)) != GZ_OK) return st;
     if (p->pay_on && !pay_setup(c, k) && (st = log_line(out, "pay-not-set-up", k, NULL)) != GZ_OK) return st;
     if (k->role == GZ_CH_SIDE_MEMBER && (st = watch_outpoint(k, out, k->channel_id, 0, CHP_BURY)) != GZ_OK) return st;
@@ -2377,6 +2501,7 @@ static gz_status_t cmd_fee(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
     gz_status_t st;
     gz_che_err_t r;
     if (!k || !k->active || !fix(cmd, 14, 4, &v)) return result(out, cmd, 404, "no_channel");
+    if (held_bare(P(c), k)) return result(out, cmd, 409, "pay_held");   /* L-1 */
     r = gz_che_update_fee(&k->e, gz_get_u32(v.data), &P(c)->out);
     if (r != GZ_CHE_OK) return result(out, cmd, 409, "refused");
     if ((st = apply(c, k, out)) != GZ_OK) return st;
@@ -2480,7 +2605,10 @@ static gz_status_t pay_resume(gz_node_t *c, gz_action_list_t *out)
     for (int i = 0; i < GZ_NODE_MAX_CHANNELS && !first; i++)
         if (p->ch[i].used && p->ch[i].active) first = &p->ch[i];
     if (!first) return pay_views(c, 1, out);
-    if (p->have_psnap && p->psnap.role != (uint8_t)first->role) return log_line(out, "pay-role-mismatch", first, NULL);
+    if (p->have_psnap && p->psnap.role != (uint8_t)first->role) {
+        p->pay_held = 1;   /* L-1: the record kept, no channel run bare */
+        return log_line(out, "pay-role-mismatch", first, NULL);
+    }
     if (!pay_setup(c, first)) return log_line(out, "pay-not-set-up", first, NULL);
     if (p->have_psnap) {
         /* what the journal holds: the record loaded */

@@ -200,6 +200,7 @@ void gzp_usage(void)
         "  --test-withhold-result tier|complete   host: every round_tier_result and round_complete it would send\n"
         "                                is dropped (tier), or round_complete only (complete)\n"
         "  --test-unfinished-ms MS       member: an Unfinished round is Abandoned after MS, not an hour\n"
+        "  --test-pay-live               every channel taken as a design-2 factory's past the gate (payments)\n"
         "  --test-sign-outcome funding|retry|failed|unfinished   what the signing stand-in reports\n"
         "  --test-sign-delay-ms MS       ... this long after the hand-off\n"
         "  --test-ready-cap N            build a member's ready in N bytes (an over-limit ready is a node error)\n"
@@ -465,6 +466,7 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         else if (!strcmp(a, "--test-replace-funding")) { ok = num(val, 1, 100000000, &v); o->test_replace_funding = (int)v; }
         else if (!strcmp(a, "--test-funding-rate")) { ok = num(val, 1, 100000000, &v); o->test_funding_rate = (int)v; }
         else if (!strcmp(a, "--test-funding-child")) { ok = num(val, 1, 100000000, &v); o->test_funding_child = (int)v; }
+        else if (!strcmp(a, "--test-pay-live")) { o->test_pay_live = 1; takes = 0; }
         else if (!strcmp(a, "--test-unfinished-ms")) { ok = num(val, 1000, 3600000, &v); o->test_unfinished_ms = (int)v; }
         else if (!strcmp(a, "--test-crash-before-confirm")) { ok = num(val, 1, 1000000, &v); o->test_crash_before_confirm = (int)v; }
 #endif

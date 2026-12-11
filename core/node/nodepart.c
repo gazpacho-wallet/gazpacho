@@ -244,7 +244,9 @@ gz_status_t np_load(gz_node_t *c, const gz_record_t *rec, gz_batch_id_t at)
         return GZ_OK;
     }
     case GZ_RECORD_RESTORED:
-        return gz_rec_valid(rec->bytes) ? GZ_OK : GZ_ERR_CORRUPT;
+        if (!gz_rec_valid(rec->bytes)) return GZ_ERR_CORRUPT;
+        c->np.restores_loaded++;   /* batches load in order: a payment record after it counts it (rev206b M-1) */
+        return GZ_OK;
     case GZ_RECORD_SLOT_OPENED:
         return gz_ls_load_opened(c, rec);
     case GZ_RECORD_SLOT_CLOSED:

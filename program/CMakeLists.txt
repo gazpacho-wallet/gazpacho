@@ -218,6 +218,12 @@ if(Python3_Interpreter_FOUND)
     COMMAND ${GZP_PY} ${GZP_T}/composite.py $<TARGET_FILE:gazpacho-test-off28> ${CMAKE_CURRENT_BINARY_DIR}/composite_off28
             --rule-off 28)
   set_tests_properties(program_composite_off28 PROPERTIES TIMEOUT 300)
+  # rev206b M-2: a real payment end to end through three programs, payer,
+  # host and payee (--test-pay-live), across the host's second channel, a
+  # host restart and the members' restarts.
+  add_test(NAME program_pay_live
+    COMMAND ${GZP_PY} ${GZP_T}/pay_live.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/pay_live)
+  set_tests_properties(program_pay_live PROPERTIES TIMEOUT 300)
   # S5 and S6 in the program: the start order (locked until unlocked), the
   # passphrase layer's attempts, a damaged key file, the release program
   # staying locked without the local interface; kill -9 before every storage

@@ -380,6 +380,7 @@ typedef struct {
     gz_che_t dead;                  /* the engine of a slot with no channel: failed, never live */
     int have_psnap;
     gz_pay_persist_t psnap;         /* the latest payment record (load) */
+    uint32_t psnap_restores;        /* the restored records before it in the journal (rev206b M-1) */
     int have_psaved;
     gz_pay_persist_t psaved;        /* the payment state the journal holds (the last record saved or loaded) */
     chp_pb_t pb[GZ_NODE_MAX_CHANNELS];
@@ -389,6 +390,7 @@ typedef struct {
     char inv_s[GZ_PAY_MAX_INV][1024]; /* each invoice's string, signed at its issue and again at a start */
     uint64_t secret_n;              /* the payment secrets drawn this run (mixed into each) */
     int pay_ready;                  /* the engine set up: at the first channel bound */
+    int pay_held;                   /* rev206b L-1: the engine had state but could not be set up: no channel runs bare */
     uint8_t spend_txids[GZ_CHW_MAX_ACT][32];   /* scratch: one spend's broadcasts (row 234) */
     uint32_t spend_n;
     int spend_due;
@@ -803,6 +805,7 @@ typedef struct {
     uint32_t file_epochs[NP_MAX_OLD_EPOCHS + 1][2];
     uint32_t n_file_epochs;
     uint64_t newest_incarnation;    /* of the newest batch storage held at load */
+    uint32_t restores_loaded;       /* the restored records the load walk met so far (rev206b M-1) */
     np_conn_t conns[NP_MAX_CONNS];
     uint64_t idle_due_ms;           /* 0: the idle timer is not set (the monotonic clock) */
     int idle_check;                 /* a seat was given up in this bracket: look at the idle timer at its end */
