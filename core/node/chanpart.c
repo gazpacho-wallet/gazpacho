@@ -1391,6 +1391,9 @@ static gz_status_t pay_apply(gz_node_t *c, gz_action_list_t *out)
                 return gz_c_bug(c, ENG_CHAN);
         }
         st = log_batch(k, b->flags, &p->out, out);
+        /* as the channel engine's own path does: the host's own commitment, signed (test builds) */
+        if (st == GZ_OK && k->role == GZ_CH_SIDE_HOST && (b->flags & (GZ_CHE_REC_S2 | GZ_CHE_REC_COMMIT0)))
+            st = log_own_raw(c, k, &p->out.snap, out);
     }
     memset(p->pb, 0, sizeof p->pb);
     /* 3. the sends */

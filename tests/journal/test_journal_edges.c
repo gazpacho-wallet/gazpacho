@@ -87,7 +87,7 @@ static void test_constants(void)
         CHECK(gz_journal_type_known(known[i]) == 1 && gz_journal_type_known(known[i] + 1) == 0);
     CHECK(gz_journal_type_known(0x00040008) == 0 && gz_journal_type_known(0x0001001a) == 0 &&
           gz_journal_type_known(0x00040010) == 0);
-    CHECK(gz_journal_type_known(0x00050000) == 0 && gz_journal_type_known(0x00050018) == 0 &&
+    CHECK(gz_journal_type_known(0x00050000) == 0 && gz_journal_type_known(0x0005001a) == 0 &&
           gz_journal_type_known(0x00060000) == 0 && gz_journal_type_known(0x00060012) == 0 &&
           gz_journal_type_known(0x00060003) == 0);
     /* SL2-E2b: chan_spend and the payment records */
