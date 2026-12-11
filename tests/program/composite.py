@@ -424,6 +424,7 @@ def channel_cases(exe, work, logs, procs):
     for h in (201, 202, 203):
         mc.send("tip %d" % h)
         time.sleep(0.3)
+    status(mc)   # commands run in order: every tip's broadcasts are logged before the status's result
     n_again = mc.count(r"test-broadcast-raw", start=mark)
     check(n_again >= 3, "rev2nd200 H-1: the penalty is rebroadcast at every new tip (%d broadcasts over 3 tips)"
           % n_again)
@@ -433,6 +434,7 @@ def channel_cases(exe, work, logs, procs):
         for h in heights:
             p.send("tip %d" % h)
             time.sleep(0.3)
+        status(p)   # commands run in order: every tip's broadcasts are logged before the status's result
         return p.count(r"test-broadcast-raw", start=mark)
 
     def input_spent(p, spender, conf):
