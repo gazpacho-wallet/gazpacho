@@ -77,6 +77,16 @@ Channels (SL2-E1a, SL2-E1b), over the stand-in leaf of the test command:
      ok), the program writes the bundle itself with the live factory alone,
      and the revoked commitment still gets its penalty. Then locked, the
      program pays the live factory at E from the bundle it wrote, as in 16.
+Payments (SL2-E2b):
+ 18. The member shows its channel (view kind 13). Its invoice, its can_pay
+     and its payment are refused, not_live: no channel the program makes
+     passes L1. The host has no member channel (no_channel); malformed
+     arguments are refused 400.
+ 19. Row 234: the member stopped right once the batch holding chan_spend is
+     durable has broadcast no penalty and shown no channel view since the
+     spend; restarted, it shows the channel again and broadcasts the same
+     penalty. With rule 28 off (--rule-off 28, gazpacho-test-off28) the
+     penalty and the view come first.
 Every process asserts that no node-error line appears, except where the case
 is about one.
 """
@@ -106,6 +116,8 @@ CH_KEYS, CH_OPEN, CH_FEE, CH_STATUS, CH_ADD = 0x7e90, 0x7e91, 0x7e92, 0x7e93, 0x
 SET_CONDITIONS = 0x0d03
 FEE_CAP = 1000            # sat/kvB: the member's max_tree_feerate (terms.md 9), the default update_fee ceiling (C463)
 CH_PENALTY_RATE = 10000   # sat/kvB, the channel part's penalty_rate (core/node/chanpart.c)
+PAY_INVOICE, PAY_SEND, PAY_CHECK = 0x0601, 0x0602, 0x0603   # the payment calls (gazpacho/view.h, SL2-E2b)
+REC_CHAN_SPEND = 0x00050016   # chan_spend (row 234)
 TE_WATCH_LIMIT = 16
 BURIAL = 3   # the locked watcher's burial depth: B's default (program/lwatch.c LW_BURIAL)
 
@@ -250,10 +262,14 @@ CONNECT = [None]
 PROCS = [None]
 
 
-def channel_cases(exe, work, logs, procs):
+def channel_cases(exe, work, logs, procs, rule_off=0):
+    """Cases 13 to 19: a channel between a host and a member programs; the
+    locked watcher (15); design 2 and many factories (16, 17: with
+    exit_regtest); its payment calls (18); row 234 (19). `rule_off` 28:
+    the program built with rule 28 off (core/channel's channel_rules.h),
+    whose case 19 shows what it stops."""
     LOGS[0] = logs
     PROCS[0] = procs
-    """Cases 13 and 14: a channel between a host and a member programs."""
     hc = Proc("host-ch", [exe, "--data-dir", os.path.join(work, "host-ch"), "--role", "host", "--listen",
                           "127.0.0.1:0", "--name", "hostch", "--no-chain", "--no-interface", "--test-commands"],
               logs, stdin=True)
@@ -344,6 +360,8 @@ def channel_cases(exe, work, logs, procs):
     if not (h0 and s0):
         return
     revoked = h0.group(1)
+    if not rule_off:
+        payment_cases(mc, hc, chan, mmark)
 
     def status(p):
         mark = p.mark()
@@ -549,10 +567,48 @@ def channel_cases(exe, work, logs, procs):
           % rs)
     no_node_error(mr, "restarted member")
     mr.stop()
-    locked_cases(exe, work, start_member, chan, funding, revoked, latest, mk, first)
-    if EXIT_REGTEST:
-        bundle_cases(work, start_member, key_store)
-        many_factories_cases(exe, work, logs, start_member, key_store, breach, first)
+
+    # 19. row 234: an automatic spend is recorded before it is made, and the
+    # channel's view (its balance) shown only after: the member stopped right
+    # once the batch with chan_spend is durable has broadcast nothing and
+    # shown nothing new yet.
+    mx = start_member("member-ch-crash", "--test-crash-after-record", "%08x" % REC_CHAN_SPEND)
+    check(mx.wait_for(r"node-log chan-resumed channel=%s " % chan, timeout=20) is not None, "19: the member resumes")
+    mark = mx.mark()
+    mx.send("chain-spend %s 0 %s 1" % (internal(funding), internal(revoked)))
+    crash = mx.wait_for(r"test-crash after-record type=%08x" % REC_CHAN_SPEND, start=mark, timeout=10)
+    mx.exit_code()
+    at = mx.index_of(r"test-crash after-record", start=mark, timeout=1) if crash else None
+    # from the spend's own line: a view of the connection may come just before it
+    sp = mx.index_of(r"test-chain-spend vout=0", start=mark, timeout=1)
+    before = mx.lines[sp:at] if at is not None and sp is not None else []
+    bc = sum(1 for line in before if "test-broadcast-raw" in line)
+    vw = sum(1 for line in before if "view kind=13 id=ch_%s " % chan in line)
+    if rule_off == 28:
+        # rule 28 off: the penalty is broadcast and the channel shown with its
+        # balance before the spend is on record; a crash then loses the record
+        check(crash is not None and bc == 1 and vw == 1,
+              "19: rule 28 off: the penalty broadcast (%d) and the channel shown (%d) before chan_spend is durable"
+              % (bc, vw))
+    else:
+        check(crash is not None and bc == 0 and vw == 0,
+              "19: chan_spend is durable before the penalty's broadcast (%d before it) and before the channel's view "
+              "(%d before it)" % (bc, vw))
+        mr = start_member("member-ch-after-crash")
+        check(mr.wait_for(r"node-log chan-resumed channel=%s " % chan, timeout=20) is not None,
+              "19: the member resumes after the crash")
+        check(mr.wait_for(r"view kind=13 id=ch_%s " % chan, timeout=10) is not None,
+              "19: ... and shows the channel again (on chain: no balance)")
+        again = breach(mr, "after the crash")
+        check(again is not None and again[0] == first, "19: the same penalty after the crash")
+        no_node_error(mr, "member after the crash")
+        mr.stop()
+    if not rule_off:
+        # cases 15 to 17 run on the program as built; the rule-off build shows row 234 alone
+        locked_cases(exe, work, start_member, chan, funding, revoked, latest, mk, first)
+        if EXIT_REGTEST:
+            bundle_cases(work, start_member, key_store)
+            many_factories_cases(exe, work, logs, start_member, key_store, breach, first)
     hc.stop()
 
     def records(who):
@@ -563,6 +619,49 @@ def channel_cases(exe, work, logs, procs):
           "13: the host's journal holds the hostile offer (the search below can see the payment)")
     check(len(mrec) > 0 and not any(pay_hash in b for _, b in mrec),
           "13: no record of the member's holds the payment (no S2 or status with the add, %d records)" % len(mrec))
+
+
+def payment_cases(mc, hc, chan, mmark):
+    """Case 18: the payment calls over a channel (SL2-E2b). Every channel the
+    program makes fails L1 (no design-2 factory past the gate), so each call
+    is refused, nothing saved; the channel is shown."""
+    check(mc.wait_for(r"view kind=13 id=ch_%s version=" % chan, start=mmark, timeout=10) is not None,
+          "18: the member shows its channel (view kind 13)")
+
+    def call(p, code, *args):
+        mark = p.mark()
+        p.send(cmd(code, *args))
+        r = wait_results(p, mark, 1)
+        why = p.wait_for(r"node-log pay-refused reason=(\w+)", start=mark, timeout=2)
+        return (r[0] if r else None), (why.group(1) if why else None)
+
+    u64 = lambda v: struct.pack(">Q", v)  # noqa: E731
+    r, why = call(mc, PAY_INVOICE, (12, u64(1000)), (14, u64(3600)))
+    check(r == (409, "refused") and why == "not_live",
+          "18: L1: no invoice on a channel of no design-2 factory past the gate (%s, %s)" % (r, why))
+    inv = bytes(32) + bytes([7]) * 32 + b"\x01" + u64(1000000) + struct.pack(">I", 90) + u64(2 ** 40) + \
+        bytes([2]) + bytes(32) + bytes([3]) + bytes(32) + u64(1) + struct.pack(">III", 1000, 1, 58)
+    check(len(inv) == 171, "18: the decoded invoice's layout is 171 bytes")
+    r, why = call(mc, PAY_CHECK, (12, inv), (14, u64(5000)))
+    check(r == (409, "refused") and why == "not_live", "18: L1: can_pay is refused, not_live (%s, %s)" % (r, why))
+    r, why = call(mc, PAY_SEND, (12, inv), (14, u64(5000)), (16, u64(1000)), (18, u64(1010)))
+    check(r == (409, "refused") and why == "not_live", "18: L1: no payment is sent (%s, %s)" % (r, why))
+    r, why = call(hc, PAY_INVOICE, (12, u64(1000)), (14, u64(3600)))
+    check(r == (409, "refused") and why == "no_channel",
+          "18: the host has no member channel to take a payment on (%s, %s)" % (r, why))
+    r, _ = call(mc, PAY_INVOICE, (12, u64(1000)), (14, u64(5)))
+    check(r == (400, "bad_value"), "18: an expiry outside 1 h, 1 day, 1 week is refused (%s)" % (r,))
+    r, _ = call(mc, PAY_INVOICE, (12, u64(0)), (14, u64(3600)))
+    check(r == (400, "bad_amount"), "18: a zero amount is refused (%s)" % (r,))
+    r, _ = call(mc, PAY_INVOICE, (12, u64(200001)), (14, u64(3600)))
+    check(r == (400, "bad_amount"), "18: an amount above payment_max_sat, 200,001 sat, is refused (rev206b L-2) (%s)"
+          % (r,))
+    r, why = call(mc, PAY_INVOICE, (12, u64(200000)), (14, u64(3600)))
+    check(r == (409, "refused") and why == "not_live", "18: 200,000 sat passes the bound to L1 (%s, %s)" % (r, why))
+    r, _ = call(mc, PAY_SEND, (12, inv[:170]), (14, u64(5000)), (16, u64(1000)), (18, u64(1010)))
+    check(r == (400, "bad_value"), "18: a short decoded invoice is refused (%s)" % (r,))
+    no_node_error(mc, "member after the payment calls")
+    no_node_error(hc, "host after the payment calls")
 
 
 def start_member_dir(exe, work, data_dir, name, locked=False, store="member-ch-behind-keystore"):
@@ -1251,11 +1350,18 @@ def bundle_rollback_cases(bundle, start_member, exe, key_store):
 def main():
     global EXIT_REGTEST
     exe, work = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
-    EXIT_REGTEST = os.path.abspath(sys.argv[3]) if len(sys.argv) > 3 else None
+    EXIT_REGTEST = os.path.abspath(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[3] != "--rule-off" else None
     shutil.rmtree(work, ignore_errors=True)
     logs = os.path.join(work, "logs")
     os.makedirs(logs)
     procs = []
+    if sys.argv[3:] == ["--rule-off", "28"]:
+        # the program built with rule 28 off (gazpacho-test-off28): the channel cases alone
+        try:
+            channel_cases(exe, work, logs, procs, rule_off=28)
+        finally:
+            kill_all(procs)
+        return check.result("composite_off28", logs)
     try:
         # 1. two engines -------------------------------------------------------
         h = host(exe, work, logs, "host-1")
@@ -1548,7 +1654,7 @@ def main():
             p.stop()
         hq.stop()
 
-        # 13, 14. channels -----------------------------------------------------------
+        # 13 to 19. channels, payments, row 234 -----------------------------------------------------------
         channel_cases(exe, work, logs, procs)
     finally:
         kill_all(procs)

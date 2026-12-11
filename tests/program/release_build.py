@@ -47,6 +47,8 @@ TEST_STRINGS = (b"--test-pings", b"--test-ready-cap", b"--test-log-sends", b"key
                 b"--test-close-amount", b"--test-close-force-propose", b"--test-close-refuse", b"--test-close-drop-answer",
                 b"--test-close-bad-answer", b"--test-close-skip-h23", b"--test-close-answer-balance",
                 b"--test-spend-coin", b"sweep-spend", b"spend-coin",
+                # rev206b M-2: the design-2 payment switch and its decoded-invoice log (test builds only)
+                b"--test-pay-live", b"pay-test-invoice decoded=",
                 b"--test-lock-after-drop", b"--test-lock-after-command", b"locked-memory node-zero",
                 b"test-key-secret epoch=", b"--test-node-error-on-command",  # P8: the key port's position check, gazpacho-test only
                 # Slice 1.5 P6, the host's funding fault switches (program/faults.c)

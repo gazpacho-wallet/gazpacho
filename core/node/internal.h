@@ -26,6 +26,8 @@
 #include "gazpacho/channel_watch.h"
 #include "gazpacho/channel_pfile.h"
 #include "gazpacho/chan_port.h"
+#include "gazpacho/payment.h"
+#include "gazpacho/payment_onion.h"
 #include "gazpacho/exit_engine.h"
 #include "gazpacho/node_exit.h"
 #include "gazpacho/close.h"
@@ -325,6 +327,15 @@ typedef struct {
         uint32_t conf;              /* its input's spend: confirmations, 0 none or unconfirmed */
     } retry[GZ_CH_MAX_PENALTY];
     int lost;                       /* a revocation's penalties did not fit at load (rev2nd200 L-1) */
+    /* Row 234 (SL2-E2b): the automatic spends of this channel (its penalties
+     * broadcast, its claims due), each recorded (chan_spend) before it is
+     * carried out. No balance is shown while one is not recorded, nor once
+     * the channel is on chain. */
+    uint32_t spends;                /* recorded */
+    uint32_t spends_unrecorded;     /* carried out with no record (rule 28 off only) */
+    int on_chain;                   /* its funding output spent */
+    char view_id[24];               /* "ch_" and 16 hex digits of the channel id */
+    uint64_t view_last;
     /* the member's locked watcher's claims, recorded at an unlocked start
      * (storage 8.7.4 rule 6; rev2nd203 M-6): a fact only once the chain shows
      * the penalty spending the outpoint its own penalty spends */
@@ -338,6 +349,34 @@ typedef struct {
     struct gz_node *node;           /* the node the channel's gate asks (chanpart.c chp_gate); set at activation */
 } chp_chan_t;
 
+/* ---- the payment part (chanpart.c; SL2-E2b): the payment engine over the
+ * channel engines (core/payment), its records in area 0x0006 ---------- */
+#define GZ_AREA_PAYMENT 0x0006u
+/* One channel's batches of one payment-engine call, merged (the batch port):
+ * the latest state, every record flag, the call's one S3 and its penalties. */
+typedef struct {
+    int used, s3;
+    uint32_t flags;
+    gz_che_persist_t snap;
+    uint64_t s3_n, revoked_high, s4_id;
+    uint32_t n_pen;
+} chp_pb_t;
+typedef struct {
+    char id[24];                    /* "pay_" + 16 hex of the request id's hash, or "inv_" + the hash's */
+    uint64_t last;                  /* the view's hash */
+} chp_pview_t;
+/* Its worst step: one call's actions, a channel record per channel, the
+ * payment record, a log line per channel batch, the views. */
+#define CHP_PAY_STEP_ACTIONS (GZ_PAY_MAX_ACT + 3u * GZ_NODE_MAX_CHANNELS + 8u + GZ_PAY_MAX_OUTP + GZ_PAY_MAX_INV)
+#define CHP_PAY_REC_MAX (sizeof(gz_pay_persist_t) + 64u)
+#define CHP_PAY_STEP_BYTES (GZ_NODE_MAX_CHANNELS * CHP_REC_MAX + CHP_PAY_REC_MAX + \
+                            GZ_PAY_MAX_ACT * (GZ_PAY_ONION_LEN + 512u) + \
+                            (GZ_PAY_MAX_OUTP + GZ_PAY_MAX_INV + GZ_NODE_MAX_CHANNELS) * 1024u + 16384u)
+/* The part's worst step, channel and payment paths together (8.3), with a
+ * spend record and a channel view per channel (row 234). */
+#define CHP_PART_STEP_ACTIONS (CHP_MAX_STEP_ACTIONS + CHP_PAY_STEP_ACTIONS + 2u * GZ_NODE_MAX_CHANNELS)
+#define CHP_PART_STEP_BYTES (CHP_MAX_STEP_BYTES + CHP_PAY_STEP_BYTES + GZ_NODE_MAX_CHANNELS * 2048u)
+
 typedef struct {
     chp_chan_t ch[GZ_NODE_MAX_CHANNELS];
     gz_che_out_t out;               /* scratch: one engine call's actions */
@@ -348,6 +387,32 @@ typedef struct {
     gz_ch_penalty_signed_t pen[GZ_CH_MAX_PENALTY];   /* scratch: a loaded entry */
     uint8_t rec[CHP_REC_MAX];       /* scratch: one record */
     uint8_t send[8192];             /* scratch: one message's records */
+    /* the payment part (SL2-E2b) */
+    int pay_on;                     /* the port gives the node key: payments run over the channels */
+    int pay_bad;                    /* the batch port saw what one call cannot hold: a bug */
+    gz_pay_t pay;
+    gz_pay_config_t pcfg;
+    gz_pay_bolt4_t b4;
+    gz_pay_out_t pout;
+    gz_pay_wire_t wire;             /* scratch: a decoded message with its onion and failure */
+    const gz_pay_wire_t *tx_wire;   /* the extras of the message being encoded, or NULL */
+    gz_che_t dead;                  /* the engine of a slot with no channel: failed, never live */
+    int have_psnap;
+    gz_pay_persist_t psnap;         /* the latest payment record (load) */
+    uint32_t psnap_restores;        /* the restored records before it in the journal (rev206b M-1) */
+    int have_psaved;
+    gz_pay_persist_t psaved;        /* the payment state the journal holds (the last record saved or loaded) */
+    chp_pb_t pb[GZ_NODE_MAX_CHANNELS];
+    gz_ch_penalty_signed_t pb_pen[GZ_NODE_MAX_CHANNELS][GZ_CH_MAX_PENALTY];
+    uint8_t prec[CHP_PAY_REC_MAX];  /* scratch: the payment record */
+    chp_pview_t pv_out[GZ_PAY_MAX_OUTP], pv_inv[GZ_PAY_MAX_INV];
+    char inv_s[GZ_PAY_MAX_INV][1024]; /* each invoice's string, signed at its issue and again at a start */
+    uint64_t secret_n;              /* the payment secrets drawn this run (mixed into each) */
+    int pay_ready;                  /* the engine set up: at the first channel bound */
+    int pay_held;                   /* rev206b L-1: the engine had state but could not be set up: no channel runs bare */
+    uint8_t spend_txids[GZ_CHW_MAX_ACT][32];   /* scratch: one spend's broadcasts (row 234) */
+    uint32_t spend_n;
+    int spend_due;
     gz_chpf_entry_t lwe;            /* scratch: a penalty-file entry, for a claim's chain check */
 } chp_t;
 
@@ -453,6 +518,7 @@ typedef struct {
     uint64_t keep_now, keep_mono;
     int keep_mono_set;
     int opened;                     /* the slot a command opened, plus one */
+    char object[GZ_LOCAL_ID_MAX + 1]; /* another part's object a command acted on (a payment, an invoice), or "" */
     unsigned left, aborted;         /* a pause's answer: the slots it left, and aborted (bit i) */
     int status_dirty;               /* the pause changed inside a slot's step: the status object follows it */
     char pids[GZ_NODE_MAX_SLOTS][GZ_LOCAL_ID_MAX + 1]; /* their ids, before the pause */
@@ -759,6 +825,7 @@ typedef struct {
     uint32_t file_epochs[NP_MAX_OLD_EPOCHS + 1][2];
     uint32_t n_file_epochs;
     uint64_t newest_incarnation;    /* of the newest batch storage held at load */
+    uint32_t restores_loaded;       /* the restored records the load walk met so far (rev206b M-1) */
     np_conn_t conns[NP_MAX_CONNS];
     uint64_t idle_due_ms;           /* 0: the idle timer is not set (the monotonic clock) */
     int idle_check;                 /* a seat was given up in this bracket: look at the idle timer at its end */
@@ -1244,6 +1311,8 @@ gz_status_t gz_view_query(gz_node_t *c, gz_action_list_t *out);
 gz_status_t gz_view_seen(gz_node_t *c, int k, gz_action_list_t *out);
 gz_status_t gz_view_gone(gz_node_t *c, uint8_t kind, const char *id, uint64_t *last, gz_action_list_t *out);
 gz_status_t gz_view_status(gz_node_t *c, int force, gz_action_list_t *out);
+gz_status_t gz_view_emit(gz_node_t *c, uint8_t kind, const char *id, const uint8_t *fields, size_t n, int gone,
+                         uint64_t *last, int force, gz_action_list_t *out);
 gz_status_t gz_view_slot(gz_node_t *c, int i, int force, gz_action_list_t *out);
 /* A node attention item of its own (kind 7: funding_unwatched, watch_dropped), naming slot s's lobby when s is
  * not NULL; `gone` withdraws it. */

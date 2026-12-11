@@ -7,7 +7,7 @@
 set(GZ_SIGNER_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 set(GZ_ROOT_DIR ${CMAKE_CURRENT_SOURCE_DIR}/..)
 
-add_library(gazpacho_signer STATIC signer.c policy.c sweep.c channel.c chan_sign.c)
+add_library(gazpacho_signer STATIC signer.c policy.c sweep.c channel.c chan_sign.c chan_pay.c)
 set_target_properties(gazpacho_signer PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 target_include_directories(gazpacho_signer PUBLIC ${GZ_SIGNER_DIR}/include
   PRIVATE ${GZ_ROOT_DIR}/core/lobby/include)
@@ -15,7 +15,7 @@ target_include_directories(gazpacho_signer PUBLIC ${GZ_SIGNER_DIR}/include
 # transaction types (wallet/tx), core/tree's rules (gz_tree_build: host_sweep
 # rebuilds the tree it holds), secp256k1-zkp.
 target_link_libraries(gazpacho_signer PUBLIC gazpacho_signing gazpacho_wallet_keys gazpacho_wallet_tx gazpacho_tree
-                      gazpacho_channel secp256k1)
+                      gazpacho_channel gazpacho_superscalar secp256k1)
 target_compile_options(gazpacho_signer PRIVATE ${GZ_NEW_CODE_WARNINGS} -pedantic -Wvla)
 
 # The vectors build: the same sources with GZ_SG_VECTORS (other entry-point
@@ -87,7 +87,7 @@ target_compile_options(signer_sweep_regtest PRIVATE ${GZ_NEW_CODE_WARNINGS})
 # white box, channel.c compiled in with the production library's other
 # sources, against core/channel's vectors (tools/channel-vectors.py). The
 # rule-off builds (channel_rules.h: 6 SECRET, 7 PCS_SEED) show each loss.
-set(GZ_SG_CH_SRC signer.c policy.c sweep.c channel.c chan_sign.c)
+set(GZ_SG_CH_SRC signer.c policy.c sweep.c channel.c chan_sign.c chan_pay.c)
 add_executable(test_signer_channel tests/test_signer_channel.c ${GZ_SG_CH_SRC})
 set_target_properties(test_signer_channel PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
 target_include_directories(test_signer_channel PRIVATE ${GZ_SIGNER_DIR} ${GZ_SIGNER_DIR}/include
@@ -197,4 +197,28 @@ foreach(ns test_ns_var test_ns_glob test_ns_concat test_ns_paste)
   target_compile_definitions(${ns} PRIVATE GZ_SG_VECTORS GZ_SG_VECTORS_BUILD_TARGET)
   add_test(NAME signer_never_ship_fixture_${ns}
     COMMAND sh ${GZ_SIGNER_DIR}/tests/never_ship.sh --expect-marker $<TARGET_FILE:${ns}>)
+endforeach()
+
+# The node key (SL2-E2a, keys.md 12.1): the member's per channel and the
+# host's long-term key; BOLT 4's shared secret and a two-hop onion peeled by
+# both signers (core/onion); the member's invoice through the import's
+# bolt11_encode. Rule 27 (INVOICE) off shows the key signing outside its row.
+foreach(rule 0 27)
+  if(rule EQUAL 0)
+    set(_t test_signer_chan_pay)
+  else()
+    set(_t test_signer_chan_pay_off${rule})
+  endif()
+  add_executable(${_t} tests/test_signer_chan_pay.c ${GZ_SG_CH_SRC})
+  set_target_properties(${_t} PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+  target_include_directories(${_t} PRIVATE ${GZ_SIGNER_DIR} ${GZ_SIGNER_DIR}/include
+                             ${GZ_ROOT_DIR}/core/lobby/include ${GZ_ROOT_DIR}/tests)
+  target_link_libraries(${_t} PRIVATE gazpacho_signing gazpacho_wallet_keys gazpacho_wallet_tx gazpacho_tree
+                        gazpacho_channel gazpacho_onion gazpacho_superscalar secp256k1)
+  target_compile_options(${_t} PRIVATE ${GZ_NEW_CODE_WARNINGS})
+  if(NOT rule EQUAL 0)
+    target_compile_definitions(${_t} PRIVATE GZ_CH_RULE_OFF=${rule} GZ_CH_TEST_RULE_OFF_BUILD)
+  endif()
+  string(REPLACE "test_" "" _n ${_t})
+  add_test(NAME ${_n} COMMAND ${_t})
 endforeach()

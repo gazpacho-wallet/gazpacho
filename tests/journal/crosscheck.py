@@ -23,7 +23,7 @@ SIGNET = bytes.fromhex("f61eee3b63a380a477a063af32b2bbc97c9ff9f01f2c4225e9739881
 MAINNET = bytes.fromhex("6fe28c0ab6f1b372c1a6a246ae63f74f931e8365e15a089c68d6190000000000")
 TYPES = [0x7E570001, 0x7E570002, 0x00020006, 0x00010006, 0x0004000A, 0x00030004,
          0x00050001, 0x7FFF0003]          # the last two: unknown odd
-RARE = [0x00050016, 0x00040008]           # unknown even (past journal.md 9.2's channel rows)
+RARE = [0x0005fffe, 0x00040008]           # unknown even (no 9.2 channel row, and none planned)
 
 
 def seal(salt, off, frame):

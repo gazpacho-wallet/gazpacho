@@ -110,9 +110,14 @@ static const rule_t R_CH_OPEN[] = {FIX(2, 32, 1),  FIX(4, 33, 1),  FIX(6, 33, 1)
 static const rule_t R_CH_ACCEPT[] = {FIX(2, 32, 1),  FIX(4, 33, 1),  FIX(8, 33, 1),  FIX(10, 33, 1),
                                      FIX(12, 33, 1), FIX(14, 33, 1), FIX(16, 33, 1), FIX(18, 66, 1)};
 static const rule_t R_CH_READY[] = {FIX(2, 32, 1), FIX(6, 66, 1)};
-static const rule_t R_CH_ADD[] = {FIX(2, 32, 1), FIX(4, 8, 1), FIX(6, 8, 1), FIX(8, 32, 1), FIX(10, 4, 1)};
+/* rev206b M-2: the payment part's extras (chanpart.c send_msg): an add's BOLT 4
+ * onion (12, 1,366 bytes, messages.md 14.4) and the stand-in fail's failure
+ * code (6, u16; messages.md 14.4's encrypted reason comes with SL2-C4a). Not
+ * required: a channel with no payment engine sends neither. */
+static const rule_t R_CH_ADD[] = {FIX(2, 32, 1), FIX(4, 8, 1), FIX(6, 8, 1), FIX(8, 32, 1), FIX(10, 4, 1),
+                                  FIX(12, 1366, 0)};
 static const rule_t R_CH_FULFILL[] = {FIX(2, 32, 1), FIX(4, 8, 1), FIX(6, 32, 1)};
-static const rule_t R_CH_FAIL[] = {FIX(2, 32, 1), FIX(4, 8, 1)};
+static const rule_t R_CH_FAIL[] = {FIX(2, 32, 1), FIX(4, 8, 1), FIX(6, 2, 0)};
 static const rule_t R_CH_FEE[] = {FIX(2, 32, 1), FIX(4, 4, 1)};
 static const rule_t R_CH_COMMIT[] = {FIX(2, 32, 1), FIX(4, 98, 1), LIST(6, 64, 0, 24, 1)};
 static const rule_t R_CH_REVOKE[] = {FIX(2, 32, 1), FIX(4, 32, 1), FIX(6, 33, 1), FIX(8, 66, 1)};

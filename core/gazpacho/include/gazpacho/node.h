@@ -101,8 +101,8 @@
 #include "gazpacho/ports.h"
 
 /* The list one node call may fill, at most (see SIZING). */
-#define GZ_NODE_LIST_ACTIONS 2816  /* with the signing engine's worst step (P4.3), the exit engines' (P5) and the channel part's (its tip rebroadcasts) */
-#define GZ_NODE_LIST_BYTES   (4096u * 1024u)   /* with the signing engine's worst step (P4.3) */
+#define GZ_NODE_LIST_ACTIONS 3008  /* with the signing engine's worst step (P4.3), the exit engines' (P5) and the channel part's (its tip rebroadcasts and its payments: SL2-E2b) */
+#define GZ_NODE_LIST_BYTES   (4608u * 1024u)   /* with the signing engine's worst step (P4.3), the exit engines' and the channel part's with its payments (test builds need 4,615,682) */
 
 /* Timers the node may have set at once: the program's table holds this many.
  * core/node keeps the engines' budgets within it by a static assertion. */
@@ -391,6 +391,10 @@ typedef struct {
                                         * lobby Retry as if no partial signature were out, so the next attempt
                                         * reuses the old plan and outpoint (a host that breaks H11: S9 step 2's
                                         * member refusal) */
+    uint32_t test_pay_live;            /* test builds only (GZ_TEST_KINDS): every channel is taken as a design-2
+                                        * factory's past the gate, with stop dates, the package and copy checks
+                                        * passed, so a payment runs end to end (rev206b M-2); a CHP_CMD_OPEN
+                                        * field 28 gives the member an opening balance. Never in a release. */
     uint32_t test_unfinished_ms;       /* test builds only (GZ_TEST_KINDS): a member's Unfinished round is
                                         * Abandoned after this long, not SG_UNFINISHED_MS (0: that) */
 } gz_node_config_t;

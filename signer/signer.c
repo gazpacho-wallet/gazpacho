@@ -421,6 +421,14 @@ gz_sg_err_t sg_own_factory(const gz_signer_t *sg, const gz_sg_slot_t *slot, secp
                         1u + slot->key_index, kp, pub, xonly);
 }
 
+/* The host's long-term key pair (m/P'/net'/1'/k'): the onion's ECDH at the
+ * host's hop (chan_pay.c, SL2-E2a). */
+gz_sg_err_t sg_host_longterm(const gz_signer_t *sg, secp256k1_keypair *kp, uint8_t pub[33])
+{
+    uint8_t xo[32];
+    return derive_host(sg, kp, pub, xo);
+}
+
 /* The host's factory key of `slot`: m/P'/net'/2'/epoch'/(key_index + 1)'. */
 gz_sg_err_t sg_host_factory(const gz_signer_t *sg, const gz_sg_slot_t *slot, secp256k1_keypair *kp, uint8_t pub[33],
                             uint8_t xonly[32])

@@ -431,7 +431,13 @@ int gz_journal_type_known(uint32_t type)
          * signed_other (S1), own_commitment (S2), revocation_in (S3), release (S4), local_secret,
          * refused, channel_status; locked_claim (rev2nd203 M-6). */
         0x00050002, 0x00050004, 0x00050006, 0x00050008, 0x0005000a, 0x0005000c, 0x0005000e, 0x00050010,
-        0x00050012, 0x00050014, 0x00050018,
+        0x00050012, 0x00050014,
+        0x00050016, /* chan_spend (row 234, SL2-E2b): an automatic spend, recorded before it is made */
+        0x00050018, /* locked_claim (rev2nd203 M-6) */
+        /* Payment (journal.md 9.2, area 0x0006; SL2-E2b): invoice (P1), payment_out (P2), payment_in, forward
+         * (P3), forward_preimage (P4), forward_resolved (P7), payment_result (P6), and payment_state (a
+         * payment-engine batch with none of these) */
+        0x00060002, 0x00060004, 0x00060006, 0x00060008, 0x0006000a, 0x0006000c, 0x0006000e, 0x00060010,
         /* Exit and Watch (journal.md 9.1; spec/exit.md 6.8): the exit engines (core/exit and
          * core/node/exitslot.c; member exits P4, the host's recovery P5): exit_plan, exit_started, exit_step,
          * exit_ended, exit_sweep, exit_sweep_done, exit_release and spend_seen, the types core/exit writes; the
@@ -469,6 +475,10 @@ int gz_journal_type_anchored(uint32_t type)
            type == 0x00070002u /* exit_plan */ || type == 0x0007000cu /* exit_ended */ ||
            /* journal.md 9.2: channel_open, penalty_record and S5, S1, S2, S3, S4 (SL2-E1a) */
            (type >= 0x00050002u && type <= 0x0005000eu && (type & 1u) == 0) ||
+           /* chan_spend (row 234): before the broadcast it records */
+           type == 0x00050016u ||
+           /* journal.md 9.2: P1, P2, P3, P4 */
+           type == 0x00060002u || type == 0x00060004u || type == 0x00060008u || type == 0x0006000au ||
            type == 0x00050018u /* locked_claim: the log is reset once it is durable */;
 }
 

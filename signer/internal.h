@@ -125,5 +125,6 @@ gz_sg_err_t sg_ch_secret(const gz_signer_t *sg, uint32_t c, uint32_t k, uint8_t 
 gz_sg_err_t sg_ch_member_pcs(const gz_signer_t *sg, uint32_t c, const uint8_t txid[32], uint32_t vout, uint64_t n,
                              uint8_t secret[32]);
 gz_sg_err_t sg_ch_point_of(const gz_signer_t *sg, const uint8_t key[32], uint8_t pub[33]);
+gz_sg_err_t sg_host_longterm(const gz_signer_t *sg, secp256k1_keypair *kp, uint8_t pub[33]);
 
 #endif

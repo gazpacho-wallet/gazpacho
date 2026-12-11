@@ -39,12 +39,24 @@ foreach(variant release test)
   target_include_directories(${lib} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
                                     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries(${lib} PUBLIC gazpacho_core gazpacho_lobby gazpacho_signing gazpacho_funding gazpacho_tree gazpacho_exit
-                                      gazpacho_close gazpacho_channel)
+                                      gazpacho_close gazpacho_channel gazpacho_payment)
   target_compile_options(${lib} PRIVATE ${GZ_NEW_CODE_WARNINGS} ${GZ_CORE_FLAGS})
   if(variant STREQUAL "test")
     target_compile_definitions(${lib} PRIVATE GZ_TEST_KINDS)
   endif()
 endforeach()
+
+# Row 234's rule switched off (gazpacho/channel_rules.h, rule 28), for the
+# program's test build gazpacho-test-off28 alone (program_composite_off28).
+add_library(gazpacho_node_test_off28 STATIC ${GZ_NODE_SOURCES_HERE})
+set_target_properties(gazpacho_node_test_off28 PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+target_include_directories(gazpacho_node_test_off28 PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
+                                                   PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(gazpacho_node_test_off28 PUBLIC gazpacho_core gazpacho_lobby gazpacho_signing gazpacho_funding
+                                                      gazpacho_tree gazpacho_exit gazpacho_close gazpacho_channel
+                                                      gazpacho_payment)
+target_compile_options(gazpacho_node_test_off28 PRIVATE ${GZ_NEW_CODE_WARNINGS} ${GZ_CORE_FLAGS})
+target_compile_definitions(gazpacho_node_test_off28 PRIVATE GZ_TEST_KINDS GZ_CH_RULE_OFF=28 GZ_CH_TEST_RULE_OFF_BUILD)
 
 # For the isolation check: the core and the node in one archive each, so that
 # the node's calls into the core are calls inside the library.
@@ -71,7 +83,12 @@ foreach(variant release test)
               ${CMAKE_SOURCE_DIR}/core/channel/chan_commit.c ${CMAKE_SOURCE_DIR}/core/channel/chan_htlc.c
               ${CMAKE_SOURCE_DIR}/core/channel/chan_engine.c ${CMAKE_SOURCE_DIR}/core/channel/chan_watch.c
               ${CMAKE_SOURCE_DIR}/core/channel/chan_penalty.c ${CMAKE_SOURCE_DIR}/core/channel/chan_pfile.c
-              ${CMAKE_SOURCE_DIR}/core/close/close.c ${CMAKE_SOURCE_DIR}/core/close/close_member.c)
+              ${CMAKE_SOURCE_DIR}/core/close/close.c ${CMAKE_SOURCE_DIR}/core/close/close_member.c
+
+              ${CMAKE_SOURCE_DIR}/core/payment/pay_engine.c ${CMAKE_SOURCE_DIR}/core/payment/pay_payee.c
+              ${CMAKE_SOURCE_DIR}/core/payment/pay_payer.c ${CMAKE_SOURCE_DIR}/core/payment/pay_forward.c
+              ${CMAKE_SOURCE_DIR}/core/payment/pay_back.c ${CMAKE_SOURCE_DIR}/core/payment/pay_state.c
+              ${CMAKE_SOURCE_DIR}/core/payment/pay_onion.c ${CMAKE_SOURCE_DIR}/core/onion/onion.c)
   set_target_properties(${lib} PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
   target_include_directories(${lib} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}
                                             ${CMAKE_SOURCE_DIR}/core/gazpacho/include
@@ -81,6 +98,8 @@ foreach(variant release test)
                                             ${CMAKE_SOURCE_DIR}/core/signing/include
                                             ${CMAKE_SOURCE_DIR}/core/funding/include
                                             ${CMAKE_SOURCE_DIR}/core/channel/include
+                                            ${CMAKE_SOURCE_DIR}/core/payment/include
+                                            ${CMAKE_SOURCE_DIR}/core/onion/include
                                             ${CMAKE_SOURCE_DIR}/core/exit/include
                                             ${CMAKE_SOURCE_DIR}/core/close/include
                                             ${secp256k1-zkp_SOURCE_DIR}/include)

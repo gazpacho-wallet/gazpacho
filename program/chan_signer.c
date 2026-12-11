@@ -253,6 +253,75 @@ static void p_unbind(void *ctx, gz_che_signer_t *signer)
     memset(signer, 0, sizeof *signer);
 }
 
+/* ---- the node key (SL2-E2b; keys.md 12.1) ---- */
+
+static int p_node_id(void *ctx, uint32_t c, uint8_t id[33])
+{
+    gzp_chan_t *ch = ctx;
+    memset(id, 0, 33);
+    if (!ready(ch)) return -1;
+    return gz_sg_ch_node_id(ch->sg, c, id) == GZ_SG_OK ? 0 : -1;
+}
+
+static int p_onion_ecdh(void *ctx, uint32_t c, const uint8_t point[33], uint8_t ss[32])
+{
+    gzp_chan_t *ch = ctx;
+    memset(ss, 0, 32);
+    if (!ready(ch)) return -1;
+    return gz_sg_ch_onion_ecdh(ch->sg, c, point, ss) == GZ_SG_OK ? 0 : -1;
+}
+
+/* The wallet's own BOLT 11 network code (payment.md PM-2, PM-D6). */
+static const char *bolt11_net(gzw_network n)
+{
+    switch (n) {
+    case GZW_NET_SIGNET: return "tbs";
+    case GZW_NET_TESTNET:
+    case GZW_NET_TESTNET4: return "tb";
+    case GZW_NET_REGTEST: return "bcrt";
+    default: return NULL;
+    }
+}
+
+/* The invoice the record describes, signed. The record keeps when it
+ * expires, not when it was made: the string says made one week before it
+ * expires, with a week's expiry, so that it is the same string whenever it
+ * is signed again (RFC 6979) and never dated in the future. */
+static int p_invoice(void *ctx, uint32_t c, const gz_pay_invoice_t *inv, char *out, size_t cap)
+{
+    gzp_chan_t *ch = ctx;
+    bolt11_invoice_t *b;
+    const char *net;
+    int r;
+    if (cap) out[0] = 0;
+    if (!ready(ch) || !(net = bolt11_net(ch->cfg.keys->wnet)) || inv->expires_at < 604800u ||
+        inv->expires_at - 604800u > UINT32_MAX || inv->cltv_expiry_delta > 0xFFFFu)
+        return -1;
+    if (!(b = calloc(1, sizeof *b))) return -1;
+    memcpy(b->network, net, strlen(net) + 1);
+    b->amount_msat = inv->amount_msat;
+    b->has_amount = 1;
+    b->timestamp = (uint32_t)(inv->expires_at - 604800u);
+    b->expiry = 604800u;
+    memcpy(b->payment_hash, inv->hash, 32);
+    memcpy(b->payment_secret, inv->secret, 32);
+    b->has_payment_secret = inv->has_secret ? 1 : 0;
+    b->features = (uint16_t)((1u << BOLT11_FEATURE_VAR_ONION) | (1u << BOLT11_FEATURE_PAYMENT_SECRET));
+    b->min_final_cltv_expiry = (int)inv->c;
+    memcpy(b->payee_pubkey, inv->payee_id, 33);
+    b->n_hints = 1;
+    b->hints[0].n_hops = 1;
+    memcpy(b->hints[0].hops[0].pubkey, inv->host_id, 33);
+    b->hints[0].hops[0].short_channel_id = inv->scid;
+    b->hints[0].hops[0].fee_base_msat = inv->fee_base_msat;
+    b->hints[0].hops[0].fee_ppm = inv->fee_ppm;
+    b->hints[0].hops[0].cltv_expiry_delta = (uint16_t)inv->cltv_expiry_delta;
+    r = gz_sg_ch_invoice(ch->sg, c, b, out, cap) == GZ_SG_OK ? 0 : -1;
+    OPENSSL_cleanse(b, sizeof *b);
+    free(b);
+    return r;
+}
+
 gzp_chan_t *gzp_chan_new(void)
 {
     gzp_chan_t *ch = calloc(1, sizeof *ch);
@@ -273,6 +342,9 @@ const gz_chan_port_t *gzp_chan_start(gzp_chan_t *ch, const gzp_chan_cfg_t *cfg)
     ch->port.keys = p_keys;
     ch->port.bind = p_bind;
     ch->port.unbind = p_unbind;
+    ch->port.node_id = p_node_id;
+    ch->port.onion_ecdh = p_onion_ecdh;
+    ch->port.invoice = p_invoice;
     return &ch->port;
 }
 

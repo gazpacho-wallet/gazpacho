@@ -12,11 +12,16 @@
 set(GZP_SOURCES options.c datadir.c store_journal.c store_unlock.c keys.c net.c pchain.c notify.c executor.c exitport.c api_recover.c api_close.c testping.c
                 pfile.c lwatch.c view.c api.c api_lobby.c api_calls.c activity.c wport.c sweep.c faults.c)
 
-foreach(variant release test)
+foreach(variant release test off28)
   if(variant STREQUAL "release")
     set(lib gazpacho_program)
     set(net gazpacho_net)
     set(node gazpacho_node)
+  elseif(variant STREQUAL "off28")
+    # The test build with the node's rule 28 off (row 234): its test only.
+    set(lib gazpacho_program_test_off28)
+    set(net gazpacho_net_testkinds)
+    set(node gazpacho_node_test_off28)
   else()
     set(lib gazpacho_program_test)
     set(net gazpacho_net_testkinds)
@@ -39,7 +44,7 @@ foreach(variant release test)
   target_include_directories(${lib} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries(${lib} PUBLIC ${node} ${net} gazpacho_wallet_keys gazpacho_chain gazpacho_journal ${sc} gazpacho_api gazpacho_tree_import gazpacho_wallet_tx gazpacho_funding gazpacho_signer OpenSSL::Crypto)
   target_compile_options(${lib} PRIVATE ${GZ_NEW_CODE_WARNINGS})
-  if(variant STREQUAL "test")
+  if(NOT variant STREQUAL "release")
     target_compile_definitions(${lib} PUBLIC GZP_TEST_BUILD=1)
   endif()
   # The chain servers are reached over HTTPS through libcurl. Without it (the
@@ -58,6 +63,10 @@ target_compile_options(gazpacho PRIVATE ${GZ_NEW_CODE_WARNINGS})
 add_executable(gazpacho-test main.c)
 target_link_libraries(gazpacho-test PRIVATE gazpacho_program_test)
 target_compile_options(gazpacho-test PRIVATE ${GZ_NEW_CODE_WARNINGS})
+
+add_executable(gazpacho-test-off28 main.c)
+target_link_libraries(gazpacho-test-off28 PRIVATE gazpacho_program_test_off28)
+target_compile_options(gazpacho-test-off28 PRIVATE ${GZ_NEW_CODE_WARNINGS})
 
 # A BOLT 8 client that completes the handshake and then never sends init
 # (T6). Uses conn.h, which the program itself never does.
@@ -208,6 +217,18 @@ if(Python3_Interpreter_FOUND)
       COMMAND ${GZP_PY} ${GZP_T}/${t}.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/${t} ${_extra})
     set_tests_properties(program_${t} PROPERTIES TIMEOUT 300)
   endforeach()
+  # Row 234 (SL2-E2b) with its rule off: the penalty and the channel's view
+  # before the spend is on record.
+  add_test(NAME program_composite_off28
+    COMMAND ${GZP_PY} ${GZP_T}/composite.py $<TARGET_FILE:gazpacho-test-off28> ${CMAKE_CURRENT_BINARY_DIR}/composite_off28
+            --rule-off 28)
+  set_tests_properties(program_composite_off28 PROPERTIES TIMEOUT 300)
+  # rev206b M-2: a real payment end to end through three programs, payer,
+  # host and payee (--test-pay-live), across the host's second channel, a
+  # host restart and the members' restarts.
+  add_test(NAME program_pay_live
+    COMMAND ${GZP_PY} ${GZP_T}/pay_live.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/pay_live)
+  set_tests_properties(program_pay_live PROPERTIES TIMEOUT 300)
   # S5 and S6 in the program: the start order (locked until unlocked), the
   # passphrase layer's attempts, a damaged key file, the release program
   # staying locked without the local interface; kill -9 before every storage

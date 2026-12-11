@@ -46,6 +46,11 @@ void pay_back_on_refused(gz_pay_t *p, uint32_t ch, const gz_pay_wire_t *w);
 void pay_back_late(gz_pay_t *p, gz_pay_out_t *out);
 void pay_back_step(gz_pay_t *p, gz_pay_out_t *out);
 
+/* What the member can send (its balance net of the payments it offered),
+ * and still receive (PM-3's room): gz_pay_amounts (SL2-E2b). */
+uint64_t pay_can_send(const gz_che_t *e);
+uint64_t pay_can_receive(const gz_pay_chan_t *c);
+
 /* SL2-C3b fix round (second review of #201) */
 void pay_fwd_lost(gz_pay_fwd_t *f);
 void pay_back_deadlines(gz_pay_t *p, gz_pay_out_t *out);
