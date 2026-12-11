@@ -107,6 +107,11 @@ def run(exe, work, logs, procs):
         mark = p.mark()
         p.send(cmd(C.CH_STATUS, (12, bytes.fromhex(chan))))
         m = p.wait_for(r"node-log (chan-status .*)", start=mark)
+        # its own command-result too: printed after the status line, it would
+        # otherwise land after the next call's mark and be read as that call's
+        # (CI: the invoice after the host's restart read as 200)
+        r = C.wait_results(p, mark, 1)
+        check(len(r) == 1 and r[0][0] == 200, "the channel status call is answered 200 (%s)" % (r,))
         return C.fields(m.group(1)) if m else {}
 
     def balances(h):
