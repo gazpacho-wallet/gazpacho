@@ -1610,14 +1610,20 @@ static void test_broadcast(test_state *T) {
 
 /* ---- packages ---- */
 
-#define PKG_OK(id) "\"" id "\":{\"txid\":\"" id "\",\"vsize\":61,\"fees\":{\"base\":0.00000240}}"
-#define PKG_ERR(id, why) "\"" id "\":{\"txid\":\"" id "\",\"error\":\"" why "\"}"
+/* as the real servers' electrs writes Core's answer: every key, absent
+ * ones null (D-pkgfix-1) */
+#define PKG_OK(id)                                                                              \
+  "\"" id "\":{\"txid\":\"" id "\",\"other-wtxid\":null,\"vsize\":61,\"fees\":{\"base\":2.4e-6," \
+  "\"effective-feerate\":null,\"effective-includes\":null},\"error\":null}"
+#define PKG_ERR(id, why)                                                                       \
+  "\"" id "\":{\"txid\":\"" id "\",\"other-wtxid\":null,\"vsize\":null,\"fees\":null,\"error\":\"" why \
+  "\"}"
 #define PKG_ANSWER(msg, entries) \
   "{\"package_msg\":\"" msg "\",\"tx-results\":{" entries "},\"replaced-transactions\":[]}"
 #define PKG_SUCCESS PKG_ANSWER("success", PKG_OK(TX_A) "," PKG_OK(TX_SPENDER))
 #define PKG_FAILED(why_parent)                                                 \
   PKG_ANSWER("transaction failed", PKG_ERR(TX_A, why_parent) "," PKG_ERR(TX_SPENDER, \
-                                                                         "unevaluated"))
+                                                                         "package-not-validated"))
 
 /* Sent to both servers; each server's whole result is in the report, and
  * the two may disagree. */
@@ -1662,10 +1668,10 @@ static void test_package_to_every_server(test_state *T) {
   CHECK(rep->answers[1].package.server_status == 200);
   CHECK(strcmp(rep->answers[1].package.reason, "transaction failed") == 0);
   CHECK(strcmp(rep->answers[1].package.parent.reason, "min relay fee not met, 0 < 61") == 0);
-  CHECK(strcmp(rep->answers[1].package.child.reason, "unevaluated") == 0);
+  CHECK(strcmp(rep->answers[1].package.child.reason, "package-not-validated") == 0);
   /* the single-transaction view of the report still holds the child's */
   CHECK(rep->answers[1].u.broadcast.result == GZ_CHAIN_REJECTED);
-  CHECK(strcmp(rep->answers[1].u.broadcast.reason, "unevaluated") == 0);
+  CHECK(strcmp(rep->answers[1].u.broadcast.reason, "package-not-validated") == 0);
 
   /* the same the other way round: the first server's refusal does not hide
    * the second's acceptance */
