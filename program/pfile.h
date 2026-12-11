@@ -3,15 +3,19 @@
  * SL2-D1). Built on tentative owner decisions (2026-12-07); to be compared
  * with the owner's final answers.
  *
- *   watch.gzp  in the data folder: a 57-byte header (magic GZPENALT,
- *              format 2, chain, file_id) and a sync mark at offset 57 that
- *              authenticates it; then per revoked host commitment one
+ *   watch.gzp  in the data folder: a 97-byte header (magic GZPENALT,
+ *              format 2, chain, file_id, then seal(KWP, empty, ad = those
+ *              57 bytes): vector E13p); then per revoked host commitment one
  *              entry (5.4's framing, kind 2, incarnation 0, sequence from 1
  *              with no gap; its payload gazpacho/channel_pfile.h's entry),
  *              each followed by a sync mark. Sealed under KWP, from KB.
- *   watch.gzl  the locked watcher's claims, the same framing under KWL.
+ *   watch.gzl  the locked watcher's claims, the same framing under KWL
+ *              (magic GZWATLOG). KWP and KWL: labels "watch penalties" and
+ *              "watch log" (storage-encryption.md 4.4).
  *
- * KB and the store record (`penalty_file_id`, `penalty_count`) live in the
+ * KB and the store record (`penalty_file_id`, `penalty_count`,
+ * `bundle_counter_seen`; 32 bytes, a 24-byte record of an older build reads
+ * with none seen) live in the
  * key store, outside the data folder, so a copy or rollback of the folder
  * alone does not carry them back (8.7.3). This build has ONE key store: the
  * test build's stand-in folder (--test-key-store DIR: DIR/kb and
@@ -58,6 +62,16 @@ typedef struct {
     uint64_t log_end, log_count;
     uint8_t log_id[16];
     int newer_kept;                /* watch.gzp.newer exists: a file found newer than the journal (8.7.4 rule 4) */
+    /* watch.gzw, the watch-and-exit bundle (8.7.2; SL2 design 2 W3) */
+    char bundle_path[4096];
+    uint8_t bundle_id[16];
+    uint64_t bundle_counter;       /* the last written or read; 0 none */
+    int bundle_known;              /* bundle_id holds the file's */
+    uint64_t rec_bundle_seen;      /* the store record's bundle_counter_seen (8.7.4 rule 7) */
+    int rec_ok;                    /* a store record was read or written */
+    uint64_t bundle_refused_counter; /* the counter of a copy refused as older, 0 none */
+    int bundle_set_aside;          /* a bundle that did not open was kept as watch.gzw.bad */
+    int bundle_seen_failed;        /* an opened bundle's counter could not be stored */
 } gzp_pfile_t;
 
 /* Opens the key store and the penalty file. `create` (the unlocked node):
@@ -99,6 +113,20 @@ uint64_t gzp_pfile_log_each(gzp_pfile_t *pf, void (*fn)(void *ctx, const gz_chpf
 /* A new, empty log, once every claim read is in the journal (the node
  * recorded it; rev2nd203 M-6). 0, or -1. */
 int gzp_pfile_log_reset(gzp_pfile_t *pf);
+
+/* The bundle, watch.gzw (storage-encryption.md 8.7, vector E12): written
+ * whole under a temporary name, synced and renamed over, the same bundle_id
+ * and the counter one higher than the last seen. Its contents are
+ * gazpacho/exit_bundle.h's. 0, or -1 (nothing may depend on it). */
+int gzp_bundle_write(gzp_pfile_t *pf, const uint8_t *contents, size_t len);
+/* Its contents, malloc'd (the caller frees), or NULL with *why: "no_bundle"
+ * (no file, or no key store), "bundle_damaged" (it does not open under
+ * this KB and network) or "bundle_refused" (its counter is below the store
+ * record's bundle_counter_seen: an older copy, 8.7.4 rule 7). An opened
+ * bundle raises bundle_counter_seen to its counter. A write raises it too,
+ * and a new bundle (none, or one that does not open, kept aside as
+ * watch.gzw.bad) goes on from it. */
+uint8_t *gzp_bundle_read(gzp_pfile_t *pf, size_t *len, const char **why);
 
 const char *gzp_pfile_state_name(gzp_pf_state_t s);
 

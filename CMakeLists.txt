@@ -520,6 +520,9 @@ if(Python3_FOUND)
   # The independent coin ledger (docs/SLICE-1.5-PLAN.md, P1), on recorded
   # answers only: no network.
   add_test(NAME chain_ledger COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_chain_ledger.py)
+  # The regtest look-alike writes package answers byte for byte as the real
+  # servers' electrs does (D-pkgfix-1): against the recorded and written answers.
+  add_test(NAME chain_electrs_format COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_electrs_format.py)
   # tools/slice1-run.py: the API run signs in again only after an idle sign-out; --idle-ms floor
   add_test(NAME slice1_run_idle COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_slice1_run.py)
   # The zero-balance gate (safety-rule.md 12): its required tests stay, run here from this build and report at

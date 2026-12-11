@@ -63,12 +63,26 @@ Channels (SL2-E1a, SL2-E1b), over the stand-in leaf of the test command:
      next unlock the file is rebuilt from the journal, and the claim is
      "reported while locked, not yet checked" until the chain shows its
      penalty spending what the file's penalty spends.
+ 16. Design 2 (W3): with a design-2 factory's bundle in its folder (written
+     by tests/regtest/exit_regtest under its key store), the locked member
+     loads it and runs W1's payout procedure: nothing one block before E;
+     at E the distribution, with its anchor-only child, spending the funding
+     output and paying 201,143 + 3 x 201,142 (member 2: 201,142), anchor
+     240, fee 26; never a tree transaction; its step saved as the watcher's
+     own. (Run when the third argument names exit_regtest.)
+ 17. Many factories (quick read of #207, H1 and M1): the member's journal
+     holds the exit records of 17 design-2 factories, as the engine saved
+     them: 16 whose exits ended (paid by the distribution) and one live with
+     its payouts held. The unlocked start runs (no fatal; the penalty file
+     ok), the program writes the bundle itself with the live factory alone,
+     and the revoked commitment still gets its penalty. Then locked, the
+     program pays the live factory at E from the bundle it wrote, as in 16.
 Payments (SL2-E2b):
- 16. The member shows its channel (view kind 13). Its invoice, its can_pay
+ 18. The member shows its channel (view kind 13). Its invoice, its can_pay
      and its payment are refused, not_live: no channel the program makes
      passes L1. The host has no member channel (no_channel); malformed
      arguments are refused 400.
- 17. Row 234: the member stopped right once the batch holding chan_spend is
+ 19. Row 234: the member stopped right once the batch holding chan_spend is
      durable has broadcast no penalty and shown no channel view since the
      spend; restarted, it shows the channel again and broadcasts the same
      penalty. With rule 28 off (--rule-off 28, gazpacho-test-off28) the
@@ -77,12 +91,17 @@ Every process asserts that no node-error line appears, except where the case
 is about one.
 """
 import hashlib
+import http.client
+import json
 import os
 import re
 import shutil
+import signal
+import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -244,10 +263,11 @@ PROCS = [None]
 
 
 def channel_cases(exe, work, logs, procs, rule_off=0):
-    """Cases 13 to 17: a channel between a host and a member programs; the
-    locked watcher (15); its payment calls (16); row 234 (17). `rule_off` 28:
+    """Cases 13 to 19: a channel between a host and a member programs; the
+    locked watcher (15); design 2 and many factories (16, 17: with
+    exit_regtest); its payment calls (18); row 234 (19). `rule_off` 28:
     the program built with rule 28 off (core/channel's channel_rules.h),
-    whose case 17 shows what it stops."""
+    whose case 19 shows what it stops."""
     LOGS[0] = logs
     PROCS[0] = procs
     hc = Proc("host-ch", [exe, "--data-dir", os.path.join(work, "host-ch"), "--role", "host", "--listen",
@@ -548,12 +568,12 @@ def channel_cases(exe, work, logs, procs, rule_off=0):
     no_node_error(mr, "restarted member")
     mr.stop()
 
-    # 17. row 234: an automatic spend is recorded before it is made, and the
+    # 19. row 234: an automatic spend is recorded before it is made, and the
     # channel's view (its balance) shown only after: the member stopped right
     # once the batch with chan_spend is durable has broadcast nothing and
     # shown nothing new yet.
     mx = start_member("member-ch-crash", "--test-crash-after-record", "%08x" % REC_CHAN_SPEND)
-    check(mx.wait_for(r"node-log chan-resumed channel=%s " % chan, timeout=20) is not None, "17: the member resumes")
+    check(mx.wait_for(r"node-log chan-resumed channel=%s " % chan, timeout=20) is not None, "19: the member resumes")
     mark = mx.mark()
     mx.send("chain-spend %s 0 %s 1" % (internal(funding), internal(revoked)))
     crash = mx.wait_for(r"test-crash after-record type=%08x" % REC_CHAN_SPEND, start=mark, timeout=10)
@@ -568,24 +588,27 @@ def channel_cases(exe, work, logs, procs, rule_off=0):
         # rule 28 off: the penalty is broadcast and the channel shown with its
         # balance before the spend is on record; a crash then loses the record
         check(crash is not None and bc == 1 and vw == 1,
-              "17: rule 28 off: the penalty broadcast (%d) and the channel shown (%d) before chan_spend is durable"
+              "19: rule 28 off: the penalty broadcast (%d) and the channel shown (%d) before chan_spend is durable"
               % (bc, vw))
     else:
         check(crash is not None and bc == 0 and vw == 0,
-              "17: chan_spend is durable before the penalty's broadcast (%d before it) and before the channel's view "
+              "19: chan_spend is durable before the penalty's broadcast (%d before it) and before the channel's view "
               "(%d before it)" % (bc, vw))
         mr = start_member("member-ch-after-crash")
         check(mr.wait_for(r"node-log chan-resumed channel=%s " % chan, timeout=20) is not None,
-              "17: the member resumes after the crash")
+              "19: the member resumes after the crash")
         check(mr.wait_for(r"view kind=13 id=ch_%s " % chan, timeout=10) is not None,
-              "17: ... and shows the channel again (on chain: no balance)")
+              "19: ... and shows the channel again (on chain: no balance)")
         again = breach(mr, "after the crash")
-        check(again is not None and again[0] == first, "17: the same penalty after the crash")
+        check(again is not None and again[0] == first, "19: the same penalty after the crash")
         no_node_error(mr, "member after the crash")
         mr.stop()
     if not rule_off:
-        # case 15 runs on the program as built; the rule-off build shows row 234 alone
+        # cases 15 to 17 run on the program as built; the rule-off build shows row 234 alone
         locked_cases(exe, work, start_member, chan, funding, revoked, latest, mk, first)
+        if EXIT_REGTEST:
+            bundle_cases(work, start_member, key_store)
+            many_factories_cases(exe, work, logs, start_member, key_store, breach, first)
     hc.stop()
 
     def records(who):
@@ -599,11 +622,11 @@ def channel_cases(exe, work, logs, procs, rule_off=0):
 
 
 def payment_cases(mc, hc, chan, mmark):
-    """Case 16: the payment calls over a channel (SL2-E2b). Every channel the
+    """Case 18: the payment calls over a channel (SL2-E2b). Every channel the
     program makes fails L1 (no design-2 factory past the gate), so each call
     is refused, nothing saved; the channel is shown."""
     check(mc.wait_for(r"view kind=13 id=ch_%s version=" % chan, start=mmark, timeout=10) is not None,
-          "16: the member shows its channel (view kind 13)")
+          "18: the member shows its channel (view kind 13)")
 
     def call(p, code, *args):
         mark = p.mark()
@@ -615,28 +638,28 @@ def payment_cases(mc, hc, chan, mmark):
     u64 = lambda v: struct.pack(">Q", v)  # noqa: E731
     r, why = call(mc, PAY_INVOICE, (12, u64(1000)), (14, u64(3600)))
     check(r == (409, "refused") and why == "not_live",
-          "16: L1: no invoice on a channel of no design-2 factory past the gate (%s, %s)" % (r, why))
+          "18: L1: no invoice on a channel of no design-2 factory past the gate (%s, %s)" % (r, why))
     inv = bytes(32) + bytes([7]) * 32 + b"\x01" + u64(1000000) + struct.pack(">I", 90) + u64(2 ** 40) + \
         bytes([2]) + bytes(32) + bytes([3]) + bytes(32) + u64(1) + struct.pack(">III", 1000, 1, 58)
-    check(len(inv) == 171, "16: the decoded invoice's layout is 171 bytes")
+    check(len(inv) == 171, "18: the decoded invoice's layout is 171 bytes")
     r, why = call(mc, PAY_CHECK, (12, inv), (14, u64(5000)))
-    check(r == (409, "refused") and why == "not_live", "16: L1: can_pay is refused, not_live (%s, %s)" % (r, why))
+    check(r == (409, "refused") and why == "not_live", "18: L1: can_pay is refused, not_live (%s, %s)" % (r, why))
     r, why = call(mc, PAY_SEND, (12, inv), (14, u64(5000)), (16, u64(1000)), (18, u64(1010)))
-    check(r == (409, "refused") and why == "not_live", "16: L1: no payment is sent (%s, %s)" % (r, why))
+    check(r == (409, "refused") and why == "not_live", "18: L1: no payment is sent (%s, %s)" % (r, why))
     r, why = call(hc, PAY_INVOICE, (12, u64(1000)), (14, u64(3600)))
     check(r == (409, "refused") and why == "no_channel",
-          "16: the host has no member channel to take a payment on (%s, %s)" % (r, why))
+          "18: the host has no member channel to take a payment on (%s, %s)" % (r, why))
     r, _ = call(mc, PAY_INVOICE, (12, u64(1000)), (14, u64(5)))
-    check(r == (400, "bad_value"), "16: an expiry outside 1 h, 1 day, 1 week is refused (%s)" % (r,))
+    check(r == (400, "bad_value"), "18: an expiry outside 1 h, 1 day, 1 week is refused (%s)" % (r,))
     r, _ = call(mc, PAY_INVOICE, (12, u64(0)), (14, u64(3600)))
-    check(r == (400, "bad_amount"), "16: a zero amount is refused (%s)" % (r,))
+    check(r == (400, "bad_amount"), "18: a zero amount is refused (%s)" % (r,))
     r, _ = call(mc, PAY_INVOICE, (12, u64(200001)), (14, u64(3600)))
-    check(r == (400, "bad_amount"), "16: an amount above payment_max_sat, 200,001 sat, is refused (rev206b L-2) (%s)"
+    check(r == (400, "bad_amount"), "18: an amount above payment_max_sat, 200,001 sat, is refused (rev206b L-2) (%s)"
           % (r,))
     r, why = call(mc, PAY_INVOICE, (12, u64(200000)), (14, u64(3600)))
-    check(r == (409, "refused") and why == "not_live", "16: 200,000 sat passes the bound to L1 (%s, %s)" % (r, why))
+    check(r == (409, "refused") and why == "not_live", "18: 200,000 sat passes the bound to L1 (%s, %s)" % (r, why))
     r, _ = call(mc, PAY_SEND, (12, inv[:170]), (14, u64(5000)), (16, u64(1000)), (18, u64(1010)))
-    check(r == (400, "bad_value"), "16: a short decoded invoice is refused (%s)" % (r,))
+    check(r == (400, "bad_value"), "18: a short decoded invoice is refused (%s)" % (r,))
     no_node_error(mc, "member after the payment calls")
     no_node_error(hc, "host after the payment calls")
 
@@ -656,7 +679,7 @@ def start_member_dir(exe, work, data_dir, name, locked=False, store="member-ch-b
 def locked_cases(exe, work, start_member, chan, funding, revoked, latest, mk, first):
     """Case 15 (SL2-D1): the locked watcher, from the penalty file alone."""
     pfile = os.path.join(work, "member-ch", "watch.gzp")
-    check(os.path.exists(pfile) and os.path.getsize(pfile) > 57 + 69,
+    check(os.path.exists(pfile) and os.path.getsize(pfile) > 97,
           "15: the unlocked member wrote its penalty file (one entry for the revoked commitment 0)")
 
     def spend(p, outpoint, vout, spender, conf=None):
@@ -776,7 +799,7 @@ def locked_cases(exe, work, start_member, chan, funding, revoked, latest, mk, fi
     # 15c. A short file (cut back to its header): used for what it holds, said -
     keep = open(pfile, "rb").read()
     with open(pfile, "wb") as f:
-        f.write(keep[:57 + 69])
+        f.write(keep[:97])   # the 97-byte header alone (E13p)
     sh = start_member("member-ch-locked-short", locked=True)
     st = sh.wait_for(r"lwatch state=(\S+) reason=(\S+) channels=(\d+) entries=(\d+) file_count=(\d+) "
                      r"record_count=(\d+) file=(\S+)", timeout=20)
@@ -938,8 +961,396 @@ def locked_cases(exe, work, start_member, chan, funding, revoked, latest, mk, fi
     bh2.stop()
 
 
+SIGNET_CHAIN = "f61eee3b63a380a477a063af32b2bbc97c9ff9f01f2c4225e973988108000000"   # as storage names it
+EXIT_REGTEST = None   # the driver that builds a design-2 factory's records (third argument)
+
+
+def driver_facts(stdout):
+    """The held payouts and tree nodes exit_regtest printed; the distribution's (txid, own index, amount)."""
+    held = [l.split() for l in stdout.splitlines() if l.startswith("held ")]
+    nodes = [l.split() for l in stdout.splitlines() if l.startswith("node ")]
+    dist = next(h for h in held if h[3] == "1")   # kind 1: the distribution
+    return held, nodes, (dist[5], int(dist[10]), int(dist[12]))
+
+
+def locked_pays_at_e(lk, case, E, own, ftxid, held, nodes, dist):
+    """The locked program's watcher loads the bundle's factory and pays the member at E (and not before)."""
+    dist_txid, dist_own, dist_amount = dist
+    ent = lk.wait_for(r"lwatch-bundle-entry index=0 member=(\d+) end_height=(\d+) payouts=(\d+)", timeout=20)
+    # The composite gives the locked program no chain port, so the watcher says nobody watches (rev2nd203 M-1,
+    # as in 15e) while its engines still run on the test chain's reports; with a chain port the same start
+    # says watcher_locked (program_locked_regtest).
+    st = lk.wait_for(r"lwatch state=(\S+) reason=(\S+) .* exits=(\d+) bundle=(\S+)", timeout=20)
+    check(ent is not None and ent.groups() == (str(own), str(E), str(len(held))) and st is not None and
+          st.groups() == ("nobody_locked", "no_chain", "1", "ok"),
+          "%s: locked, the watcher loads the bundle's one factory: member %d, E %d, its %d held payouts (%s %s)" %
+          (case, own, E, len(held), ent.groups() if ent else None, st.groups() if st else None))
+    check(lk.count(r"wallet state=unlocked") == 0, "%s: the wallet stays locked" % case)
+    watched = set()
+
+    def answer_watches():
+        for m in re.finditer(r"lwatch-exit-watch-outpoint txid=([0-9a-f]{64}) vout=(\d+)", "\n".join(list(lk.lines))):
+            key = (m.group(1), m.group(2))
+            if key not in watched:
+                watched.add(key)
+                lk.send("wsynced %s %s" % (internal(m.group(1)), m.group(2)))   # display order
+
+    def tip(h):
+        bh = "%064x" % (0x1000 + h)
+        mark = lk.mark()
+        lk.send("tip %d %s" % (h, bh))
+        lk.wait_for(r"lwatch-test-tip height=%d" % h, start=mark, timeout=5)
+        answer_watches()
+        lk.send("synced %d %s" % (h, bh))
+        lk.wait_for(r"lwatch-test-synced height=%d" % h, start=mark, timeout=5)
+        time.sleep(0.3)
+        return mark
+
+    mark = tip(E - 1)
+    check(lk.count(r"lwatch-exit-(broadcast|package)", start=mark) == 0 and lk.count(r"test-broadcast-raw", start=mark) == 0,
+          "%s: one block before E: nothing sent" % case)
+    mark = tip(E)
+    # the engine starts at E: it watches the funding output (and the tree), and acts once those are answered
+    check(lk.wait_for(r"lwatch-exit-watch-outpoint txid=%s vout=0" % internal(ftxid), start=mark, timeout=10) is not None,
+          "%s: at E the watcher's engine watches the funding output" % case)
+    quiet = 0
+    for _ in range(60):   # each answer may add the next watches of the tree: answer until none are new
+        time.sleep(0.3)   # for three rounds running (under load a watch is logged after a short pause)
+        before = len(watched)
+        answer_watches()
+        quiet = quiet + 1 if len(watched) == before else 0
+        if quiet >= 3:
+            break
+    lk.send("synced %d %s" % (E, "%064x" % (0x1000 + E)))
+    par = lk.wait_for(r"lwatch-exit-package-parent txid=(\w+)", start=mark, timeout=10)
+    raw = lk.wait_for(r"test-broadcast-raw len=\d+ hex=([0-9a-f]+)", start=mark, timeout=10)
+    check(par is not None and par.group(1) == dist_txid,
+          "%s: at E the distribution is sent, with its anchor-only child" % case)
+    check(raw is not None, "%s: the distribution's bytes are broadcast" % case)
+    if raw:
+        txid, ins, outs, _ = parse_tx(bytes.fromhex(raw.group(1)))
+        values = [v for v, _ in outs]
+        check(txid == dist_txid and ins == [(ftxid, 0)] and values == [201143, 201142, 201142, 201142, 240] and
+              values[dist_own] == 201142 == dist_amount and 804835 - sum(values) == 26,
+              "%s: it spends the funding output and pays the four members 201,143 + 3 x 201,142, anchor 240, "
+              "fee 26; member %d's output holds 201,142 (%s)" % (case, own, values))
+    check(all(lk.count(r"lwatch-exit-(broadcast|package-parent) txid=%s" % n[3]) == 0 for n in nodes),
+          "%s: never a tree transaction: no root kickoff" % case)
+    check(lk.wait_for(r"lwatch-exit-step txid=%s state=4 written_while_locked=1" % dist_txid, start=mark,
+                      timeout=10) is not None,
+          "%s: its step is saved, as the watcher's own (sent, written while locked)" % case)
+
+
+def bundle_cases(work, start_member, key_store):
+    """Case 16 (DESIGN-2-BUILD W3): the locked program runs W1's payout procedure from the bundle alone."""
+    E, own, ftxid = 1000, 1, "ab" * 32
+    data = os.path.join(work, "member-ch")
+    out = subprocess.run([EXIT_REGTEST, "bundle", "4", "100", ftxid, "0", "804835", str(E), str(own), data, key_store,
+                          SIGNET_CHAIN], capture_output=True, text=True)
+    check(out.returncode == 0 and "bundle " in out.stdout,
+          "16: a design-2 factory's exit_plan and payouts_held written to watch.gzw under the member's KB (%s)" %
+          out.stderr.strip())
+    if out.returncode != 0:
+        return
+    held, nodes, dist = driver_facts(out.stdout)
+    check(dist[2] == 201142, "16: member 2's share of the distribution is 201,142")
+    lk = start_member("member-ch-locked-w3", locked=True)
+    locked_pays_at_e(lk, "16", E, own, ftxid, held, nodes, dist)
+    lk.stop()
+
+
+class FakeChainExit:
+    """One design-2 factory's member engine (exit_regtest run), its plan and
+    payouts set as the node sets them, driven on a chain kept here: what it
+    broadcasts is mined at the next height. Collects every record the engine
+    saved, by save ("save TYPE BATCH HEX")."""
+
+    def __init__(self, ftxid, E, own):
+        self.p = subprocess.Popen([EXIT_REGTEST, "run", "4", "100", ftxid, "0", "804835", str(E), str(own)],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.saves, self.facts = {}, ""
+        self.watch_out, self.watch_tx = set(), set()
+        self.mined, self.spends, self.pool = {}, {}, []
+        self.ended, self.tip = None, 0
+        self.handle(self.read(facts=True))
+
+    def read(self, facts=False):
+        acts = []
+        while True:
+            line = self.p.stdout.readline()
+            if not line:
+                raise RuntimeError("exit_regtest stopped")
+            w = line.split()
+            if w == ["end"]:
+                return acts
+            if w[0] in ("B", "node", "held", "funding"):
+                self.facts += line
+            else:
+                acts.append(w)
+
+    def cmd(self, line):
+        self.p.stdin.write(line + "\n")
+        self.p.stdin.flush()
+        return self.read()
+
+    def handle(self, acts):
+        queue = []
+        for w in acts:
+            if w[0] == "save":
+                self.saves.setdefault(int(w[2]), []).append((int(w[1], 16), w[3]))
+            elif w[0] == "ended":
+                self.ended = int(w[1])
+            elif w[0] == "watch":
+                self.watch_out.add((w[1], int(w[2])))
+                queue += self.report_out(w[1], int(w[2])) + ["wsynced %s %s" % (w[1], w[2])]
+            elif w[0] == "watchtx":
+                self.watch_tx.add(w[1])
+                queue += self.report_tx(w[1]) + ["wsyncedtx %s" % w[1]]
+            elif w[0] == "unwatch":
+                self.watch_out.discard((w[1], int(w[2])))
+                self.watch_tx.discard(w[1])
+            elif w[0] in ("broadcast", "package"):
+                for raw in w[1:]:
+                    txid, ins, _, _ = parse_tx(bytes.fromhex(raw))
+                    if txid not in self.mined and all(t != txid for t, _ in self.pool):
+                        self.pool.append((txid, ins))
+                    queue.append("result %s ok" % txid)
+        for q in queue:
+            self.handle(self.cmd(q))
+
+    def report_out(self, txid, vout):
+        s = self.spends.get((txid, vout))
+        return ["spent %s %d %s %d %d" % (txid, vout, s[0], s[1], self.tip - s[1] + 1)] if s else []
+
+    def report_tx(self, txid):
+        h = self.mined.get(txid)
+        return ["txconf %s %d %d" % (txid, h, self.tip - h + 1)] if h else []
+
+    def block(self, h):
+        for txid, ins in self.pool:
+            self.mined[txid] = h
+            for op in ins:
+                self.spends[op] = (txid, h)
+        self.pool, self.tip = [], h
+        bh = "%064x" % (0x2000 + h)
+        self.handle(self.cmd("tip %d %s" % (h, bh)))
+        for op in sorted(self.watch_out):
+            for q in self.report_out(*op):
+                self.handle(self.cmd(q))
+        for t in sorted(self.watch_tx):
+            for q in self.report_tx(t):
+                self.handle(self.cmd(q))
+        self.handle(self.cmd("synced %d %s" % (h, bh)))
+
+    def run_to_end(self, E, blocks=80):
+        for h in range(E, E + blocks):
+            self.block(h)
+            if self.ended is not None:
+                break
+        return self.ended
+
+    def quit(self):
+        self.p.stdin.write("quit\n")
+        self.p.stdin.flush()
+        self.p.wait(timeout=30)
+
+
+def append_batches(exe, work, logs, key_store, waves):
+    """The factories' saved records into the stopped member's journal through
+    --test-append-batch, as the node would have saved them: wave after wave
+    (a wave's exits end before the next wave's plans, so the node never holds
+    more live plans than it can), in a wave one batch per save index (each
+    factory's k-th save in batch k)."""
+    ok = True
+    for w, factories in enumerate(waves):
+        ok = append_wave(exe, work, logs, key_store, factories, w) and ok
+    return ok
+
+
+def append_wave(exe, work, logs, key_store, factories, w):
+    n = max(len(f.saves) for f in factories)
+    ok = True
+    for k in range(n):
+        recs = b""
+        count = 0
+        for f in factories:
+            for t, hx in f.saves.get(k, []):
+                b = bytes.fromhex(hx)
+                recs += struct.pack(">II", t, len(b)) + b
+                count += 1
+        if not count:
+            continue
+        p = Proc("member-ch-append-%d-%d" % (w, k), [exe, "--data-dir", os.path.join(work, "member-ch"), "--role", "member",
+                                             "--name", "memberch", "--no-chain", "--no-interface",
+                                             "--test-key-store", key_store, "--test-append-batch", recs.hex()], logs)
+        m = p.wait_for(r"test-append-batch records=(\d+) status=(\d+)", timeout=60)
+        ok = ok and m is not None and m.groups() == (str(count), "0")
+        p.p.wait(timeout=30)
+    return ok
+
+
+def many_factories_cases(exe, work, logs, start_member, key_store, breach, first):
+    """Case 17 (quick read of #207, H1 and M1). The member's journal holds the
+    exit records of 17 design-2 factories: 16 whose exits ended (paid by the
+    distribution, as the engine saved them) and one live, with its payouts
+    held. An unlocked start must still run (penalties, exits): the bundle
+    holds the live factory alone, written by the program from its journal.
+    Locked, the program pays that factory at E from the bundle it wrote."""
+    E_DONE, E, own, ftxid = 700, 1000, 1, "cd" * 32
+    done = []
+    for k in range(16):
+        f = FakeChainExit(("%02x" % (0x40 + k)) * 32, E_DONE, own)
+        how = f.run_to_end(E_DONE)
+        f.quit()
+        done.append((f, how))
+    check(all(how == 11 for _, how in done),
+          "17: 16 factories' exits end paid by the distribution (ended 11), as the engine saved them (%s)" %
+          sorted(set(how for _, how in done)))
+    live = FakeChainExit(ftxid, E, own)
+    live.quit()
+    held, nodes, dist = driver_facts(live.facts)
+    check(sorted(t for recs in live.saves.values() for t, _ in recs) == [0x00070002, 0x0007001a],
+          "17: the live factory: its exit_plan and payouts_held, nothing started")
+    bundle = os.path.join(work, "member-ch", "watch.gzw")
+    if os.path.exists(bundle):
+        os.remove(bundle)   # case 16's, written by the driver: this one the program must write
+    check(append_batches(exe, work, logs, key_store, [[f for f, _ in done[:8]], [f for f, _ in done[8:]], [live]]),
+          "17: the 17 factories' records saved into the member's journal")
+
+    un = start_member("member-ch-17")
+    bw = un.wait_for(r"bundle-written factories=(\d+) counter=(\d+)", timeout=20)
+    check(un.count(r"fatal") == 0 and un.count(r"penalty-file-failed") == 0 and
+          un.wait_for(r"pfile state=ok", timeout=20) is not None,
+          "17: with 17 factories in the journal the unlocked start runs (no fatal, the penalty file ok)")
+    check(bw is not None and bw.group(1) == "1",
+          "17: the program writes the bundle itself, with the live factory alone (ended ones left out) (%s)" %
+          (bw.groups() if bw else None,))
+    again = breach(un, "17 factories")
+    check(first is not None and again is not None and again[0] == first, "17: the unlocked member still sends the penalty")
+    no_node_error(un, "member with 17 factories")
+    un.stop()
+
+    lk = start_member("member-ch-locked-17", locked=True)
+    locked_pays_at_e(lk, "17", E, own, ftxid, held, nodes, dist)
+    lk.stop()
+    bundle_rollback_cases(bundle, start_member, exe, key_store)
+
+
+def locked_api_status(exe, data_dir, key_store):
+    """The local API's status of a locked member on data_dir (its interface on a free port; no host is reached)."""
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    run = tempfile.mkdtemp(prefix="gzp-api-")
+    args = ([exe, "--data-dir", data_dir, "--role", "member", "--name", "memberch", "--no-chain",
+                        "--interface-port", str(port), "--connect",
+                        "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798@127.0.0.1:1",
+                        "--test-commands", "--test-key-store", key_store, "--test-stay-locked"])
+    p = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         env=dict(os.environ, XDG_RUNTIME_DIR=run))
+    body = None
+    try:
+        for _ in range(60):
+            time.sleep(0.5)
+            try:
+                c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                c.request("GET", "/api/v1/status", None, {"Host": "127.0.0.1:%d" % port, "Sec-Fetch-Site": "same-origin",
+                                                         "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty"})
+                r = c.getresponse()
+                data = r.read()
+                c.close()
+                if r.status == 200:
+                    body = json.loads(data)
+                    break
+            except OSError:
+                continue
+    finally:
+        p.send_signal(signal.SIGTERM)
+        try:
+            p.wait(15)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait()
+        shutil.rmtree(run, ignore_errors=True)
+    return body
+
+
+def bundle_rollback_cases(bundle, start_member, exe, key_store):
+    """Case 17b (rev207b M-3, M-4, L-3): an older copy of the bundle, a damaged one and a missing one are
+    refused; the locked status says nobody watches (bundle_refused) with something to take out, so the
+    person is told nothing will pay at E (the at_risk headline); the penalties still run. An unlocked start
+    over a damaged bundle keeps it aside and goes on from the highest counter seen."""
+    def locked_state(name):
+        lk = start_member(name, locked=True)
+        bs = lk.wait_for(r"lwatch-bundle state=(\S+)(?: reason=(\S+) counter=(\d+) seen=(\d+))?", timeout=20)
+        st = lk.wait_for(r"lwatch state=(\S+) reason=(\S+) .* exits=(\d+) bundle=(\S+) take_out=(\d)", timeout=20)
+        ents = lk.count(r"lwatch-bundle-entry index=\d+ member=")
+        lk.stop()
+        return (bs.groups() if bs else None), (st.groups() if st else None), ents
+
+    def unlocked_write(name):
+        un = start_member(name)
+        bw = un.wait_for(r"bundle-written factories=(\d+) counter=(\d+)", timeout=20)
+        un.stop()
+        return (int(bw.group(1)), int(bw.group(2))) if bw else None
+
+    older = open(bundle, "rb").read()
+    first = unlocked_write("member-ch-17b-unlocked")
+    check(first is not None and first[0] == 1, "17b: an unlocked start writes the bundle again, a higher counter (%s)" %
+          (first,))
+    newer = open(bundle, "rb").read()
+    # the rollback probe: the older copy put back while locked
+    with open(bundle, "wb") as f:
+        f.write(older)
+    bs, st, ents = locked_state("member-ch-locked-17b-older")
+    check(bs is not None and bs[0] == "none" and bs[1] == "bundle_refused" and first is not None and
+          int(bs[2]) == first[1] - 1 and int(bs[3]) == first[1],
+          "17b: M-3: the older copy (counter %s) is refused: the store record has seen %s (%s)" %
+          (first[1] - 1 if first else None, first[1] if first else None, bs))
+    check(ents == 0 and st is not None and st == ("nobody_locked", "bundle_refused", "0", "bundle_refused", "1"),
+          "17b: M-4: no factory of it runs; the status says nobody watches, bundle_refused, something to take "
+          "out (the at_risk headline: nothing pays at E) (%s)" % (st,))
+    # damaged: one bit of the sealed bytes
+    bad = bytearray(newer)
+    bad[len(bad) // 2] ^= 1
+    with open(bundle, "wb") as f:
+        f.write(bytes(bad))
+    bs, st, ents = locked_state("member-ch-locked-17b-damaged")
+    check(bs is not None and bs[1] == "bundle_damaged" and ents == 0 and st is not None and
+          st == ("nobody_locked", "bundle_refused", "0", "bundle_damaged", "1"),
+          "17b: M-4: a damaged bundle: nobody watches, bundle_refused, something to take out (%s %s)" % (bs, st))
+    # what the person reads: the local API's locked status (local-api.md 4.7)
+    api = locked_api_status(exe, os.path.dirname(bundle), key_store)
+    w = (api or {}).get("watching", {})
+    check(api is not None and api.get("wallet") == "locked" and w.get("state") == "nobody_locked" and
+          w.get("reason") == "bundle_refused" and w.get("headline") == {"code": "nobody_watching_at_risk", "tier": "at_risk"},
+          "17b: M-4: the local API says nobody watches, bundle_refused, headline nobody_watching_at_risk (at_risk): "
+          "nothing will pay at E (%s)" % (w,))
+    # missing, after one was written
+    os.remove(bundle)
+    bs, st, ents = locked_state("member-ch-locked-17b-missing")
+    check(bs is not None and bs[1] == "bundle_missing" and st is not None and
+          st == ("nobody_locked", "bundle_refused", "0", "bundle_missing", "1"),
+          "17b: M-4: the bundle gone after one was written: nobody watches, bundle_refused, something to take "
+          "out (%s %s)" % (bs, st))
+    # L-3: an unlocked start over a damaged bundle keeps it aside and goes on from the highest counter
+    with open(bundle, "wb") as f:
+        f.write(bytes(bad))
+    again = unlocked_write("member-ch-17b-unlocked-2")
+    check(again is not None and first is not None and again == (1, first[1] + 1) and
+          open(bundle + ".bad", "rb").read() == bytes(bad),
+          "17b: L-3: the damaged bundle kept as watch.gzw.bad, the new one at counter %s (%s)" %
+          (first[1] + 1 if first else None, again))
+    bs, st, ents = locked_state("member-ch-locked-17b-again")
+    check(ents == 1 and st is not None and st == ("nobody_locked", "no_chain", "1", "ok", "0"),
+          "17b: the new bundle runs again locked: its factory loads, nothing refused (%s)" % (st,))
+
+
 def main():
+    global EXIT_REGTEST
     exe, work = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
+    EXIT_REGTEST = os.path.abspath(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[3] != "--rule-off" else None
     shutil.rmtree(work, ignore_errors=True)
     logs = os.path.join(work, "logs")
     os.makedirs(logs)
@@ -1243,7 +1654,7 @@ def main():
             p.stop()
         hq.stop()
 
-        # 13 to 16. channels, payments, row 234 -----------------------------------------------------------
+        # 13 to 19. channels, payments, row 234 -----------------------------------------------------------
         channel_cases(exe, work, logs, procs)
     finally:
         kill_all(procs)

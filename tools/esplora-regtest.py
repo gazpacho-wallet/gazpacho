@@ -27,8 +27,10 @@ Endpoints: /blocks/tip/height, /block-height/N, /block/H/header, /block/H,
 byte order), /fee-estimates, /v1/fees/recommended (mempool.space's form; its
 minimumFee is the node's mempool minimum in sat/vB), POST /tx, and POST
 /txs/package and /v1/txs/package (a JSON array of transactions in hex,
-passed to Core's submitpackage; its answer is returned as Core wrote it, and
-an RPC error is answered 400 with Core's words).
+passed to Core's submitpackage; at /txs/package its answer is written as
+the real servers' electrs writes it, every absent field null; at
+/v1/txs/package as mempool.space's own backend writes it, Core's keys with
+JavaScript's numbers; an RPC error is answered 400 with Core's words).
 
 Options (docs/SLICE-1.5-PLAN.md, P7):
   --name NAME     the operator this server stands for: sent as the
@@ -96,6 +98,10 @@ import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+# python3 -I leaves this folder off the path; electrs_format.py is beside us
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from electrs_format import electrs_package_answer, mempool_v1_package_answer  # noqa: E402
 
 DATADIR, RPC_PORT, PORT_FILE = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 NAME, CONTROL_FILE, PACKAGE_DEFAULT = "", "", True
@@ -322,8 +328,11 @@ def spends():
     return moutputs, chain, mem
 
 
-def package(body):
-    """POST /txs/package: Core's submitpackage, its answer as Core wrote it."""
+def package(body, v1=False):
+    """POST /txs/package: Core's submitpackage, its answer as Esplora's electrs
+    writes it (both public servers' /txs/package). POST /v1/txs/package (v1):
+    as mempool.space's own backend writes it, Core's keys with JavaScript's
+    numbers (tools/electrs_format.py)."""
     try:
         txs = json.loads(body.decode())
     except (UnicodeDecodeError, ValueError):
@@ -331,15 +340,11 @@ def package(body):
     if not isinstance(txs, list) or not all(isinstance(t, str) for t in txs):
         return 400, "text/plain", b"Invalid package: not an array of hex strings"
     try:
-        result, text = rpc_text("submitpackage", txs)
+        result, _ = rpc_text("submitpackage", txs)
     except RuntimeError as e:
         return 400, "text/plain", ("submitpackage RPC error: " + str(e)).encode()
-    # The reply is {"result":...,"error":null,"id":1}: the result's own text keeps
-    # Core's numbers as written (0.00000240, not 2.4e-06).
-    head, tail = '{"result":', ',"error":null,"id":1}'
-    t = text.strip()
-    raw = t[len(head):-len(tail)] if t.startswith(head) and t.endswith(tail) else json.dumps(result)
-    return 200, "application/json", raw.encode()
+    text = mempool_v1_package_answer(result) if v1 else electrs_package_answer(result)
+    return 200, "application/json", text.encode()
 
 
 def refused(p, body):
@@ -373,7 +378,7 @@ def answer(path, body=None):
             except RuntimeError as e:
                 return 400, "text/plain", ("sendrawtransaction RPC error: " + str(e)).encode()
         if p in (["txs", "package"], ["v1", "txs", "package"]) and CTL.package:
-            return package(body)
+            return package(body, v1=(p[0] == "v1"))
         return 404, "text/plain", b"Not found"
     if p == ["blocks", "tip", "height"]:
         return 200, "text/plain", str(top()).encode()

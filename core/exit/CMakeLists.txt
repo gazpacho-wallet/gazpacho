@@ -9,7 +9,7 @@
 
 set(GZ_EXIT_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 set(GZ_EXIT_TESTS ${PROJECT_SOURCE_DIR}/tests/exit)
-set(GZ_EXIT_SOURCES ${GZ_EXIT_DIR}/exit_engine.c)
+set(GZ_EXIT_SOURCES ${GZ_EXIT_DIR}/exit_engine.c ${GZ_EXIT_DIR}/exit_bundle.c)
 
 add_library(gazpacho_exit STATIC ${GZ_EXIT_SOURCES})
 set_target_properties(gazpacho_exit PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
@@ -35,6 +35,13 @@ target_compile_options(test_exit_engine_obj PRIVATE ${GZ_NEW_CODE_WARNINGS})
 add_executable(test_exit_engine $<TARGET_OBJECTS:test_exit_engine_obj>)
 target_link_libraries(test_exit_engine PRIVATE gazpacho_exit gazpacho_tree_import)
 add_test(NAME exit_engine COMMAND test_exit_engine)
+# W3 with rule 1 (PAYOUTS) off: the locked watcher's engine without the
+# bundle's payouts; its case alone, showing the member unpaid past E.
+add_executable(test_exit_bundle_off1 ${GZ_EXIT_TESTS}/test_exit_engine.c ${GZ_EXIT_DIR}/exit_bundle.c)
+target_link_libraries(test_exit_bundle_off1 PRIVATE gazpacho_exit gazpacho_tree_import)
+target_compile_definitions(test_exit_bundle_off1 PRIVATE GZ_XB_RULE_OFF=1)
+target_compile_options(test_exit_bundle_off1 PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_test(NAME exit_bundle_off1 COMMAND test_exit_bundle_off1)
 
 # The mutants of tests/exit/exit_mutants.txt (reviews A and B of #104), each
 # compiled into the engine alone and linked with what the build made; every
@@ -63,11 +70,19 @@ endif()
 # channel payout and its child within the gain, and not beyond it).
 add_executable(exit_regtest ${PROJECT_SOURCE_DIR}/tests/regtest/exit_regtest.c)
 # the test keys and every signature: gazpacho_signer_exit_test_keys (signer/CMakeLists.txt; docs/notes/signer.md 7.1)
-target_link_libraries(exit_regtest PRIVATE gazpacho_exit gazpacho_tree_import gazpacho_signer_exit_test_keys)
+target_link_libraries(exit_regtest PRIVATE gazpacho_exit gazpacho_tree_import gazpacho_storage_crypto
+                      gazpacho_signer_exit_test_keys)
 target_compile_options(exit_regtest PRIVATE ${GZ_NEW_CODE_WARNINGS})
+# W3 with rule 1 (PAYOUTS) off: the locked watcher without the bundle's payouts (the loss, on regtest).
+add_executable(exit_regtest_off1 ${PROJECT_SOURCE_DIR}/tests/regtest/exit_regtest.c ${GZ_EXIT_DIR}/exit_bundle.c)
+target_link_libraries(exit_regtest_off1 PRIVATE gazpacho_exit gazpacho_tree_import gazpacho_storage_crypto
+                      gazpacho_signer_exit_test_keys)
+target_compile_definitions(exit_regtest_off1 PRIVATE GZ_XB_RULE_OFF=1)
+target_compile_options(exit_regtest_off1 PRIVATE ${GZ_NEW_CODE_WARNINGS})
 if(GZ_PYTHON3)
   add_test(NAME exit_payout_regtest
     COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tests/regtest/exit_regtest.py $<TARGET_FILE:exit_regtest>
-            ${CMAKE_CURRENT_BINARY_DIR}/exit_regtest_work)
+            ${CMAKE_CURRENT_BINARY_DIR}/exit_regtest_work $<TARGET_FILE:exit_regtest_off1>
+            $<TARGET_FILE:gazpacho-test>)
   set_tests_properties(exit_payout_regtest PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
 endif()

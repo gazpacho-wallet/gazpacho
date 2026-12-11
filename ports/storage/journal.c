@@ -446,6 +446,8 @@ int gz_journal_type_known(uint32_t type)
          * something writes them. */
         0x00070002, 0x00070004, 0x00070006, 0x0007000c, 0x00070010, 0x00070012, 0x00070014, 0x00070016, 0x00070020,
         0x00070024, 0x00080002,
+        /* design 2 (journal.md 9.1, S4): the member's payouts_held (W1), which the bundle is written from (W3) */
+        0x0007001a,
         /* The cooperative close (spec/close.md; core/node/closeslot.c): close_plan (host), close_status (both),
          * close_basis (the composite's) and close_approval (member, local API area). */
         0x00070026, 0x00070028, 0x0007002a, 0x000d0028,
@@ -469,6 +471,8 @@ int gz_journal_type_anchored(uint32_t type)
            /* design 2 (J1): a batch that changes the bundle is anchored (storage-encryption.md D3), so a
             * cut of the unanchored tail never loses the payouts a member acked with */
            type == 0x0007001au /* payouts_held */ || type == 0x0007000eu /* bundle_written */ ||
+           /* an entry added (exit_plan) or dropped (exit_ended): 8.7.4 rule 1 (rev207b L-1) */
+           type == 0x00070002u /* exit_plan */ || type == 0x0007000cu /* exit_ended */ ||
            /* journal.md 9.2: channel_open, penalty_record and S5, S1, S2, S3, S4 (SL2-E1a) */
            (type >= 0x00050002u && type <= 0x0005000eu && (type & 1u) == 0) ||
            /* chan_spend (row 234): before the broadcast it records */

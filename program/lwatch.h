@@ -15,7 +15,17 @@
  *
  * What it does is written to the watcher's log as claims, marked
  * written_while_locked; the unlocked node shows each as fact only after
- * the chain check (gz_chpf_claim_fact; UX-D3). */
+ * the chain check (gz_chpf_claim_fact; UX-D3).
+ *
+ * Design 2 (DESIGN-2-BUILD.md 4.1 piece W3): from the bundle, watch.gzw,
+ * it also runs W1's payout procedure for every factory the member holds
+ * payouts in (gazpacho/exit_bundle.h): one member exit engine per entry,
+ * with a port that signs nothing. At the first synced tip at or above E it
+ * publishes the distribution (or the payout below what the host published,
+ * then the leaf transaction and the channel and spare payouts), each with
+ * its anchor-only child, again at every tip until buried. Its saves go to
+ * the program's log only; at unlock the node's own engine starts from the
+ * journal and takes its decisions from the chain (exit.md W3). */
 #ifndef GZP_LWATCH_H
 #define GZP_LWATCH_H
 
@@ -38,11 +48,21 @@ typedef struct {
     const char *reason;            /* local-api.md 4.7's watching.reason, or NULL */
     uint32_t n_ch;
     uint64_t entries;
+    uint32_t n_exits;              /* design-2 factories run from the bundle */
+    const char *bundle_reason;     /* NULL, no_bundle, bundle_damaged, bundle_refused, bundle_missing */
+    /* rev207b M-4: the bundle does not run as written (damaged, an older copy, an entry refused, or gone after
+     * one was written): no factory of it pays at E. The status says nobody watches (bundle_refused, 4.7) with
+     * something to take out (at_risk), though the penalties still run. */
+    int bundle_bad;
+    int status_runs;               /* what the local API says (local-api.md 4.7): watcher_runs */
+    const char *status_reason;     /* watching.reason */
+    int status_take_out;           /* GZ_API_LF_SOMETHING_TO_TAKE_OUT */
     uint32_t tip;
     int no_chain;                  /* no chain port: nobody can watch (reason no_chain); a test build still
                                     * takes its injected reports, and sends nothing */
     uint32_t n_pending;            /* penalties ever made pending (M-2); the stop line counts those not yet buried */
     uint64_t rebroadcasts;
+    uint32_t watch_refused;        /* watches the chain worker refused (rev207b L-2): said at the stop */
     char in[8192];
     size_t in_len;
 } gzp_lwatch_t;
