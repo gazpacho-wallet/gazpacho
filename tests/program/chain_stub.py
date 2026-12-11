@@ -101,11 +101,34 @@ for net in ("mainnet", "testnet4"):
     check(rc == 5, "a %s chain server is refused for a signet host (exit %s)" % (net, rc))
 state["genesis"] = GEN["signet"]
 
+def wait_for(lines, pred, limit_s):
+    """Waits until pred(lines) holds or limit_s has passed; returns whether it held. The
+    process's lines arrive on their own thread."""
+    end = time.time() + limit_s
+    while time.time() < end:
+        if pred(list(lines)):
+            return True
+        time.sleep(0.05)
+    return pred(list(lines))
+
+
+def told_after_second_ready(lines):
+    r = [i for i, l in enumerate(lines) if " ready incarnation=" in l]
+    return len(r) >= 2 and any("chain-tip told height=329438" in l for l in lines[r[1]:])
+
+
 # The tip is told at every start, including an in-process restart; a new tip once.
+# The tip moves only once the second incarnation is up and has been told the old tip, and
+# the run then waits for the new tip's report rather than a fixed time: the program keeps
+# its requests to a signet server 250 ms apart (GZP_PACE_PUBLIC_MS), so a header sync is
+# five paced requests and the report can come more than 2 s after the move, later under
+# load (the fixed 2.0 s and 1.5 s sleeps here failed about one run in six). After the
+# report it watches 1.5 s more (seven polls), so "once" is checked over a full window.
 p, L = run("tip", ["--chain-poll-ms", "200", "--test-node-error-at", "1", "--test-timer-ms", "1000"])
-time.sleep(2.0)
+wait_for(L, told_after_second_ready, 60)
 state["tip"] = 329439
-time.sleep(1.5)
+if wait_for(L, lambda ls: any(re.search(r" chain-tip height=329439", l) for l in ls), 60):
+    time.sleep(1.5)
 p.terminate()
 p.wait(15)
 time.sleep(0.2)
