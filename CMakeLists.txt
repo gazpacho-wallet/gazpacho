@@ -229,19 +229,23 @@ add_test(NAME core_isolation
 # archive (its calls into the core are calls inside the library).
 string(JOIN " " GZ_NODE_SCAN_FLAGS ${GZ_CORE_SCAN_FLAGS} -I${CMAKE_CURRENT_SOURCE_DIR}/core/node/include
        -I${CMAKE_CURRENT_SOURCE_DIR}/core/node -I${CMAKE_CURRENT_SOURCE_DIR}/core/lobby/include
-       -I${CMAKE_CURRENT_SOURCE_DIR}/core/tree/include -I${CMAKE_CURRENT_SOURCE_DIR}/core/funding/include
-       -I${CMAKE_CURRENT_SOURCE_DIR}/core/signing/include -I${CMAKE_CURRENT_SOURCE_DIR}/core/exit/include
-       -I${CMAKE_CURRENT_SOURCE_DIR}/core/close/include -I${secp256k1-zkp_SOURCE_DIR}/include)
+       -I${CMAKE_CURRENT_SOURCE_DIR}/core/tree/include -I${CMAKE_CURRENT_SOURCE_DIR}/core/signing/include
+       -I${CMAKE_CURRENT_SOURCE_DIR}/core/funding/include -I${CMAKE_CURRENT_SOURCE_DIR}/core/channel/include
+       -I${CMAKE_CURRENT_SOURCE_DIR}/core/exit/include -I${CMAKE_CURRENT_SOURCE_DIR}/core/close/include
+       -I${secp256k1-zkp_SOURCE_DIR}/include)
 # With the signing engine (P4.3) the node calls into secp256k1-zkp: the
-# signing engine's exact list of calls, and nothing else.
+# signing engine's exact list of calls, the channel library's public-key
+# arithmetic (no secret key: SL2-E1a), and nothing else.
 add_test(NAME node_isolation
   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-core-isolation.sh ${GZ_ISOLATION_MODE}
           --allow ${CMAKE_CURRENT_SOURCE_DIR}/tools/signing-allowed-calls.txt
+          --allow ${CMAKE_CURRENT_SOURCE_DIR}/tools/channel-allowed-calls.txt
           $<TARGET_FILE:gazpacho_node_isolation_release> --sources ${CMAKE_C_COMPILER} ${GZ_NODE_SCAN_FLAGS}
           ${GZ_NODE_SOURCES})
 add_test(NAME node_test_isolation
   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-core-isolation.sh ${GZ_ISOLATION_MODE}
           --allow ${CMAKE_CURRENT_SOURCE_DIR}/tools/signing-allowed-calls.txt
+          --allow ${CMAKE_CURRENT_SOURCE_DIR}/tools/channel-allowed-calls.txt
           $<TARGET_FILE:gazpacho_node_isolation_test> --sources ${CMAKE_C_COMPILER}
           "${GZ_NODE_SCAN_FLAGS} -DGZ_TEST_KINDS" ${GZ_NODE_SOURCES})
 add_library(isolation_sneaky OBJECT tests/isolation/sneaky.c)
@@ -637,6 +641,7 @@ endif()
 add_subdirectory(core/tree)
 add_subdirectory(core/funding)
 add_subdirectory(core/exit)
+add_subdirectory(core/channel)
 add_subdirectory(core/close)
 
 # --- storage encryption (ports/storage/crypto): libsodium, outside the core ---

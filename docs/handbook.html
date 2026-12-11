@@ -402,7 +402,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <a class="sec" href="#c30-4-permanent-rules-met-while-marking-left" title="4. Permanent rules met while marking, left unmarked">4. Permanent rules met while marking, left unmarked</a>
 <a class="sec" href="#c30-5-decisions" title="5. Decisions">5. Decisions</a></nav>
 <main>
-<p class="lead">Every project document in one file. Closed, it is a list of contents; open a line to read that part, or use "Open all" for the complete text. Built on 2026-12-10 from the repository's documents. The illustrated summary with diagrams is <a href="design.html">design.html</a>.</p>
+<p class="lead">Every project document in one file. Closed, it is a list of contents; open a line to read that part, or use "Open all" for the complete text. Built on 2026-12-11 from the repository's documents. The illustrated summary with diagrams is <a href="design.html">design.html</a>.</p>
 <section class="chapter" id="c1"><h2>Start here</h2><p class="desc">Terms, facts, decisions in force, and how sure we are of each claim.</p><p class="file">Gazpacho knowledge base · <code>docs/KNOWLEDGE-BASE.md</code></p>
 <div class="intro"><p>The single place to start. It gathers what has been learned and decided, says how sure we are of each thing, and points to the document that holds the detail. Updated 2026-11-12. Update it whenever a decision is made or a fact is checked.</p></div>
 <details id="c1-1-where-everything-is"><summary>1. Where everything is</summary><div class="body"><div class="tw"><table>
@@ -13198,7 +13198,7 @@ docs/      plan, assessment, user guides
 <p>The owner calls today's build <strong>the first milestone</strong> and the full feature set <strong>the real 1.0</strong> (tentative Q21 (a), 2026-12-09; <code>full-scope/README.md</code> 1.1). This file lists every measure of the specifications and design notes that exists only because of the first milestone's choices, every place it is marked, and what replaces it. The marker is defined in <code>spec/PROTOCOL.md</code> 14 and in <code>CONTRIBUTING.md</code>; <code>tools/check-milestone-marks.py</code> checks that every marker has its row in section 2 and every row its marker.</p>
 <p><strong>How to read a marker.</strong> The rule it marks stays in force for the first milestone. It is not a design for the real 1.0: a design for the real 1.0 starts from the file named under "Designed in", never from the marked text.</p>
 <p><strong>Old release names.</strong> "1.0.0" in the specifications means the first milestone; "1.1.0" names features now in the real 1.0. Where such a statement is itself a measure it is marked; the other mentions are labels (<code>spec/PROTOCOL.md</code> 14).</p></div>
-<details id="c30-1-the-measures"><summary>1. The measures</summary><div class="body"><p>14 measures, 53 markers.</p>
+<details id="c30-1-the-measures"><summary>1. The measures</summary><div class="body"><p>15 measures, 54 markers.</p>
 <div class="tw"><table>
 <thead>
 <tr>
@@ -13337,6 +13337,15 @@ docs/      plan, assessment, user guides
 <td>not scheduled</td>
 <td>Owner decision 6</td>
 <td>MT-34</td>
+</tr>
+<tr>
+<td>The channel bind checked against a held tree only when one is held</td>
+<td>A member's signer holds no tree yet and the node's channels use a stand-in leaf until SL2-B9 (ruling C569 (c)); allowed only while the zero-balance gate keeps every member at zero</td>
+<td>a tree hold in the signer for both roles, every bind checked against it, none held refused (C569 (b))</td>
+<td>not yet designed</td>
+<td>SL2-B9, before any member balance (a balance-gate item)</td>
+<td>row 591</td>
+<td>MT-54</td>
 </tr>
 </tbody>
 </table></div></div></details>
@@ -13939,6 +13948,17 @@ docs/      plan, assessment, user guides
 <td>not scheduled</td>
 <td>Owner decision 6</td>
 </tr>
+<tr>
+<td>MT-54</td>
+<td><code>spec/channel.md</code> section 2</td>
+<td>CN-3a: the signer's bind check while no member's signer holds a tree</td>
+<td>The channel bind checked against a held tree only when one is held</td>
+<td>A member's signer holds no tree yet and the node's channels use a stand-in leaf until SL2-B9 (ruling C569 (c)); allowed only while the zero-balance gate keeps every member at zero</td>
+<td>a tree hold in the signer for both roles, every bind checked against it, none held refused (C569 (b))</td>
+<td>not yet designed</td>
+<td>SL2-B9, before any member balance (a balance-gate item)</td>
+<td>row 591</td>
+</tr>
 </tbody>
 </table></div></div></details>
 <details id="c30-3-not-marked-here-places-an-open-pull-re"><summary>3. Not marked here: places an open pull request rewrites</summary><div class="body"><p>Pull request #215 (the leaf-kickoff payout, proposed, draft) rewrites <code>spec/exit.md</code> 3.1, 3.3, 6.4 and 6.5 and <code>spec/safety-rule.md</code> C5 to C8. Markers there would collide with it, so these are listed in #215's body instead, to be marked when it merges (by #215 or the next pull request touching those sections), and numbered then:</p>
@@ -14039,7 +14059,7 @@ docs/      plan, assessment, user guides
 {
  "about": "Not displayed. Sources and conventions for readers working from this file alone. The full text of every document is in the page itself, inside the collapsed sections.",
  "repository": "https://github.com/gazpacho-wallet/gazpacho",
- "built": "2026-12-10",
+ "built": "2026-12-11",
  "wording": "Say host (the papers say LSP) and member (client). Never say staking; say hosting, providing liquidity, fees.",
  "authoritative": "The Markdown files in the repository. This page is generated from them by tools/build-handbook.py.",
  "chapters": [

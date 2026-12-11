@@ -29,9 +29,14 @@ import subprocess
 import sys
 import time
 
+# A name with a folder is built there (the channel engine's zero-balance gate test, C513: the gate's mutants).
 TESTS = ["node", "node_route", "node_conns", "node_timers", "node_handoff", "node_sizing", "node_hostile", "node_release", "node_exit", "node_exit_host", "action",
-         "node_lobby", "node_close"]
-TARGETS = ["test_" + t for t in TESTS]
+         "node_lobby", "node_close", "core/channel/channel_interim"]
+TARGETS = ["test_" + os.path.basename(t) for t in TESTS]
+
+
+def test_exe(build, t):
+    return os.path.join(build, os.path.dirname(t), "test_" + os.path.basename(t))
 
 
 def unescape(text):
@@ -144,7 +149,7 @@ def main():
     if code:
         sys.exit("the unmutated tree does not build:\n" + out[-3000:])
     for t in TESTS:
-        code, out = run([os.path.join(build, "test_" + t)])
+        code, out = run([test_exe(build, t)])
         if code:
             sys.exit("the unmutated tree fails test %s:\n%s" % (t, out[-2000:]))
     killed, survivors, broken = [], [], []
@@ -171,7 +176,7 @@ def main():
                 continue
             by = None
             for t in TESTS:
-                code, out = run([os.path.join(build, "test_" + t)], timeout=300)
+                code, out = run([test_exe(build, t)], timeout=300)
                 if code:
                     by = t
                     break

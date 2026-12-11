@@ -79,11 +79,29 @@ static void test_constants(void)
         /* Exit and Watch (journal.md 9.1): the types the host's exit engines write (P5 step 4). */
         0x00070002, 0x00070004, 0x00070006, 0x0007000c, 0x00070010, 0x00070012, 0x00070014, 0x00070016, 0x00070024, 0x00080002,
         /* Local API, area 0x000d (journal.md 9): the Slice 1 rows (F6). */
-        0x000d0002, 0x000d0004, 0x000d0006, 0x000d0008, 0x000d000a, 0x000d000c, 0x000d000e, 0x000d0010, 0x000d0012, 0x000d0014, 0x000d0016, 0x000d0024};
+        0x000d0002, 0x000d0004, 0x000d0006, 0x000d0008, 0x000d000a, 0x000d000c, 0x000d000e, 0x000d0010, 0x000d0012, 0x000d0014, 0x000d0016, 0x000d0024,
+        /* Channel, area 0x0005 (journal.md 9.2; SL2-E1a) */
+        0x00050002, 0x00050004, 0x00050006, 0x00050008, 0x0005000a, 0x0005000c, 0x0005000e, 0x00050010,
+        0x00050012, 0x00050014};
     for (size_t i = 0; i < sizeof known / sizeof known[0]; i++)
         CHECK(gz_journal_type_known(known[i]) == 1 && gz_journal_type_known(known[i] + 1) == 0);
     CHECK(gz_journal_type_known(0x00040008) == 0 && gz_journal_type_known(0x0001001a) == 0 &&
           gz_journal_type_known(0x00040010) == 0);
+    CHECK(gz_journal_type_known(0x00050000) == 0 && gz_journal_type_known(0x00050016) == 0 &&
+          gz_journal_type_known(0x00060002) == 0);
+    /* journal.md 9.2's Anchored column: channel_open, penalty_record, S5, S1, S2, S3, S4 yes;
+     * local_secret, refused, channel_status no. */
+    {
+        static const uint32_t anchored[] = {0x00050002, 0x00050004, 0x00050006, 0x00050008, 0x0005000a,
+                                            0x0005000c, 0x0005000e};
+        static const uint32_t not_anchored[] = {0x00050000, 0x00050010, 0x00050012, 0x00050014, 0x00050003,
+                                                0x0005000d, 0x00040002, 0x00030002};
+        for (size_t i = 0; i < sizeof anchored / sizeof anchored[0]; i++)
+            CHECK(gz_journal_type_anchored(anchored[i]) == 1);
+        for (size_t i = 0; i < sizeof not_anchored / sizeof not_anchored[0]; i++)
+            CHECK(gz_journal_type_anchored(not_anchored[i]) == 0);
+        CHECK(gz_journal_type_anchored(GZ_RECORD_GUARD) == 1 && gz_journal_type_anchored(0x00020008) == 1);
+    }
     /* Exit records nothing writes yet stay unknown: a journal holding one stops the start. */
     CHECK(gz_journal_type_known(0x00070008) == 0 && gz_journal_type_known(0x0007000a) == 0 &&
           gz_journal_type_known(0x0007000e) == 0 && gz_journal_type_known(0x0007001c) == 0 &&

@@ -4,9 +4,10 @@
  * Every change to what a member is owed in a factory (the channel's opening
  * split, an HTLC added, a fee credit, a rotation, a splice or swap-in, a
  * close paying more than 0) MUST be put to gz_c_zb_credit first, and is
- * made only on GZ_ZB_OK. No channel engine exists yet; the one that comes
- * calls this at the open and at every update, and its INTERIM test is
- * required by tools/check-zero-balance-gate.py.
+ * made only on GZ_ZB_OK. The channel part (chanpart.c, C513) calls this at
+ * the open and at every start, and through the engine's gate at every update
+ * that would credit the member; its INTERIM test, channel_interim_zero_balance,
+ * is required by tools/check-zero-balance-gate.py.
  *
  * THE PROFILE IS DERIVED EACH TIME from the tree the member holds: the
  * signing engine's items for the factory's round (the unsigned bytes it

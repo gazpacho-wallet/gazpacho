@@ -1,0 +1,492 @@
+/* The channel engine's update protocol (spec/channel.md 9; SL2-B4a1 and
+ * SL2-B4a2) in the two-party simulator (sim_channel.h): the opening's
+ * commitments 0, the zero-balance gate, a payment to the member step by step
+ * (9.3) with BOLT 2's order, and SIM-CH-4: a crash at every journal point,
+ * then a restart from the journal. Built on tentative owner decisions
+ * (2026-12-07).
+ *
+ * Built again as test_channel_engine_offN with rule N off
+ * (gazpacho/channel_rules.h: 11 SAVE_FIRST, 12 RELEASE), where it runs that rule's
+ * scenario only and asserts the loss.
+ *
+ * The simulator opens the gate (a design-2 factory that passed it) to run
+ * payments; nothing in the program opens it. */
+#include "gazpacho/channel_engine.h"
+#include "gazpacho/channel_rules.h"
+#include "../check.h"
+#include "sim_channel.h"
+
+#include <secp256k1.h>
+#include <stdlib.h>
+#include <string.h>
+
+static secp256k1_context *ctx;
+static sim_t S;
+
+static inline void hash_of(uint8_t pre[32], uint8_t h[32], int k)
+{
+    memset(pre, 0, 32);
+    pre[0] = (uint8_t)k;
+    pre[1] = 0x5a;
+    gz_ch_sha256(pre, 32, h);
+}
+
+/* A side's latest complete commitment, from its journal, spends the channel
+ * output: it can close on it. */
+static int can_close(const sim_node_t *nd)
+{
+    const gz_che_persist_t *p = sim_last(nd);
+    if (!p || p->own_n == GZ_CHE_NONE) return 1;   /* nothing to close on before commitment 0: nothing at stake */
+    return chw_spends(&S.w, &p->own_state, (gz_ch_side_t)p->role, p->own_sig, CHW_FUNDING);
+}
+
+#if GZ_CH_RULE_OFF == 0 /* the helpers below are used only by the checks inside this block */
+/* The host's output on a complete commitment, by 4.5's formula. */
+static inline uint64_t host_main_by_formula(const gz_ch_state_t *st, gz_ch_side_t side)
+{
+    static gz_ch_commit_t c;
+    uint64_t pending = 0, bh, anchor = side == GZ_CH_SIDE_HOST ? 240u : 330u, topup;
+    uint32_t i;
+    if (gz_ch_build_commitment(ctx, st, side, &c) != GZ_CH_OK) return 0;
+    for (i = 0; i < st->n_htlcs; i++) pending += st->htlcs[i].amount;
+    bh = st->funding_amount - st->member_balance - pending;
+    topup = st->member_balance > 0 && st->member_balance < 330 ? 330 - st->member_balance : 0;
+    return bh - c.fee_commit - anchor - 330u * c.n_untrimmed - topup;
+}
+
+static inline uint64_t host_main(const gz_ch_state_t *st, gz_ch_side_t side)
+{
+    static gz_ch_commit_t c;
+    if (gz_ch_build_commitment(ctx, st, side, &c) != GZ_CH_OK) return 0;
+    return c.host_main;
+}
+
+/* ---- the opening ---- */
+static void open_both(void)
+{
+    const gz_che_persist_t *h, *m;
+    CHECK(sim_init(&S, ctx, 1, 1));
+    CHECK(sim_open(&S));
+    h = sim_last(&S.host);
+    m = sim_last(&S.member);
+    CHECK(h && m && h->own_n == 0 && m->own_n == 0 && h->other_n == 0 && m->other_n == 0);
+    CHECK(can_close(&S.host) && can_close(&S.member));
+    CHECK(m->own_state.member_balance == 0 && h->own_state.member_balance == 0);
+    /* the host journals its secrets before its point leaves (local_secret) */
+    CHECK(S.host.n_saves >= 1 && (S.host.saves[0].records & GZ_CHE_REC_LOCAL));
+    /* commitment 0 saved complete (S5) on both sides */
+    CHECK((S.host.saves[S.host.n_saves - 1].records & GZ_CHE_REC_COMMIT0) &&
+          (S.member.saves[S.member.n_saves - 1].records & GZ_CHE_REC_COMMIT0));
+    sim_free(&S);
+}
+
+/* ---- the zero-balance gate (14): nothing credited before it ---- */
+static void gate(void)
+{
+    uint8_t pre[32], h[32];
+    hash_of(pre, h, 1);
+    CHECK(sim_init(&S, ctx, 0, 0));
+    CHECK(sim_open(&S));
+    CHECK(sim_call_add(&S, &S.host, 50000, h, 700) == GZ_CHE_E_REFUSED);
+    sim_free(&S);
+    /* a host that offers anyway: the member fails the channel and completes
+     * nothing past commitment 0 */
+    CHECK(sim_init(&S, ctx, 1, 0));
+    CHECK(sim_open(&S));
+    CHECK(sim_call_add(&S, &S.host, 50000, h, 700) == GZ_CHE_OK);
+    CHECK(sim_call_commit(&S, &S.host) == GZ_CHE_OK);
+    CHECK(sim_deliver(&S, &S.member) == GZ_CHE_E_FAILED);
+    CHECK(sim_deliver(&S, &S.member) == GZ_CHE_E_STATE);   /* failed: the host's signature is not taken */
+    CHECK(S.member.e->p.own_n == 0 && S.member.e->p.own_state.member_balance == 0);
+    CHECK(sim_last(&S.member)->own_n == 0);
+    sim_free(&S);
+    /* the open passed, but no gate to ask (CN-17, fail closed): the host
+     * offers nothing, and a member without one takes nothing offered */
+    CHECK(sim_init(&S, ctx, 1, 1));
+    S.host.cfg.gate = S.host.e->cfg.gate = NULL;
+    S.member.cfg.gate = S.member.e->cfg.gate = NULL;
+    CHECK(sim_open(&S));
+    CHECK(sim_call_add(&S, &S.host, 50000, h, 700) == GZ_CHE_E_REFUSED);
+    CHECK(S.host.e->p.n_upd == 0);
+    S.host.cfg.gate = S.host.e->cfg.gate = sim_gate;
+    CHECK(sim_call_add(&S, &S.host, 50000, h, 700) == GZ_CHE_OK);
+    CHECK(sim_call_commit(&S, &S.host) == GZ_CHE_OK);
+    CHECK(sim_deliver(&S, &S.member) == GZ_CHE_E_FAILED);
+    CHECK(S.member.e->p.own_n == 0 && S.member.e->p.own_state.member_balance == 0 &&
+          S.member.e->p.own_state.n_htlcs == 0);
+    sim_free(&S);
+    /* the open passed, the gate asked at the update says no: refused */
+    CHECK(sim_init(&S, ctx, 1, 1));
+    CHECK(sim_open(&S));
+    S.host.gate_answer = 0;
+    CHECK(sim_call_add(&S, &S.host, 50000, h, 700) == GZ_CHE_E_REFUSED);
+    CHECK(S.host.e->p.n_upd == 0);
+    S.host.gate_answer = 1;
+    CHECK(sim_call_add(&S, &S.host, 50000, h, 700) == GZ_CHE_OK);
+    sim_free(&S);
+}
+
+/* ---- 9.3: a payment to the member, steps 1 and 2 ---- */
+static void payment_round(void)
+{
+    const gz_che_persist_t *m;
+    uint8_t pre[32], hs[32];
+    uint32_t saves;
+    hash_of(pre, hs, 2);
+    CHECK(sim_init(&S, ctx, 1, 1));
+    CHECK(sim_open(&S));
+    /* 1. the host: update_add_htlc, then commitment_signed for the member's 1 */
+    CHECK(sim_call_add(&S, &S.host, 50000, hs, 700) == GZ_CHE_OK);
+    saves = S.host.n_saves;
+    CHECK(sim_call_commit(&S, &S.host) == GZ_CHE_OK);
+    CHECK(S.out.n == 2 && S.out.act[0].kind == GZ_CHE_ACT_SAVE && (S.out.act[0].records & GZ_CHE_REC_S1) &&
+          S.out.act[1].kind == GZ_CHE_ACT_SEND && S.out.act[1].msg.type == GZ_CHE_MSG_COMMIT);   /* S1 first */
+    CHECK(S.host.n_saves == saves + 1);
+    /* 2. the member: completes 1, then one batch, revoke_and_ack for 0, and
+     * commitment_signed for the host's 1 with the payment, in that order */
+    CHECK(sim_deliver(&S, &S.member) == GZ_CHE_OK);   /* the add */
+    CHECK(sim_deliver(&S, &S.member) == GZ_CHE_OK);   /* the commitment */
+    CHECK(S.out.n == 3 && S.out.act[0].kind == GZ_CHE_ACT_SAVE &&
+          (S.out.act[0].records & (GZ_CHE_REC_S1 | GZ_CHE_REC_S2)) == (GZ_CHE_REC_S1 | GZ_CHE_REC_S2) &&
+          S.out.act[1].msg.type == GZ_CHE_MSG_REVOKE && S.out.act[2].msg.type == GZ_CHE_MSG_COMMIT);
+    m = sim_last(&S.member);
+    CHECK(m->own_n == 1 && m->other_n == 1);
+    CHECK(m->own_state.n_htlcs == 1 && m->own_state.htlcs[0].amount == 50000 && m->own_state.htlcs[0].offered_by_host);
+    CHECK(m->other_state.n_htlcs == 1);   /* the host's 1 includes the host's add (9.3, 9.1) */
+    CHECK(m->own_state.member_balance == 0);   /* nothing credited: the payment is pending */
+    CHECK(can_close(&S.member));
+    CHECK(host_main(&m->own_state, GZ_CH_SIDE_MEMBER) == host_main_by_formula(&m->own_state, GZ_CH_SIDE_MEMBER));
+    sim_free(&S);
+}
+
+#endif
+
+/* ---- SIM-CH-4 (S1 to S5): a crash at every action of the opening and of a
+ * payment each way, fulfilled, on either side ---- */
+
+/* The point of `nd`'s commitment n, from what it sent: its opening gave 0
+ * and 1, its k-th revocation the point for k + 1. */
+static int other_point(const sim_node_t *nd, uint64_t n, uint8_t pt[33])
+{
+    uint32_t i;
+    uint64_t k = 0;
+    for (i = 0; i < nd->n_sent; i++) {
+        const gz_che_msg_t *m = &nd->sent[i];
+        if (m->type == GZ_CHE_MSG_OPEN && n < 2) {
+            memcpy(pt, n == 0 ? m->point : m->point1, 33);
+            return 1;
+        }
+        if (m->type == GZ_CHE_MSG_REVOKE && ++k + 1 == n) {
+            memcpy(pt, m->point, 33);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int has_s3(const sim_node_t *nd, uint64_t n)
+{
+    uint32_t i;
+    for (i = 0; i < nd->n_saves; i++)
+        if ((nd->saves[i].records & GZ_CHE_REC_S3) && nd->saves[i].s3_n == n) return 1;
+    return 0;
+}
+
+/* What must hold of a side after its crash and restart; returns the number
+ * of revocations sent of the commitment the journal holds as the latest (a
+ * side that would then close on a revoked commitment). */
+static int revoked_latest;
+static void after_crash(sim_node_t *nd)
+{
+    const gz_che_persist_t *p = sim_last(nd);
+    uint32_t i, commits = 0;
+    uint8_t pt[33];
+    CHECK(can_close(nd));
+    for (i = 0; i < nd->n_sent; i++) {
+        const gz_che_msg_t *msg = &nd->sent[i];
+        if (msg->type == GZ_CHE_MSG_COMMIT) commits++;
+        /* S2 before revoke_and_ack: no secret sent of the latest journaled commitment */
+        if (msg->type == GZ_CHE_MSG_REVOKE && p && p->own_n != GZ_CHE_NONE) {
+            if (nd == &S.member) {
+                CHECK(gz_sg_ch_point(nd->party->sg, nd->party->h, p->own_n, pt) == GZ_SG_OK);
+            } else {
+                const gz_che_pt_t *t = NULL;
+                int k;
+                for (k = 0; k < 4; k++)
+                    if (p->my_pt[k].used && p->my_pt[k].n == p->own_n) t = &p->my_pt[k];
+                CHECK(t != NULL);
+                if (t) memcpy(pt, t->point, 33);
+            }
+            if (gz_sg_ch_check_secret(nd->party->sg, pt, msg->secret) != GZ_SG_E_SECRET) revoked_latest++;
+        }
+    }
+    /* S3: every revocation journaled holds the secret of the other side's
+     * commitment it names, so that commitment can be answered (CH-19, CH-23) */
+    for (i = 0; i < nd->n_saves; i++) {
+        const sim_save_t *sv = &nd->saves[i];
+        uint8_t opt[33];
+        if (!(sv->records & GZ_CHE_REC_S3)) continue;
+        CHECK(other_point(nd->peer, sv->s3_n, opt));
+        CHECK(gz_sg_ch_check_secret(nd->party->sg, opt, sv->s3_secret) == GZ_SG_OK);
+    }
+    /* S4 before update_fulfill_htlc; and at the release every earlier
+     * commitment of the other side was revoked on record (CH-12) */
+    for (i = 0; i < nd->n_sent; i++) {
+        const gz_che_msg_t *msg = &nd->sent[i];
+        uint32_t k;
+        int found = 0;
+        if (msg->type != GZ_CHE_MSG_FULFILL || !GZ_CH_RULE(GZ_CH_RULE_SAVE_FIRST)) continue;
+        for (k = 0; k < nd->n_saves && !found; k++) {
+            const sim_save_t *sv = &nd->saves[k];
+            uint64_t r;
+            if (!(sv->records & GZ_CHE_REC_S4) || sv->s4_id != msg->id) continue;
+            found = 1;
+            CHECK(sv->snap.other_revoked != GZ_CHE_NONE && sv->snap.other_revoked + 1 == sv->snap.other_n);
+            for (r = 0; r <= sv->snap.other_revoked; r++) CHECK(has_s3(nd, r));
+        }
+        CHECK(found);
+    }
+    /* S1 before commitment_signed: every commitment sent is journaled */
+    if (commits && GZ_CH_RULE(GZ_CH_RULE_SAVE_FIRST)) CHECK(p && p->other_n != GZ_CHE_NONE && p->other_n + 1 >= commits);
+    /* after the restart the signer holds the journal's line (CN-13) */
+    if (p && p->other_n != GZ_CHE_NONE && p->other_n > 0) {
+        gz_ch_state_t var = p->other_state;
+        static gz_sg_ch_signed_t sg;
+        uint8_t vn[66];
+        memset(vn, 2, sizeof vn);   /* never parsed: the number check comes first */
+        var.commit_feerate += 100;
+        CHECK(gz_sg_ch_sign_other(nd->party->sg, nd->party->h, &var, p->other_n, vn, &sg) == GZ_SG_E_NUMBER);
+    }
+}
+
+static int scenario(void)
+{
+    uint8_t pre[32], hs[32];
+    hash_of(pre, hs, 3);
+    if (sim_call_start(&S, &S.host) || S.host.crashed) return 0;
+    if (sim_call_start(&S, &S.member) || S.member.crashed) return 0;
+    if (sim_settle(&S) || S.host.crashed || S.member.crashed) return 0;
+    if (sim_call_add(&S, &S.host, 60000, hs, 700) || S.host.crashed) return 0;
+    if (sim_sync(&S) || S.host.crashed || S.member.crashed) return 0;
+    if (sim_call_fulfill(&S, &S.member, 0, pre) || S.member.crashed) return 0;
+    if (sim_sync(&S) || S.host.crashed || S.member.crashed) return 0;
+    hash_of(pre, hs, 4);
+    if (sim_call_add(&S, &S.member, 10000, hs, 710) || S.member.crashed) return 0;
+    if (sim_sync(&S) || S.host.crashed || S.member.crashed) return 0;
+    if (sim_call_fulfill(&S, &S.host, 0, pre) || S.host.crashed) return 0;
+    if (sim_sync(&S) || S.host.crashed || S.member.crashed) return 0;
+    /* the cycle ran: the member holds 50,000 on both sides' latest */
+    CHECK(S.member.e->p.own_state.member_balance == 50000 && S.host.e->p.own_state.member_balance == 50000);
+    return 1;
+}
+
+static void sim_ch_4(void)
+{
+    long k;
+    int side, points = 0;
+    for (side = 0; side < 2; side++) {
+        for (k = 0;; k++) {
+            sim_node_t *nd;
+            int finished;
+            CHECK(sim_init(&S, ctx, 1, 1));
+            nd = side == 0 ? &S.member : &S.host;
+            nd->crash_at = k;
+            finished = scenario();
+            if (finished && !nd->crashed) {
+                sim_free(&S);
+                break;
+            }
+            CHECK(nd->crashed);
+            CHECK(sim_restart(&S, nd));
+            after_crash(nd);
+            after_crash(nd->peer);
+            points++;
+            sim_free(&S);
+        }
+    }
+    CHECK(points >= 30);
+    if (GZ_CH_RULE(GZ_CH_RULE_SAVE_FIRST)) {
+        CHECK(revoked_latest == 0);
+    } else {
+        /* the loss: a side restarted whose journaled latest commitment it had
+         * already revoked; closing on it hands the other side its balance */
+        CHECK(revoked_latest > 0);
+    }
+}
+
+#if GZ_CH_RULE_OFF == 0
+/* ---- 9.3 steps 3 to 5 and the removal ---- */
+static void payment_full(void)
+{
+    uint8_t pre[32], hs[32];
+    hash_of(pre, hs, 5);
+    CHECK(sim_init(&S, ctx, 1, 1));
+    CHECK(sim_open(&S));
+    CHECK(sim_call_add(&S, &S.host, 50000, hs, 700) == GZ_CHE_OK);
+    CHECK(sim_sync(&S) == 0);
+    /* both latest commitments hold it, both earlier ones revoked */
+    CHECK(S.member.e->p.own_n == 1 && S.host.e->p.own_n == 1 && S.member.e->p.other_revoked == 0 &&
+          S.host.e->p.other_revoked == 0);
+    CHECK(gz_che_irrevocable(S.member.e, GZ_CH_SIDE_HOST, 0) && gz_che_irrevocable(S.host.e, GZ_CH_SIDE_HOST, 0));
+    CHECK(memcmp(S.member.e->p.other_txid, S.host.e->p.own_txid, 32) == 0);
+    /* 5. the release, S4 first, then the removal round */
+    CHECK(sim_call_fulfill(&S, &S.member, 0, pre) == GZ_CHE_OK);
+    CHECK(S.out.n == 2 && S.out.act[0].kind == GZ_CHE_ACT_SAVE && (S.out.act[0].records & GZ_CHE_REC_S4) &&
+          S.out.act[1].msg.type == GZ_CHE_MSG_FULFILL);
+    CHECK(sim_sync(&S) == 0);
+    CHECK(S.member.e->p.own_state.member_balance == 50000 && S.host.e->p.own_state.member_balance == 50000);
+    CHECK(S.member.e->p.own_state.n_htlcs == 0 && S.host.e->p.own_state.n_htlcs == 0);
+    CHECK(S.member.e->p.n_upd == 0 && S.host.e->p.n_upd == 0);   /* settled and pruned */
+    CHECK(can_close(&S.member) && can_close(&S.host));
+    sim_free(&S);
+}
+
+/* ---- SIM-CH-1: payments both ways, many rounds ---- */
+static void sim_ch_1(void)
+{
+    uint64_t expect = 0, amounts[6] = {120000, 2219, 45000, 2220, 7777, 300000};
+    uint8_t pre[8][32], hs[8][32];
+    int round, k, pairs_ok = 1, formula_ok = 1;
+    CHECK(sim_init(&S, ctx, 1, 1));
+    CHECK(sim_open(&S));
+    for (round = 0; round < 12; round++) {
+        int to_member = round % 3 != 2 || expect < 50000;
+        sim_node_t *payer = to_member ? &S.host : &S.member, *payee = to_member ? &S.member : &S.host;
+        int n = 1 + round % 3;   /* 1 to 3 payments at once */
+        uint64_t sum = 0;
+        uint64_t first = payer->e->p.next_id;
+        for (k = 0; k < n; k++) {
+            uint64_t a = amounts[(round + k) % 6];
+            if (!to_member && a > expect / 4) a = expect / 4 > 0 ? expect / 4 : 1;
+            hash_of(pre[k], hs[k], 16 * round + k);
+            CHECK(sim_call_add(&S, payer, a, hs[k], 800 + (uint32_t)round) == GZ_CHE_OK);
+            sum += a;
+        }
+        CHECK(sim_sync(&S) == 0);
+        /* every commitment pair verifies; each side's latest is the one the
+         * other signed; the host's output is 4.5's */
+        pairs_ok &= can_close(&S.member) && can_close(&S.host) &&
+                    memcmp(S.member.e->p.other_txid, S.host.e->p.own_txid, 32) == 0 &&
+                    memcmp(S.host.e->p.other_txid, S.member.e->p.own_txid, 32) == 0;
+        formula_ok &= host_main(&S.member.e->p.own_state, GZ_CH_SIDE_MEMBER) ==
+                          host_main_by_formula(&S.member.e->p.own_state, GZ_CH_SIDE_MEMBER) &&
+                      host_main(&S.host.e->p.own_state, GZ_CH_SIDE_HOST) ==
+                          host_main_by_formula(&S.host.e->p.own_state, GZ_CH_SIDE_HOST);
+        for (k = 0; k < n; k++) CHECK(sim_call_fulfill(&S, payee, first + (uint64_t)k, pre[k]) == GZ_CHE_OK);
+        CHECK(sim_sync(&S) == 0);
+        expect = to_member ? expect + sum : expect - sum;
+        CHECK(S.member.e->p.own_state.member_balance == expect && S.host.e->p.own_state.member_balance == expect);
+        pairs_ok &= can_close(&S.member) && can_close(&S.host);
+        formula_ok &= host_main(&S.host.e->p.own_state, GZ_CH_SIDE_HOST) ==
+                      host_main_by_formula(&S.host.e->p.own_state, GZ_CH_SIDE_HOST);
+    }
+    CHECK(pairs_ok && formula_ok);
+    CHECK(S.member.e->p.own_n >= 24 && S.host.e->p.own_n >= 24);
+    CHECK(gz_che_member_balance(S.member.e) == expect && expect > 0);
+    sim_free(&S);
+}
+#endif
+
+/* ---- SIM-CH-25: early release (rule 12, RELEASE) ---- */
+static void sim_ch_25(void)
+{
+    uint8_t pre[32], hs[32];
+    gz_che_msg_t cs;
+    uint32_t i;
+    int released;
+    /* 9,000: within UNPROTECTED_MAX, so L9 (rule 19, COPY_WAIT) does not
+     * hold the release and rule 12 alone stands between */
+    hash_of(pre, hs, 9);
+    CHECK(sim_init(&S, ctx, 1, 1));
+    CHECK(sim_open(&S));
+    CHECK(gz_che_unprotected_max(S.member.e) >= 9000);
+    CHECK(sim_call_add(&S, &S.host, 9000, hs, 700) == GZ_CHE_OK);
+    CHECK(sim_call_commit(&S, &S.host) == GZ_CHE_OK);
+    CHECK(sim_deliver(&S, &S.member) == GZ_CHE_OK && sim_deliver(&S, &S.member) == GZ_CHE_OK);   /* step 2 */
+    /* (a) the member's code is driven to release now, before the host's
+     * revocation of its 0 */
+    released = sim_call_fulfill(&S, &S.member, 0, pre) == GZ_CHE_OK;
+    if (GZ_CH_RULE(GZ_CH_RULE_RELEASE)) {
+        CHECK(!released);
+        for (i = 0; i < S.member.n_saves; i++) CHECK(!(S.member.saves[i].records & GZ_CHE_REC_S4));
+        for (i = 0; i < S.member.n_sent; i++) CHECK(S.member.sent[i].type != GZ_CHE_MSG_FULFILL);
+        /* the host's latest valid commitment is its 0: closing on it leaves
+         * the member's balance unchanged (0), and the host never had the secret */
+        CHECK(S.host.e->p.own_n == 0 && S.host.e->p.own_state.member_balance == 0 &&
+              S.host.e->p.own_state.n_htlcs == 0);
+    } else {
+        /* the loss: the secret is out; the host closes on its 0, which lacks
+         * the payment, and claims 9,000 upstream with the secret */
+        CHECK(released);
+        CHECK(S.member.n_sent > 0 && S.member.sent[S.member.n_sent - 1].type == GZ_CHE_MSG_FULFILL &&
+              memcmp(S.member.sent[S.member.n_sent - 1].preimage, pre, 32) == 0);
+        CHECK(S.host.e->p.own_n == 0 && S.host.e->p.own_state.member_balance == 0 &&
+              S.host.e->p.own_state.n_htlcs == 0);
+        sim_free(&S);
+        return;
+    }
+    /* (b) a host commitment 1 without the payment cannot be completed with
+     * the member's signature: the member built 1 with it */
+    CHECK(sim_deliver(&S, &S.host) == GZ_CHE_OK);   /* the member's revocation of 0 */
+    cs = S.host.in.m[S.host.in.head % SIM_QUEUE];
+    CHECK(cs.type == GZ_CHE_MSG_COMMIT);
+    {
+        gz_ch_state_t lacking = S.member.e->p.other_state;
+        uint8_t sig[64], txid[32];
+        CHECK(S.member.e->p.other_state.n_htlcs == 1);
+        lacking.n_htlcs = 0;
+        memset(lacking.htlcs, 0, sizeof lacking.htlcs);
+        CHECK(gz_sg_ch_complete(S.w.host.sg, S.w.host.h, &lacking, 1, cs.psig, sig, txid) == GZ_SG_E_PSIG);
+    }
+    CHECK(sim_deliver(&S, &S.host) == GZ_CHE_OK);   /* the host completes its 1, with the payment */
+    CHECK(S.host.e->p.own_n == 1 && S.host.e->p.own_state.n_htlcs == 1);
+    /* still no release until the host's revocation of 0 is on record */
+    CHECK(sim_call_fulfill(&S, &S.member, 0, pre) == GZ_CHE_E_REFUSED);
+    /* (c) after step 4: released; the host's latest commitment holds the
+     * member's 9,000 output, claimable with the secret by the member's key */
+    CHECK(sim_deliver(&S, &S.member) == GZ_CHE_OK);   /* the host's revocation of 0: S3 */
+    CHECK(has_s3(&S.member, 0));
+    CHECK(sim_call_fulfill(&S, &S.member, 0, pre) == GZ_CHE_OK);
+    {
+        static gz_ch_commit_t c;
+        uint8_t key[33], h[32];
+        uint32_t o, found = 0;
+        const gz_ch_state_t *hst = &S.host.e->p.own_state;
+        CHECK(gz_ch_build_commitment(ctx, hst, GZ_CH_SIDE_HOST, &c) == GZ_CH_OK);
+        for (o = 0; o < c.tx.n_out; o++)
+            if (c.kind[o] == GZ_CH_OUT_HTLC && c.tx.out[o].value == 9000 + 330) found++;
+        CHECK(found == 1);
+        CHECK(gz_ch_derive_pubkey(ctx, S.w.member.bp.htlc, hst->pcp_host, key) == GZ_CH_OK &&
+              memcmp(key, c.remote_htlc, 33) == 0);   /* the success path's key is the member's */
+        gz_ch_sha256(pre, 32, h);
+        CHECK(memcmp(h, hst->htlcs[0].payment_hash, 32) == 0 && hst->htlcs[0].offered_by_host);
+        /* and the host's revoked 0 can be answered: its secret is on record */
+        CHECK(other_point(&S.host, 0, key));
+        for (o = 0; o < S.member.n_saves; o++)
+            if ((S.member.saves[o].records & GZ_CHE_REC_S3) && S.member.saves[o].s3_n == 0)
+                CHECK(gz_sg_ch_check_secret(S.w.member.sg, key, S.member.saves[o].s3_secret) == GZ_SG_OK);
+    }
+    sim_free(&S);
+}
+
+int main(void)
+{
+    ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
+#if GZ_CH_RULE_OFF == 0
+    open_both();
+    gate();
+    payment_round();
+    payment_full();
+    sim_ch_1();
+    sim_ch_4();
+    sim_ch_25();
+#else
+    switch (GZ_CH_RULE_OFF) {
+    case GZ_CH_RULE_SAVE_FIRST: sim_ch_4(); break;
+    case GZ_CH_RULE_RELEASE: sim_ch_25(); break;
+    default: CHECK(0);
+    }
+#endif
+    secp256k1_context_destroy(ctx);
+    return check_done();
+}

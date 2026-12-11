@@ -39,6 +39,19 @@ Review fixes (PR 41):
      it in one list: the member receives it whole; the close never drops it.
  12. SET_SEATED reaches the transport: with room for two connections, a
      seated member is never evicted for a newcomer; an unseated one is.
+Channels (SL2-E1a, SL2-E1b), over the stand-in leaf of the test command:
+ 13. Both sides open a channel; the messages cross the transport: both hold
+     commitment 0 with the same txid, and the member watches the funding
+     outpoint. The host's update_fee 150: the member signs the host's
+     commitment 1 and holds the revocation of commitment 0, whose txid is the
+     one the host completed. No member balance is credited, on either side.
+ 14. The member's watch: the funding output spent by the host's latest
+     commitment or by a stranger triggers no penalty; spent by the revoked
+     commitment 0, the member broadcasts the penalty, which spends that
+     commitment's to_local and pays only the member's payout script, its fee
+     the penalty rate's. A member restarted from storage does it again. A
+     member that did not watch the funding output (a missed watch) triggers
+     nothing, and this case fails.
 Every process asserts that no node-error line appears, except where the case
 is about one.
 """
@@ -51,13 +64,17 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from gzp_harness import (Checks, Proc, area, cmd, journal_types, kill_all, peer_id, run,  # noqa: E402
+from gzp_harness import (Checks, Proc, area, cmd, journal_types, kill_all, parse_journal, peer_id, run,  # noqa: E402
                          tlv)
 
 check = Checks()
 A, B = 0x7e57, 0x7e58
 TE_CONNECT, TE_TIMER, TE_HANDOFF, TE_FAIL, TE_WATCH, TE_SEND = 0x7e01, 0x7e02, 0x7e03, 0x7e04, 0x7e05, 0x7e06
 SLOT_OPEN, SLOT_CLOSE, SLOT_SEAT = 0x7e80, 0x7e81, 0x7e82
+CH_KEYS, CH_OPEN, CH_FEE, CH_STATUS, CH_ADD = 0x7e90, 0x7e91, 0x7e92, 0x7e93, 0x7e94
+SET_CONDITIONS = 0x0d03
+FEE_CAP = 1000            # sat/kvB: the member's max_tree_feerate (terms.md 9), the default update_fee ceiling (C463)
+CH_PENALTY_RATE = 10000   # sat/kvB, the channel part's penalty_rate (core/node/chanpart.c)
 TE_WATCH_LIMIT = 16
 
 
@@ -143,6 +160,352 @@ def dump(exe, work, who):
 
 def no_node_error(p, what):
     check(p.count(r"node-error") == 0, "%s: no node-error line" % what)
+
+
+def fields(line):
+    """The key=value words of a log line."""
+    return dict(w.split("=", 1) for w in line.split() if "=" in w)
+
+
+def internal(display):
+    """A txid as the chain hashes it, from the display order the logs use."""
+    return bytes.fromhex(display)[::-1].hex()
+
+
+def varint(b, i):
+    v = b[i]
+    if v < 0xfd:
+        return v, i + 1
+    n = {0xfd: 2, 0xfe: 4, 0xff: 8}[v]
+    return int.from_bytes(b[i + 1:i + 1 + n], "little"), i + 1 + n
+
+
+def parse_tx(raw):
+    """(txid display, inputs [(prev display, vout)], outputs [(value, script)], vsize) of a raw transaction."""
+    i, seg = 4, raw[4] == 0 and raw[5] == 1
+    if seg:
+        i = 6
+    start_in = i
+    n_in, i = varint(raw, i)
+    ins = []
+    for _ in range(n_in):
+        prev, vout = raw[i:i + 32][::-1].hex(), struct.unpack("<I", raw[i + 32:i + 36])[0]
+        ln, i = varint(raw, i + 36)
+        i += ln + 4
+        ins.append((prev, vout))
+    n_out, i = varint(raw, i)
+    outs = []
+    for _ in range(n_out):
+        val = struct.unpack("<Q", raw[i:i + 8])[0]
+        ln, i = varint(raw, i + 8)
+        outs.append((val, raw[i:i + ln]))
+        i += ln
+    end_out = i
+    if seg:
+        for _ in range(n_in):
+            items, i = varint(raw, i)
+            for _ in range(items):
+                ln, i = varint(raw, i)
+                i += ln
+    stripped = raw[:4] + raw[start_in:end_out] + raw[i:i + 4]
+    weight = 3 * len(stripped) + len(raw)
+    txid = hashlib.sha256(hashlib.sha256(stripped).digest()).digest()[::-1].hex()
+    return txid, ins, outs, (weight + 3) // 4
+
+
+def channel_cases(exe, work, logs, procs):
+    """Cases 13 and 14: a channel between a host and a member programs."""
+    hc = Proc("host-ch", [exe, "--data-dir", os.path.join(work, "host-ch"), "--role", "host", "--listen",
+                          "127.0.0.1:0", "--name", "hostch", "--no-chain", "--no-interface", "--test-commands"],
+              logs, stdin=True)
+    procs.append(hc)
+    hkey = hc.wait_for(r"host key=([0-9a-f]{66})").group(1)
+    port = hc.wait_for(r"listening address=127\.0\.0\.1:(\d+)").group(1)
+
+    def start_member(name):
+        p = Proc(name, [exe, "--data-dir", os.path.join(work, "member-ch"), "--role", "member", "--name", "memberch",
+                        "--no-chain", "--no-interface", "--test-commands", "--reconnect-ms", "100",
+                        "--connect", "%s@127.0.0.1:%s" % (hkey, port)], logs, stdin=True)
+        procs.append(p)
+        check(p.wait_for(r"connected peer=%s" % peer_id(hkey), timeout=20) is not None, "13: %s connects" % name)
+        return p
+
+    mc = start_member("member-ch")
+    mkey = mc.wait_for(r"member key=([0-9a-f]{66})").group(1)
+    scope, index, c = bytes([0x21]) * 32, struct.pack(">I", 3), struct.pack(">I", 7)
+
+    def keys(p, role):
+        mark = p.mark()
+        p.send(cmd(CH_KEYS, (12, scope), (14, index), (16, c)))
+        m = p.wait_for(r"node-log (chan-keys role=%s .*)" % role, start=mark)
+        return fields(m.group(1)) if m else None
+
+    hk, mk = keys(hc, "host"), keys(mc, "member")
+    if not (hk and mk):
+        check(False, "13: both sides give their channel keys")
+        return
+    check(mk["pay"] == "00" * 33 and mk["payout"].startswith("5120") and hk["K"] == "00" * 33,
+          "13: the member has no payment basepoint and a BIP 86 payout script; the host no K")
+
+    def bp(k):
+        return bytes.fromhex(k["rev"] + k["pay"] + k["del"] + k["htlc"] + k["anchor"])
+
+    def member_open():
+        mc.send(cmd(CH_OPEN, (12, bytes.fromhex(hkey)), (14, scope), (16, index), (18, c),
+                    (20, bytes.fromhex(hk["factory"])), (22, bp(hk))))
+
+    # Decision C463: the member's update_fee ceiling is its own condition, by default its
+    # max_tree_feerate. With no conditions saved it has none, and the channel is refused:
+    # nothing opened, nothing watched.
+    mmark = mc.mark()
+    member_open()
+    check(mc.wait_for(r"command-result .*status=409 error=no_fee_cap", start=mmark, timeout=10) is not None,
+          "13: a member without a fee cap in its conditions is refused the channel (409 no_fee_cap)")
+    time.sleep(0.5)
+    check(mc.find(r"chan-opened|watch-outpoint", start=mmark)[0] is None,
+          "13: the refused channel is neither opened nor watched")
+    mmark = mc.mark()
+    mc.send(cmd(SET_CONDITIONS, (12, struct.pack(">BHQIIIHBB", 0, 0, 0, FEE_CAP, 0, 0, 0, 0, 0)),
+                (14, struct.pack(">I", 0))))
+    check(mc.wait_for(r"command-result .*status=200", start=mmark, timeout=10) is not None,
+          "13: the member saves conditions with a fee cap of %d sat/kvB" % FEE_CAP)
+
+    mmark, hmark = mc.mark(), hc.mark()
+    member_open()
+    mo = mc.wait_for(r"node-log chan-opened channel=(\w+) role=member funding=(\w+):0 amount=(\d+)", start=mmark)
+    hc.send(cmd(CH_OPEN, (12, bytes.fromhex(mkey)), (14, scope), (16, index), (18, c),
+                (20, bytes.fromhex(mk["factory"])), (22, bp(mk)), (24, bytes.fromhex(mk["K"])),
+                (26, bytes.fromhex(mk["payout"]))))
+    ho = hc.wait_for(r"node-log chan-opened channel=(\w+) role=host funding=(\w+):0 amount=(\d+)", start=hmark)
+    if not (mo and ho):
+        check(False, "13: both sides open the channel")
+        return
+    chan, funding, amount = mo.group(1), mo.group(2), int(mo.group(3))
+    check(ho.group(2) == funding and int(ho.group(3)) == amount == 1000500,
+          "13: both sides' signers derive the same funding outpoint and amount (%s)" % amount)
+    check(mc.wait_for(r"watch-outpoint txid=%s vout=0" % internal(funding), start=mmark, timeout=5) is not None,
+          "14: the member watches the funding outpoint")
+    h0 = hc.wait_for(r"node-log chan-own channel=%s n=0 txid=(\w+)" % chan, start=hmark, timeout=20)
+    m0 = mc.wait_for(r"node-log chan-own channel=%s n=0 txid=(\w+)" % chan, start=mmark, timeout=20)
+    s0 = mc.wait_for(r"node-log chan-signed-other channel=%s n=0 txid=(\w+)" % chan, start=mmark, timeout=20)
+    check(h0 is not None and m0 is not None and s0 is not None and s0.group(1) == h0.group(1),
+          "13: commitment 0 completes on both sides over the transport; the member signed the host's own")
+    if not (h0 and s0):
+        return
+    revoked = h0.group(1)
+
+    def status(p):
+        mark = p.mark()
+        p.send(cmd(CH_STATUS, (12, bytes.fromhex(chan))))
+        m = p.wait_for(r"node-log (chan-status .*)", start=mark)
+        # its own command-result too, so a later command's result is not confused with this one's
+        p.wait_for(r"command-result .*status=200", start=mark, timeout=10)
+        return fields(m.group(1)) if m else {}
+
+    # 13. update_fee: the host's commitment 1, the revocation of 0 -------------
+    mmark, hmark = mc.mark(), hc.mark()
+    hc.send(cmd(CH_FEE, (12, bytes.fromhex(chan)), (14, struct.pack(">I", 150))))
+    rv = mc.wait_for(r"node-log chan-revoked channel=%s n=0 txid=(\w+) penalties=(\d+)" % chan, start=mmark, timeout=20)
+    h1 = hc.wait_for(r"node-log chan-own channel=%s n=1 txid=(\w+)" % chan, start=hmark, timeout=20)
+    check(rv is not None and rv.group(1) == revoked and rv.group(2) == "1",
+          "13: the member holds the revocation of the host's commitment 0, one penalty (the zero-balance to_local)")
+    check(h1 is not None and h1.group(1) != revoked, "13: the host completes its commitment 1")
+    ms, hs = status(mc), status(hc)
+    check(ms.get("other_n") == "1" and ms.get("other_revoked") == "0" and ms.get("entries") == "1" and
+          ms.get("penalties") == "1" and ms.get("revoked_high") == "0" and ms.get("failed") == "0",
+          "13: the member's channel: other_n 1, 0 revoked, one entry and its penalty (%s)" % ms)
+    check(ms.get("member_balance") == "0" and hs.get("member_balance") == "0",
+          "13: no member balance is credited (member %s, host %s)" % (ms.get("member_balance"), hs.get("member_balance")))
+    # C513: the channel part asks the node's zero-balance gate at the open and at every credit. A stand-in
+    # channel's leaf is in no held round, so the gate answers UNKNOWN: closed at the open and for one more sat.
+    check(ms.get("gate") == "0" and ms.get("credit_gate") == "0" and hs.get("gate") == "0" and
+          hs.get("credit_gate") == "0",
+          "13: the zero-balance gate is closed for a channel of no held design-2 factory, at the open and for a "
+          "credit (member %s/%s, host %s/%s)" % (ms.get("gate"), ms.get("credit_gate"), hs.get("gate"),
+                                                  hs.get("credit_gate")))
+    check(hs.get("own_n") == "1" and h1 is not None and hs.get("own_txid") == h1.group(1),
+          "13: the host's latest own commitment is 1")
+    if not (rv and h1):
+        return
+    latest = h1.group(1)
+
+    # 13. revgate M-1: a credit tried at node level. The host's own offer is refused by its gate and sends
+    # nothing. Then a hostile host (the test command skips the host's gate for one offer) sends update_add_htlc
+    # and its commitment: the member fails the channel, credits nothing, signs nothing and saves no record of
+    # the payment, before and after a restart (the journal checks follow the restart below).
+    pay_hash = hashlib.sha256(b"revgate M-1: a hostile host's add").digest()
+    add_args = [(12, bytes.fromhex(chan)), (14, struct.pack(">Q", 5000)), (16, pay_hash), (18, struct.pack(">I", 1000))]
+    # A tip first: without one the member's commit-time checks (L8 needs the chain) refuse every payment, so a
+    # broken gate would be hidden behind them; with it, a credit the gate let through would be signed and saved.
+    for p in (mc, hc):
+        p.send("tip 150")
+    time.sleep(0.5)
+
+    def add(extra):
+        for _ in range(40):   # the host's engine may still be finishing commitment 1's exchange
+            hmark = hc.mark()
+            hc.send(cmd(CH_ADD, *(add_args + extra)))
+            r = hc.wait_for(r"command-result .*status=(\d+)(?: error=(\w+))?", start=hmark, timeout=10)
+            if r is None or r.group(2) != "not_ready":
+                return r
+            time.sleep(0.25)
+        return r
+
+    m_before, h_before = status(mc), status(hc)
+    mmark = mc.mark()
+    r = add([])
+    time.sleep(0.5)
+    m_after, h_after = status(mc), status(hc)
+    check(r is not None and r.group(1) == "409" and r.group(2) == "refused",
+          "13: the host's own offer to the member is refused by its zero-balance gate (%s)" %
+          (r.group(0) if r else None))
+    check(mc.count(r"chan-failed", start=mmark) == 0 and m_after.get("failed") == "0" and
+          all(m_after.get(f) == m_before.get(f) for f in ("own_n", "own_txid", "other_n", "other_txid")) and
+          all(h_after.get(f) == h_before.get(f) for f in ("own_n", "own_txid", "other_n", "other_txid")),
+          "13: ... and nothing is sent: both sides' commitments are as before (member %s, host %s)" % (m_after, h_after))
+    mmark = mc.mark()
+    r = add([(20, b"\x01")])
+    check(r is not None and r.group(1) == "200", "13: the hostile host's offer goes out, past its own gate (%s)" %
+          (r.group(0) if r else None))
+    failed = mc.wait_for(r"node-log chan-failed channel=%s" % chan, start=mmark, timeout=10)
+    time.sleep(0.5)
+    m_hostile = status(mc)
+    check(failed is not None and m_hostile.get("failed") == "1",
+          "13: the member fails the channel on the host's update_add_htlc (CN-17) (%s)" % m_hostile)
+    check(m_hostile.get("member_balance") == "0" and m_hostile.get("credit_gate") == "0",
+          "13: ... credits the member nothing (%s)" % m_hostile.get("member_balance"))
+    check(all(m_hostile.get(f) == m_before.get(f) for f in ("own_n", "own_txid", "other_n", "other_txid")) and
+          mc.count(r"chan-own|chan-signed-other|chan-revoked", start=mmark) == 0,
+          "13: ... and signs nothing: its own commitment %s/%s and the host's %s/%s are as before" %
+          (m_hostile.get("own_n"), m_hostile.get("own_txid"), m_hostile.get("other_n"), m_hostile.get("other_txid")))
+
+    def spend(p, spender, what):
+        mark = p.mark()
+        p.send("chain-spend %s 0 %s 1" % (internal(funding), internal(spender)))
+        m = p.wait_for(r"node-log chan-spent channel=%s what=(\S+)" % chan, start=mark, timeout=10)
+        time.sleep(0.3)
+        return mark, (m.group(1) if m else None)
+
+    # 14. the member's watch ----------------------------------------------------
+    mark, what = spend(mc, latest, "close-host")
+    check(what == "close-host" and mc.count(r"chan-penalty", start=mark) == 0 and
+          mc.count(r"test-broadcast-raw", start=mark) == 0,
+          "14: the funding output spent by the host's latest commitment: no penalty (%s)" % what)
+    mark, what = spend(mc, "ab" * 32, "unknown")
+    check(what == "unknown" and mc.count(r"chan-penalty", start=mark) == 0,
+          "14: spent by a stranger: reported, no penalty (%s)" % what)
+
+    def breach(p, run_name):
+        mark, what = spend(p, revoked, "breach")
+        pen = p.wait_for(r"node-log chan-penalty channel=%s target=0 txid=(\w+) spends=(\w+):(\d+) in=(\d+) "
+                         r"out=(\d+) fee=(\d+)" % chan, start=mark, timeout=10)
+        raw = p.wait_for(r"test-broadcast-raw len=\d+ hex=([0-9a-f]+)", start=mark, timeout=10)
+        check(what == "breach" and pen is not None and raw is not None,
+              "14: %s: the revoked commitment 0 on chain triggers the penalty and its broadcast" % run_name)
+        if not (pen and raw):
+            return None
+        txid, ins, outs, vsize = parse_tx(bytes.fromhex(raw.group(1)))
+        vin, vout_v, fee = int(pen.group(4)), int(pen.group(5)), int(pen.group(6))
+        check(txid == pen.group(1) and ins == [(revoked, int(pen.group(3)))] and pen.group(2) == revoked,
+              "14: %s: the broadcast is the penalty, spending the revoked commitment's output" % run_name)
+        check(outs == [(vout_v, bytes.fromhex(mk["payout"]))],
+              "14: %s: it pays only the member's payout script, %d sat" % (run_name, vout_v))
+        check(vin == vout_v + fee and fee == -(-CH_PENALTY_RATE * vsize // 1000) and vout_v > 0,
+              "14: %s: in %d = out %d + fee %d, the fee the penalty rate's for %d vB" % (run_name, vin, vout_v, fee, vsize))
+        return txid, int(pen.group(3))
+
+    first = breach(mc, "running")
+    first, t0_vout = first if first else (None, None)
+    # rev2nd200 H-1: exit.md 5.4, "the sender rebroadcasts every block" until
+    # the penalty is buried. After the breach's one broadcast, three new tips
+    # must each send the penalty again (a refused or lost first broadcast must
+    # not leave the revoked to_local to the host after W).
+    mark = mc.mark()
+    for h in (201, 202, 203):
+        mc.send("tip %d" % h)
+        time.sleep(0.3)
+    status(mc)   # commands run in order: every tip's broadcasts are logged before the status's result
+    n_again = mc.count(r"test-broadcast-raw", start=mark)
+    check(n_again >= 3, "rev2nd200 H-1: the penalty is rebroadcast at every new tip (%d broadcasts over 3 tips)"
+          % n_again)
+
+    def tips(p, heights):
+        mark = p.mark()
+        for h in heights:
+            p.send("tip %d" % h)
+            time.sleep(0.3)
+        status(p)   # commands run in order: every tip's broadcasts are logged before the status's result
+        return p.count(r"test-broadcast-raw", start=mark)
+
+    def input_spent(p, spender, conf):
+        mark = p.mark()
+        p.send("chain-spend %s %d %s %d" % (internal(revoked), t0_vout, internal(spender), conf))
+        time.sleep(0.4)
+        return mark
+
+    if first:
+        # The penalty confirmed: no longer sent; a reorganisation back to 0: sent again (rev2nd200 H-1).
+        input_spent(mc, first, 1)
+        n1 = tips(mc, (204, 205))
+        check(n1 == 0, "fix round: a penalty whose input it spends with a confirmation is not sent again (%d)" % n1)
+        input_spent(mc, first, 0)
+        n2 = tips(mc, (206, 207))
+        check(n2 == 2, "fix round: taken back by a reorganisation, it is sent at every tip again (%d)" % n2)
+        # The funding output's spender replaced by the host's latest commitment (M-1): the breach is over,
+        # its input watch freed, nothing sent at the tips.
+        mark = mc.mark()
+        mc.send("chain-spend %s 0 %s 0" % (internal(funding), internal(latest)))
+        check(mc.wait_for(r"node-log chan-breach-dropped channel=%s" % chan, start=mark, timeout=10) is not None and
+              mc.wait_for(r"unwatch txid=%s vout=%d tx=0" % (internal(revoked), t0_vout), start=mark, timeout=10)
+              is not None,
+              "fix round M-1: a replaced funding spender drops the breach and frees the penalty input's watch")
+        n3 = tips(mc, (208, 209))
+        check(n3 == 0, "fix round M-1: ... and nothing of it is sent at the tips (%d)" % n3)
+        # The revoked commitment back (a reorganisation): answered again, then buried.
+        again1 = breach(mc, "after the replacement")
+        check(again1 is not None and again1[0] == first, "fix round: the same penalty when the breach comes back")
+        n4 = tips(mc, (210,))
+        check(n4 == 1, "fix round: and sent at the next tip (%d)" % n4)
+        mark = input_spent(mc, first, 6)
+        check(mc.wait_for(r"node-log chan-penalty-done channel=%s target=0 by=penalty" % chan, start=mark, timeout=10)
+              is not None and
+              mc.wait_for(r"unwatch txid=%s vout=%d tx=0" % (internal(revoked), t0_vout), start=mark, timeout=10)
+              is not None,
+              "fix round: buried 6 deep by the penalty: done, its input watch freed")
+        n5 = tips(mc, (211, 212))
+        check(n5 == 0, "fix round: a buried penalty is not sent again (%d)" % n5)
+    no_node_error(mc, "member after the channel cases")
+    no_node_error(hc, "host after the channel cases")
+    mc.stop()
+    mr = start_member("member-ch-restarted")
+    check(mr.wait_for(r"node-log chan-resumed channel=%s .*entries=1" % chan, timeout=20) is not None,
+          "14: the restarted member reloads its penalty file")
+    check(mr.wait_for(r"watch-outpoint txid=%s vout=0" % internal(funding), timeout=10) is not None,
+          "14: ... and watches the funding outpoint again")
+    again = breach(mr, "restarted")
+    check(first is not None and again is not None and again[0] == first, "14: the same penalty after the restart")
+    n6 = tips(mr, (213, 214))
+    check(n6 == 2, "fix round: after a restart the penalty is sent at every tip again (%d)" % n6)
+    rs = status(mr)
+    check(rs.get("member_balance") == "0", "13: still no member balance after the restart")
+    check(rs.get("gate") == "0" and rs.get("credit_gate") == "0",
+          "13: the gate, asked again at the start, is still closed (%s/%s)" % (rs.get("gate"), rs.get("credit_gate")))
+    check(rs.get("failed") == "1" and
+          all(rs.get(f) == m_before.get(f) for f in ("own_n", "own_txid", "other_n", "other_txid")),
+          "13: after the restart the channel the hostile add failed is still failed, its commitments as before (%s)"
+          % rs)
+    no_node_error(mr, "restarted member")
+    mr.stop()
+    hc.stop()
+
+    def records(who):
+        return [b for e in parse_journal(os.path.join(work, who, "journal.standin")) if e[0] == "BTCH" for b in e[3]]
+
+    mrec, hrec = records("member-ch"), records("host-ch")
+    check(any(pay_hash in b for _, b in hrec),
+          "13: the host's journal holds the hostile offer (the search below can see the payment)")
+    check(len(mrec) > 0 and not any(pay_hash in b for _, b in mrec),
+          "13: no record of the member's holds the payment (no S2 or status with the add, %d records)" % len(mrec))
 
 
 def main():
@@ -440,6 +803,9 @@ def main():
         for p, _ in seats.values():
             p.stop()
         hq.stop()
+
+        # 13, 14. channels -----------------------------------------------------------
+        channel_cases(exe, work, logs, procs)
     finally:
         kill_all(procs)
     return check.result("composite", logs)

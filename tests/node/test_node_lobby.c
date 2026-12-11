@@ -3824,6 +3824,41 @@ static void link_down(int n)
     w_turn();
 }
 
+/* C463: the member's channel update_fee ceiling, max_channel_feerate, in the
+ * conditions' encoding: written after the list only when set (one encoding
+ * each), an encoding without it read as before, a zero tail refused; and a
+ * ceiling raised or removed is a loosening, judged on the ceiling in force
+ * (its own, else max_tree_feerate). */
+static void test_cond_channel_feerate(void)
+{
+    gz_lobby_conditions_t a, b;
+    uint8_t buf[COND_MAX], l[8 + GZ_TERMS_MAX_ADJ];
+    size_t n, k;
+    int found;
+    memset(&a, 0, sizeof a);
+    a.limits.min_channel_sat = 200000;
+    CHECK((n = gz_ls_cond_encode(&a, buf, sizeof buf)) == COND_HEAD);
+    a.max_channel_feerate = 5000;
+    CHECK((n = gz_ls_cond_encode(&a, buf, sizeof buf)) == COND_HEAD + COND_TAIL && gz_get_u32(buf + COND_HEAD) == 5000);
+    CHECK(gz_ls_cond_decode(buf, n, &b) && b.max_channel_feerate == 5000 && b.limits.min_channel_sat == 200000);
+    CHECK(gz_ls_cond_decode(buf, COND_HEAD, &b) && b.max_channel_feerate == 0 && b.limits.min_channel_sat == 200000);
+    gz_put_u32(buf + COND_HEAD, 0);
+    CHECK(!gz_ls_cond_decode(buf, n, &b));                  /* unset is written by leaving it out */
+    CHECK(!gz_ls_cond_decode(buf, COND_HEAD + 2, &b));      /* a short tail */
+    CHECK(gz_ls_cond_encode(&a, buf, COND_HEAD + COND_TAIL - 1) == 0);
+    /* loosenings: raised, removed with no max_tree_feerate; not: lowered, or removed for a lower default */
+    memset(&b, 0, sizeof b);
+    b.limits.min_channel_sat = 200000;
+    for (int c = 0; c < 4; c++) {
+        b.max_channel_feerate = c == 0 ? 6000 : c == 1 ? 0 : c == 2 ? 4000 : 0;
+        b.limits.max_tree_feerate = c == 3 ? 3000 : 0;
+        k = gz_api_loosens(&a, &b, l);
+        found = 0;
+        for (size_t i = 0; i < k; i++) found |= l[i] == GZ_COND_L_CHANNEL_FEE;
+        CHECK(found == (c < 2));
+    }
+}
+
 /* local-api.md 13.2: PUT /conditions's core. Saved with a version and read
  * back at a start; a lobby the new conditions refuse is left (reason 1, in
  * the batch of the save), seen by the host as a refusal; a loosening needs
@@ -8637,6 +8672,7 @@ int main(int argc, char **argv)
     test_ledger_acts();
     test_ledger_funding();
     test_ledger_deferred_refusal();
+    test_cond_channel_feerate();
     CHECK(LG_ERRORS == 0);   /* the ledger's oracle, over every case above */
     return check_done();
 }
