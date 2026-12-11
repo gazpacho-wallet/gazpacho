@@ -189,6 +189,68 @@ static void bind_refusals(void)
     CHECK(chw_bind(&W, &W.member, GZ_SG_CH_NONE, GZ_SG_CH_NONE, NULL) == GZ_SG_OK);
 }
 
+/* ---- C569 (c), MT-54: with a tree held for the scope, the bind must name two
+ * of its transactions; a foreign kickoff or leaf is refused, nothing bound ---- */
+static int bound_channels(const gz_signer_t *sg)
+{
+    int n = 0;
+    for (size_t i = 0; i < GZ_SG_CH_MAX; i++) n += sg->chans[i].used != 0;
+    return n;
+}
+
+static void hold_txids(chw_party_t *p, const uint8_t *a, const uint8_t *b, const uint8_t *c)
+{
+    sg_held_t *h = &p->sg->held[0];
+    memset(h, 0, sizeof *h);
+    h->used = 1;
+    h->slot = p->slot;
+    memcpy(h->txid[0], a, 32);
+    memcpy(h->txid[1], b, 32);
+    memcpy(h->txid[2], c, 32);
+    h->n_nodes = 3;
+}
+
+static void held_tree_bind(void)
+{
+    uint8_t foreign[32], pub[66];
+    gz_sg_ch_t old;
+    int before;
+    memset(foreign, 0x5a, sizeof foreign);
+    fresh_world();
+    old = W.host.h;
+    gz_sg_ch_unbind(W.host.sg, W.host.h);
+    W.host.h = 0;
+    before = bound_channels(W.host.sg);
+    /* a held tree that holds the channel's kickoff and leaf: bound, the outpoint and amount the leaf's */
+    hold_txids(&W.host, foreign, W.kick_txid, W.funding_txid);
+    CHECK(chw_bind(&W, &W.host, GZ_SG_CH_NONE, GZ_SG_CH_NONE, NULL) == GZ_SG_OK && W.host.h != 0);
+    CHECK(bound_channels(W.host.sg) == before + 1);
+    gz_sg_ch_unbind(W.host.sg, W.host.h);
+    W.host.h = 0;
+    /* the held tree holds the kickoff but another leaf: refused, nothing bound, nothing to sign with */
+    hold_txids(&W.host, foreign, W.kick_txid, foreign);
+    CHECK(chw_bind(&W, &W.host, GZ_SG_CH_NONE, GZ_SG_CH_NONE, NULL) == GZ_SG_E_OUTPOINT && W.host.h == 0);
+    CHECK(bound_channels(W.host.sg) == before);
+    CHECK(gz_sg_ch_vnonce(W.host.sg, W.host.h, 0, pub) == GZ_SG_E_ARG);
+    CHECK(gz_sg_ch_vnonce(W.host.sg, old, 0, pub) == GZ_SG_E_ARG);
+    /* ... the leaf but another kickoff: refused */
+    hold_txids(&W.host, foreign, foreign, W.funding_txid);
+    CHECK(chw_bind(&W, &W.host, GZ_SG_CH_NONE, GZ_SG_CH_NONE, NULL) == GZ_SG_E_OUTPOINT && W.host.h == 0);
+    /* a tree of another factory (neither): refused */
+    {
+        uint8_t f2[32];
+        memset(f2, 0xa5, sizeof f2);
+        hold_txids(&W.host, foreign, f2, f2);
+        CHECK(chw_bind(&W, &W.host, GZ_SG_CH_NONE, GZ_SG_CH_NONE, NULL) == GZ_SG_E_OUTPOINT && W.host.h == 0);
+    }
+    CHECK(bound_channels(W.host.sg) == before);
+    /* a tree held for another scope does not answer for this one: bound (no tree held for it; C569 (b) later) */
+    hold_txids(&W.host, foreign, foreign, foreign);
+    W.host.sg->held[0].slot.scope[0] ^= 1;
+    CHECK(chw_bind(&W, &W.host, GZ_SG_CH_NONE, GZ_SG_CH_NONE, NULL) == GZ_SG_OK && W.host.h != 0);
+    memset(&W.host.sg->held[0], 0, sizeof W.host.sg->held[0]);
+}
+
 /* ---- V-CH-10: no member nonce twice, over many states ---- */
 static uint8_t seen[256][66];
 static int n_seen;
@@ -529,6 +591,7 @@ int main(void)
     failed_check();
     one_per_number();
     bind_refusals();
+    held_tree_bind();
     v_ch_10();
     sim_ch_7();
     htlc_sigs();

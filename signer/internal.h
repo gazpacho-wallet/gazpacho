@@ -104,6 +104,9 @@ gz_sg_err_t sg_sign32(const gz_signer_t *sg, const secp256k1_keypair *kp, const 
 /* This signer's factory key of `slot` (its role's branch, key_index + 1). */
 gz_sg_err_t sg_own_factory(const gz_signer_t *sg, const gz_sg_slot_t *slot, secp256k1_keypair *kp, uint8_t pub[33],
                            uint8_t xonly[32]);
+/* sweep.c's, for gz_sg_ch_bind (C569 (c), MT-54): 1 when no tree is held for
+ * the scope, or both txids are transactions of the held one; 0 otherwise */
+int sg_held_names(const gz_signer_t *sg, const uint8_t scope[32], const uint8_t kickoff[32], const uint8_t leaf[32]);
 /* sweep.c's, for gz_sg_slot_drop: forget and wipe the scope's held tree */
 void sg_sweep_forget(gz_signer_t *sg, const uint8_t scope[32]);
 /* chan_sign.c's: unbind every channel of the scope */
