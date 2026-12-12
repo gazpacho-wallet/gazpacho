@@ -42,3 +42,18 @@ foreach(rule 1 2 3 4)
   target_compile_options(test_onion_off${rule} PRIVATE ${GZ_NEW_CODE_WARNINGS})
   add_test(NAME onion_off${rule} COMMAND test_onion_off${rule})
 endforeach()
+
+# The differential (gate B0-9, row 247): random onions built and peeled by
+# this code and by Electrum's (vendored in tests/onion/electrum, pinned by
+# hash), compared byte for byte both ways, with tampered and crafted packets
+# and the hop payload's TLV reader and writer. onion_diff is the short run
+# (a fixed seed); deep-checks runs a long one with a fresh seed nightly.
+add_executable(onion_diff_tool ${GZ_ONION_TESTS}/onion_diff_tool.c)
+target_link_libraries(onion_diff_tool PRIVATE gazpacho_onion)
+target_compile_options(onion_diff_tool PRIVATE ${GZ_NEW_CODE_WARNINGS})
+if(Python3_FOUND)
+  add_test(NAME onion_diff
+    COMMAND ${Python3_EXECUTABLE} -I ${GZ_ONION_TESTS}/onion_diff.py $<TARGET_FILE:onion_diff_tool>
+            --seed 247 --cases 24 --tlv 2000)
+  set_tests_properties(onion_diff PROPERTIES LABELS "onion")
+endif()
