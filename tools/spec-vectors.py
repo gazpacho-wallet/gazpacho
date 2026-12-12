@@ -3646,7 +3646,7 @@ assert (as_smin(100), as_smin(1000), as_smin(10000)) == (799, 911, 2036)
 AS_SHAPES = {3: [LEAF_PS], 4: [LEAF_PS], 5: [4, LEAF_PS], 8: [4, LEAF_PS], 16: [4, LEAF_PS]}
 AS_T1 = {}
 for m in (3, 4, 5, 8, 16):
-    for rate in (100, 1000, 10000):
+    for rate in (100, 1000, 10000, 100_000, 1_000_000):     # up to term 32's maximum (fix round 1, revspb L3)
         funding, nodes, _ = as_build(AS_SHAPES[m], m, 100_000, rate)
         assert funding == as_requirement(AS_SHAPES[m], m, 100_000, rate)
         for n in nodes:                                       # input = outputs + fee + anchor, every transaction
@@ -3705,6 +3705,47 @@ led = {"m1": 30_000, "m2": 101_309, "m3": 101_562, "m4": 101_562, "host": host_c
 assert sum(led.values()) == f4s
 assert led["host"] == 70_795
 print("  PA-HOST1 under rule 1: " + ", ".join(f"{k} {v}" for k, v in led.items()) + f"; sum {f4s}")
+
+# D2-5 net of fees (fix round 1, revspa M-1, revspb M1; terms.md D-b03spec-5): T1-4, R = 100, the member's balance
+# b, the host publishes its path to the leaf kickoff and leaves; the member confirms its leaf transaction and its
+# channel payout with keyed children at r = 10 sat/vB (C_E, exit.md 5.10), and claims the spare payout only when
+# that payout exceeds its own child's cost. r_plan = 10,000 sat/kvB for options (d), (d') and (e).
+R_PLAN = 10_000
+CE = ac_c(R_PLAN, 167, V_OWN) + ac_c(R_PLAN, 124, V_OWN)     # 2,763 + 2,337
+C_SP = ac_c(R_PLAN, 124, V_OWN)                               # the spare payout's own child
+assert (CE, C_SP) == (5_100, 2_337)
+
+
+def as_d25(spare, b):
+    """(member's net, host's loss) in D2-5 with leaf spare `spare` and balance b; the host's loss is its side of
+    the channel (capacity - b, paid to the member by the channel payout) plus the spare."""
+    sp_pay = spare - tree_fee(100, 1) - ANCHOR
+    net = 100_000 - CE + max(0, sp_pay - C_SP)
+    return net, (100_000 - b) + spare
+
+
+S_D = as_smin(100) + CE                    # option (d): P(R) + 546 + C_E(r_plan)
+S_D2 = as_smin(100) + CE + C_SP            # option (d'): also the spare payout's own child
+AS_D25 = {
+    "rule 0": as_d25(100_253, 100_000),
+    "rule 1 (b)": as_d25(799, 100_000),
+    "(d)": as_d25(S_D, 100_000),
+    "(d')": as_d25(S_D2, 100_000),
+    "(e)": as_d25(799, 100_000 - CE),      # D2B-21: b <= capacity - host_reserve, host_reserve = C_E(r_plan)
+}
+assert AS_D25 == {"rule 0": (192_563, 100_253), "rule 1 (b)": (94_900, 799), "(d)": (98_209, 5_899),
+                  "(d')": (100_546, 8_236), "(e)": (94_900, 5_899)}
+assert (S_D, S_D2) == (5_899, 8_236)
+AS_FUND = {"(b)": f4s, "(d)": f4s + 4 * (S_D - 799), "(d')": f4s + 4 * (S_D2 - 799), "(e)": f4s}
+assert AS_FUND == {"(b)": 407_019, "(d)": 427_419, "(d')": 436_767, "(e)": 407_019}
+for k, (net, loss) in AS_D25.items():
+    print(f"  D2-5 at 10 sat/vB, {k:10s}: the member nets {net}, the host loses {loss}")
+print("  T1-4 funding by option: " + ", ".join(f"{k} {v}" for k, v in AS_FUND.items()))
+# #215's kickoff payout (the M2 fix) under rule 1: the leaf kickoff's output less its fee and anchor
+assert 101_309 - tree_fee(100, 1) - ANCHOR == 101_056
+# the host's sweep of a rule-1 spare (fix round 1, revspb L2): a CSV script-path input costs about 84 vB more
+# than nothing; it loses money once 84 x rate exceeds the spare
+assert ac_fee(9_000, 84) < 799 < ac_fee(10_000, 84)
 print("\n== AS done")
 
 print("\n== channel.md 18 (section CH): tests/channel/vectors.txt against tools/channel_ref.py")
