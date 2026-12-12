@@ -261,6 +261,101 @@ static void test_leave_alone(void)
     h_free(&h);
 }
 
+/* ---- spec/exit.md C-9 (register row 232): the funding void ends the member's planned exit ---- */
+
+/* exit_ended records the journal holds, and how many say ended_how `how`. */
+static size_t ended_with(const h_t *h, uint8_t how)
+{
+    size_t n = 0;
+    for (size_t b = 0; b < h->n_batches; b++)
+        for (size_t k = 0; k < h->batches[b].n; k++) {
+            gz_bytes_t v;
+            if (h->batches[b].recs[k].type != GZ_XE_REC_ENDED) continue;
+            if (gz_rec_find(h->batches[b].recs[k].bytes, 2, &v) == 1 && v.len == 1 && v.data[0] == how) n++;
+        }
+    return n;
+}
+
+static void node_with_signing(h_t *h);
+
+static void test_void_ends_exit(void)
+{
+    h_t h;
+    int m0 = -1;
+    uint8_t ftx[32], in0[36], dbl[32];
+    node_with_signing(&h);
+    build(4);
+    for (uint32_t i = 0; i < NMEM && m0 < 0; i++)
+        if (P.depth[i] == 2) m0 = (int)i;
+    CHECK(m0 >= 0);
+    if (m0 < 0) return;
+    go_live(&h, (uint32_t)m0);
+    gz_node_t *c = (gz_node_t *)h.n;
+    CHECK(h_records_of(&h, GZ_XE_REC_PLAN) == 1 && h_records_of(&h, GZ_XE_REC_ENDED) == 0 && c->fund_on);
+    if (!c->fund_on) { h_free(&h); return; }
+    /* the factory's live-funding guard, LIVE and watching (as the funding engine arms it at Live) */
+    memset(ftx, 0xc9, 32);
+    memset(in0, 0x4c, 36);
+    in0[32] = 1; in0[33] = 0; in0[34] = 0; in0[35] = 0;   /* vout 1, as watches.c keys it */
+    memset(dbl, 0xdb, 32);
+    gz_fund_guard_t *g = &c->fund->guard[0];
+    memset(g, 0, sizeof *g);
+    g->used = 1; g->state = GZ_FUND_G_LIVE; g->seq = ++c->fund->guard_seq;
+    memcpy(g->scope, SCOPE, 32);
+    memcpy(g->funding.txid, ftx, 32);
+    g->n_in = 1; memcpy(g->ins[0], in0, 36);
+    g->depth = 3; g->conf = 3; g->conf_height = 289998; g->conf_known = 1; g->watching = 1; g->synced = 3;
+    {   /* its watches, held by the funding engine in the node's registry (watches.c) */
+        gz_action_t wa;
+        memset(&wa, 0, sizeof wa);
+        wa.kind = GZ_ACTION_WATCH_TX;
+        memcpy(wa.u.watch_tx.txid, ftx, 32);
+        wa.u.watch_tx.depth = 3;
+        CHECK(gz_watch_note(c, &wa, ENG_FUNDING) == 1);
+        memset(&wa, 0, sizeof wa);
+        wa.kind = GZ_ACTION_WATCH_OUTPOINT;
+        memcpy(wa.u.watch_outpoint.outpoint.txid, in0, 32);
+        wa.u.watch_outpoint.outpoint.vout = 1;
+        wa.u.watch_outpoint.depth = 3;
+        CHECK(gz_watch_note(c, &wa, ENG_FUNDING) == 1);
+        c->fund->n_watches += 2;
+    }
+    /* reorganised out, then input 0 spent by another transaction buried at the depth */
+    size_t m = h_mark(&h);
+    gz_event_t ev;
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_CHAIN;
+    ev.u.chain.kind = GZ_CHAIN_TX_UNCONFIRMED;
+    memcpy(ev.u.chain.txid, ftx, 32);
+    CHECK(h_event(&h, &ev) == GZ_OK);
+    memset(&ev.u.chain, 0, sizeof ev.u.chain);
+    ev.u.chain.kind = GZ_CHAIN_OUTPOINT_SPENT;
+    memcpy(ev.u.chain.outpoint.txid, in0, 32);
+    ev.u.chain.outpoint.vout = 1;
+    memcpy(ev.u.chain.txid, dbl, 32);
+    ev.u.chain.confirmations = 3;
+    ev.u.chain.height = 290000;
+    CHECK(h_event(&h, &ev) == GZ_OK);
+    for (int i = 0; i < 8 && !h_said(&h, m, "void-exit-ended"); i++) {
+        uint64_t t = h_last_timer(&h, m);
+        if (t) CHECK(h_timer(&h, t) == GZ_OK);
+    }
+    CHECK(h_said(&h, m, "void_funding funding_double_spent") && h_said(&h, m, "lost=0"));
+    CHECK(h_said(&h, m, "void-exit-ended scope=5c5c5c5c"));                               /* RULE-NODE:VOID_ENDS_EXIT */
+    CHECK(!h_said(&h, m, "void-no-exit-engine") && !h_said(&h, m, "void-exit-already-ended"));
+    CHECK(ended_with(&h, GZ_XE_END_VOID_FUNDING) == 1 && h_records_of(&h, GZ_XE_REC_ENDED) == 1 &&
+          h_records_of(&h, GZ_XE_REC_STARTED) == 0);
+    CHECK(gz_fund_guard_state(c->fund, SCOPE, NULL) == GZ_FUND_G_VOID && gz_fd_payments_stopped(c, SCOPE) == 1);
+    /* leaving alone is refused now: the exit has ended */
+    m = h_mark(&h);
+    leave(&h, GZ_CMD_LEAVE_ALONE);
+    CHECK(!h_said(&h, m, "result 202") && h_records_of(&h, GZ_XE_REC_STARTED) == 0);
+    /* (a restart after the void: funding_guard and program_pay_reorg, with the guard's records journaled from
+     * Live; here the entry was placed by hand, so its journal holds no LIVE record to load the VOID onto) */
+    CHECK_NO_NODE_ERROR(&h);
+    h_free(&h);
+}
+
 /* ---- 5. the root sent: a BROADCAST_PACKAGE from the Exit area passes ----- */
 
 static void test_package_passes(void)
@@ -1816,6 +1911,7 @@ int main(void)
     test_no_memory();
     test_unknown();
     test_leave_alone();
+    test_void_ends_exit();
     test_package_passes();
     test_host();
     test_m5_gate();

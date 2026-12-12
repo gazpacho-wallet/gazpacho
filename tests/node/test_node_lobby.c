@@ -7394,7 +7394,7 @@ static void test_reorg_buried_node(void)
     w_run(2000, 100);
     CHECK(said(1, mark, "void_funding funding_double_spent") == 1 && said(1, mark, " lost=0") == 1 &&
           said(1, mark, " kind=8") == 1);
-    CHECK(said(1, mark, "void-no-exit-engine") + said(1, mark, "void-exit-ended") == 1);
+    CHECK(said(1, mark, "void-no-exit-engine") == 1 && said(1, mark, "void-exit-ended") == 0);   /* no exit engine here */
     CHECK(gz_fund_guard_state(c->fund, t.scope, NULL) == GZ_FUND_G_VOID && gz_fd_payments_stopped(c, t.scope) == 1);
     w = view_of(1, GZ_VIEW_ATTENTION, "att_ds_c9c9c9c9c9c9c9c9");
     CHECK(w && !w->gone && vf8(w, GZ_VAT_CODE) == GZ_ATT_FUNDING_DOUBLE_SPENT);

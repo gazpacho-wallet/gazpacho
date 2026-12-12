@@ -828,7 +828,7 @@ guard-pay-void-ignored	core/node/fundslot.c	return g == GZ_FUND_G_REORGED || g =
 guard-view-not-kept	core/node/fundslot.c	if (!g->used || (g->state != GZ_FUND_G_REORGED && g->state != GZ_FUND_G_VOID)) continue;	continue;
 guard-reorg-no-item	core/node/fundslot.c	return gz_view_attention_funding(c, fr, GZ_ATT_FUNDING_REORGANISED, s, rep->funding.txid, 0, 0, out);	return GZ_OK;
 guard-rebury-item-kept	core/node/fundslot.c	return gz_view_attention_funding(c, fr, GZ_ATT_FUNDING_REORGANISED, s, rep->funding.txid, 0, 1, out);	return GZ_OK;
-guard-void-exit-kept	core/node/fundslot.c	return fd_nested(c, ENG_EXIT, fd_void_call, (void *)rep->scope, out);	return GZ_OK;
+guard-void-exit-kept	core/node/fundslot.c	return fd_nested(c, ENG_EXIT, fd_void_call, (void *)rep->scope, out);	return (void)fd_void_call, GZ_OK;
 guard-lost-host-side	core/node/fundslot.c	return c->cfg.host ? 0 : gz_chp_member_held(c, scope);	return c->cfg.host ? 0 : 0u * gz_chp_member_held(c, scope);
 guard-void-exit-not-ended	core/node/exitslot.c	st = gz_xe_end_void(xs_at(c, (size_t)i), out, &refused);	st = GZ_OK;
 guard-pay-call-open	core/node/chanpart.c	if (gz_fd_payments_stopped(c, k->scope)) return "not_live";	(void)0;
