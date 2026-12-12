@@ -3227,13 +3227,6 @@ assert tree_digest.hex() == "3c5302b30ce340eb97edd0029aa56e07bacc81b9c4f28a26ec1
 assert round_id.hex() == "56816d059a569223e59a859c9281c1bc9fbdb91d5d0cf3efda45a9799cebd9b1"
 print("\n== terms.md: T8 done")
 
-print("\n== channel.md 18 (section CH): tests/channel/vectors.txt against tools/channel_ref.py")
-import subprocess as _sp  # noqa: E402
-_ch = os.path.dirname(os.path.abspath(__file__))
-_r = _sp.run([sys.executable, "-I", os.path.join(_ch, "channel-vectors.py"), "--check",
-              os.path.join(os.path.dirname(_ch), "tests", "channel", "vectors.txt")], capture_output=True, text=True)
-print("  " + (_r.stdout.strip() or _r.stderr.strip()))
-assert _r.returncode == 0, "channel vectors"
 
 # ================================================================ section AC ===
 # specs/02-paths.md and specs/03-transactions.md (part T3, 2026-12-08): the
@@ -3567,3 +3560,11 @@ assert (ce_111, cl_111) == (5_100, 10_626)
 assert (ce_ok, cl_ok, c_commit) == (5_280, 11_346, 3_310)
 assert ac_c(r, 167, V_P2A) == 3_183 and ac_c(r, 124, V_P2A) == 2_757    # X7's rung fees at 10 sat/vB: the child's whole fee
 print("\n== specs/ part T3: section AC done")
+
+print("\n== channel.md 18 (section CH): tests/channel/vectors.txt against tools/channel_ref.py")
+import subprocess as _sp  # noqa: E402
+_ch = os.path.dirname(os.path.abspath(__file__))
+_r = _sp.run([sys.executable, "-I", os.path.join(_ch, "channel-vectors.py"), "--check",
+              os.path.join(os.path.dirname(_ch), "tests", "channel", "vectors.txt")], capture_output=True, text=True)
+print("  " + (_r.stdout.strip() or _r.stderr.strip()))
+assert _r.returncode == 0, "channel vectors"

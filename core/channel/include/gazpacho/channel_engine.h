@@ -287,7 +287,14 @@ typedef struct {
     uint32_t chan_index, epoch;      /* the revocation basepoint's index and restore epoch (CH-18) */
     uint8_t payout_script[34];       /* the factory's payout_script (CH-OP-1) */
     uint8_t payout_len;
-    int gate_passed;                 /* the zero-balance gate (14): 1 only for a design-2 factory that passed */
+    int gate_passed;                 /* the zero-balance gate (14) at the open or start: 1 only when it passed for any member balance in this channel (a design-2 factory) */
+    /* The zero-balance gate (14, CN-17) asked again before every credit to
+     * the member, with what the member holds before (owed_held) and after
+     * (owed_new): 1 lets the credit happen; anything else refuses it. Without
+     * a callback the engine credits a member nothing (fail closed): the node
+     * (core/node/chanpart.c) gives the live gate, a test its own. */
+    int (*gate)(void *gate_ctx, uint64_t owed_held, uint64_t owed_new);
+    void *gate_ctx;
     gz_che_signer_t signer;
     const secp256k1_context *ctx;
 } gz_che_config_t;
@@ -352,7 +359,9 @@ gz_che_err_t gz_che_update_fee(gz_che_t *e, uint64_t rate, gz_che_out_t *out);
  * the channel. Not during the opening. */
 gz_che_err_t gz_che_reconnect(gz_che_t *e, gz_che_out_t *out);
 /* Whether this side may broadcast its latest complete commitment: not once
- * it has been proven behind (12.2: it may hold a revoked state). */
+ * it has been proven behind (12.2: it may hold a revoked state). It knows
+ * nothing of a host's restore (safety-rule.md H22): a host MUST ask
+ * gz_pay_may_publish / gz_pay_may_force (gazpacho/payment.h) instead. */
 int gz_che_may_close(const gz_che_t *e);
 
 /* The penalty record (CH-19, 10.2): its fixed part, from the channel's
@@ -394,6 +403,26 @@ int gz_che_released(const gz_che_t *e, uint64_t id);
 
 /* Whether payment `id` offered by `from` is irrevocably committed (9.1). */
 int gz_che_irrevocable(const gz_che_t *e, gz_ch_side_t from, uint64_t id);
+
+/* What the log says of payment `id` offered by `from` (read only; for the
+ * payment engine, SL2-C1 to SL2-C3b). `present` 0: not in the log, either
+ * never added, forgotten at a reconnection, or removed and pruned once its
+ * removal was irrevocably committed. */
+typedef struct {
+    uint8_t present;
+    uint8_t other_signed;            /* in a commitment of the other side this side signed (o_sig) */
+    uint8_t own_signed;              /* in this side's latest complete commitment (m_sig) */
+    uint8_t irrevocable;             /* 9.1 */
+    uint8_t removal;                 /* 0, GZ_CHE_FULFILL or GZ_CHE_FAIL: a removal in the log */
+    uint8_t refused;                 /* the member refused it (7.4) */
+    uint8_t held;                    /* the host's: refused, held in a commitment still valid (7.4) */
+    uint8_t fail_back;               /* the member must fail it back (7.4) */
+    uint64_t amount;
+    uint32_t cltv;
+    uint8_t hash[32];
+} gz_che_htlc_t;
+
+int gz_che_htlc(const gz_che_t *e, gz_ch_side_t from, uint64_t id, gz_che_htlc_t *info);
 /* Whether there are updates the other side's commitment lacks. */
 int gz_che_pending(const gz_che_t *e);
 /* The member's balance on its latest complete commitment (B_m, 4.5). */

@@ -40,6 +40,7 @@
 #define gz_sg_sweep_hold gz_sgv_sweep_hold
 #define gz_sg_sweep_pin gz_sgv_sweep_pin
 #define gz_sg_host_sweep gz_sgv_host_sweep
+#define gz_sg_host_sweep_preview gz_sgv_host_sweep_preview
 /* channel keys and signatures (signer_channel.h) */
 #define gz_sg_ch_basepoints gz_sgv_ch_basepoints
 #define gz_sg_ch_member_point gz_sgv_ch_member_point
@@ -55,5 +56,5 @@
 #define gz_sg_ch_point gz_sgv_ch_point
 #define gz_sg_ch_rollback gz_sgv_ch_rollback
 #define gz_sg_ch_penalties gz_sgv_ch_penalties
-#define gz_sg_host_sweep_preview gz_sgv_host_sweep_preview
+#define gz_sg_ch_sign_own gz_sgv_ch_sign_own
 #endif

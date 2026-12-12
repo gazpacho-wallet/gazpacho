@@ -9,6 +9,7 @@
 #define CHE_MAGIC 0x63686531u   /* "che1" */
 
 static gz_ch_side_t me(const gz_che_t *e) { return e->cfg.role; }
+
 static gz_ch_side_t them(const gz_che_t *e) { return e->cfg.role == GZ_CH_SIDE_HOST ? GZ_CH_SIDE_MEMBER : GZ_CH_SIDE_HOST; }
 
 /* ---- the output list ---- */
@@ -286,6 +287,20 @@ static void tally(const gz_che_t *e, uint64_t *bal, uint64_t *pin)
     *pin = pending_from(e, GZ_CH_SIDE_HOST);
 }
 
+/* The zero-balance gate (14, CN-17) for a credit of `amount` to the member:
+ * the open's answer, then the gate asked for this change, with what the
+ * member holds (its balance and the payments pinned to it) before and
+ * after. No callback, no credit (fail closed). */
+static int gate_credit(const gz_che_t *e, uint64_t amount)
+{
+    uint64_t bal, pin, held;
+    if (!e->cfg.gate_passed || !e->cfg.gate) return 0;
+    tally(e, &bal, &pin);
+    held = bal + pin;
+    if (held > GZ_CH_MAX_AMOUNT || amount > GZ_CH_MAX_AMOUNT) return 0;
+    return e->cfg.gate(e->cfg.gate_ctx, held, held + amount) == 1;
+}
+
 /* L7: whether an incoming payment's claim, needing the member's own
  * HTLC-success, is counted "not protected on chain" now. */
 static int l7_counts(const gz_che_t *e)
@@ -293,16 +308,48 @@ static int l7_counts(const gz_che_t *e)
     return (e->cfg.coinless && e->env.fee_high) || !e->env.pkg_ok;
 }
 
+static int on_state(const gz_ch_state_t *st, const uint8_t hash[32])
+{
+    uint32_t k;
+    for (k = 0; k < st->n_htlcs && k < GZ_CH_MAX_HTLC; k++)
+        if (st->htlcs[k].offered_by_host && memcmp(st->htlcs[k].payment_hash, hash, 32) == 0) return 1;
+    return 0;
+}
+
+/* rev2nd203 M-5: a payment the member released (its fulfil sent) that is
+ * still on a commitment the host can publish. The direct claim on the
+ * host's commitment is not built yet (SL2-D3b's blank), so there it is
+ * unprotected whatever coins the member holds; on the member's own latest
+ * commitment it is P-1's released-but-unremoved value, unprotected under
+ * L7 (exit.md 5.1, CH-25 (iv) (c)). */
+static int released_exposed(const gz_che_t *e, const gz_che_upd_t *u)
+{
+    const gz_che_persist_t *p = &e->p;
+    if (me(e) != GZ_CH_SIDE_MEMBER || u->from != GZ_CH_SIDE_HOST) return 0;
+    if (p->other_n != GZ_CHE_NONE) {
+        if (on_state(&p->other_state, u->hash)) return 1;
+        if (p->other_n >= 1 && (p->other_revoked == GZ_CHE_NONE || p->other_revoked < p->other_n - 1) &&
+            on_state(&p->prev_state, u->hash))
+            return 1;
+    }
+    return p->own_n != GZ_CHE_NONE && l7_counts(e) && on_state(&p->own_state, u->hash);
+}
+
 /* L6: the one budget (CH-25 (iv)): pending payments below htlc_min, both
- * ways, and L7's incoming payments. Under the Slice 2 profile htlc_safe =
- * htlc_min, so no untrimmed payment is unprotected by size. */
+ * ways, L7's incoming payments, and released payments still exposed. Under
+ * the Slice 2 profile htlc_safe = htlc_min, so no untrimmed payment is
+ * unprotected by size. */
 static uint64_t unprotected(const gz_che_t *e)
 {
     uint64_t sum = 0, hmin = gz_ch_htlc_min(e->cfg.base.penalty_rate);
     uint32_t i;
     for (i = 0; i < e->p.n_upd; i++) {
-        const gz_che_upd_t *u = &e->p.upd[i];
-        if (u->kind != GZ_CHE_ADD || refused(u) || find_removal(e, u)) continue;
+        const gz_che_upd_t *u = &e->p.upd[i], *r;
+        if (u->kind != GZ_CHE_ADD || refused(u)) continue;
+        if ((r = find_removal(e, u)) != NULL) {
+            if (r->kind == GZ_CHE_FULFILL && released_exposed(e, u)) sum += u->amount;
+            continue;
+        }
         if (u->amount < hmin) sum += u->amount;
         else if (u->from == GZ_CH_SIDE_HOST && l7_counts(e)) sum += u->amount;
     }
@@ -416,6 +463,30 @@ int gz_che_record_complete(const uint64_t *entries, size_t count, uint64_t guard
     if (guard_high != GZ_CHE_NONE && count != guard_high + 1) return 0;
     for (i = 0; i < count; i++)
         if (entries[i] != (uint64_t)i) return 0;
+    return 1;
+}
+
+int gz_che_htlc(const gz_che_t *e, gz_ch_side_t from, uint64_t id, gz_che_htlc_t *info)
+{
+    gz_che_upd_t *a;
+    const gz_che_upd_t *r;
+    if (!info) return 0;
+    memset(info, 0, sizeof *info);
+    if (!e) return 0;
+    a = find_add((gz_che_t *)e, from, id);
+    if (!a) return 0;
+    info->present = 1;
+    info->other_signed = a->o_sig;
+    info->own_signed = a->m_sig;
+    info->irrevocable = (uint8_t)committed(a);
+    r = find_removal(e, a);
+    info->removal = r ? r->kind : 0;
+    info->refused = a->refused;
+    info->held = (uint8_t)held(e, a);
+    info->fail_back = a->fail_back;
+    info->amount = a->amount;
+    info->cltv = a->cltv;
+    memcpy(info->hash, a->hash, 32);
     return 1;
 }
 
@@ -606,7 +677,7 @@ gz_che_err_t gz_che_add(gz_che_t *e, uint64_t amount, const uint8_t hash[32], ui
     if (e->p.failed || e->p.stopped || e->p.reest || e->p.own_n == GZ_CHE_NONE) return GZ_CHE_E_STATE;
     if (amount == 0 || amount > GZ_CH_MAX_AMOUNT || cltv == 0 || cltv >= 500000000u) return GZ_CHE_E_ARG;
     /* the zero-balance gate: the host offers a member nothing before it */
-    if (me(e) == GZ_CH_SIDE_HOST && !e->cfg.gate_passed) return GZ_CHE_E_REFUSED;
+    if (me(e) == GZ_CH_SIDE_HOST && !gate_credit(e, amount)) return GZ_CHE_E_REFUSED;
     if (count_way(e, me(e)) >= GZ_CHE_MAX_EACH_WAY) return GZ_CHE_E_REFUSED;
     if (e->p.n_upd == GZ_CHE_MAX_UPD) return GZ_CHE_E_FULL;
     u = &e->p.upd[e->p.n_upd];
@@ -705,7 +776,7 @@ static gz_che_err_t recv_add(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t *o
         return fail(e, out);
     /* L1 and the zero-balance gate (14): before it the member accepts no
      * payment; the host's offer is a protocol breach, and fails the channel */
-    if (me(e) == GZ_CH_SIDE_MEMBER && !e->cfg.gate_passed) return fail(e, out);
+    if (me(e) == GZ_CH_SIDE_MEMBER && !gate_credit(e, m->amount)) return fail(e, out);
     if (e->p.n_upd == GZ_CHE_MAX_UPD) return fail(e, out);
     if (me(e) == GZ_CH_SIDE_HOST && count_way(e, them(e)) >= GZ_CHE_MAX_EACH_WAY) return fail(e, out);
     u = &e->p.upd[e->p.n_upd++];
@@ -898,7 +969,7 @@ gz_che_err_t gz_che_fulfill(gz_che_t *e, uint64_t id, const uint8_t preimage[32]
         if (GZ_CH_RULE(GZ_CH_RULE_EXPIRY) && !e->env_set) return GZ_CHE_E_WAIT;
         /* fail back (7.4): L1 (the gate failed after the commit), L8 (the
          * date), L7 (counted now, over the budget) */
-        if (!e->cfg.gate_passed || !expiry_ok(e, a) ||
+        if (!gate_credit(e, a->amount) || !expiry_ok(e, a) ||
             (GZ_CH_RULE(GZ_CH_RULE_BUDGET) && unprotected(e) > gz_che_unprotected_max(e)))
             a->fail_back = 1;
         if (a->fail_back) return GZ_CHE_E_REFUSED;

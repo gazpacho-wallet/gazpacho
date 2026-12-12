@@ -30,6 +30,7 @@
 
 #include "gazpacho/channel.h"
 #include "gazpacho/signer.h"
+#include "superscalar/bolt11.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -191,6 +192,38 @@ gz_sg_err_t gz_sg_ch_complete(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_st
 gz_sg_err_t gz_sg_ch_penalties(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_state_t *st, const uint8_t secret[32],
                                gz_ch_penalty_signed_t *out, uint32_t *n);
 
+/* SL2-D3a, SL2-D3b (exit.md 6.1, 6.3, P-1; channel.md 4.4, 5.1): what the
+ * member needs to leave alone on its own latest commitment. */
+typedef struct {
+    uint8_t child_sig[64];           /* the anchor-only child's, BIP 340, SIGHASH_DEFAULT */
+    uint32_t n_htlc;                 /* the commitment's untrimmed payments, in output order */
+    uint8_t has_sig[GZ_CH_MAX_HTLC]; /* 1: a payment the host offered whose preimage was given */
+    uint8_t htlc_sig[GZ_CH_MAX_HTLC][64];   /* the member's signature on its HTLC-success, SIGHASH_ALL (0x01 implied) */
+    uint8_t htlc_child_sig[GZ_CH_MAX_HTLC][64];   /* that HTLC-success's anchor-only child (5.3), as child_sig */
+} gz_sg_ch_own_t;
+
+/* For the member's own commitment `n` of state `st` (built here): the
+ * signature of its anchor-only child (4.4: the member's keyed anchor, its
+ * anchor basepoint under BIP 86) and, for each untrimmed payment the host
+ * offered whose preimage is among pre[0 .. n_pre) (hashing to its
+ * payment_hash), the member's signature on that payment's HTLC-success
+ * transaction (5.1), by its per-commitment HTLC key, and of that
+ * transaction's anchor-only child (5.3: its 330-sat anchor is the member's,
+ * A_m under BIP 86). Nothing is signed for
+ * a payment the member offered (its timeout is the host's to race) or one
+ * whose preimage is not given. Member only (GZ_SG_E_KIND). Refused, with
+ * no signature made:
+ *   - CH-1 or the member's own basepoints, as sign_other  GZ_SG_E_OUTPOINT, GZ_SG_E_KIND
+ *   - n not the latest commitment this signer completed  GZ_SG_E_NUMBER
+ *     (an older one may be revoked: its children would only feed the
+ *     host's penalty)
+ *   - st's pcp_member not the member's point for n        GZ_SG_E_SECRET
+ *   - a state that does not build                         GZ_SG_E_ARG
+ * The HTLC-success transactions also need the host's signatures, which
+ * the member holds from the host's commitment_signed (S2). */
+gz_sg_err_t gz_sg_ch_sign_own(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_state_t *st, uint64_t n,
+                              const uint8_t (*pre)[32], uint32_t n_pre, gz_sg_ch_own_t *out);
+
 /* 7.4 (SL2-B4b): the host forgets its signature of the member's commitment
  * `n`, which the member refused, so that it may sign n again without the
  * refused update; `prev_txid` is the member's commitment n - 1 it signed
@@ -207,6 +240,35 @@ gz_sg_err_t gz_sg_ch_rollback(gz_signer_t *sg, gz_sg_ch_t handle, uint64_t n, co
 gz_sg_err_t gz_sg_ch_member_secret(gz_signer_t *sg, gz_sg_ch_t handle, uint64_t n, uint8_t secret[32]);
 /* The member's per-commitment point n of a bound channel. Member only. */
 gz_sg_err_t gz_sg_ch_point(gz_signer_t *sg, gz_sg_ch_t handle, uint64_t n, uint8_t point[33]);
+
+/* ---- SL2-E2a: the node key (keys.md 12.1; payment.md PM-2, PM-6) ----
+ *
+ *   member: m/254315617'/net'/4'/epoch'/c'/4', the channel's node key: it
+ *           signs the channel's invoices and decrypts its onions (the final
+ *           hop's ECDH). It signs no transaction.
+ *   host:   its long-term key (m/254315617'/net'/1'/k'), the onion's first
+ *           hop; it signs no invoice.
+ * The secret is derived per call and wiped before the call returns; only
+ * the public key, the shared secret and the signed invoice leave. Every
+ * call needs a live signer, a channel index c in range and the current
+ * epoch not frozen, as gz_sg_ch_basepoints. */
+
+/* The node id the onion and the invoice name: the member's node key for
+ * channel c, or the host's long-term key. */
+gz_sg_err_t gz_sg_ch_node_id(gz_signer_t *sg, uint32_t c, uint8_t id[33]);
+
+/* BOLT 4's shared secret with an onion's ephemeral key: SHA256 of the
+ * compressed point k·`point` (libsecp256k1's default ECDH hash), k the node
+ * key above. A point that does not parse         GZ_SG_E_ARG (ss zeroed). */
+gz_sg_err_t gz_sg_ch_onion_ecdh(gz_signer_t *sg, uint32_t c, const uint8_t point[33], uint8_t ss[32]);
+
+/* The member's invoice on channel c, signed by its node key with the
+ * import's bolt11_encode, into `out` (NUL-terminated). Rule 27 (INVOICE):
+ * signed only when it names no payee or this node key as payee, the
+ * wallet's own network ("tbs" signet, "tb" both testnets, "bcrt" regtest),
+ * an amount and a payment_secret; otherwise, or on a host, GZ_SG_E_KIND
+ * (outside the key's row). `out` too short                 GZ_SG_E_ARG. */
+gz_sg_err_t gz_sg_ch_invoice(gz_signer_t *sg, uint32_t c, const bolt11_invoice_t *inv, char *out, size_t cap);
 
 #ifdef __cplusplus
 }

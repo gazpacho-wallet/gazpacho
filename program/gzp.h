@@ -84,6 +84,13 @@ typedef struct {
     long test_sweep;               /* host: print the timeout sweep at this height and stop (sweep.h); 0: none */
     int test_sweep_force;          /* build the spends below their heights too (the node must refuse them) */
     int test_owed;                 /* the sweep counts this member (1-based, tree order) as owed */
+    int test_close_member;         /* host: the cooperative close's records say this member (1-based) ... */
+    long long test_close_amount;   /* ... is owed this many sat, and the close pays it nothing (S14e) */
+    int test_close_force;          /* host: its close sent past its own refusals (recovering, too late; S14f(1)) */
+    int test_close_refuse;         /* member: refuses every close proposal before its nonce (S14b(2)) */
+    int test_close_answers;        /* host: 1 member M's answer left out of the proposal, 2 its signature spoiled, */
+    int test_close_answer_member;  /*   3 its own records check of the answers skipped (S14e(2), CCL-14) */
+    long long test_close_answer_balance;   /* member: its ready answers state this balance (S14e(2)) */
     const char *test_spend_coin;   /* host: TXID:VOUT:AMOUNT:SCRIPT, one wallet coin spent to the first address (sweep.h) */
     const char *test_sweep_to;     /* hex of the destination script (default: the first receive address) */
     int test_lock_after_command;   /* lock once after the N-th command answered 200, then unlock again */
@@ -100,6 +107,8 @@ typedef struct {
     int test_max_conns;            /* the transport's max_conns (0: the default, GZ_NODE_MAX_CONNS) */
     const char *test_passphrase_file; /* unlock (or set up) from this file: the passphrase's bytes */
     int test_kdf_floor;            /* set-up at the storage library's test floor (1 pass, 8 KiB) */
+    const char *test_key_store;    /* the key store stand-in folder: KB and the store record (pfile.h, SL2-D1) */
+    int test_stay_locked;          /* stay locked (the passphrase file is not used): the locked watcher runs */
     int test_regtest;              /* --test-regtest: the local test chain (P4.6) */
     int test_standin_store;        /* the journal stand-in instead of the sealed journal (its files are read) */
     const char *test_append_batch; /* save this batch (hex: type, len, bytes ...) and stop */
@@ -114,6 +123,7 @@ typedef struct {
     int test_seed_check;           /* seed() locked, unlocked and with a storage fault: results only */
     int test_reveal_check;         /* after the unlock: reveal and words check, statuses only */              /* SIGKILL before the K-th storage write, sync or rename (store.h) */
     unsigned test_crash_after_record; /* exit once a batch holding a record of this type is durable */
+    int test_crash_record_nth;        /* ... the n-th such batch (default 1; S14d's journal points) */
     int test_sign_outcome;         /* the signing stand-in's outcome: 1 funding, 2 retry, 3 failed, 4 unfinished */
     int test_funds;                /* can_plan overridden: 0 the host's own wallet answers, 1 short, 2 cannot tell */
     int test_never_fund;           /* host: the funding and its spend-backs are never broadcast (faults.h) */
@@ -128,6 +138,7 @@ typedef struct {
     int test_abort_after_partials; /* host: the node cancels the round instead of taking its last partials;
                                     * 2: and the next attempt reuses the old outpoint (breaks H11) */
     int test_unfinished_ms;        /* member: an Unfinished round is Abandoned after this long (S9) */
+    int test_pay_live;             /* every channel a design-2 factory's past the gate: payments run (rev206b M-2) */
     int test_sign_delay_ms;        /* ... reported this long after the hand-off */
     int test_ready_cap;            /* a member's ready built in this many bytes (an over-limit ready: K1) */
     int test_sign_tick_ms;         /* the signing engine's tick (0: its own, 1 s) */

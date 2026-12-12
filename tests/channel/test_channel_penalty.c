@@ -26,7 +26,9 @@
 
 static secp256k1_context *ctx;
 static sim_t S;
+static gz_ch_penalty_scratch_t pen_sc;   /* gz_ch_penalties' work space */
 
+#if GZ_CH_RULE_OFF == 0 /* used only by two_payments_revoked below */
 static void hash_of(uint8_t pre[32], uint8_t h[32], int k)
 {
     memset(pre, 0, 32);
@@ -34,11 +36,13 @@ static void hash_of(uint8_t pre[32], uint8_t h[32], int k)
     pre[1] = 0x9e;
     gz_ch_sha256(pre, 32, h);
 }
+#endif
 
 /* Parse a signed penalty back for the checks: its one output's value and
  * script, its input, and (rebuilt from the revoked state) its validity. */
 static uint64_t fee_at(uint64_t rate, uint64_t vsize) { return (rate * vsize + 999) / 1000; }
 
+#if GZ_CH_RULE_OFF == 0 /* the helpers below are used only by the checks inside this block */
 /* A channel where the member holds 400,000, then two payments pending in
  * the host's commitment n (one each way), and then n revoked. Returns n. */
 static inline uint64_t two_payments_revoked(void)
@@ -74,7 +78,6 @@ static inline const sim_pf_t *pf_of(const sim_node_t *nd, uint64_t n)
     return NULL;
 }
 
-#if GZ_CH_RULE_OFF == 0
 /* ---- SIM-CH-5: the host publishes revoked n with two payments; only the
  * penalty file answers, output by output ---- */
 static void sim_ch_5(void)
@@ -142,7 +145,7 @@ static void sim_ch_5(void)
     CHECK(t0 == 1 && t1 == 2 && t2 == 2);
     /* each one spends its output: the signed bytes verify, rebuilt here from
      * public data with the signature from the file */
-    CHECK(gz_ch_penalties(ctx, &st, S.w.payout, 34, rebuilt, GZ_CH_MAX_PENALTY, &np) == GZ_CH_OK && np == 5);
+    CHECK(gz_ch_penalties(ctx, &st, S.w.payout, 34, rebuilt, GZ_CH_MAX_PENALTY, &np, &pen_sc) == GZ_CH_OK && np == 5);
     for (i = 0; i < np; i++) {
         const gz_ch_penalty_signed_t *p = &pf->pen[i];
         const uint8_t *sig;
@@ -218,7 +221,7 @@ static void sim_ch_5a(void)
     chw_state(&S.w, &st, 300000);
     memcpy(st.pcp_host, point, 33);
     memcpy(st.pcp_member, point, 33);
-    CHECK(gz_ch_penalties(ctx, &st, S.w.payout, 34, pen, GZ_CH_MAX_PENALTY, &np) == GZ_CH_OK && np == 1);
+    CHECK(gz_ch_penalties(ctx, &st, S.w.payout, 34, pen, GZ_CH_MAX_PENALTY, &np, &pen_sc) == GZ_CH_OK && np == 1);
     if (!GZ_CH_RULE(GZ_CH_RULE_PENALTY_RATE)) {
         /* (a) the rung at r_min: at a market of 5 sat/vB for all of W it is
          * never mined, and the host's delayed path takes the to_local */
@@ -240,7 +243,7 @@ static void sim_ch_5a(void)
         memcpy(st.pcp_host, point, 33);
         memcpy(st.pcp_member, point, 33);
         CHECK(gz_ch_build_commitment(ctx, &st, GZ_CH_SIDE_HOST, &c) == GZ_CH_OK && c.host_main == to_local[k]);
-        CHECK(gz_ch_penalties(ctx, &st, S.w.payout, 34, pen, GZ_CH_MAX_PENALTY, &np) == GZ_CH_OK && np == 1);
+        CHECK(gz_ch_penalties(ctx, &st, S.w.payout, 34, pen, GZ_CH_MAX_PENALTY, &np, &pen_sc) == GZ_CH_OK && np == 1);
         CHECK(pen[0].target == 0 && pen[0].spent.value == to_local[k]);
         if (k == 0) {
             CHECK(pen[0].fee == fee_at(10000, pen[0].vsize) && pen[0].tx.out[0].value == 2800 - pen[0].fee);

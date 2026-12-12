@@ -2,6 +2,10 @@
 
 Specification draft 4, 2026-12-03. **Draft 4 adds the record `payout_index` and notes a snapshot rollback for the signing checks (section "Changes in draft 4"); it is not itself reviewed.** Draft 3, 2026-11-12. Draft 3 folds in `spec/storage-encryption.md` draft 3: from the first build every file is encrypted (owner decision 13), so the header, the entry framing, the limits and the guard file below are storage's, and a mark file holds the journal's high-water mark. The write, sync, mark and confirm rules, the order rules, the torn-tail rule and the restore rules are unchanged. Draft 2 corrected draft 1 after the third, joint review of the five Slice 1 specifications (`docs/reviews/spec-review-3.md`), which found its torn-tail rule and its restore section wrong. Neither draft 2 nor draft 3 has itself been reviewed. The file-based journal that slice 1 needs (`docs/SLICES.md`: "A file-based journal"). It implements the storage side of the runner contract in `core/gazpacho/include/gazpacho/runner.h`. Items marked **(open)** are listed at the end. Draft 1's "(prov.)" marks are gone: `safety-rule.md` and `signing-round.md` draft 4 settle them.
 
+## Changes, 2026-12-10: the channel part's two records of its own (SL2-E2b)
+
+- **Registry rows for `chan_spend` (`0x00050016`) and `payment_state` (`0x00060010`).** The channel part (`core/node/chanpart.c`) has written both since SL2-E2b, and the reader knows them, but 9.2 had no rows for them. They are added as written: `chan_spend` is anchored and saved before the broadcast it records (register row 234); `payment_state` is a payment-engine batch with none of P1 to P7, not anchored. No number changes; neither code was used by anything else (C365).
+
 ## Changes, 2026-12-09: `funding_status` field numbers (C428)
 
 **Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** Not itself reviewed. Two branches each gave `funding_status` field 42 a meaning: `why` (the hostile suite's `fund_late`, merged first) and the member's profile (piece C4). Field 42 stays `why`; the profile moves to the next even field free on every branch.
@@ -9,6 +13,7 @@ Specification draft 4, 2026-12-03. **Draft 4 adds the record `payout_index` and 
 | Change | Where |
 |---|---|
 | `funding_status` field 44: the profile the zero-balance gate derived at the ack (`u8`: 1 INTERIM, 2 design 2), on a member's first status only; it was 42 before C428, never on a released build. No two fields of one record type share a number: `tools/check-field-numbers.py`, test `journal_fields_unique` | 9 |
+
 ## Changes, 2026-12-09: the cooperative close (`close.md`)
 
 **Built on tentative owner decisions (2026-12-07) and decision register row 252; not itself reviewed.** A marked, dated exception to the frozen proto specs (D2B-19). SAFE lane (the journal).
@@ -19,6 +24,7 @@ Specification draft 4, 2026-12-03. **Draft 4 adds the record `payout_index` and 
 | `exposure` and `round_signed` under purpose 4: the close in place of the tree and the funding transaction | 9.1, round records |
 | Numbering fix (coordinator decision C435): `close_plan` is `0x00070026` and `close_status` `0x00070028` (draft 2's `0x00070022` and `0x00070024` belong to others: #181's `exit_hold`, and main's journal test's unused type); `close_approval` is `0x000d0028` | 9.1 |
 | `exit_ended` `ended_how` 6 `all_signed_close` written at the close's burial, with the member's amount | 9.1 |
+| New Exit record `0x0007002a` `close_basis` (both; the node's own, beside `exit_live` or `exit_hold`): what a party holds of a Live factory for its close, since the lobby and the creation round leave memory | 9.1 |
 
 ## Changes, 2026-12-08: the signer's tree inputs (Slice 1.5, P5 build step 5; TENTATIVE)
 
@@ -464,6 +470,7 @@ Numbered after cross-spec review 1, under the same rules: `u32`, the high 16 bit
 | `0x00070024` | `exit_hold` | Host only: the tree's build inputs (the signer slot, the terms' tree parameters, every participant's factory key, the funding outpoint, amount and script; `spec/exit.md` 6.8). TENTATIVE | The funding's signature and broadcast: saved when the check before funding passes, ahead of them (a factory checked by an older build: in the batch of `exit_plan` that makes it live). Kept for the factory's life: compaction never drops it while the factory's `exit_plan` is kept, or, before a plan, while its funding can still go live | Slice 1.5 (INTERIM) |
 | `0x00070026` | `close_plan` | Host (`close.md` 9, H40). The close check's `check_id`; for each member its amount b and the commitment number it was read at; the host's receive index and script; `close_feerate`; the tip. One record per close check, replaced only by a new check | The first `round_propose` of the check; in the same batch as the host's `round_started` | The cooperative close piece |
 | `0x00070028` | `close_status` | Both (`close.md` 7, 8). The funding outpoint; the close's txid; the round id; the member's amount (0 if none); state: 1 held, 2 sent, 3 seen, 4 confirmed at height h, 5 buried, 6 dead (the funding output spent otherwise and buried), with height and block hash | Member: the close's first broadcast (state 1 in the batch with `round_signed`); the host likewise. The member's burial batch also holds `exit_ended` and the bundle's removal of the factory | The cooperative close piece |
+| `0x0007002a` | `close_basis` | Both (the node's own; `close.md` 9). What a party holds of a Live factory for its cooperative close, since its lobby and creation round leave memory: the scope; the role; the funding outpoint, amount and script; every participant's factory key, contribution key and binding (host first); this party's index; E; the terms' version and frozen digest; the chain; the close's rate floor and ceiling; the host's key and this party's lobby key pair (epoch, index); a member's host address. One per factory, replaced by a later attempt's check before funding (host) | Member: in the batch of `exit_live` that marks the factory Live. Host: in the batch of `exit_hold` at the check before funding | The cooperative close piece |
 
 **Watch (0x0008)**
 
@@ -537,6 +544,8 @@ Built on tentative owner decisions (2026-12-07); not itself reviewed; SAFE lane.
 | `0x00050010` | `local_secret` | Host | Its random per-commitment secrets for the numbers whose points it has sent or is about to send (`exit.md` CH-OP-3) | The message carrying the point (`open_channel`, `channel_ready`, `revoke_and_ack`) | No |
 | `0x00050012` | `refused` | Member | An `update_refused` sent: the update, its id and the limit (`messages.md` 14.8) | `update_refused` | No |
 | `0x00050014` | `channel_status` | Both | Frozen (CN-18, `exit_started`), failed (13.3) or closing (`close_request` sent or received), with the reason and the tip | `close_request`; the first action of the new status | No |
+| `0x00050016` | `chan_spend` | Member | An automatic spend of the channel (its penalties, register row 234): the channel's spend count after it, whether the channel is on chain, and the txids broadcast | The broadcast it records | Yes |
+| `0x00050018` | `locked_claim` | Member | One claim of the locked watcher's log `watch.gzl`, recorded at the next unlocked start (`storage-encryption.md` 8.7.4 rule 6; owner Q10): field 4 the claim's 117 bytes (`written_while_locked` = 1), field 6 `chain_checked` (0 when recorded; a second record with 1 once the chain shows the penalty spending the outpoint the node's **own** penalty spends). Recorded only for a penalty the node's own penalty file holds; shown as fact only with `chain_checked` = 1. The log is started again once this batch is durable | Contacting the host (the claims are recorded before any peer message) | Yes |
 
 **S1 is anchored too** (2026-12-08; a [DEVIATION], stricter than `channel.md` 9.4, which marks S2 to S4 in draft 1.3). A rollback that loses S1 lets the member co-sign a second host commitment of the same number, which CN-13 exists to prevent: one secret would then revoke both, and the tower would know only one. S5 is anchored because it sits in the creation round's batch, which is already anchored (`round_signed`).
 
@@ -551,6 +560,7 @@ Built on tentative owner decisions (2026-12-07); not itself reviewed; SAFE lane.
 | `0x0006000a` | `forward_preimage` | Host | **P4**: the `forward` it belongs to, the preimage | The host's record of any commitment containing the fulfil's removal (its S2 mirror on `ch_out`), in an earlier batch or the same one. So also before its next `revoke_and_ack` or `commitment_signed` on `ch_out`, and any message on `ch_in` (decision S2-D4; `payment.md` PM-11 step 3, fix round 1) | Yes |
 | `0x0006000c` | `forward_resolved` | Host | **P7**: the `forward`, how it ended (fulfilled upstream, failed back with its code) | Failing back on `ch_in` | No |
 | `0x0006000e` | `payment_result` | Payer, payee | **P6**: `done` (with the preimage, for the payer) or `failed` (with the reason), once the removal is irrevocably committed | Showing `done` or `failed` | No |
+| `0x00060010` | `payment_state` | Payer, payee, host | The payment engine's whole state after a call that saves but writes none of P1 to P7 (the channel part's; its fields stay with the code tables, open point 3) | The actions of the call that saved it | No |
 
 **Order rules** (checked on reading, as 3.4's). A Channel record other than `channel_open` needs a `channel_open` of its `channel_id` in an earlier batch or its own. `revocation_in` for n needs a `signed_other` covering n + 1, and its numbers strictly increase. `release` needs a `payment_in` with the same HTLC id. `forward_preimage` and `forward_resolved` need their `forward`. A `forward_preimage` in a later batch than the host's S2 mirror of a commitment that removes its payment by a fulfil is a corrupt journal. A second `forward` for one (`ch_in`, HTLC id), or a second `payment_out` for one `request_id`, is a corrupt journal.
 

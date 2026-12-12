@@ -27,24 +27,38 @@
  *         txconf TXID HEIGHT CONF | txgone TXID TX_CONFIRMED, TX_UNCONFIRMED
  *         result TXID ok|refused|nonfinal       BROADCAST_RESULT
  *         owed SAT                              gz_xe_set_owed
- *         hostspend TXID V AMOUNT SCRIPT         prints "hostspend HEX": a spend of that output
- *                                               to the host's key, signed by the host alone
- *                                               (BIP 340 with its own key; RD2-9)
  *         commitment FEE                        prints "commitment HEX": the host and the
  *                                               member's spend of the channel output,
  *                                               paying the host (the host's commitment)
- *       Actions: "save TYPE", "broadcast HEX", "package PARENT CHILD",
+ *         hostspend TXID V AMOUNT SCRIPT         prints "hostspend HEX": a spend of that output
+ *                                               to the host's key, signed by the host alone
+ *                                               (BIP 340 with its own key; RD2-9)
+ *       Actions: "save TYPE BATCH HEX [index I state S kind K]" (the
+ *       three for a step record: where a crash test stops), "broadcast HEX", "package PARENT CHILD",
  *       "watch TXID V", "watchtx TXID", "unwatch TXID V", "log TEXT",
  *       "bump FEE", "ended HOW". TXIDs in display order throughout. The bump
  *       port signs the child with the member's payout key (key path), paying
  *       the member's own output back to its payout script less the fee asked.
+ *   exit_regtest bundle N RATE TXID VOUT AMOUNT E OWN DIR STORE CHAIN
+ *       As run, then the unlocked node's side of W3 (DESIGN-2-BUILD 4.1): the
+ *       factory's exit_plan and payouts_held records, as the engine saved
+ *       them, into the bundle DIR/watch.gzw (gazpacho/exit_bundle.h), sealed
+ *       under the key store's KB (STORE/kb, made when missing) for the chain
+ *       CHAIN (64 hex). Prints the facts and "bundle BYTES", then "end".
+ *   exit_regtest locked DIR STORE CHAIN
+ *       The locked watcher (W3): no tree, no keys, no journal; only the
+ *       bundle and KB. Loads its entry into a member engine whose port signs
+ *       nothing (gz_xb_load), prints the facts it holds (from the bundle
+ *       alone), then serves the commands of `run`.
  * Exit 0 on "quit", 1 on a refusal, 2 on bad arguments. */
 #include "../tree/tree_test.h"
 #include "gazpacho/command.h"
 #include "gazpacho/envelope.h"
+#include "gazpacho/exit_bundle.h"
 #include "gazpacho/exit_engine.h"
+#include "gz_storage_files.h"
 #include "gazpacho/tree_import.h"
-#include "superscalar/musig.h"
+#include "exit_test_keys.h"   /* the test keys and every signature, under signer/ (signer/tests) */
 
 static gz_tree_t TREE;
 static gz_payouts_t PAY;
@@ -53,15 +67,13 @@ static gz_xe_held_t HELD;
 static gz_xe_t X;
 static uint8_t HOST[33], MEMBERS[GZ_TREE_MAX_MEMBERS][33], SCRIPTS[GZ_TREE_MAX_MEMBERS][34];
 static uint8_t SIGS[GZ_TREE_MAX_NODES][64], PSIGS[GZ_PAYOUT_MAX][64];
-static secp256k1_keypair KPS[GZ_TREE_MAX_MEMBERS + 1], PAYKP[GZ_TREE_MAX_MEMBERS];
-static secp256k1_pubkey PKS[GZ_TREE_MAX_MEMBERS + 1];
 static uint32_t OWN;
 static uint8_t SCOPE[32];
+static FILE *JOURNAL;
+static uint64_t INCARNATION = 1, SEQUENCE;
 static gz_action_t SLOTS[GZ_XE_MAX_STEP_ACTIONS];
 static uint8_t BYTES[1u << 20];
 static gz_action_list_t OUT;
-static FILE *JOURNAL;
-static uint64_t INCARNATION = 1, SEQUENCE;
 
 static int hexbyte(const char *s, uint8_t *out)
 {
@@ -104,18 +116,8 @@ static int params_for(uint32_t n, uint64_t rate, gz_tree_params_t *p)
 static int sign(uint32_t first, uint32_t count, const uint8_t *merkle, const uint8_t sighash[32],
                 const uint8_t spent_script[34], uint8_t sig[64])
 {
-    secp256k1_keypair kps[GZ_TREE_MAX_MEMBERS + 1];
-    secp256k1_pubkey pks[GZ_TREE_MAX_MEMBERS + 1];
-    musig_keyagg_t ka;
     secp256k1_xonly_pubkey x;
-    kps[0] = KPS[0];
-    pks[0] = PKS[0];
-    for (uint32_t i = 0; i < count; i++) {
-        kps[1 + i] = KPS[1 + first + i];
-        pks[1 + i] = PKS[1 + first + i];
-    }
-    return musig_aggregate_keys(test_ctx(), &ka, pks, (size_t)count + 1)
-           && musig_sign_taproot(test_ctx(), sig, sighash, kps, (size_t)count + 1, &ka, merkle)
+    return gzst_xk_sign_tree(test_ctx(), first, count, merkle, sighash, sig)
            && secp256k1_xonly_pubkey_parse(test_ctx(), &x, spent_script + 2)
            && secp256k1_schnorrsig_verify(test_ctx(), sig, sighash, 32, &x);
 }
@@ -192,18 +194,21 @@ static int bump(void *ctx, const uint8_t scope[32], const uint8_t txid[32], uint
     (void)ctx;
     if (memcmp(scope, SCOPE, 32) != 0 || fee + 330u > amount || cap < 256) return 0;
     if ((n = spend_one(txid, vout, amount, fee, SCRIPTS[OWN], SCRIPTS[OWN], u, sh)) == 0) return 0;
-    if (!secp256k1_schnorrsig_sign32(test_ctx(), sig, sh, &PAYKP[OWN], NULL)) return 0;
+    if (!gzst_xk_sign_payout(test_ctx(), OWN, sh, sig)) return 0;
     *tx_len = with_sig(u, n, sig, tx);
     printf("bump %llu\n", (unsigned long long)fee);
     return 1;
 }
 
+static unsigned SAVES;
 static void put_actions(void)
 {
     for (size_t i = 0; i < OUT.count; i++) {
         const gz_action_t *a = &OUT.slots[i];
         switch (a->kind) {
         case GZ_ACTION_SAVE:
+            /* "save TYPE BATCH HEX": the record as saved, BATCH counting the engine's saves;
+             * with a JOURNAL, the record is appended to it first */
             SEQUENCE++;
             for (size_t k = 0; k < a->u.save.n_records; k++) {
                 const gz_record_t *r = &a->u.save.records[k];
@@ -215,7 +220,8 @@ static void put_actions(void)
                     fprintf(JOURNAL, "\n");
                     fflush(JOURNAL);
                 }
-                printf("save %08x", (unsigned)r->type);
+                printf("save %08x %u ", (unsigned)r->type, SAVES);
+                print_hex(r->bytes.data, r->bytes.len);
                 if (r->type == GZ_XE_REC_STEP) {   /* index, state and kind: where a crash test stops */
                     if (gz_rec_find(r->bytes, 2, &v) == 1 && v.len == 2) printf(" index %u", (unsigned)(v.data[0] << 8 | v.data[1]));
                     if (gz_rec_find(r->bytes, 6, &v) == 1 && v.len == 1) printf(" state %u", v.data[0]);
@@ -223,6 +229,7 @@ static void put_actions(void)
                 }
                 printf("\n");
             }
+            SAVES++;
             break;
         case GZ_ACTION_BROADCAST:
             printf("broadcast ");
@@ -322,24 +329,6 @@ static int serve(void)
             printf("end\n");
             fflush(stdout);
             continue;
-        } else if (sscanf(line, "hostspend %79s %llu %llu %79s", a, &u1, &u2, b) == 4 && txid_in(a, c.txid) && strlen(b) == 68) {
-            /* the host alone: its own key signs the key-path spend of an output whose key
-             * is the host's and its members' aggregate; a node must refuse it */
-            uint8_t u[128], sh[32], sig[64], spent[34], host_script[34], tx[256];
-            size_t n2;
-            for (int i = 0; i < 34; i++)
-                if (!hexbyte(b + 2 * i, &spent[i])) return 2;
-            host_script[0] = 0x51; host_script[1] = 0x20;
-            memcpy(host_script + 2, HOST + 1, 32);
-            if ((n2 = spend_one(c.txid, (uint32_t)u1, u2, 300, host_script, spent, u, sh)) == 0
-                || !secp256k1_schnorrsig_sign32(test_ctx(), sig, sh, &KPS[0], NULL))
-                return 1;
-            n2 = with_sig(u, n2, sig, tx);
-            printf("hostspend ");
-            print_hex(tx, n2);
-            printf("\nend\n");
-            fflush(stdout);
-            continue;
         } else if (sscanf(line, "commitment %llu", &u1) == 1) {
             /* the host's commitment: the channel output to the host, signed by its signers */
             const gz_payout_t *q = NULL;
@@ -359,6 +348,24 @@ static int serve(void)
             printf("\nend\n");
             fflush(stdout);
             continue;
+        } else if (sscanf(line, "hostspend %79s %llu %llu %79s", a, &u1, &u2, b) == 4 && txid_in(a, c.txid) && strlen(b) == 68) {
+            /* the host alone: its own key signs the key-path spend of an output whose key
+             * is the host's and its members' aggregate; a node must refuse it */
+            uint8_t u[128], sh[32], sig[64], spent[34], host_script[34], tx[256];
+            size_t n2;
+            for (int i = 0; i < 34; i++)
+                if (!hexbyte(b + 2 * i, &spent[i])) return 2;
+            host_script[0] = 0x51; host_script[1] = 0x20;
+            memcpy(host_script + 2, HOST + 1, 32);
+            if ((n2 = spend_one(c.txid, (uint32_t)u1, u2, 300, host_script, spent, u, sh)) == 0
+                || !gzst_xk_sign_host(test_ctx(), sh, sig))
+                return 1;
+            n2 = with_sig(u, n2, sig, tx);
+            printf("hostspend ");
+            print_hex(tx, n2);
+            printf("\nend\n");
+            fflush(stdout);
+            continue;
         } else if (strncmp(line, "quit", 4) == 0) {
             return check_done();          /* no CHECK failed: "RESULT: PASS (0 checks)" on stdout */
         } else {
@@ -368,6 +375,127 @@ static int serve(void)
         if (!feed(&c)) { fprintf(stderr, "the engine failed on: %s", line); return 1; }
     }
     return 0;
+}
+
+/* ---- W3: the bundle (the unlocked node writes it, the locked watcher reads it) ---- */
+
+static int file_read(const char *path, uint8_t *buf, size_t cap, size_t *len)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    *len = fread(buf, 1, cap, f);
+    int ok = !ferror(f) && fgetc(f) == EOF;   /* the whole file, nothing past cap */
+    fclose(f);
+    return ok;
+}
+
+static int file_write(const char *path, const uint8_t *buf, size_t len)
+{
+    FILE *f = fopen(path, "wb");
+    if (!f) return 0;
+    int ok = fwrite(buf, 1, len, f) == len;
+    return fclose(f) == 0 && ok;
+}
+
+static int hex32(const char *s, uint8_t out[32])
+{
+    if (strlen(s) != 64) return 0;
+    for (int i = 0; i < 32; i++)
+        if (!hexbyte(s + 2 * i, &out[i])) return 0;
+    return 1;
+}
+
+static int store_kb(const char *store, uint8_t kb[32], int create)
+{
+    char p[4096];
+    size_t n = 0;
+    snprintf(p, sizeof p, "%s/kb", store);
+    if (file_read(p, kb, 32, &n) && n == 32) return 1;
+    if (!create || gz_sc_random(kb, 32) != GZ_SC_OK) return 0;
+    return file_write(p, kb, 32);
+}
+
+static uint8_t BUNDLE[1u << 20], CONTENTS[1u << 20], ENTRY[1u << 19];
+
+static void print_facts(void)
+{
+    printf("B %u\n", PLAN.c.B);
+    for (uint16_t k = 0; k < PLAN.n_nodes; k++) {
+        printf("node %u txid ", k);
+        print_txid(PLAN.node[k].txid);
+        printf(" tx ");
+        print_hex(PLAN.step[k].tx, PLAN.step[k].len);
+        printf("\n");
+    }
+    for (size_t j = 0; j < HELD.n; j++) {
+        printf("held %zu kind %u txid ", j, HELD.p[j].kind);
+        print_txid(HELD.p[j].txid);
+        printf(" spent ");
+        print_txid(HELD.p[j].spent.txid);
+        printf(" %u own %u amount %llu tx ", HELD.p[j].spent.vout, HELD.p[j].own_index, (unsigned long long)HELD.p[j].own_amount);
+        print_hex(HELD.p[j].tx, HELD.p[j].len);
+        printf("\n");
+    }
+}
+
+/* The records of the saves in OUT: the plan and the payouts, as the journal holds them. */
+static int bundle_write(const char *dir, const char *store, const char *chainhex)
+{
+    gz_bytes_t plan = { NULL, 0 }, held = { NULL, 0 }, e;
+    uint8_t kb[32], chain[32], id[16];
+    size_t el = 0, cl = 0, bl = 0;
+    char p[4096];
+    for (size_t i = 0; i < OUT.count; i++) {
+        const gz_action_t *a = &OUT.slots[i];
+        if (a->kind != GZ_ACTION_SAVE) continue;
+        for (size_t k = 0; k < a->u.save.n_records; k++) {
+            if (a->u.save.records[k].type == GZ_XE_REC_PLAN) plan = a->u.save.records[k].bytes;
+            if (a->u.save.records[k].type == GZ_XE_REC_PAYOUTS_HELD) held = a->u.save.records[k].bytes;
+        }
+    }
+    if (!plan.data || !held.data || !hex32(chainhex, chain) || !store_kb(store, kb, 1)) return 0;
+    if (gz_xb_entry(SCOPE, plan, held, ENTRY, sizeof ENTRY, &el) != GZ_XB_OK) return 0;
+    e.data = ENTRY;
+    e.len = el;
+    if (gz_xb_contents(&e, 1, CONTENTS, sizeof CONTENTS, &cl) != GZ_XB_OK || gz_sc_random(id, 16) != GZ_SC_OK) return 0;
+    if (gz_sc_bundle_seal(kb, chain, id, 1, CONTENTS, cl, BUNDLE, sizeof BUNDLE, &bl) != GZ_SC_OK) return 0;
+    snprintf(p, sizeof p, "%s/watch.gzw", dir);
+    if (!file_write(p, BUNDLE, bl)) return 0;
+    printf("bundle %zu\n", bl);
+    return 1;
+}
+
+static int locked_main(const char *dir, const char *store, const char *chainhex)
+{
+    static const gz_xe_port_t locked = { NULL, NULL, NULL, NULL };   /* signs nothing */
+    uint8_t kb[32], chain[32], id[16];
+    uint64_t counter = 0;
+    size_t bl = 0, cl = 0;
+    gz_bytes_t c, e;
+    gz_xb_err_t r;
+    int more = 1;
+    char p[4096];
+    if (!hex32(chainhex, chain) || !store_kb(store, kb, 0)) { fprintf(stderr, "no key store\n"); return 2; }
+    snprintf(p, sizeof p, "%s/watch.gzw", dir);
+    if (!file_read(p, BUNDLE, sizeof BUNDLE, &bl)) { fprintf(stderr, "no bundle\n"); return 1; }
+    if (gz_sc_bundle_open(kb, chain, BUNDLE, bl, id, &counter, CONTENTS, sizeof CONTENTS, &cl) != GZ_SC_OK) {
+        fprintf(stderr, "the bundle does not open\n");
+        return 1;
+    }
+    c.data = CONTENTS;
+    c.len = cl;
+    if (gz_xb_contents_get(c, 0, &e) != 1) { fprintf(stderr, "no entry\n"); return 1; }
+    if ((r = gz_xb_load(&X, &locked, e)) != GZ_XB_OK) { fprintf(stderr, "entry refused %u\n", (unsigned)r); return 1; }
+    memcpy(SCOPE, X.scope, 32);
+    PLAN = X.plan;
+    HELD = X.held;
+    OWN = X.plan.member;
+    print_facts();
+    gz_action_list_init(&OUT, SLOTS, sizeof SLOTS / sizeof SLOTS[0], BYTES, sizeof BYTES);
+    gz_action_list_reset(&OUT);
+    if (gz_xe_resume(&X, &OUT, &more) != GZ_OK || more) { fprintf(stderr, "resume failed\n"); return 1; }
+    put_actions();
+    return serve();
 }
 
 int main(int argc, char **argv)
@@ -380,6 +508,13 @@ int main(int argc, char **argv)
     uint8_t internal[32], out_key[32];
     char label[64];
     int refused = -1;
+    int bundle = 0;
+    if (gz_sc_init() != GZ_SC_OK) return 1;
+    if (argc == 5 && strcmp(argv[1], "locked") == 0) return locked_main(argv[2], argv[3], argv[4]);
+    if (argc == 12 && strcmp(argv[1], "bundle") == 0) {
+        bundle = 1;
+        argc = 9;                                  /* the rest are run's */
+    }
     if (argc < 4) { fprintf(stderr, "usage: see the top of tests/regtest/exit_regtest.c\n"); return 2; }
     uint32_t n = (uint32_t)strtoul(argv[2], NULL, 10);
     uint64_t rate = strtoull(argv[3], NULL, 10);
@@ -390,22 +525,19 @@ int main(int argc, char **argv)
         if (i == 0) snprintf(label, sizeof label, "host");
         else snprintf(label, sizeof label, "member %u factory", i);
         test_secret(label, sk);
-        if (!secp256k1_keypair_create(test_ctx(), &KPS[i], sk) || !secp256k1_keypair_pub(test_ctx(), &PKS[i], &KPS[i])) return 1;
+        if (!gzst_xk_factory(test_ctx(), i, sk, NULL)) return 1;
         if (i == 0) test_pub(label, HOST);
         else test_pub(label, MEMBERS[i - 1]);
     }
     for (uint32_t i = 0; i < n; i++) {
         uint8_t pub[33], sk[32];
-        secp256k1_xonly_pubkey xo;
-        int parity;
         snprintf(label, sizeof label, "member %u payout", i + 1);
         test_pub(label, pub);
         test_secret(label, sk);
         SCRIPTS[i][0] = 0x51; SCRIPTS[i][1] = 0x20;
         memcpy(SCRIPTS[i] + 2, pub + 1, 32);
         /* the payout script is the key itself (no tweak): BIP 340 signs with the even-y key */
-        if (!secp256k1_keypair_create(test_ctx(), &PAYKP[i], sk) || !secp256k1_keypair_xonly_pub(test_ctx(), &xo, &parity, &PAYKP[i]))
-            return 1;
+        if (!gzst_xk_payout(test_ctx(), i, sk)) return 1;
     }
     if (!cr.agg_tweak(cr.ctx, HOST, (const uint8_t(*)[33])MEMBERS, n, NULL, internal, out_key)) return 1;
     if (strcmp(argv[1], "params") == 0) {
@@ -414,7 +546,7 @@ int main(int argc, char **argv)
         printf("\n");
         return 0;
     }
-    if (strcmp(argv[1], "run") != 0 || (argc != 9 && argc != 10) || strlen(argv[4]) != 64) { fprintf(stderr, "bad arguments\n"); return 2; }
+    if ((!bundle && strcmp(argv[1], "run") != 0) || (argc != 9 && !(argc == 10 && !bundle)) || strlen(argv[4]) != 64) { fprintf(stderr, "bad arguments\n"); return 2; }
     memset(&in, 0, sizeof in);
     if (!txid_in(argv[4], in.funding_txid)) return 2;
     in.profile = GZ_TREE_PROFILE_D2;
@@ -525,22 +657,11 @@ int main(int argc, char **argv)
             if (gz_xe_set_payouts(&X, &HELD, &OUT, &refused) != GZ_OK || refused) { fprintf(stderr, "payouts refused %d\n", refused); return 1; }
         }
     }
-    printf("B %u\n", PLAN.c.B);
-    for (uint16_t k = 0; k < PLAN.n_nodes; k++) {
-        printf("node %u txid ", k);
-        print_txid(PLAN.node[k].txid);
-        printf(" tx ");
-        print_hex(PLAN.step[k].tx, PLAN.step[k].len);
-        printf("\n");
-    }
-    for (size_t j = 0; j < HELD.n; j++) {
-        printf("held %zu kind %u txid ", j, HELD.p[j].kind);
-        print_txid(HELD.p[j].txid);
-        printf(" spent ");
-        print_txid(HELD.p[j].spent.txid);
-        printf(" %u own %u amount %llu tx ", HELD.p[j].spent.vout, HELD.p[j].own_index, (unsigned long long)HELD.p[j].own_amount);
-        print_hex(HELD.p[j].tx, HELD.p[j].len);
-        printf("\n");
+    print_facts();
+    if (bundle) {
+        if (!bundle_write(argv[9], argv[10], argv[11])) { fprintf(stderr, "the bundle was not written\n"); return 1; }
+        printf("end\n");
+        return 0;
     }
     put_actions();
     return serve();

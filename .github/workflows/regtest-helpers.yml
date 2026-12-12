@@ -17,6 +17,7 @@ on:
   pull_request:
     paths:
       - tools/esplora-regtest.py
+      - tools/electrs_format.py
       - tests/program/regtest_kit.py
       - tests/program/regtest_helpers.py
       - tests/program/slice1.py

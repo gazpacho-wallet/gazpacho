@@ -80,6 +80,7 @@
 #define GZ_XE_ST_SENT      4
 #define GZ_XE_ST_CONFIRMED 5
 #define GZ_XE_ST_BURIED    6
+#define GZ_XE_ST_LAST      6   /* the highest state: a new state moves it (api_exit.h's list must grow; program/api_lobby.c asserts it, check_static.py checks it) */
 
 /* exit_started reasons (exit.md 6.1). */
 #define GZ_XE_WHY_USER         1
@@ -106,7 +107,7 @@
 #define GZ_XE_END_PENALTY_TAKEN    13
 #define GZ_XE_END_VOID_FUNDING     14
 #define GZ_XE_END_MIXED            15
-#define GZ_XE_END_MAX              15
+#define GZ_XE_END_MAX              15  /* the highest ended_how: a new one moves it (api_exit.h's list must grow; program/api_lobby.c asserts it, check_static.py checks it) */
 
 /* Step kinds (the bundle's B4 kinds, exit_step field 10): the tree's, and
  * design 2's payout (with the shared outpoint it spends) and distribution. */
@@ -459,6 +460,15 @@ gz_status_t gz_xe_set_plan(gz_xe_t *x, const gz_xe_plan_t *plan, gz_action_list_
  * member's). *refused: 0 started, or a refusal. */
 gz_status_t gz_xe_begin(gz_xe_t *x, const gz_xe_plan_t *plan, uint8_t reason, uint32_t rate, gz_action_list_t *out,
                         int *refused);
+
+/* The cooperative close buried at depth B (spec/close.md 8; journal.md
+ * exit_ended): exit_ended with ended_how 6 joins the batch at `save_at` of
+ * `out` (the one holding close_status 5; SIZE_MAX: a batch of its own), and
+ * every watch of the engine is dropped. No exit_started is written: a close
+ * is not an exit (the load rule takes ended_how 6 alone). Also after a start
+ * (a member that began to leave alone and whose close won). *refused:
+ * GZ_XE_REFUSED_STARTED when it has already ended, else 0. */
+gz_status_t gz_xe_end_closed(gz_xe_t *x, gz_action_list_t *out, size_t save_at, int *refused);
 
 /* Release held outpoints (6.8, "Release"): after a start, every one of
  * ops[0..n) held below the floor. Appends the save of exit_release (the

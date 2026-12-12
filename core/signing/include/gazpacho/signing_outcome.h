@@ -21,7 +21,13 @@ typedef enum {
     /* Host: no further attempt can succeed: the builder refused the hand-off
      * (deterministic: the frozen terms will not build), or the signing budget
      * is spent with the round in flight (cancel reason 3). */
-    GZ_SIGN_OUTCOME_FAILED
+    GZ_SIGN_OUTCOME_FAILED,
+    /* Purpose 4, the cooperative close (spec/close.md 6.4 steps 5 and 6): this party holds the close fully
+     * signed, its round_signed just saved (the embedding's close_status 1 joins that batch: close.md 7.2 MJ3,
+     * 7.3 HJ2). Reported once per round, after the engine's save and before anything it sends. The round
+     * then stays Complete (a member) or Done (the host), unresolved, until the embedding resolves it from the
+     * chain (gz_sign_resolve: LIVE for the close buried, DEAD for the funding spent otherwise). */
+    GZ_SIGN_OUTCOME_CLOSE_HELD
 } gz_sign_outcome_kind_t;
 
 typedef struct {

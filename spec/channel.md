@@ -14,6 +14,8 @@ It rests on these decisions, all tentative as of 2026-12-07 unless marked otherw
 - **Owner decision 1 (2026-12-03): design 2 before any member holds a balance**, which is the zero-balance gate of `safety-rule.md` 12 (section 14 here).
 - **Owner decision 9 (2026-11-12): advanceless trees** and one member per leaf (K = 1), so in 1.0.0 the channel's funding output never moves (`exit.md` CH-22).
 
+[MILESTONE-ONLY] MT-10, Advanceless tree. Here: the advanceless tree and K = 1 under this channel: one member, a funding output that never moves. Real 1.0: shared leaves (K > 1) whose sales chain new pseudo-Spilman states, and at most one timed layer if signet shows stock running out. Designed: `docs/full-scope/02-liquidity-sales.md` 4; `docs/full-scope/03-timed-levels.md` 4.
+
 Companion documents: `exit.md` (sections 3 to 7 and 10.1: CH-1 to CH-25, CH-OP-1 to CH-OP-5, O-1, H14, H19), `watchtower.md`, `safety-rule.md` (C3, C6, C8, C9, C12, C13, R6, R8, 4.1, 4.3, 12), `signing-round.md` (section 6 step 6, section 8), `messages.md`, `journal.md`, `storage-encryption.md` (8.7), `transport.md`, `terms.md`, `PROTOCOL.md`. The groundwork note `docs/research/channel-groundwork.md` (2026-11-11) holds the verified facts this draft builds on; its Part 3 outline is followed where the decisions above allow.
 
 **Sources.** The designer's posts on Delving Bitcoin are the authority on the design: topic 1143 posts 1, 16 and 26, and topic 1242 posts 1 and 2, read first-hand on 2026-12-07 [S]. Draft 1 missed 1242/1's sentence on 0-fee commitments; both reviews quote it, and 6.2 and CN-D5 now do (rev152a M4, rev152b M1). The Lightning specification: BOLT 2, 3 and 5, and the extension document `bolt-simple-taproot.md` ("Extension BOLT XX: Simple Taproot Channels"), which arrived through `lightning/bolts` pull request 995, merged 2026-05-04 [S, read 2026-12-07], and was corrected by pull request 1352 on 2026-10-19 (groundwork 1.1 [S]). Upstream SuperScalar (`src/channel.c`, `src/tapscript.c` at the pinned `50f7fa13`, not imported) is evidence only, as are LND and Eclair.
@@ -89,6 +91,8 @@ Companion documents: `exit.md` (sections 3 to 7 and 10.1: CH-1 to CH-25, CH-OP-1
 - **Revocation:** the member's own per-commitment secrets come from BOLT 3's shachain; the host's are random, as upstream, and the member stores each one (CH-OP-3). At every host revocation the member builds the penalty ladders, writes the penalty record, and sends a state blob and a backup blob to its towers; above `UNPROTECTED_MAX` it releases no payment secret until a copy has acknowledged (CH-12, CH-19, CH-20).
 - **No balance before design 2.** A channel in a factory that fails the design-2 checks holds no balance, whatever the slice (14). Slice 2 therefore needs the design-2 tree and payouts (upstream #508) imported first.
 
+[MILESTONE-ONLY] MT-11, Payouts placed only on the creation round's outputs; balance never above capacity. Here: CH-14's cap, "balance never above capacity". Real 1.0: payouts signed in every round that creates shared outputs (each sale step; each timed-layer state), a payout at E on the K > 1 leaf kickoff's output (C-16), and coverage counted for balances above capacity. Designed: `docs/full-scope/02-liquidity-sales.md` 6.3; `docs/full-scope/03-timed-levels.md` 4.
+
 ## 1. Scope and terms
 
 ### 1.1 Scope
@@ -135,9 +139,13 @@ Out, and where it lives:
 
 **CN-2. The script under design 2.** `OP_1 <Q>`, where `P = KeyAgg(host factory key, member factory key)` in the tree's signer order (MuSig2, BIP 327 v1.0.0) and `Q = P + TapTweak(x(P))·G` (BIP 86 form: the key commits to no script). There is no script path: the INTERIM host timeout leaf is gone under design 2 (`exit.md` 3.1, CH-3). The member (reader) MUST rebuild the script from the two keys and MUST refuse a tree whose channel output differs from it (`safety-rule.md` C8).
 
+[MILESTONE-ONLY] MT-12, INTERIM trees (design 1's host-only timeouts). Here: CN-3 below, the channel output under the INTERIM tree. Real 1.0: none; design 2 only (already the first milestone's money-holding design). Designed: `docs/design-2026-12/DESIGN-2-BUILD.md` 2.4.
+
 **CN-3. INTERIM.** Under the current import the channel output also commits to the host-alone timeout leaf [C: upstream `src/factory.c` `add_node`; groundwork 1.10], so a commitment must sign under that tweak. That factory never passes the zero-balance gate (14), so its channel is opened at zero balance and never updated except by `update_fee`, which moves only the host's side (8.4, CN-17; rev152a L-3).
 
 **CN-3a. One key on two outputs (design 2)** (S4, 2026-12-08; `docs/design-2026-12/DESIGN-2-BUILD.md` CH-1, D2B-18). Under design 2 the channel output is CN-2's key with the BIP 86 tweak only, no script tree (revcha L-3, 2026-12-08) (the pin built with end height 0 gives exactly that, DESIGN-2-BUILD 2.3), and the leaf kickoff's output into the leaf transaction carries **the same key** (`exit.md` 3.1). The commitments sign under that key. The member's channel engine (reader) MUST take the channel outpoint only from CN-1, from its held tree, and MUST NOT sign any spend of any other outpoint under that key; the signing round signs the leaf transaction and the channel's payout under it (CN-4), and nothing else does. A signature commits to its outpoint (BIP 341), so the only risk is a member signing what it did not build, which `safety-rule.md` C1 forbids.
+
+[MILESTONE-ONLY] MT-54, The channel bind checked against a held tree only when one is held. Here: the signer refuses a channel bind whose kickoff or leaf txid is not a transaction of the tree it holds for the scope, and binds unchecked when it holds none: a member's signer holds no tree yet, and the node's channels use a stand-in leaf until SL2-B9 (ruling C569 (c), register row 591); allowed only while the zero-balance gate keeps every member at zero. Real 1.0: a tree hold in the signer for both roles, built there from the terms by core/tree's rules, every bind checked against it and refused when none is held (C569 (b), with SL2-B9; a balance-gate item: no member balance before it lands). Designed: not yet designed.
 
 **CN-4. Signing with it.** Every commitment spends the funding output on its key path, with a MuSig2 signature of both sides (3.4). The same key also signs the leaf's payout at E (`exit.md` 3.3) through the signing round, which keeps its own nonces (`signing-round.md` 8); the channel engine never shares a nonce with the round, and the round never signs a commitment (`safety-rule.md` 4.3).
 
@@ -592,6 +600,8 @@ As `exit.md` 6.7, CH-20 (c) and CH-21, with nothing added: every channel that ex
 - **A cooperative close** is a factory operation in 1.0.0 (friendly close, rotation; `exit.md` 7.2), because a channel-level close spends the channel output, which exists on chain only once the path is published. The channel engine has no `shutdown` or `closing_complete` in 1.0.0.
 - **`close_request`** (CH-21): the host answers within `close_answer_blocks` by publishing the member's path and its current commitment, and pays for it (register row 184). There is **no cooperative close of the channel output** in 1.0.0 (2026-12-08, revchb L1; draft 1.2 also allowed one "the member co-signs"): the channel output's key is the member's factory key aggregate (CN-2), and a key-path spend signed outside both the channel engine's CN-7 to CN-10 and `signing-round.md` 8 would have no nonce rules. The member (reader) MUST NOT co-sign any spend of the channel output other than a commitment (CN-3a, CN-4).
 
+[MILESTONE-ONLY] MT-13, No cooperative close of a channel's output; `close_request` answered by forcing. Here: no cooperative close of the channel output; `close_request` answered by publishing. Real 1.0: early leave: pay out over Lightning (a), `close_request` with a cooperative answer (c1), a departing output at rotation (c2). Designed: `docs/full-scope/01-early-leave.md` 4.4.
+
 ### 13.2 Freezing
 
 The channel engine stops at `exit_started` (CH-8): it decides no new signature or revocation and never fails a payment back after it. A channel never continues on chain after its path is published (groundwork decision 12).
@@ -645,6 +655,8 @@ Each row is a [DEVIATION] in the tagged form of section 16 where it is new in th
 | D24 | The designer's several-rate client commitment: "For the client side commitment transasction, use multiple versions with various feerates" (topic 1143 post 21 [S], its typo kept) | One pre-signed rate on the member's commitment, host-funded keyed anchor | Owner decision 3 (no multiple pre-signed fee rates), restated with row 193; the member's commitment is its own choice to publish and the host pays its anchor (register row 218, DESIGN-2-BUILD D2B-9: CONFLICT) | 6.1; decision CN-D17 (2026-12-08, revcha M-1) |
 | D25 | Register row 193's mechanism, "pays to push them out through the P2A anchor" | The member's commitment and every HTLC transaction carry a 330-sat anchor keyed to their broadcaster, not a P2A; the principle (the interested party pays above R) is kept | A P2A child slot on the member's HTLC-success lets the host pin it until expiry and take the payment by its timeout path (CH-25), and a stranger could take a coinless member's commitment's slot (CH-2) | 4.4, 5.3; decision CN-D16 (2026-12-08, revchb M1) |
 
+[MILESTONE-ONLY] MT-14, One member per leaf (K = 1). Here: D22, a pseudo-Spilman leaf in name only (and D21, no channel-level close: see the marker of 13.1). Real 1.0: shared leaves (K > 1) with sales; K = 1 leaves keep only a minimum spare. Designed: `docs/full-scope/02-liquidity-sales.md` 4; `docs/full-scope/04-rotation-laddering.md` 10.
+
 ## 16. Design decisions
 
 In the project's tagged form: `[TAG] title — position — options — choice and reasoning — revisit`.
@@ -685,6 +697,7 @@ In the project's tagged form: `[TAG] title — position — options — choice a
 | CN-OP-11 | V-CH-13: the extension's own vectors for the parts kept unchanged (CN-D11) | This spec | Next review round |
 | CN-OP-12 | Q2: does owner decision 3 reach the member's penalties (and its own commitment)? Fixes whether 10.3a stays or the ladders of 10.3 return (CN-D15) | Owner; register rows 209, 218; `docs/SLICE-2-PLAN.md` Q2 | `docs/SLICE-2-PLAN.md` recommends (a), ladders for penalties only; until then 10.3a |
 | CN-OP-13 | After a restore, the current host commitment's payment outputs (12.3): put the S4 release records and the current state's payment details into the backup blob? | This spec; `watchtower.md` 2.4 | Decide with SL2-B7; until then, part of the restore exclusion |
+| CN-OP-14 | (Independent verification 2026-12-09, `docs/reviews/verifyscope-2026-12-09.md` M5, Medium; gap G21.) The member's channel limits in the host's node (register row 264, tentative): `fee_ceiling` mapped to the member's absolute fee cap is a category error. `fee_ceiling` bounds the commitment fee *rate* the host may set by `update_fee`, which drives trimming and dust exposure; tied to the spend cap, a person raising that cap silently raises their dust exposure. `min_expiry_delta` must be at least the member's own worst-case exit time from its held tree's depth, (d + 3)·A + B + margins (topic 1242 post 1 [S]), never a constant. The tip given to the engine must be the counted, trusted tip (T_dl), never one server's claim | Owner; `exit.md` open point 18 | Give `fee_ceiling` its own term (`exit.md` open point 18, option c). Derive `min_expiry_delta` from the held tree. Fail closed on an unknown tip |
 
 ## 18. Test vectors to produce
 
