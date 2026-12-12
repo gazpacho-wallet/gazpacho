@@ -24,6 +24,17 @@ Companion documents: `exit.md` (sections 3 to 7 and 10.1: CH-1 to CH-25, CH-OP-1
 
 **Requirement words.** MUST, MUST NOT, SHOULD, SHOULD NOT and MAY as in BOLT 0 (RFC 2119). "The member" is the member's wallet; "the host" is the host's program. Where a rule binds only one side it says "the member (reader)" or "the host (writer)" as `exit.md` does. Every section ends with its **rationale**.
 
+## Changes, 2026-12-12: the opening inside the round, made buildable (SL2-B9 spec pass)
+
+**SAFE lane. Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers. Not itself reviewed.** Source: `docs/notes/d2-open.md` (planning review sl2b9plan, M-1 to M-4, M-7, S-2 to S-8).
+
+| Change | Where |
+|---|---|
+| 8.1 to 8.3 point to the round step by step, the failure and kill-point rules, and the source of every opening term (`docs/notes/d2-open.md` 3, 6, 8) | 8 |
+| S5 is saved before `funding_signed`. It said "before its first partial signature in the creation round", which 8.1 contradicts | 9.4 |
+| CN-19 names what "until then" is: switches S-B and S-C of `docs/notes/d2-open.md` 10, turned only by B9d | 14 |
+| MT-54: C569 (b), the signer's tree hold, is designed (`docs/notes/d2-open.md` 7) | 2 |
+
 ## Changes, 2026-12-08: one key on two outputs, and the host reserve (DESIGN-2-BUILD S4)
 
 **A marked, dated exception to the frozen proto specs (2026-12-08):** the owner keeps `spec/` as the proto specs while a new set is written; whether design 2's edits go here or only into the new set is open (`docs/design-2026-12/DESIGN-2-BUILD.md` D2B-19), and this pass follows the note's recommendation to edit `spec/` and carry each edit into the new set. Built on tentative owner decisions (2026-12-07). Not itself reviewed.
@@ -145,7 +156,7 @@ Out, and where it lives:
 
 **CN-3a. One key on two outputs (design 2)** (S4, 2026-12-08; `docs/design-2026-12/DESIGN-2-BUILD.md` CH-1, D2B-18). Under design 2 the channel output is CN-2's key with the BIP 86 tweak only, no script tree (revcha L-3, 2026-12-08) (the pin built with end height 0 gives exactly that, DESIGN-2-BUILD 2.3), and the leaf kickoff's output into the leaf transaction carries **the same key** (`exit.md` 3.1). The commitments sign under that key. The member's channel engine (reader) MUST take the channel outpoint only from CN-1, from its held tree, and MUST NOT sign any spend of any other outpoint under that key; the signing round signs the leaf transaction and the channel's payout under it (CN-4), and nothing else does. A signature commits to its outpoint (BIP 341), so the only risk is a member signing what it did not build, which `safety-rule.md` C1 forbids.
 
-[MILESTONE-ONLY] MT-54, The channel bind checked against a held tree only when one is held. Here: the signer refuses a channel bind whose kickoff or leaf txid is not a transaction of the tree it holds for the scope, and binds unchecked when it holds none: a member's signer holds no tree yet, and the node's channels use a stand-in leaf until SL2-B9 (ruling C569 (c), register row 591); allowed only while the zero-balance gate keeps every member at zero. Real 1.0: a tree hold in the signer for both roles, built there from the terms by core/tree's rules, every bind checked against it and refused when none is held (C569 (b), with SL2-B9; a balance-gate item: no member balance before it lands). Designed: not yet designed.
+[MILESTONE-ONLY] MT-54, The channel bind checked against a held tree only when one is held. Here: the signer refuses a channel bind whose kickoff or leaf txid is not a transaction of the tree it holds for the scope, and binds unchecked when it holds none: a member's signer holds no tree yet, and the node's channels use a stand-in leaf until SL2-B9 (ruling C569 (c), register row 591); allowed only while the zero-balance gate keeps every member at zero. Real 1.0: a tree hold in the signer for both roles, built there from the terms by core/tree's rules, every bind checked against it and refused when none is held (C569 (b), with SL2-B9; a balance-gate item: no member balance before it lands). Designed: `docs/notes/d2-open.md` 7.
 
 **CN-4. Signing with it.** Every commitment spends the funding output on its key path, with a MuSig2 signature of both sides (3.4). The same key also signs the leaf's payout at E (`exit.md` 3.3) through the signing round, which keeps its own nonces (`signing-round.md` 8); the channel engine never shares a nonce with the round, and the round never signs a commitment (`safety-rule.md` 4.3).
 
@@ -428,9 +439,11 @@ The member's outgoing payments are bounded by its balance and by the host's limi
 
 ### 8.1 When
 
-The first channel exchange happens inside the creation round, by the channel engine's messages, after the host has verified every member's partial signatures and before it releases the creation tier's results (`safety-rule.md` 4.3, `signing-round.md` section 6 step 6). The host releases the results only after every channel reports "commitment stored for the new outpoint"; a member acknowledges a creation only after its own channel engine reports it (CH-7, CH-13).
+The first channel exchange happens inside the creation round, by the channel engine's messages, after the host has verified every member's partial signatures and before it releases the creation tier's results (`safety-rule.md` 4.3, `signing-round.md` section 6 step 6). The host releases the results only after every channel reports "commitment stored for the new outpoint"; a member acknowledges a creation only after its own channel engine reports it (CH-7, CH-13). The round step by step for host and member, the channel index reserved before any key of it is derived, the failure rule for a host with several channels and the kill points of both roles are in `docs/notes/d2-open.md` 3, 4 and 6 (SL2-B9 spec pass, 2026-12-12).
 
 ### 8.2 The opening messages
+
+The numbers, encodings and strict order are `messages.md` 14.2. Commitment 0 is signed only in `funding_created` and `funding_signed`, never in `commitment_signed` (SL2-B9 spec pass, 2026-12-12; `docs/notes/d2-open.md` 5).
 
 As BOLT 2 `open_channel` / `accept_channel` / `funding_created` / `funding_signed` with the simple taproot channel fields, carried in Gazpacho's message type (CN-OP-1), with these differences:
 
@@ -441,6 +454,8 @@ As BOLT 2 `open_channel` / `accept_channel` / `funding_created` / `funding_signe
 - `channel_ready` is sent when the factory's funding output is buried to the terms' depth and the member holds every transaction on its path and its payouts (`safety-rule.md` C11; groundwork 2.1). It carries the verification nonce for commitment 1. Payments start after both have sent it.
 
 ### 8.3 The member's checks at opening
+
+The source and bound of every term checked here, and the member's check of the host's stop dates, are in `docs/notes/d2-open.md` 8 (SL2-B9 spec pass, 2026-12-12). A refusal is `round_abort` reason 131 (`messages.md` 7.9).
 
 The member (reader) MUST refuse the opening, and so the creation, unless: the funding output matches CN-2; W is at least its own minimum and `W_host` at most its own maximum (open point 37); `commit_feerate` is within 6.2's bounds; `max_accepted_htlcs` ≤ 12; the host accepted the member's ladder terms unchanged (a host that sends ladder terms for the member, or answers with other values, is refused; rev152a M5); the host's balance on commitment 0 is the whole channel output and the member's is 0; and the host's partial signature verifies against the member's own commitment 0. **Under the Slice 2 profile (10.3a)** the member also refuses to open with any ladder of more than one rung or with a rung below `htlc_protect_rate` (its own configuration is checked before it is sent), and the host (writer) refuses an `accept_channel` whose `R_rungs` is not 1 or whose `penalty_rate` is below `htlc_protect_rate`, so both sides compute the same `htlc_min` (2026-12-08, revcha H-1, revchb H1).
 
@@ -489,7 +504,7 @@ A payment from the member is the mirror image; the member checks nothing beyond 
 | S2 | sending `revoke_and_ack` for its own `n_m` | the fully signed commitment `n_m + 1` (CN-8; the secret nonce already erased); commitment `n_m` marked revoked, its signed form erased and only its txid kept for identification (rev152b R2-N1, defence in depth against a bug that would broadcast it); every host HTLC signature, the payment details of every output (hash, amount, expiry, direction), its signed anchor-only children | It must be able to broadcast and claim from `n_m + 1` once `n_m` is revoked, after any restart |
 | S3 | anything that depends on the host's revocation of `n_h` (a fulfil, a credit) | the `(n_h, secret)` entry of the penalty record (CH-19), the penalty ladders of host commitment `n_h` and the penalty-file entry, the `guard` record with this channel's `revoked_high` = `n_h` (`safety-rule.md` R6; revcha M-4), the backup counter and the ciphertexts of the tower blobs (`watchtower.md` 2.4) | CH-12, CH-19, CH-20; R6: a restore judges the record's completeness against `revoked_high` |
 | S4 | sending `update_fulfill_htlc` | the release record of the payment secret (CH-10) | A released secret not on record loses the payment |
-| S5 | its first partial signature in the creation round | its commitment 0 complete (8.2) | CH-7 |
+| S5 | sending `funding_signed` (SL2-B9 spec pass, 2026-12-12; it said "its first partial signature in the creation round", which 8.1 contradicts) | its commitment 0 complete (8.2), the host's partial signature on it verified, and the `funding_signed` bytes, resent byte for byte after a restart, never signed again | CH-7 |
 
 **Anchored batches** (2026-12-08, revcha M-4). S2, S3 and S4 are anchored batches (`journal.md` 4 step 4: the channel engine marks them so): after the journal's second sync the mark file's entry is appended and synced, and for S3 the guard file is replaced and the penalty entry appended (S3 changes the penalty file), all before the batch is confirmed and so before any send. A failure of any of these is a storage failure. Their record type numbers are open (CN-OP-1).
 
@@ -619,7 +634,7 @@ The channel engine stops at `exit_started` (CH-8): it decides no new signature o
 
 **CN-18. When the gate fails on a channel that already holds a balance** (a builder change, a damaged record, a restore): `safety-rule.md` 12's fail-closed rules: no new credit, no lowered owed amount, `gate_failed`, and leaving by the held path. The channel engine freezes as at `exit_started` (13.2).
 
-**CN-19. Slice 2 needs design 2.** Slice 2's payment needs a member balance, so it needs a design-2 factory: the design-2 tree and payouts (upstream #508) imported and passing every check of `exit.md` 3.3. Until then, a Slice 2 build on signet can run the channel's messages at zero member balance only; the payment tests run in the simulator (19), on design-2 trees as `exit.md` 11.1's tests do.
+**CN-19. Slice 2 needs design 2.** Slice 2's payment needs a member balance, so it needs a design-2 factory: the design-2 tree and payouts (upstream #508) imported and passing every check of `exit.md` 3.3. Until then, a Slice 2 build on signet can run the channel's messages at zero member balance only; the payment tests run in the simulator (19), on design-2 trees as `exit.md` 11.1's tests do. **"Then" is named** (SL2-B9 spec pass, 2026-12-12): a member balance needs switches S-B (`design2` derived from the gate) and S-C (the L8 stand-in stop removed) of `docs/notes/d2-open.md` 10. Both are turned by one commit of B9d, which merges only when every precondition of that note's section 11 holds. `UNPROTECTED_MAX` stays in force after it.
 
 **Rationale.** Owner decision 1 (2026-12-03): design 2 before any member holds a balance. Under the INTERIM tree the host's timeout takes the channel output at the end height, so a member balance there would be the host's to take (`exit.md` 1.2).
 

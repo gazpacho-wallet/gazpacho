@@ -8,6 +8,10 @@ Companion documents: `safety-rule.md` (draft 5), `messages.md` (draft 3), `terms
 
 Marks used where it matters: **[C]** read in the imported code (file and line); **[S]** checked in a primary source (the secp256k1-zkp headers at the pinned commit were read for this draft; statements about BIP 327 rely on the passages review 2 fetched and quoted); **[R]** reasoning, not yet checked by a source or a test. Line citations into the import are at the pin `e6573950` unless they name `50f7fa13`, the pin of the re-import of 2026-11-16 (`core/superscalar/IMPORT.md`); passages that re-import changed cite the new pin.
 
+## Changes, 2026-12-12: the opening inside the creation round (SL2-B9 spec pass)
+
+Built on tentative owner decisions (2026-12-07); not itself reviewed. SAFE lane. Source: `docs/notes/d2-open.md` 3 and 6. Section 14.2 is no longer "not specified yet". Step 7 under design 2: the host saves the combined result as soon as every partial signature is verified, before the opening, and releases it only after every commitment 0 is stored. A host restart (not a restore) with that result saved resumes the attempt instead of starting a new one (D-sl2b9spec-7). A restored host never resumes (`safety-rule.md` H13).
+
 ## Changes, 2026-12-12: the minimum spare (balance gate B0-3)
 
 Built on tentative owner decisions (OD-16, 2026-12-07); not itself reviewed. SAFE lane. Section 4.1's leaf-split row follows the proposal's spare rule (`messages.md` 7.2 record 52; `terms.md` 4.2a). Rule 1 builds every new design-2 tree with the import's capacity mode: every capacity c, leaf stock S_min(R), sized bottom-up. Rule 0, the half split, stays for INTERIM trees and saved design-2 factories.
@@ -227,7 +231,7 @@ A tier is a set of items that may be completed together. The engine releases a m
 4. **Distribute.** When the host has every signer's nonces for the tier, it sends `round_all_nonces`.
 5. **Verify and sign.** Each member checks every nonce's signature, confirms its own nonces are present and unchanged, runs the safe-to-sign checks again, then saves in one atomic write the exposure record (`safety-rule.md` C7) and the `round_partial_sigs` bytes, and only then sends them. After a reconnect while the result is missing, the member resends these saved bytes after `hello`, before `round_status_request` (rule S3; review 3, F26), so a host still collecting partial signatures gets them.
 6. **Verify.** The host verifies each partial signature as it arrives.
-7. **Result.** The host combines, verifies each final signature from the transaction's bytes, saves the result, and sends `round_tier_result`.
+7. **Result.** The host combines, verifies each final signature from the transaction's bytes, saves the result, and sends `round_tier_result`. **When the tier creates channel outputs** (design 2), it combines, verifies and saves the result as soon as every partial signature is verified, before the opening exchange starts, and sends `round_tier_result` only once every member's commitment 0 is stored (G2; `docs/notes/d2-open.md` 3.2, R4 to R6). Saving is not releasing.
 8. **Accept.** Each member verifies the final signatures and saves them. The next tier begins, or `round_complete` ends the round. A member waits for the result at most the terms' step timeout after sending its partial signatures; then it is Unfinished (section 7). When the tier creates channel outputs, the first channel exchange happens between steps 6 and 7 (`safety-rule.md` 4.3): the member waits at most the step timeout after sending its partial signatures for the exchange to start, and at most the step timeout after its own commitment 0 is stored for the result; either expiry makes it Unfinished, and a late result is still accepted. An Unfinished member still takes part in the opening exchange for the channel of its accepted proposal until its unfinished deadline (section 7): a late exchange, like a late result, is accepted. (The host starts the exchange only after the slowest member's partial signatures, so a fast member's wait can end first; if it then refused to co-sign commitment 0, H9 would abort the opening for everyone.)
 9. **Acknowledge (creation).** Each member verifies and stores `round_complete`, then sends `round_ack`. The ack is never refused for want of a place to follow the factory: that place is checked when the proposal is taken and again before the first partial signature (`safety-rule.md` C7's watch budget, reason 129), and at the ack the member drops an Abandoned factory of a lobby none of whose creations is in progress, leaving that lobby and telling the person (`watch_dropped`), if it needs the place. The host funds only when it holds every chosen member's ack (`safety-rule.md` H1). Each member then watches the funding txid to the burial depth until its funding deadline, and input 0 of the funding transaction, common to every attempt of the lobby, with its spender, until the lobby is resolved or it stops following it under `safety-rule.md` C7's watch budget (section 12.1; C4(d)).
 
@@ -258,7 +262,7 @@ State is kept **per round and per tier**. One tier's failure after an earlier ti
 
 **A restart.** Secret nonces are gone. For every item whose nonce was sent and whose partial signature was not, the member sends `round_abort` for those items when asked again (S2). The round becomes Aborted if no partial signature was ever sent, else Unfinished. Saved partial-signature bytes are resent when asked.
 
-**Host:** collecting nonces → collecting partial signatures → tier result → next tier → complete → collecting acks → funded; or failed, with a list of who did not answer or sent something invalid. A host that restarts mid-attempt starts a new attempt (`safety-rule.md` H13), on a new funding outpoint if any partial signature had been released (H11).
+**Host:** collecting nonces → collecting partial signatures → tier result → next tier → complete → collecting acks → funded; or failed, with a list of who did not answer or sent something invalid. A host that restarts mid-attempt starts a new attempt (`safety-rule.md` H13), on a new funding outpoint if any partial signature had been released (H11). **The one exception** (SL2-B9 spec pass, 2026-12-12): a design-2 creation attempt whose tier result was saved before the opening exchange resumes after a restart. That is not a restore. It reloads its opening records, resends saved bytes and releases only when every commitment 0 is stored, drawing no new nonce (`docs/notes/d2-open.md` 6, OF-6).
 
 A party takes part in at most one round in progress (`safety-rule.md` section 2) touching any given output. The host runs rounds one at a time per subtree.
 
@@ -403,7 +407,7 @@ The imported code keeps one signing session per tree node **for each kind of sig
 
 ## 14. Not specified yet
 
-These sections replace draft 2 text that review 2 found wrong or incomplete. Nobody should build from the old text.
+These sections replace draft 2 text that review 2 found wrong or incomplete. Nobody should build from the old text. Section 14.2 is now specified elsewhere (SL2-B9 spec pass, 2026-12-12); it stays here so that its number holds.
 
 ### 14.1 The leaf change (to be specified with 1.1.0 sales)
 
@@ -411,7 +415,9 @@ These sections replace draft 2 text that review 2 found wrong or incomplete. Nob
 
 Draft 2's tier "Leaf change" (channel states on the new output, then the new leaf transaction) is withdrawn. It described the imported K = 1 leaf advance, which only moves the channel and makes it smaller by the fee [C: `src/factory.c:2769-2782`]. Owner decision 5 instead has every 1.1.0 sale spend only the spare liquidity into a new channel and the remaining stock, with existing channels never moving. The tiers for that operation, and its own hazards (the second-spend guard on the shared stock; the stale-chain penalty firing on honest exits), are to be specified with sales. `safety-rule.md` section 4.2 lists the requirements.
 
-### 14.2 Channel commitments inside rounds (to be specified with the channel engine, before Slice 2)
+### 14.2 Channel commitments inside rounds
+
+**Specified** (SL2-B9 spec pass, 2026-12-12). This section was titled "to be specified with the channel engine, before Slice 2". The text below states the requirement. Its specification is `channel.md` 8, `messages.md` 14.2, `safety-rule.md` 4.3 and `docs/notes/d2-open.md` 3, 5 and 6. Those texts give the opening's messages and order, the failure rule for a host with several channels, and the kill points of both roles.
 
 Draft 2 put "the first channel states" in the creation tier and "channel states on the new output" in later tiers, and section 8 applied the round's nonce rules to everything the engine signs. That conflicts with the standard taproot channel format, which the project has chosen: the holder of a commitment completes its own signature at broadcast with a verification nonce that must be reproducible weeks later, and the format recommends deriving it from a per-channel shachain (`docs/research/channel-groundwork.md`, Part 1.1). The requirement: channel commitments are signed by the channel engine under the channel format's own nonce rules, outside sections 3 and 8; the round engine releases a tier that creates a channel output only after the channel engine reports the commitment stored for it; "holds" a commitment means holds the peer's verified partial signature and can complete its own; and the first channel exchange takes place inside the creation round, before the host releases the creation tier's results (`safety-rule.md` 4.3).
 
