@@ -3907,12 +3907,25 @@ static int fake_bump(void *ctx, const uint8_t scope[32], const uint8_t txid[32],
     return 1;
 }
 
+/* revfcb M-1: when set, d2_member leaves every member but the distribution's first only this much payout
+ * capacity and gives the rest to the distribution's fee: small members in a distribution whose shared fee
+ * is large. */
+static uint64_t D2_KEEP;
+
 /* A design-2 factory of 4, member `own`'s plan saved (and its payouts, when `held`). */
 static void d2_member(uint32_t own, int bump, int held)
 {
     gz_xe_tree_in_t in;
     gz_xe_port_t port = { fake_sweep, port_rate, NULL, bump ? fake_bump : NULL };
     build_d2(4);
+    if (D2_KEEP) {
+        CHECK(own != J1PS.p[0].first);
+        for (uint32_t m = 0; m < NMEM; m++) {
+            if (m == J1PS.p[0].first || J1PS.capacity[m] <= D2_KEEP) continue;
+            J1PS.p[0].fee += J1PS.capacity[m] - D2_KEEP;
+            J1PS.capacity[m] = D2_KEEP;
+        }
+    }
     for (uint32_t i = 0; i < TREE.n_nodes; i++)
         for (int j = 0; j < 64; j++) SIGS[i][j] = (uint8_t)(i * 7 + j + 1);
     memcpy(SIGS[TREE.leaf_state[own]], J1LEAF, 64);           /* the leaf transaction as held */
@@ -5143,6 +5156,35 @@ static void test_b010_payout(void)
     }
 }
 
+/* revfcb M-1: a distribution's fee is fixed at signing and shared by every party, so it can exceed one
+ * member's own amount. Refusing it saves no fee (anyone who sends it pays the same) and would lose the
+ * member's whole amount: over the cap it is sent all the same, judged against the input it spends. At a
+ * tree rate high enough that some member's share is below the distribution's fee, with the cap at 1 sat:
+ * that member's distribution is broadcast and recorded over_cap_saves_more, at risk the funding amount. */
+static void test_b010_payout_shared_fee(void)
+{
+    const gz_xe_held_payout_t *h;
+    uint64_t fee;
+    int k;
+    D2_KEEP = 1000u;                                                 /* members 1 to 3 keep 1,000 sat of capacity */
+    d2_member(1, 0, 1);
+    D2_KEEP = 0;
+    h = &J1H.p[0];
+    CHECK(h->kind == GZ_PAYOUT_DISTRIBUTION);
+    fee = FUND_AMT - paid_by(h->tx, h->len, 1);
+    CHECK(h->own_amount < fee && fee > 1u);                          /* the shared fee above the member's amount */
+    printf("b010 shared fee: own %llu fee %llu funding %llu\n", (unsigned long long)h->own_amount,
+           (unsigned long long)fee, (unsigned long long)FUND_AMT);
+    gz_xe_set_fee_cap(&X, 1);
+    while (TIP < END) block();
+    CHECK(first_bcast(h->txid) >= 0);                                /* sent: the member keeps its amount */
+    CHECK(!has_log("exit_spend_asked"));
+    CHECK(xsp_count(GZ_XE_SPEND_PAYOUT, NULL) == 1);
+    k = xsp_at(GZ_XE_SPEND_PAYOUT, h->txid, 0);
+    CHECK(xsp_is(k, GZ_XE_SPEND_PAYOUT, h->own_amount, fee, 1u, GZ_FC_RESCUE, FUND_AMT));
+    CHECK(k >= 1 && J[k - 1].type == GZ_XE_REC_STEP && J[k].batch.sequence == J[k - 1].batch.sequence);
+}
+
 /* W2's bids: each child recorded as a fee bump with its fee (the bid), the payout it carries and the gain
  * at risk, beside the payout's own record (its anchor left unspent: no fee). With the cap at the first
  * bid, the higher bids still go while below the gain (FC-2); the bid held at the gain itself saves
@@ -5283,6 +5325,7 @@ int main(void)
     test_b010_steps();
     test_b010_sweep();
     test_b010_payout();
+    test_b010_payout_shared_fee();
     test_b010_bump();
     test_w2_owed_unknown();
     test_w2_distribution();
