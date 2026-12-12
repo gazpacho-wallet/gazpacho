@@ -427,6 +427,7 @@ int gz_journal_type_known(uint32_t type)
         0x00020002, 0x00020004, 0x00020006, 0x00020008, 0x0002000a, 0x0002000c, 0x0002000e,
         0x00020010, /* exposure_archived (journal.md 9): a watch-budget drop's archive, in the drop's batch */
         0x00030002, 0x00030004, 0x00030006,
+        0x0003000a, /* funding_guard (spec/exit.md C-9; register row 232): the live-funding guard's entries */
         /* Channel (journal.md 9.2, area 0x0005; SL2-E1a): channel_open, penalty_record, commit0 (S5),
          * signed_other (S1), own_commitment (S2), revocation_in (S3), release (S4), local_secret,
          * refused, channel_status; locked_claim (rev2nd203 M-6). */

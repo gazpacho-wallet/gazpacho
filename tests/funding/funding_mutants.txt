@@ -273,3 +273,28 @@ wait-amber-early ## speedup.c ## if (n > GZ_FUND_WAIT_NORMAL) return GZ_FUND_WAI
 wait-never-amber ## speedup.c ## if (n > GZ_FUND_WAIT_NORMAL) return GZ_FUND_WAIT_AMBER; ## (void)0;
 wait-left-wraps ## speedup.c ## uint32_t m = deadline > tip ? deadline - tip : 0; ## uint32_t m = deadline - tip;
 wait-waited-wraps ## speedup.c ## uint32_t n = tip > ack_tip ? tip - ack_tip : 0; ## uint32_t n = tip - ack_tip;
+# --- live-funding guard (spec/exit.md C-9, register row 232)
+guard-not-armed ## funding.c ## if ((st = guard_arm(f, x, out, &armed)) != GZ_OK) return st;    /* RULE:GUARD_AT_LIVE */ ## (void)0;
+guard-armed-unwatched ## funding.c ## if (armed && (st = guard_watch(f, armed, out)) != GZ_OK) return st; ## (void)armed;
+guard-own-batch ## funding.c ## if ((st = gz_action_list_merge_saves(out, from, out->count)) != GZ_OK) return st;   /* RULE:GUARD_ONE_BATCH */ ## (void)from;
+guard-watch-dropped ## funding.c ## if (guard_holds(f, NULL, is_tx, key)) return 1; ## (void)0;
+guard-void-while-confirmed ## funding.c ## if (!g->conf_known || g->conf != 0) return 0; ## if (!g->conf_known) return 0;
+guard-void-spend-shallow ## funding.c ## g->spender_conf[k] >= g->depth) ## g->spender_conf[k] >= 1u)
+guard-void-own-spend ## funding.c ## if (g->spender_known[k] && memcmp(g->spender[k], g->funding.txid, 32) != 0 && ## if (g->spender_known[k] &&
+guard-void-skipped ## funding.c ## if (guard_void(g)) { ## if (0) {
+guard-void-keeps-watch ## funding.c ## guard_unwatch(f, g);\n        return guard_report(f, g, GZ_FUND_R_VOID, out); ## return guard_report(f, g, GZ_FUND_R_VOID, out);
+guard-void-lost-zero ## funding.c ## g->lost = f->cfg.hooks.lost ? f->cfg.hooks.lost(f->cfg.hooks.ctx, g->scope) : 0; ## g->lost = 0;
+guard-reorg-ignored ## funding.c ## if (g->state == GZ_FUND_G_LIVE && g->conf < g->depth) { ## if (0) {
+guard-reorg-one-short ## funding.c ## if (g->state == GZ_FUND_G_LIVE && g->conf < g->depth) { ## if (g->state == GZ_FUND_G_LIVE && g->conf + 1u < g->depth) {
+guard-rebury-early ## funding.c ## if (g->state == GZ_FUND_G_REORGED && g->conf >= g->depth) { ## if (g->state == GZ_FUND_G_REORGED && g->conf + 1u >= g->depth) {
+guard-rebury-never ## funding.c ## if (g->state == GZ_FUND_G_REORGED && g->conf >= g->depth) { ## if (0) {
+guard-before-facts ## funding.c ## if (!g->conf_known) { *did = 0; return GZ_OK; } ## (void)0;
+guard-final-early ## funding.c ## f->tip + 1u >= g->conf_height + GZ_FUND_GUARD_FINAL) ## f->tip + 2u >= g->conf_height + GZ_FUND_GUARD_FINAL)
+guard-final-never ## funding.c ## return guard_final(f, g, out); ## { *did = 0; return GZ_OK; }
+guard-failed-ignored ## funding.c ## } else if (c->kind == GZ_CHAIN_WATCH_FAILED && (which & 1u)) { ## } else if (0) {
+guard-synced-not-unconf ## funding.c ## if ((which & 1u) && !(g->synced & 1u) && !g->conf_known) { ## if (0) {
+guard-unspent-kept ## funding.c ## g->spender_known[k] = 0;\n                    g->spender_conf[k] = 0; ## (void)0;
+guard-not-resumed ## funding.c ## if ((st = guard_watch(f, g, out)) != GZ_OK) return st; ## (void)0;
+guard-load-void-lost ## funding.c ## if (present != (stv.data[0] == GZ_FUND_G_VOID)) return GZ_ERR_CORRUPT; ## (void)present;
+guard-load-live-any ## funding.c ## if (g->state != GZ_FUND_G_REORGED) return GZ_ERR_CORRUPT; ## (void)0;
+guard-load-reorg-any ## funding.c ## if (!g || g->state != GZ_FUND_G_LIVE) return GZ_ERR_CORRUPT;\n        g->state = GZ_FUND_G_REORGED; ## if (!g) return GZ_ERR_CORRUPT;\n        g->state = GZ_FUND_G_REORGED;

@@ -495,8 +495,9 @@ gz_member_signing_t gz_node_member_signing(const gz_node_t *node);
 gz_status_t gz_node_error_status(const gz_node_t *node);
 
 /* The funding engine's watch budget (core/funding, GZ_FUND_MAX_WATCHES:
- * task T-P45-1). */
-#define GZ_NODE_FUNDING_WATCHES 64
+ * task T-P45-1): 64, and 48 for the live-funding guard (spec/exit.md C-9;
+ * 16 Live factories, each its funding txid and two inputs). */
+#define GZ_NODE_FUNDING_WATCHES 112
 /* The exit engines' budget, by the node's role (one engine, ENG_EXIT):
  *   a member's (P4): per member exit, each step's input and anchor and the
  *   txid watch a failed input adds, 3 (D + 2) at the deepest D;
@@ -525,8 +526,9 @@ gz_status_t gz_node_error_status(const gz_node_t *node);
          ? GZ_NODE_EXIT_SLOTS * GZ_NODE_EXIT_HOST_WATCHES                                     \
          : GZ_NODE_EXIT_WATCHES + GZ_NODE_CHAN_WATCHES)
 /* The most watches a node asks for at once, over all its engines (action.h,
- * WATCHES): exactly the sum of the budgets (core/node/internal.h), 128 before
- * the role's (GZ_NODE_ROLE_WATCHES), and the cooperative close's. A chain
+ * WATCHES): exactly the sum of the budgets (core/node/internal.h): 64 (the
+ * test engines' and the slots'), the funding engine's, the role's
+ * (GZ_NODE_ROLE_WATCHES), and the cooperative close's. A chain
  * backend must hold at least this many: the program checks it at build time
  * (program/pchain.c). */
 /* The cooperative close's watches (closeslot.c), on the exit engines' budget: for each of GZ_NODE_CLOSES
@@ -537,6 +539,6 @@ gz_status_t gz_node_error_status(const gz_node_t *node);
  * Both roles close, so it is not part of the role's share. */
 #define GZ_NODE_CLOSES 16
 #define GZ_NODE_CLOSE_WATCHES (GZ_NODE_CLOSES * 5u)
-#define GZ_NODE_MAX_WATCHES (128 + (int)GZ_NODE_ROLE_WATCHES + (int)GZ_NODE_CLOSE_WATCHES)
+#define GZ_NODE_MAX_WATCHES (64 + (int)GZ_NODE_FUNDING_WATCHES + (int)GZ_NODE_ROLE_WATCHES + (int)GZ_NODE_CLOSE_WATCHES)
 
 #endif

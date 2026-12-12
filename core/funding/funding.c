@@ -162,9 +162,14 @@ static int exposed_holds(const gz_fund_t *f, const gz_fund_exposed_t *skip, cons
     return 0;
 }
 
-/* Is this watch also held by another factory that watches now? */
+static int guard_holds(const gz_fund_t *f, const gz_fund_guard_t *skip, int is_tx, const uint8_t key[36]);
+static gz_status_t load_guard(gz_fund_t *f, gz_bytes_t s);
+static gz_status_t guard_watch(gz_fund_t *f, gz_fund_guard_t *g, gz_action_list_t *out);
+
+/* Is this watch also held by another factory that watches now, an exposure, or the live-funding guard? */
 static int held_elsewhere(const gz_fund_t *f, const gz_fund_factory_t *x, int is_tx, const uint8_t key[36])
 {
+    if (guard_holds(f, NULL, is_tx, key)) return 1;   /* RULE:GUARD_KEEPS_WATCH */
     for (size_t i = 0; i < GZ_FUND_MAX_FACTORIES; i++) {
         const gz_fund_factory_t *y = &f->fac[i];
         if (!y->used || y == x || !y->watching) continue;
@@ -296,6 +301,7 @@ static int exposed_key_elsewhere(const gz_fund_t *f, const gz_fund_exposed_t *x,
         for (size_t k = 0; k < n_watch(f, y) - 1; k++)
             if (memcmp(y->ins[k], key, 36) == 0) return 1;
     }
+    if (guard_holds(f, NULL, 0, key)) return 1;
     return exposed_holds(f, x, key);
 }
 
@@ -1489,6 +1495,7 @@ gz_status_t gz_fund_load(void *e, const gz_record_t *rec, gz_batch_id_t at)
     case GZ_FUND_REC_SIGNED: return load_signed(f, rec->bytes);
     case GZ_FUND_REC_STATUS: return load_status(f, rec->bytes);
     case GZ_FUND_REC_PROFILE: return load_profile(f, rec->bytes);
+    case GZ_FUND_REC_GUARD: return load_guard(f, rec->bytes);
     default: return GZ_ERR_CORRUPT;   /* every type of the area is even: must be understood */
     }
 }
@@ -1539,6 +1546,20 @@ gz_status_t gz_fund_resume(void *e, gz_action_list_t *out, int *more)
             if ((st = set_watches(f, x, out)) != GZ_OK) return st;
         }
         x->due = 1;
+        if (out->count != before) {
+            *more = 1;
+            return GZ_OK;
+        }
+    }
+    /* The live-funding guard: every entry not VOID watched again; nothing decided before its facts are back. */
+    while (f->resume_at < GZ_FUND_MAX_FACTORIES + GZ_FUND_MAX_GUARDED) {
+        gz_fund_guard_t *g = &f->guard[f->resume_at++ - GZ_FUND_MAX_FACTORIES];
+        size_t before = out->count;
+        if (!g->used || g->state == GZ_FUND_G_VOID) continue;
+        g->watching = 0;
+        g->conf_known = 0;
+        g->synced = 0;
+        if ((st = guard_watch(f, g, out)) != GZ_OK) return st;   /* RULE:GUARD_RESUMED */
         if (out->count != before) {
             *more = 1;
             return GZ_OK;
@@ -1706,11 +1727,406 @@ static int input_dead(const gz_fund_t *f, const gz_fund_factory_t *x, size_t *wh
     return 0;
 }
 
+/* ---- the live-funding guard (spec/exit.md C-8, C-9; register row 232) -------- */
+
+enum { G_SCOPE = 2, G_FUNDING = 4, G_STATE = 6, G_INS = 8, G_DEPTH = 10, G_TIP = 12, G_LOST = 14 };
+static const uint8_t guard_fields[] = { G_SCOPE, G_FUNDING, G_STATE, G_INS, G_DEPTH, G_TIP, G_LOST };
+
+/* Is this watch held by a guard entry other than `skip`? */
+static int guard_holds(const gz_fund_t *f, const gz_fund_guard_t *skip, int is_tx, const uint8_t key[36])
+{
+    for (size_t i = 0; i < GZ_FUND_MAX_GUARDED; i++) {
+        const gz_fund_guard_t *g = &f->guard[i];
+        if (!g->used || g == skip || !g->watching) continue;
+        if (is_tx && memcmp(g->funding.txid, key, 32) == 0) return 1;
+        for (size_t k = 0; !is_tx && k < g->n_in; k++)
+            if (memcmp(g->ins[k], key, 36) == 0) return 1;
+    }
+    return 0;
+}
+
+static gz_fund_guard_t *guard_find(gz_fund_t *f, const uint8_t scope[32], const gz_outpoint_t *o)
+{
+    for (size_t i = 0; i < GZ_FUND_MAX_GUARDED; i++) {
+        gz_fund_guard_t *g = &f->guard[i];
+        if (g->used && memcmp(g->scope, scope, 32) == 0 && memcmp(g->funding.txid, o->txid, 32) == 0 &&
+            g->funding.vout == o->vout)
+            return g;
+    }
+    return NULL;
+}
+
+int gz_fund_guard_state(const gz_fund_t *f, const uint8_t scope[32], gz_outpoint_t *funding)
+{
+    int best = 0;
+    if (!f || !scope) return 0;
+    for (size_t i = 0; i < GZ_FUND_MAX_GUARDED; i++) {
+        const gz_fund_guard_t *g = &f->guard[i];
+        if (!g->used || memcmp(g->scope, scope, 32) != 0) continue;
+        /* two entries of one lobby (an older attempt live, then another): the worse word stands */
+        if (best == 0 || g->state != GZ_FUND_G_LIVE) {
+            best = g->state;
+            if (funding) *funding = g->funding;
+        }
+    }
+    return best;
+}
+
+/* The guard's watches, each at the factory's burial depth; counted only where nothing else holds the key. */
+static gz_status_t guard_watch(gz_fund_t *f, gz_fund_guard_t *g, gz_action_list_t *out)
+{
+    gz_action_t a;
+    gz_status_t st;
+    uint8_t key[36];
+    size_t extra = 0;
+    if (g->watching) return GZ_OK;
+    memset(key, 0, 36);
+    memcpy(key, g->funding.txid, 32);
+    int tx_held = held_elsewhere(f, NULL, 1, key);
+    int in_held[GZ_FUND_WATCH_INPUTS] = {0};
+    if (!tx_held) extra++;
+    for (size_t k = 0; k < g->n_in; k++) {
+        in_held[k] = held_elsewhere(f, NULL, 0, g->ins[k]);
+        for (size_t j = 0; j < k; j++) in_held[k] |= memcmp(g->ins[j], g->ins[k], 36) == 0;
+        if (!in_held[k]) extra++;
+    }
+    if (f->n_watches + extra > GZ_FUND_MAX_WATCHES) return GZ_ERR_BUG;
+    if (!tx_held) {
+        CLEAR(&a);
+        a.kind = GZ_ACTION_WATCH_TX;
+        memcpy(a.u.watch_tx.txid, g->funding.txid, 32);
+        a.u.watch_tx.depth = g->depth;
+        if ((st = add(out, &a)) != GZ_OK) return st;
+    }
+    for (size_t k = 0; k < g->n_in; k++) {
+        if (in_held[k]) continue;
+        CLEAR(&a);
+        a.kind = GZ_ACTION_WATCH_OUTPOINT;
+        outpoint_of(g->ins[k], &a.u.watch_outpoint.outpoint);
+        a.u.watch_outpoint.depth = g->depth;
+        if ((st = add(out, &a)) != GZ_OK) return st;
+    }
+    f->n_watches += extra;
+    g->watching = 1;
+    return GZ_OK;
+}
+
+/* The guard lets go of its watches (VOID or FINAL): those nothing else holds are given back. */
+static void guard_unwatch(gz_fund_t *f, gz_fund_guard_t *g)
+{
+    uint8_t key[36];
+    gz_outpoint_t o;
+    if (!g->watching) return;
+    g->watching = 0;
+    memset(key, 0, 36);
+    memcpy(key, g->funding.txid, 32);
+    if (!held_elsewhere(f, NULL, 1, key)) {
+        memcpy(o.txid, g->funding.txid, 32);
+        o.vout = 0;
+        unwatch_out(f, 1, &o);
+        f->n_watches--;
+    }
+    for (size_t k = 0; k < g->n_in; k++) {
+        int dup = 0;
+        for (size_t j = 0; j < k; j++) dup |= memcmp(g->ins[j], g->ins[k], 36) == 0;
+        if (dup || held_elsewhere(f, NULL, 0, g->ins[k])) continue;
+        outpoint_of(g->ins[k], &o);
+        unwatch_out(f, 0, &o);
+        f->n_watches--;
+    }
+}
+
+static gz_status_t guard_save(gz_fund_t *f, const gz_fund_guard_t *g, uint8_t state, gz_action_list_t *out)
+{
+    gz_record_t r;
+    enc_t e = { f->scratch, sizeof f->scratch, 0, GZ_OK };
+    uint8_t op[36], ins[36 * GZ_FUND_WATCH_INPUTS];
+    memcpy(op, g->funding.txid, 32);
+    gz_put_u32(op + 32, g->funding.vout);
+    for (size_t k = 0; k < g->n_in; k++) memcpy(ins + 36 * k, g->ins[k], 36);
+    put(&e, G_SCOPE, g->scope, 32);
+    put(&e, G_FUNDING, op, 36);
+    put_u8(&e, G_STATE, state);
+    put(&e, G_INS, ins, 36 * g->n_in);
+    put_u32(&e, G_DEPTH, g->depth);
+    put_u32(&e, G_TIP, f->tip);
+    if (state == GZ_FUND_G_VOID) put_u64(&e, G_LOST, g->lost);
+    if (e.st != GZ_OK) return e.st;
+    r.type = GZ_FUND_REC_GUARD;
+    r.bytes.data = f->scratch;
+    r.bytes.len = e.at;
+    return save(out, &r, 1);
+}
+
+static gz_status_t guard_report(gz_fund_t *f, const gz_fund_guard_t *g, gz_fund_report_kind_t kind, gz_action_list_t *out)
+{
+    gz_fund_report_t r;
+    CLEAR(&r);
+    r.kind = kind;
+    r.host = f->cfg.host;
+    memcpy(r.scope, g->scope, 32);
+    r.funding = g->funding;
+    r.height = f->tip;
+    r.lost = kind == GZ_FUND_R_VOID ? g->lost : 0;
+    return f->cfg.hooks.report(f->cfg.hooks.ctx, &r, out);
+}
+
+/* A guard entry's place: a free one, else the LIVE entry buried longest ago, made FINAL now (a REORGANISED or VOID
+ * entry is never let go: its payments stay stopped). NULL when every entry is REORGANISED or VOID. The same choice
+ * at a load, which reads the FINAL record saved here first. */
+static gz_fund_guard_t *guard_room(gz_fund_t *f, gz_fund_guard_t **evict)
+{
+    gz_fund_guard_t *pick = NULL;
+    *evict = NULL;
+    for (size_t i = 0; i < GZ_FUND_MAX_GUARDED; i++)
+        if (!f->guard[i].used) return &f->guard[i];
+    for (size_t i = 0; i < GZ_FUND_MAX_GUARDED; i++) {
+        gz_fund_guard_t *g = &f->guard[i];
+        if (g->state != GZ_FUND_G_LIVE) continue;
+        if (!pick || g->seq < pick->seq) pick = g;
+    }
+    *evict = pick;
+    return pick;
+}
+
+static gz_status_t guard_final(gz_fund_t *f, gz_fund_guard_t *g, gz_action_list_t *out)
+{
+    gz_status_t st;
+    if ((st = guard_save(f, g, GZ_FUND_G_FINAL, out)) != GZ_OK) return st;
+    guard_unwatch(f, g);
+    CLEAR(g);
+    return GZ_OK;
+}
+
+/* At Live (on time or late; both roles): the factory's entry, saved in the batch of its live status (*armed: the
+ * entry); its watches are taken after the report (end_with), so that nothing comes between the live status and
+ * the saves the report makes (the exit plan's: one batch, journal.md 9.1), and before the factory lets go of its
+ * own (finish). */
+static gz_status_t guard_arm(gz_fund_t *f, gz_fund_factory_t *x, gz_action_list_t *out, gz_fund_guard_t **armed)
+{
+    gz_fund_guard_t *g, *evict;
+    gz_status_t st;
+    *armed = NULL;
+    if (guard_find(f, x->scope, &x->funding)) return GZ_OK;
+    if (!(g = guard_room(f, &evict))) {
+        f->guard_lost++;
+        return log_note(f, out, "funding-guard-full", x->scope);
+    }
+    if (evict && (st = guard_final(f, evict, out)) != GZ_OK) return st;
+    CLEAR(g);
+    g->used = 1;
+    g->state = GZ_FUND_G_LIVE;
+    g->seq = ++f->guard_seq;
+    memcpy(g->scope, x->scope, 32);
+    g->funding = x->funding;
+    g->n_in = n_watch(f, x) - 1;
+    for (size_t k = 0; k < g->n_in; k++) {
+        memcpy(g->ins[k], x->ins[k], 36);
+        if (x->spender_known[k]) {
+            memcpy(g->spender[k], x->spender[k], 32);
+            g->spender_conf[k] = x->spender_conf[k];
+            g->spender_known[k] = 1;
+        }
+    }
+    g->depth = depth_of(f, x);
+    g->conf = x->conf;
+    g->conf_height = x->conf_height;
+    g->conf_known = 1;
+    g->synced = 1u | ((2u << g->n_in) - 2u);
+    if ((st = guard_save(f, g, GZ_FUND_G_LIVE, out)) != GZ_OK) return st;
+    *armed = g;
+    return GZ_OK;
+}
+
+/* What the guard's facts say, once known. */
+static int guard_void(const gz_fund_guard_t *g)
+{
+    if (!g->conf_known || g->conf != 0) return 0;                        /* RULE:VOID_FUNDING_UNCONFIRMED */
+    for (size_t k = 0; k < g->n_in; k++)
+        if (g->spender_known[k] && memcmp(g->spender[k], g->funding.txid, 32) != 0 &&
+            g->spender_conf[k] >= g->depth)                              /* RULE:VOID_SPEND_BURIED */
+            return 1;
+    return 0;
+}
+
+/* One guard entry's change, if one is due: *did 1 when something was done. */
+static gz_status_t guard_step(gz_fund_t *f, gz_fund_guard_t *g, gz_action_list_t *out, int *did)
+{
+    gz_status_t st;
+    *did = 1;
+    if (g->state == GZ_FUND_G_VOID || !g->watching) { *did = 0; return GZ_OK; }
+    if (guard_void(g)) {
+        g->lost = f->cfg.hooks.lost ? f->cfg.hooks.lost(f->cfg.hooks.ctx, g->scope) : 0;
+        if ((st = guard_save(f, g, GZ_FUND_G_VOID, out)) != GZ_OK) return st;
+        g->state = GZ_FUND_G_VOID;
+        guard_unwatch(f, g);
+        return guard_report(f, g, GZ_FUND_R_VOID, out);                   /* RULE:VOID_FUNDING */
+    }
+    if (!g->conf_known) { *did = 0; return GZ_OK; }                      /* after a start: the facts first */
+    if (g->state == GZ_FUND_G_LIVE && g->conf < g->depth) {             /* RULE:REORG_STOPS */
+        if ((st = guard_save(f, g, GZ_FUND_G_REORGED, out)) != GZ_OK) return st;
+        g->state = GZ_FUND_G_REORGED;
+        return guard_report(f, g, GZ_FUND_R_REORGED, out);
+    }
+    if (g->state == GZ_FUND_G_REORGED && g->conf >= g->depth) {         /* RULE:REBURIED_RESUMES */
+        if ((st = guard_save(f, g, GZ_FUND_G_LIVE, out)) != GZ_OK) return st;
+        g->state = GZ_FUND_G_LIVE;
+        return guard_report(f, g, GZ_FUND_R_REBURIED, out);
+    }
+    if (g->state == GZ_FUND_G_LIVE && g->conf_height && f->tip_known &&
+        f->tip + 1u >= g->conf_height + GZ_FUND_GUARD_FINAL)              /* RULE:GUARD_FINAL */
+        return guard_final(f, g, out);
+    *did = 0;
+    return GZ_OK;
+}
+
+static void guard_event(gz_fund_t *f, const gz_chain_event_t *c)
+{
+    for (size_t i = 0; i < GZ_FUND_MAX_GUARDED; i++) {
+        gz_fund_guard_t *g = &f->guard[i];
+        unsigned which = 0;
+        if (!g->used || !g->watching) continue;
+        if (c->kind == GZ_CHAIN_NEW_TIP || c->kind == GZ_CHAIN_TIP_SYNCED) g->due = 1;
+        if ((c->kind == GZ_CHAIN_TX_CONFIRMED || c->kind == GZ_CHAIN_TX_UNCONFIRMED ||
+             ((c->kind == GZ_CHAIN_WATCH_SYNCED || c->kind == GZ_CHAIN_WATCH_FAILED) && c->is_tx)) &&
+            memcmp(c->txid, g->funding.txid, 32) == 0)
+            which |= 1u;
+        for (size_t k = 0; k < g->n_in; k++) {
+            gz_outpoint_t o;
+            outpoint_of(g->ins[k], &o);
+            if ((c->kind == GZ_CHAIN_OUTPOINT_SPENT || c->kind == GZ_CHAIN_OUTPOINT_UNSPENT ||
+                 ((c->kind == GZ_CHAIN_WATCH_SYNCED || c->kind == GZ_CHAIN_WATCH_FAILED) && !c->is_tx)) &&
+                memcmp(o.txid, c->outpoint.txid, 32) == 0 && o.vout == c->outpoint.vout)
+                which |= 2u << k;
+        }
+        if (!which) continue;
+        g->due = 1;
+        if (c->kind == GZ_CHAIN_TX_CONFIRMED && c->confirmations > 0) {
+            g->conf = c->confirmations;
+            g->conf_height = c->height;
+            g->conf_known = 1;
+        } else if (c->kind == GZ_CHAIN_TX_CONFIRMED || c->kind == GZ_CHAIN_TX_UNCONFIRMED) {
+            g->conf = 0;                                                  /* reorganised away */
+            g->conf_height = 0;
+            g->conf_known = 1;
+        } else if (c->kind == GZ_CHAIN_OUTPOINT_SPENT) {
+            for (size_t k = 0; k < g->n_in; k++)
+                if (which & (2u << k)) {
+                    memcpy(g->spender[k], c->txid, 32);
+                    g->spender_conf[k] = c->confirmations;
+                    g->spender_known[k] = 1;
+                }
+        } else if (c->kind == GZ_CHAIN_OUTPOINT_UNSPENT) {
+            for (size_t k = 0; k < g->n_in; k++)
+                if ((which & (2u << k)) && g->spender_known[k] && memcmp(g->spender[k], c->txid, 32) == 0) {
+                    g->spender_known[k] = 0;
+                    g->spender_conf[k] = 0;
+                }
+        } else if (c->kind == GZ_CHAIN_WATCH_FAILED && (which & 1u)) {
+            /* the funding's watch can never be answered: payments stop (fail closed), never VOID */
+            g->conf = 0;                                                  /* RULE:GUARD_FAILED_STOPS */
+            g->conf_height = 0;
+            g->conf_known = 1;
+            g->synced |= which;
+        } else if (c->kind == GZ_CHAIN_WATCH_SYNCED || c->kind == GZ_CHAIN_WATCH_FAILED) {
+            /* answered: a txid not reported before its answer is not confirmed (after a start) */
+            if ((which & 1u) && !(g->synced & 1u) && !g->conf_known) {
+                g->conf = 0;
+                g->conf_height = 0;
+                g->conf_known = 1;
+            }
+            g->synced |= which;
+        }
+    }
+}
+
+static gz_status_t guard_tick(gz_fund_t *f, gz_action_list_t *out, int *did)
+{
+    gz_status_t st;
+    *did = 0;
+    for (size_t i = 0; i < GZ_FUND_MAX_GUARDED; i++) {
+        gz_fund_guard_t *g = &f->guard[i];
+        if (!g->used || !g->due) continue;
+        g->due = 0;
+        if ((st = guard_step(f, g, out, did)) != GZ_OK) return st;
+        if (*did) {
+            if (g->used) g->due = 1;   /* one change per tick (8.3): it may have more due */
+            return GZ_OK;
+        }
+    }
+    return GZ_OK;
+}
+
+/* funding_guard read back: the same entries, by the same choice of place. */
+static gz_status_t load_guard(gz_fund_t *f, gz_bytes_t s)
+{
+    gz_bytes_t sc, fo, stv, ins, dp, tp, lo;
+    gz_outpoint_t o;
+    gz_fund_guard_t *g, *evict;
+    int present;
+    if (!fields_ok(s, guard_fields, sizeof guard_fields)) return GZ_ERR_CORRUPT;
+    if (!field(s, G_SCOPE, 32, 0, &sc) || !field(s, G_FUNDING, 36, 0, &fo) || !field(s, G_STATE, 1, 0, &stv) ||
+        !field(s, G_INS, 0, 36 * GZ_FUND_WATCH_INPUTS, &ins) || !field(s, G_DEPTH, 4, 0, &dp) ||
+        !field(s, G_TIP, 4, 0, &tp) || !opt_field(s, G_LOST, 8, &lo, &present))
+        return GZ_ERR_CORRUPT;
+    if (ins.len == 0 || ins.len % 36 != 0 || gz_get_u32(dp.data) == 0) return GZ_ERR_CORRUPT;
+    if (present != (stv.data[0] == GZ_FUND_G_VOID)) return GZ_ERR_CORRUPT;   /* the loss with VOID alone */
+    outpoint_of(fo.data, &o);
+    g = guard_find(f, sc.data, &o);
+    switch (stv.data[0]) {
+    case GZ_FUND_G_LIVE:
+        if (g) {
+            if (g->state != GZ_FUND_G_REORGED) return GZ_ERR_CORRUPT;   /* buried again: only from REORGANISED */
+            g->state = GZ_FUND_G_LIVE;
+            return GZ_OK;
+        }
+        if (!(g = guard_room(f, &evict))) {
+            f->guard_lost++;
+            return GZ_OK;
+        }
+        if (evict) return GZ_ERR_CORRUPT;   /* live saved the FINAL of the entry it let go first */
+        CLEAR(g);
+        g->used = 1;
+        g->state = GZ_FUND_G_LIVE;
+        g->seq = ++f->guard_seq;
+        memcpy(g->scope, sc.data, 32);
+        g->funding = o;
+        g->n_in = ins.len / 36;
+        for (size_t k = 0; k < g->n_in; k++) memcpy(g->ins[k], ins.data + 36 * k, 36);
+        g->depth = gz_get_u32(dp.data);
+        return GZ_OK;
+    case GZ_FUND_G_REORGED:
+        if (!g || g->state != GZ_FUND_G_LIVE) return GZ_ERR_CORRUPT;
+        g->state = GZ_FUND_G_REORGED;
+        return GZ_OK;
+    case GZ_FUND_G_VOID:
+        if (!g || g->state == GZ_FUND_G_VOID) return GZ_ERR_CORRUPT;
+        g->state = GZ_FUND_G_VOID;
+        g->lost = gz_get_u64(lo.data);
+        return GZ_OK;
+    case GZ_FUND_G_FINAL:
+        if (!g || g->state != GZ_FUND_G_LIVE) return GZ_ERR_CORRUPT;
+        CLEAR(g);
+        return GZ_OK;
+    default:
+        return GZ_ERR_CORRUPT;
+    }
+}
+
 static gz_status_t end_with(gz_fund_t *f, gz_fund_factory_t *x, int state, int kind, gz_action_list_t *out)
 {
     gz_status_t st;
+    gz_fund_guard_t *armed = NULL;
+    size_t from = out->count;
     if ((st = save_status(f, x, state, 0, out)) != GZ_OK) return st;
+    /* Live: guarded from now on (spec/exit.md C-9), before the factory lets go of its watches; the guard's
+     * entry (and the FINAL of one it let go) in the batch of the live status (journal.md 9.1) */
+    if (state == GZ_FUND_ST_LIVE || state == GZ_FUND_ST_LIVE_LATE) {
+        if ((st = guard_arm(f, x, out, &armed)) != GZ_OK) return st;    /* RULE:GUARD_AT_LIVE */
+        if ((st = gz_action_list_merge_saves(out, from, out->count)) != GZ_OK) return st;   /* RULE:GUARD_ONE_BATCH */
+    }
     if (kind && (st = report(f, x, (gz_fund_report_kind_t)kind, out)) != GZ_OK) return st;
+    if (armed && (st = guard_watch(f, armed, out)) != GZ_OK) return st;   /* RULE:GUARD_WATCH_AFTER_REPORT */
     finish(f, x, state);
     return GZ_OK;
 }
@@ -1900,6 +2316,11 @@ static gz_status_t tick(gz_fund_t *f, gz_action_list_t *out)
         if ((st = step_exposed(f, x, out, &did)) != GZ_OK) return st;
         if (did) return arm_tick(f, out, f->cfg.tick_ms);   /* one change per tick (8.3) */
     }
+    {   /* the live-funding guard (spec/exit.md C-9) */
+        int did = 0;
+        if ((st = guard_tick(f, out, &did)) != GZ_OK) return st;
+        if (did) return arm_tick(f, out, f->cfg.tick_ms);
+    }
     return GZ_OK;
 }
 
@@ -1908,6 +2329,7 @@ static gz_status_t tick(gz_fund_t *f, gz_action_list_t *out)
 static void chain_event(gz_fund_t *f, const gz_chain_event_t *c)
 {
     gz_outpoint_t eo;   /* function scope: no ASan use-after-scope calls (isolation) */
+    guard_event(f, c);
     for (size_t i = 0; c->kind == GZ_CHAIN_OUTPOINT_SPENT && i < GZ_FUND_MAX_EXPOSED; i++) {   /* C4(d) */
         gz_fund_exposed_t *x = &f->exposed[i];
         if (!x->used || !x->watching) continue;
@@ -2089,6 +2511,9 @@ static gz_status_t gz_fund_handle_in(void *e, const gz_event_t *ev, gz_action_li
                 }
             for (size_t i = 0; i < GZ_FUND_MAX_ENDED; i++)
                 if (f->pending[i].used) any = 1;
+            guard_event(f, &ev->u.chain);
+            for (size_t i = 0; i < GZ_FUND_MAX_GUARDED; i++)
+                if (f->guard[i].used && f->guard[i].due) any = 1;
             return any ? arm_tick(f, out, f->cfg.tick_ms) : GZ_OK;
         }
         if (ev->u.chain.kind == GZ_CHAIN_TIP_SYNCED) {
@@ -2096,6 +2521,8 @@ static gz_status_t gz_fund_handle_in(void *e, const gz_event_t *ev, gz_action_li
             chain_event(f, &ev->u.chain);
             for (size_t i = 0; i < GZ_FUND_MAX_FACTORIES; i++)
                 if (f->fac[i].used) any = 1;
+            for (size_t i = 0; i < GZ_FUND_MAX_GUARDED; i++)
+                if (f->guard[i].used && f->guard[i].due) any = 1;
             return any && !f->tick_armed ? arm_tick(f, out, f->cfg.tick_ms) : GZ_OK;
         }
         chain_event(f, &ev->u.chain);
