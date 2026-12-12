@@ -26,7 +26,18 @@
  *         person is asked (GZ_FC_ASK; the activity entry spend_asked).
  * A fee from another wallet coin (a claim's fee child) is never "out of the
  * spend's own input": its caller passes deadline_bound 0, so above the cap
- * it asks (local-api.md 4.10's fee-spike variant of R-B0-5). */
+ * it asks (local-api.md 4.10's fee-spike variant of R-B0-5).
+ *
+ * FC-0 (revfcb M-1). A transaction whose fee was fixed at signing (a tree
+ * step, a design-2 payout, each with its pre-signed anchor-only child) is
+ * never refused: refusing it saves no fee, since whoever sends it pays the
+ * same, and can lose everything it secures. gz_fc_judge_fixed records it
+ * WITHIN or RESCUE, never ASK; its at_risk is the input it spends.
+ *
+ * A fee bump (gz_fc_judge_bump) is judged by its package: the parent's fixed
+ * fee plus the child's bid against the cap (FC-1); over the cap, only the bid
+ * is a choice, so it goes while the bid is below the gain it races for
+ * (FC-2), else it is asked (FC-3). */
 #ifndef GAZPACHO_FEECAP_H
 #define GAZPACHO_FEECAP_H
 
@@ -52,6 +63,34 @@ static inline int gz_fc_judge(uint64_t fee, uint64_t cap, int deadline_bound, ui
     if (fee <= cap) return GZ_FC_WITHIN;                              /* RULE-FEECAP:FC1_WITHIN */
     if (deadline_bound && fee < at_risk) return GZ_FC_RESCUE;         /* RULE-FEECAP:FC2_RESCUE */
     return GZ_FC_ASK;                                                 /* RULE-FEECAP:FC3_ASK */
+}
+
+/* A penalty (channel.md 10.3): deadline-bound (the revoked output's delay), its
+ * fee out of the very output it takes back; over the cap it goes while the fee
+ * is below that output's value (FC-2), which a penalty paying anything is. */
+static inline int gz_fc_judge_penalty(uint64_t fee, uint64_t in_value, uint64_t cap)
+{
+    return gz_fc_judge(fee, cap, 1, in_value);                        /* RULE-FEECAP:PENALTY */
+}
+
+/* FC-0: a fee fixed at signing, sent whatever the cap says (recorded over it). */
+static inline int gz_fc_judge_fixed(uint64_t fee, uint64_t cap)
+{
+    return fee <= cap ? GZ_FC_WITHIN : GZ_FC_RESCUE;                  /* RULE-FEECAP:FC0_FIXED */
+}
+
+/* The whole package's fee of a bump: the parent's fixed fee plus the bid (saturating). */
+static inline uint64_t gz_fc_package(uint64_t parent_fee, uint64_t bid)
+{
+    return bid > UINT64_MAX - parent_fee ? UINT64_MAX : parent_fee + bid;
+}
+
+/* A fee bump: the package against the cap, the bid alone against the gain. */
+static inline int gz_fc_judge_bump(uint64_t parent_fee, uint64_t bid, uint64_t cap, uint64_t gain)
+{
+    if (gz_fc_package(parent_fee, bid) <= cap) return GZ_FC_WITHIN;   /* RULE-FEECAP:BUMP_WITHIN */
+    if (bid < gain) return GZ_FC_RESCUE;                              /* RULE-FEECAP:BUMP_RESCUE */
+    return GZ_FC_ASK;                                                 /* RULE-FEECAP:BUMP_ASK */
 }
 
 #endif

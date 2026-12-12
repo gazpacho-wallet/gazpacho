@@ -629,14 +629,21 @@ static gz_status_t chan_act(gz_node_t *c, const gz_record_t *r)
     return st;
 }
 
-/* exit_spend (exit_engine.h): one entry. */
+/* revfca N-3: the automatic spends' entries fit one bracket beside its other entries: a breach's penalties
+ * (one channel's spend event), and the started member exits' steps along their paths with a payout and its
+ * bump each at one tip (the host's sweeps, one an engine a tip, are fewer). */
+_Static_assert(GZ_CHW_MAX_ACT + 16u <= ACT_MAX_BRACKET, "a breach's penalty entries fit one bracket");
+_Static_assert(GZ_NODE_MAX_EXITS * (XS_PATH + 2u) + 16u <= ACT_MAX_BRACKET, "one tip's exit spends fit one bracket");
+
+/* exit_spend (exit_engine.h): one entry. A kind this build does not know (a newer build's) writes none. */
 static gz_status_t exit_act(gz_node_t *c, const gz_record_t *r)
 {
     static const uint8_t KIND[] = {0, GZ_ACT_EXIT_STEP_SENT, GZ_ACT_PAYOUT_SENT, GZ_ACT_FEE_BUMPED, GZ_ACT_HOST_RECOVERY_SWEPT};
     gz_bytes_t b = r->bytes, sc, w, tx, am, fe, cap, vd, ar, tp, ca;
     ent_t e;
     if (r->type != GZ_XE_REC_SPEND) return GZ_OK;
-    if (!fld(b, 0, 32, &sc) || !fld(b, 2, 1, &w) || !w.data[0] || w.data[0] >= sizeof KIND || !fld(b, 4, 32, &tx) ||
+    if (fld(b, 2, 1, &w) && w.data[0] >= sizeof KIND) return GZ_OK;          /* revfcb nit: not this build's */
+    if (!fld(b, 0, 32, &sc) || !fld(b, 2, 1, &w) || !w.data[0] || !fld(b, 4, 32, &tx) ||
         !fld(b, 6, 8, &am) || !fld(b, 8, 8, &fe) || !fld(b, 10, 8, &cap) || !fld(b, 12, 1, &vd) ||
         vd.data[0] > GZ_FC_ASK || !fld(b, 14, 8, &ar) || !fld(b, 16, 4, &tp))
         return gz_c_bug(c, ENG_NODE);

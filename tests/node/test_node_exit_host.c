@@ -1354,7 +1354,7 @@ static void test_sweep_activity(void)
     for (int capped = 0; capped < 2; capped++) {
         uint32_t auto_at, lock, k_at;
         uint64_t value, in_sum = 0;
-        size_t kids, m0, b = 0;
+        size_t kids, m0, b = 0, nsp;
         const gz_record_t *a;
         gz_bytes_t v;
         FEE_CAP_SAT = capped ? 199u : 0u;
@@ -1390,9 +1390,18 @@ static void test_sweep_activity(void)
             CHECK(h_records_of(&H, GZ_XE_REC_SWEEP) == 0 && h_batch_has(&H, b, GZ_XE_REC_SPEND));
             CHECK(h_count(&H, m0, GZ_ACTION_BROADCAST) == 0);
             CHECK(h_said(&H, m0, "exit_spend_asked"));
-            tip(lock + 1);                                      /* offered again; the same sweep asked once */
-            CHECK(SWEEP_CALLS == 2 && h_records_of(&H, GZ_XE_REC_SWEEP) == 0);
+            tip(lock + 1);                         /* not offered to the port again as it stands (revfca L-1) */
+            CHECK(SWEEP_CALLS == 1 && h_records_of(&H, GZ_XE_REC_SWEEP) == 0);
             CHECK(!h_activity(&H, GZ_ACT_SPEND_ASKED, 1, NULL) && h_count(&H, m0, GZ_ACTION_BROADCAST) == 0);
+            /* a restart (revfcb L-1): the port asked again, the same sweep refused, its refusal read back from
+             * the journal: no second exit_spend, no second entry, nothing broadcast */
+            nsp = h_records_of(&H, GZ_XE_REC_SPEND);                 /* the kickoff's and the refusal */
+            CHECK(restart_exit_only() == GZ_OK);
+            m0 = h_mark(&H);
+            for (uint32_t t = lock + 2; t < lock + 6 && SWEEP_CALLS < 2; t++) tip(t);   /* once its watches answer */
+            CHECK(SWEEP_CALLS == 2 && h_records_of(&H, GZ_XE_REC_SWEEP) == 0);
+            CHECK(h_records_of(&H, GZ_XE_REC_SPEND) == nsp && !h_activity(&H, GZ_ACT_SPEND_ASKED, 1, NULL));
+            CHECK(h_count(&H, m0, GZ_ACTION_BROADCAST) == 0 && !h_said(&H, m0, "exit_spend_asked"));
         }
         CHECK_NO_NODE_ERROR(&H);
     }

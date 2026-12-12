@@ -18,6 +18,7 @@
 #include "gazpacho/channel_engine.h"
 #include "gazpacho/channel_rules.h"
 #include "gazpacho/channel_watch.h"
+#include "gazpacho/feecap.h"
 #include "../check.h"
 #include "sim_channel.h"
 
@@ -89,6 +90,13 @@ static int check_broadcast(const gz_chw_out_t *o, uint32_t i)
     CHECK(memcmp(r.prev_txid, p->prev_txid, 32) == 0 && r.prev_vout == p->prev_vout);
     CHECK(r.value == p->out_value && p->out_value + p->fee == p->in_value && p->out_value > 0);
     CHECK(memcmp(r.script, S.w.payout, 34) == 0);   /* who can spend it: the member alone */
+    /* B0-10 (revfcb L-4): the fee cap never stops this penalty. At or under the cap it is within it; over
+     * it (the cap at 1 sat) it is sent all the same, its fee below the output it takes back (FC-2); only a
+     * "penalty" paying the member nothing would be asked. */
+    CHECK(p->fee > 1u && gz_fc_judge_penalty(p->fee, p->in_value, p->fee) == GZ_FC_WITHIN);
+    CHECK(gz_fc_judge_penalty(p->fee, p->in_value, 1u) == GZ_FC_RESCUE);
+    CHECK(gz_fc_judge_penalty(p->fee, p->in_value, p->fee - 1u) == GZ_FC_RESCUE);
+    CHECK(gz_fc_judge_penalty(p->in_value, p->in_value, 1u) == GZ_FC_ASK);
     return (int)o->act[i].pen;
 }
 

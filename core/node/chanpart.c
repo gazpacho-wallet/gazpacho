@@ -2569,7 +2569,7 @@ static gz_status_t on_spent(gz_node_t *c, const gz_chain_event_t *ce, gz_action_
                 int v;
                 if (w->act[j].kind != GZ_CHW_ACT_BROADCAST) continue;
                 q = &k->file.pen[w->act[j].pen];
-                v = gz_fc_judge(q->fee, cap, 1, q->in_value);
+                v = gz_fc_judge_penalty(q->fee, q->in_value, cap);
                 p->spend_pen[p->spend_np] = w->act[j].pen;
                 p->spend_verdict[p->spend_np++] = (uint8_t)v;
                 if (v != GZ_FC_ASK) memcpy(p->spend_txids[nb++], q->txid, 32);

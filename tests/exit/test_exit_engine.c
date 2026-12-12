@@ -366,6 +366,7 @@ static gz_batch_id_t PEND[64];
 static size_t NPEND;
 
 static uint8_t BC[8192][32];
+static uint8_t BC_CHILD[8192];                     /* 1: a package's child */
 static uint32_t BC_TIP[8192];
 static size_t NBC;
 static int DROP_BCAST;
@@ -510,6 +511,7 @@ static void exec(void *ctx, const gz_action_t *a)
         if (DROP_BCAST) break;
         if (NBC == sizeof BC / sizeof BC[0]) abort();
         txid_of(a->u.broadcast.tx.data, a->u.broadcast.tx.len, BC[NBC]);
+        BC_CHILD[NBC] = 0;
         BC_TIP[NBC++] = TIP;
         chain_broadcast(a->u.broadcast.tx.data, a->u.broadcast.tx.len);
         break;
@@ -522,9 +524,11 @@ static void exec(void *ctx, const gz_action_t *a)
         if (DROP_BCAST) break;
         if (NBC + 2 > sizeof BC / sizeof BC[0]) abort();
         txid_of(t, pl, BC[NBC]);
+        BC_CHILD[NBC] = 0;
         BC_TIP[NBC++] = TIP;
         chain_broadcast(t, pl);
         txid_of(t + pl, cl, BC[NBC]);
+        BC_CHILD[NBC] = 1;
         BC_TIP[NBC++] = TIP;
         chain_broadcast(t + pl, cl);
         break;
@@ -892,6 +896,7 @@ static void begin(uint8_t why)
  * kinds of the first two actions of the start step, and the first
  * broadcast's txid. */
 static uint8_t FIRST_TXID[32];
+static uint64_t RESTART_CAP;                       /* B0-10: the fee cap set again at the start; 0 the default */
 static void restart(gz_action_kind_t first[2])
 {
     gz_xe_port_t port = { fake_sweep, port_rate, NULL, NULL };
@@ -900,6 +905,7 @@ static void restart(gz_action_kind_t first[2])
     NW = 0;
     NPEND = 0;
     CHECK(gz_xe_init(&X, SCOPE, &port) == GZ_OK);
+    if (RESTART_CAP) gz_xe_set_fee_cap(&X, RESTART_CAP);
     CHECK(gz_runner_init(&RUN, RSLOTS, sizeof RSLOTS / sizeof RSLOTS[0], RBYTES, sizeof RBYTES, ++INC, exec, NULL) == GZ_OK);
     for (size_t i = 0; i < NJ; i++) {
         gz_record_t r;
@@ -5044,9 +5050,22 @@ static uint64_t paid_by(const uint8_t *tx, size_t len, int skip_anchor)
     return sum;
 }
 
+/* revfca L-3: every transaction the engine broadcast has its exit_spend, save an anchor-only child, which
+ * goes with its parent's (a fee bump child has its own). A fee climb that sends a new txid without one
+ * fails here. */
+static int every_bcast_recorded(void)
+{
+    for (size_t i = 0; i < NBC; i++) {
+        if (xsp_count(0, BC[i]) > 0) continue;
+        if (BC_CHILD[i] && i > 0 && xsp_count(0, BC[i - 1]) > 0) continue;
+        return 0;
+    }
+    return 1;
+}
+
 /* The member's path: one exit_spend per step, in the batch before its broadcast, its fee the input
  * less what the step pays (the anchor to the miners). With the cap at 1 sat every step still goes:
- * a dated step pays from its own input, far below what it saves (FC-2), and the record says so. */
+ * its fee was fixed at signing (FC-0), and the record says it was over the cap, at risk its input. */
 static void test_b010_steps(void)
 {
     for (int capped = 0; capped < 2; capped++) {
@@ -5072,12 +5091,14 @@ static void test_b010_steps(void)
             CHECK(k >= 1 && J[k - 1].type == GZ_XE_REC_STEP && J[k].batch.sequence == J[k - 1].batch.sequence);
         }
         CHECK(!has_log("exit_spend_asked"));
+        CHECK(every_bcast_recorded());
     }
 }
 
 /* A host sweep: recorded with its fee (the port's: 500 sat) within the cap; over the cap (499) refused and
- * asked, nothing saved as a sweep or broadcast, its inputs offered again each tip, the same sweep asked
- * once; the cap raised to the fee itself, the sweep is made and the recovery ends. */
+ * asked, nothing saved as a sweep or broadcast, the same inputs at the same rate and cap not offered to
+ * the port again (revfca L-1), the same sweep asked once, after a restart too (revfcb L-1); the cap
+ * raised to the fee itself, the sweep is made and the recovery ends. */
 static void test_b010_sweep(void)
 {
     uint8_t how = 0, txid[32];
@@ -5100,6 +5121,7 @@ static void test_b010_sweep(void)
     run_until_end(20);
     CHECK(ended(&how) && how == GZ_XE_END_HOST_RECOVERED);
     CHECK(xsp_count(GZ_XE_SPEND_SWEEP, NULL) == NCALL);              /* one per sweep made, none twice */
+    CHECK(every_bcast_recorded());
 
     /* over the cap: asked, never sent */
     host_plan(4, NULL);
@@ -5115,22 +5137,36 @@ static void test_b010_sweep(void)
     CHECK(count_log("exit_spend_asked") == 1);
     block();
     block();
-    CHECK(NCALL == 3 && journal_count(GZ_XE_REC_SWEEP) == 0);        /* offered again each tip ... */
-    CHECK(xsp_count(GZ_XE_SPEND_SWEEP, NULL) == 1 && count_log("exit_spend_asked") == 1);   /* ... asked once */
+    CHECK(NCALL == 1 && journal_count(GZ_XE_REC_SWEEP) == 0);        /* not built and signed again as it is */
+    CHECK(xsp_count(GZ_XE_SPEND_SWEEP, NULL) == 1 && count_log("exit_spend_asked") == 1);   /* asked once */
     CHECK(first_bcast(txid) < 0);
+    {
+        /* a restart: the port asked again (its memory gone), the refusal read back, so not saved again */
+        gz_action_kind_t first[2];
+        size_t nlog = count_log("exit_spend_asked");
+        RESTART_CAP = 499;
+        restart(first);
+        RESTART_CAP = 0;
+        block();
+        CHECK(NCALL == 2 && journal_count(GZ_XE_REC_SWEEP) == 0 && first_bcast(txid) < 0);
+        CHECK(xsp_count(GZ_XE_SPEND_SWEEP, NULL) == 1 && count_log("exit_spend_asked") == nlog);
+    }
     /* the cap at the fee itself: within it (FC-1's edge), the same sweep made and sent */
     gz_xe_set_fee_cap(&X, 500);
     block();
+    CHECK(NCALL == 3);                                                /* a new cap: offered again */
     CHECK(journal_count(GZ_XE_REC_SWEEP) == 1 && first_bcast(txid) >= 0);
     CHECK(xsp_count(GZ_XE_SPEND_SWEEP, txid) == 2);
     CHECK(xsp_is(xsp_at(GZ_XE_SPEND_SWEEP, txid, 1), GZ_XE_SPEND_SWEEP, in - 500u, 500u, 500u, GZ_FC_WITHIN, 0));
     SWEEP_SAME_ADDR = 0;
     run_until_end(20);
     CHECK(ended(&how) && how == GZ_XE_END_HOST_RECOVERED);
+    CHECK(every_bcast_recorded());
 }
 
 /* A design-2 payout at E (the distribution): recorded with its fee (its input less what it pays, the
- * anchor to the miners) and the member's amount; with the cap at 1 sat still sent (FC-2). */
+ * anchor to the miners) and the member's amount; with the cap at 1 sat still sent, its fee fixed at
+ * signing (FC-0), at risk the input it spends (revfcb M-1). */
 static void test_b010_payout(void)
 {
     for (int capped = 0; capped < 2; capped++) {
@@ -5149,10 +5185,11 @@ static void test_b010_payout(void)
         CHECK(xsp_count(GZ_XE_SPEND_PAYOUT, NULL) == 1);
         k = xsp_at(GZ_XE_SPEND_PAYOUT, h->txid, 0);
         CHECK(xsp_is(k, GZ_XE_SPEND_PAYOUT, h->own_amount, fee, capped ? 1u : GZ_FC_DEFAULT_SAT,
-                     capped ? GZ_FC_RESCUE : GZ_FC_WITHIN, h->own_amount));
+                     capped ? GZ_FC_RESCUE : GZ_FC_WITHIN, in));
         CHECK(k >= 1 && J[k - 1].type == GZ_XE_REC_STEP && J[k].batch.sequence == J[k - 1].batch.sequence);
         block();
         CHECK(xsp_count(GZ_XE_SPEND_PAYOUT, NULL) == 1);             /* not again at its rebroadcast */
+        CHECK(every_bcast_recorded());
     }
 }
 
@@ -5183,18 +5220,21 @@ static void test_b010_payout_shared_fee(void)
     k = xsp_at(GZ_XE_SPEND_PAYOUT, h->txid, 0);
     CHECK(xsp_is(k, GZ_XE_SPEND_PAYOUT, h->own_amount, fee, 1u, GZ_FC_RESCUE, FUND_AMT));
     CHECK(k >= 1 && J[k - 1].type == GZ_XE_REC_STEP && J[k].batch.sequence == J[k - 1].batch.sequence);
+    CHECK(every_bcast_recorded());
 }
 
-/* W2's bids: each child recorded as a fee bump with its fee (the bid), the payout it carries and the gain
- * at risk, beside the payout's own record (its anchor left unspent: no fee). With the cap at the first
- * bid, the higher bids still go while below the gain (FC-2); the bid held at the gain itself saves
- * nothing, so it is refused and asked, and that child is never broadcast (FC-3). */
+/* W2's bids: each child recorded as a fee bump with its package's fee (the payout's fixed fee plus the
+ * bid: revfcb L-2), the payout it carries and the gain at risk, beside the payout's own record (its
+ * anchor left unspent: no fee). With the cap at the first package's fee, the higher bids still go while
+ * below the gain (FC-2); the bid held at the gain itself saves nothing, so it is refused and asked, and
+ * that child is never broadcast (FC-3). With the cap at the first bid alone, that bid's package is over
+ * it: the payout's own fee counts. */
 static void test_b010_bump(void)
 {
-    for (int capped = 0; capped < 2; capped++) {
+    for (int capped = 0; capped < 3; capped++) {
         uint16_t L;
         int jc, k;
-        uint64_t first, gain, owed, cap;
+        uint64_t first, gain, owed, cap, pfee;
         gz_outpoint_t chan;
         d2_member(1, 1, 1);
         L = (uint16_t)(PLAN.n_nodes - 1u);
@@ -5211,8 +5251,9 @@ static void test_b010_bump(void)
         owed = J1H.p[jc].own_amount - (first * 5u) / 2u;
         gain = J1H.p[jc].own_amount - owed;
         gz_xe_set_owed(&X, owed);
-        cap = capped ? first : GZ_FC_DEFAULT_SAT;
-        CHECK(gain < GZ_FC_DEFAULT_SAT);
+        pfee = PLAN.node[L].chan_amount - paid_by(J1H.p[jc].tx, J1H.p[jc].len, 0);   /* the payout's own fee */
+        cap = capped == 1 ? pfee + first : capped == 2 ? first : GZ_FC_DEFAULT_SAT;
+        CHECK(pfee + gain < GZ_FC_DEFAULT_SAT);
         if (capped) gz_xe_set_fee_cap(&X, cap);
         while (TIP < END) block();
         for (int t = 0; t < 8; t++) block();
@@ -5220,16 +5261,15 @@ static void test_b010_bump(void)
         /* the payout's own record, once: sent with the first child, its anchor not spent */
         k = xsp_at(GZ_XE_SPEND_PAYOUT, J1H.p[jc].txid, 0);
         CHECK(xsp_count(GZ_XE_SPEND_PAYOUT, J1H.p[jc].txid) == 1);
-        CHECK(xsp_is(k, GZ_XE_SPEND_PAYOUT, J1H.p[jc].own_amount,
-                     PLAN.node[L].chan_amount - paid_by(J1H.p[jc].tx, J1H.p[jc].len, 0), cap, GZ_FC_WITHIN,
-                     J1H.p[jc].own_amount));
+        CHECK(xsp_is(k, GZ_XE_SPEND_PAYOUT, J1H.p[jc].own_amount, pfee, cap,
+                     pfee <= cap ? GZ_FC_WITHIN : GZ_FC_RESCUE, PLAN.node[L].chan_amount));
         for (size_t b = 0; b < NBUMP; b++) {
             uint64_t fee = BUMPS[b].fee;
-            uint8_t want = fee <= cap ? GZ_FC_WITHIN : fee < gain ? GZ_FC_RESCUE : GZ_FC_ASK;
+            uint8_t want = pfee + fee <= cap ? GZ_FC_WITHIN : fee < gain ? GZ_FC_RESCUE : GZ_FC_ASK;
             int kb = xsp_at(GZ_XE_SPEND_BUMP, BUMPS[b].child_txid, 0);
             gz_bytes_t s, v;
             CHECK(xsp_count(GZ_XE_SPEND_BUMP, BUMPS[b].child_txid) == 1);
-            CHECK(xsp_is(kb, GZ_XE_SPEND_BUMP, J1H.p[jc].own_amount - fee, fee, cap, want, gain));
+            CHECK(xsp_is(kb, GZ_XE_SPEND_BUMP, J1H.p[jc].own_amount - fee, pfee + fee, cap, want, gain));
             if (kb >= 0) {
                 s.data = JPOOL + J[kb].off;
                 s.len = J[kb].len;
@@ -5238,12 +5278,17 @@ static void test_b010_bump(void)
             CHECK((first_bcast(BUMPS[b].child_txid) >= 0) == (want != GZ_FC_ASK));
         }
         CHECK(BUMPS[0].fee == first && BUMPS[NBUMP - 1].fee == gain);
+        CHECK(pfee > 0);
         if (capped) {
-            CHECK(BUMPS[1].fee > cap && BUMPS[1].fee < gain && first_bcast(BUMPS[1].child_txid) >= 0);   /* FC-2 */
+            CHECK(xsp_u(xsp_at(GZ_XE_SPEND_BUMP, BUMPS[0].child_txid, 0), 12) ==
+                  (capped == 1 ? GZ_FC_WITHIN : GZ_FC_RESCUE));   /* the package at the cap, or one over by its fee */
+            CHECK(pfee + BUMPS[1].fee > cap && BUMPS[1].fee < gain);                                     /* FC-2 */
+            CHECK(first_bcast(BUMPS[1].child_txid) >= 0);
             CHECK(first_bcast(BUMPS[NBUMP - 1].child_txid) < 0 && has_log("exit_spend_asked"));        /* FC-3 */
         } else {
             CHECK(!has_log("exit_spend_asked"));
         }
+        CHECK(every_bcast_recorded());
         HOLD_ON = 0;
     }
 }

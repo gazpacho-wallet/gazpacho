@@ -43,6 +43,7 @@
 #define GZ_XE_MAX_SWEEP    8192u                       /* a signed sweep */
 #define GZ_XE_MAX_SWEEP_IN 32u                         /* inputs of one sweep: about 6 KB signed */
 #define GZ_XE_MAX_SWEEPS   16u                         /* live sweeps at once (exit.md 6.8) */
+#define GZ_XE_MAX_ASKED    32u                         /* refused spends remembered (B0-10); divides 2^32 */
 #define GZ_XE_STALE_TIPS   6u                          /* a mempool-only spend asked about again after */
 #define GZ_XE_SWEEP_LIFE   6u                          /* tips a sweep may go unseen before it retires */
 #define GZ_XE_OLD_SWEEPS   16u                         /* done sweeps still known as the host's */
@@ -447,22 +448,27 @@ typedef struct {
     uint8_t ended_note;
     gz_xe_held_t held;
     /* B0-10 (row 239): the absolute fee cap its automatic spends are judged
-     * by (gz_xe_set_fee_cap; GZ_FC_DEFAULT_SAT from gz_xe_init), and the
-     * sweeps refused this incarnation, so a refusal is saved once per txid. */
+     * by (gz_xe_set_fee_cap; GZ_FC_DEFAULT_SAT from gz_xe_init); the spends
+     * refused, restored from their exit_spend at load, so a refusal is saved
+     * once per txid (GZ_XE_MAX_ASKED kept, the oldest goes); and the last
+     * refused sweep's candidates, rate and cap, not offered again as they are. */
     uint64_t fee_cap;
-    uint8_t asked[4][32];
-    uint8_t n_asked;
+    uint8_t asked[GZ_XE_MAX_ASKED][32];
+    uint32_t n_asked;
+    uint8_t sweep_asked;
+    uint64_t sweep_asked_key;
 } gz_xe_t;
 
 gz_status_t gz_xe_init(gz_xe_t *x, const uint8_t scope[32], const gz_xe_port_t *port);
 
 /* The absolute fee cap in sat (gazpacho/feecap.h; 0: GZ_FC_DEFAULT_SAT). Each
  * automatic spend is judged before it is saved or sent: at or under the cap
- * it goes (FC-1); over it, a tree step, a payout or a fee bump still goes
- * while its fee is below what it saves (FC-2: deadline-bound, paid from its
- * own input); a host sweep, which nobody races, is refused and asked (FC-3:
+ * it goes (FC-1). Over it, a tree step or a payout, whose fee was fixed at
+ * signing, still goes (FC-0: refusing saves no fee); a fee bump goes while its
+ * bid is below the gain (FC-2); a host sweep, whose fee is chosen now and
+ * whose lost race only delays the host, is refused and asked (FC-3:
  * exit_spend with verdict GZ_FC_ASK, nothing broadcast, its inputs left free
- * for the next tip's sweep). */
+ * for a later sweep at another rate or cap). */
 void gz_xe_set_fee_cap(gz_xe_t *x, uint64_t cap);
 
 /* Refusals of gz_xe_set_plan and gz_xe_begin (*refused). */

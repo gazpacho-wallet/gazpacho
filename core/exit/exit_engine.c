@@ -905,17 +905,15 @@ static int pkg_paid(gz_xe_t *x, const uint8_t *tx, size_t len, uint64_t in, int 
     return 1;
 }
 
-/* Judge one automatic spend by the cap (feecap.h) and record it: exit_spend
- * appended to the save at `save_at` (< out->count), else in a save of its
- * own. *verdict: GZ_FC_*; the caller sends only when it is not GZ_FC_ASK. */
-static gz_status_t spend_note(gz_xe_t *x, uint8_t what, const uint8_t txid[32], uint64_t amount, uint64_t fee,
-                              int deadline_bound, uint64_t at_risk, const uint8_t *carries, size_t save_at,
-                              gz_action_list_t *out, int *verdict)
+/* Record one automatic spend as the cap judged it (`v`, GZ_FC_*; feecap.h):
+ * exit_spend appended to the save at `save_at` (< out->count), else in a save
+ * of its own. */
+static gz_status_t spend_note(gz_xe_t *x, uint8_t what, const uint8_t txid[32], uint64_t amount, uint64_t fee, int v,
+                              uint64_t at_risk, const uint8_t *carries, size_t save_at, gz_action_list_t *out)
 {
     uint8_t buf[192];
     enc_t e = { buf, sizeof buf, 0, GZ_OK };
     gz_record_t r;
-    int v = gz_fc_judge(fee, x->fee_cap, deadline_bound, at_risk);
     put(&e, F_SCOPE, x->scope, 32);
     put_u8(&e, XS_WHAT, what);
     put(&e, XS_TXID, txid, 32);
@@ -930,7 +928,6 @@ static gz_status_t spend_note(gz_xe_t *x, uint8_t what, const uint8_t txid[32], 
     r.type = GZ_XE_REC_SPEND;
     r.bytes.data = buf;
     r.bytes.len = e.at;
-    *verdict = v;
     if (save_at < out->count && out->slots[save_at].kind == GZ_ACTION_SAVE)
         return gz_action_list_save_append(out, save_at, &r, 1);
     {
@@ -943,13 +940,16 @@ static gz_status_t spend_note(gz_xe_t *x, uint8_t what, const uint8_t txid[32], 
     }
 }
 
-/* A refused spend (FC-3) is recorded once per txid an incarnation: 1 if
- * `txid` was refused already, else noted and 0. */
+/* A refused spend (FC-3) is recorded once per txid (revfcb L-1, revfca L-4): the
+ * txids refused, restored from their exit_spend at load, GZ_XE_MAX_ASKED kept
+ * (the oldest goes). 1 if `txid` was refused already, else noted and 0. */
 static int asked_before(gz_xe_t *x, const uint8_t txid[32])
 {
-    for (size_t k = 0; k < 4u; k++)
+    size_t n = x->n_asked < GZ_XE_MAX_ASKED ? x->n_asked : GZ_XE_MAX_ASKED;
+    for (size_t k = 0; k < n; k++)
         if (memcmp(x->asked[k], txid, 32) == 0) return 1;
-    memcpy(x->asked[x->n_asked++ % 4u], txid, 32);   /* the oldest of four goes */
+    memcpy(x->asked[x->n_asked % GZ_XE_MAX_ASKED], txid, 32);
+    x->n_asked++;                                   /* GZ_XE_MAX_ASKED divides 2^32: the ring survives a wrap */
     return 0;
 }
 
@@ -1183,19 +1183,17 @@ static gz_status_t step_records(gz_xe_t *x, size_t i, gz_action_list_t *out)
 /* A refused spend: its exit_spend in a save of its own (once per txid), and
  * a notice; nothing is broadcast (FC-3). */
 static gz_status_t spend_refused(gz_xe_t *x, uint8_t what, const uint8_t txid[32], uint64_t amount, uint64_t fee,
-                                 int deadline_bound, uint64_t at_risk, const uint8_t *carries, gz_action_list_t *out)
+                                 uint64_t at_risk, const uint8_t *carries, gz_action_list_t *out)
 {
     gz_status_t st;
-    int v;
     if (asked_before(x, txid)) return GZ_OK;
-    if ((st = spend_note(x, what, txid, amount, fee, deadline_bound, at_risk, carries, out->count, out, &v)) != GZ_OK)
+    if ((st = spend_note(x, what, txid, amount, fee, GZ_FC_ASK, at_risk, carries, out->count, out)) != GZ_OK)
         return st;
     return log_note(x, out, "exit_spend_asked");
 }
 
 /* Step i's package: what it pays out and its fee (its anchor to the miners).
- * A step that does not parse costs everything, so the cap refuses it (fail
- * closed; never for a plan's own verified steps). */
+ * A step that does not parse is recorded as costing everything. */
 static void step_cost(gz_xe_t *x, size_t i, uint64_t *in, uint64_t *paid, uint64_t *fee)
 {
     const gz_xe_step_t *s = &x->plan.step[i];
@@ -1205,21 +1203,18 @@ static void step_cost(gz_xe_t *x, size_t i, uint64_t *in, uint64_t *paid, uint64
 }
 
 /* Step i is due: send it, or send it again at a new tip. Its first send is
- * judged by the fee cap: a tree step is dated (deadline-bound) and pays its
- * fee from its own input, so over the cap it goes while that fee is below
- * the input's value (FC-2). */
+ * judged by the fee cap: a tree step's fee was fixed at signing, so it is
+ * never refused (FC-0), only recorded over the cap, at risk its input. */
 static gz_status_t step_due(gz_xe_t *x, size_t i, gz_action_list_t *out)
 {
     gz_status_t st;
     if (x->st[i].state == 0) {
         const uint8_t *txid = x->plan.node[x->plan.step[i].node].txid;
         uint64_t in, paid, fee;
-        int v;
         step_cost(x, i, &in, &paid, &fee);
-        if (gz_fc_judge(fee, x->fee_cap, 1, in) == GZ_FC_ASK)
-            return spend_refused(x, GZ_XE_SPEND_STEP, txid, paid, fee, 1, in, NULL, out);
         if ((st = save_step(x, i, GZ_XE_ST_SENT, x->tip, out)) != GZ_OK) return st;
-        if ((st = spend_note(x, GZ_XE_SPEND_STEP, txid, paid, fee, 1, in, NULL, out->count - 1u, out, &v)) != GZ_OK)
+        if ((st = spend_note(x, GZ_XE_SPEND_STEP, txid, paid, fee, gz_fc_judge_fixed(fee, x->fee_cap), in, NULL,
+                             out->count - 1u, out)) != GZ_OK)
             return st;
         return send_step(x, i, out);
     }
@@ -1479,13 +1474,32 @@ static gz_status_t retire(gz_xe_t *x, gz_xe_sweep_t *s, gz_action_list_t *out)
     return held ? log_note(x, out, "host_sweep_below_floor") : GZ_OK;
 }
 
+/* What a sweep the cap refused was made of (FNV-1a over its inputs, the rate and the cap): the same
+ * candidates at the same rate under the same cap would be refused again, so they are not offered to the
+ * port (and its signer) again (revfca L-1). */
+static uint64_t sweep_key(const gz_xe_t *x, const gz_xe_sweep_in_t *c, size_t n, uint32_t rate)
+{
+    uint64_t h = 1469598103934665603ull;
+    uint8_t b[8];
+    for (size_t k = 0; k < n; k++) {
+        for (size_t i = 0; i < 32; i++) h = (h ^ c[k].outpoint.txid[i]) * 1099511628211ull;
+        gz_put_u32(b, c[k].outpoint.vout);
+        for (size_t i = 0; i < 4; i++) h = (h ^ b[i]) * 1099511628211ull;
+    }
+    gz_put_u32(b, rate);
+    for (size_t i = 0; i < 4; i++) h = (h ^ b[i]) * 1099511628211ull;
+    gz_put_u64(b, x->fee_cap);
+    for (size_t i = 0; i < 8; i++) h = (h ^ b[i]) * 1099511628211ull;
+    return h;
+}
+
 static gz_status_t new_sweep(gz_xe_t *x, gz_xe_sweep_t *s, const gz_xe_sweep_in_t *c, size_t n, uint32_t rate,
                              gz_action_list_t *out)
 {
     uint32_t lock = 0;
     size_t len = 0;
     gz_status_t st;
-    uint64_t in = 0, paid, fee;
+    uint64_t in = 0, paid, fee, key;
     int v;
     enc_t e = { x->rec, sizeof x->rec, 0, GZ_OK };
     gz_record_t r;
@@ -1494,6 +1508,8 @@ static gz_status_t new_sweep(gz_xe_t *x, gz_xe_sweep_t *s, const gz_xe_sweep_in_
     if (!x->port.sweep) return GZ_OK;
     for (size_t k = 0; k < n; k++)
         if (c[k].lock > lock) lock = c[k].lock;
+    key = sweep_key(x, c, n, rate);
+    if (x->sweep_asked && x->sweep_asked_key == key) return GZ_OK;   /* refused as it stands: not signed again */
     memset(s, 0, sizeof *s);
     if (!x->port.sweep(x->port.ctx, x->scope, c, n, lock, rate, x->work, sizeof x->work, &len) || len > sizeof x->work) {
         x->port_refused++;
@@ -1504,19 +1520,23 @@ static gz_status_t new_sweep(gz_xe_t *x, gz_xe_sweep_t *s, const gz_xe_sweep_in_
         x->port_refused++;
         return GZ_OK;
     }
-    /* B0-10: the sweep's fee by the cap. Nobody races the host for outputs past their timeouts, so it is
-     * not deadline-bound: over the cap it is refused and asked (FC-3), its inputs left free. */
+    /* B0-10: the sweep's fee by the cap. Its fee is chosen now (the rate), and losing a race to a member's
+     * late tree transaction only delays the host: the money exits along the tree to its owners (revfca
+     * L-1). So it is not deadline-bound: over the cap it is refused and asked (FC-3), its inputs left
+     * free, and the same candidates at the same rate and cap are not offered to the port again. */
     for (size_t k = 0; k < n; k++) {
         if (c[k].amount > UINT64_MAX - in) { in = UINT64_MAX; break; }
         in += c[k].amount;
     }
     if (!pkg_paid(x, s->tx, s->len, in, 0, &paid)) { paid = 0; fee = UINT64_MAX; }
     else fee = in - paid;
-    if (gz_fc_judge(fee, x->fee_cap, 0, 0) == GZ_FC_ASK) {
+    if ((v = gz_fc_judge(fee, x->fee_cap, 0, 0)) == GZ_FC_ASK) {
         uint8_t txid[32];
         memcpy(txid, s->txid, 32);
         memset(s, 0, sizeof *s);
-        return spend_refused(x, GZ_XE_SPEND_SWEEP, txid, paid, fee, 0, 0, NULL, out);
+        x->sweep_asked = 1;
+        x->sweep_asked_key = key;
+        return spend_refused(x, GZ_XE_SPEND_SWEEP, txid, paid, fee, 0, NULL, out);
     }
     put(&e, F_SCOPE, x->scope, 32);
     put(&e, SW_TXID, s->txid, 32);
@@ -1527,7 +1547,8 @@ static gz_status_t new_sweep(gz_xe_t *x, gz_xe_sweep_t *s, const gz_xe_sweep_in_
     r.bytes.data = x->rec;
     r.bytes.len = e.at;
     if ((st = save(out, &r, 1)) != GZ_OK) return st;
-    if ((st = spend_note(x, GZ_XE_SPEND_SWEEP, s->txid, paid, fee, 0, 0, NULL, out->count - 1u, out, &v)) != GZ_OK)
+    x->sweep_asked = 0;
+    if ((st = spend_note(x, GZ_XE_SPEND_SWEEP, s->txid, paid, fee, v, 0, NULL, out->count - 1u, out)) != GZ_OK)
         return st;
     s->used = 1;
     s->born_tip = x->tip;
@@ -2025,7 +2046,7 @@ gz_status_t gz_xe_load(void *e, const gz_record_t *rec, gz_batch_id_t at)
     switch (rec->type) {
     case GZ_XE_REC_PLAN: case GZ_XE_REC_STARTED: case GZ_XE_REC_STEP: case GZ_XE_REC_SWEEP:
     case GZ_XE_REC_SWEEP_DONE: case GZ_XE_REC_ENDED: case GZ_XE_REC_SEEN: case GZ_XE_REC_RELEASE:
-    case GZ_XE_REC_PAYOUTS_HELD:
+    case GZ_XE_REC_PAYOUTS_HELD: case GZ_XE_REC_SPEND:
         break;
     default:
         return GZ_OK;                                            /* not this engine's */
@@ -2033,6 +2054,11 @@ gz_status_t gz_xe_load(void *e, const gz_record_t *rec, gz_batch_id_t at)
     s = rec->bytes;
     if (!gz_rec_valid(s) || !field(s, F_SCOPE, 32, &v)) return GZ_ERR_CORRUPT;
     if (memcmp(v.data, x->scope, 32) != 0) return GZ_OK;         /* another factory's */
+    if (rec->type == GZ_XE_REC_SPEND) {                          /* B0-10: a refusal is remembered (revfcb L-1) */
+        if (!field(s, XS_TXID, 32, &id) || !field(s, XS_VERDICT, 1, &v) || v.data[0] > GZ_FC_ASK) return GZ_ERR_CORRUPT;
+        if (v.data[0] == GZ_FC_ASK) (void)asked_before(x, id.data);
+        return GZ_OK;
+    }
     if (rec->type == GZ_XE_REC_PLAN) {                           /* a later plan replaces, until started */
         if (x->started || x->ended || !dec_plan(s, &x->plan)) return GZ_ERR_CORRUPT;
         derive_children(&x->plan);
@@ -2984,16 +3010,14 @@ static gz_status_t pay_due(gz_xe_t *x, size_t j, gz_action_list_t *out)
     if (x->pst[j].state == 0) {
         const gz_xe_held_payout_t *h = &x->held.p[j];
         uint64_t in = pay_spent_amount(x, j), paid, fee;
-        int v;
-        /* B0-10: a payout is the member's own amount against the host's timeout: deadline-bound, its fee
-         * from its own input; over the cap it goes while the fee is below the member's amount (FC-2). */
+        /* B0-10, revfcb M-1: a payout's fee was fixed at signing and is shared by every party it pays, so
+         * it can exceed the member's own amount. Refusing it saves no fee and can lose that amount: never
+         * refused (FC-0), recorded over the cap when it is, at risk the input it spends. */
         if (!pkg_paid(x, h->tx, h->len, in, 1, &paid)) { paid = 0; fee = UINT64_MAX; }
         else fee = in - paid;
-        if (gz_fc_judge(fee, x->fee_cap, 1, h->own_amount) == GZ_FC_ASK)
-            return spend_refused(x, GZ_XE_SPEND_PAYOUT, h->txid, h->own_amount, fee, 1, h->own_amount, NULL, out);
         if ((st = save_pay_step(x, j, GZ_XE_ST_SENT, x->tip, out)) != GZ_OK) return st;
-        if ((st = spend_note(x, GZ_XE_SPEND_PAYOUT, h->txid, h->own_amount, fee, 1, h->own_amount, NULL,
-                             out->count - 1u, out, &v)) != GZ_OK)
+        if ((st = spend_note(x, GZ_XE_SPEND_PAYOUT, h->txid, h->own_amount, fee, gz_fc_judge_fixed(fee, x->fee_cap),
+                             in, NULL, out->count - 1u, out)) != GZ_OK)
             return st;
         return send_pay(x, j, NULL, 0, out);
     }
@@ -3160,25 +3184,28 @@ static gz_status_t pay_conflict(gz_xe_t *x, size_t j, int kind, size_t node, con
         x->port_refused++;
         return GZ_OK;
     }
-    /* B0-10: the bid by the fee cap. The child races a competing spend that would take the gain, and pays
-     * from the member's own output: over the cap it goes while the bid is below the gain (FC-2); a bid
-     * held at the gain itself saves nothing, so over the cap it is refused and asked (FC-3). */
+    /* B0-10: the bump by the fee cap, as its package (revfcb L-2, revfca L-2): the payout's fixed fee plus
+     * the bid. The child races a competing spend that would take the gain, and pays from the member's own
+     * output: over the cap it goes while the bid, the only part chosen now, is below the gain (FC-2); a
+     * bid held at the gain itself saves nothing, so over the cap it is refused and asked (FC-3). */
     gz_tx_txid(x->work2, bl, ctxid);
-    if (gz_fc_judge(bid, x->fee_cap, 1, gain) == GZ_FC_ASK)
-        return spend_refused(x, GZ_XE_SPEND_BUMP, ctxid, h->own_amount - bid, bid, 1, gain, h->txid, out);
+    vd = gz_fc_judge_bump(pfee, bid, x->fee_cap, gain);
+    if (vd == GZ_FC_ASK)
+        return spend_refused(x, GZ_XE_SPEND_BUMP, ctxid, h->own_amount - bid, gz_fc_package(pfee, bid), gain, h->txid,
+                             out);
     if (x->pst[j].state == 0) {
         /* sent with this child, not its anchor-only one: the anchor stays unspent, not a fee */
         uint64_t in = pay_spent_amount(x, j), paid, fee;
         if (!pkg_paid(x, h->tx, h->len, in, 0, &paid)) { paid = 0; fee = UINT64_MAX; }
         else fee = in - paid;
         if ((st = save_pay_step(x, j, GZ_XE_ST_SENT, x->tip, out)) != GZ_OK) return st;
-        if ((st = spend_note(x, GZ_XE_SPEND_PAYOUT, h->txid, h->own_amount, fee, 1, h->own_amount, NULL,
-                             out->count - 1u, out, &vd)) != GZ_OK)
+        if ((st = spend_note(x, GZ_XE_SPEND_PAYOUT, h->txid, h->own_amount, fee, gz_fc_judge_fixed(fee, x->fee_cap),
+                             in, NULL, out->count - 1u, out)) != GZ_OK)
             return st;
         save_at = out->count - 1u;
     }
-    if ((st = spend_note(x, GZ_XE_SPEND_BUMP, ctxid, h->own_amount - bid, bid, 1, gain, h->txid, save_at, out, &vd))
-        != GZ_OK)
+    if ((st = spend_note(x, GZ_XE_SPEND_BUMP, ctxid, h->own_amount - bid, gz_fc_package(pfee, bid), vd, gain, h->txid,
+                         save_at, out)) != GZ_OK)
         return st;
     x->pst[j].bump_fee = bid;
     x->pst[j].bump_tip = x->tip;

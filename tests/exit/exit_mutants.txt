@@ -283,13 +283,20 @@ xb-held-missing ## exit_bundle.c ## gz_rec_find(entry, E_HELD, &held) != 1) ## g
 b010-cap-ignored ## exit_engine.c ## if (x) x->fee_cap = gz_fc_cap(cap); ## if (x) x->fee_cap = GZ_FC_DEFAULT_SAT;
 b010-anchor-not-fee ## exit_engine.c ## if (anchor_child && sl == 4 && memcmp(script, P2A, 4) == 0) continue; ## if (0) continue;
 b010-step-fee-wrong ## exit_engine.c ## *fee = *in - *paid; ## *fee = *paid;
-b010-step-not-deadline ## exit_engine.c ## if (gz_fc_judge(fee, x->fee_cap, 1, in) == GZ_FC_ASK) ## if (gz_fc_judge(fee, x->fee_cap, 0, in) == GZ_FC_ASK)
-b010-step-unrecorded ## exit_engine.c ## if ((st = spend_note(x, GZ_XE_SPEND_STEP, txid, paid, fee, 1, in, NULL, out->count - 1u, out, &v)) != GZ_OK) ## if (0)
 b010-own-save ## exit_engine.c ## if (save_at < out->count && out->slots[save_at].kind == GZ_ACTION_SAVE) ## if (0)
-b010-sweep-raced ## exit_engine.c ## if (gz_fc_judge(fee, x->fee_cap, 0, 0) == GZ_FC_ASK) { ## if (gz_fc_judge(fee, x->fee_cap, 1, UINT64_MAX) == GZ_FC_ASK) {
-b010-sweep-never-refused ## exit_engine.c ## if (gz_fc_judge(fee, x->fee_cap, 0, 0) == GZ_FC_ASK) { ## if (0) {
 b010-asked-every-tip ## exit_engine.c ## if (asked_before(x, txid)) return GZ_OK; ## if (0) return GZ_OK;
-b010-payout-not-deadline ## exit_engine.c ## if (gz_fc_judge(fee, x->fee_cap, 1, h->own_amount) == GZ_FC_ASK) ## if (gz_fc_judge(fee, x->fee_cap, 0, h->own_amount) == GZ_FC_ASK)
-b010-bump-no-gain-limit ## exit_engine.c ## if (gz_fc_judge(bid, x->fee_cap, 1, gain) == GZ_FC_ASK) ## if (gz_fc_judge(bid, x->fee_cap, 1, UINT64_MAX) == GZ_FC_ASK)
-b010-bump-never-refused ## exit_engine.c ## if (gz_fc_judge(bid, x->fee_cap, 1, gain) == GZ_FC_ASK) ## if (0)
 b010-bump-payout-anchor ## exit_engine.c ## if (!pkg_paid(x, h->tx, h->len, in, 0, &paid)) { paid = 0; fee = UINT64_MAX; } ## if (!pkg_paid(x, h->tx, h->len, in, 1, &paid)) { paid = 0; fee = UINT64_MAX; }
+b010-step-unrecorded ## exit_engine.c ## if ((st = spend_note(x, GZ_XE_SPEND_STEP, txid, paid, fee, gz_fc_judge_fixed(fee, x->fee_cap), in, NULL, ## if (0 && (st = spend_note(x, GZ_XE_SPEND_STEP, txid, paid, fee, gz_fc_judge_fixed(fee, x->fee_cap), in, NULL,
+b010-step-risk-paid ## exit_engine.c ## gz_fc_judge_fixed(fee, x->fee_cap), in, NULL,\n                             out->count - 1u, out)) != GZ_OK)\n            return st;\n        return send_step ## gz_fc_judge_fixed(fee, x->fee_cap), paid, NULL,\n                             out->count - 1u, out)) != GZ_OK)\n            return st;\n        return send_step
+b010-sweep-raced ## exit_engine.c ## if ((v = gz_fc_judge(fee, x->fee_cap, 0, 0)) == GZ_FC_ASK) { ## if ((v = gz_fc_judge(fee, x->fee_cap, 1, UINT64_MAX)) == GZ_FC_ASK) {
+b010-sweep-never-refused ## exit_engine.c ## if ((v = gz_fc_judge(fee, x->fee_cap, 0, 0)) == GZ_FC_ASK) { ## if ((v = gz_fc_judge(fee, x->fee_cap, 0, 0)) == 99) {
+b010-sweep-resigned ## exit_engine.c ## if (x->sweep_asked && x->sweep_asked_key == key) return GZ_OK; ## if (0 && x->sweep_asked_key == key) return GZ_OK;
+b010-sweep-key-no-cap ## exit_engine.c ## gz_put_u64(b, x->fee_cap); ## gz_put_u64(b, 0);
+b010-asked-not-restored ## exit_engine.c ## if (v.data[0] == GZ_FC_ASK) (void)asked_before(x, id.data); ## if (0) (void)asked_before(x, id.data);
+b010-payout-risk-own ## exit_engine.c ## if ((st = spend_note(x, GZ_XE_SPEND_PAYOUT, h->txid, h->own_amount, fee, gz_fc_judge_fixed(fee, x->fee_cap),\n                             in, NULL, ## if ((st = spend_note(x, GZ_XE_SPEND_PAYOUT, h->txid, h->own_amount, fee, gz_fc_judge_fixed(fee, x->fee_cap),\n                             h->own_amount, NULL, ## 1
+b010-payout-refusable ## exit_engine.c ## if ((st = save_pay_step(x, j, GZ_XE_ST_SENT, x->tip, out)) != GZ_OK) return st;\n        if ((st = spend_note(x, GZ_XE_SPEND_PAYOUT, h->txid, h->own_amount, fee, gz_fc_judge_fixed(fee, x->fee_cap), ## if (gz_fc_judge(fee, x->fee_cap, 1, h->own_amount) == GZ_FC_ASK) return spend_refused(x, GZ_XE_SPEND_PAYOUT, h->txid, h->own_amount, fee, h->own_amount, NULL, out);\n        if ((st = save_pay_step(x, j, GZ_XE_ST_SENT, x->tip, out)) != GZ_OK) return st;\n        if ((st = spend_note(x, GZ_XE_SPEND_PAYOUT, h->txid, h->own_amount, fee, gz_fc_judge_fixed(fee, x->fee_cap), ## 1
+b010-bump-payout-risk ## exit_engine.c ## if ((st = spend_note(x, GZ_XE_SPEND_PAYOUT, h->txid, h->own_amount, fee, gz_fc_judge_fixed(fee, x->fee_cap),\n                             in, NULL, ## if ((st = spend_note(x, GZ_XE_SPEND_PAYOUT, h->txid, h->own_amount, fee, gz_fc_judge_fixed(fee, x->fee_cap),\n                             h->own_amount, NULL, ## 2
+b010-bump-child-only ## exit_engine.c ## vd = gz_fc_judge_bump(pfee, bid, x->fee_cap, gain); ## vd = gz_fc_judge_bump(0, bid, x->fee_cap, gain);
+b010-bump-no-gain-limit ## exit_engine.c ## vd = gz_fc_judge_bump(pfee, bid, x->fee_cap, gain); ## vd = gz_fc_judge_bump(pfee, bid, x->fee_cap, UINT64_MAX);
+b010-bump-never-refused ## exit_engine.c ## if (vd == GZ_FC_ASK)\n        return spend_refused(x, GZ_XE_SPEND_BUMP ## if (0)\n        return spend_refused(x, GZ_XE_SPEND_BUMP
+b010-bump-fee-child ## exit_engine.c ## gz_fc_package(pfee, bid), vd, gain, h->txid, ## bid, vd, gain, h->txid,

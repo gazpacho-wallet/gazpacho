@@ -1375,10 +1375,13 @@ gz_status_t gz_xs_load(gz_node_t *c, const gz_record_t *rec, gz_batch_id_t at)
     int i;
     if (gz_cl_owns(rec->type)) return gz_cl_load(c, rec);   /* the cooperative close's (closeslot.c) */
     if (!gz_xs_on(c)) return GZ_ERR_CORRUPT;      /* records no engine of this node reads */
-    /* B0-10: an automatic spend as the fee cap judged it, for the activity ledger only (its entry is in the
-     * same batch): no engine reads it back. */
-    if (rec->type == GZ_XE_REC_SPEND)
-        return gz_rec_valid(rec->bytes) && gz_rec_find(rec->bytes, 0, &v) == 1 && v.len == 32 ? GZ_OK : GZ_ERR_CORRUPT;
+    /* B0-10: an automatic spend as the fee cap judged it. Its engine reads a refusal back, so it is not saved
+     * again after a restart (revfcb L-1); an ended exit's, retired from the table, has nothing to hold. */
+    if (rec->type == GZ_XE_REC_SPEND) {
+        if (!gz_rec_valid(rec->bytes) || gz_rec_find(rec->bytes, 0, &v) != 1 || v.len != 32) return GZ_ERR_CORRUPT;
+        i = xs_find(c, v.data);
+        return i < 0 ? GZ_OK : gz_xe_load(xs_at(c, (size_t)i), rec, at);
+    }
     if (rec->type == GZ_XS_REC_LIVE) {
         gz_bytes_t o;
         int k;
