@@ -60,7 +60,7 @@ on:
         type: choice
         options: [all, fuzz, mutation, valgrind, msan, sanitizers, regtest]
       tools:
-        description: "Mutation tools, separated by commas (all, or: tree,node,api,chain-watch,net,storage,keys,s5s6,exit,funding,signer,lobby,journal,signing,signing-rules)"
+        description: "Mutation tools, separated by commas (all, or: tree,node,api,chain-watch,net,storage,keys,s5s6,exit,funding,lock,signer,lobby,journal,signing,signing-rules)"
         required: false
         default: all
         type: string
