@@ -57,7 +57,7 @@ Added in draft 5 (checked 2026-11-16 against the document itself):
 
 | Change | Where |
 |---|---|
-| The idle lock: N, what counts as use, the clock, and the holds (a signing round, hosting, a deadline-bound action); the lock moment (freeze, check, then drop or wait); the screen's reasons; the sealed deadline list; the tests T-B0-5 and R-B0-5 with its variants; decisions IL-D1 to IL-D15 | 4.10 (new) |
+| The idle lock: N, what counts as use, the clock, and the holds (a signing round, hosting, a deadline-bound action); the lock moment (freeze, check, then drop or wait); the screen's reasons; the sealed deadline list; the tests T-B0-5 and R-B0-5 with its variants; decisions IL-D1 to IL-D17 | 4.10 (new) |
 | Idle sign-out stays; D13's "never locks" is superseded | 4.7, 24.1 D13 |
 | A manual lock with a deadline-bound action: refused (`deadline_pending_unwatched`) until the Q11 notification exists; from then, `409 deadline_pending` and a second confirmation that names the amount, the deadline and the items. `held_for_payment` is withdrawn | 4.5, 4.7, 4.8, 4.10 IL-7, 8.1 |
 | The locked wallet's deadlines from the sealed list B10 (storage 8.7.2) and the design-2 `unlock_by`; the Q11 notification from `unlock_by − WAKE_LEAD` once Q11 exists, and no reminder promised before | 4.10 IL-8 |
@@ -81,6 +81,18 @@ Added in draft 5 (checked 2026-11-16 against the document itself):
 | revlockb L-6 | Payments stay frozen while the lock is due (IL-D11) | 4.10 IL-5 |
 | revlockb L-7 | The fail-closed trade-off is stated, and shown as `chain_in_doubt` (IL-D12) | 4.10 IL-4, IL-6 |
 | Nits | `"idle_lock": null\|{…}` in the session shape; one interface text per kind; an `items_digest` echo; the two new mutants listed | 4.5, 4.10 |
+
+**Fix round 2 (2026-12-12; revlocka ACK at 2139544f with L6 and two nits; revlockb NACK round 2).**
+
+| Finding | Change | Where |
+|---|---|---|
+| revlockb M2-1, revlocka L6: committed, unreleased payments stayed unanswered through a long wait, so PM-13 made the host force the member's path | IL-5 step 3 fails them back when the wait starts, and fails back every new committed add while it lasts. T-B0-5 item 8 and R-B0-5's P2 assert a prompt fail-back, and that no path transaction is published | 4.10 IL-5, IL-10, IL-D11 |
+| revlockb M2-2: the refusal said "start it again", and a restarted Gazpacho is locked | The text and the `payment_secret_released` headline say to start Gazpacho **and unlock it with your passphrase** before the deadline; a web test asserts the words | 4.7, 4.10 IL-7, IL-D17; `exit.md` 6.6 |
+| revlockb L2-1 | Every refused manual lock lifts the freeze; T-B0-5 item 9 and the manual-lock variant assert that a later payment is credited | 4.10 IL-5 |
+| revlockb L2-2 | H2's wait ends the browser sessions too; H2's end is stated | 4.10 IL-4, IL-5, IL-D15 |
+| revlockb L2-3 | A host that ignores the fail-back does not stop the lock; the cost is recorded | 4.10 IL-5, IL-D16 |
+| revlockb L2-4 | A reconnection moment in T-B0-5 item 7 | 4.10 IL-10 |
+| revlocka nits 1 and 2 | Steps 2 and 4 check H1 to H3, with H2 explained; a fault at the final check keeps the freeze and runs again from step 2 | 4.10 IL-5 |
 
 ## Changes, 2026-12-10: the channel's update_fee ceiling, a member condition (decision C463)
 
@@ -753,7 +765,7 @@ When no watcher will run (Slice 1, the watcher off, no key store), the confirm s
 | `past_unlock_by` | The tip is past `unlock_by` | "Unlock at once. It may already be too late to leave a factory in time." | `at_risk` |
 | `tree_step_late` | A tree step is past its `step_due` (no fee coin, a fee spike, or another party's child on its anchor; `spec/exit.md` review F6) | "Unlock now. Leaving a factory is behind and needs a higher fee, which Gazpacho can only pay once unlocked. Unlock before block [unlock_by] at the latest." (`unlock_by` from the steps still missing) | `at_risk` |
 | `second_stage_after_breach` | A host second-stage payment transaction appeared after a breach | "Unlock before block [unlock_by]. The host published an old state and moved payments out of it; answering that needs your passphrase." | `at_risk` |
-| `payment_secret_released` | An incoming payment's secret was released and the payment is not settled | "Unlock before block [unlock_by], or a payment you received may be lost." | `at_risk` |
+| `payment_secret_released` | An incoming payment's secret was released and the payment is not settled | "Unlock with your passphrase before block [unlock_by], or a payment you received may be lost. Gazpacho stays locked after a restart, and claims nothing until you unlock it." (the second sentence 2026-12-12, revlockb M2-2) | `at_risk` |
 | `waiting_for_unlock` | Tree steps done, waiting for the unlock (`doing.params.watcher = waiting_for_unlock`) | "Unlock now. Only the last step of leaving a factory is left, and it needs your passphrase. After block [H_leaf] the host can take this balance." | `at_risk` |
 | `publishing_tree_steps` | The watcher is publishing tree steps, on time | "Locked and leaving a factory alone. The tree steps go out without you; the last step needs your passphrase. Unlock before block [unlock_by]." | `at_risk` |
 | `penalty_file_short` (added; storage R2-1) | `watching.reason = penalty_file_short` | "Unlock now. Some of Gazpacho's answers to your host's old states are missing from this computer." | `at_risk` |
@@ -851,7 +863,7 @@ Draft 2 had one kind: a 5-minute window, opened by any passphrase entry includin
 | A failed words check (12.3) | Kept | Unchanged | That session ends | Unchanged |
 | A start token presented | — | — | — | That token spent; its redirect file deleted. A wrong token: nothing changes (4.3) |
 | Wallet created or restored | Unlocked | New; file written | The setup session becomes normal | Every start token and first-run code cancelled for good |
-| The idle lock is due but held (4.10 IL-5 step 4) | Kept | Kept | All browser sessions end, reason `idle_lock_waiting` | Unchanged |
+| The idle lock is due but held (4.10 IL-5 step 5) | Kept | Kept | All browser sessions end, reason `idle_lock_waiting` | Unchanged |
 | The idle lock fires (4.10) | Dropped, as at a lock | Deleted | All end at that moment, reason `idle_lock` | Unchanged |
 
 There is no call that returns the socket token or the passphrase.
@@ -867,7 +879,8 @@ There is no call that returns the socket token or the passphrase.
   - a released payment holds the lock until its claim is settled or provably lost (IL-4 H3);
   - until the Q11 notification exists, no reminder is promised, and a manual lock with a deadline-bound action is refused (IL-7);
   - every Low and nit of both reviews is applied (listed in the PR).
-- The decisions are IL-D1 to IL-D15, at the end of this section.
+- **Fix round 2** (revlockb round 2; revlocka L6): committed, unreleased payments are failed back when a wait starts (IL-5 step 3); the refusal text says to start Gazpacho **and unlock it**; refusals lift the freeze; H2's wait ends the browser sessions too.
+- The decisions are IL-D1 to IL-D17, at the end of this section.
 
 **IL-1. What it is.** When N seconds pass without use (IL-3), the program locks the wallet by itself, by the sequence of IL-5.
 - **It is the lock the person can choose by hand** (4.7; storage 8.1, **drop**): the node stops, the bundle and the penalty file are checked current, every key except the KB subkeys is wiped, the socket token is deleted, every session ends with the reason `idle_lock` (10.2), and the watcher starts. `lock.since` in the locked status is `idle` (4.7).
@@ -906,7 +919,7 @@ A request refused before the session check (section 5: `Host`, `Origin`, fetch m
 *Why only the person's input.* A web page on another origin cannot send a request that passes section 5, so it cannot keep the wallet open. A process of the person's own account can, but while the wallet is unlocked such a process can read its memory anyway (storage 8.3, "not defended").
 
 **IL-4. What holds it.** At N the lock is **due**. While it is due:
-- if H2 holds, the lock just waits (`waiting`), with no freeze, because a host must keep routing;
+- if H2 holds, the lock just waits (`waiting`), with no freeze, because a host must keep routing. The browser sessions still end (IL-5);
 - otherwise IL-5 runs. While any hold remains, the lock stays `waiting` (IL-6) and IL-5 runs again within 5 s of the last hold ending;
 - use (IL-3) ends the due state and lifts the freeze. The timer then restarts from that use. **The end of a hold does not restart the timer.**
 
@@ -917,6 +930,8 @@ A request refused before the session check (section 5: `Host`, `Origin`, fetch m
 - a hosted factory with a host duty that has a date: going on chain for an incoming or outgoing payment (`payment.md` PM-13, `go_on_chain_by` at `M_host`), `host_force_by` (`exit.md` H17), or the spare sweep by `host_spare_by`.
 
 The host's recovery of 15.6 does not hold it: nothing is lost by waiting (4.7). A locked host cannot carry out any of the duties above (4.7).
+
+**H2 ends** when no hosted lobby is Open and no hosted factory has a duty left. A hosted factory has no duty left once it has ended (`exit_ended`, with every output it watches spent and buried B deep), or when its member has moved out. So a host with live factories stays unlocked for their life (IL-D4). While it waits, its browser sessions end (IL-5).
 
 **H3. A deadline-bound action** (B0-13; OD-37). This is an action whose missed deadline lets another party take the person's funds, and which the locked watcher cannot carry out. **Each kind holds until its outcome is settled on chain or off it, never merely until its date** (revlocka M3, revlockb M-3): after the date, the race may still be won by the unlocked wallet's rebroadcasts and fee climbs (`exit.md` 5.4).
 
@@ -953,26 +968,31 @@ This puts the moment of the lock partly in the hands of whoever can disturb the 
 
 Under B0-13b (OD-39), pre-signed claim fee levels would let (a) end for a claim whose highest level meets the needed rate. Until then, (a) holds until its outcome is settled.
 
-**IL-5. The lock moment: freeze, check, then drop or wait** (revlocka M1, revlockb H-1). Both the idle lock and the manual lock fire only through this sequence. **Nothing may release a secret between the last check and the drop.**
+**IL-5. The lock moment: freeze, check, then drop or wait** (revlocka M1, revlockb H-1; fix round 2: revlockb M2-1, L2-1, L2-3, L2-4, revlocka L6 and its nits). Both the idle lock and the manual lock fire only through this sequence. **Nothing may release a secret between the last check and the drop.**
 
 1. **Freeze.** Under the channel engine's own serialisation (the same order its journal records follow):
-   - it accepts no new incoming payment, and fails new adds back;
-   - it releases no new secret: a committed incoming payment not yet fulfilled stays unfulfilled, for step 3;
+   - it accepts no new incoming payment, and fails new adds back, including an add the host sends again after a reconnection;
+   - it releases no new secret;
    - it offers no new outgoing payment;
    - the program answers no new ready check.
 
-   A secret already released stays released, and it is sent again after a reconnection (`channel.md`, "A released secret is final"). That is not a new release. **The freeze lasts as long as the lock is due** (IL-D11, revlockb L-6): new payments to a person who is away are failed back, so the hold ends with the items already pending.
-2. **Check.** H1 and H3 are evaluated from the journal's confirmed state, with the freeze in force.
-3. **If nothing holds, drop.**
-   - Fail back every unfulfilled incoming payment in one update, waiting at most `PREFREEZE_S` (60 s, `exit.md` 6.3 step 1). An unreleased payment is not deadline-bound: if the host does not take the fail-back in time, it times the payment out, and the member loses nothing.
-   - Check H3 again, in the same critical section of the engine that then stops it. The freeze guarantees the result is unchanged; the check is the guard, and a change is a fault, so the program keeps the wallet unlocked and logs it.
+   A secret already released stays released, and it is sent again after a reconnection (`channel.md`, "A released secret is final"). That is not a new release: no new `release` record is written, and B10 is unchanged. **The freeze lasts as long as the lock is due** (IL-D11, revlockb L-6): new payments to a person who is away are failed back, so the hold ends with the items already pending.
+2. **Check.** H1, H2 and H3 are evaluated from the journal's confirmed state, with the freeze in force. H2 cannot normally arise inside the freeze, because opening a hosted lobby is a request, and a request is use. It is checked anyway, so that the code does not depend on that reasoning. For a manual lock, this step also compares the H3 items with the confirmation (IL-7).
+   - **A refused manual lock lifts the freeze at once**, whatever refused it: `deadline_pending`, `deadline_pending_unwatched`, `confirm_mismatch`, `hosting_lobby_open`, `fresh_sign_in_needed`, or a missing confirmation. Payments then flow as before the request (revlockb L2-1).
+3. **Fail back what is not released** (revlockb M2-1, revlocka L6). Every committed incoming payment whose secret this program has not released is failed back, in one update, waiting at most `PREFREEZE_S` (60 s, `exit.md` 6.3 step 1). This runs whether or not anything holds. **While the lock waits**, every add that becomes committed is failed back in the same way, at once.
+   - Why: such a payment is not deadline-bound, so failing it back costs only that payment. Kept unanswered through a wait that can last days, it would make the host go on chain by its `go_on_chain_by(h_out)` (`payment.md` PM-13, "The outgoing side"). That would force the member's tree path and close its channel.
+   - **A host that does not take the fail-back** within `PREFREEZE_S` does not stop the lock (IL-D16). The payment's secret was never released, so it needs no claim. If the host later goes on chain for it, it forces the member's path, as it would whether the member were locked or not, and the payouts at E pay the member (`exit.md` 6.1, `host_forcing`). The cost is that forced exit, its fees for the host and the leaf, and the closed channel. No principal is lost.
+4. **If nothing holds, drop.**
+   - Check H1 to H3 again, in the same critical section of the engine that then stops it. The freeze guarantees the result is unchanged. The check is the guard: a change is a fault, which is logged, and then the wallet stays unlocked, the freeze stays, and the sequence runs again from step 2.
    - Then come 8.7.4 rule 3 (the bundle, B10 included, the penalty file and the store record are current), the activity entry, and the drop of storage 8.1.
-4. **If anything holds, wait.** `idle_lock.state = waiting` (IL-6), and the freeze stays. **Every browser session ends**, with reason `idle_lock_waiting` (10.2; revlocka L4): an unattended tab must not keep its powers through a hold that can last hours. The node keeps running, and the socket token is kept, because only the person's own account can read it (5.7). Signing in again is use (IL-3). When the last hold ends, the sequence runs again from step 2.
+5. **If anything holds, wait.** `idle_lock.state = waiting` (IL-6), and the freeze stays. **Every browser session ends**, with reason `idle_lock_waiting` (10.2; revlocka L4): an unattended tab must not keep its powers through a hold that can last hours. The node keeps running, and the socket token is kept, because only the person's own account can read it (5.7). Signing in again is use (IL-3). When the last hold ends, the sequence runs again from step 2.
+
+**H2's wait** skips the freeze (IL-4), so a waiting host keeps routing. Its **browser sessions still end** with `idle_lock_waiting`, as in step 5 (revlockb L2-2). The host's engines keep running. When H2 ends (IL-4), the sequence runs from step 1.
 
 **The manual lock through the same sequence.**
 - Step 1 runs at the request.
-- Step 2 compares the H3 items with the confirmation (IL-7).
-- A `held_for_signing` wait keeps the freeze.
+- Step 2 compares the H3 items with the confirmation, and every refusal lifts the freeze.
+- A `held_for_signing` wait keeps the freeze, and step 3 applies to it.
 - After the round, step 2 runs again. If **any H3 item exists that the person did not confirm**, the wallet is **not** locked: the freeze lifts, the wallet stays unlocked, and the attention item `lock_not_done` (11.4) names the new item. Items that ended in between do not stop the lock.
 
 **IL-6. The screen says why.** `GET /api/v1/session` (with a session) and the unlocked `GET /api/v1/status` carry `"idle_lock": null | { … }`, `null` only while no wallet is unlocked:
@@ -1000,7 +1020,7 @@ Under B0-13b (OD-39), pre-signed claim fee levels would let (a) end for a claim 
   - `{ "kind": "hosting", "lobby_ids", "factory_ids" }` (H2).
 
   `deadline` is a date (7.2): of the new kind `claim_on_chain_by` for (a), and of the step's own kind otherwise. After the date has passed, the item stays, with `deadline.state` showing it is past, until its outcome is settled (IL-4).
-- **Without a session** (after IL-5 step 4 ended the sessions), `GET /api/v1/session` answers `idle_lock: { "state": "waiting", "kinds": [ … ] }`: the kinds only, with no amounts, ids or heights, like the locked status (4.7). The sign-in page says "Gazpacho has not locked itself yet, because something of yours needs it unlocked. Sign in to see what."
+- **Without a session** (after IL-5 step 5 ended the sessions), `GET /api/v1/session` answers `idle_lock: { "state": "waiting", "kinds": [ … ] }`: the kinds only, with no amounts, ids or heights, like the locked status (4.7). The sign-in page says "Gazpacho has not locked itself yet, because something of yours needs it unlocked. Sign in to see what."
 - **The attention item `idle_lock_waiting`** (11.4) is raised while `waiting`, and carries the first item. Its tier is `important`, or `act_now` once the earliest deadline is within `WAKE_LEAD` or past. The interface words it from the first item's kind, after "Gazpacho has not locked itself after 15 minutes without use, because":
   - `payment_claim`: "a payment of [amount] sat you received must be claimed on chain by block [deadline] (about [date]) if your host does not settle it."
   - `exit_step`: "leaving a factory needs a step only an unlocked Gazpacho can send, by block [deadline]. [amount] sat depend on it."
@@ -1016,7 +1036,7 @@ Under B0-13b (OD-39), pre-signed claim fee levels would let (a) end for a claim 
 
 **Until the Q11 notification is built** (IL-D14), any H3 item makes the lock refuse. The coordinator's fix round chose this, following revlockb M-1 and M-2, so that a confirmation never rests on a reminder that does not exist.
 - `POST /api/v1/wallet/lock` answers **`409 deadline_pending_unwatched`**, whatever it confirms, and the wallet stays unlocked. Its `params` are `items` (as in IL-6), `amount_sat` (their sum), `deadline_height` (the earliest deadline) and `items_digest` (below).
-- The interface says plainly that no reminder is possible: "Gazpacho cannot lock now. [The item's sentence of IL-6.] A locked Gazpacho cannot do this, and cannot remind you to unlock. Stay unlocked until it is done, or stop Gazpacho and start it again before block [deadline]."
+- The interface says plainly that no reminder is possible: "Gazpacho cannot lock now. [The item's sentence of IL-6.] A locked Gazpacho cannot do this, and cannot remind you to unlock. Stay unlocked until it is done. If you stop Gazpacho, start it **and unlock it with your passphrase** before block [deadline]: a restarted Gazpacho is locked, and does nothing about this until you unlock it."
 - The same answer applies whenever no watcher will run (IL-D7: the watcher off, no key store, no bundle), after Q11 too.
 
 **Once Q11 is built,** the second confirmation of OD-37 applies:
@@ -1091,15 +1111,26 @@ No amount, payment hash or secret is stored, so B10 stays safe under invariant T
 7. **A payment at the lock tick** (revlocka M1, revlockb H-1; channel-engine simulator with a real engine). A test hook commits an incoming payment of X sat, and tries to fulfil it, at each of these moments:
    - the tick at which the lock becomes due;
    - between IL-5 steps 1 and 2;
-   - between steps 2 and 3;
+   - between steps 2 and 3, and between steps 3 and 4;
    - during the fail-back update;
-   - for the manual lock, during a `held_for_signing` wait.
+   - for the manual lock, during a `held_for_signing` wait;
+   - during a wait held by another item, after the host's connection drops and comes back (revlockb L2-4).
 
    For each moment, the test asserts exactly one of two outcomes:
    - the wallet is still unlocked, with `waiting_for[0] = { payment_claim, amount_sat: X }` and its deadline;
    - the payment was failed back: there is no `release` record, X is not credited, and the host's fail-back is recorded.
 
    It is **never** locked with a released payment. For the manual lock, a payment released during the round wait ends in `lock_not_done`, still unlocked.
+
+   **The reconnection moment** asserts three things more:
+   - the host's add, sent again after the reconnection, is failed back, and its amount is not credited;
+   - a secret released before the freeze is sent again, with no new `release` record and the B10 entry unchanged;
+   - the wallet is still `waiting` with the same item.
+8. **A payment committed just before the freeze is failed back promptly** (revlockb M2-1, revlocka L6). A payment of Z sat is committed (both commitments signed) but not fulfilled, 100 ms before N, while a signing round (H1) keeps the lock waiting. The test asserts that:
+   - the fail-back of Z is recorded within `PREFREEZE_S` of the freeze, scaled by the divisor;
+   - no `release` record exists for Z, and Z is not credited;
+   - the wallet is `waiting` with only the round's item.
+9. **A refused manual lock lifts the freeze** (revlockb L2-1). A manual lock refused as `deadline_pending_unwatched`, and separately one refused as `confirm_mismatch`, is followed by an incoming payment of W sat. W is fulfilled and credited, `idle_lock.state` is not `waiting`, and no fail-back is recorded.
 
 *Unit tests* (simulator, the hold function and its ends):
 - Each of H1, H2, H3 (a), (b) and (c) alone holds a due lock. The item it reports has the expected kind, amount and deadline.
@@ -1116,7 +1147,8 @@ No amount, payment hash or secret is stored, so B10 stays safe under invariant T
   - M is unlocked;
   - `idle_lock.state = waiting`, with `waiting_for[0] = { kind: payment_claim, amount_sat: X, deadline.due_height: go_on_chain_by(h) }`. The test computes that height from h, B, A, n and M, independently of the program;
   - the attention item `idle_lock_waiting` is up;
-  - a new incoming payment of Y sat sent meanwhile is failed back, and Y is not credited (the freeze).
+  - a new incoming payment of Y sat sent meanwhile is failed back, and Y is not credited (the freeze);
+  - **a second payment P2 of Z sat**, committed to M just before N but not fulfilled, is failed back within `PREFREEZE_S` of the freeze, with no `release` record for it. M's channel stays open past P2's `go_on_chain_by(h_out)`, and the host broadcasts no transaction of M's path for it: the test checks every block's transactions against the path's txids (revlockb M2-1).
 - **The claim at the deadline.** At `go_on_chain_by(h)`, M publishes its claim. The test asserts:
   - the claim's txid, and that it confirms before h;
   - M's commitment's own output pays exactly its balance, and the claim pays X less the claim's fee, which equals the fee in the activity entry's saved copy;
@@ -1129,7 +1161,7 @@ No amount, payment hash or secret is stored, so B10 stays safe under invariant T
 - **Nobody answers.** The hold lasts until the host's timeout spend is buried B deep, M's loss is exactly X, and only then does the lock fire (revlocka M3).
 
 *R-B0-5, manual-lock variant* (A-R3-L1), with the same pending payment.
-- **Before Q11.** `POST /api/v1/wallet/lock` answers `409 deadline_pending_unwatched`, with `amount_sat = X`, `deadline_height = go_on_chain_by(h)` and the items digest. It gives the same answer when it carries all the echoes. Status still says `unlocked`, and the node still answers. The interface text names no reminder (a web test of the warning).
+- **Before Q11.** `POST /api/v1/wallet/lock` answers `409 deadline_pending_unwatched`, with `amount_sat = X`, `deadline_height = go_on_chain_by(h)` and the items digest. It gives the same answer when it carries all the echoes. Status still says `unlocked`, and the node still answers. A web test of the warning asserts two things (revlockb M2-2): the text names no reminder, and it says to start Gazpacho **and unlock it with your passphrase** before the deadline block. A payment sent to M right after the refusal is credited, because the freeze was lifted (revlockb L2-1).
 - **After Q11 (run when the sender lands):**
   - the first request answers `deadline_pending` with `wake_from_height`;
   - an echo of X − 1, or a wrong digest, answers `confirm_mismatch`, and the wallet stays unlocked;
@@ -1157,13 +1189,15 @@ No amount, payment hash or secret is stored, so B10 stays safe under invariant T
 | Mutant | Killed by |
 |---|---|
 | The H3 (a) check removed (the lock fires, and no claim goes out) | R-B0-5 |
-| The re-check of IL-5 step 2 removed, or the freeze removed | T-B0-5 item 7 |
+| The final check of IL-5 step 4 removed, or the freeze removed | T-B0-5 item 7 |
 | (a) ends at h | The fee-spike variant |
 | The timer restarted by an unmarked request | T-B0-5 item 3 |
 | The command line marking a command whose input is not a terminal | T-B0-5 item 3 |
 | A hold's end restarting the timer | T-B0-5 item 4, on its bound |
 | The B10 write moved after the batch | The restart variant |
 | The manual lock not refused before Q11 | The manual-lock variant |
+| Committed, unreleased payments kept unanswered through a wait (no fail-back at step 3) | T-B0-5 item 8; R-B0-5's P2 |
+| The freeze kept after a refused manual lock | T-B0-5 item 9; the manual-lock variant |
 
 **IL-11. Decisions** (also in the PR, with their D- ids).
 
@@ -1179,11 +1213,13 @@ No amount, payment hash or secret is stored, so B10 stays safe under invariant T
 | IL-D8 | UNCLEAR | Q11's desktop sender is not built. Until it is, a terminal and log line is written for diagnosis only, and it is never called a reminder. `WAKE_LEAD` = 36 blocks is proposed | When Q11's sender lands |
 | IL-D9 | OPTIONS | The timer counts sleep (`CLOCK_BOOTTIME`), so a laptop woken after N locks at once (fail closed) | Never |
 | IL-D10 | CRITICAL | The lock moment is freeze, check, then drop or wait, under the channel engine's serialisation, for both locks and after a round wait. Without it, a secret released between the check and the drop leaves a payment locked with no hold (revlocka M1, revlockb H-1) | If the payment engine gains its own lock-aware gate |
-| IL-D11 | OPTIONS | While the lock is due, payments stay frozen: new incoming payments are failed back, so a hold cannot be extended by new payments while the person is away (revlockb L-6). Other option: keep receiving, which extends the hold and the keys' time in memory | OD-30's answer, or if missed payments matter more than key exposure |
+| IL-D11 | OPTIONS | While the lock is due, payments stay frozen: new incoming payments are failed back, so a hold cannot be extended by new payments while the person is away (revlockb L-6). Committed payments whose secret is not released are failed back when the wait starts, not kept (fix round 2, revlockb M2-1). Other option: keep receiving, which extends the hold and the keys' time in memory | OD-30's answer, or if missed payments matter more than key exposure |
 | IL-D12 | OPTIONS | Fail closed toward the money: with the chain view in doubt, or no fee estimate, the lock waits, so whoever disturbs the chain servers can delay it. The screen shows `chain_in_doubt` (revlockb L-7) | If a bound on the wait is wanted (for example a notice after a day) |
 | IL-D13 | OPTIONS | The locked wallet's deadlines come from a new sealed item, B10, written in the same anchored batch as `release` or `exit_started`, plus what the watcher derives for penalties. The design-2 `unlock_by` is their minimum. Other option: one design-2 field in B5, which cannot name each item's kind | When B0-13b adds pre-signed claim levels |
 | IL-D14 | DEVIATION | Until Q11 exists, a manual lock with any H3 item is refused (`deadline_pending_unwatched`), instead of OD-37's second confirmation, which needs a working reminder. The coordinator chose this (revlockb M-1, M-2) | When Q11's sender lands, the confirmation path of IL-7 applies |
-| IL-D15 | OPTIONS | While the idle lock waits, browser sessions end (`idle_lock_waiting`), the node keeps running, and the socket token is kept (revlocka L4). Other option: keep the sessions, which leaves an unattended tab its kind B powers for hours | If the command line is ever exposed beyond the person's own account |
+| IL-D15 | OPTIONS | While the idle lock waits, for any hold, H2 included (fix round 2, revlockb L2-2), browser sessions end (`idle_lock_waiting`). The node keeps running, and the socket token is kept (revlocka L4). Other option: keep the sessions, which leaves an unattended tab its kind B powers for hours | If the command line is ever exposed beyond the person's own account |
+| IL-D16 | OPTIONS | A host that does not take the fail-back within `PREFREEZE_S` does not stop the lock (revlockb L2-3). The unreleased payment needs no claim. If the host goes on chain for it, it forces the member's path whether or not the member is locked, and the payouts at E pay the member. Cost: that forced exit, its fees and the closed channel; no principal. Other option: hold the lock until the host takes the fail-back or the payment's `go_on_chain_by(h_out)` passes, which keeps keys in memory without protecting any money | If hosts are seen to ignore fail-backs |
+| IL-D17 | OPTIONS | The refusal text and the `payment_secret_released` headline tell the person to start Gazpacho **and unlock it** before the deadline, because every start is locked and a locked Gazpacho claims nothing (revlockb M2-2) | Never |
 
 ---
 
@@ -3407,7 +3443,7 @@ No browser or operating-system test was run for drafts 3 and 4 either: the behav
 34. **Removed by the host** (11.2, 14.6): a seat removed before the ready check gives `doing.code = removed_by_host` with the reason, sticky as 21 to 26; `accountability` has `source: own_view`, `signed: false`, `counts: null`, `contradictions: []` and this member's removal in `removal_reasons`; the interface shows no count line.
 35. **Starts soon** (11.4): a lobby 15 minutes from its deadline with the minimum ready raises `lobby_starts_soon` once, `important` for a locked seat, and clears at the ready check.
 36. **A lobby row's `fit`** (14.2): a row that does not fit lists only its failing and fits-only-now rows with both values; a row that fits has `rows: []`.
-37. **The idle lock** (4.10; 2026-12-11, fix round 1): T-B0-5 items 1 to 7, the hold unit tests, and R-B0-5 with its fee-spike, manual-lock, restart, forcing and unwatched variants, as 4.10 IL-10 states them.
+37. **The idle lock** (4.10; 2026-12-11, fix round 1): T-B0-5 items 1 to 9, the hold unit tests, and R-B0-5 with its fee-spike, manual-lock, restart, forcing and unwatched variants, as 4.10 IL-10 states them.
 
 ### 23.2 Hostile browser and network
 

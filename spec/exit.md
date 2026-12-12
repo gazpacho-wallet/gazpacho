@@ -819,7 +819,7 @@ Pause stops payments, nothing else. The 1.1.0 planner may move funds out before 
 | Case | Headline | Tier |
 |---|---|---|
 | The host closed the channel with its own commitment (S4) | "The host closed this channel. Your balance waits for you; unlock to collect it." | `important` |
-| A released incoming payment is unsettled | "Unlock before block `unlock_by`, or a payment you received may be lost." | `at_risk` |
+| A released incoming payment is unsettled | "Unlock with your passphrase before block `unlock_by`, or a payment you received may be lost. Gazpacho stays locked after a restart, and claims nothing until you unlock it." (second sentence 2026-12-12, `local-api.md` 4.10) | `at_risk` |
 | A host second-stage transaction after a breach whose second-stage penalty is not held pre-signed (option C of CH-OP-2: only after a restore with no counting copy, 6.7; unlocking then answers it only if the wallet can rebuild the payment's script, CH-20) | "Unlock before block `unlock_by`. The host published an old state and moved payments out of it; answering that needs your passphrase." | `at_risk` |
 | A revoked host state appeared and the penalty went out | "Locked. The host published an old state and Gazpacho answered it. Unlock to see." | `at_risk` until seen |
 | T_dl ≥ E, payouts going out | "Locked. A factory has ended and Gazpacho is collecting what it owes you. Unlock any time to see it." | `important` |
