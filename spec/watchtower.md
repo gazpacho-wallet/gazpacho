@@ -112,6 +112,8 @@ Rungs follow `exit.md` CH-5 and CH-17: each rung spends exactly the one outpoint
 
 In 1.0.0 leaf states never advance: one tree version per funding output (`exit.md` X-I7), one member per leaf, no liquidity sales. **So in 1.0.0 there is no old leaf state, and no kind-3 record.** From 1.1.0, when leaf states advance (`exit.md` open point 36), a superseded leaf state is a revoked state with its own trigger txid, and the member's blob for it carries a kind-3 record: the designer's response to that old state, fully signed in advance. Topic 1143 post 16 [S] gives a "burn" transaction ("its fee is effectively the entire value of the liquidity stock"); topic 1242 post 1 [S] makes old state "punishable" by a poisoning transaction. Whether that response redistributes the host's L-stock among the leaf's members or burns it is settled with open point 36, not here (14, UNCLEAR). Whichever it is, it MUST be fully signed before upload and MUST take its fee from the value it spends, since a tower cannot add a child (10).
 
+[MILESTONE-ONLY] MT-24, No penalty or poison on the tree. Here: "no old leaf state": kind 3 reserved and never sent. Real 1.0: no poison on chained sale steps under the current state (02 C-2); with the timed layer, a single-input poison for every output descended from a replaced state (03 TLV-3). Designed: `docs/full-scope/02-liquidity-sales.md` 4; `docs/full-scope/03-timed-levels.md` 4.
+
 ### 2.4 Backup blobs: the member's independent copy
 
 A tower is also the default host-independent copy of the member's penalty record (`exit.md` CH-19, CH-20 option C). The member writes **one backup blob per revoked host state**. Each carries every entry of the penalty record that this tower has not yet acknowledged, plus the channel's fixed fields, so each blob stands alone and a lost write is repaired by the next (`exit.md` CH-19).
@@ -424,6 +426,7 @@ Each is recorded for the coordinator. All rest on tentative owner decisions of 2
 | WT-5 | The attention codes `no_live_tower`, `tower_behind`, `tower_lost_data` and the tower setting in `local-api.md` | `local-api.md` |
 | WT-6 | **Closed (review of #145, A-H1):** the restore guard's format 3 lists every open channel with its `revoked_high` (`safety-rule.md` R6, `journal.md` 8.3, `storage-encryption.md` 10.1); vector E9 for format 3 owed | — |
 | WT-7 | Kind 3, the old-leaf-state response | 1.1.0, `exit.md` open point 36 |
+| WT-8 | (Independent verification 2026-12-09, `docs/reviews/verifyscope-2026-12-09.md` M3, Medium; gap G18.) The member's tower key signs outside `signer/` (`gz_tw_sign` in the tower code, on the tower branches), though `signer/` is the one library allowed to hold secrets and sign. Whoever steals that key can act as the member toward its tower: delete or replace backups, exhaust the quota. Not counting a tower as a backup copy fails closed (balances stay at `UNPROTECTED_MAX`), so today it costs liveness only. Recommendation: a signer path for the tower key, or a written exemption showing the key is non-seed and scoped, before any balance relies on the tower | Owner; `docs/notes/keys.md`; WT-2 |
 
 ## 16. Tests owed
 

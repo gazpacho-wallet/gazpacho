@@ -106,6 +106,7 @@ uint16_t gz_sign_reason(uint8_t why, uint16_t built)
     case GZ_SIGN_WHY_WATCH_BUDGET: return 129;
     case GZ_SIGN_WHY_OTHER_TREE: return 11;
     case GZ_SIGN_WHY_HOST_ABORT: return 4;
+    case GZ_SIGN_WHY_D2_ORDER: case GZ_SIGN_WHY_D2_NOT_HELD: return 5;
     default: return 0;
     }
 }
@@ -683,6 +684,7 @@ static void def_from_proposal(gz_sign_def_t *d, const gz_tree_proposal_t *p)
     d->funding_amount = p->funding_amount;
     memcpy(d->funding_script, p->funding_script, 34);
     d->end_height = p->end_height;
+    d->design2 = p->has_distribution ? 1 : 0;
 }
 
 /* C7: remember an exposure record (outpoint, tree digest) and the round that
@@ -691,7 +693,7 @@ static void def_from_proposal(gz_sign_def_t *d, const gz_tree_proposal_t *p)
  * Dead. 0 if there is no room: never dropped silently, the engine then
  * refuses every new round (review A, F2). */
 static int add_exposure(gz_sign_t *e, const uint8_t txid[32], uint32_t vout, const uint8_t digest[32], const uint8_t round_id[32],
-                        const uint8_t (*fin)[36], uint8_t n_fin)
+                        const uint8_t (*fin)[36], uint8_t n_fin, uint8_t purpose)
 {
     size_t i;
     for (i = 0; i < e->n_exposures; i++)
@@ -712,6 +714,7 @@ static int add_exposure(gz_sign_t *e, const uint8_t txid[32], uint32_t vout, con
     if (fin) memcpy(e->exposed[i].fin, fin, (size_t)e->exposed[i].n_fin * 36);
     e->exposed[i].state = GZ_SIGN_ROUND_FREE;                   /* held in a slot */
     e->exposed[i].why = 0; e->exposed[i].ticks = 0;
+    e->exposed[i].purpose = purpose;
     return 1;
 }
 
@@ -725,6 +728,16 @@ static void exposure_meta(gz_sign_t *e, const uint8_t round_id[32], const uint8_
         memcpy(x->scope, scope, 32);
         x->has_scope = 1;
     }
+}
+
+/* 1 if an exposure record's field 8 is a cooperative close (purpose 4) rather than a funding transaction:
+ * a one-input transaction spending the record's own funding outpoint (field 6: txid, vout big-endian). A
+ * funding transaction can never spend its own output, so the two never meet (close.md 6.4, journal.md
+ * exposure under purpose 4: the close's bytes in place of the funding transaction). */
+static int exposure_is_close(const uint8_t *tx, size_t len, const uint8_t funding[36])
+{
+    gz_sign_tx_t t;
+    return gz_sign_tx_parse(tx, len, &t) && same(t.outpoint, funding, 32) && le32(t.outpoint + 32) == be32(funding + 32);
 }
 
 /* Room for round r's exposure record: the round has its entry, or there is space (F2). */
@@ -835,7 +848,8 @@ static int h11_refuses(gz_sign_t *e, const gz_sign_round_t *r)
 {
     for (int i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) {
         const gz_sign_round_t *o = &e->rounds[i];
-        if (o == r || settled_for_good(o->state) || !same(o->def.outer_digest, r->def.outer_digest, 32) ||
+        if (o == r || o->def.purpose == GZ_SIGN_PURPOSE_CLOSE || settled_for_good(o->state) ||   /* RULE:H11_CREATION_ONLY */
+            !same(o->def.outer_digest, r->def.outer_digest, 32) ||
             (same(o->def.funding_txid, r->def.funding_txid, 32) && o->def.funding_vout == r->def.funding_vout)) continue;
         if (same(o->def.funding_txid, r->def.funding_txid, 32)) return 1;                           /* RULE:H11_SAME_TX */
         if (archived_id(e, o->id)) continue;                                                        /* RULE:H11_ARCHIVED_HELD */
@@ -848,7 +862,7 @@ static int h11_refuses(gz_sign_t *e, const gz_sign_round_t *r)
         const gz_sign_exposed_t *x = &e->exposed[i];
         const gz_sign_round_t *o = x->state == GZ_SIGN_ROUND_FREE ? find(e, x->round_id) : NULL;
         uint8_t st = o ? o->state : x->state;
-        if (o == r || settled_for_good(st)) continue;
+        if (o == r || settled_for_good(st) || x->purpose == GZ_SIGN_PURPOSE_CLOSE) continue;   /* RULE:H11_CREATION_ONLY_EXPOSED */
         if (x->has_scope && !same(x->scope, r->def.outer_digest, 32)) continue;
         if (same(e->exposures[i].funding.txid, r->def.funding_txid, 32) && e->exposures[i].funding.vout == r->def.funding_vout) continue;
         if (same(e->exposures[i].funding.txid, r->def.funding_txid, 32)) return 1;                  /* RULE:H11_SAME_TX_EXPOSED */
@@ -932,10 +946,19 @@ static uint8_t load_round(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_msg_t 
     if (!verify33(e, pr->p.participants[0].contribution_key, d32, pr->sig)) return GZ_SIGN_WHY_BAD_HOST_SIG;   /* RULE:HOST_SIG */
     if (len > sizeof r->proposal || pr->p.funding_tx_len > GZ_SIGN_MAX_FUNDING_TX || pr->p.n_participants > GZ_SIGN_MAX_PARTICIPANTS)
         return GZ_SIGN_WHY_CAPACITY;
-    if (pr->p.purpose != 1 || pr->p.funding_script_len != 34) return GZ_SIGN_WHY_INVALID_ROUND;   /* creation only (Slice 1) */
+    /* A creation (purpose 1) or a cooperative close (purpose 4, spec/close.md 6.3); nothing else. */
+    const int close = pr->p.purpose == GZ_SIGN_PURPOSE_CLOSE;
+    if ((pr->p.purpose != GZ_SIGN_PURPOSE_CREATION && !close) || pr->p.funding_script_len != 34) return GZ_SIGN_WHY_INVALID_ROUND;
+    /* A close carries none of the creation records (close.md 6.3, reason 9), and a member signs one only
+     * through the embedding's checks again at signing (may_sign): without that hook, no close at all. */
+    if (close && (pr->creation_records || (!e->cfg.host && !e->cfg.may_sign))) {                  /* RULE:CLOSE_PROFILE_ONLY RULE:CLOSE_NO_HOOK */
+        r->built = 9;                                                                     /* close.md 6.3: reason 9 */
+        return GZ_SIGN_WHY_BUILD;
+    }
     /* Record 7, the attempt, is required (messages.md 7.2; there are no older hosts): outcomes and the
      * member's accepted record are keyed by (check, attempt) (composite-node.md 9.3, U2). */
     if (!pr->has_attempt || !pr->check_id) return GZ_SIGN_WHY_INVALID_ROUND;              /* RULE:ATTEMPT_REQUIRED */
+    if (!close) {
     /* The funding transaction names the outpoint, amount and script (C1). */
     gz_sign_txid(pr->p.funding_tx, pr->p.funding_tx_len, d32);
     if (!same(d32, pr->p.funding_txid, 32) ||                                                      /* RULE:FUNDING_TX */
@@ -948,16 +971,41 @@ static uint8_t load_round(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_msg_t 
         if (gz_sign_tx_n_inputs(pr->p.funding_tx, pr->p.funding_tx_len) > GZ_SIGN_MAX_FUNDING_INPUTS) return GZ_SIGN_WHY_CAPACITY;   /* RULE:FUNDING_INPUTS_CAP */
         r->n_fin = (uint8_t)k;
     }
+    }
     memset(d, 0, sizeof *d);
+    memset(&in, 0, sizeof in);
     in.msg = pr; in.scope = m->scope; in.link = link; in.replay = replay;
     in.own_contribution_key = e->work_ckey;
     in.own_factory_key = e->keys_held == KEYS_BOTH ? e->work_fkey : NULL;
     in.exposures = e->exposures; in.n_exposures = e->n_exposures;
     in.unresolved = e->unresolved; in.n_unresolved = replay ? 0 : unresolved(e);
+    if (close && !replay && !e->cfg.host) {
+        /* close.md 6.5, CCL-12: every unresolved earlier attempt of this scope holding this member's partial
+         * signature, for the builder's identical-output rule. One that has left memory cannot be compared:
+         * refused (fail closed) until it is resolved. */
+        for (int i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) {
+            const gz_sign_round_t *o = &e->rounds[i];
+            if (o->def.purpose != GZ_SIGN_PURPOSE_CLOSE || !same(o->def.outer_digest, m->scope, 32) || !o->def.n_items) continue;
+            if (o->state != GZ_SIGN_ROUND_UNFINISHED && o->state != GZ_SIGN_ROUND_COMPLETE &&
+                !(o->state == GZ_SIGN_ROUND_ACTIVE && o->ever_partial)) continue;
+            in.prior_tx[in.n_prior] = o->def.items[0].tx; in.prior_len[in.n_prior] = o->def.items[0].tx_len; in.n_prior++;   /* RULE:CLOSE_PRIOR_LIST */
+        }
+        for (size_t i = 0; i < e->n_exposures; i++) {
+            const gz_sign_exposed_t *x = &e->exposed[i];
+            uint8_t st = x->state;
+            if (x->purpose != GZ_SIGN_PURPOSE_CLOSE || st == GZ_SIGN_ROUND_FREE) continue;   /* held: above */
+            if ((st == GZ_SIGN_ROUND_UNFINISHED || st == GZ_SIGN_ROUND_COMPLETE || st == GZ_SIGN_ROUND_ACTIVE) &&
+                same(e->exposures[i].funding.txid, pr->p.funding_txid, 32) && e->exposures[i].funding.vout == pr->p.funding_vout)
+                return GZ_SIGN_WHY_BUSY;                                                    /* RULE:CLOSE_PRIOR_UNHELD */
+        }
+    }
     r->built = e->cfg.build(e->cfg.build_ctx, &in, d);
     if (r->built == GZ_SIGN_BUILD_IGNORE) return GZ_SIGN_WHY_IGNORE;
     if (r->built) return GZ_SIGN_WHY_BUILD;
     def_from_proposal(d, &pr->p);
+    /* A close is one tier of one item that every participant signs, the host first (close.md 6.3). */
+    if (close && (d->n_tiers != 1 || d->n_items != 1 || d->items[0].tier != 0 || d->items[0].n_signers != d->n_participants))
+        return GZ_SIGN_WHY_INVALID_ROUND;                                                  /* RULE:CLOSE_ONE_ITEM */
     if (!same(d->outer_digest, m->scope, 32) || pr->p.n_tiers != d->n_tiers) return GZ_SIGN_WHY_INVALID_ROUND;
     for (int t = 0; t < d->n_tiers; t++) {
         uint32_t n = 0;
@@ -972,7 +1020,27 @@ static uint8_t load_round(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_msg_t 
     if (why != GZ_SIGN_WHY_NONE) return why;
     gz_sign_round_id(&r->def, (const uint8_t (*)[32])r->digest, (const uint8_t (*)[32])r->tweak, pr->host_random, id);
     if (!same(id, pr->round_id, 32)) return GZ_SIGN_WHY_ID_MISMATCH;
-    if (!replay && !e->cfg.host) {
+    if (!replay && !e->cfg.host && close) {   /* RULE:CLOSE_C10_GUARD */
+        /* C10 with the close's exception (close.md 6.5, safety-rule.md C10): no round on the funding output an
+         * unresolved round of ours touches, but earlier close attempts, which the builder held to the
+         * identical-output rule (CCL-12) above. */
+        for (int i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) {
+            const gz_sign_round_t *o = &e->rounds[i];
+            if (o == r || o->def.purpose == GZ_SIGN_PURPOSE_CLOSE || !same(o->def.funding_txid, r->def.funding_txid, 32) ||
+                o->def.funding_vout != r->def.funding_vout) continue;
+            if (o->state == GZ_SIGN_ROUND_UNFINISHED || o->state == GZ_SIGN_ROUND_COMPLETE || o->state == GZ_SIGN_ROUND_ACTIVE)
+                return GZ_SIGN_WHY_BUSY;                                                    /* RULE:CLOSE_C10 */
+        }
+        for (size_t i = 0; i < e->n_exposures; i++) {
+            uint8_t st = e->exposed[i].state;
+            if (e->exposed[i].purpose == GZ_SIGN_PURPOSE_CLOSE || st == GZ_SIGN_ROUND_FREE ||
+                !same(e->exposures[i].funding.txid, r->def.funding_txid, 32) || e->exposures[i].funding.vout != r->def.funding_vout) continue;
+            if (st == GZ_SIGN_ROUND_UNFINISHED || st == GZ_SIGN_ROUND_COMPLETE || st == GZ_SIGN_ROUND_ACTIVE)
+                return GZ_SIGN_WHY_BUSY;                                                    /* RULE:CLOSE_C10_EXPOSED */
+        }
+        if (!exposure_room(e, r)) return GZ_SIGN_WHY_CAPACITY;
+    }
+    if (!replay && !e->cfg.host && !close) {
         /* C10: no second round on an output an unresolved round of ours touches. */
         size_t nu = unresolved(e);
         for (size_t i = 0; i < nu; i++)
@@ -980,7 +1048,8 @@ static uint8_t load_round(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_msg_t 
                 return GZ_SIGN_WHY_BUSY;                                                    /* RULE:C10_UNRESOLVED */
         /* C7: on an outpoint with an exposure record, only the same tree. */
         for (size_t i = 0; i < e->n_exposures; i++)
-            if (same(e->exposures[i].funding.txid, r->def.funding_txid, 32) && e->exposures[i].funding.vout == r->def.funding_vout &&
+            if (e->exposed[i].purpose != GZ_SIGN_PURPOSE_CLOSE &&
+                same(e->exposures[i].funding.txid, r->def.funding_txid, 32) && e->exposures[i].funding.vout == r->def.funding_vout &&
                 !same(e->exposures[i].tree_digest, r->def.tree_digest, 32)) return GZ_SIGN_WHY_OTHER_TREE;   /* RULE:C7_OTHER_TREE */
         /* C7 for the rounds still in their nonce step (audit e2e, H1): a round of ours on this outpoint
          * with another tree, which this proposal does not supersede, refuses it. Otherwise a host could
@@ -989,7 +1058,8 @@ static uint8_t load_round(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_msg_t 
          * (safety-rule.md C7), and the member's lobby accepts one attempt, so neither ends the other. */
         for (int i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) {
             const gz_sign_round_t *o = &e->rounds[i];
-            if (o == r || o->state != GZ_SIGN_ROUND_ACTIVE || !same(o->def.funding_txid, r->def.funding_txid, 32) ||
+            if (o == r || o->state != GZ_SIGN_ROUND_ACTIVE || o->def.purpose == GZ_SIGN_PURPOSE_CLOSE ||
+                !same(o->def.funding_txid, r->def.funding_txid, 32) ||
                 o->def.funding_vout != r->def.funding_vout || same(o->def.tree_digest, r->def.tree_digest, 32)) continue;
             if (same(o->check_id, pr->check_id, 32) && same(o->def.outer_digest, r->def.outer_digest, 32) &&
                 o->attempt < pr->attempt && !o->ever_partial) continue;               /* superseded below */
@@ -1205,6 +1275,8 @@ static void put_keys(gz_sign_t *e, int took) { if (took) drop_keys(e); }
 /* ---- outcomes (both roles: the lobby's) ---- */
 
 static void report(gz_sign_t *e, gz_sign_outcome_kind_t kind, gz_sign_round_t *r, int released, emit_t *em);
+static int commit0_ok(gz_sign_t *e, const gz_sign_round_t *r, uint32_t *missing);
+static void member_refuse_ack(gz_sign_t *e, gz_sign_round_t *r, uint8_t why, emit_t *em);
 static void report_of(gz_sign_t *e, gz_sign_outcome_kind_t kind, const uint8_t scope[32], const uint8_t check[32],
                       uint16_t attempt, const gz_sign_round_t *r, int released, emit_t *em);
 static void member_fail(gz_sign_t *e, gz_sign_round_t *r, uint8_t why, emit_t *em);
@@ -1474,7 +1546,10 @@ static void save_exposure(gz_sign_t *e, gz_sign_round_t *r, uint8_t t, emit_t *e
     gz_record_t rec;
     gz_rmsg_propose_t *pr = &e->prop;
     gz_sign_msg_t *pm = &e->work_msg;       /* large and inlined: in the engine, not on the stack (isolation) */
-    if (!gz_sign_decode(r->proposal, r->proposal_len, pm) || gz_rmsg_propose_decode(pm->records, pm->records_len, pr) != GZ_RMSG_OK ||
+    if (r->def.purpose == GZ_SIGN_PURPOSE_CLOSE) {
+        /* journal.md exposure under purpose 4: the close's unsigned bytes in place of the funding transaction */
+        if (!exposure_record(e, r, t, r->def.items[0].tx, r->def.items[0].tx_len, &w)) { em->st = GZ_ERR_ARGUMENT; return; }
+    } else if (!gz_sign_decode(r->proposal, r->proposal_len, pm) || gz_rmsg_propose_decode(pm->records, pm->records_len, pr) != GZ_RMSG_OK ||
         !exposure_record(e, r, t, pr->p.funding_tx, pr->p.funding_tx_len, &w)) {
         em->st = GZ_ERR_ARGUMENT; return;
     }
@@ -1482,7 +1557,7 @@ static void save_exposure(gz_sign_t *e, gz_sign_round_t *r, uint8_t t, emit_t *e
     emit_batch(em, &rec, 1);
     /* The in-memory C7 set follows the saved record, never runs ahead of it (review A, F1). */
     if (em->st == GZ_OK && !add_exposure(e, r->def.funding_txid, r->def.funding_vout, r->def.tree_digest, r->id,   /* RULE:C7_AFTER_SAVE */
-                                          (const uint8_t (*)[36])r->fin, r->n_fin))
+                                          (const uint8_t (*)[36])r->fin, r->n_fin, r->def.purpose))
         em->st = GZ_ERR_FAILED;
     if (em->st == GZ_OK) exposure_meta(e, r->id, r->def.outer_digest, e->keep_now);   /* the time the record holds */
 }
@@ -1540,11 +1615,18 @@ static void member_all_nonces(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_ms
      * exposure recorded on this outpoint, since the proposal came, for another tree (audit e2e, H1). The
      * exposures are the journal's (read back at every start), and this round's own record is saved in
      * the batch that releases its partial signatures. */
-    for (size_t i = 0; i < e->n_exposures; i++)
-        if (same(e->exposures[i].funding.txid, r->def.funding_txid, 32) && e->exposures[i].funding.vout == r->def.funding_vout &&
+    for (size_t i = 0; r->def.purpose == GZ_SIGN_PURPOSE_CREATION && i < e->n_exposures; i++)
+        if (e->exposed[i].purpose != GZ_SIGN_PURPOSE_CLOSE &&
+            same(e->exposures[i].funding.txid, r->def.funding_txid, 32) && e->exposures[i].funding.vout == r->def.funding_vout &&
             !same(e->exposures[i].tree_digest, r->def.tree_digest, 32)) {
             member_fail(e, r, GZ_SIGN_WHY_OTHER_TREE, em); return;                                 /* RULE:C7_AT_SIGNING */
         }
+    /* A close: the member's checks C40 again, before its exposure record and partial signature
+     * (close.md 5, 6.4 step 4). A refusal aborts with the checks' reason; nothing is released. */
+    if (r->def.purpose == GZ_SIGN_PURPOSE_CLOSE) {
+        uint16_t no = e->cfg.may_sign ? e->cfg.may_sign(e->cfg.hook_ctx, r) : 9;   /* RULE:CLOSE_NO_HOOK_AT_SIGNING */
+        if (no) { r->built = no; member_fail(e, r, GZ_SIGN_WHY_BUILD, em); return; }      /* RULE:CLOSE_CHECKS_AT_SIGNING */
+    }
     /* H11 again (re-review B of #137, M2): no two rounds of the lobby sign on outputs of one transaction, nor
      * beside an unresolved attempt whose funding they do not spend from, whichever proposal came first. */
     if (!e->cfg.host && r->def.purpose == 1 && h11_refuses(e, r)) { member_fail(e, r, GZ_SIGN_WHY_H11, em); return; }   /* RULE:H11_AT_SIGNING */
@@ -1648,12 +1730,47 @@ static void member_result(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_msg_t 
         r->why = GZ_SIGN_WHY_BAD_RESULT;
         return;
     }
+    /* Design 2 (G2): final signatures released before this member's commitment 0 is stored break the release
+     * order (exit.md 3.3): the attempt is refused as a withheld ack is, and never acked. */
+    if (r->def.design2 && !commit0_ok(e, r, NULL)) {                                     /* RULE:D2_MEMBER_RELEASE_ORDER */
+        member_refuse_ack(e, r, GZ_SIGN_WHY_D2_ORDER, em);
+        return;
+    }
     r->state = GZ_SIGN_ROUND_ACTIVE;
     r->tier_state[t] = GZ_SIGN_TIER_DONE;
     r->ticks = 0;
     memcpy(r->result_msg[t], bytes, len); r->result_len[t] = (uint32_t)len;
     save_signed(e, r, t, em);
+    if (r->def.purpose == GZ_SIGN_PURPOSE_CLOSE) {
+        /* close.md 6.4 step 6: the member holds the close fully signed; no round_ack (nothing waits on one).
+         * Complete until the embedding resolves it from the chain; its close_status joins this batch. */
+        r->state = GZ_SIGN_ROUND_COMPLETE;                                                 /* RULE:CLOSE_HELD_AT_RESULT */
+        report_of(e, GZ_SIGN_OUTCOME_CLOSE_HELD, r->def.outer_digest, r->check_id, r->attempt, r, 1, em);
+        return;
+    }
     if (t + 1 < r->def.n_tiers) member_begin_tier(e, r, (uint8_t)(t + 1), em);
+}
+
+/* Design 2 (G2): has commitment 0 been stored (the member: its own; the host: every member's, *missing
+ * naming the others)? No hook: never, so a design-2 round is neither released nor acked. */
+static int commit0_ok(gz_sign_t *e, const gz_sign_round_t *r, uint32_t *missing)
+{
+    uint32_t miss = 0;
+    int ok = e->cfg.commit0 ? e->cfg.commit0(e->cfg.hook_ctx, r, &miss) : 0;
+    if (!e->cfg.commit0) miss = members_mask(r);
+    if (missing) *missing = ok ? 0 : (miss ? miss : members_mask(r));
+    return ok == 1;
+}
+
+/* A member that will not ack this attempt: Retry for its lobby at once (9.3), Unfinished, and Abandoned at
+ * its unfinished deadline (spec section 7); the host cannot fund without the ack (H1). */
+static void member_refuse_ack(gz_sign_t *e, gz_sign_round_t *r, uint8_t why, emit_t *em)
+{
+    r->ack_refused = 1;
+    report(e, GZ_SIGN_OUTCOME_RETRY, r, 1, em);
+    r->state = GZ_SIGN_ROUND_UNFINISHED;
+    r->why = why;
+    r->ticks = 0;
 }
 
 /* round_completed in `w` over `buf`: the round_complete, and a member's ack, the tip it acked at and the
@@ -1676,7 +1793,8 @@ static void member_complete(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_msg_
     uint32_t tip = 0;
     msg_t w;
     gz_rmsg_wr_t wc;
-    gz_record_t rec;
+    gz_record_t recs[1 + GZ_SIGN_MAX_HELD_RECS];
+    if (r->def.purpose == GZ_SIGN_PURPOSE_CLOSE) return;                                 /* RULE:CLOSE_NO_ACK */
     if (r->state == GZ_SIGN_ROUND_COMPLETE) { send_host(em, r, r->tail_msg, r->tail_len); return; }
     for (int t = 0; t < r->def.n_tiers; t++)
         if (r->tier_state[t] != GZ_SIGN_TIER_DONE) return;
@@ -1689,12 +1807,20 @@ static void member_complete(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_msg_
     int may = e->cfg.may_ack ? e->cfg.may_ack(e->cfg.hook_ctx, r, &tip, &depth) : 1;
     if (may < 0) return;                                                                /* RULE:ACK_WAITS_FOR_TIP */
     if (!may) {                                                                         /* RULE:MAY_ACK */
-        r->ack_refused = 1;
-        report(e, GZ_SIGN_OUTCOME_RETRY, r, 1, em);    /* its ack refused: Retry at once (9.3) */
-        r->state = GZ_SIGN_ROUND_UNFINISHED;           /* Abandoned at its unfinished deadline */
-        r->why = GZ_SIGN_WHY_ACK_REFUSED;
-        r->ticks = 0;
+        member_refuse_ack(e, r, GZ_SIGN_WHY_ACK_REFUSED, em);
         return;
+    }
+    /* Design 2 (G2; exit.md 3.3): no ack until commitment 0 is stored and every payout of the member's path,
+     * the distribution and its leaf transaction are held, journaled and in the bundle: their records join
+     * round_completed's batch below, saved before the ack leaves. */
+    size_t n_held = 0;
+    if (r->def.design2) {
+        if (!commit0_ok(e, r, NULL)) { member_refuse_ack(e, r, GZ_SIGN_WHY_D2_ORDER, em); return; }   /* RULE:D2_ACK_AFTER_COMMIT0 */
+        n_held = e->cfg.held ? e->cfg.held(e->cfg.hook_ctx, r, recs + 1, GZ_SIGN_MAX_HELD_RECS) : 0;
+        if (n_held == 0 || n_held > GZ_SIGN_MAX_HELD_RECS) {                             /* RULE:D2_ACK_HELD */
+            member_refuse_ack(e, r, GZ_SIGN_WHY_D2_NOT_HELD, em);
+            return;
+        }
     }
     held_digest(r, r->me, held);
     msg_begin(&w, r->tail_msg, sizeof r->tail_msg, GZ_SIGN_MSG_ACK, r->def.outer_digest);
@@ -1715,8 +1841,8 @@ static void member_complete(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_msg_
     r->ticks = 0;
     /* round_completed, with the ack and its tip, before the ack leaves; the lobby's Funding joins its batch. */
     completed_record(r, 1, &wc, e->work_records, sizeof e->work_records);
-    if (!rec_of(em, &rec, GZ_SIGN_REC_ROUND_COMPLETED, &wc)) return;
-    emit_batch(em, &rec, 1);
+    if (!rec_of(em, &recs[0], GZ_SIGN_REC_ROUND_COMPLETED, &wc)) return;
+    emit_batch(em, recs, 1 + n_held);                                                   /* RULE:D2_HELD_IN_ACK_BATCH */
     /* A round its lobby was told Retry for (a bad result, the step timeout, the host's abort in Signed,
      * each with partial signatures out) and that the host then completed after all: acked, it is the
      * member's to follow as any acked creation (C11, from this ack), so its lobby hears Funding all the
@@ -1742,6 +1868,7 @@ static void member_resend(gz_sign_t *e, gz_sign_round_t *r, emit_t *em)
 {
     size_t n;
     if (r->state != GZ_SIGN_ROUND_ACTIVE && r->state != GZ_SIGN_ROUND_UNFINISHED && r->state != GZ_SIGN_ROUND_COMPLETE) return;
+    if (r->def.purpose == GZ_SIGN_PURPOSE_CLOSE && r->state == GZ_SIGN_ROUND_COMPLETE) return;   /* held: nothing missing */   /* RULE:CLOSE_HELD_NO_RESEND */
     /* A round of an older epoch is never held (S5 refuses it at load, OLD_EPOCH_REFUSED), and a stale
      * seat's rounds are dropped before the resume (gz_sign_drop_scope): nothing of either is resent. */
     if (r->ack_refused) return;
@@ -1973,18 +2100,38 @@ static void host_combine_held(gz_sign_t *e, gz_sign_round_t *r, emit_t *em)
         if (rec_of(em, &rec, GZ_SIGN_REC_ROUND_COMPLETED, &wc)) emit_batch(em, &rec, 1);
         r->state = GZ_SIGN_ROUND_COMPLETE;
         r->ticks = 0;
+        if (r->def.purpose == GZ_SIGN_PURPOSE_CLOSE) {
+            /* close.md 6.4 step 5: no acks to wait for; the embedding broadcasts at once (its close_status
+             * joins this batch, HJ2), then the result and round_complete go to every member below. */
+            r->state = GZ_SIGN_ROUND_DONE;                                                 /* RULE:CLOSE_HOST_DONE */
+            report_of(e, GZ_SIGN_OUTCOME_CLOSE_HELD, r->def.outer_digest, r->check_id, r->attempt, r, 1, em);
+        }
     }
     for (uint8_t j = 1; j < r->def.n_participants; j++) {
         if (count_items(r, j, t)) {
             len = build_result(e, r, t, j, e->scratch, sizeof e->scratch);
             send_to(em, r, j, e->scratch, len);
         }
-        if (r->state == GZ_SIGN_ROUND_COMPLETE) send_to(em, r, j, r->complete_msg, r->complete_len);
+        if (r->state == GZ_SIGN_ROUND_COMPLETE || r->state == GZ_SIGN_ROUND_DONE) send_to(em, r, j, r->complete_msg, r->complete_len);
     }
-    if (r->state == GZ_SIGN_ROUND_COMPLETE) return;
+    if (r->state == GZ_SIGN_ROUND_COMPLETE || r->state == GZ_SIGN_ROUND_DONE) return;
     host_begin_tier(e, r, (uint8_t)(t + 1), em);
     /* Nonces of the next tier that came early, from members with nothing in this one (item 9). */
     if (r->state == GZ_SIGN_ROUND_ACTIVE) (void)host_nonces_complete(e, r, em);
+}
+
+/* Design 2 (G2; exit.md 3.3; #508's FACTORY_PAYOUTS): no final signature of a design-2 round leaves the host
+ * before every member's commitment 0 is stored. Until then the round waits with every partial signature in,
+ * re-checked at each tick and at gz_sign_commit0_stored, and fails at the step's deadline. */
+static int host_may_release(gz_sign_t *e, const gz_sign_round_t *r)
+{
+    return !r->def.design2 || commit0_ok(e, r, NULL);                                   /* RULE:D2_HOST_RELEASE_ORDER */
+}
+
+/* Every partial signature of the tier under way is in, and the host has not combined it. */
+static int host_waiting_release(const gz_sign_round_t *r)
+{
+    return r->state == GZ_SIGN_ROUND_ACTIVE && r->tier_state[r->tier] == GZ_SIGN_TIER_SIGNED && !members_missing(r, 1);
 }
 
 static void host_combine(gz_sign_t *e, gz_sign_round_t *r, emit_t *em)
@@ -2090,7 +2237,7 @@ static void host_partials(gz_sign_t *e, gz_sign_round_t *r, uint8_t j, const gz_
         memcpy(r->psig[i][s], p + 4, 32);
         r->have_psig[i] |= bit((unsigned)s);
     }
-    if (!members_missing(r, 1)) host_combine(e, r, em);
+    if (!members_missing(r, 1) && host_may_release(e, r)) host_combine(e, r, em);
 }
 
 /* Whom a member's signed abort blames, while the host's attempt runs (after
@@ -2347,6 +2494,8 @@ static gz_status_t host_begin(gz_sign_t *e, const gz_sign_begin_t *b, emit_t *em
     memset(&in, 0, sizeof in);
     in.round_id = zero; in.check_id = b->check_id; in.host_random = host_random;
     in.has_attempt = b->has_attempt; in.attempt = b->attempt; in.p = b->p;
+    in.close_amounts = b->close_amounts; in.n_close_amounts = b->n_close_amounts; in.close_host_script = b->close_host_script;
+    in.close_feerate = b->close_feerate; in.close_answers = b->close_answers; in.close_answers_len = b->close_answers_len;
     /* Design 2 (G1): the distribution (record 44) and the payout scripts (record 64, from p) go to
      * the members as they are; each member checks them against its own rebuild (C2). */
     if (b->p->has_distribution) { in.distribution = b->p->distribution; in.distribution_len = b->p->distribution_len; }
@@ -2359,6 +2508,9 @@ static gz_status_t host_begin(gz_sign_t *e, const gz_sign_begin_t *b, emit_t *em
     e->prop.p = *b->p;
     e->prop.round_id = zero; e->prop.check_id = b->check_id; e->prop.host_random = host_random;
     e->prop.has_attempt = 1; e->prop.attempt = b->attempt;
+    e->prop.close_amounts = b->close_amounts; e->prop.n_close_amounts = b->n_close_amounts;
+    e->prop.close_host_script = b->close_host_script; e->prop.close_feerate = b->close_feerate;
+    e->prop.close_answers = b->close_answers; e->prop.close_answers_len = b->close_answers_len;
     memset(&e->scratch_def, 0, sizeof e->scratch_def);
     memset(&bin, 0, sizeof bin);
     bin.msg = &e->prop; bin.scope = NULL; bin.link = NULL; bin.replay = 0;
@@ -2378,7 +2530,7 @@ static gz_status_t host_begin(gz_sign_t *e, const gz_sign_begin_t *b, emit_t *em
     gz_rmsg_hash(GZ_SIGN_MSG_PROPOSE, r->def.outer_digest, e->scratch + h, n, d);
     sign_digest(e, r->def.outer_digest, d, sig, 0, NULL);
     gz_rmsg_wr_init(&w, e->scratch + h, GZ_SIGN_MAX_PROPOSAL - h);
-    w.n = n; w.last = 50;
+    w.n = n; w.last = b->p->purpose == GZ_SIGN_PURPOSE_CLOSE ? 96 : 50;
     gz_rmsg_put(&w, GZ_RMSG_SIG_TYPE, sig, 64);
     if (!gz_rmsg_wr_ok(&w)) { memset(r, 0, sizeof *r); drop_keys(e); return GZ_ERR_REFUSED; }
     /* Read back as a member reads it (load_round copies the bytes into the slot). */
@@ -2455,7 +2607,12 @@ static int host_tick_due(gz_sign_t *e, gz_sign_round_t *r, uint64_t now_ms, int 
     psigs = r->tier_state[r->tier] == GZ_SIGN_TIER_SIGNED;
     /* The nonce step ends at the proposal's nonces_due_ms, for the host and (with a margin) its members alike. */
     if (r->ticks < (psigs ? e->cfg.deadline_ticks : r->nonce_ticks)) return 0;   /* RULE:NONCE_DUE_FROM_PROPOSAL */
-    if (act) host_fail(e, r, members_missing(r, psigs), GZ_SIGN_WHY_DEADLINE, em);
+    if (act) {
+        uint32_t blamed = members_missing(r, psigs);
+        /* every partial signature in, held back for commitment 0 (G2): the members whose is not stored */
+        if (!blamed && psigs && r->def.design2) (void)commit0_ok(e, r, &blamed);
+        host_fail(e, r, blamed, GZ_SIGN_WHY_DEADLINE, em);
+    }
     return 1;
 }
 
@@ -2644,8 +2801,10 @@ static int replay(gz_sign_t *e, const gz_record_t *rec, const uint8_t **pending_
     case GZ_SIGN_REC_EXPOSURE: {
         if (e->cfg.host || gz_rmsg_fields(b, len, T_EXPOSURE, NFIELDS(T_EXPOSURE), g, NULL) != GZ_RMSG_OK) return 0;
         {   /* C7: whatever epoch it was made in; none lost silently. With its funding's first inputs (H11). */
-            int k = gz_sign_tx_inputs(g[3].v, g[3].len, fin, GZ_SIGN_FUND_INPUTS_KEPT);
-            (void)add_exposure(e, g[2].v, be32(g[2].v + 32), g[4].v, g[0].v, (const uint8_t (*)[36])fin, k > 0 ? (uint8_t)k : 0);
+            int is_close = exposure_is_close(g[3].v, g[3].len, g[2].v);
+            int k = is_close ? 0 : gz_sign_tx_inputs(g[3].v, g[3].len, fin, GZ_SIGN_FUND_INPUTS_KEPT);
+            (void)add_exposure(e, g[2].v, be32(g[2].v + 32), g[4].v, g[0].v, (const uint8_t (*)[36])fin, k > 0 ? (uint8_t)k : 0,
+                               is_close ? GZ_SIGN_PURPOSE_CLOSE : GZ_SIGN_PURPOSE_CREATION);   /* RULE:REPLAY_IS_CLOSE */
         }
         {
             uint64_t at = 0;
@@ -2697,6 +2856,7 @@ static int replay(gz_sign_t *e, const gz_record_t *rec, const uint8_t **pending_
         /* As when it ran (member_result): a verified result makes a round run again that a newer
          * proposal or a deadline had left Unfinished, so that it can still ack (review B's confirmation, N2). */
         if (!e->cfg.host && r->state == GZ_SIGN_ROUND_UNFINISHED) r->state = GZ_SIGN_ROUND_ACTIVE;   /* RULE:REPLAY_REVIVES */
+        if (!e->cfg.host && r->def.purpose == GZ_SIGN_PURPOSE_CLOSE) r->state = GZ_SIGN_ROUND_COMPLETE;   /* held, as at its result */   /* RULE:REPLAY_HELD */
         return 1;
     }
     case GZ_SIGN_REC_ROUND_COMPLETED:
@@ -2733,7 +2893,7 @@ static int replay(gz_sign_t *e, const gz_record_t *rec, const uint8_t **pending_
             }
         } else if (g[4].present || g[5].present) return 0;
         for (int k = 0; k < r->def.n_tiers; k++) r->tier_state[k] = GZ_SIGN_TIER_DONE;   /* an ack is made only with every tier done */
-        r->state = GZ_SIGN_ROUND_COMPLETE;
+        r->state = e->cfg.host && r->def.purpose == GZ_SIGN_PURPOSE_CLOSE ? GZ_SIGN_ROUND_DONE : GZ_SIGN_ROUND_COMPLETE;   /* a close waits on no ack */   /* RULE:CLOSE_HOST_REPLAY_DONE */
         return 1;
     case GZ_SIGN_REC_ACK_RECEIVED: {
         uint8_t j = 0;
@@ -2974,6 +3134,10 @@ static void tick(gz_sign_t *e, emit_t *em)
         if (r->state == GZ_SIGN_ROUND_FREE) continue;
         resend_due = e->cfg.resend_ticks && r->ticks % e->cfg.resend_ticks == 0;
         if (e->cfg.host) {
+            if (!acted && host_waiting_release(r) && host_may_release(e, r)) {
+                host_combine(e, r, em);
+                acted = 1; e->rr = start + (uint32_t)k + 1; continue;
+            }
             if (!acted && host_tick_due(e, r, now, 1, em)) { acted = 1; e->rr = start + (uint32_t)k + 1; continue; }
             if (!resent && resend_due && !host_tick_due(e, r, now, 0, em)) { host_tick_resend(e, r, em); resent = 1; }
             continue;
@@ -2991,7 +3155,8 @@ static void tick(gz_sign_t *e, emit_t *em)
             r->state = GZ_SIGN_ROUND_UNFINISHED; r->why = GZ_SIGN_WHY_DEADLINE; r->ticks = 0;
             member_resend(e, r, em);
             acted = 1; e->rr = start + (uint32_t)k + 1;
-        } else if (!acted && r->state == GZ_SIGN_ROUND_UNFINISHED && unfinished_due(e, r->ticks, r->id)) {
+        } else if (!acted && r->state == GZ_SIGN_ROUND_UNFINISHED && r->def.purpose != GZ_SIGN_PURPOSE_CLOSE &&   /* RULE:CLOSE_NOT_ABANDONED */
+                   unfinished_due(e, r->ticks, r->id)) {
             /* a creation round with nothing to exit: Abandoned (spec section 7) */
             r->state = GZ_SIGN_ROUND_ABANDONED;                                          /* RULE:UNFINISHED_ABANDONED */
             save_ended(e, r, GZ_SIGN_END_ABANDONED, gz_sign_reason(r->why, 0), em);
@@ -3005,7 +3170,7 @@ static void tick(gz_sign_t *e, emit_t *em)
      * that their records always fit one step's actions, whatever a start found. Saves only. */
     for (size_t i = 0, ended = 0; !e->cfg.host && e->cfg.unfinished_ticks && i < e->n_exposures; i++) {
         gz_sign_exposed_t *x = &e->exposed[i];
-        if (x->state != GZ_SIGN_ROUND_UNFINISHED) continue;
+        if (x->state != GZ_SIGN_ROUND_UNFINISHED || x->purpose == GZ_SIGN_PURPOSE_CLOSE) continue;   /* RULE:CLOSE_NOT_ABANDONED_EXPOSED */
         if (x->ticks < e->cfg.unfinished_ticks) x->ticks++;
         if (!unfinished_due(e, x->ticks, x->round_id) || ended == GZ_SIGN_MAX_ROUNDS) continue;
         x->state = GZ_SIGN_ROUND_ABANDONED;                                          /* RULE:EVICTED_ABANDONED */
@@ -3147,6 +3312,23 @@ gz_status_t gz_sign_member_left(gz_sign_t *e, const uint8_t scope[32], const uin
     return GZ_OK;
 }
 
+gz_status_t gz_sign_commit0_stored(gz_sign_t *e, const uint8_t scope[32], gz_action_list_t *out)
+{
+    size_t count, used;
+    emit_t em;
+    gz_sign_round_t *r;
+    if (!e || !scope || !out || !e->cfg.host) return GZ_ERR_ARGUMENT;
+    if (e->failed) return GZ_ERR_FAILED;
+    if (!(r = active_in(e, scope)) || !host_waiting_release(r) || !host_may_release(e, r)) return GZ_OK;
+    count = out->count; used = out->used;
+    em.out = out; em.st = GZ_OK; em.e = e;
+    e->no_key = 0;
+    host_combine(e, r, &em);
+    drop_keys(e);
+    if (em.st != GZ_OK) { out->count = count; out->used = used; return fail_engine(e, em.st); }
+    return GZ_OK;
+}
+
 void gz_sign_forget_scope(gz_sign_t *e, const uint8_t scope[32])
 {
     if (!e || !scope) return;
@@ -3174,6 +3356,14 @@ void gz_sign_drop_scope(gz_sign_t *e, const uint8_t scope[32])
     for (int i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) {
         gz_sign_round_t *r = &e->rounds[i];
         if (r->state == GZ_SIGN_ROUND_FREE || !same(r->def.outer_digest, scope, 32)) continue;
+        /* A close (purpose 4) ends only by the chain, Closed or Dead (close.md 2, 6.5, R2): its exposure keeps its
+         * state (a running one's as Unfinished), so a member with its partial signature out stays paused. */
+        if (r->def.purpose == GZ_SIGN_PURPOSE_CLOSE) {                                      /* RULE:CLOSE_STALE_KEEPS */
+            keep_exposed_state(e, r);
+            wipe_secrets(r);
+            memset(r, 0, sizeof *r);
+            continue;
+        }
         /* An unresolved running round's exposure leaves with it as Abandoned (review B of #98): the
          * partials-out check, the unresolved-funding list and the funding deadline see a round that will
          * never end otherwise. A final state stays (Live, Dead, Aborted, Abandoned), and so does Complete:
@@ -3190,9 +3380,10 @@ void gz_sign_drop_scope(gz_sign_t *e, const uint8_t scope[32])
         memset(r, 0, sizeof *r);
     }
     /* An exposure of this scope whose round had already left memory unresolved and running: Abandoned too.
-     * Complete stays (C11), as above; one with no scope known is not touched (fail closed). */
+     * Complete stays (C11), as above; one with no scope known is not touched (fail closed); a close's stays. */
     for (size_t k = 0; k < e->n_exposures; k++)
         if (e->exposed[k].has_scope && same(e->exposed[k].scope, scope, 32) &&                /* RULE:STALE_GONE_SCOPE */
+            e->exposed[k].purpose != GZ_SIGN_PURPOSE_CLOSE &&                                  /* RULE:CLOSE_STALE_GONE_KEEPS */
             (e->exposed[k].state == GZ_SIGN_ROUND_UNFINISHED || e->exposed[k].state == GZ_SIGN_ROUND_ACTIVE))
             abandon_stale(&e->exposed[k]);                                                   /* RULE:STALE_GONE_ABANDONED */
     gz_sign_forget_scope(e, scope);
@@ -3259,7 +3450,7 @@ gz_status_t gz_sign_resolve(gz_sign_t *e, const uint8_t round_id[32], uint8_t ou
     emit_t em;
     gz_sign_round_t *r;
     gz_sign_exposed_t *x = NULL;
-    uint8_t state;
+    uint8_t state, purpose;
     if (!e || !round_id || !out || e->cfg.host) return GZ_ERR_ARGUMENT;
     if (outcome != GZ_SIGN_END_LIVE && outcome != GZ_SIGN_END_DEAD && outcome != GZ_SIGN_END_ABANDONED &&
         outcome != GZ_SIGN_END_NOT_LIVE)
@@ -3273,6 +3464,14 @@ gz_status_t gz_sign_resolve(gz_sign_t *e, const uint8_t round_id[32], uint8_t ou
     if ((state != GZ_SIGN_ROUND_COMPLETE && state != GZ_SIGN_ROUND_UNFINISHED && state != GZ_SIGN_ROUND_ABANDONED) ||
         /* Abandoned moves to Live or Dead; Live and Dead are final (spec section 7). */
         (state == GZ_SIGN_ROUND_ABANDONED && outcome == GZ_SIGN_END_ABANDONED)) {
+        e->counters[GZ_SIGN_COUNT_IGNORED]++;
+        return GZ_OK;
+    }
+    /* A close (purpose 4) ends only by the chain: Closed (Live) or Dead (close.md 2, 6.5, R2). Abandoned and
+     * funded-not-live are a creation's ends; told for a close, in memory or left memory, they are a counted
+     * no-op, so that a member with its partial signature out stays paused (revclose1 L1). */
+    purpose = r ? r->def.purpose : x->purpose;
+    if (purpose == GZ_SIGN_PURPOSE_CLOSE && (outcome == GZ_SIGN_END_ABANDONED || outcome == GZ_SIGN_END_NOT_LIVE)) {   /* RULE:CLOSE_RESOLVE_CHAIN_ONLY */
         e->counters[GZ_SIGN_COUNT_IGNORED]++;
         return GZ_OK;
     }

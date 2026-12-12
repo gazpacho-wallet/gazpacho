@@ -6,7 +6,9 @@
  * 1. BY KIND, to an engine family: 16 to 63 lobby; 64 to 80 signing; 81
  *    (factory_funded) counted, nothing acted on; 32767 test (test builds
  *    only); 128 to 159 discovery, dropped and counted (never worth a
- *    disconnect); anything else dropped and counted.
+ *    disconnect); the channel's kinds of 1024 to 1052 to the channel part
+ *    (chanpart.c, which checks the channel's peer and scope itself);
+ *    anything else dropped and counted.
  * 2. BY SCOPE, to a slot, or for round kinds to the signing engine while it
  *    holds a round under the scope (P4.3), or while the scope's Open slot has
  *    answered a check (member) or sent a start (host). A scope with no slot
@@ -46,8 +48,10 @@ rt_family_t gz_route_family(uint16_t kind, int test_build)
     if (kind >= GZ_MSG_KIND_LOBBY_FIRST && kind <= GZ_MSG_KIND_LOBBY_LAST) return FAM_LOBBY;
     if (kind >= GZ_MSG_KIND_ROUND_FIRST && kind <= GZ_MSG_KIND_ROUND_LAST) return FAM_ROUND;
     if (kind == GZ_MSG_KIND_FACTORY_FUNDED) return FAM_FUNDED;
+    if (kind == GZ_KIND_CLOSE_CHECK || kind == GZ_KIND_CLOSE_ANSWER || kind == GZ_KIND_CLOSE_CANCEL) return FAM_CLOSE;
     if (kind == GZ_MSG_KIND_TEST && test_build) return FAM_TEST;
     if (kind >= GZ_MSG_KIND_DISCOVERY_FIRST && kind <= GZ_MSG_KIND_DISCOVERY_LAST) return FAM_DISCOVERY;
+    if (kind >= GZ_MSG_KIND_CHANNEL_FIRST && kind <= GZ_MSG_KIND_CHANNEL_LAST && gz_chp_kind(kind)) return FAM_CHANNEL;
     return FAM_NONE;
 }
 
@@ -112,7 +116,7 @@ int gz_route_closing_seated(const gz_node_t *c, const gz_node_id_t *key)
  * Closing entry. */
 int gz_route_key_seated(const gz_node_t *c, const gz_node_id_t *key)
 {
-    return gz_route_slot_seated(c, key) >= 0 || gz_route_closing_seated(c, key);
+    return gz_route_slot_seated(c, key) >= 0 || gz_route_closing_seated(c, key) || gz_cl_key_held(c, key);
 }
 
 /* 1 if `key`, seat j of Open slot i (or, with i == GZ_NODE_MAX_SLOTS, of
@@ -215,6 +219,8 @@ static rt_t route_round(const gz_node_t *c, const gz_link_t *link, const uint8_t
      * rounds included (H12, 2.4): the engine takes a message only on the
      * round's own link, from the saved round (section 4, 13). */
     if (c->sign_on && gz_sign_holds_scope(c->sign, scope) && (s < 0 || c->cfg.host)) return mk(RT_SIGNING, s, -1, 0);   /* RULE-NODE:ROUTE_HELD */
+    /* A close the node is in (a member paused under its check, the host proposing): its round's messages */
+    if (c->sign_on && s < 0 && gz_cl_scope_active(c, scope)) return mk(RT_SIGNING, s, -1, 0);   /* RULE-NODE:ROUTE_CLOSE */
     if (s < 0 || !c->slots[s].round_ok) {
         if (c->sign_on && gz_sign_holds_scope(c->sign, scope)) return mk(RT_SIGNING, s, -1, 0);
         return mk(RT_DROP, -1, -1, DROP_NO_SLOT);
@@ -234,7 +240,9 @@ rt_t gz_route_message(const gz_node_t *c, int conn, const gz_link_t *link, uint1
     case FAM_ROUND:     return route_round(c, link, scope);
     case FAM_FUNDED:    return mk(RT_DROP, -1, -1, DROP_FUNDED);
     case FAM_TEST:      return route_test(c, records);
+    case FAM_CLOSE:     return all_zero(scope, 32) ? mk(RT_DROP, -1, -1, DROP_SCOPE_ZERO) : mk(RT_CLOSE, -1, ENG_EXIT, 0);
     case FAM_DISCOVERY: return mk(RT_DROP, -1, -1, DROP_DISCOVERY);
+    case FAM_CHANNEL:   return mk(RT_CHANNEL, -1, -1, 0);   /* the channel part checks the link and scope */
     case FAM_NONE:      break;
     }
     return mk(RT_DROP, -1, -1, DROP_KIND);

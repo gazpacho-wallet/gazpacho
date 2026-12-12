@@ -69,11 +69,12 @@
       n++;
       ul.appendChild(h("li", {}, h("a", { href: "#/factory/" + f.id }, u.quoted(f.name)), " ",
         ui.pill(W.known(W.factoryStates, f.state), f.state === "live" ? "green" : "gold"), " ", f.role === "host" ? ui.pill("You host", "gold") : null,
-        h("div", { class: "t" }, "Factory with " + u.count(f.members, "member", "members") + ".")));
+        h("div", { class: "t" }, (f.next_date ? W.when(f.next_date) + " · " + W.known(W.dateKinds, f.next_date.kind) + ". " : "") + "Factory with " + u.count(f.members, "member", "members") + ".")));
     });
     return h("section", { class: "card" }, h("h2", {}, "My lobbies and factories"),
       n ? ul : h("p", { class: "mute" }, "You are in no lobby and no factory."),
-      ui.actions(h("a", { class: "btn primary", href: "#/lobbies" }, "Find a lobby"), h("a", { class: "btn", href: "#/host" }, "Host a lobby")));
+      ui.actions(h("a", { class: "btn primary", href: "#/lobbies" }, "Find a lobby"), h("a", { class: "btn", href: "#/host" }, "Host a lobby"),
+        h("a", { class: "btn", href: "#/factories" }, "All factories")));
   }
 
   function latest(act) {
@@ -83,6 +84,55 @@
         h("span", { class: "mute" }, " · decided by " + W.known(W.who, a.who_decided))));
     });
     return h("section", { class: "card" }, h("h2", {}, "Latest activity"), ul, h("p", {}, h("a", { href: "#/activity" }, "All activity")));
+  }
+
+  /* SC-1: what the app will do by itself, dates first, from GET /schedule
+     (UX-S5): the program lists its armed acts; the page invents none. The
+     host's acts that touch this person's factory are listed apart. */
+  var conditionWords = {
+    while_unlocked: "While the program is unlocked.", app_running: "Keep the app open.",
+    if_terms_fit: "Only if the terms still match what you joined.", fee_coins: "Needs coins on chain for fees.", none: ""
+  };
+  function act(it) {
+    var p = it.params || {}, amount = typeof it.amount_sat === "number" ? u.sats(it.amount_sat) : null;
+    switch (it.act) {
+    case "sign_at_start": return "Sign for the lobby you joined when it starts.";
+    case "start_lobby": return "Start the lobby you host if " + (typeof p.minimum === "number" ? u.number(p.minimum) + " or more" : "enough") + " are ready, then fund it from this wallet" + (amount ? ": " + amount : "") + ".";
+    case "fund": return "Fund the lobby you host from this wallet" + (amount ? ": " + amount : "") + ".";
+    case "spend_back": return "If the funding is not confirmed by then, spend its coins back to this wallet, so the lobby ends.";
+    case "host_recover":
+      return it.actor === "host" ? "Your host takes back this factory's coins. Nothing of yours is inside."
+        : "Take back the factory's coins" + (amount ? ", about " + amount : "") + ".";
+    case "leave_alone": return "Send the next step of leaving this factory alone.";
+    default: return "unknown state (" + String(it.act) + ")";
+    }
+  }
+  function actLink(it) {
+    if (it.act === "host_recover" && it.actor === "this_app" && it.factory_id) return h("a", { class: "btn small", href: "#/factory/" + it.factory_id + "/recover" }, "Recover now");
+    if (it.act === "host_recover" && it.actor === "host" && it.factory_id) return h("a", { class: "btn small", href: "#/factory/" + it.factory_id + "/leave" }, "Leave now");
+    if (it.factory_id) return h("a", { href: "#/factory/" + it.factory_id }, "Open the factory");
+    if (it.lobby_id) return h("a", { href: "#/" + (it.act === "start_lobby" || it.act === "spend_back" || it.act === "fund" ? "host/lobby/" : "lobby/") + it.lobby_id }, "Open the lobby");
+    return null;
+  }
+  function item(it, locked) {
+    var cond = W.lookup(conditionWords, it.condition), stop = it.stops_while_locked === true;
+    return h("li", { "data-act": it.act, "data-actor": it.actor },
+      h("b", { class: "when" }, W.when(it)), " · ", act(it), " ",
+      cond ? h("span", { class: "mute" }, cond + " ") : null,
+      stop && locked ? h("span", { class: "cond-warn" }, "Needs the program unlocked. It is locked now. ") : null,
+      actLink(it));
+  }
+  function byItself(sched, s) {
+    var mine = h("ul", { class: "log", id: "auto-app" }), host = h("ul", { class: "log", id: "auto-host" });
+    var locked = s && s.wallet === "locked";
+    if (sched === null) {
+      return h("section", { class: "card", id: "auto" }, h("h2", {}, "What the app will do by itself"),
+        h("p", { class: "mute" }, "This build of the program does not list what it will do by itself yet. Each factory and lobby shows its own dates."));
+    }
+    (sched.items || []).forEach(function (it) { (it.actor === "host" ? host : mine).appendChild(item(it, locked)); });
+    return h("section", { class: "card", id: "auto" }, h("h2", {}, "What the app will do by itself"),
+      mine.firstChild ? mine : h("p", { class: "mute", id: "auto-none" }, "Nothing is planned. The app does nothing by itself until you join or host a lobby."),
+      host.firstChild ? h("div", {}, h("h3", {}, "What your host should do"), host) : null);
   }
 
   function restoring(r) {
@@ -102,7 +152,8 @@
         if (!s) throw new api.ApiError(0, null);
         return Promise.all([
           api.get("/lobbies?show=all"), api.get("/factories"), api.get("/host/lobbies"), api.get("/activity?limit=3"),
-          s.wallet === "restoring" ? api.get("/wallet/restore") : null
+          s.wallet === "restoring" ? api.get("/wallet/restore") : null,
+          api.get("/schedule").catch(function (e) { if (e.code === "not_in_this_release") return null; throw e; })
         ]).then(function (r) {
           var d = W.doing(s);
           return h("div", {},
@@ -111,6 +162,7 @@
             h("h2", {}, "My money"), money(s),
             h("p", { class: "next" + (s.doing && /unfinished|doubt|stopped|refused/.test(String(s.doing.code)) ? " loud" : ""), id: "next" },
               d.strong ? d.strong + " " : "", h("small", {}, d.rest)),
+            byItself(r[5], s),
             h("div", { class: "cols" }, h("div", {}, mine(r[0], r[1], r[2])), h("div", {}, todo(s), latest(r[3]))));
         });
       });

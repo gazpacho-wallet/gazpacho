@@ -4,9 +4,10 @@
  * Every change to what a member is owed in a factory (the channel's opening
  * split, an HTLC added, a fee credit, a rotation, a splice or swap-in, a
  * close paying more than 0) MUST be put to gz_c_zb_credit first, and is
- * made only on GZ_ZB_OK. No channel engine exists yet; the one that comes
- * calls this at the open and at every update, and its INTERIM test is
- * required by tools/check-zero-balance-gate.py.
+ * made only on GZ_ZB_OK. The channel part (chanpart.c, C513) calls this at
+ * the open and at every start, and through the engine's gate at every update
+ * that would credit the member; its INTERIM test, channel_interim_zero_balance,
+ * is required by tools/check-zero-balance-gate.py.
  *
  * THE PROFILE IS DERIVED EACH TIME from the tree the member holds: the
  * signing engine's items for the factory's round (the unsigned bytes it
@@ -16,9 +17,12 @@
  * A round not held (left memory, another state, the work space busy) gives
  * UNKNOWN, which the gate refuses: it fails closed.
  *
- * Design 2 needs the held payouts and their verifier (exit.md 3.3), which
- * come with the #508 re-import; until then no factory here is design 2, and
- * every credit is refused. */
+ * Design 2 needs the held payouts and their verifier: the verifier is core
+ * /tree's gz_tree_held_d2_payouts (piece C4), but the node does not hold
+ * design-2 rounds yet (no member payout script in the lobby; pieces H1 and
+ * G2), so it passes no payouts, no factory here is design 2, and every
+ * credit is refused. The tree_profile the funding engine saves at Live is
+ * therefore 1 (INTERIM) or none until then. */
 #include "internal.h"
 #include <string.h>
 
@@ -83,7 +87,7 @@ gz_zb_t gz_c_zb_credit(gz_node_t *c, const uint8_t scope[32], const gz_outpoint_
         in.end_height = r->def.end_height;
         in.lstock_csv = GZ_TREE_LSTOCK_DEFAULT;   /* Slice 1's, both sides (signslot.c sg_conditions) */
         in.crypto = (const gz_tree_crypto_t *)c->cfg.tree_crypto;
-        /* no payouts held before #508: never design 2 here */
+        /* no design-2 rounds held before H1/G2: no payouts, never design 2 here */
         p = gz_tree_profile(&in);
     }
     if (profile) *profile = p;

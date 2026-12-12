@@ -195,7 +195,9 @@ sweep-pin-set	signer/sweep.c	    if (h->pin == GZ_SG_SWEEP_NO_PIN) h->pin = wall
 # check 9: SIGHASH_DEFAULT, the script path, the slot's own factory key
 sweep-sighash	signer/sweep.c	gzt_sigmsg(tx, spent, i, GZT_SIGHASH_DEFAULT, msg, &len)	gzt_sigmsg(tx, spent, i, GZT_SIGHASH_ALL, msg, &len)
 sweep-spend-type	signer/sweep.c	    msg[SW_SPEND_TYPE_AT] = 0x02;	
-sweep-key	signer/signer.c	1u + slot->key_index, kp, pub, xonly);	3u + slot->key_index, kp, pub, xonly);
+# sweep-key: the sweep's key is sg_host_factory's; anchored on its own line, since the channel signer's
+# sg_own_factory (above it) ends the same way and a bare occurrence number moved with the merge
+sweep-key	signer/signer.c	SG_BRANCH_HOST_LOBBY, slot->epoch, 1u + slot->key_index, kp, pub, xonly);	SG_BRANCH_HOST_LOBBY, slot->epoch, 3u + slot->key_index, kp, pub, xonly);
 # check 10: the fee
 sweep-fee-ceiling	signer/sweep.c	    if (fee > sweep_fee_at(sg->cfg.sweep_ceiling, vsize)) return GZ_SG_E_FEE;	
 sweep-fee-5pct	signer/sweep.c	    if (fee * 100u > total * GZ_SG_SWEEP_MAX_FEE_PCT) return GZ_SG_E_FEE;	
@@ -207,3 +209,41 @@ policy-host-sweep	signer/policy.c	GZ_SG_SIGHASH_TREE_MUSIG | GZ_SG_SIGHASH_HOST_
 sweep-preview-args	signer/sweep.c	    if (!txid || !vsize) return GZ_SG_E_ARG;	    if (0) return GZ_SG_E_ARG;
 sweep-preview-fee	signer/sweep.c	    e = sweep_unsigned(sg, slot, inputs, n, locktime, wallet_index, reported_mark, fee, &tx, spent, leafh, &s, &h);\n    /* no signature	    e = sweep_unsigned(sg, slot, inputs, n, locktime, wallet_index, reported_mark, fee * 0, &tx, spent, leafh, &s, &h);\n    /* no signature
 sweep-preview-index	signer/sweep.c	    e = sweep_unsigned(sg, slot, inputs, n, locktime, wallet_index, reported_mark, fee, &tx, spent, leafh, &s, &h);\n    /* no signature	    e = sweep_unsigned(sg, slot, inputs, n, locktime, wallet_index + 2, reported_mark, fee, &tx, spent, leafh, &s, &h);\n    /* no signature
+# --- the channel signer (chan_sign.c, channel.c; signer.c's sg_own_factory; sweep.c's sg_held_names):
+# killed by test_signer_chan_sign and test_signer_channel, run with the others since this list entry
+chan-own-key	signer/signer.c	slot->epoch,\n                        1u + slot->key_index	slot->epoch,\n                        3u + slot->key_index
+chan-own-branch	signer/signer.c	derive_lobby(sg, sg->cfg.role == GZ_SG_ROLE_HOST ? SG_BRANCH_HOST_LOBBY : SG_BRANCH_LOBBY, slot->epoch,	derive_lobby(sg, SG_BRANCH_LOBBY, slot->epoch,
+chan-gate-live	signer/channel.c	    if (!sg_live(sg)) return GZ_SG_E_ARG;\n    if (c == 0	    if (c == 0
+chan-gate-c0	signer/channel.c	    if (c == 0 || c >= SG_CH_INDEX_LIMIT) return GZ_SG_E_ARG;\n    if (role	    if (c >= SG_CH_INDEX_LIMIT) return GZ_SG_E_ARG;\n    if (role
+chan-gate-hard	signer/channel.c	    if (c == 0 || c >= SG_CH_INDEX_LIMIT) return GZ_SG_E_ARG;\n    if (role	    if (c == 0) return GZ_SG_E_ARG;\n    if (role
+chan-gate-role	signer/channel.c	    if (role && (int)sg->cfg.role != role) return GZ_SG_E_KIND;	
+chan-gate-frozen	signer/channel.c	    if (sg->cfg.frozen) return GZ_SG_E_EPOCH;\n    if (sg->cfg.epoch >= SG_CH_INDEX_LIMIT)	    if (sg->cfg.epoch >= SG_CH_INDEX_LIMIT)
+chan-walk-hardened	signer/channel.c	for (i = 0; i < n; i++) path[2 + i] = tail[i] | H;	for (i = 0; i < n; i++) path[2 + i] = tail[i];
+chan-walk-net	signer/channel.c	    path[1] = sg->net_level | H;	    path[1] = 1u | H;
+chan-fam-member	signer/channel.c	        fam = SG_CH_MEMBER;\n	        fam = SG_CH_HOST;\n
+chan-rev-own-family	signer/channel.c	        rev = SG_CH_MEMBER_REV;\n	        rev = SG_CH_MEMBER;\n
+chan-rev-epoch	signer/channel.c	    tail[0] = rev;\n    tail[1] = sg->cfg.epoch;	    tail[0] = rev;\n    tail[1] = 0;
+chan-base-k	signer/channel.c	        tail[3] = k;\n	        tail[3] = k + 1u;\n
+bind-c-zero	signer/chan_sign.c	    if (b->c == 0 || b->c >= 0x80000000u) return GZ_SG_E_ARG;	    if (b->c >= 0x80000000u) return GZ_SG_E_ARG;
+bind-c-hard	signer/chan_sign.c	    if (b->c == 0 || b->c >= 0x80000000u) return GZ_SG_E_ARG;	    if (b->c == 0) return GZ_SG_E_ARG;
+bind-frozen	signer/chan_sign.c	    if (sg->cfg.frozen || slot->epoch != sg->cfg.epoch) return GZ_SG_E_EPOCH;\n    held = sg_find	    if (slot->epoch != sg->cfg.epoch) return GZ_SG_E_EPOCH;\n    held = sg_find
+bind-epoch	signer/chan_sign.c	    if (sg->cfg.frozen || slot->epoch != sg->cfg.epoch) return GZ_SG_E_EPOCH;\n    held = sg_find	    if (sg->cfg.frozen) return GZ_SG_E_EPOCH;\n    held = sg_find
+bind-slot-same	signer/chan_sign.c	    if (!held || memcmp(&held->slot, slot, sizeof *slot) != 0) return GZ_SG_E_SLOT;\n    if (!parse33	    if (!held) return GZ_SG_E_SLOT;\n    if (!parse33
+# equivalent bind-other-parse: the bind's parse of the other factory key is repeated by ch_keyagg, which answers the same GZ_SG_E_ARG before anything is bound (the own-equals-other test runs between them, and an unparseable key never equals the signer's own)
+bind-other-parse	signer/chan_sign.c	    if (!parse33(sg->cfg.secp, &other, b->other_factory)) return GZ_SG_E_ARG;\n	    (void)other;\n
+bind-payout-short	signer/chan_sign.c	if (b->payout_len < 4 || b->payout_len > sizeof t.payout) return GZ_SG_E_ARG;	if (b->payout_len > sizeof t.payout) return GZ_SG_E_ARG;
+bind-own-is-other	signer/chan_sign.c	    if (memcmp(own, b->other_factory, 33) == 0) return GZ_SG_E_ARG;\n	
+bind-role-order	signer/chan_sign.c	        memcpy(t.host_f, own, 33);\n        memcpy(t.member_f, b->other_factory, 33);	        memcpy(t.member_f, own, 33);\n        memcpy(t.host_f, b->other_factory, 33);
+# equivalent bind-keyagg-check: defence in depth: core/channel's gz_ch_funding_script and the signer's KeyAgg compute the same BIP 86 key of the same two keys (V-CH-1); they differ only if one library is wrong, which the channel vectors test separately
+bind-keyagg-check	signer/chan_sign.c	if (gz_ch_funding_script(ctx, host_f, member_f, want) != GZ_CH_OK || memcmp(want, spk, 34) != 0)	if (gz_ch_funding_script(ctx, host_f, member_f, want) != GZ_CH_OK)
+bind-leaf-one-in	signer/chan_sign.c	gzt_tx_txid(K, ktxid) == GZT_OK && L->n_in == 1 && memcmp	gzt_tx_txid(K, ktxid) == GZT_OK && L->n_in >= 1 && memcmp
+bind-leaf-spends-kickoff	signer/chan_sign.c	L->n_in == 1 && memcmp(L->in[0].prev_txid, ktxid, 32) == 0 &&	L->n_in == 1 &&
+bind-kickoff-key	signer/chan_sign.c	L->in[0].prev_vout < K->n_out && is_spk(&K->out[L->in[0].prev_vout], t.spk) && L->n_out >= 1 &&	L->in[0].prev_vout < K->n_out && L->n_out >= 1 &&
+bind-leaf-key	signer/chan_sign.c	        is_spk(&L->out[0], t.spk) && L->out[0].value > 0 &&	        L->out[0].value > 0 &&
+bind-leaf-value	signer/chan_sign.c	        is_spk(&L->out[0], t.spk) && L->out[0].value > 0 &&	        is_spk(&L->out[0], t.spk) &&
+bind-held-tree	signer/chan_sign.c	    if (e == GZ_SG_OK && !sg_held_names(sg, slot->scope, ktxid, t.funding_txid)) e = GZ_SG_E_OUTPOINT;\n	
+bind-dup-funding	signer/chan_sign.c	        if (sg->chans[i].used && memcmp(sg->chans[i].funding_txid, t.funding_txid, 32) == 0) return GZ_SG_E_SLOT;\n	
+held-names-kickoff	signer/sweep.c	            if (memcmp(h->txid[j], kickoff, 32) == 0) k = 1;	            k = 1;
+held-names-leaf	signer/sweep.c	            if (memcmp(h->txid[j], leaf, 32) == 0) l = 1;	            l = 1;
+held-names-both	signer/sweep.c	        return k && l;	        return k || l;
+held-names-scope	signer/sweep.c	        if (!h->used || memcmp(h->slot.scope, scope, 32) != 0) continue;\n        for (j = 0; j < h->n_nodes	        if (!h->used) continue;\n        for (j = 0; j < h->n_nodes

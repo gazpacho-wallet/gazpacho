@@ -109,7 +109,7 @@ FetchContent_Declare(utf8proc URL ${_u8_url} URL_HASH SHA256=${GZ_UTF8PROC_SHA25
 FetchContent_MakeAvailable(utf8proc)
 
 set(GZ_SC_SOURCES sc_core.c sc_keyfile.c sc_journal.c sc_export.c sc_misc.c sc_pass.c sc_wordlist.c sc_blocklist.c
-                  sc_kdf.c sc_files.c sc_counter.c)
+                  sc_kdf.c sc_files.c sc_counter.c sc_bundle.c)
 set(GZ_SC_WARNINGS -Wall -Wextra -Werror -Wvla -Wshadow -Wconversion -Wno-sign-conversion)
 
 function(gz_sc_library name)

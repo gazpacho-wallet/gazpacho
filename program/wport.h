@@ -254,6 +254,8 @@ int gzp_wport_take_receive(gzp_wport_t *w, uint32_t *index, char *out, size_t ca
 int gzp_wport_peek_receive(gzp_wport_t *w, uint32_t *index, uint32_t *mark, char *out, size_t cap);
 /* The address of receive index `index` (no rule, no mark): 1, or 0. */
 int gzp_wport_receive_address(gzp_wport_t *w, uint32_t index, char *out, size_t cap);
+/* The P2TR script of receive index `index` (no rule, no mark): 1, or 0. */
+int gzp_wport_receive_script(gzp_wport_t *w, uint32_t index, uint8_t script[34]);
 /* The receive mark now: the lowest index never handed out. */
 uint32_t gzp_wport_receive_mark(gzp_wport_t *w);
 /* Ask the scan thread to read the coins again (POST /wallet/refresh): 1 a read
