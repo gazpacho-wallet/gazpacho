@@ -274,9 +274,10 @@ wait-never-amber ## speedup.c ## if (n > GZ_FUND_WAIT_NORMAL) return GZ_FUND_WAI
 wait-left-wraps ## speedup.c ## uint32_t m = deadline > tip ? deadline - tip : 0; ## uint32_t m = deadline - tip;
 wait-waited-wraps ## speedup.c ## uint32_t n = tip > ack_tip ? tip - ack_tip : 0; ## uint32_t n = tip - ack_tip;
 # --- live-funding guard (spec/exit.md C-9, register row 232)
-guard-not-armed ## funding.c ## if ((st = guard_arm(f, x, out, &armed)) != GZ_OK) return st;    /* RULE:GUARD_AT_LIVE */ ## (void)0;
+guard-not-armed ## funding.c ## if ((state == GZ_FUND_ST_LIVE || state == GZ_FUND_ST_LIVE_LATE) && (st = guard_arm(f, x, out, &armed)) != GZ_OK) ## if (0 && (st = guard_arm(f, x, out, &armed)) != GZ_OK)
 guard-armed-unwatched ## funding.c ## if (armed && (st = guard_watch(f, armed, out)) != GZ_OK) return st; ## (void)armed;
-guard-own-batch ## funding.c ## if ((st = gz_action_list_merge_saves(out, from, out->count)) != GZ_OK) return st;   /* RULE:GUARD_ONE_BATCH */ ## (void)from;
+guard-own-batch ## funding.c ## if ((st = save_status_g(f, x, state, 0, armed, out)) != GZ_OK) return st; ## if ((st = save_status_g(f, x, state, 0, NULL, out)) != GZ_OK || (armed && (st = guard_save(f, armed, GZ_FUND_G_LIVE, out)) != GZ_OK)) return st;
+guard-live-unsaved ## funding.c ## if (g) {                                                              /* RULE:GUARD_ONE_BATCH */ ## if (0) {
 guard-watch-dropped ## funding.c ## if (guard_holds(f, NULL, is_tx, key)) return 1; ## (void)0;
 guard-void-while-confirmed ## funding.c ## if (!g->conf_known || g->conf != 0) return 0; ## if (!g->conf_known) return 0;
 guard-void-spend-shallow ## funding.c ## g->spender_conf[k] >= g->depth) ## g->spender_conf[k] >= 1u)

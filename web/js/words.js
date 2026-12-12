@@ -340,6 +340,9 @@
     /* local-api.md 11.4; safety-rule.md section 2, C11 */
     funded_not_live: "A lobby you were in was funded, but it is not live for you. Nothing in it is ever counted as yours; anything it pays you reaches this wallet's receive addresses.",
     funding_unwatched: "A factory you signed is not being watched for its funding. Gazpacho signs nothing more for it until it is.",
+    /* spec/exit.md C-9 (register row 232): the live-funding guard */
+    funding_reorganised: "A factory's funding left the chain after it was confirmed. Payments in it are stopped until it is confirmed again.",
+    funding_double_spent: "A factory's funding was replaced by another transaction. The factory is void: what you held in it is lost.",
     host_sweep_below_floor: "Every chain server refused to relay the take-back of some outputs at their fee. They are held. Release them at a higher rate.",
     host_recovery_held: "Some outputs of a factory you host are not taken back, because a member below them is owed.",
     host_recovery_unplanned: "A factory you host went live without a recovery plan. Gazpacho cannot take back its coins by itself. Ask for help before the end date.",

@@ -675,11 +675,17 @@ static gz_status_t save(gz_action_list_t *out, const gz_record_t *recs, size_t n
 static const uint8_t BUILDER_PIN[20] = { 0x50, 0xf7, 0xfa, 0x13, 0x8b, 0x43, 0x7a, 0xf9, 0xb7, 0xa1,
                                          0x0a, 0xca, 0xe8, 0xcd, 0x65, 0x98, 0x63, 0x56, 0x81, 0x0f };
 
-static gz_status_t save_status(gz_fund_t *f, gz_fund_factory_t *x, int state, int first, gz_action_list_t *out)
+static gz_status_t guard_enc(const gz_fund_t *f, const gz_fund_guard_t *g, uint8_t state, uint8_t *buf, size_t cap,
+                             gz_record_t *r);
+
+/* The status record; at Live with the factory's tree_profile (C4) and its live-funding guard entry (`g`, spec/exit.md
+ * C-9): one save, one batch (journal.md 9.1). */
+static gz_status_t save_status_g(gz_fund_t *f, gz_fund_factory_t *x, int state, int first, const gz_fund_guard_t *g,
+                                 gz_action_list_t *out)
 {
-    gz_record_t r[2];
+    gz_record_t r[3];
     gz_status_t st;
-    size_t n = enc_status(x, state, f->tip, first, f->scratch, sizeof f->scratch, &st);
+    size_t nr = 1, n = enc_status(x, state, f->tip, first, f->scratch, sizeof f->scratch, &st);
     if (st != GZ_OK) return st;
     r[0].type = GZ_FUND_REC_STATUS;
     r[0].bytes.data = f->scratch;
@@ -700,9 +706,19 @@ static gz_status_t save_status(gz_fund_t *f, gz_fund_factory_t *x, int state, in
         r[1].type = GZ_FUND_REC_PROFILE;
         r[1].bytes.data = f->scratch + n;
         r[1].bytes.len = e.at;
-        return save(out, r, 2);
+        n += e.at;
+        nr = 2;
     }
-    return save(out, r, 1);
+    if (g) {                                                              /* RULE:GUARD_ONE_BATCH */
+        if ((st = guard_enc(f, g, GZ_FUND_G_LIVE, f->scratch + n, sizeof f->scratch - n, &r[nr])) != GZ_OK) return st;
+        nr++;
+    }
+    return save(out, r, nr);
+}
+
+static gz_status_t save_status(gz_fund_t *f, gz_fund_factory_t *x, int state, int first, gz_action_list_t *out)
+{
+    return save_status_g(f, x, state, first, NULL, out);
 }
 
 /* ---- the funding transaction ------------------------------------------- */
@@ -1836,10 +1852,10 @@ static void guard_unwatch(gz_fund_t *f, gz_fund_guard_t *g)
     }
 }
 
-static gz_status_t guard_save(gz_fund_t *f, const gz_fund_guard_t *g, uint8_t state, gz_action_list_t *out)
+static gz_status_t guard_enc(const gz_fund_t *f, const gz_fund_guard_t *g, uint8_t state, uint8_t *buf, size_t cap,
+                             gz_record_t *r)
 {
-    gz_record_t r;
-    enc_t e = { f->scratch, sizeof f->scratch, 0, GZ_OK };
+    enc_t e = { buf, cap, 0, GZ_OK };
     uint8_t op[36], ins[36 * GZ_FUND_WATCH_INPUTS];
     memcpy(op, g->funding.txid, 32);
     gz_put_u32(op + 32, g->funding.vout);
@@ -1852,9 +1868,17 @@ static gz_status_t guard_save(gz_fund_t *f, const gz_fund_guard_t *g, uint8_t st
     put_u32(&e, G_TIP, f->tip);
     if (state == GZ_FUND_G_VOID) put_u64(&e, G_LOST, g->lost);
     if (e.st != GZ_OK) return e.st;
-    r.type = GZ_FUND_REC_GUARD;
-    r.bytes.data = f->scratch;
-    r.bytes.len = e.at;
+    r->type = GZ_FUND_REC_GUARD;
+    r->bytes.data = buf;
+    r->bytes.len = e.at;
+    return GZ_OK;
+}
+
+static gz_status_t guard_save(gz_fund_t *f, const gz_fund_guard_t *g, uint8_t state, gz_action_list_t *out)
+{
+    gz_record_t r;
+    gz_status_t st;
+    if ((st = guard_enc(f, g, state, f->scratch, sizeof f->scratch, &r)) != GZ_OK) return st;
     return save(out, &r, 1);
 }
 
@@ -1898,10 +1922,10 @@ static gz_status_t guard_final(gz_fund_t *f, gz_fund_guard_t *g, gz_action_list_
     return GZ_OK;
 }
 
-/* At Live (on time or late; both roles): the factory's entry, saved in the batch of its live status (*armed: the
- * entry); its watches are taken after the report (end_with), so that nothing comes between the live status and
- * the saves the report makes (the exit plan's: one batch, journal.md 9.1), and before the factory lets go of its
- * own (finish). */
+/* At Live (on time or late; both roles): the factory's entry (*armed), which the live status's save carries
+ * (save_status_g: one batch); an entry let go for room has its FINAL saved first. Its watches are taken after the
+ * report (end_with), so that nothing comes between the live status and the saves the report makes (the exit plan's:
+ * one batch, journal.md 9.1), and before the factory lets go of its own (finish). */
 static gz_status_t guard_arm(gz_fund_t *f, gz_fund_factory_t *x, gz_action_list_t *out, gz_fund_guard_t **armed)
 {
     gz_fund_guard_t *g, *evict;
@@ -1933,7 +1957,6 @@ static gz_status_t guard_arm(gz_fund_t *f, gz_fund_factory_t *x, gz_action_list_
     g->conf_height = x->conf_height;
     g->conf_known = 1;
     g->synced = 1u | ((2u << g->n_in) - 2u);
-    if ((st = guard_save(f, g, GZ_FUND_G_LIVE, out)) != GZ_OK) return st;
     *armed = g;
     return GZ_OK;
 }
@@ -2117,14 +2140,11 @@ static gz_status_t end_with(gz_fund_t *f, gz_fund_factory_t *x, int state, int k
 {
     gz_status_t st;
     gz_fund_guard_t *armed = NULL;
-    size_t from = out->count;
-    if ((st = save_status(f, x, state, 0, out)) != GZ_OK) return st;
-    /* Live: guarded from now on (spec/exit.md C-9), before the factory lets go of its watches; the guard's
-     * entry (and the FINAL of one it let go) in the batch of the live status (journal.md 9.1) */
-    if (state == GZ_FUND_ST_LIVE || state == GZ_FUND_ST_LIVE_LATE) {
-        if ((st = guard_arm(f, x, out, &armed)) != GZ_OK) return st;    /* RULE:GUARD_AT_LIVE */
-        if ((st = gz_action_list_merge_saves(out, from, out->count)) != GZ_OK) return st;   /* RULE:GUARD_ONE_BATCH */
-    }
+    /* Live: guarded from now on (spec/exit.md C-9), before the factory lets go of its watches; the guard's entry in
+     * the save of the live status (journal.md 9.1) */
+    if ((state == GZ_FUND_ST_LIVE || state == GZ_FUND_ST_LIVE_LATE) && (st = guard_arm(f, x, out, &armed)) != GZ_OK)
+        return st;                                                       /* RULE:GUARD_AT_LIVE */
+    if ((st = save_status_g(f, x, state, 0, armed, out)) != GZ_OK) return st;
     if (kind && (st = report(f, x, (gz_fund_report_kind_t)kind, out)) != GZ_OK) return st;
     if (armed && (st = guard_watch(f, armed, out)) != GZ_OK) return st;   /* RULE:GUARD_WATCH_AFTER_REPORT */
     finish(f, x, state);
