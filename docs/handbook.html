@@ -95,6 +95,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <a class="sec" href="#c3-17-not-designed-yet" title="17. Not designed yet">17. Not designed yet</a>
 <a class="sec" href="#c3-18-independent-verification-2026-12-09" title="18. Independent verification, 2026-12-09">18. Independent verification, 2026-12-09</a>
 <a class="ch" href="#c4">Safe-to-sign rule</a>
+<a class="sec" href="#c4-changes-2026-12-12-the-minimum-spare-bal" title="Changes, 2026-12-12: the minimum spare (balance gate B0-3)">Changes, 2026-12-12: the minimum spare (balance gate B0-3)</a>
 <a class="sec" href="#c4-changes-2026-12-09-the-cooperative-close" title="Changes, 2026-12-09: the cooperative close (`close.md`)">Changes, 2026-12-09: the cooperative close (`close.md`)</a>
 <a class="sec" href="#c4-changes-2026-12-08-a-restored-host-desig" title="Changes, 2026-12-08: a restored host (DESIGN-2-BUILD S4)">Changes, 2026-12-08: a restored host (DESIGN-2-BUILD S4)</a>
 <a class="sec" href="#c4-changes-2026-12-08-the-payout-rules-and-" title="Changes, 2026-12-08: the payout rules and the builder&#x27;s end height (DESIGN-2-BUILD S2)">Changes, 2026-12-08: the payout rules and the builder&#x27;s end height (DESIGN-2-BUILD S2)</a>
@@ -126,6 +127,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <a class="sec" href="#c4-13-how-it-is-tested" title="13. How it is tested">13. How it is tested</a>
 <a class="sec" href="#c4-14-open-points" title="14. Open points">14. Open points</a>
 <a class="ch" href="#c5">Signing round</a>
+<a class="sec" href="#c5-changes-2026-12-12-the-minimum-spare-bal" title="Changes, 2026-12-12: the minimum spare (balance gate B0-3)">Changes, 2026-12-12: the minimum spare (balance gate B0-3)</a>
 <a class="sec" href="#c5-changes-2026-12-09-the-cooperative-close" title="Changes, 2026-12-09: the cooperative close (`close.md`)">Changes, 2026-12-09: the cooperative close (`close.md`)</a>
 <a class="sec" href="#c5-changes-2026-12-08-payouts-in-the-creati" title="Changes, 2026-12-08: payouts in the creation tier (DESIGN-2-BUILD S2)">Changes, 2026-12-08: payouts in the creation tier (DESIGN-2-BUILD S2)</a>
 <a class="sec" href="#c5-changes-in-draft-5-2026-12-03-the-signin" title="Changes in draft 5 (2026-12-03): the signing checks">Changes in draft 5 (2026-12-03): the signing checks</a>
@@ -1466,6 +1468,33 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <div class="intro"><p>Specification draft 5, 2026-12-03. <strong>Draft 5 applies the signing checks (section "Changes in draft 5") and is not itself reviewed.</strong> Draft 4, 2026-11-12, amended 2026-11-17 (BD, C7 and C12; the amendment is not itself reviewed). Status of draft 4: draft 3 brought in line with the four companion specifications after a third, joint review (<code>docs/reviews/spec-review-3.md</code>, findings F1 to F28), which judged draft 3 "ready after listed changes" and found that no finding needs a different cryptographic design. Draft 4 has not itself been reviewed. Nothing here has been reviewed outside this project. Values marked <strong>proposed, owner to confirm</strong> are Slice 1 choices the owner has not objected to and has not yet confirmed.</p>
 <p>This document defines the check a member's software runs before it contributes to any signature, the matching rules for the host, and what the rule cannot protect against. The code that implements it is one module, the only place where "is this safe to sign?" is decided.</p>
 <p>Companion documents: <code>signing-round.md</code> (draft 5), <code>messages.md</code> (draft 3), <code>terms.md</code> (draft 3) and <code>journal.md</code> (draft 4), all brought in line with this draft; <code>exit.md</code> (draft 4; draft 3 replaced draft 2's "no end-date payout in 1.0.0" with design 2's payouts on every shared output; draft 2 rules this document still cites are INTERIM there), <code>storage-encryption.md</code> (draft 3) and <code>local-api.md</code> (draft 6), which the alignment section below uses; <code>THREAT-MODEL.md</code> (<code>docs/</code>).</p></div>
+<details id="c4-changes-2026-12-12-the-minimum-spare-bal"><summary>Changes, 2026-12-12: the minimum spare (balance gate B0-3)</summary><div class="body"><p><strong>Built on tentative owner decisions (OD-16, 2026-12-07); to be compared with the owner's final answers. Not itself reviewed.</strong> SAFE lane. A marked, dated exception to the frozen proto specs (D2B-19). Source: <code>terms.md</code> 4.2a, spare rule 1, with decisions D-b03spec-1 to 7 at the top of <code>terms.md</code>.</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>Change</th>
+<th>Where</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>The leaf split row: rule 0 (half each, the import's equal split) for INTERIM trees and design-2 factories saved before rule 1; rule 1 for every new design-2 tree: channel exactly c, spare exactly S_min(R) = P(R) + 546, the tree sized bottom-up. The member checks it with two rebuilds (Gazpacho's builder and the import in capacity mode) and on the bytes, and refuses anything else (reason 9)</td>
+<td>C8, split row</td>
+</tr>
+<tr>
+<td>The channel row: under rule 1 every channel output is exactly c and every spare exactly S_min(R); the spare's payout always exists and pays exactly S_min(R) − fee(1) − 240</td>
+<td>C8, channel amount and payouts rows</td>
+</tr>
+<tr>
+<td>A design-2 proposal must name rule 1 in <code>round_propose</code> record 52; without it, refused (reason 9)</td>
+<td>C8, split row; <code>messages.md</code> 7.2</td>
+</tr>
+<tr>
+<td>Fix round 1 (revspa, revspb): the B0-3 gate condition. No credit in a rule-1 factory until the member holds the M2 fix's payout (#215 or an equivalent) for its leaf (<code>terms.md</code> D-b03spec-8)</td>
+<td>12, "The gate in code"</td>
+</tr>
+</tbody>
+</table></div></div></details>
 <details id="c4-changes-2026-12-09-the-cooperative-close"><summary>Changes, 2026-12-09: the cooperative close (`close.md`)</summary><div class="body"><p><strong>Built on tentative owner decisions (2026-12-07) and decision register row 252; not itself reviewed.</strong> A marked, dated exception to the frozen proto specs (D2B-19). SAFE lane. Source: <code>close.md</code> draft 3 (draft 1 at first; drafts 2 and 3 after review).</p>
 <div class="tw"><table>
 <thead>
@@ -2444,11 +2473,11 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </tr>
 <tr>
 <td>Split of the leaf between channel and spare liquidity</td>
-<td>Fixed at half each by the import [C: <code>src/factory.c:1299-1323</code>]; checked by rebuilding</td>
+<td><strong>By the spare rule the proposal names</strong> (<code>terms.md</code> 4.2a; <code>messages.md</code> 7.2 record 52). <strong>Rule 0</strong> (INTERIM trees, and design-2 factories saved before rule 1, whose saved proposal has no record 52): half each by the import [C: <code>src/factory.c:1299-1323</code>]; checked by rebuilding. <strong>Rule 1</strong> (every new design-2 tree; record 52 = 1, else refused, reason 9; record 52 in an INTERIM proposal: refused, reason 9): every leaf transaction pays exactly c = <code>channel_sat</code> + P(R) to the channel, exactly S_min(R) = P(R) + 546 to the spare and 240 to the anchor; every fixed node's output j is exactly R1(child j) and <code>funding_amount</code> exactly R1(root) (<code>terms.md</code> 4.2a). Checked three ways, each refusing on its own (reason 9): Gazpacho's rebuild; the import's rebuild in capacity mode (every capacity c, leaf stock S_min), compared by <code>gz_tree_import_compare</code>; and these amounts recomputed from the terms and compared with the bytes the member signs. A saved factory is always rebuilt and checked under the rule its saved proposal names, never under the software's default. A rule-1 factory holds no balance until the B0-3 gate condition of section 12 is met</td>
 </tr>
 <tr>
 <td>Channel amount</td>
-<td><strong>Every</strong> leaf's channel output at least the terms' <code>channel_sat</code> (a host that pays one member less than its terms promise is refused by all); the member's own channel at least its own minimum. Under design 2, every channel output at least max(<code>channel_sat</code>, that member's minimum where it is the member's own) + P(r), and every spare-liquidity output at least 546 sat (<code>terms.md</code> 4.4); the member's capacity is defined as output − P(r) only after this check. Every channel and tree payout and the distribution transaction pays the member at least its capacity (tree payouts and the distribution transaction: at least the member's own channel output, which is its capacity plus P(r); amounts are rebuilt exactly, <code>exit.md</code> 3.3, the remainder of a tree payout's division going to its fee); a spare-liquidity output has a payout only when it can pay each member under it at least 546 sat after the payout's fee and anchor, as #508; that payout is excluded from the capacity bound. After setup a channel's output value MUST NOT change unless every payout above it on the member's path that pays a capacity is re-signed at the new value, held and journaled before the old state is revoked; otherwise only while the member's balance stays at or below the smaller of the old and new capacity (owner decision 2a). No 1.0.0 operation changes a channel output</td>
+<td><strong>Every</strong> leaf's channel output at least the terms' <code>channel_sat</code> (a host that pays one member less than its terms promise is refused by all); the member's own channel at least its own minimum. Under design 2, every channel output at least max(<code>channel_sat</code>, that member's minimum where it is the member's own) + P(r), and every spare-liquidity output at least 546 sat (<code>terms.md</code> 4.4); under spare rule 1 every channel output is exactly c and every spare exactly S_min(R) (split row; a member whose own minimum is above <code>channel_sat</code> does not fit, <code>terms.md</code> 9); the member's capacity is defined as output − P(r) only after this check. Every channel and tree payout and the distribution transaction pays the member at least its capacity (tree payouts and the distribution transaction: at least the member's own channel output, which is its capacity plus P(r); amounts are rebuilt exactly, <code>exit.md</code> 3.3, the remainder of a tree payout's division going to its fee); a spare-liquidity output has a payout only when it can pay each member under it at least 546 sat after the payout's fee and anchor, as #508; that payout is excluded from the capacity bound. After setup a channel's output value MUST NOT change unless every payout above it on the member's path that pays a capacity is re-signed at the new value, held and journaled before the old state is revoked; otherwise only while the member's balance stays at or below the smaller of the old and new capacity (owner decision 2a). No 1.0.0 operation changes a channel output</td>
 </tr>
 <tr>
 <td><strong>Script paths on shared outputs (design 2)</strong></td>
@@ -2464,7 +2493,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </tr>
 <tr>
 <td><strong>Payouts (design 2)</strong></td>
-<td>(S2, 2026-12-08.) Exactly one payout on every shared output of <code>exit.md</code> 3.1 except the leaf kickoff's output into the leaf transaction; version 3, lock time E, one key-path input with nSequence 1, one output per member under the spent output to its payout script in member order, no host output, a 240-sat P2A last, fee ⌈R × its own signed size / 1000⌉, plus, on a tree payout, the remainder of its division (fewer satoshis than members under the output; fix round 1, revd2sb L4). Amounts: a <strong>tree payout</strong> pays each member under the spent output its <strong>payout capacity</strong> (its channel output, max(<code>channel_sat</code>, its minimum) + P(R); #508's <code>member_capacity</code>) plus an equal share of the rest, the remainder of the division to the fee; a <strong>channel payout</strong> pays the channel output less its fee and anchor; a <strong>spare payout</strong> pays an equal split, and exists only when each share is at least 546 sat after the payout's fee and anchor. Each is rebuilt and compared byte for byte (C1). Every payout script is exactly <code>OP_1 0x20 &lt;32 bytes&gt;</code> (P2TR), else refuse (reason 128): P(R) and the 124-vbyte channel payout assume it. Two words, defined once: the <strong>payout capacity</strong> is the channel output; the member's <strong>capacity</strong> is the channel output less P(R), which is what the channel payout pays (<code>terms.md</code> 4.4)</td>
+<td>(S2, 2026-12-08.) Exactly one payout on every shared output of <code>exit.md</code> 3.1 except the leaf kickoff's output into the leaf transaction; version 3, lock time E, one key-path input with nSequence 1, one output per member under the spent output to its payout script in member order, no host output, a 240-sat P2A last, fee ⌈R × its own signed size / 1000⌉, plus, on a tree payout, the remainder of its division (fewer satoshis than members under the output; fix round 1, revd2sb L4). Amounts: a <strong>tree payout</strong> pays each member under the spent output its <strong>payout capacity</strong> (its channel output, max(<code>channel_sat</code>, its minimum) + P(R); #508's <code>member_capacity</code>) plus an equal share of the rest, the remainder of the division to the fee; a <strong>channel payout</strong> pays the channel output less its fee and anchor; a <strong>spare payout</strong> pays an equal split, and exists only when each share is at least 546 sat after the payout's fee and anchor (under spare rule 1 it always exists and pays exactly S_min(R) − fee(1) − 240, 546 sat at 0.1 sat/vB; its absence is refused, reason 1). Each is rebuilt and compared byte for byte (C1). Every payout script is exactly <code>OP_1 0x20 &lt;32 bytes&gt;</code> (P2TR), else refuse (reason 128): P(R) and the 124-vbyte channel payout assume it. Two words, defined once: the <strong>payout capacity</strong> is the channel output; the member's <strong>capacity</strong> is the channel output less P(R), which is what the channel payout pays (<code>terms.md</code> 4.4)</td>
 </tr>
 <tr>
 <td>Distribution transaction</td>
@@ -2805,6 +2834,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 - <strong>every later change</strong> (an HTLC added, a fee credit, a rotation, a splice or swap-in, a close paying more than 0, and the channel's own opening if it is made after the round): the composite's <code>gz_c_zb_credit</code>, called with what is owed now and what would be owed after, before the change is made. It derives the profile again on every call from the member's held round for that factory (the unsigned tree transactions it signed and their signers, which a start or restore rebuilds from the saved <code>round_propose</code>), so after a start or a restore the profile is derived again from what is held. A round not held, or held in another state than acked or live, gives no profile and is refused;
 - <strong>the profile rule on the bytes</strong> (<code>gz_tree_profile</code>): INTERIM when every output a tree transaction spends is the P2TR key of the host and its signers tweaked with the one leaf <code>&lt;h&gt; CLTV DROP &lt;host&gt; CHECKSIG</code> at the INTERIM height of its place (E − 5·(2j − 1) or E − 10·(j − 1)) and no payout is held; design 2 when every such output is key path only, every input's nSequence is 1, every other output is an anchor, a key-path output of its signers or one spare-liquidity output on a one-member node, and the held payouts pass <code>exit.md</code> 3.3's reader checks; anything else is neither, and is refused like INTERIM;
 - <strong>the decision</strong>: design 2, allowed; otherwise a factory already holding a balance fails closed (below), any other credit is refused, and only owed zero stays zero;
+- <strong>the B0-3 gate condition</strong> (<code>terms.md</code> 4.2a; fix round 1 of #234, D-b03spec-8): in a factory whose saved proposal names spare rule 1 (<code>messages.md</code> 7.2 record 52), design 2 is allowed only if the member's held set also contains, fully signed, the M2 fix's payout for its own leaf (#215's payout on the leaf kickoff's output, or an equivalent that pays at least its capacity at E without a wallet coin); otherwise every credit is refused, and owed zero stays zero. The rule is read from the saved proposal and the payout from the held set, never from a flag. A rule-0 factory is not affected;
 - <strong>the held set</strong> (piece C4, DESIGN-2-BUILD.md 4.1; tentative owner decisions 2026-12-07): Gazpacho's own payout builder (<code>core/tree/payout.c</code>) supplies the <code>design2_payouts</code> callback, <code>gz_tree_held_d2_payouts</code>, which passes only when the held tree and every held payout are byte for byte what the rules build again (one more byte, one payout fewer or more, two swapped, another own script refused) and <code>exit.md</code> 3.3's reader checks pass. At signing, <code>gz_tree_member_check</code> gives the gate the payouts it has just verified. The <code>tree_profile</code> record (<code>journal.md</code> 9) is written by the member's funding engine in the batch that makes the factory live, with the profile derived at the ack (none when it was neither) and the builder pin. A start derives the profile again from the held bytes on every call, as above; the record is read and checked, never used in place of that derivation. The composite still holds INTERIM rounds only (no member payout script in the lobby), so there every credit is refused until the node holds design-2 rounds (pieces H1, G2);
 - <strong>what DESIGN2 on the bytes leaves out</strong>: <code>gz_tree_profile</code> checks scripts, nSequence and lock time, and the anchors' amounts. The other amounts and the byte equality to the rebuild are not checked there; a DESIGN2 answer is valid only when the <code>design2_payouts</code> callback also checks them (with the payouts of <code>exit.md</code> 3.3). The #508 re-import must supply a callback that does, with a test where one amount changes and the answer is UNKNOWN;
 - <strong>CI</strong>: <code>tools/check-zero-balance-gate.py</code>, as the ctest <code>zero_balance_gate_guard</code> on every build and as a CI job of its own without a build. It requires the gate's tests: <code>tree_zero_balance_gate</code> exactly as <code>COMMAND test_tree_gate</code> on the executable built from <code>tests/tree/test_tree_gate.c</code>; each required test function makes CHECKs, holds no <code>return</code>, and is run from <code>main</code> as a top-level <code>RUN_COUNTED(fn);</code>; and, run from the build, each reports at least its floor of checks with none failed (<code>interim_nonzero_balance_refused</code> 154, <code>design2_balance_not_refused</code> 112, <code>zero_balance_at_signing</code> 39, <code>test_zero_balance_gate_composite</code> 50). It fails any change that adds channel code without a live call of <code>gz_c_zb_credit</code> whose answer is used, or without the channel engine's own test <code>channel_interim_zero_balance</code> on an executable the build makes and that passes (an INTERIM factory's channel holds no balance on every path that credits). Channel code is found in <code>core/</code>, <code>ports/</code> and <code>program/</code> by words in paths and function names (htlc, channel, chan, commit, commitment, splice, swap_in, fee_credit, balance, owed) and by the prefixes <code>gz_chan_</code>, <code>gz_ch_</code>, <code>gz_htlc_</code>, <code>gz_ln_</code>, <code>gz_pay_</code>, <code>gz_splice_</code> and <code>gz_lsp_</code>. Functions and files reviewed as crediting no member are listed in the check, with the SuperScalar import's files pinned by their hash. <strong>Its limits:</strong> it reads names and text, not meaning. Channel code under other words passes it. So does a gate call that is live in the text but whose answer is ignored in a way the text does not show. The reviews of each channel change remain the gate's real guard.</p>
@@ -2891,6 +2921,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <p>A signing round produces group signatures for a set of transactions. One engine runs every round in Gazpacho: creating a factory, updating a layer, rotating, closing. It follows the MuSig2 standard (BIP 327) and uses the imported signing code, with the exceptions in section 13.</p>
 <p>Companion documents: <code>safety-rule.md</code> (draft 5), <code>messages.md</code> (draft 3), <code>terms.md</code> (draft 3) and <code>journal.md</code> (draft 4), brought in line with this draft; <code>exit.md</code> (draft 4).</p>
 <p>Marks used where it matters: <strong>[C]</strong> read in the imported code (file and line); <strong>[S]</strong> checked in a primary source (the secp256k1-zkp headers at the pinned commit were read for this draft; statements about BIP 327 rely on the passages review 2 fetched and quoted); <strong>[R]</strong> reasoning, not yet checked by a source or a test. Line citations into the import are at the pin <code>e6573950</code> unless they name <code>50f7fa13</code>, the pin of the re-import of 2026-11-16 (<code>core/superscalar/IMPORT.md</code>); passages that re-import changed cite the new pin.</p></div>
+<details id="c5-changes-2026-12-12-the-minimum-spare-bal"><summary>Changes, 2026-12-12: the minimum spare (balance gate B0-3)</summary><div class="body"><p>Built on tentative owner decisions (OD-16, 2026-12-07); not itself reviewed. SAFE lane. Section 4.1's leaf-split row follows the proposal's spare rule (<code>messages.md</code> 7.2 record 52; <code>terms.md</code> 4.2a). Rule 1 builds every new design-2 tree with the import's capacity mode: every capacity c, leaf stock S_min(R), sized bottom-up. Rule 0, the half split, stays for INTERIM trees and saved design-2 factories.</p></div></details>
 <details id="c5-changes-2026-12-09-the-cooperative-close"><summary>Changes, 2026-12-09: the cooperative close (`close.md`)</summary><div class="body"><p><strong>Built on tentative owner decisions (2026-12-07) and decision register row 252; not itself reviewed.</strong> A marked, dated exception to the frozen proto specs (D2B-19). The close round, purpose 4, is specified in <code>close.md</code> 6: a pause check (<code>close_check</code>, <code>close_answer</code>), then one tier with one item, every participant a signer; no <code>round_ack</code>; a retry keeps the funding outpoint and the member's output identical (<code>close.md</code> 6.5), the reverse of creation's H11. Sections 5 and 10 point there. Draft 3 of <code>close.md</code> (review A-L4): section 10's Unfinished bullet names the close as its exception: an Unfinished close is an offer, not a forced exit.</p></div></details>
 <details id="c5-changes-2026-12-08-payouts-in-the-creati"><summary>Changes, 2026-12-08: payouts in the creation tier (DESIGN-2-BUILD S2)</summary><div class="body"><p><strong>Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.</strong> Not itself reviewed. A marked, dated exception to the frozen proto specs (<code>docs/design-2026-12/DESIGN-2-BUILD.md</code> D2B-19: the note recommends editing <code>spec/</code>, which governs the code, and carrying each edit into the new set).</p>
 <div class="tw"><table>
@@ -3391,9 +3422,9 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </tr>
 <tr>
 <td>Split of each leaf between channel and spare liquidity</td>
-<td>Fixed at half each [C: <code>src/factory.c:1299-1323</code>]</td>
-<td>Import constant</td>
-<td>Checked by rebuilding</td>
+<td>Rule 0: half each [C: <code>src/factory.c:1299-1323</code>]. Rule 1 (every new design-2 tree, <code>terms.md</code> 4.2a): the import's capacity mode, <code>factory_set_member_capacities</code> with every capacity c and <code>factory_set_leaf_stock(S_min)</code>, sized bottom-up</td>
+<td>Proposal (<code>spare_rule</code>, <code>messages.md</code> 7.2 record 52; absent: rule 0)</td>
+<td>Rule 0: checked by rebuilding. Rule 1: exact amounts, checked by two rebuilds and on the bytes (<code>safety-rule.md</code> C8)</td>
 </tr>
 <tr>
 <td>Channel amount per member</td>
@@ -13198,7 +13229,7 @@ docs/      plan, assessment, user guides
 <p>The owner calls today's build <strong>the first milestone</strong> and the full feature set <strong>the real 1.0</strong> (tentative Q21 (a), 2026-12-09; <code>full-scope/README.md</code> 1.1). This file lists every measure of the specifications and design notes that exists only because of the first milestone's choices, every place it is marked, and what replaces it. The marker is defined in <code>spec/PROTOCOL.md</code> 14 and in <code>CONTRIBUTING.md</code>; <code>tools/check-milestone-marks.py</code> checks that every marker has its row in section 2 and every row its marker.</p>
 <p><strong>How to read a marker.</strong> The rule it marks stays in force for the first milestone. It is not a design for the real 1.0: a design for the real 1.0 starts from the file named under "Designed in", never from the marked text.</p>
 <p><strong>Old release names.</strong> "1.0.0" in the specifications means the first milestone; "1.1.0" names features now in the real 1.0. Where such a statement is itself a measure it is marked; the other mentions are labels (<code>spec/PROTOCOL.md</code> 14).</p></div>
-<details id="c30-1-the-measures"><summary>1. The measures</summary><div class="body"><p>15 measures, 54 markers.</p>
+<details id="c30-1-the-measures"><summary>1. The measures</summary><div class="body"><p>16 measures, 55 markers.</p>
 <div class="tw"><table>
 <thead>
 <tr>
@@ -13346,6 +13377,15 @@ docs/      plan, assessment, user guides
 <td>SL2-B9, before any member balance (a balance-gate item)</td>
 <td>row 591</td>
 <td>MT-54</td>
+</tr>
+<tr>
+<td>Spare rule 0 kept for saved design-2 factories</td>
+<td>Design-2 factories signed before spare rule 1 (<code>spec/terms.md</code> 4.2a, B0-3, 2026-12-12) keep the half split they were signed under; nothing signed is rebuilt under a new rule</td>
+<td>spare rule 1 only for design-2 trees</td>
+<td><code>spec/terms.md</code> 4.2a</td>
+<td>when no design-2 factory saved under rule 0 is live (rule 0 itself stays while INTERIM trees exist, MT-07)</td>
+<td>OD-16</td>
+<td>MT-55</td>
 </tr>
 </tbody>
 </table></div></div></details>
@@ -13610,7 +13650,7 @@ docs/      plan, assessment, user guides
 <tr>
 <td>MT-23</td>
 <td><code>spec/terms.md</code> section 13</td>
-<td>spare liquidity in one-member leaves</td>
+<td>spare liquidity in one-member leaves, now every leaf's minimum spare with no stock term (4.2a)</td>
 <td>One member per leaf (K = 1)</td>
 <td>Owner decision 5 and 9: with no sales a shared leaf has nothing to share</td>
 <td>shared leaves (K &gt; 1) with sales; K = 1 leaves keep only a minimum spare</td>
@@ -13958,6 +13998,17 @@ docs/      plan, assessment, user guides
 <td>not yet designed</td>
 <td>SL2-B9, before any member balance (a balance-gate item)</td>
 <td>row 591</td>
+</tr>
+<tr>
+<td>MT-55</td>
+<td><code>spec/terms.md</code> section 4.2a</td>
+<td>the rule-0 rows of 4.2a's table: design-2 factories saved before spare rule 1 keep the half split</td>
+<td>Spare rule 0 kept for saved design-2 factories</td>
+<td>Design-2 factories signed before spare rule 1 keep the half split they were signed under; nothing signed is rebuilt under a new rule</td>
+<td>spare rule 1 only for design-2 trees</td>
+<td><code>spec/terms.md</code> 4.2a</td>
+<td>when no design-2 factory saved under rule 0 is live</td>
+<td>OD-16</td>
 </tr>
 </tbody>
 </table></div></div></details>

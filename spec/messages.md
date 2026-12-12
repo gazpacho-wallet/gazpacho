@@ -2,6 +2,17 @@
 
 Specification draft 3, 2026-12-03. **Draft 3 applies the signing checks (section "Changes in draft 3") and is not itself reviewed.** Draft 2, 2026-11-12, amended 2026-11-17 (BD: the binding moves to `ready`; the amendment is not itself reviewed). Status of draft 2: draft 1 brought fully in line with `signing-round.md` and `safety-rule.md` draft 4 after the third, joint review (`docs/reviews/spec-review-3.md`). Draft 2 has not itself been reviewed. Written for slice 1 (form a factory on signet). It gives the exact encoding of every message of `signing-round.md` section 4 for the creation round, and the lobby's messages. Items marked **(open)** are listed at the end. Draft 1's "(prov.)" marks are gone: every one is now settled by `signing-round.md` draft 4. Values marked **proposed, owner to confirm** are Slice 1 choices the owner has not objected to and has not yet confirmed.
 
+## Changes, 2026-12-12: the minimum spare (balance gate B0-3)
+
+**Built on tentative owner decisions (OD-16, 2026-12-07); to be compared with the owner's final answers. Not itself reviewed.** SAFE lane. A marked, dated exception to the frozen proto specs (D2B-19). Source: `terms.md` 4.2a.
+
+| Change | Where |
+|---|---|
+| New `round_propose` record 52 `spare_rule` (`u8`): required with value 1 in every design-2 proposal, refused in an INTERIM or purpose-4 proposal; absent in a saved design-2 proposal means rule 0. Number 52 was free on main and every open branch (2026-12-12) | 7.2 |
+| The leaf split is no longer always half each: it follows the named rule (`terms.md` 4.2a) | 7.2 |
+| Test 65 | 12 |
+| Fix round 1 (revspa N-1 and N-3, revspb nit 3): record 52 is covered by the record-240 signature; where the two rules build the same bytes it binds nothing signed; only purpose 1 carries it | 7.2 |
+
 ## Changes, 2026-12-09: the cooperative close (`close.md`)
 
 **Built on tentative owner decisions (2026-12-07) and decision register row 252; not itself reviewed.** A marked, dated exception to the frozen proto specs (D2B-19).
@@ -664,6 +675,7 @@ The proposal carries every parameter the member rebuilds the tree from, as `sign
 | 46 | `host_random` | 32 | Yes | Fresh per attempt |
 | 48 | `nonces_due_ms` | `u32` | Yes | At most the terms' step timeout |
 | 50 | `sigs_due_ms` | `u32` | Yes | At most the terms' step timeout |
+| 52 | `spare_rule` | `u8` | Design 2: yes. INTERIM: no | The leaf split the tree uses (`terms.md` 4.2a): **1**, spare rule 1 (channel exactly c, spare exactly S_min(R), the tree sized bottom-up). In a new design-2 proposal it MUST be present with value 1; absent or any other value, the member refuses (reason 9). In an INTERIM proposal its presence is refused (reason 9). A design-2 proposal saved before this record existed has none, and its factory is rebuilt under rule 0, the half split, for its whole life. Covered by the host's record-240 signature, so a saved or tower-held copy cannot be altered without detection. Bound into `round_id` through `funding_amount` and the items' signature digests (7.1) wherever the two rules build different trees; where they build the same bytes (a balanced shape with `channel_sat` 546, where c = S_min), the record changes nothing signed. Only purpose 1 carries it: later rounds on a held factory inherit its saved rule, and a rotation carries its own (`terms.md` 4.2a). Even: a member that does not understand it refuses (B0-3, 2026-12-12) |
 | 64 | `payout_scripts` | 34 each, 1 to 230 | Present exactly when the host proposes a design-2 tree; otherwise absent. A member whose software signs design-2 factories refuses a proposal without it (reason 1: the payouts are missing) | One script per member, in participant order (participant 1 first), the host excluded: exactly participants − 1 of them, each `OP_1 0x20 <32 bytes>`. The one at the member's own position equals the `payout_script` of its `ready` (else reason 128); the scripts are pairwise distinct (else reason 130, the fault the host's). Bound into `round_id` through the payout items' signature digests (7.1). Even: a member that does not understand it refuses (an INTERIM-only member, which signs no payouts; from Slice 2 every member signs them; S2, 2026-12-08, it said "a Slice 1 or 2 member") |
 | 90 | `close_amounts` | `u64` each | Purpose 4 only: yes | `close.md` 6.3; CCL-7, CCL-14 |
 | 92 | `close_host_script` | 34 | Purpose 4 only: yes | `close.md` 6.3; CCL-9 |
@@ -671,11 +683,11 @@ The proposal carries every parameter the member rebuilds the tree from, as `sign
 | 96 | `close_answers` | each `u16`-prefixed | Purpose 4 only: yes | Every member's latest ready `close_answer` for this `check_id`; `close.md` 6.3, CCL-14 |
 | 240 | `sig` | 64 | Yes | Host's long-term key |
 
-**Purpose 4** (the cooperative close, `close.md` 6.3; draft 3, review A-L2). Records 90 to 96 are present exactly when `purpose` is 4. A close proposal carries the records the member compares with its held tree (2 to 16, 20, 22 as [1], 46 to 50, 240) and none of the tree-building ones (18, 24 to 44, 64): a purpose-4 proposal carrying one is refused (reason 9; `close.md` 6.3). A purpose-1 proposal carrying any of 90 to 96 is refused (reason 1).
+**Purpose 4** (the cooperative close, `close.md` 6.3; draft 3, review A-L2). Records 90 to 96 are present exactly when `purpose` is 4. A close proposal carries the records the member compares with its held tree (2 to 16, 20, 22 as [1], 46 to 50, 240) and none of the tree-building ones (18, 24 to 44, 52, 64): a purpose-4 proposal carrying one is refused (reason 9; `close.md` 6.3). A purpose-1 proposal carrying any of 90 to 96 is refused (reason 1).
 
 Record 26 (`placement` in draft 1) is not used: placement is fixed by `signing-round.md` section 4.1 at the import's `PLACEMENT_SEQUENTIAL` (value 0) and written by the engine; it is never sent (review 3, F5). A proposal carrying record 26 is refused as an unknown even record.
 
-The tree's shape is not repeated: the member takes the shape table's entry for the number of members from the outer rules (`terms.md` section 4). The split of each leaf between channel and spare liquidity is fixed by the import (half each) and is checked by rebuilding. After building, the member checks that every leaf is a one-member pseudo-Spilman leaf (`safety-rule.md` C8).
+The tree's shape is not repeated: the member takes the shape table's entry for the number of members from the outer rules (`terms.md` section 4). The split of each leaf between channel and spare liquidity follows record 52's spare rule (`terms.md` 4.2a): rule 1's exact amounts in every new design-2 tree, checked by two rebuilds and on the bytes (`safety-rule.md` C8 split row); rule 0, the import's half each, in INTERIM trees and in design-2 factories saved before record 52, checked by rebuilding. After building, the member checks that every leaf is a one-member pseudo-Spilman leaf (`safety-rule.md` C8).
 
 Size: 130 bytes × 1,001 participants is 130,130 bytes; with 2,000 node hashes (72,000 bytes) and a large funding transaction the proposal stays under 400 KB, inside the 1 MiB bound of section 5. A proposal is a single envelope up to roughly 300 participants.
 
@@ -1133,6 +1145,7 @@ Decoders are generated from the tables in this document (`DESIGN.md` section 8),
 62. BD6: a lobby with Joined seats that never sent `ready`. None of them is sent a `start` or placed in a participant list. The same for standby seats and understudies.
 63. BD5a: under AT_JOIN, a later `ready` with a passphrase that derives another factory key: no `ready` is sent, `seat_key` is unchanged, and the user is told.
 64. BD2 (stale seat): a restored member holding a seat of an older epoch connects to nothing and sends nothing for it, `leave` included.
+65. Spare rule (B0-3; `terms.md` 12, tests 21 to 29 assert the amounts). A design-2 proposal without record 52, with record 52 = 0, or with record 52 = 2: refused with reason 9, no nonce sent and nothing saved. An INTERIM proposal carrying record 52 = 1: refused with reason 9. A purpose-4 proposal carrying record 52: refused with reason 9. A T1-4 design-2 proposal with record 52 = 1 and `funding_amount` 407,019: accepted and signed; the same proposal with `funding_amount` 804,835 (rule 0's): refused with reason 9.
 
 ## 13. Open points
 
