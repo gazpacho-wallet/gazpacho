@@ -22,6 +22,11 @@ int gzp_api_unhex32(const char *s, uint8_t out[32]);
 /* A draft's terms as members will see them (15.1's as_members_see_it): a
  * terms object with fingerprint null and signatures_checked false. */
 void gzp_api_draft_json(gz_jw *w, const gz_terms_outer_t *o, const gz_terms_current_t *c);
+/* The member's planning rate r for exit_cost (terms.md 9; api_calls.c). */
+uint32_t gzp_api_planning_feerate(gzp_api_t *a);
+/* exit_cost (14.1; exit.md 5.10): the worst-case exit cost of terms `o` at r,
+ * or null when none can be computed. */
+void gzp_api_exit_cost_json(gz_jw *w, const gz_terms_outer_t *o, uint32_t r);
 /* you.outcome (14.1) from the view's 3 bytes: code, then the u16 reason. */
 void gzp_api_outcome_json(gz_jw *w, const uint8_t *o);
 

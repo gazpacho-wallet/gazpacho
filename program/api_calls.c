@@ -17,6 +17,7 @@
 #include "gazpacho/lobby.h"
 #include "gazpacho/node.h"
 #include "gazpacho/terms.h"
+#include "gazpacho/tree.h"
 #include "gazpacho/view.h"
 #include "activity.h"
 #include "api.h"
@@ -122,9 +123,15 @@ static int send(gzp_api_t *a, const gz_api_call *c, uint16_t code, const args_t 
 /* LOBBY_JOIN's encoding of conditions (node.h; lobbyslot.c's COND_HEAD). */
 static size_t cond_encode(const gz_lobby_conditions_t *c, uint8_t *b, size_t cap)
 {
-    size_t n = 27 + 9u * c->limits.n_max + (c->max_channel_feerate ? 4u : 0u);   /* C463's tail, only when set */
+    size_t base = 27 + 9u * c->limits.n_max, n;
+    int tail = c->limits.min_tree_feerate || c->limits.planning_feerate || c->limits.max_exit_cost;
+    /* C463's tail, then the design-2 tail, each only when set (lobbyslot.c) */
+    n = base + (c->max_channel_feerate ? 4u : 0u) + (tail ? 16u : 0u);
     if (n > cap) return 0;
-    if (c->max_channel_feerate) gz_put_u32(b + n - 4, c->max_channel_feerate);
+    if (c->max_channel_feerate) {
+        gz_put_u32(b + base, c->max_channel_feerate);
+        base += 4;
+    }
     b[0] = c->current_only;
     gz_put_u16(b + 1, c->min_members);
     gz_put_u64(b + 3, c->limits.min_channel_sat);
@@ -138,19 +145,33 @@ static size_t cond_encode(const gz_lobby_conditions_t *c, uint8_t *b, size_t cap
         b[27 + 9 * i] = c->limits.max[i].type;
         gz_put_u64(b + 28 + 9 * i, c->limits.max[i].max);
     }
+    if (tail) {
+        gz_put_u32(b + base, c->limits.min_tree_feerate);
+        gz_put_u32(b + base + 4, c->limits.planning_feerate);
+        gz_put_u64(b + base + 8, c->limits.max_exit_cost);
+    }
     return n;
 }
 
 static int cond_decode(const uint8_t *p, size_t n, gz_lobby_conditions_t *c)
 {
+    size_t base;
     memset(c, 0, sizeof *c);
     if (n == 0) return 1;
     if (n < 27 || p[26] > GZ_TERMS_MAX_ADJ) return 0;
-    if (n == 27 + 9u * p[26] + 4u) {
-        c->max_channel_feerate = gz_get_u32(p + n - 4);
+    base = 27 + 9u * p[26];
+    if (n != base && n != base + 4 && n != base + 16 && n != base + 20) return 0;
+    if (n == base + 4 || n == base + 20) {
+        c->max_channel_feerate = gz_get_u32(p + base);
         if (c->max_channel_feerate == 0) return 0;
-    } else if (n != 27 + 9u * p[26]) {
-        return 0;
+        base += 4;
+    }
+    if (n == base + 16) {
+        c->limits.min_tree_feerate = gz_get_u32(p + base);
+        c->limits.planning_feerate = gz_get_u32(p + base + 4);
+        c->limits.max_exit_cost = gz_get_u64(p + base + 8);
+        /* as the node's decoder: a tail of zeros is never written, so it is not canonical */
+        if (!c->limits.min_tree_feerate && !c->limits.planning_feerate && !c->limits.max_exit_cost) return 0;
     }
     c->current_only = p[0];
     c->min_members = gz_get_u16(p + 1);
@@ -187,6 +208,14 @@ static uint32_t saved_conditions(gzp_api_t *a, gz_lobby_conditions_t *c, char *p
     return gz_get_u32(v.data);
 }
 
+/* The member's planning rate r (terms.md 9), sat/kvB: its saved conditions', else 10,000. */
+uint32_t gzp_api_planning_feerate(gzp_api_t *a)
+{
+    gz_lobby_conditions_t c;
+    (void)saved_conditions(a, &c, NULL, 0);
+    return c.limits.planning_feerate ? c.limits.planning_feerate : GZ_EXIT_PLANNING_DEFAULT;
+}
+
 static uint64_t adj_max(const gz_lobby_conditions_t *c, uint8_t type)
 {
     for (uint8_t i = 0; i < c->limits.n_max; i++)
@@ -215,6 +244,11 @@ static void conditions_json(gz_jw *w, const gz_lobby_conditions_t *c)
     if (c->limits.max_lifetime) gz_jw_kint(w, "max_life_blocks", c->limits.max_lifetime);
     else gz_jw_knull(w, "max_life_blocks");
     gz_jw_knull(w, "max_exit_blocks");       /* not compared by the core in Slice 1 */
+    /* terms.md 9 (S3, 2026-12-08): the floor on R, the planning rate r and the exit-cost limit */
+    gz_jw_kint(w, "min_tree_feerate", c->limits.min_tree_feerate);
+    gz_jw_kint(w, "planning_feerate", c->limits.planning_feerate ? c->limits.planning_feerate : GZ_EXIT_PLANNING_DEFAULT);
+    if (c->limits.max_exit_cost) gz_jw_kint(w, "max_exit_cost_sat", (int64_t)c->limits.max_exit_cost);
+    else gz_jw_knull(w, "max_exit_cost_sat");
     gz_jw_knull(w, "min_confirmations");
     gz_jw_kstr(w, "compare_with", c->current_only ? "current_value" : "whole_range");
     gz_jw_end_obj(w);
@@ -262,11 +296,35 @@ static int conditions_from(const gz_json *j, gz_lobby_conditions_t *c, const cha
             c->limits.max[c->limits.n_max++].max = (uint64_t)v;
         }
     }
+    /* terms.md 9 (S3): absent, the defaults: a floor of 100, r = 10,000, no cost limit. */
+    v = jint(j, "min_tree_feerate", 100);
+    if (v < 0 || v > 1000000) { *field = "/conditions/min_tree_feerate"; return 0; }
+    c->limits.min_tree_feerate = (uint32_t)v;
+    v = jint(j, "planning_feerate", GZ_EXIT_PLANNING_DEFAULT);
+    if (v < 1 || v > (int64_t)GZ_EXIT_PLANNING_MAX) { *field = "/conditions/planning_feerate"; return 0; }
+    c->limits.planning_feerate = (uint32_t)v;
+    {
+        const gz_json *mx = gz_json_get(j, "max_exit_cost_sat");
+        if (mx && mx->type != GZ_JSON_NULL) {
+            v = jint(j, "max_exit_cost_sat", -1);
+            if (v < 1) { *field = "/conditions/max_exit_cost_sat"; return 0; }
+            c->limits.max_exit_cost = (uint64_t)v;
+        }
+    }
     {
         const char *cw = jstr(j, "compare_with");
         c->current_only = cw && strcmp(cw, "current_value") == 0;
     }
     return 1;
+}
+
+/* The exit-cost limit loosened: raised or removed, or r lowered under a limit (core api.c). */
+static int cost_looser(const gz_terms_limits_t *a, const gz_terms_limits_t *b)
+{
+    uint32_t ra = a->planning_feerate ? a->planning_feerate : GZ_EXIT_PLANNING_DEFAULT;
+    uint32_t rb = b->planning_feerate ? b->planning_feerate : GZ_EXIT_PLANNING_DEFAULT;
+    if (!a->max_exit_cost) return 0;
+    return !b->max_exit_cost || b->max_exit_cost > a->max_exit_cost || rb < ra;
 }
 
 /* What a change loosens, as the core decides it (api.c, loosens): codes, in
@@ -292,11 +350,17 @@ static size_t loosens(const gz_lobby_conditions_t *from, const gz_lobby_conditio
     if (a->max_tree_feerate && (!b->max_tree_feerate || b->max_tree_feerate > a->max_tree_feerate)) {
         names[n] = "max_tree_feerate";
         l[n++] = GZ_TT_FEERATE;
+    } else if (gz_terms_floor(b) < gz_terms_floor(a)) {
+        names[n] = "min_tree_feerate";
+        l[n++] = GZ_TT_FEERATE;
     }
     for (size_t i = 0; i < sizeof ADJ / sizeof ADJ[0]; i++) {
         uint64_t am = adj_max(from, ADJ[i].type), bm = adj_max(to, ADJ[i].type);
         if (am && (!bm || bm > am)) { names[n] = ADJ[i].name; l[n++] = ADJ[i].type; }
     }
+    if (cost_looser(a, b)) { names[n] = a->max_exit_cost && (!b->max_exit_cost || b->max_exit_cost > a->max_exit_cost)
+                                            ? "max_exit_cost_sat" : "planning_feerate";
+                             l[n++] = GZ_TT_FIT_EXIT_COST; }
     return n;
 }
 

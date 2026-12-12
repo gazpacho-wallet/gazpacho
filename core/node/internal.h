@@ -466,7 +466,8 @@ typedef struct {
  * record carry them (lobbyslot.c, gz_ls_cond_decode). */
 #define COND_HEAD 27u
 #define COND_TAIL 4u        /* the optional max_channel_feerate (u32) after the list (C463) */
-#define COND_MAX (COND_HEAD + 9u * GZ_TERMS_MAX_ADJ + COND_TAIL)
+#define COND_TAIL_D2 16u    /* design 2, after it: min_tree_feerate u32, planning_feerate u32, max_exit_cost u64 */
+#define COND_MAX (COND_HEAD + 9u * GZ_TERMS_MAX_ADJ + COND_TAIL + COND_TAIL_D2)
 #define API_MAX_PRESET 16
 #define API_MAX_IDS (GZ_NODE_MAX_SLOTS + GZ_NODE_MAX_TOMBSTONES + 256)
 #define API_MAX_METHOD 16
@@ -1127,6 +1128,9 @@ gz_xe_t *gz_xs_find(gz_node_t *c, const uint8_t scope[32]);
 
 /* handoff.c */
 uint16_t gz_c_area(const gz_node_t *c, int eng);
+/* signslot.c: a member's conditions for the safe-to-sign checks, from its
+ * lobby's limits (terms.md 9); exposed for the tests. */
+void gz_node_sign_conditions(const gz_lobby_handoff_t *h, gz_tree_conditions_t *cond);
 gz_status_t gz_c_bug(gz_node_t *c, int eng);
 
 /* ---- the exit engines (exitslot.c; P4, docs/notes/p4-exit-wiring.md) ---- */

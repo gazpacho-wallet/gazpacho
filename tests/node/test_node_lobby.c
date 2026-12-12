@@ -3824,6 +3824,121 @@ static void link_down(int n)
     w_turn();
 }
 
+/* Design 2 (terms.md 9, S3; DESIGN-2-BUILD.md piece F1): the floor on R and
+ * the worst-case exit cost in the person's conditions. Saved in the tail of
+ * the conditions' encoding and read back at a start; a tightening of either
+ * leaves the lobby it no longer fits (reason 1); a loosening of either needs
+ * its exact echo, 32 for the floor, GZ_TT_FIT_EXIT_COST for the cost. */
+/* rev2nd194 M2: the member's own floor on R reaches the signing check
+ * (terms.md 9: "At signing, a proposal below it is refused (reason 9, C8)"):
+ * max(100, min_tree_feerate), none when no floor is set; the ceiling as
+ * before. And the profile the member signs is INTERIM until a design-2 lobby
+ * profile exists, so nothing shows a design-2 payout before then (M1). */
+static void test_sign_conditions_floor(void)
+{
+    gz_lobby_handoff_t h;
+    gz_terms_limits_t lim;
+    gz_tree_conditions_t cond;
+    gz_terms_outer_t o;
+    uint8_t t1[512];
+    size_t n1 = lt_unhex(LT_T1, t1, sizeof t1);
+    memset(&h, 0, sizeof h);
+    memset(&lim, 0, sizeof lim);
+    h.limits = &lim;
+    lim.min_tree_feerate = 200; lim.max_tree_feerate = 500;
+    gz_node_sign_conditions(&h, &cond);
+    CHECK(cond.min_tree_feerate == 200 && cond.max_tree_feerate == 500);
+    lim.min_tree_feerate = 50;                    /* below the design-2 floor: 100 */
+    gz_node_sign_conditions(&h, &cond);
+    CHECK(cond.min_tree_feerate == 100);
+    lim.min_tree_feerate = 0;                     /* no floor set: none (INTERIM allows R under 100) */
+    gz_node_sign_conditions(&h, &cond);
+    CHECK(cond.min_tree_feerate == 0);
+    h.limits = NULL;
+    gz_node_sign_conditions(&h, &cond);
+    CHECK(cond.min_tree_feerate == 0 && cond.max_tree_feerate == 0);
+    CHECK(lt_outer(t1, n1, &o));                  /* T1, whose terms build a design-2 tree */
+    CHECK(gz_tree_member_profile(&o) == GZ_TREE_PROFILE_INTERIM && gz_tree_member_profile(NULL) == GZ_TREE_PROFILE_INTERIM);
+}
+
+static void test_api_conditions_d2(void)
+{
+    terms_t t, u;
+    gz_lobby_conditions_t floor101, floor100, cost, cost_up, back;
+    uint8_t fr = GZ_TT_FEERATE, ec = GZ_TT_FIT_EXIT_COST, b[COND_MAX];
+    char q[600], p[600], id1[GZ_LOCAL_ID_MAX + 1], id2[GZ_LOCAL_ID_MAX + 1];
+    size_t bl, nl;
+    uint8_t l[8 + GZ_TERMS_MAX_ADJ];
+    gz_bytes_t v;
+    wview_t *w;
+    memset(&floor101, 0, sizeof floor101);
+    floor101.limits.min_tree_feerate = 101;                  /* T1's R is 100 */
+    floor100 = floor101; floor100.limits.min_tree_feerate = 100;
+    cost = floor100; cost.limits.max_exit_cost = 10625;      /* T1 at 3 or 4 members: 10,626 at 10 sat/vB */
+    cost_up = cost; cost_up.limits.max_exit_cost = 10626;
+    /* The encoding: the tail only when set, read back exactly; a tail of zeros is not canonical. */
+    CHECK(gz_ls_cond_encode(&cost, b, sizeof b) == COND_HEAD + COND_TAIL_D2 && gz_ls_cond_decode(b, COND_HEAD + COND_TAIL_D2, &back) &&
+          back.limits.min_tree_feerate == 100 && back.limits.max_exit_cost == 10625 && back.limits.planning_feerate == 0);
+    memset(b + COND_HEAD, 0, COND_TAIL_D2);
+    CHECK(!gz_ls_cond_decode(b, COND_HEAD + COND_TAIL_D2, &back) && !gz_ls_cond_decode(b, COND_HEAD + 1, &back));
+    memset(&back, 0, sizeof back);
+    CHECK(gz_ls_cond_encode(&back, b, sizeof b) == COND_HEAD);
+    CHECK(gz_ls_cond_encode(&cost, b, COND_HEAD + COND_TAIL_D2 - 1) == 0);
+    /* What loosens: the floor lowered (32); the cost raised, removed, or r lowered under it. */
+    nl = gz_api_loosens(&floor101, &floor100, l); CHECK(nl == 1 && l[0] == GZ_TT_FEERATE);
+    nl = gz_api_loosens(&floor100, &floor101, l); CHECK(nl == 0);
+    nl = gz_api_loosens(&cost, &cost_up, l); CHECK(nl == 1 && l[0] == GZ_TT_FIT_EXIT_COST);
+    nl = gz_api_loosens(&cost, &floor100, l); CHECK(nl == 1 && l[0] == GZ_TT_FIT_EXIT_COST);
+    back = cost; back.limits.planning_feerate = 9999;
+    nl = gz_api_loosens(&cost, &back, l); CHECK(nl == 1 && l[0] == GZ_TT_FIT_EXIT_COST);
+    back.limits.planning_feerate = 10001;
+    nl = gz_api_loosens(&cost, &back, l); CHECK(nl == 0);
+    back = floor100; back.limits.max_exit_cost = 1;                /* a limit where there was none: tighter */
+    nl = gz_api_loosens(&floor100, &back, l); CHECK(nl == 0);
+    back.limits.min_tree_feerate = 0; back.limits.max_tree_feerate = 0;
+    nl = gz_api_loosens(&floor101, &back, l); CHECK(nl == 1 && l[0] == GZ_TT_FEERATE);   /* floor 101 to none */
+
+    w_world(2, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_FUNDING);
+    make_terms(&t, 4, 3, 1950);
+    make_terms(&u, 4, 3, 1951);
+    CHECK(host_open(&t, 0) == 200 && host_open(&u, 0) == 200);
+    CHECK(member_join(1, &t) == 200 && member_join(2, &u) == 200);
+    w_run(2000, 100);
+    CHECK(member_ready(1, &t) == 1 && member_ready(2, &u) == 1);
+    snprintf(id1, sizeof id1, "%s", lid(1, &t));
+    snprintf(id2, sizeof id2, "%s", lid(2, &u));
+    /* The floor: at R it stays; one above, it leaves. Switched off (floor
+     * 100), the lobby was kept. */
+    CHECK(set_cond(1, NULL, &floor100, 0, NULL, 0) == 200 && slot(1, &t) != NULL && member_ready(1, &t) == 1);
+    CHECK(set_cond(1, NULL, &floor101, 1, NULL, 0) == 200);
+    snprintf(p, sizeof p, "{\"version\":2,\"left_lobbies\":[\"%s\"]}", id1);
+    CHECK(res_text(1, GZ_RESULT_REC_PARAMS, q, sizeof q) && !strcmp(q, p) && slot(1, &t) == NULL);
+    /* Its loosening needs the echo [32]. */
+    CHECK(set_cond(1, "CondFloorNoEcho001", &floor100, 2, NULL, 0) == 409 && res_text(1, GZ_RESULT_REC_PARAMS, q, sizeof q) &&
+          !strcmp(q, "{\"loosens\":[32]}"));
+    CHECK(set_cond(1, "CondFloorEcho00001", &floor100, 2, &fr, 1) == 200);
+    /* The cost: at 10,626 it stays; at 10,625 it leaves. */
+    CHECK(set_cond(2, NULL, &cost_up, 0, NULL, 0) == 200 && slot(2, &u) != NULL && member_ready(2, &u) == 1);
+    CHECK(set_cond(2, NULL, &cost, 1, NULL, 0) == 200);
+    snprintf(p, sizeof p, "{\"version\":2,\"left_lobbies\":[\"%s\"]}", id2);
+    CHECK(res_text(2, GZ_RESULT_REC_PARAMS, q, sizeof q) && !strcmp(q, p) && slot(2, &u) == NULL);
+    snprintf(p, sizeof p, "{\"loosens\":[%u]}", (unsigned)GZ_TT_FIT_EXIT_COST);
+    CHECK(set_cond(2, "CondCostNoEcho0001", &cost_up, 2, NULL, 0) == 409 && res_text(2, GZ_RESULT_REC_PARAMS, q, sizeof q) &&
+          !strcmp(q, p));
+    CHECK(set_cond(2, "CondCostEcho000001", &cost_up, 2, &ec, 1) == 200);
+    /* Read back at a start, the tail included. */
+    CHECK(w_restart(2) == GZ_OK);
+    w = view_of(2, GZ_VIEW_STATUS, GZ_VIEW_STATUS_ID);
+    bl = 0;
+    CHECK(w && vf(w, GZ_VST_CONDITIONS, &v) && (bl = v.len) == 4 + COND_HEAD + COND_TAIL_D2 && gz_get_u32(v.data) == 3 &&
+          gz_ls_cond_decode(v.data + 4, v.len - 4, &back) && back.limits.min_tree_feerate == 100 &&
+          back.limits.max_exit_cost == 10626);
+    (void)bl;
+    no_errors(1);
+    no_errors(2);
+    w_free(2);
+}
+
 /* C463: the member's channel update_fee ceiling, max_channel_feerate, in the
  * conditions' encoding: written after the list only when set (one encoding
  * each), an encoding without it read as before, a zero tail refused; and a
@@ -3846,6 +3961,27 @@ static void test_cond_channel_feerate(void)
     CHECK(!gz_ls_cond_decode(buf, n, &b));                  /* unset is written by leaving it out */
     CHECK(!gz_ls_cond_decode(buf, COND_HEAD + 2, &b));      /* a short tail */
     CHECK(gz_ls_cond_encode(&a, buf, COND_HEAD + COND_TAIL - 1) == 0);
+    /* Both tails (merge of C463 with design 2's F1): the ceiling first, then
+     * the design-2 tail; the length after the list says which are there, and
+     * each keeps its own one-encoding rule. */
+    a.limits.min_tree_feerate = 150; a.limits.planning_feerate = 2000; a.limits.max_exit_cost = 9000;
+    CHECK((n = gz_ls_cond_encode(&a, buf, sizeof buf)) == COND_HEAD + COND_TAIL + COND_TAIL_D2 &&
+          gz_get_u32(buf + COND_HEAD) == 5000 && gz_get_u32(buf + COND_HEAD + COND_TAIL) == 150 &&
+          gz_get_u32(buf + COND_HEAD + COND_TAIL + 4) == 2000 && gz_get_u64(buf + COND_HEAD + COND_TAIL + 8) == 9000);
+    CHECK(gz_ls_cond_decode(buf, n, &b) && b.max_channel_feerate == 5000 && b.limits.min_tree_feerate == 150 &&
+          b.limits.planning_feerate == 2000 && b.limits.max_exit_cost == 9000 && b.limits.min_channel_sat == 200000);
+    CHECK(gz_ls_cond_encode(&a, buf, n - 1) == 0);
+    CHECK(!gz_ls_cond_decode(buf, COND_HEAD + 8, &b) && !gz_ls_cond_decode(buf, n - 1, &b) && !gz_ls_cond_decode(buf, n + 4, &b));
+    gz_put_u32(buf + COND_HEAD, 0);
+    CHECK(!gz_ls_cond_decode(buf, n, &b));                  /* a zero ceiling ahead of the design-2 tail */
+    gz_put_u32(buf + COND_HEAD, 5000);
+    memset(buf + COND_HEAD + COND_TAIL, 0, COND_TAIL_D2);
+    CHECK(!gz_ls_cond_decode(buf, n, &b));                  /* a design-2 tail of zeros after the ceiling */
+    a.max_channel_feerate = 0;                              /* the design-2 tail alone sits right after the list */
+    CHECK((n = gz_ls_cond_encode(&a, buf, sizeof buf)) == COND_HEAD + COND_TAIL_D2 && gz_get_u32(buf + COND_HEAD) == 150 &&
+          gz_ls_cond_decode(buf, n, &b) && b.max_channel_feerate == 0 && b.limits.max_exit_cost == 9000);
+    a.max_channel_feerate = 5000;
+    a.limits.min_tree_feerate = 0; a.limits.planning_feerate = 0; a.limits.max_exit_cost = 0;
     /* loosenings: raised, removed with no max_tree_feerate; not: lowered, or removed for a lower default */
     memset(&b, 0, sizeof b);
     b.limits.min_channel_sat = 200000;
@@ -8628,6 +8764,8 @@ int main(int argc, char **argv)
     test_api_replay_detail();
     test_api_signing_authority();
     test_api_conditions();
+    test_api_conditions_d2();
+    test_sign_conditions_floor();
     test_api_start();
     test_api_start_guard();
     test_api_join_looser();
