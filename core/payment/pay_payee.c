@@ -221,6 +221,14 @@ void pay_payee_step(gz_pay_t *p, gz_pay_out_t *out)
             else memset(&p->scratch, 0, sizeof p->scratch);
             continue;
         }
+        /* local-api.md 4.10 IL-5 steps 1 and 3: while the lock is due, no new
+         * secret is released; the payment is failed back at once (B0-4) */
+        if (p->frozen && GZ_PAY_RULE(GZ_PAY_RULE_FREEZE)) {
+            inv = inv_find(p, r->ch, r->hash);
+            if (inv && inv->state == GZ_PAY_INV_HELD && inv->held_id == r->id) inv->state = GZ_PAY_INV_OPEN;
+            pay_fail_back(p, r->ch, r->id, GZ_PAY_F_TEMPORARY_CHANNEL_FAILURE, out);
+            continue;
+        }
         code = final_checks(p, r, &inv);
         if (!code) {
             ce = gz_che_fulfill(e, r->id, inv->preimage, &p->scratch);

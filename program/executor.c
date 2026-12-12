@@ -39,6 +39,7 @@
 #include "gazpacho/tree_import.h"
 #include "executor.h"
 #include "gazpacho/exit_bundle.h"
+#include "gazpacho/node_lock.h"
 #ifdef GZP_TEST_BUILD
 static unsigned test_ok_results; /* commands answered 200 (--test-lock-after-command) */
 #endif
@@ -991,6 +992,44 @@ static void deliver_command(gzp_exec_t *ex, uint16_t code, const uint8_t *args, 
  *   sync-fail-ping                the next batch that holds a ping record is written and its sync fails
  * During a start a command is answered 503 node_stopped (contract-v2.md 1),
  * and the other lines wait. */
+/* il-holds (test build): the node's holds as the idle lock reads them
+ * (gz_node_il_holds), and the manual lock's answer over the node itself
+ * (core/lock with the node's freeze and holds), so a program test reaches
+ * the holds' source with no interface (revlbb M3: mutant 1 at its source). */
+static void tl_freeze(void *c, int on) { gz_node_il_freeze(((gzp_exec_t *)c)->node, on); }
+static void tl_holds(void *c, gz_il_holds_t *h) { gz_node_il_holds(((gzp_exec_t *)c)->node, h); }
+static uint32_t tl_unreleased(void *c) { return gz_node_il_unreleased(((gzp_exec_t *)c)->node); }
+
+static void test_il_holds(gzp_exec_t *ex)
+{
+    gz_il_holds_t h, out;
+    gz_il_t il;
+    gz_il_port_t port = {ex, tl_freeze, tl_holds, tl_unreleased, NULL};
+    int r;
+    if (!ex->node || ex->starting) {
+        gzp_log("test-il-holds none");
+        return;
+    }
+    gz_node_il_holds(ex->node, &h);
+    for (uint32_t i = 0; i < h.n_items && i < GZ_IL_MAX_ITEMS; i++)
+        gzp_log("test-il-item i=%u kind=%u amount=%llu by=%u h=%u", (unsigned)i, (unsigned)h.items[i].kind,
+                (unsigned long long)h.items[i].amount_sat, (unsigned)h.items[i].deadline, (unsigned)h.items[i].h);
+    gzp_log("test-il-holds items=%u round=%u open=%u duty=%u amount=%llu earliest=%u", (unsigned)h.n_items,
+            (unsigned)h.n_round, (unsigned)h.n_host_open, (unsigned)h.n_host_duty, (unsigned long long)gz_il_amount(&h),
+            (unsigned)gz_il_earliest(&h));
+    {
+        static char pj[8192];
+        gzp_il_test_params(&h, pj, sizeof pj);
+        gzp_log("test-il-params %s", pj);
+    }
+    gz_il_init(&il, 900, 1);
+    gz_il_unlocked(&il, 0);
+    r = gz_il_manual(&il, 1, &port, &out);
+    gzp_log("test-il-manual answer=%d frozen=%d items=%u amount=%llu earliest=%u", r, gz_node_il_frozen(ex->node),
+            (unsigned)out.n_items, (unsigned long long)gz_il_amount(&out), (unsigned)gz_il_earliest(&out));
+    if (gz_node_il_frozen(ex->node)) gz_node_il_freeze(ex->node, 0);   /* a test probe never leaves it frozen */
+}
+
 static void test_line(gzp_exec_t *ex, char *line)
 {
     char *w = strtok(line, " "), *a1 = strtok(NULL, " "), *a2 = strtok(NULL, " "), *a3, *api = NULL;
@@ -1057,6 +1096,8 @@ static void test_line(gzp_exec_t *ex, char *line)
         int ok = port_secret(ex, (uint32_t)strtoul(a1, NULL, 10), (uint32_t)strtoul(a2, NULL, 10), sk);
         gzw_wipe(sk, sizeof sk);
         gzp_log("test-key-secret epoch=%s index=%s ok=%d", a1, a2, ok);
+    } else if (!strcmp(w, "il-holds")) {
+        test_il_holds(ex);
     } else if (!strcmp(w, "sync-fail-ping")) {
         if (ex->store.ops->test_fail_next_ping) ex->store.ops->test_fail_next_ping(ex->store.ctx);
         gzp_log("test-sync-fail armed for the next ping record");
@@ -1229,6 +1270,93 @@ static void bun_clear(void)
     while (BUN_N) bun_free_at(BUN_N - 1);
 }
 
+/* B10, the deadline list (storage-encryption.md 8.7.2; local-api.md 4.10
+ * IL-8; B0-13): one entry per released, unremoved incoming payment, with
+ * the channel's slot, the payment's id, h and go_on_chain_by(h); heights
+ * and local numbers only. It is the payment engine's state after the step
+ * whose batch is being saved, so an entry is written in the batch of its
+ * release and removed in the batch that ends it, before that batch is
+ * confirmed (8.7.4 rule 1). At an unlocked start the list of the bundle on
+ * disk is kept until the node has started and gives its own (a crash right
+ * after a release restarts with the entry; IL-8's restart variant). Exit
+ * steps that need the key (kind 2) have no source yet: blank to fill with
+ * the exit engine's key-needing steps. */
+static gz_xb_deadline_t BDL[GZ_XB_MAX_DEADLINES];
+static size_t BDL_N;
+
+/* 1 when the list changed. D-lockbuild-1: from the engine's state at the
+ * save hook, not by parsing the payment records. */
+static size_t bdl_items(const gz_il_holds_t *h, gz_xb_deadline_t *d, size_t cap)
+{
+    size_t n = 0;
+    for (uint32_t i = 0; i < h->n_items && i < GZ_IL_MAX_ITEMS && n < cap; i++) {
+        const gz_il_item_t *it = &h->items[i];
+        if (it->kind != GZ_IL_K_PAYMENT_CLAIM || !it->deadline) continue;
+        memset(&d[n], 0, sizeof d[n]);
+        d[n].kind = GZ_XB_DL_PAYMENT;
+        d[n].a = (uint32_t)it->id;
+        d[n].b = it->ch;
+        d[n].h = it->h;
+        d[n].deadline = it->deadline;
+        n++;
+    }
+    return n;
+}
+
+/* B10 (IL-8), at a save (`a`) or at the end of a start (NULL). Entries are
+ * added from the node's holds now: before the batch that releases is
+ * confirmed (8.7.4 rule 1), and fail closed. An entry is removed only in a
+ * batch whose own payment record shows the payment no longer released, and
+ * the node no longer reports it (revlba L-3): never from an engine that is
+ * held or not set up (it writes no payment record), never at a start, and
+ * never at a batch before the one that records the end (revlbb M2). Kind 2
+ * has no dated source (D-235-2). 1 when the list changed. */
+static int bdl_refresh(gzp_exec_t *ex, const gz_action_t *a)
+{
+    gz_il_holds_t h, r;
+    gz_xb_deadline_t cur[GZ_XB_MAX_DEADLINES], snap[GZ_XB_MAX_DEADLINES], d[GZ_XB_MAX_DEADLINES];
+    size_t nc, ns = 0, n = 0;
+    int have_rec = 0;
+    if (!ex->node) return 0;
+    gz_node_il_holds(ex->node, &h);
+    nc = bdl_items(&h, cur, GZ_XB_MAX_DEADLINES);
+    for (size_t i = 0; a && i < a->u.save.n_records; i++)
+        if (gz_node_il_claims_rec(ex->node, &a->u.save.records[i], &r) >= 0) {   /* the batch's last one counts */
+            have_rec = 1;
+            ns = bdl_items(&r, snap, GZ_XB_MAX_DEADLINES);
+        }
+    n = gz_xb_dl_merge(BDL, BDL_N, cur, nc, snap, ns, have_rec, d, GZ_XB_MAX_DEADLINES);   /* RULE-IL:B10_MERGE */
+    if (n == BDL_N) {
+        size_t k;
+        for (k = 0; k < n; k++)
+            if (d[k].kind != BDL[k].kind || d[k].a != BDL[k].a || d[k].b != BDL[k].b || d[k].h != BDL[k].h ||
+                d[k].deadline != BDL[k].deadline)
+                break;
+        if (k == n) return 0;
+    }
+    memcpy(BDL, d, n * sizeof d[0]);
+    BDL_N = n;
+    gzp_log("bundle-deadlines n=%zu unlock_by=%u", n, (unsigned)gz_xb_unlock_by(BDL, BDL_N));
+    for (size_t k = 0; k < n; k++)
+        gzp_log("bundle-deadline kind=%u payment=%u channel=%u h=%u by=%u", (unsigned)BDL[k].kind, (unsigned)BDL[k].a,
+                (unsigned)BDL[k].b, (unsigned)BDL[k].h, (unsigned)BDL[k].deadline);
+    return 1;
+}
+
+/* At an unlocked start: the list the bundle on disk holds, kept until the
+ * node gives its own (D-lockbuild-2). */
+static void bdl_from_disk(gzp_exec_t *ex)
+{
+    const char *why = NULL;
+    size_t len = 0, n = 0;
+    uint8_t *c = gzp_bundle_read(ex->pf, &len, &why);
+    BDL_N = 0;
+    if (!c) return;
+    if (gz_xb_deadlines_get((gz_bytes_t){ c, len }, BDL, GZ_XB_MAX_DEADLINES, &n) == 1) BDL_N = n;
+    memset(c, 0, len);
+    free(c);
+}
+
 struct bun_pick {
     uint8_t *bytes;
     size_t len;
@@ -1291,14 +1419,15 @@ static int bun_write(gzp_exec_t *ex)
         e[k].len = pk[k].len;
         total += pk[k].len + 16;
     }
-    if (n == 0 && access(ex->pf->bundle_path, F_OK) != 0) {
+    if (n == 0 && BDL_N == 0 && access(ex->pf->bundle_path, F_OK) != 0) {
         r = 0;   /* nothing to hold, and no bundle to empty */
         goto out;
     }
+    total += BDL_N * GZ_XB_DL_LEN + 16;
     if (!(c = malloc(total))) abort();
-    if (gz_xb_contents(e, n, c, total, &cl) == GZ_XB_OK && gzp_bundle_write(ex->pf, c, cl) == 0) {
-        gzp_log("bundle-written factories=%zu counter=%llu bytes=%zu", n, (unsigned long long)ex->pf->bundle_counter,
-                cl);
+    if (gz_xb_contents_dl(e, n, BDL, BDL_N, c, total, &cl) == GZ_XB_OK && gzp_bundle_write(ex->pf, c, cl) == 0) {
+        gzp_log("bundle-written factories=%zu counter=%llu bytes=%zu deadlines=%zu", n,
+                (unsigned long long)ex->pf->bundle_counter, cl, BDL_N);
         r = 0;
     }
 out:
@@ -1314,6 +1443,7 @@ static int pf_on_save(gzp_exec_t *ex, const gz_action_t *a)
     size_t i;
     int changed = 0;
     for (i = 0; i < a->u.save.n_records; i++) changed |= bun_note(&a->u.save.records[i]);
+    changed |= bdl_refresh(ex, a);   /* B10 in the same batch (IL-8) */
     if (changed && bun_write(ex) != 0) return -1;
     for (i = 0; i < a->u.save.n_records; i++) {
         int r = gzp_lwatch_entry_of(&a->u.save.records[i], &pf_entry);
@@ -1389,6 +1519,7 @@ static int pf_from_journal(gzp_exec_t *ex)
     (void)gzp_pfile_each(ex->pf, pf_key, NULL);
     was_count = ex->pf->count;
     bun_clear();
+    bdl_from_disk(ex);
     /* first pass: which of the file's entries the journal holds; the bundle's records noted */
     ex->store.ops->rewind(ex->store.ctx);
     while (ex->store.ops->next(ex->store.ctx, &sb))
@@ -1551,6 +1682,8 @@ static void start_node(gzp_exec_t *ex)
         drain(ex);
     }
     if (!ex->fatal) gzp_log("start steps=%u restored=%d", steps, rd.restored);
+    /* B10 from the started node's own state (IL-8) */
+    if (!ex->fatal && ex->pf && ex->pf->state != GZP_PF_OFF && bdl_refresh(ex, NULL)) (void)bun_write(ex);
 }
 
 /* ---- the loop ----------------------------------------------------------- */
@@ -1607,6 +1740,7 @@ static int turn(gzp_exec_t *ex, struct pollfd *fds, size_t cap, uint64_t until_m
     n_api = ex->api ? gzp_api_pollfds(ex->api, fds + api_at, cap - api_at, &t) : 0;
     if (n_api || t >= 0) timeout = min_timeout(timeout, t);
     nfds += n_api;
+    if (ex->api) timeout = min_timeout(timeout, gzp_il_timeout(ex->api));
     if (until_ms) {
         timeout = min_timeout(timeout, until_ms > now ? (int)(until_ms - now) : 0);
     } else {
@@ -1626,6 +1760,9 @@ static int turn(gzp_exec_t *ex, struct pollfd *fds, size_t cap, uint64_t until_m
     if (ex->api) gzp_api_dispatch(ex->api, fds + api_at, n_api);
     /* A lock stops the node (unlock.h; local-api.md 4.7): this incarnation ends. */
     if (ex->api && gzp_api_lock_pending(ex->api)) return GZP_RUN_LOCKED;
+    /* The idle lock (local-api.md 4.10): its check, in this turn, with no
+     * event given to the node between the check and the stop (IL-5) */
+    if (ex->api && !ex->fatal && !until_ms && gzp_il_turn(ex->api)) return GZP_RUN_LOCKED;
 #ifdef GZP_TEST_BUILD
     if (((ex->opt->test_lock_after_drop && ex->net->test_drops > 0) ||
          (ex->opt->test_lock_after_command && test_ok_results >= (unsigned)ex->opt->test_lock_after_command)) &&
@@ -1745,6 +1882,8 @@ int gzp_exec_wait_unlocked(gzp_exec_t *ex)
             ex->api->lw_reason = ex->lw->status_reason;
             ex->api->lw_watching = ex->lw->n_ch > 0;
             ex->api->lw_take_out = ex->lw->status_take_out;
+            ex->api->lw_unlock_by = ex->lw->unlock_by;
+            ex->api->lw_payment_secret = ex->lw->n_payment_deadlines > 0;
         }
     }
     for (;;) {
@@ -1766,7 +1905,8 @@ int gzp_exec_wait_unlocked(gzp_exec_t *ex)
     }
     if (ex->lw) {
         gzp_lwatch_stop(ex->lw);
-        if (ex->api) ex->api->lw_runs = 0, ex->api->lw_reason = NULL, ex->api->lw_watching = 0, ex->api->lw_take_out = 0;
+        if (ex->api) ex->api->lw_runs = 0, ex->api->lw_reason = NULL, ex->api->lw_watching = 0, ex->api->lw_take_out = 0,
+                       ex->api->lw_unlock_by = 0, ex->api->lw_payment_secret = 0;
     }
     free(fds);
     if (rc == GZP_RUN_RESTART) gzp_log("node-starting-unlocked");
@@ -1990,6 +2130,7 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     cfg.test_abort_after_partials = (uint32_t)ex->opt->test_abort_after_partials;   /* P6e */
     cfg.test_unfinished_ms = (uint32_t)ex->opt->test_unfinished_ms;
     cfg.test_pay_live = (uint32_t)ex->opt->test_pay_live;   /* rev206b M-2 */
+    cfg.test_pay_refuse = (uint32_t)ex->opt->test_pay_refuse;   /* revlbb N1 */
     cfg.sign_tick_ms = (uint32_t)ex->opt->test_sign_tick_ms;
     cfg.test_engines = (uint32_t)ex->opt->test_engines;
     cfg.test_close_member = (uint32_t)ex->opt->test_close_member;   /* S14e (close.md 12.2) */

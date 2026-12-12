@@ -54,6 +54,7 @@
     not_files_behind_call: "Choose what to do with these files first.",
     not_files_behind: "These files are not older than the wallet's last saved state any more.",
     hosting_lobby_open: "You are hosting a lobby that is still open. Cancel it before you lock: a locked wallet cannot answer its members.",
+    hosting_duty_pending: "Gazpacho cannot lock now: you are hosting, and a locked host cannot answer its members. It stays unlocked while your hosted factories run.",
     bad_words: "These are not 24 valid words.",
     below_floor: "Gazpacho does not accept fewer confirmations than its own floor.",
     not_open: "This lobby is not open any more.",
@@ -125,6 +126,7 @@
     if (code === "member_owed" && Array.isArray(p.members) && p.members.length) return errors.member_owed + " (" + u.count(p.members.length, "member", "members") + " owed.)";
     if (code === "bad_value" && e.field === "/fee_rate_sat_per_kvb") return "That rate is below what is already paid, or above what the signer allows.";
     if (code === "not_in_this_release") return "This is not in this build of Gazpacho yet.";
+    if (code === "deadline_pending_unwatched") return deadlineRefusalText(p);
     if (code === "already_in_lobby" || errors[code]) return errors[code];
     return "Gazpacho answered with something this page does not know (" + code + "). Nothing is assumed to have worked.";
   }
@@ -413,8 +415,79 @@
     old_state_answered: "Locked. The host published an old state and Gazpacho answered it. Unlock to see.",
     host_closed: "The host closed this channel. Your balance waits for you; unlock to collect it.",
     second_stage_after_breach: "Unlock now. The host published an old state; answering it fully needs your password.",
-    payment_secret_released: "Unlock now, or a payment you received may be lost."
+    /* 4.7 with IL-D17's second sentence (revlockb M2-2): every start is locked */
+    payment_secret_released: function (status) {
+      /* the locked status's date (4.7): { height, at_estimate } */
+      var ub = status && status.watching ? status.watching.unlock_by : null, hgt = ub && typeof ub.height === "number" ? ub.height : null;
+      return "Unlock with your password before block " + (hgt === null ? "?" : u.number(hgt)) +
+        ", or a payment you received may be lost. Gazpacho stays locked after a restart, and claims nothing until you unlock it.";
+    }
   };
+
+  /* ---- the idle lock (local-api.md 4.10 IL-6, IL-7; 11.4) ---- */
+  function blockOf(it) {
+    return it && it.deadline && typeof it.deadline.due_height === "number" ? u.number(it.deadline.due_height) : "?";
+  }
+  function satOf(it) {
+    return it && typeof it.amount_sat === "number" ? u.number(it.amount_sat) : "?";
+  }
+  /* IL-6: the sentence of the first item's kind, after "because" */
+  /* revlbb L-a: an item with no known block (deadline null) names none, and no "?" */
+  function byBlock(it) {
+    var b = blockOf(it);
+    return b === "?" ? "" : ", by block " + b;
+  }
+  function dependText(it) {
+    return it && typeof it.amount_sat === "number" && it.amount_sat > 0 ? " " + satOf(it) + " sat depend on it." : "";
+  }
+  function idleItemText(it) {
+    var k = it ? it.kind : null;
+    if (k === "payment_claim") {
+      var at = it.deadline ? dueAt(it.deadline) : null, b = blockOf(it);
+      return "a payment of " + satOf(it) + " sat you received must be claimed on chain" + (b === "?" ? "" : " by block " + b) +
+        (at === null ? "" : " (about " + u.day(at) + ")") + " if your host does not settle it.";
+    }
+    if (k === "exit_step") return "leaving a factory needs a step only an unlocked Gazpacho can send" + byBlock(it) + "." + dependText(it);
+    if (k === "fee_short") return "your host published an old state, and answering it needs a higher fee than Gazpacho holds ready" + byBlock(it) + "." + dependText(it);
+    if (k === "chain_in_doubt") return "Gazpacho cannot yet trust what the chain servers say, and something of yours may need it.";
+    if (k === "signing_round") return "a signing round is still running.";
+    if (k === "hosting") return "you are hosting, and a locked host cannot answer its members.";
+    return "something this page does not know (" + String(k) + ") needs it.";
+  }
+  function minutesOf(s) {
+    return typeof s === "number" && s > 0 ? u.plural(Math.round(s / 60), "minute") : "15 minutes";
+  }
+  /* IL-6: the attention item idle_lock_waiting */
+  function idleWaitingText(il) {
+    var first = il && Array.isArray(il.waiting_for) ? il.waiting_for[0] : null;
+    return "Gazpacho has not locked itself after " + minutesOf(il ? il.after_s : null) + " without use, because " +
+      idleItemText(first) + " It locks itself as soon as that is done.";
+  }
+  function upFirst(t) { return t ? t.charAt(0).toUpperCase() + t.slice(1) : t; }
+  /* IL-7 before Q11 (IL-D14, IL-D17): no reminder is named, and a restart is locked */
+  function deadlineRefusalText(p) {
+    var items = p && Array.isArray(p.items) ? p.items : [],
+      dl = p && typeof p.deadline_height === "number" && p.deadline_height > 0 ? u.number(p.deadline_height) : null;
+    /* revlbb L-a: no block known (every item undated): no block named, as soon as you can */
+    return "Gazpacho cannot lock now. " + upFirst(idleItemText(items[0])) +
+      " A locked Gazpacho cannot do this, and cannot remind you to unlock. Stay unlocked until it is done. If you stop Gazpacho, start it and unlock it with your password " +
+      (dl === null ? "as soon as you can" : "before block " + dl) +
+      ": a restarted Gazpacho is locked, and does nothing about this until you unlock it.";
+  }
+  /* 11.4 lock_not_done (IL-5): the item that stopped the manual lock */
+  function lockNotDoneText(p) {
+    var items = p && Array.isArray(p.items) ? p.items : [];
+    return "Gazpacho did not lock, because " + idleItemText(items[0]) + " The wallet stays unlocked.";
+  }
+  /* The sign-in page (IL-6): waiting without a session, and the idle lock's end */
+  var IDLE_WAITING_SIGNIN = "Gazpacho has not locked itself yet, because something of yours needs it unlocked. Sign in to see what.";
+  function idleLockedText(afterS) { return "Locked after " + minutesOf(afterS) + " without use"; }
+  /* An attention item's sentence: from its params where the code needs them */
+  function attentionText(a) {
+    if (a && a.code === "idle_lock_waiting") return idleWaitingText(a.params);
+    if (a && a.code === "lock_not_done") return lockNotDoneText(a.params);
+    return known(attention, a ? a.code : null);
+  }
 
   function lookup(table, code) {
     return Object.prototype.hasOwnProperty.call(table, code) ? table[code] : null;
@@ -430,6 +503,7 @@
     t = lookup(headlines, code);
     if (t === null) return "Locked. Gazpacho reports a state this page does not know (" + String(code) + "). Unlock to see.";
     if (typeof t === "string") return t;
+    if (typeof t === "function") return t(status);
     return lookup(t, w.state) || t.nobody_locked;
   }
 
@@ -501,7 +575,8 @@
     leaveEnded: leaveEnded, chain: chain, watching: watching, dateKinds: dateKinds,
     atZero: atZero, provenance: provenance, attention: attention, tiers: tiers, activityKinds: activityKinds,
     who: who, byItself: byItself, rules: rules, problems: problems, cannotOpen: cannotOpen, headline: headline, dateText: dateText,
-    when: when, dueAt: dueAt,
+    when: when, dueAt: dueAt, idleItemText: idleItemText, idleWaitingText: idleWaitingText, deadlineRefusalText: deadlineRefusalText,
+    lockNotDoneText: lockNotDoneText, IDLE_WAITING_SIGNIN: IDLE_WAITING_SIGNIN, idleLockedText: idleLockedText, attentionText: attentionText,
     doing: doing, signing: signing, signingNames: signingNames, SIGNING_SAVED: SIGNING_SAVED, LOCKED_SEAT: LOCKED_SEAT
   };
 })();

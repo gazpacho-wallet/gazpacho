@@ -91,6 +91,9 @@
  * records those that name its own penalties, in one batch, as
  * written_while_locked, and shows each as fact only once the chain shows it. */
 #define GZ_CMD_CHAN_LOCKED_CLAIMS 0x0501
+/* The idle lock's step 3 (local-api.md 4.10 IL-5): the payment engine's own
+ * step at once, so the freeze's fail-backs go out now. No argument. */
+#define GZ_CMD_CHAN_PAY_TICK 0x0502
 #define GZ_CMD_RANGE_EXIT    0x07
 
 /* Leaving alone (local-api.md 16.3; the exit engine, P4). Argument 12: the

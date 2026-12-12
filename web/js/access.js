@@ -152,6 +152,9 @@
         f.input.focus();
       });
     });
+    /* the idle lock (4.10 IL-6): its end, and a wait with the sessions ended */
+    var idle = s.ended && s.ended.reason === "idle_lock" ? h("p", { id: "idle-locked" }, W.idleLockedText(null) + ".")
+      : !locked && s.idle_lock && s.idle_lock.state === "waiting" ? h("p", { id: "idle-waiting" }, W.IDLE_WAITING_SIGNIN) : null;
     if (locked) {
       api.get("/status", { noSession: true, background: true }).then(function (st) {
         head.textContent = W.headline(st);
@@ -163,7 +166,7 @@
     gz.app.gate(h("div", { class: "card" },
       h("h1", {}, locked ? "Unlock Gazpacho" : "Sign in"),
       reason && why[reason] ? ui.notice(reason === "check_failed" ? "bad" : "", why[reason]) : null,
-      head, form,
+      idle, head, form,
       h("p", { class: "small" }, h("a", { href: "#", id: "forgot", onclick: function (ev) { ev.preventDefault(); f.input.value = ""; forgot(reason); } }, "Forgot your password?"))));
     f.input.focus();
   }

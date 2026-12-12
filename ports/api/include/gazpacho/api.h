@@ -176,6 +176,16 @@ void gz_api_notify(gz_api_server *srv, const char *topic, const char *id);
  * a new generation starts (passphrase jobs in flight are discarded, review
  * B1). Loop thread. */
 void gz_api_locked(gz_api_server *srv);
+/* The same, with the reason the ended sessions carry (10.2): "locked" for
+ * the person's lock, "idle_lock" for the idle lock (local-api.md 4.10). */
+void gz_api_locked_reason(gz_api_server *srv, const char *reason);
+/* The idle lock waits (4.10 IL-5 step 5): every browser session ends with
+ * `reason` (idle_lock_waiting); the socket token is kept. Loop thread. */
+void gz_api_end_sessions(gz_api_server *srv, const char *reason);
+/* Use (4.10 IL-3), counted: +1 at each request that carries the person's
+ * mark on a valid session or the socket token, and each right passphrase.
+ * The program restarts the idle lock's timer when it changes. Loop thread. */
+uint64_t gz_api_use_seq(const gz_api_server *srv);
 
 /* A first-run code for the terminal (4.3), only while no wallet exists.
  * 0 and the code (11 bytes with the dash, NUL-terminated) on success. Loop

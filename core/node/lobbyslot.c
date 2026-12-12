@@ -131,6 +131,9 @@ static int ls_may_answer(void *ctx, const uint8_t scope[32])
 {
     const slot_t *s = ctx;
     (void)scope;
+    /* the idle lock's freeze (local-api.md 4.10 IL-5 step 1): no new ready
+     * check is answered while the lock is due */
+    if (s->node->api.il_frozen) return 0;   /* RULE-NODE:IL_FREEZE_READY */
     switch (s->node->cfg.member_signing) {
     case GZ_MEMBER_SIGNING_AUTO: return 1;
     case GZ_MEMBER_SIGNING_WHEN_UNLOCKED: return s->node->unlocked;
@@ -2145,4 +2148,38 @@ gz_status_t gz_ls_command(gz_node_t *c, uint16_t code, gz_bytes_t cmd, gz_action
     gz_ls_wipe32(old_secret);
     return refused ? np_command_result(out, cmd, 409, c->lc.refused ? "bad_values" : "refused_now")
                    : np_command_result_o(out, cmd, 200, NULL, NULL, s->view.local_id);
+}
+
+/* ---- the idle lock's holds (local-api.md 4.10 IL-4) ---- */
+
+void gz_ls_il_holds(const gz_node_t *c, gz_il_holds_t *h)
+{
+    for (int i = 0; i < GZ_NODE_MAX_SLOTS; i++) {
+        const slot_t *s = &c->slots[i];
+        if (s->state != SLOT_OPEN || s->kind != SLOT_KIND_LOBBY) continue;
+        if (s->host) {
+            /* H2: an Open hosted lobby (the manual lock refuses it), or a
+             * hosted lobby whose round or factory is under way: a host with
+             * live factories has duties with dates for their life (IL-D4) */
+            int st = s->lobby.h.state;
+            if (st == GZ_LOBBY_OPEN) {
+                if (h->n_host_open < GZ_IL_MAX_LOBBIES) memcpy(h->host_open[h->n_host_open], s->scope, 32);
+                h->n_host_open++;
+            } else if (st == GZ_LOBBY_READY_CHECK || st == GZ_LOBBY_SIGNING || st == GZ_LOBBY_FUNDING ||
+                       st == GZ_LOBBY_ACTIVE) {
+                h->n_host_duty++;
+            }
+            continue;
+        }
+        /* H1: a ready check this program answered, still under way, or
+         * partial signatures out in an unresolved round */
+        {
+            const gz_lobby_member_t *m = &s->lobby.m;
+            int answered = s->round_ok && !m->ended &&
+                           (m->lobby_state == GZ_LOBBY_READY_CHECK || m->lobby_state == GZ_LOBBY_SIGNING);
+            if (answered || gz_ls_partials_out(c, s->scope)) {
+                if (h->n_round < GZ_IL_MAX_LOBBIES) memcpy(h->round[h->n_round++], s->scope, 32);
+            }
+        }
+    }
 }

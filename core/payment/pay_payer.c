@@ -218,6 +218,11 @@ gz_pay_err_t gz_pay_send(gz_pay_t *p, uint32_t ch, const uint8_t request_id[GZ_P
             return GZ_PAY_OK;
         }
     }
+    /* local-api.md 4.10 IL-5 step 1: no payment is offered while the lock is due */
+    if (p->frozen && GZ_PAY_RULE(GZ_PAY_RULE_FREEZE)) {
+        if (why) *why = GZ_PAY_WHY_LOCKING;
+        return GZ_PAY_E_REFUSED;
+    }
     w = checks(p, c, inv, routing_limit_msat, &amt_in, &in_delta);
     if (w) {
         if (why) *why = w;

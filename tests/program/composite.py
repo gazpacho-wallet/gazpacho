@@ -119,6 +119,8 @@ CH_PENALTY_RATE = 10000   # sat/kvB, the channel part's penalty_rate (core/node/
 PAY_INVOICE, PAY_SEND, PAY_CHECK = 0x0601, 0x0602, 0x0603   # the payment calls (gazpacho/view.h, SL2-E2b)
 REC_CHAN_SPEND = 0x00050016   # chan_spend (row 234)
 TE_WATCH_LIMIT = 16
+IL_DROP, IL_REFUSE_DEADLINE = 2, 5      # gazpacho/idle_lock.h: GZ_IL_DROP, GZ_IL_REFUSE_DEADLINE
+IL_K_FEE_SHORT, IL_K_CHAIN_IN_DOUBT = 3, 4   # gz_il_kind_t
 BURIAL = 3   # the locked watcher's burial depth: B's default (program/lwatch.c LW_BURIAL)
 
 
@@ -483,9 +485,38 @@ def channel_cases(exe, work, logs, procs, rule_off=0):
               "14: %s: in %d = out %d + fee %d, the fee the penalty rate's for %d vB" % (run_name, vin, vout_v, fee, vsize))
         return txid, int(pen.group(3))
 
+    il_params = [None]   # the last probe's refusal params, as the lock call would send them
+
+    def il_probe(p):
+        # the idle lock's holds as the node gives them, and the manual lock's answer over them (test-il-*)
+        mark = p.mark()
+        p.send("il-holds")
+        hl = p.wait_for(r"test-il-holds items=(\d+) ", start=mark, timeout=10)
+        mn = p.wait_for(r"test-il-manual answer=(-?\d+) frozen=(\d+)", start=mark, timeout=5)
+        pj = p.wait_for(r"test-il-params (\{.*\})$", start=mark, timeout=5)
+        try:
+            il_params[0] = json.loads(pj.group(1)) if pj else None
+        except ValueError:
+            il_params[0] = None
+        items = [tuple(int(x) for x in m.groups()) for m in
+                 (re.search(r"test-il-item i=\d+ kind=(\d+) amount=(\d+) by=(\d+)", l) for l in p.lines[mark:]) if m]
+        return (int(hl.group(1)) if hl else None), items, (mn.groups() if mn else None)
+
     first = breach(mc, "running")
     check(mc.count(r"pfile-append n=0 count=1 record_count=1") == 1,
           "15: the member's S3 entry went to its penalty file, the store record's count raised after it")
+    # revlbb N1 (RULE-IL:NODE_H3C): a breach whose penalty is not buried holds the lock, an undated
+    # fee_short of the channel's amount, then chain_in_doubt; the manual lock is refused, the freeze lifted.
+    n_il, il_items, il_man = il_probe(mc)
+    check(n_il == 2 and il_items == [(IL_K_FEE_SHORT, amount, 0), (IL_K_CHAIN_IN_DOUBT, 0, 0)],
+          "N1: an unburied penalty holds the lock, fee_short of %d sat, undated, then chain_in_doubt (%s %s)"
+          % (amount, n_il, il_items))
+    check(il_man == (str(IL_REFUSE_DEADLINE), "0"), "N1: the manual lock is refused, the freeze lifted (%s)" % (il_man,))
+    ip = il_params[0] or {}
+    check(ip.get("amount_sat") == amount and "deadline_height" in ip and ip["deadline_height"] is None and
+          [i.get("kind") for i in ip.get("items", [])] == ["fee_short", "chain_in_doubt"] and
+          ip["items"][0].get("deadline", 0) is None,
+          "revlbb L-a: every item undated, the refusal sends deadline_height null, not 0 (%s)" % ip)
     first, t0_vout = first if first else (None, None)
     # rev2nd200 H-1: exit.md 5.4, "the sender rebroadcasts every block" until
     # the penalty is buried. After the breach's one broadcast, three new tips
@@ -545,6 +576,9 @@ def channel_cases(exe, work, logs, procs, rule_off=0):
               "fix round: buried 6 deep by the penalty: done, its input watch freed")
         n5 = tips(mc, (211, 212))
         check(n5 == 0, "fix round: a buried penalty is not sent again (%d)" % n5)
+        n_il, il_items, il_man = il_probe(mc)
+        check(n_il == 0 and il_items == [] and il_man is not None and il_man[0] == str(IL_DROP),
+              "N1: the penalty buried, the breach holds nothing, the manual lock would drop (%s %s %s)" % (n_il, il_items, il_man))
     no_node_error(mc, "member after the channel cases")
     no_node_error(hc, "host after the channel cases")
     mc.stop()

@@ -822,3 +822,9 @@ sg-join-saves-gone	core/node/signslot.c	sg_join_saves(c, out, from);	if (0) sg_j
 # untested sg-join-saves-gone: as above; program_signing kills it (the exit_plan in the batch after the ack's; hand run, rev207b)
 # untested sg-plan-owner-gone: signslot.c gives the member's exit_plan save to ENG_EXIT, as exit-hold-owner does for exit_hold; the lobby's after-steps drop only timers of an ended slot (handoff.c), so the owner is not observable today, and the node's unit tests never reach the real engine's member outcome (see sg-plan-at-ack-gone)
 # equivalent xs-plan-at-ack-host: a second guard; the only caller (signslot.c, the member Funding outcome) already runs only when !c->cfg.host, so a host never reaches the check; kept so the function stays member-only if another caller is added
+# --- the idle lock's H3 (b) and chain_in_doubt at their source (local-api.md 4.10; revlbb M1, D-235-2, D-235-4): test_node_exit (test_s2_end_to_end)
+il-h3b-gone	core/node/exitslot.c	if (!x->started || x->ended) continue;   /* RULE-IL:NODE_H3B */	continue;   /* RULE-IL:NODE_H3B */
+il-h3b-past-end	core/node/exitslot.c	if (!x->started || x->ended) continue;   /* RULE-IL:NODE_H3B */	if (!x->started) continue;   /* RULE-IL:NODE_H3B */
+il-h3b-before-start	core/node/exitslot.c	if (!x->started || x->ended) continue;   /* RULE-IL:NODE_H3B */	if (x->ended) continue;   /* RULE-IL:NODE_H3B */
+il-doubt-gone	core/node/api.c	if (h->n_items) (void)gz_il_add(h, GZ_IL_K_CHAIN_IN_DOUBT);   /* RULE-IL:CHAIN_IN_DOUBT */	/* RULE-IL:CHAIN_IN_DOUBT */
+il-doubt-always	core/node/api.c	if (h->n_items) (void)gz_il_add(h, GZ_IL_K_CHAIN_IN_DOUBT);   /* RULE-IL:CHAIN_IN_DOUBT */	(void)gz_il_add(h, GZ_IL_K_CHAIN_IN_DOUBT);   /* RULE-IL:CHAIN_IN_DOUBT */

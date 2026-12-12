@@ -11,6 +11,7 @@
 #define E_PLAN  2u
 #define E_HELD  4u
 #define C_FORMAT 0u
+#define C_DEADLINES 6u   /* B10 (storage-encryption.md 8.7.2), taken by the numbers rule; D-lockbuild-10 */
 #define C_FIRST  10u
 
 /* Every type of a well-formed stream: 1 when each is allowed by `ok`. */
@@ -58,7 +59,7 @@ static int put_swapped(uint8_t *out, size_t cap, size_t *at, uint64_t type, gz_b
 
 static int contents_type(uint64_t t)
 {
-    return t == C_FORMAT || (t >= C_FIRST && t < C_FIRST + 2u * GZ_XB_MAX_FACTORIES && (t & 1u) == 0);
+    return t == C_FORMAT || t == C_DEADLINES || (t >= C_FIRST && t < C_FIRST + 2u * GZ_XB_MAX_FACTORIES && (t & 1u) == 0);
 }
 
 gz_xb_err_t gz_xb_entry(const uint8_t scope[32], gz_bytes_t plan_rec, gz_bytes_t held_rec, uint8_t *out, size_t cap,
@@ -77,12 +78,34 @@ gz_xb_err_t gz_xb_entry(const uint8_t scope[32], gz_bytes_t plan_rec, gz_bytes_t
     return GZ_XB_OK;
 }
 
+static int dl_kind_ok(uint8_t k) { return k == GZ_XB_DL_PAYMENT || k == GZ_XB_DL_EXIT_STEP; }
+
 gz_xb_err_t gz_xb_contents(const gz_bytes_t *entries, size_t n, uint8_t *out, size_t cap, size_t *len)
+{
+    return gz_xb_contents_dl(entries, n, NULL, 0, out, cap, len);
+}
+
+gz_xb_err_t gz_xb_contents_dl(const gz_bytes_t *entries, size_t n, const gz_xb_deadline_t *dl, size_t ndl,
+                              uint8_t *out, size_t cap, size_t *len)
 {
     static const uint8_t fmt = GZ_XB_FORMAT;
     size_t at = 0;
     if (!out || !len || (n && !entries) || n > GZ_XB_MAX_FACTORIES) return GZ_XB_ARGUMENT;
+    if (ndl > GZ_XB_MAX_DEADLINES || (ndl && !dl)) return GZ_XB_ARGUMENT;
     if (gz_rec_put(out, cap, &at, C_FORMAT, &fmt, 1) != GZ_OK) return GZ_XB_NO_SPACE;
+    if (ndl) {
+        uint8_t v[GZ_XB_MAX_DEADLINES * GZ_XB_DL_LEN];
+        for (size_t i = 0; i < ndl; i++) {
+            uint8_t *e = v + i * GZ_XB_DL_LEN;
+            if (!dl_kind_ok(dl[i].kind) || !dl[i].deadline) return GZ_XB_ARGUMENT;
+            e[0] = dl[i].kind;
+            gz_put_u32(e + 1, dl[i].a);
+            gz_put_u32(e + 5, dl[i].b);
+            gz_put_u32(e + 9, dl[i].h);
+            gz_put_u32(e + 13, dl[i].deadline);
+        }
+        if (gz_rec_put(out, cap, &at, C_DEADLINES, v, ndl * GZ_XB_DL_LEN) != GZ_OK) return GZ_XB_NO_SPACE;
+    }
     for (size_t i = 0; i < n; i++) {
         if (!entries[i].data) return GZ_XB_ARGUMENT;
         if (gz_rec_put(out, cap, &at, C_FIRST + 2u * i, entries[i].data, entries[i].len) != GZ_OK)
@@ -106,6 +129,69 @@ int gz_xb_contents_get(gz_bytes_t contents, size_t i, gz_bytes_t *entry)
     if (i >= k) return 0;
     if (gz_rec_find(contents, C_FIRST + 2u * i, entry) != 1) return -1;
     return 1;
+}
+
+int gz_xb_deadlines_get(gz_bytes_t contents, gz_xb_deadline_t *out, size_t cap, size_t *n)
+{
+    gz_bytes_t v, e;
+    size_t k;
+    int f;
+    if (!out || !n) return -1;
+    *n = 0;
+    if (gz_xb_contents_get(contents, 0, &e) < 0) return -1;   /* the contents read, format included */
+    f = gz_rec_find(contents, C_DEADLINES, &v);
+    if (f == 0) return 1;
+    if (f != 1 || v.len == 0 || v.len % GZ_XB_DL_LEN != 0) return -1;
+    k = v.len / GZ_XB_DL_LEN;
+    if (k > cap || k > GZ_XB_MAX_DEADLINES) return -1;
+    for (size_t i = 0; i < k; i++) {
+        const uint8_t *p = v.data + i * GZ_XB_DL_LEN;
+        out[i].kind = p[0];
+        out[i].a = gz_get_u32(p + 1);
+        out[i].b = gz_get_u32(p + 5);
+        out[i].h = gz_get_u32(p + 9);
+        out[i].deadline = gz_get_u32(p + 13);
+        if (!dl_kind_ok(out[i].kind) || !out[i].deadline) return -1;
+    }
+    *n = k;
+    return 1;
+}
+
+uint32_t gz_xb_unlock_by(const gz_xb_deadline_t *dl, size_t n)
+{
+    uint32_t e = 0;
+    for (size_t i = 0; dl && i < n; i++)
+        if (dl[i].deadline && (!e || dl[i].deadline < e)) e = dl[i].deadline;
+    return e;
+}
+
+static int dl_same(const gz_xb_deadline_t *x, const gz_xb_deadline_t *y)
+{
+    return x->kind == y->kind && x->a == y->a && x->b == y->b;
+}
+
+static int dl_has(const gz_xb_deadline_t *d, size_t n, const gz_xb_deadline_t *e)
+{
+    for (size_t k = 0; d && k < n; k++)
+        if (dl_same(&d[k], e)) return 1;
+    return 0;
+}
+
+size_t gz_xb_dl_merge(const gz_xb_deadline_t *old, size_t n_old, const gz_xb_deadline_t *cur, size_t n_cur,
+                      const gz_xb_deadline_t *snap, size_t n_snap, int have_rec, gz_xb_deadline_t *out, size_t cap)
+{
+    size_t n = 0;
+    for (size_t k = 0; old && k < n_old && n < cap; k++) {
+        if (have_rec && !dl_has(snap, n_snap, &old[k]) && !dl_has(cur, n_cur, &old[k])) continue;   /* RULE-B10:REMOVE */
+        out[n++] = old[k];
+    }
+    for (size_t k = 0; cur && k < n_cur; k++) {
+        size_t j = 0;
+        while (j < n && !dl_same(&out[j], &cur[k])) j++;
+        if (j < n) out[j] = cur[k];               /* RULE-B10:UPDATE */
+        else if (n < cap) out[n++] = cur[k];      /* RULE-B10:ADD */
+    }
+    return n;
 }
 
 static int same_outpoint(const gz_outpoint_t *a, const gz_outpoint_t *b)

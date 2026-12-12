@@ -16,6 +16,7 @@
 #include "gazpacho/command.h"
 #include "gazpacho/envelope.h"
 #include "gazpacho/node.h"
+#include "gazpacho/node_lock.h"
 #include "gazpacho/view.h"
 #include "engine.h"
 #include "gazpacho/lobby.h"
@@ -495,6 +496,12 @@ typedef struct {
     int n_held;
     int have_signing;
     uint8_t signing_saved, host_funding_saved;
+    /* The settings record (0x000d001a): the idle lock's N (local-api.md 4.10
+     * IL-2), 0 null; 900 until a record says otherwise */
+    uint32_t lock_after_s;
+    int have_lock_after;            /* a settings record was loaded or saved */
+    int il_frozen;                  /* the lock is due (4.10 IL-5 step 1): memory only, off at a start */
+    uint8_t lock_note_who, lock_note_rule;   /* GZ_CMD_API_LOCK_NOTE's, for the activity entry */
     uint32_t signing_version;
     /* The person's conditions (local-api.md 13; record 0x000d0008): in force
      * for every member lobby against its own copy (lobbyslot.c, cond_apply)
@@ -1379,6 +1386,18 @@ int gz_sg_may_take(void *ctx, const gz_sign_round_t *r);   /* the watch budget a
  * engine's fact, gz_sign_partials_out): the person's leave is then refused, Slice 1 blocker C1. The pause
  * (local-api.md 11.3, PR 55) and a conditions change (PR 77) must ask the same. */
 int gz_ls_partials_out(const gz_node_t *c, const uint8_t scope[32]);
+/* The idle lock's holds (local-api.md 4.10 IL-4): H1 and H2 (lobbyslot.c),
+ * H3 (a) (chanpart.c), into `h` (gazpacho/idle_lock.h). */
+void gz_ls_il_holds(const gz_node_t *c, gz_il_holds_t *h);
+void gz_chp_il_holds(const gz_node_t *c, gz_il_holds_t *h);
+/* An item of `kind` appended (zeroed), NULL when full (the lock still
+ * holds: n_items > 0). */
+gz_il_item_t *gz_il_add(gz_il_holds_t *h, uint8_t kind);
+int gz_chp_il_claims_rec(const gz_node_t *c, const gz_record_t *rec, gz_il_holds_t *h);
+/* H3 (b): the member's exits started and not ended (fail closed). */
+void gz_xs_il_holds(const gz_node_t *c, gz_il_holds_t *h);
+void gz_chp_il_freeze(gz_node_t *c, int on);
+uint32_t gz_chp_il_unreleased(const gz_node_t *c);
 int gz_ls_key_sign(const gz_node_t *c, int host, uint32_t epoch, uint32_t index, const uint8_t msg[32], uint8_t sig[64]);
 const gz_engine_ops_t *gz_sg_ops(void);
 /* The tree a proposal names, from the lobby's terms (signslot.c): 1, or 0. */

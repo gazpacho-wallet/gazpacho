@@ -28,7 +28,7 @@ peercred-not-compared	ports/api/peer.c	return (int64_t)cr.uid == srv->expect_uid
 proc-ports-swapped	ports/api/peer.c	ph, pport, lh, lport);	lh, lport, ph, pport);
 session-host-unbound	ports/api/session.c	if (strcmp(match->host, host) != 0) return NULL;	
 idle-sign-out-off	ports/api/session.c	if (now - s->last_input >= srv->lim.idle_sign_out_ms) return 1;	
-events-keep-session-awake	ports/api/route.c	if (strcmp(r->user, "1") == 0) s->last_input = now;	s->last_input = now;
+events-keep-session-awake	ports/api/route.c	if (strcmp(r->user, "1") == 0) {\n            s->last_input = now;	s->last_input = now;\n        if (strcmp(r->user, "1") == 0) {
 ninth-ends-newest	ports/api/session.c	if (!oldest || srv->sess[i].last_used < oldest->last_used)	if (!oldest || srv->sess[i].last_used > oldest->last_used)
 fresh-window-ignored	ports/api/route.c	if ((r->route->flags & F_FRESH) && !r->fresh && !r->bearer) {	if (0) {
 fresh-forever	ports/api/session.c	return s && gz_now_ms(srv) < s->fresh_until;	return s != NULL;

@@ -19,7 +19,8 @@ the interface does (Host, Origin, fetch metadata, the session header):
      the same way): a discovery query held and answered from the command
      result, the core's 409 busy, and an unreachable host;
   5. a wrong passphrase: 401 with retry_after_s and wrong_in_row (open point 42);
-  6. lock: the wallet reads locked without a session;
+  6. lock: refused with hosting_lobby_open while the hosted lobby is Open;
+     cancelled, the wallet reads locked without a session;
   7. the release program serves the API too, and its first run works on the
      encrypted storage (create gives 24 words, the node then starts), and its
      output has no NOTIFY lines;
@@ -711,8 +712,21 @@ def main():
         check(st == 200 and s2 and s2.get("session"), "after retry_after_s the right password is checked and signs in", (st, s2))
         p.session = keep
 
-        # 6. lock
+        # 6. lock. While it hosts an Open lobby the lock is refused, naming the
+        # lobby (4.7, 4.10 IL-6); cancelled, the lock goes through.
+        lid = str((op or {}).get("id"))
         st, k = p.call("POST", "/wallet/lock", {"confirm": "lock_wallet"})
+        check(st == 409 and k and k.get("code") == "hosting_lobby_open" and (k.get("params") or {}).get("lobby_ids") == [lid],
+              "lock while hosting an Open lobby: 409 hosting_lobby_open with its id", (st, k))
+        st, s = p.call("GET", "/status")
+        check(st == 200 and s and s.get("wallet") == "ready", "the refused lock leaves the wallet unlocked", s and s.get("wallet"))
+        st, e = p.call("POST", "/host/lobbies/%s/cancel" % lid, {"request_id": "CancelBeforeLock0001"})
+        check(200 <= st < 300, "the hosted lobby is cancelled", (st, e))
+        for _ in range(50):
+            st, k = p.call("POST", "/wallet/lock", {"confirm": "lock_wallet"})
+            if st != 409 or (k or {}).get("code") != "hosting_lobby_open":
+                break
+            time.sleep(0.1)
         check(st == 202 and k and k.get("wallet") == "locked", "lock", k)
         p.session = None
         st, s = p.call("GET", "/status")

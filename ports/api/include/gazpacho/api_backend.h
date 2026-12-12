@@ -177,7 +177,7 @@ typedef struct gz_api_status_facts {
     gz_api_attention attention[GZ_API_MAX_ATTENTION];
     int nattention;
     /* locked shape (4.7) */
-    const char *lock_since;           /* "start" or "lock" */
+    const char *lock_since;           /* "start", "lock" or "idle" (4.10) */
     int64_t locked_since_at;
     int watcher_runs;                 /* 0 in every Slice 1 build */
     const char *watching_reason;      /* no_bundle, ... or NULL */
@@ -186,6 +186,11 @@ typedef struct gz_api_status_facts {
     int64_t leave_by_locked_height, leave_by_locked_at, unlock_by_height, unlock_by_at;
     int64_t next_action_height, next_action_at;
     const char *next_action_what;
+    /* the idle lock (local-api.md 4.10 IL-6), unlocked only: the object of
+     * GET /session (with a session) and the unlocked status, as JSON; and the
+     * kinds-only object for GET /session without one. NULL: null */
+    const char *idle_lock_json;
+    const char *idle_lock_kinds_json;
 } gz_api_status_facts;
 
 /* ---- data calls -------------------------------------------------------------- */
@@ -227,6 +232,8 @@ enum gz_api_call_id {
     GZ_API_C_SPEED_UP,             /* POST /host/lobbies/{id}/speed-up: kind B */
     GZ_API_C_HOST_SETUP_GET,       /* GET /host/setup: speed_up_output (15.7) */
     GZ_API_C_HOST_SETUP_PUT,       /* PUT /host/setup */
+    GZ_API_C_SETTINGS_APP_GET,     /* GET /settings/application: wallet_lock_after_idle_s alone (4.10 IL-2) */
+    GZ_API_C_SETTINGS_APP_PATCH,   /* PATCH /settings/application: the same field; longer is kind B */
     GZ_API_C_COUNT
 };
 
@@ -262,7 +269,7 @@ typedef struct gz_api_call {
 typedef struct gz_api_error {
     const char *code;              /* an error code of 8.1 or the call's own */
     const char *field;             /* JSON pointer or NULL */
-    char params[768];              /* a JSON object, or "" for {} */
+    char params[8192];             /* a JSON object, or "" for {}; room for 32 lock items (IL-7) */
 } gz_api_error;
 
 /* What a call did to sessions, beyond its answer. */

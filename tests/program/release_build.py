@@ -39,7 +39,7 @@ FORBIDDEN = re.compile(r"sim_rng|sim_chacha|gzp_testping|gzp_standin_fail_at|gzp
 # that each half of the check can fail (review of PR 27, M5).
 IN_TEST = ("gzp_keys_lobby_raw", "gzp_testping", "gzp_standin_fail_at", "gzp_standin_put_restore", "gzp_standin_test_hooks")
 TEST_STRINGS = (b"--test-pings", b"--test-ready-cap", b"--test-log-sends", b"key-secret epoch=", b"test-send kind=", b"--test-timer-ms", b"--test-start-delay-ms", b"--test-node-error-at",
-                b"--test-drop-view", b"--test-funds", b"--test-idle-ms",
+                b"--test-drop-view", b"--test-funds", b"--test-idle-ms", b"--test-idle-lock-div", b"test-il-holds",
                 b"tests only (gazpacho-test)", b"test-timer fired", b"payload=%s", b"ping-payload",
                 b"--test-plan-once", b"--test-cut-after-mark", b"test-plan ok=", b"test-cut after=",
                 # the host's timeout sweep and the one-coin spend (program/sweep.c, test build only)
@@ -48,7 +48,7 @@ TEST_STRINGS = (b"--test-pings", b"--test-ready-cap", b"--test-log-sends", b"key
                 b"--test-close-bad-answer", b"--test-close-skip-h23", b"--test-close-answer-balance",
                 b"--test-spend-coin", b"sweep-spend", b"spend-coin",
                 # rev206b M-2: the design-2 payment switch and its decoded-invoice log (test builds only)
-                b"--test-pay-live", b"pay-test-invoice decoded=",
+                b"--test-pay-live", b"--test-pay-refuse", b"pay-test-invoice decoded=",
                 b"--test-lock-after-drop", b"--test-lock-after-command", b"locked-memory node-zero",
                 b"test-key-secret epoch=", b"--test-node-error-on-command",  # P8: the key port's position check, gazpacho-test only
                 # Slice 1.5 P6, the host's funding fault switches (program/faults.c)
