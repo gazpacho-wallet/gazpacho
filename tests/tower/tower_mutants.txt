@@ -73,3 +73,13 @@ m38d-pin-not-replayed ## core/tower/engine.c ## e->b[bi].pinned = r->kind == GZ_
 m39-damage-cuts-the-rest ## program/tower/twstore.c ##             if (f == 0) break; ##             if (f >= 0) break;
 m40-used-not-persisted ## core/tower/engine.c ##         rec.used = s->used; ##         rec.used = 0;
 m41-rung0-lock-allowed ## core/tower/blob.c ## (k == 0 && lock != 0) ||  ## 
+# the tower keys behind the signer boundary (WT-8, G25): signer/tower.c and the engine's key
+sg01-sign-any-role ## signer/tower.c ## if (KINDS[kind].role != k->role) return -1; ## if (0) return -1;
+sg02-sign-any-length ## signer/tower.c ## if (len != KINDS[kind].len) return -1; ## if (len > GZ_SG_TW_PRE_MAX) return -1;
+sg03-ack-under-check-tag ## signer/tower.c ## {"gazpacho/tower-ack", ## {"gazpacho/tower-check",
+sg04-session-under-store-tag ## signer/tower.c ## {"gazpacho/tower-session", ## {"gazpacho/tower-store",
+sg05-import-any-role ## signer/tower.c ## if (!secret || (role != GZ_SG_TW_ROLE_TOWER && role != GZ_SG_TW_ROLE_SESSION)) return NULL; ## if (!secret) return NULL;
+sg06-refusal-not-zeroed ## signer/tower.c ## memset(sig, 0, 64);\n    if (!k || !pre ## if (!k || !pre
+sg07-secret-ok-always ## signer/tower.c ## ok = secp256k1_ec_seckey_verify(ctx, secret); ## ok = 1;
+sg08-engine-any-role ## core/tower/engine.c ## if (gz_sg_tw_key_role(tower_key) != GZ_SG_TW_ROLE_TOWER) return NULL; ## if (!tower_key) return NULL;
+sg09-pubkeys-not-zeroed ## signer/tower.c ## if (xonly) memset(xonly, 0, 32);\n        if (compressed) memset(compressed, 0, 33); ## (void)0;

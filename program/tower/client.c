@@ -73,20 +73,23 @@ static int load_secret(const char *p, uint8_t sk[32])
     return 0;
 }
 
-static int run(secp256k1_context *ctx, int argc, char **argv, uint8_t sk[32])
+/* The session key signs through signer/ only (WT-8): the file's bytes go
+ * into gz_sg_tw_key_import and the copy here is wiped by main. */
+static int run(secp256k1_context *ctx, int argc, char **argv, uint8_t sk[32], gz_sg_tw_key **key)
 {
-    uint8_t pk[32], tk[33], d[32], sig[64];
+    uint8_t pk[32], tk[33], d[32], sig[64], pre[GZ_SG_TW_PRE_MAX];
     if (argc == 3 && !strcmp(argv[1], "keygen")) {
         int fd;
         do {
             if (getrandom(sk, 32, 0) != 32) return 1;
-        } while (!secp256k1_ec_seckey_verify(ctx, sk));
+        } while (!gz_sg_tw_secret_ok(sk));
         fd = open(argv[2], O_WRONLY | O_CREAT | O_EXCL, 0600);
         if (fd < 0 || write(fd, sk, 32) != 32) return 1;
         close(fd);
         return 0;
     }
-    if (argc < 3 || load_secret(argv[2], sk) || gz_tw_pubkeys(ctx, sk, pk, NULL)) {
+    if (argc < 3 || load_secret(argv[2], sk) || !(*key = gz_sg_tw_key_import(GZ_SG_TW_ROLE_SESSION, sk)) ||
+        gz_sg_tw_key_pubkeys(*key, pk, NULL)) {
         fprintf(stderr, "usage: see the head of program/tower/client.c\n");
         return 2;
     }
@@ -94,8 +97,7 @@ static int run(secp256k1_context *ctx, int argc, char **argv, uint8_t sk[32])
         uint8_t q[1 + 32 + 4 + 64 + 16];
         uint32_t size = (uint32_t)strtoul(argv[4], NULL, 10);
         if (strlen(argv[3]) != 66 || gz_tw_unhex(argv[3], 66, tk)) return 2;
-        gz_tw_digest_session(tk, pk, size, d);
-        gz_tw_sign(ctx, sk, d, sig);
+        if (gz_sg_tw_sign(*key, GZ_SG_TW_SESSION, pre, gz_tw_pre_session(tk, pk, size, pre), sig)) return 1;
         q[0] = 1;
         memcpy(q + 1, pk, 32);
         put32(q + 33, size);
@@ -117,8 +119,11 @@ static int run(secp256k1_context *ctx, int argc, char **argv, uint8_t sk[32])
         gz_tw_state_locator(T, loc);
         gz_tw_state_seal(T, pt, n, q + 122);
         gz_tw_sha256(q + 122, n + 16, h);
-        gz_tw_digest_store(loc, GZ_TW_BLOB_STATE, retain, h, d);
-        gz_tw_sign(ctx, sk, d, sig);
+        if (gz_sg_tw_sign(*key, GZ_SG_TW_STORE, pre, gz_tw_pre_store(loc, GZ_TW_BLOB_STATE, retain, h, pre), sig)) {
+            free(pt);
+            free(q);
+            return 1;
+        }
         q[0] = 2;
         memcpy(q + 1, pk, 32);
         q[33] = GZ_TW_BLOB_STATE;
@@ -162,8 +167,10 @@ int main(int argc, char **argv)
 {
     secp256k1_context *ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
     uint8_t sk[32];
-    int r = run(ctx, argc, argv, sk);
+    gz_sg_tw_key *key = NULL;
+    int r = run(ctx, argc, argv, sk, &key);
     sodium_memzero(sk, sizeof sk);
+    gz_sg_tw_key_free(key);
     secp256k1_context_destroy(ctx);
     return r;
 }

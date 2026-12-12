@@ -34,11 +34,11 @@ import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIST = os.path.join(ROOT, "tests", "tower", "tower_mutants.txt")
-TREES = ["core/tower", "program/tower", "tests/tower"]
-LIB = ["core/tower/" + f for f in ("crypto.c", "tx.c", "blob.c", "engine.c", "sched.c", "fbackup.c")]
+TREES = ["core/tower", "program/tower", "tests/tower", "signer"]
+LIB = ["core/tower/" + f for f in ("crypto.c", "tx.c", "blob.c", "engine.c", "sched.c", "fbackup.c")] + ["signer/tower.c"]
 TESTS = [("lib", "tests/tower/test_tower_lib.c", False), ("engine", "tests/tower/test_tower_engine.c", False),
          ("sched", "tests/tower/test_tower_sched.c", False), ("store", "tests/tower/test_tower_store.c", True),
-         ("rev2nd184", "tests/tower/test_rev2nd184.c", True)]
+         ("rev2nd184", "tests/tower/test_rev2nd184.c", True), ("signer", "signer/tests/test_signer_tower.c", False)]
 LIMIT = 300
 CC = os.environ.get("CC", "cc")
 NL_MARK = chr(92) + "n"
@@ -100,6 +100,7 @@ def run_one(mutant, inc, libs):
         for test, source, store in TESTS:
             exe = os.path.join(work, "t_" + test)
             cmd = [CC, "-std=c11", "-O1", "-w", "-I" + os.path.join(work, "core/tower/include"),
+                   "-I" + os.path.join(work, "signer/include"),
                    "-I" + os.path.join(work, "program/tower"), "-I" + os.path.join(work, "tests/tower")] + inc
             cmd += [os.path.join(work, s) for s in LIB]
             if store:

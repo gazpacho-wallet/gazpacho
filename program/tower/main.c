@@ -871,6 +871,7 @@ int main(int argc, char **argv)
     int check_only = 0, i, rc = 0;
     gz_tws *store = NULL;
     uint8_t secret[32];
+    gz_sg_tw_key *tkey = NULL;
     size_t entries = 0;
     watch w;
     char chain[32];
@@ -927,9 +928,12 @@ int main(int argc, char **argv)
     }
     memset(&w, 0, sizeof w);
     w.cfg = &cfg;
-    w.e = gz_tw_engine_new(secret, &cfg.terms, gz_tws_persist, store);
+    /* the key goes into signer/ and the program's copy is wiped (WT-8) */
+    tkey = gz_sg_tw_key_import(GZ_SG_TW_ROLE_TOWER, secret);
     explicit_bzero(secret, sizeof secret);
+    w.e = tkey ? gz_tw_engine_new(tkey, &cfg.terms, gz_tws_persist, store) : NULL;
     if (!w.e) {
+        gz_sg_tw_key_free(tkey);
         fprintf(stderr, "gazpacho-tower: refused: bad key or terms\n");
         return 2;
     }
@@ -987,6 +991,7 @@ int main(int argc, char **argv)
     logf_("stopping");
     gz_tw_sched_free(w.s);
     gz_tw_engine_free(w.e);
+    gz_sg_tw_key_free(tkey);
     gz_tws_close(store);
     return rc;
 }

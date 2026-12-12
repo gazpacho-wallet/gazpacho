@@ -22,7 +22,7 @@ typedef struct member {
 static void member_of(unsigned i, member *m)
 {
     secret_of(1000 + i, m->sk);
-    if (gz_tw_pubkeys(ctx, m->sk, m->pk, NULL)) abort();
+    if (tws_pubkeys(m->sk, m->pk, NULL)) abort();
 }
 
 static gz_tw_terms terms(void)
@@ -44,7 +44,7 @@ static gz_tw_terms terms(void)
 
 static int open_s(gz_tw_engine *e, const member *m, uint32_t size, unsigned addr)
 {
-    uint8_t d[32], sig[64], a[16], p[16];
+    uint8_t sig[64], a[16], p[16];
     memset(a, 0, 16);
     memset(p, 0, 16);
     a[12] = (uint8_t)(addr >> 24);
@@ -52,18 +52,16 @@ static int open_s(gz_tw_engine *e, const member *m, uint32_t size, unsigned addr
     a[14] = (uint8_t)(addr >> 8);
     a[15] = (uint8_t)addr;
     memcpy(p, a, 15);   /* its /24 */
-    gz_tw_digest_session(tower_key, m->pk, size, d);
-    gz_tw_sign(ctx, m->sk, d, sig);
+    tws_session(m->sk, tower_key, m->pk, size, sig);
     return gz_tw_session_open(e, m->pk, size, sig, a, p);
 }
 
 static int store_s(gz_tw_engine *e, const member *m, uint8_t kind, const uint8_t loc[16], uint32_t retain,
                    const uint8_t *blob, size_t len, gz_tw_ack *ack)
 {
-    uint8_t h[32], d[32], sig[64];
+    uint8_t h[32], sig[64];
     gz_tw_sha256(blob, len, h);
-    gz_tw_digest_store(loc, kind, retain, h, d);
-    gz_tw_sign(ctx, m->sk, d, sig);
+    tws_store(m->sk, loc, kind, retain, h, sig);
     return gz_tw_store(e, m->pk, kind, loc, retain, blob, len, sig, ack);
 }
 
@@ -71,8 +69,7 @@ static int check_s(gz_tw_engine *e, const member *m, const uint8_t loc[16], cons
 {
     uint8_t d[32], sig[64], tsig[64];
     int r;
-    gz_tw_digest_query(tower_key, m->pk, chal, loc, d);
-    gz_tw_sign(ctx, m->sk, d, sig);
+    tws_query(m->sk, tower_key, m->pk, chal, loc, sig);
     r = gz_tw_check_blob(e, m->pk, loc, chal, sig, ans, tsig);
     if (r == GZ_TW_OK) {
         gz_tw_digest_check(m->pk, chal, loc, ans, d);
@@ -102,7 +99,7 @@ static int persist_cb(void *c, const gz_tw_persist_rec *r)
 static void test_store_rules(void)
 {
     gz_tw_terms t = terms();
-    gz_tw_engine *e = gz_tw_engine_new(tower_sk, &t, persist_cb, NULL);
+    gz_tw_engine *e = tws_engine_new(tower_sk, &t, persist_cb, NULL);
     member a, b;
     uint8_t loc[16], blob[1024 + 16], blob2[1024 + 16], ans[32], chal[32], h[32], d[32], sig[64];
     gz_tw_ack ack, ack2;
@@ -160,8 +157,7 @@ static void test_store_rules(void)
     {
         uint8_t tsig[64], th[32];
         uint32_t tip, cnt;
-        gz_tw_digest_query(tower_key, a.pk, chal, loc, d);
-        gz_tw_sign(ctx, b.sk, d, sig);   /* b's key, a's session */
+        tws_query(b.sk, tower_key, a.pk, chal, loc, sig);   /* b's key, a's session */
         CHECK_EQ(gz_tw_check_blob(e, a.pk, loc, chal, sig, ans, tsig), GZ_TW_R_BAD_SIGNATURE);
         CHECK_EQ(gz_tw_status(e, a.pk, chal, sig, &tip, th, &cnt, tsig), GZ_TW_R_BAD_SIGNATURE);
         CHECK_EQ(gz_tw_extend(e, a.pk, loc, 700, sig, NULL), GZ_TW_R_BAD_SIGNATURE);
@@ -172,8 +168,7 @@ static void test_store_rules(void)
             uint8_t hash[32];
             memset(hash, 0xee, 32);
             gz_tw_engine_set_tip(e, 100, hash);
-            gz_tw_digest_query(tower_key, a.pk, chal, z, d);
-            gz_tw_sign(ctx, a.sk, d, sig);
+            tws_query(a.sk, tower_key, a.pk, chal, z, sig);
             CHECK_EQ(gz_tw_status(e, a.pk, chal, sig, &tip, th, &cnt, tsig), GZ_TW_OK);
             CHECK_EQ(tip, 100);
             CHECK_EQ(cnt, 1);
@@ -195,17 +190,14 @@ static void test_store_rules(void)
         CHECK_EQ(store_s(e, &c, 1, loc, 600, blob, sizeof blob, NULL), GZ_TW_R_UNKNOWN_SESSION);
     }
     /* extend: lowering refused (mutant 14), raising acknowledged with the new value */
-    gz_tw_digest_extend(tower_key, a.pk, loc, 599, d);
-    gz_tw_sign(ctx, a.sk, d, sig);
+    tws_extend(a.sk, tower_key, a.pk, loc, 599, sig);
     CHECK_EQ(gz_tw_extend(e, a.pk, loc, 599, sig, NULL), GZ_TW_R_RETENTION_LOWERED);
-    gz_tw_digest_extend(tower_key, a.pk, loc, 900, d);
-    gz_tw_sign(ctx, a.sk, d, sig);
+    tws_extend(a.sk, tower_key, a.pk, loc, 900, sig);
     CHECK_EQ(gz_tw_extend(e, a.pk, loc, 900, sig, &ack), GZ_TW_OK);
     CHECK_EQ(ack.retain_until, 900);
     CHECK(ack_ok(&a, &ack));
     /* delete */
-        gz_tw_digest_delete(tower_key, b.pk, loc, d);
-    gz_tw_sign(ctx, b.sk, d, sig);
+        tws_delete(b.sk, tower_key, b.pk, loc, sig);
     CHECK_EQ(gz_tw_delete(e, b.pk, loc, sig), GZ_TW_OK);
     CHECK_EQ(gz_tw_delete(e, b.pk, loc, sig), GZ_TW_R_NOT_FOUND);
     /* nothing acknowledged when the durable write fails (mutant 13) */
@@ -226,7 +218,7 @@ static void test_store_rules(void)
         static const uint8_t z[32];
         CHECK(memcmp(ans, z, 32) == 0);   /* "none" */
     }
-    gz_tw_engine_free(e);
+    tws_engine_free(e);
 }
 
 static void collect(void *c, const uint8_t *b, size_t n)
@@ -238,7 +230,7 @@ static void collect(void *c, const uint8_t *b, size_t n)
 static void test_backup_read(void)
 {
     gz_tw_terms t = terms();
-    gz_tw_engine *e = gz_tw_engine_new(tower_sk, &t, NULL, NULL);
+    gz_tw_engine *e = tws_engine_new(tower_sk, &t, NULL, NULL);
     member a, b;
     uint8_t loc[16], sb[2048 + 16], bb[300];
     size_t got = 0;
@@ -267,7 +259,7 @@ static void test_backup_read(void)
     got = 0;
     CHECK_EQ(gz_tw_backup_read(e, loc, collect, &got), 2);
     CHECK_EQ(got, 300 + 200);
-    gz_tw_engine_free(e);
+    tws_engine_free(e);
 }
 
 /* WT-T7: a host opens 1,000 sessions, each with a full-size blob under the
@@ -276,7 +268,7 @@ static void test_backup_read(void)
 static void test_no_locator_cap(void)
 {
     gz_tw_terms t = terms();
-    gz_tw_engine *e = gz_tw_engine_new(tower_sk, &t, NULL, NULL);
+    gz_tw_engine *e = tws_engine_new(tower_sk, &t, NULL, NULL);
     static uint8_t blob[65536 + 16];
     uint8_t T[32], loc[16];
     member m;
@@ -299,7 +291,7 @@ static void test_no_locator_cap(void)
     CHECK_EQ(store_s(e, &m, 1, loc, 500, blob, sizeof blob, &ack), GZ_TW_OK);
     CHECK(ack_ok(&m, &ack));
     CHECK_EQ(gz_tw_engine_match(e, T, NULL, NULL), 1001);
-    gz_tw_engine_free(e);
+    tws_engine_free(e);
 }
 
 /* E6: admission. Sessions opened from many addresses until admission
@@ -318,7 +310,7 @@ static void test_admission(void)
     t.storage_reserve = 20 * 4112;           /* new sessions stop with 20 blobs' room left */
     t.max_sessions_per_addr = 2;
     t.max_sessions_per_prefix = 3;
-    e = gz_tw_engine_new(tower_sk, &t, NULL, NULL);
+    e = tws_engine_new(tower_sk, &t, NULL, NULL);
     gz_tw_engine_set_tip(e, 10, NULL);
     member_of(1, &m);
     CHECK_EQ(open_s(e, &m, 4096, 0x0a000001), GZ_TW_OK);
@@ -369,13 +361,13 @@ static void test_admission(void)
         gz_tw_sha256(pre, sizeof pre, want);
         CHECK(memcmp(ans, want, 32) == 0);
     }
-    gz_tw_engine_free(e);
+    tws_engine_free(e);
 }
 
 static void test_empty_session_expiry_and_quota(void)
 {
     gz_tw_terms t = terms();
-    gz_tw_engine *e = gz_tw_engine_new(tower_sk, &t, NULL, NULL);
+    gz_tw_engine *e = tws_engine_new(tower_sk, &t, NULL, NULL);
     member a, b;
     uint8_t blob[100], loc[16];
     unsigned i;
@@ -401,10 +393,43 @@ static void test_empty_session_expiry_and_quota(void)
     }
     memset(loc, 0xf0, 16);
     CHECK_EQ(store_s(e, &b, 2, loc, 1000, blob, sizeof blob, NULL), GZ_TW_R_QUOTA_FULL);
-    gz_tw_engine_free(e);
+    tws_engine_free(e);
     /* mainnet terms: no engine */
     t.network = 0;
-    CHECK(gz_tw_engine_new(tower_sk, &t, NULL, NULL) == NULL);
+    CHECK(tws_engine_new(tower_sk, &t, NULL, NULL) == NULL);
+    /* WT-8: the engine takes only a signer key of the tower's role. A
+     * member's session key (same secret, the other role) gives no engine,
+     * and neither does no key. */
+    t.network = 3;
+    {
+        gz_sg_tw_key *as_session = gz_sg_tw_key_import(GZ_SG_TW_ROLE_SESSION, tower_sk);
+        CHECK(as_session != NULL);
+        CHECK(gz_tw_engine_new(as_session, &t, NULL, NULL) == NULL);
+        gz_sg_tw_key_free(as_session);
+    }
+    CHECK(gz_tw_engine_new(NULL, &t, NULL, NULL) == NULL);
+    e = tws_engine_new(tower_sk, &t, NULL, NULL);
+    CHECK(e != NULL);
+    {
+        /* its key is the signer key's, and its acks verify under it */
+        uint8_t k[33], want[33], loc2[16], ack_blob[64];
+        gz_tw_ack ack;
+        uint8_t d[32];
+        member c;
+        CHECK(tws_pubkeys(tower_sk, NULL, want) == 0);
+        gz_tw_engine_tower_key(e, k);
+        CHECK(memcmp(k, want, 33) == 0);
+        member_of(77, &c);
+        CHECK_EQ(open_s(e, &c, 1024, 77), GZ_TW_OK);
+        memset(loc2, 0x5a, 16);
+        memset(ack_blob, 0x33, sizeof ack_blob);
+        CHECK_EQ(store_s(e, &c, 2, loc2, 1000, ack_blob, sizeof ack_blob, &ack), GZ_TW_OK);
+        gz_tw_digest_ack(c.pk, loc2, 2, ack.retain_until, ack.start_height, ack.blob_hash, d);
+        CHECK(gz_tw_verify_tower(ctx, want, d, ack.sig) == 0);
+        ack.sig[0] ^= 1;
+        CHECK(gz_tw_verify_tower(ctx, want, d, ack.sig) != 0);
+    }
+    tws_engine_free(e);
 }
 
 /* Deleting a locator's only blob never hides another locator (a map slot
@@ -414,11 +439,11 @@ static void test_delete_keeps_others(void)
     gz_tw_terms t = terms();
     gz_tw_engine *e;
     member a;
-    uint8_t blob[64], loc[16], d[32], sig[64], chal[32], ans[32];
+    uint8_t blob[64], loc[16], sig[64], chal[32], ans[32];
     static const uint8_t z[32];
     unsigned i;
     t.max_blobs_per_session = 1000;
-    e = gz_tw_engine_new(tower_sk, &t, NULL, NULL);
+    e = tws_engine_new(tower_sk, &t, NULL, NULL);
     member_of(1, &a);
     gz_tw_engine_set_tip(e, 10, NULL);
     open_s(e, &a, 1024, 1);
@@ -433,8 +458,7 @@ static void test_delete_keeps_others(void)
         memset(loc, 0, 16);
         loc[0] = (uint8_t)i;
         loc[1] = (uint8_t)(i >> 8);
-        gz_tw_digest_delete(tower_key, a.pk, loc, d);
-        gz_tw_sign(ctx, a.sk, d, sig);
+        tws_delete(a.sk, tower_key, a.pk, loc, sig);
         CHECK_EQ(gz_tw_delete(e, a.pk, loc, sig), GZ_TW_OK);
     }
     memset(chal, 1, 32);
@@ -446,7 +470,7 @@ static void test_delete_keeps_others(void)
         CHECK_EQ(memcmp(ans, z, 32) != 0, i % 2);
         CHECK_EQ(gz_tw_backup_read(e, loc, NULL, NULL), i % 2);
     }
-    gz_tw_engine_free(e);
+    tws_engine_free(e);
 }
 
 /* ---------------------------------------------- factory backup sequence */
@@ -500,7 +524,7 @@ static size_t fb_blob(const uint8_t root[32], const uint8_t tk[33], uint64_t j, 
 static void test_factory_sequence(void)
 {
     gz_tw_terms t = terms();
-    gz_tw_engine *e = gz_tw_engine_new(tower_sk, &t, NULL, NULL);
+    gz_tw_engine *e = tws_engine_new(tower_sk, &t, NULL, NULL);
     uint8_t root[32], blobs[12][104], have[12], kept[12], act[12];
     size_t len[12];
     uint64_t found[16], next;
@@ -530,7 +554,7 @@ static void test_factory_sequence(void)
     CHECK(!gz_tw_fb_counts(10, have));   /* a hole below: not counted (mutant 23/35) */
     /* switched off: the ended factories' blobs let expire with their channels */
     {
-        gz_tw_engine *e2 = gz_tw_engine_new(tower_sk, &t, NULL, NULL);
+        gz_tw_engine *e2 = tws_engine_new(tower_sk, &t, NULL, NULL);
         fb_tower tw2 = tw;
         tw2.e = e2;
         gz_tw_engine_set_tip(e2, 100, NULL);
@@ -544,7 +568,7 @@ static void test_factory_sequence(void)
         gz_tw_engine_expire(e2);
         CHECK_EQ(gz_tw_fb_scan(fb_present, &tw2, found, 16, &next), 0);   /* the scan stops at j = 7 */
         CHECK_EQ(next, 0);
-        gz_tw_engine_free(e2);
+        tws_engine_free(e2);
     }
     /* a lapse past the shared retain_until: the tower holds none; a restored
      * wallet read them back earlier (kept) and re-stores them byte for byte
@@ -593,7 +617,7 @@ static void test_factory_sequence(void)
         gz_tw_fb_plan(3, h4, k4, a4);
         CHECK_EQ(a4[0], GZ_TW_FB_EXTEND);
     }
-    gz_tw_engine_free(e);
+    tws_engine_free(e);
 }
 
 /* The scan's gap rule at its edge: 7 missing then a blob is found; 8 stop. */
@@ -622,7 +646,7 @@ int main(void)
     if (sodium_init() < 0) return 2;
     ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
     secret_of(7, tower_sk);
-    if (gz_tw_pubkeys(ctx, tower_sk, NULL, tower_key)) return 2;
+    if (tws_pubkeys(tower_sk, NULL, tower_key)) return 2;
     test_store_rules();
     test_backup_read();
     test_delete_keeps_others();

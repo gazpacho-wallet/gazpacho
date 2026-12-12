@@ -157,21 +157,19 @@ typedef struct member {
 
 static void open_session(gz_tw_engine *e, member *m, uint32_t size)
 {
-    uint8_t d[32], sig[64], a[16] = {0};
+    uint8_t sig[64], a[16] = {0};
     gz_tw_sha256((const uint8_t *)"rev2nd184 member", 16, m->sk);
-    gz_tw_pubkeys(ctx, m->sk, m->pk, NULL);
-    gz_tw_digest_session(tower_key, m->pk, size, d);
-    gz_tw_sign(ctx, m->sk, d, sig);
+    tws_pubkeys(m->sk, m->pk, NULL);
+    tws_session(m->sk, tower_key, m->pk, size, sig);
     CHECK_EQ(gz_tw_session_open(e, m->pk, size, sig, a, a), GZ_TW_OK);
 }
 
 static int store(gz_tw_engine *e, const member *m, uint8_t kind, const uint8_t loc[16], uint32_t retain,
                  const uint8_t *ct, size_t len)
 {
-    uint8_t h[32], d[32], sig[64];
+    uint8_t h[32], sig[64];
     gz_tw_sha256(ct, len, h);
-    gz_tw_digest_store(loc, kind, retain, h, d);
-    gz_tw_sign(ctx, m->sk, d, sig);
+    tws_store(m->sk, loc, kind, retain, h, sig);
     return gz_tw_store(e, m->pk, kind, loc, retain, ct, len, sig, NULL);
 }
 
@@ -181,7 +179,7 @@ static gz_tw_engine *start(const char *dir, gz_tws **st, uint32_t tip)
     gz_tw_terms t = terms();
     gz_tw_engine *e;
     CHECK_EQ(gz_tws_open(&GZ_TWS_POSIX, dir, 3, st, secret), GZ_TWS_OK);
-    e = gz_tw_engine_new(secret, &t, gz_tws_persist, *st);
+    e = tws_engine_new(secret, &t, gz_tws_persist, *st);
     gz_tw_engine_tower_key(e, tower_key);
     /* main.c's start: the node's tip, the log, expiry, compaction */
     gz_tw_engine_set_tip(e, tip, NULL);
@@ -233,7 +231,7 @@ static void m1(void)
     s = gz_tw_sched_new(6, 100);
     CHECK_EQ(gz_tw_sched_arm(s, e, T, Tn), 1);
     gz_tw_sched_free(s);
-    gz_tw_engine_free(e);
+    tws_engine_free(e);
     gz_tws_close(st);
 
     /* the daily reboot at height 1001, rung 1 not yet out (due at 1010);
@@ -243,7 +241,7 @@ static void m1(void)
     s = gz_tw_sched_new(6, 100);
     CHECK_EQ(gz_tw_sched_arm(s, e, T, Tn), 1);   /* M1: 0, the ladder is gone */
     gz_tw_sched_free(s);
-    gz_tw_engine_free(e);
+    tws_engine_free(e);
     gz_tws_close(st);
 }
 
@@ -265,7 +263,7 @@ static void m2(void)
         memset(loc[i], (int)(0x10 + i), 16);
         CHECK_EQ(store(e, &m, 2, loc[i], 5000, blob[i], sizeof blob[i]), GZ_TW_OK);   /* acknowledged */
     }
-    gz_tw_engine_free(e);
+    tws_engine_free(e);
     gz_tws_close(st);
     /* one bit of the second blob flips on disk (the log holds session, store 0, store 1, store 2) */
     snprintf(lp, sizeof lp, "%s/tower.log", dir);
@@ -294,7 +292,7 @@ static void m2(void)
         n = gz_tw_backup_read(e, loc[0], NULL, NULL);
         CHECK_EQ(n, 1);
     }
-    gz_tw_engine_free(e);
+    tws_engine_free(e);
     gz_tws_close(st);
 }
 
@@ -306,23 +304,22 @@ static void l1(void)
     gz_tws *st;
     gz_tw_engine *e;
     member m;
-    uint8_t blob[100], loc[16], ch[32] = {1}, d[32], sig[64], ans[32], tsig[64];
+    uint8_t blob[100], loc[16], ch[32] = {1}, sig[64], ans[32], tsig[64];
     if (!mkdtemp(dir)) abort();
     memset(blob, 3, sizeof blob);
     memset(loc, 4, sizeof loc);
     e = start(dir, &st, 100);
     open_session(e, &m, 1024);
     CHECK_EQ(store(e, &m, 2, loc, 200, blob, sizeof blob), GZ_TW_OK);
-    gz_tw_engine_free(e);
+    tws_engine_free(e);
     gz_tws_close(st);
     e = start(dir, &st, 400);   /* past retain_until: the blob expires, the log is compacted */
-    gz_tw_engine_free(e);
+    tws_engine_free(e);
     gz_tws_close(st);
     e = start(dir, &st, 401);   /* the next restart reads a session with no blob */
-    gz_tw_digest_query(tower_key, m.pk, ch, loc, d);
-    gz_tw_sign(ctx, m.sk, d, sig);
+    tws_query(m.sk, tower_key, m.pk, ch, loc, sig);
     CHECK_EQ(gz_tw_check_blob(e, m.pk, loc, ch, sig, ans, tsig), GZ_TW_OK);   /* L1: unknown_session */
-    gz_tw_engine_free(e);
+    tws_engine_free(e);
     gz_tws_close(st);
 }
 

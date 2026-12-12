@@ -31,6 +31,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <secp256k1.h>
+#include "gazpacho/signer_tower.h"
 
 /* ---------------------------------------------------------------- crypto */
 
@@ -281,10 +282,12 @@ typedef struct gz_tw_ack {           /* `stored` (5) */
     uint8_t sig[64];
 } gz_tw_ack;
 
-/* tower_secret: the tower's static secret key (32 bytes). persist may be
- * NULL in tests that need no durability. NULL on a bad key or terms naming
- * mainnet (network 0) or an unknown network. */
-gz_tw_engine *gz_tw_engine_new(const uint8_t tower_secret[32], const gz_tw_terms *terms,
+/* tower_key: the tower's static key, held by signer/ (gazpacho/signer_tower.h,
+ * WT-8) under GZ_SG_TW_ROLE_TOWER; the engine borrows it, so it must outlive
+ * the engine. persist may be NULL in tests that need no durability. NULL on
+ * a key of another role or none, or terms naming mainnet (network 0) or an
+ * unknown network. */
+gz_tw_engine *gz_tw_engine_new(const gz_sg_tw_key *tower_key, const gz_tw_terms *terms,
                                gz_tw_persist_fn persist, void *persist_ctx);
 void gz_tw_engine_free(gz_tw_engine *e);
 void gz_tw_engine_tower_key(const gz_tw_engine *e, uint8_t out[33]);
@@ -364,12 +367,27 @@ void gz_tw_digest_check(const uint8_t session[32], const uint8_t challenge[32], 
                         const uint8_t answer[32], uint8_t out[32]);
 void gz_tw_digest_status(const uint8_t session[32], const uint8_t challenge[32], uint32_t tip_height,
                          const uint8_t tip_hash[32], uint32_t blob_count, uint8_t out[32]);
-/* BIP 340 over a 32-byte digest, for the client side and tests. */
-int gz_tw_sign(const secp256k1_context *ctx, const uint8_t secret[32], const uint8_t digest[32], uint8_t sig[64]);
+/* The digests' preimages, for signing through signer/ (gz_sg_tw_sign with
+ * the matching GZ_SG_TW_* kind). Each fills p and returns its length; each
+ * digest above is TH(its tag, its preimage). */
+size_t gz_tw_pre_session(const uint8_t tower_key[33], const uint8_t session[32], uint32_t size,
+                         uint8_t p[GZ_SG_TW_PRE_MAX]);
+size_t gz_tw_pre_store(const uint8_t locator[16], uint8_t kind, uint32_t retain_until, const uint8_t blob_hash[32],
+                       uint8_t p[GZ_SG_TW_PRE_MAX]);
+size_t gz_tw_pre_extend(const uint8_t tower_key[33], const uint8_t session[32], const uint8_t locator[16],
+                        uint32_t retain_until, uint8_t p[GZ_SG_TW_PRE_MAX]);
+size_t gz_tw_pre_delete(const uint8_t tower_key[33], const uint8_t session[32], const uint8_t locator[16],
+                        uint8_t p[GZ_SG_TW_PRE_MAX]);
+size_t gz_tw_pre_query(const uint8_t tower_key[33], const uint8_t session[32], const uint8_t challenge[32],
+                       const uint8_t locator[16], uint8_t p[GZ_SG_TW_PRE_MAX]);
+size_t gz_tw_pre_ack(const uint8_t session[32], const uint8_t locator[16], uint8_t kind, uint32_t retain_until,
+                     uint32_t start_height, const uint8_t blob_hash[32], uint8_t p[GZ_SG_TW_PRE_MAX]);
+size_t gz_tw_pre_check(const uint8_t session[32], const uint8_t challenge[32], const uint8_t locator[16],
+                       const uint8_t answer[32], uint8_t p[GZ_SG_TW_PRE_MAX]);
+size_t gz_tw_pre_status(const uint8_t session[32], const uint8_t challenge[32], uint32_t tip_height,
+                        const uint8_t tip_hash[32], uint32_t blob_count, uint8_t p[GZ_SG_TW_PRE_MAX]);
 int gz_tw_verify(const secp256k1_context *ctx, const uint8_t xonly[32], const uint8_t digest[32],
                  const uint8_t sig[64]);
-/* The x-only key of a secret (32 bytes) and the compressed key (33). */
-int gz_tw_pubkeys(const secp256k1_context *ctx, const uint8_t secret[32], uint8_t xonly[32], uint8_t compressed[33]);
 /* Verifies a tower signature with the tower's compressed key (its x-only form). */
 int gz_tw_verify_tower(const secp256k1_context *ctx, const uint8_t tower_key[33], const uint8_t digest[32],
                        const uint8_t sig[64]);
