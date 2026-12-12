@@ -421,6 +421,64 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
+  # --- the onion differential (gate B0-9, row 247): a long run, a fresh seed ------
+  # Gazpacho's BOLT 4 onion against Electrum's (vendored in tests/onion/electrum,
+  # pinned by hash; nothing fetched), under ASan+UBSan. ctest's onion_diff is the
+  # short run with a fixed seed; this one draws a new seed each night and prints
+  # it, so a disagreement is replayed with --seed. Not required.
+  onion-diff:
+    name: onion differential
+    needs: [plan, fuzz]
+    if: ${{ !cancelled() && needs.plan.outputs.run_fuzz == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: The nightly run's deadline (6 h 30 min from its start)
+        env:
+          DEADLINE: ${{ needs.plan.outputs.deadline }}
+        run: |
+          echo "$DEADLINE" | grep -Eqx '[0-9]*' || { echo "::error::bad deadline: $DEADLINE"; exit 1; }
+          echo "GZ_DEADLINE=$DEADLINE" >> "$GITHUB_ENV"
+          [ -n "$DEADLINE" ] || exit 0
+          left=$(( (DEADLINE - $(date -u +%s)) / 60 ))
+          echo "$left minutes left before the nightly run's deadline"
+          [ "$left" -ge 30 ] || { echo "::error::the nightly run's deadline is near ($left min left): this job does not start"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: .deep-ci
+          sparse-checkout: tools/deep-checks.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y cmake libssl-dev libcurl4-openssl-dev
+      - name: Build the onion and its differential tool (ASan+UBSan)
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DGZW_BREAK_CHECKS=OFF -DGZ_SANITIZE=ON -DGZ_VALGRIND_TESTS=OFF
+          cmake --build build -j --target onion_diff_tool
+      - name: The differential, a fresh seed
+        env:
+          SUITE: ${{ needs.plan.outputs.suite }}
+        run: |
+          out="$RUNNER_TEMP/out"; mkdir -p "$out"
+          cases=3000; tlv=100000
+          [ "$SUITE" != smoke ] || { cases=200; tlv=10000; }   # a pull request's smoke set: a few minutes
+          b=60; d=${GZ_DEADLINE:-}; [ -z "$d" ] || { l=$(( (d - $(date -u +%s)) / 60 )); [ "$l" -ge "$b" ] || b=$(( l > 1 ? l : 1 )); }   # the nightly deadline
+          python3 -I .deep-ci/tools/deep-checks.py run onion-diff "$out" --budget "$b" -- \
+            python3 -I tests/onion/onion_diff.py build/core/onion/onion_diff_tool --cases "$cases" --tlv "$tlv"
+          tail -n 12 "$out/log.txt" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: deep-onion-diff
+          path: ${{ runner.temp }}/out
+          retention-days: 14
+          if-no-files-found: warn
+
   # --- mutation: every tool's list split into shards -----------------------------
   mutation:
     name: mutation (${{ matrix.tool }} ${{ matrix.shard }})
@@ -973,7 +1031,7 @@ jobs:
   # --- every shard's result in one table ---------------------------------------------
   summary:
     name: summary
-    needs: [plan, fuzz-build, fuzz, mutation, valgrind, valgrind-ctime, openssl-msan, msan, sanitizers, tsan, regtest]
+    needs: [plan, fuzz-build, fuzz, onion-diff, mutation, valgrind, valgrind-ctime, openssl-msan, msan, sanitizers, tsan, regtest]
     if: always() && needs.plan.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 10

@@ -104,6 +104,8 @@ TOOLS = {
                     survivor=r"^(\S+)\s+SURVIVED\b"),
     "signer": dict(script="tools/mutate-signer.py", list="signer/tests/mutants.txt", sep="\t", base="", esc="module",
                    shards=3, prep=None, cmd=["{src}", "{work}", "-j", "{jobs}"], survivor=r"^SURVIVED (\S+)"),
+    "onion": dict(script="tools/mutate-onion.py", list="tests/onion/onion_mutants.txt", sep="\t", base="", esc="module",
+                  shards=2, prep=None, cmd=["{src}", "{work}", "-j", "{jobs}"], survivor=r"^SURVIVED (\S+)\s*$"),
     "lobby": dict(script="tools/lobby-mutate.py", list=None, shards=6, prep="secp", survivor=r"^SURVIVED (.+?) \| ",
                   generated=True),
     "journal": dict(script="tests/journal/mutate.py", list=None, shards=1, prep="full", whole=True,
@@ -129,6 +131,7 @@ TEST_FILES = {
     "exit": ["tests/exit/*"],
     "funding": ["tests/funding/*"],
     "signer": ["signer/tests/*", "tests/tools/test_check_*"],
+    "onion": ["tests/onion/*", "tests/onion/electrum/*"],
     "lobby": ["tests/lobby/*"],
     "journal": ["tests/journal/*", "tools/gz-journal.c"],
 }

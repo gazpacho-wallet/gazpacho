@@ -1,0 +1,40 @@
+# Mutants of the BOLT 4 onion (core/onion/onion.c) for tools/mutate-onion.py: NAME, FILE, OLD, NEW,
+# [OCCURRENCE], tab-separated; in OLD and NEW, \n stands for a newline and \\ for a backslash.
+# Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.
+# Each is run against test_onion (BOLT 4's vector and the unit checks) and the differential
+# (onion_diff, Electrum's onion); the tool says which killed it. Gate B0-9: the differential must
+# kill every mutant that test_onion misses.
+chacha-counter-stuck	core/onion/onion.c	        st[12]++;\n	\n
+bigsize-len-edge	core/onion/onion.c	return v < 0xfd ? 1u	return v <= 0xfd ? 1u
+bigsize-get-nonminimal	core/onion/onion.c	    if (*v < (n == 3 ? 0xfdu : n == 5 ? 0x10000u : 0x100000000ull)) return 0;\n	\n
+bigsize-get-min3-edge	core/onion/onion.c	(*v < (n == 3 ? 0xfdu :	(*v < (n == 3 ? 0xfcu :
+bigsize-get-min5-edge	core/onion/onion.c	n == 5 ? 0x10000u :	n == 5 ? 0xffffu :
+bigsize-get-min9-edge	core/onion/onion.c	0x100000000ull)) return 0;	0xffffffffull)) return 0;
+bigsize-get-truncated	core/onion/onion.c	    if (len < n) return 0;\n	\n
+filler-last-hop-too	core/onion/onion.c	    for (i = 0; i + 1 < n; i++) {\n        /* hop i's view	    for (i = 0; i < n; i++) {\n        /* hop i's view
+build-total-edge	core/onion/onion.c	        if (total > GZ_ONION_HOPS_LEN) return GZ_ONION_E_ARG;	        if (total >= GZ_ONION_HOPS_LEN) return GZ_ONION_E_ARG;
+build-hops-limit-off	core/onion/onion.c	n == 0 || n > GZ_ONION_MAX_HOPS ||	n == 0 || n > GZ_ONION_MAX_HOPS + 1 ||
+build-short-payload	core/onion/onion.c	        if (!hops[i].payload || hops[i].len < 2) return GZ_ONION_E_ARG;	        if (!hops[i].payload || hops[i].len < 1) return GZ_ONION_E_ARG;
+build-pad-key-ss	core/onion/onion.c	    gen_key("pad", session_key, key);	    gen_key("pad", ss[0], key);
+build-filler-skipped	core/onion/onion.c	        if (i == n - 1 && fl) memcpy(mix + GZ_ONION_HOPS_LEN - fl, fill, fl);	        if (i == n - 1 && fl > shift[0]) memcpy(mix + GZ_ONION_HOPS_LEN - fl, fill, fl);
+peel-version-unchecked	core/onion/onion.c	    if (in[0] != 0) return GZ_ONION_E_VERSION;\n	\n
+peel-key-unchecked	core/onion/onion.c	    if (!secp256k1_ec_pubkey_parse(ctx, &pk, point, 33)) return GZ_ONION_E_KEY;\n    if (ecdh->ecdh	    (void)secp256k1_ec_pubkey_parse(ctx, &pk, point, 33);\n    if (ecdh->ecdh
+peel-hmac-short	core/onion/onion.c	!ct_equal(hmac, mac, 32)	!ct_equal(hmac, mac, 31)
+peel-hmac-over-short	core/onion/onion.c	    gz_onion_hmac(key, 32, hops, GZ_ONION_HOPS_LEN, GZ_ONION_RULE	    gz_onion_hmac(key, 32, hops, GZ_ONION_HOPS_LEN - 1, GZ_ONION_RULE
+peel-len-one	core/onion/onion.c	plen < 2 || plen > GZ_ONION_HOPS_LEN	plen < 1 || plen > GZ_ONION_HOPS_LEN
+peel-largest-refused	core/onion/onion.c	hdr + (size_t)plen + 32u > GZ_ONION_HOPS_LEN) goto done;	hdr + (size_t)plen + 32u >= GZ_ONION_HOPS_LEN) goto done;
+peel-final-short	core/onion/onion.c	out->final = (uint8_t)ct_equal(buf + hdr + plen, zero, 32);	out->final = (uint8_t)ct_equal(buf + hdr + plen, zero, 31);
+peel-next-hmac-off	core/onion/onion.c	memcpy(out->next + 34 + GZ_ONION_HOPS_LEN, buf + hdr + plen, 32);	memcpy(out->next + 34 + GZ_ONION_HOPS_LEN, buf + hdr + plen + 1, 32);
+tu-nonminimal	core/onion/onion.c	if (n > max || (n > 0 && b[0] == 0)) return 0;	if (n > max) return 0;
+tu-max-plus-one	core/onion/onion.c	if (n > max || (n > 0 && b[0] == 0)) return 0;	if (n > max + 1 || (n > 0 && b[0] == 0)) return 0;
+tlv-duplicates	core/onion/onion.c	if (any && type <= prev) goto bad;	if (any && type < prev) goto bad;
+tlv-length-overrun	core/onion/onion.c	        if (l > len - o) goto bad;\n	        if (l > len - o + 1) goto bad;\n
+tlv-scid-long	core/onion/onion.c	            if (l != 8) goto bad;	            if (l < 8) goto bad;
+tlv-cltv-wide	core/onion/onion.c	            if (!get_tu(in + o, l, 4, &v)) goto bad;	            if (!get_tu(in + o, l, 8, &v)) goto bad;
+tlv-unknown-even	core/onion/onion.c	            if (GZ_ONION_RULE(GZ_ONION_RULE_TLV) && (type & 1u) == 0) goto bad;	            if (GZ_ONION_RULE(GZ_ONION_RULE_TLV) && (type & 1u) == 0 && type > 255) goto bad;
+tlv-cltv-optional	core/onion/onion.c	    if (!has_amt || !has_cltv) goto bad;	    if (!has_amt) goto bad;
+tlv-forward-pd	core/onion/onion.c	    if (!final && (!p->has_scid || p->has_payment_data)) goto bad;	    if (!final && !p->has_scid) goto bad;
+tlv-final-scid	core/onion/onion.c	    if (final && p->has_scid) goto bad;\n	\n
+write-pd-length	core/onion/onion.c	        out[o++] = (uint8_t)(32 + n);	        out[o++] = (uint8_t)(32 + tu_len(p->amt_msat));
+write-both	core/onion/onion.c	(p->has_scid && p->has_payment_data)) return GZ_ONION_E_ARG;	(p->has_scid && p->has_payment_data && p->scid == 0)) return GZ_ONION_E_ARG;
+write-tu-len-byte	core/onion/onion.c	    while (v) {\n        n++;\n        v >>= 8;	    while (v > 0xff) {\n        n++;\n        v >>= 8;
