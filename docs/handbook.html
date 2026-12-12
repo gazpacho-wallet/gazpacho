@@ -13229,7 +13229,7 @@ docs/      plan, assessment, user guides
 <p>The owner calls today's build <strong>the first milestone</strong> and the full feature set <strong>the real 1.0</strong> (tentative Q21 (a), 2026-12-09; <code>full-scope/README.md</code> 1.1). This file lists every measure of the specifications and design notes that exists only because of the first milestone's choices, every place it is marked, and what replaces it. The marker is defined in <code>spec/PROTOCOL.md</code> 14 and in <code>CONTRIBUTING.md</code>; <code>tools/check-milestone-marks.py</code> checks that every marker has its row in section 2 and every row its marker.</p>
 <p><strong>How to read a marker.</strong> The rule it marks stays in force for the first milestone. It is not a design for the real 1.0: a design for the real 1.0 starts from the file named under "Designed in", never from the marked text.</p>
 <p><strong>Old release names.</strong> "1.0.0" in the specifications means the first milestone; "1.1.0" names features now in the real 1.0. Where such a statement is itself a measure it is marked; the other mentions are labels (<code>spec/PROTOCOL.md</code> 14).</p></div>
-<details id="c30-1-the-measures"><summary>1. The measures</summary><div class="body"><p>16 measures, 55 markers.</p>
+<details id="c30-1-the-measures"><summary>1. The measures</summary><div class="body"><p>16 measures, 57 markers.</p>
 <div class="tw"><table>
 <thead>
 <tr>
@@ -13286,7 +13286,7 @@ docs/      plan, assessment, user guides
 <td><code>docs/full-scope/02-liquidity-sales.md</code> 4; <code>docs/full-scope/04-rotation-laddering.md</code> 10</td>
 <td>K &gt; 1 sales (full-scope 02), spec first</td>
 <td>Owner decision 5; Q21 (a), row 270</td>
-<td>MT-14, MT-21, MT-22, MT-23, MT-49</td>
+<td>MT-14, MT-21, MT-22, MT-23, MT-49, MT-61</td>
 </tr>
 <tr>
 <td>No liquidity sales; receiving room fixed for the factory's life</td>
@@ -13349,7 +13349,7 @@ docs/      plan, assessment, user guides
 <td><code>docs/full-scope/05-member-cap.md</code> 6.2</td>
 <td>05's payout counting, then the 64-member stage</td>
 <td>—</td>
-<td>MT-32</td>
+<td>MT-32, MT-62</td>
 </tr>
 <tr>
 <td>Release names: "1.0.0" is the first milestone, "1.1.0" holds real-1.0 features</td>
@@ -14009,6 +14009,28 @@ docs/      plan, assessment, user guides
 <td><code>spec/terms.md</code> 4.2a</td>
 <td>when no design-2 factory saved under rule 0 is live</td>
 <td>OD-16</td>
+</tr>
+<tr>
+<td>MT-61</td>
+<td><code>docs/design-2026-12/SIGNING-64.md</code> section 9</td>
+<td>section 3's round sizes and 7.2's engine ceilings, counted for one-member advanceless trees</td>
+<td>One member per leaf (K = 1)</td>
+<td>Owner decision 5 and 9: with no sales and every interior level fixed, a round signs only the creation tree and its payouts</td>
+<td>item and slot counts with shared leaves (K &gt; 1), their sale steps and the timed layer if taken in, recomputed before any K &gt; 1 round</td>
+<td><code>docs/full-scope/02-liquidity-sales.md</code> 4; <code>docs/full-scope/03-timed-levels.md</code> 4</td>
+<td>Slice 6a's spec</td>
+<td>Owner decision 5; Q21 (a), row 270</td>
+</tr>
+<tr>
+<td>MT-62</td>
+<td><code>docs/design-2026-12/SIGNING-64.md</code> section 7.8</td>
+<td>the host's term maximum and the member's accepted maximum held at the largest size proven on signet</td>
+<td>Member cap of 23 (about 10 with payouts)</td>
+<td>Plan draft 5, Slice 2b's interim cap (B-R2-L3): the engine supports 64 before any 64-member factory has run on signet</td>
+<td>64 members once Slice 7's signet run graduates; 127 only after its measurements</td>
+<td><code>docs/full-scope/05-member-cap.md</code> 11</td>
+<td>Slice 7's graduation</td>
+<td>rows 19, 111, 117</td>
 </tr>
 </tbody>
 </table></div></div></details>

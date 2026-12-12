@@ -17,6 +17,7 @@ These documents close out the design before review. Code will be built from them
 | [SOURCES.md](SOURCES.md) | Which sources count, in which order, and every source read, with its date | Owner-approved order 2026-12-06 |
 | [INVERSION-PLACEMENT.md](INVERSION-PLACEMENT.md) | Where the end-date payouts (the inversion) belong, from the designer's own words: today's build and the real 1.0 | Research note, 2026-12-10; for review |
 | [REAL-PAYOUT.md](REAL-PAYOUT.md) | The real 1.0's payouts at the leaf kickoff above a timed leaf, and the coinless member frozen there: the designer's baseline, every candidate (floor payouts, member-keyed bump outputs, fee ladders, reserve coins) checked against the study, and the payout invariant for sales | PROPOSED, 2026-12-10; for two reviews and the owner |
+| [SIGNING-64.md](SIGNING-64.md) | Slice 2b's design pass: what changes in the signing engine for a 64-member factory (sets, ceilings, a sparse slot pool, message bounds, M2 at the open, timeouts, kill points, the channel table), with measurements of today's code and the 64-process regtest | PROPOSED, 2026-12-12; for two SAFE reviews before code |
 
 ## What changed on 2026-12-06 and 2026-12-07, and why
 
