@@ -347,7 +347,8 @@ typedef struct {
     } lwc[CHP_LWC_MAX];
     uint32_t n_lwc;
     struct gz_node *node;           /* the node the channel's gate asks (chanpart.c chp_gate); set at activation */
-    int gf_raised;                  /* CN-18: gate_failed raised and the leave asked for, this run */
+    int gf_raised;                  /* CN-18: gate_failed raised, this run */
+    int gf_queued;                  /* CN-18: the leave by the held path queued with the exit slot, this run */
 } chp_chan_t;
 
 /* ---- the payment part (chanpart.c; SL2-E2b): the payment engine over the
@@ -1153,7 +1154,7 @@ void gz_xs_want_plan(gz_node_t *c, const uint8_t scope[32]);
 /* CN-18 (safety-rule.md 12): the member's factory holds a balance and failed the zero-balance gate; leave it alone
  * by its held path. Kept for the run (the channel part asks again at every start); the exit engine begins it with
  * reason gate_failed at the next tip, in its own bracket, once a current plan is held and the chain is known. */
-void gz_xs_gate_failed(gz_node_t *c, const uint8_t scope[32]);
+int gz_xs_gate_failed(gz_node_t *c, const uint8_t scope[32]);
 /* CN-18: 1 when a member's channel in that factory is frozen because the factory failed the gate (chanpart.c). */
 int gz_chp_gate_failed(const gz_node_t *c, const uint8_t scope[32]);
 /* CN-18: the gate_failed attention item (at_risk, local-api.md 11.4), "att_gf_" and 16 hex digits of the channel id,

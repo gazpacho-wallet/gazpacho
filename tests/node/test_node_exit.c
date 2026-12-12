@@ -1886,6 +1886,33 @@ static void test_gate_failed_leave(void)
     h_free(&h);
 }
 
+/* ---- CN-18 (revcna L-2): a full table of leaves not yet started drops none of them for a new one; a done entry
+ * is taken first ---- */
+static void test_gate_failed_full(void)
+{
+    h_t h;
+    gz_node_t *n;
+    uint8_t sc[32];
+    node_with_exits(&h, 0, 1);
+    n = (gz_node_t *)h.n;
+    for (int k = 0; k < GZ_NODE_EXIT_PLANS; k++) {
+        memset(sc, 0x40 + k, sizeof sc);
+        CHECK(gz_xs_gate_failed(n, sc) == 1);
+    }
+    memset(sc, 0x20, sizeof sc);
+    CHECK(gz_xs_gate_failed(n, sc) == 0);                      /* full of pending leaves: refused, asked again */
+    for (int k = 0; k < GZ_NODE_EXIT_PLANS; k++)
+        CHECK(n->xs_gf[k].used && !n->xs_gf[k].done && n->xs_gf[k].scope[0] == 0x40 + k);   /* none dropped */
+    n->xs_gf[5].done = 1;                                      /* that factory's exit started */
+    CHECK(gz_xs_gate_failed(n, sc) == 1);
+    CHECK(n->xs_gf[5].used && !n->xs_gf[5].done && n->xs_gf[5].scope[0] == 0x20);
+    for (int k = 0; k < GZ_NODE_EXIT_PLANS; k++)
+        if (k != 5) CHECK(n->xs_gf[k].scope[0] == 0x40 + k && !n->xs_gf[k].done);
+    memset(sc, 0x40, sizeof sc);
+    CHECK(gz_xs_gate_failed(n, sc) == 1);                      /* queued already */
+    h_free(&h);
+}
+
 /* ---- CN-18: a host's node never leaves by it (the rule is the member's) ---- */
 static void test_gate_failed_host(void)
 {
@@ -1935,6 +1962,7 @@ int main(void)
     test_close_held_leave();
     test_close_basis_at_live();
     test_gate_failed_leave();
+    test_gate_failed_full();
     test_gate_failed_host();
     free(EXIT_MEM);
     free(CL_MEM);

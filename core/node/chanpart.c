@@ -125,6 +125,7 @@ static uint64_t chp_fee_ceiling(const gz_node_t *c, const uint8_t scope[32])
 #define CHP_CMD_FEE 0x7e92u
 #define CHP_CMD_STATUS 0x7e93u
 #define CHP_CMD_ADD 0x7e94u
+#define CHP_CMD_GATE 0x7e95u
 
 static chp_t *P(gz_node_t *c) { return c->chp; }
 
@@ -2848,6 +2849,17 @@ static gz_status_t cmd_add(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
     return result(out, cmd, 200, NULL);
 }
 
+/* CHP_CMD_GATE {12 one byte, 1 or 0}: from now on, every channel's factory
+ * fails the zero-balance gate (1), as --test-gate-failed does at the start,
+ * or passes it again (0): the mid-session answer of CN-18 (revcnb M-3). */
+static gz_status_t cmd_gate(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
+{
+    gz_bytes_t v;
+    if (!fix(cmd, 12, 1, &v) || v.data[0] > 1) return result(out, cmd, 400, "bad_flag");
+    c->cfg.test_gate_failed = v.data[0];
+    return result(out, cmd, 200, NULL);
+}
+
 /* CHP_CMD_STATUS {12 channel id or its first bytes}: one line. */
 static gz_status_t cmd_status(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
 {
@@ -2903,6 +2915,7 @@ static gz_status_t on_command(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *ou
     case CHP_CMD_FEE: return cmd_fee(c, cmd, out);
     case CHP_CMD_STATUS: return cmd_status(c, cmd, out);
     case CHP_CMD_ADD: return cmd_add(c, cmd, out);
+    case CHP_CMD_GATE: return cmd_gate(c, cmd, out);
     }
 #endif
     switch (code) {
@@ -3056,11 +3069,14 @@ static gz_status_t gate_failed_check(gz_node_t *c, gz_action_list_t *out)
     gz_status_t st = GZ_OK;
     for (int i = 0; i < GZ_NODE_MAX_CHANNELS && st == GZ_OK; i++) {
         chp_chan_t *k = &p->ch[i];
-        if (!k->used || !k->active || k->role != GZ_CH_SIDE_MEMBER || k->gf_raised || !gz_che_frozen(&k->e)) continue;
+        if (!k->used || !k->active || k->role != GZ_CH_SIDE_MEMBER || !gz_che_frozen(&k->e)) continue;
+        /* asked again at every event until the exit slot has room (revcna L-2) */
+        if (!k->gf_queued) k->gf_queued = gz_xs_gate_failed(c, k->scope);           /* RULE-NODE:CN18_LEAVE */
+        if (k->gf_raised) continue;
         k->gf_raised = 1;
-        gz_xs_gate_failed(c, k->scope);                                              /* RULE-NODE:CN18_LEAVE */
         st = gz_view_attention_gate_failed(c, k->scope, k->channel_id, out);                         /* RULE-NODE:CN18_ALERT */
-        if (st == GZ_OK) st = log_line(out, "chan-gate-failed", k, "what=frozen leave=held_path");
+        if (st == GZ_OK) st = log_line(out, "chan-gate-failed", k, k->gf_queued ? "what=frozen leave=held_path"
+                                                                                : "what=frozen leave=waits_room");
     }
     return st;
 }

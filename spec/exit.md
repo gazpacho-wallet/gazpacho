@@ -751,7 +751,7 @@ d is the depth of the deepest leaf the terms' shape table allows for the lobby's
 | `host_silent` | No valid message from the host for `HOST_SILENT_OFFER` blocks (or `HOST_SILENT_WD` in the wind-down) | **Offer** leaving now at a fee, or waiting for E at no fee beyond anchors (open point 6). Waiting is safe only if the wallet or a watcher keeps running at least once per watch interval (O-1); the offer says so | Leave alone |
 | `left_behind` | The group rotated without this member | Show it; wait for the host's forced exit or E | Leave alone by `leave_by` |
 | `user` | The person asked (`local-api.md` 16.3) | Leave alone | Leave alone |
-| `gate_failed` | The factory holds a balance and no longer passes the zero-balance gate (`channel.md` CN-18; `safety-rule.md` 12): the channel freezes and `gate_failed` is raised | Leave alone at once by the held path, at the next tip; a cooperative close paying at least the owed amount, buried first, still ends the exit (2026-12-12, D-cn18-2) | Leave alone (unreachable while no INTERIM factory holds a balance) |
+| `gate_failed` | The factory holds a balance and no longer passes the zero-balance gate (`channel.md` CN-18; `safety-rule.md` 12): the channel freezes and `gate_failed` is raised | Leave alone at once by the held path, at the next tip. No close is signed while the channel is frozen (`close.md` CCL-7, D-cn18-4); a close signed before the freeze and buried first still ends the exit, as any confirmed spend of the path does (2026-12-12, D-cn18-2) | Leave alone (unreachable while no INTERIM factory holds a balance) |
 
 A breach is not a trigger: the watch engine answers it (section 8).
 

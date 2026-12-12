@@ -548,19 +548,25 @@ static gz_status_t xs_retry(gz_node_t *c, gz_action_list_t *out)
 
 /* ---- CN-18: leaving alone a factory that failed the gate with a balance held ---- */
 
-void gz_xs_gate_failed(gz_node_t *c, const uint8_t scope[32])
+/* 1: queued (or queued already, or nothing to queue: no exit engine, a host); 0: every entry holds a leave not yet
+ * started, none is dropped for it (revcna L-2), and the caller asks again later. A free entry first, then one whose
+ * leave is done. */
+int gz_xs_gate_failed(gz_node_t *c, const uint8_t scope[32])
 {
-    size_t free_at = GZ_NODE_EXIT_PLANS;
-    if (!gz_xs_on(c) || c->cfg.host) return;
+    size_t free_at = GZ_NODE_EXIT_PLANS, done_at = GZ_NODE_EXIT_PLANS;
+    if (!gz_xs_on(c) || c->cfg.host) return 1;
     for (size_t k = 0; k < GZ_NODE_EXIT_PLANS; k++) {
-        if (c->xs_gf[k].used && memcmp(c->xs_gf[k].scope, scope, 32) == 0) return;
+        if (c->xs_gf[k].used && memcmp(c->xs_gf[k].scope, scope, 32) == 0) return 1;
         if (!c->xs_gf[k].used && free_at == GZ_NODE_EXIT_PLANS) free_at = k;
+        if (c->xs_gf[k].used && c->xs_gf[k].done && done_at == GZ_NODE_EXIT_PLANS) done_at = k;
     }
-    if (free_at == GZ_NODE_EXIT_PLANS) free_at = 0;   /* never more factories than plans; the oldest gives way */
+    if (free_at == GZ_NODE_EXIT_PLANS) free_at = done_at;   /* RULE-NODE:CN18_REUSE_DONE */
+    if (free_at == GZ_NODE_EXIT_PLANS) return 0;
     c->xs_gf[free_at].used = 1;
     c->xs_gf[free_at].done = 0;
     c->xs_gf[free_at].said = 0;
     memcpy(c->xs_gf[free_at].scope, scope, 32);
+    return 1;
 }
 
 /* A line for why entry k's leave waits, once per reason this run. */
@@ -574,9 +580,12 @@ static gz_status_t xs_gf_note(gz_node_t *c, size_t k, const char *what, uint64_t
 
 /* At a tip: each factory that failed the gate with a balance held, left alone at once by its held path
  * (safety-rule.md 12; exit.md 6.3): exit_started with reason gate_failed. Unlike the person's leave-alone, no
- * preview, no M5 recheck (the plan was made with the channel, design 2) and no close_held pause: a cooperative close
- * paying at least the owed amount, buried first, still ends the exit (close.md, CCL-7). Not now (no current plan,
- * no tip, the exit budget full): a line, and again at the next tip. */
+ * preview, no confirm and no close_held pause. No M5 recheck either: the held set no longer reads as design 2,
+ * but the held plan is the member's only path out, and what it signs is unchanged from the plan made with the
+ * channel; nothing new is signed for it (revcnb N-1). While frozen the member signs no
+ * close (CCL-7, D-cn18-4); a close signed before the freeze and buried first still ends the exit, as any
+ * confirmed spend of the path does. Not now (no current plan, no tip, the exit budget full): a line, and again at
+ * the next tip. */
 static gz_status_t xs_gate_failed_leave(gz_node_t *c, gz_action_list_t *out)
 {
     gz_status_t st = GZ_OK;

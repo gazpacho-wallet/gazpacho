@@ -16,7 +16,10 @@ sat, restarts with its factory failing the zero-balance gate
 change). Its channel freezes: gate_failed is raised once, payments stop (its
 invoice refused), and the 4,200 it is owed stays on both ends of the channel.
 The freeze is derived again at every start: a second start under the failed
-gate freezes again; a start whose gate passes does not.
+gate freezes again; a start whose gate passes does not. Then mid-session
+(CHP_CMD_GATE): the gate fails while the payee runs; the host's next offer
+freezes it, the 4,200 stays, a new invoice is refused 409 not_live, and a
+tip queues the leave alone by the held path.
 
 Usage: pay_live.py <gazpacho-test> <workdir>"""
 import os
@@ -208,7 +211,17 @@ def run(exe, work, logs, procs):
           "CN-18: the payee is still owed its 4,200 sat on both ends (%s)" % ps.get("member_balance"))
     check(pb.count(r"node-log chan-gate-failed channel=%s " % cb) == 1, "CN-18: gate_failed raised once this run")
     _, r, why = call(pb, C.PAY_INVOICE, (12, u64(500)), (14, u64(3600)))
-    check(r is not None and r[0] != 201, "CN-18: payments stopped: the payee's invoice is refused (%s, %s)" % (r, why))
+    check(r is not None and r[0] == 409 and why == "not_live",
+          "CN-18: payments stopped: the payee's invoice is refused, 409 not_live (%s, %s)" % (r, why))
+    # and as a payer (revcna L-5): the payer's invoice paid from the frozen channel is refused before anything leaves
+    im, r, why = call(pa, C.PAY_INVOICE, (12, u64(400)), (14, u64(3600)))
+    dec = pa.wait_for(r"node-log pay-test-invoice decoded=([0-9a-f]{342})", start=im, timeout=5)
+    check(r is not None and r[0] == 201 and dec is not None, "CN-18: the payer issues an invoice of 400 (%s)" % (r,))
+    if dec:
+        _, r, why = call(pb, C.PAY_SEND, (12, bytes.fromhex(dec.group(1))), (14, u64(10000)), (16, u64(400)),
+                         (18, u64(410)))
+        check(r is not None and r[0] == 409 and why == "not_live",
+              "CN-18: the frozen payee cannot pay either, 409 not_live (%s, %s)" % (r, why))
     time.sleep(1)
     check(balances(hc) == now, "CN-18: nothing moved on either channel (%s)" % (now,))
     # derived again at every start: under the failed gate it freezes again; once the gate passes, it does not
@@ -226,6 +239,51 @@ def run(exe, work, logs, procs):
           "CN-18: no gate_failed when the gate passes")
     for p, who in ((hc, "host"), (pa, "payer"), (pb, "payee")):
         check(p.count(r"node-error") == 0, "%s: no node-error line after CN-18's starts" % who)
+
+    # CN-18 mid-session (revcnb M-3): the payee, not frozen, issues an invoice; then its factory fails the gate
+    # (CHP_CMD_GATE, as a builder change seen while running). The host's offer of the payment is the first credit
+    # asked: the node's gate answers GATE_FAILED, the payee freezes (not a failed channel: the offer is not taken),
+    # raises gate_failed once, and the 4,200 it holds stays on both ends. A tip then runs the leave alone by the
+    # held path, which waits for an exit plan (no factory here has one).
+    before = balances(hc)
+    im, r, why = call(pb, C.PAY_INVOICE, (12, u64(300)), (14, u64(3600)))
+    check(r is not None and r[0] == 201, "CN-18 mid-session: the payee issues an invoice while the gate passes (%s)" % (r,))
+    dec = pb.wait_for(r"node-log pay-test-invoice decoded=([0-9a-f]{342})", start=im, timeout=5)
+    gm, r, why = call(pb, C.CH_GATE, (12, bytes([1])))
+    check(r is not None and r[0] == 200, "CN-18 mid-session: the payee's factory now fails the gate (%s)" % (r,))
+    ps = status(pb, cb)
+    check(ps.get("frozen") == "0" and ps.get("credit_gate") == "0",
+          "CN-18 mid-session: not frozen before any credit is asked, the gate's answer now closed (%s/%s)"
+          % (ps.get("frozen"), ps.get("credit_gate")))
+    if dec:
+        _, r, why = call(pa, C.PAY_SEND, (12, bytes.fromhex(dec.group(1))), (14, u64(10000)), (16, u64(300)),
+                         (18, u64(310)))
+        check(r is not None and r[0] == 202, "CN-18 mid-session: the payer sends it (%s, %s)" % (r, why))
+    hit = pb.wait_for(r"node-log chan-gate-failed channel=%s .*what=frozen leave=held_path" % cb, start=gm, timeout=20)
+    check(hit is not None, "CN-18 mid-session: the host's offer freezes the payee's channel, gate_failed raised")
+    check(pb.wait_for(r"view kind=7 id=att_gf_[0-9a-f]{16} ", start=gm, timeout=10) is not None,
+          "CN-18 mid-session: the attention item gate_failed is emitted")
+    time.sleep(1)
+    ps = status(pb, cb)
+    check(ps.get("frozen") == "1" and ps.get("failed") == "0" and ps.get("gate") == "0",
+          "CN-18 mid-session: frozen, not failed, payments stopped (%s/%s/%s)"
+          % (ps.get("frozen"), ps.get("failed"), ps.get("gate")))
+    check(int(ps.get("member_balance", -1)) == 4200 and int(status(hc, cb).get("member_balance", -1)) == 4200,
+          "CN-18 mid-session: the payee still holds 4,200 on both ends, the 300 never credited (%s)"
+          % ps.get("member_balance"))
+    check(int(status(pa, ca).get("member_balance", -1)) <= before[0],
+          "CN-18 mid-session: nothing came back to the payer from the frozen payee")
+    _, r, why = call(pb, C.PAY_INVOICE, (12, u64(500)), (14, u64(3600)))
+    check(r is not None and r[0] == 409 and why == "not_live",
+          "CN-18 mid-session: a new invoice refused, 409 not_live (%s, %s)" % (r, why))
+    tm = pb.mark()
+    pb.send("tip 500")
+    check(pb.wait_for(r"node-log no-exit-plan: gate failed, leave alone waits for a plan scope=31313131 ", start=tm,
+                      timeout=10) is not None,
+          "CN-18 mid-session: the leave alone by the held path is queued for the factory (it waits for a plan)")
+    check(pb.count(r"node-log chan-gate-failed channel=%s " % cb) == 1, "CN-18 mid-session: gate_failed raised once")
+    for p, who in ((hc, "host"), (pa, "payer"), (pb, "payee")):
+        check(p.count(r"node-error") == 0, "%s: no node-error line after CN-18 mid-session" % who)
 
 
 if __name__ == "__main__":
