@@ -59,7 +59,9 @@ add_test(NAME exit_force COMMAND test_exit_force)
 # without it). Also runs the schedule switched off (forcing from
 # host_force_by) and requires the spare to be lost then.
 add_executable(force_regtest ${PROJECT_SOURCE_DIR}/tests/regtest/force_regtest.c)
-target_link_libraries(force_regtest PRIVATE gazpacho_exit gazpacho_channel gazpacho_tree_import)
+# the test keys and every signature: gazpacho_signer_exit_test_keys (signer/CMakeLists.txt; docs/notes/signer.md 7.1)
+target_link_libraries(force_regtest PRIVATE gazpacho_exit gazpacho_channel gazpacho_tree_import
+                      gazpacho_signer_exit_test_keys)
 target_compile_options(force_regtest PRIVATE ${GZ_NEW_CODE_WARNINGS})
 if(GZ_PYTHON3)
   add_test(NAME exit_force_regtest

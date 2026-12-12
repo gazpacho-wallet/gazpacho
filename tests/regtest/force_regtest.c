@@ -43,7 +43,7 @@
 #include "gazpacho/exit_engine.h"
 #include "gazpacho/exit_force.h"
 #include "gazpacho/tree_import.h"
-#include "superscalar/musig.h"
+#include "exit_test_keys.h"   /* the test keys and every signature, under signer/ (signer/tests) */
 
 #define N_MEMBERS 4u
 #define RATE 100u
@@ -55,7 +55,6 @@ static gz_tree_t TREE;
 static gz_tree_import_t IMPORT;
 static gz_payouts_t PAY;
 static uint8_t HOST[33], MEMBERS[GZ_TREE_MAX_MEMBERS][33], SCRIPTS[GZ_TREE_MAX_MEMBERS][34];
-static secp256k1_keypair KPS[GZ_TREE_MAX_MEMBERS + 1];
 static secp256k1_pubkey PKS[GZ_TREE_MAX_MEMBERS + 1];
 
 static int hexbyte(const char *s, uint8_t *out)
@@ -91,18 +90,8 @@ static int params_for(gz_tree_params_t *p)
 static int sign(uint32_t first, uint32_t count, const uint8_t *merkle, const uint8_t sighash[32],
                 const uint8_t spent_script[34], uint8_t sig[64])
 {
-    secp256k1_keypair kps[GZ_TREE_MAX_MEMBERS + 1];
-    secp256k1_pubkey pks[GZ_TREE_MAX_MEMBERS + 1];
-    musig_keyagg_t ka;
     secp256k1_xonly_pubkey x;
-    kps[0] = KPS[0];
-    pks[0] = PKS[0];
-    for (uint32_t i = 0; i < count; i++) {
-        kps[1 + i] = KPS[1 + first + i];
-        pks[1 + i] = PKS[1 + first + i];
-    }
-    return musig_aggregate_keys(test_ctx(), &ka, pks, (size_t)count + 1)
-           && musig_sign_taproot(test_ctx(), sig, sighash, kps, (size_t)count + 1, &ka, merkle)
+    return gzst_xk_sign_tree(test_ctx(), first, count, merkle, sighash, sig)
            && secp256k1_xonly_pubkey_parse(test_ctx(), &x, spent_script + 2)
            && secp256k1_schnorrsig_verify(test_ctx(), sig, sighash, 32, &x);
 }
@@ -125,7 +114,7 @@ static void keys(void)
         if (i == 0) snprintf(label, sizeof label, "host");
         else snprintf(label, sizeof label, "member %u factory", i);
         test_secret(label, sk);
-        if (!secp256k1_keypair_create(test_ctx(), &KPS[i], sk) || !secp256k1_keypair_pub(test_ctx(), &PKS[i], &KPS[i])) abort();
+        if (!gzst_xk_factory(test_ctx(), i, sk, &PKS[i])) abort();
         if (i == 0) test_pub(label, HOST);
         else test_pub(label, MEMBERS[i - 1]);
     }
@@ -138,15 +127,15 @@ static void keys(void)
     }
 }
 
-/* The secret of a BOLT 3 per-commitment key: basepoint secret + SHA256(pcp || basepoint). */
-static int derived_secret(const char *label, const uint8_t pcp[33], secp256k1_keypair *kp)
+/* A BOLT 3 per-commitment key's signature: basepoint secret + SHA256(pcp || basepoint), signed under signer/. */
+static int derived_sign(const char *label, const uint8_t pcp[33], const uint8_t sighash[32], uint8_t sig[64])
 {
     uint8_t sk[32], base[33], buf[66], t[32];
     test_secret(label, sk);
     test_pub(label, base);
     memcpy(buf, pcp, 33); memcpy(buf + 33, base, 33);
     gz_ch_sha256(buf, 66, t);
-    return secp256k1_ec_seckey_tweak_add(test_ctx(), sk, t) && secp256k1_keypair_create(test_ctx(), kp, sk);
+    return gzst_xk_sign_key(test_ctx(), sk, t, 0, sighash, sig);
 }
 
 /* The host's HTLC-timeout of the commitment's one HTLC, signed by member 1 and the host, and its anchor-only
@@ -157,18 +146,15 @@ static int htlc_timeout(const gz_ch_state_t *st, const gz_ch_commit_t *c)
     static gz_ch_htlc_tx_t h[GZ_CH_MAX_HTLC];
     gz_ch_tx_t signed_tx, child;
     gz_ch_out_t spent;
-    secp256k1_keypair mk, hk, ak;
-    uint8_t msig[64], hsig[64], sh[32], txid[32], ctxid[32], sk[32], xb[32], tw[32], aux[32] = {0};
+    uint8_t msig[64], hsig[64], sh[32], txid[32], ctxid[32], sk[32];
     uint8_t buf[GZ_CH_MAX_TX_BYTES], cbuf[512];
     size_t len, clen;
     uint32_t n = 0;
     uint64_t vs = 0;
-    secp256k1_xonly_pubkey x;
     if (gz_ch_build_htlc_txs(test_ctx(), st, c, h, GZ_CH_MAX_HTLC, &n) != GZ_CH_OK || n != 1 || h[0].is_success) return 0;
-    if (!derived_secret("member 1 htlc basepoint", st->pcp_host, &mk) || !derived_secret("host htlc basepoint", st->pcp_host, &hk))
+    if (!derived_sign("member 1 htlc basepoint", st->pcp_host, h[0].sighash, msig) ||
+        !derived_sign("host htlc basepoint", st->pcp_host, h[0].sighash, hsig))
         return 0;
-    if (!secp256k1_schnorrsig_sign32(test_ctx(), msig, h[0].sighash, &mk, aux) ||
-        !secp256k1_schnorrsig_sign32(test_ctx(), hsig, h[0].sighash, &hk, aux)) return 0;
     if (gz_ch_htlc_sig_check(test_ctx(), &h[0], c->remote_htlc, msig, 64) != GZ_CH_OK ||
         gz_ch_htlc_sig_check(test_ctx(), &h[0], c->local_htlc, hsig, 64) != GZ_CH_OK) { fprintf(stderr, "htlc: keys\n"); return 0; }
     if (gz_ch_htlc_finalize(test_ctx(), c, &h[0], msig, hsig, NULL, &signed_tx) != GZ_CH_OK) return 0;
@@ -176,14 +162,10 @@ static int htlc_timeout(const gz_ch_state_t *st, const gz_ch_commit_t *c)
     /* the child: the host's anchor key, BIP 86 */
     if (gz_ch_htlc_anchor_child(&h[0], &child, &vs) != GZ_CH_OK) return 0;
     test_secret("host anchor basepoint", sk);
-    if (!secp256k1_keypair_create(test_ctx(), &ak, sk) || !secp256k1_keypair_xonly_pub(test_ctx(), &x, NULL, &ak)) return 0;
-    secp256k1_xonly_pubkey_serialize(test_ctx(), xb, &x);
-    if (!secp256k1_tagged_sha256(test_ctx(), tw, (const unsigned char *)"TapTweak", 8, xb, 32) ||
-        !secp256k1_keypair_xonly_tweak_add(test_ctx(), &ak, tw)) return 0;
     spent.value = signed_tx.out[1].value; spent.len = signed_tx.out[1].len;
     memcpy(spent.script, signed_tx.out[1].script, spent.len);
     if (gz_ch_sighash(&child, &spent, 0, 0x00, NULL, sh) != GZ_CH_OK ||
-        !secp256k1_schnorrsig_sign32(test_ctx(), msig, sh, &ak, aux)) return 0;
+        !gzst_xk_sign_key(test_ctx(), sk, NULL, 1, sh, msig)) return 0;
     child.in[0].n_wit = 1; child.in[0].wit[0].len = 64; memcpy(child.in[0].wit[0].b, msig, 64);
     if (gz_ch_tx_serialize(&child, 1, cbuf, sizeof cbuf, &clen) != GZ_CH_OK || gz_ch_tx_txid(&child, ctxid) != GZ_CH_OK) return 0;
     printf("htlc txid ");
@@ -304,7 +286,7 @@ static int sweep(int leaf)
     uint64_t fee = (vsize * RATE + 999u) / 1000u;
     tx.out[0].value = s->out_amount[1] - fee;
     if (gz_ch_sighash(&tx, &spent, 0, 0x00, lh, sh) != GZ_CH_OK ||
-        !secp256k1_schnorrsig_sign32(test_ctx(), sig, sh, &KPS[0], NULL)) return 0;
+        !gzst_xk_sign_host(test_ctx(), sh, sig)) return 0;
     memcpy(tx.in[0].wit[0].b, sig, 64);
     if (gz_ch_tx_serialize(&tx, 1, buf, sizeof buf, &len) != GZ_CH_OK || gz_ch_tx_txid(&tx, txid) != GZ_CH_OK) return 0;
     printf("sweep txid ");

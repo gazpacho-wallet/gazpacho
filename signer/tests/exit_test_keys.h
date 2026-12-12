@@ -1,7 +1,8 @@
 /* Test signing for tests/regtest/exit_regtest.c: test only, never shipped.
  *
- * The regtest driver signs the factory's tree and a member's payout
- * children with the test keys of terms.md 11 (tests/tree/tree_test.h),
+ * The regtest drivers (exit_regtest.c, force_regtest.c) sign the factory's
+ * tree, a member's payout children and the channel's test transactions with
+ * the test keys of terms.md 11 (tests/tree/tree_test.h),
  * as the signer would. The key pairs and every signature are made here,
  * under signer/, so that no signing or secret-key symbol is used outside
  * it (docs/notes/signer.md 7.1; tools/check-signer-boundary.sh). The
@@ -35,5 +36,13 @@ int gzst_xk_sign_payout(const secp256k1_context *ctx, uint32_t m, const uint8_t 
 /* The host's BIP 340 signature of sighash with its factory key alone (no
  * aggregate): the host-alone spend a node must refuse (RD2-9). */
 int gzst_xk_sign_host(const secp256k1_context *ctx, const uint8_t sighash[32], uint8_t sig[64]);
+
+/* A BIP 340 signature of sighash with the test secret sk, first plus `add`
+ * (a BOLT 3 per-commitment tweak; NULL for none), then, with bip86, tweaked
+ * as a BIP 86 key path (TapTweak of its x-only key, no script tree). For the
+ * channel keys of tests/regtest/force_regtest.c (the HTLC-timeout's two
+ * signatures and its anchor child). 1 on success. */
+int gzst_xk_sign_key(const secp256k1_context *ctx, const uint8_t sk[32], const uint8_t *add, int bip86,
+                     const uint8_t sighash[32], uint8_t sig[64]);
 
 #endif
