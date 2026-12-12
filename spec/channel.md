@@ -688,7 +688,7 @@ In the project's tagged form: `[TAG] title — position — options — choice a
 | CN-OP-2 | Derivation branches of the member's channel keys, CH-18's family, the anchor key and the per-commitment seed | `docs/notes/keys.md` | Fix before any code (CH-18) |
 | CN-OP-3 | Amend `exit.md` CH-21: the host answers `close_request` only by publishing (13.1, D21; fix round 2, revcha R2-L2). Amend `exit.md` CH-23 to name this document's scripts (CN-D1), close open point 33 (CN-D4), and add the commitment fee to CH-14's host floor (EXIT-FEES section 9; 7.1) | Coordinator | After this draft's review |
 | CN-OP-4 | 1.1.0: moving the funding output; standard funding keys | 1.1.0 specification | Groundwork 2.3, decisions 1 to 3 |
-| CN-OP-5 | `close_answer_blocks` | `exit.md`; owner | 144 on signet |
+| CN-OP-5 | `close_answer_blocks` | `exit.md`; owner | 144 on signet. Specified 2026-12-12 (Slice 3, proposed): `exit.md` 4.3 `CLOSE_ANSWER_BLOCKS`, floor (D + 3)·A + M_host, and CH-21 |
 | CN-OP-6 | The member's own maximum for `W_host` and its minimum W | Owner; `terms.md` | W ≥ 144 signet, ≥ 2,016 mainnet (CH-15); `W_host` ≤ 144 |
 | CN-OP-7 | The member's default ladder rates and `R_rungs`, which fix `htlc_min` and `state_blob_size` | Owner; `exit.md` CH-5 | Until Q2 is answered: `R_rungs` = 1 at `penalty_rate` = 10 sat/vB (10.3a). After an answer (a): CH-5's rates, `R_rungs` = 8 |
 | CN-OP-8 | The rate R on the host's commitments (EXIT-FEES `[CRITICAL]`) | Owner | CN-15a works at any R |

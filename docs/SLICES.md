@@ -71,6 +71,8 @@ Needs the exit, watch and schedule engines (M3).
 
 **Done when:** the exit completes with the host gone, the amount equals what the member was owed, and the screen showed the dates correctly beforehand.
 
+The owner's re-slicing plan (adopted 2026-12-12) narrows Slice 3 to "leaving, small": a close request paid exactly, an in-host drain, and the dates with the host stopped. Its spec pass, proposed and not yet reviewed: `docs/SLICE-3-PLAN.md`.
+
 ## Later slices
 
 Rotation into the next factory (M4); paying and being paid across the wider Lightning network through the host's node; finding hosts through discovery (`spec/discovery.md`). Liquidity changes and timed levels are 1.1.0 (owner decision 9).
