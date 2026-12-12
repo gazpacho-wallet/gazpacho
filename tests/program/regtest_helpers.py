@@ -6,7 +6,7 @@ the Slice 1.5 tests lean on does what it claims, on real Bitcoin Core nodes.
 
 Core versions come from BITCOIN_BIN_DIR, GZ_BITCOIN_BIN and every
 GZ_BITCOIN_BIN_<x> (regtest_kit.core_bins); each case runs on every version
-found (R7, R8: 29.0 and 29.1). GZ_REQUIRE_CORE="29.0 29.1" makes a missing
+found (R7, R8: 29.0 and 29.2). GZ_REQUIRE_CORE="29.0 29.2" makes a missing
 version a failure, not a narrower run. Exits 77 (skipped) with no bitcoind.
 
   A. Nodes (Node, Net): every version at relay floors 1 and 0.1 sat/vB, all
@@ -481,8 +481,9 @@ def main():
     try:
         nodes = []
         for v, f in specs:
+            # Older versions run on purpose (their relay defaults); the newest meets the 29.2 floor.
             nodes.append(rk.Node(bins[v], work, "core%s-floor%s" % (v, f), floor=f,
-                                 incremental=0.5 if not nodes else None))
+                                 incremental=0.5 if not nodes else None, old_ok=v != versions[-1]))
             started.append(nodes[-1])
         net = rk.Net(nodes)
         net.mine(101)
@@ -499,7 +500,8 @@ def main():
         fspecs = [(versions[0], 1.0), (versions[-1], 0.1)]
         fnodes = []
         for v, f in fspecs:
-            fnodes.append(rk.Node(bins[v], work, "fill%s-floor%s" % (v, f), floor=f, maxmempool=5))
+            fnodes.append(rk.Node(bins[v], work, "fill%s-floor%s" % (v, f), floor=f, maxmempool=5,
+                                  old_ok=v != versions[-1]))
             started.append(fnodes[-1])
         fnet = rk.Net(fnodes)
         fnet.mine(101)

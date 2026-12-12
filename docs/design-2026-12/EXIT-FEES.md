@@ -258,7 +258,7 @@ All figures in sat. Shared nodes are paid once, not per member. In a cooperative
 
 Shared set-up:
 
-- Regtest with `GZ_BITCOIN_BIN` (Bitcoin Core 29.1 or later; F2 is repeated on the cluster-mempool release once shipped). One run uses a 28.x node for the 1 sat/vB relay rules.
+- Regtest with `GZ_BITCOIN_BIN` (Bitcoin Core 29.2 or later, the floor for CVE-2025-62861: mempool corruption on reorg (`tools/core-floor.py`); F2 is repeated on the cluster-mempool release once shipped). One run uses a 28.x node for the 1 sat/vB relay rules.
 - **The market** is a mining node started with `-blockmintxfee` = r. Changing r **restarts** that node, which keeps its mempool.
 - **The pinner** is a separate wallet. Its child is 1,000 vB at fee F_pin = r × (V_p + 1,000) − f_p − 1 (1.2), whose exact value each test states.
 - The member's wallet holds **no coins** unless a test says so.
