@@ -402,7 +402,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <a class="sec" href="#c30-4-permanent-rules-met-while-marking-left" title="4. Permanent rules met while marking, left unmarked">4. Permanent rules met while marking, left unmarked</a>
 <a class="sec" href="#c30-5-decisions" title="5. Decisions">5. Decisions</a></nav>
 <main>
-<p class="lead">Every project document in one file. Closed, it is a list of contents; open a line to read that part, or use "Open all" for the complete text. Built on 2026-12-11 from the repository's documents. The illustrated summary with diagrams is <a href="design.html">design.html</a>.</p>
+<p class="lead">Every project document in one file. Closed, it is a list of contents; open a line to read that part, or use "Open all" for the complete text. Built on 2026-12-12 from the repository's documents. The illustrated summary with diagrams is <a href="design.html">design.html</a>.</p>
 <section class="chapter" id="c1"><h2>Start here</h2><p class="desc">Terms, facts, decisions in force, and how sure we are of each claim.</p><p class="file">Gazpacho knowledge base · <code>docs/KNOWLEDGE-BASE.md</code></p>
 <div class="intro"><p>The single place to start. It gathers what has been learned and decided, says how sure we are of each thing, and points to the document that holds the detail. Updated 2026-11-12. Update it whenever a decision is made or a fact is checked.</p></div>
 <details id="c1-1-where-everything-is"><summary>1. Where everything is</summary><div class="body"><div class="tw"><table>
@@ -4570,7 +4570,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <p><strong>Done when:</strong> one host and at least three members on separate processes form a factory on signet from a clean start, twice in a row, by following the walkthrough <strong>in the interface</strong>; the automated run does the same through the same local API; and a member whose conditions are not met is seen to refuse, on the screen.</p></div></details>
 <details id="c10-right-after-slice-1-the-idle-lock-owner-"><summary>Right after Slice 1: the idle lock (owner, 2026-11-26)</summary><div class="body"><p>The owner: "right after, get it on the roadmap for the next slice". It goes in the slice that follows Slice 1, which is Slice 1.5 if the plan in PR #99 is adopted, and Slice 2 otherwise.</p>
 <p><strong>What you see:</strong> a setting, "Lock after N minutes without use". When the time passes with no request from the person, the wallet locks itself. That lock is the one the person can choose by hand (#54): keys are wiped from memory, the sign-in page comes back, and the locked wallet does what a locked wallet does (<code>spec/local-api.md</code> 4.7).</p>
-<p><strong>Still to specify</strong> (in <code>spec/local-api.md</code> and <code>spec/storage-encryption.md</code>, before it is built): the default N, and whether "never" is offered; what counts as use (a request from the interface counts; the engines' own background work does not); what happens if the time runs out during a signing round whose partial signatures are out. Since #81, leaving is refused then, so the lock should probably wait for the round to end. The specification pass decides.</p>
+<p><strong>Still to specify</strong> (in <code>spec/local-api.md</code> and <code>spec/storage-encryption.md</code>, before it is built): the default N, and whether "never" is offered; what counts as use (a request from the interface counts; the engines' own background work does not); what happens if the time runs out during a signing round whose partial signatures are out. Since #81, leaving is refused then, so the lock should probably wait for the round to end. The specification pass decides. <strong>Specified 2026-12-11</strong> in <code>spec/local-api.md</code> 4.10 (B0-4, with B0-13's holds for deadline-bound actions): N = 15 minutes by default, only the person's marked requests count as use, and the lock waits for a round to end.</p>
 <p><strong>Done when:</strong> a wallet left alone for N minutes is locked, with its key material wiped, as the lock's own test shows for the manual lock; a request just before the limit resets the timer; and the setting survives a restart.</p>
 <h4>Key exposure, next steps (owner, 2026-11-26)</h4>
 <p>The idle lock shortens how long keys sit in memory. These follow it, in order:</p>
@@ -14059,7 +14059,7 @@ docs/      plan, assessment, user guides
 {
  "about": "Not displayed. Sources and conventions for readers working from this file alone. The full text of every document is in the page itself, inside the collapsed sections.",
  "repository": "https://github.com/gazpacho-wallet/gazpacho",
- "built": "2026-12-11",
+ "built": "2026-12-12",
  "wording": "Say host (the papers say LSP) and member (client). Never say staking; say hosting, providing liquidity, fees.",
  "authoritative": "The Markdown files in the repository. This page is generated from them by tools/build-handbook.py.",
  "chapters": [
