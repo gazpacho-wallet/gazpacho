@@ -1338,7 +1338,7 @@ The host removes the update from both commitments and re-sends `commitment_signe
 |---|---|---|---|
 | 2 | `channel_id` | 32 | Yes |
 
-Nothing else, by design: CH-21 forbids any commitment or revocation number in it, so the message alone does not say whether the wallet is behind. The host answers by publishing the member's path and its current commitment and pays for it (register row 184; `channel.md` 13.1; `payment.md` 11). Sent again at every connection until the host has published.
+Nothing else, by design: CH-21 forbids any commitment or revocation number in it, so the message alone does not say whether the wallet is behind. The host answers by publishing the member's path and its current commitment and pays for it (register row 184; `channel.md` 13.1; `payment.md` 11). Sent again at every connection until the host has published. The member saves it, with the tip T_req, before the first send and never moves T_req; the host's current commitment is due confirmed by the tip it received the request at plus `CLOSE_ANSWER_BLOCKS` (`exit.md` 4.3, 4.4, CH-21; Slice 3, 2026-12-12, proposed). No answer message exists: the answer is the confirmed commitment, which the member sees on chain.
 
 ### 14.10 Test vectors and tests owed
 
