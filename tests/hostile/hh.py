@@ -49,10 +49,12 @@ Cases (one ctest each, label "hostile"):
   reorg_unburied    C-8: the funding confirms once, a miner working with the
                     host reorganises it out and mines a conflicting spend of
                     its input: members Dead, nobody Live.
-  reorg_buried      C-9: the same after burial (the members are Live). The
-                    spec asks the member to see it ("payments stop",
-                    void_funding). Strict expected failure while the member
-                    stays Live with no notice: XFAIL, and XPASS fails.
+  reorg_buried      C-9: the same after burial (the members are Live). Every
+                    member and the host see it (spec/exit.md C-9; register
+                    row 232): the live-funding guard records void_funding
+                    with funding_double_spent and the amount lost (0: no
+                    balances), the factory's payments stopped for good, its
+                    exit engine told; nobody reports the factory Live again.
 """
 import json
 import os
@@ -494,6 +496,7 @@ def reorg(exe, work, rt, buried):
         fh = c.oracle.in_chain(f)
         height = int(rt.cli("getblockcount")) - fh + 1
         marks = {n: m.mark() for n, m in c.ms.items()}
+        hmark = h.mark()
         # A miner working with the host: the funding's block and those above it replaced by a chain
         # holding the host's other spend of the funding's input, longer than the one it replaces.
         rt.cli("invalidateblock", rt.cli("getblockhash", str(height)))
@@ -509,20 +512,21 @@ def reorg(exe, work, rt, buried):
             check(not any(has(p, r"fund-report scope=%s kind=[14]" % t.tag) for p in c.members),
                   "%s: nobody judged it Live" % name)
         else:
-            rt.mine(3)
-            time.sleep(6)
-            # What would show the member saw it: a funding report other than Live, a lobby state other
-            # than Active, or the spec's names (C-9). The chain worker's own "chain-reorg" line is not one.
-            seen = [n for n, m in c.ms.items()
-                    if has(m, r"fund-report scope=%s kind=[02-9]|lobby scope=%s role=member state=[0-46-9]|"
-                              r"void_funding|funding_double_spent" % (t.tag, t.tag), marks[n])]
-            if seen:
-                check(False, "%s: XPASS: members %s now see the buried funding double-spent: make this a plain "
-                             "check and drop the expected failure" % (name, seen))
-            else:
-                XFAILS.append((name, "a member Live on a funding reorganised out and double-spent stays Live, with "
-                                     "no notice (spec/exit.md C-9 asks payments stop and void_funding)"))
-                print("XFAIL %s: no member saw its Live factory's funding double-spent after burial" % name)
+            # spec/exit.md C-9 (register row 232): the live-funding guard of every party sees the funding off the
+            # chain and its input spent by the host's other transaction, buried: void_funding, funding_double_spent,
+            # the amount lost (no balances: 0), the payments stopped (fund-report kind 8, VOID), the exit told.
+            void = r"void_funding funding_double_spent scope=%s lost=0\b" % t.tag
+            check(mine_until(rt, c.members + [h], void, timeout=90),
+                  "%s: every member and the host record void_funding, funding_double_spent, lost=0" % name)
+            for n, m in list(c.ms.items()) + [("host", h)]:
+                at = marks.get(n, hmark)
+                check(m.count(r"fund-report scope=%s kind=8\b" % t.tag, at) == 1,
+                      "%s: %s: the factory reported void once (payments stopped for good)" % (name, n))
+                check(m.count(r"void-exit-ended scope=%s\b" % t.tag, at) == 1 and
+                      m.count(r"void-no-exit-engine scope=%s\b|void-exit-already-ended scope=%s\b" % (t.tag, t.tag), at) == 0,
+                      "%s: %s: its exit engine ended void_funding, once" % (name, n))
+                check(m.count(r"fund-report scope=%s kind=[147]\b" % t.tag, at) == 0,
+                      "%s: %s: nobody reports the factory live or buried again" % (name, n))
         c.w.clean(name)
         c.outcome(rounds_at_most=1)
     finally:

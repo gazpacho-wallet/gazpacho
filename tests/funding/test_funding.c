@@ -151,7 +151,12 @@ static void test_auto_live(void)
     CHECK(memcmp(t->h.r[0].funding.txid, p.funding.txid, 32) == 0);
     CHECK(t->w.forgot == 1);   /* the wallet frees its hold: the factory is live (M-1, review B of PR 101) */
     CHECK(t->w.forgot_n > 0 && t->w.forgot_spent == t->w.forgot_n);   /* every input spent (F-1) */
-    CHECK(t->h.unwatched == 2 && t->f.n_watches == 0);
+    /* live: the live-funding guard keeps the funding's watch and its input's (spec/exit.md C-9), nothing given back */
+    {
+        gz_outpoint_t g;
+        CHECK(t->h.unwatched == 0 && t->f.n_watches == 2);
+        CHECK(gz_fund_guard_state(&t->f, SCOPE_A, &g) == GZ_FUND_G_LIVE && memcmp(g.txid, p.funding.txid, 32) == 0);
+    }
     CHECK(gz_fund_scope_state(&t->f, SCOPE_A, NULL) == GZ_FUND_SCOPE_LIVE);
     CHECK(gz_fund_scope_state(&t->f, SCOPE_B, NULL) == GZ_FUND_SCOPE_NONE);
     {
@@ -1532,7 +1537,9 @@ static void test_member(void)
     /* The restart: B stays abandoned and watched; A is live. */
     u = ft_restart(t);
     CHECK(gz_fund_scope_state(&u->f, SCOPE_A, NULL) == GZ_FUND_SCOPE_LIVE);
-    CHECK(gz_fund_scope_state(&u->f, SCOPE_B, NULL) == GZ_FUND_SCOPE_ABANDONED && u->f.n_watches == 3);
+    /* B's 3 watches, and live A's guard watches again its funding and its 2 inputs (C-9) */
+    CHECK(gz_fund_scope_state(&u->f, SCOPE_B, NULL) == GZ_FUND_SCOPE_ABANDONED && u->f.n_watches == 6);
+    CHECK(gz_fund_guard_state(&u->f, SCOPE_A, NULL) == GZ_FUND_G_LIVE && gz_fund_guard_state(&u->f, SCOPE_B, NULL) == 0);
     free(u);
     /* Buried late with its seat open, the whole tree and the time check passing: live late (safety-rule.md
      * C11), reported funded late and saved "live late", never as an on-time Live. */
@@ -1560,8 +1567,11 @@ static void test_member(void)
         drain(t);
         CHECK(t->h.n == 4 && t->h.r[3].kind == GZ_FUND_R_DEAD);
         CHECK(gz_fund_scope_state(&t->f, c.scope, NULL) == GZ_FUND_SCOPE_DEAD);
+        CHECK(gz_fund_guard_state(&t->f, c.scope, NULL) == 0);   /* dead: never guarded */
     }
-    CHECK(t->f.n_watches == 0);
+    /* only the guards of live A and live-late B still watch: 3 each (C-9) */
+    CHECK(t->f.n_watches == 6);
+    CHECK(gz_fund_guard_state(&t->f, SCOPE_A, NULL) == GZ_FUND_G_LIVE && gz_fund_guard_state(&t->f, SCOPE_B, NULL) == GZ_FUND_G_LIVE);
     free(t);
 }
 
@@ -1746,7 +1756,9 @@ static void test_member_late_too_late(void)
             CHECK(last_status(t, a.funding.txid, &why) == GZ_FUND_ST_NOT_LIVE && why == want_why);
             CHECK(gz_fund_scope_state(&t->f, SCOPE_A, NULL) == GZ_FUND_SCOPE_DEAD);   /* counts as Dead (section 2) */
         }
-        CHECK(t->f.n_watches == 0 && !t->f.fac[0].used);   /* terminal: nothing followed any more */
+        /* terminal: the factory follows nothing any more; live late is guarded (C-9): its funding and 2 inputs */
+        CHECK(t->f.n_watches == (which == 3 ? 3u : 0u) && !t->f.fac[0].used);
+        CHECK(gz_fund_guard_state(&t->f, SCOPE_A, NULL) == (which == 3 ? GZ_FUND_G_LIVE : 0));
         /* Terminal: more blocks, a reorganisation report, a restart judge nothing again. */
         e = ev_conf(a.funding.txid, B + 5, conf_h);
         CHECK(ft_ev(t, &e) == GZ_OK);
@@ -1756,7 +1768,7 @@ static void test_member_late_too_late(void)
         CHECK(t->h.n == 2);
         u = ft_restart(t);
         CHECK(gz_fund_scope_state(&u->f, SCOPE_A, NULL) ==
-              (which == 3 ? GZ_FUND_SCOPE_LIVE : GZ_FUND_SCOPE_DEAD) && u->f.n_watches == 0);
+              (which == 3 ? GZ_FUND_SCOPE_LIVE : GZ_FUND_SCOPE_DEAD) && u->f.n_watches == (which == 3 ? 3u : 0u));
         e = ev_tip(conf_h + B + 11);
         CHECK(ft_ev(u, &e) == GZ_OK);
         drain(u);
@@ -1846,7 +1858,12 @@ static void test_member_shared_input(void)
     e = ev_spent(tx + 5, b.funding.txid, 3);
     CHECK(ft_ev(t, &e) == GZ_OK);
     drain(t);
-    CHECK(t->h.n == 2 && t->f.n_watches == 0 && t->h.unwatched == 5);
+    /* A's own 2 watches given back; live B's guard keeps its funding, the shared input 0 and its input 1 (C-9) */
+    CHECK(t->h.n == 2 && t->f.n_watches == 3 && t->h.unwatched == 2);
+    {
+        gz_outpoint_t g;
+        CHECK(gz_fund_guard_state(&t->f, SCOPE_A, &g) == GZ_FUND_G_LIVE && memcmp(g.txid, b.funding.txid, 32) == 0);
+    }
     free(t);
 }
 

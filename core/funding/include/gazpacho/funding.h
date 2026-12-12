@@ -111,7 +111,24 @@ typedef int (*gz_fund_busy_fn)(void *ctx, const uint8_t scope[32]);
  * The engine keeps its own count and gives back a watch it no longer needs
  * with an UNWATCH action (action.h). */
 #define GZ_FUND_FACTORY_WATCHES (GZ_FUND_MAX_FACTORIES * (1u + GZ_FUND_WATCH_INPUTS))   /* every factory's */
-#define GZ_FUND_MAX_WATCHES  (GZ_FUND_FACTORY_WATCHES + GZ_FUND_MAX_EXPOSED * GZ_FUND_WATCH_INPUTS)
+/* THE LIVE-FUNDING GUARD (spec/exit.md C-8 and C-9; register row 232): a factory that went Live (or live late)
+ * is not forgotten at once. Its funding txid and its watched inputs stay watched, each at the factory's burial
+ * depth, so that a reorganisation is told however deep it reaches (docs/notes/chain-port.md, "Burial"):
+ *   - the funding below its burial again (reorganised out, or into a block that leaves it short of B):
+ *     REORGANISED, payments stop (not live, C11), the person told (funding_reorganised);
+ *   - buried again: LIVE again, payments resume, the notice gone (C-9 step 1, "if the funding returns");
+ *   - a watched input spent by another transaction buried at B while the funding is unconfirmed: VOID
+ *     (C-9 step 2: ended_how void_funding, funding_double_spent, the amount lost recorded). Terminal;
+ *   - the funding GZ_FUND_GUARD_FINAL blocks deep: no longer guarded (FINAL), its watches given back.
+ * One entry per Live factory, at most GZ_FUND_MAX_GUARDED at once (as many as the factories the engine follows
+ * and the exit area's plans). Saved as funding_guard (GZ_FUND_REC_GUARD); its chain facts are memory only and
+ * come back through its watches after a start, before which nothing is decided. */
+#define GZ_FUND_MAX_GUARDED  16u
+/* Confirmations past which a funding is taken as final (no longer guarded): coinbase maturity, the depth past
+ * which Bitcoin itself treats a block as settled. A deeper reorganisation is outside the threat model (B-27). */
+#define GZ_FUND_GUARD_FINAL  100u
+#define GZ_FUND_GUARD_WATCHES (GZ_FUND_MAX_GUARDED * (1u + GZ_FUND_WATCH_INPUTS))
+#define GZ_FUND_MAX_WATCHES  (GZ_FUND_FACTORY_WATCHES + GZ_FUND_MAX_EXPOSED * GZ_FUND_WATCH_INPUTS + GZ_FUND_GUARD_WATCHES)
 _Static_assert(GZ_FUND_MAX_WATCHES <= GZ_NODE_FUNDING_WATCHES, "the funding engine's watches fit its budget in the registry (T-P45-1)");
 
 /* Its one timer (7.1): the tick, low 32 bits of the id. */
@@ -137,6 +154,15 @@ _Static_assert(GZ_FUND_MAX_WATCHES <= GZ_NODE_FUNDING_WATCHES, "the funding engi
  * (u32), 12 the tip (u32). One per live factory, never replaced. */
 #define GZ_FUND_REC_PROFILE 0x00030008u
 #define GZ_FUND_BUILDER_VERSION 1u         /* Gazpacho's design-2 payout builder (core/tree/payout.c) */
+/* funding_guard (journal.md 9; spec/exit.md C-9; register row 232), both roles: the live-funding guard's entry
+ * for one Live factory, saved at each change. Fields: 2 scope (32), 4 the funding outpoint (36), 6 state (u8,
+ * GZ_FUND_G_*), 8 the watched inputs (36 each, 1 or 2), 10 the burial depth (u32), 12 the tip (u32), 14 the
+ * amount lost (u64; VOID only). The first, state LIVE, is saved in the batch that makes the factory live. */
+#define GZ_FUND_REC_GUARD   0x0003000au
+#define GZ_FUND_G_LIVE      1   /* buried: payments may run */
+#define GZ_FUND_G_REORGED   2   /* below its burial again: payments stopped until buried again */
+#define GZ_FUND_G_VOID      3   /* a watched input spent elsewhere and buried: void_funding (terminal) */
+#define GZ_FUND_G_FINAL     4   /* GZ_FUND_GUARD_FINAL deep: no longer guarded (terminal; the entry freed) */
 
 /* funding_status states. */
 #define GZ_FUND_ST_ACKED      1   /* member: acked, waiting for the funding */
@@ -265,9 +291,15 @@ typedef enum {
     GZ_FUND_R_FUNDED_LATE,   /* abandoned, then buried after all: the factory is live; the
                                 lobby's history stays Failed, with a "funded late" notice. Member:
                                 C11's late branch passed (live late): gz_sign_resolve live */
-    GZ_FUND_R_NOT_LIVE       /* member: its own funding buried, not live for it (funded, not live,
+    GZ_FUND_R_NOT_LIVE,      /* member: its own funding buried, not live for it (funded, not live,
                                 safety-rule.md section 2): `why` says which C11 condition failed;
                                 gz_sign_resolve funded-not-live, the person told (funded_not_live) */
+    /* The live-funding guard's (spec/exit.md C-9), both roles: */
+    GZ_FUND_R_REORGED,       /* a Live funding below its burial again: payments stop, the person told
+                                (funding_reorganised) */
+    GZ_FUND_R_REBURIED,      /* buried again: payments may resume, the notice gone */
+    GZ_FUND_R_VOID           /* a funding input spent elsewhere and buried: the tree and every payout void
+                                (ended_how void_funding, funding_double_spent, `lost`) */
 } gz_fund_report_kind_t;
 
 typedef struct {
@@ -278,6 +310,7 @@ typedef struct {
     uint16_t cancel_reason;  /* DEAD and ABANDONED: 4 */
     uint32_t height;         /* the tip at the decision */
     uint8_t why;             /* NOT_LIVE: GZ_FUND_NL_*; else 0 */
+    uint64_t lost;           /* VOID: what the node said it held in the factory (hooks.lost), sat; else 0 */
 } gz_fund_report_t;
 
 typedef struct {
@@ -290,6 +323,9 @@ typedef struct {
      * funding is buried: a closed seat's creation is never live (C11). NULL, or any answer but 1: closed (fail
      * closed: funded, not live). */
     int (*seat_open)(void *ctx, const uint8_t scope[32]);
+    /* Optional (NULL: 0): what this side stands to lose in factory `scope` if its tree is void, sat (a member: its
+     * channel balances there). Asked once, when the guard finds the funding void, and saved with it. */
+    uint64_t (*lost)(void *ctx, const uint8_t scope[32]);
     /* (UNWATCH is an action now: the engine appends it, step P4.5.) */
 
 } gz_fund_hooks_t;
@@ -416,6 +452,28 @@ typedef struct {
     int spender_known[GZ_FUND_WATCH_INPUTS];
 } gz_fund_exposed_t;
 
+/* One Live factory under the guard. */
+typedef struct {
+    int used;
+    uint8_t state;                      /* GZ_FUND_G_LIVE, REORGED or VOID (FINAL frees it) */
+    uint64_t seq;                       /* age: the order it was armed in */
+    uint8_t scope[32];
+    gz_outpoint_t funding;
+    size_t n_in;                        /* the watched inputs: 1 or 2 */
+    uint8_t ins[GZ_FUND_WATCH_INPUTS][36];
+    uint32_t depth;                     /* the burial depth the factory went Live at */
+    uint64_t lost;                      /* VOID: the amount lost */
+    /* chain facts, memory only (the watches report them again at every start) */
+    int watching;
+    int conf_known;                     /* the funding txid reported this incarnation (confirmed or not) */
+    uint32_t conf, conf_height;
+    uint8_t spender[GZ_FUND_WATCH_INPUTS][32];
+    uint32_t spender_conf[GZ_FUND_WATCH_INPUTS];
+    int spender_known[GZ_FUND_WATCH_INPUTS];
+    unsigned synced;                    /* bit 0 the txid, bit 1 + k input k: answered this incarnation */
+    int due;
+} gz_fund_guard_t;
+
 typedef struct {
     gz_fund_config_t cfg;
     gz_ports_t ports;
@@ -456,6 +514,9 @@ typedef struct {
                                            transaction a factory of its lobby already has (not followed:
                                            a factory's records name its funding by txid; the member's
                                            signing engine refuses such an attempt, H11) */
+    gz_fund_guard_t guard[GZ_FUND_MAX_GUARDED];   /* the live-funding guard (spec/exit.md C-9) */
+    uint64_t guard_seq;
+    uint64_t guard_lost;                /* counted: Live factories not guarded (every entry VOID) */
     gz_action_list_t *cur_out;          /* the list of the call under way (UNWATCH) */
     gz_status_t cur_st;
     uint8_t scratch[2u * GZ_FUND_MAX_SIGNED + 32u * 1024u]; /* the records of one save */
@@ -464,6 +525,11 @@ typedef struct {
 } gz_fund_t;
 
 gz_status_t gz_fund_init(gz_fund_t *f, const gz_fund_config_t *cfg, const gz_ports_t *ports);
+
+/* The live-funding guard's word on factory `scope` (spec/exit.md C-9): GZ_FUND_G_REORGED or GZ_FUND_G_VOID while
+ * its funding is reorganised out or void (payments stop), GZ_FUND_G_LIVE while guarded and buried, 0 when no
+ * entry holds it (never guarded, or FINAL). `funding`, when not NULL, gets the entry's outpoint. */
+int gz_fund_guard_state(const gz_fund_t *f, const uint8_t scope[32], gz_outpoint_t *funding);
 
 /* The composite's engine interface (core/node/engine.h): load, resume and
  * handle, with these signatures. reads: its own area only (the first

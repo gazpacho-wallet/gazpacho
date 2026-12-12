@@ -1334,6 +1334,22 @@ gz_status_t gz_xs_end_closed(gz_node_t *c, const uint8_t scope[32], gz_action_li
     return xs_line(c, out, refused ? "close-exit-already-ended" : "close-exit-ended", scope, NULL, 0);
 }
 
+/* ---- for the live-funding guard (fundslot.c; spec/exit.md C-9 step 2) ------------------------------------- */
+
+gz_status_t gz_xs_end_void(gz_node_t *c, const uint8_t scope[32], gz_action_list_t *out)
+{
+    int i = gz_xs_on(c) ? xs_find(c, scope) : -1, refused = 0;
+    gz_status_t st;
+    if (i < 0) return xs_line(c, out, "void-no-exit-engine", scope, NULL, 0);
+    xs_before(c, out);
+    st = gz_xe_end_void(xs_at(c, (size_t)i), out, &refused);                         /* RULE-NODE:VOID_ENDS_EXIT */
+    if (st == GZ_OK && gz_xs_host_on(c)) st = xs_after(c, out);
+    c->xs_out = NULL;
+    if (st != GZ_OK) return st;
+    xs_pend_drop(c, scope);
+    return xs_line(c, out, refused ? "void-exit-already-ended" : "void-exit-ended", scope, NULL, 0);
+}
+
 int gz_xs_host_dest(gz_node_t *c, const uint8_t scope[32], gz_action_list_t *out, uint32_t *index, gz_status_t *st)
 {
     const gz_node_exit_port_t *port = xs_port(c);
