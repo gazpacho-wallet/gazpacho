@@ -219,7 +219,10 @@ static void refusal_params(gzp_api_t *a, const gz_il_holds_t *h, char *out, size
         gz_jw_obj(&w);
         gz_jw_kraw(&w, "items", items);
         gz_jw_kint(&w, "amount_sat", (int64_t)gz_il_amount(h));
-        gz_jw_kint(&w, "deadline_height", gz_il_earliest(h));
+        if (gz_il_earliest(h))
+            gz_jw_kint(&w, "deadline_height", gz_il_earliest(h));
+        else
+            gz_jw_knull(&w, "deadline_height");   /* revlbb L-a: every item undated (D-235-12) */
         gz_jw_kstr(&w, "items_digest", dg);
         gz_jw_end_obj(&w);
     }
@@ -232,6 +235,15 @@ static void refusal_params(gzp_api_t *a, const gz_il_holds_t *h, char *out, size
     gz_jw_free(&w);
     gz_jw_free(&it);
 }
+
+#ifdef GZP_TEST_BUILD
+/* The refusal's params over these holds, as the lock call would send them (test-il-params; revlbb L-a). */
+void gzp_il_test_params(const gz_il_holds_t *h, char *out, size_t cap)
+{
+    static gzp_api_t none;   /* no chain, no node: no tip, no lobby names */
+    refusal_params(&none, h, out, cap);
+}
+#endif
 
 static void copy_jw(gz_jw *w, char *out, size_t cap)
 {

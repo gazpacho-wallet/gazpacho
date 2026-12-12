@@ -110,6 +110,9 @@ typedef struct gzp_api {
 
 /* idlelock.c (local-api.md 4.10) */
 void gzp_il_facts(gzp_api_t *a, gz_api_status_facts *f);
+#ifdef GZP_TEST_BUILD
+void gzp_il_test_params(const gz_il_holds_t *h, char *out, size_t cap);
+#endif
 int gzp_il_turn(gzp_api_t *a);       /* 1: locked now (lock_pending set) */
 int gzp_il_timeout(gzp_api_t *a);    /* ms until the next check, -1 none */
 int gzp_il_manual_lock(gzp_api_t *a, gz_api_error *err, gz_jw *w, int *effect);

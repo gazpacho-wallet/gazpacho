@@ -1017,6 +1017,11 @@ static void test_il_holds(gzp_exec_t *ex)
     gzp_log("test-il-holds items=%u round=%u open=%u duty=%u amount=%llu earliest=%u", (unsigned)h.n_items,
             (unsigned)h.n_round, (unsigned)h.n_host_open, (unsigned)h.n_host_duty, (unsigned long long)gz_il_amount(&h),
             (unsigned)gz_il_earliest(&h));
+    {
+        static char pj[8192];
+        gzp_il_test_params(&h, pj, sizeof pj);
+        gzp_log("test-il-params %s", pj);
+    }
     gz_il_init(&il, 900, 1);
     gz_il_unlocked(&il, 0);
     r = gz_il_manual(&il, 1, &port, &out);
@@ -2125,6 +2130,7 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     cfg.test_abort_after_partials = (uint32_t)ex->opt->test_abort_after_partials;   /* P6e */
     cfg.test_unfinished_ms = (uint32_t)ex->opt->test_unfinished_ms;
     cfg.test_pay_live = (uint32_t)ex->opt->test_pay_live;   /* rev206b M-2 */
+    cfg.test_pay_refuse = (uint32_t)ex->opt->test_pay_refuse;   /* revlbb N1 */
     cfg.sign_tick_ms = (uint32_t)ex->opt->test_sign_tick_ms;
     cfg.test_engines = (uint32_t)ex->opt->test_engines;
     cfg.test_close_member = (uint32_t)ex->opt->test_close_member;   /* S14e (close.md 12.2) */

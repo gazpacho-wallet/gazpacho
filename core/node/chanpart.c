@@ -1211,6 +1211,9 @@ static gz_pay_err_t pay_start(gz_node_t *c)
 {
     chp_t *p = P(c);
     int restore;
+#ifdef GZ_TEST_KINDS
+    if (c->cfg.test_pay_refuse && p->have_psnap) return GZ_PAY_E_STATE;   /* revlbb N1: a held engine, tests only */
+#endif
     if (p->pay_ready) {
         p->psnap = p->pay.p;   /* a copy: reload refuses its own state */
         p->have_psnap = 1;

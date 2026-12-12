@@ -432,15 +432,23 @@
     return it && typeof it.amount_sat === "number" ? u.number(it.amount_sat) : "?";
   }
   /* IL-6: the sentence of the first item's kind, after "because" */
+  /* revlbb L-a: an item with no known block (deadline null) names none, and no "?" */
+  function byBlock(it) {
+    var b = blockOf(it);
+    return b === "?" ? "" : ", by block " + b;
+  }
+  function dependText(it) {
+    return it && typeof it.amount_sat === "number" && it.amount_sat > 0 ? " " + satOf(it) + " sat depend on it." : "";
+  }
   function idleItemText(it) {
     var k = it ? it.kind : null;
     if (k === "payment_claim") {
-      var at = it.deadline ? dueAt(it.deadline) : null;
-      return "a payment of " + satOf(it) + " sat you received must be claimed on chain by block " + blockOf(it) +
+      var at = it.deadline ? dueAt(it.deadline) : null, b = blockOf(it);
+      return "a payment of " + satOf(it) + " sat you received must be claimed on chain" + (b === "?" ? "" : " by block " + b) +
         (at === null ? "" : " (about " + u.day(at) + ")") + " if your host does not settle it.";
     }
-    if (k === "exit_step") return "leaving a factory needs a step only an unlocked Gazpacho can send, by block " + blockOf(it) + ". " + satOf(it) + " sat depend on it.";
-    if (k === "fee_short") return "your host published an old state, and answering it needs a higher fee than Gazpacho holds ready, by block " + blockOf(it) + ". " + satOf(it) + " sat depend on it.";
+    if (k === "exit_step") return "leaving a factory needs a step only an unlocked Gazpacho can send" + byBlock(it) + "." + dependText(it);
+    if (k === "fee_short") return "your host published an old state, and answering it needs a higher fee than Gazpacho holds ready" + byBlock(it) + "." + dependText(it);
     if (k === "chain_in_doubt") return "Gazpacho cannot yet trust what the chain servers say, and something of yours may need it.";
     if (k === "signing_round") return "a signing round is still running.";
     if (k === "hosting") return "you are hosting, and a locked host cannot answer its members.";
@@ -458,10 +466,13 @@
   function upFirst(t) { return t ? t.charAt(0).toUpperCase() + t.slice(1) : t; }
   /* IL-7 before Q11 (IL-D14, IL-D17): no reminder is named, and a restart is locked */
   function deadlineRefusalText(p) {
-    var items = p && Array.isArray(p.items) ? p.items : [], dl = p && typeof p.deadline_height === "number" ? u.number(p.deadline_height) : "?";
+    var items = p && Array.isArray(p.items) ? p.items : [],
+      dl = p && typeof p.deadline_height === "number" && p.deadline_height > 0 ? u.number(p.deadline_height) : null;
+    /* revlbb L-a: no block known (every item undated): no block named, as soon as you can */
     return "Gazpacho cannot lock now. " + upFirst(idleItemText(items[0])) +
-      " A locked Gazpacho cannot do this, and cannot remind you to unlock. Stay unlocked until it is done. If you stop Gazpacho, start it and unlock it with your password before block " +
-      dl + ": a restarted Gazpacho is locked, and does nothing about this until you unlock it.";
+      " A locked Gazpacho cannot do this, and cannot remind you to unlock. Stay unlocked until it is done. If you stop Gazpacho, start it and unlock it with your password " +
+      (dl === null ? "as soon as you can" : "before block " + dl) +
+      ": a restarted Gazpacho is locked, and does nothing about this until you unlock it.";
   }
   /* 11.4 lock_not_done (IL-5): the item that stopped the manual lock */
   function lockNotDoneText(p) {

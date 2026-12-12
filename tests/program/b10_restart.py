@@ -37,6 +37,7 @@ dropped the fulfil refuses the payee's next commitment (the fault is not a
 lost connection), so the payment never settles in this fixture.
 
 Usage: b10_restart.py <gazpacho-test> <workdir>"""
+import json
 import os
 import shutil
 import struct
@@ -226,9 +227,32 @@ def run(exe, work, logs, procs):
           "the payer, nothing released: no hold, the manual lock would drop (%s %s)"
           % (hp.groups() if hp else None, mp.groups() if mp else None))
 
-    # 2. the crash right after the release, and the locked restart
+    # 2. the crash right after the release; an unlocked start whose payment engine is held
+    # (revlbb N1: --test-pay-refuse, its saved record refused as rev206b L-1's); then the locked restart
     pb.p.kill()
     pb.exit_code()
+    hp = member_proc("payee-held", "payee", ("--test-key-store", store, "--test-pay-refuse"))
+    check(hp.wait_for(r"start steps=\d+", timeout=30) is not None, "the held start finishes")
+    mark = hp.mark()
+    hp.send("il-holds")
+    hh = hp.wait_for(r"test-il-holds items=(\d+) round=\d+ open=\d+ duty=\d+ amount=(\d+) earliest=(\d+)",
+                     start=mark, timeout=10)
+    it0 = hp.wait_for(r"test-il-item i=0 kind=(\d+) amount=(\d+) by=(\d+) h=(\d+)", start=mark, timeout=5)
+    mn = hp.wait_for(r"test-il-manual answer=(-?\d+) frozen=(\d+)", start=mark, timeout=5)
+    check(hh is not None and hh.groups() == ("2", str(AMOUNT), str(by)),
+          "held engine: the saved record's released payment still holds, %d sat by %d (%s)"
+          % (AMOUNT, by, hh.groups() if hh else None))
+    check(it0 is not None and it0.groups() == (str(K_PAYMENT_CLAIM), str(AMOUNT), str(by), str(h)),
+          "held engine: payment_claim of exactly %d sat, go_on_chain_by(h), h (%s)" % (AMOUNT, it0.groups() if it0 else None))
+    check(mn is not None and mn.groups() == (str(IL_REFUSE_DEADLINE), "0"),
+          "held engine: the manual lock is refused, the freeze lifted (%s)" % (mn.groups() if mn else None,))
+    pj = hp.wait_for(r"test-il-params (\{.*\})$", start=mark, timeout=5)
+    ip = json.loads(pj.group(1)) if pj else {}
+    check(ip.get("deadline_height") == by and ip.get("amount_sat") == AMOUNT,
+          "held engine: the refusal's params name block %d and %d sat (%s)" % (by, AMOUNT, ip))
+    check(hp.count(r"bundle-deadlines n=0") == 0, "held engine: B10 is not rewritten empty")
+    hp.p.kill()
+    hp.exit_code()
     ui_port = free_port()
     lk = member_proc("payee-locked", "payee", ("--test-key-store", store, "--test-stay-locked"),
                      ui=("--interface-port", str(ui_port)))

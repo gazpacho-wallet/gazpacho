@@ -1035,7 +1035,7 @@ Under B0-13b (OD-39), pre-signed claim fee levels would let (a) end for a claim 
 **IL-7. A manual lock with a deadline-bound action** (OD-37; A-R3-L1).
 
 **Until the Q11 notification is built** (IL-D14), any H3 item makes the lock refuse. The coordinator's fix round chose this, following revlockb M-1 and M-2, so that a confirmation never rests on a reminder that does not exist.
-- `POST /api/v1/wallet/lock` answers **`409 deadline_pending_unwatched`**, whatever it confirms, and the wallet stays unlocked. Its `params` are `items` (as in IL-6), `amount_sat` (their sum), `deadline_height` (the earliest deadline) and `items_digest` (below).
+- `POST /api/v1/wallet/lock` answers **`409 deadline_pending_unwatched`**, whatever it confirms, and the wallet stays unlocked. Its `params` are `items` (as in IL-6), `amount_sat` (their sum), `deadline_height` (the earliest deadline, `null` when no item has a known block: the interface then names no block and says to unlock as soon as possible) and `items_digest` (below).
 - The interface says plainly that no reminder is possible: "Gazpacho cannot lock now. [The item's sentence of IL-6.] A locked Gazpacho cannot do this, and cannot remind you to unlock. Stay unlocked until it is done. If you stop Gazpacho, start it **and unlock it with your passphrase** before block [deadline]: a restarted Gazpacho is locked, and does nothing about this until you unlock it."
 - The same answer applies whenever no watcher will run (IL-D7: the watcher off, no key store, no bundle), after Q11 too.
 

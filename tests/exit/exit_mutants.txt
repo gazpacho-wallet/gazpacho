@@ -294,6 +294,7 @@ xb-dl-h-dropped ## exit_bundle.c ## gz_put_u32(e + 9, dl[i].h); ## gz_put_u32(e 
 xb-dl-merge-remove-unheld ## exit_bundle.c ## if (have_rec && !dl_has(snap, n_snap, &old[k]) && !dl_has(cur, n_cur, &old[k])) continue; ## if (!dl_has(cur, n_cur, &old[k])) continue;
 xb-dl-merge-remove-any-batch ## exit_bundle.c ## if (have_rec && !dl_has(snap, n_snap, &old[k]) && !dl_has(cur, n_cur, &old[k])) continue; ## if (!dl_has(snap, n_snap, &old[k]) && !dl_has(cur, n_cur, &old[k])) continue;
 xb-dl-merge-remove-early ## exit_bundle.c ## if (have_rec && !dl_has(snap, n_snap, &old[k]) && !dl_has(cur, n_cur, &old[k])) continue; ## if (have_rec && !dl_has(cur, n_cur, &old[k])) continue;
+# survivor: xb-dl-merge-remove-held equivalent (order only): an entry the engine still reports (cur) that the batch's record no longer names is dropped from its place, then added again by the cur loop below with the same values at the end; the list holds the same entries, and nothing reads B10's order (gz_xb_unlock_by takes the minimum, the locked watcher counts and takes the minimum)
 xb-dl-merge-remove-held ## exit_bundle.c ## if (have_rec && !dl_has(snap, n_snap, &old[k]) && !dl_has(cur, n_cur, &old[k])) continue; ## if (have_rec && !dl_has(snap, n_snap, &old[k])) continue;
 xb-dl-merge-no-update ## exit_bundle.c ## if (j < n) out[j] = cur[k]; ## if (j < n) (void)0;
 xb-dl-merge-no-add ## exit_bundle.c ## else if (n < cap) out[n++] = cur[k]; ## else (void)0;
