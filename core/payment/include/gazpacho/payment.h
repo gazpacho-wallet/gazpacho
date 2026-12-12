@@ -92,7 +92,8 @@ enum {
     GZ_PAY_WHY_FAILED,
     GZ_PAY_WHY_ABOVE_RECEIVABLE,   /* the payee's (PM-3) */
     GZ_PAY_WHY_PATH_DELAY,         /* the payee's: a path transaction with nSequence above 1 (PM-2) */
-    GZ_PAY_WHY_ALREADY_PAID        /* the payer's: one invoice is not paid twice (PM-4) */
+    GZ_PAY_WHY_ALREADY_PAID,       /* the payer's: one invoice is not paid twice (PM-4) */
+    GZ_PAY_WHY_LOCKING             /* the payer's: the wallet's lock is due (local-api.md 4.10 IL-5) */
 };
 
 /* ---- ports ---- */
@@ -309,6 +310,9 @@ typedef struct {
     gz_pay_persist_t p;
     uint32_t tip;                    /* the wallet's chain tip */
     uint64_t now;                    /* wall time, s */
+    /* local-api.md 4.10 IL-5 step 1: the lock is due. Memory only: a start
+     * is locked, so a frozen engine never needs it saved (gz_pay_freeze) */
+    uint8_t frozen;
     /* rule 9 off only: a learned preimage held in memory until the next
      * S2 of ch_out (the loss P4 prevents); never set otherwise */
     uint8_t late_pre[GZ_PAY_MAX_FWD];      /* 1 held, 2 its S2 passed: on record at the next call */
@@ -501,6 +505,37 @@ gz_pay_err_t gz_pay_reconnect(gz_pay_t *p, uint32_t ch, gz_pay_out_t *out);
 /* What the node does on its own: at a start, a new block, a reconnection,
  * a copy's acknowledgement (payment.md 9). */
 gz_pay_err_t gz_pay_tick(gz_pay_t *p, gz_pay_out_t *out);
+
+/* ---- the lock's freeze and holds (local-api.md 4.10 IL-4, IL-5; B0-4, B0-13) ---- */
+
+/* IL-5 step 1 and step 3, the member's: while frozen, no secret is released
+ * (a release already on record stays final and is sent again after a
+ * reconnection, with no new record), no payment is offered (gz_pay_send
+ * refuses, GZ_PAY_WHY_LOCKING), and every incoming payment whose secret is
+ * not released is failed back as soon as it is irrevocably committed (at
+ * once for one already committed, and for an add the host sends again after
+ * a reconnection). Takes effect at the next gz_pay_tick or gz_pay_recv. */
+void gz_pay_freeze(gz_pay_t *p, int on);
+
+/* H3 (a): one released incoming payment the host has not removed. */
+typedef struct {
+    uint32_t ch;                     /* the channel slot */
+    uint64_t id;                     /* the channel payment id (the host's counter) */
+    uint64_t amount_sat;
+    uint32_t h;                      /* its expiry, cltv */
+    uint32_t go_on_chain_by;         /* exit.md 4.4, from the channel's n, A, B, M */
+    uint8_t hash[32];
+} gz_pay_hold_t;
+
+/* The member's released, unremoved incoming payments (H3 a), in record
+ * order, at most `cap`; the count of all of them is returned. A payment
+ * stays here until its record ends (the removal irrevocably committed):
+ * passing h never ends it (IL-4). */
+uint32_t gz_pay_holds(const gz_pay_t *p, gz_pay_hold_t *out, uint32_t cap);
+/* The member's incoming payments that are committed or in the log but whose
+ * secret is not released and whose fail-back has not been taken yet: what
+ * IL-5 step 3 waits for, at most PREFREEZE_S (IL-D16). */
+uint32_t gz_pay_unreleased_in(const gz_pay_t *p);
 
 #ifdef __cplusplus
 }

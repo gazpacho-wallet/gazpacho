@@ -104,6 +104,8 @@ typedef struct {
      * each number the larger of what it held and the batch's */
     gz_pay_guard_t hguard;
     int hguard_set;
+    /* the payee's next revoke_and_ack stays queued (sp_deliver) */
+    int hold_payee_revoke;
 } sp_t;
 
 /* ---- the onion stand-in ---- */
@@ -520,6 +522,9 @@ static inline int sp_deliver(sp_t *S, sp_node_t *nd, uint32_t k)
     gz_pay_err_t r;
     sp_q_t *q = &nd->in[k];
     if (nd->crashed || q->head == q->tail) return -1;
+    /* the test holds the payee's next revoke_and_ack back: the payment it
+     * makes irrevocable is then committed at a moment of the test's choice */
+    if (nd == &S->payee && S->hold_payee_revoke && q->m[q->head % SP_QUEUE].m.type == GZ_CHE_MSG_REVOKE) return -1;
     r = gz_pay_recv(nd->pay, k, &q->m[q->head++ % SP_QUEUE], &ce, S->out);
     sp_run(S, nd);
     if (r == GZ_PAY_E_CHANNEL) return (int)ce;
@@ -570,6 +575,7 @@ static inline int sp_sync(sp_t *S)
             for (k = 0; k < nodes[n]->n_ch; k++)
                 if (!nodes[n]->crashed && nodes[n]->in[k].head != nodes[n]->in[k].tail) {
                     r = sp_deliver(S, nodes[n], k);
+                    if (r == -1) continue;   /* held back by the test (hold_payee_revoke) */
                     if (r > 0) return r;
                     moved = 1;
                 }
