@@ -822,3 +822,23 @@ sg-join-saves-gone	core/node/signslot.c	sg_join_saves(c, out, from);	if (0) sg_j
 # untested sg-join-saves-gone: as above; program_signing kills it (the exit_plan in the batch after the ack's; hand run, rev207b)
 # untested sg-plan-owner-gone: signslot.c gives the member's exit_plan save to ENG_EXIT, as exit-hold-owner does for exit_hold; the lobby's after-steps drop only timers of an ended slot (handoff.c), so the owner is not observable today, and the node's unit tests never reach the real engine's member outcome (see sg-plan-at-ack-gone)
 # equivalent xs-plan-at-ack-host: a second guard; the only caller (signslot.c, the member Funding outcome) already runs only when !c->cfg.host, so a host never reaches the check; kept so the function stays member-only if another caller is added
+# --- B0-10 (register rows 234 and 239): the absolute fee cap (gazpacho/feecap.h, killed by test_feecap and the
+# exit tests), the activity entries of the automatic spends (activity.c), and the cap handed to every exit engine
+fc-default-ignored	core/gazpacho/include/gazpacho/feecap.h	return setting ? setting : GZ_FC_DEFAULT_SAT;	return setting ? setting : 0;
+fc1-strict	core/gazpacho/include/gazpacho/feecap.h	if (fee <= cap) return GZ_FC_WITHIN;	if (fee < cap) return GZ_FC_WITHIN;
+fc2-not-deadline	core/gazpacho/include/gazpacho/feecap.h	if (deadline_bound && fee < at_risk) return GZ_FC_RESCUE;	if (fee < at_risk) return GZ_FC_RESCUE;
+fc2-at-equal	core/gazpacho/include/gazpacho/feecap.h	if (deadline_bound && fee < at_risk) return GZ_FC_RESCUE;	if (deadline_bound && fee <= at_risk) return GZ_FC_RESCUE;
+fc2-gone	core/gazpacho/include/gazpacho/feecap.h	if (deadline_bound && fee < at_risk) return GZ_FC_RESCUE;	if (0) return GZ_FC_RESCUE;
+act-exit-unmapped	core/node/activity.c	case GZ_AREA_EXIT: st = exit_act(c, r); break;	case GZ_AREA_EXIT: break;
+act-over-cap-rule	core/node/activity.c	verdict == GZ_FC_WITHIN ? rule : GZ_RULE_FEE_CAP	rule
+act-asked-kind	core/node/activity.c	asked ? GZ_ACT_SPEND_ASKED : kind	kind
+act-spend-not-dedupe	core/node/activity.c	    case GZ_ACT_HOST_RECOVERY_SWEPT: case GZ_ACT_SPEND_ASKED:\n	
+act-chan-unmapped	core/node/activity.c	case GZ_AREA_CHANNEL: st = chan_act(c, r); break;	case GZ_AREA_CHANNEL: break;
+# untested act-chan-unmapped: the channel part's penalties run in program_composite only (B0-10's 'one activity entry for the penalty' fails there); these unit tests open no channel
+xs-host-cap-ignored	core/node/exitslot.c	    gz_xe_set_fee_cap(xs_at(c, (size_t)i), c->cfg.auto_fee_cap_sat);   /* B0-10, row 239 */	    (void)0;
+xs-member-cap-ignored	core/node/exitslot.c	            gz_xe_set_fee_cap(xs_at(c, k), c->cfg.auto_fee_cap_sat);   /* B0-10, row 239 */	            (void)0;
+xs-spend-unread	core/node/exitslot.c	    if (rec->type == GZ_XE_REC_SPEND)\n	    if (0)\n
+pen-not-deadline	core/node/chanpart.c	v = gz_fc_judge(q->fee, cap, 1, q->in_value);	v = gz_fc_judge(q->fee, cap, 0, q->in_value);
+# untested pen-not-deadline: program_composite kills it (B0-10 'restarted': the cap 100 below the penalty's fee, the penalty no longer sent); these unit tests open no channel
+pen-unrecorded	core/node/chanpart.c	if (st == GZ_OK && ni) st = gz_rec_put(b, CHP_REC_MAX, &at, 9, it, ni);	(void)ni;
+# untested pen-unrecorded: program_composite kills it (B0-10 'running': no activity entry for the penalty); these unit tests open no channel

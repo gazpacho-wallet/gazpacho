@@ -70,6 +70,20 @@
 #define GZ_XE_REC_PAYOUTS_HELD   0x0007001au   /* member: the payouts of its path and its leaf transaction */
 #define GZ_XE_REC_FORCE_PLAN     0x0007001cu   /* host: H6's dates per member (piece H2) */
 #define GZ_XE_REC_END_LOSS       0x0007001eu   /* host: what it stands to lose at E (piece H2) */
+/* exit_spend (B0-10, register rows 234 and 239): one automatic spend of the
+ * engine judged by the absolute fee cap (gazpacho/feecap.h), saved in the
+ * batch before its first broadcast, or instead of it when refused. Read by
+ * the activity ledger only; the engine's load passes over it. Fields: 0
+ * scope (32); 2 what (u8 GZ_XE_SPEND_*); 4 txid (32); 6 amount (u64: what it
+ * pays out); 8 fee (u64, sat: the whole package's); 10 cap (u64); 12 verdict
+ * (u8 GZ_FC_*); 14 at risk (u64: what refusing would leave to another
+ * party; 0 none); 16 tip (u32); 18 for a fee bump, the payout it carries
+ * (32). */
+#define GZ_XE_REC_SPEND          0x0007002cu
+#define GZ_XE_SPEND_STEP   1   /* a tree transaction with its anchor-only child */
+#define GZ_XE_SPEND_PAYOUT 2   /* a design-2 payout with its anchor-only child (exit.md 6.4) */
+#define GZ_XE_SPEND_BUMP   3   /* W2: a child on the member's own output of a payout */
+#define GZ_XE_SPEND_SWEEP  4   /* host: a sweep of outputs past their timeouts (6.8) */
 /* The node's (core/node/exitslot.c): the member's factory is Live (field 0, the scope). */
 #define GZ_XS_REC_LIVE    0x00070020u
 
@@ -432,9 +446,24 @@ typedef struct {
     uint8_t bump[GZ_XE_MAX_BUMP];
     uint8_t ended_note;
     gz_xe_held_t held;
+    /* B0-10 (row 239): the absolute fee cap its automatic spends are judged
+     * by (gz_xe_set_fee_cap; GZ_FC_DEFAULT_SAT from gz_xe_init), and the
+     * sweeps refused this incarnation, so a refusal is saved once per txid. */
+    uint64_t fee_cap;
+    uint8_t asked[4][32];
+    uint8_t n_asked;
 } gz_xe_t;
 
 gz_status_t gz_xe_init(gz_xe_t *x, const uint8_t scope[32], const gz_xe_port_t *port);
+
+/* The absolute fee cap in sat (gazpacho/feecap.h; 0: GZ_FC_DEFAULT_SAT). Each
+ * automatic spend is judged before it is saved or sent: at or under the cap
+ * it goes (FC-1); over it, a tree step, a payout or a fee bump still goes
+ * while its fee is below what it saves (FC-2: deadline-bound, paid from its
+ * own input); a host sweep, which nobody races, is refused and asked (FC-3:
+ * exit_spend with verdict GZ_FC_ASK, nothing broadcast, its inputs left free
+ * for the next tip's sweep). */
+void gz_xe_set_fee_cap(gz_xe_t *x, uint64_t cap);
 
 /* Refusals of gz_xe_set_plan and gz_xe_begin (*refused). */
 #define GZ_XE_REFUSED_STARTED   1   /* already started or ended (`already_exiting`) */

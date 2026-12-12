@@ -413,6 +413,12 @@ typedef struct {
     uint8_t spend_txids[GZ_CHW_MAX_ACT][32];   /* scratch: one spend's broadcasts (row 234) */
     uint32_t spend_n;
     int spend_due;
+    /* scratch: the same spend's penalties as judged by the fee cap (row 239, gazpacho/feecap.h): each one's
+     * index in the penalty file and its verdict (GZ_FC_*); a GZ_FC_ASK one is recorded and never sent */
+    uint32_t spend_pen[GZ_CHW_MAX_ACT];
+    uint8_t spend_verdict[GZ_CHW_MAX_ACT];
+    uint32_t spend_np;
+    uint8_t spend_items[101u * GZ_CHW_MAX_ACT];   /* scratch: chan_spend's field 9 (GZ_CHP_SPEND_ITEM each) */
     gz_chpf_entry_t lwe;            /* scratch: a penalty-file entry, for a claim's chain check */
 } chp_t;
 

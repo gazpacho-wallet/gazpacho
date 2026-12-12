@@ -121,6 +121,7 @@ void gzp_usage(void)
         "  --max-per-address N           host: accepted connections per address (0: no cap)\n"
         "  --max-queue BYTES             bytes queued for sending per connection (default 4 MiB)\n"
         "  --member-signing at-join|auto|when-unlocked   member: when it may sign (default at-join)\n"
+        "  --auto-fee-cap-sat N          most fee an automatic spend pays without asking, sat (default 10000)\n"
         "  --speed-up-output auto|always|never   host: a speed-up handle on fundings (default auto)\n"
         "  --tip N                    the chain tip to judge rounds from until the chain reports one\n");
 #ifdef GZP_TEST_BUILD
@@ -363,6 +364,7 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         else if (!strcmp(a, "--max-per-address")) { ok = num(val, 0, 1000, &v); o->max_per_address = (int)v; }
         else if (!strcmp(a, "--max-queue")) { ok = num(val, 4096, 64L << 20, &v); o->max_queue = (unsigned)v; }
         else if (!strcmp(a, "--name")) o->name = val;
+        else if (!strcmp(a, "--auto-fee-cap-sat")) { ok = num(val, 1, 2100000000000000L, &v); o->auto_fee_cap_sat = (uint64_t)v; }
         else if (!strcmp(a, "--member-signing")) {
             if (!strcmp(val, "at-join")) o->member_signing = 0;
             else if (!strcmp(val, "auto")) o->member_signing = 1;

@@ -9,6 +9,7 @@
 #include "node_test.h"
 #include "internal.h"
 #include "gazpacho/exit_engine.h"
+#include "gazpacho/feecap.h"
 #include "gazpacho/tree_import.h"
 #include "gazpacho/view.h"
 #include "gazpacho/round_msg.h"
@@ -88,9 +89,12 @@ static gz_xe_tree_in_t tin(void)
 
 static void *EXIT_MEM;
 
+static uint64_t EXIT_FEE_CAP;   /* B0-10: node_with_exits's cfg.auto_fee_cap_sat (0: the default) */
+
 static void node_with_exits(h_t *h, int host, int with_mem)
 {
     h_init(h, host, 0);
+    h->cfg.auto_fee_cap_sat = EXIT_FEE_CAP;
     if (with_mem) {
         if (!EXIT_MEM) EXIT_MEM = calloc(1, gz_node_exit_size());
         memset(EXIT_MEM, 0, gz_node_exit_size());
@@ -401,6 +405,92 @@ static void chain_ev(h_t *h, gz_chain_kind_t kind, uint32_t height)
     h_event(h, &ev);
 }
 
+/* The value a transaction pays, its P2A anchor left out (the anchor-only child gives it to the miners). */
+static uint64_t paid_no_anchor(const uint8_t *tx, size_t len)
+{
+    static uint8_t bare[1u << 16];
+    size_t bl;
+    int wit;
+    gz_tx_info_t info;
+    uint64_t sum = 0;
+    if (!gz_xe_strip_witness(tx, len, bare, sizeof bare, &bl, &wit) || !gz_tx_parse(bare, bl, &info)) return 0;
+    for (size_t o = 0; o < info.n_out; o++) {
+        const uint8_t *sc;
+        size_t sl;
+        uint64_t v = 0;
+        if (!gz_tx_output(bare, bl, &info, o, &v, &sc, &sl)) return 0;
+        if (!(sl == 4 && sc[0] == 0x51 && sc[1] == 0x02 && sc[2] == 0x4e && sc[3] == 0x73)) sum += v;
+    }
+    return sum;
+}
+
+/* B0-10 (rows 234, 239; T-B0-7): the root step's broadcast has ONE activity entry, by the app under the
+ * exit's procedure, in the very batch that marks the step sent and holds its exit_spend: its txid, what it
+ * pays, its fee (the funding amount less that: the tree's own fee and the anchor), the cap and the verdict. */
+static void act_root_sent(h_t *h)
+{
+    size_t b = 0;
+    const gz_xe_t *x = gz_xs_find((gz_node_t *)h->n, SCOPE);
+    const gz_record_t *a = h_activity(h, GZ_ACT_EXIT_STEP_SENT, 0, &b);
+    uint64_t in, paid;
+    CHECK(x != NULL && a != NULL && !h_activity(h, GZ_ACT_EXIT_STEP_SENT, 1, NULL));
+    if (!x || !a) return;
+    in = x->plan.node[x->plan.step[0].node].in_amount;
+    paid = paid_no_anchor(x->plan.step[0].tx, x->plan.step[0].len);
+    CHECK(in == P.funding_amount && paid > 0 && in - paid > 240u);
+    CHECK(h_act_u(a, GZ_ACTF_WHO, 0) == GZ_WHO_THE_APP && h_act_u(a, GZ_ACTF_RULE, 0) == GZ_RULE_EXIT_PROCEDURE);
+    CHECK(h_act_is32(a, GZ_ACTX_TXID, x->plan.node[x->plan.step[0].node].txid));
+    CHECK(h_act_u(a, 0, GZ_ACTX_AMOUNT) == paid && h_act_u(a, 0, GZ_ACTX_FEE) == in - paid);
+    CHECK(h_act_u(a, 0, GZ_ACTX_FEE_CAP) == GZ_FC_DEFAULT_SAT && h_act_u(a, 0, GZ_ACTX_VERDICT) == GZ_FC_WITHIN);
+    CHECK(h_act_u(a, 0, GZ_ACTX_AT_RISK) == in && h_act_u(a, 0, GZ_ACTX_HEIGHT) == 290000);
+    CHECK(h_batch_has(h, b, GZ_XE_REC_STEP) && h_batch_has(h, b, GZ_XE_REC_SPEND));
+}
+
+/* B0-10 (row 239): the member's cap set to 1 sat: the root step still goes (a dated step, its fee from its
+ * own input, far below what it saves: FC-2), and its entry names the fee-cap rule, the cap and the verdict. */
+static void test_step_over_cap(void)
+{
+    h_t h;
+    int m0 = -1;
+    size_t b = 0;
+    const gz_record_t *a;
+    const gz_xe_t *x;
+    EXIT_FEE_CAP = 1;
+    node_with_exits(&h, 0, 1);
+    EXIT_FEE_CAP = 0;
+    build(4);
+    for (uint32_t i = 0; i < NMEM && m0 < 0; i++)
+        if (P.depth[i] == 2) m0 = (int)i;
+    if (m0 < 0) { CHECK(0); return; }
+    go_live(&h, (uint32_t)m0);
+    chain_ev(&h, GZ_CHAIN_NEW_TIP, 290000);
+    leave(&h, GZ_CMD_LEAVE_ALONE);
+    for (size_t i = 0; i < h.n_log; i++) {
+        gz_event_t s;
+        if (h.log[i].a.kind != GZ_ACTION_WATCH_OUTPOINT) continue;
+        memset(&s, 0, sizeof s);
+        s.kind = GZ_EVENT_CHAIN;
+        s.u.chain.kind = GZ_CHAIN_WATCH_SYNCED;
+        s.u.chain.outpoint = h.log[i].a.u.watch_outpoint.outpoint;
+        h_event(&h, &s);
+    }
+    size_t mk = h_mark(&h);
+    chain_ev(&h, GZ_CHAIN_TIP_SYNCED, 290000);
+    x = gz_xs_find((gz_node_t *)h.n, SCOPE);
+    a = h_activity(&h, GZ_ACT_EXIT_STEP_SENT, 0, &b);
+    CHECK(x != NULL && a != NULL && x->fee_cap == 1);
+    CHECK(h_count(&h, mk, GZ_ACTION_BROADCAST_PACKAGE) == 1 && !h_activity(&h, GZ_ACT_SPEND_ASKED, 0, NULL));
+    if (x && a) {
+        uint64_t in = x->plan.node[x->plan.step[0].node].in_amount;
+        uint64_t paid = paid_no_anchor(x->plan.step[0].tx, x->plan.step[0].len);
+        CHECK(h_act_u(a, GZ_ACTF_RULE, 0) == GZ_RULE_FEE_CAP && h_act_u(a, 0, GZ_ACTX_VERDICT) == GZ_FC_RESCUE);
+        CHECK(h_act_u(a, 0, GZ_ACTX_FEE_CAP) == 1 && h_act_u(a, 0, GZ_ACTX_FEE) == in - paid && in - paid > 1);
+        CHECK(h_act_u(a, 0, GZ_ACTX_AT_RISK) == in && h_batch_has(&h, b, GZ_XE_REC_SPEND));
+    }
+    CHECK_NO_NODE_ERROR(&h);
+    h_free(&h);
+}
+
 static void test_view(void)
 {
     h_t h;
@@ -459,6 +549,7 @@ static void test_view(void)
     CHECK(VF_N == before + 1);
     CHECK(vf_step(0, NULL) == GZ_XE_ST_SENT);
     CHECK(VF_AT > last_save_with(&h, GZ_XE_REC_STEP));
+    act_root_sent(&h);
 
     /* Nothing changed: no new object. */
     before = VF_N;
@@ -474,6 +565,7 @@ static void test_view(void)
     CHECK(VF_N > before);
     CHECK(vf_u8(GZ_VFA_EXIT) == GZ_VFA_EXIT_EXITING && vf_u32(GZ_VFA_EXIT_STARTED) == 290000);
     CHECK(vf_step(0, NULL) == GZ_XE_ST_SENT);
+    CHECK(h_activity(&h, GZ_ACT_EXIT_STEP_SENT, 0, NULL) && !h_activity(&h, GZ_ACT_EXIT_STEP_SENT, 1, NULL));
     CHECK_NO_NODE_ERROR(&h);
     h_free(&h);
 }
@@ -1820,6 +1912,7 @@ int main(void)
     test_host();
     test_m5_gate();
     test_view();
+    test_step_over_cap();
     test_view_none();
     test_live_rebuild();
     test_real_signatures();

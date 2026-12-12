@@ -21,6 +21,7 @@
 #include "gazpacho/envelope.h"
 #include "gazpacho/exit_bundle.h"
 #include "gazpacho/exit_engine.h"
+#include "gazpacho/feecap.h"
 #include "gazpacho/runner.h"
 #include "gazpacho/tree_import.h"
 
@@ -789,6 +790,7 @@ static uint32_t port_rate(void *ctx) { (void)ctx; return WALLET_RATE; }
 
 static void le32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24); }
 
+static int SWEEP_SAME_ADDR;   /* B0-10: the same inputs make the same sweep (a real port's), not a fresh address */
 static int fake_sweep(void *ctx, const uint8_t scope[32], const gz_xe_sweep_in_t *in, size_t n, uint32_t locktime,
                       uint32_t rate, uint8_t *tx, size_t cap, size_t *tx_len)
 {
@@ -825,7 +827,7 @@ static int fake_sweep(void *ctx, const uint8_t scope[32], const gz_xe_sweep_in_t
     for (int i = 0; i < 8; i++) tx[at++] = (uint8_t)((sum - 500) >> (8 * i));
     tx[at++] = 34; tx[at++] = 0x51; tx[at++] = 0x20;
     memset(tx + at, 0xab, 32);                                  /* a fresh address per call: */
-    tx[at] = (uint8_t)NCALL; at += 32;                          /* each sweep its own txid */
+    tx[at] = SWEEP_SAME_ADDR ? 0 : (uint8_t)NCALL; at += 32;    /* each sweep its own txid (B0-10: or the same) */
     if (MODE != 11)
         for (size_t i = 0; i < ni; i++) {
             if (MODE == 8 && i == ni - 1) { tx[at++] = 0; continue; }
@@ -4953,6 +4955,257 @@ static void test_w3_refusals(void)
            "a missing or extra field, a lobby id carried, a damaged payout, a host plan\n");
 }
 
+
+/* ---- B0-10: every automatic spend recorded, under the absolute fee cap (rows 234, 239) ---- */
+
+/* The n-th exit_spend record (0 the first) of `what` (0: any) with txid `txid` (NULL: any), or -1. */
+static int xsp_at(uint8_t what, const uint8_t *txid, size_t n)
+{
+    for (size_t k = 0; k < NJ; k++) {
+        gz_bytes_t s = { JPOOL + J[k].off, J[k].len }, v;
+        if (J[k].type != GZ_XE_REC_SPEND) continue;
+        if (what && (gz_rec_find(s, 2, &v) != 1 || v.len != 1 || v.data[0] != what)) continue;
+        if (txid && (gz_rec_find(s, 4, &v) != 1 || v.len != 32 || memcmp(v.data, txid, 32) != 0)) continue;
+        if (n-- == 0) return (int)k;
+    }
+    return -1;
+}
+
+static size_t xsp_count(uint8_t what, const uint8_t *txid)
+{
+    size_t n = 0;
+    while (xsp_at(what, txid, n) >= 0) n++;
+    return n;
+}
+
+static uint64_t xsp_u(int k, uint64_t type)
+{
+    gz_bytes_t s, v;
+    if (k < 0) return UINT64_MAX;
+    s.data = JPOOL + J[k].off;
+    s.len = J[k].len;
+    if (gz_rec_find(s, type, &v) != 1) return UINT64_MAX;
+    if (v.len == 1) return v.data[0];
+    if (v.len == 4) return gz_get_u32(v.data);
+    if (v.len == 8) return gz_get_u64(v.data);
+    return UINT64_MAX;
+}
+
+/* Record k's 32-byte field `type` into out; 1, or 0. */
+static int rec_32(int k, uint64_t type, uint8_t out[32])
+{
+    gz_bytes_t s, v;
+    if (k < 0) return 0;
+    s.data = JPOOL + J[k].off;
+    s.len = J[k].len;
+    if (gz_rec_find(s, type, &v) != 1 || v.len != 32) return 0;
+    memcpy(out, v.data, 32);
+    return 1;
+}
+
+/* exit_spend record k is (what, amount, fee, cap, verdict, at risk). */
+static int xsp_is(int k, uint8_t what, uint64_t amount, uint64_t fee, uint64_t cap, uint8_t verdict, uint64_t at_risk)
+{
+    if (k < 0) return 0;
+    return xsp_u(k, 2) == what && xsp_u(k, 6) == amount && xsp_u(k, 8) == fee && xsp_u(k, 10) == cap &&
+           xsp_u(k, 12) == verdict && xsp_u(k, 14) == at_risk && xsp_u(k, 16) != UINT64_MAX;
+}
+
+/* The value a transaction pays, P2A outputs left out when `skip_anchor`, read here on its own. */
+static uint64_t paid_by(const uint8_t *tx, size_t len, int skip_anchor)
+{
+    static uint8_t bare[1u << 16];
+    size_t bl;
+    int wit;
+    gz_tx_info_t info;
+    uint64_t sum = 0;
+    CHECK(gz_xe_strip_witness(tx, len, bare, sizeof bare, &bl, &wit) && gz_tx_parse(bare, bl, &info));
+    for (size_t o = 0; o < info.n_out; o++) {
+        const uint8_t *sc;
+        size_t sl;
+        uint64_t v = 0;
+        CHECK(gz_tx_output(bare, bl, &info, o, &v, &sc, &sl));
+        if (skip_anchor && sl == 4 && sc[0] == 0x51 && sc[1] == 0x02 && sc[2] == 0x4e && sc[3] == 0x73) continue;
+        sum += v;
+    }
+    return sum;
+}
+
+/* The member's path: one exit_spend per step, in the batch before its broadcast, its fee the input
+ * less what the step pays (the anchor to the miners). With the cap at 1 sat every step still goes:
+ * a dated step pays from its own input, far below what it saves (FC-2), and the record says so. */
+static void test_b010_steps(void)
+{
+    for (int capped = 0; capped < 2; capped++) {
+        int m;
+        uint8_t how = 0;
+        fresh_member(4, 2, &m);
+        if (capped) gz_xe_set_fee_cap(&X, 1);
+        begin(GZ_XE_WHY_USER);
+        run_until_end(4 * (2 + 2) + 10);
+        CHECK(ended(&how) && how == GZ_XE_END_TREE_PATH_DONE);
+        CHECK(X.fee_cap == (capped ? 1u : GZ_FC_DEFAULT_SAT));
+        CHECK(xsp_count(GZ_XE_SPEND_STEP, NULL) == PLAN.n_steps);
+        for (size_t i = 0; i < PLAN.n_steps; i++) {
+            const gz_xe_step_t *st = &PLAN.step[i];
+            uint64_t in = PLAN.node[st->node].in_amount, out = paid_by(st->tx, st->len, 1), fee = in - out;
+            int k = xsp_at(GZ_XE_SPEND_STEP, step_txid(i), 0);
+            CHECK(fee > 1 && fee < in);
+            CHECK(xsp_count(GZ_XE_SPEND_STEP, step_txid(i)) == 1);          /* once, never at a rebroadcast */
+            CHECK(xsp_is(k, GZ_XE_SPEND_STEP, out, fee, capped ? 1u : GZ_FC_DEFAULT_SAT,
+                         capped ? GZ_FC_RESCUE : GZ_FC_WITHIN, in));
+            CHECK(first_bcast(step_txid(i)) >= 0);                           /* sent either way */
+            /* in the very save that marks it sent, which comes before its broadcast */
+            CHECK(k >= 1 && J[k - 1].type == GZ_XE_REC_STEP && J[k].batch.sequence == J[k - 1].batch.sequence);
+        }
+        CHECK(!has_log("exit_spend_asked"));
+    }
+}
+
+/* A host sweep: recorded with its fee (the port's: 500 sat) within the cap; over the cap (499) refused and
+ * asked, nothing saved as a sweep or broadcast, its inputs offered again each tip, the same sweep asked
+ * once; the cap raised to the fee itself, the sweep is made and the recovery ends. */
+static void test_b010_sweep(void)
+{
+    uint8_t how = 0, txid[32];
+    uint64_t in = 0;
+    int k;
+    /* within the cap */
+    host_plan(4, NULL);
+    begin(GZ_XE_WHY_HOST_RECOVER);
+    while (TIP < END - 5) block();
+    CHECK(NCALL == 1 && journal_count(GZ_XE_REC_SWEEP) == 1);
+    for (size_t i = 0; i < CALLS[0].n; i++) in += CALLS[0].in[i].amount;
+    k = rec_at(GZ_XE_REC_SWEEP, 0);
+    CHECK(k >= 0);
+    if (k < 0) return;
+    CHECK(rec_32(k, 2, txid));                                        /* the sweep's txid */
+    CHECK(xsp_count(GZ_XE_SPEND_SWEEP, NULL) == 1);
+    CHECK(xsp_is(xsp_at(GZ_XE_SPEND_SWEEP, txid, 0), GZ_XE_SPEND_SWEEP, in - 500u, 500u, GZ_FC_DEFAULT_SAT,
+                 GZ_FC_WITHIN, 0));
+    CHECK(first_bcast(txid) >= 0);
+    run_until_end(20);
+    CHECK(ended(&how) && how == GZ_XE_END_HOST_RECOVERED);
+    CHECK(xsp_count(GZ_XE_SPEND_SWEEP, NULL) == NCALL);              /* one per sweep made, none twice */
+
+    /* over the cap: asked, never sent */
+    host_plan(4, NULL);
+    begin(GZ_XE_WHY_HOST_RECOVER);
+    gz_xe_set_fee_cap(&X, 499);
+    SWEEP_SAME_ADDR = 1;
+    while (TIP < END - 5) block();
+    CHECK(NCALL == 1 && journal_count(GZ_XE_REC_SWEEP) == 0);
+    k = xsp_at(GZ_XE_SPEND_SWEEP, NULL, 0);
+    CHECK(xsp_is(k, GZ_XE_SPEND_SWEEP, in - 500u, 500u, 499u, GZ_FC_ASK, 0));
+    CHECK(rec_32(k, 4, txid));                                        /* its txid */
+    CHECK(first_bcast(txid) < 0 && NBC == 2);                        /* the root and its child only */
+    CHECK(count_log("exit_spend_asked") == 1);
+    block();
+    block();
+    CHECK(NCALL == 3 && journal_count(GZ_XE_REC_SWEEP) == 0);        /* offered again each tip ... */
+    CHECK(xsp_count(GZ_XE_SPEND_SWEEP, NULL) == 1 && count_log("exit_spend_asked") == 1);   /* ... asked once */
+    CHECK(first_bcast(txid) < 0);
+    /* the cap at the fee itself: within it (FC-1's edge), the same sweep made and sent */
+    gz_xe_set_fee_cap(&X, 500);
+    block();
+    CHECK(journal_count(GZ_XE_REC_SWEEP) == 1 && first_bcast(txid) >= 0);
+    CHECK(xsp_count(GZ_XE_SPEND_SWEEP, txid) == 2);
+    CHECK(xsp_is(xsp_at(GZ_XE_SPEND_SWEEP, txid, 1), GZ_XE_SPEND_SWEEP, in - 500u, 500u, 500u, GZ_FC_WITHIN, 0));
+    SWEEP_SAME_ADDR = 0;
+    run_until_end(20);
+    CHECK(ended(&how) && how == GZ_XE_END_HOST_RECOVERED);
+}
+
+/* A design-2 payout at E (the distribution): recorded with its fee (its input less what it pays, the
+ * anchor to the miners) and the member's amount; with the cap at 1 sat still sent (FC-2). */
+static void test_b010_payout(void)
+{
+    for (int capped = 0; capped < 2; capped++) {
+        const gz_xe_held_payout_t *h;
+        uint64_t in, fee;
+        int k;
+        d2_member(1, 1, 1);
+        if (capped) gz_xe_set_fee_cap(&X, 1);
+        h = &J1H.p[0];
+        CHECK(h->kind == GZ_PAYOUT_DISTRIBUTION);
+        while (TIP < END) block();
+        in = FUND_AMT;                                               /* the distribution spends the funding */
+        fee = in - paid_by(h->tx, h->len, 1);
+        CHECK(fee > 1 && fee < h->own_amount);
+        CHECK(first_bcast(h->txid) >= 0);
+        CHECK(xsp_count(GZ_XE_SPEND_PAYOUT, NULL) == 1);
+        k = xsp_at(GZ_XE_SPEND_PAYOUT, h->txid, 0);
+        CHECK(xsp_is(k, GZ_XE_SPEND_PAYOUT, h->own_amount, fee, capped ? 1u : GZ_FC_DEFAULT_SAT,
+                     capped ? GZ_FC_RESCUE : GZ_FC_WITHIN, h->own_amount));
+        CHECK(k >= 1 && J[k - 1].type == GZ_XE_REC_STEP && J[k].batch.sequence == J[k - 1].batch.sequence);
+        block();
+        CHECK(xsp_count(GZ_XE_SPEND_PAYOUT, NULL) == 1);             /* not again at its rebroadcast */
+    }
+}
+
+/* W2's bids: each child recorded as a fee bump with its fee (the bid), the payout it carries and the gain
+ * at risk, beside the payout's own record (its anchor left unspent: no fee). With the cap at the first
+ * bid, the higher bids still go while below the gain (FC-2); the bid held at the gain itself saves
+ * nothing, so it is refused and asked, and that child is never broadcast (FC-3). */
+static void test_b010_bump(void)
+{
+    for (int capped = 0; capped < 2; capped++) {
+        uint16_t L;
+        int jc, k;
+        uint64_t first, gain, owed, cap;
+        gz_outpoint_t chan;
+        d2_member(1, 1, 1);
+        L = (uint16_t)(PLAN.n_nodes - 1u);
+        confirm_prefix((size_t)L + 1u);
+        jc = w_pay(GZ_PAYOUT_CHANNEL, 0);
+        CHECK(jc >= 0);
+        if (jc < 0) return;
+        memcpy(chan.txid, PLAN.node[L].txid, 32);
+        chan.vout = 0;
+        chain_force(&chan);
+        memcpy(HOLD, T[NT - 1].txid, 32);
+        HOLD_ON = 1;
+        first = w_first_bid((size_t)jc, PLAN.node[L].chan_amount, 0, UINT64_MAX);
+        owed = J1H.p[jc].own_amount - (first * 5u) / 2u;
+        gain = J1H.p[jc].own_amount - owed;
+        gz_xe_set_owed(&X, owed);
+        cap = capped ? first : GZ_FC_DEFAULT_SAT;
+        CHECK(gain < GZ_FC_DEFAULT_SAT);
+        if (capped) gz_xe_set_fee_cap(&X, cap);
+        while (TIP < END) block();
+        for (int t = 0; t < 8; t++) block();
+        CHECK(NBUMP == 9);
+        /* the payout's own record, once: sent with the first child, its anchor not spent */
+        k = xsp_at(GZ_XE_SPEND_PAYOUT, J1H.p[jc].txid, 0);
+        CHECK(xsp_count(GZ_XE_SPEND_PAYOUT, J1H.p[jc].txid) == 1);
+        CHECK(xsp_is(k, GZ_XE_SPEND_PAYOUT, J1H.p[jc].own_amount,
+                     PLAN.node[L].chan_amount - paid_by(J1H.p[jc].tx, J1H.p[jc].len, 0), cap, GZ_FC_WITHIN,
+                     J1H.p[jc].own_amount));
+        for (size_t b = 0; b < NBUMP; b++) {
+            uint64_t fee = BUMPS[b].fee;
+            uint8_t want = fee <= cap ? GZ_FC_WITHIN : fee < gain ? GZ_FC_RESCUE : GZ_FC_ASK;
+            int kb = xsp_at(GZ_XE_SPEND_BUMP, BUMPS[b].child_txid, 0);
+            gz_bytes_t s, v;
+            CHECK(xsp_count(GZ_XE_SPEND_BUMP, BUMPS[b].child_txid) == 1);
+            CHECK(xsp_is(kb, GZ_XE_SPEND_BUMP, J1H.p[jc].own_amount - fee, fee, cap, want, gain));
+            if (kb >= 0) {
+                s.data = JPOOL + J[kb].off;
+                s.len = J[kb].len;
+                CHECK(gz_rec_find(s, 18, &v) == 1 && v.len == 32 && memcmp(v.data, J1H.p[jc].txid, 32) == 0);
+            }
+            CHECK((first_bcast(BUMPS[b].child_txid) >= 0) == (want != GZ_FC_ASK));
+        }
+        CHECK(BUMPS[0].fee == first && BUMPS[NBUMP - 1].fee == gain);
+        if (capped) {
+            CHECK(BUMPS[1].fee > cap && BUMPS[1].fee < gain && first_bcast(BUMPS[1].child_txid) >= 0);   /* FC-2 */
+            CHECK(first_bcast(BUMPS[NBUMP - 1].child_txid) < 0 && has_log("exit_spend_asked"));        /* FC-3 */
+        } else {
+            CHECK(!has_log("exit_spend_asked"));
+        }
+        HOLD_ON = 0;
+    }
+}
+
 int main(void)
 {
     gz_action_list_init(&L, LSLOTS, sizeof LSLOTS / sizeof LSLOTS[0], LBYTES, sizeof LBYTES);
@@ -5026,6 +5279,11 @@ int main(void)
     test_w1_rules();
     test_w1_restart();
     test_w2_channel();
+    /* B0-10 (rows 234, 239) */
+    test_b010_steps();
+    test_b010_sweep();
+    test_b010_payout();
+    test_b010_bump();
     test_w2_owed_unknown();
     test_w2_distribution();
     test_w2_spare();

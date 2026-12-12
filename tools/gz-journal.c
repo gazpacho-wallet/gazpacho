@@ -38,7 +38,7 @@ static const struct { uint32_t type; const char *name; } NAMES[] = {
     {0x00050004, "penalty_record"}, {0x00050006, "commit0"}, {0x00050008, "signed_other"},
     {0x0005000a, "own_commitment"}, {0x0005000c, "revocation_in"}, {0x0005000e, "release"},
     {0x00050010, "local_secret"}, {0x00050012, "refused"}, {0x00050014, "channel_status"},
-    {0x00050018, "locked_claim"}, {0x7e570001, "test_ping"}, {0x7e570002, "test_ping_sent"}};
+    {0x00050018, "locked_claim"}, {0x0007002c, "exit_spend"}, {0x7e570001, "test_ping"}, {0x7e570002, "test_ping_sent"}};
 
 static const char *type_name(uint32_t t)
 {

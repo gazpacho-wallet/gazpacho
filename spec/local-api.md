@@ -3174,9 +3174,40 @@ What happened, newest first: payments, and everything the app did by itself, wit
 | `funding_spent_back` (host), `lobby_dropped_for_room` (member) (ledger edit 2026-12-08) | S1 |
 | `funding_speed_up` (host; the funding's fee raised) (ledger edit 2026-12-08) | reserved, with the funding speed-up |
 | `wallet_locked` (2026-12-11; `params.how`: `idle` with `who_decided: the_app` and `rule.code: idle_lock`, `manual`, or `manual_with_deadline` with `items`, `amount_sat` and `deadline_height`; 4.10 IL-1, IL-7). Saved before the keys drop | Slice 2 (B0-4, B0-13) |
+| `old_state_answered` (member: a penalty), `exit_step_sent`, `payout_sent` (member, design 2), `fee_bumped` (member, design 2), `host_recovery_swept` (host), `spend_asked` (2026-12-12; 19.2) | Slice 2 (B0-10) |
 | `room_bought` | 1.1.0 reserved |
 
 Entries and their saved copies are saved in the journal as section 7.5 says, in the same batch as the record of the event they describe; `journal.md` lists them under its open point "API needs" until their record types are numbered (Slice 1 input W3). `nothing_signed` in `params` is computed by the rule of 14.1, from the member's own round records: the core decides it at the refusal and saves it in the entry; when it cannot be known it is `null`, never `true` (second review of #186, L1).
+
+
+### 19.2 Automatic spends under the absolute fee cap (B0-10, 2026-12-12)
+
+Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers. Not itself reviewed. SAFE lane. Register rows 234 (every spend the app makes by itself is recorded) and 239 (owner, 2026-12-08: automatic spends carry an absolute fee cap in sats as well as a rate cap); plan draft 5, B0-10; T-B0-7.
+
+**The cap.** One figure in sat, the person's (`--auto-fee-cap-sat` until the Settings screen has it; 20). Default **10,000 sat** (D-feecap-1, [OPTIONS]: the owner sets the figure). It bounds the fee of each automatic spend, the whole package's when a spend goes with a child. It sits beside the rate rules (the 0.1 sat/vB floor, the doubling climb of #225 when it lands): those set the rate, the cap bounds what one spend may cost.
+
+**The rule** (`core/gazpacho/include/gazpacho/feecap.h`), judged before the spend is saved or sent:
+- **FC-1.** Fee at or under the cap: sent.
+- **FC-2.** Fee over the cap, and the spend is **deadline-bound** (missing its date or race lets another party take funds), and its fee comes out of the very value it rescues and is **below** that value: sent all the same, because refusing would lose more than the fee. The entry has `rule.code: fee_cap` and `fee_cap_verdict: over_cap_saves_more`.
+- **FC-3.** Otherwise: refused. Nothing is saved as made or broadcast; the entry `spend_asked` asks the person. A fee paid from another wallet coin (a claim's fee child) is never "out of the value it rescues": above the cap it asks, as R-B0-5's fee-spike variant (4.10) requires.
+
+**Where the spec decides FC-2.** Row 239 says only that the cap exists; the plan (B0-10) says "above the cap, refuse and ask". FC-2 comes from the job that built this (B0-10's brief: "except where refusing would lose more than the fee (a deadline-bound claim/penalty)") and from the existing bounds it generalises: W2 never bids above the gain (`exit.md` 6.4), and a penalty's fee comes out of the revoked output it takes back. R-B0-5's fee-spike variant stays as written, because its fee child spends a wallet coin. [DEVIATION D-feecap-2]: the plan's literal "refuse and ask" would let a penalty or a dated exit step miss its date while the person is asked, and lose the whole output to save a fee.
+
+| Spend | `kind` | Deadline-bound | At risk (FC-2's bound) |
+|---|---|---|---|
+| A penalty against a revoked commitment (`channel.md` 10.3) | `old_state_answered` | Yes: the revoked output's delay | The penalty's input |
+| A tree transaction of an exit, with its anchor-only child (`exit.md` 5.2) | `exit_step_sent` | Yes: the path is dated | The step's input |
+| A design-2 payout at E (`exit.md` 6.4) | `payout_sent` | Yes: the host's timeout | The member's amount in it |
+| W2's fee bump on a payout | `fee_bumped` | Yes: the competing spend | The gain (6.4): the member's amount less what the competitor pays it |
+| The host's sweep of outputs past their timeouts (6.8) | `host_recovery_swept` | No: nobody else can spend them | None: over the cap it always asks |
+| A payment claim (SL2-D3b) | `claim_sent`, reserved | Yes: `go_on_chain_by(h)` | The payment's amount, when paid from it; a fee child from a wallet coin asks |
+| A refused spend of any kind | `spend_asked` | | |
+
+Every entry: `who_decided: the_app`; `rule.code` `breach_penalty` (a penalty) or `exit_procedure` (the rest) when within the cap, `fee_cap` (with `params.fee_cap_sat`) when over it; `params`: `txid`, `amount_sat`, `fee_sat`, `fee_cap_sat`, `fee_cap_verdict` (`within_cap`, `over_cap_saves_more`, `asked`), `at_risk_sat`, and as they apply `spends` (a penalty's outpoint), `height` (the tip), `carries_txid` (a fee bump's payout) and `spend_kind` (what a `spend_asked` would have been). Saved copy: `spend`, destination `own_wallet`, `exit_tree` for a tree step, `not_sent` for `spend_asked`. The log line (`activity saved ...`) appends ` cap=N verdict=V` to a spend's values.
+
+**Recorded in the same batch.** A penalty's entry comes from `chan_spend`'s field 9, an exit engine's from `exit_spend` (`journal.md` 9.1, `0x0007002c`); either record is in the batch before the first broadcast, and the entry in the same batch. A rebroadcast (every tip until buried) writes nothing; a spend saved again after a restart finds its entry by its key (the kind and the txid) and writes none. A refused spend is saved once per txid and run; a new txid (a new rate, a new bid) is a new question.
+
+**Not yet** (blanks to fill): answering `spend_asked` (an approve call that sends the refused spend once, above the cap); the claim's own entry, with SL2-D3b; the tower's broadcasts, with SL2-B7; the funding and its spend-back keep their own ceiling (`funding.md` 2) and are recorded as before, outside this cap.
 
 ---
 

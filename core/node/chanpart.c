@@ -59,6 +59,7 @@
 #include "internal.h"
 #include "gazpacho/channel_rules.h"
 #include "gazpacho/channel_standin.h"
+#include "gazpacho/feecap.h"
 #include <string.h>
 
 #define CHP_REC_OPEN    0x00050002u
@@ -71,6 +72,8 @@
 #define CHP_REC_STATUS  0x00050014u
 #define CHP_REC_SPEND   0x00050016u   /* chan_spend (row 234, SL2-E2b) */
 #define CHP_REC_LWCLAIM 0x00050018u   /* locked_claim (rev2nd203 M-6) */
+#define GZ_CHP_SPEND_ITEM 101u        /* chan_spend field 9: one penalty judged by the fee cap (save_spend) */
+_Static_assert(sizeof(((chp_t *)0)->spend_items) == GZ_CHP_SPEND_ITEM * GZ_CHW_MAX_ACT, "chan_spend field 9");
 
 /* The stand-in terms of a test-build channel (channel.md 4, 6; ch_world.h's):
  * until the opening (SL2-B9) brings the factory's own. */
@@ -1626,17 +1629,37 @@ static void sign_invoice(gz_node_t *c, uint32_t j)
 /* ---- row 234: the automatic spends, recorded before they are made ---- */
 
 /* chan_spend {2 channel id, 4 spends (u32, the count after it), 6 on chain
- * (u8), 8 the txids broadcast (32 each)}. */
+ * (u8), 8 the txids broadcast (32 each), 9 (odd: B0-10, row 239) each
+ * penalty judged, GZ_CHP_SPEND_ITEM bytes: txid, the outpoint it spends
+ * (txid, u32 vout), what it pays the member, its fee, its input's value, the
+ * fee cap, the verdict (u8 GZ_FC_*; a GZ_FC_ASK one is not in field 8)}. The
+ * activity ledger writes one entry per item (core/node/activity.c). */
 static gz_status_t save_spend(gz_node_t *c, chp_chan_t *k, const uint8_t *txids, uint32_t n, gz_action_list_t *out)
 {
-    uint8_t *b = P(c)->rec, u32[4], u8 = (uint8_t)(k->on_chain ? 1 : 0);
-    size_t at = 0;
+    chp_t *p = P(c);
+    uint8_t *b = p->rec, u32[4], u8 = (uint8_t)(k->on_chain ? 1 : 0), *it = p->spend_items;
+    uint64_t cap = gz_fc_cap(c->cfg.auto_fee_cap_sat);
+    size_t at = 0, ni = 0;
     gz_status_t st;
     gz_put_u32(u32, k->spends);
     st = gz_rec_put(b, CHP_REC_MAX, &at, 2, k->channel_id, 32);
     if (st == GZ_OK) st = gz_rec_put(b, CHP_REC_MAX, &at, 4, u32, 4);
     if (st == GZ_OK) st = gz_rec_put(b, CHP_REC_MAX, &at, 6, &u8, 1);
     if (st == GZ_OK && n) st = gz_rec_put(b, CHP_REC_MAX, &at, 8, txids, (size_t)n * 32u);
+    for (uint32_t j = 0; j < p->spend_np && j < GZ_CHW_MAX_ACT; j++) {
+        const gz_chw_pen_t *q = &k->file.pen[p->spend_pen[j]];
+        uint8_t *x = it + ni;
+        memcpy(x, q->txid, 32);
+        memcpy(x + 32, q->prev_txid, 32);
+        gz_put_u32(x + 64, q->prev_vout);
+        gz_put_u64(x + 68, q->out_value);
+        gz_put_u64(x + 76, q->fee);
+        gz_put_u64(x + 84, q->in_value);
+        gz_put_u64(x + 92, cap);
+        x[100] = p->spend_verdict[j];
+        ni += GZ_CHP_SPEND_ITEM;
+    }
+    if (st == GZ_OK && ni) st = gz_rec_put(b, CHP_REC_MAX, &at, 9, it, ni);
     return st == GZ_OK ? save_rec(out, CHP_REC_SPEND, b, at) : st;
 }
 
@@ -2153,9 +2176,18 @@ static gz_status_t drop_breach(chp_chan_t *k, gz_action_list_t *out)
     return st;
 }
 
+/* The fee cap's verdict on penalty `pen` of the spend being handled (GZ_FC_*; a GZ_FC_ASK one is recorded and
+ * never sent). A penalty not judged is refused (fail closed; never: every one broadcast is judged first). */
+static int spend_verdict(const chp_t *p, uint32_t pen)
+{
+    for (uint32_t j = 0; j < p->spend_np && j < GZ_CHW_MAX_ACT; j++)
+        if (p->spend_pen[j] == pen) return p->spend_verdict[j];
+    return GZ_FC_ASK;
+}
+
 /* Penalty `pen` is sent now and kept to be sent at every tip (H-1), with a
  * watch on its input to the burial depth. */
-static gz_status_t send_penalty(chp_chan_t *k, gz_action_list_t *out, uint32_t pen)
+static gz_status_t send_penalty(chp_chan_t *k, gz_action_list_t *out, uint32_t pen, uint64_t cap, int verdict)
 {
     const gz_chw_pen_t *q = &k->file.pen[pen];
     gz_action_t b = {.kind = GZ_ACTION_BROADCAST};
@@ -2188,6 +2220,10 @@ static gz_status_t send_penalty(chp_chan_t *k, gz_action_list_t *out, uint32_t p
     t_u64(&t, q->out_value);
     t_str(&t, " fee=");
     t_u64(&t, q->fee);
+    t_str(&t, " cap=");               /* B0-10: appended (the fields before are the tests' API) */
+    t_u64(&t, cap);
+    t_str(&t, " verdict=");
+    t_u64(&t, (uint64_t)verdict);
     return log_text(out, &t);
 }
 
@@ -2522,12 +2558,24 @@ static gz_status_t on_spent(gz_node_t *c, const gz_chain_event_t *ce, gz_action_
          * on chain once its funding output is spent; no balance is shown
          * until then (balance_shown). */
         {
+            /* Row 239: each penalty judged by the fee cap. A penalty is deadline-bound (the revoked output's
+             * delay), and its fee comes out of the very output it takes back: over the cap it is sent while
+             * the fee is below that output's value (FC-2), else refused and asked (FC-3). */
             uint32_t nb = 0;
-            for (uint32_t j = 0; j < w->n_act; j++)
-                if (w->act[j].kind == GZ_CHW_ACT_BROADCAST)
-                    memcpy(p->spend_txids[nb++], k->file.pen[w->act[j].pen].txid, 32);
+            uint64_t cap = gz_fc_cap(c->cfg.auto_fee_cap_sat);
+            p->spend_np = 0;
+            for (uint32_t j = 0; j < w->n_act; j++) {
+                const gz_chw_pen_t *q;
+                int v;
+                if (w->act[j].kind != GZ_CHW_ACT_BROADCAST) continue;
+                q = &k->file.pen[w->act[j].pen];
+                v = gz_fc_judge(q->fee, cap, 1, q->in_value);
+                p->spend_pen[p->spend_np] = w->act[j].pen;
+                p->spend_verdict[p->spend_np++] = (uint8_t)v;
+                if (v != GZ_FC_ASK) memcpy(p->spend_txids[nb++], q->txid, 32);
+            }
             if (funding) k->on_chain = 1;
-            if (nb || funding) {
+            if (nb || p->spend_np || funding) {
                 if (GZ_CH_RULE(GZ_CH_RULE_BALANCE)) {
                     k->spends += nb;
                     st = save_spend(c, k, &p->spend_txids[0][0], nb, out);
@@ -2544,7 +2592,9 @@ static gz_status_t on_spent(gz_node_t *c, const gz_chain_event_t *ce, gz_action_
         for (uint32_t j = 0; j < w->n_act && st == GZ_OK; j++) {
             const gz_chw_act_t *a = &w->act[j];
             if (a->kind == GZ_CHW_ACT_BROADCAST) {
-                st = send_penalty(k, out, a->pen);
+                int v = spend_verdict(p, a->pen);
+                if (v == GZ_FC_ASK) st = log_line(out, "chan-penalty-asked", k, "why=fee_cap");
+                else st = send_penalty(k, out, a->pen, gz_fc_cap(c->cfg.auto_fee_cap_sat), v);
             } else if (a->kind == GZ_CHW_ACT_WATCH) {
                 st = watch_outpoint(k, out, a->txid, a->vout, CHP_BURY);
             } else if (a->kind == GZ_CHW_ACT_CLAIM) {

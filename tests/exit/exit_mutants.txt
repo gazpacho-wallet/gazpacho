@@ -279,3 +279,17 @@ xb-load-scope-unchecked ## exit_bundle.c ##         memcmp(sc.data, local, 32) !
 # survivor: xb-load-scope-unchecked equivalent: without the loader's own check the engine is initialised with the local number and ignores a plan whose scope field holds anything else (another factory's), so the entry is still refused GZ_XB_CORRUPT (test_w3_refusals: the lobby id carried); kept as defence in depth (rev207b M-2)
 xb-held-missing ## exit_bundle.c ## gz_rec_find(entry, E_HELD, &held) != 1) ## gz_rec_find(entry, E_HELD, &held) < 0)
 # survivor: xb-held-missing equivalent: gz_xb_load's record views start empty, so an entry without its payouts_held field hands the engine an empty record, which gz_xe_load refuses (no held payouts: GZ_XB_CORRUPT); test_exit_engine's W3 case "a field missing" shows the entry refused either way. Before the views were initialised the mutant read stack bytes there.
+# B0-10 (register rows 234 and 239): every automatic spend recorded, under the absolute fee cap (feecap.h).
+b010-cap-ignored ## exit_engine.c ## if (x) x->fee_cap = gz_fc_cap(cap); ## if (x) x->fee_cap = GZ_FC_DEFAULT_SAT;
+b010-anchor-not-fee ## exit_engine.c ## if (anchor_child && sl == 4 && memcmp(script, P2A, 4) == 0) continue; ## if (0) continue;
+b010-step-fee-wrong ## exit_engine.c ## *fee = *in - *paid; ## *fee = *paid;
+b010-step-not-deadline ## exit_engine.c ## if (gz_fc_judge(fee, x->fee_cap, 1, in) == GZ_FC_ASK) ## if (gz_fc_judge(fee, x->fee_cap, 0, in) == GZ_FC_ASK)
+b010-step-unrecorded ## exit_engine.c ## if ((st = spend_note(x, GZ_XE_SPEND_STEP, txid, paid, fee, 1, in, NULL, out->count - 1u, out, &v)) != GZ_OK) ## if (0)
+b010-own-save ## exit_engine.c ## if (save_at < out->count && out->slots[save_at].kind == GZ_ACTION_SAVE) ## if (0)
+b010-sweep-raced ## exit_engine.c ## if (gz_fc_judge(fee, x->fee_cap, 0, 0) == GZ_FC_ASK) { ## if (gz_fc_judge(fee, x->fee_cap, 1, UINT64_MAX) == GZ_FC_ASK) {
+b010-sweep-never-refused ## exit_engine.c ## if (gz_fc_judge(fee, x->fee_cap, 0, 0) == GZ_FC_ASK) { ## if (0) {
+b010-asked-every-tip ## exit_engine.c ## if (asked_before(x, txid)) return GZ_OK; ## if (0) return GZ_OK;
+b010-payout-not-deadline ## exit_engine.c ## if (gz_fc_judge(fee, x->fee_cap, 1, h->own_amount) == GZ_FC_ASK) ## if (gz_fc_judge(fee, x->fee_cap, 0, h->own_amount) == GZ_FC_ASK)
+b010-bump-no-gain-limit ## exit_engine.c ## if (gz_fc_judge(bid, x->fee_cap, 1, gain) == GZ_FC_ASK) ## if (gz_fc_judge(bid, x->fee_cap, 1, UINT64_MAX) == GZ_FC_ASK)
+b010-bump-never-refused ## exit_engine.c ## if (gz_fc_judge(bid, x->fee_cap, 1, gain) == GZ_FC_ASK) ## if (0)
+b010-bump-payout-anchor ## exit_engine.c ## if (!pkg_paid(x, h->tx, h->len, in, 0, &paid)) { paid = 0; fee = UINT64_MAX; } ## if (!pkg_paid(x, h->tx, h->len, in, 1, &paid)) { paid = 0; fee = UINT64_MAX; }
