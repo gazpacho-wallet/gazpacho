@@ -218,6 +218,44 @@ static void moment(int m)
     sp_free(&S);
 }
 
+/* "(a) ends at h" (IL-10's mutant 3; revlbb M3): the payee released X, the
+ * host withholds the removal, and the payee's tip passes go_on_chain_by(h)
+ * and then h itself, the claim unconfirmed. The hold stays: the lock keeps
+ * waiting on exactly X with the same deadline, and never drops (IL-4:
+ * "Passing h does not end it"). */
+static void claim_past_h(void)
+{
+    gz_il_t il;
+    int64_t now = 0;
+    int r, k;
+    uint32_t h, by;
+    gz_pay_hold_t ph;
+    start();
+    T.moment = M_DUE;
+    stage(X, 1);
+    gz_il_init(&il, 900, DIV);
+    gz_il_unlocked(&il, 0);
+    now = gz_il_due_ms(&il);
+    r = run_lock(&il, &now);
+    CHECK(T.fired && r != GZ_IL_DROP && il.state == GZ_IL_S_WAITING && released_on_record() == 1);
+    CHECK(gz_pay_holds(S.payee.pay, &ph, 1) == 1);
+    h = ph.h;
+    by = ph.go_on_chain_by;
+    CHECK(h > 0 && by < h);
+    for (k = 0; k < 3; k++) {
+        /* at go_on_chain_by, at h, and past h */
+        sp_set_tip(&S, k == 0 ? by : k == 1 ? h : h + 1u);
+        if (!S.payee.crashed) (void)sp_tick(&S, &S.payee);
+        now += gz_il_scaled_ms(&il, GZ_IL_CHECK_MS);
+        r = gz_il_check(&il, now, &PORT);
+        CHECK(r != GZ_IL_DROP && il.state == GZ_IL_S_WAITING);
+        CHECK(il.last.n_items == 1 && il.last.items[0].kind == GZ_IL_K_PAYMENT_CLAIM);
+        CHECK(il.last.items[0].amount_sat == X && il.last.items[0].deadline == by);
+        CHECK(gz_pay_holds(S.payee.pay, NULL, 0) == 1 && released_on_record() == 1);
+    }
+    sp_free(&S);
+}
+
 static void item7_moments(void)
 {
     moment(M_DUE);
@@ -412,6 +450,7 @@ int main(void)
 {
     ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
     RUN_COUNTED(item7_moments);
+    RUN_COUNTED(claim_past_h);
     RUN_COUNTED(item7_manual_round);
     RUN_COUNTED(item7_reconnect);
     RUN_COUNTED(item8);

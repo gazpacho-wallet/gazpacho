@@ -3071,35 +3071,107 @@ void gz_chp_il_freeze(gz_node_t *c, int on)
     if (p) gz_pay_freeze(&p->pay, on);
 }
 
-/* H3 (a): the member's released, unremoved incoming payments, each with
- * its amount and go_on_chain_by(h); with the chain view in doubt (no tip),
- * they are reported as chain_in_doubt as well (fail closed, IL-D12).
- * H3 (b) and (c) have no source in the engines yet (D-lockbuild-5); a hold
- * ends when the payment record ends, not at a burial B deep
- * (D-lockbuild-6): later, never sooner. */
+gz_il_item_t *gz_il_add(gz_il_holds_t *h, uint8_t kind)
+{
+    gz_il_item_t *it;
+    if (h->n_items >= GZ_IL_MAX_ITEMS) return NULL;   /* the lock still holds: n_items > 0 */
+    it = &h->items[h->n_items++];
+    memset(it, 0, sizeof *it);
+    it->kind = kind;
+    return it;
+}
+
+/* The H3 items of the channels and payments, in IL-6's order:
+ *   (a) the member's released, unremoved incoming payments, each with its
+ *       amount and go_on_chain_by(h). With the payment engine held (its
+ *       record refused at the start, rev206b L-1) the saved record still
+ *       names them: each released one is reported from it, its date from
+ *       the channel's terms when known (fail closed, IL-D12; revlbb M2,
+ *       revlba L-1);
+ *   (c) a breach being answered on a member's channel whose penalties are
+ *       not all buried: held whatever the rungs, since this engine does not
+ *       compare them with the needed rate (fail closed, D-235-3);
+ * (b) comes from the exit slots (gz_xs_il_holds), and chain_in_doubt is
+ * added by gz_node_il_holds. A hold ends when the
+ * payment record ends, not at a burial B deep (D-lockbuild-6): later,
+ * never sooner. */
 void gz_chp_il_holds(const gz_node_t *c, gz_il_holds_t *h)
 {
     const chp_t *p = c->chp;
-    gz_pay_hold_t ph[GZ_IL_MAX_ITEMS];
-    uint32_t n, i;
-    if (!p || !p->pay_ready) return;
-    n = gz_pay_holds(&p->pay, ph, GZ_IL_MAX_ITEMS);
-    for (i = 0; i < n && i < GZ_IL_MAX_ITEMS && h->n_items < GZ_IL_MAX_ITEMS; i++) {
-        gz_il_item_t *it = &h->items[h->n_items++];
-        memset(it, 0, sizeof *it);
-        it->kind = GZ_IL_K_PAYMENT_CLAIM;
-        it->ch = ph[i].ch;
-        it->id = ph[i].id;
-        it->amount_sat = ph[i].amount_sat;
-        it->deadline = ph[i].go_on_chain_by;
-        it->h = ph[i].h;
-        memcpy(it->hash, ph[i].hash, 32);
+    gz_pay_hold_t ph[GZ_PAY_MAX_IN];
+    uint32_t n = 0, i;
+    gz_il_item_t *it;
+    if (!p) return;
+    if (p->pay_ready) {
+        n = gz_pay_holds(&p->pay, ph, GZ_PAY_MAX_IN);   /* RULE-IL:NODE_H3A */
+        for (i = 0; i < n && i < GZ_PAY_MAX_IN; i++) {
+            if (!(it = gz_il_add(h, GZ_IL_K_PAYMENT_CLAIM))) break;
+            it->ch = ph[i].ch;
+            it->id = ph[i].id;
+            it->amount_sat = ph[i].amount_sat;
+            it->deadline = ph[i].go_on_chain_by;
+            it->h = ph[i].h;
+            memcpy(it->hash, ph[i].hash, 32);
+        }
+    } else if (p->pay_on && (p->pay_held || p->have_psnap) && p->have_psnap &&
+               p->psnap.role == (uint8_t)GZ_CH_SIDE_MEMBER) {
+        for (i = 0; i < GZ_PAY_MAX_IN; i++) {   /* RULE-IL:HELD_ENGINE_HOLDS */
+            const gz_pay_in_t *r = &p->psnap.in[i];
+            if (!r->used || r->state != GZ_PAY_IN_RELEASED) continue;
+            n++;
+            if (!(it = gz_il_add(h, GZ_IL_K_PAYMENT_CLAIM))) continue;
+            it->ch = r->ch;
+            it->id = r->id;
+            it->amount_sat = r->amount;
+            it->h = r->cltv;
+            if (r->ch < p->pcfg.n_ch && p->pcfg.ch[r->ch].n) {
+                const gz_pay_chan_t *pc = &p->pcfg.ch[r->ch];
+                it->deadline = gz_pay_go_on_chain_by(r->cltv, pc->n, pc->A, pc->B, pc->M);
+            }
+            memcpy(it->hash, r->hash, 32);
+        }
     }
-    if (n && !c->tip && h->n_items < GZ_IL_MAX_ITEMS) {
-        gz_il_item_t *it = &h->items[h->n_items++];
-        memset(it, 0, sizeof *it);
-        it->kind = GZ_IL_K_CHAIN_IN_DOUBT;
+    for (i = 0; i < GZ_NODE_MAX_CHANNELS; i++) {
+        const chp_chan_t *k = &p->ch[i];
+        if (!k->used || k->role != GZ_CH_SIDE_MEMBER || !k->have_breach || !k->n_retry) continue;
+        if (!(it = gz_il_add(h, GZ_IL_K_FEE_SHORT))) break;   /* RULE-IL:NODE_H3C */
+        it->ch = (uint32_t)i;
+        it->amount_sat = k->funding_amount;
+        n++;
     }
+}
+
+int gz_chp_il_claims_rec(const gz_node_t *c, const gz_record_t *rec, gz_il_holds_t *h)
+{
+    const chp_t *p = c ? c->chp : NULL;
+    gz_bytes_t v;
+    uint8_t role;
+    memset(h, 0, sizeof *h);
+    if (!p || !rec || (rec->type >> 16) != 0x0006u) return -1;
+    if (!fix(rec->bytes, 2, 4, &v) || pay_rec_type(gz_get_u32(v.data)) != rec->type) return -1;
+    if (!fix(rec->bytes, 4, sizeof(gz_pay_persist_t), &v)) return -1;
+    memcpy(&role, v.data + offsetof(gz_pay_persist_t, role), 1);
+    if (role != (uint8_t)GZ_CH_SIDE_MEMBER) return 0;
+    for (uint32_t i = 0; i < GZ_PAY_MAX_IN; i++) {
+        gz_pay_in_t r;
+        gz_il_item_t *it;
+        memcpy(&r, v.data + offsetof(gz_pay_persist_t, in) + i * sizeof r, sizeof r);
+        if (!r.used || r.state != GZ_PAY_IN_RELEASED || !(it = gz_il_add(h, GZ_IL_K_PAYMENT_CLAIM))) {
+            wipe(&r, sizeof r);   /* it carries the preimage */
+            continue;
+        }
+        it->ch = r.ch;
+        it->id = r.id;
+        it->amount_sat = r.amount;
+        it->h = r.cltv;
+        if (r.ch < p->pcfg.n_ch && p->pcfg.ch[r.ch].n) {
+            const gz_pay_chan_t *pc = &p->pcfg.ch[r.ch];
+            it->deadline = gz_pay_go_on_chain_by(r.cltv, pc->n, pc->A, pc->B, pc->M);
+        }
+        memcpy(it->hash, r.hash, 32);
+        wipe(&r, sizeof r);   /* it carries the preimage */
+    }
+    return 1;
 }
 
 uint32_t gz_chp_il_unreleased(const gz_node_t *c)

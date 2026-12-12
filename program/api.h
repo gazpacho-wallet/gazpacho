@@ -53,6 +53,7 @@ typedef struct gzp_api {
     const char *lw_reason;            /* its watching.reason (local-api.md 4.7), or NULL */
     int lw_watching;                  /* it watches at least one channel */
     uint32_t lw_unlock_by;            /* B10's earliest deadline (IL-8), 0 when none */
+    int lw_payment_secret;            /* B10 names a released payment (kind 1): payment_secret_released (4.7, IL-8) */
     int lw_take_out;                  /* its bundle does not run as written: something to take out (rev207b M-4) */
     uint64_t views_received[8];       /* view NOTIFYs by kind (kinds 0-6, 7 = any other), said at close in the test build */
     int setup_done;                   /* finish-setup in this run, or a wallet that existed at start */
@@ -101,8 +102,8 @@ typedef struct gzp_api {
     int64_t il_manual_at;            /* when the person asked (wall s) */
     const char *lock_since;          /* the locked status's lock.since: start, lock or idle */
     int64_t locked_since_at;
-    char il_json[4096], il_kinds_json[256], il_params[4096];
-    char il_not_done[4096];          /* lock_not_done's params, "" while none */
+    char il_json[8192], il_kinds_json[1024], il_params[8192];
+    char il_not_done[8192];          /* lock_not_done's params, "" while none */
 } gzp_api_t;
 
 #define GZP_IL_WAKE_LEAD 36u         /* blocks (proposed, local-api.md 4.10 IL-8, IL-D8) */

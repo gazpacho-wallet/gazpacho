@@ -206,7 +206,7 @@
     (s.attention || []).forEach(function (a) {
       if (a.tier !== "at_risk") return;
       alerts.appendChild(h("div", { class: "alertbar risk", role: "alert", "data-code": a.code },
-        h("b", {}, "At risk: "), W.known(W.attention, a.code), " ",
+        h("b", {}, "At risk: "), W.attentionText(a), " ",
         a.lobby_id ? h("a", { href: "#/lobby/" + a.lobby_id }, "What the app does") : h("a", { href: "#/settings" }, "Connections")));
     });
     if (s.lock && s.lock.state === "held_for_signing") {

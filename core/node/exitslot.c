@@ -144,6 +144,27 @@ static void xs_set_mark(gz_node_t *c, const uint8_t scope[32], int why)
     c->xs_mark[free_at].why = (uint8_t)why;
 }
 
+/* H3 (b) (local-api.md 4.10): an exit in progress whose next step may need
+ * the key. This engine does not tell which step needs it or its date, so
+ * every member exit started and not ended holds, with no date (fail
+ * closed, IL-D12; revlbb M1, D-235-2). The amount is what the channel owes
+ * the member, when known. A host's exit is its duty (H2), not this. */
+void gz_xs_il_holds(const gz_node_t *c, gz_il_holds_t *h)
+{
+    if (!c || !gz_xs_on(c) || gz_xs_host_on(c)) return;
+    for (size_t i = 0; i < c->xs_cap && i < GZ_NODE_EXIT_PLANS; i++) {
+        const gz_xe_t *x;
+        gz_il_item_t *it;
+        if (!c->xs_used[i]) continue;
+        x = xs_at(c, i);
+        if (!x->started || x->ended) continue;   /* RULE-IL:NODE_H3B */
+        if (!(it = gz_il_add(h, GZ_IL_K_EXIT_STEP))) return;
+        it->ch = (uint32_t)i;
+        it->amount_sat = x->owed_known ? x->owed_sat : 0;
+        memcpy(it->hash, x->scope, 32);   /* names the factory */
+    }
+}
+
 int gz_xs_on(const gz_node_t *c)
 {
     return c->xs_mem != NULL;

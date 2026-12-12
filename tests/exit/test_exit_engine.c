@@ -4831,6 +4831,52 @@ static void test_w3_locked(void)
  * the design-2 unlock_by is its earliest deadline; the entries still load;
  * a list that is not well formed is refused, never read in part; heights
  * and local numbers only (no amount or hash fits in an entry). */
+/* B10's next list (local-api.md 4.10 IL-8; revlbb M2, revlba L-3): an
+ * engine that reports nothing never empties it, a batch with no payment
+ * record removes nothing, an entry is removed only in the batch whose own
+ * record shows its end, and entries are added or brought up to date at once.
+ * Asserted byte for byte. */
+static void test_b10_merge(void)
+{
+    gz_xb_deadline_t old[2], cur[2], snap[2], out[GZ_XB_MAX_DEADLINES];
+    size_t n;
+    old[0] = (gz_xb_deadline_t){ GZ_XB_DL_PAYMENT, 51, 2, 900144, 900104 };
+    old[1] = (gz_xb_deadline_t){ GZ_XB_DL_PAYMENT, 7, 0, 900090, 900050 };
+    /* a held engine (nothing reported, no record): kept byte for byte */
+    n = gz_xb_dl_merge(old, 2, NULL, 0, NULL, 0, 0, out, GZ_XB_MAX_DEADLINES);
+    CHECK(n == 2 && memcmp(out, old, sizeof old) == 0);
+    /* the engine's memory is past an end, but this batch has no payment record: kept */
+    cur[0] = old[0];
+    n = gz_xb_dl_merge(old, 2, cur, 1, NULL, 0, 0, out, GZ_XB_MAX_DEADLINES);
+    CHECK(n == 2 && memcmp(out, old, sizeof old) == 0);
+    /* a batch before the end: its record still names payment 7, kept */
+    snap[0] = old[0];
+    snap[1] = old[1];
+    n = gz_xb_dl_merge(old, 2, cur, 1, snap, 2, 1, out, GZ_XB_MAX_DEADLINES);
+    CHECK(n == 2 && memcmp(out, old, sizeof old) == 0);
+    /* the batch that records the end: removed, the other kept as it was */
+    n = gz_xb_dl_merge(old, 2, cur, 1, snap, 1, 1, out, GZ_XB_MAX_DEADLINES);
+    CHECK(n == 1 && memcmp(&out[0], &old[0], sizeof old[0]) == 0);
+    /* a record naming nothing, while the engine still reports payment 51: kept */
+    n = gz_xb_dl_merge(old, 2, cur, 1, NULL, 0, 1, out, GZ_XB_MAX_DEADLINES);
+    CHECK(n == 1 && out[0].a == 51 && out[0].deadline == 900104);
+    /* added at once, before any record (the release's batch) */
+    cur[1] = (gz_xb_deadline_t){ GZ_XB_DL_PAYMENT, 9, 1, 900200, 900160 };
+    n = gz_xb_dl_merge(old, 2, cur, 2, NULL, 0, 0, out, GZ_XB_MAX_DEADLINES);
+    CHECK(n == 3 && memcmp(out, old, sizeof old) == 0 && memcmp(&out[2], &cur[1], sizeof cur[1]) == 0);
+    /* brought up to date: the same entry (kind, a, b) with a new h and deadline */
+    cur[0] = (gz_xb_deadline_t){ GZ_XB_DL_PAYMENT, 51, 2, 900150, 900110 };
+    n = gz_xb_dl_merge(old, 2, cur, 1, NULL, 0, 0, out, GZ_XB_MAX_DEADLINES);
+    CHECK(n == 2 && out[0].h == 900150 && out[0].deadline == 900110 && memcmp(&out[1], &old[1], sizeof old[1]) == 0);
+    /* the same payment number on another channel is another entry */
+    cur[0] = (gz_xb_deadline_t){ GZ_XB_DL_PAYMENT, 51, 3, 900144, 900104 };
+    n = gz_xb_dl_merge(old, 2, cur, 1, NULL, 0, 0, out, GZ_XB_MAX_DEADLINES);
+    CHECK(n == 3);
+    /* the room: never past cap */
+    n = gz_xb_dl_merge(old, 2, cur, 1, NULL, 0, 0, out, 1);
+    CHECK(n == 1 && memcmp(&out[0], &old[0], sizeof old[0]) == 0);
+}
+
 static void test_w3_deadlines(void)
 {
     static uint8_t out[1u << 19];
@@ -5123,6 +5169,7 @@ int main(void)
     test_w3_locked();
     test_w3_refusals();
     test_w3_deadlines();
+    test_b10_merge();
     {
         uint64_t a = one_run(), b = one_run();
         CHECK(a == b);

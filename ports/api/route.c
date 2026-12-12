@@ -46,8 +46,12 @@ struct gz_route {
 static const field S_NONE[] = {{NULL, 0, 0}};
 static const field S_PASS[] = {{"passphrase", T_STR, 1}, {NULL, 0, 0}};
 static const field S_START[] = {{"start_token", T_STR, 0}, {"code", T_STR, 0}, {NULL, 0, 0}};
+/* IL-7's echoes are accepted and ignored before Q11: the refusal is the
+ * same whatever the request confirms (revlbb L2) */
 static const field S_LOCK[] = {{"confirm", T_STR, 1}, {"confirm_locked", T_STR, 0},
-                               {"confirm_unlock_by_height", T_INT, 0}, {NULL, 0, 0}};
+                               {"confirm_unlock_by_height", T_INT, 0}, {"confirm_deadline_amount_sat", T_INT, 0},
+                               {"confirm_deadline_height", T_INT, 0}, {"confirm_deadline_items_digest", T_STR, 0},
+                               {NULL, 0, 0}};
 static const field S_CONFIRM[] = {{"confirm", T_STR, 1}, {NULL, 0, 0}};
 static const field S_CONFIRM_PASS[] = {{"confirm", T_STR, 1}, {"passphrase", T_STR, 1}, {NULL, 0, 0}};
 static const field S_PAUSE[] = {{"on", T_BOOL, 1}, {"confirm", T_STR, 0}, {"based_on_version", T_INT, 0}, {NULL, 0, 0}};
@@ -1418,7 +1422,7 @@ struct gz_cmd {
     uint64_t handle;
     int status;
     char *body;
-    char code[48], field[80], params[4096], reason[40];
+    char code[48], field[80], params[8192], reason[40];
     struct gz_cmd *next;
 };
 

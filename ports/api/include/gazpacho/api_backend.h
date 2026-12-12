@@ -269,7 +269,7 @@ typedef struct gz_api_call {
 typedef struct gz_api_error {
     const char *code;              /* an error code of 8.1 or the call's own */
     const char *field;             /* JSON pointer or NULL */
-    char params[4096];             /* a JSON object, or "" for {}; room for 16 lock items (IL-7) */
+    char params[8192];             /* a JSON object, or "" for {}; room for 32 lock items (IL-7) */
 } gz_api_error;
 
 /* What a call did to sessions, beyond its answer. */

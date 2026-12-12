@@ -303,6 +303,111 @@ static void manual(void)
     claim(&F.late, 3131, 700);
     CHECK(gz_il_check(&il, 40, &P) == GZ_IL_LOCK_NOT_DONE);
     CHECK(!F.frozen && !il.manual && il.last.n_items == 1 && il.last.items[0].amount_sat == 3131 && F.kicks >= 2);
+
+    /* revlba M-2, revlbb M3: an H3 item and a running round at once. Before
+     * Q11 the refusal wins (IL-7, IL-D14): 409 deadline_pending_unwatched,
+     * the freeze lifted at once, no fail-back of the person's payments
+     * started, and the answer names the item and its amount. Never 202
+     * held_for_signing. */
+    reset();
+    F.h.n_round = 1;
+    claim(&F.h, 5151, 650);
+    gz_il_init(&il, 900, 1);
+    gz_il_unlocked(&il, 0);
+    CHECK(gz_il_manual(&il, 10, &P, &out) == GZ_IL_REFUSE_DEADLINE);
+    CHECK(!F.frozen && F.kicks == 0 && !il.manual && il.state == GZ_IL_S_COUNTING);
+    CHECK(out.n_items == 1 && out.items[0].amount_sat == 5151 && gz_il_earliest(&out) == 650);
+    CHECK(gz_il_check(&il, 20, &P) == GZ_IL_NONE && !F.frozen);   /* nothing follows: not due */
+
+    /* revlba M-1: a host with a live factory (a dated duty, no Open lobby)
+     * locks by hand. The lock is refused by name and the freeze lifts: never
+     * a 202 followed by a wait with no end, frozen, the keys in memory
+     * (D-235-1). */
+    reset();
+    F.h.n_host_duty = 1;
+    gz_il_init(&il, 900, 1);
+    gz_il_unlocked(&il, 0);
+    CHECK(gz_il_manual(&il, 10, &P, &out) == GZ_IL_REFUSE_HOST_DUTY);
+    CHECK(!F.frozen && F.thaws == 1 && F.kicks == 0 && !il.manual && il.state == GZ_IL_S_COUNTING);
+    CHECK(out.n_host_duty == 1);
+    /* a later use and check change nothing: no wait was started */
+    gz_il_use(&il, 30, &P);
+    CHECK(gz_il_check(&il, 40, &P) == GZ_IL_NONE && !F.frozen && !il.manual);
+
+    /* an H3 item and host duty at once: the deadline's refusal names the item */
+    reset();
+    F.h.n_host_duty = 1;
+    claim(&F.h, 777, 640);
+    gz_il_init(&il, 900, 1);
+    gz_il_unlocked(&il, 0);
+    CHECK(gz_il_manual(&il, 10, &P, &out) == GZ_IL_REFUSE_DEADLINE && !F.frozen && out.items[0].amount_sat == 777);
+
+    /* a round whose end brings a host duty (the round made a hosted factory
+     * live): after the wait the manual lock is not done, the freeze lifts,
+     * and nothing waits on for the factory's life */
+    reset();
+    F.h.n_round = 1;
+    gz_il_init(&il, 900, 1);
+    gz_il_unlocked(&il, 0);
+    CHECK(gz_il_manual(&il, 10, &P, &out) == GZ_IL_HELD_FOR_SIGNING && F.frozen);
+    F.h.n_round = 0;
+    F.h.n_host_duty = 1;
+    {
+        int kicks = F.kicks;
+        CHECK(gz_il_check(&il, 40, &P) == GZ_IL_LOCK_NOT_DONE);
+        CHECK(!F.frozen && !il.manual && il.last.n_host_duty == 1 && il.state == GZ_IL_S_COUNTING);
+        CHECK(F.kicks == kicks);   /* abandoned at step 2: no fail-back of the person's payments started */
+    }
+    {
+        int r = gz_il_check(&il, 100, &P);   /* not due: nothing follows */
+        CHECK(r == GZ_IL_NONE && !F.frozen);
+    }
+    /* the duty appears during step 3 (after the fail-back's kick): not done there too */
+    reset();
+    F.h.n_round = 1;
+    gz_il_init(&il, 900, 1);
+    gz_il_unlocked(&il, 0);
+    CHECK(gz_il_manual(&il, 10, &P, &out) == GZ_IL_HELD_FOR_SIGNING);
+    F.h.n_round = 0;
+    F.inject_at = F.holds_calls + 2;
+    F.late.n_host_duty = 1;
+    CHECK(gz_il_check(&il, 40, &P) == GZ_IL_LOCK_NOT_DONE);
+    CHECK(!F.frozen && !il.manual && il.last.n_host_duty == 1 && F.kicks >= 2);
+}
+
+/* ---- revlbb L1: the program's last guard finds a hold ---- */
+static void drop_fault(void)
+{
+    gz_il_t il;
+    gz_il_holds_t h;
+    memset(&h, 0, sizeof h);
+    claim(&h, 999, 610);
+    /* manual: not done, the freeze lifted, the item kept as the reason */
+    reset();
+    gz_il_init(&il, 900, 1);
+    gz_il_unlocked(&il, 0);
+    CHECK(gz_il_manual(&il, 10, &P, NULL) == GZ_IL_DROP && F.frozen);
+    CHECK(gz_il_drop_fault(&il, 1, 11, &P, &h) == GZ_IL_LOCK_NOT_DONE);
+    CHECK(!F.frozen && !il.manual && il.state == GZ_IL_S_COUNTING && il.faults == 1);
+    CHECK(il.last.n_items == 1 && il.last.items[0].amount_sat == 999);
+    /* idle: waits, frozen; the next check runs from step 2 and waits on the item */
+    reset();
+    gz_il_init(&il, 900, 1);
+    gz_il_unlocked(&il, 0);
+    CHECK(gz_il_check(&il, 900000, &P) == GZ_IL_DROP && F.frozen);
+    CHECK(gz_il_drop_fault(&il, 0, 900001, &P, &h) == GZ_IL_NONE);
+    CHECK(F.frozen && il.state == GZ_IL_S_WAITING && il.faults == 1);
+    F.h = h;
+    {
+        int r = gz_il_check(&il, 900002, &P);
+        CHECK((r == GZ_IL_END_SESSIONS || r == GZ_IL_NONE) && F.frozen && il.state == GZ_IL_S_WAITING);
+    }
+}
+
+/* ---- the item cap: every incoming payment fits (revlbb nit) ---- */
+static void item_cap(void)
+{
+    CHECK(GZ_IL_MAX_ITEMS >= 24u + 2u);   /* GZ_PAY_MAX_IN, a chain_in_doubt, an exit or a breach */
 }
 
 int main(void)
@@ -314,5 +419,7 @@ int main(void)
     RUN_COUNTED(failback_wait);
     RUN_COUNTED(final_guard);
     RUN_COUNTED(manual);
+    RUN_COUNTED(drop_fault);
+    RUN_COUNTED(item_cap);
     return check_done();
 }

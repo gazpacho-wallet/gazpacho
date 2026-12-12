@@ -45,7 +45,7 @@
     items.forEach(function (a) {
       list.appendChild(h("li", { "data-code": a.code },
         h("span", { class: "tier" + (a.tier === "at_risk" || a.tier === "act_now" ? " req" : a.tier === "important" ? " imp" : "") }, W.known(W.tiers, a.tier)),
-        h("span", {}, W.known(W.attention, a.code), " ", attentionLink(a))));
+        h("span", {}, W.attentionText(a), " ", attentionLink(a))));
     });
     return h("section", { class: "card", id: "todo" }, h("h2", {}, "To do"), items.length ? list : h("p", { class: "mute" }, "Nothing needs you now."));
   }

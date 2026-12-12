@@ -145,13 +145,24 @@ static void items_json(gzp_api_t *a, gz_jw *w, const gz_il_holds_t *h)
         if (it->kind == GZ_IL_K_CHAIN_IN_DOUBT) {
             gz_jw_knull(w, "since_at");
         } else {
+            if (it->kind == GZ_IL_K_EXIT_STEP) gz_jw_knull(w, "step");   /* D-235-2: the step is not told */
             gz_jw_kint(w, "amount_sat", (int64_t)it->amount_sat);
             gz_jw_key(w, "deadline");
-            gz_jw_obj(w);
-            gz_jw_kstr(w, "kind", it->kind == GZ_IL_K_PAYMENT_CLAIM ? "claim_on_chain_by" : "leave_step_due");
-            gz_jw_kint(w, "due_height", it->deadline);
-            gz_jw_kstr(w, "state", tip && tip >= it->deadline ? "past" : "upcoming");
-            gz_jw_end_obj(w);
+            if (!it->deadline) {   /* no date known (fail closed): it holds anyway */
+                gz_jw_null(w);
+            } else {
+                gz_jw_obj(w);
+                gz_jw_kstr(w, "kind", it->kind == GZ_IL_K_PAYMENT_CLAIM ? "claim_on_chain_by"
+                                      : it->kind == GZ_IL_K_FEE_SHORT   ? "penalty_send_by"
+                                                                        : "leave_step_due");
+                gz_jw_kint(w, "due_height", it->deadline);
+                gz_jw_kstr(w, "state", tip && tip >= it->deadline ? "past" : "upcoming");
+                gz_jw_end_obj(w);
+            }
+            if (it->kind == GZ_IL_K_FEE_SHORT) {   /* D-235-3: the rungs are not compared */
+                gz_jw_knull(w, "needed_rate_sat_per_kvb");
+                gz_jw_knull(w, "held_rate_sat_per_kvb");
+            }
         }
         gz_jw_end_obj(w);
     }
@@ -324,33 +335,58 @@ static void start_if_due(gzp_api_t *a)
     gzp_log("idle-lock start after_s=%u div=%u", (unsigned)a->il.after_s, (unsigned)div);
 }
 
-/* The drop (storage 8.1 through the program's lock): the activity entry
- * first, then the guard again, then the keys. 1 when locked. */
+/* lock_not_done (11.4) with the items that stopped it. */
+static void not_done(gzp_api_t *a, const gz_il_holds_t *h)
+{
+    refusal_params(a, h, a->il_not_done, sizeof a->il_not_done);
+    a->il_manual_pending = 0;
+    a->il_drop_due = 0;
+    gzp_log("idle-lock lock-not-done items=%u hosting=%u", (unsigned)h->n_items,
+            (unsigned)(h->n_host_open + h->n_host_duty));
+    if (a->srv) gz_api_notify(a->srv, "status", NULL);
+}
+
+/* The drop (storage 8.1 through the program's lock): the guard once more,
+ * then the activity entry (its batch saved, or no drop), then the keys
+ * (revlba L-4). 1 when locked. */
 static int drop(gzp_api_t *a, int manual)
 {
     gz_il_holds_t h;
     gz_il_port_t port = port_of(a);
     size_t at = 0;
+    int rc = -1;
     uint8_t who = manual ? GZ_WHO_YOU : GZ_WHO_THE_APP, rule = manual ? 0 : GZ_RULE_IDLE_LOCK;
-    /* GZ_CMD_API_LOCK_NOTE's 12 and 14: who and rule (arguments after the first by hand) */
+    /* the guard: never a drop with a hold. A hold here is a fault: logged,
+     * the drop is off (no loop: il_drop_due cleared), a manual lock is not
+     * done and says so, the idle lock waits (revlbb L1) */
+    port.holds(port.ctx, &h);
+    if (gz_il_holds_any(&h)) {   /* RULE-IL:DROP_GUARD */
+        gzp_log("idle-lock fault: a hold appeared before the drop; stays unlocked");
+        a->il_drop_due = 0;
+        if (gz_il_drop_fault(&a->il, manual, now_ms(), &port, &h) == GZ_IL_LOCK_NOT_DONE) not_done(a, &h);
+        a->il_manual_pending = 0;
+        return 0;
+    }
+    /* GZ_CMD_API_LOCK_NOTE's 12 and 14: who and rule (arguments after the
+     * first by hand); saved before the keys drop, or nothing drops */
     {
         uint8_t buf[96], c2[2];
         gz_put_u16(c2, GZ_CMD_API_LOCK_NOTE);
         if (a->command && gz_rec_put(buf, sizeof buf, &at, GZ_CMD_REC_REQUEST_ID, (const uint8_t *)"il-note", 7) == GZ_OK &&
             gz_rec_put(buf, sizeof buf, &at, GZ_CMD_REC_COMMAND, c2, 2) == GZ_OK &&
             gz_rec_put(buf, sizeof buf, &at, 12, &who, 1) == GZ_OK && gz_rec_put(buf, sizeof buf, &at, 14, &rule, 1) == GZ_OK)
-            (void)a->command(a->command_ctx, buf, at);
+            rc = a->command(a->command_ctx, buf, at);
     }
-    /* the guard once more, after the note's batch: never a drop with a hold */
-    port.holds(port.ctx, &h);
-    if (gz_il_holds_any(&h)) {
-        a->il.faults++;
-        a->il.state = GZ_IL_S_WAITING;
-        a->il.last = h;
-        gzp_log("idle-lock fault: a hold appeared before the drop; stays unlocked");
+    if (rc != 0) {   /* RULE-IL:NOTE_BEFORE_DROP */
+        gzp_log("idle-lock fault: the activity entry was not saved; stays unlocked");
+        a->il_drop_due = 0;
+        if (gz_il_drop_fault(&a->il, manual, now_ms(), &port, &h) == GZ_IL_LOCK_NOT_DONE) not_done(a, &h);
+        a->il_manual_pending = 0;
         return 0;
     }
-    gzp_log("idle-lock dropped how=%s", manual ? "manual" : "idle");
+    /* late_ms: the drop's lag behind N on the boot clock (T-B0-5 item 1's bound) */
+    gzp_log("idle-lock dropped how=%s late_ms=%lld", manual ? "manual" : "idle",
+            (long long)(now_ms() - gz_il_due_ms(&a->il)));
     a->unlock.lock(a->unlock.ctx);
     a->lock_pending = 1;
     a->lock_since = manual ? "lock" : "idle";
@@ -396,10 +432,7 @@ int gzp_il_turn(gzp_api_t *a)
     case GZ_IL_DROP:
         return drop(a, a->il_manual_pending);
     case GZ_IL_LOCK_NOT_DONE:
-        refusal_params(a, &a->il.last, a->il_not_done, sizeof a->il_not_done);
-        a->il_manual_pending = 0;
-        gzp_log("idle-lock lock-not-done items=%u", (unsigned)a->il.last.n_items);
-        gz_api_notify(a->srv, "status", NULL);
+        not_done(a, &a->il.last);
         return 0;
     default:
         return 0;
@@ -452,6 +485,19 @@ int gzp_il_manual_lock(gzp_api_t *a, gz_api_error *err, gz_jw *w, int *effect)
         copy_jw(&p, a->il_params, sizeof a->il_params);
         gz_jw_free(&p);
         gz_api_err_set(err, "hosting_lobby_open", NULL, "%s", a->il_params);
+        return 409;
+    }
+    case GZ_IL_REFUSE_HOST_DUTY: {
+        /* D-235-1: a host with a dated duty cannot lock by hand (revlba M-1) */
+        gz_jw p;
+        gz_jw_init(&p);
+        gz_jw_obj(&p);
+        gz_jw_kraw(&p, "factory_ids", "[]");   /* D-lockbuild-11: factories not named yet */
+        gz_jw_kint(&p, "factories", h.n_host_duty);
+        gz_jw_end_obj(&p);
+        copy_jw(&p, a->il_params, sizeof a->il_params);
+        gz_jw_free(&p);
+        gz_api_err_set(err, "hosting_duty_pending", NULL, "%s", a->il_params);
         return 409;
     }
     case GZ_IL_REFUSE_DEADLINE:

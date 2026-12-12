@@ -11,6 +11,7 @@
 #include "gazpacho/exit_engine.h"
 #include "gazpacho/tree_import.h"
 #include "gazpacho/view.h"
+#include "gazpacho/node_lock.h"
 #include "gazpacho/round_msg.h"
 #include "gazpacho/signing.h"
 
@@ -259,6 +260,21 @@ static void test_leave_alone(void)
     CHECK(h_count(&h, m, GZ_ACTION_WATCH_OUTPOINT) >= 2);
     CHECK_NO_NODE_ERROR(&h);
     h_free(&h);
+}
+
+/* H3 (b) of the idle lock (local-api.md 4.10; revlbb M1, D-235-2): the
+ * member's exit items: their number, with chain_in_doubt after them. */
+static uint32_t il_exit_items(h_t *h, uint32_t *doubt)
+{
+    gz_il_holds_t il;
+    uint32_t n = 0;
+    gz_node_il_holds(h->n, &il);
+    *doubt = 0;
+    for (uint32_t i = 0; i < il.n_items && i < GZ_IL_MAX_ITEMS; i++) {
+        if (il.items[i].kind == GZ_IL_K_EXIT_STEP) n++;
+        if (il.items[i].kind == GZ_IL_K_CHAIN_IN_DOUBT) *doubt += 1;
+    }
+    return n;
 }
 
 /* ---- 5. the root sent: a BROADCAST_PACKAGE from the Exit area passes ----- */
@@ -1110,7 +1126,15 @@ static void test_s2_end_to_end(void)
     h.on_view = tap;
     go_live(&h, (uint32_t)m0);
     chain_ev(&h, GZ_CHAIN_NEW_TIP, 290000);
+    {   /* H3 (b): a live factory with no exit holds nothing */
+        uint32_t d;
+        CHECK(il_exit_items(&h, &d) == 0 && d == 0);
+    }
     leave(&h, GZ_CMD_LEAVE_ALONE);
+    {   /* started: one exit_step hold, fail closed, then chain_in_doubt (D-235-2, D-235-4) */
+        uint32_t d;
+        CHECK(il_exit_items(&h, &d) == 1 && d == 1);
+    }
     for (size_t i = 0; i < h.n_log; i++) {
         if (h.log[i].a.kind != GZ_ACTION_WATCH_OUTPOINT) continue;
         gz_event_t s;
@@ -1130,12 +1154,20 @@ static void test_s2_end_to_end(void)
     CHECK(h_records_of(&h, GZ_XE_REC_SEEN) >= 2);               /* area 0x0008 written */
     CHECK(vf_u8(GZ_VFA_EXIT) == GZ_VFA_EXIT_ENDED && vf_u8(GZ_VFA_EXIT_ENDED_HOW) == GZ_XE_END_HOST_TIMEOUT);
     CHECK(!h_said(&h, 0, "unexplained_spend"));
+    {   /* ended, its outputs buried: the hold ends */
+        uint32_t d;
+        CHECK(il_exit_items(&h, &d) == 0 && d == 0);
+    }
     /* A restart: both areas read; the journaled states shown. */
     VF_N = 0;
     CHECK(h_restart(&h) == GZ_OK);
     CHECK(VF_N >= 1);
     CHECK(vf_u8(GZ_VFA_EXIT) == GZ_VFA_EXIT_ENDED && vf_u8(GZ_VFA_EXIT_ENDED_HOW) == GZ_XE_END_HOST_TIMEOUT);
     CHECK(vf_step(0, NULL) == GZ_XE_ST_BURIED);
+    {   /* and after the restart */
+        uint32_t d;
+        CHECK(il_exit_items(&h, &d) == 0 && d == 0);
+    }
     {
         size_t m = h_mark(&h);
         leave(&h, GZ_CMD_LEAVE_ALONE);

@@ -165,6 +165,35 @@ uint32_t gz_xb_unlock_by(const gz_xb_deadline_t *dl, size_t n)
     return e;
 }
 
+static int dl_same(const gz_xb_deadline_t *x, const gz_xb_deadline_t *y)
+{
+    return x->kind == y->kind && x->a == y->a && x->b == y->b;
+}
+
+static int dl_has(const gz_xb_deadline_t *d, size_t n, const gz_xb_deadline_t *e)
+{
+    for (size_t k = 0; d && k < n; k++)
+        if (dl_same(&d[k], e)) return 1;
+    return 0;
+}
+
+size_t gz_xb_dl_merge(const gz_xb_deadline_t *old, size_t n_old, const gz_xb_deadline_t *cur, size_t n_cur,
+                      const gz_xb_deadline_t *snap, size_t n_snap, int have_rec, gz_xb_deadline_t *out, size_t cap)
+{
+    size_t n = 0;
+    for (size_t k = 0; old && k < n_old && n < cap; k++) {
+        if (have_rec && !dl_has(snap, n_snap, &old[k]) && !dl_has(cur, n_cur, &old[k])) continue;   /* RULE-B10:REMOVE */
+        out[n++] = old[k];
+    }
+    for (size_t k = 0; cur && k < n_cur; k++) {
+        size_t j = 0;
+        while (j < n && !dl_same(&out[j], &cur[k])) j++;
+        if (j < n) out[j] = cur[k];               /* RULE-B10:UPDATE */
+        else if (n < cap) out[n++] = cur[k];      /* RULE-B10:ADD */
+    }
+    return n;
+}
+
 static int same_outpoint(const gz_outpoint_t *a, const gz_outpoint_t *b)
 {
     return memcmp(a->txid, b->txid, 32) == 0 && a->vout == b->vout;

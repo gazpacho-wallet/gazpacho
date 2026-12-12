@@ -20,7 +20,17 @@ settles: the payee keeps the secret and the host the payment.
      unlock_by = that deadline;
   3. the bundle holds no amount: the payment's 1,000,000 msat and 1,000 sat
      values appear in no deadline line (B10 holds heights and local numbers
-     only).
+     only);
+  4. (revlbb M3, L4; revlba M-3) before the kill, the payee's holds as the
+     idle lock reads them from the node (the test line il-holds): one
+     payment_claim of exactly 1,000 sat with go_on_chain_by(h) = h - ((B-1)
+     + (n+1)A + M), then chain_in_doubt (one chain source, D-235-4); the
+     manual lock over the node answers deadline_pending_unwatched (before
+     Q11) with that amount and deadline, and lifts the freeze. The payer,
+     with nothing released, would lock. After the restart the locked status
+     serves watching.unlock_by = that deadline with the headline
+     payment_secret_released, at_risk, and no unlock-needed line is written
+     before unlock_by - WAKE_LEAD.
 
 The entry's removal when the payment ends is not shown here: a host that
 dropped the fulfil refuses the payee's next commitment (the fault is not a
@@ -35,13 +45,44 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import composite as C  # noqa: E402
-from gzp_harness import Checks, Proc, cmd, kill_all, peer_id  # noqa: E402
+from gzp_harness import Checks, Proc, cmd, free_port, kill_all, peer_id  # noqa: E402
 
 check = Checks()
 FUND = 300000
 AMOUNT = 1000
 FULFILL_KIND = 1036   # update_fulfill_htlc (core/node/chanpart.c)
+# core/node/chanpart.c's payment terms: n = GZ_NODE_EXIT_MAX_DEPTH + 3, A, B, M
+PAY_N, PAY_A, PAY_B, PAY_M = 8 + 3, 6, 3, 14
+IL_REFUSE_DEADLINE, IL_DROP = 5, 2   # gazpacho/idle_lock.h
+K_PAYMENT_CLAIM, K_CHAIN_IN_DOUBT = 1, 4
+
+
+def go_on_chain_by(h):
+    return h - ((PAY_B - 1) + (PAY_N + 1) * PAY_A + PAY_M)
 u64 = lambda v: struct.pack(">Q", v)  # noqa: E731
+
+
+def locked_status(port, timeout=20):
+    """GET /api/v1/status with no session (the locked shape, 4.7)."""
+    import http.client
+    import json
+    end = time.time() + timeout
+    while time.time() < end:
+        try:
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            c.request("GET", "/api/v1/status", None, {"Host": "127.0.0.1:%d" % port, "Sec-Fetch-Site": "same-origin",
+                                                      "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty"})
+            r = c.getresponse()
+            raw = r.read()
+            c.close()
+            if r.status == 200:
+                j = json.loads(raw)
+                if (j.get("watching") or {}).get("unlock_by"):
+                    return j
+        except (OSError, ValueError):
+            pass
+        time.sleep(0.2)
+    return None
 
 
 def main():
@@ -67,9 +108,9 @@ def run(exe, work, logs, procs):
     hkey = hc.wait_for(r"host key=([0-9a-f]{66})").group(1)
     port = hc.wait_for(r"listening address=127\.0\.0\.1:(\d+)").group(1)
 
-    def member_proc(name, folder, extra=()):
+    def member_proc(name, folder, extra=(), ui=("--no-interface",)):
         p = Proc(name, [exe, "--data-dir", os.path.join(work, folder), "--role", "member", "--name", folder,
-                        "--no-chain", "--no-interface", "--test-commands", "--test-pay-live", "--reconnect-ms", "100",
+                        "--no-chain"] + list(ui) + ["--test-commands", "--test-pay-live", "--reconnect-ms", "100",
                         "--connect", "%s@127.0.0.1:%s" % (hkey, port)] + list(extra), logs, stdin=True)
         procs.append(p)
         return p
@@ -148,7 +189,8 @@ def run(exe, work, logs, procs):
     if not dl:
         return
     pay_id, ch, h, by = (int(x) for x in dl.groups())
-    check(0 < by < h, "B10's deadline is go_on_chain_by(h), below h (h=%d, by=%d)" % (h, by))
+    check(0 < by < h and by == go_on_chain_by(h),
+          "B10's deadline is exactly go_on_chain_by(h) = h - 88 (h=%d, by=%d)" % (h, by))
     wr = pb.wait_for(r"bundle-written factories=0 counter=(\d+) bytes=\d+ deadlines=1\b", start=bmark, timeout=10)
     check(wr is not None, "the bundle is written with the entry (no factory, one deadline)")
     n = pb.wait_for(r"bundle-deadlines n=1 unlock_by=(\d+)", start=bmark, timeout=5)
@@ -159,16 +201,51 @@ def run(exe, work, logs, procs):
     check(hbal == FUND - AMOUNT, "the payer's side: the host holds the payer's %d sat in flight (%d)" % (AMOUNT, hbal))
     check(pb.count(r"bundle-deadlines n=0", start=bmark) == 0, "the entry is not removed while the payment stays")
 
+    # 4. the holds at their source, and the manual lock over the node
+    mark = pb.mark()
+    pb.send("il-holds")
+    hl = pb.wait_for(r"test-il-holds items=(\d+) round=(\d+) open=(\d+) duty=(\d+) amount=(\d+) earliest=(\d+)",
+                     start=mark, timeout=10)
+    check(hl is not None and hl.groups() == ("2", "0", "0", "0", str(AMOUNT), str(by)),
+          "the payee's holds: two items, %d sat, earliest %d (%s)" % (AMOUNT, by, hl.groups() if hl else None))
+    it0 = pb.wait_for(r"test-il-item i=0 kind=(\d+) amount=(\d+) by=(\d+) h=(\d+)", start=mark, timeout=5)
+    check(it0 is not None and it0.groups() == (str(K_PAYMENT_CLAIM), str(AMOUNT), str(by), str(h)),
+          "first: payment_claim, exactly %d sat, by go_on_chain_by(h), h (%s)" % (AMOUNT, it0.groups() if it0 else None))
+    it1 = pb.wait_for(r"test-il-item i=1 kind=(\d+)", start=mark, timeout=5)
+    check(it1 is not None and it1.group(1) == str(K_CHAIN_IN_DOUBT), "then chain_in_doubt (one chain source)")
+    mn = pb.wait_for(r"test-il-manual answer=(-?\d+) frozen=(\d+) items=(\d+) amount=(\d+) earliest=(\d+)",
+                     start=mark, timeout=5)
+    check(mn is not None and mn.groups() == (str(IL_REFUSE_DEADLINE), "0", "2", str(AMOUNT), str(by)),
+          "the manual lock is refused before Q11 with %d sat by %d, the freeze lifted (%s)"
+          % (AMOUNT, by, mn.groups() if mn else None))
+    mark = pa.mark()
+    pa.send("il-holds")
+    hp = pa.wait_for(r"test-il-holds items=(\d+) .*amount=(\d+)", start=mark, timeout=10)
+    mp = pa.wait_for(r"test-il-manual answer=(-?\d+)", start=mark, timeout=5)
+    check(hp is not None and hp.group(1) == "0" and mp is not None and mp.group(1) == str(IL_DROP),
+          "the payer, nothing released: no hold, the manual lock would drop (%s %s)"
+          % (hp.groups() if hp else None, mp.groups() if mp else None))
+
     # 2. the crash right after the release, and the locked restart
     pb.p.kill()
     pb.exit_code()
-    lk = member_proc("payee-locked", "payee", ("--test-key-store", store, "--test-stay-locked"))
+    ui_port = free_port()
+    lk = member_proc("payee-locked", "payee", ("--test-key-store", store, "--test-stay-locked"),
+                     ui=("--interface-port", str(ui_port)))
     got = lk.wait_for(r"lwatch-deadlines n=(\d+) unlock_by=(\d+)", timeout=30)
     check(got is not None and got.groups() == ("1", str(by)),
           "restarted locked: the watcher reads B10, one entry, unlock_by %d (%s)" % (by, got.groups() if got else None))
     check(lk.count(r"wallet state=unlocked") == 0, "the payee stays locked")
     check(lk.count(r"lwatch-deadlines refused") == 0 and lk.count(r"bundle=bundle_damaged") == 0,
           "the bundle and its list read")
+    st = locked_status(ui_port)
+    w = (st or {}).get("watching") or {}
+    hd = w.get("headline") or {}
+    ub = w.get("unlock_by") or {}
+    check(hd.get("code") == "payment_secret_released" and hd.get("tier") == "at_risk",
+          "the locked headline: payment_secret_released, at_risk (%s)" % hd)
+    check(ub.get("height") == by, "the locked status serves watching.unlock_by.height = %d (%s)" % (by, ub))
+    check(lk.count(r"unlock-needed") == 0, "no unlock-needed line before unlock_by - WAKE_LEAD (no tip near it)")
 
     # 3. heights and local numbers only
     lines = [l for p in (pb, lk) for l in p.lines if "deadline" in l]

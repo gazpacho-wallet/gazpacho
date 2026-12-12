@@ -1,0 +1,25 @@
+# Mutants of the idle lock's rules outside its controller (spec/local-api.md 4.10; B0-4, B0-13), run by
+# tools/mutate-lock-program.py: each is built into the whole program and the tests of its group run.
+#
+#   NAME <tab> FILE <tab> OLD <tab> NEW [<tab> N]
+#
+# FILE is relative to the source tree; in OLD and NEW, \n stands for a newline. A '# tests: REGEX' line names
+# the ctest tests that must kill the mutants below it. Every entry must be killed; a survivor needs a
+# '# survivor: NAME why' note. The controller's own rules are tests/lock/lock_mutants.txt; B10's list
+# format and merge rule are tests/exit/exit_mutants.txt (xb-dl-*).
+#
+# --- the holds at their source, B10 in the batch, the locked headline (IL-10 mutants 1 and 7; revlbb M3, revlba M-3)
+# tests: ^program_b10_restart$
+il-node-h3a-gone	core/node/chanpart.c	n = gz_pay_holds(&p->pay, ph, GZ_PAY_MAX_IN);   /* RULE-IL:NODE_H3A */	n = 0;   /* RULE-IL:NODE_H3A */
+il-node-doubt-gone	core/node/api.c	if (h->n_items) (void)gz_il_add(h, GZ_IL_K_CHAIN_IN_DOUBT);   /* RULE-IL:CHAIN_IN_DOUBT */	/* RULE-IL:CHAIN_IN_DOUBT */
+il-b10-not-at-save	program/executor.c	changed |= bdl_refresh(ex, a);   /* B10 in the same batch (IL-8) */	/* B10 in the same batch (IL-8) */
+il-headline-gone	program/api.c	if (a->lw_payment_secret && a->lw_unlock_by) f->locked_flags |= GZ_API_LF_PAYMENT_SECRET;   /* RULE-IL:HEADLINE */	/* RULE-IL:HEADLINE */
+il-headline-count	program/lwatch.c	if (dl[k].kind == GZ_XB_DL_PAYMENT) w->n_payment_deadlines++;	(void)dl[k];
+il-b10-memory-ignored	program/executor.c	n = gz_xb_dl_merge(BDL, BDL_N, cur, nc, snap, ns, have_rec, d, GZ_XB_MAX_DEADLINES);   /* RULE-IL:B10_MERGE */	n = gz_xb_dl_merge(BDL, BDL_N, cur, nc * 0u, snap, ns, have_rec, d, GZ_XB_MAX_DEADLINES);   /* RULE-IL:B10_MERGE */
+# --- (a) ends at h (IL-10 mutant 3; revlbb M3)
+# tests: ^test_payment_lock$
+il-pay-ends-at-h	core/payment/pay_state.c	if (!r->used || r->state != GZ_PAY_IN_RELEASED || r->ch >= p->cfg.n_ch) continue;\n        c = &p->cfg.ch[r->ch];	if (!r->used || r->state != GZ_PAY_IN_RELEASED || r->ch >= p->cfg.n_ch) continue;\n        if (p->tip >= r->cltv) continue;\n        c = &p->cfg.ch[r->ch];
+il-pay-ends-at-deadline	core/payment/pay_state.c	            h->go_on_chain_by = gz_pay_go_on_chain_by(r->cltv, c->n, c->A, c->B, c->M);\n	            h->go_on_chain_by = gz_pay_go_on_chain_by(r->cltv, c->n, c->A, c->B, c->M);\n            if (p->tip >= h->go_on_chain_by) continue;\n
+# --- the timer restarted by an unmarked request (IL-10 mutant 4)
+# tests: ^program_idle_lock$
+il-use-unmarked	ports/api/route.c	if (strcmp(r->user, "1") == 0) {\n            s->last_input = now;\n            srv->use_seq++;	srv->use_seq++;\n        if (strcmp(r->user, "1") == 0) {\n            s->last_input = now;

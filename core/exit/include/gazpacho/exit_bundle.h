@@ -112,6 +112,17 @@ int gz_xb_deadlines_get(gz_bytes_t contents, gz_xb_deadline_t *out, size_t cap, 
  * 0 when there is none. */
 uint32_t gz_xb_unlock_by(const gz_xb_deadline_t *dl, size_t n);
 
+/* B10's next list (local-api.md 4.10 IL-8; revlbb M2, revlba L-3), into out
+ * (cap entries; returns their number). `old` is the list now; `cur` the
+ * entries the engine reports now (added, or brought up to date: an entry is
+ * the same entry by kind, a and b); `snap` the entries a payment record of
+ * the batch being saved names, when `have_rec`. An entry of `old` is
+ * removed only when the batch has such a record and neither it nor `cur`
+ * names the entry: never from an engine that reports nothing (held, not set
+ * up: no record), never in a batch before the one that records the end. */
+size_t gz_xb_dl_merge(const gz_xb_deadline_t *old, size_t n_old, const gz_xb_deadline_t *cur, size_t n_cur,
+                      const gz_xb_deadline_t *snap, size_t n_snap, int have_rec, gz_xb_deadline_t *out, size_t cap);
+
 /* Entry i of contents: 1 and *entry, 0 when there is no entry i, -1 for
  * contents that do not read (another format, an unknown field, a gap). */
 int gz_xb_contents_get(gz_bytes_t contents, size_t i, gz_bytes_t *entry);

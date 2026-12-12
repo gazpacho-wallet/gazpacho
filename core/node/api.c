@@ -1144,8 +1144,27 @@ void gz_node_il_holds(const gz_node_t *c, gz_il_holds_t *h)
 {
     memset(h, 0, sizeof *h);
     if (!c) return;
-    gz_chp_il_holds(c, h);   /* H3 first: IL-6's order */
+    gz_il_holds_t t;
+    uint32_t i, k;
+    gz_chp_il_holds(c, h);   /* H3 (a) and (c) */
+    gz_xs_il_holds(c, h);    /* H3 (b) */
+    /* IL-6's order: payment_claim, exit_step, fee_short (stable) */
+    t = *h;
+    h->n_items = 0;
+    for (k = GZ_IL_K_PAYMENT_CLAIM; k <= GZ_IL_K_FEE_SHORT; k++)
+        for (i = 0; i < t.n_items && i < GZ_IL_MAX_ITEMS; i++)
+            if (t.items[i].kind == k) h->items[h->n_items++] = t.items[i];
+    /* fail closed (IL-D12): the chain view is in doubt (11.2) while
+     * anything of H3 is under way. With one chain source the view is always
+     * in doubt (the wallet's chain_view), so the item is there whenever an
+     * H3 item is (revlba L-2, revlbb L5; D-235-4) */
+    if (h->n_items) (void)gz_il_add(h, GZ_IL_K_CHAIN_IN_DOUBT);   /* RULE-IL:CHAIN_IN_DOUBT */
     gz_ls_il_holds(c, h);
+}
+
+int gz_node_il_claims_rec(const gz_node_t *c, const gz_record_t *rec, gz_il_holds_t *h)
+{
+    return gz_chp_il_claims_rec(c, rec, h);
 }
 
 uint32_t gz_node_il_unreleased(const gz_node_t *c) { return c ? gz_chp_il_unreleased(c) : 0; }

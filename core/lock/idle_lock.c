@@ -147,9 +147,11 @@ static int run_frozen(gz_il_t *il, int64_t now_ms, const gz_il_port_t *port)
     uint32_t pending;
     /* step 2: the holds under the freeze */
     get_holds(port, &h);
-    if (il->manual && gz_il_holds_h3(&h)) {
+    if (il->manual && (gz_il_holds_h3(&h) || gz_il_holds_h2(&h))) {
         /* an H3 item nobody confirmed appeared during the wait (before Q11
-         * nobody can confirm one): not locked, the freeze lifts */
+         * nobody can confirm one), or a host duty (the round made a hosted
+         * factory live): not locked, the freeze lifts. A manual lock never
+         * waits on H2: that wait has no end (D-235-1) */
         freeze(il, port, 0, now_ms);
         back_to_counting(il);
         il->last = h;
@@ -160,7 +162,7 @@ static int run_frozen(gz_il_t *il, int64_t now_ms, const gz_il_port_t *port)
     if (port && port->kick) port->kick(port->ctx);
     pending = port && port->unreleased ? port->unreleased(port->ctx) : 0;
     get_holds(port, &h);
-    if (il->manual && gz_il_holds_h3(&h)) {
+    if (il->manual && (gz_il_holds_h3(&h) || gz_il_holds_h2(&h))) {
         freeze(il, port, 0, now_ms);
         back_to_counting(il);
         il->last = h;
@@ -245,10 +247,20 @@ int gz_il_manual(gz_il_t *il, int64_t now_ms, const gz_il_port_t *port, gz_il_ho
         freeze(il, port, 0, now_ms);   /* RULE-IL:REFUSAL_LIFTS */
         return GZ_IL_REFUSE_HOSTING;
     }
-    /* [MILESTONE-ONLY] until Q11's notification exists (IL-7, IL-D14) */
+    /* [MILESTONE-ONLY] until Q11's notification exists (IL-7, IL-D14); it
+     * comes before the round's hold, so a running round never turns it into
+     * 202 held_for_signing (revlba M-2) */
     if (gz_il_holds_h3(&h)) {   /* RULE-IL:REFUSE_BEFORE_Q11 */
         freeze(il, port, 0, now_ms);   /* RULE-IL:REFUSAL_LIFTS */
         return GZ_IL_REFUSE_DEADLINE;
+    }
+    /* D-235-1 (revlba M-1): a host with a dated duty is refused by name,
+     * the freeze lifted. 4.7 refuses only an Open lobby, but IL-4 makes the
+     * duty a hold and a locked host cannot carry it out; waiting on it has
+     * no end (the factory's life), so the safe answer is a refusal */
+    if (h.n_host_duty) {   /* RULE-IL:REFUSE_HOST_DUTY */
+        freeze(il, port, 0, now_ms);   /* RULE-IL:REFUSAL_LIFTS */
+        return GZ_IL_REFUSE_HOST_DUTY;
     }
     il->manual = 1;
     il->sessions_ended = 0;
@@ -262,6 +274,20 @@ int gz_il_manual(gz_il_t *il, int64_t now_ms, const gz_il_port_t *port, gz_il_ho
     r = run_frozen(il, now_ms, port);
     if (r == GZ_IL_LOCK_NOT_DONE) return GZ_IL_REFUSE_DEADLINE;   /* not reached: no H3 at step 2 */
     return r == GZ_IL_DROP ? GZ_IL_DROP : GZ_IL_NONE;
+}
+
+int gz_il_drop_fault(gz_il_t *il, int manual, int64_t now_ms, const gz_il_port_t *port, const gz_il_holds_t *h)
+{
+    il->faults++;
+    if (manual) {
+        freeze(il, port, 0, now_ms);   /* RULE-IL:FAULT_MANUAL_LIFTS */
+        back_to_counting(il);
+        if (h) il->last = *h;
+        return GZ_IL_LOCK_NOT_DONE;
+    }
+    il->state = GZ_IL_S_WAITING;
+    if (h) il->last = *h;
+    return GZ_IL_NONE;
 }
 
 const char *gz_il_state_name(const gz_il_t *il)

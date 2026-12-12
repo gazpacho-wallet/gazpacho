@@ -29,7 +29,7 @@ extern "C" {
 #define GZ_IL_PREFREEZE_MS 60000      /* PREFREEZE_S (exit.md 6.3 step 1) */
 #define GZ_IL_FIRE_MS 5000            /* IL-5 starts within 5 s of N or of the last hold's end */
 #define GZ_IL_CHECK_MS 1000           /* the program checks at least once a second */
-#define GZ_IL_MAX_ITEMS 16u
+#define GZ_IL_MAX_ITEMS 32u          /* every incoming payment (24), chain_in_doubt, exits, breaches; B10's cap */
 #define GZ_IL_MAX_LOBBIES 8u
 
 /* ---- the setting (IL-2) ---- */
@@ -138,7 +138,8 @@ enum {
     GZ_IL_LOCK_NOT_DONE,              /* a manual lock found an H3 item nobody confirmed after its wait */
     GZ_IL_REFUSE_HOSTING,             /* manual: 409 hosting_lobby_open, the freeze lifted */
     GZ_IL_REFUSE_DEADLINE,            /* manual: 409 deadline_pending_unwatched, the freeze lifted (IL-7, IL-D14) */
-    GZ_IL_HELD_FOR_SIGNING            /* manual: 202 held_for_signing, frozen, waiting for the round */
+    GZ_IL_HELD_FOR_SIGNING,           /* manual: 202 held_for_signing, frozen, waiting for the round */
+    GZ_IL_REFUSE_HOST_DUTY            /* manual: 409 hosting_duty_pending, the freeze lifted (D-235-1) */
 };
 
 void gz_il_init(gz_il_t *il, uint32_t after_s, uint32_t div);
@@ -168,6 +169,12 @@ int gz_il_check(gz_il_t *il, int64_t now_ms, const gz_il_port_t *port);
  * fail-back is under way: gz_il_check then answers GZ_IL_DROP (or
  * GZ_IL_LOCK_NOT_DONE). */
 int gz_il_manual(gz_il_t *il, int64_t now_ms, const gz_il_port_t *port, gz_il_holds_t *out);
+/* The program's last guard before the drop found a hold (a fault, revlbb
+ * L1): a manual lock is not done (its freeze lifts, back to counting, `h`
+ * kept as the reason); the idle lock waits, frozen, and runs again from
+ * step 2. Returns GZ_IL_LOCK_NOT_DONE for a manual lock, GZ_IL_NONE
+ * otherwise. */
+int gz_il_drop_fault(gz_il_t *il, int manual, int64_t now_ms, const gz_il_port_t *port, const gz_il_holds_t *h);
 
 /* IL-6 `state`: "off", "counting" or "waiting" (step 3's wait is shown as
  * waiting only once something holds; before, counting) */

@@ -5,18 +5,25 @@ its API.
 
     python3 -I tests/program/idle_lock.py BUILD_DIR
 
-gazpacho-test runs with --test-idle-lock-div 150, so every idle-lock
-duration is divided by 150: the 900 s default is 6 s, 3600 s is 24 s.
+gazpacho-test runs with --test-idle-lock-div 300, as T-B0-5 says, so every
+idle-lock duration is divided by 300: the 900 s default is 3 s, 3600 s is
+12 s.
 
   1. the timer starts at the unlock: GET /session's idle_lock reads
      after_s 900, counting, with due_at;
   2. item 2: a request marked as the person's (X-Gazpacho-User: 1) restarts
      the timer: marked requests one a second for 1.5 N keep it unlocked;
-  3. item 3: unmarked traffic does not: with unmarked polls only it is still
-     unlocked at N - 1.5 s after the last marked request, and locked by
-     N + 5 s (the 5 s firing window, IL-4) + 2 s of slack;
-  4. item 1: the locked shape: lock.since "idle"; the old session token gets
-     an answer with params.ended.reason "idle_lock"; the socket token file is gone;
+  3. item 3: unmarked traffic does not restart it: unmarked polls with the
+     session, an open event stream, a wrong passphrase, and a bearer request
+     over the socket without the mark. It is never locked before N after
+     the last marked request (its send time), and the program's own drop
+     line says it fired within 300 ms of N on its boot clock (late_ms; the
+     bound is about 17 ms plus a loaded machine's slack); the person's
+     client sees it locked by N + 2 s;
+  4. item 1: the locked shape: lock.since "idle"; the transport key and the
+     storage key wiped (the unlock module's line after the drop); the old
+     session token gets an answer with params.ended.reason "idle_lock"; the
+     socket token file is gone;
      after the unlock the activity shows wallet_locked by the_app, rule
      idle_lock;
   5. item 5: the setting: PATCH 3600 without the echo is 409 confirm_mismatch
@@ -24,7 +31,8 @@ duration is divided by 150: the 900 s default is 6 s, 3600 s is 24 s.
      a value outside the list is 400; 300 (shorter) needs no echo; null on a
      test network with its echo; 3600 again, then a restart of the program
      on the same data folder reads 3600 after the unlock (the journal's
-     settings record);
+     settings record), and with no use it is still unlocked at 11 s and
+     locked by 12 s (N = 3600 / 300) plus the client's slack;
   6. the manual lock with nothing held: 202 locked, lock.since "lock", the old
      token's ended.reason "locked".
 
@@ -42,7 +50,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import api_program as ap  # noqa: E402
 
 BUILD = sys.argv[1] if len(sys.argv) > 1 else "build"
-DIV = 150
+DIV = 300
 N_S = 900.0 / DIV
 check = ap.check
 
@@ -81,6 +89,54 @@ def wallet(p):
     if st != 200:
         st, s = call(p, "GET", "/status", session=False)
     return (s or {}).get("wallet") if st == 200 else "status_%d" % st, s
+
+
+def events_open(p):
+    """The event stream, open with the session and no mark (not use)."""
+    import socket
+    try:
+        s = socket.create_connection(("127.0.0.1", p.port), timeout=5)
+        s.sendall(("GET /api/v1/events HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nSec-Fetch-Site: same-origin\r\n"
+                   "Sec-Fetch-Mode: cors\r\nSec-Fetch-Dest: empty\r\nX-Gazpacho-Session: %s\r\n\r\n"
+                   % (p.port, p.session)).encode())
+        return s
+    except OSError:
+        return None
+
+
+def socket_token(root):
+    """This test program's own socket token (its temporary folder), kept in memory only."""
+    for f in token_files(root):
+        with open(f) as fh:
+            return fh.read().strip()
+    return None
+
+
+def bearer_call(root, tok, path):
+    """A request over the program's socket with the bearer token and no mark (a command line's)."""
+    import socket
+    socks = []
+    for d, _, fs in os.walk(root):
+        socks += [os.path.join(d, f) for f in fs if f == "interface.sock"]
+    if not socks:
+        return 0
+    try:
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(5)
+        s.connect(socks[0])
+        s.sendall(("GET /api/v1%s HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer %s\r\n"
+                   "Connection: close\r\n\r\n" % (path, tok)).encode())
+        got = b""
+        while True:
+            b = s.recv(4096)
+            if not b:
+                break
+            got += b
+        s.close()
+        line = got.split(b"\r\n", 1)[0].split()
+        return int(line[1]) if len(line) > 1 else 0
+    except (OSError, ValueError):
+        return 0
 
 
 def token_files(root):
@@ -155,19 +211,38 @@ def main():
         # 3. item 3: unmarked requests do not restart it
         early_lock = None
         locked_at = None
-        while time.time() - last_marked < N_S + 7:
+        stream = events_open(p)                      # an open event stream: not use
+        tok = socket_token(p.dir)
+        sources = {"poll": 0, "wrong_passphrase": 0, "bearer": 0}
+        mark = len(p.lines)
+        while time.time() - last_marked < N_S + 2:
             stv, _ = call(p, "GET", "/status")   # the session, unmarked: not use
+            sources["poll"] += 1
+            if sources["wrong_passphrase"] == 0 and time.time() - last_marked > 1.1:
+                stw, _ = call(p, "POST", "/session", {"passphrase": "not the passphrase"}, session=False)   # not use
+                sources["wrong_passphrase"] = stw
+            if tok and sources["bearer"] == 0:
+                sources["bearer"] = bearer_call(p.dir, tok, "/status")   # a command line's request, unmarked
             w = wallet(p)[0]
             if w == "locked":
                 locked_at = time.time() - last_marked
                 break
             if w != "ready":
                 early_lock = w
-            time.sleep(0.2)
-        check(locked_at is not None and locked_at >= N_S - 1.5, "item 3: unmarked polls: not locked before N - 1.5 s", locked_at)
-        check(locked_at is not None and locked_at <= N_S + 7, "item 3: locked by N + 5 s + slack", locked_at)
+            time.sleep(0.1)
+        if stream:
+            stream.close()
+        check(sources["wrong_passphrase"] in (401, 403, 429) and sources["bearer"] == 200 and sources["poll"] > 3,
+              "item 3: the unmarked sources ran: polls, a wrong passphrase, a bearer request", sources)
+        check(locked_at is not None and locked_at >= N_S, "item 3: never locked before N after the last marked request",
+              locked_at)
+        check(locked_at is not None and locked_at <= N_S + 2, "item 3: the client sees it locked by N + 2 s", locked_at)
         check(early_lock is None, "no other state on the way", early_lock)
-        check(p.wait_line(r"idle-lock dropped how=idle", timeout=3) is not None, "the program logs the idle drop", p.lines[-5:])
+        dl = p.wait_line(r"idle-lock dropped how=idle late_ms=(-?\d+)", timeout=3)
+        late = int(dl.group(1)) if dl else None
+        check(late is not None and 0 <= late <= 300, "item 1: the drop fired within 300 ms of N (late_ms)", late)
+        check(p.wait_line(r"transport-key wiped zero=1", timeout=5) is not None,
+              "item 1: the keys are wiped after the idle drop", p.lines[-6:])
 
         # 4. item 1: the locked shape
         w, s = wallet(p)
@@ -237,6 +312,24 @@ def main():
               p2.lines[-8:])
         st, g = call(p2, "GET", "/settings/application")
         check(st == 200 and g == {"wallet_lock_after_idle_s": 3600}, "item 5: 3600 survives the restart", (st, g))
+        # item 5's timing: N = 3600 / 300 = 12 s from the last use (this marked request)
+        call(p2, "GET", "/session", user=True)
+        t_use = time.time()
+        while time.time() - t_use < 11.0:
+            time.sleep(0.25)
+        w11 = wallet(p2)[0]
+        check(w11 == "ready", "item 5: still unlocked at 11 s", w11)
+        locked5 = None
+        while time.time() - t_use < 12.0 + 2.0:
+            if wallet(p2)[0] == "locked":
+                locked5 = time.time() - t_use
+                break
+            time.sleep(0.1)
+        check(locked5 is not None and locked5 >= 11.9, "item 5: locked by 12 s (+ the client's slack)", locked5)
+        time.sleep(1.2)
+        p2.session = None
+        check(sign_in(p2), "unlock again for the manual lock")
+        check(wait_unlocked(p2), "the node runs again")
 
         # 6. the manual lock with nothing held
         old = p2.session

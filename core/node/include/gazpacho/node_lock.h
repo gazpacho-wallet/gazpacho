@@ -24,6 +24,11 @@ void gz_node_il_freeze(gz_node_t *node, int on);
 int gz_node_il_frozen(const gz_node_t *node);
 /* IL-4: the holds now, from the node's confirmed state. */
 void gz_node_il_holds(const gz_node_t *node, gz_il_holds_t *h);
+/* IL-8 (B10): the released incoming payments a payment record of a batch
+ * names, as payment_claim items (its own snapshot, not the engine's memory,
+ * which may be ahead of that batch). -1 when `rec` is not a payment
+ * record; 0 for a host's; 1 otherwise. */
+int gz_node_il_claims_rec(const gz_node_t *node, const gz_record_t *rec, gz_il_holds_t *h);
 /* IL-5 step 3: incoming payments not released whose fail-back is not taken. */
 uint32_t gz_node_il_unreleased(const gz_node_t *node);
 /* A lobby's local id ("lob_..."), for IL-6's lobby_ids; NULL if none. */

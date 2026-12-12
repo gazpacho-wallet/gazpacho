@@ -290,3 +290,12 @@ xb-dl-read-any-format ## exit_bundle.c ## if (gz_xb_contents_get(contents, 0, &e
 xb-dl-field-unknown ## exit_bundle.c ## return t == C_FORMAT || t == C_DEADLINES || (t >= C_FIRST ## return t == C_FORMAT || (t >= C_FIRST
 xb-dl-unlock-by-latest ## exit_bundle.c ## if (dl[i].deadline && (!e || dl[i].deadline < e)) e = dl[i].deadline; ## if (dl[i].deadline && (!e || dl[i].deadline > e)) e = dl[i].deadline;
 xb-dl-h-dropped ## exit_bundle.c ## gz_put_u32(e + 9, dl[i].h); ## gz_put_u32(e + 9, 0);
+# B10's next list (local-api.md 4.10 IL-8; revlbb M2, revlba L-3; test_b10_merge)
+xb-dl-merge-remove-unheld ## exit_bundle.c ## if (have_rec && !dl_has(snap, n_snap, &old[k]) && !dl_has(cur, n_cur, &old[k])) continue; ## if (!dl_has(cur, n_cur, &old[k])) continue;
+xb-dl-merge-remove-any-batch ## exit_bundle.c ## if (have_rec && !dl_has(snap, n_snap, &old[k]) && !dl_has(cur, n_cur, &old[k])) continue; ## if (!dl_has(snap, n_snap, &old[k]) && !dl_has(cur, n_cur, &old[k])) continue;
+xb-dl-merge-remove-early ## exit_bundle.c ## if (have_rec && !dl_has(snap, n_snap, &old[k]) && !dl_has(cur, n_cur, &old[k])) continue; ## if (have_rec && !dl_has(cur, n_cur, &old[k])) continue;
+xb-dl-merge-remove-held ## exit_bundle.c ## if (have_rec && !dl_has(snap, n_snap, &old[k]) && !dl_has(cur, n_cur, &old[k])) continue; ## if (have_rec && !dl_has(snap, n_snap, &old[k])) continue;
+xb-dl-merge-no-update ## exit_bundle.c ## if (j < n) out[j] = cur[k]; ## if (j < n) (void)0;
+xb-dl-merge-no-add ## exit_bundle.c ## else if (n < cap) out[n++] = cur[k]; ## else (void)0;
+xb-dl-merge-same-by-a ## exit_bundle.c ## return x->kind == y->kind && x->a == y->a && x->b == y->b; ## return x->kind == y->kind && x->a == y->a;
+xb-dl-merge-past-cap ## exit_bundle.c ## for (size_t k = 0; old && k < n_old && n < cap; k++) { ## for (size_t k = 0; old && k < n_old; k++) {

@@ -58,6 +58,7 @@ typedef struct {
     /* B10, the deadline list (local-api.md 4.10 IL-8): the design-2 unlock_by (exit.md 4.4), the earliest of its
      * deadlines, 0 when none; and the height of the last diagnostic line said for it */
     uint32_t n_deadlines;
+    uint32_t n_payment_deadlines;  /* of them, released payments (kind 1): the headline payment_secret_released */
     uint32_t unlock_by;
     uint32_t unlock_said_at;
     int status_runs;               /* what the local API says (local-api.md 4.7): watcher_runs */

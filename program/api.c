@@ -193,6 +193,10 @@ static int status(void *be, gz_api_status_facts *f)
                                ? ((int64_t)a->lw_unlock_by - f->chain_height) * 600 : 0);
         f->has_something_to_watch = 1;
     }
+    /* a released payment on B10 while locked: the headline names its
+     * deadline, at_risk (4.7, IL-8, IL-D17; revlba M-3). Before Q11 it is
+     * the only thing that says to unlock before go_on_chain_by(h) */
+    if (a->lw_payment_secret && a->lw_unlock_by) f->locked_flags |= GZ_API_LF_PAYMENT_SECRET;   /* RULE-IL:HEADLINE */
     f->as_of_height = f->chain_height;
     /* 11.4: the core's attention items (kind 7), with their lobby's role */
     if (w == GZ_API_WALLET_UNLOCKED) {

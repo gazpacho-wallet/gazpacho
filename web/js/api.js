@@ -105,11 +105,14 @@
   }
 
   function refreshSession() {
+    var ended = null;
     return call("GET", "/session", null, { background: true, keepSession: true }).catch(function (e) {
       if (e.code !== "not_signed_in") throw e;
+      ended = e.params && e.params.ended ? e.params.ended : null;   /* why it ended (10.2), for the sign-in page */
       setToken(null);
       return call("GET", "/session", null, { background: true });
     }).then(function (s) {
+      if (ended && !s.ended) s.ended = ended;
       if (!s.signed_in && token) setToken(null);
       api.session = s;
       return s;

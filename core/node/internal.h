@@ -1390,6 +1390,12 @@ int gz_ls_partials_out(const gz_node_t *c, const uint8_t scope[32]);
  * H3 (a) (chanpart.c), into `h` (gazpacho/idle_lock.h). */
 void gz_ls_il_holds(const gz_node_t *c, gz_il_holds_t *h);
 void gz_chp_il_holds(const gz_node_t *c, gz_il_holds_t *h);
+/* An item of `kind` appended (zeroed), NULL when full (the lock still
+ * holds: n_items > 0). */
+gz_il_item_t *gz_il_add(gz_il_holds_t *h, uint8_t kind);
+int gz_chp_il_claims_rec(const gz_node_t *c, const gz_record_t *rec, gz_il_holds_t *h);
+/* H3 (b): the member's exits started and not ended (fail closed). */
+void gz_xs_il_holds(const gz_node_t *c, gz_il_holds_t *h);
 void gz_chp_il_freeze(gz_node_t *c, int on);
 uint32_t gz_chp_il_unreleased(const gz_node_t *c);
 int gz_ls_key_sign(const gz_node_t *c, int host, uint32_t epoch, uint32_t index, const uint8_t msg[32], uint8_t sig[64]);
