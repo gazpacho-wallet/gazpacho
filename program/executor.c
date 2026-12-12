@@ -1977,6 +1977,7 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
 #endif
     cfg.funding_burial = ex->funding_burial; /* the wallet port was opened with the same B */
     cfg.member_signing = (gz_member_signing_t)ex->opt->member_signing; /* until the load: gz_node_member_signing */
+    cfg.auto_fee_cap_sat = ex->opt->auto_fee_cap_sat;                  /* B0-10, row 239: 0 the default */
     ex->member_signing = -1;
     cfg.crypto.verify = port_verify;
     cfg.crypto.point_ok = port_point_ok;

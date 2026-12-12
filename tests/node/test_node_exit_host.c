@@ -18,6 +18,7 @@
  * loads and sends again, and the slot count of D33. */
 #include "../tree/tree_test.h"
 #include "node_test.h"
+#include "gazpacho/feecap.h"
 #include "internal.h"
 #include "gazpacho/round_msg.h"
 #include "gazpacho/exit_engine.h"
@@ -301,6 +302,8 @@ static const char *check_saving(const gz_sign_round_t *r)
 static void *CL_MEM_H;
 static int WITH_CLOSE;                 /* new_host gives the node close memory */
 
+static uint64_t FEE_CAP_SAT;           /* B0-10: new_host's cfg.auto_fee_cap_sat (0: the default) */
+
 static void new_host(uint32_t exit_slots)
 {
     N_MINED = 0;
@@ -322,6 +325,7 @@ static void new_host(uint32_t exit_slots)
     H.cfg.tree_crypto = &CRYPTO;
     H.cfg.wallet = &WALLET;
     H.cfg.tip = TIP0;
+    H.cfg.auto_fee_cap_sat = FEE_CAP_SAT;
     if (exit_slots) {
         H.cfg.exit_mem = EXIT_MEM;
         H.cfg.exit_mem_size = gz_node_exit_size();
@@ -1340,6 +1344,70 @@ static void test_sweep_dest_restarts(void)
     CHECK_NO_NODE_ERROR(&H);
 }
 
+/* B0-10 (rows 234, 239; T-B0-7): the host's sweep of the root's outputs past their lock. Within the cap
+ * (the default): one activity entry host_recovery_swept, by the app under the exit's procedure, with its txid, what
+ * it pays, its fee (the port's: 200 sat), the cap and the verdict, in the batch of exit_sweep, before the
+ * broadcast. With the cap one sat under the fee: no sweep saved or broadcast; one entry spend_asked under
+ * the fee-cap rule, naming a sweep, with the same fee; the outputs stay the host's to sweep later. */
+static void test_sweep_activity(void)
+{
+    for (int capped = 0; capped < 2; capped++) {
+        uint32_t auto_at, lock, k_at;
+        uint64_t value, in_sum = 0;
+        size_t kids, m0, b = 0, nsp;
+        const gz_record_t *a;
+        gz_bytes_t v;
+        FEE_CAP_SAT = capped ? 199u : 0u;
+        go_live(12, &auto_at);
+        kids = root_kids(-1, &value, &lock);
+        CHECK(kids == 2 && lock > auto_at);
+        tip(auto_at);
+        k_at = auto_at + 1;
+        mine(TREE.node[0].txid, k_at);
+        for (uint32_t t = k_at; t < lock; t++) tip(t);
+        CHECK(SWEEP_CALLS == 0);
+        m0 = h_mark(&H);
+        tip(lock);
+        CHECK(SWEEP_CALLS == 1 && SWEEP_N == kids);
+        for (size_t i = 0; i < SWEEP_N; i++) in_sum += SWEEP_IN[i].amount;
+        CHECK(in_sum == value && value > 200u);
+        if (!capped) {
+            a = h_activity(&H, GZ_ACT_HOST_RECOVERY_SWEPT, 0, &b);
+            CHECK(a && !h_activity(&H, GZ_ACT_HOST_RECOVERY_SWEPT, 1, NULL) && !h_activity(&H, GZ_ACT_SPEND_ASKED, 0, NULL));
+            CHECK(h_act_u(a, GZ_ACTF_WHO, 0) == GZ_WHO_THE_APP && h_act_u(a, GZ_ACTF_RULE, 0) == GZ_RULE_EXIT_PROCEDURE);
+            CHECK(h_act_u(a, 0, GZ_ACTX_AMOUNT) == value - 200u && h_act_u(a, 0, GZ_ACTX_FEE) == 200u);
+            CHECK(h_act_u(a, 0, GZ_ACTX_FEE_CAP) == 10000u && h_act_u(a, 0, GZ_ACTX_VERDICT) == 0u);
+            CHECK(rec_field(GZ_XE_REC_SWEEP, 2, &v) && v.len == 32 && h_act_is32(a, GZ_ACTX_TXID, v.data));
+            CHECK(h_batch_has(&H, b, GZ_XE_REC_SWEEP) && h_batch_has(&H, b, GZ_XE_REC_SPEND));
+            CHECK(h_count(&H, m0, GZ_ACTION_BROADCAST) >= 1);
+        } else {
+            a = h_activity(&H, GZ_ACT_SPEND_ASKED, 0, &b);
+            CHECK(a && !h_activity(&H, GZ_ACT_SPEND_ASKED, 1, NULL) && !h_activity(&H, GZ_ACT_HOST_RECOVERY_SWEPT, 0, NULL));
+            CHECK(h_act_u(a, GZ_ACTF_WHO, 0) == GZ_WHO_THE_APP && h_act_u(a, GZ_ACTF_RULE, 0) == GZ_RULE_FEE_CAP);
+            CHECK(h_act_u(a, 0, GZ_ACTX_SPEND_KIND) == GZ_ACT_HOST_RECOVERY_SWEPT);
+            CHECK(h_act_u(a, 0, GZ_ACTX_AMOUNT) == value - 200u && h_act_u(a, 0, GZ_ACTX_FEE) == 200u);
+            CHECK(h_act_u(a, 0, GZ_ACTX_FEE_CAP) == 199u && h_act_u(a, 0, GZ_ACTX_VERDICT) == 2u);
+            CHECK(h_records_of(&H, GZ_XE_REC_SWEEP) == 0 && h_batch_has(&H, b, GZ_XE_REC_SPEND));
+            CHECK(h_count(&H, m0, GZ_ACTION_BROADCAST) == 0);
+            CHECK(h_said(&H, m0, "exit_spend_asked"));
+            tip(lock + 1);                         /* not offered to the port again as it stands (revfca L-1) */
+            CHECK(SWEEP_CALLS == 1 && h_records_of(&H, GZ_XE_REC_SWEEP) == 0);
+            CHECK(!h_activity(&H, GZ_ACT_SPEND_ASKED, 1, NULL) && h_count(&H, m0, GZ_ACTION_BROADCAST) == 0);
+            /* a restart (revfcb L-1): the port asked again, the same sweep refused, its refusal read back from
+             * the journal: no second exit_spend, no second entry, nothing broadcast */
+            nsp = h_records_of(&H, GZ_XE_REC_SPEND);                 /* the kickoff's and the refusal */
+            CHECK(restart_exit_only() == GZ_OK);
+            m0 = h_mark(&H);
+            for (uint32_t t = lock + 2; t < lock + 6 && SWEEP_CALLS < 2; t++) tip(t);   /* once its watches answer */
+            CHECK(SWEEP_CALLS == 2 && h_records_of(&H, GZ_XE_REC_SWEEP) == 0);
+            CHECK(h_records_of(&H, GZ_XE_REC_SPEND) == nsp && !h_activity(&H, GZ_ACT_SPEND_ASKED, 1, NULL));
+            CHECK(h_count(&H, m0, GZ_ACTION_BROADCAST) == 0 && !h_said(&H, m0, "exit_spend_asked"));
+        }
+        CHECK_NO_NODE_ERROR(&H);
+    }
+    FEE_CAP_SAT = 0;
+}
+
 /* A tree the signer refuses: logged, the kickoff still sent, never a sweep or a destination. */
 static void test_unheld_never_sweeps(void)
 {
@@ -1864,6 +1932,7 @@ int main(void)
     test_load_orphan();
     test_hold_at_live();
     test_sweep_dest_restarts();
+    test_sweep_activity();
     test_unheld_never_sweeps();
     test_hold_tampered();
     test_owed_not_swept();

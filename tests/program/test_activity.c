@@ -235,6 +235,73 @@ int main(void)
         gzp_activity_line(REC[4], RLEN[4], line, sizeof line);
         CHECK(!strcmp(line, "unreadable"));
     }
+    /* B0-10 (local-api.md 19.2): a penalty sent over the cap to save more, and a sweep refused and asked:
+     * kind, rule, the spend's txid, amount and fee, the cap and the verdict, in the API and in the log line. */
+    {
+        gz_jw w;
+        char line[400];
+        uint8_t g[200], txid[32], op[36], b8[8], vd;
+        size_t ng = 0;
+        for (int i = 0; i < 32; i++) txid[i] = (uint8_t)(0xa0 + i);
+        memcpy(op, txid, 32);
+        op[0] = 0x01;
+        gz_put_u32(op + 32, 2);
+        gz_rec_put(g, sizeof g, &ng, GZ_ACTX_TXID, txid, 32);
+        gz_put_u64(b8, 98765);
+        gz_rec_put(g, sizeof g, &ng, GZ_ACTX_AMOUNT, b8, 8);
+        gz_put_u64(b8, 1234);
+        gz_rec_put(g, sizeof g, &ng, GZ_ACTX_FEE, b8, 8);
+        gz_rec_put(g, sizeof g, &ng, GZ_ACTX_SPENDS, op, 36);
+        gz_put_u64(b8, 1000);
+        gz_rec_put(g, sizeof g, &ng, GZ_ACTX_FEE_CAP, b8, 8);
+        vd = 1;
+        gz_rec_put(g, sizeof g, &ng, GZ_ACTX_VERDICT, &vd, 1);
+        gz_put_u64(b8, 99999);
+        gz_rec_put(g, sizeof g, &ng, GZ_ACTX_AT_RISK, b8, 8);
+        entry(8, 40, 1794426300000ull, GZ_ACT_OLD_STATE_ANSWERED, GZ_WHO_THE_APP, GZ_RULE_FEE_CAP, NULL, g, ng, NULL, 0, NULL, 0,
+              NULL, 0);
+        gz_jw_init(&w);
+        CHECK(gzp_activity_json(&w, REC[8], RLEN[8], 1));
+        gz_jw_bytes(&w, "", 1);
+        CHECK(w.buf && has(w.buf, "\"kind\":\"old_state_answered\"") && has(w.buf, "\"who_decided\":\"the_app\""));
+        CHECK(w.buf && has(w.buf, "\"code\":\"fee_cap\",\"params\":{\"fee_cap_sat\":1000}"));
+        CHECK(w.buf && has(w.buf, "\"amount_sat\":98765") && has(w.buf, "\"fee_sat\":1234") &&
+              has(w.buf, "\"fee_cap_sat\":1000") && has(w.buf, "\"fee_cap_verdict\":\"over_cap_saves_more\"") &&
+              has(w.buf, "\"at_risk_sat\":99999"));
+        CHECK(w.buf && has(w.buf, "\"spends\":\"bfbebdbcbbbab9b8b7b6b5b4b3b2b1b0afaeadacabaaa9a8a7a6a5a4a3a2a101:2\""));
+        CHECK(w.buf && has(w.buf, "\"destination\":\"own_wallet\"") && has(w.buf, "\"saved_copy\":{"));
+        gz_jw_free(&w);
+        gzp_activity_line(REC[8], RLEN[8], line, sizeof line);
+        CHECK(!strcmp(line, "id=act_40 kind=old_state_answered who=the_app rule=fee_cap lobby=- copy=1 "
+                            "txid=bfbebdbcbbbab9b8b7b6b5b4b3b2b1b0afaeadacabaaa9a8a7a6a5a4a3a2a1a0 amount=98765 fee=1234 "
+                            "replaces=- cap=1000 verdict=over_cap_saves_more"));
+        /* refused: spend_asked, naming the sweep it would have been, never sent */
+        ng = 0;
+        gz_rec_put(g, sizeof g, &ng, GZ_ACTX_TXID, txid, 32);
+        gz_put_u64(b8, 5000);
+        gz_rec_put(g, sizeof g, &ng, GZ_ACTX_AMOUNT, b8, 8);
+        gz_put_u64(b8, 200);
+        gz_rec_put(g, sizeof g, &ng, GZ_ACTX_FEE, b8, 8);
+        gz_put_u64(b8, 199);
+        gz_rec_put(g, sizeof g, &ng, GZ_ACTX_FEE_CAP, b8, 8);
+        vd = 2;
+        gz_rec_put(g, sizeof g, &ng, GZ_ACTX_VERDICT, &vd, 1);
+        vd = GZ_ACT_HOST_RECOVERY_SWEPT;
+        gz_rec_put(g, sizeof g, &ng, GZ_ACTX_SPEND_KIND, &vd, 1);
+        entry(8, 41, 1794426300000ull, GZ_ACT_SPEND_ASKED, GZ_WHO_THE_APP, GZ_RULE_FEE_CAP, NULL, g, ng, NULL, 0, NULL, 0,
+              NULL, 0);
+        gz_jw_init(&w);
+        CHECK(gzp_activity_json(&w, REC[8], RLEN[8], 1));
+        gz_jw_bytes(&w, "", 1);
+        CHECK(w.buf && has(w.buf, "\"kind\":\"spend_asked\"") && has(w.buf, "\"spend_kind\":\"host_recovery_swept\"") &&
+              has(w.buf, "\"fee_cap_verdict\":\"asked\"") && has(w.buf, "\"destination\":\"not_sent\"") &&
+              has(w.buf, "\"fee_sat\":200"));
+        gz_jw_free(&w);
+        gzp_activity_line(REC[8], RLEN[8], line, sizeof line);
+        CHECK(!strcmp(line, "id=act_41 kind=spend_asked who=the_app rule=fee_cap lobby=- copy=1 "
+                            "txid=bfbebdbcbbbab9b8b7b6b5b4b3b2b1b0afaeadacabaaa9a8a7a6a5a4a3a2a1a0 amount=5000 fee=200 "
+                            "replaces=- cap=199 verdict=asked"));
+    }
     /* Rebuilt from the same records (a start): the same answers. */
     {
         char first[8192];

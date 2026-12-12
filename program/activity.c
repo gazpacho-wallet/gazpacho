@@ -6,6 +6,7 @@
 
 #include "gazpacho/api_json.h"
 #include "gazpacho/envelope.h"
+#include "gazpacho/feecap.h"
 #include "gazpacho/node.h"
 #include "gazpacho/terms.h"
 #include "gazpacho/view.h"
@@ -24,7 +25,12 @@ static const char *kind_name(unsigned k)
         [GZ_ACT_PAUSED] = "paused", [GZ_ACT_RESUMED] = "resumed", [GZ_ACT_LOBBY_OPENED] = "lobby_opened",
         [GZ_ACT_VALUES_MOVED] = "values_moved", [GZ_ACT_READY_CHECK_RUN] = "ready_check_run",
         [GZ_ACT_FUNDED] = "funded", [GZ_ACT_FUNDING_SPENT_BACK] = "funding_spent_back",
-        [GZ_ACT_DROPPED_FOR_ROOM] = "lobby_dropped_for_room"};
+        [GZ_ACT_DROPPED_FOR_ROOM] = "lobby_dropped_for_room",
+        /* B0-10 (local-api.md 19.2) */
+        [GZ_ACT_OLD_STATE_ANSWERED] = "old_state_answered", [GZ_ACT_EXIT_STEP_SENT] = "exit_step_sent",
+        [GZ_ACT_PAYOUT_SENT] = "payout_sent", [GZ_ACT_FEE_BUMPED] = "fee_bumped",
+        [GZ_ACT_HOST_RECOVERY_SWEPT] = "host_recovery_swept",
+        [GZ_ACT_SPEND_ASKED] = "spend_asked"};
     return k <= GZ_ACT_MAX ? N[k] : NULL;
 }
 
@@ -38,7 +44,9 @@ static const char *rule_name(unsigned r)
 {
     static const char *const N[GZ_RULE_MAX + 1] = {
         NULL, "my_conditions", "joining_was_consent", "fixed_safety_check", "confirmations_required", "start_rule",
-        "pause", "host_funding_auto", "funding_deadline", "watch_budget"};
+        "pause", "host_funding_auto", "funding_deadline", "watch_budget",
+        [GZ_RULE_BREACH_PENALTY] = "breach_penalty", [GZ_RULE_EXIT_PROCEDURE] = "exit_procedure",
+        [GZ_RULE_FEE_CAP] = "fee_cap"};
     return r <= GZ_RULE_MAX ? N[r] : NULL;
 }
 
@@ -121,7 +129,28 @@ static void txid_json(gz_jw *w, const char *k, const uint8_t *t)
     gz_jw_kstr(w, k, s);
 }
 
-static int is_spend(const ent_t *e) { return e->kind == GZ_ACT_FUNDED || e->kind == GZ_ACT_FUNDING_SPENT_BACK; }
+/* B0-10: the automatic spends judged by the fee cap (local-api.md 19.2). */
+static int is_auto_spend(unsigned k) { return k >= GZ_ACT_OLD_STATE_ANSWERED && k <= GZ_ACT_SPEND_ASKED; }
+static int is_spend(const ent_t *e)
+{
+    return e->kind == GZ_ACT_FUNDED || e->kind == GZ_ACT_FUNDING_SPENT_BACK || is_auto_spend(e->kind);
+}
+
+static const char *verdict_name(unsigned v)
+{
+    return v == GZ_FC_WITHIN ? "within_cap" : v == GZ_FC_RESCUE ? "over_cap_saves_more" : v == GZ_FC_ASK ? "asked" : NULL;
+}
+
+/* Where a spend's money goes, as the saved copy says it. */
+static const char *destination_name(unsigned k)
+{
+    switch (k) {
+    case GZ_ACT_FUNDED: return "factory";
+    case GZ_ACT_EXIT_STEP_SENT: return "exit_tree";
+    case GZ_ACT_SPEND_ASKED: return "not_sent";
+    default: return "own_wallet";
+    }
+}
 /* One test for the API's has_saved_copy and the log's copy= (second review of #186, N1). */
 static int has_copy(const ent_t *e) { return e->outer.len || e->current.len || e->cond.len || is_spend(e); }
 
@@ -176,6 +205,22 @@ static void params_json(gz_jw *w, const ent_t *e)
     if (f1(e->facts, GZ_ACTX_SIGNING, 1, &v)) gz_jw_kstr(w, "member_signing", signing_name(v.data[0]));
     if (f1(e->facts, GZ_ACTX_HEIGHT, 4, &v)) gz_jw_kint(w, "height", gz_get_u32(v.data));
     if (f1(e->facts, GZ_ACTX_FAULT, 1, &v)) gz_jw_kint(w, "fault", v.data[0]);
+    if (f1(e->facts, GZ_ACTX_SPENDS, 36, &v)) {
+        char op[80];
+        static const char H[] = "0123456789abcdef";
+        for (int i = 0; i < 32; i++) {
+            op[2 * i] = H[v.data[31 - i] >> 4];
+            op[2 * i + 1] = H[v.data[31 - i] & 15];
+        }
+        snprintf(op + 64, sizeof op - 64, ":%u", (unsigned)gz_get_u32(v.data + 32));
+        gz_jw_kstr(w, "spends", op);
+    }
+    if (f1(e->facts, GZ_ACTX_FEE_CAP, 8, &v)) gz_jw_kint(w, "fee_cap_sat", (int64_t)gz_get_u64(v.data));
+    if (f1(e->facts, GZ_ACTX_VERDICT, 1, &v) && verdict_name(v.data[0])) gz_jw_kstr(w, "fee_cap_verdict", verdict_name(v.data[0]));
+    if (f1(e->facts, GZ_ACTX_AT_RISK, 8, &v)) gz_jw_kint(w, "at_risk_sat", (int64_t)gz_get_u64(v.data));
+    if (f1(e->facts, GZ_ACTX_CARRIES, 32, &v)) txid_json(w, "carries_txid", v.data);
+    if (f1(e->facts, GZ_ACTX_SPEND_KIND, 1, &v) && is_auto_spend(v.data[0]) && kind_name(v.data[0]))
+        gz_jw_kstr(w, "spend_kind", kind_name(v.data[0]));
     gz_jw_end_obj(w);
 }
 
@@ -195,6 +240,8 @@ static void rule_json(gz_jw *w, const ent_t *e)
         gz_jw_kint(w, "conditions_version", gz_get_u32(v.data));
     if (e->rule == GZ_RULE_JOINING_WAS_CONSENT && f1(e->facts, GZ_ACTX_SIGNING, 1, &v))
         gz_jw_kstr(w, "member_signing", signing_name(v.data[0]));
+    if (e->rule == GZ_RULE_FEE_CAP && f1(e->facts, GZ_ACTX_FEE_CAP, 8, &v))
+        gz_jw_kint(w, "fee_cap_sat", (int64_t)gz_get_u64(v.data));
     gz_jw_end_obj(w);
     gz_jw_end_obj(w);
 }
@@ -235,7 +282,7 @@ static void saved_copy_json(gz_jw *w, const ent_t *e)
         else gz_jw_knull(w, "fee_sat");
         if (f1(e->facts, GZ_ACTX_FEERATE, 8, &v)) gz_jw_kint(w, "feerate_sat_per_kvb", (int64_t)gz_get_u64(v.data));
         if (f1(e->facts, GZ_ACTX_REPLACES, 32, &v)) txid_json(w, "replaces_txid", v.data);
-        gz_jw_kstr(w, "destination", e->kind == GZ_ACT_FUNDED ? "factory" : "own_wallet");
+        gz_jw_kstr(w, "destination", destination_name(e->kind));
         gz_jw_end_obj(w);
     }
     gz_jw_end_obj(w);
@@ -292,8 +339,15 @@ void gzp_activity_line(const uint8_t *b, size_t len, char *out, size_t cap)
         hex_rev(e.facts, GZ_ACTX_REPLACES, r);
         if (gz_rec_find(e.facts, GZ_ACTX_AMOUNT, &v) == 1 && v.len == 8) amount = gz_get_u64(v.data);
         if (gz_rec_find(e.facts, GZ_ACTX_FEE, &v) == 1 && v.len == 8) fee = gz_get_u64(v.data);
-        snprintf(out + n, cap - (size_t)n, " txid=%s amount=%llu fee=%llu replaces=%s", t, (unsigned long long)amount,
-                 (unsigned long long)fee, r);
+        int m = snprintf(out + n, cap - (size_t)n, " txid=%s amount=%llu fee=%llu replaces=%s", t,
+                         (unsigned long long)amount, (unsigned long long)fee, r);
+        /* B0-10: the cap and its verdict, appended (the fields before are the tests' API) */
+        if (m > 0 && (size_t)m < cap - (size_t)n && gz_rec_find(e.facts, GZ_ACTX_FEE_CAP, &v) == 1 && v.len == 8) {
+            uint64_t fc = gz_get_u64(v.data);
+            unsigned vd = gz_rec_find(e.facts, GZ_ACTX_VERDICT, &v) == 1 && v.len == 1 ? v.data[0] : 255u;
+            snprintf(out + n + m, cap - (size_t)n - (size_t)m, " cap=%llu verdict=%s", (unsigned long long)fc,
+                     verdict_name(vd) ? verdict_name(vd) : "-");
+        }
     }
 }
 

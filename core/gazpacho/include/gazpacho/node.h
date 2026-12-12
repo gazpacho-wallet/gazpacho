@@ -329,6 +329,10 @@ typedef struct {
     const void *chan;
     uint32_t funding_burial;           /* the burial depth B (0: Slice 1's 3) */
     gz_member_signing_t member_signing;/* composite-node.md 12.2; AT_JOIN by default */
+    /* The absolute fee cap on automatic spends, sat (register row 239;
+     * gazpacho/feecap.h): 0 is GZ_FC_DEFAULT_SAT. The channel part's
+     * penalties and every exit engine judge their spends by it. */
+    uint64_t auto_fee_cap_sat;
     gz_node_crypto_t crypto;           /* signatures for the lobbies; all NULL: no lobby opens */
     /* The exit engines (core/exit; exitslot.c): ONE table of engines, keyed by
      * factory, in the caller's memory, at least gz_node_exit_size() bytes,

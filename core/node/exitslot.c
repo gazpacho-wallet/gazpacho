@@ -112,6 +112,7 @@ static int xs_slot(gz_node_t *c, const uint8_t scope[32])
         for (size_t k = 0; k < c->xs_cap; k++) {
             if (c->xs_used[k]) continue;
             if (gz_xe_init(xs_at(c, k), scope, NULL) != GZ_OK) return -1;
+            gz_xe_set_fee_cap(xs_at(c, k), c->cfg.auto_fee_cap_sat);   /* B0-10, row 239 */
             c->xs_used[k] = 1;
             c->xs_id[k][0] = 0;
             c->xs_view_hash[k] = 0;
@@ -811,6 +812,7 @@ static gz_status_t xs_open(gz_node_t *c, int i, const uint8_t scope[32])
     p.fee_rate = xs_fee;
     p.ctx = s;
     if ((st = gz_xe_init(xs_at(c, (size_t)i), scope, &p)) != GZ_OK) return st;
+    gz_xe_set_fee_cap(xs_at(c, (size_t)i), c->cfg.auto_fee_cap_sat);   /* B0-10, row 239 */
     c->xs_used[i] = 1;
     c->xs_id[i][0] = 0;
     c->xs_view_hash[i] = 0;
@@ -1373,6 +1375,13 @@ gz_status_t gz_xs_load(gz_node_t *c, const gz_record_t *rec, gz_batch_id_t at)
     int i;
     if (gz_cl_owns(rec->type)) return gz_cl_load(c, rec);   /* the cooperative close's (closeslot.c) */
     if (!gz_xs_on(c)) return GZ_ERR_CORRUPT;      /* records no engine of this node reads */
+    /* B0-10: an automatic spend as the fee cap judged it. Its engine reads a refusal back, so it is not saved
+     * again after a restart (revfcb L-1); an ended exit's, retired from the table, has nothing to hold. */
+    if (rec->type == GZ_XE_REC_SPEND) {
+        if (!gz_rec_valid(rec->bytes) || gz_rec_find(rec->bytes, 0, &v) != 1 || v.len != 32) return GZ_ERR_CORRUPT;
+        i = xs_find(c, v.data);
+        return i < 0 ? GZ_OK : gz_xe_load(xs_at(c, (size_t)i), rec, at);
+    }
     if (rec->type == GZ_XS_REC_LIVE) {
         gz_bytes_t o;
         int k;

@@ -43,6 +43,7 @@
 #define GZ_XE_MAX_SWEEP    8192u                       /* a signed sweep */
 #define GZ_XE_MAX_SWEEP_IN 32u                         /* inputs of one sweep: about 6 KB signed */
 #define GZ_XE_MAX_SWEEPS   16u                         /* live sweeps at once (exit.md 6.8) */
+#define GZ_XE_MAX_ASKED    32u                         /* refused spends remembered (B0-10); divides 2^32 */
 #define GZ_XE_STALE_TIPS   6u                          /* a mempool-only spend asked about again after */
 #define GZ_XE_SWEEP_LIFE   6u                          /* tips a sweep may go unseen before it retires */
 #define GZ_XE_OLD_SWEEPS   16u                         /* done sweeps still known as the host's */
@@ -70,6 +71,20 @@
 #define GZ_XE_REC_PAYOUTS_HELD   0x0007001au   /* member: the payouts of its path and its leaf transaction */
 #define GZ_XE_REC_FORCE_PLAN     0x0007001cu   /* host: H6's dates per member (piece H2) */
 #define GZ_XE_REC_END_LOSS       0x0007001eu   /* host: what it stands to lose at E (piece H2) */
+/* exit_spend (B0-10, register rows 234 and 239): one automatic spend of the
+ * engine judged by the absolute fee cap (gazpacho/feecap.h), saved in the
+ * batch before its first broadcast, or instead of it when refused. Read by
+ * the activity ledger only; the engine's load passes over it. Fields: 0
+ * scope (32); 2 what (u8 GZ_XE_SPEND_*); 4 txid (32); 6 amount (u64: what it
+ * pays out); 8 fee (u64, sat: the whole package's); 10 cap (u64); 12 verdict
+ * (u8 GZ_FC_*); 14 at risk (u64: what refusing would leave to another
+ * party; 0 none); 16 tip (u32); 18 for a fee bump, the payout it carries
+ * (32). */
+#define GZ_XE_REC_SPEND          0x0007002cu
+#define GZ_XE_SPEND_STEP   1   /* a tree transaction with its anchor-only child */
+#define GZ_XE_SPEND_PAYOUT 2   /* a design-2 payout with its anchor-only child (exit.md 6.4) */
+#define GZ_XE_SPEND_BUMP   3   /* W2: a child on the member's own output of a payout */
+#define GZ_XE_SPEND_SWEEP  4   /* host: a sweep of outputs past their timeouts (6.8) */
 /* The node's (core/node/exitslot.c): the member's factory is Live (field 0, the scope). */
 #define GZ_XS_REC_LIVE    0x00070020u
 
@@ -432,9 +447,29 @@ typedef struct {
     uint8_t bump[GZ_XE_MAX_BUMP];
     uint8_t ended_note;
     gz_xe_held_t held;
+    /* B0-10 (row 239): the absolute fee cap its automatic spends are judged
+     * by (gz_xe_set_fee_cap; GZ_FC_DEFAULT_SAT from gz_xe_init); the spends
+     * refused, restored from their exit_spend at load, so a refusal is saved
+     * once per txid (GZ_XE_MAX_ASKED kept, the oldest goes); and the last
+     * refused sweep's candidates, rate and cap, not offered again as they are. */
+    uint64_t fee_cap;
+    uint8_t asked[GZ_XE_MAX_ASKED][32];
+    uint32_t n_asked;
+    uint8_t sweep_asked;
+    uint64_t sweep_asked_key;
 } gz_xe_t;
 
 gz_status_t gz_xe_init(gz_xe_t *x, const uint8_t scope[32], const gz_xe_port_t *port);
+
+/* The absolute fee cap in sat (gazpacho/feecap.h; 0: GZ_FC_DEFAULT_SAT). Each
+ * automatic spend is judged before it is saved or sent: at or under the cap
+ * it goes (FC-1). Over it, a tree step or a payout, whose fee was fixed at
+ * signing, still goes (FC-0: refusing saves no fee); a fee bump goes while its
+ * bid is below the gain (FC-2); a host sweep, whose fee is chosen now and
+ * whose lost race only delays the host, is refused and asked (FC-3:
+ * exit_spend with verdict GZ_FC_ASK, nothing broadcast, its inputs left free
+ * for a later sweep at another rate or cap). */
+void gz_xe_set_fee_cap(gz_xe_t *x, uint64_t cap);
 
 /* Refusals of gz_xe_set_plan and gz_xe_begin (*refused). */
 #define GZ_XE_REFUSED_STARTED   1   /* already started or ended (`already_exiting`) */

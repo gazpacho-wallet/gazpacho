@@ -464,7 +464,7 @@ def channel_cases(exe, work, logs, procs, rule_off=0):
     check(what == "unknown" and mc.count(r"chan-penalty", start=mark) == 0,
           "14: spent by a stranger: reported, no penalty (%s)" % what)
 
-    def breach(p, run_name):
+    def breach(p, run_name, cap=10000, entry=True):
         mark, what = spend(p, revoked, "breach")
         pen = p.wait_for(r"node-log chan-penalty channel=%s target=0 txid=(\w+) spends=(\w+):(\d+) in=(\d+) "
                          r"out=(\d+) fee=(\d+)" % chan, start=mark, timeout=10)
@@ -481,6 +481,25 @@ def channel_cases(exe, work, logs, procs, rule_off=0):
               "14: %s: it pays only the member's payout script, %d sat" % (run_name, vout_v))
         check(vin == vout_v + fee and fee == -(-CH_PENALTY_RATE * vsize // 1000) and vout_v > 0,
               "14: %s: in %d = out %d + fee %d, the fee the penalty rate's for %d vB" % (run_name, vin, vout_v, fee, vsize))
+        # B0-10 (rows 234, 239): judged by the absolute fee cap. Over it the penalty still goes, its fee far
+        # below the revoked output it takes back (FC-2); and its activity entry, once per penalty.
+        judged = p.wait_for(r"node-log chan-penalty channel=%s target=0 txid=%s .* fee=%d cap=(\d+) verdict=(\d)"
+                            % (chan, txid, fee), start=mark, timeout=10)
+        check(judged is not None and int(judged.group(1)) == cap and
+              int(judged.group(2)) == (0 if fee <= cap else 1) and fee < vin,
+              "B0-10: %s: the penalty judged by the cap %d: fee %d, verdict %s (sent)" %
+              (run_name, cap, fee, judged.group(2) if judged else None))
+        time.sleep(0.3)
+        acts = p.count(r"activity saved .* kind=old_state_answered ", start=mark)
+        if entry:
+            act = p.wait_for(r"activity saved seq=\d+ id=act_\d+ kind=old_state_answered who=the_app rule=breach_penalty "
+                             r"lobby=- copy=1 txid=%s amount=%d fee=%d replaces=- cap=%d verdict=within_cap"
+                             % (txid, vout_v, fee, cap), start=mark, timeout=10)
+            check(act is not None and acts == 1,
+                  "B0-10: %s: one activity entry for the penalty: its txid, %d sat to the member, fee %d, cap %d (%d)"
+                  % (run_name, vout_v, fee, cap, acts))
+        else:
+            check(acts == 0, "B0-10: %s: the same penalty again writes no second entry (%d)" % (run_name, acts))
         return txid, int(pen.group(3))
 
     first = breach(mc, "running")
@@ -533,7 +552,7 @@ def channel_cases(exe, work, logs, procs, rule_off=0):
         n3 = tips(mc, (208, 209))
         check(n3 == 0, "fix round M-1: ... and nothing of it is sent at the tips (%d)" % n3)
         # The revoked commitment back (a reorganisation): answered again, then buried.
-        again1 = breach(mc, "after the replacement")
+        again1 = breach(mc, "after the replacement", entry=False)
         check(again1 is not None and again1[0] == first, "fix round: the same penalty when the breach comes back")
         n4 = tips(mc, (210,))
         check(n4 == 1, "fix round: and sent at the next tip (%d)" % n4)
@@ -548,12 +567,13 @@ def channel_cases(exe, work, logs, procs, rule_off=0):
     no_node_error(mc, "member after the channel cases")
     no_node_error(hc, "host after the channel cases")
     mc.stop()
-    mr = start_member("member-ch-restarted")
+    # B0-10: restarted with the fee cap far below the penalty's fee: still sent (FC-2)
+    mr = start_member("member-ch-restarted", "--auto-fee-cap-sat", "100")
     check(mr.wait_for(r"node-log chan-resumed channel=%s .*entries=1" % chan, timeout=20) is not None,
           "14: the restarted member reloads its penalty file")
     check(mr.wait_for(r"watch-outpoint txid=%s vout=0" % internal(funding), timeout=10) is not None,
           "14: ... and watches the funding outpoint again")
-    again = breach(mr, "restarted")
+    again = breach(mr, "restarted", cap=100, entry=False)
     check(first is not None and again is not None and again[0] == first, "14: the same penalty after the restart")
     n6 = tips(mr, (213, 214))
     check(n6 == 2, "fix round: after a restart the penalty is sent at every tip again (%d)" % n6)
@@ -599,7 +619,12 @@ def channel_cases(exe, work, logs, procs, rule_off=0):
               "19: the member resumes after the crash")
         check(mr.wait_for(r"view kind=13 id=ch_%s " % chan, timeout=10) is not None,
               "19: ... and shows the channel again (on chain: no balance)")
-        again = breach(mr, "after the crash")
+        # B0-10: the entry went to storage in the very batch of chan_spend, before the crash: read back at the
+        # start, and the penalty sent again writes no second one
+        check(first is not None and mr.wait_for(r"activity read seq=\d+ id=act_\d+ kind=old_state_answered .* txid=%s "
+                                                % first, timeout=10) is not None,
+              "B0-10: the penalty's activity entry was durable with chan_spend, before the crash")
+        again = breach(mr, "after the crash", entry=False)
         check(again is not None and again[0] == first, "19: the same penalty after the crash")
         no_node_error(mr, "member after the crash")
         mr.stop()
@@ -1225,7 +1250,7 @@ def many_factories_cases(exe, work, logs, start_member, key_store, breach, first
     check(bw is not None and bw.group(1) == "1",
           "17: the program writes the bundle itself, with the live factory alone (ended ones left out) (%s)" %
           (bw.groups() if bw else None,))
-    again = breach(un, "17 factories")
+    again = breach(un, "17 factories", entry=False)
     check(first is not None and again is not None and again[0] == first, "17: the unlocked member still sends the penalty")
     no_node_error(un, "member with 17 factories")
     un.stop()
