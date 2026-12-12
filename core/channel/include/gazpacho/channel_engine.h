@@ -337,11 +337,15 @@ typedef struct {
 /* CN-18 (channel.md 14; safety-rule.md 12), the member's: once the gate
  * fails while it holds a balance (cfg.gate_failed at the open or start, or
  * the gate's answer GZ_CHE_GATE_FAILED to a credit), the channel is frozen as
- * at exit_started (13.2): it signs and revokes nothing more, releases no
+ * at exit_started (13.2): it signs and revokes nothing more, sends no
  * secret, fails no payment back, offers and takes no update, so nothing it is
- * owed is lowered; every call answers GZ_CHE_E_FROZEN. gate_passed is cleared
- * with it, so no payment is offered or taken over it. The node raises
- * gate_failed and leaves alone by the held path. 1 when frozen. */
+ * owed is lowered; those calls answer GZ_CHE_E_FROZEN. gate_passed is cleared
+ * with it, so no payment is offered or taken over it. What it still does
+ * protects the member: gz_che_fulfill keeps an irrevocably committed payment
+ * owed it (S4, nothing sent) for the claim on chain (gz_chcl_released); it
+ * takes the host's revoke_and_ack, update_fulfill_htlc for its own payments,
+ * and re-establishes after gz_che_reconnect, sending nothing again. The node
+ * raises gate_failed and leaves alone by the held path. 1 when frozen. */
 int gz_che_frozen(const gz_che_t *e);
 
 gz_che_err_t gz_che_init(gz_che_t *e, const gz_che_config_t *cfg);
