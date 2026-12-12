@@ -1325,6 +1325,17 @@ gz_status_t gz_view_attention_item(gz_node_t *c, const char *id, uint8_t code, c
  * byte order the chain hashes) and why (GZ_FUND_NL_*). */
 gz_status_t gz_view_attention_not_live(gz_node_t *c, const char *id, const slot_t *s, const uint8_t txid[32], uint8_t why,
                                        gz_action_list_t *out);
+/* funding_reorganised and funding_double_spent (local-api.md 11.4; spec/exit.md C-9): an item naming slot s's lobby
+ * when s is not NULL, the funding txid, and for the second the amount lost; `gone` withdraws it. */
+gz_status_t gz_view_attention_funding(gz_node_t *c, const char *id, uint8_t code, const slot_t *s, const uint8_t txid[32],
+                                      uint64_t lost, int gone, gz_action_list_t *out);
+/* The live-funding guard's word for factory `scope` (fundslot.c): 1 while its funding is reorganised out or void
+ * (spec/exit.md C-9: payments stop), else 0. */
+int gz_fd_payments_stopped(const gz_node_t *c, const uint8_t scope[32]);
+/* The guard's attention items again at a start (fundslot.c), from its entries read back. */
+gz_status_t gz_fd_guard_view(gz_node_t *c, gz_action_list_t *out);
+/* What the member holds in factory `scope`'s channels, sat (chanpart.c): the guard's amount lost. */
+uint64_t gz_chp_member_held(gz_node_t *c, const uint8_t scope[32]);
 /* The watch_dropped notice (re-reviews of #137, round 6, ruling 50): `count` lobbies dropped; the newest `n`, each its
  * local id (NULL or empty: none) and host key (NULL: none), the first named as the item's lobby; since `since`. */
 gz_status_t gz_view_attention_dropped(gz_node_t *c, const char *id, uint64_t count, const char *const *lobby,
@@ -1493,6 +1504,9 @@ int gz_cl_key_held(const gz_node_t *c, const gz_node_id_t *key);
  * at save_at; the host's destination for `scope` (saved, or taken and saved now: 1 and *index, or 0); the
  * host's recovery state (1 started or ended). */
 gz_status_t gz_xs_end_closed(gz_node_t *c, const uint8_t scope[32], gz_action_list_t *out, size_t save_at);
+/* The live-funding guard found factory `scope`'s funding void (spec/exit.md C-9): its exit engine ends void_funding
+ * (gz_xe_end_void), a line either way. Called nested (fundslot.c), ENG_EXIT busy. */
+gz_status_t gz_xs_end_void(gz_node_t *c, const uint8_t scope[32], gz_action_list_t *out);
 int gz_xs_host_dest(gz_node_t *c, const uint8_t scope[32], gz_action_list_t *out, uint32_t *index, gz_status_t *st);
 int gz_xs_recovering(gz_node_t *c, const uint8_t scope[32]);
 /* The close's other hooks (closeslot.c): its outcomes held while it calls the signing engine; its timer; a

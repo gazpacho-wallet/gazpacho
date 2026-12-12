@@ -983,7 +983,8 @@ static void deliver_command(gzp_exec_t *ex, uint16_t code, const uint8_t *args, 
 /* Test commands from standard input (--test-commands), one per line:
  *   cmd CODE [ARGS-HEX]   a USER_COMMAND (CODE hex, ARGS a TLV stream of records 10 and up)
  *   api CODE RID [ARGS-HEX]       the same as an API request with id RID (method, path, digest)
- *   chain-tx TXID-HEX CONF        a GZ_CHAIN_TX_CONFIRMED report
+ *   chain-tx TXID-HEX CONF [H]    a GZ_CHAIN_TX_CONFIRMED report (in the block at height H when given)
+ *   chain-unconf TXID-HEX         a GZ_CHAIN_TX_UNCONFIRMED report (reorganised out)
  *   tip HEIGHT                    a GZ_CHAIN_NEW_TIP
  *   chain-broadcast TX-HEX        bytes straight to the chain adapter's broadcast (pchain.c), as a
  *                                 BROADCAST action would; the result comes back as an event
@@ -1021,7 +1022,14 @@ static void test_line(gzp_exec_t *ex, char *line)
     if (!strcmp(w, "chain-tx") && a1 && a2 && strlen(a1) == 64 && gzp_unhex(a1, 64, ev.u.chain.txid, 32)) {
         ev.u.chain.kind = GZ_CHAIN_TX_CONFIRMED;
         ev.u.chain.confirmations = (uint32_t)strtoul(a2, NULL, 10);
+        if (a3) ev.u.chain.height = (uint32_t)strtoul(a3, NULL, 10);   /* its block's height, when given */
         gzp_log("test-chain-report confirmations=%u", ev.u.chain.confirmations);
+        deliver(ex, &ev);
+        drain(ex);
+    } else if (!strcmp(w, "chain-unconf") && a1 && strlen(a1) == 64 && gzp_unhex(a1, 64, ev.u.chain.txid, 32)) {
+        /* chain-unconf TXID: a watched transaction no longer confirmed (reorganised out; spec/exit.md C-9) */
+        ev.u.chain.kind = GZ_CHAIN_TX_UNCONFIRMED;
+        gzp_log("test-chain-unconfirmed");
         deliver(ex, &ev);
         drain(ex);
     } else if (!strcmp(w, "chain-spend") && a1 && a2 && a3 && strlen(a1) == 64 && strlen(a3) == 64 &&

@@ -232,6 +232,14 @@
 #define GZ_ATT_FUNDED_NOT_LIVE     8   /* an attempt funded, but not live for this member; nothing credited in it */
 #define GZ_VAT_FUNDING_TXID        30  /* 32: funded_not_live, the funding txid (the byte order the chain hashes) */
 #define GZ_VAT_WHY                 32  /* u8: funded_not_live, why: 1 not_held, 2 left, 3 late (GZ_FUND_NL_*) */
+/* The live-funding guard's items (local-api.md 11.4; spec/exit.md C-9), both the node's own, naming the lobby
+ * while its slot is open, and always the funding txid (GZ_VAT_FUNDING_TXID). Numbers 10 and 11, 36: 9 and 34 are
+ * taken by gate_failed on its branch (cn18). */
+#define GZ_ATT_FUNDING_REORGANISED 10  /* "att_fr_" and 16 hex digits of the funding txid: a live factory's funding
+                                          below its burial again; payments stopped until it is buried again */
+#define GZ_ATT_FUNDING_DOUBLE_SPENT 11 /* "att_ds_" ...: a funding input spent by another buried transaction; the
+                                          tree is void (ended_how void_funding); with the amount lost */
+#define GZ_VAT_AMOUNT_LOST         36  /* u64: funding_double_spent, amount_lost_sat */
 #define GZ_WHICH_ALL               1   /* no place to follow another factory (local-api.md 11.4 `all`) */
 #define GZ_WHICH_ABANDONED         2   /* an earlier attempt of the lobby is Abandoned (`abandoned`) */
 

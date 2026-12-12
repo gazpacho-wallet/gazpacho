@@ -802,7 +802,7 @@ ch-gate-open-ignored	core/channel/chan_engine.c	    if (!e->cfg.gate_passed || !
 ch-gate-host-add-skipped	core/channel/chan_engine.c	if (me(e) == GZ_CH_SIDE_HOST && !gate_credit(e, amount)) return GZ_CHE_E_REFUSED;	if (0) return GZ_CHE_E_REFUSED;
 ch-gate-member-in-skipped	core/channel/chan_engine.c	if (me(e) == GZ_CH_SIDE_MEMBER && !gate_credit(e, m->amount)) return fail(e, out);	if (0) return fail(e, out);
 ch-gate-release-skipped	core/channel/chan_engine.c	if (!gate_credit(e, a->amount) || !expiry_ok(e, a) ||	if (!expiry_ok(e, a) ||
-chp-gate-call-removed	core/node/chanpart.c	    return k && k->node && chp_zb_ok(k->node, k, owed_held, owed_new);	    return (void)owed_held, (void)owed_new, k && k->node;
+chp-gate-call-removed	core/node/chanpart.c	    return chp_zb_ok(k->node, k, owed_held, owed_new);\n}	    return 1;\n}
 chp-zb-answer-ignored	core/node/chanpart.c	    return gz_c_zb_credit(c, k->scope, &op, owed_held, owed_new, NULL) == GZ_ZB_OK;	    return (void)gz_c_zb_credit(c, k->scope, &op, owed_held, owed_new, NULL), 1;
 chp-open-gate-ignored	core/node/chanpart.c	    cfg->gate_passed = chp_zb_ok(c, k, held,	    cfg->gate_passed = 1 || chp_zb_ok(c, k, held,
 chp-open-no-callback	core/node/chanpart.c	    cfg->gate = chp_gate;	    cfg->gate = NULL;
@@ -822,3 +822,23 @@ sg-join-saves-gone	core/node/signslot.c	sg_join_saves(c, out, from);	if (0) sg_j
 # untested sg-join-saves-gone: as above; program_signing kills it (the exit_plan in the batch after the ack's; hand run, rev207b)
 # untested sg-plan-owner-gone: signslot.c gives the member's exit_plan save to ENG_EXIT, as exit-hold-owner does for exit_hold; the lobby's after-steps drop only timers of an ended slot (handoff.c), so the owner is not observable today, and the node's unit tests never reach the real engine's member outcome (see sg-plan-at-ack-gone)
 # equivalent xs-plan-at-ack-host: a second guard; the only caller (signslot.c, the member Funding outcome) already runs only when !c->cfg.host, so a host never reaches the check; kept so the function stays member-only if another caller is added
+# --- the live-funding guard (spec/exit.md C-9, register row 232)
+guard-pay-reorg-ignored	core/node/fundslot.c	return g == GZ_FUND_G_REORGED || g == GZ_FUND_G_VOID;	return g == GZ_FUND_G_VOID;
+guard-pay-void-ignored	core/node/fundslot.c	return g == GZ_FUND_G_REORGED || g == GZ_FUND_G_VOID;	return g == GZ_FUND_G_REORGED;
+guard-view-not-kept	core/node/fundslot.c	if (!g->used || (g->state != GZ_FUND_G_REORGED && g->state != GZ_FUND_G_VOID)) continue;	continue;
+guard-reorg-no-item	core/node/fundslot.c	return gz_view_attention_funding(c, fr, GZ_ATT_FUNDING_REORGANISED, s, rep->funding.txid, 0, 0, out);	return GZ_OK;
+guard-rebury-item-kept	core/node/fundslot.c	return gz_view_attention_funding(c, fr, GZ_ATT_FUNDING_REORGANISED, s, rep->funding.txid, 0, 1, out);	return GZ_OK;
+guard-void-exit-kept	core/node/fundslot.c	return fd_nested(c, ENG_EXIT, fd_void_call, (void *)rep->scope, out);	return GZ_OK;
+guard-lost-host-side	core/node/fundslot.c	return c->cfg.host ? 0 : gz_chp_member_held(c, scope);	return c->cfg.host ? 0 : 0u * gz_chp_member_held(c, scope);
+guard-void-exit-not-ended	core/node/exitslot.c	st = gz_xe_end_void(xs_at(c, (size_t)i), out, &refused);	st = GZ_OK;
+guard-pay-call-open	core/node/chanpart.c	if (gz_fd_payments_stopped(c, k->scope)) return "not_live";	(void)0;
+guard-credit-open	core/node/chanpart.c	if (owed_new > owed_held && gz_fd_payments_stopped(k->node, k->scope)) return 0;	(void)0;
+guard-credit-at-start	core/node/chanpart.c	gz_outpoint_t op;\n#ifdef GZ_TEST_KINDS	gz_outpoint_t op;\n    if (gz_fd_payments_stopped(c, k->scope)) return 0;\n#ifdef GZ_TEST_KINDS
+guard-held-counts-host	core/node/chanpart.c	if (!k->used || !k->active || k->role != GZ_CH_SIDE_MEMBER || memcmp(k->scope, scope, 32) != 0) continue;	if (!k->used || !k->active || memcmp(k->scope, scope, 32) != 0) continue;
+guard-lost-skips-offered	core/node/chanpart.c	if (!k->e.p.own_state.htlcs[j].offered_by_host)	if (0)
+# untested guard-pay-call-open: the node's unit tests have no channel to pay over; program_pay_reorg kills it (the payment while REORGANISED refused not_live, no balance moved)
+# untested guard-credit-at-start: needs a channel set up at a start while stopped; program_pay_reorg kills it (the payer restarted while REORGANISED pays once buried again)
+# untested guard-credit-open: the member's credit gate needs a running channel; program_pay_reorg kills it (4b: the payee alone REORGANISED, the payer's payment credits nothing)
+# untested guard-lost-skips-offered: needs a payment in flight; program_pay_reorg kills it (the payer's lost=296500 with 700 sat in flight)
+# untested guard-lost-host-side: needs channel balances; program_pay_reorg kills it (lost=296500 / lost=3500)
+# equivalent guard-held-counts-host: only a member asks (fd_lost answers 0 for a host before), and a member node's channels are all member-role; kept as defence in depth
