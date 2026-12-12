@@ -336,6 +336,77 @@ static void bind_refusals_each(void)
     CHECK(bound_channels(W.member.sg) == before + 1);
 }
 
+/* ---- G35 (B0-5): one channel index per channel, across lobbies. Both
+ * parties hold a second lobby (its own scope and pair); its channel on the
+ * first lobby's c is refused on both sides, nothing bound; on a fresh c it
+ * binds, with its own outpoint, basepoints and node key unlike the first
+ * channel's. ---- */
+static void bind_c_once(gz_sg_role_t role)
+{
+    chw_party_t *p = role == GZ_SG_ROLE_HOST ? &W.host : &W.member, *o = role == GZ_SG_ROLE_HOST ? &W.member : &W.host;
+    gz_sg_slot_t s2 = p->slot, o2 = o->slot;
+    gz_sg_ch_bind_t b;
+    gz_ch_basepoints_t bp1, bp2;
+    gz_sg_ch_t h = 0;
+    uint8_t pc[33], pf[33], oc[33], of[33], spk2[34], payout2[34], txid1[32], txid2[32], id1[33], id2[33];
+    uint8_t zero[32] = {0};
+    uint64_t amount = 0;
+    int before;
+    fresh_world();
+    memcpy(txid1, W.funding_txid, 32);
+    chw_label("scope-2", s2.scope);
+    memcpy(o2.scope, s2.scope, 32);
+    s2.key_index = o2.key_index = 10;
+    CHECK(gz_sg_slot_add(p->sg, &s2, pc, pf) == GZ_SG_OK);
+    CHECK(gz_sg_slot_add(o->sg, &o2, oc, of) == GZ_SG_OK);
+    CHECK(memcmp(pf, p->factory, 33) != 0);   /* the second lobby's factory key is its own */
+    CHECK(gz_ch_funding_script(ctx, role == GZ_SG_ROLE_HOST ? pf : of, role == GZ_SG_ROLE_HOST ? of : pf, spk2) ==
+          GZ_CH_OK);
+    CHECK(gz_ch_bip86_script(ctx, role == GZ_SG_ROLE_HOST ? of : pf, payout2) == GZ_CH_OK);
+    CHECK(chw_path(&W, spk2, spk2));
+    memset(&b, 0, sizeof b);
+    memcpy(b.other_factory, of, 33);
+    b.kickoff = W.kickoff;
+    b.kickoff_len = W.klen;
+    b.leaf = W.leaf;
+    b.leaf_len = W.llen;
+    b.incarnation = W.incarnation;
+    b.own_completed = b.other_signed = GZ_SG_CH_NONE;
+    if (role == GZ_SG_ROLE_MEMBER) {
+        b.payout_script = payout2;
+        b.payout_len = 34;
+    }
+    before = bound_channels(p->sg);
+    /* the first lobby's c: refused, nothing bound, nothing to sign with */
+    b.c = CHW_C;
+    CHECK(gz_sg_ch_bind(p->sg, &s2, &b, &h, txid2, &amount) == GZ_SG_E_SLOT && h == 0 && amount == 0);
+    CHECK(memcmp(txid2, zero, 32) == 0);
+    CHECK(bound_channels(p->sg) == before);
+    /* a fresh c: the same call binds, so the refusal was the index's */
+    b.c = CHW_C + 1;
+    CHECK(gz_sg_ch_bind(p->sg, &s2, &b, &h, txid2, &amount) == GZ_SG_OK && h != 0 && amount == CHW_FUNDING);
+    CHECK(memcmp(txid2, W.funding_txid, 32) == 0 && memcmp(txid2, txid1, 32) != 0);
+    CHECK(bound_channels(p->sg) == before + 1);
+    /* ... with keys the first channel does not have */
+    CHECK(gz_sg_ch_basepoints(p->sg, CHW_C, &bp1) == GZ_SG_OK && gz_sg_ch_basepoints(p->sg, CHW_C + 1, &bp2) == GZ_SG_OK);
+    CHECK(memcmp(&bp1, &bp2, sizeof bp1) != 0);
+    CHECK(memcmp(bp1.revocation, bp2.revocation, 33) != 0 && memcmp(bp1.delayed, bp2.delayed, 33) != 0 &&
+          memcmp(bp1.htlc, bp2.htlc, 33) != 0 && memcmp(bp1.anchor, bp2.anchor, 33) != 0);
+    /* the host's static payment basepoint too; a member has none (its output is K) */
+    if (role == GZ_SG_ROLE_HOST) CHECK(memcmp(bp1.payment, bp2.payment, 33) != 0);
+    else CHECK(memcmp(bp1.payment, zero, 32) == 0 && memcmp(bp2.payment, zero, 32) == 0);
+    if (role == GZ_SG_ROLE_MEMBER) {
+        CHECK(gz_sg_ch_node_id(p->sg, CHW_C, id1) == GZ_SG_OK && gz_sg_ch_node_id(p->sg, CHW_C + 1, id2) == GZ_SG_OK);
+        CHECK(memcmp(id1, id2, 33) != 0);
+    }
+    /* the first lobby's channel unbound frees its c (a restart binds it again) */
+    gz_sg_ch_unbind(p->sg, p->h);
+    p->h = 0;
+    CHECK(chw_path(&W, W.spk, W.spk));
+    CHECK(chw_bind(&W, p, GZ_SG_CH_NONE, GZ_SG_CH_NONE, NULL) == GZ_SG_OK && p->h != 0);
+    fresh_world();
+}
+
 /* ---- V-CH-10: no member nonce twice, over many states ---- */
 static uint8_t seen[256][66];
 static int n_seen;
@@ -678,6 +749,8 @@ int main(void)
     bind_refusals();
     held_tree_bind();
     bind_refusals_each();
+    bind_c_once(GZ_SG_ROLE_MEMBER);
+    bind_c_once(GZ_SG_ROLE_HOST);
     v_ch_10();
     sim_ch_7();
     htlc_sigs();
